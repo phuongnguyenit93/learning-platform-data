@@ -1,109 +1,109 @@
-# Setup data và setup metadata dùng để trao đổi thông tin ban đầu
+# Setup Data and Setup Metadata for Exchanging Initial Information
 
-Khi một kết nối RSocket mới được tạo, hai peer cần thống nhất các tham số giao thức trước khi trao đổi những yêu cầu nghiệp vụ. Peer khởi tạo kết nối gửi frame `SETUP` để thông báo phiên bản giao thức, chính sách keepalive và cách mã hóa data/metadata. Trong frame này, ứng dụng có thể gửi thêm **setup data** và **setup metadata** để giới thiệu thông tin ban đầu của kết nối.
+When a new RSocket connection is created, both peers must agree on protocol parameters before exchanging business requests. The connection-initiating peer sends a `SETUP` frame to announce the protocol version, keepalive policy, and how data/metadata are encoded. In this frame, the application can additionally send **setup data** and **setup metadata** to introduce initial connection information.
 
-Hai phần dữ liệu này thuộc phạm vi **toàn bộ kết nối**. Chúng giúp responder nhận diện ngữ cảnh của peer ngay khi kết nối bắt đầu, chẳng hạn phiên bản ứng dụng, khả năng client, tenant hoặc thông tin xác thực ở cấp kết nối. Chúng không thay thế payload và metadata của từng request.
+These two pieces of data belong to the **entire connection** scope. They help the responder identify the peer's context as soon as the connection starts, such as application version, client capabilities, tenant, or connection-level authentication information. They do not replace the payload and metadata of individual requests.
 
-## 1. SETUP frame xuất hiện ở thời điểm nào?
+## 1. When Does the SETUP Frame Appear?
 
-Với kết nối RSocket mới, trình tự cơ bản là:
+For a new RSocket connection, the basic sequence is:
 
-1. Client mở transport TCP hoặc WebSocket tới server.
-2. Client gửi frame `SETUP` với stream ID bằng `0`.
-3. Server kiểm tra khả năng tương thích và chính sách tiếp nhận kết nối. Server có thể từ chối bằng lỗi `REJECTED_SETUP` nếu không chấp nhận thiết lập.
-4. Khi thiết lập thành công, hai peer có thể bắt đầu các tương tác RSocket, trừ khi cơ chế leasing yêu cầu chờ `LEASE`.
+1. The client opens a TCP or WebSocket transport to the server.
+2. The client sends a `SETUP` frame with stream ID equal to `0`.
+3. The server checks compatibility and connection-acceptance policy. The server can reject with a `REJECTED_SETUP` error if it does not accept setup.
+4. Once setup succeeds, both peers can start RSocket interactions, unless leasing requires waiting for `LEASE`.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client / peer khởi tạo
-    participant S as Server / peer nhận
-    C->>S: Mở TCP hoặc WebSocket
+    participant C as Client / initiating peer
+    participant S as Server / receiving peer
+    C->>S: Open TCP or WebSocket
     C->>S: SETUP (stream ID = 0)
-    Note over C,S: Phiên bản, keepalive, MIME types,
-    Note over C,S: setup metadata và setup data (nếu có)
-    alt Server chấp nhận
-        Note over C,S: Kết nối RSocket sẵn sàng
-        C->>S: REQUEST_RESPONSE hoặc interaction khác
-        S-->>C: PAYLOAD / phản hồi
-    else Server từ chối
+    Note over C,S: Version, keepalive, MIME types,
+    Note over C,S: setup metadata and setup data (if any)
+    alt Server accepts
+        Note over C,S: RSocket connection ready
+        C->>S: REQUEST_RESPONSE or other interaction
+        S-->>C: PAYLOAD / response
+    else Server rejects
         S-->>C: ERROR (REJECTED_SETUP)
     end
 ```
 
-`SETUP` là frame điều khiển ở cấp kết nối, không phải một request nghiệp vụ. Nó được gửi một lần khi khởi tạo kết nối mới. Các request sau đó dùng stream ID riêng và mang payload riêng.
+`SETUP` is a connection-level control frame, not a business request. It is sent once when initializing a new connection. Subsequent requests use separate stream IDs and carry their own payloads.
 
-## 2. SETUP mang những thông tin gì?
+## 2. What Information Does SETUP Carry?
 
-Ngoài setup data và setup metadata, frame `SETUP` còn chứa các tham số cần thiết để hai đầu vận hành cùng một giao thức:
+Besides setup data and setup metadata, the `SETUP` frame also contains the parameters needed for both ends to operate the same protocol:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Protocol version | Phiên bản major và minor mà client muốn sử dụng |
-| Time between KEEPALIVE frames | Khoảng thời gian client dự kiến gửi keepalive, tính bằng mili giây |
-| Max lifetime | Khoảng thời gian tối đa client chờ keepalive từ peer trước khi xem kết nối đã mất, tính bằng mili giây |
-| Metadata MIME type | Định dạng mã hóa metadata trên kết nối |
-| Data MIME type | Định dạng mã hóa data trên kết nối |
-| Setup metadata | Metadata tùy chọn gắn với lúc thiết lập kết nối |
-| Setup data | Data tùy chọn gắn với lúc thiết lập kết nối |
+| Protocol version | Major and minor version the client wants to use |
+| Time between KEEPALIVE frames | Interval the client expects to send keepalives, in milliseconds |
+| Max lifetime | Maximum duration the client waits for keepalive from the peer before considering the connection lost, in milliseconds |
+| Metadata MIME type | Encoding format for metadata on the connection |
+| Data MIME type | Encoding format for data on the connection |
+| Setup metadata | Optional metadata attached at connection setup |
+| Setup data | Optional data attached at connection setup |
 
-Frame cũng có các cờ cho những khả năng như resumption và leasing. Nếu bật resumption, thông tin nhận diện phiên phục hồi được gửi theo quy tắc của giao thức. Những trường này thuộc phần điều khiển kết nối; không nên nhầm chúng với nội dung ứng dụng đặt trong setup data hoặc setup metadata.
+The frame also has flags for capabilities such as resumption and leasing. If resumption is enabled, session-recovery identification info is sent according to protocol rules. These fields belong to connection control; do not confuse them with application content placed in setup data or setup metadata.
 
-Điểm cần nhớ là **MIME type được khai báo riêng cho data và metadata**. Hai peer phải có encoder/decoder tương ứng với định dạng đã thống nhất. MIME type chỉ mô tả cách diễn giải byte; bản thân tên MIME không tự thực hiện serialize hoặc deserialize dữ liệu.
+A point to remember is that **MIME types are declared separately for data and metadata**. Both peers must have matching encoders/decoders for the agreed formats. A MIME type only describes how to interpret bytes; the MIME name itself does not serialize or deserialize data.
 
-## 3. Setup data: nội dung ứng dụng ban đầu
+## 3. Setup Data: Initial Application Content
 
-Setup data là phần data tùy chọn trong frame `SETUP`. Ứng dụng dùng nó để gửi một payload ban đầu mô tả peer hoặc khả năng mà peer cung cấp. Ví dụ:
+Setup data is the optional data portion in the `SETUP` frame. Applications use it to send an initial payload describing the peer or the capabilities it provides. For example:
 
-- Tên và phiên bản ứng dụng client.
-- Nền tảng chạy như web, desktop hoặc mobile.
-- Danh sách tính năng mà client hỗ trợ.
-- Thông tin phiên bản schema hoặc capability cần thương lượng trước khi nhận request.
+- Client application name and version.
+- Runtime platform such as web, desktop, or mobile.
+- List of features supported by the client.
+- Schema version or capability information needing negotiation before receiving requests.
 
-Ví dụ một payload văn bản đơn giản:
+Example of a simple text payload:
 
 ```text
 app=mobile;version=2.4.0;features=chat,typing-indicator
 ```
 
-Trong hệ thống thực tế, setup data có thể là JSON, CBOR hoặc một cấu trúc đã định nghĩa. Khi dùng object Java, cần đăng ký encoder và decoder phù hợp ở cả hai phía. Không nên đặt payload quá lớn trong `SETUP`; đây là thông tin khởi tạo kết nối, không phải kênh truyền dữ liệu nghiệp vụ liên tục.
+In real systems, setup data can be JSON, CBOR, or a defined structure. When using Java objects, register appropriate encoders and decoders on both sides. Do not put overly large payloads in `SETUP`; this is connection initialization info, not a continuous business data channel.
 
-Setup data thường phù hợp với thông tin mô tả hoặc capability. Thông tin định danh và quyền truy cập nên được xử lý theo cơ chế xác thực riêng, không dựa vào một trường văn bản do client tự khai báo.
+Setup data is generally suitable for descriptive or capability information. Identity and access permissions should be handled by a dedicated authentication mechanism rather than relying on a text field self-declared by the client.
 
-## 4. Setup metadata: ngữ cảnh và thông tin điều khiển
+## 4. Setup Metadata: Context and Control Information
 
-Setup metadata là phần metadata tùy chọn gắn với frame `SETUP`. Nó thường mang thông tin phục vụ việc thiết lập hoặc áp dụng chính sách cho toàn bộ kết nối, ví dụ:
+Setup metadata is the optional metadata portion attached to the `SETUP` frame. It usually carries information for establishing or applying policies across the entire connection, for example:
 
-- Thông tin xác thực ở cấp kết nối.
-- Tenant hoặc phạm vi tổ chức mà kết nối đại diện.
-- Ngữ cảnh tracing hoặc thông tin tương quan kết nối.
-- Route dành riêng cho bước xử lý `@ConnectMapping`.
+- Connection-level authentication credentials.
+- Tenant or organizational scope represented by the connection.
+- Tracing context or connection correlation information.
+- Dedicated route for the `@ConnectMapping` processing step.
 
-Metadata có thể dùng định dạng khác với data. Với composite metadata, một frame có thể mang nhiều mục metadata độc lập; mỗi mục có MIME type riêng. Đây là cách phổ biến để kết hợp routing, authentication và các metadata mở rộng.
+Metadata can use a different format from data. With composite metadata, a single frame can carry multiple independent metadata entries; each entry has its own MIME type. This is the common way to combine routing, authentication, and extension metadata.
 
-Trong Spring, `RSocketRequester.Builder` hỗ trợ:
+In Spring, `RSocketRequester.Builder` supports:
 
-- `setupMetadata(value, mimeType)` để thêm một mục metadata vào `SETUP`.
-- `setupRoute(route, routeVars...)` để thêm route dành cho bước kết nối.
-- `metadataMimeType(mimeType)` để chọn định dạng metadata tổng thể của kết nối.
+- `setupMetadata(value, mimeType)` to add a metadata entry to `SETUP`.
+- `setupRoute(route, routeVars...)` to add a route for the connection step.
+- `metadataMimeType(mimeType)` to choose the overall metadata format of the connection.
 
-Nếu cần nhiều mục metadata hoặc vừa dùng setup route vừa thêm metadata khác, hãy sử dụng composite metadata. Spring Framework dùng `message/x.rsocket.composite-metadata.v0` làm mặc định cho metadata trong `RSocketRequester`.
+If multiple metadata entries are needed, or you use both a setup route and other metadata, use composite metadata. Spring Framework uses `message/x.rsocket.composite-metadata.v0` as the default for metadata in `RSocketRequester`.
 
-## 5. Phân biệt setup data, setup metadata và request payload
+## 5. Distinguishing Setup Data, Setup Metadata, and Request Payloads
 
-| Tiêu chí | Setup data | Setup metadata | Data của request | Metadata của request |
+| Criterion | Setup data | Setup metadata | Request data | Request metadata |
 |---|---|---|---|---|
-| Thời điểm gửi | Khi thiết lập kết nối mới | Khi thiết lập kết nối mới | Khi khởi tạo từng request hoặc gửi payload tiếp theo | Gắn với request/payload tương ứng |
-| Phạm vi | Toàn bộ kết nối | Toàn bộ kết nối | Một stream hoặc một payload | Một stream hoặc một payload |
-| Mục đích thường gặp | Mô tả client, version, capability | Xác thực/ngữ cảnh kết nối, setup route | Dữ liệu nghiệp vụ | Route, token, trace ID, context của request |
-| API Spring tiêu biểu | `setupData(...)` | `setupMetadata(...)`, `setupRoute(...)` | `data(...)` | `metadata(...)`, `route(...)` |
+| When sent | When establishing a new connection | When establishing a new connection | When initiating each request or sending subsequent payloads | Attached to the corresponding request/payload |
+| Scope | Entire connection | Entire connection | One stream or one payload | One stream or one payload |
+| Common purpose | Client description, version, capabilities | Connection authentication/context, setup route | Business data | Route, token, trace ID, request context |
+| Typical Spring API | `setupData(...)` | `setupMetadata(...)`, `setupRoute(...)` | `data(...)` | `metadata(...)`, `route(...)` |
 
-Ví dụ: ứng dụng mobile gửi `version=2.4.0` trong setup data khi kết nối. Sau đó, mỗi request lấy đơn hàng vẫn gửi `orderId` trong request data và route `orders.find` trong metadata. Phiên bản client không cần lặp lại trong mọi request nếu chính sách ứng dụng xem nó là thuộc tính của kết nối.
+For example: a mobile app sends `version=2.4.0` in setup data upon connecting. Thereafter, each request to fetch an order still sends `orderId` in request data and the `orders.find` route in metadata. The client version does not need to be repeated in every request if application policy treats it as a connection attribute.
 
-Setup metadata cũng không tự động được gắn vào mọi request sau đó. Nếu một request cần token, trace ID hoặc context riêng, requester phải gửi metadata trong request đó hoặc ứng dụng cần có cơ chế truyền ngữ cảnh rõ ràng.
+Setup metadata is likewise not automatically attached to every subsequent request. If a request needs a token, trace ID, or specific context, the requester must send metadata in that request or the application must have an explicit context-propagation mechanism.
 
-## 6. Cấu hình setup data và metadata bằng Spring RSocketRequester
+## 6. Configuring Setup Data and Metadata with Spring RSocketRequester
 
-Ví dụ sau gửi một chuỗi làm setup data và một mục metadata văn bản. Cả hai đều dùng `text/plain`; metadata tổng thể dùng composite metadata để có thể chứa nhiều mục độc lập.
+The following example sends a string as setup data and a text metadata entry. Both use `text/plain`; overall metadata uses composite metadata so it can hold multiple independent entries.
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -124,20 +124,20 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `dataMimeType` khai báo định dạng data mà hai peer dùng trên kết nối.
-- `metadataMimeType` khai báo định dạng metadata tổng thể.
-- `setupRoute` thêm route `client.connect` để server có thể chọn handler kết nối phù hợp.
-- `setupData` gửi thông tin ứng dụng ban đầu.
-- `setupMetadata` gửi mục metadata `locale=vi-VN`.
-- `tcp` tạo requester sử dụng transport TCP. Với WebSocket, dùng phương thức WebSocket tương ứng của phiên bản Spring đang sử dụng.
+- `dataMimeType` declares the data format both peers use on the connection.
+- `metadataMimeType` declares the overall metadata format.
+- `setupRoute` adds the `client.connect` route so the server can select the appropriate connection handler.
+- `setupData` sends initial application information.
+- `setupMetadata` sends the `locale=vi-VN` metadata entry.
+- `tcp` creates a requester using TCP transport. For WebSocket, use the corresponding WebSocket method for the Spring version in use.
 
-Trong ví dụ này, `text/plain` được dùng cho data ở cả hai chiều. Nếu ứng dụng chuyển sang gửi object JSON hoặc CBOR, hãy cấu hình `RSocketStrategies` với encoder/decoder tương ứng và bảo đảm phía nhận hỗ trợ cùng định dạng.
+In this example, `text/plain` is used for data in both directions. If the application switches to sending JSON or CBOR objects, configure `RSocketStrategies` with the matching encoders/decoders and ensure the receiving side supports the same format.
 
-Việc gọi `tcp(...)` tạo requester nhưng trong Spring, kết nối dùng chung thường được thiết lập một cách lazy khi có request đầu tiên. Vì vậy, chỉ tạo biến `requester` chưa chắc đã gửi frame `SETUP`; một thao tác request được subscribe mới kích hoạt quá trình kết nối.
+Calling `tcp(...)` creates a requester, but in Spring the shared connection is usually established lazily upon the first request. Thus, merely creating the `requester` variable may not yet send the `SETUP` frame; subscribing to a request operation triggers the connection process.
 
-Ví dụ request đầu tiên:
+Example of the first request:
 
 ```java
 Mono<String> serverInfo = requester.route("system.info")
@@ -146,7 +146,7 @@ Mono<String> serverInfo = requester.route("system.info")
 serverInfo.subscribe(info -> log.info("Connected to {}", info));
 ```
 
-Phía server có thể trả về chuỗi tương ứng bằng handler đơn giản:
+On the server side, a simple handler can return the corresponding string:
 
 ```java
 @MessageMapping("system.info")
@@ -155,13 +155,13 @@ Mono<String> systemInfo() {
 }
 ```
 
-Khi request được thực thi, client thiết lập transport, gửi `SETUP` chứa data/metadata đã cấu hình, rồi mới gửi request `system.info`.
+When the request executes, the client establishes the transport, sends `SETUP` containing the configured data/metadata, and only then sends the `system.info` request.
 
-## 7. Nhận setup data và metadata ở phía server
+## 7. Receiving Setup Data and Metadata on the Server
 
-Trong Spring, `@ConnectMapping` xử lý sự kiện ở cấp kết nối, bao gồm frame `SETUP` và các thông báo metadata push sau đó. Handler có thể nhận payload setup, metadata đã được trích xuất và `RSocketRequester` đại diện cho peer vừa kết nối.
+In Spring, `@ConnectMapping` handles connection-level events, including the `SETUP` frame and subsequent metadata push notifications. The handler can receive the setup payload, extracted metadata, and the `RSocketRequester` representing the newly connected peer.
 
-Để đọc metadata tùy chỉnh dưới dạng header, phía nhận cần đăng ký MIME type và decoder tương ứng với `MetadataExtractor`. Ví dụ với metadata `text/plain`:
+To read custom metadata as headers, the receiving side must register the corresponding MIME type and decoder with `MetadataExtractor`. Example with `text/plain` metadata:
 
 ```java
 @Configuration
@@ -184,7 +184,7 @@ class RSocketMetadataConfig {
 }
 ```
 
-Handler có thể nhận setup data và metadata đã ánh xạ:
+The handler can receive setup data and mapped metadata:
 
 ```java
 @Controller
@@ -202,51 +202,51 @@ class ClientConnectionController {
 }
 ```
 
-Ở đây `@ConnectMapping("client.connect")` khớp với `setupRoute("client.connect")`; `@Payload` nhận setup data; `@Header` nhận giá trị metadata sau khi `MetadataExtractor` ánh xạ MIME type `text/plain` thành key `connectionContext`. Trong ứng dụng thật, hãy cấu hình encoder/decoder và extractor phù hợp với MIME type đang dùng ở cả hai đầu.
+Here `@ConnectMapping("client.connect")` matches `setupRoute("client.connect")`; `@Payload` receives setup data; `@Header` receives the metadata value after `MetadataExtractor` maps MIME type `text/plain` to key `connectionContext`. In a real application, configure encoders/decoders and extractors matching the MIME types used on both ends.
 
-`@ConnectMapping` là bước xử lý trước khi các request trên kết nối được phục vụ. Handler này chỉ trả `void` hoặc `Mono<Void>`, không trả payload response như `@MessageMapping`. Nếu kiểm tra setup thất bại và handler phát lỗi, server có thể từ chối kết nối. Tránh giữ việc xử lý setup quá lâu để chờ một request RSocket khác trên chính kết nối đó; nếu cần chủ động gọi peer, hãy tách việc gọi thành xử lý bất đồng bộ sau khi setup hoàn tất.
+`@ConnectMapping` is a processing step before requests on the connection are served. This handler only returns `void` or `Mono<Void>`, and does not return a response payload like `@MessageMapping`. If setup validation fails and the handler emits an error, the server can reject the connection. Avoid holding setup processing too long waiting for another RSocket request on that same connection; if you need to actively call the peer, decouple that invocation into asynchronous processing after setup completes.
 
-## 8. Khi nào dùng setup metadata và khi nào dùng METADATA_PUSH?
+## 8. When to Use Setup Metadata vs. METADATA_PUSH?
 
-Setup metadata phù hợp với thông tin có sẵn ngay lúc kết nối được tạo. Tuy nhiên, một số ngữ cảnh cấp kết nối có thể thay đổi trong vòng đời kết nối, chẳng hạn trạng thái hiện diện hoặc cấu hình tracing. RSocket có frame `METADATA_PUSH` để gửi thông báo metadata ở cấp kết nối sau khi setup hoàn tất.
+Setup metadata suits information available right when the connection is created. However, some connection-level context may change during the connection lifecycle, such as presence state or tracing configuration. RSocket has a `METADATA_PUSH` frame to send connection-level metadata notifications after setup completes.
 
-| Cơ chế | Thời điểm | Phạm vi |
+| Mechanism | Timing | Scope |
 |---|---|---|
-| Setup metadata | Trong `SETUP` | Thông tin ban đầu của kết nối |
-| `METADATA_PUSH` | Sau khi kết nối đã thiết lập | Cập nhật/thông báo metadata cấp kết nối |
-| Request metadata | Trong frame request hoặc payload | Ngữ cảnh riêng của request/stream |
+| Setup metadata | Inside `SETUP` | Initial connection information |
+| `METADATA_PUSH` | After connection is established | Connection-level metadata updates/notifications |
+| Request metadata | Inside request or payload frames | Request/stream-specific context |
 
-Trong Spring, `@ConnectMapping` cũng có thể xử lý metadata push. Hãy dùng `METADATA_PUSH` cho thông tin kết nối thay đổi sau setup, và dùng request metadata khi thông tin chỉ có ý nghĩa đối với một thao tác cụ thể.
+In Spring, `@ConnectMapping` can also handle metadata push. Use `METADATA_PUSH` for connection information that changes after setup, and use request metadata when information is meaningful only to a specific operation.
 
-## 9. Lưu ý bảo mật và khả năng tương thích
+## 9. Security and Compatibility Considerations
 
-Setup metadata thường được dùng để gửi thông tin xác thực ở cấp kết nối, nhưng việc đặt token vào metadata không tự tạo ra cơ chế xác thực. Server vẫn phải kiểm tra chữ ký, thời hạn, audience, tenant và quyền tương ứng. Với transport qua mạng không tin cậy, cần bảo vệ kết nối bằng TLS (ví dụ WSS) để tránh lộ token và nội dung metadata.
+Setup metadata is often used to send connection-level authentication credentials, but placing a token in metadata does not create an authentication mechanism by itself. The server must still validate signatures, expiration, audience, tenant, and corresponding permissions. For transport over untrusted networks, protect the connection with TLS (e.g., WSS) to prevent exposing tokens and metadata contents.
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Không xem `setupData` là nguồn xác thực. Các trường như `clientId`, `version` hoặc `device` do peer tự khai báo chỉ là dữ liệu mô tả.
-- Không ghi token hoặc metadata nhạy cảm vào log. Khi log, chỉ ghi định danh đã được che hoặc dấu vết an toàn.
-- Thống nhất MIME type, định dạng serialize và schema giữa hai đầu. Có MIME type giống nhau nhưng schema khác nhau vẫn có thể gây lỗi decode hoặc sai nghĩa dữ liệu.
-- Chỉ gửi thông tin cần thiết cho vòng đời kết nối; dữ liệu thay đổi theo request nên đặt ở request metadata hoặc payload tương ứng.
-- Giữ setup data gọn nhẹ. Nếu payload lớn hoặc cần truyền dữ liệu lặp lại, hãy dùng một request phù hợp sau khi kết nối sẵn sàng.
-- Xử lý trường hợp server từ chối setup, codec không hỗ trợ MIME type, token hết hạn hoặc client gửi schema không tương thích.
+- Do not treat `setupData` as an authentication source. Fields like `clientId`, `version`, or `device` self-declared by the peer are merely descriptive data.
+- Do not log tokens or sensitive metadata. When logging, record only masked identifiers or safe traces.
+- Align MIME types, serialization formats, and schemas between both ends. Having the same MIME type with different schemas can still cause decode errors or misinterpretation of data.
+- Send only information necessary for the connection lifecycle; data varying per request should go in the corresponding request metadata or payload.
+- Keep setup data lightweight. If a payload is large or requires repeated data transfer, use an appropriate request after the connection is ready.
+- Handle cases where the server rejects setup, codecs do not support the MIME type, tokens expire, or the client sends an incompatible schema.
 
-## 10. Checklist kiểm tra SETUP
+## 10. SETUP Verification Checklist
 
-- [ ] Client và server thống nhất phiên bản giao thức mà hai bên hỗ trợ.
-- [ ] Data MIME type và metadata MIME type được khai báo đúng.
-- [ ] Encoder/decoder cần thiết đã được đăng ký ở cả hai phía.
-- [ ] Setup data chỉ chứa thông tin khởi tạo kết nối, có schema và kích thước hợp lý.
-- [ ] Setup metadata dùng định dạng mà server có thể giải mã và trích xuất.
-- [ ] Nếu dùng `setupRoute`, route khớp với mẫu `@ConnectMapping` phía nhận.
-- [ ] Thông tin xác thực được kiểm tra ở server và kết nối được bảo vệ bằng TLS khi đi qua mạng không tin cậy.
-- [ ] Đã phân biệt setup metadata với metadata gắn trên từng request và `METADATA_PUSH`.
-- [ ] Đã kiểm tra trường hợp `REJECTED_SETUP`, lỗi MIME type và lỗi decode.
+- [ ] Client and server agree on a protocol version supported by both sides.
+- [ ] Data MIME type and metadata MIME type are declared accurately.
+- [ ] Required encoders/decoders are registered on both sides.
+- [ ] Setup data contains only connection-initialization information with a reasonable schema and size.
+- [ ] Setup metadata uses a format the server can decode and extract.
+- [ ] If using `setupRoute`, the route matches the `@ConnectMapping` pattern on the receiving side.
+- [ ] Authentication credentials are verified on the server and the connection is protected by TLS over untrusted networks.
+- [ ] Setup metadata is clearly distinguished from per-request metadata and `METADATA_PUSH`.
+- [ ] Cases for `REJECTED_SETUP`, MIME type errors, and decode errors have been tested.
 
-Setup data và setup metadata giúp hai peer trao đổi ngữ cảnh ngay ở thời điểm tạo kết nối. Data thường mô tả peer hoặc capability; metadata mang thông tin điều khiển, routing hoặc bảo mật. Khi tách rõ phạm vi kết nối với phạm vi request, ứng dụng có thể thiết lập phiên nhất quán, giảm dữ liệu lặp và kiểm soát xác thực tốt hơn.
+Setup data and setup metadata enable peers to exchange context right when a connection is created. Data typically describes the peer or capabilities; metadata carries control, routing, or security information. By cleanly separating connection scope from request scope, applications can establish sessions consistently, reduce redundant data, and control authentication better.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — SETUP Frame](https://rsocket.io/about/protocol/)
-- [Spring Framework — RSocketRequester và Connection Setup](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework — RSocketRequester and Connection Setup](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — RSocket MetadataExtractor](https://docs.spring.io/spring-framework/reference/rsocket.html#rsocket-metadata-extractor)

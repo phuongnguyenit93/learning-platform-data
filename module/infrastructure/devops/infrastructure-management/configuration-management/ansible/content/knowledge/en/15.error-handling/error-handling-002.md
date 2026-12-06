@@ -1,17 +1,17 @@
-# Định nghĩa điều kiện thất bại bằng failed_when
+# Defining Failure Conditions with failed_when
 
-Ansible xác định một task thành công hay thất bại dựa trên kết quả module và các quy tắc đánh giá của task. Với những module quản lý trạng thái như `copy`, `file`, `service`, kết quả thường khá rõ. Nhưng khi gọi chương trình bằng `ansible.builtin.command` hoặc `ansible.builtin.shell`, mã thoát, stdout và stderr có thể mang ý nghĩa nghiệp vụ riêng. Một chương trình trả mã thoát khác 0 đôi khi biểu thị dữ liệu chưa sẵn sàng hoặc một tình trạng có thể chấp nhận; ngược lại, chương trình trả mã 0 vẫn có thể in ra thông báo mà hệ thống của bạn quy định là lỗi.
+Ansible determines whether a task succeeds or fails based on the module result and the task's evaluation rules. With state-management modules like `copy`, `file`, and `service`, the outcome is usually clear. However, when invoking programs with `ansible.builtin.command` or `ansible.builtin.shell`, exit codes, stdout, and stderr may carry domain-specific meaning. A program returning a non-zero exit code sometimes indicates data is not ready yet or an acceptable condition; conversely, a program returning exit code 0 might still print a message that your system treats as an error.
 
-Từ khóa **`failed_when`** cho phép định nghĩa điều kiện để Ansible đánh dấu task là thất bại sau khi module trả kết quả. Bạn có thể dựa trên `rc`, `stdout`, `stderr`, biến `register` hoặc những thuộc tính mà module cung cấp.
+The **`failed_when`** keyword lets you define the condition under which Ansible marks a task as failed after the module returns a result. You can base it on `rc`, `stdout`, `stderr`, a `register` variable, or attributes provided by the module.
 
-Bài học thuộc chương **Xử lý lỗi** của module Ansible về tự động hóa cấu hình hạ tầng. Mục tiêu là viết điều kiện thất bại chính xác, phân biệt lỗi kỹ thuật với trạng thái nghiệp vụ được chấp nhận, tránh vô tình che lỗi và phối hợp đúng với `changed_when`, `block/rescue`, `ignore_errors`, `until` cùng quy trình kiểm tra thay đổi.
+This lesson belongs to the **Error Handling** chapter of the Ansible infrastructure configuration automation module. The goal is to write accurate failure conditions, distinguish technical errors from acceptable business states, avoid accidentally hiding errors, and coordinate properly with `changed_when`, `block/rescue`, `ignore_errors`, `until`, and change verification workflows.
 
-## 1. failed_when giải quyết vấn đề gì?
+## 1. What problem does failed_when solve?
 
-Theo mặc định, nhiều module thực thi lệnh như `ansible.builtin.command` và `ansible.builtin.shell` xem mã thoát khác 0 là lỗi. Ví dụ:
+By default, many command-execution modules like `ansible.builtin.command` and `ansible.builtin.shell` treat a non-zero exit code as an error. For example:
 
 ```yaml
-- name: Kiem tra mot file co ton tai hay khong
+- name: Check whether a file exists
   ansible.builtin.command:
     argv:
       - /usr/bin/test
@@ -19,12 +19,12 @@ Theo mặc định, nhiều module thực thi lệnh như `ansible.builtin.comma
       - /tmp/app.ready
 ```
 
-Nếu file không tồn tại, chương trình `test` trả mã thoát 1. Theo quy tắc mặc định của module command, task có thể bị đánh dấu failed. Nhưng trong một quy trình kiểm tra, "file chưa có" có thể là trạng thái dự kiến mà playbook cần ghi nhận và xử lý tiếp.
+If the file does not exist, `test` returns exit code 1. Under the command module's default rules, the task is marked failed. Yet in a checking workflow, "file not present yet" might be an expected state that the playbook needs to record and handle next.
 
-`failed_when` cho phép nói rõ mã thoát nào thực sự là lỗi:
+`failed_when` lets you specify which exit codes are actually failures:
 
 ```yaml
-- name: Kiem tra file co ton tai
+- name: Check whether file exists
   ansible.builtin.command:
     argv:
       - /usr/bin/test
@@ -35,18 +35,18 @@ Nếu file không tồn tại, chương trình `test` trả mã thoát 1. Theo q
   failed_when: ready_check.rc not in [0, 1]
 ```
 
-Task chấp nhận cả `rc=0` (file tồn tại) và `rc=1` (file không tồn tại). Những mã thoát khác vẫn là lỗi. Task luôn được đánh giá không changed vì đây là thao tác kiểm tra.
+The task accepts both `rc=0` (file exists) and `rc=1` (file does not exist). Any other exit code remains an error. The task is always evaluated as not changed because this is a read-only check.
 
-**Ý nghĩa quan trọng:** `failed_when` không sửa kết quả gốc của chương trình, không biến lỗi hệ điều hành thành thành công về mặt kỹ thuật và không thay đổi trạng thái tài nguyên. Nó định nghĩa cách Ansible phân loại kết quả task theo quy tắc mà bạn cung cấp. Vì thế, điều kiện phải phản ánh chính xác hợp đồng của chương trình và yêu cầu nghiệp vụ.
+**Key takeaway:** `failed_when` does not alter the program's underlying outcome, turn an OS error into a technical success, or modify resource state. It defines how Ansible classifies the task result according to rules you supply. Therefore, the condition must accurately reflect the program's contract and business requirements.
 
-## 2. Cú pháp cơ bản của failed_when
+## 2. Basic syntax of failed_when
 
-### 2.1. So sánh mã thoát rc
+### 2.1. Comparing the return code rc
 
-Ví dụ, chỉ chấp nhận mã thoát 0:
+For example, accepting only exit code 0:
 
 ```yaml
-- name: Chay lenh kiem tra
+- name: Run check command
   ansible.builtin.command:
     argv:
       - /usr/local/bin/check-config
@@ -54,18 +54,18 @@ Ví dụ, chỉ chấp nhận mã thoát 0:
   failed_when: config_check.rc != 0
 ```
 
-Với `command` thông thường, quy tắc này gần với hành vi mặc định. Tuy nhiên, viết rõ điều kiện có ích khi bạn cần thay đổi cách phân loại hoặc khi người review cần thấy mã thoát được chấp nhận.
+For normal `command` usage, this rule is close to default behavior. Still, writing the condition explicitly is useful when adjusting classification or making accepted exit codes obvious to reviewers.
 
-Nếu chương trình quy ước:
+If a program defines:
 
-- `0`: kiểm tra đạt.
-- `2`: tìm thấy cấu hình chưa áp dụng, có thể xử lý tiếp.
-- Mọi giá trị khác: lỗi thực thi hoặc lỗi dữ liệu.
+- `0`: check passed.
+- `2`: unapplied configuration found, safe to proceed.
+- Any other value: execution or data error.
 
-Có thể viết:
+You can write:
 
 ```yaml
-- name: Kiem tra trang thai ung dung
+- name: Check application status
   ansible.builtin.command:
     argv:
       - /usr/local/bin/appctl
@@ -75,14 +75,14 @@ Có thể viết:
   changed_when: false
 ```
 
-Chỉ dùng danh sách mã thoát như trên khi tài liệu của `appctl` thực sự quy định ý nghĩa đó. Không tự coi mọi mã khác 0 là có thể chấp nhận.
+Only use an exit code list like this when `appctl` documentation explicitly defines those meanings. Do not assume all non-zero codes are acceptable.
 
-### 2.2. Dựa trên stdout hoặc stderr
+### 2.2. Based on stdout or stderr
 
-Một số công cụ trả mã 0 nhưng ghi thông báo lỗi nghiệp vụ vào stdout/stderr. Có thể bổ sung tiêu chí:
+Some tools return exit code 0 while writing business error messages to stdout/stderr. You can add criteria:
 
 ```yaml
-- name: Kiem tra ket qua validation
+- name: Check validation result
   ansible.builtin.command:
     argv:
       - /usr/local/bin/validate-deployment
@@ -92,10 +92,10 @@ Một số công cụ trả mã 0 nhưng ghi thông báo lỗi nghiệp vụ và
   changed_when: false
 ```
 
-Hoặc kiểm tra stderr:
+Or inspect stderr:
 
 ```yaml
-- name: Kiem tra canh bao nghiem trong
+- name: Check critical warnings
   ansible.builtin.command:
     argv:
       - /usr/local/bin/app-health
@@ -104,22 +104,22 @@ Hoặc kiểm tra stderr:
   changed_when: false
 ```
 
-Các chuỗi `VALIDATION_ERROR` và `CRITICAL` là ví dụ. Chỉ áp dụng nếu chương trình có hợp đồng output ổn định. Một số chương trình ghi cảnh báo bình thường ra stderr; không nên mặc định mọi nội dung stderr đều là lỗi.
+The strings `VALIDATION_ERROR` and `CRITICAL` are examples. Apply them only if the program has a stable output contract. Some tools write ordinary warnings to stderr; do not assume all stderr output indicates an error.
 
-### 2.3. Dùng nhiều điều kiện
+### 2.3. Using multiple conditions
 
-Có thể đặt biểu thức trực tiếp:
+You can write an inline expression:
 
 ```yaml
 failed_when: result.rc != 0 or 'FATAL' in result.stderr
 ```
 
-Điều kiện trên đánh dấu thất bại khi **một trong hai** tình huống xảy ra: mã thoát khác 0 hoặc stderr chứa chuỗi `FATAL`.
+This condition marks failure when **either** situation occurs: non-zero exit code or stderr containing `FATAL`.
 
-Khi biểu thức dài, dùng YAML folded scalar để dễ đọc:
+When an expression gets long, use a YAML folded scalar for readability:
 
 ```yaml
-- name: Kiem tra deployment
+- name: Check deployment
   ansible.builtin.command:
     argv:
       - /usr/local/bin/deploy-check
@@ -130,18 +130,18 @@ Khi biểu thức dài, dùng YAML folded scalar để dễ đọc:
   changed_when: false
 ```
 
-Cú pháp này vẫn là **một biểu thức Boolean**. Ansible đánh giá toàn bộ biểu thức để quyết định task failed hay không.
+This syntax is still **a single Boolean expression**. Ansible evaluates the entire expression to decide whether the task failed.
 
-## 3. List trong failed_when dùng AND, không phải OR
+## 3. A list in failed_when uses AND, not OR
 
-Đây là điểm rất dễ viết sai khi chuyển logic từ ngôn ngữ lập trình sang YAML.
+This is very easy to miswrite when translating logic from programming languages into YAML.
 
-Khi đặt `failed_when` dưới dạng **danh sách điều kiện**, Ansible nối các điều kiện bằng logic **AND**: tất cả điều kiện trong danh sách phải đúng thì task mới bị đánh dấu failed.
+When `failed_when` is specified as a **list of conditions**, Ansible joins the conditions with **AND** logic: every condition in the list must be true for the task to be marked failed.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Kiem tra hai dau hieu loi
+- name: Check two error indicators
   ansible.builtin.command:
     argv:
       - /usr/local/bin/app-check
@@ -151,16 +151,16 @@ Ví dụ:
     - "'FATAL' in app_check.stderr"
 ```
 
-Logic thực tế:
+Actual logic:
 
 ```text
-failed = (rc != 0) AND ('FATAL' có trong stderr)
+failed = (rc != 0) AND ('FATAL' is in stderr)
 ```
 
-Nghĩa là nếu mã thoát khác 0 nhưng không có `FATAL`, task **không** bị đánh dấu failed bởi biểu thức này. Nếu ý định của bạn là chỉ cần một dấu hiệu cũng đủ thất bại, hãy viết OR trong **một biểu thức**:
+This means if the exit code is non-zero but `FATAL` is absent, the task is **not** marked failed by this expression. If your intent is that either indicator suffices to fail, write OR inside **a single expression**:
 
 ```yaml
-- name: Loi neu co mot trong hai dau hieu
+- name: Fail if either indicator is present
   ansible.builtin.command:
     argv:
       - /usr/local/bin/app-check
@@ -170,13 +170,13 @@ Nghĩa là nếu mã thoát khác 0 nhưng không có `FATAL`, task **không** b
     or 'FATAL' in app_check.stderr
 ```
 
-| Cách viết | Logic | Khi nào failed? |
+| Syntax | Logic | When does it fail? |
 | --- | --- | --- |
-| `failed_when: cond_a or cond_b` | OR | Một trong hai điều kiện đúng |
-| `failed_when: [cond_a, cond_b]` | AND | Cả hai điều kiện đều đúng |
-| `failed_when: cond_a and cond_b` | AND | Cả hai điều kiện đều đúng |
+| `failed_when: cond_a or cond_b` | OR | Either condition is true |
+| `failed_when: [cond_a, cond_b]` | AND | Both conditions are true |
+| `failed_when: cond_a and cond_b` | AND | Both conditions are true |
 
-Nếu có nhiều hơn hai điều kiện, hãy viết theo logic nghiệp vụ và có thể thêm ngoặc để làm rõ thứ tự:
+If there are more than two conditions, follow the business logic and add parentheses to clarify precedence:
 
 ```yaml
 failed_when: >-
@@ -185,16 +185,16 @@ failed_when: >-
   or ('CONFIG_INVALID' in check.stdout)
 ```
 
-Không dùng danh sách YAML chỉ vì biểu thức dài rồi kỳ vọng nó có nghĩa OR. Hãy kiểm tra kỹ **AND/OR** trước khi đưa điều kiện vào playbook.
+Do not use a YAML list merely because an expression is long and assume it means OR. Double-check **AND/OR** before putting the condition into a playbook.
 
-## 4. Dùng register để đọc kết quả của module
+## 4. Using register to read module results
 
-`register` lưu kết quả task vào một biến. `failed_when` có thể tham chiếu biến đó để quyết định trạng thái task.
+`register` stores the task result in a variable. `failed_when` can reference that variable to decide the task status.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Kiem tra endpoint noi bo
+- name: Check internal endpoint
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -204,59 +204,59 @@ Ví dụ:
   changed_when: false
 ```
 
-Với module `ansible.builtin.uri`, kết quả thường có các trường như `status`, `content`, `json`, `url` tùy phản hồi và tham số. Điều kiện thất bại phải dựa trên trường module thực sự trả về.
+With `ansible.builtin.uri`, results typically contain fields such as `status`, `content`, `json`, and `url` depending on the response and parameters. The failure condition must reference fields the module actually returns.
 
-### 4.1. Những trường kết quả thường gặp
+### 4.1. Common result fields
 
-| Trường | Ý nghĩa thường gặp | Module ví dụ |
+| Field | Common meaning | Example modules |
 | --- | --- | --- |
-| `rc` | Mã thoát của chương trình | `command`, `shell` |
-| `stdout` | Nội dung đầu ra chuẩn | `command`, `shell` |
-| `stderr` | Nội dung đầu ra lỗi | `command`, `shell` |
-| `stdout_lines` | stdout được tách thành danh sách dòng | `command`, `shell` |
-| `failed` | Cờ trạng thái lỗi trong kết quả task/module khi có | Nhiều module |
-| `changed` | Cờ cho biết task/module báo thay đổi | Nhiều module |
-| `status` | Mã trạng thái HTTP | `uri` |
-| `json` | Nội dung JSON đã parse khi đáp ứng điều kiện | `uri` |
-| `stat.exists` | File có tồn tại hay không | `stat` |
+| `rc` | Program exit code | `command`, `shell` |
+| `stdout` | Standard output content | `command`, `shell` |
+| `stderr` | Standard error content | `command`, `shell` |
+| `stdout_lines` | stdout split into a list of lines | `command`, `shell` |
+| `failed` | Error status flag in task/module result when present | Many modules |
+| `changed` | Flag indicating whether task/module reported a change | Many modules |
+| `status` | HTTP status code | `uri` |
+| `json` | Parsed JSON content when conditions are met | `uri` |
+| `stat.exists` | Whether the file exists | `stat` |
 
-Không giả định mọi module đều có `rc`, `stdout` hoặc `status`. Ví dụ `ansible.builtin.stat` trả dữ liệu trong dictionary `stat`; truy cập `result.rc` trên output của `stat` là sai.
+Do not assume every module provides `rc`, `stdout`, or `status`. For example, `ansible.builtin.stat` returns data inside the `stat` dictionary; accessing `result.rc` on `stat` output is wrong.
 
-Có thể quan sát kết quả trong lab bằng:
+You can inspect results in a lab using:
 
 ```yaml
-- name: In ket qua kiem tra
+- name: Print check result
   ansible.builtin.debug:
     var: health_response
 ```
 
-Không dùng `debug` để in toàn bộ kết quả nếu có thể chứa token, cookie, nội dung cấu hình bí mật hoặc dữ liệu cá nhân. Khi cần xử lý dữ liệu nhạy cảm, giới hạn trường và dùng `no_log: true` ở task phù hợp.
+Do not use `debug` to print full results if they might contain tokens, cookies, secret config contents, or personal data. When handling sensitive data, restrict fields and use `no_log: true` on the appropriate task.
 
-### 4.2. Điều kiện phải tính đến trường có thể không tồn tại
+### 4.2. Conditions must account for potentially missing fields
 
-Một trường có thể không xuất hiện khi module lỗi sớm, task bị skipped hoặc module trả kết quả khác dự kiến. Dùng `default` khi có giá trị thay thế được định nghĩa rõ:
+A field may be absent if the module fails early, the task is skipped, or the module returns an unexpected structure. Use `default` when a fallback value is well-defined:
 
 ```yaml
 failed_when: result.rc | default(1) not in [0, 2]
 ```
 
-Ở ví dụ này, nếu `rc` không có thì mặc định là 1 và task được coi là failed. Chọn fallback phù hợp với yêu cầu. Đừng mặc định mọi trường không có đều đồng nghĩa thành công.
+In this example, if `rc` is missing, it defaults to 1 and the task is considered failed. Choose a fallback matching requirements. Never default every missing field to success.
 
-Với một task có `when` khiến nó bị bỏ qua, biến register vẫn có thể tồn tại nhưng mang trạng thái skipped; đừng truy cập trường chỉ có khi module thực thi nếu không kiểm tra tình trạng đó.
+For a task with `when` that gets skipped, the registered variable may still exist with a skipped state; do not access fields that only exist when the module actually runs without checking that state first.
 
-## 5. Kết hợp failed_when và changed_when
+## 5. Combining failed_when and changed_when
 
-Hai từ khóa này giải quyết hai câu hỏi khác nhau:
+These two keywords answer two distinct questions:
 
-- **`failed_when`**: kết quả có phải là lỗi không?
-- **`changed_when`**: task có làm thay đổi trạng thái cần được Ansible ghi nhận không?
+- **`failed_when`**: Is the result an error?
+- **`changed_when`**: Did the task make a state change that Ansible should record?
 
-Một task có thể thành công nhưng changed; cũng có thể thành công nhưng không changed. Một task được xác định failed không nên bị xem là một thao tác thành công chỉ vì `changed_when` có biểu thức phù hợp.
+A task can succeed and be changed; it can also succeed and be unchanged. A task determined to be failed should not be treated as a successful operation merely because `changed_when` has a matching expression.
 
-Ví dụ một công cụ chỉ đọc có mã thoát đặc biệt nhưng vẫn không thay đổi hệ thống:
+Example of a read-only tool with a special exit code that still does not alter the system:
 
 ```yaml
-- name: Kiem tra trang thai migration
+- name: Check migration status
   ansible.builtin.command:
     argv:
       - /usr/local/bin/migration-status
@@ -266,12 +266,12 @@ Ví dụ một công cụ chỉ đọc có mã thoát đặc biệt nhưng vẫn
   changed_when: false
 ```
 
-Ở đây giả sử `rc=3` có nghĩa "chưa có migration cần áp dụng" và là trạng thái được chấp nhận. Task thành công theo quy tắc đã định nghĩa nhưng luôn không changed.
+Here, suppose `rc=3` means "pending migrations exist" and is an acceptable status. The task succeeds under the defined rule while always reporting unchanged.
 
-Ví dụ một task thực hiện cập nhật và chỉ báo changed khi công cụ xác nhận:
+Example of a task that performs an update and only reports changed when the tool confirms it:
 
 ```yaml
-- name: Cap nhat index ung dung
+- name: Update application index
   ansible.builtin.command:
     argv:
       - /usr/local/bin/rebuild-index
@@ -282,29 +282,29 @@ Ví dụ một task thực hiện cập nhật và chỉ báo changed khi công 
   notify: Restart search service
 ```
 
-Chuỗi `INDEX_UPDATED` cần là tín hiệu đáng tin cậy do chương trình quy định. Nếu công cụ thành công nhưng không cập nhật index, task không changed và handler không được notify. Nếu công cụ trả mã thoát khác 0, task failed theo điều kiện.
+The string `INDEX_UPDATED` must be a reliable signal defined by the program. If the tool succeeds without updating the index, the task is unchanged and the handler is not notified. If the tool returns a non-zero exit code, the task fails per the condition.
 
-**Lưu ý:** Không đặt `changed_when: false` cho một task thực sự cần kích hoạt handler khi thay đổi; điều đó có thể ngăn thông báo được gửi. Ngược lại, không đặt `changed_when: true` vô điều kiện chỉ để ép handler chạy.
+**Note:** Do not set `changed_when: false` on a task that actually needs to trigger a handler when changes occur; doing so prevents notifications from firing. Conversely, do not unconditionally set `changed_when: true` just to force handlers to run.
 
-## 6. failed_when và các cách xử lý lỗi khác
+## 6. failed_when and other error-handling mechanisms
 
-Ansible cung cấp nhiều cơ chế có vẻ giống nhau nhưng mục đích khác nhau. Chọn đúng cơ chế giúp lỗi được xử lý minh bạch.
+Ansible offers several mechanisms that look similar but serve different purposes. Picking the right one keeps error handling transparent.
 
-| Cơ chế | Tác dụng | Điều gì xảy ra với task? |
+| Mechanism | Effect | What happens to the task? |
 | --- | --- | --- |
-| `failed_when` | Định nghĩa tiêu chí task bị đánh dấu failed | Có thể chấp nhận một số kết quả khác 0 hoặc nhận diện lỗi từ nội dung output |
-| `ignore_errors: true` | Bỏ qua một số lỗi task để tiếp tục | Task vẫn được ghi nhận failed, nhưng play tiếp tục theo cơ chế ignore |
-| `block/rescue/always` | Xây luồng xử lý khi block gặp lỗi | Chạy nhánh rescue khi có failure phù hợp; always để cleanup |
-| `until/retries/delay` | Thử lại task đến khi điều kiện đạt hoặc hết số lần | Lặp thực thi và đánh giá điều kiện `until` |
-| `any_errors_fatal` | Dừng các host/play tiếp theo khi có lỗi theo phạm vi quy định | Điều phối dừng rộng hơn thay vì chỉ xử lý host lỗi |
-| `failed: false` trong task result | Trạng thái do module trả về hoặc được điều chỉnh bởi logic task | Không thay thế thiết kế điều kiện lỗi một cách có chủ đích |
+| `failed_when` | Defines criteria for marking a task failed | Can accept specific non-zero results or detect errors from output content |
+| `ignore_errors: true` | Ignores certain task errors to continue | Task is still recorded as failed, but play continues under ignore rules |
+| `block/rescue/always` | Builds handling flow when a block encounters errors | Runs `rescue` on qualifying failures; `always` for cleanup |
+| `until/retries/delay` | Retries task until condition passes or attempts run out | Repeats execution and evaluates the `until` condition |
+| `any_errors_fatal` | Stops subsequent hosts/plays on error within defined scope | Orchestrates broader stop rather than only failing the affected host |
+| `failed: false` in task result | Status returned by module or adjusted by task logic | Does not replace intentional error-condition design |
 
-### 6.1. failed_when không giống ignore_errors
+### 6.1. failed_when is not the same as ignore_errors
 
-Ví dụ chấp nhận mã thoát 1:
+Example accepting exit code 1:
 
 ```yaml
-- name: Chap nhan trang thai chua co file
+- name: Accept state where file does not exist yet
   ansible.builtin.command:
     argv: [/usr/bin/test, -f, /tmp/app.ready]
   register: file_state
@@ -312,61 +312,61 @@ Ví dụ chấp nhận mã thoát 1:
   changed_when: false
 ```
 
-Task sẽ không được đánh dấu failed với `rc=1`, vì đó là trạng thái được định nghĩa là bình thường cho bài kiểm tra.
+The task will not be marked failed for `rc=1`, because that is defined as a normal check outcome.
 
-Còn:
+By contrast:
 
 ```yaml
-- name: Thu kiem tra va bo qua loi neu co
+- name: Try check and ignore any error
   ansible.builtin.command:
     argv: [/usr/local/bin/app-check]
   ignore_errors: true
 ```
 
-Nếu chương trình thất bại, Ansible vẫn ghi nhận task thất bại trong kết quả nhưng tiếp tục thực hiện những task sau trong các điều kiện mà `ignore_errors` áp dụng. Nó không làm lỗi trở thành một trạng thái nghiệp vụ được định nghĩa rõ ràng.
+If the program fails, Ansible still records the task failure in the result while continuing to subsequent tasks under conditions where `ignore_errors` applies. It does not turn the error into a cleanly defined business state.
 
-Dùng `failed_when` khi bạn biết **mã/kết quả nào được chấp nhận**. Dùng `ignore_errors` chỉ khi đã có lý do tiếp tục sau một lỗi và các bước sau được thiết kế để xử lý trạng thái đó.
+Use `failed_when` when you know **which codes/results are acceptable**. Use `ignore_errors` only when there is a reason to continue after an error and subsequent steps are designed to handle that state.
 
-### 6.2. failed_when và block/rescue
+### 6.2. failed_when and block/rescue
 
-`rescue` xử lý một block khi một task trong block bị failed:
+`rescue` handles a block when a task inside it becomes failed:
 
 ```yaml
-- name: Kiem tra va cap nhat ung dung
+- name: Validate and update application
   block:
-    - name: Chay validation
+    - name: Run validation
       ansible.builtin.command:
         argv: [/usr/local/bin/app-validate]
       register: validation_result
       failed_when: validation_result.rc != 0
 
-    - name: Ap dung cau hinh
+    - name: Apply configuration
       ansible.builtin.command:
         argv: [/usr/local/bin/app-apply]
 
   rescue:
-    - name: Ghi nhan va xu ly loi validation/deploy
+    - name: Log and handle validation/deploy error
       ansible.builtin.debug:
-        msg: "Khoi thao tac that bai, can kiem tra log va trang thai"
+        msg: "Operation block failed, inspect logs and state"
 
   always:
-    - name: Bao cao ket thuc khoi
+    - name: Report block completion
       ansible.builtin.debug:
-        msg: "Da ket thuc khoi kiem tra"
+        msg: "Finished check block"
 ```
 
-Nếu `failed_when` đánh dấu task validation failed, Ansible chuyển sang `rescue` theo quy tắc block. Nếu bạn vô tình làm điều kiện quá rộng và task không failed như dự kiến, rescue sẽ không chạy. Ngược lại, nếu điều kiện quá chặt, rescue có thể được kích hoạt cho trạng thái được chấp nhận.
+If `failed_when` marks the validation task failed, Ansible branches to `rescue` per block rules. If you accidentally make the condition too broad and the task does not fail as expected, rescue will not run. Conversely, if the condition is too strict, rescue may trigger for an acceptable state.
 
-Khi rescue xử lý thành công, Ansible có thể xem block đã được phục hồi và tiếp tục; nếu cần giữ tín hiệu triển khai thất bại để pipeline dừng, hãy chủ động kết thúc bằng task fail hoặc cơ chế báo lỗi có chủ đích sau bước khôi phục. Không coi việc rescue chạy xong đồng nghĩa thay đổi ban đầu đã rollback.
+When rescue completes successfully, Ansible can treat the block as recovered and continue; if you need to preserve the deployment failure signal so the pipeline stops, explicitly end with a `fail` task or intentional failure mechanism after recovery steps. Do not treat rescue completion as meaning original changes were automatically rolled back.
 
-## 7. Dùng failed_when với retries và until
+## 7. Using failed_when with retries and until
 
-Khi phải đợi dịch vụ sẵn sàng, bạn thường dùng `until`, `retries` và `delay`. Điều kiện `until` xác định khi nào dừng thử lại; `failed_when` xác định kết quả task có bị phân loại là lỗi hay không.
+When waiting for a service to become ready, you often use `until`, `retries`, and `delay`. The `until` condition determines when to stop retrying; `failed_when` determines whether the task result is classified as an error.
 
-Ví dụ dùng `uri` để chờ endpoint:
+Example using `uri` to wait for an endpoint:
 
 ```yaml
-- name: Cho endpoint health san sang
+- name: Wait for health endpoint readiness
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -379,31 +379,31 @@ Ví dụ dùng `uri` để chờ endpoint:
   changed_when: false
 ```
 
-Trong ví dụ:
+In this example:
 
-- Module chấp nhận HTTP status 200 và 503 qua `status_code`, để 503 không bị module tự đánh dấu failure trước khi điều kiện task xử lý.
-- `until` tiếp tục thử cho đến khi status là 200 hoặc hết số lần thử.
-- `failed_when` đánh dấu lỗi nếu status nằm ngoài tập được chấp nhận, ví dụ 404 hoặc 500.
-- `changed_when: false` thể hiện đây là thao tác kiểm tra.
+- The module accepts HTTP statuses 200 and 503 via `status_code`, so 503 is not immediately marked a module failure before task conditions evaluate.
+- `until` keeps retrying until status is 200 or attempts are exhausted.
+- `failed_when` marks failure if the status falls outside the accepted set, such as 404 or 500.
+- `changed_when: false` indicates this is a read-only check.
 
-Đây là một chính sách ví dụ. Hãy chọn mã HTTP có ý nghĩa phù hợp với ứng dụng. Nếu 503 là trạng thái tạm thời cần chờ, nó được cho phép trong lần thử; nếu 503 phải là lỗi ngay, hãy điều chỉnh điều kiện và cách module xử lý.
+This is an example policy. Choose HTTP codes meaningful for your application. If 503 is a transient startup state to wait through, permit it during retries; if 503 must fail immediately, adjust the condition and module handling.
 
-Không dùng `failed_when: false` chỉ để `until` được tiếp tục thử. Hãy thiết kế rõ các trạng thái chấp nhận, trạng thái cần retry và trạng thái lỗi cuối cùng. Cũng cần kiểm tra rằng task được thực thi đủ số lần như mong muốn ở phiên bản Ansible đang dùng.
+Do not use `failed_when: false` just so `until` keeps retrying. Explicitly define acceptable states, retryable states, and final failure states. Also verify that the task executes the intended number of attempts in your Ansible version.
 
-## 8. Tình huống thực tế: chương trình trả mã thoát có ý nghĩa riêng
+## 8. Practical scenario: program returning exit codes with custom meaning
 
-Giả sử một lệnh nội bộ `deployment-check` có hợp đồng:
+Suppose an internal command `deployment-check` has the contract:
 
-| Exit code | Nghĩa |
+| Exit code | Meaning |
 | ---: | --- |
-| 0 | Cấu hình đã khớp |
-| 2 | Có drift, cần chạy bước sửa |
-| 10 trở lên | Lỗi tham số, quyền hoặc môi trường |
+| 0 | Configuration matches |
+| 2 | Drift detected, remediation step required |
+| 10 or higher | Argument, permission, or environment error |
 
-Bạn muốn task kiểm tra chấp nhận 0 và 2, sau đó chỉ chạy task sửa khi có drift.
+You want the check task to accept 0 and 2, and only run the remediation task when drift exists.
 
 ```yaml
-- name: Kiem tra drift
+- name: Check drift
   ansible.builtin.command:
     argv:
       - /usr/local/bin/deployment-check
@@ -411,7 +411,7 @@ Bạn muốn task kiểm tra chấp nhận 0 và 2, sau đó chỉ chạy task s
   failed_when: drift_check.rc not in [0, 2]
   changed_when: false
 
-- name: Ap dung sua chua neu co drift
+- name: Apply remediation if drift exists
   ansible.builtin.command:
     argv:
       - /usr/local/bin/deployment-fix
@@ -421,60 +421,60 @@ Bạn muốn task kiểm tra chấp nhận 0 và 2, sau đó chỉ chạy task s
   failed_when: drift_fix.rc != 0
 ```
 
-Đây là ví dụ minh họa hợp đồng exit code của một công cụ riêng; không chạy được nếu công cụ đó không tồn tại. Khi áp dụng, cần xác minh:
+This illustrates an exit code contract for a custom tool; it will not run unless that tool exists. When applying this pattern, verify:
 
-1. Chương trình có thật sự quy định `rc=2` là drift không?
-2. Lệnh kiểm tra có chỉ đọc không? Nếu có, `changed_when: false` phù hợp.
-3. Lệnh sửa có idempotent không? Nếu không, nên dùng module quản lý trạng thái thay vì command.
-4. Nếu lệnh sửa thành công nhưng không thay đổi gì, điều kiện `changed_when` có phản ánh đúng output không?
-5. Nếu task sửa lỗi, handler cần chạy có được notify dựa trên trạng thái changed chính xác không?
+1. Does the program truly define `rc=2` as drift?
+2. Is the check command read-only? If so, `changed_when: false` is appropriate.
+3. Is the remediation command idempotent? If not, prefer a state-management module over command.
+4. If the remediation command succeeds without making any change, does `changed_when` reflect the output accurately?
+5. If the remediation task modifies state, are required handlers notified based on an accurate changed status?
 
-Trong playbook hạ tầng, ưu tiên module idempotent như `template`, `copy`, `package`, `user`, `service` nếu module đáp ứng yêu cầu. `failed_when` giúp đánh giá lỗi; nó không thay thế cơ chế quản lý trạng thái mong muốn.
+In infrastructure playbooks, prefer idempotent modules like `template`, `copy`, `package`, `user`, and `service` whenever they meet the requirement. `failed_when` helps evaluate failure; it does not replace desired-state management mechanisms.
 
-## 9. Lỗi thường gặp khi viết failed_when
+## 9. Common mistakes when writing failed_when
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Task không failed dù rc khác 0 | Điều kiện dùng list nên các mệnh đề được nối AND | Viết một biểu thức với `or` nếu chỉ một dấu hiệu đủ gây lỗi |
-| Task failed dù trạng thái được chấp nhận | Điều kiện không liệt kê đúng mã thoát được phép | So sánh hợp đồng exit code, dùng `not in [..]` |
-| `'dict object' has no attribute 'rc'` | Module không trả trường rc hoặc register không như dự kiến | Xem output module, dùng đúng field như `stat.exists` hoặc `uri.status` |
-| Lỗi biến undefined trong failed_when | Task bị skipped hoặc trường chưa được tạo | Rà `when`, register và dùng fallback có chủ đích |
-| Stderr chứa WARNING làm task fail | Coi mọi stderr là lỗi | Phân biệt cảnh báo và lỗi nghiêm trọng bằng chuỗi/mã cụ thể |
-| Lệnh trả rc=0 nhưng nghiệp vụ sai | Chương trình biểu diễn lỗi trong stdout/JSON hoặc trạng thái ứng dụng | Kiểm tra nội dung/field nghiệp vụ và viết thêm điều kiện |
-| Rescue không chạy | Task không bị đánh dấu failed do failed_when quá rộng hoặc bị ignore | Kiểm tra trạng thái task và điều kiện thực tế |
-| Handler không được notify | `changed_when: false` hoặc task không changed | Sửa điều kiện changed cho đúng; không ép changed tùy tiện |
-| Retry dừng sai lúc | Nhầm failed_when với until | Xác định riêng trạng thái cần retry, điều kiện thành công và điều kiện lỗi |
-| Pipeline vẫn tiếp tục sau rescue | Rescue xử lý thành công làm block được xem là recovered | Nếu phải báo thất bại cuối, chủ động fail sau bước phục hồi có kiểm soát |
+| Task does not fail even though rc is non-zero | Condition uses a list so clauses are joined with AND | Write a single expression with `or` if one indicator suffices to fail |
+| Task fails even on an acceptable state | Condition omits permitted exit codes | Check the exit code contract and use `not in [..]` |
+| `'dict object' has no attribute 'rc'` | Module does not return `rc` or register structure differs | Inspect module output and use proper fields like `stat.exists` or `uri.status` |
+| Undefined variable error in `failed_when` | Task was skipped or field was not populated | Review `when`, register, and use an intentional fallback |
+| Stderr containing WARNING fails the task | All stderr treated as error | Distinguish warnings from critical errors using specific strings/codes |
+| Command returns `rc=0` but business check failed | Program reports error in stdout/JSON or app state | Inspect business fields/content and add conditions |
+| Rescue does not run | Task not marked failed because `failed_when` was too broad or ignored | Check task state and actual condition |
+| Handler is not notified | `changed_when: false` or task was not changed | Fix the changed condition; do not force changed arbitrarily |
+| Retries stop at the wrong time | Confusing `failed_when` with `until` | Define retry states, success condition, and failure condition separately |
+| Pipeline continues after rescue | Successful rescue marks block as recovered | If final failure must be reported, explicitly fail after controlled recovery |
 
-### 9.1. Quy trình điều tra
+### 9.1. Investigation workflow
 
 ```text
-Xác định module và hợp đồng output
+Identify module and output contract
             |
             v
-Đọc result: rc / stdout / stderr / status / fields
+Read result: rc / stdout / stderr / status / fields
             |
             v
-Viết bảng trạng thái chấp nhận và trạng thái lỗi
+Table acceptable states and error states
             |
             v
-Chuyển yêu cầu thành biểu thức AND/OR rõ ràng
+Translate requirements into clear AND/OR expressions
             |
             v
-Kiểm tra kết quả failed/success trên dữ liệu mẫu
+Test failed/success evaluation on sample data
             |
             v
-Rà changed_when, notify, rescue và until
+Review changed_when, notify, rescue, and until
             |
             v
-Thử trên localhost hoặc một managed host giới hạn
+Test on localhost or a limited managed host
 ```
 
-Khi lỗi phát sinh, không chỉ nhìn dòng `fatal` cuối cùng. Hãy xem **module result** và đối chiếu với logic `failed_when`; có thể module đã trả output đúng nhưng điều kiện phân loại bị viết sai.
+When an error arises, do not read only the final `fatal` line. Inspect the **module result** and compare it against your `failed_when` logic; the module may have returned the expected output while the classification condition was written incorrectly.
 
-## 10. Bài lab: phân loại mã thoát mà không làm thay đổi hệ thống
+## 10. Lab: classifying exit codes without modifying the system
 
-Bài lab sử dụng `localhost` với module `ansible.builtin.command` và lệnh `/usr/bin/test` trên hệ Linux. Lệnh chỉ kiểm tra file, không tạo hoặc sửa file.
+This lab uses `localhost` with `ansible.builtin.command` and `/usr/bin/test` on Linux. The command only checks a file and does not create or modify files.
 
 ### 10.1. Inventory
 
@@ -487,12 +487,12 @@ localhost ansible_connection=local
 
 ```yaml
 ---
-- name: Minh hoa failed_when voi ma thoat
+- name: Demonstrate failed_when with exit codes
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Kiem tra file lab co ton tai
+    - name: Check whether lab file exists
       ansible.builtin.command:
         argv:
           - /usr/bin/test
@@ -502,22 +502,22 @@ localhost ansible_connection=local
       failed_when: file_check.rc not in [0, 1]
       changed_when: false
 
-    - name: Bao cao ket qua
+    - name: Report result
       ansible.builtin.debug:
         msg: >-
-          {{ 'File ton tai' if file_check.rc == 0
-             else 'File chua ton tai' }}
+          {{ 'File exists' if file_check.rc == 0
+             else 'File does not exist yet' }}
 
-    - name: Kiem tra dieu kien bat buoc cua bai lab
+    - name: Assert mandatory lab condition
       ansible.builtin.assert:
         that:
           - file_check.rc in [0, 1]
-        fail_msg: "Ma thoat nam ngoai tap chap nhan"
+        fail_msg: "Exit code outside accepted set"
 ```
 
-Ở Linux, `test -f` trả 0 nếu file tồn tại và 1 nếu không. Task đầu chấp nhận hai kết quả; các mã khác được phân loại failure. `assert` xác nhận mã thoát nằm trong tập mong đợi.
+On Linux, `test -f` returns 0 if the file exists and 1 if not. The first task accepts both outcomes; other exit codes are classified as failures. `assert` confirms the exit code lies within the expected set.
 
-Chạy:
+Run:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -525,34 +525,34 @@ ansible-playbook -i inventory.ini failed-when.yml --syntax-check
 ansible-playbook -i inventory.ini failed-when.yml
 ```
 
-Không phụ thuộc file đã tồn tại hay chưa; cả hai trường hợp đều là trạng thái được chấp nhận. Bài lab không cần sudo và không làm thay đổi file.
+This does not depend on whether the file already exists; both cases are acceptable states. The lab requires no sudo and modifies no files.
 
-### 10.3. Thử sai điều kiện để thấy failure
+### 10.3. Testing an altered condition to observe failure
 
-Trong bản sao lab, đổi dòng:
+In a copy of the lab, change:
 
 ```yaml
 failed_when: file_check.rc not in [0, 1]
 ```
 
-thành:
+to:
 
 ```yaml
 failed_when: file_check.rc == 1
 ```
 
-Nếu file không tồn tại, task sẽ failed. Nếu file có tồn tại, task không failed từ điều kiện đó. Đây là phép thử để quan sát cách một biểu thức quyết định trạng thái task; hãy hoàn nguyên điều kiện sau khi thử.
+If the file does not exist, the task fails. If the file exists, the task does not fail under that condition. This experiment lets you observe how an expression decides task state; revert the condition afterward.
 
-### 10.4. Quan sát khác biệt giữa AND và OR
+### 10.4. Observing the difference between AND and OR
 
-Giả sử kết quả là:
+Suppose the result is:
 
 ```yaml
 rc: 2
 stderr: "permission denied"
 ```
 
-Điều kiện dạng list:
+List condition:
 
 ```yaml
 failed_when:
@@ -560,32 +560,31 @@ failed_when:
   - "'FATAL' in result.stderr"
 ```
 
-Kết quả: điều kiện đầu đúng, điều kiện thứ hai sai, nên toàn bộ list AND là **false**; task không failed theo điều kiện này.
+Outcome: the first condition is true, the second is false, so the combined AND list is **false**; the task does not fail under this condition.
 
-Điều kiện dạng OR:
+OR condition:
 
 ```yaml
 failed_when: result.rc != 0 or 'FATAL' in result.stderr
 ```
 
-Kết quả: điều kiện đầu đúng nên tổng OR là **true**; task failed.
+Outcome: the first condition is true so the overall OR is **true**; the task fails.
 
-Trong môi trường thực tế, nếu `permission denied` phải được nhận diện là lỗi, biểu thức nên kiểm tra đúng chuỗi đó hoặc mã thoát; ví dụ này chỉ minh họa khác biệt logic.
+In a real environment, if `permission denied` should be recognized as an error, the expression should check for that string or exit code; this example only demonstrates the logical difference.
 
-## 11. Checklist khi review failed_when
+## 11. Review checklist for failed_when
 
-- [ ] Đã xác định đúng các trường mà module thực sự trả về (`rc`, `stdout`, `stderr`, `status`, dictionary kết quả).
-- [ ] Đã đọc tài liệu của chương trình để hiểu mã thoát và output; không tự đặt quy ước.
-- [ ] Đã liệt kê rõ trạng thái nào được chấp nhận và trạng thái nào phải fail.
-- [ ] Biểu thức `failed_when` dùng đúng AND/OR; nhớ list điều kiện được nối bằng AND.
-- [ ] Không truy cập trường có thể undefined mà thiếu kiểm tra/fallback phù hợp.
-- [ ] `changed_when` độc lập với `failed_when` và phản ánh đúng trạng thái thay đổi.
-- [ ] Đã kiểm tra ảnh hưởng tới handler `notify`, `block/rescue/always`, `ignore_errors` và `until/retries`.
-- [ ] Không dùng `ignore_errors` để thay thế việc định nghĩa trạng thái được chấp nhận.
-- [ ] Không dùng `failed_when: false` chỉ để làm pipeline xanh hoặc che lỗi chưa phân tích.
-- [ ] Output có secret đã được bảo vệ bằng `no_log` và không bị in qua debug.
-- [ ] Đã chạy `--syntax-check` và kiểm thử các nhánh kết quả trên lab hoặc host giới hạn.
-- [ ] Sau khi chạy thật, đã kiểm tra trạng thái nghiệp vụ và tài nguyên trên managed node, không chỉ dựa vào task báo ok.
+- [ ] Identified the exact fields the module actually returns (`rc`, `stdout`, `stderr`, `status`, result dictionary).
+- [ ] Read the program's documentation to understand exit codes and output; did not invent conventions.
+- [ ] Explicitly listed which states are acceptable and which must fail.
+- [ ] `failed_when` expression uses AND/OR accurately; remembered that a list of conditions is joined with AND.
+- [ ] No potentially undefined fields accessed without appropriate checks/fallbacks.
+- [ ] `changed_when` is independent of `failed_when` and accurately reflects change status.
+- [ ] Checked impact on handler `notify`, `block/rescue/always`, `ignore_errors`, and `until/retries`.
+- [ ] Not using `ignore_errors` as a substitute for defining acceptable states.
+- [ ] Not using `failed_when: false` just to keep the pipeline green or mask unanalyzed errors.
+- [ ] Output containing secrets is protected with `no_log` and not printed via debug.
+- [ ] Ran `--syntax-check` and tested outcome branches in a lab or on a limited host.
+- [ ] After a real run, verified business state and resources on managed nodes rather than relying solely on `ok` task status.
 
-**Ghi nhớ:** `failed_when` là nơi bạn chuyển hợp đồng kết quả của module/chương trình thành quy tắc thành công–thất bại của Ansible. Điều kiện đúng cần thể hiện rõ mã thoát, nội dung phản hồi và logic AND/OR; đồng thời phải nhất quán với `changed_when`, handler và luồng xử lý lỗi. Khi kiểm tra trên lab và xác nhận theo từng host, playbook sẽ báo lỗi chính xác hơn và giúp vận hành hạ tầng có kiểm soát.
-
+**Remember:** `failed_when` is where you translate a module or program's result contract into Ansible's success–failure rules. A proper condition must clearly express exit codes, response content, and AND/OR logic while staying consistent with `changed_when`, handlers, and error-handling flows. Testing in a lab and verifying per host makes playbooks report failures more accurately and supports controlled infrastructure operations.

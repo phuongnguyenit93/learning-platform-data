@@ -1,173 +1,173 @@
-# Đơn vị đo, ngôn ngữ và ngữ cảnh diễn giải giá trị
+# Units of Measurement, Locale, and Value Interpretation Context
 
-Một giá trị dữ liệu không tự mang đầy đủ ý nghĩa. Chuỗi `1.234` có thể chỉ một nghìn hai trăm ba mươi bốn hoặc một phẩy hai ba bốn tùy quy ước dấu phân cách; số `100` có thể là 100 mét, 100 kilômét, 100 đồng hoặc 100%; timestamp `2026-11-29 09:00` chưa đủ để xác định một thời điểm toàn cầu nếu thiếu múi giờ hoặc độ lệch UTC. Pipeline có thể tính đúng về mặt cú pháp nhưng cho **kết quả nghiệp vụ sai** nếu bỏ qua những thông tin này.
+A data value does not carry its full meaning on its own. The string `1.234` can mean one thousand two hundred thirty-four or one point two three four depending on separator conventions; the number `100` can mean 100 meters, 100 kilometers, 100 dong, or 100%; the timestamp `2026-11-29 09:00` is insufficient to pinpoint a global instant without a time zone or UTC offset. A pipeline can compute syntactically valid operations yet return **business-wrong results** if it ignores this context.
 
-Trong chương **Mô hình dữ liệu** của module **DATA_PROCESSING**, mục tiêu là thiết kế dữ liệu để các bước chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API diễn giải **cùng một giá trị theo cùng một nghĩa**. Điều này đặc biệt quan trọng khi dữ liệu đi từ nhiều ngôn ngữ, khu vực, hệ thống batch, luồng streaming và các nút xử lý phân tán.
+In the **Data Models** chapter of the **DATA_PROCESSING** module, the goal is to model data so that normalization, filtering, transformation, grouping, join, and aggregation steps written with Java Collections/Stream API interpret **the same value with the same meaning**. This is especially critical when data crosses multiple languages, regions, batch systems, streaming flows, and distributed worker nodes.
 
-## 1. Giá trị cần đi cùng ngữ nghĩa
+## 1. Values Must Travel with Semantics
 
-Có thể mô tả một quan sát bằng bộ thông tin:
+An observation can be described by a bundle of information:
 
 ```text
-Giá trị có nghĩa =
-  giá trị thô
-  + kiểu dữ liệu
-  + đơn vị / thang đo
-  + quy tắc ngôn ngữ và định dạng
-  + thời điểm / múi giờ (nếu liên quan)
-  + bối cảnh nghiệp vụ và nguồn dữ liệu
-  + phiên bản quy tắc diễn giải
+Meaningful value =
+  raw value
+  + data type
+  + unit / scale
+  + locale and formatting rules
+  + point in time / time zone (if relevant)
+  + business context and data source
+  + interpretation rule version
 ```
 
-Không phải mọi trường đều cần đủ bảy thành phần. Nhưng **thông tin nào có thể làm thay đổi kết quả diễn giải thì phải có trong hợp đồng dữ liệu**, trực tiếp ở bản ghi hoặc qua schema, cấu hình nguồn và phiên bản tham chiếu đáng tin cậy.
+Not every field needs all seven elements. However, **any information that could change how a value is interpreted must be present in the data contract**, either directly in the record or via schemas, source configuration, and reliable versioned references.
 
-| Giá trị thô | Thông tin còn thiếu | Hai cách hiểu khác nhau | Rủi ro nếu tự đoán |
+| Raw value | Missing information | Two conflicting interpretations | Risk if guessed |
 |---|---|---|---|
-| `1,234` | Locale và quy tắc dấu phân cách | 1.234 hoặc 1234 | Sai độ lớn sau chuẩn hóa/tổng hợp |
-| `25` | Đơn vị nhiệt độ | 25 °C hoặc 25 °F | Sai phép đổi hoặc ngưỡng cảnh báo |
-| `10` | Đơn vị thời gian | 10 giây hoặc 10 mili giây | Sai timeout/độ trễ 1000 lần |
-| `12.5` | Miền giá trị tỉ lệ | 12,5% hoặc tỉ số 12,5 | Sai phép tính tỷ lệ |
-| `03/04/2026` | Quy tắc ngày tháng | 3 tháng 4 hoặc 4 tháng 3 | Sai phân kỳ báo cáo |
-| `2026-11-29 09:00` | Múi giờ/offset | 09:00 tại Việt Nam hoặc tại UTC | Sai thứ tự sự kiện, cửa sổ thời gian |
-| `100 USD` | Loại tiền và thời điểm quy đổi | 100 USD theo tỷ giá hôm qua hoặc hôm nay | Sai quy đổi tiền tệ |
-| `10 kg` | Ý nghĩa đại lượng | Khối lượng hàng hoặc khối lượng cả bao bì | Sai đối soát vận chuyển |
+| `1,234` | Locale and separator rules | 1.234 or 1234 | Wrong magnitude after normalization/aggregation |
+| `25` | Temperature unit | 25 °C or 25 °F | Wrong conversion or alert threshold |
+| `10` | Time unit | 10 seconds or 10 milliseconds | 1000× wrong timeout/latency |
+| `12.5` | Ratio domain | 12.5% or ratio 12.5 | Wrong rate calculation |
+| `03/04/2026` | Date format convention | April 3 or March 4 | Wrong reporting period |
+| `2026-11-29 09:00` | Time zone/offset | 09:00 in Vietnam or in UTC | Wrong event order, time windows |
+| `100 USD` | Currency and conversion time | 100 USD at yesterday's or today's rate | Wrong currency conversion |
+| `10 kg` | Quantity semantics | Net item weight or gross weight with packaging | Wrong shipping reconciliation |
 
-**Dữ liệu thiếu ngữ cảnh không nên được im lặng gán mặc định.** Có thể có quy tắc mặc định đã được ký kết ở mức nguồn (chẳng hạn toàn bộ file có `locale=vi-VN` và `unit=kg`), nhưng phải ghi nhận quy tắc ấy, phạm vi hiệu lực và cách xử lý ngoại lệ.
+**Context-missing data must not be silently defaulted.** Defaults agreed upon at the source level may apply (for example, an entire file guaranteed to use `locale=vi-VN` and `unit=kg`), but that rule, its effective scope, and exception handling must be explicitly documented.
 
-## 2. Đơn vị đo: số giống nhau chưa chắc cộng được
+## 2. Units of Measurement: Equal Numbers Are Not Always Addable
 
-### 2.1. Đại lượng, đơn vị và độ chính xác
+### 2.1. Quantity, Unit, and Precision
 
-Cần phân biệt:
+Distinguish between:
 
-- **Đại lượng (quantity):** điều đang được đo, ví dụ khối lượng, độ dài, thời lượng, nhiệt độ, điện năng, giá bán.
-- **Đơn vị (unit):** cách biểu diễn đại lượng, ví dụ `kg`, `g`, `m`, `km`, `s`, `ms`, `kWh`.
-- **Giá trị số (magnitude):** số gắn với đơn vị, ví dụ `2.5` trong `2.5 kg`.
-- **Độ chính xác/quy tắc làm tròn:** số chữ số có nghĩa hoặc bước đo. `1.20 m` và `1.2 m` có cùng độ lớn nhưng có thể phản ánh độ phân giải đo khác nhau.
+- **Quantity:** what is being measured, such as mass, length, duration, temperature, electrical energy, or selling price.
+- **Unit:** how the quantity is expressed, e.g. `kg`, `g`, `m`, `km`, `s`, `ms`, `kWh`.
+- **Magnitude:** the number paired with the unit, e.g. `2.5` in `2.5 kg`.
+- **Precision / rounding rule:** significant figures or measurement step. `1.20 m` and `1.2 m` have the same magnitude yet may reflect different measurement resolution.
 
-Phép cộng/tổng hợp phải tuân thủ **tính tương thích về thứ nguyên**: có thể cộng `500 m` với `1.2 km` sau khi quy về cùng đơn vị; không được cộng `500 m` với `2 kg`. Với dữ liệu bán hàng, `pricePerKg` và `totalPrice` cũng không cùng đại lượng dù đều dùng đơn vị tiền.
+Addition/aggregation must obey **dimensional compatibility**: you can add `500 m` and `1.2 km` after converting to a common unit; you must not add `500 m` and `2 kg`. In sales data, `pricePerKg` and `totalPrice` also represent different quantities even though both use currency units.
 
-Một vài cặp dễ nhầm:
+Some easily confused pairs:
 
-| Trường | Giá trị mẫu | Diễn giải đúng |
+| Field | Sample value | Correct interpretation |
 |---|---|---|
-| `durationMs` | `1500` | 1500 ms = 1,5 s |
-| `diskSizeMB` | `100` | Nếu dùng quy ước SI, 100 MB = 100.000.000 byte |
-| `diskSizeMiB` | `100` | 100 MiB = 104.857.600 byte |
-| `energyKWh` | `2.4` | Năng lượng, không phải công suất `kW` |
-| `discountRate` | `0.15` | Tỉ lệ 15% nếu schema quy định miền [0,1] |
-| `discountPercent` | `15` | 15% nếu schema quy định miền [0,100] |
+| `durationMs` | `1500` | 1500 ms = 1.5 s |
+| `diskSizeMB` | `100` | Under SI convention, 100 MB = 100,000,000 bytes |
+| `diskSizeMiB` | `100` | 100 MiB = 104,857,600 bytes |
+| `energyKWh` | `2.4` | Energy, not power `kW` |
+| `discountRate` | `0.15` | 15% rate if schema defines domain [0,1] |
+| `discountPercent` | `15` | 15% if schema defines domain [0,100] |
 
-Các đơn vị SI thường đổi bằng **hệ số nhân**: `1 km = 1000 m`, `1 s = 1000 ms`. Nhưng không thể mặc định mọi đơn vị chỉ cần nhân hệ số: nhiệt độ là một ví dụ **thang đo có độ lệch**: `°F = °C × 9/5 + 32`; `K = °C + 273,15`. Đặc biệt, chênh lệch 1 °C có độ lớn bằng chênh lệch 1 K, còn nhiệt độ tuyệt đối 1 °C **không bằng** 1 K.
+SI units usually convert by a **multiplicative factor**: `1 km = 1000 m`, `1 s = 1000 ms`. However, do not assume every unit converts by simple multiplication: temperature is an **affine scale with an offset**: `°F = °C × 9/5 + 32`; `K = °C + 273.15`. Notably, a difference of 1 °C equals a difference of 1 K, whereas an absolute temperature of 1 °C **does not equal** 1 K.
 
-### 2.2. Chọn đơn vị chuẩn và lưu dấu vết
+### 2.2. Choosing Canonical Internal Units and Preserving Lineage
 
-Ở ranh giới nhập liệu, hãy thống nhất dạng chuẩn nội bộ, chẳng hạn:
+At the ingestion boundary, agree on a canonical internal representation, for example:
 
-| Dữ liệu đến | Chuẩn nội bộ minh họa | Metadata cần giữ |
+| Incoming data | Illustrative canonical form | Metadata to retain |
 |---|---|---|
 | `2.5 km` | `2500 m` | `sourceValue=2.5`, `sourceUnit=km` |
-| `750 g` | `0.750 kg` | `sourceUnit=g`, độ chính xác nguồn |
-| `1.5 s` | `1500 ms` hoặc `Duration` | Đơn vị đầu vào |
-| `36 °C` | `309.15 K` (nếu thật sự cần nhiệt độ tuyệt đối) | Thang đo, mục đích đo |
-| `12.5%` | `0.125` (tỉ lệ) | Quy ước 0..1, dạng biểu diễn ban đầu |
+| `750 g` | `0.750 kg` | `sourceUnit=g`, source precision |
+| `1.5 s` | `1500 ms` or `Duration` | Input unit |
+| `36 °C` | `309.15 K` (if absolute temperature is truly required) | Scale, measurement purpose |
+| `12.5%` | `0.125` (ratio) | 0..1 convention, original representation |
 
-Chuẩn nội bộ phải **ổn định trong cùng một đại lượng** và được định nghĩa ở schema, không chỉ từ tên hàm. Có thể chọn `m` thay vì `km`, hoặc `Duration` thay vì số mili giây: lựa chọn tùy bài toán, miễn ranh giới và quy tắc chuyển đổi được công bố. Với đại lượng có độ chính xác cao, chọn kiểu số có đủ miền giá trị; không dùng `double` cho tính tiền chỉ vì phép toán nhanh.
+The internal canonical form must be **consistent for a given quantity** and declared in the schema, not merely implied by a function name. Choosing `m` over `km`, or `Duration` over milliseconds, depends on the problem as long as boundaries and conversion rules are published. For high-precision quantities, select a numeric type with sufficient range; never use `double` for financial amounts merely for speed.
 
-Nên giữ `rawValue`, `rawUnit`, `sourceId` và phiên bản quy tắc chuyển đổi phục vụ truy vết, đồng thời cung cấp trường chuẩn cho phân tích. Việc lưu cả giá trị chuẩn và bản gốc là **chủ ý của hợp đồng dữ liệu**, cần quản lý để tránh hai trường lệch nhau khi cập nhật.
+Retain `rawValue`, `rawUnit`, `sourceId`, and the conversion rule version for auditability while providing canonical fields for analytics. Storing both canonical and raw values is an **intentional data contract choice** that must be managed so the two fields do not diverge on updates.
 
-### 2.3. Tiền tệ không chỉ là đơn vị đo thông thường
+### 2.3. Currencies Are More Than Ordinary Units
 
-`100 USD` và `100 VND` không phải cùng một khoản tiền. Cộng hai giá trị ấy trực tiếp là vô nghĩa. Nếu cần tổng trên một đồng tiền báo cáo, phải định nghĩa:
+`100 USD` and `100 VND` are not comparable amounts. Adding them directly is meaningless. If a report total must be expressed in a single reporting currency, define:
 
-1. **Currency code** (thường theo ISO 4217), chẳng hạn `VND`, `USD`.
-2. **Tỷ giá và chiều quy đổi**, ví dụ `VND/USD` hay `USD/VND`.
-3. **Nguồn tỷ giá, thời điểm áp dụng và chính sách phiên bản**, chẳng hạn tỷ giá cuối ngày giao dịch hoặc tỷ giá tại thời điểm phát sinh.
-4. **Quy tắc làm tròn và xử lý phần lẻ** ở từng bước, cùng chính sách đối soát.
+1. **Currency code** (typically ISO 4217), such as `VND`, `USD`.
+2. **Exchange rate and quote direction**, e.g. `VND/USD` vs. `USD/VND`.
+3. **Rate source, effective timestamp, and versioning policy**, such as end-of-day rate or transaction-time rate.
+4. **Rounding rules and fractional remainder handling** at each step, along with reconciliation policies.
 
-Đơn giá, tiền thuế, tiền chiết khấu và tổng thanh toán còn mang ngữ cảnh nghiệp vụ riêng. Kể cả cùng mã tiền, chỉ cộng các trường khi chúng biểu diễn cùng loại số tiền theo chính sách đã xác định.
+Unit price, tax, discount, and total payment also carry distinct business semantics. Even within the same currency code, add fields only when they represent the same monetary kind under approved policy.
 
-## 3. Ngôn ngữ và locale: hiểu, nhập và hiển thị
+## 3. Language and Locale: Parsing, Storing, and Displaying
 
-**Ngôn ngữ (language)** xác định nội dung tiếng Việt, tiếng Anh, tiếng Nhật... **Locale** là tập quy ước khu vực/ngôn ngữ dùng để diễn giải và trình bày số, ngày, tiền, dấu phân cách, thứ tự sắp xếp và nhiều quy tắc khác. Ví dụ `vi-VN`, `en-US`, `de-DE` là các thẻ theo BCP 47. **Múi giờ không đồng nhất với locale**: `vi-VN` không tự xác định được timezone của mọi giao dịch.
+**Language** determines text content—Vietnamese, English, Japanese, etc. **Locale** is a set of regional/linguistic conventions governing how numbers, dates, currencies, separators, collation order, and other elements are parsed and formatted. For example, `vi-VN`, `en-US`, and `de-DE` are BCP 47 tags. **Time zone is not synonymous with locale**: `vi-VN` does not automatically determine the time zone of every transaction.
 
-Ví dụ:
+Examples:
 
-| Locale/định dạng nguồn | Chuỗi | Giá trị theo hợp đồng |
+| Source locale/format | String | Value per contract |
 |---|---|---|
-| en-US, phân cách nghìn bằng dấu phẩy | `1,234.50` | 1234,50 |
-| de-DE, phân cách nghìn bằng dấu chấm | `1.234,50` | 1234,50 |
+| en-US, comma thousands separator | `1,234.50` | 1234.50 |
+| de-DE, dot thousands separator | `1.234,50` | 1234.50 |
 | en-US | `12/31/2026` | 31/12/2026 |
-| vi-VN với mẫu ngày `dd/MM/yyyy` | `31/12/2026` | 31/12/2026 |
+| vi-VN with date pattern `dd/MM/yyyy` | `31/12/2026` | 31/12/2026 |
 
-Không nên dùng quy tắc “thử parse theo mọi locale, cái nào được thì nhận”: chuỗi `1,234` có thể hợp lệ dưới nhiều cách hiểu và tự động đoán gây hỏng dữ liệu khó phát hiện. Nguồn phải khai báo quy ước nhập liệu hoặc bản ghi cần có metadata đủ để giải mã.
+Avoid a "try parsing with every locale and take whichever succeeds" rule: `1,234` is valid under multiple interpretations, and guessing silently corrupts data. Sources must declare input conventions, or records must include sufficient metadata for decoding.
 
-### 3.1. Chuẩn hóa dữ liệu không đồng nghĩa địa phương hóa hiển thị
+### 3.1. Data Normalization Is Not Display Localization
 
-Một pipeline nên tách hai trách nhiệm:
+A pipeline should separate two responsibilities:
 
 ```text
-Chuỗi đầu vào + metadata nguồn
-  -> parse có kiểm chứng
-  -> giá trị kiểu hóa và đơn vị chuẩn
-  -> xử lý / join / aggregate
-  -> định dạng cho người dùng theo locale đích
+Input string + source metadata
+  -> validated parsing
+  -> typed values and canonical units
+  -> processing / join / aggregate
+  -> formatted output for users in target locale
 ```
 
-Ví dụ, lưu số tiền dưới dạng `BigDecimal` cùng mã tiền, rồi hiển thị thành `1.234,50` hoặc `1,234.50` tùy ngữ cảnh người xem. **Chuỗi đã định dạng để hiển thị không nên được đem đi tính toán như số**; giá trị kiểu hóa và metadata là nguồn dữ liệu cho thuật toán.
+For instance, store monetary values as `BigDecimal` paired with a currency code, then render as `1.234,50` or `1,234.50` according to viewer context. **Strings formatted for display should never be fed into arithmetic as numbers**; typed values and metadata are the authoritative input for algorithms.
 
-Tương tự, ngày giờ nên lưu dưới kiểu thời gian xác định được ý nghĩa rồi mới định dạng cho người đọc. Nếu chỉ lưu `29/11/2026` như văn bản, rất khó so sánh, sort hoặc xác định múi giờ. Nếu thông tin thật sự là **ngày nghiệp vụ** (ví dụ ngày sinh hoặc ngày kế toán), `LocalDate` có thể là đúng mô hình; không được gán tùy tiện một timestamp lúc 00:00 UTC vì làm thay đổi ý nghĩa.
+Similarly, dates and times should be stored in well-defined temporal types before formatting for readers. Storing `29/11/2026` purely as text makes comparison, sorting, and time zone resolution difficult. If the information is truly a **business calendar date** (such as birth date or accounting date), `LocalDate` may be the right model; never arbitrarily attach a 00:00 UTC timestamp and alter its meaning.
 
-### 3.2. Chữ viết và mã hóa Unicode
+### 3.2. Scripts and Unicode Encoding
 
-Dữ liệu văn bản đa ngôn ngữ có thể chứa dấu tiếng Việt, ký tự tổ hợp Unicode hoặc các cách biểu diễn khác nhau cho chuỗi nhìn giống nhau. Ở đầu vào cần thống nhất **mã hóa ký tự** (thường UTF-8) và quy tắc chuẩn hóa khi so sánh:
+Multilingual text may contain Vietnamese diacritics, Unicode combining characters, or distinct code point sequences that look identical. At ingestion, standardize **character encoding** (typically UTF-8) and comparison normalization rules:
 
-- **NFC** thường thích hợp để chuẩn hóa hình thức biểu diễn Unicode mà vẫn giữ dấu có ý nghĩa.
-- **NFKC** có thể gộp các ký tự tương đương về khả năng tương thích; chỉ áp dụng khi nghiệp vụ chấp nhận việc mất phân biệt kiểu biểu diễn.
-- **Case folding/chuyển chữ hoa** phải có mục đích rõ ràng. Java `toUpperCase(Locale.ROOT)` phù hợp cho nhiều khóa kỹ thuật nếu hợp đồng đã xác nhận biến đổi ấy; tên người, nội dung văn bản và mã định danh có thể có quy tắc riêng.
-- Không tự bỏ dấu tiếng Việt để join tên: `Hoa` và `Hòa` có thể là hai giá trị khác nghĩa. Đối với tên hiển thị, ưu tiên join bằng ID ổn định thay vì biến đổi văn bản để “giống nhau”.
+- **NFC** is generally suitable for normalizing Unicode representations while preserving meaningful diacritics.
+- **NFKC** collapses compatibility-equivalent characters; apply it only when the business accepts losing stylistic distinctions.
+- **Case folding/uppercasing** must have an explicit purpose. Java's `toUpperCase(Locale.ROOT)` works well for many technical keys if confirmed by contract; personal names, prose, and identifiers may have different rules.
+- Never strip Vietnamese diacritics to join names: `Hoa` and `Hòa` can be two different names. For display names, prefer joining on stable IDs instead of mutating text to "make them match".
 
-Sắp xếp theo thứ tự người đọc (`Collator` theo locale) khác so sánh khóa định danh ổn định. Đặc biệt trong hệ thống phân tán, nếu các máy dùng quy tắc collation khác nhau thì phép phân nhóm/join bằng văn bản có thể không nhất quán. Khóa kỹ thuật cần một quy tắc chuẩn hóa và so sánh duy nhất, có phiên bản nếu cần.
+Human-facing collation (`Collator` by locale) differs from stable identifier comparison. Especially in distributed systems, if machines use different collation rules, text-based grouping/joins can behave inconsistently. Technical keys need a single, versioned normalization and comparison rule.
 
-## 4. Ngữ cảnh: cùng con số, khác ý nghĩa nghiệp vụ
+## 4. Context: Same Number, Different Business Meaning
 
-Ngoài đơn vị và locale, nhiều trường chỉ có thể diễn giải khi biết **đối tượng, nguồn, thời điểm và quy tắc tính**:
+Beyond units and locales, many fields can only be interpreted when you know the **subject, source, time, and calculation rule**:
 
-| Trường dữ liệu | Ngữ cảnh phải biết | Hậu quả khi thiếu |
+| Data field | Required context | Consequence when missing |
 |---|---|---|
-| `price=100` | Theo sản phẩm hay theo kg; trước/sau thuế; tiền tệ | Sai doanh thu và phép join bảng giá |
-| `quantity=10` | Kiện, thùng, đơn vị bán lẻ hay chiếc | Sai tồn kho khi cộng kho khác |
-| `status=1` | Bảng mã/phiên bản workflow | Nhầm `ACTIVE`, `PENDING` hoặc `DELETED` |
-| `score=8` | Thang 0..10 hay 0..100; điểm cao là tốt hay xấu | Sai xếp hạng, ngưỡng quyết định |
-| `temperature=30` | Ngoài trời, trong phòng, bề mặt thiết bị; °C/°F | Sai cảnh báo |
-| `eventDate=2026-11-29` | Ngày theo UTC, theo vùng kinh doanh hay ngày đóng sổ | Sai phân cửa sổ/ngày |
+| `price=100` | Per item or per kg; pre-tax or post-tax; currency | Wrong revenue and price-table joins |
+| `quantity=10` | Cases, boxes, retail packs, or single units | Wrong inventory when summing across warehouses |
+| `status=1` | Code dictionary / workflow version | Confusing `ACTIVE`, `PENDING`, or `DELETED` |
+| `score=8` | Scale 0..10 or 0..100; higher is better or worse | Wrong ranking and threshold decisions |
+| `temperature=30` | Outdoor, indoor, device surface; °C/°F | Wrong alerts |
+| `eventDate=2026-11-29` | UTC date, business region date, or closing date | Wrong window/date partitioning |
 
-Mỗi mã trạng thái và phép đo phải gắn với **từ điển dữ liệu** hoặc hợp đồng schema. Nếu trạng thái `1` đổi nghĩa sau một lần nâng cấp phần mềm, bản ghi cũ phải được giải mã theo **phiên bản có hiệu lực lúc phát sinh**, không được diễn giải lại bằng bảng mã mới một cách âm thầm.
+Every status code and measurement must link to a **data dictionary** or schema contract. If status `1` changes meaning after a software upgrade, historical records must be decoded under the **version effective when generated**, never silently re-interpreted using the new code table.
 
-### 4.1. Thời điểm, ngày địa phương và múi giờ
+### 4.1. Instants, Local Dates, and Time Zones
 
-Cần phân biệt:
+Distinguish:
 
-- **Instant:** một thời điểm tuyệt đối trên trục thời gian (ví dụ `2026-11-29T02:00:00Z`).
-- **OffsetDateTime:** thời điểm kèm độ lệch so với UTC (ví dụ `2026-11-29T09:00:00+07:00`).
-- **ZonedDateTime:** thời điểm với vùng múi giờ có các quy tắc lịch sử/đổi giờ, ví dụ `Asia/Ho_Chi_Minh`.
-- **LocalDateTime:** ngày giờ hiển thị tại một nơi nhưng **chưa đủ** để suy ra một thời điểm tuyệt đối.
-- **LocalDate:** ngày trên lịch, có thể đại diện ngày kinh doanh và không nhất thiết mang thời điểm trong ngày.
-- **Duration / Period:** hai ý nghĩa khác nhau của khoảng thời gian; `Duration` là lượng thời gian trên trục thời gian, `Period` là khoảng lịch như một tháng.
+- **Instant:** an absolute point on the timeline (e.g. `2026-11-29T02:00:00Z`).
+- **OffsetDateTime:** an instant with a UTC offset (e.g. `2026-11-29T09:00:00+07:00`).
+- **ZonedDateTime:** an instant with a time zone carrying historical/DST transition rules, e.g. `Asia/Ho_Chi_Minh`.
+- **LocalDateTime:** displayed date and time at a location, **insufficient** alone to determine an absolute instant.
+- **LocalDate:** calendar date, potentially representing a business day without carrying time-of-day.
+- **Duration / Period:** two distinct notions of elapsed time; `Duration` measures exact timeline seconds/nanoseconds, whereas `Period` measures calendar spans such as one month.
 
-Ví dụ `2026-11-29 09:00` tại `Asia/Ho_Chi_Minh` tương ứng `2026-11-29T02:00:00Z`. Nếu nguồn gửi sẵn offset/UTC, hãy parse theo offset đó; nếu nguồn chỉ gửi thời gian địa phương, schema phải chỉ rõ vùng. Với những vùng có chuyển giờ mùa hè, một `LocalDateTime` có thể **không tồn tại hoặc xuất hiện hai lần**; phải có chính sách từ chối/giải quyết thay vì giả định mọi giờ địa phương đều duy nhất.
+For example, `2026-11-29 09:00` in `Asia/Ho_Chi_Minh` corresponds to `2026-11-29T02:00:00Z`. If a source sends an offset/UTC, parse using that offset; if it sends only local wall time, the schema must specify the zone. In regions with daylight saving time (DST), a `LocalDateTime` can **fail to exist or occur twice**; define a rejection/resolution policy instead of assuming every local time is unique.
 
-Trong phép **tổng doanh thu theo ngày**, ngày thường phải tính theo múi giờ kinh doanh đã thỏa thuận. Hai giao dịch chỉ cách nhau vài phút theo UTC có thể thuộc hai ngày khác nhau ở một quốc gia. Với streaming, timestamp dùng để chia **event-time window** và timestamp lúc nhận sự kiện là hai trường khác nhau; cần biết chọn trường nào để tính đúng.
+In **daily revenue totals**, days are usually computed in the agreed business time zone. Two transactions minutes apart in UTC can belong to different calendar days in a given country. In streaming, the timestamp used for **event-time windows** and the ingestion timestamp are separate fields; know which one governs correctness.
 
-### 4.2. Ngữ cảnh tham chiếu có hiệu lực theo thời điểm
+### 4.2. Time-Effective Reference Context
 
-Một đơn hàng có `productId`, `quantity` và `eventTime`, còn giá nằm ở bảng tham chiếu thay đổi theo ngày. Join chỉ theo `productId` rồi lấy giá hiện tại sẽ tính sai doanh thu lịch sử. Hợp đồng có thể yêu cầu **as-of join**: chọn bản ghi giá có hiệu lực tại `eventTime` (dựa trên khoảng `validFrom`/`validTo` và chính sách đối với khoảng trống/chồng lấn).
+An order has `productId`, `quantity`, and `eventTime`, while prices reside in a reference table that changes daily. Joining only on `productId` and taking the current price miscalculates historical revenue. The contract may require an **as-of join**: selecting the price record effective at `eventTime` (based on `validFrom`/`validTo` intervals and rules for gaps/overlaps).
 
-Tương tự, tỷ giá, hệ số quy đổi quy cách đóng gói, mapping mã vùng và tên sản phẩm đều có thể thay đổi. Trong xử lý batch, dữ liệu tham chiếu nên được chốt ở phiên bản/snapshot xác định; trong streaming, cần quy định cách dùng dữ liệu cập nhật muộn và kết quả nào được tính lại.
+Likewise, exchange rates, packaging conversion factors, region code mappings, and product names can all evolve. In batch, reference data should be pinned to a known version/snapshot; in streaming, specify how late reference updates are handled and which results are recomputed.
 
-## 5. Thiết kế schema biểu đạt ý nghĩa
+## 5. Designing Schemas That Express Meaning
 
-Một bản ghi đo quãng đường có thể được mô tả với dữ liệu gốc và dạng chuẩn:
+A distance measurement record can carry both raw data and canonical form:
 
 ```json
 {
@@ -186,22 +186,22 @@ Một bản ghi đo quãng đường có thể được mô tả với dữ li�
 }
 ```
 
-Chuỗi số trong JSON dùng ở đây để giữ nguyên biểu diễn thập phân trên đường truyền theo hợp đồng của hệ thống; ứng dụng sẽ chuyển thành kiểu thập phân chính xác. Có thể dùng kiểu JSON number nếu toàn bộ chuỗi hệ thống cam kết không mất độ chính xác. `recordedAt` là thời điểm đo/ghi nhận theo hợp đồng, không mặc nhiên bằng thời điểm ingestion.
+Numeric strings in JSON are used here to preserve exact decimal representation over the wire per system contract; the application parses them into an exact decimal type. JSON numbers may be used if the entire toolchain guarantees zero precision loss. `recordedAt` is the measurement/recording time per contract, not automatically ingestion time.
 
-Một số nguyên tắc thiết kế:
+Key design principles:
 
-1. Đặt tên rõ đại lượng: `distanceMeters`, `durationMs`, `currencyCode`, `eventTimeUtc`; nếu tên đơn vị đã mang tính hợp đồng thì không tái sử dụng cùng tên cho đơn vị khác.
-2. Khai báo kiểu, phạm vi hợp lệ, ràng buộc giá trị thiếu và quy tắc sai số. `null` (chưa có số đo) khác `0` (số đo bằng không).
-3. Cung cấp `locale` khi đầu vào là chuỗi phụ thuộc định dạng; không gán locale cho các số/instant đã được mã hóa theo chuẩn độc lập locale nếu không cần.
-4. Định nghĩa khóa nghiệp vụ, danh mục mã, đơn vị chuẩn, quy tắc làm tròn, phiên bản schema và phạm vi hiệu lực.
-5. Giữ dấu vết nguồn đủ để giải thích hoặc tính lại kết quả; xử lý bản ghi không hợp lệ bằng kênh lỗi có lý do.
-6. Đối với dữ liệu liên tục, xác định timestamp sự kiện, chính sách sự kiện đến muộn, khả năng cập nhật lại đầu ra và vòng đời dữ liệu tham chiếu.
+1. Name quantities explicitly: `distanceMeters`, `durationMs`, `currencyCode`, `eventTimeUtc`; once a field name specifies a unit, never reuse that name for another unit.
+2. Declare types, valid ranges, missing-value constraints, and error rules. `null` (no measurement yet) differs from `0` (measured zero).
+3. Supply `locale` whenever input is a format-dependent string; do not attach a locale to numbers/instants already encoded in locale-independent formats unless needed.
+4. Define business keys, code catalogs, canonical units, rounding rules, schema versions, and validity scopes.
+5. Retain sufficient source lineage to explain or recompute results; route invalid records to a reason-tagged error channel.
+6. For continuous data, define event timestamps, late-event policies, output updateability, and reference data lifecycles.
 
-Schema tốt giúp phép tổng hợp **không phải tự đoán** mỗi bản ghi đến từ nguồn nào hay bản ghi nào đang dùng đơn vị khác.
+A sound schema spares aggregations from **guessing** which source a record came from or which unit it uses.
 
-## 6. Java: parse theo locale rồi chuẩn hóa đơn vị
+## 6. Java: Parse by Locale, Then Normalize Units
 
-Ví dụ Java 17 sau xử lý một danh sách hữu hạn. Giả định **đã có hợp đồng** rằng `rawValue` là số thập phân theo `localeTag`, `unit` chỉ nhận `m` hoặc `km`, số đo không âm, và đích chuẩn là mét.
+The Java 17 example below processes a finite list. It assumes a **verified contract** stating `rawValue` is a decimal string under `localeTag`, `unit` accepts only `m` or `km`, measurements are non-negative, and the canonical target is meters.
 
 ```java
 import java.math.BigDecimal;
@@ -274,18 +274,18 @@ class DistanceNormalizer {
 }
 ```
 
-Nếu hai đầu vào là:
+Given two inputs:
 
 ```text
 RawDistance("A", "1,234.50", "m",  "en-US")
 RawDistance("B", "1.234,50", "km", "de-DE")
 ```
 
-thì đầu ra tương ứng là `1234.50 m` và `1234500.00 m`. Chuỗi hiển thị khác nhau nhưng parser dùng đúng locale của từng nguồn; đơn vị khác nhau được đổi về cùng đại lượng trước khi cộng.
+the outputs are `1234.50 m` and `1234500.00 m`. Different display strings are parsed under each source's locale, and different units are converted to the same quantity before summation.
 
-**Giới hạn của ví dụ:** `DecimalFormat` và cấu hình locale của JDK có thể chấp nhận một số dạng phân nhóm chữ số không chặt như định dạng nguồn mong muốn. Kiểm tra `ParsePosition` giúp phát hiện phần thừa chưa parse, **không thay thế** việc kiểm chứng đầy đủ grammar đầu vào (dấu phân nhóm đúng vị trí, ký tự cho phép, số chữ số thập phân) theo hợp đồng. Với CSV/API thực tế, nên dùng schema nguồn có mẫu số đã xác nhận và bộ kiểm tra riêng trước bước parse; không chọn locale bằng suy đoán từ chuỗi. Ví dụ cũng chủ động ném lỗi để thấy bản ghi sai; pipeline thực tế có thể thu thập bản ghi lỗi vào dead-letter/quarantine và gắn lý do.
+**Example limitations:** `DecimalFormat` and JDK locale definitions can accept grouping patterns looser than a strict source format intends. Checking `ParsePosition` catches trailing unparsed text, yet **does not replace** full input grammar validation (grouping separator placement, permitted characters, decimal scale) per contract. In production CSV/API pipelines, validate against an explicit source schema and dedicated parser rules; never infer locale from string contents. This example throws exceptions directly to expose bad records; production pipelines typically route failed records to a dead-letter/quarantine sink with reason codes.
 
-Với dữ liệu **đã chuẩn hóa** cùng đại lượng và đơn vị, dùng `BigDecimal` để tổng hợp:
+Once data is **normalized** to the same quantity and unit, aggregate with `BigDecimal`:
 
 ```java
 import java.math.BigDecimal;
@@ -300,11 +300,11 @@ class DistanceAggregation {
 }
 ```
 
-Tổng của hai ví dụ là `1235734.50 m`. Nếu nguồn có khoảng cách không xác định, trường bị thiếu cần xử lý theo chính sách riêng; **không** tự biến thành `BigDecimal.ZERO` vì có thể làm sai ý nghĩa của thống kê.
+The sum of the two examples is `1235734.50 m`. If a source has unknown distances, missing values must follow a dedicated policy; **never** silently convert them to `BigDecimal.ZERO`, which distorts statistical meaning.
 
-### 6.1. Parse và format là hai chiều khác nhau
+### 6.1. Parsing and Formatting Are Two Separate Directions
 
-Khi xuất kết quả, sử dụng locale của người xem:
+When presenting results, apply the viewer's locale:
 
 ```java
 import java.math.BigDecimal;
@@ -321,11 +321,11 @@ class DistancePresenter {
 }
 ```
 
-Làm tròn hai chữ số trong code trên là **quy tắc trình bày minh họa**; số lưu nội bộ vẫn giữ độ chính xác của phép tính. Nếu cần làm tròn để ghi sổ hoặc quy đổi đơn vị có phép chia vô hạn chữ số, phải xác định `scale` và `RoundingMode` theo nghiệp vụ ngay trong hợp đồng.
+Rounding to two digits in the snippet above is an **illustrative presentation rule**; internally stored numbers keep calculation precision. When rounding is required for accounting or non-terminating unit conversions, specify `scale` and `RoundingMode` per business rules directly in the contract.
 
-## 7. Java: xác định ngữ nghĩa thời gian trước khi gom nhóm
+## 7. Java: Resolve Temporal Semantics Before Grouping
 
-Nếu nguồn gửi timestamp ISO-8601 có offset, Java có thể chuyển về `Instant`:
+When sources send ISO-8601 timestamps with offsets, Java converts them to `Instant`:
 
 ```java
 import java.time.Instant;
@@ -345,12 +345,12 @@ class BusinessTime {
 }
 ```
 
-Ví dụ cùng một `Instant` là `2026-11-29T02:00:00Z`: khi định dạng theo `Asia/Ho_Chi_Minh` sẽ là 09:00 cùng ngày. Với nguồn thời gian chỉ có giờ địa phương và không có offset, **không** gọi `Instant.parse` hay tự gắn `Z`. Phải biết vùng nguồn, giải quyết trường hợp giờ trùng/mất do DST, sau đó mới tạo `Instant`.
+For example, the `Instant` `2026-11-29T02:00:00Z` formats as 09:00 on the same date in `Asia/Ho_Chi_Minh`. When a source provides local wall time without an offset, **never** call `Instant.parse` or blindly append `Z`. Know the source time zone, handle DST gaps/overlaps, and only then construct an `Instant`.
 
-Trong xử lý Stream API, khóa nhóm theo ngày nghiệp vụ có thể là:
+With the Stream API, grouping by business date looks like:
 
 ```java
-// Với eventTime là Instant và zoneName do hợp đồng nguồn quy định:
+// Where eventTime is Instant and zoneName is defined by the source contract:
 // Map<LocalDate, Long> countByBusinessDate = events.stream()
 //     .collect(Collectors.groupingBy(
 //         event -> BusinessTime.businessDate(event.eventTime(), zoneName),
@@ -358,75 +358,75 @@ Trong xử lý Stream API, khóa nhóm theo ngày nghiệp vụ có thể là:
 //     ));
 ```
 
-Đây là mô hình hóa phép nhóm trên **tập hữu hạn**. Khi nguồn liên tục phát sinh sự kiện, việc chốt tổng theo ngày còn cần watermark/chính sách đến muộn và trạng thái cửa sổ; `java.util.stream.Stream` không cung cấp sẵn những bảo đảm ấy.
+This models grouping on a **finite collection**. When a source emits events continuously, finalizing daily totals also requires watermarks/late-data policies and window state; `java.util.stream.Stream` does not provide those guarantees built-in.
 
-## 8. Hậu quả trên các bước xử lý dữ liệu
+## 8. Consequences Across Pipeline Stages
 
-| Bước pipeline | Câu hỏi ngữ cảnh cần trả lời | Nếu bỏ qua |
+| Pipeline stage | Context questions to answer | If ignored |
 |---|---|---|
-| **Chuẩn hóa** | Chuỗi số/ngày dùng locale nào? Đổi về đơn vị nào? | Biến `1,234` thành sai độ lớn |
-| **Lọc** | Ngưỡng lọc dùng đơn vị gì và cùng thang đo với đầu vào chưa? | Loại nhầm bản ghi, ví dụ `30 °F` so với ngưỡng `20 °C` |
-| **Biến đổi** | Công thức có hệ số/độ lệch? Làm tròn ở đâu? | Sai phép đổi nhiệt độ, tỷ lệ hoặc tiền |
-| **Gom nhóm** | Mã/khóa có chuẩn hóa nhất quán? Ngày thuộc múi giờ nào? | Tách sai nhóm hoặc gộp hai đối tượng khác nhau |
-| **Join** | Hai phía có chung ID, đơn vị và phiên bản tham chiếu không? | Ghép sai giá/mã/trạng thái lịch sử |
-| **Tổng hợp** | Các giá trị có cùng đại lượng, đồng tiền và phạm vi hiệu lực? | Tổng hoặc trung bình không có nghĩa |
-| **Batch/streaming** | Cấu hình nguồn có thay đổi theo thời gian? Replay dùng phiên bản nào? | Kết quả khác khi chạy lại cùng dữ liệu |
-| **Phân tán** | Các nút có cùng locale, dữ liệu tham chiếu, quy tắc chuẩn hóa? | Cùng bản ghi cho kết quả khác ở các phân vùng |
+| **Normalize** | Which locale do number/date strings use? Which target unit? | Turns `1,234` into wrong magnitude |
+| **Filter** | Which unit and scale does the filter threshold use compared to inputs? | Drops valid records, e.g. `30 °F` vs. `20 °C` threshold |
+| **Transform** | Does the formula have a multiplier/offset? Where does rounding occur? | Wrong temperature, rate, or currency conversions |
+| **Group** | Are codes/keys normalized consistently? Which time zone defines days? | Splits groups erroneously or merges distinct entities |
+| **Join** | Do both sides share IDs, units, and reference versions? | Matches wrong historical prices/codes/states |
+| **Aggregate** | Do values share quantity, currency, and effective scope? | Meaningless sums or averages |
+| **Batch/streaming** | Did source configurations change over time? Which version does replay use? | Different results when re-running the same data |
+| **Distributed** | Do all nodes share locales, reference data, and normalization rules? | Same record produces different outcomes across partitions |
 
-Đặc biệt với **join và group**, nên chuyển các khóa về dạng chuẩn **trước khi phân vùng dữ liệu**. Nếu một phía dùng `customerId="abc"`, phía kia dùng `"ABC"` thì chỉ uppercase khi so sánh ở một số node có thể khiến dữ liệu bị chia sang các partition khác nhau. Tuy nhiên việc coi `abc` và `ABC` là cùng ID phải do **hợp đồng định danh** quy định.
+Especially for **join and group**, normalize keys to canonical form **before partitioning data**. If one side has `customerId="abc"` and the other has `"ABC"`, uppercasing only during comparison on some nodes can route them to different partitions. Whether `abc` and `ABC` represent the same ID must be governed by the **identity contract**.
 
-Khi xử lý phân tán, các nút cần cùng phiên bản schema, quy tắc thời gian, bảng mapping và tỷ giá tương ứng. Thay đổi bảng tham chiếu giữa chừng mà không có version có thể khiến một lô hoặc cửa sổ chứa hai cách diễn giải khác nhau. Kết quả aggregate nên ghi dấu phiên bản dữ liệu tham chiếu hoặc mốc hiệu lực nếu điều đó ảnh hưởng khả năng đối soát.
+In distributed processing, all nodes must run the same schema version, time rules, mapping tables, and exchange rates. Updating a reference table mid-run without versioning can mix two interpretations inside one batch or window. Aggregate outputs should tag reference versions or effective cutoffs whenever reconciliation depends on them.
 
-## 9. Mẫu hợp đồng dữ liệu có thể áp dụng
+## 9. An Enforceable Sample Data Contract
 
-Ví dụ một pipeline thống kê quãng đường giao hàng nhận số đo từ các nhà vận chuyển:
+Consider a delivery-distance reporting pipeline receiving measurements from carriers:
 
-| Thuộc tính | Hợp đồng minh họa |
+| Attribute | Illustrative contract |
 |---|---|
-| `sourceId` | Định danh hệ thống phát sinh, không rỗng |
-| `measurementId` | ID duy nhất theo nguồn, dùng phát hiện dữ liệu gửi lại |
-| `rawDistance` | Chuỗi thập phân, parse theo `sourceLocale` đã khai báo |
-| `sourceLocale` | Thẻ BCP 47 trong danh sách hỗ trợ; không suy từ nội dung chuỗi |
-| `sourceUnit` | Chỉ cho phép `m`/`km`; đơn vị chưa hỗ trợ phải báo lỗi |
-| `distanceMeters` | `BigDecimal`, không âm, tính từ số và đơn vị nguồn |
-| `eventTime` | Thời điểm có offset hoặc UTC, chuẩn hóa về `Instant` |
-| `businessZone` | Múi giờ IANA do hợp đồng nghiệp vụ xác định cho ngày giao hàng |
-| `schemaVersion` | Bắt buộc để áp dụng quy tắc parse và mapping đúng phiên bản |
-| Kết quả tổng hợp | Cộng `distanceMeters` theo khóa đối tượng, ngày nghiệp vụ đã xác định |
-| Lỗi dữ liệu | Quarantine kèm `sourceId`, ID, trường lỗi, lý do; không thay số lỗi bằng 0 |
-| Replay | Dùng lại quy tắc/schema tham chiếu tương thích; không đếm trùng theo ID |
+| `sourceId` | Originating system identifier, non-empty |
+| `measurementId` | Unique ID per source, used to detect redeliveries |
+| `rawDistance` | Decimal string, parsed per declared `sourceLocale` |
+| `sourceLocale` | Supported BCP 47 tag; never inferred from string content |
+| `sourceUnit` | Only `m` or `km` allowed; unsupported units must error |
+| `distanceMeters` | Non-negative `BigDecimal`, derived from source number and unit |
+| `eventTime` | Timestamp with offset or UTC, normalized to `Instant` |
+| `businessZone` | IANA time zone designated by business contract for delivery day |
+| `schemaVersion` | Required to apply version-matched parsing and mapping rules |
+| Aggregation output | Sum `distanceMeters` by entity key and defined business date |
+| Data errors | Quarantine with `sourceId`, ID, failing field, reason; never turn bad numbers into 0 |
+| Replay | Reuse compatible reference schemas/rules; avoid double-counting by ID |
 
-Một sự kiện bị từ chối vì đơn vị không xác định nên có cách **xử lý nghiệp vụ được phê duyệt**: nguồn sửa lại bản ghi, chờ bảng mapping, hoặc loại khỏi thống kê và báo số lượng bị loại. Không được âm thầm bỏ đơn vị rồi tiếp tục cộng.
+A record rejected for an unknown unit should follow an **approved business workflow**: source corrects the record, wait for mapping table update, or exclude from stats and report exclusion counts. Never silently drop the unit and keep summing.
 
-## 10. Cách kiểm chứng mô hình và phép xử lý
+## 10. How to Verify the Model and Processing Logic
 
-Một bộ kiểm thử tốt cần tạo dữ liệu có cùng độ lớn nhưng **khác biểu diễn**, và dữ liệu có cùng biểu diễn nhưng **khác ý nghĩa**.
+A strong test suite crafts inputs with the same magnitude but **different representations**, and inputs with the same representation but **different meanings**.
 
-| Phép thử | Dữ liệu minh họa | Kết quả kỳ vọng |
+| Test | Illustrative input | Expected result |
 |---|---|---|
-| Locale | `1,234.50` en-US và `1.234,50` de-DE | Parse ra cùng số 1234,50 |
-| Nhập mơ hồ | `1,234` không có locale | Từ chối/yêu cầu metadata; không tự đoán |
-| Đơn vị tương thích | `1500 m` và `1.5 km` | Chuẩn hóa bằng nhau |
-| Thứ nguyên | `2 kg` + `3 m` | Báo lỗi phép cộng không hợp lệ |
-| Thang nhiệt độ | `0 °C` và `32 °F` | Quy đổi ra cùng nhiệt độ tuyệt đối |
-| Tỷ lệ | `12.5%` với kiểu `percent` | Chuẩn nội bộ 0,125 nếu hợp đồng dùng miền 0..1 |
-| Thời gian | `09:00+07:00` và `02:00Z` cùng ngày | Cùng `Instant` |
-| Ngày kinh doanh | Event gần ranh giới UTC ở hai vùng | Ngày được tính theo `businessZone` đã công bố |
-| Unicode | Chuỗi dựng sẵn và dạng tổ hợp tương đương | So sánh đúng theo normalization đã chọn |
-| Join giá lịch sử | Cùng SKU, giá thay đổi theo ngày | Lấy bản ghi giá đúng thời điểm có hiệu lực |
-| Replay | Chạy lại cùng nguồn với cùng phiên bản schema/tham chiếu | Kết quả ổn định, không cộng trùng |
-| Sai dữ liệu | Chuỗi số thừa ký tự, unit lạ, locale thiếu | Phát hiện lỗi, lưu lý do và đo tỷ lệ lỗi |
+| Locale | `1,234.50` en-US and `1.234,50` de-DE | Parse to the same number 1234.50 |
+| Ambiguous input | `1,234` with no locale | Reject/require metadata; never guess |
+| Compatible units | `1500 m` and `1.5 km` | Normalize to equal values |
+| Dimensionality | `2 kg` + `3 m` | Raise invalid-operation error |
+| Temperature scale | `0 °C` and `32 °F` | Convert to identical absolute temperature |
+| Ratio | `12.5%` with type `percent` | Canonical 0.125 if contract uses [0,1] |
+| Time | `09:00+07:00` and `02:00Z` same day | Same `Instant` |
+| Business day | Events near UTC midnight in two zones | Date calculated in published `businessZone` |
+| Unicode | Precomposed vs. combining character forms | Compare cleanly per chosen normalization |
+| Historical price join | Same SKU, daily price changes | Select price effective at event timestamp |
+| Replay | Re-run same source with same schema/reference versions | Stable results, no double-counting |
+| Invalid data | Trailing characters, unknown unit, missing locale | Detect errors, log reasons, measure error rates |
 
-Các phép kiểm chứng phải thực hiện cả ở **ranh giới** (giờ cuối ngày, sát đầu cửa sổ, số rất lớn, số có nhiều chữ số thập phân, chuỗi Unicode tổ hợp). Khi đổi thư viện parse hoặc phiên bản JDK, nên chạy lại các test locale vì dữ liệu locale/CLDR và hành vi định dạng có thể thay đổi theo môi trường.
+Verify **boundary conditions** too (end of day, start of window, very large numbers, high decimal precision, combining Unicode sequences). Whenever upgrading parsing libraries or JDK versions, re-run locale tests because CLDR locale data and formatting behaviors can shift across environments.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `1500` và `1.5` có thể chỉ cùng một khoảng cách, nhưng cộng trực tiếp hai số đó là sai?
-2. Hợp đồng cần những trường nào để hiểu đúng chuỗi `1.234,50` và chuyển sang `BigDecimal`?
-3. Lý do gì khiến tổng `100 USD + 100 VND` không có ý nghĩa nếu chưa xác định đồng tiền đích và tỷ giá?
-4. Khi nào nên dùng `Instant`, khi nào nên dùng `LocalDate` cho trường ngày trong dữ liệu nghiệp vụ?
-5. Tại sao join bảng giá theo `productId` không đủ nếu bảng giá thay đổi theo thời gian?
-6. Có nên bỏ dấu tiếng Việt hoặc viết hoa mọi tên khách hàng để “chữa” lỗi join không? Điều kiện nào cho phép chuẩn hóa khóa?
-7. Nếu hai worker trên các máy khác nhau diễn giải locale hoặc tỷ giá khác nhau, kết quả tổng hợp có thể sai theo cách nào?
+1. Why can `1500` and `1.5` represent the exact same distance, yet adding those two numbers directly is wrong?
+2. Which fields must a contract declare to parse `1.234,50` accurately into a `BigDecimal`?
+3. Why is `100 USD + 100 VND` meaningless without specifying a target currency and exchange rate?
+4. When should a business date field use `Instant` versus `LocalDate`?
+5. Why is joining a price table on `productId` alone insufficient if prices change over time?
+6. Should you strip Vietnamese diacritics or uppercase all customer names to "fix" join mismatches? When is key normalization permitted?
+7. If two workers on separate machines interpret locales or exchange rates differently, how can aggregated results fail?
 
-**Nguyên tắc cốt lõi:** chỉ xử lý số sau khi đã biết số đó **đo cái gì**, **bằng đơn vị nào**, **được viết theo quy ước nào** và **có hiệu lực trong bối cảnh nào**. Khi mô hình ghi rõ những điều này, pipeline mới có thể lọc, chuyển đổi, join và tổng hợp nhất quán, đồng thời tái chạy và giải thích kết quả.
+**Core principle:** process numbers only after knowing **what they measure**, **in what unit**, **under which formatting convention**, and **in which effective context**. Only when the model specifies these explicitly can a pipeline filter, convert, join, and aggregate consistently while remaining reproducible and explainable.

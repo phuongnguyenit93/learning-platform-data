@@ -1,36 +1,36 @@
-# Kiểm tra phụ thuộc trực tiếp và phụ thuộc bắc cầu từ máy sạch
+# Verifying Direct and Transitive Dependencies from a Clean Machine
 
-> **Chương:** Maven client  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, tích hợp CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Maven client  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learning to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in the build/release chain, covering hosted/proxy/group repositories, Maven, npm, Docker registries, retention policies, access control, CI/CD integration, backups, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phụ thuộc trực tiếp** (direct dependency) và **phụ thuộc bắc cầu** (transitive dependency) trong đồ thị Maven.
-2. Giải thích vì sao dự án build được trên laptop nhưng có thể thất bại khi chạy bằng **máy sạch**.
-3. Cấu hình Maven client tải dependency, parent POM và plugin qua **Nexus Maven group**.
-4. Chạy `dependency:tree`, `dependency:resolve`, `clean verify` với **local Maven repository tách biệt, ban đầu rỗng**, rồi xác minh kết quả.
-5. Phân tích version conflict, scope, exclusions, dependency management, snapshot, mirror, lỗi 401/403/404 và cache; thiết kế một kiểm thử có thể lặp lại trong CI.
+1. Distinguish **direct dependencies** and **transitive dependencies** in a Maven dependency graph.
+2. Explain why a project builds on a developer's laptop yet fails when run on a **clean machine**.
+3. Configure the Maven client to download dependencies, parent POMs, and plugins through a **Nexus Maven group**.
+4. Run `dependency:tree`, `dependency:resolve`, and `clean verify` with an **isolated, initially empty local Maven repository**, and verify the results.
+5. Analyze version conflicts, scopes, exclusions, dependency management, snapshots, mirrors, 401/403/404 errors, and caching; design a repeatable test in CI.
 
-## 1. Phụ thuộc trực tiếp và bắc cầu là gì?
+## 1. What Are Direct and Transitive Dependencies?
 
-Trong Maven, dự án khai báo những thư viện cần dùng trong phần `<dependencies>` của `pom.xml`. Đây là các **phụ thuộc trực tiếp**. Mỗi thư viện thường có POM riêng; các thư viện được khai báo trong POM của dependency lại có thể dẫn đến **phụ thuộc bắc cầu**. Maven dựng đồ thị phụ thuộc và áp dụng quy tắc scope, optional, exclusion, dependency management và chọn phiên bản.
+In Maven, a project declares the libraries it requires inside `<dependencies>` in `pom.xml`. These are **direct dependencies**. Each library typically has its own POM; libraries declared in a dependency's POM can bring in **transitive dependencies**. Maven constructs a dependency graph and applies rules for scope, optionality, exclusions, dependency management, and version mediation.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- `com.example:order-service:1.0.0` khai báo trực tiếp `com.example:checkout-client:2.1.0`.
-- `checkout-client` khai báo tiếp `com.example:shared-model:1.3.0`.
-- `order-service` cũng khai báo trực tiếp `org.slf4j:slf4j-api:2.0.12`.
+- `com.example:order-service:1.0.0` directly declares `com.example:checkout-client:2.1.0`.
+- `checkout-client` in turn declares `com.example:shared-model:1.3.0`.
+- `order-service` also directly declares `org.slf4j:slf4j-api:2.0.12`.
 
 ~~~mermaid
 flowchart TD
-    A["order-service:1.0.0"] -->|"Trực tiếp"| B["checkout-client:2.1.0"]
-    A -->|"Trực tiếp"| D["slf4j-api:2.0.12"]
-    B -->|"Bắc cầu"| C["shared-model:1.3.0"]
+    A["order-service:1.0.0"] -->|"Direct"| B["checkout-client:2.1.0"]
+    A -->|"Direct"| D["slf4j-api:2.0.12"]
+    B -->|"Transitive"| C["shared-model:1.3.0"]
 ~~~
 
-Trong `order-service/pom.xml`, đoạn khai báo có thể là:
+In `order-service/pom.xml`, the declaration may look like:
 
 ~~~xml
 <dependencies>
@@ -47,20 +47,20 @@ Trong `order-service/pom.xml`, đoạn khai báo có thể là:
 </dependencies>
 ~~~
 
-Các tọa độ `com.example` chỉ là dữ liệu minh họa; muốn thực hành thật, hãy publish POM/JAR tương ứng lên repository được phép sử dụng.
+The `com.example` coordinates are illustrative only; to practice for real, publish the corresponding POMs/JARs to an authorized repository.
 
-| Nhóm | Nguồn khai báo | Vai trò trong graph |
+| Category | Declaration Source | Role in the Graph |
 | --- | --- | --- |
-| **Trực tiếp** | POM hiệu lực của ứng dụng, bao gồm dependency kế thừa/cấu hình profile có hiệu lực | Dự án yêu cầu thư viện |
-| **Bắc cầu** | POM của dependency trên đường đi mà Maven xét tới | Thư viện đến gián tiếp |
-| **Parent POM, BOM** | `<parent>`, `<dependencyManagement>`, BOM import | Maven cần tải POM để xác định cấu hình/phiên bản; BOM không tự thêm mọi dependency vào classpath |
-| **Build plugin** | `<build><plugins>` và lifecycle | Maven phải resolve plugin cùng dependency của plugin, nhưng chúng không phải dependency ứng dụng thông thường |
+| **Direct** | Application's effective POM, including inherited dependencies or active profile configs | Library requested by the project |
+| **Transitive** | POMs of dependencies along paths traversed by Maven | Library brought in indirectly |
+| **Parent POM, BOM** | `<parent>`, `<dependencyManagement>`, BOM import | Maven must download the POM to determine config/versions; a BOM does not automatically add every dependency to the classpath |
+| **Build plugin** | `<build><plugins>` and lifecycle | Maven must resolve plugins and plugin dependencies, though they are not normal application dependencies |
 
-Một thư viện có thể xuất hiện trong graph ở nhiều nhánh. Maven chọn phiên bản có hiệu lực theo quy tắc của nó; vì vậy **không phải mọi phiên bản được đề cập trong POM nguồn đều có mặt trong classpath cuối**.
+A library can appear in multiple branches of the graph. Maven selects an effective version according to its rules; therefore, **not every version mentioned in source POMs is present on the final classpath**.
 
-### Đọc cây phụ thuộc
+### Reading a Dependency Tree
 
-Một kết quả `dependency:tree` minh họa:
+An illustrative `dependency:tree` output:
 
 ~~~text
 [INFO] com.example:order-service:jar:1.0.0
@@ -69,63 +69,63 @@ Một kết quả `dependency:tree` minh họa:
 [INFO] \- org.slf4j:slf4j-api:jar:2.0.12:compile
 ~~~
 
-- Hai dòng ngay bên dưới root (`checkout-client`, `slf4j-api`) là dependency trực tiếp.
-- `shared-model` ở nhánh con của `checkout-client` là dependency bắc cầu với `order-service`.
-- `compile` là scope hiệu lực trong đồ thị; Maven có thể tính scope khác với khai báo gốc của nhánh.
+- The two lines immediately below the root (`checkout-client`, `slf4j-api`) are direct dependencies.
+- `shared-model` under the `checkout-client` branch is a transitive dependency for `order-service`.
+- `compile` is the effective scope in the graph; Maven may compute a different scope than originally declared in the branch.
 
-**Cây dependency giúp nhìn đồ thị Maven đã tính**, nhưng để biết từng JAR/POM thật sự có thể tải từ Nexus, phải kết hợp kiểm tra từ một local repository rỗng và quan sát nguồn tải.
+**The dependency tree shows the graph Maven calculated**, but to know whether each JAR/POM can actually be downloaded from Nexus, you must pair it with a test from an empty local repository and inspect download sources.
 
-## 2. Vì sao cần thử trên máy sạch?
+## 2. Why Test on a Clean Machine?
 
-Maven mặc định cache artifact, plugin, POM và metadata trong `~/.m2/repository`. Cache giúp build nhanh nhưng có thể **che giấu việc artifact chưa xuất hiện trên Nexus**.
+By default, Maven caches artifacts, plugins, POMs, and metadata in `~/.m2/repository`. Caching speeds up builds but can **mask the fact that an artifact is not actually in Nexus**.
 
-Ví dụ, người phát triển chạy `mvn install` cho `checkout-client` trên máy mình. Artifact được đưa vào local Maven repository và `order-service` có thể compile dù `checkout-client` hoặc dependency bắc cầu `shared-model` chưa được publish đúng lên Nexus. Trên một CI runner mới, lệnh tương tự lại báo `Could not find artifact`.
+For example, a developer runs `mvn install` for `checkout-client` locally. The artifact lands in the local Maven repository, so `order-service` compiles even if `checkout-client` or its transitive dependency `shared-model` was never properly published to Nexus. On a fresh CI runner, the same command fails with `Could not find artifact`.
 
-Còn những nguồn khác có thể khiến kết quả giữa hai máy không giống nhau:
+Other factors can also cause two machines to produce different results:
 
-- Máy cũ có `settings.xml`, mirror, profile hoặc credentials khác.
-- Máy cũ đang dùng bản `-SNAPSHOT` đã cache, trong khi metadata trên Nexus đã thay đổi.
-- Một parent POM, BOM hay plugin chỉ có trong cache hoặc được tải trực tiếp từ Internet.
-- Maven/JDK khác phiên bản, profile khác hoạt động hoặc nguồn dependency có version range.
-- Build dùng `systemPath`, file cục bộ, công cụ bên ngoài hoặc artifact do reactor vừa build, chưa từng publish.
+- The older machine has a different `settings.xml`, mirror, profile, or credentials.
+- The older machine is using a cached `-SNAPSHOT` build while metadata on Nexus has changed.
+- A parent POM, BOM, or plugin exists only in local cache or was downloaded directly from the Internet.
+- Maven/JDK versions differ, different profiles are active, or dependency sources use version ranges.
+- The build uses `systemPath`, local files, external tools, or an artifact built in the reactor that was never published.
 
-| Mức kiểm tra | Điều kiện | Giá trị |
+| Verification Level | Condition | Value |
 | --- | --- | --- |
-| **Local repository cô lập** | `-Dmaven.repo.local` trỏ tới thư mục mới, rỗng | Phát hiện vấn đề bị local cache che khuất |
-| **Runner/container mới** | Image chuẩn hóa JDK/Maven; không gắn cache cũ | Phát hiện khác biệt môi trường và cấu hình |
-| **Chỉ cho phép kết nối Maven qua Nexus** | Mirror và network policy theo thiết kế | Xác nhận Nexus cung cấp được các package/plugin mà build cần |
+| **Isolated local repository** | `-Dmaven.repo.local` pointing to a new, empty directory | Detects issues hidden by local cache |
+| **Fresh runner/container** | Standardized JDK/Maven image; no old cache mounted | Detects environment and configuration differences |
+| **Maven traffic restricted to Nexus** | Mirror and network policy per design | Confirms Nexus supplies the packages/plugins needed by the build |
 
-Để có phép thử sạch, **không cần xóa `~/.m2` trên máy thật**. Một thư mục Maven local mới cho mỗi lần kiểm tra vừa an toàn vừa dễ tái hiện.
+For a clean test, **you do not need to delete `~/.m2` on your machine**. Creating a fresh local Maven directory per test is both safe and reproducible.
 
-## 3. Nexus phục vụ dependency như thế nào?
+## 3. How Does Nexus Serve Dependencies?
 
-Với module Sonatype Nexus Repository, mô hình Maven thường gồm:
+In the Sonatype Nexus Repository module, a typical Maven layout consists of:
 
-| Repository ví dụ | Format/type | Mục đích |
+| Example Repository | Format/Type | Purpose |
 | --- | --- | --- |
-| `maven-releases` | `maven2 + hosted` | CI publish JAR/POM bản release nội bộ |
-| `maven-snapshots` | `maven2 + hosted` | Publish bản phát triển có hậu tố `-SNAPSHOT` |
-| `maven-central-proxy` | `maven2 + proxy` | Tải/cache dependency từ Maven Central |
-| `maven-public` | `maven2 + group` | Một URL để Maven đọc từ các hosted/proxy thành viên |
+| `maven-releases` | `maven2 + hosted` | CI publishes internal release JARs/POMs |
+| `maven-snapshots` | `maven2 + hosted` | Publishes development builds with `-SNAPSHOT` suffix |
+| `maven-central-proxy` | `maven2 + proxy` | Downloads/caches dependencies from Maven Central |
+| `maven-public` | `maven2 + group` | Single URL for Maven to read across hosted/proxy members |
 
 ~~~mermaid
 flowchart LR
     CI["CI publish"] -->|"deploy"| H["Maven hosted"]
-    DEV["Máy sạch / CI consumer"] -->|"resolve"| G["Maven group"]
+    DEV["Clean machine / CI consumer"] -->|"resolve"| G["Maven group"]
     G --> H
     G --> P["Maven proxy"]
     P --> UP["Maven Central upstream"]
 ~~~
 
-**Publish** vào hosted, còn **resolve** thường qua group. Group không tạo một bản sao riêng vĩnh viễn của mọi gói từ các member.
+**Publish** to hosted; **resolve** typically through the group. The group does not create a separate permanent copy of every package from its members.
 
-Trước khi thử, kiểm tra rằng group có các hosted và proxy cần thiết; artifact nội bộ **và POM của nó** đã được publish; các thư viện bắc cầu cũng tồn tại ở một nguồn thích hợp; snapshot được cho phép khi cần. Tên repository ở bảng chỉ là quy ước ví dụ.
+Before testing, verify that the group contains the needed hosted and proxy repositories; internal artifacts **and their POMs** are published; transitive libraries exist in an authorized source; and snapshots are enabled when needed. Repository names in the table are illustrative conventions only.
 
-Đôi khi một artifact tồn tại trong `maven-releases` nhưng Maven vẫn không tải được qua `maven-public` vì group chưa chứa hosted ấy hoặc tài khoản không có quyền đọc. Lỗi này chỉ xuất hiện rõ khi loại bỏ local cache.
+Sometimes an artifact exists in `maven-releases` yet Maven still fails to download it through `maven-public` because the group does not include that hosted repo or the account lacks read permission. This error only surfaces clearly when local cache is excluded.
 
-## 4. Cấu hình `settings.xml` để Maven tải qua Nexus
+## 4. Configuring `settings.xml` to Route Maven Through Nexus
 
-Maven có thể lấy repository definitions từ POM, parent, profile, `settings.xml` và Super POM. Để một phép thử thực sự đánh giá **khả năng cấp dependency của Nexus**, dùng mirror thích hợp trong `settings.xml` của runner.
+Maven can inherit repository definitions from the POM, parent POM, profiles, `settings.xml`, and Super POM. For a test that genuinely evaluates **Nexus's ability to supply dependencies**, configure an appropriate mirror in the runner's `settings.xml`.
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -146,33 +146,33 @@ Maven có thể lấy repository definitions từ POM, parent, profile, `setting
 </settings>
 ~~~
 
-- `mirrorOf=*` hướng các Maven repository phù hợp qua mirror Nexus; trong bài thử, mục tiêu là tránh phụ thuộc trực tiếp vào registry ngoài.
-- `id=nexus-public` là ID mirror; đoạn `<server>` dùng **cùng ID** để Maven chọn credentials.
-- URL trên là địa chỉ minh họa; phải thay bằng Maven group thật, đúng TLS và quyền đọc.
-- Các chuỗi `CI_READ_...` là **placeholder**. Không commit secret thật vào Git; CI nên tạo settings từ secret manager hoặc cơ chế credential được duyệt.
-- Nếu group cho phép tải ẩn danh, có thể bỏ đoạn `servers`.
+- `mirrorOf=*` routes matching Maven repositories through the Nexus mirror; in this test, the goal is to avoid direct dependence on external registries.
+- `id=nexus-public` is the mirror ID; the `<server>` block uses the **same ID** so Maven selects the right credentials.
+- The URL above is illustrative; replace it with your real Maven group, valid TLS, and read permissions.
+- `CI_READ_...` strings are **placeholders**. Never commit real secrets to Git; CI should generate settings from a secret manager or approved credential mechanism.
+- If the group permits anonymous downloads, `<servers>` may be omitted.
 
-Với tổ chức có nhiều repository/mirror ngoại lệ, cần kiểm tra `mirrorOf` thực tế. Để xác nhận nguồn tải, xem log Maven có `Downloading from nexus-public: ...` hay không, đồng thời có thể dùng chính sách mạng để chặn tải trực tiếp từ ngoài Nexus.
+In organizations with multiple repository/mirror exceptions, inspect the effective `mirrorOf`. To confirm the download source, check Maven logs for `Downloading from nexus-public: ...`, and apply network policies to block direct downloads outside Nexus.
 
-### Các nơi cấu hình thường nhầm lẫn
+### Commonly Confused Configuration Places
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 | --- | --- |
-| `pom.xml <dependencies>` | Khai báo dependency trực tiếp của module |
-| `pom.xml <dependencyManagement>` | Quy định version/scope/exclusion theo cơ chế Maven; BOM không tự đưa mọi dependency vào classpath |
-| `pom.xml <repositories>` | Nguồn tải dependency, có thể được mirror override |
-| `pom.xml <pluginRepositories>` | Nguồn tải plugin |
-| `pom.xml <distributionManagement>` | Đích **publish/deploy** artifact lên hosted |
-| `settings.xml <mirrors>` | Chuyển yêu cầu tải qua endpoint Maven phù hợp |
-| `settings.xml <servers>` | Credentials theo ID repository hoặc mirror |
+| `pom.xml <dependencies>` | Declares direct dependencies of the module |
+| `pom.xml <dependencyManagement>` | Governs version/scope/exclusions per Maven rules; BOMs do not add all dependencies to the classpath automatically |
+| `pom.xml <repositories>` | Dependency download sources, which can be overridden by a mirror |
+| `pom.xml <pluginRepositories>` | Plugin download sources |
+| `pom.xml <distributionManagement>` | Target to **publish/deploy** artifacts to hosted |
+| `settings.xml <mirrors>` | Redirects download requests through the matching Maven endpoint |
+| `settings.xml <servers>` | Credentials keyed by repository or mirror ID |
 
-**Plugin cũng quan trọng:** `mvn dependency:tree` cần Maven Dependency Plugin; `mvn clean verify` có thể cần compiler, surefire, jar và các plugin khác. Nếu plugin không tải được từ Nexus group, một máy sạch sẽ thất bại trước khi kịp in ra cây phụ thuộc dự án. Đây là lỗi phân phối artifact cần được điều tra, không phải dấu hiệu chắc chắn rằng dependency ứng dụng bị thiếu.
+**Plugins also matter:** `mvn dependency:tree` needs the Maven Dependency Plugin; `mvn clean verify` may need compiler, surefire, jar, and other plugins. If a plugin cannot be downloaded from the Nexus group, a clean machine will fail before printing the project's dependency tree. That is an artifact distribution error to investigate, not definitive proof that an application dependency is missing.
 
-## 5. Thực hành trên Linux/macOS: cô lập local repository và kiểm tra toàn diện
+## 5. Practice on Linux/macOS: Isolating the Local Repository and Running Full Checks
 
-Các lệnh sau chạy ở thư mục dự án có `pom.xml`. Tên file, đường dẫn settings và URL chỉ là ví dụ; yêu cầu máy có JDK/Maven phù hợp, quyền đọc group Nexus và mạng kết nối được endpoint.
+Run the following commands in the project directory containing `pom.xml`. Filenames, settings paths, and URLs are examples; the machine requires a compatible JDK/Maven, read access to the Nexus group, and network connectivity to the endpoint.
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
 ~~~bash
 mvn -version
@@ -185,9 +185,9 @@ mkdir -p "$LOCAL_REPO"
 printf 'Local Maven repository: %s\n' "$LOCAL_REPO"
 ~~~
 
-Dùng **cùng** `LOCAL_REPO` mới trong toàn bộ lượt kiểm tra để phân biệt lỗi tải lần đầu với lỗi build sau khi download; khi muốn lặp một phép kiểm tra **hoàn toàn mới**, hãy tạo một `CHECK_ROOT` khác. Không xóa cache Maven cá nhân để thử nghiệm.
+Use the **same** new `LOCAL_REPO` across the entire verification run to distinguish initial download errors from post-download build errors; when you want to repeat a **completely fresh** test, create a new `CHECK_ROOT`. Do not delete your personal Maven cache for testing.
 
-### 5.2. In dependency tree
+### 5.2. Print the Dependency Tree
 
 ~~~bash
 mvn -B -ntp -U \
@@ -198,18 +198,18 @@ mvn -B -ntp -U \
   -DoutputFile="$CHECK_ROOT/dependency-tree.txt"
 ~~~
 
-Ý nghĩa:
+Explanation:
 
-- `-B`: batch mode, `-ntp`: giảm output tiến trình tải cho CI.
-- `-U`: yêu cầu Maven cập nhật kiểm tra snapshot/một số trạng thái cache khi phù hợp. Với repository rỗng, đa số artifact cần tải mới.
-- `-s`: Maven settings dùng mirror Nexus.
-- `-Dmaven.repo.local`: cache cô lập, ban đầu rỗng.
-- `maven-dependency-plugin:3.7.1:tree`: gọi phiên bản plugin được cố định để phép thử ổn định; tổ chức có thể chọn phiên bản chuẩn khác.
-- `-DoutputFile`: xuất cây ra tệp để đối chiếu và lưu làm chứng cứ CI.
+- `-B`: batch mode; `-ntp`: reduces download progress output for CI.
+- `-U`: asks Maven to check for snapshot updates/certain cached states where applicable. With an empty repository, most artifacts must be freshly downloaded.
+- `-s`: Maven settings configured with the Nexus mirror.
+- `-Dmaven.repo.local`: isolated cache, initially empty.
+- `maven-dependency-plugin:3.7.1:tree`: invokes a pinned plugin version for stable testing; organizations may standardize on another version.
+- `-DoutputFile`: writes the tree to a file for inspection and archiving as CI evidence.
 
-Kiểm tra cây của **từng module cần đánh giá**, đặc biệt ở dự án multi-module. Parent/BOM, profile và scopes có thể khiến một artifact có mặt ở module này nhưng vắng mặt ở module khác.
+Inspect the tree for **every module under evaluation**, especially in multi-module projects. Parents/BOMs, profiles, and scopes can cause an artifact to appear in one module while being absent from another.
 
-Để xem cụ thể những đường kéo `shared-model` vào graph:
+To trace specific paths pulling `shared-model` into the graph:
 
 ~~~bash
 mvn -B -ntp \
@@ -219,9 +219,9 @@ mvn -B -ntp \
   -Dincludes=com.example:shared-model
 ~~~
 
-Output lọc giúp truy vết nguồn bắc cầu. Nó không thay thế output toàn bộ graph đã lưu trước đó.
+Filtered output helps trace transitive origins. It does not replace the full graph saved earlier.
 
-### 5.3. Resolve thực tế các dependency
+### 5.3. Actually Resolve Dependencies
 
 ~~~bash
 mvn -B -ntp \
@@ -230,9 +230,9 @@ mvn -B -ntp \
   org.apache.maven.plugins:maven-dependency-plugin:3.7.1:resolve
 ~~~
 
-Goal `resolve` kiểm tra khả năng phân giải artifact dependency của dự án theo hành vi/scope plugin. Nếu POM của một dependency khai báo một JAR bắc cầu chưa tồn tại trên các repository được phép, Maven có thể lỗi `Could not resolve dependencies`.
+The `resolve` goal tests resolving the project's dependency artifacts according to plugin behavior/scope. If a dependency's POM declares a transitive JAR missing from permitted repositories, Maven fails with `Could not resolve dependencies`.
 
-Ví dụ lọc chỉ dependency phục vụ runtime theo tính năng của plugin:
+Example filtering for runtime-scoped dependencies per plugin capabilities:
 
 ~~~bash
 mvn -B -ntp \
@@ -242,9 +242,9 @@ mvn -B -ntp \
   -DincludeScope=runtime
 ~~~
 
-Chỉ lọc runtime không chứng minh các dependency `test`, `provided` hoặc build plugin đều đã được kiểm tra. Muốn xác minh toàn bộ chu trình build cần chạy bước tiếp theo.
+Filtering to runtime alone does not prove `test`, `provided`, or build plugin dependencies were checked. To verify the full build lifecycle, run the next step.
 
-### 5.4. Build, test và xác minh vòng đời
+### 5.4. Build, Test, and Lifecycle Verification
 
 ~~~bash
 mvn -B -ntp \
@@ -253,20 +253,20 @@ mvn -B -ntp \
   clean verify
 ~~~
 
-`clean verify` buộc Maven dùng plugin và dependency phục vụ lifecycle đã cấu hình. Thành công của `dependency:tree` nhưng thất bại ở `verify` có thể chỉ ra thiếu plugin, dependency test, annotation processor, lỗi compiler/JDK hoặc lỗi test thực tế.
+`clean verify` forces Maven to use plugins and dependencies for the configured lifecycle. Succeeding at `dependency:tree` yet failing at `verify` can indicate a missing plugin, test dependency, annotation processor, compiler/JDK mismatch, or an actual test failure.
 
-Chỉ xem `BUILD SUCCESS` là bằng chứng những goal **được dự án cấu hình** đã chạy thành công; nếu test bị skip hoặc integration test không nối vào lifecycle, kết luận phải ghi rõ.
+Treat `BUILD SUCCESS` only as evidence that the goals **configured by the project** succeeded; if tests were skipped or integration tests are unbound from the lifecycle, state that explicitly in conclusions.
 
-### 5.5. Đọc log và nội dung local repository
+### 5.5. Reading Logs and Local Repository Contents
 
-Khi Nexus mirror hoạt động, Maven có thể in:
+When the Nexus mirror works, Maven prints lines like:
 
 ~~~text
 Downloading from nexus-public: https://nexus.example.com/repository/maven-public/...
 Downloaded from nexus-public: https://nexus.example.com/repository/maven-public/...
 ~~~
 
-Kết hợp log, local repo mới và graph để xác nhận cả artifact **trực tiếp lẫn bắc cầu** đã được tải từ đúng nguồn. Ví dụ local repo sau khi thành công:
+Combine logs, the fresh local repo, and the graph to verify that both **direct and transitive** artifacts downloaded from the intended source. Example local repo after success:
 
 ~~~text
 <LOCAL_REPO>/
@@ -278,13 +278,13 @@ Kết hợp log, local repo mới và graph để xác nhận cả artifact **tr
     shared-model-1.3.0.jar
 ~~~
 
-Đường dẫn này giả định packaging JAR thông thường và các artifact ví dụ đã tồn tại; một dependency kiểu POM, BOM hoặc plugin có thể khác. Maven có thể tạo thêm file metadata như `_remote.repositories` hoặc `.lastUpdated`. Đọc khi điều tra nhưng **không sửa thủ công** chúng để điều khiển resolver.
+These paths assume normal JAR packaging and existing example artifacts; POM, BOM, or plugin dependencies may differ. Maven may create metadata files such as `_remote.repositories` or `.lastUpdated`. Inspect them during troubleshooting, but **do not edit them manually** to manipulate the resolver.
 
-Khi báo cáo, cần ghi cả **Maven/JDK version**, `settings.xml` đang dùng (đã xóa bí mật), repository URL, timestamp, GAV thiếu, error message và artifact checksum khi quy trình yêu cầu.
+When reporting, record the **Maven/JDK version**, the `settings.xml` used (with secrets redacted), repository URL, timestamp, missing GAV, error message, and artifact checksums when required by process.
 
-### 5.6. Cách tạo local repository mới trên Windows PowerShell
+### 5.6. Creating a Fresh Local Repository on Windows PowerShell
 
-Trên Windows, cũng có thể tạo đường dẫn kiểm tra mới mà không xóa cache người dùng:
+On Windows, you can likewise create a fresh test path without deleting the user's cache:
 
 ~~~powershell
 mvn -version
@@ -298,26 +298,26 @@ mvn -B -ntp -s "$settingsFile" "-Dmaven.repo.local=$localRepo" org.apache.maven.
 mvn -B -ntp -s "$settingsFile" "-Dmaven.repo.local=$localRepo" clean verify
 ~~~
 
-Trong PowerShell, dấu ngoặc kép bao quanh đối số `-Dmaven.repo.local=...` giúp tránh lỗi đường dẫn chứa dấu cách. Lưu output và chỉ dọn đúng **thư mục thử nghiệm** sau khi hoàn tất xác minh.
+In PowerShell, wrapping `-Dmaven.repo.local=...` in quotes avoids errors if paths contain spaces. Save the outputs and delete only the **test directory** after verification completes.
 
-## 6. Phân tích graph: scope, chọn version, optional và exclusions
+## 6. Graph Analysis: Scope, Version Mediation, Optionality, and Exclusions
 
-### 6.1. Scope có ảnh hưởng đến tính bắc cầu
+### 6.1. How Scope Affects Transitivity
 
-| Scope | Vai trò | Điều cần nhớ khi đọc graph |
+| Scope | Role | What to Keep in Mind When Reading the Graph |
 | --- | --- | --- |
-| `compile` | Dependency thường dùng khi compile/runtime | Thường xuất hiện trong graph compile/runtime |
-| `runtime` | Cần lúc chạy nhưng không nhất thiết khi compile | Thường được tải cho runtime |
-| `test` | Chỉ dùng trong phạm vi test module | Không tự truyền làm runtime dependency cho consumer |
-| `provided` | Cần lúc compile; dự kiến môi trường chạy cung cấp | Không mặc định được đóng gói như runtime dependency |
-| `system` | Chỉ đến một JAR ở đường dẫn cục bộ | Kém tái tạo; nên tránh trong pipeline |
-| `import` | Dùng cho BOM POM trong `dependencyManagement` | Không phải classpath dependency thông thường |
+| `compile` | Standard dependency used at compile/runtime | Usually appears in compile/runtime graphs |
+| `runtime` | Needed at runtime, not necessarily at compile time | Usually downloaded for runtime |
+| `test` | Used only within module tests | Not transitively propagated as a runtime dependency to consumers |
+| `provided` | Needed at compile time; expected from runtime environment | Not packaged by default as a runtime dependency |
+| `system` | Points to a JAR at a local path | Poor reproducibility; avoid in pipelines |
+| `import` | Used for BOM POMs inside `dependencyManagement` | Not a normal classpath dependency |
 
-Maven **tính scope bắc cầu theo quan hệ giữa các dependency**, chứ không chỉ sao chép mọi scope từ POM nguồn. Dựa vào graph của đúng module đang build để xác định hiệu lực thực tế.
+Maven **computes transitive scopes from relationships between dependencies**, rather than blindly copying every scope from upstream POMs. Rely on the graph of the specific module being built to determine effective scopes.
 
-### 6.2. Version mediation và dependencyManagement
+### 6.2. Version Mediation and dependencyManagement
 
-Giả sử:
+Suppose:
 
 ~~~text
 order-service
@@ -325,11 +325,11 @@ order-service
   \- library-b:1.0 -> shared-core:2.0
 ~~~
 
-Maven thông thường dùng **nearest definition wins**: version ở đường gần root hơn được ưu tiên; khi hai đường cùng độ sâu, thứ tự dependency có thể quyết định. `dependencyManagement` ở POM hiệu lực cũng có thể ép version được lựa chọn theo quy tắc của Maven.
+Maven normally applies **nearest definition wins**: the version closest to the root takes precedence; when two paths have equal depth, declaration order can decide. `dependencyManagement` in the effective POM can also enforce the selected version per Maven rules.
 
-Vì vậy, mặc dù hai nhánh nhắc đến `shared-core` phiên bản khác nhau, classpath thường chỉ có **một phiên bản được Maven chọn**. Muốn tìm chính xác, kiểm tra dependency tree, effective POM và các BOM import.
+Therefore, even if two branches mention different versions of `shared-core`, the classpath normally contains **only one version selected by Maven**. To find out which one, inspect the dependency tree, effective POM, and imported BOMs.
 
-Ví dụ khai báo version trong `dependencyManagement`:
+Example version declaration in `dependencyManagement`:
 
 ~~~xml
 <dependencyManagement>
@@ -343,13 +343,13 @@ Ví dụ khai báo version trong `dependencyManagement`:
 </dependencyManagement>
 ~~~
 
-Đoạn này **không tự thêm** `shared-core` vào classpath khi graph không có dependency yêu cầu. Nó chỉ cung cấp quy tắc quản lý được Maven áp dụng khi thích hợp.
+This block **does not automatically add** `shared-core` to the classpath if no dependency in the graph requests it. It only supplies a management rule applied by Maven when applicable.
 
-### 6.3. Optional và exclusion
+### 6.3. Optional Dependencies and Exclusions
 
-Một dependency `optional=true` trong POM thư viện thường **không tự truyền** cho dự án consumer. Nếu consumer cần tính năng gắn với dependency đó, hãy khai báo trực tiếp.
+A dependency marked `optional=true` in a library's POM is generally **not transitively propagated** to consuming projects. If a consumer needs functionality tied to that dependency, declare it directly.
 
-Exclusion chỉ loại một đường bắc cầu cụ thể:
+An exclusion removes only a specific transitive path:
 
 ~~~xml
 <dependency>
@@ -365,13 +365,13 @@ Exclusion chỉ loại một đường bắc cầu cụ thể:
 </dependency>
 ~~~
 
-Nếu còn một nhánh khác kéo `shared-model`, artifact vẫn có thể tồn tại trong graph. Sau khi loại dependency, chạy lại `dependency:tree` và `verify` để phát hiện lỗi biên dịch hoặc runtime.
+If another branch still brings in `shared-model`, the artifact remains in the graph. After excluding a dependency, re-run `dependency:tree` and `verify` to catch compilation or runtime errors.
 
-### 6.4. Tránh lệ thuộc vô tình vào thư viện bắc cầu
+### 6.4. Avoiding Accidental Reliance on Transitive Libraries
 
-Nếu mã `order-service` **trực tiếp import class của `shared-model`** nhưng POM chỉ khai báo `checkout-client`, build có thể chạy hôm nay nhờ dependency bắc cầu. Ngày mai `checkout-client` thay đổi POM và bỏ `shared-model` thì consumer có thể gãy build.
+If `order-service` code **directly imports classes from `shared-model`** while the POM only declares `checkout-client`, the build may pass today thanks to the transitive dependency. Tomorrow, if `checkout-client` changes its POM and drops `shared-model`, the consumer's build breaks.
 
-Khi mã ứng dụng thực sự sử dụng API của `shared-model`, hãy **khai báo nó làm dependency trực tiếp**. Có thể dùng:
+When application code directly uses APIs from `shared-model`, **declare it as a direct dependency**. You can use:
 
 ~~~bash
 mvn -B -ntp \
@@ -380,11 +380,11 @@ mvn -B -ntp \
   org.apache.maven.plugins:maven-dependency-plugin:3.7.1:analyze
 ~~~
 
-Goal `analyze` có thể báo `used but undeclared` hoặc `declared but unused`. Tuy nhiên, phân tích bytecode có giới hạn với reflection, annotation processor và code generation. Không tự động xóa mọi dependency bị đánh dấu unused khi chưa hiểu code.
+The `analyze` goal reports `used but undeclared` or `declared but unused` dependencies. However, bytecode analysis has limitations with reflection, annotation processors, and code generation. Do not automatically remove every dependency flagged as unused without understanding the code.
 
-## 7. Online clean test khác offline test như thế nào?
+## 7. How Online Clean Tests Differ from Offline Tests
 
-Sau khi đã chạy online với local repository cô lập, có thể kiểm tra thêm:
+After running online with an isolated local repository, you can additionally check:
 
 ~~~bash
 mvn -B -ntp -o \
@@ -393,144 +393,144 @@ mvn -B -ntp -o \
   verify
 ~~~
 
-`-o` yêu cầu Maven chạy **offline**, chỉ sử dụng artifact/plugin đã có local.
+`-o` instructs Maven to run **offline**, using only artifacts/plugins already present locally.
 
-| Thử nghiệm | Chứng minh | Chưa chứng minh |
+| Test | Proves | Does Not Prove |
 | --- | --- | --- |
-| **Online, local repo rỗng** | Các artifact mà build yêu cầu có thể được lấy qua Nexus tại thời điểm thử | Mọi version tương lai đều còn tồn tại |
-| **Offline sau khi online thành công** | Các artifact/plugin được cache đủ cho lượt build đang xét | Nexus vẫn sẵn sàng cho yêu cầu mới |
-| **Offline với local repo rỗng** | Thường lỗi do chưa có dependency/plugin | Không thể lấy đó làm bằng chứng Nexus hỏng |
+| **Online, empty local repo** | Artifacts required by the build could be fetched via Nexus at test time | Every future version will remain available |
+| **Offline after successful online run** | Cached artifacts/plugins suffice for the tested build | Nexus is still available for new requests |
+| **Offline with empty local repo** | Typically fails due to missing dependencies/plugins | Cannot be used as evidence that Nexus is broken |
 
-**Không bắt đầu bài kiểm thử Nexus bằng `mvn -o` trên thư mục rỗng.** Mục tiêu là kiểm chứng đường tải online của dependency trực tiếp và bắc cầu từ Nexus group.
+**Never begin a Nexus test with `mvn -o` on an empty directory.** The goal is to verify the online download path of direct and transitive dependencies from the Nexus group.
 
-## 8. Lỗi thường gặp khi chạy từ máy sạch
+## 8. Common Errors When Running from a Clean Machine
 
-| Biểu hiện | Khả năng nguyên nhân | Hướng điều tra |
+| Symptom | Possible Cause | Where to Investigate |
 | --- | --- | --- |
-| Máy cũ build được, runner sạch báo `Could not find artifact` | Artifact có trong cache cũ nhưng chưa publish | Kiểm tra GAV trên hosted/group, quá trình CI deploy và local cache |
-| Thiếu riêng dependency bắc cầu `shared-model` | POM của dependency tham chiếu artifact chưa publish hoặc group thiếu nguồn | Xem cây graph, POM upstream và member của group |
-| `Non-resolvable parent POM` | Parent chưa có trên Nexus, version sai hoặc relativePath không phù hợp | Kiểm tra parent GAV, parent POM và repository group |
-| BOM import thất bại | BOM POM không tải được | Kiểm tra tọa độ BOM và endpoint resolve |
-| `PluginResolutionException` | Group/proxy không tải được Maven plugin hay plugin dependency | Xem pluginRepositories, proxy upstream và mirror |
-| `401 Unauthorized` | Sai credentials, mirror ID không trùng server ID | Kiểm tra secret, settings và auth |
-| `403 Forbidden` | Thiếu quyền read trên repository | Kiểm tra role/privilege Nexus |
-| `404 Not Found` | GAV/version sai, repo/member thiếu, metadata hoặc negative cache | Kiểm tra URL, từng member, upstream và POM |
-| `PKIX path building failed` | JDK không tin cậy CA/chứng chỉ TLS | Kiểm tra certificate chain, hostname và truststore |
-| Tải SNAPSHOT cũ | Local cache, metadata và update policy | Thử `-U` trong môi trường sạch và đọc metadata |
-| Version được chọn khác mong đợi | Conflict mediation, BOM, profile, dependencyManagement | Xem dependency tree và effective POM |
-| `tree` pass nhưng `verify` lỗi | Thiếu plugin/test dependency hoặc lỗi build/test thực tế | Đọc compiler/surefire/plugin logs và test reports |
-| Maven ra Internet thay vì Nexus | Settings/mirror không có hiệu lực hoặc công cụ tải ngoài Maven | Kiểm tra `-s`, `mirrorOf`, log download và network policy |
-| Clean test lỗi nhưng cache cũ vẫn chạy | Cache che giấu sự cố repository/metadata | Giữ log hai lượt, dùng clean runner làm chuẩn điều tra |
-| Lỗi timeout hoặc `502/503/504` | Nexus, upstream, mạng hay reverse proxy có vấn đề | Đối chiếu timestamp, log Nexus và trạng thái upstream |
+| Old machine builds, clean runner reports `Could not find artifact` | Artifact is in old cache but never published | Check GAV in hosted/group, CI deploy logs, and local cache |
+| Only transitive dependency `shared-model` missing | Dependency's POM references an unpublished artifact or group lacks source | Check dependency tree, upstream POM, and group members |
+| `Non-resolvable parent POM` | Parent missing in Nexus, wrong version, or invalid `relativePath` | Check parent GAV, parent POM, and repository group |
+| BOM import fails | BOM POM cannot be downloaded | Check BOM coordinates and resolution endpoint |
+| `PluginResolutionException` | Group/proxy cannot download Maven plugin or plugin dependency | Check `pluginRepositories`, proxy upstream, and mirror |
+| `401 Unauthorized` | Wrong credentials, mirror ID does not match server ID | Check secrets, settings, and auth |
+| `403 Forbidden` | Missing read permission on repository | Check Nexus roles/privileges |
+| `404 Not Found` | Wrong GAV/version, missing repo/member, metadata, or negative cache | Check URL, each member, upstream, and POM |
+| `PKIX path building failed` | JDK does not trust CA/TLS certificate | Check certificate chain, hostname, and truststore |
+| Stale SNAPSHOT downloaded | Local cache, metadata, and update policy | Test `-U` in a clean environment and read metadata |
+| Selected version differs from expected | Conflict mediation, BOM, profile, `dependencyManagement` | Inspect dependency tree and effective POM |
+| `tree` passes yet `verify` fails | Missing plugin/test dependency or real build/test failure | Read compiler/surefire/plugin logs and test reports |
+| Maven goes to Internet instead of Nexus | Settings/mirror inactive or tool outside Maven downloads directly | Check `-s`, `mirrorOf`, download logs, and network policy |
+| Clean test fails while warm cache still works | Cache masks repository/metadata outage | Save logs from both runs; use clean runner as investigation baseline |
+| Timeout or `502/503/504` | Nexus, upstream, network, or reverse proxy issue | Correlate timestamps, Nexus logs, and upstream health |
 
-Mã HTTP phụ thuộc đường đi auth, reverse proxy và phiên bản. Hãy thu thập **GAV, repository URL, HTTP status, response text, thời điểm và log** trước khi sửa cấu hình. Tránh cấp quyền quản trị cho CI để xử lý nhanh lỗi 401/403.
+HTTP codes depend on auth paths, reverse proxies, and versions. Collect the **GAV, repository URL, HTTP status, response text, timestamp, and logs** before modifying configuration. Avoid granting admin privileges to CI as a quick fix for 401/403 errors.
 
-### Thứ tự điều tra
+### Investigation Order
 
-1. Xác định artifact đang thiếu: dependency chính, dependency bắc cầu, parent, BOM hay plugin?
-2. Kiểm tra Maven đã gọi Nexus group hay nguồn khác; có dùng local cache vô tình không?
-3. Kiểm tra đúng format `maven2`, group member, hosted có POM/JAR và proxy có upstream phù hợp.
-4. Kiểm tra `settings.xml`, quyền đọc, TLS, JDK/Maven, active profiles và snapshot policy.
-5. Phân tích scope, optional, exclusion, dependencyManagement và version mediation.
-6. Thử lại trên local repository **mới**; kiểm tra `dependency:tree`, `resolve`, `verify`.
-7. Ghi hành động sửa vào CI để lần release sau không tái diễn.
+1. Identify the missing artifact: direct dependency, transitive dependency, parent, BOM, or plugin?
+2. Verify whether Maven contacted the Nexus group or another source; did it unintentionally use a local cache?
+3. Verify the `maven2` format, group members, whether hosted has both POM and JAR, and whether proxy has the right upstream.
+4. Check `settings.xml`, read permissions, TLS, JDK/Maven, active profiles, and snapshot policy.
+5. Analyze scope, optionality, exclusions, `dependencyManagement`, and version mediation.
+6. Re-test with a **fresh** local repository; run `dependency:tree`, `resolve`, and `verify`.
+7. Record the fix in CI so the next release does not regress.
 
-Nếu cần `mvn -X` để xem chi tiết, chỉ bật trong môi trường có kiểm soát; kiểm tra và che thông tin xác thực trước khi chia sẻ log.
+If `mvn -X` is needed for detail, enable it only in a controlled environment; inspect and mask credentials before sharing logs.
 
-## 9. Đưa kiểm tra máy sạch vào pipeline CI/CD
+## 9. Integrating Clean-Machine Checks into CI/CD Pipelines
 
-Việc chạy phép thử trên một CI runner mới trước release giúp phát hiện gói bị thiếu ở Nexus khi vẫn còn đủ thời gian sửa pipeline publish.
+Running the check on a fresh CI runner before release catches missing packages in Nexus while there is still time to fix the publishing pipeline.
 
 ~~~mermaid
 flowchart TD
-    A["Commit hoặc release request"] --> B["Runner mới, JDK/Maven cố định"]
-    B --> C["Settings mirror Nexus + read secret"]
-    C --> D["Local Maven repo rỗng"]
+    A["Commit or release request"] --> B["Fresh runner, pinned JDK/Maven"]
+    B --> C["Nexus mirror settings + read secret"]
+    C --> D["Empty local Maven repo"]
     D --> E["dependency:tree / dependency:resolve"]
     E --> F["clean verify"]
-    F --> G{"Đạt yêu cầu?"}
-    G -->|Có| H["Lưu graph, version và test report"]
-    G -->|Không| I["Chặn release, ghi GAV/URL/lỗi"]
+    F --> G{"Meets criteria?"}
+    G -->|Yes| H["Archive graph, versions, and test reports"]
+    G -->|No| I["Block release; record GAV/URL/error"]
 ~~~
 
-### Tiêu chí pass/fail
+### Pass/Fail Criteria
 
-| Hạng mục | Pass khi | Fail khi |
+| Item | Pass When | Fail When |
 | --- | --- | --- |
-| Local repo | Mới, rỗng lúc bắt đầu; không dùng cache cũ | Reuse cache chung mà không ghi nhận |
-| Nguồn tải | Dependency/plugin Maven đi qua Nexus group theo thiết kế | Có yêu cầu tải từ nguồn ngoài không được phép |
-| Direct dependency | Từng GAV cần cho build resolve thành công | Thiếu trực tiếp ít nhất một artifact |
-| Transitive dependency | Graph và artifact bắc cầu resolve thành công | Thiếu POM/JAR hoặc conflict dẫn tới build lỗi |
-| Build/test | `clean verify` thành công, các bài test kỳ vọng chạy | Compile/plugin/test thất bại |
-| Ghi nhận | Có JDK/Maven version, graph, settings đã che secret và log cần thiết | Không đủ dữ liệu tái hiện lỗi |
+| Local repo | Fresh, empty at start; no stale cache used | Shared cache reused without noting it |
+| Download source | Maven dependencies/plugins go through Nexus group per design | Download requests hit unapproved external sources |
+| Direct dependencies | Every GAV required for build resolves cleanly | At least one direct artifact is missing |
+| Transitive dependencies | Graph and transitive artifacts resolve cleanly | Missing POM/JAR or conflict breaks the build |
+| Build/test | `clean verify` passes and expected tests run | Compile/plugin/test failure |
+| Record | JDK/Maven versions, graph, redacted settings, and logs captured | Insufficient data to reproduce error |
 
-Lưu ý: `BUILD SUCCESS` trên runner sạch **chưa chứng minh build reproducible byte-for-byte**. Đầu ra còn có thể phụ thuộc JDK, plugin version, timestamp, SNAPSHOT, version range và môi trường. Phép thử chủ yếu xác nhận **nguồn cung artifact và khả năng resolve/build/test**.
+Note: `BUILD SUCCESS` on a clean runner **does not prove byte-for-byte reproducible builds**. Outputs can still depend on JDK, plugin versions, timestamps, SNAPSHOTs, version ranges, and environment. The check primarily confirms **artifact supply and resolve/build/test viability**.
 
-Nếu producer và consumer là hai module trong **cùng một Maven reactor**, consumer có thể được Maven phục vụ bằng reactor artifact mà chưa từng tải từ Nexus. Để chứng minh artifact đã publish được sử dụng độc lập, hãy build consumer ở **job/checkout riêng**, với local repo rỗng và không chạy `mvn install` producer trước đó.
+If producer and consumer are two modules in **the same Maven reactor**, Maven may serve the consumer from the reactor artifact without ever downloading from Nexus. To prove a published artifact works independently, build the consumer in a **separate job/checkout**, with an empty local repo and without running `mvn install` on the producer beforehand.
 
-## 10. Bài thực hành có kết quả kiểm chứng
+## 10. Lab Exercise with Verification Output
 
-**Bối cảnh:** Công ty có `maven-releases`, `maven-snapshots`, `maven-central-proxy` và `maven-public`. Nhóm thư viện publish `checkout-client:2.1.0` có dependency bắc cầu `shared-model:1.3.0`. Team ứng dụng phát triển `order-service`.
+**Context:** The company has `maven-releases`, `maven-snapshots`, `maven-central-proxy`, and `maven-public`. The library team publishes `checkout-client:2.1.0` with transitive dependency `shared-model:1.3.0`. The application team develops `order-service`.
 
-### Nhiệm vụ A — phân tích graph
+### Task A — Graph Analysis
 
-1. Đánh dấu dependency trực tiếp của `order-service` và phụ thuộc bắc cầu thông qua `checkout-client`.
-2. Cho biết mỗi GAV do hosted hay proxy cung cấp và vì sao Maven client nên dùng group để tải.
-3. Giải thích vì sao một bản `mvn install` trên laptop có thể làm phép kiểm tra phụ thuộc bị sai lệch.
+1. Mark `order-service`'s direct dependencies and transitive dependencies through `checkout-client`.
+2. State whether each GAV is provided by hosted or proxy and why the Maven client should download via the group.
+3. Explain why running `mvn install` on a laptop can skew dependency verification.
 
-### Nhiệm vụ B — kiểm chứng trên môi trường sạch
+### Task B — Verification on a Clean Environment
 
-1. Xác nhận POM/JAR của `checkout-client` và `shared-model` đã có trên hosted, group có thành viên cần thiết.
-2. Chuẩn bị Maven settings dùng mirror `maven-public` và credentials đọc lưu trong secret.
-3. Tạo local repository rỗng, lưu `mvn -version`.
-4. Chạy `dependency:tree`; lưu graph và chỉ ra nhánh `order-service → checkout-client → shared-model`.
-5. Chạy `dependency:resolve`, rồi `clean verify`; xác minh log download qua `nexus-public`.
-6. Thử lại trên **runner sạch thứ hai**; so sánh graph, nguồn tải và kết quả.
-7. Dùng `dependency:analyze` để xem dự án có trực tiếp dùng API từ thư viện chỉ được khai báo bắc cầu không.
+1. Confirm POM/JAR for `checkout-client` and `shared-model` are in hosted and the group includes required members.
+2. Prepare Maven settings using the `maven-public` mirror and read credentials stored in a secret.
+3. Create an empty local repository and record `mvn -version`.
+4. Run `dependency:tree`; archive the graph and highlight the `order-service → checkout-client → shared-model` branch.
+5. Run `dependency:resolve`, then `clean verify`; confirm download logs go via `nexus-public`.
+6. Repeat on a **second clean runner**; compare graphs, download sources, and results.
+7. Run `dependency:analyze` to check if the project directly calls APIs from libraries only declared transitively.
 
-### Nhiệm vụ C — thử lỗi có kiểm soát
+### Task C — Controlled Fault Injection
 
-Trong repository lab hoặc với version thử nghiệm:
+In a lab repository or using test versions:
 
-- Cấu hình một dependency bắc cầu trỏ đến version **chưa được publish**; quan sát lỗi từ runner sạch. Không xóa artifact production.
-- Thử settings thiếu quyền read; ghi lại phản hồi của Nexus và so sánh với trường hợp artifact không tồn tại.
-- Khắc phục nguyên nhân, tạo **local repository mới** và lặp bài kiểm tra để chứng minh không phụ thuộc cache cũ.
+- Point a transitive dependency to an **unpublished** version; observe the error from a clean runner. Do not delete production artifacts.
+- Test with settings lacking read permission; record Nexus's response and compare it against a missing-artifact case.
+- Fix the root cause, create a **new local repository**, and repeat the test to prove it does not rely on stale cache.
 
-### Mẫu biên bản
+### Report Template
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to Record |
 | --- | --- |
-| Source | Tên module, commit SHA |
-| Môi trường | OS/container, Maven và JDK version |
-| Maven settings | Mirror ID, group URL, active profile, đã che bí mật |
-| Local repository | Đường dẫn riêng, xác nhận ban đầu rỗng |
-| Direct dependency | GAV, scope, kết quả resolve |
-| Transitive dependency | GAV, đường dẫn trong tree, scope/version hiệu lực |
-| Parent/BOM/plugin | Kết quả resolve |
-| Build | Kết quả `clean verify`, test report |
-| Remote source | Dòng `Downloading from ...`, URL liên quan |
-| Kết quả cuối | Pass/fail, lỗi thực tế và hành động sửa |
+| Source | Module name, commit SHA |
+| Environment | OS/container, Maven and JDK versions |
+| Maven settings | Mirror ID, group URL, active profiles, secrets redacted |
+| Local repository | Dedicated path, confirmed initially empty |
+| Direct dependencies | GAV, scope, resolution result |
+| Transitive dependencies | GAV, path in tree, effective scope/version |
+| Parent/BOM/plugins | Resolution result |
+| Build | `clean verify` result, test report |
+| Remote source | `Downloading from ...` lines, related URLs |
+| Final outcome | Pass/fail, actual error, and corrective action |
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Một JAR đã có trong `~/.m2/repository` có chứng minh nó tồn tại trên Nexus không?
-2. Trong graph `order-service → checkout-client → shared-model`, dependency nào là trực tiếp đối với `order-service`?
-3. Vì sao một BOM trong `dependencyManagement` không tự thêm tất cả package BOM quản lý vào classpath?
-4. Nếu Dependency Plugin không tải được từ Nexus, đã đủ căn cứ để kết luận `checkout-client` bị thiếu chưa?
-5. Vì sao `mvn -o verify` thành công sau lần chạy online không chứng minh Nexus hiện còn sẵn sàng?
-6. Khi hai dependency yêu cầu hai version khác nhau của `shared-core`, Maven quyết định bằng cách nào?
-7. Vì sao exclusion trên một dependency chưa chắc loại artifact ra khỏi toàn bộ graph?
-8. Khi source dùng API của `shared-model`, vì sao nên khai báo nó trực tiếp thay vì dựa vào dependency bắc cầu?
-9. Vì sao kiểm tra producer và consumer trong cùng reactor có thể bỏ sót lỗi publish lên Nexus?
-10. Với mirror ID `nexus-public`, đoạn `<server>` dùng ID nào để cung cấp credentials?
-11. `dependency:tree` thành công có chứng minh mọi plugin và test dependency tải được chưa?
-12. Nếu runner sạch báo 404 nhưng laptop build bình thường, những nguồn và trạng thái cache nào cần đối chiếu?
+1. Does a JAR present in `~/.m2/repository` prove it exists in Nexus?
+2. In `order-service → checkout-client → shared-model`, which dependency is direct to `order-service`?
+3. Why doesn't a BOM in `dependencyManagement` automatically add every package it manages to the classpath?
+4. If the Dependency Plugin fails to download from Nexus, is that enough evidence to conclude `checkout-client` is missing?
+5. Why doesn't `mvn -o verify` succeeding after an online run prove Nexus is still available?
+6. When two dependencies request different versions of `shared-core`, how does Maven decide?
+7. Why might an exclusion on one dependency fail to remove an artifact from the entire graph?
+8. When source code calls APIs from `shared-model`, why should you declare it directly instead of relying on the transitive dependency?
+9. Why can testing producer and consumer inside the same reactor miss Nexus publishing errors?
+10. With mirror ID `nexus-public`, which ID does `<server>` use to provide credentials?
+11. Does a successful `dependency:tree` prove all plugins and test dependencies can be downloaded?
+12. If a clean runner returns 404 while a laptop builds normally, which sources and cache states should be compared?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Trực tiếp** là dependency ứng dụng yêu cầu trong POM hiệu lực; **bắc cầu** đến từ POM của dependency khác và chịu ảnh hưởng scope, optional, exclusion, dependency management và version mediation.
-- **Máy sạch** cần local Maven repository ban đầu rỗng, JDK/Maven/settings xác định. Không dùng cache cá nhân làm bằng chứng artifact đã publish thành công.
-- Maven client thường **tải từ Nexus group**, còn CI **publish vào hosted**. Mirror và quyền read giúp phép kiểm tra phản ánh đúng nguồn artifact.
-- Kết hợp **`dependency:tree` → `dependency:resolve` → `clean verify`** trên cache cô lập; kiểm tra cả dependency trực tiếp, bắc cầu, parent, BOM và build plugin.
-- Khi có lỗi, xác định GAV, nguồn request, scope, version, group members, cache, TLS và credentials trước khi sửa; thử lại bằng một cache mới.
-- Thực hiện kiểm tra từ **consumer độc lập** trên runner mới sau publish và lưu graph cùng log đã che bí mật vào kết quả CI để bảo vệ chuỗi build/phát hành qua Sonatype Nexus Repository.
+- **Direct** dependencies are requested by the application in the effective POM; **transitive** dependencies come from other dependencies' POMs and are shaped by scope, optionality, exclusions, dependency management, and version mediation.
+- A **clean machine** requires an initially empty local Maven repository and deterministic JDK/Maven/settings. Never use a personal cache as proof an artifact was published successfully.
+- Maven clients normally **download from a Nexus group**, while CI **publishes to hosted**. Mirrors and read permissions make tests reflect actual artifact sources.
+- Combine **`dependency:tree` → `dependency:resolve` → `clean verify`** on an isolated cache; verify direct, transitive, parent, BOM, and build plugin artifacts.
+- On failure, inspect the GAV, request source, scope, version, group members, cache, TLS, and credentials before making edits; re-test with a fresh cache.
+- Test from an **independent consumer** on a fresh runner after publishing and archive the graph and redacted logs in CI outputs to protect the build/release pipeline via Sonatype Nexus Repository.

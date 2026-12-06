@@ -1,439 +1,439 @@
-# Kết hợp đánh giá mức sẵn sàng với nhịp thay đổi và mục tiêu tin cậy
+# Combining Readiness Assessment With Change Cadence and Reliability Objectives
 
-Một tổ chức có thể muốn áp dụng Incident Management đồng loạt: chuẩn hóa severity, triển khai Incident Commander, cập nhật runbook, đặt SLO, yêu cầu postmortem và tổ chức Game Day trong cùng một quý. Nhưng các service không có cùng mức độ criticality, cùng năng lực on-call, cùng chất lượng telemetry hay cùng tốc độ thay đổi. Một service thanh toán có release mỗi ngày, nhiều dependency và yêu cầu integrity cao cần lộ trình khác với một service nội bộ ít thay đổi. Nếu áp dụng cùng một checklist và cùng một nhịp cho tất cả, nhóm chưa sẵn sàng có thể bị quá tải, còn service có rủi ro cao lại không được ưu tiên đúng mức.
+An organization may want to adopt Incident Management all at once: standardize severity, roll out Incident Commanders, update runbooks, set SLOs, mandate postmortems, and run a Game Day within the same quarter. Yet services do not share the same criticality, on-call capability, telemetry quality, or rate of change. A payment service with daily releases, numerous dependencies, and strict integrity demands needs a different roadmap than a low-change internal service. Applying the exact same checklist and pace to all services can overload unready teams while failing to prioritize high-risk services appropriately.
 
-Ngược lại, chỉ chờ đến khi mọi thứ “sẵn sàng hoàn hảo” mới bắt đầu cũng khiến tổ chức không tiến bộ. Readiness không phải trạng thái đạt một lần rồi giữ mãi; nó thay đổi theo kiến trúc, nhân sự, dependency, volume và nhịp release. Mục tiêu tin cậy cũng không thể tách khỏi quyết định thay đổi: khi service tiêu thụ error budget nhanh, tiếp tục tăng change volume mà không giảm risk có thể làm customer impact tăng thêm.
+Conversely, waiting until everything is "perfectly ready" before starting also stalls organizational progress. Readiness is not a one-time state achieved and held forever; it shifts with architecture, staffing, dependencies, volume, and release cadence. Reliability objectives also cannot be separated from change decisions: when a service burns through its error budget rapidly, continuing to push higher change volume without reducing risk can worsen customer impact.
 
-**Lộ trình áp dụng hiệu quả phải ghép ba tín hiệu: mức sẵn sàng vận hành, nhịp và rủi ro thay đổi, cùng mục tiêu tin cậy của service.** Từ đó tổ chức chọn phạm vi, thứ tự, tốc độ triển khai, readiness gates và mức hỗ trợ phù hợp; đo kết quả; rồi điều chỉnh khi evidence thay đổi.
+**An effective adoption roadmap combines three signals: operational readiness, change cadence and risk, and the service's reliability objectives.** From these, the organization chooses appropriate scope, sequencing, rollout speed, readiness gates, and support levels, measures results, and adjusts as evidence evolves.
 
-Bài thuộc chương **Lộ trình áp dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **kết hợp đánh giá mức sẵn sàng với nhịp thay đổi và mục tiêu tin cậy** để triển khai năng lực incident management theo thứ tự phù hợp với rủi ro và khả năng hấp thụ thay đổi của từng service.
+This lesson belongs to the **Adoption Roadmap** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification, while practicing emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **combining readiness assessment with change cadence and reliability objectives** to deploy incident management capabilities in an order suited to each service's risk and capacity to absorb change.
 
-> **Nguyên tắc:** Không dùng một điểm readiness tổng hợp để che giấu một control critical đang thiếu. Tăng tốc khi evidence cho thấy đội có thể vận hành an toàn; giảm nhịp hoặc thêm guardrails khi change risk, incident load hoặc error-budget burn tăng. Mọi ngưỡng phải được định nghĩa theo service và policy, không lấy con số ví dụ làm chuẩn chung.
+> **Principle:** Never use an aggregate readiness score to mask a missing critical control. Accelerate when evidence shows the team can operate safely; slow the pace or add guardrails when change risk, incident load, or error-budget burn increases. All thresholds must be defined per service and policy—never treat illustrative numbers as universal standards.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích mối quan hệ giữa readiness, change cadence/change risk và reliability objectives.
-2. Đánh giá readiness ở cấp service, team và tổ chức bằng evidence.
-3. Phân biệt capability gap, adoption gap và reliability risk.
-4. Xác định SLI, SLO, error budget và customer impact phù hợp với service.
-5. Đánh giá change volume, change complexity, blast radius và rollback readiness.
-6. Chọn thứ tự áp dụng theo criticality, risk exposure và khả năng hấp thụ thay đổi.
-7. Thiết kế readiness gates cho incident roles, alerting, runbooks, communication và recovery.
-8. Dùng progressive adoption, pilot, canary và rollout waves để giảm rủi ro.
-9. Điều chỉnh release/change cadence khi error budget burn hoặc incident load tăng.
-10. Xây dựng roadmap 30/60/90 ngày và kế hoạch theo quý có owner.
-11. Định nghĩa leading/lagging indicators để đo adoption và effectiveness.
-12. Quản trị exception, risk acceptance, dependency và continuous improvement.
-13. Facilitate review để quyết định accelerate, continue, hold hoặc rollback adoption.
-14. Tạo một adoption plan có thể thực hiện, đo lường và điều chỉnh theo evidence.
+1. Explain the relationship between readiness, change cadence/change risk, and reliability objectives.
+2. Assess readiness at the service, team, and organizational levels using evidence.
+3. Distinguish capability gaps, adoption gaps, and reliability risks.
+4. Define SLIs, SLOs, error budgets, and customer impact suited to a service.
+5. Evaluate change volume, change complexity, blast radius, and rollback readiness.
+6. Sequence adoption by criticality, risk exposure, and capacity to absorb change.
+7. Design readiness gates for incident roles, alerting, runbooks, communication, and recovery.
+8. Use progressive adoption, pilots, canaries, and rollout waves to reduce risk.
+9. Adjust release/change cadence when error-budget burn or incident load rises.
+10. Build a 30/60/90-day roadmap and quarterly plan with accountable owners.
+11. Define leading/lagging indicators to measure adoption and effectiveness.
+12. Govern exceptions, risk acceptance, dependencies, and continuous improvement.
+13. Facilitate reviews to decide whether to accelerate, continue, hold, or roll back adoption.
+14. Create an adoption plan that can be executed, measured, and adapted based on evidence.
 
-## 1. Ba trục phải được xem cùng nhau
+## 1. Three Axes That Must Be Evaluated Together
 
-### Trục 1 — Operational readiness
+### Axis 1 — Operational Readiness
 
-Service và đội ngũ có khả năng phát hiện, điều phối, giảm thiểu và phục hồi incident hay không?
+Can the service and team detect, coordinate, mitigate, and recover from incidents?
 
-Ví dụ:
-- ownership và on-call coverage;
-- alert quality và telemetry coverage;
-- severity/incident command process;
-- runbook và access readiness;
+Examples:
+- ownership and on-call coverage;
+- alert quality and telemetry coverage;
+- severity/incident command processes;
+- runbook and access readiness;
 - communication/escalation;
-- technical và business recovery verification;
-- postmortem và corrective-action governance;
-- exercise/training.
+- technical and business recovery verification;
+- postmortem and corrective-action governance;
+- exercises/training.
 
-### Trục 2 — Change cadence và change risk
+### Axis 2 — Change Cadence and Change Risk
 
-Service thay đổi thường xuyên đến đâu, và mỗi thay đổi có thể tác động rộng tới mức nào?
+How frequently does the service change, and how wide can the impact of each change be?
 
-Ví dụ:
-- deployments/config/feature flags mỗi ngày hoặc mỗi tuần;
+Examples:
+- daily or weekly deployments/configs/feature flags;
 - schema/data migrations;
 - infrastructure/platform upgrades;
 - dependency/vendor changes;
-- rollout strategy;
+- rollout strategies;
 - change failure rate;
 - rollback/forward-fix capability;
-- blast radius và coupling.
+- blast radius and coupling.
 
-### Trục 3 — Reliability objectives
+### Axis 3 — Reliability Objectives
 
-Service cần đạt chất lượng và độ sẵn sàng nào để đáp ứng user/business?
+What quality and availability must the service achieve to satisfy users and the business?
 
-Ví dụ:
-- availability/latency/error SLO;
-- data integrity và durability;
+Examples:
+- availability/latency/error SLOs;
+- data integrity and durability;
 - recovery time/data loss objectives;
 - critical journey completion;
 - security/privacy obligations;
 - customer/contractual commitments;
-- error-budget policy.
+- error-budget policies.
 
-### Vì sao cần ghép ba trục?
+### Why Combine All Three Axes?
 
-| Readiness | Change risk/cadence | Reliability state | Hướng triển khai |
+| Readiness | Change Risk/Cadence | Reliability State | Rollout Direction |
 | --- | --- | --- | --- |
-| Thấp | Cao | Error budget burn cao | Ưu tiên guardrails, giảm exposure, tăng hỗ trợ; không rollout quy trình phức tạp cùng lúc. |
-| Cao | Cao | SLO ổn định | Có thể pilot/rollout nhanh hơn với canary, observability và rollback rõ. |
-| Thấp | Thấp | Impact thấp | Bắt đầu từ capability cơ bản, coaching và template đơn giản. |
-| Cao | Thấp | SLO ổn định | Chuẩn hóa, tự động hóa và chia sẻ practices. |
-| Trung bình | Cao | Error budget còn nhưng burn tăng | Tạm giữ wave mới, xử lý change risk và gaps đang lộ ra. |
-| Trung bình | Trung bình | Reliability đạt mục tiêu | Rollout theo service tier, review định kỳ và tăng dần scope. |
+| Low | High | High error-budget burn | Prioritize guardrails, reduce exposure, add support; do not roll out complex processes simultaneously. |
+| High | High | Stable SLO | Can pilot/roll out faster with clear canaries, observability, and rollbacks. |
+| Low | Low | Low impact | Start with foundational capabilities, coaching, and simple templates. |
+| High | Low | Stable SLO | Standardize, automate, and share practices. |
+| Medium | High | Budget remaining but burn rising | Hold new waves; address change risks and emerging gaps. |
+| Medium | Medium | Reliability meeting targets | Roll out by service tier, review periodically, and gradually expand scope. |
 
-Bảng là định hướng ra quyết định, không phải ma trận severity cố định. Service có security/data integrity risk cao vẫn cần controls mạnh ngay cả khi availability SLO đang tốt.
+This table guides decision-making rather than serving as a fixed severity matrix. A service with high security/data integrity risk still requires strong controls even when availability SLOs look healthy.
 
-## 2. Đánh giá readiness ở cấp service
+## 2. Assessing Readiness at the Service Level
 
-Readiness cần được đánh giá bằng khả năng thực hiện, không chỉ sự tồn tại của tài liệu.
+Readiness must be evaluated by execution capability, not merely the existence of documents.
 
-### Các chiều đánh giá
+### Assessment Dimensions
 
-| Dimension | Câu hỏi | Evidence |
+| Dimension | Question | Evidence |
 | --- | --- | --- |
-| Ownership | Có Service Owner, backup và dependency owner? | Service catalog, roster, escalation test. |
-| Detection | Critical failure modes có signal và alert hữu ích? | SLI, alert test, coverage, freshness. |
-| Incident command | Có severity, IC succession và role model? | Incident records, tabletop, command drill. |
-| Response | Responder có runbook, access và authority? | Walkthrough, JIT/access drill, action audit. |
-| Communication | Có channel, update cadence và stakeholder map? | Communications drill, update samples. |
-| Recovery | Technical/business recovery có tiêu chí? | Restore, failover, reconciliation exercise. |
-| Learning | Postmortem actions có owner và verification? | Action tracker, closure evidence. |
-| Resilience | Fallback hoạt động khi monitoring/identity/channel mất? | Game Day, fallback test. |
-| Change safety | Deployment/canary/rollback có guardrails? | Pipeline evidence, change records, rollback drill. |
-| Measurement | SLI/SLO/error budget và impact metrics có owner? | Metric contract, dashboard, review record. |
+| Ownership | Are Service Owner, backup, and dependency owners clear? | Service catalog, rosters, escalation tests. |
+| Detection | Do critical failure modes have useful signals and alerts? | SLIs, alert tests, coverage, freshness. |
+| Incident command | Are severity, IC succession, and role models in place? | Incident records, tabletops, command drills. |
+| Response | Do responders have runbooks, access, and authority? | Walkthroughs, JIT/access drills, action audits. |
+| Communication | Do channels, update cadence, and stakeholder maps exist? | Communications drills, update samples. |
+| Recovery | Are technical/business recovery criteria defined? | Restore, failover, reconciliation exercises. |
+| Learning | Do postmortem actions have owners and verification? | Action trackers, closure evidence. |
+| Resilience | Do fallbacks work if monitoring/identity/channels fail? | Game Days, fallback tests. |
+| Change safety | Do deployments/canaries/rollbacks have guardrails? | Pipeline evidence, change records, rollback drills. |
+| Measurement | Do SLIs/SLOs/error budgets and impact metrics have owners? | Metric contracts, dashboards, review records. |
 
-### Thang readiness tham khảo
+### Reference Readiness Scale
 
-- **R0 — Unknown:** chưa có evidence đủ để đánh giá.
-- **R1 — Ad hoc:** phụ thuộc cá nhân, thiếu quy trình ổn định.
-- **R2 — Defined:** process và ownership được mô tả, nhưng test/coverage chưa đầy đủ.
-- **R3 — Practiced:** workflow được dùng và diễn tập, có evidence.
-- **R4 — Measured and improving:** control được đo hiệu quả, có feedback và cải tiến liên tục.
+- **R0 — Unknown:** insufficient evidence to evaluate.
+- **R1 — Ad hoc:** relies on individuals, lacks stable process.
+- **R2 — Defined:** processes and ownership are described, but testing/coverage is incomplete.
+- **R3 — Practiced:** workflows are used and drilled, backed by evidence.
+- **R4 — Measured and improving:** control effectiveness is measured, with continuous feedback and improvement.
 
-Không gán R4 chỉ vì có dashboard hoặc policy. Cần chứng minh control hoạt động và được cải thiện theo kết quả.
+Never assign R4 merely for having dashboards or policies. Controls must be proven to work and improve based on results.
 
-## 3. Đánh giá readiness ở cấp team và tổ chức
+## 3. Assessing Readiness at the Team and Organizational Levels
 
-Service có thể có runbook tốt nhưng thiếu người trực hoặc không có authority ngoài giờ.
+A service may have solid runbooks yet lack on-call staff or after-hours authority.
 
-### Team readiness
+### Team Readiness
 
-- on-call roster primary/secondary;
-- training và role familiarity;
+- primary/secondary on-call rosters;
+- training and role familiarity;
 - ability to hand off;
-- workload và fatigue;
+- workload and fatigue;
 - access/approval coverage;
 - incident command practice;
 - postmortem facilitation;
 - cross-team communication;
 - business/domain support.
 
-### Organizational readiness
+### Organizational Readiness
 
-- severity policy và escalation authority;
-- executive/business decision path;
+- severity policies and escalation authority;
+- executive/business decision paths;
 - security/privacy/legal engagement;
 - central incident coordination;
 - tooling/platform ownership;
 - corrective-action funding;
 - shared service/dependency ownership;
 - vendor escalation;
-- exercise calendar;
+- exercise calendars;
 - learning and reporting culture.
 
-### Tránh điểm trung bình gây hiểu nhầm
+### Avoiding Misleading Average Scores
 
-Một service có thể đạt:
+A service might score:
 - ownership R4;
 - detection R3;
 - access R1;
 - recovery R0.
 
-Không nên lấy trung bình thành R2 và gọi là “đã defined”. Access và recovery đang là gaps critical. Báo dimension-level profile và critical blockers riêng.
+Do not average these to R2 and label it "defined." Access and recovery are critical gaps. Report the dimension-level profile and critical blockers separately.
 
-## 4. Change cadence không chỉ là số lần deploy
+## 4. Change Cadence Is More Than Deployment Count
 
-Hai service có cùng 20 deployments/tháng nhưng change risk khác nhau.
+Two services with the same 20 deployments/month can have vastly different change risks.
 
-### Những yếu tố cần đo
+### Factors to Measure
 
-- số changes/deployments;
-- size/complexity của change;
-- số component/service bị chạm;
+- count of changes/deployments;
+- size/complexity of changes;
+- number of components/services touched;
 - data/schema impact;
 - dependency coupling;
 - blast radius;
 - rollout duration;
 - canary/feature flag coverage;
 - rollback/forward-fix complexity;
-- approval/verification;
-- change failure rate và recovery time;
+- approvals/verification;
+- change failure rate and recovery time;
 - concurrent changes;
-- change freeze/peak business periods.
+- change freezes/peak business periods.
 
-### Change classes
+### Change Classes
 
-| Class | Mô tả | Ví dụ |
+| Class | Description | Example |
 | --- | --- | --- |
-| **C0 — Routine/low risk** | Thay đổi nhỏ, có automation và rollback đã chứng minh. | Documentation, safe config trong giới hạn. |
-| **C1 — Standard** | Change có test/approval/observability rõ. | Normal service deployment qua pipeline. |
-| **C2 — Elevated** | Nhiều dependency, data/config impact hoặc rollback phức tạp. | Database migration, cross-service change. |
-| **C3 — Critical/high blast radius** | Có thể gây outage lớn, data loss hoặc security impact. | Identity/network/core payment architecture change. |
+| **C0 — Routine/low risk** | Small change with automation and proven rollback. | Documentation, bounded safe config. |
+| **C1 — Standard** | Change with clear tests, approvals, and observability. | Normal service deployment through pipeline. |
+| **C2 — Elevated** | Multiple dependencies, data/config impact, or complex rollback. | Database migration, cross-service change. |
+| **C3 — Critical/high blast radius** | Can cause major outages, data loss, or security impact. | Identity/network/core payment architecture change. |
 
-Classification theo risk thực tế và policy. Một “routine deployment” có thể thành elevated nếu thay đổi default, blast radius hoặc recovery path.
+Classify by actual risk and policy. A "routine deployment" becomes elevated if it alters defaults, blast radius, or recovery paths.
 
-## 5. Reliability objectives: SLI, SLO và error budget
+## 5. Reliability Objectives: SLIs, SLOs, and Error Budgets
 
 ### SLI
 
-Service Level Indicator là phép đo chất lượng quan sát được từ góc nhìn user hoặc system contract, ví dụ:
+A Service Level Indicator measures observable quality from the user or system-contract perspective, such as:
 - successful request ratio;
-- latency percentile;
+- latency percentiles;
 - checkout completion;
-- queue delivery within time;
+- timely queue delivery;
 - data correctness;
 - recovery success.
 
 ### SLO
 
-Service Level Objective là mục tiêu cho SLI trong một time window. SLO phải gắn với journey, population, measurement window và exclusions.
+A Service Level Objective sets a target for an SLI over a time window. SLOs must specify the journey, population, measurement window, and exclusions.
 
-### Error budget
+### Error Budget
 
-Error budget là phần không đạt SLO mà service có thể tiêu thụ trong kỳ mục tiêu. Nó giúp cân bằng reliability work với change velocity.
+The error budget is the allowable amount of SLO non-compliance over a target window. It helps balance reliability work against change velocity.
 
-Nếu SLO availability là 99,9% trong một cửa sổ nhất định, error budget biểu diễn mức downtime/error allowance tương ứng theo định nghĩa SLI. Cách tính phải theo contract thực tế; không trộn request-based SLO với time-based availability.
+If an availability SLO is 99.9% over a given window, the error budget represents the corresponding downtime/error allowance per the SLI definition. Calculations must follow the actual contract; never mix request-based SLOs with time-based availability.
 
-### Không chỉ đo availability
+### Do Not Measure Availability Alone
 
-Một service trả HTTP 200 nhưng ghi sai transaction có thể đạt availability SLO mà vẫn gây business harm. Với payment, identity, data pipeline hoặc workflow critical, cần SLI về correctness, durability, timeliness hoặc business completion.
+A service returning HTTP 200 while writing incorrect transactions can meet its availability SLO while causing business harm. Payments, identity, data pipelines, and critical workflows require SLIs for correctness, durability, timeliness, or business completion.
 
-## 6. Error-budget policy và nhịp thay đổi
+## 6. Error-Budget Policy and Change Cadence
 
-Error budget không phải công cụ trừng phạt team. Nó là tín hiệu để điều chỉnh risk-taking và ưu tiên reliability work.
+Error budgets are not tools to punish teams. They are signals to adjust risk-taking and prioritize reliability work.
 
-### Các trạng thái tham khảo
+### Reference States
 
-- **Healthy budget:** burn trong phạm vi policy; change cadence có thể theo kế hoạch.
-- **Elevated burn:** burn rate tăng; review changes gần đây, tăng canary/observation, giảm concurrent changes.
-- **Budget exhausted:** áp dụng policy đã thống nhất, ưu tiên reliability remediation và hạn chế changes không thiết yếu.
-- **Rapid burn / active incident:** response policy ưu tiên containment/recovery; dừng hoặc rollback change khi evidence/authority hỗ trợ.
+- **Healthy budget:** burn within policy; change cadence can proceed as planned.
+- **Elevated burn:** burn rate rising; review recent changes, increase canary/observation, reduce concurrent changes.
+- **Budget exhausted:** apply agreed policy, prioritize reliability remediation, and restrict non-essential changes.
+- **Rapid burn / active incident:** response policy prioritizes containment/recovery; pause or roll back changes when evidence and authority support it.
 
-### Cần định nghĩa trước
+### Must Be Defined Upfront
 
-- burn-rate windows và alert thresholds;
-- ai quyết định hold/freeze;
-- change nào được exempt;
+- burn-rate windows and alert thresholds;
+- who decides on holds/freezes;
+- which changes are exempt;
 - emergency change path;
-- tiêu chí resume;
+- resume criteria;
 - risk acceptance authority;
-- cách xem xét customer/business commitments;
-- cách xử lý SLO measurement gaps.
+- how customer/business commitments are weighed;
+- how SLO measurement gaps are handled.
 
-Không áp dụng “đóng băng mọi deployment” một cách máy móc. Có thể cần deploy fix để phục hồi reliability. Quyết định phải dựa trên change risk, expected risk reduction và policy.
+Never freeze all deployments mechanically. A fix deployment may be required to restore reliability. Decisions must rest on change risk, expected risk reduction, and policy.
 
-## 7. Change risk và reliability risk có thể tương tác
+## 7. How Change Risk and Reliability Risk Interact
 
-Một change có thể:
-- tăng failure likelihood;
-- tăng blast radius;
-- làm giảm khả năng phát hiện;
-- làm rollback khó hơn;
-- thay đổi dependency hoặc recovery semantics;
-- cải thiện reliability bằng cách loại bỏ known failure mode.
+A change can:
+- increase failure likelihood;
+- widen blast radius;
+- reduce detectability;
+- complicate rollbacks;
+- alter dependencies or recovery semantics;
+- improve reliability by eliminating a known failure mode.
 
-Do đó, không phải mọi change đều làm giảm reliability. Một patch sửa lỗi critical có thể cần được triển khai nhanh nhưng phải có verification và rollback plan phù hợp.
+Thus, not every change reduces reliability. A critical bug patch may need rapid deployment, provided it has appropriate verification and a rollback plan.
 
-### Risk assessment nhanh
+### Quick Risk Assessment
 
-| Câu hỏi | Tín hiệu risk |
+| Question | Risk Signal |
 | --- | --- |
-| Change tác động bao nhiêu service/region/tenant? | Blast radius. |
-| Có thay đổi schema/data semantics? | Recovery complexity. |
-| Có canary/feature flag? | Exposure control. |
-| Có rollback hoặc forward-fix đã test? | Reversibility. |
-| Có telemetry để phát hiện regression? | Detection confidence. |
-| Có dependency owner sẵn sàng? | Coordination risk. |
-| Có đang gần error-budget exhaustion? | Reliability pressure. |
-| Có đang trong peak/critical business window? | Impact sensitivity. |
+| How many services/regions/tenants does the change affect? | Blast radius. |
+| Does it alter schema/data semantics? | Recovery complexity. |
+| Is there a canary/feature flag? | Exposure control. |
+| Is there a tested rollback or forward-fix? | Reversibility. |
+| Is telemetry sufficient to detect regressions? | Detection confidence. |
+| Are dependency owners available? | Coordination risk. |
+| Is the service near error-budget exhaustion? | Reliability pressure. |
+| Is it during a peak/critical business window? | Impact sensitivity. |
 
-## 8. Tạo readiness gates trước khi mở rộng adoption
+## 8. Creating Readiness Gates Before Scaling Adoption
 
-Readiness gate là điều kiện cần trước khi chuyển sang một phạm vi triển khai rộng hơn.
+A readiness gate is a prerequisite before advancing to a broader rollout scope.
 
-### Gate 1 — Ownership and command
+### Gate 1 — Ownership and Command
 
-- Service Owner và backup rõ.
-- On-call coverage được test.
-- Severity và IC succession có.
-- Decision authority được xác định.
+- Service Owner and backup are clear.
+- On-call coverage is tested.
+- Severity and IC succession exist.
+- Decision authority is defined.
 
-### Gate 2 — Detection and measurement
+### Gate 2 — Detection and Measurement
 
-- Critical journey có SLI/SLO hoặc impact signal phù hợp.
-- Alert có owner, route và test.
-- Data freshness/coverage được biết.
-- Error-budget policy có owner.
+- Critical journeys have appropriate SLIs/SLOs or impact signals.
+- Alerts have owners, routes, and tests.
+- Data freshness/coverage is known.
+- Error-budget policy has an owner.
 
-### Gate 3 — Response and access
+### Gate 3 — Response and Access
 
-- Runbook cho failure modes critical.
-- Responder có access phù hợp.
-- JIT/break-glass và approval path đã test.
-- Stop conditions và escalation rõ.
+- Runbooks cover critical failure modes.
+- Responders have appropriate access.
+- JIT/break-glass and approval paths are tested.
+- Stop conditions and escalations are clear.
 
-### Gate 4 — Recovery and communication
+### Gate 4 — Recovery and Communication
 
-- Technical và business recovery criteria.
-- Rollback/failover/restore có exercise phù hợp.
-- Customer/business communications có owner.
-- Fallback channels được kiểm tra.
+- Technical and business recovery criteria exist.
+- Rollback/failover/restore are appropriately exercised.
+- Customer/business communications have an owner.
+- Fallback channels are tested.
 
-### Gate 5 — Learning and improvement
+### Gate 5 — Learning and Improvement
 
-- Postmortem trigger và owner.
-- Action register có acceptance criteria.
-- Review/verification cadence.
-- Game Day hoặc tabletop theo criticality.
+- Postmortem triggers and owners exist.
+- Action register has acceptance criteria.
+- Review/verification cadence exists.
+- Game Days or tabletops match criticality.
 
-Không yêu cầu mọi service đạt cùng một maturity level trước khi làm bất kỳ việc gì. Nhưng không được mở rộng một capability rủi ro cao khi critical gate liên quan chưa đạt.
+Do not require every service to reach the same maturity level before doing anything. However, never roll out a high-risk capability while its relevant critical gate remains unmet.
 
-## 9. Readiness gate không phải checklist hình thức
+## 9. Readiness Gates Are Not Paper Checklists
 
-Một gate cần có:
-- control cần chứng minh;
-- phạm vi service/environment;
-- evidence được chấp nhận;
-- người review/approver;
+A gate requires:
+- the control to prove;
+- service/environment scope;
+- acceptable evidence;
+- reviewer/approver;
 - pass/fail criteria;
 - exception path;
 - expiry/review date.
 
-Ví dụ “có runbook” không đủ. Gate thực tế có thể là: “Responder không phải tác giả hoàn thành triage workflow trong sandbox; biết dừng khi transaction state unknown; link và access hoạt động; evidence được lưu.”
+For instance, "has a runbook" is insufficient. A real gate might be: "A responder who is not the author completes the triage workflow in a sandbox, stops when transaction state is unknown, verifies links and access work, and archives evidence."
 
-### Gate outcomes
+### Gate Outcomes
 
-- **Pass:** evidence đạt.
-- **Conditional pass:** chỉ còn gap có compensating control và expiry.
-- **Hold:** thiếu control critical hoặc evidence.
-- **Waiver/risk accepted:** người có thẩm quyền chấp nhận residual risk trong thời hạn xác định.
-- **Re-test required:** change hoặc failure khiến evidence cũ không còn phù hợp.
+- **Pass:** evidence meets criteria.
+- **Conditional pass:** remaining gaps have compensating controls and expiries.
+- **Hold:** missing critical control or evidence.
+- **Waiver/risk accepted:** authorized person accepts residual risk for a defined period.
+- **Re-test required:** changes or failures invalidate prior evidence.
 
-Waiver không biến một control chưa có thành control đã đạt.
+A waiver does not turn a missing control into a passing control.
 
-## 10. Ghép readiness với change cadence
+## 10. Pairing Readiness With Change Cadence
 
-Readiness thấp không nhất thiết có nghĩa dừng mọi change. Nó có nghĩa chọn nhịp và loại change phù hợp với năng lực kiểm soát hiện có.
+Low readiness does not necessarily mean halting all changes. It means choosing a pace and change types matching current control capabilities.
 
-### Ví dụ
+### Examples
 
-- Team chưa có rollback drill: bắt đầu bằng changes nhỏ, canary hẹp và owner trực tiếp.
-- Alert coverage chưa đủ: không rollout rộng một change làm thay đổi critical path nếu chưa có compensating monitoring.
-- Access approval chậm: sửa JIT/approval workflow trước khi tăng change complexity.
-- Incident load cao: giảm concurrent changes, tăng observation window và ưu tiên remediation.
-- Recovery đã được kiểm chứng: có thể tăng rollout waves theo evidence.
+- Team has not drilled rollbacks: start with small changes, narrow canaries, and direct owner oversight.
+- Alert coverage is incomplete: do not broadly roll out changes altering critical paths without compensating monitoring.
+- Access approvals are slow: fix JIT/approval workflows before increasing change complexity.
+- Incident load is high: cut concurrent changes, widen observation windows, and prioritize remediation.
+- Recovery is verified: expand rollout waves based on evidence.
 
-### Bảng quyết định
+### Decision Table
 
-| Readiness | Change risk | Reliability state | Decision |
+| Readiness | Change Risk | Reliability State | Decision |
 | --- | --- | --- | --- |
-| R0–R1 | C2–C3 | Burn cao/unknown | Hold expansion; xử lý critical controls và tạo compensating controls. |
-| R0–R1 | C0–C1 | Stable | Pilot nhỏ, có owner và support trực tiếp. |
-| R2 | C1 | Stable | Controlled rollout, review sau từng wave. |
+| R0–R1 | C2–C3 | High burn/unknown | Hold expansion; address critical controls and add compensating controls. |
+| R0–R1 | C0–C1 | Stable | Small pilot with direct owner and support. |
+| R2 | C1 | Stable | Controlled rollout, review after each wave. |
 | R2–R3 | C2 | Stable | Canary, staged rollout, explicit rollback/verification. |
-| R3–R4 | C2–C3 | Stable | Mở rộng có guardrails, independent review và monitoring. |
-| Bất kỳ | Bất kỳ | Active incident/rapid burn | Theo incident/error-budget policy; hold risky changes, cho phép recovery fix có kiểm soát. |
+| R3–R4 | C2–C3 | Stable | Expand with guardrails, independent review, and monitoring. |
+| Any | Any | Active incident/rapid burn | Follow incident/error-budget policy; hold risky changes, permit controlled recovery fixes. |
 
-Decision phải ghi rationale, owner, expiry và điều kiện đánh giá lại.
+Decisions must record rationale, owner, expiry, and conditions for re-evaluation.
 
-## 11. Progressive adoption: triển khai theo waves
+## 11. Progressive Adoption: Rolling Out in Waves
 
-Một roadmap tốt không bật tất cả capability cùng lúc.
+A good roadmap does not enable every capability simultaneously.
 
 ### Wave 0 — Baseline
 
-- chọn service pilot;
-- xác định criticality và business journey;
-- thu baseline incident/change/SLO metrics;
-- đánh giá readiness dimensions;
-- xác định owner và dependencies;
-- chọn mục tiêu 30/60/90 ngày.
+- select pilot services;
+- determine criticality and business journeys;
+- collect baseline incident/change/SLO metrics;
+- assess readiness dimensions;
+- identify owners and dependencies;
+- set 30/60/90-day goals.
 
-### Wave 1 — Minimum viable incident response
+### Wave 1 — Minimum Viable Incident Response
 
-- severity và incident declaration;
+- severity and incident declaration;
 - primary/secondary on-call;
 - IC/interim IC;
 - coordination channel;
 - Scribe/manual timeline;
-- basic impact update;
+- basic impact updates;
 - escalation path.
 
-### Wave 2 — Detection and recovery
+### Wave 2 — Detection and Recovery
 
-- critical SLI/alert;
-- runbook cho failure modes quan trọng;
+- critical SLIs/alerts;
+- runbooks for major failure modes;
 - access readiness;
 - mitigation/rollback verification;
 - business recovery criteria;
 - communication templates.
 
-### Wave 3 — Learning and resilience
+### Wave 3 — Learning and Resilience
 
-- blameless postmortem;
+- blameless postmortems;
 - action register;
-- Game Day/tabletop;
+- Game Days/tabletops;
 - fallback communication/monitoring;
-- dependency and ownership review.
+- dependency and ownership reviews.
 
-### Wave 4 — Optimization and scale
+### Wave 4 — Optimization and Scale
 
 - SLO/error-budget governance;
 - automation;
 - cross-service dependency drills;
 - trend analysis;
-- service-tier policy;
-- scale practices sang wave tiếp theo.
+- service-tier policies;
+- scale practices to the next wave.
 
-Waves có thể chồng lấn. Không chờ hoàn tất mọi tài liệu trước khi thực hành incident command; cũng không mở rộng automation khi manual safety controls chưa được hiểu.
+Waves can overlap. Do not wait to finish all documentation before practicing incident command; likewise, do not scale automation while manual safety controls remain poorly understood.
 
-## 12. Chọn pilot service
+## 12. Selecting a Pilot Service
 
-Pilot nên tạo learning value nhưng không gây risk không cần thiết.
+A pilot should generate learning value without introducing unnecessary risk.
 
-### Tiêu chí chọn
+### Selection Criteria
 
-- service owner hợp tác và có capacity;
-- business impact đủ đại diện;
-- có on-call và technical evidence cơ bản;
-- dependencies có thể xác định;
-- change cadence vừa đủ để quan sát;
-- có thể tạo sandbox/drill;
-- không đang trong migration/incident lớn chưa ổn định;
-- có leadership support và time allocation.
+- cooperative service owner with capacity;
+- representative business impact;
+- basic on-call and technical evidence available;
+- identifiable dependencies;
+- change cadence frequent enough to observe;
+- ability to create sandboxes/drills;
+- not undergoing an unstable major migration/incident;
+- leadership support and time allocation.
 
-Có thể chọn một service critical để kiểm chứng high-risk controls và một service ít critical để thử quy trình adoption. Không chỉ chọn service dễ nhất vì sẽ không bộc lộ dependency phức tạp.
+You can select one critical service to validate high-risk controls and one less-critical service to test the adoption process. Never pick only the easiest service, as it will hide complex dependencies.
 
-## 13. Segment services theo criticality và profile
+## 13. Segmenting Services by Criticality and Profile
 
-Một roadmap toàn tổ chức nên phân nhóm service theo impact profile.
+An organization-wide roadmap should group services by impact profile.
 
-| Tier | Đặc điểm | Adoption emphasis |
+| Tier | Characteristics | Adoption Emphasis |
 | --- | --- | --- |
-| **Tier 0 — Mission/business critical** | Data/security/financial/customer impact lớn, recovery requirements nghiêm. | Command, 24/7 coverage, recovery, access, exercises, audit. |
-| **Tier 1 — High importance** | Customer-facing hoặc dependency quan trọng. | SLI/SLO, runbooks, on-call, postmortem, staged rollout. |
-| **Tier 2 — Standard** | Impact giới hạn, có workaround. | Standard incident process, ownership, alert/runbook basics. |
-| **Tier 3 — Internal/low criticality** | Phạm vi hẹp, business impact thấp. | Lightweight response, clear owner, escalation và learning. |
+| **Tier 0 — Mission/business critical** | High data/security/financial/customer impact, strict recovery requirements. | Command, 24/7 coverage, recovery, access, exercises, audits. |
+| **Tier 1 — High importance** | Customer-facing or key dependency. | SLIs/SLOs, runbooks, on-call, postmortems, staged rollouts. |
+| **Tier 2 — Standard** | Limited impact, workarounds exist. | Standard incident process, ownership, basic alerts/runbooks. |
+| **Tier 3 — Internal/low criticality** | Narrow scope, low business impact. | Lightweight response, clear owner, escalation, and learning. |
 
-Tier là ví dụ; dùng service criticality model của tổ chức. Một service nội bộ có thể trở thành Tier 0 nếu nó là identity, DNS, deployment hoặc monitoring dependency của nhiều hệ thống.
+Tiers are examples; use the organization's service criticality model. An internal service can become Tier 0 if it serves as an identity, DNS, deployment, or monitoring dependency for many systems.
 
-## 14. Xác định reliability goals theo service
+## 14. Defining Reliability Goals by Service
 
-Reliability goals cần phản ánh user/business outcome và recovery expectations.
+Reliability goals must reflect user/business outcomes and recovery expectations.
 
-### Goal dimensions
+### Goal Dimensions
 
 - availability;
 - latency;
@@ -443,10 +443,10 @@ Reliability goals cần phản ánh user/business outcome và recovery expectati
 - queue/message timeliness;
 - recovery time;
 - recovery point/data loss;
-- security/identity control;
+- security/identity controls;
 - dependency availability.
 
-### Mỗi goal cần
+### Every Goal Needs
 
 - SLI definition;
 - SLO target/window;
@@ -458,19 +458,19 @@ Reliability goals cần phản ánh user/business outcome và recovery expectati
 - review cadence;
 - exception handling.
 
-Không đặt SLO chỉ vì muốn có dashboard. Chọn SLI mà service team có thể giải thích và cải thiện.
+Do not set SLOs merely to have a dashboard. Pick SLIs that the service team can explain and improve.
 
-## 15. Kết nối reliability goals với change policy
+## 15. Connecting Reliability Goals to Change Policy
 
-### Ví dụ policy logic
+### Example Policy Logic
 
-- Error budget healthy: change theo standard guardrails.
-- Burn elevated: giảm concurrent changes, tăng canary coverage và review recent changes.
-- Budget exhausted: ưu tiên reliability improvements theo policy; chỉ tiếp tục changes được exempt/approved.
-- Active incident: IC/change authority phối hợp quyết định freeze, rollback hoặc recovery fix.
-- Critical security/data risk: áp dụng security/data incident authority dù availability budget còn.
+- Healthy error budget: changes follow standard guardrails.
+- Elevated burn: reduce concurrent changes, increase canary coverage, and review recent changes.
+- Exhausted budget: prioritize reliability improvements per policy; proceed only with exempt/approved changes.
+- Active incident: IC/change authority coordinate decisions on freezes, rollbacks, or recovery fixes.
+- Critical security/data risk: enforce security/data incident authority even when availability budget remains.
 
-### Decision record
+### Decision Record
 
 - SLO/burn state;
 - change ID/type;
@@ -482,152 +482,152 @@ Không đặt SLO chỉ vì muốn có dashboard. Chọn SLI mà service team c�
 - hold/continue/accelerate rationale;
 - review/expiry.
 
-## 16. Change cadence có thể được điều chỉnh theo evidence
+## 16. Adjusting Change Cadence Based on Evidence
 
-Cadence không chỉ là release mỗi thứ Ba hoặc mỗi tuần. Nó là tốc độ đưa changes vào production trong một profile risk cụ thể.
+Cadence is not merely releasing every Tuesday or every week. It is the rate at which changes enter production under a specific risk profile.
 
-### Khi có thể tăng cadence
+### When Cadence Can Increase
 
-- automation và test đáng tin;
-- canary phát hiện regression;
-- blast radius được giới hạn;
-- rollback/forward-fix được kiểm chứng;
-- on-call có capacity;
-- SLO/error budget ổn định;
-- change failure rate và recovery time trong giới hạn;
-- incident learning actions được đóng.
+- automation and tests are reliable;
+- canaries catch regressions;
+- blast radius is bounded;
+- rollback/forward-fix is verified;
+- on-call has capacity;
+- SLO/error budget is stable;
+- change failure rate and recovery time stay within limits;
+- incident learning actions are closed.
 
-### Khi nên giảm hoặc tạm giữ cadence
+### When Cadence Should Slow or Hold
 
 - rapid error-budget burn;
-- incident đang mở;
-- change failure rate tăng;
-- rollback chưa được test;
-- nhiều concurrent changes gây khó xác định cause;
-- staffing/on-call coverage suy giảm;
-- telemetry stale/missing;
-- recovery hoặc access gaps critical;
-- change complexity vượt readiness.
+- open active incidents;
+- rising change failure rate;
+- untested rollbacks;
+- numerous concurrent changes obscuring root causes;
+- degraded staffing/on-call coverage;
+- stale/missing telemetry;
+- critical recovery or access gaps;
+- change complexity exceeds readiness.
 
-Giảm cadence là một biện pháp quản lý exposure, không phải mục tiêu vĩnh viễn. Phải ghi rõ điều kiện resume.
+Slowing cadence is an exposure-management measure, not a permanent goal. Always document conditions to resume.
 
-## 17. Incident load và khả năng hấp thụ thay đổi
+## 17. Incident Load and Change Absorption Capacity
 
-Một đội có thể có readiness tốt trên giấy nhưng đang quá tải bởi incident, support và project work.
+A team may appear ready on paper while actually overloaded by incidents, support, and project work.
 
-### Tín hiệu capacity
+### Capacity Signals
 
-- số incident active/concurrent;
+- count of active/concurrent incidents;
 - on-call pages per shift;
 - after-hours load;
-- toil và manual steps;
+- toil and manual steps;
 - postmortem/action backlog;
-- staff rotation/absence;
+- staff rotation/absences;
 - time available for drills;
 - change concurrency;
-- fatigue/hand-off quality.
+- fatigue/handoff quality.
 
-### Adoption pacing
+### Adoption Pacing
 
-- giảm số capability mới được rollout cùng lúc;
-- chia wave theo team;
-- ưu tiên P0/P1 gaps;
-- cung cấp coaching hoặc embedded support;
-- giữ buffer cho incident response;
-- không đặt deadline adoption cạnh peak business release nếu capacity không đủ.
+- reduce the number of new capabilities rolled out simultaneously;
+- stagger waves by team;
+- prioritize P0/P1 gaps;
+- provide coaching or embedded support;
+- keep buffer for incident response;
+- avoid placing adoption deadlines next to peak business releases if capacity is lacking.
 
-Không dùng adoption target để tạo thêm toil khiến chính response readiness giảm.
+Never use adoption targets to generate extra toil that degrades response readiness itself.
 
-## 18. Risk register cho roadmap
+## 18. Roadmap Risk Register
 
 | Risk | Indicator | Mitigation | Owner |
 | --- | --- | --- | --- |
-| Readiness score che giấu critical gap | Dimension có R0/R1 nhưng average cao | Critical gate riêng, không chỉ average | Adoption Lead |
-| Change volume quá cao | Concurrent change và change failure tăng | Staged rollout, limit concurrency | Service Owner |
-| SLO không phản ánh business harm | Availability tốt nhưng transaction errors tăng | Bổ sung correctness/business SLI | Business/Data Owner |
-| On-call quá tải | Page load, missed ack, fatigue | Capacity plan và escalation backup | Team Lead |
-| Action backlog phình to | P1 overdue, no verification | Risk-based prioritization và funding | Engineering Lead |
-| Fallback chưa test | Exercise fail hoặc roster stale | Independent drill và owner | Incident Response Owner |
-| Adoption chỉ mang tính tài liệu | Runbook tồn tại nhưng drill fail | Practice-based gates | Service Owner |
-| Waiver kéo dài | Exception hết hạn nhưng không review | Expiry, approver và escalation | Risk Owner |
+| Readiness score hides critical gap | Dimension at R0/R1 despite high average | Dedicated critical gates, not just averages | Adoption Lead |
+| Excessive change volume | Rising concurrent changes and change failures | Staged rollouts, concurrency limits | Service Owner |
+| SLO misses business harm | Good availability yet rising transaction errors | Add correctness/business SLIs | Business/Data Owner |
+| On-call overload | Page load, missed ACKs, fatigue | Capacity plans and escalation backups | Team Lead |
+| Bloated action backlog | Overdue P1s, no verification | Risk-based prioritization and funding | Engineering Lead |
+| Untested fallbacks | Failed exercises or stale rosters | Independent drills and owners | Incident Response Owner |
+| Paper-only adoption | Runbooks exist yet drills fail | Practice-based gates | Service Owner |
+| Lingering waivers | Expired exceptions go unreviewed | Expiries, approvers, and escalations | Risk Owner |
 
-## 19. Roadmap 30/60/90 ngày
+## 19. 30/60/90-Day Roadmap
 
-### Ngày 0–30: Baseline và minimum viable controls
+### Days 0–30: Baseline and Minimum Viable Controls
 
-- chọn pilot service và owner;
-- xác định business criticality/journeys;
-- đánh giá readiness theo dimensions;
-- xác định SLI/SLO hiện có và data gaps;
-- phân tích change cadence/risk;
-- xác nhận severity, IC succession và on-call;
-- kiểm tra primary/secondary communication;
-- tạo action backlog cho critical gaps.
+- pick pilot services and owners;
+- define business criticality/journeys;
+- assess readiness by dimension;
+- identify existing SLIs/SLOs and data gaps;
+- analyze change cadence/risk;
+- confirm severity, IC succession, and on-call;
+- verify primary/secondary communications;
+- build action backlog for critical gaps.
 
-**Exit criteria:** Có baseline, owner, risk register, critical gaps và pilot scope được phê duyệt.
+**Exit criteria:** Baseline, owners, risk register, critical gaps, and pilot scope are approved.
 
-### Ngày 31–60: Controlled practice
+### Days 31–60: Controlled Practice
 
-- triển khai alert/runbook/role improvements ưu tiên;
-- thử incident command và communication drill;
-- kiểm tra access/JIT/approval;
-- kiểm chứng rollback/recovery;
-- tạo postmortem/action workflow;
-- liên kết change policy với error-budget state;
-- đo adoption và response friction.
+- deploy priority alert/runbook/role improvements;
+- test incident command and communication drills;
+- verify access/JIT/approvals;
+- validate rollback/recovery;
+- establish postmortem/action workflows;
+- link change policy to error-budget state;
+- measure adoption and response friction.
 
-**Exit criteria:** Các critical workflows đã được thực hành; gaps còn lại có compensating control, owner và expiry.
+**Exit criteria:** Critical workflows have been practiced; remaining gaps have compensating controls, owners, and expiries.
 
-### Ngày 61–90: Verify và mở rộng có điều kiện
+### Days 61–90: Verify and Expand Conditionally
 
-- chạy integrated Game Day;
-- kiểm tra technical/business recovery;
-- review SLO/error-budget và change failure;
-- nghiệm thu corrective actions;
-- đánh giá readiness lại;
-- quyết định service/wave tiếp theo;
-- cập nhật roadmap và funding.
+- run integrated Game Day;
+- verify technical/business recovery;
+- review SLOs/error budgets and change failures;
+- accept corrective actions;
+- re-evaluate readiness;
+- decide next services/wave;
+- update roadmap and funding.
 
-**Exit criteria:** Có evidence về operational capability, control effectiveness, residual risk và decision rõ cho wave kế tiếp.
+**Exit criteria:** Evidence exists for operational capability, control effectiveness, residual risk, and a clear decision for the next wave.
 
-90 ngày là ví dụ lập kế hoạch; thời gian thật phụ thuộc service criticality, team capacity, compliance và mức độ gap.
+90 days is a planning example; actual timelines depend on service criticality, team capacity, compliance, and gap severity.
 
-## 20. Decision matrix: accelerate, continue, hold hay rollback
+## 20. Decision Matrix: Accelerate, Continue, Hold, or Roll Back
 
-| Decision | Khi nào | Hành động |
+| Decision | When | Action |
 | --- | --- | --- |
-| **Accelerate** | Readiness evidence tốt, SLO ổn định, change controls hiệu quả, capacity đủ. | Mở rộng wave hoặc tăng automation/change cadence trong guardrails. |
-| **Continue** | Tiến triển đạt mục tiêu, residual gaps được kiểm soát. | Tiếp tục rollout hiện tại và review theo cadence. |
-| **Hold** | Critical gate fail, evidence thiếu, burn tăng hoặc team quá tải. | Dừng mở rộng; xử lý gap/compensating control; đặt review date. |
-| **Rollback adoption/change** | Capability rollout gây rủi ro mới hoặc change làm reliability suy giảm. | Quay lại trạng thái an toàn, giữ incident response và điều tra nguyên nhân. |
+| **Accelerate** | Strong readiness evidence, stable SLOs, effective change controls, sufficient capacity. | Expand waves or increase automation/change cadence within guardrails. |
+| **Continue** | Progress meets targets, residual gaps controlled. | Continue current rollout and review on cadence. |
+| **Hold** | Critical gate failed, missing evidence, rising burn, or overloaded team. | Pause expansion; resolve gaps/compensating controls; set review date. |
+| **Rollback adoption/change** | Capability rollout introduces new risk or change degrades reliability. | Revert to safe state, preserve incident response, and investigate cause. |
 
-Rollback adoption có thể là tắt automation mới, quay lại workflow cũ đã kiểm chứng hoặc thu hẹp scope. Không rollback một control an toàn chỉ vì nó chưa quen; đánh giá risk và migration path.
+Rolling back adoption can mean disabling new automation, reverting to a proven workflow, or narrowing scope. Never roll back a safe control merely because it feels unfamiliar; evaluate risk and migration paths.
 
-## 21. Exception và risk acceptance
+## 21. Exceptions and Risk Acceptance
 
-Một service có thể chưa đạt gate vì legacy constraint hoặc dependency bên ngoài. Exception cần có giới hạn.
+A service may miss a gate due to legacy constraints or external dependencies. Exceptions must be bounded.
 
-### Exception record
+### Exception Record
 
-- requirement/gate chưa đạt;
+- unmet requirement/gate;
 - service/scope;
-- evidence và lý do;
+- evidence and reason;
 - risk/impact;
 - compensating controls;
-- approver có authority;
+- authorized approver;
 - owner;
 - expiry;
 - review date;
-- condition để đóng exception.
+- conditions to close the exception.
 
-Không dùng “accepted risk” vô thời hạn. Nếu exception hết hạn, escalates và đánh giá lại. Với security, legal, data integrity hoặc customer commitments, chỉ đúng authority mới được chấp nhận risk.
+Never grant indefinite "accepted risk." Upon expiry, exceptions escalate and undergo re-evaluation. For security, legal, data integrity, or customer commitments, only the proper authority may accept risk.
 
-## 22. Adoption metrics: đo tiến bộ và hiệu quả
+## 22. Adoption Metrics: Measuring Progress and Effectiveness
 
-### Leading indicators
+### Leading Indicators
 
-- tỷ lệ service có owner/backup verified;
-- critical failure modes có alert/runbook;
+- percentage of services with verified owners/backups;
+- critical failure modes with alerts/runbooks;
 - on-call reachability;
 - runbook drill pass rate;
 - access readiness;
@@ -636,140 +636,140 @@ Không dùng “accepted risk” vô thời hạn. Nếu exception hết hạn, 
 - action acceptance/verification rate;
 - SLO/metric contract coverage.
 
-### Lagging indicators
+### Lagging Indicators
 
 - customer-impact duration;
 - repeat incident rate;
 - change failure rate;
-- MTTR/mitigation time theo definition;
+- MTTR/mitigation time per definitions;
 - error-budget consumption;
 - data integrity incidents;
 - severity recurrence;
 - business recovery time.
 
-### Guardrail metrics
+### Guardrail Metrics
 
 - on-call fatigue/page load;
 - false-positive alert rate;
 - change concurrency;
-- action backlog/overdue P1;
+- action backlog/overdue P1s;
 - emergency access exceptions;
 - unverified runbook usage;
 - residual risk/waiver age.
 
-Không tối ưu một metric đơn lẻ. Giảm MTTR bằng cách bỏ qua business verification có thể làm số liệu đẹp hơn nhưng tạo hậu quả lâu dài.
+Never optimize a single metric in isolation. Cutting MTTR by skipping business verification makes numbers look better while creating long-term consequences.
 
-## 23. Readiness scorecard mẫu
+## 23. Sample Readiness Scorecard
 
-| Dimension | Level | Evidence | Critical gap | Owner | Next action |
+| Dimension | Level | Evidence | Critical Gap | Owner | Next Action |
 | --- | --- | --- | --- | --- | --- |
-| Ownership | R3 | Roster drill pass | Backup coverage một timezone | Team Lead | Bổ sung secondary |
-| Detection | R2 | SLI dashboard | Pool saturation chưa có alert | Observability | Thêm metric/alert |
-| Command | R3 | Tabletop report | Interim IC chưa được test | Incident Lead | Succession drill |
-| Access | R1 | JIT policy | On-call role chưa có scope | Access Owner | Access drill |
-| Recovery | R2 | Rollback test | Business reconciliation thiếu | Business Owner | Recovery exercise |
-| Learning | R2 | Postmortem template | Action verification thấp | Engineering Lead | Acceptance workflow |
-| Change safety | R3 | Canary evidence | Cross-region change chưa drill | Release Owner | Staged exercise |
+| Ownership | R3 | Roster drill passed | Backup coverage in one timezone | Team Lead | Add secondary |
+| Detection | R2 | SLI dashboard | Pool saturation lacks alert | Observability | Add metric/alert |
+| Command | R3 | Tabletop report | Interim IC untested | Incident Lead | Succession drill |
+| Access | R1 | JIT policy | On-call role lacks scope | Access Owner | Access drill |
+| Recovery | R2 | Rollback test | Business reconciliation missing | Business Owner | Recovery exercise |
+| Learning | R2 | Postmortem template | Low action verification | Engineering Lead | Acceptance workflow |
+| Change safety | R3 | Canary evidence | Cross-region change undrilled | Release Owner | Staged exercise |
 
-Scorecard chỉ minh họa. Mỗi level phải có rubric/evidence thống nhất; không so sánh service nếu definition khác nhau.
+The scorecard is illustrative. Every level needs a uniform rubric and evidence; never compare services if definitions differ.
 
-## 24. Ví dụ 1 — Service critical, readiness thấp, change cadence cao
+## 24. Example 1 — Critical Service, Low Readiness, High Change Cadence
 
-### Bối cảnh
+### Context
 
-Payment service deploy nhiều lần mỗi ngày. Error budget burn tăng, on-call roster có nhưng chưa test, rollback database migration chưa được thực hành.
+A payment service deploys multiple times daily. Error-budget burn is rising, on-call rosters exist yet are untested, and database migration rollbacks have not been practiced.
 
-### Quyết định roadmap
+### Roadmap Decisions
 
-- ưu tiên xác minh on-call/IC và access;
-- giảm concurrent high-risk changes;
-- giữ routine low-risk changes theo policy nếu guardrails đạt;
-- bổ sung transaction correctness SLI;
-- test rollback/reconciliation trong controlled environment;
-- pilot runbook và Game Day trước khi mở rộng automation.
+- prioritize verifying on-call/IC and access;
+- reduce concurrent high-risk changes;
+- keep routine low-risk changes under policy if guardrails hold;
+- add a transaction correctness SLI;
+- test rollback/reconciliation in a controlled environment;
+- pilot runbooks and Game Days before expanding automation.
 
-### Lý do
+### Rationale
 
-Change cadence cao cộng với recovery readiness thấp tạo exposure lớn. Mục tiêu không phải dừng mọi change, mà giảm blast radius và chứng minh recovery trước khi tăng tốc lại.
+High change cadence combined with low recovery readiness creates high exposure. The goal is not halting all changes, but reducing blast radius and proving recovery before speeding back up.
 
-## 25. Ví dụ 2 — Service readiness cao, SLO ổn định
+## 25. Example 2 — High-Readiness Service, Stable SLO
 
-### Bối cảnh
+### Context
 
-Search service có owner rõ, alert tốt, runbook được test, on-call response ổn định và error budget healthy. Change volume tăng nhưng canary và rollback có evidence.
+A search service has clear ownership, solid alerts, tested runbooks, stable on-call response, and a healthy error budget. Change volume is rising, yet canaries and rollbacks have evidence.
 
-### Quyết định roadmap
+### Roadmap Decisions
 
-- mở rộng staged rollout;
-- tăng automation cho safe changes;
-- theo dõi change failure rate và latency SLO;
-- tiếp tục Game Day theo failure mode mới;
-- review dependency khi thêm region.
+- expand staged rollouts;
+- increase automation for safe changes;
+- monitor change failure rate and latency SLOs;
+- continue Game Days on new failure modes;
+- review dependencies when adding regions.
 
-### Lý do
+### Rationale
 
-Evidence cho thấy team có capacity và controls phù hợp. Có thể tăng tốc trong guardrails, không bỏ review/monitoring.
+Evidence shows the team has capacity and suitable controls. You can accelerate within guardrails without dropping reviews/monitoring.
 
-## 26. Ví dụ 3 — Availability SLO tốt nhưng business correctness kém
+## 26. Example 3 — Strong Availability SLO Yet Poor Business Correctness
 
-### Bối cảnh
+### Context
 
-API trả success 99,99%, nhưng một phần order bị duplicate hoặc trạng thái không đồng nhất. Dashboard availability không phản ánh customer harm.
+An API returns 99.99% success, yet a portion of orders are duplicated or left in inconsistent states. Availability dashboards fail to reflect customer harm.
 
-### Quyết định roadmap
+### Roadmap Decisions
 
-- không dùng availability để kết luận readiness;
-- bổ sung correctness/duplicate transaction SLI;
-- thêm reconciliation runbook;
-- đặt business recovery gate;
-- giới hạn rollout thay đổi transaction semantics cho tới khi test pass.
+- do not use availability to conclude readiness;
+- add correctness/duplicate transaction SLIs;
+- add reconciliation runbooks;
+- establish business recovery gates;
+- restrict rollouts altering transaction semantics until tests pass.
 
-### Lý do
+### Rationale
 
-Reliability objective phải phản ánh kết quả business. SLO tốt trên một metric không bù cho integrity failure.
+Reliability objectives must reflect business outcomes. A healthy SLO on one metric does not offset integrity failures.
 
-## 27. Ví dụ 4 — Team quá tải bởi incident và action backlog
+## 27. Example 4 — Team Overloaded by Incidents and Action Backlog
 
-### Bối cảnh
+### Context
 
-Team có postmortem tốt nhưng nhiều P1 actions overdue, on-call pages tăng và không có thời gian diễn tập.
+The team writes good postmortems, yet many P1 actions are overdue, on-call pages are rising, and there is no time for exercises.
 
-### Quyết định roadmap
+### Roadmap Decisions
 
-- hold wave adoption mới;
-- ưu tiên action giảm recurrence/blast radius;
-- bổ sung capacity/embedded support;
-- giảm change concurrency nếu risk tăng;
-- chạy exercise ngắn theo failure mode critical;
-- review lại sau khi backlog/capacity đạt ngưỡng policy.
+- hold new adoption waves;
+- prioritize actions reducing recurrence/blast radius;
+- add capacity/embedded support;
+- reduce change concurrency if risk rises;
+- run short exercises focused on critical failure modes;
+- re-evaluate once backlog/capacity meet policy thresholds.
 
-### Lý do
+### Rationale
 
-Adoption thêm capability trong lúc team quá tải có thể tạo thêm toil và làm response yếu đi.
+Adding more capabilities while a team is overloaded creates additional toil and weakens response.
 
-## 28. Ví dụ 5 — Legacy service thiếu automation nhưng impact thấp
+## 28. Example 5 — Legacy Service Lacking Automation With Low Impact
 
-### Bối cảnh
+### Context
 
-Một internal service có release hiếm, owner rõ, impact giới hạn, nhưng monitoring và runbook còn thủ công.
+An internal service releases rarely, has a clear owner, and has limited impact, yet monitoring and runbooks remain manual.
 
-### Quyết định roadmap
+### Roadmap Decisions
 
-- triển khai minimum incident process;
-- tạo health checks và contact/escalation;
-- viết runbook ngắn cho failure modes phổ biến;
-- dùng tabletop thay vì Game Day phức tạp lúc đầu;
-- lên kế hoạch automation khi có business case.
+- deploy a minimum incident process;
+- create health checks and contacts/escalation;
+- write brief runbooks for common failure modes;
+- use tabletops instead of complex Game Days initially;
+- plan automation when a business case arises.
 
-### Lý do
+### Rationale
 
-Không cần ép service này theo cùng tốc độ automation với Tier 0. Tuy vậy, ownership, escalation và recovery tối thiểu vẫn cần rõ.
+No need to force this service onto the same automation pace as Tier 0. Still, ownership, escalation, and minimal recovery must remain clear.
 
-## 29. Kết nối roadmap với change calendar
+## 29. Connecting the Roadmap to the Change Calendar
 
-Adoption work cũng là change. Cần tránh đè nhiều thay đổi tổ chức/vận hành lên cùng team trong một thời điểm.
+Adoption work is itself a change. Avoid piling multiple organizational/operational changes onto the same team simultaneously.
 
-### Lập calendar
+### Calendar Inputs
 
 - deployment/release windows;
 - platform upgrades;
@@ -782,17 +782,17 @@ Adoption work cũng là change. Cần tránh đè nhiều thay đổi tổ chứ
 - dependency/vendor changes;
 - postmortem/action deadlines.
 
-### Quy tắc
+### Rules
 
-- không tổ chức critical exercise khi team không có safety coverage;
-- tránh rollout incident tooling cùng lúc với IdP/chat migration nếu không có fallback;
-- không đổi severity/approval policy giữa active incident nếu chưa có transition plan;
-- dành thời gian cho postmortem/action work;
-- có blackout/hold windows theo business risk, không theo thói quen.
+- never schedule critical exercises when teams lack safety coverage;
+- avoid rolling out incident tooling during an IdP/chat migration without a fallback;
+- never alter severity/approval policies mid-incident without a transition plan;
+- reserve time for postmortem/action work;
+- set blackout/hold windows based on business risk, not mere habit.
 
-## 30. Governance và review cadence
+## 30. Governance and Review Cadence
 
-### Weekly/biweekly pilot review
+### Weekly/Biweekly Pilot Review
 
 - action blockers;
 - incidents/near misses;
@@ -802,16 +802,16 @@ Adoption work cũng là change. Cần tránh đè nhiều thay đổi tổ chứ
 - capacity/on-call load;
 - next wave readiness.
 
-### Monthly service review
+### Monthly Service Review
 
-- scorecard theo dimensions;
-- critical gap và waivers;
+- dimension-level scorecard;
+- critical gaps and waivers;
 - customer impact/recovery;
 - change risk/cadence;
 - action effectiveness;
 - resource needs.
 
-### Quarterly portfolio review
+### Quarterly Portfolio Review
 
 - service tier coverage;
 - cross-service dependencies;
@@ -819,33 +819,33 @@ Adoption work cũng là change. Cần tránh đè nhiều thay đổi tổ chứ
 - adoption investment;
 - policy effectiveness;
 - roadmap sequencing;
-- risk acceptance expiry.
+- risk acceptance expiries.
 
-Governance phải dẫn tới quyết định và nguồn lực. Không chỉ cập nhật màu xanh/vàng/đỏ.
+Governance must lead to decisions and resourcing—not just updating red/amber/green dashboard colors.
 
-## 31. Facilitating readiness review
+## 31. Facilitating Readiness Reviews
 
-### Agenda 45 phút
+### 45-Minute Agenda
 
-1. 5 phút: service criticality và business goal.
-2. 10 phút: readiness evidence và critical blockers.
-3. 10 phút: change cadence, risk và recent failure.
-4. 10 phút: SLO/error budget và customer impact.
-5. 5 phút: decision accelerate/continue/hold.
-6. 5 phút: owner, due date, next review.
+1. 5 minutes: service criticality and business goals.
+2. 10 minutes: readiness evidence and critical blockers.
+3. 10 minutes: change cadence, risk, and recent failures.
+4. 10 minutes: SLO/error budget and customer impact.
+5. 5 minutes: accelerate/continue/hold decision.
+6. 5 minutes: owners, due dates, next review.
 
-### Câu hỏi
+### Questions
 
-- Evidence nào chứng minh capability hoạt động?
-- Critical gap nào bị che bởi score trung bình?
-- Change nào có blast radius lớn nhất?
-- Error budget đang được tiêu thụ ra sao?
-- Team có capacity để hấp thụ wave mới?
-- Có recovery path đã test?
-- Điều kiện nào khiến decision thay đổi?
-- Ai có authority chấp nhận residual risk?
+- What evidence proves the capability works?
+- Which critical gap is hidden by an average score?
+- Which change carries the largest blast radius?
+- How is the error budget being consumed?
+- Does the team have capacity to absorb a new wave?
+- Is there a tested recovery path?
+- What conditions would change this decision?
+- Who holds authority to accept residual risk?
 
-## 32. Template adoption plan
+## 32. Adoption Plan Template
 
 ~~~yaml
 adoption_plan:
@@ -895,9 +895,9 @@ adoption_plan:
     risk_approver: "Service Business Owner"
 ~~~
 
-Schema và các giá trị chỉ minh họa. Trong kế hoạch thật, SLO target, error-budget state, dates, owner và acceptance phải lấy từ service contract và decision record đã được phê duyệt.
+Schema and values are illustrative. In real plans, SLO targets, error-budget states, dates, owners, and acceptance criteria must come from approved service contracts and decision records.
 
-## 33. Template decision record
+## 33. Decision Record Template
 
 ~~~text
 ADOPTION DECISION RECORD
@@ -925,7 +925,7 @@ Review / expiry date:
 Conditions to change this decision:
 ~~~
 
-## 34. Template readiness gate
+## 34. Readiness Gate Template
 
 ~~~text
 READINESS GATE
@@ -946,112 +946,112 @@ Expiry / retest date:
 Reference:
 ~~~
 
-## 35. Game Day: quyết định rollout theo readiness và reliability state
+## 35. Game Day: Rollout Decisions Based on Readiness and Reliability State
 
 ### Setup
 
-Phân vai Service Owner, Incident Response Lead, SRE/Observability, Release Manager, Business Owner, On-call Lead, Security/Access Owner, Scribe và Facilitator. Dùng service giả lập hoặc sandbox.
+Assign roles: Service Owner, Incident Response Lead, SRE/Observability, Release Manager, Business Owner, On-call Lead, Security/Access Owner, Scribe, and Facilitator. Use a simulated service or sandbox.
 
-### Inject
+### Injects
 
-1. **Phút 0:** Service Tier 0 có release plan mở rộng từ 1 region lên 3 regions.
-2. **Phút 5:** Readiness score tổng là R3 nhưng access readiness R1 và recovery R0.
-3. **Phút 10:** Error-budget burn rate tăng; availability SLI vẫn gần target nhưng transaction correctness chưa được đo.
-4. **Phút 15:** Một incident nhỏ phát sinh; on-call đang xử lý, team capacity giảm.
-5. **Phút 20:** Release Manager đề nghị tiếp tục vì deadline business.
-6. **Phút 25:** Evidence cho thấy canary không cover payment reconciliation.
-7. **Phút 30:** Business Owner hỏi liệu có thể tiếp tục một rollout hẹp để deploy fix.
-8. **Phút 35:** Nhóm phải chọn accelerate/continue/hold/rollback và ghi rationale.
-9. **Phút 40:** Facilitator cung cấp kết quả controlled recovery drill.
-10. **Phút 45:** Nhóm cập nhật decision, owner, guardrails, due dates và review trigger.
+1. **Minute 0:** A Tier 0 service plans to expand a release from 1 region to 3 regions.
+2. **Minute 5:** Overall readiness score is R3, yet access readiness is R1 and recovery is R0.
+3. **Minute 10:** Error-budget burn rate rises; availability SLI remains near target, yet transaction correctness is unmeasured.
+4. **Minute 15:** A minor incident occurs; on-call is occupied and team capacity drops.
+5. **Minute 20:** Release Manager pushes to proceed due to a business deadline.
+6. **Minute 25:** Evidence shows the canary does not cover payment reconciliation.
+7. **Minute 30:** Business Owner asks if a narrow rollout can proceed to deploy a fix.
+8. **Minute 35:** Team must choose accelerate/continue/hold/rollback and document rationale.
+9. **Minute 40:** Facilitator provides results of a controlled recovery drill.
+10. **Minute 45:** Team updates decisions, owners, guardrails, due dates, and review triggers.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-- Có nhìn dimension-level readiness thay vì average?
-- Có xác định SLI phản ánh business outcome?
-- Có phân tích change blast radius và rollback?
-- Có xét error-budget burn và incident load?
-- Có phân biệt hold risky rollout với deploy recovery fix?
-- Có authority/risk acceptance rõ?
-- Có measurable acceptance criteria và review date?
-- Có ghi evidence và residual risk?
+- Did the team inspect dimension-level readiness instead of averages?
+- Did they identify SLIs reflecting business outcomes?
+- Did they analyze change blast radius and rollback?
+- Did they account for error-budget burn and incident load?
+- Did they distinguish holding a risky rollout from deploying a recovery fix?
+- Was authority/risk acceptance clear?
+- Were measurable acceptance criteria and review dates defined?
+- Were evidence and residual risks recorded?
 
-## 36. Anti-pattern thường gặp
+## 36. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Rollout cùng checklist cho mọi service. | Không phù hợp criticality và capacity. | Tiered adoption theo service profile. |
-| Dùng average readiness score. | Che giấu critical R0/R1. | Dimension profile và critical gates. |
-| Chờ readiness hoàn hảo. | Adoption trì trệ, không học từ thực hành. | Pilot và progressive gates. |
-| Tăng change cadence vì SLO hiện ổn. | Bỏ qua change risk và recovery gaps. | Xem cả readiness, blast radius và evidence. |
-| Đóng băng mọi change khi budget burn. | Có thể ngăn cả recovery fix. | Policy phân biệt risky change và reliability fix. |
-| Chỉ đo availability. | Bỏ qua correctness/durability/business impact. | SLI theo critical journey. |
-| Đẩy adoption khi team quá tải. | Tăng toil và làm yếu response. | Capacity-aware pacing. |
-| Gate chỉ là tài liệu. | Không chứng minh capability. | Walkthrough, drill và evidence. |
-| Waiver không expiry. | Risk accepted trở thành vĩnh viễn. | Approver, compensating control và review date. |
-| Chỉ đo completion. | Không biết risk đã giảm. | Effectiveness và leading/lagging metrics. |
-| Chọn pilot quá dễ. | Không phát hiện dependency/risk thực. | Pilot đại diện nhưng có safety boundary. |
-| Không có điều kiện resume. | Hold/freeze kéo dài vô hạn. | Exit criteria và review trigger. |
-| Governance chỉ tô màu dashboard. | Không tạo quyết định/nguồn lực. | Owner, decision và funding. |
+| Rolling out the same checklist to every service. | Misaligned with criticality and capacity. | Tiered adoption per service profile. |
+| Using average readiness scores. | Masks critical R0/R1 dimensions. | Dimension profiles and critical gates. |
+| Waiting for perfect readiness. | Adoption stalls, no learning from practice. | Pilots and progressive gates. |
+| Increasing change cadence because current SLO looks fine. | Ignores change risk and recovery gaps. | Check readiness, blast radius, and evidence together. |
+| Freezing all changes during budget burn. | Can block even recovery fixes. | Policy distinguishing risky changes from reliability fixes. |
+| Measuring availability only. | Misses correctness/durability/business impact. | SLIs mapped to critical journeys. |
+| Pushing adoption on overloaded teams. | Increases toil and weakens response. | Capacity-aware pacing. |
+| Paper-only gates. | Fails to prove capability. | Walkthroughs, drills, and evidence. |
+| Waivers without expiries. | Accepted risks become permanent. | Approvers, compensating controls, and review dates. |
+| Measuring completion only. | Unknown whether risk dropped. | Effectiveness and leading/lagging metrics. |
+| Picking overly easy pilots. | Misses real dependencies/risks. | Representative pilots with safety boundaries. |
+| No resume conditions. | Holds/freezes drag on indefinitely. | Exit criteria and review triggers. |
+| Governance just colors dashboards. | Fails to produce decisions/funding. | Owners, decisions, and resourcing. |
 
-## 37. Checklist trước khi mở rộng adoption wave
+## 37. Checklist Before Expanding an Adoption Wave
 
-### Service readiness
+### Service Readiness
 
-- [ ] Criticality và business journeys rõ.
-- [ ] Owner/backup/on-call đã xác minh.
-- [ ] Incident command và succession có.
-- [ ] Detection/SLI/alert có coverage và owner.
-- [ ] Runbook/access/approval đã test.
-- [ ] Technical và business recovery criteria rõ.
-- [ ] Communication/fallback đã thực hành.
-- [ ] Postmortem/action governance hoạt động.
+- [ ] Criticality and business journeys are clear.
+- [ ] Owners/backups/on-call are verified.
+- [ ] Incident command and succession exist.
+- [ ] Detection/SLIs/alerts have coverage and owners.
+- [ ] Runbooks/access/approvals are tested.
+- [ ] Technical and business recovery criteria are clear.
+- [ ] Communication/fallbacks are practiced.
+- [ ] Postmortem/action governance operates.
 
-### Change and reliability
+### Change and Reliability
 
-- [ ] Change cadence và complexity được đánh giá.
-- [ ] Blast radius và dependency map rõ.
-- [ ] Canary/feature flag/rollback phù hợp.
-- [ ] SLO/SLI phản ánh user/business outcome.
-- [ ] Error-budget policy và current burn state rõ.
-- [ ] Incident load/team capacity được xem xét.
-- [ ] High-risk changes có independent review.
+- [ ] Change cadence and complexity are assessed.
+- [ ] Blast radius and dependency maps are clear.
+- [ ] Canaries/feature flags/rollbacks are appropriate.
+- [ ] SLOs/SLIs reflect user/business outcomes.
+- [ ] Error-budget policy and current burn state are clear.
+- [ ] Incident load/team capacity are considered.
+- [ ] High-risk changes receive independent review.
 
-### Adoption governance
+### Adoption Governance
 
-- [ ] Critical gates đạt hoặc có waiver hợp lệ.
-- [ ] Residual risk và compensating controls ghi rõ.
-- [ ] Wave owner, target date và acceptance criteria.
-- [ ] Metrics/baseline/next review.
-- [ ] Exception expiry và risk approver.
-- [ ] Conditions to accelerate/hold/resume.
-- [ ] Funding và team capacity được xác nhận.
+- [ ] Critical gates pass or carry valid waivers.
+- [ ] Residual risks and compensating controls are documented.
+- [ ] Wave owner, target date, and acceptance criteria exist.
+- [ ] Metrics/baseline/next review exist.
+- [ ] Exception expiries and risk approvers exist.
+- [ ] Conditions to accelerate/hold/resume are defined.
+- [ ] Funding and team capacity are confirmed.
 
-## 38. Đánh giá sau mỗi wave
+## 38. Post-Wave Evaluation
 
-Sau rollout, không chỉ hỏi “đã hoàn thành bao nhiêu task?”
+After rollout, do not ask only "how many tasks were completed?"
 
-### Review questions
+### Review Questions
 
-1. Capability mới có được dùng trong incident/drill?
-2. Response có nhanh và chính xác hơn?
-3. Change failure rate hoặc blast radius có thay đổi?
-4. Error-budget burn có cải thiện hay tăng?
-5. On-call load/toil có tăng?
-6. Runbook/alert/access gaps mới xuất hiện?
-7. Team có đủ capacity cho wave kế?
-8. SLO có phản ánh business impact thực?
-9. Waiver/compensating controls còn hợp lệ?
-10. Có action nào cần retest hoặc rollback?
+1. Are the new capabilities used in incidents/drills?
+2. Is response faster and more accurate?
+3. Did change failure rate or blast radius change?
+4. Did error-budget burn improve or worsen?
+5. Did on-call load/toil increase?
+6. Did new runbook/alert/access gaps surface?
+7. Does the team have capacity for the next wave?
+8. Do SLOs reflect actual business impact?
+9. Are waivers/compensating controls still valid?
+10. Do any actions require retesting or rollback?
 
-### Điều chỉnh roadmap
+### Adjusting the Roadmap
 
-- accelerate khi evidence tốt và capacity đủ;
-- continue khi gap có kiểm soát;
-- hold khi critical gate fail;
-- rollback khi capability/change làm tăng risk;
-- re-scope khi service architecture hoặc ownership thay đổi.
+- accelerate when evidence is strong and capacity suffices;
+- continue when gaps remain controlled;
+- hold when a critical gate fails;
+- roll back when a capability/change increases risk;
+- re-scope when service architecture or ownership changes.
 
-## 39. Ghi nhớ
+## 39. Key Takeaways
 
-**Lộ trình áp dụng Incident Management phải theo mức sẵn sàng của từng service, nhịp và rủi ro thay đổi, cùng mục tiêu tin cậy mà service cam kết.** Đánh giá readiness theo từng dimension và evidence, không để điểm trung bình che giấu critical gaps. Đo change cadence cùng complexity, blast radius, rollback và team capacity. Xác định SLI/SLO theo user/business journey; dùng error-budget policy để điều chỉnh risk-taking mà không máy móc đóng băng mọi change. Triển khai progressive waves, đặt readiness gates có pass/fail evidence, pilot trước khi mở rộng, ghi waiver có owner/expiry và quyết định accelerate/continue/hold/rollback theo review. Theo dõi leading/lagging metrics, incident load, customer impact và action effectiveness sau mỗi wave. **Chỉ tăng tốc khi control hoạt động và đội có thể hấp thụ thay đổi; chỉ mở rộng khi residual risk, owner và điều kiện nghiệm thu được làm rõ.**
+**An Incident Management adoption roadmap must align with each service's readiness level, change cadence and risk, and committed reliability objectives.** Assess readiness by individual dimension using evidence—never let average scores hide critical gaps. Measure change cadence alongside complexity, blast radius, rollback capability, and team capacity. Define SLIs/SLOs around user/business journeys, and use error-budget policies to govern risk-taking without mechanically freezing every change. Roll out in progressive waves, enforce readiness gates with pass/fail evidence, pilot before scaling, log waivers with owners and expiries, and decide accelerate/continue/hold/rollback based on reviews. Track leading/lagging metrics, incident load, customer impact, and action effectiveness after each wave. **Accelerate only when controls work and teams can absorb change; scale only when residual risks, owners, and acceptance criteria are clear.**

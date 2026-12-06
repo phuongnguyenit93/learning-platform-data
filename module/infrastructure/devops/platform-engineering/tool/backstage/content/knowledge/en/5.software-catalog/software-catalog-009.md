@@ -1,107 +1,107 @@
-# Thiết lập quy ước metadata dùng chung trong tổ chức với Backstage Software Catalog
+# Establishing Shared Organizational Metadata Conventions with Backstage Software Catalog
 
-## 1. Vì sao tổ chức cần một quy ước metadata?
+## 1. Why Does an Organization Need Shared Metadata Conventions?
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage cung cấp developer portal kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Khi số lượng dịch vụ, API, thư viện, nhóm và hệ thống tăng lên, mỗi nhóm có thể tự khai báo entity theo cách riêng. Một nhóm dùng `team`, nhóm khác dùng `owner-team`; một nơi ghi `tier-1`, nơi khác ghi `critical`; có dịch vụ dùng namespace `commerce`, nơi khác lại đưa tên team vào namespace. Catalog vẫn có thể ingest các descriptor này, nhưng dữ liệu trở nên khó tìm kiếm, khó so sánh và khó dùng làm đầu vào cho tự động hóa.
+In the **DEVOPS_BACKSTAGE** module, Backstage provides a developer portal combining **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. As the number of services, APIs, libraries, teams, and systems grows, individual teams may declare entities in their own ways. One team uses `team`, another uses `owner-team`; one writes `tier-1`, another writes `critical`; one service uses the `commerce` namespace, while another puts the team name in the namespace. The Catalog can still ingest these descriptors, but the data becomes hard to search, hard to compare, and difficult to use as input for automation.
 
-**Quy ước metadata dùng chung** là tập nguyên tắc và từ điển dữ liệu giúp mọi nhóm mô tả entity theo cùng một ngôn ngữ. Quy ước cần trả lời rõ:
+**Shared metadata conventions** are a set of principles and a data dictionary that help every team describe entities in a common language. The conventions should clearly answer:
 
-- Một entity được định danh bằng tên và namespace nào?
-- Tổ chức phân loại Component, API, Resource, System và Domain ra sao?
-- Owner phải trỏ tới loại entity nào?
-- Các giá trị type, lifecycle, tier, runtime và data classification được chuẩn hóa thế nào?
-- Khi nào dùng labels, tags, annotations và các trường trong `spec`?
-- Ai sở hữu từ điển metadata, ai duyệt thay đổi và làm sao phát hiện dữ liệu không tuân thủ?
+- By which name and namespace is an entity identified?
+- How does the organization classify Components, APIs, Resources, Systems, and Domains?
+- Which kind of entity must owner point to?
+- How are type, lifecycle, tier, runtime, and data classification values standardized?
+- When should labels, tags, annotations, and `spec` fields be used?
+- Who owns the metadata dictionary, who approves changes, and how is non-compliant data detected?
 
-Mục tiêu không phải ép mọi nhóm dùng một bộ metadata khổng lồ. Mục tiêu là tạo **phần lõi nhất quán**, cho phép mở rộng có kiểm soát theo từng domain và tích hợp.
+The goal is not to force every team into a massive metadata schema. The goal is to establish a **consistent core** while allowing controlled extensions per domain and integration.
 
-## 2. Nguyên tắc thiết kế
+## 2. Design Principles
 
-Một quy ước tốt nên dựa trên các nguyên tắc sau:
+Good conventions should rest on the following principles:
 
-1. **Có ý nghĩa rõ ràng:** mỗi trường trả lời một câu hỏi cụ thể; không dùng cùng một key cho nhiều khái niệm.
-2. **Có từ điển giá trị:** các trường phân loại có tập giá trị được định nghĩa, giải thích và có ví dụ.
-3. **Ổn định theo thời gian:** định danh entity không thay đổi chỉ vì tên hiển thị hoặc cơ cấu tổ chức thay đổi.
-4. **Có nguồn dữ liệu đáng tin cậy:** xác định ai tạo, ai cập nhật và hệ thống nào là nguồn sự thật của từng trường.
-5. **Có thể kiểm tra tự động:** quy ước đủ cụ thể để viết policy, kiểm tra schema hoặc CI validation.
-6. **Dùng đúng chỗ:** trường chuẩn của Catalog đặt trong `metadata` hoặc `spec`; metadata tích hợp đặt trong annotations; từ khóa khám phá đặt trong tags.
-7. **Không làm lộ dữ liệu nhạy cảm:** Catalog metadata thường được nhiều người dùng đọc; không lưu token, mật khẩu, private key hay dữ liệu cá nhân không cần thiết.
-8. **Tiến hóa có quản trị:** có phiên bản, thời hạn chuyển đổi và quy trình ngừng sử dụng giá trị cũ.
+1. **Clear semantics:** each field answers one specific question; never reuse the same key for multiple concepts.
+2. **Value dictionary:** classification fields have defined value sets, explanations, and examples.
+3. **Stability over time:** entity identifiers do not change merely because display names or org charts change.
+4. **Reliable data sources:** identify who creates, who updates, and which system is the source of truth for each field.
+5. **Automatable validation:** conventions are specific enough to write policies, schema checks, or CI validation.
+6. **Put data in the right place:** standard Catalog fields belong in `metadata` or `spec`; integration metadata belongs in annotations; discovery keywords belong in tags.
+7. **Do not expose sensitive data:** Catalog metadata is widely readable by users; never store tokens, passwords, private keys, or unnecessary personal data.
+8. **Governed evolution:** include versioning, migration windows, and deprecation processes for old values.
 
-Quy ước nên được thiết kế cùng các nhóm Platform, SRE, Security, chủ sở hữu domain và đại diện nhóm phát triển. Nếu chỉ một nhóm tự đặt taxonomy mà không kiểm tra nhu cầu thực tế, các nhóm khác thường sẽ tạo trường riêng để né quy ước.
+Conventions should be designed collaboratively with Platform, SRE, Security, domain owners, and developer team representatives. If a single group invents a taxonomy without validating real needs, other teams will often invent custom fields to work around it.
 
-## 3. Phân chia metadata theo lớp
+## 3. Dividing Metadata by Layer
 
-Trước khi chọn tên field, hãy phân biệt bốn lớp dữ liệu trong entity descriptor:
+Before choosing field names, distinguish four layers of data in an entity descriptor:
 
-| Lớp | Nơi khai báo | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Where Declared | Question to Answer | Example |
 | --- | --- | --- | --- |
-| Định danh và thông tin mô tả | `metadata` | Entity là ai, hiển thị thế nào? | `name`, `namespace`, `title`, `description` |
-| Phân loại và mở rộng | `metadata.labels`, `metadata.tags`, `metadata.annotations` | Entity thuộc nhóm nào, được tìm thấy bằng từ khóa nào, liên kết với công cụ nào? | `platform.example.com/tier`, `java`, `github.com/project-slug` |
-| Nghiệp vụ và quan hệ | `spec` theo từng `kind` | Entity có loại, vòng đời, owner, system và quan hệ nào? | `type`, `lifecycle`, `owner`, `system`, `dependsOn` |
-| Nguồn quản lý và trạng thái Catalog | Do Catalog/provider quản lý hoặc do hệ thống ingest tạo | Entity đến từ đâu, được quản lý thế nào? | Annotation quản lý location/origin do Catalog duy trì |
+| Identity and descriptive info | `metadata` | Who is the entity and how is it displayed? | `name`, `namespace`, `title`, `description` |
+| Classification and extensions | `metadata.labels`, `metadata.tags`, `metadata.annotations` | Which category does it belong to, what keywords find it, which tools link to it? | `platform.example.com/tier`, `java`, `github.com/project-slug` |
+| Business semantics and relations | `spec` per `kind` | What type, lifecycle, owner, system, and relations does the entity have? | `type`, `lifecycle`, `owner`, `system`, `dependsOn` |
+| Management source and Catalog status | Managed by Catalog/providers or generated during ingestion | Where did the entity come from and how is it managed? | Location/origin management annotations maintained by the Catalog |
 
-Không tạo một annotation riêng để thay thế trường chuẩn đã có. Ví dụ, owner của Component nên được khai báo trong `spec.owner`; không tạo `metadata.annotations.owner-team` làm bản sao không đồng bộ.
+Do not create a custom annotation to replace an existing standard field. For example, a Component's owner should be declared in `spec.owner`; do not create `metadata.annotations.owner-team` as an out-of-sync duplicate.
 
-## 4. Xây dựng từ điển metadata (metadata dictionary)
+## 4. Building a Metadata Dictionary
 
-Từ điển metadata là tài liệu chuẩn của tổ chức. Mỗi trường cần có ít nhất:
+A metadata dictionary is the organization's authoritative standard document. Each field should document at least:
 
-- **Tên chuẩn** và vị trí trong entity descriptor.
-- **Định nghĩa nghiệp vụ:** trường mô tả điều gì và không mô tả điều gì.
-- **Loại dữ liệu:** chuỗi, danh sách, entity reference hoặc map.
-- **Bắt buộc/tùy chọn:** áp dụng cho kind hoặc nhóm entity nào.
-- **Tập giá trị hợp lệ:** giá trị được phép, ý nghĩa và ví dụ.
-- **Nguồn sự thật:** repository, CMDB, IdP, hệ thống CI/CD hoặc người sở hữu.
-- **Người chịu trách nhiệm:** nhóm có quyền đề xuất và phê duyệt thay đổi.
-- **Quy tắc kiểm tra:** kiểm tra định dạng, quan hệ và mức độ đầy đủ.
-- **Chính sách vòng đời:** cách thay thế, deprecated và xóa giá trị.
+- **Standard name** and location in the entity descriptor.
+- **Business definition:** what the field describes and what it does not describe.
+- **Data type:** string, list, entity reference, or map.
+- **Required/optional:** which entity kinds or groups it applies to.
+- **Valid value set:** allowed values, meanings, and examples.
+- **Source of truth:** repository, CMDB, IdP, CI/CD system, or owner.
+- **Maintainer:** team authorized to propose and approve changes.
+- **Validation rules:** format, relation, and completeness checks.
+- **Lifecycle policy:** how values are replaced, deprecated, and removed.
 
-Ví dụ một phần từ điển dùng chung:
+Example excerpt of a shared dictionary:
 
-| Trường chuẩn | Vị trí | Định nghĩa | Giá trị/định dạng | Áp dụng |
+| Standard Field | Location | Definition | Values/Format | Scope |
 | --- | --- | --- | --- | --- |
-| Tên entity | `metadata.name` | Định danh ổn định, duy nhất trong phạm vi kind/namespace | Slug chữ thường theo quy ước | Mọi entity |
-| Namespace | `metadata.namespace` | Phạm vi tên trong Catalog | Namespace do tổ chức quản lý; mặc định `default` nếu không khai báo | Mọi entity |
-| Tên hiển thị | `metadata.title` | Tên dễ đọc cho con người | Chuỗi ngắn, có thể có khoảng trắng | Entity cần hiển thị |
-| Mô tả | `metadata.description` | Năng lực và phạm vi chính | Một hoặc vài câu ngắn, không chứa secret | Entity cần khám phá |
-| Loại Component | `spec.type` | Hình thức kỹ thuật/chức năng của Component | `service`, `website`, `library`, `worker`, `job` theo taxonomy nội bộ | Component |
-| Vòng đời | `spec.lifecycle` | Giai đoạn vận hành của Component | `experimental`, `production`, `deprecated` theo chính sách tổ chức | Component |
-| Owner | `spec.owner` | Nhóm/cá nhân chịu trách nhiệm | Entity reference tới Group hoặc User phù hợp | Component, API, Resource và kind có hỗ trợ |
-| Tier | Label `platform.example.com/tier` | Mức độ quan trọng vận hành | `tier-1`, `tier-2`, `tier-3` | Entity được đánh giá criticality |
-| Runtime | Label `platform.example.com/runtime` | Nền tảng thực thi chính | `java`, `nodejs`, `python`, `go`, `dotnet`, `other` | Component có runtime |
-| Data classification | Label `platform.example.com/data-classification` | Mức phân loại dữ liệu do dịch vụ xử lý | Giá trị theo chính sách Security | Entity xử lý dữ liệu |
-| Repository | Annotation theo SCM | Liên kết repository nguồn | Convention do integration hỗ trợ | Entity có source repository |
+| Entity name | `metadata.name` | Stable identifier, unique within kind/namespace | Lowercase slug per convention | All entities |
+| Namespace | `metadata.namespace` | Naming scope in the Catalog | Organization-managed namespace; defaults to `default` if omitted | All entities |
+| Display name | `metadata.title` | Human-readable name | Short string, spaces allowed | Entities needing display |
+| Description | `metadata.description` | Core capability and scope | One or a few short sentences, no secrets | Discoverable entities |
+| Component type | `spec.type` | Technical/functional form of Component | `service`, `website`, `library`, `worker`, `job` per internal taxonomy | Component |
+| Lifecycle | `spec.lifecycle` | Operational stage of Component | `experimental`, `production`, `deprecated` per org policy | Component |
+| Owner | `spec.owner` | Responsible team/individual | Entity reference to an appropriate Group or User | Component, API, Resource, and supported kinds |
+| Tier | Label `platform.example.com/tier` | Operational criticality level | `tier-1`, `tier-2`, `tier-3` | Criticality-assessed entities |
+| Runtime | Label `platform.example.com/runtime` | Primary execution platform | `java`, `nodejs`, `python`, `go`, `dotnet`, `other` | Components with a runtime |
+| Data classification | Label `platform.example.com/data-classification` | Sensitivity level of data processed by the service | Values per Security policy | Data-processing entities |
+| Repository | SCM annotation | Source repository link | Convention supported by integration | Entities with a source repository |
 
-Các giá trị trong bảng là **ví dụ taxonomy**, không phải danh sách enum mặc định bắt buộc của Backstage. Tổ chức cần xác nhận chúng với chính sách vận hành, bảo mật và công nghệ thực tế. Một trường chỉ nên bắt buộc khi nhóm có cách lấy dữ liệu đáng tin cậy.
+The values in this table are **taxonomy examples**, not mandatory default Backstage enums. Organizations must align them with actual operational, security, and technology policies. A field should only be made mandatory when teams have a reliable way to obtain the data.
 
-## 5. Chuẩn hóa định danh: kind, name và namespace
+## 5. Standardizing Identity: kind, name, and namespace
 
-### 5.1. Chọn kind đúng với bản chất entity
+### 5.1. Choose the Right kind for the Entity's Nature
 
-Không dùng một loại entity chung cho mọi đối tượng. Hãy thống nhất cách sử dụng các kind chính:
+Do not use one generic entity type for everything. Agree on how core kinds are used:
 
-| Kind | Dùng để mô tả | Ví dụ |
+| Kind | Used to Describe | Example |
 | --- | --- | --- |
-| `Component` | Thành phần phần mềm có thể được sở hữu và phát triển | API, website, worker, thư viện |
-| `API` | Hợp đồng giao tiếp được cung cấp | REST API, GraphQL API, event API |
-| `Resource` | Hạ tầng/tài nguyên mà phần mềm sử dụng hoặc phụ thuộc | Database, bucket, queue |
-| `System` | Nhóm các Component và API cùng phục vụ một năng lực sản phẩm/nghiệp vụ | Commerce Platform |
-| `Domain` | Phạm vi nghiệp vụ cấp cao | Commerce, Identity |
-| `Group` | Nhóm tổ chức sở hữu hoặc cộng tác | Payments Team, Platform Team |
-| `User` | Danh tính người dùng trong mô hình Catalog | Người dùng được đồng bộ từ identity source |
+| `Component` | Software component that can be owned and developed | API, website, worker, library |
+| `API` | Provided communication contract | REST API, GraphQL API, event API |
+| `Resource` | Infrastructure/resource used or depended on by software | Database, bucket, queue |
+| `System` | Group of Components and APIs delivering a product/business capability | Commerce Platform |
+| `Domain` | High-level business area | Commerce, Identity |
+| `Group` | Organizational team owning or collaborating | Payments Team, Platform Team |
+| `User` | User identity in the Catalog model | User synced from an identity source |
 
-Ví dụ, `payments-api` thường là Component; hợp đồng HTTP mà nó cung cấp là API; database mà nó truy cập có thể là Resource. Không đặt tất cả ba đối tượng thành Component chỉ để tiện khai báo.
+For example, `payments-api` is usually a Component; the HTTP contract it provides is an API; the database it accesses can be a Resource. Do not mark all three objects as Components just for convenience.
 
-### 5.2. Quy ước name
+### 5.2. Name Conventions
 
-Chọn một mẫu tên dễ dự đoán, ví dụ:
+Pick a predictable naming pattern, such as:
 
 ~~~text
 <capability>-<role>
 ~~~
 
-| Loại | Ví dụ |
+| Type | Example |
 | --- | --- |
 | Component API | `payments-api`, `orders-api` |
 | Website | `customer-portal`, `developer-portal` |
@@ -110,13 +110,13 @@ Chọn một mẫu tên dễ dự đoán, ví dụ:
 | System | `commerce-platform`, `identity-platform` |
 | Domain | `commerce`, `identity` |
 
-Không đưa môi trường như `dev`, `staging`, `prod` vào tên entity nếu môi trường không phải là một entity độc lập theo mô hình Catalog. Thông tin triển khai theo môi trường có thể được thể hiện bằng resource, relation hoặc metadata tích hợp phù hợp.
+Do not include environments like `dev`, `staging`, or `prod` in entity names unless the environment is an independent entity in the Catalog model. Environment-specific deployment info can be represented using resources, relations, or appropriate integration metadata.
 
-### 5.3. Quy ước namespace
+### 5.3. Namespace Conventions
 
-Chọn rõ namespace biểu thị điều gì. Một tổ chức có thể dùng namespace theo business unit, subsidiary hoặc tenant. Tránh dùng namespace khi chỉ muốn ghi owner team, vì owner đã có trường quan hệ riêng.
+Define clearly what a namespace represents. An organization might use namespaces per business unit, subsidiary, or tenant. Avoid using namespaces merely to record the owning team, since owner already has its own relation field.
 
-Ví dụ:
+Examples:
 
 ~~~text
 component:commerce/payments-api
@@ -125,66 +125,66 @@ group:commerce/payments-team
 system:commerce/commerce-platform
 ~~~
 
-Entity reference đầy đủ có dạng `<kind>:<namespace>/<name>`. Nếu bỏ namespace trong descriptor, Catalog dùng namespace mặc định `default`. Hãy chọn một quy ước chung và dùng nhất quán; thay đổi namespace sau khi có nhiều quan hệ tham chiếu sẽ làm tăng chi phí migration.
+A full entity reference takes the form `<kind>:<namespace>/<name>`. If namespace is omitted in a descriptor, the Catalog uses the default namespace `default`. Choose one shared convention and apply it consistently; changing namespaces after many referencing relations exist increases migration cost.
 
-Namespace là phạm vi định danh trong Catalog, **không phải ranh giới phân quyền hay cơ chế cô lập tenant**. Nếu tổ chức cần giới hạn ai được xem hoặc sửa entity, hãy thiết kế Catalog permissions và quyền truy cập ở lớp phù hợp; không dựa vào việc chia namespace để bảo vệ dữ liệu.
+Namespace is a naming scope within the Catalog, **not an authorization boundary or tenant isolation mechanism**. If an organization needs to restrict who can view or edit entities, design Catalog permissions and access controls at the appropriate layer rather than relying on namespace separation to protect data.
 
-## 6. Chuẩn hóa type, lifecycle và ownership
+## 6. Standardizing type, lifecycle, and ownership
 
-### 6.1. spec.type: loại chức năng
+### 6.1. spec.type: Functional Category
 
-Với Component, `spec.type` mô tả Component thuộc loại nào. Ví dụ tổ chức có thể định nghĩa:
+For a Component, `spec.type` describes what kind of Component it is. For example, an organization might define:
 
-| Giá trị | Ý nghĩa | Ví dụ |
+| Value | Meaning | Example |
 | --- | --- | --- |
-| `service` | Backend service hoặc API runtime | `payments-api` |
-| `website` | Ứng dụng web/frontend | `developer-portal` |
-| `library` | Thư viện được nhiều package dùng | `auth-client` |
-| `worker` | Tiến trình nền xử lý tác vụ | `invoice-worker` |
-| `job` | Tác vụ chạy theo lịch hoặc theo đợt | `billing-reconciliation` |
+| `service` | Backend service or API runtime | `payments-api` |
+| `website` | Web/frontend application | `developer-portal` |
+| `library` | Library shared by multiple packages | `auth-client` |
+| `worker` | Background process handling jobs/tasks | `invoice-worker` |
+| `job` | Scheduled or batch task | `billing-reconciliation` |
 
-Đây là taxonomy do tổ chức quản lý. Tránh tạo các giá trị gần nghĩa như `backend`, `api-service`, `server` nếu chúng cùng biểu thị một nhóm Component mà không có định nghĩa khác biệt.
+This is an organization-managed taxonomy. Avoid creating overlapping values such as `backend`, `api-service`, and `server` if they represent the same category of Component without distinct definitions.
 
-### 6.2. spec.lifecycle: giai đoạn vòng đời
+### 6.2. spec.lifecycle: Lifecycle Stage
 
-Một quy ước phổ biến là:
+A common convention is:
 
-- `experimental`: đang thử nghiệm, chưa được cam kết vận hành như dịch vụ chính thức.
-- `production`: đang được sử dụng trong môi trường vận hành chính thức.
-- `deprecated`: đã có kế hoạch ngừng sử dụng hoặc thay thế; cần chỉ rõ hướng chuyển đổi.
+- `experimental`: under experimentation, not yet committed to run as an official service.
+- `production`: actively used in official production operations.
+- `deprecated`: scheduled for retirement or replacement; migration path should be specified.
 
-Lifecycle không đồng nghĩa với môi trường deployment. Một Component có thể đang chạy ở production nhưng lifecycle là deprecated vì tổ chức đang thay thế nó. Không dùng lifecycle để ghi `dev`, `test`, `staging` hoặc `prod`.
+Lifecycle is not synonymous with deployment environment. A Component may be running in production while its lifecycle is deprecated because the organization is replacing it. Never use lifecycle to record `dev`, `test`, `staging`, or `prod`.
 
-Nếu cần phân biệt thêm giai đoạn như `sunset` hoặc `maintenance`, hãy thống nhất ý nghĩa và cách automation xử lý trước khi thêm giá trị mới.
+If additional stages such as `sunset` or `maintenance` are needed, agree on their semantics and how automation handles them before adding new values.
 
-### 6.3. spec.owner: trách nhiệm phải trỏ tới entity
+### 6.3. spec.owner: Responsibility Must Point to an Entity
 
-Quy ước ownership nên yêu cầu Component có owner rõ ràng và owner trỏ tới Group/User đã được Catalog nhận diện. Với dịch vụ do team vận hành, ưu tiên Group:
+Ownership rules should require Components to have a clear owner pointing to a Group/User recognized by the Catalog. For team-operated services, prefer Group:
 
 ~~~yaml
 spec:
   owner: group:commerce/payments-team
 ~~~
 
-Không ghi tên tự do như `Payments Team`, email tùy ý hoặc Slack channel vào `spec.owner`. Dữ liệu owner cần là entity reference. Nếu nhóm chưa tồn tại, đồng bộ hoặc khai báo Group trước, sau đó liên kết Component.
+Do not write free-form names like `Payments Team`, arbitrary emails, or Slack channels into `spec.owner`. Owner data must be an entity reference. If the team does not exist yet, sync or declare the Group first, then link the Component.
 
-Một chính sách ownership nên xác định:
+An ownership policy should specify:
 
-- Ai có quyền tạo và thay đổi Group?
-- Group nào là owner chính thức của dịch vụ?
-- Cách xử lý dịch vụ không còn owner hoặc team đã giải thể?
-- Có cho phép User làm owner trực tiếp hay chỉ dùng Group?
-- Ai chịu trách nhiệm cập nhật owner khi chuyển giao dịch vụ?
+- Who has permission to create and modify Groups?
+- Which Group is the official owner of a service?
+- How are services without owners or from dissolved teams handled?
+- Are Users allowed as direct owners, or only Groups?
+- Who is responsible for updating owner during service handovers?
 
-## 7. Mô hình Domain và System
+## 7. Domain and System Model
 
-Để Catalog thể hiện bức tranh nghiệp vụ, tổ chức có thể dùng:
+To give the Catalog a business-level view, organizations can use:
 
-- **Domain**: phạm vi nghiệp vụ lớn, ví dụ Commerce hoặc Identity.
-- **System**: tập hợp Component/API cùng phục vụ một sản phẩm hoặc năng lực, ví dụ Commerce Platform.
-- **Component**: đơn vị phần mềm cụ thể, ví dụ Payments API hoặc Orders Worker.
+- **Domain**: broad business area, e.g., Commerce or Identity.
+- **System**: collection of Components/APIs serving a product or capability, e.g., Commerce Platform.
+- **Component**: concrete software unit, e.g., Payments API or Orders Worker.
 
-Quan hệ điển hình:
+Typical relationships:
 
 ~~~mermaid
 flowchart TD
@@ -201,7 +201,7 @@ flowchart TD
   API -->|"providesApi"| Contract
 ~~~
 
-Ví dụ descriptor rút gọn:
+Concise descriptor examples:
 
 ~~~yaml
 # system.yaml
@@ -234,40 +234,40 @@ spec:
     - orders-http-api
 ~~~
 
-Trong ví dụ, System liên kết với Domain qua `spec.domain`; Component liên kết với System qua `spec.system`. Các entity được tham chiếu như Domain, Group, Resource và API phải được đăng ký và resolve đúng. Không tự thêm trường `spec.domain` vào Component nếu schema kind đó không định nghĩa trường này.
+In the example, System links to Domain via `spec.domain`; Component links to System via `spec.system`. Referenced entities such as Domain, Group, Resource, and API must be registered and resolve properly. Do not add a `spec.domain` field to Component if that kind's schema does not define it.
 
-## 8. Chuẩn hóa labels, tags và annotations
+## 8. Standardizing labels, tags, and annotations
 
-### 8.1. Labels cho thuộc tính phân loại có kiểm soát
+### 8.1. Labels for Controlled Classification Attributes
 
-Tổ chức nên chọn một prefix domain do mình kiểm soát, ví dụ `platform.example.com/`, sau đó công bố danh mục key:
+Organizations should pick a domain prefix they control, such as `platform.example.com/`, and publish a key catalog:
 
-| Label key | Giá trị ví dụ | Ý nghĩa |
+| Label key | Example values | Meaning |
 | --- | --- | --- |
-| `platform.example.com/tier` | `tier-1`, `tier-2`, `tier-3` | Mức độ quan trọng vận hành |
-| `platform.example.com/runtime` | `java`, `nodejs`, `python`, `go` | Runtime chính |
-| `platform.example.com/criticality` | `critical`, `high`, `medium`, `low` | Mức ảnh hưởng nếu dịch vụ gián đoạn |
-| `platform.example.com/data-classification` | `public`, `internal`, `confidential`, `restricted` | Phân loại dữ liệu theo chính sách Security |
-| `platform.example.com/compliance-scope` | `pci`, `none`, hoặc mã scope đã định nghĩa | Phạm vi kiểm soát tuân thủ |
+| `platform.example.com/tier` | `tier-1`, `tier-2`, `tier-3` | Operational importance level |
+| `platform.example.com/runtime` | `java`, `nodejs`, `python`, `go` | Primary runtime |
+| `platform.example.com/criticality` | `critical`, `high`, `medium`, `low` | Impact level if the service is disrupted |
+| `platform.example.com/data-classification` | `public`, `internal`, `confidential`, `restricted` | Data classification per Security policy |
+| `platform.example.com/compliance-scope` | `pci`, `none`, or defined scope codes | Compliance control scope |
 
-Không bắt buộc mọi entity có mọi label. Từ điển phải ghi rõ loại entity áp dụng, nguồn dữ liệu và quy tắc giá trị. Ví dụ, label data classification chỉ áp dụng cho entity xử lý hoặc lưu trữ dữ liệu; không gắn nhãn tùy tiện lên một Group.
+Not every entity needs every label. The dictionary must state applicable entity kinds, data sources, and value rules. For instance, a data classification label only applies to entities processing or storing data; never attach it arbitrarily to a Group.
 
-Không tạo hai key biểu thị cùng một điều như `tier` và `criticality` nếu tổ chức chưa định nghĩa rõ sự khác nhau. Nếu tier đo mức ưu tiên vận hành còn criticality đo ảnh hưởng nghiệp vụ, phải ghi riêng định nghĩa, tiêu chí và người chịu trách nhiệm.
+Do not create two keys representing the same thing—such as `tier` and `criticality`—unless the organization clearly defines how they differ. If tier measures operational priority while criticality measures business impact, document separate definitions, criteria, and owners.
 
-### 8.2. Tags cho khám phá
+### 8.2. Tags for Discovery
 
-`metadata.tags` là danh sách từ khóa giúp người dùng khám phá entity. Có thể dùng tags như `customer-facing`, `event-driven`, `payments` hoặc `data-platform`. Tags không nên thay thế trường có cấu trúc nếu giá trị cần được kiểm soát hoặc dùng trong policy.
+`metadata.tags` is a list of keywords helping users discover entities. Tags like `customer-facing`, `event-driven`, `payments`, or `data-platform` work well. Tags should not replace structured fields when values must be controlled or enforced in policies.
 
-Quy ước tags nên có:
+Tag conventions should include:
 
-- Dạng chữ thường, dùng dấu gạch nối để dễ đọc.
-- Tránh biến thể số ít/số nhiều không cần thiết.
-- Không đưa thông tin cá nhân hoặc bí mật vào tag.
-- Có thể cho phép từ khóa tự do, nhưng những tag phổ biến cần có danh sách gợi ý để giảm trùng nghĩa.
+- Lowercase format with hyphens for readability.
+- Avoid unnecessary singular/plural variants.
+- Do not include personal information or secrets in tags.
+- Free-form keywords can be allowed, though common tags should have a recommended list to minimize synonyms.
 
-### 8.3. Annotations cho tích hợp
+### 8.3. Annotations for Integrations
 
-Annotations chứa metadata cho plugin hoặc hệ thống khác. Ưu tiên convention do Backstage hoặc integration công bố:
+Annotations contain metadata for plugins or other systems. Prefer conventions published by Backstage or integrations:
 
 ~~~yaml
 metadata:
@@ -276,13 +276,13 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Nếu tổ chức cần annotation riêng, dùng prefix domain do tổ chức sở hữu, ví dụ `platform.example.com/service-id`. Tài liệu phải nêu consumer nào đọc key đó và điều gì xảy ra khi thiếu hoặc sai giá trị.
+If the organization needs custom annotations, use a domain prefix owned by the organization, e.g. `platform.example.com/service-id`. Documentation must state which consumer reads that key and what happens if the value is missing or invalid.
 
-Không ghi đè các annotation do Catalog quản lý, ví dụ annotation liên quan tới managed location/origin hoặc trạng thái orphan. Không đặt token, password, kubeconfig hoặc private key trong annotation.
+Do not overwrite Catalog-managed annotations, such as annotations related to managed location/origin or orphan status. Never put tokens, passwords, kubeconfigs, or private keys in annotations.
 
-## 9. Ví dụ quy ước hoàn chỉnh cho một Component
+## 9. Complete Standardized Example for a Component
 
-Ví dụ dưới đây kết hợp định danh, mô tả, taxonomy, tích hợp và quan hệ:
+The example below combines identity, description, taxonomy, integrations, and relations:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -291,7 +291,7 @@ metadata:
   name: orders-api
   namespace: commerce
   title: Orders API
-  description: API tiếp nhận và quản lý vòng đời đơn hàng thương mại
+  description: API receiving and managing commercial order lifecycles
   tags:
     - customer-facing
     - order-management
@@ -314,67 +314,67 @@ spec:
     - orders-http-api
 ~~~
 
-Trước khi dùng mẫu này, nhóm cần xác nhận các entity `group:commerce/orders-team`, `system:commerce/commerce-platform`, `resource:commerce/orders-db` và API tương ứng đã tồn tại hoặc có quy trình đăng ký. Nếu một giá trị như tier hoặc data classification chưa được xác định, không tự điền một giá trị có vẻ hợp lý; hãy lấy từ nguồn sự thật do tổ chức quy định.
+Before using this template, teams must verify that `group:commerce/orders-team`, `system:commerce/commerce-platform`, `resource:commerce/orders-db`, and the corresponding API already exist or have a registration flow. If a value such as tier or data classification has not yet been determined, do not guess a plausible-looking value; obtain it from the organization's designated source of truth.
 
-## 10. Nguồn sự thật và trách nhiệm cập nhật
+## 10. Sources of Truth and Update Responsibilities
 
-Một quy ước metadata chỉ có hiệu quả khi biết ai là người chịu trách nhiệm cho dữ liệu. Nên lập ma trận ownership:
+Metadata conventions only work when everyone knows who is responsible for the data. Establish an ownership matrix:
 
-| Dữ liệu | Nguồn sự thật gợi ý | Người chịu trách nhiệm | Cách đồng bộ |
+| Data | Suggested Source of Truth | Responsible Party | Sync Mechanism |
 | --- | --- | --- | --- |
-| Entity name và descriptor | Repository của Component hoặc nguồn catalog chính thức | Nhóm phát triển/owner | Pull request, Catalog ingestion |
-| Group và User | Identity provider hoặc nguồn tổ chức | IAM/People Operations | Catalog provider/sync job |
-| Owner | Quan hệ trong descriptor hoặc nguồn ownership đã thống nhất | Nhóm Platform và service owner | Review metadata, validation |
-| Domain/System | Taxonomy kiến trúc nghiệp vụ | Domain owner/Architecture | Quy trình đăng ký và phê duyệt |
-| Tier/criticality | Chính sách SRE và đánh giá nghiệp vụ | SRE/Product/Service owner | Review định kỳ hoặc pipeline |
-| Runtime | Manifest/build metadata hoặc khai báo của service owner | Nhóm phát triển | CI hoặc descriptor |
-| Data classification | Data governance/Security | Data owner/Security | Quy trình phân loại được phê duyệt |
-| Repository/TechDocs reference | SCM và cấu trúc tài liệu | Nhóm phát triển/Platform | Annotation trong descriptor |
+| Entity name and descriptor | Component repository or official catalog source | Development team/owner | Pull request, Catalog ingestion |
+| Group and User | Identity provider or organizational directory | IAM/People Operations | Catalog provider/sync job |
+| Owner | Relation in descriptor or agreed ownership source | Platform team and service owner | Metadata review, validation |
+| Domain/System | Business architecture taxonomy | Domain owner/Architecture | Registration and approval workflow |
+| Tier/criticality | SRE policy and business assessment | SRE/Product/Service owner | Periodic review or pipeline |
+| Runtime | Manifest/build metadata or service owner declaration | Development team | CI or descriptor |
+| Data classification | Data governance/Security | Data owner/Security | Approved classification process |
+| Repository/TechDocs reference | SCM and documentation structure | Development team/Platform | Annotation in descriptor |
 
-Tránh để cùng một trường được chỉnh sửa độc lập ở nhiều hệ thống mà không có quy tắc ưu tiên. Ví dụ, nếu owner được đồng bộ từ một CMDB, cần xác định descriptor có được phép ghi đè hay không. Nếu repository là nguồn sự thật, quy trình review pull request phải bảo đảm người thay đổi có quyền và biết trách nhiệm của owner mới.
+Avoid allowing the same field to be edited independently in multiple systems without precedence rules. For instance, if owner is synced from a CMDB, clarify whether the descriptor is permitted to override it. If the repository is the source of truth, pull request reviews must ensure the author is authorized and understands the new owner's responsibilities.
 
-## 11. Quản trị thay đổi quy ước
+## 11. Governing Convention Changes
 
-Taxonomy sẽ phát triển khi tổ chức thêm công nghệ, chia/tách domain hoặc thay đổi chính sách. Hãy công bố quy trình thay đổi:
+Taxonomies evolve as organizations adopt new technologies, split/merge domains, or revise policies. Publish a change process:
 
-1. **Đề xuất:** người dùng mô tả nhu cầu, trường/giá trị mới, entity áp dụng và lý do không thể dùng giá trị hiện có.
-2. **Đánh giá:** owner của taxonomy kiểm tra trùng lặp, phạm vi, nguồn dữ liệu và tác động tới policy/integration.
-3. **Phê duyệt:** nhóm Platform cùng domain/Security/SRE liên quan xác nhận thay đổi.
-4. **Cập nhật từ điển:** bổ sung định nghĩa, ví dụ, validation và ngày hiệu lực.
-5. **Chuyển đổi:** lập kế hoạch thay thế key/value cũ, cập nhật entity và automation.
-6. **Ngừng sử dụng:** đánh dấu deprecated, thông báo thời hạn và chỉ xóa khi consumer không còn phụ thuộc.
+1. **Proposal:** requester describes the need, new field/value, applicable entities, and why existing values are insufficient.
+2. **Review:** taxonomy owner checks for duplication, scope, data sources, and impact on policies/integrations.
+3. **Approval:** Platform team together with relevant domain/Security/SRE stakeholders confirm the change.
+4. **Update dictionary:** add definitions, examples, validation, and effective date.
+5. **Migration:** plan replacement of old keys/values, updating entities and automation.
+6. **Deprecation:** mark deprecated, announce deadlines, and remove only when consumers no longer depend on it.
 
-Không đổi nghĩa của một label mà vẫn giữ nguyên key. Ví dụ, nếu `tier-1` trước đây biểu thị criticality nhưng sau này lại dùng cho SLA, cần tạo trường hoặc taxonomy mới thay vì đổi ý nghĩa ngầm. Nếu buộc phải đổi tên key, hãy hỗ trợ giai đoạn song song, migration và kiểm tra consumer.
+Do not change the meaning of a label while keeping the same key. For example, if `tier-1` previously meant criticality but later shifts to SLA, create a new field or taxonomy rather than silently redefining it. If a key must be renamed, support a parallel transition period, migration, and consumer checks.
 
-### Ví dụ bảng migration
+### Example Migration Table
 
-| Giá trị cũ | Giá trị chuẩn | Hành động |
+| Old Value | Standard Value | Action |
 | --- | --- | --- |
-| `backend`, `api-service` | `service` | Chuyển `spec.type` theo định nghĩa mới |
-| `prod`, `live` | `production` | Chuẩn hóa `spec.lifecycle` |
-| `critical` trong key cũ | `tier-1` hoặc criticality chuẩn | Xác định ý nghĩa trước khi chuyển |
-| `owner-team` trong annotation | `spec.owner` | Resolve Group và cập nhật entity reference |
-| `node` | `nodejs` | Chuẩn hóa runtime label nếu dictionary quy định |
+| `backend`, `api-service` | `service` | Update `spec.type` per new definition |
+| `prod`, `live` | `production` | Normalize `spec.lifecycle` |
+| `critical` in old key | `tier-1` or standard criticality | Clarify meaning before migrating |
+| `owner-team` in annotation | `spec.owner` | Resolve Group and update entity reference |
+| `node` | `nodejs` | Normalize runtime label if specified by dictionary |
 
-Không chạy thay thế chuỗi hàng loạt khi chưa biết ngữ nghĩa của từng giá trị. Cùng từ `critical` có thể đang được dùng để chỉ tier vận hành hoặc mức phân loại dữ liệu; migration cần dựa vào context và nguồn dữ liệu.
+Never run bulk string replacements without verifying the semantics of each value. The same word `critical` might be used for operational tier or data classification; migrations must rely on context and authoritative sources.
 
-## 12. Kiểm tra và thực thi quy ước
+## 12. Validating and Enforcing Conventions
 
-Có thể áp dụng nhiều lớp kiểm tra, từ nhẹ đến nghiêm:
+Multiple validation layers can be applied, from lightweight to strict:
 
-| Lớp | Kiểm tra | Thời điểm |
+| Layer | Check | Timing |
 | --- | --- | --- |
-| YAML/descriptor | Cú pháp, schema và entity kind | Khi commit/CI hoặc Catalog ingest |
-| Quy ước định danh | Name, namespace và entity reference theo policy | Pull request/CI |
-| Completeness | Owner, type, lifecycle và các trường bắt buộc theo loại entity | CI/Catalog policy |
-| Taxonomy | Giá trị labels/tags/type/lifecycle nằm trong từ điển | CI hoặc policy backend |
-| Relationship | Owner, System, API, Resource reference resolve được | Catalog processing và kiểm tra định kỳ |
-| Security | Không có secret/PII không được phép, classification phù hợp | Secret scanning và governance |
-| Freshness | Metadata quan trọng được cập nhật đúng hạn | Báo cáo định kỳ |
+| YAML/descriptor | Syntax, schema, and entity kind | Commit/CI or Catalog ingestion |
+| Naming conventions | Name, namespace, and entity reference per policy | Pull request/CI |
+| Completeness | Owner, type, lifecycle, and required fields per entity type | CI/Catalog policy |
+| Taxonomy | Values of labels/tags/type/lifecycle exist in dictionary | CI or backend policy |
+| Relationships | Owner, System, API, Resource references resolve | Catalog processing and periodic audits |
+| Security | No disallowed secrets/PII, proper classification | Secret scanning and governance |
+| Freshness | Key metadata updated on schedule | Periodic reporting |
 
-Backstage Catalog có cơ chế xác thực entity và xử lý dữ liệu qua processor/provider; tổ chức cũng có thể mở rộng validation/policy theo phiên bản và kiến trúc backend đang dùng. Cú pháp YAML hợp lệ không đồng nghĩa mọi quy ước nội bộ đã được đáp ứng. Hãy đặt policy ở đúng nơi và tạo phản hồi đủ rõ để owner biết cần sửa trường nào.
+Backstage Catalog has mechanisms to validate entities and process data through processors/providers; organizations can also extend validation/policies depending on their Backstage version and backend architecture. Valid YAML syntax does not mean internal conventions are satisfied. Place policies at the right layer and provide clear feedback so owners know which fields need fixing.
 
-### Mẫu quy tắc kiểm tra ở mức khái niệm
+### Conceptual Validation Rule Example
 
 ~~~text
 IF entity.kind == Component:
@@ -388,92 +388,92 @@ IF entity.kind == Component:
     REQUIRE platform.example.com/tier
 ~~~
 
-Đây là pseudo-rule để diễn tả chính sách, không phải cú pháp cấu hình Backstage có thể sao chép chạy trực tiếp. Khi triển khai, chọn cơ chế policy phù hợp với phiên bản Backstage và yêu cầu enforcement của tổ chức.
+This is a pseudo-rule illustrating policy intent, not runnable Backstage configuration syntax. When implementing, pick a policy mechanism suited to your Backstage version and organizational enforcement needs.
 
-### Tránh biến quy ước thành rào cản
+### Avoiding Turning Conventions into Bottlenecks
 
-- Bắt buộc các trường thiết yếu mà tổ chức có thể duy trì.
-- Cho phép giá trị `unknown` hoặc trạng thái chưa phân loại chỉ khi có định nghĩa, owner và thời hạn xử lý rõ ràng; tránh biến nó thành cách điền mặc định vô thời hạn.
-- Phân biệt lỗi chặn merge với cảnh báo cần khắc phục.
-- Cung cấp template và ví dụ để nhóm khai báo đúng ngay từ đầu.
-- Theo dõi tỷ lệ entity có owner hợp lệ, metadata đầy đủ và taxonomy chuẩn thay vì chỉ đếm số trường.
+- Require only essential fields that the organization can sustainably maintain.
+- Allow an `unknown` or unclassified value only with a clear definition, owner, and remediation deadline; avoid turning it into an indefinite default.
+- Distinguish merge-blocking errors from warnings requiring follow-up.
+- Provide templates and examples so teams declare things right from the start.
+- Track the percentage of entities with valid owners, complete metadata, and compliant taxonomies rather than merely counting fields.
 
-## 13. Đưa quy ước vào Software Templates và TechDocs
+## 13. Embedding Conventions into Software Templates and TechDocs
 
-Quy ước sẽ được áp dụng hiệu quả hơn nếu tích hợp vào quy trình tạo dịch vụ:
+Conventions are adopted much more effectively when built into service-creation workflows:
 
 **Software Templates**
 
-- Đưa các trường metadata chuẩn vào form tạo Component.
-- Sinh sẵn `catalog-info.yaml` với `kind`, `name`, `namespace`, `owner`, `type`, `lifecycle` và labels phù hợp.
-- Lấy danh sách Group/Domain/System từ nguồn dữ liệu đáng tin cậy thay vì để người dùng nhập văn bản tự do.
-- Không tự gán tier hoặc data classification khi chưa có dữ liệu được phê duyệt.
+- Include standard metadata fields in Component creation forms.
+- Pre-generate `catalog-info.yaml` with `kind`, `name`, `namespace`, `owner`, `type`, `lifecycle`, and appropriate labels.
+- Populate Group/Domain/System lists from trusted data sources instead of free-text user input.
+- Do not auto-assign tier or data classification before approved data exists.
 
 **TechDocs**
 
-- Công bố metadata dictionary, ví dụ entity descriptor và quy tắc naming.
-- Mô tả ai được phép thay đổi taxonomy và cách đề xuất giá trị mới.
-- Duy trì hướng dẫn migration và các trường deprecated cùng tài liệu của quy ước.
+- Publish the metadata dictionary, entity descriptor examples, and naming rules.
+- Document who can modify the taxonomy and how to propose new values.
+- Maintain migration guides and deprecated fields alongside convention docs.
 
 **Software Catalog**
 
-- Dùng owner và quan hệ Domain/System để điều hướng trách nhiệm.
-- Hiển thị labels/annotations hữu ích cho người dùng và plugin tương ứng.
-- Theo dõi entity thiếu owner, sai taxonomy hoặc không có nguồn quản lý rõ ràng.
+- Use owner and Domain/System relations to route accountability.
+- Display useful labels/annotations for users and corresponding plugins.
+- Monitor entities missing owners, violating taxonomy, or lacking clear management sources.
 
-Như vậy, Catalog trở thành nơi tiêu thụ dữ liệu chuẩn, Templates là điểm tạo dữ liệu chuẩn, còn TechDocs là nơi công bố cách hiểu và quy trình quản trị.
+In this way, the Catalog consumes standardized data, Templates generate standardized data, and TechDocs publishes the definitions and governance processes.
 
-## 14. Lộ trình triển khai trong tổ chức
+## 14. Organizational Rollout Roadmap
 
-Một cách triển khai thực tế là chia thành các giai đoạn:
+A practical rollout can proceed in phases:
 
-1. **Khảo sát:** thu thập descriptor hiện tại, phân nhóm các giá trị trùng nghĩa và xác định các trường đang được dùng trong plugin/automation.
-2. **Thiết kế lõi:** thống nhất kind, name, namespace, owner, type, lifecycle, Domain/System và một số labels thiết yếu.
-3. **Thí điểm:** chọn một domain, áp dụng dictionary và template cho một nhóm Component đại diện.
-4. **Tự động hóa:** thêm validation, báo cáo entity không tuân thủ và kiểm tra reference.
-5. **Mở rộng:** công bố quy ước, onboarding các domain khác và đưa vào pull request workflow.
-6. **Cải tiến:** theo dõi chất lượng, thu nhận phản hồi và quản trị thay đổi taxonomy.
+1. **Survey:** gather existing descriptors, group synonymous values, and identify fields currently consumed by plugins/automation.
+2. **Core design:** standardize kind, name, namespace, owner, type, lifecycle, Domain/System, and essential labels.
+3. **Pilot:** select one domain and apply the dictionary and templates to a representative group of Components.
+4. **Automate:** add validation, non-compliance reporting, and reference checks.
+5. **Scale:** publish conventions, onboard remaining domains, and integrate into pull request workflows.
+6. **Iterate:** track quality, collect feedback, and govern taxonomy evolution.
 
-Không cần chuẩn hóa toàn bộ entity trước khi bắt đầu sử dụng Catalog. Hãy bắt đầu với các trường tạo ra giá trị rõ ràng như name, namespace, owner, type và lifecycle; sau đó thêm taxonomy khi có consumer và người chịu trách nhiệm.
+You do not need to standardize every entity before starting to use the Catalog. Begin with fields delivering immediate value such as name, namespace, owner, type, and lifecycle; expand the taxonomy once consumers and stewards are ready.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-**Tình huống:** Tổ chức có ba domain: Commerce, Identity và Developer Platform. Mỗi domain có nhiều Component và nhóm owner riêng. Hiện tại Catalog có các giá trị không thống nhất: `prod`, `production`, `live`; `backend`, `api-service`; owner có lúc là tên team, có lúc là email cá nhân.
+**Scenario:** An organization has three domains: Commerce, Identity, and Developer Platform. Each domain has multiple Components and dedicated owning teams. Currently the Catalog has inconsistent values: `prod`, `production`, `live`; `backend`, `api-service`; owners are sometimes team names and sometimes personal emails.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đề xuất quy ước kind, name và namespace cho ba domain.
-2. Xây từ điển `spec.type`, `spec.lifecycle` và các label tier/runtime/data-classification.
-3. Chỉ rõ owner phải là entity reference tới Group hay User; xác định nguồn đồng bộ Group.
-4. Xác định Domain/System và quan hệ của Component với System.
-5. Phân loại các metadata hiện có vào `metadata`, `spec`, labels, tags hoặc annotations.
-6. Lập bảng migration cho các giá trị cũ và quy định thời gian chuyển đổi.
-7. Thiết kế ít nhất ba validation rule có thể chạy trong CI hoặc Catalog processing.
-8. Đưa các trường bắt buộc vào Software Template và công bố từ điển trong TechDocs.
+1. Propose kind, name, and namespace conventions for the three domains.
+2. Build a dictionary for `spec.type`, `spec.lifecycle`, and tier/runtime/data-classification labels.
+3. Specify whether owner must be an entity reference to a Group or User; identify the Group sync source.
+4. Define Domains/Systems and Component-to-System relations.
+5. Categorize existing metadata into `metadata`, `spec`, labels, tags, or annotations.
+6. Create a migration table for legacy values and set transition timelines.
+7. Design at least three validation rules executable in CI or Catalog processing.
+8. Embed required fields into a Software Template and publish the dictionary in TechDocs.
 
-**Tiêu chí hoàn thành:** Hai nhóm khác nhau có thể tạo descriptor cho cùng loại Component và vẫn dùng cùng định nghĩa, key, tập giá trị, entity reference và cách kiểm tra. Dữ liệu quan trọng có nguồn sự thật và owner rõ ràng; giá trị mới có quy trình phê duyệt.
+**Completion criteria:** Two different teams can create descriptors for the same type of Component while using identical definitions, keys, value sets, entity references, and validation checks. Key data has clear sources of truth and owners; new values follow an approval process.
 
-## 16. Checklist cho người quản trị Catalog
+## 16. Checklist for Catalog Administrators
 
-- [ ] Có từ điển metadata công bố và có người chịu trách nhiệm.
-- [ ] Kind, name và namespace có quy ước thống nhất.
-- [ ] Owner dùng entity reference và có nguồn Group/User đáng tin cậy.
-- [ ] Type và lifecycle có định nghĩa cùng tập giá trị được phê duyệt.
-- [ ] Domain/System được dùng nhất quán để thể hiện cấu trúc nghiệp vụ.
-- [ ] Labels có prefix, định nghĩa, giá trị và entity scope rõ ràng.
-- [ ] Tags được dùng cho khám phá, không thay thế taxonomy có cấu trúc.
-- [ ] Annotations tuân theo convention của consumer và không chứa secret.
-- [ ] Các annotation do Catalog quản lý không bị ghi đè.
-- [ ] Có validation, báo cáo completeness và kiểm tra quan hệ.
-- [ ] Software Templates sinh metadata theo quy ước.
-- [ ] TechDocs công bố dictionary, quy trình thay đổi và migration.
-- [ ] Giá trị deprecated có kế hoạch chuyển đổi và ngày kết thúc.
+- [ ] A published metadata dictionary exists with designated owners.
+- [ ] Kind, name, and namespace follow consistent conventions.
+- [ ] Owner uses entity references backed by reliable Group/User sources.
+- [ ] Type and lifecycle have definitions and approved value sets.
+- [ ] Domain/System are used consistently to represent business structure.
+- [ ] Labels have clear prefixes, definitions, values, and entity scopes.
+- [ ] Tags are used for discovery, not as substitutes for structured taxonomies.
+- [ ] Annotations follow consumer conventions and contain no secrets.
+- [ ] Catalog-managed annotations are never overwritten.
+- [ ] Validation, completeness reporting, and relation checks are in place.
+- [ ] Software Templates generate compliant metadata.
+- [ ] TechDocs publishes the dictionary, change workflow, and migrations.
+- [ ] Deprecated values have transition plans and end-of-life dates.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Quy ước metadata dùng chung cần kết hợp **từ điển dữ liệu, taxonomy, nguồn sự thật, ownership và validation**. Hãy dùng trường chuẩn của Catalog cho định danh và quan hệ; dùng `spec` cho ngữ nghĩa theo kind; dùng labels cho phân loại có kiểm soát, tags cho khám phá và annotations cho tích hợp. Khi quy ước được đưa vào Software Templates, kiểm tra tự động và TechDocs, các nhóm có thể tạo dữ liệu Catalog nhất quán mà không phải ghi nhớ những quy tắc rời rạc.
+Shared metadata conventions must combine **a data dictionary, taxonomy, sources of truth, ownership, and validation**. Use standard Catalog fields for identity and relations; use `spec` for kind-specific semantics; use labels for controlled classification, tags for discovery, and annotations for integrations. When conventions are embedded into Software Templates, automated checks, and TechDocs, teams can produce consistent Catalog data without memorizing scattered rules.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/)
 - [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)

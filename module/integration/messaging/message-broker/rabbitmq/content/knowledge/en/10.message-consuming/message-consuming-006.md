@@ -1,39 +1,39 @@
-# Nhiều consumer cạnh tranh và phân phối công việc
+# Competing Consumers and Workload Distribution
 
-**Chương:** Nhận thông điệp  
-**Module:** RabbitMQ — hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing và Java/Spring AMQP; liên hệ với publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, kiểm soát tải, bảo mật và vận hành cụm.
+**Chapter:** Message Consuming  
+**Module:** RabbitMQ — asynchronous messaging systems with exchanges, queues, bindings, routing, and Java/Spring AMQP; connected to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load control, security, and cluster operations.
 
-Một dịch vụ xử lý đơn hàng có queue `orders.work`, nhưng một instance consumer chỉ xử lý được 50 đơn/giây. Trong giờ cao điểm, queue nhận 200 đơn/giây. Một cách mở rộng là chạy thêm các consumer **cùng tiêu thụ một queue** để chia công việc. Mô hình này thường được gọi là **competing consumers** hoặc **work queue**.
+An order-processing service has an `orders.work` queue, yet a single consumer instance handles only 50 orders/second. During peak hours, the queue receives 200 orders/second. One way to scale out is to run additional consumers **consuming from the same queue** to split the workload. This pattern is commonly called **competing consumers** or a **work queue**.
 
-Ý tưởng nghe đơn giản: có ba consumer thì mỗi người nhận một phần message. Tuy nhiên, người học cần trả lời được nhiều câu hỏi: Message có bị **nhân ba** không? RabbitMQ có luôn chia đúng một phần ba cho mỗi consumer không? Consumer chậm có thể giữ quá nhiều message không ACK không? Nếu consumer chết giữa chừng, tác vụ được xử lý lại ra sao? Làm sao giữ thứ tự xử lý theo đơn hàng và tránh trừ tiền/gửi email hai lần?
+The idea sounds simple: three consumers each take a share of messages. However, learners must be able to answer key questions: Are messages **triplicated**? Does RabbitMQ always split them exactly one-third per consumer? Can a slow consumer hoard too many unacked messages? If a consumer dies mid-task, how is the job reprocessed? How do we preserve per-order sequencing and avoid charging cards or sending emails twice?
 
-Bài này đi từ sơ đồ phân phối, cơ chế `basic.consume`, `prefetch` và `manual acknowledgement` tới Java client/Spring AMQP, kiểm chứng throughput, redelivery, idempotency và cách vận hành nhiều consumer an toàn.
+This lesson progresses from distribution diagrams, `basic.consume`, `prefetch`, and `manual acknowledgement` to Java Client/Spring AMQP, verifying throughput, redelivery, idempotency, and operating multiple consumers safely.
 
-> **Nguyên tắc cốt lõi:** **Một queue có nhiều consumer là chia việc**, không phải phát một bản sao cho mỗi consumer. **Nhiều queue riêng** mới là cơ sở phổ biến cho các subscription cần xử lý độc lập cùng một sự kiện.
+> **Core Principle:** **Multiple consumers on one queue means sharing work**, not delivering a copy to each consumer. **Multiple separate queues** are the standard foundation when independent subscriptions must each process the same event.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **competing consumers** trên một queue với **publish-subscribe** sử dụng nhiều queue.
-2. Giải thích cách broker phân phối delivery cho các consumer đang có khả năng nhận, và vì sao không hứa hẹn chia đều chính xác hoặc hoàn tất đúng thứ tự.
-3. Phân biệt `Ready`, `Unacked`, `ACK`, `NACK` và `redelivered`.
-4. Sử dụng `basicQos(prefetch)` và manual acknowledgement để cân bằng throughput, độ trễ và số tác vụ đang xử lý.
-5. Tổ chức **mỗi consumer với channel riêng** khi chạy đồng thời trong Java.
-6. Sử dụng `@RabbitListener`, `concurrency`, `max-concurrency`, `prefetch` và acknowledge mode của Spring AMQP.
-7. Xử lý consumer chết trước ACK, bounded retry, DLQ và idempotency ở business database.
-8. Phân tích quan hệ giữa consumer concurrency, throughput thực tế, năng lực database/API phía sau và giới hạn tài nguyên.
-9. Thiết kế bài lab có thể kiểm chứng **mỗi message được xử lý một lần khi không có sự cố**, sau đó cố ý gây redelivery để hiểu tại sao ứng dụng phải chống trùng.
-10. Biết khi nào cần **single active consumer**, phân vùng theo khóa nghiệp vụ hoặc nhiều queue thay vì thêm consumer.
+1. Distinguish **competing consumers** on one queue from **publish-subscribe** using multiple queues.
+2. Explain how the broker distributes deliveries to eligible consumers, and why exact even splits or completion order are not promised.
+3. Distinguish `Ready`, `Unacked`, `ACK`, `NACK`, and `redelivered`.
+4. Use `basicQos(prefetch)` and manual acknowledgement to balance throughput, latency, and in-flight work.
+5. Organize **a separate channel per consumer** when running concurrently in Java.
+6. Use `@RabbitListener`, `concurrency`, `max-concurrency`, `prefetch`, and Spring AMQP acknowledge modes.
+7. Handle consumer crashes before ACK, bounded retries, DLQs, and idempotency in the business database.
+8. Analyze the relationship between consumer concurrency, actual throughput, downstream DB/API capacity, and resource limits.
+9. Design a lab that verifies **each message is processed once under normal conditions**, then intentionally induces redelivery to demonstrate why applications must deduplicate.
+10. Know when to choose **single active consumer**, business-key partitioning, or separate queues instead of adding consumers.
 
-## 2. Hai kiểu phân phối thường bị nhầm
+## 2. Two Distribution Patterns Often Confused
 
-### 2.1. Competing consumers — nhiều worker cùng lấy việc từ **một queue**
+### 2.1. Competing Consumers — Multiple Workers Pulling Work from **One Queue**
 
 ```mermaid
 flowchart LR
     P["Publisher"] --> X{"Exchange"}
-    X --> Q[("orders.work<br/>Một queue")]
+    X --> Q[("orders.work<br/>Single queue")]
     Q --> C1["Worker A"]
     Q --> C2["Worker B"]
     Q --> C3["Worker C"]
@@ -42,11 +42,11 @@ flowchart LR
     C3 --> DB
 ```
 
-Exchange định tuyến **một copy** của mỗi lần publish vào `orders.work`. Khi có nhiều consumer đăng ký cùng queue, RabbitMQ chọn consumer đủ điều kiện để giao mỗi message. **Một message không được broadcast đến cả A, B và C chỉ vì có ba consumer.**
+The exchange routes **one copy** of each publish into `orders.work`. When multiple consumers subscribe to the same queue, RabbitMQ selects an eligible consumer to deliver each message. **One message is not broadcast to A, B, and C merely because three consumers exist.**
 
-Các consumer là **những người cùng thực hiện một loại công việc**. Chẳng hạn cả ba đều xử lý lệnh giữ hàng, cùng dùng một hợp đồng message và dùng idempotency để tránh lặp tác động.
+The consumers are **peers performing the same kind of job**. For example, all three handle inventory reservations, share one message contract, and apply idempotency to prevent duplicate side effects.
 
-### 2.2. Publish-subscribe — mỗi dịch vụ có queue độc lập
+### 2.2. Publish-Subscribe — Each Service Has Its Own Queue
 
 ```mermaid
 flowchart LR
@@ -59,39 +59,39 @@ flowchart LR
     Q3 --> C["Audit consumer"]
 ```
 
-Ở mô hình này, một publish có thể tạo **một queued copy trong mỗi queue đích phân biệt**. Inventory, email và audit đều cần xử lý cùng event theo **ngữ nghĩa nghiệp vụ riêng**. Ba consumer trên cùng một queue **không** đạt được yêu cầu “cả ba dịch vụ đều thấy mọi event”.
+In this model, one publish can create **one queued copy in each distinct target queue**. Inventory, email, and audit each need to process the same event with **independent business semantics**. Three consumers on a single queue **cannot** satisfy "all three services must see every event".
 
-| Đặc điểm | Một queue, nhiều consumer | Nhiều queue, mỗi queue có consumer |
+| Characteristic | One queue, multiple consumers | Multiple queues, each with consumers |
 |---|---|---|
-| Mục tiêu | Phân chia cùng loại công việc | Nhiều subscription độc lập |
-| Số queued copies cho một publish | Thường **1** trong queue chung | Mỗi queue đích một copy |
-| Worker nào nhận message? | Một consumer đang đủ điều kiện; có thể redelivery nếu lỗi | Mỗi queue tự phân phối cho consumer của mình |
-| Thứ tự xử lý | Khó giữ thứ tự hoàn tất với nhiều worker | Mỗi queue có thứ tự và tiến độ riêng, vẫn tùy concurrency |
-| Mở rộng | Tăng số consumer/workers | Thêm subscription/queue hoặc tăng consumer trong từng queue |
-| Ví dụ | 5 worker gửi hàng | Inventory, email và audit đều nhận `OrderCreated` |
+| Goal | Share the same type of work | Multiple independent subscriptions |
+| Queued copies per publish | Usually **1** in the shared queue | One copy per matching target queue |
+| Which worker gets a message? | One eligible consumer; may redeliver on error | Each queue independently dispatches to its own consumers |
+| Processing order | Completion order hard to preserve across workers | Each queue has independent order and progress, still affected by concurrency |
+| Scaling | Add consumers/workers | Add subscriptions/queues or scale consumers within each queue |
+| Example | 5 shipping workers | Inventory, email, and audit all receive `OrderCreated` |
 
-**Câu hỏi chẩn đoán:** “Tôi muốn thêm worker để xử lý nhanh hơn, hay muốn thêm **loại xử lý** mới cũng nhìn thấy mọi event?” Hai ý định dẫn đến topology khác nhau.
+**Diagnostic question:** "Do I want to add workers to process faster, or add a **new kind of processing** that also sees every event?" The two intents lead to different topologies.
 
-## 3. RabbitMQ phân phối công việc ra sao?
+## 3. How Does RabbitMQ Distribute Work?
 
-Với một queue có nhiều consumer, RabbitMQ thường **phân phối luân phiên (round-robin)** giữa các consumer **đang đủ điều kiện nhận delivery**. Đây là mô tả trực quan phổ biến trong [RabbitMQ Work Queues Tutorial](https://www.rabbitmq.com/tutorials/tutorial-two-java).
+For a queue with multiple consumers, RabbitMQ commonly **dispatches round-robin** among consumers **currently eligible to receive deliveries**. This is the familiar intuitive model from the [RabbitMQ Work Queues Tutorial](https://www.rabbitmq.com/tutorials/tutorial-two-java).
 
-Tuy nhiên, **không nên hiểu thành cam kết mỗi consumer nhận chính xác 1/N số message**. Quyết định thực tế chịu ảnh hưởng của:
+However, **do not treat this as a guarantee that every consumer receives exactly 1/N of the messages**. Actual dispatch is influenced by:
 
-- Consumer nào **đã đăng ký** và còn hoạt động tại thời điểm message có thể được giao.
-- `prefetch` và số message **đang Unacked** của từng consumer.
-- Tốc độ xử lý/ACK, kết nối mạng, sự cố và việc hủy đăng ký.
-- Consumer priorities hoặc **single active consumer** nếu được cấu hình.
-- Khối lượng message, độ dài callback, topology queue type và trình tự arrival.
-- Message có bị requeue/redeliver sau lỗi không.
+- Which consumers are **currently registered** and active when a message becomes deliverable.
+- Each consumer's `prefetch` and **Unacked** count.
+- Processing/ACK speed, network conditions, failures, and unsubscriptions.
+- Consumer priorities or **single active consumer**, if configured.
+- Message sizes, callback duration, queue type topology, and arrival timing.
+- Whether messages are requeued/redelivered after errors.
 
-### 3.1. Ví dụ 12 message, 3 worker
+### 3.1. Example: 12 Messages, 3 Workers
 
-Giả sử ba worker A, B, C đã sẵn sàng, mỗi worker nhận/ACK rất nhanh, không có priority và prefetch không trở thành giới hạn.
+Suppose three workers A, B, and C are ready, each receives and ACKs very quickly, no priorities exist, and prefetch does not bottleneck.
 
-Một cách phân phối dễ hình dung:
+An intuitive distribution might look like:
 
-| Message | Consumer có thể được giao |
+| Message | Consumer that may receive it |
 |---|---|
 | M1 | A |
 | M2 | B |
@@ -106,75 +106,75 @@ Một cách phân phối dễ hình dung:
 | M11 | B |
 | M12 | C |
 
-Bảng trên là **minh họa**, không phải thứ tự bắt buộc phải xuất hiện khi chạy lab. Nếu A xử lý lâu và bị chặn do prefetch, B hoặc C có thể nhận nhiều message hơn.
+This table is **illustrative**, not a mandatory order guaranteed when running a lab. If A takes long and hits its prefetch limit, B or C can receive many more messages.
 
-### 3.2. Consumer chậm và hiện tượng phân phối không đều
+### 3.2. Slow Consumers and Uneven Distribution
 
-Giả sử A xử lý một message mất 2 giây, còn B và C mất 50 ms:
+Suppose A takes 2 seconds per message, while B and C take 50 ms:
 
 ```mermaid
 flowchart TB
     Q[("Queue orders.work")]
-    Q --> A["A: chậm<br/>2 s/message"]
-    Q --> B["B: nhanh<br/>50 ms/message"]
-    Q --> C["C: nhanh<br/>50 ms/message"]
-    A --> U["Có thể giữ Unacked<br/>đến hạn mức prefetch"]
-    B --> ACK["ACK nhanh<br/>sớm có chỗ nhận tiếp"]
+    Q --> A["A: slow<br/>2 s/message"]
+    Q --> B["B: fast<br/>50 ms/message"]
+    Q --> C["C: fast<br/>50 ms/message"]
+    A --> U["May hold Unacked<br/>up to prefetch limit"]
+    B --> ACK["ACKs quickly<br/>ready for more sooner"]
     C --> ACK
 ```
 
-Nếu `prefetch=1`, mỗi worker có tối đa một delivery chưa ACK theo scope consumer: A giữ một message trong 2 giây, còn B/C liên tục ACK và đủ điều kiện nhận tiếp. Tổng số message A xử lý có thể ít hơn nhiều so với B/C.
+If `prefetch=1`, each worker holds at most one Unacked delivery per consumer scope: A holds one message for 2 seconds, while B/C keep ACKing quickly and remain eligible for more. A's total processed messages can be far lower than B/C's.
 
-Nếu `prefetch=20` và A đã nhận 20 message, chúng có thể **nằm Unacked ở A**, dù B/C đã hoàn thành công việc và có thêm năng lực nhận. Đây là lý do không mặc định “prefetch càng lớn càng tốt”.
+If `prefetch=20` and A receives 20 messages, they can **sit Unacked at A**, even after B/C have finished their work and have spare capacity. That is why you should never assume "larger prefetch is always better".
 
-### 3.3. Không tự suy từ số consumer ra tốc độ
+### 3.3. Do Not Assume Consumer Count Translates Linearly to Speed
 
-Có 8 consumer **không đồng nghĩa throughput tăng gấp tám**. Khi tất cả cùng ghi một bảng database, truy cập một API giới hạn 100 requests/giây hoặc tranh chấp một khóa, bottleneck có thể nằm **sau queue**.
+Having 8 consumers **does not mean throughput increases eightfold**. When all 8 write to the same database table, call an API capped at 100 requests/second, or contend on one lock, the bottleneck may lie **downstream of the queue**.
 
-Cần đo cả **message/s**, **thời gian xử lý**, **ACK/s**, **thời gian chờ queue** và **năng lực downstream**.
+Measure **messages/s**, **processing time**, **ACKs/s**, **queue wait time**, and **downstream capacity**.
 
-## 4. Vòng đời của một delivery với manual acknowledgement
+## 4. Lifecycle of a Delivery with Manual Acknowledgement
 
-Một message đi qua các trạng thái quan sát được:
+A message moves through observable states:
 
 ```mermaid
 flowchart LR
     P["Publisher"] --> Q[("Queue Ready")]
-    Q --> D["Broker giao cho consumer"]
+    Q --> D["Broker delivers to consumer"]
     D --> U["Unacked"]
-    U -->|"Business commit + basicAck"| DONE["Hoàn tất delivery"]
-    U -->|"basicNack requeue=true<br/>hoặc connection mất"| Q
-    U -->|"basicReject/Nack requeue=false"| DL["DLX / bị loại<br/>tùy cấu hình"]
+    U -->|"Business commit + basicAck"| DONE["Delivery complete"]
+    U -->|"basicNack requeue=true<br/>or connection lost"| Q
+    U -->|"basicReject/Nack requeue=false"| DL["DLX / discarded<br/>per configuration"]
 ```
 
-**Ready:** message còn chờ trong queue.
+**Ready:** message waiting in the queue.
 
-**Unacked:** broker đã giao message nhưng chưa nhận xác nhận hoàn tất từ consumer.
+**Unacked:** broker delivered the message but has not received final confirmation from the consumer.
 
-**ACK:** consumer báo broker có thể đánh dấu delivery đã được xử lý. Thông thường ACK sau khi nghiệp vụ đã lưu/commit thành công.
+**ACK:** consumer tells the broker the delivery was processed. Normally sent after business changes commit successfully.
 
-**NACK/reject:** consumer từ chối một delivery. Với `requeue=true`, message có thể được đưa lại vào queue để giao; với `requeue=false`, broker có thể dead-letter message nếu queue có DLX phù hợp.
+**NACK/reject:** consumer rejects a delivery. With `requeue=true`, the message can return to the queue for redelivery; with `requeue=false`, the broker can dead-letter it if the queue has a matching DLX.
 
-**Consumer crash:** message Unacked trên channel/connection bị đóng sẽ được broker đưa trở lại hàng đợi để giao lại khi thích hợp; vì vậy hệ thống cần chịu được việc xử lý **ít nhất một lần (at-least-once)**.
+**Consumer crash:** Unacked messages on a closed channel/connection are returned to the queue by the broker for redelivery when appropriate; therefore the system must tolerate **at-least-once** processing.
 
-### 4.1. Broker auto-ack khác manual ack
+### 4.1. Broker Auto-Ack vs. Manual Ack
 
-| Chế độ | Khi nào RabbitMQ coi delivery được xác nhận? | Rủi ro |
+| Mode | When does RabbitMQ consider a delivery acknowledged? | Risk |
 |---|---|---|
-| Broker auto-ack (`autoAck=true` khi `basicConsume`) | Khi delivery được gửi đi theo semantics của chế độ tự xác nhận | Consumer có thể crash trước khi xử lý xong, mất khả năng giao lại |
-| Manual ack (`autoAck=false`) | Khi broker nhận `basicAck` hoặc quyết định reject/nack phù hợp | Phải đảm bảo code ACK đúng lúc/đúng channel; Unacked có thể tích lũy |
+| Broker auto-ack (`autoAck=true` in `basicConsume`) | When the delivery is sent, per no-ack semantics | Consumer may crash before finishing processing, losing redelivery |
+| Manual ack (`autoAck=false`) | When the broker receives `basicAck` or appropriate reject/nack | Code must ACK at the right time/channel; Unacked can accumulate |
 
-**Khuyến nghị với công việc có side effect:** dùng manual ack hoặc cơ chế ACK do listener container thực hiện **sau khi listener thành công**, chứ không bật broker auto-ack chỉ để giảm số dòng code.
+**Recommendation for work with side effects:** use manual ack or listener-container ACK performed **after the listener succeeds**, rather than enabling broker auto-ack just to save lines of code.
 
-### 4.2. Spring `acknowledge-mode: auto` không phải broker auto-ack
+### 4.2. Spring `acknowledge-mode: auto` Is Not Broker Auto-Ack
 
-Spring AMQP có acknowledge mode `AUTO`. Trong chế độ này, **listener container quản lý ACK sau khi handler hoàn tất thành công** và áp chính sách reject/requeue khi lỗi. Đây **không đồng nghĩa** với `basicConsume(autoAck=true)`.
+Spring AMQP has an `AUTO` acknowledge mode. In this mode, **the listener container manages ACK after the handler finishes successfully** and applies reject/requeue policies on failure. This **is not the same** as `basicConsume(autoAck=true)`.
 
-Trong RabbitMQ Java client thuần, bạn tự gọi `basicAck` trên receiving channel. Trong Spring, chọn một trong hai đường: container `AUTO` hoặc `MANUAL` có xử lý đầy đủ. Đừng để cả code ứng dụng lẫn framework ACK cùng một delivery.
+In the raw RabbitMQ Java client, you call `basicAck` yourself on the receiving channel. In Spring, pick one path: container `AUTO`, or `MANUAL` with full handling. Never let both application code and framework ACK the same delivery.
 
-## 5. Prefetch: số message được giao nhưng chưa ACK
+## 5. Prefetch: Delivered Messages Not Yet ACKed
 
-Trong RabbitMQ AMQP 0.9.1, consumer dùng `basic.qos` để yêu cầu giới hạn số delivery chưa xác nhận:
+In RabbitMQ AMQP 0.9.1, a consumer uses `basic.qos` to request a cap on unacknowledged deliveries:
 
 ```java
 Channel channel = connection.createChannel();
@@ -182,73 +182,73 @@ channel.basicQos(5);
 channel.basicConsume("orders.work", false, callback, cancelCallback);
 ```
 
-Theo [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), RabbitMQ có cách áp dụng prefetch **theo consumer** khi dùng `basicQos(n)`, thay vì chia một giới hạn channel duy nhất cho mọi consumer như cách diễn giải chặt của một số tài liệu AMQP 0.9.1. Khi gọi `basicQos(5)` trước khi khai báo từng consumer, mỗi consumer thường có ngưỡng năm delivery Unacked.
+Per [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), RabbitMQ applies prefetch **per consumer** when calling `basicQos(n)`, rather than splitting one channel-wide cap across all consumers as some AMQP 0-9-1 documents strictly describe. Calling `basicQos(5)` before registering each consumer normally gives each consumer a cap of five Unacked deliveries.
 
-**Đây không phải số thread hoặc số tác vụ CPU xử lý đồng thời.** Prefetch là giới hạn **in-flight delivery tại broker/consumer**, còn mức xử lý song song phụ thuộc số consumer, thread pool và business code.
+**This is not a thread count or concurrent CPU task count.** Prefetch is a limit on **in-flight deliveries between broker and consumer**, whereas actual concurrency depends on consumer count, thread pools, and business code.
 
-### 5.1. Ví dụ giới hạn Unacked
+### 5.1. Unacked Limit Example
 
-Giả sử:
+Suppose:
 
-- Một queue `orders.work`.
-- Ba consumer.
-- Mỗi consumer prefetch `5`.
-- ACK sau khi ghi nghiệp vụ.
+- One queue `orders.work`.
+- Three consumers.
+- Prefetch `5` per consumer.
+- ACK after business writes.
 
-Khi cả ba đều đầy quota, tối đa khoảng **15 delivery Unacked** theo cấu hình thông thường (chưa xét giới hạn kết hợp khác hoặc thay đổi trạng thái trong lúc đo).
+When all three hit their quota, up to about **15 Unacked deliveries** exist under normal configuration (excluding other combined limits or changes mid-measurement).
 
 ```text
 Consumer A: 5 Unacked
 Consumer B: 5 Unacked
 Consumer C: 5 Unacked
 -----------------------
-Tổng:     15 Unacked
+Total:     15 Unacked
 
-Message đến thêm vẫn ở Ready cho đến khi có chỗ giao tiếp.
+Additional arriving messages remain Ready until slots open up.
 ```
 
-Nếu worker A chết khi đang giữ năm message, chúng có thể được requeue, rồi giao cho B/C hoặc consumer phục hồi. Mỗi message có thể đã thực hiện **một phần side effect** trước khi crash.
+If worker A crashes while holding five messages, they can be requeued and delivered to B/C or a recovered consumer. Each message might have already executed **partial side effects** prior to the crash.
 
-### 5.2. Prefetch=1: công bằng theo mức hoàn thành hơn, không phải tuyệt đối
+### 5.2. `prefetch=1`: Fairer by Completion Rate, Not Absolute
 
-`prefetch=1` thường dễ hiểu:
+`prefetch=1` is easy to reason about:
 
-- Một consumer chưa ACK không nhận thêm delivery thứ hai.
-- Worker chậm khó chiếm quá nhiều message đang chờ.
-- Worker nhanh thường có cơ hội nhận thêm việc sớm.
+- A consumer that has not ACKed will not receive a second delivery.
+- Slow workers cannot hoard waiting messages.
+- Fast workers get opportunities to take more work sooner.
 
-Đổi lại, prefetch quá thấp có thể làm throughput thấp nếu network RTT hoặc thời gian broker gửi tiếp message đáng kể. Chọn dựa trên benchmark có latency thực tế.
+Conversely, too low a prefetch can hurt throughput if network RTT or broker dispatch latency is significant. Choose based on benchmarks with realistic latency.
 
-### 5.3. Prefetch lớn: tăng pipeline nhưng có đánh đổi
+### 5.3. Large Prefetch: More Pipelining, With Trade-Offs
 
-`prefetch=100` có thể giữ nhiều message ở phía consumer, giảm vòng trao đổi nhận message khi worker xử lý nhanh. Nhưng đổi lại:
+`prefetch=100` keeps many messages buffered client-side, reducing delivery fetch waits for fast workers. The trade-offs:
 
-- Một worker chậm có thể giữ nhiều message **Unacked**, không thể ngay lập tức phân phối sang worker nhanh.
-- Khi worker crash, nhiều message phải redeliver và có thể bị xử lý lặp.
-- Bộ nhớ client/độ trễ tail có thể tăng.
-- Khi downstream chỉ cho phép vài kết nối DB, một lượng Unacked lớn không đem lại throughput tương ứng.
+- One slow worker can hold many **Unacked** messages that cannot immediately move to fast workers.
+- On worker crash, many messages must be redelivered and potentially reprocessed.
+- Client memory usage and tail latency can rise.
+- If downstream allows only a few DB connections, large Unacked counts yield no extra throughput.
 
-Quyết định cần cân bằng **throughput, fairness, latency và số message phải phục hồi sau sự cố**.
+The choice must balance **throughput, fairness, latency, and crash recovery volume**.
 
-### 5.4. Prefetch của quorum queue
+### 5.4. Quorum Queue Prefetch Limits
 
-Quorum queue có giới hạn prefetch tối đa được RabbitMQ áp dụng để tránh quá tải các cấu trúc nội bộ. Trong RabbitMQ 4.x, tài liệu quorum queue nêu giới hạn đến **2.000** unacknowledged deliveries theo prefetch, và thường khuyến khích giá trị thấp hơn nhiều khi thực hành.
+Quorum queues enforce a maximum prefetch cap in RabbitMQ to protect internal data structures from overload. In RabbitMQ 4.x, quorum queue documentation notes a cap up to **2,000** unacknowledged deliveries per prefetch, while encouraging much lower values in practice.
 
-Không đặt prefetch cực cao với kỳ vọng vượt giới hạn broker. Kiểm tra đúng version và loại queue trước khi thiết kế.
+Never set an absurdly high prefetch expecting to bypass broker limits. Check your exact version and queue type before designing.
 
-### 5.5. Global prefetch và nhiều consumer trên một channel
+### 5.5. Global Prefetch and Multiple Consumers on One Channel
 
-RabbitMQ có các quy tắc riêng về phạm vi `basic.qos`:
+RabbitMQ has specific `basic.qos` scoping rules:
 
-- `basicQos(n)` (global=false) thường đặt giới hạn cho **mỗi consumer** được đăng ký sau lời gọi trong RabbitMQ.
-- Có thể đặt giới hạn phối hợp cấp channel bằng biến thể global=true, nhưng broker cần điều phối nhiều consumer và throughput có thể bị ảnh hưởng.
-- Với thiết kế worker rõ ràng, dễ nhất là **một channel cho một consumer** và đặt prefetch trên channel đó.
+- `basicQos(n)` (`global=false`) typically sets the limit for **each consumer** registered afterward in RabbitMQ.
+- You can set a channel-wide coordinated limit using `global=true`, though the broker must coordinate across consumers and throughput may suffer.
+- For clean worker design, the simplest approach is **one channel per consumer** with prefetch set on that channel.
 
-Đừng dùng một channel toàn cục rồi để nhiều thread bất kỳ ACK song song: delivery tag có phạm vi channel, còn Java client channel không được thiết kế để nhiều thread tùy ý dùng đồng thời.
+Never use one global channel and let arbitrary threads ACK concurrently: delivery tags are channel-scoped, and Java Client channels are not designed for uncoordinated concurrent use by multiple threads.
 
-## 6. Manual ACK, NACK và delivery tag
+## 6. Manual ACK, NACK, and Delivery Tags
 
-Java AMQP 0.9.1 cung cấp:
+Java AMQP 0.9.1 provides:
 
 ```java
 channel.basicAck(deliveryTag, false);
@@ -257,25 +257,25 @@ channel.basicNack(deliveryTag, false, false);
 channel.basicReject(deliveryTag, false);
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Lệnh | Ý nghĩa |
+| Call | Meaning |
 |---|---|
-| `basicAck(tag, false)` | ACK đúng delivery mang tag trên **channel nhận** |
-| `basicAck(tag, true)` | ACK tất cả delivery chưa xác nhận có tag ≤ tag trên cùng channel |
-| `basicNack(tag, false, true)` | NACK một delivery, yêu cầu requeue |
-| `basicNack(tag, false, false)` | NACK một delivery, không requeue; DLX nếu có |
-| `basicReject(tag, false)` | Reject một delivery, không requeue; DLX nếu có |
+| `basicAck(tag, false)` | ACK the exact delivery with that tag on the **receiving channel** |
+| `basicAck(tag, true)` | ACK all unacked deliveries with tag ≤ tag on the same channel |
+| `basicNack(tag, false, true)` | NACK one delivery, request requeue |
+| `basicNack(tag, false, false)` | NACK one delivery, do not requeue; DLX if configured |
+| `basicReject(tag, false)` | Reject one delivery, do not requeue; DLX if configured |
 
-### 6.1. Delivery tag chỉ có phạm vi một channel
+### 6.1. Delivery Tags Are Scoped to One Channel
 
-Một consumer trên channel A nhận delivery tag `42`, consumer khác trên channel B cũng có thể nhận tag `42`. Hai tag này **không đại diện cùng message**. Gửi `basicAck(42,false)` qua **B** để xác nhận delivery của A có thể dẫn đến `PRECONDITION_FAILED - unknown delivery tag` và broker đóng channel B.
+A consumer on channel A might receive delivery tag `42`, and another consumer on channel B might also receive tag `42`. Those two tags **do not represent the same message**. Sending `basicAck(42, false)` on **B** to acknowledge A's delivery can trigger `PRECONDITION_FAILED - unknown delivery tag` and close channel B.
 
-### 6.2. Vì sao tránh `multiple=true` khi xử lý song song?
+### 6.2. Why Avoid `multiple=true` During Parallel Processing?
 
-Nếu một channel giao nhiều delivery rồi các task được xử lý trên nhiều worker thread, thread hoàn tất sau có thể ACK với `multiple=true` và vô tình xác nhận những delivery **chưa hoàn tất**.
+If one channel receives multiple deliveries and dispatches tasks to worker threads, a thread finishing later might ACK with `multiple=true` and accidentally acknowledge deliveries that **have not finished yet**.
 
-Mẫu an toàn, dễ hiểu:
+Safe, clear pattern:
 
 ```java
 long tag = delivery.getEnvelope().getDeliveryTag();
@@ -283,9 +283,9 @@ processIdempotently(delivery.getBody());
 channel.basicAck(tag, false);
 ```
 
-**Lưu ý:** đây là minh họa luồng success; production cần bao lỗi, phân loại transient/fatal, commit transaction và xử lý khi chính lệnh ACK thất bại. Với parallelism, ưu tiên **mỗi consumer/channel riêng** do container/worker quản lý.
+**Note:** this shows only the success path; production needs error handling, transient/fatal classification, transaction commits, and handling failures of the ACK call itself. For parallelism, prefer **separate consumers/channels** managed by a container or worker pool.
 
-### 6.3. ACK sau commit vẫn có cửa sổ redelivery
+### 6.3. ACK After Commit Still Leaves a Redelivery Window
 
 ```mermaid
 sequenceDiagram
@@ -295,33 +295,33 @@ sequenceDiagram
     participant B as Consumer B
 
     Q->>A: Deliver event E-101
-    A->>DB: Ghi tác động nghiệp vụ
-    DB-->>A: COMMIT thành công
-    A--xQ: basicAck bị mất do connection fail
-    Note over Q: Broker chưa nhận ACK
+    A->>DB: Write business effect
+    DB-->>A: COMMIT succeeded
+    A--xQ: basicAck lost due to connection failure
+    Note over Q: Broker has not received ACK
     Q->>B: Redeliver E-101
-    B->>DB: Kiểm tra eventId đã xử lý?
-    DB-->>B: Đã xử lý → không ghi lặp
-    B->>Q: basicAck trên channel của B
+    B->>DB: Check if eventId already processed?
+    DB-->>B: Already processed → skip duplicate write
+    B->>Q: basicAck on B's channel
 ```
 
-Manual ack bảo vệ chống mất việc khi worker chết trước khi hoàn thành, nhưng **không một mình bảo đảm nghiệp vụ exactly-once**. Consumer cần idempotency.
+Manual ack protects against losing jobs when a worker dies before finishing, yet **does not by itself guarantee exactly-once business execution**. Consumers require idempotency.
 
-## 7. Thực hành Java: ba consumer cạnh tranh trên một queue
+## 7. Java Hands-On: Three Competing Consumers on One Queue
 
-Chương trình sau:
+The following program:
 
-- Dùng **một TCP connection** và **ba channel consumer riêng**.
-- Khai báo queue durable có hậu tố ngẫu nhiên cho từng lần chạy.
-- Đặt `prefetch=2` và `autoAck=false` trên mỗi consumer.
-- Mô phỏng A chậm hơn B/C để quan sát phân phối không nhất thiết bằng nhau.
-- Gửi 24 message trên channel publisher riêng, bật publisher confirm.
-- Mỗi callback ghi log **consumer nào xử lý**, ACK rồi mới giảm latch.
-- Kiểm tra tổng xử lý thành công bằng **24**, nhưng **không assert mỗi worker xử lý đúng tám message**.
+- Uses **one TCP connection** and **three separate consumer channels**.
+- Declares a durable queue with a random suffix per run.
+- Sets `prefetch=2` and `autoAck=false` on each consumer.
+- Simulates A being slower than B/C to observe that distribution need not be equal.
+- Sends 24 messages on a separate publisher channel with publisher confirms enabled.
+- Logs **which consumer processed** each message, ACKs, then decrements the latch.
+- Verifies total successes equal **24**, without **asserting each worker handled exactly eight messages**.
 
-### 7.1. Chuẩn bị môi trường lab
+### 7.1. Lab Environment Preparation
 
-Cần RabbitMQ AMQP 0.9.1 tại `localhost:5672`, Java 17+ và Java client tương thích. Nếu chưa có broker riêng:
+Requires RabbitMQ AMQP 0.9.1 at `localhost:5672`, Java 17+, and a compatible Java client. If you do not already have a broker running:
 
 ```bash
 docker run -d --name rabbitmq-competing-lab \
@@ -332,9 +332,9 @@ docker run -d --name rabbitmq-competing-lab \
   rabbitmq:4.4.1-management
 ```
 
-Nếu cổng đã được dùng, đổi host port và cấu hình client; không can thiệp container/broker đang phục vụ bài khác. `labuser/labpass` chỉ phù hợp môi trường lab cô lập.
+If ports are in use, change the host ports and client configuration; never interfere with containers/brokers serving other labs. `labuser/labpass` is appropriate only for isolated lab environments.
 
-Dependency Maven Java client AMQP 0.9.1 (một phiên bản minh họa dòng 5.x):
+Maven dependency for the AMQP 0.9.1 Java Client (an illustrative 5.x version):
 
 ```xml
 <dependency>
@@ -344,7 +344,7 @@ Dependency Maven Java client AMQP 0.9.1 (một phiên bản minh họa dòng 5.x
 </dependency>
 ```
 
-### 7.2. Mã Java hoàn chỉnh
+### 7.2. Complete Java Code
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -392,8 +392,8 @@ public final class CompetingConsumersLab {
                     Channel consumerChannel = connection.createChannel();
                     consumerChannels.add(consumerChannel);
 
-                    // RabbitMQ áp prefetch=2 theo từng consumer
-                    // trong kiểu sử dụng basicQos thông thường.
+                    // RabbitMQ applies prefetch=2 per consumer
+                    // under standard basicQos usage.
                     consumerChannel.basicQos(2);
 
                     DeliverCallback callback = (consumerTag, delivery) -> {
@@ -403,12 +403,12 @@ public final class CompetingConsumersLab {
                                 delivery.getProperties().getMessageId();
 
                         try {
-                            // Chỉ mô phỏng tác vụ: worker 1 chậm hơn.
+                            // Task simulation only: worker 1 is slower.
                             long delayMs = workerIndex == 0 ? 120 : 40;
                             Thread.sleep(delayMs);
 
-                            // Production: chỉ ACK khi xử lý nghiệp vụ
-                            // và transaction cần thiết đã commit.
+                            // Production: ACK only when business logic
+                            // and required transactions have committed.
                             System.out.printf(
                                     "worker=%d event=%s redelivered=%s%n",
                                     workerIndex + 1,
@@ -421,7 +421,7 @@ public final class CompetingConsumersLab {
 
                         } catch (InterruptedException interrupted) {
                             Thread.currentThread().interrupt();
-                            // Lab: trả message để worker khác nhận.
+                            // Lab: return message for another worker to pick up.
                             consumerChannel.basicNack(tag, false, true);
                         }
                     };
@@ -457,7 +457,7 @@ public final class CompetingConsumersLab {
 
                 if (!processed.await(30, TimeUnit.SECONDS)) {
                     throw new IllegalStateException(
-                            "Consumer chưa ACK đủ 24 message");
+                            "Consumers have not ACKed all 24 messages");
                 }
 
                 int total = 0;
@@ -471,15 +471,15 @@ public final class CompetingConsumersLab {
 
                 if (total != MESSAGE_COUNT) {
                     throw new IllegalStateException(
-                            "Tổng ACK thành công khác 24");
+                            "Total successful ACKs != 24");
                 }
 
                 System.out.println("PASS: total processed = " + total);
                 System.out.println(
-                        "Lab queue, xóa đúng tên này khi xong: " + queue);
+                        "Lab queue, delete this exact name when done: " + queue);
 
             } finally {
-                // Đóng channel consumer trước khi đóng connection.
+                // Close consumer channels before closing connection.
                 for (Channel channel : consumerChannels) {
                     try {
                         if (channel.isOpen()) {
@@ -497,21 +497,21 @@ public final class CompetingConsumersLab {
 }
 ```
 
-**Lưu ý về API:** ví dụ dùng `new AMQP.BasicProperties.Builder()` để khai báo rõ content type, content encoding, delivery mode và `messageId`. Nếu project dùng client phiên bản khác, hãy đối chiếu Java API tương ứng. Không coi message persistent và queue durable là thay thế cho publisher confirm hay consumer acknowledgement.
+**API note:** the example uses `new AMQP.BasicProperties.Builder()` to explicitly specify content type, content encoding, delivery mode, and `messageId`. If your project uses a different client version, check its matching Java API. Do not treat persistent messages and durable queues as replacements for publisher confirms or consumer acknowledgements.
 
-**Vì sao đây là competing consumers?**
+**Why is this competing consumers?**
 
-1. Chỉ có **một tên queue** `lab.competing.<suffix>`.
-2. Ba `basicConsume(queue, false, ...)` được đăng ký trên ba channel; các consumer **không** có queue riêng.
-3. Publisher tạo **24 lần publish** vào default exchange với routing key đúng tên queue, không phát thành ba bản cho ba worker.
-4. Mỗi consumer ACK trên **chính channel nhận delivery**, với `multiple=false`.
-5. Latch chỉ đếm các lần đã gọi ACK thành công phía client trong lab. Nó không chứng minh độ bền sau sự cố mạng hoặc business commit.
-6. Worker A bị mô phỏng chậm hơn; số lượng message từng worker nhận **có thể lệch**.
-7. Queue durable và messages persistent phục vụ demo; RabbitMQ có thể xác nhận publish trước khi consumer xử lý. Điều này không thay thế khả năng replay/idempotency production.
+1. There is only **one queue name** `lab.competing.<suffix>`.
+2. Three `basicConsume(queue, false, ...)` registrations run on three channels; the consumers do **not** have separate queues.
+3. The publisher performs **24 publishes** to the default exchange with the queue name as routing key—not three copies for three workers.
+4. Each consumer ACKs on **the exact channel that received the delivery**, with `multiple=false`.
+5. The latch only counts client-side ACK calls in the lab. It does not prove durability across network outages or business commits.
+6. Worker A is simulated slower; the counts per worker **can be uneven**.
+7. Durable queues and persistent messages serve the demo; RabbitMQ can confirm publishes before consumers process them. This does not replace production replay/idempotency.
 
-**Giới hạn của lab:** `Thread.sleep` chỉ để thể hiện chênh lệch tốc độ, **không phải cách xử lý thực tế**. Không có database, retry/DLQ hoặc transaction. Nếu một callback ném lỗi I/O, latch có thể timeout; đó là dấu hiệu cần điều tra, không nên dùng vòng lặp tự động bỏ qua lỗi và ACK.
+**Lab limitations:** `Thread.sleep` only simulates speed differences—**it is not real processing**. There is no database, retry/DLQ, or transaction. If a callback throws an I/O error, the latch can time out; that is a signal to investigate, never something to ignore in a loop that ACKs anyway.
 
-### 7.3. Kết quả mẫu
+### 7.3. Sample Output
 
 ```text
 worker=2 event=<uuid-A> redelivered=false
@@ -522,24 +522,24 @@ Worker 1 processed 5 messages
 Worker 2 processed 10 messages
 Worker 3 processed 9 messages
 PASS: total processed = 24
-Lab queue, xóa đúng tên này khi xong: lab.competing.xxxxxxxx
+Lab queue, delete this exact name when done: lab.competing.xxxxxxxx
 ```
 
-Các con số `5/10/9` chỉ minh họa. Kết quả thật có thể khác, kể cả chia gần đều. Điều phải kiểm tra là **tổng 24** trong điều kiện lab ổn định và message IDs không bị xử lý lặp khi không cố ý gây lỗi.
+The numbers `5/10/9` are illustrative. Actual results will vary and may even look nearly equal. What must be verified is **total 24** under stable lab conditions and that message IDs are not processed twice when no faults are injected.
 
-### 7.4. Những điều cần quan sát trong Management UI
+### 7.4. What to Observe in the Management UI
 
-Trong RabbitMQ Management UI, mở queue `lab.competing.<suffix>` khi chương trình còn chạy:
+In the RabbitMQ Management UI, open `lab.competing.<suffix>` while the program is running:
 
-- **Consumers:** dự kiến có ba consumer khi đã đăng ký.
-- **Ready:** số message chờ; có thể tăng trong lúc publish và giảm khi worker nhận.
-- **Unacked:** tổng số delivery đã giao chưa ACK, chịu ảnh hưởng prefetch.
-- **Deliver / Ack rates:** tốc độ phân phối và hoàn tất.
-- **Consumer tag / channel:** để thấy ba consumer không dùng cùng một channel.
+- **Consumers:** expect three registered consumers.
+- **Ready:** queued waiting messages; rises during publish and drops as workers pick them up.
+- **Unacked:** total delivered unacked messages, bounded by prefetch.
+- **Deliver / Ack rates:** rates of distribution and completion.
+- **Consumer tags / channels:** confirms the three consumers do not share one channel.
 
-Vì bài lab có thời lượng ngắn, UI có thể không kịp hiển thị tất cả trạng thái. Để quan sát rõ, tăng MESSAGE_COUNT có kiểm soát trên **lab riêng**, tăng delay một chút và dùng metrics theo thời gian; không dùng thử nghiệm này trên queue của hệ thống thật.
+Because the lab finishes quickly, the UI might not capture every state. To observe clearly, raise `MESSAGE_COUNT` carefully on a **dedicated lab**, increase the delay slightly, and watch time-series metrics; never run this test on a live system's queue.
 
-CLI chỉ-đọc:
+Read-only CLI:
 
 ```bash
 rabbitmqctl list_queues -p / \
@@ -548,13 +548,13 @@ rabbitmqctl list_channels connection number consumer_count \
   messages_unacknowledged
 ```
 
-Trong Docker, có thể dùng `docker exec rabbitmq-competing-lab rabbitmqctl ...` (điều chỉnh container name). Trên PowerShell nên đặt toàn bộ command trên một dòng thay vì sao chép cách tiếp dòng Bash.
+In Docker, use `docker exec rabbitmq-competing-lab rabbitmqctl ...` (adjust container name). In PowerShell, put the entire command on one line rather than copying Bash line continuations.
 
-## 8. Spring AMQP: tăng concurrency đúng cách
+## 8. Spring AMQP: Scaling Concurrency Properly
 
-Với Spring Boot, nhiều consumer thường được quản lý bởi **listener container**, không cần tự tạo thread/channel trong từng service.
+In Spring Boot, multiple consumers are typically managed by a **listener container**, avoiding manual thread/channel setup in each service.
 
-### 8.1. Queue và listener đơn giản
+### 8.1. Simple Queue and Listener
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -585,20 +585,20 @@ class OrdersWorker {
 
     @RabbitListener(queues = "orders.work")
     public void handle(String orderCommand) {
-        // Hoàn tất nghiệp vụ trong transaction/idempotency.
+        // Complete business work inside transaction/idempotency.
         service.processOnce(orderCommand);
 
-        // Container ở chế độ AUTO sẽ ACK sau khi method
-        // hoàn tất thành công; không cần basicAck thủ công.
+        // Container in AUTO mode ACKs after method completes
+        // successfully; no manual basicAck needed.
     }
 }
 ```
 
-`OrderService` là thành phần nghiệp vụ tự cài đặt; code trên minh họa phần listener. Khi cần JSON contract, dùng converter phù hợp và kiểm tra version, required fields, error handler.
+`OrderService` is your own business component; this code illustrates the listener part. When a JSON contract is needed, configure an appropriate converter and validate versions, required fields, and error handlers.
 
-### 8.2. Cấu hình SimpleRabbitListenerContainerFactory
+### 8.2. Configuring `SimpleRabbitListenerContainerFactory`
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -606,7 +606,7 @@ spring:
     host: localhost
     port: 5672
     username: labuser
-    # Password lấy từ SPRING_RABBITMQ_PASSWORD
+    # Password sourced from SPRING_RABBITMQ_PASSWORD
     listener:
       simple:
         concurrency: 2
@@ -615,30 +615,30 @@ spring:
         acknowledge-mode: auto
 ```
 
-Các thuộc tính dành cho `SimpleRabbitListenerContainerFactory` mặc định trong cấu hình tương ứng:
+Properties for the default `SimpleRabbitListenerContainerFactory` in matching configurations:
 
-- `concurrency=2`: container khởi động với **hai consumer** cho listener.
-- `max-concurrency=5`: container **có thể mở rộng** đến năm consumer theo thuật toán điều chỉnh concurrency của nó; **không mặc định luôn có năm**.
-- `prefetch=10`: giới hạn delivery chưa ACK theo phạm vi áp dụng.
-- `acknowledge-mode=auto`: Spring container ACK khi listener thành công; khi listener ném lỗi, nó áp dụng error handler và requeue/reject policy.
+- `concurrency=2`: container starts with **two consumers** for the listener.
+- `max-concurrency=5`: container **can scale up** to five consumers per its concurrency-scaling algorithm; **it does not always run five by default**.
+- `prefetch=10`: caps unacked deliveries per applicable scope.
+- `acknowledge-mode=auto`: Spring container ACKs when the listener succeeds; on exception, it applies the configured error handler and requeue/reject policy.
 
-**Không mặc định đặt `default-requeue-rejected=false` cho mọi nghiệp vụ** nếu chưa có DLX và retry plan: message gặp lỗi database tạm thời có thể bị loại hoặc dead-letter ngay, trong khi business muốn retry có backoff. Hãy phân loại lỗi dữ liệu fatal, lỗi nghiệp vụ và lỗi hạ tầng.
+**Do not blindly set `default-requeue-rejected=false` for all business flows** without a DLX and retry plan: messages hitting transient database errors could be dropped or dead-lettered immediately when the business wanted backoff retries. Classify fatal data errors, business failures, and infrastructure failures.
 
-### 8.3. Concurrency thực tế phụ thuộc container
+### 8.3. Actual Concurrency Depends on Container Type
 
-Spring AMQP cung cấp nhiều loại listener container:
+Spring AMQP offers multiple listener container types:
 
-| Container | Đặc điểm concurrency |
+| Container | Concurrency characteristics |
 |---|---|
-| **SimpleMessageListenerContainer (SMLC)** | Có `concurrentConsumers` và `maxConcurrentConsumers`; có thể tăng/giảm dựa trên hoạt động theo cấu hình |
-| **DirectMessageListenerContainer (DMLC)** | Có `consumersPerQueue` và cơ chế thread/client dispatch khác; không coi mọi property `simple.*` là áp dụng cho DMLC |
-| **@RabbitListener** | Dùng listener container factory được cấu hình, có thể chỉ định concurrency tùy loại container |
+| **SimpleMessageListenerContainer (SMLC)** | Has `concurrentConsumers` and `maxConcurrentConsumers`; can scale up/down based on activity per config |
+| **DirectMessageListenerContainer (DMLC)** | Has `consumersPerQueue` and a different thread/client dispatch model; `simple.*` properties do not apply to DMLC |
+| **@RabbitListener** | Uses the configured listener container factory; concurrency syntax depends on container type |
 
-Khi dự án chọn `spring.rabbitmq.listener.type=direct` hoặc custom factory, cần xem **đúng property namespace**. Không suy rằng `simple.max-concurrency` vẫn điều khiển listener direct.
+When a project selects `spring.rabbitmq.listener.type=direct` or a custom factory, check the **exact property namespace**. Never assume `simple.max-concurrency` controls a direct listener.
 
-### 8.4. Mở rộng nhiều instance
+### 8.4. Scaling Across Multiple Instances
 
-Nếu ứng dụng chạy ba pod, mỗi pod có `concurrency=2`, RabbitMQ có thể thấy khoảng **sáu consumer** cùng queue. Đây là tổng consumer ở **mọi instance**, không chỉ trong một JVM.
+If an application runs three pods, each with `concurrency=2`, RabbitMQ sees about **six consumers** on the queue. That is the total across **all instances**, not within a single JVM.
 
 ```text
 orders.work
@@ -646,26 +646,26 @@ orders.work
   Pod B: consumer B1, B2
   Pod C: consumer C1, C2
 
-Tổng consumer trên queue: 6
+Total consumers on queue: 6
 ```
 
-Nếu HPA tăng pod từ 3 lên 10, số consumer có thể tăng từ 6 lên 20. Đừng chỉ dựa vào HPA để tăng throughput mà quên giới hạn connection/channel, CPU và database connection pool.
+If HPA scales pods from 3 to 10, consumer count jumps from 6 to 20. Never rely solely on HPA to boost throughput while ignoring connection/channel limits, CPU, and database connection pools.
 
-### 8.5. Hai listener khác nhau trên cùng queue
+### 8.5. Two Different Listeners on the Same Queue
 
-Nếu hai method `@RabbitListener(queues="orders.work")` cùng đăng ký, chúng **cạnh tranh nhận message**. RabbitMQ không gửi mỗi message cho **cả hai method**.
+If two `@RabbitListener(queues="orders.work")` methods subscribe simultaneously, they **compete for messages**. RabbitMQ does not deliver every message to **both methods**.
 
-Nếu muốn mỗi method chạy một kiểu nghiệp vụ khác nhau, mỗi cái thường cần **queue riêng** và routing/binding phù hợp. Việc khai báo hai listener cùng queue chỉ đúng khi chúng **có thể thay nhau xử lý mọi message** theo một contract chung.
+If each method performs a different business function, each generally needs its **own queue** with matching routing/bindings. Declaring two listeners on the same queue is only valid when they **are interchangeable workers processing any message** under one shared contract.
 
-## 9. Consumer ưu tiên, exclusive và single active consumer
+## 9. Consumer Priorities, Exclusive Consumers, and Single Active Consumer
 
-Thêm consumer chưa chắc là cách đúng nếu công việc yêu cầu một người xử lý chính.
+Adding more consumers is not always right when work requires a primary processor.
 
-### 9.1. Consumer priority
+### 9.1. Consumer Priority
 
-RabbitMQ hỗ trợ **consumer priority** bằng argument `x-priority` khi đăng ký consumer. Khi nhiều consumer cùng queue, broker ưu tiên consumer có priority cao hơn nếu chúng còn khả năng nhận; khi chúng bị chặn bởi prefetch hoặc không sẵn sàng, consumer thấp hơn có thể nhận.
+RabbitMQ supports **consumer priority** via the `x-priority` argument when registering a consumer. With multiple consumers on one queue, the broker prefers higher-priority consumers while they have capacity; when they are blocked by prefetch or unavailable, lower-priority consumers can receive deliveries.
 
-Ví dụ argument:
+Example argument:
 
 ```java
 import java.util.HashMap;
@@ -685,30 +685,30 @@ channel.basicConsume(
         cancelCallback);
 ```
 
-Chú ý overload Java client `basicConsume` có tham số bổ sung; đoạn mã đặt trong ngữ cảnh đã có `channel`, `deliverCallback` và `cancelCallback` được ứng dụng tạo từ trước, chỉ minh họa **ý nghĩa của x-priority**. Trong bài lab chính, không bật priority để quan sát competing consumers thông thường.
+Note the Java Client `basicConsume` overload with additional parameters; this snippet assumes `channel`, `deliverCallback`, and `cancelCallback` already exist and illustrates **only the `x-priority` argument**. In the main lab, leave priority disabled to observe standard competing consumers.
 
-**Không coi priority như routing có bảo đảm chia phần trăm tải**: nó thiên về **ưu tiên consumer còn khả năng nhận**, không phải weight balancing 70/30.
+**Do not treat priority as weighted load balancing**: it **prefers eligible higher-priority consumers**, rather than guaranteeing a 70/30 split.
 
-### 9.2. Exclusive consumer
+### 9.2. Exclusive Consumer
 
-AMQP 0.9.1 cho phép đăng ký **exclusive consumer** cho một queue trong những tình huống/loại queue được hỗ trợ. Khi exclusive consumer đang hoạt động, consumer khác không thể đồng thời consume theo chế độ thông thường.
+AMQP 0-9-1 allows registering an **exclusive consumer** on a queue for supported scenarios/queue types. While an exclusive consumer is active, other consumers cannot concurrently consume in normal mode.
 
-Quorum queue **không hỗ trợ exclusive consumer theo mô hình classic**; nếu cần một consumer hoạt động với khả năng chuyển vai trò sau lỗi, hãy xem **single active consumer**.
+Quorum queues **do not support classic exclusive consumers**; if you need a single active consumer with failover, evaluate **single active consumer**.
 
-### 9.3. Single active consumer (SAC)
+### 9.3. Single Active Consumer (SAC)
 
-RabbitMQ có tính năng `x-single-active-consumer` cho queue: có thể có nhiều consumer đăng ký nhưng **chỉ một consumer active** tại một thời điểm; những consumer khác chờ làm ứng viên thay thế. Khi active consumer mất, một consumer standby được chọn để tiếp tục.
+RabbitMQ offers `x-single-active-consumer` for queues: multiple consumers can register, yet **only one consumer is active** at a time while the rest wait as standbys. If the active consumer drops, a standby is promoted to continue.
 
 ```mermaid
 flowchart LR
     Q[("orders.sequential")]
-    Q --> A["Active consumer<br/>đang nhận message"]
+    Q --> A["Active consumer<br/>receiving messages"]
     Q -.-> B["Standby consumer B"]
     Q -.-> C["Standby consumer C"]
-    A -.->|"Mất kết nối"| B
+    A -.->|"Disconnected"| B
 ```
 
-Ví dụ khai báo queue mới bằng Java:
+Example declaring a new queue in Java:
 
 ```java
 Map<String, Object> args = new HashMap<>();
@@ -718,7 +718,7 @@ channel.queueDeclare(
         "orders.sequential", true, false, false, args);
 ```
 
-Ở Spring:
+In Spring:
 
 ```java
 @Bean
@@ -729,92 +729,92 @@ Queue sequentialOrdersQueue() {
 }
 ```
 
-**Lưu ý cấu hình:** SAC là thuộc tính thường phải thiết lập **khi khai báo queue** qua argument, không thể giả định bật/tắt bằng policy tùy ý trên queue đã tồn tại. Queue đang có cấu hình khác có thể báo `PRECONDITION_FAILED`; cần migration topology có kiểm soát, không xóa queue production để thử.
+**Configuration note:** SAC is an argument normally set **at queue declaration time**; you cannot assume it can be toggled arbitrarily via policy on an existing queue. Re-declaring a queue with conflicting settings raises `PRECONDITION_FAILED`; perform controlled topology migrations rather than deleting production queues.
 
-**SAC khác competing consumers:**
+**SAC vs. competing consumers:**
 
-- Competing consumers: nhiều consumer active chia load.
-- SAC: một consumer active, các consumer khác dự phòng.
-- SAC **không đảm bảo exactly-once nghiệp vụ**, vì failover có thể redeliver những message chưa ACK.
-- SAC giúp giảm song song giữa consumer, nhưng nếu handler tự đưa task sang thread pool hoặc prefetch quá lớn thì **thứ tự side effect** vẫn cần thiết kế.
+- Competing consumers: multiple active consumers share load.
+- SAC: one active consumer, others on standby.
+- SAC **does not guarantee business exactly-once**, because failover can redeliver unacked messages.
+- SAC eliminates parallelism across consumers, yet if a handler dispatches to a thread pool or sets a large prefetch, **side-effect ordering** still needs design care.
 
-### 9.4. Khi nào chọn giải pháp nào?
+### 9.4. Which Option Fits Which Requirement?
 
-| Yêu cầu | Lựa chọn thường phù hợp |
+| Requirement | Commonly appropriate choice |
 |---|---|
-| Tăng throughput, message độc lập, thứ tự hoàn tất không quan trọng | Competing consumers, prefetch và concurrency theo đo đạc |
-| Mỗi dịch vụ khác nhau phải nhận mọi event | Queue riêng theo subscription, rồi cạnh tranh consumer bên trong từng queue |
-| Cần một consumer active với dự phòng | SAC trên queue hỗ trợ |
-| Cần thứ tự cho từng `orderId` nhưng vẫn xử lý song song giữa các đơn | Phân vùng/shard theo khóa nghiệp vụ hoặc thiết kế tuần tự theo aggregate |
-| Bắt buộc một consumer và không muốn standby | Exclusive consumer khi loại queue hỗ trợ, cân nhắc availability |
-| Consumer yếu và message rất nặng | Giảm prefetch, giới hạn concurrent side effects và chia queue nếu phù hợp |
+| Higher throughput, independent messages, completion order unimportant | Competing consumers, measured prefetch and concurrency |
+| Distinct services must each receive every event | Separate queue per subscription, with competing consumers inside each queue |
+| Single active consumer with standby failover | SAC on a supported queue |
+| Ordering per `orderId` while keeping parallelism across different orders | Partitioning/sharding by business key or sequential handling per aggregate |
+| Strictly one consumer, no standby wanted | Exclusive consumer where queue type supports it, weighing availability |
+| Weak consumers and very heavy messages | Lower prefetch, cap concurrent side effects, split queues if appropriate |
 
-## 10. Thứ tự phân phối và thứ tự hoàn tất
+## 10. Delivery Order vs. Completion Order
 
-Một queue thường có tính FIFO ở cấp enqueue/delivery theo điều kiện nhất định. Nhưng **nhiều consumer không đảm bảo hoàn tất nghiệp vụ theo thứ tự ban đầu**.
+A queue normally exhibits FIFO behavior at enqueue/delivery under certain conditions. Yet **multiple consumers do not guarantee business completion in original order**.
 
-Ví dụ:
+Example:
 
 ```text
 Queue: M1, M2
 
-Consumer A nhận M1, cần 2 giây để xử lý
-Consumer B nhận M2, chỉ cần 50 ms
+Consumer A receives M1, takes 2 seconds to process
+Consumer B receives M2, takes only 50 ms
 
-Thứ tự broker giao:   M1 → M2
-Thứ tự commit DB:      M2 → M1
+Broker delivery order: M1 → M2
+DB commit order:       M2 → M1
 ```
 
-Nếu M1 là “tạo đơn” và M2 là “hủy đơn”, thực thi ngược thứ tự có thể gây kết quả sai nếu nghiệp vụ không kiểm soát version/state.
+If M1 is "create order" and M2 is "cancel order", out-of-order execution can produce incorrect state unless business logic enforces version/state checks.
 
-### 10.1. Những nguồn làm thay đổi thứ tự quan sát
+### 10.1. Sources That Alter Observed Ordering
 
-- Nhiều consumer hoàn tất với thời gian khác nhau.
-- Một consumer có prefetch lớn và xử lý task nội bộ bất đồng bộ.
-- NACK/requeue và redelivery.
-- Nhiều publisher channel gửi đồng thời.
-- Consumer priorities, SAC failover và message priority (nếu có).
-- Retry queue, DLX và replay sau thời gian chờ.
+- Multiple consumers finishing in different durations.
+- One consumer with large prefetch running tasks asynchronously.
+- NACK/requeue and redelivery.
+- Multiple publisher channels sending concurrently.
+- Consumer priorities, SAC failover, and message priorities (if used).
+- Retry queues, DLX, and delayed replay.
 
-**Không hứa rằng `prefetch=1` + nhiều consumer = global processing order.** Nó chỉ giới hạn số delivery chưa ACK trên từng consumer.
+**Never promise that `prefetch=1` + multiple consumers = global processing order.** It only caps unacked deliveries per consumer.
 
-### 10.2. Cần thứ tự theo khóa nghiệp vụ?
+### 10.2. Need Ordering per Business Key?
 
-Nếu thứ tự quan trọng **trong phạm vi một đơn hàng**, có thể:
+If ordering matters **within a single order**, you can:
 
-1. Gắn `orderId`/aggregate key cho message.
-2. Dùng hash/consistent routing để đưa cùng key tới cùng shard queue/worker.
-3. Mỗi shard xử lý theo thứ tự đã định nghĩa, có version/sequence validation.
-4. Cho phép các shard của những khóa khác nhau xử lý song song.
-5. Cẩn trọng khi thay số shard vì mapping key có thể đổi và message cũ còn chờ.
+1. Attach an `orderId`/aggregate key to messages.
+2. Use hashing/consistent routing to route the same key to the same shard queue/worker.
+3. Have each shard process sequentially in order, with version/sequence validation.
+4. Allow shards for different keys to process in parallel.
+5. Be careful when changing shard counts, as key mappings can shift while older messages remain queued.
 
-Một queue với SAC có thể phù hợp khi cần **tuần tự hóa toàn bộ**, nhưng throughput bị giới hạn bởi một active consumer và mọi việc phải chịu cùng bottleneck.
+A queue with SAC suits **global serialization**, though throughput is capped by one active consumer and all work shares one bottleneck.
 
-## 11. Redelivery, retry và dead-letter trong mô hình nhiều consumer
+## 11. Redelivery, Retry, and Dead-Lettering with Multiple Consumers
 
-Một worker đang xử lý message có thể thất bại vì:
+A worker processing a message can fail due to:
 
-- Lỗi hạ tầng tạm thời (database timeout, API 503).
-- Lỗi dữ liệu không thể tự sửa (schema sai, thiếu trường).
-- Lỗi nghiệp vụ dự kiến (không đủ hàng, đơn đã hủy).
-- Bug trong code hoặc race ở database.
-- Pod crash, channel đóng, connection timeout.
+- Transient infrastructure errors (database timeout, API 503).
+- Unfixable data errors (bad schema, missing fields).
+- Expected business failures (out of stock, order already cancelled).
+- Code bugs or database race conditions.
+- Pod crash, closed channel, connection timeout.
 
-Không áp dụng cùng một chính sách cho mọi lỗi.
+Do not apply the same policy to every failure.
 
-| Lỗi | Hướng xử lý | Vì sao |
+| Failure | Handling approach | Why |
 |---|---|---|
-| DB/API tạm thời unavailable | Retry **có backoff và giới hạn**, có thể qua retry queue/scheduler | Có thể tự phục hồi, tránh hot loop |
-| JSON/schema sai | Reject không requeue, DLQ/quarantine | Gửi lại nguyên payload vẫn sai |
-| Không đủ hàng (kết quả nghiệp vụ bình thường) | Ghi trạng thái/kết quả nghiệp vụ, rồi ACK | Không coi là lỗi hạ tầng |
-| Consumer chết trước ACK | Broker có thể requeue/redeliver | Cần idempotency tránh lặp sau commit mơ hồ |
-| Lỗi lập trình lặp lại | Cảnh báo, circuit breaker, DLQ/triage có kiểm soát | Requeue vô hạn làm nghẽn queue |
-| Duplicate eventId đã xử lý | Bỏ qua side effect, ACK | Đạt hiệu ứng idempotent |
-| Quorum queue vượt delivery limit | Có thể dead-letter/discard theo cấu hình | Tránh poison message quay vòng mãi |
+| DB/API temporarily unavailable | Retry **with backoff and cap**, e.g., via retry queue/scheduler | May recover; avoids hot loops |
+| Invalid JSON/schema | Reject without requeue, DLQ/quarantine | Replaying the same payload will still fail |
+| Insufficient stock (normal business outcome) | Record business state/outcome, then ACK | Not an infrastructure error |
+| Consumer dies before ACK | Broker can requeue/redeliver | Requires idempotency to avoid duplicates after ambiguous commits |
+| Repeating code bug | Alert, circuit breaker, controlled DLQ/triage | Infinite requeue clogs the queue |
+| Duplicate already-processed eventId | Skip side effects, ACK | Achieves idempotent effect |
+| Quorum queue exceeds delivery limit | May dead-letter or discard per config | Prevents poison messages spinning forever |
 
-### 11.1. Vì sao immediate requeue có thể gây nghẽn?
+### 11.1. Why Can Immediate Requeue Cause Congestion?
 
-Giả sử `M1` luôn bị lỗi parse. Consumer A nhận M1 → `basicNack(requeue=true)` → RabbitMQ đưa M1 về hàng đợi → consumer B nhận M1 → tiếp tục NACK → consumer C lại nhận M1.
+Suppose `M1` always fails parsing. Consumer A gets M1 → `basicNack(requeue=true)` → RabbitMQ puts M1 back → consumer B gets M1 → NACKs → consumer C gets M1.
 
 ```mermaid
 flowchart LR
@@ -826,51 +826,51 @@ flowchart LR
     C -->|"NACK requeue=true"| Q
 ```
 
-Vòng lặp có thể làm tăng CPU, network, log, độ trễ message hợp lệ và số delivery. **Nhiều consumer không sửa được payload sai.**
+This loop spikes CPU, network, logs, valid-message latency, and delivery counts. **More consumers cannot fix a broken payload.**
 
-Thiết kế tốt hơn: phân loại lỗi; với lỗi vĩnh viễn, chuyển DLQ; với lỗi tạm thời, dùng backoff, giới hạn attempt và cảnh báo khi vượt ngưỡng.
+Better design: classify errors; send permanent errors to DLQ; for transient errors, use backoff, bounded attempts, and alerts when thresholds trip.
 
-### 11.2. DLX không đồng nghĩa backup
+### 11.2. DLX Is Not a Synonym for Backup
 
-Khi consumer dùng `basicNack(tag,false,false)` hoặc `basicReject(tag,false)`, message **có thể được dead-letter** nếu queue có cấu hình DLX và routing key/binding hợp lệ. Nếu không có đích đến, message có thể bị loại.
+When a consumer calls `basicNack(tag, false, false)` or `basicReject(tag, false)`, the message **can be dead-lettered** if the queue has a DLX and valid routing key/binding. Without a valid target, the message can be discarded.
 
-Với quorum queue, có thêm cơ chế at-least-once dead-lettering khi cấu hình đúng và đáp ứng điều kiện; không đồng nhất mọi loại queue/strategy.
+Quorum queues add at-least-once dead-lettering when properly configured and conditions are met; do not assume identical behavior across all queue types and strategies.
 
-### 11.3. Quorum queue và poison messages
+### 11.3. Quorum Queues and Poison Messages
 
-Quorum queue có thể theo dõi số lần giao bị thất bại thông qua metadata liên quan đến delivery count và cấu hình `delivery-limit`. Khi vượt giới hạn, message có thể bị dead-letter hoặc loại tùy queue config. Điều này giúp tránh một message lỗi quay vòng vĩnh viễn, nhưng **không thay thế việc phân loại lỗi và thiết kế retry/backoff có chủ đích**.
+Quorum queues track failed delivery attempts via delivery-count metadata and a `delivery-limit` setting. Once exceeded, the message can be dead-lettered or dropped per queue config. This stops a failing message from spinning infinitely, yet **does not replace error classification and deliberate retry/backoff design**.
 
-### 11.4. Một queue đầy không tự mở rộng nhờ thêm consumer
+### 11.4. A Full Queue Will Not Automatically Scale Just by Adding Consumers
 
-Nếu consumer bị nghẽn do database, thêm worker có thể tăng số connection DB chờ hoặc số message Unacked nhưng không làm số ACK tăng đáng kể. Cần quan sát `ready`, `unacked` và tốc độ xử lý thực tế trước khi mở rộng.
+If consumers are bottlenecked on the database, adding workers can increase waiting DB connections or Unacked counts without noticeably raising ACKs/s. Always inspect `ready`, `unacked`, and actual processing rates before scaling out.
 
-## 12. Idempotency: vì sao nhiều consumer vẫn có thể xử lý trùng?
+## 12. Idempotency: Why Multiple Consumers Can Still Cause Duplicate Processing
 
-Một logical event có thể xuất hiện nhiều lần do:
+One logical event can arrive multiple times because of:
 
-- Publisher retry vì confirm không đến.
-- Consumer mất ACK sau khi DB commit.
+- Publisher retries when confirms do not arrive.
+- Consumer losing ACK after DB commit.
 - Consumer NACK/requeue.
-- Retry interceptor/listener container thực hiện gọi lại.
-- DLQ replay hoặc phát lại event từ log.
-- Hai producer cùng phát nhầm một sự kiện.
+- Retry interceptors / listener container retries.
+- DLQ replay or event log replay.
+- Two producers mistakenly emitting the same event.
 
-**Một queue có nhiều consumer không tự phát thành nhiều bản sao trên mọi worker**, nhưng điều đó **không đồng nghĩa side effect chỉ chạy đúng một lần**.
+**Having multiple consumers on one queue does not broadcast copies to every worker**, yet that **does not guarantee side effects execute only once**.
 
-### 12.1. Khóa idempotency
+### 12.1. Idempotency Key
 
-Với subscription `inventory-reserver`, chọn khóa:
+For subscription `inventory-reserver`, choose the key:
 
 ```text
 (consumer_name, eventId)
 ("inventory-reserver", "E-101")
 ```
 
-Nếu inventory và email có queue riêng, **mỗi subscription** cần quyền xử lý E-101 một lần theo nghiệp vụ. Không dùng một cờ “event E-101 đã được mọi dịch vụ xử lý” để chặn cả subscription khác.
+If inventory and email have separate queues, **each subscription** needs permission to process E-101 once for its own business function. Never use a single global flag "event E-101 was processed by every service" that blocks other subscriptions.
 
-### 12.2. Unique constraint + business transaction
+### 12.2. Unique Constraint + Business Transaction
 
-Ví dụ cơ sở dữ liệu:
+Database example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -881,203 +881,203 @@ CREATE TABLE processed_events (
 );
 ```
 
-Quy trình:
+Flow:
 
-1. Nhận message, validate schema và lấy `eventId`.
-2. Bắt đầu transaction DB.
-3. Insert dấu `(consumer_name, eventId)` bằng unique constraint.
-4. Nếu đã tồn tại: event đã được xử lý theo policy → bỏ qua tác động lặp, ACK delivery.
-5. Nếu insert mới thành công: thực hiện thay đổi nghiệp vụ **trong cùng transaction**.
-6. Commit thành công rồi ACK broker.
-7. Nếu crash sau commit nhưng trước ACK, lần redelivery tiếp theo thấy unique key và không cập nhật nghiệp vụ lần nữa.
+1. Receive message, validate schema, extract `eventId`.
+2. Begin DB transaction.
+3. Insert marker `(consumer_name, eventId)` protected by the unique constraint.
+4. If it already exists: event was already processed per policy → skip duplicate effects, ACK delivery.
+5. If insert succeeds: apply business updates **inside the same transaction**.
+6. Commit successfully, then ACK the broker.
+7. If crash occurs after commit but before ACK, the next redelivery hits the unique key and avoids repeating business updates.
 
-Nếu side effect là gọi API bên ngoài hoặc gửi email, giao dịch DB cục bộ không thể tự rollback email đã gửi; cần idempotency key của đích, outbox, state machine hoặc workflow riêng.
+If side effects involve external API calls or sending email, a local DB transaction cannot roll back an email already sent; use destination idempotency keys, outbox, state machines, or dedicated workflows.
 
-### 12.3. ACK không có nghĩa business transaction
+### 12.3. ACK Does Not Equal a Business Transaction
 
-Publisher confirm, consumer ACK và DB commit là những mốc độc lập:
+Publisher confirm, consumer ACK, and DB commit are independent checkpoints:
 
-| Mốc | Chứng minh điều gì? | Chưa chứng minh điều gì? |
+| Checkpoint | What does it prove? | What does it NOT prove? |
 |---|---|---|
-| Publisher confirm ACK | Broker đã xử lý publish theo semantics của queue | Consumer đã hoàn tất nghiệp vụ |
-| Consumer `basicAck` | Broker đã nhận/đang xử lý xác nhận delivery | Code chắc chắn không có bug/side effect trùng |
-| DB commit | Thay đổi trong DB transaction đã thành công | Broker đã nhận ACK |
-| Business result event | Theo hợp đồng kết quả riêng của hệ thống | Không tự tạo exactly-once giữa nhiều hệ |
+| Publisher confirm ACK | Broker processed the publish per queue semantics | Consumer completed business work |
+| Consumer `basicAck` | Broker received/is processing delivery confirmation | Code had no bugs or duplicate side effects |
+| DB commit | Changes inside DB transaction succeeded | Broker received the ACK |
+| Business result event | Matches system's separate outcome contract | Does not automatically give cross-system exactly-once |
 
-Consumer idempotency đóng vai trò nối khoảng trống giữa commit và ACK.
+Consumer idempotency bridges the gap between commit and ACK.
 
-## 13. Kích thước concurrency, prefetch và throughput
+## 13. Sizing Concurrency, Prefetch, and Throughput
 
-### 13.1. Ước lượng công suất
+### 13.1. Capacity Estimation
 
-Nếu mỗi worker có thể xử lý bền vững khoảng `20 message/giây`, năm worker lý tưởng có thể cung cấp tối đa khoảng `100 message/giây` nếu **không có bottleneck chung**.
+If each worker sustains about `20 messages/second`, five workers can ideally provide up to about `100 messages/second` when **there is no shared bottleneck**.
 
 ```text
-Công suất lý thuyết = workers × throughput mỗi worker
-                    = 5 × 20 = 100 msg/s
+Theoretical capacity = workers × throughput per worker
+                     = 5 × 20 = 100 msg/s
 ```
 
-Khi tốc độ publish là 150 msg/s, backlog tăng khoảng 50 msg/s nếu điều kiện giữ ổn định và không có drop/retry. Khi tăng lên 10 worker, công suất lý thuyết 200 msg/s **không bảo đảm** đạt được nếu database chỉ xử lý 120 giao dịch/s.
+When publish rate is 150 msg/s, backlog grows by roughly 50 msg/s assuming steady conditions with no drops/retries. Scaling to 10 workers gives 200 msg/s theoretically, which **is not guaranteed** if the database handles only 120 transactions/s.
 
-### 13.2. Little's law để hiểu in-flight
+### 13.2. Little's Law for Understanding In-Flight Work
 
-Một ước lượng hữu ích:
+A useful approximation:
 
 \[
 L \approx \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình đang có trong giai đoạn quan sát, `λ` là throughput ổn định và `W` là thời gian trung bình đi qua giai đoạn đó.
+where `L` is average items in the observed stage, `λ` is steady throughput, and `W` is average time spent in that stage.
 
-Ví dụ tiêu thụ 100 message/s với thời gian xử lý trung bình 0,1 s, số task thật sự đang xử lý đồng thời có thể ở mức khoảng 10. Nếu prefetch tổng 100, phần còn lại có thể chỉ chờ phía client chứ không làm CPU/DB xử lý nhanh hơn.
+For example, consuming 100 messages/s with an average processing time of 0.1 s implies roughly 10 tasks actively executing concurrently. With total prefetch of 100, the rest may simply sit buffered client-side without making CPU or DB any faster.
 
-**Đừng nhầm:** `messages_unacknowledged` có thể gồm cả message đang chờ trong buffer của consumer, không phải toàn bộ đều đang sử dụng CPU.
+**Do not confuse:** `messages_unacknowledged` can include messages waiting in consumer buffers, not all actively burning CPU.
 
-### 13.3. Công thức lập kế hoạch backlog
+### 13.3. Backlog Planning Formula
 
 ```text
 Arrival rate = 300 msg/s
 Effective ACK rate = 220 msg/s
 
-Backlog tăng ròng ≈ 80 msg/s
-Sau 5 phút ≈ 24.000 message bổ sung,
-nếu các tốc độ ổn định và không có TTL/drop/retry.
+Net backlog growth ≈ 80 msg/s
+After 5 minutes ≈ 24,000 additional messages,
+assuming steady rates with no TTL/drops/retries.
 ```
 
-Công thức dùng để lập kế hoạch, không thay cho metrics vì arrival rate, processing latency và số worker luôn thay đổi. Mục tiêu là có **safety margin** để xử lý burst và lỗi downstream.
+This formula is for capacity planning, not a substitute for metrics, since arrival rates, processing latency, and worker counts fluctuate. Aim for a **safety margin** to absorb bursts and downstream hiccups.
 
-### 13.4. Khi nào tăng consumer, khi nào giảm prefetch?
+### 13.4. When to Add Consumers vs. Lower Prefetch
 
-| Dấu hiệu | Cách suy nghĩ |
+| Symptom | How to reason |
 |---|---|
-| Ready tăng, Unacked thấp, CPU consumer còn rảnh | Có thể thêm consumer hoặc kiểm tra không có consumer sẵn sàng |
-| Ready tăng, Unacked chạm tổng prefetch, CPU consumer bận và downstream khỏe | Có thể tăng xử lý song song/worker theo phép đo |
-| Ready tăng, DB connection pool full, latency DB tăng | Thêm consumer có thể làm nặng hơn; tối ưu/giới hạn downstream |
-| Ready không lớn nhưng Unacked rất cao | Prefetch quá cao hoặc handler kẹt; kiểm tra timeout, worker thread, API ngoài |
-| Ít Ready, throughput thấp, mỗi consumer chờ mạng | Có thể tăng prefetch vừa phải và concurrency |
-| Thứ tự xử lý bị đảo | Giảm concurrency hoặc phân vùng theo khóa; chỉ tăng prefetch không giải quyết |
-| Nhiều redelivery, restart, poison messages | Kiểm tra ACK, crash, retry, DLX/delivery-limit và idempotency |
-| Node broker bị disk/memory alarm | Kiểm soát ingress/backpressure, không mở worker vô hạn |
+| Ready rising, Unacked low, consumer CPU idle | Add consumers or check why consumers aren't eligible |
+| Ready rising, Unacked hitting total prefetch, consumer CPU busy and downstream healthy | Increase concurrency/workers based on measurements |
+| Ready rising, DB connection pool full, DB latency rising | Adding consumers may worsen load; optimize/throttle downstream |
+| Ready small yet Unacked very high | Prefetch too high or handlers stuck; check timeouts, worker threads, external APIs |
+| Low Ready, low throughput, consumers mostly waiting on network | Moderately raise prefetch and concurrency |
+| Processing order inverted | Lower concurrency or partition by key; raising prefetch alone won't help |
+| High redeliveries, restarts, poison messages | Check ACKs, crashes, retries, DLX/delivery-limit, and idempotency |
+| Broker node hits disk/memory alarms | Apply ingress/backpressure controls; never open unbounded workers |
 
-### 13.5. Chi phí tạo nhiều consumer
+### 13.5. Cost of Creating Many Consumers
 
-Mỗi consumer/channel chiếm tài nguyên broker và client. Nhiều instance tạo thêm TCP connections, heartbeats, CPU, GC, database pools và mạng. Với quorum queue, phân phối message còn phụ thuộc khả năng xử lý của leader/replicas và dữ liệu ghi bền. **Scale-out phải dựa trên bottleneck được đo**, không dựa vào niềm tin “càng nhiều consumer càng nhanh”.
+Every consumer/channel consumes broker and client resources. Many instances add TCP connections, heartbeats, CPU, GC, database pools, and network traffic. With quorum queues, delivery also depends on leader/replica throughput and durable writes. **Scale-out must target measured bottlenecks**, not the assumption "more consumers always means faster".
 
-## 14. Consumer resilience và vận hành cụm
+## 14. Consumer Resilience and Cluster Operations
 
-### 14.1. Consumer cancel và queue biến mất
+### 14.1. Consumer Cancel and Missing Queues
 
-Nếu queue bị xóa hoặc broker cancel consumer, Java client có thể nhận **consumer cancel notification**. Ứng dụng phải log nguyên nhân, dừng xử lý trên channel không hợp lệ và đăng ký lại khi topology phục hồi, thay vì âm thầm đứng yên chờ.
+If a queue is deleted or the broker cancels a consumer, the Java client can receive a **consumer cancel notification**. Applications must log the cause, stop operating on invalid channels, and re-subscribe only once topology recovers—rather than sitting silently idle.
 
-Spring listener container thường có cơ chế khôi phục consumer, nhưng nếu queue **không tồn tại lâu dài**, ứng dụng vẫn có thể thất bại hoặc liên tục retry startup. Cần quản lý topology bằng quy trình triển khai có kiểm soát.
+Spring listener containers typically recover consumers automatically, yet if a queue is **permanently missing**, the app may fail or retry startup continuously. Manage topology through controlled deployment workflows.
 
-### 14.2. Reconnect và redelivery
+### 14.2. Reconnect and Redelivery
 
-Mất TCP connection dẫn đến đóng các channel và consumer liên quan. Message Unacked có thể được broker đưa lại queue, rồi giao cho worker khác. RabbitMQ Java client có automatic recovery trong những tình huống phù hợp nhưng **không làm business transaction trở nên exactly-once**.
+Losing a TCP connection closes its channels and consumers. Unacked messages can be returned to the queue by the broker and delivered to another worker. The RabbitMQ Java client provides automatic recovery where appropriate, yet **does not make business transactions exactly-once**.
 
-Ứng dụng nên có:
+Applications should include:
 
-- Health/readiness check phản ánh kết nối và trạng thái listener.
-- Giới hạn số lần retry và exponential backoff/jitter.
-- Cảnh báo khi consumer count giảm về 0 hoặc khi Ready tăng đột ngột.
-- Idempotency khi message được giao lại.
-- Graceful shutdown cho các worker đang xử lý.
+- Health/readiness checks reflecting connection and listener status.
+- Bounded retry counts with exponential backoff/jitter.
+- Alerts when consumer count drops to 0 or Ready spikes abruptly.
+- Idempotency for redelivered messages.
+- Graceful shutdown for in-progress workers.
 
-### 14.3. Graceful shutdown
+### 14.3. Graceful Shutdown
 
-Quy trình đề xuất:
+Recommended flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu shutdown"] --> B["Ngừng nhận message mới<br/>/ cancel consumer theo API"]
-    B --> C["Đợi tác vụ đang xử lý hoàn tất<br/>trong hạn shutdown"]
-    C --> D{"Đã commit thành công?"}
-    D -->|"Có"| E["ACK trên receiving channel"]
-    D -->|"Không"| F["NACK/requeue hoặc để broker redeliver<br/>theo policy"]
-    E --> G["Đóng channel/connection"]
+    A["Receive shutdown signal"] --> B["Stop accepting new messages<br/>/ cancel consumer via API"]
+    B --> C["Wait for in-flight tasks to finish<br/>within shutdown deadline"]
+    C --> D{"Committed successfully?"}
+    D -->|"Yes"| E["ACK on receiving channel"]
+    D -->|"No"| F["NACK/requeue or let broker redeliver<br/>per policy"]
+    E --> G["Close channel/connection"]
     F --> G
 ```
 
-Trong Spring, để container quản lý lifecycle và graceful shutdown theo phiên bản đang dùng. Không tự đóng connection khi worker vẫn đang ghi DB và gửi ACK, trừ khi chấp nhận redelivery và đã có idempotency.
+In Spring, let the container manage lifecycle and graceful shutdown per your version. Never close connections while workers are still writing to the DB and ACKing, unless you accept redelivery and have idempotency in place.
 
-### 14.4. Thời gian ACK và consumer timeout
+### 14.4. ACK Time and Consumer Timeout
 
-RabbitMQ có cơ chế **consumer acknowledgement timeout** để bảo vệ tài nguyên khi consumer giữ delivery Unacked quá lâu. Với handler chạy hàng chục phút, cần thiết kế công việc phù hợp: chia tác vụ, chuyển sang trạng thái job lâu dài ở DB hoặc điều chỉnh timeout có kiểm soát theo yêu cầu. Không tăng timeout vô hạn chỉ để che giấu worker treo.
+RabbitMQ enforces a **consumer acknowledgement timeout** to protect resources when consumers hold deliveries Unacked for too long. For tasks running tens of minutes, redesign the workflow: split tasks, track long-running job state in a DB, or adjust timeouts deliberately as required. Never raise timeouts infinitely just to hide hung workers.
 
-### 14.5. Bảo mật nhiều consumer
+### 14.5. Security with Multiple Consumers
 
-- Mỗi application chỉ cần quyền `read` trên queue được consume, cộng các quyền khác thực sự cần thiết.
-- Không cấp quyền `configure`/`write` rộng cho mọi consumer nếu không có nhu cầu.
-- Sử dụng TLS và credential riêng khi kết nối qua mạng không tin cậy.
-- Không log full payload chứa thông tin nhạy cảm.
-- Không để một consumer lỗi vô hạn tạo ra log/metric cardinality lớn từ `eventId`.
-- Phân tách vhost hoặc queue khi tenant/security boundary yêu cầu; không dùng một queue toàn hệ thống nếu các bên không được phép thấy công việc của nhau.
+- Grant each application only `read` permission on queues it consumes, plus other strictly required rights.
+- Do not grant broad `configure`/`write` permissions to every consumer unnecessarily.
+- Use TLS and dedicated credentials over untrusted networks.
+- Never log full payloads containing sensitive data.
+- Never let a perpetually failing consumer explode log/metric cardinality using `eventId`.
+- Isolate vhosts or queues when tenant/security boundaries require it; never share one system-wide queue if parties must not see each other's jobs.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Hands-On Lab
 
-### Thí nghiệm A — Ba consumer với prefetch=2
+### Experiment A — Three Consumers with `prefetch=2`
 
-1. Khởi động broker lab, mở Management UI.
-2. Chạy Java chương trình ở Mục 7.
-3. Ghi số message mỗi worker xử lý; kiểm tra **tổng là 24**.
-4. Quan sát Ready, Unacked và consumer count trong lúc chạy.
-5. Lặp lại vài lần với queue mới, không giả định cùng một phân phối ở mọi lần.
+1. Start the lab broker and open the Management UI.
+2. Run the Java program from Section 7.
+3. Record how many messages each worker processes; verify **total is 24**.
+4. Observe Ready, Unacked, and consumer count while running.
+5. Repeat several times with fresh queues, without assuming identical splits every run.
 
-**Câu hỏi:** nếu worker A chậm hơn nhưng vẫn có lúc nhận nhiều message, có phải RabbitMQ bị lỗi round-robin không? Không: thực tế dispatch còn tùy timing, prefetch và khả năng consumer.
+**Question:** if slow worker A sometimes receives many messages, is RabbitMQ's round-robin broken? No: actual dispatch depends on timing, prefetch, and consumer availability.
 
-### Thí nghiệm B — So sánh prefetch=1 và prefetch=10
+### Experiment B — Compare `prefetch=1` and `prefetch=10`
 
-Trong lab:
+In the lab:
 
-1. Giữ ba consumer và 60 message, cố định tốc độ xử lý giả lập.
-2. Chạy với `prefetch=1`.
-3. Chạy lại với queue mới và `prefetch=10`.
-4. Đo throughput, thời gian xử lý toàn lô, số message mỗi worker, peak Unacked.
-5. Ghi chi tiết version RabbitMQ/Java client, machine và thời gian xử lý.
+1. Keep three consumers and 60 messages, with fixed simulated processing delays.
+2. Run with `prefetch=1`.
+3. Run again with a fresh queue and `prefetch=10`.
+4. Measure throughput, total batch duration, messages per worker, and peak Unacked.
+5. Record RabbitMQ/Java client versions, hardware, and processing times.
 
-**Không kết luận dựa trên một lần chạy.** Với callback chỉ sleep, prefetch cao có thể không cải thiện nhiều, nhưng có thể tăng số message nằm Unacked ở worker chậm.
+**Do not conclude from a single run.** When callbacks only sleep, higher prefetch may not improve much while keeping more messages Unacked on the slow worker.
 
-### Thí nghiệm C — Tắt một consumer trước ACK
+### Experiment C — Shutting Down One Consumer Before ACK
 
-Để quan sát redelivery:
+To observe redelivery:
 
-1. Tạo queue **riêng** với một message có `eventId` rõ ràng.
-2. Consumer A nhận ở chế độ manual ACK nhưng cố ý **không ACK**.
-3. Trong lab riêng, đóng connection/channel A.
-4. Consumer B đăng ký cùng queue và nhận lại message.
-5. In `redelivered` và eventId; so sánh với lần giao đầu.
-6. Xử lý idempotent rồi ACK trên channel B.
+1. Create a **dedicated** queue with one message carrying a clear `eventId`.
+2. Have Consumer A receive it in manual ACK mode and intentionally **not ACK**.
+3. In your isolated lab, close A's connection/channel.
+4. Have Consumer B subscribe to the same queue and receive the message.
+5. Print `redelivered` and `eventId`; compare with the first delivery.
+6. Process idempotently and ACK on B's channel.
 
-**Kết quả:** một lần publish có thể dẫn đến hai lần delivery ở hai worker. Đây **không phải** exchange gửi hai bản sao vào queue.
+**Result:** one publish can lead to two deliveries across two workers. This is **not** the exchange placing two copies into the queue.
 
-### Thí nghiệm D — Thử immediate requeue và bounded retry
+### Experiment D — Test Immediate Requeue vs. Bounded Retry
 
-1. Tạo message sai JSON schema vào queue lab với DLX.
-2. Cho một consumer thực hiện NACK với `requeue=true`, quan sát message có thể được giao đi giao lại.
-3. Dừng thí nghiệm kịp thời; không chạy vòng lặp vô hạn quá lâu.
-4. Đổi handler sang `requeue=false` cho lỗi cố định và kiểm tra DLQ.
-5. Với lỗi DB giả lập, thiết kế retry có delay/backoff và giới hạn số lần.
+1. Publish a schema-invalid JSON message into a lab queue with a DLX.
+2. Have a consumer NACK with `requeue=true` and observe the message getting redelivered repeatedly.
+3. Stop the experiment promptly; do not run an infinite loop for long.
+4. Switch the handler to `requeue=false` for permanent errors and verify the DLQ.
+5. For simulated DB errors, design delayed/backoff retry with a max attempt limit.
 
-**Không dùng queue production để kích hoạt poison-message loop.**
+**Never trigger a poison-message loop on a production queue.**
 
-### Thí nghiệm E — So sánh competing và pub/sub
+### Experiment E — Compare Competing Consumers and Pub/Sub
 
-1. Tạo **một** queue, đăng ký ba consumer. Publish năm message; đếm tổng các lần xử lý thành công.
-2. Tạo **ba queue riêng** cùng bind một fanout exchange. Publish năm message; đếm theo từng queue.
-3. Giải thích vì sao thí nghiệm 1 có khoảng năm delivery ban đầu trên toàn nhóm, còn thí nghiệm 2 có khoảng **15 queued copies** trên ba queue, trước khi consumer nhận.
-4. Thêm idempotency theo subscription nếu cần replay hoặc thử publisher retry.
+1. Create **one** queue and subscribe three consumers. Publish five messages; count total successful deliveries.
+2. Create **three separate queues** bound to a fanout exchange. Publish five messages; count per queue.
+3. Explain why Experiment 1 yields about five initial deliveries across the group, whereas Experiment 2 yields about **15 queued copies** across three queues before consumers read them.
+4. Add per-subscription idempotency if replaying or testing publisher retries.
 
-### Thí nghiệm F — Khi cần giữ thứ tự
+### Experiment F — When Ordering Must Be Preserved
 
-1. Publish M1="CREATE" rồi M2="CANCEL" cho cùng `orderId`.
-2. Cho hai worker xử lý với thời gian giả lập khác nhau.
-3. Quan sát khả năng M2 commit trước M1.
-4. Chuyển sang SAC hoặc một luồng xử lý tuần tự, thử lại.
-5. Thảo luận cần những bảo đảm bổ sung nào khi có retry, redelivery và version/state trong DB.
+1. Publish M1="CREATE" then M2="CANCEL" for the same `orderId`.
+2. Let two workers process them with different simulated delays.
+3. Observe how M2 can commit before M1.
+4. Switch to SAC or a single sequential stream and retest.
+5. Discuss what additional guarantees are needed under retries, redelivery, and DB version/state checks.
 
-### Bảng báo cáo gợi ý
+### Suggested Report Table
 
-| Cấu hình | Workers | Prefetch | Total ACK | Peak Unacked | Throughput đo được | Nhận xét |
+| Configuration | Workers | Prefetch | Total ACK | Peak Unacked | Measured Throughput | Notes |
 |---|---:|---:|---:|---:|---:|---|
 | A | 3 | 2 | ... | ... | ... | ... |
 | B1 | 3 | 1 | ... | ... | ... | ... |
@@ -1085,73 +1085,73 @@ Trong lab:
 | E1: 1 queue | 3 | ... | ... | ... | ... | Competing |
 | E2: 3 queues | ... | ... | ... | ... | ... | Pub/sub |
 
-Số liệu phải được lấy từ lần chạy thật; không điền số dự đoán như thể đã đo.
+Numbers must come from real runs; never fill in predicted values as if measured.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Một queue có ba consumer. Một lần publish có tạo ba queued copies không?
-2. Vì sao nên dùng nhiều queue khi inventory và email đều cần xử lý cùng event?
-3. RabbitMQ có bảo đảm 30 message sẽ chia 10/10/10 cho ba consumer không?
-4. Khi một consumer bị chặn bởi prefetch, consumer khác còn đủ quota có thể nhận message tiếp theo không?
-5. Với bốn consumer, `prefetch=5`, tổng Unacked có thể ở mức bao nhiêu khi tất cả đều đầy quota?
-6. Broker `autoAck=true` khác Spring container `acknowledge-mode=auto` ở điểm nào?
-7. Vì sao delivery tag 42 từ channel A không được ACK bằng channel B?
-8. Vì sao ACK trước khi commit DB có nguy cơ mất công việc?
-9. Vì sao ACK sau commit DB vẫn không đủ cho exactly-once?
-10. Một worker nhận message rồi crash, RabbitMQ có thể làm gì với delivery chưa ACK?
-11. Trong trường hợp JSON sai kiểu, `basicNack(requeue=true)` liên tục có thể gây hậu quả gì?
-12. Tăng số consumer có chắc làm throughput tăng nếu DB pool đã đầy không?
-13. Vì sao `prefetch=1` không bảo đảm thứ tự hoàn tất trên nhiều consumer?
-14. Single active consumer khác exclusive consumer và competing consumers ở đâu?
-15. Có hai method Spring `@RabbitListener` cùng queue: mỗi method có nhận mọi message không?
-16. Khi queue Ready thấp nhưng Unacked rất cao, bạn sẽ kiểm tra những gì?
-17. Một consumer ưu tiên cao còn quota có làm phân phối công việc lệch không?
-18. Trong quorum queue có delivery limit, message lỗi lặp lại có thể được xử lý ra sao?
-19. Vì sao cần dùng `eventId` ổn định và idempotency scope theo subscription?
-20. Khi scale số pod từ 3 lên 6, mỗi pod có hai consumer, cần kiểm tra những tài nguyên nào ngoài số consumer?
+1. One queue has three consumers. Does a single publish create three queued copies?
+2. Why use multiple queues when both inventory and email need to process the same event?
+3. Does RabbitMQ guarantee 30 messages split 10/10/10 across three consumers?
+4. When one consumer is blocked by prefetch, can another consumer with remaining quota receive the next message?
+5. With four consumers and `prefetch=5`, roughly how high can total Unacked go when all hit quota?
+6. How does broker `autoAck=true` differ from Spring container `acknowledge-mode=auto`?
+7. Why cannot delivery tag 42 from channel A be ACKed on channel B?
+8. Why does ACKing before DB commit risk losing work?
+9. Why is ACKing after DB commit still insufficient for exactly-once?
+10. A worker receives a message and crashes; what can RabbitMQ do with the unacked delivery?
+11. With malformed JSON, what problems does continuous `basicNack(requeue=true)` cause?
+12. Will adding more consumers always raise throughput if the DB pool is already full?
+13. Why does `prefetch=1` not guarantee completion order across multiple consumers?
+14. How does single active consumer differ from exclusive consumer and competing consumers?
+15. Two Spring `@RabbitListener` methods share one queue: does each method receive every message?
+16. When queue Ready is low yet Unacked is very high, what should you inspect?
+17. Can a high-priority consumer with spare quota skew workload distribution?
+18. In a quorum queue with a delivery limit, how can repeatedly failing messages be handled?
+19. Why use a stable `eventId` and scope idempotency per subscription?
+20. When scaling pods from 3 to 6 with two consumers per pod, what resources besides consumer count must you check?
 
-## 17. Checklist thiết kế và vận hành
+## 17. Design and Operations Checklist
 
-- [ ] Đã xác định cần **chia việc trên một queue** hay **nhiều subscription độc lập**.
-- [ ] Mọi consumer cùng queue dùng chung hợp đồng xử lý phù hợp.
-- [ ] Có manual ack hoặc Spring container AUTO ack sau khi xử lý thành công.
-- [ ] Không ACK trước commit business side effect.
-- [ ] ACK/NACK dùng **đúng receiving channel** và delivery tag.
-- [ ] Không tùy tiện dùng `multiple=true` nếu delivery được xử lý song song.
-- [ ] Có `prefetch` theo khả năng worker; không chọn cực lớn chỉ vì muốn throughput cao.
-- [ ] Consumer concurrency và số pod được tính tổng, không chỉ theo một instance.
-- [ ] Đã đo Ready, Unacked, ACK rate, processing latency, redelivery rate và downstream saturation.
-- [ ] Lỗi transient có bounded retry/backoff; lỗi dữ liệu có DLQ/quarantine nếu cần.
-- [ ] Không requeue vô hạn poison message.
-- [ ] Consumer có idempotency dựa trên eventId và subscription.
-- [ ] Khi cần thứ tự, đã đánh giá SAC/sharding/aggregate version thay vì tin round-robin.
-- [ ] Có health check, graceful shutdown, connection recovery và consumer cancel handling.
-- [ ] Với quorum queue, đã kiểm tra behavior của prefetch, delivery limit và dead-lettering.
-- [ ] Đã tính tác động đến database pool và API downstream trước khi tăng workers.
-- [ ] Queue/lab được cô lập; không xóa/purge message trên môi trường chung.
-- [ ] Quyền read/consume, credential, TLS và log dữ liệu nhạy cảm được quản lý phù hợp.
+- [ ] Determined whether **work sharing on one queue** or **multiple independent subscriptions** is needed.
+- [ ] All consumers on the same queue follow a compatible processing contract.
+- [ ] Manual ack or Spring container AUTO ack happens after processing succeeds.
+- [ ] Never ACK before committing business side effects.
+- [ ] ACK/NACK uses the **exact receiving channel** and delivery tag.
+- [ ] Never arbitrarily use `multiple=true` when deliveries run concurrently.
+- [ ] `prefetch` matches worker capacity; never set huge values blindly just seeking throughput.
+- [ ] Consumer concurrency and pod counts are summed globally, not evaluated per instance.
+- [ ] Measured Ready, Unacked, ACK rate, processing latency, redelivery rate, and downstream saturation.
+- [ ] Transient errors have bounded retry/backoff; permanent data errors go to DLQ/quarantine if needed.
+- [ ] Poison messages are never requeued infinitely.
+- [ ] Consumers implement idempotency keyed by eventId and subscription.
+- [ ] Where ordering is required, evaluated SAC/sharding/aggregate versioning instead of trusting round-robin.
+- [ ] Health checks, graceful shutdown, connection recovery, and consumer cancel handling are implemented.
+- [ ] For quorum queues, verified prefetch, delivery limit, and dead-lettering behavior.
+- [ ] Accounted for DB pool and downstream API impact before scaling workers.
+- [ ] Lab queues are isolated; never delete/purge messages in shared environments.
+- [ ] Read/consume permissions, credentials, TLS, and sensitive-data logging are properly governed.
 
-## 18. Tổng kết và tài liệu tham khảo
+## 18. Summary and References
 
-**Những điều cần ghi nhớ:**
+**Key takeaways:**
 
-1. **Competing consumers là nhiều worker chia công việc của cùng một queue.** Một message chỉ được giao cho một consumer tại một thời điểm trong luồng xử lý thông thường, nhưng có thể **redeliver** nếu ACK chưa đến broker.
-2. **Round-robin là cách hình dung, không phải cam kết chia đều tuyệt đối.** Prefetch, tốc độ ACK, worker chậm, consumer priorities và trạng thái kết nối quyết định phân phối quan sát được.
-3. **Manual ACK + idempotency là nền tảng tin cậy.** ACK sau business commit; chấp nhận khả năng redelivery sau crash/mất ACK và ngăn tác động nghiệp vụ lặp.
-4. **Tăng consumer cần đi cùng giới hạn tải và đo downstream.** Queue Ready giảm chỉ có giá trị khi số ACK/s, thời gian chờ và business success thực sự cải thiện.
-5. **SAC và phân vùng theo khóa** phù hợp khi cần giảm song song hoặc giữ thứ tự; **nhiều queue riêng** phù hợp khi mỗi dịch vụ cần bản event độc lập.
+1. **Competing consumers are multiple workers sharing jobs from one queue.** Each message is normally delivered to one consumer at a time, though it can be **redelivered** if the ACK does not reach the broker.
+2. **Round-robin is a mental model, not a strict equal-split guarantee.** Prefetch, ACK speed, slow workers, consumer priorities, and connection states shape observed distribution.
+3. **Manual ACK + idempotency are the foundation of reliability.** ACK after business commit; accept that redeliveries happen after crashes/lost ACKs and prevent duplicate business effects.
+4. **Adding consumers must be paired with load limits and downstream measurement.** Falling Ready counts only help when ACKs/s, wait times, and business success genuinely improve.
+5. **SAC and key partitioning** fit when limiting parallelism or preserving order; **separate queues** fit when each service needs its own independent event copy.
 
-Tài liệu chính thức nên đối chiếu theo phiên bản đang dùng:
+Official references to check for your exact versions:
 
-1. [RabbitMQ Tutorial #2 — Work Queues (Java)](https://www.rabbitmq.com/tutorials/tutorial-two-java): competing consumers, round-robin, acknowledgement, prefetch và fair dispatch.
-2. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, priorities, single active consumer và acknowledgement timeout.
-3. [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): cách RabbitMQ áp dụng prefetch per-consumer và giới hạn.
-4. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, delivery tags, requeue và publish confirms.
-5. [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue lifecycle, Ready/Unacked và các giới hạn.
-6. [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): quorum delivery-limit, poison message handling, dead-lettering và các giới hạn.
-7. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel thread safety, consumer callbacks và automatic recovery.
-8. [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): reject/nack, retry và dead-letter routing.
-9. [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers` và `consumersPerQueue`.
-10. [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, acknowledge modes, message converters và error handlers.
+1. [RabbitMQ Tutorial #2 — Work Queues (Java)](https://www.rabbitmq.com/tutorials/tutorial-two-java): competing consumers, round-robin, acknowledgement, prefetch, and fair dispatch.
+2. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle, priorities, single active consumer, and acknowledgement timeouts.
+3. [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): how RabbitMQ applies per-consumer prefetch and limits.
+4. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, delivery tags, requeue, and publisher confirms.
+5. [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue lifecycle, Ready/Unacked, and limits.
+6. [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): quorum delivery-limit, poison message handling, dead-lettering, and limits.
+7. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel thread safety, consumer callbacks, and automatic recovery.
+8. [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): reject/nack, retries, and dead-letter routing.
+9. [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, and `consumersPerQueue`.
+10. [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, acknowledge modes, message converters, and error handlers.
 
-Khi hiểu chính xác **một queue phân phối việc cho nhiều consumer như thế nào**, bạn có thể mở rộng xử lý bất đồng bộ bằng RabbitMQ mà vẫn kiểm soát ACK, prefetch, retry, dead-letter, thứ tự và tác động nghiệp vụ — thay vì chỉ tăng số worker rồi giả định hệ thống sẽ tự chia đều và tự an toàn.
+Once you understand accurately **how one queue distributes work across multiple consumers**, you can scale asynchronous processing with RabbitMQ while keeping ACKs, prefetch, retries, dead-lettering, ordering, and business side effects under control—instead of merely spinning up more workers and assuming the system will split evenly and stay safe on its own.

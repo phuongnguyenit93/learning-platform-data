@@ -1,77 +1,77 @@
-# GET, PUT, DELETE và phạm vi bảo đảm theo ngữ nghĩa phương thức
+# GET, PUT, DELETE, and the Scope of Method-Semantics Guarantees
 
-Một ứng dụng gửi **PUT /v1/profiles/u-17** để cập nhật tên hiển thị. Server đã ghi dữ liệu thành công, nhưng kết nối mất trước khi client nhận response. Client thử lại cùng request. Nếu API được thiết kế đúng ngữ nghĩa PUT, việc thử lại không tạo thêm một lần cập nhật nghiệp vụ độc lập. Tuy nhiên, response lần thứ hai **có thể khác** response lần đầu; log có thể ghi thêm sự kiện; và nếu có cập nhật cạnh tranh từ người khác, kết quả vẫn cần được xem xét.
+An application sends **PUT /v1/profiles/u-17** to update a display name. The server writes the data successfully, but the connection drops before the client receives the response. The client retries the same request. If the API is designed with proper PUT semantics, retrying does not create an additional independent business update. However, the second response **may differ** from the first; logs may record another event; and if a competing update arrived from someone else, the result still needs careful inspection.
 
-Với **GET**, retry thường dễ hơn vì thao tác được yêu cầu chỉ là đọc. Với **DELETE**, retry cũng có thể an toàn về *hiệu ứng dự kiến* dù lần đầu trả 204 và lần sau trả 404. Nhưng nếu DELETE vô tình tạo **yêu cầu hoàn tiền mới ở mỗi lần gọi**, hoặc PUT gửi thông báo thanh toán nhiều lần, mã phương thức HTTP không tự chữa được lỗi đó.
+With **GET**, retrying is usually simpler because the requested operation is read-only. With **DELETE**, retrying can also be safe in terms of *intended effect* even if the first call returns 204 and the next returns 404. Yet if DELETE accidentally creates a **new refund request on every call**, or PUT sends payment notifications multiple times, the HTTP method code cannot fix that bug on its own.
 
-Bài học thuộc chương **Lũy đẳng và thử lại** của module **INTEGRATION_API_REST**. Người học sẽ phân biệt **safe**, **idempotent**, **cacheable** và **exactly-once**, hiểu phạm vi bảo đảm theo HTTP Semantics (RFC 9110), thực hành thiết kế REST API bằng Java/Spring và kiểm thử các tình huống timeout, retry, xung đột cập nhật và tác động ngoài hệ thống.
+This lesson belongs to the **Idempotency and Retries** chapter of the **INTEGRATION_API_REST** module. Learners will distinguish **safe**, **idempotent**, **cacheable**, and **exactly-once**, understand the scope of guarantees under HTTP Semantics (RFC 9110), practice designing REST APIs with Java/Spring, and test scenarios involving timeouts, retries, update conflicts, and external side effects.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **idempotency** của phương thức HTTP dựa trên *hiệu ứng dự kiến* lên server, thay vì so sánh nguyên văn response hoặc số lần request đến server.
-2. Phân biệt **GET safe + idempotent**, **PUT idempotent nhưng không safe**, và **DELETE idempotent nhưng không safe**; biết điều gì **không được bảo đảm**.
-3. Thiết kế GET không làm thay đổi trạng thái nghiệp vụ, PUT đặt trạng thái của resource và DELETE loại bỏ liên kết resource với tác dụng khi retry có thể dự đoán.
-4. Phân tích kết quả chưa xác định khi mạng hỏng, gateway trả 504 hoặc client timeout sau khi server đã commit.
-5. Kết hợp **ETag**, **If-Match**, trạng thái **412/428**, versioning và điều kiện cập nhật nguyên tử để tránh mất cập nhật khi có nhiều client.
-6. Kiểm soát side effect qua email, queue, ERP và cổng thanh toán bằng deduplication/outbox/idempotency key khi cần.
-7. Xây dựng chiến lược retry có giới hạn, backoff, jitter, deadline, observability và kiểm thử end-to-end với Spring.
+1. Explain HTTP method **idempotency** in terms of *intended effect* on the server, rather than verbatim response comparison or request count reaching the server.
+2. Distinguish **GET (safe + idempotent)**, **PUT (idempotent but not safe)**, and **DELETE (idempotent but not safe)**; recognize what is **not guaranteed**.
+3. Design GET without mutating business state, PUT to set resource state, and DELETE to remove resource associations with predictable retry behavior.
+4. Analyze undetermined outcomes when networks fail, gateways return 504, or clients time out after server commit.
+5. Combine **ETag**, **If-Match**, **412/428** statuses, versioning, and atomic conditional updates to prevent lost updates across concurrent clients.
+6. Control side effects across email, queues, ERPs, and payment gateways using deduplication/outbox/idempotency keys when needed.
+7. Build bounded retry strategies with backoff, jitter, deadlines, observability, and end-to-end testing in Spring.
 
-## 2. Ngữ nghĩa idempotent chính xác là gì?
+## 2. What Exactly Does Idempotent Semantics Mean?
 
-Theo **RFC 9110, §9.2.2**, một request method được coi là **idempotent** khi **hiệu ứng dự kiến** của nhiều request **giống hệt nhau** với hiệu ứng dự kiến của một request. Các phương thức idempotent được HTTP chuẩn hóa bao gồm **PUT, DELETE** và mọi phương thức **safe** (như GET, HEAD, OPTIONS, TRACE).
+According to **RFC 9110, §9.2.2**, a request method is **idempotent** when the **intended effect** on the server of multiple **identical** requests is the same as that of a single request. Standardized idempotent HTTP methods include **PUT, DELETE**, and all **safe** methods (such as GET, HEAD, OPTIONS, TRACE).
 
-Có ba cụm từ cần nhớ:
+There are three key phrases to remember:
 
-- **Cùng request:** so sánh nhiều lần thực hiện một request có cùng method, target resource và ý định dữ liệu/điều kiện. Thay payload, target URI hoặc precondition có thể làm thay đổi bài toán.
-- **Hiệu ứng dự kiến:** trạng thái hoặc hành động mà client yêu cầu theo hợp đồng. Không phải toàn bộ byte log, số request nhận được, latency hoặc mọi tác vụ quan sát nội bộ phải giống nhau.
-- **Trên server:** câu hỏi là thực thi lặp có tạo thêm hiệu ứng nghiệp vụ mong muốn hay không. HTTP không bảo đảm toàn bộ hệ thống phân tán xử lý đúng một lần.
+- **Identical request:** comparing multiple executions of a request with the same method, target resource, and data/condition intent. Changing payload, target URI, or preconditions can change the problem.
+- **Intended effect:** the state or action requested by the client under the contract. Not all log bytes, received request counts, latencies, or internal observability tasks have to match.
+- **On the server:** the question is whether repeated execution produces additional requested business effects. HTTP does not guarantee that an entire distributed system processes things exactly once.
 
-Ví dụ công thức trực giác với thao tác đặt giá trị:
+An intuitive formula for a value-setting operation:
 
 \[
 f(f(S)) = f(S)
 \]
 
-Trong đó \(S\) là trạng thái resource và \(f\) là thao tác được yêu cầu. Nếu \(f\) là “đặt trạng thái profile thành tên *An*”, thực hiện lần hai với cùng dữ liệu không làm tên đổi thêm lần nữa. Nếu \(f\) là “tăng lượt sử dụng lên 1”, lặp hai lần lại tạo hiệu ứng khác một lần.
+Where \(S\) is the resource state and \(f\) is the requested operation. If \(f\) is "set profile display name to *An*", running it a second time with the same data does not change the name again. If \(f\) is "increment usage count by 1", running it twice produces a different effect from running it once.
 
-**Đây chỉ là mô hình hóa ý định trong một trạng thái kiểm soát**, không phải cam kết rằng toàn bộ trạng thái hệ thống, đồng hồ, log và response byte đều bất biến. RFC cho phép server ghi log từng request, lưu lịch sử revision hoặc thực hiện các tác dụng phụ nhất định ngay cả khi method được định nghĩa là idempotent.
+**This models intent within a controlled state**, not a promise that all system state, clocks, logs, and response bytes remain immutable. The RFC allows servers to log each request, retain revision history, or perform certain side effects even when the method is defined as idempotent.
 
-### 2.1. Safe, idempotent và cacheable không đồng nghĩa
+### 2.1. Safe, Idempotent, and Cacheable Are Not Synonymous
 
-| Thuộc tính | Câu hỏi phải trả lời | Ví dụ |
+| Property | Question to Answer | Example |
 |---|---|---|
-| **Safe** | Client có yêu cầu thay đổi trạng thái được quản lý ở origin không? | GET lấy sản phẩm; server có thể ghi access log |
-| **Idempotent** | Lặp **cùng request** có cùng hiệu ứng dự kiến như gửi một lần không? | PUT thay thế profile, DELETE loại bỏ item |
-| **Cacheable** | Một response có thể lưu và tái sử dụng theo HTTP caching không? | GET catalog có Cache-Control phù hợp |
-| **Retryable trong hoàn cảnh cụ thể** | Client có thể gửi lại **bây giờ** mà không vượt rủi ro, deadline hoặc bất biến nghiệp vụ không? | GET có thể retry giới hạn; PUT có precondition cần đối soát |
-| **Exactly-once** | Toàn bộ tác động có thật sự được thực hiện đúng một lần xuyên nhiều hệ thống không? | HTTP method tự nó **không** đưa ra bảo đảm này |
+| **Safe** | Is the client requesting any change to origin-managed state? | GET fetches a product; server may write an access log |
+| **Idempotent** | Does repeating the **same request** have the same intended effect as sending it once? | PUT replaces profile; DELETE removes item |
+| **Cacheable** | Can a response be stored and reused under HTTP caching? | GET catalog with appropriate Cache-Control |
+| **Retryable in a given context** | Can the client resend **now** without exceeding risk, deadline, or business invariants? | GET with bounded retry; PUT with preconditions needing reconciliation |
+| **Exactly-once** | Is the full effect genuinely executed once across multiple systems? | An HTTP method by itself **does not** provide this guarantee |
 
-**Safe ⇒ idempotent** theo định nghĩa phương thức HTTP, nhưng **idempotent ⇏ safe**. GET safe/idempotent, còn PUT và DELETE idempotent nhưng có chủ đích thay đổi trạng thái.
+**Safe ⇒ idempotent** by HTTP method definition, but **idempotent ⇏ safe**. GET is safe/idempotent, whereas PUT and DELETE are idempotent yet intentionally mutate state.
 
-### 2.2. Bảng ngữ nghĩa phương thức
+### 2.2. Method Semantics Table
 
-| Phương thức | Safe | Idempotent | Request content | Điều cần chú ý |
+| Method | Safe | Idempotent | Request Content | Things to Watch |
 |---|---|---|---|---|
-| **GET** | Có | Có | Không có ngữ nghĩa chung được định nghĩa cho GET body | Truy vấn representation; không dùng để thay đổi nghiệp vụ |
-| **HEAD** | Có | Có | Không có ngữ nghĩa chung | Tương tự GET nhưng không có response content |
-| **PUT** | Không | Có | Representation yêu cầu tạo/thay thế trạng thái target resource | Giữ hiệu ứng dự kiến ổn định khi gửi lại cùng representation |
-| **DELETE** | Không | Có | Không có ngữ nghĩa chung được định nghĩa cho DELETE body | Loại bỏ liên kết target resource; xóa mềm/vật lý tùy server |
-| **POST** | Không | **Không mặc định** | Xử lý representation theo ngữ nghĩa của target resource | Cần hợp đồng idempotency riêng nếu muốn retry |
-| **PATCH** | Không | **Không mặc định** | Tập thay đổi theo patch document đã chọn | Có thể thiết kế operation cụ thể idempotent, nhưng không được mặc định |
+| **GET** | Yes | Yes | No general semantics defined for GET body | Retrieves representation; do not use for business mutations |
+| **HEAD** | Yes | Yes | No general semantics | Same as GET without response content |
+| **PUT** | No | Yes | Representation requesting creation/replacement of target resource state | Keep intended effect stable when resending the same representation |
+| **DELETE** | No | Yes | No general semantics defined for DELETE body | Removes target resource association; soft or physical delete per server |
+| **POST** | No | **Not by default** | Processes representation per target resource semantics | Needs an explicit idempotency contract if retries are desired |
+| **PATCH** | No | **Not by default** | Set of changes per chosen patch document | Specific operations can be designed idempotently, never assume by default |
 
-Không suy ra “method idempotent ⇒ response luôn giống nhau”, “method safe ⇒ sẽ không có bất kỳ log hoặc metric nào thay đổi”, hoặc “GET ⇒ response được mọi cache lưu”. Những phát biểu này lẫn lộn các lớp bảo đảm.
+Do not infer "idempotent method ⇒ identical responses every time", "safe method ⇒ zero logs or metrics change", or "GET ⇒ cached by every cache". Those statements conflate distinct layers of guarantees.
 
-### 2.3. Tại sao HTTP định nghĩa idempotency?
+### 2.3. Why Does HTTP Define Idempotency?
 
-Mạng có thể ngắt giữa chừng. Client có thể **gửi đủ request nhưng không nhận được response**, khiến nó không biết origin đã thực thi hay chưa. Với một phương thức idempotent, việc lặp **cùng ý định** được thiết kế để không nhân đôi hiệu ứng dự kiến, nhờ đó client có cơ sở cân nhắc **thử lại sau lỗi giao tiếp**.
+Networks drop mid-flight. A client may **send a complete request yet never receive a response**, leaving it unsure whether the origin executed it. With an idempotent method, repeating the **same intent** is designed not to duplicate the intended effect, giving the client a basis to consider **retrying after a communication error**.
 
-Tuy nhiên, tự động retry không có nghĩa phải retry mọi lỗi. Client cần quyết định dựa trên deadline, số lần thử, mã HTTP, tình trạng backend, khả năng xung đột và các tác dụng ngoài hệ thống.
+However, automatic retry eligibility does not mean retrying every error. Clients must decide based on deadlines, attempt limits, HTTP status codes, backend health, conflict likelihood, and external side effects.
 
-## 3. GET: phương thức safe, idempotent, nhưng không hứa dữ liệu giống nhau
+## 3. GET: Safe and Idempotent, Yet Not Promising Identical Data
 
-**GET** yêu cầu chuyển biểu diễn hiện hành của target resource. Nó là **safe**: theo ngữ nghĩa HTTP, client không yêu cầu thay đổi trạng thái ứng dụng được quản lý ở origin.
+**GET** requests transfer of the current representation of the target resource. It is **safe**: under HTTP semantics, the client requests no change to application state managed by the origin.
 
 ~~~http
 GET /v1/products/p-42 HTTP/1.1
@@ -79,7 +79,7 @@ Host: api.example.test
 Accept: application/json
 ~~~
 
-Response lần đầu:
+First response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -90,20 +90,20 @@ Cache-Control: public, max-age=30
 {"id":"p-42","price":1200000,"stock":12}
 ~~~
 
-Một giây sau, người quản trị cập nhật giá hoặc khách khác mua hàng. GET lần tiếp theo có thể trả **price/stock/ETag khác**. Điều này **không vi phạm idempotency** của GET: hai lần GET không chủ động làm thay đổi dữ liệu nghiệp vụ vì được gửi.
+One second later, an administrator updates the price or another customer buys stock. The next GET may return a **different price/stock/ETag**. This **does not violate GET's idempotency**: the two GET requests themselves did not actively mutate business data just by being sent.
 
-### 3.1. Điều gì có thể thay đổi khi GET lặp lại?
+### 3.1. What Can Change Across Repeated GETs?
 
-- **Response body:** dữ liệu có thể đã bị người khác cập nhật.
-- **HTTP status:** resource bị xóa giữa hai lần, GET thứ nhất 200 và lần sau 404.
-- **Header:** ETag, Date, Cache-Control, Age, trace ID và các metadata có thể thay đổi.
-- **Log/metrics:** origin và gateway có thể ghi thêm access log, latency, request count hoặc các tác động nội bộ phụ trợ.
+- **Response body:** data may have been updated by another actor.
+- **HTTP status:** if the resource was deleted in between, the first GET returns 200 and the next returns 404.
+- **Headers:** ETag, Date, Cache-Control, Age, trace IDs, and other metadata can vary.
+- **Logs/metrics:** the origin and gateway may record additional access logs, latencies, request counts, or auxiliary internal effects.
 
-Điều không nên thay đổi là **trạng thái nghiệp vụ do chính ý định đọc yêu cầu**, như trừ tồn kho, chuyển trạng thái đơn hay thu tiền.
+What should not change is **business state triggered by the read intent itself**, such as deducting inventory, transitioning order state, or charging money.
 
-### 3.2. Anti-pattern: dùng GET để thực hiện action ghi
+### 3.2. Anti-Pattern: Using GET for Write Actions
 
-Không nên:
+Avoid:
 
 ~~~http
 GET /v1/orders/o-918/cancel HTTP/1.1
@@ -111,24 +111,24 @@ GET /v1/wallets/w-7/withdraw?amount=100000 HTTP/1.1
 GET /v1/emails/send-confirmation?orderId=o-918 HTTP/1.1
 ~~~
 
-Vấn đề:
+Problems:
 
-1. Browser, crawler, link preview, prefetcher và proxy có thể gọi GET mà người dùng không chủ động xác nhận.
-2. GET là safe nên những thành phần trên có thể tự động hoặc lặp lại request theo chính sách của chúng.
-3. Cache có thể phục vụ lại response mà origin không nhận request mới, khiến hành vi “ghi thông qua GET” khó đoán.
-4. Một phép thử GET lặp có thể nhân đôi thanh toán, hủy hoặc email, phá vỡ ngữ nghĩa safe.
+1. Browsers, crawlers, link previews, prefetchers, and proxies can invoke GET without active user confirmation.
+2. Because GET is safe, those components may automatically or repeatedly issue the request per their own policies.
+3. Caches may serve a stored response without the origin ever seeing a new request, making "writes via GET" unpredictable.
+4. Repeated GET attempts can duplicate payments, cancellations, or emails, breaking safe semantics.
 
-Hãy mô hình hóa action thành **resource/process** và dùng phương thức phù hợp: POST tạo cancellation request, PUT đặt trạng thái một resource xác định khi hợp đồng cho phép, hoặc DELETE với ý nghĩa loại bỏ resource đích. Việc đặt tên URI kiểu động từ không quyết định ngữ nghĩa; **method + resource contract** mới là trọng tâm.
+Model actions as **resources/processes** and use appropriate methods: POST to create a cancellation request, PUT to set the state of an identified resource when the contract permits, or DELETE to remove a target resource. Verb-style URI naming does not determine semantics; the **method + resource contract** is what matters.
 
-### 3.3. Ghi log, analytics và bộ đếm xem trang
+### 3.3. Logging, Analytics, and View Counters
 
-RFC không yêu cầu GET hoàn toàn không làm server thay đổi bất kỳ byte nào. Server có thể ghi audit access log, metrics hoặc thống kê. Nhưng nếu tính lượt xem là **nghiệp vụ được tính phí/thưởng hoặc kích hoạt một hành động có hiệu lực ngoài ý định đọc**, phải cẩn trọng: một crawler hoặc retry GET có thể làm số liệu đó tăng ngoài dự kiến.
+The RFC does not forbid GET from modifying any byte on the server. Servers can write audit access logs, metrics, or statistics. However, if counting a view is a **billable/rewarded business event or triggers an authoritative action beyond reading**, be careful: a crawler or GET retry can inflate those numbers unexpectedly.
 
-Các tác dụng phụ như logs cần được tách khỏi bất biến nghiệp vụ. Nếu yêu cầu thực sự là **ghi một lượt xem có ý nghĩa nghiệp vụ**, có thể dùng POST tạo một sự kiện với idempotency theo event ID thay vì kỳ vọng một GET được gọi đúng một lần.
+Side effects like logs must be separated from business invariants. If the real requirement is **recording a business-significant view**, consider using POST to create an event with event-ID idempotency rather than expecting a GET to be invoked exactly once.
 
-### 3.4. GET, caching và conditional GET
+### 3.4. GET, Caching, and Conditional GET
 
-GET có khả năng cache mạnh nhất trong HTTP; nhưng **cacheable** còn phụ thuộc Cache-Control, status, Vary, quyền và các quy tắc RFC 9111. Response GET có thể trả 304 Not Modified khi client gửi:
+GET has the strongest cacheability in HTTP, though **cacheable** still depends on Cache-Control, status, Vary, authorization, and RFC 9111 rules. A GET response can return 304 Not Modified when the client sends:
 
 ~~~http
 GET /v1/products/p-42 HTTP/1.1
@@ -136,7 +136,7 @@ Host: api.example.test
 If-None-Match: "product-v7"
 ~~~
 
-Nếu representation được chọn chưa thay đổi theo validator, server có thể trả:
+If the selected representation matches the validator, the server may respond:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -145,11 +145,11 @@ Cache-Control: public, max-age=30
 
 ~~~
 
-**304 không có response content** và không làm GET mất tính idempotent. Client/cache phải có representation lưu phù hợp để sử dụng 304. Nếu GET chứa thông tin cá nhân, caching phải thiết kế theo quyền; **GET safe không đồng nghĩa public cache an toàn**.
+**304 carries no response content** and does not break GET idempotency. Clients/caches must already hold a matching stored representation to use 304. If GET contains personal data, caching must respect access control; **GET being safe does not mean public caching is safe**.
 
-## 4. PUT: đặt trạng thái target resource bằng representation
+## 4. PUT: Setting Target Resource State with a Representation
 
-**PUT** yêu cầu tạo hoặc thay thế trạng thái của **target resource** bằng trạng thái được định nghĩa bởi representation trong request, theo hợp đồng và các ràng buộc của server.
+**PUT** requests creating or replacing the state of the **target resource** with the state defined by the request representation, subject to server contract and constraints.
 
 ~~~http
 PUT /v1/profiles/u-17 HTTP/1.1
@@ -163,11 +163,11 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-Nếu server chấp nhận representation như một phép thay thế trạng thái profile, gửi **cùng PUT** hai lần có ý định đưa resource về cùng giá trị. Đó là lý do PUT được HTTP quy định là **idempotent**, dù có thể có log/response/metadata phụ trợ khác nhau.
+If the server accepts the representation as a state replacement for the profile, sending the **same PUT** twice aims to bring the resource to the same value. That is why PUT is specified by HTTP as **idempotent**, even though auxiliary logs, responses, and metadata may differ.
 
-### 4.1. PUT là phép đặt trạng thái, không mặc định là “cộng dồn”
+### 4.1. PUT Sets State; It Does Not Increment by Default
 
-Thiết kế không phù hợp:
+Poor design:
 
 ~~~http
 PUT /v1/counters/c-1 HTTP/1.1
@@ -176,9 +176,9 @@ Content-Type: application/json
 {"incrementBy":1}
 ~~~
 
-Nếu server hiểu request này là **tăng counter thêm 1 mỗi lần**, gọi hai lần sẽ tăng 2: đây là **ngữ nghĩa action** không tương thích với ý định PUT idempotent.
+If the server interprets this request as **increment counter by 1 each time**, calling it twice adds 2: this is **action semantics** incompatible with idempotent PUT intent.
 
-Thiết kế khác:
+Alternative design:
 
 ~~~http
 PUT /v1/counters/c-1 HTTP/1.1
@@ -187,11 +187,11 @@ Content-Type: application/json
 {"value":42}
 ~~~
 
-Nếu hợp đồng là **đặt counter thành 42**, lặp cùng request hướng tới cùng trạng thái. Đối với cập nhật tương đối hoặc action “tăng một đơn vị”, có thể dùng POST tới một resource lệnh/sự kiện có ID riêng và chống trùng.
+If the contract is **set counter to 42**, repeating the same request converges on the same state. For relative updates or "increment by one" actions, use POST against a command/event resource with its own ID and deduplication.
 
-### 4.2. PUT tạo mới và PUT cập nhật
+### 4.2. PUT to Create vs. PUT to Update
 
-Nếu target resource **chưa có** và server cho phép PUT tạo resource ở URI đó, thành công có thể trả **201 Created**. Nếu resource đã tồn tại và được thay thế, response thành công **200 OK** hoặc **204 No Content** tùy hợp đồng.
+If the target resource **does not yet exist** and the server allows PUT to create a resource at that URI, success may return **201 Created**. If the resource already exists and is replaced, the success response may be **200 OK** or **204 No Content** per contract.
 
 ~~~http
 PUT /v1/preferences/u-17 HTTP/1.1
@@ -205,19 +205,19 @@ HTTP/1.1 201 Created
 Location: /v1/preferences/u-17
 ~~~
 
-Lần tiếp theo gửi **cùng PUT** có thể trả:
+The next submission of the **same PUT** can return:
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-**201 rồi 204 không vi phạm idempotency.** Định nghĩa idempotent nói về hiệu ứng dự kiến, không yêu cầu status code hoặc response body mọi lần giống hệt.
+**201 followed by 204 does not violate idempotency.** The idempotency definition governs the intended effect, not requiring identical status codes or response bodies on every call.
 
-### 4.3. Payload đầy đủ hay cập nhật từng phần?
+### 4.3. Full Payload or Partial Update?
 
-Một PUT đúng thiết kế cần xác định **representation nào được phép thay thế trạng thái**. Nếu contract định nghĩa các thuộc tính bắt buộc, server phải validate; đừng tự biến việc thiếu field thành “cứ giữ nguyên field cũ” mà không có quy tắc công khai.
+A well-designed PUT must specify **which representation properties are replaced**. If the contract defines required attributes, the server must validate them; do not silently turn missing fields into "keep the old value" without a documented rule.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -227,19 +227,19 @@ Ví dụ:
 }
 ~~~
 
-Khi client gửi lại y nguyên, server phải hiểu rõ những thuộc tính bị bỏ qua được xử lý ra sao. Nếu chỉ muốn sửa một phần của resource, **PATCH** thường diễn tả ý định tốt hơn, nhưng PATCH **không mặc định idempotent**. Một PATCH kiểu “đặt theme thành dark” có thể idempotent; kiểu “tăng tổng tiền thêm 10” thì không.
+When a client resends verbatim, both sides must be clear on how omitted attributes behave. If you only want to edit part of a resource, **PATCH** usually expresses intent better, though PATCH **is not idempotent by default**. A PATCH meaning "set theme to dark" can be idempotent; one meaning "add 10 to total" is not.
 
-Không cần biến mọi dữ liệu nội bộ của server thành một field public của PUT. Các trường như ID do server cấp, audit timestamp, version, security ownership có thể được quản lý riêng và được xác định rõ là không thể bị client thay đổi.
+You do not need to expose every internal server field as a public PUT field. Server-assigned IDs, audit timestamps, versions, and security ownership can be managed separately and documented as immutable to clients.
 
-### 4.4. Version và timestamp có thể đổi khi retry
+### 4.4. Versions and Timestamps May Change on Retry
 
-Server có thể ghi log từng lần PUT hoặc quản lý lịch sử revision. Nhưng với resource được cập nhật liên tiếp, cần cân nhắc tránh **tăng phiên bản hoặc phát sự kiện nghiệp vụ mới vô ích** khi payload thực sự không đổi. Nếu mỗi lần retry lại kích hoạt gửi email, gọi thanh toán hoặc phát “profile-updated” với hệ quả độc lập, hệ thống có thể mất idempotency **ở cấp nghiệp vụ**, ngay cả khi giá trị profile cuối vẫn là “An”.
+Servers may log each PUT or maintain revision history. Yet for frequently updated resources, consider avoiding **pointlessly bumping versions or emitting new business events** when the payload has not actually changed. If every retry triggers an email, invokes billing, or emits "profile-updated" with independent downstream consequences, the system can lose **business-level idempotency**, even though the final profile name remains "An".
 
-Một cách thiết kế tốt là kiểm tra trạng thái/phiên bản, phân biệt **no-op** với thay đổi thực và phát sự kiện chỉ khi transition hợp lệ, hoặc bảo vệ consumer bằng deduplication. Đừng dùng tên method PUT để hợp thức hóa tác động ngoài hệ thống lặp không kiểm soát.
+A good pattern is checking state/version, distinguishing a **no-op** from an actual state change, emitting events only on valid transitions, or protecting consumers with deduplication. Never use the PUT method name to excuse uncontrolled repeated external effects.
 
-## 5. DELETE: cùng ý định loại bỏ resource, response có thể khác nhau
+## 5. DELETE: Same Resource-Removal Intent, Potentially Different Responses
 
-**DELETE** yêu cầu origin **loại bỏ mối liên hệ giữa target resource và chức năng hiện tại** của nó. HTTP không bắt buộc xóa vật lý một hàng database. Server có thể dùng xóa mềm, tombstone, hủy kích hoạt hoặc chuyển sang quá trình xóa bất đồng bộ, miễn là hợp đồng về target resource và trạng thái sau thao tác rõ ràng.
+**DELETE** requests that the origin **remove the association between the target resource and its current functionality**. HTTP does not require physically deleting a database row. The server may use soft deletes, tombstones, deactivation, or asynchronous deletion, provided the contract for the target resource and post-operation state is clear.
 
 ~~~http
 DELETE /v1/carts/cart-42/items/item-7 HTTP/1.1
@@ -247,33 +247,33 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu việc xóa thành công, server có thể trả:
+If removal succeeds, the server may return:
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-Sau khi mất response, client gửi lại đúng DELETE. Resource item-7 đã không còn ở collection giỏ hàng. Server có thể trả **404 Not Found**, **410 Gone** nếu có đủ thông tin và chọn công bố, hoặc **204 No Content** nếu contract coi việc “đã không còn tồn tại” là thành công. Các lựa chọn có thể **đều tương thích với idempotency**, miễn tác động dự kiến vẫn là item đó không còn được liên kết trong cart.
+After a lost response, the client resends the exact DELETE. `item-7` is no longer in the cart collection. The server may return **404 Not Found**, **410 Gone** if it has sufficient information and chooses to disclose it, or **204 No Content** if the contract treats "already absent" as success. Any of these choices can **all be compatible with idempotency**, as long as the intended effect remains that the item is no longer linked in the cart.
 
-### 5.1. 204 và 404 không phải bằng chứng DELETE không idempotent
+### 5.1. 204 and 404 Do Not Prove DELETE Is Non-Idempotent
 
-| Lần gửi | Trạng thái resource trước khi xử lý | Response ví dụ | Hiệu ứng dự kiến sau thao tác |
+| Attempt | Resource State Before Handling | Example Response | Intended Effect After Operation |
 |---|---|---|---|
-| Lần 1 | Item đang tồn tại trong cart | 204 | Item không còn trong cart |
-| Lần 2 | Item đã không còn | 404 | Item vẫn không còn trong cart |
-| Lần 3 | Item vẫn không còn | 404 | Item vẫn không còn trong cart |
+| Call 1 | Item exists in cart | 204 | Item no longer in cart |
+| Call 2 | Item already absent | 404 | Item still not in cart |
+| Call 3 | Item still absent | 404 | Item still not in cart |
 
-Vì **trạng thái mục tiêu sau các lần gửi lặp tương đương**, phản hồi khác nhau không làm phương thức mất tính idempotent. Không cần bắt mọi DELETE thứ hai trả 204 chỉ để “đúng idempotency”.
+Because the **target state after repeated submissions is equivalent**, differing responses do not strip the method of idempotency. You do not have to force every second DELETE to return 204 just to "satisfy idempotency".
 
-### 5.2. DELETE trả 200, 202 hay 204?
+### 5.2. Should DELETE Return 200, 202, or 204?
 
-Theo ngữ nghĩa HTTP:
+Under HTTP semantics:
 
-- **204 No Content:** tác động xóa đã được thực hiện, không cần response content.
-- **200 OK:** tác động xóa đã được thực hiện và trả một biểu diễn mô tả trạng thái/kết quả.
-- **202 Accepted:** yêu cầu xóa đã được nhận nhưng chưa hoàn tất xử lý.
+- **204 No Content:** the deletion effect has been applied; no response content is needed.
+- **200 OK:** the deletion effect has been applied, returning a representation describing status/result.
+- **202 Accepted:** the deletion request has been accepted, but processing is not yet complete.
 
-Ví dụ xóa bất đồng bộ:
+Asynchronous deletion example:
 
 ~~~http
 DELETE /v1/exports/ex-42 HTTP/1.1
@@ -286,24 +286,24 @@ Content-Type: application/json
 {"jobId":"dj-42","status":"QUEUED"}
 ~~~
 
-Để giữ hiệu ứng idempotent, retry cùng DELETE không được **tạo vô số deletion job độc lập** gây tác dụng lặp. Có thể dùng job ID ổn định theo resource/operation hoặc cơ chế dedupe bền vững. Một GET tới resource job cho phép client quan sát tiến độ; **202 không bảo đảm job đã hoàn thành**.
+To preserve an idempotent effect, retrying the same DELETE must not **spawn endless independent deletion jobs** causing duplicate effects. You can use a deterministic job ID per resource/operation or durable deduplication. A GET on the job resource lets the client observe progress; **202 does not guarantee the job has finished**.
 
-### 5.3. DELETE có thể xóa mềm nhưng vẫn idempotent
+### 5.3. DELETE Can Soft-Delete and Remain Idempotent
 
-Một ứng dụng lưu:
+An application stores:
 
 ~~~text
 document_id = doc-42
 deleted = false
 ~~~
 
-DELETE đặt **deleted=true**. Lần thứ hai thấy đã xóa thì bỏ qua. Nếu hệ thống giữ tombstone và chính sách không phục hồi tự động, trạng thái công khai vẫn “không tồn tại”. Tuy nhiên, nếu mỗi DELETE tự động xóa/hủy thêm một resource khác hoặc cộng số lượng “đã xử lý” có giá trị nghiệp vụ mỗi lần, API có thể gây side effect không phù hợp.
+DELETE sets **deleted=true**. On a second call, seeing it already deleted, it becomes a no-op. If the system keeps a tombstone and policy prevents automatic restoration, the public state remains "non-existent". However, if every DELETE automatically cancels yet another resource or increments a business-significant "processed count", the API can trigger improper side effects.
 
-**Xóa mềm** cũng không có nghĩa có thể bỏ qua retention, audit, quyền, bảo vệ dữ liệu và quy trình phục hồi. HTTP chỉ nêu ngữ nghĩa method, không quy định storage engine.
+**Soft delete** also does not excuse ignoring retention, audit, authorization, data protection, and recovery workflows. HTTP specifies method semantics, not storage engine behavior.
 
-### 5.4. DELETE body không có ngữ nghĩa HTTP chung
+### 5.4. DELETE Bodies Have No General HTTP Semantics
 
-Không nên dựa vào body kiểu:
+Do not rely on a body such as:
 
 ~~~http
 DELETE /v1/documents HTTP/1.1
@@ -312,25 +312,25 @@ Content-Type: application/json
 {"ids":["doc-1","doc-2"]}
 ~~~
 
-để xác định **những resource cần xóa** trên một API liên thông. Theo RFC 9110, DELETE request content không có ngữ nghĩa chung được xác định và có thể không được các trung gian xử lý nhất quán. Hãy dùng **target URI rõ ràng** cho một resource, hoặc mô hình hóa **POST /v1/deletion-jobs** nhận danh sách ID và trả URI công việc, có idempotency key khi cần.
+to specify **which resources to delete** in an interoperable API. Per RFC 9110, DELETE request content has no generally defined semantics and may not be handled consistently by intermediaries. Use an **explicit target URI** for one resource, or model **POST /v1/deletion-jobs** accepting an ID list and returning a job URI, with an idempotency key when needed.
 
-### 5.5. DELETE có liên quan dữ liệu khác?
+### 5.5. What If DELETE Affects Related Data?
 
-Xóa một resource có thể dẫn đến cascade delete, event cho search index, xóa attachment, phát thông báo và cập nhật quota. Nhóm cần lập bảng **hiệu ứng dự kiến** cho toàn nghiệp vụ:
+Deleting a resource may trigger cascade deletes, search-index events, attachment cleanup, notifications, and quota updates. The team must tabulate the **intended effects** across the business domain:
 
-| Hiệu ứng | Khi một DELETE bị lặp | Cách bảo đảm |
+| Effect | When DELETE Is Repeated | How to Protect |
 |---|---|---|
-| Loại resource khỏi collection | Không tạo thêm thay đổi sau lần đầu | Đặt trạng thái/tombstone ổn định |
-| Xóa search-index document | Xóa lại cùng ID không gây hại | Consumer xử lý remove idempotent |
-| Phát sự kiện DocumentDeleted | Tránh phát một event nghiệp vụ mới mỗi retry khi không có transition | Transactional outbox; event ID |
-| Gửi email thông báo xóa | Không gửi nhiều email cho một lần xóa logic nếu nghiệp vụ không muốn | Unique notification job theo deletion ID |
-| Gọi dịch vụ thanh toán để hoàn tiền | Không được hoàn tiền trùng | Payment/compensation operation ID + PSP idempotency và đối soát |
+| Remove resource from collection | No further state change after the first call | Set stable deleted state / tombstone |
+| Remove search-index document | Deleting the same ID again is harmless | Consumer handles removal idempotently |
+| Emit `DocumentDeleted` event | Avoid emitting a new business event per retry when no transition occurred | Transactional outbox; event ID |
+| Send deletion notification email | Do not send multiple emails for one logical delete if business disapproves | Unique notification job per deletion ID |
+| Call payment service to issue refund | Never issue duplicate refunds | Payment/compensation operation ID + PSP idempotency and reconciliation |
 
-Điểm cuối rất quan trọng: **DELETE resource đơn hàng không được mặc nhiên đồng nghĩa hoàn tiền một lần**. Hoàn tiền là một quy trình nghiệp vụ riêng; phải mô hình hóa nó có trạng thái, mã giao dịch và idempotency xuyên ranh giới dịch vụ.
+The last point is crucial: **DELETE on an order resource must not implicitly mean refund once**. A refund is a distinct business workflow; model it with its own state, transaction ID, and cross-service idempotency.
 
-## 6. Phạm vi bảo đảm: method không đồng nghĩa “exactly once”
+## 6. Scope of Guarantees: Method Semantics Do Not Mean "Exactly Once"
 
-Một request HTTP đi qua nhiều tầng:
+An HTTP request traverses multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -343,59 +343,59 @@ flowchart LR
     G -.->|"Timeout / reset / retry"| C
 ~~~
 
-**Tính idempotent của method** là một quy ước ngữ nghĩa cho yêu cầu từ client tới target resource. Nó không tự hứa:
+**Method idempotency** is a semantic contract for requests from a client to a target resource. It does not by itself promise:
 
-1. Request chỉ đi qua gateway một lần.
-2. Controller chỉ được gọi một lần.
-3. Giao dịch database chỉ được bắt đầu một lần.
-4. Queue chỉ chứa một event.
-5. Email/PSP/ERP không bao giờ nhận message trùng.
-6. Response của mọi lần thử là byte-for-byte giống nhau.
-7. Không có cập nhật cạnh tranh từ những client khác.
-8. Client luôn biết tác động đã thực hiện hay chưa khi mạng thất bại.
+1. The request passes through the gateway only once.
+2. The controller is invoked only once.
+3. The database transaction starts only once.
+4. The queue holds only one event.
+5. Email/PSP/ERP never receives duplicate messages.
+6. Responses across all attempts are byte-for-byte identical.
+7. No competing updates occur from other clients.
+8. The client always knows whether the effect ran when the network fails.
 
-### 6.1. Phân biệt at-most-once, at-least-once và idempotency
+### 6.1. Distinguishing At-Most-Once, At-Least-Once, and Idempotency
 
-| Khái niệm | Cách hiểu trong một luồng xử lý | Ý nghĩa thực tế |
+| Concept | Meaning in a Processing Flow | Practical Implication |
 |---|---|---|
-| **At-most-once attempt** | Không cố ý gửi lại sau khi chưa chắc kết quả | Có thể bỏ sót xử lý nếu request chưa tới server |
-| **At-least-once delivery/retry** | Cố gắng gửi lại khi chưa nhận kết quả | Có thể nhận trùng, cần idempotency/dedupe |
-| **Idempotent effect** | Thực thi lặp cùng ý định cho kết quả trạng thái dự kiến như một lần | Có thể an toàn về hiệu ứng, dù vẫn có nhiều attempt |
-| **Exactly-once end-to-end** | Không mất cũng không nhân đôi tác động xuyên mọi ranh giới | Rất khó; cần protocol, trạng thái bền vững, transaction và đối soát cụ thể |
+| **At-most-once attempt** | Do not intentionally resend once outcome is uncertain | May drop work if the request never reached the server |
+| **At-least-once delivery/retry** | Keep resending until an outcome is received | Duplicates can arrive; requires idempotency/dedupe |
+| **Idempotent effect** | Repeatedly executing the same intent produces the same intended state as once | Safe in effect even with multiple attempts |
+| **Exactly-once end-to-end** | Neither lost nor duplicated across all boundaries | Very difficult; requires specific protocols, durable state, transactions, and reconciliation |
 
-Trong phần lớn REST API thực tiễn, mục tiêu hữu ích là **at-least-once retry với hiệu ứng nghiệp vụ idempotent và khả năng tra cứu/đối soát**. Không tuyên bố “exactly once” chỉ vì endpoint sử dụng PUT/DELETE hoặc có header Idempotency-Key.
+In most practical REST APIs, the useful target is **at-least-once retry with idempotent business effects and lookup/reconciliation capabilities**. Never claim "exactly once" solely because an endpoint uses PUT/DELETE or accepts an Idempotency-Key header.
 
-### 6.2. “Cùng request” nhưng có thay đổi từ actor khác
+### 6.2. "Same Request" While Another Actor Modifies State
 
-Hãy xét:
+Consider:
 
 ~~~text
 T1: Client A PUT /preferences/u-17  {"theme":"dark"}
 T2: Client B PUT /preferences/u-17  {"theme":"light"}
-T3: Client A retry PUT cũ        {"theme":"dark"}
+T3: Client A retries old PUT        {"theme":"dark"}
 ~~~
 
-PUT của A **vẫn là method idempotent khi xét lặp cùng ý định**, nhưng retry tại T3 có thể **ghi đè thay đổi của B**. Đó là **lost update/race**, không phải phản ví dụ cho định nghĩa idempotency.
+A's PUT **remains an idempotent method when evaluating repeated identical intent**, yet the retry at T3 may **overwrite B's change**. That is a **lost update/race**, not a counterexample to the definition of idempotency.
 
-Nếu client cần đảm bảo không làm mất cập nhật của người khác, phải bổ sung **precondition/versioning** như ETag/If-Match, chứ không dựa vào riêng tính idempotent của PUT.
+If a client needs assurance against overwriting others' updates, add **preconditions/versioning** such as ETag/If-Match rather than relying solely on PUT's idempotency.
 
-### 6.3. Hiệu ứng phụ dự kiến và những hệ thống bên ngoài
+### 6.3. Intended Side Effects and External Systems
 
-Một API có thể đặt trạng thái đơn thành **CANCELLED** bằng PUT và sau đó yêu cầu hoàn tiền. Nếu mỗi lần retry lại tạo một payment transaction, tổng trạng thái đơn vẫn CANCELLED nhưng **tác động tài chính không idempotent**. Khi đó hợp đồng nghiệp vụ của API chưa an toàn để retry.
+An API might set an order's status to **CANCELLED** via PUT and then trigger a refund. If each retry creates a new payment transaction, the order status remains CANCELLED while the **financial effect is non-idempotent**. In that case, the API's business contract is unsafe to retry.
 
-Thiết kế cần làm rõ:
+The design must clarify:
 
-- Trạng thái nào là **resource state** được client yêu cầu?
-- Hiệu ứng nào **phải xảy ra đúng một lần theo ý nghĩa nghiệp vụ** (ví dụ một lần hoàn tiền cho một cancellation)?
-- Hiệu ứng nào **có thể lặp vô hại** (như xóa lại cùng search index ID)?
-- Khi một phụ thuộc timeout, **làm sao biết nó đã thực hiện tác động chưa**?
-- Ai chịu trách nhiệm **đối soát** những trạng thái chưa rõ?
+- Which state is the client-requested **resource state**?
+- Which effects **must occur once in business terms** (e.g., one refund per cancellation)?
+- Which effects **can be safely repeated** (e.g., deleting the same search index ID again)?
+- When a dependency times out, **how do we know if it already executed the effect**?
+- Who is responsible for **reconciling** ambiguous states?
 
-Tính idempotent của HTTP method là **điểm khởi đầu** cho thiết kế, không thay cơ chế đồng bộ dữ liệu và giao dịch phân tán.
+HTTP method idempotency is a **starting point** for design, not a substitute for data synchronization and distributed transaction mechanisms.
 
-## 7. Retry khi timeout: phản hồi bị mất không chứng minh thao tác thất bại
+## 7. Retrying on Timeout: A Lost Response Does Not Prove Failure
 
-Một kịch bản điển hình:
+A typical scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -406,88 +406,88 @@ sequenceDiagram
     participant D as Database
     C->>G: PUT /profiles/u-17 + representation R
     G->>A: PUT /profiles/u-17 + R
-    A->>D: Commit trạng thái R
-    D-->>A: Commit thành công
-    Note over G,A: Kết nối bị reset trước khi response tới client
-    G--xC: Không có response / timeout
-    C->>G: Retry cùng PUT và R
+    A->>D: Commit state R
+    D-->>A: Commit succeeded
+    Note over G,A: Connection reset before response reaches client
+    G--xC: No response / timeout
+    C->>G: Retry same PUT and R
     G->>A: PUT /profiles/u-17 + R
-    A->>D: Kiểm tra / đặt trạng thái R
-    A-->>C: Kết quả phù hợp sau retry
+    A->>D: Check / set state R
+    A-->>C: Appropriate result after retry
 ~~~
 
-Client không biết lần đầu đã được thực thi. **Retry một phương thức idempotent có thể là lựa chọn an toàn hơn** so với một POST không có cơ chế chống trùng. Nhưng kể cả với PUT, cần để ý precondition, actor khác có thể đã cập nhật, deadline và side effect không mong muốn.
+The client does not know whether the first attempt executed. **Retrying an idempotent method can be a safer option** than retrying a POST with no deduplication mechanism. Even with PUT, however, pay attention to preconditions, concurrent updates by other actors, deadlines, and unwanted side effects.
 
-### 7.1. HTTP 502, 503, 504 nói gì?
+### 7.1. What Do HTTP 502, 503, and 504 Mean?
 
-| Tình huống | Có thể quan sát | Điều không được kết luận |
+| Situation | Observable Signal | What Cannot Be Concluded |
 |---|---|---|
-| Gateway nhận phản hồi upstream không hợp lệ | **502 Bad Gateway** | Không chắc origin chưa thực hiện nghiệp vụ |
-| Dịch vụ tạm không phục vụ được | **503 Service Unavailable**, có thể có Retry-After | Không chắc request trước đó chưa commit |
-| Gateway chờ upstream quá deadline | **504 Gateway Timeout** | Không chắc PUT/DELETE/POST thất bại |
-| Quá quota theo client/key | **429 Too Many Requests** | Không phải tín hiệu mọi retry ngay đều tốt |
-| Client gửi request không đầy đủ trong thời gian cho phép | **408 Request Timeout** trong bối cảnh phù hợp | Không được trộn với mọi timeout tại gateway |
-| Lỗi DNS/TLS/connection reset tại client | **Có thể không có HTTP status** | Không phải HTTP 500 nếu chưa nhận được response |
+| Gateway received an invalid response from upstream | **502 Bad Gateway** | Cannot assume origin did not execute the business logic |
+| Service temporarily unable to handle requests | **503 Service Unavailable**, possibly with Retry-After | Cannot assume the prior request did not commit |
+| Gateway timed out waiting for upstream | **504 Gateway Timeout** | Cannot assume PUT/DELETE/POST failed |
+| Client/key exceeded quota | **429 Too Many Requests** | Not a signal that immediate retries are healthy |
+| Client did not send full request within allowed window | **408 Request Timeout** in appropriate contexts | Do not conflate with all gateway timeouts |
+| DNS/TLS/connection reset on client | **Possibly no HTTP status** | Not an HTTP 500 if no response was received |
 
-Một mã 5xx mô tả **điều kiện lỗi ở hop trả response**, không phải bản ghi trạng thái giao dịch. Với thao tác ghi cần nhận diện outcome chưa rõ bằng **resource ID, request ID hoặc idempotency key**.
+A 5xx code describes an **error condition at the hop returning the response**, not a transaction status record. Write operations require identifying ambiguous outcomes via **resource ID, request ID, or idempotency key**.
 
-### 7.2. RFC 9110 nói gì về retry tự động?
+### 7.2. What Does RFC 9110 Say About Automatic Retries?
 
-HTTP Semantics giải thích client **có thể** thử lại request với method idempotent khi gặp **lỗi giao tiếp xảy ra trước khi đọc được response**. Proxy **không nên** tự động thử lại phương thức không idempotent; client không nên tự động retry non-idempotent request nếu không có bằng chứng/hợp đồng bảo đảm an toàn.
+HTTP Semantics explains that a client **may** retry a request with an idempotent method when encountering a **communication failure prior to reading the response**. Proxies **should not** automatically retry non-idempotent methods; clients should not automatically retry non-idempotent requests without evidence/contracts ensuring safety.
 
-Đây không phải mệnh lệnh “thấy 500/502/503/504 là retry tất cả GET/PUT/DELETE”. Response đã nhận, rate limiting, Retry-After, điều kiện thay đổi và ngân sách tổng của client vẫn quyết định việc retry có hợp lý hay không.
+This is not a mandate to "retry all GET/PUT/DELETE whenever 500/502/503/504 appears". Any received response, rate limits, Retry-After, changing preconditions, and the client's overall budget still govern whether retrying makes sense.
 
-### 7.3. Retry policy là một hợp đồng vận hành
+### 7.3. A Retry Policy Is an Operational Contract
 
-Một chính sách retry có kiểm soát thường có:
+A controlled retry policy typically defines:
 
-- **Classification:** loại thao tác, HTTP status, transport error và kết quả nghiệp vụ chưa rõ.
-- **Exponential backoff + jitter:** giảm retry đồng loạt khi nhiều client gặp sự cố.
-- **Max attempts:** số lần thử lại tối đa, tính cả retry tự động của SDK/gateway nếu có thể.
-- **Overall deadline:** thời gian cho phép của cả hành trình, không chỉ timeout mỗi lần gọi.
-- **Retry budget:** giới hạn tổng tải tăng thêm do retry, đặc biệt khi upstream quá tải.
-- **Retry-After:** tôn trọng chỉ dẫn từ server nếu có và còn nằm trong deadline.
-- **Circuit breaker / load shedding:** giảm áp lực lên service đang lỗi thay vì giữ vô hạn request.
-- **Observability:** phân biệt request attempt với **logical operation** và đo duplicate-suppression.
+- **Classification:** operation type, HTTP status, transport error, and ambiguous business outcomes.
+- **Exponential backoff + jitter:** reduces synchronized retry spikes when many clients fail together.
+- **Max attempts:** maximum retry count, accounting for automatic SDK/gateway retries where possible.
+- **Overall deadline:** total allowed duration for the entire journey, not just per-call timeouts.
+- **Retry budget:** caps extra load generated by retries, especially when upstream is overloaded.
+- **Retry-After:** honors server hints if present and within the deadline.
+- **Circuit breaker / load shedding:** reduces pressure on a failing service instead of holding requests indefinitely.
+- **Observability:** distinguishes request attempts from **logical operations** and tracks duplicate suppression.
 
-Nếu một request được tự động thử lại ở **client, gateway và service nội bộ**, tổng số attempt có thể tăng mạnh. Giả sử mỗi trong ba tầng cho phép tổng cộng ba lần gọi gồm lần đầu, trong tình huống xấu nhất có thể có tới \(3 \times 3 \times 3 = 27\) attempt ở downstream cho một logical operation. Ví dụ này là tính giới hạn minh họa, không có nghĩa mọi hệ thống luôn tạo 27 request.
+If a request is automatically retried at the **client, gateway, and internal service** layers, total attempts can multiply rapidly. Suppose each of three layers permits up to three calls including the initial one; in the worst case, downstream can receive up to \(3 \times 3 \times 3 = 27\) attempts for one logical operation. This is an illustrative upper bound, not a claim that every system always generates 27 requests.
 
-### 7.4. Một ví dụ backoff có jitter
+### 7.4. Example Backoff with Jitter
 
 ~~~text
-Lần gọi đầu: timeout hoặc nhận lỗi được phân loại retryable
-Retry 1: chờ khoảng 100–300 ms (jitter)
-Retry 2: chờ khoảng 300–700 ms
-Retry 3: chỉ gửi nếu còn tổng deadline và retry budget
-Hết deadline: trả trạng thái chưa rõ hoặc hướng dẫn tra cứu resource
+Initial call: timeout or classified retryable error
+Retry 1: wait ~100–300 ms (jitter)
+Retry 2: wait ~300–700 ms
+Retry 3: send only if overall deadline and retry budget remain
+Deadline exceeded: return unknown status or resource lookup guidance
 ~~~
 
-Các con số chỉ là ví dụ, phải điều chỉnh theo latency/SLO thực tế. **Không dùng retry vô hạn** và không tăng timeout tùy tiện để che một dependency bị tắc.
+Numbers are illustrative and must be tuned to actual latency/SLOs. **Never retry infinitely**, and never arbitrarily inflate timeouts to mask a stalled dependency.
 
-### 7.5. Không retry tự động 409/412 như lỗi mạng
+### 7.5. Do Not Automatically Retry 409/412 Like Network Errors
 
-**409 Conflict** thường báo xung đột trạng thái nghiệp vụ. **412 Precondition Failed** báo điều kiện If-Match/If-Unmodified-Since không còn đúng. Thử lại **cùng request không thay đổi** thường không giải quyết được xung đột; client cần đọc trạng thái mới, quyết định gộp/sửa dữ liệu hoặc hỏi người dùng.
+**409 Conflict** usually signals a business-state conflict. **412 Precondition Failed** indicates an If-Match/If-Unmodified-Since precondition no longer holds. Retrying the **exact same unchanged request** rarely resolves the conflict; the client must read the current state and decide whether to merge, revise, or prompt the user.
 
-Không tự đổi ETag cũ thành ETag mới rồi gửi lại cùng payload nếu chưa kiểm tra liệu việc đó có **ghi đè công việc của người khác** hay không.
+Never blindly swap an old ETag for the new ETag and resend the same payload without checking whether that **overwrites someone else's work**.
 
-## 8. ETag và If-Match: bảo vệ PUT/DELETE khi có cập nhật cạnh tranh
+## 8. ETag and If-Match: Protecting PUT/DELETE Under Concurrent Updates
 
-**Idempotency** trả lời: “Lặp cùng ý định có nhân đôi hiệu ứng dự kiến không?”. **Optimistic concurrency control** trả lời câu hỏi khác: “Client có đang ghi dựa trên **phiên bản resource** mà nó thật sự đã đọc không?”. Trong REST API có nhiều người chỉnh sửa, cần hiểu cả hai.
+**Idempotency** answers: "Does repeating the same intent duplicate the intended effect?". **Optimistic concurrency control** answers a different question: "Is the client writing against the **resource version** it actually read?". In multi-editor REST APIs, you need to understand both.
 
-### 8.1. Tình huống mất cập nhật
+### 8.1. Lost Update Scenario
 
 ~~~text
 10:00:00  A GET /profiles/u-17 -> version 7, displayName=An
 10:00:01  B GET /profiles/u-17 -> version 7, displayName=An
 10:00:02  B PUT -> version 8, displayName=An Nguyen
-10:00:03  A PUT toàn bộ bản cũ -> displayName=An
+10:00:03  A PUT full stale copy -> displayName=An
 ~~~
 
-Nếu server chấp nhận PUT của A không kiểm tra version, thay đổi của B bị ghi đè. **Cả hai request PUT đều có thể idempotent** khi xét riêng từng request, nhưng hệ thống vẫn mất cập nhật.
+If the server accepts A's PUT without checking version, B's change is overwritten. **Both PUT requests can be idempotent** when considered individually, yet the system still loses an update.
 
-### 8.2. GET với ETag, PUT với If-Match
+### 8.2. GET with ETag, PUT with If-Match
 
-Client lấy biểu diễn và strong ETag:
+Client fetches representation and strong ETag:
 
 ~~~http
 GET /v1/profiles/u-17 HTTP/1.1
@@ -506,7 +506,7 @@ Cache-Control: no-store
 }
 ~~~
 
-Sau khi người dùng sửa, client gửi:
+After the user edits, client sends:
 
 ~~~http
 PUT /v1/profiles/u-17 HTTP/1.1
@@ -521,16 +521,16 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-**If-Match** yêu cầu server chỉ áp dụng thay đổi khi biểu diễn hiện tại thỏa **strong comparison** với entity tag đã gửi (ngoại trừ những điều kiện đặc biệt được chuẩn quy định). Khi điều kiện đúng, có thể trả:
+**If-Match** instructs the server to apply the change only if the current representation satisfies **strong comparison** against the sent entity tag (aside from special conditions defined by the standard). When satisfied, it may respond:
 
 ~~~http
 HTTP/1.1 204 No Content
 Cache-Control: no-store
 ~~~
 
-**Lưu ý chuẩn quan trọng:** RFC 9110 chỉ cho phép gửi validator như ETag trong response thành công của PUT khi dữ liệu biểu diễn từ request được lưu **không qua chuyển đổi**, và validator đại diện cho representation mới đó. Trong ví dụ này, GET có trường ID do server bổ sung nên response PUT **không gửi ETag**; client có thể GET lại để lấy ETag của biểu diễn mới. Không mặc định luôn được gửi validator sau PUT khi server có xử lý/chuẩn hóa representation.
+**Important specification note:** RFC 9110 allows sending a validator like ETag in a successful PUT response only when the request representation is stored **without transformation**, and the validator represents that new representation. In this example, GET includes a server-added `id` field, so the PUT response **omits ETag**; the client can re-GET to obtain the new representation's ETag. Never assume you can always return a validator on PUT when the server transforms or normalizes the representation.
 
-Nếu resource đã chuyển sang version 8 do người khác ghi và client vẫn dùng ETag "profile-v7", server thường trả:
+If another writer already moved the resource to version 8 while the client sent `"profile-v7"`, the server typically returns:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -546,33 +546,33 @@ Cache-Control: no-store
 }
 ~~~
 
-Client phải lấy representation hiện tại, xem có cần gộp thay đổi hay không, rồi mới quyết định gửi bản cập nhật mới.
+The client must fetch the current representation, determine whether changes need merging, and only then submit a new update.
 
-### 8.3. Replay của một PUT có If-Match có thể trả 412
+### 8.3. Replaying a PUT with If-Match Can Return 412
 
-Một khác biệt tinh tế:
+A subtle distinction:
 
 ~~~text
-Lần 1: PUT + If-Match:"profile-v7" -> server cập nhật thành v8
-          Response 204 bị mất trên mạng.
-Lần 2: Retry PUT + If-Match:"profile-v7"
-          Điều kiện không còn đúng; thường nhận 412.
+Call 1: PUT + If-Match:"profile-v7" -> server updates to v8
+        204 response is lost on the network.
+Call 2: Retry PUT + If-Match:"profile-v7"
+        Condition no longer holds; typically receives 412.
 ~~~
 
-Điều này **không có nghĩa PUT không idempotent**. Precondition ngăn việc ghi lại khi resource đã đổi, và trạng thái client cần được **đối soát**. Nếu client nhận 412 sau một lần timeout, có thể chính lần trước đã thành công, hoặc người khác đã sửa resource. **412 một mình không phân biệt hai nguyên nhân.**
+This **does not mean PUT is non-idempotent**. The precondition prevents overwriting after the resource changed, and the client's state needs **reconciliation**. Receiving 412 after a timeout could mean the first attempt succeeded, or that someone else modified the resource. **412 alone does not distinguish the two causes.**
 
-Quy tắc hữu ích:
+Useful rules:
 
-1. Lấy lại resource qua GET nếu được phép.
-2. So sánh với trạng thái mong muốn và đọc version mới.
-3. Nếu trạng thái đã phù hợp, coi logical operation có thể đã hoàn tất, nhưng **không suy ra chắc chắn tác dụng phụ khác đã thành công** khi chưa có cơ chế đối soát.
-4. Nếu trạng thái khác, thực hiện quy trình giải quyết xung đột; không “bỏ If-Match cho dễ”.
+1. Re-fetch the resource via GET if permitted.
+2. Compare against the desired state and read the new version.
+3. If the state already matches, the logical operation may have completed, though **do not assume secondary side effects succeeded** without reconciliation.
+4. If the state differs, run conflict resolution; never "drop If-Match for convenience".
 
-RFC 9110 cho phép một số tình huống có thể trả **2xx khi server đã xác minh thay đổi yêu cầu đã được thực hiện**, nhưng hành vi đó có điều kiện chặt chẽ. Không viết client mặc định phải nhận cùng 204 cho lần retry có precondition cũ.
+RFC 9110 permits returning **2xx in certain cases when the server verifies the requested change has already been applied**, though strict conditions apply. Do not write clients assuming they will always receive the same 204 on a retry with a stale precondition.
 
-### 8.4. Khi nào trả 428 Precondition Required?
+### 8.4. When to Return 428 Precondition Required?
 
-Nếu API quy định mọi cập nhật phải có điều kiện để chống mất cập nhật:
+If the API mandates conditional updates on all writes to prevent lost updates:
 
 ~~~http
 PUT /v1/profiles/u-17 HTTP/1.1
@@ -581,13 +581,13 @@ Content-Type: application/json
 {"displayName":"An Nguyen","preferredLocale":"vi"}
 ~~~
 
-server có thể trả **428 Precondition Required** khi thiếu header điều kiện theo policy. Trong khi đó, **412** nói điều kiện **đã được gửi nhưng không được thỏa**. **409 Conflict** dùng cho xung đột nghiệp vụ không nhất thiết do HTTP precondition.
+the server can return **428 Precondition Required** when the required conditional header is missing per policy. By contrast, **412** states that a precondition **was supplied but failed**. **409 Conflict** handles business conflicts not necessarily tied to HTTP preconditions.
 
-Đừng nhầm các mã này với **429 Too Many Requests** hoặc lỗi retryable tạm thời. Không tự động retry một request 428 bằng cách đoán ETag.
+Do not confuse these codes with **429 Too Many Requests** or transient retryable errors. Never automatically retry a 428 request by guessing an ETag.
 
-### 8.5. If-Match cho DELETE
+### 8.5. If-Match for DELETE
 
-Ví dụ muốn xóa tài liệu chỉ khi phiên bản còn là v4:
+To delete a document only if its version is still v4:
 
 ~~~http
 DELETE /v1/documents/doc-42 HTTP/1.1
@@ -596,19 +596,19 @@ If-Match: "document-v4"
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu người khác đã cập nhật tài liệu lên v5, server có thể trả **412** mà không xóa. Nếu tài liệu đã bị xóa, status có thể là **404/410** theo hợp đồng. Khi client retry DELETE với điều kiện cũ, nó không được giả định “404 = chưa xóa được”; cần phân biệt resource không còn tồn tại, lỗi phân quyền bị che giấu và trạng thái hệ thống chưa rõ.
+If someone else already updated the document to v5, the server can return **412** without deleting. If the document is already deleted, the status may be **404/410** per contract. When retrying DELETE with a stale precondition, the client must not assume "404 = not deleted"; distinguish non-existence, hidden authorization failures, and ambiguous system states.
 
-### 8.6. Kiểm tra điều kiện phải gắn với commit
+### 8.6. Precondition Checks Must Be Bound to the Commit
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~text
 1. SELECT current_version FROM profile WHERE id = ?
-2. Nếu version khớp, gọi nhiều service rồi chờ.
-3. UPDATE profile SET ... WHERE id = ?   (không kiểm lại version)
+2. If version matches, call multiple services and wait.
+3. UPDATE profile SET ... WHERE id = ?   (no version check)
 ~~~
 
-Giữa bước 1 và 3, một client khác có thể ghi thành công. Kiểm tra phiên bản ở controller **không đủ**. Cần transaction/optimistic locking hoặc thao tác so sánh và cập nhật nguyên tử ở tầng dữ liệu, ví dụ về mặt ý tưởng:
+Between steps 1 and 3, another client can commit a write. Checking version in the controller **is insufficient**. Use transactions/optimistic locking or atomic compare-and-update in the data layer, conceptually like:
 
 ~~~sql
 UPDATE profiles
@@ -619,13 +619,13 @@ WHERE id = :id
   AND version = :expected_version;
 ~~~
 
-Nếu số hàng cập nhật bằng 0, cần xác định resource không tồn tại, không được phép truy cập hoặc version không khớp theo chính sách API. **Không trả 204 thành công** nếu không có thay đổi được áp dụng mà hợp đồng yêu cầu thay thế trạng thái.
+If zero rows are updated, distinguish between absent resource, unauthorized access, and version mismatch per API policy. **Never return 204 success** if no update was applied when the contract required state replacement.
 
-Với DELETE có điều kiện, dùng tương tự một thao tác nguyên tử để xóa/đánh dấu xóa theo ID + version, rồi phát event qua một cơ chế không mất thông tin sau commit (ví dụ transactional outbox).
+For conditional DELETE, use a similar atomic delete/mark-deleted operation on ID + version, then emit events through a lossless post-commit mechanism (such as a transactional outbox).
 
-### 8.7. If-None-Match: * và tạo resource
+### 8.7. If-None-Match: * and Resource Creation
 
-Ngoài If-Match, client có thể dùng **If-None-Match: \*** để yêu cầu tạo resource **chỉ khi chưa có biểu diễn hiện tại** tại URI đó, theo điều kiện HTTP:
+Beyond If-Match, a client can use **If-None-Match: \*** to request creating a resource **only if no current representation exists** at that URI, per HTTP conditional rules:
 
 ~~~http
 PUT /v1/user-settings/u-17 HTTP/1.1
@@ -636,15 +636,15 @@ Content-Type: application/json
 {"theme":"dark"}
 ~~~
 
-Nếu đã có resource, điều kiện sẽ không thỏa và server có thể trả 412. Đây là cách hữu ích tránh tình trạng một request tạo resource ghi đè tài nguyên đang tồn tại, nhưng **không thay thế** validation và authorization.
+If a resource already exists, the precondition fails and the server can return 412. This is a useful way to prevent a creation request from overwriting an existing resource, though it **does not replace** validation and authorization.
 
-## 9. Side effect, event và tích hợp ngoài hệ thống: lũy đẳng ở đâu?
+## 9. Side Effects, Events, and External Integrations: Where Does Idempotency Live?
 
-Một PUT/DELETE có thể là “một lần thay đổi trạng thái” ở database nhưng gây nhiều hiệu ứng phụ không mong muốn khi request bị lặp hoặc worker phát lại event.
+A PUT/DELETE may execute "one state transition" in the database while still triggering unwanted side effects when requests repeat or workers redeliver events.
 
-### 9.1. Phân biệt business transition và request attempt
+### 9.1. Distinguishing Business Transitions from Request Attempts
 
-Giả sử PUT thay đổi trạng thái một cấu hình:
+Suppose PUT changes an alert configuration:
 
 ~~~http
 PUT /v1/alerts/a-19 HTTP/1.1
@@ -653,27 +653,27 @@ Content-Type: application/json
 {"enabled":true}
 ~~~
 
-Thiết kế đáng tin cậy:
+Reliable design:
 
-- Nếu alert đang disabled, transaction chuyển sang enabled và tạo **một event AlertEnabled** với ID ổn định.
-- Nếu alert đã enabled và cùng dữ liệu, không tạo một business transition độc lập nữa.
-- Request log có thể ghi hai attempt; đó là quan sát khác với một event nghiệp vụ.
-- Nếu event phải đi qua queue, consumer xử lý idempotent theo eventId/transitionId.
+- If the alert is currently disabled, the transaction transitions it to enabled and creates **one `AlertEnabled` event** with a stable ID.
+- If the alert is already enabled with the same data, do not emit another independent business transition.
+- Request logs may record two attempts; that is a separate observation from a business event.
+- If the event passes through a queue, consumers process it idempotently by `eventId`/`transitionId`.
 
-Thiết kế dễ lỗi:
+Fragile design:
 
 ~~~text
-Mỗi lần PUT enabled=true
-  -> gửi email "Alert was enabled"
-  -> tạo một invoice fee
-  -> cập nhật external CRM bằng lệnh "increment"
+On every PUT enabled=true
+  -> send email "Alert was enabled"
+  -> create an invoice fee
+  -> update external CRM via an "increment" command
 ~~~
 
-Những tác động tương đối hoặc có phí này có thể lặp nhiều lần dù resource cuối vẫn **enabled=true**. Cần dùng ID thao tác, idempotency ở downstream, hoặc tách các hành động thành resource với trạng thái riêng.
+These relative or billable effects can fire multiple times even though the resource stays **enabled=true**. Use operation IDs, downstream idempotency, or split actions into dedicated stateful resources.
 
-### 9.2. Transactional outbox cho event sau commit
+### 9.2. Transactional Outbox for Post-Commit Events
 
-Một cách hạn chế lỗi “database đã commit nhưng quên phát event” là ghi **resource state + outbox event** trong cùng transaction:
+One way to mitigate "database committed but forgot to publish event" is writing **resource state + outbox event** in the same transaction:
 
 ~~~mermaid
 sequenceDiagram
@@ -683,62 +683,62 @@ sequenceDiagram
     participant Q as Queue
     participant C as Consumer
     A->>D: BEGIN
-    A->>D: UPDATE resource theo version/transition
+    A->>D: UPDATE resource with version/transition
     A->>D: INSERT outbox(eventId, resourceId, eventType)
     A->>D: COMMIT
-    D-->>A: Commit thành công
-    W->>D: Đọc outbox chưa phát
+    D-->>A: Commit succeeded
+    W->>D: Read unpublished outbox rows
     W->>Q: Publish(eventId)
     Q->>C: Deliver eventId
-    C->>C: Dedupe + áp dụng hiệu ứng
-    Note over W,Q: Publish có thể bị lặp khi retry
+    C->>C: Dedupe + apply effect
+    Note over W,Q: Publish may repeat on retry
 ~~~
 
-Outbox không bảo đảm **exactly-once delivery**: publisher có thể gửi lại nếu mất ack sau publish. Consumer cần **idempotent effect** hoặc bảng inbox/deduplication. Nếu tác động là chuyển tiền hoặc gửi thông báo, cần thêm quy tắc idempotency ở hệ thống đích và khả năng đối soát.
+An outbox does not guarantee **exactly-once delivery**: the publisher may resend if an ACK is lost after publishing. Consumers need **idempotent effects** or an inbox/deduplication table. If the effect is transferring money or sending notifications, add target-system idempotency rules and reconciliation.
 
-### 9.3. Idempotency-Key là một hợp đồng khác
+### 9.3. Idempotency-Key Is a Different Contract
 
-Một số API quy định header:
+Some APIs define the header:
 
 ~~~http
 Idempotency-Key: operation-6f0d
 ~~~
 
-để nhận diện **logical operation**, đặc biệt hữu ích cho POST tạo resource hoặc hành động có tác động tài chính. Nhưng header này **không tự áp dụng** nếu server không triển khai:
+to identify a **logical operation**, especially useful for resource-creating POSTs or financially impactful actions. However, this header **does nothing automatically** unless the server implements:
 
-- Khóa duy nhất theo phạm vi (user/tenant/route/operation).
-- Dấu vân tay payload để phát hiện dùng lại key với nội dung khác.
-- Trạng thái **IN_PROGRESS / COMPLETED / FAILED / UNKNOWN** hoặc mô hình tương đương.
-- Ghi bền vững key, kết quả và liên kết tới resource/giao dịch.
-- TTL, retention, xử lý cạnh tranh và trả kết quả cho request trùng.
-- Cơ chế đối soát với PSP/ERP khi upstream timeout.
+- Scoped uniqueness (user/tenant/route/operation).
+- Payload fingerprinting to catch key reuse with different content.
+- States such as **IN_PROGRESS / COMPLETED / FAILED / UNKNOWN** or an equivalent model.
+- Durable storage of the key, outcome, and link to the resource/transaction.
+- TTL, retention, concurrency handling, and duplicate-request responses.
+- Reconciliation with PSP/ERP when upstream times out.
 
-Không cần bắt mọi GET có Idempotency-Key: GET đã safe/idempotent theo method và thêm header có thể làm cache key/quan sát phức tạp không cần thiết. Với PUT/DELETE, key vẫn có thể hữu ích **để giữ kết quả nghiệp vụ hoặc chống side effect** trong những hệ thống cần kiểm soát tốt hơn ngữ nghĩa method.
+You do not need to require `Idempotency-Key` on every GET: GET is already safe/idempotent by method, and adding the header can unnecessarily complicate cache keys and observability. On PUT/DELETE, a key can still be useful **to preserve business outcomes or guard side effects** in systems needing stronger control than method semantics alone.
 
-### 9.4. Không dùng “dedupe 5 phút” rồi tuyên bố bảo đảm vĩnh viễn
+### 9.4. Do Not Use "5-Minute Dedupe" and Claim Permanent Guarantees
 
-Nếu client mất mạng 10 phút rồi retry trong khi idempotency key đã hết hạn sau 5 phút, server có thể xem đó là một operation mới. TTL là một phần **của hợp đồng**; phải chọn theo thời gian retry, luồng khách hàng, thời gian giữ transaction và ràng buộc nghiệp vụ. Với thanh toán, thường cần **business transaction ID bền vững và reconciliation**, không chỉ một cache key ngắn hạn.
+If a client loses connectivity for 10 minutes and retries while the idempotency key expired after 5 minutes, the server may treat it as a brand-new operation. TTL is part of the **contract**; size it for retry windows, customer flows, transaction durations, and business constraints. Payments typically require **durable business transaction IDs and reconciliation**, not merely a short-lived cache key.
 
-### 9.5. Idempotency cũng liên quan đến external systems
+### 9.5. Idempotency Extends to External Systems
 
-| Ranh giới | Tình huống retry | Biện pháp |
+| Boundary | Retry Scenario | Mitigation |
 |---|---|---|
-| **REST API → DB** | Mất response sau commit | Version/unique constraint/transaction |
-| **DB → event bus** | Publisher mất ack | Transactional outbox + eventId |
-| **Event bus → worker** | Event được gửi lại | Inbox/dedupe + trạng thái xử lý bền vững |
-| **Worker → ERP** | Lệnh reserve hàng timeout | Reservation ID ổn định + query/đối soát |
-| **Worker → PSP** | Request refund timeout sau khi tiền đã được xử lý | Payment/refund ID, idempotency của PSP và reconciliation |
-| **Worker → email provider** | Không nhận ack | Notification ID hoặc đánh dấu trạng thái; xác định mức lặp chấp nhận được |
+| **REST API → DB** | Lost response after commit | Versioning/unique constraint/transaction |
+| **DB → event bus** | Publisher loses ACK | Transactional outbox + eventId |
+| **Event bus → worker** | Event redelivered | Inbox/dedupe + durable processing state |
+| **Worker → ERP** | Inventory reservation call times out | Stable reservation ID + query/reconciliation |
+| **Worker → PSP** | Refund request times out after funds moved | Payment/refund ID, PSP idempotency, and reconciliation |
+| **Worker → email provider** | Missing ACK | Notification ID or status marker; define acceptable duplicate tolerance |
 
-Các kỹ thuật trên là **mẫu thiết kế**, không tự bảo đảm an toàn nếu nhà cung cấp không hỗ trợ hoặc cơ chế dedupe chỉ lưu trong RAM của một instance.
+These techniques are **design patterns**, not automatic guarantees if a provider lacks support or deduplication lives only in one instance's RAM.
 
-## 10. Java/Spring: triển khai GET, PUT, DELETE có contract rõ ràng
+## 10. Java/Spring: Implementing GET, PUT, and DELETE with Explicit Contracts
 
-**Spring MVC** cung cấp các annotation **@GetMapping, @PutMapping, @DeleteMapping** để ánh xạ phương thức HTTP. Tuy nhiên, framework **không thể tự bảo đảm idempotency nghiệp vụ**. Controller cần chọn đúng method và giao cho service một contract giữ bất biến: bảo vệ quyền, kiểm tra version nguyên tử và tránh lặp side effect.
+**Spring MVC** provides **@GetMapping, @PutMapping, @DeleteMapping** to map HTTP methods. However, the framework **cannot enforce business idempotency on its own**. Controllers must select the right method and delegate to a service enforcing invariants: permission checks, atomic version checks, and preventing duplicate side effects.
 
-Ví dụ sau minh họa một API **profile**. Dùng Java 17, Spring Framework 6 và các interface service được giả định đã triển khai; không đưa logic database/phân quyền giả tạo vào controller chỉ để ví dụ trông như ứng dụng hoàn chỉnh.
+The following example illustrates a **profile** API using Java 17, Spring Framework 6, and assumed service interfaces; we avoid putting fake database/authorization logic directly in the controller just to make a snippet look like a complete app.
 
-### 10.1. DTO và service contract
+### 10.1. DTOs and Service Contract
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -754,19 +754,19 @@ record ProfileReplacement(
         @NotBlank String preferredLocale) {}
 
 interface ProfilesService {
-    // Trả lỗi phù hợp khi không tồn tại hoặc không được phép đọc.
+    // Throw appropriate error when absent or unauthorized to read.
     ProfileView getVisible(String id);
 
-    // Kiểm tra quyền + If-Match + version nguyên tử trong tầng lưu trữ.
+    // Enforce authorization + If-Match + atomic version in storage layer.
     void replaceIfCurrent(
             String id, ProfileReplacement replacement, String ifMatch);
 
-    // Chỉ xóa đúng target resource/version; không nhân đôi side effect.
+    // Delete only the matching target resource/version; do not duplicate side effects.
     void deleteIfCurrent(String id, String ifMatch);
 }
 ~~~
 
-**ProfileReplacement** phải là representation cập nhật **toàn bộ những field client được phép thay thế** theo hợp đồng. Các trường quản lý bởi server như ID, owner và audit metadata không được phép thay đổi theo request body.
+**ProfileReplacement** must represent **all fields the client is allowed to replace** under the contract. Server-managed fields such as ID, owner, and audit metadata must not be modifiable through the request body.
 
 ### 10.2. Controller
 
@@ -844,48 +844,48 @@ class ProfilesController {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- **GET** chỉ truy vấn dữ liệu đã được phân quyền, trả ETag để client có thể sử dụng khi cập nhật. Không có thao tác nghiệp vụ thay đổi profile.
-- **PUT** yêu cầu representation thay thế các field được phép cập nhật; **DELETE** yêu cầu xóa target resource.
-- Hai phương thức ghi yêu cầu **If-Match** để giảm mất cập nhật; nếu thiếu, trả **428**.
-- **Service** thực hiện kiểm tra quyền, định dạng ETag, strong comparison và cập nhật nguyên tử; nếu điều kiện không thỏa, trả **412** theo hợp đồng.
-- **no-store** phù hợp với profile cá nhân; API không dựa vào HTTP cache để giữ trạng thái phiên bản.
-- Response thành công của PUT/DELETE dùng **204**; không gửi body JSON kèm 204.
+- **GET** only queries authorized data, returning an ETag for subsequent updates. No profile-mutating business action occurs.
+- **PUT** requires the replacement representation for writable fields; **DELETE** requests deleting the target resource.
+- Both write methods require **If-Match** to reduce lost updates; if omitted, return **428**.
+- The **service** verifies permissions, ETag format, strong comparison, and atomic updates; on mismatch, it returns **412** per contract.
+- **no-store** fits personal profiles; the API does not rely on HTTP caching to preserve version state.
+- Successful PUT/DELETE responses return **204**; never attach a JSON body to 204.
 
-**Không nên đơn giản so sánh hai chuỗi header bằng equals** khi xây service: If-Match có cú pháp cho nhiều entity tag, dấu sao và weak tag; cần đánh giá điều kiện theo ngữ nghĩa HTTP, hoặc quy định/validate rõ phạm vi header API hỗ trợ mà vẫn trả lỗi hợp lý. **ETag** ở ví dụ dựa trên version nên phải bảo đảm version đổi khi mọi byte representation được bảo vệ thay đổi; nếu representation được tùy biến theo ngôn ngữ/quyền/encoding, thiết kế validator phải phù hợp hơn.
+**Do not simply compare two header strings with `equals`** when implementing the service: If-Match syntax allows multiple entity tags, wildcards, and weak tags; evaluate conditions per HTTP semantics, or explicitly restrict/validate supported header syntax while returning clear errors. Because **ETag** here is version-based, ensure the version changes whenever any protected byte of the representation changes; if representations vary by locale, permissions, or encoding, design the validator accordingly.
 
-**Lưu ý:** các đoạn code chỉ là mẫu phần giao diện. Để chạy cần thêm repository, xác thực, phân quyền, validation/error handler, dữ liệu thử và service implementation. Không tự triển khai ghi database dưới controller bằng nhiều bước không transaction.
+**Note:** these snippets show only the API boundary. Running them requires repositories, authentication, authorization, validation/error handlers, test data, and service implementations. Never execute multi-step non-transactional database writes directly in a controller.
 
-### 10.3. Service nên xử lý no-op và tranh chấp thế nào?
+### 10.3. How Should the Service Handle No-Ops and Contention?
 
-Pseudo-flow cho PUT:
+Pseudo-flow for PUT:
 
 ~~~text
-1. Xác thực principal, kiểm tra quyền WRITE trên profile ID.
-2. Parse và kiểm tra If-Match bằng strong comparison.
+1. Authenticate principal, verify WRITE permission on profile ID.
+2. Parse and evaluate If-Match via strong comparison.
 3. Transaction:
-     - Tìm profile và version hiện tại trong phạm vi quyền.
-     - Nếu điều kiện không đúng: 412 hoặc response đặc biệt khi RFC cho phép.
-     - Nếu representation đã giống yêu cầu: có thể no-op.
-     - Nếu khác: cập nhật có điều kiện theo version (CAS).
-     - Chỉ khi có transition thực, ghi outbox event nếu cần.
-4. Commit, trả 204 nếu thành công.
+     - Load profile and current version within authorized scope.
+     - If precondition fails: 412 (or special response where RFC permits).
+     - If representation already matches requested values: optionally no-op.
+     - If different: conditional versioned update (CAS).
+     - Only on a real transition, write outbox event if needed.
+4. Commit, return 204 on success.
 ~~~
 
-Pseudo-flow cho DELETE:
+Pseudo-flow for DELETE:
 
 ~~~text
-1. Xác thực principal, kiểm tra quyền DELETE.
-2. Kiểm tra resource có còn tồn tại và If-Match có thỏa không.
-3. Trong transaction, xóa mềm/vật lý có điều kiện theo version.
-4. Nếu có transition mới sang "deleted", ghi outbox event một lần.
-5. Commit và trả 204; lần retry trên resource không còn có thể 404/410.
+1. Authenticate principal, verify DELETE permission.
+2. Check whether resource still exists and If-Match is satisfied.
+3. Inside transaction, conditional soft/hard delete by version.
+4. On a fresh transition to "deleted", write outbox event once.
+5. Commit and return 204; retries on absent resource may return 404/410.
 ~~~
 
-Nếu gặp tranh chấp khi cập nhật, service nên phân loại **404/403/412** theo hợp đồng bảo mật đã duyệt. Có những API cố tình trả **404 thay vì 403** để không tiết lộ resource thuộc người khác; đừng để kiểm tra version tự làm lộ sự tồn tại của dữ liệu bí mật.
+When encountering contention on update, the service should map **404/403/412** according to the approved security contract. Some APIs intentionally return **404 instead of 403** to avoid disclosing resources owned by others; do not let version checks leak the existence of confidential data.
 
-### 10.4. Một SQL conditional update chỉ minh họa cơ chế nguyên tử
+### 10.4. Illustrative Conditional SQL Update Showing Atomicity
 
 ~~~sql
 UPDATE profiles
@@ -898,27 +898,27 @@ UPDATE profiles
    AND deleted = FALSE;
 ~~~
 
-Nếu **affected_rows = 1** thì thao tác cập nhật theo version đã thắng trong một database có cơ chế transaction thích hợp. Nếu bằng 0, phải xác định **not found, forbidden, deleted hoặc version mismatch** theo policy; không được mặc nhiên trả 204.
+If **affected_rows = 1**, this versioned update won inside a database with proper transaction support. If 0, determine whether it was **not found, forbidden, deleted, or version mismatch** per policy; never default to returning 204.
 
-Một **optimistic-lock version** ở database phải được gắn nhất quán với ETag client nhận. Nếu server tính ETag từ nhiều bảng hoặc có representation khác theo locale, việc chỉ so version của một hàng có thể chưa đủ.
+A database **optimistic-lock version** must stay consistent with the ETag returned to clients. If the server builds ETags across multiple tables or locale variants, comparing a single row's version may be insufficient.
 
-### 10.5. Dùng @Transactional và @Version có tự giải quyết hết không?
+### 10.5. Do `@Transactional` and `@Version` Solve Everything Automatically?
 
-**@Transactional** có thể tạo ranh giới commit/rollback ở database, còn **@Version** trong JPA hỗ trợ optimistic locking cho entity được quản lý. Chúng hữu ích, nhưng không tự:
+**@Transactional** establishes database commit/rollback boundaries, and JPA's **@Version** provides optimistic locking for managed entities. They help, yet they do not automatically:
 
-- Chuyển exception optimistic lock thành HTTP **412** đúng hợp đồng If-Match.
-- Kiểm tra quyền trên resource trong mọi luồng.
-- Giữ transaction qua một PSP/ERP HTTP call không có transaction chung.
-- Dedupe event trong queue hoặc bảo đảm gửi email đúng một lần.
-- Phân biệt response bị mất với lệnh chưa chạy.
+- Translate optimistic lock exceptions into HTTP **412** matching an If-Match contract.
+- Enforce resource authorization in every path.
+- Span transactions across a non-transactional PSP/ERP HTTP call.
+- Deduplicate queued events or guarantee emails send exactly once.
+- Distinguish a lost response from an unexecuted command.
 
-Sử dụng chúng như **một phần** của thiết kế, rồi kiểm tra tác dụng ngoài database và khả năng đối soát.
+Use them as **part** of the design, then verify external effects and reconciliation paths.
 
-## 11. Khi nào nên dùng POST, PATCH thay cho PUT/DELETE?
+## 11. When to Use POST or PATCH Instead of PUT/DELETE?
 
-Để hiểu giới hạn của GET/PUT/DELETE, phải biết trường hợp **không phù hợp** với ba method này.
+To grasp the boundaries of GET/PUT/DELETE, you must recognize cases where those three methods **do not fit**.
 
-### 11.1. Tạo resource ở URI server cấp
+### 11.1. Creating Resources at Server-Assigned URIs
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -928,9 +928,9 @@ Idempotency-Key: checkout-70
 {"cartId":"cart-70"}
 ~~~
 
-Server chọn ID đơn mới và trả **201 Created + Location**. POST **không mặc định idempotent**: nếu client retry mà server không hỗ trợ key hoặc constraint khác, có thể tạo hai đơn. Cần tài liệu hóa idempotency key, status truy vấn và khả năng đối soát.
+The server selects the new order ID and returns **201 Created + Location**. POST is **not idempotent by default**: if the client retries without server key support or other constraints, two orders may be created. Document the idempotency key, status lookup, and reconciliation capabilities.
 
-Nếu client được quyền xác định URI resource và request thể hiện **trạng thái cần có** của tài nguyên đó, **PUT** có thể phù hợp hơn:
+If the client is permitted to define the resource URI and the request expresses the **desired state** of that resource, **PUT** may fit better:
 
 ~~~http
 PUT /v1/user-settings/u-17 HTTP/1.1
@@ -940,7 +940,7 @@ Content-Type: application/json
 {"theme":"dark"}
 ~~~
 
-### 11.2. Cập nhật một phần bằng PATCH
+### 11.2. Partial Updates with PATCH
 
 ~~~http
 PATCH /v1/profiles/u-17 HTTP/1.1
@@ -950,13 +950,13 @@ If-Match: "profile-v7"
 {"preferredLocale":"en"}
 ~~~
 
-Một patch kiểu **đặt giá trị cụ thể** có thể được thiết kế idempotent, nhưng HTTP **không quy định mọi PATCH đều idempotent**. Với JSON Patch, operation như **add** vào một vị trí mảng hoặc move có thể không an toàn khi phát lại nếu không có điều kiện. Client cần hiểu chính **patch format và contract cụ thể**.
+A patch that **sets explicit values** can be designed idempotently, yet HTTP **does not specify all PATCH requests as idempotent**. With JSON Patch, operations like **add** at an array index or move may be unsafe to replay without preconditions. Clients must understand the exact **patch format and contract**.
 
-### 11.3. Action tương đối và command resource
+### 11.3. Relative Actions and Command Resources
 
-Nếu thao tác là **tăng điểm, trừ tiền, gửi lại thông báo, hoàn tiền hoặc thêm một đơn vị tồn**, không nên đặt nó vào GET hoặc ngụy trang thành PUT với payload **incrementBy**.
+If an operation **adds points, deducts funds, resends a notification, issues a refund, or increments inventory**, do not place it under GET or disguise it as PUT with an **incrementBy** payload.
 
-Có thể tạo một resource hành động:
+You can model an action resource:
 
 ~~~http
 POST /v1/refund-requests HTTP/1.1
@@ -970,34 +970,34 @@ Idempotency-Key: refund-order-918-v1
 }
 ~~~
 
-Server tạo **refund request** với mã/trạng thái bền vững và kiểm soát trùng. Client theo dõi **GET /v1/refund-requests/{id}** để biết kết quả, kể cả khi request ban đầu timeout.
+The server creates a **refund request** with a durable ID/status and duplicate protection. The client polls **GET /v1/refund-requests/{id}** for the result, even if the initial request timed out.
 
-### 11.4. Bảng chọn method theo ý định
+### 11.4. Method Selection Table by Intent
 
-| Nhu cầu | Method thường phù hợp | Lý do và lưu ý retry |
+| Need | Typically Suitable Method | Rationale and Retry Notes |
 |---|---|---|
-| Xem resource hiện tại | **GET** | Safe/idempotent; response có thể thay đổi theo thời gian |
-| Xem metadata không tải body | **HEAD** | Safe/idempotent; không có response content |
-| Thay thế trạng thái resource đích | **PUT** | Idempotent về ý định; cân nhắc If-Match và side effect |
-| Loại bỏ resource đích | **DELETE** | Idempotent về ý định; xử lý xóa mềm, 404/410 và event trùng |
-| Tạo resource với ID server cấp | **POST** | Không mặc định idempotent; cần key khi retry nguy hiểm |
-| Sửa một phần theo patch document | **PATCH** | Tùy patch semantics; If-Match thường hữu ích |
-| Tạo yêu cầu hoàn tiền, gửi email | **POST** đến action/job resource | Mô hình trạng thái công việc và dedupe logical operation |
+| Read current resource | **GET** | Safe/idempotent; response may vary over time |
+| Read metadata without downloading body | **HEAD** | Safe/idempotent; no response content |
+| Replace target resource state | **PUT** | Idempotent in intent; watch If-Match and side effects |
+| Remove target resource | **DELETE** | Idempotent in intent; handle soft deletes, 404/410, and duplicate events |
+| Create resource with server-assigned ID | **POST** | Not idempotent by default; needs a key when retries are risky |
+| Partial update via patch document | **PATCH** | Depends on patch semantics; If-Match is often helpful |
+| Create refund request, send email | **POST** to action/job resource | Model job state and deduplicate logical operation |
 
-**HATEOAS** có thể đưa các link relation tới các thao tác tiếp theo, nhưng một link HAL tự nó không nói method/payload. Client vẫn cần tài liệu relation hoặc affordance đủ rõ để biết khi nào dùng POST, PUT hay DELETE.
+**HATEOAS** can provide link relations to subsequent actions, yet a HAL link alone does not state the method or payload. Clients still need clear relation documentation or affordances to know when to use POST, PUT, or DELETE.
 
-## 12. Retry ở Java client: đánh giá method, deadline và response
+## 12. Retries in Java Clients: Evaluating Method, Deadline, and Response
 
-Khi dùng Java HttpClient, RestClient hoặc WebClient, SDK có thể có retry policy tùy cấu hình. **Không bật retry mù cho mọi method và status.** Trước hết nên viết rõ các quy tắc:
+When using Java `HttpClient`, `RestClient`, or `WebClient`, SDKs may configure retry policies. **Never enable blind retries across all methods and statuses.** First write explicit rules:
 
-1. Xác định request **có thể retry về hiệu ứng nghiệp vụ** hay không.
-2. Phân biệt **transport failure** (không có HTTP response) với **HTTP 5xx** đã nhận.
-3. Nếu là **412/409**, không retry mà phải giải quyết xung đột.
-4. Nếu **429/503** có Retry-After, cân nhắc chỉ dẫn này trong tổng deadline.
-5. Giới hạn số attempt, backoff có jitter và không mất trace/correlation ID.
-6. Với PUT/DELETE có If-Match, khi xảy ra timeout hoặc 412 sau retry cần **GET đối soát** chứ không tự xóa điều kiện.
+1. Determine whether the request **is retry-safe with respect to business effects**.
+2. Distinguish **transport failures** (no HTTP response) from received **HTTP 5xx** responses.
+3. On **412/409**, do not retry—resolve the conflict instead.
+4. On **429/503** with Retry-After, honor the hint within the overall deadline.
+5. Cap attempts, apply backoff with jitter, and preserve trace/correlation IDs.
+6. On PUT/DELETE with If-Match, a timeout or 412 on retry requires **GET reconciliation**, never dropping the precondition.
 
-### 12.1. Pseudocode retry có điều kiện
+### 12.1. Conditional Retry Pseudocode
 
 ~~~text
 function executeWithPolicy(request, overallDeadline):
@@ -1036,31 +1036,31 @@ function executeWithPolicy(request, overallDeadline):
     return UNKNOWN_OR_FAILED_AS_DEFINED_BY_CONTRACT
 ~~~
 
-Đây là **pseudocode chính sách**, không phải hàm copy-paste cho Java production. Việc xếp 502/503/504 vào nhóm *có thể cân nhắc retry* không có nghĩa luôn nên thử lại. **safeToRetry(request)** phải kiểm tra tác động ngoài hệ thống, request body có tái gửi được không, idempotency key, điều kiện If-Match và chính sách route.
+This is **policy pseudocode**, not copy-paste Java production code. Classifying 502/503/504 as *retry candidates* does not mean always retrying them. `safeToRetry(request)` must check external side effects, body replayability, idempotency keys, If-Match conditions, and route policies.
 
-### 12.2. Request body có thể tái gửi không?
+### 12.2. Is the Request Body Replayable?
 
-Một số HTTP client dùng body từ stream **chỉ đọc được một lần**. Dù method là PUT, nếu retry gửi body đã bị tiêu thụ hoặc khác byte, đây **không còn là cùng request**. Đảm bảo body publisher/stream có thể tạo lại cùng representation hoặc dùng buffer an toàn trong giới hạn bộ nhớ và kích thước.
+Some HTTP clients use **single-read** body streams. Even with PUT, if a retry sends an exhausted stream or altered bytes, it is **no longer the same request**. Ensure body publishers/streams can regenerate the exact same representation or buffer safely within memory/size limits.
 
-Với upload lớn, PUT có thể truyền dữ liệu hàng trăm MB; retry từ đầu có thể gây chi phí cao hoặc vượt deadline. Cân nhắc resumable upload/resource phần, checksum, ETag và giao thức hoàn tất upload phù hợp với dịch vụ, không dựa vào một retry mặc định.
+For large uploads, PUT may transfer hundreds of MBs; retrying from scratch can be costly or exceed deadlines. Consider resumable uploads/part resources, checksums, ETags, and service-appropriate upload protocols rather than a default full retry.
 
-### 12.3. Đừng coi 412 sau timeout là lỗi mạng tạm thời
+### 12.3. Do Not Treat 412 After a Timeout as a Transient Network Error
 
-Nếu một PUT đầu tiên đã áp dụng thành công nhưng response bị mất, retry với **cùng If-Match cũ** có thể nhận 412. Client không nên retry liên tiếp 412. Thay vào đó:
+If the initial PUT succeeded but the response was lost, retrying with the **same stale If-Match** can return 412. Clients must not repeatedly retry 412. Instead:
 
 ~~~text
-PUT với If-Match v7 -> timeout
-PUT retry cùng If-Match v7 -> 412
-GET lại resource -> thấy trạng thái đã mong muốn ở v8
-=> Có thể xác nhận trạng thái hiện tại đạt mục tiêu.
-=> Nếu nghiệp vụ có effect ngoài (thanh toán, email), kiểm tra theo operation ID.
+PUT with If-Match v7 -> timeout
+Retry PUT with same If-Match v7 -> 412
+Re-GET resource -> observes desired state at v8
+=> Can verify current state matches target.
+=> If business logic has external effects (payment, email), verify by operation ID.
 ~~~
 
-Nếu GET lại thấy trạng thái **khác** mong muốn, cần hiển thị conflict/gộp thay đổi hoặc hỏi người dùng. Không tự ghi đè bản mới để “buộc PUT thành công”.
+If re-GET shows state **different** from desired, surface the conflict, merge changes, or prompt the user. Never overwrite the newer version to "force PUT to succeed".
 
-### 12.4. Retry-After là chỉ dẫn, không phải bảo đảm
+### 12.4. Retry-After Is a Hint, Not a Guarantee
 
-Server có thể gửi:
+The server may send:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -1068,24 +1068,24 @@ Retry-After: 30
 Cache-Control: no-store
 ~~~
 
-hoặc Retry-After dưới dạng HTTP-date. Nếu client chỉ còn **5 giây** trong deadline, không hợp lý để chờ 30 giây và giữ giao diện treo. Có thể kết thúc luồng đồng bộ và cung cấp cách kiểm tra lại/trạng thái chờ. Thời gian retry được chọn phải nằm trong **ngân sách tổng**, không cộng timeout vô hạn qua nhiều tầng.
+or Retry-After as an HTTP-date. If the client only has **5 seconds** left in its deadline, waiting 30 seconds and hanging the UI makes no sense. End the synchronous flow and provide status checking or a queued state. Chosen retry waits must fit within the **overall budget**, never summing unbounded timeouts across layers.
 
-### 12.5. Lưu ý về retry tại gateway và SDK
+### 12.5. Notes on Gateway and SDK Retries
 
-Một SDK có thể thử lại PUT khi mất kết nối. API gateway cũng có thể thử lại kết nối tới target mới, còn backend HTTP client lại tự retry ERP. Nếu không biết có bao nhiêu tầng retry:
+An SDK might retry PUT on connection drops. The API gateway might also retry against a new target, while a backend HTTP client retries ERP calls. Without knowing how many layers retry:
 
-- Một lần người dùng bấm nút có thể tạo nhiều attempt.
-- Hệ thống quá tải có thể chịu thêm retry storm.
-- Log từ nhiều tầng làm khó phân biệt request gốc và các lần phát lại.
-- Thao tác không thực sự idempotent ở downstream có thể bị nhân đôi.
+- One user click can trigger a cascade of attempts.
+- Overloaded systems can suffer retry storms.
+- Multi-layer logs make it hard to distinguish the original request from replays.
+- Non-idempotent downstream operations can get duplicated.
 
-Nên chọn **một hoặc một số tầng được kiểm soát** chịu trách nhiệm retry, có chung deadline/trace metadata và kiểm thử số attempt tối đa.
+Designate **one or a small number of controlled layers** as retry owners, sharing deadlines/trace metadata and testing maximum total attempts.
 
-## 13. OpenAPI: ghi rõ method, điều kiện và phản hồi khi retry
+## 13. OpenAPI: Documenting Methods, Preconditions, and Retry Responses
 
-OpenAPI giúp SDK biết method và schema, nhưng **không tự chứng minh backend idempotent**. Hãy tài liệu hóa If-Match, ETag, response 412/428 và hành vi khi resource không còn.
+OpenAPI tells SDKs the methods and schemas, yet **cannot by itself prove the backend is idempotent**. Document If-Match, ETag, 412/428 responses, and behavior when resources no longer exist.
 
-Ví dụ OpenAPI 3.0.3 rút gọn:
+Condensed OpenAPI 3.0.3 example:
 
 ~~~yaml
 openapi: 3.0.3
@@ -1187,66 +1187,66 @@ components:
               format: int64
 ~~~
 
-Trong API thật cần mô tả thêm **security schemes**, 400/401/403, lỗi Problem Details, giới hạn trường, quy tắc lưu dữ liệu và mapping authorization. Với 204, **không** khai báo response content. Đối với GET có dữ liệu riêng, tài liệu hóa Cache-Control phù hợp; **ETag không ngầm cho phép shared cache**.
+Real APIs must also document **security schemes**, 400/401/403, Problem Details errors, field constraints, storage rules, and authorization mappings. For 204, **never** declare response content. For GETs carrying private data, document appropriate Cache-Control; **ETag does not implicitly authorize shared caching**.
 
-### 13.1. Tài liệu idempotency phải có ví dụ retry
+### 13.1. Idempotency Documentation Must Include Retry Examples
 
-Đừng chỉ viết mô tả “PUT is idempotent” rồi kết thúc. Nên công bố:
+Do not merely write "PUT is idempotent" and stop. Publish:
 
-- PUT thay thế trường nào, trường nào server quản lý?
-- Cùng body nhưng If-Match cũ sẽ trả mã gì sau lần ghi thành công?
-- Response mất sau commit thì client tra cứu bằng cách nào?
-- DELETE lần hai trả 204 hay 404/410 theo hợp đồng?
-- Cần giữ Idempotency-Key cho operation nào dù method là PUT/DELETE?
-- Có các action/cascade/worker nào cần dedupe hoặc đối soát?
-- Có giới hạn retry, Retry-After hoặc rate limit theo chính sách nhà cung cấp không?
+- Which fields PUT replaces and which are server-managed?
+- What code is returned for the same body with a stale `If-Match` after a successful write?
+- How does a client look up state if the response is lost after commit?
+- Does a second DELETE return 204 or 404/410 per contract?
+- Which operations require an `Idempotency-Key` even when using PUT/DELETE?
+- Which downstream actions/cascades/workers need deduplication or reconciliation?
+- Are there retry limits, `Retry-After` headers, or provider-imposed rate limits?
 
-Khi các câu trả lời này rõ ràng, client mới có đủ thông tin để thực hiện retry **theo nghiệp vụ**, không chỉ theo tên phương thức.
+Only when these answers are clear can clients retry **according to business semantics**, rather than blindly by method name.
 
-## 14. Kiểm thử: chứng minh idempotent effect, không chỉ đếm status code
+## 14. Testing: Proving Idempotent Effects, Not Just Counting Status Codes
 
-Kiểm thử hiệu quả nhất cần so sánh **trạng thái và hiệu ứng sau một lần** với **trạng thái/hiệu ứng sau nhiều lần của cùng logical request**. Đừng chỉ assert “response thứ hai cũng là 204” rồi tuyên bố đạt idempotency.
+Effective tests compare **state and effects after one call** against **state and effects after multiple calls of the same logical request**. Never assert only "the second response is also 204" and declare idempotency proven.
 
-### 14.1. Ma trận kiểm thử đề xuất
+### 14.1. Recommended Test Matrix
 
-| Kịch bản | Thực hiện | Bằng chứng mong đợi |
+| Scenario | Execution | Expected Evidence |
 |---|---|---|
-| **GET lặp** | GET resource 10 lần | Không có thao tác nghiệp vụ ghi do GET; response có thể khác do cập nhật ngoài |
-| **GET qua crawler/prefetch** | Crawler theo link GET tới resource | Không tạo đơn, trừ tồn hoặc gửi email |
-| **GET conditional** | GET với If-None-Match đúng | Có thể 304 không có body, không thay đổi dữ liệu |
-| **PUT lặp vô điều kiện** | PUT cùng target/body hai lần với API cho phép | Trạng thái mong muốn cuối tương đương một lần; side effect không nhân đôi |
-| **PUT tạo mới** | PUT cùng URI/body hai lần, server cho phép tạo | Có thể 201 rồi 200/204; chỉ một resource logic |
-| **PUT stale If-Match** | Client B cập nhật sau khi A GET; A gửi version cũ | 412, không ghi đè cập nhật của B |
-| **PUT timeout sau commit** | Mô phỏng response bị mất sau DB commit rồi retry cùng If-Match | Lần retry có thể 412; GET đối soát đúng; không tạo hiệu ứng ngoài trùng |
-| **DELETE lặp** | DELETE cùng target nhiều lần | Resource không còn; lần sau có thể 404/410/204 theo contract |
-| **DELETE stale If-Match** | Resource đổi version trước khi DELETE | 412; resource không bị xóa nhầm |
-| **Thiếu precondition** | PUT/DELETE không If-Match khi policy yêu cầu | 428, không thay đổi resource |
-| **Dữ liệu sai** | PUT payload không hợp lệ | 400/422 theo hợp đồng, không ghi thay đổi một phần |
-| **Authorization** | GET/PUT/DELETE resource của tenant khác | Không lộ dữ liệu hoặc cho phép thay đổi; không dùng cache chia sẻ sai |
-| **Side effect duplicate** | Retry PUT/DELETE sau khi event đã commit | Không tạo nhiều refund/email nghiệp vụ cho cùng transition |
-| **Outbox replay** | Publisher gửi lại cùng eventId | Consumer không nhân đôi tác dụng |
-| **ERP/PSP timeout** | Upstream hoàn tất nhưng ack bị mất | Query/đối soát theo operation ID; không tạo giao dịch trùng |
-| **Retry storm** | Nhiều client retry khi 503 | Backoff/jitter/rate limit không làm hệ thống sập thêm |
-| **Concurrent PUT** | Nhiều client ghi với cùng version | Tối đa một update thành công ở phiên bản đó; các bên còn lại xử lý conflict |
+| **Repeated GET** | GET resource 10 times | No business write triggered by GET; responses may vary with external updates |
+| **GET via crawler/prefetch** | Crawler follows GET link to resource | Does not create orders, deduct inventory, or send emails |
+| **Conditional GET** | GET with matching If-None-Match | May return 304 with no body; mutates no data |
+| **Unconditional repeated PUT** | PUT same target/body twice where permitted | Final desired state equals one call; side effects not duplicated |
+| **PUT creation** | PUT same URI/body twice when server permits creation | May return 201 then 200/204; only one logical resource |
+| **PUT stale If-Match** | Client B updates after A's GET; A sends stale version | 412; B's update is not overwritten |
+| **PUT timeout after commit** | Drop response after DB commit, then retry with same If-Match | Retry may get 412; GET reconciles properly; no duplicate external effects |
+| **Repeated DELETE** | DELETE same target multiple times | Resource absent; subsequent calls return 404/410/204 per contract |
+| **DELETE stale If-Match** | Resource version advances before DELETE | 412; resource is not wrongly deleted |
+| **Missing precondition** | PUT/DELETE without If-Match when required by policy | 428; resource untouched |
+| **Invalid data** | Invalid PUT payload | 400/422 per contract; no partial write |
+| **Authorization** | GET/PUT/DELETE another tenant's resource | No data leak or mutation allowed; no improper shared caching |
+| **Duplicate side effects** | Retry PUT/DELETE after event committed | Does not trigger multiple refunds/emails for the same transition |
+| **Outbox replay** | Publisher resends same eventId | Consumer does not duplicate effect |
+| **ERP/PSP timeout** | Upstream completes but ACK lost | Query/reconcile by operation ID; no duplicate transaction |
+| **Retry storm** | Many clients retry on 503 | Backoff/jitter/rate limits prevent collapsing the system further |
+| **Concurrent PUT** | Multiple clients write with the same version | At most one update succeeds at that version; others handle conflict |
 
-Các trường hợp trên cần được chạy trên **môi trường có dữ liệu test kiểm soát**, có thể dùng stub/fault injection cho gateway, queue và PSP. Không giả định đơn vị test của controller đã chứng minh transaction/database/cross-service effects.
+Run these cases in a **controlled test environment**, using stubs/fault injection for gateways, queues, and PSPs. Never assume controller unit tests prove transaction, database, or cross-service effects.
 
-### 14.2. Cách kiểm chứng “cùng hiệu ứng”
+### 14.2. How to Verify "Same Effect"
 
-Định nghĩa những điều cần đo:
+Define what to measure:
 
-- **Resource state:** giá trị field và trạng thái xóa sau mỗi attempt.
-- **Entity count:** số profile/order/job thực sự được tạo; không tăng ngoài yêu cầu.
-- **Business events:** số transition event duy nhất, không phải tổng số event delivery.
-- **External transaction:** số payment/refund đã được PSP xác nhận, không chỉ số HTTP call.
-- **Audit/observability:** phân biệt **attempt count** và **logical operation count**.
-- **Concurrency:** không có lost update khi If-Match được áp dụng nguyên tử.
+- **Resource state:** field values and deletion status after each attempt.
+- **Entity count:** actual profiles/orders/jobs created; no unexpected growth.
+- **Business events:** unique transition events, not total event deliveries.
+- **External transactions:** payments/refunds confirmed by the PSP, not just HTTP call count.
+- **Audit/observability:** separate **attempt count** from **logical operation count**.
+- **Concurrency:** zero lost updates when If-Match is enforced atomically.
 
-Một hệ thống có thể ghi **3 access logs** cho 3 lần retry và vẫn idempotent; nhưng nếu cũng tạo **3 refund transactions**, nó không còn an toàn về hiệu ứng nghiệp vụ.
+A system can record **3 access logs** for 3 retries and remain idempotent; if it also creates **3 refund transactions**, it is no longer safe in business effect.
 
-### 14.3. Ví dụ kiểm tra HTTP contract bằng MockMvc
+### 14.3. Checking the HTTP Contract with MockMvc
 
-Giả sử ứng dụng đã có **ProfilesController**, ProfilesService triển khai đúng điều kiện If-Match và fixture profile **u-17** cho người dùng test:
+Assuming the application has `ProfilesController`, a `ProfilesService` enforcing `If-Match`, and a fixture profile `u-17` for the test user:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -1290,15 +1290,15 @@ class ProfileHttpSemanticsTest {
 }
 ~~~
 
-Đây là **mẫu tích hợp** chứ chưa phải bộ test độc lập có thể chạy: cần cấu hình security/principal, fixture, database giả lập hoặc service bean phù hợp. Tình huống PUT/DELETE lặp, lost update, timeout sau commit và event dedupe phải có **test giao dịch** và **fault injection** riêng.
+This is an **integration template**, not a standalone runnable test suite: it requires security/principal configuration, fixtures, an in-memory/test database, or suitable service beans. Repeated PUT/DELETE, lost updates, post-commit timeouts, and event deduplication require dedicated **transactional tests** and **fault injection**.
 
-Nếu Spring Security hoặc một filter trả 401/403 trước khi request tới controller, test phải cấu hình principal hợp lệ để kiểm thử nhánh 428. Không sửa test bằng cách tắt mọi authorization rồi tưởng rằng logic production đã được chứng minh.
+If Spring Security or a filter returns 401/403 before reaching the controller, configure a valid principal in the test to exercise the 428 branch. Never disable all authorization in tests and assume production logic is proven.
 
-### 14.4. Kiểm thử concurrency với hai client
+### 14.4. Concurrency Testing with Two Clients
 
 ~~~text
 Arrange:
-  Resource profile/u-17 có ETag "profile-v7"
+  Resource profile/u-17 has ETag "profile-v7"
 
 Client A:
   GET -> v7
@@ -1310,42 +1310,42 @@ Concurrent actions:
   B PUT If-Match: v7 -> displayName: "Binh"
 
 Assert:
-  Chỉ một thao tác chuyển trạng thái từ v7 thành v8.
-  Thao tác kia bị từ chối bằng 412 theo hợp đồng.
-  Resource cuối có dữ liệu của thao tác đã thắng.
-  Không có hai business events độc lập với cùng version v7.
+  Only one operation transitions state from v7 to v8.
+  The other operation is rejected with 412 per contract.
+  Final resource holds the winning operation's data.
+  No two independent business events exist for version v7.
 ~~~
 
-Nếu server dùng **SELECT version rồi UPDATE không có điều kiện** và thiếu cơ chế khóa đúng, cả hai request có thể cùng thấy v7 rồi ghi đè. Test concurrency phải phát hiện race đó; unit test tuần tự thường không tìm ra.
+If the server uses **SELECT version then unconditional UPDATE** without proper locking, both requests may read v7 and overwrite each other. Concurrency tests must catch that race; sequential unit tests rarely find it.
 
-### 14.5. Kiểm thử mất response sau commit
+### 14.5. Testing Lost Response After Commit
 
-Một bài kiểm thử có giá trị cao:
+A high-value test:
 
-1. Client gửi PUT có request ID/If-Match.
-2. Test proxy cho request đi qua, server commit thành công, sau đó **cố ý cắt response**.
-3. Client chỉ quan sát timeout, không được “nhìn lén” trạng thái DB trước khi quyết định.
-4. Client retry theo policy, có thể nhận 412.
-5. Client GET resource để xác minh trạng thái, rồi kiểm tra số event/email/refund liên quan.
-6. Assert **không có hiệu ứng nghiệp vụ nhân đôi**, và outcome chưa rõ đã có cách đối soát.
+1. Client sends PUT with a request ID/`If-Match`.
+2. Test proxy lets the request through; server commits successfully, then **intentionally drops the response**.
+3. Client observes only a timeout and cannot "peek" at DB state before deciding.
+4. Client retries per policy and may receive 412.
+5. Client GETs the resource to verify state, then checks counts of related events/emails/refunds.
+6. Assert **no duplicate business effects**, and that unknown outcomes have a clear reconciliation path.
 
-Lưu ý: không mô phỏng tình huống này bằng cách cho controller ném exception **trước** transaction; như vậy chưa thử được rủi ro khó nhất là **commit rồi mất response**.
+Note: do not simulate this by having the controller throw an exception **before** the transaction; that fails to exercise the hardest risk window: **commit followed by lost response**.
 
-### 14.6. Kiểm thử với gateway và service mesh
+### 14.6. Testing with Gateways and Service Meshes
 
-HTTP client trực tiếp vào Spring có thể chỉ gửi một request, còn gateway có thể retry vì reset hoặc 502/503. Cần đo:
+A direct HTTP client calling Spring may send one request, whereas a gateway might retry on resets or 502/503. Measure:
 
-- **Số attempt ở từng hop** cho cùng operation ID.
-- Retry có giữ nguyên method, URI, body, If-Match và idempotency metadata không.
-- Có tầng nào bỏ If-Match, đổi request body, tự retry POST không an toàn hoặc phát lại stream lỗi không.
-- Các endpoint ghi có đi qua cache/proxy khác biệt giữa staging và production không.
-- Tổng deadline và retry budget có được tôn trọng khi nhiều thành phần cùng thất bại không.
+- **Attempt count at each hop** for the same operation ID.
+- Whether retries preserve method, URI, body, `If-Match`, and idempotency metadata.
+- Whether any layer strips `If-Match`, mutates the request body, automatically retries unsafe POSTs, or replays broken streams.
+- Whether write endpoints pass through different caches/proxies between staging and production.
+- Whether overall deadlines and retry budgets hold when multiple components fail together.
 
-Một trace tốt có **logical operation ID** để nhóm request thuộc cùng ý định và **attempt ID** riêng cho từng lần truyền. Không gắn orderId/userId trực tiếp vào metric labels có cardinality cao.
+A good trace carries a **logical operation ID** to group attempts of one intent and a separate **attempt ID** per transmission. Never put raw `orderId`/`userId` into high-cardinality metric labels.
 
-## 15. Bài tập tình huống: giỏ hàng, hồ sơ và hoàn tiền
+## 15. Case Exercise: Cart, Profile, and Refund
 
-Một doanh nghiệp có bốn endpoint đang được đề xuất:
+An enterprise proposes four endpoints:
 
 ~~~text
 A. GET    /v1/loyalty-points/u-17/add?points=5
@@ -1353,174 +1353,174 @@ B. PUT    /v1/profiles/u-17
           Body: {"displayName":"An","preferredLocale":"vi"}
 C. DELETE /v1/carts/cart-42/items/item-7
 D. DELETE /v1/orders/o-918
-          Side effect: hoàn toàn bộ số tiền cho đơn
+          Side effect: refund full order amount
 ~~~
 
-Client mobile có mạng không ổn định; gateway có thể timeout sau 10 giây, trong khi database hoặc PSP tiếp tục xử lý. Hai nhân viên đôi khi chỉnh cùng một profile.
+Mobile clients operate on flaky networks; the gateway may time out after 10 seconds while the database or PSP continues processing. Two staff members occasionally edit the same profile.
 
-### 15.1. Câu hỏi cần trả lời
+### 15.1. Questions to Answer
 
-1. Endpoint **A** vi phạm ngữ nghĩa nào? Vì sao crawler, prefetch hoặc retry GET có thể làm tăng điểm ngoài dự kiến?
-2. Endpoint **B** có ý định idempotent không? Nếu hai người sửa profile cùng lúc, PUT một mình đã chống mất cập nhật chưa?
-3. Endpoint **C** có thể trả **204 lần đầu, 404 lần sau** mà vẫn idempotent không? Nếu DELETE gửi notification, phải xử lý gì?
-4. Endpoint **D** có bảo đảm chỉ hoàn tiền một lần chỉ vì dùng DELETE không? Hãy đề xuất resource/hợp đồng khác.
-5. Nếu B trả 204 nhưng response bị mất, client retry với **If-Match phiên bản cũ** và nhận 412, client nên làm gì?
-6. Với D, PSP đã hoàn tiền nhưng API timeout. Client được phép gửi lại một refund request với key mới không?
-7. Hãy đề xuất ba metric phân biệt **request attempts**, **logical operations** và **successful refunds**.
-8. Hãy viết tối thiểu sáu test để chứng minh hiệu ứng của A–D khi có retry hoặc cạnh tranh.
+1. Which semantics does endpoint **A** violate? Why can crawlers, prefetchers, or GET retries inflate points unexpectedly?
+2. Is endpoint **B** idempotent in intent? If two editors modify the profile concurrently, does PUT alone prevent lost updates?
+3. Can endpoint **C** return **204 first and 404 second** while remaining idempotent? If DELETE sends a notification, what must be handled?
+4. Does endpoint **D** guarantee refunding only once merely by using DELETE? Propose a better resource/contract.
+5. If B returns 204 but the response is lost, and the client retries with a **stale If-Match** getting 412, what should the client do?
+6. For D, the PSP completed the refund, yet the API timed out. Is the client allowed to send a new refund request with a new key?
+7. Propose three metrics distinguishing **request attempts**, **logical operations**, and **successful refunds**.
+8. Write at least six tests proving the effects of A–D under retries or concurrency.
 
-### 15.2. Gợi ý lời giải
+### 15.2. Suggested Solutions
 
-**A — không phù hợp GET:** API dùng GET để **cộng điểm**, tức client yêu cầu thay đổi trạng thái. Điều này trái với **safe semantics**; gọi hai lần cũng có hiệu ứng cộng hai lần nên không idempotent. Nên mô hình hóa **POST /v1/loyalty-adjustments** hoặc resource transaction với adjustmentId/idempotency key, xác thực quyền và kiểm soát trùng.
+**A — inappropriate GET:** The API uses GET to **add points**, meaning the client requests a state change. This violates **safe semantics**; calling it twice also adds points twice, so it is non-idempotent. Model **POST /v1/loyalty-adjustments** or a transaction resource with `adjustmentId`/idempotency key, authorization, and duplicate protection.
 
-**B — PUT đặt trạng thái:** nếu server xem payload là representation thay thế các field có thể ghi, cùng PUT có hiệu ứng dự kiến như một lần. Nhưng hai client vẫn có thể ghi đè. Trả ETag khi GET; yêu cầu **If-Match** khi PUT; so version nguyên tử trong transaction; khi stale trả **412**.
+**B — state-setting PUT:** if the server treats the payload as replacing writable fields, repeating the same PUT has the same intended effect as one call. Still, two clients can overwrite each other. Return ETag on GET; require **If-Match** on PUT; compare version atomically in a transaction; return **412** when stale.
 
-**C — DELETE resource:** lần đầu 204 và lần sau 404/410 theo contract **không vi phạm idempotency**; item vẫn không có trong cart. Nếu event **ItemRemoved** chỉ nên phát một lần, tạo event khi có transition thực và consumer dedupe. Access log có thể ghi nhiều attempt.
+**C — DELETE resource:** 204 on the first call and 404/410 on the second per contract **does not violate idempotency**; the item remains absent from the cart. If `ItemRemoved` must be emitted once, emit on real transitions and deduplicate in consumers. Access logs may record multiple attempts.
 
-**D — hoàn tiền không tự an toàn:** DELETE resource đơn hàng có thể được lặp, nhưng **refund** là một side effect tài chính độc lập. Nên dùng **POST /v1/refund-requests** tạo một refund operation có ID, trạng thái, số tiền, idempotency key, unique business constraint và query status; client không tạo key mới chỉ vì response mất.
+**D — refund is not automatically safe:** DELETE on the order resource can be repeated, yet **refund** is an independent financial side effect. Use **POST /v1/refund-requests** creating a refund operation with an ID, state, amount, idempotency key, unique business constraint, and status query; clients must never generate a new key just because a response was lost.
 
-**B retry với If-Match cũ:** 412 có thể xảy ra vì PUT đầu đã thành công hoặc actor khác ghi. Client GET để đối soát trạng thái và ETag, không bỏ điều kiện để “ép” cập nhật. Nếu có workflow phụ phải theo dõi operation ID.
+**B retrying with stale If-Match:** 412 may occur because the initial PUT succeeded or because another actor wrote. The client GETs to reconcile state and ETag, never dropping the precondition to "force" an update. Any secondary workflow must be tracked via an operation ID.
 
-**PSP timeout:** kiểm tra transaction/refund ID qua PSP hoặc hệ thống đối soát; dùng lại key đã thống nhất nếu PSP hỗ trợ retry, không gửi một refund mới với key mới khi chưa biết kết quả cũ.
+**PSP timeout:** query the transaction/refund ID via the PSP or reconciliation system; reuse the agreed key if the PSP supports safe retries—never submit a new refund with a new key when the old outcome is unknown.
 
-**Metric gợi ý:** tổng HTTP request attempts theo route/method/status, tổng logical operations theo operation ID và tổng unique refund transactions được PSP xác nhận/đối soát. Tránh dùng các chuỗi dữ liệu cá nhân làm metric label.
+**Suggested metrics:** total HTTP request attempts by route/method/status, total logical operations by operation ID, and total unique refund transactions confirmed/reconciled by the PSP. Avoid placing personal data strings into metric labels.
 
-### 15.3. Thử thay đổi một giả định
+### 15.3. Changing an Assumption
 
-Giả sử endpoint B cập nhật profile và mỗi lần PUT cũng gửi một email “Hồ sơ vừa thay đổi”. Khi client retry sau timeout, profile vẫn giống như ý định ban đầu, nhưng email bị gửi hai lần. Hãy phân tích:
+Suppose endpoint B updates the profile and every PUT also sends a "Profile updated" email. When the client retries after a timeout, the profile still matches the original intent, yet two emails are sent. Analyze:
 
-- Đây là lỗi ở **ngữ nghĩa resource**, **side effect nghiệp vụ** hay cả hai?
-- Có thể kiểm tra **đã thay đổi thực sự** rồi phát email một lần không?
-- Nếu event qua queue có thể phát lại, cần consumer dedupe theo khóa nào?
-- Nếu email provider không có API idempotency, nhóm phải chấp nhận mức duplicate nào và dùng quy trình gì để giảm rủi ro?
+- Is this a flaw in **resource semantics**, **business side effects**, or both?
+- Can you check for **actual state change** and send the email once?
+- If the event passes through a queue that may redeliver, what key should the consumer deduplicate on?
+- If the email provider has no idempotent API, what duplication tolerance must the team accept and what process mitigates risk?
 
-Trọng tâm không phải thay PUT bằng POST ngay lập tức, mà là **xác định logical operation và những hiệu ứng phải ổn định khi retry**.
+The goal is not mechanically swapping PUT for POST, but **identifying the logical operation and which effects must remain stable across retries**.
 
-## 16. Các nhầm lẫn và anti-pattern thường gặp
+## 16. Common Misconceptions and Anti-Patterns
 
-### 16.1. “Idempotent nghĩa là response phải giống hệt nhau”
+### 16.1. "Idempotent Means Responses Must Be Identical"
 
-**Sai:** PUT tạo resource có thể trả 201 lần đầu và 204 lần sau; DELETE có thể trả 204 rồi 404. GET có thể trả 200 rồi 404 vì một actor khác đã xóa resource.
+**Wrong:** A resource-creating PUT may return 201 first and 204 later; DELETE may return 204 then 404. GET may return 200 then 404 because another actor deleted the resource.
 
-**Đúng:** so sánh **hiệu ứng dự kiến** của nhiều lần thực thi cùng request với một lần, không chỉ so sánh status/body.
+**Right:** Compare the **intended effect** of multiple executions of the same request against one execution, not just status/body bytes.
 
-### 16.2. “GET không được ghi bất cứ byte nào vào server”
+### 16.2. "GET Must Not Write Any Byte on the Server"
 
-**Sai:** server có thể ghi access log, metric và các quan sát phụ trợ khi GET. Nhưng GET không được dùng để yêu cầu chuyển trạng thái nghiệp vụ mà client phải chịu trách nhiệm.
+**Wrong:** Servers may record access logs, metrics, and auxiliary telemetry on GET. However, GET must not be used to request business state transitions for which the client is responsible.
 
-**Đúng:** giữ GET **safe về ý định của client**; các tác dụng phụ không mong muốn như thu tiền, hủy đơn, tăng điểm có giá trị nghiệp vụ không được kích hoạt chỉ do đọc.
+**Right:** Keep GET **safe with respect to client intent**; unintended side effects such as charging, cancelling orders, or awarding business points must never trigger merely from reading.
 
-### 16.3. “PUT luôn có hiệu ứng exactly once”
+### 16.3. "PUT Always Has an Exactly-Once Effect"
 
-**Sai:** có thể có nhiều lần gọi service, retry HTTP, nhiều log, worker message trùng hoặc side effect phát lại. PUT chỉ có ngữ nghĩa **idempotent về hiệu ứng dự kiến**.
+**Wrong:** There may be multiple service invocations, HTTP retries, multiple log entries, duplicate worker messages, or replayed side effects. PUT only carries **idempotent intended-effect** semantics.
 
-**Đúng:** thiết kế outbox, dedupe, transaction, business ID và reconciliation phù hợp khi cần bảo đảm ở ranh giới ngoài HTTP.
+**Right:** Design outboxes, dedupe, transactions, business IDs, and reconciliation when guarantees are needed across non-HTTP boundaries.
 
-### 16.4. “DELETE lần hai trả 404 là sai idempotency”
+### 16.4. "DELETE Returning 404 the Second Time Breaks Idempotency"
 
-**Sai:** sau lần xóa đầu, resource không tồn tại; trả 404 ở lần sau vẫn có cùng hiệu ứng cuối.
+**Wrong:** After the first deletion, the resource no longer exists; returning 404 on retry still yields the same final effect.
 
-**Đúng:** tài liệu hóa policy response và hướng dẫn client về cách xác minh resource đã xóa, đặc biệt nếu request trước đó timeout.
+**Right:** Document the response policy and guide clients on how to verify deletion, especially if the prior request timed out.
 
-### 16.5. “Có If-Match thì retry sẽ luôn thành công”
+### 16.5. "With If-Match, Retries Will Always Succeed"
 
-**Sai:** sau PUT đầu tiên, ETag cũ không còn khớp, nên lần retry có thể trả 412 ngay cả khi lần đầu đã commit.
+**Wrong:** After the first PUT succeeds, the old ETag no longer matches, so a retry can return 412 even though the first attempt committed.
 
-**Đúng:** If-Match bảo vệ **cập nhật cạnh tranh**, còn retry sau timeout cần **đối soát trạng thái** hoặc operation ID khi kết quả có side effect khác.
+**Right:** `If-Match` guards against **concurrent updates**, while retrying after a timeout requires **state reconciliation** or an operation ID when other side effects are involved.
 
-### 16.6. “Nếu API dùng PUT, cứ bỏ If-Match để tránh 412”
+### 16.6. "If Using PUT, Just Drop If-Match to Avoid 412"
 
-**Sai:** bỏ precondition có thể ghi đè thay đổi của người khác. Một retry xảy ra sau khi client B đã sửa resource sẽ biến “idempotent về một request” thành **lost update** trong workflow thực tế.
+**Wrong:** Dropping preconditions allows overwriting others' changes. A retry occurring after Client B modified the resource turns "idempotent for one request" into a **lost update** in real workflows.
 
-**Đúng:** GET lại và giải quyết xung đột; chỉ đưa ra quyết định cập nhật mới khi có căn cứ nghiệp vụ.
+**Right:** Re-GET and resolve conflicts; issue a new update only with proper business justification.
 
-### 16.7. “Gateway timeout nghĩa là server không làm gì”
+### 16.7. "Gateway Timeout Means the Server Did Nothing"
 
-**Sai:** backend có thể commit trước/sau khi gateway trả 504. Với PSP, tiền có thể đã được xử lý dù client nhận lỗi.
+**Wrong:** The backend may commit before or after the gateway returns 504. With a PSP, funds may already be processed even though the client sees an error.
 
-**Đúng:** xem kết quả là **chưa xác định** cho đến khi có bằng chứng từ trạng thái resource, transaction log và hệ thống phụ thuộc.
+**Right:** Treat the outcome as **undetermined** until corroborated by resource state, transaction logs, and dependent systems.
 
-### 16.8. “Đọc được mã 5xx là đủ để retry”
+### 16.8. "Seeing a 5xx Code Is Enough to Retry"
 
-**Sai:** 500 có thể do bug không phục hồi bằng retry; 503 do quá tải có thể xấu hơn nếu nhiều client retry ngay; 409/412 cần xử lý xung đột.
+**Wrong:** 500 may stem from a bug that retries cannot cure; 503 from overload worsens if every client retries immediately; 409/412 require conflict resolution.
 
-**Đúng:** kết hợp **method semantics + operation contract + lỗi cụ thể + deadline + retry budget**, có backoff/jitter và tôn trọng Retry-After.
+**Right:** Combine **method semantics + operation contract + specific error + deadline + retry budget**, using backoff/jitter and honoring `Retry-After`.
 
-### 16.9. “@PutMapping/@DeleteMapping tự bảo đảm tính đúng”
+### 16.9. "`@PutMapping`/`@DeleteMapping` Automatically Guarantee Correctness"
 
-**Sai:** Spring chỉ ánh xạ request vào handler; code trong handler/service vẫn có thể cộng dồn, gửi email mỗi lần, ghi DB không nguyên tử hoặc không kiểm tra quyền.
+**Wrong:** Spring only routes requests to handlers; handler/service code can still increment counters, email on every call, write non-atomically, or omit authorization checks.
 
-**Đúng:** kiểm thử trạng thái và side effect trong điều kiện nhiều request song song, timeout và retry xuyên gateway.
+**Right:** Test state and side effects under concurrent requests, timeouts, and gateway retries.
 
-### 16.10. “Một idempotency key trong RAM là đủ”
+### 16.10. "An In-Memory Idempotency Key Is Enough"
 
-**Sai:** process restart, scale sang instance khác hoặc cache hết hạn có thể làm mất thông tin về logical operation đã xử lý.
+**Wrong:** Process restarts, scaling across instances, or cache eviction can erase knowledge of already-processed logical operations.
 
-**Đúng:** dùng cơ chế bền vững, khóa duy nhất được enforce, transaction/unique constraint và quy trình đối soát với external system; TTL là phần của hợp đồng.
+**Right:** Use durable storage, enforced unique keys, transactions/unique constraints, and external-system reconciliation; TTL is part of the contract.
 
-### 16.11. “PUT chỉ là POST đổi tên”
+### 16.11. "PUT Is Just a Renamed POST"
 
-**Sai:** PUT có ngữ nghĩa liên quan **target resource** và representation được đặt vào trạng thái mới, còn POST yêu cầu target xử lý representation theo semantics riêng. Một lệnh tăng counter hoặc tạo nhiều job không tự thành idempotent chỉ vì dùng PUT.
+**Wrong:** PUT semantics concern the **target resource** and setting its representation to a new state, whereas POST asks the target to process a representation under its own semantics. Incrementing a counter or spawning multiple jobs does not become idempotent merely by using PUT.
 
-**Đúng:** chọn method theo ý định và mô hình resource. Nếu action không phải đặt/xóa trạng thái resource, hãy cân nhắc POST với cơ chế chống trùng.
+**Right:** Choose methods by intent and resource model. If an action does not replace or delete resource state, consider POST with deduplication.
 
-### 16.12. “Client có thể retry body stream bất kỳ”
+### 16.12. "Clients Can Retry Any Body Stream"
 
-**Sai:** request body có thể là stream không phát lại được, hoặc một lần retry tạo payload khác do timestamp/nonce thay đổi. Khi đó không còn là cùng request để áp dụng suy luận idempotency.
+**Wrong:** A request body may be a non-replayable stream, or a retry might regenerate a different payload due to changing timestamps/nonces. It is then no longer the same request for idempotency reasoning.
 
-**Đúng:** bảo đảm representation cần retry có thể tái tạo ổn định, hoặc dùng protocol upload/job phù hợp.
+**Right:** Ensure retryable representations are deterministically replayable, or use an appropriate upload/job protocol.
 
-## 17. Checklist thiết kế REST API có retry an toàn
+## 17. Checklist for Designing Retry-Safe REST APIs
 
-- [ ] Method phản ánh đúng **ý định resource**: GET đọc, PUT đặt/thay thế trạng thái, DELETE loại bỏ target.
-- [ ] Đã phân biệt **safe**, **idempotent**, **cacheable** và **exactly-once** trong tài liệu kiến trúc.
-- [ ] GET/HEAD không có side effect nghiệp vụ làm thay đổi trạng thái do hành động đọc.
-- [ ] PUT định nghĩa rõ representation thay thế trường nào, validation và quyền của client.
-- [ ] DELETE xác định target resource, xóa mềm/vật lý, response 200/202/204 và hành vi khi retry.
-- [ ] Không giả định DELETE/GET request body có ngữ nghĩa chung để quyết định resource.
-- [ ] Đã xác định **hiệu ứng dự kiến** và toàn bộ side effect ngoài DB đối với PUT/DELETE.
-- [ ] Nếu client có thể ghi cạnh tranh, có ETag/If-Match hoặc cơ chế đồng thời phù hợp.
-- [ ] Kiểm tra version và cập nhật/xóa **nguyên tử** ở tầng lưu trữ, không chỉ ở controller.
-- [ ] Client hiểu **412/428** và không tự xóa precondition hay retry liên tục lỗi conflict.
-- [ ] Client không suy từ 502/503/504 rằng transaction chắc chắn thất bại.
-- [ ] Có cơ chế xác minh outcome sau timeout: GET resource, operation ID, idempotency key và reconciliation.
-- [ ] Các lệnh PSP/ERP/refund/email có ID bền vững, dedupe và xử lý duplicate delivery khi cần.
-- [ ] Retry có max attempts, timeout, overall deadline, exponential backoff/jitter và retry budget.
-- [ ] Chính sách Retry-After và load shedding không làm quá tải tăng thêm.
-- [ ] Retry ở SDK/gateway/service được phối hợp để tránh nhân số attempt qua nhiều tầng.
-- [ ] Request body cần retry có thể tái gửi mà không đổi semantics hoặc mất dữ liệu.
-- [ ] OpenAPI ghi status 201/200/204, 409/412/428, điều kiện và ví dụ retry đúng.
-- [ ] Có test GET safe, PUT repeat, DELETE repeat, timeout-after-commit, concurrent write và replay event.
-- [ ] Log/trace phân biệt **attempt ID** và **logical operation ID** mà không rò dữ liệu cá nhân.
+- [ ] Methods accurately reflect **resource intent**: GET reads, PUT sets/replaces state, DELETE removes target.
+- [ ] Architecture docs clearly separate **safe**, **idempotent**, **cacheable**, and **exactly-once**.
+- [ ] GET/HEAD have no state-mutating business side effects triggered by reading.
+- [ ] PUT clearly defines which fields the representation replaces, validation rules, and client permissions.
+- [ ] DELETE specifies target resource, soft/physical deletion, 200/202/204 responses, and retry behavior.
+- [ ] Neither DELETE nor GET relies on request bodies having general semantics to select resources.
+- [ ] **Intended effects** and all external non-DB side effects for PUT/DELETE are cataloged.
+- [ ] If clients can write concurrently, ETag/If-Match or suitable concurrency controls exist.
+- [ ] Version checks and updates/deletes are **atomic** in storage, not just in controllers.
+- [ ] Clients understand **412/428** and neither drop preconditions nor blindly retry conflicts.
+- [ ] Clients do not infer from 502/503/504 that a transaction definitely failed.
+- [ ] Post-timeout outcome verification exists: GET resource, operation ID, idempotency key, and reconciliation.
+- [ ] PSP/ERP/refund/email commands carry durable IDs, deduplication, and duplicate-delivery handling where needed.
+- [ ] Retries enforce max attempts, timeouts, overall deadlines, exponential backoff/jitter, and retry budgets.
+- [ ] `Retry-After` and load-shedding policies avoid worsening overload.
+- [ ] SDK/gateway/service retries are coordinated to prevent multi-tier attempt amplification.
+- [ ] Retryable request bodies can be resent without changing semantics or losing data.
+- [ ] OpenAPI documents 201/200/204, 409/412/428, preconditions, and accurate retry examples.
+- [ ] Tests cover GET safety, repeated PUT, repeated DELETE, timeout-after-commit, concurrent writes, and event replay.
+- [ ] Logs/traces separate **attempt ID** and **logical operation ID** without leaking PII.
 
-## 18. Bảng tổng kết: lặp một lần hay nhiều lần?
+## 18. Summary Table: Executed Once or Multiple Times?
 
-| Trường hợp | Kết quả khi lặp | Idempotent theo ngữ nghĩa? | Ghi chú quan trọng |
+| Case | Result When Repeated | Idempotent in Semantics? | Key Note |
 |---|---|---|---|
-| GET lấy sản phẩm | Đọc lại dữ liệu hiện tại | **Có** | Response có thể khác nếu resource đổi |
-| GET tăng điểm | Cộng điểm nhiều lần | **Không đúng contract GET safe** | Phải đổi method/mô hình hành động |
-| PUT đặt theme=dark | Theme vẫn là dark | **Có** nếu contract đặt trạng thái | Cần bảo vệ side effect và cập nhật cạnh tranh |
-| PUT incrementBy=1 | Tổng tăng thêm mỗi lần | **Không phù hợp ngữ nghĩa idempotent của PUT** | Cân nhắc POST command resource |
-| PUT với If-Match v7 | Lần 1 có thể 204, lần 2 412 | **Vẫn có** về hiệu ứng dự kiến | 412 cần đối soát, không đồng nghĩa lần 1 thất bại |
-| DELETE item giỏ hàng | Lần 1 204, lần 2 404 | **Có** | Trạng thái cuối item không còn |
-| DELETE gọi refund không chống trùng | Hoàn tiền hai lần | **Không an toàn về nghiệp vụ** | Cần refund resource, operation ID và PSP dedupe |
-| POST tạo đơn với key đã bảo đảm | Trả về cùng logical order theo contract | **Có thể idempotent ở cấp ứng dụng** | POST không mặc định idempotent theo HTTP |
-| PATCH set theme=dark | Có thể giữ kết quả khi lặp | **Có thể** | Phụ thuộc format/operation, không mặc định |
-| PATCH tăng điểm thêm 1 | Tăng nhiều lần | **Không** nếu không có dedupe/điều kiện | Không tự động retry |
+| GET fetching product | Re-reads current data | **Yes** | Response may differ if resource changed |
+| GET adding loyalty points | Adds points repeatedly | **Violates safe GET contract** | Must change method/action model |
+| PUT setting `theme=dark` | Theme remains dark | **Yes** if state-setting contract | Still guard side effects and concurrent writes |
+| PUT `incrementBy=1` | Total increases each call | **Incompatible with PUT idempotency** | Consider POST command resource |
+| PUT with `If-Match v7` | Call 1 may return 204, Call 2 returns 412 | **Still yes** in intended effect | 412 requires reconciliation; does not mean Call 1 failed |
+| DELETE cart item | Call 1 returns 204, Call 2 returns 404 | **Yes** | Final state: item absent |
+| DELETE triggering unprotected refund | Refunds twice | **Business-unsafe** | Needs refund resource, operation ID, and PSP dedupe |
+| POST creating order with guarded key | Returns same logical order per contract | **Idempotent at application level** | POST is not HTTP-idempotent by default |
+| PATCH setting `theme=dark` | Can preserve result when repeated | **Possible** | Depends on patch format/operation; not automatic |
+| PATCH incrementing points by 1 | Increments multiple times | **No** without dedupe/precondition | Do not auto-retry |
 
-Điều phân biệt một API tốt không phải số lượng method được gắn nhãn idempotent, mà là khả năng giải thích **khi request bị lặp, đâu là trạng thái cuối được phép, side effect nào cần chống trùng, và client biết cách nào để xác minh**.
+What distinguishes a strong API is not how many methods carry the idempotent label, but its clarity on **when a request repeats, what final state is permitted, which side effects need deduplication, and how the client verifies the outcome**.
 
-## 19. Tài liệu chuẩn tham khảo
+## 19. Reference Standards
 
-- **RFC 9110 — HTTP Semantics, §9.2.1 và §9.2.2**: định nghĩa safe và idempotent; https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 9110 — GET, PUT, DELETE**: định nghĩa method, representation và ý nghĩa của target resource; https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3
-- **RFC 9110 — Conditional Requests**: If-Match, If-None-Match, ETag và preconditions; https://www.rfc-editor.org/rfc/rfc9110.html#section-13
-- **RFC 6585 — Additional HTTP Status Codes**: 428 Precondition Required và 429 Too Many Requests; https://www.rfc-editor.org/rfc/rfc6585.html
-- **RFC 9111 — HTTP Caching**: cache và revalidation với GET; https://www.rfc-editor.org/rfc/rfc9111.html
-- **RFC 5789 — PATCH Method for HTTP**: ngữ nghĩa PATCH và sự phụ thuộc vào patch document; https://www.rfc-editor.org/rfc/rfc5789.html
-- **RFC 9457 — Problem Details for HTTP APIs**: phản hồi lỗi có cấu trúc như 409/412/428; https://www.rfc-editor.org/rfc/rfc9457.html
-- **Spring Framework — Spring MVC annotated controllers**: hỗ trợ @GetMapping, @PutMapping, @DeleteMapping và ResponseEntity; https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller.html
-- **Spring Framework — ETag và conditional requests**: hỗ trợ điều kiện HTTP, cache validation và header response; https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html
-- **OpenAPI Specification**: mô tả operation, requestBody, headers và status; https://spec.openapis.org/oas/latest.html
+- **RFC 9110 — HTTP Semantics, §9.2.1 and §9.2.2**: definitions of safe and idempotent; https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 9110 — GET, PUT, DELETE**: method definitions, representations, and target resource semantics; https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3
+- **RFC 9110 — Conditional Requests**: `If-Match`, `If-None-Match`, `ETag`, and preconditions; https://www.rfc-editor.org/rfc/rfc9110.html#section-13
+- **RFC 6585 — Additional HTTP Status Codes**: `428 Precondition Required` and `429 Too Many Requests`; https://www.rfc-editor.org/rfc/rfc6585.html
+- **RFC 9111 — HTTP Caching**: caching and revalidation with GET; https://www.rfc-editor.org/rfc/rfc9111.html
+- **RFC 5789 — PATCH Method for HTTP**: PATCH semantics and dependence on patch document format; https://www.rfc-editor.org/rfc/rfc5789.html
+- **RFC 9457 — Problem Details for HTTP APIs**: structured error responses such as 409/412/428; https://www.rfc-editor.org/rfc/rfc9457.html
+- **Spring Framework — Spring MVC annotated controllers**: `@GetMapping`, `@PutMapping`, `@DeleteMapping`, and `ResponseEntity` support; https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller.html
+- **Spring Framework — ETag and conditional requests**: HTTP preconditions, cache validation, and response headers; https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html
+- **OpenAPI Specification**: documenting operations, `requestBody`, headers, and status codes; https://spec.openapis.org/oas/latest.html
 
-**Kết luận:** **GET** safe và idempotent vì client chỉ yêu cầu đọc; **PUT** idempotent khi đặt/thay thế trạng thái của target resource; **DELETE** idempotent vì việc yêu cầu loại bỏ lại cùng resource không làm thay đổi hiệu ứng dự kiến so với một lần. Nhưng HTTP **không hứa response giống nhau, không hứa exactly-once và không tự ngăn cập nhật cạnh tranh hoặc side effect trùng**. Thiết kế REST API an toàn khi retry cần kết hợp **ngữ nghĩa method, precondition nguyên tử, operation identity, đối soát, retry budget và kiểm thử dưới sự cố thực tế**.
+**Conclusion:** **GET** is safe and idempotent because the client requests only a read; **PUT** is idempotent when setting/replacing target resource state; **DELETE** is idempotent because repeatedly requesting removal of the same resource does not change the intended effect compared to a single call. Yet HTTP **does not promise identical responses, does not promise exactly-once execution, and does not automatically prevent concurrent updates or duplicate side effects**. Designing retry-safe REST APIs requires combining **method semantics, atomic preconditions, operation identity, reconciliation, retry budgets, and fault-injection testing**.

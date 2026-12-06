@@ -1,118 +1,118 @@
-# Kiểm tra khả năng phục hồi, quản lý trạng thái và nơi ghi của công cụ
+# Verifying Recoverability, State Management, and Output Sinks of Processing Tools
 
-> **Phạm vi:** Công cụ xử lý dữ liệu trong module **DATA_PROCESSING**. Bài học tập trung vào cách kiểm chứng một pipeline vẫn tạo ra kết quả đúng khi gặp lỗi, cách giữ và khôi phục trạng thái, và cách chọn cũng như kiểm soát nơi ghi kết quả (*sink*). Những nguyên tắc này áp dụng cho pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, cũng như hệ thống batch, streaming và xử lý phân tán.
+> **Scope:** Data processing tools in the **DATA_PROCESSING** module. This lesson focuses on verifying that a pipeline still produces accurate results under failure, persisting and restoring processing state, and selecting and controlling output destinations (*sinks*). These principles apply to pipelines performing normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections/Stream API, as well as batch, streaming, and distributed systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **khả năng phục hồi**, **trạng thái xử lý** và **tính đúng đắn của nơi ghi**; xác định ranh giới lỗi của từng thành phần.
-2. Giải thích các mức bảo đảm *at-most-once*, *at-least-once*, *effectively-once* và điều kiện để có *exactly-once* trong phạm vi cụ thể.
-3. Thiết kế khóa định danh, trạng thái, checkpoint và chiến lược replay cho pipeline có tổng hợp, join hoặc cửa sổ thời gian.
-4. Chọn cách ghi an toàn ra file, cơ sở dữ liệu hoặc hệ thống thông điệp; xử lý retry, ghi trùng, ghi dở và lỗi một phần.
-5. Xây dựng bài kiểm thử có chủ đích gây lỗi, đo khả năng phục hồi và xác minh kết quả sau khi chạy lại.
+1. Distinguish **recoverability**, **processing state**, and **sink correctness**; identify failure boundaries for each component.
+2. Explain *at-most-once*, *at-least-once*, *effectively-once*, and the conditions required for *exactly-once* within a defined scope.
+3. Design identifying keys, state, checkpoints, and replay strategies for pipelines involving aggregations, joins, or time windows.
+4. Choose safe ways to write to files, databases, or message systems; handle retries, duplicate writes, partial writes, and partial failures.
+5. Build deliberate fault-injection tests, measure recoverability, and verify outputs after re-runs.
 
-## 2. Bài toán xuyên suốt: tổng hợp doanh thu đơn hàng
+## 2. Running Example: Order Revenue Aggregation
 
-Giả sử một nguồn cung cấp bản ghi `{eventId, orderId, customerId, amountCents, eventTime}`. Pipeline phải lọc bản ghi không hợp lệ, chuẩn hóa dữ liệu, nhóm theo khách hàng và ngày, rồi ghi tổng doanh thu vào cơ sở dữ liệu để báo cáo.
+Suppose a source provides records `{eventId, orderId, customerId, amountCents, eventTime}`. The pipeline must filter invalid records, normalize data, group by customer and day, and write total revenue to a reporting database.
 
 ```mermaid
 flowchart LR
     S[Source: file / queue] --> V[Validate + normalize]
-    V --> D[Loại trùng theo eventId]
+    V --> D[Deduplicate by eventId]
     D --> G[Group / window / aggregate]
     G --> K[(State / checkpoint)]
     G --> O[(Sink: DB / file / queue)]
-    O --> C[Đánh dấu tiến độ nguồn]
-    K -. khôi phục .-> G
+    O --> C[Mark source progress]
+    K -. restore .-> G
 ```
 
-Ở lần chạy bình thường, dữ liệu xuất hiện đúng một lần và kết quả có vẻ chính xác. Nhưng cần trả lời thêm:
+On a normal run, each record arrives once and results look right. Yet we must still answer:
 
-- Nếu tiến trình dừng **sau khi đã ghi DB nhưng trước khi lưu offset**, bản ghi được đọc lại có làm tăng doanh thu hai lần không?
-- Nếu công cụ ghi được nửa file rồi hết dung lượng, người đọc có nhìn thấy file lỗi không?
-- Nếu process restart, tập `eventId` đã xử lý và tổng theo cửa sổ nằm ở đâu?
-- Nếu sự kiện đến muộn hoặc sai thứ tự, tổng kết đã công bố có được cập nhật đúng không?
-- Nếu sink chậm hơn nguồn, hàng đợi và bộ nhớ có tăng không giới hạn không?
+- If the process stops **after writing to the DB but before saving the offset**, will re-read records double revenue?
+- If the tool writes half a file and runs out of disk space, will readers see the corrupted partial file?
+- If the process restarts, where do the processed `eventId` set and windowed totals live?
+- If events arrive late or out of order, are previously published totals updated properly?
+- If the sink is slower than the source, do queues and memory grow unboundedly?
 
-Đây là các câu hỏi phải kiểm tra bằng thực nghiệm; một lần chạy thành công chỉ chứng minh *happy path*.
+These questions must be verified experimentally; a single clean run only proves the *happy path*.
 
-## 3. Ba lớp bảo đảm cần xét cùng nhau
+## 3. Three Layers of Guarantees to Consider Together
 
-| Lớp | Cần bảo vệ | Ví dụ lỗi | Cách xử lý / kiểm chứng |
+| Layer | What Must Be Protected | Failure Example | Handling / Verification |
 | --- | --- | --- | --- |
-| Nguồn và tiến độ đọc | Bản ghi được đọc lại khi cần; không bỏ sót | Process chết trước khi commit offset | Replay từ vị trí đã lưu, kiểm tra số bản ghi đầu vào |
-| Trạng thái xử lý | Dữ liệu tổng hợp, cửa sổ, khóa join, tập chống trùng | Restart làm mất `HashMap` trong RAM | Snapshot/checkpoint bền vững hoặc tính lại từ nguồn |
-| Nơi ghi (*sink*) | Không thiếu, trùng, sai thứ tự hoặc lộ kết quả chưa hoàn tất | Ghi DB thành công nhưng client nhận timeout | Ghi có khóa idempotency, transaction, atomic publish |
+| Source & read progress | Records can be re-read when needed; none skipped | Process crashes before committing offset | Replay from saved position; reconcile input record counts |
+| Processing state | Aggregations, windows, join keys, deduplication sets | Restart wipes an in-memory `HashMap` | Durable snapshots/checkpoints or recompute from source |
+| Output destination (*sink*) | No missing, duplicated, misordered, or incomplete results exposed | DB commit succeeds while client gets timeout | Writes with idempotency keys, transactions, atomic publish |
 
-**Không thể suy ra độ tin cậy của toàn pipeline từ riêng một thư viện.** `Stream.map()`, `filter()`, `collect()` giúp biểu diễn phép biến đổi; `parallelStream()` và `CompletableFuture` hỗ trợ thực thi đồng thời nhưng không tự cung cấp checkpoint bền vững, replay, transaction liên hệ với source hay bảo đảm chống ghi trùng. Các framework streaming/phân tán có thể cung cấp cơ chế này, song vẫn phải cấu hình phù hợp với sink.
+**Pipeline reliability cannot be inferred from a single library.** `Stream.map()`, `filter()`, and `collect()` express transformations; `parallelStream()` and `CompletableFuture` support concurrent execution, yet neither provides durable checkpoints, replay, source-coupled transactions, or duplicate-write prevention. Streaming/distributed frameworks may offer these mechanisms, but they still require compatible sink configuration.
 
-### 3.1. Hiểu đúng mức bảo đảm xử lý
+### 3.1. Understanding Processing Guarantees Accurately
 
-| Mức bảo đảm | Điều thường xảy ra khi lỗi | Điều kiện hoặc giới hạn |
+| Guarantee Level | Typical Failure Behavior | Conditions or Limits |
 | --- | --- | --- |
-| *At-most-once* | Có thể mất bản ghi, thường không lặp lại | Đánh dấu tiến độ trước khi xử lý, không replay |
-| *At-least-once* | Không bỏ qua bản ghi đã được nguồn lưu bền vững trong giả định phục hồi, nhưng có thể xử lý lại | Chỉ đánh dấu tiến độ sau khi xử lý thành công; nguồn còn giữ dữ liệu |
-| *Effectively-once* ở sink | Có thể thực thi lại nhưng tác dụng nghiệp vụ chỉ xuất hiện một lần | Khóa idempotency hoặc upsert/transaction đúng thiết kế |
-| *Exactly-once* trong một ranh giới | Trạng thái và kết quả quan sát được tương đương với việc áp dụng mỗi sự kiện một lần | Cần cơ chế phối hợp nhất quán giữa state, nguồn và sink, chẳng hạn checkpoint + transactional sink hoặc một transaction chung |
+| *At-most-once* | Records may be lost, usually not reprocessed | Marks progress before processing; no replay |
+| *At-least-once* | Does not drop durably stored source records under recovery assumptions, though items may be reprocessed | Marks progress only after successful processing; source retains data |
+| *Effectively-once* at sink | May execute multiple times, yet business effect appears only once | Proper idempotency keys or upsert/transaction design |
+| *Exactly-once* within a boundary | Observed state and output match applying every event once | Requires coordinated consistency across state, source, and sink, e.g., checkpoints + transactional sink or a single shared transaction |
 
-Ví dụ, việc đọc Kafka theo *at-least-once* rồi dùng `eventId` để chống trùng trong PostgreSQL có thể tạo **hiệu ứng đúng một lần tại bảng đích**. Điều đó chưa chứng minh một email, lệnh gọi HTTP bên ngoài hay cả pipeline nhiều hệ thống cũng có *exactly-once*.
+For instance, reading from Kafka *at-least-once* and deduplicating by `eventId` in PostgreSQL can achieve **effectively-once impact on that target table**. That alone does not prove an email, external HTTP call, or multi-system pipeline is *exactly-once*.
 
-### 3.2. Thứ tự quan trọng của một lần ghi
+### 3.2. Why Write Order Matters
 
-Đối với nguồn cho phép replay và sink có idempotency:
+With a replayable source and an idempotent sink:
 
-1. Đọc bản ghi, kiểm tra tính hợp lệ và tính khóa định danh ổn định.
-2. Ghi kết quả và dấu chống trùng trong **cùng một transaction** tại sink (nếu có thể).
-3. Chỉ sau khi sink xác nhận commit, đánh dấu tiến độ đọc (offset/checkpoint) ở nguồn.
-4. Nếu bước 3 thất bại, đọc lại bản ghi và cho sink nhận ra bản ghi đã áp dụng.
+1. Read the record, validate it, and compute a stable identifying key.
+2. Persist the result and deduplication marker within **the same sink transaction** (when possible).
+3. Only after the sink confirms commit, mark read progress (offset/checkpoint) at the source.
+4. If step 3 fails, re-read the record and let the sink recognize it was already applied.
 
-Nếu đánh dấu tiến độ **trước** khi sink commit, crash ở giữa có thể gây mất dữ liệu. Nếu sink nhận ghi lặp mà thao tác là `total = total + amount` không chống trùng, crash ở thời điểm ngược lại có thể đếm hai lần.
+Marking progress **before** sink commit risks data loss on a mid-flight crash. Conversely, if the sink allows duplicate blind writes like `total = total + amount` without deduplication, a crash before offset commit risks double counting.
 
-## 4. Thiết kế và quản lý trạng thái
+## 4. State Design and Management
 
-*State* là mọi thông tin cần giữ qua nhiều bản ghi hoặc nhiều lần chạy. Ngoài kết quả cuối cùng, trạng thái thường bao gồm:
+*State* is any information retained across multiple records or runs. Beyond final results, state typically includes:
 
-| Loại state | Ví dụ | Điều cần quyết định |
+| State Type | Example | Decisions Needed |
 | --- | --- | --- |
-| Tổng hợp theo khóa | Tổng doanh thu theo `customerId` và ngày | Khóa, kiểu dữ liệu, cập nhật đồng thời, tràn số |
-| Join | Bản ghi đơn hàng chưa tìm thấy thông tin khách hàng | Thời hạn lưu, cách xử lý bên thiếu, dữ liệu đến muộn |
-| Window | Tổng theo cửa sổ 5 phút | Event time hay processing time, watermark, late data |
-| Chống trùng | `eventId` đã áp dụng | Thời hạn lưu đủ dài so với khả năng replay |
-| Tiến độ | File position, partition offset, batch ID | Cách commit, tương thích khi chia lại partition |
-| Phiên bản | Schema và version của snapshot | Nâng cấp, đọc snapshot cũ, rollback |
+| Keyed aggregation | Total revenue by `customerId` and day | Key structure, data types, concurrent updates, overflow |
+| Join | Order record awaiting missing customer data | Retention duration, missing-side handling, late arrivals |
+| Window | Totals over 5-minute windows | Event time vs. processing time, watermarks, late data |
+| Deduplication | Already-applied `eventId` values | Retention long enough to cover replay window |
+| Progress | File position, partition offset, batch ID | Commit strategy, compatibility across partition rebalances |
+| Versioning | Snapshot schema and version | Upgrades, reading older snapshots, rollbacks |
 
-**State trong RAM** (`HashMap`, `HashSet`) hữu ích cho batch nhỏ hoặc xử lý có thể chạy lại toàn bộ. Nó mất khi process chết và không an toàn nếu nhiều worker cập nhật cùng khóa mà không đồng bộ. **State bền vững** có thể nằm trong DB, state store chuyên dụng, checkpoint trên storage bền vững, hoặc được xây dựng lại từ log đầu vào còn lưu.
+**In-memory state** (`HashMap`, `HashSet`) fits small batches or fully recomputable jobs. It disappears when a process exits and is unsafe if multiple workers mutate the same key without synchronization. **Durable state** can reside in a DB, dedicated state store, durable checkpoints on storage, or be rebuilt from retained input logs.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Dùng khóa ổn định, có ý nghĩa nghiệp vụ. Với cửa sổ, khóa có thể là `(customerId, windowStart)`; đừng dùng thời điểm máy xử lý làm khóa nếu yêu cầu theo thời điểm sự kiện.
-- Phân vùng dữ liệu theo khóa để các phép cập nhật state của cùng một khóa có thứ tự rõ ràng; phép cộng phân tán phải xét đồng thời và khả năng lặp lại.
-- Checkpoint cần lưu **cả state tương ứng và vị trí nguồn** hoặc đảm bảo có thể tái tạo cùng kết quả từ vị trí nguồn. Lưu state mới nhưng offset cũ có thể khiến cập nhật bị áp dụng lại.
-- Xác định thời gian lưu state và cơ chế dọn dẹp (TTL); xóa `eventId` chống trùng quá sớm có thể biến replay muộn thành bản ghi mới.
-- Với streaming theo *event time*, mô tả rõ watermark, cửa sổ cho phép đến muộn (*allowed lateness*) và cách sửa kết quả đã phát hành. TTL, watermark và chính sách replay phải nhất quán.
-- Giữ snapshot có version và metadata đầu vào; thử restore trên phiên bản mới trước khi triển khai. Snapshot bị hỏng phải được phát hiện (ví dụ checksum), không âm thầm khởi tạo state rỗng.
+- Use stable, business-meaningful keys. For windows, use `(customerId, windowStart)` rather than worker processing clock time if event-time semantics apply.
+- Partition data by key so state updates for the same key follow clear ordering; distributed additions must consider concurrency and replayability.
+- Checkpoints must capture **consistent state alongside source position** or guarantee identical recomputation from that source position. Saving new state with an old offset risks re-applying updates.
+- Define state retention and cleanup (TTL); expiring deduplication `eventId` entries too early turns late replays into new records.
+- For *event-time* streaming, document watermarks, *allowed lateness*, and revision policies for already-published results. TTLs, watermarks, and replay horizons must align.
+- Version snapshots alongside input metadata; test restoring prior versions before deploying. Corrupted snapshots must be detected (e.g., via checksums), never silently replaced with empty state.
 
-**Ví dụ:** Nếu doanh thu theo ngày được chốt lúc 00:05 nhưng đơn hàng có thể đến muộn 30 phút, pipeline phải có chính sách cập nhật lại cửa sổ, ghi bản sửa đổi hoặc chuyển sự kiện sang luồng đối soát. Tự bỏ qua sự kiện muộn có thể cho số liệu thiếu dù chương trình không hề phát sinh exception.
+**Example:** If daily revenue closes at 00:05 but orders can arrive 30 minutes late, the pipeline needs a policy to revise the window, emit adjustments, or route late items to reconciliation. Silently dropping late events causes undercounting without raising any exception.
 
-## 5. Nơi ghi quyết định khả năng phục hồi quan sát được
+## 5. The Output Sink Determines Observable Recoverability
 
-Một sink tốt cần có **khóa kết quả**, **quy tắc commit**, **cơ chế phát hiện trùng** và **cách đọc dữ liệu hoàn tất**. Chọn sink theo tính chất dữ liệu và yêu cầu truy vấn:
+A sound sink provides **result keys**, **commit rules**, **duplicate detection**, and **a way to read completed outputs**. Choose sinks based on data shape and query needs:
 
-| Sink | Điểm mạnh | Điểm cần kiểm soát |
+| Sink | Strengths | Controls Needed |
 | --- | --- | --- |
-| Bộ nhớ / collection | Rất nhanh, tiện kiểm thử và bước trung gian | Mất khi restart; cần xuất bền vững nếu là kết quả cuối |
-| File cục bộ / CSV / JSON | Dễ trao đổi, phù hợp batch | Ghi dở, tên file trùng, atomic rename và độ bền filesystem |
-| Object storage | Phù hợp batch lớn và dữ liệu theo phiên bản | Publish qua manifest/pointer; nhiều object không cùng một transaction |
-| Cơ sở dữ liệu quan hệ | Transaction, khóa duy nhất, upsert | Contention, lock, timeout mơ hồ, schema/index, batch size |
-| Message broker / log | Phát cho nhiều consumer, hỗ trợ replay | Offset/transaction, thứ tự theo partition, consumer vẫn cần idempotency |
-| API / hệ thống ngoài | Tích hợp trực tiếp | Retry sau timeout có thể gọi lặp; cần idempotency key hoặc cơ chế đối soát |
+| Memory / collections | Very fast, convenient for tests and intermediate steps | Lost on restart; persist durably if it is final output |
+| Local file / CSV / JSON | Portable, fits batch workflows | Partial writes, filename collisions, atomic rename, filesystem durability |
+| Object storage | Suits large batches and versioned datasets | Publish via manifest/pointer; multiple objects lack cross-object transactions |
+| Relational database | Transactions, unique constraints, upserts | Contention, locks, ambiguous timeouts, schemas/indexes, batch sizing |
+| Message broker / log | Broadcasts to multiple consumers, supports replay | Offsets/transactions, per-partition ordering, consumers still need idempotency |
+| External API / service | Direct integration | Timeout retries can double-call; needs idempotency keys or reconciliation |
 
-**Đừng coi một lần gọi `write()` trả về thành công là dữ liệu đã an toàn trong mọi hoàn cảnh.** Cần phân biệt dữ liệu nằm ở buffer, file đã đóng, transaction đã commit, kết quả đã được publish và bản sao lưu đã tồn tại. Mỗi mức có các giả định độ bền khác nhau.
+**Never treat a successful `write()` return as proof data is safe in all circumstances.** Distinguish data sitting in a buffer, a closed file, a committed transaction, published visibility, and replicated backups. Each tier carries different durability assumptions.
 
-### 5.1. Ví dụ: sink PostgreSQL có idempotency trong một transaction
+### 5.1. Example: Idempotent PostgreSQL Sink in One Transaction
 
-Giả sử yêu cầu là cộng `amountCents` theo khách hàng; `eventId` duy nhất cho từng sự kiện nghiệp vụ. Hai bảng nằm **trong cùng một PostgreSQL database**:
+Suppose we sum `amountCents` per customer with a unique `eventId` per business event. Both tables live **in the same PostgreSQL database**:
 
 ```sql
 CREATE TABLE processed_events (
@@ -125,7 +125,7 @@ CREATE TABLE customer_totals (
 );
 ```
 
-Hàm Java sử dụng JDBC; nguồn đầu vào đã được kiểm tra hợp lệ ở bước trước:
+Java function using JDBC; inputs have been validated in a prior step:
 
 ```java
 import java.sql.Connection;
@@ -176,17 +176,17 @@ final class RevenueWriter {
 }
 ```
 
-Tại sao ví dụ có thể phục hồi?
+Why is this example recoverable?
 
-- `PRIMARY KEY` trên `processed_events.event_id` khiến một event chỉ được đánh dấu một lần; với event trùng, `inserted == 0`, tổng không cộng lại.
-- Dấu chống trùng và thay đổi tổng **commit hoặc rollback cùng nhau**. Nếu process lỗi trước commit, lần chạy lại có thể thực hiện từ đầu; nếu đã commit nhưng chưa kịp lưu offset, chạy lại sẽ bỏ qua.
-- Câu lệnh `ON CONFLICT ... DO UPDATE` thực hiện tăng giá trị ở DB, tránh cách đọc tổng vào Java rồi ghi đè dễ gây mất cập nhật khi chạy song song.
+- The `PRIMARY KEY` on `processed_events.event_id` ensures an event is recorded only once; for duplicates, `inserted == 0`, so totals are not incremented again.
+- The deduplication marker and total update **commit or roll back together**. If the process fails before commit, re-running executes cleanly; if it committed before saving the offset, re-running skips the increment.
+- `ON CONFLICT ... DO UPDATE` performs the increment inside the DB, avoiding lost updates from read-modify-write races under concurrency.
 
-**Giới hạn cần nói rõ:** `ON CONFLICT` là cú pháp PostgreSQL, không phải SQL chung cho mọi DB; mã yêu cầu event ID đủ ổn định, không tái sử dụng cho một sự kiện khác và nên phát hiện trường hợp cùng ID nhưng payload mâu thuẫn. Nếu giao dịch mất kết nối lúc `commit()`, client có thể không biết commit đã xảy ra hay chưa: cần đọc lại/cho replay với cùng `eventId`, không suy đoán thất bại để cộng tay. Bản ghi đã xử lý cần được giữ đủ lâu theo chính sách replay hoặc được thay bằng cơ chế đối soát bền vững. Cách này đảm bảo tác dụng ở **hai bảng của một DB**, không tự bảo đảm atomicity cho API hoặc file ghi bên ngoài.
+**Explicit limitations:** `ON CONFLICT` is PostgreSQL syntax, not universal SQL; the code requires stable event IDs never reused for different events, and should detect conflicting payloads under the same ID. If the connection drops during `commit()`, the client cannot tell whether commit succeeded: query or replay with the same `eventId` rather than assuming failure and adding manually. Processed markers must be retained long enough to cover replay policies or replaced by durable reconciliation. This guarantees atomicity across **two tables in one DB**, not across external APIs or files.
 
-### 5.2. Ví dụ: xuất file batch qua file tạm rồi publish nguyên tử
+### 5.2. Example: Batch File Output via Temp File and Atomic Publish
 
-Không ghi trực tiếp kết quả đang xây dựng vào đường dẫn mà hệ thống đọc. Với filesystem hỗ trợ atomic move trong cùng filesystem, có thể ghi một file tạm nằm cùng thư mục và chỉ công bố khi đã hoàn tất:
+Never write work-in-progress directly to the path readers consume. On filesystems supporting atomic move within the same filesystem, write to a temporary file in the same directory and publish only once complete:
 
 ```java
 import java.io.IOException;
@@ -217,104 +217,104 @@ static void publishBatch(Path destination, byte[] content) throws IOException {
 }
 ```
 
-Nên chọn **tên đích bất biến theo `batchId`** để một batch không ghi đè batch khác. Nếu đích đã tồn tại, phải kiểm tra có phải cùng nội dung/batch hay không; không mặc định overwrite. `ATOMIC_MOVE` có thể ném `AtomicMoveNotSupportedException`; khi tính nguyên tử là yêu cầu bắt buộc, **không** tự động hạ cấp sang move thường. `FileChannel.force(true)` tăng độ bền của nội dung file, nhưng atomic rename không đồng nghĩa đồng bộ mọi metadata thư mục xuống đĩa; yêu cầu độ bền trước mất điện cần kiểm tra đặc tính filesystem và cơ chế đồng bộ thư mục tương ứng. Với object storage, thường dùng tên object bất biến rồi công bố manifest hoặc pointer sau khi upload và kiểm tra đầy đủ.
+Choose **immutable target filenames keyed by `batchId`** so one batch never overwrites another. If the destination already exists, verify whether it matches the same content/batch rather than blindly overwriting. `ATOMIC_MOVE` can throw `AtomicMoveNotSupportedException`; when atomicity is mandatory, **never** silently downgrade to a non-atomic move. `FileChannel.force(true)` flushes file data, though atomic rename does not automatically sync parent directory metadata on all systems; power-loss durability requires checking filesystem semantics and directory fsync behavior. For object storage, upload immutable object keys and publish a manifest or pointer once uploads verify completely.
 
-## 6. Retry, backpressure và các loại lỗi cần phân biệt
+## 6. Retries, Backpressure, and Error Types to Distinguish
 
-Không phải exception nào cũng nên retry. Chính sách đề xuất:
+Not every exception should be retried. Recommended policy:
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate Action |
 | --- | --- |
-| Timeout mạng, sink tạm quá tải | Retry có giới hạn, exponential backoff và jitter; giữ cùng idempotency key |
-| Dữ liệu sai schema, thiếu trường bắt buộc | Đưa vào vùng cách ly/DLQ với lý do, theo chính sách dữ liệu; không retry vô hạn |
-| Trùng event hợp lệ | Bỏ qua tác dụng lặp, ghi metric chống trùng |
-| Thiếu dung lượng lưu trữ | Dừng/giảm nhận dữ liệu, cảnh báo và bảo vệ state; chỉ tiếp tục khi có đủ tài nguyên |
-| State/checkpoint lỗi hoặc không tương thích | Không khởi tạo rỗng rồi coi là thành công; restore bản hợp lệ hoặc replay được kiểm chứng |
-| Sink chậm hơn nguồn lâu dài | Backpressure, hàng đợi hữu hạn, giới hạn concurrency và batch size; xử lý độ trễ tăng |
+| Network timeout, transient sink overload | Bounded retry with exponential backoff and jitter; keep the same idempotency key |
+| Malformed schema, missing required fields | Route to quarantine/DLQ with reason per data policy; do not retry infinitely |
+| Valid duplicate event | Skip duplicate side effect; increment dedup metric |
+| Out of storage space | Pause/throttle intake, alert, protect state; resume only after capacity returns |
+| Corrupted or incompatible state/checkpoint | Never initialize empty state and report success; restore valid backup or verified replay |
+| Sink persistently slower than source | Backpressure, bounded queues, concurrency and batch size limits; address growing lag |
 
-Khi xử lý song song bằng `ExecutorService`, `CompletableFuture` hoặc nhiều partition, giới hạn **số tác vụ đang chờ**, độ lớn batch, thời gian timeout và kích thước state. Unbounded queue dễ làm tiến trình hết RAM trước khi cơ chế retry giúp được gì. Nếu phải dừng giữa chừng, cần giữ điểm khôi phục nhất quán và bảo đảm những công việc đang chạy không tiếp tục ghi sai sau khi batch đã bị đánh dấu thất bại.
+When processing concurrently via `ExecutorService`, `CompletableFuture`, or partitions, bound **queued tasks**, batch sizes, timeouts, and state size. Unbounded queues exhaust RAM long before retries help. When stopping mid-run, preserve consistent recovery points and fence in-flight workers so they cannot keep writing after the batch is marked failed.
 
-## 7. Kiểm thử phục hồi bằng cách gây lỗi có kiểm soát
+## 7. Testing Recovery with Controlled Fault Injection
 
-Thiết lập một bộ input nhỏ nhưng có thể tính kết quả bằng tay:
+Create a small input set whose result can be calculated by hand:
 
-| `eventId` | `customerId` | `amountCents` | Ghi chú |
+| `eventId` | `customerId` | `amountCents` | Notes |
 | --- | --- | ---: | --- |
-| `e-01` | `A` | 1.000 | Hợp lệ |
-| `e-02` | `A` | 2.000 | Hợp lệ |
-| `e-01` | `A` | 1.000 | Bản phát lại của `e-01` |
-| `e-03` | `B` | 500 | Hợp lệ |
+| `e-01` | `A` | 1.000 | Valid |
+| `e-02` | `A` | 2.000 | Valid |
+| `e-01` | `A` | 1.000 | Replay of `e-01` |
+| `e-03` | `B` | 500 | Valid |
 
-Kết quả kỳ vọng sau xử lý và mọi lần khôi phục: `A = 3.000`, `B = 500` (đơn vị cents), **ba eventId duy nhất**. Cần phân biệt việc đã đọc 4 dòng với việc áp dụng 3 sự kiện: một bản phát lại hợp lệ không được cộng thêm.
+Expected result after processing and every recovery: `A = 3.000`, `B = 500` (in cents), **three unique eventIds**. Distinguish reading 4 lines from applying 3 events: a valid replay must not add twice.
 
-### 7.1. Ma trận thử nghiệm tối thiểu
+### 7.1. Minimum Test Matrix
 
-| Phép thử | Điểm tiêm lỗi | Bằng chứng PASS |
+| Test | Injection Point | PASS Evidence |
 | --- | --- | --- |
-| Chạy chuẩn | Không lỗi | Số bản ghi hợp lệ, tổng, số output đúng với oracle |
-| Crash trước commit sink | Sau khi tính state hoặc ngay trước `commit()` | Restart/replay không mất sự kiện; dữ liệu chưa commit không xuất hiện |
-| Crash sau commit sink | Sau `commit()`, trước commit offset | Replay không tăng tổng lần hai; tiến độ cuối cùng hội tụ |
-| Mất phản hồi khi ghi | Sink commit xong nhưng client timeout | Retry cùng key cho một hiệu ứng nghiệp vụ |
-| Restart từ checkpoint | Sau vài batch/window | Restore state và offset nhất quán; kết quả bằng chạy sạch từ đầu |
-| Sự kiện trùng / đảo thứ tự | Phát lại và đổi thứ tự input | Tổng đúng theo hợp đồng; xử lý late data đúng chính sách |
-| Dữ liệu hỏng / poison event | Sai schema hoặc giá trị bất hợp lệ | Cô lập, quan sát và quyết định xử lý; các event lành vẫn đi tiếp theo chính sách |
-| Sink chậm / nghẽn | Giảm tốc sink, tăng tốc nguồn | Bộ nhớ, hàng đợi, thời gian chờ nằm trong ngưỡng; backpressure phát huy tác dụng |
-| Hết dung lượng / đứt kết nối | Trong lúc ghi file, state hoặc DB | Không công bố output dở; lỗi được báo và có đường khôi phục |
-| Restore khác phiên bản | Snapshot từ phiên bản ứng dụng trước | Tương thích hoặc báo lỗi rõ ràng và có quy trình migration |
+| Baseline run | No errors | Valid count, totals, output count match oracle |
+| Crash before sink commit | After computing state or right before `commit()` | Restart/replay loses no events; uncommitted data does not appear |
+| Crash after sink commit | After `commit()`, before offset commit | Replay does not double totals; progress eventually converges |
+| Lost write response | Sink commits while client times out | Retry with same key produces one business effect |
+| Restart from checkpoint | After several batches/windows | State and offsets restore consistently; output matches clean run |
+| Duplicate / out-of-order events | Replays and shuffled inputs | Totals follow contract; late data follows policy |
+| Corrupt / poison event | Bad schema or invalid value | Isolated, observed, handled per policy; healthy events proceed |
+| Slow / congested sink | Throttle sink, speed up source | Memory, queues, wait times stay bounded; backpressure engages |
+| Disk full / connection drop | Mid-file, state, or DB write | Partial output not published; error reported with recovery path |
+| Cross-version restore | Snapshot from prior app version | Compatible or fails cleanly with migration procedure |
 
-### 7.2. Quy trình kiểm thử có thể lặp lại
+### 7.2. Repeatable Testing Procedure
 
-1. **Chốt hợp đồng:** xác định event ID, dữ liệu hợp lệ, timezone/event time, chính sách duplicate và late event, dữ liệu nào được coi là đã commit.
-2. **Tạo oracle độc lập:** với dữ liệu nhỏ, tính tổng kỳ vọng không dựa vào chính đoạn code production đang kiểm thử.
-3. **Chạy một lần sạch:** lưu checksum output, đếm input/valid/invalid/duplicate, state và offset cuối.
-4. **Chèn điểm lỗi rõ ràng:** ngay trước hoặc sau `commit`, sau checkpoint, lúc publish file và lúc nhận timeout; có thể dùng fake sink, proxy cắt kết nối hoặc tắt tiến trình trong môi trường kiểm thử.
-5. **Restart/replay đúng quy trình vận hành:** không xóa DB, state hay checkpoint trước khi phục hồi; việc chạy lại từ đầu trên dữ liệu trống chỉ kiểm tra khả năng tính lại, chưa kiểm tra recovery.
-6. **So sánh bằng bất biến:** tổng tiền, số ID duy nhất, số output, không có bản ghi ghi dở, trạng thái/offset và kết quả theo từng khóa phải khớp oracle. Với sink không bảo đảm thứ tự, so sánh theo khóa hoặc tập kết quả thay vì thứ tự dòng.
-7. **Lặp trên các thời điểm lỗi:** đặc biệt tại ranh giới *commit sink* và *commit tiến độ nguồn*; ghi log đủ để truy vết batch ID, event ID và checkpoint ID.
+1. **Lock the contract:** define event IDs, validity rules, time zones/event time, duplicate/late policies, and what counts as committed.
+2. **Build an independent oracle:** for small datasets, compute expected totals without reusing the production code under test.
+3. **Execute a clean run:** record output checksums, input/valid/invalid/duplicate counts, final state, and offsets.
+4. **Inject faults at explicit boundaries:** right before/after `commit`, after checkpoints, during file publish, and on timeouts using fake sinks, fault-injecting proxies, or process kills in test environments.
+5. **Restart/replay per operational runbook:** do not wipe DBs, state, or checkpoints before recovering; running fresh on empty data only tests recomputation, not recovery.
+6. **Compare via invariants:** totals, unique ID counts, output counts, absence of partial writes, offsets/state, and per-key values must match the oracle. For unordered sinks, compare by key or multiset rather than line order.
+7. **Repeat across timing boundaries:** especially around *sink commit* and *source progress commit*; log batch ID, event ID, and checkpoint ID for traceability.
 
-Các kiểm thử quan trọng nên chạy như bài **integration test** cùng DB/broker hoặc storage thực tế của môi trường thử nghiệm. Mock thuần túy không chứng minh được transaction isolation, hành vi timeout, atomic rename hay điều kiện tranh chấp khi nhiều worker hoạt động.
+Critical tests should run as **integration tests** against real DB/broker/storage instances in test environments. Pure mocks cannot verify transaction isolation, real timeout behavior, atomic renames, or multi-worker race conditions.
 
-### 7.3. Đo khả năng phục hồi
+### 7.3. Measuring Recoverability
 
-Theo dõi tối thiểu: số event đã đọc / hợp lệ / lỗi / chống trùng, số lần retry, kích thước backlog, độ trễ đầu-cuối, thời gian checkpoint, thời gian restore, số bản ghi cần replay, số lỗi sink và chênh lệch số liệu so với nguồn. Các khái niệm hữu ích:
+Track at minimum: read/valid/error/dedup counts, retry counts, backlog depth, end-to-end latency, checkpoint duration, restore duration, records replayed, sink errors, and reconciliation discrepancies. Useful operational metrics:
 
-- **RTO** (*Recovery Time Objective*): khoảng gián đoạn tối đa chấp nhận được trước khi dịch vụ xử lý hoạt động trở lại.
-- **RPO** (*Recovery Point Objective*): mức mất mát dữ liệu tối đa chấp nhận được, thường diễn đạt theo thời gian; phải gắn với độ bền và khả năng replay thực tế của nguồn/state.
-- **Độ trễ và backlog sau khôi phục:** process sống lại nhưng backlog không giảm thì chưa khôi phục được khả năng đáp ứng nghiệp vụ.
+- **RTO** (*Recovery Time Objective*): maximum acceptable downtime before processing resumes.
+- **RPO** (*Recovery Point Objective*): maximum acceptable data loss, usually expressed in time; must match actual source durability and replay retention.
+- **Post-recovery lag and backlog:** a restarted process whose backlog does not drain has not yet restored business throughput.
 
-Một hệ thống có RPO kỳ vọng bằng 0 chỉ thực tế khi nguồn còn giữ dữ liệu và các ranh giới commit cho phép replay mà không mất tác dụng hoặc áp dụng trùng. RTO/RPO cần được **đo trong diễn tập** và gắn với giới hạn vận hành, thay vì chỉ ghi trên tài liệu.
+An RPO of zero is only realistic when sources retain data and commit boundaries allow replay without loss or double application. Measure RTO/RPO **during drills** under operational constraints rather than leaving them as paper targets.
 
-## 8. Lỗi thiết kế thường gặp và hướng sửa
+## 8. Common Design Bugs and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng sửa |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Tổng tăng sau mỗi lần restart | Replay cộng dồn không có idempotency | Dùng event ID bền vững và transaction chống trùng |
-| File kết quả thi thoảng bị cắt cụt | Ghi trực tiếp vào tên file đang được đọc | Ghi tạm, hoàn tất, rồi publish nguyên tử hoặc qua manifest |
-| Không crash nhưng số liệu thiếu | Bỏ qua late event, lỗi parse bị nuốt, TTL quá ngắn | Metric/cách ly dữ liệu, chính sách event time và đối soát |
-| State sau restore khác chạy sạch | Checkpoint không khớp offset hoặc serialization đổi | Snapshot/offset nhất quán, version state, kiểm thử migration |
-| CPU/RAM tăng vô hạn khi sink chậm | Retry không giới hạn, buffer không có chặn | Backpressure, queue hữu hạn, giới hạn retry/concurrency |
-| Báo thành công dù một vài partition lỗi | Không thu thập lỗi từ task/future | Tổng hợp kết quả từng tác vụ, đánh dấu batch fail nếu chưa hoàn tất |
-| Xử lý trùng sau khi dọn state | TTL ngắn hơn khoảng replay | Thiết kế retention theo hợp đồng replay và kiểm thử replay muộn |
+| Totals inflate after every restart | Additive replay without idempotency | Use durable event IDs and deduplicating transactions |
+| Output files occasionally truncated | Writing directly to path read by consumers | Write temp file, fsync, then atomic rename or manifest publish |
+| No crash yet numbers are short | Late events dropped, parse errors swallowed, short TTL | Track metrics/quarantine, enforce event-time policies and reconciliation |
+| Restored state diverges from clean run | Checkpoint misaligned with offset or serialization changed | Keep snapshot/offset atomic, version state, test migrations |
+| CPU/RAM spikes endlessly when sink slows | Unbounded retries, unbounded buffers | Add backpressure, bounded queues, retry/concurrency caps |
+| Reports success even though a partition failed | Uncollected errors from tasks/futures | Aggregate every task outcome; fail batch if incomplete |
+| Duplicate processing after state cleanup | TTL shorter than replay window | Align retention with replay contract and test late replays |
 
-## 9. Checklist trước khi dùng công cụ xử lý trong production
+## 9. Production Readiness Checklist
 
-- [ ] Xác định kết quả mong đợi và khóa định danh đầu vào/đầu ra; có dữ liệu đối soát độc lập.
-- [ ] Chỉ rõ phạm vi *at-least-once*, idempotency hay *exactly-once*, và tại ranh giới nào.
-- [ ] Định nghĩa state, thời gian giữ, partition key, checkpoint và cách restore; thử nâng cấp version.
-- [ ] Với phép join/window, chốt event time, watermark, allowed lateness và cách cập nhật output.
-- [ ] Sink có cơ chế chống trùng hoặc publish nguyên tử; ghi dở không thể bị hiểu là kết quả hoàn chỉnh.
-- [ ] Chọn thứ tự commit sink và nguồn hợp lý; có kịch bản xử lý timeout không rõ commit thành công hay chưa.
-- [ ] Retry có giới hạn, phân biệt lỗi tạm thời với dữ liệu hỏng; có DLQ/vùng cách ly và giám sát.
-- [ ] Queue, concurrency, memory và tốc độ nguồn được điều tiết khi sink chậm.
-- [ ] Đã thử crash trước/sau commit, replay, ghi trùng, sự kiện đến muộn, hết dung lượng và restore checkpoint.
-- [ ] Có dashboard/alert cho backlog, lỗi sink, retry, restore time và sai lệch dữ liệu; diễn tập RTO/RPO.
+- [ ] Expected outputs and input/output identifying keys defined; independent reconciliation data available.
+- [ ] Scope of *at-least-once*, idempotency, or *exactly-once* specified explicitly at each boundary.
+- [ ] State, retention, partition keys, checkpoints, and restore steps defined; version upgrades tested.
+- [ ] For joins/windows: event time, watermarks, allowed lateness, and output update rules finalized.
+- [ ] Sink supports deduplication or atomic publishing; partial writes cannot be read as complete outputs.
+- [ ] Sink and source commit order verified; ambiguous timeouts handled safely.
+- [ ] Retries are bounded, distinguishing transient failures from bad data; DLQ/quarantine and alerts configured.
+- [ ] Queues, concurrency, memory, and intake rates throttled when sinks slow down.
+- [ ] Tested crashes before/after commit, replays, duplicate writes, late events, disk full, and checkpoint restores.
+- [ ] Dashboards/alerts monitor backlog, sink errors, retries, restore duration, and data drift; RTO/RPO rehearsed.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. **Vì sao retry sau timeout DB có thể nguy hiểm?** Vì timeout không cho biết transaction đã commit hay chưa; thao tác tăng tổng không chống trùng có thể được áp dụng hai lần.
-2. **Nếu dùng `parallelStream().collect(groupingBy(...))` để tính tổng, đã có phục hồi chưa?** Chưa; cần quyết định cách lưu input/progress, state, sink và cách chạy lại khi lỗi.
-3. **Khi nào có thể xóa dấu `eventId` đã xử lý?** Chỉ khi chính sách giữ dữ liệu, khả năng replay và yêu cầu nghiệp vụ cho phép, hoặc có cơ chế bền vững khác để chống trùng.
-4. **File được đóng rồi có chắc là publish an toàn không?** Chưa; cần tránh độc giả nhìn thấy file dở, kiểm tra atomic publish và mức bảo đảm durability của filesystem/object store.
-5. **Một bài kiểm thử recovery đạt yêu cầu phải so sánh gì?** Kết quả sau crash + restore + replay với oracle/chạy sạch, gồm output, state, tiến độ nguồn, duplicate và các bất biến nghiệp vụ.
+1. **Why can retrying after a DB timeout be dangerous?** Because a timeout does not reveal whether the transaction committed; non-idempotent increments can apply twice.
+2. **Does `parallelStream().collect(groupingBy(...))` provide recovery?** No; you must still design input/progress persistence, state, sink writes, and error re-runs.
+3. **When can a processed `eventId` marker be deleted?** Only when retention policies, replay windows, and business rules allow it, or another durable dedup guard covers it.
+4. **Once a file is closed, is it safely published?** Not yet; ensure readers cannot observe half-written files and verify atomic publish and filesystem/object-store durability.
+5. **What must a passing recovery test compare?** Results after crash + restore + replay against the oracle/clean run, including outputs, state, source progress, duplicates, and business invariants.
 
-**Kết luận thực hành:** Khi đánh giá công cụ xử lý dữ liệu, hãy kiểm tra một bản ghi đi qua **nguồn → state → sink → tiến độ commit** như thế nào trong cả lần chạy bình thường lẫn lúc gặp lỗi. Tính đúng đắn sau replay và tính quan sát được của output mới là tiêu chí quyết định khả năng phục hồi.
+**Practical conclusion:** When evaluating any data processing tool, trace how a single record moves through **source → state → sink → progress commit** during both normal runs and crashes. Correctness after replay and observable output integrity are the decisive criteria for recoverability.

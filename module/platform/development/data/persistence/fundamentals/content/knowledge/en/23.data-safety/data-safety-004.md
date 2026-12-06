@@ -1,31 +1,31 @@
-# Ngăn SQL injection bằng tham số hóa truy vấn
+# Preventing SQL Injection with Query Parameterization
 
-Một API Java tìm khách hàng theo email có thể bị lộ dữ liệu nếu ứng dụng ghép trực tiếp chuỗi do người dùng gửi vào câu SQL. Ngay cả khi nhà phát triển chỉ định thực hiện một câu SELECT, nội dung đầu vào có thể làm thay đổi điều kiện WHERE, khiến database xử lý **cấu trúc lệnh khác với cấu trúc mà ứng dụng định viết**. Lỗi này gọi là **SQL injection**.
+A Java API looking up a customer by email can leak data if the application concatenates user-supplied strings directly into a SQL statement. Even if the developer intended to run a simple `SELECT`, input content can alter the `WHERE` condition, causing the database to parse **a different statement structure than the application intended**. This vulnerability is called **SQL injection**.
 
-Cách phòng vệ nền tảng là **tham số hóa truy vấn**: định nghĩa phần SQL mang ý nghĩa cú pháp **tách biệt** với các giá trị dữ liệu, rồi truyền giá trị thông qua API binding của JDBC, ORM hoặc thư viện truy cập dữ liệu. Thay vì cố tự đoán và loại bỏ mọi ký tự “nguy hiểm”, ứng dụng yêu cầu driver xử lý dữ liệu theo đúng kiểu dữ liệu của nó.
+The foundational defense is **query parameterization**: defining the syntactic SQL structure **separately** from data values, then passing values through the binding API of JDBC, an ORM, or a data access library. Rather than trying to guess and strip every "dangerous" character manually, the application instructs the driver to handle the input strictly according to its data type.
 
-Bài thuộc chương **An toàn dữ liệu** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Module giúp người học hiểu persistence bền vững trong ứng dụng Java, từ mô hình dữ liệu, lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời, kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Nội dung dùng **JDBC PreparedStatement, Spring JdbcTemplate, JPA/Hibernate và PostgreSQL** để minh họa; nguyên tắc phòng chống injection áp dụng rộng hơn, nhưng cú pháp placeholder và khả năng binding từng thành phần có thể khác nhau giữa driver/DBMS.
+This lesson belongs to the **Data Safety** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module helps learners understand durable persistence in Java applications—from data models, schemas, queries, and indexes to transactions, isolation, concurrency control, connectivity, schema evolution, security, backups, and performance. The examples use **JDBC `PreparedStatement`, Spring `JdbcTemplate`, JPA/Hibernate, and PostgreSQL**; injection-prevention principles apply more broadly, though placeholder syntax and what each element can bind vary across drivers and DBMSs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích **SQL injection** xuất hiện khi dữ liệu không đáng tin cậy bị diễn giải thành **cú pháp SQL**.
-- Viết lại câu SQL ghép chuỗi thành **PreparedStatement** với placeholder và binding đúng kiểu.
-- Phân biệt phần có thể binding như **giá trị trong WHERE/INSERT/UPDATE/LIMIT** với các thành phần cấu trúc như **tên bảng, tên cột, ORDER BY và hướng ASC/DESC**.
-- Thiết kế truy vấn động dùng **allowlist**, xây dựng số placeholder hữu hạn cho **IN**, và dùng escaping đúng cho ký tự đại diện của **LIKE**.
-- Sử dụng tham số trong **JPA JPQL/native query, Spring JdbcTemplate và NamedParameterJdbcTemplate** mà không giả định ORM tự làm mọi đoạn SQL động trở nên an toàn.
-- Hiểu rằng tham số hóa **không thay thế** kiểm tra quyền tenant, ràng buộc dữ liệu, transaction, giới hạn tài nguyên, quyền DB tối thiểu và quản lý secret.
-- Thiết kế kiểm thử phòng chống injection cho cả trường hợp bình thường, input đặc biệt và những vị trí dễ bỏ sót.
+- Explain how **SQL injection** occurs when untrusted data is interpreted as **SQL syntax**.
+- Rewrite string-concatenated SQL statements using **`PreparedStatement`** with placeholders and type-safe binding.
+- Distinguish bindable elements such as **values in `WHERE`/`INSERT`/`UPDATE`/`LIMIT`** from structural elements such as **table names, column names, `ORDER BY`, and `ASC`/`DESC` directions**.
+- Design dynamic queries using **allowlists**, generate bounded placeholder counts for **`IN`**, and properly escape wildcards for **`LIKE`**.
+- Use parameters safely in **JPA JPQL/native queries, Spring `JdbcTemplate`, and `NamedParameterJdbcTemplate`** without assuming an ORM automatically makes dynamic SQL safe.
+- Understand that parameterization **does not replace** tenant authorization checks, data validation, transactions, resource limits, least-privilege DB accounts, or secret management.
+- Design SQL injection defenses and tests covering normal inputs, special inputs, and commonly overlooked paths.
 
-## 2. SQL injection là sự nhầm lẫn giữa lệnh và dữ liệu
+## 2. SQL Injection Is Confusion Between Code and Data
 
-Trong một ứng dụng persistence, lệnh SQL thường có hai phần:
+In a persistence application, a SQL command typically has two parts:
 
-1. **Cấu trúc được chương trình quyết định:** SELECT, FROM, JOIN, WHERE, ORDER BY, các toán tử, tên bảng/cột và số điều kiện.
-2. **Giá trị do người dùng hoặc hệ thống khác cung cấp:** email, tên, mã đơn, từ khóa tìm kiếm, khoảng thời gian và ID.
+1. **Program-determined structure:** `SELECT`, `FROM`, `JOIN`, `WHERE`, `ORDER BY`, operators, table/column names, and the number of predicates.
+2. **Values supplied by users or external systems:** email, name, order code, search term, time ranges, and IDs.
 
-Ví dụ, câu lệnh mong muốn là:
+For example, the intended statement is:
 
 ~~~sql
 SELECT id, email
@@ -34,34 +34,34 @@ WHERE tenant_id = 10
   AND email = 'user@example.com';
 ~~~
 
-Nếu ứng dụng dựng câu SQL bằng cách nối một giá trị email vào dấu nháy đơn, một email có chứa dấu nháy hoặc chuỗi có ý nghĩa cú pháp có thể khiến database hiểu phần nối thêm là **một mảnh lệnh**, không còn là một giá trị.
+If the application builds the SQL by splicing an email value inside single quotes, an email containing quotes or syntactic tokens can cause the database to interpret the spliced portion as **a fragment of SQL code** rather than a data value.
 
 ~~~text
-Nguy cơ khi ghép chuỗi:
+Risk with string concatenation:
   SQL prefix + untrusted input + SQL suffix
                |
                v
-        DB parser đọc cả chuỗi như SQL
+        DB parser reads the entire string as SQL
 
-Khi tham số hóa:
-  SQL template cố định --parse/prepare--> câu lệnh có cấu trúc xác định
-  Giá trị đầu vào ------bind-----------> một giá trị dữ liệu tương ứng
+With parameterization:
+  Fixed SQL template --parse/prepare--> statement with fixed structure
+  Input value ---------bind-----------> corresponding data value
 ~~~
 
-Nguồn dữ liệu **không đáng tin cậy** không chỉ là biểu mẫu trên web. Nó có thể là:
+**Untrusted data sources** are not limited to web forms. They include:
 
-- Header, query parameter, path parameter và JSON body của HTTP request.
-- Nội dung CSV, Excel, JSON, XML hoặc file nhập.
-- Event/message đến từ hệ thống khác.
-- Tên file, định danh trong URL hoặc giá trị được nạp từ cache.
-- Dữ liệu đã được lưu ở DB nhưng ban đầu do người ngoài cung cấp (**second-order injection**).
-- Giá trị đến từ cấu hình hoặc dashboard vận hành mà người sử dụng có thể chỉnh sửa.
+- HTTP headers, query parameters, path parameters, and JSON bodies.
+- CSV, Excel, JSON, XML, or imported file contents.
+- Events/messages arriving from other systems.
+- Filenames, URL identifiers, or values loaded from caches.
+- Data already stored in the DB that originally came from external users (**second-order injection**).
+- Values from configuration or admin dashboards editable by users.
 
-**Kiểu String hợp lệ trong Java không chứng minh chuỗi đó là cú pháp SQL an toàn.** Ranh giới bảo mật phải nằm tại nơi dữ liệu được đưa vào lệnh.
+**A valid Java `String` type never proves the string is safe SQL syntax.** The security boundary must sit where data enters the command.
 
-## 3. Ví dụ lỗi: nối chuỗi để tìm khách hàng
+## 3. Vulnerable Example: String Concatenation for Customer Lookup
 
-Đoạn code sau **không an toàn**, chỉ dùng để nhận diện anti-pattern:
+The following snippet is **unsafe** and shown solely to recognize the anti-pattern:
 
 ~~~java
 String sql = "SELECT id, email FROM customers " +
@@ -70,32 +70,32 @@ String sql = "SELECT id, email FROM customers " +
 
 try (Statement statement = connection.createStatement();
      ResultSet rs = statement.executeQuery(sql)) {
-    // Xử lý kết quả.
+    // Process results.
 }
 ~~~
 
-Nguy hiểm nằm ở đoạn **emailFromRequest** được ghép trực tiếp giữa các dấu nháy trong chuỗi SQL. Ví dụ một giá trị có dấu nháy đơn **O'Brien@example.com** có thể làm câu lệnh bị lỗi cú pháp. Giá trị được chế tạo có chủ ý còn có thể thay đổi logic điều kiện.
+The danger lies in **`emailFromRequest`** being concatenated directly inside SQL quotes. Even a legitimate value with a single quote like **`O'Brien@example.com`** breaks syntax. Deliberately crafted values can alter the predicate logic.
 
-Đừng nghĩ rằng chỉ cần kiểm tra **tenantId** đã là số thì toàn bộ câu SQL an toàn: nếu một tham số khác được nối chuỗi, lệnh vẫn có thể bị injection. Hơn nữa, giới hạn truy cập tenant còn phụ thuộc **tenantId lấy từ danh tính đã xác thực**, không thể chỉ dựa trên việc nó là số.
+Never assume that checking **`tenantId`** is numeric makes the whole SQL statement safe: if another parameter is concatenated, injection remains possible. Furthermore, tenant access restriction still depends on **`tenantId` coming from an authenticated identity**, not merely on being a number.
 
-Các biến thể cùng rủi ro:
+Variants with the same risk:
 
 ~~~java
-// Không an toàn: input chen vào mệnh đề SQL.
+// Unsafe: input injected into SQL clause.
 String query = "SELECT * FROM orders WHERE status = '" + status + "'";
 
-// Không an toàn: tên cột do client gửi được đưa thẳng vào cú pháp.
+// Unsafe: client-supplied column name placed directly into syntax.
 String sorted = "SELECT * FROM orders ORDER BY " + sortBy;
 
-// Không an toàn: nối một chuỗi ID do client gửi vào IN.
+// Unsafe: concatenating a client-supplied CSV string of IDs into IN.
 String queryIds = "SELECT * FROM orders WHERE id IN (" + idsCsv + ")";
 ~~~
 
-**PreparedStatement chỉ bảo vệ phần thực sự được binding.** Nếu code nối input vào SQL trước khi truyền chuỗi đó cho prepareStatement, thì việc gọi prepareStatement sau đó **không xóa được lỗ hổng đã tạo**.
+**`PreparedStatement` protects only what is actually bound.** If code concatenates input into SQL before passing that string to `prepareStatement`, calling `prepareStatement` afterward **does not eliminate the vulnerability**.
 
-## 4. Cách đúng: SQL tĩnh và PreparedStatement
+## 4. The Right Approach: Static SQL and `PreparedStatement`
 
-Với JDBC, sử dụng dấu hỏi **?** làm placeholder cho giá trị, rồi gọi các phương thức **setXxx**:
+In JDBC, use **`?`** as value placeholders, then call **`setXxx`** methods:
 
 ~~~java
 import java.sql.Connection;
@@ -140,29 +140,29 @@ public final class CustomerLookup {
 }
 ~~~
 
-Điều cần nhận ra:
+Key takeaways:
 
-1. **SQL template không thay đổi theo nội dung email.** Placeholder thứ nhất tương ứng tenantId, thứ hai tương ứng email.
-2. **st.setString(2, email)** truyền email như một giá trị kiểu chuỗi, kể cả nếu nó chứa dấu nháy, dấu chấm phẩy hoặc những từ trông giống SQL.
-3. **Chỉ số tham số của PreparedStatement bắt đầu từ 1**, không phải 0.
-4. **try-with-resources** đóng ResultSet, PreparedStatement và logical Connection; nếu có pool, close thường trả connection về pool theo cơ chế được quản lý.
-5. Ví dụ chỉ tìm dữ liệu. Trong ứng dụng thật, tenantId phải được lấy từ **identity/authorization context**, và email cần được kiểm tra quy tắc nghiệp vụ phù hợp.
+1. **The SQL template never changes based on email content.** The first placeholder corresponds to `tenantId`; the second corresponds to `email`.
+2. **`st.setString(2, email)`** passes `email` as a string value, even if it contains quotes, semicolons, or SQL keywords.
+3. **Parameter indexes in `PreparedStatement` start at 1**, not 0.
+4. **`try-with-resources`** closes the `ResultSet`, `PreparedStatement`, and logical `Connection`; with a pool, closing returns the connection to the pool as managed.
+5. This example shows lookup only. In a real application, `tenantId` must come from the **identity/authorization context**, and `email` must undergo appropriate business validation.
 
-### 4.1. Vì sao một giá trị đặc biệt không trở thành SQL?
+### 4.1. Why Special Input Does Not Become SQL
 
-Giả sử client gửi email có nội dung giống:
+Suppose a client sends an email value such as:
 
 ~~~text
 ' OR '1'='1
 ~~~
 
-Nếu được **setString** vào placeholder, đây vẫn là **một giá trị chuỗi** để so sánh với cột email. Driver/DBMS không xem các dấu nháy và toán tử trong giá trị đó như một điều kiện OR mới của câu SQL.
+When passed via **`setString`** into a placeholder, this remains **a single string value** compared against the `email` column. The driver/DBMS never treats the quotes and operators inside that value as a new `OR` clause in the SQL statement.
 
-Tham số hóa phân tách **cấu trúc cú pháp** với **giá trị**; đó mới là cơ chế chính để chống SQL injection, không phải chỉ chặn riêng dấu nháy đơn.
+Parameterization separates **syntactic structure** from **values**; that—not merely blocking single quotes—is the core mechanism against SQL injection.
 
-## 5. Binding phải đúng vị trí và đúng kiểu
+## 5. Binding Must Use the Right Position and Type
 
-PreparedStatement hỗ trợ các kiểu tham số khác nhau:
+`PreparedStatement` supports typed parameter binding:
 
 ~~~java
 String sql = """
@@ -186,59 +186,59 @@ try (PreparedStatement st = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Ví dụ giả định **createdAt** là một kiểu thời gian Java được driver hỗ trợ, chẳng hạn **LocalDateTime** với kiểu SQL phù hợp; cần xác định semantics múi giờ và loại cột như **timestamp/timestamptz** trong ứng dụng thật.
+This example assumes **`createdAt`** is a driver-supported Java time type such as **`LocalDateTime`** matching the SQL column; in real applications, clarify timezone semantics and column types such as **`timestamp`/`timestamptz`**.
 
-Lợi ích của binding đúng kiểu:
+Benefits of typed binding:
 
-- Không phải ghép dấu nháy đơn cho chuỗi hoặc tự định dạng ngày giờ vào SQL.
-- Hạn chế lỗi do locale, dấu phân cách thập phân, Unicode và ký tự escape.
-- **BigDecimal** giúp biểu diễn giá trị thập phân phù hợp hơn dùng float/double trong nghiệp vụ tiền tệ (vẫn phải kiểm soát scale và currency).
-- **setNull(index, sqlType)** diễn đạt NULL có kiểu rõ ràng khi cần; lưu ý **WHERE col = NULL** không có nghĩa so sánh bằng NULL, cần **IS NULL** hoặc điều kiện riêng.
-- Có cơ hội tái sử dụng cấu trúc prepared statement/plan theo driver và DBMS, dù tối ưu hiệu năng không phải lý do chính về bảo mật.
+- No manual single-quote wrapping for strings or formatting timestamps into SQL literals.
+- Fewer bugs from locale settings, decimal separators, Unicode, and escape characters.
+- **`BigDecimal`** represents decimal monetary values far more appropriately than `float`/`double` (while still managing scale and currency).
+- **`setNull(index, sqlType)`** expresses typed NULLs clearly when needed; remember **`WHERE col = NULL`** does not match NULL—use **`IS NULL`** or a dedicated condition.
+- Enables prepared statement/plan reuse depending on driver and DBMS, though performance is not the primary security rationale.
 
-**Parameter binding không thay cho kiểm tra dữ liệu.** Giá trị số lượng âm, số tiền vượt giới hạn, ngày không hợp lệ hoặc tenant khác vẫn có thể được binding an toàn về mặt injection nhưng **sai nghiệp vụ**.
+**Parameter binding does not replace data validation.** Negative quantities, out-of-range amounts, invalid dates, or wrong tenant IDs can all bind safely against injection yet be **business-invalid**.
 
-## 6. PreparedStatement bảo vệ giá trị, không thay thế cả cú pháp SQL
+## 6. `PreparedStatement` Protects Values, Not Entire SQL Syntax
 
-Một placeholder **?** thường đại diện một **biểu thức giá trị** tại vị trí SQL/driver cho phép. Không thể dùng nó để tùy ý thay thế từ khóa hoặc định danh SQL.
+A **`?`** placeholder generally represents a **value expression** where SQL/driver grammar permits. It cannot arbitrarily replace SQL keywords or identifiers.
 
-| Vị trí | Có thể dùng bind value? | Ghi chú |
+| Position | Can bind a value? | Notes |
 | --- | --- | --- |
-| **WHERE email = ?** | Có | Cách phổ biến và đúng |
-| **WHERE created_at >= ?** | Có | Bind kiểu ngày giờ tương ứng |
-| **INSERT ... VALUES (?, ?)** | Có | Mỗi placeholder cho một giá trị |
-| **UPDATE ... SET status = ?** | Có | Giá trị trạng thái được binding |
-| **LIMIT ? OFFSET ?** | Có trên PostgreSQL/JDBC thông thường | Vẫn cần giới hạn số hàng và offset |
-| **ORDER BY ?** để chọn tên cột | **Không phải cách đúng** | ? là giá trị, không phải identifier |
-| **FROM ?** để chọn bảng | Không | Tên bảng là cấu trúc SQL |
-| **SELECT ?** để chọn tên cột | Không | Trả một giá trị literal, không biến thành cột mong muốn |
-| **ASC/DESC bằng ?** | Không | Đây là từ khóa cú pháp |
-| **Tên schema, toán tử, hướng JOIN** | Không tùy ý | Phải được chương trình chọn từ danh sách hợp lệ |
-| **IN (?)** để truyền chuỗi **1,2,3** | Không theo ý nghĩa nhiều ID | Một placeholder là một giá trị, không phải một danh sách SQL |
+| **`WHERE email = ?`** | Yes | Standard and correct usage |
+| **`WHERE created_at >= ?`** | Yes | Bind appropriate date/time type |
+| **`INSERT ... VALUES (?, ?)`** | Yes | One placeholder per value |
+| **`UPDATE ... SET status = ?`** | Yes | Status value is bound |
+| **`LIMIT ? OFFSET ?`** | Yes on standard PostgreSQL/JDBC | Still bound row count and offset limits |
+| **`ORDER BY ?`** to choose column name | **Not the right approach** | `?` is a value, not an identifier |
+| **`FROM ?`** to choose table | No | Table names are SQL structure |
+| **`SELECT ?`** to choose column name | No | Returns a literal value, not the target column |
+| **`ASC`/`DESC` via `?`** | No | These are syntactic keywords |
+| **Schema names, operators, JOIN directions** | Never arbitrarily | Must be chosen by program logic from an approved list |
+| **`IN (?)`** passing **`"1,2,3"`** | Not for multiple IDs | One placeholder is one scalar value, not a SQL list |
 
-Một anti-pattern tưởng như đã tham số hóa:
+An anti-pattern that only looks parameterized:
 
 ~~~java
-// Không làm sort theo cột do người dùng chọn:
+// Does NOT sort by a user-chosen column:
 String sql = "SELECT id, created_at FROM orders ORDER BY ?";
 st.setString(1, "created_at");
 ~~~
 
-Database sẽ diễn giải placeholder thành **giá trị**, không thành tên cột **created_at**. Tùy hệ quản trị, câu lệnh có thể không hợp lệ hoặc sắp theo một biểu thức hằng, nhưng không phải chức năng sort động như mong đợi.
+The database interprets the placeholder as a **literal value**, not the column **`created_at`**. Depending on the DBMS, the statement may fail or sort by a constant expression instead of performing the intended dynamic sort.
 
-**Nguyên tắc tổng quát:** binding cho **giá trị**; còn **cấu trúc SQL** phải do chương trình lựa chọn có kiểm soát.
+**General rule:** bind **values**; **SQL structure** must be selected under strict program control.
 
-## 7. ORDER BY động: chọn từ allowlist
+## 7. Dynamic `ORDER BY`: Select from an Allowlist
 
-Giả sử API cho phép sort đơn hàng theo **created_at** hoặc **total_amount**, tăng hoặc giảm dần. Đừng dùng:
+Suppose an API allows sorting orders by **`created_at`** or **`total_amount`**, ascending or descending. Do not write:
 
 ~~~java
-// Không an toàn khi sortField/sortDirection đến từ request:
+// Unsafe when sortField/sortDirection originate from the request:
 String sql = "SELECT id, total_amount FROM orders ORDER BY "
         + sortField + " " + sortDirection;
 ~~~
 
-Thay vào đó, ánh xạ các lựa chọn đã xác thực tới **các mảnh SQL cố định do code sở hữu**:
+Instead, map validated options to **fixed SQL fragments owned by the code**:
 
 ~~~java
 public enum OrderSortField {
@@ -270,28 +270,28 @@ public static String orderQuery(
 }
 ~~~
 
-Phần **formatted(column, order)** ở đây chỉ dùng những chuỗi **hard-code** đi ra từ enum/switch, **không chứa chuỗi tự do của client**. Những giá trị như **tenant_id** và **LIMIT** vẫn là placeholder để binding.
+Here **`formatted(column, order)`** uses only **hardcoded** strings returned from enum/switch mappings, **never free-form client strings**. Values like **`tenant_id`** and **`LIMIT`** remain bound placeholders.
 
-Ngoài ra:
+Additionally:
 
-- Parse request thành enum và **từ chối giá trị lạ**; không đưa nguyên chuỗi request vào nhánh default.
-- Thêm khóa phụ **id** để có thứ tự toàn phần khi nhiều đơn cùng giá trị sort.
-- Kiểm tra index/plan nếu cho phép nhiều kiểu sắp xếp.
-- Giới hạn page size để tránh lạm dụng tài nguyên.
-- Nếu API hỗ trợ đường dẫn sort qua nhiều bảng, từng lựa chọn JOIN/column cũng phải nằm trong tập định nghĩa sẵn.
+- Parse requests into enums and **reject unknown values**; never pass raw request strings through a default branch.
+- Add secondary tie-breaker **`id`** for deterministic ordering when rows share the same sort key.
+- Inspect indexes/query plans when supporting multiple sort options.
+- Cap page sizes to prevent resource abuse.
+- If the API allows sorting across joined tables, every JOIN/column choice must also come from a predefined set.
 
-**Allowlist tốt hơn blacklist.** Thay vì cố liệt kê mọi chuỗi nguy hiểm như dấu nháy, dấu chấm phẩy, comment hoặc từ khóa SQL, hãy chấp nhận đúng một số lựa chọn nghiệp vụ đã được thiết kế.
+**Allowlists beat blacklists.** Instead of trying to enumerate every dangerous sequence like quotes, semicolons, comments, or SQL keywords, accept only the specific designed business choices.
 
-## 8. Tên bảng, tên schema và tên cột động
+## 8. Dynamic Table, Schema, and Column Names
 
-Một hệ multi-tenant có thể có schema theo tenant hoặc bảng phân vùng được chọn ở tầng ứng dụng. Đây là vị trí nhạy cảm vì **không thể binding tên bảng/schema như một giá trị SQL thông thường**:
+A multi-tenant system may select per-tenant schemas or partitioned tables in the application layer. This is sensitive because **table/schema names cannot be bound as ordinary SQL values**:
 
 ~~~java
-// Không an toàn nếu tableName lấy trực tiếp từ input:
+// Unsafe if tableName comes directly from input:
 String sql = "SELECT count(*) FROM " + tableName;
 ~~~
 
-Cách an toàn hơn là dùng **một mapping được ứng dụng kiểm soát**:
+A safer approach uses an **application-controlled mapping**:
 
 ~~~java
 enum ReportSource {
@@ -309,29 +309,29 @@ String sql = "SELECT count(*) FROM " + tableFor(source)
         + " WHERE tenant_id = ?";
 ~~~
 
-Lưu ý:
+Notes:
 
-1. **source** phải là enum đã được parse/validate từ lựa chọn của người dùng.
-2. Tên bảng phải nằm trong code/config đáng tin cậy, không được đơn thuần nối với tenant name tự do.
-3. **Quoting identifiers** đúng chuẩn DBMS là một vấn đề riêng; ngay cả khi có hàm quote identifier, ứng dụng vẫn cần kiểm tra quyền chọn nguồn dữ liệu. Quoting không tự biến một bảng bất kỳ thành bảng mà người dùng được phép đọc.
-4. Khi cần schema-per-tenant, sử dụng mapping tenant → schema có xác thực, quyền DB, và reset session state an toàn nếu sử dụng **search_path** với connection pool.
-5. Lựa chọn bảng sai vẫn có thể là **broken access control** ngay cả khi chuỗi SQL không bị injection.
+1. **`source`** must be an enum parsed/validated from user selection.
+2. Table names must come from trusted code/config, never built simply by concatenating an arbitrary tenant name.
+3. **Quoting identifiers** according to DBMS rules is a separate concern; even with an identifier-quoting helper, the app must verify the caller is authorized to select that data source. Quoting does not make an arbitrary table authorized for the user to read.
+4. For schema-per-tenant, use a verified tenant → schema mapping, DB privileges, and safe session state resets if using **`search_path`** with a connection pool.
+5. Selecting the wrong table is still **broken access control** even when no SQL injection occurs.
 
-## 9. Truy vấn IN với số phần tử thay đổi
+## 9. `IN` Queries with Variable Element Counts
 
-Giả sử client được phép truy vấn tối đa 100 ID đơn hàng:
+Suppose clients may query up to 100 order IDs:
 
 ~~~text
 ids = [101, 205, 309]
 ~~~
 
-Cách sai là nối các chuỗi input thành:
+The wrong approach concatenates input strings into:
 
 ~~~sql
 SELECT id FROM orders WHERE id IN (101,205,309);
 ~~~
 
-với nội dung nằm nguyên từ dữ liệu yêu cầu chưa tin cậy. Cách đúng với JDBC là tạo **số dấu ?** dựa trên **số lượng phần tử đã kiểm tra**, rồi binding từng giá trị:
+with contents taken directly from untrusted request data. The right JDBC approach generates **`?` placeholders** matching the **validated element count**, then binds each value:
 
 ~~~java
 import java.sql.Connection;
@@ -351,7 +351,7 @@ public static List<Long> findIds(
     }
     if (ids.size() > 100 || ids.stream().anyMatch(
             id -> id == null || id <= 0)) {
-        throw new IllegalArgumentException("Danh sách ID không hợp lệ");
+        throw new IllegalArgumentException("Invalid ID list");
     }
 
     String placeholders = String.join(
@@ -379,13 +379,13 @@ public static List<Long> findIds(
 }
 ~~~
 
-Đoạn code chỉ tạo mảnh cấu trúc gồm dấu **?** và dấu phẩy từ **kích thước danh sách đã giới hạn**. Không có ID nào được nối trực tiếp vào SQL. Ví dụ chưa đảm bảo thứ tự kết quả khớp thứ tự input hoặc xử lý duplicate IDs theo chính sách nghiệp vụ.
+This code constructs only **`?`** and commas from a **bounded list size**. No ID is ever concatenated directly into SQL. Note that the example does not preserve input order or deduplicate IDs per business policy.
 
-**Danh sách rỗng** cần xử lý riêng vì cú pháp **IN ()** không hợp lệ ở nhiều DBMS; ở ví dụ, danh sách rỗng có nghĩa trả kết quả rỗng mà không query.
+**Empty lists** must be handled explicitly because **`IN ()`** is invalid SQL in many DBMSs; in the example, an empty list returns an empty result without querying.
 
-### 9.1. PostgreSQL array binding
+### 9.1. PostgreSQL Array Binding
 
-Trong PostgreSQL, có thể dùng array parameter cho nhiều phần tử:
+In PostgreSQL, an array parameter can represent multiple elements:
 
 ~~~sql
 SELECT id
@@ -394,7 +394,7 @@ WHERE tenant_id = ?
   AND id = ANY (?);
 ~~~
 
-Ví dụ JDBC:
+JDBC example:
 
 ~~~java
 java.sql.Array array = connection.createArrayOf(
@@ -406,7 +406,7 @@ try {
         st.setArray(2, array);
         try (ResultSet rs = st.executeQuery()) {
             while (rs.next()) {
-                // Đọc các ID được trả về.
+                // Read returned IDs.
             }
         }
     }
@@ -415,11 +415,11 @@ try {
 }
 ~~~
 
-Tên kiểu phần tử, giới hạn số lượng và chiến lược query plan cần kiểm tra cho driver/DBMS thực tế. **Array parameter vẫn là dữ liệu**; không chuyển sang ghép một chuỗi CSV thô để “đơn giản hóa”.
+Element type names, array size caps, and query plan behavior must be verified on the real driver/DBMS. **An array parameter is still bound data**; never fall back to splicing a raw CSV string to "simplify" it.
 
-## 10. LIKE: tham số hóa ngăn injection nhưng không ngăn wildcard
+## 10. `LIKE`: Parameterization Prevents Injection but Not Wildcards
 
-Với tìm kiếm theo tên:
+For name search:
 
 ~~~sql
 SELECT id, display_name
@@ -428,9 +428,9 @@ WHERE tenant_id = ?
   AND display_name ILIKE ?;
 ~~~
 
-Một chuỗi binding là an toàn về **cú pháp SQL**, nhưng ký tự **%** và **_** trong LIKE/ILIKE vẫn có ý nghĩa **mẫu khớp**, không phải ký tự literal. Nếu sản phẩm muốn tìm chính xác phần văn bản mà người dùng nhập, cần escape wildcard theo quy tắc của DBMS.
+A bound string is safe regarding **SQL syntax**, yet **`%`** and **`_`** inside `LIKE`/`ILIKE` still act as **pattern wildcards**, not literal characters. If the product requires literal matching of user-typed text, escape wildcards according to DBMS rules.
 
-Ví dụ PostgreSQL dùng ký tự escape **!**:
+PostgreSQL example using **`!`** as the escape character:
 
 ~~~java
 static String escapeLikeLiteral(String input) {
@@ -451,22 +451,22 @@ try (PreparedStatement st = connection.prepareStatement(sql)) {
     st.setLong(1, tenantId);
     st.setString(2, "%" + escapeLikeLiteral(term) + "%");
     try (ResultSet rs = st.executeQuery()) {
-        // Xử lý từng kết quả.
+        // Process each match.
     }
 }
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Binding term** bảo vệ **SQL injection**.
-- **Escaping %/_/!** bảo vệ **ý nghĩa tìm kiếm literal** khỏi wildcard không mong muốn.
-- **Giới hạn độ dài term, quota, page size và index** bảo vệ **tài nguyên/hiệu năng**; một truy vấn LIKE có dấu % đầu có thể quét lượng dữ liệu lớn nếu không có chiến lược index phù hợp.
+- **Binding `term`** defends against **SQL injection**.
+- **Escaping `%`/`_`/`!`** protects **literal search semantics** from unintended wildcards.
+- **Length caps, quotas, page size limits, and indexing** protect **resources/performance**; a leading-`%` `LIKE` query can scan huge datasets without an appropriate indexing strategy.
 
-Không nên dùng “lọc bỏ toàn bộ ký tự đặc biệt” vì tên người, địa chỉ, Unicode và email hợp lệ có thể chứa những ký tự đó. Mục tiêu là xử lý theo **ngữ cảnh chính xác**, không bóp méo dữ liệu.
+Avoid "stripping all special characters", since valid names, addresses, Unicode strings, and emails legitimately contain them. The goal is **context-correct handling**, not mangling data.
 
-## 11. Điều kiện tùy chọn và bộ lọc động
+## 11. Optional Predicates and Dynamic Filters
 
-Một API tìm đơn có thể nhận các bộ lọc **status**, **fromTime**, **toTime**. Có thể tạo SQL bằng cách thêm **mảnh điều kiện tĩnh** do code sở hữu, rồi binding giá trị:
+An order-search API may accept optional **`status`**, **`fromTime`**, and **`toTime`** filters. SQL can be assembled by appending **static condition fragments** owned by the code, then binding values:
 
 ~~~java
 StringBuilder sql = new StringBuilder("""
@@ -498,26 +498,26 @@ try (PreparedStatement st = connection.prepareStatement(sql.toString())) {
         st.setObject(i + 1, params.get(i));
     }
     try (ResultSet rs = st.executeQuery()) {
-        // Xử lý kết quả.
+        // Process results.
     }
 }
 ~~~
 
-**Vì sao ví dụ này khác nối chuỗi không an toàn?** Tất cả chuỗi được append đều là **cú pháp cố định** do chương trình quyết định; không có giá trị status/fromTime/toTime nào được nối vào SQL. Chúng chỉ đi qua **setObject**.
+**Why is this different from unsafe string concatenation?** Every appended string is **fixed syntax** chosen by the program; zero `status`/`fromTime`/`toTime` values are concatenated into SQL. They pass strictly through **`setObject`**.
 
-Trong production, nên:
+In production:
 
-- Ràng buộc **pageSize** vào khoảng hữu hạn, ví dụ 1..100, trước khi binding.
-- Xác định kiểu SQL/Java cho từng tham số, có thể dùng **setString**, **setObject** với kiểu, hoặc mapper rõ ràng để tránh suy kiểu không mong muốn.
-- Kiểm tra logic thời gian **fromTime <= toTime** và múi giờ.
-- Xem **EXPLAIN** và index: nhiều tổ hợp filter có thể tạo kế hoạch truy vấn khác nhau.
-- Luôn đưa điều kiện tenant/authorization bắt buộc vào **cấu trúc cố định**, không để client bật/tắt điều kiện bảo mật.
+- Bound **`pageSize`** to a finite range, e.g., `1..100`, before binding.
+- Specify SQL/Java types per parameter, using **`setString`**, typed **`setObject`**, or explicit mappers to avoid unwanted type inference.
+- Validate time logic **`fromTime <= toTime`** and timezones.
+- Inspect **`EXPLAIN`** and indexes: different filter combinations can produce very different query plans.
+- Always keep mandatory tenant/authorization conditions in **fixed structure**, never letting clients toggle security filters on or off.
 
-Một câu SQL có mọi nhánh optional dùng biểu thức **(? IS NULL OR col = ?)** cũng có thể an toàn nếu binding đúng, nhưng ảnh hưởng query plan và index cần được đo; đừng chỉ chọn cách viết vì ít dòng code.
+A single SQL statement using **`(? IS NULL OR col = ?)`** for optional branches can also be safe if bound properly, but its query plan and index impact must be measured; do not pick it merely for fewer lines of code.
 
-## 12. UPDATE, DELETE và câu lệnh ghi cũng phải tham số hóa
+## 12. `UPDATE`, `DELETE`, and Write Statements Must Also Be Parameterized
 
-SQL injection không chỉ xảy ra ở SELECT. Các thao tác ghi có thể nguy hiểm hơn vì thay đổi trạng thái dữ liệu.
+SQL injection is not restricted to `SELECT`. Write statements can be even more dangerous because they mutate state.
 
 ~~~java
 String sql = """
@@ -536,14 +536,14 @@ try (PreparedStatement st = connection.prepareStatement(sql)) {
     int changed = st.executeUpdate();
     if (changed != 1) {
         throw new IllegalStateException(
-                "Đơn không tồn tại hoặc trạng thái không hợp lệ");
+                "Order not found or invalid status");
     }
 }
 ~~~
 
-Điều kiện **tenant_id** và **status = NEW** giúp bảo vệ phạm vi và quy tắc chuyển trạng thái; chúng khác với cơ chế chống injection. Dù mọi tham số đều được binding an toàn, một câu UPDATE **thiếu WHERE** vẫn có thể sửa tất cả hàng do **lỗi logic của lập trình viên**.
+The **`tenant_id`** and **`status = NEW`** predicates enforce scope and state-transition rules; they are separate from injection defense. Even when every parameter is safely bound, an `UPDATE` **missing a `WHERE` clause** will still overwrite every row due to a **logic bug**.
 
-Với DELETE, chỉ cho phép xóa theo định danh có ủy quyền, cân nhắc soft-delete hoặc audit nếu nghiệp vụ yêu cầu:
+For `DELETE`, permit deletion only by authorized identifiers, considering soft-delete or auditing when required by the domain:
 
 ~~~sql
 DELETE FROM draft_orders
@@ -552,11 +552,11 @@ WHERE tenant_id = ?
   AND status = 'DRAFT';
 ~~~
 
-**Không chọn giữa bảo mật cú pháp và tính đúng nghiệp vụ**: cần cả hai. Mọi thao tác thay đổi nhiều hàng nên kiểm tra số hàng thực tế, transaction boundary và cách rollback khi kết quả không như dự kiến.
+**Do not choose between syntactic security and business correctness**: both are required. Any statement mutating rows should verify the affected row count, transaction boundary, and rollback handling when results diverge from expectations.
 
-## 13. Spring JdbcTemplate: truyền tham số tách khỏi SQL
+## 13. Spring `JdbcTemplate`: Passing Parameters Separately from SQL
 
-**JdbcTemplate** giúp giảm mã quản lý PreparedStatement và ResultSet. Ví dụ DAO:
+**`JdbcTemplate`** reduces boilerplate around `PreparedStatement` and `ResultSet`. Example DAO:
 
 ~~~java
 import java.util.List;
@@ -589,19 +589,19 @@ public class OrderSearchDao {
 }
 ~~~
 
-Ở đây, các biến **tenantId** và **status** được truyền qua cơ chế binding của JdbcTemplate. Nhưng thư viện **không làm sạch** một câu SQL động mà ứng dụng đã tạo sai:
+Here **`tenantId`** and **`status`** pass through `JdbcTemplate`'s parameter binding. However, the library **does not sanitize** dynamic SQL built improperly by the application:
 
 ~~~java
-// Vẫn không an toàn nếu sortField lấy thẳng từ input:
+// Still unsafe if sortField comes directly from input:
 String sql = "SELECT id FROM orders ORDER BY " + sortField;
 jdbc.query(sql, rowMapper);
 ~~~
 
-Tham số phải được binding, không phải chỉ sử dụng một thư viện có tên “Jdbc”.
+Parameters must actually be bound—merely using a library named "Jdbc" is not enough.
 
-## 14. NamedParameterJdbcTemplate và danh sách tham số
+## 14. `NamedParameterJdbcTemplate` and Parameter Lists
 
-Khi câu SQL có nhiều tham số, tên có thể dễ đọc hơn vị trí số:
+When SQL has many parameters, names can be clearer than numeric positions:
 
 ~~~java
 import java.util.List;
@@ -616,7 +616,7 @@ public List<Long> findOrders(
         return List.of();
     }
     if (ids.size() > 100) {
-        throw new IllegalArgumentException("Quá nhiều ID");
+        throw new IllegalArgumentException("Too many IDs");
     }
     return jdbc.query(
         """
@@ -630,18 +630,18 @@ public List<Long> findOrders(
 }
 ~~~
 
-**NamedParameterJdbcTemplate** có thể mở rộng collection thành những placeholder JDBC tương ứng cho IN. Nhưng vẫn cần xác thực phần tử (kiểu, null, phạm vi), giới hạn danh sách và xử lý danh sách rỗng có chủ đích.
+**`NamedParameterJdbcTemplate`** expands collections into corresponding JDBC placeholders for `IN`. You must still validate element types/nulls/ranges, cap list sizes, and handle empty lists intentionally.
 
-Chú ý **:tenantId** và **:ids** là tham số **giá trị**; chúng không phải cú pháp để truyền tên bảng hoặc một đoạn ORDER BY chưa được kiểm tra.
+Note that **`:tenantId`** and **`:ids`** are **value** parameters; they are not syntax for passing table names or unvalidated `ORDER BY` clauses.
 
-Khi ứng dụng dùng nhiều DataSource và transaction manager, phải chắc chắn JdbcTemplate tham gia **đúng transaction**, nhưng việc này là vấn đề **atomicity/lifecycle**, tách biệt với nguyên tắc injection.
+When an application uses multiple DataSources and transaction managers, ensure `JdbcTemplate` participates in the **correct transaction**, which is an **atomicity/lifecycle** concern distinct from injection.
 
-## 15. JPA/Hibernate: JPQL cũng có thể bị injection
+## 15. JPA/Hibernate: JPQL Can Also Be Injected
 
-Sử dụng ORM không tự động loại bỏ SQL injection. Một câu **JPQL/HQL** ghép trực tiếp input vào cấu trúc truy vấn vẫn nguy hiểm:
+Using an ORM does not automatically eliminate injection. A **JPQL/HQL** query concatenating input directly into query syntax remains dangerous:
 
 ~~~java
-// KHÔNG an toàn:
+// UNSAFE:
 String jpql = "SELECT o FROM PurchaseOrder o WHERE o.status = '"
         + statusFromRequest + "'";
 
@@ -649,7 +649,7 @@ entityManager.createQuery(jpql, PurchaseOrder.class)
         .getResultList();
 ~~~
 
-Cách đúng:
+The right approach:
 
 ~~~java
 String jpql = """
@@ -668,11 +668,11 @@ List<PurchaseOrder> orders = entityManager
         .getResultList();
 ~~~
 
-Ví dụ giả định **PurchaseOrder** là entity đã mapping và **status** có kiểu tương thích với thuộc tính của entity. Nếu status là enum, nên parse input thành một **enum cho phép** theo quy tắc nghiệp vụ thay vì gửi tùy ý một chuỗi.
+This assumes **`PurchaseOrder`** is a mapped entity and **`status`** matches the entity attribute type. If `status` is an enum, parse input into an **allowed enum** per business rules rather than passing arbitrary strings.
 
-JPA còn hỗ trợ **Criteria API**, cho phép xây dựng các predicate và order expression bằng API có kiểu. Nó có ích với truy vấn động, nhưng vẫn có thể xuất hiện lỗ hổng nếu lập trình viên chuyển một chuỗi request trực tiếp thành một biểu thức raw/named path không được kiểm soát hoặc chạy native SQL ghép chuỗi.
+JPA also offers the **Criteria API** to construct predicates and order expressions with a typed API. It helps with dynamic queries, yet vulnerabilities can still occur if developers pass raw request strings straight into uncontrolled path names or concatenate native SQL.
 
-### 15.1. Native query của ORM cũng phải bind
+### 15.1. ORM Native Queries Must Also Bind Parameters
 
 ~~~java
 Object result = entityManager.createNativeQuery(
@@ -687,23 +687,23 @@ Object result = entityManager.createNativeQuery(
     .getSingleResult();
 ~~~
 
-**?1** và **?2** là positional parameters của JPA trong ví dụ; cần kiểm tra cú pháp với provider khi dùng các cấu trúc native SQL đặc biệt. Tránh chuyển nguyên input thành SQL string trước lời gọi **createNativeQuery**.
+**`?1`** and **`?2`** are JPA positional parameters here; check provider syntax when using specialized native SQL constructs. Never concatenate raw input into the SQL string before calling **`createNativeQuery`**.
 
-### 15.2. Không gán bảo đảm tuyệt đối cho ORM
+### 15.2. Do Not Assume Absolute Guarantees from an ORM
 
-ORM giải quyết mapping và giúp binding, nhưng:
+An ORM handles mapping and helps with binding, yet:
 
-- Native SQL được ghép chuỗi vẫn có thể bị injection.
-- Các hàm mở rộng để chạy SQL fragment, tên cột động hoặc HQL động phải được kiểm soát.
-- Annotation mapping, filter tenant hoặc interceptor sai có thể làm lộ dữ liệu mà **không liên quan injection**.
-- Lazy loading, N+1 và truy vấn không có giới hạn có thể gây vấn đề hiệu năng dù không có injection.
-- ORM không thay thế optimistic locking, constraint và transaction trong nghiệp vụ.
+- Concatenated native SQL remains injectable.
+- Extension methods accepting raw SQL fragments, dynamic column names, or dynamic HQL must be controlled.
+- Misconfigured mapping annotations, tenant filters, or interceptors can leak data **unrelated to injection**.
+- Lazy loading, N+1 queries, and unbounded queries cause performance issues even without injection.
+- ORMs do not replace optimistic locking, constraints, and business transactions.
 
-## 16. Đăng nhập, tra cứu tài khoản và kiểm tra quyền
+## 16. Login, Account Lookup, and Authorization Checks
 
-Một lỗi nghiêm trọng là ghép email và mật khẩu thành điều kiện SQL. Ngoài rủi ro injection, thiết kế lưu mật khẩu ở dạng rõ còn gây nguy cơ lớn khác.
+A severe mistake is splicing email and password into a SQL condition. Beyond injection risk, storing plaintext passwords introduces another major hazard.
 
-Thay vào đó, ứng dụng thường **tra cứu tài khoản bằng giá trị đã binding**, lấy **password hash** và dùng thư viện xác thực mật khẩu phù hợp để kiểm tra ngoài SQL:
+Instead, applications typically **look up the account with a bound value**, retrieve the **password hash**, and verify it outside SQL using a dedicated password-hashing library:
 
 ~~~java
 String sql = """
@@ -716,22 +716,22 @@ try (PreparedStatement st = connection.prepareStatement(sql)) {
     st.setString(1, emailFromLogin);
     try (ResultSet rs = st.executeQuery()) {
         if (!rs.next()) {
-            // Xử lý xác thực không thành công theo chính sách.
+            // Handle failed authentication per policy.
         } else {
             String storedHash = rs.getString("password_hash");
-            // Gọi password verifier đã cấu hình để kiểm tra mật khẩu.
+            // Invoke configured password verifier to check password.
         }
     }
 }
 ~~~
 
-Đoạn code minh họa **truy vấn an toàn**, chưa phải một luồng xác thực hoàn chỉnh: cần chính sách password hashing chuyên dụng, chống brute force, xử lý thời gian và thông báo lỗi, phiên đăng nhập, MFA nếu cần và bảo vệ secret.
+This snippet illustrates a **safe lookup query**, not a complete authentication flow: dedicated password hashing, brute-force protection, timing/error message handling, sessions, MFA where needed, and secret protection are also required.
 
-**Tham số hóa chỉ ngăn input bị diễn giải thành cú pháp SQL.** Nó không xác thực rằng user đang được phép đăng nhập hoặc xem dữ liệu.
+**Parameterization only prevents input from being interpreted as SQL syntax.** It does not verify that a user is allowed to log in or view data.
 
-## 17. Tenant isolation: binding đúng vẫn có thể lộ dữ liệu
+## 17. Tenant Isolation: Proper Binding Can Still Leak Data
 
-Giả sử hệ thống đa tenant. Câu SQL này đã binding an toàn:
+Consider a multi-tenant system. This SQL query uses binding safely:
 
 ~~~sql
 SELECT id, total_amount
@@ -740,172 +740,172 @@ WHERE tenant_id = ?
   AND id = ?;
 ~~~
 
-Nhưng nếu **tenant_id** được lấy trực tiếp từ query parameter do người dùng tùy ý gửi, người dùng có thể yêu cầu ID tenant khác. Lỗi này là **broken access control / IDOR**, không phải SQL injection.
+Yet if **`tenant_id`** comes directly from a client-supplied query parameter, a user can request another tenant's ID. That bug is **broken access control / IDOR**, not SQL injection.
 
-Thiết kế an toàn phải kết hợp:
+A secure design combines:
 
-1. **Lấy tenantId từ danh tính/phiên được xác thực** và kiểm tra người dùng có quyền thao tác trên tenant đó.
-2. Luôn thêm điều kiện tenant vào các SELECT/UPDATE/DELETE phù hợp.
-3. Kiểm tra quyền theo **resource**, không chỉ tin mỗi tenantId.
-4. Dùng quyền DB tối thiểu và cân nhắc **Row Level Security (RLS)** nếu phù hợp kiến trúc.
-5. Nếu dùng session variable cho RLS với connection pool, phải bảo đảm **thiết lập/reset đúng phạm vi transaction** và không rò trạng thái tenant giữa request.
-6. Kiểm thử request dùng resource ID hợp lệ của tenant khác vẫn bị từ chối, kể cả khi truy vấn hoàn toàn có placeholder.
+1. **Deriving `tenantId` from the authenticated identity/session** and verifying the user is authorized for that tenant.
+2. Always including tenant predicates in relevant `SELECT`/`UPDATE`/`DELETE` statements.
+3. Checking **resource-level** permissions rather than trusting `tenantId` alone.
+4. Using least-privilege DB accounts and considering **Row-Level Security (RLS)** when architecturally appropriate.
+5. If using session variables for RLS with a connection pool, ensuring **transaction-scoped setup/reset** so tenant state never leaks across requests.
+6. Testing that requests using valid resource IDs of another tenant are still rejected, even when every SQL query uses placeholders.
 
-Ví dụ: một SQL đã tham số hóa nhưng **thiếu WHERE tenant_id** có thể làm lộ hàng của tenant khác do **lỗi thiết kế truy vấn**. SQL injection defense và authorization defense là **hai lớp cần có đồng thời**.
+For instance, a parameterized query **missing `WHERE tenant_id`** can leak other tenants' rows due to a **query design bug**. SQL injection defense and authorization defense are **both required simultaneously**.
 
-## 18. Second-order injection: dữ liệu đã lưu cũng có thể nguy hiểm
+## 18. Second-Order Injection: Stored Data Can Still Be Dangerous
 
-Một lỗi phổ biến là nghĩ rằng “dữ liệu đã nằm trong database” thì có thể ghép thẳng vào SQL. Thử tưởng tượng:
+A common misconception is thinking "data already inside the database" can safely be concatenated into SQL. Consider:
 
-1. Người dùng đăng ký tài khoản với một chuỗi hiển thị đặc biệt.
-2. Ứng dụng lưu chuỗi đó bằng PreparedStatement, nên thao tác INSERT ban đầu an toàn.
-3. Một batch job đêm đọc chuỗi từ DB rồi dùng nó để xây dựng mảnh SQL động bằng nối chuỗi.
-4. Database ở lượt xử lý sau diễn giải dữ liệu đó thành cú pháp.
+1. A user registers an account with a specially crafted display name.
+2. The application saves it using `PreparedStatement`, so the initial `INSERT` is safe.
+3. An overnight batch job reads the string from the DB and builds dynamic SQL via string concatenation.
+4. The database parses that stored data as SQL syntax in the later step.
 
 ~~~java
-// Lần ghi đầu tiên có thể an toàn.
+// First write may be safe.
 saveDisplayNameUsingPreparedStatement(input);
 
-// Lần xử lý khác vẫn có thể sai nếu nối giá trị đã đọc vào SQL.
+// Later processing is still vulnerable if stored value is concatenated into SQL.
 String sql = "SELECT id FROM customers WHERE display_name = '"
         + storedDisplayName + "'";
 ~~~
 
-Đây là **second-order SQL injection**. Nguồn dữ liệu không đáng tin không trở nên đáng tin chỉ vì nó đã qua một lần lưu trữ.
+This is **second-order SQL injection**. Untrusted data does not become trusted merely by passing through storage once.
 
-Tất cả đường truy cập dữ liệu — **HTTP request, event consumer, import/export job, migration, báo cáo, script nội bộ** — đều cần tuân thủ cùng ranh giới **cú pháp tĩnh/giá trị binding**.
+All data-access paths—**HTTP requests, event consumers, import/export jobs, migrations, reports, internal scripts**—must uphold the same boundary between **static syntax and bound values**.
 
-## 19. Stored procedure, query builder và escaping không phải phép màu
+## 19. Stored Procedures, Query Builders, and Escaping Are Not Magic
 
-Có nhiều công cụ được sử dụng để tổ chức SQL, nhưng mức an toàn phụ thuộc **cách truyền giá trị**:
+Many tools help organize SQL, yet safety depends on **how values are passed**:
 
-| Kỹ thuật | Khi nào có thể an toàn? | Khi nào vẫn nguy hiểm? |
+| Technique | When can it be safe? | When is it still dangerous? |
 | --- | --- | --- |
-| **JDBC PreparedStatement** | SQL cấu trúc do code kiểm soát, input chỉ bind làm giá trị | Nối input vào SQL trước prepare |
-| **Spring JdbcTemplate** | Dùng tham số JDBC trong query/update | Nối sort field/table vào SQL tùy ý |
-| **JPA/Hibernate JPQL** | Dùng setParameter hoặc Criteria parameters | Ghép input vào JPQL/HQL/raw SQL |
-| **Stored procedure** | Procedure dùng tham số kiểu và không sinh SQL động không kiểm soát | Procedure tự nối input rồi EXECUTE |
-| **Query builder/DSL** | Sử dụng API typed values và allowlist cấu trúc | Dùng raw fragment hoặc unsafe literal interpolation |
-| **Escaping thủ công** | Có thể là biện pháp tình thế trong trường hợp đặc biệt được kiểm chứng | Bỏ sót ngữ cảnh, encoding, DBMS mode hoặc loại dữ liệu |
+| **JDBC `PreparedStatement`** | Code controls SQL structure; inputs bound strictly as values | Concatenating input into SQL before `prepare` |
+| **Spring `JdbcTemplate`** | Using JDBC parameters in query/update | Concatenating unvalidated sort fields/tables into SQL |
+| **JPA/Hibernate JPQL** | Using `setParameter` or Criteria parameters | Splicing input into JPQL/HQL/raw SQL |
+| **Stored procedures** | Procedure uses typed parameters without uncontrolled dynamic SQL | Procedure concatenates inputs and calls `EXECUTE` |
+| **Query builders/DSLs** | Typed value APIs and structural allowlists | Using raw fragments or unsafe literal interpolation |
+| **Manual escaping** | Only as a verified last resort for special cases | Missing context, encoding, DBMS mode, or type differences |
 
-Không khuyến nghị lấy **manual escaping** làm phòng tuyến chính cho mọi giá trị. Quy tắc escape thay đổi giữa chuỗi, LIKE pattern, identifier, JSON path, regex, binary và các hệ quản trị. Một hàm **sanitizeSql(String)** tự viết khó có thể thay thế việc binding đúng ngữ cảnh.
+**Manual escaping** is not recommended as a primary defense for general values. Escaping rules differ across strings, `LIKE` patterns, identifiers, JSON paths, regexes, binary data, and DBMSs. A custom **`sanitizeSql(String)`** helper cannot reliably replace context-aware binding.
 
-**PreparedStatement không nhất thiết có nghĩa server tạo và giữ một compiled plan cố định từ lần đầu.** Driver/DBMS có thể dùng protocol hoặc cache kế hoạch khác nhau. Bảo đảm quan trọng ở đây là **giá trị không được ghép làm cú pháp SQL**, không phải lời hứa về hiệu năng của server-side prepared statements.
+**`PreparedStatement` does not necessarily mean the server creates and keeps a compiled plan on first call.** Drivers/DBMSs vary in protocol and plan caching. The security guarantee here is that **values are never spliced into SQL syntax**, not a performance promise about server-side prepared statements.
 
-## 20. SQL động có kiểm soát: thiết kế API thay vì nhận SQL fragment
+## 20. Controlled Dynamic SQL: Design APIs Instead of Accepting SQL Fragments
 
-Một yêu cầu như **“cho phép người dùng gửi WHERE condition bất kỳ”** là tín hiệu thiết kế nguy hiểm. Không nên cung cấp API:
+A requirement like **"let users submit arbitrary `WHERE` conditions"** is a major design red flag. Never expose an API like:
 
 ~~~text
 GET /reports?where=...
 GET /orders?sortExpression=...
 ~~~
 
-rồi chèn nguyên chuỗi đó vào câu SQL. Thay bằng **hợp đồng dữ liệu hữu hạn**:
+and splice that raw string into SQL. Replace it with a **bounded data contract**:
 
 ~~~text
 GET /orders?status=PAID&sort=createdAt&direction=desc&pageSize=50
 ~~~
 
-Ứng dụng xử lý:
+The application handles it by:
 
-1. Parse **status** thành tập enum hợp lệ.
-2. Parse **sort** thành lựa chọn cột đã định nghĩa trong code.
-3. Parse **direction** thành ASC/DESC hợp lệ.
-4. Kiểm tra **pageSize** trong phạm vi giới hạn.
-5. Xây dựng query từ **các mảnh SQL cố định**.
-6. Bind **status, tenantId và pageSize** như các giá trị.
-7. Áp kiểm tra **authorization** ở service và ràng buộc tenant trong truy vấn.
+1. Parsing **`status`** into a valid enum set.
+2. Parsing **`sort`** into a code-defined column choice.
+3. Parsing **`direction`** into valid `ASC`/`DESC`.
+4. Checking **`pageSize`** within allowed bounds.
+5. Building the query from **fixed SQL fragments**.
+6. Binding **`status`, `tenantId`, and `pageSize`** as values.
+7. Enforcing **authorization** in the service and tenant constraints in the query.
 
-Nếu sản phẩm thật sự cần ngôn ngữ lọc linh hoạt, hãy thiết kế **AST/DSL riêng có parser và allowlist về field, toán tử, depth, cost, số điều kiện**, rồi dịch nó sang SQL đã được binding. Không coi một chuỗi “đã được kiểm tra bằng regex” là một ngôn ngữ SQL an toàn.
+If a product truly needs a flexible filter language, design a **dedicated AST/DSL with a parser and allowlists for fields, operators, depth, cost, and predicate counts**, then compile it to parameterized SQL. Never treat a "regex-validated" string as a safe SQL filter language.
 
-## 21. Transaction, constraint và parameter binding là ba lớp khác nhau
+## 21. Transactions, Constraints, and Parameter Binding Are Three Different Layers
 
-Một ví dụ chuyển điểm thưởng gồm hai thao tác ghi:
+A loyalty-points transfer involves two writes:
 
 ~~~text
 BEGIN
-  UPDATE rewards trừ điểm ở tài khoản A
-  UPDATE rewards cộng điểm ở tài khoản B
+  UPDATE rewards deduct points from account A
+  UPDATE rewards add points to account B
 COMMIT
 ~~~
 
-Nếu mỗi UPDATE dùng placeholder, ứng dụng đã chống injection cho **giá trị** nhưng vẫn có thể sai nếu:
+Even if each `UPDATE` uses placeholders, the application prevents injection on **values** yet can still fail if:
 
-- UPDATE thứ nhất commit riêng, UPDATE thứ hai lỗi.
-- Số điểm âm hoặc vượt số dư mà không có điều kiện bảo vệ.
-- Hai transaction cạnh tranh tạo lost update.
-- Client retry sau timeout và thực hiện chuyển điểm hai lần.
+- The first `UPDATE` commits alone while the second fails.
+- Points go negative or exceed balance without a guard condition.
+- Two concurrent transactions cause a lost update.
+- The client retries after a timeout and transfers points twice.
 
-Vì vậy cần phối hợp:
+Therefore, layers must work together:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| **Parameter binding** | Không cho input trở thành cú pháp SQL |
-| **Validation** | Đầu vào phù hợp quy tắc nghiệp vụ |
-| **Authorization/tenant scope** | Caller được phép truy cập và sửa đúng resource |
-| **Database constraints** | UNIQUE, CHECK, NOT NULL, FOREIGN KEY bảo vệ bất biến tại DB |
-| **Transaction** | Nhiều câu SQL commit hoặc rollback cùng nhau |
-| **Concurrency control** | Cập nhật có điều kiện, version, locking hoặc isolation phù hợp |
-| **Idempotency** | Retry không tạo tác động nghiệp vụ lặp |
-| **Least privilege** | Giới hạn phạm vi thiệt hại nếu một lớp khác có lỗi |
+| **Parameter binding** | Prevents input from becoming SQL syntax |
+| **Validation** | Ensures inputs satisfy business rules |
+| **Authorization/tenant scope** | Caller is permitted to access and modify the target resource |
+| **Database constraints** | `UNIQUE`, `CHECK`, `NOT NULL`, `FOREIGN KEY` enforce DB invariants |
+| **Transactions** | Multiple SQL statements commit or roll back together |
+| **Concurrency control** | Conditional updates, versions, locking, or suitable isolation |
+| **Idempotency** | Retries do not duplicate business side effects |
+| **Least privilege** | Limits blast radius if another layer fails |
 
-Không nên diễn giải “dùng PreparedStatement” thành “toàn bộ tầng persistence đã an toàn”.
+Never equate "uses `PreparedStatement`" with "the entire persistence layer is secure".
 
-## 22. Quyền database tối thiểu và bảo vệ kết nối
+## 22. Least Database Privileges and Connection Protection
 
-Ngay cả khi mọi query đã tham số hóa, tầng persistence vẫn cần **defense in depth**:
+Even with every query parameterized, persistence still needs **defense in depth**:
 
-- **Tài khoản DB riêng** cho ứng dụng và các job theo nhu cầu; không dùng superuser để phục vụ HTTP request.
-- Chỉ cấp **SELECT/INSERT/UPDATE/DELETE** trên những bảng và schema cần thiết; quyền DDL/migration nên được tách ra.
-- Dùng **TLS/xác thực server** theo chính sách bảo mật, không chỉ bật mã hóa mà bỏ qua kiểm tra chứng chỉ/hostname.
-- Bảo vệ credential bằng secret manager hoặc hạ tầng phù hợp; tránh hard-code và không log JDBC URL có chứa mật khẩu.
-- Giới hạn kết nối đến DB bằng network controls, quyền truy cập hạ tầng và audit.
-- Đặt **statement timeout, lock timeout, pool acquisition timeout và resource limits** theo workload để hạn chế truy vấn tốn tài nguyên; timeout không thay thế injection prevention.
-- Không cung cấp cho tài khoản ứng dụng quyền đọc tất cả dữ liệu “để tiện debug”.
-- Tách tài khoản truy cập **read replica** hoặc reporting khi có mục tiêu và ranh giới quyền riêng.
+- **Dedicated DB accounts** for apps and jobs as needed; never serve HTTP requests as superuser.
+- Grant only **`SELECT`/`INSERT`/`UPDATE`/`DELETE`** on required tables and schemas; separate DDL/migration privileges.
+- Use **TLS/server verification** per security policy, rather than enabling encryption while skipping cert/hostname checks.
+- Protect credentials via a secret manager or suitable infrastructure; avoid hardcoding and never log JDBC URLs containing passwords.
+- Restrict DB network access via network controls, infrastructure permissions, and auditing.
+- Configure **statement timeouts, lock timeouts, pool acquisition timeouts, and resource limits** per workload to curb expensive queries; timeouts do not replace injection defense.
+- Never grant application accounts read-all access "for debugging convenience".
+- Separate credentials for **read replicas** or reporting when they have distinct purposes and privilege boundaries.
 
-Quyền tối thiểu không thể sửa logic injection, nhưng giúp giảm ảnh hưởng nếu một chỗ nào đó vẫn ghép SQL không an toàn hoặc có lỗi ủy quyền.
+Least privilege cannot fix injection bugs by itself, but it limits impact if unsafe SQL concatenation or an authorization flaw still slips in somewhere.
 
-## 23. Log SQL và quan sát lỗi một cách an toàn
+## 23. Safe SQL Logging and Error Observability
 
-Khi cần debug, nhóm phát triển có thể muốn log toàn bộ SQL kèm giá trị tham số. Tuy nhiên, email, token, thông tin thẻ, địa chỉ hoặc dữ liệu cá nhân có thể bị ghi ra log.
+During debugging, teams are often tempted to log full SQL statements with parameter values. However, emails, tokens, card data, addresses, or personal info can leak into logs.
 
-Tốt hơn nên lưu:
+Better to record:
 
-- **Tên thao tác/query template ID**, không cần mọi giá trị bind.
-- **Độ trễ, số hàng, SQLSTATE, loại exception, thời gian chờ pool**.
-- **Correlation ID**, tenant ID đã xác thực theo chính sách phân quyền log.
-- **Tỷ lệ query timeout, unique violation, syntax error và authorization denial**.
-- **Cảnh báo** nếu một đường code còn dùng API Statement với nối chuỗi hoặc native SQL không được kiểm soát.
+- **Operation names/query template IDs**, without raw bound values.
+- **Latency, row counts, SQLSTATE, exception types, pool wait times**.
+- **Correlation IDs**, and authenticated tenant IDs per log access policy.
+- **Rates of query timeouts, unique violations, syntax errors, and authorization denials**.
+- **Alerts** if any code path still uses raw `Statement` concatenation or uncontrolled native SQL.
 
-Với PostgreSQL, lỗi **syntax error** có thể giúp phát hiện những đoạn query động sai, nhưng **không chứng minh hệ thống đã bị SQL injection**. Ngược lại, ứng dụng có thể bị injection qua mệnh đề SQL hợp lệ mà không sinh lỗi syntax. Cần kết hợp code review, test bảo mật và telemetry.
+In PostgreSQL, **syntax errors** can reveal broken dynamic queries, yet they **do not prove an injection attempt occurred or did not succeed**. Conversely, valid injected SQL clauses can succeed without any syntax error. Combine code reviews, security tests, and telemetry.
 
-Khi cần ghi giá trị để điều tra, áp **masking, sampling, retention và kiểm soát truy cập**. Không dùng log SQL đầy đủ làm mặc định trên production.
+When capturing values is truly needed for investigation, apply **masking, sampling, retention, and strict access control**. Never leave full SQL parameter logging on by default in production.
 
-## 24. Kiểm thử phòng chống SQL injection
+## 24. Testing SQL Injection Defenses
 
-Mục tiêu của kiểm thử không phải chỉ là chứng minh một chuỗi đặc biệt làm câu SQL thất bại. **Điều cần chứng minh là nội dung đầu vào không thể thay đổi cấu trúc lệnh hoặc mở rộng phạm vi truy cập**.
+The goal of testing is not just proving a special string causes a query error. **You must prove input cannot alter command structure or expand access scope.**
 
-Một ma trận kiểm thử:
+A test matrix:
 
-| Đầu vào | Kỳ vọng với truy vấn tham số hóa |
+| Input | Expectation with parameterized queries |
 | --- | --- |
-| Email bình thường | Tìm đúng bản ghi |
-| **O'Brien@example.com** | Không lỗi cú pháp; tìm theo đúng chuỗi literal |
-| Chuỗi **' OR '1'='1** | Là một giá trị so sánh; không trả toàn bộ bảng |
-| Chuỗi có **;** hoặc dấu mở comment | Không được tạo thêm SQL statement |
-| Chuỗi Unicode, dấu tiếng Việt | Được xử lý theo kiểu, collation và validation đúng |
-| LIKE term chứa **%/_** | Escape pattern nếu nghiệp vụ muốn tìm literal |
-| Danh sách **IN** rỗng | Trả kết quả rỗng hoặc lỗi validation rõ ràng, không dựng IN () sai |
-| Danh sách **IN** quá lớn | Bị giới hạn bởi API để tránh lạm dụng tài nguyên |
-| Sort field không thuộc allowlist | Bị từ chối, không nối vào ORDER BY |
-| Tenant ID của người khác | Không được trả tài nguyên dù các tham số đều binding đúng |
-| String lưu trong DB rồi chạy job | Không được ghép thẳng thành cú pháp SQL ở lần xử lý sau |
+| Normal email | Matches the right record |
+| **`O'Brien@example.com`** | No syntax error; matches the literal string |
+| String **`' OR '1'='1`** | Treated as a scalar comparison value; never returns the whole table |
+| String with **`;`** or comment markers | Cannot stack or inject SQL statements |
+| Unicode and Vietnamese diacritics | Handled with proper types, collation, and validation |
+| `LIKE` term with **`%`/`_`** | Escaped if business rules require literal matching |
+| Empty **`IN`** list | Returns empty result or clear validation error without invalid `IN ()` |
+| Oversized **`IN`** list | Bounded by API to prevent resource abuse |
+| Sort field outside allowlist | Rejected, never concatenated into `ORDER BY` |
+| Another tenant's ID | Never returns cross-tenant resources even with valid binding |
+| Stored DB string processed by a job | Never concatenated directly into SQL in subsequent runs |
 
-### 24.1. Ví dụ kiểm thử JDBC trên database thật
+### 24.1. JDBC Testing Example on a Real Database
 
-Mã giả JUnit dưới đây mô tả ý tưởng, không phụ thuộc vào một bộ khởi tạo fixture cụ thể:
+The JUnit pseudocode below illustrates the idea without tying to one specific fixture setup:
 
 ~~~java
 @Test
@@ -913,35 +913,35 @@ void specialEmailMustRemainAValue() throws Exception {
     String unusual = "O'Brien@example.com";
     long tenantId = 10L;
 
-    // Arrange: insert fixture bằng PreparedStatement.
+    // Arrange: insert fixture via PreparedStatement.
     seedCustomerUsingBoundParameters(tenantId, unusual);
 
-    // Act: repository cũng dùng PreparedStatement.
+    // Act: repository also uses PreparedStatement.
     CustomerLookup.Customer customer =
             repository.findByEmail(tenantId, unusual);
 
-    // Assert: truy vấn không hỏng cú pháp và trả đúng bản ghi.
+    // Assert: query does not break syntax and returns the exact record.
     assertNotNull(customer);
     assertEquals(unusual, customer.email());
 }
 ~~~
 
-Với test có input trông giống một biểu thức SQL, hãy xác minh repository **không trả thêm hàng**, không bỏ qua tenant scope và không phát sinh tác dụng ngoài ý muốn. Mã giả **seedCustomerUsingBoundParameters**, **repository** và assertions cần được cung cấp bởi test fixture thực tế.
+For tests using SQL-like input strings, verify the repository **returns no extra rows**, respects tenant scope, and triggers no unintended side effects. Helpers like **`seedCustomerUsingBoundParameters`**, **`repository`**, and assertions must be provided by the real test fixture.
 
-Các test quan trọng khác:
+Other essential tests:
 
-1. Test **JDBC PreparedStatement** thực hiện binding đúng thứ tự/kiểu.
-2. Test **JdbcTemplate/NamedParameterJdbcTemplate** với filter optional và IN list.
-3. Test **JPA JPQL và native query**, không chỉ test repository method đơn giản.
-4. Test **dynamic ORDER BY** từ allowlist với input lạ.
-5. Test **batch import/consumer**, vì nguồn nguy hiểm có thể đến từ file hoặc message.
-6. Test **second-order injection** khi dữ liệu được lưu rồi tham gia query/report sau này.
-7. Test **tenant isolation** riêng biệt: người dùng tenant A không thấy/sửa được dữ liệu của B.
-8. Test **phân quyền DB** bằng tài khoản ứng dụng production-like, không chạy mọi test dưới superuser.
+1. Test **JDBC `PreparedStatement`** binding order and types.
+2. Test **`JdbcTemplate`/`NamedParameterJdbcTemplate`** with optional filters and `IN` lists.
+3. Test **JPA JPQL and native queries**, not only simple repository methods.
+4. Test **dynamic `ORDER BY`** allowlists with unexpected input.
+5. Test **batch imports/consumers**, since untrusted inputs arrive via files and messages too.
+6. Test **second-order injection** where stored data feeds later queries/reports.
+7. Test **tenant isolation** separately: Tenant A cannot view or alter Tenant B's data.
+8. Test **DB privileges** using a production-like application account, not running every test as superuser.
 
-## 25. Code review và static analysis: nhận diện đường nguy hiểm
+## 25. Code Review and Static Analysis: Spotting Risky Paths
 
-Khi review code Java, hãy xem mọi nơi tạo SQL:
+When reviewing Java code, inspect every SQL construction site:
 
 ~~~text
 DriverManager / Connection.createStatement
@@ -954,151 +954,151 @@ Query DSL / raw SQL fragment helpers
 Migration / admin scripts / report builders
 ~~~
 
-Tập trung vào luồng:
+Trace the data flow:
 
 ~~~text
-Nguồn dữ liệu không tin cậy
+Untrusted data source
            |
            v
-Chuỗi được biến đổi / lưu / đọc lại
+String transformed / stored / read back
            |
            v
 String concatenation / String.format / text block interpolation
            |
            v
-API chạy SQL/JPQL
+SQL/JPQL execution API
 ~~~
 
-**Không phải mọi phép nối chuỗi đều là lỗ hổng.** Nối **" AND status = ?"** là thêm một mảnh SQL cố định; nối **statusFromRequest** như cú pháp mới là điều nguy hiểm. Công cụ static analysis nên giúp xác định nguồn input và điểm thực thi SQL, nhưng cần review ngữ cảnh để phân biệt cấu trúc cố định và dữ liệu.
+**Not every string concatenation is a vulnerability.** Appending **`" AND status = ?"`** adds a fixed SQL fragment; concatenating **`statusFromRequest`** as syntax is what creates the risk. Static analysis helps locate input sources and SQL sinks, while context review distinguishes fixed structure from data.
 
-Một checklist code review ngắn:
+Short code-review checklist:
 
-- Mọi **value** đến từ HTTP, file, event hoặc dữ liệu lưu được truyền qua binding chưa?
-- Mọi **identifier/keyword/operator** động có map allowlist do code sở hữu không?
-- Có đường dùng **Statement.execute(sql)** với SQL ghép dữ liệu không?
-- Có helper “escapeSql” tùy ý thay cho PreparedStatement không?
-- Có **LIKE, IN, ORDER BY, JSON/path, LIMIT** hoặc truy vấn báo cáo động bị bỏ sót không?
-- Có **native SQL** trong ORM hoặc stored procedure tự dựng SQL không?
-- Có xác thực tenant/resource, quyền DB tối thiểu và timeout hợp lý không?
-- Có test trên database đúng loại và phiên bản được dùng không?
+- Are all **values** from HTTP, files, events, or stored data passed via parameter binding?
+- Are all dynamic **identifiers/keywords/operators** mapped through code-owned allowlists?
+- Are there any **`Statement.execute(sql)`** calls using concatenated SQL?
+- Are custom "`escapeSql`" helpers used instead of `PreparedStatement`?
+- Were **`LIKE`, `IN`, `ORDER BY`, JSON/path, `LIMIT`**, or dynamic reporting queries overlooked?
+- Do ORM **native SQL** calls or stored procedures build dynamic SQL internally?
+- Are tenant/resource authorization, least DB privileges, and reasonable timeouts in place?
+- Are tests running against the real target database engine and version?
 
-## 26. Những sai lầm thường gặp và cách sửa
+## 26. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghép email/status vào WHERE trong dấu nháy | Input có thể đổi cú pháp SQL | **WHERE col = ?** và **setString** |
-| Gọi prepareStatement sau khi đã ghép input vào SQL | Placeholder không còn bảo vệ phần ghép | Chỉ ghép fragment tĩnh, bind mọi giá trị |
-| Dùng **ORDER BY ?** để chọn cột | Placeholder không phải identifier | Enum/allowlist ánh xạ sang tên cột cố định |
-| Nối chuỗi ID vào **IN (...)** | Có thể injection, lỗi kiểu và giới hạn | Tạo placeholder theo số phần tử hoặc bind SQL array |
-| Tưởng LIKE binding biến **%/_** thành literal | Kết quả tìm kiếm rộng hơn mong muốn | Escape wildcard theo ngữ cảnh bên cạnh binding |
-| Chỉ sanitize dấu nháy đơn | Bỏ sót encoding và các ngữ cảnh khác | PreparedStatement và allowlist |
-| Dùng ORM nên bỏ qua review native SQL | JPQL/HQL/native SQL vẫn có thể injection | setParameter/typed Criteria và audit fragment |
-| Tin dữ liệu đọc từ DB luôn an toàn | Second-order injection | Bind lại ở mọi truy vấn mới |
-| Cho client gửi tenantId tùy ý | Lộ dữ liệu dù không injection | Authorization context và tenant scope |
-| Bind đúng nhưng UPDATE thiếu WHERE | Sửa nhiều hàng do lỗi logic | Điều kiện nghiệp vụ, row count và transaction |
-| Dùng tài khoản DB superuser cho ứng dụng | Mở rộng thiệt hại khi có lỗi | Quyền tối thiểu, tài khoản migration riêng |
-| Log SQL cùng token/password | Lộ dữ liệu qua log | Redaction, query template ID, phân quyền log |
-| Để client tự gửi SQL filter hoàn chỉnh | Biến API thành giao diện thực thi cú pháp | DSL hữu hạn, parser/allowlist và cost limits |
-| Không kiểm thử ký tự Unicode/dấu nháy | Sai dữ liệu hợp lệ hoặc cú pháp lỗi | Test đầu vào đặc biệt với DB thật |
+| Splicing email/status inside quotes in `WHERE` | Input can alter SQL syntax | **`WHERE col = ?`** and **`setString`** |
+| Calling `prepareStatement` after concatenating input | Placeholders cannot protect concatenated parts | Append only static fragments; bind all values |
+| Using **`ORDER BY ?`** to pick a column | Placeholder is not an identifier | Enum/allowlist mapped to fixed column names |
+| Concatenating IDs into **`IN (...)`** | Injectable, type-unsafe, unbounded | Generate placeholders for bounded size or bind SQL array |
+| Assuming `LIKE` binding treats **`%`/`_`** literally | Matches broader results than intended | Escape wildcards contextually alongside binding |
+| Sanitizing only single quotes | Misses encodings and other contexts | `PreparedStatement` and allowlists |
+| Assuming ORM means skipping native SQL review | JPQL/HQL/native SQL remain injectable | `setParameter`/typed Criteria and fragment audits |
+| Trusting data read from the DB as safe | Second-order injection | Re-bind parameters in every new query |
+| Letting clients freely submit `tenantId` | Data leaks without injection | Authorization context and tenant scope |
+| Binding properly but `UPDATE` lacks `WHERE` | Overwrites many rows due to logic bug | Business conditions, row count checks, transactions |
+| Running apps with a DB superuser account | Amplifies blast radius on failure | Least privilege, separate migration account |
+| Logging SQL with tokens/passwords | Leaks secrets into logs | Redaction, query template IDs, log access control |
+| Letting clients submit full SQL filter strings | Turns API into a syntax execution interface | Bounded DSL, parser/allowlist, cost limits |
+| Skipping tests with Unicode/quotes | Breaks valid data or syntax | Test special inputs against real DB |
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-### Bài 1. Phát hiện đoạn code không an toàn
+### Exercise 1. Spot the Unsafe Code
 
 ~~~java
 String sql = "SELECT id FROM accounts WHERE username = '"
         + username + "'";
 ~~~
 
-Điểm sai là gì? Viết lại bằng JDBC.
+What is wrong? Rewrite it using JDBC.
 
-**Gợi ý:** SQL chứa dữ liệu username được nối trực tiếp. Dùng **SELECT id FROM accounts WHERE username = ?** và **PreparedStatement.setString(1, username)**.
+**Hint:** The SQL concatenates `username` directly. Use **`SELECT id FROM accounts WHERE username = ?`** and **`PreparedStatement.setString(1, username)`**.
 
-### Bài 2. Chuỗi có dấu nháy
+### Exercise 2. Strings with Quotes
 
-Một khách hàng có họ **O'Brien**. Nếu form tra cứu dùng binding, giá trị này có làm câu SQL bị lỗi vì dấu nháy không?
+A customer has the surname **`O'Brien`**. If a lookup form uses parameter binding, will this value break SQL syntax because of the quote?
 
-**Gợi ý:** Không, khi gửi qua **setString**, dấu nháy thuộc giá trị chuỗi. Không cần tự thêm dấu escape SQL vào tên khách hàng.
+**Hint:** No. When passed via **`setString`**, the quote stays inside the string value. Do not manually add SQL escape quotes to customer names.
 
-### Bài 3. Dynamic sort
+### Exercise 3. Dynamic Sort
 
-API nhận **sort=createdAt** hoặc **sort=amount**, cùng **direction=asc/desc**. Vì sao không dùng **ORDER BY ? ?**?
+An API accepts **`sort=createdAt`** or **`sort=amount`**, plus **`direction=asc/desc`**. Why not use **`ORDER BY ? ?`**?
 
-**Gợi ý:** Placeholder không thay thế được tên cột/hướng sắp xếp. Parse enum, ánh xạ tới các SQL fragments hard-code, rồi bind các giá trị lọc riêng.
+**Hint:** Placeholders cannot substitute for column names or sort directions. Parse into enums, map to hardcoded SQL fragments, and bind filter values separately.
 
-### Bài 4. Danh sách ID
+### Exercise 4. ID Lists
 
-API nhận **ids=[1,2,3]**, cần truy vấn PostgreSQL bằng JDBC. Có thể dùng một **setString(1, "1,2,3")** cho **IN (?)** để tìm ba ID không?
+An API receives **`ids=[1,2,3]`** and queries PostgreSQL via JDBC. Can you pass a single **`setString(1, "1,2,3")`** to **`IN (?)`** to match all three IDs?
 
-**Gợi ý:** Không. Một placeholder đại diện một giá trị. Tạo ba placeholder **IN (?, ?, ?)** và bind từng ID, hoặc dùng **PostgreSQL array** với **ANY (?)**.
+**Hint:** No. One placeholder represents one scalar value. Generate three placeholders **`IN (?, ?, ?)`** and bind each ID, or use a **PostgreSQL array** with **`ANY (?)`**.
 
-### Bài 5. LIKE và wildcard
+### Exercise 5. `LIKE` and Wildcards
 
-Người dùng nhập phần tên **100%** với mong muốn tìm đúng ký tự phần trăm. Truy vấn **ILIKE ?** đã binding term thì có cần xử lý gì nữa không?
+A user enters **`100%`** expecting to search for the literal percent sign. If **`ILIKE ?`** already binds the term, is anything else needed?
 
-**Gợi ý:** Có, nếu sản phẩm yêu cầu literal matching. **%** vẫn là wildcard trong LIKE; cần escape ký tự mẫu và escape character. Đây là vấn đề semantics tìm kiếm, tách biệt với injection.
+**Hint:** Yes, if product requirements call for literal matching. **`%`** remains a `LIKE` wildcard; escape pattern characters and the escape character itself. This is a search-semantics issue separate from injection.
 
-### Bài 6. JPA không miễn nhiễm
+### Exercise 6. JPA Is Not Immune
 
-Một method **EntityManager.createQuery(...)** xây JPQL bằng cách nối **statusFromRequest**. Liệu Hibernate tự bảo vệ câu lệnh không?
+An **`EntityManager.createQuery(...)`** call builds JPQL by concatenating **`statusFromRequest`**. Does Hibernate automatically protect the query?
 
-**Gợi ý:** Không. Phải dùng **:status** và **setParameter** hoặc Criteria API. ORM không vô hiệu hóa input đã chèn vào cú pháp truy vấn.
+**Hint:** No. Use **`:status`** with **`setParameter`**, or the Criteria API. ORMs do not neutralize untrusted input injected into query syntax.
 
-### Bài 7. SQL có tham số nhưng vẫn lộ dữ liệu
+### Exercise 7. Parameterized SQL Still Leaking Data
 
-Một query dùng **WHERE tenant_id = ?** nhưng service bind tenantId lấy từ header do client tự gửi mà không kiểm tra quyền. Có an toàn không?
+A query uses **`WHERE tenant_id = ?`** yet the service binds a `tenantId` taken from an unchecked client header. Is it safe?
 
-**Gợi ý:** An toàn hơn về SQL injection nhưng **không an toàn về authorization**. Tenant phải được lấy/kiểm chứng từ danh tính và quyền của người gọi, cùng kiểm tra resource tương ứng.
+**Hint:** Safer against SQL injection, yet **unsafe regarding authorization**. Tenant must come from/be verified against the caller's authenticated identity and permissions, along with resource checks.
 
-### Bài 8. Second-order injection
+### Exercise 8. Second-Order Injection
 
-Một chuỗi đã được lưu bằng PreparedStatement từ tuần trước. Batch job hôm nay đọc chuỗi đó rồi ghép vào SQL báo cáo. Vì sao vẫn có rủi ro?
+A string was safely saved via `PreparedStatement` last week. Today's batch job reads it and concatenates it into a reporting SQL string. Why is there still risk?
 
-**Gợi ý:** Dữ liệu lưu trữ không trở nên đáng tin. Batch job đã biến giá trị thành cú pháp trong lượt truy vấn mới; phải binding lại.
+**Hint:** Stored data does not become trusted. The batch job turned a stored value into SQL syntax in the new query; it must bind parameters again.
 
-### Bài 9. Quyền database tối thiểu
+### Exercise 9. Least Database Privileges
 
-Tất cả API đọc và ghi đều dùng PreparedStatement. Có thể cho tài khoản kết nối DB quyền tạo/xóa toàn bộ schema để đơn giản hóa vận hành không?
+All read/write APIs use `PreparedStatement`. Should the DB connection account receive permission to create/drop the whole schema to simplify operations?
 
-**Gợi ý:** Không nên. SQL injection prevention không giải quyết mọi lỗi code hoặc lộ credential. Dùng tài khoản chỉ có quyền cần thiết và tài khoản migration riêng.
+**Hint:** No. SQL injection prevention does not stop every code bug or credential leak. Use an account with only required permissions and a separate migration account.
 
-### Bài 10. Kiểm thử đúng mục tiêu
+### Exercise 10. Targeted Testing
 
-Bạn gửi một chuỗi thử nghiệm chứa dấu nháy qua API. Query không báo lỗi. Điều đó có đủ chứng minh API không có injection không?
+You send a test string containing quotes through an API and the query returns no error. Does that prove the API is free of injection?
 
-**Gợi ý:** Chưa đủ. Cần xác minh phạm vi hàng trả về, quyền tenant, cấu trúc SQL, các nhánh sort/IN/LIKE/native query, trường hợp second-order và các điểm thực thi khác. Thử nhiều input nhưng quan trọng hơn là review đường dữ liệu và binding.
+**Hint:** Not enough. Verify returned row scope, tenant authorization, SQL structure, sort/`IN`/`LIKE`/native query branches, second-order cases, and other execution paths. Testing inputs matters, yet reviewing data flows and bindings matters more.
 
-### Bài 11. Transaction
+### Exercise 11. Transactions
 
-Hai câu UPDATE có placeholder đều an toàn về injection, nhưng câu thứ nhất đã commit còn câu thứ hai lỗi. Loại rủi ro nào đang xảy ra?
+Two `UPDATE` statements both bind placeholders safely against injection, yet the first commits while the second fails. What risk occurred?
 
-**Gợi ý:** Sai **transaction boundary/atomicity**, không phải SQL injection. Cần gộp các bước nghiệp vụ vào transaction và xử lý rollback phù hợp.
+**Hint:** Incorrect **transaction boundary/atomicity**, not SQL injection. Group business steps into one transaction and handle rollbacks properly.
 
-### Bài 12. Query builder tùy ý
+### Exercise 12. Arbitrary Query Builders
 
-Đội sản phẩm muốn hỗ trợ các điều kiện tìm kiếm phức tạp. Có nên nhận một chuỗi SQL WHERE đầy đủ từ trình duyệt rồi “xóa dấu nháy đơn” trước khi chạy không?
+The product team wants complex search filters. Should you accept a full SQL `WHERE` clause from the browser and "strip single quotes" before running it?
 
-**Gợi ý:** Không. Thiết kế bộ lọc cấu trúc có field/operator allowlist, giới hạn depth/độ phức tạp và ánh xạ thành predicate có binding; không nhận SQL tự do từ client.
+**Hint:** No. Design a structured filter contract with field/operator allowlists, depth/complexity caps, and map it into bound predicates; never accept free-form SQL from clients.
 
-## 28. Checklist áp dụng trong dự án Java
+## 28. Project Checklist for Java Persistence
 
-1. **Nguồn input:** đánh dấu các giá trị đến từ HTTP, file, message, cache và database mà người dùng có thể ảnh hưởng.
-2. **Truy vấn tĩnh:** SELECT/UPDATE/DELETE/INSERT dùng placeholder cho mọi giá trị chưa tin cậy.
-3. **Kiểu binding:** setLong, setString, setBigDecimal, setObject/setNull đúng kiểu, không tự ghép định dạng ngày/tiền.
-4. **SQL động:** mọi identifier, ORDER BY, direction, toán tử được chọn từ allowlist.
-5. **LIKE:** binding và escape ký tự mẫu nếu cần semantics literal.
-6. **IN:** mảng/list tạo placeholder theo số phần tử đã giới hạn hoặc dùng array parameter được driver hỗ trợ.
-7. **ORM:** kiểm tra JPQL/HQL/native SQL và những extension nhận raw fragments.
-8. **Quyền:** tenant ID từ ngữ cảnh xác thực, resource authorization, least-privilege DB user.
-9. **Transaction:** câu ghi cần atomicity, concurrency control và idempotency độc lập với injection prevention.
-10. **Tài nguyên:** page size, timeout, số điều kiện, tổng số ID và tốc độ request có giới hạn.
-11. **Log:** không in credential/token/payload nhạy cảm, dùng correlation ID và mã lỗi phù hợp.
-12. **Kiểm thử:** chuỗi có dấu nháy, input giống SQL, Unicode, LIKE wildcards, unknown sort, empty/huge IN, tenant khác và second-order.
-13. **Review:** tìm String concatenation, format/interpolation gần điểm chạy SQL trong mọi thư viện truy cập dữ liệu.
-14. **Triển khai:** dùng database/driver tương thích khi test; không coi mock JDBC là đủ chứng minh hành vi parser và kiểu dữ liệu.
+1. **Input sources:** mark every value arriving from HTTP, files, messages, caches, and databases that users can influence.
+2. **Static queries:** `SELECT`/`UPDATE`/`DELETE`/`INSERT` use placeholders for all untrusted values.
+3. **Typed binding:** `setLong`, `setString`, `setBigDecimal`, `setObject`/`setNull` with exact types—never splice formatted dates/money.
+4. **Dynamic SQL:** all identifiers, `ORDER BY`, directions, and operators come from code-owned allowlists.
+5. **`LIKE`:** bind terms and escape pattern wildcards if literal semantics are required.
+6. **`IN`:** arrays/lists generate placeholders for a bounded count or use driver-supported array parameters.
+7. **ORM:** inspect JPQL/HQL/native SQL and any extensions accepting raw fragments.
+8. **Authorization:** tenant ID from auth context, resource-level authorization, least-privilege DB user.
+9. **Transactions:** writes enforce atomicity, concurrency control, and idempotency independently of injection prevention.
+10. **Resources:** cap page sizes, timeouts, condition counts, ID counts, and request rates.
+11. **Logging:** never print credentials/tokens/sensitive payloads; use correlation IDs and appropriate error codes.
+12. **Testing:** strings with quotes, SQL-like inputs, Unicode, `LIKE` wildcards, unknown sorts, empty/huge `IN` lists, cross-tenant, and second-order cases.
+13. **Review:** search for string concatenation, `format`, and interpolation near SQL execution across all persistence libraries.
+14. **Environment:** test with compatible real database/driver versions; never treat mock JDBC as proof of parser or type behavior.
 
-## 29. Tổng kết
+## 29. Summary
 
-**SQL injection xảy ra khi một giá trị không đáng tin bị đưa vào vị trí mà database diễn giải như cú pháp lệnh.** Phòng tuyến mạnh nhất cho giá trị là **tham số hóa truy vấn**: giữ cấu trúc SQL do code quyết định và sử dụng **PreparedStatement/JdbcTemplate/JPA parameters** để truyền các giá trị. Với những phần **không thể binding** như tên bảng, tên cột, hướng sort hoặc toán tử, hãy dùng **allowlist** thay vì nối chuỗi tùy ý hay tự viết bộ lọc ký tự.
+**SQL injection occurs when an untrusted value enters a position the database interprets as command syntax.** The strongest defense for values is **query parameterization**: keep SQL structure controlled by code and pass values through **`PreparedStatement`/`JdbcTemplate`/JPA parameters**. For elements that **cannot be bound**—table names, column names, sort directions, or operators—use **allowlists** rather than arbitrary concatenation or custom character filters.
 
-Tuy nhiên, ứng dụng persistence an toàn cần nhiều lớp phối hợp: **validation, authorization/tenant isolation, transaction, constraint, concurrency control, idempotency, quyền DB tối thiểu và log an toàn**. Khi tất cả các luồng nhập liệu, truy vấn ứng dụng, batch job và ORM đều tuân thủ ranh giới giữa **cú pháp và dữ liệu**, hệ thống Java có thể xử lý những chuỗi đầu vào phức tạp mà không biến chúng thành mệnh lệnh vượt ngoài ý định nghiệp vụ.
+A secure persistence application requires coordinated layers: **validation, authorization/tenant isolation, transactions, constraints, concurrency control, idempotency, least DB privileges, and safe logging**. When every input flow, application query, batch job, and ORM path honors the boundary between **syntax and data**, Java systems can handle complex inputs without turning them into unintended commands.

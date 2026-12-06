@@ -1,23 +1,23 @@
-# Ánh xạ một entity vào nhiều bảng bằng `@SecondaryTable`
+# Mapping a Single Entity to Multiple Tables with `@SecondaryTable`
 
-Trong JPA (Jakarta Persistence), một entity thường được ánh xạ vào một bảng thông qua `@Table`. Tuy nhiên, có những trường hợp **một đối tượng nghiệp vụ thống nhất** cần được lưu vào **hai hoặc nhiều bảng quan hệ**: chẳng hạn thông tin đăng nhập tài khoản ở bảng `customer_account`, còn tên hiển thị và tiểu sử ở bảng `customer_profile`.
+In JPA (Jakarta Persistence), an entity is typically mapped to a single table via `@Table`. However, there are cases where **one unified business object** needs to be stored across **two or more relational tables**: for example, account login details in `customer_account`, while display name and biography reside in `customer_profile`.
 
-Annotation **`@SecondaryTable`** giải quyết nhu cầu này. Nó chỉ định rằng **một entity** có một bảng chính (*primary table*) và một bảng phụ (*secondary table*). Các hàng tương ứng được nối bằng **khóa chính của entity**; các thuộc tính trong entity được gán vào bảng phù hợp qua `@Column(table = "...")`. Nếu có nhiều bảng phụ, dùng `@SecondaryTables`.
+The **`@SecondaryTable`** annotation addresses this need. It specifies that **a single entity** has a primary table and a secondary table. Corresponding rows are joined by **the entity's primary key**; attributes within the entity are assigned to the appropriate table via `@Column(table = "...")`. When multiple secondary tables are involved, use `@SecondaryTables`.
 
-Bài học thuộc chương **Ánh xạ thuộc tính** tập trung vào cách khai báo, quy tắc khóa, cách JPA đọc/ghi, các giới hạn và thời điểm nên chọn cách ánh xạ này thay vì quan hệ `@OneToOne`.
+This lesson in the **Attribute Mapping** chapter focuses on declaration syntax, key rules, how JPA reads/writes, limitations, and when to choose this mapping instead of a `@OneToOne` association.
 
-## 1. Mô hình dữ liệu cần ánh xạ
+## 1. Data Model to Map
 
-Giả sử hệ thống thương mại điện tử lưu một tài khoản khách hàng với hai nhóm thuộc tính:
+Suppose an e-commerce system stores a customer account with two groups of attributes:
 
-- **Nhóm tài khoản:** `id`, `email`, `status`, `version` phục vụ đăng nhập, kiểm soát trạng thái và cập nhật đồng thời.
-- **Nhóm hồ sơ:** `display_name`, `bio` dùng để hiển thị với khách hàng khác.
+- **Account group:** `id`, `email`, `status`, `version` serving login, status tracking, and optimistic concurrency control.
+- **Profile group:** `display_name`, `bio` used for display to other customers.
 
-Hai nhóm này thuộc **một đối tượng tài khoản** xét từ góc nhìn nghiệp vụ, nhưng được thiết kế thành hai bảng vật lý.
+These two groups belong to **one account object** from a business perspective, yet are structured into two physical tables.
 
 ```mermaid
 erDiagram
-    CUSTOMER_ACCOUNT ||--|| CUSTOMER_PROFILE : "cùng một entity"
+    CUSTOMER_ACCOUNT ||--|| CUSTOMER_PROFILE : "same entity"
     CUSTOMER_ACCOUNT {
         bigint id PK
         varchar email
@@ -31,13 +31,13 @@ erDiagram
     }
 ```
 
-Ở cơ sở dữ liệu, `customer_profile.account_id` phải tham chiếu tới `customer_account.id`, đồng thời là **khóa chính** của bảng phụ. Vì mỗi giá trị `account_id` chỉ xuất hiện tối đa một lần, quan hệ vật lý này tương ứng với một hàng hồ sơ cho một hàng tài khoản. Nếu nghiệp vụ yêu cầu hồ sơ bắt buộc, cần đảm bảo hàng hồ sơ tồn tại cùng tài khoản bằng quy trình ghi dữ liệu và ràng buộc thích hợp.
+In the database, `customer_profile.account_id` must reference `customer_account.id`, while also serving as the **primary key** of the secondary table. Because each `account_id` value appears at most once, this physical relationship corresponds to one profile row per account row. If business rules require a profile to be mandatory, ensure the profile row is created alongside the account via write workflows and appropriate constraints.
 
-Khi ánh xạ bằng `@SecondaryTable`, chương trình Java làm việc với **một đối tượng `CustomerAccount`**, không cần tạo lớp `CustomerProfile` chỉ để chứa những cột hồ sơ.
+When mapped with `@SecondaryTable`, Java code works with **a single `CustomerAccount` object**, without needing a separate `CustomerProfile` class just to hold the profile columns.
 
-### Ví dụ DDL
+### DDL Example
 
-Đoạn DDL sau phù hợp về mặt ý tưởng với H2 hoặc PostgreSQL, tùy phiên bản và cú pháp cụ thể của DB:
+The following DDL is conceptually compatible with H2 or PostgreSQL, depending on exact DB version and syntax:
 
 ```sql
 CREATE TABLE customer_account (
@@ -56,22 +56,22 @@ CREATE TABLE customer_profile (
 );
 ```
 
-**Điểm cốt lõi:** `customer_profile.account_id` không dùng cơ chế sinh ID độc lập. Nó nhận giá trị ID từ tài khoản ở bảng chính, giúp ORM ghép hai hàng thành cùng một entity.
+**Core point:** `customer_profile.account_id` does not use an independent ID generator. It receives the ID value from the account in the primary table, allowing the ORM to join the two rows into the same entity.
 
-## 2. Cấu trúc của `@SecondaryTable`
+## 2. Structure of `@SecondaryTable`
 
-Các annotation tiêu chuẩn quan trọng:
+Important standard annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@Entity` | Đánh dấu lớp được JPA quản lý. |
-| `@Table(name = "...")` | Chỉ định bảng chính của entity. |
-| `@SecondaryTable(name = "...")` | Khai báo bảng phụ mà entity cùng sử dụng. |
-| `@PrimaryKeyJoinColumn` | Ánh xạ cột khóa chính của bảng phụ tới cột khóa chính bên bảng chính. |
-| `@Column(table = "...")` | Xác định cột của thuộc tính nằm ở bảng phụ nào. |
-| `@SecondaryTables({...})` | Khai báo nhiều bảng phụ cho cùng một entity. |
+| `@Entity` | Marks the class as managed by JPA. |
+| `@Table(name = "...")` | Specifies the entity's primary table. |
+| `@SecondaryTable(name = "...")` | Declares a secondary table shared by the entity. |
+| `@PrimaryKeyJoinColumn` | Maps the secondary table's primary key column to the primary table's primary key column. |
+| `@Column(table = "...")` | Identifies which secondary table holds the attribute's column. |
+| `@SecondaryTables({...})` | Declares multiple secondary tables for the same entity. |
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 @Entity
@@ -87,7 +87,7 @@ public class CustomerAccount {
     @Id
     private Long id;
 
-    @Column(name = "email") // table không chỉ định => bảng chính.
+    @Column(name = "email") // table omitted => primary table.
     private String email;
 
     @Column(name = "display_name", table = "customer_profile")
@@ -95,18 +95,18 @@ public class CustomerAccount {
 }
 ```
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-- `@Table` và `@SecondaryTable` dùng ở cấp **entity class**.
-- `@Column(table = "customer_profile")` dùng trên **thuộc tính cụ thể** để chọn bảng lưu cột đó.
-- `@PrimaryKeyJoinColumn(name = "account_id", referencedColumnName = "id")` diễn đạt **cột `account_id` ở bảng phụ nối tới `id` ở bảng chính**.
-- `@SecondaryTable` không tạo thêm entity, không sinh thêm identity độc lập và không mang ý nghĩa `@OneToOne` ở tầng object model.
+- `@Table` and `@SecondaryTable` apply at the **entity class** level.
+- `@Column(table = "customer_profile")` applies to a **specific attribute** to select the table storing that column.
+- `@PrimaryKeyJoinColumn(name = "account_id", referencedColumnName = "id")` expresses that **column `account_id` in the secondary table joins to `id` in the primary table**.
+- `@SecondaryTable` does not create an extra entity, does not introduce an independent identity, and does not carry `@OneToOne` semantics in the object model.
 
-Nếu bỏ `table` khỏi một `@Column` của thuộc tính hồ sơ, JPA thường mặc định ánh xạ cột đó vào **bảng chính**. Kết quả có thể là lỗi thiếu cột khi khởi tạo schema hoặc truy vấn.
+If `table` is omitted from `@Column` on a profile attribute, JPA defaults to mapping that column to the **primary table**. The result may be missing-column errors during schema validation or querying.
 
-## 3. Một entity hoàn chỉnh với hai bảng
+## 3. A Complete Entity Spanning Two Tables
 
-Dùng **Jakarta Persistence 3.1** và Java 17 trở lên. Nếu dự án vẫn sử dụng JPA 2.2 thì package annotation là `javax.persistence`; ví dụ bên dưới sử dụng `jakarta.persistence`.
+Using **Jakarta Persistence 3.1** and Java 17 or newer. If a project still uses JPA 2.2, the annotation package is `javax.persistence`; the examples below use `jakarta.persistence`.
 
 File `CustomerAccount.java`:
 
@@ -167,7 +167,7 @@ public class CustomerAccount {
     private String bio;
 
     protected CustomerAccount() {
-        // JPA cần constructor không tham số, tối thiểu protected.
+        // JPA requires a no-arg constructor, at least protected.
     }
 
     public CustomerAccount(String email, String displayName) {
@@ -222,9 +222,9 @@ public enum AccountStatus {
 }
 ```
 
-Ở đây có **một entity Java** với sáu thuộc tính persistent:
+Here there is **one Java entity** with six persistent attributes:
 
-| Thuộc tính Java | Cột SQL | Bảng |
+| Java Attribute | SQL Column | Table |
 |---|---|---|
 | `id` | `id` | `customer_account` |
 | `email` | `email` | `customer_account` |
@@ -233,15 +233,15 @@ public enum AccountStatus {
 | `displayName` | `display_name` | `customer_profile` |
 | `bio` | `bio` | `customer_profile` |
 
-Phần lớn thao tác của Java chỉ thấy `CustomerAccount`; provider JPA chịu trách nhiệm truy cập cả hai bảng theo metadata ánh xạ. `@Version` đặt ở bảng chính hỗ trợ optimistic locking cho thao tác JPA được quản lý, nhưng cũng cần kiểm tra behavior của provider khi có thao tác cập nhật trực tiếp bằng SQL.
+Most Java operations only see `CustomerAccount`; the JPA provider handles accessing both tables according to mapping metadata. Placing `@Version` on the primary table supports optimistic locking for JPA-managed operations, though provider behavior must also be checked if direct SQL updates occur.
 
-### Tại sao constructor và field không có setter tùy ý?
+### Why Use Constructors and No Arbitrary Setters?
 
-JPA có thể truy cập field khi annotation ánh xạ đặt lên field, như ví dụ này. Lớp entity cần constructor không tham số hợp lệ; phương thức nghiệp vụ như `changeDisplayName` cho phép giới hạn cách sửa trạng thái đối tượng. Mẫu này không bắt buộc dùng setter public cho mọi thuộc tính.
+JPA can access fields directly when mapping annotations are placed on fields, as in this example. An entity class needs a valid no-arg constructor; business methods like `changeDisplayName` constrain how object state can be modified. This pattern does not require public setters for every attribute.
 
-## 4. Cấu hình persistence unit để chạy ví dụ
+## 4. Configuring a Persistence Unit to Run the Example
 
-Ví dụ chạy trong Java SE với Hibernate ORM 6.x và H2. Đặt `persistence.xml` tại `src/main/resources/META-INF/persistence.xml`:
+The example runs in Java SE with Hibernate ORM 6.x and H2. Place `persistence.xml` at `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -275,15 +275,15 @@ Ví dụ chạy trong Java SE với Hibernate ORM 6.x và H2. Đặt `persistenc
 </persistence>
 ```
 
-Ứng dụng cần dependency phù hợp cho `jakarta.persistence-api`, Hibernate ORM và JDBC driver H2. Hibernate là **provider JPA**, còn H2 là cơ sở dữ liệu và driver JDBC dùng để trình diễn.
+The application needs appropriate dependencies for `jakarta.persistence-api`, Hibernate ORM, and the H2 JDBC driver. Hibernate is the **JPA provider**, while H2 is the database and JDBC driver used for demonstration.
 
-Thiết lập `drop-and-create` chỉ dùng cho môi trường thử nghiệm: nó có thể **xóa và tạo lại dữ liệu**. Trong hệ thống thật, cấu trúc hai bảng và khóa ngoại nên do công cụ migration như Flyway hoặc Liquibase quản lý, rồi kiểm tra khớp với ánh xạ ORM.
+The `drop-and-create` setting is only for testing environments: it can **drop and recreate data**. In production systems, the two-table structure and foreign keys should be managed by a migration tool such as Flyway or Liquibase, and verified against the ORM mappings.
 
-Nếu muốn dùng schema SQL tự tạo từ phần 1, không nên đồng thời bật cơ chế `drop-and-create` của provider.
+If using your own SQL schema from section 1, do not simultaneously enable the provider's `drop-and-create` generation.
 
-## 5. Lưu một entity vào hai bảng
+## 5. Persisting One Entity Across Two Tables
 
-Mặc dù thông tin được phân tán trên hai bảng, API JPA vẫn thao tác với một entity.
+Even though data spans two tables, the JPA API operates on a single entity.
 
 ```java
 package example;
@@ -310,7 +310,7 @@ public class CreateCustomerDemo {
 
                     CustomerAccount customer =
                             new CustomerAccount("lan@example.com", "Lan Nguyen");
-                    customer.changeBio("Yeu Java va du lieu quan he.");
+                    customer.changeBio("Loves Java and relational data.");
 
                     em.persist(customer);
                     tx.commit();
@@ -332,31 +332,31 @@ public class CreateCustomerDemo {
 }
 ```
 
-Dưới góc nhìn SQL, provider **có thể** thực thi các câu lệnh tương tự:
+From a SQL perspective, the provider **may** execute statements similar to:
 
 ```sql
 INSERT INTO customer_account (email, status, version)
 VALUES ('lan@example.com', 'ACTIVE', 0);
 
--- Sau khi có ID của bản ghi chính, ví dụ ID = 1:
+-- After obtaining the primary record's ID, e.g., ID = 1:
 INSERT INTO customer_profile (account_id, display_name, bio)
-VALUES (1, 'Lan Nguyen', 'Yeu Java va du lieu quan he.');
+VALUES (1, 'Lan Nguyen', 'Loves Java and relational data.');
 ```
 
-Đây là **minh họa ý tưởng**, không phải bản ghi SQL chính xác từ một lần chạy. Thứ tự, số lần gọi JDBC, cột đưa vào `INSERT`, cách lấy ID và cách batch phụ thuộc provider, dialect và chiến lược sinh khóa.
+This is a **conceptual illustration**, not an exact SQL trace from a specific run. Statement order, JDBC call count, included `INSERT` columns, ID retrieval method, and batching depend on the provider, dialect, and key generation strategy.
 
-Điều quan trọng về mặt ánh xạ:
+Important mapping takeaways:
 
-1. Chỉ một lần gọi `em.persist(customer)` cho một entity.
-2. Provider biết thuộc tính nào thuộc bảng chính và bảng phụ.
-3. Khóa chính sinh cho hàng chính được dùng để liên kết hàng phụ.
-4. Các thay đổi được thực thi trong cùng transaction của `EntityManager`; nếu có lỗi trước commit, transaction có thể rollback.
+1. Only a single `em.persist(customer)` call for one entity.
+2. The provider knows which attributes belong to the primary table and secondary table.
+3. The primary key generated for the primary row is used to link the secondary row.
+4. Changes execute within the same `EntityManager` transaction; if an error occurs before commit, the transaction can roll back.
 
-Không cần gọi `em.persist(profile)` vì trong mô hình này **không tồn tại entity `profile` riêng**.
+There is no need to call `em.persist(profile)` because in this model **no separate `profile` entity exists**.
 
-## 6. Đọc và cập nhật entity trải trên nhiều bảng
+## 6. Reading and Updating a Multi-Table Entity
 
-### Đọc theo ID
+### Reading by ID
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -373,7 +373,7 @@ try {
 }
 ```
 
-Provider có thể dùng một truy vấn `JOIN` hoặc nhiều câu truy vấn tùy chiến lược fetch và cách triển khai. Một truy vấn SQL mang tính minh họa:
+The provider may use a `JOIN` query or multiple queries depending on fetch strategy and implementation. An illustrative SQL query:
 
 ```sql
 SELECT a.id,
@@ -387,11 +387,11 @@ LEFT JOIN customer_profile p ON p.account_id = a.id
 WHERE a.id = ?;
 ```
 
-Không nên mặc định Hibernate luôn sử dụng đúng `LEFT JOIN`, đúng số câu SQL hoặc đúng thứ tự cột. Quan sát SQL thực tế khi cần tối ưu.
+Do not assume Hibernate always uses an exact `LEFT JOIN`, the same SQL count, or the same column order. Inspect real SQL when optimizing.
 
-### Đọc bằng JPQL
+### Reading with JPQL
 
-Trong JPQL, ta truy vấn **tên entity và thuộc tính**, không trực tiếp gọi tên bảng SQL:
+In JPQL, you query **entity and attribute names**, not SQL table names directly:
 
 ```java
 List<CustomerAccount> customers = em.createQuery(
@@ -406,9 +406,9 @@ List<CustomerAccount> customers = em.createQuery(
  .getResultList();
 ```
 
-JPA biết `displayName` nằm ở bảng phụ nên provider sẽ tạo SQL thích hợp để lọc bằng cột `customer_profile.display_name`. Không viết `FROM customer_profile` trong JPQL như thể đó là entity; đây chỉ là bảng vật lý nằm sau ánh xạ.
+JPA knows `displayName` resides in the secondary table, so the provider generates appropriate SQL filtering on `customer_profile.display_name`. Never write `FROM customer_profile` in JPQL as if it were an entity; it is only a physical table behind the mapping.
 
-### Cập nhật một thuộc tính của bảng phụ
+### Updating a Secondary Table Attribute
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -437,15 +437,15 @@ try {
 }
 ```
 
-Vì `customer` đang **managed**, cơ chế dirty checking có thể ghi thay đổi của cột `display_name` vào bảng phụ tại thời điểm flush/commit. `@Version` giúp phát hiện xung đột theo cơ chế của provider; đừng dựa vào một hình dạng SQL cụ thể khi chưa quan sát.
+Because `customer` is **managed**, dirty checking can write the `display_name` change to the secondary table at flush/commit time. `@Version` helps detect conflicts via the provider's mechanism; do not rely on a specific SQL shape without observing it.
 
-Nếu entity đã **detached** (sau khi đóng `EntityManager` hoặc `clear()`), việc chỉ gọi `changeDisplayName(...)` không tự cập nhật database. Cần làm việc trong persistence context phù hợp hoặc dùng `merge()` với hiểu biết rõ về trạng thái đối tượng.
+If the entity is **detached** (after closing `EntityManager` or `clear()`), merely calling `changeDisplayName(...)` does not update the database. Work within an appropriate persistence context or use `merge()` with clear awareness of object state.
 
-## 7. Khóa chính của bảng phụ và các biến thể
+## 7. Secondary Table Primary Keys and Variants
 
-### 7.1. Một khóa chính đơn
+### 7.1. Single Primary Key
 
-Với `@Id Long id` ở bảng chính, cách khai báo thường gặp là:
+With `@Id Long id` on the primary table, the common declaration is:
 
 ```java
 @SecondaryTable(
@@ -457,13 +457,13 @@ Với `@Id Long id` ở bảng chính, cách khai báo thường gặp là:
 )
 ```
 
-Cột `account_id` ở bảng phụ là cột join. Nếu tên cột khóa chính ở cả hai bảng được thiết kế giống nhau, có trường hợp provider suy ra cấu hình join mặc định. Tuy vậy, khai báo tường minh giúp thể hiện rõ lược đồ và giảm nhầm lẫn.
+The `account_id` column on the secondary table is the join column. If the primary key column names in both tables are identical, providers may infer default join settings. Even so, declaring them explicitly clarifies the schema and reduces confusion.
 
-### 7.2. Khóa chính tổng hợp
+### 7.2. Composite Primary Key
 
-Khi entity có khóa tổng hợp gồm `tenant_id` và `account_code`, bảng phụ cũng phải cung cấp các thành phần khóa tương ứng.
+When an entity has a composite key consisting of `tenant_id` and `account_code`, the secondary table must also supply the corresponding key components.
 
-Ví dụ **phần annotation của secondary table**:
+Example of the **secondary table annotation portion**:
 
 ```java
 @SecondaryTable(
@@ -481,13 +481,13 @@ Ví dụ **phần annotation của secondary table**:
 )
 ```
 
-Entity chính phải khai báo khóa tương ứng, thường bằng `@EmbeddedId` hoặc `@IdClass`. Bảng phụ cần khóa chính tổng hợp và khóa ngoại ghép trỏ về đầy đủ các cột khóa chính của bảng chính. Ví dụ annotation trên chỉ minh họa phần join; nó chưa phải entity runnable nếu thiếu khai báo composite ID.
+The primary entity must declare the matching composite key, typically via `@EmbeddedId` or `@IdClass`. The secondary table requires a composite primary key and a composite foreign key pointing to all primary key columns of the primary table. The snippet above illustrates only the join portion; it is not a runnable entity without the composite ID declaration.
 
-Nếu tên/cột khóa ghép khác nhau, cần ánh xạ đúng **từng cặp cột**; sai một thành phần có thể khiến JPA nối nhầm bản ghi hoặc báo lỗi schema/metadata.
+If composite key column names differ, map **each column pair** accurately; getting one component wrong can cause JPA to join the wrong records or throw schema/metadata errors.
 
-### 7.3. Nhiều bảng phụ bằng `@SecondaryTables`
+### 7.3. Multiple Secondary Tables with `@SecondaryTables`
 
-Một entity có thể trải trên hơn hai bảng:
+An entity can span more than two tables:
 
 ```java
 @Entity
@@ -521,26 +521,26 @@ public class CustomerAccount {
 }
 ```
 
-Đây là ví dụ rút gọn nhằm làm rõ **cú pháp annotation**, không phải lớp hoàn chỉnh thay thế ví dụ trước. Mỗi secondary table có khóa join về khóa chính của cùng entity. Nếu hai bảng phụ trùng tên cột, `@Column(table = "...")` càng cần khai báo rõ ràng.
+This is a condensed example clarifying **annotation syntax**, not a complete class replacing the earlier one. Each secondary table has its join key pointing to the primary key of the same entity. If two secondary tables share a column name, declaring `@Column(table = "...")` explicitly is even more essential.
 
-Mỗi bảng bổ sung có thể làm phát sinh thao tác SQL và join, do đó không nên tách hàng chục bảng phụ chỉ để tổ chức tên cột.
+Every extra table can add SQL operations and joins, so avoid splitting into dozens of secondary tables merely to organize column names.
 
-## 8. `@SecondaryTable` khác gì với `@OneToOne`?
+## 8. How Does `@SecondaryTable` Differ from `@OneToOne`?
 
-Hai cách có thể dùng một thiết kế SQL gồm hai bảng chia sẻ khóa chính, nhưng **mô hình đối tượng và vòng đời khác nhau**.
+Both approaches can use a two-table SQL design sharing a primary key, yet **the object model and lifecycle differ**.
 
-| Tiêu chí | `@SecondaryTable` | `@OneToOne` với hai entity |
+| Criterion | `@SecondaryTable` | `@OneToOne` with Two Entities |
 |---|---|---|
-| Số entity JPA | Một | Hai |
-| Cách truy cập | `account.getDisplayName()` | `account.getProfile().getDisplayName()` |
-| Identity trong persistence context | Một identity entity | Hai identity entity |
-| Bảng phụ | Chứa thuộc tính của cùng entity | Được ánh xạ thành entity độc lập |
-| Query riêng trên bảng hồ sơ | Không query trực tiếp như entity hồ sơ | Có thể query entity `Profile` |
-| Vòng đời profile | Gắn với entity chính và metadata ORM | Có thể thiết kế độc lập bằng cascade/orphan removal |
-| Hồ sơ tạo muộn hoặc tùy chọn | Cần thận trọng với hàng phụ không tồn tại | Dễ mô hình hóa rõ quan hệ nullable/optional |
-| Phù hợp nhất | Tách cột vật lý của **cùng một khái niệm nghiệp vụ** | Hai đối tượng có ranh giới trách nhiệm riêng |
+| Number of JPA entities | One | Two |
+| Access pattern | `account.getDisplayName()` | `account.getProfile().getDisplayName()` |
+| Identity in persistence context | One entity identity | Two entity identities |
+| Secondary table | Holds attributes of the same entity | Mapped as an independent entity |
+| Querying profile table directly | Cannot query directly as a profile entity | Can query the `Profile` entity |
+| Profile lifecycle | Bound to primary entity and ORM metadata | Can be managed independently via cascade/orphan removal |
+| Delayed or optional profile creation | Must be careful when secondary row is absent | Easy to model nullable/optional relationship explicitly |
+| Best suited for | Physical column split of the **same business concept** | Two objects with distinct responsibility boundaries |
 
-Ví dụ với `@OneToOne` chia sẻ primary key:
+Example with shared-primary-key `@OneToOne`:
 
 ```java
 @Entity
@@ -559,38 +559,38 @@ public class CustomerProfile {
 }
 ```
 
-Ví dụ `@OneToOne` trên có ý nghĩa **minh họa khác biệt**, yêu cầu sửa thiết kế `CustomerAccount` để bỏ `@SecondaryTable` cho chính bảng này và quản lý liên kết tương ứng. Không nên **đồng thời** ánh xạ toàn bộ cột `customer_profile` thành một entity riêng và thành các field có thể cập nhật của `CustomerAccount` mà không chủ động xử lý xung đột ownership/trạng thái.
+The `@OneToOne` example above **illustrates the contrast** and requires modifying `CustomerAccount` to remove `@SecondaryTable` for this table and manage the association accordingly. Do not **simultaneously** map all `customer_profile` columns as a separate entity and as writable fields on `CustomerAccount` without actively handling ownership/state conflicts.
 
-Hãy chọn `@OneToOne` khi hồ sơ có identity nghiệp vụ, repository/truy vấn riêng, thời điểm tồn tại riêng hoặc việc tải dữ liệu hồ sơ cần được kiểm soát theo quan hệ entity.
+Choose `@OneToOne` when the profile has its own business identity, dedicated repository/queries, independent creation timing, or when loading profile data needs relationship-level fetch control.
 
-## 9. Phân biệt với những annotation khác
+## 9. Distinguishing from Other Annotations
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| `@SecondaryTable` | Một entity ánh xạ các thuộc tính vào nhiều bảng dựa trên cùng primary key. |
-| `@JoinTable` | Khai báo bảng nối cho quan hệ giữa entity, thường gặp ở `@ManyToMany` hoặc một số dạng quan hệ khác. |
-| `@OneToOne` + `@JoinColumn` | Quan hệ một-một giữa **hai entity**. |
-| `@Inheritance(strategy = InheritanceType.JOINED)` | Chiến lược ánh xạ kế thừa: lớp cơ sở và lớp con có những bảng riêng. |
-| `@Embedded` / `@Embeddable` | Nhóm các thuộc tính trong một value object, thường không tạo entity mới; không tự mang ý nghĩa có bảng phụ riêng. |
-| Native SQL / JDBC | Truy cập và điều khiển nhiều bảng theo câu SQL do ứng dụng viết. |
+| `@SecondaryTable` | One entity maps attributes across multiple tables based on the same primary key. |
+| `@JoinTable` | Declares a join table for entity associations, common in `@ManyToMany` or certain relationship styles. |
+| `@OneToOne` + `@JoinColumn` | One-to-one relationship between **two entities**. |
+| `@Inheritance(strategy = InheritanceType.JOINED)` | Inheritance mapping strategy: base class and subclasses have separate tables. |
+| `@Embedded` / `@Embeddable` | Groups attributes into a value object without creating a new entity; does not inherently create a separate secondary table. |
+| Native SQL / JDBC | Accesses and manipulates multiple tables via application-written SQL. |
 
-Nếu mục tiêu là tách đối tượng nghiệp vụ có trách nhiệm riêng, `@SecondaryTable` có thể khiến entity phình to và khó bảo trì. Nếu mục tiêu là giữ một object model đơn giản nhưng vẫn phải dùng schema tách bảng do yêu cầu dữ liệu, nó lại rất hữu ích.
+If the goal is separating domain objects with distinct responsibilities, `@SecondaryTable` can bloat the entity and hurt maintainability. If the goal is keeping a single clean object model over a table-split legacy/operational schema, it is very useful.
 
-## 10. Các điểm cần thận trọng trong thực tế
+## 10. Practical Precautions
 
-### 10.1. Hàng secondary table có thể không tồn tại
+### 10.1. Secondary Table Rows Might Not Exist
 
-Một số database cho phép tài khoản tồn tại trước rồi mới tạo hồ sơ sau. Với `@SecondaryTable`, **việc có hàng phụ là một chi tiết quan trọng của ánh xạ**, không chỉ đơn giản là gán `null` cho field. Các provider có thể khác nhau về cách xử lý insert/update khi bảng phụ chưa có hàng, nhất là khi mọi trường phụ là `null`.
+Some databases allow creating an account first and creating the profile later. With `@SecondaryTable`, **whether a secondary row exists is a critical mapping detail**, not just assigning `null` to a field. Providers can vary in how they handle inserts/updates when the secondary row is missing, especially when all secondary fields are `null`.
 
-Annotation `@SecondaryTable` chuẩn không có tham số `optional = true` theo cách `@OneToOne(optional = true)` có. Một số provider cung cấp extension cho secondary row tùy chọn; ví dụ Hibernate có cơ chế cấu hình riêng, nhưng phụ thuộc phiên bản provider và không còn portable.
+Standard `@SecondaryTable` has no `optional = true` parameter the way `@OneToOne(optional = true)` does. Some providers offer extensions for optional secondary rows; Hibernate, for instance, has its own configuration mechanism, though it depends on provider version and is not portable.
 
-**Khuyến nghị:** nếu hàng hồ sơ thực sự có thể được tạo hoặc xóa độc lập, cân nhắc `@OneToOne` với shared primary key (`@MapsId`). Nếu dùng `@SecondaryTable`, quy định rõ khi nào hàng phụ được tạo và thử nghiệm bằng DB/provider thực tế.
+**Recommendation:** if secondary rows can genuinely be created or deleted independently, consider `@OneToOne` with a shared primary key (`@MapsId`). If using `@SecondaryTable`, define clearly when the secondary row is created and test against your actual DB/provider.
 
-### 10.2. Đọc entity có thể cần truy cập nhiều bảng
+### 10.2. Loading the Entity May Access Multiple Tables
 
-Dù mã Java chỉ gọi `find(CustomerAccount.class, id)`, SQL có thể phải join hoặc truy vấn thêm bảng phụ. Càng nhiều bảng phụ, truy vấn càng có thể phức tạp và kéo theo chi phí I/O, network, mapping.
+Even when Java only calls `find(CustomerAccount.class, id)`, SQL may have to join or query the secondary table as well. The more secondary tables an entity has, the more complex queries become, increasing I/O, network, and mapping cost.
 
-`@Basic(fetch = FetchType.LAZY)` trên trường thông thường là một **gợi ý fetch** và khả năng tải lazy các basic field phụ thuộc cơ chế provider, ví dụ bytecode enhancement của Hibernate. Không nên coi annotation đó là bảo đảm rằng bảng phụ sẽ không được truy cập. Với màn hình chỉ cần email và status, cân nhắc DTO projection để không tải các trường không dùng:
+`@Basic(fetch = FetchType.LAZY)` on ordinary fields is a **fetch hint**, and lazy loading of basic fields depends on provider mechanisms such as Hibernate bytecode enhancement. Do not treat that annotation as a guarantee that the secondary table will not be touched. For screens needing only email and status, consider a DTO projection to avoid loading unused fields:
 
 ```java
 List<AccountSummary> summaries = em.createQuery(
@@ -604,7 +604,7 @@ List<AccountSummary> summaries = em.createQuery(
  .getResultList();
 ```
 
-DTO tương ứng (Java 17):
+Corresponding DTO (Java 17):
 
 ```java
 package example.dto;
@@ -618,81 +618,81 @@ public record AccountSummary(
 ) {}
 ```
 
-Provider có thể tối ưu truy vấn này vì không cần materialize toàn bộ entity; tuy nhiên vẫn phải quan sát SQL để biết có join phụ hay không.
+The provider may optimize this query by skipping materializing the full entity; still, inspect generated SQL to check whether any secondary join remains.
 
-### 10.3. Dirty checking, transaction và cập nhật đồng thời
+### 10.3. Dirty Checking, Transactions, and Concurrent Updates
 
-JPA theo dõi thay đổi của entity managed. Khi sửa các field trên bảng chính và bảng phụ trong một transaction, provider có thể phát SQL cho cả hai bảng. Kiểm soát đồng thời bằng `@Version` vẫn cần được giữ thống nhất; đặc biệt nếu có công cụ khác hoặc JDBC cập nhật trực tiếp bảng phụ mà không kiểm soát version, optimistic locking của JPA có thể bị vượt qua.
+JPA tracks changes on managed entities. When fields from both primary and secondary tables are modified inside a transaction, the provider can emit SQL for both tables. Concurrency control via `@Version` must stay consistent; specifically, if external tools or JDBC update the secondary table directly without updating the version column, JPA optimistic locking can be bypassed.
 
-Ví dụ nguy cơ:
+Risk example:
 
-1. Transaction A tải `CustomerAccount` với `version = 5`.
-2. Một script SQL ngoài JPA đổi `customer_profile.display_name` nhưng không thay `customer_account.version`.
-3. Transaction A sau đó ghi thay đổi khác. Cơ chế version ở bảng chính có thể không phát hiện script SQL đã sửa hồ sơ.
+1. Transaction A loads `CustomerAccount` with `version = 5`.
+2. An external SQL script updates `customer_profile.display_name` without incrementing `customer_account.version`.
+3. Transaction A subsequently writes another update. Versioning on the primary table may fail to detect that the SQL script modified the profile.
 
-Nếu có nhiều đường ghi dữ liệu, cần thiết kế chung về ownership, điều kiện `WHERE`, version/audit, transaction và khóa.
+When multiple write paths exist, establish unified rules for ownership, `WHERE` conditions, versioning/auditing, transactions, and locking.
 
-### 10.4. Schema generation không thay thế migration
+### 10.4. Schema Generation Does Not Replace Migrations
 
-Annotation cho biết metadata ORM, nhưng không tự đảm bảo schema production đúng thiết kế. DBA hoặc migration vẫn cần kiểm soát:
+Annotations express ORM metadata, yet do not guarantee production schemas match design. DBAs or migrations must still ensure:
 
-- `customer_profile.account_id` có **PRIMARY KEY** và **FOREIGN KEY** về bảng chính.
-- Độ dài/nullable của các cột tương ứng với mapping và yêu cầu nghiệp vụ.
-- Giá trị default, index và unique constraint thực sự tồn tại.
-- Quy tắc xóa hàng: `ON DELETE CASCADE` hay ứng dụng tự xóa, phù hợp provider và nghiệp vụ.
-- Các dữ liệu cũ được backfill trước khi bắt buộc hàng secondary table tồn tại.
+- `customer_profile.account_id` has **PRIMARY KEY** and **FOREIGN KEY** pointing to the primary table.
+- Column lengths and nullability match mappings and business rules.
+- Default values, indexes, and unique constraints actually exist.
+- Deletion rules: `ON DELETE CASCADE` vs. application-managed deletion, aligned with provider and business rules.
+- Legacy rows are backfilled before requiring secondary table rows to exist.
 
-Không nên thêm constraint hoặc sửa quyền sở hữu cột mà chưa có kế hoạch migration cho dữ liệu hiện có.
+Never add constraints or change column ownership without a migration plan for existing data.
 
-### 10.5. Xóa entity và ràng buộc khóa ngoại
+### 10.5. Deleting Entities and Foreign Key Constraints
 
-Khi `em.remove(account)`, provider có thể phải xóa các hàng secondary table và hàng chính theo thứ tự phù hợp để không vi phạm FK. Những chi tiết như cascade của DB, lệnh SQL thực tế và khả năng xử lý dữ liệu còn thiếu phụ thuộc provider và schema. Việc xóa entity nên chạy trong transaction và được kiểm thử với ràng buộc FK thật.
+When calling `em.remove(account)`, the provider must delete secondary table rows and the primary row in the right order so FK constraints are not violated. Details like DB cascades, exact SQL statements, and handling missing secondary rows depend on the provider and schema. Entity deletion should run inside a transaction and be tested against real FK constraints.
 
-### 10.6. Đặt tên bảng, schema và case-sensitive identifier
+### 10.6. Table Names, Schemas, and Case-Sensitive Identifiers
 
-`name = "customer_profile"` phải khớp tên bảng theo cơ chế đặt tên của provider/database. Nếu bảng thuộc schema khác, có thể dùng `@SecondaryTable(schema = "app", name = "customer_profile", ...)` và đảm bảo tài khoản DB có quyền truy cập. Identifier đặt trong dấu nháy kép có thể nhạy chữ hoa/thường trên một số DB; nên thống nhất quy ước tên từ đầu.
+`name = "customer_profile"` must match the table name under the provider/database naming rules. If the table lives in another schema, use `@SecondaryTable(schema = "app", name = "customer_profile", ...)` and verify DB account permissions. Quoted identifiers can be case-sensitive on certain DBs; standardize naming conventions early.
 
-### 10.7. Trường dữ liệu nhạy cảm
+### 10.7. Sensitive Data Fields
 
-Tách thông tin hồ sơ sang bảng khác có thể hỗ trợ tổ chức quyền DB và chiến lược bảo trì, nhưng **không tự tạo ranh giới bảo mật** trong entity. Nếu ứng dụng đọc entity có thể truy cập field nhạy cảm, vẫn cần phân quyền ở tầng service/API, kiểm soát serialization và bảo vệ thông tin trong log.
+Splitting profile data into another table can assist with DB privilege organization and maintenance strategies, yet **creates no security boundary** inside the entity itself. If code reading the entity can access sensitive fields, you still need authorization at the service/API layer, serialization controls, and log redaction.
 
-## 11. Khi nào nên chọn `@SecondaryTable`?
+## 11. When Should You Choose `@SecondaryTable`?
 
-Các tình huống thường hợp lý:
+Usually sensible scenarios:
 
-- Schema có từ trước chia thông tin cùng một đối tượng thành bảng chính và bảng mở rộng với **khóa chung**.
-- Muốn giữ API domain là một entity duy nhất dù cột vật lý tách ra vì mục đích tổ chức, phân vùng dữ liệu hoặc chính sách vận hành.
-- Nhóm cột thuộc cùng vòng đời và được cập nhật dưới cùng quy tắc nghiệp vụ.
-- Cả hai bảng tương ứng có quan hệ một-một rõ ràng và không cần query bảng phụ như đối tượng nghiệp vụ độc lập.
+- An existing schema splits data for the same object into a main table and an extension table with a **shared key**.
+- You want to keep the domain API as a single entity even though physical columns are split for organization, data partitioning, or operational policy.
+- Column groups share the same lifecycle and are updated under the same business rules.
+- Both tables have a strict one-to-one correspondence and there is no need to query the secondary table as an independent business object.
 
-Các tình huống nên cân nhắc lựa chọn khác:
+Scenarios where alternatives fit better:
 
-- Hồ sơ có thể thiếu lâu dài, được tạo/xóa riêng, có quyền sửa và vòng đời độc lập → cân nhắc `@OneToOne`.
-- Một tài khoản có nhiều địa chỉ hoặc nhiều phương thức liên hệ → `@OneToMany`, `@ElementCollection` hoặc entity riêng, không phải secondary table.
-- Chỉ muốn nhóm code thuộc tính mà không tách bảng → `@Embeddable`.
-- Nhu cầu đọc bảng mở rộng có mật độ truy cập khác hẳn và dữ liệu rất lớn → cân nhắc tách entity, DTO/query chuyên biệt hoặc mô hình đọc riêng.
-- Dữ liệu chỉ là kết quả tổng hợp nhiều bảng không có khóa chính chung → JPQL projection, native SQL hoặc JDBC thường tự nhiên hơn.
+- The profile can remain missing long-term, is created/deleted independently, or has separate edit permissions and lifecycle → consider `@OneToOne`.
+- One account has multiple addresses or multiple contact methods → `@OneToMany`, `@ElementCollection`, or a separate entity, not a secondary table.
+- Only grouping attributes in code without splitting tables → `@Embeddable`.
+- Read patterns for the extension table differ drastically in frequency and data size → consider splitting entities, dedicated DTOs/queries, or separate read models.
+- Data is merely an aggregation across tables lacking a shared primary key → JPQL projections, native SQL, or JDBC are usually more natural.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Thêm bảng thông tin liên hệ.** Tạo `customer_contact` có `account_id` (PK/FK), `phone` và `city`. Dùng `@SecondaryTables` để ánh xạ cả `customer_profile` lẫn `customer_contact` vào `CustomerAccount`. Đặt `@Column(table = "...")` cho đúng từng field.
+**Exercise 1 — Adding a Contact Information Table.** Create `customer_contact` with `account_id` (PK/FK), `phone`, and `city`. Use `@SecondaryTables` to map both `customer_profile` and `customer_contact` into `CustomerAccount`. Set `@Column(table = "...")` properly on each field.
 
-**Bài 2 — Quan sát SQL.** Bật log SQL của provider trong môi trường phát triển. Persist một tài khoản, tìm theo ID và đổi `displayName`. Ghi lại những bảng được dùng trong các câu `INSERT`, `SELECT`, `UPDATE`; lý giải vì sao số câu SQL không nhất thiết bằng số lệnh Java.
+**Exercise 2 — Observing SQL.** Enable provider SQL logging in development. Persist an account, find by ID, and change `displayName`. Record which tables appear in `INSERT`, `SELECT`, and `UPDATE` statements; explain why the number of SQL statements does not necessarily match the number of Java calls.
 
-**Bài 3 — Kiểm tra ràng buộc.** Thử tạo một hàng `customer_profile` có `account_id` không tồn tại, hoặc một hàng thứ hai có cùng `account_id`. Xác định constraint nào ngăn được thao tác.
+**Exercise 3 — Verifying Constraints.** Try inserting a `customer_profile` row with a non-existent `account_id`, or a second row with the same `account_id`. Identify which constraint blocks each operation.
 
-**Bài 4 — Bản ghi phụ bị thiếu.** Tạo một tài khoản trong bảng chính mà chưa có hàng phụ, rồi thử `find` và cập nhật thuộc tính phụ qua JPA. Quan sát cách provider xử lý trên schema thực tế. So sánh với mô hình `@OneToOne(optional = true)`.
+**Exercise 4 — Missing Secondary Record.** Insert an account in the primary table without creating a secondary row, then test `find` and updating the secondary attribute via JPA. Observe how your provider behaves on the real schema. Compare with the `@OneToOne(optional = true)` model.
 
-**Bài 5 — So sánh mô hình.** Với tình huống `customer_profile` có quy trình duyệt thông tin, API riêng và có thể được lưu nháp trước tài khoản, giải thích vì sao một entity riêng với `@OneToOne` hoặc mô hình domain khác có thể phù hợp hơn.
+**Exercise 5 — Comparing Models.** For a scenario where `customer_profile` has an approval workflow, its own API, and can be saved as a draft before the account exists, explain why a separate entity with `@OneToOne` or another domain model fits better.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. **`@SecondaryTable` tạo bao nhiêu entity?** Vẫn chỉ là một entity; bảng phụ chứa các cột thuộc entity đó.
-2. **Làm sao chỉ định `displayName` nằm ở bảng phụ?** Dùng `@Column(name = "display_name", table = "customer_profile")`.
-3. **Vì sao cần `@PrimaryKeyJoinColumn`?** Để mô tả cách khóa chính của bảng phụ nối với khóa chính của bảng chính.
-4. **Có thể thay bảng phụ bằng `@OneToMany` khi một tài khoản có nhiều hồ sơ không?** Có thể cần quan hệ một-nhiều theo mô hình nghiệp vụ, bởi secondary table không biểu diễn nhiều hàng độc lập cho một entity.
-5. **Dùng `@SecondaryTable` có chắc làm giảm số câu SQL không?** Không. Provider vẫn có thể truy cập nhiều bảng, join hoặc thực thi thêm lệnh ghi.
-6. **Có nên query `customer_profile` bằng JPQL như một entity?** Không, trừ khi bảng đó còn được ánh xạ thành entity riêng có chủ đích. Với `@SecondaryTable` thông thường, query `CustomerAccount` và các thuộc tính của nó.
-7. **Nếu hàng secondary table là tùy chọn, điều gì cần cân nhắc?** Cách provider xử lý hàng vắng mặt, thời điểm tạo hàng phụ, ràng buộc DB và việc liệu `@OneToOne` có biểu đạt vòng đời phù hợp hơn không.
+1. **How many entities does `@SecondaryTable` create?** Still just one entity; the secondary table holds columns belonging to that entity.
+2. **How do you specify that `displayName` resides in the secondary table?** Use `@Column(name = "display_name", table = "customer_profile")`.
+3. **Why is `@PrimaryKeyJoinColumn` needed?** To describe how the secondary table's primary key joins to the primary table's primary key.
+4. **Can a secondary table replace `@OneToMany` when an account has multiple profiles?** A one-to-many relationship is needed by the business model, because a secondary table cannot represent multiple independent rows per entity.
+5. **Does using `@SecondaryTable` guarantee fewer SQL statements?** No. The provider still may access multiple tables, perform joins, or execute extra write statements.
+6. **Should `customer_profile` be queried in JPQL as an entity?** No, unless that table is intentionally mapped as a separate entity as well. With standard `@SecondaryTable`, query `CustomerAccount` and its attributes.
+7. **If secondary table rows are optional, what must be considered?** How the provider handles absent rows, when the secondary row is created, DB constraints, and whether `@OneToOne` models the lifecycle more accurately.
 
-**Ghi nhớ:** `@SecondaryTable` giúp **một entity duy nhất trải trên nhiều bảng quan hệ** có liên kết bằng khóa chính. Khai báo bảng chính bằng `@Table`, bảng phụ bằng `@SecondaryTable`, khóa nối bằng `@PrimaryKeyJoinColumn` và chỉ rõ vị trí mỗi cột phụ bằng `@Column(table = "...")`. Chọn mô hình này khi các cột thực sự thuộc **cùng một đối tượng và vòng đời**, đồng thời quan sát SQL và kiểm soát schema, transaction, khóa ngoại cùng optimistic locking trong thực tế.
+**Key takeaway:** `@SecondaryTable` lets **a single entity span multiple relational tables** linked by primary key. Declare the primary table with `@Table`, the secondary table with `@SecondaryTable`, the join key with `@PrimaryKeyJoinColumn`, and each secondary column's location with `@Column(table = "...")`. Choose this model when columns truly belong to **the same object and lifecycle**, while observing generated SQL and controlling schemas, transactions, foreign keys, and optimistic locking in practice.

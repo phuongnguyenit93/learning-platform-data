@@ -1,80 +1,80 @@
-# Đọc hết hoặc giải phóng nội dung phản hồi để hoàn tất vòng đời tài nguyên
+# Reading Completely or Releasing Response Content to Complete Resource Lifecycles
 
-Một HTTP request không thực sự “xong” đối với HTTP client chỉ vì đã nhận được **status code** và **response headers**. Nếu response có body đang được truyền theo luồng (*streaming*), client còn phải quyết định **đọc hết nội dung**, **chủ động bỏ qua nhưng tiêu thụ hết**, hay **dừng và giải phóng stream/response**. Nếu bỏ mặc nội dung dở dang, chương trình có thể giữ kết nối, chiếm chỗ trong connection pool, làm request tiếp theo bị chậm, hoặc vô tình đọc sai ranh giới thông điệp.
+An HTTP request is not truly "finished" for an HTTP client merely because it received the **status code** and **response headers**. If the response has a **streaming** body, the client must decide whether to **read the content completely**, **intentionally discard while consuming it completely**, or **stop and release the stream/response**. Leaving content dangling can hold connections open, exhaust slots in a connection pool, stall subsequent requests, or corrupt message boundaries.
 
-Ví dụ một ứng dụng Java gọi `GET /v1/reports/42`, chỉ xem `Content-Type` rồi trả về ngay mà **không đóng `InputStream` response**. Khi lặp lại việc này đủ nhiều lần, hệ thống có thể tích lũy các response chưa hoàn tất. Triệu chứng thường thấy là **request bị treo, hết kết nối khả dụng hoặc tăng tài nguyên**, dù phía server đã trả status `200 OK`.
+For example, a Java application calls `GET /v1/reports/42`, inspects `Content-Type`, and returns immediately **without closing the response `InputStream`**. Repeated often enough, unfinished responses accumulate. Typical symptoms include **hanging requests, exhausted connections, or rising resource usage**, even though the server returned `200 OK`.
 
-Giải pháp không phải lúc nào cũng là “tải toàn bộ file vào RAM”. Nguyên tắc đúng hơn là:
+The solution is not always "load the entire file into RAM." The proper principle is:
 
-> **Mỗi response có content phải có một chủ sở hữu chịu trách nhiệm tiêu thụ hoặc kết thúc luồng, và giải phóng tài nguyên ngay cả khi xử lý lỗi.**
+> **Every response with content must have an owner responsible for consuming or terminating the stream, and releasing resources even when handling errors.**
 
-Bài học này nằm trong chương **Phản hồi HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Chúng ta sẽ kết nối method, status code, header, body, phiên bản giao thức và vòng đời kết nối; thực hành đọc thông điệp, xử lý cache/redirect/content negotiation và phân biệt hoàn tất response với lỗi truyền tải.
+This lesson sits in the **HTTP Responses** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. We connect methods, status codes, headers, bodies, protocol versions, and connection lifecycles; practicing message reading, caching/redirect/content-negotiation handling, and distinguishing response completion from transport errors.
 
-## 1. “Nhận response” chưa chắc đã “đọc xong response”
+## 1. "Receiving a Response" Does Not Mean "Finishing Reading It"
 
-Trong nhiều API HTTP, việc gọi hàm gửi request có thể đi qua các giai đoạn sau:
+In many HTTP APIs, issuing a request moves through these stages:
 
 ```mermaid
 flowchart TD
-    A["Tạo HTTP request"] --> B["Gửi request qua kết nối/stream"]
-    B --> C["Nhận status và response headers"]
-    C --> D{"Response có content?"}
-    D -- "Không" --> E["Thông điệp hoàn tất theo HTTP semantics"]
-    D -- "Có" --> F{"Ứng dụng còn cần body?"}
-    F -- "Có" --> G["Đọc/stream đến hết message"]
-    F -- "Không, nhỏ và được phép đọc" --> H["Tiêu thụ và bỏ nội dung"]
-    F -- "Không, quá lớn/không cần đọc" --> I["Hủy/đóng stream theo HTTP client"]
-    G --> J["Giải phóng reader/stream/response"]
+    A["Build HTTP request"] --> B["Send request over connection/stream"]
+    B --> C["Receive status and response headers"]
+    C --> D{"Does response have content?"}
+    D -- "No" --> E["Message complete per HTTP semantics"]
+    D -- "Yes" --> F{"Does app still need body?"}
+    F -- "Yes" --> G["Read/stream to end of message"]
+    F -- "No, small and safe to read" --> H["Consume and discard content"]
+    F -- "No, too large / unneeded" --> I["Cancel/close stream per HTTP client"]
+    G --> J["Release reader/stream/response"]
     H --> J
     I --> J
-    E --> K["Client có thể tiếp tục xử lý request khác"]
+    E --> K["Client can proceed to other requests"]
     J --> K
 ```
 
-Cần phân biệt **ba mốc**:
+Distinguish **three milestones**:
 
-1. **Nhận header:** client biết status và metadata, nhưng có thể **chưa nhận hết body**.
-2. **Kết thúc HTTP response:** body đã đến ranh giới hợp lệ của thông điệp, hoặc stream đã bị chủ động hủy theo giao thức.
-3. **Giải phóng tài nguyên ứng dụng:** reader, input stream, buffer, file output và các handle liên quan đã được đóng theo hợp đồng thư viện.
+1. **Headers received:** the client knows status and metadata, yet may **not have received the full body**.
+2. **HTTP response ended:** the body reached a valid message boundary, or the stream was explicitly cancelled per protocol.
+3. **Application resources released:** readers, input streams, buffers, output files, and handles were closed per the library's contract.
 
-Đôi khi cả ba mốc nằm trong **một lệnh gọi** (thư viện đọc/đệm toàn bộ body). Đôi khi việc nhận headers hoàn tất trước, còn ứng dụng có **trách nhiệm quản lý body**.
+Sometimes all three happen in **one call** (the library buffers/reads the entire body). Other times headers arrive first and the application holds **responsibility for managing the body**.
 
-### 1.1. “Tài nguyên” trong tiêu đề là những gì?
+### 1.1. What Are the "Resources" in the Title?
 
-Ở đây, tài nguyên cần hoàn tất vòng đời **không chỉ là REST resource** tại URI. Đó còn là tài nguyên vận hành gắn với response:
+Here, resources requiring lifecycle completion are **not only REST resources** at a URI. They also include operational resources tied to the response:
 
-| Tài nguyên | Vì sao bị ảnh hưởng nếu không xử lý body? |
+| Resource | Why is it impacted if the body goes unhandled? |
 |---|---|
-| **Kết nối TCP/TLS** ở HTTP/1.1 | Có thể không sẵn sàng để tái sử dụng khi response trước chưa được tiêu thụ/đóng đúng cách |
-| **Stream HTTP/2/HTTP/3** | Dữ liệu/flow-control của stream có thể còn chờ; cần đọc hoặc hủy stream theo giao thức |
-| **Connection pool** | Một response chưa hoàn tất có thể giữ slot/capacity mà request sau cần |
-| **Bộ đệm và vùng nhớ** | Tích lũy body không giới hạn có thể làm tăng RAM |
-| **InputStream/Reader/Flow subscription** | Có thể còn nắm giữ tài nguyên hoặc việc đọc mạng |
-| **File đích** khi tải xuống | Cần hoàn tất hoặc đóng file, xử lý file tải dở |
-| **Log/trace của request** | Chỉ có status chưa chứng minh body được nhận đầy đủ hoặc parse thành công |
+| **TCP/TLS connection** in HTTP/1.1 | Cannot safely be reused while the prior response remains unconsumed/unclosed |
+| **HTTP/2 / HTTP/3 stream** | Stream data/flow-control credits may remain pending; stream must be read or cancelled per protocol |
+| **Connection pool** | Unfinished responses hold slots/capacity needed by later requests |
+| **Buffers and memory** | Unbounded body accumulation drives RAM growth |
+| **InputStream / Reader / Flow subscription** | May hold onto native handles or active network reads |
+| **Destination file** when downloading | Must be finalized or closed, and partial downloads handled |
+| **Request logs / traces** | Status alone does not prove the body arrived completely or parsed cleanly |
 
-Đừng nhầm **đóng stream** với **xóa REST resource trên server**: việc gọi `close()` trên body không tự xóa đơn hàng, file hay tài nguyên ở URI.
+Never confuse **closing a stream** with **deleting a REST resource on the server**: calling `close()` on a body never deletes an order, file, or resource at the URI.
 
-## 2. Bốn hành động khác nhau: đọc, drain, cancel, close
+## 2. Four Different Actions: Read, Drain, Cancel, Close
 
-Trong tài liệu thư viện, các từ này thường xuất hiện gần nhau nhưng **không tương đương**:
+In library documentation, these terms appear side by side yet **are not equivalent**:
 
-| Hành động | Mục đích | Tác động có thể có |
+| Action | Purpose | Possible effect |
 |---|---|---|
-| **Read/consume** | Đọc byte body để xử lý, đến ranh giới response | Response hoàn tất; kết nối/stream có thể được giải phóng để sử dụng tiếp |
-| **Drain/discard** | Đọc đến hết nhưng **không giữ nội dung** | Thường giúp HTTP/1.1 có cơ hội tái sử dụng kết nối, đổi lại tốn băng thông/thời gian đọc |
-| **Cancel/abort** | Dừng nhận phần nội dung chưa cần | Có thể reset stream HTTP/2/3 hoặc làm đóng kết nối HTTP/1.1; **không đảm bảo giữ kết nối** |
-| **Close/release** | Giải phóng handle của ứng dụng | Tùy HTTP library: có thể drain, cancel hoặc đóng socket/stream; phải đọc contract thư viện |
+| **Read / consume** | Read body bytes for processing until the response boundary | Response completes; connection/stream can be released for further use |
+| **Drain / discard** | Read to the end while **discarding content** | Often preserves HTTP/1.1 connection reuse eligibility, at the cost of bandwidth/read time |
+| **Cancel / abort** | Stop receiving unneeded remaining content | May reset HTTP/2/3 stream or close HTTP/1.1 connection; **does not guarantee keeping connection** |
+| **Close / release** | Free the application's handle | Library-dependent: may drain, cancel, or close socket/stream; check library contract |
 
-Ví dụ, nếu server trả file 2 GB mà ứng dụng chỉ cần đọc 200 byte đầu để xác minh magic bytes, **drain toàn bộ 2 GB** chỉ để cố tái sử dụng một kết nối thường là lãng phí. Nên **dừng và đóng/hủy stream** theo cơ chế thư viện, chấp nhận rằng kết nối có thể không được tái sử dụng.
+For example, if a server returns a 2 GB file and the app only needs the first 200 bytes to check magic bytes, **draining all 2 GB** just to try reusing one connection is usually wasteful. **Stop and close/cancel the stream** via the library mechanism, accepting that the connection may not be reused.
 
-Ngược lại, nếu server trả một body lỗi JSON nhỏ, việc tiêu thụ hết body và giải phóng response thường đơn giản và có ích hơn bỏ mặc vài trăm byte trong kết nối.
+Conversely, if the server returns a small JSON error body, consuming the body completely and releasing the response is usually simpler and better than abandoning a few hundred bytes on the connection.
 
-**Không có một thao tác “luôn tốt nhất” cho mọi trường hợp**. Quyết định phụ thuộc kích thước body, streaming hay không, băng thông, HTTP version và contract thư viện.
+**No single operation is "always best" in every scenario.** The choice depends on body size, streaming behavior, bandwidth, HTTP version, and library contract.
 
-### 2.1. “Bỏ qua body” không đồng nghĩa “body biến mất”
+### 2.1. "Ignoring the Body" Does Not Make It Vanish
 
-Giả sử server trả:
+Suppose the server returns:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -84,30 +84,30 @@ Content-Length: 20
 {"code":"NOT_FOUND"}
 ```
 
-Phần content có 20 byte ASCII. Nếu client đọc status `404` rồi **không đọc 20 byte và không đóng response**, những byte đó có thể vẫn thuộc thông điệp đang xử lý. Ứng dụng không được giả định thư viện tự giải phóng mọi thứ trong mọi chế độ streaming.
+The content is 20 ASCII bytes. If the client inspects status `404` and **neither reads those 20 bytes nor closes the response**, those bytes remain part of the in-flight message. Applications must not assume libraries magically clean up everything in every streaming mode.
 
-Nếu contract chỉ yêu cầu mã HTTP, client có thể chọn một **body handler loại bỏ nội dung** thay vì tự tạo `InputStream` rồi bỏ quên nó.
+If the contract only needs the HTTP status, the client can select a **discarding body handler** instead of requesting an `InputStream` and abandoning it.
 
-### 2.2. Response completion không đồng nghĩa application success
+### 2.2. Response Completion Does Not Equal Application Success
 
-`GET /v1/orders/42` trả `404` với body lỗi **đọc hết hợp lệ**: vòng đời HTTP response hoàn tất, dù request không thành công theo status.
+`GET /v1/orders/42` returns `404` with an error body **read completely**: the HTTP response lifecycle finished cleanly, even though the request was unsuccessful by status.
 
-`GET /v1/data` trả `200` nhưng kết nối ngắt khi mới nhận nửa body: status HTTP là `200` nhưng content **chưa hoàn chỉnh**. Client phải xử lý lỗi đọc stream; không xem thao tác thành công về mặt dữ liệu chỉ dựa trên status.
+`GET /v1/data` returns `200`, yet the connection drops halfway through the body: the HTTP status is `200`, yet the content is **incomplete**. The client must handle the stream-read failure and never consider the data operation successful solely because of the status.
 
-Đây là hai trục độc lập:
+These are two independent axes:
 
-| Trục | Câu hỏi |
+| Axis | Question |
 |---|---|
-| **HTTP outcome** | Status có ý nghĩa gì đối với request? |
-| **Body/stream lifecycle** | Nội dung đã nhận đủ hay đã được hủy và tài nguyên được giải phóng chưa? |
+| **HTTP outcome** | What does the status mean for the request? |
+| **Body / stream lifecycle** | Was the content completely received or cancelled, and were resources released? |
 
-## 3. HTTP biết body kết thúc lúc nào?
+## 3. How Does HTTP Know When a Body Ends?
 
-Một HTTP client đúng phải tuân theo **message framing**, không được đoán bằng cách “đọc tới khi thấy dấu `}` của JSON” hoặc “ngừng sau vài lần `read()` trả ít byte”.
+A proper HTTP client must obey **message framing**, never guessing by "reading until seeing JSON's `}`" or "stopping after a few short `read()` calls."
 
-### 3.1. HTTP/1.1 và Content-Length
+### 3.1. HTTP/1.1 and Content-Length
 
-Ví dụ:
+Example:
 
 ```http
 GET /hello HTTP/1.1
@@ -120,15 +120,15 @@ Content-Length: 11
 Hello world
 ```
 
-`Hello world` có đúng **11 byte ASCII**, nên phản hồi hợp lệ nếu nhận đủ 11 byte content.
+`Hello world` is exactly **11 ASCII bytes**, so the response is valid once all 11 content bytes arrive.
 
-`Content-Length` **không** tính status line, header, dòng trống giữa headers và body. Nó là số byte content theo quy tắc HTTP, không phải số ký tự Unicode. Nếu kết nối ngắt sau 6 trong 11 byte, response bị **cắt thiếu**, không phải một body ngắn hợp lệ.
+`Content-Length` **excludes** the status line, headers, and the blank line between headers and body. It counts content bytes per HTTP rules, not Unicode characters. If the connection drops after 6 of 11 bytes, the response is **truncated**, not a valid short body.
 
-Với HTTP/1.1, khi response trước chưa được đọc hết, parser không thể tùy tiện lấy byte tiếp theo làm đầu response mới. Đây là lý do **tiêu thụ hoặc xử lý đóng kết nối đúng cách** có liên quan trực tiếp đến connection reuse.
+In HTTP/1.1, while a prior response has not been fully consumed, a parser cannot safely interpret subsequent bytes as the start of a new response. That is why **consuming or closing connections properly** directly governs connection reuse.
 
-### 3.2. HTTP/1.1 và Transfer-Encoding: chunked
+### 3.2. HTTP/1.1 and Transfer-Encoding: chunked
 
-Nếu không biết trước độ dài content, một sender HTTP/1.1 có thể dùng chunked framing:
+When total content length is unknown upfront, an HTTP/1.1 sender can use chunked framing:
 
 ```http
 HTTP/1.1 200 OK
@@ -143,29 +143,29 @@ Hello
 
 ```
 
-Đây là **cách trình bày dễ đọc** của chunked message; trên wire mỗi dòng framing và phần dữ liệu có CRLF đúng quy định. Hai chunk dữ liệu lần lượt có kích thước hệ thập lục phân `5` và `6`. Chunk cuối kích thước `0` đánh dấu kết thúc phần chunked content, có thể kèm **trailer fields** trước khi thông điệp hoàn tất.
+This is a **human-readable presentation** of a chunked message; on the wire, each framing line and data segment carries CRLF delimiters as specified. The two data chunks have hexadecimal lengths `5` and `6`. The final `0`-length chunk marks the end of chunked content, optionally followed by **trailer fields** before the message finishes.
 
-Chỉ thấy chuỗi `Hello world` hoặc nhận một chunk ngắn **chưa đủ** để kết luận message đã hết. HTTP library cần xử lý chunk cuối, trailer và ranh giới thực tế.
+Merely seeing `Hello world` or receiving one short chunk is **not enough** to conclude the message is over. The HTTP library must process the zero-length terminating chunk, trailers, and actual boundary.
 
-Với HTTP/1.1, thông điệp không có `Content-Length` hoặc framing rõ ràng đôi khi được phân định bằng **đóng kết nối**, theo quy tắc của loại response. Trong trường hợp đó, không thể tái sử dụng chính kết nối đã đóng. Các quy tắc khác nhau còn phụ thuộc status, method và sự hiện diện của `Transfer-Encoding`.
+In HTTP/1.1, messages lacking `Content-Length` or explicit framing can sometimes be delimited by **closing the connection**, per rules for that response type. In that case, the closed connection cannot be reused. Exact rules also depend on status, method, and the presence of `Transfer-Encoding`.
 
-### 3.3. HTTP/2 và HTTP/3: kết thúc theo stream
+### 3.3. HTTP/2 and HTTP/3: Stream-Based Termination
 
-HTTP/2 và HTTP/3 không dùng `Transfer-Encoding: chunked` để xác định ranh giới response:
+HTTP/2 and HTTP/3 do not use `Transfer-Encoding: chunked` to delimit response boundaries:
 
-| Phiên bản | Cách biểu diễn status/headers | Cách biết body kết thúc |
+| Version | How status/headers are carried | How body termination is signaled |
 |---|---|---|
-| **HTTP/1.1** | Status line + các dòng header | Theo HTTP/1.1 message framing: độ dài, chunked, một số trường hợp đóng kết nối |
-| **HTTP/2** | `:status` trong HEADERS frame | Stream kết thúc, thường qua cờ `END_STREAM`; có thể reset stream |
-| **HTTP/3** | `:status` trong header block trên QUIC | Kết thúc stream QUIC theo framing HTTP/3; có thể hủy/reset stream |
+| **HTTP/1.1** | Status line + header lines | Per HTTP/1.1 message framing: length, chunked, or connection close in certain cases |
+| **HTTP/2** | `:status` in HEADERS frame | Stream ends, typically via `END_STREAM` flag; stream may be reset |
+| **HTTP/3** | `:status` in header block over QUIC | QUIC stream finishes per HTTP/3 framing; stream may be cancelled/reset |
 
-Ở HTTP/2 và HTTP/3, nhiều request có thể dùng **các stream riêng trên cùng một kết nối**. Hủy một stream thường không yêu cầu đóng toàn bộ kết nối, nhưng không thể bỏ mặc dữ liệu/flow-control vô hạn. Cơ chế chính xác do HTTP library quản lý.
+In HTTP/2 and HTTP/3, multiple requests share **separate streams on the same connection**. Cancelling one stream normally does not close the entire connection, yet data/flow-control cannot be left dangling indefinitely. Exact handling is managed by the HTTP library.
 
-**Không áp dụng cách “đọc thêm N byte trên socket” của HTTP/1.1 cho HTTP/2/3**. Hãy tiêu thụ hoặc hủy đúng *response stream* thông qua API của thư viện.
+**Do not apply HTTP/1.1's "read N more bytes from socket" mental model to HTTP/2/3.** Consume or cancel the *response stream* properly through the library's API.
 
-### 3.4. Content-Encoding không thay thế message framing
+### 3.4. Content-Encoding Does Not Replace Message Framing
 
-`Content-Encoding: gzip` nói rằng byte representation đã được content-coded, **không** nói khi nào HTTP message kết thúc. Nếu response có cả:
+`Content-Encoding: gzip` states that the representation bytes are content-coded—**not** when the HTTP message ends. If a response has:
 
 ```http
 Content-Type: application/json
@@ -173,26 +173,26 @@ Content-Encoding: gzip
 Content-Length: 128
 ```
 
-Thì `128` (khi hợp lệ) mô tả số byte **content đã áp dụng gzip**. Sau giải nén, JSON có thể dài hơn nhiều. Nhiều thư viện có thể tự giải nén trước khi đưa body cho ứng dụng, nên `body.length` ở tầng ứng dụng **không nhất thiết bằng `Content-Length` trên wire**.
+Then `128` (when valid) counts bytes of the **gzip-coded content**. After decompression, the JSON can be much larger. Many libraries decompress automatically before handing the body to your app, so `body.length` at the app layer **does not necessarily equal the wire `Content-Length`**.
 
-HTTP client vẫn phải đọc đủ **content được truyền theo giao thức**, còn parser JSON phải nhìn thấy **nội dung sau khi giải content coding phù hợp**.
+The HTTP client must still read the complete **protocol-transmitted content**, while the JSON parser operates on the **content after decoding the appropriate content coding**.
 
-## 4. Các response không có body để đọc
+## 4. Responses With No Body to Read
 
-Không phải response nào cũng có phần nội dung, và **không nên cố drain những byte vốn không tồn tại**.
+Not every response carries content, and **you must not attempt to drain bytes that do not exist**.
 
-| Trường hợp | Có response content không? | Điều client làm |
+| Case | Has response content? | What the client does |
 |---|---|---|
-| Request dùng `HEAD` | **Không**, bất kể status | Đọc status/headers; không chờ body |
-| `204 No Content` | **Không** | Hoàn tất response ngay sau headers |
-| `205 Reset Content` | **Không được tạo content** | Xử lý tín hiệu reset tương ứng với API/UI contract |
-| `304 Not Modified` | **Không** | Dùng lại representation đã cache nếu có bản phù hợp |
-| `1xx` informational | Không có content của phản hồi cuối | Tiếp tục xử lý trao đổi cho đến final response thích hợp |
-| `2xx` cho `CONNECT` thiết lập tunnel | Không có response content HTTP thông thường sau phần headers | Chuyển sang chế độ tunnel; không dùng body reader như GET |
+| Request uses `HEAD` | **No**, regardless of status | Read status/headers; do not wait for body |
+| `204 No Content` | **No** | Complete response right after headers |
+| `205 Reset Content` | **Must not generate content** | Handle reset signal per API/UI contract |
+| `304 Not Modified` | **No** | Reuse cached representation if a matching one exists |
+| `1xx` informational | No final-response content | Continue exchange until appropriate final response |
+| `2xx` for `CONNECT` establishing tunnel | No normal HTTP content after headers | Switch to tunnel mode; do not use GET-style body reader |
 
-**Ngoại lệ giao thức cần nhớ:** `101 Switching Protocols` chuyển sang protocol khác theo thỏa thuận; không phải một body HTTP để đọc đến EOF theo cách GET. Với các trường hợp tunnel/upgrade, vòng đời kết nối thuộc giao thức mới.
+**Protocol exception to remember:** `101 Switching Protocols` transitions to a negotiated protocol; it is not an HTTP body read to EOF like GET. For tunnel/upgrade cases, connection lifecycle belongs to the new protocol.
 
-### 4.1. Content-Length trên HEAD và 304
+### 4.1. Content-Length on HEAD and 304
 
 ```http
 HEAD /files/manual.pdf HTTP/1.1
@@ -204,15 +204,15 @@ Content-Length: 8192
 
 ```
 
-`8192` có thể mô tả **độ dài content của GET tương ứng**, **không** có nghĩa client phải đọc 8192 byte sau header của HEAD.
+`8192` may describe the **content length of the corresponding GET**, **not** that the client must read 8192 bytes after the HEAD headers.
 
-Tương tự, response `304` **không có body** dù nó có thể chứa `Content-Length`, nhưng chỉ khi giá trị trùng độ dài content của response `200` tương ứng.
+Similarly, a `304` response **has no body** even if it carries `Content-Length`, which is only valid when equal to the content length of the corresponding `200` response.
 
-Đối với response `204` và mọi `1xx`, server **không được gửi `Content-Length`**. Một client/parser phải xét **method và status trước**, không chỉ đọc giá trị Content-Length rồi chờ body bất chấp ngữ nghĩa.
+For `204` and all `1xx` responses, servers **must not send `Content-Length`**. A client/parser must inspect **method and status first**, never blindly reading `Content-Length` and waiting for a body regardless of semantics.
 
-### 4.2. Nhận 304 có cần đọc lại representation không?
+### 4.2. Does Receiving 304 Require Re-reading a Representation?
 
-Với conditional GET:
+With conditional GET:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -225,94 +225,94 @@ Cache-Control: max-age=120
 
 ```
 
-`304` không chứa content mới để drain; client/cache có thể cập nhật metadata và sử dụng **representation đã lưu trước đó** theo quy tắc HTTP caching. Nếu không có bản cache phù hợp, bản thân 304 **không đủ dữ liệu** để dựng representation.
+`304` contains no new content to drain; the client/cache updates metadata and uses the **previously stored representation** per HTTP caching rules. Without a matching cached copy, `304` alone **lacks the data** to reconstruct the representation.
 
-## 5. Vì sao không giải phóng response làm ảnh hưởng request tiếp theo?
+## 5. Why Failing to Release Responses Hurts Subsequent Requests
 
-Xét một ứng dụng dùng kết nối bền vững (*persistent connection*) ở HTTP/1.1:
+Consider an application using a **persistent connection** in HTTP/1.1:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as HTTP connection pool
     participant S as Server
-    C->>P: Mượn kết nối
+    C->>P: Borrow connection
     P->>S: GET /v1/reports/42
-    S-->>P: 200 + headers + body dài
-    P-->>C: Trả status/headers và streaming body
-    Note over C: Ứng dụng đọc vài byte rồi bỏ stream
-    C->>P: Muốn gửi GET /v1/orders/1
-    Note over P: Kết nối trước có thể chưa sẵn sàng
-    Note over P: Pool chờ, mở kết nối khác hoặc báo lỗi
+    S-->>P: 200 + headers + long body
+    P-->>C: Return status/headers and streaming body
+    Note over C: App reads a few bytes then abandons stream
+    C->>P: Wants to send GET /v1/orders/1
+    Note over P: Previous connection may not be ready
+    Note over P: Pool waits, opens another connection, or errors
 ```
 
-Nếu phần body response trước chưa được đọc đến ranh giới hoặc kết thúc theo cơ chế thư viện, HTTP/1.1 client **không thể an toàn tái dùng cùng byte stream** như thể response đã kết thúc.
+If the previous response's body was neither read to its boundary nor closed via library mechanisms, an HTTP/1.1 client **cannot safely reuse the same byte stream** as if the response had finished.
 
-Điều này có thể tạo:
+This can cause:
 
-- **Connection pool exhaustion:** nhiều response đang giữ kết nối/slot.
-- **Latency tăng:** request sau phải chờ kết nối mới hoặc chờ body cũ được hoàn tất.
-- **Socket/file descriptor tăng:** nếu có nhiều kết nối bị bỏ mặc hoặc mở thay thế.
-- **Flow-control bị chặn:** đặc biệt với stream multiplexing khi ứng dụng không nhận/hủy dữ liệu đúng cách.
-- **Lỗi nội dung không hoàn chỉnh:** ứng dụng coi status `200` là hoàn tất dù body chưa đọc đủ.
+- **Connection pool exhaustion:** unfinished responses occupy connections/slots.
+- **Increased latency:** later requests stall waiting for a fresh connection or old body completion.
+- **Socket/file-descriptor growth:** abandoned connections or replacement connections pile up.
+- **Blocked flow control:** especially under stream multiplexing when the app fails to consume/cancel data properly.
+- **Incomplete-content bugs:** the app treats `200` as complete despite an under-read body.
 
-Tùy HTTP client, việc đóng stream chưa đọc hết **có thể** khiến client phải đóng kết nối HTTP/1.1 hoặc hủy stream thay vì tái sử dụng kết nối. Đây là **đánh đổi hợp lý** khi body quá lớn hoặc nguy hiểm để tải tiếp; việc giải phóng handle vẫn quan trọng hơn cố giữ một socket bằng mọi giá.
+Depending on the HTTP client, closing a partially read stream **may** force closing the HTTP/1.1 connection or resetting the stream instead of reusing the connection. That is a **reasonable trade-off** when the body is too large or unsafe to keep downloading; releasing handles always beats clinging to a socket at any cost.
 
-## 6. Lựa chọn chiến lược theo loại response
+## 6. Choosing a Strategy by Response Type
 
-| Tình huống | Phương án thường hợp lý | Lý do |
+| Scenario | Usually sensible approach | Reason |
 |---|---|---|
-| JSON thành công nhỏ, cần dữ liệu | Đọc hết và parse; đóng tài nguyên liên quan | Có dữ liệu hoàn chỉnh và giải phóng đúng |
-| Body lỗi nhỏ, cần mã lỗi | Đọc có giới hạn, parse theo Content-Type; đóng | Hữu ích để hiển thị/chẩn đoán |
-| Chỉ cần status, body nhỏ và đáng tin | Dùng handler **discarding** hoặc drain có giới hạn | Tiêu thụ mà không giữ trong RAM |
-| File lớn cần lưu | Stream thẳng ra file; kiểm tra hoàn tất; đóng file/stream | Không phải buffer toàn bộ vào RAM |
-| File lớn nhưng chỉ cần vài byte đầu | Đọc phần cần, sau đó **cancel/close** | Không tốn băng thông drain hàng GB |
-| Streaming vô hạn: SSE/NDJSON liên tục | Đọc theo luồng, có điều kiện dừng; đóng/hủy khi kết thúc phiên | Không thể chờ EOF tự nhiên nếu stream kéo dài |
-| `HEAD`/`204`/`304` | Không đọc body | Không có content theo ngữ nghĩa |
-| Timeout/connection reset | Dọn dẹp, ghi nhận response thiếu; quyết định retry theo contract | Không giả vờ body đã đọc đủ |
+| Small success JSON needed | Read completely and parse; close related resources | Gets complete data and releases properly |
+| Small error body needed for codes | Read with size cap, parse per `Content-Type`; close | Useful for UI feedback/diagnostics |
+| Only status needed; small, trusted body | Use **discarding** handler or bounded drain | Consumes without buffering in RAM |
+| Large file to save | Stream directly to file; verify completion; close file/stream | Avoids buffering everything in RAM |
+| Large file, only first few bytes needed | Read needed prefix, then **cancel/close** | Avoids wasting bandwidth draining gigabytes |
+| Unbounded stream: continuous SSE/NDJSON | Read incrementally with stop condition; close/cancel on session end | Cannot wait for natural EOF on long-lived streams |
+| `HEAD` / `204` / `304` | Do not read body | Semantically has no content |
+| Timeout / connection reset | Clean up, record incomplete response; evaluate retry per contract | Never pretend body completed |
 
-### 6.1. Vì sao cần đặt giới hạn đọc?
+### 6.1. Why Enforce Read Limits?
 
-Đọc toàn bộ response vào chuỗi hoặc byte array chỉ phù hợp nếu kích thước **đã được kiểm soát**. Một server lỗi hoặc nguồn không tin cậy có thể gửi:
+Reading an entire response into a string or byte array is safe only when size **is bounded**. A buggy server or untrusted source might send:
 
-- `Content-Length` rất lớn.
-- Body streaming không có độ dài biết trước.
-- JSON lớn hơn dự kiến.
-- Nội dung gzip nhỏ trên wire nhưng **phình ra rất lớn** khi giải nén (*decompression bomb*).
+- A massive `Content-Length`.
+- A streamed body with no upfront length.
+- Larger-than-expected JSON.
+- Content that is tiny gzip on the wire yet **expands enormously** on decompression (*decompression bomb*).
 
-Client nên có **timeout, kích thước tối đa sau giải mã, giới hạn JSON và khả năng hủy**. Không cấp phát bộ nhớ chỉ vì đọc thấy `Content-Length: 1000000000`.
+Clients should enforce **timeouts, post-decode max sizes, JSON limits, and cancellation**. Never allocate memory blindly because you saw `Content-Length: 1000000000`.
 
-### 6.2. Bỏ qua lỗi vẫn cần tiêu thụ hoặc đóng body
+### 6.2. Ignoring Errors Still Requires Consuming or Closing the Body
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 response = send(request)
 if response.status >= 400:
-    return "Có lỗi"      # Bỏ mặc body/stream đang mở
+    return "Error"      # Leaves body/stream open
 return parse(response.body)
 ```
 
-Nhánh lỗi thường bị chạy nhiều lần khi upstream có sự cố, nên một leak nhỏ ở đây có thể nhanh chóng dẫn tới pool exhaustion. Dù không cần nội dung lỗi, **chủ sở hữu response vẫn phải kết thúc vòng đời**.
+Error branches get hit heavily during upstream outages, so even a small leak here quickly triggers pool exhaustion. Even when ignoring error content, **the response owner must terminate the lifecycle**.
 
-## 7. Java 11+: BodyHandlers quyết định ai quản lý nội dung
+## 7. Java 11+: BodyHandlers Decide Who Manages Content
 
-Trong `java.net.http.HttpClient`, một `BodyHandler` chọn cách tiếp nhận body. Sự khác nhau giữa **handler đọc sẵn** và **handler cung cấp stream cho ứng dụng** rất đáng chú ý.
+In `java.net.http.HttpClient`, a `BodyHandler` determines how the body is received. Note the contrast between **eagerly reading handlers** and **handlers exposing a stream to the app**.
 
-| BodyHandler | Cách hoạt động chính | Điều cần nhớ |
+| BodyHandler | Primary behavior | Key point to remember |
 |---|---|---|
-| `BodyHandlers.ofString()` | Thu nhận body và tạo chuỗi | Dễ dùng với text nhỏ; không có stream để app tự đọc tiếp, nhưng tốn RAM |
-| `BodyHandlers.ofByteArray()` | Thu nhận body vào mảng byte | Hợp lý với payload nhỏ; cần kiểm soát kích thước |
-| `BodyHandlers.discarding()` | Tiêu thụ và loại bỏ body, trả `Void` | Chọn khi **không cần content**; không cần cấp phát mảng body lớn |
-| `BodyHandlers.ofFile(path)` | Ghi content vào file | Phù hợp tải xuống; quản lý file dở/đích theo contract |
-| `BodyHandlers.ofInputStream()` | Cung cấp `InputStream` để app đọc dần | **Ứng dụng phải đọc hoặc đóng stream** |
-| `BodyHandlers.ofLines()` | Cung cấp stream các dòng văn bản | Khi dùng cần đóng stream theo API, đặc biệt nếu không đọc hết |
+| `BodyHandlers.ofString()` | Collects body into a String | Easy for small text; no app-managed stream, yet consumes RAM |
+| `BodyHandlers.ofByteArray()` | Collects body into a byte array | Fits small payloads; requires size bounds |
+| `BodyHandlers.discarding()` | Consumes and discards body, returns `Void` | Pick when **content is unneeded**; avoids allocating large arrays |
+| `BodyHandlers.ofFile(path)` | Writes content to a file | Fits downloads; manage partial/target files per contract |
+| `BodyHandlers.ofInputStream()` | Provides an `InputStream` for incremental reading | **Application must read or close the stream** |
+| `BodyHandlers.ofLines()` | Provides a stream of text lines | Close the stream per API when used, especially if not read to end |
 
-Không có quy tắc rằng cứ `send()` trả về nghĩa là mọi handler đã tải toàn bộ body xong. Với `ofInputStream()`, response có thể được trả cho ứng dụng **khi stream body vẫn đang mở**; trách nhiệm của người gọi vì vậy khác với `ofByteArray()`.
+Do not assume that `send()` returning always means every handler finished downloading the body. With `ofInputStream()`, the response is handed to your app **while the body stream is still open**; caller responsibilities therefore differ from `ofByteArray()`.
 
-### 7.1. Cách đơn giản khi không cần body: discarding()
+### 7.1. Simple Approach When Body Is Unneeded: discarding()
 
-Ví dụ chỉ cần biết status của một request:
+Example when you only need a request's status:
 
 ```java
 import java.net.URI;
@@ -336,19 +336,19 @@ public class DiscardResponseBody {
 
         System.out.println("HTTP status: " + response.statusCode());
         System.out.println("Content-Type: " + response.headers()
-                .firstValue("Content-Type").orElse("(không có)"));
+                .firstValue("Content-Type").orElse("(none)"));
 
-        // Không có mảng byte/chuỗi body để ứng dụng giữ lại.
-        // Handler đã xử lý và loại bỏ phần content theo HTTP client.
+        // No body array/string retained by the application.
+        // The handler processed and discarded the content per HTTP client.
     }
 }
 ```
 
-`BodyHandlers.discarding()` **vẫn nhận/tiêu thụ phần content** theo cơ chế HTTP client; nó không phải một “cú pháp đóng socket ngay lập tức”. Nếu endpoint vô tình trả file nhiều GB, chọn discarding có thể khiến ứng dụng **tải đủ dữ liệu để bỏ đi**, gây lãng phí. Với body rất lớn hoặc stream không kết thúc, cân nhắc hủy/đóng sớm thay vì chủ động drain.
+`BodyHandlers.discarding()` **still receives/consumes the content** per HTTP client rules; it is not an "instant socket close" command. If an endpoint unexpectedly returns a multi-GB file, `discarding()` can cause the app to **download gigabytes only to throw them away**. For huge or unbounded streams, prefer early cancellation/closing over draining.
 
-### 7.2. Ví dụ streaming với InputStream và try-with-resources
+### 7.2. Streaming Example with InputStream and try-with-resources
 
-Đây là cách đọc có giới hạn một response JSON nhỏ mà **luôn đóng stream**, kể cả khi parse/đọc gặp lỗi:
+Bounded reading of a small JSON response that **always closes the stream**, even on parse/read errors:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -380,7 +380,7 @@ public class ReadAndCloseHttpBody {
 
         try (InputStream body = response.body()) {
             if (status == 204 || status == 304) {
-                // Không có response content theo ngữ nghĩa HTTP.
+                // No response content per HTTP semantics.
                 return;
             }
 
@@ -388,8 +388,8 @@ public class ReadAndCloseHttpBody {
                     .firstValue("Content-Type").orElse("");
             if (!contentType.toLowerCase(java.util.Locale.ROOT)
                     .startsWith("application/json")) {
-                // Không cố đọc JSON ngoài contract.
-                // try-with-resources vẫn đóng body khi return.
+                // Do not read JSON outside contract.
+                // try-with-resources still closes body on return.
                 return;
             }
 
@@ -398,40 +398,40 @@ public class ReadAndCloseHttpBody {
             int n;
             while ((n = body.read(buffer)) != -1) {
                 if ((long) out.size() + n > MAX_BODY_BYTES) {
-                    throw new IOException("Response body vượt giới hạn");
+                    throw new IOException("Response body exceeds limit");
                 }
                 out.write(buffer, 0, n);
             }
 
             byte[] completeBody = out.toByteArray();
-            System.out.println("Đã đọc " + completeBody.length + " byte.");
+            System.out.println("Read " + completeBody.length + " bytes.");
             String jsonText = new String(completeBody, StandardCharsets.UTF_8);
             System.out.println("JSON text: " + jsonText);
-            // Bước tiếp: parse JSON và xác thực schema theo API contract.
+            // Next step: parse JSON and validate schema per API contract.
         }
     }
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-1. `HttpResponse<InputStream>` chứa **stream do ứng dụng sở hữu**; phải xử lý trách nhiệm đóng.
-2. `try (InputStream body = ...)` giúp gọi `close()` dù nhánh có `return` hay ném ngoại lệ.
-3. Vòng `read()` lặp tới `-1` mới xác nhận đã đọc đến EOF của stream do thư viện cung cấp.
-4. Nếu vượt giới hạn hoặc không đúng media type, code **đóng sớm**. Điều đó giải phóng handle, nhưng **không bảo đảm connection HTTP/1.1 được tái sử dụng**.
-5. Ví dụ giả định body là JSON UTF-8 chưa có `Content-Encoding` cần giải thêm; trong production phải kiểm tra content coding, charset theo media type, giới hạn body **sau giải nén** và timeout.
+1. `HttpResponse<InputStream>` returns an **application-owned stream**; you must ensure closing.
+2. `try (InputStream body = ...)` invokes `close()` whether returning early or throwing.
+3. Loop `read()` until `-1` to confirm reaching EOF on the library-provided stream.
+4. If the size limit is exceeded or the media type mismatches, the code **closes early**. That frees the handle, though **it does not guarantee HTTP/1.1 connection reuse**.
+5. This example assumes UTF-8 JSON with no extra `Content-Encoding` to decode; production code must check content coding, media-type charset, **post-decompression** size bounds, and timeouts.
 
-**Lưu ý về trạng thái lỗi:** `400`/`404`/`500` vẫn có thể có body hữu ích. Mã trên đọc JSON nếu có đúng media type vì mục tiêu là minh họa vòng đời; ứng dụng thật cần tách **response thành công** và **lỗi dạng `application/problem+json`** bằng status và contract. Đóng stream vẫn bắt buộc cho cả hai.
+**Note on error statuses:** `400`/`404`/`500` can still carry useful bodies. The code above reads JSON if the media type matches to focus on lifecycle; real applications should separate **success responses** and **`application/problem+json` errors** by status and contract. Closing the stream is mandatory for both.
 
-### 7.3. Điều gì xảy ra nếu đọc nửa chừng rồi close?
+### 7.3. What Happens If You Close Mid-Read?
 
-Đối với `BodyHandlers.ofInputStream()`, gọi `close()` khi chưa đọc hết là cách **chấm dứt việc ứng dụng sử dụng stream**. HTTP client có thể cần hủy phần nhận tiếp theo, reset stream hoặc đóng kết nối tùy giao thức/triển khai. Không dựa vào một giả định cứng rằng close “tự drain hết” hoặc “chắc chắn trả socket vào pool”.
+For `BodyHandlers.ofInputStream()`, calling `close()` before EOF **terminates the application's consumption of the stream**. The HTTP client may cancel remaining incoming data, reset the stream, or close the connection depending on protocol and implementation. Do not rigidly assume `close()` "drains everything" or "always returns the socket to the pool."
 
-Khi thật sự muốn **giữ cơ hội tái sử dụng HTTP/1.1 connection**, việc **đọc hết body** theo framing có thể cần thiết. Nhưng nếu đọc thêm tốn quá nhiều tài nguyên, đóng/hủy sớm là lựa chọn phù hợp hơn. Ưu tiên **không leak** và **giới hạn tài nguyên**.
+When you truly want to **preserve HTTP/1.1 connection reuse**, **reading the full body** per framing may be necessary. Yet when reading further consumes excessive resources, closing/cancelling early is the better choice. Prioritize **zero leaks** and **resource bounds**.
 
-### 7.4. Streaming ra file và xử lý tải dở
+### 7.4. Streaming to a File and Handling Partial Downloads
 
-`BodyHandlers.ofFile(path)` hữu ích khi tải tệp:
+`BodyHandlers.ofFile(path)` helps when downloading files:
 
 ```java
 import java.net.URI;
@@ -455,29 +455,29 @@ public class DownloadReport {
                 request, HttpResponse.BodyHandlers.ofFile(tempFile));
 
         if (response.statusCode() == 200) {
-            System.out.println("Tải hoàn tất vào: " + response.body());
-            // Sau khi kiểm tra content/định dạng, đổi tên file theo policy.
+            System.out.println("Download finished at: " + response.body());
+            // After validating content/format, rename file per policy.
         } else {
             System.out.println("HTTP " + response.statusCode()
-                    + "; file tạm có thể chứa body lỗi, cần xử lý/loại bỏ.");
+                    + "; temp file may hold an error body and should be inspected/deleted.");
         }
     }
 }
 ```
 
-Đây là **ví dụ minh họa**, không phải quy trình tải file production. Handler ghi body vào file **ngay cả khi status là lỗi**, nếu không có logic chọn handler theo status. Vì vậy cần sử dụng **file tạm**, phân biệt response `200`/`206`/lỗi, kiểm tra dung lượng/checksum nếu contract cung cấp, rồi mới đưa file vào vị trí chính thức; dọn file tạm khi thất bại. Không tự tạo folder ngoài phạm vi yêu cầu của hệ thống.
+This is an **illustrative example**, not a production download pipeline. The handler writes the body to the file **even on error statuses**, unless you choose handlers dynamically based on status. Always use a **temporary file**, distinguish `200`/`206`/error responses, verify size/checksums if provided by the contract, and only then move the file into its final location; clean up temp files on failure. Never create directories outside allowed system paths.
 
-### 7.5. Khi dùng async và Flow API
+### 7.5. Using Async and the Flow API
 
-Với `sendAsync()` hoặc `BodyHandlers.ofPublisher()`, ứng dụng cần hiểu ai sở hữu subscription, giới hạn demand/backpressure và cách cancel khi không còn cần dữ liệu. Nếu callback lỗi trước khi xử lý xong body, logic cleanup vẫn phải chạy.
+With `sendAsync()` or `BodyHandlers.ofPublisher()`, the application must know who owns the subscription, enforce demand/backpressure, and cancel when data is no longer needed. If a callback fails before the body finishes, cleanup logic must still execute.
 
-Tương tự, `BodyHandlers.ofLines()` có thể cung cấp `Stream<String>`; người gọi cần **đóng stream** nếu không duyệt hết. Không chỉ dựa vào garbage collector để giải phóng kết nối đúng thời điểm.
+Similarly, `BodyHandlers.ofLines()` returns a `Stream<String>`; callers must **close the stream** if they stop iterating early. Never rely solely on garbage collection to free connections promptly.
 
-## 8. JavaScript fetch: đọc body hoặc cancel stream
+## 8. JavaScript fetch: Reading Bodies or Cancelling Streams
 
-Trong trình duyệt và môi trường JavaScript hiện đại, `fetch()` trả một `Response`. Response có thể cung cấp `body` dạng `ReadableStream`; các hàm `json()`, `text()`, `arrayBuffer()` đọc body để tạo kết quả.
+In browsers and modern JavaScript runtimes, `fetch()` resolves to a `Response`. The `Response` exposes `body` as a `ReadableStream`; methods like `json()`, `text()`, and `arrayBuffer()` read the body to produce results.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```javascript
 async function loadOrder(id) {
@@ -489,7 +489,7 @@ async function loadOrder(id) {
     return null;
   }
   if (!response.ok) {
-    // Minh họa với lỗi nhỏ; production nên giới hạn kích thước.
+    // Illustrated for small errors; production should enforce size limits.
     const errorText = await response.text();
     throw new Error("HTTP " + response.status + ": " + errorText);
   }
@@ -498,11 +498,11 @@ async function loadOrder(id) {
 }
 ```
 
-Trong ví dụ này, `response.text()` và `response.json()` tiêu thụ body để tạo kết quả. Cần hiểu rằng chúng có thể dùng **bộ nhớ tỷ lệ với kích thước body**, không phù hợp với dữ liệu rất lớn hoặc stream vô hạn.
+Here `response.text()` and `response.json()` consume the body to produce values. Keep in mind they consume **memory proportional to body size**, unsuitable for huge payloads or unbounded streams.
 
-### 8.1. Khi chỉ cần đoạn đầu của dữ liệu
+### 8.1. When You Only Need the Beginning of the Data
 
-Để đọc tới giới hạn rồi chủ động hủy phần còn lại:
+Reading up to a cap and explicitly cancelling the rest:
 
 ```javascript
 async function readSmallResponse(url, maxBytes = 64 * 1024) {
@@ -522,13 +522,13 @@ async function readSmallResponse(url, maxBytes = 64 * 1024) {
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break; // Đã đọc đến ranh giới do fetch cung cấp.
+      if (done) break; // Reached boundary provided by fetch.
 
       total += value.byteLength;
       if (total > maxBytes) {
-        // Dừng nhận phần còn lại, không drain vô hạn.
+        // Stop receiving remaining data; do not drain indefinitely.
         await reader.cancel("Body exceeds limit");
-        throw new Error("Response body quá lớn");
+        throw new Error("Response body too large");
       }
       chunks.push(value);
     }
@@ -548,26 +548,26 @@ async function readSmallResponse(url, maxBytes = 64 * 1024) {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Nếu đọc hết đến `done: true`, body được tiêu thụ qua stream.
-- Nếu vượt giới hạn, `reader.cancel()` yêu cầu **ngừng nhận** phần còn lại theo cơ chế stream; điều này **không bảo đảm** tái sử dụng kết nối cụ thể.
-- `finally` giải phóng lock của reader; bản thân `releaseLock()` **không thay thế** việc cancel/drain một stream bị bỏ giữa chừng.
-- Ví dụ giả định text UTF-8; với JSON cần parse/xác thực schema, với binary không dùng `TextDecoder` tùy ý.
+- If read until `done: true`, the body was consumed via the stream.
+- If the limit is exceeded, `reader.cancel()` requests **stopping delivery** of remaining data per stream mechanics; this **does not guarantee** reusing any specific connection.
+- `finally` releases the reader lock; `releaseLock()` by itself **does not replace** cancelling or draining an abandoned stream.
+- This snippet assumes UTF-8 text; for JSON, parse and validate the schema; for binary, do not decode blindly with `TextDecoder`.
 
-Khi request bị hủy do người dùng rời trang hoặc hết timeout, có thể dùng `AbortController` để abort fetch. Điều đó không giống “đã nhận đầy đủ response”; phải xử lý trạng thái aborted riêng, đặc biệt nếu request có tác dụng phụ.
+When a request is cancelled because the user navigated away or a timeout fired, use `AbortController` to abort `fetch`. That is not equivalent to "received full response"; handle aborted state separately, especially for side-effecting requests.
 
-### 8.2. Một HTTP 404 không làm fetch tự reject
+### 8.2. An HTTP 404 Does Not Make fetch Reject
 
-`fetch()` thường resolve thành `Response` ngay cả khi status là `404` hoặc `500`. Ứng dụng phải kiểm tra `response.status` hoặc `response.ok` rồi **xử lý hoặc kết thúc body** ở nhánh lỗi.
+`fetch()` normally resolves to a `Response` even for status `404` or `500`. Applications must check `response.status` or `response.ok` and then **read or close the body** in error branches too.
 
-Ngược lại, `fetch()` có thể reject vì lỗi mạng/chính sách trước khi có một HTTP response có thể đọc. Đừng tự gán mọi exception là `500 Internal Server Error`.
+Conversely, `fetch()` can reject on network or policy errors before any readable HTTP response exists. Never turn every exception into `500 Internal Server Error`.
 
-## 9. Error response, retry và redirect: những nhánh dễ quên cleanup
+## 9. Error Responses, Retries, and Redirects: Branches Where Cleanup Is Easily Forgotten
 
-### 9.1. Response lỗi vẫn có body
+### 9.1. Error Responses Still Have Bodies
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -578,11 +578,11 @@ Connection: close
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ```
 
-Client có thể chỉ cần `Retry-After: 30` mà không cần body. Nhưng nếu đang dùng stream, **vẫn phải tiêu thụ hoặc đóng** nội dung theo contract thư viện. `429` không có nghĩa body biến mất.
+The client might only care about `Retry-After: 30` and ignore the body. Yet when streaming, it **must still consume or close** the content per the library contract. `429` does not make the body disappear.
 
-Nếu API trả Problem Details, nên đọc có giới hạn và parse theo `Content-Type`, không mặc định mọi gateway/proxy đều trả JSON.
+If the API returns Problem Details, read with a size limit and parse per `Content-Type` without assuming every gateway/proxy sends JSON.
 
-### 9.2. 3xx redirect là một response riêng
+### 9.2. A 3xx Redirect Is Its Own Separate Response
 
 ```mermaid
 sequenceDiagram
@@ -591,29 +591,29 @@ sequenceDiagram
     participant B as Server B
     C->>A: GET /old
     A-->>C: 302 + Location: /new + optional body
-    Note over C: Hoàn tất/hủy body của response 302 theo client
+    Note over C: Complete/cancel body of 302 response per client
     C->>B: GET /new
     B-->>C: 200 + body
-    Note over C: Đọc/hủy body của response 200
+    Note over C: Read/cancel body of 200 response
 ```
 
-Nếu HTTP client **tự follow redirect**, thư viện thường quản lý response trung gian theo khả năng của nó. Nếu ứng dụng **tắt auto redirect và tự follow**, nó phải chịu trách nhiệm cho **mỗi response** trong chuỗi; đừng chỉ đóng body của response cuối cùng.
+If an HTTP client **follows redirects automatically**, the library usually manages intermediate responses internally. If the app **disables auto-redirect and follows manually**, it is responsible for **every response** in the chain—never close only the final response's body.
 
-Quy tắc method vẫn quan trọng: `303` hướng tới GET/HEAD theo ngữ nghĩa phù hợp, `307`/`308` không thay method khi follow, và `301`/`302` có hành vi tương thích lịch sử với POST. Không tự phát lại dữ liệu nhạy cảm tới origin lạ.
+Method rules remain critical: `303` directs to GET/HEAD under appropriate semantics, `307`/`308` preserve method when following, and `301`/`302` carry historical quirks with POST. Never automatically replay sensitive data to unfamiliar origins.
 
-### 9.3. Cache và việc tiêu thụ body
+### 9.3. Caching and Body Consumption
 
-HTTP cache có thể lưu một representation sau khi **nhận đủ content** theo các điều kiện cache. Một body bị cắt ngang không được xem là một representation hoàn chỉnh chỉ vì đã có `200 OK`. HTTP caching có quy tắc về việc lưu và sử dụng **incomplete responses**, nhưng không được vô điều kiện phục vụ chúng như một response đầy đủ.
+An HTTP cache can store a representation once **full content has been received** under caching rules. A truncated body must never be treated as a complete representation merely because `200 OK` arrived. HTTP caching defines rules for storing and using **incomplete responses**, yet they must never be served unconditionally as complete responses.
 
-Với `304 Not Modified`, cache có thể sử dụng body đã lưu vì phản hồi 304 **không mang body mới**. Khi client làm conditional GET trực tiếp, nó cũng phải có bản representation phù hợp mới sử dụng được 304.
+With `304 Not Modified`, the cache can use its stored body because `304` **carries no new body**. When a client issues a conditional GET directly, it likewise needs a matching stored representation to make use of `304`.
 
-Nếu server trả `Vary: Accept-Encoding` hoặc nhiều loại biểu diễn theo `Accept`, body được đọc/giải mã phải tương ứng với biến thể đã chọn; không được kiểm tra JSON dựa trên lời hứa của request `Accept` mà bỏ qua `Content-Type` thực nhận.
+If a server emits `Vary: Accept-Encoding` or multiple representations by `Accept`, the body read/decoded must match the selected variant; never assume JSON based on the request's `Accept` header while ignoring the actual received `Content-Type`.
 
-## 10. Tải tệp lớn, Range và streaming dài hạn
+## 10. Large Downloads, Range Requests, and Long-Lived Streaming
 
-### 10.1. Tải từng phần 206 Partial Content
+### 10.1. Partial Downloads with 206 Partial Content
 
-Client yêu cầu một phần file:
+Client requests part of a file:
 
 ```http
 GET /files/archive.bin HTTP/1.1
@@ -628,117 +628,117 @@ Content-Length: 4
 DATA
 ```
 
-Response hiện tại có **4 byte content**; representation đầy đủ dài **100 byte**. Đọc đủ 4 byte là **hoàn tất response 206 này**, không có nghĩa đã tải hết tài nguyên 100 byte.
+The current response carries **4 content bytes**; the full representation is **100 bytes**. Reading all 4 bytes **completes this 206 response**, without meaning the 100-byte resource finished downloading.
 
-Khi dùng nhiều request Range, **mỗi response** đều phải được đọc/hủy và giải phóng riêng. Không nối các mảnh tùy ý nếu chưa xác minh `Content-Range`, validator và tính nhất quán của file gốc.
+When issuing multiple Range requests, **each response** must be read/cancelled and released individually. Never stitch slices arbitrarily without verifying `Content-Range`, validators, and consistency of the underlying file.
 
-### 10.2. Stream vô hạn: SSE hoặc NDJSON dài hạn
+### 10.2. Unbounded Streams: Long-Lived SSE or NDJSON
 
-Với Server-Sent Events (`text/event-stream`) hoặc luồng NDJSON cập nhật liên tục, ứng dụng **không dự kiến đọc đến EOF ngay**. Vòng đời hợp lệ là:
+For Server-Sent Events (`text/event-stream`) or continuous NDJSON feeds, the application **does not expect an immediate EOF**. A valid lifecycle is:
 
-1. Thiết lập stream và đọc từng sự kiện/record.
-2. Áp dụng backpressure/giới hạn bộ đệm và timeout phù hợp.
-3. Khi người dùng dừng theo dõi hoặc hết thời gian, **hủy/đóng stream**.
-4. Dọn reader, subscription và tài nguyên UI/ứng dụng liên quan.
+1. Open the stream and read events/records incrementally.
+2. Enforce backpressure/buffer bounds and appropriate timeouts.
+3. When the user stops watching or the session expires, **cancel/close the stream**.
+4. Clean up readers, subscriptions, and related UI/app resources.
 
-Không chọn `BodyHandlers.discarding()` cho một stream vô hạn rồi đợi nó kết thúc nếu mục tiêu là “kiểm tra status nhanh”. Việc drain một stream không kết thúc có thể khiến lời gọi chờ rất lâu.
+Never choose `BodyHandlers.discarding()` on an unbounded stream and wait for it to finish if your goal is "a quick status check." Draining a non-terminating stream can block indefinitely.
 
-### 10.3. Không tự dùng Content-Length làm số byte cần parse JSON
+### 10.3. Do Not Use Content-Length as the Byte Count for JSON Parsing
 
-Nếu content được nén hoặc thư viện tự giải nén, độ dài ứng dụng nhìn thấy có thể khác Content-Length. Nếu HTTP/2/3 không có Content-Length, thư viện vẫn biết kết thúc stream. Parser JSON nên xử lý body **đã được HTTP client hoàn tất và giải content coding thích hợp**; không dùng con số header để cắt chuỗi JSON một cách tùy tiện.
+If content is compressed or auto-decompressed by the library, the byte length seen by the app can differ from `Content-Length`. In HTTP/2/3 without `Content-Length`, the library still detects stream completion. JSON parsers should process the body **completed by the HTTP client and decoded for content coding**—never slice JSON strings using a header number.
 
-## 11. Server và proxy cũng phải xử lý vòng đời đúng
+## 11. Servers and Proxies Must Also Manage Lifecycles Properly
 
-Tuy bài tập trung vào HTTP client, máy chủ và các trung gian cũng có trách nhiệm với stream:
+Although this lesson focuses on HTTP clients, servers and intermediaries also own stream lifecycles:
 
-- **Server:** nếu không đọc toàn bộ request body vì phát hiện lỗi sớm, phải kết thúc/đóng/xử lý luồng request theo HTTP server framework để không làm hỏng kết nối tiếp theo.
-- **Reverse proxy:** khi downstream client ngắt kết nối, proxy nên xử lý việc ngừng chuyển tiếp hoặc cancel upstream theo policy, tránh tiếp tục buffer vô hạn.
-- **Gateway:** nếu upstream quá chậm hoặc trả body không hợp lệ, nó có thể kết thúc upstream stream và sinh `502`/`504`; phải áp dụng đúng framing/status.
-- **Cache:** chỉ dùng lại dữ liệu theo quy tắc cache; phân biệt representation hoàn chỉnh và chưa hoàn chỉnh.
-- **Streaming API:** cần xác định điều kiện kết thúc, heartbeat/backpressure và chính sách client hủy.
+- **Server:** if rejecting a request early without reading the full request body, close/drain/terminate the request stream per the HTTP server framework so the next request on the connection is not corrupted.
+- **Reverse proxy:** when the downstream client disconnects, the proxy should stop forwarding or cancel upstream per policy instead of buffering endlessly.
+- **Gateway:** if upstream stalls or emits malformed bodies, terminate the upstream stream and emit `502`/`504` with valid framing/status.
+- **Cache:** reuse data strictly per caching rules; separate complete representations from incomplete ones.
+- **Streaming API:** define termination conditions, heartbeats/backpressure, and client cancellation handling.
 
-Ví dụ lỗi triển khai proxy: origin gửi `Content-Length: 1000` nhưng upstream connection bị reset sau 200 byte. Nếu proxy vẫn trả `200` và giả vờ body hoàn chỉnh cho client, đó là một lỗi nghiêm trọng về tính toàn vẹn response. Tầng trung gian phải xử lý tình trạng chưa hoàn chỉnh theo giao thức và khả năng đã gửi headers cho client.
+Example proxy implementation bug: the origin sends `Content-Length: 1000`, yet the upstream connection resets after 200 bytes. If the proxy still returns `200` to the client pretending the body is complete, that is a severe response-integrity bug. Intermediaries must handle incomplete transfers per protocol rules and whether headers were already sent to the client.
 
-## 12. Quan sát bằng curl mà không giữ body trong terminal
+## 12. Inspecting with curl Without Flooding the Terminal
 
-Các URL sau chỉ minh họa lệnh với hostname giả định `example.test`. Thay bằng endpoint thử nghiệm bạn kiểm soát.
+The URLs below only illustrate commands against a hypothetical hostname `example.test`. Substitute a test endpoint you control.
 
 ```bash
-# Xem headers và body (phù hợp body nhỏ, có thể in nhiều dữ liệu).
+# View headers and body (suits small bodies; large ones print heavily).
 curl --http1.1 -i https://api.example.test/v1/orders/42
 
-# Đọc và bỏ body, chỉ in HTTP status; trên Unix dùng /dev/null.
+# Read and discard body, printing only HTTP status; /dev/null on Unix.
 curl --http1.1 -sS \
   -o /dev/null \
   -w 'status=%{http_code}\n' \
   https://api.example.test/v1/orders/42
 
-# Lưu headers riêng, body ra file đích tạm, phù hợp kiểm tra tải hoàn tất.
+# Save headers and body separately to temp file; good for verifying full download.
 curl --http1.1 -sS \
   -D response-headers.txt \
   -o report.tmp \
   --max-time 30 \
   https://api.example.test/files/report.csv
 
-# Gửi HEAD thật sự: không có response body.
+# Send true HEAD: no response body.
 curl --http1.1 -I https://api.example.test/files/report.csv
 
-# Yêu cầu chỉ một range 4 byte.
+# Request only a 4-byte range.
 curl --http1.1 -i \
   -H 'Range: bytes=0-3' \
   https://api.example.test/files/archive.bin
 ```
 
-**Lưu ý về môi trường:** trên Windows khi gọi `curl.exe`, có thể dùng `-o NUL` thay cho `-o /dev/null` của Unix; các lệnh `curl` trong ví dụ dùng cú pháp shell Unix. Không ghi file ngoài vị trí được phép của môi trường thật.
+**Environment note:** on Windows with `curl.exe`, use `-o NUL` instead of Unix's `-o /dev/null`; the `curl` examples above use Unix shell syntax. Never write files outside permitted directories in real environments.
 
-Phân biệt:
+Distinguish clearly:
 
-- `-o /dev/null` vẫn khiến curl **nhận content rồi loại bỏ**; nó không tương đương với gửi HEAD.
-- `-I` gửi **method HEAD**, nên không yêu cầu file body của GET.
-- `-D` lưu response headers; `-o` lưu body. Nếu status là `404`/`500`, file đích có thể là **body lỗi**, không phải CSV mong muốn.
-- `--max-time` giới hạn thời gian tổng của lệnh curl; hết thời gian có nghĩa hoạt động chưa hoàn tất, không phải HTTP `504` do server gửi.
-- Nếu redirect được follow bằng `-L`, có thể có nhiều request và response; phải xem chuỗi status, không chỉ nhìn final response.
+- `-o /dev/null` still makes curl **receive and discard content**; it is not equivalent to sending HEAD.
+- `-I` sends the **HEAD method**, so it does not request the GET body.
+- `-D` saves response headers; `-o` saves the body. If status is `404`/`500`, the output file may contain an **error body**, not your expected CSV.
+- `--max-time` caps total curl runtime; timing out means the transfer did not finish, not that the server sent HTTP `504`.
+- If `-L` follows redirects, multiple requests and responses occur; inspect the status sequence rather than just the final response.
 
-## 13. Các sai lầm phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `ofInputStream()`, đọc một phần rồi bỏ đối tượng response | Leak handle/giữ pool slot/stream | Luôn `try-with-resources`, đọc hoặc đóng |
-| Nghĩ `send()` luôn tải hết body trước khi trả | Với streaming handler, body còn mở | Đọc contract BodyHandler và sở hữu lifecycle |
-| Trả về ngay khi status `>=400` mà không xử lý body | Nhánh lỗi giữ stream/connection | Đọc có giới hạn, discard hoặc close |
-| Draining file 2 GB chỉ để giữ một socket | Lãng phí băng thông và thời gian | Cancel/close sớm, chấp nhận mất khả năng reuse |
-| Cho rằng `close()` luôn drain và reuse HTTP/1.1 connection | Hành vi phụ thuộc thư viện/protocol | Chỉ dựa trên guarantee của HTTP client |
-| Đợi body trên `HEAD`/`204`/`304` | Chờ byte không tồn tại hoặc parse JSON rỗng | Xét method/status trước khi đọc |
-| Dừng đọc chunked khi thấy dữ liệu ứng dụng đã đủ | Chưa tới chunk cuối/trailers | Để HTTP library xử lý framing |
-| Xem `200` là body đã nhận đủ | Connection có thể reset giữa chừng | Kiểm tra EOF/completion và lỗi I/O |
-| Đọc toàn bộ body không giới hạn RAM | OOM hoặc bị lợi dụng bằng response quá lớn | Stream, giới hạn kích thước và hủy |
-| Cancel stream rồi ghi log “download completed” | Chỉ đọc một phần, không phải hoàn tất | Phân biệt completion vs cancellation |
-| Chỉ đóng response cuối trong redirect chain tự quản lý | Response 3xx trung gian bị bỏ mặc | Kết thúc body mỗi hop theo contract |
-| Dùng `Content-Length` sau giải nén để cắt JSON | Độ dài có thể thuộc byte content đã nén | Phân biệt framing/content coding/app bytes |
+| Using `ofInputStream()`, reading partially, and dropping the response | Leaks handles/pool slots/streams | Always use `try-with-resources`, read completely or close |
+| Assuming `send()` always finishes downloading the body first | With streaming handlers, the body remains open | Read the `BodyHandler` contract and own the lifecycle |
+| Returning immediately when status `>=400` without handling body | Error branch holds streams/connections | Read with cap, discard, or close |
+| Draining a 2 GB file just to keep one socket | Wastes bandwidth and time | Cancel/close early, accepting lost reuse |
+| Assuming `close()` always drains and reuses HTTP/1.1 connections | Behavior depends on library/protocol | Rely only on explicit HTTP client guarantees |
+| Waiting for a body on `HEAD`/`204`/`304` | Blocks on nonexistent bytes or parses empty JSON | Check method/status before reading |
+| Stopping chunked reads once app data looks complete | Misses final chunk/trailers | Let the HTTP library handle framing |
+| Treating `200` as full body arrival | Connection can reset mid-stream | Verify EOF/completion and I/O errors |
+| Buffering unbounded bodies into RAM | OOM or DoS via oversized responses | Stream, enforce size bounds, and cancel |
+| Cancelling a stream then logging "download completed" | Only a prefix was read, not completed | Distinguish completion vs. cancellation |
+| Closing only the final response in a manual redirect chain | Intermediate `3xx` responses left dangling | Close/consume every hop's body per contract |
+| Using post-decompression `Content-Length` to slice JSON | Header length may refer to compressed bytes | Separate framing, content coding, and app bytes |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-**A — Đọc nửa chừng rồi bỏ stream**
+**A — Partial read then abandoning stream**
 
 ```text
 Java HttpClient + BodyHandlers.ofInputStream()
 GET /large-report
-Nhận status 200 và đọc 1024 byte đầu.
-Code return ngay, không đóng InputStream.
+Receives status 200 and reads first 1024 bytes.
+Code returns immediately without closing InputStream.
 ```
 
-Hỏi: request có được xem là đã quản lý tài nguyên đúng chưa? Tác động tới pool có thể là gì?
+Question: Was the request resource lifecycle handled properly? What could happen to the pool?
 
-**B — Chỉ cần status của một response nhỏ**
+**B — Needing only status of a small response**
 
 ```text
-Java HttpClient gửi GET /health
-Ứng dụng không cần body, nhưng server có thể gửi một vài byte.
+Java HttpClient sends GET /health
+App does not need the body, though server may send a few bytes.
 ```
 
-Hỏi: body handler nào phù hợp, và nó có ngừng nhận ngay hay tiêu thụ content?
+Question: Which body handler fits, and does it stop receiving immediately or consume content?
 
-**C — Content-Length khác số byte thực nhận**
+**C — Content-Length differs from actual received bytes**
 
 ```http
 HTTP/1.1 200 OK
@@ -748,9 +748,9 @@ Content-Length: 11
 Hello
 ```
 
-Kết nối bị ngắt sau 5 byte content. Hỏi: đây có phải response hoàn chỉnh không?
+The connection drops after 5 content bytes. Question: is this a complete response?
 
-**D — Response HEAD có Content-Length**
+**D — HEAD response with Content-Length**
 
 ```http
 HEAD /files/manual.pdf HTTP/1.1
@@ -761,9 +761,9 @@ Content-Length: 8192
 
 ```
 
-Hỏi: client cần đọc thêm 8192 byte body không?
+Question: must the client read 8192 more body bytes?
 
-**E — File tải xong hay tải từng phần?**
+**E — Complete file or partial download?**
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -773,50 +773,50 @@ Content-Length: 4
 DATA
 ```
 
-Hỏi: nếu nhận đủ 4 byte, response hoàn tất chưa? Toàn bộ file đã hoàn tất chưa?
+Question: once all 4 bytes arrive, is the response complete? Is the whole file complete?
 
-**F — Streaming vô hạn**
+**F — Infinite stream**
 
 ```text
-Client mở GET /v1/events với Content-Type: text/event-stream.
-Đọc sự kiện liên tục, người dùng nhấn “Stop”.
+Client opens GET /v1/events with Content-Type: text/event-stream.
+Reads events continuously; user clicks "Stop".
 ```
 
-Hỏi: nên chờ EOF vô hạn, bỏ mặc reader, hay hủy/đóng stream?
+Question: should you wait indefinitely for EOF, abandon the reader, or cancel/close the stream?
 
-**G — Lỗi 504 sau POST**
+**G — 504 error after POST**
 
 ```text
 Client POST /v1/payments.
-Gateway trả 504 Gateway Timeout.
-Client đã đọc/đóng hoàn chỉnh body lỗi do gateway tạo.
+Gateway returns 504 Gateway Timeout.
+Client cleanly reads and closes the gateway-generated error body.
 ```
 
-Hỏi: xử lý body đúng đã chứng minh payment không xảy ra chưa?
+Question: does handling the body cleanly prove the payment did not occur?
 
-**Đáp án:**
+**Answers:**
 
-1. **A:** Chưa. Body stream vẫn do ứng dụng sở hữu nhưng bị bỏ mặc; có thể giữ kết nối/stream hoặc tài nguyên pool. Cần đọc hết hoặc đóng/hủy trong `finally`/try-with-resources.
-2. **B:** Có thể dùng `BodyHandlers.discarding()` để tiêu thụ content mà không lưu; nó **không phải** mệnh lệnh cắt kết nối ngay lập tức.
-3. **C:** Không. Chỉ nhận 5/11 byte rồi kết nối ngắt là response **incomplete**, dù đã nhận status `200`.
-4. **D:** Không. HEAD **không có content**; `8192` chỉ có thể mô tả độ dài GET tương ứng.
-5. **E:** Response `206` hoàn chỉnh nếu nhận đủ 4 byte đúng framing; representation đầy đủ dài 100 byte nên file **chưa tải đủ**.
-6. **F:** Chủ động hủy/đóng stream và dọn tài nguyên khi người dùng dừng. Không chờ stream vô hạn tự kết thúc hoặc bỏ mặc reader.
-7. **G:** Không. Hoàn tất vòng đời **response lỗi của gateway** và hoàn tất **thao tác ghi ở origin** là hai việc khác nhau. Cần tra cứu trạng thái/idempotency theo API contract.
+1. **A:** No. The application still owns the body stream and abandoned it; this can hold connections/streams or pool capacity. Read to completion or close/cancel in `finally`/try-with-resources.
+2. **B:** `BodyHandlers.discarding()` can consume content without retaining it; it is **not** a command to sever the connection immediately.
+3. **C:** No. Receiving 5 of 11 bytes before connection drop is an **incomplete** response, even though status `200` arrived.
+4. **D:** No. `HEAD` **has no content**; `8192` only describes the length of the corresponding GET.
+5. **E:** The `206` response is complete once all 4 bytes arrive per framing; the full representation is 100 bytes, so the file is **not yet fully downloaded**.
+6. **F:** Actively cancel/close the stream and clean up resources when the user stops. Never wait forever on an infinite stream or abandon the reader.
+7. **G:** No. Completing the **gateway error response's** lifecycle and completing the **origin write operation** are two separate things. Verify status / use idempotency per API contract.
 
-## 15. Checklist triển khai: mỗi response phải có một điểm kết thúc rõ ràng
+## 15. Implementation Checklist: Every Response Needs a Clear Endpoint
 
-1. **Biết BodyHandler/HTTP library đang dùng:** buffering, file, stream hay publisher; ai chịu trách nhiệm giải phóng?
-2. **Đọc method và status trước khi parse:** HEAD/204/304 và một số response đặc biệt không có content.
-3. **Khi cần body:** đọc tới ranh giới hoàn chỉnh; giải mã Content-Encoding và kiểm tra Content-Type/schema thích hợp.
-4. **Khi không cần body:** discard/drain nếu nhỏ và hữu ích, hoặc cancel/close nếu quá lớn/không thể chờ.
-5. **Luôn cleanup ở mọi nhánh:** thành công, `4xx`/`5xx`, timeout, parse exception, cancel của người dùng.
-6. **Đừng đồng nhất close với reuse:** kết nối HTTP/1.1 có thể bị đóng; HTTP/2/3 có thể reset stream; điều phụ thuộc giao thức và client.
-7. **Giới hạn tài nguyên:** body bytes, decompressed bytes, thời gian, memory, file size, số stream/request đồng thời.
-8. **Phân biệt status HTTP với hoàn tất body:** `200` cùng body thiếu là thất bại truyền tải; `404` đọc đủ vẫn là response hoàn chỉnh.
-9. **Đọc đúng từng hop:** redirect, proxy/gateway và cache có thể tạo response khác nhau; xử lý body của mỗi response mình sở hữu.
-10. **Xử lý bất đồng bộ/stream dài hạn:** backpressure và cơ chế cancel rõ ràng; không dựa vào garbage collector.
-11. **Kiểm tra retry và tác dụng phụ:** hủy/timeout/`504` không chứng minh server chưa thực hiện POST; cần idempotency khi phù hợp.
-12. **Giám sát end-to-end:** log status, byte nhận, lý do cancel/timeout, pool usage và latency; không ghi body/token nhạy cảm không cần thiết.
+1. **Know your `BodyHandler`/HTTP library:** buffering, file, stream, or publisher; who owns resource release?
+2. **Inspect method and status before parsing:** `HEAD`/`204`/`304` and special responses carry no content.
+3. **When the body is needed:** read to the complete boundary; decode `Content-Encoding` and validate `Content-Type`/schema properly.
+4. **When the body is unneeded:** discard/drain if small and beneficial, or cancel/close if too large/unbounded.
+5. **Clean up on every branch:** success, `4xx`/`5xx`, timeouts, parse exceptions, user cancellation.
+6. **Do not equate closing with reuse:** HTTP/1.1 connections may close; HTTP/2/3 streams may reset; behavior depends on protocol and client.
+7. **Bound resources:** body bytes, decompressed bytes, duration, memory, file size, concurrent streams/requests.
+8. **Separate HTTP status from body completion:** `200` with truncated body is a transport failure; fully read `404` is a complete response.
+9. **Handle each hop properly:** redirects, proxies/gateways, and caches produce distinct responses; finish every response you own.
+10. **Handle async / long-lived streams:** explicit backpressure and cancellation; never rely on garbage collection.
+11. **Check retries and side effects:** cancellation/timeout/`504` does not prove the server never ran `POST`; apply idempotency when appropriate.
+12. **Monitor end-to-end:** log status, bytes received, cancel/timeout reasons, pool usage, and latency; avoid unnecessarily logging sensitive bodies or tokens.
 
-**Nguyên tắc cốt lõi:** nhận được **status và headers** mới chỉ là một giai đoạn của HTTP response. Với response có content, hãy **đọc hết theo framing**, **tiêu thụ và bỏ**, hoặc **hủy/đóng có kiểm soát** — tùy nhu cầu và kích thước. **Giải phóng stream/response ở mọi nhánh xử lý** để tránh giữ tài nguyên, nhưng đừng lầm tưởng đóng sớm luôn giữ được kết nối. Tách bạch **response hoàn chỉnh**, **kết quả HTTP**, và **kết quả nghiệp vụ** sẽ giúp HTTP client hoạt động ổn định qua cả HTTP/1.1, HTTP/2 và HTTP/3.
+**Core principle:** receiving **status and headers** is only one phase of an HTTP response. For responses with content, **read completely per framing**, **consume and discard**, or **cancel/close under control**—depending on need and size. **Release streams/responses on every execution path** to prevent resource leaks, while remembering that early closing does not guarantee keeping a connection open. Separating **response completion**, **HTTP outcome**, and **business outcome** keeps HTTP clients reliable across HTTP/1.1, HTTP/2, and HTTP/3.

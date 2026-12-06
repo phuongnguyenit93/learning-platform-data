@@ -1,31 +1,31 @@
-# Callback trong phiên xác thực và ngoài phiên với `VaultTemplate`
+# Authenticated Session vs. Unauthenticated Callbacks with `VaultTemplate`
 
-Spring Vault cho phép ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate.read()`, `write()`, `delete()` hoặc các nhóm `opsFor...`. Đôi khi các API mức cao không thể hiện hết yêu cầu của một endpoint đặc thù: cần điều khiển HTTP method, header hoặc tự xử lý kiểu response. Khi đó, **callback của `VaultTemplate`** cho phép thực hiện các lệnh HTTP qua một đối tượng `RestOperations` do thư viện chuẩn bị.
+Spring Vault lets Java applications access HashiCorp Vault via `VaultTemplate.read()`, `write()`, `delete()`, or `opsFor...` operation groups. Sometimes high-level APIs do not cover every requirement of a specialized endpoint: you may need control over the HTTP method, headers, or custom response handling. In those cases, **`VaultTemplate` callbacks** let you execute HTTP calls using a `RestOperations` instance prepared by the library.
 
-Điểm cốt lõi của bài là phân biệt **callback trong phiên xác thực** (`doWithSession()`) và **callback ngoài phiên** (`doWithVault()`). Chọn nhầm có thể dẫn đến lỗi quyền, kết luận sai về tình trạng Vault hoặc rủi ro làm lộ token nếu gửi request tới một URI không đáng tin cậy.
+The core focus of this lesson is distinguishing **authenticated session callbacks** (`doWithSession()`) from **unauthenticated callbacks** (`doWithVault()`). Choosing the wrong one can lead to permission errors, false conclusions about Vault health, or the risk of leaking tokens if a request is sent to an untrusted URI.
 
-Đây là bài thuộc chương **VaultTemplate** của module **SPRING_VAULT**: ứng dụng Java tích hợp Vault bằng xác thực theo workload và policy, thực hành KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Nội dung dưới đây tập trung vào ngữ cảnh xác thực của callback; các ví dụ dùng KV v2 và health endpoint để minh họa.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module: Java integration with Vault using workload authentication and policies, KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. The material below focuses on callback authentication contexts; examples use KV v2 and the health endpoint for illustration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích callback `RestOperationsCallback<T>` và giá trị mà callback trả về.
-2. Phân biệt `doWithSession()` với `doWithVault()` về token, endpoint và kiểm tra ACL.
-3. Xây dựng URI Vault API an toàn, gọi HTTP từ Java và xử lý phản hồi.
-4. Hiểu vì sao callback không phải transaction, không bảo đảm một token bất biến và không quản lý secret lease.
-5. Kiểm thử trường hợp có/không có phiên, HTTP status, thiếu quyền và nguy cơ gửi token sang host không đáng tin cậy.
+1. Explain the `RestOperationsCallback<T>` callback and the value it returns.
+2. Distinguish `doWithSession()` from `doWithVault()` regarding tokens, endpoints, and ACL checks.
+3. Construct safe Vault API URIs, perform HTTP calls from Java, and process responses.
+4. Understand why callbacks are not transactions, do not guarantee an immutable token, and do not manage secret leases.
+5. Test with-session/without-session cases, HTTP statuses, missing permissions, and the risk of sending tokens to untrusted hosts.
 
-## 1. Callback khác gì `read()` và `write()` thông thường?
+## 1. How Do Callbacks Differ from Standard `read()` and `write()`?
 
-Với API mức cao, lời gọi đọc KV v2 có thể là:
+With the high-level API, a KV v2 read call might look like:
 
 ```java
 VaultResponse response =
         vaultTemplate.read("secret/data/app/service");
 ```
 
-Đối số `"secret/data/app/service"` là **API path tương đối**. Với facade chuyên biệt, ứng dụng còn có thể dùng:
+The argument `"secret/data/app/service"` is a **relative API path**. With a specialized facade, the application can also use:
 
 ```java
 VaultKeyValueOperations kv2 = vaultTemplate.opsForKeyValue(
@@ -34,7 +34,7 @@ VaultResponseSupport<AppSecret> response =
         kv2.get("app/service", AppSecret.class);
 ```
 
-Ở đây `"secret"` là mount KV v2 và `"app/service"` là **key logic**; facade xử lý lớp JSON `data` của KV v2. Trong khi đó, callback trao một HTTP client để tự tạo yêu cầu:
+Here `"secret"` is the KV v2 mount and `"app/service"` is the **logical key**; the facade handles KV v2's `data` JSON layer. By contrast, a callback gives you an HTTP client to construct the request yourself:
 
 ```java
 VaultResponse response = vaultTemplate.doWithSession(
@@ -42,74 +42,74 @@ VaultResponse response = vaultTemplate.doWithSession(
                 vaultApiUri, VaultResponse.class));
 ```
 
-Hình thức lambda ở trên tương ứng với callback kiểu `RestOperationsCallback<T>` trong Spring Vault. Callback nhận `RestOperations` và có thể trả về đối tượng Java bất kỳ phù hợp với kiểu `T`. Ví dụ, `getForObject(...)` có thể trả `VaultResponse`; `getForEntity(...)` trả `ResponseEntity<T>`; callback cũng có thể trả một DTO sau khi kiểm tra dữ liệu.
+The lambda form above matches Spring Vault's `RestOperationsCallback<T>`. The callback receives `RestOperations` and can return any Java object matching type `T`. For example, `getForObject(...)` can return `VaultResponse`; `getForEntity(...)` returns `ResponseEntity<T>`; or the callback can return a validated DTO.
 
-Khác với facade KV, callback tự chịu trách nhiệm về:
+Unlike KV facades, a callback is directly responsible for:
 
-- Chọn HTTP method phù hợp với **contract** endpoint.
-- Chọn URI Vault REST API, bao gồm `/v1/` và phần path của secrets engine.
-- Xử lý JSON, trạng thái HTTP, body rỗng và exception.
-- Bảo vệ dữ liệu nhạy cảm trong request, response, log và tracing.
+- Choosing the HTTP method matching the endpoint's **contract**.
+- Choosing the Vault REST API URI, including `/v1/` and the secrets engine path.
+- Handling JSON, HTTP status codes, empty bodies, and exceptions.
+- Protecting sensitive data across requests, responses, logs, and tracing.
 
-**Ưu tiên API mức cao** khi nó đã hỗ trợ đầy đủ nghiệp vụ. Callback hữu ích cho những endpoint đặc thù hoặc khi cần quyền kiểm soát HTTP mà API mức cao chưa đáp ứng.
+**Prefer high-level APIs** whenever they fully support your business requirement. Callbacks are useful for specialized endpoints or when you need HTTP control not exposed by high-level APIs.
 
-## 2. `doWithSession()` và `doWithVault()`
+## 2. `doWithSession()` vs. `doWithVault()`
 
-| Khía cạnh | `doWithSession(callback)` | `doWithVault(callback)` |
+| Aspect | `doWithSession(callback)` | `doWithVault(callback)` |
 |---|---|---|
-| Ngữ cảnh | HTTP client gắn với phiên Vault | HTTP client không sử dụng phiên xác thực Vault |
-| Token | Dùng cơ chế token/session do `SessionManager` quản lý | Không tự thêm token của `SessionManager` |
-| Mục đích | Gọi endpoint yêu cầu xác thực, ví dụ KV/Transit/PKI được bảo vệ | Gọi endpoint Vault có thể truy cập mà không cần token, ví dụ health khi được phép |
-| Chính sách ACL | Token vẫn phải có capability đúng path | Endpoint phải cho phép truy cập không có phiên; không bỏ qua cơ chế bảo vệ |
-| Giá trị trả về | Kiểu `T` do callback trả | Tương tự |
-| Sai lầm thường gặp | Tưởng callback là một transaction hoặc có thể dùng tùy ý URL | Tưởng không có phiên vẫn có quyền đọc secret |
-| Rủi ro riêng | Đưa token tới host không tin cậy nếu URI bị kiểm soát | Che giấu lỗi 403 bằng cách coi endpoint bị thiếu |
+| Context | HTTP client attached to the Vault session | HTTP client without using a Vault auth session |
+| Token | Uses the token/session mechanism managed by `SessionManager` | Does not automatically attach `SessionManager`'s token |
+| Purpose | Call endpoints requiring authentication, e.g., protected KV/Transit/PKI | Call Vault endpoints accessible without a token, e.g., health when permitted |
+| ACL Policy | Token must still have capabilities on the exact path | Endpoint must allow unauthenticated access; does not bypass security controls |
+| Return value | Type `T` returned by the callback | Same |
+| Common mistake | Thinking the callback is a transaction or can take arbitrary URLs | Thinking unauthenticated calls still have permission to read secrets |
+| Specific risk | Sending tokens to an untrusted host if the URI is attacker-controlled | Masking 403 errors by treating the endpoint as missing |
 
-**`doWithVault()` không phải quyền quản trị không cần token.** Nó chỉ sử dụng đường gọi không dựa vào phiên xác thực. Nếu endpoint yêu cầu token, Vault vẫn có thể từ chối. **`doWithSession()` cũng không cấp quyền tự động**: Vault áp dụng policy của identity trên từng endpoint.
+**`doWithVault()` is not tokenless admin access.** It simply uses a code path that does not rely on an authenticated session. If an endpoint requires a token, Vault will still reject the request. **`doWithSession()` does not grant permissions automatically either**: Vault enforces the identity's policy on each endpoint.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["VaultTemplate"]
-    B --> C{"Callback nào?"}
-    C -->|"doWithSession"| D["RestOperations có phiên Vault"]
-    C -->|"doWithVault"| E["RestOperations không có phiên Vault"]
-    D --> F["Vault xác thực token và kiểm tra policy"]
-    E --> G["Vault đánh giá truy cập không có token"]
-    F --> H["HTTP response hoặc exception"]
+    A["Java Application"] --> B["VaultTemplate"]
+    B --> C{"Which callback?"}
+    C -->|"doWithSession"| D["RestOperations with Vault session"]
+    C -->|"doWithVault"| E["RestOperations without Vault session"]
+    D --> F["Vault authenticates token and checks policy"]
+    E --> G["Vault evaluates unauthenticated access"]
+    F --> H["HTTP response or exception"]
     G --> H
 ```
 
-### “Phiên” không có nghĩa một lần đăng nhập mới
+### "Session" Does Not Mean a Brand-New Login Every Time
 
-Spring Vault sử dụng `SessionManager` để cung cấp ngữ cảnh token theo cơ chế xác thực đã cấu hình, chẳng hạn Kubernetes Auth hoặc AppRole. Khi callback trong phiên thực hiện request, client sử dụng cơ chế authentication đó; người viết code **không tự thêm header `X-Vault-Token`**.
+Spring Vault uses `SessionManager` to supply token context according to the configured authentication method, such as Kubernetes Auth or AppRole. When an authenticated callback makes a request, the client uses that authentication mechanism; the developer **does not manually add the `X-Vault-Token` header**.
 
-Tuy nhiên, việc gọi `doWithSession()` không bảo đảm mỗi lần sẽ tạo token mới, dùng một TCP connection duy nhất hoặc giữ nguyên token trong một chuỗi thao tác dài. Token có thể hết hạn, bị thu hồi hoặc được quản lý lại theo cấu hình của session manager. Token không phải lease của một dynamic secret và cũng không phải version của KV v2.
+However, calling `doWithSession()` does not guarantee a new token is created each time, that a single TCP connection is used, or that the token stays unchanged across a long sequence of operations. Tokens can expire, be revoked, or be refreshed according to `SessionManager` configuration. A token is neither a dynamic secret lease nor a KV v2 version.
 
-## 3. Chọn callback theo loại endpoint
+## 3. Choosing a Callback by Endpoint Type
 
-| Nhu cầu | Lựa chọn nên dùng | Ghi chú |
+| Need | Recommended Choice | Notes |
 |---|---|---|
-| Đọc/ghi/xóa KV thường ngày | `opsForKeyValue(..., KV_1/KV_2)` | Ít lỗi path, body và JSON wrapper |
-| Mã hóa/giải mã Transit | `opsForTransit(mount)` | Dùng tên encryption key, không phải KV path |
-| PKI certificate issue | `opsForPki(mount)` nếu method hỗ trợ | Phải bảo vệ private key và thông tin chứng chỉ |
-| API Vault yêu cầu xác thực nhưng chưa có facade thích hợp | `doWithSession()` | Tự kiểm soát method, URI, schema |
-| Endpoint public health | `doWithVault()` | Không cần session token nếu deployment cho phép |
-| Token/system operations có API mức cao | `opsForToken()` / `opsForSys()` | Không mặc định dùng callback raw HTTP |
-| Dynamic database credential có lease | API phù hợp và cơ chế quản lý lease | Callback không thay thế renew/revoke |
+| Routine KV read/write/delete | `opsForKeyValue(..., KV_1/KV_2)` | Fewer path, body, and JSON wrapper mistakes |
+| Transit encryption/decryption | `opsForTransit(mount)` | Uses encryption key name, not a KV path |
+| PKI certificate issuance | `opsForPki(mount)` if supported | Must protect private keys and certificate details |
+| Authenticated Vault API without a suitable facade | `doWithSession()` | Control method, URI, and schema manually |
+| Public health endpoint | `doWithVault()` | No session token needed if deployment permits |
+| Token/system operations with high-level APIs | `opsForToken()` / `opsForSys()` | Do not default to raw HTTP callbacks |
+| Leased dynamic database credentials | Matching API and lease management | Callbacks do not replace renew/revoke |
 
-Ngữ nghĩa của callback phụ thuộc **API thực tế**. Ví dụ, `GET /v1/sys/health` có thể truy cập không cần token theo cấu hình mặc định, nhưng reverse proxy, firewall hoặc chính sách triển khai có thể chặn nó. Không vì một endpoint dùng phương thức GET mà suy ra endpoint công khai.
+Callback semantics depend on the **actual API**. For instance, `GET /v1/sys/health` may be accessible without a token under default configuration, yet a reverse proxy, firewall, or deployment policy might block it. Never infer an endpoint is public simply because it uses HTTP GET.
 
-## 4. URI trong callback phải được xây dựng từ nguồn tin cậy
+## 4. Callback URIs Must Come from Trusted Sources
 
-Một điểm khác biệt dễ gây lỗi:
+An easy-to-make mistake involves path differences:
 
 ```text
-VaultTemplate.read(...)                  : secret/data/app/service
+VaultTemplate.read(...)                 : secret/data/app/service
 VaultKeyValueOperations.get(...)        : app/service
-RestOperations callback với URI đầy đủ : https://vault.example.invalid:8200/v1/secret/data/app/service
+RestOperations callback with full URI   : https://vault.example.invalid:8200/v1/secret/data/app/service
 ```
 
-Với `RestOperations`, dùng **URI tuyệt đối** được xây từ base URL đã được quản trị giúp tránh nhầm quy tắc resolve của HTTP client:
+With `RestOperations`, using an **absolute URI** built from a managed base URL avoids HTTP client resolution pitfalls:
 
 ```java
 import java.net.URI;
@@ -121,19 +121,19 @@ URI secretUri = apiBase.resolve("secret/data/app/service");
 URI healthUri = apiBase.resolve("sys/health");
 ```
 
-`URI.resolve()` cần base `/v1/` có dấu `/` cuối để ghép đường dẫn tương đối đúng. Nếu deployment có reverse proxy/path prefix, cần cấu hình URI theo kiến trúc thật và kiểm tra lại bằng integration test.
+`URI.resolve()` requires the `/v1/` base to end with `/` to append relative paths properly. If your deployment uses a reverse proxy or path prefix, configure the URI to match the real architecture and verify via integration tests.
 
-**Cảnh báo bảo mật:** callback đã xác thực có thể gắn token của workload vào request. Nếu truyền URI do người dùng nhập, hoặc URI lấy từ phản hồi ngoài chưa kiểm soát, token có nguy cơ bị gửi tới host khác. Không dùng callback như một proxy HTTP tổng quát. Base URI phải lấy từ cấu hình đáng tin cậy, trỏ đúng origin Vault mà `VaultTemplate` đang sử dụng, có HTTPS và xác thực chứng chỉ. Cần kiểm soát cả chuyển hướng HTTP để tránh chuyển credential ra khỏi origin tin cậy.
+**Security warning:** An authenticated callback can attach the workload's token to the request. Passing user-supplied URIs or URIs taken from unvalidated external responses risks sending the token to a different host. Never use callbacks as a general-purpose HTTP proxy. The base URI must come from trusted configuration, point to the exact Vault origin used by `VaultTemplate`, use HTTPS with certificate verification, and restrict HTTP redirects so credentials never leave the trusted origin.
 
-## 5. Callback trong phiên: đọc KV v2 bằng HTTP
+## 5. Session Callback: Reading KV v2 over HTTP
 
-Giả sử Vault có mount `secret` (KV v2), key logic `app/service` và policy cho phép đọc. Endpoint tương ứng:
+Suppose Vault has mount `secret` (KV v2), logical key `app/service`, and a read-allowing policy. The corresponding endpoint is:
 
 ```http
 GET /v1/secret/data/app/service
 ```
 
-Đoạn code sau minh họa `doWithSession()` và cách tự bóc lớp `data`. Trong ứng dụng production chỉ đọc KV, thường nên thay bằng `opsForKeyValue("secret", KV_2)`.
+The following snippet illustrates `doWithSession()` and manual unwrapping of `data`. In production applications that only read KV, prefer `opsForKeyValue("secret", KV_2)`.
 
 ```java
 import java.net.URI;
@@ -161,35 +161,35 @@ public class AuthenticatedCallbackExample {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "KV v2 không trả dữ liệu khả dụng");
+                    "KV v2 returned no usable data");
         }
 
-        // KV v2: response.data.data là nội dung secret.
+        // KV v2: response.data.data is the secret content.
         Object rawData = response.getData().get("data");
         if (!(rawData instanceof Map<?, ?> fields)) {
             throw new IllegalStateException(
-                    "Phản hồi KV v2 sai cấu trúc data");
+                    "KV v2 response has invalid data structure");
         }
 
         Object rawName = fields.get("service_name");
         if (!(rawName instanceof String name) || name.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu trường service_name hợp lệ");
+                    "Missing valid service_name field");
         }
         return name;
     }
 }
 ```
 
-Các điểm cần nắm:
+Key takeaways:
 
-1. `apiBase` phải là URI tin cậy, cùng Vault endpoint đang được `VaultTemplate` sử dụng.
-2. Callback nhận `RestOperations`; client làm việc trong phiên xác thực được quản lý.
-3. Vault kiểm tra capability `read` tại `secret/data/app/service`.
-4. JSON KV v2 có hai lớp `data`, nên phải kiểm tra kiểu trước khi lấy field.
-5. Không log toàn bộ `VaultResponse` vì có thể chứa mật khẩu hoặc dữ liệu bí mật khác.
+1. `apiBase` must be a trusted URI matching the Vault endpoint used by `VaultTemplate`.
+2. The callback receives `RestOperations`; the client executes within the managed authenticated session.
+3. Vault checks the `read` capability on `secret/data/app/service`.
+4. KV v2 JSON has two `data` layers, so validate types before reading fields.
+5. Never log the entire `VaultResponse`, as it may contain passwords or other secrets.
 
-### Cần HTTP method/header cụ thể? Dùng `exchange()`
+### Need Specific HTTP Methods or Headers? Use `exchange()`
 
 ```java
 import java.net.URI;
@@ -209,11 +209,11 @@ ResponseEntity<VaultResponse> response =
                 VaultResponse.class));
 ```
 
-Với POST, có thể tạo `HttpEntity<Map<String,Object>>` chứa JSON body và `Content-Type` phù hợp. **Không** tự gắn `X-Vault-Token` trong callback đã xác thực. Khi gọi endpoint đặc thù, kiểm tra HTTP method, format body và kiểu response được Vault hỗ trợ, thay vì coi `exchange()` là cách tự động phát hiện contract.
+For POST, construct an `HttpEntity<Map<String,Object>>` with a JSON body and appropriate `Content-Type`. **Do not** manually attach `X-Vault-Token` inside an authenticated callback. When calling a specialized endpoint, verify the HTTP method, body format, and response type supported by Vault rather than treating `exchange()` as automatic contract discovery.
 
-## 6. Callback ngoài phiên: trạng thái Vault health
+## 6. Unauthenticated Callback: Vault Health Status
 
-`doWithVault()` phù hợp cho endpoint mà môi trường cho phép truy cập **không có token**, ví dụ `sys/health`.
+`doWithVault()` suits endpoints that the environment allows accessing **without a token**, such as `sys/health`.
 
 ```java
 import java.net.URI;
@@ -240,20 +240,20 @@ public class HealthCallbackExample {
 }
 ```
 
-Đây là ví dụ cách gọi callback, **không phải health indicator production đầy đủ**. Vault health có thể báo active, standby, sealed hoặc uninitialized bằng mã HTTP khác nhau. Một số mã **không phải 2xx** khiến error handler của `RestOperations` ném exception trước khi body được trả về.
+This is an API call illustration, **not a complete production health indicator**. Vault health can report active, standby, sealed, or uninitialized states using different HTTP status codes. Some **non-2xx** codes cause `RestOperations`'s error handler to throw an exception before returning a body.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- HTTP 200 từ health và JSON hợp lệ không chứng minh workload có quyền đọc KV secret.
-- Một HTTP 429/472/473/501/503 từ health có thể phản ánh trạng thái Vault hoặc cấu hình truy cập; không mặc nhiên là token sai.
-- Endpoint health không có phiên vẫn chịu giới hạn mạng, TLS, reverse proxy và policy triển khai.
-- Không đưa nguyên nội dung trạng thái cluster ra endpoint công khai của ứng dụng nếu nó chứa thông tin vận hành nhạy cảm.
+- An HTTP 200 from health with valid JSON does not prove the workload has permission to read KV secrets.
+- HTTP 429/472/473/501/503 from health may reflect Vault cluster state or access configuration; do not assume it means an invalid token.
+- Unauthenticated health endpoints remain subject to network rules, TLS, reverse proxies, and deployment policies.
+- Do not expose raw cluster status verbatim on your application's public endpoints if it contains sensitive operational details.
 
-Khi cần health probe production, nên diễn giải HTTP status của endpoint và cấu hình cách kiểm tra active/standby/sealed theo mục tiêu giám sát; không đơn thuần coi `getForObject()` trả chuỗi khác rỗng là healthy.
+For production health probes, interpret the endpoint's HTTP statuses and configure active/standby/sealed checks to match monitoring goals rather than treating any non-empty `getForObject()` string as healthy.
 
-## 7. Java service kết hợp hai callback một cách có chủ đích
+## 7. Java Service Intentionally Combining Both Callbacks
 
-Ví dụ dưới đây sử dụng Java 17+ và Spring; `VaultTemplate` được cấu hình sẵn với HTTPS, certificate validation và xác thực workload. Để tránh nhận URI không tin cậy lúc chạy, base URL được inject từ **cấu hình vận hành**.
+The example below uses Java 17+ and Spring; `VaultTemplate` is preconfigured with HTTPS, certificate validation, and workload authentication. To avoid accepting untrusted URIs at runtime, the base URL is injected from **operational configuration**.
 
 ```java
 import java.net.URI;
@@ -283,20 +283,20 @@ public class VaultCallbackGateway {
                 || candidate.getRawQuery() != null
                 || candidate.getRawFragment() != null) {
             throw new IllegalArgumentException(
-                    "Cấu hình Vault API base URI không hợp lệ");
+                    "Invalid Vault API base URI configuration");
         }
-        // Cấu hình phải trùng origin Vault tin cậy của VaultTemplate.
+        // Configuration must match VaultTemplate's trusted Vault origin.
         this.apiBase = candidate;
     }
 
-    // Endpoint không cần session token, nếu được phép.
+    // Endpoint requiring no session token, if permitted.
     public String publicHealthDocument() {
         URI uri = apiBase.resolve("sys/health");
         return vaultTemplate.doWithVault(
                 rest -> rest.getForObject(uri, String.class));
     }
 
-    // Endpoint có xác thực và ACL.
+    // Endpoint requiring authentication and ACL.
     public String authenticatedServiceName() {
         URI uri = apiBase.resolve("secret/data/app/service");
 
@@ -304,39 +304,39 @@ public class VaultCallbackGateway {
                 rest -> rest.getForObject(uri, VaultResponse.class));
 
         if (result == null || result.getData() == null) {
-            throw new IllegalStateException("KV v2 thiếu dữ liệu");
+            throw new IllegalStateException("KV v2 missing data");
         }
 
         Object payload = result.getData().get("data");
         if (!(payload instanceof Map<?, ?> fields)) {
             throw new IllegalStateException(
-                    "KV v2 thiếu cấu trúc data.data");
+                    "KV v2 missing data.data structure");
         }
 
         Object value = fields.get("service_name");
         if (!(value instanceof String name) || name.isBlank()) {
             throw new IllegalStateException(
-                    "KV v2 thiếu service_name");
+                    "KV v2 missing service_name");
         }
         return name;
     }
 }
 ```
 
-Ví dụ cấu hình giả:
+Example dummy configuration:
 
 ```properties
-# Cấu hình triển khai tin cậy; không phải địa chỉ hoạt động thực.
+# Trusted deployment configuration; not a real live address.
 app.vault.api-base-uri=https://vault.example.invalid:8200/v1/
 ```
 
-**Giới hạn:** Validation trong constructor kiểm tra HTTPS, host và format `/v1/`, nhưng **chưa đủ để chứng minh origin khớp** với client thực tế. Tại khâu triển khai, cần ràng buộc địa chỉ cấu hình với VaultEndpoint đã phê duyệt hoặc allowlist riêng. Không nhận `apiBaseUri` từ request của end user. Callback có phiên càng đòi hỏi kiểm soát redirect và host.
+**Limitation:** Constructor validation checks HTTPS, host presence, and the `/v1/` format, yet **is not enough by itself to prove the origin matches** the underlying client. At deployment, bind the configured address to an approved `VaultEndpoint` or a dedicated allowlist. Never accept `apiBaseUri` from end-user requests. Authenticated callbacks especially require strict redirect and host controls.
 
-Hàm `publicHealthDocument()` trả raw health body để minh họa API, không nên đưa nguyên body đó ra public REST endpoint nếu policy quan sát yêu cầu che thông tin. Hàm `authenticatedServiceName()` chỉ trả trường đã validate; trong ứng dụng thật, thông tin secret vẫn phải được giới hạn nơi sử dụng.
+`publicHealthDocument()` returns the raw health body to illustrate the API and should not be exposed verbatim on a public REST endpoint if observability policy requires redacting details. `authenticatedServiceName()` returns only the validated field; in real applications, restrict where secret data can flow.
 
-## 8. Callback không phải transaction hoặc lease manager
+## 8. Callbacks Are Neither Transactions Nor Lease Managers
 
-Một callback có thể thực hiện nhiều request:
+A single callback can perform multiple requests:
 
 ```java
 VaultResponse result = vaultTemplate.doWithSession(rest -> {
@@ -350,21 +350,21 @@ VaultResponse result = vaultTemplate.doWithSession(rest -> {
 });
 ```
 
-Hai request trên **không tạo transaction nguyên tử**. Một request có thể thành công và request kế tiếp thất bại; ứng dụng không có rollback tự động. Giữa hai request, workload khác có thể ghi KV v2 version mới, token có thể hết hạn hoặc trạng thái Vault có thể thay đổi.
+These two requests **do not form an atomic transaction**. One request can succeed and the next fail; there is no automatic rollback. Between requests, another workload could write a new KV v2 version, a token could expire, or Vault state could change.
 
-| Khái niệm | Ý nghĩa | Không có nghĩa |
+| Concept | What It Means | What It Does Not Mean |
 |---|---|---|
-| `doWithSession()` | Gọi HTTP trong ngữ cảnh phiên Vault | Transaction hoặc lock |
-| `SessionManager` | Quản lý token/session của client | Gia hạn mọi lease secret động |
-| KV v2 CAS | Kiểm tra version khi ghi | Tự động làm mọi request callback nguyên tử |
-| Dynamic secret lease | Thời gian và trạng thái secret được Vault cấp phát | Tương đương token TTL |
-| Token TTL | Hiệu lực identity/token hiện tại | Tuổi của KV key hoặc version |
+| `doWithSession()` | Execute HTTP within a Vault session context | Transaction or lock |
+| `SessionManager` | Manages the client's token/session | Renewing all dynamic secret leases |
+| KV v2 CAS | Checks version on write | Making arbitrary callback requests atomic |
+| Dynamic secret lease | Lifetime and state of a Vault-issued secret | Equivalent to token TTL |
+| Token TTL | Validity of the current identity/token | Age of a KV key or version |
 
-Khi cần thao tác KV có tranh chấp, sử dụng **CAS** và giải quyết xung đột ở tầng nghiệp vụ. Khi ứng dụng dùng database dynamic credentials, dùng cơ chế quản lý lease/rotation phù hợp (ví dụ `SecretLeaseContainer` khi cần). Một callback `doWithSession()` không tự theo dõi và renew/revoke các credential đó.
+When KV operations face concurrent writers, use **CAS** and resolve conflicts at the business layer. When an application uses dynamic database credentials, use proper lease/rotation management (such as `SecretLeaseContainer` when needed). A `doWithSession()` callback does not track, renew, or revoke those credentials automatically.
 
-## 9. Policy và phân loại lỗi
+## 9. Policies and Error Classification
 
-Để đọc key KV v2 trong ví dụ `doWithSession()`, workload cần policy tối thiểu:
+To read the KV v2 key in the `doWithSession()` example, the workload needs a minimal policy:
 
 ```hcl
 path "secret/data/app/service" {
@@ -372,96 +372,96 @@ path "secret/data/app/service" {
 }
 ```
 
-Token được cấp theo workload identity như Kubernetes Auth hoặc AppRole. Việc có token không đảm bảo có quyền: `read` tại `secret/data/app/service` khác `list` tại `secret/metadata/app` và khác quyền `update` của Transit/PKI.
+Tokens are issued per workload identity such as Kubernetes Auth or AppRole. Having a token does not guarantee permissions: `read` on `secret/data/app/service` is separate from `list` on `secret/metadata/app` and from `update` on Transit/PKI.
 
-Với `doWithVault()`, không nên cấp policy quản trị để biến lời gọi không phiên thành lời gọi quyền cao. Nếu endpoint yêu cầu xác thực, hãy chọn callback có phiên và cấp ACL tối thiểu; nếu endpoint công khai, cần xem xét điều kiện truy cập ở Vault và proxy.
+For `doWithVault()`, never grant administrative policies just to turn unauthenticated calls into privileged calls. If an endpoint requires authentication, use the session callback and grant minimal ACLs; if an endpoint is public, review access rules on both Vault and proxies.
 
-| Tình huống | Dấu hiệu có thể gặp | Hướng xử lý |
+| Situation | Possible Symptom | Recommended Handling |
 |---|---|---|
-| `doWithVault()` gọi KV được bảo vệ | Lỗi xác thực/phân quyền, thường 403 | Dùng `doWithSession()` nếu tác vụ có thẩm quyền |
-| `doWithSession()` token hết hạn hoặc không hợp lệ | Lỗi auth/session/token | Kiểm tra workload auth và `SessionManager` |
-| Token có phiên nhưng thiếu `read` | HTTP 403 | Sửa policy path/capability, không dùng token root |
-| URI sai `/v1/` hoặc sai mount | HTTP 404 hoặc phản hồi bất thường | Kiểm tra URI, endpoint và version engine |
-| KV v2 thiếu `data.data` | Phản hồi sai schema hoặc không có secret khả dụng | Kiểm tra response; ưu tiên facade KV |
-| Health trả non-2xx | Error handler có thể ném exception | Phân loại tình trạng health, không mặc định do token |
-| Timeout, TLS, Vault 5xx | Exception hạ tầng | Timeout và retry giới hạn, quan sát độ trễ |
-| Callback xử lý JSON sai | `ClassCastException` hoặc validation failure | Kiểm tra kiểu và field trước khi dùng |
+| `doWithVault()` calls a protected KV path | Auth/authorization error, typically 403 | Use `doWithSession()` if the task is authorized |
+| `doWithSession()` token expired or invalid | Auth/session/token error | Check workload auth and `SessionManager` |
+| Valid session token lacking `read` | HTTP 403 | Fix policy path/capability; never use a root token |
+| Wrong `/v1/` URI or wrong mount | HTTP 404 or unexpected response | Verify URI, endpoint, and engine version |
+| KV v2 missing `data.data` | Malformed schema or no usable secret | Inspect response; prefer KV facade |
+| Health returns non-2xx | Error handler may throw exception | Classify health status; do not blame token by default |
+| Timeout, TLS, Vault 5xx | Infrastructure exception | Timeouts and bounded retries; monitor latency |
+| Callback misparses JSON | `ClassCastException` or validation failure | Check types and fields before use |
 
-**Không dùng `catch (Exception e) { return null; }` để nuốt mọi lỗi**. Hãy phân biệt `not_found`, `unauthenticated`, `permission_denied`, `invalid_response` và `unavailable`. Không trả token, raw response hoặc chi tiết hệ thống nhạy cảm ra API cho người dùng cuối.
+**Never use `catch (Exception e) { return null; }` to swallow all errors.** Distinguish `not_found`, `unauthenticated`, `permission_denied`, `invalid_response`, and `unavailable`. Never return tokens, raw responses, or sensitive system details in end-user APIs.
 
-### Retry có kiểm soát
+### Controlled Retries
 
-GET có thể retry có giới hạn khi lỗi mạng tạm thời. Nhưng nếu callback thực hiện POST cấp chứng chỉ, tạo dynamic credentials hoặc thay đổi key, server có thể đã xử lý thao tác trước khi client timeout; retry mù có thể tạo tác dụng phụ lần nữa. Callback không tự biến request thành idempotent. Lỗi 403 do thiếu quyền cũng không nên retry vô hạn.
+GET requests can use bounded retries for transient network errors. However, if a callback sends a POST to issue a certificate, generate dynamic credentials, or modify a key, the server may have processed the operation before the client timed out; blind retries can trigger duplicate side effects. Callbacks do not automatically make requests idempotent. HTTP 403 permission errors should never be retried indefinitely either.
 
-## 10. Giám sát và bảo vệ dữ liệu khi dùng callback
+## 10. Monitoring and Data Protection When Using Callbacks
 
-- Không log `RestOperations` request/response thô, header `X-Vault-Token`, password, private key, ciphertext nhạy cảm hoặc lease ID.
-- Chỉ ghi operation category (`kv2.read`, `sys.health`), latency, nhóm HTTP status và mã lỗi đã chuẩn hóa; không gắn path đầy đủ chứa tenant/secret vào metric labels.
-- Nếu cần request ID để đối soát Vault audit log, lưu ở hệ thống nội bộ đã phân quyền.
-- Kiểm tra TLS certificate, giới hạn host và redirect; không tắt xác minh TLS để né lỗi.
-- Đặt timeout kết nối/đọc phù hợp; không giữ một callback đồng bộ quá lâu hoặc quét toàn Vault bằng vòng lặp không giới hạn.
-- Tách quyền giám sát health khỏi quyền đọc secret nếu yêu cầu bảo mật của hệ thống cần.
+- Never log raw `RestOperations` requests/responses, `X-Vault-Token` headers, passwords, private keys, sensitive ciphertext, or lease IDs.
+- Record only operation categories (`kv2.read`, `sys.health`), latency, HTTP status groups, and normalized error codes; never attach full paths containing tenant/secret names as metric labels.
+- If a request ID is needed to correlate with Vault audit logs, store it only in access-controlled internal systems.
+- Verify TLS certificates, restrict allowed hosts and redirects; never disable TLS verification to bypass errors.
+- Set appropriate connect/read timeouts; never hold a synchronous callback open indefinitely or scan all of Vault in an unbounded loop.
+- Separate health-monitoring permissions from secret-reading permissions if your security model requires it.
 
-## 11. Thực hành và kiểm thử tích hợp
+## 11. Hands-On Practice and Integration Testing
 
-Sử dụng **Vault thử nghiệm cô lập**. Giả sử mount KV v2 `secret` đã tồn tại hoặc được tạo trong môi trường test; đặt key chứa giá trị giả:
+Use an **isolated test Vault**. Assuming the KV v2 mount `secret` exists or is created in your test environment, store a key with dummy values:
 
 ```bash
-# Chỉ enable mount nếu mount secret chưa tồn tại.
+# Enable mount only if secret does not already exist.
 vault secrets enable -path=secret -version=2 kv
 
-# Secret demo, không dùng credential thật.
+# Demo secret; never use real credentials.
 vault kv put -mount=secret app/service service_name=demo-svc
 
-# Kiểm tra key logic qua CLI.
+# Inspect logical key via CLI.
 vault kv get -mount=secret app/service
 ```
 
-Thử `doWithSession()` với identity được phép đọc `secret/data/app/service`, sau đó thử token chỉ có quyền khác và xác nhận Vault từ chối. Dùng `doWithVault()` cho `sys/health` theo cấu hình test; tiếp theo cố tình dùng callback không phiên gọi endpoint KV được bảo vệ để thấy khác biệt.
+Test `doWithSession()` with an identity authorized to read `secret/data/app/service`, then test a token with different permissions and confirm Vault rejects it. Use `doWithVault()` for `sys/health` according to test configuration; next, deliberately call a protected KV endpoint with the unauthenticated callback to observe the difference.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| `doWithSession()`, token có `read` | Đọc được response KV v2 và bóc `data.data` |
-| `doWithSession()`, token thiếu `read` | HTTP 403 được phân loại, không coi là secret rỗng |
-| `doWithVault()` gọi `sys/health` hợp lệ | Nhận trạng thái health theo contract endpoint |
-| `doWithVault()` gọi KV được bảo vệ | Bị Vault từ chối vì thiếu phiên xác thực |
-| Health trả non-2xx do sealed/standby | Phân loại health, không khẳng định token hỏng |
-| URI sai base hoặc thiếu `/v1/` | Validation hoặc integration test phát hiện path sai |
-| Cấu hình URI trỏ host không được phép | Bị chặn theo allowlist/configuration policy |
-| Callback nhận response thiếu `data` | Java xử lý an toàn, không dereference `null` |
-| Token hết hạn hoặc mất kết nối | Phân loại lỗi auth/hạ tầng; retry không mù |
-| Hai request trong một callback, request thứ hai lỗi | Không coi request thứ nhất đã rollback |
-| Log/tracing | Không chứa token, secret hoặc raw body |
+| `doWithSession()`, token has `read` | Reads KV v2 response and unwraps `data.data` |
+| `doWithSession()`, token lacks `read` | HTTP 403 is classified rather than treated as an empty secret |
+| `doWithVault()` calls valid `sys/health` | Receives health status per endpoint contract |
+| `doWithVault()` calls protected KV | Rejected by Vault due to missing authenticated session |
+| Health returns non-2xx due to sealed/standby | Classified as health status without assuming broken token |
+| URI has wrong base or misses `/v1/` | Validation or integration test catches invalid path |
+| Configured URI points to disallowed host | Blocked by allowlist/configuration policy |
+| Callback receives response missing `data` | Java handles safely without dereferencing `null` |
+| Token expired or connection lost | Classified as auth/infra error; no blind retries |
+| Two requests in one callback, second fails | First request is not assumed rolled back |
+| Logs/tracing | Contain no tokens, secrets, or raw bodies |
 
-**Unit test** nên kiểm tra xử lý JSON, validation URI và phân loại lỗi; **integration test** cần Vault server/container hoặc HTTP test server có thể quan sát headers để xác nhận hành vi có/không có token. Mock service không thể chứng minh callback gắn header đúng, Vault áp dụng ACL đúng hay URI khác origin đã bị chặn.
+**Unit tests** should cover JSON handling, URI validation, and error classification; **integration tests** require a real Vault server/container or an HTTP test server capable of inspecting headers to verify with-token and without-token behavior. Service mocks cannot prove that callbacks attach headers properly, that Vault enforces ACLs, or that cross-origin URIs are blocked.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-**“`doWithSession()` mở một transaction.”** Không. Nó thực hiện HTTP trong ngữ cảnh phiên xác thực, không có rollback hoặc snapshot chung cho nhiều request.
+**"`doWithSession()` starts a transaction."** No. It runs HTTP calls in an authenticated session context, with no rollback or shared snapshot across multiple requests.
 
-**“`doWithVault()` là tài khoản admin không cần token.”** Không. Nó không sử dụng phiên Vault; endpoint có bảo vệ vẫn từ chối.
+**"`doWithVault()` is a tokenless admin mode."** No. It omits the Vault session; protected endpoints still deny access.
 
-**“Có token là đủ đọc mọi secret.”** Không. Vault còn kiểm tra capability và API path của mỗi request.
+**"Having a token is enough to read any secret."** No. Vault still checks capabilities and API paths for every request.
 
-**“Callback cho phép truyền URL bất kỳ.”** Không. Callback authenticated có thể gửi credential đến URL được truyền; phải dùng Vault origin tin cậy, không để end user điều khiển.
+**"Callbacks allow passing arbitrary URLs."** No. Authenticated callbacks can send credentials to the target URL; always use a trusted Vault origin and never allow end-user control.
 
-**“`RestOperations` hiểu key logic của KV facade.”** Không. Callback gọi HTTP API, phải dùng URI/endpoint theo schema Vault, chẳng hạn `secret/data/...` cho đọc KV v2.
+**"`RestOperations` understands KV facade logical keys."** No. Callbacks invoke the HTTP API directly and must use Vault endpoint paths such as `secret/data/...` for KV v2 reads.
 
-**“`doWithVault()` thất bại health nghĩa là secret sai.”** Không. Health, token và dữ liệu KV là ba luồng độc lập.
+**"A failed `doWithVault()` health check means the secret is invalid."** No. Health, tokens, and KV data are three independent flows.
 
-**“Callback tự gia hạn dynamic lease.”** Không. `SessionManager` quản lý token/session; lease của secret cần cơ chế riêng.
+**"Callbacks automatically renew dynamic leases."** No. `SessionManager` manages the client token/session; secret leases require their own mechanism.
 
-**“Callback tự che password trong log.”** Không. Ứng dụng vẫn phải tránh log raw request, response và exception có dữ liệu nhạy cảm.
+**"Callbacks automatically redact passwords in logs."** No. Applications must still avoid logging raw requests, responses, and exceptions carrying sensitive data.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Khi nào dùng `doWithSession()` thay vì `VaultTemplate.read()` hoặc `opsForKeyValue()`?
-2. Callback `doWithSession()` và `doWithVault()` khác nhau ở đâu về phiên/token?
-3. Vì sao có thể dùng `doWithVault()` cho health nhưng không nên dùng để đọc KV secret được bảo vệ?
-4. Tại sao hai request trong một callback không phải transaction?
-5. Vì sao tuyệt đối không gửi URI do người dùng nhập trực tiếp vào callback có phiên?
-6. Với KV v2, raw callback cần xử lý những lớp `data` nào?
-7. Có phiên token nhưng nhận HTTP 403: bạn cần kiểm tra những yếu tố nào?
-8. Vì sao integration test phải xác minh cả headers, origin và policy thay vì chỉ mock dữ liệu?
+1. When should you use `doWithSession()` instead of `VaultTemplate.read()` or `opsForKeyValue()`?
+2. How do `doWithSession()` and `doWithVault()` differ regarding sessions and tokens?
+3. Why can you use `doWithVault()` for health checks, yet should not use it to read protected KV secrets?
+4. Why do two requests inside a single callback not form a transaction?
+5. Why must you never pass a user-supplied URI directly into an authenticated callback?
+6. For KV v2, which `data` layers must a raw callback handle?
+7. You have a session token yet receive HTTP 403: what factors must you check?
+8. Why must integration tests verify headers, origins, and policies rather than mocking data alone?
 
-**Gợi ý đối chiếu:** `doWithSession()` dùng HTTP client trong ngữ cảnh phiên Vault do `SessionManager` quản lý; `doWithVault()` dùng HTTP client không dựa vào phiên xác thực. Callback không cấp quyền, không tạo transaction và không quản lý secret lease. Chọn endpoint phù hợp, dùng URI đáng tin cậy, áp dụng policy tối thiểu và kiểm thử thực tế là những bước thiết yếu khi mở rộng Spring Vault bằng callback.
+**Reference Hints:** `doWithSession()` runs an HTTP client within the Vault session managed by `SessionManager`; `doWithVault()` runs an HTTP client without an authenticated session. Callbacks do not grant permissions, do not create transactions, and do not manage secret leases. Choosing the right endpoint, using trusted URIs, enforcing minimal policies, and running real tests are essential when extending Spring Vault with callbacks.

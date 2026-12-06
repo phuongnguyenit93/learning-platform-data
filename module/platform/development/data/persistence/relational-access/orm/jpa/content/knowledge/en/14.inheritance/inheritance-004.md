@@ -1,8 +1,8 @@
-# Ánh xạ hệ phân cấp bằng JOINED trong JPA
+# Mapping a Hierarchy with JOINED in JPA
 
-Trong lập trình hướng đối tượng, **kế thừa** cho phép nhiều lớp con dùng chung thuộc tính và hành vi của một lớp cha. Ví dụ, hệ thống xuất bản có lớp `Publication` đại diện cho ấn phẩm nói chung; hai lớp `Book` (sách) và `Magazine` (tạp chí) bổ sung những thông tin chỉ có ở từng loại.
+In object-oriented programming, **inheritance** lets multiple subclasses share attributes and behavior from a parent class. For example, a publishing system has a `Publication` class representing publications in general; two classes `Book` and `Magazine` add information specific to each type.
 
-Ở Java, quan hệ kế thừa dễ diễn đạt:
+In Java, the inheritance relationship is easy to express:
 
 ```java
 public abstract class Publication {
@@ -18,28 +18,28 @@ public class Magazine extends Publication {
 }
 ```
 
-Nhưng cơ sở dữ liệu quan hệ không có khái niệm `extends` giống Java. Khi đưa các đối tượng trên vào database bằng **Jakarta Persistence (JPA)**, phải chọn một **chiến lược ánh xạ kế thừa** (*inheritance mapping strategy*) để biểu diễn các thuộc tính chung và riêng thành bảng/cột.
+However, relational databases do not have an `extends` concept like Java. When persisting these objects into a database using **Jakarta Persistence (JPA)**, you must choose an **inheritance mapping strategy** to represent shared and subtype-specific attributes as tables and columns.
 
-**`InheritanceType.JOINED`** là chiến lược trong đó:
+**`InheritanceType.JOINED`** is the strategy in which:
 
-- **Một bảng gốc** lưu khóa chính và các thuộc tính chung của hệ phân cấp.
-- **Mỗi bảng lớp con** lưu các thuộc tính riêng của lớp con đó.
-- **Khóa chính của hàng lớp con đồng thời là khóa ngoại** tham chiếu đến khóa chính của hàng gốc.
-- Để dựng một đối tượng lớp con đầy đủ, JPA thường cần **kết hợp dữ liệu từ bảng gốc và bảng lớp con**, thông qua `JOIN` hoặc kế hoạch truy vấn tương đương.
+- **One root table** stores the primary key and shared attributes of the hierarchy.
+- **Each subclass table** stores attributes specific to that subclass.
+- **The primary key of a subclass row is simultaneously a foreign key** referencing the primary key of the root row.
+- To construct a full subclass object, JPA usually needs to **combine data from the root table and the subclass table**, via a `JOIN` or an equivalent query plan.
 
-Điểm nổi bật của JOINED là **giữ cấu trúc dữ liệu tương đối chuẩn hóa, tránh lặp lại các cột chung trong từng bảng lớp con**, đồng thời vẫn cho phép JPA truy vấn đa hình (*polymorphic queries*) trên lớp cha. Đổi lại, thao tác đọc/ghi có thể cần làm việc với nhiều bảng hơn.
+The standout feature of JOINED is **keeping the data structure relatively normalized and avoiding repeating shared columns in every subclass table**, while still allowing JPA to execute polymorphic queries on the superclass. In return, read/write operations may need to work across multiple tables.
 
-Bài học này đi từ mô hình Java, SQL schema, annotation và vòng đời entity đến truy vấn đa hình, ràng buộc, hiệu năng, migration và những lỗi thường gặp khi triển khai JOINED.
+This lesson moves from Java models, SQL schemas, annotations, and entity lifecycles to polymorphic queries, constraints, performance, migrations, and common mistakes when implementing JOINED.
 
-## 1. Từ kế thừa Java sang hệ bảng quan hệ
+## 1. From Java inheritance to relational tables
 
-Giả sử ứng dụng quản lý ba khái niệm:
+Suppose an application manages three concepts:
 
-- `Publication`: mọi ấn phẩm đều có `id`, `title`, `publisher`.
-- `Book`: ngoài thông tin chung còn có `isbn` và `pageCount`.
-- `Magazine`: ngoài thông tin chung còn có `issueNumber` và `issueDate`.
+- `Publication`: every publication has `id`, `title`, `publisher`.
+- `Book`: in addition to shared info, has `isbn` and `pageCount`.
+- `Magazine`: in addition to shared info, has `issueNumber` and `issueDate`.
 
-Sơ đồ lớp:
+Class diagram:
 
 ```text
                      Publication
@@ -58,34 +58,34 @@ Sơ đồ lớp:
        pageCount : int          issueDate : LocalDate
 ```
 
-Giả sử có dữ liệu:
+Suppose we have data:
 
 ```text
 Book
   id          = 101
-  title       = "Java nâng cao"
-  publisher   = "Nhà xuất bản A"
+  title       = "Advanced Java"
+  publisher   = "Publisher A"
   isbn        = "978-1-2345"
   pageCount   = 420
 
 Magazine
   id          = 102
-  title       = "Công nghệ tháng 6"
-  publisher   = "Nhà xuất bản B"
+  title       = "Tech June"
+  publisher   = "Publisher B"
   issueNumber = 6
   issueDate   = 2027-06-01
 ```
 
-Với `JOINED`, dữ liệu được chia thành các bảng:
+With `JOINED`, the data is split into tables:
 
 ```text
 publications
-+-----+------------------+---------------+---------+
-| id  | title            | publisher     | version |
-+-----+------------------+---------------+---------+
-| 101 | Java nâng cao    | Nhà xuất bản A|   0     |
-| 102 | Công nghệ tháng 6| Nhà xuất bản B|   0     |
-+-----+------------------+---------------+---------+
++-----+----------------+-------------+---------+
+| id  | title          | publisher   | version |
++-----+----------------+-------------+---------+
+| 101 | Advanced Java  | Publisher A |   0     |
+| 102 | Tech June      | Publisher B |   0     |
++-----+----------------+-------------+---------+
       ^                                   ^
       |                                   |
       | PK = FK                           | PK = FK
@@ -105,16 +105,16 @@ magazines
 +----------------+--------------+----------------+
 ```
 
-Đối với một `Book` có ID 101, JPA cần kết hợp:
+For a `Book` with ID 101, JPA needs to combine:
 
-1. Hàng `publications.id = 101` để lấy dữ liệu chung.
-2. Hàng `books.publication_id = 101` để lấy dữ liệu chỉ thuộc `Book`.
+1. Row `publications.id = 101` to get the shared data.
+2. Row `books.publication_id = 101` to get data belonging only to `Book`.
 
-**Không có hai định danh tách biệt** cho một cuốn sách. `Publication#101` và `Book#101` không phải hai entity độc lập cần tạo riêng; chúng là **một entity của kiểu thực tế `Book`**, có trạng thái được lưu trên hai bảng.
+**There are not two separate identifiers** for a book. `Publication#101` and `Book#101` are not two independent entities needing separate creation; they are **one entity of concrete type `Book`**, whose state is stored across two tables.
 
-## 2. @Inheritance và InheritanceType.JOINED
+## 2. @Inheritance and InheritanceType.JOINED
 
-JPA khai báo chiến lược kế thừa tại **entity gốc** của hệ phân cấp:
+JPA declares the inheritance strategy at the **root entity** of the hierarchy:
 
 ```java
 import jakarta.persistence.Entity;
@@ -124,29 +124,29 @@ import jakarta.persistence.InheritanceType;
 @Entity
 @Inheritance(strategy = InheritanceType.JOINED)
 public abstract class Publication {
-    // Các thuộc tính chung và @Id nằm ở đây.
+    // Shared attributes and @Id go here.
 }
 ```
 
-Ý nghĩa của các thành phần:
+Role of the components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `@Entity` | Khai báo `Publication` là một entity thuộc mô hình persistence. |
-| `@Inheritance` | Khai báo cách ánh xạ kế thừa entity trong hệ phân cấp. |
-| `InheritanceType.JOINED` | Chọn cách dùng bảng gốc và các bảng lớp con nối theo khóa chính. |
-| `abstract` | Không cho tạo trực tiếp `new Publication()` trong Java; **không ngăn** JPA truy vấn từ kiểu gốc. |
-| `@Entity` trên `Book`, `Magazine` | Khai báo mỗi lớp con cụ thể là entity trong cùng hệ phân cấp. |
-| `@Table` | Đặt tên bảng tương ứng với từng lớp entity. |
-| `@PrimaryKeyJoinColumn` | Tùy chọn khai báo cột khóa chính của bảng lớp con tham chiếu khóa chính bảng cha. |
+| `@Entity` | Declares `Publication` as an entity in the persistence model. |
+| `@Inheritance` | Declares how entity inheritance is mapped in the hierarchy. |
+| `InheritanceType.JOINED` | Chooses the approach using a root table and child tables joined by primary key. |
+| `abstract` | Disallows directly calling `new Publication()` in Java; **does not prevent** JPA from querying from the root type. |
+| `@Entity` on `Book`, `Magazine` | Declares each concrete subclass as an entity in the same hierarchy. |
+| `@Table` | Sets the corresponding table name for each entity class. |
+| `@PrimaryKeyJoinColumn` | Optionally declares the subclass table's primary key column referencing the parent table's primary key. |
 
-**Đặt `@Inheritance` ở gốc hệ phân cấp**, không rải các chiến lược khác nhau lên các lớp con của cùng một phân cấp rồi kỳ vọng JPA tự ghép chúng thành nhiều mô hình độc lập.
+**Place `@Inheritance` at the root of the hierarchy**; do not scatter different strategies across subclasses of the same hierarchy expecting JPA to stitch them into separate independent models.
 
-### 2.1. @Entity cha khác @MappedSuperclass
+### 2.1. Parent @Entity vs. @MappedSuperclass
 
-Một lớp cha được khai báo `@Entity` tạo ra một **kiểu entity có thể tham gia truy vấn đa hình**, và trong JOINED, nó có bảng gốc để lưu các thuộc tính chung.
+A parent class annotated with `@Entity` creates an **entity type that can participate in polymorphic queries**, and in JOINED, it has a root table to store shared attributes.
 
-Ngược lại:
+Conversely:
 
 ```java
 @MappedSuperclass
@@ -155,15 +155,15 @@ public abstract class Auditable {
 }
 ```
 
-`@MappedSuperclass` chỉ cung cấp mapping cho lớp entity kế thừa. Nó **không trở thành entity riêng**, không có bảng riêng cho bản thân `Auditable` và không phải root đa hình trong JPQL như một `@Entity`.
+`@MappedSuperclass` only provides mappings to inheriting entity classes. It **does not become a distinct entity**, has no separate table for `Auditable` itself, and is not a polymorphic root in JPQL like an `@Entity`.
 
-Vì vậy, nếu mục đích là có **bảng gốc `publications`** và có thể viết `SELECT p FROM Publication p`, lớp `Publication` phải là `@Entity` dùng `JOINED`, không chỉ là `@MappedSuperclass`.
+Therefore, if the goal is to have a **root table `publications`** and be able to write `SELECT p FROM Publication p`, `Publication` must be an `@Entity` using `JOINED`, not merely a `@MappedSuperclass`.
 
-Một hệ thống có thể kết hợp cả hai: `Publication extends Auditable`, trong đó `Auditable` là mapped superclass chia sẻ timestamp, còn `Publication` là gốc entity JOINED. Các field inherited từ mapped superclass khi đó được ánh xạ vào bảng phù hợp theo mô hình entity.
+A system can combine both: `Publication extends Auditable`, where `Auditable` is a mapped superclass sharing timestamps, and `Publication` is the JOINED entity root. Fields inherited from the mapped superclass are then mapped to the appropriate table according to the entity model.
 
-## 3. Ví dụ hoàn chỉnh: lớp cha Publication
+## 3. Complete example: superclass Publication
 
-Ta dùng schema PostgreSQL minh họa với kiểu định danh `Long` sinh bằng identity column ở **bảng gốc**. Entity khai báo tương ứng:
+We use an illustrative PostgreSQL schema with a `Long` identifier generated by an identity column on the **root table**. Corresponding entity declaration:
 
 ```java
 package com.example.library;
@@ -199,7 +199,7 @@ public abstract class Publication {
     private Long version;
 
     protected Publication() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     protected Publication(String title, String publisher) {
@@ -229,19 +229,19 @@ public abstract class Publication {
 }
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `@Id` và `@GeneratedValue` được khai báo **một lần ở entity gốc**. Các subclass **thừa hưởng định danh đó**.
-- `@Version` ở entity gốc giúp tổ chức optimistic locking cho trạng thái của một entity trong hệ phân cấp. Nó không tạo một ID mới cho mỗi bảng.
-- `Publication` là abstract, nhưng vẫn là `@Entity`. Có thể truy vấn `Publication` để nhận các instance `Book` hoặc `Magazine`.
-- `@Inheritance(strategy = JOINED)` nằm tại root. Các lớp con được ánh xạ vào bảng riêng theo chiến lược này.
-- Ví dụ chọn `IDENTITY` cho ID vì schema PostgreSQL ở phần sau minh họa cột identity. Trong dự án khác có thể chọn `SEQUENCE` hoặc `AUTO` nếu generator, schema và provider tương thích.
+- `@Id` and `@GeneratedValue` are declared **once on the root entity**. Subclasses **inherit that identifier**.
+- `@Version` on the root entity helps organize optimistic locking for the state of an entity in the hierarchy. It does not create a new ID per table.
+- `Publication` is abstract, yet still an `@Entity`. You can query `Publication` to retrieve `Book` or `Magazine` instances.
+- `@Inheritance(strategy = JOINED)` sits at the root. Subclasses are mapped into separate tables under this strategy.
+- The example picks `IDENTITY` for ID because the PostgreSQL schema later illustrates an identity column. In other projects, you may choose `SEQUENCE` or `AUTO` if the generator, schema, and provider are compatible.
 
-Cần phân biệt **trạng thái Java** và **hàng trong bảng**: một đối tượng `Book` chứa cả `title`, `publisher`, `isbn` và `pageCount` trong bộ nhớ, nhưng các giá trị này được ghi vào những bảng khác nhau.
+Distinguish **Java state** from **table rows**: a `Book` object holds `title`, `publisher`, `isbn`, and `pageCount` in memory, yet those values are written into different tables.
 
-## 4. Lớp con Book và khóa chính đồng thời là khóa ngoại
+## 4. Subclass Book and primary key that is also a foreign key
 
-`Book` kế thừa các thuộc tính của `Publication` và thêm trường riêng:
+`Book` inherits `Publication`'s attributes and adds its own fields:
 
 ```java
 package com.example.library;
@@ -292,37 +292,37 @@ public class Book extends Publication {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Entity` đánh dấu `Book` là một entity cụ thể.
-- `@Table(name = "books")` chỉ định bảng riêng cho lớp con.
-- `@PrimaryKeyJoinColumn(name = "publication_id", referencedColumnName = "id")` nói rằng **cột `books.publication_id` là khóa để nối đến `publications.id`**.
-- `Book` **không khai báo thêm `@Id` hoặc `@GeneratedValue`**. Nó dùng ID inherited từ `Publication`.
-- `title` và `publisher` không được khai báo lại ở `Book`; chúng đã được ánh xạ trong bảng gốc.
+- `@Entity` marks `Book` as a concrete entity.
+- `@Table(name = "books")` specifies the subclass's own table.
+- `@PrimaryKeyJoinColumn(name = "publication_id", referencedColumnName = "id")` states that **the `books.publication_id` column is the key joining to `publications.id`**.
+- `Book` **does not declare an additional `@Id` or `@GeneratedValue`**. It uses the ID inherited from `Publication`.
+- `title` and `publisher` are not redeclared in `Book`; they are already mapped in the root table.
 
-Trong mô hình `JOINED`, quan hệ giữa hai bảng có tính **một-một theo cùng định danh**. Không có chuyện một `Book` mang `books.id = 5` nhưng `publications.id = 101` theo một ID độc lập thứ hai. Giá trị khóa của cả hai hàng là 101.
+In the `JOINED` model, the relationship between the two tables is **one-to-one sharing the same identifier**. There is no case where a `Book` has `books.id = 5` while `publications.id = 101` under a second independent ID. Both rows carry the key value 101.
 
-### 4.1. Nếu không khai báo @PrimaryKeyJoinColumn thì sao?
+### 4.1. What if @PrimaryKeyJoinColumn is not declared?
 
-`@PrimaryKeyJoinColumn` thường **không bắt buộc** nếu chấp nhận quy ước tên cột mặc định mà provider/JPA áp dụng cho subclass.
+`@PrimaryKeyJoinColumn` is usually **optional** if you accept the default column naming convention applied by the provider/JPA for subclasses.
 
-Ví dụ:
+For example:
 
 ```java
 @Entity
 @Table(name = "books")
 public class Book extends Publication {
-    // Các thuộc tính riêng.
+    // Subclass-specific attributes.
 }
 ```
 
-Trong một mapping đơn giản, cột nối khóa chính của subclass thường nhận tên tương ứng khóa chính bảng cha. Nếu schema đã có cột `publication_id` thay vì `id`, nên khai báo `@PrimaryKeyJoinColumn` tường minh để mapping khớp schema thực tế.
+In a simple mapping, the subclass's primary join column usually takes a name matching the parent table's primary key. If the schema already has a `publication_id` column instead of `id`, declare `@PrimaryKeyJoinColumn` explicitly so the mapping matches the real schema.
 
-Với khóa chính gốc gồm nhiều thành phần, có thể cần `@PrimaryKeyJoinColumns` và đối chiếu đầy đủ các cột khóa ghép. Bài này dùng một `Long id` để làm rõ nguyên lý JOINED trước.
+With a composite root primary key, `@PrimaryKeyJoinColumns` and full mapping of all composite key columns may be needed. This lesson uses a single `Long id` to clarify JOINED principles first.
 
-## 5. Lớp con Magazine
+## 5. Subclass Magazine
 
-`Magazine` bổ sung một cấu trúc dữ liệu khác:
+`Magazine` adds a different data structure:
 
 ```java
 package com.example.library;
@@ -370,34 +370,34 @@ public class Magazine extends Publication {
 }
 ```
 
-Hai lớp `Book` và `Magazine` cùng dùng:
+Both `Book` and `Magazine` share:
 
-- **Bảng `publications`** cho `id`, `title`, `publisher`, `version`.
-- **Bảng `books` hoặc `magazines` tương ứng** cho dữ liệu đặc thù.
+- **The `publications` table** for `id`, `title`, `publisher`, `version`.
+- **The corresponding `books` or `magazines` table** for specialized data.
 
-Mã Java có thể sử dụng đa hình:
+Java code can use polymorphism:
 
 ```java
 Publication first = new Book(
-    "Java nâng cao",
-    "Nhà xuất bản A",
+    "Advanced Java",
+    "Publisher A",
     "978-1-2345",
     420
 );
 
 Publication second = new Magazine(
-    "Công nghệ tháng 6",
-    "Nhà xuất bản B",
+    "Tech June",
+    "Publisher B",
     6,
     java.time.LocalDate.of(2027, 6, 1)
 );
 ```
 
-Trong cả hai trường hợp, biến có kiểu `Publication` nhưng object thực có kiểu subclass cụ thể. JPA hỗ trợ đặc tính đó trong cả persistence context và JPQL.
+In both cases, the variable has type `Publication` while the actual object has a concrete subclass type. JPA supports this property in both the persistence context and JPQL.
 
-## 6. Thiết kế các bảng JOINED trong SQL
+## 6. Designing JOINED tables in SQL
 
-Một schema PostgreSQL minh họa tương ứng với các annotation ở trên:
+An illustrative PostgreSQL schema corresponding to the annotations above:
 
 ```sql
 CREATE TABLE publications (
@@ -428,39 +428,39 @@ CREATE TABLE magazines (
 );
 ```
 
-Mỗi bảng subclass dùng **`publication_id` làm cả `PRIMARY KEY` và `FOREIGN KEY`**.
+Each subclass table uses **`publication_id` as both `PRIMARY KEY` and `FOREIGN KEY`**.
 
-Ý nghĩa của hai constraint:
+Meaning of the two constraints:
 
-1. `PRIMARY KEY(publication_id)` ở bảng con: không thể có hai hàng `books` cùng chỉ tới một hàng gốc.
-2. `FOREIGN KEY(publication_id) REFERENCES publications(id)`: một hàng `books` không thể tồn tại nếu thiếu hàng `publications` tương ứng.
+1. `PRIMARY KEY(publication_id)` on the child table: there cannot be two `books` rows pointing to the same root row.
+2. `FOREIGN KEY(publication_id) REFERENCES publications(id)`: a `books` row cannot exist without its corresponding `publications` row.
 
-Tương tự đối với `magazines`.
+The same applies to `magazines`.
 
-Tạo dữ liệu tương ứng một cuốn sách:
+Inserting data for a book:
 
 ```sql
 INSERT INTO publications (id, title, publisher, version)
 OVERRIDING SYSTEM VALUE
-VALUES (101, 'Java nâng cao', 'Nhà xuất bản A', 0);
+VALUES (101, 'Advanced Java', 'Publisher A', 0);
 
 INSERT INTO books (publication_id, isbn, page_count)
 VALUES (101, '978-1-2345', 420);
 ```
 
-`OVERRIDING SYSTEM VALUE` ở đây chỉ minh họa khả năng cấp ID tường minh trong PostgreSQL; với cột `GENERATED BY DEFAULT AS IDENTITY`, việc chèn một ID tường minh thường không cần cú pháp này, và nếu dùng dữ liệu tạo tay thì còn phải căn chỉnh identity sequence. Trong ứng dụng JPA, **không nên tự chạy các lệnh chèn này cho mỗi entity**; `persist(book)` sẽ điều phối việc lưu cả bảng gốc và bảng con.
+`OVERRIDING SYSTEM VALUE` here only illustrates explicit ID insertion capability in PostgreSQL; with a `GENERATED BY DEFAULT AS IDENTITY` column, inserting an explicit ID usually does not need this syntax, and if seeding manually you also need to align the identity sequence. In a JPA application, **do not manually run these inserts for each entity**; `persist(book)` coordinates saving both the root and child tables.
 
-Trong database thực tế, nếu ID có thứ tự cấp phát tự động, có thể minh họa logic nghiệp vụ bằng:
+In a real database, if IDs are automatically generated sequentially, the business logic can be illustrated as:
 
 ```sql
--- Ý tưởng: chèn publications để lấy ID vừa cấp,
--- rồi chèn books với đúng ID đó trong cùng transaction.
--- Cách lấy ID phụ thuộc DBMS/driver/provider.
+-- Idea: insert into publications to obtain the newly assigned ID,
+-- then insert into books with that exact ID in the same transaction.
+-- How the ID is retrieved depends on the DBMS/driver/provider.
 ```
 
-### 6.1. Không phải có hai khóa chính độc lập
+### 6.1. Not two independent primary keys
 
-Một sai lầm là thiết kế:
+A mistake is designing:
 
 ```sql
 CREATE TABLE books (
@@ -470,40 +470,40 @@ CREATE TABLE books (
 );
 ```
 
-Cách này tạo **hai giá trị định danh**: `books.id` và `books.publication_id`. Nó giống thiết kế hai entity có quan hệ, **không phải cách JOINED chuẩn đang dùng với một identity inherited**.
+This creates **two identifier values**: `books.id` and `books.publication_id`. That resembles a design of two related entities, **not the standard JOINED approach used with a single inherited identity**.
 
-Với JOINED, một hàng subclass được định danh bằng **cùng giá trị khóa** với hàng của superclass. Nếu tên cột khác nhau thì **giá trị vẫn giống nhau** và quan hệ khóa chính/khóa ngoại phải phản ánh điều đó.
+With JOINED, a subclass row is identified by the **same key value** as the superclass row. Even if column names differ, **the values match** and the primary/foreign key relationship must reflect that.
 
-### 6.2. Các cột riêng được phép NOT NULL
+### 6.2. Subtype-specific columns are allowed to be NOT NULL
 
-Ở chiến lược `SINGLE_TABLE`, các field riêng của subtype có thể cần `NULL` trên hàng thuộc subtype khác vì mọi loại entity cùng một bảng. JOINED tách field riêng sang bảng subclass; do đó có thể khai báo:
+In the `SINGLE_TABLE` strategy, subtype-specific fields may need to allow `NULL` on rows belonging to other subtypes because all entity types share one table. JOINED moves subtype fields to subclass tables; thus you can declare:
 
 ```sql
 books.isbn VARCHAR(20) NOT NULL
 magazines.issue_number INTEGER NOT NULL
 ```
 
-Một `Magazine` không có hàng trong `books` nên không bị buộc phải có `isbn`. Đây là ưu điểm của JOINED về **ràng buộc nullability cho thuộc tính đặc thù**.
+A `Magazine` has no row in `books`, so it is not forced to have an `isbn`. This is an advantage of JOINED regarding **nullability constraints for specialized attributes**.
 
-### 6.3. Ràng buộc nào chưa được ba bảng tự đảm bảo?
+### 6.3. Which constraints are not automatically guaranteed by the three tables?
 
-PK/FK trên `books` và `magazines` đảm bảo **bảng con có bảng gốc** và mỗi bảng con không có hai hàng cùng ID. Tuy nhiên, **chỉ với những ràng buộc đó**:
+The PK/FK on `books` and `magazines` guarantee **a child row has a root row** and each child table does not have two rows with the same ID. However, **with just those constraints**:
 
-- Database vẫn có thể chứa một hàng `publications` nhưng chưa có hàng trong bất kỳ bảng con nào.
-- Một ID về mặt SQL có thể xuất hiện đồng thời trong `books` và `magazines` nếu không có biện pháp bổ sung ngăn điều đó.
+- The database could still contain a `publications` row without a row in any child table.
+- One ID in SQL could appear simultaneously in both `books` and `magazines` if there is no additional safeguard preventing it.
 
-Nếu `Publication` là abstract, hai trạng thái trên **không phải hình dạng entity hợp lệ mà ứng dụng mong muốn**. JPA provider thông thường kiểm soát tính nhất quán khi chính nó persist entity, nhưng các writer ngoài JPA, migration hoặc SQL thủ công vẫn có thể phá vỡ invariant.
+If `Publication` is abstract, these two states **are not valid entity shapes desired by the application**. A JPA provider normally maintains consistency when it persists entities itself, but non-JPA writers, migrations, or manual SQL can still break the invariant.
 
-Nếu hệ thống phải bảo vệ tuyệt đối tính độc quyền subtype tại tầng database, cần thiết kế thêm **discriminator, trigger hoặc quy tắc dữ liệu phù hợp**. Một cột discriminator đơn thuần chưa tự động tạo constraint liên bảng đảm bảo chỉ có đúng một hàng subtype; mức bảo vệ phải được thiết kế và kiểm chứng cụ thể.
+If the system must strictly enforce subtype exclusivity at the database tier, you must additionally design an appropriate **discriminator, trigger, or data rules**. A discriminator column alone does not automatically create a cross-table constraint ensuring exactly one subtype row exists; the protection level must be specifically designed and verified.
 
-## 7. Persist một subclass diễn ra thế nào?
+## 7. How does persisting a subclass happen?
 
-Giả sử `EntityManager` nằm trong transaction và có một `Book` mới:
+Suppose `EntityManager` is inside a transaction and has a new `Book`:
 
 ```java
 Book book = new Book(
-    "Java nâng cao",
-    "Nhà xuất bản A",
+    "Advanced Java",
+    "Publisher A",
     "978-1-2345",
     420
 );
@@ -511,37 +511,37 @@ Book book = new Book(
 entityManager.persist(book);
 ```
 
-Về mặt logic, JPA cần lưu:
+Logically, JPA needs to save:
 
 ```text
-1. INSERT bảng gốc publications
-       title      = "Java nâng cao"
-       publisher  = "Nhà xuất bản A"
-       id         = ID được cấp
-       version    = giá trị version ban đầu
+1. INSERT into root table publications
+       title      = "Advanced Java"
+       publisher  = "Publisher A"
+       id         = assigned ID
+       version    = initial version value
 
-2. INSERT bảng con books
-       publication_id = cùng ID
+2. INSERT into child table books
+       publication_id = same ID
        isbn           = "978-1-2345"
        page_count     = 420
 ```
 
-Ví dụ SQL tương đương:
+Equivalent illustrative SQL:
 
 ```sql
 INSERT INTO publications (title, publisher, version)
 VALUES (?, ?, ?);
 
--- Sau khi có ID của publication:
+-- After obtaining the publication ID:
 INSERT INTO books (publication_id, isbn, page_count)
 VALUES (?, ?, ?);
 ```
 
-SQL ở trên chỉ minh họa. Provider có thể dùng `RETURNING`, JDBC generated keys, sequence hoặc các cơ chế khác để nhận định danh; thứ tự và thời điểm chạy SQL tùy chiến lược sinh khóa và flush.
+The SQL above is illustrative. The provider may use `RETURNING`, JDBC generated keys, sequences, or other mechanisms to retrieve the identifier; exact order and execution timing depend on the key generation strategy and flush.
 
-Điều quan trọng là **cả hai thao tác lưu thuộc cùng một transaction thích hợp**. Nếu ghi thành công hàng gốc nhưng việc ghi hàng con thất bại, transaction nên rollback để tránh để lại dữ liệu phân cấp không nhất quán.
+Crucially, **both save operations belong to the same appropriate transaction**. If inserting the root row succeeds while inserting the child row fails, the transaction must roll back to avoid leaving inconsistent hierarchy data.
 
-### 7.1. Ví dụ sử dụng EntityManager với RESOURCE_LOCAL
+### 7.1. Example using EntityManager with RESOURCE_LOCAL
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -564,8 +564,8 @@ public final class PublicationWriter {
                 tx.begin();
 
                 Book book = new Book(
-                    "Java nâng cao",
-                    "Nhà xuất bản A",
+                    "Advanced Java",
+                    "Publisher A",
                     "978-1-2345",
                     420
                 );
@@ -587,19 +587,19 @@ public final class PublicationWriter {
 }
 ```
 
-Ví dụ giả định đã có `EntityManagerFactory` cấu hình persistence unit kiểu `RESOURCE_LOCAL` và đã đăng ký các entity. Với Jakarta EE/JTA hoặc Spring `@Transactional`, framework quản lý transaction thay vì gọi `EntityTransaction` thủ công.
+The example assumes an `EntityManagerFactory` is configured with a `RESOURCE_LOCAL` persistence unit and entities are registered. With Jakarta EE/JTA or Spring `@Transactional`, the framework manages transactions instead of calling `EntityTransaction` manually.
 
-**Không gọi `persist` riêng với một object `Publication` khác để “tạo hàng gốc”.** JPA nhận một instance `Book`, xác định loại thực tế và tự quản lý việc ghi các bảng trong hệ phân cấp.
+**Do not call `persist` separately with another `Publication` object to "create the root row".** JPA receives a `Book` instance, determines its actual type, and handles writing the tables in the hierarchy automatically.
 
-### 7.2. Một ID cho toàn bộ đối tượng
+### 7.2. One ID for the entire object
 
-Sau khi lưu thành công:
+After saving successfully:
 
 ```java
 Long id = book.getId();
 ```
 
-ID đó dùng được để tìm object theo kiểu `Book` hoặc theo kiểu gốc `Publication`:
+That ID works to look up the object by the `Book` type or by the root `Publication` type:
 
 ```java
 Book bookAgain = entityManager.find(Book.class, id);
@@ -607,22 +607,22 @@ Publication publicationAgain =
     entityManager.find(Publication.class, id);
 ```
 
-Nếu ID thực sự thuộc `Book`, cả hai lời gọi có thể đại diện cùng một entity được quản lý, nhưng kiểu khai báo của biến thứ hai là `Publication`. Theo đặc tính identity map, một persistence context không nên duy trì hai managed entity độc lập cho cùng danh tính entity trong hệ phân cấp.
+If the ID truly belongs to `Book`, both calls can represent the same managed entity, though the declared type of the second variable is `Publication`. Under identity map semantics, a persistence context should not maintain two independent managed entities for the same entity identity in a hierarchy.
 
-Không thể lấy một `Magazine` chỉ nhờ biết ID của `Book`:
+You cannot fetch a `Magazine` merely by knowing a `Book`'s ID:
 
 ```java
 Magazine magazine = entityManager.find(Magazine.class, id);
-// Nếu ID không thuộc Magazine, kết quả không phải Magazine phù hợp.
+// If the ID does not belong to Magazine, the result is not a valid Magazine.
 ```
 
-Đừng dựa vào hành vi của provider khi cố ép một ID sang sai kiểu subtype; hãy truy vấn đúng kiểu và kiểm tra kết quả hợp lệ.
+Do not rely on provider behavior when trying to coerce an ID into the wrong subtype; query the right type and check the result properly.
 
-## 8. Truy vấn đa hình với JOINED
+## 8. Polymorphic queries with JOINED
 
-Một ưu điểm chính của entity inheritance là **polymorphism**: có thể yêu cầu dữ liệu ở kiểu gốc và nhận về các subclass thực tế.
+A major advantage of entity inheritance is **polymorphism**: you can request data at the root type and receive actual subclass instances.
 
-### 8.1. Tìm theo kiểu gốc Publication
+### 8.1. Finding by root type Publication
 
 ```java
 List<Publication> publications = entityManager.createQuery(
@@ -632,7 +632,7 @@ List<Publication> publications = entityManager.createQuery(
     .getResultList();
 ```
 
-Danh sách có thể chứa cả `Book` và `Magazine`:
+The list can contain both `Book` and `Magazine`:
 
 ```java
 for (Publication publication : publications) {
@@ -642,19 +642,19 @@ for (Publication publication : publications) {
         System.out.println("ISBN: " + book.getIsbn());
     } else if (publication instanceof Magazine magazine) {
         System.out.println(
-            "Số phát hành: " + magazine.getIssueNumber()
+            "Issue number: " + magazine.getIssueNumber()
         );
     }
 }
 ```
 
-Cú pháp pattern matching `instanceof` ở ví dụ yêu cầu phiên bản Java có hỗ trợ. Nếu dự án dùng Java cũ hơn, có thể dùng `instanceof` và ép kiểu truyền thống.
+Pattern matching `instanceof` in the example requires a Java version that supports it. If the project uses older Java, you can use traditional `instanceof` and casting.
 
-Provider phải tìm cách xác định **loại entity thực tế** của từng hàng, thường nhờ discriminator (nếu có) hoặc việc kết hợp dữ liệu các bảng subclass. Vì vậy, truy vấn root có thể tốn chi phí hơn một câu `SELECT` từ bảng `publications` đơn lẻ.
+The provider must determine the **actual entity type** of each row, typically via a discriminator (if present) or combining data from subclass tables. Consequently, root queries can cost more than a simple `SELECT` from a single `publications` table.
 
-### 8.2. SQL JOIN minh họa
+### 8.2. Illustrative SQL JOIN
 
-Một cách SQL có thể biểu diễn truy vấn trên root:
+One way SQL can represent a query on the root:
 
 ```sql
 SELECT
@@ -674,15 +674,15 @@ LEFT JOIN magazines m
 ORDER BY p.title;
 ```
 
-Nhờ `LEFT JOIN`, một hàng `Publication` thuộc `Book` vẫn xuất hiện dù không có hàng `Magazine` cùng ID, và ngược lại.
+Thanks to `LEFT JOIN`, a `Publication` row belonging to `Book` still appears even without a `Magazine` row sharing the same ID, and vice versa.
 
-**Đây là SQL để giải thích nguyên lý, không phải SQL JPA provider bắt buộc phải phát ra.** Provider có thể dùng discriminator, một số truy vấn bổ sung, tối ưu theo subtype, cache, kế hoạch fetch hay cú pháp dialect khác.
+**This is SQL to explain the principle, not SQL the JPA provider is mandated to emit.** Providers may use discriminators, supplemental queries, subtype optimizations, caches, fetch plans, or different dialect syntax.
 
-Đặc biệt khi hệ phân cấp có **nhiều subclass**, truy vấn đa hình từ root có thể phải kết hợp nhiều bảng hoặc nhiều nguồn dữ liệu; điều đó cần được xét khi thiết kế chức năng đọc số lượng lớn.
+Especially when a hierarchy has **many subtypes**, polymorphic queries from the root may have to combine many tables or data sources; this must be considered when designing high-volume read features.
 
-### 8.3. Truy vấn trực tiếp Book
+### 8.3. Querying Book directly
 
-Nếu ứng dụng chỉ cần sách, nên truy vấn trực tiếp subtype:
+If the application only needs books, query the subtype directly:
 
 ```java
 List<Book> books = entityManager.createQuery(
@@ -693,7 +693,7 @@ List<Book> books = entityManager.createQuery(
     .getResultList();
 ```
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ```sql
 SELECT
@@ -709,13 +709,13 @@ JOIN publications p
 WHERE b.page_count >= ?;
 ```
 
-Truy vấn subtype vẫn cần dữ liệu bảng gốc cho các thuộc tính chung nhưng có thể tránh xử lý những bảng subclass không liên quan.
+Subtype queries still need root table data for shared attributes, yet can avoid touching unrelated subclass tables.
 
-### 8.4. TYPE và TREAT trong JPQL
+### 8.4. TYPE and TREAT in JPQL
 
-JPA hỗ trợ các biểu thức liên quan đến polymorphic type.
+JPA supports expressions related to polymorphic types.
 
-Dùng `TYPE` để chọn một loại entity:
+Use `TYPE` to select one entity type:
 
 ```java
 List<Publication> onlyBooks = entityManager.createQuery(
@@ -725,9 +725,9 @@ List<Publication> onlyBooks = entityManager.createQuery(
     .getResultList();
 ```
 
-`Book` ở đây là tên entity trong JPQL theo mapping JPA, không phải chuỗi SQL literal hay tên bảng `books`. Trong ứng dụng có khai báo `@Entity(name = "...")`, tên entity JPQL phải dùng tên đã cấu hình.
+`Book` here is the entity name in JPQL per the JPA mapping, not a SQL string literal or the `books` table name. In applications declaring `@Entity(name = "...")`, the JPQL entity name must use the configured name.
 
-Dùng `TREAT` để truy cập field chỉ tồn tại trên subclass:
+Use `TREAT` to access fields existing only on a subclass:
 
 ```java
 List<Publication> matches = entityManager.createQuery(
@@ -739,7 +739,7 @@ List<Publication> matches = entityManager.createQuery(
     .getResultList();
 ```
 
-`TREAT` cho phép diễn đạt thao tác chuyển kiểu trong JPQL khi đang truy vấn qua root. Nếu use case chỉ làm việc với `Book`, truy vấn trực tiếp `Book` thường dễ đọc hơn:
+`TREAT` allows expressing a type cast in JPQL while querying through the root. If the use case only works with `Book`, querying `Book` directly is usually easier to read:
 
 ```java
 Book match = entityManager.createQuery(
@@ -752,13 +752,13 @@ Book match = entityManager.createQuery(
     .orElse(null);
 ```
 
-Nếu ISBN cần duy nhất, đặt constraint `UNIQUE` ở bảng `books` và xử lý trường hợp không tìm thấy rõ ràng. Không nên dựa vào `findFirst()` để che dữ liệu trùng khi schema đáng lẽ chỉ cho một kết quả.
+If ISBN must be unique, place a `UNIQUE` constraint on the `books` table and handle the not-found case explicitly. Do not rely on `findFirst()` to mask duplicate data when the schema should only allow one result.
 
-## 9. Discriminator trong chiến lược JOINED
+## 9. Discriminator in the JOINED strategy
 
-**Discriminator** là một giá trị dùng để chỉ ra subtype của một hàng gốc, ví dụ `"BOOK"` hoặc `"MAGAZINE"`. Trong chiến lược `SINGLE_TABLE`, discriminator thường đặc biệt quan trọng vì mọi subtype dùng chung một bảng. Với `JOINED`, một số provider có thể nhận diện subtype từ các bảng subclass nên **không nhất thiết phải có cột discriminator tường minh**.
+A **discriminator** is a value used to indicate the subtype of a root row, such as `"BOOK"` or `"MAGAZINE"`. In the `SINGLE_TABLE` strategy, the discriminator is especially critical because all subtypes share one table. With `JOINED`, some providers can infer the subtype from the subclass tables, so **an explicit discriminator column is not always required**.
 
-Nếu muốn khai báo một discriminator có chủ đích, có thể cấu hình thêm:
+If you want to declare a discriminator intentionally, you can additionally configure:
 
 ```java
 @Entity
@@ -770,11 +770,11 @@ Nếu muốn khai báo một discriminator có chủ đích, có thể cấu hì
     length = 20
 )
 public abstract class Publication {
-    // @Id, các thuộc tính chung...
+    // @Id, shared attributes...
 }
 ```
 
-Các subclass:
+Subclasses:
 
 ```java
 @Entity
@@ -792,20 +792,20 @@ public class Magazine extends Publication {
 }
 ```
 
-Các ví dụ này **minh họa annotation bổ sung** cho mô hình ở trên, không phải khai báo thêm các lớp trùng tên trong cùng dự án. Khi chọn discriminator, schema bảng gốc cần có cột `publication_type` phù hợp và dữ liệu legacy cần được xử lý.
+These examples **illustrate supplementary annotations** for the model above, not declaring duplicate classes with the same names in the same project. When choosing a discriminator, the root table schema needs an appropriate `publication_type` column and legacy data must be handled.
 
-Một số điểm cần hiểu:
+Points to understand:
 
-- `@DiscriminatorColumn` khai báo cột nhận diện subtype; nó **không thay thế** khóa chính/khóa ngoại nối bảng trong JOINED.
-- `@DiscriminatorValue` xác định giá trị dùng cho một subclass nếu có cơ chế discriminator tương ứng.
-- Tác dụng cụ thể của discriminator đối với chiến lược JOINED, nhất là khi không khai báo rõ, có thể chịu ảnh hưởng provider và phiên bản; cần quan sát schema/SQL thực tế.
-- Discriminator không tự động tạo ràng buộc xuyên bảng bảo đảm rằng một `publication_type = 'BOOK'` luôn có đúng một hàng trong `books` và không có hàng trong `magazines`. Nếu cần bảo đảm tuyệt đối khi có writer ngoài JPA, phải thiết kế constraint/trigger và quy trình ghi tương ứng.
+- `@DiscriminatorColumn` declares the subtype-identifying column; it **does not replace** the primary/foreign key joining tables in JOINED.
+- `@DiscriminatorValue` defines the value used for a subclass if a corresponding discriminator mechanism exists.
+- The exact effect of discriminators in the JOINED strategy, especially when not explicitly declared, can depend on the provider and version; inspect the actual schema/SQL.
+- A discriminator does not automatically create a cross-table constraint guaranteeing that `publication_type = 'BOOK'` always has exactly one row in `books` and no row in `magazines`. If absolute guarantees are required with external non-JPA writers, design corresponding constraints/triggers and write procedures.
 
-**Không nên coi discriminator là cách đổi từ JOINED về SINGLE_TABLE.** Dù có discriminator, dữ liệu riêng của `Book` vẫn nằm trong `books` và dữ liệu riêng của `Magazine` vẫn nằm trong `magazines`.
+**Do not treat a discriminator as a way to switch from JOINED back to SINGLE_TABLE.** Even with a discriminator, `Book`-specific data still resides in `books` and `Magazine`-specific data still resides in `magazines`.
 
-## 10. Thêm nhiều tầng kế thừa
+## 10. Adding multiple inheritance levels
 
-JOINED không chỉ giới hạn một lớp cha và hai subclass trực tiếp. Một hệ phân cấp có thể có nhiều tầng:
+JOINED is not limited to one parent class and two direct subclasses. A hierarchy can have multiple levels:
 
 ```text
              Publication
@@ -815,13 +815,13 @@ JOINED không chỉ giới hạn một lớp cha và hai subclass trực tiếp.
                  Book
 ```
 
-Ví dụ:
+Example:
 
 - `Publication`: `id`, `title`.
 - `PrintedPublication`: `printEdition`.
 - `Book`: `isbn`.
 
-Nếu **cả ba đều là `@Entity` trong một hệ JOINED**, mô hình bảng thường tương ứng:
+If **all three are `@Entity` in a JOINED system**, the table model normally corresponds to:
 
 ```text
 publications
@@ -837,9 +837,9 @@ books
     isbn
 ```
 
-Một `Book` khi đó có dữ liệu trải trên **ba bảng**. Để dựng Book đầy đủ, provider cần phối hợp những bảng tương ứng trong hệ phân cấp.
+A `Book` then has data spread across **three tables**. To instantiate a full Book, the provider needs to coordinate the corresponding tables in the hierarchy.
 
-Một đoạn khai báo lớp trung gian:
+Intermediate class declaration snippet:
 
 ```java
 @Entity
@@ -861,29 +861,29 @@ public abstract class PrintedPublication extends Publication {
 }
 ```
 
-Nếu `Book` kế thừa từ `PrintedPublication` thay vì trực tiếp từ `Publication`, schema và constructor của `Book` phải được điều chỉnh tương ứng. Đây là **một biến thể riêng**, không sử dụng đồng thời với các class `Book extends Publication` ở ví dụ trước.
+If `Book` extends `PrintedPublication` instead of `Publication` directly, `Book`'s schema and constructors must be adjusted accordingly. This is **a separate variant**, not used simultaneously with the `Book extends Publication` classes from the previous example.
 
-### 10.1. Một lớp trung gian @MappedSuperclass thì khác
+### 10.1. An intermediate @MappedSuperclass is different
 
-Nếu `PrintedPublication` là `@MappedSuperclass` thay vì `@Entity`, nó không có bảng riêng. Những thuộc tính được khai báo ở mapped superclass sẽ được ánh xạ vào các bảng entity phù hợp trong hệ phân cấp. Vì vậy, đổi một lớp từ `@Entity` sang `@MappedSuperclass` có thể **thay đổi số bảng và nơi chứa cột**, chứ không chỉ đổi một annotation về mặt Java.
+If `PrintedPublication` is `@MappedSuperclass` instead of `@Entity`, it has no table of its own. Attributes declared in the mapped superclass are mapped into the appropriate entity tables in the hierarchy. Thus, changing a class from `@Entity` to `@MappedSuperclass` can **change the number of tables and where columns reside**, not just swap a Java annotation.
 
-### 10.2. Chiều sâu của cây kế thừa ảnh hưởng SQL
+### 10.2. Depth of the inheritance tree affects SQL
 
-Trong một chuỗi kế thừa JOINED sâu:
+In a deep JOINED inheritance chain:
 
 ```text
 Root -> Level1 -> Level2 -> ConcreteLeaf
 ```
 
-entity ở tầng cuối có thể cần dữ liệu từ nhiều bảng liên tiếp. Nếu hệ phân cấp sâu và có nhiều nhánh, các truy vấn đa hình hoặc cập nhật có thể phức tạp hơn.
+the entity at the bottom tier may need data from multiple consecutive tables. If the hierarchy is deep and has many branches, polymorphic queries or updates can become more complex.
 
-Vì thế không nên dùng kế thừa nhiều tầng chỉ để tái sử dụng vài field chung. Với các giá trị chia sẻ không cần identity polymorphic, cân nhắc `@Embeddable` hoặc `@MappedSuperclass` nếu phù hợp domain.
+Therefore, do not use multi-level inheritance just to reuse a few common fields. For shared values that do not need polymorphic identity, consider `@Embeddable` or `@MappedSuperclass` if it fits the domain.
 
-## 11. Quan hệ tới kiểu gốc và truy vấn đa hình
+## 11. Relationships to the root type and polymorphic queries
 
-Một entity khác có thể giữ liên kết đến `Publication` thay vì một subclass cụ thể.
+Another entity can hold a link to `Publication` instead of a specific subclass.
 
-Ví dụ bảng `reading_list_items` lưu danh sách ấn phẩm mà người dùng muốn đọc:
+For example, a `reading_list_items` table stores publications users want to read:
 
 ```sql
 CREATE TABLE reading_list_items (
@@ -927,21 +927,21 @@ public class ReadingListItem {
 }
 ```
 
-Khóa ngoại `reading_list_items.publication_id` tham chiếu **bảng gốc `publications`**. Định danh này có thể thuộc một `Book` hoặc `Magazine`.
+The foreign key `reading_list_items.publication_id` references the **root table `publications`**. This identifier can belong to a `Book` or a `Magazine`.
 
-Khi truy cập:
+When accessing:
 
 ```java
 Publication publication = item.getPublication();
 ```
 
-provider cần biểu diễn association theo kiểu khai báo `Publication`, đồng thời nhận diện subtype thực tế khi cần. Với một mapping LAZY, việc nhận diện subclass hoặc lấy dữ liệu lớp con có thể đòi hỏi truy vấn bổ sung tùy provider, proxy và cách thực thi.
+the provider needs to represent the association with declared type `Publication` while recognizing the actual subtype when needed. With a LAZY mapping, resolving the subclass or fetching subclass data may require extra queries depending on the provider, proxies, and execution mode.
 
-Trong mô hình này, `ReadingListItem` không cần hai cột foreign key riêng `book_id` và `magazine_id`. Một khóa ngoại đến bảng gốc hỗ trợ **quan hệ đa hình đến toàn bộ hệ phân cấp**.
+In this model, `ReadingListItem` does not need two separate foreign key columns `book_id` and `magazine_id`. One foreign key to the root table supports **polymorphic relationships to the entire hierarchy**.
 
-### 11.1. Nếu quan hệ chỉ chấp nhận Book?
+### 11.1. What if the relationship only accepts Book?
 
-Nếu một association chỉ hợp lệ với sách, trường có thể được khai báo:
+If an association is only valid for books, the field can be declared:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -949,35 +949,35 @@ Nếu một association chỉ hợp lệ với sách, trường có thể đư�
 private Book book;
 ```
 
-Cột khóa ngoại cần được thiết kế phù hợp với **bảng/khóa của Book** theo mapping JOINED. Tùy mô hình, có thể tham chiếu `books.publication_id` thay vì chỉ dựa vào bảng gốc để bảo vệ điều kiện “đây thực sự là Book” ở tầng database.
+The foreign key column should be designed to match **`Book`'s table/key** under the JOINED mapping. Depending on the model, it can reference `books.publication_id` rather than relying solely on the root table, enforcing "this is actually a Book" at the database layer.
 
-Nhưng không nên tự suy diễn tên cột và target constraint trong mọi schema; phải kiểm tra DDL JPA/provider và tạo migration nhất quán.
+However, do not guess column names and target constraints across every schema; check the JPA/provider DDL and write consistent migrations.
 
-### 11.2. Cascade không phụ thuộc chiến lược inheritance
+### 11.2. Cascade does not depend on the inheritance strategy
 
-Nếu `ReadingListItem` có quan hệ đến `Publication`, việc có `JOINED` **không tự bật cascade PERSIST/MERGE/REMOVE**. Cascade là một lựa chọn trên association, khác với chiến lược lưu các bảng của một entity.
+If `ReadingListItem` has a relationship to `Publication`, using `JOINED` **does not automatically enable cascade PERSIST/MERGE/REMOVE**. Cascade is an option on the association, distinct from the strategy for storing tables of an entity.
 
-Ví dụ:
+For example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Publication publication;
 ```
 
-mặc định không cascade thao tác. Xóa một mục danh sách đọc thông thường **không được xóa luôn Book hoặc Magazine** được nhiều người dùng tham chiếu. Không nên đặt `CascadeType.REMOVE` chỉ vì nghĩ hàng `books` phụ thuộc hàng `publications` theo JOINED: đó là quan hệ giữa **các bảng lưu cùng một entity**, không phải quan hệ sở hữu giữa hai entity nghiệp vụ tách biệt.
+does not cascade operations by default. Deleting a reading list item normally **must not delete the Book or Magazine** referenced by many users. Do not set `CascadeType.REMOVE` just because you think the `books` row depends on the `publications` row under JOINED: that is a relationship between **tables storing the same entity**, not an ownership relationship between two separate business entities.
 
-## 12. UPDATE và DELETE trong JOINED
+## 12. UPDATE and DELETE in JOINED
 
-### 12.1. Cập nhật thuộc tính chung
+### 12.1. Updating shared attributes
 
-Giả sử:
+Suppose:
 
 ```java
 Book book = entityManager.find(Book.class, bookId);
-book.rename("Java nâng cao - tái bản");
+book.rename("Advanced Java - Revised");
 ```
 
-`title` là thuộc tính khai báo ở `Publication` và ánh xạ vào bảng `publications`. Khi flush, provider có thể tạo câu lệnh tương tự:
+`title` is declared on `Publication` and mapped to the `publications` table. At flush, the provider may generate a statement similar to:
 
 ```sql
 UPDATE publications
@@ -987,18 +987,18 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Chi tiết optimistic locking phụ thuộc provider, nhưng **trường title không nằm trong bảng `books`**.
+Optimistic locking details depend on the provider, yet **the title field does not live in the `books` table**.
 
-### 12.2. Cập nhật thuộc tính riêng
+### 12.2. Updating subtype-specific attributes
 
 ```java
 Book book = entityManager.find(Book.class, bookId);
 book.changePageCount(450);
 ```
 
-`pageCount` nằm trong bảng `books`. Provider cần đồng bộ cột `books.page_count`, đồng thời xử lý version theo mô hình optimistic locking đang được áp dụng.
+`pageCount` lives in the `books` table. The provider must synchronize the `books.page_count` column while handling version according to the active optimistic locking model.
 
-SQL có thể có dạng:
+SQL might take the form:
 
 ```sql
 UPDATE books
@@ -1006,16 +1006,16 @@ SET page_count = ?
 WHERE publication_id = ?;
 ```
 
-Với `@Version` đặt ở root, provider có thể cần thêm thao tác đối với bảng gốc để kiểm tra/tăng version; không nên mặc định rằng một thay đổi chỉ ở subtype luôn tạo đúng **một** câu SQL UPDATE.
+With `@Version` placed on the root, the provider may need an extra operation against the root table to check/increment version; do not assume changing only a subtype field always produces strictly **one** SQL UPDATE statement.
 
-### 12.3. Xóa một Book
+### 12.3. Deleting a Book
 
 ```java
 Book book = entityManager.find(Book.class, bookId);
 entityManager.remove(book);
 ```
 
-JPA phải loại bỏ trạng thái entity khỏi **các bảng** tương ứng. Một luồng SQL có thể là:
+JPA must remove the entity state from **the corresponding tables**. One possible SQL flow:
 
 ```sql
 DELETE FROM books
@@ -1025,19 +1025,19 @@ DELETE FROM publications
 WHERE id = ?;
 ```
 
-Thứ tự và số lệnh thực tế phụ thuộc schema, foreign key, provider và giao dịch. Nếu database có `ON DELETE CASCADE`, hành vi thực thi SQL có thể khác, nhưng phải giữ persistence context và cache nhất quán.
+Actual order and statement count depend on the schema, foreign keys, provider, and transaction. If the database has `ON DELETE CASCADE`, SQL execution behavior may differ, yet the persistence context and cache must remain consistent.
 
-**Không xóa riêng hàng `books` rồi giữ `publications` lại** nếu mục tiêu là xóa entity Book hoàn toàn. Hai hàng cùng cấu thành một entity.
+**Do not delete only the `books` row while leaving `publications` behind** if the goal is to delete the Book entity completely. Both rows together constitute one entity.
 
-### 12.4. Quan hệ và vòng đời không giống nhau
+### 12.4. Relationships and lifecycles are not the same
 
-Trong `JOINED`, việc tồn tại hai bảng không có nghĩa có hai entity để áp dụng `CascadeType.REMOVE`. `Book` và phần `Publication` inherited là **một entity**, nên thao tác remove Book xử lý các bảng của nó theo inheritance mapping.
+In `JOINED`, having two tables does not mean there are two entities to apply `CascadeType.REMOVE` to. `Book` and its inherited `Publication` part are **one entity**, so removing Book handles its tables according to the inheritance mapping.
 
-Ngược lại, nếu `Book` có `@OneToMany List<Review>`, các `Review` là entity khác; xóa review theo Book cần cascade/orphanRemoval hoặc nghiệp vụ riêng.
+Conversely, if `Book` has `@OneToMany List<Review>`, the `Review`s are separate entities; deleting reviews along with Book requires cascade/orphanRemoval or explicit business logic.
 
-## 13. Optimistic locking và @Version trong hệ JOINED
+## 13. Optimistic locking and @Version in a JOINED system
 
-Khi nhiều giao dịch cùng sửa một entity, `@Version` có thể phát hiện cập nhật dựa trên trạng thái cũ:
+When multiple transactions modify the same entity concurrently, `@Version` can detect updates based on stale state:
 
 ```java
 @Version
@@ -1045,46 +1045,46 @@ Khi nhiều giao dịch cùng sửa một entity, `@Version` có thể phát hi�
 private Long version;
 ```
 
-Đặt version trong `Publication` giúp cả `Book` và `Magazine` thừa hưởng cơ chế định phiên bản.
+Placing version in `Publication` lets both `Book` and `Magazine` inherit versioning.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```text
 Transaction A                       Transaction B
     |                                   |
-Đọc Book#101, version=0             Đọc Book#101, version=0
+Read Book#101, version=0            Read Book#101, version=0
     |                                   |
-Đổi title                           Đổi pageCount
+Change title                        Change pageCount
     |                                   |
-Commit thành công                   Commit trên version cũ
-version -> 1                        -> Có thể bị optimistic locking conflict
+Commit succeeds                     Commit on stale version
+version -> 1                        -> May encounter optimistic locking conflict
 ```
 
-Vì cùng một `Book` là entity có ID 101 và version chung trong mô hình JPA, thay đổi trường gốc và trường subclass đều liên quan đến trạng thái của **cùng entity**.
+Because the same `Book` is an entity with ID 101 and a shared version in the JPA model, changes to root fields and subclass fields both affect the state of **the same entity**.
 
-Provider có thể dùng một hoặc nhiều câu SQL để kiểm tra và tăng version; API thường thông báo xung đột bằng `OptimisticLockException` hoặc ngoại lệ transaction tương ứng. Các chi tiết SQL không nên được hardcode thành giả định nghiệp vụ.
+The provider may use one or more SQL statements to check and increment the version; the API normally reports conflicts via `OptimisticLockException` or a corresponding transaction exception. SQL details should not be hardcoded into business assumptions.
 
-**Không khai báo một `@Version` độc lập ở mỗi subclass** như thể mỗi bảng có cơ chế version tách biệt cho cùng một entity. Khi dùng version mapping, nên tổ chức một cách nhất quán cho hệ phân cấp, thường là tại root.
+**Do not declare an independent `@Version` on each subclass** as if each table had a separate versioning mechanism for the same entity. When using version mapping, organize it consistently for the hierarchy, typically at the root.
 
-Nếu nghiệp vụ có nhiều giao dịch cùng sửa những bản ghi liên quan, ví dụ một `ReadingListItem` và `Book`, version của `Book` **không tự giải quyết tất cả concurrency bên ngoài entity đó**. Cần xét transaction và locking theo phạm vi invariant thực tế.
+If the business has multiple transactions editing related records concurrently, such as a `ReadingListItem` and a `Book`, `Book`'s version **does not automatically solve all concurrency outside that entity**. Consider transactions and locking across the actual scope of the invariants.
 
-## 14. JOINED và hiệu năng truy vấn
+## 14. JOINED and query performance
 
-JOINED có ưu điểm chuẩn hóa dữ liệu, nhưng chi phí truy vấn đáng chú ý ở ba trường hợp.
+JOINED has the advantage of data normalization, yet query costs are notable in three cases.
 
-### 14.1. Truy vấn một subclass cần dữ liệu từ nhiều bảng
+### 14.1. Querying one subtype requires data from multiple tables
 
-Để tạo đối tượng `Book` với cả `title` và `isbn`, provider thường phải kết hợp `publications` và `books`. Database cần xử lý join trên các khóa.
+To construct a `Book` object with both `title` and `isbn`, the provider normally must combine `publications` and `books`. The database needs to process joins on the keys.
 
-Vì hai bên nối theo PK/FK đã có index/constraint phù hợp, việc join một cuốn sách theo ID thường khá tự nhiên đối với optimizer. Tuy nhiên, chi phí thực tế còn phụ thuộc kích thước bảng, chỉ số, số subtype, tải hệ thống và kế hoạch thực thi.
+Because both sides join on PK/FK that already have appropriate indexes/constraints, joining a single book by ID is usually quite natural for the optimizer. However, actual cost still depends on table size, indexes, number of subtypes, system load, and execution plans.
 
-### 14.2. Truy vấn từ root có thể liên quan nhiều subclass
+### 14.2. Querying from the root can involve many subclasses
 
-`SELECT p FROM Publication p` là truy vấn đa hình. Nếu hệ có 20 subtype, provider có thể cần tạo một kế hoạch đọc phức tạp hơn so với chỉ lấy một bảng đơn.
+`SELECT p FROM Publication p` is a polymorphic query. If the system has 20 subtypes, the provider may need to generate a more complex read plan than reading a single table.
 
-Nếu màn hình chỉ cần `title` và `publisher` của 1.000 ấn phẩm, việc tải **toàn bộ entity** có thể khiến provider xử lý cả thông tin nhận diện subtype và các trường không cần hiển thị. Trong một số use case, **projection** chỉ lấy dữ liệu cần thiết có thể hiệu quả hơn.
+If a screen only needs `title` and `publisher` of 1,000 publications, loading **full entities** can force the provider to process subtype identification and unneeded fields. In some use cases, a **projection** fetching only needed data can be more efficient.
 
-Ví dụ JPQL scalar projection:
+Example JPQL scalar projection:
 
 ```java
 List<Object[]> rows = entityManager.createQuery(
@@ -1100,92 +1100,92 @@ for (Object[] row : rows) {
 }
 ```
 
-Đây chỉ là ví dụ truy vấn dữ liệu tối thiểu, không phải cam kết rằng provider chắc chắn không tham chiếu bảng subclass trong mọi kế hoạch SQL.
+This is just a minimal data query example, not a guarantee that the provider will never touch subclass tables in every SQL plan.
 
-Với Java hiện đại, có thể dùng DTO projection để tránh `Object[]` ở tầng ứng dụng nếu cần API type-safe hơn.
+With modern Java, you can use DTO projections to avoid `Object[]` at the application layer when a more type-safe API is needed.
 
-### 14.3. Truy vấn kết hợp quan hệ có thể phức tạp thêm
+### 14.3. Queries combining relationships can add complexity
 
-Nếu `Book` còn có `@OneToMany List<Review>`, một truy vấn lấy cả Book, Publication fields và reviews có thể kết hợp:
+If `Book` also has `@OneToMany List<Review>`, a query fetching Book, Publication fields, and reviews may combine:
 
-- JOIN bảng root.
-- JOIN bảng subclass.
-- JOIN bảng quan hệ review hoặc các truy vấn bổ sung để tải collection.
+- JOINing the root table.
+- JOINing the subclass table.
+- JOINing the review relationship table or running extra queries to load the collection.
 
-Vấn đề **N+1**, eager fetching, fetch join và phân trang vẫn tồn tại như với entity bình thường; JOINED có thể làm kế hoạch truy vấn có thêm các bảng kế thừa.
+Issues like **N+1**, eager fetching, fetch joins, and pagination still exist just as with ordinary entities; JOINED can add inheritance tables to the query plan.
 
-Không nên mặc định bật `FetchType.EAGER` cho mọi association chỉ vì muốn giảm số lần JOIN ở inheritance. **Inheritance JOIN** và **association fetching** là hai khía cạnh khác nhau.
+Do not enable `FetchType.EAGER` by default on every association just to reduce JOINs from inheritance. **Inheritance JOINs** and **association fetching** are two separate concerns.
 
-### 14.4. INSERT, UPDATE và DELETE cũng có chi phí nhiều bảng
+### 14.4. INSERT, UPDATE, and DELETE also carry multi-table costs
 
-Một Book mới thường cần ít nhất:
+A new Book usually requires at least:
 
-1. Ghi hàng gốc.
-2. Ghi hàng subclass.
+1. Writing the root row.
+2. Writing the subclass row.
 
-Xóa Book cũng cần xử lý cả hai bảng, còn cập nhật thuộc tính chung/riêng có thể ảnh hưởng một hoặc nhiều bảng tùy version và provider.
+Deleting a Book also touches both tables, while updating shared/subtype fields can touch one or more tables depending on versioning and the provider.
 
-Với một hệ thống ghi rất nhiều entity mỗi giây, số lượng bảng phải thao tác có thể là yếu tố quan trọng. Chiến lược sinh khóa cũng ảnh hưởng batching: `GenerationType.IDENTITY` có thể đòi hỏi lấy ID từ INSERT bảng gốc, trong khi `SEQUENCE` có thể cho phép cấp ID trước để tối ưu một số thao tác, tùy DBMS và provider.
+In a system writing very many entities per second, the number of tables touched can be an important factor. Key generation strategy also impacts batching: `GenerationType.IDENTITY` may require fetching the ID from the root INSERT, whereas `SEQUENCE` may allow pre-allocating IDs to optimize certain operations, depending on the DBMS and provider.
 
-**Không nên kết luận JOINED luôn chậm**. Khi dữ liệu có nhiều field chỉ thuộc một số subtype, việc tách bảng cũng có thể giảm số cột không liên quan và cho phép index/ràng buộc riêng hiệu quả. Quyết định nên dựa vào workload thực tế và quan sát SQL/kế hoạch truy vấn.
+**Do not conclude JOINED is always slow.** When data has many fields belonging only to certain subtypes, separating tables can also reduce irrelevant columns and allow effective per-table indexes and constraints. Decisions should rest on actual workloads and inspecting SQL/query plans.
 
-## 15. Index và constraint trong JOINED
+## 15. Indexes and constraints in JOINED
 
-Các constraint quan trọng:
+Important constraints:
 
 - `PRIMARY KEY(publications.id)`.
-- `PRIMARY KEY(books.publication_id)`, đồng thời là FK tới root.
-- `PRIMARY KEY(magazines.publication_id)`, đồng thời là FK tới root.
-- `NOT NULL` cho field bắt buộc của từng subtype.
-- `UNIQUE` trên các giá trị cần duy nhất theo domain.
+- `PRIMARY KEY(books.publication_id)`, simultaneously a FK to the root.
+- `PRIMARY KEY(magazines.publication_id)`, simultaneously a FK to the root.
+- `NOT NULL` for required fields of each subtype.
+- `UNIQUE` on values required to be unique per the domain.
 
-Ví dụ ISBN duy nhất giữa các sách:
+Example unique ISBN among books:
 
 ```sql
 ALTER TABLE books
 ADD CONSTRAINT uq_books_isbn UNIQUE (isbn);
 ```
 
-Chỉ mục phục vụ truy vấn thường xuyên theo ISBN có thể được database tạo qua unique constraint. Với tìm tạp chí theo số phát hành và ngày:
+An index serving frequent queries by ISBN can be created by the database via the unique constraint. For finding magazines by issue number and date:
 
 ```sql
 CREATE INDEX idx_magazines_issue
 ON magazines(issue_number, issue_date);
 ```
 
-Không nên thêm index tràn lan: chi phí ghi và dung lượng lưu trữ cũng tăng theo số index.
+Do not add indexes indiscriminately: write costs and storage space also grow with the number of indexes.
 
-### 15.1. Unique trên thuộc tính chung
+### 15.1. Unique on a shared attribute
 
-Nếu `Publication` có một mã dùng chung cho mọi loại ấn phẩm, ví dụ `globalCode`, lưu thuộc tính này ở bảng root giúp đặt `UNIQUE` **trên một bảng**, áp dụng cho cả Book lẫn Magazine.
+If `Publication` has a code shared across all publication types, such as `globalCode`, storing this attribute in the root table lets you place `UNIQUE` **on one table**, applying to both Book and Magazine.
 
-Nếu mỗi subclass giữ mã ở bảng riêng, một unique constraint trong `books` không bảo vệ dữ liệu `magazines`. Đây là quyết định đặt trường chung/riêng cần cân nhắc ngay từ mô hình domain.
+If each subclass keeps the code in its own table, a unique constraint in `books` does not protect `magazines` data. Deciding where shared vs. subtype fields belong must be considered from the domain model onward.
 
-### 15.2. Constraint xuyên subtype không tự có
+### 15.2. Cross-subtype constraints do not exist automatically
 
-Giả sử mỗi `Book` chỉ được tồn tại một hàng subclass, PK đã đáp ứng. Nhưng ràng buộc “một root ID chỉ thuộc đúng một trong hai bảng books hoặc magazines” **không được FK/PK đơn giản tự thực hiện**.
+Assuming each `Book` has at most one subclass row, PK already enforces that. However, the constraint "one root ID belongs to strictly one of the two tables `books` or `magazines`" **is not automatically enforced by simple FKs/PKs**.
 
-Nếu dữ liệu chỉ được ghi qua JPA provider và không có lỗi mapping, provider xử lý loại entity theo runtime class. Nếu có những writer SQL khác, nên có quy tắc và kiểm soát thích hợp để tránh:
+If data is only written through the JPA provider without mapping bugs, the provider handles entity types by runtime class. If there are other SQL writers, you should have proper rules and controls to prevent:
 
 ```text
 publications.id = 101
 books.publication_id = 101
-magazines.publication_id = 101   <-- cùng root ID xuất hiện ở hai loại
+magazines.publication_id = 101   <-- same root ID appears in two types
 ```
 
-Không được coi một ràng buộc `CHECK(publication_type IN (...))` trên bảng gốc là đủ để ngăn dữ liệu bất nhất giữa hai bảng con; đó là kiểm tra giá trị trong một bảng, chưa bảo vệ toàn bộ quan hệ xuyên bảng.
+Do not consider a `CHECK(publication_type IN (...))` constraint on the root table sufficient to prevent inconsistent data between two child tables; that only checks values within one table, without protecting the entire cross-table relationship.
 
-## 16. So sánh JOINED với SINGLE_TABLE và TABLE_PER_CLASS
+## 16. Comparing JOINED with SINGLE_TABLE and TABLE_PER_CLASS
 
-JPA có ba chiến lược entity inheritance thường gặp:
+JPA has three common entity inheritance strategies:
 
-| Chiến lược | Cách lưu các thuộc tính | Ưu điểm nổi bật | Hạn chế nổi bật |
+| Strategy | How attributes are stored | Key strengths | Key limitations |
 | --- | --- | --- | --- |
-| `SINGLE_TABLE` | Toàn bộ hệ phân cấp trong **một bảng**; cột chung và cột riêng nằm cạnh nhau. | Truy vấn đa hình có thể đơn giản, tránh JOIN giữa các bảng inheritance. | Nhiều cột không áp dụng cho subtype này phải để NULL; schema dễ rộng, constraint theo subtype phức tạp. |
-| **`JOINED`** | Bảng gốc chứa field chung; mỗi subclass có bảng riêng chứa field riêng; nối bằng PK/FK. | Tương đối chuẩn hóa, tránh lặp cột chung, dễ đặt `NOT NULL` cho field riêng. | Tải subclass và truy vấn đa hình thường phải phối hợp nhiều bảng; ghi/xóa có thể nhiều SQL. |
-| `TABLE_PER_CLASS` | Mỗi concrete entity có bảng chứa cả trường inherited và trường riêng. | Truy vấn concrete subtype có thể dùng bảng riêng, không cần inheritance join. | Các trường chung lặp ở nhiều bảng; truy vấn root có thể cần union; quản lý ID/schema phức tạp hơn. |
+| `SINGLE_TABLE` | Entire hierarchy in **one table**; shared and subtype columns sit side by side. | Polymorphic queries can be simple, avoiding JOINs across inheritance tables. | Many columns inapplicable to a subtype must allow NULL; schema gets wide, subtype constraints complex. |
+| **`JOINED`** | Root table holds shared fields; each subclass has its own table holding subtype fields; linked via PK/FK. | Relatively normalized, avoids repeating shared columns, easy to set `NOT NULL` for subtype fields. | Loading subtypes and polymorphic queries often coordinate multiple tables; writes/deletes may use multiple SQL statements. |
+| `TABLE_PER_CLASS` | Each concrete entity has a table containing both inherited and subtype fields. | Querying concrete subtypes can use a single table without inheritance joins. | Shared fields repeat across tables; root queries may need union; ID/schema management is more complex. |
 
-Ví dụ với `Publication`, `Book`, `Magazine`:
+Example with `Publication`, `Book`, `Magazine`:
 
 **SINGLE_TABLE:**
 
@@ -1211,32 +1211,32 @@ books(id, title, publisher, isbn, page_count)
 magazines(id, title, publisher, issue_number, issue_date)
 ```
 
-Ba chiến lược hướng tới cùng một ý tưởng OO inheritance nhưng đánh đổi khác nhau về schema và SQL. Không có chiến lược nào luôn đúng trong mọi dự án.
+The three strategies target the same OO inheritance idea while trading off differently on schemas and SQL. No strategy is always right in every project.
 
-### 16.1. Khi JOINED thường phù hợp
+### 16.1. When JOINED usually fits
 
-JOINED đáng cân nhắc khi:
+JOINED is worth considering when:
 
-- Nhiều subclass **thực sự có quan hệ is-a** với root và cần truy vấn đa hình.
-- Các thuộc tính chung tương đối ổn định, có ý nghĩa giống nhau trên mọi subtype.
-- Mỗi subtype có nhiều trường riêng cần `NOT NULL` hoặc ràng buộc riêng.
-- Không muốn lặp lại toàn bộ field chung vào các bảng concrete subtype.
-- Database có khả năng xử lý JOIN tốt và workload chấp nhận số bảng liên quan.
+- Multiple subclasses **genuinely have an is-a relationship** with the root and need polymorphic queries.
+- Shared attributes are relatively stable and share the same meaning across all subtypes.
+- Each subtype has many subtype-specific fields needing `NOT NULL` or distinct constraints.
+- You do not want to repeat all shared fields across concrete subtype tables.
+- The database handles JOINs well and the workload accepts the number of tables involved.
 
-### 16.2. Khi nên cân nhắc cách khác
+### 16.2. When to consider alternatives
 
-Có thể không nên chọn JOINED khi:
+You may not want to choose JOINED when:
 
-- Cây kế thừa quá sâu, rất nhiều subtype và phần lớn truy vấn đọc từ root.
-- Workload chủ yếu là báo cáo lớn, yêu cầu SQL cực đơn giản và độ trễ rất thấp.
-- Các loại nghiệp vụ nhìn giống nhau nhưng **không có quan hệ is-a thực sự**, chỉ trùng vài field.
-- Dữ liệu một subtype được truy cập, phân quyền, nâng cấp schema và vận hành hoàn toàn độc lập với subtype khác.
+- The inheritance tree is overly deep with very many subtypes, and most queries read from the root.
+- The workload is mainly heavy reporting requiring ultra-simple SQL and very low latency.
+- Business types look similar yet **have no true is-a relationship**, merely overlapping a few fields.
+- A subtype's data is accessed, authorized, schema-upgraded, and operated completely independently from other subtypes.
 
-Trong trường hợp cuối, **composition** với `@Embeddable`, nhiều entity riêng biệt hoặc `@MappedSuperclass` có thể rõ ràng hơn inheritance.
+In the last case, **composition** with `@Embeddable`, separate entities, or `@MappedSuperclass` may be clearer than inheritance.
 
-## 17. JOINED và @SecondaryTable không phải một
+## 17. JOINED and @SecondaryTable are not the same
 
-JPA còn có `@SecondaryTable` để chia **một entity** thành nhiều bảng:
+JPA also has `@SecondaryTable` to split **one entity** across multiple tables:
 
 ```java
 @Entity
@@ -1251,33 +1251,33 @@ public class User {
 }
 ```
 
-Ở đây không có subclass `UserProfile extends User`. `User` là một entity được lưu trong hai bảng.
+Here there is no subclass `UserProfile extends User`. `User` is a single entity stored across two tables.
 
-So sánh:
+Comparison:
 
-- **`@SecondaryTable`**: chia **thuộc tính của cùng một lớp entity** qua nhiều bảng.
-- **`InheritanceType.JOINED`**: chia **thuộc tính chung và riêng của nhiều entity types trong hệ kế thừa** qua các bảng.
+- **`@SecondaryTable`**: splits **attributes of the same entity class** across multiple tables.
+- **`InheritanceType.JOINED`**: splits **shared and specific attributes of multiple entity types in an inheritance hierarchy** across tables.
 
-Cả hai có thể dùng PK join nhưng **lý do thiết kế khác nhau**. Không tạo hierarchy chỉ vì muốn tách một nhóm cột hiếm dùng sang bảng khác; có thể cân nhắc secondary table khi thích hợp.
+Both can use PK joins, yet their **design reasons differ**. Do not create a hierarchy just to move a group of rarely used columns to another table; consider a secondary table when appropriate.
 
-## 18. Quản lý schema và migration với JOINED
+## 18. Schema management and migrations with JOINED
 
-Trong dự án thực tế, schema thường được quản lý bằng Flyway, Liquibase hoặc quy trình migration thay vì dựa hoàn toàn vào tính năng tự tạo bảng của ORM.
+In real projects, schemas are usually managed using Flyway, Liquibase, or migration workflows instead of relying entirely on ORM auto-table creation.
 
-### 18.1. Tạo bảng gốc trước bảng con
+### 18.1. Create the root table before child tables
 
-Vì `books.publication_id` tham chiếu `publications.id`, khi tạo schema nên:
+Because `books.publication_id` references `publications.id`, when creating the schema you should:
 
-1. Tạo bảng gốc `publications`.
-2. Tạo bảng `books` với PK và FK tới bảng gốc.
-3. Tạo bảng `magazines` với PK và FK tới bảng gốc.
-4. Thêm unique constraint, index và dữ liệu tham chiếu phù hợp.
+1. Create the root table `publications`.
+2. Create `books` with PK and FK to the root table.
+3. Create `magazines` with PK and FK to the root table.
+4. Add unique constraints, indexes, and appropriate reference data.
 
-Khi xóa schema, thứ tự thường ngược lại nếu không dùng cơ chế cascade DDL thích hợp.
+When dropping schemas, the order is usually reversed unless appropriate cascade DDL mechanisms are used.
 
-### 18.2. Thêm một subclass mới
+### 18.2. Adding a new subclass
 
-Giả sử thêm `AudioBook extends Publication` với `durationMinutes`. Trong JOINED có thể cần:
+Suppose you add `AudioBook extends Publication` with `durationMinutes`. In JOINED you may need:
 
 ```sql
 CREATE TABLE audio_books (
@@ -1289,7 +1289,7 @@ CREATE TABLE audio_books (
 );
 ```
 
-Và class:
+And the class:
 
 ```java
 @Entity
@@ -1315,19 +1315,19 @@ public class AudioBook extends Publication {
 }
 ```
 
-Thêm subclass không nhất thiết bắt sửa tất cả cột của bảng gốc, trừ khi còn cần thay đổi discriminator, ràng buộc, index hoặc những field chung. Đây là một lợi ích của JOINED khi hệ phân cấp có subtype mới với trường riêng.
+Adding a subclass does not necessarily force modifying any columns on the root table, unless discriminators, constraints, indexes, or shared fields also need changes. This is a benefit of JOINED when a hierarchy gains new subtypes with their own fields.
 
-### 18.3. Di chuyển dữ liệu từ SINGLE_TABLE sang JOINED
+### 18.3. Migrating data from SINGLE_TABLE to JOINED
 
-Nếu trước đây mọi ấn phẩm nằm trong một bảng có discriminator và cột riêng, quá trình chuyển sang JOINED cần lập kế hoạch để **giữ nguyên khóa chính**:
+If all publications previously resided in one table with a discriminator and subtype columns, moving to JOINED requires planning to **preserve primary keys**:
 
 ```text
-Bảng cũ publications_all
+Old table publications_all
     id, kind, title, publisher, isbn, page_count,
     issue_number, issue_date
                        |
                        v
-Bảng mới publications
+New table publications
     id, title, publisher
                        |
                        +--> books(publication_id, isbn, page_count)
@@ -1335,33 +1335,33 @@ Bảng mới publications
                        +--> magazines(publication_id, issue_number, issue_date)
 ```
 
-Các bước thường gồm:
+Steps typically include:
 
-- Tạo bảng mới và ràng buộc PK/FK.
-- Sao chép các field chung vào bảng gốc.
-- Phân loại dữ liệu theo subtype để sao chép field riêng sang đúng bảng subclass.
-- Giữ ID nhất quán, cập nhật nguồn cấp ID nếu sử dụng sequence/identity.
-- Chuyển các khóa ngoại của entity khác sang tham chiếu đúng bảng gốc khi phù hợp.
-- Đồng bộ cấu hình discriminator nếu dùng.
-- Lập kế hoạch triển khai/rollback với transaction, thời gian bảo trì hoặc cơ chế migration online phù hợp.
+- Create new tables and PK/FK constraints.
+- Copy shared fields into the root table.
+- Classify data by subtype to copy subtype fields into the right subclass tables.
+- Keep IDs consistent; update the ID generation source if using sequences/identity.
+- Repoint foreign keys of other entities to reference the root table where appropriate.
+- Synchronize discriminator settings if used.
+- Plan deployment/rollback with transactions, maintenance windows, or suitable online migration mechanisms.
 
-**Không nên chỉ đổi `@Inheritance(strategy = JOINED)` rồi khởi động trên schema SINGLE_TABLE cũ mà kỳ vọng JPA tự di chuyển dữ liệu chính xác.** Đó là thay đổi mô hình lưu trữ cần migration có kiểm soát.
+**Do not just change `@Inheritance(strategy = JOINED)` and start up against the old SINGLE_TABLE schema expecting JPA to migrate data accurately on its own.** That is a storage model change requiring controlled migration.
 
-### 18.4. Đổi tên cột PK của bảng subclass
+### 18.4. Renaming the subclass table's PK column
 
-Nếu class dùng:
+If the class uses:
 
 ```java
 @PrimaryKeyJoinColumn(name = "publication_id", referencedColumnName = "id")
 ```
 
-thì migration phải tạo `books.publication_id`. Nếu bảng thực tế dùng `id`, cần sửa annotation hoặc schema cho khớp.
+then the migration must create `books.publication_id`. If the actual table uses `id`, fix the annotation or the schema so they match.
 
-Đổi tên cột PK/FK có thể ảnh hưởng index, constraint, query native, view và integration khác. Đừng thay tên annotation mà bỏ qua migration dữ liệu.
+Renaming PK/FK columns can affect indexes, constraints, native queries, views, and other integrations. Do not rename annotations while skipping data migration.
 
-## 19. Những lỗi thường gặp khi dùng JOINED
+## 19. Common mistakes when using JOINED
 
-### Lỗi 1 — Quên @Inheritance(strategy = JOINED) ở root
+### Mistake 1 — Forgetting @Inheritance(strategy = JOINED) on the root
 
 ```java
 @Entity
@@ -1371,17 +1371,17 @@ public abstract class Publication {
 }
 ```
 
-Nếu root không chọn chiến lược, JPA mặc định sử dụng `SINGLE_TABLE` cho entity inheritance theo đặc tả. Vì vậy, chỉ tạo các subclass `@Entity` không đủ để chắc chắn có bảng riêng cho mỗi subtype.
+If the root does not select a strategy, JPA defaults to `SINGLE_TABLE` for entity inheritance per the specification. Thus, merely creating `@Entity` subclasses is not enough to guarantee separate tables per subtype.
 
-### Lỗi 2 — Biến root thành @MappedSuperclass nhưng vẫn mong có bảng root
+### Mistake 2 — Turning the root into @MappedSuperclass yet expecting a root table
 
-`@MappedSuperclass` không tạo entity gốc đa hình. Nếu muốn `publications` chứa field chung và `Book`/`Magazine` nối đến nó bằng FK/PK, root phải là `@Entity` trong hệ JOINED.
+`@MappedSuperclass` does not create a polymorphic root entity. If you want `publications` to hold shared fields and `Book`/`Magazine` to join to it via FK/PK, the root must be an `@Entity` in a JOINED system.
 
-### Lỗi 3 — Khai báo @Id riêng ở mỗi subclass
+### Mistake 3 — Declaring separate @Id on each subclass
 
 ```java
-// Sai ý tưởng đối với JOINED hierarchy:
-// Publication đã có @Id Long id.
+// Wrong idea for a JOINED hierarchy:
+// Publication already has @Id Long id.
 @Entity
 public class Book extends Publication {
     @Id
@@ -1390,68 +1390,68 @@ public class Book extends Publication {
 }
 ```
 
-Một subclass trong hệ phân cấp không cần khóa chính JPA khác với khóa inherited. Nó phải dùng cùng ID để nối bảng.
+A subclass in a hierarchy does not need a JPA primary key distinct from the inherited key. It must use the same ID to join tables.
 
-### Lỗi 4 — Tạo khóa chính mới cho bảng subclass mà không ràng buộc shared PK
+### Mistake 4 — Creating a new primary key for the subclass table without enforcing a shared PK
 
-Nếu bảng `books` vừa có `id` identity riêng vừa có `publication_id` FK độc lập, schema không còn phản ánh đúng mô hình `JOINED` shared primary key đang dùng. Hãy đặt `publication_id` làm **PRIMARY KEY và FOREIGN KEY**.
+If the `books` table has both its own identity `id` and an independent `publication_id` FK, the schema no longer reflects the `JOINED` shared primary key model in use. Make `publication_id` **both PRIMARY KEY and FOREIGN KEY**.
 
-### Lỗi 5 — Nhầm @PrimaryKeyJoinColumn với @JoinColumn của association
+### Mistake 5 — Confusing @PrimaryKeyJoinColumn with an association's @JoinColumn
 
-`@PrimaryKeyJoinColumn` trong hierarchy nối **bảng của cùng một entity qua kế thừa**. `@JoinColumn` trên `@ManyToOne` thường nối **hai entity khác nhau** trong một association.
+`@PrimaryKeyJoinColumn` in a hierarchy joins **tables of the same entity via inheritance**. `@JoinColumn` on `@ManyToOne` usually joins **two different entities** in an association.
 
-Đừng khai báo `Book` là `@OneToOne Publication` chỉ để thay cho `extends Publication` nếu domain thực sự cần entity inheritance và truy vấn đa hình.
+Do not declare `Book` as `@OneToOne Publication` just to replace `extends Publication` if the domain genuinely needs entity inheritance and polymorphic queries.
 
-### Lỗi 6 — Nghĩ JOINED luôn phải có discriminator
+### Mistake 6 — Thinking JOINED always requires a discriminator
 
-Trong JOINED, discriminator không nhất thiết là bắt buộc trong mọi mapping/provider. Nếu dùng, hãy khai báo và quản lý cột rõ ràng, hiểu cách provider xử lý và không nhầm nó với shared PK/FK.
+In JOINED, a discriminator is not strictly mandatory in every mapping/provider. If used, declare and manage the column explicitly, understand how the provider handles it, and do not confuse it with shared PK/FK.
 
-### Lỗi 7 — Nghĩ truy vấn root chỉ đọc bảng root
+### Mistake 7 — Thinking root queries only read the root table
 
-`SELECT p FROM Publication p` cần trả object có subtype thực tế. Provider có thể phải làm thêm JOIN hoặc xử lý nhận diện subtype. Không giả định mọi trường hợp chỉ có một `SELECT * FROM publications` đơn giản.
+`SELECT p FROM Publication p` must return objects of the actual subtype. The provider may have to perform extra JOINs or subtype resolution. Do not assume every case executes only a simple `SELECT * FROM publications`.
 
-### Lỗi 8 — Nghĩ persist Book chỉ chèn vào bảng books
+### Mistake 8 — Thinking persisting Book only inserts into the books table
 
-Trong JOINED, dữ liệu chung của Book được lưu ở bảng `publications`. Persist một Book mới phải phản ánh cả phần chung lẫn riêng.
+In JOINED, shared data of Book is stored in `publications`. Persisting a new Book must populate both shared and subtype-specific parts.
 
-### Lỗi 9 — Nghĩ xóa hàng books là đủ để xóa Book entity
+### Mistake 9 — Thinking deleting the books row suffices to delete a Book entity
 
-Một entity `Book` trải qua nhiều bảng. Xóa entity phải xử lý đầy đủ các hàng cấu thành entity theo mapping và transaction.
+A `Book` entity spans multiple tables. Deleting the entity must handle all rows composing the entity according to the mapping and transaction.
 
-### Lỗi 10 — Không tạo đúng FK cho bảng subclass
+### Mistake 10 — Failing to create proper FKs for subclass tables
 
-Nếu `books.publication_id` không có FK đến `publications.id`, dữ liệu từ writer bên ngoài có thể tạo hàng subclass mồ côi. Cần constraint database phù hợp để bảo vệ shared identity.
+If `books.publication_id` lacks a FK to `publications.id`, external writers can create orphan subclass rows. Proper database constraints are needed to protect shared identity.
 
-### Lỗi 11 — Cho rằng FK/PK tự bảo đảm đúng một subtype trên mỗi root
+### Mistake 11 — Assuming FK/PK automatically guarantees strictly one subtype per root
 
-PK/FK của từng bảng con không tự ngăn cùng ID xuất hiện ở **hai bảng subclass khác nhau**, hoặc một root không có subclass dù root abstract. Nếu có đường ghi ngoài JPA, cần bảo vệ invariant bằng mô hình và kiểm soát dữ liệu riêng.
+PK/FK on individual child tables does not automatically prevent the same ID from appearing in **two different subclass tables**, or a root having no subclass despite an abstract root. If there are write paths outside JPA, protect invariants with modeling and dedicated data controls.
 
-### Lỗi 12 — Dùng Hibernate-specific behavior như quy tắc tuyệt đối của JPA
+### Mistake 12 — Treating Hibernate-specific behavior as an absolute JPA rule
 
-Tên sequence tự động, cách nhận diện subtype, số câu SQL JOIN, proxy và batching có thể khác giữa provider/phiên bản. Hãy phân biệt **hợp đồng JPA** với **chi tiết thực thi provider**.
+Automatic sequence names, subtype resolution mechanisms, SQL JOIN counts, proxies, and batching can differ across providers/versions. Distinguish **JPA contract** from **provider implementation details**.
 
-### Lỗi 13 — Xem subclass field nullable vì không có ở subtype khác
+### Mistake 13 — Making subclass fields nullable because they do not exist on other subtypes
 
-Trong JOINED, mỗi subtype có bảng riêng, nên `books.isbn NOT NULL` không gây khó khăn cho `Magazine`. Không cần cho phép NULL trên mọi cột riêng chỉ vì hệ có nhiều subtype.
+In JOINED, each subtype has its own table, so `books.isbn NOT NULL` creates no trouble for `Magazine`. There is no need to allow NULL on all subtype columns just because the system has multiple subtypes.
 
-### Lỗi 14 — Nhầm JOINED inheritance với join fetch quan hệ
+### Mistake 14 — Confusing JOINED inheritance with relationship join fetch
 
-`JOINED` trong `InheritanceType.JOINED` là chiến lược lưu entity inheritance. `JOIN FETCH` của JPQL là công cụ lấy association trong truy vấn. Một loại không tự kích hoạt loại kia và không thay thế quyết định `FetchType.LAZY/EAGER`.
+`JOINED` in `InheritanceType.JOINED` is an entity inheritance storage strategy. `JOIN FETCH` in JPQL is a tool to load associations in a query. One does not automatically trigger the other or replace `FetchType.LAZY/EAGER` decisions.
 
-### Lỗi 15 — Bỏ qua chi phí truy vấn đa hình ở hierarchy lớn
+### Mistake 15 — Ignoring polymorphic query costs in large hierarchies
 
-Nhiều subtype và nhiều tầng kế thừa có thể tạo SQL phức tạp. Nên quan sát các truy vấn có tần suất cao, dùng subtype-specific query hoặc projection nếu chỉ cần một phần dữ liệu.
+Many subtypes and many inheritance levels can generate complex SQL. Monitor high-frequency queries, and use subtype-specific queries or projections if only partial data is needed.
 
-## 20. Tình huống thực hành có hướng dẫn
+## 20. Guided practice scenarios
 
-### Tình huống A — Lưu một Book mới
+### Scenario A — Saving a new Book
 
-Ứng dụng tạo:
+The application creates:
 
 ```java
 Book book = new Book(
-    "Thiết kế hệ thống",
-    "Nhà xuất bản C",
+    "System Design",
+    "Publisher C",
     "978-9-8765",
     580
 );
@@ -1459,11 +1459,11 @@ Book book = new Book(
 entityManager.persist(book);
 ```
 
-**Câu hỏi:** Cần những hàng nào trong database?
+**Question:** Which rows are needed in the database?
 
-**Giải thích:** Một hàng `publications` chứa `id`, `title`, `publisher`, `version`; một hàng `books` có `publication_id` bằng ID root, `isbn` và `page_count`. Cả hai thuộc cùng entity Book.
+**Explanation:** One `publications` row containing `id`, `title`, `publisher`, `version`; one `books` row with `publication_id` equal to the root ID, `isbn`, and `page_count`. Both belong to the same Book entity.
 
-### Tình huống B — Truy vấn Publication
+### Scenario B — Querying Publication
 
 ```java
 List<Publication> result = entityManager.createQuery(
@@ -1472,32 +1472,32 @@ List<Publication> result = entityManager.createQuery(
 ).getResultList();
 ```
 
-**Câu hỏi:** Có thể nhận được instance `Book` và `Magazine` không?
+**Question:** Can `Book` and `Magazine` instances be returned?
 
-**Giải thích:** Có. Đây là truy vấn đa hình trên entity root. JPA có thể trả subtype thực tế theo dữ liệu đã lưu và mapping của hệ phân cấp.
+**Explanation:** Yes. This is a polymorphic query on the entity root. JPA can return actual subtypes based on stored data and hierarchy mapping.
 
-### Tình huống C — Chỉ thay đổi ISBN
+### Scenario C — Changing only ISBN
 
 ```java
 Book book = entityManager.find(Book.class, id);
-// Giả sử entity có phương thức changeIsbn(newIsbn).
+// Suppose the entity has a changeIsbn(newIsbn) method.
 ```
 
-**Câu hỏi:** Field ISBN thuộc bảng nào?
+**Question:** Which table does the ISBN field belong to?
 
-**Giải thích:** `books` vì `isbn` được khai báo tại subclass `Book`. Nếu phiên bản entity được quản lý bằng `@Version` ở root, provider còn phải xử lý optimistic locking theo mô hình entity, không chỉ phụ thuộc cột ISBN.
+**Explanation:** `books`, because `isbn` is declared on the `Book` subclass. If the entity version is managed with `@Version` on the root, the provider must also handle optimistic locking per the entity model, not solely depending on the ISBN column.
 
-### Tình huống D — Thêm một subtype mới
+### Scenario D — Adding a new subtype
 
-Thêm `AudioBook` có `durationMinutes`.
+Add `AudioBook` with `durationMinutes`.
 
-**Câu hỏi:** Có nhất thiết tạo thêm `duration_minutes` nullable vào bảng gốc `publications` không?
+**Question:** Is it strictly necessary to add a nullable `duration_minutes` column to the root `publications` table?
 
-**Giải thích:** Không với JOINED. Có thể tạo bảng `audio_books` có cột `duration_minutes` và shared PK/FK tới root.
+**Explanation:** Not with JOINED. You can create an `audio_books` table with a `duration_minutes` column and shared PK/FK to the root.
 
-### Tình huống E — Một external writer chèn dữ liệu lỗi
+### Scenario E — An external writer inserts bad data
 
-Một script chèn:
+A script inserts:
 
 ```text
 publications.id = 50
@@ -1505,80 +1505,80 @@ books.publication_id = 50
 magazines.publication_id = 50
 ```
 
-**Câu hỏi:** PK/FK đơn giản có chắc chắn từ chối không?
+**Question:** Will simple PK/FK definitely reject this?
 
-**Giải thích:** Không. Mỗi bảng subclass chỉ thấy một hàng có ID 50 và FK đều trỏ đến root hợp lệ. Phải có kiểm soát riêng nếu cần bảo đảm một ID chỉ thuộc đúng một subtype.
+**Explanation:** No. Each subclass table only sees one row with ID 50, and both FKs point to a valid root. Separate controls are required if you must guarantee an ID belongs to strictly one subtype.
 
-### Tình huống F — Một entity khác tham chiếu Publication
+### Scenario F — Another entity references Publication
 
-`ReadingListItem.publication` có kiểu `Publication`.
+`ReadingListItem.publication` has type `Publication`.
 
-**Câu hỏi:** Cột khóa ngoại nên trỏ đến bảng nào nếu muốn chấp nhận mọi subtype?
+**Question:** Which table should the foreign key column point to if it wants to accept any subtype?
 
-**Giải thích:** Thông thường là bảng gốc `publications` vì mọi Book/Magazine cùng có ID ở đó. Khi tải association, JPA xử lý subtype thực tế theo mapping.
+**Explanation:** Normally the root `publications` table because every Book/Magazine shares an ID there. When loading the association, JPA resolves the actual subtype according to the mapping.
 
-### Tình huống G — Thiết kế dữ liệu chỉ có hai field chung
+### Scenario G — Designing data with only two shared fields
 
-Một hệ thống có 30 loại tài liệu khác nhau, chỉ giống nhau ở `createdAt` và `createdBy`, còn mọi hành vi/truy vấn đều tách biệt.
+A system has 30 distinct document types sharing only `createdAt` and `createdBy`, while all behaviors/queries are completely separate.
 
-**Câu hỏi:** JOINED có nhất thiết là lựa chọn tốt nhất?
+**Question:** Is JOINED necessarily the best choice?
 
-**Giải thích:** Không. Nếu không có quan hệ is-a thực sự hoặc không cần truy vấn đa hình, `@MappedSuperclass` hoặc composition có thể đơn giản và ít JOIN hơn. Không nên dùng inheritance chỉ để tái sử dụng một vài thuộc tính.
+**Explanation:** No. If there is no true is-a relationship or no need for polymorphic queries, `@MappedSuperclass` or composition can be simpler with fewer JOINs. Inheritance should not be used merely to reuse a couple of attributes.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. `InheritanceType.JOINED` lưu thuộc tính chung và riêng ở đâu?**
+**1. Where does `InheritanceType.JOINED` store shared and subtype-specific attributes?**
 
-Thuộc tính chung nằm trong bảng của entity gốc; thuộc tính riêng nằm trong bảng subclass tương ứng. Các bảng liên kết bằng khóa chính/khóa ngoại có cùng giá trị.
+Shared attributes reside in the root entity's table; subtype-specific attributes reside in the corresponding subclass tables. Tables link via primary/foreign keys sharing the same value.
 
-**2. Trong `books`, `publication_id` có phải ID độc lập với `publications.id` không?**
+**2. In `books`, is `publication_id` an ID independent from `publications.id`?**
 
-Không. Nó là shared primary key: khóa chính của bảng con đồng thời là khóa ngoại tham chiếu ID root.
+No. It is a shared primary key: the child table's primary key is simultaneously a foreign key referencing the root ID.
 
-**3. Có cần khai báo lại `@Id` trong `Book extends Publication` không?**
+**3. Do you need to redeclare `@Id` in `Book extends Publication`?**
 
-Không. `Book` thừa hưởng ID từ root `Publication`, chỉ thêm các field riêng và mapping bảng subclass.
+No. `Book` inherits its ID from root `Publication`, only adding its own fields and subclass table mapping.
 
-**4. Vì sao `SELECT p FROM Publication p` có thể tốn nhiều JOIN?**
+**4. Why can `SELECT p FROM Publication p` cost many JOINs?**
 
-Vì query trên root có tính đa hình, provider cần nhận diện và dựng các loại subclass thực tế. Với JOINED, dữ liệu subclass ở nhiều bảng riêng.
+Because querying the root is polymorphic, the provider must identify and build actual subclass types. With JOINED, subclass data lives across multiple separate tables.
 
-**5. `@PrimaryKeyJoinColumn` dùng để làm gì?**
+**5. What is `@PrimaryKeyJoinColumn` used for?**
 
-Để chỉ định cột khóa chính của bảng subclass tham chiếu khóa chính bảng cha, đặc biệt khi muốn tên cột khác quy ước mặc định.
+To specify the subclass table's primary key column referencing the parent table's primary key, especially when you want a column name different from the default convention.
 
-**6. Discriminator có thay thế shared PK/FK trong JOINED không?**
+**6. Does a discriminator replace the shared PK/FK in JOINED?**
 
-Không. Discriminator là thông tin nhận diện subtype; shared PK/FK mới biểu diễn quan hệ giữa các hàng lưu cùng entity.
+No. A discriminator is subtype identification info; the shared PK/FK represents the relationship between rows storing the same entity.
 
-**7. `@MappedSuperclass` có tạo bảng gốc JOINED và hỗ trợ `SELECT p FROM Base p` không?**
+**7. Does `@MappedSuperclass` create a JOINED root table and support `SELECT p FROM Base p`?**
 
-Không. `@MappedSuperclass` không phải entity, không có bảng độc lập và không là root entity query đa hình.
+No. `@MappedSuperclass` is not an entity, has no independent table, and is not a polymorphic entity query root.
 
-**8. Khi xóa một `Book` bằng `EntityManager.remove()`, phải xử lý những bảng nào?**
+**8. When deleting a `Book` with `EntityManager.remove()`, which tables must be handled?**
 
-Các hàng cấu thành entity trong bảng `books` và `publications` theo mapping và transaction. Không xóa riêng một bảng nếu muốn xóa toàn bộ entity.
+The rows constituting the entity in both `books` and `publications` according to the mapping and transaction. Do not delete from only one table if removing the entire entity.
 
-**9. Vì sao JOINED thuận lợi hơn SINGLE_TABLE khi một subclass có field bắt buộc?**
+**9. Why is JOINED more favorable than SINGLE_TABLE when a subclass has required fields?**
 
-Vì field riêng có bảng riêng, nên có thể dùng `NOT NULL` trên cột đó mà không buộc các subtype khác phải có giá trị tương ứng.
+Because subtype-specific fields have their own table, allowing `NOT NULL` on that column without forcing other subtypes to supply a corresponding value.
 
-**10. Một FK từ `reading_list_items` muốn tham chiếu mọi loại Publication thì thường trỏ đâu?**
+**10. Where does a FK from `reading_list_items` usually point if it wants to reference any Publication type?**
 
-Trỏ đến `publications.id` ở bảng root. JPA xử lý loại subtype của entity được tham chiếu.
+It points to `publications.id` on the root table. JPA handles the subtype of the referenced entity.
 
-**11. Khi thêm subclass, chỉ tạo class Java là đủ chưa?**
+**11. When adding a subclass, is creating only the Java class enough?**
 
-Chưa nếu schema được quản lý bằng migration. Cần tạo bảng subclass có shared PK/FK và các cột riêng, đồng bộ cấu hình JPA và dữ liệu hiện có.
+Not if the schema is managed by migrations. You must create the subclass table with shared PK/FK and subtype columns, and synchronize JPA configuration and existing data.
 
-**12. Có thể dựa vào IDENTITY generator ở bảng books để cấp ID mới riêng cho Book không?**
+**12. Can you rely on an IDENTITY generator on the `books` table to assign a separate new ID for Book?**
 
-Không theo mô hình JOINED minh họa. Generator cấp ID tại root, và bảng subclass dùng **cùng giá trị** đó; không có ID thứ hai độc lập.
+Not under the illustrated JOINED model. The generator assigns the ID at the root, and the subclass table uses **the same value**; there is no second independent ID.
 
-## 22. Ghi nhớ cốt lõi
+## 22. Key takeaways
 
-**`InheritanceType.JOINED` ánh xạ một hệ phân cấp entity thành nhiều bảng liên kết theo cùng một định danh.** Bảng root chứa `@Id` và các thuộc tính chung; mỗi bảng subclass chứa những thuộc tính riêng; khóa chính của bảng subclass đồng thời là khóa ngoại tới bảng cha. Một object `Book` có thể trải qua hai hoặc nhiều hàng ở các bảng khác nhau nhưng vẫn chỉ là **một entity trong JPA**.
+**`InheritanceType.JOINED` maps an entity hierarchy into multiple tables linked by the same identifier.** The root table contains `@Id` and shared attributes; each subclass table contains its specific attributes; the subclass table's primary key is simultaneously a foreign key to the parent table. A `Book` object can span two or more rows across different tables while remaining **one single entity in JPA**.
 
-Đặt `@Inheritance(strategy = InheritanceType.JOINED)` trên entity root, đánh dấu subclass bằng `@Entity` và dùng `@PrimaryKeyJoinColumn` nếu cần đặt tên cột nối rõ ràng. JPA hỗ trợ truy vấn đa hình từ root bằng JPQL và truy vấn trực tiếp subclass; provider sẽ thực hiện các phép kết hợp dữ liệu thích hợp. Không nhầm cơ chế này với cascade giữa các entity, `@SecondaryTable` hay `JOIN FETCH` trên association.
+Place `@Inheritance(strategy = InheritanceType.JOINED)` on the root entity, mark subclasses with `@Entity`, and use `@PrimaryKeyJoinColumn` if you need to name the join column explicitly. JPA supports polymorphic queries from the root via JPQL and direct subtype queries; the provider performs appropriate data combinations. Do not confuse this mechanism with cascades between entities, `@SecondaryTable`, or `JOIN FETCH` on associations.
 
-JOINED là một lựa chọn phù hợp khi cần **kế thừa đúng nghĩa, truy vấn đa hình, dữ liệu chung không lặp lại và ràng buộc riêng cho từng subtype**. Đổi lại, cần quan tâm **JOIN và số lệnh SQL, khóa sinh tại root, PK/FK ở bảng con, optimistic locking, hiệu năng và migration**. Thiết kế đúng cả Java hierarchy lẫn schema database sẽ giúp lưu, đọc, cập nhật và xóa entity kế thừa một cách nhất quán.
+JOINED is a suitable choice when you need **true inheritance, polymorphic queries, non-duplicated shared data, and distinct constraints per subtype**. In return, pay attention to **JOINs and SQL statement counts, root-level key generation, PK/FK on child tables, optimistic locking, performance, and migrations**. Designing both the Java hierarchy and the database schema properly keeps saving, reading, updating, and deleting inherited entities consistent.

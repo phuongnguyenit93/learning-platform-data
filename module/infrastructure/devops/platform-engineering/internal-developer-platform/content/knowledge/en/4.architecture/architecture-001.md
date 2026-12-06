@@ -1,87 +1,87 @@
-# Phân lớp giao diện, API, điều phối công việc và hệ thống cung cấp tài nguyên
+# Layering Interface, API, Job Orchestration, and Resource Provisioning Systems
 
-## 1. Bối cảnh và mục tiêu kiến trúc
+## 1. Context and Architectural Goals
 
-Một **Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp nhóm phát triển thực hiện các thao tác thường gặp—tạo dịch vụ mới, chuẩn bị môi trường, yêu cầu cơ sở dữ liệu, triển khai và quan sát dịch vụ—qua những lộ trình đã được chuẩn hóa (*golden paths*). Mục tiêu không chỉ là tự động hóa vài lệnh hạ tầng, mà còn cung cấp một trải nghiệm tự phục vụ nhất quán, có thể kiểm soát và có thể hỗ trợ lâu dài.
+An **Internal Developer Platform (IDP)** is an internal product that helps development teams perform common tasks—creating new services, provisioning environments, requesting databases, deploying, and observing services—through standardized *golden paths*. The goal is not merely to automate a few infrastructure commands, but to provide a consistent, controllable, and sustainably supportable self-service experience.
 
-Trong phạm vi **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, kiến trúc cần kết nối **service catalog**, **template**, **self-service API**, **chính sách bảo vệ**, **vận hành nền tảng** và **đo lường trải nghiệm nhà phát triển**. Một cách tổ chức dễ mở rộng là phân tách bốn lớp chính:
+Within the scope of **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, the architecture must connect the **service catalog**, **templates**, **self-service API**, **guardrails**, **platform operations**, and **developer experience measurement**. One extensible way to organize this is to separate four main layers:
 
-1. **Giao diện trải nghiệm**: nơi lập trình viên tìm dịch vụ, chọn template và theo dõi yêu cầu.
-2. **API và control plane**: nơi xác thực, phân quyền, kiểm tra hợp đồng dữ liệu và ghi nhận ý định của người dùng.
-3. **Điều phối công việc**: nơi triển khai các quy trình dài, bất đồng bộ và có khả năng tiếp tục sau lỗi.
-4. **Hệ thống cung cấp tài nguyên**: nơi các adapter giao tiếp với Kubernetes, cloud, Git, CI/CD, cơ sở dữ liệu hoặc hệ thống quản lý bí mật.
+1. **Experience interface**: where developers discover services, select templates, and track requests.
+2. **API and control plane**: where authentication, authorization, data contract validation, and user intent recording take place.
+3. **Job orchestration**: where long-running, asynchronous, and failure-resumable workflows are executed.
+4. **Resource provisioning system**: where adapters interact with Kubernetes, cloud, Git, CI/CD, databases, or secret management systems.
 
-Ví dụ, một lập trình viên muốn tạo `payments-api` trên môi trường `staging`. IDP có thể tạo repository từ template, đăng ký dịch vụ trong catalog, chuẩn bị namespace, cấu hình pipeline và cấp quyền kết nối cơ sở dữ liệu. Người dùng chỉ cần cung cấp vài tham số hợp lệ; phần còn lại là trách nhiệm của nền tảng. Mỗi lớp phải có ranh giới rõ để việc thêm một nhà cung cấp cloud, thay giao diện hoặc sửa quy trình triển khai không khiến toàn bộ IDP phải viết lại.
+For example, a developer wants to create `payments-api` in the `staging` environment. The IDP can create a repository from a template, register the service in the catalog, provision a namespace, configure a pipeline, and grant database connection permissions. The user only needs to provide a few valid parameters; the rest is the platform's responsibility. Each layer must have clear boundaries so that adding a cloud provider, replacing the interface, or modifying a deployment workflow does not require rewriting the entire IDP.
 
-### Sơ đồ tổng quan
+### Overview Diagram
 
 ```mermaid
 flowchart TB
-    Dev["Lập trình viên / nhóm sản phẩm"] --> UI["Developer Portal / CLI / IDE"]
+    Dev["Developers / product teams"] --> UI["Developer Portal / CLI / IDE"]
     UI --> API["Self-service API"]
-    API --> Auth["Xác thực, phân quyền, policy"]
-    API --> Catalog["Service catalog, template, metadata"]
-    API --> Store["Operation store / trạng thái yêu cầu"]
-    API --> Queue["Hàng đợi tác vụ"]
+    API --> Auth["Authentication, authorization, policy"]
+    API --> Catalog["Service catalog, templates, metadata"]
+    API --> Store["Operation store / request state"]
+    API --> Queue["Task queue"]
     Queue --> Workflow["Workflow engine / orchestrator"]
-    Workflow --> Policy["Kiểm tra policy tại thời điểm thực thi"]
+    Workflow --> Policy["Runtime policy checks"]
     Workflow --> Adapter["Resource provider adapters"]
     Adapter --> Git["Git / CI-CD / GitOps"]
     Adapter --> K8s["Kubernetes"]
     Adapter --> Cloud["Cloud / database / secrets / DNS"]
     Workflow --> Store
-    Adapter --> Observe["Trạng thái tài nguyên thực tế"]
+    Adapter --> Observe["Actual resource state"]
     Observe --> Workflow
     Store --> API
     API --> UI
 ```
 
-Sơ đồ thể hiện **đường điều khiển** (*control plane*), không có nghĩa mọi kết nối phải nằm trong các dịch vụ triển khai riêng. Một IDP nhỏ có thể bắt đầu bằng một ứng dụng backend chia module rõ ràng, một hàng đợi và một nhóm worker. Khi quy mô, tải và nhu cầu vận hành tăng, các ranh giới logic đó mới trở thành các dịch vụ độc lập nếu có lợi ích cụ thể.
+The diagram illustrates the **control plane**, which does not mean every connection must live in separately deployed services. A small IDP can start with a cleanly modularized backend application, a queue, and a pool of workers. As scale, load, and operational needs grow, those logical boundaries become independent services only when there is a concrete benefit.
 
-| Lớp | Trách nhiệm chính | Đầu vào | Đầu ra điển hình | Điều lớp này không nên sở hữu |
+| Layer | Primary Responsibilities | Inputs | Typical Outputs | What This Layer Should Not Own |
 | --- | --- | --- | --- | --- |
-| Giao diện | Khám phá golden path, thu thập tham số, hiển thị tiến trình | Biểu mẫu, lệnh CLI, lựa chọn template | Yêu cầu có cấu trúc; màn hình trạng thái | Thông tin xác thực cloud hoặc logic tạo tài nguyên |
-| API / control plane | Hợp đồng dữ liệu, danh tính, quyền, giới hạn, lưu yêu cầu | HTTP/gRPC request kèm ngữ cảnh người gọi | `operationId`, lỗi kiểm tra dữ liệu, tài nguyên logic | Chạy trực tiếp chuỗi cấp phát dài trong HTTP request |
-| Điều phối | Chuyển trạng thái, phụ thuộc giữa bước, retry, timeout, phê duyệt | Operation đã được chấp nhận | Các lệnh cấp phát và tiến trình có thể truy vết | Chi tiết SDK riêng của từng cloud |
-| Cung cấp tài nguyên | Biến yêu cầu logic thành thay đổi trên hệ thống đích, quan sát kết quả | Resource spec chuẩn hóa, danh tính workload được cấp quyền | Resource ID, trạng thái, lỗi có phân loại | Quyết định trải nghiệm portal hoặc quyền truy cập cấp sản phẩm |
+| Interface | Golden path discovery, parameter collection, progress display | Forms, CLI commands, template selections | Structured requests; status screens | Cloud credentials or resource creation logic |
+| API / control plane | Data contracts, identity, permissions, limits, request persistence | HTTP/gRPC requests with caller context | `operationId`, validation errors, logical resources | Running long provisioning chains directly inside an HTTP request |
+| Orchestration | State transitions, step dependencies, retries, timeouts, approvals | Accepted operations | Traceable provisioning commands and progress | Cloud-specific SDK details |
+| Resource provisioning | Translating logical requests into target system changes, observing outcomes | Standardized resource spec, authorized workload identity | Resource IDs, status, categorized errors | Portal experience decisions or product-level access permissions |
 
-**Nguyên tắc xuyên suốt:** giao diện thể hiện **ý định**, API xác nhận **quyền và tính hợp lệ**, orchestrator quản lý **tiến trình**, còn provider thực hiện **thay đổi có kiểm soát** trên tài nguyên thật.
+**Overarching principle:** the interface expresses **intent**, the API verifies **permissions and validity**, the orchestrator manages **progress**, and the provider executes **controlled changes** on real resources.
 
-## 2. Lớp giao diện: thiết kế quanh hành trình của lập trình viên
+## 2. Experience Interface Layer: Designing Around the Developer Journey
 
-Các kênh sử dụng thường gồm **Developer Portal**, **CLI**, và đôi khi là plugin trong IDE hoặc workflow của hệ thống chat nội bộ. Chúng có thể khác cách trình bày nhưng cần dùng cùng một hợp đồng self-service API để kết quả không phụ thuộc kênh gọi.
+Common consumption channels include a **Developer Portal**, **CLI**, and sometimes IDE plugins or internal chat system workflows. They may differ in presentation, but they must use the same self-service API contract so outcomes do not depend on the invocation channel.
 
-Một giao diện IDP hữu ích thường cung cấp:
+A useful IDP interface typically provides:
 
-- **Service catalog**: tra cứu dịch vụ, owner, repository, tài liệu, môi trường, dashboard, runbook và trạng thái vòng đời.
-- **Template / golden path**: biểu mẫu tạo service hoặc resource có giá trị mặc định an toàn; chỉ đưa ra lựa chọn mà nhóm phát triển thực sự cần quyết định.
-- **Self-service action**: thao tác như tạo môi trường, thêm database, yêu cầu quyền truy cập, triển khai phiên bản hoặc ngừng tài nguyên thử nghiệm.
-- **Tiến trình và kết quả**: bước nào đang chạy, bước nào cần phê duyệt, lỗi thuộc đâu, liên kết đến log hoặc tài nguyên đã tạo, cách thử lại đúng quyền.
-- **Phản hồi sản phẩm**: hướng dẫn tại chỗ, thời gian hoàn thành, thông báo lỗi có thể hành động, đường dẫn gửi phản hồi cho nhóm platform.
+- **Service catalog**: looking up services, owners, repositories, documentation, environments, dashboards, runbooks, and lifecycle status.
+- **Templates / golden paths**: forms for creating services or resources with safe defaults; exposing only choices that development teams actually need to make.
+- **Self-service actions**: actions such as creating an environment, adding a database, requesting access permissions, deploying a version, or decommissioning trial resources.
+- **Progress and outcomes**: which step is running, which step requires approval, where a failure occurred, links to logs or created resources, and how to retry with proper permissions.
+- **Product feedback**: inline guidance, completion time, actionable error messages, and a channel to send feedback to the platform team.
 
-Ví dụ template **Tạo dịch vụ API** có thể hỏi `serviceName`, `ownerTeam`, `runtime`, `environment` và `databaseProfile`. Template không nên yêu cầu người dùng tự nhập cluster ID, tên IAM role hay chuỗi kết nối database nếu những giá trị này có thể suy ra từ policy và cấu hình nền tảng.
+For example, a **Create API Service** template might ask for `serviceName`, `ownerTeam`, `runtime`, `environment`, and `databaseProfile`. The template should not ask users to manually enter a cluster ID, IAM role name, or database connection string if those values can be derived from policy and platform configuration.
 
-### Frontend validation và bảo đảm từ backend
+### Frontend Validation and Backend Guarantees
 
-Giao diện có thể kiểm tra định dạng tên, giúp hiển thị giới hạn quota và ước tính chi phí trước khi gửi. Tuy nhiên, **frontend validation chỉ cải thiện trải nghiệm**, không thể thay kiểm tra của API: CLI hoặc người dùng có thể gọi API mà không đi qua portal. Các giới hạn phân quyền, ngân sách và môi trường cho phép phải được xác minh lại trên server.
+The interface can check naming formats, display quota limits, and estimate costs before submission. However, **frontend validation only improves user experience** and cannot replace API validation: a CLI or user can call the API without going through the portal. Authorization limits, budgets, and allowed environments must be re-verified on the server.
 
-Thiết kế giao diện cần chấp nhận mô hình **bất đồng bộ**: bấm "Tạo" có thể trả về mã operation ngay, còn việc cấp phát mất nhiều bước. Giao diện nên điều hướng người dùng tới trang operation và cập nhật trạng thái qua polling hoặc sự kiện, thay vì giữ một HTTP request mở đến khi Terraform hay pipeline hoàn tất.
+Interface design must embrace an **asynchronous** model: clicking "Create" may return an operation ID immediately while provisioning takes multiple steps. The interface should navigate the user to the operation page and update status via polling or events, rather than keeping an HTTP request open until Terraform or a pipeline finishes.
 
-## 3. Lớp API: hợp đồng tự phục vụ và control plane
+## 3. API Layer: Self-Service Contract and Control Plane
 
-API là đường vào thống nhất cho mọi client. Nó nhận yêu cầu theo ngôn ngữ nghiệp vụ của lập trình viên—ví dụ "tạo service Java trên staging với database profile nhỏ"—rồi ánh xạ thành **đặc tả mong muốn** (*desired specification*) đã qua kiểm soát.
+The API is the unified entry point for all clients. It receives requests in developer domain terms—for example, "create a Java service on staging with a small database profile"—and maps them into a validated **desired specification**.
 
-Trách nhiệm tối thiểu của lớp này:
+Minimum responsibilities of this layer:
 
-1. **Authentication**: xác minh danh tính bằng cơ chế tổ chức hỗ trợ, chẳng hạn OIDC/OAuth 2.0.
-2. **Authorization**: đánh giá người gọi có quyền thực hiện action đối với `ownerTeam`, môi trường và loại tài nguyên tương ứng hay không.
-3. **Input validation**: kiểm tra schema, phiên bản template, tên, loại môi trường, profile tài nguyên và ràng buộc liên thuộc.
-4. **Policy preflight**: kiểm tra quota, quy định mạng, loại tài nguyên được phép, bắt buộc owner/cost center, điều kiện phê duyệt.
-5. **Idempotency và chống trùng lặp**: bảo vệ trước thao tác bấm lại hoặc client retry khi mất kết nối.
-6. **Operation lifecycle**: ghi nhận yêu cầu vào kho trạng thái bền vững, phát công việc sang orchestrator và trả về ID để truy vấn.
-7. **Audit**: ghi người yêu cầu, thời điểm, template/policy version, quyết định và liên kết correlation ID.
+1. **Authentication**: verify identity using an organization-supported mechanism, such as OIDC/OAuth 2.0.
+2. **Authorization**: evaluate whether the caller has permission to perform the action for the corresponding `ownerTeam`, environment, and resource type.
+3. **Input validation**: check schema, template version, naming, environment type, resource profile, and cross-field constraints.
+4. **Policy preflight**: check quotas, network rules, allowed resource types, mandatory owner/cost center, and approval conditions.
+5. **Idempotency and deduplication**: protect against repeated clicks or client retries after connection drops.
+6. **Operation lifecycle**: persist the request in a durable state store, dispatch work to the orchestrator, and return an ID for querying.
+7. **Audit**: record the requester, timestamp, template/policy version, decision, and correlation ID links.
 
-### Một hợp đồng API minh họa
+### An Illustrative API Contract
 
 ```http
 POST /v1/services HTTP/1.1
@@ -102,7 +102,7 @@ Idempotency-Key: create-payments-api-staging-001
 }
 ```
 
-Đây là **hợp đồng thiết kế giả định**, không phải endpoint có sẵn của một sản phẩm cụ thể. Khi yêu cầu hợp lệ và đã được ghi nhận, API có thể trả về:
+This is a **hypothetical design contract**, not an out-of-the-box endpoint of a specific product. When a request is valid and persisted, the API may return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -117,81 +117,81 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` chỉ xác nhận **hệ thống đã nhận yêu cầu để xử lý**; nó không bảo đảm tài nguyên đã tạo thành công. Client đọc `GET /v1/operations/op_7e42` để nhận trạng thái và thông báo lỗi có cấu trúc. Có thể dùng `GET /v1/services/{id}` để xem bản ghi service sau khi tạo; không nên đồng nhất một operation đã thành công với tình trạng khỏe mạnh lâu dài của dịch vụ ở runtime.
+`202 Accepted` only confirms **the system has accepted the request for processing**; it does not guarantee that resources have been created successfully. The client reads `GET /v1/operations/op_7e42` to obtain status and structured error messages. `GET /v1/services/{id}` can be used to view the service record after creation; a succeeded operation should not be equated with the long-term runtime health of the service.
 
-**Idempotency** cần được định nghĩa cụ thể: khóa thường gắn với người gọi hoặc tenant, action và một khoảng thời gian duy trì; cùng khóa với cùng payload trả về cùng kết quả logic, còn cùng khóa với payload khác cần bị từ chối. Bên trong orchestrator và provider vẫn phải chịu được lặp lệnh vì cơ chế hàng đợi thường cho phép giao nhận *at least once*. Một API có idempotency không có nghĩa các bước phía sau mặc nhiên chạy đúng một lần.
+**Idempotency** must be concretely defined: the key is typically scoped to the caller or tenant, the action, and a retention window; the same key with the same payload returns the same logical result, whereas the same key with a different payload must be rejected. Inside the orchestrator and providers, duplicate command tolerance is still required because queue mechanisms often provide *at-least-once* delivery. Having an idempotent API does not mean downstream steps automatically execute exactly once.
 
-### Catalog, template và quyền sở hữu dữ liệu
+### Catalog, Templates, and Data Ownership
 
-- **Template registry** sở hữu định nghĩa golden path, schema tham số và phiên bản được chấp thuận. Workflow cần lưu **phiên bản template được chọn** để một cập nhật template về sau không làm thay đổi tác vụ đang chạy.
-- **Service catalog** sở hữu metadata phục vụ khám phá: tên, owner, repository, môi trường, phụ thuộc, documentation và liên kết vận hành. Catalog có thể được đồng bộ từ Git, API hoặc hệ thống khác.
-- **Operation store** sở hữu tiến trình tự phục vụ: trạng thái, các bước, lỗi, lịch sử retry, người yêu cầu và resource bindings. Nó không thay thế catalog.
-- **Hệ thống đích** (Kubernetes, cloud, database…) là nguồn xác nhận trạng thái tài nguyên thực tế. Dữ liệu trong catalog hoặc operation store có thể trễ trong quá trình đồng bộ.
+- **Template registry** owns golden path definitions, parameter schemas, and approved versions. Workflows must store the **selected template version** so a later template update does not alter an in-flight task.
+- **Service catalog** owns metadata for discovery: name, owner, repository, environments, dependencies, documentation, and operational links. The catalog can be synchronized from Git, APIs, or other systems.
+- **Operation store** owns self-service progress: status, steps, errors, retry history, requester, and resource bindings. It does not replace the catalog.
+- **Target systems** (Kubernetes, cloud, databases, etc.) are the source of truth for actual resource state. Data in the catalog or operation store can lag during synchronization.
 
-Một số triển khai chọn portal như Backstage hoặc xây portal riêng. Việc chọn công cụ không đổi nguyên tắc: **catalog giúp tìm và hiểu dịch vụ; orchestrator và provider mới chịu trách nhiệm thực hiện công việc**.
+Some implementations choose a portal like Backstage or build a custom portal. Tool selection does not change the principle: **the catalog helps find and understand services; the orchestrator and providers are responsible for executing the work**.
 
-## 4. Lớp điều phối công việc: biến yêu cầu thành quy trình đáng tin cậy
+## 4. Job Orchestration Layer: Turning Requests into Reliable Workflows
 
-Một action tự phục vụ hiếm khi chỉ có một bước. Tạo service có thể phụ thuộc vào việc tạo repository, đăng ký danh tính workload, cấp namespace, cấu hình database, xuất manifest, mở pull request GitOps và chờ hệ thống đích reconcile. Nếu để controller HTTP thực hiện tuần tự trong bộ nhớ, việc timeout, deploy lại backend hoặc worker chết giữa chừng có thể khiến tài nguyên bị tạo dở mà không ai biết xử lý tiếp.
+A self-service action rarely consists of a single step. Creating a service may depend on creating a repository, registering a workload identity, provisioning a namespace, configuring a database, generating manifests, opening a GitOps pull request, and waiting for the target system to reconcile. If an HTTP controller executes these sequentially in memory, a timeout, backend redeployment, or mid-flight worker crash can leave resources half-created with no way to know how to proceed.
 
-**Workflow engine / orchestrator** quản lý một *operation bền vững*: mỗi bước có đầu vào, điều kiện bắt đầu, kết quả, chính sách retry và thời hạn. Có thể sử dụng workflow engine chuyên dụng, job queue kèm state machine hoặc Kubernetes controller tùy quy mô. Điều quan trọng hơn tên công cụ là khả năng **phục hồi sau restart, chống thực thi trùng và quan sát tiến trình**.
+A **Workflow engine / orchestrator** manages a *durable operation*: each step has inputs, preconditions, outputs, retry policies, and deadlines. Depending on scale, this can be implemented with a dedicated workflow engine, a job queue with a state machine, or a Kubernetes controller. More important than the tool name is the ability to **recover after restarts, prevent duplicate execution, and observe progress**.
 
-### Ví dụ chuỗi bước có phụ thuộc
+### Example Dependency Chain
 
 ```mermaid
 flowchart TD
-    Start([Yêu cầu được chấp nhận]) --> Validate["Recheck policy và điều kiện thực thi"]
-    Validate --> Repo["Tạo repository từ template"]
-    Repo --> Identity["Tạo workload identity / secret reference"]
-    Identity --> Space["Chuẩn bị namespace và quota"]
-    Space --> DB["Cấp database profile đã duyệt"]
-    DB --> GitOps["Tạo cấu hình và thay đổi GitOps"]
-    GitOps --> Ready{"Các điều kiện sẵn sàng đạt?"}
-    Ready -->|Có| Register["Cập nhật catalog và output"]
+    Start([Request accepted]) --> Validate["Recheck policy and execution preconditions"]
+    Validate --> Repo["Create repository from template"]
+    Repo --> Identity["Create workload identity / secret reference"]
+    Identity --> Space["Prepare namespace and quota"]
+    Space --> DB["Provision approved database profile"]
+    DB --> GitOps["Generate config and GitOps changes"]
+    GitOps --> Ready{"Readiness conditions met?"}
+    Ready -->|Yes| Register["Update catalog and outputs"]
     Register --> Done([SUCCEEDED])
-    Ready -->|Chưa, trong hạn| Ready
-    Ready -->|Hết hạn hoặc lỗi vĩnh viễn| Fail([FAILED / NEEDS_ATTENTION])
+    Ready -->|Not yet, within deadline| Ready
+    Ready -->|Expired or permanent error| Fail([FAILED / NEEDS_ATTENTION])
 ```
 
-Sơ đồ đơn giản hóa nhánh retry. Trong triển khai thực tế, **không nên tạo vòng lặp bận** để kiểm tra `Ready`: đặt lịch kiểm tra tiếp theo với khoảng nghỉ và giới hạn thời gian, hoặc lắng nghe sự kiện từ hệ thống đích. Quy trình có thể có bước chạy song song, điều kiện phê duyệt và nhiều nhánh tùy template.
+The diagram simplifies the retry branch. In production implementations, **do not create a busy loop** to check `Ready`: schedule the next check with backoff intervals and timeouts, or listen for events from the target system. Workflows can have parallel steps, approval conditions, and multiple branches depending on the template.
 
-### Trạng thái operation và hành vi tương ứng
+### Operation States and Corresponding Behavior
 
-| Trạng thái | Ý nghĩa | Hành vi của nền tảng |
+| State | Meaning | Platform Behavior |
 | --- | --- | --- |
-| `PENDING` | Đã nhận, chưa bắt đầu | Xếp hàng, hiển thị mã theo dõi |
-| `RUNNING` | Một hoặc nhiều bước đang thực thi | Ghi checkpoint, step status, resource ID và log liên kết |
-| `WAITING_APPROVAL` | Cần quyết định của người có thẩm quyền | Hiển thị người/nhóm duyệt, thời hạn; không giữ worker chờ vô hạn |
-| `WAITING_EXTERNAL` | Chờ pipeline, cloud API hoặc GitOps reconcile | Lên lịch kiểm tra lại hoặc nhận callback đã xác thực |
-| `SUCCEEDED` | Các điều kiện hoàn tất của operation đều đạt | Công bố output và liên kết tài nguyên; ghi audit |
-| `FAILED` | Không thể hoàn tất theo chính sách đã định | Phân loại lỗi, hiển thị bước lỗi và trạng thái phần việc đã tạo |
-| `CANCELLED` | Yêu cầu được hủy theo quy tắc hợp lệ | Dừng bước chưa chạy, quyết định cần dọn dẹp tài nguyên nào |
-| `NEEDS_ATTENTION` | Cần can thiệp thủ công hoặc giải quyết trạng thái không nhất quán | Tạo tín hiệu vận hành, cung cấp runbook và người chịu trách nhiệm |
+| `PENDING` | Received, not yet started | Enqueue, display tracking ID |
+| `RUNNING` | One or more steps executing | Record checkpoints, step status, resource IDs, and linked logs |
+| `WAITING_APPROVAL` | Requires decision from an authorized person | Display approver/group and deadline; do not hold a worker blocked indefinitely |
+| `WAITING_EXTERNAL` | Waiting on pipeline, cloud API, or GitOps reconciliation | Schedule re-check or accept authenticated callback |
+| `SUCCEEDED` | All completion conditions of the operation are met | Publish outputs and resource links; write audit log |
+| `FAILED` | Cannot complete under defined policy | Classify error, show failed step and state of partially created work |
+| `CANCELLED` | Request cancelled under valid rules | Stop unstarted steps, decide which resources need cleanup |
+| `NEEDS_ATTENTION` | Requires manual intervention or resolving inconsistent state | Emit operational signal, provide runbook and responsible owner |
 
-Không phải IDP nào cũng cần đúng các tên trạng thái trên. Tuy nhiên, **định nghĩa trạng thái và chuyển trạng thái phải nhất quán giữa API, worker và portal**. Việc lưu trạng thái `SUCCEEDED` chỉ hợp lý sau khi các điều kiện hoàn tất đã được xác minh, không phải ngay sau khi gửi request tới cloud.
+Not every IDP needs these exact state names. However, **state definitions and transitions must be consistent across the API, workers, and portal**. Saving `SUCCEEDED` is only valid after completion conditions have been verified, not immediately after sending a request to the cloud.
 
-### Retry, timeout và khôi phục
+### Retries, Timeouts, and Recovery
 
-- **Lỗi tạm thời**: API nhà cung cấp quá tải, mất kết nối, timeout mạng. Retry có giới hạn, dùng exponential backoff và jitter; giữ idempotency key ổn định ở bước gọi provider.
-- **Lỗi vĩnh viễn**: policy từ chối, tên resource không hợp lệ, quota không cho phép và không có hướng khắc phục tự động. Dừng sớm và trả lý do rõ ràng.
-- **Lỗi trạng thái chưa rõ**: request đã gửi nhưng client timeout, không biết bên cloud có tạo tài nguyên hay chưa. Trước khi tạo lại cần truy vấn theo external resource ID, tag hoặc định danh ổn định.
-- **Partial failure**: repository đã tạo nhưng database cấp thất bại. Ghi rõ đầu ra từng bước và thực hiện *compensation* nếu an toàn; một số tài nguyên có dữ liệu hoặc trạng thái ngoài không thể rollback tự động.
-- **Worker restart**: khi worker mới tiếp nhận, nó cần tái tạo trạng thái từ operation store/checkpoint, thay vì giả định bước trước chưa từng chạy.
+- **Transient errors**: overloaded provider APIs, dropped connections, network timeouts. Retry with limits using exponential backoff and jitter; keep the idempotency key stable on provider calls.
+- **Permanent errors**: policy denial, invalid resource name, insufficient quota with no automatic remediation path. Fail fast and return a clear reason.
+- **Unknown-state errors**: request was sent but the client timed out, leaving it unknown whether the cloud created the resource. Before creating again, query by external resource ID, tags, or stable identifier.
+- **Partial failure**: repository created but database provisioning failed. Record each step's outputs explicitly and perform *compensation* where safe; some resources holding data or external state cannot be rolled back automatically.
+- **Worker restart**: when a new worker takes over, it must reconstruct state from the operation store/checkpoint rather than assuming previous steps never ran.
 
-Mọi operation cần có **correlation ID**, **step ID**, **resource binding** và thời điểm bắt đầu/kết thúc. Những giá trị này cho phép liên kết yêu cầu của người dùng với job, lệnh provider và sự kiện audit.
+Every operation must carry a **correlation ID**, **step ID**, **resource binding**, and start/end timestamps. These values allow linking a user request to jobs, provider commands, and audit events.
 
-### Phân biệt orchestration và reconciliation
+### Distinguishing Orchestration and Reconciliation
 
-**Orchestration** trả lời "quy trình gồm những bước nào, theo thứ tự và điều kiện gì?". **Reconciliation** trả lời "trạng thái thực tế có đang khớp trạng thái mong muốn không, và làm sao đưa nó về đúng?". Một quy trình tạo môi trường có thể hoàn tất khi pull request cấu hình được merge, nhưng controller GitOps hoặc cloud controller vẫn tiếp tục reconcile trong suốt vòng đời môi trường. IDP cần xác định rõ bước nào chờ **resource ready**, bước nào chỉ cần **configuration submitted**, và công bố đúng mức độ hoàn tất đó cho người dùng.
+**Orchestration** answers "which steps make up the workflow, in what order, and under what conditions?" **Reconciliation** answers "does the actual state match the desired state, and how do we converge it?" An environment creation workflow may finish when a configuration pull request is merged, while a GitOps or cloud controller continues reconciling throughout the environment's lifecycle. The IDP must clearly define which steps wait for **resource ready** versus **configuration submitted**, and communicate that exact level of completion to users.
 
-## 5. Lớp cung cấp tài nguyên: adapter và các hệ thống đích
+## 5. Resource Provisioning Layer: Adapters and Target Systems
 
-Lớp provider che giấu sự khác biệt giữa các hệ thống bên ngoài. Orchestrator nên gọi các hành động theo **hợp đồng logic ổn định**, chẳng hạn `EnsureNamespace`, `EnsureDatabase`, `CreateRepository` hoặc `SubmitDeploymentChange`. Adapter cụ thể sẽ ánh xạ sang Kubernetes API, Terraform/OpenTofu, API cloud, Git provider, hệ thống CI/CD hoặc GitOps controller.
+The provider layer hides differences among external systems. The orchestrator should invoke actions using **stable logical contracts**, such as `EnsureNamespace`, `EnsureDatabase`, `CreateRepository`, or `SubmitDeploymentChange`. Concrete adapters map these to the Kubernetes API, Terraform/OpenTofu, cloud APIs, Git providers, CI/CD systems, or GitOps controllers.
 
-Một giao diện adapter ở mức thiết kế có thể biểu diễn như sau:
+An adapter interface at the design level can be expressed as follows:
 
 ```ts
-// Pseudo-code minh họa ranh giới hợp đồng, không phụ thuộc SDK cụ thể.
+// Pseudo-code illustrating contract boundaries, independent of any specific SDK.
 type ResourceSpec = {
   logicalId: string;
   environment: string;
@@ -213,46 +213,46 @@ interface ResourceProvider {
 }
 ```
 
-Hợp đồng này nhằm làm rõ **trách nhiệm và tính lặp an toàn**, không bắt buộc mọi provider phải hỗ trợ `plan` hoặc `remove` như nhau. Xóa database có dữ liệu, thu hồi bí mật hoặc thay đổi IAM có thể cần thủ tục phê duyệt và các chính sách riêng. Trong hệ thống thật, adapter cần quản lý lỗi typed, rate limit, quan sát trạng thái bất đồng bộ, version và thông tin truy vết mà không làm lộ credentials.
+This contract clarifies **responsibilities and safe repeatability**, without forcing every provider to support `plan` or `remove` identically. Deleting a database containing data, revoking secrets, or modifying IAM may require approval procedures and dedicated policies. In real systems, adapters must handle typed errors, rate limits, asynchronous state observation, versioning, and trace metadata without exposing credentials.
 
-| Hệ thống đích | Cách tích hợp thường gặp | Lưu ý thiết kế |
+| Target System | Common Integration Pattern | Design Considerations |
 | --- | --- | --- |
-| Git và template engine | Tạo repository, render skeleton, tạo pull request | Phiên bản template, quyền repository, tránh ghi secret vào Git |
-| CI/CD | Kích hoạt pipeline, truyền tham chiếu artifact, lấy kết quả | Xác minh callback, tránh tự ý chạy pipeline với quyền quá rộng |
-| Kubernetes | API/controller hoặc manifest qua GitOps | Namespace, quota, RBAC, health/readiness, ownership label |
-| Cloud/IaC | Terraform/OpenTofu runner, module chuẩn, API cloud | Khóa state, drift, chi phí, giới hạn concurrency và quyền cloud |
-| Database / messaging | Operator hoặc API dịch vụ được quản lý | Dung lượng, backup, vòng đời dữ liệu, secret reference |
-| Secret / identity | Secret manager, workload identity, policy IAM | Không trả giá trị secret về portal; ưu tiên danh tính ngắn hạn |
-| DNS / network | API DNS, ingress, certificate manager | Tên duy nhất, chứng chỉ, luồng phê duyệt domain công khai |
+| Git and template engine | Create repository, render skeleton, open pull request | Template versioning, repository permissions, avoid committing secrets to Git |
+| CI/CD | Trigger pipeline, pass artifact references, retrieve results | Verify callbacks, avoid running pipelines with overly broad permissions |
+| Kubernetes | API/controller or manifests via GitOps | Namespace, quota, RBAC, health/readiness, ownership labels |
+| Cloud/IaC | Terraform/OpenTofu runner, standard modules, cloud APIs | State locking, drift, cost, concurrency limits, and cloud permissions |
+| Database / messaging | Operator or managed service API | Storage capacity, backups, data lifecycle, secret references |
+| Secret / identity | Secret manager, workload identity, IAM policies | Never return secret values to the portal; prefer short-lived identities |
+| DNS / network | DNS API, ingress, certificate manager | Unique names, certificates, public domain approval flows |
 
-### Tách quyền của người dùng và quyền thực thi
+### Separating User Permissions and Execution Permissions
 
-Một lập trình viên có thể được phép yêu cầu database `staging` nhưng không cần có quyền quản trị database trên cloud. API xét quyền nghiệp vụ của người yêu cầu; worker sử dụng **workload identity** hoặc service account được giới hạn để thao tác. Từng adapter chỉ nhận quyền cần thiết trên phạm vi resource được giao. Token và secret không đi vào payload trả về API, log hoặc manifest công khai.
+A developer may be allowed to request a `staging` database without needing cloud database admin permissions. The API evaluates the requester's business permissions; workers use a scoped **workload identity** or service account to perform operations. Each adapter receives only the permissions required for its assigned resource scope. Tokens and secrets must never enter API response payloads, logs, or public manifests.
 
-### Trạng thái mong muốn, drift và vòng đời tài nguyên
+### Desired State, Drift, and Resource Lifecycle
 
-Cần lưu quan hệ giữa `logicalId` (ví dụ `payments-api/staging/database`) và `externalId` thực tế (database instance, resource ARN hoặc Kubernetes UID). Định danh này giúp retry, tra cứu, thu hồi và kiểm kê đúng đối tượng. Gắn owner, environment, cost center và operation reference bằng metadata/tag/label tại hệ thống đích nếu được hỗ trợ.
+The mapping between `logicalId` (e.g., `payments-api/staging/database`) and the actual `externalId` (database instance, resource ARN, or Kubernetes UID) must be persisted. This identifier enables accurate retries, lookups, decommissioning, and inventory tracking. Attach owner, environment, cost center, and operation reference via metadata/tags/labels on the target system where supported.
 
-Sau lần cấp phát đầu tiên, tài nguyên có thể **drift** do thay đổi bằng tay hoặc lỗi reconcile. IDP cần lựa chọn nguồn sự thật và cơ chế phát hiện drift cho từng loại tài nguyên: pull request GitOps, Terraform plan định kỳ, sự kiện cloud hoặc controller. Không nên để cả portal và GitOps cùng tự ý ghi đè một trường cấu hình mà không có quy tắc sở hữu rõ ràng.
+After initial provisioning, resources can **drift** due to manual changes or reconciliation failures. The IDP must choose the source of truth and drift detection mechanism for each resource type: GitOps pull requests, periodic Terraform plans, cloud events, or controllers. Never allow both the portal and GitOps to overwrite the same configuration field arbitrarily without clear ownership rules.
 
-## 6. Luồng end-to-end: từ nút "Tạo dịch vụ" đến trạng thái sẵn sàng
+## 6. End-to-End Flow: From the "Create Service" Button to Ready State
 
-Giả sử nhóm `payments` cần tạo `payments-api` từ golden path `web-api`, môi trường `staging`, có PostgreSQL profile nhỏ. Một luồng tham khảo:
+Suppose the `payments` team needs to create `payments-api` from the `web-api` golden path in the `staging` environment with a small PostgreSQL profile. A reference flow:
 
-| Bước | Lớp thực hiện | Kết quả kiểm chứng được |
+| Step | Executing Layer | Verifiable Outcome |
 | --- | --- | --- |
-| 1. Chọn template và điền biểu mẫu | Portal | Payload đúng schema; hiển thị mô tả, chi phí dự kiến và giới hạn |
-| 2. Gửi yêu cầu | API | Xác thực, kiểm tra quyền/quota, ghi operation và trả `202` |
-| 3. Lập workflow | Orchestrator | Snapshot phiên bản template, danh sách bước, correlation ID |
-| 4. Tạo repository và cấu hình cơ bản | Git/template adapter | Repository ID, commit/PR và link source |
-| 5. Tạo môi trường và các phụ thuộc | Kubernetes/cloud/database adapters | External resource ID, reference đến secret, output an toàn |
-| 6. Chờ hệ thống đích | Orchestrator + observer | Xác nhận điều kiện readiness hoặc ghi lỗi/timeout cụ thể |
-| 7. Đăng ký metadata và kết thúc | Catalog adapter + orchestrator | Owner, repository, tài nguyên, runbook, operation `SUCCEEDED` |
-| 8. Hiển thị kết quả | Portal/CLI | Link đến service catalog, pipeline, dashboard, hướng dẫn deploy |
+| 1. Select template and fill form | Portal | Schema-valid payload; displays description, estimated cost, and limits |
+| 2. Submit request | API | Authenticates, checks permissions/quota, persists operation, and returns `202` |
+| 3. Plan workflow | Orchestrator | Snapshots template version, step list, correlation ID |
+| 4. Create repository and base config | Git/template adapter | Repository ID, commit/PR, and source link |
+| 5. Provision environment and dependencies | Kubernetes/cloud/database adapters | External resource IDs, secret references, safe outputs |
+| 6. Wait on target systems | Orchestrator + observer | Confirms readiness conditions or records specific error/timeout |
+| 7. Register metadata and finalize | Catalog adapter + orchestrator | Owner, repository, resources, runbook, operation `SUCCEEDED` |
+| 8. Display results | Portal/CLI | Links to service catalog, pipeline, dashboard, deployment guide |
 
-Một thao tác ``deploy`` tiếp theo có thể là **workflow khác**, sử dụng service đã có và kiểm soát quyền triển khai riêng. Việc tạo service mới không nhất thiết phải phát hành code vào production.
+A subsequent ``deploy`` operation can be a **separate workflow**, using the existing service and enforcing its own deployment permissions. Creating a new service does not necessarily release code to production.
 
-### Sequence diagram cho request bất đồng bộ
+### Sequence Diagram for an Asynchronous Request
 
 ```mermaid
 sequenceDiagram
@@ -263,140 +263,140 @@ sequenceDiagram
     participant Store as Operation Store
     participant WF as Orchestrator
     participant Provider as Resource Adapter
-    participant Target as Hệ thống đích
+    participant Target as Target System
 
-    Dev->>Portal: Chọn template và gửi yêu cầu
+    Dev->>Portal: Select template and submit request
     Portal->>API: POST /v1/services + Idempotency-Key
-    API->>Policy: Kiểm tra danh tính, quota, quyền
-    Policy-->>API: Cho phép / từ chối
-    API->>Store: Ghi operation PENDING
+    API->>Policy: Check identity, quota, permissions
+    Policy-->>API: Permit / deny
+    API->>Store: Persist PENDING operation
     API-->>Portal: 202 Accepted + operationId
-    API-)WF: Phát công việc đã ghi nhận
+    API-)WF: Dispatch persisted job
     WF->>Store: RUNNING + checkpoint
-    WF->>Policy: Kiểm tra policy lúc thực thi
+    WF->>Policy: Check policy at execution time
     WF->>Provider: ensure(resourceSpec, operationId)
     Provider->>Target: API / GitOps / IaC
-    Target-->>Provider: Resource reference hoặc trạng thái chờ
+    Target-->>Provider: Resource reference or pending status
     Provider-->>WF: External ID + phase
-    loop Đến khi có kết quả hoặc hết thời hạn
+    loop Until outcome or deadline
         WF->>Provider: observe(externalId)
         Provider-->>WF: PENDING / READY / ERROR
     end
-    WF->>Store: SUCCEEDED hoặc FAILED + kết quả
+    WF->>Store: SUCCEEDED or FAILED + outcome
     Portal->>API: GET /v1/operations/{id}
-    API->>Store: Đọc trạng thái
-    Store-->>API: Bước và kết quả hiện tại
+    API->>Store: Read status
+    Store-->>API: Current steps and outcome
     API-->>Portal: Operation status
-    Portal-->>Dev: Link tài nguyên hoặc lỗi có thể xử lý
+    Portal-->>Dev: Resource links or actionable errors
 ```
 
-Trong hệ thống production, bước "ghi operation rồi phát công việc" nên có cơ chế **transactional outbox** hoặc cơ chế tương đương để không mất việc khi API lưu vào database thành công nhưng chưa kịp đẩy sự kiện lên queue. Callback từ hệ thống ngoài phải được xác thực và kiểm tra tính tương ứng với operation, không coi nội dung callback là nguồn tin đáng tin cậy mặc định.
+In production systems, the "persist operation then dispatch job" step should use a **transactional outbox** or equivalent mechanism so work is not lost if the API commits to the database successfully but fails before publishing the event to the queue. Callbacks from external systems must be authenticated and matched against the operation; never treat callback payloads as trusted by default.
 
-## 7. Ranh giới dữ liệu và tính nhất quán
+## 7. Data Boundaries and Consistency
 
-Một mô hình dữ liệu tối thiểu có thể chia thành:
+A minimal data model can be divided into:
 
-| Thực thể | Thuộc tính quan trọng | Vì sao cần tách riêng |
+| Entity | Key Attributes | Why Separate It |
 | --- | --- | --- |
-| `TemplateDefinition` | `templateId`, `version`, schema, workflow definition, policy requirements | Có thể nâng phiên bản độc lập với operation đang chạy |
-| `Service` | `serviceId`, `ownerTeam`, repository, lifecycle, dependencies | Là đối tượng lâu dài trong catalog |
-| `Environment` | `serviceId`, `environment`, desired configuration, resource refs | Cho phép một service có nhiều môi trường và cấu hình riêng |
-| `Operation` | `operationId`, actor, action, payload hash, status, timestamps | Đại diện cho một yêu cầu và lịch sử thực thi riêng |
-| `OperationStep` | step ID, attempt, deadline, error code, checkpoint | Phục hồi sau restart và điều tra partial failure |
-| `ResourceBinding` | logical ID, provider, external ID, owner, observed status | Đối chiếu tài nguyên logic với tài nguyên thật |
-| `AuditEvent` | actor, action, target, policy decision, correlation ID | Truy vết ai đã yêu cầu, ai đã duyệt và hệ thống đã làm gì |
+| `TemplateDefinition` | `templateId`, `version`, schema, workflow definition, policy requirements | Can be version-upgraded independently of running operations |
+| `Service` | `serviceId`, `ownerTeam`, repository, lifecycle, dependencies | Long-lived object in the catalog |
+| `Environment` | `serviceId`, `environment`, desired configuration, resource refs | Allows a service to have multiple environments and distinct configs |
+| `Operation` | `operationId`, actor, action, payload hash, status, timestamps | Represents a single request and its execution history |
+| `OperationStep` | step ID, attempt, deadline, error code, checkpoint | Enables recovery after restarts and partial-failure investigation |
+| `ResourceBinding` | logical ID, provider, external ID, owner, observed status | Maps logical resources to real resources |
+| `AuditEvent` | actor, action, target, policy decision, correlation ID | Traces who requested, who approved, and what the system did |
 
-Hợp đồng event giữa các lớp cần phiên bản hóa; sự kiện nên mang ID tham chiếu ổn định và thông tin cần thiết thay vì sao chép toàn bộ secret hoặc dữ liệu nhạy cảm. Các consumer phải chịu được message trùng, thứ tự khác dự kiến và trạng thái đến muộn. Đồng bộ catalog có thể **eventually consistent**: UI cần phân biệt "đang tạo", "đã tạo nhưng chưa có trong catalog" và "đã sẵn sàng" nếu các hệ thống chưa đồng bộ xong.
+Event contracts between layers must be versioned; events should carry stable reference IDs and essential data rather than copying full secrets or sensitive data. Consumers must tolerate duplicate messages, out-of-order delivery, and late-arriving states. Catalog synchronization can be **eventually consistent**: the UI must distinguish between "creating", "created but not yet in catalog", and "ready" when systems have not finished syncing.
 
-**Ownership** cũng phải rõ: ai được phép sửa cấu hình tài nguyên, đội platform hay đội ứng dụng chịu trách nhiệm vận hành, ai duyệt thay đổi nhạy cảm, và quy trình ra sao khi chuyển owner. Không có ranh giới trách nhiệm thì service catalog đẹp vẫn không giải quyết được sự cố vận hành.
+**Ownership** must also be clear: who is allowed to modify resource configurations, whether the platform team or application team owns operations, who approves sensitive changes, and what the process is for ownership transfers. Without clear responsibility boundaries, even a polished service catalog will not resolve operational incidents.
 
-## 8. Chính sách và bảo mật chạy xuyên bốn lớp
+## 8. Policies and Security Across All Four Layers
 
-Các cơ chế bảo vệ không nên bị dồn hết vào màn hình form hoặc một bước cuối workflow. Kiểm soát thường cần đặt ở nhiều điểm:
+Guardrails should not be crammed solely into a form UI or a final workflow step. Controls typically need to be placed at multiple points:
 
-| Điểm kiểm soát | Ví dụ chính sách | Cơ chế gợi ý |
+| Control Point | Policy Example | Recommended Mechanism |
 | --- | --- | --- |
-| Khi hiển thị template | Chỉ trình bày profile và environment hợp lệ với nhóm | Filter UX dựa trên quyền đã biết; luôn xác minh ở server |
-| API preflight | Team chỉ được yêu cầu tài nguyên của mình; quota chưa vượt | AuthZ, RBAC/ABAC, policy engine, định mức |
-| Trước bước thực thi | Phê duyệt production còn hiệu lực; giá dự kiến không vượt hạn mức | Policy recheck trước hành động nhạy cảm |
-| Provider boundary | Worker chỉ được cấp quyền trên scope cần thao tác | Workload identity, least privilege, segmentation |
-| Sau khi cấp phát | Resource có owner/tag, mã hóa, chính sách backup và TTL phù hợp | Reconciliation, policy-as-code, drift scanning |
-| Khi xóa hoặc thay đổi lớn | Ngăn xóa dữ liệu quan trọng ngoài quy trình phê duyệt | Approval gate, dependency check, retention policy |
+| Template display | Show only profiles and environments valid for the team | UX filtering based on known permissions; always verify on the server |
+| API preflight | Teams may only request their own resources; quota not exceeded | AuthZ, RBAC/ABAC, policy engine, quotas |
+| Pre-execution step | Production approval still valid; estimated cost within limit | Policy recheck before sensitive actions |
+| Provider boundary | Worker only granted permissions on required scope | Workload identity, least privilege, segmentation |
+| Post-provisioning | Resource has owner/tags, encryption, backup policy, and proper TTL | Reconciliation, policy-as-code, drift scanning |
+| Deletion or major changes | Prevent deleting critical data outside approval flows | Approval gates, dependency checks, retention policies |
 
-Các quy tắc này nên được viết thành **policy có thể kiểm thử và đánh giá tự động** khi phù hợp, đồng thời thể hiện lý do từ chối bằng câu chữ người dùng hiểu được. Ví dụ: "Môi trường `production` yêu cầu phê duyệt từ nhóm vận hành" hữu ích hơn lỗi chung `403 Forbidden`. Chi tiết nhạy cảm về hạ tầng hoặc danh tính khác vẫn phải được ẩn.
+These rules should be written as **testable, automatically evaluated policies** where appropriate, and denial reasons should be presented in user-understandable wording. For example: "The `production` environment requires approval from the operations team" is more helpful than a generic `403 Forbidden`. Sensitive infrastructure details or other identities must still remain hidden.
 
-Không nên cấp token cloud có quyền rộng cho portal, lưu mật khẩu cơ sở dữ liệu trong operation store hoặc đưa giá trị secret vào output workflow. API có thể trả **tham chiếu** đến secret manager; workload ở môi trường đích truy cập bằng cơ chế danh tính phù hợp. Audit log cần che các trường bí mật và có chính sách retention.
+Never grant broad cloud tokens to the portal, store database passwords in the operation store, or place secret values in workflow outputs. The API can return **references** to a secret manager; workloads in target environments access them through appropriate identity mechanisms. Audit logs must redact secret fields and follow a retention policy.
 
-## 9. Khả năng vận hành, giám sát và xử lý sự cố
+## 9. Operability, Observability, and Incident Handling
 
-IDP cũng là một dịch vụ production: nếu API nhận request nhưng workflow không chạy, hoặc provider chờ vô hạn, các nhóm phát triển bị chặn. Vì vậy cần quan sát theo cả **hành trình người dùng** và **sức khỏe kỹ thuật**.
+The IDP itself is a production service: if the API accepts requests while workflows stop running, or providers hang indefinitely, development teams are blocked. Therefore, observability is needed for both the **user journey** and **technical health**.
 
-| Góc quan sát | Tín hiệu nên theo dõi | Câu hỏi giúp trả lời |
+| Observation Angle | Signals to Track | Questions It Helps Answer |
 | --- | --- | --- |
-| Trải nghiệm | Thời gian từ submit đến resource ready; thời gian đến lần deploy đầu tiên | Người dùng có nhận được kết quả đủ nhanh không? |
-| Mức độ tự phục vụ | Tỷ lệ request không cần ticket/phê duyệt thủ công; tỷ lệ dùng template chuẩn | Golden path có thực sự giảm gánh nặng không? |
-| Chất lượng workflow | Success/failure rate theo action, template version và bước; thời gian `WAITING_*` | Bước nào thường gây lỗi hoặc chờ lâu? |
-| API | Request rate, latency, lỗi 4xx/5xx, số request idempotent bị retry | Cổng vào có ổn định và dễ sử dụng không? |
-| Queue / workers | Queue age, backlog, retry count, dead-letter events, worker capacity | Công việc có bị kẹt trước khi đến provider không? |
-| Provider | Thời gian cấp phát, rate limit, drift, permission errors theo hệ thống đích | Nút thắt nằm ở nhà cung cấp nào? |
-| Sản phẩm nền tảng | Tỷ lệ template bị bỏ dở, ticket hỗ trợ theo bước, phản hồi và mức hài lòng | Cần ưu tiên cải thiện phần trải nghiệm nào? |
+| Experience | Time from submit to resource ready; time to first deploy | Are users getting results fast enough? |
+| Self-service adoption | Percentage of requests without manual tickets/approvals; standard template usage rate | Are golden paths actually reducing toil? |
+| Workflow quality | Success/failure rate by action, template version, and step; `WAITING_*` duration | Which step frequently fails or waits too long? |
+| API | Request rate, latency, 4xx/5xx errors, retried idempotent requests | Is the entry point stable and easy to use? |
+| Queue / workers | Queue age, backlog, retry count, dead-letter events, worker capacity | Is work getting stuck before reaching providers? |
+| Provider | Provisioning time, rate limits, drift, permission errors by target system | Which provider is the bottleneck? |
+| Platform product | Template abandonment rate, support tickets by step, feedback and satisfaction | Which part of the experience needs improvement first? |
 
-Có thể đặt SLO theo action quan trọng, chẳng hạn **tỷ lệ tạo thành công môi trường staging trong một khoảng thời gian xác định**; ngưỡng cụ thể phải được chọn theo dữ liệu thực tế và độ khó từng loại tài nguyên, không lấy một con số chung áp đặt cho mọi workflow.
+SLOs can be defined per critical action, such as **percentage of staging environment creation requests succeeding within a defined time window**; specific thresholds must be chosen based on real data and the complexity of each resource type, rather than imposing a single arbitrary number across all workflows.
 
-Về tracing, cần truyền `traceId`/`correlationId` từ portal qua API, queue, orchestrator và adapter. Log có cấu trúc nên gắn `operationId`, `stepId`, `provider`, `resourceLogicalId`, `attempt` và mã lỗi, đồng thời loại trừ dữ liệu nhạy cảm. Dashboard vận hành nên cho phép từ một operation lỗi truy đến bước cụ thể, log provider liên quan, resource đã tạo và runbook xử lý.
+For tracing, propagate `traceId`/`correlationId` from the portal through the API, queue, orchestrator, and adapters. Structured logs should include `operationId`, `stepId`, `provider`, `resourceLogicalId`, `attempt`, and error code, while excluding sensitive data. Operational dashboards should allow navigating from a failed operation to the specific step, related provider logs, created resources, and remediation runbooks.
 
-### Bảng xử lý một số tình huống lỗi
+### Incident Handling Matrix
 
-| Tình huống | Dấu hiệu | Cách xử lý có kiểm soát |
+| Scenario | Symptoms | Controlled Handling |
 | --- | --- | --- |
-| Client gửi lại request sau mất kết nối | Cùng `Idempotency-Key` xuất hiện nhiều lần | Trả operation cũ nếu payload khớp; không tạo resource trùng |
-| Queue giao job lặp | Bước `ensure` được gọi ở nhiều attempt | Dùng định danh tài nguyên ổn định, kiểm tra tồn tại và checkpoint |
-| Cloud trả `429` | Lỗi rate limit tăng đột ngột | Backoff, giới hạn concurrency, giảm tốc theo provider |
-| GitOps manifest đã merge nhưng pod chưa Ready | Operation kẹt ở `WAITING_EXTERNAL` | Quan sát health, deadline, phân biệt lỗi triển khai và lỗi cấp phát |
-| Tạo repository xong nhưng database thất bại | Các step thành công/lỗi xen kẽ | Lưu resource binding, đánh dấu partial failure, compensation nếu an toàn |
-| Catalog hiển thị thiếu tài nguyên vừa tạo | Target đã Ready, đồng bộ catalog chậm | Retry đồng bộ, thông báo trạng thái rõ, không tạo lại tài nguyên |
-| Policy thay đổi trong lúc chờ duyệt | Quyền hoặc quota trước đó không còn hợp lệ | Recheck tại bước nhạy cảm, từ chối có lý do và ghi audit |
+| Client resends request after disconnect | Same `Idempotency-Key` appears multiple times | Return existing operation if payload matches; do not create duplicate resources |
+| Queue delivers duplicate job | `ensure` step invoked across multiple attempts | Use stable resource identifiers, existence checks, and checkpoints |
+| Cloud returns `429` | Sudden spike in rate-limit errors | Apply backoff, concurrency limits, and per-provider throttling |
+| GitOps manifest merged but pod not Ready | Operation stuck in `WAITING_EXTERNAL` | Observe health, enforce deadlines, distinguish deployment failure from provisioning failure |
+| Repository created but database failed | Mixed succeeded/failed steps | Save resource bindings, mark partial failure, run compensation if safe |
+| Catalog missing newly created resource | Target is Ready, catalog sync lagging | Retry sync, communicate clear status, do not recreate resources |
+| Policy changes while awaiting approval | Previous permissions or quota no longer valid | Recheck at sensitive steps, deny with reason, and record audit event |
 
-## 10. Những quyết định thiết kế quan trọng
+## 10. Key Design Decisions
 
-### Nên chọn kiến trúc phân lớp thế nào cho quy mô hiện tại?
+### How Should Layered Architecture Be Chosen for Current Scale?
 
-**Giai đoạn nhỏ:** một backend có module API, catalog, workflow và provider tách theo interface; một database operation và queue bền vững; tích hợp một vài golden path có giá trị cao. Cách này giảm độ phức tạp triển khai và vẫn giữ được ranh giới trách nhiệm.
+**Small stage:** a single backend with API, catalog, workflow, and provider modules separated by interfaces; one operation database and durable queue; integrating a few high-value golden paths. This reduces deployment complexity while preserving responsibility boundaries.
 
-**Giai đoạn lớn:** khi số action, tenant, cluster và cloud tăng, có thể tách workflow workers theo loại workload, tách adapter theo miền kỹ thuật, bổ sung policy service tập trung, hệ thống event và quan sát đa tenant. Chỉ nên tách khi có nhu cầu mở rộng, quyền vận hành hoặc vòng đời phát hành khác nhau rõ ràng.
+**Large stage:** as the number of actions, tenants, clusters, and clouds grows, workflow workers can be split by workload type, adapters split by technical domain, and a centralized policy service, event bus, and multi-tenant observability added. Split only when scaling needs, operational ownership, or release lifecycles clearly diverge.
 
-Các quyết định cần trả lời trước khi triển khai:
+Decisions to answer before implementation:
 
-1. **Tài nguyên được sở hữu ở đâu?** GitOps, Terraform state, cloud controller hay API trực tiếp? Tránh hai cơ chế cùng sửa một thuộc tính.
-2. **Khi nào action được coi là xong?** Sau khi submit cấu hình, sau khi provider phản hồi, hay sau readiness thực tế?
-3. **Retry có an toàn không?** Bước nào phải có stable ID, kiểm tra tồn tại hoặc compensation?
-4. **Ai chịu trách nhiệm khi lỗi?** Nhóm platform, nhóm sản phẩm hay hệ thống provider; thông tin nào được đưa cho từng bên?
-5. **Chính sách được áp ở đâu?** Quyền người dùng, quyền worker, quota, approval, audit và kiểm tra drift phối hợp ra sao?
-6. **Làm thế nào biết IDP tốt hơn?** Đo thời gian, tỷ lệ hoàn tất tự phục vụ, hỗ trợ thủ công và chất lượng trải nghiệm trước/sau khi ra mắt.
+1. **Where are resources owned?** GitOps, Terraform state, cloud controllers, or direct APIs? Avoid having two mechanisms modify the same attribute.
+2. **When is an action considered done?** After submitting config, after provider acknowledgment, or after actual readiness?
+3. **Are retries safe?** Which steps require stable IDs, existence checks, or compensation?
+4. **Who is responsible on failure?** Platform team, product team, or provider system; what information is surfaced to each party?
+5. **Where are policies enforced?** How do user permissions, worker permissions, quotas, approvals, audits, and drift checks work together?
+6. **How do we know the IDP is better?** Measure lead time, self-service completion rate, manual support load, and experience quality before and after launch.
 
-### Các lỗi kiến trúc dễ gặp
+### Common Architectural Pitfalls
 
-- **Portal gọi trực tiếp cloud API bằng quyền người dùng:** khó kiểm soát quota, audit, phiên bản quy trình và chia sẻ logic giữa các kênh.
-- **API chờ toàn bộ công việc hoàn tất rồi mới phản hồi:** dễ timeout, khó retry và khó cho người dùng theo dõi tiến trình.
-- **Workflow chứa SDK riêng của mọi provider:** thay đổi cloud làm ảnh hưởng toàn bộ quy trình; khó kiểm thử và thay adapter.
-- **Chỉ lưu cờ `success/fail` cuối cùng:** không xác định được step đã cấp tài nguyên và không thể khôi phục an toàn sau sự cố.
-- **Coi catalog là nguồn trạng thái runtime duy nhất:** người dùng có thể nhìn thấy trạng thái cũ và quyết định sai.
-- **Tự động rollback mọi partial failure:** có nguy cơ xóa dữ liệu hoặc tài nguyên vẫn đang được sử dụng.
-- **Đo số lượng template thay cho trải nghiệm:** nhiều template không đồng nghĩa với thời gian tạo dịch vụ ngắn hơn hoặc ít ticket hỗ trợ hơn.
+- **Portal calling cloud APIs directly with user credentials:** makes it hard to control quotas, audit trails, workflow versioning, and shared logic across channels.
+- **API waiting for all work to finish before responding:** prone to timeouts, hard to retry, and prevents users from tracking progress.
+- **Workflow embedding provider-specific SDKs:** cloud changes ripple across all workflows; hard to test and swap adapters.
+- **Storing only a final `success/fail` flag:** impossible to identify which step provisioned resources or recover safely after failures.
+- **Treating the catalog as the sole source of runtime state:** users may see stale state and make wrong decisions.
+- **Automatically rolling back all partial failures:** risks deleting data or resources still in active use.
+- **Measuring template count instead of experience:** more templates do not equate to shorter service creation times or fewer support tickets.
 
-## 11. Bài tập thiết kế kiến trúc
+## 11. Architecture Design Exercise
 
-**Tình huống:** Một nhóm muốn thêm golden path "Tạo môi trường preview cho pull request". Môi trường có namespace Kubernetes, database thử nghiệm, URL riêng, tự hủy sau 72 giờ; giới hạn tối đa ba môi trường đang hoạt động cho mỗi team.
+**Scenario:** A team wants to add a "Create pull request preview environment" golden path. The environment includes a Kubernetes namespace, trial database, dedicated URL, and automatic teardown after 72 hours; each team is limited to a maximum of three active environments.
 
-Hãy phác thảo thiết kế theo bốn lớp:
+Sketch a design across the four layers:
 
-1. **Giao diện:** người dùng cần cung cấp dữ liệu nào? Làm sao thể hiện chi phí, TTL và trạng thái đến khi URL hoạt động?
-2. **API:** schema của request, quyền theo team, kiểm tra quota, idempotency và cách trả operation ID là gì?
-3. **Orchestrator:** các bước phụ thuộc nhau ra sao, lỗi database xử lý thế nào, ai thực hiện việc thu hồi sau 72 giờ, và nếu người dùng yêu cầu tạo lại thì chuyện gì xảy ra?
-4. **Provider:** adapter nào tạo namespace, database, DNS và GitOps config? Resource ID/tag/owner/expiry được lưu ở đâu?
+1. **Interface:** what data must users provide? How should cost, TTL, and status be displayed until the URL works?
+2. **API:** what is the request schema, team-based authorization, quota check, idempotency, and how is the operation ID returned?
+3. **Orchestrator:** how do steps depend on each other, how are database failures handled, what executes the 72-hour teardown, and what happens if a user requests recreation?
+4. **Provider:** which adapters create the namespace, database, DNS, and GitOps config? Where are resource IDs/tags/owner/expiry stored?
 
-**Tiêu chí tự kiểm tra:** thiết kế phải xử lý được việc gửi lặp yêu cầu, worker restart, database được tạo nhưng DNS thất bại, quota thay đổi trong lúc tác vụ chạy và lịch dọn môi trường vẫn hoạt động khi portal không có người mở. Có thể kiểm chứng thành công qua thời gian từ yêu cầu đến URL Ready, tỷ lệ tự hủy đúng hạn và số trường hợp phải nhờ nhóm platform can thiệp.
+**Self-check criteria:** the design must handle duplicate request submissions, worker restarts, database created while DNS fails, quota changing mid-flight, and scheduled environment cleanup continuing to work even when nobody has the portal open. Success can be verified via time from request to URL Ready, on-time auto-teardown rate, and number of cases requiring platform team intervention.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Phân lớp IDP là cách tạo **ranh giới trách nhiệm rõ ràng** cho một sản phẩm dành cho nhà phát triển. Portal giúp họ hiểu và yêu cầu dịch vụ; API xác minh quyền, lưu ý định và cung cấp hợp đồng ổn định; orchestrator đưa yêu cầu qua các bước có thể phục hồi; provider chuyển đặc tả thành tài nguyên có thật và quan sát kết quả. Service catalog, template, policy, audit và đo lường trải nghiệm kết nối các lớp này thành một hệ thống có thể vận hành. Khi các ranh giới được thiết kế tốt, nhóm phát triển nhận được một lộ trình tự phục vụ nhất quán, còn nhóm platform có thể thay đổi công cụ hạ tầng bên dưới mà không làm vỡ trải nghiệm ấy.
+Layering an IDP establishes **clear responsibility boundaries** for a developer-facing product. The portal helps them understand and request services; the API verifies permissions, persists intent, and provides a stable contract; the orchestrator drives requests through recoverable steps; and providers turn specifications into real resources and observe outcomes. The service catalog, templates, policies, audits, and experience metrics connect these layers into an operable system. When boundaries are well designed, development teams get a consistent self-service path, while the platform team can evolve underlying infrastructure tools without breaking that experience.

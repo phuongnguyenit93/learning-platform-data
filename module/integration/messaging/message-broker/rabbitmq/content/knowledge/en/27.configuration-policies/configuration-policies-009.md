@@ -1,102 +1,102 @@
-# Cấu hình alarm bộ nhớ, dung lượng đĩa theo môi trường trong RabbitMQ
+# Configuring Memory and Disk Alarms by Environment in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi xây dựng hệ thống nhắn tin bất đồng bộ bằng RabbitMQ, publisher có thể tạo message nhanh hơn consumer xử lý. Queue tích lũy dữ liệu, quorum queue/stream ghi nhiều xuống đĩa, connection và channel sử dụng thêm RAM. Nếu node cạn bộ nhớ hoặc không còn chỗ ghi dữ liệu, broker có nguy cơ ngừng hoạt động. **Memory alarm** và **disk alarm** là cơ chế chủ động giảm tốc publisher khi node tiến gần đến ngưỡng tài nguyên nguy hiểm.
+When building an asynchronous messaging system with RabbitMQ, publishers can produce messages faster than consumers process them. Queues accumulate data, quorum queues/streams write heavily to disk, and connections and channels consume additional RAM. If a node runs out of memory or disk space to write data, the broker risks crashing. **Memory alarms** and **disk alarms** are proactive mechanisms that throttle publishers when a node approaches dangerous resource thresholds.
 
-Bài này thuộc chương **Cấu hình và chính sách** của module RabbitMQ, tập trung vào cách thiết lập và vận hành hai alarm phù hợp với **development**, **staging**, **production trên VM/bare metal** và **production trong Docker/Kubernetes**. Kết thúc bài, bạn cần có thể:
+This lesson belongs to the **Configuration and Policies** chapter of the RabbitMQ module, focusing on configuring and operating both alarms appropriately for **development**, **staging**, **production on VMs/bare metal**, and **production in Docker/Kubernetes**. By the end of this lesson, you should be able to:
 
-1. Giải thích điều kiện kích hoạt, phạm vi ảnh hưởng và cách RabbitMQ tự gỡ resource alarm.
-2. Phân biệt memory watermark **relative/absolute** với disk free limit **absolute/relative**.
-3. Tính ngưỡng minh họa từ giới hạn RAM, dung lượng phân vùng và tốc độ ghi thực tế; chọn giá trị phù hợp từng môi trường.
-4. Cấu hình qua `rabbitmq.conf`, thay đổi tạm thời qua `rabbitmqctl` và xác minh bằng `rabbitmq-diagnostics`.
-5. Thiết kế giám sát, xử lý blocked publisher và quy trình ứng phó khi alarm xuất hiện trên cluster.
+1. Explain trigger conditions, scope of impact, and how RabbitMQ clears resource alarms automatically.
+2. Distinguish **relative/absolute** memory watermarks from **absolute/relative** disk free limits.
+3. Calculate illustrative thresholds from RAM limits, partition capacity, and actual write rates; choose suitable values per environment.
+4. Configure via `rabbitmq.conf`, adjust temporarily via `rabbitmqctl`, and verify using `rabbitmq-diagnostics`.
+5. Design monitoring, blocked-publisher handling, and incident response procedures when alarms trigger on a cluster.
 
-> **Phạm vi:** Bài học sử dụng cấu hình RabbitMQ 4.x hiện hành. Một số giá trị mặc định khác giữa các phiên bản cũ; luôn kiểm tra bản RabbitMQ đang triển khai. Các con số sizing dưới đây là **ví dụ có giả định**, không phải cấu hình bắt buộc cho mọi hệ thống.
+> **Scope:** This lesson uses current RabbitMQ 4.x configuration. Some defaults differ in older versions; always check the deployed RabbitMQ version. Sizing numbers below are **examples with stated assumptions**, not mandatory settings for every system.
 
-## 1. Alarm vận hành như thế nào?
+## 1. How Do Alarms Work?
 
-### 1.1. Điều kiện kích hoạt
+### 1.1. Trigger Conditions
 
-| Cơ chế | Khi nào kích hoạt? | Ý nghĩa ngưỡng | Rủi ro cần phòng tránh |
+| Mechanism | When Does It Trigger? | Meaning of Threshold | Risks to Prevent |
 | --- | --- | --- | --- |
-| **Memory alarm** | Bộ nhớ mà RabbitMQ node sử dụng **vượt** `vm_memory_high_watermark` | Mức RAM kích hoạt điều tiết publisher | OOM killer, lỗi cấp phát bộ nhớ, broker bị dừng |
-| **Disk alarm** | Dung lượng **còn trống** trên filesystem chứa database RabbitMQ **thấp hơn** `disk_free_limit` | Mức dung lượng trống tối thiểu cần giữ | Hết chỗ ghi log/dữ liệu, lỗi ghi đĩa, mất khả dụng và có thể mất dữ liệu |
+| **Memory alarm** | Memory used by a RabbitMQ node **exceeds** `vm_memory_high_watermark` | RAM level that triggers publisher throttling | OOM killer, memory allocation failure, broker termination |
+| **Disk alarm** | **Free space** on the filesystem hosting the RabbitMQ database drops **below** `disk_free_limit` | Minimum free space to preserve | Running out of space for logs/data, disk write errors, unavailability, and potential data loss |
 
-Hai loại alarm làm việc theo **chiều so sánh ngược nhau**:
+The two alarms work in **opposite comparison directions**:
 
 ```text
-RAM sử dụng tăng:
-  [bình thường] ----> [vượt memory watermark] ----> MEMORY ALARM
+RAM usage rises:
+  [normal] ----> [exceeds memory watermark] ----> MEMORY ALARM
 
-Dung lượng đĩa trống giảm:
-  [bình thường] ----> [dưới disk free limit] ----> DISK ALARM
+Free disk space drops:
+  [normal] ----> [below disk free limit] ----> DISK ALARM
 ```
 
-Khi resource alarm hoạt động, RabbitMQ tạm **ngừng đọc dữ liệu từ những connection đang publish**, tạo TCP back-pressure. Client tương thích có thể nhận thông báo `connection.blocked`; khi tình trạng được xử lý, nhận `connection.unblocked`. Connection chỉ dùng để consume vẫn có thể nhận và xử lý message, giúp backlog giảm. Điều này không đồng nghĩa broker sẽ từ chối mọi kết nối mới hoặc toàn bộ consumer ngừng hoạt động.
+When a resource alarm is active, RabbitMQ temporarily **stops reading data from connections that publish**, creating TCP back-pressure. Compatible clients may receive a `connection.blocked` notification; once cleared, they receive `connection.unblocked`. Consumer-only connections can still receive and process messages, allowing backlogs to drain. This does not mean the broker rejects all new connections or stops all consumers.
 
-Nếu cùng một connection vừa publish vừa consume, việc kết nối bị chặn có thể ảnh hưởng đến cả hai vai trò. Vì vậy, khi thiết kế ứng dụng Java/Spring AMQP, nên tách connection cho producer và consumer khi có thể.
+If the same connection both publishes and consumes, blocking that connection can impact both roles. Therefore, when designing Java/Spring AMQP applications, separate producer and consumer connections whenever possible.
 
-### 1.2. Ảnh hưởng ở cấp cluster
+### 1.2. Cluster-Wide Impact
 
-Resource alarm được phát hiện trên từng **node**, nhưng **tác động chặn publisher là ở cấp cluster**. Chỉ cần một node gặp alarm RAM hoặc đĩa thì các node còn lại cũng có thể chặn publisher, ngay cả khi node chúng đang kết nối vẫn còn nhiều tài nguyên.
+Resource alarms are detected per **node**, yet **publisher blocking affects the entire cluster**. As soon as any single node hits a RAM or disk alarm, remaining nodes can also block publishers—even if the node a publisher is connected to still has plenty of free resources.
 
 ```mermaid
 flowchart TD
-    A["Node A: RAM vượt ngưỡng"] --> B["Resource alarm trong cluster"]
-    C["Node B: đĩa trống dưới ngưỡng"] --> B
-    B --> D["Publisher trên các node chịu back-pressure"]
-    D --> E["Application cần chờ, theo dõi confirm và xử lý timeout"]
-    B --> F["Consumer-only connection tiếp tục tiêu thụ message"]
-    F --> G["Backlog giảm; node phục hồi tài nguyên"]
-    G --> H["Alarm được gỡ; publisher tiếp tục"]
+    A["Node A: RAM exceeds threshold"] --> B["Resource alarm in cluster"]
+    C["Node B: free disk below threshold"] --> B
+    B --> D["Publishers across all nodes experience back-pressure"]
+    D --> E["Application must wait, track confirms, and handle timeouts"]
+    B --> F["Consumer-only connections continue consuming messages"]
+    F --> G["Backlog shrinks; node recovers resources"]
+    G --> H["Alarm clears; publishers resume"]
 ```
 
-**Alarm không phải giới hạn cứng:** đặt memory watermark bằng 2 GiB không có nghĩa tiến trình RabbitMQ không thể dùng hơn 2 GiB. Tác động điều tiết có độ trễ; hệ điều hành và container runtime vẫn có thể OOM kill node nếu RAM thực tế vượt mức được cấp. Tương tự, disk alarm không bảo đảm tránh được 100% tình huống đầy ổ do tốc độ ghi quá cao giữa các lần kiểm tra.
+**Alarms are not hard limits:** setting a memory watermark to 2 GiB does not mean the RabbitMQ process cannot use more than 2 GiB. Throttling takes effect with some lag; the OS and container runtime can still OOM-kill the node if actual RAM exceeds its allocation. Likewise, a disk alarm does not 100% guarantee avoiding disk exhaustion during high write bursts between check intervals.
 
-**Phân biệt với transient flow control:** publisher có thể bị điều tiết ngắn hạn vì tốc độ gửi vượt khả năng xử lý của broker mà không có memory/disk alarm. Cần kiểm tra chỉ báo alarm thực tế trước khi kết luận một publisher chậm do cạn tài nguyên.
+**Distinguish from transient flow control:** publishers can experience brief throttling when send rates outpace broker processing without any memory/disk alarm. Always check actual alarm indicators before concluding a slow publisher is caused by resource exhaustion.
 
-## 2. Cấu hình memory alarm
+## 2. Configuring the Memory Alarm
 
-### 2.1. Relative watermark: tỉ lệ của RAM mà node nhận diện
+### 2.1. Relative Watermark: Fraction of Node-Detected RAM
 
 `rabbitmq.conf`:
 
 ```ini
-# Ví dụ: kích hoạt alarm khi RabbitMQ dùng khoảng 50%
-# tổng RAM mà node nhận diện là khả dụng
+# Example: trigger alarm when RabbitMQ uses roughly 50%
+# of total RAM detected by the node as available
 vm_memory_high_watermark.relative = 0.5
 ```
 
-Công thức gần đúng:
+Approximate formula:
 
 ```text
 memory_watermark_bytes = detected_available_RAM_bytes × relative_fraction
 ```
 
-Ví dụ VM chuyên dụng có 8 GiB RAM; RabbitMQ nhận diện đúng 8 GiB, cấu hình `0.5` cho ngưỡng **4 GiB**. Khi sử dụng RAM vượt ngưỡng đó, broker phát memory alarm.
+For example, a dedicated VM has 8 GiB RAM; RabbitMQ accurately detects 8 GiB, and setting `0.5` yields a **4 GiB** threshold. When memory usage exceeds that threshold, the broker raises a memory alarm.
 
-Ở tài liệu RabbitMQ 4.x hiện hành, giá trị mặc định là `vm_memory_high_watermark.relative = 0.6` (**60%**). Một số phiên bản RabbitMQ cũ, chẳng hạn nhánh 3.13, mặc định **0.4**. Không nên chọn công thức từ bài hướng dẫn cũ mà bỏ qua phiên bản đang chạy.
+In current RabbitMQ 4.x documentation, the default is `vm_memory_high_watermark.relative = 0.6` (**60%**). Some older RabbitMQ branches, such as 3.13, defaulted to **0.4**. Never copy formulas from older guides without checking your running version.
 
-Với VM/bare metal chuyên dụng, relative watermark thường dễ duy trì khi tăng RAM. Tài liệu triển khai production gợi ý khoảng `0.4`–`0.7`, tùy tải và giám sát; để vượt `0.7` cần đánh giá kỹ phần RAM dành cho OS, filesystem cache và quá trình khác.
+On dedicated VMs/bare metal, relative watermarks scale conveniently when RAM increases. Production deployment guides suggest around `0.4`–`0.7` depending on load and monitoring; exceeding `0.7` requires carefully accounting for RAM needed by the OS, filesystem cache, and other processes.
 
-### 2.2. Absolute watermark: ngưỡng RAM cụ thể
+### 2.2. Absolute Watermark: Concrete RAM Threshold
 
 `rabbitmq.conf`:
 
 ```ini
-# Broker bắt đầu điều tiết publisher khi sử dụng khoảng 2 GiB RAM
+# Broker begins throttling publishers at roughly 2 GiB RAM usage
 vm_memory_high_watermark.absolute = 2Gi
 ```
 
-Có thể ghi bằng byte hoặc đơn vị dung lượng, chẳng hạn `1024MiB`, `2Gi`, `4GB`; lưu ý phân biệt **GB = 10^9 byte** và **GiB = 2^30 byte** khi tính toán.
+You can specify bytes or size units such as `1024MiB`, `2Gi`, `4GB`; remember to distinguish **GB = 10^9 bytes** from **GiB = 2^30 bytes** when calculating.
 
-Absolute watermark được ưu tiên trong **Docker/Kubernetes** vì RabbitMQ không phải lúc nào cũng nhận diện đúng giới hạn memory của cgroup. Ví dụ host có 64 GiB RAM nhưng container chỉ được cấp 4 GiB. Nếu RabbitMQ dùng sai RAM host để tính `relative = 0.6`, ngưỡng có thể lớn hơn cả giới hạn container; container sẽ bị OOM kill trước khi alarm bảo vệ publisher.
+Absolute watermarks are preferred in **Docker/Kubernetes** because RabbitMQ does not always accurately detect cgroup memory limits. For example, a host has 64 GiB RAM while a container is limited to 4 GiB. If RabbitMQ mistakenly uses host RAM to compute `relative = 0.6`, the threshold may exceed the container's entire limit; the container will be OOM-killed before the alarm protects publishers.
 
-Ví dụ pod RabbitMQ có memory limit 4 GiB, chọn watermark 2 GiB:
+Example RabbitMQ pod with a 4 GiB memory limit and a 2 GiB watermark:
 
 ```yaml
-# Trích đoạn spec của container; chỉ minh họa resource limit
+# Excerpt of container spec; illustrates resource limit only
 resources:
   requests:
     memory: "4Gi"
@@ -105,338 +105,338 @@ resources:
 ```
 
 ```ini
-# rabbitmq.conf của container đó
+# rabbitmq.conf for that container
 vm_memory_high_watermark.absolute = 2Gi
 ```
 
-Ngưỡng 2 GiB chỉ là điểm điều tiết publisher, còn giới hạn 4 GiB do Kubernetes/container runtime thực thi. Phần chênh giúp node có khoảng trống cho những biến động RAM, nhưng cần điều chỉnh dựa trên workload và telemetry thực tế. **RabbitMQ Cluster Operator** có thể tự thiết lập memory limit/watermark; nếu dùng Operator, hãy kiểm tra cấu hình nó sinh ra trước khi đặt giá trị thủ công.
+The 2 GiB threshold is only the publisher throttling point, while the 4 GiB cap is enforced by Kubernetes/the container runtime. The headroom gives the node room for memory spikes, though it must be tuned using actual workloads and telemetry. The **RabbitMQ Cluster Operator** may configure memory limits/watermarks automatically; if using an Operator, check what settings it generates before setting values manually.
 
-### 2.3. Những điều memory watermark không làm được
+### 2.3. What Memory Watermarks Cannot Do
 
-- Không giới hạn dung lượng RAM của từng queue, từng vhost hay từng Java consumer.
-- Không thay thế cấu hình memory limit của container hoặc quota OS.
-- Không đảm bảo tránh OOM nếu tốc độ cấp phát tăng đột biến, GC làm tăng mức dùng RAM, hoặc node dùng memory ngoài phần được tính như mong đợi.
-- Không thay thế kiểm soát tốc độ publisher, giới hạn backlog queue, prefetch, acknowledgement và giám sát ứng dụng.
+- They do not cap RAM consumption per queue, per vhost, or per Java consumer.
+- They do not replace container memory limits or OS quotas.
+- They do not guarantee avoiding OOM during sudden allocation spikes, GC pauses increasing memory usage, or uncounted native memory growth.
+- They do not replace publisher rate controls, queue backlog limits, prefetch, acknowledgements, and application monitoring.
 
-Trong RabbitMQ 4.x, việc phân tích RAM nên dựa vào các chỉ số node, cùng `rabbitmq-diagnostics memory_breakdown`; cách các loại queue (classic, quorum, stream) sử dụng RAM có thể khác nhau.
+In RabbitMQ 4.x, analyze RAM using node metrics and `rabbitmq-diagnostics memory_breakdown`; memory usage differs across queue types (classic, quorum, streams).
 
-## 3. Cấu hình disk alarm
+## 3. Configuring the Disk Alarm
 
-### 3.1. Absolute disk free limit: dung lượng trống tối thiểu
+### 3.1. Absolute Disk Free Limit: Minimum Free Space
 
 `rabbitmq.conf`:
 
 ```ini
-# Trigger khi không còn đủ 5 GB trống trên phân vùng dữ liệu RabbitMQ
+# Trigger when less than 5 GB remains free on RabbitMQ's data partition
 disk_free_limit.absolute = 5GB
 ```
 
-Đây là **giới hạn dung lượng trống**, không phải tổng dung lượng tối đa queue được phép chiếm. Với phân vùng 100 GB, nếu còn 4 GB trống và ngưỡng là 5 GB, disk alarm được kích hoạt. Nếu còn 20 GB trống, alarm chưa kích hoạt, dù đã dùng 80 GB. Giá trị mặc định trong tài liệu RabbitMQ 4.x chỉ **50 MB**: đủ thuận tiện cho thử nghiệm nhỏ nhưng quá thấp cho đa số hệ thống production.
+This is a **free space limit**, not the maximum disk size queues are allowed to occupy. On a 100 GB partition, if 4 GB remain free and the threshold is 5 GB, the disk alarm triggers. If 20 GB remain free, the alarm stays off even though 80 GB are used. The default in RabbitMQ 4.x docs is only **50 MB**—convenient for tiny tests, far too low for most production systems.
 
-RabbitMQ theo dõi filesystem chứa **database directory của node**. Vì thế, cần xác định đúng mount/PVC thực sự chứa dữ liệu RabbitMQ, không chỉ nhìn mức trống của root filesystem trên host. Với quorum queue và stream, lưu lượng ghi cùng dung lượng dữ liệu duy trì trên disk có thể rất đáng kể.
+RabbitMQ monitors the filesystem containing the **node's database directory**. Therefore, verify the exact mount/PVC storing RabbitMQ data rather than checking free space on the host's root filesystem. With quorum queues and streams, write throughput and retained disk data can be substantial.
 
-Khi disk gần mức giới hạn, tần suất kiểm tra có thể tăng, nhưng việc kiểm tra vẫn diễn ra theo chu kỳ. Một spike ghi đĩa có thể làm filesystem đầy trước lần kiểm tra kế tiếp. Vì vậy, cần **dự phòng dung lượng thực**, không dựa hoàn toàn vào alarm.
+As free disk approaches the limit, check frequency may increase, yet checks still occur periodically. A heavy write burst can fill the filesystem before the next check. Always **provision real headroom** instead of relying solely on alarms.
 
-### 3.2. Relative disk free limit: tỉ lệ của RAM, không phải ổ đĩa
+### 3.2. Relative Disk Free Limit: Ratio of RAM, Not Disk
 
-RabbitMQ còn hỗ trợ cách biểu diễn ngưỡng đĩa tương đối với **tổng RAM khả dụng/được nhận diện**, ví dụ:
+RabbitMQ also supports expressing the disk threshold relative to **total available/detected RAM**, for example:
 
 ```ini
-# Disk alarm khi đĩa trống nhỏ hơn khoảng 1 lần tổng RAM đã nhận diện
+# Disk alarm when free disk drops below roughly 1x detected total RAM
 disk_free_limit.relative = 1.0
 ```
 
-Nếu RabbitMQ nhận diện RAM 8 GiB, giá trị `1.0` tương ứng **khoảng 8 GiB dung lượng đĩa trống tối thiểu**. Nó **không** có nghĩa là được dùng tối đa 100% ổ đĩa; cũng không có nghĩa ngưỡng 1% hoặc 100% tổng dung lượng ổ.
+If RabbitMQ detects 8 GiB RAM, `1.0` equals **roughly 8 GiB minimum free disk space**. It does **not** mean "use up to 100% of the disk," nor does it mean 1% or 100% of total disk capacity.
 
-Trong thực hành, `disk_free_limit.absolute` thường dễ giải thích, đánh giá và đặt cảnh báo hơn. Nếu đồng thời cấu hình cả `disk_free_limit.absolute` và `disk_free_limit.relative`, **absolute được ưu tiên**; tốt hơn nên chỉ khai báo một kiểu để tránh nhầm lẫn.
+In practice, `disk_free_limit.absolute` is usually easier to reason about, review, and alert on. If both `disk_free_limit.absolute` and `disk_free_limit.relative` are set, **absolute takes precedence**; it is cleaner to specify only one style to avoid confusion.
 
-### 3.3. Chọn ngưỡng đĩa trong production
+### 3.3. Choosing Production Disk Thresholds
 
-Hướng dẫn triển khai RabbitMQ khuyến nghị chọn disk free limit trong production **ít nhất xấp xỉ memory high watermark**, sau đó bổ sung dự phòng theo đặc tính message và tốc độ ghi. Ví dụ, nếu memory watermark là 4 GiB thì cấu hình disk free limit 5 GB (lớn hơn 4 GiB tính bằng byte) là một điểm xuất phát minh họa. Ở hệ thống có stream/quorum queue tải lớn, số liệu tăng trưởng đĩa thực tế và thời gian xử lý sự cố có thể đòi hỏi nhiều hơn rất nhiều.
+RabbitMQ deployment guidelines recommend setting the production disk free limit **at least roughly equal to the memory high watermark**, plus additional headroom based on message characteristics and write rates. For example, with a 4 GiB memory watermark, `disk_free_limit.absolute = 5GB` (larger than 4 GiB in bytes) is an illustrative starting point. On high-load stream/quorum systems, real disk growth rates and incident response times may require far more.
 
-Khi sizing, ước lượng tối thiểu:
+When sizing, estimate at minimum:
 
 ```text
-Dung lượng cần cho broker
-  ≈ dữ liệu message còn lưu
-   + replica/segment/index/log theo loại queue
-   + overhead quản trị/compaction
-   + dự phòng đột biến, phục hồi và vận hành
+Storage needed for broker
+  ≈ retained message data
+   + replicas/segments/indexes/logs per queue type
+   + management/compaction overhead
+   + buffer for spikes, recovery, and operations
 
-Dung lượng trống mục tiêu khi hoạt động bình thường
-  > disk_free_limit + khoảng trống để xử lý spike
+Target free space in normal operation
+  > disk_free_limit + headroom to absorb spikes
 ```
 
-**Không** tính `disk_free_limit` như một quota cho consumer, queue hay vhost. Nếu cần giới hạn backlog của ứng dụng, hãy kết hợp queue length/bytes limits, TTL, dead-letter, giới hạn tốc độ và kế hoạch lưu trữ.
+**Never** treat `disk_free_limit` as a quota per consumer, queue, or vhost. To bound application backlogs, combine queue length/byte limits, TTL, dead-lettering, rate limiting, and storage planning.
 
-## 4. Lựa chọn cấu hình theo môi trường
+## 4. Choosing Configurations by Environment
 
-Các giá trị bên dưới dùng để minh họa **cách tính**, dựa trên giả định RabbitMQ là dịch vụ chính của VM hoặc container. Cần xác nhận dung lượng RAM node nhận diện, dung lượng đĩa thật sự gắn với database, peak publish rate, số connection, queue loại quorum/stream, thời gian lưu trữ và kế hoạch khôi phục.
+The values below illustrate **how to calculate**, assuming RabbitMQ is the main service on the VM or container. Confirm detected node RAM, actual database disk capacity, peak publish rates, connections, quorum/stream queues, retention durations, and recovery plans.
 
-| Môi trường | Giả định nguồn lực mỗi node | Memory watermark mẫu | Disk free limit mẫu | Định hướng |
+| Environment | Assumed Node Resources | Sample Memory Watermark | Sample Disk Free Limit | Guidance |
 | --- | --- | --- | --- | --- |
-| **Local development** | Máy/VM thử nghiệm 2 GiB RAM, thư mục dữ liệu riêng | `relative = 0.5` → khoảng **1 GiB** | `absolute = 1GB` | Dễ thử nghiệm; đảm bảo vẫn đủ chỗ cho broker khởi động |
-| **Staging** | VM 8 GiB RAM, ổ dữ liệu 100 GB | `relative = 0.5` → **4 GiB** | `absolute = 5GB` | Giữ cấu hình tương tự production, kiểm thử back-pressure |
-| **Production VM/bare metal** | Node 16 GiB RAM, ổ dữ liệu 200 GB | `relative = 0.5` → **8 GiB** | `absolute = 10GB` | Dự phòng đĩa lớn hơn memory watermark; giám sát chặt |
-| **Production container/Kubernetes** | Pod có memory limit 4 GiB, PVC dữ liệu 30 GiB | `absolute = 2Gi` | `absolute = 3GB` | Tránh nhận diện sai cgroup; kiểm tra PVC và Operator |
+| **Local development** | Test machine/VM 2 GiB RAM, dedicated data dir | `relative = 0.5` → ~**1 GiB** | `absolute = 1GB` | Easy testing; ensure enough free space for broker startup |
+| **Staging** | VM 8 GiB RAM, 100 GB data disk | `relative = 0.5` → **4 GiB** | `absolute = 5GB` | Keep close to production proportions; test back-pressure |
+| **Production VM/bare metal** | Node 16 GiB RAM, 200 GB data disk | `relative = 0.5` → **8 GiB** | `absolute = 10GB` | Disk buffer larger than memory watermark; monitor closely |
+| **Production container/Kubernetes** | Pod memory limit 4 GiB, 30 GiB data PVC | `absolute = 2Gi` | `absolute = 3GB` | Avoid cgroup misdetection; verify PVC and Operator |
 
-**Quan trọng:** các giá trị trong bảng không phải mục tiêu hiệu năng được kiểm chứng. Local development có thể dùng dung lượng thấp hơn production để thử logic; môi trường staging nên mô phỏng cấu hình và đặc trưng tải thật để phát hiện sớm tình huống publisher bị chặn.
+**Important:** values in this table are not benchmarked performance targets. Local development can use smaller numbers for functional testing; staging should mirror real production configurations and load characteristics to catch publisher blocking early.
 
-### 4.1. Ví dụ `rabbitmq.conf` cho local development
+### 4.1. Sample `rabbitmq.conf` for Local Development
 
 ```ini
-# RAM phát hiện được trên VM: 2 GiB
+# Detected RAM on VM: 2 GiB
 vm_memory_high_watermark.relative = 0.5
 
-# Giữ tối thiểu 1 GB trống trên phân vùng dữ liệu
+# Keep at least 1 GB free on the data partition
 disk_free_limit.absolute = 1GB
 ```
 
-### 4.2. Ví dụ `rabbitmq.conf` cho staging trên VM
+### 4.2. Sample `rabbitmq.conf` for Staging on a VM
 
 ```ini
-# RAM phát hiện được trên VM: 8 GiB → ngưỡng khoảng 4 GiB
+# Detected RAM on VM: 8 GiB → ~4 GiB threshold
 vm_memory_high_watermark.relative = 0.5
 
-# Hơn 4 GiB dung lượng trống tối thiểu
+# More than 4 GiB minimum free space
 disk_free_limit.absolute = 5GB
 ```
 
-### 4.3. Ví dụ `rabbitmq.conf` cho production trên VM/bare metal
+### 4.3. Sample `rabbitmq.conf` for Production on VM/Bare Metal
 
 ```ini
-# RAM phát hiện được trên VM: 16 GiB → ngưỡng khoảng 8 GiB
+# Detected RAM on VM: 16 GiB → ~8 GiB threshold
 vm_memory_high_watermark.relative = 0.5
 
-# Dự trữ hơn 8 GiB, sau đó tinh chỉnh theo lượng dữ liệu thực tế
+# Reserve over 8 GiB, then tune from observed data volume
 disk_free_limit.absolute = 10GB
 ```
 
-### 4.4. Ví dụ `rabbitmq.conf` cho production trong container
+### 4.4. Sample `rabbitmq.conf` for Production in Containers
 
 ```ini
-# Container được cấu hình memory limit 4 GiB
+# Container configured with a 4 GiB memory limit
 vm_memory_high_watermark.absolute = 2Gi
 
-# PVC cho thư mục database RabbitMQ có dung lượng 30 GiB
+# PVC for RabbitMQ database directory is 30 GiB
 disk_free_limit.absolute = 3GB
 ```
 
-Giá trị RAM/PVC được khai báo trong cấu hình Docker/Kubernetes riêng. Phải so sánh chúng với watermark của broker; `rabbitmq.conf` không tự cấp RAM hoặc tăng dung lượng PVC. Nếu RabbitMQ chạy dưới Cluster Operator, xác nhận Operator đã thiết lập các ngưỡng nào để tránh xung đột nguồn cấu hình.
+Container RAM/PVC sizes are declared separately in Docker/Kubernetes configs. Always compare them against broker watermarks; `rabbitmq.conf` does not allocate RAM or resize PVCs. When running under the RabbitMQ Cluster Operator, verify which thresholds the Operator sets to avoid conflicting config sources.
 
-## 5. Thay đổi cấu hình, kiểm tra hiệu lực và rollback
+## 5. Applying Changes, Verifying Effective Values, and Rollback
 
-### 5.1. Cấu hình bền vững
+### 5.1. Persistent Configuration
 
-Giữ cấu hình của mỗi môi trường trong hệ thống quản lý triển khai (manifest, ConfigMap/secret tương ứng, file cấu hình VM hoặc cơ chế operator). Ví dụ, đặt hai khóa:
+Store each environment's config in your deployment management system (manifests, ConfigMaps/Secrets, VM config files, or operator specs). For instance, set:
 
 ```ini
 vm_memory_high_watermark.absolute = 2Gi
 disk_free_limit.absolute = 3GB
 ```
 
-Sau khi cập nhật, áp dụng bằng quy trình reload/restart phù hợp với RabbitMQ và công cụ triển khai đang sử dụng. Nếu thay đổi cần restart node trong cluster, thực hiện lần lượt với sự quan sát trạng thái queue/replica và client để tránh gián đoạn không cần thiết.
+After updating, apply using the reload/restart procedure suited to RabbitMQ and your deployment tooling. If changes require restarting cluster nodes, perform rolling restarts one node at a time while watching queue/replica states and clients to avoid unnecessary disruption.
 
-### 5.2. Thay đổi tạm khi node đang chạy
+### 5.2. Temporary Changes While a Node Is Running
 
-Các lệnh bên dưới chạy trên máy có quyền quản trị RabbitMQ; `-n` chỉ rõ node đích:
+Commands below run on a host with RabbitMQ admin access; `-n` targets a specific node:
 
 ```bash
-# Tạm đặt memory watermark = 50% RAM được nhận diện
+# Temporarily set memory watermark = 50% of detected RAM
 rabbitmqctl -n rabbit@node-a set_vm_memory_high_watermark 0.5
 
-# Hoặc đặt ngưỡng memory tuyệt đối theo đơn vị CLI
+# Or set absolute memory threshold using CLI units
 rabbitmqctl -n rabbit@node-a set_vm_memory_high_watermark absolute 2G
 
-# Tạm yêu cầu ít nhất 3 GiB đĩa trống (CLI dùng 3G)
+# Temporarily require at least 3 GiB free disk (CLI uses 3G)
 rabbitmqctl -n rabbit@node-a set_disk_free_limit 3G
 
-# Tùy chọn khác: disk free limit bằng 1 lần RAM nhận diện
+# Alternative: disk free limit equal to 1x detected RAM
 rabbitmqctl -n rabbit@node-a set_disk_free_limit mem_relative 1.0
 ```
 
-Đây là các lệnh **độc lập để minh họa**, không phải chuỗi cần chạy liên tiếp. Với từng loại giới hạn, chọn *một* chế độ. Giá trị đặt qua `rabbitmqctl` có hiệu lực **đến khi node dừng/restart**, vì vậy nếu cần duy trì, phải đồng bộ lại cấu hình bền vững. Cần làm tương tự trên các node theo cấu hình môi trường; một node bị alarm vẫn có thể khiến publisher toàn cluster bị chặn.
+These are **independent illustrative commands**, not a sequence to run back-to-back. Pick *one* mode per limit type. Values set via `rabbitmqctl` persist **until node stop/restart**, so sync persistent configuration if they should survive restarts. Apply consistently across nodes per environment settings; one alarmed node still blocks publishers cluster-wide.
 
-### 5.3. Quan sát trạng thái hiện tại
+### 5.3. Inspecting Current Status
 
 ```bash
-# Hiển thị resource alarms trong cluster
+# Show resource alarms across the cluster
 rabbitmq-diagnostics alarms
 
-# Trả mã lỗi nếu có resource alarm trên bất kỳ node nào
+# Exit non-zero if a resource alarm exists on any node
 rabbitmq-diagnostics check_alarms
 
-# Chỉ kiểm tra alarm của node được chỉ định
+# Check alarms only on the targeted node
 rabbitmq-diagnostics -n rabbit@node-a check_local_alarms
 
-# Xem thông tin node: RAM, giới hạn và free disk
+# View node info: RAM, limits, and free disk
 rabbitmq-diagnostics -n rabbit@node-a status
 
-# Xác nhận cấu hình broker có hiệu lực
+# Confirm effective broker configuration
 rabbitmq-diagnostics -n rabbit@node-a environment
 
-# Phân tích những nhóm tiêu thụ RAM
+# Break down memory consumers
 rabbitmq-diagnostics -n rabbit@node-a memory_breakdown
 
-# Kiểm tra kết nối bị điều tiết do alarm
+# Check connections throttled by alarms
 rabbitmqctl -n rabbit@node-a list_connections name state
 
-# Xem node nào có trong cluster
+# View nodes in the cluster
 rabbitmq-diagnostics -n rabbit@node-a cluster_status
 ```
 
-**Phân biệt `check_alarms` và `check_local_alarms`:** lệnh đầu kiểm tra alarm thuộc bất cứ node nào trong cluster; lệnh thứ hai chỉ kiểm tra node đích. Khi publisher bị chặn trên node B, cần xem alarm của cả cluster, không chỉ B.
+**Distinguish `check_alarms` from `check_local_alarms`:** the first checks alarms on any node in the cluster; the second checks only the targeted node. When a publisher on node B is blocked, check cluster-wide alarms rather than just B.
 
-Trong Management UI (nếu bật plugin), kiểm tra mục node và trạng thái alarm; xác nhận giới hạn bộ nhớ, RAM đang sử dụng, dung lượng đĩa trống, số connection ở trạng thái `blocking`/`blocked`. Đối chiếu với số liệu host/container và log RabbitMQ.
+In the Management UI (if enabled), check the Nodes tab and alarm statuses; verify memory limits, used RAM, free disk space, and connections in `blocking`/`blocked` state. Cross-check against host/container metrics and RabbitMQ logs.
 
-### 5.4. Tự kiểm nghiệm trong môi trường cô lập
+### 5.4. Safe Self-Testing in an Isolated Environment
 
-Trên **node local độc lập không có workload thật**, có thể cố ý kích hoạt memory alarm để quan sát ứng dụng phản ứng:
+On a **standalone local node with no real workload**, you can intentionally trigger a memory alarm to observe application behavior:
 
 ```bash
-# LAB ONLY: ngưỡng 0 gây memory alarm để chặn publishing
+# LAB ONLY: threshold 0 triggers a memory alarm to block publishing
 rabbitmqctl set_vm_memory_high_watermark 0
 
-# Quan sát trạng thái khi thử gửi message từ publisher
+# Observe status while attempting to publish messages
 rabbitmq-diagnostics alarms
 
-# Khôi phục ngưỡng 50% RAM sau thử nghiệm
+# Restore 50% RAM threshold after testing
 rabbitmqctl set_vm_memory_high_watermark 0.5
 
-# Kiểm tra alarm được gỡ khi không còn nguyên nhân nào khác
+# Verify alarm clears if no other cause remains
 rabbitmq-diagnostics alarms
 ```
 
-Chỉ chạy trên node **không tham gia cluster dùng chung**; lệnh đặt ngưỡng 0 sẽ khiến publisher bị chặn. Không cố làm đầy filesystem để thử disk alarm trên môi trường có dữ liệu thật. Với disk alarm, dùng kiểm thử đã được cô lập và có phương án khôi phục storage.
+Run only on a node **not part of a shared cluster**; setting threshold 0 blocks publishing. Never intentionally fill a filesystem to test disk alarms in environments with real data. For disk alarms, use isolated tests with a clean storage recovery plan.
 
-## 6. Theo dõi và xử lý alarm trong ứng dụng Java/Spring AMQP
+## 6. Monitoring and Handling Alarms in Java/Spring AMQP Applications
 
-### 6.1. Ý nghĩa đối với publisher confirm
+### 6.1. Implications for Publisher Confirms
 
-Khi broker thực hiện back-pressure, lời gọi publish có thể bị trì hoãn, timeout hoặc gặp lỗi kết nối. Một message chưa nhận được **publisher confirm** chưa chắc đã bị mất; nó có thể đang chờ được broker xử lý hoặc confirm bị gián đoạn. Publisher cần thiết kế quản lý trạng thái message rõ ràng:
+During broker back-pressure, publish calls may stall, time out, or encounter connection errors. A message lacking a **publisher confirm** is not necessarily lost; it may still be awaiting broker processing or the confirm may have been interrupted. Design clear message state tracking in publishers:
 
-1. Ghi nhận message/id trước khi gửi nếu yêu cầu độ tin cậy cao.
-2. Dùng publisher confirms và timeout có giới hạn; đánh dấu **đã được broker chấp nhận** chỉ khi có confirm phù hợp.
-3. Ghi nhận và quan sát `connection.blocked` / `connection.unblocked`; hạn chế gửi khi broker đang chặn thay vì retry liên tục.
-4. Xử lý trường hợp kết quả không rõ ràng bằng retry có backoff và consumer idempotent/khử trùng lặp.
-5. Tách connection của producer khỏi connection chỉ dùng cho consumer khi kiến trúc cho phép.
+1. Persist the message/ID before sending when high reliability is required.
+2. Use publisher confirms with bounded timeouts; mark **accepted by broker** only upon receiving the expected confirm.
+3. Capture and monitor `connection.blocked` / `connection.unblocked`; pause or throttle sending while blocked instead of hammering retries.
+4. Handle ambiguous outcomes via backoff retries and idempotent/deduplicating consumers.
+5. Separate producer connections from consumer-only connections where architecture allows.
 
-Java client hỗ trợ `BlockedListener` để phát hiện sự kiện connection bị chặn:
+The Java Client provides `BlockedListener` to detect connection blocking events:
 
 ```java
 import com.rabbitmq.client.BlockedListener;
 import com.rabbitmq.client.Connection;
 import java.io.IOException;
 
-// connection đã được tạo từ ConnectionFactory.
+// connection already created from ConnectionFactory.
 connection.addBlockedListener(new BlockedListener() {
     @Override
     public void handleBlocked(String reason) throws IOException {
-        // Ghi log/metric và báo cơ chế điều tiết publisher tạm dừng gửi.
+        // Log/emit metric and signal publisher throttling to pause sending.
         System.err.println("RabbitMQ publisher blocked: " + reason);
     }
 
     @Override
     public void handleUnblocked() throws IOException {
-        // Bỏ cờ điều tiết, tiếp tục gửi theo tốc độ đã kiểm soát.
+        // Clear throttling flag and resume controlled sending.
         System.out.println("RabbitMQ publisher unblocked");
     }
 });
 ```
 
-Đoạn mã chỉ minh họa hook sự kiện; production nên chuyển trạng thái này tới thành phần điều tiết publish và monitoring, không coi việc in log là cơ chế chống mất message. Với Spring AMQP, có thể theo dõi những sự kiện blocked/unblocked của connection và cấu hình publisher confirms qua `CachingConnectionFactory` hoặc cơ chế tương ứng của phiên bản Spring đang dùng.
+This snippet illustrates the event hook; production should propagate this state into publisher rate control and monitoring rather than treating console prints as message protection. With Spring AMQP, you can listen for connection blocked/unblocked events and configure publisher confirms via `CachingConnectionFactory` or the equivalent mechanism for your Spring version.
 
-### 6.2. Chỉ báo cần giám sát
+### 6.2. Indicators to Monitor
 
-| Nhóm | Số liệu/quan sát | Khi nào cần báo động sớm? |
+| Group | Metrics / Observations | When to Alert Early? |
 | --- | --- | --- |
-| Bộ nhớ node | RAM dùng thực tế, memory watermark, memory breakdown | Khi dùng RAM tiến gần watermark liên tục, trước khi memory alarm xuất hiện |
-| Đĩa node | Free bytes của filesystem dữ liệu, disk free limit, tốc độ tăng dữ liệu | Khi free bytes giảm nhanh hoặc khoảng cách đến disk limit quá nhỏ |
-| Broker/cluster | Resource alarm active, connection state `blocked`/`blocking` | Ngay khi xuất hiện alarm; xác định node gây ra |
-| Hàng đợi | Ready/unacked messages, publish/deliver/ack rates, queue bytes | Backlog tăng nhiều phút, consumer không theo kịp |
-| Hạ tầng | OOM kill, memory cgroup, PVC/filesystem quota, I/O latency | Trước khi container restart, volume đầy hay độ trễ ghi tăng |
-| Ứng dụng | Confirm latency, publish timeout, retry rate, consumer lag | Khi confirm chậm và tỷ lệ timeout tăng, kể cả chưa có alarm |
+| Node memory | Actual RAM used, memory watermark, memory breakdown | When RAM stays near watermark consistently, before a memory alarm fires |
+| Node disk | Data filesystem free bytes, disk free limit, growth rate | When free bytes drop quickly or margin above disk limit shrinks too far |
+| Broker/cluster | Active resource alarms, connections in `blocked`/`blocking` state | Immediately when any alarm fires; identify the triggering node |
+| Queues | Ready/unacked messages, publish/deliver/ack rates, queue bytes | Backlog grows for minutes and consumers fall behind |
+| Infrastructure | OOM kills, memory cgroup, PVC/filesystem quotas, I/O latency | Before container restarts, volumes fill, or write latency spikes |
+| Application | Confirm latency, publish timeouts, retry rate, consumer lag | When confirms slow and timeouts rise, even before an alarm triggers |
 
-Có thể thiết lập cảnh báo **sớm hơn ngưỡng broker**. Ví dụ tại mức 80% memory watermark hoặc khi dung lượng đĩa còn trống dưới 1,5 lần disk free limit thì phát cảnh báo vận hành. Đây là các ngưỡng ví dụ để nhóm vận hành điều chỉnh bằng số liệu thực, không phải mặc định RabbitMQ.
+You can alert **earlier than broker thresholds**—for instance, at 80% of the memory watermark or when free disk falls below 1.5x the disk free limit. These are illustrative thresholds to tune with real metrics, not RabbitMQ defaults.
 
-## 7. Xử lý sự cố theo tình huống
+## 7. Scenario-Based Troubleshooting
 
-### Tình huống A — Memory alarm sau khi publisher tăng tải
+### Scenario A — Memory Alarm After Publisher Traffic Spike
 
-**Triệu chứng:** `rabbitmq-diagnostics alarms` có memory alarm; publisher confirm chậm, connection bị blocked; consumer vẫn cố xử lý message.
+**Symptoms:** `rabbitmq-diagnostics alarms` shows a memory alarm; publisher confirms slow down, connections block; consumers still try to process messages.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Xác định node phát alarm, RAM node sử dụng và memory watermark hiện tại; so sánh giới hạn OS/container.
-2. Dùng `memory_breakdown` và metrics queue/connection để tìm nguyên nhân: backlog, số lượng connection/channel, consumer prefetch quá lớn, plugin, memory allocator.
-3. Giảm tốc publisher đầu vào và hỗ trợ consumer xử lý an toàn; kiểm tra tốc độ ack và queue đang tăng nhanh.
-4. Nếu nhu cầu tải dài hạn vượt thiết kế, điều chỉnh số node, capacity, topology và giới hạn ứng dụng. Không mặc định tăng watermark để che đi rủi ro OOM.
-5. Sau xử lý, xác minh alarm đã được gỡ và publish confirm trở về mức bình thường.
+1. Identify the alarmed node, its RAM usage, and current memory watermark; compare against OS/container limits.
+2. Use `memory_breakdown` and queue/connection metrics to locate the cause: backlog, connection/channel count, oversized consumer prefetch, plugins, or memory allocator.
+3. Throttle incoming publishers and assist consumers in draining safely; verify ACK rates and rapidly growing queues.
+4. If sustained load exceeds design capacity, scale nodes, capacity, topology, and application limits. Never blindly raise the watermark to mask OOM risk.
+5. Afterward, confirm the alarm cleared and confirm latencies returned to normal.
 
-### Tình huống B — Disk alarm trên PVC chứa quorum queue
+### Scenario B — Disk Alarm on a PVC Hosting Quorum Queues
 
-**Triệu chứng:** filesystem dữ liệu RabbitMQ còn 2 GB trong khi `disk_free_limit.absolute = 3GB`; queue vẫn tồn tại nhưng publisher toàn cluster bị chặn.
+**Symptoms:** RabbitMQ data filesystem has 2 GB free while `disk_free_limit.absolute = 3GB`; queues exist, yet publishers across the whole cluster are blocked.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Kiểm tra filesystem/PVC chứa database RabbitMQ và free bytes thực sự; phân biệt với dung lượng trống của root filesystem.
-2. Xác định queue/stream và replica chiếm dung lượng, lưu lượng publish, retention, dead-letter, tốc độ consumer.
-3. Cân nhắc **mở rộng volume** hoặc giảm backlog bằng luồng tiêu thụ/retention đúng thiết kế; việc xóa message hay giảm retention phải theo chính sách dữ liệu của ứng dụng.
-4. Không xóa thủ công các file trong thư mục data/quorum Raft log khi RabbitMQ đang chạy; có thể làm hỏng trạng thái queue và cluster.
-5. Khi dung lượng trống ổn định trên limit, xác nhận alarm cleared; giám sát sau phục hồi vì quá trình giải phóng disk có thể không diễn ra tức thì.
+1. Inspect the filesystem/PVC containing RabbitMQ's database and true free bytes; distinguish from root filesystem free space.
+2. Identify which queues/streams and replicas consume space, along with publish rate, retention, dead-letters, and consumer speed.
+3. Consider **expanding the volume** or draining backlogs via intended consumption/retention flows; deleting messages or shortening retention must comply with application data policy.
+4. Never manually delete files inside the data/quorum Raft log directories while RabbitMQ runs; that can corrupt queue and cluster state.
+5. Once free space stays stably above the limit, verify the alarm clears; monitor recovery since disk space reclamation may not be instantaneous.
 
-### Tình huống C — Không có local alarm nhưng publisher vẫn bị chặn
+### Scenario C — No Local Alarm, Yet Publishers Remain Blocked
 
-Node nhận kết nối không nhất thiết là node phát alarm. Chạy `rabbitmq-diagnostics alarms` để xem toàn cluster, tìm node đang có cảnh báo, rồi xử lý nguyên nhân ở node đó. Nếu cluster không có alarm, xem xét **transient flow control**, tình trạng mạng, publisher confirm, connection và consumer.
+The node receiving the connection is not necessarily the node raising the alarm. Run `rabbitmq-diagnostics alarms` cluster-wide, locate the alarmed node, and resolve the root cause there. If the cluster reports no alarms, inspect **transient flow control**, networking, publisher confirms, connections, and consumers.
 
-### Tình huống D — Container bị OOM kill dù RabbitMQ chưa báo alarm
+### Scenario D — Container OOM-Killed Without RabbitMQ Raising an Alarm
 
-Kiểm tra memory limit của pod, RAM mà RabbitMQ nhận diện, và cấu hình relative/absolute thực tế. Nếu relative dựa vào RAM host hoặc memory bị tiêu thụ nhanh trước khi back-pressure có hiệu quả, chuyển sang absolute watermark hợp lý, đồng thời dành đủ khoảng trống dưới giới hạn cgroup và kiểm soát peak workload.
+Check pod memory limits, what RAM RabbitMQ detected, and active relative/absolute settings. If relative watermark used host RAM or memory grew faster than back-pressure could react, switch to a sound absolute watermark while keeping adequate headroom below the cgroup limit and bounding peak workload.
 
-## 8. Sai lầm thường gặp
+## 8. Common Misconceptions
 
-| Nhận định sai | Điều cần hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Memory watermark là hard limit của process.” | Đây là **ngưỡng điều tiết publisher**, tiến trình có thể dùng nhiều RAM hơn. |
-| “Disk free limit là dung lượng tối đa được dùng.” | Đây là **số byte phải còn trống** trên filesystem dữ liệu RabbitMQ. |
-| “`disk_free_limit.relative = 0.5` nghĩa là 50% dung lượng ổ.” | Relative disk limit so với **RAM**, không phải tổng dung lượng ổ. |
-| “Chỉ node có alarm mới chặn publisher.” | Resource alarm có tác động **toàn cluster**. |
-| “Tăng watermark luôn là cách xử lý nhanh nhất.” | Làm vậy có thể đưa node gần OOM/hết đĩa; phải xử lý nguyên nhân và capacity. |
-| “Đổi qua `rabbitmqctl` là đủ cho lần restart sau.” | Cấu hình động chỉ có hiệu lực đến lần node dừng/restart; cần chỉnh cấu hình bền vững. |
-| “Cấu hình relative trong container luôn lấy memory limit đúng.” | Khả năng nhận diện cgroup phụ thuộc runtime/OS; nên cân nhắc absolute hoặc Operator. |
-| “Alarm biến mất nghĩa là dữ liệu đã an toàn.” | Vẫn phải kiểm tra publisher confirm, message idempotency, backlog và sức khỏe filesystem/replica. |
+| "Memory watermark is a hard process cap." | It is a **publisher throttling threshold**; the process can use more RAM. |
+| "Disk free limit is the max disk allowed." | It is **bytes that must remain free** on RabbitMQ's data filesystem. |
+| "`disk_free_limit.relative = 0.5` means 50% of disk size." | Relative disk limit is a multiple of **RAM**, not total disk capacity. |
+| "Only the alarmed node blocks publishers." | Resource alarms have **cluster-wide** publisher blocking impact. |
+| "Raising the watermark is always the quickest fix." | Doing so brings the node closer to OOM/disk exhaustion; fix root cause and capacity. |
+| "Changing via `rabbitmqctl` persists across restarts." | Dynamic changes last only until node stop/restart; update persistent config too. |
+| "Relative config in containers always reads the right memory limit." | Cgroup detection varies by runtime/OS; prefer absolute or Operator config. |
+| "Alarm cleared means data is safe." | Still verify publisher confirms, message idempotency, backlogs, and filesystem/replica health. |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài tập 1 — Chọn giá trị.** Một RabbitMQ node trên VM có 16 GiB RAM, chạy workload ổn định; muốn memory watermark ở mức 50% RAM và disk alarm trước khi filesystem dữ liệu còn dưới khoảng 10 GB. Viết:
+**Exercise 1 — Choosing Values.** A RabbitMQ node on a VM has 16 GiB RAM running steady load; you want a memory watermark at 50% RAM and a disk alarm before the data filesystem drops below ~10 GB free. Write:
 
 ```ini
 vm_memory_high_watermark.relative = 0.5
 disk_free_limit.absolute = 10GB
 ```
 
-Giải thích: memory threshold là **8 GiB**. Disk alarm dựa vào **10 GB còn trống**; hai giá trị không đo cùng loại tài nguyên.
+Explanation: memory threshold is **8 GiB**. Disk alarm watches **10 GB free**; the two values measure different resources.
 
-**Bài tập 2 — Container.** Host có 64 GiB RAM; pod RabbitMQ chỉ có memory limit **4 GiB**. Vì sao dùng `relative = 0.6` có thể không an toàn? Hãy đề xuất một cấu hình minh họa:
+**Exercise 2 — Container.** Host has 64 GiB RAM; RabbitMQ pod has a **4 GiB** memory limit. Why can `relative = 0.6` be unsafe? Propose an illustrative configuration:
 
 ```ini
 vm_memory_high_watermark.absolute = 2Gi
 disk_free_limit.absolute = 3GB
 ```
 
-Giải thích: broker có thể nhận diện sai RAM mà container được phép dùng; absolute memory watermark tạo điểm điều tiết cố định dưới memory limit của pod. Ngưỡng disk 3 GB cần được kiểm tra dựa trên filesystem/PVC thực tế và tải ghi.
+Explanation: the broker may misdetect how much RAM the container is allowed; an absolute memory watermark sets a fixed throttling point beneath the pod's memory limit. The 3 GB disk threshold must be verified against the actual filesystem/PVC and write load.
 
-**Bài tập 3 — Chẩn đoán.** Client gửi message qua node B báo `connection.blocked`; `check_local_alarms` trên B thành công nhưng `check_alarms` thất bại. Giả thuyết hợp lý nhất là gì? **Một node khác trong cluster đang có resource alarm**; cần kiểm tra toàn cluster để xác định node và nguyên nhân.
+**Exercise 3 — Diagnosis.** A client publishing via node B reports `connection.blocked`; `check_local_alarms` on B passes, while `check_alarms` fails. What is the most likely hypothesis? **Another node in the cluster has an active resource alarm**; check cluster-wide to pinpoint the node and root cause.
 
-**Bài tập 4 — Khả năng khôi phục.** Producer timeout sau một đợt disk alarm. Có thể khẳng định tất cả message vừa gửi đều thất bại không? **Không.** Message có thể đã được broker nhận nhưng publisher chưa nhìn thấy confirm. Cần dùng confirm state, retry có backoff và idempotency.
+**Exercise 4 — Recoverability.** A producer timed out during a disk alarm. Can you conclude every recently sent message failed? **No.** Messages may have been accepted by the broker before the publisher observed the confirm. Use confirm tracking, backoff retries, and idempotency.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): điều kiện kích hoạt, blocked connections và tác động lên cluster.
-- [RabbitMQ — Memory Threshold and Limit](https://www.rabbitmq.com/docs/memory): relative/absolute watermark, container và cấu hình runtime.
-- [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms): disk free limit, filesystem dữ liệu và rủi ro khi đĩa gần đầy.
-- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): gợi ý watermark RAM và mức dự phòng dung lượng đĩa.
-- [RabbitMQ — CLI: rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): các lệnh cập nhật ngưỡng runtime.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): trigger conditions, blocked connections, and cluster-wide impact.
+- [RabbitMQ — Memory Threshold and Limit](https://www.rabbitmq.com/docs/memory): relative/absolute watermarks, containers, and runtime config.
+- [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms): disk free limits, data filesystems, and full-disk risks.
+- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): RAM watermark and disk headroom recommendations.
+- [RabbitMQ — CLI: rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): runtime threshold adjustment commands.
 - [RabbitMQ — CLI: rabbitmq-diagnostics](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): `alarms`, `check_alarms`, `check_local_alarms`, `memory_breakdown`.
 
-**Ghi nhớ:** chọn watermark dựa trên **tài nguyên thật mỗi node đang được cấp**, dự phòng cho đột biến và tải đĩa; coi alarm là lớp phòng vệ cuối cùng để giảm tốc publisher. Hãy phát hiện vấn đề bằng monitoring trước khi alarm kích hoạt, giữ publisher confirm và consumer acknowledgement đúng cách để hệ thống RabbitMQ phục hồi an toàn.
+**Key takeaway:** base watermarks on **real resources allocated to each node**, leave headroom for spikes and disk load, and treat alarms as a last line of defense to slow publishers. Catch issues through monitoring before alarms fire, and maintain proper publisher confirms and consumer acknowledgements so RabbitMQ recovers safely.

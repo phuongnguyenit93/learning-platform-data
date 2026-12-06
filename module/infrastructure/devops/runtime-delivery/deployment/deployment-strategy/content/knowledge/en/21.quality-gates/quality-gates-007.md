@@ -1,565 +1,565 @@
-# Thiết lập người phê duyệt, thời hạn và bằng chứng chấp thuận
+# Setting Up Approvers, Deadlines, and Approval Evidence
 
-> **Chương:** Cổng kiểm soát  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Quality Gates  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary deployment strategies by downtime requirements, resources, and risk level. Learners practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế chính sách phê duyệt theo mức rủi ro và phạm vi tác động của release.
-2. Chỉ định đúng người có thẩm quyền, vai trò tham vấn và số lượng phê duyệt cần thiết.
-3. Phân biệt người thực hiện, người đánh giá, người phê duyệt và người chịu trách nhiệm vận hành.
-4. Đặt thời hạn phản hồi, thời điểm triển khai và thời hạn hiệu lực của bằng chứng.
-5. Xác định bộ bằng chứng tối thiểu để đánh giá một release trước khi mở rộng traffic.
-6. Gắn quyết định phê duyệt với artifact, cấu hình, môi trường và giai đoạn rollout cụ thể.
-7. Thiết kế trạng thái pending, approved, rejected, expired, revoked và superseded trong workflow.
-8. Xử lý quá hạn, thiếu bằng chứng, thay đổi release và trường hợp khẩn cấp có kiểm toán.
-9. Tích hợp cổng tự động và phê duyệt thủ công trong pipeline triển khai Kubernetes hoặc cloud.
-10. Lưu lại quyết định và bằng chứng để có thể truy vết, kiểm toán và cải tiến chính sách.
+1. Design approval policies scaled to release risk level and impact scope.
+2. Assign the right authorities, consulted roles, and required number of approvals.
+3. Distinguish implementers, reviewers, approvers, and operational owners.
+4. Set response deadlines, deployment windows, and evidence validity expirations.
+5. Define the minimum evidence bundle to evaluate a release before expanding traffic.
+6. Bind approval decisions to specific artifacts, configs, environments, and rollout stages.
+7. Design pending, approved, rejected, expired, revoked, and superseded workflow states.
+8. Handle timeouts, missing evidence, release changes, and audited emergencies.
+9. Integrate automated gates and manual approvals in Kubernetes or cloud deployment pipelines.
+10. Persist decisions and evidence for traceability, auditing, and policy improvement.
 
-## 1. Vì sao cần quy định người phê duyệt, thời hạn và bằng chứng?
+## 1. Why Specify Approvers, Deadlines, and Evidence?
 
-Một quality gate chỉ có ý nghĩa khi biết ai có quyền quyết định, họ cần quyết định trước thời điểm nào và dựa trên thông tin nào. Nếu pipeline chỉ hiển thị một nút Approve mà không giới hạn phạm vi hoặc không lưu bằng chứng, quyết định đó khó bảo đảm release đã được xem xét đúng cách.
+A quality gate is meaningful only when it defines who holds decision authority, when they must decide, and on what information. If a pipeline merely displays an Approve button without scoping or storing evidence, that decision hardly guarantees the release was properly reviewed.
 
-Ví dụ một release thay đổi API, migration database và tăng traffic Canary từ 5% lên 50%. Các câu hỏi cần trả lời:
+Suppose a release modifies APIs, runs database migrations, and ramps Canary traffic from 5% to 50%. Questions to answer:
 
-- Ai có thẩm quyền xác nhận contract API tương thích?
-- Ai đánh giá migration có thể rollback hay cần forward fix?
-- Ai chịu trách nhiệm về SLO, capacity và khả năng phục hồi?
-- Người phê duyệt đã xem đúng image digest và cấu hình sắp triển khai chưa?
-- Kết quả kiểm thử có còn mới khi release thực sự bắt đầu không?
-- Nếu chưa có ai phản hồi trước thời hạn thì pipeline xử lý thế nào?
-- Nếu image hoặc cấu hình đổi sau khi được duyệt thì quyết định cũ còn hiệu lực không?
+- Who is authorized to confirm API contract compatibility?
+- Who evaluates whether the migration can roll back or requires a forward fix?
+- Who owns SLOs, capacity, and recoverability?
+- Did the approver inspect the exact image digest and config about to deploy?
+- Are test results still fresh when the release actually begins?
+- If nobody responds before the deadline, how does the pipeline behave?
+- If the image or config changes after approval, is the old decision still valid?
 
-Một quy trình có thể ghi nhận "đã duyệt" nhưng vẫn không an toàn nếu người duyệt không đúng thẩm quyền, evidence thuộc release khác hoặc quyết định đã hết hạn.
+A workflow can record "approved" yet remain unsafe if the approver lacked authority, evidence belonged to another release, or the decision expired.
 
-**Một approval hợp lệ phải có đủ bốn yếu tố: người có thẩm quyền, phạm vi rõ ràng, bằng chứng phù hợp và thời hạn còn hiệu lực.**
+**A valid approval requires four elements: an authorized person, explicit scope, relevant evidence, and unexpired validity.**
 
-## 2. Phân biệt quality gate tự động và approval gate thủ công
+## 2. Distinguishing Automated Quality Gates and Manual Approval Gates
 
-### 2.1. Quality gate tự động
+### 2.1. Automated Quality Gates
 
-Quality gate tự động đánh giá điều kiện có thể kiểm tra bằng máy, ví dụ:
+Automated quality gates evaluate machine-verifiable conditions, for example:
 
-- Unit, integration và contract test đạt.
-- Image được scan và đáp ứng policy bảo mật.
-- Manifest hợp lệ, image digest tồn tại.
-- Deployment đạt readiness và availability.
-- Error rate, latency và saturation nằm trong guardrail.
-- Backfill hoàn tất và reconciliation đạt.
-- Không có drift ngoài release manifest.
-- Rollback artifact và cấu hình còn sẵn sàng.
+- Unit, integration, and contract tests pass.
+- Image is scanned and complies with security policy.
+- Manifests are valid and the image digest exists.
+- Deployment achieves readiness and availability.
+- Error rates, latency, and saturation stay within guardrails.
+- Backfills complete and reconciliation passes.
+- Zero drift outside the release manifest.
+- Rollback artifacts and configs remain ready.
 
-Kết quả phải có trạng thái rõ ràng như pass, fail hoặc inconclusive. Không xem thiếu dữ liệu là pass.
+Results must carry explicit statuses such as pass, fail, or inconclusive. Never treat missing data as pass.
 
-### 2.2. Approval gate thủ công
+### 2.2. Manual Approval Gates
 
-Approval gate yêu cầu một người hoặc nhóm có thẩm quyền đưa ra quyết định dựa trên bằng chứng và bối cảnh, ví dụ:
+Manual approval gates require an authorized person or group to decide based on evidence and context, for example:
 
-- Service owner xác nhận release phù hợp với phạm vi nghiệp vụ.
-- SRE/on-call lead xác nhận capacity và kế hoạch vận hành.
-- Database owner xác nhận migration và phương án phục hồi.
-- Security approver đánh giá thay đổi quyền truy cập hoặc ranh giới bảo mật.
-- Business owner chấp thuận maintenance window hoặc tác động người dùng.
+- Service owner confirms the release fits business scope.
+- SRE/on-call lead confirms capacity and operational plans.
+- Database owner confirms migrations and recovery paths.
+- Security approver evaluates permission changes or security boundaries.
+- Business owner approves maintenance windows or user impact.
 
-Approval thủ công không thay thế test hoặc metric có thể tự động hóa. Người phê duyệt cần xem kết quả gate, rủi ro còn lại và quyết định có tiếp tục trong phạm vi được yêu cầu hay không.
+Manual approvals do not replace tests or automatable metrics. Approvers must inspect gate outcomes and residual risks to decide whether to proceed within the requested scope.
 
-### 2.3. Kết hợp hai loại gate
+### 2.3. Combining Both Gate Types
 
-Một workflow thường có thứ tự:
+A workflow typically follows this sequence:
 
-1. Pipeline kiểm tra artifact, test và policy.
-2. Candidate triển khai vào phạm vi nhỏ hoặc môi trường xác minh.
-3. Hệ thống thu thập health metrics và business metrics.
-4. Gate tự động đánh giá guardrail.
-5. Người có thẩm quyền xem evidence và quyết định promotion nếu chính sách yêu cầu.
-6. Pipeline mở rộng traffic hoặc dừng release.
+1. Pipeline validates artifacts, tests, and policies.
+2. Candidate deploys to a small scope or verification environment.
+3. Systems collect health metrics and business metrics.
+4. Automated gates evaluate guardrails.
+5. Authorized humans review evidence and decide on promotion if policy requires.
+6. Pipeline expands traffic or halts the release.
 
-Không nên để một người bấm Approve có thể làm cho test thất bại hoặc hard safety gate tự động chuyển thành pass. Nếu cần ngoại lệ, phải có quy trình override riêng, quyền hạn riêng và audit record.
+Clicking Approve must never turn failing tests or failed automated hard safety gates into pass. If an exception is needed, use a dedicated override workflow with separate permissions and audit records.
 
-## 3. Xác định mức rủi ro trước khi chọn người phê duyệt
+## 3. Assessing Risk Levels Before Selecting Approvers
 
-Số lượng và loại approver nên phụ thuộc vào khả năng ảnh hưởng người dùng, dữ liệu, bảo mật và khả năng phục hồi. Không phải release nào cũng cần cùng một nhóm người duyệt.
+The count and roles of approvers should reflect potential impact on users, data, security, and recoverability. Not every release needs the same approval group.
 
-### 3.1. Các chiều đánh giá rủi ro
+### 3.1. Risk Assessment Dimensions
 
-| Chiều rủi ro | Câu hỏi đánh giá |
+| Risk Dimension | Assessment Question |
 |---|---|
-| Phạm vi tác động | Một service, một tenant, một region hay toàn production? |
-| Tính quan trọng | Có ảnh hưởng thanh toán, đơn hàng, xác thực hoặc dữ liệu cốt lõi? |
-| Khả năng đảo ngược | Có thể rollback nhanh và an toàn không? |
-| Thay đổi dữ liệu | Có migration, backfill, drop schema hoặc thay đổi semantics? |
-| Tương thích | Old/new version, client, worker và consumer có thể cùng chạy? |
-| Bảo mật | Có thay đổi IAM, secret, network policy hoặc quyền dữ liệu? |
-| Downtime | Có maintenance window hoặc gián đoạn được chấp thuận? |
-| Blast radius | Lỗi có thể lan sang shared dependency hoặc nhiều tenant? |
-| Độ mới | Đây là thay đổi đã diễn tập hay một kiến trúc/technology mới? |
-| Khả năng quan sát | Có metric, alert và rollback signal đủ rõ không? |
+| Impact scope | Single service, single tenant, single region, or all of production? |
+| Criticality | Affects payments, orders, authentication, or core data? |
+| Reversibility | Can it roll back quickly and safely? |
+| Data changes | Involves migrations, backfills, schema drops, or semantics changes? |
+| Compatibility | Can old/new versions, clients, workers, and consumers coexist? |
+| Security | Modifies IAM, secrets, network policies, or data permissions? |
+| Downtime | Requires a maintenance window or approved interruption? |
+| Blast radius | Can failures cascade to shared dependencies or many tenants? |
+| Novelty | Routine rehearsed change or new architecture/technology? |
+| Observability | Are metrics, alerts, and rollback signals clear enough? |
 
-Có thể dùng thang điểm để hỗ trợ phân loại, nhưng không để điểm tổng che khuất một rủi ro nghiêm trọng. Ví dụ migration xóa dữ liệu không thể phục hồi có thể cần phê duyệt chuyên biệt dù phạm vi chỉ một service.
+Scoring scales can assist classification, but never let an aggregate score mask a severe single risk. For example, an irreversible data-deleting migration may demand specialized approval even if scoped to one service.
 
-### 3.2. Ví dụ phân loại
+### 3.2. Classification Examples
 
-| Mức | Ví dụ | Approval thường cần |
+| Level | Example | Typical Approvals Needed |
 |---|---|---|
-| Thấp | Patch nhỏ, không đổi schema/API, rollback nhanh | Tự động gate và service owner theo policy |
-| Trung bình | Thay đổi logic service, rollout production theo Rolling Update | Service owner hoặc release owner; SRE nếu có rủi ro vận hành |
-| Cao | Canary tới nhiều tenant, Blue-Green cutover, thay đổi protocol hoặc shared dependency | Service owner và SRE; thêm owner dữ liệu/security theo phạm vi |
-| Rất cao | Drop schema, thay đổi dữ liệu khó đảo ngược, auth/IAM diện rộng, downtime toàn hệ thống | Các owner chuyên môn liên quan, release/change authority và quy trình kiểm soát tăng cường |
+| Low | Minor patch, no schema/API changes, fast rollback | Automated gates and service owner per policy |
+| Medium | Service logic change, Rolling Update in production | Service owner or release owner; SRE if operational risk exists |
+| High | Multi-tenant Canary, Blue-Green cutover, protocol or shared dependency change | Service owner and SRE; plus data/security owners by scope |
+| Very High | Schema drop, hard-to-reverse data change, broad auth/IAM change, system-wide downtime | Relevant domain owners, release/change authority, and heightened controls |
 
-Đây là ví dụ chính sách. Tổ chức cần định nghĩa tiêu chí và quyền hạn thực tế của mình, không chỉ dùng tên mức rủi ro.
+These are policy examples. Organizations must define their own concrete criteria and authorities rather than copying risk labels alone.
 
-### 3.3. Chọn gate theo chiến lược triển khai
+### 3.3. Selecting Gates by Deployment Strategy
 
-- **Recreate:** cần xác nhận downtime được chấp thuận, readiness sau khởi động và khả năng khôi phục; phù hợp có approval vận hành khi tác động người dùng đáng kể.
-- **Rolling Update:** cần gate về surge/unavailable, readiness, version compatibility và health theo từng batch.
-- **Blue-Green:** cần xác nhận Green đủ điều kiện nhận traffic, Blue còn khả năng phục hồi, data compatibility và điều kiện cutover.
-- **Canary:** cần gate ở từng bước tăng traffic, với số mẫu tối thiểu, cửa sổ quan sát và guardrail đã định nghĩa.
+- **Recreate:** confirm approved downtime, post-startup readiness, and recoverability; operational approval fits when user impact is substantial.
+- **Rolling Update:** require surge/unavailable gates, readiness, version compatibility, and per-batch health checks.
+- **Blue-Green:** confirm Green is fit for traffic, Blue remains capable of recovery, data compatibility, and cutover conditions.
+- **Canary:** require gates at each traffic ramp step with minimum samples, observation windows, and defined guardrails.
 
-Một approval cho bước bắt đầu Canary 5% không mặc nhiên cho phép tăng lên 50% hoặc 100%. Promotion gate ở mỗi mức cần được đánh giá theo policy đã công bố.
+Approving the initial 5% Canary step does not automatically authorize jumping to 50% or 100%. Promotion gates at every step must be evaluated under published policy.
 
-## 4. Chỉ định người phê duyệt và trách nhiệm
+## 4. Assigning Approvers and Responsibilities
 
-### 4.1. Các vai trò thường gặp
+### 4.1. Common Roles
 
-| Vai trò | Trách nhiệm chính | Có thể phê duyệt nội dung nào? |
+| Role | Primary Responsibility | What Can They Approve? |
 |---|---|---|
-| Service owner | Chịu trách nhiệm service, contract và hành vi nghiệp vụ | Release scope, compatibility, readiness của service |
-| Release manager | Điều phối lịch, dependency và release record | Điều kiện quy trình, cửa sổ triển khai, completeness |
-| SRE/operations lead | SLO, capacity, alert, rollback và incident readiness | Health gate, rollout plan, operational risk |
-| Database owner | Schema, migration, backup/restore và data integrity | Expand/contract, backfill, data recovery |
-| Security approver | IAM, secrets, network, threat model và security findings | Security exception và thay đổi quyền |
-| Product/business owner | Tác động người dùng, nghiệp vụ và thời điểm phát hành | Business acceptance, downtime hoặc feature exposure |
-| Change authority | Điều phối thay đổi có tác động rộng theo policy | Release/change có rủi ro hoặc yêu cầu kiểm soát đặc biệt |
+| Service owner | Owns service, contracts, and business behavior | Release scope, compatibility, service readiness |
+| Release manager | Coordinates schedules, dependencies, and release records | Process compliance, deployment windows, completeness |
+| SRE/operations lead | SLOs, capacity, alerts, rollback, and incident readiness | Health gates, rollout plans, operational risks |
+| Database owner | Schemas, migrations, backup/restore, and data integrity | Expand/contract, backfills, data recovery |
+| Security approver | IAM, secrets, networking, threat models, security findings | Security exceptions and permission changes |
+| Product/business owner | User impact, business workflows, release timing | Business acceptance, downtime, feature exposure |
+| Change authority | Coordinates broad-impact changes per policy | High-risk releases/changes requiring special control |
 
-Một người có thể giữ nhiều vai trò ở đội nhỏ, nhưng cần ghi rõ vai trò nào họ đang thực hiện và các trường hợp yêu cầu tách biệt người tạo với người phê duyệt.
+In small teams, one person may wear multiple hats, but record which role they act under and where separation between author and approver is mandatory.
 
 ### 4.2. RACI
 
-RACI giúp xác định ai thực hiện, ai chịu trách nhiệm cuối cùng, ai được tham vấn và ai cần được thông báo.
+RACI clarifies who executes, who holds final accountability, who is consulted, and who is informed.
 
-- **R — Responsible:** thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng và đưa ra quyết định thuộc phạm vi.
-- **C — Consulted:** cung cấp chuyên môn trước quyết định.
-- **I — Informed:** được thông báo về kết quả.
+- **R — Responsible:** executes the work.
+- **A — Accountable:** holds final accountability and makes decisions within scope.
+- **C — Consulted:** provides domain expertise prior to decisions.
+- **I — Informed:** notified of outcomes.
 
-Ví dụ:
+Example:
 
-| Hoạt động | Developer | Service owner | SRE | DB owner | Security |
+| Activity | Developer | Service Owner | SRE | DB Owner | Security |
 |---|---|---|---|---|---|
-| Chuẩn bị artifact và test | R | A | C | C | C |
-| Đánh giá rollout/health | C | A | R | I | I |
-| Migration database | R | C | C | A | I |
-| Thay đổi IAM/network | R | C | C | I | A |
-| Promotion production | R | A | C/A theo policy | C nếu có data change | C nếu có security change |
-| Đóng rollback window | R | A | C | A nếu schema liên quan | I |
+| Prepare artifacts and tests | R | A | C | C | C |
+| Evaluate rollout/health | C | A | R | I | I |
+| Database migration | R | C | C | A | I |
+| IAM/network changes | R | C | C | I | A |
+| Production promotion | R | A | C/A per policy | C if data changes | C if security changes |
+| Close rollback window | R | A | C | A if schema involved | I |
 
-Bảng này minh họa. Cần tránh tình trạng một vai trò được gán A cho mọi thứ hoặc không có người chịu trách nhiệm cuối cùng.
+This table is illustrative. Avoid assigning A to one role for everything, or leaving an activity with no accountable owner.
 
-### 4.3. Tách biệt người tạo và người duyệt
+### 4.3. Separation of Author and Approver
 
-Với release rủi ro cao, người tạo thay đổi không nên tự phê duyệt ngoại lệ cho chính thay đổi đó nếu chính sách yêu cầu independent review.
+For high-risk releases, change authors should not self-approve exceptions for their own changes when policy mandates independent review.
 
-Có thể áp dụng:
+Controls to apply:
 
-- Người tạo release không được là approver duy nhất.
-- Người phê duyệt phải có quyền đúng phạm vi service/environment.
-- Approval của security phải đến từ role được chỉ định.
-- Người trực production có thể được quyền dừng release, nhưng không nhất thiết có quyền chấp thuận mọi thay đổi dữ liệu.
-- Một approval không thể được tái sử dụng cho release khác.
+- Release creator cannot be the sole approver.
+- Approvers must hold permissions scoped to the exact service/environment.
+- Security approvals must come from designated security roles.
+- Production on-call may hold authority to halt releases, though not necessarily to approve every data change.
+- An approval cannot be reused across different releases.
 
-Tách biệt không có nghĩa mọi thao tác cần hai người. Mức kiểm soát cần tương xứng với rủi ro và quy mô đội ngũ.
+Separation does not mean every trivial operation needs two people. Controls should match risk and team size.
 
-### 4.4. Quorum và nhiều approver
+### 4.4. Quorum and Multiple Approvers
 
-Một gate có thể yêu cầu:
+A gate may require:
 
-- Một approval từ service owner.
-- Một approval từ SRE khi thay đổi ảnh hưởng availability.
-- Một approval từ database owner khi có destructive migration.
-- Một approval từ security khi thay đổi IAM hoặc dữ liệu nhạy cảm.
+- One approval from the service owner.
+- One approval from SRE when availability is impacted.
+- One approval from the database owner for destructive migrations.
+- One approval from security for IAM or sensitive data changes.
 
-Nếu cần nhiều người, định nghĩa rõ quorum: tất cả vai trò bắt buộc, một người trong nhóm được ủy quyền, hay số lượng tối thiểu. Không dùng cụm "cần team approve" mà không xác định danh sách và điều kiện.
+When multiple approvers are needed, explicitly define quorum: all mandatory roles, one delegate from an authorized group, or a minimum headcount. Avoid vague rules like "requires team approval" without listing roles and conditions.
 
-## 5. Xây dựng approval matrix theo loại thay đổi
+## 5. Building an Approval Matrix by Change Type
 
-Approval matrix giúp pipeline chọn đúng người mà không cần hỏi tất cả mọi người cho mọi release.
+An approval matrix helps pipelines select the right approvers without pinging everyone for every release.
 
-| Loại thay đổi | Service owner | SRE | DB owner | Security | Business/change |
+| Change Type | Service Owner | SRE | DB Owner | Security | Business/Change |
 |---|---|---|---|---|---|
-| Patch không đổi contract | Theo policy | Theo policy | — | — | — |
-| Thay đổi resource/replica | Bắt buộc nếu ảnh hưởng service | Bắt buộc khi ảnh hưởng capacity | — | Khi có network/IAM | Theo phạm vi |
-| Canary/traffic split | Bắt buộc | Bắt buộc | Khi có data change | Khi có exposure nhạy cảm | Theo policy |
-| Blue-Green cutover | Bắt buộc | Bắt buộc | Khi shared schema thay đổi | Khi có security scope | Khi có user impact |
-| Schema expand/backfill | Bắt buộc | Tham vấn | Bắt buộc | Khi có dữ liệu nhạy cảm | Theo tác động |
-| Drop column/table | Bắt buộc | Bắt buộc theo policy | Bắt buộc | Khi liên quan retention/data policy | Change authority |
-| IAM/auth/network policy | Bắt buộc | Tham vấn | — | Bắt buộc | Theo phạm vi |
-| Downtime có kế hoạch | Bắt buộc | Bắt buộc | Khi database liên quan | Theo policy | Bắt buộc |
+| Patch without contract change | Per policy | Per policy | — | — | — |
+| Resource/replica change | Required if service-impacting | Required if capacity-impacting | — | If network/IAM affected | By scope |
+| Canary/traffic split | Required | Required | If data changes | If sensitive exposure | Per policy |
+| Blue-Green cutover | Required | Required | If shared schema changes | If security scope | If user-impacting |
+| Schema expand/backfill | Required | Consulted | Required | If sensitive data | By impact |
+| Drop column/table | Required | Required per policy | Required | If retention/data policy | Change authority |
+| IAM/auth/network policy | Required | Consulted | — | Required | By scope |
+| Planned downtime | Required | Required | If database involved | Per policy | Required |
 
-Dấu "—" nghĩa là không mặc định cần vai trò đó; vẫn có thể cần nếu phạm vi thực tế liên quan.
+A "—" indicates the role is not required by default, though still engaged if actual scope touches their domain.
 
-### 5.1. Approval theo stage
+### 5.1. Stage-Based Approvals
 
-Thay vì một approval bao trùm cả release, có thể tách:
+Instead of one blanket approval covering the whole release, separate stages:
 
-1. **Build approval:** thường tự động, kiểm tra artifact và provenance.
-2. **Deploy to test/staging:** tự động hoặc service owner.
-3. **Start production rollout:** approval theo mức rủi ro.
-4. **Promote Canary/Blue-Green:** approval hoặc auto gate sau quan sát.
-5. **Contract/destructive change:** approval riêng sau rollback window.
-6. **Close release:** xác nhận evidence và audit record.
+1. **Build approval:** typically automated, checking artifacts and provenance.
+2. **Deploy to test/staging:** automated or service owner.
+3. **Start production rollout:** risk-tiered approval.
+4. **Promote Canary/Blue-Green:** approval or automated gate post-observation.
+5. **Contract/destructive change:** dedicated approval after the rollback window closes.
+6. **Close release:** verify evidence and audit records.
 
-Tách stage giúp người phê duyệt biết họ đang cho phép hành động nào. Không nên dùng một nút "Approve release" mơ hồ cho cả deploy, mở traffic và xóa schema.
+Separating stages clarifies exactly what action approvers are authorizing. Avoid a single vague "Approve release" button covering deployment, traffic opening, and schema deletion all at once.
 
-## 6. Nội dung bắt buộc trong yêu cầu phê duyệt
+## 6. Required Contents of an Approval Request
 
-Một approval request cần cho người duyệt biết điều gì sẽ xảy ra và họ đang chấp thuận phạm vi nào.
+An approval request must show reviewers what will happen and what scope they are approving.
 
-### 6.1. Thông tin release
+### 6.1. Release Information
 
-- Release ID và service.
+- Release ID and service.
 - Environment/cluster/region/tenant scope.
-- Image digest hoặc artifact immutable ID.
-- Source commit và build provenance.
-- Config revision, feature flag revision.
+- Image digest or immutable artifact ID.
+- Source commit and build provenance.
+- Config revision and feature flag revision.
 - Database/schema migration version.
 - API/event/protocol contract version.
-- Chiến lược rollout và traffic steps.
-- Thời gian dự kiến và timezone.
+- Rollout strategy and traffic steps.
+- Scheduled time and timezone.
 
-### 6.2. Mô tả tác động
+### 6.2. Impact Description
 
-- Thay đổi chính và lý do.
-- Người dùng/workload bị ảnh hưởng.
-- Downtime hoặc degradation dự kiến.
-- Dependency/shared resource liên quan.
-- Version skew được cho phép.
-- Rủi ro đã biết và biện pháp giảm thiểu.
-- Điều gì không nằm trong phạm vi approval.
+- Key changes and rationale.
+- Affected users/workloads.
+- Expected downtime or degradation.
+- Involved dependencies/shared resources.
+- Allowed version skew.
+- Known risks and mitigations.
+- What lies outside the approval scope.
 
-### 6.3. Kế hoạch vận hành
+### 6.3. Operational Plan
 
 - Pre-deploy checks.
 - Readiness/health checks.
 - Canary/rollout schedule.
-- Metrics và guardrail.
-- Điều kiện pause/rollback.
-- Người trực và người chịu trách nhiệm.
-- Rollback artifact, config và data compatibility.
-- Runbook hoặc link tới hướng dẫn phục hồi.
-- Điều kiện dừng nếu quá deadline.
+- Metrics and guardrails.
+- Pause/rollback conditions.
+- On-call responder and accountable owner.
+- Rollback artifacts, configs, and data compatibility.
+- Runbook or link to recovery instructions.
+- Stop condition if deadlines expire.
 
-### 6.4. Bằng chứng phải xem được
+### 6.4. Inspectable Evidence
 
-Yêu cầu phê duyệt không nên chỉ có một dòng "CI passed". Cần liên kết tới kết quả cụ thể:
+Approval requests must not display just a single line reading "CI passed." Link directly to concrete results:
 
-- Test report theo commit/artifact.
-- Contract/integration test.
-- Security scan và policy result.
+- Test reports tied to commit/artifact.
+- Contract/integration tests.
+- Security scans and policy results.
 - Image digest/provenance.
-- Deployment plan hoặc manifest diff.
-- SLO/health dashboard.
-- Canary analysis và số mẫu.
-- Migration/backfill/reconciliation report.
-- Backup/restore rehearsal nếu thay đổi dữ liệu.
-- Rollback rehearsal hoặc bằng chứng tương thích.
-- Incident/exception record nếu có.
+- Deployment plan or manifest diff.
+- SLO/health dashboards.
+- Canary analysis and sample counts.
+- Migration/backfill/reconciliation reports.
+- Backup/restore rehearsal if modifying data.
+- Rollback rehearsal or compatibility evidence.
+- Incident/exception records if applicable.
 
-Evidence phải gắn với đúng release candidate. Nếu link trỏ tới dashboard tổng không có filter theo version, người duyệt khó xác minh kết quả thuộc candidate nào.
+Evidence must tie to the exact release candidate. Links pointing to unfiltered aggregate dashboards make it hard for approvers to verify which candidate produced the metrics.
 
-## 7. Bằng chứng tốt cần có nguồn gốc và thời điểm
+## 7. Good Evidence Needs Provenance and Timestamps
 
 ### 7.1. Provenance
 
-Mỗi evidence nên có metadata tối thiểu:
+Every piece of evidence should carry minimal metadata:
 
-- Evidence ID hoặc URL ổn định.
-- Loại evidence.
-- Nguồn tạo: pipeline, scanner, test system, observability platform.
-- Release ID/image digest/commit liên quan.
-- Environment và scope.
-- Thời điểm tạo.
-- Kết quả và ngưỡng policy.
-- Người hoặc service tạo.
-- Chữ ký/attestation nếu hệ thống hỗ trợ.
+- Evidence ID or stable URL.
+- Evidence type.
+- Generating source: pipeline, scanner, test system, observability platform.
+- Associated Release ID/image digest/commit.
+- Environment and scope.
+- Creation timestamp.
+- Result and policy thresholds.
+- Generating user or service.
+- Signature/attestation if supported.
 
-Không chỉ lưu ảnh chụp dashboard nếu có thể lưu query, report hoặc machine-readable result. Ảnh chụp hữu ích để minh họa nhưng khó lọc, kiểm tra và xác minh provenance.
+Avoid storing only dashboard screenshots when queries, reports, or machine-readable results can be saved. Screenshots illustrate state nicely, yet are hard to filter, verify, and trace for provenance.
 
-### 7.2. Evidence freshness
+### 7.2. Evidence Freshness
 
-Bằng chứng có thể hết giá trị theo thời gian:
+Evidence loses validity over time:
 
-- Test chạy trước khi artifact được build lại.
-- Security scan chạy trên digest cũ.
-- Backup verification đã quá lâu hoặc backup policy thay đổi.
-- Capacity dashboard phản ánh giờ thấp điểm, trong khi release vào peak.
-- Canary metrics thuộc candidate/config khác.
-- Migration report được tạo trước khi backfill mới chạy lại.
+- Tests ran before the artifact was rebuilt.
+- Security scan ran on an old digest.
+- Backup verification is too old or backup policies changed.
+- Capacity dashboard reflects off-peak hours while the release targets peak hours.
+- Canary metrics belong to a different candidate/config.
+- Migration report was generated before a re-run backfill.
 
-Đặt freshness policy theo loại evidence. Không cần mọi report hết hạn cùng một thời điểm.
+Set freshness policies by evidence type. Not every report needs the same expiration time.
 
-### 7.3. Evidence completeness
+### 7.3. Evidence Completeness
 
-Thiếu evidence phải có trạng thái rõ:
+Missing evidence must have explicit states:
 
-- `PASS`: bằng chứng có, đúng scope và đạt policy.
-- `FAIL`: bằng chứng cho thấy điều kiện không đạt.
-- `MISSING`: chưa có bằng chứng.
-- `STALE`: bằng chứng quá hạn hoặc không còn đúng release.
-- `INCONCLUSIVE`: dữ liệu không đủ hoặc không đáng tin.
+- `PASS`: evidence exists, matches scope, and passes policy.
+- `FAIL`: evidence shows conditions failed.
+- `MISSING`: evidence not yet available.
+- `STALE`: evidence expired or no longer matches the release.
+- `INCONCLUSIVE`: data insufficient or untrustworthy.
 
-Không biến MISSING, STALE hoặc INCONCLUSIVE thành PASS chỉ vì thời hạn approval sắp hết.
+Never convert `MISSING`, `STALE`, or `INCONCLUSIVE` to `PASS` simply because an approval deadline is approaching.
 
-### 7.4. Không đưa bí mật vào evidence
+### 7.4. Never Put Secrets in Evidence
 
-Evidence có thể chứa log, manifest, environment variable hoặc URL. Trước khi đính kèm:
+Evidence can contain logs, manifests, environment variables, or URLs. Before attaching:
 
-- Redact secret, token, private key và credential.
-- Hạn chế dữ liệu cá nhân và payload production.
-- Dùng quyền truy cập tối thiểu.
-- Không nhúng credential vào URL.
-- Giữ audit log về người truy cập evidence nếu cần.
-- Dùng link có thời hạn hoặc hệ thống phân quyền phù hợp.
+- Redact secrets, tokens, private keys, and credentials.
+- Limit personal data and production payloads.
+- Enforce least-privilege access.
+- Never embed credentials in URLs.
+- Maintain access audit logs on evidence if needed.
+- Use expiring links or proper authorization controls.
 
-## 8. Thiết lập deadline và thời hạn hiệu lực
+## 8. Setting Deadlines and Validity Windows
 
-Từ "deadline" thường bị dùng cho nhiều loại mốc khác nhau. Cần tách rõ để pipeline không hiểu nhầm.
+The word "deadline" often gets overloaded for different milestones. Separate them clearly so pipelines do not misbehave.
 
-### 8.1. Bốn loại thời hạn
+### 8.1. Four Deadline Types
 
-| Loại thời hạn | Ý nghĩa | Ví dụ |
+| Deadline Type | Meaning | Example |
 |---|---|---|
-| Response deadline | Hạn người duyệt phản hồi | Trước 16:00 ngày phát hành |
-| Deployment window | Khoảng thời gian được phép triển khai | 20:00–22:00 UTC+7 |
-| Evidence freshness/expiry | Bằng chứng còn được xem là hợp lệ tới khi nào | Canary report tối đa 30 phút |
-| Approval validity | Quyết định đã duyệt được dùng trong bao lâu | 4 giờ kể từ lúc duyệt |
+| Response deadline | Cutoff for approvers to respond | Before 16:00 on release day |
+| Deployment window | Permitted execution time window | 20:00–22:00 UTC+7 |
+| Evidence freshness/expiry | How long evidence remains valid | Canary report max age 30 minutes |
+| Approval validity | How long an approved decision stays usable | 4 hours from approval timestamp |
 
-Một release có thể được duyệt đúng hạn nhưng deployment window đã qua. Khi đó cần xác nhận lịch mới và freshness của evidence trước khi triển khai.
+A release might be approved on time, yet miss its deployment window. In that case, confirm a new schedule and verify evidence freshness before deploying.
 
-### 8.2. Đặt response deadline
+### 8.2. Setting Response Deadlines
 
-Deadline nên được tính ngược từ thời điểm triển khai:
+Calculate deadlines backward from deployment time:
 
-1. Xác định deployment window.
-2. Ước tính thời gian xử lý nếu approver yêu cầu bổ sung.
-3. Dành thời gian cho escalation.
-4. Đặt response deadline trước thời điểm bắt đầu.
-5. Ghi timezone và người nhận thông báo.
+1. Identify the deployment window.
+2. Estimate turnaround if approvers request changes.
+3. Reserve buffer for escalation.
+4. Set response deadline ahead of start time.
+5. Specify timezone and recipients.
 
-Không đặt deadline quá ngắn khiến người duyệt chỉ có thể bấm đồng ý mà không xem evidence. Cũng không đặt deadline quá dài khiến release treo không có người chịu trách nhiệm.
+Avoid overly tight deadlines that pressure reviewers into blind clicks without reading evidence. Also avoid overly long deadlines that leave releases dangling without accountability.
 
-### 8.3. Approval validity
+### 8.3. Approval Validity
 
-Approval nên có TTL hoặc mốc hết hạn. Ví dụ một approval production hợp lệ trong 4 giờ kể từ thời điểm ký, với điều kiện release digest và config revision không thay đổi.
+Approvals should carry a TTL or expiration timestamp. For instance, a production approval remains valid for 4 hours from signature, provided the release digest and config revision stay unchanged.
 
-Khi hết hạn:
+Upon expiration:
 
-- Approval chuyển sang expired.
-- Pipeline yêu cầu đánh giá lại evidence cần freshness.
-- Không tự động coi approval cũ là chấp thuận cho deployment window khác.
-- Có thể tái sử dụng evidence chưa hết hạn nếu policy cho phép và release scope vẫn giống.
+- Approval transitions to `Expired`.
+- Pipeline requires re-evaluating freshness-sensitive evidence.
+- Old approvals must not automatically carry over to another deployment window.
+- Unexpired evidence may be reused if policy permits and release scope remains identical.
 
-### 8.4. Deadline quá hạn thì làm gì?
+### 8.4. What Happens When Deadlines Expire?
 
-Với promotion production, mặc định an toàn là không tự động promote khi thiếu approval bắt buộc.
+For production promotions, the safe default is never auto-promoting without mandatory approvals.
 
-Có thể:
+Options:
 
-- Giữ pipeline ở trạng thái blocked/expired.
-- Gửi nhắc và escalation tới approver dự phòng.
-- Hủy deployment window đã qua.
-- Yêu cầu người điều phối chọn lịch mới.
-- Chạy lại evidence đã hết hạn.
-- Đóng request nếu không còn cần phát hành.
+- Keep pipeline blocked/expired.
+- Send reminders and escalate to backup approvers.
+- Cancel the missed deployment window.
+- Require coordinators to pick a new schedule.
+- Re-run expired evidence.
+- Close the request if the release is no longer needed.
 
-Không dùng "không phản hồi nghĩa là đồng ý" cho gate production hoặc thay đổi phá hủy trừ khi tổ chức có chính sách cụ thể, được phê duyệt và phạm vi cực kỳ rõ. Một timeout không phải là bằng chứng an toàn.
+Never adopt "silence means approval" for production gates or destructive changes unless the organization holds an explicit, tightly scoped, approved policy. A timeout is not evidence of safety.
 
-### 8.5. Evidence có deadline riêng
+### 8.5. Evidence Has Independent Deadlines
 
-Ví dụ:
+Examples:
 
-- Unit test gắn với digest có thể còn hợp lệ lâu hơn dashboard capacity.
-- Canary result chỉ hợp lệ cho candidate, traffic split và cửa sổ đã đo.
-- Backup restore test có thể có chu kỳ định kỳ, nhưng cần đánh giá lại nếu backup policy hoặc database topology đổi.
-- Security scan có thể cần chạy lại khi image digest hoặc dependency thay đổi.
+- Digest-pinned unit tests stay valid longer than capacity dashboards.
+- Canary results apply only to the exact candidate, traffic split, and measured window.
+- Backup restore tests can run periodically, yet require re-validation if backup policies or database topologies change.
+- Security scans may require re-running if image digests or dependencies change.
 
-Đặt freshness TTL theo bản chất evidence và rủi ro mà nó kiểm soát.
+Set freshness TTLs based on each evidence type's nature and the risk it mitigates.
 
-## 9. Trạng thái approval và vòng đời quyết định
+## 9. Approval States and Decision Lifecycle
 
-### 9.1. Các trạng thái nên có
+### 9.1. Recommended States
 
-- **Draft:** yêu cầu đang được chuẩn bị.
-- **Pending:** đã gửi tới approver, đang chờ.
-- **Approved:** các điều kiện phê duyệt bắt buộc đã đạt.
-- **Rejected:** approver từ chối và nêu lý do.
-- **Expired:** quá response deadline hoặc approval validity.
-- **Revoked:** approval bị thu hồi do phát hiện rủi ro hoặc điều kiện thay đổi.
-- **Superseded:** release/request mới thay thế request cũ.
-- **Cancelled:** release bị hủy bởi người có thẩm quyền.
+- **Draft:** request under preparation.
+- **Pending:** sent to approvers, awaiting action.
+- **Approved:** mandatory approval conditions satisfied.
+- **Rejected:** approver declined with documented reason.
+- **Expired:** response deadline or approval validity elapsed.
+- **Revoked:** approval withdrawn due to new risks or changed conditions.
+- **Superseded:** a newer release/request replaces the old one.
+- **Cancelled:** release canceled by an authorized actor.
 
-Không gộp Rejected, Expired và Cancelled thành một trạng thái chung vì chúng có ý nghĩa vận hành khác nhau.
+Do not merge `Rejected`, `Expired`, and `Cancelled` into one generic status because they carry different operational meanings.
 
-### 9.2. State machine
+### 9.2. State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> Pending: gửi yêu cầu
-    Pending --> Approved: đủ approver chấp thuận
-    Pending --> Rejected: có quyết định từ chối
-    Pending --> Expired: hết response deadline
-    Pending --> Cancelled: hủy release
-    Approved --> Revoked: evidence/risk thay đổi
-    Approved --> Expired: hết approval validity
-    Approved --> Superseded: release mới thay thế
-    Approved --> Deployed: gate và deployment window hợp lệ
-    Rejected --> Draft: sửa và gửi lại
-    Expired --> Draft: gia hạn/tạo request mới
-    Revoked --> Draft: khắc phục và đánh giá lại
+    Draft --> Pending: submit request
+    Pending --> Approved: quorum approved
+    Pending --> Rejected: declined
+    Pending --> Expired: response deadline missed
+    Pending --> Cancelled: release cancelled
+    Approved --> Revoked: evidence/risk changed
+    Approved --> Expired: approval validity elapsed
+    Approved --> Superseded: replaced by new release
+    Approved --> Deployed: gates and window valid
+    Rejected --> Draft: fix and resubmit
+    Expired --> Draft: renew/create new request
+    Revoked --> Draft: remediate and re-evaluate
     Superseded --> [*]
     Cancelled --> [*]
     Deployed --> [*]
 ```
 
-Các trạng thái và chuyển tiếp cần được lưu bằng event/audit record. Không cho phép sửa trực tiếp lịch sử quyết định để làm như approval chưa từng bị revoke.
+State changes and transitions must be recorded via events/audit records. Never overwrite decision history to make it look as though an approval was never revoked.
 
-### 9.3. Từ chối và yêu cầu sửa đổi
+### 9.3. Rejection and Requesting Changes
 
-Approver nên có lựa chọn:
+Approvers should have clear options:
 
 - Approve.
-- Reject với lý do bắt buộc.
-- Request changes hoặc yêu cầu evidence bổ sung.
-- Abstain nếu không thuộc chuyên môn hoặc có xung đột lợi ích.
+- Reject with mandatory reason.
+- Request changes or request additional evidence.
+- Abstain if outside domain expertise or conflict of interest exists.
 
-Request changes có thể đưa yêu cầu về Draft hoặc trạng thái cần bổ sung, nhưng phải giữ lại lịch sử phản hồi và deadline mới.
+Requesting changes can move the request back to Draft or a needs-info state, while preserving response history and setting new deadlines.
 
-## 10. Approval phải gắn với release scope bất biến
+## 10. Approvals Must Bind to an Immutable Release Scope
 
-### 10.1. Phạm vi approval
+### 10.1. Approval Scope
 
-Một approval nên gắn ít nhất với:
+An approval should bind at minimum to:
 
 - Release ID.
 - Artifact/image digest.
 - Source commit.
 - Config revision.
-- Feature flag revision nếu ảnh hưởng behavior.
+- Feature flag revision if affecting behavior.
 - Database migration/schema target.
 - Environment/cluster/region.
-- Traffic stage hoặc promotion step.
+- Traffic stage or promotion step.
 - Rollout strategy.
 - Evidence set/version.
 - Policy version.
 
-Ví dụ approval cho image digest A ở staging không thể tự động dùng cho digest B ở production.
+For example, approving image digest A in staging must never automatically authorize digest B in production.
 
-### 10.2. Thay đổi nào làm approval mất hiệu lực?
+### 10.2. What Changes Invalidate an Approval?
 
-Tùy policy, các thay đổi sau thường yêu cầu đánh giá lại hoặc phê duyệt lại:
+Depending on policy, the following changes typically require re-evaluation or re-approval:
 
-- Image digest thay đổi.
-- Manifest hoặc Helm values thay đổi ngoài phạm vi cho phép.
-- Resource limit, replica count hoặc rollout strategy đổi đáng kể.
-- Traffic percentage hoặc cohort scope vượt mức đã duyệt.
-- Migration hoặc schema target thay đổi.
-- Feature flag bật code path mới.
-- Security finding mới xuất hiện.
-- Evidence bị thu hồi hoặc hết hạn.
-- Deployment window thay đổi quá phạm vi approval.
-- Risk classification tăng.
+- Image digest changes.
+- Manifests or Helm values change beyond allowed tolerances.
+- Resource limits, replica counts, or rollout strategy change significantly.
+- Traffic percentage or cohort scope exceeds approved bounds.
+- Migration or schema target changes.
+- Feature flag enables a new code path.
+- New security findings emerge.
+- Evidence is revoked or expires.
+- Deployment window shifts outside approved range.
+- Risk classification increases.
 
-Một thay đổi nhỏ có thể được policy cho phép mà không cần phê duyệt lại, nhưng phải định nghĩa trước. Không tự suy luận rằng "chỉ đổi config" là không đáng kể.
+Minor changes may be permitted by policy without re-approval, provided they are predefined upfront. Never assume "it's just a config tweak" is negligible.
 
-### 10.3. Promotion approval không phải blanket approval
+### 10.3. Promotion Approvals Are Not Blanket Approvals
 
-Ví dụ:
+Examples:
 
-- Approve Canary 5% trong 30 phút.
-- Sau khi health gate đạt, pipeline yêu cầu approve hoặc auto gate riêng để lên 25%.
-- Tới 50%, cần kiểm tra thêm business metrics/capacity.
-- 100% traffic cần promotion decision cuối theo policy.
+- Approve 5% Canary for 30 minutes.
+- After health gates pass, pipeline requires a separate approval or automated gate to move to 25%.
+- At 50%, additional business metrics/capacity checks are required.
+- 100% traffic requires a final promotion decision per policy.
 
-Phạm vi approval phải ghi rõ stage, tỷ lệ, audience và thời gian. Nếu candidate thay đổi trong lúc thử nghiệm, evidence và approval liên quan có thể phải làm lại.
+Approval scope must specify stage, percentage, audience, and duration. If the candidate changes mid-experiment, related evidence and approvals must be redone.
 
-## 11. Bằng chứng cho từng giai đoạn triển khai
+## 11. Evidence Across Deployment Stages
 
-### 11.1. Trước deploy
+### 11.1. Pre-Deploy
 
-Bằng chứng thường gồm:
+Typical evidence includes:
 
-- Build provenance và image digest.
-- Unit/integration/contract test.
-- Security scan.
-- Manifest/config diff.
-- Dependency và compatibility matrix.
-- Migration plan và backfill estimate.
+- Build provenance and image digest.
+- Unit/integration/contract tests.
+- Security scans.
+- Manifest/config diffs.
+- Dependencies and compatibility matrix.
+- Migration plan and backfill estimates.
 - Backup/restore readiness.
-- Rollback plan và artifact cũ.
-- SLO/capacity baseline.
-- Change record và approver assignment.
+- Rollback plan and previous artifacts.
+- SLO/capacity baselines.
+- Change record and approver assignments.
 
-### 11.2. Sau khi candidate vào môi trường nhỏ
+### 11.2. After Candidate Enters Small Scope
 
-Bằng chứng bổ sung:
+Additional evidence:
 
-- Pod/instance readiness và restart.
-- Smoke test.
-- Error/latency theo version.
+- Pod/instance readiness and restarts.
+- Smoke tests.
+- Per-version errors/latency.
 - Dependency saturation.
-- Canary sample size và observation duration.
+- Canary sample size and observation duration.
 - Business operation success.
-- Session/connection behavior nếu có.
-- Data correctness và reconciliation.
-- Log/trace có release ID.
+- Session/connection behavior if applicable.
+- Data correctness and reconciliation.
+- Logs/traces tagged with release ID.
 
-### 11.3. Trước promotion
+### 11.3. Before Promotion
 
-Cần kiểm tra:
+Verify:
 
-- Tất cả hard guardrail đạt.
-- Metric window đủ dài và sample đủ.
-- Không có data loss hoặc security regression.
-- Candidate không gây spillover nghiêm trọng lên stable.
-- Version/config thực tế đúng với release đã duyệt.
-- Evidence chưa stale.
-- Rollback vẫn khả thi trong rollback window.
-- Approval cho promotion stage còn hiệu lực.
+- All hard guardrails pass.
+- Metric windows are long enough and samples suffice.
+- Zero data loss or security regressions.
+- Candidate causes no severe spillover onto stable.
+- Running versions/configs match the approved release.
+- Evidence is not stale.
+- Rollback remains feasible within the rollback window.
+- Approval for the promotion stage remains valid.
 
-### 11.4. Trước contract hoặc destructive operation
+### 11.4. Before Contract or Destructive Operations
 
-Đây là gate riêng, không dùng approval deploy thông thường:
+This is a separate gate, not a routine deployment approval:
 
-- Không còn old reader/writer/worker.
-- Backfill và reconciliation hoàn tất.
-- Rollback window đã đóng có phê duyệt.
-- Backup/PITR đã kiểm chứng theo policy.
-- DDL lock/duration đã đánh giá.
-- Data owner và service owner chấp thuận.
-- Có forward recovery hoặc restore plan.
-- Có change window và người trực.
+- No old readers/writers/workers remain.
+- Backfill and reconciliation complete.
+- Rollback window closed with approval.
+- Backup/PITR verified per policy.
+- DDL lock impact/duration evaluated.
+- Data owner and service owner approve.
+- Forward recovery or restore plan exists.
+- Change window and on-call responder assigned.
 
-## 12. Tích hợp approval trong pipeline Kubernetes hoặc cloud
+## 12. Integrating Approvals in Kubernetes or Cloud Pipelines
 
-### 12.1. Approval không phải tính năng transaction nguyên tử của Kubernetes
+### 12.1. Approval Is Not an Atomic Kubernetes Transaction
 
-Kubernetes Deployment controller tự reconcile desired state; nó không cung cấp một approval transaction tổng quát cho nhiều Deployment hoặc cho việc promotion giữa các ring.
+Kubernetes Deployment controllers reconcile desired state automatically; they do not provide a cross-Deployment or cross-ring approval transaction.
 
-Approval thường được điều phối bởi:
+Approvals are typically orchestrated by:
 
-- CI/CD pipeline.
-- GitOps workflow có policy/approval integration.
-- Release orchestration platform.
-- Cloud deployment service có stage/approval.
-- Policy engine hoặc custom controller được tổ chức xây dựng.
+- CI/CD pipelines.
+- GitOps workflows with policy/approval integration.
+- Release orchestration platforms.
+- Cloud deployment services with stage approvals.
+- Policy engines or custom controllers built by the organization.
 
-Dù công cụ nào, cần giữ release manifest, approval record và trạng thái deployment có thể đối chiếu.
+Regardless of tooling, keep release manifests, approval records, and deployment state reconcilable.
 
-### 12.2. Ví dụ manifest approval (minh họa)
+### 12.2. Approval Manifest Example (Illustrative)
 
-Cấu trúc dưới đây là dữ liệu minh họa cho một hệ thống release nội bộ, không phải Kubernetes API chuẩn:
+The structure below illustrates data for an internal release system, not a standard Kubernetes API:
 
 ```yaml
 release:
@@ -594,9 +594,9 @@ release:
     rollback_plan: "evidence://checkout-api-r42/rollback"
 ```
 
-Các URL, digest và thời điểm chỉ là ví dụ. Pipeline cần sinh metadata từ release thực tế, dùng timezone rõ ràng và kiểm tra evidence reference có thể truy cập.
+URLs, digests, and timestamps are examples. Pipelines must generate metadata from real releases, use explicit timezones, and verify evidence references are accessible.
 
-### 12.3. Ví dụ pipeline pseudocode
+### 12.3. Pipeline Pseudocode Example
 
 ```text
 release = resolve_immutable_release()
@@ -627,88 +627,88 @@ else:
     block_promotion_and_record_reason(decision)
 ```
 
-Đây là pseudocode mô tả policy, không phải cú pháp của một CI/CD vendor cụ thể. Implementation cần lưu trạng thái bền vững, xử lý webhook/retry idempotent và kiểm tra quyền approver ở server side.
+This pseudocode describes policy logic, not syntax of a specific CI/CD vendor. Implementations must persist state durably, handle webhooks/retries idempotently, and enforce approver authorization server-side.
 
-### 12.4. Không tin dữ liệu approval do client gửi
+### 12.4. Do Not Trust Client-Supplied Approval Data
 
-Pipeline phải xác minh approval ở phía server:
+Pipelines must verify approvals server-side:
 
-- Danh tính đã xác thực.
-- Role và scope hiện còn hiệu lực.
-- Người duyệt có thuộc danh sách được chỉ định không.
-- Approval chưa hết hạn hoặc bị revoke.
-- Artifact digest và release scope trùng khớp.
-- Quorum đã đạt.
-- Evidence không bị thay thế hoặc thu hồi.
+- Authenticated identity.
+- Role and scope currently valid.
+- Approver belongs to the designated list.
+- Approval is neither expired nor revoked.
+- Artifact digest and release scope match.
+- Quorum is satisfied.
+- Evidence has not been altered or revoked.
 
-Không chấp nhận một biến môi trường do người chạy pipeline tự đặt thành `APPROVED=true` làm bằng chứng phê duyệt.
+Never accept a user-supplied environment variable like `APPROVED=true` as proof of approval.
 
-## 13. Escalation, quá hạn và phê duyệt khẩn cấp
+## 13. Escalation, Timeouts, and Emergency Approvals
 
-### 13.1. Escalation khi approver không phản hồi
+### 13.1. Escalating When Approvers Do Not Respond
 
-Một quy trình có thể:
+A workflow can:
 
-1. Gửi yêu cầu tới approver chính.
-2. Nhắc trước response deadline.
-3. Khi gần hết hạn, thông báo cho approver dự phòng hoặc release manager.
-4. Khi hết hạn, chuyển request thành Expired.
-5. Giữ deployment blocked và yêu cầu lịch/approval mới.
+1. Send the request to primary approvers.
+2. Send reminders before the response deadline.
+3. Near expiration, notify backup approvers or the release manager.
+4. On timeout, transition the request to `Expired`.
+5. Keep deployment blocked and require a new schedule/approval.
 
-Escalation không tự chuyển quyền phê duyệt cho người nhận thông báo. Người dự phòng phải có quyền được cấp trước trong approval policy.
+Escalation does not automatically grant approval rights to whoever receives the alert. Backups must hold pre-authorized permissions in the approval policy.
 
-### 13.2. Approver vắng mặt
+### 13.2. Absent Approvers
 
-Chuẩn bị trước:
+Prepare in advance:
 
 - Primary approver.
 - Backup approver.
-- Nhóm role được phép thay thế.
-- Điều kiện chuyển quyền.
-- Thời gian phản hồi dự kiến.
-- Cách ghi lại người thực sự quyết định.
+- Authorized delegate role group.
+- Delegation conditions.
+- Expected response SLA.
+- How the actual decision maker is recorded.
 
-Không dùng tài khoản dùng chung cho nhiều approver vì audit trail sẽ không xác định được cá nhân đã quyết định.
+Never share one generic account across multiple approvers, as the audit trail would fail to identify who decided.
 
-### 13.3. Emergency/break-glass approval
+### 13.3. Emergency / Break-Glass Approvals
 
-Có thể cần phát hành khẩn cấp để khắc phục incident. Quy trình khẩn cấp phải hẹp và có kiểm soát:
+Emergency releases may be required to mitigate incidents. Emergency workflows must stay narrow and controlled:
 
-- Gắn với incident ID và mục tiêu phục hồi rõ ràng.
-- Chỉ cho phép phạm vi thay đổi cần thiết.
-- Dùng người có quyền break-glass được chỉ định.
-- Có thể yêu cầu hai người với thay đổi phá hủy hoặc rủi ro cao.
-- Approval có thời hạn ngắn và tự hết hiệu lực.
-- Ghi lý do, evidence tối thiểu, người quyết định và hành động.
-- Thực hiện post-incident review sau khi hệ thống ổn định.
-- Bổ sung evidence còn thiếu và ghi nhận ngoại lệ policy.
+- Tied to an incident ID and clear recovery goal.
+- Restricted to the minimal change scope needed.
+- Executed by designated break-glass authorized individuals.
+- Potentially require two-person control for destructive or high-risk changes.
+- Carry short expiration TTLs and expire automatically.
+- Record rationale, minimum evidence, decision makers, and actions.
+- Conduct post-incident review once systems stabilize.
+- Backfill missing evidence and log policy exceptions.
 
-Break-glass không phải đường tắt để bỏ qua review thường xuyên. Không tự động nới quyền hoặc giữ quyền khẩn cấp sau incident.
+Break-glass is never a shortcut to skip routine reviews. Never leave elevated emergency permissions active after an incident.
 
-## 14. Audit trail và khả năng truy vết
+## 14. Audit Trails and Traceability
 
-### 14.1. Approval record cần lưu gì?
+### 14.1. What Should an Approval Record Store?
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Approval ID | ID duy nhất của quyết định |
-| Release ID | Release được xét |
-| Artifact digest | Image/artifact bất biến |
+| Approval ID | Unique ID of the decision |
+| Release ID | Release under review |
+| Artifact digest | Immutable image/artifact |
 | Scope | Environment, cluster, region, stage |
-| Approver identity | Người thực hiện quyết định |
-| Approver role | Vai trò và quyền tại thời điểm duyệt |
+| Approver identity | Person making the decision |
+| Approver role | Role and permissions at decision time |
 | Decision | Approve/reject/request changes/revoke |
-| Reason | Lý do hoặc điều kiện kèm theo |
-| Evidence refs | ID/link tới evidence đã xem |
-| Timestamp | Thời điểm tạo và quyết định |
-| Deadline/expiry | Response deadline và validity |
-| Policy version | Quy tắc được áp dụng |
-| Change/incident ID | Liên kết change hoặc incident |
-| Correlation ID | Nối với pipeline/deployment event |
+| Reason | Rationale or attached conditions |
+| Evidence refs | IDs/links to reviewed evidence |
+| Timestamp | Creation and decision times |
+| Deadline/expiry | Response deadline and validity |
+| Policy version | Ruleset applied |
+| Change/incident ID | Linked change or incident |
+| Correlation ID | Links to pipeline/deployment events |
 
-### 14.2. Lưu lịch sử theo kiểu append-only
+### 14.2. Append-Only History
 
-Mỗi thay đổi trạng thái nên tạo một event mới:
+Every state change should emit a new event:
 
 - Request created.
 - Approver assigned.
@@ -718,163 +718,162 @@ Mỗi thay đổi trạng thái nên tạo một event mới:
 - Release superseded.
 - Deployment started/completed/rolled back.
 
-Không sửa đè quyết định cũ để xóa dấu vết. Nếu có sai sót, ghi event sửa đổi hoặc thu hồi với lý do.
+Never overwrite old decisions to erase history. If an error occurs, record a compensating or revocation event with its rationale.
 
-### 14.3. Phân quyền và retention
+### 14.3. Permissions and Retention
 
-- Chỉ approver được chỉ định mới có thể quyết định.
-- Developer có thể xem status nhưng không tự sửa audit event.
-- Evidence có quyền truy cập theo nguyên tắc tối thiểu.
-- Lưu retention theo chính sách kiểm toán và dữ liệu.
-- Bảo vệ log khỏi sửa/xóa trái phép.
-- Đồng bộ thời gian hệ thống để timestamp có thể đối chiếu.
-- Không lưu secret hoặc payload nhạy cảm không cần thiết.
+- Only designated approvers can submit decisions.
+- Developers can view status without editing audit events.
+- Evidence access follows least privilege.
+- Retain records per audit and data governance policies.
+- Protect logs against unauthorized tampering/deletion.
+- Synchronize system clocks so timestamps align reliably.
+- Avoid storing unnecessary secrets or sensitive payloads.
 
-## 15. Ví dụ thực hành: phê duyệt Canary cho Checkout API
+## 15. Practical Walkthrough: Canary Approval for Checkout API
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Checkout API v2 thay đổi query tồn kho và thêm một bước kiểm tra shipping fee. Release dự kiến Canary 5%, sau đó 20%, 50% và 100%. Shared database được dùng bởi stable và candidate.
+Checkout API v2 modifies an inventory query and adds a shipping-fee validation step. The release plans Canary at 5%, then 20%, 50%, and 100%. Both stable and candidate share a database.
 
-### 15.2. Chỉ định approver
+### 15.2. Assigning Approvers
 
-- Service owner: xác nhận API contract và business flow.
-- SRE lead: xác nhận capacity, alert, drain và rollback.
-- Database owner: tham gia vì query/schema có thay đổi.
-- Security: tham gia nếu có thay đổi quyền truy cập hoặc dữ liệu nhạy cảm.
+- Service owner: validates API contract and business flows.
+- SRE lead: validates capacity, alerts, draining, and rollback.
+- Database owner: included because queries/schemas changed.
+- Security: included if permissions or sensitive data change.
 
-Không nhất thiết tất cả vai trò đều phải duyệt nếu policy xác định thay đổi không chạm phạm vi của họ. Trong ví dụ này, database owner là approver bắt buộc cho migration.
+Not all roles must approve if policy confirms changes do not touch their scope. Here, the database owner is a mandatory approver for the migration.
 
-### 15.3. Deadline và evidence
+### 15.3. Deadlines and Evidence
 
-- Response deadline: trước deployment window 2 giờ.
-- Deployment window: 20:00–22:00 giờ Việt Nam.
-- Approval validity: 4 giờ sau khi tất cả approver hoàn tất.
-- Canary evidence freshness: metrics phải thuộc đúng digest và cửa sổ quan sát hiện tại.
-- Nếu deployment window bị bỏ lỡ, approval hết hiệu lực hoặc cần xác nhận lại theo policy.
+- Response deadline: 2 hours before the deployment window.
+- Deployment window: 20:00–22:00 Vietnam time (UTC+7).
+- Approval validity: 4 hours after all approvers finish signing.
+- Canary evidence freshness: metrics must belong to the exact digest and active observation window.
+- If the deployment window is missed, approval expires or requires re-confirmation per policy.
 
-Bộ evidence:
+Evidence bundle:
 
-- Test/contract report.
-- Image digest và manifest diff.
+- Test/contract reports.
+- Image digest and manifest diff.
 - Migration compatibility matrix.
-- Database query/load test.
-- SLO baseline và dashboard.
-- Rollback plan và rehearsal.
-- Guardrail cho checkout success, payment failure, inventory mismatch và latency.
+- Database query/load tests.
+- SLO baseline and dashboards.
+- Rollback plan and rehearsal.
+- Guardrails for checkout success, payment failure, inventory mismatch, and latency.
 
-### 15.4. Gate theo từng bước
+### 15.4. Stage-by-Stage Gates
 
-| Stage | Điều kiện tự động | Quyết định |
+| Stage | Automated Conditions | Decision |
 |---|---|---|
-| Start 5% | Smoke test, readiness, hard guardrail | Approval production đã cấp |
-| Promote 20% | Đủ sample, error/latency và business metrics đạt | Auto gate hoặc SRE/service owner theo policy |
-| Promote 50% | Capacity, DB saturation, mismatch và checkout success đạt | Approval stage nếu risk policy yêu cầu |
-| Promote 100% | Không có regression, evidence còn fresh | Promotion approval cuối |
-| Contract schema cũ | Không còn old reader/writer, rollback window đóng, reconciliation đạt | DB owner và service owner phê duyệt riêng |
+| Start 5% | Smoke tests, readiness, hard guardrails | Production approval granted |
+| Promote 20% | Sufficient samples, errors/latency and business metrics pass | Auto gate or SRE/service owner per policy |
+| Promote 50% | Capacity, DB saturation, mismatches, and checkout success pass | Stage approval if risk policy requires |
+| Promote 100% | No regressions, evidence still fresh | Final promotion approval |
+| Contract old schema | No old readers/writers, rollback window closed, reconciliation passes | Separate DB owner and service owner approvals |
 
-### 15.5. Trường hợp quá hạn
+### 15.5. Missed Deadline Scenario
 
-Nếu chưa đủ approval trước 20:00:
+If required approvals are incomplete by 20:00:
 
-- Pipeline không mở Canary.
-- Request chuyển Expired khi hết response deadline.
-- Release manager chọn deployment window mới.
-- Evidence có TTL hết hạn được chạy lại.
-- Người duyệt đánh giá lại đúng release digest và config revision.
+- Pipeline does not start the Canary.
+- Request transitions to `Expired` at deadline.
+- Release manager schedules a new deployment window.
+- Evidence with expired TTLs is re-executed.
+- Reviewers re-evaluate the exact release digest and config revision.
 
-Không tự promote vì lịch đã đến hoặc vì không có ai phản hồi.
+Never auto-promote simply because the scheduled hour arrived or nobody responded.
 
-### 15.6. Trường hợp candidate thay đổi sau khi duyệt
+### 15.6. Candidate Changes After Approval
 
-Nếu image digest thay đổi từ A sang B:
+If the image digest changes from A to B:
 
-- Approval của A không tự áp dụng cho B.
-- Test/security/provenance cần được gắn với B.
-- Approver đánh giá lại những phần bị ảnh hưởng.
-- Pipeline tạo approval request mới hoặc revision mới có liên kết với request trước.
+- Approval for A does not apply to B.
+- Tests/security/provenance must re-bind to B.
+- Approvers re-review affected parts.
+- Pipeline creates a new approval request or revision linked to the previous request.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **Không chỉ định approver theo role.** Yêu cầu gửi cho người không có thẩm quyền; dùng approval matrix.
-2. **Một người duyệt tất cả loại rủi ro.** Bỏ qua chuyên môn database/security/operations; thêm approver theo phạm vi.
-3. **Người tạo release tự duyệt ngoại lệ của mình.** Thiếu independent review; áp dụng separation of duties khi cần.
-4. **Approval không gắn image digest.** Có thể deploy artifact khác với artifact đã xem; pin digest và release ID.
-5. **Một approval dùng cho mọi stage.** Approval Canary 5% bị dùng để mở 100%; giới hạn stage và traffic scope.
-6. **Không có response deadline.** Pipeline treo vô thời hạn; đặt deadline và escalation.
-7. **Timeout tự động thành approve.** Không có bằng chứng chấp thuận; production gate phải block khi thiếu approval.
-8. **Approval không hết hạn.** Điều kiện môi trường thay đổi nhưng quyết định cũ còn dùng; đặt approval validity.
-9. **Evidence không có timestamp/provenance.** Không biết report thuộc release nào; lưu nguồn, digest, thời gian và scope.
-10. **Dùng dashboard tổng thay cho evidence theo version.** Stable và candidate bị trộn; filter theo release/cohort.
-11. **Chỉ có ảnh chụp màn hình.** Khó tái kiểm tra; lưu report/query/machine-readable result khi có thể.
-12. **Không revoke approval khi config đổi.** Release đã duyệt không còn đúng nội dung; invalidation theo scope.
-13. **Không phân biệt missing với fail/pass.** Thiếu dữ liệu bị xem như đạt; dùng trạng thái inconclusive/missing.
-14. **Không quy định quorum.** Không rõ cần một hay tất cả approver; định nghĩa role và quorum.
-15. **Break-glass không có hậu kiểm.** Ngoại lệ trở thành quy trình thường; gắn incident, TTL và post-review.
-16. **Audit log có thể bị sửa đè.** Mất khả năng truy vết; lưu event append-only và phân quyền.
-17. **Phê duyệt deploy được dùng cho destructive migration.** Drop schema cần điều kiện và evidence riêng; tạo gate contract riêng.
-18. **Không đánh giá lại evidence khi deployment window thay đổi.** Capacity hoặc trạng thái hệ thống đã khác; kiểm tra freshness trước deploy.
+1. **Not assigning approvers by role.** Requests go to unauthorized people; use an approval matrix.
+2. **One person approves all risk types.** Ignores database/security/operations expertise; add domain approvers by scope.
+3. **Release creators self-approve their own exceptions.** Lacks independent review; enforce separation of duties where needed.
+4. **Approvals not bound to image digests.** Risks deploying a different artifact than reviewed; pin digest and release ID.
+5. **One approval used across all stages.** 5% Canary approval reused to jump to 100%; restrict stage and traffic scope.
+6. **No response deadline.** Pipelines hang indefinitely; set deadlines and escalations.
+7. **Timeout defaults to approve.** Zero evidence of consent; production gates must block on missing approvals.
+8. **Approvals never expire.** Environment conditions change while stale decisions linger; enforce approval validity.
+9. **Evidence lacks timestamps/provenance.** Unclear which release produced the report; record source, digest, timestamp, and scope.
+10. **Aggregate dashboards used instead of versioned evidence.** Stable and candidate mix together; filter by release/cohort.
+11. **Screenshots only.** Hard to re-verify; store reports/queries/machine-readable results when possible.
+12. **Not revoking approvals when configs change.** Approved release no longer matches reality; invalidate by scope.
+13. **Not distinguishing missing from fail/pass.** Missing data gets treated as passing; use inconclusive/missing states.
+14. **Undefined quorum.** Unclear whether one or all approvers are needed; specify roles and quorum rules.
+15. **Break-glass without post-review.** Emergencies become routine bypasses; require incident IDs, TTLs, and post-reviews.
+16. **Mutable audit logs.** Loses traceability; store append-only events with access controls.
+17. **Deploy approval reused for destructive migrations.** Schema drops need dedicated checks and evidence; use a separate contract gate.
+18. **Not re-validating evidence when windows shift.** Capacity or system health changed; check freshness before deploying.
 
-## 17. Checklist thiết lập approval gate
+## 17. Approval Gate Setup Checklist
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng |
+| Item | Verification Question | Evidence |
 |---|---|---|
-| Risk policy | Đã có tiêu chí phân loại rủi ro? | Risk matrix |
-| Approver roles | Vai trò bắt buộc theo loại thay đổi? | Approval matrix |
-| Authority | Người duyệt có quyền đúng service/environment? | Role/permission record |
-| Separation | Có yêu cầu independent approval? | Policy |
-| Quorum | Cần tất cả role hay số người tối thiểu? | Quorum rule |
-| Scope | Approval gắn digest, config, env và stage? | Release manifest |
-| Evidence | Test, security, compatibility, health và rollback đủ? | Evidence set |
-| Provenance | Evidence có nguồn, timestamp và release ID? | Attestation/report |
-| Freshness | Có TTL theo từng loại evidence? | Evidence policy |
-| Response deadline | Có hạn phản hồi và timezone? | Approval request |
-| Deployment window | Có lịch được phép triển khai? | Change calendar |
-| Approval validity | Có thời điểm hết hiệu lực? | Approval record |
-| Timeout | Quá hạn thì block/escalate? | Workflow rule |
-| Invalidation | Thay artifact/config có yêu cầu duyệt lại? | Policy test |
-| Emergency | Có break-glass hẹp, TTL và hậu kiểm? | Incident runbook |
-| Audit | Quyết định có append-only và truy vết? | Audit event |
-| Promotion | Mỗi traffic stage có gate phù hợp? | Rollout policy |
-| Contract | Destructive migration có approval riêng? | Migration gate |
+| Risk policy | Are risk classification criteria defined? | Risk matrix |
+| Approver roles | Are mandatory roles defined by change type? | Approval matrix |
+| Authority | Do approvers hold valid service/environment rights? | Role/permission records |
+| Separation | Is independent approval required? | Policy |
+| Quorum | All roles or minimum count? | Quorum rule |
+| Scope | Bound to digest, config, env, and stage? | Release manifest |
+| Evidence | Are tests, security, compatibility, health, and rollback complete? | Evidence set |
+| Provenance | Does evidence include source, timestamp, and release ID? | Attestation/report |
+| Freshness | Do TTLs exist per evidence type? | Evidence policy |
+| Response deadline | Are response cutoffs and timezones set? | Approval request |
+| Deployment window | Are permitted rollout windows scheduled? | Change calendar |
+| Approval validity | Does an expiration timestamp exist? | Approval record |
+| Timeout | Does expiration block/escalate? | Workflow rule |
+| Invalidation | Do artifact/config edits trigger re-approval? | Policy test |
+| Emergency | Does break-glass have narrow scope, TTL, and post-review? | Incident runbook |
+| Audit | Are decisions append-only and traceable? | Audit events |
+| Promotion | Does each traffic stage have fitting gates? | Rollout policy |
+| Contract | Do destructive migrations have dedicated approvals? | Migration gate |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Một quality gate tự động và một approval gate thủ công khác nhau thế nào?
+**Question 1.** How does an automated quality gate differ from a manual approval gate?
 
-*Gợi ý trả lời:* Gate tự động kiểm tra điều kiện đo được như test, scan, health và metric. Approval thủ công là quyết định của người có thẩm quyền dựa trên evidence, scope và rủi ro. Approval không biến một hard gate thất bại thành pass.
+*Suggested answer:* Automated gates verify measurable conditions like tests, scans, health, and metrics. Manual approval is a human decision by an authorized person grounded in evidence, scope, and risk. Approvals cannot turn a failed hard gate into pass.
 
-**Câu 2.** Vì sao approval phải gắn với image digest và config revision?
+**Question 2.** Why must approvals bind to image digests and config revisions?
 
-*Gợi ý trả lời:* Để bảo đảm artifact và cấu hình thực tế triển khai đúng với thứ người phê duyệt đã xem. Thay digest/config có thể làm approval cũ mất hiệu lực.
+*Suggested answer:* To guarantee the actual deployed artifact and configuration match what the approver reviewed. Changing digest/config invalidates prior approvals.
 
-**Câu 3.** Response deadline khác approval validity thế nào?
+**Question 3.** How does a response deadline differ from approval validity?
 
-*Gợi ý trả lời:* Response deadline là hạn người duyệt phản hồi. Approval validity là khoảng thời gian quyết định đã duyệt còn được dùng. Cả hai đều khác deployment window.
+*Suggested answer:* Response deadline is the cutoff for approvers to reply. Approval validity is how long a granted approval remains usable. Both differ from the deployment window.
 
-**Câu 4.** Nếu approver không phản hồi trước deadline, pipeline nên làm gì?
+**Question 4.** If an approver misses the deadline, what should the pipeline do?
 
-*Gợi ý trả lời:* Block/expire request, gửi escalation và yêu cầu lịch hoặc approval mới. Không mặc định im lặng là đồng ý.
+*Suggested answer:* Block/expire the request, escalate, and require a new schedule or approval. Never treat silence as consent.
 
-**Câu 5.** Khi nào cần database owner phê duyệt?
+**Question 5.** When is database owner approval needed?
 
-*Gợi ý trả lời:* Khi thay đổi schema, backfill, constraint, index, data migration hoặc thao tác có thể ảnh hưởng integrity/khả năng phục hồi.
+*Suggested answer:* When modifying schemas, backfills, constraints, indexes, data migrations, or operations affecting data integrity/recoverability.
 
-**Câu 6.** Approval Canary 5% có cho phép tự động lên 100% không?
+**Question 6.** Does a 5% Canary approval automatically authorize ramping to 100%?
 
-*Gợi ý trả lời:* Không mặc định. Approval phải giới hạn stage/traffic scope; từng promotion cần gate và evidence phù hợp, có thể yêu cầu approval mới.
+*Suggested answer:* Not by default. Approvals must constrain stage/traffic scope; each promotion step requires fitting gates and evidence, and potentially fresh approvals.
 
-**Câu 7.** Evidence có thể bị xem là stale trong trường hợp nào?
+**Question 7.** When is evidence considered stale?
 
-*Gợi ý trả lời:* Artifact/config thay đổi, report quá TTL, Canary metrics thuộc candidate khác, hoặc môi trường/dependency thay đổi khiến bằng chứng không còn đại diện.
+*Suggested answer:* When artifacts/configs change, reports pass their TTL, Canary metrics come from a different candidate, or environments/dependencies shift enough that evidence is no longer representative.
 
-**Câu 8.** Break-glass cần những kiểm soát nào?
+**Question 8.** What controls does break-glass require?
 
-*Gợi ý trả lời:* Gắn incident ID, scope hẹp, approver có quyền riêng, thời hạn ngắn, audit đầy đủ và post-incident review.
+*Suggested answer:* Bound incident ID, narrow scope, dedicated break-glass authority, short TTL, complete audits, and post-incident review.
 
-## Kết luận
+## Conclusion
 
-Một approval gate đáng tin phải kết nối đúng **người có thẩm quyền, phạm vi release, thời hạn và bằng chứng**. Hãy phân loại rủi ro trước, xây dựng approval matrix theo chuyên môn, xác định quorum và tách người tạo khỏi người duyệt khi cần. Mỗi quyết định cần gắn với image digest, config revision, environment, rollout stage và evidence có nguồn gốc rõ ràng.
+A trustworthy approval gate connects the right **authorized people, release scope, deadlines, and evidence**. Classify risk first, build a domain-based approval matrix, define quorum, and separate authors from approvers when needed. Every decision must bind to image digest, config revision, environment, rollout stage, and provenance-backed evidence.
 
-Đặt response deadline, deployment window, evidence freshness và approval validity thành các mốc riêng. Khi quá hạn hoặc thiếu bằng chứng, giữ gate ở trạng thái blocked/expired và escalation theo policy. Khi artifact hoặc phạm vi thay đổi, đánh giá lại approval. Với Canary, Blue-Green và migration phá hủy, tạo gate theo từng promotion/destructive stage. Lưu quyết định theo lịch sử append-only và kiểm soát break-glass bằng incident, TTL và hậu kiểm để release có thể được truy vết và đánh giá lại.
-
+Separate response deadlines, deployment windows, evidence freshness, and approval validity into distinct milestones. On timeouts or missing evidence, hold gates in blocked/expired states and escalate per policy. When artifacts or scopes change, re-evaluate approvals. For Canary, Blue-Green, and destructive migrations, enforce gates per promotion/destructive stage. Store decisions as append-only history and govern break-glass via incidents, TTLs, and post-reviews so releases remain traceable and auditable.

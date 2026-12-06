@@ -1,40 +1,40 @@
-# Kiểm tra cấu hình hiệu lực trước khi chạy trên host đích
+# Verifying the Effective Configuration Before Running on the Target Host
 
-## 1. Một file Compose đúng chưa bảo đảm host đích sẽ chạy đúng
+## 1. A Valid Compose File Does Not Guarantee the Target Host Will Run Correctly
 
-Giả sử nhóm phát triển đang chuẩn bị triển khai một API cùng PostgreSQL bằng Docker Compose. Trên laptop, lệnh `docker compose up -d` hoạt động. Trước khi chạy trên máy chủ staging, nhóm đổi một file `.env` và chọn thêm `compose.staging.yaml`. Mọi file YAML đều trông hợp lệ, nhưng kết quả thực tế có thể khác mong đợi:
+Suppose a development team is preparing to deploy an API along with PostgreSQL using Docker Compose. On a laptop, `docker compose up -d` works. Before running on the staging server, the team switches an `.env` file and adds `compose.staging.yaml`. Every YAML file looks valid, yet actual behavior may differ from expectations:
 
-- API publish cổng `0.0.0.0:8000` vì một override cũ vẫn có `ports`.
-- Service nhận `APP_ENV=development` do biến shell ghi đè giá trị trong `--env-file`.
-- Bind mount `./config/app.txt` trỏ đến một file **không tồn tại trên Docker daemon host**.
-- Lệnh dùng nhầm `-p`, nên PostgreSQL gắn **named volume của project khác** hoặc khởi tạo một cluster mới.
-- Secret file đã được nội suy thành một đường dẫn hợp lệ, nhưng file không tồn tại hoặc không đọc được.
-- `image: myapp:release` ở host đích trỏ đến một phiên bản khác với image đã kiểm thử.
-- Service không nằm trong profile được kích hoạt, hoặc một job migration nằm trong profile lại bị chạy ngoài ý định.
-- Container đã có từ phiên triển khai trước; `restart` không áp dụng environment, mount hoặc image mới.
+- The API publishes port `0.0.0.0:8000` because an older override still defines `ports`.
+- The service receives `APP_ENV=development` because a shell variable overrides the value in `--env-file`.
+- The `./config/app.txt` bind mount points to a file that **does not exist on the Docker daemon host**.
+- The command uses the wrong `-p`, causing PostgreSQL to attach **another project's named volume** or initialize a fresh cluster.
+- The secret file interpolates to a valid path, yet the file is missing or unreadable.
+- `image: myapp:release` on the target host points to a different version than the tested image.
+- A service is excluded by active profiles, or a profiled migration job runs unexpectedly.
+- A container already exists from a prior deployment; `restart` does not apply new environment variables, mounts, or images.
 
-**Kiểm tra cấu hình hiệu lực** nghĩa là xác minh **mô hình Compose cuối cùng** được tạo bởi đúng tập file, nguồn biến, project name và profile, rồi đối chiếu những giả định đó với **Docker host đích** trước khi đưa hệ thống vào chạy.
+**Verifying the effective configuration** means checking **the final Compose model** produced by the exact file set, variable sources, project name, and profiles, and then validating those assumptions against **the target Docker host** before bringing the system up.
 
-Bài **“Kiểm tra cấu hình hiệu lực trước khi chạy trên host đích”** thuộc chương **Quản lý nhiều môi trường**, module **DEVOPS_DOCKER_COMPOSE**. Trong module này, Docker Compose được dùng để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck, dựng stack phát triển/kiểm thử tích hợp có thể tái tạo và xử lý dependencies, secrets, dữ liệu bền vững và sự cố lúc chạy. Vì vậy, preflight phải kiểm tra **tính đúng đắn vận hành** chứ không chỉ cú pháp YAML.
+This lesson, **"Verifying the Effective Configuration Before Running on the Target Host"**, belongs to the **Multi-environment Management** chapter of the **DEVOPS_DOCKER_COMPOSE** module. In this module, Docker Compose is used to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks, building reproducible dev/integration-test stacks and handling dependencies, secrets, persistent data, and runtime incidents. Consequently, preflight must check **operational correctness**, not merely YAML syntax.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân biệt Compose source files, mô hình sau merge/interpolation, cấu hình container đang chạy và năng lực host đích.
-2. Dùng `docker compose config --quiet`, `config` và `config --format json` để xác nhận các giá trị cuối.
-3. Cố định `-f`, `--env-file`, `-p`, profiles, working directory và Docker context cho từng môi trường.
-4. Kiểm tra source/target của bind mount, secret file, published ports, network, named volume và image/build platform.
-5. Biết những lỗi `config` phát hiện được và những điều chỉ có thể kiểm chứng trên host đích.
-6. Chạy lab Python HTTP + PostgreSQL với cấu hình nền và staging/production overlays; **chỉ khởi chạy staging giả lập** sau preflight.
-7. Thiết kế gate tự động trong CI/CD: mô hình phải hợp lệ, chính sách an toàn đạt, các đường dẫn/secret có thật, image đúng phiên bản, có phương án rollback và xác nhận host.
-8. Tránh các thao tác nguy hiểm như đổi volume source, chạy nhầm project hoặc `down --volumes` khi chỉ cần chẩn đoán cấu hình.
+1. Distinguish Compose source files, post-merge/post-interpolation models, running container configurations, and target host capabilities.
+2. Use `docker compose config --quiet`, `config`, and `config --format json` to confirm final values.
+3. Lock down `-f`, `--env-file`, `-p`, profiles, working directory, and Docker context per environment.
+4. Inspect bind mount sources/targets, secret files, published ports, networks, named volumes, and image/build platforms.
+5. Know which errors `config` catches and what can be verified only on the target host.
+6. Run a Python HTTP + PostgreSQL lab with a base config and staging/production overlays; **start only simulated staging** after preflight.
+7. Design automated CI/CD gates: valid model, passing security policies, verified paths/secrets, exact image version, rollback plan, and host confirmation.
+8. Avoid dangerous actions such as changing volume sources, targeting the wrong project, or running `down --volumes` when only diagnosing configuration.
 
-> **Ranh giới an toàn:** Bài không trực tiếp triển khai lên host production. Mọi lệnh `up`, `exec` hoặc `down` trong lab chỉ dùng với project thử nghiệm đã xác nhận quyền sở hữu. Một lần `config --quiet` đạt **không phải** sự cho phép triển khai hay bảo đảm dữ liệu không bị ảnh hưởng.
+> **Safety boundary:** This lesson does not deploy directly to a production host. All `up`, `exec`, or `down` commands in the lab apply solely to a test project with confirmed ownership. A passing `config --quiet` **is not** deployment authorization or a guarantee that data will remain untouched.
 
-## 2. Ba loại “cấu hình đúng” cần tách biệt
+## 2. Three Kinds of "Valid Configuration" to Separate
 
-### 2.1. Source YAML hợp lệ
+### 2.1. Valid source YAML
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -44,11 +44,11 @@ services:
       APP_ENV: "${APP_ENV:-development}"
 ```
 
-YAML được parse và Compose chấp nhận model là **điều kiện cần**. Nhưng biểu thức `${APP_ENV:-development}` có thể tạo giá trị khác nhau giữa máy dev, CI và host staging.
+Valid YAML that Compose can parse is a **necessary condition**. Yet `${APP_ENV:-development}` can evaluate differently across a dev machine, CI, and a staging host.
 
-### 2.2. Mô hình Compose hiệu lực theo một ngữ cảnh
+### 2.2. Effective Compose model for a given context
 
-Khi chạy:
+When running:
 
 ```bash
 docker compose -p orders-staging \
@@ -57,63 +57,63 @@ docker compose -p orders-staging \
   config
 ```
 
-Compose đọc **đúng các file đã chọn**, nội suy biến theo môi trường và quy tắc ưu tiên, merge cấu hình, resolve path và xuất mô hình cuối. Đây là mô hình cần kiểm tra cho mỗi môi trường.
+Compose reads **the exact selected files**, interpolates variables according to environment and precedence rules, merges configs, resolves paths, and outputs the final model. This is the model to inspect for each environment.
 
-Không lấy output từ:
+Do not take output from:
 
 ```bash
 docker compose -f compose.yaml config
 ```
 
-rồi coi nó đại diện cho lệnh triển khai **base + staging**. Hai lệnh có thể khác môi trường, override, project name, profiles và path.
+and treat it as representative of deploying **base + staging**. Two invocations can differ in environment, overrides, project name, profiles, and paths.
 
-### 2.3. Container và host đích thực tế
+### 2.3. Actual containers and target host
 
-Một model đúng vẫn có thể fail vì:
+A valid model can still fail because:
 
-- Docker Engine trên host đích không chạy, thiếu dung lượng hoặc không hỗ trợ platform/image dự kiến.
-- Host port đang bị chiếm.
-- Registry không truy cập được hoặc credentials/pull policy không phù hợp.
-- Source bind mount được resolve trên máy chạy CLI nhưng không có tại Docker daemon host.
-- Volume đã chứa dữ liệu khác dự kiến.
-- Secret đã cấp cho Compose nhưng tiến trình trong container không đọc được hoặc ứng dụng không sử dụng đúng.
-- PostgreSQL chưa sẵn sàng, healthcheck sai, migration chưa hoàn tất.
+- Docker Engine on the target host is stopped, out of disk space, or lacks support for the expected platform/image.
+- The host port is already in use.
+- The registry is unreachable or credentials/pull policy are wrong.
+- A bind mount source resolves on the CLI machine but does not exist on the Docker daemon host.
+- The volume already contains unexpected data.
+- A secret is granted in Compose yet the container process cannot read it or the app misuses it.
+- PostgreSQL is not ready, healthcheck is misconfigured, or migrations are incomplete.
 
-Do đó cần hai cửa kiểm tra riêng:
+Therefore two separate check gates are needed:
 
 ```text
-Preflight A: Compose model đúng?
+Preflight A: Is the Compose model right?
     |  -- config --quiet / config JSON / policy assertions
     v
-Preflight B: Host và dữ liệu đích sẵn sàng?
-    |  -- Docker context, path, volume, port, image, secrets, backup
+Preflight B: Are the target host and data ready?
+    |  -- Docker context, paths, volumes, ports, images, secrets, backups
     v
-Thực thi có kiểm soát
+Controlled execution
     |  -- pull/build, up, health, tests, logs, rollback decision
     v
-Xác minh runtime khớp model kỳ vọng
+Verify runtime matches expected model
 ```
 
-**Điểm mấu chốt:** `docker compose config` không cần start container; `docker inspect` chỉ mô tả container **đã được tạo**. Cả hai bổ sung cho nhau, không thay thế nhau.
+**Key takeaway:** `docker compose config` needs no running containers; `docker inspect` describes only containers **already created**. Both complement each other and neither replaces the other.
 
-## 3. Khóa chặt ngữ cảnh: lệnh nào tạo ra mô hình nào?
+## 3. Locking Down Context: Which Command Produces Which Model?
 
-### 3.1. Sáu đầu vào cần ghi nhận
+### 3.1. Six inputs to record
 
-| Đầu vào | Ví dụ | Nếu khác môi trường có thể xảy ra |
+| Input | Example | What happens if environments differ |
 | --- | --- | --- |
-| Working directory | `/srv/apps/orders` | `--env-file` hoặc đường dẫn file CLI không tìm thấy |
-| Tập file và thứ tự `-f` | `compose.yaml` rồi `overlays/compose.staging.yaml` | Port, mount, environment hoặc command bị merge khác |
-| Nguồn biến | `--env-file env/staging.env` và shell env | Thay image tag, secret path, port hoặc feature flags |
-| Project name | `-p orders-staging` | Container/network/named volume đổi danh tính |
-| Profiles | `--profile migration` hoặc không có | Service/job được khởi động khác |
-| Docker context/daemon | `docker --context staging-vm ...` | Container, volume, port và host bind path nằm ở host khác |
+| Working directory | `/srv/apps/orders` | `--env-file` or CLI file paths are not found |
+| File set and `-f` order | `compose.yaml` then `overlays/compose.staging.yaml` | Ports, mounts, environment, or commands merge differently |
+| Variable sources | `--env-file env/staging.env` and shell env | Changes image tag, secret path, port, or feature flags |
+| Project name | `-p orders-staging` | Containers/networks/named volumes change identity |
+| Profiles | `--profile migration` or none | Different services/jobs start |
+| Docker context/daemon | `docker --context staging-vm ...` | Containers, volumes, ports, and host bind paths reside on a different host |
 
-Không nhất thiết có một profile hay một override cho mỗi tình huống; điều quan trọng là **đưa mọi lựa chọn làm thay đổi kết quả vào một lệnh có thể tái tạo**, thay vì ngầm phụ thuộc laptop đang mở.
+You do not need a profile or override for every case; what matters is **putting every choice that alters the outcome into a reproducible command**, rather than implicitly depending on whichever laptop shell is open.
 
-### 3.2. Lệnh `-f` phải nhất quán từ config tới up
+### 3.2. `-f` commands must stay consistent from `config` to `up`
 
-Chọn một mô hình cho staging:
+Select a model for staging:
 
 ```bash
 docker compose -p orders-staging \
@@ -122,19 +122,19 @@ docker compose -p orders-staging \
   config --quiet
 ```
 
-Nếu sau đó chạy:
+If afterward you run:
 
 ```bash
 docker compose -p orders-staging up -d
 ```
 
-thì thao tác sau có thể dùng **tập file mặc định khác**, không phải mô hình vừa validate. Khi thực thi thật, truyền **cùng `-p`, `--env-file`, `-f`, thứ tự file và profiles** hoặc tạo wrapper đã được kiểm toán để tránh lệch tham số.
+that second command may use **a different default file set**, not the model just validated. In real execution, pass **the exact same `-p`, `--env-file`, `-f`, file order, and profiles**, or use an audited wrapper to prevent parameter drift.
 
-### 3.3. `--project-directory` và thứ tự file nền
+### 3.3. `--project-directory` and base file order
 
-Với nhiều `-f`, đường dẫn tương đối trong Compose files theo quy tắc được resolve dựa trên **base file** (thường là file đầu tiên) và project directory. `--project-directory` có thể làm thay đổi ngữ cảnh resolve. Không đảo thứ tự file chỉ vì muốn một override “thắng” mà bỏ qua hệ quả với path.
+With multiple `-f` flags, relative paths inside Compose files are resolved according to **the base file** (usually the first file) and project directory. `--project-directory` can alter the resolution context. Do not flip file order merely to make an override "win" without considering path consequences.
 
-Ví dụ:
+Example:
 
 ```text
 repo/
@@ -143,11 +143,11 @@ repo/
   overlays/compose.staging.yaml
 ```
 
-Trong `overlays/compose.staging.yaml`, `./config/staging.txt` không mặc nhiên chỉ đến `overlays/config/staging.txt`. Hãy đọc đường source đã resolve bằng `docker compose ... config`, không suy từ vị trí file override trên editor.
+Inside `overlays/compose.staging.yaml`, `./config/staging.txt` does not automatically mean `overlays/config/staging.txt`. Inspect the resolved source path via `docker compose ... config`, rather than inferring from where the override sits in an editor.
 
-### 3.4. Profiles không đồng nghĩa mỗi service đã được chạy
+### 3.4. Profiles do not imply every service has run
 
-Một service có:
+A service with:
 
 ```yaml
 services:
@@ -156,13 +156,13 @@ services:
     image: example/migration-tool:1.0
 ```
 
-có thể nằm trong **định nghĩa Compose** nhưng không được tạo ở lệnh `up` mặc định nếu profile không được kích hoạt. Ngược lại, khi truyền `--profile migration` hoặc target service trực tiếp, nó có thể được chạy.
+may exist in the **Compose definition** yet not be created by a default `up` if the profile is inactive. Conversely, passing `--profile migration` or targeting the service directly can run it.
 
-**Cần kiểm tra cả định nghĩa và tập service sẽ start.** `docker compose config --services` (theo phiên bản đang dùng) hữu ích để liệt kê service trong model; nhưng không nên coi danh sách đó một mình là bằng chứng chính xác về những tiến trình đã chạy. Đối chiếu profiles, targets và lệnh `up` thực tế.
+**Inspect both the definition and the set of services that will start.** `docker compose config --services` (depending on version) helps list services in the model, yet should not be treated alone as proof of running processes. Cross-check profiles, targets, and the actual `up` command.
 
-## 4. Đọc mô hình hiệu lực với `docker compose config`
+## 4. Reading the Effective Model With `docker compose config`
 
-### 4.1. Kiểm tra nhanh mà không in toàn bộ config
+### 4.1. Quick check without printing the entire config
 
 ```bash
 docker compose -p orders-staging \
@@ -171,16 +171,16 @@ docker compose -p orders-staging \
   config --quiet
 ```
 
-Nếu model không hợp lệ, lệnh trả mã lỗi. Nó có thể phát hiện:
+If the model is invalid, the command returns a non-zero exit code. It can catch:
 
-- Lỗi cú pháp YAML hoặc Compose schema.
-- Biến bắt buộc thiếu/rỗng qua `${VAR:?message}`.
-- Một số lỗi env file/config source ở giai đoạn resolve.
-- Cấu trúc field sai kiểu, resource tham chiếu không hợp lệ.
+- YAML syntax or Compose schema errors.
+- Missing/empty required variables via `${VAR:?message}`.
+- Certain env file/config source errors at resolution time.
+- Wrong field types or invalid resource references.
 
-Nó **không** chứng minh một host port đang rảnh, mount có tồn tại ở remote daemon, image có thể pull hoặc database đã migrate.
+It **does not** prove a host port is free, a mount exists on a remote daemon, an image can be pulled, or a database is migrated.
 
-### 4.2. Xem YAML đã merge và nội suy
+### 4.2. Inspect merged and interpolated YAML
 
 ```bash
 docker compose -p orders-staging \
@@ -189,19 +189,19 @@ docker compose -p orders-staging \
   config
 ```
 
-Đọc các trường quan trọng:
+Read key fields:
 
-- `services.*.image` và `build`: tên image/tag, build context/Dockerfile.
-- `environment`, `env_file`: các biến runtime đã resolve.
-- `ports`: host IP, published port, container target và protocol.
-- `volumes`: **type, source, target, read-only** và tên volume.
-- `secrets/configs`: file/target, service có được cấp hay không.
+- `services.*.image` and `build`: image name/tag, build context/Dockerfile.
+- `environment`, `env_file`: resolved runtime variables.
+- `ports`: host IP, published port, container target, and protocol.
+- `volumes`: **type, source, target, read-only**, and volume names.
+- `secrets/configs`: file/target, and which services are granted access.
 - `networks`, `depends_on`, `healthcheck`, `profiles`.
-- `restart`, `user`, `read_only`, `privileged`, `cap_add`, `network_mode` và các quyền vận hành nhạy cảm nếu có.
+- `restart`, `user`, `read_only`, `privileged`, `cap_add`, `network_mode`, and sensitive operational permissions if present.
 
-Output có thể hiển thị thứ tự key khác source hoặc path tuyệt đối. Đây không phải lỗi; hãy so **nghĩa của giá trị**.
+Output may reorder keys relative to source files or expand paths to absolute paths. That is not an error; compare **the meaning of values**.
 
-### 4.3. JSON tiện cho kiểm tra policy tự động
+### 4.3. JSON output for automated policy checks
 
 ```bash
 docker compose -p orders-staging \
@@ -210,7 +210,7 @@ docker compose -p orders-staging \
   config --format json
 ```
 
-Trên runner đã có `jq`, có thể kiểm tra bằng điều kiện kiểu:
+On a runner with `jq`, you can assert conditions such as:
 
 ```bash
 docker compose -p orders-staging \
@@ -220,29 +220,29 @@ docker compose -p orders-staging \
   jq -e '.services.api != null and .services.db != null'
 ```
 
-**Không xuất nguyên JSON vào artifact/log công khai.** `config` có thể chứa environment values, đường dẫn secret hoặc thông tin hạ tầng không nên chia sẻ. CI nên dùng `--quiet` hoặc chỉ đưa kết quả policy đạt/không đạt ra stdout.
+**Never output raw JSON to public artifacts/logs.** `config` can contain environment values, secret paths, or infrastructure details that must not be shared. CI should use `--quiet` or print only policy pass/fail results to stdout.
 
-### 4.4. Những tùy chọn hỗ trợ khác
+### 4.4. Other helpful options
 
-Tùy phiên bản Docker Compose V2, `docker compose config --help` có thể cho phép:
+Depending on the Docker Compose V2 version, `docker compose config --help` may offer:
 
-| Tùy chọn | Giá trị chẩn đoán |
+| Option | Diagnostic value |
 | --- | --- |
-| `--services` | Liệt kê tên các service theo model |
-| `--images` | Liệt kê image tham chiếu trong model; **không** chứng minh image đã pull |
-| `--profiles` | Quan sát tên profile |
-| `--format json` | Đầu vào cho kiểm tra có cấu trúc |
-| `--environment` | Kiểm tra nguồn biến phục vụ nội suy khi có hỗ trợ |
-| `--no-interpolate` | Quan sát biểu thức chưa được nội suy khi cần debug |
-| `--no-path-resolution` | Quan sát đường dẫn trước khi resolve khi cần debug |
+| `--services` | Lists service names in the model |
+| `--images` | Lists image references in the model; **does not** prove images are pulled |
+| `--profiles` | Inspects profile names |
+| `--format json` | Input for structured assertions |
+| `--environment` | Inspects variable sources used for interpolation when supported |
+| `--no-interpolate` | Inspects uninterpolated expressions during debugging |
+| `--no-path-resolution` | Inspects unresolved paths during debugging |
 
-Không dùng output `--no-interpolate`/`--no-path-resolution` làm mô hình cuối để triển khai. Đối với một quyết định chạy thật, quay về `config` mặc định với đúng input đã chọn.
+Never use `--no-interpolate`/`--no-path-resolution` output as the final deployment model. For real deployment decisions, return to default `config` with the exact selected inputs.
 
-## 5. Nội suy biến: đúng file nhưng sai giá trị là lỗi rất phổ biến
+## 5. Variable Interpolation: Right File, Wrong Value Is a Very Common Bug
 
-### 5.1. Phân biệt nguồn biến dùng nội suy và môi trường container
+### 5.1. Distinguish interpolation sources from container environment
 
-Ba cơ chế dễ nhầm:
+Three easily confused mechanisms:
 
 ```yaml
 services:
@@ -254,28 +254,28 @@ services:
       APP_ENV: "${APP_ENV:?APP_ENV required}"
 ```
 
-- `--env-file env/staging.env` là một nguồn biến **cho Compose CLI nội suy YAML**.
-- `env_file: ./runtime/api.env` là một nguồn environment **cho service container**.
-- `environment` khai báo trực tiếp environment trong service; cùng key thường ưu tiên hơn giá trị từ `env_file`.
+- `--env-file env/staging.env` is a variable source **for Compose CLI to interpolate YAML**.
+- `env_file: ./runtime/api.env` is an environment source **for the service container**.
+- `environment` declares container environment directly; matching keys normally take precedence over `env_file`.
 
-Chỉ đặt `RELEASE_TAG` trong `env_file` của service **không phải cách đáng tin cậy để Compose nội suy `image:${RELEASE_TAG}`**. Chỉ đặt APP_ENV ở shell cũng không tự đưa biến vào container nếu service không khai báo dùng nó.
+Putting `RELEASE_TAG` only in a service's `env_file` **is not a reliable way for Compose to interpolate `image:${RELEASE_TAG}`**. Likewise, setting `APP_ENV` only in the shell does not inject it into a container unless the service references it.
 
-### 5.2. Unset khác empty
+### 5.2. Unset vs. empty
 
-| Cú pháp trong YAML | Biến không được đặt | Biến đặt bằng chuỗi rỗng |
+| YAML syntax | Variable unset | Variable set to empty string |
 | --- | --- | --- |
-| `${X}` | Rỗng, có thể cảnh báo | Rỗng |
+| `${X}` | Empty, may warn | Empty |
 | `${X:-fallback}` | `fallback` | `fallback` |
-| `${X-fallback}` | `fallback` | Rỗng |
-| `${X:?required}` | Fail preflight | Fail preflight |
-| `${X?required}` | Fail preflight | Rỗng |
-| `$$X` trong Compose command | Giữ `$X` cho bước shell container | Không nội suy bởi Compose |
+| `${X-fallback}` | `fallback` | Empty |
+| `${X:?required}` | Fails preflight | Fails preflight |
+| `${X?required}` | Fails preflight | Empty |
+| `$$X` in Compose command | Preserves `$X` for container shell | Not interpolated by Compose |
 
-Những biến nhạy cảm hoặc quyết định đích triển khai như `APP_ENV`, `RELEASE_TAG`, `DB_PASSWORD_FILE` và `CONFIG_FILE` thường nên dùng `:?` nếu **không được phép rỗng**.
+Sensitive or target-determining variables like `APP_ENV`, `RELEASE_TAG`, `DB_PASSWORD_FILE`, and `CONFIG_FILE` should normally use `:?` when **empty strings must be rejected**.
 
-### 5.3. Shell có thể ghi đè env file
+### 5.3. Shell can override env files
 
-Giả sử:
+Suppose:
 
 ```dotenv
 # env/staging.env
@@ -283,11 +283,11 @@ APP_ENV=staging
 RELEASE_TAG=staging-001
 ```
 
-Nhưng CI runner hoặc shell cá nhân đang export `APP_ENV=development`. Tùy quy tắc ưu tiên nguồn nội suy của Compose, biến shell có thể thắng giá trị file. Do đó `--env-file` **không tự cô lập bạn khỏi shell environment**.
+Yet a CI runner or personal shell exports `APP_ENV=development`. Under Compose interpolation source precedence, shell variables can beat file values. Hence `--env-file` **does not isolate you from the shell environment**.
 
-Preflight nên kiểm soát những biến đầu vào hoặc chạy trong môi trường runner được quản lý, thay vì đoán rằng “file staging chắc chắn được dùng”.
+Preflight should sanitize inputs or run in a managed runner environment rather than assuming "the staging file is definitely being used."
 
-Trong bash/zsh, kiểm tra **chỉ trạng thái** của biến nhạy cảm:
+In bash/zsh, inspect **only presence state** for sensitive variables:
 
 ```bash
 if [ "${APP_ENV+x}" = x ]; then
@@ -297,9 +297,9 @@ else
 fi
 ```
 
-Với biến **không nhạy cảm** có thể đọc giá trị từ `config`. Không in toàn bộ `env` hoặc `docker inspect .Config.Env` vào CI log khi có secrets.
+For **non-sensitive** variables, inspect values via `config`. Never print full `env` or `docker inspect .Config.Env` into CI logs when secrets exist.
 
-### 5.4. Escape `$$` khi shell trong container phải đọc biến
+### 5.4. Escape `$$` when the container shell must read a variable
 
 ```yaml
 services:
@@ -313,13 +313,13 @@ services:
         printf '%s\n' "$$message"
 ```
 
-`$$message` trong Compose YAML sẽ giữ `$message` cho shell trong container. Nếu dùng `$message`, Compose có thể cố nội suy từ host, khiến command bị thay đổi trước khi container chạy.
+`$$message` in Compose YAML preserves `$message` for the container's shell. Writing `$message` causes Compose to attempt host interpolation, altering the command before the container starts.
 
-Ngược lại, trong file shell `deploy.sh` chạy **bên ngoài YAML**, sử dụng `$message` bình thường; không copy double-dollar từ Compose command vào shell script.
+Conversely, inside a shell script `deploy.sh` running **outside YAML**, use `$message` normally; do not copy double-dollar escaping from Compose commands into shell scripts.
 
-## 6. Merge nhiều file: output cuối không phải bản chép file override
+## 6. Merging Multiple Files: Final Output Is Not a Copy of the Override
 
-Giả sử base có:
+Suppose base has:
 
 ```yaml
 services:
@@ -331,7 +331,7 @@ services:
       - "127.0.0.1:18080:8000"
 ```
 
-Và overlay có:
+And overlay has:
 
 ```yaml
 services:
@@ -343,84 +343,84 @@ services:
       - "127.0.0.1:28080:8000"
 ```
 
-Sau merge:
+After merging:
 
-- `APP_ENV` có thể thành `staging`; `LOG_LEVEL=info` từ base vẫn có mặt; `FEATURE_FLAG=0` được thêm.
-- Hai port mappings có **published port khác nhau**, nên không được giả định mapping cũ đã bị xóa. Compose có quy tắc uniqueness cho `ports`.
-- Mounts `volumes` có uniqueness theo target; overlay có thể thay source mount cùng target.
-- `command`/`entrypoint` và một số field khác có quy tắc đặc biệt, không đơn giản là ghép văn bản.
+- `APP_ENV` becomes `staging`; `LOG_LEVEL=info` from base remains; `FEATURE_FLAG=0` is added.
+- Both port mappings have **different published ports**, so never assume the old mapping was removed. Compose applies uniqueness rules to `ports`.
+- `volumes` mounts merge with uniqueness by target; an overlay can replace a source mount sharing the same target.
+- `command`/`entrypoint` and certain other fields have special rules rather than simple text concatenation.
 
-**Cách thiết kế an toàn:** Không khai báo host ports hoặc bind mounts cá nhân trong base nếu chỉ cần ở một môi trường. Đưa chúng vào đúng overlay; với các trường cần reset, dùng cơ chế Compose phù hợp và **bắt buộc đọc model cuối**.
+**Safe design:** Never declare host ports or personal bind mounts in base if needed by only one environment. Put them in the proper overlay; for fields needing resets, use supported Compose mechanisms and **always read the final model**.
 
-### 6.1. Nội suy từng file trước khi merge
+### 6.1. Interpolation occurs per file before merging
 
-Nếu base dùng:
+If base uses:
 
 ```yaml
 environment:
   APP_ENV: "${APP_ENV:-base-default}"
 ```
 
-và overlay dùng:
+and overlay uses:
 
 ```yaml
 environment:
   APP_ENV: "${APP_ENV:-staging-default}"
 ```
 
-thì khi `APP_ENV` unset, giá trị cuối dự kiến từ overlay có thể là `staging-default`; còn khi shell export `APP_ENV=production`, cả hai file được nội suy theo biến đó. Đừng coi giá trị cuối chỉ phụ thuộc thứ tự merge mà không kiểm tra **nguồn biến trước merge**.
+when `APP_ENV` is unset, the final value from the overlay is `staging-default`; when the shell exports `APP_ENV=production`, both files interpolate that value. Do not treat the final value as dependent solely on merge order without checking **variable sources prior to merging**.
 
-### 6.2. Một cấu hình production phải có “chính sách khác biệt”
+### 6.2. Production configuration must have a "difference policy"
 
-Ví dụ khác biệt được phép:
+Example permitted differences:
 
 | Field | Staging | Production |
 | --- | --- | --- |
 | `APP_ENV` | `staging` | `production` |
-| `RELEASE_TAG` | Tag của release ứng viên | Digest/tag đã được phê duyệt |
-| `ports` | Loopback port staging | Loopback port/proxy production |
-| `secrets` | Secret staging | Secret production |
-| `db_data` | Named volume project staging | Persistent DB volume project production |
-| `restart` | Có thể `"no"` cho lab | Chọn theo chính sách vận hành |
-| `healthcheck` | Đo đúng readiness | Đo đúng readiness và có alert |
-| `debug` | Có thể thêm thông tin test đã lọc | Không vô tình bật debug nhạy cảm |
+| `RELEASE_TAG` | Release candidate tag | Approved digest/tag |
+| `ports` | Staging loopback port | Production loopback port / proxy |
+| `secrets` | Staging secrets | Production secrets |
+| `db_data` | Staging project named volume | Production project persistent DB volume |
+| `restart` | May be `"no"` in lab | Chosen per operational policy |
+| `healthcheck` | Measures readiness accurately | Measures readiness accurately with alerts |
+| `debug` | May include filtered test info | Never accidentally enables sensitive debugging |
 
-Hãy **liệt kê những khác biệt chủ đích**. Nếu `config` có một khác biệt ngoài danh sách như `privileged: true`, host bind root, port công khai, hoặc dùng chung data volume, đừng deploy cho đến khi lý do được xác minh.
+**List all intentional differences.** If `config` contains an unlisted difference such as `privileged: true`, host root bind, public port, or shared data volume, do not deploy until the reason is verified.
 
-## 7. Đường dẫn: host của CLI không nhất thiết là host của Engine
+## 7. Paths: The CLI Host Is Not Necessarily the Engine Host
 
-### 7.1. Bốn nhóm path cần phân biệt
+### 7.1. Four path groups to distinguish
 
-| Path | Ví dụ | Nằm ở đâu / resolve như thế nào? |
+| Path | Example | Where is it / how does it resolve? |
 | --- | --- | --- |
-| File Compose | `-f overlays/compose.staging.yaml` | CLI tìm theo ngữ cảnh working directory |
-| CLI env file | `--env-file env/staging.env` | Thường tương đối với working directory gọi CLI |
-| Source trong Compose | `source: ./config/staging.txt` | Resolve theo base/project directory khi ghép `-f` |
-| Target trong container | `/run/app/message.txt` | Đường dẫn **bên trong container** |
-| Bind mount tại runtime | Source host đã resolve | Docker Engine phải truy cập được trên **daemon host** |
-| Named volume | `db_data:/var/lib/postgresql/data` | Docker Engine quản lý, thường namespace theo Compose project |
+| Compose file | `-f overlays/compose.staging.yaml` | CLI looks up relative to working directory |
+| CLI env file | `--env-file env/staging.env` | Usually relative to CLI working directory |
+| Source in Compose | `source: ./config/staging.txt` | Resolves relative to base/project directory when merging `-f` |
+| Target in container | `/run/app/message.txt` | Path **inside the container** |
+| Bind mount at runtime | Resolved host source | Docker Engine must access it on the **daemon host** |
+| Named volume | `db_data:/var/lib/postgresql/data` | Managed by Docker Engine, usually namespaced by Compose project |
 
-Nếu dùng Docker context trỏ tới VM từ laptop, `config` có thể tạo đường source tuyệt đối trên laptop, trong khi daemon trên VM không có đường dẫn tương ứng. Remote bind mounts cần được thiết kế có chủ đích: file tồn tại ở **nơi Engine yêu cầu**, đường path có nghĩa và được cấp quyền đúng.
+With a Docker context pointing from a laptop to a VM, `config` can produce an absolute source path on the laptop while the daemon on the VM has no such path. Remote bind mounts must be designed intentionally: files exist **where the Engine expects**, paths make sense, and permissions are properly granted.
 
-### 7.2. Không nhầm bind mount với named volume
+### 7.2. Do not confuse bind mounts with named volumes
 
 ```yaml
 volumes:
-  - ./data:/var/lib/app  # bind directory host
+  - ./data:/var/lib/app  # host directory bind
 ```
 
-khác với:
+differs from:
 
 ```yaml
 volumes:
   - data:/var/lib/app    # named volume
 ```
 
-Khi thiếu `./`, dữ liệu có thể đi vào named volume khác thay vì thư mục host mong đợi. Khi đổi `-p`, tên named volume mặc định cũng thay đổi. **Không kết luận “Docker đã xóa dữ liệu” chỉ vì container mới không thấy file**; kiểm tra mount source/volume hiện hữu trước.
+Omitting `./` can send data into a different named volume instead of the expected host folder. Changing `-p` also changes the default named volume name. **Do not conclude "Docker deleted the data" just because a new container lacks files**; check current mount sources/volumes first.
 
-### 7.3. Tránh tự tạo nhầm host directory
+### 7.3. Avoid accidentally auto-creating host directories
 
-Đối với file cấu hình bắt buộc đã được provision:
+For pre-provisioned required config files:
 
 ```yaml
 volumes:
@@ -432,30 +432,30 @@ volumes:
       create_host_path: false
 ```
 
-`create_host_path: false` giúp tránh tự tạo một directory khi host source không tồn tại. Vẫn phải kiểm tra source là **file**, target đúng loại, parent directory trong image có tồn tại và user container có quyền đọc.
+`create_host_path: false` prevents auto-creating a directory when the host source is missing. Still verify that the source is a **file**, target type matches, parent directory exists in the image, and container user has read access.
 
-Không tạo file rỗng hoặc `mkdir` bừa chỉ để `up` qua lỗi path, nhất là với database path, TLS certificate hoặc secret.
+Never create empty files or run `mkdir` hastily just to get `up` past path errors, especially for database paths, TLS certificates, or secrets.
 
-### 7.4. Secret file và bind source có đường đời khác nhau
+### 7.4. Secret files and bind sources have different lifecycles
 
-`secrets.*.file` trỏ tới file mà Compose sử dụng để cấp secret cho service theo môi trường. Nó **không đồng nhất** với một host bind mount tùy ý. Khi dùng Docker context remote, kiểm tra cách phiên bản Compose/runtime hỗ trợ file-backed secret và đường truyền/quyền đọc; đừng mặc định mọi file local tự xuất hiện trên remote daemon.
+`secrets.*.file` points to the file Compose uses to provision a secret per environment. It is **not identical** to an arbitrary host bind mount. With a remote Docker context, check how your Compose/runtime version handles file-backed secrets and delivery/read permissions; never assume local files automatically appear on a remote daemon.
 
-Đối với production, phù hợp hơn là secret manager/runner provision có kiểm soát, không hard-code secret vào YAML hoặc gửi qua log.
+For production, controlled secret manager/runner provisioning is far more appropriate than hardcoding secrets into YAML or leaking them via logs.
 
-## 8. Kiểm tra host đích: những điều `config` không thể xác nhận
+## 8. Checking the Target Host: What `config` Cannot Confirm
 
-### 8.1. Chọn đúng Docker context
+### 8.1. Choose the right Docker context
 
-`docker context show` cho biết context mặc định của phiên CLI. Khi cần dùng remote context, nên chỉ định tường minh ở bước truy vấn host:
+`docker context show` prints the CLI session's default context. When targeting a remote context, specify it explicitly when querying the host:
 
 ```bash
 docker --context staging-vm info
 docker --context staging-vm ps
 ```
 
-`staging-vm` chỉ là tên context minh họa; không giả định đã tồn tại. **Không gọi `docker context use` tùy tiện trên shell chia sẻ** vì nó đổi context mặc định cho các lệnh sau.
+`staging-vm` is just an example context name; do not assume it already exists. **Never call `docker context use` casually in a shared shell** because it changes the default context for subsequent commands.
 
-Khi đã được phép deploy, các lệnh quản lý nên dùng **cùng context**:
+Once authorized to deploy, management commands should use **the same context**:
 
 ```bash
 docker --context staging-vm compose \
@@ -465,56 +465,56 @@ docker --context staging-vm compose \
   up -d
 ```
 
-Chỉ dùng lệnh cuối khi đã xác nhận đúng quyền/host và hoàn tất preflight. Trong bài lab ở phần sau, sẽ chạy trên Docker context local, không dùng host production.
+Run the final command only after confirming permissions/host and completing preflight. In the lab later, we run on the local Docker context, not a production host.
 
-### 8.2. Checklist host trước khi tạo container
+### 8.2. Host checklist before creating containers
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to answer |
 | --- | --- |
-| Docker daemon | Context có trỏ đúng VM/host/cluster được phép không? Engine hoạt động không? |
-| OS/architecture | Host chạy Linux containers? Image có bản phù hợp CPU architecture không? |
-| CPU/RAM/disk | Có đủ resources cho image, volume, database init, logs và backup không? |
-| Registry/network | Host có pull được exact image/digest, credentials và TLS đúng không? |
-| Published ports | Host IP và cổng cần bind có đang bị process/container khác chiếm không? |
-| Bind mounts | Source tồn tại trên đúng daemon host, đúng loại và permission? |
-| Named volumes | Volume nào đã tồn tại? Có data cũ? Tên thật có đổi theo project không? |
-| Secrets | File/secret được cấp đúng môi trường, service đúng quyền đọc? |
-| Network | App/DB dùng đúng service DNS, các external networks có tồn tại và được cho phép? |
-| Runtime policy | `privileged`, `user`, `read_only`, `cap_add`, `restart` có đúng chính sách? |
-| Database | Backup, migration, data compatibility, readiness và rollback đã được xét chưa? |
+| Docker daemon | Does context point to the right permitted VM/host/cluster? Is Engine running? |
+| OS/architecture | Does the host run Linux containers? Does the image match CPU architecture? |
+| CPU/RAM/disk | Are resources sufficient for images, volumes, DB init, logs, and backups? |
+| Registry/network | Can the host pull the exact image/digest, with valid credentials and TLS? |
+| Published ports | Are required host IPs and ports free of other processes/containers? |
+| Bind mounts | Do sources exist on the right daemon host, with right type and permissions? |
+| Named volumes | Which volumes exist? Is there old data? Does the actual name change with project? |
+| Secrets | Are files/secrets provisioned per environment with right service read access? |
+| Network | Do app/DB use proper service DNS, and do external networks exist and allow access? |
+| Runtime policy | Do `privileged`, `user`, `read_only`, `cap_add`, and `restart` match policy? |
+| Database | Have backups, migrations, data compatibility, readiness, and rollback been addressed? |
 
-**Đừng suy rằng `docker compose config` đã kiểm tra mọi ô trong bảng.** Nhiều ô chỉ có thể kiểm tra qua quyền truy cập host/registry và quy trình vận hành.
+**Do not assume `docker compose config` checked every row in this table.** Many rows can be checked only via host/registry access and operational procedures.
 
-### 8.3. Image tag, digest và build
+### 8.3. Image tags, digests, and builds
 
-`config --images` liệt kê tên image trong model, **không xác minh** tag đang trỏ đến digest nào ở registry hoặc image đã có trên host. Với môi trường production:
+`config --images` lists image names in the model; it **does not verify** which digest a tag points to in the registry or whether the image exists on the host. For production:
 
-- Ưu tiên tham chiếu image bất biến bằng **digest đã được build/test/phê duyệt** theo chính sách.
-- Kiểm tra đúng architecture/platform, registry, provenance/signing nếu tổ chức áp dụng.
-- Ghi nhận digest/image ID trước và sau rollout.
-- Đừng dùng `latest` hoặc một tag mutable làm bằng chứng tính tái tạo.
+- Prefer immutable image references via **digests built/tested/approved** under policy.
+- Verify architecture/platform, registry, and provenance/signing if enforced by the organization.
+- Record digest/image ID before and after rollout.
+- Never use `latest` or mutable tags as proof of reproducibility.
 
-Trong lab sẽ dùng `build: ./app` và tag theo `RELEASE_TAG` để tự chạy được trên máy học. Đây là **ngoại lệ phục vụ học tập**. Trong deployment thật, thông thường build/test/push image ở CI rồi pull exact artifact trên host đích; không build một image mới không kiểm soát trên production server.
+In the lab we use `build: ./app` and tag by `RELEASE_TAG` so it runs standalone on a learner's machine. This is a **learning exception**. In real deployments, typically build/test/push images in CI and pull the exact artifact on the target host; never build an uncontrolled image on a production server.
 
-### 8.4. Mô phỏng kế hoạch chạy không phải kiểm chứng tuyệt đối
+### 8.4. Dry-run execution plan is not absolute verification
 
-Một số bản Compose V2 có `--dry-run` cho một số thao tác, ví dụ:
+Some Compose V2 versions offer `--dry-run` on certain commands, for example:
 
 ```bash
 docker compose --dry-run up -d
 ```
 
-Cần kiểm tra `docker compose --help`/version để biết hỗ trợ và giới hạn. Dry-run hữu ích để **xem kế hoạch**, nhưng không thể bảo đảm mọi port/secret/image/volume vẫn hợp lệ tại lúc thực thi, không thay smoke tests hoặc phê duyệt thay đổi dữ liệu.
+Check `docker compose --help`/version for support and limits. Dry-run is useful to **preview the execution plan**, yet cannot guarantee all ports/secrets/images/volumes remain valid at execution time, and does not replace smoke tests or data change approvals.
 
-Nếu dry-run và lệnh triển khai dùng **khác tập file/env/context/project**, kết quả mô phỏng cũng không có giá trị làm bằng chứng cho rollout thực.
+If dry-run and the actual deployment use **different file sets/envs/contexts/projects**, the dry-run output provides no valid evidence for the real rollout.
 
-## 9. Lab: hai môi trường, một cấu hình nền, một host thử nghiệm
+## 9. Lab: Two Environments, One Base Config, One Test Host
 
-Lab tạo một API HTTP Python và một PostgreSQL. Hai môi trường có **base Compose chung** nhưng khác nguồn env, secret, file cấu hình host, host port và project name:
+The lab creates a Python HTTP API and a PostgreSQL instance. Both environments share a **base Compose** while differing in env sources, secrets, host config files, host ports, and project names:
 
-| Thành phần | Staging thử nghiệm | Production mô phỏng |
+| Component | Test staging | Simulated production |
 | --- | --- | --- |
-| File override | `overlays/compose.staging.yaml` | `overlays/compose.production.yaml` |
+| Override file | `overlays/compose.staging.yaml` | `overlays/compose.production.yaml` |
 | CLI env file | `env/staging.env` | `env/production.env` |
 | Project name | `preflight-staging` | `preflight-production` |
 | `APP_ENV` | `staging` | `production` |
@@ -522,21 +522,21 @@ Lab tạo một API HTTP Python và một PostgreSQL. Hai môi trường có **b
 | Host HTTP port | `127.0.0.1:18088` | `127.0.0.1:18089` |
 | Config bind source | `./config/staging-message.txt` | `./config/production-message.txt` |
 | DB secret file | `./secrets/staging-db-password.txt` | `./secrets/production-db-password.txt` |
-| DB volume | `preflight-staging_db_data` (thường) | `preflight-production_db_data` (thường) |
-| Runtime | **Cho phép chạy chỉ khi preflight đạt** | **Chỉ kiểm tra model, không `up`** |
+| DB volume | `preflight-staging_db_data` (typical) | `preflight-production_db_data` (typical) |
+| Runtime | **Allowed to run only if preflight passes** | **Model check only, no `up`** |
 
-**Quan trọng:** “Production” ở đây là **tên của cấu hình mô phỏng** trong thư mục học tập. Các password và image tags trong lab không phải thông tin production thật. Bạn **không được** dùng lệnh lab để deploy trên server production.
+**Important:** "Production" here is **the name of a simulated configuration** in the learning directory. Passwords and image tags in the lab are not real production details. You **must never** use lab commands to deploy to a production server.
 
-### 9.1. Yêu cầu
+### 9.1. Requirements
 
-- Docker Engine/Compose V2 hoạt động; khi chạy lab sử dụng **local Docker context có chủ đích**.
-- Có thể tải `python:3.12-alpine` và `postgres:16-alpine`.
-- Port `18088` trên `127.0.0.1` của Docker host thử nghiệm chưa bị chiếm.
-- Có quyền tạo file, thư mục, image test, network và named volume mới trên Engine thử nghiệm.
-- Chọn project name `preflight-staging` chỉ khi nó chưa thuộc stack/dữ liệu hiện có; nếu đã có, đổi tên lab riêng và dùng nhất quán.
-- Không dùng external volume/database, không truy cập production, không dùng credential thật.
+- Working Docker Engine/Compose V2; use **an intentional local Docker context** for the lab.
+- Ability to pull `python:3.12-alpine` and `postgres:16-alpine`.
+- Port `18088` on `127.0.0.1` on the test Docker host is free.
+- Permission to create new files, directories, test images, networks, and named volumes on the test Engine.
+- Use project name `preflight-staging` only if it does not belong to an existing stack/data; if already in use, pick a dedicated lab name and use it consistently.
+- Do not use external volumes/databases, never access production, never use real credentials.
 
-### 9.2. Cây thư mục
+### 9.2. Directory tree
 
 ```text
 target-preflight-lab/
@@ -559,15 +559,15 @@ target-preflight-lab/
     └── compose.production.yaml
 ```
 
-Từ một thư mục lab mới, trong bash/zsh:
+From a new lab directory, in bash/zsh:
 
 ```bash
 mkdir -p app config env secrets overlays
 ```
 
-Trên PowerShell, tạo thư mục bằng File Explorer hoặc `New-Item -ItemType Directory`. Phần lớn lệnh Compose có thể chạy trên các hệ điều hành khi viết một dòng; ví dụ dùng `\` nối dòng là cú pháp shell kiểu bash/zsh, **không** dùng nguyên trên PowerShell.
+In PowerShell, create directories using File Explorer or `New-Item -ItemType Directory`. Most Compose commands run identically across OSes when written on one line; `\` line continuations are bash/zsh syntax and **not** usable directly in PowerShell.
 
-### 9.3. File `.gitignore`
+### 9.3. `.gitignore` file
 
 ```gitignore
 secrets/
@@ -575,27 +575,27 @@ secrets/
 artifacts/
 ```
 
-`.gitignore` giảm khả năng commit nhầm nhưng **không mã hóa**, không xóa dữ liệu đã từng commit và không chống người có quyền đọc filesystem. Trong CI/prod thật cần secret store, ACL, log redaction và rotation.
+`.gitignore` reduces accidental commits yet **does not encrypt**, remove previously committed data, or block users with filesystem read access. Real CI/prod needs a secret store, ACLs, log redaction, and rotation.
 
-### 9.4. Hai file cấu hình cho host bind mount
+### 9.4. Two config files for host bind mounts
 
-File `config/staging-message.txt`:
+`config/staging-message.txt`:
 
 ```text
 STAGING-ONLY-CONFIG
 ```
 
-File `config/production-message.txt`:
+`config/production-message.txt`:
 
 ```text
 PRODUCTION-MODEL-ONLY
 ```
 
-Chúng là file text giả. Chúng ta sẽ kiểm tra **đường source khác nhau trong model**; API staging đọc file `STAGING-ONLY-CONFIG` sau khi start. Không có container production nào được chạy.
+These are mock text files. We will inspect **different source paths in the model**; the staging API reads `STAGING-ONLY-CONFIG` after starting. No production container will be started.
 
-### 9.5. Hai CLI env files
+### 9.5. Two CLI env files
 
-File `env/staging.env`:
+`env/staging.env`:
 
 ```dotenv
 APP_ENV=staging
@@ -605,7 +605,7 @@ CONFIG_FILE=./config/staging-message.txt
 DB_PASSWORD_FILE=./secrets/staging-db-password.txt
 ```
 
-File `env/production.env`:
+`env/production.env`:
 
 ```dotenv
 APP_ENV=production
@@ -615,11 +615,11 @@ CONFIG_FILE=./config/production-message.txt
 DB_PASSWORD_FILE=./secrets/production-db-password.txt
 ```
 
-**Cả hai chỉ chứa giá trị không nhạy cảm và đường dẫn secret**, không chứa mật khẩu DB. `--env-file` dùng các giá trị này để nội suy các trường YAML. Nếu biến cùng tên đã được export trong shell, chúng có thể bị ghi đè theo quy tắc ưu tiên; trước khi bắt đầu test cần dùng terminal sạch hoặc kiểm soát environment.
+**Both hold only non-sensitive values and secret paths**, not DB passwords. `--env-file` uses these values to interpolate YAML fields. If same-named variables are exported in the shell, they can override per precedence rules; use a clean terminal or controlled environment before testing.
 
-### 9.6. Secret files giả cho lab
+### 9.6. Mock secret files for the lab
 
-Chỉ trong thư mục học tập, tạo hai file bằng mật khẩu test **không dùng ở nơi khác**:
+Only inside the learning directory, create two files with test passwords **used nowhere else**:
 
 ```bash
 printf '%s\n' 'lab-staging-only-pass' > secrets/staging-db-password.txt
@@ -627,13 +627,13 @@ printf '%s\n' 'lab-production-model-only-pass' > secrets/production-db-password.
 chmod 600 secrets/staging-db-password.txt secrets/production-db-password.txt
 ```
 
-Trên Windows dùng editor tạo file UTF-8 với một dòng password và quyền ACL thích hợp. Không copy các chuỗi giả trên thành mật khẩu production. Khi dùng CI thật, runner/secret manager phải provision file theo chính sách bảo mật, không gửi nội dung qua chat, commit hoặc stdout.
+On Windows, use an editor to write UTF-8 single-line password files with appropriate ACL permissions. Never copy these mock strings as production passwords. In real CI, the runner/secret manager must provision files per security policy without sending contents through chat, commits, or stdout.
 
-**Vì sao có file secret giả của production trong lab?** Để bạn có thể kiểm tra cấu hình và đường dẫn của hai môi trường mà không dùng secret thật. Một project đích thực cần dùng nguồn secret riêng được phê duyệt và cấp tại thời điểm triển khai.
+**Why include a mock production secret file in the lab?** So you can validate configs and paths for both environments without using real secrets. A real project target must use dedicated approved secret sources provisioned at deploy time.
 
-## 10. API mẫu: HTTP response cho biết đã chạy đúng cấu hình hay chưa
+## 10. Sample API: HTTP Response Reveals Whether the Right Config Ran
 
-### 10.1. File `app/server.py`
+### 10.1. `app/server.py` file
 
 ```python
 import os
@@ -690,11 +690,11 @@ print("API started on container port 8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-**Giới hạn cố ý:** Endpoint `/ready` chỉ thử mở **TCP connection tới PostgreSQL**, không xác thực user, truy vấn bảng, kiểm tra migrations hoặc transaction. Lab còn có SQL test riêng trên DB container. Production phải định nghĩa readiness sâu hơn tùy ứng dụng.
+**Intentional limitation:** `/ready` only attempts a **TCP connection to PostgreSQL**, without authenticating users, querying tables, checking migrations, or running transactions. The lab includes a separate SQL test on the DB container. Production must define deeper readiness tailored to the application.
 
-Response `/` hiển thị **các biến không nhạy cảm** và file config để người học xác minh môi trường. Không triển khai endpoint debug in env/secret như thế này trong ứng dụng production thật.
+The `/` response displays **non-sensitive variables** and the config file so learners can verify the environment. Never deploy debug endpoints printing environment variables/secrets in real production applications.
 
-### 10.2. File `app/Dockerfile`
+### 10.2. `app/Dockerfile` file
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -711,17 +711,17 @@ EXPOSE 8000
 CMD ["python", "-u", "/opt/app/server.py"]
 ```
 
-Tại sao:
+Why:
 
-- API được build từ code tại `./app`; không cần bind source cá nhân khi chạy.
-- `/run/app` tồn tại sẵn trong image để file config bind mount vào `/run/app/message.txt`.
-- Non-root UID 10001 có thể đọc file config host nếu permission cho phép.
-- Python không cần ghi `__pycache__` vào read-only rootfs do `PYTHONDONTWRITEBYTECODE=1`.
-- Image chỉ là **artifact lab**, không phải release image đã pin digest/provenance như production yêu cầu.
+- The API is built from code in `./app`; no personal source bind mount is needed at runtime.
+- `/run/app` pre-exists in the image so the config file bind-mounts at `/run/app/message.txt`.
+- Non-root UID 10001 can read the host config file if permissions allow.
+- Python skips writing `__pycache__` to the read-only rootfs thanks to `PYTHONDONTWRITEBYTECODE=1`.
+- The image is only a **lab artifact**, not a digest/provenance-pinned release image as required in production.
 
-## 11. `compose.yaml`: base nhiều service nhưng chưa publish cổng host
+## 11. `compose.yaml`: Multi-Service Base Without Publishing Host Ports
 
-Tạo file `compose.yaml` tại root lab:
+Create `compose.yaml` at the lab root:
 
 ```yaml
 services:
@@ -790,32 +790,32 @@ secrets:
     file: "${DB_PASSWORD_FILE:?DB_PASSWORD_FILE is required}"
 ```
 
-### 11.1. Ý nghĩa với preflight
+### 11.1. Meaning for preflight
 
-| Field | Lý do phải kiểm tra |
+| Field | Why it must be checked |
 | --- | --- |
-| `db.image` | PostgreSQL major ảnh hưởng data directory và nâng cấp dữ liệu |
-| `db.volumes` | Named volume chứa cluster cần đúng project/source; không tự reset khi recreate |
-| `db.secrets` | Password file dùng lúc init; file đã có cluster không tự đổi password khi thay secret |
-| `api.image` | Tag phản ánh `RELEASE_TAG` đã được nội suy; lab build locally |
-| `api.environment` | `APP_ENV`/`RELEASE_TAG` phải đúng môi trường được chọn |
-| `api.depends_on` | PostgreSQL phải đạt healthcheck trước khi API được tạo theo điều kiện |
-| `api.read_only` và `user` | Hạn chế rootfs write, chạy non-root; mount config vẫn đọc được |
-| `api.volumes` | Bind source khác nhau theo môi trường, target cố định và RO |
-| `api.healthcheck` | HTTP readiness đo API + TCP tới DB, không chỉ process running |
-| `secrets.db_password.file` | Source secret được nội suy nhưng cần xác minh file và quyền thật |
+| `db.image` | PostgreSQL major version affects data directory and upgrades |
+| `db.volumes` | Named volume holding cluster needs exact project/source; does not reset on recreate |
+| `db.secrets` | Password file used at init; existing clusters do not auto-update password on secret change |
+| `api.image` | Tag reflects interpolated `RELEASE_TAG`; lab builds locally |
+| `api.environment` | `APP_ENV`/`RELEASE_TAG` must match selected environment |
+| `api.depends_on` | PostgreSQL must pass healthcheck before API is created per condition |
+| `api.read_only` and `user` | Restricts rootfs writes, runs non-root; config mount stays readable |
+| `api.volumes` | Bind source varies per environment, fixed target and RO |
+| `api.healthcheck` | HTTP readiness probes API + TCP to DB, not just process running |
+| `secrets.db_password.file` | Secret source interpolates yet requires verifying actual file and permissions |
 
-Đáng chú ý: **base không chứa `ports`**. Vì thế mỗi overlay chỉ cần thêm **một** host mapping mà không phải xóa một mapping dev cũ. PostgreSQL cũng không publish host port 5432; API sử dụng DNS service `db` và container port 5432 trên Compose network.
+Notably: **base contains no `ports`**. Thus each overlay needs to add only **one** host mapping without having to remove an old dev mapping. PostgreSQL also does not publish host port 5432; the API uses service DNS `db` and container port 5432 on the Compose network.
 
-### 11.2. Vì sao database không dùng tmpfs?
+### 11.2. Why does the database not use tmpfs?
 
-`/var/lib/postgresql/data` là storage bền vững: PostgreSQL ghi database files/WAL vào đó. Nó được gắn named volume `db_data`. Tmpfs chỉ có ở `/tmp` của API để phục vụ scratch nếu cần, không chứa dữ liệu DB.
+`/var/lib/postgresql/data` is persistent storage: PostgreSQL writes database files/WAL there. It is attached to named volume `db_data`. Tmpfs sits only at `/tmp` on the API for scratch needs, holding no DB data.
 
-**Không dùng `down --volumes` để sửa lỗi config**, vì nó có thể xóa cluster đã tạo. Khi chạy staging giả lập, ta sẽ giữ volume qua `down` mặc định.
+**Never use `down --volumes` to fix config errors**, as it can delete an initialized cluster. When running simulated staging, we preserve the volume via regular `down`.
 
-## 12. Hai overlays: staging và production mô phỏng
+## 12. Two Overlays: Staging and Simulated Production
 
-### 12.1. File `overlays/compose.staging.yaml`
+### 12.1. `overlays/compose.staging.yaml` file
 
 ```yaml
 services:
@@ -826,9 +826,9 @@ services:
       - "127.0.0.1:${HOST_PORT:?HOST_PORT is required}:8000"
 ```
 
-Host port chỉ được bind trên loopback. Với `env/staging.env`, đây là `127.0.0.1:18088:8000`. Trong một container khác cùng Compose project, dùng `api:8000`; không dùng `localhost:18088` để kết nối giữa các container.
+The host port binds only on loopback. With `env/staging.env`, that is `127.0.0.1:18088:8000`. From another container in the same Compose project, use `api:8000`; never use `localhost:18088` for container-to-container calls.
 
-### 12.2. File `overlays/compose.production.yaml`
+### 12.2. `overlays/compose.production.yaml` file
 
 ```yaml
 services:
@@ -843,18 +843,18 @@ services:
     restart: unless-stopped
 ```
 
-Đây chỉ là **chính sách minh họa cho một cấu hình production**, không phải cấu hình có thể đưa thẳng vào một công ty bất kỳ. Với production thật:
+This is only an **illustrative policy for a production configuration**, not a config ready to drop into an arbitrary company. In real production:
 
-- Host port có thể đi qua reverse proxy hoặc ingress, không nhất thiết publish trực tiếp.
-- Restart policy cần phù hợp supervisor/monitoring và lifecycle, không dùng để che crash loop.
-- Cần backup, database migration, auth, TLS, resource limits, observability và quyền truy cập theo chính sách.
-- Secret thật, image digest và storage path phải được phê duyệt riêng.
+- Host ports may sit behind a reverse proxy or ingress rather than being published directly.
+- Restart policies must align with supervision/monitoring and lifecycles, not mask crash loops.
+- Backups, database migrations, auth, TLS, resource limits, observability, and policy-compliant access control are required.
+- Real secrets, image digests, and storage paths require separate approval.
 
-**Trong lab chỉ `config` cho overlay production, không gọi `up`.**
+**In the lab, run only `config` on the production overlay; never run `up`.**
 
-### 12.3. Không ghép hai overlay cùng lúc
+### 12.3. Do not merge both overlays together
 
-Đừng chạy:
+Never run:
 
 ```bash
 docker compose -f compose.yaml \
@@ -863,20 +863,20 @@ docker compose -f compose.yaml \
   config
 ```
 
-rồi nghĩ đó là “cấu hình chung đầy đủ”. Hai overlay đều khai báo `ports` và `DEPLOY_TIER`; file sau có thể thay mapping environment nhưng `ports` có thể giữ cả hai published mappings nếu chúng khác nhau.
+thinking it forms a "complete combined config." Both overlays declare `ports` and `DEPLOY_TIER`; the later file may override environment mappings, yet `ports` can retain both published mappings if they differ.
 
-Cần chọn **đúng một đường triển khai**:
+Choose **strictly one deployment path**:
 
 ```text
 Staging:     compose.yaml + overlays/compose.staging.yaml
 Production:  compose.yaml + overlays/compose.production.yaml
 ```
 
-## 13. Lab A — preflight staging không tạo container
+## 13. Lab A — Staging Preflight Without Creating Containers
 
-### 13.1. Xác minh CLI, host và context hiện tại
+### 13.1. Verify CLI, host, and current context
 
-Từ thư mục `target-preflight-lab`:
+From `target-preflight-lab`:
 
 ```bash
 docker compose version
@@ -884,9 +884,9 @@ docker context show
 docker info --format '{{.OperatingSystem}} / {{.Architecture}}'
 ```
 
-Chạy các lệnh host query trên **Docker Engine thử nghiệm được phép**, không trên host production chưa được ủy quyền. Nếu đang ở remote context không có hỗ trợ cho các host paths của lab, **không chạy `up`**; dùng context local hoặc sửa lại điều kiện lab một cách có chủ đích.
+Run host query commands on an **authorized test Docker Engine**, never on an unauthorized production host. If on a remote context lacking support for the lab's host paths, **do not run `up`**; switch to a local context or adjust lab conditions intentionally.
 
-### 13.2. Validate model với đúng file/env/project
+### 13.2. Validate the model with exact files/env/project
 
 ```bash
 docker compose -p preflight-staging \
@@ -900,39 +900,39 @@ docker compose -p preflight-staging \
   config
 ```
 
-Với PowerShell một dòng:
+In single-line PowerShell:
 
 ```powershell
 docker compose -p preflight-staging --env-file env/staging.env -f compose.yaml -f overlays/compose.staging.yaml config --quiet
 docker compose -p preflight-staging --env-file env/staging.env -f compose.yaml -f overlays/compose.staging.yaml config
 ```
 
-**Chưa có container nào được tạo chỉ vì chạy `config`.**
+**No containers are created simply by running `config`.**
 
-### 13.3. Checklist output staging
+### 13.3. Staging output checklist
 
-| Trường trong effective model | Kết quả dự kiến |
+| Field in effective model | Expected result |
 | --- | --- |
 | `name`/project | `preflight-staging` |
 | `api.image` | `preflight-demo-api:stg-001` |
 | `api.environment.APP_ENV` | `staging` |
 | `api.environment.DEPLOY_TIER` | `staging` |
 | `api.environment.RELEASE_TAG` | `stg-001` |
-| `api.ports` | **Đúng một** mapping `127.0.0.1:18088→8000` |
+| `api.ports` | **Exactly one** mapping `127.0.0.1:18088→8000` |
 | `api.user` | `10001:10001` |
 | `api.read_only` | `true` |
-| `api.volumes` | Một bind source trỏ tới `config/staging-message.txt`, target `/run/app/message.txt`, RO |
+| `api.volumes` | One bind source pointing to `config/staging-message.txt`, target `/run/app/message.txt`, RO |
 | `db.image` | `postgres:16-alpine` |
-| `db.ports` | Không publish cổng host |
-| `db.volumes` | Named volume `db_data` thuộc project staging |
-| `secrets.db_password.file` | Source trỏ tới file secret **staging**, không phải production |
+| `db.ports` | No host port published |
+| `db.volumes` | Named volume `db_data` belonging to staging project |
+| `secrets.db_password.file` | Source pointing to **staging** secret file, not production |
 | `depends_on.db.condition` | `service_healthy` |
 
-Đừng chỉ đọc dòng `APP_ENV=staging`. Một host port công khai hoặc volume sai source quan trọng không kém và có thể gây sự cố nghiêm trọng hơn.
+Do not read only the `APP_ENV=staging` line. A public host port or wrong volume source is equally critical and can cause far worse incidents.
 
-### 13.4. Tự động kiểm tra một số invariant bằng JSON
+### 13.4. Automatically verify invariants via JSON
 
-Nếu có `jq`:
+If `jq` is available:
 
 ```bash
 docker compose -p preflight-staging \
@@ -956,21 +956,21 @@ docker compose -p preflight-staging \
   '
 ```
 
-`jq -e` trả nonzero khi một điều kiện không đạt. Lệnh không in nguyên model nếu điều kiện thành công (thường chỉ in `true`), nhưng model JSON vẫn được tạo trong pipeline nội bộ, nên phải kiểm soát quyền/log/tiến trình tương ứng.
+`jq -e` exits non-zero when any condition fails. The command does not print the whole model when passing (typically just `true`), yet the JSON model is still generated inside the pipeline, so control permissions/logs/processes accordingly.
 
-Trường `host_ip`/`published` là cách Compose JSON thường thể hiện host mapping; nếu CLI có biểu diễn khác, kiểm tra output phiên bản đó thay vì xóa assertion mà chưa hiểu. `jq` không bắt buộc cho lab.
+Fields `host_ip`/`published` reflect how Compose JSON commonly represents host mappings; if your CLI renders them differently, inspect that version's output rather than deleting assertions blindly. `jq` is optional for the lab.
 
-### 13.5. Kiểm tra đường source đã resolve
+### 13.5. Verify resolved source paths
 
-Trong output `config`, bind source nên là đường dẫn tuyệt đối tương ứng:
+In `config` output, the bind source should resolve to the corresponding absolute path:
 
 ```text
 .../target-preflight-lab/config/staging-message.txt
 ```
 
-Không phải `overlays/config/staging-message.txt`, không phải `config/production-message.txt`. Đường nguồn secret staging cũng phải thuộc thư mục `secrets` đúng file.
+Not `overlays/config/staging-message.txt`, and not `config/production-message.txt`. The staging secret source path must also point to the exact file under `secrets`.
 
-**Đừng dựa vào mỗi tên source.** Kiểm tra file thật tồn tại, đúng kiểu và có quyền đọc trên môi trường Docker Engine phù hợp. Trong bash:
+**Do not rely solely on the source name.** Verify that the real file exists, has the right type, and is readable on the appropriate Docker Engine environment. In bash:
 
 ```bash
 test -f config/staging-message.txt
@@ -979,11 +979,11 @@ test -f app/Dockerfile
 test -f app/server.py
 ```
 
-Những lệnh này kiểm tra file **trên máy đang chạy shell**. Với **remote Docker daemon**, chúng chưa chứng minh bind source hiện diện trên daemon host. Không đổi context để “xem có chạy không” nếu chưa có quyền.
+These commands check files **on the machine running the shell**. Against a **remote Docker daemon**, they do not prove the bind source exists on the daemon host. Never switch contexts just to "see if it runs" without authorization.
 
-### 13.6. Đối chiếu project name với tài nguyên đã có
+### 13.6. Cross-check project name against existing resources
 
-Trước khi tạo container/volume, cần bảo đảm `preflight-staging` không đụng dữ liệu thật. Có thể truy vấn **Docker Engine thử nghiệm**:
+Before creating containers/volumes, confirm `preflight-staging` will not collide with real data. Query the **test Docker Engine**:
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=preflight-staging
@@ -991,11 +991,11 @@ docker volume ls --filter label=com.docker.compose.project=preflight-staging
 docker network ls --filter label=com.docker.compose.project=preflight-staging
 ```
 
-Nếu thấy tài nguyên cũ không nhận diện được, dừng lại; không xóa chúng để “lấy chỗ” cho lab. Chọn project name thử nghiệm mới và cập nhật nhất quán mọi lệnh hoặc hỏi người quản trị. Với production, việc đã tồn tại volume là bình thường nhưng **phải xác nhận đó đúng là dữ liệu cần giữ**.
+If unrecognized existing resources appear, stop; do not delete them to "make room" for the lab. Choose a new test project name and update all commands consistently, or consult an administrator. In production, existing volumes are normal yet **must be confirmed to hold the data meant to be preserved**.
 
-## 14. Lab B — preflight production mô phỏng, tuyệt đối không `up`
+## 14. Lab B — Simulated Production Preflight, Strictly No `up`
 
-### 14.1. Chỉ kiểm tra hiệu lực cấu hình
+### 14.1. Check effective configuration only
 
 ```bash
 docker compose -p preflight-production \
@@ -1009,50 +1009,50 @@ docker compose -p preflight-production \
   config
 ```
 
-Đối chiếu:
+Cross-check:
 
-- `APP_ENV=production` và `DEPLOY_TIER=production`.
+- `APP_ENV=production` and `DEPLOY_TIER=production`.
 - `api.image=preflight-demo-api:prd-001`.
-- **Một** host mapping `127.0.0.1:18089:8000`.
-- Bind source trỏ tới `config/production-message.txt`.
-- Secret source trỏ tới `secrets/production-db-password.txt`.
-- Không có host port cho PostgreSQL.
-- Project name là `preflight-production`, không trùng staging.
-- `restart: unless-stopped` được áp dụng ở hai service theo overlay.
+- **One** host mapping `127.0.0.1:18089:8000`.
+- Bind source points to `config/production-message.txt`.
+- Secret source points to `secrets/production-db-password.txt`.
+- No host port for PostgreSQL.
+- Project name is `preflight-production`, distinct from staging.
+- `restart: unless-stopped` is applied to both services per the overlay.
 
-Hai lệnh trên không tạo `preflight-production_db_data`, không pull image, không khởi chạy database và không tạo bất kỳ container production mô phỏng nào.
+These two commands do not create `preflight-production_db_data`, do not pull images, do not start the database, and create zero simulated production containers.
 
-### 14.2. Nếu output production đang chứa giá trị staging thì sao?
+### 14.2. What if production output contains staging values?
 
-Các giả thuyết theo thứ tự:
+Hypotheses in order:
 
-1. Có export `APP_ENV`/`RELEASE_TAG`/`CONFIG_FILE`/`HOST_PORT`/`DB_PASSWORD_FILE` từ shell, ưu tiên hơn file prod.
-2. Dùng nhầm `--env-file env/staging.env`.
-3. Nạp nhầm `overlays/compose.staging.yaml` hoặc cả hai overlays.
-4. Có key trong file sau ghi đè giá trị từ file trước ngoài ý định.
-5. Working directory hoặc `--project-directory` làm path không như dự kiến.
+1. `APP_ENV`/`RELEASE_TAG`/`CONFIG_FILE`/`HOST_PORT`/`DB_PASSWORD_FILE` is exported in the shell, taking precedence over the prod file.
+2. Wrong `--env-file env/staging.env` was passed.
+3. `overlays/compose.staging.yaml` or both overlays were loaded by mistake.
+4. A key in a later file unintentionally overrides an earlier file.
+5. Working directory or `--project-directory` altered path resolution unexpectedly.
 
-**Không chạy `up` để thử.** Chỉnh ngữ cảnh và kiểm tra `config` lại; chỉ tiến đến target-host preflight khi model đã khớp.
+**Do not run `up` to test it.** Fix the context and re-run `config`; proceed to target-host preflight only once the model matches.
 
-### 14.3. Vì sao không nên xem “production config pass” là “có thể triển khai”?
+### 14.3. Why "production config passed" does not mean "ready to deploy"
 
-Trong lab, image `preflight-demo-api:prd-001` chỉ là tên cho **build local nếu thực thi**. Nó chưa được CI build/test/sign/push vào registry của tổ chức. Secret file lab cũng chỉ là mật khẩu giả. Host production thật có thể khác path, OS/CPU, image availability, volume state và network.
+In the lab, `preflight-demo-api:prd-001` is only a name for **a local build if executed**. It has not been built/tested/signed/pushed by CI into the organization's registry. The lab secret file is also just a mock password. A real production host may differ in paths, OS/CPU, image availability, volume state, and networking.
 
-Do đó **model hợp lệ là điều kiện cần chứ không đủ**. Với môi trường thật, bước tiếp theo là inventory target host, kiểm tra exact image digest, dữ liệu/backup, secret provisioning, thay đổi hạ tầng và phê duyệt cutover.
+Therefore **a valid model is necessary but insufficient**. For real environments, next steps are target-host inventory, verifying the exact image digest, data/backups, secret provisioning, infrastructure changes, and cutover approval.
 
-## 15. Lab C — chỉ khởi động staging sau khi mọi preflight đạt
+## 15. Lab C — Start Staging Only After All Preflights Pass
 
-### 15.1. Tạo stack staging trên Engine thử nghiệm
+### 15.1. Create the staging stack on the test Engine
 
-Chỉ tiếp tục nếu:
+Proceed only if:
 
-1. Cấu hình staging đã pass `config --quiet`.
-2. Output mô hình khớp bảng phần 13.
-3. `preflight-staging` là project lab được phép tạo, không có volume/data thật không rõ chủ sở hữu.
-4. Host port `127.0.0.1:18088` chưa bị chiếm.
-5. Docker context được chọn là **Engine thử nghiệm có quyền truy cập các file lab**, không phải production.
+1. Staging config passed `config --quiet`.
+2. Model output matches the table in section 13.
+3. `preflight-staging` is an authorized lab project with no unowned real volumes/data.
+4. Host port `127.0.0.1:18088` is free.
+5. The active Docker context is **the test Engine with access to the lab files**, not production.
 
-Sau đó:
+Then:
 
 ```bash
 docker compose -p preflight-staging \
@@ -1066,24 +1066,24 @@ docker compose -p preflight-staging \
   ps
 ```
 
-`up --build` xây API image trong lab từ Dockerfile, tạo PostgreSQL và named volume staging, mount config/secret theo model, đợi healthchecks. Nếu CLI của bạn chưa hỗ trợ `--wait`, có thể dùng `up -d --build db api` rồi kiểm tra `ps`, `logs` và health theo cách tương đương; **không** tự thêm sleep rồi coi database chắc chắn sẵn sàng.
+`up --build` builds the lab API image from its Dockerfile, creates PostgreSQL and the staging named volume, mounts config/secrets per the model, and waits for healthchecks. If your CLI lacks `--wait`, run `up -d --build db api` and inspect `ps`, `logs`, and health equivalently; **never** add a `sleep` and assume the database is ready.
 
-**Không đổi `-p` hoặc bỏ `--env-file` giữa preflight và `up`.** Đó là lỗi nguy hiểm vì có thể tạo project khác hoặc dùng nguồn biến khác.
+**Never change `-p` or drop `--env-file` between preflight and `up`.** That is a dangerous error that can create a different project or use a different variable source.
 
-### 15.2. Kiểm tra HTTP response từ staging
+### 15.2. Check HTTP responses from staging
 
 ```bash
 curl -fsS http://127.0.0.1:18088/ready
 curl -fsS http://127.0.0.1:18088/
 ```
 
-Kết quả dự kiến:
+Expected results:
 
 ```text
 ready
 ```
 
-và:
+and:
 
 ```text
 app_env=staging
@@ -1092,18 +1092,18 @@ release=stg-001
 config=STAGING-ONLY-CONFIG
 ```
 
-Trên PowerShell dùng `curl.exe` thay cho `curl` nếu `curl` được ánh xạ tới `Invoke-WebRequest`.
+In PowerShell, use `curl.exe` instead of `curl` if `curl` is aliased to `Invoke-WebRequest`.
 
-Điều quan trọng là kết quả chứng minh:
+Crucially, the output proves:
 
-- API container đang có `APP_ENV=staging` và `DEPLOY_TIER=staging`.
-- Image/tag runtime tương ứng với giá trị `RELEASE_TAG` của lab.
-- Bind source được chọn từ file **staging**, không phải production.
-- HTTP traffic đi vào cổng staging dự kiến.
+- The API container has `APP_ENV=staging` and `DEPLOY_TIER=staging`.
+- The runtime image/tag corresponds to the lab's `RELEASE_TAG`.
+- The bind source came from the **staging** file, not production.
+- HTTP traffic enters on the expected staging port.
 
-Endpoint này là **công cụ học tập**, không nên bê nguyên cách in biến môi trường vào API thật. Với production, đưa thông tin cần thiết vào metadata kiểm soát truy cập, health/metrics hoặc deployment record phù hợp.
+This endpoint is a **learning tool**, not something to copy verbatim into a real API. In production, expose required metadata via access-controlled endpoints, health/metrics, or deployment records.
 
-### 15.3. Kiểm tra PostgreSQL và volume thực tế
+### 15.3. Inspect actual PostgreSQL and volume
 
 ```bash
 docker compose -p preflight-staging \
@@ -1116,11 +1116,11 @@ docker volume ls \
   --filter label=com.docker.compose.project=preflight-staging
 ```
 
-Lệnh `psql` là kiểm tra **database có thể nhận truy vấn SQL**. Nó mạnh hơn `pg_isready` nhưng vẫn không thay thế migration/schema tests của ứng dụng thực.
+`psql` verifies **the database accepts SQL queries**. It is stronger than `pg_isready`, yet still does not replace real application migration/schema tests.
 
-Named volume `db_data` thường có tên `preflight-staging_db_data`. Đừng chỉ đọc tên YAML `db_data`; khi tìm dữ liệu thật, phải xác minh **tên volume và mount source thực tế**.
+Named volume `db_data` is normally named `preflight-staging_db_data`. Do not read only YAML key `db_data`; when locating real data, verify **the actual volume name and mount source**.
 
-### 15.4. Kiểm tra Docker runtime bằng `inspect`
+### 15.4. Inspect Docker runtime with `inspect`
 
 Bash/zsh:
 
@@ -1152,16 +1152,16 @@ docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' $apiId
 docker inspect --format '{{.Config.Image}}' $apiId
 ```
 
-Kỳ vọng:
+Expected:
 
-- API có bind source `config/staging-message.txt` → target `/run/app/message.txt`, `RW=false`.
-- API có `ReadonlyRootfs=true`.
-- DB có named volume source của **project staging** → `/var/lib/postgresql/data`.
-- Image name của API được cấu hình là `preflight-demo-api:stg-001`; nếu cần danh tính image bất biến, còn phải so **image ID/digest**.
+- API has bind source `config/staging-message.txt` → target `/run/app/message.txt`, `RW=false`.
+- API has `ReadonlyRootfs=true`.
+- DB has the named volume source belonging to the **staging project** → `/var/lib/postgresql/data`.
+- API image name is configured as `preflight-demo-api:stg-001`; for immutable image identity, also compare **image ID/digest**.
 
-**`config` là ý định; `inspect` là trạng thái container hiện tại.** Nếu chúng khác nhau, có thể container chưa recreate, sai context, sai project hoặc người vận hành đã thay model sau preflight.
+**`config` is intent; `inspect` is current container state.** If they diverge, the container may not have been recreated, or context, project, or model changed after preflight.
 
-### 15.5. Kiểm tra container health và log
+### 15.5. Check container health and logs
 
 ```bash
 docker compose -p preflight-staging \
@@ -1175,15 +1175,15 @@ docker compose -p preflight-staging \
   logs --timestamps --tail=50 db api
 ```
 
-Nếu API hoặc DB không healthy, đọc healthcheck và logs trước khi thay cấu hình. Với PostgreSQL, healthcheck chỉ kiểm tra server nhận kết nối; nếu schema ứng dụng sai hoặc secret không đúng với cluster đã có, smoke/integration test vẫn có thể fail.
+If API or DB is unhealthy, inspect healthchecks and logs before altering configuration. For PostgreSQL, healthcheck verifies only that the server accepts connections; if app schemas are wrong or secrets mismatch an existing cluster, smoke/integration tests can still fail.
 
-## 16. Lab D — chủ động tạo lỗi preflight trước khi chạm Engine
+## 16. Lab D — Intentionally Trigger Preflight Errors Before Touching the Engine
 
-Các phép thử dưới đây chỉ thay file **lab**, không thực hiện trên tài nguyên production. Mỗi lần thử, cần khôi phục file đúng trước khi quay lại phần runtime.
+The tests below modify only **lab** files, never production resources. After each experiment, restore the proper file before returning to runtime checks.
 
-### 16.1. Thiếu biến bắt buộc
+### 16.1. Missing required variable
 
-Tạo file `env/missing-port.env` chỉ cho bài tập:
+Create `env/missing-port.env` strictly for this exercise:
 
 ```dotenv
 APP_ENV=staging
@@ -1192,7 +1192,7 @@ CONFIG_FILE=./config/staging-message.txt
 DB_PASSWORD_FILE=./secrets/staging-db-password.txt
 ```
 
-Không có `HOST_PORT`. Nếu shell cũng không export `HOST_PORT`, chạy:
+There is no `HOST_PORT`. Provided the shell also does not export `HOST_PORT`, run:
 
 ```bash
 docker compose -p preflight-staging \
@@ -1201,11 +1201,11 @@ docker compose -p preflight-staging \
   config --quiet
 ```
 
-**Kỳ vọng:** lệnh trả lỗi required variable với thông điệp `HOST_PORT is required` trước khi tạo container. Nếu nó vẫn pass, kiểm tra shell env có đang cấp `HOST_PORT` không; đừng bỏ `:?` chỉ để làm preflight xanh.
+**Expected:** the command returns a required-variable error with message `HOST_PORT is required` before creating any container. If it still passes, check whether shell env sets `HOST_PORT`; never strip `:?` just to make preflight green.
 
-### 16.2. Biến shell làm môi trường sai
+### 16.2. Shell variable causes wrong environment
 
-Trong terminal lab riêng:
+In a separate lab terminal:
 
 ```bash
 export APP_ENV=development
@@ -1218,32 +1218,32 @@ docker compose -p preflight-staging \
 unset APP_ENV
 ```
 
-Trong output tạm thời, `APP_ENV` có thể thành `development` dù file `env/staging.env` chứa `staging`. Điều này chứng minh tại sao một CI preflight **phải có assertion giá trị cuối**, không chỉ check “file staging tồn tại”.
+In the temporary output, `APP_ENV` becomes `development` even though `env/staging.env` contains `staging`. This proves why CI preflight **must assert final values**, not just check "the staging file exists."
 
-Không xóa/mất giá trị shell thật trước khi lưu; hãy dùng terminal riêng cho thử nghiệm hoặc khôi phục nó sau bài.
+Avoid clearing real shell values without saving them; use a dedicated terminal for experiments or restore them afterward.
 
-### 16.3. Config file source sai
+### 16.3. Wrong config file source
 
-Trong `env/staging.env` của **bản lab**, tạm sửa:
+In the **lab's** `env/staging.env`, temporarily edit:
 
 ```diff
 -CONFIG_FILE=./config/staging-message.txt
 +CONFIG_FILE=./config/missing-message.txt
 ```
 
-Chạy `config` có thể vẫn ra model hợp lệ vì nó **không bảo đảm file bind source tồn tại**. Khi kiểm tra đường source, bạn sẽ thấy một đường tuyệt đối tới file không tồn tại. Đây đã là **đủ bằng chứng chặn deployment** — không cần `up` trên host đích để “chứng minh lỗi”.
+Running `config` can still produce a valid model because it **does not verify bind source files exist**. Inspecting the source path reveals an absolute path to a missing file. That alone is **sufficient evidence to block deployment** — no need to `up` on the target host to "prove the error."
 
-Trong bash/zsh:
+In bash/zsh:
 
 ```bash
 test -f config/missing-message.txt
 ```
 
-Lệnh trên được **kỳ vọng thất bại**. Khôi phục file env ngay sau đó. `create_host_path: false` trong model sẽ giúp hạn chế việc Docker tự tạo một host directory sai nếu ai đó cố chạy `up`.
+This command is **expected to fail**. Restore the env file immediately afterward. `create_host_path: false` in the model helps prevent Docker from auto-creating a bogus host directory if someone tries running `up`.
 
-### 16.4. Nhầm staging và production overlay
+### 16.4. Mixing staging and production overlays
 
-Chạy **chỉ `config`** với cả hai overlays:
+Run **only `config`** with both overlays:
 
 ```bash
 docker compose -p preflight-staging \
@@ -1254,124 +1254,124 @@ docker compose -p preflight-staging \
   config
 ```
 
-Quan sát:
+Observe:
 
-- `DEPLOY_TIER` có thể trở thành `production` do file cuối ghi đè.
-- `ports` không nhất thiết chỉ còn mapping cuối; do cả hai overlay dùng **cùng `HOST_PORT`** trong lệnh này, một số trường hợp hai mapping trùng uniqueness key sẽ hợp nhất, nhưng đừng dựa vào tình cờ đó để coi việc nạp cả hai là hợp lệ.
-- `restart` từ production có thể áp dụng vào staging dù người vận hành không chủ ý.
+- `DEPLOY_TIER` becomes `production` because the last file overrides it.
+- `ports` does not necessarily keep only the last mapping; because both overlays use **the same `HOST_PORT`** here, duplicate uniqueness keys may merge in some cases, yet never rely on that coincidence to treat loading both as valid.
+- `restart` from production gets applied to staging even though the operator did not intend that.
 
-**Kết luận:** Tập file sai có thể tạo một model **vẫn hợp lệ về cú pháp** nhưng sai chính sách. Kiểm tra `config --quiet` không phát hiện được ý định kinh doanh; cần assertions trên field cuối và quy ước chỉ cho phép đúng overlay.
+**Conclusion:** The wrong file set can produce a model that is **syntactically valid** yet violates policy. `config --quiet` alone misses business intent; require final-field assertions and a convention permitting only one overlay.
 
-### 16.5. Thiếu secret file và giới hạn của `config`
+### 16.5. Missing secret file and limits of `config`
 
-Không đổi hoặc in nội dung password. Chỉ xác minh:
+Never alter or print password contents. Verify only:
 
-1. `DB_PASSWORD_FILE` trong model trỏ đúng nguồn staging.
-2. File host thực sự tồn tại ở nơi Compose cần đọc.
-3. Quyền đọc phù hợp với cách cấp file secret của runtime/daemon.
-4. Container đã nhận mount tại `/run/secrets/db_password` nếu runtime được phép chạy.
+1. `DB_PASSWORD_FILE` in the model points to the right staging source.
+2. The host file actually exists where Compose reads it.
+3. Read permissions match how the runtime/daemon delivers secret files.
+4. The container receives the mount at `/run/secrets/db_password` if runtime is allowed to start.
 
-`config --quiet` có thể kiểm tra model nhưng không thay thế việc cấp secret thật. Với production, một file secret “đã tồn tại” **cũng chưa chứng minh** password phù hợp với role PostgreSQL trong volume có dữ liệu từ trước.
+`config --quiet` checks the model but does not replace actual secret provisioning. In production, a secret file "existing" **also does not prove** the password matches the PostgreSQL role inside a volume with pre-existing data.
 
-## 17. Preflight gate trước khi thực sự chạy trên host đích
+## 17. Preflight Gates Before Actually Running on the Target Host
 
-Một preflight tốt không nên là một nút “Run config” duy nhất. Hãy nhóm thành các cổng có **bằng chứng đầu ra** và điều kiện chặn:
+A good preflight should not be a single "Run config" button. Group checks into gates with **output evidence** and blocking conditions:
 
 ```text
-G0. Quyền và danh tính môi trường
+G0. Permissions and environment identity
        |
 G1. Compose inputs: -f, --env-file, -p, profiles, context
        |
-G2. Model: YAML/schema/interpolation/merge/path
+G2. Model: YAML/schema/interpolation/merge/paths
        |
-G3. Chính sách: image, ports, secrets, mounts, privileges, networks
+G3. Policy: image, ports, secrets, mounts, privileges, networks
        |
-G4. Host đích: daemon, arch, filesystem, port, registry, resources
+G4. Target host: daemon, arch, filesystem, ports, registry, resources
        |
-G5. Dữ liệu: volumes, backup, migrations, rollback boundary
+G5. Data: volumes, backups, migrations, rollback boundary
        |
-G6. Phê duyệt rollout -> thực thi đúng model đã kiểm tra
+G6. Rollout approval -> execute exact verified model
        |
 G7. Runtime: inspect, health, SQL/HTTP/integration tests
 ```
 
-### 17.1. Gate 0–1: Host và ý định triển khai
+### 17.1. Gates 0–1: Host and deployment intent
 
-Yêu cầu biết:
+Require knowing:
 
-- Tên môi trường, owner, change ticket/release và thời điểm triển khai.
-- Docker context target và xác thực context ấy thuộc đúng host.
-- Duy nhất một bộ Compose files có thứ tự xác định.
-- `--env-file` và project name không rỗng/không trùng lẫn.
-- Không có biến shell làm lệch các giá trị nhạy cảm với môi trường.
-- Profiles, target services và dự kiến có/không chạy migration job.
+- Environment name, owner, change ticket/release, and deployment window.
+- Target Docker context, verified to belong to the right host.
+- Exactly one ordered set of Compose files.
+- Non-empty, non-overlapping `--env-file` and project name.
+- No shell variables skewing environment-sensitive values.
+- Profiles, target services, and whether migration jobs will run.
 
-**Chặn** nếu không xác minh được host, image, DB volume hoặc phạm vi thay đổi. Việc `config` đạt không làm mất yêu cầu phê duyệt.
+**Block** if host, image, DB volume, or change scope cannot be verified. Passing `config` does not waive approval requirements.
 
-### 17.2. Gate 2–3: Model và chính sách cấu hình
+### 17.2. Gates 2–3: Model and configuration policy
 
-Kiểm tra `config --quiet` rồi trích các fields cuối cho policy:
+Run `config --quiet`, then extract final fields for policy checks:
 
-| Nhóm | Điều kiện ví dụ |
+| Category | Example condition |
 | --- | --- |
-| Env/release | `APP_ENV` và release khớp change request; không dùng `latest` ngoài policy |
-| Ports | Chỉ published ports đã duyệt; không thêm `0.0.0.0` ngoài ý muốn |
-| Mounts | Không bind Docker socket/host root; config file RO; DB data source đúng |
-| Secrets | Đúng nguồn/target, không hard-code password vào `environment` |
-| User/capabilities | Không tự bật `privileged`; chạy non-root/read-only khi phù hợp |
-| Networks | Không vô tình dùng `network_mode: host` hoặc external network ngoài policy |
-| Health/dependency | Healthcheck có ý nghĩa; dependencies không chỉ startup order khi cần readiness |
-| Project/resources | Project name, volume/network identity đúng môi trường |
-| Service selection | Profiles không chạy migration/admin tools ngoài yêu cầu |
+| Env/release | `APP_ENV` and release match change request; no `latest` outside policy |
+| Ports | Only approved published ports; no unintended `0.0.0.0` |
+| Mounts | No Docker socket/host root binds; config files RO; right DB data source |
+| Secrets | Right source/target; no hardcoded passwords in `environment` |
+| User/capabilities | No `privileged`; non-root/read-only where appropriate |
+| Networks | No accidental `network_mode: host` or unapproved external networks |
+| Health/dependencies | Meaningful healthchecks; dependencies beyond startup order when readiness is needed |
+| Project/resources | Project name, volume/network identities match environment |
+| Service selection | Profiles do not run unrequested migration/admin tools |
 
-Một file có thể **pass schema** nhưng chứa host bind RW nguy hiểm hoặc dùng secret của môi trường khác. Chính sách **không thể suy ra hoàn toàn từ cú pháp**.
+A file can **pass schema validation** while containing a dangerous RW host bind or using another environment's secret. Policy **cannot be inferred solely from syntax**.
 
-### 17.3. Gate 4: Host thực tế
+### 17.3. Gate 4: Actual host
 
-Tùy quyền được cấp, xác minh Docker context, OS/arch, resources, port, image digest và source path **trên đúng host đích**. Với remote host, đường tuyệt đối do Compose resolve trên laptop có thể không tồn tại trên VM.
+Depending on granted permissions, verify Docker context, OS/arch, resources, ports, image digest, and source paths **on the target host itself**. With remote hosts, absolute paths resolved by Compose on a laptop may not exist on the VM.
 
-Giải pháp có thể là:
+Possible solutions:
 
-- Đưa cấu hình cần mount vào image/config mechanism được quản lý và triển khai artifact tới host trước.
-- Chạy preflight từ runner đặt trên host đích, với working directory và files đã provision.
-- Dùng deployment workflow remote có khả năng cấp file tương ứng.
-- Hạn chế host bind mounts không được quản lý khi môi trường thay đổi thường xuyên.
+- Package mount configs into managed images/config mechanisms and ship artifacts to the host beforehand.
+- Run preflight from a runner on the target host with pre-provisioned working directory and files.
+- Use a remote deployment workflow capable of provisioning matching files.
+- Limit unmanaged host bind mounts when environments change frequently.
 
-Process đang giữ port **có thể xuất hiện sau thời điểm preflight**; check port trước deployment không bảo đảm tránh mọi race. Khi thực thi, phải xử lý lỗi bind rõ ràng.
+A process occupying a port **can appear after preflight runs**; pre-deploy port checks cannot prevent all races. Execution must still handle bind failures cleanly.
 
-### 17.4. Gate 5: Dữ liệu và rollback
+### 17.4. Gate 5: Data and rollback
 
-Đặc biệt với PostgreSQL:
+Specifically for PostgreSQL:
 
-- Xác nhận volume source và project name trước khi recreate.
-- Xác nhận image major tương thích data directory; đổi major cần migration được hỗ trợ.
-- Có backup/restore drill theo RPO/RTO.
-- Có kế hoạch migrations và chặn/đồng bộ writes.
-- Không kỳ vọng đổi `POSTGRES_DB`/`POSTGRES_PASSWORD_FILE` sẽ tự sửa cluster đã khởi tạo.
-- Rollback sau khi DB mới nhận writes có thể làm mất dữ liệu nếu chỉ đổi API về DB cũ.
+- Confirm volume source and project name before recreating.
+- Confirm image major version compatibility with the data directory; major upgrades require supported migrations.
+- Maintain backup/restore drills meeting RPO/RTO.
+- Plan migrations and block/synchronize writes.
+- Do not expect changing `POSTGRES_DB`/`POSTGRES_PASSWORD_FILE` to reconfigure an initialized cluster.
+- Rolling back after the new DB accepts writes can lose data if you simply revert the API against an old DB.
 
-Preflight Compose **không thay thế đánh giá dữ liệu**. Nếu thiếu backup hoặc nghi ngờ mount dữ liệu sai, dừng rollout thay vì thử `up --force-recreate` trực tiếp.
+Compose preflight **does not replace data assessment**. If backups are missing or a wrong data mount is suspected, halt rollout instead of trying `up --force-recreate` directly.
 
-### 17.5. Gate 6–7: Điều kiện kết thúc rollout
+### 17.5. Gates 6–7: Rollout completion criteria
 
-Sau khi được phép thực thi:
+Once authorized to execute:
 
-1. Chạy đúng command đã được phê duyệt và lưu release reference/image digest.
-2. Xem `docker compose ps -a`, `logs` và healthchecks.
-3. Inspect container/mount/image thực tế.
-4. Chạy smoke test HTTP và SQL/migration assertions phù hợp.
-5. Theo dõi error rate, latency, connection pool, database disk/locks tùy workload.
-6. Mở lưu lượng hoặc hoàn tất cutover theo quy trình; nếu lỗi, dùng rollback tính tới dữ liệu mới.
+1. Run the exact approved command and record release reference/image digest.
+2. Inspect `docker compose ps -a`, `logs`, and healthchecks.
+3. Inspect actual containers/mounts/images.
+4. Run appropriate HTTP smoke and SQL/migration assertions.
+5. Monitor error rate, latency, connection pool, and database disk/locks per workload.
+6. Shift traffic or complete cutover per procedure; on failure, follow a rollback accounting for newly written data.
 
-**`healthy` là bằng chứng một phép healthcheck đạt, không phải bằng chứng ứng dụng đã tương thích toàn bộ schema và dữ liệu.**
+**`healthy` proves a healthcheck probe succeeded, not that the application is compatible with the entire schema and data.**
 
-## 18. Tự động hóa kiểm tra mô hình trong CI mà không deploy
+## 18. Automating Model Checks in CI Without Deploying
 
-Một pipeline có thể fail-fast ngay từ pull request hoặc trước maintenance window. Nó không cần tạo container chỉ để xác minh tên môi trường, số port hay loại mount.
+A pipeline can fail fast right on a pull request or before a maintenance window. It needs no containers just to verify environment names, port numbers, or mount types.
 
-### 18.1. Mẫu script chỉ kiểm tra staging
+### 18.1. Sample script checking staging only
 
-Ví dụ lưu trong repo triển khai thành `ci/preflight-staging.sh` nếu tổ chức muốn tái sử dụng. Đoạn sau **chỉ validate**, không `up`, không `down`:
+Example saved in a deployment repo as `ci/preflight-staging.sh` if reusable. The snippet below **only validates** — no `up`, no `down`:
 
 ```sh
 #!/bin/sh
@@ -1394,8 +1394,8 @@ case "$CI_PROJECT" in
     ;;
 esac
 
-# Ví dụ này cố ý không kế thừa các override của shell.
-# Chỉ áp dụng khi pipeline được thiết kế để lấy 5 giá trị từ env/staging.env.
+# This example intentionally avoids inheriting shell overrides.
+# Apply only when the pipeline contract gets all 5 values from env/staging.env.
 unset APP_ENV RELEASE_TAG HOST_PORT CONFIG_FILE DB_PASSWORD_FILE
 
 test -f app/Dockerfile
@@ -1426,61 +1426,61 @@ docker compose -p "$CI_PROJECT" \
 echo "PREFLIGHT_PASS: staging Compose model matches policy"
 ```
 
-**Điều kiện để sử dụng đúng:**
+**Conditions for proper use:**
 
-- Runner có Docker Compose V2 và `jq`; working directory là root repository có các file.
-- `CI_PROJECT` đã được CI cấp với tên duy nhất như `ci-4821-2`, không trùng tài nguyên thật.
-- File `secrets/staging-db-password.txt` đã được runner tạo bằng secret manager. Không commit secret.
-- Năm biến shell được `unset` ở đây **chỉ vì** hợp đồng của ví dụ quy định env file là nguồn duy nhất cho năm giá trị ấy. Nếu quy trình thật cho CI inject một release tag đã duyệt, đừng âm thầm `unset` nó; phải thay bằng contract và assertion phù hợp.
-- Script chỉ kiểm tra file tồn tại trên **runner**, không xác minh file bind source trên remote daemon host.
-- `jq` kiểm tra một tập policy minh họa, **không** phải security scanner đầy đủ.
+- Runner has Docker Compose V2 and `jq`; working directory is the repository root containing the files.
+- `CI_PROJECT` is supplied by CI with a unique name like `ci-4821-2`, not colliding with real resources.
+- `secrets/staging-db-password.txt` was provisioned on the runner by a secret manager. Never commit secrets.
+- Five shell variables are `unset` here **only because** the example contract dictates the env file is the sole source for those five values. If a real pipeline lets CI inject an approved release tag, do not silently `unset` it; update the contract and assertions accordingly.
+- The script checks file existence only on **the runner**, not bind source files on a remote daemon host.
+- `jq` checks an illustrative policy set, **not** a full security scanner.
 
-**Đặc biệt:** Trong file shell `.sh`, dùng `$CI_PROJECT` với **một** dấu `$`. Cú pháp `$$VAR` chỉ dành cho giá trị `command` trong Compose YAML khi muốn giữ biến cho shell **bên trong container**.
+**Important:** Inside a `.sh` shell file, use `$CI_PROJECT` with **a single** `$`. The `$$VAR` syntax is exclusively for `command` values inside Compose YAML when preserving variables for the shell **inside the container**.
 
-### 18.2. Không lưu nguyên effective model chứa secrets trong CI log
+### 18.2. Never save raw effective models containing secrets in CI logs
 
-Để debug, có thể dùng `docker compose config` nhưng cần đánh giá nội dung environment/file paths trước khi xuất. Nếu model có biến chứa secret hoặc metadata nhạy cảm, ưu tiên:
+For debugging, you can use `docker compose config`, yet review environment values/file paths before emitting output. When a model contains secret variables or sensitive metadata, prefer:
 
-- `config --quiet` để validate.
-- `config --format json | jq -e '...policy...' >/dev/null` để chỉ trả exit code.
-- Log tên project/release/commit và kết quả PASS/FAIL, không log password.
-- Artifact cấu hình đã redacted nếu thật sự cần review.
+- `config --quiet` to validate.
+- `config --format json | jq -e '...policy...' >/dev/null` to return only an exit code.
+- Logging project/release/commit and PASS/FAIL, never passwords.
+- Redacted configuration artifacts if full review is genuinely needed.
 
-Nếu một secret từng bị in vào log, phải xử lý như sự cố rò rỉ có thể cần thu hồi/rotation, không chỉ xóa dòng log mới nhất.
+If a secret is ever printed to logs, treat it as a leak incident likely requiring revocation/rotation, not just deleting the latest log line.
 
-### 18.3. Policy gate và phê duyệt không phải một bước
+### 18.3. Policy gates and approvals are not the same step
 
-Một CI job có thể khẳng định “file Compose dùng `APP_ENV=staging`, host port theo policy, bind RO”. Nó **không thể tự cấp phép** dùng volume production, đổi PostgreSQL major hoặc chặn giao dịch người dùng trong cutover.
+A CI job can assert "Compose uses `APP_ENV=staging`, policy-compliant host ports, RO binds." It **cannot self-authorize** touching a production volume, upgrading PostgreSQL major versions, or blocking user traffic during cutover.
 
-Với môi trường thật, gate tự động tạo bằng chứng cho người/phần mềm phê duyệt. Sau approval, công cụ triển khai phải chạy đúng artifact và đúng context đã duyệt, tránh thay đổi inputs giữa lúc kiểm tra và thực thi.
+In real environments, automated gates generate evidence for human/system approvers. After approval, deployment tooling must execute the exact approved artifact and context without altering inputs between check and rollout.
 
-### 18.4. Ghi nhận cấu hình hiệu lực để đối chiếu drift
+### 18.4. Recording effective configurations to detect drift
 
-Một biên bản triển khai có thể giữ:
+A deployment record can capture:
 
-| Thuộc tính | Ví dụ lưu trong deployment record |
+| Attribute | Example stored in deployment record |
 | --- | --- |
-| Commit/release | Git commit hoặc build ID đã được phê duyệt |
-| Compose CLI | Version chính xác |
-| File set | `compose.yaml` + đúng một overlay theo thứ tự |
-| Env source | Tên nguồn, phiên bản; không lưu secret values |
+| Commit/release | Approved Git commit or build ID |
+| Compose CLI | Exact version |
+| File set | `compose.yaml` + exact one overlay in order |
+| Env source | Source name, version; never secret values |
 | Project/context | `-p`, target context/host identity |
-| Image | Repo, tag và **digest được kiểm chứng** |
-| Volumes | Tên/logical source, backup checkpoint |
-| Ports/network | Published host IP/port, external resources liên quan |
-| Validation | Config/policy checks PASS, smoke/integration tests |
+| Image | Repo, tag, and **verified digest** |
+| Volumes | Name/logical source, backup checkpoint |
+| Ports/network | Published host IP/port, related external resources |
+| Validation | Passing config/policy checks, smoke/integration tests |
 
-Nếu cần fingerprint của mô hình, có thể tính hash của **bản đã ẩn thông tin nhạy cảm** theo quy trình đã thiết kế; đừng đưa raw effective JSON chứa secret vào artifact công khai chỉ để lấy hash. Hash bằng nhau cũng chưa chứng minh runtime và data giống nhau: host state và volume contents vẫn là những biến độc lập.
+If a model fingerprint is needed, compute a hash of a **redacted version** per an established process; never attach raw effective JSON holding secrets to public artifacts just to hash it. Matching hashes still do not prove identical runtime and data: host state and volume contents remain independent variables.
 
-## 19. Phát hiện drift giữa model và runtime
+## 19. Detecting Drift Between Model and Runtime
 
-### 19.1. Có ba loại drift thường gặp
+### 19.1. Three common types of drift
 
-1. **Source drift:** File Git/env/config đang ở một commit khác với artifact từng triển khai.
-2. **Effective-model drift:** Cùng file source nhưng shell variables, project name, profiles hoặc Compose version làm output `config` khác.
-3. **Runtime drift:** `config` hiện tại đúng nhưng container cũ đang chạy image/env/mount khác vì chưa recreate, thao tác ngoài Compose hoặc nhầm context.
+1. **Source drift:** Git/env/config files sit at a different commit than the deployed artifact.
+2. **Effective-model drift:** Same source files, yet shell variables, project name, profiles, or Compose version make `config` output differ.
+3. **Runtime drift:** Current `config` is right, yet old containers still run another image/env/mount due to missing recreate, out-of-band edits, or wrong context.
 
-Ví dụ:
+Example:
 
 ```text
 Repository: APP_ENV=production
@@ -1488,11 +1488,11 @@ config output: APP_ENV=production
 runtime container: APP_ENV=staging
 ```
 
-Không nên sửa YAML để “thay” một cấu hình vốn đã đúng. Kiểm tra container ID, image ID, thời điểm tạo, Compose labels và cách lần triển khai trước được thực hiện.
+Do not edit YAML to "change" a config that is already right. Inspect container ID, image ID, creation timestamp, Compose labels, and how the prior deployment ran.
 
-### 19.2. `restart` không áp dụng thay đổi model
+### 19.2. `restart` does not apply model changes
 
-Giả sử bạn đổi `APP_ENV` từ `staging` sang `production` rồi chạy:
+Suppose you change `APP_ENV` from `staging` to `production` and run:
 
 ```bash
 docker compose -p preflight-staging \
@@ -1501,57 +1501,57 @@ docker compose -p preflight-staging \
   restart api
 ```
 
-`restart` không tự tạo container mới để áp environment, mount, published ports hay image đã thay trong model. Dùng `up` với đúng inputs để Compose hội tụ/recreate khi cần, sau đó kiểm chứng `inspect` và application tests.
+`restart` does not create a new container to apply changed environment variables, mounts, published ports, or images in the model. Run `up` with the right inputs so Compose converges/recreates as needed, then verify with `inspect` and application tests.
 
-**Không dùng bước này trong lab để đổi service staging thành production.** Ví dụ chỉ giải thích vì sao runtime có thể lệch một effective model mới.
+**Do not use this step in the lab to turn the staging service into production.** The example only explains why runtime can diverge from a newly updated effective model.
 
-### 19.3. `docker compose config` không thay `docker inspect`
+### 19.3. `docker compose config` does not replace `docker inspect`
 
-| Câu hỏi | Công cụ phù hợp |
+| Question | Appropriate tool |
 | --- | --- |
-| Model sau merge có port nào? | `docker compose ... config` |
-| Secret source path được nội suy thế nào? | `config` (tránh in giá trị nhạy cảm) |
-| Container hiện tại gắn mount nào? | `docker inspect .Mounts` |
-| Container đang dùng image nào? | `docker inspect .Image`/`Config.Image` và image ID/digest |
-| Có service nào exited hoặc unhealthy? | `docker compose ps -a`, `logs`, health state |
-| DB schema và ứng dụng đúng không? | `psql`/migrations/HTTP/integration tests |
-| Volume có dữ liệu đúng không? | Inspect source, query dữ liệu, backup/reconciliation |
+| Which ports does the post-merge model expose? | `docker compose ... config` |
+| How did secret source paths interpolate? | `config` (avoid printing sensitive values) |
+| Which mounts are attached to the running container? | `docker inspect .Mounts` |
+| Which image is the container using? | `docker inspect .Image`/`Config.Image` and image ID/digest |
+| Are any services exited or unhealthy? | `docker compose ps -a`, `logs`, health state |
+| Are DB schema and application right? | `psql`/migrations/HTTP/integration tests |
+| Does the volume hold the expected data? | Inspect source, query data, backup/reconciliation |
 
-Trong sự cố, đừng xóa container cũ trước khi lấy `logs`/`inspect` nếu những thông tin ấy cần phục vụ điều tra.
+During an incident, never delete old containers before collecting `logs`/`inspect` if needed for investigation.
 
-## 20. Bảng chẩn đoán khi mô hình đúng nhưng triển khai sai
+## 20. Diagnostic Table When the Model Is Valid Yet Deployment Fails
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bước xử lý có kiểm soát |
+| Symptom | Hypothesis to check | Controlled resolution step |
 | --- | --- | --- |
-| `config --quiet` báo lỗi YAML | Indent, mapping/list, dấu `: `, tab, duplicate keys | Sửa parser/model trước khi truy cập Engine |
-| `required variable is missing` | `${VAR:?}` thiếu hoặc rỗng | Xác định nguồn biến shell/`--env-file`, cấp đúng giá trị |
-| Output dùng biến dev dù chọn staging env | Biến shell export ưu tiên hoặc dùng nhầm overlay | Kiểm tra environment có kiểm soát, `-f` và final model |
-| Config in thêm host port ngoài ý muốn | `ports` được merge, dev overlay vẫn nạp | Đưa port vào đúng overlay, kiểm tra toàn bộ list |
-| `DEPLOY_TIER=production` trong staging | Nạp cả hai overlay hoặc file order sai | Chọn duy nhất staging overlay, assert field cuối |
-| `APP_ENV` đúng nhưng API vẫn dùng mode cũ | Container chưa recreate; `restart` không áp env mới | `up` với đúng bộ inputs rồi `inspect`/test |
-| `build.context` trỏ sai thư mục | Path resolve theo base/project directory khác dự kiến | Xem `config` source path, kiểm tra Dockerfile và build inputs |
-| `--env-file` không tìm thấy file | Lệnh chạy từ working directory khác | Dùng đường env file đúng theo cwd hoặc cố định cwd |
-| Bind source `config` trỏ laptop, daemon ở VM | Remote Docker context, host path không được provision | Dựng artifact/file trên daemon host hoặc dùng cơ chế phân phối phù hợp |
-| `config` đạt nhưng `up` báo bind source missing | Model không xác minh sự tồn tại trên daemon host | Kiểm tra host path, quyền, file vs directory; không tự mkdir dữ liệu thật |
-| Source file bị biến thành directory | Short bind syntax với host source chưa tồn tại | Dùng long syntax, `create_host_path: false`, sửa đường đúng |
-| Secret path đúng nhưng DB khởi tạo lỗi | File không đọc được hoặc secret source sai | Kiểm tra provisioning/permissions, không in password vào logs |
-| Đổi secret nhưng password role không đổi | PostgreSQL cluster đã khởi tạo | Rotation qua quy trình DB/SQL phù hợp, không xóa volume |
-| DB được tạo “mới” dù tưởng dùng dữ liệu cũ | Project name/volume source/mount target thay | Inspect volume source và container mount; dừng trước khi ghi thêm |
-| PostgreSQL major mới từ chối volume cũ | Data directory không tương thích major | Backup và `pg_upgrade`/logical migration theo hướng dẫn chính thức |
-| Cổng host đang bận | Một process/container khác đã bind | Xác định owner, đổi mapping/phối hợp vận hành; không kill tùy tiện |
-| `localhost:5432` trong API không đến DB | Container localhost không phải service `db` | Dùng `db:5432` trên Compose network phù hợp |
-| API `running` nhưng chưa ready | Healthcheck chưa đạt, phụ thuộc đang init | Đọc `ps`, `logs`, `State.Health`, sửa readiness |
-| `pg_isready` healthy nhưng API SQL lỗi | Schema, role, migration hoặc connection string sai | Chạy query/integration tests, không chỉ tăng timeout |
-| Image tag đúng nhưng code khác release đã test | Tag mutable, cache, build tại host đích | Kiểm tra digest/image ID, provenance, release artifact |
-| Pull lỗi trên host đích | Registry/auth/TLS/network/architecture | Kiểm tra quyền pull, platform, exact image reference |
-| CI kiểm tra staging đúng, lệnh triển khai dùng base-only | Tập `-f` không nhất quán giữa gate và rollout | Dùng wrapper/manifest inputs cố định, ghi lại command |
-| `down --volumes` làm dữ liệu mất | Cleanup sai project hoặc policy | Không dùng để debug; khôi phục từ backup theo quy trình |
-| Test CI pass nhưng rollout fail vì file host thiếu | Runner path khác daemon host | Kiểm tra target host riêng, thiết kế artifact provisioning |
-| Cấu hình vượt chính sách quyền | `privileged`, socket mount, published port public, bind RW | Chặn gate, yêu cầu review và sửa model trước rollout |
+| `config --quiet` reports YAML error | Indentation, mapping/list, `: `, tabs, duplicate keys | Fix parser/model before touching the Engine |
+| `required variable is missing` | `${VAR:?}` unset or empty | Identify shell/`--env-file` source and supply exact value |
+| Output uses dev variables despite staging env | Exported shell variable takes precedence or wrong overlay | Check controlled environment, `-f`, and final model |
+| Config prints unexpected extra host port | `ports` merged; dev overlay still loaded | Keep ports in proper overlay; inspect entire list |
+| `DEPLOY_TIER=production` in staging | Both overlays loaded or wrong file order | Select strictly staging overlay; assert final fields |
+| `APP_ENV` right yet API uses old mode | Container not recreated; `restart` ignores new env | Run `up` with exact inputs then `inspect`/test |
+| `build.context` points to wrong folder | Path resolved via unexpected base/project directory | Inspect `config` source path, check Dockerfile and build inputs |
+| `--env-file` file not found | Command invoked from wrong working directory | Use cwd-accurate env path or fix working directory |
+| Bind source `config` points to laptop, daemon on VM | Remote Docker context, host path unprovisioned | Provision artifact/file on daemon host or use proper distribution |
+| `config` passes yet `up` reports missing bind source | Model does not check existence on daemon host | Check host path, permissions, file vs. dir; never `mkdir` real data blindly |
+| Source file turned into a directory | Short bind syntax with missing host source | Switch to long syntax, `create_host_path: false`, fix path |
+| Secret path right yet DB init fails | File unreadable or wrong secret source | Check provisioning/permissions; never print passwords to logs |
+| Changed secret yet role password unchanged | PostgreSQL cluster already initialized | Rotate via DB/SQL procedure; never delete the volume |
+| DB created "fresh" despite expecting old data | Project name/volume source/mount target changed | Inspect volume source and container mount; stop before writing more |
+| Newer PostgreSQL major rejects old volume | Data directory incompatible across major versions | Back up and run `pg_upgrade`/logical migration per official docs |
+| Host port already in use | Another process/container bound it | Identify owner, update mapping/coordinate ops; never kill blindly |
+| `localhost:5432` in API misses DB | Container localhost is not service `db` | Use `db:5432` on the proper Compose network |
+| API `running` yet not ready | Healthcheck failing, dependency initializing | Read `ps`, `logs`, `State.Health`; fix readiness |
+| `pg_isready` healthy yet API SQL fails | Wrong schema, role, migration, or connection string | Run query/integration tests instead of merely raising timeouts |
+| Image tag matches yet code differs from tested release | Mutable tag, cache, or built on target host | Inspect digest/image ID, provenance, release artifact |
+| Pull fails on target host | Registry/auth/TLS/network/architecture | Verify pull permissions, platform, exact image reference |
+| CI checked staging rightly, deploy ran base-only | Inconsistent `-f` set between gate and rollout | Use fixed wrapper/manifest inputs; record exact command |
+| `down --volumes` caused data loss | Wrong project cleanup or policy violation | Never use to debug; restore from backup per procedure |
+| CI tests pass yet rollout fails on missing host file | Runner path differs from daemon host | Validate target host separately; design artifact provisioning |
+| Config violates permission policy | `privileged`, socket mount, public port, RW bind | Block at gate, require review, fix model before rollout |
 
-### 20.1. Nguyên tắc xử lý theo lớp
+### 20.1. Layered troubleshooting principle
 
-Khi gặp lỗi, thử phân loại:
+When hitting a failure, classify by layer:
 
 ```text
 config fail -> parser/schema/interpolation/merge/path
@@ -1561,163 +1561,163 @@ up pass, healthy fail -> process/probe/dependency/readiness
 healthy pass, business fail -> schema/data/auth/contract/migration
 ```
 
-Một giải pháp sửa đúng tầng sẽ giải quyết **nguyên nhân**, thay vì che triệu chứng bằng `restart: always`, tăng `sleep`, mở host ports hoặc bỏ healthcheck.
+Fixing the right layer addresses **the root cause**, instead of masking symptoms with `restart: always`, longer `sleep`, opening host ports, or removing healthchecks.
 
-### 20.2. Đọc log trước khi kết luận thiếu biến
+### 20.2. Read logs before blaming missing variables
 
-Ví dụ PostgreSQL không start có thể do:
+For instance, PostgreSQL failing to start can stem from:
 
-- Secret file thiếu/không đọc được trong lần init đầu.
-- Named volume đã chứa cluster khác version.
-- Data directory có ownership hoặc filesystem permission sai.
-- Disk đầy hoặc cấu hình không phù hợp.
+- Missing/unreadable secret file on initial init.
+- Named volume already containing another major version's cluster.
+- Wrong data directory ownership or filesystem permissions.
+- Full disk or invalid configuration.
 
-`docker compose config` chỉ kiểm tra những trường mô tả các nguyên nhân ấy; `docker compose logs db`, `docker inspect .Mounts` và query DB mới giúp xác định lỗi runtime thật.
+`docker compose config` inspects only fields describing those inputs; `docker compose logs db`, `docker inspect .Mounts`, and DB queries reveal actual runtime errors.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-### Câu 1. Kiểm tra base-only rồi triển khai base+prod
+### Question 1. Validating base-only then deploying base+prod
 
-Một pipeline chạy `docker compose -f compose.yaml config --quiet`, sau đó deploy với `-f compose.yaml -f overlays/compose.production.yaml`. Đây có phải kiểm tra cấu hình hiệu lực của production không?
+A pipeline runs `docker compose -f compose.yaml config --quiet`, then deploys with `-f compose.yaml -f overlays/compose.production.yaml`. Is this checking the effective production configuration?
 
-**Đáp án:** Không. Nó chỉ validate base; production overlay có thể thêm port, volume, biến môi trường hoặc quyền khác. Cần cùng tập file/thứ tự/env/project/profiles để kết quả preflight đại diện cho rollout.
+**Answer:** No. It validates only base; the production overlay can add ports, volumes, environment variables, or different permissions. Use the exact file set/order/env/project/profiles so preflight represents the rollout.
 
-### Câu 2. Vì sao `--env-file` không bảo đảm giá trị staging?
+### Question 2. Why does `--env-file` not guarantee staging values?
 
-`env/staging.env` chứa `APP_ENV=staging`, nhưng model cuối in `APP_ENV=development`. Giả thuyết đầu tiên là gì?
+`env/staging.env` contains `APP_ENV=staging`, yet the final model prints `APP_ENV=development`. What is the first hypothesis?
 
-**Đáp án:** Có thể shell/runner export `APP_ENV=development` với ưu tiên cao hơn file, hoặc tập file/env bị chọn nhầm. Kiểm tra nguồn biến và output hiệu lực, không chỉ nội dung env file.
+**Answer:** The shell/runner may export `APP_ENV=development` with higher precedence than the file, or the wrong file/env set was selected. Inspect variable sources and effective output, not just env file contents.
 
-### Câu 3. Cùng file override nhưng hai đường source khác nhau
+### Question 3. Same override file yet two different source paths
 
-Developer chạy từ thư mục khác, thay `--project-directory` hoặc đảo thứ tự `-f`, và bind source đổi. Tại sao?
+A developer runs from another directory, changes `--project-directory`, or reverses `-f` order, and the bind source changes. Why?
 
-**Đáp án:** Compose path resolution phụ thuộc base/project directory và ngữ cảnh chọn file. Không dựa vào vị trí overlay trong editor; xem `source` trong `docker compose config` của đúng lệnh.
+**Answer:** Compose path resolution depends on base/project directory and file selection context. Do not rely on the override's location in an editor; inspect `source` in `docker compose config` for that exact command.
 
-### Câu 4. `config` đạt nhưng secret vẫn thiếu
+### Question 4. `config` passes yet secret is still missing
 
-Model có `file: /some/path/db-password.txt` nhưng lúc start DB báo không đọc được secret. Có mâu thuẫn không?
+The model has `file: /some/path/db-password.txt`, yet on startup the DB reports unable to read the secret. Is there a contradiction?
 
-**Đáp án:** Không. Một model có path hợp lệ về cú pháp chưa chứng minh file thật tồn tại/đọc được tại runtime. Cần kiểm tra provisioning, môi trường Docker context và cơ chế mount secrets của Compose/runtime.
+**Answer:** No. A syntactically valid path in the model does not prove the actual file exists or is readable at runtime. Verify provisioning, Docker context environment, and Compose/runtime secret mounting.
 
-### Câu 5. Hai host ports sau khi ghép file
+### Question 5. Two host ports after merging files
 
-Base publish `127.0.0.1:18080:8000`, overlay publish `127.0.0.1:28080:8000`. Có bảo đảm kết quả chỉ còn 28080 không?
+Base publishes `127.0.0.1:18080:8000`, overlay publishes `127.0.0.1:28080:8000`. Is the result guaranteed to keep only 28080?
 
-**Đáp án:** Không. `ports` là sequence có quy tắc uniqueness; hai mappings khác published port có thể cùng xuất hiện. Kiểm tra danh sách cuối và chuyển port riêng môi trường ra khỏi base khi có thể.
+**Answer:** No. `ports` is a sequence with uniqueness rules; two mappings with different published ports can coexist. Inspect the final list and move environment-specific ports out of base whenever possible.
 
-### Câu 6. Đổi project name làm “mất database”?
+### Question 6. Changing project name "lost the database"?
 
-Staging cũ dùng `-p preflight-staging`, người vận hành đổi thành `-p staging-new`. PostgreSQL healthy nhưng không có dữ liệu cũ. Dữ liệu cũ chắc chắn mất chưa?
+Old staging used `-p preflight-staging`; an operator switched to `-p staging-new`. PostgreSQL is healthy yet lacks old data. Is the old data definitely lost?
 
-**Đáp án:** Chưa. Named volume được namespace theo project thường đổi tên thực. DB mới có thể vừa được initialize trên volume mới; phải inspect source của cả hai project/volumes, không xóa hoặc ghi đè trước khi xác nhận.
+**Answer:** Not yet. Named volumes are namespaced by project and change physical names. The new DB may have just initialized on a new volume; inspect sources for both projects/volumes and never delete or overwrite before confirming.
 
-### Câu 7. Có nên mở cổng 5432 ra host để API kết nối?
+### Question 7. Should port 5432 be opened to the host for the API to connect?
 
-API và PostgreSQL cùng Compose network, API đặt `DB_HOST=db`. Có cần `ports: ["5432:5432"]` ở DB?
+API and PostgreSQL share a Compose network, and API sets `DB_HOST=db`. Does DB need `ports: ["5432:5432"]`?
 
-**Đáp án:** Không. API kết nối `db:5432` qua container network. Host port chỉ cần khi client bên ngoài mạng container phải truy cập và được policy cho phép.
+**Answer:** No. The API reaches `db:5432` over the container network. Host ports are needed only when clients outside the container network must connect and policy permits it.
 
-### Câu 8. `--env-file` và service `env_file` khác thế nào?
+### Question 8. How do `--env-file` and service `env_file` differ?
 
-Một người đặt `RELEASE_TAG` chỉ trong `services.api.env_file`, còn `image: "api:${RELEASE_TAG}"`. Vì sao image tag không như họ nghĩ?
+Someone puts `RELEASE_TAG` only inside `services.api.env_file`, with `image: "api:${RELEASE_TAG}"`. Why is the image tag not what they expected?
 
-**Đáp án:** Service `env_file` cấp môi trường **cho container**, còn interpolation của Compose dùng shell/`.env`/CLI `--env-file` theo ngữ cảnh. Nên đặt release tag ở nguồn nội suy được kiểm soát và kiểm tra qua `config`.
+**Answer:** Service `env_file` supplies environment **to the container**, whereas Compose interpolation uses shell/`.env`/CLI `--env-file` depending on context. Put the release tag in a controlled interpolation source and verify via `config`.
 
-### Câu 9. Chính xác `healthy` chứng minh điều gì?
+### Question 9. What exactly does `healthy` prove?
 
-API `healthy` vì `/ready` mở TCP được tới DB, nhưng request SQL thật lỗi thiếu bảng. Có thể tuyên bố rollout pass không?
+API is `healthy` because `/ready` opens TCP to the DB, yet real SQL requests fail with missing tables. Can the rollout be declared passed?
 
-**Đáp án:** Không. Healthcheck TCP chỉ kiểm tra DB có thể được kết nối ở mức socket. Cần migrations, xác thực, query/schema và integration tests trước khi chấp nhận rollout.
+**Answer:** No. TCP healthcheck only proves the DB socket accepts connections. Migrations, authentication, schema/queries, and integration tests are required before accepting rollout.
 
-### Câu 10. Mô hình đúng trên laptop, remote host thiếu bind source
+### Question 10. Valid model on laptop, missing bind source on remote host
 
-`docker compose config` giải quyết `./config/prod.txt` thành `/Users/dev/repo/config/prod.txt`, trong khi Docker context trỏ Linux VM. Nên xử lý?
+`docker compose config` resolves `./config/prod.txt` to `/Users/dev/repo/config/prod.txt`, while Docker context points to a Linux VM. How should this be handled?
 
-**Đáp án:** Kiểm tra đường source trên daemon host. File trên laptop không mặc nhiên có trên VM. Provision artifact theo workflow đúng, dùng runner trên host hoặc bỏ host bind nếu không phù hợp; không chạy thử và tạo host directory vô nghĩa.
+**Answer:** Inspect the source path on the daemon host. Files on a laptop do not automatically exist on a VM. Provision artifacts via proper workflows, use an on-host runner, or drop host binds if unsuitable; never test-run and create meaningless host directories.
 
-### Câu 11. Image name đúng nhưng image artifact sai
+### Question 11. Right image name yet wrong image artifact
 
-Model ghi `myorg/api:release-8`; CI test image A, nhưng registry tag mutable giờ trỏ image B. `config --images` có phát hiện không?
+Model says `myorg/api:release-8`; CI tested image A, yet the mutable registry tag now points to image B. Will `config --images` catch this?
 
-**Đáp án:** Không nhất thiết. Nó liệt kê tên tham chiếu, không xác minh digest/provenance. Production nên dùng image digest/artifact bất biến đã phê duyệt và kiểm tra tại host.
+**Answer:** Not necessarily. It lists reference names, not digest/provenance verification. Production should use approved immutable image digests/artifacts verified on the host.
 
-### Câu 12. Đổi YAML rồi chỉ `restart`
+### Question 12. Edited YAML then ran only `restart`
 
-`config` in port mới và `APP_ENV=production`, nhưng container vẫn có port/env cũ. Nguyên nhân?
+`config` prints the new port and `APP_ENV=production`, yet the container still has old port/env. Cause?
 
-**Đáp án:** `restart` không recreate container để áp runtime configuration mới. Dùng `up` với đúng model đã được phê duyệt, rồi inspect/test; không đổi project ngẫu nhiên.
+**Answer:** `restart` does not recreate containers to apply updated runtime configuration. Run `up` with the approved model, then inspect/test; never randomly rename the project.
 
-### Câu 13. Dùng `--dry-run` đã đủ phê duyệt?
+### Question 13. Is `--dry-run` enough for approval?
 
-Dry-run in kế hoạch tạo container thành công. Có thể bỏ qua backup và kiểm tra disk/port/secret vì thế không?
+Dry-run prints a successful container creation plan. Can backups and disk/port/secret checks be skipped as a result?
 
-**Đáp án:** Không. Dry-run không thay kiểm chứng host thực, policy, backup, data compatibility hoặc smoke tests; còn có rủi ro thay đổi trạng thái host giữa preflight và triển khai.
+**Answer:** No. Dry-run does not replace real host checks, policies, backups, data compatibility, or smoke tests; host state can also change between preflight and deployment.
 
-### Câu 14. Production env file có password ở dạng plain text
+### Question 14. Production env file contains plaintext password
 
-Nhóm muốn đặt `POSTGRES_PASSWORD=real-password` trong `env/production.env` và upload output `config` làm artifact công khai. Có ổn không?
+A team wants to put `POSTGRES_PASSWORD=real-password` in `env/production.env` and upload `config` output as a public artifact. Is this okay?
 
-**Đáp án:** Không. Cần cơ chế secrets/permissions phù hợp, tránh lộ credential qua config/log/artifact. Nếu lỡ tiết lộ, xử lý như sự cố bảo mật và cân nhắc rotation.
+**Answer:** No. Use proper secret mechanisms/permissions and avoid exposing credentials via config/logs/artifacts. If accidentally disclosed, handle as a security incident and consider rotation.
 
-### Câu 15. CI gate đạt nhưng stage DB volume không rõ nguồn
+### Question 15. CI gate passes yet staging DB volume has unknown origin
 
-JSON policy của Compose đạt tất cả checks, nhưng `docker volume ls` trên host đích thấy một volume theo project name đã có và không rõ chủ sở hữu. Nên `down --volumes` để làm sạch?
+Compose JSON policy checks all pass, yet `docker volume ls` on the target host reveals an existing volume matching the project name with unknown ownership. Should `down --volumes` be run to clean it?
 
-**Đáp án:** Không. Chặn rollout, xác nhận owner và dữ liệu trước. Một gate model thành công không cấp quyền xóa volume ngoài phạm vi; đổi project name cho lab nếu cần.
+**Answer:** No. Block rollout, confirm owner and data first. A passing model gate does not authorize deleting out-of-scope volumes; pick a different lab project name if needed.
 
-### Câu 16. Giá trị rỗng có được chấp nhận?
+### Question 16. Is an empty value accepted?
 
-`HOST_PORT=` trong env file, YAML dùng `${HOST_PORT:?HOST_PORT required}`. Compose sẽ dùng một port ngẫu nhiên hay fail?
+`HOST_PORT=` in the env file, YAML uses `${HOST_PORT:?HOST_PORT required}`. Will Compose assign a random port or fail?
 
-**Đáp án:** Fail khi nội suy vì `:?` yêu cầu biến không unset và không empty. Đây là guard có chủ đích; muốn host port ngẫu nhiên phải thiết kế khai báo/điều kiện riêng và kiểm tra output cuối.
+**Answer:** It fails during interpolation because `:?` requires the variable to be neither unset nor empty. This is an intentional guard; random host ports require dedicated declaration/conditions and inspecting final output.
 
-### Câu 17. File prod và staging cùng được nạp
+### Question 17. Both prod and staging files loaded
 
-Lệnh `config --quiet` vẫn đạt nhưng `DEPLOY_TIER=production` trong mô hình staging. Điều đó chứng minh gì?
+`config --quiet` still passes yet `DEPLOY_TIER=production` appears in the staging model. What does that prove?
 
-**Đáp án:** Schema hợp lệ không đồng nghĩa đúng ý định. Cần guard chỉ một overlay, kiểm tra danh sách inputs và assertion `APP_ENV`/`DEPLOY_TIER`/ports/secret source.
+**Answer:** Valid schema does not equal correct intent. Enforce a single-overlay guard, verify input lists, and assert `APP_ENV`/`DEPLOY_TIER`/ports/secret sources.
 
-## 22. Checklist ký duyệt cấu hình hiệu lực
+## 22. Sign-Off Checklist for Effective Configuration
 
-Trước khi chạy trên host đích, nhóm vận hành có thể dùng checklist này như một **gate review**:
+Before running on the target host, operations teams can use this checklist as a **review gate**:
 
-- [ ] Tôi biết owner, release/commit, môi trường và máy chủ/container host đích.
-- [ ] Docker context/daemon được xác minh, không dựa vào context mặc định chưa kiểm tra.
-- [ ] Tôi cố định working directory, `--project-directory` (nếu dùng), file set và thứ tự `-f`.
-- [ ] Tôi chỉ chọn đúng overlay của môi trường; không vô tình ghép dev/staging/prod cùng lúc.
-- [ ] `-p` là đúng project name và không xung đột tài nguyên/dữ liệu khác.
-- [ ] Tôi biết profiles/target services nào được kích hoạt và job migration nào có thể chạy.
-- [ ] Nguồn `--env-file`, shell variables và Compose `.env` được kiểm soát.
-- [ ] Tôi phân biệt CLI `--env-file` với service `env_file`/`environment`.
-- [ ] Tôi dùng toán tử `:?` cho biến bắt buộc không được rỗng và kiểm tra giá trị cuối.
-- [ ] Tôi không đưa giá trị secret thật vào log, image, Dockerfile hay artifact config công khai.
-- [ ] `docker compose config --quiet` đạt cho **đúng command dự kiến**.
-- [ ] Tôi đã đọc effective model qua `config`/`--format json`, không chỉ đọc từng file source.
-- [ ] Image reference/build context và release tag/digest khớp bản đã test/phê duyệt.
-- [ ] Published ports đã được review cả host IP, host port, target và protocol.
-- [ ] Không có `privileged`/socket mount/host network/bind RW ngoài chính sách.
-- [ ] Bind sources đã resolve đúng **base/project directory** và tồn tại/đọc được trên daemon host.
-- [ ] File config/secrets mount read-only khi phù hợp và không tạo nhầm thư mục host.
-- [ ] Tên named volume và mount target đúng; không có đổi project khiến dùng volume mới sai ý định.
-- [ ] Database image major tương thích dữ liệu đang có; backup/restore/migration đã được chuẩn bị.
-- [ ] External networks/volumes đã được kiểm chứng ownership và lifecycle.
-- [ ] CPU, RAM, disk, registry auth, network và platform của host đích đáp ứng yêu cầu.
-- [ ] Healthchecks và dependencies phản ánh readiness thích hợp; không chỉ chờ `running`.
-- [ ] Có test nghiệp vụ/SQL sau deploy để kiểm tra schema, role và dữ liệu thực.
-- [ ] Kế hoạch rollback xét tới ghi mới, schema/data migration và lưu lượng người dùng.
-- [ ] CI gate policy đạt, nhưng quyết định triển khai vẫn theo đúng approval process.
-- [ ] Lệnh deployment sử dụng chính xác `-p`, `--env-file`, `-f`, profiles và Docker context đã kiểm tra.
-- [ ] Có cách ghi nhận image digest, runtime mounts, health, logs và mốc triển khai phục vụ audit.
-- [ ] Không dùng `restart` để kỳ vọng áp environment/mount/ports/image mới.
-- [ ] Không dùng `down --volumes` hoặc thay volume source trong lúc chỉ debug config.
-- [ ] Tôi phân biệt điều `config` chứng minh với điều phải kiểm tra ở host/runtime.
+- [ ] I know the owner, release/commit, environment, and target server/container host.
+- [ ] Docker context/daemon is verified, not relying on an unchecked default context.
+- [ ] Working directory, `--project-directory` (if used), file set, and `-f` order are fixed.
+- [ ] Only the right environment's overlay is selected; dev/staging/prod are never mixed accidentally.
+- [ ] `-p` is the right project name and does not conflict with other resources/data.
+- [ ] I know which profiles/target services are active and which migration jobs may run.
+- [ ] `--env-file`, shell variables, and Compose `.env` sources are controlled.
+- [ ] I distinguish CLI `--env-file` from service `env_file`/`environment`.
+- [ ] I use `:?` for required non-empty variables and verify final values.
+- [ ] No real secret values are placed in logs, images, Dockerfiles, or public config artifacts.
+- [ ] `docker compose config --quiet` passes for **the exact intended command**.
+- [ ] I inspected the effective model via `config`/`--format json`, not just individual source files.
+- [ ] Image references/build context and release tag/digest match the tested/approved version.
+- [ ] Published ports were reviewed across host IP, host port, target, and protocol.
+- [ ] No `privileged`/socket mounts/host networking/RW binds outside policy.
+- [ ] Bind sources resolve correctly relative to **base/project directory** and exist/are readable on the daemon host.
+- [ ] Config/secret files mount read-only where appropriate and do not accidentally create host directories.
+- [ ] Named volume names and mount targets are right; no project change silently switched to a fresh volume.
+- [ ] Database image major version is compatible with existing data; backup/restore/migrations are prepared.
+- [ ] External networks/volumes have verified ownership and lifecycles.
+- [ ] Target host CPU, RAM, disk, registry auth, network, and platform meet requirements.
+- [ ] Healthchecks and dependencies reflect proper readiness, not just `running`.
+- [ ] Post-deploy business/SQL tests verify schema, roles, and actual data.
+- [ ] Rollback plan accounts for new writes, schema/data migrations, and user traffic.
+- [ ] CI policy gates pass, yet deployment still follows the formal approval process.
+- [ ] Deployment command uses the exact verified `-p`, `--env-file`, `-f`, profiles, and Docker context.
+- [ ] Image digest, runtime mounts, health, logs, and deployment milestones are recorded for audit.
+- [ ] Never expect `restart` to apply new environment/mounts/ports/images.
+- [ ] Never run `down --volumes` or swap volume sources while merely debugging configuration.
+- [ ] I distinguish what `config` proves from what must be checked on the host/runtime.
 
-## 23. Dọn lab an toàn và kết luận
+## 23. Safe Lab Cleanup and Conclusion
 
-### 23.1. Thu bằng chứng của staging trước khi dọn
+### 23.1. Collect staging evidence before cleaning up
 
-Trong thư mục `target-preflight-lab`:
+In `target-preflight-lab`:
 
 ```bash
 docker compose -p preflight-staging \
@@ -1734,11 +1734,11 @@ docker volume ls \
   --filter label=com.docker.compose.project=preflight-staging
 ```
 
-Nếu cần giữ log/ảnh trạng thái phục vụ bài tập, lưu vào nơi được phép và **không đính kèm secret file**. Không dump toàn bộ container environment để chứng minh một biến duy nhất.
+If preserving logs/status snapshots for coursework, store them in an authorized location and **never attach secret files**. Never dump full container environments just to prove a single variable.
 
-### 23.2. Dừng stack staging mà không xóa named volume
+### 23.2. Stop the staging stack without deleting the named volume
 
-Chỉ khi đã xác nhận project là lab thuộc quyền sở hữu của bạn:
+Only once confirmed the project is your own lab project:
 
 ```bash
 docker compose -p preflight-staging \
@@ -1747,25 +1747,25 @@ docker compose -p preflight-staging \
   down
 ```
 
-Theo mặc định, `down` gỡ container/network nhưng **không xóa named volume** `db_data`. Vì vậy lần chạy lại cùng project có thể dùng PostgreSQL cluster cũ. Muốn một lab mới sạch, chọn project name mới hoặc thực hiện quy trình cleanup dữ liệu test **được phép bỏ** sau khi xác minh owner và backup; không xóa bừa theo thói quen.
+By default, `down` removes containers/networks while **preserving the `db_data` named volume**. Therefore re-running the same project reuses the existing PostgreSQL cluster. For a fresh clean lab, choose a new project name or run a cleanup procedure on **disposable** test data after verifying ownership and backups; never delete volumes out of habit.
 
-### 23.3. Không cần “dọn” production mô phỏng
+### 23.3. No need to "clean up" simulated production
 
-Trong lab, bạn chỉ chạy `config` cho `preflight-production`, không chạy `up`. Vì thế nó **không được tạo container, network hay volume để dọn**. Không gọi `down --volumes` trên project production mô phỏng hoặc bất kỳ project production thật nào chỉ để chắc chắn “đã dọn sạch”.
+In the lab, you ran only `config` for `preflight-production`, never `up`. Thus **no containers, networks, or volumes were created to clean up**. Never run `down --volumes` on the simulated production project or any real production project just to "be sure it's clean."
 
-### 23.4. Điều lab đã chứng minh và chưa chứng minh
+### 23.4. What the lab proved and did not prove
 
-| Bằng chứng | Kết luận hợp lệ |
+| Evidence | Valid conclusion |
 | --- | --- |
-| `config --quiet` đạt | Model có thể được parse/chuẩn hóa ở ngữ cảnh đã chọn |
-| `config` staging có đúng env, port, source | Model hiệu lực phù hợp các giá trị dự kiến của staging |
-| `config` production khác staging có chủ đích | Hai overlays/env sources tạo ra hai model khác nhau |
-| `jq` policy checks đạt | Một tập invariant cụ thể được xác minh tự động |
-| Staging `up --wait` và HTTP/SQL smoke đạt | Một triển khai lab đã vận hành với health/connectivity/schema cơ bản |
-| `inspect .Mounts` trỏ đúng source | Runtime lab thực sự đang dùng mount được dự kiến |
-| Named volume staging có prefix project | Project isolation vận hành đã tạo storage riêng trong lab |
-| Production chỉ có output config | **Chưa có** deployment/backup/host acceptance cho production thật |
+| `config --quiet` passed | Model parses/normalizes in the chosen context |
+| Staging `config` has right env, port, source | Effective model matches expected staging values |
+| Production `config` intentionally differs from staging | Two overlays/env sources yield two distinct models |
+| `jq` policy checks passed | A specific set of invariants was verified automatically |
+| Staging `up --wait` and HTTP/SQL smoke passed | One lab deployment ran with basic health/connectivity/schema |
+| `inspect .Mounts` points to right source | Lab runtime actually uses the intended mount |
+| Staging named volume has project prefix | Operational project isolation created separate storage in the lab |
+| Production has only `config` output | **No** deployment/backup/host acceptance exists yet for real production |
 
-**Không có gì trong lab chứng minh** một remote host production bất kỳ có cùng filesystem, registry credentials, OS/arch, data volume, backup, secret policies hoặc điều kiện an toàn để nâng cấp. Những yếu tố đó cần kiểm tra riêng và phê duyệt trước rollout.
+**Nothing in the lab proves** any arbitrary remote production host shares the same filesystem, registry credentials, OS/arch, data volumes, backups, secret policies, or safe upgrade conditions. Those factors require separate verification and approval prior to rollout.
 
-**Ghi nhớ:** Kiểm tra cấu hình hiệu lực trước khi chạy trên host đích là quá trình **khóa đúng ngữ cảnh triển khai** (Compose file set/thứ tự, env sources, project name, profiles, Docker context), **đọc model cuối** bằng `docker compose config`, rồi **đối chiếu host, image, ports, paths, secrets, volumes, quyền và dữ liệu đang có**. `config --quiet` giúp chặn lỗi sớm, nhưng không chứng minh host đã sẵn sàng hoặc ứng dụng đã đúng nghiệp vụ. Chỉ thực thi sau khi cả model, chính sách, host và kế hoạch dữ liệu/rollback đã đạt; sau đó xác minh lại bằng `inspect`, healthchecks, logs và smoke/integration tests. Điều quan trọng không phải “file YAML có chạy được không”, mà là **nó có chạy đúng release, đúng môi trường, đúng dữ liệu, trên đúng host mà nhóm đã phê duyệt hay không**.
+**Remember:** Verifying the effective configuration before running on the target host is the process of **locking down the exact deployment context** (Compose file set/order, env sources, project name, profiles, Docker context), **reading the final model** via `docker compose config`, and **cross-checking the host, images, ports, paths, secrets, volumes, permissions, and existing data**. `config --quiet` catches errors early, yet does not prove the host is ready or the application satisfies business requirements. Execute only after model, policy, host, and data/rollback plans all pass; then re-verify with `inspect`, healthchecks, logs, and smoke/integration tests. What matters is not "can the YAML file run?", but **does it run the right release, in the right environment, on the right data, on the exact host the team approved?**

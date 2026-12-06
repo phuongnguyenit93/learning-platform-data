@@ -1,22 +1,22 @@
-# Phân biệt phiên bản hợp đồng, phiên bản triển khai và phiên bản dữ liệu
+# Distinguishing Contract Version, Deployment Version, and Data Version
 
-Một ứng dụng gọi **GET /v1/orders/ord_901**. Server trả response đúng định dạng API v1, dù code đang chạy là bản phát hành **2026.11.27.3**, database đã trải qua **migration 42** và chính bản ghi đơn hàng mang **version = 17**. Bốn con số này cùng xuất hiện mà **không mâu thuẫn**: chúng trả lời những câu hỏi khác nhau.
+An application calls **GET /v1/orders/ord_901**. The server returns a response conforming to API v1, even though the running code is release **2026.11.27.3**, the database has gone through **migration 42**, and the order record itself carries **version = 17**. These four numbers appear together **without contradicting each other**: they answer different questions.
 
-Nhầm lẫn giữa phiên bản hợp đồng API, phiên bản triển khai và phiên bản dữ liệu dẫn đến những quyết định nguy hiểm. Một nhóm có thể nâng build nhưng vô tình đổi response làm hỏng client; một nhóm khác tăng URL từ **/v1** lên **/v2** chỉ vì database đổi cột; hoặc rollback chương trình về build cũ sau migration nhưng build ấy không còn hiểu dữ liệu mới.
+Confusing API contract version, deployment version, and data version leads to dangerous decisions. A team may bump a build yet accidentally alter responses and break clients; another team bumps the URL from **/v1** to **/v2** merely because a database column changed; or operations rolls code back to an older build after a migration even though that build no longer understands the new data.
 
-Trong chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích**, thuộc module **INTEGRATION_API_FUNDAMENTALS**, API được xem như **hợp đồng giao tiếp giữa các hệ thống**. Bài này giúp phân tách các trục phiên bản, nhận diện sự thay đổi nào tác động tới client, thiết kế triển khai an toàn và bảo vệ tính tương thích khi API, mã nguồn và dữ liệu phát triển theo những nhịp khác nhau.
+In the chapter **Contract Evolution, Versioning, and Compatibility**, belonging to the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**. This lesson helps separate version axes, identify which changes impact clients, design safe deployments, and protect compatibility when APIs, source code, and data evolve at different cadences.
 
-## 1. Ba câu hỏi, ba loại phiên bản
+## 1. Three questions, three types of versions
 
-| Loại phiên bản | Câu hỏi chính | Ví dụ | Ai cần quan tâm? |
+| Version type | Primary question | Example | Who cares? |
 | --- | --- | --- | --- |
-| **Phiên bản hợp đồng (contract/API version)** | Caller và provider đang cam kết giao tiếp theo **hình dạng, ngữ nghĩa và hành vi** nào? | **/v1/orders**, **/v2/orders**, một media type có phiên bản | Client tích hợp, nhóm API, đội kiểm thử hợp đồng |
-| **Phiên bản triển khai (implementation/deployment version)** | **Bản code hoặc cấu hình nào** thực sự xử lý request tại một môi trường/instance? | **release-2026.11.27.3**, image digest, Git commit | Nhóm phát triển, DevOps, SRE, hỗ trợ sự cố |
-| **Phiên bản dữ liệu (data version)** | **Mô hình lưu trữ, định dạng thông điệp hoặc trạng thái dữ liệu** đang ở thế hệ nào? | **DB schema migration 42**, event schema v3, order revision 17 | Database, service, event consumer, cơ chế đồng thời và migration |
+| **Contract/API version** | Which **shape, semantics, and behavior** are caller and provider committed to communicating with? | **/v1/orders**, **/v2/orders**, a versioned media type | Integrating clients, API teams, contract testers |
+| **Implementation/deployment version** | Which **build of code or configuration** is actually handling requests on an environment/instance? | **release-2026.11.27.3**, image digest, Git commit | Dev teams, DevOps, SREs, incident responders |
+| **Data version** | Which **storage model, message format, or data state** generation is active? | **DB schema migration 42**, event schema v3, order revision 17 | Databases, services, event consumers, concurrency control, and migrations |
 
-Khái niệm **phiên bản dữ liệu** có thể chỉ nhiều thứ khác nhau: phiên bản **cấu trúc dữ liệu** (*schema version*), phiên bản **định dạng event/file*, phiên bản **một bản ghi** (*revision/version token*) hoặc **snapshot** tại một mốc thời gian. Không nên gộp tất cả thành một trường có tên mơ hồ **version** rồi dùng nó để quyết định tương thích API.
+The phrase **data version** can refer to several different things: **data structure version** (*schema version*), **event/file format version**, **record state version** (*revision/version token*), or a **snapshot** at a point in time. Never collapse all of them into one ambiguous field named **version** and use it to govern API compatibility.
 
-### 1.1. Ví dụ thực tế có đủ ba trục
+### 1.1. Real-world example containing all three axes
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -25,7 +25,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Response giả định:
+Hypothetical response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -41,7 +41,7 @@ Cache-Control: private, no-cache
 }
 ~~~
 
-Ở hậu trường:
+Behind the scenes:
 
 ~~~text
 API contract:       Order API v1
@@ -51,16 +51,16 @@ Order row revision: 17
 Event payload:      order.confirmed schema v2
 ~~~
 
-**/v1** cho biết caller đang dùng hợp đồng API v1 theo thiết kế hệ thống ví dụ. **release-2026.11.27.3** cho biết build đang triển khai. **migration 42** liên quan cấu trúc database. **revision 17** đại diện một trạng thái của đơn hàng để kiểm soát đồng thời, còn **event schema v2** là hợp đồng dữ liệu trên kênh sự kiện. Chúng **không bắt buộc có cùng số hoặc cùng lịch tăng**.
+**/v1** tells the caller it is using API contract v1 under this example system's design. **release-2026.11.27.3** identifies the deployed build. **migration 42** pertains to database structure. **revision 17** represents one state of the order for concurrency control, while **event schema v2** is the data contract on the event channel. They **do not need matching numbers or synchronized increment schedules**.
 
-Trong response, **ETag** là một HTTP validator của representation được chọn, do server quản lý. Chuỗi **"order-ord_901-r17"** chỉ là một cách server minh họa việc tạo ETag; **ETag không bắt buộc phải bằng database row version** và không được suy ra bằng cách client tự ghép tên. Nếu server thay đổi representation giữa v1/v2, encoding hoặc các yếu tố khác, quy tắc validator cũng phải đúng theo HTTP semantics.
+In the response, **ETag** is an HTTP validator for the selected representation, managed by the server. The string **"order-ord_901-r17"** merely illustrates how a server might construct an ETag; **ETag does not have to equal the database row version** and clients must never construct it themselves by guessing patterns. If the server changes representations across v1/v2, encoding, or other dimensions, validator rules must also obey HTTP semantics.
 
-### 1.2. Sơ đồ quan hệ
+### 1.2. Relationship diagram
 
 ~~~mermaid
 flowchart LR
-    C1[Client cũ: API v1] --> G[API gateway hoặc router]
-    C2[Client mới: API v2] --> G
+    C1[Old client: API v1] --> G[API gateway or router]
+    C2[New client: API v2] --> G
     G --> A[Order Service: build R38]
     A --> D[(Database schema 42)]
     D --> R[Order revision 17]
@@ -68,32 +68,32 @@ flowchart LR
     E --> W[Consumer build R19]
 ~~~
 
-Một build có thể phục vụ **nhiều phiên bản API**, một database schema có thể phục vụ **nhiều build trong rolling deployment**, và một sự kiện phiên bản v2 có thể được đọc bởi một consumer có phiên bản phần mềm hoàn toàn khác. Bởi vậy, mô hình quan hệ hữu ích hơn là:
+One build can serve **multiple API versions**, one database schema can serve **multiple builds during a rolling deployment**, and a v2 event can be read by a consumer running a completely different software version. Hence, a more accurate model of relationships is:
 
 ~~~text
-Contract version --được hỗ trợ bởi--> Running implementation
-Running implementation --tương thích với--> Data schemas/formats
-Data revision --biểu diễn--> Trạng thái của một tài nguyên cụ thể
+Contract version --supported by--> Running implementation
+Running implementation --compatible with--> Data schemas/formats
+Data revision --represents--> State of a specific resource
 ~~~
 
-Đây là các **quan hệ tương thích**, không phải một phép ánh xạ một-một.
+These are **compatibility relationships**, not a one-to-one mapping.
 
-## 2. Phiên bản hợp đồng: những gì phía gọi được phép kỳ vọng
+## 2. Contract version: what callers are allowed to expect
 
-**API contract** là tập cam kết mà caller có thể dựa vào. Ngoài URL và tên field, nó còn bao gồm:
+An **API contract** is the set of commitments callers can rely on. Beyond URLs and field names, it includes:
 
-- Method, URI, query/path/header parameter và kiểu dữ liệu.
-- Request/response media type, trường bắt buộc/tùy chọn, enum, ý nghĩa của null và trường vắng mặt.
-- Ngữ nghĩa nghiệp vụ: đơn hàng “confirmed” có nghĩa gì; khi nào được hủy; tổng tiền được tính thế nào.
-- Mã HTTP, cấu trúc lỗi, idempotency, điều kiện đồng thời và pagination.
-- Xác thực, phân quyền, phạm vi tenant và những thay đổi có thể ảnh hưởng khả năng gọi.
-- Các cam kết quan sát được về thứ tự, độ mới, giới hạn, timeout và webhook khi được đưa vào hợp đồng.
+- Methods, URIs, query/path/header parameters, and data types.
+- Request/response media types, required/optional fields, enums, and meanings of null and omitted fields.
+- Business semantics: what a "confirmed" order means; when cancellation is allowed; how totals are calculated.
+- HTTP codes, error structures, idempotency, concurrency preconditions, and pagination.
+- Authentication, authorization, tenant scopes, and changes that can affect callability.
+- Observable commitments on ordering, freshness, limits, timeouts, and webhooks when included in the contract.
 
-Đổi một nhãn URL trong khi những cam kết này giữ nguyên **không tự tạo nhu cầu version mới**. Ngược lại, đổi điều kiện mà client phụ thuộc vào **có thể là breaking change dù URL và JSON schema nhìn không đổi**.
+Changing a URL label while keeping these commitments unchanged **does not itself create a need for a new version**. Conversely, changing conditions clients depend on **can be a breaking change even when URLs and JSON schemas look unchanged**.
 
-### 2.1. Ví dụ thay đổi không nhất thiết cần /v2
+### 2.1. Example change that does not necessarily need /v2
 
-API v1 ban đầu:
+Initial API v1:
 
 ~~~json
 {
@@ -102,7 +102,7 @@ API v1 ban đầu:
 }
 ~~~
 
-Về sau server có thể bổ sung một trường tùy chọn:
+Later, the server may add an optional field:
 
 ~~~json
 {
@@ -112,100 +112,100 @@ Về sau server có thể bổ sung một trường tùy chọn:
 }
 ~~~
 
-Việc thêm trường response **có thể tương thích ngược** nếu hợp đồng v1 công bố client phải bỏ qua những trường response chưa biết, nghĩa của các trường cũ không đổi và các client thực tế không phụ thuộc vào schema đóng. Nhưng nếu client dùng parser từ chối *additional properties*, thay đổi này có thể gây lỗi. Vì thế “thêm field luôn an toàn” là một quy tắc quá đơn giản: phải xét **hợp đồng được công bố và hành vi client hiện hữu**.
+Adding a response field **can be backward compatible** if the v1 contract specifies that clients must ignore unknown response fields, meanings of existing fields stay intact, and actual clients do not enforce closed schemas. Yet if clients use parsers rejecting *additional properties*, this change can cause errors. Therefore, "adding a field is always safe" is an oversimplification: examine **the published contract and existing client behavior**.
 
-### 2.2. Những thay đổi thường được xem là phá vỡ hợp đồng
+### 2.2. Changes commonly considered contract-breaking
 
-| Thay đổi | Rủi ro với caller đang dùng hợp đồng cũ |
+| Change | Risk to callers using old contract |
 | --- | --- |
-| Xóa hoặc đổi tên trường đã công bố | Client không parse được hoặc thiếu dữ liệu bắt buộc |
-| Chuyển một response field từ string sang number | Decoder, code hoặc giao diện có thể hỏng |
-| Biến request field trước đây tùy chọn thành bắt buộc | Request cũ bị từ chối |
-| Thay ngữ nghĩa của một giá trị đã tồn tại | Client xử lý sai nghiệp vụ dù parse thành công |
-| Thu hẹp điều kiện hợp lệ mà client cũ đang dùng | Thao tác trước đây được phép nay lỗi |
-| Đổi status/error contract hoặc semantics retry | Logic phục hồi phía gọi có thể không còn đúng |
-| Đổi quy tắc cursor/sort/consistency đã cam kết | Đồng bộ phân trang có thể bỏ sót hoặc lặp dữ liệu |
-| Thay scope/quyền theo cách làm client mất khả năng truy cập | Tích hợp có thể bị gián đoạn; cần kế hoạch chuyển đổi |
-| Thay format/ý nghĩa event hoặc webhook không tương thích | Consumer có thể bỏ sự kiện hoặc cập nhật sai |
-| Tạo thêm enum value trong hợp đồng có tập giá trị đóng | Client có thể không xử lý được trạng thái mới |
+| Remove or rename a published field | Clients fail to parse or lose required data |
+| Change a response field from string to number | Decoders, code, or UI can break |
+| Turn a previously optional request field into required | Old requests get rejected |
+| Change the meaning of an existing value | Clients make wrong business decisions despite successful parsing |
+| Narrow validation rules old clients rely on | Previously allowed operations now fail |
+| Change status/error contract or retry semantics | Caller recovery logic may break |
+| Change committed cursor/sort/consistency rules | Paginated sync may skip or duplicate data |
+| Change scopes/permissions causing clients to lose access | Integrations disrupt; needs transition plan |
+| Make incompatible changes to event or webhook format/meaning | Consumers drop events or apply wrong updates |
+| Add an enum value in a closed-value contract | Clients may fail to handle the new state |
 
-Một thay đổi có thể **không phá schema** nhưng **phá semantics**. Ví dụ API giữ trường **price** kiểu number nhưng đổi từ “đơn vị VND” sang “đơn vị nghìn VND” mà không đổi trường/đơn vị công bố. Client vẫn parse được nhưng có thể thanh toán sai. Đây là dạng thay đổi nghiêm trọng.
+A change can **preserve the schema** yet **break semantics**. For example, an API keeps **price** as a number yet changes it from "VND" to "thousands of VND" without updating the field or published unit. Clients still parse it yet may charge wrong amounts. This is a severe kind of change.
 
-### 2.3. SemVer có thể dùng, nhưng không có quy tắc HTTP bắt buộc
+### 2.3. SemVer can be used, yet no universal HTTP rule enforces it
 
-Một nhóm có thể quản lý tài liệu hoặc package API bằng **MAJOR.MINOR.PATCH** và dùng tăng major khi phá tương thích, tăng minor khi thêm tính năng tương thích, tăng patch khi sửa lỗi không đổi contract. Tuy nhiên:
+A team may manage API docs or packages with **MAJOR.MINOR.PATCH**, bumping major on breaking changes, minor on compatible additions, and patch on contract-preserving fixes. However:
 
-- **SemVer không phải quy tắc tự động của mọi API HTTP**.
-- URL **/v1** không nhất thiết đổi ở mỗi lần tăng minor/patch nội bộ.
-- Client cần biết **chính xác contract và compatibility policy**, không chỉ thấy con số tăng.
-- Sửa một bug ở server có thể **thay đổi hành vi đang được client phụ thuộc**, nên vẫn cần đánh giá mức độ ảnh hưởng.
+- **SemVer is not an automatic rule of every HTTP API.**
+- URL **/v1** does not need to change on every internal minor/patch bump.
+- Clients need to know **the exact contract and compatibility policy**, not just see a number increment.
+- Fixing a server bug can **change behavior clients relied on**, so impact still needs assessment.
 
-API cũng có thể version bằng đường dẫn, query/header hoặc media type. Lựa chọn này là quyết định giao thức và quản trị, không đồng nghĩa phiên bản build hay database.
+APIs can also version via paths, queries/headers, or media types. That choice is a protocol and governance decision, distinct from build or database versions.
 
-## 3. Phiên bản triển khai: bản chương trình đang chạy
+## 3. Deployment version: the running software build
 
-**Implementation/deployment version** xác định artifact hoặc tổ hợp code/config cụ thể đang phục vụ request: Git SHA, container digest, build number, release tag hoặc một deployment ID. Nó phục vụ **debug, rollout, audit, quan sát sự cố, rollback và kiểm soát tương thích nội bộ**.
+**Implementation/deployment version** identifies the specific artifact or code/config bundle serving requests: Git SHA, container digest, build number, release tag, or deployment ID. It serves **debugging, rollouts, auditing, incident observation, rollbacks, and internal compatibility tracking**.
 
-Ví dụ các release kế tiếp:
+Example sequence of releases:
 
-| Release đang chạy | API contract đang hỗ trợ | Thay đổi nội bộ |
+| Running release | Supported API contracts | Internal change |
 | --- | --- | --- |
-| R35 | v1 | Cơ chế xử lý đơn hàng trước tối ưu |
-| R36 | v1 | Thêm index DB, giảm p95 latency, không đổi response |
-| R37 | v1 | Sửa retry cho Payment Service và thêm telemetry |
-| R38 | v1 và v2 | Thêm adapter v2 trong khi vẫn giữ v1 |
-| R39 | v1 và v2 | Đổi cache implementation, giữ contract |
+| R35 | v1 | Initial unoptimized order handler |
+| R36 | v1 | Added DB index, lower p95 latency, unchanged response |
+| R37 | v1 | Fixed Payment Service retries and added telemetry |
+| R38 | v1 and v2 | Added v2 adapter while keeping v1 |
+| R39 | v1 and v2 | Swapped cache implementation, preserved contracts |
 
-**Không nên tăng API /v1 thành /v2 chỉ vì phát hành R36, R37 hoặc R39** nếu hành vi đã cam kết vẫn tương thích. Ngược lại, một release có thể triển khai một hợp đồng v2 mới, nhưng không vì thế toàn bộ client cũ bắt buộc phải nâng ngay.
+**Never bump API /v1 to /v2 merely because R36, R37, or R39 shipped** when committed observable behavior stays compatible. Conversely, a release can deploy a new v2 contract without forcing all old clients to upgrade immediately.
 
-### 3.1. Nhiều phiên bản build có thể chạy cùng lúc
+### 3.1. Multiple build versions can run simultaneously
 
-Trong rolling deployment hoặc canary release:
+During a rolling deployment or canary release:
 
 ~~~text
-Region A: R37 (phục vụ API v1)
-Region B: R38 (phục vụ API v1 và v2)
-Canary 5%: R39 (phục vụ API v1 và v2)
+Region A: R37 (serves API v1)
+Region B: R38 (serves API v1 and v2)
+Canary 5%: R39 (serves API v1 and v2)
 ~~~
 
-Cùng một request **/v1/orders/ord_901** có thể được xử lý bởi R37 hoặc R38 tùy routing. Nếu một build trả trường sai hoặc xử lý enum khác nhau, client có thể gặp lỗi **không ổn định theo từng request**. Vì vậy điều kiện quan trọng là:
+The same **/v1/orders/ord_901** request may be handled by R37 or R38 depending on routing. If one build returns a different field or handles an enum differently, clients experience **inconsistent errors per request**. Hence the critical rule:
 
-> Tất cả build đang nhận traffic cho **cùng một contract version** phải đáp ứng những cam kết của version đó, trừ những khác biệt được công bố và kiểm soát rõ ràng.
+> Every build serving traffic for **the same contract version** must uphold that version's commitments, barring explicitly published and controlled differences.
 
-Không dựa vào việc canary chỉ 5% để cho phép response v1 phá tương thích ở 5% request. Canary giảm phạm vi ảnh hưởng, **không biến breaking change thành tương thích**.
+Never rely on a canary being "only 5%" to let v1 responses break compatibility on 5% of requests. Canary limits blast radius; **it does not turn a breaking change into a compatible one**.
 
-### 3.2. Build version không nhất thiết xuất hiện trong API response
+### 3.2. Build versions do not need to appear in API responses
 
-Một hệ thống có thể cung cấp **request_id**, vùng xử lý hoặc release metadata cho vận hành, nhưng không bắt buộc và đôi khi không nên trả build fingerprint chi tiết cho client ngoài. Phía cung cấp có thể gắn deployment ID trong telemetry nội bộ để tra lỗi, trong khi phía gọi chỉ cần biết API contract.
+A system might attach a **request_id**, region, or operational metadata, yet is not required—and often should not—expose detailed build fingerprints to external clients. Providers can attach deployment IDs in internal telemetry to trace bugs while callers rely strictly on the API contract.
 
-Nếu có endpoint chẩn đoán phiên bản triển khai, cần tránh tiết lộ thông tin có thể hỗ trợ dò tìm lỗ hổng và kiểm soát quyền phù hợp. **Build number không phải giao diện negotiation cho caller**: client không nên quyết định JSON parser dựa trên việc hôm nay request tình cờ tới pod R38 hay R39.
+If a diagnostic version endpoint exists, avoid exposing details that aid vulnerability reconnaissance and enforce proper authorization. **Build numbers are not negotiation interfaces for callers**: clients should never pick JSON parsers based on whether today's request happened to hit pod R38 or R39.
 
-### 3.3. Feature flag và configuration cũng là trạng thái triển khai
+### 3.3. Feature flags and configuration are also deployment state
 
-Hai instance dùng cùng container image có thể hành xử khác nếu cờ tính năng hoặc cấu hình khác. Trong hệ thống sản xuất, “release version” để tái hiện sự cố có thể cần:
+Two instances running the same container image behave differently if feature flags or configs differ. In production, reproducing an incident by "release version" may require:
 
 ~~~text
 artifact digest + config revision + feature flag snapshot
 ~~~
 
-Không có nghĩa phải lộ mọi chi tiết này ra API. Điều quan trọng là **theo dõi đủ dữ kiện để giải thích sự khác biệt**, và không bật cờ gây thay đổi hợp đồng v1 cho một nhóm client nếu client ấy chưa được thông báo và chuẩn bị.
+That does not mean exposing all those details in the API. What matters is **tracking enough context to explain differences**, and never toggling flags that alter the v1 contract for clients unless they were notified and prepared.
 
-## 4. Phiên bản dữ liệu: cần hỏi “dữ liệu nào?”
+## 4. Data version: ask "which data?"
 
-**Data version** không phải một khái niệm duy nhất. Ít nhất bốn loại cần phân biệt, vì mỗi loại giải quyết một vấn đề riêng:
+**Data version** is not one single concept. At least four kinds must be separated, because each solves a different problem:
 
-| Khái niệm | Ví dụ | Mục đích | Không đại diện cho |
+| Concept | Example | Purpose | Does not represent |
 | --- | --- | --- | --- |
-| **Database schema version** | migration 42 | Theo dõi cấu trúc bảng, index, constraint và trạng thái migration | Phiên bản API contract dành cho client |
-| **Record/entity revision** | order.version = 17 | Xác định thế hệ trạng thái của một bản ghi, thường dùng kiểm soát đồng thời | Phiên bản schema hoặc phiên bản build |
-| **Data format/schema version** | stored document schema v3, event schema v2 | Giải mã và chuyển đổi payload/file/message | Số lần bản ghi đã thay đổi |
-| **Snapshot/checkpoint version** | snapshot ID, sequence 10880, as_of timestamp | Xác định mốc quan sát dữ liệu hoặc vị trí đồng bộ | Phiên bản URL hay code thực thi |
+| **Database schema version** | migration 42 | Tracks table, index, constraint, and migration state | Client-facing API contract version |
+| **Record/entity revision** | order.version = 17 | Identifies state generation of one record, often for concurrency | Schema version or build version |
+| **Data format/schema version** | stored document schema v3, event schema v2 | Decodes and transforms payloads/files/messages | Number of times a record mutated |
+| **Snapshot/checkpoint version** | snapshot ID, sequence 10880, as_of timestamp | Identifies data observation point or sync position | URL version or running code version |
 
-Một bảng có thể ở schema migration 42, nhưng các hàng bên trong có revision lần lượt 3, 17 và 240. Những hàng đó không cần cùng revision. Đồng thời một cột JSON có thể chứa các document schema v2 và v3 trong giai đoạn migration. Vì thế câu “data version đang là 3” là chưa đủ rõ khi thiếu tên hệ thống, tập dữ liệu và mục đích.
+One table can sit at schema migration 42 while rows inside have revisions 3, 17, and 240. Those rows need not share revisions. Meanwhile, a JSON column may hold schema v2 and v3 documents during migration. Therefore, saying "data version is 3" is ambiguous without naming the system, dataset, and purpose.
 
-### 4.1. Database schema version: thế hệ của cấu trúc lưu trữ
+### 4.1. Database schema version: generation of storage structure
 
-Ví dụ database ban đầu:
+Initial database example:
 
 ~~~sql
 CREATE TABLE orders (
@@ -215,24 +215,24 @@ CREATE TABLE orders (
 );
 ~~~
 
-Một migration về sau bổ sung currency:
+A later migration adds currency:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN currency CHAR(3);
 ~~~
 
-Giả sử hệ thống ghi nhận thay đổi này là **migration 42**. Đây là phiên bản schema **nội bộ**. Nó giúp đội triển khai biết database nào đã nhận migration, cần chạy bước tiếp theo nào và rollback có an toàn không.
+Suppose the system records this change as **migration 42**. This is an **internal** schema version. It tells deployment teams which databases received the migration, what step runs next, and whether rollback is safe.
 
-**Không cần đổi /v1 thành /v2 chỉ vì thêm cột currency.** Nếu API v1 từ trước đã trả **total_amount** theo một đơn vị VND cố định, service mới có thể đọc cột currency và vẫn tạo response v1 đúng như cam kết. Với API v2, service có thể công bố thêm currency theo schema v2. Đây là **hai view hợp đồng khác nhau trên cùng dữ liệu lưu trữ**.
+**No need to change /v1 to /v2 just because a currency column was added.** If API v1 already returned **total_amount** in fixed VND units, the new service can read currency and still build v1 responses as promised. On API v2, the service can publish currency per the v2 schema. These are **two distinct contract views over the same stored data**.
 
-Ngược lại, nếu migration đổi cách lưu giá từ **đồng** sang **xu** hoặc sang nhiều loại tiền tệ, service phải chuyển đổi dữ liệu và giữ đúng ngữ nghĩa của các phiên bản API. Việc đổi storage representation không cho phép âm thầm đổi ý nghĩa của **total_amount** mà client v1 đang dùng.
+Conversely, if a migration shifts storage from **đồng** to **cents** or multiple currencies, the service must convert data and preserve each API version's semantics. Changing storage representation never justifies silently changing the meaning of **total_amount** that v1 clients rely on.
 
-### 4.2. Record revision: trạng thái của một tài nguyên cụ thể
+### 4.2. Record revision: state of a specific resource
 
-Giả sử order.version = 17, nghĩa là bản ghi hiện tại có revision 17 theo quy tắc của hệ thống. Hai client đồng thời đọc nó rồi cùng gửi PATCH. Nếu không có kiểm soát, thay đổi của một client có thể ghi đè thay đổi của client kia.
+Suppose `order.version = 17`, meaning the record currently has revision 17 under system rules. Two clients read it concurrently and both send PATCH. Without concurrency control, one client's update can overwrite the other's.
 
-Ví dụ API có **ETag** cho cùng tài nguyên:
+Example API with **ETag** for the same resource:
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -247,11 +247,11 @@ ETag: "order-ord_901-r17"
 {
   "id": "ord_901",
   "status": "draft",
-  "shipping_note": "Giao giờ hành chính"
+  "shipping_note": "Deliver during business hours"
 }
 ~~~
 
-Client gửi yêu cầu có điều kiện:
+Client sends a conditional request:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -259,17 +259,17 @@ If-Match: "order-ord_901-r17"
 Content-Type: application/merge-patch+json
 
 {
-  "shipping_note": "Giao sau 17 giờ"
+  "shipping_note": "Deliver after 5 PM"
 }
 ~~~
 
-Server kiểm tra **If-Match** đối với **representation hiện tại của target resource** theo HTTP precondition, rồi áp dụng kiểm tra quyền, điều kiện nghiệp vụ và cập nhật có kiểm soát. Nếu validator không còn khớp thì **412 Precondition Failed** phù hợp. Với các xung đột trạng thái ứng dụng không biểu diễn bằng HTTP precondition, **409 Conflict** có thể phù hợp theo hợp đồng.
+The server checks **If-Match** against the **current representation of the target resource** per HTTP preconditions, then runs authorization, business rules, and the controlled update. If the validator no longer matches, **412 Precondition Failed** is appropriate. For application state conflicts not expressed as HTTP preconditions, **409 Conflict** may fit per contract.
 
-Lưu ý: **If-Match dùng phép so sánh strong ETag theo HTTP semantics**. Không dùng weak ETag làm bằng chứng thay thế tương đương cho một điều kiện ghi yêu cầu strong comparison. ETag phải do server phát hành cho representation; nếu dùng database revision làm đầu vào tạo ETag, server vẫn phải đảm bảo giá trị validator phản ánh đúng những thay đổi có ý nghĩa của representation đang được so khớp.
+Note: **If-Match uses strong ETag comparison per HTTP semantics.** Do not treat weak ETags as equivalent substitutes for write conditions requiring strong comparison. ETags must be issued by the server for the representation; if database revisions feed into ETag generation, the server must still ensure the validator reflects meaningful changes to the compared representation.
 
-### 4.3. Data schema version: định dạng payload đang lưu hoặc trao đổi
+### 4.3. Data schema version: format of stored or exchanged payloads
 
-Giả sử dịch vụ lưu một JSON document trong database:
+Suppose a service stores a JSON document in the database:
 
 ~~~json
 {
@@ -280,7 +280,7 @@ Giả sử dịch vụ lưu một JSON document trong database:
 }
 ~~~
 
-Phiên bản mới có thể đổi cấu trúc nội bộ:
+A newer version changes the internal structure:
 
 ~~~json
 {
@@ -293,11 +293,11 @@ Phiên bản mới có thể đổi cấu trúc nội bộ:
 }
 ~~~
 
-Nếu cả v2 và v3 tồn tại trong cùng kho dữ liệu trong quá trình chuyển đổi, service cần **đọc theo schema_version**, chuẩn hóa về domain model rồi mới trả response API theo **contract version mà caller chọn**. Không được tự gửi nguyên document nội bộ v3 cho client API v1 nếu v1 không công bố định dạng đó.
+While both v2 and v3 exist in the same store during transition, the service must **read by `schema_version`**, normalize into the domain model, and emit API responses matching **the contract version chosen by the caller**. Never send raw internal v3 documents directly to API v1 clients if v1 never published that format.
 
-### 4.4. Event schema version có thể đồng thời là một hợp đồng khác
+### 4.4. Event schema version can simultaneously be another contract
 
-Một event được phát qua broker có thể trông như:
+An event published through a broker might look like:
 
 ~~~json
 {
@@ -315,13 +315,13 @@ Một event được phát qua broker có thể trông như:
 }
 ~~~
 
-**Sắc thái quan trọng:** Event schema version là **phiên bản định dạng dữ liệu** của thông điệp, nhưng khi consumer phụ thuộc vào nó, đó cũng là **phiên bản hợp đồng của giao diện sự kiện**. Nó không đồng nghĩa với **HTTP Order API v2**, dù cả hai có thể cùng dùng số 2. Cần đánh giá tương thích và phát hành contract cho **từng kênh giao tiếp**: HTTP, webhook, message broker, file export.
+**Important nuance:** Event schema version is a **data format version** of the message, yet when consumers depend on it, it is also the **contract version of the event interface**. It is not synonymous with **HTTP Order API v2**, even if both happen to use the number 2. Assess compatibility and version contracts for **each communication channel**: HTTP, webhooks, message brokers, and file exports.
 
-Khi hệ thống lưu event lâu dài (event store), phiên bản định dạng còn ảnh hưởng **khả năng đọc lại lịch sử**. Một consumer mới chỉ hiểu schema v3 có thể thất bại khi replay event v1/v2; cần adapter/upcaster hoặc cơ chế hỗ trợ tương thích với dữ liệu cũ.
+When systems retain events long-term (event stores), format versions also affect **historical replay**. A new consumer understanding only schema v3 will fail when replaying v1/v2 events; you need adapters/upcasters or backward-compatible handling for old data.
 
-### 4.5. Snapshot version và thời điểm dữ liệu
+### 4.5. Snapshot version and data point-in-time
 
-Một response danh sách có thể bao gồm:
+A list response may include:
 
 ~~~json
 {
@@ -336,79 +336,79 @@ Một response danh sách có thể bao gồm:
 }
 ~~~
 
-Ở đây **snapshot_id** hoặc **as_of** mô tả một mốc quan sát dữ liệu. Chúng có thể hữu ích để giữ tính ổn định phân trang hoặc đánh giá độ mới của reporting/search index. **Chúng không cho biết build đang chạy** và cũng không tự thể hiện **HTTP contract v1/v2**. Nếu cursor mã hóa snapshot, client vẫn nên coi cursor là opaque và dùng theo thời hạn/điều kiện hợp đồng.
+Here **snapshot_id** or **as_of** describes a point-in-time observation of data. They help keep pagination stable or indicate freshness of reporting/search indexes. **They do not identify the running build**, nor do they represent **HTTP contract v1/v2**. Even if a cursor encodes a snapshot, clients should treat cursors as opaque and obey contract lifetimes/conditions.
 
-## 5. Một release, nhiều contract và nhiều data schema là bình thường
+## 5. One release, multiple contracts, and multiple data schemas is normal
 
-Hãy xét một ma trận triển khai minh họa:
+Consider an illustrative deployment timeline:
 
-| Thời điểm | Running build | HTTP contracts | DB schema | Dữ liệu có thể tồn tại |
+| Time | Running build | HTTP contracts | DB schema | Data that may exist |
 | --- | --- | --- | --- | --- |
-| T0 | R35 | v1 | S40 | Hàng theo cấu trúc S40 |
-| T1 | R36 | v1 | S41 | Dữ liệu cũ và cột mới còn null |
-| T2 | R37 | v1 | S42 | Một phần dữ liệu đã backfill, một phần chưa |
-| T3 | R38 | v1, v2 | S42 | Cùng DB phục vụ hai representation API |
-| T4 | R39 và R38 cùng chạy | v1, v2 | S42 | Nhiều revision của order, có event schema v1/v2 tùy hợp đồng |
-| T5 | R40 | v2; v1 còn qua adapter nếu cam kết | S43 | Dữ liệu chuẩn hóa theo schema mới |
+| T0 | R35 | v1 | S40 | Rows in S40 structure |
+| T1 | R36 | v1 | S41 | Old data with new nullable columns |
+| T2 | R37 | v1 | S42 | Partially backfilled data, partially unbackfilled |
+| T3 | R38 | v1, v2 | S42 | Same DB serving two API representations |
+| T4 | R39 and R38 running together | v1, v2 | S42 | Multiple order revisions, event schemas v1/v2 per contract |
+| T5 | R40 | v2; v1 via adapter if committed | S43 | Data normalized to new schema |
 
-**S40–S43 là nhãn schema giả định**, R35–R40 là tên release giả định, không phải quy ước bắt buộc. Bảng mô tả **những trạng thái có thể chấp nhận nếu kiểm thử tương thích**, không đảm bảo cứ chạy migration hay release theo số tăng là an toàn.
+**S40–S43 are hypothetical schema labels** and R35–R40 are hypothetical release names, not mandatory conventions. The table shows **acceptable states when compatibility-tested**, not a guarantee that running migrations or releases in numeric order is automatically safe.
 
-### 5.1. Compatibility matrix giữa build và database
+### 5.1. Compatibility matrix between builds and databases
 
-Một nhóm triển khai nên duy trì bảng như:
+A deployment team should maintain a table such as:
 
 | Build | S40 | S41 | S42 | S43 |
 | --- | --- | --- | --- | --- |
-| R35 | Supported | Cần kiểm thử | Unsupported | Unsupported |
-| R36 | Supported | Supported | Supported nếu còn cột cũ | Unsupported |
-| R38 | Unsupported | Supported | Supported | Cần kiểm thử |
+| R35 | Supported | Needs testing | Unsupported | Unsupported |
+| R36 | Supported | Supported | Supported if old columns remain | Unsupported |
+| R38 | Unsupported | Supported | Supported | Needs testing |
 | R40 | Unsupported | Unsupported | Supported | Supported |
 
-Các ô chỉ minh họa **vì sao cần một bảng tương thích**; không khẳng định các build cụ thể trên tồn tại. Nên thể hiện rõ:
+These cells only illustrate **why a compatibility matrix is needed**; they do not assert those specific builds exist. Make explicit:
 
-- Build nào **đọc được** dữ liệu/schema nào.
-- Build nào **ghi ra định dạng** mà build khác có thể đọc.
-- Có yêu cầu **feature flag** hoặc **backfill** trước khi bật tính năng hay không.
-- Được phép **rollback** về build nào sau mỗi migration.
-- Trong rolling deployment, các build cũ/mới có **cùng lúc dùng database** được không.
+- Which builds can **read** which data/schemas.
+- Which builds **write formats** that other builds can read.
+- Whether a **feature flag** or **backfill** is required before enabling features.
+- Which builds are safe **rollback** targets after each migration.
+- Whether old and new builds can **share the database concurrently** during rolling deployments.
 
-**Tương thích đọc chưa đủ:** R35 có thể parse cột mới nhưng vẫn ghi lại record theo định dạng cũ làm mất trường mà R38 cần. Phải kiểm tra **khả năng đọc và ghi dưới cấu hình trộn phiên bản**.
+**Read compatibility is not enough:** R35 might parse a new column yet overwrite records in the old format, wiping out fields R38 needs. Verify **both read and write compatibility under mixed-version configurations**.
 
-### 5.2. Không có ánh xạ “API v2 = DB v2 = build v2”
+### 5.2. There is no "API v2 = DB v2 = build v2" mapping
 
-Việc đặt ba trục cùng số có vẻ đơn giản nhưng dẫn đến phụ thuộc sai:
+Aligning all three axes to the same number looks simple yet creates false coupling:
 
 ~~~text
-API v1 -> Build R35, R36, R37, R38...
-API v2 -> Build R38, R39, R40...
-DB S42 -> phục vụ Build R37, R38, R39, R40 nếu tương thích
-Order revision 17 -> chỉ một trạng thái của ord_901
+API v1 -> Builds R35, R36, R37, R38...
+API v2 -> Builds R38, R39, R40...
+DB S42 -> serves Builds R37, R38, R39, R40 if compatible
+Order revision 17 -> just one state of ord_901
 ~~~
 
-Một client sử dụng API v1 không cần biết database đang S42. Khi đổi database mà API v1 vẫn đúng, không cần buộc client nâng. Khi triển khai bản vá bảo mật mới, không cần thay đồng loạt API path. Và khi một order revision tăng từ 17 lên 18, **API contract và build có thể hoàn toàn không đổi**.
+A client calling API v1 does not need to know the database is on S42. Changing the database while keeping API v1 accurate does not force clients to upgrade. Deploying a security patch does not require changing all API paths. And when an order's revision increments from 17 to 18, **the API contract and build stay completely unchanged**.
 
-## 6. Tách DTO/API contract khỏi domain model và entity lưu trữ
+## 6. Decouple DTO/API contracts from domain models and storage entities
 
-Một lỗi kiến trúc phổ biến là dùng **cùng một object class** để làm database entity, JSON response và request cập nhật. Khi thêm cột mới, object được serialize trực tiếp và trường mới xuất hiện ngoài API mà chưa được duyệt. Khi đổi field trong database, client đang chạy bỗng không parse được response.
+A common architectural flaw is using **a single object class** as database entity, JSON response, and update request. Adding a DB column serializes straight out into the API unreviewed. Renaming a DB field suddenly breaks live clients' response parsing.
 
-Một thiết kế tách lớp:
+A layered design:
 
 ~~~mermaid
 flowchart LR
-    Q[HTTP client: v1 hoặc v2] --> C[Contract adapter: request/response DTO]
-    C --> V[Validation và authorization]
-    V --> M[Domain model và business rules]
+    Q[HTTP client: v1 or v2] --> C[Contract adapter: request/response DTO]
+    C --> V[Validation and authorization]
+    V --> M[Domain model and business rules]
     M --> P[Persistence adapter]
-    P --> D[(DB schema hiện hành)]
+    P --> D[(Current DB schema)]
     M --> O[Event adapter / outbox]
-    O --> E[Event schema version riêng]
+    O --> E[Separate event schema version]
 ~~~
 
-Một thay đổi ở **persistence adapter** không mặc nhiên đổi **response DTO**. Một thay đổi ở **contract adapter v2** không buộc **domain model** phải giữ các tên field của v2, và cũng không buộc xóa v1.
+A change in the **persistence adapter** does not automatically alter **response DTOs**. A change in **contract adapter v2** does not force the **domain model** to adopt v2 field names, nor force removing v1.
 
-### 6.1. Ví dụ TypeScript: hai hợp đồng, cùng model
+### 6.1. TypeScript example: two contracts, one model
 
-Giả sử model nội bộ dùng đơn vị tiền rõ ràng:
+Suppose the internal model uses explicit currency units:
 
 ~~~typescript
 type Money = {
@@ -423,14 +423,14 @@ type Order = {
   revision: number;
 };
 
-// Hợp đồng v1 đã công bố total_amount là số đồng VND.
+// Contract v1 published total_amount as whole VND.
 type OrderV1 = {
   id: string;
   status: string;
   total_amount: number;
 };
 
-// Hợp đồng v2 thể hiện tiền tệ tường minh.
+// Contract v2 represents currency explicitly.
 type OrderV2 = {
   id: string;
   status: string;
@@ -442,8 +442,8 @@ type OrderV2 = {
 
 function toOrderV1(order: Order): OrderV1 {
   if (order.total.currency !== "VND") {
-    // Contract v1 không biểu diễn được tiền tệ ngoài VND.
-    // Không tự ý trả số USD như giá trị VND.
+    // Contract v1 cannot represent non-VND currencies.
+    // Never silently return USD numbers as VND values.
     throw new Error("ORDER_NOT_REPRESENTABLE_IN_V1");
   }
   return {
@@ -465,18 +465,18 @@ function toOrderV2(order: Order): OrderV2 {
 }
 ~~~
 
-Ví dụ giả định **total_amount của v1 luôn là VND ở đơn vị nhỏ nhất phù hợp hợp đồng**, và với VND theo quy tắc biểu diễn ví dụ đó chính là số đồng. Đây không phải bộ chuyển đổi tiền tệ; **không được ép một đơn USD thành VND chỉ bằng đổi tên field**.
+This example assumes **v1 `total_amount` is always VND in the contract's minor unit**, which for VND in this illustrative convention is whole đồng. This is not a currency converter; **never coerce a USD order into VND merely by renaming fields**.
 
-Điều cần rút ra:
+Key takeaways:
 
-1. **Một Order domain model** có thể tạo ra **hai response contract khác nhau**.
-2. **Không nên serialize trực tiếp database entity** nếu nó có field server-owned hoặc khác với contract.
-3. Khi v2 có chức năng mà v1 không thể biểu diễn, server cần **quyết định chính sách rõ**: giữ giới hạn nghiệp vụ cho client v1, từ chối trường hợp không biểu diễn được, hoặc cung cấp đường chuyển đổi có kiểm soát.
-4. Chỉ tạo adapter ở response chưa đủ: các **request validator, error contract, webhook và side effect** khác nhau cũng phải được đánh giá.
+1. **One Order domain model** can produce **two different response contracts**.
+2. **Never serialize database entities directly** if they hold server-owned fields or differ from the contract.
+3. When v2 introduces capabilities v1 cannot represent, the server needs an **explicit policy**: restrict the feature for v1 clients, reject unrepresentable cases, or provide a controlled migration path.
+4. Response adapters alone are insufficient: differing **request validators, error contracts, webhooks, and side effects** must also be assessed.
 
-### 6.2. Tránh biến API v1 thành v2 trá hình
+### 6.2. Avoid turning API v1 into disguised v2
 
-Không nên cập nhật một endpoint **/v1/orders** âm thầm trả:
+Do not update `/v1/orders` to silently return:
 
 ~~~json
 {
@@ -489,74 +489,74 @@ Không nên cập nhật một endpoint **/v1/orders** âm thầm trả:
 }
 ~~~
 
-nếu v1 đã công bố trường **total_amount** và client yêu cầu nó. Response v2 có thể phù hợp ở **/v2/orders**, nhưng đổi hợp đồng v1 như vậy khiến những client chưa được nâng phiên bản bị hỏng.
+if v1 published **total_amount** and clients require it. The v2 response belongs on **/v2/orders**; changing v1 like this breaks un-upgraded clients.
 
-Để hỗ trợ đồng tồn tại, có thể giữ hai router/controller/serializer v1/v2 và sử dụng chung một domain service, hoặc một cơ chế lựa chọn representation đã được công bố. Điều quan trọng không phải số lượng class mà là **bảo tồn đúng cam kết của mỗi version trong toàn bộ quá trình triển khai**.
+To coexist, maintain separate v1/v2 routers/controllers/serializers sharing a domain service, or use a published representation selector. What matters is not class count, but **preserving every version's commitments throughout deployment**.
 
-## 7. Khi nào cần tạo hợp đồng API mới?
+## 7. When is a new API contract needed?
 
-Một quyết định thực tế là chia thay đổi thành ít nhất ba nhóm:
+A practical decision splits changes into at least three categories:
 
-| Loại thay đổi | Ví dụ | Hướng xử lý |
+| Change category | Example | Handling approach |
 | --- | --- | --- |
-| **Chỉ nội bộ** | Tối ưu query, đổi framework, thêm index, refactor service | Giữ contract nếu hành vi quan sát được tương thích; tăng build/deployment version |
-| **Tương thích ở giao diện** | Bổ sung response field tùy chọn trong schema mở, thêm endpoint mới | Có thể giữ v1 nếu policy và client thật sự cho phép; test và công bố |
-| **Phá tương thích** | Xóa field bắt buộc, đổi kiểu/đơn vị, đổi semantics, thu hẹp input không tương thích | Có thể cần contract version mới, migration/adapter hoặc lộ trình deprecation |
+| **Internal only** | Query optimization, framework upgrade, adding index, service refactor | Keep contract if observable behavior stays compatible; bump build/deployment version |
+| **Interface-compatible** | Adding optional response field in open schema, adding new endpoint | Can stay on v1 if policy and real clients permit; test and publish |
+| **Compatibility-breaking** | Removing required field, changing type/unit, changing semantics, incompatible input tightening | May need new contract version, migration/adapter, or deprecation timeline |
 
-Không thể quyết định breaking chỉ bằng việc so sánh OpenAPI JSON. Một contract diff thường phát hiện **field/type/required/status**, nhưng khó tự biết **nghĩa của enum, đơn vị tiền, quy tắc retry, độ mới dữ liệu hoặc quyền truy cập** đã đổi hay chưa.
+Breaking changes cannot be determined solely by diffing OpenAPI JSON. A contract diff catches **fields/types/required/statuses**, yet misses whether **enum meanings, currency units, retry rules, data freshness, or access permissions** changed.
 
-### 7.1. Thêm trường response: điều kiện tương thích
+### 7.1. Adding response fields: compatibility conditions
 
-Bổ sung trường có thể giữ v1 nếu:
+Additions can stay on v1 if:
 
-- Field cũ, kiểu, điều kiện required và ý nghĩa không đổi.
-- Client được yêu cầu **bỏ qua field response chưa biết**, và có bằng chứng phần lớn caller làm đúng.
-- Không vô tình lộ dữ liệu riêng tư hoặc server-owned.
-- Không làm tăng payload vượt giới hạn mà client đã được cam kết.
-- Không làm thay đổi ETag/cache key/serialization theo cách phá contract đã công bố.
+- Existing fields, types, requiredness, and meanings stay unchanged.
+- Clients are required to **ignore unknown response fields**, with evidence most callers comply.
+- Private or server-owned data is not leaked accidentally.
+- Payload growth stays within limits committed to clients.
+- ETags/cache keys/serialization do not change in ways breaking the published contract.
 
-**Không tự thêm một field nhạy cảm chỉ vì “schema additive”.** Mỗi trường mới còn cần kiểm tra phân quyền và privacy.
+**Never add a sensitive field merely because "the schema is additive".** Every new field still needs authorization and privacy review.
 
-### 7.2. Thêm enum value: an toàn khi tập giá trị được thiết kế mở
+### 7.2. Adding enum values: safe when the value set is designed open
 
-Giả sử status từ:
+Suppose `status` changes from:
 
 ~~~text
 pending | confirmed | cancelled
 ~~~
 
-thành:
+to:
 
 ~~~text
 pending | awaiting_manual_review | confirmed | cancelled
 ~~~
 
-Client cũ có thể không biết **awaiting_manual_review**. Nếu client parse enum thành tập đóng và throw exception, API mới sẽ phá tích hợp. Nếu contract từ đầu cho phép giá trị mở rộng, client có fallback an toàn cho unknown status, việc thêm trạng thái có thể tương thích hơn.
+Old clients may not recognize **awaiting_manual_review**. If clients parse enums as closed sets and throw exceptions, the new API breaks integrations. If the contract allowed extensible values from the start and clients implement safe unknown fallbacks, adding states is more compatible.
 
-Tuy nhiên **fallback không nên diễn giải unknown thành confirmed hoặc paid**. Với trạng thái liên quan tiền và quyền, phản ứng an toàn thường là **chưa xác định/chờ xác minh**, không tự quyết định hoàn tất.
+However, **fallbacks must never interpret unknown as confirmed or paid**. For monetary or permission states, the safe reaction is usually **indeterminate/pending verification**, never auto-completing.
 
-### 7.3. Thêm yêu cầu bảo mật không đơn giản là “không breaking”
+### 7.3. Adding security requirements is not simply "non-breaking"
 
-Ví dụ bổ sung bắt buộc **If-Match** cho PATCH, yêu cầu scope mới hoặc tắt thuật toán ký cũ có thể bảo vệ hệ thống tốt hơn, nhưng caller cũ có thể bị lỗi. Cần cân bằng **yêu cầu an ninh** với **lộ trình chuyển đổi và truyền thông**.
+Requiring **If-Match** on PATCH, requiring a new scope, or disabling old signing algorithms strengthens security, yet can break old callers. Balance **security needs** with **transition paths and communication**.
 
-Đối với lỗ hổng nghiêm trọng, nhà cung cấp có thể phải hành động khẩn cấp dù gây không tương thích; khi đó cần thông báo phạm vi ảnh hưởng, đường phục hồi và ngoại lệ hợp đồng phù hợp. Khả năng tương thích **không phải lý do giữ vô hạn một hành vi thiếu an toàn**.
+For severe vulnerabilities, providers may need emergency action despite breaking compatibility; communicate impact scope, recovery paths, and appropriate contract exceptions. Compatibility is **never a reason to retain insecure behavior indefinitely**.
 
-## 8. Expand–migrate–contract: nâng schema mà không cắt đứt client
+## 8. Expand–migrate–contract: upgrading schemas without cutting off clients
 
-Để đổi database schema trong hệ thống có nhiều instance và client, một kỹ thuật thường dùng là **expand–migrate–contract**. Ý tưởng là thay đổi lưu trữ theo những bước trung gian có thể chạy song song với code cũ và mới.
+To evolve database schemas with multiple live instances and clients, a common technique is **expand–migrate–contract**. The idea is staging storage changes through intermediate steps usable by both old and new code.
 
-Giả sử bảng orders trước đây có:
+Suppose the `orders` table previously had:
 
 ~~~sql
--- Cột được code cũ sử dụng.
+-- Column used by old code.
 total_amount BIGINT NOT NULL
 ~~~
 
-Muốn chuyển sang cặp **amount_minor_units** và **currency** để hỗ trợ đa tiền tệ.
+You want to move to **amount_minor_units** and **currency** to support multiple currencies.
 
-### Giai đoạn A — Expand: mở rộng mà chưa xóa đường cũ
+### Phase A — Expand: extend without removing the old path
 
-Thêm cột mới theo cách tương thích với build hiện có:
+Add new columns compatibly with the running build:
 
 ~~~sql
 ALTER TABLE orders
@@ -566,67 +566,67 @@ ALTER TABLE orders
 ADD COLUMN currency CHAR(3);
 ~~~
 
-Tại thời điểm này, không tự buộc cột mới NOT NULL khi dữ liệu cũ chưa được backfill hoặc code cũ chưa biết ghi. Code cũ tiếp tục ghi **total_amount**; code mới phải tạm hiểu được hàng chưa có cột mới.
+At this point, do not immediately enforce NOT NULL on new columns before historical rows are backfilled or old code writes them. Old code keeps writing **total_amount**; new code temporarily tolerates rows lacking the new columns.
 
-**Database migration là một bước triển khai riêng**, cần xét khóa bảng, chi phí scan, khả năng DDL online và giới hạn của hệ quản trị cụ thể. Không phải mọi câu lệnh ALTER ở mọi database đều thực hiện tức thời hoặc không khóa dữ liệu.
+**Database migration is its own deployment step**, requiring attention to table locks, scan costs, online DDL capabilities, and specific DBMS limits. Not every `ALTER` statement in every database runs instantaneously or lock-free.
 
-### Giai đoạn B — Migrate: đưa dữ liệu và code vào trạng thái chuyển tiếp
+### Phase B — Migrate: move data and code into transition state
 
-Các lựa chọn bao gồm:
+Options include:
 
-- **Backfill** dữ liệu cũ thành giá trị mới theo batch có checkpoint và đối soát.
-- **Dual-write có kiểm soát:** code cập nhật cột cũ và mới một cách nhất quán trong transaction phù hợp, nếu còn cần hỗ trợ build cũ.
-- **Read fallback:** nếu cột mới chưa có giá trị, đọc từ cột cũ và chuyển đổi đúng đơn vị.
-- **Theo dõi số dòng chưa migrate** và kiểm tra biến thể dữ liệu được tạo bởi nhiều build cùng lúc.
-- **Bảo vệ tính đúng đắn**: total_amount ở VND không thể chuyển máy móc thành một currency tùy ý nếu ngữ nghĩa cũ không hỗ trợ đa tiền tệ.
+- **Backfill** historical rows to new values in checkpointed, reconciled batches.
+- **Controlled dual-write:** code updates both old and new columns consistently inside appropriate transactions while old builds still run.
+- **Read fallback:** if new columns are null, read from the old column and convert units accurately.
+- **Track unmigrated row counts** and inspect data variants created by concurrent builds.
+- **Protect correctness:** `total_amount` in VND cannot be mechanically assigned an arbitrary currency if old semantics lacked multi-currency support.
 
-Trong giai đoạn này, build cũ và mới có thể chạy cùng DB. Nếu build mới tạo ra đơn **USD** mà build cũ không hiểu, **không nên bật tính năng tạo USD** cho đến khi không còn đường đọc/ghi không hỗ trợ, hoặc có cơ chế cách ly an toàn. Đây là một ví dụ cho thấy **schema sẵn sàng không đồng nghĩa tất cả implementation đang chạy đã sẵn sàng**.
+During this phase, old and new builds share the DB. If the new build creates **USD** orders that the old build cannot understand, **do not enable USD creation** until unsupported readers/writers are gone or safely isolated. This shows why **schema readiness does not mean all running implementations are ready**.
 
-### Giai đoạn C — Contract: bỏ phần cũ khi an toàn
+### Phase C — Contract: remove old parts when safe
 
-Chỉ sau khi:
+Only after:
 
-1. Tất cả build đang chạy **không còn phụ thuộc cột cũ**.
-2. Backfill hoàn tất và đã đối soát các ràng buộc quan trọng.
-3. Các worker, job, script theo đường triển khai được quản lý và consumer liên quan đã nâng hoặc có adapter.
-4. Kế hoạch rollback không còn cần đường cũ, hoặc đã có kế hoạch roll-forward an toàn.
-5. Monitoring xác nhận không có luồng đọc/ghi còn sử dụng cột cũ.
+1. All running builds **no longer depend on the old column**.
+2. Backfill is complete and key constraints are reconciled.
+3. All workers, jobs, and scripts on deployment paths are managed, and relevant consumers upgraded or adapted.
+4. Rollback plans no longer require the old path, or a safe roll-forward plan exists.
+5. Monitoring confirms zero reads/writes still touch the old column.
 
-...thì mới cân nhắc **drop** cột cũ, thêm constraint mới và dọn đường tương thích. **Bỏ cột DB cũ không bắt buộc bỏ API v1** nếu service vẫn có thể serialize v1 từ dữ liệu mới đúng ngữ nghĩa. Ngược lại, ngừng hỗ trợ API v1 là quyết định **lifecycle contract** riêng, cần kế hoạch deprecation và phối hợp client.
+...should you consider **dropping** the old column, enforcing new constraints, and cleaning up compatibility code. **Dropping an old DB column does not force retiring API v1** if the service can still serialize v1 accurately from the new data. Conversely, retiring API v1 is a separate **contract lifecycle** decision requiring deprecation planning and client coordination.
 
-### 8.1. Trình tự rollout tham khảo
+### 8.1. Reference rollout sequence
 
 ~~~mermaid
 flowchart TD
     A[Schema S40 + Build R35 + API v1] --> B[Expand schema: S41]
-    B --> C[Deploy build tương thích S40/S41]
-    C --> D[Backfill + đọc hai dạng + ghi có kiểm soát]
-    D --> E[Deploy toàn bộ build hiểu dạng mới]
-    E --> F[Bật chức năng mới và API v2 nếu cần]
-    F --> G[Quan sát client và dữ liệu, hoàn tất chuyển đổi]
-    G --> H[Contract schema: bỏ cột cũ khi không còn phụ thuộc]
+    B --> C[Deploy build compatible with S40/S41]
+    C --> D[Backfill + dual-read + controlled dual-write]
+    D --> E[Deploy full fleet understanding new format]
+    E --> F[Enable new features and API v2 if needed]
+    F --> G[Monitor clients and data, complete transition]
+    G --> H[Contract schema: drop old columns once unreferenced]
 ~~~
 
-Đây là hướng điều phối thông dụng, không phải thứ tự tuyệt đối. Một migration cụ thể có thể cần deploy code trước, chạy schema step sau, hoặc chia nhỏ nhiều bước để giảm khóa. Điều bắt buộc là **kiểm chứng khả năng cùng tồn tại của các phiên bản trong mỗi bước và có đường phục hồi trước khi chạy bước kế tiếp**.
+This is a common orchestration flow, not a rigid order. A specific migration may deploy code before schema steps or split steps further to minimize locking. What is mandatory is **verifying version coexistence at each step and having a recovery path before advancing**.
 
-### 8.2. Rủi ro dual-write
+### 8.2. Dual-write risks
 
-Việc ghi đồng thời hai cột hoặc hai kho lưu trữ có thể tạo lệch dữ liệu:
+Writing simultaneously to two columns or two stores can cause data divergence:
 
 ~~~text
-WRITE old.total_amount = 500000        -> thành công
-WRITE new.money.amount = 500000        -> thất bại
+WRITE old.total_amount = 500000        -> succeeds
+WRITE new.money.amount = 500000        -> fails
 ~~~
 
-Nếu hai field cùng database, có thể ghi cùng transaction và kiểm tra constraint. Nếu dữ liệu nằm ở **hai database hay service độc lập**, “dual-write” có thể cần outbox, workflow hoặc cơ chế đối soát; không tự giả định hai lần ghi qua HTTP sẽ atomic. Trong thời gian chuyển đổi phải xác định **source of truth** và công cụ phát hiện bản sao sai.
+When both fields live in one database, wrap them in one transaction and enforce constraints. When data spans **two independent databases or services**, "dual-write" may require outbox, workflows, or reconciliation; never assume two HTTP writes are atomic. During transition, define the **source of truth** and drift-detection tooling.
 
-## 9. Triển khai cuốn chiếu, canary và khả năng quay lui
+## 9. Rolling deployments, canaries, and rollback capability
 
-Thay đổi API an toàn không chỉ là “chạy migration trước rồi deploy code”. Cần mô tả trạng thái hệ thống **khi một phần hạ tầng đã nâng và phần còn lại chưa nâng**.
+Safe API evolution is more than "run migration first, then deploy code". Describe system behavior **when part of the fleet is upgraded and the rest is not**.
 
-### 9.1. Các bước chuyển tiếp phải tự nhất quán
+### 9.1. Intermediate steps must be self-consistent
 
-Giả sử chạy ba instance:
+Suppose three instances run:
 
 ~~~text
 Pod A: build R37
@@ -635,55 +635,55 @@ Pod C: build R38 (canary)
 Database: S42
 ~~~
 
-R37 và R38 có thể đồng thời:
+R37 and R38 may concurrently:
 
-- Đọc cùng một record.
-- Cập nhật cùng một đơn hàng hoặc version của nó.
-- Phát event theo những phiên bản schema khác nhau.
-- Trả response **API v1** cho cùng một client.
+- Read the same record.
+- Update the same order or its revision.
+- Emit events under different schema versions.
+- Return **API v1** responses to the same client.
 
-Vì vậy cần kiểm tra:
+Therefore verify:
 
-1. R37 và R38 có cùng hiểu **status**, **currency** và quy tắc nghiệp vụ không?
-2. R38 có ghi field/schema mà R37 không đọc được không?
-3. Một event do R38 phát có được các consumer cũ nhận đúng không?
-4. Hai build có tạo **ETag/version token** hợp lệ, nhất quán cho cùng tài nguyên không?
-5. Nếu request đầu qua R38, request retry qua R37, cả hai có hiểu cùng **Idempotency-Key**, trạng thái tác vụ và error contract không?
-6. Cache hoặc API gateway có đang lưu response v1/v2 sai biến thể không?
+1. Do R37 and R38 share identical understanding of **statuses**, **currencies**, and business rules?
+2. Does R38 write fields/schemas that R37 cannot read?
+3. Do old consumers handle events emitted by R38 properly?
+4. Do both builds produce valid, consistent **ETag/version tokens** for the same resource?
+5. If an initial request hits R38 and a retry hits R37, do both understand the same **Idempotency-Key**, task state, and error contract?
+6. Are caches or API gateways mixing v1/v2 variants?
 
-**Canary thành công** cần dựa trên **tính đúng của contract và dữ liệu**, không chỉ CPU và latency. Một build mới xử lý nhanh hơn nhưng trả trạng thái thanh toán khác nghĩa vẫn là thất bại.
+**A successful canary** must verify **contract and data correctness**, not just CPU and latency. A new build that runs faster yet returns a payment status with altered meaning is still a failure.
 
-### 9.2. Rollback code và rollback data là hai quyết định riêng
+### 9.2. Code rollback and data rollback are separate decisions
 
-Một người vận hành có thể rollback từ R38 về R37 trong vài phút, nhưng **database schema S42 và dữ liệu đã viết theo nghĩa mới vẫn còn đó**. Ví dụ R38 đã tạo bản ghi với currency **USD**, trong khi R37 chỉ hiểu **VND**. Dù binary R37 khởi động được, nó có thể xử lý sai dữ liệu mới.
+An operator can roll back from R38 to R37 in minutes, yet **database schema S42 and data written with new semantics remain**. For instance, R38 created records in **USD**, while R37 understands only **VND**. Even though binary R37 boots cleanly, it may mishandle the new data.
 
-| Hành động | Có thể nhanh không? | Vấn đề phải đánh giá |
+| Action | Can it be fast? | Issues to evaluate |
 | --- | --- | --- |
-| **Rollback ứng dụng** | Có thể nếu artifact cũ còn sẵn | Build cũ có hiểu schema và dữ liệu hiện tại không? |
-| **Tắt feature flag** | Có thể | Dữ liệu mới đã ghi còn tồn tại; worker/event có đang chạy không? |
-| **Rollback migration thêm cột** | Có thể nhưng thường không cần | Nếu đã có dữ liệu mới, xóa cột sẽ mất dữ liệu |
-| **Rollback migration xóa cột** | Thường khó hoặc không thể đảo ngược bằng code đơn giản | Dữ liệu cũ có thể đã mất |
-| **Khôi phục backup DB** | Có quy trình riêng, tác động toàn hệ thống | Mất các giao dịch mới, khôi phục và đối soát từ mốc nào? |
-| **Roll forward** | Triển khai build sửa lỗi trên schema mới | Cần kiểm thử và khống chế tác dụng phụ đã xảy ra |
+| **Application rollback** | Yes if old artifact is available | Does old build understand current schema and data? |
+| **Disable feature flag** | Yes | Newly written data persists; are workers/events still running? |
+| **Roll back add-column migration** | Possible yet rarely needed | Dropping column after new writes loses data |
+| **Roll back drop-column migration** | Hard or impossible via simple code | Old data may already be gone |
+| **Restore DB backup** | Dedicated procedure, system-wide impact | Loses recent transactions; from which point to restore and reconcile? |
+| **Roll forward** | Deploy fixed build on new schema | Must test and contain already-occurred side effects |
 
-Vì vậy lộ trình tốt thường là **mở rộng schema trước**, giữ đường đọc/ghi của build cũ, sau đó mới kích hoạt tính năng chỉ build mới hiểu; dọn cột cũ cuối cùng. Khi đã thực hiện thay đổi dữ liệu không đảo ngược, kế hoạch phục hồi có thể phải ưu tiên **roll forward** thay vì rollback binary.
+Therefore, a sound path is **expanding the schema first**, keeping old build read/write paths intact, enabling new-only features afterward, and cleaning up old columns last. Once irreversible data changes occur, recovery plans may need to favor **roll forward** over binary rollback.
 
-### 9.3. Backfill dữ liệu không đồng nghĩa thay contract ngay
+### 9.3. Backfilling data does not immediately change the contract
 
-Backfill có thể chạy hàng giờ hoặc nhiều ngày. Trong khoảng đó, một số record có cột mới, một số không. Service phải xử lý **trạng thái trung gian** mà không trả API v1 sai dữ liệu hoặc gây 500 ngẫu nhiên.
+Backfills can run for hours or days. Meanwhile, some rows have the new columns and others do not. The service must handle **intermediate states** without returning wrong v1 data or random 500s.
 
-Ví dụ:
+For example:
 
 ~~~text
 Record A: total_amount=500000, amount_minor_units=500000, currency=VND
 Record B: total_amount=750000, amount_minor_units=NULL, currency=NULL
 ~~~
 
-Trong thời gian chuyển đổi, adapter có thể dùng đường fallback có kiểm soát cho record B. Chỉ khi toàn bộ record đã được đối soát và các writer đã chuyển sang dạng mới mới nên bắt buộc constraint mới. **Không được đoán currency từ dữ liệu không có nguồn tin cậy**: với dữ liệu cũ có hợp đồng VND rõ ràng, có thể áp dụng quy tắc di chuyển VND; với dữ liệu thiếu thông tin, cần xử lý ngoại lệ thay vì tạo nghĩa sai.
+During transition, adapters can use a controlled fallback for Record B. Enforce new constraints only after all rows reconcile and all writers switch to the new format. **Never guess currency without a trusted source**: for legacy rows governed by an explicit VND contract, apply the VND migration rule; for rows lacking info, handle exceptions rather than inventing wrong semantics.
 
-### 9.4. Theo dõi migration theo trạng thái, không chỉ số thứ tự
+### 9.4. Track migrations by state, not sequence number alone
 
-**Schema migration version = 42** có thể chỉ nói lệnh DDL đã chạy, không chứng minh backfill hoàn tất, dữ liệu đã được xác minh hoặc mọi worker dùng schema mới. Có thể cần các chỉ số bổ sung:
+**Schema migration version = 42** may mean only that DDL ran, not that backfill finished, data was verified, or every worker uses the new schema. Track additional indicators:
 
 ~~~text
 schema_migration: 42 applied
@@ -694,13 +694,13 @@ old_field_readers: still present
 new_feature_enabled: false
 ~~~
 
-Những số này là minh họa. Đội vận hành nên ghi nhận trạng thái độc lập cho **schema applied**, **backfill**, **code rollout**, **data validation**, **feature activation** và **old-path removal**; một con số migration đơn lẻ không đại diện cho toàn bộ tiến trình.
+These figures are illustrative. Operations should track separate states for **schema applied**, **backfill**, **code rollout**, **data validation**, **feature activation**, and **old-path removal**; one migration integer does not capture the whole progression.
 
-## 10. Hợp đồng API được lựa chọn ở đâu?
+## 10. Where is the API contract version selected?
 
-Phiên bản contract có thể được lựa chọn theo nhiều cách. Không có một cách duy nhất bắt buộc cho mọi API.
+Contract versions can be chosen in several ways. No single mechanism is mandatory for every API.
 
-### 10.1. Phiên bản trong path
+### 10.1. Version in path
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -712,9 +712,9 @@ GET /v2/orders/ord_901 HTTP/1.1
 Host: api.example.test
 ~~~
 
-**Ưu điểm:** dễ quan sát trong log, cache/routing có thể tách theo URI, tài liệu dễ chia nhóm. **Hạn chế:** có thể có nhiều URI cho cùng tài nguyên nghiệp vụ; cần quản trị canonical links, client migration và vòng đời v1/v2.
+**Pros:** easy to see in logs, routing/caching separate cleanly by URI, docs group naturally. **Cons:** multiple URIs for one business resource; requires managing canonical links, client migration, and v1/v2 lifecycles.
 
-### 10.2. Phiên bản trong request header
+### 10.2. Version in request header
 
 ~~~http
 GET /orders/ord_901 HTTP/1.1
@@ -722,36 +722,36 @@ Host: api.example.test
 API-Version: 2
 ~~~
 
-**API-Version** ở đây là **header tự định nghĩa trong hợp đồng ví dụ**, không phải header HTTP bắt buộc. Nếu server chọn response khác theo header, cơ chế HTTP caching phải xét biến thể đúng: response có thể cần **Vary: API-Version** theo ngữ nghĩa HTTP khi caching, và CDN phải hỗ trợ chính sách tương ứng. **Vary không tự thay thế phân quyền hoặc chính sách lưu dữ liệu cá nhân**.
+**API-Version** here is a **custom header in this example contract**, not a mandatory HTTP standard header. When responses vary by header, HTTP caching must track variants accurately: responses may need **Vary: API-Version** per HTTP caching rules, and CDNs must honor it. **Vary never replaces authorization or personal data policies.**
 
-### 10.3. Phiên bản qua media type
+### 10.3. Version via media type
 
 ~~~http
 GET /orders/ord_901 HTTP/1.1
 Accept: application/vnd.example.order.v2+json
 ~~~
 
-Server có thể chọn representation dựa vào **Accept** và trả **Content-Type** phù hợp; khi nội dung được cache, phải phân biệt biến thể theo các request header có ảnh hưởng như Accept, ví dụ với **Vary: Accept**. Một request không yêu cầu được representation nào mà server có thể cung cấp có thể nhận **406 Not Acceptable** theo điều kiện giao thức. Với request body, **Content-Type** của body không được hỗ trợ có thể dẫn đến **415 Unsupported Media Type**.
+The server selects a representation from **Accept** and returns a matching **Content-Type**; when cached, variants must differentiate by influencing headers like Accept, e.g., **Vary: Accept**. A request whose `Accept` cannot be satisfied may receive **406 Not Acceptable** per protocol. For request bodies, an unsupported **Content-Type** can trigger **415 Unsupported Media Type**.
 
-Những tên media type là ví dụ thiết kế. Không nên đổi Content-Type tùy ý hoặc mặc định client sẽ hiểu mọi loại media type mới. Cần mô tả phương thức version negotiation, fallback và cách xử lý không hỗ trợ.
+These media type names are design examples. Do not change `Content-Type` arbitrarily or assume clients understand new media types automatically. Document version negotiation, fallbacks, and unsupported-version errors.
 
-### 10.4. Phiên bản qua query parameter
+### 10.4. Version via query parameter
 
 ~~~http
 GET /orders/ord_901?api_version=2 HTTP/1.1
 ~~~
 
-Nếu chọn cách này, phiên bản là **một phần target URI/query**, không cần Vary cho chính query đó. Tuy nhiên, cần quản trị query key, caching, link và quy tắc mặc định. Không để CDN bỏ **api_version** khỏi cache key nếu response v1/v2 khác nhau.
+Here the version is **part of the target URI/query**, so `Vary` is not needed for that query param itself. Still, manage query keys, caching, links, and defaults carefully. Never let a CDN strip **api_version** from cache keys if v1/v2 responses differ.
 
-### 10.5. Đừng để hành vi mặc định đổi bất ngờ
+### 10.5. Never let default behavior change unexpectedly
 
-Nếu request **GET /orders** không chọn version, hợp đồng phải nói version mặc định là gì, có thay đổi hay không và ai bị ảnh hưởng. Chuyển mặc định từ v1 sang v2 không thông báo có thể làm gãy client dù các URI có version vẫn tồn tại.
+If **GET /orders** omits a version selector, the contract must state the default version, whether it can change, and who is affected. Flipping the default from v1 to v2 unannounced breaks clients even though versioned URIs remain online.
 
-Tốt nhất là client có cách **chọn phiên bản ổn định** và server có cơ chế báo version không hỗ trợ. Không nên buộc client dò version bằng cách nhìn **deployment build ID**, vì build có thể thay đổi hàng ngày mà hợp đồng vẫn giữ nguyên.
+Ideally, clients **explicitly select a stable version** and the server rejects unsupported versions clearly. Never force clients to infer contract behavior from **deployment build IDs**, since builds change daily while contracts stay constant.
 
-## 11. OpenAPI và tài liệu không phải ba trục phiên bản giống nhau
+## 11. OpenAPI and documentation are not the same three version axes
 
-Trong một tài liệu OpenAPI có thể có:
+An OpenAPI document may contain:
 
 ~~~yaml
 openapi: 3.1.0
@@ -762,42 +762,42 @@ servers:
   - url: https://api.example.test/v2
 ~~~
 
-Ba nơi thể hiện các ý nghĩa khác nhau:
+Three distinct meanings appear here:
 
-- **openapi: 3.1.0** chỉ **phiên bản đặc tả OpenAPI** mà tệp tài liệu dùng; không phải Order API v3.1.0.
-- **info.version: 2.0.0** là phiên bản tài liệu/định nghĩa API do nhóm quản lý theo quy ước; cần nêu quan hệ của nó với lifecycle contract.
-- **server URL /v2** là **đường dẫn endpoint được công bố** trong ví dụ.
+- **openapi: 3.1.0** specifies the **OpenAPI specification version** used by the file; not Order API v3.1.0.
+- **info.version: 2.0.0** is the API documentation/definition version managed by the team's convention; document how it relates to contract lifecycles.
+- **server URL /v2** is the **published endpoint path** in the example.
 
-Không có trường nào trong ba nơi trên tự cho biết **container release R38** hay **database schema S42**. Một API có thể có nhiều tài liệu OpenAPI (v1/v2), mỗi bản được regenerate trong nhiều release mà không phải sinh ra contract version mới.
+None of those three indicates **container release R38** or **database schema S42**. An API can maintain multiple OpenAPI specs (v1/v2), regenerated across many builds without creating new contract versions.
 
-### 11.1. Phiên bản tài liệu và contract có thể lệch nhịp hợp lý
+### 11.1. Documentation versions and contracts can validly move at different paces
 
-Một bản sửa lỗi chính tả trong mô tả OpenAPI có thể đổi **document revision** nhưng không đổi API contract hành vi. Ngược lại, một thay đổi semantics chưa được phản ánh trong OpenAPI là **documentation drift**, cần sửa và kiểm thử. Do đó nên có cả:
+Fixing a typo in an OpenAPI description updates the **document revision** without changing behavioral API contracts. Conversely, a behavioral change absent from OpenAPI is **documentation drift**, requiring fixes and tests. Maintain:
 
-- Nguồn contract chính thức, có version và changelog.
-- Quy trình kiểm tra tài liệu với endpoint đang triển khai.
-- Dấu vết build/release nào đã triển khai contract nào.
-- Lịch thông báo deprecation/sunset và ngày hiệu lực.
+- An authoritative contract source with versions and changelogs.
+- Automated verification checking docs against deployed endpoints.
+- Traceability showing which build/release implements which contracts.
+- Deprecation/sunset announcement schedules and effective dates.
 
-Client không nên suy “OpenAPI file mới được tạo hôm nay nghĩa là API đã đổi major”; phải xem nội dung contract và quy ước phiên bản tài liệu.
+Clients should not assume "a freshly generated OpenAPI file today means a major API break"; inspect the contract diff and doc versioning rules.
 
-## 12. Vòng đời hợp đồng: giới thiệu, duy trì, ngừng hỗ trợ
+## 12. Contract lifecycle: introducing, maintaining, retiring
 
-Một contract v1 có thể tồn tại nhiều năm trong khi server có hàng chục hoặc hàng trăm build mới. Để chuyển v1 sang v2 mà không cắt đứt client, cần quản lý **vòng đời hợp đồng** riêng với **vòng đời phát hành phần mềm**.
+A v1 contract can live for years across dozens or hundreds of server builds. To migrate v1 to v2 without cutting off clients, manage **contract lifecycles** independently of **software release lifecycles**.
 
-| Giai đoạn | Ý nghĩa dành cho caller | Trách nhiệm của provider |
+| Stage | Meaning to callers | Provider responsibility |
 | --- | --- | --- |
-| **Draft/preview** | Chưa phải hợp đồng ổn định hoặc có hạn chế sử dụng | Công bố phạm vi thử nghiệm và điều kiện thay đổi |
-| **Active/supported** | Được dùng theo hợp đồng và mức hỗ trợ công bố | Giữ tương thích, sửa lỗi, bảo mật và vận hành |
-| **Deprecated** | Còn hoạt động nhưng được khuyến nghị chuyển sang phiên bản mới | Cung cấp lộ trình, tài liệu migration, thời hạn dự kiến |
-| **Sunsetting** | Sắp kết thúc hỗ trợ/khả dụng theo lịch được công bố | Gửi cảnh báo và hướng dẫn hành động cuối |
-| **Retired** | Không còn được hỗ trợ hoặc xử lý theo chính sách | Trả lỗi/redirect theo hợp đồng; không tự trả dữ liệu v2 dưới tên v1 |
+| **Draft/preview** | Not yet a stable contract or restricted use | Publish experimental scope and change conditions |
+| **Active/supported** | Supported under published contract and SLA | Maintain compatibility, bug fixes, security, and operations |
+| **Deprecated** | Still functional yet discouraged; migrate to new version | Provide roadmap, migration guide, expected end date |
+| **Sunsetting** | Approaching end of support/availability on published schedule | Send warnings and final action guidance |
+| **Retired** | No longer supported or handled per retirement policy | Return error/redirect per contract; never silently serve v2 under v1's name |
 
-Các tên trạng thái là ví dụ quy trình sản phẩm, không phải enum HTTP bắt buộc. Việc **deprecated** không đồng nghĩa ngay lập tức **không hoạt động**. Một API v1 có thể deprecated nhưng vẫn nhận request trong thời gian chuyển đổi đã công bố. Thời hạn hỗ trợ có thể phụ thuộc hợp đồng thương mại, an ninh và khả năng vận hành.
+These state names are product process examples, not mandatory HTTP enums. **Deprecated** does not mean **immediately offline**. API v1 can stay deprecated yet continue serving requests during the published transition window. Support windows depend on commercial agreements, security, and operational capacity.
 
-### 12.1. Migration guide cần mô tả hơn việc thay URL
+### 12.1. Migration guides must explain more than changing URLs
 
-Giả sử v1:
+Suppose v1:
 
 ~~~json
 {
@@ -806,7 +806,7 @@ Giả sử v1:
 }
 ~~~
 
-và v2:
+and v2:
 
 ~~~json
 {
@@ -818,71 +818,71 @@ và v2:
 }
 ~~~
 
-Một guide không nên chỉ ghi “đổi **/v1** sang **/v2**”. Cần chỉ ra:
+A guide must not merely say "switch **/v1** to **/v2**". Detail:
 
-- Trường nào bị đổi tên, đổi kiểu, chuyển cấu trúc hoặc bị loại bỏ.
-- Các trường request bắt buộc/tùy chọn, null và giá trị mặc định thay đổi ra sao.
-- Đơn vị tiền và phép chuyển đổi dữ liệu: khi nào chuyển đổi **chính xác**, khi nào không thể tự động.
-- Các enum/error code/status HTTP mới và chính sách unknown value.
-- Cách dùng pagination, ETag/If-Match, idempotency key và retry.
-- Các thay đổi xác thực/phân quyền, webhook/event và callback.
-- Tài liệu thử nghiệm, ví dụ request/response, kiểm thử hồi quy và thời hạn hoàn tất.
+- Which fields were renamed, retyped, restructured, or removed.
+- How required/optional request fields, nulls, and defaults changed.
+- Currency units and conversions: when conversion is **exact** vs impossible automatically.
+- New enums/error codes/HTTP statuses and unknown-value policies.
+- Pagination, ETag/If-Match, idempotency keys, and retry usage.
+- Auth/authorization, webhook/event, and callback changes.
+- Testing docs, request/response examples, regression tests, and completion deadlines.
 
-**Migration API contract** là việc client thay đổi cách giao tiếp. **Migration database schema** là việc provider thay đổi cấu trúc lưu trữ. Hai việc này có thể cùng một chương trình nhưng **không bắt buộc xảy ra cùng một ngày hoặc cùng một version number**.
+**API contract migration** means clients updating how they communicate. **Database schema migration** means the provider updating storage structures. Both may belong to one initiative, yet **do not have to happen on the same day or share version numbers**.
 
-### 12.2. Hỗ trợ client cũ như thế nào?
+### 12.2. How to support old clients?
 
-| Cách tiếp cận | Phù hợp khi | Điều phải bảo vệ |
+| Approach | Fits when | What must be guarded |
 | --- | --- | --- |
-| **Hai adapter v1/v2 trong cùng service** | Domain chung, khác biệt hợp đồng quản lý được | Cả hai version phải được test độc lập |
-| **Gateway routing tới implementation riêng** | Hợp đồng khác nhau lớn hoặc cần tách rủi ro | Tránh dữ liệu hoặc nghiệp vụ bị phân kỳ |
-| **Lớp chuyển đổi tương thích** | V2 nội bộ biểu diễn đủ semantics v1 | Không giả vờ chuyển được dữ liệu không biểu diễn được |
-| **Client upgrade đồng loạt theo lịch** | Caller nội bộ hoặc ít đối tác có thể phối hợp | Kiểm soát cutover, rollback, downtime và version pinning |
+| **Two v1/v2 adapters in one service** | Shared domain, manageable contract differences | Both versions must be tested independently |
+| **Gateway routing to separate implementations** | Large contract divergence or risk isolation needed | Avoid diverging data or business logic |
+| **Compatibility translation layer** | Internal v2 expresses all v1 semantics | Do not pretend unrepresentable data converts cleanly |
+| **Coordinated lockstep client upgrade** | Internal callers or few controllable partners | Control cutover, rollback, downtime, and version pinning |
 
-Không nên tạo **v1 adapter** chỉ để trả JSON có hình dáng cũ nhưng semantics không còn đúng. Ví dụ nếu v2 cho phép thanh toán nhiều loại tiền tệ, một yêu cầu v1 không biểu diễn được tiền USD phải có chính sách rõ, không lặng lẽ làm mất currency.
+Never build a **v1 adapter** just to emit old-shaped JSON with wrong semantics. For example, if v2 allows multi-currency payments, v1 requests unable to represent USD need an explicit policy instead of silently stripping currency.
 
-### 12.3. Deprecation và sunset thông báo bằng nhiều kênh
+### 12.3. Announce deprecation and sunset across multiple channels
 
-Tùy hệ sinh thái, provider có thể sử dụng tài liệu, changelog, email kỹ thuật, dashboard đối tác hoặc metadata HTTP dành cho việc deprecation/sunset. **Bất kỳ tín hiệu nào cũng cần được công bố rõ về ngữ nghĩa và lịch thực tế**; client không nên phụ thuộc vào một header tùy biến không được hỗ trợ rộng rãi.
+Depending on the ecosystem, providers use docs, changelogs, technical emails, partner dashboards, or HTTP deprecation/sunset metadata. **Every signal must publish clear semantics and real dates**; clients should not depend on poorly supported custom headers alone.
 
-Những thông tin tối thiểu hữu ích:
+Useful minimum details:
 
-1. **Phiên bản nào bị ảnh hưởng**, endpoint/media type/event type nào?
-2. **Ngày ngừng khuyến nghị** và **ngày dự kiến ngừng hỗ trợ**, nếu đã quyết định.
-3. Phiên bản thay thế và migration guide.
-4. Những khác biệt hành vi có thể phá client.
-5. Môi trường thử nghiệm và cách đối soát kết quả.
-6. Ai cần liên hệ khi việc chuyển đổi bị chặn.
+1. **Which versions**, endpoints, media types, or event types are affected?
+2. **Deprecation date** and **target end-of-support date**, if decided.
+3. Replacement version and migration guide.
+4. Behavioral differences capable of breaking clients.
+5. Test environments and result reconciliation methods.
+6. Who to contact when migration is blocked.
 
-Nếu phát hiện lỗ hổng khẩn cấp cần tắt API sớm hơn lịch, phải quản lý ngoại lệ và thông báo theo chính sách an ninh, thay vì coi timeline thông thường bất biến trong mọi trường hợp.
+If an urgent vulnerability forces earlier shutdown, manage exceptions and notices per security policy rather than treating normal timelines as immutable in every scenario.
 
-## 13. Khả năng tương thích của dữ liệu truyền qua event, webhook và file
+## 13. Data compatibility across events, webhooks, and files
 
-HTTP API v1/v2 không phải hợp đồng duy nhất trong một hệ thống tích hợp. Event consumer, webhook receiver và job nhập/xuất file cũng giải mã dữ liệu theo **format/schema version**. Đội phát triển có thể triển khai publisher mới mà consumer cũ vẫn chạy.
+HTTP APIs v1/v2 are not the only contracts in an integration platform. Event consumers, webhook receivers, and file import/export jobs also decode data by **format/schema version**. Teams may deploy new publishers while old consumers stay running.
 
 ### 13.1. Producer–consumer compatibility
 
-| Thay đổi event schema | Rủi ro consumer | Cách đánh giá |
+| Event schema change | Consumer risk | Evaluation |
 | --- | --- | --- |
-| Thêm trường tùy chọn | Consumer strict có thể từ chối field lạ | Kiểm tra quy tắc đọc unknown field và schema format |
-| Xóa trường đã công bố | Consumer cũ thiếu giá trị bắt buộc | Thường cần hỗ trợ version cũ hoặc nâng consumer |
-| Đổi tên trường | Có thể làm mất dữ liệu khi deserialize | Dùng adapter/alias có thời hạn hoặc version mới |
-| Đổi kiểu từ number sang string | Consumer cũ không parse hoặc xử lý sai | Đánh giá breaking, test các ngôn ngữ |
-| Thêm event type mới | Consumer có thể gặp loại sự kiện lạ | Cần chính sách xử lý event unknown mà không đánh dấu sai |
-| Đổi ý nghĩa event hiện có | Consumer có thể tạo tác dụng phụ sai | Xem như thay đổi semantics nghiêm trọng |
-| Đổi key partition/ordering | Thứ tự event có thể đổi dù schema giống | Kiểm thử state machine, dedup và ordering |
-| Thay schema registry compatibility mode | Có thể chặn hoặc cho phép định dạng không an toàn | Hiểu rõ backward/forward/full và giới hạn cơ chế |
+| Add optional field | Strict consumers may reject unknown fields | Check unknown-field rules and schema format |
+| Remove published field | Old consumers miss required data | Usually keep old version or upgrade consumers first |
+| Rename field | Data loss on deserialization | Use time-bound adapter/alias or new version |
+| Change type number → string | Old consumers fail parsing or miscalculate | Assess breaking impact; test across languages |
+| Add new event type | Consumers encounter unknown event type | Need unknown-event policy without misreporting |
+| Change meaning of existing event | Consumers trigger wrong side effects | Treat as severe semantic change |
+| Change partition/ordering key | Event ordering changes despite identical schema | Test state machines, dedup, and ordering |
+| Change schema registry compatibility mode | May block or allow unsafe formats | Understand backward/forward/full modes and limits |
 
-**Backward/forward compatibility** phải nói rõ **ai là reader và ai là writer**. Một cách diễn giải thường dùng:
+**Backward/forward compatibility** must clarify **who is reader and who is writer**. One common interpretation:
 
-- **Backward-compatible reader:** chương trình **mới** đọc được dữ liệu **cũ**.
-- **Forward-compatible reader:** chương trình **cũ** đọc được dữ liệu **mới**.
+- **Backward-compatible reader:** **new** program reads **old** data.
+- **Forward-compatible reader:** **old** program reads **new** data.
 
-Thuật ngữ có thể được dùng theo góc nhìn schema hoặc registry của từng công nghệ; khi viết hợp đồng và test, tốt nhất ghi tường minh **new reader/old writer** hoặc **old reader/new writer**. Trong rolling deployment và message replay, thường cần kiểm tra **cả hai chiều** hoặc xây adapter tương ứng.
+Terminology varies across schema/registry technologies; in contracts and tests, state explicitly **new reader/old writer** or **old reader/new writer**. During rolling deployments and message replays, **both directions** or adapters usually require verification.
 
-### 13.2. Reader mới phải đọc được dữ liệu lịch sử
+### 13.2. New readers must read historical data
 
-Với event sourcing hoặc kho file lưu lâu dài, dữ liệu có thể tồn tại nhiều năm sau khi code phát hành thay đổi. Ví dụ:
+With event sourcing or long-lived file archives, data can persist for years across code releases. For example:
 
 ~~~text
 2019: order.created event schema v1
@@ -890,13 +890,13 @@ Với event sourcing hoặc kho file lưu lâu dài, dữ liệu có thể tồn
 2026: order.created event schema v3
 ~~~
 
-Nếu consumer chạy build R40 muốn **replay lịch sử từ năm 2019**, nó không thể chỉ hiểu v3 trừ khi dữ liệu cũ đã được migration an toàn. Có thể:
+If a consumer running build R40 wants to **replay history from 2019**, it cannot understand only v3 unless old data was safely migrated. Options:
 
-1. Giữ decoder cho v1/v2/v3 và chuyển về **canonical internal model**.
-2. Dùng **upcaster** chuyển event payload cũ sang model mới trước khi xử lý.
-3. Thực hiện migration lưu trữ có kiểm chứng, giữ audit/checkpoint và kế hoạch phục hồi.
+1. Keep decoders for v1/v2/v3 mapping into a **canonical internal model**.
+2. Use **upcasters** transforming old event payloads into the new model before processing.
+3. Run verified storage migrations with audits, checkpoints, and recovery plans.
 
-Ví dụ adapter xử lý format mà không trộn với HTTP version:
+Adapter example transforming formats without mixing in HTTP versions:
 
 ~~~typescript
 type StoredEvent =
@@ -933,47 +933,47 @@ function normalizeEvent(event: StoredEvent): NormalizedEvent {
 }
 ~~~
 
-Đoạn TypeScript minh họa việc **chuyển định dạng event** từ v1/v2 sang model nội bộ thống nhất. Trong thực tế, input là dữ liệu runtime không tin cậy hoặc ít nhất cần được kiểm tra, nên phải parse/validate trước khi coi nó là union type. Khi dữ liệu cũ không đủ thông tin để chuyển đổi chính xác, **không tự bịa giá trị mới**; cần chính sách xử lý record không thể chuyển.
+This TypeScript snippet shows **event format normalization** from v1/v2 to a unified internal model. In production, inputs are untrusted runtime data requiring validation before assuming the union type. When old data lacks information for exact conversion, **never fabricate new values**; define a policy for unconvertible records.
 
-### 13.3. Event version không giải quyết tính trùng và sai thứ tự
+### 13.3. Event versions do not solve duplicates or out-of-order delivery
 
-Một consumer có thể đọc đúng event schema v2 nhưng vẫn xử lý **order.confirmed** hai lần vì delivery at-least-once, hoặc xử lý event cũ sau event mới. Cần thêm:
+A consumer can parse event schema v2 properly yet still process **order.confirmed** twice under at-least-once delivery, or process an older event after a newer one. Also include:
 
-- **event_id** cho dedup.
-- **aggregate_id/tenant_id** và kiểm tra quyền/phạm vi.
-- **aggregate_revision/sequence** nếu hệ thống công bố ordering phù hợp.
-- **Idempotent side effect** và quy tắc state transition.
-- Cơ chế retry, dead-letter và đối soát.
+- **event_id** for deduplication.
+- **aggregate_id/tenant_id** and permission/scope checks.
+- **aggregate_revision/sequence** if the system publishes ordering guarantees.
+- **Idempotent side effects** and state-transition rules.
+- Retries, dead-letter handling, and reconciliation.
 
-**schema_version = 2 không phải event sequence = 2.** Schema có thể giữ v2 trong hàng triệu event với các sequence khác nhau. Cùng lúc đó, một bản ghi order revision 17 có thể phát một event format v2; hai số không cần liên quan.
+**`schema_version = 2` is not `event sequence = 2`.** A schema can remain v2 across millions of events with distinct sequences. Meanwhile, order revision 17 can emit a format v2 event; the two numbers are unrelated.
 
-### 13.4. File import/export cũng có phiên bản định dạng
+### 13.4. File imports/exports also carry format versions
 
-Một file CSV có header **order_id,amount_vnd** khác với file sau này có **order_id,amount,currency**. Dù API tạo export vẫn ở **/v1/exports**, file trả về đã thay đổi format; nếu file format là một phần hợp đồng, thay đổi đó cần version hoặc tham số lựa chọn định dạng, và kiểm thử reader cũ.
+A CSV file with header **order_id,amount_vnd** differs from a later file with **order_id,amount,currency**. Even if the export API stays at **/v1/exports**, the returned file format changed; if file format is part of the contract, changes need versioning or format selection parameters, plus old-reader tests.
 
-Một response 202 khi tạo export chỉ xác nhận tác vụ được tiếp nhận; nó không cho biết file sẽ dùng schema nào nếu hợp đồng không ghi. Nên để **format_version** trong yêu cầu hoặc metadata của kết quả khi có nhu cầu hỗ trợ nhiều định dạng.
+A 202 response creating an export only confirms task acceptance; it does not state which file schema will be produced unless documented. Include **format_version** in requests or result metadata when supporting multiple formats.
 
-## 14. Quan sát và xử lý lỗi khi các phiên bản không tương thích
+## 14. Observing and handling errors when versions are incompatible
 
-Một client gọi API v1 trong lúc rollout R40 có thể gặp **404**, **406**, **415**, **400**, **409** hoặc lỗi 5xx tùy vấn đề. Không nên gộp mọi trường hợp thành **“version mismatch”**: thông điệp đó không đủ để caller quyết định sửa request hay liên hệ phía cung cấp.
+A client calling API v1 during an R40 rollout might encounter **404**, **406**, **415**, **400**, **409**, or 5xx depending on the failure. Never lump everything into **"version mismatch"**: that message does not tell callers whether to fix their request or contact the provider.
 
-| Tình huống | Lớp gặp lỗi | Phản hồi hoặc hành động nên cân nhắc |
+| Scenario | Layer failing | Response or action to consider |
 | --- | --- | --- |
-| Client yêu cầu URI /v3 chưa hỗ trợ | Contract/routing | 404 hoặc lỗi phiên bản không hỗ trợ theo hợp đồng, kèm chỉ dẫn version hiện có |
-| Client gửi Accept cho media type không được cung cấp | Content negotiation | **406 Not Acceptable** nếu không có representation phù hợp |
-| Client gửi Content-Type request body không được hỗ trợ | Contract/request format | **415 Unsupported Media Type** khi phù hợp |
-| Client thiếu field bắt buộc theo contract được chọn | Validation | 400/422 theo quy tắc API, không tự nâng version |
-| Client dùng enum value mới nhưng server cũ không hỗ trợ | Version rollout hoặc validation | Phải ngăn lỗi bất định qua nhiều pod; phản hồi rõ nếu thuộc giới hạn hợp đồng |
-| PATCH với ETag cũ | Data revision / HTTP precondition | **412 Precondition Failed** theo If-Match, không nhất thiết là sai API version |
-| Thao tác bị cấm bởi trạng thái đơn hàng | Business state | **409 Conflict** hoặc lỗi phù hợp theo hợp đồng |
-| Pod mới không đọc được record cũ | Data compatibility / implementation | **Lỗi phía provider** cần sửa migration/adapter, không đẩy trách nhiệm cho client |
-| Consumer không đọc được event schema v1 lịch sử | Data/event compatibility | Đưa vào quy trình khôi phục/adapter; không đánh dấu event đã xử lý thành công |
+| Client requests unsupported URI /v3 | Contract/routing | 404 or unsupported-version error per contract, guiding to active versions |
+| Client sends Accept for unprovided media type | Content negotiation | **406 Not Acceptable** if no matching representation exists |
+| Client sends unsupported request Content-Type | Contract/request format | **415 Unsupported Media Type** when appropriate |
+| Client omits required field per selected contract | Validation | 400/422 per API rules; never auto-upgrade version |
+| Client uses new enum value unsupported by old server | Version rollout or validation | Prevent non-deterministic pod errors; reply clearly within contract bounds |
+| PATCH with stale ETag | Data revision / HTTP precondition | **412 Precondition Failed** per If-Match, not an API version error |
+| Operation forbidden by order status | Business state | **409 Conflict** or contract error |
+| New pod fails to read old record | Data compatibility / implementation | **Provider bug** needing migration/adapter fix, never blame client |
+| Consumer fails on historical v1 event schema | Data/event compatibility | Route to recovery/adapter workflow; never mark event processed |
 
-Các status trên chỉ minh họa quyết định theo ngữ cảnh; API cần công bố **error contract nhất quán**. Đặc biệt, **409/412 không nói về “phiên bản API sai”** trong ví dụ cập nhật đơn: đó là xung đột trạng thái hoặc HTTP precondition của một tài nguyên.
+These statuses illustrate contextual decisions; publish a **consistent error contract**. Notably, **409/412 do not mean "wrong API version"** in order updates: they denote state conflicts or HTTP preconditions on a resource.
 
-### 14.1. Problem Details cho lỗi contract version
+### 14.1. Problem Details for contract version errors
 
-Ví dụ một API có policy version rõ:
+Example from an API with an explicit version policy:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -984,18 +984,18 @@ Content-Type: application/problem+json
   "title": "Unsupported API version",
   "status": 400,
   "code": "UNSUPPORTED_API_VERSION",
-  "detail": "Phiên bản yêu cầu không được hỗ trợ tại endpoint này.",
+  "detail": "The requested version is not supported on this endpoint.",
   "supported_versions": ["1", "2"]
 }
 ~~~
 
-**400** chỉ là một lựa chọn thiết kế trong trường hợp version được truyền qua tham số/header do API định nghĩa; nếu version nằm trong path không tồn tại, hoặc Accept chọn media type, cần áp dụng semantics routing/negotiation phù hợp. **code** và **supported_versions** là extension của API ví dụ, không phải trường bắt buộc của Problem Details (RFC 9457).
+**400** is one design option when versions pass via API-defined parameters/headers; for non-existent versioned paths or Accept selection, apply matching routing/negotiation semantics. **code** and **supported_versions** are API example extensions, not mandatory Problem Details (RFC 9457) fields.
 
-Không nên trả lại danh sách build nội bộ, trạng thái DB schema hoặc bảng migration trong response public chỉ để giải thích lỗi API version. Caller cần biết **giao diện hợp lệ**, còn thông tin triển khai chi tiết thuộc telemetry/hỗ trợ theo quyền.
+Never return internal build lists, DB schema states, or migration tables in public responses just to explain API version errors. Callers need **valid interfaces**; detailed deployment info belongs in authorized telemetry/support tools.
 
-### 14.2. Telemetry cần ghi đủ trục mà không lộ dữ liệu nhạy cảm
+### 14.2. Telemetry must record all axes without exposing sensitive data
 
-Một log nội bộ minh họa:
+An illustrative internal log:
 
 ~~~json
 {
@@ -1010,127 +1010,127 @@ Một log nội bộ minh họa:
 }
 ~~~
 
-Với sự cố cụ thể, có thể bổ sung **config revision**, **feature flag cohort**, **region/pod**, loại payload event, migration phase hoặc record revision đã được phép ghi vào log. Tuy nhiên:
+For specific incidents, add authorized **config revision**, **feature flag cohort**, **region/pod**, event payload type, migration phase, or record revision. However:
 
-- Không ghi bearer token, access key, mật khẩu, raw request chứa dữ liệu cá nhân.
-- Hạn chế quyền đọc telemetry giữa các tenant và đội vận hành.
-- Không biến **request_id, order_id hoặc user_id** thành metric label làm cardinality tăng vô hạn.
-- Không coi log là nguồn xác nhận nghiệp vụ cuối; cần đối chiếu database/trạng thái có thẩm quyền.
+- Never log bearer tokens, access keys, passwords, or raw requests with personal data.
+- Scope telemetry read access by tenant and operations team.
+- Never turn **request_id, order_id, or user_id** into unbounded metric labels.
+- Never treat logs as final business truth; reconcile against authoritative databases/state.
 
-Nếu 5xx chỉ xuất hiện ở **build R38, API v1, schema S42** nhưng không xuất hiện ở R37, các trục riêng cho phép khoanh vùng sự cố nhanh hơn so với chỉ có “version=2” mơ hồ.
+If 5xx appears only on **build R38, API v1, schema S42** and not on R37, separate axes isolate incidents far faster than an ambiguous "version=2".
 
-## 15. Ma trận kiểm thử: hợp đồng, build và dữ liệu phải được xét chéo
+## 15. Test matrix: cross-checking contracts, builds, and data
 
-Kiểm thử nên kiểm tra **tương thích tại những điểm giao nhau**, không chỉ test mỗi build mới với database mới, mỗi contract mới với client mới.
+Testing must cover **compatibility intersections**, not solely new build + new DB or new contract + new client.
 
-### 15.1. Ma trận theo loại thay đổi
+### 15.1. Matrix by change scenario
 
-| Tình huống kiểm thử | Mong đợi |
+| Test scenario | Expectation |
 | --- | --- |
-| Build R38 trả API v1 và API v2 | Mỗi route/representation đúng contract riêng, cùng domain state |
-| Build R37 và R38 cùng phục vụ /v1 | Client thấy hành vi tương thích dù request tới pod khác |
-| Deploy bản vá nội bộ chỉ thay hiệu năng | Không tăng /v1 thành /v2 khi contract không đổi |
-| DB thêm cột tùy chọn | Build cũ không crash, build mới hiểu null/dữ liệu cũ |
-| Backfill dở dang | Không trả 500 hoặc đổi sai tiền tệ khi gặp hàng chưa migrate |
-| Build mới ghi rồi build cũ đọc | Không mất dữ liệu hoặc diễn giải sai record trong giai đoạn cùng tồn tại |
-| Build cũ ghi rồi build mới đọc | Fallback/adapter hoạt động đúng, không giả dữ liệu không có |
-| Rollback binary sau khi bật tính năng mới | Có đường đọc an toàn hoặc rollout được chặn trước khi dữ liệu không tương thích xuất hiện |
-| Bỏ cột DB sau migration | Không còn build/worker/script cần cột cũ |
-| Thêm trường response v1 | Client tolerant bỏ qua trường lạ; strict client được phát hiện và xử lý |
-| Thêm enum mới | Client unknown handling an toàn; không tự hiểu unknown là thành công |
-| Đổi đơn vị tiền trên v2 | v1 vẫn giữ đúng đơn vị/semantics đã cam kết |
-| Parser /v1 và /v2 dùng field khác nhau | Cả hai từ chối trường ngoài quyền và giữ invariant |
-| GET rồi PATCH với If-Match cũ | 412 đúng HTTP precondition; không bị nhầm với unsupported API version |
-| Tạo mới API v2 nhưng không nâng event contract | Event consumer không tự nhận format HTTP v2 như event v2 |
-| Publisher event v2, consumer cũ còn chạy | Có adapter/compatibility đã kiểm chứng hoặc rollout theo thứ tự phù hợp |
-| Consumer mới replay event lịch sử v1 | Decoder/upcaster đọc được; không làm sai tiền hoặc thời gian |
-| Webhook retry trong rolling deployment | Dedup và chữ ký vẫn đúng trên các build cùng nhận |
-| CDN nhận version qua Accept/API-Version | Cache không trả nhầm representation v1/v2 |
-| Deprecated v1 còn trong thời gian hỗ trợ | V1 vẫn xử lý theo contract, không âm thầm trả v2 |
-| Client yêu cầu version chưa hỗ trợ | Lỗi có cấu trúc/HTTP status đúng negotiation hoặc routing |
+| Build R38 serves API v1 and API v2 | Each route/representation satisfies its contract over shared domain state |
+| Builds R37 and R38 concurrently serve /v1 | Clients observe compatible behavior regardless of which pod answers |
+| Internal performance-only patch deploys | Does not bump /v1 to /v2 when contract is unchanged |
+| DB adds optional column | Old build does not crash; new build handles nulls/old rows |
+| Mid-backfill | No 500s or wrong currency conversion on unmigrated rows |
+| New build writes then old build reads | No data loss or misinterpretation during coexistence |
+| Old build writes then new build reads | Fallbacks/adapters work accurately without inventing missing data |
+| Binary rollback after enabling new feature | Safe read path exists or rollout blocked before incompatible writes |
+| Drop DB column post-migration | Zero remaining builds/workers/scripts depend on old column |
+| Add v1 response field | Tolerant clients ignore unknowns; strict clients detected and handled |
+| Add new enum | Safe client unknown handling; unknown never assumed successful |
+| Change currency unit in v2 | v1 retains promised unit/semantics |
+| /v1 and /v2 parsers accept different fields | Both reject unauthorized fields and maintain invariants |
+| GET then PATCH with stale If-Match | 412 per HTTP precondition; not confused with unsupported API version |
+| Launch API v2 without bumping event contract | Event consumers do not silently receive HTTP v2 shapes as event v2 |
+| Event v2 publisher while old consumers run | Verified adapters/compatibility or ordered rollout |
+| New consumer replays historical v1 events | Decoders/upcasters read accurately without corrupting amounts or times |
+| Webhook retry during rolling deployment | Deduplication and signatures remain valid across builds |
+| CDN caches versions via Accept/API-Version | Caches never serve v1/v2 bodies across variants |
+| Deprecated v1 during support window | V1 still honors contract without silently returning v2 |
+| Client requests unsupported version | Structured error/HTTP status matching negotiation or routing |
 
 ### 15.2. Consumer-driven contract testing
 
-Với những client có vai trò quan trọng, **consumer-driven contract tests** có thể giúp phát hiện provider thay đổi response hoặc semantics mà consumer dựa vào. Tuy nhiên:
+For critical clients, **consumer-driven contract tests** help detect when a provider alters relied-upon responses or semantics. However:
 
-- Test phải phản ánh **hợp đồng thực sự**, không hợp thức hóa việc client phụ thuộc một hành vi chưa công bố.
-- Một test JSON schema có thể không bắt được thay đổi **đơn vị tiền, quyền hoặc trạng thái nghiệp vụ**.
-- Mỗi contract v1/v2 được hỗ trợ cần bộ test riêng.
-- Cần test **client cũ với provider mới** và **client mới với provider mới**, trong phạm vi các client được cam kết hỗ trợ.
-- Khi rollout nhiều build, test kết hợp **build cũ/mới, schema trung gian, dữ liệu lịch sử**.
+- Tests must reflect **real contracts**, not legitimize client reliance on unpromised behavior.
+- A JSON schema test alone misses changes in **currency units, permissions, or business states**.
+- Each supported v1/v2 contract needs its own test suite.
+- Test **old client with new provider** and **new client with new provider** across committed clients.
+- During multi-build rollouts, test combinations of **old/new builds, intermediate schemas, and historical data**.
 
-Một pipeline chỉ chạy unit tests cho code R38 trên database sạch mới tạo không phát hiện được lỗi của bản ghi migration thiếu cột, event lịch sử hoặc client v1 được phát hành từ lâu.
+A pipeline running only R38 unit tests on a clean fresh DB will miss bugs on unbackfilled rows, historical events, or long-lived v1 clients.
 
-### 15.3. Kiểm thử dữ liệu bằng mẫu cũ và mới
+### 15.3. Testing with old and new data fixtures
 
-Nên chuẩn bị fixture mô phỏng:
+Prepare fixtures simulating:
 
 ~~~text
-order A: record theo schema cũ, chưa backfill, revision 3
-order B: record theo schema mới, VND, revision 17
-order C: record theo schema mới, USD, revision 4
-order D: dữ liệu biên (null, missing field, enum chưa nhận diện)
-event E: schema v1 từ lịch sử
-event F: schema v2 mới phát
+order A: old-schema row, unbackfilled, revision 3
+order B: new-schema row, VND, revision 17
+order C: new-schema row, USD, revision 4
+order D: boundary data (null, missing field, unrecognized enum)
+event E: historical schema v1
+event F: newly emitted schema v2
 ~~~
 
-Kiểm tra **mọi lớp adapter** trên các fixture này. Với order C, nếu contract API v1 không thể biểu diễn USD, expected behavior phải là quy tắc đã công bố, **không ép sai thành một con số VND**. Với event E, consumer mới phải có decoder hoặc chính sách migration theo mục tiêu hỗ trợ.
+Test **every adapter layer** against these fixtures. For Order C, if API v1 cannot represent USD, expected behavior must follow published rules, **never forcing it into a bogus VND figure**. For Event E, new consumers need decoders or migration policies matching support targets.
 
-### 15.4. Kiểm thử failover, rollback và race condition
+### 15.4. Testing failovers, rollbacks, and race conditions
 
-Thử các thời điểm:
+Test at key milestones:
 
 ~~~text
-T0: Deploy migration expand S41
+T0: Deploy expand migration S41
 T1: Deploy 5% build R38
-T2: Bắt đầu dual-write và backfill
+T2: Start dual-write and backfill
 T3: Deploy 100% R38
-T4: Bật chức năng mới ghi dữ liệu chỉ R38 hiểu
-T5: Chạy migration contract S43
+T4: Enable new feature writing R38-only data
+T5: Run contract migration S43
 ~~~
 
-Tại **mỗi mốc**, hỏi:
+At **every milestone**, ask:
 
-1. Có thể rollback ứng dụng về build nào **mà không hỏng dữ liệu**?
-2. Các writer cũ có thể ghi mà không làm mất field mới không?
-3. Worker và consumer nào còn dùng schema cũ?
-4. API v1 đang được phục vụ có đáp ứng đầy đủ contract không?
-5. Khi hai request đồng thời cập nhật cùng record, version/ETag/transaction có bảo vệ được không?
-6. Nếu publish event thất bại hoặc event được redeliver, có mất/trùng dữ liệu không?
+1. To which builds can the application safely roll back **without corrupting data**?
+2. Can old writers still save records without wiping out new fields?
+3. Which workers and consumers still use the old schema?
+4. Does served API v1 still satisfy its full contract?
+5. When two concurrent requests edit the same record, do versions/ETags/transactions protect it?
+6. If event publishing fails or events redeliver, are records lost or duplicated?
 
-Khi chưa chứng minh được bước nào, cần dừng ở trạng thái có khả năng phục hồi, không tiếp tục drop cột hoặc bật cờ phá tương thích.
+Until every step is verified, pause in a recoverable state rather than dropping columns or flipping compatibility-breaking flags.
 
-## 16. Quy trình ra quyết định khi muốn thay đổi API
+## 16. Decision process for API changes
 
-Trước một yêu cầu tính năng mới, nhóm thiết kế có thể dùng quy trình sau:
+Before implementing a feature request, follow this sequence:
 
-1. **Liệt kê thay đổi nhìn thấy từ ngoài:** URL, field, enum, error, auth, thứ tự, quota, event, webhook, file format, semantics.
-2. **Phân loại tác động hợp đồng:** chỉ nội bộ, tương thích theo contract hiện hành, hay breaking.
-3. **Xác định contract versions đang hỗ trợ và caller hiện hữu:** client nào cần nâng, có client không được kiểm soát trực tiếp không?
-4. **Thiết kế biểu diễn mới và adapter cũ:** tránh để database entity rò thẳng vào response.
-5. **Lập bản đồ data schema và mọi reader/writer:** service, cron job, worker, report, event consumer và hệ thống đối tác.
-6. **Thiết kế migration theo trạng thái chuyển tiếp:** expand, backfill, đọc/ghi song song, kiểm tra dữ liệu, contract.
-7. **Viết bảng tương thích giữa build và data schema**, bao gồm đường rollback/roll forward.
-8. **Thực thi kiểm thử đa trục:** old/new client, old/new build, dữ liệu cũ/mới, event cũ/mới.
-9. **Triển khai theo giai đoạn:** migration an toàn, canary, metrics và feature flag với điều kiện kích hoạt rõ.
-10. **Công bố API contract mới nếu cần**, tài liệu migration, timeline hỗ trợ và hành vi lỗi.
-11. **Giám sát sau rollout:** tỷ lệ lỗi theo contract/build/schema, sai dữ liệu, field usage, client chưa migrate và replay event.
-12. **Chỉ dọn phần cũ khi không còn phụ thuộc**, có bằng chứng quan sát và thỏa thuận lifecycle.
+1. **List externally visible changes:** URLs, fields, enums, errors, auth, ordering, quotas, events, webhooks, file formats, semantics.
+2. **Classify contract impact:** internal-only, contract-compatible, or breaking.
+3. **Identify supported contract versions and active callers:** which clients must upgrade, and are any outside direct control?
+4. **Design new representations and legacy adapters:** prevent DB entities from leaking into responses.
+5. **Map data schemas and every reader/writer:** services, cron jobs, workers, reports, event consumers, and partner systems.
+6. **Design transitional migrations:** expand, backfill, dual-read/write, data verification, contract.
+7. **Build a build-to-data compatibility matrix**, including rollback/roll-forward paths.
+8. **Execute multi-axis tests:** old/new clients, old/new builds, old/new data, old/new events.
+9. **Roll out in phases:** safe migrations, canaries, metrics, and gated feature flags.
+10. **Publish new API contract if needed**, migration docs, support timelines, and error behaviors.
+11. **Monitor post-rollout:** error rates by contract/build/schema, data anomalies, field usage, un-migrated clients, and event replays.
+12. **Clean up old paths only when unreferenced**, backed by observational evidence and lifecycle agreements.
 
-### 16.1. Một tài liệu phát hành tốt có hai phần riêng
+### 16.1. Good release documentation has two separate sections
 
-**Phần dành cho caller** nêu những điều họ phải làm:
+**Caller-facing section** states what integrators must do:
 
 ~~~text
 Order API contract v2
 - Endpoint: /v2/orders
-- total_amount (v1) được thay bằng total.amount_minor_units + currency
-- Unknown status: client phải xử lý theo chính sách an toàn
-- Thời hạn hỗ trợ v1: theo thông báo chính thức
-- Migration guide, sandbox, ví dụ lỗi và trạng thái
+- total_amount (v1) replaced by total.amount_minor_units + currency
+- Unknown status: clients must apply safe fallback policy
+- v1 support window: per official announcement
+- Migration guide, sandbox, error and status examples
 ~~~
 
-**Phần nội bộ triển khai** nêu những điều SRE và database cần:
+**Internal deployment section** states what SREs and DBAs need:
 
 ~~~text
 Application release R38
@@ -1142,11 +1142,11 @@ Application release R38
 - Rollback to R37 only while no incompatible records exist
 ~~~
 
-Hai phần có đối tượng độc giả khác nhau. Không bắt client phải hiểu SQL migration để biết cách gọi v2, và không để nhóm vận hành đánh giá rollback chỉ bằng việc “API vẫn tên v1”.
+Each section serves a different audience. Never force clients to read SQL migrations to learn how to call v2, and never let operations assess rollbacks solely because "the API is still called v1".
 
-## 17. Tình huống vận dụng: từ một API đơn tiền tệ sang nhiều tiền tệ
+## 17. Applied scenario: evolving a single-currency API to multi-currency
 
-Một doanh nghiệp có API đơn hàng **/v1/orders** đã phục vụ nhiều đối tác trong hai năm. Hợp đồng v1 quy định:
+A business runs **/v1/orders** for partners for two years. Contract v1 specifies:
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -1161,7 +1161,7 @@ Accept: application/json
 }
 ~~~
 
-Theo tài liệu v1, **total_amount** là số đồng VND. Có những client Java/TypeScript đã biên dịch schema v1 thành kiểu dữ liệu đóng. Sau đó doanh nghiệp muốn hỗ trợ đơn **USD** và tạo hợp đồng v2:
+Per v1 docs, **total_amount** is whole VND. Java/TypeScript clients compiled v1 schemas into closed types. Later the business wants to support **USD** orders and introduces contract v2:
 
 ~~~http
 GET /v2/orders/ord_901 HTTP/1.1
@@ -1179,91 +1179,91 @@ Accept: application/json
 }
 ~~~
 
-Nhóm kỹ thuật đề xuất:
+The engineering team proposes:
 
-1. Chạy migration **S42** bổ sung **amount_minor_units** và **currency**, sau đó backfill dữ liệu VND lịch sử.
-2. Triển khai build **R38** có thể trả cả v1/v2; build cũ **R37** chỉ hiểu v1.
-3. Canary R38 ở 10% traffic rồi tăng lên 100%.
-4. Bật tính năng tạo đơn USD khi thấy R38 hoạt động ổn định.
-5. Xóa cột **total_amount** và rollback R37 nếu bất kỳ vấn đề nào xuất hiện.
-6. Một webhook mới phát **order.confirmed** với **schema_version: 2**.
+1. Run migration **S42** adding **amount_minor_units** and **currency**, then backfill historical VND rows.
+2. Deploy build **R38** capable of serving both v1/v2; old build **R37** understands only v1.
+3. Canary R38 at 10% traffic, then scale to 100%.
+4. Enable USD order creation once R38 looks stable.
+5. Drop **total_amount** and roll back to R37 if any problem arises.
+6. A new worker emits **order.confirmed** with **schema_version: 2**.
 
-Trong quá trình thử, phát hiện:
+During testing, issues surface:
 
-- **Client A** vẫn gọi /v1 và không hiểu trường response lạ.
-- **Client B** thử /v2, nhưng không có policy rõ khi gặp currency chưa hỗ trợ.
-- **Pod R37** vẫn còn chạy một phần nhỏ và đọc được một số record mới nhưng không đọc được đơn USD.
-- **Worker thanh toán** phát event schema v2, trong khi consumer kế toán chỉ hiểu event schema v1.
-- Có yêu cầu **PATCH /v1/orders/ord_901** mang If-Match của revision 17, nhưng order đã sang revision 18.
-- Đội vận hành định rollback binary xuống R37 sau khi dữ liệu USD đã được ghi.
+- **Client A** still calls /v1 and rejects unknown response fields.
+- **Client B** tests /v2, lacking clear policy when encountering unsupported currencies.
+- **Pod R37** still serves a small fraction and reads new rows yet cannot understand USD orders.
+- **Payment worker** emits schema v2 events, while the accounting consumer understands only event schema v1.
+- A **PATCH /v1/orders/ord_901** arrives carrying If-Match for revision 17 when the order is already at revision 18.
+- Operations plans to roll back binaries to R37 after USD records were written.
 
-### 17.1. Câu hỏi phân tích
+### 17.1. Analysis questions
 
-1. Trong tình huống, **v1/v2**, **R37/R38**, **S42**, **schema_version 2** của event và **order revision 17/18** tương ứng với những loại phiên bản nào?
-2. Tại sao thêm cột currency vào database **không buộc** client A phải đổi URL sang v2?
-3. Có thể trả thêm trường currency trong response v1 không? Điều kiện nào quyết định việc đó có tương thích?
-4. R38 có thể phục vụ v1/v2 từ cùng một bảng orders không? Cần adapter và bất biến nào?
-5. Khi còn R37, có nên cho phép R38 ghi đơn USD ngay không? Vì sao?
-6. Khi client PATCH với **If-Match** cũ, response nên thể hiện vấn đề gì? Có phải unsupported API v1 không?
-7. Event schema v2 có đồng nghĩa HTTP API v2 không? Làm sao để consumer kế toán không hỏng?
-8. Tại sao đề xuất **xóa cột total_amount rồi rollback R37** có thể không an toàn?
-9. Nếu một đối tác dùng client strict từ chối field lạ, nhóm cung cấp nên xử lý thay đổi response v1 như thế nào?
-10. Hãy lập tối thiểu tám ca kiểm thử ở các tổ hợp build, schema, dữ liệu VND/USD và contract v1/v2.
-11. Nếu cần ngừng hỗ trợ v1, thông báo chuyển đổi phải nêu những nội dung nào?
-12. Có cần tăng API version mỗi lần order revision tăng không? Giải thích.
+1. In this scenario, which version axes correspond to **v1/v2**, **R37/R38**, **S42**, event **schema_version 2**, and **order revision 17/18**?
+2. Why does adding a currency column to the DB **not force** Client A to switch URLs to v2?
+3. Can currency be added to v1 responses? What conditions determine compatibility?
+4. Can R38 serve v1/v2 from the same orders table? Which adapters and invariants are needed?
+5. While R37 remains live, should R38 be allowed to write USD orders immediately? Why?
+6. When a client PATCHes with a stale **If-Match**, what issue should the response report? Is it an unsupported API v1 error?
+7. Does event schema v2 imply HTTP API v2? How do you keep the accounting consumer working?
+8. Why can the proposal to **drop `total_amount` and roll back to R37** be unsafe?
+9. If a partner's strict client rejects unknown fields, how should the provider handle v1 response changes?
+10. Design at least eight test cases spanning builds, schemas, VND/USD data, and v1/v2 contracts.
+11. If retiring v1 becomes necessary, what must the migration notice include?
+12. Must the API version bump whenever order revision increments? Explain.
 
-### 17.2. Hướng giải tham khảo
+### 17.2. Reference answers
 
-**Câu 1 — Phân loại đúng các trục:**
+**Q1 — Classifying the axes properly:**
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| **/v1, /v2** | Contract version của HTTP Order API |
-| **R37, R38** | Phiên bản implementation/deployment |
+| **/v1, /v2** | HTTP Order API contract version |
+| **R37, R38** | Implementation/deployment version |
 | **S42** | Database schema version/migration stage |
-| **event schema_version 2** | Data format version và hợp đồng sự kiện tương ứng với consumer |
-| **order revision 17, 18** | Phiên bản trạng thái của bản ghi/tài nguyên phục vụ concurrency |
+| **event schema_version 2** | Data format version and event contract with consumers |
+| **order revision 17, 18** | Record/resource state revision for concurrency |
 
-**Câu 2–4 — Duy trì API v1:** Service có thể đọc dữ liệu từ S42 rồi dùng adapter để trả **total_amount** theo đúng nghĩa VND của v1. Client A không cần biết tên cột mới. Có thể thêm field vào v1 **chỉ nếu hợp đồng và hệ sinh thái client cho phép**; với client A strict, cách an toàn hơn là giữ nguyên shape v1 hoặc có lộ trình tương thích rõ. R38 có thể phục vụ cả v1 và v2 từ cùng bảng nếu mọi request/response được validate và ánh xạ đúng, không lộ field nội bộ hay mất quyền tenant.
+**Q2–4 — Maintaining API v1:** The service can read from S42 and use an adapter to return **total_amount** in v1's VND meaning. Client A needs no knowledge of new columns. Fields can be added to v1 **only if contracts and client ecosystems allow**; for strict Client A, keeping v1's exact shape or offering a clear compatibility path is safer. R38 can serve both v1 and v2 from one table provided all requests/responses are validated and mapped properly without leaking internal fields or breaking tenant isolation.
 
-**Câu 5 — Đơn USD và build cũ:** Không bật ghi dữ liệu R37 không thể hiểu khi R37 vẫn đọc được record đó, trừ khi có cách cách ly/đọc tương thích được kiểm chứng. Cần chuyển toàn bộ reader/writer liên quan sang đường hiểu dữ liệu mới, không chỉ nâng phần lớn API pod.
+**Q5 — USD orders and old builds:** Do not enable writing data R37 cannot understand while R37 still reads those rows, unless verified isolation/compatible reading is in place. Upgrade all affected readers/writers to understand the new data before enabling, not just most API pods.
 
-**Câu 6 — Revision và ETag:** Nếu **If-Match** dùng ETag cũ cho cùng tài nguyên thì HTTP precondition không còn thỏa; **412 Precondition Failed** phù hợp. Đây là **xung đột điều kiện cập nhật của một tài nguyên**, không liên quan tới việc client dùng contract v1 hay v2.
+**Q6 — Revisions and ETags:** When **If-Match** uses an old ETag on the same resource, the HTTP precondition fails; **412 Precondition Failed** fits. This is a **resource update precondition conflict**, unrelated to whether the client used contract v1 or v2.
 
-**Câu 7 — Event:** HTTP API v2 và event schema v2 có lifecycle riêng. Có thể giữ publisher ở event schema v1 cho consumer cũ, chạy chuyển đổi tại adapter hoặc nâng consumer để đọc v1/v2 trước khi chuyển publisher. Nếu có event lịch sử, phải kiểm thử replay.
+**Q7 — Events:** HTTP API v2 and event schema v2 have independent lifecycles. Keep publishing event schema v1 for old consumers, translate in an adapter, or upgrade consumers to handle v1/v2 before switching publishers. Test replay if historical events exist.
 
-**Câu 8 — Rollback:** R37 có thể phụ thuộc cột total_amount đã bị xóa hoặc không hiểu các đơn USD mới. Rollback binary **không rollback data schema và những record đã ghi**. Giữ cột cũ cho đến khi kết thúc chuyển đổi, và chỉ hứa rollback trong phạm vi đã kiểm chứng; sau bước phá dữ liệu cũ có thể cần roll forward.
+**Q8 — Rollback:** R37 may depend on the deleted `total_amount` column or fail on new USD orders. Binary rollback **does not roll back data schemas or committed records**. Keep old columns until transition finishes and promise rollbacks only within verified scopes; after breaking data writes, roll-forward may be required.
 
-**Câu 9 — Client strict:** Cần xác định contract v1 đã quy định schema mở hay đóng; kiểm tra consumer-driven tests và thông báo chính thức. Không áp đặt quan điểm “thêm field chắc chắn không breaking” khi những caller được cam kết hỗ trợ sẽ hỏng.
+**Q9 — Strict clients:** Verify whether v1 contracts specify open or closed schemas; run consumer-driven tests and publish formal notices. Never enforce the assumption "adding fields is definitely non-breaking" when supported callers break.
 
-**Câu 10 — Ví dụ test:** R37+S42 đọc VND chưa backfill; R38+S42 đọc VND cũ và mới; R38 trả /v1 đúng shape cũ; R38 trả /v2 có currency; R37 nhận dữ liệu mới do R38 ghi theo giới hạn cho phép; tạo USD sau khi reader cũ được thay; consumer v1 nhận event từ publisher mới; R38 replay event v1; PATCH If-Match cũ nhận 412; rollback về build tương thích khi feature USD chưa bật; kiểm tra tenant và quyền ở cả hai API version.
+**Q10 — Test examples:** R37+S42 reading unbackfilled VND; R38+S42 reading old and new VND; R38 serving /v1 exact old shape; R38 serving /v2 with currency; R37 reading R38-written data within allowed bounds; enabling USD after old readers retire; v1 consumer receiving events from new publisher; R38 replaying v1 events; stale If-Match PATCH receiving 412; rolling back to compatible build while USD feature is off; checking tenant/permissions across both API versions.
 
-**Câu 11–12 — Lifecycle:** Thông báo ngừng v1 cần timeline, endpoints bị ảnh hưởng, khác biệt contract, migration guide, môi trường thử và cách hỗ trợ. **Order revision tăng chỉ là thay đổi trạng thái của tài nguyên**; nó không phải lý do tăng /v1 lên /v2.
+**Q11–12 — Lifecycle:** A v1 retirement notice needs timelines, affected endpoints, contract diffs, migration guides, test environments, and support contacts. **Order revision increments are merely resource state changes**; they are never a reason to bump /v1 to /v2.
 
-## 18. Tổng kết và checklist phân biệt phiên bản
+## 18. Summary and version-distinction checklist
 
-Khi thấy một giá trị tên **version**, hãy hỏi:
+Whenever you see a value called **version**, ask:
 
-| Câu hỏi nhanh | Nếu câu trả lời là... | Đó thường là |
+| Quick question | If the answer is... | It is usually |
 | --- | --- | --- |
-| Caller đang chọn hình dạng/hành vi giao diện nào? | /v1, /v2, media type v2 | **Contract version** |
-| Hệ thống đang chạy artifact nào? | Git SHA, build R38, deployment release | **Implementation version** |
-| Database đang có những bảng/cột/constraint nào? | Migration 42, schema S42 | **Data schema version** |
-| Bản ghi đã thay đổi kể từ lần caller đọc chưa? | revision 17/18, ETag/If-Match | **Record revision / validator** |
-| Event hoặc file được giải mã theo định dạng nào? | schema_version 2 | **Data format version / event contract** |
-| Truy vấn đang thấy ảnh chụp dữ liệu tại mốc nào? | snapshot_id, as_of, sequence | **Snapshot/checkpoint** |
+| Which interface shape/behavior is the caller selecting? | /v1, /v2, media type v2 | **Contract version** |
+| Which artifact is the system executing? | Git SHA, build R38, deployment release | **Implementation version** |
+| Which tables/columns/constraints does the DB have? | Migration 42, schema S42 | **Data schema version** |
+| Has the record changed since the caller read it? | revision 17/18, ETag/If-Match | **Record revision / validator** |
+| Which format decodes this event or file? | schema_version 2 | **Data format version / event contract** |
+| At which point-in-time does this query observe data? | snapshot_id, as_of, sequence | **Snapshot/checkpoint** |
 
-Những nguyên tắc quan trọng nhất:
+Key principles:
 
-1. **Đừng đánh đồng API contract version với build release.** Sửa bug hoặc tối ưu server thường không cần tăng API major nếu caller vẫn nhận đúng hợp đồng.
-2. **Đừng đánh đồng API contract với database schema.** API là giao diện bên ngoài; persistence có thể được thay bằng adapter mà không đổi contract.
-3. **Đừng đánh đồng record revision với version của API.** ETag/If-Match kiểm soát cập nhật có điều kiện của tài nguyên, không chỉ định JSON v1 hay v2.
-4. **Event schema có phiên bản riêng.** Nó là định dạng dữ liệu và hợp đồng dành cho consumer của kênh event, không tự đi cùng HTTP API version.
-5. **Breaking change là thay đổi kỳ vọng quan sát được**, có thể xảy ra ở semantics, quyền, lỗi, enum và thời gian xử lý chứ không chỉ ở field JSON.
-6. **Một build có thể phục vụ nhiều contract**, một database schema có thể được nhiều build dùng đồng thời; kiểm thử phải bao phủ các tổ hợp này.
-7. **Migration an toàn cần trạng thái trung gian tương thích.** Expand, backfill/adapter, kiểm chứng và chỉ contract/remove khi không còn phụ thuộc.
-8. **Rollback code không kéo dữ liệu trở lại quá khứ.** Phải kiểm tra mọi dữ liệu đã được code mới ghi trước khi quay về build cũ.
-9. **Hỗ trợ client cũ là một cam kết lifecycle có thời hạn và chính sách rõ**; khi ngừng hỗ trợ cần thông báo, hướng dẫn và kiểm thử migration.
-10. **Bảng tương thích và telemetry theo từng trục** giúp phát hiện lỗi trong rolling deployment, dữ liệu lịch sử và sự kiện bất đồng bộ.
+1. **Never equate API contract version with build release.** Bug fixes or server optimizations rarely require bumping major API versions if callers still receive the promised contract.
+2. **Never equate API contracts with database schemas.** APIs are external interfaces; persistence can evolve behind adapters without changing contracts.
+3. **Never equate record revisions with API versions.** ETag/If-Match controls conditional resource updates, not whether JSON uses v1 or v2.
+4. **Event schemas have their own versions.** They represent data formats and event-channel contracts, independent of HTTP API versions.
+5. **Breaking changes break observable expectations**, occurring in semantics, permissions, errors, enums, and timing—not only JSON fields.
+6. **One build can serve multiple contracts**, and one DB schema can serve multiple concurrent builds; test all combinations.
+7. **Safe migrations require compatible intermediate states.** Expand, backfill/adapt, verify, and contract/remove only when zero dependencies remain.
+8. **Code rollbacks do not rewind data.** Inspect all data written by new builds before reverting to older builds.
+9. **Legacy client support is a time-bound lifecycle commitment with clear policies**; retirement requires notices, guides, and migration tests.
+10. **Compatibility matrices and per-axis telemetry** isolate bugs in rolling deployments, historical data, and asynchronous events.
 
-**Nguyên tắc thiết kế:** Với mỗi thay đổi, hãy viết riêng ba dòng: **“Caller nhìn thấy hợp đồng gì?”**, **“Build nào đang thực thi?”** và **“Dữ liệu/schema nào phải đọc và ghi được?”**. Khi ba câu hỏi có đáp án độc lập và được kiểm thử chéo, hệ thống có thể phát triển nhanh hơn mà vẫn giữ hợp đồng tích hợp ổn định.
+**Design principle:** For every change, write three separate lines: **"What contract does the caller see?"**, **"Which build is executing?"**, and **"Which data/schemas must be read and written?"** When those three questions have independent answers and cross-cutting tests, systems can evolve rapidly while keeping integration contracts stable.

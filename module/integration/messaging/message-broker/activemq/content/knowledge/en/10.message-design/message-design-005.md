@@ -1,84 +1,84 @@
-# JMSDeliveryMode, JMSPriority, JMSExpiration và trạng thái gửi lại
+# JMSDeliveryMode, JMSPriority, JMSExpiration, and Redelivery Status
 
-## 1. Đọc đúng các header điều khiển vòng đời thông điệp
+## 1. Reading message lifecycle-control headers correctly
 
-Trong chương **Thiết kế thông điệp** của module ActiveMQ Classic và Artemis, bốn nhóm thông tin dưới đây trả lời những câu hỏi khác nhau về **một message JMS**:
+In the **Message Design** chapter for ActiveMQ Classic and Artemis, the four information groups below answer different questions about **a JMS message**:
 
-| Header/property trên message | Câu hỏi cần trả lời | Ai quyết định hoặc cập nhật? |
+| Header/property on message | Question to answer | Who sets or updates it? |
 | --- | --- | --- |
-| **JMSDeliveryMode** | Broker cần nỗ lực giữ message qua sự cố theo delivery mode nào? | Producer yêu cầu **PERSISTENT** hoặc **NON_PERSISTENT**; provider gán header khi gửi |
-| **JMSPriority** | Message nên được ưu tiên ở mức nào khi chọn phân phối? | Producer yêu cầu mức **0–9**; provider/broker thực hiện theo chính sách |
-| **JMSExpiration** | Từ lúc nào message không còn hợp lệ để tiếp tục giao? | Provider tính từ **time-to-live (TTL)** lúc gửi, trừ khi policy broker điều chỉnh |
-| **JMSRedelivered** | Provider cho biết message này đang được giao lại hay không? | Provider/broker cập nhật khi redelivery |
-| **JMSXDeliveryCount** | Message đã được giao bao nhiêu lần theo bộ đếm của provider? | Provider/broker cập nhật; là **JMSX property**, không phải JMS header chuẩn có getter riêng |
+| **JMSDeliveryMode** | Which delivery durability effort should the broker apply across failures? | Producer requests **PERSISTENT** or **NON_PERSISTENT**; provider sets the header on send |
+| **JMSPriority** | What relative priority should the message get when scheduling dispatch? | Producer requests level **0–9**; provider/broker applies it per policy |
+| **JMSExpiration** | From what time is the message no longer valid for continued delivery? | Provider computes from **time-to-live (TTL)** at send time, unless broker policy adjusts it |
+| **JMSRedelivered** | Does the provider indicate this message is being redelivered? | Provider/broker updates on redelivery |
+| **JMSXDeliveryCount** | How many times has the message been delivered according to the provider's counter? | Provider/broker updates; it is a **JMSX property**, not a standard JMS header with its own getter |
 
-Bốn nhóm này **không thay thế nhau**. **PERSISTENT** không ngăn message hết TTL; **priority cao** không bảo đảm thành công; **JMSRedelivered=true** không chứng minh nghiệp vụ đã chạy lần trước; và **JMSXDeliveryCount** không thể thay cho khóa idempotency của ứng dụng.
+These four groups **do not replace one another**. **PERSISTENT** does not stop a message from hitting its TTL; **high priority** does not guarantee success; **`JMSRedelivered=true`** does not prove business logic ran previously; and **`JMSXDeliveryCount`** cannot substitute for an application idempotency key.
 
-Ví dụ một message **OrderPaid** có:
+For example, an **OrderPaid** message has:
 
 ~~~text
 JMSDeliveryMode     = PERSISTENT (2)
 JMSPriority         = 8
 JMSExpiration       = 0
-JMSRedelivered      = false      (lần nhận đầu)
-JMSXDeliveryCount   = 1          (khi provider cung cấp)
+JMSRedelivered      = false      (first receipt)
+JMSXDeliveryCount   = 1          (when supplied by provider)
 businessEventId     = "pay-932"  (application property)
 ~~~
 
-Các trường đầu là **QoS/metadata do JMS provider quản lý**. **businessEventId** là property do ứng dụng tự đặt để xác định cùng một sự kiện nghiệp vụ qua cả hai trường hợp **broker redelivery** và **producer phải gửi lại do không rõ kết quả lần gửi trước**.
+The first fields are **QoS/metadata managed by the JMS provider**. **businessEventId** is an application-set property identifying the exact same business event across both **broker redelivery** and **producer resends caused by ambiguous send outcomes**.
 
 ~~~mermaid
 flowchart TD
-    P["Producer đặt delivery mode, priority, TTL"] --> S["JMS provider gửi message"]
-    S --> B["Broker route vào queue/subscription"]
-    B --> E{"Đã hết hạn tại thời điểm xét giao?"}
-    E -- Có --> X["Expire / expiry handling theo policy"]
-    E -- Chưa --> D["Dispatch cho consumer"]
-    D --> R{"Consumer xác nhận thành công?"}
-    R -- Có --> A["ACK / commit: hoàn tất bản giao"]
-    R -- Không --> Q{"Còn cho phép giao lại?"}
-    Q -- Có --> RE["Redelivery: cập nhật trạng thái và delivery count"]
+    P["Producer sets delivery mode, priority, TTL"] --> S["JMS provider sends message"]
+    S --> B["Broker routes to queue/subscription"]
+    B --> E{"Expired at delivery check time?"}
+    E -- Yes --> X["Expire / expiry handling per policy"]
+    E -- No --> D["Dispatch to consumer"]
+    D --> R{"Consumer confirms success?"}
+    R -- Yes --> A["ACK / commit: delivery complete"]
+    R -- No --> Q{"Redelivery still permitted?"}
+    Q -- Yes --> RE["Redelivery: update status and delivery count"]
     RE --> E
-    Q -- Không --> DLQ["Dead-letter theo policy"]
+    Q -- No --> DLQ["Dead-letter per policy"]
 ~~~
 
-Sơ đồ là luồng **logic**. Cách Artemis và Classic thực hiện expiry, delay, DLQ, storage và đếm lần giao có thể khác nhau theo phiên bản, giao thức và cấu hình. Một message cũng có thể được gửi vào **topic** rồi tạo các bản phân phối cho nhiều subscription; việc ACK, retry và backlog của từng subscription có phạm vi độc lập.
+This diagram shows the **logical** flow. How Artemis and Classic implement expiry, delays, DLQs, storage, and delivery counting can vary by version, protocol, and configuration. A message may also be published to a **topic** and fan out into deliveries across multiple subscriptions; each subscription has independent ACK, retry, and backlog state.
 
-## 2. JMSDeliveryMode: độ bền mong muốn, không phải kết quả nghiệp vụ
+## 2. JMSDeliveryMode: requested durability, not business outcome
 
-JMS có hai hằng số delivery mode:
+JMS defines two delivery mode constants:
 
-| Hằng số Java | Giá trị | Ý nghĩa thực hành |
+| Java constant | Value | Practical meaning |
 | --- | ---: | --- |
-| **DeliveryMode.NON_PERSISTENT** | **1** | Chấp nhận đánh đổi độ bền để giảm chi phí; provider có thể mất message khi gặp một số sự cố |
-| **DeliveryMode.PERSISTENT** | **2** | Yêu cầu JMS provider bảo đảm độ bền message theo hợp đồng và cấu hình persistence của provider |
+| **DeliveryMode.NON_PERSISTENT** | **1** | Accepts durability trade-offs for lower overhead; provider may lose messages on certain failures |
+| **DeliveryMode.PERSISTENT** | **2** | Requests the JMS provider guarantee message durability per its persistence contract and configuration |
 
-Trong JMS, **PERSISTENT** là mode mặc định của producer nếu không cấu hình khác. Tuy vậy, ứng dụng nên **đặt tường minh** mode quan trọng để người review thấy rõ quyết định nghiệp vụ.
+In JMS, **PERSISTENT** is the default producer mode unless configured otherwise. Even so, applications should **set critical modes explicitly** so reviewers can clearly see the business decision.
 
-### Đặt mode bằng JMSProducer (Jakarta Messaging)
+### Setting mode with JMSProducer (Jakarta Messaging)
 
 ~~~java
 import jakarta.jms.DeliveryMode;
 
-// context là một JMSContext đã tạo từ connection factory.
+// context is a JMSContext created from a connection factory.
 context.createProducer()
        .setDeliveryMode(DeliveryMode.PERSISTENT)
        .send(queue, textMessage);
 ~~~
 
-Hoặc bằng **MessageProducer** của API cổ điển:
+Or with **MessageProducer** in the classic API:
 
 ~~~java
-// session/queue đã được tạo.
+// session/queue already created.
 MessageProducer producer = session.createProducer(queue);
 producer.setDeliveryMode(DeliveryMode.NON_PERSISTENT);
 producer.send(message);
 ~~~
 
-Có thể đặt **mode theo từng lần send**, thay vì thay đổi cấu hình producer dùng chung:
+You can also specify **mode per send call** instead of mutating shared producer configuration:
 
 ~~~java
-// Classic javax.jms hoặc Jakarta JMS legacy API đều có dạng overload này.
+// Classic javax.jms or Jakarta JMS legacy API both provide this overload.
 producer.send(queue, message,
               DeliveryMode.PERSISTENT,
               7,       // priority
@@ -86,37 +86,37 @@ producer.send(queue, message,
 );
 ~~~
 
-Sau khi gửi, phía consumer kiểm tra:
+After receiving, the consumer inspects:
 
 ~~~java
 int mode = receivedMessage.getJMSDeliveryMode();
 boolean persistent = (mode == DeliveryMode.PERSISTENT);
 ~~~
 
-Đừng tự ý gán **message.setJMSDeliveryMode(...)** rồi mong broker giữ nguyên khi gửi: **delivery mode phải được đặt bằng lựa chọn gửi của producer/send API**. JMS provider là nơi gán metadata gửi cuối cùng.
+Do not arbitrarily call **message.setJMSDeliveryMode(...)** expecting the broker to honor it on send: **delivery mode must be set via the producer/send API options**. The JMS provider writes the final send metadata.
 
-### Mode PERSISTENT bảo đảm đến đâu?
+### How far does PERSISTENT guarantee durability?
 
-PERSISTENT tăng khả năng sống sót của **message được broker chấp nhận và lưu theo chính sách**, nhưng cần phân biệt:
+PERSISTENT increases the survivability of **messages accepted and persisted by the broker per policy**, yet you must distinguish:
 
-1. **Broker đã tiếp nhận message** với **producer đã nhận phản hồi send/commit**.
-2. **Broker lưu message bền vững** với **hệ thống có replica/HA** để chịu hỏng máy hoặc mất ổ đĩa.
-3. **Message còn trong queue** với **consumer đã hoàn thành side effect**.
-4. **JMS transaction đã commit** với **transaction database ngoài JMS đã commit**.
+1. **Broker received the message** vs. **producer received the send/commit response**.
+2. **Broker persisted the message to disk** vs. **system has replication/HA** to survive host or disk loss.
+3. **Message remains in the queue** vs. **consumer completed its side effects**.
+4. **JMS transaction committed** vs. **external database transaction committed**.
 
-Message persistent vẫn có thể bị **expire theo TTL**, bị chuyển DLQ theo chính sách lỗi, bị xóa do admin purge, hoặc chịu hạn mức retention/storage. Nếu broker hoặc client gửi bất đồng bộ/transaction, phải hiểu rõ mốc **acknowledgment của send** mà cấu hình cụ thể cung cấp.
+A persistent message can still **expire by TTL**, move to a DLQ per error policy, be purged by an admin, or hit retention/storage limits. If the broker or client uses asynchronous sends or transactions, understand the exact **send acknowledgment point** provided by that configuration.
 
-**Không thể dùng PERSISTENT để kết luận “exactly-once xử lý nghiệp vụ”.** Nếu consumer ghi DB thành công nhưng mất kết nối trước khi ACK JMS, broker có thể giao lại. Nếu producer timeout sau khi broker nhận nhưng trước khi client thấy kết quả, producer cũng có thể gửi trùng dưới một **JMSMessageID mới**.
+**Never use PERSISTENT to claim "exactly-once business processing."** If a consumer commits to a DB and loses connection before JMS ACK, the broker can redeliver. If a producer times out after broker receipt but before seeing the reply, the producer can resend a duplicate under a **new `JMSMessageID`**.
 
-### Khi nào dùng NON_PERSISTENT?
+### When to use NON_PERSISTENT?
 
-Dùng cho dữ liệu có thể tái tạo hoặc chấp nhận mất, chẳng hạn cập nhật nhiệt độ mỗi giây, vị trí xe tức thời, tình trạng online. Ngay cả với NON_PERSISTENT, broker vẫn có thể **tạm giữ trong bộ nhớ** và chịu policy riêng; không được giả định message không bao giờ nằm trên đĩa trong bất kỳ cấu hình nào.
+Use it for regenerable or loss-tolerant data, such as per-second temperature readings, live vehicle coordinates, or online presence status. Even with `NON_PERSISTENT`, a broker may **buffer in memory** or apply paging policies; never assume messages can never touch disk under any configuration.
 
-Chọn mode trên cơ sở **tác động khi mất** thay vì chỉ dựa vào benchmark thông lượng. Thường nên ưu tiên PERSISTENT cho thay đổi đơn hàng, thanh toán, tồn kho hoặc lệnh cần được xử lý đúng; sau đó phối hợp queue/subscription durable, transaction và idempotency.
+Choose the mode based on **the business impact of loss** rather than throughput benchmarks alone. Generally prefer `PERSISTENT` for order changes, payments, inventory, or commands that must execute accurately, combined with durable queues/subscriptions, transactions, and idempotency.
 
-## 3. JMSPriority: mức độ ưu tiên phân phối, không phải FIFO tuyệt đối
+## 3. JMSPriority: dispatch preference, not strict global FIFO
 
-**JMSPriority** là một số nguyên từ **0 đến 9**, mặc định là **4**. JMS chia thành các mức thấp **0–4** và cao **5–9**; broker **có thể** xét mức ưu tiên khi chọn message để dispatch. Trong nhiều triển khai, message priority cao thường được phục vụ sớm hơn khi cùng chờ trong queue, nhưng **không có cam kết sắp xếp toàn cục tuyệt đối** cho mọi lịch trình và cấu hình.
+**JMSPriority** is an integer from **0 to 9**, defaulting to **4**. JMS divides priorities into lower (**0–4**) and higher (**5–9**); the broker **may** consider priority when choosing messages to dispatch. In many implementations, higher-priority messages waiting in a queue are served sooner, but there is **no absolute global ordering guarantee** across all schedules and configurations.
 
 ~~~java
 context.createProducer()
@@ -128,91 +128,91 @@ context.createProducer()
        .send(queue, routineMessage);
 ~~~
 
-Nếu consumer đã nhận hoặc broker đã dispatch message ưu tiên thấp vào vùng đệm (prefetch) trước khi message ưu tiên cao được gửi, priority cao **không thu hồi công việc đang chạy**. Nhiều producer, nhiều consumer, redelivery, message groups, cache, paging và transaction cũng làm thứ tự hoàn thành khác thứ tự ưu tiên.
+If a consumer already received or the broker already dispatched a low-priority message into a prefetch buffer before the high-priority message was sent, high priority **does not preempt in-flight work**. Multiple producers, multiple consumers, redeliveries, message groups, caches, paging, and transactions also cause completion order to diverge from priority order.
 
-### Minh họa hàng chờ
+### Queue illustration
 
-Một queue có ba message, tất cả đang chờ **trước khi** consumer bắt đầu:
+A queue holds three messages, all waiting **before** the consumer starts:
 
-| Message | Priority | Thời điểm enqueue | Kỳ vọng thực tế |
+| Message | Priority | Enqueue time | Realistic expectation |
 | --- | ---: | --- | --- |
-| M1: Báo cáo ngày | 1 | 09:00:00 | Có thể được xử lý sau message khẩn |
-| M2: Đơn hàng cần kiểm tra | 8 | 09:00:01 | Có khả năng được chọn trước M1 nếu broker hỗ trợ ưu tiên |
-| M3: Cảnh báo thiết bị | 9 | 09:00:02 | Có khả năng được chọn sớm |
+| M1: Daily report | 1 | 09:00:00 | May be processed after urgent messages |
+| M2: Order needing review | 8 | 09:00:01 | Likely selected before M1 if broker supports priority |
+| M3: Device alert | 9 | 09:00:02 | Likely selected early |
 
-Đây là **xu hướng ưu tiên**, không phải yêu cầu broker luôn trả **M3 → M2 → M1**. Nếu một consumer đã prefetch M1 trước khi M3 xuất hiện, ứng dụng có thể hoàn thành M1 trước. Không dùng JMSPriority để xây dựng quy tắc nghiệp vụ “OrderCancelled phải đến trước OrderPaid”.
+This is a **scheduling preference**, not a requirement that the broker always deliver **M3 → M2 → M1**. If a consumer prefetches M1 before M3 arrives, the application may finish M1 first. Never use `JMSPriority` to enforce a business rule like "OrderCancelled must arrive before OrderPaid."
 
-### Priority không phải deadline
+### Priority is not a deadline
 
-Một message có **priority 9** nhưng đã hết hạn **JMSExpiration** thì không nên được phân phối chỉ vì ưu tiên cao. Ngược lại, một message có **priority 0** và TTL chưa hết vẫn có thể được nhận. Nếu muốn cách ly tác vụ quan trọng khỏi các tác vụ chậm, cân nhắc **queue riêng + consumer capacity/SLO riêng** thay vì kỳ vọng một hàng chờ nhiều loại công việc được điều phối hoàn hảo bằng priority.
+A **priority 9** message whose **JMSExpiration** has passed should not be delivered merely because its priority is high. Conversely, a **priority 0** message whose TTL has not expired can still be received. To isolate critical work from slow tasks, consider **separate queues + dedicated consumer capacity/SLOs** rather than expecting priority alone to coordinate mixed workloads cleanly.
 
-**Starvation** cũng cần xem xét: dòng message ưu tiên cao đến liên tục có thể khiến message ưu tiên thấp phải chờ rất lâu. Quan sát oldest-message age theo priority và kiểm thử dưới tải thực tế.
+**Starvation** must also be watched: a continuous stream of high-priority messages can starve low-priority messages indefinitely. Monitor oldest-message age by priority and test under realistic load.
 
-## 4. JMSExpiration: thời điểm tuyệt đối suy ra từ TTL
+## 4. JMSExpiration: absolute timestamp derived from TTL
 
-**TTL (time-to-live)** là lựa chọn lúc **gửi**, thường tính bằng **mili giây**. **JMSExpiration** là **timestamp tuyệt đối** (mili giây kể từ Unix epoch) do JMS provider tính tại thời điểm gửi; nếu TTL bằng **0** thì **JMSExpiration = 0**, nghĩa là không tự hết hạn theo TTL JMS.
+**TTL (time-to-live)** is a send-time option, typically in **milliseconds**. **JMSExpiration** is an **absolute timestamp** (milliseconds since the Unix epoch) calculated by the JMS provider at send time; if TTL is **0**, **JMSExpiration = 0**, meaning no JMS TTL expiration.
 
 ~~~java
-// TTL: 15 giây.
+// TTL: 15 seconds.
 context.createProducer()
        .setTimeToLive(15_000L)
        .send(queue, message);
 ~~~
 
-Về logic thông thường:
+In standard logic:
 
 ~~~text
-JMSExpiration ≈ thời điểm provider thực hiện send + TTL
+JMSExpiration ≈ time provider executes send + TTL
 
-Nếu send lúc 10:00:00.000 và TTL = 15_000 ms:
-JMSExpiration tương ứng khoảng 10:00:15.000.
+If sent at 10:00:00.000 and TTL = 15_000 ms:
+JMSExpiration is roughly 10:00:15.000.
 
-Nếu TTL = 0:
-JMSExpiration = 0 (không có deadline JMS từ TTL).
+If TTL = 0:
+JMSExpiration = 0 (no JMS TTL deadline).
 ~~~
 
-**Không nên tự tính lại expiration dựa trên đồng hồ của consumer** rồi coi đó là header chuẩn; đọc **message.getJMSExpiration()**. Timestamp gửi (**JMSTimestamp**) và expiration có quan hệ trong cấu hình thông thường nhưng có thể chịu tùy chọn tắt timestamp hoặc chính sách provider/broker. Deadline nghiệp vụ tuyệt đối cũng có thể khác với TTL JMS.
+**Do not recompute expiration using the consumer's clock** and treat it as the standard header; read **message.getJMSExpiration()**. Send timestamp (`JMSTimestamp`) and expiration are related in normal setups, yet can be affected by disabled timestamps or provider/broker policies. Absolute business deadlines may also differ from JMS TTL.
 
-### TTL bắt đầu từ lúc gửi, không phải lúc consumer nhận
+### TTL starts at send time, not consumer receive time
 
-Giả sử:
+Suppose:
 
-- Producer gửi M1 lúc **10:00:00** với TTL **5 giây**.
-- Queue đang backlog; consumer sẵn sàng nhận lúc **10:00:07**.
-- Dù message được gửi dưới **PERSISTENT**, M1 đã quá thời hạn JMS; provider có thể xử lý **expiration** và không giao như một message còn sống.
+- Producer sends M1 at **10:00:00** with a **5-second** TTL.
+- The queue has a backlog; the consumer becomes ready at **10:00:07**.
+- Even if sent as **PERSISTENT**, M1 is past its JMS deadline; the provider can trigger **expiration** and avoid delivering it as a live message.
 
-Ngược lại, message được **giao thành công trước thời điểm hết hạn** có thể vẫn đang được consumer xử lý sau thời điểm đó. Broker không thể tự hoàn tác một giao dịch database đã bắt đầu vì TTL vừa hết. Khi nghiệp vụ có hạn xử lý cứng (ví dụ mã OTP hoặc yêu cầu báo giá), consumer nên kiểm tra thêm deadline nghiệp vụ trong payload/header và áp dụng điều kiện giao dịch trước khi tạo side effect.
+Conversely, a message **delivered successfully before expiration** may still be mid-processing in the consumer after expiration passes. The broker cannot automatically roll back an already-started database transaction just because TTL elapsed. For strict business deadlines (such as OTP codes or quote requests), the consumer should also check a business deadline in the payload/headers and guard transactions before committing side effects.
 
-### Hết hạn không đồng nghĩa gửi tới DLQ
+### Expiration does not mean routing to a DLQ
 
-- **Expiration**: message quá TTL; broker có thể **loại bỏ** hoặc chuyển tới **expiry address/queue** tùy cấu hình.
-- **Dead-letter**: message được giao nhưng xử lý thất bại, đạt ngưỡng retry/điều kiện dead-letter theo policy.
-- **Rollback/redelivery**: message chưa được ACK và broker có thể giao lại nếu còn hợp lệ và trong ngưỡng retry.
+- **Expiration**: message exceeded TTL; the broker may **discard** it or move it to an **expiry address/queue** depending on configuration.
+- **Dead-letter**: message was delivered, failed processing, and hit retry/dead-letter thresholds per policy.
+- **Rollback/redelivery**: message was not ACKed and the broker can redeliver if still valid and within retry limits.
 
-Trong **Artemis**, expiry address và dead-letter address là **hai mục cấu hình khác nhau**. Trong **ActiveMQ Classic**, xử lý message hết hạn và dead-letter strategy cũng tùy policy. Không diễn giải “message không thấy trong queue” thành “chắc chắn nằm ở DLQ”.
+In **Artemis**, `expiry-address` and `dead-letter-address` are **two separate settings**. In **ActiveMQ Classic**, expired-message handling and dead-letter strategies also depend on policy. Never interpret "message vanished from queue" as "must be sitting in the DLQ."
 
-### TTL có thể không đủ cho mọi SLA
+### TTL may not suit every SLA
 
-Nếu event thực sự phải được xử lý **cuối cùng**, TTL ngắn có thể làm mất dữ liệu nghiệp vụ khi consumer bị sự cố. Với thanh toán hoặc công việc cần đối soát, thường dùng **PERSISTENT + TTL 0** (hoặc TTL đáp ứng chính sách dữ liệu) và đặt **business deadline** riêng. Nếu quá deadline, consumer quyết định reject/compensate thay vì mong broker xóa âm thầm mà vẫn giữ được khả năng audit.
+If an event must be processed **eventually**, a short TTL can drop business data during a consumer outage. For payments or reconcilable tasks, teams typically use **PERSISTENT + TTL 0** (or a TTL aligned with data retention policy) plus an explicit **business deadline**. If past deadline, the consumer decides to reject or compensate rather than letting the broker silently expire it while preserving auditability.
 
-## 5. JMSRedelivered: dấu hiệu message đã được giao trước đó
+## 5. JMSRedelivered: indicator that a message was previously delivered
 
-**JMSRedelivered** là **boolean header**, được JMS provider đặt khi message đang được giao lại sau một lần delivery chưa hoàn tất theo cơ chế broker/client. Trên consumer đọc bằng:
+**JMSRedelivered** is a **boolean header** set by the JMS provider when a message is being redelivered after an incomplete delivery per broker/client mechanics. On the consumer, read it via:
 
 ~~~java
 boolean redelivered = message.getJMSRedelivered();
 ~~~
 
-Thường thấy:
+Commonly observed:
 
-- **false** ở lần giao đầu.
-- **true** ở lần giao lại sau rollback, session recover, connection failure hoặc các điều kiện redelivery của provider.
+- **false** on first delivery.
+- **true** on redelivery after rollback, session recover, connection failure, or provider redelivery triggers.
 
-**JMSRedelivered=true không có nghĩa side effect chắc chắn đã chạy.** Consumer có thể chết ngay trước khi parse payload hoặc trước khi bắt đầu transaction database. Giá trị này chỉ là tín hiệu về **delivery lifecycle của broker**, không phải biên nhận nghiệp vụ.
+**`JMSRedelivered=true` does not mean side effects already ran.** The consumer might have crashed before parsing the payload or starting a database transaction. This flag is solely a signal about **broker delivery lifecycle**, not a business receipt.
 
-### JMSXDeliveryCount: số lần delivery theo provider
+### JMSXDeliveryCount: delivery attempts per provider
 
-Đây là **message property** nên truy cập qua JMS property API:
+This is a **message property**, accessed through the JMS property API:
 
 ~~~java
 if (message.propertyExists("JMSXDeliveryCount")) {
@@ -221,60 +221,60 @@ if (message.propertyExists("JMSXDeliveryCount")) {
 }
 ~~~
 
-Trong nhiều Artemis/Classic client hiện đại, giá trị thường là **1** ở lần giao đầu, **2** ở lần giao thứ hai. Hãy kiểm tra phiên bản/provider và chính sách redelivery đang dùng; không suy rằng property luôn là thước đo chính xác số lần **business handler đã chạy**. Một message có thể được dispatch, rollback và redeliver trong khi logic nghiệp vụ chưa bắt đầu.
+In many modern Artemis/Classic clients, the value is typically **1** on the first delivery and **2** on the second. Verify your provider/client version and redelivery policy; never treat this property as an exact count of how many times **your business handler executed**. A message can be dispatched, rolled back, and redelivered before business logic even starts.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Quan sát tại consumer | Điều có thể suy ra | Điều **không** suy ra được |
+| Observation at consumer | What you can infer | What you **cannot** infer |
 | --- | --- | --- |
-| **JMSRedelivered=false** | Provider không đánh dấu đây là redelivery | Message nghiệp vụ chưa từng được producer gửi trước đó |
-| **JMSRedelivered=true** | Provider xem đây là delivery lặp | Database chắc chắn đã commit lần trước |
-| **JMSXDeliveryCount=3** | Provider đã ghi nhận ba lần delivery theo cơ chế của nó | Logic xử lý nghiệp vụ đã chạy và thất bại đúng ba lần |
-| **JMSMessageID** không đổi qua lần giao lại | Thường đang nhìn cùng một JMS message được broker redeliver | Đây là khóa nghiệp vụ duy nhất xuyên mọi lần producer retry |
-| **businessEventId** lặp giữa hai JMSMessageID | Producer có thể đã phát hai JMS messages mang cùng một sự kiện | Broker nhất thiết bị lỗi |
+| **JMSRedelivered=false** | Provider did not mark this as a redelivery | The business message was never sent by the producer before |
+| **JMSRedelivered=true** | Provider treats this as a repeated delivery | The database definitely committed last time |
+| **JMSXDeliveryCount=3** | Provider recorded three deliveries per its rules | Business handler ran and failed exactly three times |
+| **JMSMessageID** unchanged across redelivery | Usually seeing the same JMS message redelivered by the broker | This is a unique business key across all producer retries |
+| **businessEventId** repeated across two `JMSMessageID`s | Producer likely emitted two JMS messages for the same event | The broker necessarily malfunctioned |
 
-**Phân biệt producer retry và broker redelivery:**
+**Distinguishing producer retry from broker redelivery:**
 
 ~~~mermaid
 flowchart TD
-    E["Một sự kiện nghiệp vụ: businessEventId=pay-932"] --> P["Producer send"]
-    P --> M1["Message JMS A / JMSMessageID=A"]
-    M1 --> B["Broker delivery lần 1"]
-    B --> F["Consumer rollback / crash trước ACK"]
-    F --> R["Broker redeliver JMS A<br/>JMSRedelivered=true"]
-    P --> T["Producer timeout: không biết send thành công?"]
-    T --> P2["Producer gửi lại cùng businessEventId"]
-    P2 --> M2["Message JMS B / JMSMessageID=B"]
+    E["One business event: businessEventId=pay-932"] --> P["Producer send"]
+    P --> M1["JMS Message A / JMSMessageID=A"]
+    M1 --> B["Broker delivery attempt 1"]
+    B --> F["Consumer rollback / crash before ACK"]
+    F --> R["Broker redelivers JMS A<br/>JMSRedelivered=true"]
+    P --> T["Producer timeout: send outcome unknown?"]
+    T --> P2["Producer resends same businessEventId"]
+    P2 --> M2["JMS Message B / JMSMessageID=B"]
 ~~~
 
-**Nhánh redelivery** có thể giữ **JMSMessageID** của cùng message A và tăng delivery count. **Nhánh producer retry** có thể tạo message B mới, **JMSRedelivered=false** ngay lần đầu dù là **sự kiện nghiệp vụ trùng**. Vì vậy luôn dùng **businessEventId/eventId** ổn định để thực hiện idempotency, không chỉ dựa vào cờ redelivered.
+The **redelivery branch** can keep the same message A's `JMSMessageID` and increment delivery count. The **producer retry branch** can create a brand-new message B with **`JMSRedelivered=false`** on its first delivery despite carrying a **duplicate business event**. Therefore, always use a stable **`businessEventId`/`eventId`** for idempotency rather than relying solely on the redelivered flag.
 
-## 6. Tương tác giữa expiration, persistence, priority và redelivery
+## 6. Interactions among expiration, persistence, priority, and redelivery
 
-Để dự đoán kết quả cần kết hợp cả bốn yếu tố với thời gian và trạng thái queue:
+Predicting outcomes requires combining all four factors with timing and queue state:
 
-| Tình huống | JMSDeliveryMode | Priority | TTL | Kết quả cần chờ đợi |
+| Scenario | JMSDeliveryMode | Priority | TTL | Expected behavior |
 | --- | --- | ---: | ---: | --- |
-| OrderPaid phải xử lý và đối soát | PERSISTENT | 4–7 tùy SLA | 0 hoặc dài theo policy | Giữ backlog phù hợp; vẫn cần retry và idempotency |
-| Bản cập nhật GPS liên tục | NON_PERSISTENT | 2 | 2 giây | Quá cũ có thể expire; ứng dụng lấy trạng thái mới nhất |
-| Cảnh báo cần chú ý sớm | PERSISTENT | 9 | 30 giây | Có thể được ưu tiên nhưng không được nhận sau expiry |
-| Hàng chờ tồn đọng vì consumer offline | PERSISTENT | 9 | 5 giây | PERSISTENT không cứu message sau khi TTL hết |
-| Consumer rollback gần thời điểm TTL | PERSISTENT | 4 | 2 giây | Redelivery có thể không xảy ra nếu message đã expire |
-| Producer timeout rồi retry cùng event | PERSISTENT | 4 | 0 | Có thể có **hai JMS messages**, mỗi message có delivery count riêng |
+| OrderPaid requiring processing and reconciliation | PERSISTENT | 4–7 per SLA | 0 or long per policy | Retains backlog appropriately; still needs retry and idempotency |
+| Continuous GPS telemetry updates | NON_PERSISTENT | 2 | 2 seconds | Stale updates expire; app reads latest state |
+| Alert needing prompt attention | PERSISTENT | 9 | 30 seconds | May be prioritized, but not delivered after expiry |
+| Queue backlogged while consumer is offline | PERSISTENT | 9 | 5 seconds | PERSISTENT does not save messages once TTL elapses |
+| Consumer rolls back near TTL boundary | PERSISTENT | 4 | 2 seconds | Redelivery may not happen if message already expired |
+| Producer times out and retries same event | PERSISTENT | 4 | 0 | Can yield **two JMS messages**, each with its own delivery count |
 
-Sắp xếp ưu tiên chỉ có ý nghĩa giữa **những message còn đủ điều kiện delivery**. Expiration là điều kiện hợp lệ theo thời gian, còn redelivery là lịch sử giao nhận của message; một message có thể có **priority 9** và **JMSRedelivered=true** cùng lúc.
+Priority ordering applies only among **messages still eligible for delivery**. Expiration governs time validity, whereas redelivery reflects delivery history; a single message can have **priority 9** and **`JMSRedelivered=true`** simultaneously.
 
-### Race condition: TTL có thể hết giữa các lần giao
+### Race condition: TTL can expire between deliveries
 
-Giả sử message có **TTL 10 giây**, được nhận lần đầu sau 7 giây, consumer xử lý lỗi và rollback sau 2 giây, broker đặt **redelivery delay 3 giây**. Khi broker thử giao lại, timestamp đã qua mốc hết hạn. Tùy cách áp dụng expiration policy, message có thể được xử lý như expired thay vì được giao lại. Không dùng **max-delivery-attempts=5** để cam kết sẽ nhận đủ 5 lần nếu TTL có thể kết thúc sớm hơn.
+Suppose a message has a **10-second TTL**, is first received after 7 seconds, fails and rolls back after 2 seconds, and the broker has a **3-second redelivery delay**. When the broker tries to redeliver, the clock has passed expiration. Depending on how expiration policy is applied, the message may be treated as expired instead of being redelivered. Never rely on **`max-delivery-attempts=5`** to promise 5 attempts if TTL can cut them short.
 
-### High priority không khắc phục consumer quá chậm
+### High priority cannot fix an overloaded consumer
 
-Nếu worker chỉ xử lý một message mỗi phút mà producer gửi 100 message mỗi phút, tăng JMSPriority từ 4 lên 9 cho mọi message không tăng được công suất xử lý. Muốn cải thiện độ trễ cần consumer concurrency, quản lý prefetch, giới hạn lưu lượng, queue separation hoặc tối ưu dependency; priority chỉ định thứ tự ưu tiên tương đối.
+If a worker processes one message per minute while producers send 100 per minute, raising `JMSPriority` from 4 to 9 on every message adds zero throughput. To improve latency, adjust consumer concurrency, prefetch sizing, rate limiting, queue separation, or downstream bottlenecks; priority only defines relative dispatch order.
 
-## 7. Cấu hình Artemis: retry, DLQ và expiry kiểm chứng được
+## 7. Artemis configuration: verifiable retry, DLQ, and expiry
 
-Artemis cho phép cấu hình theo **address-settings**. Ví dụ áp dụng cho những queue/address demo bắt đầu bằng **lab.headers.**, đặt vào phần **address-settings** hiện hữu của **broker.xml**:
+Artemis configures these behaviors via **address-settings**. An example matching demo queues/addresses starting with **`lab.headers.`**, placed inside the existing **`address-settings`** section of **`broker.xml`**:
 
 ~~~xml
 <address-setting match="lab.headers.#">
@@ -288,7 +288,7 @@ Artemis cho phép cấu hình theo **address-settings**. Ví dụ áp dụng cho
 </address-setting>
 ~~~
 
-Nếu broker chưa có đích cho DLQ và expiry, một cấu hình địa chỉ/queue **ANYCAST** minh họa ở phần **addresses** có thể là:
+If the broker does not yet define DLQ and expiry destinations, an illustrative **ANYCAST** address/queue configuration under **`addresses`** could be:
 
 ~~~xml
 <address name="DLQ">
@@ -303,33 +303,33 @@ Nếu broker chưa có đích cho DLQ và expiry, một cấu hình địa chỉ
 </address>
 ~~~
 
-Đây là **đoạn XML để ghép vào broker.xml đúng cấu trúc hiện có**, không phải tệp hoàn chỉnh; cần đối chiếu schema và cấu hình instance Artemis thực tế. Đích expiry/DLQ có thể đã được tạo bởi image hoặc policy; không khai báo trùng tên mà chưa kiểm tra.
+These are **XML snippets to merge into an existing `broker.xml`**, not a standalone config file; verify against your Artemis instance's schema and configuration. Expiry/DLQ targets may already exist from your image or default policy; do not declare duplicates without checking first.
 
-Điểm tác động:
+Key effects:
 
-- **redelivery-delay**: độ trễ trước lần giao lại, giúp tránh vòng lặp rollback nóng.
-- **redelivery-multiplier** và **max-redelivery-delay**: điều chỉnh backoff sau các lần thất bại.
-- **max-delivery-attempts**: ngưỡng xử lý thất bại trước khi thực hiện dead-letter policy.
-- **dead-letter-address**: nơi message lỗi bị chuyển sau khi đạt điều kiện.
-- **expiry-address**: nơi message hết hạn có thể được chuyển đến.
+- **redelivery-delay**: wait before redelivery, preventing tight rollback loops.
+- **redelivery-multiplier** and **max-redelivery-delay**: control backoff across repeated failures.
+- **max-delivery-attempts**: failure threshold before applying the dead-letter policy.
+- **dead-letter-address**: where failed messages go once the threshold is reached.
+- **expiry-address**: where expired messages can be routed.
 
-**Các thiết lập trên không thay đổi JMSPriority hay tự tạo TTL.** TTL được producer đặt bằng **setTimeToLive**; broker có thể có các chính sách bổ sung điều chỉnh expiration theo release và address, nhưng phải tách rõ yêu cầu của producer với override của broker.
+**These settings do not alter `JMSPriority` or invent a TTL automatically.** TTL is set by the producer via **`setTimeToLive`**; the broker may have additional policies overriding expiration by release and address, so keep producer requests distinct from broker overrides.
 
-### Những tình huống cần kiểm chứng qua console
+### Console checks to verify
 
-| Thao tác | Quan sát nên kiểm tra |
+| Action | Observation to check |
 | --- | --- |
-| Send message TTL rất ngắn, không có consumer | Message có thể rời queue nguồn sau expiration; nếu expiry policy áp dụng, xuất hiện ở ExpiryQueue |
-| Rollback một message chưa hết hạn | **JMSRedelivered/JMSXDeliveryCount** thay đổi khi giao lại |
-| Rollback lặp đến ngưỡng | Message chuyển DLQ nếu cấu hình và quyền phù hợp |
-| Gửi priority 1 và 9 vào cùng queue trước khi có consumer | Quan sát thứ tự nhận; không coi thứ tự một lần là bảo đảm tuyệt đối |
-| Restart broker khi có PERSISTENT message còn chờ | Message có thể còn sau restart nếu queue/storage/delivery mode đáp ứng |
+| Send message with very short TTL and no consumer | Message leaves source queue after expiration; if expiry policy applies, appears in `ExpiryQueue` |
+| Roll back an unexpired message | **`JMSRedelivered`/`JMSXDeliveryCount`** update on redelivery |
+| Roll back repeatedly up to threshold | Message moves to DLQ if configured and permitted |
+| Send priority 1 and 9 to same queue before consumer connects | Observe receive order; do not treat one run's order as a strict guarantee |
+| Restart broker with pending PERSISTENT message | Message survives restart if queue/storage/delivery mode support durability |
 
-Artemis có thể **xử lý expiry theo cơ chế quét hoặc lúc nhận/dispatch**, vì vậy metric queue và thời điểm nhìn thấy message trong expiry queue không nhất thiết thay đổi đúng tại một mili giây cố định. Quan sát theo một cửa sổ thời gian và kiểm tra log/policy.
+Artemis can **process expiry via periodic scans or at receive/dispatch time**, so queue metrics and the moment a message appears in the expiry queue may not align to an exact millisecond. Observe over a time window and inspect logs and policies.
 
-## 8. ActiveMQ Classic: client redelivery policy khác Artemis address-settings
+## 8. ActiveMQ Classic: client redelivery policy vs. Artemis address-settings
 
-Với **ActiveMQ Classic**, ứng dụng JMS sử dụng **ActiveMQConnectionFactory** và có thể đặt **RedeliveryPolicy** trên client, ví dụ:
+With **ActiveMQ Classic**, JMS applications use **ActiveMQConnectionFactory** and can configure **RedeliveryPolicy** on the client, for example:
 
 ~~~java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -346,34 +346,34 @@ policy.setBackOffMultiplier(2.0);
 policy.setMaximumRedeliveries(4);
 ~~~
 
-Đặt policy **trước khi tạo Connection**. Ở Classic, cơ chế client redelivery phối hợp với broker dead-letter strategy; khi client vượt ngưỡng, có thể gửi tín hiệu poison acknowledgment để broker chuyển message theo DLQ policy. Cần kiểm tra broker **destinationPolicy/deadLetterStrategy** nếu muốn xác định queue DLQ và cách xử lý message expired cụ thể.
+Configure the policy **before creating a Connection**. In Classic, client-side redelivery coordinates with the broker's dead-letter strategy; once the client exceeds its threshold, it can send a poison acknowledgment so the broker moves the message per DLQ policy. Inspect broker **`destinationPolicy`/`deadLetterStrategy`** to verify the exact DLQ queue and expired-message handling.
 
-So sánh đúng phạm vi:
+Scope comparison:
 
-- **Artemis:** thường điều chỉnh redelivery, DLQ, expiry theo **address-settings trên broker**.
-- **Classic:** có **RedeliveryPolicy trên client** cùng **dead-letter strategy trên broker**. Đổi client policy không tương đương với đổi địa chỉ DLQ của broker.
-- Với cả hai: **JMSRedelivered/JMSXDeliveryCount** là thứ ứng dụng **quan sát khi nhận**, không phải một bộ đếm nghiệp vụ tự động đáng tin qua mọi producer retry.
+- **Artemis:** typically tunes redelivery, DLQ, and expiry via **broker-side `address-settings`**.
+- **Classic:** uses **client-side `RedeliveryPolicy`** alongside **broker-side `deadLetterStrategy`**. Changing client policy is not equivalent to changing the broker's DLQ destination.
+- For both: **`JMSRedelivered`/`JMSXDeliveryCount`** are what the application **observes upon receipt**, not a reliable business counter across producer retries.
 
-Không copy XML Artemis vào cấu hình Classic hoặc lấy **ActiveMQConnectionFactory** của Classic để giả định mọi tùy chọn Artemis đều được hỗ trợ.
+Never copy Artemis XML into a Classic configuration or assume Classic's **ActiveMQConnectionFactory** supports every Artemis option.
 
-## 9. Thực hành Java/JMS trên Artemis: in header và gây redelivery thật
+## 9. Java/JMS hands-on on Artemis: printing headers and triggering real redelivery
 
-Ví dụ dưới đây dùng **Jakarta Messaging** trên ActiveMQ Artemis. Nó có ba chế độ:
+The example below uses **Jakarta Messaging** on ActiveMQ Artemis. It supports three modes:
 
-- **redelivery:** gửi một PERSISTENT message, đọc headers, **rollback** lần nhận đầu, đọc lại rồi **commit**.
-- **expiry:** gửi message TTL ngắn, đợi qua hạn trước khi mở consumer, xác minh không nhận như message còn hiệu lực.
-- **priority:** gửi message priority thấp và cao **trước khi mở consumer**, quan sát thứ tự thực tế mà broker chọn, **không assert priority cao bắt buộc đến trước**.
+- **redelivery:** send a PERSISTENT message, print headers, **roll back** the first receipt, read again, then **commit**.
+- **expiry:** send a message with a short TTL, wait past expiration before opening the consumer, and verify it is not received as a live message.
+- **priority:** send low- and high-priority messages **before opening the consumer**, observe the actual order chosen by the broker, **without asserting high priority must arrive first**.
 
-### 9.1. Điều kiện chạy
+### 9.1. Prerequisites
 
-Cần:
+Required:
 
-1. Broker Artemis đang chạy; Java client kết nối bằng **tcp://127.0.0.1:61616**, hoặc **61617** nếu đã map riêng host port cho Artemis.
-2. Tài khoản có quyền send/consume và được **tạo queue ANYCAST tự động**, hoặc admin phải tạo trước các queue tương ứng. Ví dụ tạo queue tên duy nhất cho mỗi lần chạy để tránh message tồn từ lab cũ.
-3. JDK 17+, Maven. Dùng dependency **artemis-jakarta-client** tương thích với broker. Ví dụ phiên bản dùng để mô tả API, cần pin lại theo môi trường triển khai.
-4. Với chế độ redelivery, delay/broker policy phải cho phép lần giao lại trong thời gian chờ tối đa **30 giây**; nếu message bị chuyển DLQ ngay hoặc delay dài hơn, cần điều chỉnh policy lab.
+1. Running Artemis broker; Java client connects via **`tcp://127.0.0.1:61616`**, or **`61617`** if a separate host port was mapped for Artemis.
+2. Account with send/consume rights and permission to **auto-create ANYCAST queues**, or an admin pre-creates the queues. The example generates a unique queue name per run to avoid leftover messages from prior runs.
+3. JDK 17+, Maven. Use an **`artemis-jakarta-client`** dependency compatible with your broker. Version numbers in the example illustrate the API; pin versions to match your deployment environment.
+4. For `redelivery` mode, broker delay/policy must allow redelivery within the **30-second** receive timeout; if messages move straight to DLQ or delay is longer, adjust the lab policy.
 
-Ví dụ **pom.xml** độc lập:
+Standalone **`pom.xml`** example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -412,9 +412,9 @@ Ví dụ **pom.xml** độc lập:
 </project>
 ~~~
 
-### 9.2. Chương trình đầy đủ
+### 9.2. Complete program
 
-Tạo **src/main/java/MessageHeadersLab.java**:
+Create **`src/main/java/MessageHeadersLab.java`**:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -499,7 +499,7 @@ public final class MessageHeadersLab {
             show("FIRST", first);
             String firstId = first.getJMSMessageID();
 
-            // Chưa commit JMS; broker có thể giao lại.
+            // Not committed to JMS; broker may redeliver.
             receiver.rollback();
 
             Message second = consumer.receive(30000);
@@ -537,7 +537,7 @@ public final class MessageHeadersLab {
                     .send(queue, outgoing);
             show("SENT", outgoing);
 
-            // Đợi message quá hạn trước khi tạo consumer.
+            // Wait until message expires before creating consumer.
             Thread.sleep(2_500L);
 
             JMSConsumer consumer = receiver.createConsumer(queue);
@@ -564,7 +564,7 @@ public final class MessageHeadersLab {
             TextMessage low = publisher.createTextMessage("LOW");
             TextMessage high = publisher.createTextMessage("HIGH");
 
-            // Gửi cả hai trước khi có consumer nhận.
+            // Send both before consumer starts receiving.
             publisher.createProducer()
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
                     .setPriority(1)
@@ -620,11 +620,11 @@ public final class MessageHeadersLab {
 }
 ~~~
 
-Code dùng các API **Jakarta Messaging** với **Artemis Jakarta client**. Mỗi lần chạy tạo **queue name mới**, tránh lẫn message của lần thử trước nhưng sẽ làm tăng số queue nếu broker cho phép auto-create. Dọn những queue thử nghiệm sau khi quan sát, chỉ thực hiện trên broker lab. Nếu broker tắt auto-create, thay phần tạo tên ngẫu nhiên bằng tên queue đã được admin khai báo đúng kiểu **ANYCAST**.
+The code uses **Jakarta Messaging** APIs with the **Artemis Jakarta client**. Each run creates a **new queue name** to isolate runs from leftover messages, which increases queue count if auto-create is enabled. Clean up test queues afterward, and run this only on a lab broker. If auto-create is disabled, replace the random naming with an admin-provisioned **ANYCAST** queue name.
 
-### 9.3. Cách chạy
+### 9.3. How to run
 
-Trong PowerShell, đặt thông tin thực của Artemis:
+In PowerShell, set your actual Artemis credentials:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -636,17 +636,17 @@ mvn -q compile exec:java "-Dexec.mainClass=MessageHeadersLab" "-Dexec.args=expir
 mvn -q compile exec:java "-Dexec.mainClass=MessageHeadersLab" "-Dexec.args=priority"
 ~~~
 
-Thay mật khẩu placeholder bằng mật khẩu thật. Nếu Artemis publish trên **61616** thay vì **61617** thì đổi URL cho phù hợp. Đừng dùng URL của ActiveMQ Classic cho **Artemis Jakarta client** trong bài thử này.
+Replace the placeholder password with your real password. If Artemis listens on **61616** instead of **61617**, adjust the URL accordingly. Do not point the **Artemis Jakarta client** at an ActiveMQ Classic URL in this test.
 
-**Redelivery:** kỳ vọng thấy **FIRST** và **AGAIN** có cùng JMSMessageID; sau rollback, **JMSRedelivered** thường từ **false** sang **true**, **JMSXDeliveryCount** có thể từ **1** lên **2**. Nếu không nhận lại trong 30 giây, kiểm tra redelivery-delay và max-delivery-attempts; không tự suy là broker làm mất message.
+**Redelivery:** expect **FIRST** and **AGAIN** to share the same `JMSMessageID`; after rollback, **JMSRedelivered** typically changes from **false** to **true**, and **JMSXDeliveryCount** can move from **1** to **2**. If nothing arrives within 30 seconds, inspect `redelivery-delay` and `max-delivery-attempts` rather than assuming the broker dropped the message.
 
-**Expiry:** message PERSISTENT với TTL 1,2 giây vẫn không được giao sau khi đã chờ qua hạn nếu broker áp dụng TTL. Nếu có **ExpiryQueue** được cấu hình, bạn có thể kiểm tra message hoặc số liệu expiry ở đó. Trong thực tế đồng hồ và cơ chế quét expiry gây độ trễ quan sát; script chỉ kiểm tra **không nhận expired message trên queue nguồn**, không cam kết chính xác lúc queue metric giảm.
+**Expiry:** a `PERSISTENT` message with a 1.2-second TTL is still not delivered after waiting past expiration when the broker enforces TTL. If an **ExpiryQueue** is configured, you can check the message or expiry count there. In practice, clocks and expiry scans introduce observable lag; the script only verifies **no expired message is received on the source queue**, without claiming exact queue-metric drop timing.
 
-**Priority:** kết quả nhận có thể là **HIGH trước LOW** khi cả hai đang chờ, nhưng nếu bạn quan sát **LOW trước HIGH** trong một lần chạy thì đó chưa phải bằng chứng cấu hình hỏng. Kiểm tra broker support, prefetch, consumer window và lặp lại nhiều lần dưới tải phù hợp; không được dùng một thử nghiệm đơn lẻ làm hợp đồng sắp thứ tự.
+**Priority:** output may show **HIGH before LOW** when both are queued, yet observing **LOW before HIGH** on a single run does not prove a broken configuration. Check broker support, prefetch, and consumer window, and test repeatedly under representative load; never treat a single test run as an ordering contract.
 
-## 10. Kiểm tra cùng header với ActiveMQ Classic (javax.jms)
+## 10. Checking the same headers with ActiveMQ Classic (javax.jms)
 
-Trong một dự án **ActiveMQ Classic 5.x** dùng namespace **javax.jms**, đặt delivery mode, priority và TTL bằng overload **MessageProducer.send**:
+In an **ActiveMQ Classic 5.x** project using the **`javax.jms`** namespace, set delivery mode, priority, and TTL via the **`MessageProducer.send`** overload:
 
 ~~~java
 import javax.jms.Connection;
@@ -658,8 +658,8 @@ import javax.jms.TextMessage;
 
 import org.apache.activemq.ActiveMQConnectionFactory;
 
-// Đoạn đặt trong phương thức throws Exception.
-// user, password là credential của Classic broker.
+// Snippet placed inside a method declaring throws Exception.
+// user, password are Classic broker credentials.
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
@@ -679,9 +679,9 @@ try {
                     message,
                     DeliveryMode.PERSISTENT,
                     8,          // JMSPriority
-                    15_000L);   // TTL: 15 giây
+                    15_000L);   // TTL: 15 seconds
 
-            tx.commit(); // Send nằm trong JMS transaction.
+            tx.commit(); // Send participates in the JMS transaction.
             System.out.println("DeliveryMode="
                     + message.getJMSDeliveryMode());
             System.out.println("Priority="
@@ -699,10 +699,10 @@ try {
 }
 ~~~
 
-Mã minh họa rõ **mode/priority/TTL gắn với thao tác send**, còn JMS headers được provider gán trên message. Khi viết consumer Classic, đọc:
+This clearly illustrates that **mode/priority/TTL attach to the send operation**, while JMS headers are populated on the message by the provider. In a Classic consumer, read:
 
 ~~~java
-// received là javax.jms.Message đã nhận.
+// received is the incoming javax.jms.Message.
 boolean redelivery = received.getJMSRedelivered();
 int priority = received.getJMSPriority();
 long expiresAt = received.getJMSExpiration();
@@ -713,15 +713,15 @@ String count = received.propertyExists("JMSXDeliveryCount")
         : "n/a";
 ~~~
 
-Các đoạn Classic cần dependency **org.apache.activemq:activemq-client** đúng phiên bản và Java API tương thích. Không trộn import **javax.jms** của ví dụ Classic này với **jakarta.jms** của Artemis trong cùng file; mô hình JMS giống nhau nhưng binary/API artifact không đồng nhất.
+Classic snippets require the matching **`org.apache.activemq:activemq-client`** dependency and compatible Java API. Never mix **`javax.jms`** imports from this Classic example with **`jakarta.jms`** from Artemis in the same file; the JMS model is similar, while binary/API artifacts are distinct.
 
-### Khi producer gửi lặp trên Classic
+### When a Classic producer resends
 
-Nếu Classic producer timeout, bạn phải kiểm tra xem client có cơ chế duplicate detection/producer sequence phù hợp hay không, nhưng ứng dụng **vẫn phải giữ idempotency key** qua các lần retry và đối soát theo nghiệp vụ. Một JMS message được gửi lần thứ hai từ ứng dụng có thể có **JMSMessageID khác**, dù payload giống nhau. Header **JMSRedelivered** không giải quyết tình huống này.
+If a Classic producer times out, check whether the client offers suitable duplicate-detection/producer-sequence features, yet the application **must still preserve an idempotency key** across retries and reconcile business state. A JMS message sent a second time by the application can receive a **different `JMSMessageID`**, even with an identical payload. **`JMSRedelivered`** does not solve that case.
 
-## 11. Thiết kế business event cùng các JMS header
+## 11. Designing business events alongside JMS headers
 
-Bên cạnh JMS headers, producer cần một hợp đồng dữ liệu rõ ràng, ví dụ:
+Alongside JMS headers, the producer needs a clear data contract, for example:
 
 ~~~json
 {
@@ -733,7 +733,7 @@ Bên cạnh JMS headers, producer cần một hợp đồng dữ liệu rõ ràn
 }
 ~~~
 
-Thông điệp có thể đi kèm application properties:
+The message can carry matching application properties:
 
 ~~~java
 message.setStringProperty("eventId", "pay-932");
@@ -741,23 +741,23 @@ message.setStringProperty("eventType", "OrderPaid");
 message.setIntProperty("schemaVersion", 2);
 ~~~
 
-**JMSMessageID** là định danh do JMS provider cấp cho một lần gửi. **eventId** là định danh nghiệp vụ; chỉ eventId mới được producer giữ nguyên khi retry cùng event qua timeout, outbox hoặc sự cố mạng.
+**`JMSMessageID`** is the identifier assigned by the JMS provider to a single send. **`eventId`** is the business identifier; only `eventId` is preserved by the producer when retrying the same event across timeouts, outboxes, or network failures.
 
-Gợi ý cấu hình dựa trên yêu cầu thực:
+Suggested starting configurations based on actual requirements:
 
-| Loại thông điệp | Mode đề xuất để bắt đầu đánh giá | Priority đề xuất để thử tải | TTL cần cân nhắc | Xử lý khi redelivery |
+| Message type | Suggested starting mode | Suggested priority for load testing | TTL to consider | Redelivery handling |
 | --- | --- | --- | --- | --- |
-| **OrderPaid / ReserveInventory** | PERSISTENT | 4–7 | Thường không dùng TTL ngắn | Dedup bằng eventId + transaction DB |
-| **Notification cần đến trong giờ làm việc** | PERSISTENT | 4 | Theo SLA nghiệp vụ, ví dụ 1 giờ | Idempotency cho email/SMS hoặc mã yêu cầu tại nhà cung cấp |
-| **Telemetry vị trí hiện tại** | NON_PERSISTENT | 1–3 | Ngắn, ví dụ 2 giây | Có thể bỏ bản cũ và lấy snapshot mới |
-| **Cảnh báo vận hành khẩn** | PERSISTENT | 8–9 | Đặt theo thời hạn hữu ích của cảnh báo | Dedup alertId; giám sát backlog |
-| **Báo cáo batch không gấp** | PERSISTENT nếu không được mất | 1–3 | Thường đủ dài để qua bảo trì | Retry có giới hạn + idempotency |
+| **OrderPaid / ReserveInventory** | PERSISTENT | 4–7 | Usually avoid short TTL | Deduplicate by `eventId` + DB transaction |
+| **Notification required within business hours** | PERSISTENT | 4 | Aligned with business SLA, e.g., 1 hour | Idempotency for email/SMS or provider request key |
+| **Live location telemetry** | NON_PERSISTENT | 1–3 | Short, e.g., 2 seconds | Can discard stale updates and keep latest snapshot |
+| **Urgent operational alert** | PERSISTENT | 8–9 | Set to useful lifetime of the alert | Deduplicate `alertId`; monitor backlog |
+| **Non-urgent batch report** | PERSISTENT if loss unacceptable | 1–3 | Typically long enough to survive maintenance | Bounded retry + idempotency |
 
-Đây là **các điểm khởi đầu để thiết kế**, không phải chuẩn cấu hình bắt buộc. Thời hạn lưu trữ, quy định nghiệp vụ và khả năng xử lý thực tế mới quyết định TTL và độ bền cuối cùng.
+These are **design starting points**, not mandatory configuration standards. Retention policies, business rules, and actual processing capacity determine final TTL and durability settings.
 
-### Idempotent consumer: chặn lặp ở transaction database
+### Idempotent consumer: preventing duplicates inside the database transaction
 
-Nếu mỗi message **OrderPaid** cập nhật ledger, dùng khóa duy nhất **(consumerName, eventId)** với transaction DB cùng thao tác ledger:
+If each **OrderPaid** message updates a ledger, enforce a unique key **(consumerName, eventId)** inside the same DB transaction as the ledger write:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -773,84 +773,84 @@ Pseudocode:
 ~~~text
 BEGIN DATABASE TRANSACTION
     INSERT processed_events(consumer_name, event_id)
-    IF đã tồn tại:
-        bỏ qua side effect
+    IF already exists:
+        skip side effect
     ELSE:
-        cập nhật nghiệp vụ
+        apply business update
 COMMIT DATABASE TRANSACTION
 
 ACK/COMMIT JMS
 ~~~
 
-Nếu DB commit xong nhưng JMS ACK lỗi, lần redelivery sẽ gặp **eventId đã được xử lý**, tránh cập nhật lần nữa rồi có thể ACK. Với API ngoài database như thanh toán/HTTP/email, cần idempotency key ở dịch vụ đích hoặc quy trình reconcile, vì transaction DB cục bộ không bao trùm side effect ở hệ thống khác.
+If the DB commits but the JMS ACK fails, redelivery sees **`eventId` already processed**, skips re-applying the update, and proceeds to ACK. For external APIs outside the database such as payments, HTTP, or email, use an idempotency key on the target service or a reconciliation workflow, since a local DB transaction does not cover external side effects.
 
-## 12. Chẩn đoán message “mất”, “đến muộn” hoặc “được nhận lại”
+## 12. Diagnosing "missing," "delayed," or "redelivered" messages
 
-| Triệu chứng | Kiểm tra header nào trước? | Khả năng cần điều tra |
+| Symptom | Which headers to inspect first? | Possible causes to investigate |
 | --- | --- | --- |
-| Producer send thành công nhưng consumer không thấy message | **JMSExpiration**, TTL, destination | Message expired, routing sai, không có subscription, permission/selector |
-| Message priority 9 đến sau priority 1 | **JMSPriority**, queue state | Prefetch, consumer đã dispatch message thấp, nhiều worker, policy priority |
-| Message còn sau broker restart | **JMSDeliveryMode** | PERSISTENT, queue durable, storage/journal/HA |
-| Message mất sau restart | **JMSDeliveryMode**, **JMSExpiration** | NON_PERSISTENT, hết hạn, queue/subscription không bền, policy/storage |
-| Consumer nhận cùng JMSMessageID lần hai | **JMSRedelivered**, **JMSXDeliveryCount** | Rollback, connection drop, transaction JMS chưa commit |
-| Consumer nhận cùng eventId nhưng hai JMSMessageID khác nhau | **eventId** và **JMSMessageID** | Producer resend/timeout, outbox relay gửi lại |
-| Message đến DLQ trước khi đạt lần retry mong muốn | **JMSXDeliveryCount**, DLQ policy | max-delivery-attempts, client RedeliveryPolicy Classic, exception khác |
-| Message hết hạn trong khoảng retry | **JMSExpiration**, delay | TTL ngắn hơn thời gian backlog + retry delay |
-| Queue size bằng 0 nhưng công việc chưa hoàn tất | In-flight/ACK metric; eventId | Message đang ở consumer, đã ACK quá sớm, expired hoặc được move DLQ |
+| Producer send succeeds, but consumer sees nothing | **JMSExpiration**, TTL, destination | Message expired, misrouted, missing subscription, permissions/selector |
+| Priority 9 message arrives after priority 1 | **JMSPriority**, queue state | Prefetch, consumer already had low-priority message dispatched, multiple workers, priority policy |
+| Message survives broker restart | **JMSDeliveryMode** | PERSISTENT, durable queue, storage/journal/HA |
+| Message disappears after restart | **JMSDeliveryMode**, **JMSExpiration** | NON_PERSISTENT, expired, non-durable queue/subscription, policy/storage |
+| Consumer receives same `JMSMessageID` twice | **JMSRedelivered**, **JMSXDeliveryCount** | Rollback, connection drop, uncommitted JMS transaction |
+| Consumer receives same `eventId` with two different `JMSMessageID`s | **eventId** and **JMSMessageID** | Producer resend/timeout, outbox relay retry |
+| Message enters DLQ earlier than expected retry count | **JMSXDeliveryCount**, DLQ policy | `max-delivery-attempts`, Classic client `RedeliveryPolicy`, different exception |
+| Message expires during retries | **JMSExpiration**, delay | TTL shorter than backlog wait + retry delays |
+| Queue size is 0 yet work is incomplete | In-flight/ACK metrics; `eventId` | Message held by consumer, premature ACK, expired, or moved to DLQ |
 
-Khi điều tra, log có cấu trúc ít nhất gồm **eventId**, **JMSMessageID**, destination, **JMSDeliveryMode**, **JMSPriority**, **JMSExpiration**, **JMSRedelivered**, **JMSXDeliveryCount** (nếu có), thời điểm nhận, kết quả DB commit và kết quả JMS ACK. Tránh log credential hoặc payload chứa dữ liệu cá nhân không cần thiết.
+During investigation, structured logs should include at least **`eventId`**, **`JMSMessageID`**, destination, **`JMSDeliveryMode`**, **`JMSPriority`**, **`JMSExpiration`**, **`JMSRedelivered`**, **`JMSXDeliveryCount`** (if present), receive time, DB commit status, and JMS ACK status. Avoid logging credentials or payloads containing unnecessary personal data.
 
-### Thứ tự phân tích nên đi theo thời gian
+### Follow chronological order when investigating
 
-1. **Lúc gửi:** producer đặt QoS options gì, send/commit có trả về thành công hay timeout?
-2. **Lúc route/enqueue:** message vào đúng queue/subscription chưa, có queue tồn tại và quyền phù hợp không?
-3. **Trong khi chờ:** message có hết TTL hoặc bị ưu tiên thấp kéo dài backlog không?
-4. **Khi dispatch:** consumer nhận lần đầu hay redelivery, delivery count bao nhiêu?
-5. **Sau xử lý:** database đã commit chưa, JMS ACK/commit đã thành công chưa?
-6. **Khi không còn ở queue chính:** message đã ACK, expire, chuyển DLQ, bị admin purge hay route sang destination khác?
+1. **At send:** what QoS options did the producer set, and did send/commit return success or time out?
+2. **At route/enqueue:** did the message reach the right queue/subscription, and did the queue and permissions exist?
+3. **While queued:** did the message hit TTL or sit behind higher-priority work in a backlog?
+4. **At dispatch:** was this a first delivery or redelivery, and what was the delivery count?
+5. **After processing:** did the database commit, and did the JMS ACK/commit succeed?
+6. **When gone from main queue:** was it ACKed, expired, moved to DLQ, purged by an admin, or routed elsewhere?
 
-Chỉ từ **JMSRedelivered=false** hoặc **queue size=0** không thể kết luận một event chưa từng bị trùng, đã được xử lý đúng, hay bị mất ở producer.
+From **`JMSRedelivered=false`** or **queue size=0** alone, you cannot conclude an event was never duplicated, was processed cleanly, or was lost at the producer.
 
-## 13. Thí nghiệm tự kiểm chứng và tiêu chí đạt
+## 13. Self-verification experiments and acceptance criteria
 
-### A. So PERSISTENT với NON_PERSISTENT
+### A. Comparing PERSISTENT vs. NON_PERSISTENT
 
-Gửi hai message vào **queue thử nghiệm còn tồn tại**, mỗi message có eventId khác nhau. Một message PERSISTENT, một message NON_PERSISTENT, TTL 0. Dừng broker theo kịch bản kiểm thử thích hợp rồi khởi động lại, không xóa volume dữ liệu. Quan sát khả năng nhận lại; cần lưu ý **NON_PERSISTENT không bảo đảm bị mất**, mà chỉ không có cùng cam kết độ bền. Để so sánh thực tế, lặp dưới các kiểu restart/failure được cho phép ở môi trường lab.
+Send two messages to an **existing test queue**, each with a distinct `eventId`—one `PERSISTENT`, one `NON_PERSISTENT`, both with TTL `0`. Stop and restart the broker under an appropriate test scenario without wiping the data volume. Observe which messages remain; note that **`NON_PERSISTENT` is not guaranteed to be lost**, it simply lacks the same durability commitment. To compare realistically, repeat across restart/failure modes permitted in your lab.
 
-### B. So priority
+### B. Comparing priority
 
-Trước khi có consumer, enqueue nhiều message **priority 1** và **priority 9**, sau đó mở consumer và ghi thứ tự. Lặp khi bật prefetch/consumer concurrency khác nhau. Chỉ ra vì sao **có xu hướng ưu tiên** không đồng nghĩa **bảo đảm priority 9 luôn được xử lý xong trước priority 1**.
+Before any consumer connects, enqueue multiple **priority 1** and **priority 9** messages, then start a consumer and log the order. Repeat with different prefetch and consumer concurrency settings. Explain why **a priority preference** does not mean **priority 9 is guaranteed to finish before priority 1**.
 
-### C. Chứng minh expiry
+### C. Proving expiry
 
-Gửi một message **PERSISTENT + TTL 1.200 ms**, chờ quá 2 giây trước khi mở consumer. Xác nhận consumer không nhận message hết hạn; nếu đã cấu hình expiry queue, kiểm tra việc broker chuyển message theo policy. Đối chiếu **JMSExpiration** với thời điểm gửi và thời điểm quan sát, chú ý broker xử lý expiry có thể không đúng từng mili giây.
+Send a **`PERSISTENT` + 1,200 ms TTL** message, wait over 2 seconds before starting the consumer. Confirm the consumer does not receive the expired message; if an expiry queue is configured, verify the broker moved the message per policy. Compare **`JMSExpiration`** against send time and observation time, noting broker expiry scans are not millisecond-exact.
 
-### D. Chứng minh redelivery
+### D. Proving redelivery
 
-Receive bằng **SESSION_TRANSACTED**, log **JMSMessageID/JMSRedelivered/JMSXDeliveryCount**, rồi gọi **rollback()**. Receive lại và đối chiếu hai lần. Sau đó commit. Thử thay redelivery-delay và max-delivery-attempts để thấy tác động của broker policy. Nếu cần dead-letter, dùng queue test và thời hạn phù hợp để tránh làm nghẽn consumer.
+Receive using **`SESSION_TRANSACTED`**, log **`JMSMessageID`/`JMSRedelivered`/`JMSXDeliveryCount`**, then call **`rollback()`**. Receive again and compare both receipts. Then commit. Experiment with `redelivery-delay` and `max-delivery-attempts` to see broker policy effects. When testing dead-lettering, use a test queue and reasonable thresholds to avoid stalling consumers.
 
-### E. Chứng minh producer retry có thể trùng mà cờ redelivery vẫn false
+### E. Proving producer retries can duplicate even with redelivery false
 
-Gửi **hai message khác nhau có cùng businessEventId**, ví dụ mô phỏng producer gửi lại sau timeout. Trên consumer, có thể thấy **hai JMSMessageID** và hai lần nhận đầu với **JMSRedelivered=false**. Dùng bảng **processed_events** để chỉ cho phép side effect xuất hiện một lần.
+Send **two distinct messages carrying the same `businessEventId`**, simulating a producer retry after timeout. On the consumer, observe **two `JMSMessageID`s** and two initial deliveries with **`JMSRedelivered=false`**. Use the **`processed_events`** table to allow the side effect to happen only once.
 
-| Tiêu chí nghiệm thu | Đạt khi |
+| Acceptance criterion | Passed when |
 | --- | --- |
-| Đọc chính xác JMSDeliveryMode/Priority/Expiration | Consumer và producer log đúng giá trị provider gán |
-| Hiểu expiration | Phân biệt TTL tương đối lúc gửi với timestamp JMSExpiration tuyệt đối |
-| Hiểu priority | Giải thích được vì sao không có thứ tự ưu tiên toàn cục tuyệt đối |
-| Hiểu redelivery | Thấy rollback gây giao lại và đọc đúng trạng thái/counter |
-| Phân biệt resend và redelivery | Biết rằng producer retry có thể sinh JMSMessageID mới cùng eventId |
-| Phối hợp broker policy | Xác định được phần thuộc Artemis address-settings và Classic RedeliveryPolicy |
-| Xử lý side effect an toàn | Dùng idempotency key ổn định, không phụ thuộc cờ JMSRedelivered |
+| Accurately read `JMSDeliveryMode`/`Priority`/`Expiration` | Producer and consumer log exact provider-assigned values |
+| Understand expiration | Distinguish relative send-time TTL from absolute `JMSExpiration` timestamp |
+| Understand priority | Explain why strict global priority order is not guaranteed |
+| Understand redelivery | Observe rollback triggering redelivery and read flag/counter accurately |
+| Distinguish resend vs. redelivery | Recognize producer retries can create new `JMSMessageID`s for the same `eventId` |
+| Align broker policy | Identify what belongs to Artemis `address-settings` vs. Classic `RedeliveryPolicy` |
+| Handle side effects safely | Use a stable idempotency key rather than relying on `JMSRedelivered` |
 
-## 14. Checklist thiết kế message trước khi đưa vào vận hành
+## 14. Pre-production message design checklist
 
-- **JMSDeliveryMode:** dữ liệu mất đi có gây sai nghiệp vụ không? Broker có persistence, journal, queue/subscription bền và topology HA phù hợp chưa?
-- **JMSPriority:** mức ưu tiên có thực sự cần không? Đã đo backlog/prefetch và starvation trên tải thật chưa?
-- **JMSExpiration:** TTL bao nhiêu và dựa trên SLA nào? Việc message tự expire có chấp nhận được và có cần expiry archive/audit không?
-- **Redelivery:** consumer dùng transaction hoặc ACK phù hợp? Retry delay, max attempts và DLQ đã cấu hình đúng trên Classic/Artemis chưa?
-- **Định danh:** application eventId có giữ nguyên qua producer retry/outbox replay không? Consumer đã deduplicate ở transaction chứa side effect chưa?
-- **Quan sát:** log/metrics đủ để phân biệt expired, DLQ, sent twice, broker redelivery và ACK thành công chưa?
-- **Bảo mật:** ai được gửi, nhận, browse DLQ/expiry; payload và headers có lộ dữ liệu nhạy cảm không?
+- **JMSDeliveryMode:** Would losing this data break business correctness? Do the broker, journal, durable queues/subscriptions, and HA topology match?
+- **JMSPriority:** Is priority genuinely required? Have you measured backlog, prefetch, and starvation under realistic load?
+- **JMSExpiration:** What is the TTL and which SLA justifies it? Is message expiration acceptable, and is expiry archiving/auditing needed?
+- **Redelivery:** Does the consumer use appropriate transactions or ACK mode? Are retry delay, max attempts, and DLQ configured properly on Classic/Artemis?
+- **Identity:** Does the application `eventId` stay constant across producer retries and outbox replays? Does the consumer deduplicate in the same transaction as side effects?
+- **Observability:** Are logs/metrics sufficient to distinguish expired, DLQ, double-sent, broker redelivery, and successful ACK?
+- **Security:** Who can send, receive, and browse DLQ/expiry queues? Do payloads or headers expose sensitive data?
 
-Với ActiveMQ Classic và Artemis, **JMSDeliveryMode** điều khiển yêu cầu độ bền, **JMSPriority** gợi ý thứ tự dispatch, **JMSExpiration** giới hạn thời hạn giao message, còn **JMSRedelivered/JMSXDeliveryCount** mô tả lịch sử giao lại của provider. Dùng chúng cùng nhau để thiết kế vận chuyển đáng tin cậy, đồng thời dựa vào **eventId, transaction nghiệp vụ và idempotency** để bảo vệ kết quả cuối cùng.
+With ActiveMQ Classic and Artemis, **`JMSDeliveryMode`** governs durability intent, **`JMSPriority`** hints dispatch ordering, **`JMSExpiration`** bounds delivery lifetime, and **`JMSRedelivered`/`JMSXDeliveryCount`** describe provider delivery history. Combine them to build reliable transport while relying on **`eventId`, business transactions, and idempotency** to protect final outcomes.

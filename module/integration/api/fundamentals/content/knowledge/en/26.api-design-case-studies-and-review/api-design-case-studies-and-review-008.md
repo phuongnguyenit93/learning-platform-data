@@ -1,159 +1,159 @@
-# Phân tích sự cố timeout để quyết định thử lại, đối soát hoặc bù trừ
+# Analyzing Timeout Incidents to Decide Between Retry, Reconciliation, or Compensation
 
-Khi một lời gọi API hết thời gian chờ, bên gọi chỉ biết rằng **chưa nhận được kết quả trong giới hạn đã đặt**. Điều đó không đồng nghĩa với việc bên nhận chưa xử lý yêu cầu, xử lý thất bại hoặc đã tự hoàn tác mọi thay đổi. Trong tích hợp nhiều hệ thống, suy diễn sai ở điểm này có thể dẫn đến thu tiền hai lần, tạo đơn hàng trùng, giải phóng nhầm tồn kho hoặc ghi nhận trạng thái nghiệp vụ không khớp.
+When an API call times out, the caller only knows that **no result was received within the configured limit**. It does not mean the receiver never processed the request, failed while processing it, or automatically rolled back all changes. In multi-system integrations, guessing wrong here can cause double charges, duplicate orders, mistaken inventory releases, or mismatched business states.
 
-Bài học thuộc chủ đề **Tình huống tổng hợp và rà soát hợp đồng API**, vận dụng kiến thức về request–response, HTTP, lỗi, tính tương thích, bảo mật và độ tin cậy để phân tích một sự cố thực tế. Mục tiêu không chỉ là chọn một mã lỗi hay tăng timeout, mà là xác định **hiệu ứng nghiệp vụ đã xảy ra đến đâu** và chọn hành động ít rủi ro nhất: **thử lại (retry), đối soát (reconciliation) hoặc bù trừ (compensation)**.
+This lesson belongs to the topic **Comprehensive Case Studies and API Contract Review**, applying knowledge of request–response, HTTP, errors, compatibility, security, and reliability to analyze a real incident. The goal is not merely picking an error code or increasing the timeout, but determining **how far business effects have progressed** and choosing the lowest-risk action: **retry, reconciliation, or compensation**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt timeout ở tầng mạng, API gateway, ứng dụng và tác vụ nền; giải thích vì sao timeout thường để lại **kết quả chưa xác định**.
-2. Đọc hợp đồng API để nhận diện thao tác chỉ đọc, thao tác có tác dụng phụ, hỗ trợ idempotency, truy vấn trạng thái và yêu cầu thời gian.
-3. Chọn điều kiện thử lại an toàn, áp dụng retry có giới hạn, backoff, jitter và giới hạn tổng thời gian.
-4. Đối soát giao dịch bằng định danh ổn định, trạng thái nguồn có thẩm quyền, webhook và nhật ký nghiệp vụ.
-5. Chỉ kích hoạt bù trừ khi đã xác định hiệu ứng từng bước và việc tiếp tục quy trình không còn phù hợp.
-6. Đề xuất thay đổi hợp đồng API, kiểm thử và giám sát để giảm sự cố lặp lại.
+1. Distinguish timeouts at the network, API gateway, application, and background-job layers; explain why timeouts typically leave an **indeterminate outcome**.
+2. Read an API contract to identify read-only operations, operations with side effects, idempotency support, status lookups, and timing requirements.
+3. Choose safe retry conditions, applying bounded retries, backoff, jitter, and overall deadlines.
+4. Reconcile transactions using stable identifiers, authoritative source state, webhooks, and business ledgers.
+5. Trigger compensation only after confirming step-by-step effects and determining that continuing the workflow is no longer appropriate.
+6. Propose API contract, testing, and monitoring improvements to prevent repeat incidents.
 
-## 2. Tình huống xuyên suốt: thanh toán đơn hàng
+## 2. Running Scenario: Order Payment
 
-Một hệ thống quản lý đơn hàng (OMS) gọi API của dịch vụ thanh toán để thu **350.000 VND** cho đơn **ORD-2048**. OMS đặt thời gian chờ phản hồi là **3 giây**. Bên thanh toán nhận yêu cầu, chuyển lệnh đến nhà cung cấp dịch vụ thanh toán (PSP) và PSP có thể đã ghi nhận giao dịch. Tuy nhiên, OMS bị timeout trước khi nhận được kết quả.
+An order management system (OMS) calls a payment service API to capture **350,000 VND** for order **ORD-2048**. OMS sets a response timeout of **3 seconds**. The payment service receives the request, forwards the instruction to a payment service provider (PSP), and the PSP may have recorded the transaction. However, OMS times out before receiving a response.
 
 ~~~text
-OMS                     API thanh toán                 PSP
- |  POST tạo thanh toán          |                        |
+OMS                     Payment API                    PSP
+ |  POST create payment          |                        |
  |----------------------------->|                        |
- |                              |  yêu cầu xử lý         |
+ |                              |  process request       |
  |                              |----------------------->|
- |                              |                        | ghi nhận giao dịch
+ |                              |                        | records transaction
  |                              |<-----------------------|
- |  hết 3 giây: TIMEOUT         |                        |
- |<--- (không có phản hồi) ------|                        |
+ |  3 seconds elapsed: TIMEOUT  |                        |
+ |<--- (no response) -----------|                        |
  |                              |                        |
- |  Trạng thái OMS: CHƯA RÕ     |  Trạng thái PSP: CÓ THỂ ĐÃ THÀNH CÔNG
+ |  OMS state: UNKNOWN          |  PSP state: MAY HAVE SUCCEEDED
 ~~~
 
-Tại thời điểm timeout, có ít nhất bốn khả năng: yêu cầu chưa đến dịch vụ; đã đến nhưng chưa xử lý; đã thực hiện hiệu ứng nhưng phản hồi bị chậm/mất; hoặc một bước của quy trình đã thành công trong khi bước tiếp theo thất bại. Chỉ nhìn vào exception phía OMS không thể phân biệt các khả năng ấy.
+At the moment of timeout, at least four possibilities exist: the request never reached the service; it arrived but was not processed; the effect occurred but the response was delayed/lost; or one step succeeded while a subsequent step failed. Looking at the OMS exception alone cannot distinguish these cases.
 
-**Câu hỏi cần giải quyết:** OMS có nên gửi thêm lệnh thu tiền, chờ để kiểm tra trạng thái, hay hoàn tiền cho khách?
+**Question to resolve:** Should OMS send another charge instruction, wait and check status, or refund the customer?
 
-Một câu trả lời đúng phải dựa trên **bằng chứng về trạng thái giao dịch** và **hợp đồng API**, không dựa riêng vào việc đồng hồ đã vượt 3 giây.
+A sound answer must rest on **evidence of transaction state** and the **API contract**, not on the fact that the clock passed 3 seconds.
 
-## 3. Chẩn đoán timeout: thiếu phản hồi ở đâu?
+## 3. Diagnosing Timeouts: Where Was the Response Lost?
 
-### 3.1. Timeout không phải một trạng thái nghiệp vụ
+### 3.1. A timeout is not a business state
 
-| Dấu hiệu quan sát | Điều biết chắc | Điều chưa được phép kết luận |
+| Observed symptom | What is known for sure | What must NOT be concluded |
 | --- | --- | --- |
-| Lỗi kết nối trước khi thiết lập phiên | Client không hoàn tất kết nối theo thời hạn | Mọi tầng trung gian chắc chắn chưa có bất kỳ xử lý nào |
-| Read timeout sau khi đã gửi request | Client không nhận đủ phản hồi kịp thời | Server chưa nhận request hoặc chưa tạo hiệu ứng |
-| Gateway trả HTTP 504 | Gateway không nhận phản hồi upstream kịp thời | Upstream đã hủy và hoàn tác giao dịch |
-| Ứng dụng trả lỗi do tác vụ nền quá hạn | Bước được theo dõi chưa hoàn thành đúng hạn | Mọi bước trước đó đều thất bại |
-| Client hủy request hoặc hết deadline | Bên gọi ngừng chờ kết quả | Server hoặc PSP đã dừng xử lý và rollback |
+| Connection error before establishing a session | Client did not complete the connection within the limit | Intermediate layers definitely performed no work |
+| Read timeout after sending the request | Client did not receive the full response in time | Server never received the request or created no side effects |
+| Gateway returns HTTP 504 | Gateway did not receive an upstream response in time | Upstream cancelled and rolled back the transaction |
+| Application returns error because a background task timed out | The tracked step did not finish within its deadline | All preceding steps failed |
+| Client cancels request or deadline expires | Caller stopped waiting for the result | Server or PSP halted processing and rolled back |
 
-Ngay cả khi có **HTTP 408 Request Timeout**, **504 Gateway Timeout** hoặc exception timeout từ thư viện HTTP, vẫn phải kiểm tra ý nghĩa của tín hiệu đó tại đúng tầng. HTTP 408 thường liên quan đến việc máy chủ không nhận được yêu cầu đầy đủ trong thời gian cho phép; HTTP 504 mô tả một gateway/proxy chờ upstream quá lâu. Không mã nào tự chứng minh rằng hiệu ứng nghiệp vụ đã thất bại.
+Even with **HTTP 408 Request Timeout**, **504 Gateway Timeout**, or an HTTP library timeout exception, check what that signal means at its specific layer. HTTP 408 typically relates to the server not receiving the full request within its allowed window; HTTP 504 describes a gateway/proxy waiting too long on upstream. Neither code proves that business side effects failed.
 
-Với **HTTP 202 Accepted**, yêu cầu được tiếp nhận để xử lý và kết quả cuối có thể chưa sẵn sàng. Với **200/201**, cần đọc rõ hợp đồng: tài nguyên đã được tạo, lệnh đã được chấp nhận hay tiền đã thực sự được ghi nhận? Một phản hồi thành công về mặt HTTP không tự bảo đảm mọi công đoạn của giao dịch nhiều hệ thống đều đã hoàn thành.
+With **HTTP 202 Accepted**, the request was accepted for processing and the final outcome may not be ready yet. With **200/201**, read the contract carefully: was a resource created, an instruction accepted, or money actually captured? An HTTP success code alone does not guarantee every stage across multiple systems has finished.
 
-### 3.2. Thu thập dữ kiện trước khi chọn hành động
+### 3.2. Gathering facts before choosing an action
 
-Ở ví dụ ORD-2048, người trực vận hành hoặc bộ điều phối nên tìm:
+In the ORD-2048 example, the on-call engineer or orchestrator should look for:
 
-- **Định danh nghiệp vụ:** mã đơn hàng, mã yêu cầu phía client, mã thanh toán của dịch vụ, mã tham chiếu từ PSP; số tiền, loại tiền và chủ thể thanh toán.
-- **Định danh kỹ thuật:** correlation/trace ID, request ID, idempotency key, tên endpoint, phương thức HTTP và thời điểm gửi/nhận/hết hạn.
-- **Dòng thời gian:** khi nào API nhận request, khi nào gọi PSP, khi nào PSP phản hồi, khi nào webhook được gửi và khi nào trạng thái nội bộ được cập nhật.
-- **Hợp đồng:** endpoint có hỗ trợ truy vấn trạng thái theo mã phía client không, có bảo đảm idempotency không, thời hạn lưu khóa bao lâu và điều kiện nào cho phép retry.
-- **Trạng thái ở từng hệ thống:** OMS đang chờ, dịch vụ thanh toán đang xử lý, PSP đã ủy quyền (authorized) hay đã thu tiền (captured), đơn hàng đã xác nhận hay chưa.
+- **Business identifiers:** order ID, client operation ID, payment service's payment ID, PSP reference; amount, currency, and payer.
+- **Technical identifiers:** correlation/trace ID, request ID, idempotency key, endpoint name, HTTP method, and send/receive/expiry timestamps.
+- **Timeline:** when the API received the request, when it called the PSP, when the PSP responded, when webhooks fired, and when internal state updated.
+- **Contract:** whether the endpoint supports status lookup by client-supplied ID, guarantees idempotency, how long keys are retained, and under what conditions retries are allowed.
+- **State in each system:** OMS waiting, payment service processing, PSP authorized vs. captured, order confirmed or not.
 
-Không dùng log kết nối làm bằng chứng duy nhất để xác nhận một giao dịch tài chính đã thành công. Bằng chứng quyết định thường đến từ **trạng thái giao dịch có thẩm quyền của PSP**, được đối chiếu với sổ ghi nhận nội bộ và thông tin đơn hàng.
+Do not rely on connection logs as the sole proof that a financial transaction succeeded. Decisive evidence usually comes from **the PSP's authoritative transaction state**, reconciled against internal ledgers and order records.
 
-## 4. Ba lựa chọn xử lý và điều kiện áp dụng
+## 4. Three Handling Options and Their Preconditions
 
-| Lựa chọn | Khi nào phù hợp | Điều kiện bắt buộc | Sai lầm cần tránh |
+| Option | When appropriate | Mandatory conditions | Mistakes to avoid |
 | --- | --- | --- | --- |
-| **Thử lại (retry)** | Lỗi tạm thời, thao tác chỉ đọc hoặc thao tác ghi có cơ chế chống lặp được hợp đồng xác nhận | Có retry budget, deadline; giữ nguyên idempotency key cho cùng một ý định nghiệp vụ khi cơ chế này còn hiệu lực | Gửi POST thu tiền lần nữa với khóa mới ngay sau timeout |
-| **Đối soát (reconciliation)** | Kết quả chưa rõ; request có thể đã tạo hiệu ứng; các hệ thống trả trạng thái lệch nhau | Có mã liên kết ổn định, nguồn dữ liệu có thẩm quyền, cơ chế kiểm tra lại và đường xử lý ngoại lệ | Coi một lần 404 tức thời hay webhook chưa đến là bằng chứng giao dịch chưa tồn tại |
-| **Bù trừ (compensation)** | Hiệu ứng một hay nhiều bước **đã được xác nhận**, nhưng toàn bộ quy trình không thể/không nên hoàn tất | Biết chính xác bước nào đã xảy ra, có hành động bù trừ được phép, có bảo vệ chống thực hiện bù trừ trùng | Tự động hoàn tiền chỉ vì client hết thời gian chờ |
+| **Retry** | Transient error, read-only operation, or write operation with contract-backed duplicate protection | Retry budget and deadline; preserve the same idempotency key for the same business intent while valid | Sending another charge POST with a new key immediately after timeout |
+| **Reconciliation** | Outcome is unknown; request may have caused side effects; systems show diverging states | Stable correlation IDs, authoritative data source, re-check mechanism, and exception path | Treating an immediate 404 or missing webhook as proof the transaction does not exist |
+| **Compensation** | One or more steps' effects are **confirmed**, yet the overall workflow cannot/should not complete | Know exactly which steps occurred, have a permitted compensating action, protect against duplicate compensation | Automatically refunding merely because the client timed out |
 
-### 4.1. Thử lại khi tính an toàn đã được xác định
+### 4.1. Retrying when safety is established
 
-Với thao tác **GET chỉ đọc** đúng hợp đồng, việc gọi lại thường không gây hiệu ứng nghiệp vụ mới; dù vậy vẫn cần hạn chế tải. Với **PUT** hoặc **DELETE**, chuẩn HTTP định nghĩa phương thức có tính idempotent ở mức hiệu ứng dự kiến, nhưng việc thử lại vẫn phải tính đến điều kiện cập nhật, phiên bản tài nguyên và logic thực tế. **POST** thường không mặc định idempotent: gửi cùng nội dung hai lần có thể tạo hai giao dịch.
+For a contract-compliant **read-only GET**, calling again generally causes no new business effects, though load limits still apply. For **PUT** or **DELETE**, HTTP defines the methods as idempotent in intended effect, yet retries must still account for update preconditions, resource versions, and actual server logic. **POST** is not idempotent by default: sending the same payload twice can create two transactions.
 
-Một API thanh toán có thể định nghĩa **Idempotency-Key** để nhiều lần gửi cùng một yêu cầu chỉ dẫn đến **một hiệu ứng logic**. Để dùng được bảo đảm đó:
+A payment API may define an **Idempotency-Key** so multiple attempts of the same request produce **one logical effect**. To rely on that guarantee:
 
-1. Khóa đại diện cho **một ý định nghiệp vụ duy nhất** (ví dụ một lần thu tiền cho ORD-2048), được giữ nguyên trong mọi lần gửi lại cùng ý định.
-2. Khóa được ràng buộc với chủ thể/tenant, loại thao tác và dấu vân tay nội dung request; cùng khóa nhưng số tiền khác phải bị phát hiện là xung đột theo hợp đồng.
-3. Dịch vụ lưu trạng thái xử lý và kết quả bền vững, tránh hai luồng cùng khóa cùng tạo hiệu ứng; các cuộc gọi xuống PSP cũng phải được bảo vệ bằng cơ chế tương đương.
-4. Thời hạn lưu khóa và ý nghĩa của phản hồi khi request còn đang xử lý được công bố rõ; **khóa hết hạn không còn là bảo đảm chống trùng**.
-5. Client phân biệt lần gửi lại của **cùng giao dịch** với một giao dịch mới được nghiệp vụ cho phép.
+1. The key represents **a single business intent** (e.g., one charge attempt for ORD-2048) and remains unchanged across all retries of that intent.
+2. The key is bound to principal/tenant, operation type, and a request payload fingerprint; reusing the same key with a different amount must be flagged as a conflict per contract.
+3. The service persists processing state and results durably so two concurrent flows with the same key cannot both trigger effects; downstream PSP calls must carry equivalent protection.
+4. Key retention window and in-progress response semantics are explicitly documented; **an expired key no longer guarantees deduplication**.
+5. The client distinguishes a retry of the **same transaction** from a new transaction permitted by business rules.
 
-**Correlation ID** giúp nối log; **idempotency key** giúp chống tạo hiệu ứng lặp. Hai giá trị có mục đích khác nhau và không thể thay thế nhau.
+**Correlation ID** links logs; **idempotency key** prevents duplicate side effects. The two values serve different purposes and cannot substitute for each other.
 
-Khi được phép retry, áp dụng **exponential backoff có jitter** để nhiều client không đồng loạt gửi lại. Ví dụ minh họa: sau lỗi tạm thời, chờ ngẫu nhiên trong khoảng 0,5–1,5 giây, rồi 1–3 giây; giới hạn 2 lần gửi lại và một deadline tổng. Số lần, thời gian và jitter thực tế phải theo SLO của hệ thống, ngân sách tải và hợp đồng với đối tác. Nếu server gửi **Retry-After** (thường gặp với 429 hoặc 503), tuân thủ hướng dẫn đó trong phạm vi deadline. Đừng tự động retry vô hạn, đặc biệt khi PSP đang chậm.
+When retries are permitted, apply **exponential backoff with jitter** so multiple clients do not retry simultaneously. Illustrative example: after a transient error, wait randomly between 0.5–1.5 seconds, then 1–3 seconds; cap at 2 retries and an overall deadline. Actual counts, intervals, and jitter must follow system SLOs, load budgets, and partner agreements. If the server sends **Retry-After** (common on 429 or 503), respect it within the overall deadline. Never retry indefinitely, especially when the PSP is degraded.
 
-**Lưu ý quan trọng:** nếu giao dịch trước đã được xác nhận **không có hiệu ứng** và nghiệp vụ cần thử một lần thu tiền **mới**, việc dùng khóa mới hay cũ phụ thuộc hợp đồng lưu kết quả của PSP. Một số dịch vụ sẽ trả lại kết quả thất bại trước đó khi lặp khóa cũ. Không đổi khóa khi giao dịch cũ còn **UNKNOWN**.
+**Important note:** if the prior transaction is confirmed to have had **no effect** and business logic requires a **new** charge attempt, whether to reuse the old key or generate a new one depends on the PSP's result-caching contract. Some services replay the earlier failure when the old key is repeated. Never change the key while the previous transaction is still **UNKNOWN**.
 
-### 4.2. Đối soát khi kết quả chưa rõ
+### 4.2. Reconciling when the outcome is unknown
 
-Đối soát là quy trình xác minh điều gì thực sự xảy ra, thường theo thứ tự:
+Reconciliation verifies what actually happened, typically in this order:
 
-1. Tìm giao dịch bằng **clientOperationId/merchantReference** ổn định đã gửi từ đầu, kể cả khi client không nhận được **operationId** do server phát hành.
-2. Hỏi endpoint trạng thái hoặc API tra cứu giao dịch của đơn vị có thẩm quyền; phân biệt **PROCESSING**, **SUCCEEDED**, **FAILED_NO_EFFECT** và **UNKNOWN**.
-3. Đối chiếu thông báo webhook **đã xác thực chữ ký**, kiểm tra sự kiện trùng hoặc đến sai thứ tự; cập nhật bằng trạng thái/version đáng tin cậy thay vì tin vào thứ tự nhận.
-4. So khớp PSP với bảng giao dịch nội bộ và đơn hàng theo mã, số tiền, tiền tệ, loại thao tác; lưu bằng chứng và thời điểm quan sát.
-5. Nếu vẫn chưa đủ dữ kiện, đưa giao dịch về **RECONCILING**, lên lịch kiểm tra lại có giới hạn; khi quá ngưỡng thời gian xử lý, chuyển **MANUAL_REVIEW**.
+1. Look up the transaction using the stable **clientOperationId/merchantReference** sent upfront, even if the client never received the server-issued **operationId**.
+2. Query the status endpoint or authoritative transaction lookup API; distinguish **PROCESSING**, **SUCCEEDED**, **FAILED_NO_EFFECT**, and **UNKNOWN**.
+3. Cross-check **signature-verified** webhooks, guarding against duplicate or out-of-order events; update using reliable status/version rather than arrival order.
+4. Match PSP records against the internal ledger and order table by ID, amount, currency, and operation type; record evidence and observation time.
+5. If facts remain insufficient, move the transaction to **RECONCILING**, schedule bounded re-checks; once past the processing threshold, escalate to **MANUAL_REVIEW**.
 
-**404 ngay sau khi tạo** không nhất thiết chứng minh giao dịch chưa tồn tại: chỉ mục tra cứu có thể cập nhật trễ hoặc lệnh còn trong hàng đợi. Chỉ được diễn giải “không có hiệu ứng” khi API nguồn **có bảo đảm rõ ràng** về tính đầy đủ và độ nhất quán của kết quả tra cứu.
+**An immediate 404 right after creation** does not necessarily prove the transaction does not exist: search indexes may lag or the command may still sit in a queue. Only interpret "no effect" when the source API **explicitly guarantees** completeness and read-after-write consistency for lookups.
 
-Đối với thanh toán, cần phân biệt **AUTHORIZED** (giữ/ủy quyền tiền), **CAPTURED** (đã thu) và **SETTLED** (đã quyết toán) nếu PSP dùng các trạng thái này. Không gộp các trạng thái đó thành một chữ “thành công” khi quyết định hoàn tiền hay xác nhận đơn.
+For payments, distinguish **AUTHORIZED** (funds held), **CAPTURED** (funds collected), and **SETTLED** (funds settled) if the PSP uses those states. Never lump them into a single "success" flag when deciding whether to refund or confirm an order.
 
-### 4.3. Bù trừ khi đã có hiệu ứng một phần
+### 4.3. Compensating when partial effects are confirmed
 
-Bù trừ là **hành động nghiệp vụ mới** để xử lý hậu quả của bước đã hoàn tất, không phải đảo ngược thời gian hoặc rollback xuyên qua các hệ thống.
+Compensation is a **new business action** to handle the consequences of a completed step, not turning back time or rolling back across systems.
 
-Ví dụ quy trình đặt hàng:
+Example order flow:
 
 ~~~text
-1. Giữ tồn kho  ->  2. Thu tiền  ->  3. Xác nhận đơn
+1. Reserve inventory  ->  2. Capture payment  ->  3. Confirm order
 ~~~
 
-Nếu **thu tiền đã thành công** nhưng không thể xác nhận đơn vì giữ tồn kho thất bại, hệ thống có thể chọn một trong hai hướng dựa vào quy tắc nghiệp vụ:
+If **payment capture succeeded** but the order cannot be confirmed because inventory reservation failed, the system chooses between two paths based on business rules:
 
-- **Tiếp tục hoàn tất (forward recovery):** sửa lỗi cập nhật đơn hoặc giữ hàng thay thế để hoàn thành giao dịch hợp lệ.
-- **Bù trừ:** hoàn/huỷ khoản thu tiền (tùy giai đoạn thanh toán), giải phóng phần giữ hàng còn hiệu lực, cập nhật trạng thái đơn và thông báo kết quả.
+- **Forward recovery:** fix the order-update failure or allocate replacement stock to complete the valid transaction.
+- **Compensation:** refund/void the payment (depending on payment stage), release any remaining inventory holds, update order status, and notify relevant parties.
 
-Mỗi lệnh hoàn/huỷ tiền phải có **mã bù trừ và bảo vệ idempotency riêng**, liên kết đến giao dịch gốc. Hoàn tiền là giao dịch mới và có thể tốn thời gian, phí hoặc thất bại; không được khẳng định tiền đã về tài khoản chỉ vì API hoàn tiền trả **202 Accepted**.
+Every refund/void instruction must have its own **compensation ID and idempotency protection**, linked to the original transaction. A refund is a new transaction and can take time, incur fees, or fail; never claim money has returned to the customer's account just because the refund API returned **202 Accepted**.
 
-Nếu lệnh bù trừ bị timeout, phải **đối soát chính lệnh bù trừ đó** trước khi gửi lại. Với hành động không thể đảo ngược (gửi hàng, gửi SMS, xuất hóa đơn tùy quy trình), cần biện pháp xử lý nghiệp vụ hoặc can thiệp thủ công thay vì giả định có thể rollback.
+If the compensation call itself times out, **reconcile that compensation instruction** before resending it. For irreversible actions (shipping goods, sending SMS, issuing certain invoices depending on workflow), apply business remediation or manual intervention rather than assuming rollback is possible.
 
-## 5. Cây quyết định tại thời điểm timeout
+## 5. Decision Tree at Timeout
 
 ~~~mermaid
 flowchart TD
-    A["Timeout khi gọi API"] --> B{"Có bằng chứng trạng thái cuối<br/>từ nguồn có thẩm quyền?"}
-    B -->|"Đã hoàn tất"| C["Ghi nhận kết quả, không tạo hiệu ứng lần nữa"]
-    B -->|"Đã thất bại và xác nhận không có hiệu ứng"| D{"Cần thực hiện lại và được phép?"}
-    D -->|"Có"| E["Tạo lần thực hiện hợp lệ mới theo hợp đồng và retry budget"]
-    D -->|"Không"| F["Kết thúc theo trạng thái thất bại"]
-    B -->|"Chưa rõ hoặc đang xử lý"| G{"Có cơ chế retry idempotent<br/>còn hiệu lực?"}
-    G -->|"Có"| H["Có thể gửi lại CÙNG khóa, có giới hạn"]
-    G -->|"Không"| I["Đối soát bằng mã nghiệp vụ / PSP / webhook"]
+    A["Timeout calling API"] --> B{"Authoritative final state<br/>evidence available?"}
+    B -->|"Completed"| C["Record outcome, do not repeat effect"]
+    B -->|"Failed and confirmed no effect"| D{"Retry needed and allowed?"}
+    D -->|"Yes"| E["Create new valid attempt per contract and retry budget"]
+    D -->|"No"| F["Terminate in failed state"]
+    B -->|"Unknown or processing"| G{"Valid idempotent retry<br/>mechanism available?"}
+    G -->|"Yes"| H["Bounded retry with SAME key"]
+    G -->|"No"| I["Reconcile via business ID / PSP / webhook"]
     H --> I
-    I --> J{"Kết quả đối soát"}
-    J -->|"Thành công toàn bộ"| C
-    J -->|"Còn đang xử lý / chưa rõ"| K["Hẹn đối soát tiếp hoặc chuyển MANUAL_REVIEW"]
-    J -->|"Hiệu ứng một phần đã xác nhận"| L{"Có thể hoàn tất quy trình hợp lệ?"}
-    L -->|"Có"| M["Khôi phục tiến trình còn thiếu"]
-    L -->|"Không"| N["Bù trừ có kiểm soát, rồi đối soát kết quả"]
+    I --> J{"Reconciliation result"}
+    J -->|"Fully succeeded"| C
+    J -->|"Still processing / unknown"| K["Schedule next reconciliation or move to MANUAL_REVIEW"]
+    J -->|"Confirmed partial effect"| L{"Can valid workflow complete?"}
+    L -->|"Yes"| M["Recover missing steps"]
+    L -->|"No"| N["Controlled compensation, then reconcile result"]
 ~~~
 
-Đây là **quy tắc phân luồng**, không phải một máy trạng thái cứng áp dụng cho mọi API. Một yêu cầu đã được xử lý có thể cần chờ thời gian nhất định trước khi nguồn có thẩm quyền hiển thị kết quả; việc retry hay đối soát phải tính đến tính nhất quán đó.
+This is a **routing guideline**, not a rigid state machine for every API. A processed request may take some time before appearing in the authoritative source; retries and reconciliation must account for that consistency model.
 
-## 6. Thiết kế hợp đồng API để xử lý timeout có cơ sở
+## 6. Designing the API Contract to Handle Timeouts Systematically
 
-Một hợp đồng API dễ vận hành cần định nghĩa trước cách bên gọi theo dõi **cùng một thao tác**, kể cả khi mất phản hồi đầu tiên. Dưới đây là **thiết kế minh họa**, không phải quy tắc có sẵn ở mọi cổng thanh toán.
+An operable API contract defines upfront how callers track **the same operation**, even when the first response is lost. Below is an **illustrative design**, not a guarantee built into every payment gateway.
 
-### 6.1. Yêu cầu có hai định danh phục vụ hai mục đích
+### 6.1. Requiring two identifiers for two purposes
 
 ~~~http
 POST /v1/payment-operations HTTP/1.1
@@ -170,11 +170,11 @@ X-Correlation-ID: trace-7e92
 }
 ~~~
 
-- **clientOperationId** được client tạo trước khi gửi, để **tra cứu** khi chưa nhận được ID của server.
-- **Idempotency-Key** gắn với cùng ý định thu tiền để **chặn tạo hiệu ứng trùng** trong phạm vi và thời hạn thỏa thuận.
-- **X-Correlation-ID** dùng để liên kết log và trace. Nếu không có khả năng chống trùng ở PSP hoặc trong hàng đợi nội bộ, chỉ thêm header idempotency ở lớp ngoài là chưa đủ.
+- **clientOperationId** is generated by the client before sending so it can **look up** the operation even if it never receives the server-assigned ID.
+- **Idempotency-Key** is bound to the same payment intent to **prevent duplicate effects** within the agreed scope and retention window.
+- **X-Correlation-ID** links logs and traces. Without duplicate protection at the PSP or in internal queues, adding an idempotency header at the outer layer alone is insufficient.
 
-### 6.2. Phản hồi xác nhận đã nhận, không ngầm khẳng định thu tiền thành công
+### 6.2. Response confirming receipt, without implying capture succeeded
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -190,13 +190,13 @@ Location: /v1/payment-operations/op-458
 }
 ~~~
 
-Khi client timeout và **không có** mã **op-458**, hợp đồng cần hỗ trợ cách tra cứu bằng định danh client đã gửi:
+When the client times out and **lacks** `op-458`, the contract should support lookup via the client-supplied identifier:
 
 ~~~http
 GET /v1/payment-operations/by-client-id/client-pay-ORD-2048-01 HTTP/1.1
 ~~~
 
-Ví dụ kết quả sau khi PSP xác nhận thu tiền:
+Example result once PSP confirms capture:
 
 ~~~json
 {
@@ -211,29 +211,29 @@ Ví dụ kết quả sau khi PSP xác nhận thu tiền:
 }
 ~~~
 
-Khi nguồn còn mơ hồ, API nên giữ **PROCESSING** hoặc **UNKNOWN/RECONCILING** thay vì trả **FAILED** một cách vội vàng. Nếu trả **FAILED_NO_EFFECT**, hợp đồng phải nói rõ loại bằng chứng và phạm vi bảo đảm để bên gọi biết có thể khởi tạo lần mới an toàn hay chưa.
+While the source remains ambiguous, the API should keep **PROCESSING** or **UNKNOWN/RECONCILING** rather than prematurely returning **FAILED**. If returning **FAILED_NO_EFFECT**, the contract must specify the evidence and guarantee scope so callers know whether it is safe to initiate a new attempt.
 
-### 6.3. Các điều khoản cần rà soát trong API contract
+### 6.3. Contract clauses to review
 
-| Điều khoản | Câu hỏi phải trả lời trước khi vận hành |
+| Clause | Questions to answer before going live |
 | --- | --- |
-| Định nghĩa thành công | 202 chỉ là đã nhận lệnh, hay đã thu tiền? 200/201 mô tả mốc nghiệp vụ nào? |
-| Idempotency | Khóa có bắt buộc không, ràng buộc theo tenant và nội dung ra sao, tồn tại bao lâu, đang xử lý thì trả gì? |
-| Truy vấn trạng thái | Có tra cứu được bằng ID do client biết trước không? Khi nào đọc được kết quả? 404 có nghĩa gì? |
-| State machine | Phân biệt PROCESSING, SUCCEEDED, FAILED_NO_EFFECT, UNKNOWN; trạng thái nào là kết thúc? |
-| Retry | Phương thức nào được phép gửi lại, mã lỗi nào có khả năng tạm thời, có Retry-After/deadline không? |
-| Đối soát | PSP/webhook/sổ giao dịch nào là nguồn chuẩn; quy tắc chống sự kiện trùng và trễ là gì? |
-| Bù trừ | Hành động hoàn/huỷ nào hợp lệ theo từng trạng thái, ai có quyền, xử lý timeout lúc bù trừ ra sao? |
-| Tương thích | Nếu bổ sung trạng thái mới, client cũ có coi nhầm UNKNOWN thành FAILED hay không? |
-| Bảo mật và quan sát | Xác thực, phân quyền tenant, chữ ký webhook, mã che dữ liệu nhạy cảm, trace và audit trail được quy định thế nào? |
+| Definition of success | Does 202 mean instruction accepted or funds captured? Which business milestone does 200/201 represent? |
+| Idempotency | Is the key required, how is it scoped by tenant and payload, how long is it kept, and what is returned while in progress? |
+| Status lookup | Can callers query by a pre-known client ID? When are results visible? What does 404 mean? |
+| State machine | Distinguish PROCESSING, SUCCEEDED, FAILED_NO_EFFECT, UNKNOWN; which states are terminal? |
+| Retries | Which methods may be retried, which error codes are potentially transient, are Retry-After/deadlines used? |
+| Reconciliation | Which PSP/webhook/ledger is authoritative; what rules handle duplicate and late events? |
+| Compensation | Which refund/void actions are valid per state, who is authorized, how are compensation timeouts handled? |
+| Compatibility | If a new state is added, will legacy clients misinterpret UNKNOWN as FAILED? |
+| Security and observability | How are authn, tenant authz, webhook signatures, sensitive-data masking, traces, and audit trails defined? |
 
-Với **409 Conflict**, cần kiểm tra nguyên nhân: khóa idempotency đã dùng với nội dung khác, thao tác đang xử lý hay xung đột phiên bản? Mỗi trường hợp cần hành động khác nhau. **400/422** về dữ liệu không hợp lệ thường cần sửa request; retry y hệt không giải quyết lỗi. **429/502/503/504** có thể là tín hiệu tạm thời nhưng chỉ retry **khi hiệu ứng của thao tác được bảo vệ**.
+On **409 Conflict**, inspect the cause: was the idempotency key reused with a different payload, is the operation still in progress, or is there a version conflict? Each case requires a different action. **400/422** for invalid input generally requires fixing the request; an identical retry will not resolve it. **429/502/503/504** may indicate transient issues, yet retry only **when the operation's side effects are protected**.
 
-Nếu thiết kế hệ thống nhận request rồi xuất bản sự kiện, nên dùng mẫu **transactional outbox** hoặc cơ chế lưu bền tương đương để tránh tình huống đã ghi giao dịch vào database nhưng mất thông điệp gửi đến worker. Khi hệ thống nhận sự kiện hoặc webhook nhiều lần, consumer cần xử lý idempotent và lưu trạng thái đã áp dụng. Những cơ chế này bổ sung cho idempotency tại API, không tự thay thế hợp đồng đối soát PSP.
+If the system accepts requests and publishes events, use the **transactional outbox** pattern or equivalent durable storage so a committed transaction never loses its worker message. When consumers receive events or webhooks multiple times, they must process idempotently and record applied state. These mechanisms complement API idempotency without replacing the PSP reconciliation contract.
 
-## 7. Mẫu xử lý ở phía client và bộ điều phối
+## 7. Client and Orchestrator Handling Pattern
 
-Mã giả sau giả định API có **tra cứu trạng thái theo clientOperationId**, retry cùng khóa khi idempotency còn hiệu lực, và nguồn có thẩm quyền phân biệt thất bại **không có hiệu ứng**. Các hàm biểu thị thao tác nghiệp vụ, không phụ thuộc một ngôn ngữ lập trình cụ thể.
+The following pseudocode assumes the API supports **status lookup by clientOperationId**, same-key retries while idempotency holds, and an authoritative source distinguishing failures with **no effect**. Functions represent business operations independent of any specific programming language.
 
 ~~~text
 onPaymentTimeout(intent):
@@ -267,85 +267,85 @@ onPaymentTimeout(intent):
     moveToManualReview(intent)
 ~~~
 
-Chú ý: **thử lại cùng khóa** có thể trả về kết quả cũ, báo “đang xử lý” hoặc kết quả cuối, tùy hợp đồng. Sau mỗi lần thử, client vẫn cần đọc trạng thái và khử trùng lặp ở phía mình. Không đánh dấu giao dịch thành công chỉ vì đã gửi lại request mà không có lỗi kết nối.
+Note: **retrying with the same key** may return the cached result, report "in progress", or return the final outcome, depending on the contract. After each attempt, the client must still read status and deduplicate on its side. Never mark a transaction succeeded just because a retried request returned without a network error.
 
-Một bộ điều phối đáng tin cậy thường lưu **ý định nghiệp vụ**, **mã lần thử**, **thời hạn**, **số lần retry**, **trạng thái quan sát gần nhất**, **nguồn xác nhận** và **lịch sử chuyển trạng thái**. Chuyển trạng thái nên chịu kiểm soát đồng thời (chẳng hạn phiên bản bản ghi hoặc compare-and-set) để webhook và tiến trình đối soát không cùng xử lý một giao dịch hai lần.
+A reliable orchestrator typically persists **business intent**, **attempt ID**, **deadlines**, **retry count**, **last observed state**, **authoritative confirmation source**, and **state-transition history**. State transitions should use concurrency control (such as record versioning or compare-and-set) so webhooks and reconciliation jobs cannot process the same transaction twice concurrently.
 
-## 8. Phân tích ba diễn biến của cùng sự cố
+## 8. Analyzing Three Outcomes of the Same Incident
 
-### Diễn biến A — Thu tiền đã thành công, phản hồi bị mất
+### Outcome A — Capture succeeded, response was lost
 
-- 10:00:00 — OMS gửi lệnh thu tiền với khóa **pay-ORD-2048-01**.
-- 10:00:03 — OMS timeout, hiển thị trạng thái **đang xác minh**.
-- 10:00:04 — PSP xác nhận khoản tiền đã được **CAPTURED**.
-- 10:00:05 — Dịch vụ thanh toán nhận webhook, tra cứu PSP và cập nhật **SUCCEEDED**.
-- 10:00:06 — OMS đối soát theo **clientOperationId**, ghi nhận đã thanh toán.
+- 10:00:00 — OMS sends capture instruction with key **pay-ORD-2048-01**.
+- 10:00:03 — OMS times out, displays **verifying** status.
+- 10:00:04 — PSP confirms the amount was **CAPTURED**.
+- 10:00:05 — Payment service receives webhook, queries PSP, and updates to **SUCCEEDED**.
+- 10:00:06 — OMS reconciles by **clientOperationId** and records payment as completed.
 
-**Quyết định:** Đối soát rồi hoàn tất đơn, **không thu tiền lần hai và không hoàn tiền** nếu không có nguyên nhân nghiệp vụ khác. Nếu webhook đến trùng, xử lý idempotent để không chuyển trạng thái hoặc phát sinh sự kiện hoàn tất hai lần.
+**Decision:** Reconcile and complete the order; **do not charge a second time and do not refund** unless another business reason requires it. If duplicate webhooks arrive, handle them idempotently so state transitions or completion events do not fire twice.
 
-### Diễn biến B — Không thể tìm thấy giao dịch ngay sau timeout
+### Outcome B — Transaction cannot be found immediately after timeout
 
-OMS tra cứu sau một giây và nhận **404**, trong khi hệ thống PSP cập nhật chỉ mục tra cứu bất đồng bộ. Không có hợp đồng nào bảo đảm kết quả 404 tại thời điểm này nghĩa là request chưa được thực thi.
+OMS queries after one second and receives **404**, while the PSP updates its lookup index asynchronously. No contract guarantees that a 404 at this moment means the request was never executed.
 
-**Quyết định:** Giữ **RECONCILING**. Nếu hợp đồng idempotency còn hiệu lực và ngân sách cho phép, có thể gửi lại **cùng payload, cùng key**; đồng thời tiếp tục tra cứu theo thời gian được quy định. Nếu không có idempotency, ưu tiên tra cứu/đối soát, không tự phát sinh lệnh thu tiền mới. Khi hết ngưỡng xử lý, đưa vào **MANUAL_REVIEW** với bằng chứng đầy đủ.
+**Decision:** Keep **RECONCILING**. If the idempotency contract is still active and budget permits, resend **the same payload with the same key**; simultaneously continue polling on the defined schedule. Without idempotency support, prioritize lookup/reconciliation and do not initiate a new charge. Once thresholds are exceeded, move to **MANUAL_REVIEW** with full evidence.
 
-### Diễn biến C — Đã thu tiền nhưng không thể hoàn tất đơn
+### Outcome C — Funds were captured, but the order cannot be fulfilled
 
-PSP xác nhận **CAPTURED**. Sau đó, OMS phát hiện đơn không còn đáp ứng điều kiện giao hàng và không thể tiếp tục quy trình hợp lệ. Khoản thu tiền là hiệu ứng **đã xác nhận**; lỗi không còn chỉ là timeout của request ban đầu.
+PSP confirms **CAPTURED**. Afterwards, OMS discovers the order no longer meets fulfillment conditions and cannot proceed validly. The payment capture is a **confirmed effect**; the problem is no longer just the initial request timeout.
 
-**Quyết định:** Nếu quy tắc nghiệp vụ không cho phép hoàn tất đơn bằng cách khác, khởi tạo **hoàn tiền/bù trừ** với mã riêng, kiểm soát chống trùng, ghi nhận **COMPENSATION_PENDING** đến khi PSP xác nhận kết quả. Nếu chính lệnh hoàn tiền timeout, tra cứu trạng thái của lệnh hoàn tiền trước khi gửi lại. Chỉ chuyển sang **COMPENSATED** sau xác nhận có thẩm quyền.
+**Decision:** If business rules do not allow completing the order otherwise, initiate a **refund/void compensation** with its own ID, duplicate protection, and **COMPENSATION_PENDING** state until PSP confirms the outcome. If the refund call itself times out, query the refund instruction's status before retrying. Transition to **COMPENSATED** only after authoritative confirmation.
 
-Bảng diễn biến này cho thấy **cùng một timeout ban đầu** có thể dẫn tới ba quyết định khác nhau. Căn cứ thay đổi là kết quả đối soát và trạng thái các bước nghiệp vụ.
+These three scenarios show how **the very same initial timeout** can lead to three different decisions. What changes the decision is reconciliation evidence and the state of the business steps.
 
-## 9. Kiểm thử và giám sát để tránh tái diễn
+## 9. Testing and Monitoring to Prevent Recurrence
 
-### 9.1. Ca kiểm thử quan trọng
+### 9.1. Key test cases
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Server xử lý thành công nhưng response tới client bị mất | Client tìm lại giao dịch cũ; chỉ có một lần thu tiền |
-| Hai request đồng thời dùng cùng idempotency key và payload | Không tạo hai hiệu ứng; phản hồi theo trạng thái đã công bố |
-| Cùng key nhưng số tiền khác | Bị từ chối/xác định xung đột, không âm thầm dùng lại kết quả sai |
-| Hết TTL lưu idempotency key | Client không mù quáng retry giao dịch chưa rõ; có cơ chế đối soát |
-| Webhook đến trễ, trùng hoặc đảo thứ tự | Không ghi đè trạng thái mới bằng trạng thái cũ; không phát sinh thao tác trùng |
-| GET trạng thái tạm thời trả 404 vì eventual consistency | Không kết luận FAILED_NO_EFFECT nếu hợp đồng không bảo đảm |
-| Thu tiền thành công, xác nhận đơn thất bại | Khôi phục hợp lệ hoặc bù trừ đúng một lần; lưu dấu vết |
-| Lệnh hoàn tiền bị timeout | Đối soát chính lệnh hoàn tiền; không hoàn tiền lần hai |
-| Retry storm khi PSP trả 503/429 | Retry có backoff, jitter, Retry-After và giới hạn tải/deadline |
-| Client phiên bản cũ gặp trạng thái UNKNOWN mới | Xử lý trạng thái không nhận biết theo hướng an toàn, không mặc định là FAILED |
+| Server succeeds, but response to client is lost | Client locates existing transaction; only one charge occurs |
+| Two concurrent requests with the same idempotency key and payload | Does not create two effects; responds according to published state semantics |
+| Same key with a different amount | Rejected/flagged as conflict; does not silently reuse wrong result |
+| Idempotency key TTL expires | Client does not blindly retry ambiguous transactions; reconciliation path exists |
+| Webhook arrives late, duplicated, or out of order | Newer state is not overwritten by older state; no duplicate side effects |
+| Status GET temporarily returns 404 due to eventual consistency | Does not conclude FAILED_NO_EFFECT unless contract guarantees it |
+| Capture succeeds, order confirmation fails | Recovers validly or compensates exactly once; audit trail preserved |
+| Refund instruction times out | Reconciles the refund instruction itself; does not refund twice |
+| Retry storm when PSP returns 503/429 | Retries use backoff, jitter, Retry-After, and load/deadline caps |
+| Legacy client encounters a new UNKNOWN state | Handles unrecognized state safely rather than defaulting to FAILED |
 
-### 9.2. Dữ liệu vận hành nên có
+### 9.2. Operational telemetry to maintain
 
-- **Trace phân tán** qua OMS, API gateway, dịch vụ thanh toán và worker; lưu correlation ID cùng mã nghiệp vụ.
-- **Audit trail** ghi sự kiện nhận lệnh, áp dụng idempotency, gọi PSP, nhận webhook, đối soát, bù trừ và người thực hiện thao tác thủ công.
-- **Chỉ số**: tỷ lệ timeout theo endpoint, số retry cho một ý định nghiệp vụ, độ trễ đối soát, giao dịch UNKNOWN quá hạn, xung đột idempotency, sai lệch với PSP và số bù trừ cần xử lý tay.
-- **Cảnh báo** khi trạng thái **RECONCILING/COMPENSATION_PENDING** vượt SLO, số giao dịch lệch giữa hệ thống tăng hoặc xuất hiện giao dịch trùng.
-- **Bảo mật**: hạn chế quyền tra cứu theo merchant/tenant, xác minh chữ ký webhook, không ghi token, thông tin thẻ hoặc dữ liệu cá nhân nhạy cảm vào log; che thông tin theo chính sách lưu trữ.
+- **Distributed tracing** across OMS, API gateway, payment service, and workers; attach correlation IDs alongside business IDs.
+- **Audit trail** recording command receipt, idempotency application, PSP calls, webhook receipts, reconciliation, compensation, and manual operator actions.
+- **Metrics:** timeout rate per endpoint, retries per business intent, reconciliation lag, overdue UNKNOWN transactions, idempotency conflicts, PSP ledger discrepancies, and manual compensations.
+- **Alerts** when **RECONCILING/COMPENSATION_PENDING** age exceeds SLOs, cross-system mismatches rise, or duplicate transactions appear.
+- **Security:** restrict lookup permissions by merchant/tenant, verify webhook signatures, never log tokens, card numbers, or sensitive personal data; redact per retention policy.
 
-Tăng timeout có thể giảm số lỗi quan sát được trong một số điều kiện nhưng **không giải quyết nguyên nhân mất tính chắc chắn** khi các hệ thống hoạt động bất đồng bộ. Giải pháp lâu dài là cung cấp đường tra cứu, idempotency, trạng thái có nghĩa và cơ chế khôi phục rõ ràng.
+Increasing timeouts can reduce observed errors in some conditions, but **does not fix uncertainty** across asynchronous systems. The lasting solution is providing lookup paths, idempotency, meaningful states, and clear recovery workflows.
 
-## 10. Bài tập ra quyết định
+## 10. Decision Exercises
 
-**Bài 1.** Một GET tra cứu danh mục hàng hóa bị read timeout, không có thay đổi dữ liệu nào theo hợp đồng. Nên làm gì?
+**Exercise 1.** A read-only GET querying the product catalog hits a read timeout, with no data mutation per contract. What should be done?
 
-**Gợi ý:** Có thể retry GET với backoff, jitter, deadline và giới hạn lần thử; nếu vẫn lỗi, trả trạng thái dịch vụ tạm thời không khả dụng hoặc dùng dữ liệu cache theo chính sách.
+**Hint:** Retry GET with backoff, jitter, deadline, and attempt cap; if errors persist, return service-temporarily-unavailable or serve cached data per policy.
 
-**Bài 2.** POST thu tiền không hỗ trợ idempotency bị timeout. Một lần truy vấn ngay sau đó trả 404, PSP đồng bộ dữ liệu chậm. Có được gửi POST mới không?
+**Exercise 2.** A charge POST without idempotency support times out. An immediate lookup returns 404, and the PSP syncs data slowly. May a new POST be sent?
 
-**Gợi ý:** Chưa. 404 không chứng minh không có giao dịch; cần đối soát theo mã tham chiếu, chờ nguồn có thẩm quyền hoặc chuyển xử lý thủ công. Chỉ lập giao dịch mới khi đã xác minh giao dịch cũ không tạo hiệu ứng và nghiệp vụ cho phép.
+**Hint:** Not yet. 404 does not prove no transaction exists; reconcile via reference ID, wait for the authoritative source, or escalate to manual review. Initiate a new transaction only after confirming the previous one had no effect and business rules allow it.
 
-**Bài 3.** Thanh toán đã CAPTURED, đơn hàng không thể hoàn tất; gọi API hoàn tiền lại bị timeout. Hãy mô tả hai bước tiếp theo.
+**Exercise 3.** Payment is CAPTURED, the order cannot complete, and calling the refund API times out. Describe the next two steps.
 
-**Gợi ý:** Ghi nhận yêu cầu bù trừ ở trạng thái chờ, tra cứu chính giao dịch hoàn tiền bằng ID/khóa đã dùng. Khi trạng thái vẫn chưa rõ, đối soát theo lịch; chỉ retry cùng khóa khi hợp đồng bảo đảm idempotency. Không tạo hoàn tiền mới với khóa khác khi lần trước chưa được xác minh.
+**Hint:** Record the compensation request as pending and look up that specific refund transaction using the ID/key already sent. While status remains unclear, reconcile on schedule; retry with the same key only if the contract guarantees idempotency. Never create a new refund with a different key before verifying the prior attempt.
 
-## 11. Checklist rà soát sự cố trước khi đóng ticket
+## 11. Incident Review Checklist Before Closing a Ticket
 
-- [ ] Xác định đúng thao tác, thời điểm timeout, hệ thống gọi/nhận và **hiệu ứng nghiệp vụ có thể xảy ra**.
-- [ ] Đã liên kết request, giao dịch và webhook bằng các định danh ổn định; xác minh nguồn dữ liệu đáng tin cậy.
-- [ ] Không suy luận “chưa thực thi” chỉ từ timeout, 504, 404 tạm thời hoặc việc chưa nhận webhook.
-- [ ] Nếu retry, phương thức và idempotency được xác nhận, payload/key phù hợp, có backoff và giới hạn.
-- [ ] Nếu còn UNKNOWN, có trạng thái theo dõi, lịch đối soát, SLA và điểm chuyển xử lý thủ công.
-- [ ] Nếu có bù trừ, hiệu ứng gốc đã được xác nhận, thao tác bù trừ độc lập được bảo vệ chống trùng và đã kiểm chứng kết quả.
-- [ ] Đã cập nhật contract, test và giám sát nếu sự cố cho thấy thiếu cách truy vấn, thiếu trạng thái hoặc thiếu cơ chế khôi phục.
+- [ ] Identified the exact operation, timeout timestamp, caller/receiver systems, and **possible business effects**.
+- [ ] Linked requests, transactions, and webhooks via stable identifiers; verified the authoritative data source.
+- [ ] Did not infer "not executed" solely from a timeout, 504, transient 404, or missing webhook.
+- [ ] If retrying, verified method and idempotency, matched payload/key, and applied backoff and limits.
+- [ ] If still UNKNOWN, assigned a tracking state, reconciliation schedule, SLA, and manual escalation point.
+- [ ] If compensating, confirmed original effects, protected the independent compensation action against duplicates, and verified its outcome.
+- [ ] Updated contracts, tests, and monitoring if the incident revealed missing lookup endpoints, states, or recovery paths.
 
-**Nguyên tắc sử dụng trong mọi tình huống:** **Timeout = chưa biết kết quả** cho đến khi có bằng chứng phù hợp. **Retry** khi cùng ý định nghiệp vụ được bảo vệ khỏi tác dụng phụ trùng; **đối soát** khi chưa rõ trạng thái; **bù trừ** khi hiệu ứng đã xác nhận cần được xử lý theo quy tắc nghiệp vụ.
+**Rule of thumb for every situation:** **Timeout = unknown outcome** until valid evidence proves otherwise. **Retry** when the same business intent is protected from duplicate side effects; **reconcile** when state is unclear; **compensate** when confirmed effects must be addressed according to business rules.

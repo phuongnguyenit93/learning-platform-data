@@ -1,8 +1,8 @@
-# Biểu diễn một đối tượng bằng JsonValue
+# Representing an Object with JsonValue
 
-Thông thường, Jackson serialize một object Java thành JSON object với nhiều property. Nhưng có những kiểu trong domain chỉ đại diện cho một giá trị duy nhất: mã tiền tệ, địa chỉ email, mã sản phẩm, số điện thoại, đơn vị đo hoặc một trạng thái có mã giao tiếp riêng.
+Normally, Jackson serializes a Java object into a JSON object with multiple properties. However, some types in a domain represent only a single value: a currency code, email address, product code, phone number, unit of measure, or a status with a dedicated wire code.
 
-Trong các trường hợp đó, JSON object có thể tạo ra cấu trúc dư thừa. Ví dụ, một EmailAddress chỉ chứa một chuỗi nhưng nếu serialize theo bean convention, kết quả có thể là:
+In those cases, a JSON object can create redundant structure. For example, an EmailAddress holds just a single string, yet if serialized by bean conventions, the result may be:
 
 ~~~json
 {
@@ -10,19 +10,19 @@ Trong các trường hợp đó, JSON object có thể tạo ra cấu trúc dư 
 }
 ~~~
 
-Nếu hợp đồng API muốn biểu diễn trực tiếp bằng JSON string:
+If the API contract prefers representing it directly as a JSON string:
 
 ~~~json
 "minh@example.com"
 ~~~
 
-Jackson cung cấp annotation **@JsonValue** để chọn một accessor làm biểu diễn JSON duy nhất của instance. Accessor đó có thể là method hoặc field; giá trị nó trả về sẽ được serialize như một JSON value.
+Jackson provides the **@JsonValue** annotation to choose one accessor as the sole JSON representation of an instance. That accessor can be a method or a field; the value it returns is serialized as a JSON value.
 
-@JsonValue đặc biệt hữu ích với value object và enum có mã giao tiếp riêng. Tuy nhiên, cần thiết kế cả chiều đọc và chiều ghi: với class thông thường, @JsonValue chủ yếu xác định cách serialize; muốn deserialize ngược từ scalar JSON, thường cần thêm @JsonCreator ở chế độ DELEGATING.
+@JsonValue is especially useful for value objects and enums with dedicated wire codes. However, both read and write sides must be designed: for regular classes, @JsonValue mainly defines serialization; to deserialize back from a JSON scalar, you generally need to add @JsonCreator in DELEGATING mode.
 
-## 1. @JsonValue thay đổi hình dạng JSON như thế nào?
+## 1. How Does @JsonValue Change the JSON Shape?
 
-Không có @JsonValue, Jackson thường xem object là tập hợp các property có thể serialize:
+Without @JsonValue, Jackson normally treats an object as a collection of serializable properties:
 
 ~~~java
 public final class ProductCode {
@@ -39,7 +39,7 @@ public final class ProductCode {
 }
 ~~~
 
-Kết quả thông thường:
+Normal result:
 
 ~~~json
 {
@@ -47,7 +47,7 @@ Kết quả thông thường:
 }
 ~~~
 
-Khi đánh dấu accessor bằng @JsonValue:
+When an accessor is annotated with @JsonValue:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonValue;
@@ -67,15 +67,15 @@ public final class ProductCode {
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 "SKU-100"
 ~~~
 
-Jackson lấy kết quả của method value() và serialize nó như giá trị đại diện cho ProductCode. Hợp đồng JSON lúc này là một string scalar, không phải object có field value.
+Jackson takes the return value of value() and serializes it as the representative value for ProductCode. The JSON contract is now a string scalar rather than an object with a value field.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 ProductCode instance
@@ -90,15 +90,15 @@ ProductCode instance
 JSON string: "SKU-100"
 ~~~
 
-Đây không phải cách đổi tên property. @JsonProperty("value") vẫn tạo một property trong JSON object; @JsonValue thay biểu diễn của toàn bộ instance bằng giá trị accessor trả về.
+This is not a way to rename a property. @JsonProperty("value") still produces a property inside a JSON object; @JsonValue replaces the representation of the entire instance with the value returned by the accessor.
 
-## 2. Khi nào nên dùng @JsonValue?
+## 2. When Should @JsonValue Be Used?
 
-@JsonValue phù hợp khi kiểu Java là một value object có đúng một biểu diễn bên ngoài ổn định.
+@JsonValue fits when a Java type is a value object with a single stable external representation.
 
-Các ví dụ:
+Examples:
 
-| Kiểu Java | Giá trị @JsonValue | JSON có thể dùng |
+| Java Type | @JsonValue Value | Possible JSON |
 |---|---|---|
 | EmailAddress | String email | "minh@example.com" |
 | ProductCode | String code | "SKU-100" |
@@ -106,25 +106,25 @@ Các ví dụ:
 | Percentage | BigDecimal value | 12.5 |
 | FeatureEnabled | boolean | true |
 | OrderStatus | String code | "IN_PROGRESS" |
-| Coordinates | List/array hoặc object biểu diễn tọa độ | [10.7, 106.6] hoặc object theo hợp đồng |
+| Coordinates | List/array or object representing coordinates | [10.7, 106.6] or object per contract |
 
-Dùng @JsonValue khi:
+Use @JsonValue when:
 
-- Instance đại diện cho một giá trị duy nhất.
-- JSON scalar là hợp đồng rõ ràng và tự nhiên hơn object có một field.
-- Cần che giấu cấu trúc triển khai nội bộ của value object.
-- Tên thuộc tính Java không nên xuất hiện trong API.
-- Enum cần serialize bằng mã ổn định thay vì tên constant Java.
+- An instance represents a single value.
+- A JSON scalar is a clearer and more natural contract than a single-field object.
+- Internal implementation details of the value object should be hidden.
+- Java property names should not appear in the API.
+- An enum needs to serialize using a stable code instead of the Java constant name.
 
-Không nên dùng chỉ để làm JSON ngắn hơn. Nếu object có nhiều thuộc tính độc lập, các field đó thường cần được biểu diễn tường minh để consumer hiểu và cập nhật từng phần.
+Do not use it solely to make JSON shorter. If an object has multiple independent attributes, those fields usually need to be represented explicitly so consumers can understand and update them individually.
 
-## 3. Chọn accessor cho @JsonValue
+## 3. Choosing an Accessor for @JsonValue
 
-@JsonValue có thể được đặt trên method hoặc field.
+@JsonValue can be placed on a method or a field.
 
-### 3.1. Đánh dấu method
+### 3.1. Annotating a Method
 
-Đây là cách thường dễ đọc nhất:
+This is usually the most readable approach:
 
 ~~~java
 public final class CurrencyCode {
@@ -142,13 +142,13 @@ public final class CurrencyCode {
 }
 ~~~
 
-Method có thể trả về giá trị đã chuẩn hóa hoặc một biểu diễn ổn định. Ví dụ, class lưu mã tiền tệ theo dạng chuẩn uppercase và accessor trả mã đó.
+The method can return a normalized value or a stable representation. For example, the class stores the currency code in canonical uppercase form and the accessor returns that code.
 
-Nên để accessor không có side effect. Serialization có thể diễn ra nhiều lần, trong nhiều request và ở nhiều context; method không nên gọi database, thay đổi trạng thái hoặc phụ thuộc vào thời điểm hiện tại.
+Keep the accessor side-effect-free. Serialization can occur many times, across many requests and contexts; the method must not query a database, mutate state, or depend on the current time.
 
-### 3.2. Đánh dấu field
+### 3.2. Annotating a Field
 
-Jackson cũng hỗ trợ đặt annotation trên field:
+Jackson also supports placing the annotation on a field:
 
 ~~~java
 public final class ProductCode {
@@ -162,15 +162,15 @@ public final class ProductCode {
 }
 ~~~
 
-Cách này phù hợp khi field chính là biểu diễn bên ngoài và không cần logic tính toán.
+This fits when the field itself is the external representation and needs no computation logic.
 
-Dù dùng field hay method, hãy chọn một điểm biểu diễn duy nhất cho class. Không đánh dấu nhiều accessor @JsonValue với ý định xuất nhiều property; annotation này xác định một giá trị đại diện, không phải danh sách property.
+Whether using a field or method, pick a single representation point for the class. Do not annotate multiple @JsonValue accessors intending to emit multiple properties; this annotation defines one representative value, not a property list.
 
-### 3.3. Giá trị trả về phải serialize được
+### 3.3. The Return Value Must Be Serializable
 
-Accessor có thể trả về kiểu scalar như String, boolean hoặc number; cũng có thể trả về một cấu trúc mà Jackson biết cách serialize như List, Map, array, JsonNode hoặc một DTO khác.
+The accessor can return scalar types such as String, boolean, or number; it can also return a structure Jackson knows how to serialize such as a List, Map, array, JsonNode, or another DTO.
 
-Ví dụ trả về hai tọa độ dưới dạng array:
+Example returning two coordinates as an array:
 
 ~~~java
 public record GeoPoint(double latitude, double longitude) {
@@ -182,19 +182,19 @@ public record GeoPoint(double latitude, double longitude) {
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 [10.7, 106.6]
 ~~~
 
-Hợp đồng lúc này quy định phần tử thứ nhất là latitude và phần tử thứ hai là longitude. Consumer phải biết thứ tự này; nếu thứ tự có thể gây nhầm, một JSON object với tên field có thể rõ ràng hơn.
+Here the contract specifies that the first element is latitude and the second is longitude. Consumers must know this order; if order could cause confusion, a JSON object with field names may be clearer.
 
-Nếu accessor trả về một object khác, Jackson sẽ serialize giá trị trả về theo quy tắc của kiểu đó. Hãy tránh trả về chính instance hiện tại vì có thể tạo vòng lặp hoặc đệ quy không kết thúc.
+If the accessor returns another object, Jackson serializes that return value according to its type's rules. Avoid returning the current instance itself because that can trigger a loop or infinite recursion.
 
-## 4. Ví dụ value object biểu diễn bằng JSON string
+## 4. Example Value Object Represented as a JSON String
 
-EmailAddress là ví dụ điển hình:
+EmailAddress is a classic example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -230,7 +230,7 @@ EmailAddress email = new EmailAddress("minh@example.com");
 String json = mapper.writeValueAsString(email);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 "minh@example.com"
@@ -243,22 +243,22 @@ EmailAddress restored =
     mapper.readValue(json, EmailAddress.class);
 ~~~
 
-Kết quả là một EmailAddress được tạo từ JSON string.
+The result is an EmailAddress constructed from the JSON string.
 
-Hai annotation có trách nhiệm khác nhau:
+The two annotations have distinct responsibilities:
 
-- @JsonValue quyết định instance được ghi thành JSON value nào.
-- @JsonCreator(mode = DELEGATING) quyết định JSON value được chuyển vào constructor/factory như thế nào khi đọc.
+- @JsonValue determines which JSON value an instance is written as.
+- @JsonCreator(mode = DELEGATING) determines how the JSON value is passed to the constructor/factory when reading.
 
-Kết hợp chúng tạo một hợp đồng hai chiều rõ ràng.
+Combining them forms a clear bidirectional contract.
 
-## 5. Vì sao class thông thường cần @JsonCreator?
+## 5. Why Do Regular Classes Need @JsonCreator?
 
-@JsonValue được thiết kế chủ yếu cho serialization. Với enum, Jackson có hỗ trợ đặc biệt để dùng giá trị @JsonValue khi tìm constant tương ứng trong quá trình deserialize.
+@JsonValue is designed primarily for serialization. For enums, Jackson has special support to use @JsonValue values when looking up matching constants during deserialization.
 
-Với class thông thường, không nên giả định rằng Jackson tự suy ra constructor ngược từ method @JsonValue. Hãy khai báo creator tường minh.
+For regular classes, do not assume Jackson automatically infers the inverse constructor from a @JsonValue method. Declare a creator explicitly.
 
-Ví dụ chỉ có @JsonValue:
+Example with only @JsonValue:
 
 ~~~java
 public final class ProductCode {
@@ -276,7 +276,7 @@ public final class ProductCode {
 }
 ~~~
 
-Class này đã xác định cách ghi ra JSON string. Nhưng nếu cần đọc JSON string trở lại ProductCode, hãy cung cấp constructor hoặc factory được đánh dấu @JsonCreator:
+This class defines how to write a JSON string. However, if you need to read a JSON string back into ProductCode, provide a constructor or factory marked with @JsonCreator:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -285,13 +285,13 @@ public ProductCode(String value) {
 }
 ~~~
 
-DELEGATING có nghĩa toàn bộ JSON value được truyền cho một tham số creator. Nó phù hợp với JSON scalar như string, number hoặc boolean, cũng như một cấu trúc được nhận qua JsonNode.
+DELEGATING means the entire JSON value is passed to a single creator parameter. It matches JSON scalars such as string, number, or boolean, as well as structures received via JsonNode.
 
-Nếu dùng PROPERTIES cho creator một tham số, Jackson sẽ hiểu tham số như một property của JSON object theo cấu hình tương ứng. Điều đó không khớp với hợp đồng JSON string đơn.
+If PROPERTIES is used on a single-parameter creator, Jackson treats the parameter as a property of a JSON object per the corresponding configuration. That does not match a single JSON string contract.
 
-## 6. Dùng static factory làm chiều deserialize
+## 6. Using a Static Factory for the Deserialization Path
 
-Không bắt buộc creator phải là constructor. Có thể dùng static factory method để chuẩn hóa hoặc kiểm tra dữ liệu:
+The creator does not have to be a constructor. A static factory method can be used to normalize or validate data:
 
 ~~~java
 public final class ProductCode {
@@ -319,23 +319,23 @@ public final class ProductCode {
 }
 ~~~
 
-Khi đọc JSON:
+When reading JSON:
 
 ~~~json
 " sku-100 "
 ~~~
 
-factory nhận chuỗi, chuẩn hóa rồi tạo ProductCode. Khi ghi, @JsonValue xuất mã đã chuẩn hóa:
+the factory receives the string, normalizes it, and creates ProductCode. When writing, @JsonValue emits the normalized code:
 
 ~~~json
 "SKU-100"
 ~~~
 
-Lưu ý rằng việc chuẩn hóa làm thay đổi biểu diễn đầu vào. Đây là quyết định hợp đồng: nếu cần round-trip giữ nguyên chính xác chuỗi gốc, không trim hoặc đổi casing. Nếu hợp đồng quy định mã canonical, hãy test rằng mọi input hợp lệ đều serialize về đúng canonical form.
+Note that normalization alters the input representation. This is a contract decision: if round-tripping must preserve the exact original string, do not trim or change casing. If the contract mandates a canonical code, test that all valid inputs serialize to the exact canonical form.
 
-## 7. @JsonValue với enum và mã giao tiếp ổn định
+## 7. @JsonValue with Enums and Stable Wire Codes
 
-Enum Java thường serialize bằng tên constant:
+Java enums normally serialize by constant name:
 
 ~~~java
 public enum PaymentStatus {
@@ -345,13 +345,13 @@ public enum PaymentStatus {
 }
 ~~~
 
-JSON mặc định thường là:
+The default JSON is typically:
 
 ~~~json
 "PAID"
 ~~~
 
-Nếu tên constant Java không nên trở thành hợp đồng bên ngoài, hãy định nghĩa mã riêng:
+If Java constant names should not become the external contract, define dedicated codes:
 
 ~~~java
 public enum PaymentStatus {
@@ -372,7 +372,7 @@ public enum PaymentStatus {
 }
 ~~~
 
-Kết quả serialize:
+Serialization result:
 
 ~~~java
 mapper.writeValueAsString(PaymentStatus.PAID);
@@ -382,26 +382,26 @@ mapper.writeValueAsString(PaymentStatus.PAID);
 "S"
 ~~~
 
-Tên constant có thể được đổi trong code mà không nhất thiết thay đổi mã JSON, miễn là code giao tiếp vẫn ổn định.
+Constant names can be refactored in code without necessarily changing the JSON codes, as long as the wire codes remain stable.
 
-### 7.1. Deserialize enum từ giá trị @JsonValue
+### 7.1. Deserializing Enums from @JsonValue Values
 
-Jackson hỗ trợ đặc biệt enum: giá trị do @JsonValue trả về có thể được dùng để tìm enum constant khi deserialize.
+Jackson has special enum support: values returned by @JsonValue can be used to look up the enum constant during deserialization.
 
-Ví dụ:
+Example:
 
 ~~~java
 PaymentStatus status =
     mapper.readValue("\"S\"", PaymentStatus.class);
 ~~~
 
-Kết quả là PaymentStatus.PAID.
+The result is PaymentStatus.PAID.
 
-Mỗi constant nên có mã duy nhất. Nếu hai constant trả cùng một giá trị @JsonValue, việc tra cứu ngược sẽ không còn xác định và có thể dẫn đến kết quả không mong muốn.
+Each constant must have a unique code. If two constants return the same @JsonValue value, reverse lookup becomes ambiguous and can yield unintended results.
 
-### 7.2. Khi cần chính sách enum tường minh
+### 7.2. When an Explicit Enum Policy Is Needed
 
-Nếu cần alias, chuẩn hóa hoặc cách xử lý mã không biết riêng, có thể khai báo @JsonCreator:
+If you need aliases, normalization, or custom handling for unknown codes, you can declare @JsonCreator:
 
 ~~~java
 public enum PaymentStatus {
@@ -433,18 +433,18 @@ public enum PaymentStatus {
 }
 ~~~
 
-Factory này áp dụng chính sách strict: mã không biết bị từ chối. Nếu muốn fallback, hãy định nghĩa rõ constant và hành vi nghiệp vụ. Đừng biến mọi mã lạ thành một trạng thái có thể thực hiện thanh toán hoặc chuyển trạng thái một cách âm thầm.
+This factory enforces a strict policy: unknown codes are rejected. If fallback behavior is wanted, explicitly define the constant and business behavior. Never silently map every unknown code to a state that could trigger a payment or state transition.
 
-## 8. @JsonValue không phải @JsonProperty
+## 8. @JsonValue Is Not @JsonProperty
 
-Hai annotation có mục đích khác nhau:
+The two annotations have different purposes:
 
-| Annotation | Tác dụng | Hình dạng JSON thường gặp |
+| Annotation | Effect | Typical JSON Shape |
 |---|---|---|
-| @JsonProperty("code") | Đặt tên cho một property | {"code":"SKU-100"} |
-| @JsonValue | Dùng giá trị accessor làm biểu diễn của toàn instance | "SKU-100" |
+| @JsonProperty("code") | Names a single property | {"code":"SKU-100"} |
+| @JsonValue | Uses the accessor value as the representation of the entire instance | "SKU-100" |
 
-Ví dụ @JsonProperty:
+@JsonProperty example:
 
 ~~~java
 public class ProductCode {
@@ -466,7 +466,7 @@ JSON:
 }
 ~~~
 
-Ví dụ @JsonValue:
+@JsonValue example:
 
 ~~~java
 public class ProductCode {
@@ -486,13 +486,13 @@ JSON:
 "SKU-100"
 ~~~
 
-Nếu API cần tên field để người đọc hiểu cấu trúc, @JsonProperty thường phù hợp. Nếu kiểu Java thực sự là một giá trị đơn, @JsonValue thể hiện bản chất value object tốt hơn.
+If the API needs a field name so readers understand the structure, @JsonProperty is usually appropriate. If the Java type is genuinely a single value, @JsonValue expresses the value object nature better.
 
-## 9. @JsonValue không giống @JsonUnwrapped
+## 9. @JsonValue Is Not Like @JsonUnwrapped
 
-@JsonUnwrapped làm phẳng property của object lồng vào object cha. Nó vẫn hoạt động trong ngữ cảnh JSON object.
+@JsonUnwrapped flattens properties of a nested object into the parent object. It still operates within a JSON object context.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class CustomerResponse {
@@ -504,7 +504,7 @@ public class CustomerResponse {
 }
 ~~~
 
-Kết quả có thể là:
+The result can be:
 
 ~~~json
 {
@@ -514,20 +514,20 @@ Kết quả có thể là:
 }
 ~~~
 
-@JsonValue lại thay biểu diễn của instance được đánh dấu bằng giá trị accessor trả về. Nó không phải công cụ để đưa các property của object con lên object cha.
+@JsonValue instead replaces the representation of the annotated instance with the value returned by the accessor. It is not a tool for lifting a child object's properties onto the parent object.
 
-Chọn annotation theo hình dạng hợp đồng mong muốn:
+Choose the annotation based on the desired contract shape:
 
-- Muốn một scalar đại diện cho value object: @JsonValue.
-- Muốn property có tên riêng: @JsonProperty.
-- Muốn flatten một object lồng trong object cha: @JsonUnwrapped.
-- Muốn logic ghi phức tạp hoặc phụ thuộc context: custom JsonSerializer.
+- Want a scalar representing a value object: @JsonValue.
+- Want a property with a custom name: @JsonProperty.
+- Want to flatten a nested object into the parent object: @JsonUnwrapped.
+- Want complex or context-dependent writing logic: custom JsonSerializer.
 
-## 10. @JsonValue trong object lồng nhau và collection
+## 10. @JsonValue in Nested Objects and Collections
 
-@JsonValue có hiệu lực mỗi khi Jackson serialize instance của kiểu đó, không chỉ khi instance là root object.
+@JsonValue takes effect whenever Jackson serializes an instance of that type, not only when the instance is the root object.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderResponse(
@@ -537,7 +537,7 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Nếu ProductCode và EmailAddress đều dùng @JsonValue, JSON có thể là:
+If both ProductCode and EmailAddress use @JsonValue, the JSON can be:
 
 ~~~json
 {
@@ -550,13 +550,13 @@ Nếu ProductCode và EmailAddress đều dùng @JsonValue, JSON có thể là:
 }
 ~~~
 
-Không cần viết custom serializer riêng cho OrderResponse chỉ để các value object xuất thành scalar. Jackson áp dụng annotation trên từng kiểu khi serialize thuộc tính hoặc phần tử collection.
+No separate custom serializer is needed for OrderResponse just to emit value objects as scalars. Jackson applies each type's annotation when serializing properties or collection elements.
 
-Điều này giúp domain model giữ được kiểu mạnh trong Java mà hợp đồng JSON vẫn gọn.
+This allows the domain model to retain strong typing in Java while keeping the JSON contract concise.
 
-## 11. @JsonValue với số và kiểu số chính xác
+## 11. @JsonValue with Numbers and Exact Numeric Types
 
-Accessor có thể trả về number thay vì String:
+An accessor can return a number instead of a String:
 
 ~~~java
 public final class Percentage {
@@ -574,7 +574,7 @@ public final class Percentage {
 }
 ~~~
 
-Ví dụ serialize:
+Serialization example:
 
 ~~~java
 Percentage discount = new Percentage(new BigDecimal("12.50"));
@@ -587,13 +587,13 @@ JSON:
 12.50
 ~~~
 
-BigDecimal phù hợp khi cần biểu diễn số thập phân chính xác, chẳng hạn tiền hoặc tỷ lệ có quy tắc scale. Không chuyển sang double chỉ để tiện serialize vì có thể xuất hiện sai số nhị phân.
+BigDecimal is suitable when exact decimal representation is required, such as money or percentages with scale rules. Do not convert to double just for convenience of serialization, as binary floating-point error can appear.
 
-Nếu hợp đồng muốn số phần trăm dưới dạng string như "12.50%", accessor có thể trả String. Nhưng khi đó consumer không còn nhận JSON number và phải tự parse. Hãy chọn một dạng có ý nghĩa rõ ràng.
+If the contract wants percentages as a string like "12.50%", the accessor can return a String. However, consumers then no longer receive a JSON number and must parse it themselves. Choose a form with clear semantics.
 
-## 12. @JsonValue với boolean hoặc cấu trúc khác
+## 12. @JsonValue with Booleans or Other Structures
 
-Một kiểu đơn giản có thể biểu diễn bằng boolean:
+A simple type can be represented by a boolean:
 
 ~~~java
 public final class FeatureFlag {
@@ -622,7 +622,7 @@ JSON:
 true
 ~~~
 
-Nếu accessor trả List hoặc Map, toàn bộ object được biểu diễn theo cấu trúc đó:
+If the accessor returns a List or Map, the entire object is represented as that structure:
 
 ~~~java
 public final class CoordinatePair {
@@ -654,15 +654,15 @@ JSON:
 }
 ~~~
 
-Ví dụ này tạo object JSON thông qua Map. Tuy nhiên, nếu cấu trúc object chính là hợp đồng mong muốn, một DTO thông thường với hai property có thể rõ ràng và dễ deserialize hơn. @JsonValue có ích khi muốn kiểm soát biểu diễn tập trung hoặc trả về một cấu trúc dẫn xuất; không nên dùng nó chỉ để tránh khai báo getter.
+This example produces a JSON object via a Map. However, if an object structure itself is the intended contract, a regular DTO with two properties can be clearer and easier to deserialize. @JsonValue is useful when you want centralized representation control or to return a derived structure; do not use it merely to avoid declaring getters.
 
-## 13. Các giới hạn và điều cần tránh
+## 13. Limitations and Pitfalls to Avoid
 
-### 13.1. Không đánh dấu nhiều accessor làm giá trị đại diện
+### 13.1. Do Not Mark Multiple Accessors as Representative Values
 
-Một kiểu chỉ nên có một accessor @JsonValue có ý nghĩa. Nếu đánh dấu nhiều method/field, Jackson có thể báo lỗi cấu hình hoặc không thể xác định biểu diễn duy nhất.
+A type should have only one meaningful @JsonValue accessor. If multiple methods/fields are marked, Jackson may throw a configuration error or be unable to determine a unique representation.
 
-Hãy gom logic về một method:
+Consolidate logic into one method:
 
 ~~~java
 @JsonValue
@@ -671,9 +671,9 @@ public String toJsonValue() {
 }
 ~~~
 
-### 13.2. Không trả về chính instance
+### 13.2. Do Not Return the Instance Itself
 
-Tránh:
+Avoid:
 
 ~~~java
 @JsonValue
@@ -682,35 +682,35 @@ public ProductCode value() {
 }
 ~~~
 
-Jackson lại serialize ProductCode, gọi @JsonValue lần nữa và có thể tạo đệ quy. Accessor phải trả về một giá trị biểu diễn khác, chẳng hạn String hoặc number.
+Jackson will serialize ProductCode again, call @JsonValue again, and can cause recursion. The accessor must return a different representative value, such as a String or number.
 
-### 13.3. Không để accessor có side effect
+### 13.3. Do Not Let the Accessor Have Side Effects
 
-Accessor không nên:
+An accessor should not:
 
-- Thay đổi field của object.
-- Gọi database hoặc network.
-- Đọc trạng thái request hiện tại.
-- Sinh giá trị ngẫu nhiên hoặc phụ thuộc thời gian.
-- Trả dữ liệu khác nhau giữa các lần serialize nếu hợp đồng yêu cầu ổn định.
+- Mutate object fields.
+- Call databases or networks.
+- Read current request state.
+- Generate random or time-dependent values.
+- Return different data across serializations when the contract requires stability.
 
-Serialization nên là thao tác biểu diễn dữ liệu đã có. Nếu biểu diễn phụ thuộc context, custom serializer với provider/context có thể phù hợp hơn.
+Serialization should be an operation representing existing data. If representation depends on context, a custom serializer using provider/context may be more appropriate.
 
-### 13.4. Không làm mất thông tin cần thiết
+### 13.4. Do Not Lose Necessary Information
 
-Nếu một object có nhiều field nhưng @JsonValue chỉ trả một field, các thông tin còn lại không xuất hiện trong JSON theo biểu diễn đó.
+If an object has multiple fields yet @JsonValue returns only one field, the remaining information does not appear in JSON under that representation.
 
-Ví dụ một Money object có amount, currency và scale. Nếu @JsonValue chỉ trả amount, consumer không biết currency. Chỉ làm vậy khi currency đã được quy định bên ngoài hoặc không thuộc hợp đồng. Nếu không, hãy trả cấu trúc có đủ thông tin hoặc dùng DTO.
+For example, a Money object has amount, currency, and scale. If @JsonValue returns only amount, consumers do not know the currency. Only do this when currency is fixed externally or not part of the contract. Otherwise, return a structure containing complete information or use a DTO.
 
-### 13.5. Cẩn thận với null
+### 13.5. Be Careful with Null
 
-Nếu accessor trả null, giá trị đại diện được serialize thành JSON null theo hành vi serializer tương ứng. Điều đó không giống việc instance Java ban đầu là null: instance có thể tồn tại nhưng accessor trả null.
+If the accessor returns null, the representative value is serialized as JSON null according to the corresponding serializer behavior. That differs from the initial Java instance being null: the instance may exist while its accessor returns null.
 
-Với value object, thường nên bảo đảm giá trị nội bộ không null ngay trong constructor/factory. Nếu null là trạng thái hợp lệ, hãy quy định rõ output và test riêng.
+For value objects, it is usually best to guarantee the internal value is non-null in the constructor/factory. If null is a valid state, specify the output clearly and test it separately.
 
-### 13.6. Cẩn thận với đổi hình dạng hợp đồng
+### 13.6. Be Careful with Contract Shape Changes
 
-Chuyển từ:
+Changing from:
 
 ~~~json
 {
@@ -718,30 +718,30 @@ Chuyển từ:
 }
 ~~~
 
-sang:
+to:
 
 ~~~json
 "SKU-100"
 ~~~
 
-là thay đổi schema JSON. Client đang truy cập property value sẽ không còn hoạt động. Đây là thay đổi có thể phá vỡ tương thích dù code Java chỉ thêm một annotation.
+is a JSON schema change. Clients accessing the value property will break. This is a potentially breaking change even though the Java code only added one annotation.
 
-Hãy xem @JsonValue như một thay đổi hợp đồng API và áp dụng quy trình versioning/migration phù hợp.
+Treat @JsonValue as an API contract change and apply proper versioning/migration processes.
 
-## 14. Khi nào custom serializer phù hợp hơn?
+## 14. When Is a Custom Serializer Better?
 
-@JsonValue phù hợp khi biểu diễn chỉ phụ thuộc một accessor. Nếu cần nhiều quy tắc, custom serializer có thể rõ ràng hơn.
+@JsonValue fits when the representation depends on a single accessor. If multiple rules are required, a custom serializer can be clearer.
 
-Ví dụ serializer có thể:
+For example, a serializer can:
 
-- Ghi object theo cấu trúc khác nhau tùy context.
-- Ghi thêm metadata hoặc discriminator.
-- Chuẩn hóa giá trị theo cấu hình.
-- Kiểm soát thứ tự token.
-- Tương tác với SerializerProvider.
-- Xử lý kiểu có nhiều biến thể biểu diễn.
+- Write an object in different structures depending on context.
+- Write extra metadata or discriminators.
+- Normalize values based on configuration.
+- Control token order.
+- Interact with SerializerProvider.
+- Handle types with multiple representation variants.
 
-@JsonValue phù hợp với trường hợp đơn giản:
+@JsonValue fits simple cases:
 
 ~~~java
 @JsonValue
@@ -750,13 +750,13 @@ public String code() {
 }
 ~~~
 
-Custom serializer phù hợp khi logic ghi trở thành một quy trình riêng. Đừng viết custom serializer chỉ để trả về một field string nếu @JsonValue đã thể hiện đúng hợp đồng.
+A custom serializer fits when writing logic becomes its own procedure. Do not write a custom serializer just to return a string field if @JsonValue already expresses the contract properly.
 
-## 15. Kiểm thử hợp đồng serialize và deserialize
+## 15. Testing Serialization and Deserialization Contracts
 
-Một test tốt cần kiểm tra JSON chính xác, không chỉ kiểm tra rằng mapper không ném lỗi.
+A good test checks exact JSON, not only that the mapper throws no exceptions.
 
-Ví dụ value object:
+Example value object:
 
 ~~~java
 public final class ProductCode {
@@ -778,7 +778,7 @@ public final class ProductCode {
 }
 ~~~
 
-Test serialization:
+Serialization test:
 
 ~~~java
 @Test
@@ -791,7 +791,7 @@ void serializesProductCodeAsJsonString() throws Exception {
 }
 ~~~
 
-Test deserialization:
+Deserialization test:
 
 ~~~java
 @Test
@@ -805,7 +805,7 @@ void deserializesJsonStringIntoProductCode() throws Exception {
 }
 ~~~
 
-Test round-trip:
+Round-trip test:
 
 ~~~java
 @Test
@@ -819,7 +819,7 @@ void roundTripsProductCode() throws Exception {
 }
 ~~~
 
-Với enum có mã riêng, test cả hai chiều:
+For enums with dedicated codes, test both directions:
 
 ~~~java
 @Test
@@ -834,23 +834,23 @@ void serializesAndDeserializesPaymentStatusByCode() throws Exception {
 }
 ~~~
 
-### 15.1. Những trường hợp nên kiểm thử thêm
+### 15.1. Additional Cases to Test
 
-- Giá trị rỗng hoặc null bị từ chối theo invariant.
-- Giá trị có whitespace hoặc casing khác.
-- Mã enum không biết.
-- Hai enum constant có mã trùng.
-- Accessor trả BigDecimal hoặc boolean.
-- Value object nằm trong DTO và List.
-- JSON object được gửi vào creator DELEGATING vốn mong đợi string.
-- JSON string được gửi vào creator PROPERTIES vốn mong đợi object.
-- Hợp đồng cũ và mới nếu thay đổi từ object sang scalar.
+- Empty or null values rejected by invariants.
+- Values with whitespace or different casing.
+- Unknown enum codes.
+- Two enum constants having duplicate codes.
+- Accessors returning BigDecimal or boolean.
+- Value objects nested inside DTOs and Lists.
+- A JSON object sent to a DELEGATING creator expecting a string.
+- A JSON string sent to a PROPERTIES creator expecting an object.
+- Old and new contracts if migrating from object to scalar.
 
-Không chỉ test round-trip. Nếu cả serializer và deserializer cùng thay đổi theo một cách không mong muốn, round-trip vẫn có thể qua. Hãy assert JSON literal mà API thực sự phát hành.
+Do not test only round-tripping. If both serializer and deserializer change in an unintended way, a round-trip can still pass. Assert the exact JSON literal the API actually publishes.
 
-## 16. Tổ chức value object trong domain model
+## 16. Organizing Value Objects in Domain Models
 
-Một value object có thể dùng kiểu Java mạnh để ngăn truyền nhầm dữ liệu:
+A value object can use strong Java types to prevent passing the wrong data:
 
 ~~~java
 public record OrderResponse(
@@ -861,7 +861,7 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Trong Java, các field có kiểu riêng và có thể kiểm tra invariant tại constructor. Trong JSON, chúng có thể được biểu diễn bằng scalar:
+In Java, fields have dedicated types and can enforce invariants in constructors. In JSON, they can be represented as scalars:
 
 ~~~json
 {
@@ -872,9 +872,9 @@ Trong Java, các field có kiểu riêng và có thể kiểm tra invariant tạ
 }
 ~~~
 
-Điều này giữ được lợi ích type safety trong domain mà không bắt consumer phải hiểu cấu trúc wrapper nội bộ.
+This keeps type safety benefits in the domain without forcing consumers to understand internal wrapper structures.
 
-Tuy nhiên, nếu API cần mô tả thêm metadata của value object, ví dụ currency code và display name, hãy cân nhắc trả object:
+However, if an API needs to describe additional value object metadata, such as currency code and display name, consider returning an object:
 
 ~~~json
 {
@@ -885,34 +885,33 @@ Tuy nhiên, nếu API cần mô tả thêm metadata của value object, ví dụ
 }
 ~~~
 
-Một kiểu Java có thể có nhiều representation ở các API khác nhau, nhưng cần cấu hình serializer/DTO rõ ràng cho từng hợp đồng. Không nên để một @JsonValue toàn cục vô tình thay đổi mọi API đang dùng kiểu đó.
+A Java type can have multiple representations across different APIs, but configure serializers/DTOs explicitly for each contract. Do not let a global @JsonValue accidentally change every API using that type.
 
-## 17. Quy trình quyết định dùng @JsonValue
+## 17. Decision Process for Using @JsonValue
 
-1. Xác định kiểu Java có thực sự đại diện cho một giá trị duy nhất không.
-2. Xác định JSON contract mong muốn là string, number, boolean, array hay object.
-3. Chọn một method/field duy nhất làm accessor.
-4. Bảo đảm accessor không có side effect và trả kiểu Jackson serialize được.
-5. Nếu class thông thường cần deserialize ngược, thêm constructor/factory @JsonCreator(mode = DELEGATING).
-6. Nếu là enum, kiểm tra mã @JsonValue có duy nhất và ổn định.
-7. Kiểm tra null, empty, invalid value và coercion.
-8. Test JSON literal cho cả root object lẫn object lồng nhau.
-9. Đánh giá ảnh hưởng đến client trước khi đổi từ JSON object sang scalar.
-10. Dùng custom serializer hoặc DTO riêng nếu biểu diễn phụ thuộc context hoặc cần nhiều field.
+1. Determine whether the Java type genuinely represents a single value.
+2. Determine whether the desired JSON contract is a string, number, boolean, array, or object.
+3. Choose a single method/field as the accessor.
+4. Ensure the accessor has no side effects and returns a Jackson-serializable type.
+5. If a regular class needs deserialization back, add a @JsonCreator(mode = DELEGATING) constructor/factory.
+6. If it is an enum, verify that @JsonValue codes are unique and stable.
+7. Check null, empty, invalid values, and coercion.
+8. Test the JSON literal for both root objects and nested objects.
+9. Assess client impact before changing from a JSON object to a scalar.
+10. Use a custom serializer or dedicated DTO if representation depends on context or needs multiple fields.
 
-## 18. Nguyên tắc nên giữ
+## 18. Principles to Follow
 
-- Dùng @JsonValue khi một instance có một biểu diễn JSON duy nhất, tự nhiên.
-- Phân biệt @JsonValue với @JsonProperty: một annotation thay representation, annotation kia đặt tên property.
-- Dùng @JsonCreator DELEGATING cho class thông thường nếu cần đọc lại JSON scalar.
-- Với enum, mã @JsonValue cần duy nhất và ổn định.
-- Accessor nên thuần, không thay đổi trạng thái và không gọi dịch vụ ngoài.
-- Không trả về chính instance từ accessor.
-- Không làm mất field cần thiết của hợp đồng chỉ để JSON ngắn hơn.
-- Kiểm tra hành vi khi accessor trả null.
-- Xem việc đổi object thành scalar là thay đổi schema có thể ảnh hưởng client.
-- Dùng custom serializer khi cần logic ghi phức tạp hơn một accessor.
-- Test JSON literal, deserialize, round-trip và trường hợp lỗi.
+- Use @JsonValue when an instance has a single, natural JSON representation.
+- Distinguish @JsonValue from @JsonProperty: one changes the representation, while the other names a property.
+- Use @JsonCreator DELEGATING for regular classes when reading back JSON scalars is needed.
+- For enums, keep @JsonValue codes unique and stable.
+- Accessors should be pure, mutate no state, and call no external services.
+- Do not return the instance itself from the accessor.
+- Do not drop fields required by the contract just to make JSON shorter.
+- Check behavior when the accessor returns null.
+- Treat changing an object to a scalar as a schema change that can affect clients.
+- Use custom serializers when writing logic is more complex than one accessor.
+- Test JSON literals, deserialization, round-trips, and error cases.
 
-@JsonValue là cách gọn để biến value object Java thành một JSON value trực tiếp. Nó giúp domain model giữ kiểu mạnh như EmailAddress, ProductCode hay CurrencyCode trong khi API chỉ trao đổi chuỗi hoặc số tương ứng. Khi cần đọc ngược, hãy thiết kế creator phù hợp; khi dùng enum, giữ mã ổn định; và luôn xem hình dạng JSON được tạo ra là một phần hợp đồng mà client phụ thuộc.
-
+@JsonValue is a clean way to turn a Java value object into a direct JSON value. It lets domain models keep strong types like EmailAddress, ProductCode, or CurrencyCode while APIs exchange the corresponding strings or numbers. When reading back is needed, design a suitable creator; when using enums, keep codes stable; and always treat the generated JSON shape as part of the contract clients depend on.

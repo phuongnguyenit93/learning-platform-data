@@ -1,23 +1,23 @@
-# Phân biệt cache HTTP với bộ nhớ đệm bên trong mã ứng dụng
+# Distinguishing HTTP Caching from Application-Code Caching
 
-Trong hành trình HTTP request–response, một phản hồi có thể được tái sử dụng **trước khi request chạm đến server**, hoặc server vẫn nhận request nhưng **không cần truy vấn lại cơ sở dữ liệu**. Hai hành vi này đều thường được gọi là “cache”, nhưng thuộc hai lớp khác nhau:
+In the HTTP request–response journey, a response can be reused **before the request reaches the server**, or the server may still receive the request yet **skip querying the database again**. Both behaviors are commonly called "caching," yet they belong to two different layers:
 
-- **Cache HTTP:** cơ chế tái sử dụng thông điệp HTTP theo quy tắc của giao thức, thường ở trình duyệt, proxy hoặc CDN. Nó quan tâm đến request, response, URL, method, status code, header, tính mới (*freshness*) và điều kiện xác thực lại (*revalidation*).
-- **Cache trong mã ứng dụng:** dữ liệu trung gian do ứng dụng chủ động lưu để tránh tính toán, gọi API hoặc truy vấn tốn kém. Nó thường nằm trong bộ nhớ tiến trình, Redis hoặc một kho lưu trữ nhanh khác; chính mã ứng dụng quyết định khóa, TTL, cách tải và cách xóa.
+- **HTTP caching:** protocol-governed reuse of HTTP messages, typically in browsers, proxies, or CDNs. It concerns requests, responses, URLs, methods, status codes, headers, *freshness*, and *revalidation* conditions.
+- **Application-code caching:** intermediate data explicitly stored by the application to avoid expensive computation, API calls, or queries. It typically resides in process memory, Redis, or another fast store; application code itself determines keys, TTLs, loading, and deletion.
 
-Ví dụ: người dùng mở `GET /products/42`; browser có thể lấy dữ liệu từ HTTP cache mà **không gọi mạng**. Nếu browser phải gọi mạng, CDN có thể trả dữ liệu mà **không gọi máy chủ ứng dụng**. Nếu request tới ứng dụng, ứng dụng vẫn có thể lấy đối tượng sản phẩm từ Redis mà **không hỏi database**.
+For example: a user opens `GET /products/42`; the browser might retrieve the data from HTTP cache **without a network call**. If the browser makes a network call, the CDN might return the response **without calling the application server**. If the request reaches the application, the application might still read the product object from Redis **without querying the database**.
 
-Câu hỏi quan trọng không chỉ là “có bật cache không?”, mà là: **cache ở lớp nào, lưu đơn vị dữ liệu nào, ai kiểm soát thời hạn, và khi dữ liệu thay đổi phải làm mới những lớp nào?**
+The key question is not merely "is caching turned on?", but: **which layer holds the cache, what unit of data is stored, who controls expiration, and which layers must be refreshed when data changes?**
 
-## 1. Vị trí của từng cache trên đường đi request–response
+## 1. Where Each Cache Sits on the Request–Response Path
 
 ```mermaid
 flowchart LR
-    U["Người dùng / JavaScript"] --> B{"HTTP cache<br/>trình duyệt"}
-    B -->|"Miss, stale hoặc cần xác thực lại"| C{"HTTP cache<br/>CDN / proxy"}
-    C -->|"Miss, stale hoặc cần xác thực lại"| S["HTTP server / controller"]
-    S --> A{"Cache<br/>ứng dụng"}
-    A -->|"Miss / hết TTL"| D[("Database / dịch vụ khác")]
+    U["User / JavaScript"] --> B{"Browser<br/>HTTP cache"}
+    B -->|"Miss, stale, or needs revalidation"| C{"CDN / Proxy<br/>HTTP cache"}
+    C -->|"Miss, stale, or needs revalidation"| S["HTTP server / controller"]
+    S --> A{"Application<br/>cache"}
+    A -->|"Miss / TTL expired"| D[("Database / external service")]
     D --> A
     A --> S
     S --> C
@@ -25,28 +25,28 @@ flowchart LR
     B --> U
 ```
 
-Sơ đồ thể hiện **đường đi logic**, không khẳng định ứng dụng nào cũng có đủ các lớp. Một số hệ thống không dùng CDN, một số response không được cache HTTP, và có endpoint bỏ qua app cache.
+This diagram illustrates a **logical path**, not an assertion that every application includes every layer. Some systems lack a CDN, some responses are ineligible for HTTP caching, and some endpoints bypass application caches.
 
-**HTTP cache** có thể xử lý toàn bộ một response hoặc một biến thể response theo request. **Cache ứng dụng** thường giữ một đối tượng, kết quả tính toán, danh sách, phân quyền hoặc dữ liệu đọc từ backend. CDN chứa HTTP response cũng là một dạng lưu trữ nhanh, nhưng khi vận hành theo ngữ nghĩa HTTP thì nó thuộc **HTTP cache**, không tự biến thành cache dữ liệu ứng dụng.
+An **HTTP cache** handles whole responses or request-specific response variants. An **application cache** typically holds an object, computed result, list, permissions, or data fetched from a backend. A CDN holding HTTP responses is also fast storage, yet when operating under HTTP semantics it belongs to **HTTP caching**, not application-data caching.
 
-### So sánh trực tiếp
+### Direct Comparison
 
-| Khía cạnh | Cache HTTP | Cache trong mã ứng dụng |
+| Dimension | HTTP Cache | Application-Code Cache |
 |---|---|---|
-| Vị trí | Trình duyệt, proxy, CDN, HTTP gateway. | Tiến trình backend, thư viện cache, Redis/Memcached, kho dữ liệu nhanh. |
-| Đơn vị lưu | Response HTTP cùng metadata cần thiết; có thể gồm status, header và body. | Object, bản ghi, danh sách, kết quả truy vấn, kết quả tính toán… |
-| Khóa cache | Do quy tắc HTTP xác định: tối thiểu URL đích, method; thêm các biến thể theo `Vary` và quy tắc cache. | Do lập trình viên thiết kế, ví dụ `product:42:vi:VND`. |
-| Quy tắc thời gian | `Cache-Control`, `Expires`, `Age`, heuristic freshness, validator… theo hành vi cache. | TTL, chính sách eviction, version, sự kiện invalidation do ứng dụng đặt. |
-| Kiểm tra lại | Có thể dùng `ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since` và response `304`. | Có thể tải lại database, kiểm tra version, dùng event hoặc tự định nghĩa API refresh. |
-| Ai có quyền điều khiển? | Server gợi ý qua HTTP headers; mỗi cache thực thi theo chuẩn và cấu hình riêng. | Mã ứng dụng và cấu hình hạ tầng cache kiểm soát trực tiếp. |
-| Dấu hiệu quan sát | `Age`, `Cache-Control`, `Vary`, `304`, Network panel, header cache do CDN thêm. | Log hit/miss, metrics, trace, Redis commands, số lần gọi database/dịch vụ. |
-| Rủi ro nổi bật | Trả response cũ, cache nhầm nội dung riêng tư giữa người dùng, nhiều biến thể. | Dữ liệu stale, khóa thiếu ngữ cảnh, race condition, cache stampede, không đồng bộ nhiều instance. |
+| Location | Browser, proxy, CDN, HTTP gateway. | Backend process, caching library, Redis/Memcached, fast data store. |
+| Stored unit | HTTP response plus required metadata; may include status, headers, and body. | Objects, records, lists, query results, computed values… |
+| Cache key | Defined by HTTP rules: at minimum target URI and method; plus variants per `Vary` and cache rules. | Designed by developers, e.g., `product:42:vi:VND`. |
+| Time rules | `Cache-Control`, `Expires`, `Age`, heuristic freshness, validators… per cache behavior. | TTL, eviction policies, versions, invalidation events set by the application. |
+| Revalidation | Can use `ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since`, and `304` responses. | Can reload from DB, check version numbers, use events, or define custom refresh APIs. |
+| Who controls it? | Server hints via HTTP headers; each cache enforces per standard and its own configuration. | Application code and cache infrastructure config control it directly. |
+| Observable signals | `Age`, `Cache-Control`, `Vary`, `304`, Network panel, CDN-added cache headers. | Hit/miss logs, metrics, traces, Redis commands, database/service call counts. |
+| Prominent risks | Serving stale responses, mis-caching private content across users, variant explosion. | Stale data, keys missing context, race conditions, cache stampede, multi-instance desync. |
 
-**Nguyên tắc cốt lõi:** header `Cache-Control` điều khiển cách những **HTTP cache tuân thủ quy tắc** lưu và tái sử dụng response. Nó **không tự làm hết hạn** một giá trị đã lưu trong `Map`, Redis hay cache nội bộ của service.
+**Core principle:** the `Cache-Control` header governs how **compliant HTTP caches** store and reuse responses. It **does not automatically expire** a value stored in a `Map`, Redis, or an internal service cache.
 
-## 2. HTTP cache hiểu request và response như thế nào?
+## 2. How HTTP Caches Understand Requests and Responses
 
-Xét tài nguyên công khai `GET /products/42`:
+Consider the public resource `GET /products/42`:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -54,7 +54,7 @@ Host: shop.example.com
 Accept: application/json
 ```
 
-Server đáp:
+The server replies:
 
 ```http
 HTTP/1.1 200 OK
@@ -62,39 +62,39 @@ Content-Type: application/json
 Cache-Control: public, max-age=30, s-maxage=120
 ETag: "product-42-v7"
 
-{"id":42,"name":"Bình giữ nhiệt","price":250000}
+{"id":42,"name":"Thermos bottle","price":250000}
 ```
 
-Trong một kịch bản HTTP cache phù hợp:
+In a compliant HTTP caching scenario:
 
-- `public` cho phép lưu ở shared cache nếu các điều kiện khác cũng hợp lệ.
-- `max-age=30` đặt tuổi tối đa của response cho các cache áp dụng thời hạn chung, điển hình browser cache.
-- `s-maxage=120` quy định thời hạn riêng **cho shared cache** (như CDN), ưu tiên hơn `max-age` tại shared cache.
-- `ETag` mô tả phiên bản biểu diễn để cache có thể **xác thực lại** khi response đã cũ hoặc bị yêu cầu xác thực lại.
+- `public` permits storage in shared caches if other conditions are also valid.
+- `max-age=30` sets maximum response age for general caches, typically browser caches.
+- `s-maxage=120` specifies a separate lifetime **for shared caches** (such as CDNs), taking precedence over `max-age` at shared caches.
+- `ETag` identifies the representation version so caches can **revalidate** when the response is stale or revalidation is required.
 
-Như vậy browser có thể cần liên hệ mạng sau khoảng 30 giây, trong khi CDN vẫn còn một bản response đủ mới theo thời hạn shared cache. Nếu CDN trả bản đã lưu, ứng dụng backend không được gọi.
+Thus, the browser may need to hit the network after roughly 30 seconds, while the CDN still holds a fresh response under its shared-cache lifetime. If the CDN returns the stored copy, the backend application is not called.
 
-Một response có thể được coi là cacheable dựa vào nhiều yếu tố: request method, status code, header và các quy tắc HTTP. **GET và HEAD** là những trường hợp điển hình; không nên mặc định mọi POST hoặc mọi response đều được lưu. Một số status như `200`, `301`, `404` có thể được cache theo điều kiện của giao thức; phải cân nhắc cả response lỗi và redirect.
+Whether a response is cacheable depends on many factors: request method, status code, headers, and HTTP rules. **GET and HEAD** are typical cases; never assume all POST requests or all responses are stored. Some statuses such as `200`, `301`, and `404` can be cached under protocol conditions; both error responses and redirects must be considered.
 
-### Những chỉ dẫn dễ nhầm
+### Easily Confused Directives
 
-| Header response | Tác dụng ở tầng HTTP |
+| Response Header | Effect at HTTP Layer |
 |---|---|
-| `Cache-Control: no-store` | Cache tuân thủ chuẩn không được lưu response đó để tái sử dụng; phù hợp thông tin nhạy cảm. |
-| `Cache-Control: private` | Chỉ private cache, như cache trình duyệt, được phép lưu; **shared cache** không được lưu. |
-| `Cache-Control: no-cache` | Có thể lưu nhưng **phải xác thực lại** trước khi sử dụng response đã lưu; không có nghĩa là “không được lưu”. |
-| `Cache-Control: max-age=60` | Đặt thời gian freshness của response tính theo tuổi phản hồi. |
-| `Cache-Control: s-maxage=300` | Đặt thời gian freshness áp dụng cho shared cache. |
-| `Cache-Control: must-revalidate` | Khi response đã stale, cache không được tự dùng bản cũ nếu không xác thực lại thành công theo yêu cầu của chỉ dẫn. |
-| `Vary: Accept-Language` | Cache cần phân biệt các response theo giá trị `Accept-Language` trong request. |
+| `Cache-Control: no-store` | Compliant caches must not store that response for reuse; suited for sensitive info. |
+| `Cache-Control: private` | Only private caches, such as browser caches, may store; **shared caches** must not store. |
+| `Cache-Control: no-cache` | May store, yet **must revalidate** before reusing the stored response; does not mean "do not store". |
+| `Cache-Control: max-age=60` | Sets response freshness lifetime based on response age. |
+| `Cache-Control: s-maxage=300` | Sets freshness lifetime applicable to shared caches. |
+| `Cache-Control: must-revalidate` | Once stale, caches must not reuse the stale copy without successful revalidation per the directive. |
+| `Vary: Accept-Language` | Caches must distinguish responses based on the `Accept-Language` header value in the request. |
 
-`Expires` có thể biểu thị thời điểm hết freshness, nhưng khi có `max-age` hợp lệ thì `max-age` được ưu tiên. Header `Age` trong response từ cache biểu thị số giây ước tính response đã tồn tại; vì thế không thể kết luận “vừa nhận `200`” là response vừa được tạo.
+`Expires` can specify an absolute freshness deadline, yet when a valid `max-age` is present, `max-age` takes precedence. The `Age` header in a cached response indicates the estimated seconds the response has existed; therefore, you cannot conclude "just received `200`" means the response was just generated.
 
-Lưu ý thêm: `Cache-Control: no-cache` ở **request** yêu cầu cache không sử dụng response đã lưu khi chưa xác thực lại thành công; nó không có nghĩa backend phải bỏ qua cache ứng dụng.
+Additionally, `Cache-Control: no-cache` on a **request** tells caches not to use stored responses without successful revalidation; it does not mean the backend must bypass its application cache.
 
-### Xác thực lại bằng ETag và status 304
+### Revalidation with ETag and 304 Status
 
-Giả sử bản lưu đã stale. Client hoặc cache có thể gửi:
+Suppose the stored entry is stale. The client or cache can send:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -102,7 +102,7 @@ Host: shop.example.com
 If-None-Match: "product-42-v7"
 ```
 
-Nếu biểu diễn hiện tại vẫn khớp validator và các điều kiện áp dụng được đáp ứng, server trả:
+If the current representation still matches the validator and applicable conditions are met, the server returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -110,34 +110,34 @@ ETag: "product-42-v7"
 Cache-Control: public, max-age=30, s-maxage=120
 ```
 
-`304 Not Modified` **không gửi lại body tài nguyên**; HTTP cache dùng body đã lưu và cập nhật metadata theo quy tắc HTTP. Nếu sản phẩm đã đổi thành phiên bản `v8`, server thường trả `200 OK` kèm body và validator mới.
+`304 Not Modified` **does not resend the resource body**; the HTTP cache uses its stored body and updates metadata per HTTP rules. If the product has changed to version `v8`, the server normally returns `200 OK` with the new body and validator.
 
-`Last-Modified`/`If-Modified-Since` là cặp validator khác, thường dựa trên thời gian sửa. `ETag` thường tiện hơn nếu biểu diễn có version/hash rõ ràng; hai cơ chế không đảm bảo ứng dụng biết dữ liệu mới nhất nếu chính nguồn dữ liệu mà server đọc đã stale.
+`Last-Modified`/`If-Modified-Since` is another validator pair, typically based on modification time. `ETag` is often more convenient when representations have clear versions/hashes; neither mechanism guarantees the application sees the latest data if the underlying data source read by the server is already stale.
 
-**Điểm quan trọng:** Một `304` có thể được tạo khi server so sánh validator với **dữ liệu cũ trong cache ứng dụng**. Khi đó request HTTP đã được xác thực lại, nhưng dữ liệu gốc ở database có thể đã thay đổi. Hai lớp cache vẫn cần chính sách cập nhật riêng.
+**Key point:** A `304` can be produced when the server compares a validator against **stale data in an application cache**. In that case, the HTTP request was revalidated, yet the underlying database data may have changed. The two caching layers still need separate update policies.
 
-### Phân biệt cache mới (fresh) và cache cũ (stale)
+### Distinguishing Fresh vs. Stale Cache
 
-Response được xem là *fresh* khi thời gian freshness vẫn còn theo các quy tắc tuổi. Khi stale, cache có thể xác thực lại hoặc xử lý theo chỉ dẫn/ngoại lệ hợp lệ như `stale-while-revalidate` hay `stale-if-error` nếu được hỗ trợ và cấu hình. Không nên dùng “có dữ liệu trong cache” như một khẳng định rằng dữ liệu còn mới.
+A response is considered *fresh* while its freshness lifetime has not elapsed under age rules. Once stale, the cache may revalidate or handle it under valid directives/exceptions such as `stale-while-revalidate` or `stale-if-error` if supported and configured. Do not treat "data exists in cache" as an assertion that the data is still fresh.
 
-Khi URL thay đổi, cache HTTP thông thường xem đó là request khác. Vì thế tên asset chứa content hash, ví dụ `/assets/app.a91c.js`, thường kết hợp được với thời hạn cache dài; phiên bản mới có URL mới, tránh phải chờ hết TTL của phiên bản cũ.
+When a URL changes, normal HTTP caches treat it as a different request. Therefore, asset filenames containing a content hash, such as `/assets/app.a91c.js`, pair well with long cache lifetimes; a new version gets a new URL, avoiding waiting for the old version's TTL to expire.
 
-## 3. Cache ứng dụng lưu thứ gì và được làm mới ra sao?
+## 3. What Does an Application Cache Store and How Is It Refreshed?
 
-Giả sử endpoint `GET /products/42` gọi service Java, còn service phải đọc nhiều bảng hoặc gọi hệ thống kho hàng để tổng hợp thông tin. Ứng dụng có thể giữ kết quả đã tính vào cache:
+Suppose endpoint `GET /products/42` invokes a Java service, which must read multiple tables or call an inventory service to aggregate info. The application can store the computed result in a cache:
 
 ```text
-HTTP controller nhận GET /products/42
+HTTP controller receives GET /products/42
     -> ProductService.getProduct(42)
         -> Cache key: product:42
-        -> Hit: trả Product đã lưu
-        -> Miss: lấy database, tạo Product, lưu TTL, rồi trả về
-    -> Controller chuyển Product thành JSON và đặt HTTP headers
+        -> Hit: return stored Product
+        -> Miss: read database, build Product, store with TTL, then return
+    -> Controller serializes Product to JSON and sets HTTP headers
 ```
 
-Vòng đời này không đòi hỏi client biết server có Redis hay không; **ngữ nghĩa HTTP và cache ứng dụng là hai quyết định độc lập**.
+This lifecycle does not require the client to know whether the server runs Redis; **HTTP semantics and application caching are two independent decisions**.
 
-### Minh họa cache-aside trong Java
+### Illustrating Cache-Aside in Java
 
 ```java
 import java.time.Duration;
@@ -160,7 +160,7 @@ class ProductService {
         Entry cached = productCache.get(id);
 
         if (cached != null && Instant.now().isBefore(cached.expiresAt())) {
-            return cached.product();  // Cache hit: không đọc database
+            return cached.product();  // Cache hit: skips database read
         }
 
         Product fresh = repository.findById(id).orElseThrow();
@@ -168,7 +168,7 @@ class ProductService {
                 id,
                 new Entry(fresh, Instant.now().plus(Duration.ofMinutes(2)))
         );
-        return fresh;                 // Cache miss: vừa đọc database
+        return fresh;                 // Cache miss: just read database
     }
 
     void invalidateProduct(long id) {
@@ -177,77 +177,77 @@ class ProductService {
 }
 ```
 
-Đây là **ví dụ để thấy trách nhiệm của cache ứng dụng**, chưa phải triển khai production: nhiều request đồng thời có thể cùng miss và cùng truy vấn (*cache stampede*); chỉ một JVM nhìn thấy bản cache của chính nó; thao tác đọc/ghi cache có thể chạy đua với cập nhật dữ liệu. Hệ thống thật cần kiểm soát concurrency, invalidation sau giao dịch, metrics, giới hạn bộ nhớ và chính sách lỗi phù hợp.
+This is an **example illustrating application cache responsibilities**, not a production implementation: concurrent requests can miss simultaneously and query together (*cache stampede*); each JVM sees only its own local cache; read/write cache operations can race against data updates. Real systems need concurrency control, post-transaction invalidation, metrics, memory bounds, and appropriate error policies.
 
-Điểm cần nhìn trong ví dụ:
+Points to notice in the example:
 
-1. **Cache key:** `id` sản phẩm. Nếu giá khác theo loại khách, cửa hàng hoặc tiền tệ, key chỉ gồm `id` sẽ sai; phải bổ sung các chiều quyết định kết quả.
-2. **TTL:** 2 phút do ứng dụng chọn. `Cache-Control: max-age=30` ở response không sửa được TTL này.
-3. **Cache hit:** service trả object, controller vẫn có thể tạo response `200`. Bên ngoài không nhìn thấy việc tránh truy vấn database.
-4. **Cache miss:** service cần nguồn dữ liệu, sau đó cache lại.
-5. **Invalidation:** khi sản phẩm đổi, ứng dụng phải xóa/cập nhật bản cache tương ứng; HTTP cache ngoài server chưa chắc được làm mới.
+1. **Cache key:** product `id`. If prices differ by customer tier, store, or currency, a key containing only `id` will be wrong; all dimensions determining the output must be included.
+2. **TTL:** 2 minutes chosen by the application. `Cache-Control: max-age=30` on the response cannot change this TTL.
+3. **Cache hit:** the service returns an object, and the controller still builds a `200` response. Outsiders do not see the skipped database query.
+4. **Cache miss:** the service queries the data source, then populates the cache.
+5. **Invalidation:** when a product changes, the application must delete/update the corresponding cache entry; external HTTP caches are not automatically refreshed.
 
-Các chiến lược cache trong ứng dụng thường gặp:
+Common application caching strategies:
 
-| Chiến lược | Ý tưởng | Đánh đổi |
+| Strategy | Idea | Trade-off |
 |---|---|---|
-| **Cache-aside (lazy loading)** | Đọc cache trước; miss mới lấy database và lưu lại. | Dễ triển khai, nhưng phải quản lý dữ liệu stale và stampede. |
-| **Read-through** | Lớp cache/tầng dữ liệu chịu trách nhiệm tải dữ liệu khi miss. | Đơn giản hóa caller nhưng phụ thuộc API cache. |
-| **Write-through** | Cập nhật cache cùng luồng ghi dữ liệu theo chính sách thiết kế. | Dễ kiểm soát dữ liệu ngay sau ghi, đổi lại thêm độ trễ/điểm lỗi. |
-| **Write-behind / write-back** | Ghi vào cache/queue trước rồi cập nhật nơi lưu bền vững sau. | Cần xử lý độ bền, thứ tự, mất dữ liệu và consistency; không phù hợp tùy tiện. |
+| **Cache-aside (lazy loading)** | Read cache first; on miss, fetch from DB and store. | Simple to implement, but must manage stale data and stampedes. |
+| **Read-through** | Cache/data layer takes responsibility for loading data on miss. | Simplifies caller, yet depends on cache API. |
+| **Write-through** | Updates cache inline with data write per design policy. | Easier to keep data fresh right after write, at the cost of added latency/failure points. |
+| **Write-behind / write-back** | Writes to cache/queue first and flushes to durable store later. | Requires handling durability, ordering, data loss, and consistency; not suitable indiscriminately. |
 
-Cache ứng dụng thường dùng **TTL kết hợp invalidation theo sự kiện**. TTL là giới hạn tối đa cho một bản cache nếu không có refresh hoặc logic stale riêng; nó không bảo đảm mọi node đều thấy thay đổi lập tức. Với nhiều instance, xóa `Map` ở instance A không tự xóa ở B. Dùng cache chia sẻ như Redis cũng không tự giải quyết việc nào phải invalidated; ứng dụng vẫn phải thiết kế key và cập nhật đúng thời điểm.
+Application caches commonly use **TTLs combined with event-driven invalidation**. A TTL sets an upper bound for a cached entry when no dedicated refresh or stale logic exists; it does not ensure every node sees changes immediately. Across multiple instances, deleting from a `Map` on instance A does not delete it on B. Using a shared cache like Redis also does not automatically decide what needs invalidation; the application still must design keys and update at the right moment.
 
-## 4. Hai lớp cache tương tác nhưng không “điều khiển hộ” nhau
+## 4. Two Cache Layers Interact Without "Managing Each Other"
 
-Hãy xét request `GET /products/42` đi từ trình duyệt qua CDN đến service:
+Trace request `GET /products/42` traveling from browser through CDN to service:
 
-| Tình huống | HTTP cache trình duyệt | HTTP cache CDN | Cache ứng dụng | Kết quả |
+| Case | Browser HTTP Cache | CDN HTTP Cache | Application Cache | Outcome |
 |---|---|---|---|---|
-| A | **Hit** và fresh | Không được hỏi | Không được hỏi | Trình duyệt dùng bản response đã lưu. |
-| B | Miss hoặc phải gọi mạng | **Hit** và fresh | Không được hỏi | CDN trả bản response, backend không chạy. |
-| C | Miss | Miss/đòi xác thực lại từ origin | **Hit** | Backend chạy nhưng tránh đọc database. |
-| D | Miss | Miss | Miss | Backend đọc database, sau đó có thể tạo bản cache mới ở các lớp. |
+| A | **Hit** and fresh | Not queried | Not queried | Browser uses stored response. |
+| B | Miss or must hit network | **Hit** and fresh | Not queried | CDN returns stored response; backend does not run. |
+| C | Miss | Miss/origin revalidation required | **Hit** | Backend runs yet avoids querying DB. |
+| D | Miss | Miss | Miss | Backend reads DB, then may populate caches across layers. |
 
-Để hiểu rõ, phân biệt bốn khái niệm:
+To be clear, distinguish four concepts:
 
-- **HTTP cache hit:** HTTP response được dùng lại theo chính sách caching; request có thể không tới origin.
-- **Application cache hit:** service trả dữ liệu đã lưu; request vẫn tới ứng dụng và vẫn có thể có response `200` mới ở tầng HTTP.
-- **HTTP revalidation:** cache kiểm tra tính hợp lệ của response cũ bằng validator; có thể nhận `304`.
-- **Application invalidation:** mã ứng dụng xóa hoặc thay đổi object đã lưu theo key; các bản response đang ở browser/CDN không tự biến mất.
+- **HTTP cache hit:** an HTTP response is reused per caching policy; the request may never reach the origin.
+- **Application cache hit:** the service returns stored data; the request still reached the application and can still yield a fresh `200` response at the HTTP layer.
+- **HTTP revalidation:** a cache verifies validity of a stale response using validators; may receive `304`.
+- **Application invalidation:** application code deletes or updates a stored object by key; stored responses in browsers/CDNs do not vanish automatically.
 
-### Vì sao đổi Cache-Control vẫn không thấy dữ liệu mới?
+### Why Changing Cache-Control Still Fails to Show New Data
 
-Ví dụ diễn biến:
+Example timeline:
 
 ```text
 10:00:00  Database: Product v1
-10:00:01  App cache lưu v1, TTL = 5 phút
-10:00:02  Origin phát HTTP 200 với Cache-Control: max-age=30
-10:00:10  Nhân viên cập nhật database thành Product v2
-10:00:32  Browser hết HTTP TTL, gửi request mới
-10:00:32  App cache chưa hết 5 phút -> service vẫn trả v1
-10:00:32  Browser nhận response mới, nhưng body vẫn là v1
+10:00:01  App cache stores v1, TTL = 5 minutes
+10:00:02  Origin emits HTTP 200 with Cache-Control: max-age=30
+10:00:10  Staff updates database to Product v2
+10:00:32  Browser HTTP TTL expires, sends new request
+10:00:32  App cache hasn't expired 5 minutes -> service still returns v1
+10:00:32  Browser receives a new response, yet body is still v1
 ```
 
-HTTP cache đã hết hạn đúng thời điểm, nhưng backend lại đọc cache ứng dụng cũ. Tương tự, đổi sang `Cache-Control: no-store` chỉ yêu cầu HTTP cache không lưu response theo chỉ dẫn; nó **không bảo backend phải đọc lại database**.
+The HTTP cache expired right on schedule, yet the backend read a stale application cache. Similarly, switching to `Cache-Control: no-store` only instructs HTTP caches not to store the response per the directive; it **does not tell the backend to reread the database**.
 
-Trường hợp ngược lại cũng xảy ra: ứng dụng đã invalidated Redis và trả v2, nhưng CDN còn một response v1 đang fresh nên các request từ người dùng chưa đến backend.
+The reverse happens too: the application invalidated Redis and returns v2, yet the CDN holds a fresh v1 response so user requests have not yet reached the backend.
 
-**Hệ quả:** thay đổi dữ liệu thường cần nhìn đồng thời invalidation ở **cache ứng dụng** và chiến lược freshness/purge/version URL ở **HTTP cache**. Các TTL nối tiếp nhau có thể khiến dữ liệu cũ tiếp tục được phục vụ ngay cả sau khi một tầng đã hết hạn. Không thể suy ra toàn hệ thống sẽ cập nhật chỉ từ một TTL riêng lẻ.
+**Consequence:** data changes usually require examining both **application-cache** invalidation and **HTTP cache** freshness/purge/URL versioning strategies together. Chained TTLs can keep serving stale data even after one layer expires. You cannot deduce when the entire system updates from any single TTL alone.
 
-## 5. Thiết kế khóa cache, biến thể response và dữ liệu riêng tư
+## 5. Designing Cache Keys, Response Variants, and Private Data
 
-Cùng URL chưa chắc có cùng nội dung. Nội dung có thể thay đổi theo:
+Same URL does not mean same content. Content can vary by:
 
-- `Accept-Language`: bản dịch tiếng Việt/tiếng Anh.
-- `Accept-Encoding`: biểu diễn nén gzip/br (đối với response được nén).
-- `Authorization` hoặc `Cookie`: dữ liệu thuộc người dùng/phiên.
-- Tham số URL, tenant, locale, currency, permission hoặc phiên bản quy tắc nghiệp vụ.
+- `Accept-Language`: Vietnamese/English translation.
+- `Accept-Encoding`: gzip/br compressed representations (for compressed responses).
+- `Authorization` or `Cookie`: user/session-owned data.
+- URL parameters, tenant, locale, currency, permissions, or business-rule version.
 
-### Ở HTTP cache: dùng Vary và quy tắc lưu đúng loại response
+### In HTTP Caches: Use Vary and Proper Storage Policies
 
-Nếu `GET /greeting` trả ngôn ngữ khác nhau dựa vào header:
+If `GET /greeting` returns different languages based on a header:
 
 ```http
 HTTP/1.1 200 OK
@@ -255,12 +255,12 @@ Content-Type: text/plain; charset=utf-8
 Cache-Control: public, max-age=60
 Vary: Accept-Language
 
-Xin chào
+Hello
 ```
 
-`Vary: Accept-Language` giúp HTTP cache chọn đúng biến thể theo header của request. Đây là **mô tả biến thể của HTTP response**. Nếu CDN có cấu hình cache key tùy biến, cần kiểm tra cấu hình có tôn trọng các chiều biến thể cần thiết hay không.
+`Vary: Accept-Language` helps HTTP caches pick the matching variant based on the request header. This is a **variant description for the HTTP response**. If a CDN uses custom cache keys, check whether that configuration honors the required variant dimensions.
 
-Với dữ liệu cá nhân hóa:
+For personalized data:
 
 ```http
 HTTP/1.1 200 OK
@@ -270,72 +270,72 @@ Cache-Control: no-store
 {"accountId":"u123","balance":125000}
 ```
 
-Không dùng `public` cho phản hồi chứa dữ liệu riêng tư chỉ vì endpoint là `GET`. `private` cho phép lưu ở private cache nhưng cấm shared cache; với dữ liệu nhạy cảm thường ưu tiên `no-store`. Header `Set-Cookie` hoặc request `Cookie` **không tự động** cấm mọi HTTP cache lưu response; cần đặt chính sách rõ ràng. Response của request mang `Authorization` có thêm các quy tắc riêng hạn chế shared cache theo HTTP, nhưng vẫn phải thiết kế cache cho nội dung bảo mật một cách chủ động.
+Do not use `public` for responses holding private data merely because the endpoint uses `GET`. `private` permits storage in private caches while forbidding shared caches; for sensitive data, `no-store` is typically preferred. `Set-Cookie` headers or request `Cookie` headers **do not automatically** forbid all HTTP caches from storing responses; explicit policies must be set. Responses to requests with `Authorization` carry additional HTTP rules restricting shared caches, yet caching for protected content must still be designed proactively.
 
-### Ở cache ứng dụng: khóa phải bao gồm ngữ cảnh thực sự
+### In Application Caches: Keys Must Include Real Context
 
-Nếu service tạo giá dựa vào cửa hàng, tiền tệ và phân hạng khách:
+If a service computes prices based on store, currency, and customer tier:
 
 ```text
-Sai:   product:42
-Đúng:  product:42:store-7:VND:tier-gold
+Wrong:   product:42
+Right:   product:42:store-7:VND:tier-gold
 ```
 
-Nếu object còn chứa dữ liệu tùy người dùng hoặc tenant, key có thể cần `userId`, `tenantId`, quyền truy cập hoặc phiên bản permission thích hợp; có trường hợp **không cache** an toàn hơn. Đừng lưu toàn bộ header `Authorization` hoặc token bí mật thành cache key/log khi không cần; ưu tiên khóa định danh đã xác thực, có phạm vi truy cập rõ ràng.
+If an object also contains user- or tenant-dependent data, the key may need `userId`, `tenantId`, permissions, or an appropriate permission version; in some cases **not caching** is safer. Never store full `Authorization` headers or secret tokens in cache keys/logs needlessly; prefer authenticated identifier keys with clear access scopes.
 
-`Vary: Accept-Language` **không tự đổi** khóa của cache Redis. Ngược lại, một khóa Redis có locale **không tự thêm** `Vary` vào HTTP response. Cả hai tầng phải xử lý đúng biến thể nếu đều lưu dữ liệu.
+`Vary: Accept-Language` **does not automatically alter** a Redis cache key. Conversely, a locale-scoped Redis key **does not automatically add** `Vary` to an HTTP response. Both layers must handle variants properly if both cache data.
 
-**Phân quyền phải được kiểm tra tại request phù hợp**, không được coi cache hit là bằng chứng người gọi còn quyền xem dữ liệu.
+**Authorization must be checked on the appropriate request**—never treat a cache hit as proof that the caller is still permitted to view the data.
 
-## 6. Làm mới, nhất quán và loại bỏ dữ liệu cũ
+## 6. Refreshing, Consistency, and Removing Stale Data
 
-Một thiết kế cache có thể chọn mức nhất quán tùy chức năng:
+A cache design can choose consistency guarantees per feature:
 
-| Loại dữ liệu | Chiến lược thường phù hợp | Vì sao |
+| Data Type | Typically Suitable Strategy | Why |
 |---|---|---|
-| CSS/JS có tên file hash, icon công khai | HTTP cache thời hạn dài; app cache thường không cần. | Nội dung không đổi ở cùng URL phiên bản. |
-| Danh mục sản phẩm công khai | HTTP cache ngắn/trung bình + app cache có TTL, có thể purge khi cập nhật. | Giảm tải đáng kể và chấp nhận stale ngắn. |
-| Cấu hình hiển thị ít đổi | App cache có version/invalidation; HTTP cache nếu response dùng chung. | Cần chính sách cập nhật rõ ràng khi phát hành. |
-| Hồ sơ người dùng, phiên đăng nhập | HTTP `private` hoặc `no-store` theo độ nhạy; app cache có key/TTL/phân quyền chặt. | Nguy cơ rò dữ liệu khi chia sẻ response hoặc key. |
-| Số dư, hạn mức, tồn kho để chốt đơn | Tính nhất quán ưu tiên cao; không tin dữ liệu cache cũ khi quyết định giao dịch. | Quyết định nghiệp vụ phải dựa nguồn dữ liệu đủ mới/kiểm soát concurrency. |
+| Content-hashed CSS/JS, public icons | Long-lived HTTP cache; app cache usually unnecessary. | Content is immutable at a given versioned URL. |
+| Public product catalog | Short/medium HTTP cache + TTL app cache, optional purge on edit. | Significantly cuts load while tolerating brief staleness. |
+| Infrequently changing display config | Versioned/invalidated app cache; HTTP cache if shared response. | Requires explicit update policy on release. |
+| User profiles, login sessions | HTTP `private` or `no-store` per sensitivity; app cache with strict keys/TTL/authorization. | Data leak risk if responses or keys are shared. |
+| Balances, limits, inventory at checkout | High consistency priority; never trust stale cached data for transaction decisions. | Business decisions must rely on sufficiently fresh data/concurrency controls. |
 
-Một lộ trình cập nhật dữ liệu điển hình:
+A typical data-update workflow:
 
-1. Ghi vào nguồn dữ liệu chính và hoàn tất giao dịch theo quy tắc nghiệp vụ.
-2. Xóa hoặc cập nhật key cache ứng dụng chịu ảnh hưởng; với nhiều instance cần cơ chế áp dụng nhất quán.
-3. Nếu HTTP response đã được lưu ở CDN/browser, chọn chiến lược phù hợp: TTL ngắn, purge CDN, đổi URL khi biểu diễn đổi, hoặc revalidation đúng.
-4. Kiểm tra người dùng ở các đường đi khác nhau có đọc dữ liệu mới không; ghi nhận độ trễ chấp nhận được.
+1. Write to the primary data source and complete the transaction per business rules.
+2. Delete or update affected application cache keys; across multiple instances, use a consistent propagation mechanism.
+3. If HTTP responses were cached at CDNs/browsers, apply an appropriate strategy: short TTL, CDN purge, changing URLs when representations change, or proper revalidation.
+4. Verify users across different paths read the new data; document acceptable lag.
 
-Tùy yêu cầu, bước 2 có thể cần transactional event/outbox hoặc cơ chế đồng bộ khác để tránh “database đã ghi nhưng invalidation thất bại”. Cũng phải xử lý tình huống hai request song song: request cũ đang tải v1 rồi cache v1 lại sau khi request cập nhật đã xóa key. Versioned key, đồng bộ theo key hoặc logic freshness có thể cần thiết.
+Depending on requirements, step 2 may need transactional events/outbox or synchronization to prevent "database committed yet invalidation failed." Concurrent requests must also be handled: an older request loading v1 and caching v1 back after an update deleted the key. Versioned keys, per-key locking, or freshness checks may be necessary.
 
-### Những tình huống vận hành đặc trưng
+### Characteristic Operational Scenarios
 
-**Cache stampede:** Một key hết TTL, hàng trăm request cùng miss và đồng loạt đọc DB. Giải pháp có thể là single-flight/loading lock theo key, refresh sớm, TTL có jitter, hoặc phục vụ bản stale có kiểm soát theo yêu cầu nghiệp vụ.
+**Cache stampede:** A key expires, and hundreds of requests miss simultaneously and hit the DB together. Solutions include single-flight/loading locks per key, proactive early refresh, jittered TTLs, or controlled stale serving per business rules.
 
-**Cache penetration:** Nhiều request tìm ID không tồn tại khiến tất cả đi thẳng tới DB. Nếu cache kết quả “không có”, cần TTL ngắn và chú ý các trường hợp tài nguyên sẽ được tạo sau đó.
+**Cache penetration:** Many requests look up non-existent IDs, all falling straight through to the DB. If caching "not found" results, use a short TTL and account for cases where the resource will be created soon afterward.
 
-**Eviction khác expiration:** App cache có thể xóa key trước TTL vì hết bộ nhớ/LRU. HTTP cache cũng có thể bỏ bản lưu bất kỳ lúc nào do giới hạn tài nguyên. Vì thế cache hit không được bảo đảm chỉ dựa vào TTL.
+**Eviction differs from expiration:** An application cache can evict keys before TTL due to memory/LRU limits. An HTTP cache can also drop stored entries anytime due to resource limits. Therefore, cache hits are never guaranteed purely by TTL.
 
-**Hỏng cache backend:** Redis ngừng hoạt động không nhất thiết khiến HTTP response lỗi nếu ứng dụng có đường fallback được kiểm soát. Nhưng fallback đồng loạt có thể làm DB quá tải; cần timeout, giới hạn tải và metrics.
+**Backend cache outage:** Redis going down does not have to make HTTP responses fail if the application has a controlled fallback path. However, simultaneous fallback can overload the DB; timeouts, load shedding, and metrics are required.
 
-**Không có một “purge mọi nơi” mặc định:** Xóa Redis không xóa HTTP cache của người dùng; purge CDN không xóa chắc chắn bản đang fresh trong private browser cache; gửi `no-store` ở bản response mới không thu hồi ngay mọi bản cũ đã được cache trước đó.
+**No default "purge everywhere":** Clearing Redis does not clear users' HTTP caches; a CDN purge does not reliably clear fresh copies inside private browser caches; returning `no-store` on new responses does not immediately revoke previously cached copies.
 
-## 7. Ví dụ hoàn chỉnh: chọn chiến lược cho một endpoint
+## 7. Complete Example: Choosing a Strategy for an Endpoint
 
-Giả sử `GET /api/catalog/items/42` trả thông tin sản phẩm dùng chung, cập nhật vài lần mỗi giờ.
+Suppose `GET /api/catalog/items/42` returns shared product info updated a few times per hour.
 
-**Yêu cầu chức năng:** người dùng chấp nhận chậm thấy thay đổi khoảng một phút; backend có nhiều instance; trang sản phẩm được truy cập thường xuyên.
+**Functional requirements:** users tolerate ~1 minute lag on changes; backend runs multiple instances; product page receives heavy traffic.
 
-Một thiết kế minh họa:
+An illustrative design:
 
-- **Cache ứng dụng:** Redis với key `catalog:item:42:vi:VND`, TTL 2 phút, invalidation khi người quản trị cập nhật; nếu cần, tạo version key để tránh ghi đè cũ.
-- **HTTP cache CDN:** `Cache-Control: public, max-age=20, s-maxage=60`; thời hạn shared cache 60 giây, browser 20 giây. Đặt `Vary` cho header thật sự làm đổi biểu diễn (nếu locale lấy từ URL thì không nhất thiết dùng `Vary: Accept-Language`).
-- **HTTP validator:** `ETag` tương ứng version biểu diễn; nếu server kiểm tra version qua dữ liệu stale ở Redis thì cần sửa quy trình invalidation trước khi tin rằng `304` xác nhận dữ liệu đúng.
-- **Khi cập nhật quan trọng:** invalidated Redis và purge CDN theo URL/cache key nếu cần thấy thay đổi nhanh hơn thời hạn caching. Browser vẫn có thể giữ bản fresh đến hết TTL, trừ khi URL/version thay đổi hoặc có cơ chế buộc xác thực lại phù hợp.
+- **Application cache:** Redis with key `catalog:item:42:vi:VND`, 2-minute TTL, invalidated when admins edit; if needed, add versioned keys to avoid stale overwrites.
+- **CDN HTTP cache:** `Cache-Control: public, max-age=20, s-maxage=60`; 60-second shared lifetime, 20-second browser lifetime. Include `Vary` for headers that actually alter representations (if locale comes from the URL, `Vary: Accept-Language` is unnecessary).
+- **HTTP validator:** `ETag` matching representation version; if the server checks versions using stale Redis data, fix the invalidation flow before trusting `304` to confirm fresh data.
+- **On critical updates:** invalidate Redis and purge CDN by URL/cache key if edits must appear faster than caching lifetimes. Browsers can still keep fresh copies until TTL expires, unless the URL/version changes or an appropriate revalidation mechanism forces a check.
 
-Không nên hiểu các TTL 2 phút/60 giây/20 giây như **cam kết** dữ liệu cuối cùng sẽ mới trong đúng 2 phút: có thể có chuỗi nạp lại response cũ ở các thời điểm khác nhau. Muốn có SLA độ mới, phải mô hình hóa toàn chuỗi và kiểm tra tình huống cập nhật đúng ranh giới TTL.
+Do not read 2-minute/60-second/20-second TTLs as a **guarantee** that final data will be fresh within exactly 2 minutes: chained reloads of stale responses can align unfavorably at different times. To establish a freshness SLA, model the entire chain and test updates occurring right at TTL boundaries.
 
-Với endpoint `GET /api/me` trả thông tin cá nhân, thiết kế sẽ khác:
+For endpoint `GET /api/me` returning personal details, the design differs:
 
 ```http
 GET /api/me HTTP/1.1
@@ -351,62 +351,62 @@ Cache-Control: no-store
 {"id":"u123","displayName":"An"}
 ```
 
-Server có thể dùng app cache có key ràng buộc **đúng người dùng/tenant** để giảm số lần đọc DB, nhưng không được lấy response này làm bản cache công khai theo URL. Quyết định dùng app cache vẫn phải tôn trọng logout, thay đổi quyền và yêu cầu tính mới.
+The server may use an application cache keyed strictly **per user/tenant** to cut DB reads, yet must never turn this response into a shared URL-keyed public cache entry. Application cache usage must also respect logout, permission changes, and freshness requirements.
 
-## 8. Debug: xác định cache nào đang trả dữ liệu cũ
+## 8. Debugging: Identifying Which Cache Serves Stale Data
 
-Khi ai đó nói “đã đổi database nhưng API vẫn trả cũ”, hãy kiểm tra từ **ngoài vào trong**, theo dấu request thực tế.
+When someone says "I updated the database yet the API still returns old data," inspect from **outside in**, tracing an actual request.
 
-| Quan sát | Gợi ý tầng cache | Cách xác minh |
+| Observation | Likely Cache Layer | How to Verify |
 |---|---|---|
-| Reload trang không tạo request mạng cho URL đó. | Browser HTTP cache hoặc cơ chế phía client như service worker. | DevTools → Network, cột Size/Transfer và source; kiểm tra service worker nếu có. |
-| Có request mạng nhưng không có log request ở origin; `Age` tăng hoặc CDN báo HIT. | CDN/shared HTTP cache. | Đọc `Age`, `Cache-Status` nếu có, header CDN như `X-Cache` (không chuẩn hóa chung), log CDN/origin. |
-| Origin nhận request nhưng log cho thấy không gọi repository/database. | Cache ứng dụng hit. | Log/trace `appCacheHit`, Redis hit/miss, số truy vấn DB. |
-| Origin trả `304`, client tiếp tục hiển thị bản cũ. | HTTP revalidation; có thể origin đánh giá validator từ dữ liệu stale. | So sánh `If-None-Match`, `ETag` và version trong DB/app cache. |
-| Bỏ cache browser mà vẫn cũ. | CDN hoặc cache ứng dụng vẫn có thể hit. | Kiểm tra lần lượt CDN và service; “Disable cache” trong DevTools chủ yếu tác động cache phía browser. |
-| Request cùng URL nhưng người dùng/ngôn ngữ khác nhận dữ liệu sai. | Cache key hoặc `Vary` thiếu chiều biến thể; phân quyền cache sai. | So response headers, request headers, app cache key và cấu hình CDN. |
+| Page reload generates no network request for that URL. | Browser HTTP cache or client-side mechanism like service worker. | DevTools → Network, Size/Transfer column and source; check service worker if present. |
+| Network request occurs yet origin has no logs; `Age` increases or CDN reports HIT. | CDN/shared HTTP cache. | Read `Age`, `Cache-Status` if present, CDN headers like `X-Cache` (non-standard), CDN/origin logs. |
+| Origin receives request yet logs show no repository/DB call. | Application cache hit. | Logs/traces `appCacheHit`, Redis hits/misses, DB query count. |
+| Origin returns `304`, client keeps showing old version. | HTTP revalidation; origin may be evaluating validator from stale data. | Compare `If-None-Match`, `ETag`, and versions in DB/app cache. |
+| Disabling browser cache still gives stale data. | CDN or application cache may still be hitting. | Inspect CDN and service one by one; "Disable cache" in DevTools mainly affects browser-side caching. |
+| Requests to same URL return wrong data to different users/languages. | Cache key or `Vary` missing a variant dimension; flawed cache scoping. | Compare response headers, request headers, app cache keys, and CDN config. |
 
-### Dùng curl đúng mục đích
+### Using curl Properly
 
 ```bash
-# Xem response headers và status.
+# View response headers and status.
 curl -i https://shop.example.com/api/catalog/items/42
 
-# Yêu cầu HTTP caches xác thực lại trước khi dùng bản đã lưu.
+# Ask HTTP caches to revalidate before using stored copies.
 curl -i -H 'Cache-Control: no-cache' \
   https://shop.example.com/api/catalog/items/42
 
-# Gửi validator để kiểm tra cơ chế 304.
+# Send a validator to check 304 behavior.
 curl -i -H 'If-None-Match: "product-42-v7"' \
   https://shop.example.com/api/catalog/items/42
 ```
 
-`curl` thông thường **không có browser HTTP cache tự động** giữa các lệnh trên. Nếu cùng response xuất hiện nhiều lần, hãy điều tra CDN và ứng dụng thay vì kết luận đó là browser cache. Header `Cache-Control: no-cache` trong request có thể buộc HTTP cache xác thực lại, **không** bắt Java service xóa Redis. `304` chỉ cho biết biểu diễn được xem là chưa đổi theo validator được kiểm tra; chưa chứng minh database không đổi.
+Standard `curl` **does not run an automatic browser HTTP cache** between those commands. If identical responses keep appearing, investigate the CDN and application rather than blaming browser cache. A request `Cache-Control: no-cache` header can force HTTP caches to revalidate, **not** force a Java service to flush Redis. `304` only means the representation is deemed unchanged under the checked validator; it does not prove the database itself did not change.
 
-Khi gỡ lỗi trên hệ thống thật, nên thêm trace ID và đo ít nhất:
+When debugging production systems, add trace IDs and measure at minimum:
 
-- Tỷ lệ hit/miss và số lần revalidation ở CDN (nếu có), cùng `Age`/cache status.
-- Tỷ lệ hit/miss ở Redis hoặc local cache, độ trễ truy vấn DB và tần suất invalidation.
-- Version/timestamp dữ liệu nguồn so với version trong app cache và HTTP validator.
-- Sự khác nhau giữa request có/cùng `Cookie`, `Authorization`, `Accept-Language` hoặc URL query, khi những chiều này ảnh hưởng response.
+- CDN hit/miss ratios and revalidation counts (if used), along with `Age`/cache status.
+- Hit/miss ratios in Redis or local caches, DB query latency, and invalidation frequency.
+- Source data version/timestamp versus app cache version and HTTP validator.
+- Differences across requests with differing/matching `Cookie`, `Authorization`, `Accept-Language`, or URL queries when those dimensions affect responses.
 
-## 9. Cách chọn lớp cache phù hợp
+## 9. How to Choose the Right Caching Layer
 
-Không phải mọi dữ liệu đều nên đặt ở tất cả các tầng. Chọn dựa trên **chi phí tính toán**, **tần suất thay đổi**, **mức độ dùng chung**, **yêu cầu riêng tư** và **độ trễ dữ liệu cũ chấp nhận được**.
+Not all data belongs at every layer. Choose based on **computation cost**, **change frequency**, **sharing scope**, **privacy requirements**, and **acceptable staleness lag**.
 
-- Dùng **HTTP cache** khi nhiều request có thể nhận lại cùng một response và việc giảm lưu lượng mạng/tải origin có giá trị: asset tĩnh, nội dung công khai, tài nguyên có URL/version ổn định.
-- Dùng **cache ứng dụng** khi request vẫn cần được xử lý nhưng một thao tác backend đắt đỏ có thể tái sử dụng: query tổng hợp, dữ liệu tham chiếu, kết quả tính toán, gọi dịch vụ phụ thuộc.
-- Dùng **cả hai** cho tài nguyên công khai, truy cập dày đặc và có chính sách invalidation rõ ràng; xác định đúng dữ liệu biến thể và đo stale ở toàn chuỗi.
-- Cân nhắc **không cache** hoặc TTL rất ngắn với giao dịch cần dữ liệu tức thời, dữ liệu cực kỳ nhạy cảm hoặc kết quả phụ thuộc phức tạp vào quyền truy cập.
+- Use **HTTP caching** when many requests can receive the exact same response and cutting network bandwidth/origin load is valuable: static assets, public content, resources with stable URLs/versions.
+- Use **application caching** when requests still need processing yet an expensive backend step can be reused: aggregate queries, reference data, computed results, downstream service calls.
+- Use **both** for heavily accessed public resources with clear invalidation policies; identify variant dimensions accurately and measure staleness end-to-end.
+- Consider **no caching** or very short TTLs for transactions requiring real-time accuracy, highly sensitive data, or outputs with complex permission dependencies.
 
-### Bài tự kiểm tra
+### Self-Check Exercises
 
-**Tình huống 1.** `GET /me` có `Cache-Control: no-store` nhưng sau khi đổi tên, response vẫn hiện tên cũ. Server log xác nhận request mới đã vào controller, Redis đang giữ đối tượng user từ 10 phút trước. **Vì sao?** Vì `no-store` tác động HTTP cache, còn service vẫn hit Redis; cần cập nhật hoặc invalidated cache người dùng và kiểm tra đường đọc.
+**Scenario 1.** `GET /me` carries `Cache-Control: no-store`, yet after changing a user's name, the response still shows the old name. Server logs confirm the new request entered the controller, while Redis holds a user object from 10 minutes ago. **Why?** Because `no-store` governs HTTP caches while the service still hits Redis; update or invalidate the user cache and inspect the read path.
 
-**Tình huống 2.** Redis đã xóa `product:42`, nhưng thay đổi giá chưa hiện trên trang. Network cho thấy `Age: 40` và CDN còn `s-maxage=120`. **Vì sao?** Response có thể đang được CDN trả trong thời gian freshness; request chưa tới service nên việc xóa Redis chưa có tác dụng ở đường đi hiện tại.
+**Scenario 2.** Redis deleted `product:42`, yet the price change has not appeared on the page. Network tab shows `Age: 40` and CDN still has `s-maxage=120`. **Why?** The response may still be served by the CDN during its freshness window; requests have not reached the service yet, so deleting Redis has no effect on the current request path.
 
-**Tình huống 3.** API trả tên sản phẩm theo `Accept-Language`. HTTP response có `Vary: Accept-Language` nhưng app cache chỉ dùng key `product:42`. Người dùng đổi từ tiếng Việt sang tiếng Anh và vẫn nhận tiếng Việt. **Sửa ở đâu?** Bổ sung locale vào app cache key và bảo đảm server thực sự tạo nội dung phù hợp. `Vary` chỉ giúp HTTP cache lựa chọn response, không sửa object đã cache bên trong ứng dụng.
+**Scenario 3.** An API returns product names per `Accept-Language`. The HTTP response includes `Vary: Accept-Language`, yet the application cache uses key `product:42`. A user switches from Vietnamese to English and still gets Vietnamese. **Where to fix?** Include locale in the application cache key and ensure the server actually generates the appropriate content. `Vary` only helps HTTP caches select responses; it does not repair cached objects inside the application.
 
-**Tình huống 4.** Một CDN trả response riêng của tài khoản A cho B vì cache theo URL `/account`. **Sửa ở đâu?** Không chỉ thay Redis key; phải cấm shared HTTP cache lưu response cá nhân hóa (thường `private` hoặc `no-store`), rà soát cấu hình CDN và loại bỏ những bản response đã lưu không đúng.
+**Scenario 4.** A CDN returns account A's private response to B because it caches by URL `/account`. **Where to fix?** Do not merely change a Redis key; forbid shared HTTP caches from storing personalized responses (typically `private` or `no-store`), review CDN configuration, and purge improperly cached responses.
 
-Khi phân tích bất kỳ lỗi cache nào trên hành trình HTTP request–response, hãy xác định **request dừng ở đâu**, **thứ gì được cache**, **khóa nào phân biệt dữ liệu**, **ai quyết định freshness**, và **sự kiện nào làm nội dung cũ hết hiệu lực**. Chỉ khi trả lời riêng cho HTTP cache và app cache mới có thể thiết kế tăng tốc đúng mà không đánh đổi sai tính chính xác hoặc quyền riêng tư.
+When analyzing any caching bug along the HTTP request–response journey, determine **where the request stopped**, **what was cached**, **which key distinguishes the data**, **who decides freshness**, and **which event invalidates stale content**. Only by answering separately for HTTP caching and application caching can you speed up systems cleanly without compromising correctness or user privacy.

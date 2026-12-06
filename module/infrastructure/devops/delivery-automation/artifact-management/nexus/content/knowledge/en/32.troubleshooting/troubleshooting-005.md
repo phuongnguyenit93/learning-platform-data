@@ -1,314 +1,314 @@
-# Xử lý artifact đã có ở upstream nhưng còn bị negative cache
+# Handling Artifacts Present Upstream but Still Blocked by Negative Cache
 
-Một lỗi thường gặp khi vận hành Sonatype Nexus Repository là artifact đã được publish thành công lên kho upstream nhưng các build vẫn nhận `404 Not Found` khi tải qua proxy repository của Nexus. Lỗi có thể kéo dài dù người vận hành mở URL upstream và nhìn thấy file đã tồn tại. Một nguyên nhân cần kiểm tra sớm là **negative cache**: Nexus đã ghi nhớ kết quả “không tìm thấy” từ lần request trước và tiếp tục trả kết quả đó trong thời gian được cấu hình.
+A common issue when operating Sonatype Nexus Repository is that an artifact has been successfully published to an upstream repository, yet builds still receive `404 Not Found` when downloading through a Nexus proxy repository. The failure can persist even after an operator opens the upstream URL and sees that the file exists. An early cause to investigate is the **negative cache**: Nexus remembered the "not found" result from an earlier request and continues returning it for the configured duration.
 
-Tình huống này thường xuất hiện khi pipeline publish artifact rồi lập tức chạy build hoặc deploy ở pipeline khác; khi một version mới vừa được phát hành; hoặc khi upstream là một Nexus khác, registry riêng hay dịch vụ có CDN cần thời gian đồng bộ. Nếu không hiểu cơ chế cache, nhóm có thể retry liên tục, xóa cache diện rộng hoặc thay đổi repository URL trong lúc sự cố, làm tăng tải và khiến việc tìm nguyên nhân khó hơn.
+This situation often arises when a pipeline publishes an artifact and immediately triggers a build or deploy in another pipeline; when a new version has just been released; or when the upstream is another Nexus instance, a private registry, or a CDN-backed service that takes time to propagate. Without understanding caching mechanics, teams may retry aggressively, purge caches broadly, or change repository URLs during an incident—increasing load and making root cause analysis harder.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao proxy repository vẫn trả 404 sau khi artifact đã xuất hiện ở upstream.
-- Phân biệt negative cache với cache component, cache metadata, group cache và cache phía client.
-- Kiểm tra đúng request path, upstream response, cấu hình proxy và log của Nexus.
-- Chủ động invalidate cache đúng repository và xác minh kết quả sau khi xử lý.
-- Điều chỉnh TTL và thứ tự pipeline để giảm tái diễn mà không tạo tải không cần thiết lên upstream.
+- Explain why a proxy repository continues returning 404 after an artifact appears upstream.
+- Distinguish negative cache from component cache, metadata cache, group cache, and client-side caches.
+- Inspect the exact request path, upstream response, proxy configuration, and Nexus logs.
+- Proactively invalidate cache on the right repository and verify results after remediation.
+- Tune TTLs and pipeline ordering to reduce recurrence without creating unnecessary upstream load.
 
-## 1. Negative cache hoạt động như thế nào?
+## 1. How Does Negative Cache Work?
 
-Proxy repository của Nexus lưu nội dung lấy từ remote repository. Khi client yêu cầu một artifact chưa có trong cache, Nexus gửi request đến upstream. Nếu upstream trả về `404 Not Found`, Nexus có thể lưu kết quả không tìm thấy vào negative cache. Những request tiếp theo cho nội dung đó có thể nhận lại 404 từ Nexus mà không cần gửi request mới lên upstream cho đến khi mục cache hết hạn hoặc được invalidate.
+A Nexus proxy repository caches content fetched from a remote repository. When a client requests an artifact not yet in the cache, Nexus sends the request upstream. If upstream returns `404 Not Found`, Nexus can store that not-found outcome in its negative cache. Subsequent requests for that item may receive 404 directly from Nexus without sending a new request upstream until the cache entry expires or is invalidated.
 
-Trong cấu hình proxy repository, phần **Negative Cache** có hai trường quan trọng:
+In proxy repository configuration, the **Negative Cache** section has two key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Not Found Cache Enabled | Bật hoặc tắt việc lưu kết quả không tìm thấy từ remote repository |
-| Not Found Cache TTL | Thời gian, tính bằng phút, Nexus giữ kết quả không tìm thấy trước khi thử request lại upstream |
+| Not Found Cache Enabled | Enables or disables caching not-found results from the remote repository |
+| Not Found Cache TTL | Time, in minutes, that Nexus retains a not-found result before retrying upstream |
 
-Theo tài liệu Sonatype, giá trị mặc định của Not Found Cache TTL là **1440 phút (24 giờ)**. Ví dụ, lúc 09:00 Nexus request `com/example/payments/2.4.0/payments-2.4.0.pom` nhưng upstream chưa có file và trả 404. Nếu negative cache đang bật với TTL mặc định, artifact được publish lên upstream lúc 09:05 vẫn có thể tiếp tục bị proxy trả 404 cho đến khi cache hết hạn hoặc được xóa bằng thao tác invalidate cache.
+Per Sonatype documentation, the default Not Found Cache TTL is **1440 minutes (24 hours)**. For example, at 09:00 Nexus requests `com/example/payments/2.4.0/payments-2.4.0.pom`, upstream does not yet have the file, and returns 404. With negative cache enabled at the default TTL, publishing the artifact upstream at 09:05 will still result in the proxy returning 404 until the cache expires or is cleared via invalidate cache.
 
 ```mermaid
 sequenceDiagram
-  participant CI as Pipeline publish
+  participant CI as Publish pipeline
   participant U as Upstream repository
   participant N as Nexus proxy
-  participant B as Pipeline build
+  participant B as Build pipeline
   B->>N: GET artifact version 2.4.0
-  N->>U: GET cùng đường dẫn
+  N->>U: GET same path
   U-->>N: 404 Not Found
-  N->>N: Lưu kết quả vào negative cache
+  N->>N: Store entry in negative cache
   N-->>B: 404 Not Found
   CI->>U: Publish artifact 2.4.0
-  U-->>CI: Publish thành công
-  B->>N: GET artifact 2.4.0 lần nữa
-  N-->>B: 404 từ negative cache
-  Note over N,U: Chưa hết TTL và chưa invalidate cache
+  U-->>CI: Publish succeeded
+  B->>N: GET artifact 2.4.0 again
+  N-->>B: 404 from negative cache
+  Note over N,U: TTL not expired and cache not invalidated
 ```
 
-Negative cache là một cơ chế bảo vệ upstream. Nếu một package không tồn tại mà hàng trăm build liên tục yêu cầu cùng một URL, Nexus không cần gửi hàng trăm request 404 lên remote. Điều này giảm outbound traffic, giảm độ trễ của các request lặp và hạn chế nguy cơ upstream rate limit hoặc chặn Nexus. Mặt trái là một artifact mới xuất hiện có thể chưa được nhìn thấy ngay.
+Negative cache protects the upstream. If a package does not exist and hundreds of builds repeatedly request the same URL, Nexus avoids sending hundreds of 404 requests to the remote. This reduces outbound traffic, lowers latency on repeated requests, and reduces the risk of upstream rate limiting or blocking Nexus. The trade-off is that newly published artifacts may not become visible immediately.
 
-Negative cache được cấu hình trên proxy repository. Hãy xác định repository proxy thực sự trả lời request; nếu client truy cập một group repository, request có thể đi qua một thành viên proxy và group còn có cache metadata riêng. Vì vậy, invalidate sai repository có thể không xử lý được lớp cache đang giữ kết quả cũ.
+Negative cache is configured per proxy repository. Identify which proxy repository actually serves the request; if clients access a group repository, the request may traverse a proxy member, and the group also maintains its own metadata cache. Therefore, invalidating the wrong repository may fail to clear the cache layer holding the stale result.
 
-## 2. Phân biệt các loại cache trước khi xử lý
+## 2. Distinguish Cache Types Before Taking Action
 
-Không phải mọi lỗi “version mới chưa xuất hiện” đều do negative cache. Nexus có nhiều lớp cache với mục đích và cách làm mới khác nhau.
+Not every "new version missing" symptom is caused by negative cache. Nexus has several cache layers with different purposes and refresh mechanisms.
 
-| Loại cache | Nội dung được lưu | Dấu hiệu thường gặp | Cách kiểm tra hoặc làm mới |
+| Cache Type | Cached Content | Typical Symptoms | How to Check or Refresh |
 |---|---|---|---|
-| Negative cache | Kết quả upstream trả về không tìm thấy, thường là 404 cho một request cụ thể | Artifact vừa publish nhưng cùng đường dẫn proxy vẫn trả 404 | Kiểm tra Not Found Cache Enabled/TTL; invalidate cache của proxy repository liên quan |
-| Component cache | Artifact đã được tải và lưu tại blob store | File đã tải trước đó vẫn được phục vụ theo cache age; nội dung mới ở upstream chưa được nhận biết ngay | Kiểm tra Maximum Component Age và thao tác Invalidate Cache nếu cần kiểm tra lại upstream |
-| Metadata cache | Metadata liệt kê version, snapshot, package index hoặc tag | Artifact file có thể tồn tại nhưng version mới không xuất hiện trong danh sách | Kiểm tra Maximum Metadata Age, metadata của định dạng và cache của group repository |
-| Group repository cache | Kết quả tổng hợp hoặc metadata khi client truy cập group | Truy cập trực tiếp proxy thấy dữ liệu mới nhưng group vẫn trả dữ liệu cũ | Kiểm tra thành viên, thứ tự, routing rule và invalidate cache của group khi phù hợp |
-| Cache phía client hoặc trung gian | Metadata hoặc response do Maven, npm, Docker client, reverse proxy hay CDN giữ | Kết quả khác nhau giữa máy cá nhân, build agent hoặc truy cập trực tiếp Nexus | So sánh request URL và response header từ nhiều điểm; thử trên build agent sạch hoặc bypass lớp trung gian có kiểm soát |
+| Negative cache | Upstream not-found responses, typically 404 for a specific request | Artifact was just published, yet the same path via proxy still returns 404 | Check Not Found Cache Enabled/TTL; invalidate cache on the relevant proxy repository |
+| Component cache | Artifacts already downloaded and stored in the blob store | Previously downloaded files continue being served per cache age; updated upstream content is not immediately noticed | Check Maximum Component Age and run Invalidate Cache if upstream revalidation is needed |
+| Metadata cache | Metadata listing versions, snapshots, package indexes, or tags | Artifact file may exist, yet the new version does not appear in listings | Check Maximum Metadata Age, format metadata, and group repository cache |
+| Group repository cache | Aggregated results or metadata when clients access a group | Direct proxy access shows new data, while the group still returns stale data | Check members, member order, routing rules, and invalidate the group cache when appropriate |
+| Client or intermediary cache | Metadata or responses held by Maven, npm, Docker clients, reverse proxies, or CDNs | Results differ between developer laptops, build agents, or direct Nexus access | Compare request URLs and response headers from multiple vantage points; test on a clean build agent or bypass intermediaries in a controlled manner |
 
-**Maximum Component Age** và **Maximum Metadata Age** không phải Not Found Cache TTL. Maximum Component Age kiểm soát khoảng thời gian Nexus có thể dùng component đã cache trước khi kiểm tra lại remote. Maximum Metadata Age kiểm soát thời gian sử dụng metadata đã cache trước khi tải metadata mới. Negative cache kiểm soát thời gian lưu kết quả không tìm thấy. Điều chỉnh một trường không nhất thiết xóa hoặc làm mới các trường còn lại.
+**Maximum Component Age** and **Maximum Metadata Age** are not Not Found Cache TTL. Maximum Component Age controls how long Nexus may use a cached component before rechecking remote. Maximum Metadata Age controls how long cached metadata is used before fetching fresh metadata. Negative cache controls how long not-found results are kept. Adjusting one setting does not necessarily clear or refresh the others.
 
-Một dấu hiệu phân biệt hữu ích là: nếu request trực tiếp đến đường dẫn artifact qua proxy trả 404, hãy điều tra negative cache và upstream response; nếu request file cụ thể trả 200 nhưng danh sách version hoặc metadata vẫn thiếu version mới, hãy điều tra metadata age và group cache. Đừng tăng hoặc giảm tất cả TTL cùng lúc vì sẽ khó xác định thay đổi nào giải quyết vấn đề.
+A helpful diagnostic distinction: if a direct request to the artifact file path through the proxy returns 404, investigate negative cache and the upstream response; if the specific file returns 200 yet the version list or metadata lacks the new version, investigate metadata age and group cache. Do not adjust all TTLs simultaneously, as that makes it difficult to determine which change resolved the issue.
 
-## 3. Quy trình chẩn đoán theo đúng request
+## 3. Request-Exact Diagnostic Workflow
 
-Hãy dùng cùng một artifact path ở cả upstream và Nexus. “Artifact đã có” cần được xác nhận bằng đúng file mà client đang yêu cầu, không chỉ bằng việc nhìn thấy tên component trong giao diện hoặc tìm thấy một file có tên gần giống.
+Use the exact same artifact path against both upstream and Nexus. "Artifact exists" must be verified against the exact file requested by the client, not merely by seeing a component name in the UI or finding a similarly named file.
 
-### 3.1. Xác nhận tọa độ và URL mà client thực sự yêu cầu
+### 3.1. Confirm Coordinates and URL Actually Requested by the Client
 
-Ghi lại:
+Record:
 
-- Format repository: Maven, npm, Docker hay định dạng khác.
-- Tên proxy repository và group repository mà client đang truy cập.
-- Tọa độ hoặc định danh artifact: groupId/artifactId/version, tên package và version, hoặc image name/tag/digest.
-- Đường dẫn đầy đủ, HTTP method, thời điểm request, mã phản hồi và request ID nếu có.
-- Pipeline/job nào publish artifact, publish vào repository nào và thời điểm upstream xác nhận thành công.
+- Repository format: Maven, npm, Docker, or another format.
+- Proxy repository name and group repository accessed by the client.
+- Artifact coordinates or identifiers: groupId/artifactId/version, package name and version, or image name/tag/digest.
+- Full path, HTTP method, request timestamp, response code, and request ID if available.
+- Which pipeline/job published the artifact, to which repository, and when upstream confirmed success.
 
-Với Maven, phân biệt file POM, JAR và `maven-metadata.xml`. Ví dụ một version có thể có POM nhưng thiếu JAR, hoặc file JAR tồn tại trong hosted repository nhưng metadata version list chưa được cập nhật. Đường dẫn component Maven thường phản ánh groupId bằng các thư mục, tiếp theo là artifactId, version và tên file có version.
+For Maven, distinguish POM files, JAR files, and `maven-metadata.xml`. For instance, a version might have a POM while missing its JAR, or the JAR exists in a hosted repository while the metadata version list has not updated. Maven component paths typically mirror groupId as directories, followed by artifactId, version, and versioned filenames.
 
-Với npm, dùng log verbose để xác định client đang lấy packument (metadata package) hay tarball `.tgz`. Package có scope còn có cách biểu diễn tên scope trong URL; hãy lấy đúng URL mà npm thực sự gửi thay vì tự dựng từ tên package. Metadata có thể đã được cache riêng trong khi tarball đã có hoặc ngược lại.
+For npm, use verbose logging to see whether the client is fetching packument (package metadata) or a `.tgz` tarball. Scoped packages also encode scope names in URLs; capture the exact URL npm sends rather than constructing it manually from the package name. Metadata may be cached separately while the tarball exists, or vice versa.
 
-Với Docker, phân biệt request manifest/tag với request blob/layer. Kiểm tra đầy đủ image name, registry, repository path, tag hoặc digest và cơ chế path/port mapping qua reverse proxy. Manifest tồn tại không chứng minh mọi layer đã sẵn sàng; một 404 ở blob path cần được điều tra theo digest cụ thể.
+For Docker, distinguish manifest/tag requests from blob/layer requests. Verify full image name, registry, repository path, tag or digest, and reverse proxy path/port mapping. An existing manifest does not prove every layer is ready; a 404 on a blob path must be investigated by its specific digest.
 
-### 3.2. So sánh response từ upstream và Nexus
+### 3.2. Compare Upstream and Nexus Responses
 
-Từ máy có thể truy cập cả hai endpoint, gửi request GET đến đúng URL upstream và đúng URL proxy. Dùng GET để kiểm tra chính xác đường tải; một số remote xử lý HEAD khác GET. Ví dụ kiểm tra HTTP response mà không in nội dung artifact:
+From a host that can reach both endpoints, send a GET request to the exact upstream URL and the exact proxy URL. Use GET to exercise the exact download path; some remotes handle HEAD differently from GET. Example HTTP check without printing artifact contents:
 
 ```bash
-# Kiểm tra URL upstream bằng GET, chỉ lưu header và bỏ body
+# Check upstream URL with GET, outputting headers only and discarding body
 curl -sS -D - -o /dev/null \
   "https://repo.example.net/path/to/component-2.4.0.pom"
 
-# Kiểm tra cùng đường dẫn qua Nexus proxy
+# Check the same path through the Nexus proxy
 curl -sS -D - -o /dev/null \
   "https://nexus.example.net/repository/maven-proxy/path/to/component-2.4.0.pom"
 ```
 
-Thay URL ví dụ bằng đường dẫn chính xác đã quan sát từ client. Nếu upstream yêu cầu xác thực, thực hiện kiểm tra bằng tài khoản hoặc token có quyền đọc đúng repository và bảo vệ thông tin xác thực khỏi shell history, log CI và output chia sẻ. Một lần kiểm tra từ laptop không đủ để kết luận Nexus có thể truy cập upstream: Nexus có thể chạy trong subnet khác, dùng outbound HTTP proxy khác, DNS khác hoặc bộ credential khác.
+Replace the example URLs with the exact path observed from the client. If upstream requires authentication, run the check using an account or token with read access to that repository and protect credentials from shell history, CI logs, and shared output. A single test from a laptop is not enough to prove Nexus can reach upstream: Nexus may run in a different subnet, use a different outbound HTTP proxy, different DNS, or a different credential set.
 
-Đọc kết quả theo các trường hợp:
+Interpret the results by case:
 
-| Upstream | Nexus proxy | Hướng điều tra |
+| Upstream | Nexus Proxy | Investigation Path |
 |---|---|---|
-| `200` | `404` | Kiểm tra negative cache, request path, repository URL, routing và group cache; xác nhận đúng proxy member |
-| `404` | `404` | Upstream có thể chưa công bố đúng path, sai tọa độ/version, sai repository hoặc chưa đồng bộ xong |
-| `401`/`403` | `404` hoặc lỗi khác | Kiểm tra credential, quyền đọc, token hết hạn và cách upstream biểu diễn lỗi không được phép truy cập |
-| `200` | `200` ở proxy trực tiếp nhưng `404` ở group | Kiểm tra thành viên group, thứ tự, routing rule, quyền truy cập và cache group |
-| `200` cho artifact file | Version không xuất hiện trong metadata | Kiểm tra metadata age, định dạng metadata, group metadata và trạng thái client cache |
+| `200` | `404` | Check negative cache, request path, repository URL, routing, and group cache; confirm the right proxy member |
+| `404` | `404` | Upstream may not have published the exact path yet, wrong coordinates/version, wrong repository, or replication still in progress |
+| `401`/`403` | `404` or other error | Check credentials, read permissions, expired tokens, and how upstream represents unauthorized errors |
+| `200` | `200` directly on proxy but `404` on group | Check group members, order, routing rules, access permissions, and group cache |
+| `200` for artifact file | Version missing from metadata | Check metadata age, metadata format, group metadata, and client cache state |
 
-Nếu upstream vừa publish, hãy đợi đến khi request đúng path trả 200 từ điểm mạng mà Nexus có thể truy cập. Nhiều registry có bước cập nhật index, CDN hoặc replication nội bộ; invalidate cache trước khi upstream thật sự nhìn thấy artifact sẽ chỉ khiến Nexus request lại và có thể lưu thêm một kết quả 404 mới.
+If upstream just published the artifact, wait until a request to the exact path returns 200 from a network vantage point equivalent to Nexus. Many registries perform index updates, CDN propagation, or internal replication; invalidating cache before upstream truly serves the artifact will only make Nexus re-request and store another 404 entry.
 
-### 3.3. Kiểm tra cấu hình proxy và log Nexus
+### 3.3. Inspect Proxy Configuration and Nexus Logs
 
-Trong Nexus Repository, mở **Settings → Repositories**, chọn đúng proxy repository rồi kiểm tra:
+In Nexus Repository, open **Settings → Repositories**, select the proxy repository, and check:
 
-1. Remote storage URL có trỏ đến đúng upstream và đúng base path hay không.
-2. Repository format và version policy có phù hợp không; ví dụ Maven Release, Snapshot hoặc Mixed.
-3. HTTP authentication, credential, preemptive authentication (nếu upstream yêu cầu) và outbound HTTP proxy có hợp lệ không.
-4. Routing rule hoặc content selector có loại trừ đường dẫn/package đó không.
-5. Not Found Cache Enabled có đang bật và Not Found Cache TTL được đặt bao nhiêu phút.
-6. Maximum Component Age và Maximum Metadata Age có phù hợp với nhịp publish hay không.
+1. Does Remote storage URL point to the exact upstream and base path?
+2. Are repository format and version policy appropriate (e.g., Maven Release, Snapshot, or Mixed)?
+3. Are HTTP authentication, credentials, preemptive authentication (if upstream requires it), and outbound HTTP proxy valid?
+4. Do any routing rules or content selectors exclude that path/package?
+5. Is Not Found Cache Enabled turned on, and what is Not Found Cache TTL in minutes?
+6. Are Maximum Component Age and Maximum Metadata Age aligned with the publish cadence?
 
-Đối chiếu thời điểm request trong log Nexus với log upstream. Nếu Nexus không gửi request mới đến upstream trong thời gian negative cache còn hiệu lực, đó là dấu hiệu phù hợp với negative cache. Nếu Nexus có gửi request nhưng upstream vẫn trả 404, cần điều tra remote path, quyền truy cập, replication delay hoặc lỗi ở chính upstream. Kiểm tra log mà không ghi lại password, token hoặc URL có chứa credential.
+Compare request timestamps in Nexus logs with upstream logs. If Nexus did not send a new request to upstream while negative cache was valid, that matches negative cache behavior. If Nexus did send a request and upstream still returned 404, investigate remote path, permissions, replication lag, or upstream itself. Inspect logs without recording passwords, tokens, or URLs containing credentials.
 
-Nếu client truy cập group repository, kiểm tra group có chứa đúng proxy repository, proxy member có đang online và routing rule có cho phép component. Thử request trực tiếp đến URL proxy member trong môi trường kiểm soát để tách lỗi ở proxy khỏi lỗi tổng hợp group. Truy cập trực tiếp chỉ dùng để chẩn đoán; sau khi xác định nguyên nhân, đưa client về endpoint group được quản trị.
+If clients access a group repository, check that the group contains the right proxy repository, the proxy member is online, and routing rules allow the component. Perform a controlled direct request to the proxy member URL to isolate proxy issues from group aggregation issues. Direct access is strictly for diagnosis; once the cause is identified, return clients to the managed group endpoint.
 
-## 4. Xử lý negative cache đã giữ kết quả 404
+## 4. Clearing a Stale 404 from Negative Cache
 
-Chỉ invalidate sau khi đã xác nhận artifact có thể đọc từ upstream bằng đúng path. Việc invalidate cache không publish artifact và không sửa lỗi quyền truy cập, sai URL hay upstream chưa đồng bộ.
+Only invalidate after confirming the artifact is readable from upstream at the exact path. Invalidating cache does not publish artifacts and does not fix permission errors, wrong URLs, or unpropagated upstreams.
 
-### 4.1. Invalidate cache trong giao diện Nexus
+### 4.1. Invalidate Cache in the Nexus UI
 
-Với người có quyền quản trị repository:
+For users with repository administration privileges:
 
-1. Mở **Settings → Repositories**.
-2. Chọn proxy repository đang giữ negative cache.
-3. Dùng hành động **Invalidate Cache** trong phần Repository Actions.
-4. Chờ thao tác hoàn tất; sau đó request lại đúng URL artifact qua proxy.
-5. Xác minh response, nội dung và checksum trước khi chạy lại pipeline.
+1. Open **Settings → Repositories**.
+2. Select the proxy repository holding the negative cache entry.
+3. Use the **Invalidate Cache** action under Repository Actions.
+4. Wait for the operation to complete; then re-request the exact artifact URL through the proxy.
+5. Verify response status, content, and checksum before rerunning the pipeline.
 
-Theo tài liệu Sonatype, Invalidate Cache xóa các mục not-found cache và làm hết hạn các giá trị component age/metadata age đã cache để metadata hiện tại được request lại từ remote ở lần truy cập tiếp theo. Thao tác này không xóa component đã tải khỏi blob store và không tải lại toàn bộ artifact ngay lập tức.
+Per Sonatype documentation, Invalidate Cache clears not-found cache entries and expires cached component age/metadata age values so current metadata is re-requested from the remote on the next access. It does not delete downloaded components from the blob store and does not immediately re-download all artifacts.
 
-Nếu request đi qua group repository, cần xác định cache nào đang giữ dữ liệu cũ. Invalidate trên group tác động đến các thành viên group và xóa cache tổng hợp như Maven metadata. Điều này có phạm vi ảnh hưởng lớn hơn invalidate một proxy member. Ưu tiên thao tác ở đúng proxy member khi chỉ một remote path bị negative cache; invalidate group khi đã xác định group cache cũng là nguyên nhân.
+If requests go through a group repository, determine which cache holds the stale data. Invalidating on a group affects group members and clears aggregated caches such as Maven metadata. That has a broader blast radius than invalidating a single proxy member. Prefer operating on the specific proxy member when only one remote path is negatively cached; invalidate the group when group cache has also been confirmed as a contributor.
 
-### 4.2. Invalidate cache qua REST API
+### 4.2. Invalidate Cache via REST API
 
-Nexus Repository REST API có endpoint invalidate cache cho proxy hoặc group repository:
+The Nexus Repository REST API provides an invalidate-cache endpoint for proxy or group repositories:
 
 ```http
 POST /service/rest/v1/repositories/{repositoryName}/invalidate-cache
 ```
 
-Ví dụ với proxy repository tên `maven-central-proxy`, URL API sẽ là:
+For example, for a proxy repository named `maven-central-proxy`, the API URL is:
 
 ```text
 https://nexus.example.net/service/rest/v1/repositories/maven-central-proxy/invalidate-cache
 ```
 
-Gọi API bằng danh tính có quyền quản trị phù hợp. Có thể tích hợp bước này vào pipeline publish nếu tổ chức cho phép pipeline gọi API quản trị và đã giới hạn quyền theo nguyên tắc tối thiểu. Không nhúng token trực tiếp vào file cấu hình hoặc in header xác thực trong log CI. Nếu API trả lỗi, kiểm tra quyền, tên repository, phiên bản Nexus và API reference tương ứng trước khi thử lại.
+Call the API with an identity holding appropriate administrative permissions. This step can be integrated into a publish pipeline if your organization permits pipelines to call admin APIs and scopes permissions under least privilege. Never embed tokens directly in config files or print auth headers in CI logs. If the API returns an error, check permissions, repository name, Nexus version, and the matching API reference before retrying.
 
-### 4.3. Xác minh sau invalidate
+### 4.3. Verify After Invalidation
 
-Sau thao tác invalidate:
+After invalidation:
 
-- Gửi lại request đến đúng proxy URL và xác nhận Nexus đã request upstream.
-- Kiểm tra response là 200 và nội dung đúng artifact/version cần dùng.
-- Với Maven, kiểm tra POM và binary; nếu version list chưa đổi, kiểm tra metadata riêng.
-- Với npm, kiểm tra metadata package và tarball; thử cài đặt từ registry group mà pipeline sử dụng.
-- Với Docker, kiểm tra manifest/tag và từng layer được pull; không chỉ xác nhận lệnh inspect thành công trên máy đã có image local.
-- Chạy lại đúng job build/deploy và lưu lại thời điểm, URL, response code và checksum.
+- Resend the request to the exact proxy URL and confirm Nexus queried upstream.
+- Verify a 200 response and that contents match the intended artifact/version.
+- For Maven, check both POM and binary; if version listings have not updated, inspect metadata separately.
+- For npm, check package metadata and tarball; test installing from the group registry used by pipelines.
+- For Docker, check manifest/tag and each pulled layer; do not rely solely on `docker inspect` succeeding on a machine with a cached local image.
+- Rerun the exact build/deploy job and record timestamp, URL, response code, and checksum.
 
-Nếu request đầu tiên sau invalidate vẫn trả 404, đừng lặp invalidate liên tục. Ghi nhận request mới đến upstream hay không. Nếu có request, xem upstream response và path; nếu không có, xác minh đã invalidate đúng repository và group member. Một lần invalidate có thể chỉ làm cache hết hạn; request tiếp theo mới thực sự kích hoạt fetch từ upstream.
+If the first request after invalidation still returns 404, do not repeatedly spam invalidation. Check whether a new request reached upstream. If it did, inspect the upstream response and path; if it did not, verify you invalidated the right repository and group members. Invalidation may simply expire cached entries; the next request is what triggers the actual fetch from upstream.
 
-## 5. Điều chỉnh TTL để giảm lỗi tái diễn
+## 5. Tuning TTLs to Reduce Recurrence
 
-TTL nên phản ánh nhịp xuất bản và độ ổn định của upstream. Giá trị mặc định 1440 phút có thể phù hợp với proxy các repository public ít khi xuất hiện lại một artifact vừa 404. Với upstream nội bộ mà pipeline thường xuyên publish version mới, 24 giờ có thể quá dài.
+TTLs should reflect upstream publishing cadence and stability. The default 1440 minutes suits proxies of public repositories where a previously 404 artifact rarely appears shortly afterward. For internal upstreams where pipelines frequently publish new versions, 24 hours can be far too long.
 
-| Đặc điểm upstream | Cách cân nhắc cấu hình |
+| Upstream Characteristics | Configuration Considerations |
 |---|---|
-| Registry public, dependency ít thay đổi, nhiều request tìm package không tồn tại | Giữ negative cache để hạn chế request lặp; theo dõi tỷ lệ 404 và rate limit |
-| Nexus nội bộ, version mới được publish thường xuyên | Giảm Not Found Cache TTL ở proxy phục vụ kho nội bộ; phối hợp với bước invalidate sau publish khi cần sẵn sàng ngay |
-| Repository test có publish/xóa artifact liên tục | TTL ngắn hơn có thể giúp phản ánh thay đổi nhanh; theo dõi tải outbound và độ trễ |
-| Upstream chậm hoặc có giới hạn request nghiêm ngặt | Tránh tắt negative cache toàn bộ; xử lý thứ tự pipeline và invalidation có chọn lọc |
+| Public registry, dependencies rarely change, frequent lookups for non-existent packages | Keep negative cache to limit repeated requests; monitor 404 rates and rate limits |
+| Internal Nexus, new versions published frequently | Lower Not Found Cache TTL on the proxy serving internal repos; pair with post-publish invalidation when immediate availability is needed |
+| Test repository with continuous publish/delete churn | Shorter TTLs help surface changes faster; monitor outbound traffic and latency |
+| Slow upstream or strict rate limits | Avoid disabling negative cache entirely; fix pipeline ordering and apply targeted invalidation |
 
-Tắt Not Found Cache Enabled có nghĩa Nexus phải kiểm tra upstream mỗi lần gặp request không có trong cache. Cách này có thể phù hợp với một số repository nội bộ có nhịp publish cao và upstream chịu được tải, nhưng sẽ tăng outbound traffic, độ trễ và khả năng bị rate limit. Không nên tắt negative cache đồng loạt cho mọi proxy chỉ để xử lý một artifact cụ thể.
+Disabling Not Found Cache Enabled forces Nexus to check upstream on every cache-miss request. This can fit certain high-publish internal repositories whose upstream handles the load, but it increases outbound traffic, latency, and rate-limit exposure. Never disable negative cache wholesale across all proxies just to solve one artifact issue.
 
-Giảm Not Found Cache TTL chỉ rút ngắn khoảng thời gian lưu kết quả không tìm thấy. Nó không bảo đảm version mới xuất hiện tức thì nếu upstream chưa đồng bộ, metadata chưa cập nhật hoặc group repository còn giữ metadata cũ. Hãy thay đổi từng proxy có lý do rõ ràng, ghi nhận giá trị trước/sau và theo dõi số request upstream sau thay đổi.
+Lowering Not Found Cache TTL only shortens how long not-found outcomes are kept. It does not guarantee instant visibility if upstream has not propagated, metadata has not updated, or a group repository holds stale metadata. Adjust one proxy at a time with clear justification, log before/after values, and monitor upstream request counts afterward.
 
-## 6. Các tình huống riêng theo định dạng
+## 6. Format-Specific Scenarios
 
 ### 6.1. Maven
 
-Với Maven, phân biệt request đến POM/JAR cụ thể với request `maven-metadata.xml`. Một component có thể được publish nhưng metadata version list chưa phản ánh version mới. Với SNAPSHOT, metadata còn tham gia ánh xạ phiên bản SNAPSHOT logic sang tên file có timestamp/build number. Nếu artifact file trực tiếp đã tải được qua proxy nhưng Maven vẫn không chọn version mới, kiểm tra metadata age và cache ở group repository.
+For Maven, separate requests to a specific POM/JAR from requests to `maven-metadata.xml`. A component may be published while the metadata version list does not yet reflect the new version. For SNAPSHOTs, metadata also maps logical SNAPSHOT versions to timestamp/build-number filenames. If the direct artifact file downloads via proxy yet Maven still does not pick up the new version, inspect metadata age and group repository cache.
 
-Một số điểm kiểm tra:
+Checkpoints:
 
-- Xác minh đúng groupId, artifactId, version, packaging/classifier và repository release/snapshot.
-- Kiểm tra POM và JAR riêng; đừng kết luận component đầy đủ chỉ vì một trong hai trả 200.
-- Kiểm tra `maven-metadata.xml` ở proxy member và group URL.
-- Dùng tùy chọn Maven `-U` trong lần xác minh phù hợp để yêu cầu Maven kiểm tra lại metadata/dependency theo hành vi của Maven; tùy chọn này không xóa negative cache phía Nexus.
-- Nếu proxy trực tiếp thấy metadata mới nhưng group không thấy, invalidate cache group sau khi đánh giá tác động.
+- Verify exact groupId, artifactId, version, packaging/classifier, and release/snapshot repository.
+- Check POM and JAR separately; do not assume a component is complete just because one returns 200.
+- Check `maven-metadata.xml` on both the proxy member and group URL.
+- Use Maven's `-U` flag in appropriate verification runs to instruct Maven to recheck metadata/dependencies per Maven behavior; this flag does not clear Nexus-side negative cache.
+- If the direct proxy sees fresh metadata while the group does not, invalidate the group cache after assessing impact.
 
-Đối với Nexus Repository 3.90.x–3.92.x, Sonatype đã công bố một lỗi ảnh hưởng một số Maven group repository có proxy repository là thành viên trực tiếp: group có thể phục vụ merged `maven-metadata.xml` đã cache mà không recheck proxy members như mong đợi. Lỗi được ghi nhận đã sửa trong 3.93.0. Khi gặp đúng triệu chứng và phiên bản bị ảnh hưởng, cần đối chiếu release notes và kế hoạch nâng cấp; đặt metadata age của proxy về 0 không nhất thiết khắc phục cache metadata ở group.
+For Nexus Repository 3.90.x–3.92.x, Sonatype published a bug affecting certain Maven group repositories with proxy repositories as direct members: the group could serve cached merged `maven-metadata.xml` without rechecking proxy members as expected. The issue is documented as fixed in 3.93.0. When encountering these symptoms on an affected version, review release notes and upgrade plans; setting proxy metadata age to 0 does not necessarily fix group metadata caching.
 
 ### 6.2. npm
 
-Với npm, xác định lỗi xảy ra khi lấy metadata package (packument) hay tarball. Dùng `npm --loglevel verbose` để xem URL mà npm gọi và mã phản hồi. Kiểm tra package scope, registry URL trong `.npmrc`, proxy repository và group repository. Có thể thử truy cập trực tiếp URL metadata/tarball qua Nexus để tách lỗi client khỏi lỗi repository.
+For npm, determine whether the failure occurs when fetching package metadata (packument) or the tarball. Use `npm --loglevel verbose` to see the exact URLs npm calls and response codes. Check package scope, registry URL in `.npmrc`, proxy repository, and group repository. You can probe metadata/tarball URLs directly through Nexus to separate client issues from repository issues.
 
-Nếu upstream là registry nội bộ và vừa publish package, xác nhận cả metadata và tarball đã sẵn sàng trước khi invalidate cache. Sonatype lưu ý không thay đổi Remote Storage URL của npm proxy repository sau khi tạo; thay đổi URL remote có thể dẫn đến 404 khi Nexus cố truy xuất dữ liệu đã cache. Nếu cần đổi upstream URL, tạo proxy repository mới, kiểm tra trên endpoint mới rồi chuyển group/client theo quy trình thay đổi có kiểm soát.
+If upstream is an internal registry where a package was just published, verify both metadata and tarball are available before invalidating cache. Sonatype notes not to change the Remote Storage URL of an npm proxy repository after creation; changing the remote URL can cause 404s when Nexus tries to retrieve previously cached data. If you need to change the upstream URL, create a new proxy repository, test on the new endpoint, and migrate groups/clients through a controlled change process.
 
-Sonatype cũng đã ghi nhận lỗi cache metadata npm trong một số bản 3.90.x, với trường hợp stale package metadata được sửa ở bản 3.92.0. Nếu proxy trả dữ liệu khác với upstream sau khi đã invalidate, kiểm tra release notes đúng phiên bản thay vì chỉ tiếp tục giảm TTL.
+Sonatype also documented an npm metadata caching bug in some 3.90.x releases, with stale package metadata fixed in 3.92.0. If the proxy returns different data than upstream after invalidation, check release notes for your exact version instead of continually lowering TTLs.
 
 ### 6.3. Docker Registry
 
-Với Docker, kiểm tra URL request theo Registry HTTP API: manifest của image/tag hoặc digest, và blob theo digest của layer. Xác minh đúng hostname/port mapping, image path, tag và Docker index được cấu hình trên proxy. Nếu manifest tồn tại ở upstream nhưng Nexus trả 404, kiểm tra đường dẫn proxy, negative cache và quyền đọc registry. Nếu manifest trả 200 nhưng một layer trả 404, điều tra riêng blob digest và trạng thái đồng bộ của upstream.
+For Docker, check request URLs per the Registry HTTP API: image/tag or digest manifests, and blobs by layer digest. Verify hostname/port mapping, image path, tag, and the Docker index configured on the proxy. If the manifest exists upstream yet Nexus returns 404, check proxy path, negative cache, and registry read permissions. If the manifest returns 200 while a layer returns 404, investigate that specific blob digest and upstream sync state.
 
-Docker daemon có thể đã lưu image local nên `docker images` không chứng minh Nexus đang phục vụ được artifact. Hãy thực hiện pull trên agent sạch hoặc kiểm tra request thực tế qua endpoint Nexus. Tránh xóa toàn bộ cache Docker trên runner đang dùng chung nếu chưa đánh giá tác động đến các workload khác.
+The Docker daemon may already have the image cached locally, so `docker images` does not prove Nexus can serve the artifact. Perform a pull on a clean agent or test actual requests against the Nexus endpoint. Avoid wiping all Docker cache on shared runners without assessing the impact on other workloads.
 
-## 7. Những nguyên nhân khác có thể giống negative cache
+## 7. Other Causes That Mimic Negative Cache
 
-Một HTTP 404 từ proxy chưa đủ để kết luận negative cache. Kiểm tra các nguyên nhân sau trước khi thay đổi cấu hình:
+An HTTP 404 from a proxy is not enough to conclude negative cache. Check these causes before altering configuration:
 
-1. **Sai tọa độ hoặc path:** khác chữ hoa/chữ thường, version, classifier, tag, digest, scope hoặc base path.
-2. **Publish vào repository khác:** pipeline publish vào hosted repository A nhưng proxy lại trỏ đến repository/group B không chứa A.
-3. **Upstream chưa đồng bộ:** CDN, mirror, registry index hoặc replication nội bộ chưa cập nhật tại endpoint mà Nexus truy cập.
-4. **Credential hoặc quyền truy cập:** token hết hạn, thiếu quyền đọc, remote che giấu tài nguyên không được phép bằng response 404.
-5. **Routing rule hoặc content selector:** đường dẫn bị chặn hoặc không được phép phân phối qua repository đó.
-6. **Sai cấu hình remote URL:** URL gốc, context path hoặc repository format không khớp với upstream.
-7. **Group repository:** thiếu proxy member, thứ tự thành viên, metadata merge hoặc group cache tạo ra kết quả khác với proxy trực tiếp.
-8. **Cache trung gian:** reverse proxy, CDN hoặc client có thể giữ response/metadata cũ ngoài Nexus.
-9. **Lỗi theo phiên bản:** một số release có lỗi riêng với cache metadata hoặc invalidation của một định dạng; kiểm tra release notes theo phiên bản đang chạy.
+1. **Wrong coordinates or path:** casing differences, version, classifier, tag, digest, scope, or base path.
+2. **Published to a different repository:** pipeline published to hosted repository A, while the proxy points to repository/group B that does not contain A.
+3. **Upstream not yet synced:** CDN, mirror, registry index, or internal replication has not updated on the endpoint Nexus queries.
+4. **Credentials or access permissions:** expired token, missing read permission, or remote hides unauthorized resources with a 404 response.
+5. **Routing rule or content selector:** path is blocked or not permitted to be served through that repository.
+6. **Wrong remote URL configuration:** base URL, context path, or repository format does not match upstream.
+7. **Group repository:** missing proxy member, member order, metadata merge, or group cache produces different results than direct proxy access.
+8. **Intermediary caches:** reverse proxies, CDNs, or clients may retain stale responses/metadata outside Nexus.
+9. **Version-specific bugs:** certain releases have format-specific metadata cache or invalidation bugs; check release notes for the running version.
 
-Hãy xác định lớp đầu tiên tạo ra 404. Nếu Nexus không gửi request đến upstream và đã có not-found cache entry, negative cache là giả thuyết mạnh. Nếu Nexus gửi request và upstream trả 404, nguyên nhân nằm ở remote path, quyền truy cập hoặc trạng thái upstream. Nếu proxy member trả 200 nhưng group trả 404 hoặc metadata cũ, điều tra group và quyền truy cập. Cách phân tầng này giúp chọn đúng hành động khắc phục.
+Identify the first layer producing 404. If Nexus does not send a request upstream and has a not-found cache entry, negative cache is a strong hypothesis. If Nexus sends the request and upstream returns 404, the cause lies in remote path, permissions, or upstream state. If the proxy member returns 200 while the group returns 404 or stale metadata, investigate the group and permissions. This layered isolation helps pick the right remediation.
 
-## 8. Ngăn lỗi trong pipeline publish và build
+## 8. Preventing Errors in Publish and Build Pipelines
 
-Lỗi thường bắt nguồn từ race condition: pipeline A publish artifact, pipeline B lập tức request artifact qua proxy trước khi upstream hoàn tất cập nhật. Nếu request đầu tiên xảy ra quá sớm và nhận 404, negative cache có thể giữ lỗi lâu hơn thời gian đồng bộ của upstream.
+Failures often stem from race conditions: pipeline A publishes an artifact, and pipeline B immediately requests it through the proxy before upstream finishes updating. If the first request arrives too early and gets 404, negative cache can retain the error longer than upstream propagation takes.
 
-Một luồng phát hành ổn định nên có các bước:
+A reliable release flow should include these steps:
 
-1. Publish artifact vào repository hosted hoặc upstream có thẩm quyền.
-2. Xác nhận publish thành công và kiểm tra đúng URL artifact trực tiếp ở upstream.
-3. Nếu build downstream cần dùng ngay qua proxy, gọi invalidate cache có phạm vi giới hạn trên proxy repository liên quan (và group nếu cache group cũng cần làm mới).
-4. Gửi một request kiểm tra qua endpoint Nexus mà client sẽ dùng; xác nhận 200 và checksum mong đợi.
-5. Chỉ sau khi bước kiểm tra đạt, cho phép pipeline downstream build hoặc deploy.
+1. Publish the artifact to the authoritative hosted or upstream repository.
+2. Confirm publish succeeded and check the exact artifact URL directly upstream.
+3. If downstream builds need it immediately via proxy, call a scoped cache invalidation on the relevant proxy repository (and group if group cache also needs refreshing).
+4. Send a verification request through the Nexus endpoint clients will use; confirm 200 and expected checksum.
+5. Only after verification passes, trigger downstream build or deploy pipelines.
 
-Không dùng retry dày đặc như giải pháp chính. Nếu negative cache đang còn hiệu lực, hàng chục lần retry có thể nhận cùng một 404 mà không tạo request mới đến upstream. Dùng retry có backoff cho lỗi tạm thời, nhưng cần có bước xác minh upstream và invalidate có kiểm soát khi lỗi được xác nhận là stale negative cache.
+Do not rely on tight retry loops as a primary solution. While negative cache remains valid, dozens of retries receive the same 404 without generating a new upstream request. Use backoff retries for transient errors, paired with upstream verification and controlled invalidation when stale negative cache is confirmed.
 
-Với pipeline tự động gọi REST API invalidate cache, giới hạn quyền của token ở repository cần thiết, lưu secret trong secret manager/CI credential store, không log header xác thực và ghi audit event để truy vết. Nên có điều kiện bảo vệ để tránh invalidate liên tục khi upstream thực sự đang lỗi hoặc artifact chưa publish xong.
+For pipelines calling the invalidate-cache REST API automatically, scope token permissions to the required repositories, store secrets in a secret manager/CI credential store, never log auth headers, and record audit events for traceability. Include guard conditions to avoid repeatedly invalidating when upstream is genuinely failing or publishing has not finished.
 
-## 9. Runbook xử lý nhanh
+## 9. Quick-Response Runbook
 
-Khi nhận báo cáo “artifact có ở upstream nhưng Nexus vẫn trả 404”, người trực vận hành có thể làm theo trình tự này:
+When receiving a report that "the artifact is upstream but Nexus still returns 404," the on-call operator can follow this sequence:
 
-| Bước | Hành động | Điều kiện chuyển bước |
+| Step | Action | Exit Criteria |
 |---|---|---|
-| 1 | Thu thập format, repository/group, tọa độ, URL, method, thời điểm và job publish | Có một request path cụ thể để tái hiện |
-| 2 | GET đúng URL upstream từ môi trường có đường mạng tương đương Nexus | Upstream trả 200 với đúng nội dung; nếu chưa, xử lý publish/replication/permission ở upstream |
-| 3 | GET cùng artifact qua proxy member và group URL | Xác định lớp nào trả 404 hoặc metadata cũ |
-| 4 | Kiểm tra Not Found Cache, TTL, remote URL, credential, routing và log | Xác nhận đúng proxy repository đang giữ cache |
-| 5 | Invalidate cache ở proxy member; chỉ invalidate group nếu group cache liên quan | Thao tác hoàn tất và request kế tiếp được gửi lại upstream |
-| 6 | Kiểm tra response 200, checksum, metadata và tải qua đúng endpoint client | Artifact đọc được qua Nexus và pipeline mẫu chạy thành công |
-| 7 | Ghi nguyên nhân, thời gian ảnh hưởng và thay đổi TTL/pipeline nếu cần | Có hành động phòng ngừa và chỉ số theo dõi |
+| 1 | Gather format, repository/group, coordinates, URL, method, timestamp, and publish job | Have a specific request path to reproduce |
+| 2 | GET the exact upstream URL from a network path equivalent to Nexus | Upstream returns 200 with expected content; if not, fix upstream publish/replication/permissions |
+| 3 | GET the same artifact via proxy member and group URL | Identify which layer returns 404 or stale metadata |
+| 4 | Inspect Not Found Cache, TTL, remote URL, credentials, routing, and logs | Confirm the exact proxy repository holding the cache |
+| 5 | Invalidate cache on the proxy member; only invalidate group if group cache is involved | Operation completes and the next request is sent upstream |
+| 6 | Verify 200 response, checksum, metadata, and download via the client endpoint | Artifact is readable via Nexus and sample pipeline passes |
+| 7 | Document root cause, impact duration, and adjust TTL/pipeline if needed | Preventive actions and monitoring metrics in place |
 
-Trong quá trình xử lý, lưu bằng chứng tối thiểu gồm URL đã che thông tin nhạy cảm, status code, timestamp, repository name, cấu hình TTL trước/sau, log tương ứng và checksum. Không lưu token, password hoặc header Authorization vào ticket hay log build.
+During handling, preserve minimal evidence including sanitized URL, status code, timestamp, repository name, before/after TTL configuration, relevant logs, and checksums. Never store tokens, passwords, or Authorization headers in tickets or build logs.
 
-## 10. Kiểm thử và theo dõi sau khắc phục
+## 10. Post-Fix Testing and Monitoring
 
-Thực hiện bài kiểm tra trong staging trước khi thay đổi TTL hoặc quy trình publish ở production:
+Run tests in staging before modifying TTLs or publish workflows in production:
 
-1. Tạo một proxy repository trỏ đến upstream thử nghiệm có thể kiểm soát.
-2. Yêu cầu một path chưa tồn tại để upstream trả 404; xác nhận Nexus trả 404.
-3. Publish artifact vào đúng path upstream và xác nhận trực tiếp upstream trả 200.
-4. Yêu cầu lại qua proxy trước khi TTL hết hạn; quan sát liệu Nexus tiếp tục trả negative cache.
-5. Invalidate cache ở proxy, request lại và xác nhận artifact được tải về.
-6. Lặp lại với một group repository để kiểm tra ảnh hưởng của group cache.
-7. Thử TTL ngắn hơn và theo dõi request outbound để đánh giá trade-off giữa độ mới dữ liệu và tải upstream.
+1. Create a proxy repository pointing to a controllable test upstream.
+2. Request a non-existent path so upstream returns 404; confirm Nexus returns 404.
+3. Publish an artifact to that exact upstream path and verify upstream directly returns 200.
+4. Re-request via proxy before TTL expires; observe whether Nexus continues returning negative cache.
+5. Invalidate cache on the proxy, re-request, and confirm the artifact downloads.
+6. Repeat with a group repository to observe group cache behavior.
+7. Test a shorter TTL and monitor outbound requests to evaluate the trade-off between freshness and upstream load.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Số lượng và tỷ lệ 404 từ proxy repository theo format và repository name.
-- Số request outbound đến upstream, tỷ lệ 2xx/4xx/5xx và latency.
-- Thời gian từ lúc publish thành công đến lúc artifact tải được qua Nexus group.
-- Số lần invalidate cache, người hoặc pipeline thực hiện và kết quả sau invalidate.
-- Tỷ lệ pipeline thất bại do artifact/version không tìm thấy.
-- Các cảnh báo upstream rate limit, authentication failure và replication delay.
+- 404 counts and rates from proxy repositories by format and repository name.
+- Outbound request counts to upstream, 2xx/4xx/5xx rates, and latency.
+- Time from successful publish to artifact availability via Nexus group.
+- Cache invalidation counts, invoking user/pipeline, and post-invalidation outcomes.
+- Pipeline failure rates caused by artifact/version not found.
+- Alerts for upstream rate limits, authentication failures, and replication delays.
 
-Một tín hiệu vận hành có giá trị là “upstream đã trả 200 nhưng proxy tiếp tục trả 404”. Có thể ghi nhận thời điểm đầu tiên upstream trả 200 và thời điểm proxy trả 200 sau invalidate hoặc sau TTL; khoảng chênh lệch này phản ánh mức độ ảnh hưởng thực tế đến chuỗi build và phát hành.
+A valuable operational signal is "upstream returned 200 while proxy continued returning 404." Record the first timestamp upstream returned 200 and the timestamp the proxy returned 200 after invalidation or TTL expiry; that delta reflects the actual impact on build and release pipelines.
 
-## 11. Nguyên tắc cần ghi nhớ
+## 11. Principles to Remember
 
-- Negative cache ghi nhớ kết quả không tìm thấy để giảm request lặp lên upstream; nó có thể khiến artifact mới publish vẫn bị trả 404 trong TTL.
-- Not Found Cache TTL được tính bằng phút; tài liệu Sonatype hiện mô tả mặc định là 1440 phút (24 giờ).
-- Xác minh đúng artifact path và upstream trả 200 trước khi invalidate cache.
-- Invalidate cache xóa not-found cache và làm hết hạn cache age/metadata age; request tiếp theo mới lấy dữ liệu từ remote.
-- Invalidate proxy member và invalidate group có phạm vi ảnh hưởng khác nhau.
-- Metadata age, component age, group cache và client cache là các cơ chế riêng; chọn đúng lớp cần xử lý.
-- Giảm TTL hoặc tắt negative cache làm tăng request đến upstream; điều chỉnh có chọn lọc và đo tải.
-- Đồng bộ thứ tự publish → xác minh upstream → invalidate khi cần → xác minh qua Nexus → downstream build.
-- Nếu đã xử lý cache mà lỗi còn tồn tại, kiểm tra quyền, routing, remote URL, CDN, group repository và release notes của phiên bản Nexus.
+- Negative cache stores not-found responses to reduce repeated upstream requests; it can cause newly published artifacts to continue returning 404 within the TTL.
+- Not Found Cache TTL is measured in minutes; current Sonatype docs specify a default of 1440 minutes (24 hours).
+- Verify the exact artifact path and confirm upstream returns 200 before invalidating cache.
+- Invalidate Cache clears not-found cache and expires cache age/metadata age; the subsequent request fetches data from remote.
+- Invalidating a proxy member versus invalidating a group has different blast radii.
+- Metadata age, component age, group cache, and client cache are separate mechanisms; target the right layer.
+- Lowering TTLs or disabling negative cache increases upstream requests; adjust selectively and measure load.
+- Align pipeline sequence: publish → verify upstream → invalidate when needed → verify via Nexus → downstream build.
+- If the error persists after handling cache, check permissions, routing, remote URL, CDN, group repositories, and release notes for your Nexus version.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype - Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Not Found Cache Enabled, Not Found Cache TTL, Maximum Component Age và Maximum Metadata Age.
-- [Sonatype - Repository Actions](https://help.sonatype.com/en/repository-actions.html): hành động Invalidate Cache, tác động lên not-found cache và group members.
+- [Sonatype - Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Not Found Cache Enabled, Not Found Cache TTL, Maximum Component Age, and Maximum Metadata Age.
+- [Sonatype - Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache action, effects on not-found cache and group members.
 - [Sonatype - Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): REST API `POST /service/rest/v1/repositories/{repositoryName}/invalidate-cache`.
-- [Sonatype - Repository Types](https://help.sonatype.com/en/repository-types.html): cách proxy repository cache nội dung từ remote repository.
-- [Sonatype - Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): cấu hình Maven proxy và version policy.
-- [Sonatype - Configuring npm](https://help.sonatype.com/en/configuring-npm.html): endpoint registry, package metadata và lưu ý khi thay đổi remote URL của npm proxy.
-- [Sonatype - Proxy Repository for Docker](https://help.sonatype.com/en/proxy-repository-for-docker.html): cấu hình Docker proxy, registry path và index.
-- [Sonatype - Nexus Repository 3.90.0–3.90.7 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-90-0-release-notes.html): lỗi stale npm metadata trong một số phiên bản và hướng dẫn nâng cấp.
-- [Sonatype - Nexus Repository 3.91.0–3.91.3 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-91-0-release-notes.html): các vấn đề tương thích và cache metadata theo phiên bản.
+- [Sonatype - Repository Types](https://help.sonatype.com/en/repository-types.html): how proxy repositories cache content from remote repositories.
+- [Sonatype - Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven proxy configuration and version policy.
+- [Sonatype - Configuring npm](https://help.sonatype.com/en/configuring-npm.html): registry endpoints, package metadata, and warnings on changing npm proxy remote URLs.
+- [Sonatype - Proxy Repository for Docker](https://help.sonatype.com/en/proxy-repository-for-docker.html): Docker proxy configuration, registry path, and index.
+- [Sonatype - Nexus Repository 3.90.0–3.90.7 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-90-0-release-notes.html): stale npm metadata issue in certain versions and upgrade guidance.
+- [Sonatype - Nexus Repository 3.91.0–3.91.3 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-91-0-release-notes.html): version-specific compatibility and metadata cache issues.

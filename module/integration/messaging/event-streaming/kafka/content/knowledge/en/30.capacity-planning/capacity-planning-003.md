@@ -1,153 +1,153 @@
-# Tính băng thông ghi, đọc, nhân bản và phục hồi
+# Calculating Write, Read, Replication, and Recovery Bandwidth
 
-Hoạch định năng lực Kafka không dừng ở việc cộng dung lượng payload mà producer gửi. Mỗi record có thể được ghi trên nhiều broker theo replication factor, được đọc bởi nhiều consumer group độc lập, được lưu trong thời gian retention và phải được nhân bản lại sau khi broker hoặc replica gặp sự cố. Nếu chỉ tính băng thông ghi đầu vào, cluster có thể đủ sức nhận dữ liệu lúc bình thường nhưng thiếu network, disk hoặc thời gian phục hồi khi tải tăng hay một node quay lại.
+Kafka capacity planning does not stop at summing the payload bytes sent by producers. Each record may be written across multiple brokers according to the replication factor, read by multiple independent consumer groups, retained for the retention period, and replicated again after a broker or replica failure. If you only calculate write ingress bandwidth, the cluster may handle normal ingestion yet run out of network, disk, or recovery time when load spikes or a node returns.
 
-Một capacity plan nên trả lời bốn câu hỏi:
+A capacity plan should answer four questions:
 
-1. **Write:** producer đưa vào bao nhiêu byte/record mỗi giây và broker phải ghi bao nhiêu bản sao?
-2. **Read:** có bao nhiêu consumer group đọc toàn bộ hoặc một phần luồng dữ liệu?
-3. **Replication:** broker phải truyền bao nhiêu byte giữa leader và follower, cả khi bình thường lẫn khi ISR cần bắt kịp?
-4. **Recovery:** nếu replica bị trễ hoặc broker phải dựng lại dữ liệu, cần bao nhiêu băng thông để phục hồi trong thời gian mục tiêu?
+1. **Write:** how many bytes/records per second do producers send, and how many copies must brokers write?
+2. **Read:** how many consumer groups read the entire stream or part of it?
+3. **Replication:** how many bytes must brokers transfer between leaders and followers, both during normal operation and when ISRs need to catch up?
+4. **Recovery:** if a replica lags or a broker must rebuild data, how much bandwidth is needed to recover within the target window?
 
-Các phép tính dưới đây là mô hình ban đầu. Số liệu cuối cùng phải được hiệu chỉnh bằng benchmark trên workload thật, vì batch size, compression, phân bố key, partition placement, TLS, storage và traffic burst đều ảnh hưởng đến kết quả.
+The calculations below are an initial model. Final figures must be calibrated by benchmarking on a real workload, because batch size, compression, key distribution, partition placement, TLS, storage, and traffic bursts all affect the result.
 
-## 1. Chuẩn hóa đơn vị và đầu vào
+## 1. Standardizing Units and Inputs
 
-Trước khi tính, thống nhất cách biểu diễn:
+Before calculating, standardize notation:
 
-| Đại lượng | Ký hiệu | Đơn vị |
+| Quantity | Symbol | Unit |
 |---|---|---|
-| Tốc độ event đầu vào | `R` | records/s |
-| Kích thước record trung bình trước compression | `S` | bytes/record |
-| Băng thông logic | `B_logical` | bytes/s hoặc MB/s |
-| Hệ số dung lượng sau compression | `C` | tỷ lệ, ví dụ 0,5 nghĩa là còn 50% |
-| Băng thông record batch lưu trên log | `B_store` | bytes/s |
-| Replication factor | `RF` | số replica |
-| Số consumer group đọc dữ liệu | `G` | groups |
+| Input event rate | `R` | records/s |
+| Average record size before compression | `S` | bytes/record |
+| Logical bandwidth | `B_logical` | bytes/s or MB/s |
+| Compression size ratio | `C` | ratio, e.g. 0.5 means 50% remaining |
+| Record batch bandwidth stored on log | `B_store` | bytes/s |
+| Replication factor | `RF` | replicas |
+| Consumer groups reading data | `G` | groups |
 | Retention | `T` | seconds |
-| Thời gian phục hồi mục tiêu | `T_recovery` | seconds |
+| Target recovery time | `T_recovery` | seconds |
 
-Trong bài này, `1 MB = 1.000.000 bytes`, `1 GB = 1.000 MB`, `1 TB = 1.000 GB`. Nếu hệ thống báo MiB/GiB/TiB thì phải quy đổi theo cơ số 1024; không trộn đơn vị thập phân và nhị phân trong cùng phép tính.
+In this lesson, `1 MB = 1,000,000 bytes`, `1 GB = 1,000 MB`, `1 TB = 1,000 GB`. If tools report MiB/GiB/TiB, convert using base 1024; do not mix decimal and binary units in the same calculation.
 
-Kích thước record cần tính cả key, value, headers và phần framing/serialization có liên quan. Nếu chỉ lấy kích thước JSON value, kết quả sẽ thấp hơn thực tế. Với workload record rất nhỏ, protocol và request overhead có thể chiếm tỷ lệ đáng kể dù tổng payload byte thấp.
+Record size must include key, value, headers, and relevant framing/serialization overhead. Using only JSON value size will underestimate reality. For workloads with very small records, protocol and request overhead can account for a significant share even when total payload bytes are low.
 
-## 2. Tính băng thông ghi logic từ producer
+## 2. Calculating Producer Logical Write Bandwidth
 
-Nếu producer phát `R` record mỗi giây và kích thước trung bình mỗi record là `S` byte:
+If a producer sends `R` records per second with an average size of `S` bytes per record:
 
 \[
 B_{logical} = R \times S
 \]
 
-Ví dụ producer gửi 40.000 record/s, mỗi record trung bình 500 bytes:
+For example, a producer sends 40,000 records/s, averaging 500 bytes per record:
 
 \[
-B_{logical} = 40.000 \times 500 = 20.000.000\ bytes/s = 20\ MB/s
+B_{logical} = 40,000 \times 500 = 20,000,000\ bytes/s = 20\ MB/s
 \]
 
-Đây là băng thông logic trước compression. Với nhiều topic, tính riêng từng topic hoặc từng workload rồi cộng lại:
+This is logical bandwidth before compression. For multiple topics, calculate each topic or workload separately and sum them:
 
 \[
 B_{logical,total} = \sum_{i=1}^{n} R_i \times S_i
 \]
 
-Không nên chỉ dùng average toàn cluster. Một topic có payload lớn hoặc burst cao có thể quyết định capacity của broker leader dù tổng average vẫn thấp.
+Do not rely solely on cluster-wide averages. A single topic with large payloads or high bursts can dictate leader broker capacity even when the overall average remains low.
 
-### Từ băng thông trung bình sang peak bandwidth
+### From Average Bandwidth to Peak Bandwidth
 
-Hệ thống thường có giờ cao điểm, batch job hoặc event burst. Có thể mô hình hóa:
+Systems typically experience peak hours, batch jobs, or event bursts. You can model this as:
 
 \[
 B_{peak} = B_{average} \times F_{peak}
 \]
 
-`F_peak` là hệ số peak lấy từ traffic profile thực tế, không phải hằng số chung. Ví dụ average 20 MB/s, peak factor đo được là 2,5 thì write peak cần dự trù 50 MB/s logic. Nếu có burst ngắn, cần đo cả cửa sổ 1 giây, 1 phút và 5 phút; average theo ngày không phản ánh được burst làm đầy producer buffer hoặc broker request queue.
+`F_peak` is a peak factor taken from an actual traffic profile, not a universal constant. For example, with an average of 20 MB/s and a measured peak factor of 2.5, write peak requires provisioning for 50 MB/s logical. If short bursts occur, measure across 1-second, 1-minute, and 5-minute windows; a daily average will not reflect bursts that fill producer buffers or broker request queues.
 
-## 3. Tính ảnh hưởng của compression
+## 3. Accounting for Compression Impact
 
-Kafka producer nén record batch trước khi gửi. Gọi `C` là tỷ lệ byte sau nén so với byte trước nén:
+Kafka producers compress record batches before sending. Let `C` be the ratio of compressed bytes to uncompressed bytes:
 
 \[
 B_{store} = B_{logical} \times C
 \]
 
-Ví dụ 20 MB/s logic với compression ratio `C = 0,5`:
+For example, 20 MB/s logical with compression ratio `C = 0.5`:
 
 \[
-B_{store} = 20 \times 0,5 = 10\ MB/s
+B_{store} = 20 \times 0.5 = 10\ MB/s
 \]
 
-Trong ví dụ này, broker nhận và lưu khoảng 10 MB/s record batch đã nén cho một bản sao leader, chưa tính protocol overhead và các metadata khác.
+In this example, the broker receives and stores approximately 10 MB/s of compressed record batches for one leader copy, excluding protocol overhead and other metadata.
 
-Không được giả định mọi payload đều nén được 50%. JSON lặp lại nhiều field thường nén tốt hơn payload đã nén hoặc dữ liệu entropy cao. Nên đo `compression-rate-avg` trên producer với dữ liệu đại diện. Giá trị metric có thể được biểu diễn theo tỷ lệ khác nhau tùy client/exporter; kiểm tra unit trước khi dùng trong công thức.
+Do not assume every payload compresses by 50%. JSON with repeated fields typically compresses better than already-compressed payloads or high-entropy data. Measure `compression-rate-avg` on the producer with representative data. Metric values may be expressed differently depending on client/exporter; verify units before plugging them into formulas.
 
-Compression giảm network và disk bytes nhưng tiêu tốn CPU ở producer/broker/consumer. Nếu CPU trở thành bottleneck, tăng compression có thể làm throughput giảm dù byte truyền ít hơn. Hãy benchmark `none`, `gzip`, `snappy`, `lz4` hoặc `zstd` theo workload và phiên bản client/broker.
+Compression reduces network and disk bytes at the cost of CPU on producers, brokers, and consumers. If CPU becomes a bottleneck, increasing compression can lower throughput even though fewer bytes are transmitted. Benchmark `none`, `gzip`, `snappy`, `lz4`, or `zstd` for your workload and client/broker versions.
 
-## 4. Tính băng thông nhân bản theo replication factor
+## 4. Calculating Replication Bandwidth by Replication Factor
 
-Với replication factor `RF`, mỗi record batch được lưu trên một leader và `RF - 1` follower replica. Bỏ qua overhead, tổng lượng byte được ghi lên disk trên toàn cluster xấp xỉ:
+With replication factor `RF`, each record batch is stored on one leader and `RF - 1` follower replicas. Ignoring overhead, total bytes written to disk across the cluster is approximately:
 
 \[
 B_{disk,cluster} = B_{store} \times RF
 \]
 
-Lượng replication payload được leader gửi sang follower, tính mỗi bản sao một lần, xấp xỉ:
+The replication payload sent from leaders to followers, counted once per replica copy, is approximately:
 
 \[
 B_{replication} = B_{store} \times (RF - 1)
 \]
 
-Ví dụ `B_store = 10 MB/s`, `RF = 3`:
+For example, with `B_store = 10 MB/s`, `RF = 3`:
 
-- Leader nhận producer batch: khoảng 10 MB/s.
-- Hai follower nhận bản sao: tổng khoảng 20 MB/s.
-- Tổng disk write trên ba replica: khoảng 30 MB/s.
-- Replication payload leader-to-follower: khoảng 20 MB/s trên toàn cluster.
+- Leader receives producer batches: about 10 MB/s.
+- Two followers receive copies: about 20 MB/s total.
+- Total disk writes across three replicas: about 30 MB/s.
+- Leader-to-follower replication payload: about 20 MB/s cluster-wide.
 
-Ở góc nhìn NIC, tổng bytes gửi của leader cho replication và tổng bytes nhận của follower đều khoảng 20 MB/s. Nếu cộng cả inbound và outbound trên mọi broker, replication traffic có thể bị đếm hai lần. Khi làm capacity plan, phải ghi rõ đang đếm payload một chiều, bytes sent hay bytes received.
+From a NIC perspective, total bytes sent by leaders for replication and total bytes received by followers are each around 20 MB/s. If you sum both inbound and outbound across every broker, replication traffic can be double-counted. In a capacity plan, specify clearly whether you are counting one-way payload, bytes sent, or bytes received.
 
-`RF` không có nghĩa mọi broker đều ghi `RF` bản sao. Mỗi partition có một leader và các follower trên broker khác; một broker có thể làm leader cho một số partition và follower cho các partition khác. Capacity per broker phụ thuộc replica placement và leader distribution.
+`RF` does not mean every broker writes `RF` copies. Each partition has one leader and followers on other brokers; a broker can act as leader for some partitions and follower for others. Per-broker capacity depends on replica placement and leader distribution.
 
-## 5. Tính băng thông đọc theo consumer group
+## 5. Calculating Read Bandwidth by Consumer Group
 
-Trong consumer group truyền thống, các consumer member trong cùng group chia partition với nhau. Nếu group đọc toàn bộ topic, tổng dữ liệu group đọc xấp xỉ một lần luồng dữ liệu, không nhân với số member.
+In a traditional consumer group, consumer members within the same group share partitions. If a group reads the entire topic, total data read by the group is roughly one pass of the stream, not multiplied by member count.
 
-Ngược lại, các consumer group độc lập thường đọc cùng một luồng riêng biệt. Nếu có `G` group đều đọc toàn bộ topic:
+Conversely, independent consumer groups typically read the same stream separately. If `G` groups each read the entire topic:
 
 \[
 B_{consumer} \approx B_{store} \times G
 \]
 
-Ví dụ bốn consumer group độc lập cùng đọc toàn bộ topic có `B_store = 10 MB/s`:
+For example, four independent consumer groups each reading an entire topic with `B_store = 10 MB/s`:
 
 \[
 B_{consumer} \approx 10 \times 4 = 40\ MB/s
 \]
 
-Nếu group chỉ đọc một tập topic/partition hoặc chỉ nhận một phần dữ liệu do kiến trúc upstream, cần tính theo phần thực tế thay vì nhân nguyên luồng. Filter ở consumer thường không giảm lượng byte broker đã gửi nếu filter xảy ra sau khi fetch.
+If a group only reads a subset of topics/partitions or only receives part of the data by upstream design, calculate according to the actual share instead of multiplying the full stream. Filtering on the consumer side usually does not reduce bytes sent by the broker if filtering occurs after fetching.
 
-Một group replay offset cũ, chạy lại batch hoặc đọc lại dữ liệu có thể tạo read traffic bổ sung. Khi tính peak read, cần cộng replay workload vào số group tiêu thụ thường xuyên.
+A group replaying old offsets, re-running batches, or re-reading data can generate additional read traffic. When calculating peak read, add replay workloads on top of regular consuming groups.
 
-### Read bandwidth và broker egress
+### Read Bandwidth and Broker Egress
 
-Consumer fetch traffic thường là tải đọc lớn nhất của broker. Với nhiều group, cùng một record batch có thể được truyền nhiều lần đến các group khác nhau. Vì vậy, write rate thấp không đảm bảo network egress thấp.
+Consumer fetch traffic is often the largest read load on a broker. With multiple groups, the same record batch can be transmitted multiple times to different groups. Thus, a low write rate does not guarantee low network egress.
 
-Ví dụ một topic ghi 10 MB/s đã nén, có 6 consumer group độc lập đọc toàn bộ:
+For example, a topic writing 10 MB/s compressed with 6 independent consumer groups reading the entire stream:
 
 \[
 B_{consumer} = 10 \times 6 = 60\ MB/s
 \]
 
-Đây là egress payload ước lượng trước protocol/TLS overhead. Cần benchmark để xác định compression có được giữ trên đường fetch, mức fetch batching và phân bố consumer trên broker.
+This is estimated egress payload before protocol/TLS overhead. Benchmark to determine whether compression is preserved on the fetch path, fetch batching levels, and consumer distribution across brokers.
 
-## 6. Tách tải mạng client và inter-broker
+## 6. Separating Client and Inter-Broker Network Load
 
-Capacity mạng của cluster cần ít nhất hai luồng:
+Cluster network capacity needs at least two streams accounted for:
 
-- **Client traffic:** producer gửi dữ liệu vào leader; consumer fetch dữ liệu từ broker.
-- **Inter-broker traffic:** leader gửi replica data cho follower; broker có thể còn trao đổi metadata/control và các traffic vận hành khác.
+- **Client traffic:** producers sending data to leaders; consumers fetching data from brokers.
+- **Inter-broker traffic:** leaders sending replica data to followers; brokers also exchange metadata/control and other operational traffic.
 
-Một mô hình tổng quan một chiều:
+A high-level one-way model:
 
 \[
 B_{network,in} \approx B_{producer} + B_{replication,receive}
@@ -157,253 +157,253 @@ B_{network,in} \approx B_{producer} + B_{replication,receive}
 B_{network,out} \approx B_{consumer} + B_{replication,send}
 \]
 
-Trong đó `B_replication,receive` và `B_replication,send` đều gần `B_store × (RF-1)` ở quy mô toàn cluster trong trạng thái cân bằng. Chúng không phải hai khoản payload khác nhau; đó là hai đầu của cùng luồng replication.
+Here, `B_replication,receive` and `B_replication,send` are both close to `B_store × (RF-1)` at cluster scale in steady state. They are not two distinct payloads; they are the two ends of the same replication stream.
 
-Với ví dụ 10 MB/s stored write, RF=3, bốn group đọc toàn bộ:
+Using the example of 10 MB/s stored write, RF=3, four full-read groups:
 
-| Hạng mục | Băng thông payload ước lượng |
+| Item | Estimated payload bandwidth |
 |---|---:|
 | Producer ingress | 10 MB/s |
 | Follower replication receive | 20 MB/s |
 | Consumer egress | 40 MB/s |
 | Leader replication send | 20 MB/s |
 
-Cluster có thể cần tổng inbound khoảng 30 MB/s và outbound khoảng 60 MB/s, chưa kể overhead. Không lấy tổng 90 MB/s rồi gán cho một interface; cần phân bố theo broker, NIC và hướng traffic.
+The cluster may need about 30 MB/s total inbound and 60 MB/s outbound, excluding overhead. Do not sum 90 MB/s and assign it to a single interface; distribute it across brokers, NICs, and traffic directions.
 
-TLS, TCP/IP, request header, acknowledgement, retransmission, cross-rack routing và traffic quản trị tạo thêm overhead. Hệ số overhead nên được đo trên hạ tầng thật; không dùng một tỷ lệ cố định cho mọi môi trường.
+TLS, TCP/IP, request headers, acknowledgements, retransmissions, cross-rack routing, and administrative traffic add further overhead. Measure the overhead factor on real infrastructure; do not apply a single fixed percentage across every environment.
 
-### Ước lượng disk read và disk write
+### Estimating Disk Read and Disk Write
 
-Disk bandwidth không đồng nhất với network bandwidth. Kafka có thể phục vụ fetch từ OS page cache, vì vậy broker gửi 40 MB/s cho consumer không có nghĩa disk phải đọc vật lý đúng 40 MB/s.
+Disk bandwidth is not identical to network bandwidth. Kafka can serve fetches from the OS page cache, so a broker sending 40 MB/s to consumers does not mean the disk physically reads 40 MB/s.
 
-Ở trạng thái ổn định, tổng log write trên cluster có baseline:
+In steady state, total cluster log writes have a baseline of:
 
 \[
 B_{disk,write} \approx RF \times B_{store}
 \]
 
-Leader còn đọc log để phục vụ consumer fetch và follower replication. Nếu phần lớn fetch được phục vụ từ leader, read demand trước cache có thể ước lượng:
+Leaders also read logs to serve consumer fetches and follower replication. If most fetches are served from leaders, pre-cache read demand can be estimated as:
 
 \[
 B_{read,demand} \approx B_{consumer} + B_{replication}
 \]
 
-Nếu `H_cache` là tỷ lệ byte được phục vụ từ page cache, physical disk read có thể ước lượng sơ bộ:
+If `H_cache` is the fraction of bytes served from page cache, physical disk reads can be roughly estimated as:
 
 \[
 B_{disk,read} \approx B_{read,demand} \times (1-H_{cache})
 \]
 
-Đây là mô hình gần đúng để lập kế hoạch, không phải công thức đo chính xác. `H_cache` phải được suy ra từ metric hệ điều hành/broker và workload; cache hit theo request không nhất thiết bằng cache hit theo byte. Nếu consumer fetch được phục vụ từ follower nhờ replica selection/rack-aware fetching, tải read sẽ phân bố khác giữa leader và follower.
+This is an approximate planning model, not an exact measurement formula. `H_cache` must be derived from OS/broker metrics and workload behavior; per-request cache hit rate does not necessarily equal per-byte cache hit rate. If consumer fetches are served from followers via replica selection/rack-aware fetching, read load distributes differently between leaders and followers.
 
-Compaction, index access, log recovery và replica rebuild tạo thêm disk read/write ngoài baseline. Kafka append log chủ yếu là ghi tuần tự, nhưng filesystem, page cache, flush, compaction và storage device quyết định IOPS/latency thực tế. Hãy benchmark đồng thời sequential throughput, random read, fsync/flush behavior và disk latency trên loại volume production.
+Compaction, index access, log recovery, and replica rebuilds add disk reads/writes beyond the baseline. Kafka log appends are primarily sequential writes, but filesystem, page cache, flushing, compaction, and storage hardware determine actual IOPS and latency. Benchmark sequential throughput, random reads, fsync/flush behavior, and disk latency concurrently on production-grade volumes.
 
-## 7. Tính dung lượng lưu trữ theo retention
+## 7. Calculating Storage Capacity by Retention
 
-Với topic dùng `cleanup.policy=delete`, lưu lượng ghi đã nén ổn định `B_store` và retention `T` giây, dung lượng cho một replica xấp xỉ:
+For a topic using `cleanup.policy=delete`, steady compressed write rate `B_store`, and retention `T` seconds, capacity for one replica is approximately:
 
 \[
 D_{one\ replica} = B_{store} \times T
 \]
 
-Tổng dung lượng log trên toàn cluster:
+Total log storage cluster-wide:
 
 \[
 D_{cluster} = B_{store} \times T \times RF
 \]
 
-Với nhiều topic có retention và replication factor khác nhau:
+For multiple topics with different retentions and replication factors:
 
 \[
 D_{cluster} = \sum_{i=1}^{n} B_{store,i} \times T_i \times RF_i
 \]
 
-Sau đó áp dụng hệ số dữ liệu phụ `F_data` cho index, segment, thời gian xóa thực tế, compaction lag và biến động kích thước:
+Then apply an auxiliary data factor `F_data` for indexes, segments, actual deletion timing, compaction lag, and size variance:
 
 \[
 D_{estimate} = D_{cluster} \times F_{data}
 \]
 
-Cuối cùng, nếu chỉ muốn sử dụng tối đa tỷ lệ `U` của dung lượng đĩa đã cấp phát:
+Finally, if you want to use at most a fraction `U` of provisioned disk capacity:
 
 \[
 D_{provisioned} = \frac{D_{estimate}}{U}
 \]
 
-`F_data` và `U` phải được chọn theo kinh nghiệm vận hành và benchmark. Ví dụ `U=0,7` nghĩa là chỉ lập kế hoạch dùng 70% dung lượng raw, để còn không gian cho recovery, log segment mới, compaction và dao động tải. Đây là giả định planning, không phải giới hạn Kafka bắt buộc.
+`F_data` and `U` must be chosen from operational experience and benchmarks. For example, `U=0.7` means planning to use 70% of raw capacity, leaving room for recovery, new log segments, compaction, and load fluctuations. This is a planning assumption, not a mandatory Kafka limit.
 
-### Ví dụ tính dung lượng 7 ngày
+### 7-Day Storage Calculation Example
 
-Giả sử:
+Suppose:
 
-- Băng thông logic: 20 MB/s.
-- Hệ số sau compression: `C = 0,5`, do đó `B_store = 10 MB/s`.
-- Retention: 7 ngày = 604.800 giây.
+- Logical bandwidth: 20 MB/s.
+- Post-compression ratio: `C = 0.5`, so `B_store = 10 MB/s`.
+- Retention: 7 days = 604,800 seconds.
 - Replication factor: 3.
-- Hệ số dữ liệu phụ: `F_data = 1,2`.
-- Mức sử dụng đĩa mục tiêu: `U = 0,7`.
+- Auxiliary data factor: `F_data = 1.2`.
+- Target disk utilization: `U = 0.7`.
 
-Dung lượng một replica:
-
-\[
-10\ MB/s \times 604.800s = 6.048.000\ MB = 6,048\ TB
-\]
-
-Dung lượng log toàn cluster:
+Single-replica storage:
 
 \[
-6,048\ TB \times 3 = 18,144\ TB
+10\ MB/s \times 604,800s = 6,048,000\ MB = 6.048\ TB
 \]
 
-Sau hệ số dữ liệu phụ:
+Cluster-wide log storage:
 
 \[
-18,144\ TB \times 1,2 = 21,7728\ TB
+6.048\ TB \times 3 = 18.144\ TB
 \]
 
-Dung lượng raw cần cấp phát ở mức sử dụng 70%:
+After auxiliary data factor:
 
 \[
-21,7728\ TB / 0,7 \approx 31,104\ TB
+18.144\ TB \times 1.2 = 21.7728\ TB
 \]
 
-Nếu có 6 broker và phân bố hoàn toàn cân bằng, trung bình khoảng 5,184 TB raw disk mỗi broker. Thực tế cần xem replica placement, disk log directory, broker skew và dung lượng dự phòng khi mất một node; không nên chỉ lấy phép chia trung bình làm quyết định cuối cùng.
+Raw disk to provision at 70% utilization:
 
-## 8. Những yếu tố làm công thức retention thay đổi
+\[
+21.7728\ TB / 0.7 \approx 31.104\ TB
+\]
 
-### Topic compacted
+With 6 brokers and completely balanced distribution, that averages about 5.184 TB raw disk per broker. In practice, account for replica placement, disk log directories, broker skew, and reserve capacity when losing a node; do not base final decisions on simple average division alone.
 
-Với `cleanup.policy=compact`, dữ liệu cũ được giữ hoặc loại bỏ theo key và trạng thái compaction, không đơn giản bằng write rate nhân retention time. Dung lượng phụ thuộc:
+## 8. Factors That Alter the Retention Formula
 
-- Số key duy nhất và kích thước value hiện tại.
-- Tần suất cập nhật cùng key.
-- Tỷ lệ tombstone và `delete.retention.ms`.
-- Compaction lag, segment chưa được compact và tốc độ cleaner.
-- Khả năng có cả `compact,delete`.
+### Compacted Topics
 
-Với topic compacted, cần benchmark/quan sát kích thước log thực tế theo thời gian và dự trù không gian tạm cho compaction. Không dùng công thức retention delete thuần túy để sizing chính xác cho compacted topic.
+With `cleanup.policy=compact`, old data is retained or removed based on keys and compaction state rather than simply `write rate * retention time`. Storage depends on:
 
-### `retention.bytes` và segment
+- Number of unique keys and current value sizes.
+- Update frequency for the same keys.
+- Tombstone ratio and `delete.retention.ms`.
+- Compaction lag, uncompacted segments, and cleaner throughput.
+- Possible use of `compact,delete`.
 
-`retention.bytes` có thể giới hạn dung lượng theo partition; đây không phải giới hạn tổng cluster. `retention.ms`, `segment.bytes`, `segment.ms` và thời gian chạy cleaner/deletion ảnh hưởng thời điểm dữ liệu thực sự được xóa. Segment hiện hành chưa đóng có thể chưa đủ điều kiện xóa ngay khi vượt retention.
+For compacted topics, benchmark/observe actual log size over time and reserve temporary space for compaction. Do not use a pure delete-retention formula to accurately size compacted topics.
 
-### Tiered storage
+### `retention.bytes` and Segments
 
-Nếu dùng tiered storage, tách rõ local log tier và remote object storage. Local disk có thể chỉ giữ một phần dữ liệu nóng, trong khi remote storage giữ dữ liệu dài hạn. Capacity plan phải tính thêm:
+`retention.bytes` can cap storage per partition; it is not a cluster-wide limit. `retention.ms`, `segment.bytes`, `segment.ms`, and cleaner/deletion schedules affect when data is actually removed. The active, unclosed segment is not eligible for immediate deletion even when retention thresholds are crossed.
 
-- Local retention và cache/hotset trên broker.
-- Remote object storage theo retention và replication/erasure policy của nền tảng remote.
-- Network egress/ingress giữa broker và remote storage.
-- Chi phí fetch dữ liệu lạnh và thời gian phục hồi khi remote tier chậm.
+### Tiered Storage
 
-Không nhân replication factor Kafka với remote storage lần nữa nếu nền tảng remote đã có replication riêng; cần hiểu semantics durability của từng lớp.
+If using tiered storage, separate the local log tier from remote object storage. Local disks may retain only hot data, while remote storage holds long-term data. The capacity plan must additionally account for:
 
-## 9. Phân bố dung lượng và băng thông theo broker
+- Local retention and broker cache/hotset.
+- Remote object storage based on retention and the remote platform's replication/erasure policy.
+- Network egress/ingress between brokers and remote storage.
+- Cost of fetching cold data and recovery time when the remote tier is slow.
 
-Tổng capacity cluster đủ không có nghĩa mỗi broker đủ capacity. Mỗi broker có thể giữ replica cho nhiều partition, làm leader của một số partition và phục vụ nhiều consumer fetch hơn các node khác.
+Do not multiply Kafka's replication factor onto remote storage again if the remote platform already handles its own replication; understand the durability semantics of each layer.
 
-Với `N` broker, ước lượng trung bình ban đầu:
+## 9. Distributing Capacity and Bandwidth Across Brokers
+
+Sufficient total cluster capacity does not mean every individual broker has sufficient capacity. A broker may hold replicas for more partitions, lead hot partitions, and serve more consumer fetches than other nodes.
+
+With `N` brokers, an initial average estimate:
 
 \[
 B_{broker,avg} = \frac{B_{cluster,total}}{N}
 \]
 
-Để tính worst-case, dùng hệ số skew `K_skew` dựa trên leader/replica placement hoặc số đo:
+To calculate worst-case, use a skew factor `K_skew` based on leader/replica placement or measurements:
 
 \[
 B_{broker,peak} \approx B_{broker,avg} \times K_{skew}
 \]
 
-Không mặc định `K_skew = 1`. Nếu broker đang giữ nhiều leader partition hot hoặc consumer group tập trung kết nối một số broker, network/disk có thể mất cân bằng.
+Do not default to `K_skew = 1`. If a broker holds many hot partition leaders or consumer groups connect disproportionately to certain brokers, network/disk load can become unbalanced.
 
-Nên đánh giá riêng:
+Evaluate separately:
 
-- Producer ingress trên broker leader.
-- Disk write cho leader append và follower replica append.
+- Producer ingress on leader brokers.
+- Disk writes for leader appends and follower replica appends.
 - Replication bytes sent/received.
-- Consumer egress theo group và partition leader.
-- Disk read/page cache hit và network NIC saturation.
-- Số partition, số file segment và request rate.
+- Consumer egress by group and partition leader.
+- Disk reads/page cache hits and network NIC saturation.
+- Partition counts, log segment file counts, and request rates.
 
-Rack awareness giúp phân bố replica qua failure domain, nhưng có thể làm traffic cross-rack tăng. Khi tính network, phân biệt intra-rack và inter-rack để biết switch/uplink nào có thể thành bottleneck.
+Rack awareness distributes replicas across failure domains, which can increase cross-rack traffic. When calculating network capacity, separate intra-rack from inter-rack traffic to identify which switches/uplinks could become bottlenecks.
 
-## 10. Tính băng thông phục hồi replica bị trễ
+## 10. Calculating Recovery Bandwidth for Lagging Replicas
 
-Phải phân biệt **catch-up replica còn dữ liệu cũ** với **rebuild replica rỗng hoặc mất dữ liệu**.
+Distinguish between **catching up a replica that still has old data** and **rebuilding an empty or data-lost replica**.
 
-### Catch-up sau khi follower offline tạm thời
+### Catch-Up After Temporary Follower Offline
 
-Nếu follower giữ nguyên log và chỉ bị offline trong `T_offline`, lượng dữ liệu mới phát sinh trong thời gian đó xấp xỉ:
+If a follower retains its log and was only offline for `T_offline`, the new data generated during that interval is approximately:
 
 \[
 D_{backlog} = B_{partition,store} \times T_{offline}
 \]
 
-Đây là backlog ước lượng; cần cộng lag đã tồn tại trước khi offline và điều chỉnh theo compaction/retention nếu có.
+This is the estimated backlog; add any lag that existed prior to going offline and adjust for compaction/retention if applicable.
 
-Khi follower hoạt động lại, nó vừa phải nhận dữ liệu mới vừa phải xóa backlog cũ. Nếu mục tiêu catch-up trong `T_recovery`:
+When the follower returns, it must receive new ongoing data while draining the old backlog. If the goal is to catch up within `T_recovery`:
 
 \[
 B_{fetch,required} \approx B_{ongoing} + \frac{D_{backlog}}{T_{recovery}}
 \]
 
-`B_ongoing` là write rate tiếp tục phát sinh cho replica đó. Nếu follower chỉ fetch được bằng write rate hiện tại, nó sẽ giữ nguyên khoảng lag chứ không bắt kịp.
+`B_ongoing` is the continuous write rate arriving for that replica. If the follower only fetches at the current write rate, its lag stays constant rather than shrinking.
 
-Ví dụ partition có write rate 10 MB/s, follower offline 30 phút và cần catch-up trong 10 phút:
+For example, a partition has a write rate of 10 MB/s, a follower is offline for 30 minutes, and needs to catch up in 10 minutes:
 
 \[
-D_{backlog} = 10 \times 1.800 = 18.000\ MB = 18\ GB
+D_{backlog} = 10 \times 1,800 = 18,000\ MB = 18\ GB
 \]
 
 \[
-B_{fetch,required} = 10 + 18.000/600 = 40\ MB/s
+B_{fetch,required} = 10 + 18,000/600 = 40\ MB/s
 \]
 
-Follower cần fetch khoảng 40 MB/s trong giai đoạn phục hồi: 10 MB/s để theo kịp dữ liệu mới và 30 MB/s để xóa backlog trong 10 phút. Đây là payload rate trước overhead, và cần kiểm tra leader có đủ disk read/network egress để phục vụ.
+The follower needs to fetch about 40 MB/s during recovery: 10 MB/s to keep up with new data and 30 MB/s to clear the backlog in 10 minutes. This is payload rate before overhead, and you must verify the leader has enough disk read and network egress capacity to serve it.
 
-### Rebuild replica rỗng hoặc thay broker mất disk
+### Rebuilding Empty Replicas or Replacing a Broker with Lost Disks
 
-Nếu replica mới không có log local hợp lệ, lượng cần copy có thể gần bằng toàn bộ dữ liệu partition được giao cho replica đó:
+If a new replica has no valid local log, the amount to copy can be close to the entire partition data assigned to that replica:
 
 \[
 D_{rebuild} = \sum_{p \in assigned\ partitions} D_{partition,p}
 \]
 
-Nếu muốn rebuild trong `T_recovery` và write vẫn tiếp tục:
+To rebuild within `T_recovery` while writes continue:
 
 \[
 B_{rebuild,required} \approx \frac{D_{rebuild}}{T_{recovery}} + B_{ongoing}
 \]
 
-Đây là tải bổ sung lớn hơn nhiều so với catch-up follower offline ngắn. Nhiều replica rebuild đồng thời có thể làm leader disk read, broker egress và target disk write bão hòa. Nên giới hạn concurrency/reassignment throttle và dành headroom cho traffic client bình thường.
+This is a much larger additional load than catching up a briefly offline follower. Multiple simultaneous replica rebuilds can saturate leader disk reads, broker egress, and target disk writes. Limit concurrency/reassignment throttles and reserve headroom for normal client traffic.
 
-## 11. Tính khả năng drain consumer backlog
+## 11. Calculating Consumer Backlog Drain Capacity
 
-Consumer recovery cũng cần băng thông. Nếu consumer group có backlog `D_backlog` record hoặc byte, throughput xử lý bền vững là `B_process`, trong khi producer vẫn ghi mới ở tốc độ `B_in`:
+Consumer recovery also requires bandwidth. If a consumer group has a backlog `D_backlog` in records or bytes, sustainable processing throughput is `B_process`, while producers continue writing new data at `B_in`:
 
 \[
 T_{drain} = \frac{D_{backlog}}{B_{process} - B_{in}}
 \]
 
-Công thức chỉ có ý nghĩa khi `B_process > B_in`. Nếu consumer chỉ xử lý được bằng hoặc thấp hơn tốc độ ingest, backlog không thể giảm khi producer vẫn tiếp tục gửi.
+The formula is only meaningful when `B_process > B_in`. If consumers only process at or below the ingest rate, backlog cannot shrink while producers keep sending.
 
-`D_backlog`, `B_process` và `B_in` phải cùng đơn vị: đều là record/records-per-second hoặc đều là byte/bytes-per-second. Không lấy backlog tính bằng record chia cho throughput tính bằng MB/s.
+`D_backlog`, `B_process`, and `B_in` must use identical units: all in records and records/s, or all in bytes and bytes/s. Do not divide a record backlog by throughput in MB/s.
 
-Ví dụ backlog 900 GB, consumer xử lý được 50 MB/s và producer tiếp tục ghi 20 MB/s:
+For example, a 900 GB backlog, consumer processing at 50 MB/s, and producer continuing to write at 20 MB/s:
 
 \[
-T_{drain} = \frac{900.000\ MB}{50-20\ MB/s} = 30.000s \approx 8,33h
+T_{drain} = \frac{900,000\ MB}{50-20\ MB/s} = 30,000s \approx 8.33h
 \]
 
-Nếu dừng producer, thời gian drain lý thuyết là `900.000 / 50 = 18.000s`, khoảng 5 giờ. Thời gian thực tế còn phụ thuộc partition skew, downstream, retry, transaction, rebalance và event size.
+If producers stop, theoretical drain time is `900,000 / 50 = 18,000s`, about 5 hours. Actual time also depends on partition skew, downstream dependencies, retries, transactions, rebalances, and event size.
 
-Lag theo offset không luôn đổi trực tiếp thành byte. Muốn tính recovery bandwidth, nên dùng byte lag hoặc ước lượng event age/record size theo partition. Topic compacted hoặc có retention có thể có khoảng trống offset; `log end offset - committed offset` không phải lúc nào cũng là số record còn tồn tại.
+Offset lag does not always convert directly to bytes. To calculate recovery bandwidth, use byte lag or estimate event age and record size per partition. Compacted or retention-trimmed topics can have offset gaps; `log end offset - committed offset` is not always the exact count of remaining live records.
 
-## 12. Sizing partition và consumer concurrency
+## 12. Sizing Partitions and Consumer Concurrency
 
-Partition count ảnh hưởng đến parallelism, metadata, file segment, replication và khả năng phân bố tải. Số partition không nên chỉ chọn theo số broker.
+Partition count affects parallelism, metadata, segment files, replication, and load distribution. Partition count should not be chosen solely from broker count.
 
-Một ước lượng ban đầu:
+An initial estimate:
 
 \[
 P_{required} = \max\left(
@@ -413,135 +413,135 @@ P_{parallelism}
 \right)
 \]
 
-Trong đó:
+Where:
 
-- `R_partition,safe` là record/s bền vững đã benchmark cho một partition với payload và key distribution đại diện.
-- `B_partition,safe` là MB/s bền vững cho một partition.
-- `P_parallelism` là số partition cần để đạt consumer concurrency và phân bố leader mong muốn.
+- `R_partition,safe` is the sustainable benchmarked records/s per partition with representative payloads and key distribution.
+- `B_partition,safe` is the sustainable MB/s per partition.
+- `P_parallelism` is the partition count needed to achieve desired consumer concurrency and leader balance.
 
-Đây là công thức sàng lọc ban đầu, không phải partition calculator chính xác. Cần kiểm tra số partition trên mỗi broker, số replica, leader balance, hot key và số consumer group.
+This is an initial screening formula, not an exact partition calculator. You must inspect partitions per broker, total replicas, leader balance, hot keys, and consumer group counts.
 
-Trong consumer group truyền thống, số consumer active tối đa cho một topic bị giới hạn bởi số partition được assign. Tăng consumer vượt số partition không tăng parallelism của group. Với workload cần nhiều worker hơn partition, Share Groups có thể phân phối record ở mức record nhưng phải chấp nhận ordering trade-off; không dùng chúng như một cách tăng song song miễn phí cho luồng cần strict per-key ordering.
+In traditional consumer groups, the maximum number of active consumers for a topic is capped by the number of assigned partitions. Adding consumers beyond the partition count does not increase parallelism for that group. For workloads needing more workers than partitions, Share Groups can distribute records at the record level, but at the cost of ordering trade-offs; do not treat them as a free way to scale parallelism for streams requiring strict per-key ordering.
 
-## 13. Ví dụ capacity plan tổng hợp
+## 13. Consolidated Capacity Plan Example
 
-Giả sử một hệ thống có:
+Suppose a system has:
 
-- 40.000 event/s, kích thước trung bình 500 bytes.
-- Compression factor đo được `C = 0,5`.
+- 40,000 events/s, average size 500 bytes.
+- Measured compression factor `C = 0.5`.
 - `RF = 3`.
-- Retention 7 ngày.
-- 4 consumer group độc lập đọc toàn bộ topic.
-- 6 broker, phân bố ban đầu giả định tương đối cân bằng.
+- 7-day retention.
+- 4 independent consumer groups reading the entire topic.
+- 6 brokers, assuming a relatively balanced initial distribution.
 
-| Hạng mục | Công thức | Kết quả ước lượng |
+| Item | Formula | Estimated result |
 |---|---|---:|
-| Logical producer write | 40.000 × 500 B | 20 MB/s |
-| Stored/compressed write | 20 × 0,5 | 10 MB/s |
-| Replication payload một chiều | 10 × (3−1) | 20 MB/s |
-| Tổng cluster disk write | 10 × 3 | 30 MB/s |
+| Logical producer write | 40,000 × 500 B | 20 MB/s |
+| Stored/compressed write | 20 × 0.5 | 10 MB/s |
+| One-way replication payload | 10 × (3−1) | 20 MB/s |
+| Total cluster disk write | 10 × 3 | 30 MB/s |
 | Consumer egress | 10 × 4 groups | 40 MB/s |
-| Tổng inbound broker payload | Producer 10 + follower receive 20 | 30 MB/s |
-| Tổng outbound broker payload | Consumer 40 + leader replication send 20 | 60 MB/s |
-| Dung lượng log 7 ngày, toàn cluster | 10 MB/s × 604.800 × 3 | 18,144 TB |
-| Dung lượng với hệ số phụ 1,2 | 18,144 × 1,2 | 21,773 TB |
-| Raw disk ở mức sử dụng 70% | 21,773 / 0,7 | 31,104 TB |
+| Total inbound broker payload | Producer 10 + follower receive 20 | 30 MB/s |
+| Total outbound broker payload | Consumer 40 + leader replication send 20 | 60 MB/s |
+| 7-day log storage, cluster-wide | 10 MB/s × 604,800 × 3 | 18.144 TB |
+| Storage with 1.2 auxiliary factor | 18.144 × 1.2 | 21.773 TB |
+| Raw disk at 70% utilization | 21.773 / 0.7 | 31.104 TB |
 
-Nếu chia đều cho 6 broker, raw disk trung bình khoảng 5,184 TB/broker. Inbound/outbound trung bình theo phép chia sáu lần lượt là 5 MB/s và 10 MB/s mỗi broker, nhưng đây chỉ là baseline lý thuyết. Broker giữ nhiều leader hoặc replica của partition nóng có thể cao hơn đáng kể.
+Divided evenly across 6 brokers, raw disk averages about 5.184 TB/broker. Average inbound/outbound across six brokers is 5 MB/s and 10 MB/s per broker respectively, though this is only a theoretical baseline. Brokers hosting more leaders or replicas of hot partitions can run significantly higher.
 
-Ví dụ này chưa cộng traffic của schema registry, Connect, Streams changelog, remote storage, replay ngoài bốn group, compaction và recovery đồng thời. Hãy bổ sung các workload đó thành dòng riêng trong bảng capacity plan.
+This example excludes traffic from Schema Registry, Connect, Streams changelogs, remote storage, replays outside the four groups, compaction, and concurrent recovery. Add those workloads as separate rows in the capacity plan table.
 
-## 14. Dự trù capacity khi mất một broker
+## 14. Provisioning Capacity for Broker Loss
 
-Capacity plan không nên chỉ tính trạng thái đủ node. Khi một broker mất:
+A capacity plan should not assume all nodes are always online. When one broker is lost:
 
-- Một phần replica trở nên unavailable hoặc under-replicated.
-- Partition leader có thể chuyển sang broker khác.
-- Producer/consumer traffic được phân bố lại.
-- Follower replica có thể cần catch-up khi broker quay lại.
-- Nếu broker được thay mới, replica trên node mới có thể phải rebuild từ leader.
+- A portion of replicas become unavailable or under-replicated.
+- Partition leaders may fail over to other brokers.
+- Producer/consumer traffic redistributes.
+- Follower replicas may need to catch up when the broker returns.
+- If the broker is replaced, replicas on the new node may need to rebuild from leaders.
 
-Với `N` broker và tải phân bố hoàn toàn đều, mất một broker làm tải trung bình trên mỗi broker còn lại tăng theo hệ số:
+With `N` brokers and completely uniform load distribution, losing one broker increases average load per surviving broker by a factor of:
 
 \[
 F_{N-1} = \frac{N}{N-1}
 \]
 
-Ví dụ 6 broker, mất một node làm tải trung bình lý thuyết trên 5 node còn lại tăng `6/5 = 1,2`, tức 20%. Nhưng nếu node bị mất đang giữ nhiều leader partition nóng, mức tăng có thể lớn hơn. Phải mô phỏng placement thật thay vì chỉ dựa vào trung bình.
+For example, with 6 brokers, losing one node increases theoretical average load on the 5 remaining nodes by `6/5 = 1.2`, or 20%. However, if the lost node held hot partition leaders, the increase can be larger. Simulate actual placement rather than relying solely on averages.
 
-Nếu cluster chỉ vừa đủ capacity ở trạng thái bình thường, nó có thể không chịu được một broker failure và đồng thời phục hồi replica. Cần định nghĩa rõ N+1 headroom: cluster có thể tiếp tục phục vụ peak workload trong lúc một broker offline hay chỉ giữ availability ở tải giảm?
+If a cluster barely has enough capacity in steady state, it may be unable to tolerate a broker failure while simultaneously recovering replicas. Clearly define N+1 headroom: can the cluster continue serving peak workload with one broker offline, or only maintain availability at reduced load?
 
-## 15. Những yếu tố làm recovery chậm
+## 15. Factors That Slow Down Recovery
 
-| Yếu tố | Ảnh hưởng | Metric cần theo dõi |
+| Factor | Impact | Metrics to monitor |
 |---|---|---|
-| Leader disk read bão hòa | Không đọc đủ replica data để follower catch-up | Disk read throughput/latency, page cache |
-| Target disk write chậm | Replica nhận dữ liệu nhưng ghi log không kịp | Disk write latency/IOPS, filesystem queue |
-| Network uplink bão hòa | Fetch replica và client traffic tranh băng thông | NIC in/out, TCP retransmit, cross-rack traffic |
-| Quá nhiều replica phục hồi cùng lúc | Nhiều leader cùng gửi dữ liệu, gây burst | ReplicationBytesOut/In, fetcher lag, broker request latency |
-| Compression/CPU | Decompress/recompress hoặc TLS làm CPU tăng | CPU, GC, compression ratio, request handler idle |
-| Partition skew | Một số partition nóng phục hồi chậm hơn | Per-partition lag, leader/replica placement |
-| Consumer downstream chậm | Consumer backlog drain không đạt mục tiêu | Processing rate, database/API latency, retry |
-| Retention/compaction | Segment bị xóa/compact trong khi follower cần bắt kịp có thể thay đổi lượng dữ liệu cần phục hồi | Log start/end offset, cleaner metrics, replica lag |
+| Leader disk read saturation | Cannot read replica data fast enough for follower catch-up | Disk read throughput/latency, page cache |
+| Slow target disk writes | Replica receives data but cannot append to log fast enough | Disk write latency/IOPS, filesystem queue |
+| Network uplink saturation | Replica fetches and client traffic contend for bandwidth | NIC in/out, TCP retransmits, cross-rack traffic |
+| Too many replicas recovering at once | Many leaders transmit data simultaneously, causing bursts | `ReplicationBytesOut/In`, fetcher lag, broker request latency |
+| Compression/CPU | Decompression/recompression or TLS increases CPU usage | CPU, GC, compression ratio, request handler idle |
+| Partition skew | Hot partitions recover more slowly | Per-partition lag, leader/replica placement |
+| Slow downstream consumers | Consumer backlog drain misses target | Processing rate, database/API latency, retries |
+| Retention/compaction | Segments deleted/compacted while follower catches up change data to recover | Log start/end offsets, cleaner metrics, replica lag |
 
-Replication throttle có thể bảo vệ traffic client bằng cách giới hạn tốc độ phục hồi, nhưng kéo dài thời gian catch-up. Không throttle có thể phục hồi nhanh hơn nhưng gây latency hoặc throughput degradation cho production traffic. Cần đặt mục tiêu recovery và client SLO cùng lúc.
+Replication throttling can protect client traffic by capping recovery speed, at the cost of longer catch-up times. Leaving recovery unthrottled can finish faster but degrade production latency or throughput. Set recovery objectives and client SLOs together.
 
-## 16. Quy trình lập bảng capacity plan
+## 16. Capacity Planning Process
 
-1. Liệt kê topic, owner, peak records/s, average/peak record size, key distribution và compression.
-2. Ghi replication factor, `min.insync.replicas`, retention, cleanup policy và partition count theo từng topic.
-3. Tính logical write, stored write, disk write, replication payload và consumer egress.
-4. Tính dung lượng theo retention; tách delete, compacted và tiered topics.
-5. Phân bổ leader/replica lên từng broker và tính skew, rack traffic, disk/NIC per node.
-6. Tính kịch bản mất một broker, follower offline, replica rebuild và consumer backlog drain.
-7. Xác định headroom cho peak burst, recovery và maintenance; tránh dùng toàn bộ capacity đo được ở benchmark.
-8. Chạy benchmark với payload, compression, RF, consumer groups và failure scenario đại diện.
-9. Đối chiếu dự báo với `BytesIn/Out`, replication bytes, disk I/O, consumer lag và recovery time thực tế.
-10. Cập nhật mô hình khi traffic, retention, số group hoặc schema/payload thay đổi.
+1. List topics, owners, peak records/s, average/peak record sizes, key distribution, and compression.
+2. Record replication factor, `min.insync.replicas`, retention, cleanup policy, and partition count per topic.
+3. Calculate logical write, stored write, disk write, replication payload, and consumer egress.
+4. Calculate storage by retention; separate delete, compacted, and tiered topics.
+5. Map leaders/replicas onto brokers and evaluate skew, rack traffic, and per-node disk/NIC load.
+6. Model single-broker loss, offline follower catch-up, replica rebuilds, and consumer backlog drain.
+7. Define headroom for peak bursts, recovery, and maintenance; avoid running at 100% of benchmarked capacity.
+8. Run benchmarks with representative payloads, compression, RF, consumer groups, and failure scenarios.
+9. Reconcile forecasts against actual `BytesIn/Out`, replication bytes, disk I/O, consumer lag, and recovery times.
+10. Update the model whenever traffic, retention, group counts, or schemas/payloads change.
 
-## 17. Metrics nên thu thập để hiệu chỉnh mô hình
+## 17. Metrics to Collect for Model Calibration
 
-### Producer và broker
+### Producer and Broker
 
-- Producer `record-send-rate`, `record-size-avg`, `compression-rate-avg`, `request-latency-avg`, retry và buffer wait.
+- Producer `record-send-rate`, `record-size-avg`, `compression-rate-avg`, `request-latency-avg`, retries, and buffer waits.
 - Broker `BytesInPerSec`, `BytesOutPerSec`, `MessagesInPerSec`.
 - `ReplicationBytesInPerSec`, `ReplicationBytesOutPerSec`.
-- Produce/Fetch request rate và request latency theo broker.
-- Disk read/write throughput, latency, IOPS, page cache và filesystem usage.
-- NIC throughput theo hướng, interface và rack.
+- Produce/Fetch request rate and request latency per broker.
+- Disk read/write throughput, latency, IOPS, page cache, and filesystem usage.
+- NIC throughput by direction, interface, and rack.
 
-### Consumer và recovery
+### Consumer and Recovery
 
-- Consumer `records-consumed-rate`, fetch rate/bytes, records lag và event age.
-- Processing completion rate, downstream latency và retry count.
+- Consumer `records-consumed-rate`, fetch rate/bytes, records lag, and event age.
+- Processing completion rate, downstream latency, and retry count.
 - Replica fetcher lag, ISR shrink/expand, under-replicated partitions.
-- Recovery duration, replica bytes copied và tốc độ catch-up.
-- Changelog/Streams restore throughput nếu workload dùng stateful Kafka Streams.
+- Recovery duration, replica bytes copied, and catch-up rate.
+- Changelog/Streams restore throughput if workloads use stateful Kafka Streams.
 
-Tên JMX metric có thể khác theo Kafka version và exporter. Hãy xác định đúng counter/gauge/meter và unit trước khi tính rate. Không cộng `BytesInPerSec` với `ReplicationBytesInPerSec` nếu metric tổng đã bao gồm replication traffic; kiểm tra định nghĩa MBean để tránh double count.
+Exact JMX metric names vary by Kafka version and exporter. Verify counter/gauge/meter types and units before calculating rates. Do not add `BytesInPerSec` and `ReplicationBytesInPerSec` if an aggregate metric already includes replication traffic; check MBean definitions to avoid double-counting.
 
-## 18. Checklist kiểm chứng capacity
+## 18. Capacity Validation Checklist
 
-- [ ] Tính write rate từ record/s và serialized record size thực tế.
-- [ ] Đo compression ratio bằng payload đại diện.
-- [ ] Tính replication disk/network theo RF của từng topic.
-- [ ] Cộng read traffic của từng consumer group độc lập; không nhân theo số member trong cùng group.
-- [ ] Tách client traffic và inter-broker traffic, inbound và outbound.
-- [ ] Tính retention cho từng topic, gồm RF và cleanup policy.
-- [ ] Tách compacted/tiered storage khỏi công thức delete retention đơn giản.
-- [ ] Kiểm tra disk, NIC và leader/replica skew theo từng broker.
-- [ ] Tính catch-up follower và full replica rebuild theo recovery time mục tiêu.
-- [ ] Tính consumer drain time khi producer vẫn tiếp tục ghi.
-- [ ] Mô phỏng mất một broker và maintenance window.
-- [ ] Giữ headroom cho burst, replication recovery và compaction.
-- [ ] Benchmark throughput/latency trong trạng thái bình thường và khi recovery chạy đồng thời.
-- [ ] Cập nhật capacity plan theo số đo production, không giữ mãi giả định ban đầu.
+- [ ] Calculate write rate from actual records/s and serialized record size.
+- [ ] Measure compression ratio using representative payloads.
+- [ ] Calculate replication disk/network based on each topic's RF.
+- [ ] Add read traffic for each independent consumer group; do not multiply by members within the same group.
+- [ ] Separate client traffic and inter-broker traffic, inbound and outbound.
+- [ ] Calculate retention per topic, including RF and cleanup policy.
+- [ ] Separate compacted/tiered storage from simple delete-retention formulas.
+- [ ] Check disk, NIC, and leader/replica skew per broker.
+- [ ] Calculate follower catch-up and full replica rebuild against target recovery time.
+- [ ] Calculate consumer drain time while producers continue writing.
+- [ ] Simulate single-broker loss and maintenance windows.
+- [ ] Keep headroom for bursts, replication recovery, and compaction.
+- [ ] Benchmark throughput/latency in steady state and during concurrent recovery.
+- [ ] Update the capacity plan with production measurements instead of keeping initial assumptions static.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka Design: Replication, log retention và consumer model](https://kafka.apache.org/documentation/#design)
-- [Apache Kafka Broker Configs: Log retention và replication](https://kafka.apache.org/documentation/#brokerconfigs)
-- [Apache Kafka Monitoring: BrokerTopicMetrics và replication metrics](https://kafka.apache.org/documentation/#monitoring)
+- [Apache Kafka Design: Replication, log retention, and consumer model](https://kafka.apache.org/documentation/#design)
+- [Apache Kafka Broker Configs: Log retention and replication](https://kafka.apache.org/documentation/#brokerconfigs)
+- [Apache Kafka Monitoring: BrokerTopicMetrics and replication metrics](https://kafka.apache.org/documentation/#monitoring)
 - [Apache Kafka Performance Tools](https://kafka.apache.org/documentation/#basic_ops_performance)
 
-Capacity Kafka phải tính đồng thời write, read, replication, storage và recovery. Replication factor làm tăng disk write và inter-broker traffic; mỗi consumer group độc lập làm tăng read egress; retention quyết định dung lượng lưu; còn recovery cần băng thông vượt lên trên write rate đang tiếp diễn để xóa backlog. Khi mô hình được tính theo từng topic, phân bố theo từng broker và kiểm chứng bằng benchmark/failure test, cluster sẽ có đủ headroom để vừa phục vụ peak traffic vừa phục hồi sau sự cố.
+Kafka capacity must simultaneously account for writes, reads, replication, storage, and recovery. Replication factor increases disk writes and inter-broker traffic; each independent consumer group adds read egress; retention determines stored capacity; and recovery requires bandwidth above ongoing write rates to drain backlogs. When the model is calculated per topic, mapped per broker, and validated via benchmarks and failure tests, the cluster will have enough headroom to serve peak traffic and recover from incidents.

@@ -1,88 +1,88 @@
-# Kiểm tra giới hạn tài nguyên, hàng đợi và điểm nghẽn
+# Inspect Resource Limits, Queues, and Bottlenecks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mối quan hệ giữa **tải đầu vào**, **năng lực xử lý**, **mức sử dụng**, **saturation**, **thông lượng hữu ích**, **độ dài/tuổi hàng đợi** và **thời gian hoàn thành hành trình người dùng**.
-- Phân biệt một tài nguyên có mức sử dụng cao với **điểm nghẽn đang giới hạn throughput**; tìm bước mà tải đến vượt khả năng phục vụ hoặc công việc bị giữ lại lâu nhất.
-- Kiểm tra có hệ thống các giới hạn **CPU, bộ nhớ, I/O, mạng, file descriptor, connection/thread pool, database, queue/broker, worker concurrency và autoscaling** mà không làm production suy giảm thêm.
-- Dùng metrics, logs, traces và chỉ số nghiệp vụ để xác lập giả thuyết có thể kiểm chứng; đọc đúng các dấu hiệu như **CPU throttling, OOM/restart, lock wait, pool acquire, consumer lag, queue age, retry/requeue và DLQ**.
-- Chọn giảm thiểu theo tác động và rủi ro dưới sự điều phối **Incident Command**, kiểm soát việc tăng capacity, điều tiết tải và xác nhận phục hồi sau khi backlog được xử lý an toàn.
-- Chuyển bằng chứng về giới hạn tài nguyên thành cải tiến **runbook, alert, capacity planning, postmortem không đổ lỗi và game day**.
+- Explain the relationships among **inbound load**, **processing capacity**, **utilization**, **saturation**, **useful throughput**, **queue depth/age**, and **user-journey completion time**.
+- Distinguish a highly utilized resource from **the bottleneck limiting throughput**; locate the step where arrivals exceed service capacity or work is held longest.
+- Systematically inspect limits across **CPU, memory, I/O, network, file descriptors, connection/thread pools, databases, queues/brokers, worker concurrency, and autoscaling** without degrading production further.
+- Use metrics, logs, traces, and business metrics to build testable hypotheses; properly interpret signals like **CPU throttling, OOM/restarts, lock waits, pool acquire, consumer lag, queue age, retries/requeues, and DLQ**.
+- Select mitigations by impact and risk under **Incident Command**, control capacity scaling, throttle load, and verify recovery once backlogs drain safely.
+- Turn resource-limit evidence into improvements in **runbooks, alerts, capacity planning, blameless postmortems, and game days**.
 
-## 1. Một hệ thống chậm không nhất thiết thiếu CPU
+## 1. A Slow System Is Not Necessarily Short on CPU
 
-Khi người dùng báo đơn hàng, hóa đơn hoặc thông báo bị trễ, phản xạ thường gặp là mở CPU dashboard, thấy 90% rồi tăng số pod. Nhưng mức sử dụng CPU cao **chưa chứng minh CPU là điểm nghẽn**, và CPU thấp **không chứng minh hệ thống đủ năng lực**.
+When users report delayed orders, invoices, or notifications, the usual reflex is opening the CPU dashboard, seeing 90%, and scaling pods. Yet high CPU utilization **does not prove CPU is the bottleneck**, and low CPU **does not prove the system has sufficient capacity**.
 
-Ví dụ, một worker có CPU 30% vẫn chỉ xử lý được 50 job/phút vì tất cả các luồng đều chờ kết nối database. Ngược lại, một worker nén PDF có CPU 95% và xử lý 500 job/phút trong khi chỉ có 200 job/phút đi vào có thể vẫn đáp ứng tốt nhu cầu. Chẩn đoán đúng phải nối **tài nguyên**, **dòng công việc** và **tác động người dùng**.
+For instance, a worker at 30% CPU may process only 50 jobs/minute because every thread is waiting for a database connection. Conversely, a PDF-compression worker at 95% CPU completing 500 jobs/minute when only 200 jobs/minute arrive may still meet demand smoothly. Accurate diagnostics connects **resources**, **work queues**, and **user impact**.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, bài này tập trung vào pha chẩn đoán hệ thống của chu trình: phát hiện tác động, phân cấp severity, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục và cập nhật thông tin. Một biểu đồ kỹ thuật là **bằng chứng để ra quyết định**, không thay thế tiêu chí thành công nghiệp vụ.
+In the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson focuses on the system-diagnostics phase of the lifecycle: detecting impact, classifying severity, organizing Incident Command, investigating, mitigating, verifying recovery, and updating stakeholders. Technical charts are **evidence for decisions**, never a substitute for business success criteria.
 
-> **Nguyên tắc:** Bắt đầu từ điều người dùng không hoàn tất được, lần theo hàng đợi và điểm chờ của mỗi bước, rồi xác minh giới hạn nào thực sự làm giảm **throughput hoàn thành hữu ích**. Đừng mở rộng capacity hoặc phát lại công việc chỉ vì thấy queue dài.
+> **Principle:** Start from what users cannot complete, trace queues and wait points step by step, and verify which limit actually depresses **useful completed throughput**. Never scale capacity or replay work solely because a queue looks long.
 
-### 1.1. Phân biệt các thuật ngữ
+### 1.1. Distinguish Key Terms
 
-| Thuật ngữ | Ý nghĩa vận hành | Câu hỏi cần hỏi |
+| Term | Operational Meaning | Question to Ask |
 | --- | --- | --- |
-| **Offered load / arrival rate** | Tốc độ công việc mới được đưa tới hệ thống | Mỗi phút có bao nhiêu **logical operations** mới? |
-| **Service capacity** | Năng lực xử lý bền vững trong điều kiện đã định | Ở tải/loại việc hiện tại, tối đa hoàn tất bao nhiêu? |
-| **Throughput hữu ích** | Công việc **hoàn tất thành công** trong một đơn vị thời gian | Có bao nhiêu đơn/hóa đơn đạt trạng thái cuối hợp lệ? |
-| **Utilization** | Phần năng lực tài nguyên đang được dùng | CPU cores đang dùng, pool connections đang sử dụng là bao nhiêu? |
-| **Saturation** | Áp lực vượt hoặc sát giới hạn, thường thể hiện ở chờ/từ chối/throttling | Có queue wait, throttled, rejected, OOM hoặc lock wait không? |
-| **Queue depth** | Số đơn vị công việc đang chờ theo định nghĩa của queue | Có tính in-flight, retry, scheduled, DLQ không? |
-| **Queue age** | Thời gian công việc đã chờ; có thể là tuổi item cũ nhất | Người dùng lâu nhất đang bị chậm bao lâu? |
-| **Concurrency / in-flight** | Số công việc được giữ và chưa hoàn tất cùng lúc | Chúng đang chạy hay đang chờ I/O/lock/pool? |
-| **Bottleneck** | Khâu đang giới hạn thông lượng/độ trễ của đường xử lý xét đến | Nếu khâu đó tốt hơn, business outcome có cải thiện? |
-| **Backpressure** | Tín hiệu hoặc cơ chế khiến upstream điều tiết khi downstream không theo kịp | Có từ chối, giảm tốc độ hoặc giữ queue có giới hạn không? |
+| **Offered load / arrival rate** | Rate at which new work enters the system | How many new **logical operations** arrive per minute? |
+| **Service capacity** | Sustainable processing rate under defined conditions | At current load/job mix, what is the maximum completion rate? |
+| **Useful throughput** | Work **successfully completed** per unit time | How many orders/invoices reach a valid final state? |
+| **Utilization** | Fraction of resource capacity currently in use | How many CPU cores or pool connections are actively used? |
+| **Saturation** | Pressure at or beyond limits, often shown as waits/rejections/throttling | Are there queue waits, throttles, rejections, OOMs, or lock waits? |
+| **Queue depth** | Number of queued work units per queue definition | Does it include in-flight, retries, scheduled, or DLQ? |
+| **Queue age** | How long work has waited; may track the oldest item | How long has the oldest waiting user been delayed? |
+| **Concurrency / in-flight** | Units of work currently held unfinished simultaneously | Are they executing or waiting on I/O/locks/pools? |
+| **Bottleneck** | The stage limiting throughput/latency along the path under review | If that stage improved, would business outcomes improve? |
+| **Backpressure** | Signal or mechanism causing upstream to slow down when downstream falls behind | Are requests rejected, rate-limited, or queues bounded? |
 
-**Giới hạn cấu hình** không đồng nghĩa **điểm nghẽn đang hoạt động**. Việc một HPA có `maxReplicas=8` chỉ trở thành vấn đề về capacity khi workload cần năng lực cao hơn số instance hiện có và không có khâu khác đang giới hạn kết quả.
+A **configured limit** does not equal an **active bottleneck**. An HPA setting of `maxReplicas=8` becomes a capacity issue only when the workload demands more than eight instances and no other stage is already capping throughput.
 
-### 1.2. Phân biệt triệu chứng với cơ chế
+### 1.2. Distinguish Symptoms from Mechanisms
 
-| Dữ kiện | Có thể là triệu chứng | Điều cần kiểm chứng |
+| Observation | Possible Symptom Role | What to Verify |
 | --- | --- | --- |
-| Người dùng đợi hóa đơn 8 phút | Tác động nghiệp vụ | Job có vào queue, được nhận, hoàn tất hay lỗi không? |
-| Queue backlog = 2.000 | Tác vụ đang tích lũy | Enqueue nhanh hơn completion, consumer giảm hay metric bao gồm retry? |
-| CPU throttled periods cao | Bị giới hạn CPU theo quota trong những chu kỳ đo | Tác động lên service time/throughput có phù hợp timeline không? |
-| Database connections đạt max | Pool/DB limit bị chạm | Đang chạy query hay nhiều connection bị giữ mà không làm việc? |
-| Consumer lag tăng | Vị trí đọc trong stream tụt lại phía sau producer | Có partition bị kẹt, xử lý chậm, rebalance hoặc timestamp delay không? |
-| 503/reject tăng | Cơ chế bảo vệ hoặc tài nguyên hết khả năng phục vụ | Đây là trigger hay phản ứng fail-fast sau khi downstream đã chậm? |
+| Users wait 8 minutes for invoices | Business impact | Did jobs enter the queue, get picked up, finish, or error? |
+| Queue backlog = 2,000 | Work accumulating | Enqueue faster than completion, consumer drop, or metric counting retries? |
+| High CPU throttled periods | CPU capped by quota during measurement intervals | Does impact on service time/throughput match timeline? |
+| Database connections at max | Pool/DB limit reached | Running queries, or connections held idle without doing useful work? |
+| Consumer lag rising | Consumer offset falling behind producer | Stuck partition, slow processing, rebalance, or timestamp lag? |
+| 503/rejections rising | Protective mechanism or resource exhaustion | Is this the trigger or a fail-fast reaction after downstream slowed? |
 
-Một chỉ số có thể là *triệu chứng của khâu A* nhưng đồng thời là *nguyên nhân trực tiếp làm khâu B chậm*. Điều quan trọng là xác định **đang giải thích kết quả nào**.
+A metric can be a *symptom of stage A* while simultaneously serving as the *direct cause slowing stage B*. Always specify **which outcome is being explained**.
 
-## 2. Mô hình dòng công việc và hàng đợi
+## 2. Workflow and Queueing Models
 
-### 2.1. Vẽ đúng đường đi của một logical operation
+### 2.1. Map the True Path of a Logical Operation
 
-Trước khi chẩn đoán, hình dung các bước có thể giữ việc lại:
+Before diagnosing, visualize every stage capable of holding work:
 
 ```mermaid
 flowchart LR
-    U[Người dùng yêu cầu hóa đơn] --> A[Billing API]
+    U[User requests invoice] --> A[Billing API]
     A --> B[(Job store / outbox)]
     B --> Q[[Invoice jobs queue]]
     Q --> W[Invoice worker]
     W --> R[PDF renderer]
     R --> S[(Object storage)]
     W --> D[(Invoice status DB)]
-    D --> N[Thông báo hoàn tất]
+    D --> N[Completion notification]
     N --> U
 ```
 
-API có thể trả `202 Accepted` khi đã ghi job; **nghiệp vụ chỉ thành công** khi bản PDF hợp lệ đã được tạo, lưu, ghi trạng thái và sẵn sàng cho người dùng theo yêu cầu. Nếu queue là nơi chính gây chờ, HTTP API có thể xanh hoàn toàn trong khi thời gian hoàn thành nghiệp vụ vượt giới hạn.
+The API may return `202 Accepted` once the job is persisted; **business success** occurs only when a valid PDF is rendered, stored, status-recorded, and available to the user as requested. If the queue is where delays happen, the HTTP API can stay completely green while business completion time breaches limits.
 
-Ở mỗi cạnh cần có:
+At each edge, track:
 
-- Tốc độ đi vào, tốc độ xử lý thành công và lỗi.
-- Số việc đang chờ và số đang xử lý (in-flight).
-- Thời gian chờ, thời gian thực hiện và thời gian hoàn tất đầu-cuối.
-- Retry, requeue, DLQ và chính sách ack.
-- Thông tin cohort (version, region, loại tác vụ) và một khóa liên kết logical operation.
+- Arrival rate, successful completion rate, and error rate.
+- Waiting items and actively processing items (in-flight).
+- Wait time, execution time, and end-to-end completion time.
+- Retries, requeues, DLQ, and ack policies.
+- Cohort info (version, region, task type) and a join key for logical operations.
 
-### 2.2. Backlog tăng khi lượng công việc vào lớn hơn ra
+### 2.2. Backlogs Grow When Arrivals Exceed Departures
 
-Với một queue mà mỗi job được đếm **một lần** và không có đường requeue đặc biệt, trong một khoảng thời gian:
+For a queue where each job is counted **once** without special requeue paths, over a time interval:
 
 ```text
 backlog_end ≈ backlog_start
@@ -91,190 +91,190 @@ backlog_end ≈ backlog_start
               - logical_jobs_removed_by_other_terminal_paths
 ```
 
-Nếu mỗi phút có 400 job mới mà chỉ 250 job hoàn thành, backlog có xu hướng tăng khoảng **150 job/phút**, sau 10 phút khoảng **1.500 job**, với điều kiện các số đo cùng phạm vi và cùng đơn vị. Với broker at-least-once, các metric `messages_published` có thể đếm cả retry/requeue; ack không nhất thiết là business success. **Không lấy hiệu hai counter bất kỳ rồi gọi đó là backlog.**
+If 400 new jobs arrive per minute while only 250 complete, backlog tends to grow roughly **150 jobs/min**, or around **1,500 jobs** after 10 minutes, assuming metrics share scope and units. With at-least-once brokers, `messages_published` metrics may count retries/requeues, and acks do not necessarily mean business success. **Never subtract two arbitrary counters and call it backlog.**
 
-Ví dụ: một job được consumer đọc, lỗi, requeue rồi đọc lại. Broker có thể ghi hai deliveries nhưng nghiệp vụ vẫn có **một** job logic chưa hoàn thành. Để chẩn đoán hiệu quả, nên tách:
+For example, a job is read by a consumer, fails, requeues, and is read again. The broker records two deliveries while the business still has **one** uncompleted logical job. For effective diagnostics, separate:
 
-1. **New jobs** — công việc nghiệp vụ mới.
-2. **Attempts/deliveries** — tổng số lần thử xử lý.
-3. **Successes** — job có trạng thái cuối thành công, không đếm trùng.
-4. **Failures and terminal dispositions** — từ chối, hủy có chủ đích, DLQ.
-5. **Ready/in-flight/scheduled/retry/DLQ** — từng vùng của backlog theo broker/ứng dụng.
+1. **New jobs** — new business work.
+2. **Attempts/deliveries** — total processing tries.
+3. **Successes** — jobs reaching valid final state, counted once.
+4. **Failures and terminal dispositions** — rejections, intentional cancellations, DLQ.
+5. **Ready/in-flight/scheduled/retry/DLQ** — distinct backlog buckets per broker/app.
 
-### 2.3. Độ dài queue và tuổi queue trả lời hai câu hỏi khác nhau
+### 2.3. Queue Depth and Queue Age Answer Different Questions
 
-Queue depth cao có thể là một **burst ngắn** mà worker đang rút dần nhanh; nó không nhất thiết làm vi phạm mục tiêu nếu tuổi job thấp. Ngược lại, một queue chỉ vài chục item vẫn có thể chứa một job bị chặn hàng giờ do **head-of-line blocking** hoặc một partition không được xử lý.
+High queue depth can be a **short burst** that workers drain quickly; it need not breach targets if job age stays low. Conversely, a queue with only dozens of items can hold a job blocked for hours due to **head-of-line blocking** or an unassigned partition.
 
-Hãy đo:
+Measure:
 
-| Metric | Câu hỏi | Bẫy |
+| Metric | Question | Trap |
 | --- | --- | --- |
-| Ready jobs | Có bao nhiêu việc chưa được consumer nhận? | Không gồm in-flight ở nhiều broker |
-| Oldest ready job age | Có job nào chờ quá lâu không? | Có thể thấp giả nếu item già bị chuyển sang in-flight/DLQ |
-| End-to-end completion time | Người dùng chờ từ lúc yêu cầu tới trạng thái cuối bao lâu? | Phải bao gồm queue wait, retries và công đoạn sau worker |
-| Consumer active / partitions assigned | Worker có thực sự nhận được việc không? | Nhiều pod không có nghĩa nhiều consumer hữu ích |
-| Enqueue rate vs successful completion rate | Queue có xu hướng tích hay được xử lý dần? | Retry hoặc delayed messages gây lệch |
-| DLQ and retry backlog | Công việc có bị chuyển sang nhánh lỗi không? | Ready queue giảm vì DLQ tăng không phải phục hồi nghiệp vụ |
+| Ready jobs | How much work is waiting to be picked up? | Excludes in-flight in many brokers |
+| Oldest ready job age | Has any job waited too long? | Looks artificially low once old items move to in-flight/DLQ |
+| End-to-end completion time | How long does the user wait from request to final state? | Must include queue wait, retries, and post-worker steps |
+| Active consumers / assigned partitions | Are workers actually receiving work? | Many pods do not guarantee many active consumers |
+| Enqueue rate vs. successful completion rate | Is the queue growing or draining? | Retries or delayed messages skew ratios |
+| DLQ and retry backlog | Is work shifting into failure paths? | Ready queue shrinking because items moved to DLQ is not recovery |
 
-### 2.4. Little's Law: dùng được khi nào?
+### 2.4. Little's Law: When Does It Apply?
 
-Trong hệ thống ổn định với định nghĩa nhất quán về luồng và thời gian lưu trú, **Little's Law** liên hệ số công việc trung bình trong hệ thống (`L`), throughput/arrival rate trung bình (`λ`) và thời gian trung bình trong hệ thống (`W`):
+In a steady-state system with consistent flow and residence-time boundaries, **Little's Law** relates average work in the system (`L`), average arrival/throughput rate (`λ`), and average time in the system (`W`):
 
 ```text
 L = λ × W
 
-Ví dụ ở trạng thái ổn định:
-  10 job/giây × 3 giây trong hệ thống ≈ 30 job trung bình
+Steady-state example:
+  10 jobs/sec × 3 sec in system ≈ 30 jobs on average
 ```
 
-Nếu queue đang tăng liên tục, hệ thống **chưa ở trạng thái ổn định**, không được lấy công thức để dự đoán chính xác backlog hoặc thời gian đợi tức thời. Cũng phải chọn đúng ranh giới: thời gian từ nhận request đến hoàn tất nghiệp vụ khác thời gian nằm trong broker.
+If queues are growing continuously, the system is **not in steady state**; do not use the formula to forecast instantaneous backlog or wait times. Boundaries must also match: time from HTTP request to final business state differs from broker residence time.
 
-Một chỉ dấu quan trọng là khi utilization tiến gần giới hạn, **thời gian chờ có thể tăng phi tuyến** do biến thiên thời gian xử lý, burst traffic, tranh chấp tài nguyên và lịch phục vụ. Tránh suy rằng tăng tải 10% chỉ làm latency tăng 10%.
+A critical property is that as utilization nears limits, **wait times can climb nonlinearly** due to processing variance, burstiness, resource contention, and scheduling. Never assume a 10% load bump yields only a 10% latency increase.
 
-## 3. Các nhóm giới hạn tài nguyên và dấu vết cần kiểm tra
+## 3. Resource-Limit Categories and Signals to Inspect
 
-### 3.1. CPU: sử dụng, throttling và thời gian xử lý
+### 3.1. CPU: Utilization, Throttling, and Processing Time
 
-Một pod tiêu thụ nhiều CPU có thể là điều bình thường với tác vụ nén hoặc render. Để xác định CPU đang giới hạn throughput, cần xem đồng thời:
+A pod using high CPU can be completely normal for compression or rendering. To verify whether CPU is limiting throughput, inspect together:
 
-- CPU sử dụng theo **cores** và theo pod/container; so với **requests/limits** nếu dùng Kubernetes.
-- Số chu kỳ bị **CFS throttling** hoặc chỉ số tương đương theo phiên bản cgroup/runtime.
-- Thời gian xử lý job, run queue, latency và successful jobs/sec.
-- Số pod/replicas hiện tại, target HPA, max replicas, resource requests và lịch thay đổi version.
-- CPU thực tế ở node và khả năng scheduling thêm pod; nút “tăng replicas” không tạo capacity nếu cluster không còn chỗ.
+- CPU usage in **cores** per pod/container compared against **requests/limits** in Kubernetes.
+- **CFS throttled periods** or equivalent metrics per cgroup/runtime version.
+- Job processing duration, run queues, latency, and successful jobs/sec.
+- Current pod/replica count, HPA targets, max replicas, resource requests, and version history.
+- Actual node CPU and scheduling capacity; clicking "scale replicas" creates zero capacity if the cluster has no room.
 
-Một container có CPU usage thấp hơn `limit` nhưng vẫn bị throttling trong các burst ngắn; trung bình 5 phút có thể che peak. Ngược lại, tỷ lệ chu kỳ CFS throttled cao **không trực tiếp tương đương** phần trăm CPU time bị mất hoặc phần trăm hiệu năng giảm. Phải đối chiếu workload, thời gian xử lý và throughput.
+A container with average CPU below its `limit` can still suffer throttling during short bursts; 5-minute averages hide peaks. Conversely, a high CFS throttled-period ratio **does not directly equal** the percentage of CPU time lost or throughput lost. Correlate against workload, processing time, and throughput.
 
-### 3.2. Bộ nhớ, GC và OOM
+### 3.2. Memory, GC, and OOM
 
-Các tín hiệu:
+Signals:
 
-- Working set/RSS so với memory limit, xu hướng tăng và biến động theo job size.
-- Heap, GC pause, allocation rate, major page faults và swap pressure nếu có.
-- OOMKilled, restarts, container exit reason, readiness thay đổi.
-- Concurrent jobs hoặc buffer/batch quá lớn, memory giữ sau khi job kết thúc.
+- Working set/RSS relative to memory limits, growth trend, and variation by job size.
+- Heap usage, GC pauses, allocation rate, major page faults, and swap pressure if present.
+- OOMKilled events, restarts, container exit reasons, readiness transitions.
+- Concurrent jobs or oversized buffers/batches, memory retained post-job.
 
-**CPU thấp + thời gian xử lý tăng** có thể là GC pause, memory reclaim hoặc chờ I/O. **Memory cao** không tự chứng minh memory leak: có thể là cache hợp lệ. Cần so theo thời gian, sau GC, theo version/cỡ job và lượng công việc. Không bật heap dump lớn trên production đang cạn bộ nhớ mà chưa đánh giá tác động và dữ liệu nhạy cảm.
+**Low CPU + rising processing time** can indicate GC pauses, memory reclaim, or I/O waits. **High memory** alone does not prove a memory leak: it can be legitimate caching. Inspect trends over time, post-GC baselines, version/job-size correlation, and workload. Never capture massive heap dumps on memory-starved production pods without assessing impact and sensitive data.
 
-### 3.3. I/O và network
+### 3.3. I/O and Network
 
-Đối với disk/object storage/network, đo **latency và hàng đợi** thay vì chỉ throughput:
+For disk, object storage, and network, measure **latency and queues** rather than throughput alone:
 
-| Tài nguyên | Metric hữu ích | Vì sao chỉ nhìn % sử dụng là chưa đủ |
+| Resource | Useful Metrics | Why % Utilization Alone Is Insufficient |
 | --- | --- | --- |
-| Disk | p95/p99 I/O latency, IOPS, queue depth, throttling, errors | Disk bận có thể phục vụ nhanh; hoặc I/O chậm do contention/cloud quota |
-| Object storage | request duration, 429/5xx, time-to-first-byte, retries | Băng thông không cao vẫn có thể bị giới hạn request rate |
-| Network | RTT, retransmission/loss, connect/TLS latency, timeouts, bandwidth | Kết nối chậm do packet loss mà CPU thấp |
-| File descriptors | FD usage, `EMFILE`, socket state, connection churn | Cạn FD khiến không mở được socket dù CPU còn |
-| DNS/TLS | error, lookup/connect time, cert expiry, handshake failures | Timeout trước khi request đến downstream khác timeout server xử lý |
+| Disk | p95/p99 I/O latency, IOPS, queue depth, throttling, errors | Busy disks may still serve fast; or I/O stalls on contention/cloud quotas |
+| Object storage | Request duration, 429/5xx, time-to-first-byte, retries | Low bandwidth can still hit request-rate limits |
+| Network | RTT, retransmissions/loss, connect/TLS latency, timeouts, bandwidth | Packet loss slows connections while CPU stays low |
+| File descriptors | FD usage, `EMFILE`, socket states, connection churn | FD exhaustion blocks new sockets despite idle CPU |
+| DNS/TLS | Errors, lookup/connect time, cert expiry, handshake failures | Pre-downstream timeouts differ from server-processing timeouts |
 
-Nếu kết luận do “network”, cần chỉ ra cạnh và bước cụ thể (resolve, connect, TLS, read, write), không dùng một biểu đồ ping từ máy người trực làm đại diện toàn bộ đường đi của người dùng.
+If blaming "network," pinpoint the exact edge and phase (resolve, connect, TLS, read, write), rather than using a ping from an operator's laptop to represent the entire user path.
 
-### 3.4. Database, connection pool và khóa
+### 3.4. Databases, Connection Pools, and Locks
 
-Một DB có CPU thấp nhưng nhiều request vẫn chờ vì:
+A DB can show low CPU while many requests stall because:
 
-- Pool phía ứng dụng hết slot, caller đợi **acquire connection**.
-- Query chờ lock, transaction giữ khóa quá lâu.
-- Storage I/O hoặc log flush chậm.
-- Số connection đạt ngưỡng database, quá nhiều connection gây context switching.
-- Query plan thay đổi, thiếu index, hot row/partition hoặc replication lag ảnh hưởng nhánh đọc.
+- Application-side pools run out of slots; callers wait to **acquire connections**.
+- Queries wait on locks; transactions hold locks too long.
+- Storage I/O or WAL/log flushes stall.
+- Connections hit DB limits, or excessive connections cause context-switching overhead.
+- Query plans regress, indexes are missing, hot rows/partitions contend, or replication lag affects reads.
 
-Phân biệt **pool wait trước khi có kết nối** với **query execution sau khi lấy được kết nối**. Tăng pool size có thể làm DB quá tải nặng hơn nếu query đang chậm; tăng worker replicas cũng có thể nhân tổng số connection (`pods × pool_size_per_pod`) vượt database max connections.
+Separate **pool wait before acquiring a connection** from **query execution after acquisition**. Increasing pool size can worsen DB overload if queries are already slow; scaling worker replicas also multiplies total connections (`pods × pool_size_per_pod`) beyond database max connections.
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to Test |
 | --- | --- |
-| Pool acquire p95 tăng, active đạt pool max | Pool limit thấp hoặc connection bị giữ lâu; xem thời gian query/transaction |
-| Active connections thấp, lock wait cao | Một số giao dịch đang chặn công việc; tăng pool không giải quyết lock |
-| Query p95 tăng nhưng pool wait không tăng | Query/DB I/O/lock chậm hoặc query mix thay đổi |
-| Connection error tăng khi scale pods | Tổng kết nối có thể vượt giới hạn DB |
-| Replica lag tăng | Nhánh đọc có thể trả dữ liệu cũ; không dùng replica cho đối soát cần nhất quán nếu không phù hợp |
+| Pool acquire p95 up, active at pool max | Low pool limit or connections held long; inspect query/transaction durations |
+| Active connections low, lock wait high | Certain transactions block others; enlarging pool will not fix locks |
+| Query p95 up while pool wait stays flat | Slow queries, DB I/O, locks, or changed query mix |
+| Connection errors rise when scaling pods | Total connections likely exceeded DB ceiling |
+| Replica lag rising | Read paths may serve stale data; unsafe for strict-consistency reconciliation |
 
-### 3.5. Broker, worker concurrency và giới hạn song song thực tế
+### 3.5. Brokers, Worker Concurrency, and True Parallelism Limits
 
-Với message broker/stream, số pod tăng không đảm bảo số tác vụ chạy song song tăng. Một số giới hạn thường gặp:
+With message brokers/streams, adding pods does not guarantee more parallel execution. Common limits include:
 
-- **Partition count:** trong cùng consumer group của một hệ thống partitioned stream, số partition có thể giới hạn số consumer nhận dữ liệu đồng thời.
-- **Prefetch/concurrency per worker:** mức lấy trước, số luồng, giới hạn in-flight và xử lý tuần tự theo key.
-- **Ack/retry semantics:** message processing thất bại liên tục, requeue, nack, DLQ hoặc visibility timeout dẫn tới xử lý lại.
-- **Message size và thời gian xử lý:** một vài item lớn có thể chặn partition, trong khi dashboard hiển thị hàng đợi nhỏ.
-- **Downstream capacity:** tăng consumer khiến database, API bên ngoài hoặc object storage bão hòa.
+- **Partition count:** within one consumer group of a partitioned stream, partition count caps how many consumers actively receive data.
+- **Prefetch / per-worker concurrency:** prefetch sizes, thread counts, in-flight caps, and per-key ordering.
+- **Ack/retry semantics:** repeated failures, requeues, nacks, DLQs, or visibility timeouts causing reprocessing.
+- **Message size and duration:** a few huge items can block a partition while aggregate queue depth looks small.
+- **Downstream capacity:** adding consumers saturates databases, external APIs, or object storage.
 
-Đối với Kafka-like systems, **consumer lag** thường phản ánh khoảng cách giữa offset mà consumer đã xử lý/commit và phần dữ liệu mới ở partition, nhưng ý nghĩa cụ thể phụ thuộc metric và cách commit. Lag giảm chưa chắc business state hoàn tất nếu commit xảy ra trước side effect. Với broker kiểu queue, có thể có metric ready, unacked, delayed và DLQ khác nhau; không suy chúng là một số đếm duy nhất.
+For Kafka-like systems, **consumer lag** typically reflects the gap between committed/processed offsets and latest partition offsets, though exact meaning depends on metrics and commit timing. Dropping lag does not guarantee business state completed if commits occur before side effects. Queue-style brokers expose distinct ready, unacked, delayed, and DLQ counts; never treat them as a single number.
 
-### 3.6. Autoscaling: scale có thực sự tạo throughput?
+### 3.6. Autoscaling: Does Scaling Actually Create Throughput?
 
-Một biểu đồ “desired replicas tăng” chưa chứng minh đã có worker mới **ready và xử lý thành công**. Kiểm tra:
+A chart showing "desired replicas increasing" does not prove new workers are **ready and completing work**. Check:
 
-1. **Trigger scale:** CPU/memory, queue length/age hay custom metric nào đang điều khiển autoscaler?
-2. **Ceiling:** `maxReplicas`, quota, namespace, cluster/node capacity.
-3. **Ready time:** pod scheduling, image pull, init, readiness, warmup, connection establishment.
-4. **Useful concurrency:** partition, consumer group assignment, resource per replica.
-5. **Downstream headroom:** storage, DB, provider, rate limit.
-6. **Feedback behavior:** scale theo CPU có thể không phản ứng khi worker bị **I/O-bound**, còn scale theo queue có thể overshoot nếu metric lag/age trễ.
+1. **Scale trigger:** is CPU/memory, queue depth/age, or a custom metric driving the autoscaler?
+2. **Ceiling:** `maxReplicas`, resource quotas, namespaces, cluster/node capacity.
+3. **Ready time:** pod scheduling, image pull, init containers, readiness probes, warmup, connection setup.
+4. **Useful concurrency:** partitions, consumer-group assignment, resources per replica.
+5. **Downstream headroom:** storage, DB, providers, rate limits.
+6. **Feedback behavior:** CPU-based scaling fails to react when workers are **I/O-bound**, while queue-based scaling can overshoot if lag/age metrics lag.
 
-Chỉ thay đổi giới hạn HPA nếu hiểu trigger, chỗ nghẽn thật, ảnh hưởng chi phí và tác dụng phụ. Autoscaling là cơ chế mở rộng năng lực dưới điều kiện nhất định, không phải biện pháp chữa mọi lỗi chẩn đoán.
+Change HPA limits only when you understand the trigger, true bottleneck, cost impact, and side effects. Autoscaling expands capacity under specific conditions; it is not a cure-all for diagnostic gaps.
 
-## 4. Tìm điểm nghẽn bằng bằng chứng, không phải bằng đồ thị đỏ nhất
+## 4. Find Bottlenecks with Evidence, Not the Reddest Chart
 
-### 4.1. Bắt đầu từ kết quả người dùng và khoanh phạm vi
+### 4.1. Start from User Outcomes and Bound Scope
 
-Hỏi: “Đơn có được nhận nhưng hóa đơn không xuất hiện?”; “Lỗi chỉ xảy ra khi tạo PDF cỡ lớn?”; “Mọi vùng hay chỉ region A?”; “Business completion SLI đang ở mức nào và thay đổi từ khi nào?”
+Ask: "Are orders accepted while invoices fail to appear?"; "Do errors happen only on huge PDFs?"; "All regions or only region A?"; "Where is the business completion SLI and when did it shift?"
 
-Giữ riêng:
+Track separately:
 
-- `T0`: lúc hành trình người dùng bắt đầu suy giảm.
-- `T_detect`: lúc alert hoặc nhân sự phát hiện.
-- `T_change`: deploy, cấu hình, traffic hay dependency change.
-- `T_mitigate` và `T_recover`: lúc hành động có hiệu lực và kết quả nghiệp vụ phục hồi.
+- `T0`: when the user journey began degrading.
+- `T_detect`: when alerts fired or staff noticed.
+- `T_change`: deploy, config, traffic, or dependency changes.
+- `T_mitigate` and `T_recover`: when actions took effect and business outcomes recovered.
 
-Đừng lấy thời điểm alert làm T0 khi telemetry cho thấy ảnh hưởng đã bắt đầu sớm hơn. Phân cấp severity theo tác động và chính sách tổ chức, không chỉ từ một ngưỡng CPU 90%.
+Never take alert time as T0 when telemetry shows impact started earlier. Classify severity by impact and organizational policy, not an arbitrary 90% CPU threshold.
 
-### 4.2. Tìm bước giới hạn throughput
+### 4.2. Locate the Stage Limiting Throughput
 
-Một cách nhanh là xác định **ở đâu dòng việc dồn lại**:
+A fast method is finding **where work piles up**:
 
 ```mermaid
 flowchart TD
-    A[Business completion SLI giảm] --> B[Đối chiếu new jobs, success, queue age]
-    B --> C{Arrivals vượt successful completions?}
-    C -- Không --> D[Kiểm tra deadline, trạng thái cuối, lỗi đo hoặc job cụ thể bị kẹt]
-    C -- Có --> E[Khoanh queue/consumer đang tích việc]
-    E --> F{Consumer active và xử lý?}
-    F -- Không --> G[Readiness, crash, partition assignment, config]
-    F -- Có --> H[So service time, in-flight và thời gian chờ]
-    H --> I{Khâu nào chạm giới hạn?}
-    I --> J[CPU/memory/IO/pool/lock/downstream]
-    J --> K[Kiểm tra giả thuyết và guardrails]
-    K --> L[IC chọn giảm thiểu an toàn]
-    L --> M[Đo thành công nghiệp vụ, backlog và công việc tồn]
+    A[Business completion SLI drops] --> B[Compare new jobs, successes, queue age]
+    B --> C{Arrivals exceed successful completions?}
+    C -- No --> D[Check deadlines, final states, measurement bugs, or stuck jobs]
+    C -- Yes --> E[Locate queue/consumer building backlog]
+    E --> F{Consumers active and processing?}
+    F -- No --> G[Readiness, crashes, partition assignment, config]
+    F -- Yes --> H[Compare service time, in-flight, and wait time]
+    H --> I{Which stage hits a limit?}
+    I --> J[CPU/memory/IO/pool/locks/downstream]
+    J --> K[Test hypotheses and guardrails]
+    K --> L[IC picks safe mitigation]
+    L --> M[Measure business success, backlog, and stuck work]
     D --> K
     G --> K
 ```
 
-**Điểm nghẽn không nhất thiết là nơi có latency lớn nhất**: một bước có latency cao nhưng throughput đủ có thể không giới hạn cả hệ thống, trong khi một tài nguyên hạn chế số công việc đồng thời có thể giữ backlog dài. Cần nhìn **thời gian nằm trong bước** và **năng lực xử lý hữu ích**.
+**The bottleneck is not always the stage with the highest latency**: a slow step with ample parallelism may not cap system throughput, whereas a concurrency-capped resource builds long queues. Inspect both **time spent in stage** and **useful processing capacity**.
 
-### 4.3. Một bảng kiểm định giả thuyết
+### 4.3. Hypothesis Testing Table
 
-| Giả thuyết | Nếu đúng dự đoán | Bằng chứng làm yếu |
+| Hypothesis | Predicted If True | Weakening Evidence |
 | --- | --- | --- |
-| **H1: producer tăng tải** | New logical jobs/min tăng trước queue depth; worker throughput không tăng tương ứng | New jobs ổn định nhưng service time tăng |
-| **H2: CPU quota giới hạn worker** | Throttled periods/processing time tăng, CPU limit thấp; completion giảm theo workload | Throttle không đổi, chủ yếu chờ DB pool/I/O |
-| **H3: database pool nghẽn** | Pool acquire wait/in-flight ở max, DB time hoặc connection holding dài | Pool wait thấp, renderer CPU chiếm critical path |
-| **H4: giới hạn consumer partitions** | Pods ready tăng nhưng active assignments/throughput không tăng | Partitions đủ, mọi consumer đều đang xử lý tối đa |
-| **H5: retry amplification** | Attempts/job tăng khi new jobs không đổi, downstream load tăng | Attempts/logical job ổn định, không có requeue đáng kể |
-| **H6: quan sát sai** | Chỉ metric thay đổi, job state và số hoàn tất nghiệp vụ vẫn bình thường | Completion SLI và transaction state đều suy giảm |
+| **H1: producer load surge** | New logical jobs/min rise before queue depth; worker throughput does not scale proportionally | New jobs flat while service time grows |
+| **H2: CPU quota limits workers** | Throttled periods/processing time rise, CPU limit low; completion drops with workload | Throttling unchanged; waits are mostly DB pool/I/O |
+| **H3: database pool bottleneck** | Pool acquire wait/in-flight at max, DB time or connection hold time long | Pool wait low; renderer CPU dominates critical path |
+| **H4: consumer partition limit** | Ready pods grow while active assignments/throughput stay flat | Enough partitions; all consumers busy at max |
+| **H5: retry amplification** | Attempts/job climb while new jobs stay flat; downstream load climbs | Attempts/logical job steady; negligible requeues |
+| **H6: measurement error** | Only metrics shifted; job states and business completions remain normal | Completion SLI and transaction states both degraded |
 
-Các giả thuyết có thể đồng thời đúng: một bản render mới tốn CPU hơn (trigger), pod bị giới hạn CPU (bottleneck), autoscaler chạm trần (yếu tố góp phần), retry thiếu backoff (khuếch đại). Tránh dừng ở một từ “CPU cao” như lời giải thích đầy đủ.
+Multiple hypotheses can hold at once: a heavier renderer release (trigger), pod CPU caps (bottleneck), HPA ceiling (contributing factor), and backoff-free retries (amplifier). Never stop at "high CPU" as a complete explanation.
 
-## 5. Truy vấn PromQL và dashboard minh họa
+## 5. Illustrative PromQL Queries and Dashboards
 
-**Các tên metric, nhãn và dashboard dưới đây là giả định.** Cần điều chỉnh theo instrumentation, loại metric, đơn vị và các biến thể của exporter/runtime. Không sao chép truy vấn như thể chúng chắc chắn tồn tại trong production.
+**Metric names, labels, and dashboards below are hypothetical.** Adapt to your actual instrumentation, metric types, units, and exporter/runtime variants. Never run queries assuming they exist verbatim in production.
 
-### 5.1. Tốc độ tạo job và hoàn tất thành công
+### 5.1. Job Creation vs. Successful Completion Rates
 
 ```promql
-# Job nghiệp vụ mới được đưa vào hệ thống mỗi phút
+# New business jobs enqueued per minute
 60 * sum by (region) (
   rate(invoice_jobs_enqueued_total{
     kind="new_invoice"
@@ -283,7 +283,7 @@ Các giả thuyết có thể đồng thời đúng: một bản render mới t�
 ```
 
 ```promql
-# Job có trạng thái cuối thành công mỗi phút
+# Jobs reaching final successful state per minute
 60 * sum by (region) (
   rate(invoice_jobs_completed_total{
     outcome="success"
@@ -291,30 +291,30 @@ Các giả thuyết có thể đồng thời đúng: một bản render mới t�
 )
 ```
 
-Nếu counter completed có thể được phát **nhiều lần cho một job** do retry hoặc duplicate processing, nó chưa đo unique completed operations. Tương tự, việc message ack có thể xảy ra trước commit; hãy xác nhận ngữ nghĩa counter trước khi đối chiếu số liệu.
+If the `completed` counter can increment **multiple times per job** due to retries or duplicate runs, it does not measure unique completed operations. Likewise, message acks can happen before commits; verify counter semantics before comparing numbers.
 
-### 5.2. Ready backlog, in-flight và tuổi job cũ nhất
+### 5.2. Ready Backlog, In-Flight, and Oldest Job Age
 
 ```promql
-# Số job sẵn sàng trong queue, giả định là gauge
+# Ready jobs waiting in queue, assuming gauge
 sum by (region) (
   invoice_queue_ready_jobs{queue="invoice-jobs"}
 )
 ```
 
 ```promql
-# Tuổi job cũ nhất còn chờ, giả định là gauge tính bằng giây
+# Age of oldest waiting job, assuming gauge in seconds
 max by (region) (
   invoice_queue_oldest_age_seconds{queue="invoice-jobs"}
 )
 ```
 
-Đọc cùng `in_flight`, retry delay, DLQ và completion SLI. Một broker có thể loại job in-flight khỏi ready queue nên ready giảm chưa chắc người dùng đã được phục vụ. Nếu oldest age bằng 0 khi consumer lấy item quá hạn rồi xử lý lâu, business end-to-end age vẫn có thể tăng.
+Read alongside `in_flight`, retry delays, DLQ, and completion SLIs. Brokers often remove in-flight jobs from ready queues, so falling ready counts do not guarantee users are served. If oldest ready age drops to 0 after a consumer claims an old item and stalls, end-to-end business age still climbs.
 
-### 5.3. CPU usage và throttled periods theo pod
+### 5.3. CPU Usage and Throttled Periods per Pod
 
 ```promql
-# CPU usage đo bằng số core trung bình theo pod
+# Average CPU usage in cores per pod
 sum by (pod) (
   rate(container_cpu_usage_seconds_total{
     namespace="billing",
@@ -324,7 +324,7 @@ sum by (pod) (
 ```
 
 ```promql
-# Tỷ lệ chu kỳ CFS bị throttling (khi exporter/runtime hỗ trợ)
+# Fraction of CFS periods throttled (when supported by exporter/runtime)
 sum by (pod) (
   rate(container_cpu_cfs_throttled_periods_total{
     namespace="billing",
@@ -343,12 +343,12 @@ clamp_min(
 )
 ```
 
-**Không diễn giải tỷ lệ chu kỳ bị throttling thành “CPU chậm đi X%”**. Cần đối chiếu thời gian xử lý job, CPU quota, resource requests/limits và cấu hình CFS/cgroup. Một số môi trường không phát các metric đó hoặc có tên khác.
+**Do not interpret throttled-period ratio as "CPU slowed by X%."** Correlate against job processing time, CPU quota, resource requests/limits, and CFS/cgroup config. Some environments omit these metrics or name them differently.
 
-### 5.4. Giới hạn HPA và replica hiện tại
+### 5.4. HPA Ceiling and Current Replicas
 
 ```promql
-# Ví dụ nếu kube-state-metrics xuất các metric này
+# Example if kube-state-metrics exports these metrics
 kube_horizontalpodautoscaler_status_current_replicas{
   namespace="billing", horizontalpodautoscaler="invoice-worker"
 }
@@ -360,12 +360,12 @@ kube_horizontalpodautoscaler_spec_max_replicas{
 }
 ```
 
-Hãy so thêm desired/current/available/ready replicas, scheduling failures và worker throughput. HPA có thể báo current = max nhưng không có nghĩa mọi pod ready, không có nghĩa mỗi pod nhận được partition, và không có nghĩa downstream chịu thêm tải.
+Compare desired/current/available/ready replicas, scheduling failures, and worker throughput. HPA reporting `current = max` does not mean every pod is ready, every pod received partitions, or downstream can tolerate more load.
 
-### 5.5. p95 processing time của worker
+### 5.5. Worker Processing Time p95
 
 ```promql
-# Classic histogram; bucket quan sát thời gian job xử lý (giây)
+# Classic histogram; buckets observing job processing duration (seconds)
 histogram_quantile(
   0.95,
   sum by (le, region, version) (
@@ -374,280 +374,279 @@ histogram_quantile(
 )
 ```
 
-Processing time của worker **không bao gồm thời gian chờ queue** nếu instrumentation chỉ bọc handler. Cần thêm metric thời gian **từ lúc job được tạo tới trạng thái cuối**, và đảm bảo bucket/sample count đủ tin cậy. Không lấy trung bình các p95 vùng để tính p95 chung.
+Worker processing time **excludes queue wait time** if instrumentation wraps only the handler. Add an end-to-end metric **from job creation to final state**, ensuring adequate buckets and sample counts. Never average regional p95s to obtain an overall p95.
 
-### 5.6. Pool wait và lỗi tài nguyên
+### 5.6. Pool Wait and Resource Errors
 
-Với DB pool, theo dõi gauge active/idle/pending và histogram acquire time nếu có; với bộ nhớ, quan sát working set, OOMKill và restart; với object storage, xem request errors/throttling và RTT. Không giả định metric `db_pool_wait_seconds` hay `worker_gc_pause` có sẵn khi chưa instrument.
+For DB pools, monitor active/idle/pending gauges and acquire-time histograms if available; for memory, track working set, OOMKills, and restarts; for object storage, watch request errors/throttling and RTT. Never assume metrics like `db_pool_wait_seconds` or `worker_gc_pause` exist without verifying instrumentation.
 
-**Không dùng correlation ID/job ID làm nhãn metrics Prometheus**: mỗi job tạo giá trị mới, khiến cardinality nổ. Dùng nhãn có tập giá trị hữu hạn như queue, region, service, version, job_type/outcome; tra sự kiện cụ thể qua structured logs, traces hoặc exemplars nếu hỗ trợ.
+**Never use correlation IDs or job IDs as Prometheus metric labels**: each job creates a new label value, exploding cardinality. Use bounded labels like queue, region, service, version, `job_type`/`outcome`; trace individual jobs via structured logs, traces, or exemplars where supported.
 
-## 6. Thử nghiệm chẩn đoán và thay đổi capacity phải an toàn
+## 6. Diagnostic Tests and Capacity Changes Must Be Safe
 
-### 6.1. Ưu tiên quan sát không tác động trước
+### 6.1. Prefer Zero-Impact Observations First
 
-Thứ tự ví dụ:
+Illustrative sequence:
 
-| Phép kiểm tra | Giá trị thông tin | Rủi ro thường gặp |
+| Check | Information Value | Common Risk |
 | --- | --- | --- |
-| So business SLI, enqueue, successful throughput và queue age trên dashboard hiện có | Xác nhận tác động và khâu tích backlog | Metric lag hoặc định nghĩa sai |
-| Kiểm tra replica ready/max, pod restarts và throttling | Phân biệt thiếu capacity, crash và limit | Thường thấp nếu chỉ đọc |
-| Lấy mẫu traces theo cùng loại job và version | Tìm renderer/DB/storage nào giữ critical path | Sampling không đại diện |
-| Lọc structured logs theo correlation/job ID trong cửa sổ ngắn | Kiểm tra retry, lỗi cụ thể và trạng thái cuối | Query quá rộng có thể gây tải/lộ dữ liệu |
-| Kiểm tra config diff, worker concurrency, HPA và quotas | Tìm thay đổi liên quan | Chỉ đọc tương đối an toàn |
-| Thực hiện thay đổi concurrency/replica ở production | Có thể giảm backlog | Có thể làm downstream, DB hoặc node bão hòa |
-| Replay toàn bộ DLQ/load test production | Không phải kiểm tra tối thiểu | Rủi ro dữ liệu trùng và quá tải nghiêm trọng |
+| Compare business SLI, enqueue, successful throughput, and queue age on existing dashboards | Confirms impact and backlog location | Metric lag or mismatched definitions |
+| Check ready/max replicas, pod restarts, and throttling | Separates capacity shortage, crashes, and limits | Usually low if read-only |
+| Sample traces for matching job type and version | Locates renderer/DB/storage holding critical path | Non-representative sampling |
+| Filter structured logs by correlation/job ID in short window | Inspects retries, exact errors, and final states | Broad queries can add load or expose data |
+| Inspect config diff, worker concurrency, HPA, and quotas | Finds related changes | Read-only, relatively safe |
+| Adjust production concurrency/replicas | Can drain backlog | Can saturate downstream, DB, or nodes |
+| Replay full DLQ / production load test | Not a minimal check | High risk of duplicate data and severe overload |
 
-Read-only **không luôn zero-risk**: full scan bảng lớn hoặc bật debug logging toàn diện vẫn có thể làm tình hình nặng thêm. Giới hạn phạm vi, lượng mẫu và quyền truy cập.
+Read-only is **not always zero-risk**: full-scanning huge tables or turning on global debug logging can worsen incidents. Bound scope, sample sizes, and permissions.
 
-### 6.2. Khi nào tăng worker, khi nào phải giảm tải?
+### 6.2. When to Scale Workers vs. Throttle Load?
 
-**Có thể cân nhắc tăng worker** khi:
+**Consider scaling workers** when:
 
-- Backlog và queue age vượt mục tiêu do completed throughput thấp hơn new jobs.
-- Các worker đều đang được giao việc, hoạt động ổn định, bottleneck nằm ở tài nguyên có thể mở rộng theo replica.
-- Broker có đủ khả năng song song và downstream còn headroom.
-- Quota/cluster còn chỗ, startup nhanh tương đối và có metric theo dõi hiệu quả.
-- Thao tác có idempotency/đảm bảo dữ liệu và được runbook/owner cho phép.
+- Backlog and queue age breach targets because completed throughput trails new jobs.
+- Existing workers are busy, stable, and bottlenecked on a replica-scalable resource.
+- Broker parallelism and downstream headroom exist.
+- Cluster quotas allow scheduling, startup is reasonably fast, and metrics track impact.
+- Operations are idempotent/data-safe and authorized by runbook/owner.
 
-**Nên cân nhắc điều tiết tải hoặc kiểm soát công việc** khi:
+**Consider throttling load or controlling work** when:
 
-- Downstream đang chạm rate limit/DB connection/pool, thêm worker chỉ dồn nhiều request hơn.
-- Retry storm tạo phần lớn offered load thay vì new business operations.
-- Một job loại nặng, lỗi schema hoặc poison message cứ lặp lại làm nghẽn partition.
-- Broker queue không giới hạn có nguy cơ ăn hết storage/memory.
-- Có thể fail-fast hoặc trì hoãn tác vụ ít ưu tiên để giữ hành trình quan trọng, với chính sách nghiệp vụ rõ ràng.
+- Downstream is hitting rate limits or DB connection/pool caps; adding workers just piles on requests.
+- Retry storms generate most offered load rather than new business operations.
+- Heavy job types, schema errors, or poison messages repeatedly stall partitions.
+- Unbounded broker queues risk exhausting storage/memory.
+- Non-critical work can fail fast or defer to protect critical journeys under clear business policy.
 
-Không coi hai hướng là lựa chọn tuyệt đối. Trong một incident, IC có thể chọn **kết hợp** rollback release nặng CPU, scale có giới hạn và giảm tốc upstream; nhưng phải ghi thứ tự/thời điểm thao tác để nhìn được hiệu quả.
+These two paths are not mutually exclusive. In an incident, the IC may **combine** rolling back a CPU-heavy release, bounded scaling, and upstream throttling—recording exact order and timestamps so effects stay intelligible.
 
-### 6.3. Guardrails cho một thay đổi production
+### 6.3. Guardrails for Production Changes
 
-Trước khi thay đổi HPA, concurrency, pool, rate limit, circuit breaker hoặc routing, kiểm tra:
+Before altering HPA, concurrency, pools, rate limits, circuit breakers, or routing, verify:
 
-- **Owner và quyền hạn:** ai thực hiện, ai chấp thuận theo severity, ai ghi timeline?
-- **Blast radius:** một worker/canary/cohort hay toàn bộ region?
-- **Dữ liệu và idempotency:** job đang chạy có bị chạy lại, kết quả có được ghi trùng không?
-- **Downstream headroom:** connection counts, rate limit, storage capacity, DB contention.
-- **Mốc đo:** business completion, queue age/depth, error/DLQ, CPU/memory/pool, throughput.
-- **Điều kiện dừng:** ví dụ queue age tăng, downstream 5xx tăng, OOM, số job trùng xuất hiện.
-- **Rollback:** có thể quay về config cũ không, có cần drain in-flight không?
-- **Truyền thông:** mô tả tác động và kết quả dự kiến mà không hứa khôi phục trước khi đo.
+- **Owner and authority:** who executes, who approves per severity, who logs the timeline?
+- **Blast radius:** one worker/canary/cohort or an entire region?
+- **Data and idempotency:** could in-flight jobs rerun or write duplicate results?
+- **Downstream headroom:** connection counts, rate limits, storage capacity, DB contention.
+- **Signals to watch:** business completion, queue age/depth, errors/DLQ, CPU/memory/pools, throughput.
+- **Stop conditions:** e.g., queue age climbs, downstream 5xx rises, OOMs, duplicate jobs appear.
+- **Rollback:** can we revert config cleanly, and do in-flight jobs need draining?
+- **Communications:** state impact and expected outcomes without promising recovery prior to measuring.
 
-Tăng concurrency hoặc số pod **không phải phép thử vô hại** trên production. Với những biện pháp không chắc an toàn, dùng sandbox/staging hoặc game day được thiết kế sau incident.
+Raising concurrency or pod counts is **never a harmless test** in production. Riskier ideas belong in sandbox/staging or post-incident game days.
 
-## 7. Case study giả định: worker tạo hóa đơn chạm giới hạn CPU
+## 7. Hypothetical Case Study: Invoice Workers Hit CPU Limits
 
-> **Toàn bộ tên dịch vụ, thời điểm, định mức và số liệu trong phần này đều giả định để học phân tích, không phải khuyến nghị cấu hình production.**
+> **All service names, timestamps, limits, and numbers in this section are hypothetical for analytical practice, not production configuration recommendations.**
 
-### 7.1. Triệu chứng và các giả thuyết ban đầu
+### 7.1. Symptoms and Initial Hypotheses
 
-Một nền tảng xử lý hóa đơn qua queue. Billing API trả HTTP `202` ngay sau khi nhận yêu cầu; hệ thống cần tạo PDF, lưu object và ghi trạng thái `READY` trong khoảng thời gian nghiệp vụ cho phép.
+A billing platform processes invoices asynchronously via a queue. Billing API returns HTTP `202` immediately upon intake; the system must render a PDF, store the object, and record `READY` status within the business SLA.
 
-Lúc **09:12**, nhiều người dùng báo chờ hóa đơn lâu. Alert trên HTTP API vẫn xanh, nhưng **tỷ lệ job hoàn tất đúng hạn** giảm từ **99,0% xuống 73%** từ khoảng **09:04**. Đội bắt đầu chẩn đoán với ba giả thuyết:
+At **09:12**, multiple users report long waits for invoices. HTTP API alerts stay green, yet **on-time job completion** dropped from **99.0% to 73%** starting around **09:04**. Investigators open with three hypotheses:
 
-- **H1 – Spike tải hợp lệ:** new invoice jobs/min tăng mạnh.
-- **H2 – CPU worker bị giới hạn sau rollout:** phiên bản renderer mới tốn nhiều CPU, nhưng HPA không thể scale thêm.
-- **H3 – Object storage hoặc database chậm:** worker chủ yếu chờ I/O, tăng CPU/replica không giúp.
+- **H1 – Legitimate load spike:** new invoice jobs/min jumped sharply.
+- **H2 – Worker CPU capped post-rollout:** new renderer version consumes much more CPU, while HPA cannot scale further.
+- **H3 – Object storage or database slow:** workers wait mostly on I/O, so adding CPU/replicas won't help.
 
-Đội không vội tăng pod hay replay job. IC phân công Investigator xem SLI và queue, một người kiểm tra resource/HPA, một người xem traces/logs và config timeline.
+The team resists blindly adding pods or replaying jobs. The IC assigns one investigator to SLIs and queues, one to resources/HPA, and one to traces/logs and config timeline.
 
 ### 7.2. Timeline
 
-| Mốc giờ giả định | Dữ kiện đã quan sát/giả định |
+| Hypothetical Time | Observed / Hypothetical Facts |
 | --- | --- |
-| 08:50–09:00 | Baseline: completion SLI gần 99%, queue age thấp |
-| 09:01 | Rollout renderer v4.2 bắt đầu có hiệu lực ở worker |
-| 09:04 | Worker processing duration tăng; queue oldest age bắt đầu tăng |
-| 09:12 | Alert nghiệp vụ và phản ánh người dùng; Incident Commander phân cấp theo tác động |
-| 09:15 | Thấy HPA đã ở trần 8 replicas, CPU throttled periods tăng mạnh |
-| 09:19 | Trace cho thấy phần render CPU dài hơn; object storage RTT và DB pool wait gần baseline |
-| 09:21 | IC quyết định rollback renderer sang phiên bản tương thích đã biết an toàn |
-| 09:23 | Kiểm tra an toàn downstream; điều chỉnh có giới hạn số worker để xử lý tồn theo runbook |
-| 09:33 | Queue age/backlog giảm nhưng còn job quá hạn |
-| 09:50 | Sau đối soát, các job tồn được xử lý hoặc có kế hoạch khắc phục rõ owner, business SLI ổn định |
+| 08:50–09:00 | Baseline: completion SLI near 99%, low queue age |
+| 09:01 | Renderer v4.2 rollout takes effect on workers |
+| 09:04 | Worker processing duration rises; queue oldest age starts climbing |
+| 09:12 | Business alert and user reports arrive; Incident Commander classifies by impact |
+| 09:15 | HPA observed at ceiling of 8 replicas; CPU throttled periods climb sharply |
+| 09:19 | Traces show longer CPU render step; object storage RTT and DB pool wait near baseline |
+| 09:21 | IC decides to roll back renderer to known-safe compatible version |
+| 09:23 | Verify downstream headroom; perform bounded worker scale-up to drain backlog per runbook |
+| 09:33 | Queue age/backlog falling, though overdue jobs remain |
+| 09:50 | After reconciliation, stuck jobs resolved or given owned remediation plans; business SLI stable |
 
-Các mốc dùng một timezone thống nhất; trong incident thật cần ghi event time, ingest lag, thời điểm thay đổi có hiệu lực và nguồn từng kết luận. Rollback là **biện pháp giảm thiểu**, không tự chứng minh một nguyên nhân gốc duy nhất.
+Timestamps use one consistent timezone; real incidents must log event time, ingest lag, change effective time, and sources per finding. Rollback is a **mitigation action**, not automatic proof of a single root cause.
 
-### 7.3. Tại sao backlog hình thành?
+### 7.3. Why Did the Backlog Form?
 
-Các chỉ số sau là **tốc độ trung bình và snapshot giả định**, không phải phép đối soát giao dịch chính xác:
+The numbers below are **hypothetical average rates and snapshots**, not exact transaction-level reconciliation:
 
-| Chỉ số | Baseline 08:50–09:00 | Incident 09:05–09:15 | Sau giảm thiểu 09:23–09:33 |
+| Metric | Baseline 08:50–09:00 | Incident 09:05–09:15 | Post-Mitigation 09:23–09:33 |
 | --- | ---: | ---: | ---: |
-| New invoice jobs/phút | 240 | 245 | 242 |
-| Unique jobs completed/phút | 245 | 90 | 355 |
-| Backlog cuối cửa sổ (ước lượng) | 80 | 1.630 | 1.430 |
-| p95 worker processing time | 1,6 giây | 6,0 giây | 1,8 giây |
-| p95 end-to-end invoice ready time | 12 giây | 8 phút | 3 phút |
-| CPU throttled periods ratio (8 pods, giả định) | 4% | 42% | Giảm rõ sau rollback |
-| HPA current / max replicas | 8 / 8 | 8 / 8 | 12 / 12 (điều chỉnh có kiểm soát) |
+| New invoice jobs/min | 240 | 245 | 242 |
+| Unique jobs completed/min | 245 | 90 | 355 |
+| End-of-window backlog (est.) | 80 | 1,630 | 1,430 |
+| p95 worker processing time | 1.6 s | 6.0 s | 1.8 s |
+| p95 end-to-end invoice ready time | 12 s | 8 min | 3 min |
+| CPU throttled periods ratio (8 pods, hypothetical) | 4% | 42% | Dropped sharply post-rollback |
+| HPA current / max replicas | 8 / 8 | 8 / 8 | 12 / 12 (controlled adjustment) |
 | Object storage request p95 | 90 ms | 95 ms | 92 ms |
 | DB pool acquire p95 | 8 ms | 9 ms | 8 ms |
 
-Giả sử backlog ở 09:05 khoảng **80 jobs** và job/new/success được đếm không trùng, từ 09:05 đến 09:15:
+Assuming backlog at 09:05 was roughly **80 jobs** and new/completed jobs are counted without duplicates, from 09:05 to 09:15:
 
 ```text
-Backlog tăng gần đúng trong 10 phút
-= (245 - 90) jobs/phút × 10 phút
-= 1.550 jobs
+Approximate backlog growth over 10 minutes
+= (245 - 90) jobs/min × 10 min
+= 1,550 jobs
 
-Backlog cuối ≈ 80 + 1.550 = 1.630 jobs
+Ending backlog ≈ 80 + 1,550 = 1,630 jobs
 ```
 
-Giả sử từ **09:15 đến 09:21** workload vẫn gần mức incident, backlog tăng tiếp khoảng **6 × 155 = 930 jobs**, từ 1.630 lên xấp xỉ **2.560 jobs**. Trong giai đoạn **09:21–09:23**, rollback bắt đầu có hiệu lực nhưng phần capacity mở rộng chưa sẵn sàng; giả định completion rate tạm cân bằng với arrival rate nên backlog đầu cửa sổ 09:23 vẫn khoảng 2.560. Sau khi giảm thiểu hoàn tất, throughput **355 job/phút** lớn hơn new jobs **242/phút**, nên backlog có cơ sở **giảm khoảng 113/phút**. Trong 10 phút có thể giảm xấp xỉ 1.130 jobs, từ 2.560 xuống **1.430 jobs** như bảng, nếu không có các luồng khác đáng kể. Các giả định được ghi rõ để kiểm tra tính nhất quán; đây **không phải** phép đối soát event-level.
+Assuming from **09:15 to 09:21** workload stayed near incident levels, backlog grew roughly another **6 × 155 = 930 jobs**, from 1,630 to around **2,560 jobs**. During **09:21–09:23**, rollback took effect while scaled capacity wasn't ready yet; assuming completions temporarily matched arrivals, backlog entering the 09:23 window remained around 2,560. Once mitigation finished, throughput of **355 jobs/min** exceeded **242 new jobs/min**, yielding a net drain of roughly **113 jobs/min**—shrinking by roughly 1,130 jobs over 10 minutes from 2,560 down to **1,430 jobs** as shown, assuming no major secondary flows. Assumptions are stated for consistency checking; this is **not** event-level reconciliation.
 
-**Quan trọng:** p95 end-to-end ở cửa sổ sau giảm thiểu có thể vẫn cao vì một phần job đã chờ từ trước. Ngay cả khi worker processing p95 đã trở bình thường, việc rút backlog cũng cần thời gian; không đóng incident chỉ vì CPU và service time xanh.
+**Important:** end-of-window end-to-end p95 can stay high post-mitigation because previously queued jobs are still finishing. Even once worker processing p95 normalizes, draining backlog takes time; never close incidents just because CPU and service time look green.
 
-### 7.4. Từ dấu hiệu đến cơ chế
+### 7.4. From Signals to Mechanism
 
-Đội đối chiếu một tập invoice jobs tương đương theo kích thước và loại template:
+The team compared equivalent invoice jobs by size and template type:
 
-- New jobs/min chỉ đổi từ 240 lên 245; **H1 spike traffic** bị làm yếu.
-- Renderer v4.2 cần xử lý ảnh độ phân giải cao hơn; trace cho thấy thời gian ở bước CPU render tăng. CPU throttling tăng cùng duration và HPA chạm trần.
-- Object storage RTT và DB pool acquire gần baseline; **H3 I/O bottleneck** hiện không được ủng hộ, dù không loại trừ mọi lỗi I/O hiếm gặp.
-- Processing time tăng, throughput duy nhất giảm từ 245 xuống 90; mức hoàn tất thấp hơn tốc độ tạo mới giải thích backlog.
-- Sau rollback renderer, processing time và throttling giảm; tăng worker giới hạn sau khi kiểm tra storage/DB headroom giúp **rút backlog**.
+- New jobs/min changed only from 240 to 245; **H1 traffic spike** weakens.
+- Renderer v4.2 processed higher-resolution images; traces showed longer CPU render spans. CPU throttling climbed alongside duration while HPA hit its ceiling.
+- Object storage RTT and DB pool acquire stayed near baseline; **H3 I/O bottleneck** is unsupported, without ruling out rare edge errors.
+- Higher processing time pushed unique throughput down from 245 to 90; completions trailing arrivals explains the backlog.
+- After rolling back the renderer, processing time and throttling dropped; bounded worker scaling after checking storage/DB headroom helped **drain the backlog**.
 
-Đội tách hai hành động: **rollback làm giảm chi phí xử lý mỗi job** và **mở rộng worker làm tăng capacity tổng**, nhưng vì thực hiện gần nhau nên chưa thể định lượng riêng phần đóng góp của từng biện pháp nếu thiếu kiểm tra bổ sung.
+The team distinguishes the two actions: **rollback reduced per-job CPU cost** and **scaling added aggregate capacity**, though running them close together prevents isolating exact shares without further testing.
 
-### 7.5. Những giả thuyết dễ làm đội đi sai hướng
+### 7.5. Misleading Assumptions to Avoid
 
-**“CPU throttling 42% nghĩa là hệ thống mất 42% CPU.”** Không đúng. Đây là tỷ lệ chu kỳ bị throttle theo metric giả định, không bằng phần trăm thời gian CPU bị tước hay throughput mất. Hãy đối chiếu cấu hình quota và đo service time/throughput.
+**"42% CPU throttling means the system lost 42% CPU."** False. That is the ratio of throttled periods in a hypothetical metric, not percentage of CPU time stripped or throughput lost. Check quota settings and measure service time/throughput directly.
 
-**“HPA 8/8 nghĩa là chỉ cần maxReplicas=16.”** Chưa đủ. Có thể không còn node capacity, broker chỉ có 8 partitions, hoặc downstream không chịu thêm request. Trong ví dụ, đội kiểm tra partition/concurrency, capacity DB và object storage trước khi nâng giới hạn có kiểm soát.
+**"HPA 8/8 means we just set maxReplicas=16."** Insufficient. Nodes may lack room, brokers may only have 8 partitions, or downstream may reject extra calls. Here, the team checked partition/concurrency, DB capacity, and object storage before bounded scaling.
 
-**“Queue depth giảm là đã phục hồi.”** Chưa đủ. Ready queue có thể giảm vì job chuyển sang in-flight hoặc DLQ; và những job đã quá hạn cần đối soát/truyền thông với người dùng.
+**"Queue depth dropped, so we recovered."** Insufficient. Ready queues can fall because items moved to in-flight or DLQ; overdue jobs still require reconciliation and user follow-up.
 
-### 7.6. Cập nhật truyền thông tình huống
+### 7.6. Situational Status Updates
 
-**09:17 – Đang điều tra và giảm thiểu (minh họa):**
+**09:17 – Investigating and mitigating (illustrative):**
 
-> Một phần hóa đơn được tiếp nhận nhưng chưa sẵn sàng đúng hạn từ khoảng 09:04. Tốc độ tạo job mới gần như không đổi, trong khi tốc độ xử lý thành công giảm và hàng đợi tích lũy. Nhóm đang kiểm tra CPU throttling cùng giới hạn mở rộng của worker sau bản renderer mới; chưa kết luận nguyên nhân gốc duy nhất. Incident Commander đang điều phối biện pháp giảm thiểu an toàn và cập nhật tiến độ xử lý tồn.
+> Some invoices were accepted but not made ready on time since around 09:04. New job creation rates are nearly unchanged while successful processing throughput dropped and queues are backing up. The team is inspecting CPU throttling and worker scaling limits following a recent renderer release; no single root cause is concluded yet. The Incident Commander is coordinating safe mitigation and tracking backlog clearance.
 
-**09:35 – Đang xác nhận khôi phục (minh họa):**
+**09:35 – Verifying recovery (illustrative):**
 
-> Sau khi rollback renderer và điều chỉnh năng lực xử lý có kiểm soát, tốc độ hoàn tất đã vượt tốc độ tạo job mới và backlog bắt đầu giảm. Tuy vậy, vẫn còn hóa đơn chờ quá hạn; đội tiếp tục đối soát job, theo dõi DLQ và kết quả tải xuống thực tế trước khi công bố phục hồi hoàn toàn.
+> Following renderer rollback and controlled capacity adjustments, completion rate now exceeds new job arrivals and the backlog is shrinking. Overdue invoices remain, however; the team continues reconciling jobs, watching DLQs, and verifying actual download outcomes before declaring full recovery.
 
-Đây là cách truyền thông phân biệt **triệu chứng**, **phát hiện**, **hành động**, **mức chắc chắn** và **việc còn lại**. Không nói “hết lỗi” chỉ khi worker hết throttling.
+This separates **symptoms**, **findings**, **actions**, **confidence**, and **remaining work**. Never say "all clear" simply because throttling cleared.
 
-## 8. Điều phối Incident Command trong chẩn đoán capacity
+## 8. Incident Command Coordination in Capacity Diagnostics
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander (IC)** | Xác định tác động và severity, ưu tiên giảm thiểu, phân công điều tra, điều phối thay đổi không xung đột |
-| **Investigator/SME** | Đặt giả thuyết tải vs capacity vs dependency, thu thập bằng chứng metrics/traces/logs, ghi hạn chế telemetry |
-| **Operations/Remediation lead** | Kiểm tra worker/HPA/quota/downstream headroom, thực thi thay đổi có guardrails, theo dõi rollback |
-| **Communications lead** | Truyền thông hành trình bị ảnh hưởng, backlog và mức độ phục hồi đã xác minh |
-| **Scribe** | Ghi T0, nguồn dữ liệu, giới hạn đã chạm, phép kiểm tra bị hoãn, mốc can thiệp và hậu quả |
+| **Incident Commander (IC)** | Assess user impact and severity, prioritize mitigation, assign investigations, coordinate non-conflicting changes |
+| **Investigator/SME** | Formulate load vs. capacity vs. dependency hypotheses, gather metric/trace/log evidence, note telemetry limits |
+| **Operations/Remediation lead** | Verify worker/HPA/quota/downstream headroom, execute guardrailed changes, monitor rollback |
+| **Communications lead** | Communicate affected journey, backlog status, and verified recovery level |
+| **Scribe** | Log T0, data sources, limits hit, deferred checks, intervention timestamps, and outcomes |
 
-Các phép quan sát độc lập có thể tiến hành song song; những thao tác **nâng replica, đổi concurrency, đổi pool size, traffic shift hay rollback** nên do IC điều phối để không che tác dụng của nhau hoặc tạo tải cộng dồn.
+Independent read-only observations can run in parallel; **scaling replicas, changing concurrency, resizing pools, shifting traffic, or rolling back** should route through the IC so actions do not mask each other or compound load.
 
-### 8.1. Quy tắc tránh “sửa theo biểu đồ đỏ”
+### 8.1. Rules Against "Fixing the Reddest Chart"
 
-Nếu một biểu đồ đỏ nhưng không trả lời câu hỏi về sự cố, hãy hoãn nó. Các phép đo nên hỗ trợ quyết định cụ thể:
+If a chart is red yet answers no incident question, defer it. Measurements should drive concrete decisions:
 
-- “Nếu tăng consumer sẽ không được thêm partition, vậy cần kiểm tra partition assignment trước.”
-- “Nếu DB pool wait thấp nhưng worker render CPU lâu, không tăng pool DB.”
-- “Nếu new jobs ổn định nhưng retry attempts tăng, cần xem retry amplification thay vì cho rằng marketing tăng traffic.”
-- “Nếu oldest age giảm nhưng business completion còn thấp, cần kiểm tra DLQ và trạng thái cuối.”
+- "If adding consumers yields no extra partitions, check partition assignment first."
+- "If DB pool wait is low while worker CPU rendering is long, do not enlarge the DB pool."
+- "If new jobs are steady while retry attempts surge, inspect retry amplification instead of blaming marketing traffic."
+- "If oldest age falls while business completion stays low, check DLQ and final states."
 
-Một phép thử có thể mang tính đọc nhưng vẫn gây tải nếu full scan bảng hoặc log index rộng. Trước mỗi phép kiểm tra, xác định **câu hỏi, phạm vi, thời gian, rủi ro, người phụ trách và điểm dừng**.
+Read-only checks can still add load via full table scans or broad log queries. Before every check, specify **question, scope, timeframe, risk, owner, and stop point**.
 
-## 9. Từ chẩn đoán đến postmortem không đổ lỗi
+## 9. From Diagnostics to a Blameless Postmortem
 
-Postmortem nên mô tả **nhiều lớp nguyên nhân** thay vì chỉ “thiếu CPU” hay “quên tăng HPA”:
+Postmortems should capture **layered causes** rather than "insufficient CPU" or "forgot to raise HPA":
 
-| Nhóm | Ví dụ câu hỏi hệ thống |
+| Category | System Questions |
 | --- | --- |
-| **Trigger** | Phiên bản mới, kích thước job, lưu lượng hoặc phụ thuộc nào thay đổi trước T0? |
-| **Bottleneck trực tiếp** | Tài nguyên/giới hạn nào làm successful throughput giảm? |
-| **Yếu tố góp phần** | HPA max, quota, partition, retry, resource limit, pool sizing có phù hợp workload không? |
-| **Lỗ hổng phát hiện** | Vì sao alert dựa vào HTTP 202 thay vì invoice completion/queue age? |
-| **Giảm thiểu** | Vì sao rollback/scale thành công, có rủi ro phụ hay không? |
-| **Khôi phục** | Backlog được xử lý ra sao, có job trùng hoặc bị bỏ sót không? |
-| **Phòng ngừa** | Test capacity, guardrail rollout, autoscaler metric, runbook nào cần cải tiến? |
+| **Trigger** | Which new release, job size, traffic pattern, or dependency changed before T0? |
+| **Direct bottleneck** | Which resource/limit depressed useful throughput? |
+| **Contributing factors** | Were HPA max, quotas, partitions, retries, resource limits, and pool sizing fit for workload? |
+| **Detection gap** | Why did alerts rely on HTTP 202 instead of invoice completion or queue age? |
+| **Mitigation** | Why did rollback/scaling succeed, and were there secondary risks? |
+| **Recovery** | How was the backlog drained, and were any jobs duplicated or dropped? |
+| **Prevention** | Which capacity tests, rollout guardrails, autoscaler metrics, and runbooks need updating? |
 
-Mẫu ghi nhận:
+Documentation template:
 
 ```text
 Incident / user journey / business SLI:
-T0, T_detect, T_mitigate, T_recover (mốc và độ bất định):
-Các giới hạn tài nguyên được quan sát (metric, đơn vị, thời điểm):
+T0, T_detect, T_mitigate, T_recover (timestamps and uncertainty):
+Observed resource limits (metrics, units, timestamps):
 Logical arrivals / successful completions / backlog / queue age:
-Co-hort theo region, version, job type; baseline đối chiếu:
-Critical path từ queue wait tới service time và trạng thái cuối:
-Trigger, bottleneck, yếu tố góp phần, phản chứng:
-Các thay đổi production, người phụ trách, guardrails:
-Dữ liệu về retry, in-flight, DLQ và đối soát:
-Lỗ hổng phát hiện/truyền thông/khôi phục:
-Action items với owner, tiêu chí xác nhận và phương án diễn tập:
+Cohorts by region, version, job type; comparison baseline:
+Critical path from queue wait to service time and final state:
+Trigger, bottleneck, contributing factors, counter-evidence:
+Production changes, owners, guardrails:
+Retry, in-flight, DLQ, and reconciliation data:
+Detection / communication / recovery gaps:
+Action items with owners, verification criteria, and drill plans:
 ```
 
-Không dừng ở lời giải thích “kỹ sư triển khai bản render nặng” hoặc “người trực không tăng số worker”. Hỏi vì sao **capacity test, rollout canary, resource limits, telemetry và cảnh báo nghiệp vụ** không ngăn được hoặc phát hiện được sớm hơn.
+Never stop at "engineer deployed heavy renderer" or "on-call didn't add workers." Ask why **capacity tests, canary rollouts, resource limits, telemetry, and business alerting** did not prevent or detect it sooner.
 
-### 9.1. Chuyển thành cải tiến có thể đo được
+### 9.1. Turning Evidence into Measurable Improvements
 
-| Bằng chứng | Cải tiến | Cách xác minh |
+| Evidence | Improvement | Verification |
 | --- | --- | --- |
-| Processing time tăng sau renderer mới | Benchmark theo loại và kích cỡ job, canary rollout với business SLI | Regression test cho p95 service time và completion |
-| CPU throttling + HPA ceiling | Rà resource requests/limits, scaling policy và cluster capacity | Diễn tập job cost tăng, kiểm tra scale không vượt downstream |
-| Queue age lớn nhưng alert muộn | Alert completion age, oldest job age, backlog growth, DLQ | Game day xác nhận phát hiện trước vi phạm đáng kể |
-| Backlog drain chậm | Runbook điều tiết tải, kiểm soát concurrency, xử lý DLQ/idempotency | Diễn tập trên dữ liệu giả định, đo thời gian drain |
-| Tăng pod làm DB connection quá tải | Pool budget tổng, giới hạn concurrency, bulkheads | Test scale có guardrail về DB connections và storage errors |
-| Metric không phân biệt unique jobs/attempts | Bổ sung logical job ID và outcome instrumentation | Đối soát metrics với trạng thái DB theo mẫu an toàn |
+| Processing time jumped after renderer release | Benchmark by job type and size; canary rollout gated on business SLI | Regression tests for p95 service time and completion |
+| CPU throttling + HPA ceiling | Review resource requests/limits, scaling policy, cluster capacity | Drill higher job cost; verify scaling does not overwhelm downstream |
+| High queue age detected late | Alerts on completion age, oldest job age, backlog growth, DLQ | Game day confirming detection well before major SLA breach |
+| Slow backlog drain | Load-throttling runbook, concurrency controls, DLQ/idempotency handling | Drill on test data measuring drain time |
+| Scaling pods overloaded DB connections | Total connection budget, concurrency caps, bulkheads | Scale test with guardrails on DB connections and storage errors |
+| Metrics conflated unique jobs and attempts | Add logical job ID and outcome instrumentation | Sample-reconcile metrics against DB state safely |
 
-## 10. Checklist trực on-call
+## 10. On-Call Checklist
 
-- [ ] Đã xác định **business outcome** và thời gian hoàn thành người dùng đang bị ảnh hưởng.
-- [ ] Đã tách **new logical jobs**, **attempts/deliveries** và **unique jobs completed**.
-- [ ] Đã xem **arrival rate so với successful throughput** và kiểm tra xu hướng backlog.
-- [ ] Đã đọc cả **queue depth, oldest age, in-flight, retry và DLQ**.
-- [ ] Đã xác định queue/bước nào tích chờ, so thời gian **chờ** với **thực thi**.
-- [ ] Đã kiểm tra CPU usage, CPU throttling, memory/OOM/GC, disk/network và nguồn metrics.
-- [ ] Đã kiểm tra DB pool acquire, query/lock waits và downstream rate limits nếu có liên quan.
-- [ ] Đã xác nhận autoscaler current/desired/max, pod readiness, partition/concurrency và cluster quota.
-- [ ] Đã so một nhóm job lỗi với nhóm khỏe cùng version, cỡ job, region và thời gian.
-- [ ] Đã viết giả thuyết có dự đoán và bằng chứng làm yếu; không coi utilization cao là root cause.
-- [ ] Đã đánh giá rủi ro/idempotency/downstream capacity trước khi tăng worker, replay hoặc đổi traffic.
-- [ ] Mọi thao tác production có owner, quyền hạn, guardrails, điểm dừng, rollback và IC phối hợp.
-- [ ] Sau giảm thiểu đã xác nhận **business completion**, backlog drain, trạng thái cuối và các job còn tồn.
-- [ ] Đã ghi timeline, bằng chứng, giới hạn quan sát và action items để cải tiến runbook/postmortem/game day.
+- [ ] Identified the **business outcome** and completion time impacting users.
+- [ ] Separated **new logical jobs**, **attempts/deliveries**, and **unique jobs completed**.
+- [ ] Compared **arrival rate vs. successful throughput** and checked backlog trend.
+- [ ] Checked **queue depth, oldest age, in-flight, retries, and DLQ**.
+- [ ] Pinpointed which queue/step accumulates work; compared **wait** time vs. **execution** time.
+- [ ] Checked CPU usage, CPU throttling, memory/OOM/GC, disk/network, and metric sources.
+- [ ] Checked DB pool acquire, query/lock waits, and downstream rate limits where relevant.
+- [ ] Checked autoscaler current/desired/max, pod readiness, partitions/concurrency, and cluster quotas.
+- [ ] Compared failing jobs against healthy jobs matching version, job size, region, and time.
+- [ ] Wrote hypotheses with predictions and weakening evidence; did not equate high utilization with root cause.
+- [ ] Reviewed risk/idempotency/downstream headroom before scaling workers, replaying, or shifting traffic.
+- [ ] Every production change has owner, authority, guardrails, stop points, rollback, and IC coordination.
+- [ ] Post-mitigation, verified **business completion**, backlog drain, final states, and remaining jobs.
+- [ ] Recorded timeline, evidence, observability limits, and action items for runbooks/postmortems/game days.
 
-## 11. Bài tập thực hành và gợi ý
+## 11. Practice Exercises and Hints
 
-**Bài 1 – CPU thấp nhưng queue tăng.** Worker có CPU 28%, queue depth tăng và pool acquire p95 từ 8 ms lên 2,5 giây. Điểm nghẽn ưu tiên kiểm tra là gì?
+**Exercise 1 – Low CPU yet growing queue.** Workers sit at 28% CPU while queue depth climbs and pool acquire p95 jumps from 8 ms to 2.5 s. Which bottleneck should you inspect first?
 
-**Gợi ý:** Connection pool và downstream DB: xem active/idle/pending, transaction length, query/lock wait, DB max connections. CPU thấp không loại trừ I/O-bound. Không tăng pod/pool mù quáng vì có thể đẩy DB quá tải.
+**Hint:** Connection pool and downstream DB: check active/idle/pending connections, transaction length, query/lock waits, and DB max connections. Low CPU never rules out I/O-bound stalls. Do not blindly raise pods/pools and overload the DB.
 
-**Bài 2 – Tính tốc độ tích backlog.** Một queue nhận 400 job mới/phút, hoàn tất 250 job/phút trong 10 phút; backlog đầu là 300 và không có terminal path khác. Backlog cuối xấp xỉ bao nhiêu?
+**Exercise 2 – Calculating backlog growth.** A queue receives 400 new jobs/min and completes 250 jobs/min for 10 minutes; starting backlog is 300 with no other terminal paths. Roughly what is the ending backlog?
 
-**Gợi ý:** Tăng (400 − 250) × 10 = 1.500; backlog cuối xấp xỉ **1.800 jobs**. Phải xác minh counter đo cùng logical jobs và không đếm requeue.
+**Hint:** Growth is `(400 − 250) × 10 = 1,500`; ending backlog is roughly **1,800 jobs**. Verify counters measure the same logical jobs and exclude requeues.
 
-**Bài 3 – Queue nhỏ nhưng SLA vẫn lỗi.** Queue chỉ có 25 message, oldest ready age là 5 giây, nhưng người dùng chờ 15 phút. Bạn sẽ xem gì?
+**Exercise 3 – Small queue yet SLA breached.** The queue holds only 25 messages with oldest ready age 5 s, yet users wait 15 minutes. What should you inspect?
 
-**Gợi ý:** In-flight jobs, job đang xử lý dài, delayed retry, DLQ, bước sau queue và end-to-end business completion. Ready age thấp không chứng minh toàn bộ hành trình nhanh.
+**Hint:** In-flight jobs, long-running jobs, delayed retries, DLQ, post-queue steps, and end-to-end business completion. Low ready age does not prove the entire journey is fast.
 
-**Bài 4 – HPA đã chạm max.** Autoscaler báo 8/8 replicas, worker throughput giảm. Có đủ cơ sở tăng max lên 16 chưa?
+**Exercise 4 – HPA hit max.** Autoscaler shows 8/8 replicas while worker throughput drops. Is there enough basis to raise max to 16?
 
-**Gợi ý:** Chưa. Kiểm tra worker service time, CPU limit/throttling, readiness, partition count, resource quota và downstream headroom. Mở rộng chỉ khi biết nó tăng throughput hữu ích và không gây lỗi dây chuyền.
+**Hint:** Not yet. Check worker service time, CPU limits/throttling, readiness, partition counts, resource quotas, and downstream headroom. Scale only when you know it raises useful throughput without triggering cascading failures.
 
-**Bài 5 – CPU throttled ratio 35%.** Có thể nói throughput giảm chính xác 35% do CPU không?
+**Exercise 5 – 35% CPU throttled ratio.** Can we say throughput fell by exactly 35% because of CPU?
 
-**Gợi ý:** Không. Throttled-period ratio là tỷ lệ chu kỳ bị giới hạn theo metric, không phải tỷ lệ CPU time mất hoặc hệ số giảm throughput. So duration, completion, quota và baseline ở cùng workload.
+**Hint:** No. Throttled-period ratio is the fraction of cgroup periods throttled per the metric, not percentage of lost CPU time or throughput drop factor. Compare durations, completions, quotas, and baselines under matching workloads.
 
-**Bài 6 – Rút backlog.** Sau giảm thiểu, new jobs là 240/phút và completed 360/phút. Backlog có 1.200 jobs. Nếu điều kiện giữ nguyên và không có luồng khác, cần bao nhiêu phút để về 0?
+**Exercise 6 – Draining backlog.** Post-mitigation, new jobs arrive at 240/min and completions run at 360/min. Backlog is 1,200 jobs. Holding conditions constant with no other flows, how many minutes to reach 0?
 
-**Gợi ý:** Tốc độ giảm khoảng 120 jobs/phút, nên khoảng **10 phút** theo mô hình đơn giản. Trong thực tế tốc độ và loại job thay đổi, cần theo dõi age, trạng thái cuối, requeue và DLQ trước khi công bố phục hồi.
+**Hint:** Net drain rate is roughly 120 jobs/min, so about **10 minutes** under the simple model. In practice, rates and job mixes shift—monitor age, final states, requeues, and DLQ before declaring recovery.
 
-**Bài 7 – Metric ready đột ngột giảm.** Queue ready về gần 0 nhưng DLQ tăng 900 và business completion vẫn thấp. Đây là khôi phục hay chuyển vị trí tồn đọng?
+**Exercise 7 – Ready metric plunges.** Ready queue drops near 0 while DLQ grows by 900 and business completion stays low. Is this recovery or shifting stuck work?
 
-**Gợi ý:** Có khả năng chỉ chuyển công việc sang DLQ. Phải đối soát các job chưa có trạng thái cuối và phục hồi theo runbook an toàn, không replay hàng loạt chỉ để giảm DLQ.
+**Hint:** Likely just shifting work into DLQ. Reconcile jobs lacking final states and recover via safe runbooks rather than bulk-replaying just to empty the DLQ.
 
-**Bài 8 – Viết postmortem không đổ lỗi.** Trong sự cố có CPU throttling, bản render nặng CPU, HPA đạt max và alert chỉ theo HTTP 202. Hãy phân loại trigger, bottleneck, yếu tố góp phần và lỗ hổng phát hiện.
+**Exercise 8 – Writing a blameless postmortem.** An incident involved CPU throttling, a CPU-heavy renderer release, HPA hitting max, and HTTP-202-only alerting. Classify trigger, bottleneck, contributing factors, and detection gap.
 
-**Gợi ý:** Release tăng chi phí render là ứng viên trigger; CPU quota/throttling phù hợp với bottleneck; HPA ceiling hoặc partition/capacity hạn chế là yếu tố góp phần nếu đã xác minh; thiếu alert completion/queue age là lỗ hổng phát hiện. Đưa ra cải tiến với owner và phép kiểm tra hiệu quả, tránh quy trách nhiệm cá nhân.
+**Hint:** The release increasing render cost is the candidate trigger; CPU quota/throttling fits the bottleneck; HPA ceiling or partition/capacity caps are contributing factors once verified; alerting without completion/queue-age signals is the detection gap. Produce owned actions with effectiveness checks rather than blaming individuals.
 
 ---
 
-**Ghi nhớ:** **Giới hạn tài nguyên** chỉ trở thành vấn đề khi cản trở công việc hữu ích; **hàng đợi** thể hiện sự chênh lệch giữa tải đến và khả năng hoàn tất; **điểm nghẽn** là khâu quyết định throughput/độ trễ của hành trình đang xét. Hãy đo từ kết quả người dùng qua queue wait, processing time và các giới hạn CPU/memory/I/O/DB/broker, kiểm tra giả thuyết bằng dữ liệu, giảm thiểu có guardrails trong Incident Command và xác nhận khôi phục đến trạng thái nghiệp vụ cuối. Bài học sau sự cố phải đi vào capacity planning, autoscaling, alert, runbook và postmortem không đổ lỗi.
-
+**Remember:** **Resource limits** become problems only when they impede useful work; **queues** reflect arrival rate outpacing completion capacity; **bottlenecks** are the stage governing throughput/latency for the journey at hand. Measure from user outcomes through queue waits, processing time, and CPU/memory/I/O/DB/broker limits; test hypotheses with data; mitigate with guardrails inside Incident Command; and verify recovery through final business states. Post-incident lessons must feed capacity planning, autoscaling, alerts, runbooks, and blameless postmortems.

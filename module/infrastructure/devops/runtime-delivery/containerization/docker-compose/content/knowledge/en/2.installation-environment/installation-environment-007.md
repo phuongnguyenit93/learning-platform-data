@@ -1,23 +1,23 @@
-# Kiểm tra cổng, bộ nhớ, dung lượng đĩa và kết nối tới registry
+# Checking Ports, Memory, Disk Space, and Registry Connectivity
 
-> **Chương:** Cài đặt và môi trường  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Docker Compose cho ứng dụng nhiều container (service, network, volume, biến môi trường, healthcheck và phụ thuộc giữa các service).
+> **Chapter:** Installation and Environment  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Docker Compose for multi-container applications (services, networks, volumes, environment variables, healthchecks, and service dependencies).
 
-Trước khi chạy `docker compose up` cho một stack phát triển hoặc kiểm thử tích hợp, cần xác nhận môi trường đủ tài nguyên và truy cập được image. Bốn nhóm vấn đề phổ biến là **cổng host đã bị chiếm**, **RAM không đủ**, **đĩa hoặc vùng lưu trữ Docker đã đầy**, và **không kết nối/xác thực được với container registry**. Các lỗi này dễ bị nhầm với sai cú pháp Compose hay lỗi của ứng dụng, dẫn tới mất thời gian sửa nhầm chỗ.
+Before running `docker compose up` for a development or integration-testing stack, you need to confirm the environment has sufficient resources and can fetch images. Four common problem areas are **occupied host ports**, **insufficient RAM**, **full disk or Docker storage**, and **inability to connect to or authenticate with a container registry**. These errors are easily mistaken for Compose syntax mistakes or application bugs, wasting time debugging in the wrong place.
 
-Bài học xây dựng quy trình **preflight** (kiểm tra trước khi khởi chạy) có thể lặp lại trên máy cá nhân và CI runner. Ví dụ dùng Docker Compose V2, cú pháp `docker compose` với dấu cách.
+This lesson builds a repeatable **preflight** check workflow for personal machines and CI runners. Examples use Docker Compose V2 with the space-separated `docker compose` syntax.
 
-## 1. Mục tiêu và điều kiện đầu vào
+## 1. Objectives and Prerequisites
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **port container**, **port host** và cổng chỉ dùng trong mạng nội bộ Compose; nhận diện cổng host trùng hoặc chưa thể truy cập.
-2. Ước lượng nhu cầu RAM của nhiều service và kiểm tra bộ nhớ thực sự khả dụng cho Docker Engine.
-3. Kiểm tra dung lượng ổ đĩa, vùng lưu trữ image/layer/build cache và volume chứa dữ liệu bền vững.
-4. Kiểm tra DNS, HTTPS, quyền truy cập và khả năng `docker pull` từ registry; chẩn đoán lỗi proxy, TLS, xác thực và kiến trúc image.
-5. Áp dụng một checklist trước khi dựng stack, thu thập tín hiệu đủ rõ để xử lý sự cố.
+1. Distinguish **container ports**, **host ports**, and ports used only on Compose internal networks; identify conflicting or unreachable host ports.
+2. Estimate RAM requirements across multiple services and inspect memory actually available to Docker Engine.
+3. Check disk space, image/layer/build-cache storage, and volumes holding persistent data.
+4. Test DNS, HTTPS, access permissions, and `docker pull` from a registry; diagnose proxy, TLS, authentication, and image architecture issues.
+5. Apply a pre-launch checklist and gather clear diagnostic signals.
 
-**Điều kiện đầu vào:** Đã cài Docker Engine hoặc Docker Desktop, có Docker Compose V2 và daemon đang chạy. Kiểm tra:
+**Prerequisites:** Docker Engine or Docker Desktop installed with Docker Compose V2 and a running daemon. Verify:
 
 ```bash
 docker compose version
@@ -25,42 +25,42 @@ docker version
 docker info
 ```
 
-`docker version` phải có cả **Client** và **Server**. Nếu daemon chưa chạy hoặc tài khoản chưa có quyền sử dụng socket Docker, hãy xử lý trước; những kiểm tra phía server dưới đây sẽ không có giá trị khi Client chưa kết nối được Server.
+`docker version` must show both **Client** and **Server**. If the daemon is stopped or your account lacks permission to access the Docker socket, resolve that first; server-side checks below are invalid until the Client can connect to the Server.
 
-## 2. Bản đồ các điểm nghẽn trước khi chạy Compose
+## 2. Map of Bottlenecks Before Running Compose
 
 ```text
-Máy người dùng / CI runner
+User machine / CI runner
   |
-  +-- Host port: 127.0.0.1:18080 hoặc 0.0.0.0:8080
+  +-- Host port: 127.0.0.1:18080 or 0.0.0.0:8080
   |       |
   |       +-- Docker port publishing --> web:80
   |
-  +-- RAM vật lý / RAM cấp cho Docker VM
+  +-- Physical RAM / RAM allocated to Docker VM
   |       +-- app + database + cache + overhead
   |
-  +-- Dung lượng máy và vùng lưu trữ của Docker
+  +-- Host disk space and Docker storage area
   |       +-- image layers + container writable layers + build cache
-  |       +-- named volume (ví dụ: dữ liệu PostgreSQL)
+  |       +-- named volume (e.g., PostgreSQL data)
   |
   +-- DNS / proxy / HTTPS / registry credentials
-          +-- Docker daemon tải các image khai báo trong compose.yaml
+          +-- Docker daemon pulls images declared in compose.yaml
 ```
 
-| Nhóm | Dấu hiệu lỗi điển hình | Kiểm tra đầu tiên |
+| Area | Typical error signs | First check |
 |---|---|---|
-| Cổng | `address already in use`, `port is already allocated`, dịch vụ không mở được từ host | `docker ps` và công cụ liệt kê cổng lắng nghe trên host |
-| RAM | Container bị kill, restart lặp, response rất chậm | `docker stats`, `docker info`, bộ nhớ khả dụng của hệ điều hành |
-| Đĩa | `no space left on device`, build/pull thất bại, database không ghi được | `docker system df`, `df -h` hoặc công cụ quản lý dung lượng host |
-| Registry | `unauthorized`, `manifest unknown`, `i/o timeout`, lỗi TLS/DNS | DNS/HTTPS phía host và `docker pull` qua daemon |
+| Ports | `address already in use`, `port is already allocated`, service unreachable from host | `docker ps` and host listening-port inspection tools |
+| RAM | Container killed, repeated restarts, very slow responses | `docker stats`, `docker info`, OS available memory |
+| Disk | `no space left on device`, build/pull failures, database write failures | `docker system df`, `df -h` or host storage tools |
+| Registry | `unauthorized`, `manifest unknown`, `i/o timeout`, TLS/DNS errors | Host-side DNS/HTTPS and `docker pull` via daemon |
 
-**Lưu ý về phạm vi:** Một kiểm tra thành công chỉ xác nhận điều kiện tại thời điểm kiểm tra. Ví dụ, cổng còn trống có thể bị tiến trình khác chiếm ngay trước khi `compose up`; RAM và đĩa trống cũng thay đổi theo workload.
+**Scope note:** A passing check only confirms conditions at the time of the check. For example, a free port can be claimed by another process right before `compose up`; free RAM and disk space also fluctuate with workload.
 
-## 3. Kiểm tra cổng trước khi công bố service
+## 3. Checking Ports Before Publishing Services
 
-### 3.1. Hiểu đúng ánh xạ port trong Compose
+### 3.1. Understanding port mapping in Compose
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -71,26 +71,26 @@ services:
 
   database:
     image: postgres:16
-    # Không có "ports": các service cùng network vẫn kết nối
-    # tới database:5432; không công bố 5432 ra host.
+    # No "ports": services on the same network still connect
+    # to database:5432; 5432 is not published to the host.
 ```
 
-Đoạn YAML trên **chỉ minh họa cách công bố port**. Để khởi chạy PostgreSQL thật, bạn còn phải cấu hình phương thức khởi tạo/xác thực và nơi lưu dữ liệu phù hợp; phần thực hành chạy được ở mục 7 dùng riêng Nginx.
+The YAML snippet above **only illustrates port publishing**. To actually run PostgreSQL, you must also configure initialization/authentication and appropriate storage; the runnable hands-on exercise in section 7 uses Nginx alone.
 
-Trong `127.0.0.1:18080:80`:
+In `127.0.0.1:18080:80`:
 
-- `127.0.0.1` là địa chỉ bind **trên host**: chủ yếu phục vụ truy cập từ chính host, tránh công bố công khai không cần thiết.
-- `18080` là **host port** cần trống để Docker tạo ánh xạ.
-- `80` là **container port** nơi Nginx lắng nghe.
-- Service `database` không cần `ports` nếu chỉ có các container cùng mạng Compose truy cập. Dùng DNS service `database:5432` từ container khác.
+- `127.0.0.1` is the bind address **on the host**: primarily for local host access, avoiding unnecessary public exposure.
+- `18080` is the **host port** that must be free for Docker to bind.
+- `80` is the **container port** where Nginx listens.
+- The `database` service does not need `ports` if only containers on the Compose network access it. Use the service DNS `database:5432` from other containers.
 
-Việc hai container cùng lắng nghe `80` **không gây xung đột** nếu chúng có network namespace riêng và không cùng công bố ra một host port. Xung đột thường xảy ra khi hai service muốn bind cùng bộ **IP + giao thức + host port** (ví dụ cùng `0.0.0.0:8080/tcp`).
+Two containers listening on port `80` **do not conflict** because they have separate network namespaces and do not publish to the same host port. Conflicts happen when two services try to bind the same **IP + protocol + host port** tuple (for example, both claiming `0.0.0.0:8080/tcp`).
 
-Nếu viết `"8080:80"` mà không chỉ định host IP, Docker thường bind lên mọi địa chỉ host (`0.0.0.0` và có thể IPv6, tùy cấu hình). Điều này có thể khiến dịch vụ truy cập được từ mạng bên ngoài nếu firewall cho phép. Với dịch vụ dev như Adminer, database UI hoặc API chưa bảo vệ, ưu tiên bind loopback `127.0.0.1`.
+If you write `"8080:80"` without specifying a host IP, Docker normally binds to all host addresses (`0.0.0.0` and possibly IPv6, depending on configuration). This can make the service reachable from external networks if firewalls permit. For dev services like Adminer, database UIs, or unprotected APIs, prefer binding to loopback `127.0.0.1`.
 
-> **Nhầm lẫn thường gặp:** Trong container `web`, `localhost:80` là chính container `web`. Trong container `api`, `localhost:5432` là container `api`, **không phải** PostgreSQL; hãy dùng `database:5432` nếu tên service là `database`. Host port chỉ cần khi ứng dụng bên ngoài mạng Compose phải truy cập service.
+> **Common confusion:** Inside the `web` container, `localhost:80` is the `web` container itself. Inside the `api` container, `localhost:5432` is the `api` container, **not** PostgreSQL; use `database:5432` when the service name is `database`. A host port is needed only when applications outside the Compose network must reach the service.
 
-### 3.2. Kiểm tra cổng 18080 ở hệ điều hành host
+### 3.2. Checking port 18080 on the host OS
 
 **Windows — PowerShell**:
 
@@ -99,13 +99,13 @@ Get-NetTCPConnection -LocalPort 18080 -State Listen -ErrorAction SilentlyContinu
   Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Nếu có PID, tra tiến trình:
+If a PID is returned, look up the process:
 
 ```powershell
 Get-Process -Id <PID>
 ```
 
-Thay `<PID>` bằng số trong cột `OwningProcess`. Nếu không có kết quả, chưa thấy socket TCP ở trạng thái `Listen` trên port đó; điều này **không đảm bảo tuyệt đối** việc bind về sau sẽ thành công.
+Replace `<PID>` with the number from `OwningProcess`. Empty output means no TCP socket in the `Listen` state was seen on that port; this **does not absolutely guarantee** binding will succeed later.
 
 **Linux — Bash**:
 
@@ -119,82 +119,82 @@ sudo ss -ltnp '( sport = :18080 )'
 lsof -nP -iTCP:18080 -sTCP:LISTEN
 ```
 
-Không thấy socket lắng nghe chỉ là một điều kiện đầu vào. Nếu đang dùng Docker Desktop trên Windows, cần kiểm tra host Windows; kiểm tra trong WSL riêng có thể bỏ sót tiến trình của Windows. Tương tự, process lắng nghe trên một IP cụ thể đôi khi xung đột với yêu cầu bind trên mọi IP; kiểm tra cả `LocalAddress`.
+Seeing no listening socket is only a baseline check. With Docker Desktop on Windows, check the Windows host; checking only inside WSL can miss Windows processes. Likewise, a process listening on one specific IP can still conflict with a request to bind all IPs; inspect `LocalAddress` too.
 
-### 3.3. Kiểm tra container Docker đã công bố port
+### 3.3. Checking ports already published by Docker containers
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 docker compose ps
 ```
 
-`docker ps` liệt kê container đang chạy từ **nhiều project**, còn `docker compose ps` liệt kê project trong thư mục hiện tại. Khi đã chạy một project, có thể xác định chính xác ánh xạ:
+`docker ps` lists running containers across **all projects**, while `docker compose ps` lists the project in the current directory. Once a project is running, you can inspect the exact mapping:
 
 ```bash
 docker compose port web 80
 ```
 
-Ví dụ kết quả `127.0.0.1:18080`. Nếu gặp xung đột, đổi **host port** sang một cổng chưa dùng (chẳng hạn `18081:80`) hoặc dừng **đúng** tiến trình/container đang chiếm cổng khi bạn có quyền. Không tự ý kill dịch vụ lạ trên máy dùng chung.
+Example output: `127.0.0.1:18080`. If there is a conflict, change the **host port** to an unused port (such as `18081:80`) or stop the **specific** process/container holding the port if you are authorized to do so. Do not arbitrarily kill unfamiliar services on shared machines.
 
-### 3.4. Phân biệt xung đột port và lỗi truy cập
+### 3.4. Distinguishing port conflicts from reachability failures
 
-Lỗi `bind: address already in use` xảy ra khi Docker không giữ được host port. Nhưng nếu container đã chạy mà trình duyệt vẫn không truy cập được, hãy kiểm tra theo thứ tự:
+`bind: address already in use` occurs when Docker cannot reserve the host port. However, if the container is running yet a browser still cannot connect, check in this order:
 
-1. `docker compose ps`: service có đang `running` không, port mapping có xuất hiện không?
-2. `docker compose logs web`: ứng dụng có thực sự lắng nghe port **trong container**?
-3. `docker compose port web 80`: port đã được publish lên địa chỉ nào?
-4. `curl -I http://127.0.0.1:18080` trên Linux/macOS; dùng `curl.exe -I http://127.0.0.1:18080` trên PowerShell.
-5. Nếu truy cập từ máy khác, kiểm tra host IP, firewall, VPN và chính sách mạng; binding `127.0.0.1` được thiết kế cho truy cập local.
+1. `docker compose ps`: is the service `running`, and does the port mapping appear?
+2. `docker compose logs web`: is the application actually listening on the port **inside the container**?
+3. `docker compose port web 80`: which address was the port published to?
+4. `curl -I http://127.0.0.1:18080` on Linux/macOS; use `curl.exe -I http://127.0.0.1:18080` in PowerShell.
+5. If connecting from another machine, check the host IP, firewall, VPN, and network policy; binding `127.0.0.1` is designed for local access.
 
-## 4. Kiểm tra bộ nhớ RAM và giới hạn của Docker
+## 4. Checking RAM and Docker Memory Limits
 
-### 4.1. RAM của host khác RAM sẵn cho container
+### 4.1. Host RAM vs. memory available to containers
 
-Trên **Docker Engine Linux**, Docker thường sử dụng bộ nhớ của hệ điều hành chạy daemon, còn container có thể chịu giới hạn do cgroup. Trên **Docker Desktop macOS/Windows**, Engine chạy trong môi trường Linux/VM; dung lượng RAM host và RAM mà môi trường đó nhìn thấy có thể khác nhau. Cấu hình giới hạn tùy phiên bản Desktop và backend (ví dụ WSL 2). Trong CI, runner hoặc container lồng nhau cũng có quota riêng.
+On **Linux Docker Engine**, Docker generally uses the host OS memory, and containers can be bounded by cgroups. On **Docker Desktop for macOS/Windows**, the Engine runs inside a Linux/VM environment; total host RAM and the memory visible to that environment may differ. Limit configuration depends on the Desktop version and backend (such as WSL 2). In CI, runners or nested containers also have their own quotas.
 
-Các kiểm tra:
+Checks:
 
 ```bash
 docker info --format '{{.MemTotal}}'
 docker stats --no-stream
 ```
 
-- `docker info --format '{{.MemTotal}}'` trả về tổng RAM (đơn vị **byte**) mà daemon báo cáo, **không phải** RAM trống.
-- `docker stats --no-stream` hiển thị bộ nhớ container đang chạy tại một thời điểm; giá trị có thể thay đổi nhanh.
-- Trên Linux dùng `free -h` để xem `available` (RAM hệ điều hành ước lượng có thể cấp thêm), không chỉ trường `free`. Trong VM/WSL, lệnh này phản ánh môi trường nơi nó chạy.
-- Trên macOS mở **Activity Monitor → Memory** để xem memory pressure của host; trên Windows mở **Task Manager → Performance → Memory**. Với Docker Desktop cần xem thêm cấu hình tài nguyên của backend nếu xuất hiện giới hạn.
+- `docker info --format '{{.MemTotal}}'` returns total RAM (in **bytes**) reported by the daemon, **not** free RAM.
+- `docker stats --no-stream` shows live memory usage for running containers at one point in time; values can change rapidly.
+- On Linux, run `free -h` to check `available` (the OS estimate of allocatable RAM), not just `free`. Inside a VM/WSL, this reflects the environment where the command runs.
+- On macOS, open **Activity Monitor → Memory** to inspect host memory pressure; on Windows, open **Task Manager → Performance → Memory**. With Docker Desktop, also check backend resource settings if limits appear.
 
-Ví dụ đọc giá trị bytes dưới dạng GiB (Linux/macOS với shell hỗ trợ `awk`):
+Example converting bytes to GiB (Linux/macOS with a shell supporting `awk`):
 
 ```bash
 docker info --format '{{.MemTotal}}' |
   awk '{printf "Docker daemon sees: %.2f GiB\n", $1/1024/1024/1024}'
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $bytes = [double](docker info --format '{{.MemTotal}}')
 "Docker daemon sees: {0:N2} GiB" -f ($bytes / 1GB)
 ```
 
-Lưu ý `docker stats` chỉ thực sự hữu ích để xem **mức sử dụng** sau khi container chạy; lệnh không tiên đoán đầy đủ RAM cần cho một lần build hoặc migration database.
+Note that `docker stats` is only truly useful for observing **consumption** once containers are running; it cannot fully predict RAM needed for an image build or database migration.
 
-### 4.2. Lập ngân sách RAM cho cả stack
+### 4.2. Budgeting RAM for the entire stack
 
-Ví dụ ước lượng ban đầu cho môi trường phát triển:
+Example initial estimate for a development environment:
 
-| Service | RAM ước tính khi tải thông thường | Đặc điểm |
+| Service | Estimated RAM under normal load | Notes |
 |---|---:|---|
-| API | 512 MiB | Runtime, bộ nhớ heap và các request đồng thời |
-| PostgreSQL | 1 GiB | Shared buffers, connection và query |
-| Redis | 256 MiB | Dữ liệu cache; có thể tăng theo dataset |
-| Worker | 512 MiB | Job nền, đôi khi tăng đột biến |
-| **Tổng service** | **2,25 GiB** | Chưa tính hệ điều hành, VM/Engine, file cache, build và tải tăng đột biến |
+| API | 512 MiB | Runtime, heap memory, and concurrent requests |
+| PostgreSQL | 1 GiB | Shared buffers, connections, and queries |
+| Redis | 256 MiB | Cached data; grows with dataset size |
+| Worker | 512 MiB | Background jobs, occasional spikes |
+| **Total services** | **2.25 GiB** | Excludes OS, VM/Engine, page cache, builds, and traffic spikes |
 
-Đây là **ví dụ lập kế hoạch**, không phải mức tối thiểu chung cho PostgreSQL/Redis. Đo lại bằng tải thực và chừa headroom cho hệ điều hành, Docker, build, test runner và tăng đột biến. Nếu máy chỉ còn khoảng 1 GiB RAM khả dụng thì stack ví dụ này có rủi ro cao, dù từng container có thể chạy khi khởi động.
+This is a **planning example**, not a universal minimum for PostgreSQL/Redis. Measure under realistic load and leave headroom for the OS, Docker, builds, test runners, and spikes. If a machine only has ~1 GiB of available RAM left, this example stack carries high risk even if individual containers start initially.
 
-Trong Compose, có thể áp giới hạn bộ nhớ cho một service:
+In Compose, you can apply a memory limit to a service:
 
 ```yaml
 services:
@@ -203,30 +203,30 @@ services:
     mem_limit: 256m
 ```
 
-`mem_limit` là giới hạn trên của container, **không phải** một lượng RAM được cấp sẵn. Đặt quá thấp có thể gây OOM. Sau khi chạy, đối chiếu `docker stats` và log ứng dụng với giới hạn; không dùng bảng ước lượng để đặt cứng cho production.
+`mem_limit` is an upper cap on the container, **not** pre-allocated RAM. Setting it too low can trigger OOM. After starting, cross-check `docker stats` and application logs against the limit; do not use rough estimate tables to hardcode production limits.
 
-Nếu container thoát bất thường, xem:
+If a container exits abnormally, check:
 
 ```bash
 docker compose ps -a
 docker compose logs --tail=100 api
 ```
 
-Với một container cụ thể, `docker inspect --format '{{.State.OOMKilled}}' TEN_CONTAINER` có thể cho biết Docker ghi nhận container bị OOM kill hay không. Giá trị `false` không loại trừ mọi sự cố thiếu bộ nhớ ở host hoặc application-level allocation error.
+For a specific container, `docker inspect --format '{{.State.OOMKilled}}' CONTAINER_NAME` indicates whether Docker recorded an OOM kill. A `false` value does not rule out all host memory exhaustion or application-level allocation errors.
 
-## 5. Kiểm tra dung lượng đĩa và dữ liệu bền vững
+## 5. Checking Disk Space and Persistent Data
 
-### 5.1. Docker tiêu thụ đĩa ở đâu?
+### 5.1. Where does Docker consume disk space?
 
-| Loại dữ liệu | Vì sao tăng dung lượng? | Điều cần bảo vệ |
+| Data type | Why does it grow? | What must be protected |
 |---|---|---|
-| **Images/layers** | Mỗi image và các layer dùng chung chiếm chỗ; khi pull/build có dữ liệu nén, giải nén và tạm. | Giữ image cần cho dự án hoặc cho môi trường offline. |
-| **Writable layer của container** | File ứng dụng ghi trực tiếp vào filesystem của container. | Dữ liệu không đặt trong volume có thể mất khi thay container. |
-| **Build cache** | Docker/BuildKit lưu layer trung gian để build nhanh. | Xóa cache làm lần build sau tải/tính lại, cần thêm mạng/thời gian. |
-| **Named volumes** | PostgreSQL, Redis hoặc service lưu dữ liệu bền vững qua lần tạo lại container. | **Không xóa volume** nếu chưa sao lưu và xác nhận dữ liệu có thể bỏ. |
-| **Container logs** | Log ghi liên tục có thể làm tăng dung lượng. | Cần giám sát và cấu hình rotation phù hợp. |
+| **Images/layers** | Each image and shared layer consumes space; pulling/building uses compressed, extracted, and temp files. | Keep images needed by the project or offline environments. |
+| **Container writable layer** | Files written directly to the container filesystem by the app. | Data not placed in a volume may be lost when replacing containers. |
+| **Build cache** | Docker/BuildKit stores intermediate layers to speed up builds. | Clearing cache forces re-downloading/recomputing on the next build, costing network/time. |
+| **Named volumes** | PostgreSQL, Redis, or services store persistent data across container recreations. | **Never delete volumes** without backing up and confirming data is disposable. |
+| **Container logs** | Continuous logging can steadily consume disk space. | Monitor and configure appropriate log rotation. |
 
-Chạy:
+Run:
 
 ```bash
 docker system df
@@ -235,16 +235,16 @@ docker volume ls
 docker info --format '{{.DockerRootDir}}'
 ```
 
-`docker system df` cho biết mức chiếm dụng **bên trong Docker** và phần có thể reclaim theo thống kê của Docker. Nó **không thay thế** việc kiểm tra host/partition còn trống bao nhiêu, đồng thời không đại diện đầy đủ cho mọi loại dữ liệu bind mount nằm ngoài vùng lưu trữ Docker.
+`docker system df` shows usage **inside Docker** and what Docker estimates is reclaimable. It **does not replace** checking free space on host partitions, nor does it account for bind-mounted data outside Docker's storage root.
 
-**Linux/macOS (kiểm tra filesystem của thư mục hiện tại và home)**:
+**Linux/macOS (check the filesystem for the current and home directories)**:
 
 ```bash
 df -h .
 df -h ~
 ```
 
-**Linux (kiểm tra inode nếu vẫn lỗi dù đĩa còn byte)**:
+**Linux (check inodes if errors persist despite available bytes)**:
 
 ```bash
 df -i .
@@ -257,24 +257,24 @@ Get-Volume |
   Select-Object DriveLetter, FileSystemLabel, SizeRemaining, Size
 ```
 
-Trên Linux Engine, cần đối chiếu filesystem chứa `DockerRootDir` thực tế (thường là `/var/lib/docker`, có thể cấu hình khác). Trên Docker Desktop, Engine thường lưu dữ liệu trong **disk image/VM**: ổ đĩa host vẫn còn trống chưa chắc vùng lưu trữ Docker đã còn chỗ. Kiểm tra giao diện **Docker Desktop → Settings → Resources** (nếu có các tùy chọn tương ứng) cùng thông tin dung lượng của host.
+On Linux Engine, check the filesystem containing the actual `DockerRootDir` (typically `/var/lib/docker`, though configurable). On Docker Desktop, the Engine usually stores data inside a **disk image/VM**: free space on the host drive does not guarantee Docker's virtual disk still has room. Check **Docker Desktop → Settings → Resources** (where applicable) alongside host disk metrics.
 
-### 5.2. Dự trù dung lượng cho pull, build và volume
+### 5.2. Estimating disk space for pulls, builds, and volumes
 
-Với một stack web + API + database, hãy tính:
+For a web + API + database stack, budget for:
 
 ```text
-Chỗ trống cần thiết
-  = image mới và các lớp image khi giải nén
-  + build cache / container writable layer
-  + dữ liệu database, index, WAL và log
-  + dữ liệu test, dump, artifact
-  + khoảng dự phòng cho tăng trưởng hoặc lần cập nhật tiếp theo
+Required free space
+  = new images and extracted image layers
+  + build cache / container writable layers
+  + database data, indexes, WAL, and logs
+  + test datasets, dumps, and artifacts
+  + headroom for growth or the next update
 ```
 
-Chẳng hạn image tải về chỉ vài trăm MB không đồng nghĩa quá trình giải nén/build chỉ cần vài trăm MB. Một migration dữ liệu hoặc test suite có thể khiến PostgreSQL tăng đĩa nhanh hơn nhiều so với ứng dụng web. Hãy lấy kích thước thực tế của các image và dataset để đặt ngưỡng giám sát, tránh áp một con số tối thiểu chung cho mọi stack.
+For example, downloading an image of only a few hundred MB does not mean extraction or builds only require a few hundred MB. A data migration or test suite can grow PostgreSQL disk usage far faster than the web app. Use actual image and dataset sizes to set monitoring thresholds rather than applying one universal minimum across all stacks.
 
-Nếu sử dụng volume:
+When using volumes:
 
 ```yaml
 services:
@@ -287,15 +287,15 @@ volumes:
   db_data:
 ```
 
-Đây là **trích đoạn minh họa volume**, chưa phải cấu hình PostgreSQL đầy đủ để chạy (chưa khai báo phương thức xác thực và khởi tạo cơ sở dữ liệu).
+This is a **volume illustration snippet**, not a complete runnable PostgreSQL configuration (authentication and database initialization are omitted).
 
-Named volume `db_data` sống qua thao tác thay thế container và qua `docker compose down` mặc định. **`docker compose down --volumes` hoặc `docker volume rm` có thể xóa dữ liệu**, vì vậy không dùng như bước “dọn dẹp cho nhanh” trên stack có database cần giữ.
+Named volume `db_data` survives container replacement and a default `docker compose down`. **`docker compose down --volumes` or `docker volume rm` can delete data**, so do not treat them as a “quick cleanup” step on stacks whose database must be kept.
 
-Chỉ dọn tài nguyên xác định là không còn sử dụng. Trước khi dùng bất kỳ lệnh `prune` nào, xem kỹ phạm vi tác động và các tài nguyên đang chia sẻ giữa nhiều project; đặc biệt không tự động chạy `docker volume prune` trên máy dùng chung. Trên CI runner dùng riêng cho một job, có thể có chính sách dọn dẹp riêng sau khi job hoàn tất.
+Only clean up resources confirmed to be unused. Before running any `prune` command, carefully verify its scope and any resources shared across projects; in particular, never run `docker volume prune` casually on shared machines. Single-job CI runners may have their own cleanup policies after a job completes.
 
-## 6. Kiểm tra kết nối đến container registry
+## 6. Checking Connectivity to the Container Registry
 
-### 6.1. Registry nằm ở đâu trong luồng Compose?
+### 6.1. Where does the registry fit in the Compose flow?
 
 ```text
 compose.yaml (services: image: ...)
@@ -306,22 +306,22 @@ docker compose up / docker compose pull
        v
 Docker daemon ---> DNS / proxy / TLS / registry HTTPS
                         |
-                        +-- Xác thực / quyền đọc repository
-                        +-- Manifest đúng tag và kiến trúc CPU
-                        +-- Tải các layer image
+                        +-- Authentication / repository read permissions
+                        +-- Manifest matching tag and CPU architecture
+                        +-- Download image layers
 ```
 
-**Registry** là nơi lưu image, ví dụ Docker Hub hoặc registry riêng của tổ chức. Khi service có `image: nginx:alpine`, Docker cần image tương ứng trong cache hoặc tải từ registry tùy lệnh và chính sách pull. `docker compose config` chỉ chuẩn hóa/kiểm tra cấu hình; lệnh này **không đảm bảo** Docker Hub truy cập được.
+A **registry** stores images, such as Docker Hub or an organization's private registry. When a service specifies `image: nginx:alpine`, Docker either uses a cached image or pulls it from the registry depending on the command and pull policy. `docker compose config` only normalizes/validates configuration; it **does not guarantee** Docker Hub is reachable.
 
-Tách ba phép thử:
+Separate three checks:
 
-1. **DNS**: hostname registry có phân giải được không?
-2. **HTTPS/TLS**: có thiết lập được kết nối đến endpoint hay không?
-3. **Docker pull**: chính daemon có tải được image hợp lệ với quyền, tag và kiến trúc hiện tại không?
+1. **DNS**: does the registry hostname resolve?
+2. **HTTPS/TLS**: can a connection be established to the endpoint?
+3. **Docker pull**: can the daemon itself download a valid image with current credentials, tag, and architecture?
 
-### 6.2. Kiểm tra DNS và HTTPS từ host
+### 6.2. Testing DNS and HTTPS from the host
 
-Với Docker Hub, dùng endpoint `registry-1.docker.io`:
+For Docker Hub, test endpoint `registry-1.docker.io`:
 
 **Windows — PowerShell**:
 
@@ -345,58 +345,58 @@ dig +short registry-1.docker.io
 curl -I https://registry-1.docker.io/v2/
 ```
 
-Endpoint `/v2/` của Docker Hub thường trả **HTTP 401 Unauthorized** kèm header `WWW-Authenticate` khi bạn chưa cung cấp token. Đây là **phản hồi HTTP hợp lệ** chứng minh đường DNS/TCP/TLS đến endpoint đang hoạt động từ nơi chạy `curl`; 401 **không phải** chứng cứ mạng bị chặn. Ngược lại, DNS timeout, lỗi chứng chỉ hay kết nối TCP thất bại là dấu hiệu cần điều tra mạng/certificate/proxy.
+Docker Hub's `/v2/` endpoint typically returns **HTTP 401 Unauthorized** with a `WWW-Authenticate` header when no token is supplied. This is a **valid HTTP response** proving that the DNS/TCP/TLS path to the endpoint works from where `curl` runs; 401 is **not** evidence of a blocked network. Conversely, DNS timeouts, certificate errors, or TCP connection failures indicate a network/certificate/proxy issue to investigate.
 
-**Giới hạn phép thử:** Network của **Docker daemon** có thể dùng proxy/DNS/certificate trust khác shell trên host, nhất là Docker Desktop, CI hoặc daemon từ xa. Quá trình pull từ Docker Hub còn có thể liên hệ dịch vụ cấp token và endpoint phân phối layer ngoài `registry-1.docker.io`. Do đó `curl` thành công **không đảm bảo** `docker pull` thành công.
+**Test limitation:** The **Docker daemon's** network path may use a different proxy, DNS, or certificate trust store than the host shell—especially in Docker Desktop, CI, or remote daemons. Pulling from Docker Hub may also contact token-issuing services and layer distribution endpoints beyond `registry-1.docker.io`. Thus, a passing `curl` **does not guarantee** `docker pull` will succeed.
 
-### 6.3. Kiểm tra Docker daemon tải image thật
+### 6.3. Testing an actual image pull via the Docker daemon
 
 ```bash
 docker pull hello-world:latest
 docker image inspect hello-world:latest
 ```
 
-Nếu `docker pull` thành công, bạn đã kiểm tra thực tế khả năng kết nối registry và tải image đó tại thời điểm hiện tại. `docker image inspect` chỉ xác nhận image hiện có ở daemon, **không** thay thế kiểm tra kết nối online nếu image đã có sẵn cache.
+If `docker pull` succeeds, you have tested real registry connectivity and image pulling at this point in time. `docker image inspect` only confirms an image is present in the daemon and **does not** replace an online check if the image was already cached.
 
-Trong một dự án thật, kiểm tra tất cả image của stack:
+In a real project, check all stack images:
 
 ```bash
 docker compose config --images
 docker compose pull
 ```
 
-`docker compose config --images` liệt kê các image được cấu hình; `docker compose pull` cố tải image của các service có thể pull. Service có `build:` là trường hợp riêng: build có thể cần tải base image từ registry, và `docker compose pull` không thay thế kiểm tra `docker compose build`. Cần bảo đảm các image private có quyền truy cập và nền tảng CPU tương thích với runner.
+`docker compose config --images` lists configured images; `docker compose pull` attempts to pull images for pullable services. Services using `build:` are a special case: building may require pulling base images from a registry, and `docker compose pull` does not replace testing `docker compose build`. Ensure private images have read access and match the runner's CPU platform.
 
-### 6.4. Đăng nhập registry riêng và bảo vệ credentials
+### 6.4. Logging into private registries and protecting credentials
 
-Với registry private, có thể cần:
+For a private registry, you may need:
 
 ```bash
 docker login registry.example.internal
 docker pull registry.example.internal/team/api:1.0.0
 ```
 
-Đây là **tên miền và image minh họa**, chỉ thay bằng thông tin registry được cấp quyền. Với token trong automation, ưu tiên cơ chế đăng nhập an toàn như `docker login --password-stdin` qua secret store của CI và credential helper. Không ghi mật khẩu/token trong `compose.yaml`, commit vào `.env`, nhúng vào URL hay in ra log.
+These are **illustrative domain and image names**; replace them only with authorized registry details. For tokens in automation, prefer secure login mechanisms such as `docker login --password-stdin` fed from a CI secret store and credential helpers. Never put passwords/tokens in `compose.yaml`, commit them to `.env`, embed them in URLs, or print them to logs.
 
-Đừng nhầm **Compose secrets** (dùng để cung cấp dữ liệu nhạy cảm cho *container khi chạy*) với **credentials đăng nhập registry** (cần cho *daemon/client trước khi kéo image*). Đây là hai giai đoạn và cơ chế khác nhau.
+Do not confuse **Compose secrets** (used to supply sensitive data to *running containers*) with **registry login credentials** (needed by the *daemon/client before pulling images*). These are two distinct stages and mechanisms.
 
-### 6.5. Phân loại lỗi registry
+### 6.5. Classifying registry errors
 
-| Thông báo thường gặp | Nhóm nguyên nhân | Hướng xử lý |
+| Common error message | Cause category | Resolution |
 |---|---|---|
-| `lookup ... no such host` hoặc DNS timeout | DNS sai, mất mạng, VPN không phân giải được domain nội bộ | Kiểm tra DNS host/daemon, VPN, endpoint registry |
-| `i/o timeout`, `connection refused` | Không tới được endpoint TCP, firewall, proxy, registry down | Kiểm tra port 443, proxy daemon, chính sách egress |
-| `x509: certificate signed by unknown authority` | Daemon không tin CA của proxy/registry | Cài CA hợp lệ theo hướng dẫn dành cho Docker Engine/Desktop và chính sách tổ chức; **không tắt TLS verification tùy tiện** |
-| `unauthorized: authentication required` | Chưa đăng nhập hoặc token hết hạn | Đăng nhập registry và xác nhận quyền đọc repository |
-| `denied: requested access to the resource is denied` | Thiếu quyền/đường dẫn repository sai | Kiểm tra quyền pull và tên repository/tag |
-| `manifest unknown` hoặc `not found` | Image/tag/digest không tồn tại | Kiểm tra chính xác tên, namespace, tag và digest |
-| `no matching manifest for linux/arm64/...` | Image không có biến thể phù hợp kiến trúc CPU | Dùng image multi-platform hoặc bản đúng architecture; cân nhắc `platform` khi có hỗ trợ |
-| `toomanyrequests` hoặc rate limit | Giới hạn registry, đặc biệt trên pipeline pull nhiều lần | Dùng xác thực, cache/mirror có quản trị, giới hạn pull lặp |
-| `no space left on device` khi pull | Đĩa Docker hoặc filesystem đã đầy | Quay lại phần dung lượng đĩa; đây không nhất thiết là lỗi registry |
+| `lookup ... no such host` or DNS timeout | Bad DNS, offline, VPN not resolving internal domain | Check host/daemon DNS, VPN, registry endpoint |
+| `i/o timeout`, `connection refused` | Cannot reach TCP endpoint, firewall, proxy, registry down | Check port 443, daemon proxy, egress rules |
+| `x509: certificate signed by unknown authority` | Daemon does not trust the proxy/registry CA | Install the valid CA per Docker Engine/Desktop docs and org policy; **do not casually disable TLS verification** |
+| `unauthorized: authentication required` | Not logged in or expired token | Log in to registry and confirm repository read permissions |
+| `denied: requested access to the resource is denied` | Missing permissions or wrong repository path | Check pull permissions and repository/tag spelling |
+| `manifest unknown` or `not found` | Image/tag/digest does not exist | Verify exact name, namespace, tag, and digest |
+| `no matching manifest for linux/arm64/...` | Image lacks a variant for the CPU architecture | Use a multi-platform image or matching architecture build; consider `platform` where supported |
+| `toomanyrequests` or rate limit | Registry rate limiting, especially on CI pipelines pulling repeatedly | Use authentication, managed cache/mirror, and reduce redundant pulls |
+| `no space left on device` during pull | Docker disk or filesystem is full | Revisit disk space checks; this is not necessarily a registry issue |
 
-## 7. Thực hành preflight và chạy thử một service
+## 7. Hands-On Preflight and Single-Service Test
 
-Tạo thư mục riêng `compose-preflight-demo` và tệp `compose.yaml`:
+Create a dedicated directory `compose-preflight-demo` and `compose.yaml`:
 
 ```yaml
 name: compose-preflight-demo
@@ -409,9 +409,9 @@ services:
     mem_limit: 256m
 ```
 
-Đây là bài thử có một service để kiểm tra **host port**, **khả năng tải image**, **bộ nhớ giới hạn**, **tạo container** và **phục vụ HTTP**. Nó không tạo volume dữ liệu lâu dài.
+This single-service test verifies **host port**, **image pulling**, **memory limit**, **container creation**, and **HTTP serving**. It creates no long-lived data volumes.
 
-**Bước 1 — Kiểm tra nhanh trước khi chạy:**
+**Step 1 — Quick pre-launch checks:**
 
 ```bash
 docker version
@@ -421,9 +421,9 @@ docker system df
 docker compose config --images
 ```
 
-Ngoài ra, kiểm tra port `18080` bằng công cụ đúng hệ điều hành ở mục 3 và dung lượng host/Docker ở mục 5.
+Also verify port `18080` using the OS-specific tool in section 3 and host/Docker disk space in section 5.
 
-**Bước 2 — Thử tải image và khởi động:**
+**Step 2 — Test image pull and startup:**
 
 ```bash
 docker compose pull
@@ -432,79 +432,79 @@ docker compose ps
 docker compose port web 80
 ```
 
-Nếu daemon từ chối bind `18080`, đổi ánh xạ host thành `"127.0.0.1:18081:80"` trong file rồi chạy lại. Nếu pull thất bại, xử lý lỗi theo mục 6 **trước** khi đụng cấu hình ứng dụng.
+If the daemon refuses to bind `18080`, change the host mapping to `"127.0.0.1:18081:80"` in the file and re-run. If the pull fails, resolve the error per section 6 **before** touching application configuration.
 
-**Bước 3 — Xác nhận HTTP:**
+**Step 3 — Verify HTTP:**
 
 ```bash
 curl -I http://127.0.0.1:18080
 ```
 
-Trên PowerShell dùng:
+On PowerShell use:
 
 ```powershell
 curl.exe -I http://127.0.0.1:18080
 ```
 
-Kỳ vọng trả `HTTP/1.1 200 OK` hoặc phản hồi HTTP thành công phù hợp từ Nginx. Nếu đã đổi sang `18081`, phải cập nhật địa chỉ kiểm tra. Trong lúc chạy, theo dõi:
+Expected: `HTTP/1.1 200 OK` or an appropriate HTTP success response from Nginx. If you switched to `18081`, update the test URL accordingly. While running, observe:
 
 ```bash
 docker stats --no-stream
 docker compose logs --tail=50 web
 ```
 
-**Bước 4 — Dọn đúng tài nguyên bài thử:**
+**Step 4 — Properly clean up test resources:**
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng và xóa container/network thuộc project bài thử; image có thể vẫn nằm trong cache. Không thêm `--volumes` theo thói quen khi áp dụng quy trình vào stack có PostgreSQL/Redis cần giữ dữ liệu.
+This stops and removes the test project's container and network; the image may remain cached. Never add `--volumes` out of habit when applying this workflow to stacks with PostgreSQL/Redis data you must keep.
 
-## 8. Quy trình xử lý lỗi theo thứ tự ưu tiên
+## 8. Prioritized Troubleshooting Flow
 
 ```mermaid
 flowchart TD
-    A["Compose không khởi chạy đúng?"] --> B{"Docker daemon kết nối được?"}
-    B -- "Không" --> B1["Sửa Docker Engine/Desktop, context hoặc quyền"]
-    B -- "Có" --> C{"Pull image thành công?"}
-    C -- "Không" --> C1["Kiểm tra DNS, proxy, TLS, auth, tag, disk"]
-    C -- "Có" --> D{"Bind host port thành công?"}
-    D -- "Không" --> D1["Kiểm tra tiến trình, port mapping và host IP"]
-    D -- "Có" --> E{"Service duy trì running/healthy?"}
-    E -- "Không" --> E1["Xem logs, RAM, OOM, disk và phụ thuộc"]
-    E -- "Có" --> F["Kiểm tra truy cập và tích hợp giữa service"]
+    A["Compose fails to start properly?"] --> B{"Docker daemon reachable?"}
+    B -- "No" --> B1["Fix Docker Engine/Desktop, context, or permissions"]
+    B -- "Yes" --> C{"Image pull succeeds?"}
+    C -- "No" --> C1["Check DNS, proxy, TLS, auth, tag, disk"]
+    C -- "Yes" --> D{"Host port bind succeeds?"}
+    D -- "No" --> D1["Check processes, port mapping, and host IP"]
+    D -- "Yes" --> E{"Services stay running/healthy?"}
+    E -- "No" --> E1["Inspect logs, RAM, OOM, disk, and dependencies"]
+    E -- "Yes" --> F["Verify connectivity and service integration"]
 ```
 
-Ví dụ chẩn đoán theo triệu chứng:
+Symptom-based diagnostic examples:
 
-- **`compose up` báo port 5432 bị chiếm:** Có thể PostgreSQL đang chạy trên host hoặc project Compose khác đã publish `5432:5432`. Nếu database chỉ phục vụ ứng dụng trong stack, **bỏ `ports`** khỏi database; các service vẫn dùng `database:5432`.
-- **Web chạy được nhưng PostgreSQL restart liên tục:** Kiểm tra `docker compose logs database`, RAM, cấu hình quyền truy cập volume và dung lượng còn trống. Port không nhất thiết là nguyên nhân.
-- **`docker compose config` đạt nhưng `compose up` thất bại ở `pull`:** YAML đã được chấp nhận nhưng image chưa tải được; kiểm tra tên image, quyền registry, mạng/proxy/TLS và đĩa Docker.
-- **Máy host còn nhiều GB nhưng Docker báo hết chỗ:** Kiểm tra vùng disk image/VM của Docker Desktop, `DockerRootDir` hoặc inode; `docker system df` và `df -h` trả lời hai câu hỏi khác nhau.
-- **`curl` trên host đến registry thành công nhưng `docker pull` timeout:** Đường mạng/certificate/proxy mà daemon sử dụng có thể khác host, hoặc daemon đang kết nối endpoint/context từ xa.
+- **`compose up` reports port 5432 is occupied:** PostgreSQL may be running on the host or another Compose project already published `5432:5432`. If the database only serves apps inside the stack, **remove `ports`** from the database; services still use `database:5432`.
+- **Web runs fine, but PostgreSQL restarts continuously:** Check `docker compose logs database`, RAM, volume permissions, and free disk space. Ports are not necessarily the culprit.
+- **`docker compose config` passes, yet `compose up` fails on `pull`:** YAML is valid, but the image could not be fetched; check image name, registry permissions, network/proxy/TLS, and Docker disk space.
+- **Host has many GB free, yet Docker reports out of space:** Check Docker Desktop's VM disk image, `DockerRootDir`, or inodes; `docker system df` and `df -h` answer two different questions.
+- **`curl` on the host reaches the registry, yet `docker pull` times out:** The daemon's network path, certificates, or proxy may differ from the host, or the daemon is targeting a remote endpoint/context.
 
-## 9. Checklist trước khi chạy stack nhiều container
+## 9. Checklist Before Running a Multi-Container Stack
 
-- [ ] `docker version` hiển thị Client/Server; `docker compose version` hoạt động.
-- [ ] Đã xác định các **host port** cần publish; không publish database/cache khi chỉ cần kết nối nội bộ.
-- [ ] Đã kiểm tra process/container chiếm port; dùng `127.0.0.1` cho dịch vụ dev không cần truy cập từ bên ngoài.
-- [ ] Docker daemon nhìn thấy RAM đủ cho tổng workload và có headroom; biết nơi xem `docker stats` và dấu hiệu OOM.
-- [ ] Host filesystem và vùng lưu trữ Docker còn đủ cho image, build cache, logs và dữ liệu tăng trưởng.
-- [ ] Đã xác định volume nào cần bảo vệ/sao lưu; không dùng lệnh xóa volume trong cleanup mặc định.
-- [ ] DNS/HTTPS tới registry hoạt động; `docker pull` hoặc `docker compose pull` thành công với image thực tế.
-- [ ] Quyền registry, tag và kiến trúc CPU phù hợp; credentials không nằm trong Git hay log.
-- [ ] `docker compose config --quiet` thành công và đã biết nơi đọc `compose ps`/`compose logs` khi khởi động lỗi.
+- [ ] `docker version` shows Client/Server; `docker compose version` works.
+- [ ] Identified which **host ports** must be published; do not publish databases/caches when only internal connections are needed.
+- [ ] Checked for processes/containers occupying ports; bind `127.0.0.1` for dev services not needing external access.
+- [ ] Docker daemon sees enough RAM for total workload plus headroom; know where to check `docker stats` and OOM indicators.
+- [ ] Host filesystem and Docker storage have sufficient space for images, build cache, logs, and data growth.
+- [ ] Identified which volumes need protection/backups; avoid volume deletion flags in routine cleanup.
+- [ ] DNS/HTTPS to registries works; `docker pull` or `docker compose pull` succeeds for actual stack images.
+- [ ] Registry permissions, tags, and CPU architecture match; credentials are not stored in Git or logs.
+- [ ] `docker compose config --quiet` succeeds and you know where to read `compose ps`/`compose logs` on startup errors.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Hai service có thể cùng lắng nghe port `80` trong container không? Khi nào phát sinh xung đột trên host?
-2. Vì sao `docker info` báo tổng RAM lớn không có nghĩa stack Compose sẽ đủ bộ nhớ?
-3. `docker system df` khác gì `df -h` trên máy Linux chạy Engine?
-4. Tại sao `curl -I https://registry-1.docker.io/v2/` nhận HTTP `401` có thể là tín hiệu tốt?
-5. Bạn có nên chạy `docker compose down --volumes` để sửa lỗi thiếu đĩa trên môi trường có database cần giữ không?
+1. Can two services both listen on port `80` inside their containers? When does a conflict occur on the host?
+2. Why does `docker info` reporting large total RAM not guarantee a Compose stack will have enough memory?
+3. How does `docker system df` differ from `df -h` on a Linux machine running Docker Engine?
+4. Why can `curl -I https://registry-1.docker.io/v2/` returning HTTP `401` be a good sign?
+5. Should you run `docker compose down --volumes` to fix a low-disk error on an environment with a database you need to keep?
 
-## Tài liệu tham khảo
+## References
 
 - [Compose file reference — Services, ports, mem_limit](https://docs.docker.com/reference/compose-file/services/)
 - [Compose CLI — config](https://docs.docker.com/reference/cli/docker/compose/config/)
@@ -515,4 +515,4 @@ Ví dụ chẩn đoán theo triệu chứng:
 - [Docker Engine — Registry authentication](https://docs.docker.com/reference/cli/docker/login/)
 - [Docker Hub — Usage and limits](https://docs.docker.com/docker-hub/usage/)
 
-**Ghi nhớ:** Bốn kiểm tra preflight là **cổng → RAM → dung lượng đĩa → registry**, nhưng khi thực tế gặp lỗi hãy dựa vào triệu chứng để ưu tiên nhánh chẩn đoán phù hợp. Sẵn sàng về tài nguyên và image là điều kiện cần để bước tiếp theo tập trung vào healthcheck, phụ thuộc service, biến môi trường, secrets và dữ liệu bền vững của stack Compose.
+**Remember:** The four preflight checks follow **ports → RAM → disk space → registry**, though in practice prioritize whichever diagnostic branch matches the observed symptom. Being ready on resources and images is the prerequisite for focusing next on healthchecks, service dependencies, environment variables, secrets, and persistent data in a Compose stack.

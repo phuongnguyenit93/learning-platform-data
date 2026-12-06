@@ -1,54 +1,54 @@
-# Cách ly tenant và xác minh chủ sở hữu tài nguyên
+# Tenant Isolation and Verifying Resource Ownership
 
-## 1. Bài toán: một API, nhiều tenant, nhiều chủ sở hữu
+## 1. Problem: One API, Multiple Tenants, Multiple Owners
 
-Giả sử hệ thống SaaS **Shop API** dùng chung ứng dụng và cơ sở dữ liệu cho nhiều cửa hàng (tenant). Tenant A có nhân viên An và Bình; Tenant B có nhân viên Chi. An sở hữu đơn hàng A-101, Bình sở hữu A-102, Chi sở hữu B-201.
+Suppose the **Shop API** SaaS system shares an application and database across multiple stores (tenants). Tenant A has employees An and Binh; Tenant B has employee Chi. An owns order A-101, Binh owns A-102, and Chi owns B-201.
 
-An đăng nhập hợp lệ và có access token với quyền `orders.read`. Nếu An đổi request từ `/api/tenants/A/orders/A-101` sang `/api/tenants/B/orders/B-201`, liệu API có trả dữ liệu Tenant B? Nếu An giữ tenant A nhưng đổi `orderId` sang A-102, liệu An có được đọc đơn riêng của Bình? Cả hai câu trả lời đều phụ thuộc **phân quyền trên server**, không phụ thuộc việc An có JWT hợp lệ, UUID khó đoán hay UI đã ẩn nút xem.
+An logs in validly and holds an access token with `orders.read` permission. If An changes the request from `/api/tenants/A/orders/A-101` to `/api/tenants/B/orders/B-201`, will the API return Tenant B's data? If An keeps tenant A but changes `orderId` to A-102, will An be allowed to read Binh's private order? Both answers depend on **server-side authorization**, not on whether An has a valid JWT, hard-to-guess UUIDs, or a hidden view button in the UI.
 
-Lỗi bỏ kiểm tra quyền trên tài nguyên được gọi là **Broken Object Level Authorization (BOLA)**, thường xuất hiện dưới dạng **Insecure Direct Object Reference (IDOR)**. Đây là lớp lỗi làm lộ/sửa dữ liệu giữa khách hàng hoặc giữa người dùng cùng tổ chức. Rủi ro không chỉ ở GET: POST có thể tạo dữ liệu dưới tenant khác, PATCH đổi owner, DELETE xóa nhầm, truy vấn tìm kiếm xuất dữ liệu vượt phạm vi, hoặc cache trả kết quả của tenant trước.
+Failing to check permissions on a resource is called **Broken Object Level Authorization (BOLA)**, often appearing as **Insecure Direct Object Reference (IDOR)**. This vulnerability class leaks or corrupts data across customers or between users in the same organization. The risk goes beyond GET: POST can create records under another tenant, PATCH can change owners, DELETE can delete unauthorized records, search queries can export out-of-scope data, or caches can serve a previous tenant's response.
 
-**Mục tiêu học tập:** Người học có thể thiết kế REST URI/resource đa tenant, phân biệt xác thực với membership/ownership, triển khai kiểm soát Java/Spring Security và SQL, xử lý HTTP status đúng, xây kiểm thử BOLA/cross-tenant, và áp dụng các biện pháp phụ trợ như ràng buộc khóa ngoại, RLS, cache key và tenant context cho background jobs.
+**Learning objectives:** Learners can design multi-tenant REST URIs/resources, distinguish authentication from membership/ownership, implement Java/Spring Security and SQL controls, return proper HTTP status codes, build BOLA/cross-tenant tests, and apply supporting measures like foreign key constraints, RLS, cache keys, and tenant context for background jobs.
 
-## 2. Năm ranh giới cần tách bạch
+## 2. Five Boundaries to Separate Clearly
 
-| Lớp | Câu hỏi | Dữ liệu đáng tin | Ví dụ |
+| Layer | Question | Trusted data | Example |
 |---|---|---|---|
-| **Authentication** | Người gọi là ai? | Access token đã được Resource Server xác minh: chữ ký/introspection, `iss`, `aud`, `exp`, `sub` | `sub=alice-sub`, `aud=shop-api` |
-| **Tenant membership** | Người này có thuộc tenant đang yêu cầu? | Bảng membership/nguồn quyền được server xác thực; có trạng thái ACTIVE | An là MEMBER tại Tenant A |
-| **Action permission** | Có được dùng loại thao tác này? | Scope + role/permission theo tenant | `orders.read`, `orders.write` |
-| **Tenant isolation** | Tài nguyên có thuộc đúng tenant? | `resource.tenant_id` trong DB; bộ lọc truy vấn/RLS | A-101 có `tenant_id=A` |
-| **Object ownership** | Caller có được xem/sửa bản ghi cụ thể? | `owner_user_id`, role/policy trên tenant và đối tượng | A-101 thuộc An; A-102 thuộc Bình |
+| **Authentication** | Who is the caller? | Access token verified by Resource Server: signature/introspection, `iss`, `aud`, `exp`, `sub` | `sub=alice-sub`, `aud=shop-api` |
+| **Tenant membership** | Does this person belong to the requested tenant? | Server-verified membership table/authority source; ACTIVE status | An is MEMBER at Tenant A |
+| **Action permission** | Allowed to use this operation type? | Scope + per-tenant role/permission | `orders.read`, `orders.write` |
+| **Tenant isolation** | Does the resource belong to the right tenant? | `resource.tenant_id` in DB; query filter/RLS | A-101 has `tenant_id=A` |
+| **Object ownership** | May the caller view/edit this specific record? | `owner_user_id`, tenant/object role/policy | A-101 belongs to An; A-102 belongs to Binh |
 
-**Scope là quyền thao tác tổng quát, không phải vé đọc mọi bản ghi.** Token có `orders.read` nhưng không có membership Tenant B phải bị từ chối. Thành viên Tenant A có thể không được xem đơn cá nhân của thành viên khác. `TENANT_ADMIN` tại A cũng không là admin tại B. Đối với tài nguyên dùng chung không có owner cá nhân (ví dụ cấu hình cửa hàng), chính sách có thể dựa vào tenant và role thay vì `owner_user_id`.
+**Scope is a general operation permission, not a pass to read every record.** A token with `orders.read` lacking Tenant B membership must be rejected. A Tenant A member may not be allowed to read another member's personal orders. A `TENANT_ADMIN` in A is also not an admin in B. For shared resources without an individual owner (e.g., store configuration), policies can rely on tenant and role rather than `owner_user_id`.
 
-Quy tắc tham khảo cho endpoint **owner-only**:
+Reference rule for **owner-only** endpoints:
 
 `ALLOW = valid_access_token AND correct_scope AND active_membership(user, tenant) AND resource.tenant_id = tenant AND resource.owner_user_id = user`
 
-Khi tenant admin được xem đơn của thành viên khác, policy phải viết rõ:
+When tenant admins may read other members' orders, the policy must state so explicitly:
 
 `ALLOW_READ = valid_token AND active_membership AND same_tenant AND (is_owner OR tenant_role_allows_read_any)`
 
-Không dùng điều kiện `isAdmin` toàn cục để vô tình bỏ qua ranh giới tenant. Cần định nghĩa riêng chức năng **platform support/cross-tenant** có phê duyệt, kiểm toán và phạm vi xác định nếu hệ thống thật sự có yêu cầu hỗ trợ đa tenant.
+Never use a global `isAdmin` check that accidentally bypasses tenant boundaries. Define a separate **platform support/cross-tenant** function with approval, auditing, and explicit scope if the system genuinely requires multi-tenant support access.
 
-### 2.1. Principal không lấy từ tham số do client gửi
+### 2.1. Principals Never Come from Client-Sent Parameters
 
-Một request có thể chứa ba nguồn thông tin:
+A request may contain three sources of information:
 
-- **`Authorization: Bearer <access-token>`**: nguồn danh tính/quyền chỉ sau khi được xác minh. API không dùng ID token OIDC dành cho web client làm access token.
-- **`tenantId` trong URL hoặc header**: lựa chọn tenant do client yêu cầu; phải kiểm tra membership tương ứng. `X-Tenant-Id` cũng là dữ liệu không đáng tin nếu client trực tiếp có thể đặt.
-- **`userId`, `ownerId` trong body/query**: dữ liệu nghiệp vụ; không được dùng làm danh tính người đang gọi. Các trường owner chỉ có thể được thay đổi qua action riêng có policy.
+- **`Authorization: Bearer <access-token>`**: source of identity/permissions only after verification. APIs must not accept OIDC ID tokens intended for web clients as access tokens.
+- **`tenantId` in URL or header**: the tenant choice requested by the client; corresponding membership must be verified. `X-Tenant-Id` is also untrusted if clients can set it directly.
+- **`userId`, `ownerId` in body/query**: business data; never used as the caller's identity. Owner fields should only change via dedicated actions with explicit policies.
 
-Ứng dụng cần ánh xạ cặp **`(iss, sub)`** từ token đã được xác minh sang user ID nội bộ. Cùng một `sub` có thể xuất hiện ở những issuer khác nhau; email không phải khóa danh tính bất biến. Với access token cấp theo `client_credentials`, `sub` có thể đại diện cho một client/service thay vì người dùng. Các endpoint yêu cầu owner cá nhân phải xác minh kiểu principal phù hợp và có ánh xạ nội bộ hợp lệ.
+Applications should map the **`(iss, sub)`** pair from a verified token to an internal user ID. The same `sub` can appear across different issuers; email is not an immutable identity key. With `client_credentials` access tokens, `sub` may represent a client/service rather than a human user. Owner-only endpoints must verify an appropriate principal type and valid internal mapping.
 
-### 2.2. Người dùng thuộc nhiều tenant
+### 2.2. Users Belonging to Multiple Tenants
 
-An có thể đồng thời là thành viên của Tenant A và Tenant C. Ứng dụng gửi tenant mà An đang chọn qua URI, nhưng backend vẫn kiểm tra membership ACTIVE **trong tenant đó**. Nếu access token chứa danh sách tenant/role, chỉ sử dụng sau kiểm tra token; đối chiếu với chính sách và độ trễ thu hồi cho phép. Với yêu cầu cần thu hồi quyền gần tức thời, nên xác minh membership tại server mỗi lần hoặc dùng cache có cơ chế invalidation phù hợp. Không tin tenant hiện ra trên giao diện như bằng chứng quyền truy cập.
+An may simultaneously belong to Tenant A and Tenant C. The app sends An's selected tenant via URI, yet the backend must still verify ACTIVE membership **in that tenant**. If the access token embeds a tenant/role list, use it only after token verification and weigh it against policy and acceptable revocation latency. Where near-instant revocation is required, verify server-side membership on every call or use caches with proper invalidation. Never trust the UI-displayed tenant as proof of access.
 
-## 3. Mô hình dữ liệu và bất biến tenant
+## 3. Data Model and Tenant Invariants
 
-Ví dụ PostgreSQL với shared schema:
+PostgreSQL example with a shared schema:
 
 ~~~sql
 CREATE TABLE tenants (
@@ -87,10 +87,10 @@ CREATE INDEX idx_orders_tenant_id
     ON orders (tenant_id, id);
 ~~~
 
-Trong schema trên, `orders.id` là UUID duy nhất toàn cục nhưng truy vấn truy cập tài nguyên **vẫn phải giới hạn bằng tenant**. Với hệ thống cho phép ID chỉ duy nhất trong mỗi tenant, dùng `PRIMARY KEY (tenant_id, id)` hoặc `UNIQUE (tenant_id, id)` và buộc các bảng con mang `tenant_id` trong khóa ngoại. Ví dụ:
+In this schema, `orders.id` is a globally unique UUID, yet resource queries **must still filter by tenant**. In systems where IDs are only unique per tenant, use `PRIMARY KEY (tenant_id, id)` or `UNIQUE (tenant_id, id)` and require child tables to include `tenant_id` in foreign keys. For example:
 
 ~~~sql
--- Nếu orders đã có ràng buộc UNIQUE(tenant_id, id):
+-- When orders already has UNIQUE(tenant_id, id):
 CREATE TABLE order_items (
     id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL,
@@ -102,24 +102,24 @@ CREATE TABLE order_items (
 );
 ~~~
 
-Khóa ngoại tổng hợp tránh tình huống item ở Tenant A lại trỏ đến order thuộc Tenant B. Tuy nhiên, nó không chứng minh người gọi được phép xem/sửa item: mọi query vẫn cần kiểm tra tenant, quan hệ cha và quyền với parent.
+Composite foreign keys prevent an item in Tenant A from referencing an order in Tenant B. However, they do not prove the caller may view/edit the item: every query still needs tenant checks, parent relationship checks, and parent permissions.
 
-Bảng `tenant_memberships` là nguồn xác nhận một người đang thuộc tenant nào và vai trò gì. FK `orders.owner_user_id REFERENCES users(id)` **chỉ** xác minh owner là user có tồn tại, không đảm bảo owner thuộc tenant của order. Khi tạo/chuyển giao owner, service phải kiểm tra membership tenant đích; có thể thiết kế ràng buộc tổng hợp sâu hơn nếu phù hợp quy tắc lưu trữ membership và lịch sử nhân sự.
+`tenant_memberships` is the source verifying which tenant a user belongs to and in what role. The FK `orders.owner_user_id REFERENCES users(id)` **only** ensures the owner user exists, not that the owner belongs to the order's tenant. On creation or ownership transfer, the service must verify target-tenant membership; deeper composite constraints can be designed to fit membership and staff-history rules.
 
-## 4. Hợp đồng REST và quyết định HTTP
+## 4. REST Contract and HTTP Decisions
 
-Các endpoint minh họa:
+Illustrative endpoints:
 
-| HTTP | URI | Quy tắc truy cập |
+| HTTP | URI | Access rule |
 |---|---|---|
-| GET | `/api/tenants/{tenantId}/orders` | Lọc tenant, owner/role **trước** phân trang và tính total |
-| GET | `/api/tenants/{tenantId}/orders/{orderId}` | Kiểm tra membership, tenant của order và ownership/permission |
-| POST | `/api/tenants/{tenantId}/orders` | Server gán tenant + owner; client chỉ gửi dữ liệu được phép |
-| PATCH | `/api/tenants/{tenantId}/orders/{orderId}` | Cập nhật có điều kiện theo tenant, owner/role và trạng thái |
-| DELETE | `/api/tenants/{tenantId}/orders/{orderId}` | Quyền xóa riêng, trạng thái cho phép và audit |
-| GET | `/api/tenants/{tenantId}/orders/{orderId}/attachments/{attachmentId}` | Cả attachment và order phải thuộc cùng tenant, có quyền đọc parent |
+| GET | `/api/tenants/{tenantId}/orders` | Filter tenant and owner/role **before** pagination and total counts |
+| GET | `/api/tenants/{tenantId}/orders/{orderId}` | Verify membership, order's tenant, and ownership/permission |
+| POST | `/api/tenants/{tenantId}/orders` | Server assigns tenant + owner; client sends only allowed data |
+| PATCH | `/api/tenants/{tenantId}/orders/{orderId}` | Conditional update by tenant, owner/role, and state |
+| DELETE | `/api/tenants/{tenantId}/orders/{orderId}` | Dedicated delete permission, permitted state, and audit |
+| GET | `/api/tenants/{tenantId}/orders/{orderId}/attachments/{attachmentId}` | Both attachment and order belong to same tenant, with parent read rights |
 
-Ví dụ người dùng An gọi một đơn hàng:
+Example of user An requesting an order:
 
 ~~~http
 GET /api/tenants/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -128,22 +128,22 @@ Authorization: Bearer example-access-token
 Accept: application/json
 ~~~
 
-**Lưu ý:** `tenantId` trong path chỉ là tenant người gọi **yêu cầu**. Nó chưa được tin cậy để query cho đến khi có authentication, membership và policy thích hợp.
+**Note:** `tenantId` in the path is only the tenant the caller **requests**. It must not be trusted for queries until authentication, membership, and policy checks pass.
 
-| Tình huống | Mã HTTP phù hợp | Lý do |
+| Scenario | Appropriate HTTP status | Reason |
 |---|---|---|
-| Không có token, token sai/hết hạn hoặc sai audience | **401 Unauthorized** | Xác thực với API chưa hợp lệ |
-| Token hợp lệ nhưng thiếu `orders.read` | **403 Forbidden** | Không có quyền thao tác |
-| Không có membership vào tenant bí mật; ID của đơn khác tenant/owner | **404 Not Found** theo chính sách che giấu | Không tiết lộ sự tồn tại của tenant/order |
-| Caller biết tài nguyên tồn tại nhưng policy nói không được thao tác | **403 Forbidden** nếu contract chủ động dùng 403 | Từ chối quyền minh bạch |
-| Owner được phép xem order | **200 OK** | Trả DTO đã giới hạn |
-| Tạo thành công | **201 Created** + Location | Resource mới do server gán owner/tenant |
-| Body không đúng schema | **400 Bad Request** | Dữ liệu đầu vào không hợp lệ |
-| ETag/`If-Match` không khớp | **412 Precondition Failed** | Bảo vệ cập nhật đồng thời |
+| Missing token, invalid/expired token, or wrong audience | **401 Unauthorized** | API authentication is invalid |
+| Valid token lacking `orders.read` | **403 Forbidden** | Missing operation permission |
+| No membership in secret tenant; ID of another tenant/owner's order | **404 Not Found** per hiding policy | Do not disclose tenant/order existence |
+| Caller knows resource exists but policy disallows action | **403 Forbidden** if contract intentionally uses 403 | Transparent permission denial |
+| Owner permitted to read order | **200 OK** | Return restricted DTO |
+| Created successfully | **201 Created** + Location | New resource with server-assigned owner/tenant |
+| Body fails schema | **400 Bad Request** | Invalid input data |
+| ETag/`If-Match` mismatch | **412 Precondition Failed** | Protects concurrent updates |
 
-**401** thường có `WWW-Authenticate: Bearer`; thiếu scope có thể trả `403` với `insufficient_scope` theo RFC 6750. Với tài nguyên nhạy cảm, chọn **404 cho cả không tồn tại và không được xem** để hạn chế lộ thông tin. Chính sách phải nhất quán ở endpoint, thời gian xử lý và body; không cung cấp `actualTenantId`, tên owner hay chi tiết nội bộ cho người không được phép.
+**401** usually includes `WWW-Authenticate: Bearer`; missing scope can return `403` with `insufficient_scope` per RFC 6750. For sensitive resources, use **404 for both non-existent and invisible resources** to limit information leaks. Keep policy consistent across endpoints, response timing, and bodies; never disclose `actualTenantId`, owner names, or internal details to unauthorized callers.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -157,9 +157,9 @@ Cache-Control: no-store
 }
 ~~~
 
-Dùng RFC 9457 Problem Details cho lỗi có cấu trúc và correlation/request ID để tra cứu nội bộ. Không phản hồi toàn bộ payload token hay chi tiết DB constraint nhạy cảm.
+Use RFC 9457 Problem Details for structured errors and correlation/request IDs for internal lookup. Never echo full token payloads or sensitive DB constraint details.
 
-## 5. Luồng xác minh đúng: từ token tới bản ghi
+## 5. Correct Verification Flow: From Token to Record
 
 ~~~mermaid
 sequenceDiagram
@@ -169,20 +169,20 @@ sequenceDiagram
     participant M as Membership DB
     participant O as Orders DB
     C->>F: GET /tenants/A/orders/A-101 + Bearer
-    F->>F: Xác minh chữ ký, iss, aud, exp và scope
-    alt Token sai hoặc thiếu scope
-        F-->>C: 401 hoặc 403
-    else Token hợp lệ, scope đúng
+    F->>F: Verify signature, iss, aud, exp, and scope
+    alt Invalid token or missing scope
+        F-->>C: 401 or 403
+    else Valid token, right scope
         F->>S: Principal + tenant A + order A-101
-        S->>M: Map iss/sub thành user; kiểm membership ACTIVE(A,user)
-        alt Không có membership
+        S->>M: Map iss/sub to user; check ACTIVE membership(A, user)
+        alt No membership
             S-->>C: 404
         else ACTIVE
             S->>O: SELECT id WHERE id=A-101 AND tenant=A AND owner=user
-            alt Không có dòng được phép
+            alt No authorized row
                 O-->>S: Empty
                 S-->>C: 404
-            else Có dòng hợp lệ
+            else Valid row
                 O-->>S: Order
                 S-->>C: 200 + OrderDTO
             end
@@ -190,7 +190,7 @@ sequenceDiagram
     end
 ~~~
 
-Query dạng **owner-only**:
+**Owner-only** query:
 
 ~~~sql
 SELECT id, tenant_id, owner_user_id, status, note
@@ -200,19 +200,19 @@ WHERE id = :orderId
   AND owner_user_id = :authenticatedUserId;
 ~~~
 
-Cả `:validatedTenantId` và `:authenticatedUserId` do server xác minh/ràng buộc, không lấy từ body. Dùng prepared parameters; không nối chuỗi SQL.
+Both `:validatedTenantId` and `:authenticatedUserId` are verified/bound by the server, never taken from the body. Use prepared parameters; never concatenate SQL strings.
 
-Sai lầm:
+Mistake:
 
 ~~~java
-// SAI: biết UUID không phải quyền truy cập.
+// WRONG: knowing a UUID is not access permission.
 OrderEntity order = repo.findById(orderId).orElseThrow();
 return mapper.toView(order);
 ~~~
 
-Dù có thêm `if` kiểm tra owner sau khi đọc, truy vấn không scope tenant vẫn dễ bị tái sử dụng sai trong các nhánh mới, cache, mapping hoặc logging. Tốt nhất đặt điều kiện tenant/owner ngay tại repository và kiểm tra membership ở service.
+Even with an `if` checking owner after reading, unscoped queries are easily misused in new branches, caches, mappings, or logging. Best practice puts tenant/owner predicates directly in the repository and checks membership in the service.
 
-### 5.1. Danh sách và phân trang
+### 5.1. Lists and Pagination
 
 ~~~sql
 SELECT id, status, created_at
@@ -223,11 +223,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ~~~
 
-**Phải lọc quyền trước `LIMIT/OFFSET` hoặc cursor**, nếu không trang kết quả có thể trống bất thường, trả tổng số dòng không được xem hoặc vượt tenant trong pagination metadata. `COUNT(*)`, tìm kiếm, sort, export và aggregation đều phải dùng cùng policy. Với cursor do client mang lại, ràng buộc cursor với tenant/filter/caller (ví dụ state ký hoặc kiểm tra lại server) để không mang cursor của Tenant A sang Tenant B.
+**Filter permissions before `LIMIT/OFFSET` or cursors**, otherwise pages may appear oddly sparse, leak unauthorized total counts, or expose cross-tenant pagination metadata. `COUNT(*)`, search, sorting, exports, and aggregations must share the same policy. For client-supplied cursors, bind cursors to tenant/filter/caller (e.g., signed state or server-side verification) so a Tenant A cursor cannot be carried into Tenant B.
 
-## 6. Java/Spring Security: xác thực access token và scope
+## 6. Java/Spring Security: Verifying Access Tokens and Scopes
 
-Ví dụ Spring Boot 3.x, Spring Security 6.x, Java 17+ với `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-web` và `spring-boot-starter-data-jpa`.
+Example for Spring Boot 3.x, Spring Security 6.x, Java 17+ with `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-web`, and `spring-boot-starter-data-jpa`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -249,8 +249,8 @@ class ApiSecurity {
     @Bean
     SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
         return http
-            // Chỉ phù hợp API stateless xác thực bằng Bearer header,
-            // không dùng browser cookie để xác thực request.
+            // Appropriate only for stateless APIs authenticating via Bearer header,
+            // not using browser cookies to authenticate requests.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(s ->
                 s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -286,15 +286,15 @@ class ApiSecurity {
 }
 ~~~
 
-API xác minh chữ ký qua JWKS tin cậy, issuer, expiry và audience. Spring Security ánh xạ scope thông thường thành authority `SCOPE_...`. Khi provider dùng claim scope/permission khác, cấu hình converter rõ ràng. JWT hợp lệ **không đủ**: SecurityFilterChain chỉ xác minh quyền thao tác; tầng business phải kiểm tra membership và owner. Không dùng ID token OIDC có audience của web client làm bearer cho API. Với access token opaque, dùng introspection có xác thực tới Authorization Server và kiểm tra audience/quyền theo hợp đồng provider.
+The API verifies signature via trusted JWKS, issuer, expiry, and audience. Spring Security maps standard scopes to `SCOPE_...` authorities. When providers use custom scope/permission claims, configure an explicit converter. A valid JWT **is not enough**: SecurityFilterChain only checks operation permission; business layers must verify membership and ownership. Never use OIDC ID tokens with a web-client audience as API bearer tokens. For opaque access tokens, use authenticated introspection against the Authorization Server and check audience/permissions per provider contract.
 
-`csrf.disable()` chỉ phù hợp ví dụ stateless bearer API không sử dụng cookie làm credential tự động. Nếu web app dùng session cookie, cần chính sách CSRF riêng. Trong production còn phải cấu hình HTTPS, giới hạn thuật toán JWT được phép, key rotation và không log token.
+`csrf.disable()` applies only to this stateless bearer API example that does not rely on automatic cookie credentials. If a web app uses session cookies, maintain dedicated CSRF protection. Production also requires HTTPS, restricting allowed JWT algorithms, key rotation, and never logging tokens.
 
-## 7. Java/Spring Data JPA: tenant + owner ở repository
+## 7. Java/Spring Data JPA: Tenant + Owner in Repositories
 
-### 7.1. Danh tính và quyền vào tenant
+### 7.1. Identity and Tenant Access
 
-Giả sử có `UserEntity` chứa `id`, `issuer`, `subject`; `TenantMembershipEntity` chứa `tenantId`, `userId`, `active`, `role`; `OrderEntity` chứa `id`, `tenantId`, `ownerUserId` và `status`. Đây là ví dụ các lớp theo schema ở trên; khai báo entity và khóa chính cụ thể cần hoàn thiện trong dự án.
+Assume `UserEntity` has `id`, `issuer`, `subject`; `TenantMembershipEntity` has `tenantId`, `userId`, `active`, `role`; `OrderEntity` has `id`, `tenantId`, `ownerUserId`, and `status`. These example classes mirror the schema above; concrete entity annotations and primary keys must be completed in the project.
 
 ~~~java
 import java.util.Optional;
@@ -317,9 +317,9 @@ interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-`MembershipKey` là khóa tổng hợp tenant + user được map bằng `@EmbeddedId` hoặc `@IdClass`. Nếu entity lưu `status=ACTIVE` thay vì boolean `active`, đổi method thành `existsByTenantIdAndUserIdAndStatus(tenantId, userId, ACTIVE)`. Không duy trì hai định nghĩa status mâu thuẫn trong code thực tế.
+`MembershipKey` is a composite tenant + user key mapped with `@EmbeddedId` or `@IdClass`. If the entity stores `status=ACTIVE` instead of boolean `active`, change the method to `existsByTenantIdAndUserIdAndStatus(tenantId, userId, ACTIVE)`. Never keep two conflicting status definitions in real code.
 
-Service owner-only:
+Owner-only service:
 
 ~~~java
 import java.util.UUID;
@@ -347,7 +347,7 @@ class OrderService {
 
     @Transactional(readOnly = true)
     public OrderView getOwned(Jwt jwt, UUID tenantId, UUID orderId) {
-        // Jwt đã qua JwtDecoder của Resource Server.
+        // Jwt has already passed Resource Server's JwtDecoder.
         UUID userId = users
             .findByIssuerAndSubject(
                 jwt.getIssuer().toString(),
@@ -398,13 +398,13 @@ class OrderController {
 }
 ~~~
 
-Các bản ghi có user/tenant không tồn tại đều trở thành 404 theo chính sách che giấu. Nếu token được cấp cho service account không có ánh xạ người dùng, endpoint owner-only phải từ chối theo quy tắc principal đã thiết kế; có thể tách riêng endpoint service-to-service với role và kiểm toán rõ ràng.
+Missing user/tenant/order records all return 404 under the hiding policy. If a token belongs to a service account without a user mapping, owner-only endpoints must reject it per the designed principal rules; separate service-to-service endpoints can be created with explicit roles and auditing.
 
-### 7.2. Tenant admin cần policy riêng
+### 7.2. Tenant Admins Need Separate Policies
 
-Nếu `TENANT_ADMIN` có quyền `orders.read.any` tại Tenant A, service cần đọc **role tại membership(A, userId)** rồi chọn query `findByIdAndTenantId(orderId,A)`. Thành viên thường vẫn đi qua `findByIdAndTenantIdAndOwnerUserId`. Không viết `if (isAdmin) repo.findById(id)` vì admin của A vẫn bị cách ly khỏi B. Kiểm tra role trong claim JWT có thể dùng bổ trợ, nhưng phải xác minh claim dành cho đúng tenant và đủ mới so với chính sách thu hồi. `@PreAuthorize` hữu ích để tổ chức authorization method, nhưng biểu thức chỉ kiểm scope không thay thế policy ở mức từng đối tượng.
+If `TENANT_ADMIN` has `orders.read.any` permission in Tenant A, the service must read the **role at `membership(A, userId)`** and then select `findByIdAndTenantId(orderId, A)`. Regular members still go through `findByIdAndTenantIdAndOwnerUserId`. Never write `if (isAdmin) repo.findById(id)` because an admin in A remains isolated from B. Reading roles from JWT claims can supplement this, provided the claim is verified for the exact tenant and fresh enough under revocation policies. `@PreAuthorize` helps organize method authorization, yet scope-only expressions never replace per-object policies.
 
-### 7.3. Tạo tài nguyên: server tự gán tenant và owner
+### 7.3. Creating Resources: Server Assigns Tenant and Owner
 
 ~~~http
 POST /api/tenants/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/orders HTTP/1.1
@@ -418,15 +418,15 @@ Content-Type: application/json
 }
 ~~~
 
-DTO chỉ có field client được phép điều khiển:
+The DTO exposes only client-controllable fields:
 
 ~~~java
 record CreateOrderRequest(String sku, int quantity) {}
 ~~~
 
-Sau khi kiểm `orders.write` và membership của tenant trong URI, service mới tạo `OrderEntity` và **gán `tenantId`, `ownerUserId` từ context đã xác minh**. Tránh bind toàn bộ entity JPA từ JSON vì client có thể chèn `ownerUserId`, `tenantId`, `role` hoặc trạng thái đặc quyền (mass assignment). Có thể cấu hình JSON/schema từ chối trường không khai báo bằng 400; nếu bỏ qua trường thừa, vẫn tuyệt đối không dùng chúng trong chính sách quyền.
+After checking `orders.write` and membership for the URI's tenant, the service creates `OrderEntity` and **assigns `tenantId` and `ownerUserId` from the verified context**. Avoid binding whole JPA entities from JSON, or clients can inject `ownerUserId`, `tenantId`, `role`, or privileged states (mass assignment). You can configure JSON/schema validation to reject undeclared fields with 400; if extra fields are ignored, never use them in authorization decisions.
 
-Tạo thay người khác cần một nghiệp vụ **delegated creation** riêng, có quyền rõ ràng, xác minh chủ thể đích thuộc cùng tenant và audit actor + subject. Không cho phép thay owner/tenant tự do bằng PATCH.
+Creating orders on someone else's behalf requires a dedicated **delegated creation** workflow with explicit permissions, verification that the target subject belongs to the same tenant, and auditing of both actor and subject. Never allow arbitrary owner/tenant updates via PATCH.
 
 ~~~http
 HTTP/1.1 201 Created
@@ -439,18 +439,18 @@ Content-Type: application/json
 }
 ~~~
 
-### 7.4. Cập nhật/xóa: điều kiện ngay trong DML
+### 7.4. Updates and Deletes: Predicates Directly in DML
 
-Kiểu code dễ mắc lỗi:
+Error-prone pattern:
 
 ~~~java
-// SAI: cập nhật theo ID mà quên tenant/owner.
+// WRONG: updates by ID while forgetting tenant/owner.
 OrderEntity order = repo.findById(orderId).orElseThrow();
 order.setNote(request.note());
 repo.save(order);
 ~~~
 
-Cần xác minh membership trước và dùng `UPDATE` giới hạn theo tenant + owner, có kiểm tra số dòng bị ảnh hưởng:
+Verify membership first and run a tenant + owner-scoped `UPDATE`, checking affected rows:
 
 ~~~java
 import java.util.UUID;
@@ -475,15 +475,15 @@ interface OrderWriteRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-Service thực hiện trong `@Transactional`: ánh xạ danh tính và membership; kiểm quyền `orders.write`; gọi update; nếu affected rows = 0 thì trả 404/403 theo chính sách; không truy vấn order ở tenant khác chỉ để trả lỗi chi tiết. Xóa cần quyền `orders.delete` hoặc policy riêng, cùng tenant/owner và quy tắc trạng thái (ví dụ không xóa đơn đã thanh toán).
+The service runs inside `@Transactional`: map identity and membership; check `orders.write`; invoke update; if affected rows = 0, return 404/403 per policy without querying another tenant's order to craft a detailed error. Deletion requires `orders.delete` or a dedicated policy, matching tenant/owner, and state rules (e.g., disallow deleting paid orders).
 
-**TOCTOU và cạnh tranh:** Membership/owner có thể thay đổi giữa lúc service kiểm tra và ghi; cân nhắc lock, transaction isolation, kiểm điều kiện membership trong cùng DML hoặc RLS nếu hành động đòi hiệu lực thu hồi tức thời. Để tránh hai client ghi đè, dùng optimistic locking (`@Version`) hoặc `ETag/If-Match`. Bulk JPQL update **không tự xử lý `@Version`** như entity update thông thường; khi cần, đưa điều kiện version và tăng version tường minh, trả 412 cho `If-Match` sai.
+**TOCTOU and concurrency:** Membership/ownership can change between service check and write; consider locks, transaction isolation, checking membership within the same DML, or RLS if actions need immediate revocation guarantees. To prevent two clients from overwriting each other, use optimistic locking (`@Version`) or `ETag/If-Match`. Bulk JPQL updates **do not automatically apply `@Version`** like entity updates; when needed, include version in the predicate and increment it explicitly, returning 412 for stale `If-Match`.
 
-Chuyển tenant thường cần workflow riêng có xác thực quyền bên nguồn và bên đích; tránh cập nhật trực tiếp `tenant_id`. Nếu dùng `Idempotency-Key` cho POST, khóa/cache idempotency cần ràng buộc tenant + caller + fingerprint request để hai tenant không nhận cùng kết quả từ một key do client chọn.
+Cross-tenant transfers usually require a dedicated workflow verifying permissions in both source and target tenants; avoid updating `tenant_id` directly. When using `Idempotency-Key` on POST, scope idempotency storage/cache by tenant + caller + request fingerprint so two tenants never receive each other's responses for the same client-chosen key.
 
-## 8. PostgreSQL RLS như phòng tuyến bổ sung
+## 8. PostgreSQL RLS as a Second Line of Defense
 
-Trong shared database, PostgreSQL **Row-Level Security** (RLS) hỗ trợ giới hạn dòng theo tenant ngay tại DB, giảm nguy cơ một câu SQL quên `WHERE tenant_id` trả dữ liệu ngoài phạm vi.
+In shared databases, PostgreSQL **Row-Level Security** (RLS) restricts rows by tenant at the DB layer, reducing the risk of a query missing `WHERE tenant_id` returning out-of-scope rows.
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -499,38 +499,38 @@ WITH CHECK (
 ALTER TABLE orders FORCE ROW LEVEL SECURITY;
 ~~~
 
-Sau khi đã xác minh tenant của request, ứng dụng đặt tenant context **trong cùng transaction và trước mọi query**:
+After verifying the request's tenant, the application sets tenant context **inside the same transaction before any query**:
 
 ~~~sql
 SELECT set_config('app.tenant_id', :validatedTenantUuidText, true);
 ~~~
 
-Tham số phải được bind, lấy từ tenant đã xác minh membership. `true` đặt giá trị theo phạm vi transaction, giúp giảm nguy cơ rò tenant giữa các request dùng chung connection pool. Nếu thiếu tenant context, predicate với NULL không khớp dòng. Khi dùng Spring, cần thiết kế transaction boundary để lệnh `set_config` và truy vấn thật chạy trên **cùng kết nối trong cùng transaction**; kiểm thử trường hợp tái sử dụng kết nối là thiết yếu.
+The parameter must be bound from the membership-verified tenant. `true` scopes the setting to the current transaction, curbing tenant leaks across pooled connections. If tenant context is missing, comparing against NULL matches zero rows. With Spring, align transaction boundaries so `set_config` and real queries run on **the same connection in the same transaction**; testing connection reuse is essential.
 
-RLS mẫu chỉ hạn chế tenant, **chưa** kiểm owner, scope hoặc vai trò tenant admin. RLS cũng phụ thuộc quyền role DB: superuser, role có `BYPASSRLS` có thể vượt policy; table owner mặc định có khả năng bypass, `FORCE ROW LEVEL SECURITY` giúp buộc table owner theo policy nhưng không vô hiệu các quyền bypass cao hơn. Tránh dùng role ứng dụng có quyền vượt RLS. Đừng cho client tuỳ ý chạy SQL đặt `app.tenant_id`; luôn phòng SQL injection, tuân thủ least privilege và giám sát tác vụ đặc quyền.
+This sample RLS limits only tenant, **not** owner, scopes, or tenant admin roles. RLS also depends on DB role privileges: superusers and roles with `BYPASSRLS` bypass policies; table owners bypass by default unless `FORCE ROW LEVEL SECURITY` is set (which still does not override higher bypass privileges). Never give the application DB role privileges that bypass RLS. Never let clients run arbitrary SQL setting `app.tenant_id`; always prevent SQL injection, follow least privilege, and monitor privileged DB actions.
 
-Các phương án database-per-tenant/schema-per-tenant có mức cô lập vật lý khác nhau nhưng vẫn cần authentication, authorization, routing đúng tenant, migration và backup an toàn. Không coi cách chia database là lý do bỏ kiểm tra owner tại API.
+Database-per-tenant or schema-per-tenant layouts offer different physical isolation yet still require authentication, authorization, safe tenant routing, migrations, and secure backups. Never treat separate databases as an excuse to drop API ownership checks.
 
-## 9. Các đường rò tenant thường bị bỏ quên
+## 9. Commonly Overlooked Tenant Leak Paths
 
-| Bề mặt | Lỗi thực tế | Cách bảo vệ |
+| Surface | Real-world bug | Protection |
 |---|---|---|
-| List/search/filter/count | Query chi tiết có tenant, query count lại không | Dùng cùng predicate tenant + quyền cho danh sách, total và aggregation |
-| Pagination/cursor | Lọc sau LIMIT hoặc dùng cursor Tenant A tại B | Lọc trước phân trang; cursor ràng buộc tenant/filter/caller |
-| Nested resource | `attachmentId` của B được lấy qua đường dẫn order A | JOIN kiểm tenant cả parent và child; kiểm quyền trên parent |
-| Cache/Redis/CDN | Key `orders:page:1` dùng chung nhiều tenant | Key gồm tenant, loại quyền, actor khi dữ liệu riêng; cache header phù hợp |
-| Object storage | Tạo presigned URL trước khi kiểm owner | Kiểm order/tenant/owner rồi mới cấp URL TTL ngắn |
-| Background job/queue | Worker không có HTTP principal, tái dùng tenant context cũ | Message mang tenant context đáng tin; service identity có quyền; đặt/xóa context mỗi job |
-| Export/report | CSV/PDF gom dữ liệu toàn hệ thống | Job/query và đường tải file cùng policy tenant/actor |
-| Search index | Index trả hit của B qua truy vấn ở A | Tenant filter trong search và xác minh quyền khi tải chi tiết |
-| Import/webhook | Integration chọn nhầm tenant | Subscription/credential gắn tenant; xác minh webhook và mapping nguồn |
-| Admin/support | `ADMIN` toàn cục vô tình bỏ tenant predicate | Route đặc quyền riêng, policy, audit, giới hạn tenant đích |
-| Batch update/delete | `WHERE status='NEW'` sửa mọi tenant | Luôn ràng buộc tenant và quyền; kiểm affected-row count |
-| Logs/traces | Ghi token, PII hoặc dữ liệu tenant khác | Không log token; audit actor, tenant, action, resource với quyền đọc log |
-| Async/thread pool | ThreadLocal cũ còn tenant của request trước | Set/clear trong `try/finally`, test context propagation |
-| GraphQL/batch loaders | Resolver chỉ gọi `findById` | Policy theo tenant tại mọi resolver/batch lookup |
+| List/search/filter/count | Detail query filters tenant, count query forgets | Share the same tenant + permission predicate across list, total, and aggregates |
+| Pagination/cursor | Filtering after LIMIT or using Tenant A's cursor in B | Filter before paging; bind cursor to tenant/filter/caller |
+| Nested resources | Fetching B's `attachmentId` via A's order URL | JOIN verifying tenant on both parent and child; check parent permissions |
+| Cache/Redis/CDN | Key `orders:page:1` shared across tenants | Include tenant, permission class, and actor for private data; set proper cache headers |
+| Object storage | Generating presigned URL before checking owner | Verify order/tenant/owner first, then issue short-TTL URL |
+| Background jobs/queues | Worker lacks HTTP principal and reuses stale tenant context | Messages carry trusted tenant context; authorized service identity; set/clear per job |
+| Exports/reports | CSV/PDF aggregates data system-wide | Job/query and download path share tenant/actor policy |
+| Search index | Index returns B's hits on A's query | Tenant filter in search plus permission recheck when loading details |
+| Imports/webhooks | Integration picks the wrong tenant | Bind subscriptions/credentials to tenant; verify webhooks and source mapping |
+| Admin/support | Global `ADMIN` accidentally drops tenant predicate | Dedicated privileged routes, policies, audits, target-tenant limits |
+| Batch update/delete | `WHERE status='NEW'` modifies all tenants | Always bind tenant and permissions; check affected-row count |
+| Logs/traces | Logs tokens, PII, or other tenants' data | Never log tokens; audit actor, tenant, action, resource with restricted log access |
+| Async/thread pools | Stale ThreadLocal retains previous request's tenant | Set/clear in `try/finally`, test context propagation |
+| GraphQL/batch loaders | Resolver calls bare `findById` | Enforce tenant policy in every resolver/batch lookup |
 
-Ví dụ JOIN an toàn khi lấy item của order:
+Safe JOIN example when fetching order items:
 
 ~~~sql
 SELECT i.id, i.sku, i.quantity
@@ -543,24 +543,24 @@ WHERE o.id = :orderId
   AND o.owner_user_id = :userId;
 ~~~
 
-Không dùng `itemId` độc lập để bỏ qua quyền ở order. Cache và export đặc biệt nguy hiểm vì request đầu có thể hợp lệ, nhưng kết quả được tái sử dụng sau khi user đổi tenant hoặc membership bị thu hồi. Phân quyền phải đi theo **kết quả dữ liệu** tới khi trả cho caller, không chỉ ở endpoint khởi động tác vụ.
+Never use `itemId` alone to bypass order permissions. Caches and exports are especially risky because an initial request may be valid, then reused after the user switches tenants or loses membership. Authorization must follow **data results** all the way to delivery, not only at task initiation.
 
-## 10. Kiểm thử security và hành vi HTTP
+## 10. Testing Security and HTTP Behavior
 
-### 10.1. Bộ dữ liệu tối thiểu
+### 10.1. Minimum Dataset
 
 | Tenant | User | Membership | Order |
 |---|---|---|---|
 | A | An (`alice-sub`) | ACTIVE MEMBER | A1 (owner An) |
-| A | Bình (`bob-sub`) | ACTIVE MEMBER | A2 (owner Bình) |
+| A | Binh (`bob-sub`) | ACTIVE MEMBER | A2 (owner Binh) |
 | B | Chi (`charlie-sub`) | ACTIVE MEMBER | B1 (owner Chi) |
-| B | An | Không có membership | Không được đọc B1 |
+| B | An | No membership | Cannot read B1 |
 
-Bổ sung user có membership cả A/B nhưng owner chỉ ở một số bản ghi, admin ở A nhưng member ở B, membership SUSPENDED và service principal. Mỗi test cần quan sát **response và trạng thái DB** sau khi request trái quyền, không chỉ kiểm status.
+Include users belonging to both A/B while owning only certain records, an admin in A who is a member in B, a SUSPENDED membership, and a service principal. Every test must inspect **both HTTP response and DB state** after unauthorized requests, not only status codes.
 
-### 10.2. MockMvc kiểm logic membership/ownership
+### 10.2. MockMvc Testing Membership and Ownership Logic
 
-Với `spring-security-test`, `jwt()` tạo principal thử nghiệm để kiểm filter scope và logic service. Giả sử fixture đã gán `tenantA`, `tenantB`, `orderA1`, `orderA2` và user `alice-sub`:
+With `spring-security-test`, `jwt()` creates a test principal to test filter scopes and service logic. Assume fixtures populate `tenantA`, `tenantB`, `orderA1`, `orderA2`, and user `alice-sub`:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -620,39 +620,39 @@ class OrderIsolationTest {
 }
 ~~~
 
-Các `tenantA`, `tenantB`, `orderA1`, `orderA2` là biến fixture cần khai báo/khởi tạo bằng setup hoặc `@Sql` khi đưa vào test suite thật. `jwt()` **bỏ qua giải mã và kiểm chữ ký JWT thật**: để thử issuer, audience, hết hạn, chữ ký và key rotation, dùng JWT ký bằng test key, JWKS server thử nghiệm và request `Authorization: Bearer` qua decoder thật.
+`tenantA`, `tenantB`, `orderA1`, and `orderA2` are fixture variables initialized via setup or `@Sql` in a full test suite. `jwt()` **skips real JWT decoding and signature validation**: to test issuer, audience, expiry, signature, and key rotation, sign JWTs with test keys against a test JWKS server and send `Authorization: Bearer` headers through the real decoder.
 
-### 10.3. Ma trận kiểm thử tích hợp
+### 10.3. Integration Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| Token hợp lệ, scope đúng, ACTIVE A, An đọc A1 | 200, đúng DTO |
-| An đọc A2 của Bình trong A | 404, không lộ owner |
-| An yêu cầu B1 trong B, không có membership B | 404, không truy xuất B |
-| User có membership A+B nhưng không là owner B1 | Vẫn 404 với B1 |
-| Token sai issuer/audience, hết hạn, sai chữ ký | 401 |
-| Token hợp lệ thiếu `orders.read` | 403 |
-| Membership bị SUSPENDED hoặc LEFT | Bị từ chối theo SLA thu hồi |
-| GET list + filter/sort/cursor/count | Không có order/total của người/tenant khác |
-| POST gửi `tenantId`/`ownerId` giả | Không thể tạo bản ghi dưới quyền giả |
-| PATCH/DELETE order B1 qua tenant A | Không sửa/xóa dòng nào |
-| Tenant admin A đọc đơn của Bình (nếu policy cho phép) | 200 tại A; không tự thành admin tại B |
-| GET attachment B qua URL parent A | 403/404 theo policy; không có file |
-| Cache đã ấm với user/tenant khác | Không dùng lại dữ liệu riêng |
-| Export/job của Tenant A | File và download URL chỉ thuộc A |
-| RLS với connection pool và nhiều transaction | Không rò tenant context giữa các lần dùng |
+| Valid token, right scope, ACTIVE A, An reads A1 | 200, proper DTO |
+| An reads Binh's A2 in A | 404, owner undisclosed |
+| An requests B1 in B without B membership | 404, B not queried/returned |
+| User has A+B membership but is not owner of B1 | Still 404 for B1 |
+| Wrong issuer/audience, expired, bad signature | 401 |
+| Valid token missing `orders.read` | 403 |
+| Membership SUSPENDED or LEFT | Denied per revocation SLA |
+| GET list + filter/sort/cursor/count | Zero orders/totals from other users/tenants |
+| POST sending spoofed `tenantId`/`ownerId` | Cannot create records under spoofed privileges |
+| PATCH/DELETE order B1 via tenant A | Zero rows modified/deleted |
+| Tenant A admin reads Binh's order (if policy permits) | 200 in A; does not become admin in B |
+| GET attachment B via parent A URL | 403/404 per policy; no file |
+| Cache warmed by another user/tenant | Private data never reused |
+| Tenant A export/job | File and download URL belong solely to A |
+| RLS across connection pool and multiple transactions | Zero tenant context leakage across uses |
 
-Khi dùng PostgreSQL RLS, nên chạy integration test với PostgreSQL thật qua Testcontainers thay vì H2 vì policy và session setting có khác biệt. Thêm bài test cạnh tranh: membership bị thu hồi khi đang update, chuyển owner cùng lúc với PATCH, và kiểm affected-row count/transaction semantics phù hợp cam kết hệ thống.
+When using PostgreSQL RLS, run integration tests against real PostgreSQL via Testcontainers instead of H2 because policies and session settings differ. Add concurrency tests: membership revoked during update, ownership transferred concurrently with PATCH, and verify affected-row counts and transaction semantics match system guarantees.
 
-### 10.4. Thử khai thác kiểm soát trên môi trường test
+### 10.4. Probing Controls in Test Environments
 
-Cho token An, thay tuần tự `tenantId`, `orderId`, cả hai; thử item/attachment nằm trong tenant khác; thử POST có field owner/tenant mạo danh; thử PATCH một tài nguyên sau khi membership bị khóa; thử truy vấn list với filter, sort, total, export, cursor; thử cache sau khi đổi tenant. BOLA đã được ngăn chỉ khi **không có dữ liệu rò và không có side effect trái phép**, ngay cả khi mã lỗi của các request có thể khác nhau theo contract.
+Using An's token, swap `tenantId`, `orderId`, and both sequentially; test items/attachments in another tenant; test POST with spoofed owner/tenant fields; test PATCH after membership suspension; test list filters, sorts, totals, exports, and cursors; test caching after switching tenants. BOLA is prevented only when **zero data leaks and zero unauthorized side effects occur**, even if error codes vary per contract.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1 — Nhận diện lỗ hổng BOLA
+### Exercise 1 — Identifying a BOLA Vulnerability
 
-API hiện triển khai:
+An API currently implements:
 
 ~~~java
 @GetMapping("/orders/{orderId}")
@@ -661,46 +661,46 @@ OrderEntity get(@PathVariable UUID orderId) {
 }
 ~~~
 
-Hãy sửa URI thành `/api/tenants/{tenantId}/orders/{orderId}`, lấy principal đáng tin từ Resource Server, xác minh ACTIVE membership, và truy vấn với ba điều kiện `orderId + tenantId + authenticatedUserId`. Thiết kế tối thiểu sáu test gồm owner đúng, owner sai cùng tenant, tenant khác, token sai audience, thiếu scope, membership bị khóa.
+Change the URI to `/api/tenants/{tenantId}/orders/{orderId}`, extract the trusted principal from the Resource Server, verify ACTIVE membership, and query with all three predicates `orderId + tenantId + authenticatedUserId`. Design at least six tests covering right owner, wrong owner in same tenant, other tenant, wrong-audience token, missing scope, and suspended membership.
 
-**Tiêu chí đạt:** Không có đường query `findById` không tenant ở controller/service; user ID không lấy từ query/body; test bắt được đọc chéo tenant/owner.
+**Acceptance criteria:** No tenantless `findById` path remains in controller/service; user ID is never read from query/body; tests catch cross-tenant/owner reads.
 
-### Bài tập 2 — Tenant admin chỉ ở một tenant
+### Exercise 2 — Tenant Admin Scoped to One Tenant
 
-An có `TENANT_ADMIN` trong Tenant A và `MEMBER` tại Tenant B. An muốn xem đơn A2 của Bình và B1 của Chi. Xây policy `orders.read.any` theo membership tenant; mô tả query riêng cho admin và member. Nếu An bị thu hồi vai trò admin ở A nhưng access token vẫn còn hạn, làm sao hệ thống đáp ứng yêu cầu thu hồi trong vòng một phút?
+An has `TENANT_ADMIN` in Tenant A and `MEMBER` in Tenant B. An tries to read Binh's order A2 and Chi's order B1. Build an `orders.read.any` policy tied to tenant membership; describe separate queries for admins and members. If An's admin role in A is revoked while the access token remains unexpired, how can the system honor revocation within one minute?
 
-**Gợi ý:** Policy/role được xét ở tenant đích; use membership source-of-truth hoặc cache quyền có TTL/invalidation phù hợp. Tenant B không thừa kế quyền admin tại A.
+**Hint:** Evaluate policies/roles on the target tenant; use the membership source of truth or permission caches with appropriate TTL/invalidation. Tenant B never inherits admin privileges from A.
 
-### Bài tập 3 — PATCH đồng thời
+### Exercise 3 — Concurrent PATCH
 
-Một service đọc order qua `findById`, kiểm `owner` trong Java, rồi gọi `save`. Đồng thời thread khác chuyển owner. Hãy viết lệnh cập nhật có `WHERE id, tenant_id, owner_user_id, status='NEW'` và nếu cần thêm `version`. Kiểm số dòng bị ảnh hưởng; mô tả mã HTTP khi 0 dòng hoặc `If-Match` sai. Thiết kế test hai thread chứng minh không sửa tài nguyên không thuộc quyền tại thời điểm ghi.
+A service loads an order via `findById`, checks `owner` in Java, and calls `save`. Simultaneously, another thread transfers ownership. Write an update statement with `WHERE id, tenant_id, owner_user_id, status='NEW'` and `version` if needed. Check affected-row count; specify HTTP status codes for 0 rows or stale `If-Match`. Design a two-thread test proving no resource outside the caller's ownership at write time gets modified.
 
-**Tiêu chí đạt:** Không còn UPDATE chỉ theo ID; membership và quyền sửa được xác minh; có kế hoạch nhất quán khi dữ liệu bị thay đổi.
+**Acceptance criteria:** No bare-ID UPDATE remains; membership and edit permissions are verified; consistent handling exists when data changes concurrently.
 
-### Bài tập 4 — Audit toàn bộ bề mặt tenant
+### Exercise 4 — Auditing the Full Tenant Surface
 
-Hệ thống đã lọc tenant ở GET detail nhưng `GET /orders?status=NEW` quên tenant; Redis cache key `orders:page:1`; worker export CSV chạy không có SecurityContext. Hãy đề xuất query, cache key, job payload, xác minh quyền và ít nhất ba test nhằm bảo đảm kết quả chỉ thuộc tenant/owner được phép. Thảo luận trường hợp user đổi tenant trước khi lấy CSV.
+A system filters tenant in GET detail, but `GET /orders?status=NEW` omits tenant; Redis cache key is `orders:page:1`; the CSV export worker runs with no SecurityContext. Propose fixes for the query, cache key, job payload, permission verification, and at least three tests ensuring results belong only to the authorized tenant/owner. Discuss what happens if a user switches tenants before downloading the CSV.
 
-**Tiêu chí đạt:** Query/count, cache và file export cùng dùng chính sách tenant; job có context đã được server xác thực; không tái sử dụng context của task trước.
+**Acceptance criteria:** Queries/counts, caches, and export files share the tenant policy; jobs carry server-verified context; stale context from prior tasks is never reused.
 
-### Bài tập 5 — RLS là phòng tuyến thứ hai
+### Exercise 5 — RLS as a Second Line of Defense
 
-Bật RLS trên bảng orders và đặt `app.tenant_id` trong transaction A rồi `SELECT * FROM orders` không WHERE. Kết thúc transaction, tái sử dụng connection cho transaction B. Thử thêm trường hợp không đặt tenant và role `BYPASSRLS`. Ghi kết quả, lý giải vì sao vẫn phải kiểm membership/owner tại service.
+Enable RLS on `orders`, set `app.tenant_id` in transaction A, and run `SELECT * FROM orders` without a WHERE clause. End the transaction and reuse the connection for transaction B. Also test missing tenant context and a `BYPASSRLS` role. Record results and explain why membership/ownership checks in the service remain necessary.
 
-**Tiêu chí đạt:** RLS chỉ trả dòng thuộc tenant được đặt; khi không context phải fail closed; nhận diện giới hạn role đặc quyền và thiếu owner policy.
+**Acceptance criteria:** RLS returns only rows for the configured tenant; missing context fails closed; privileged-role limits and missing owner policies are identified.
 
-## 12. Câu hỏi tự kiểm tra và tài liệu
+## 12. Self-Check Questions and References
 
-1. **Có `orders.read` thì được xem mọi order?** Không; còn membership, tenant và quyền đối tượng.
-2. **Tenant ID từ URI có đáng tin ngay không?** Không; phải ràng buộc với principal đã được xác minh và membership.
-3. **UUID dài có thay kiểm tra owner?** Không; ID là định danh, không phải quyền.
-4. **Admin của Tenant A có quyền đọc Tenant B?** Không, trừ quy trình đặc quyền được cấp rõ ràng và kiểm toán.
-5. **RLS tự kiểm ownership?** Không với policy tenant-only; service hoặc policy DB bổ sung phải kiểm owner.
-6. **Test dùng `jwt()` có kiểm được chữ ký JWT?** Không; cần test decoder/JWKS qua Bearer token thật.
-7. **Tại sao query phải lọc trước `LIMIT`?** Để pagination/total và kết quả không bị ảnh hưởng bởi dữ liệu caller không được phép.
-8. **Làm sao phát hiện update trái phép?** Kiểm affected-row count, dữ liệu DB và điều kiện tenant/owner trong DML, không chỉ HTTP status.
+1. **Does having `orders.read` allow viewing every order?** No; membership, tenant, and object permissions still apply.
+2. **Is the URI's tenant ID immediately trustworthy?** No; it must be bound to a verified principal and membership.
+3. **Do long UUIDs replace ownership checks?** No; IDs are identifiers, not permissions.
+4. **Can an admin of Tenant A read Tenant B?** No, unless through an explicitly granted, audited privileged workflow.
+5. **Does RLS enforce ownership automatically?** Not with a tenant-only policy; services or additional DB policies must enforce ownership.
+6. **Do tests using `jwt()` verify JWT signatures?** No; use decoder/JWKS tests with real Bearer tokens.
+7. **Why must queries filter before `LIMIT`?** So pagination, totals, and results are unaffected by unauthorized rows.
+8. **How do you catch unauthorized updates?** Inspect affected-row counts, DB state, and tenant/owner predicates in DML, not HTTP status alone.
 
-Tài liệu tham khảo:
+References:
 
 - **OWASP API Security Top 10 2023 — API1 Broken Object Level Authorization:** https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
 - **OWASP API Security Top 10 2023 — API5 Broken Function Level Authorization:** https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/
@@ -710,4 +710,4 @@ Tài liệu tham khảo:
 - **PostgreSQL Row-Level Security:** https://www.postgresql.org/docs/current/ddl-rowsecurity.html
 - **Spring Security Resource Server:** https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
 
-**Ghi nhớ:** Cách ly tenant là bất biến xuyên suốt từ access token, membership, HTTP route, service, SQL, cache, xử lý nền tới file xuất; xác minh owner là quyết định cho **từng tài nguyên**. Muốn chặn BOLA, mọi đường đọc/ghi phải chứng minh caller có quyền trong đúng tenant và đúng đối tượng.
+**Remember:** Tenant isolation is an end-to-end invariant spanning access tokens, memberships, HTTP routes, services, SQL, caches, background processing, and exported files; ownership verification is a **per-resource** decision. To stop BOLA, every read/write path must prove the caller holds permissions in both the right tenant and the right object.

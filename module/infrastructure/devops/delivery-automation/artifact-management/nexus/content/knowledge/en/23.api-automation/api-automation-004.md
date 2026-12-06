@@ -1,65 +1,65 @@
-# Tìm kiếm có điều kiện và xử lý continuationToken
+# Conditional Search and Handling continuationToken
 
-> **Chương:** API và tự động hóa  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; đi sâu vào hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** API and Automation  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and govern artifacts in build/release pipelines; covering hosted/proxy/group repositories, Maven, npm, Docker registry, retention, access permissions, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Chọn đúng Nexus Search API cho truy vấn component hoặc asset.
-2. Kết hợp repository, format và thuộc tính package để thu hẹp kết quả.
-3. Đọc cấu trúc JSON và sử dụng `continuationToken` để lấy toàn bộ trang kết quả.
-4. Viết client pagination an toàn, không lặp trang, bỏ sót kết quả hoặc làm lộ credential.
-5. Phân biệt tìm kiếm nhiều kết quả với endpoint tìm kiếm và tải một asset duy nhất.
-6. Xử lý khác biệt search behavior theo Nexus version, nhất là thay đổi SQL search từ 3.88.0.
-7. Tích hợp truy vấn vào báo cáo inventory, CI/CD và quy trình vận hành có kiểm soát.
+After this lesson, you will be able to:
+1. Choose the right Nexus Search API for querying components or assets.
+2. Combine repository, format, and package attributes to narrow results.
+3. Read JSON structures and use `continuationToken` to retrieve all pages of results.
+4. Write safe pagination clients without looping pages, missing results, or leaking credentials.
+5. Distinguish multi-result search from the single-asset search-and-download endpoint.
+6. Handle search behavior differences across Nexus versions, especially SQL search changes since 3.88.0.
+7. Integrate queries into inventory reporting, CI/CD, and controlled operational workflows.
 
-## 1. Search API giải quyết bài toán nào?
+## 1. What Problem Does the Search API Solve?
 
-Nexus Repository cung cấp REST API để tìm component và asset trong các repository. API này hữu ích khi cần lập inventory, tìm artifact theo tọa độ/version, kiểm tra package đã publish, lấy download URL hoặc tự động hóa báo cáo.
+Nexus Repository provides a REST API to find components and assets across repositories. This API is useful when building inventories, finding artifacts by coordinates/version, verifying published packages, retrieving download URLs, or automating reports.
 
-Có hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-| Đối tượng | Ý nghĩa | Ví dụ Maven |
+| Object | Meaning | Maven Example |
 | --- | --- | --- |
-| Component | Đơn vị package logic theo format | `org.example:payment-api:2.4.1` |
-| Asset | File cụ thể được lưu trong component | JAR, POM, sources JAR, checksum |
+| Component | Logical package unit per format | `org.example:payment-api:2.4.1` |
+| Asset | Specific file stored inside a component | JAR, POM, sources JAR, checksum |
 
-Một component Maven có thể chứa nhiều asset: binary JAR, POM, sources JAR, javadoc JAR và checksum. Vì vậy, tìm component trả cấu trúc package cùng các asset; tìm asset trả từng file phù hợp điều kiện truy vấn.
+A Maven component can contain multiple assets: binary JAR, POM, sources JAR, javadoc JAR, and checksums. Accordingly, searching components returns package structures with their assets; searching assets returns individual files matching the query criteria.
 
-## 2. Các endpoint tìm kiếm chính
+## 2. Main Search Endpoints
 
-Nexus Repository 3 có các endpoint phổ biến:
+Nexus Repository 3 provides these common endpoints:
 
-| Endpoint | Mục đích | Khi dùng |
+| Endpoint | Purpose | When to Use |
 | --- | --- | --- |
-| `GET /service/rest/v1/search` | Tìm component theo thuộc tính chung và format-specific | Cần package/component, version và asset liên quan |
-| `GET /service/rest/v1/search/assets` | Tìm asset theo thuộc tính | Cần file cụ thể, path, checksum hoặc download URL |
-| `GET /service/rest/v1/search/assets/download` | Tìm một asset và redirect tới `downloadUrl` nếu truy vấn xác định duy nhất asset | Muốn tải ngay theo điều kiện đã thu hẹp |
-| `GET /service/rest/v1/search/versions` | Duyệt version riêng biệt của component | Cần danh sách version cho một package theo format |
-| `GET /service/rest/v1/search/repositories` | Tìm kiếm liên quan repository theo API hỗ trợ | Cần hỗ trợ chọn repository |
+| `GET /service/rest/v1/search` | Search components by common and format-specific attributes | Need packages/components, versions, and associated assets |
+| `GET /service/rest/v1/search/assets` | Search assets by attributes | Need specific files, paths, checksums, or download URLs |
+| `GET /service/rest/v1/search/assets/download` | Find one asset and redirect to `downloadUrl` if query resolves uniquely | Want immediate download based on narrowed criteria |
+| `GET /service/rest/v1/search/versions` | Iterate distinct versions of a component | Need a list of versions for a package in a format |
+| `GET /service/rest/v1/search/repositories` | Repository-related search as supported by API | Need assistance selecting repositories |
 
-Base URL ví dụ:
+Example base URLs:
 
 ~~~text
 https://nexus.example.com/service/rest/v1/search
 https://nexus.example.com/service/rest/v1/search/assets
 ~~~
 
-Endpoint và query parameters được hỗ trợ thay đổi theo Nexus version/edition. Hãy kiểm tra Swagger/OpenAPI được cung cấp bởi chính instance tại `/service/rest/swagger.json` hoặc khu vực API của giao diện Nexus. Đừng sao chép request từ một instance khác mà chưa xác minh.
+Supported endpoints and query parameters vary by Nexus version/edition. Check the Swagger/OpenAPI spec provided by the instance itself at `/service/rest/swagger.json` or the API section of the Nexus UI. Never copy a request from another instance without verifying it.
 
-## 3. Xây dựng truy vấn có điều kiện
+## 3. Building Conditional Queries
 
-Truy vấn tốt nên thu hẹp dữ liệu từ điều kiện tổng quát đến điều kiện đặc thù:
+Good queries narrow data from broad criteria to specific criteria:
 
-1. Chọn repository, chẳng hạn `maven-releases` hoặc `npm-internal`.
-2. Chọn format nếu endpoint/API yêu cầu hoặc hỗ trợ lọc.
-3. Thêm package identity: group/name, package name, component name hoặc thuộc tính tương đương.
-4. Thêm version hoặc khoảng điều kiện được endpoint hỗ trợ.
-5. Thêm thuộc tính đặc thù format để phân biệt classifier, extension, architecture hoặc package type.
-6. Kiểm tra số item trả về trước khi dùng kết quả cho tác vụ tự động.
+1. Select the repository, such as `maven-releases` or `npm-internal`.
+2. Select the format if the endpoint/API requires or supports format filtering.
+3. Add package identity: group/name, package name, component name, or equivalent attributes.
+4. Add version or condition ranges supported by the endpoint.
+5. Add format-specific attributes to distinguish classifiers, extensions, architectures, or package types.
+6. Check the returned item count before using results in automated actions.
 
-Ví dụ tìm component Maven theo repository và group:
+Example searching Maven components by repository and group:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -69,7 +69,7 @@ curl --fail --silent --show-error \
   --data-urlencode "group=org.example"
 ~~~
 
-Ví dụ tìm asset Maven cụ thể:
+Example searching a specific Maven asset:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -82,26 +82,26 @@ curl --fail --silent --show-error \
   --data-urlencode "maven.extension=jar"
 ~~~
 
-Query parameter format-specific có thể khác theo loại repository. Xem OpenAPI của instance để xác định tên tham số được hỗ trợ. Dùng `--data-urlencode` hoặc HTTP client's `params` để mã hóa ký tự đặc biệt đúng chuẩn URL.
+Format-specific query parameters can vary by repository type. Check the instance's OpenAPI spec to identify supported parameter names. Use `--data-urlencode` or your HTTP client's `params` so special characters are properly URL-encoded.
 
-### 3.1. Component search hay asset search?
+### 3.1. Component Search or Asset Search?
 
-Chọn component search khi báo cáo cần package/version và tập asset của package. Chọn asset search khi cần tìm một file cụ thể hoặc phải xử lý từng file trong repository.
+Choose component search when reports need packages/versions and their asset sets. Choose asset search when you need to find a specific file or process every file in a repository.
 
-| Nhu cầu | API phù hợp | Lý do |
+| Need | Appropriate API | Reason |
 | --- | --- | --- |
-| Kiểm tra component/version đã publish | `/search` | Trả thông tin component và asset liên quan |
-| Tìm mọi JAR của group/artifact | `/search/assets` | Mỗi kết quả là asset riêng |
-| Lập inventory checksum từng file | `/search/assets` | Trả metadata asset/checksum |
-| Tìm đúng một file rồi download | `/search/assets/download` | Có redirect nếu kết quả là duy nhất |
+| Check whether component/version is published | `/search` | Returns component details and related assets |
+| Find all JARs for a group/artifact | `/search/assets` | Each result is an individual asset |
+| Inventory per-file checksums | `/search/assets` | Returns asset/checksum metadata |
+| Find one exact file and download it | `/search/assets/download` | Redirects if result is unique |
 
-Không đếm số asset như số component. Một component có thể chứa nhiều asset, vì vậy inventory theo component và inventory theo file trả số lượng khác nhau.
+Do not count assets as components. One component can contain multiple assets, so component-level and file-level inventories yield different counts.
 
-## 4. Hiểu cấu trúc response
+## 4. Understanding the Response Structure
 
-Response của Search API thường có `items` và `continuationToken`. Component item có thể bao gồm ID, repository, format, group/name/version và danh sách assets. Asset item thường có download URL, path, ID, repository, format và checksum nếu được cung cấp.
+Search API responses typically contain `items` and `continuationToken`. Component items may include ID, repository, format, group/name/version, and an `assets` list. Asset items typically contain download URL, path, ID, repository, format, and checksums when provided.
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -130,53 +130,53 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Đây là response minh họa, không phải schema đầy đủ áp dụng cho mọi format. Field nào có mặt phụ thuộc repository format và endpoint.
+This is an illustrative response, not a full schema applicable to every format. Which fields appear depends on the repository format and endpoint.
 
-### 4.1. Ý nghĩa continuationToken
+### 4.1. Meaning of `continuationToken`
 
-- Token khác `null`: còn trang tiếp theo.
-- Token là `null`: đã đến trang cuối.
-- Không có field hoặc response sai schema: xử lý như lỗi API/schema, không tự suy đoán đã hết trang.
-- Token là giá trị opaque: không giải mã, không tự tạo, không dùng lại cho query khác.
+- Non-`null` token: more pages remain.
+- `null` token: the final page has been reached.
+- Missing field or malformed schema: treat as an API/schema error, do not guess that pagination has ended.
+- The token is an opaque value: do not decode, fabricate, or reuse it across different queries.
 
-Token tiếp theo phải được gửi cùng các điều kiện tìm kiếm ban đầu. Ví dụ:
+The next token must be sent along with the original search criteria. For example:
 
 ~~~http
 GET /service/rest/v1/search?repository=maven-releases&group=org.example&continuationToken=<token>
 ~~~
 
-Giữ nguyên repository, format và các filter khác giữa các trang. Nếu đổi điều kiện mà dùng token cũ, kết quả có thể thiếu, trùng hoặc không còn hợp lệ.
+Keep repository, format, and all other filters unchanged between pages. Changing criteria while reusing an old token can cause missing, duplicate, or invalid results.
 
-## 5. Pagination hoạt động như thế nào?
+## 5. How Pagination Works
 
-Giả sử truy vấn có nhiều kết quả hơn một response:
+Suppose a query yields more results than fit in a single response:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo query filters"] --> B["GET trang đầu"]
-    B --> C["Đọc items và continuationToken"]
-    C --> D["Xử lý hoặc ghi items"]
-    D --> E{"Token khác null?"}
-    E -->|Có| F["Gửi lại query + continuationToken"]
+    A["Build query filters"] --> B["GET first page"]
+    B --> C["Read items and continuationToken"]
+    C --> D["Process or write items"]
+    D --> E{"Is token non-null?"}
+    E -->|Yes| F["Resend query + continuationToken"]
     F --> C
-    E -->|Không| G["Hoàn tất truy vấn"]
+    E -->|No| G["Query complete"]
 ~~~
 
-API quyết định ranh giới trang và phát token tiếp tục. Client không nên tự tăng `offset` hoặc đoán trang kế tiếp trừ khi endpoint cụ thể công bố cơ chế đó.
+The API determines page boundaries and issues continuation tokens. Clients should not increment an `offset` or guess the next page unless a specific endpoint documents that mechanism.
 
-### 5.1. Vì sao cần pagination?
+### 5.1. Why Is Pagination Needed?
 
-- Giảm kích thước response và memory pressure.
-- Tránh một request quá lớn làm timeout hoặc reverse proxy đóng kết nối.
-- Cho phép xử lý kết quả theo luồng.
-- Hỗ trợ retry/restart từ checkpoint ở tầng client.
-- Giảm tải đột biến lên Nexus khi inventory repository lớn.
+- Reduces response size and memory pressure.
+- Prevents huge single requests from timing out or having reverse proxies close connections.
+- Enables streaming result processing.
+- Supports client-side retry/restart from checkpoints.
+- Reduces load spikes on Nexus when inventorying large repositories.
 
-Tài liệu Sonatype hiện hành mô tả continuation token cho các API trả tập kết quả lớn. Page size mặc định và behavior có thể phụ thuộc API/release; không hard-code giả định một con số chung cho mọi endpoint.
+Current Sonatype documentation describes continuation tokens for APIs returning large result sets. Default page size and behavior may depend on the API/release; do not hardcode assumptions of a single number across all endpoints.
 
-## 6. Gọi trang tiếp theo an toàn
+## 6. Calling the Next Page Safely
 
-Ví dụ dùng Python `requests` để lặp Search API. Script giữ nguyên filter, chỉ bổ sung `continuationToken`, xử lý HTTP error, kiểm tra response và ngăn token lặp vô hạn:
+Example using Python `requests` to iterate the Search API. The script keeps filters fixed, only appends `continuationToken`, handles HTTP errors, validates responses, and guards against infinite token loops:
 
 ~~~python
 import os
@@ -239,38 +239,38 @@ while True:
 print(f"Completed: {page_number} pages, {total_items} assets")
 ~~~
 
-Ví dụ chỉ in thông tin asset; production có thể ghi JSONL/CSV hoặc xử lý từng item. Không lưu password trong source code, command history hoặc log. Dùng secret manager/CI variables và giới hạn quyền account ở read trên repository cần tìm.
+This example only prints asset info; production scripts can write JSONL/CSV or process each item. Never store passwords in source code, command history, or logs. Use a secret manager/CI variables and restrict the account to read permissions on the target repositories.
 
-### 6.1. Ghi kết quả theo trang
+### 6.1. Writing Results Page by Page
 
-Với inventory lớn, nên lưu kết quả từng trang sau khi nhận response thành công. Một checkpoint có thể chứa:
+For large inventories, persist each page immediately after a successful response. A checkpoint can contain:
 
-- Query filters đã chuẩn hóa.
-- Repository và Nexus instance.
-- Token tiếp theo (nếu cần resume và được policy cho phép lưu).
-- Số trang, số item và thời điểm truy vấn.
-- Phiên bản client/script và phiên bản Nexus.
+- Normalized query filters.
+- Repository and Nexus instance.
+- Next token (if resuming is needed and storage is allowed by policy).
+- Page count, item count, and query timestamp.
+- Client/script version and Nexus version.
 
-Continuation token là giá trị phục vụ pagination, không phải credential; tuy nhiên nên xem nó là state tạm gắn với query/instance. Không chia sẻ token tùy tiện hoặc coi nó là checkpoint lâu dài qua các lần thay đổi repository/index. Khi không còn hợp lệ, chạy lại truy vấn từ đầu và xử lý trùng lặp có kiểm soát.
+A continuation token is a pagination value rather than a credential; however, treat it as transient state tied to the query and instance. Do not share tokens carelessly or treat them as long-lived checkpoints across repository/index changes. When a token becomes invalid, restart the query from the beginning and handle duplicates in a controlled manner.
 
-## 7. Tìm component và asset theo format
+## 7. Searching Components and Assets by Format
 
-Search API cung cấp thuộc tính chung và thuộc tính đặc thù theo format. Ví dụ minh họa:
+The Search API provides both common and format-specific attributes. Illustrative examples:
 
-| Format | Điều kiện thường gặp | Ghi chú |
+| Format | Common Criteria | Notes |
 | --- | --- | --- |
-| Maven | `group`, `name`, `version`, `maven.extension`, `maven.classifier` | Component có thể chứa nhiều asset như main JAR và sources JAR |
-| npm | Tên package/version, repository | Package scope có ký tự `@`; cần URL encode khi truyền query |
-| NuGet | Package ID/version | Phân biệt package component với `.nupkg` asset |
-| Docker | Repository/image/version hoặc thuộc tính API hỗ trợ | Image tag/digest có semantics riêng; không coi tag là version SemVer mặc định |
-| PyPI | Tên project/version | Wheel và sdist có thể là nhiều asset |
-| Raw | Repository/path hoặc thuộc tính tìm kiếm được hỗ trợ | Không có package coordinate chuẩn chung như Maven |
+| Maven | `group`, `name`, `version`, `maven.extension`, `maven.classifier` | Components can hold multiple assets such as main JAR and sources JAR |
+| npm | Package name/version, repository | Scoped packages include `@`; requires URL encoding in queries |
+| NuGet | Package ID/version | Distinguish package component from `.nupkg` asset |
+| Docker | Repository/image/version or API-supported attributes | Image tags/digests have distinct semantics; do not treat tags as SemVer by default |
+| PyPI | Project name/version | Wheels and sdists can be separate assets |
+| Raw | Repository/path or supported search attributes | Lacks universal standard package coordinates like Maven |
 
-Không giả định mọi filter trong bảng được hỗ trợ trên mọi endpoint hoặc Nexus version. Mở Swagger `/service/rest/swagger.json` của instance để xem query parameter và kiểu dữ liệu chính xác.
+Do not assume every filter in the table is supported on every endpoint or Nexus version. Open your instance's Swagger `/service/rest/swagger.json` to inspect exact query parameters and data types.
 
-### 7.1. Lọc asset Maven không classifier
+### 7.1. Filtering Maven Assets Without a Classifier
 
-Một Maven component có thể có `artifact.jar` và `artifact-sources.jar`. Chỉ lọc extension `jar` có thể vẫn trả nhiều asset. Trong Search API, một số format-specific parameters chấp nhận giá trị rỗng để biểu thị thuộc tính đó không có giá trị. Ví dụ classifier rỗng giúp chọn main JAR:
+A Maven component can have both `artifact.jar` and `artifact-sources.jar`. Filtering only by extension `jar` may still return multiple assets. In the Search API, some format-specific parameters accept an empty value to indicate the attribute has no value. For example, an empty classifier selects the main JAR:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -284,13 +284,13 @@ curl --fail --silent --show-error \
   --data-urlencode "maven.classifier="
 ~~~
 
-Ý nghĩa chính xác của tham số rỗng cần kiểm tra theo format/endpoint. Tài liệu Search API nêu ví dụ `maven.classifier` rỗng để chọn asset không có classifier; trong API, giá trị rỗng được phân biệt với việc bỏ hẳn tham số.
+Verify the exact meaning of empty parameters per format/endpoint. The Search API documentation gives the empty `maven.classifier` example to select assets with no classifier; in the API, an empty value is distinct from omitting the parameter altogether.
 
-## 8. Tìm một asset và tải trực tiếp
+## 8. Finding a Single Asset and Downloading Directly
 
-`GET /service/rest/v1/search/assets/download` tìm asset theo query và redirect tới download URL nếu điều kiện xác định được một asset duy nhất.
+`GET /service/rest/v1/search/assets/download` searches for an asset by query and redirects to its download URL if the criteria uniquely identify a single asset.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl --fail --location \
@@ -305,180 +305,185 @@ curl --fail --location \
   --output payment-api-2.4.1.jar
 ~~~
 
-Yêu cầu quan trọng: truy vấn phải đủ hẹp để chỉ tìm thấy đúng một asset. Nếu kết quả còn nhiều file, ví dụ main JAR và sources JAR, hãy thêm classifier hoặc thuộc tính phù hợp. Nếu không có kết quả, kiểm tra repository, version và path; không thay bằng query rộng hơn trong pipeline production mà không có kiểm soát.
+Important requirement: the query must be narrow enough to match exactly one asset. If multiple files match—such as main JAR and sources JAR—add the classifier or appropriate attribute. If nothing matches, check repository, version, and path; do not substitute a broader query in production pipelines without controls.
 
-### 8.1. Tìm version cao nhất
+### 8.1. Finding the Highest Version
 
-Search and Download Asset hỗ trợ `sort=version` cho các trường hợp được endpoint hỗ trợ. Tài liệu Sonatype có ví dụ chọn version SemVer cao nhất cho một tọa độ Maven bằng cách kết hợp repository, groupId, artifactId và extension.
+Search and Download Asset supports `sort=version` in cases supported by the endpoint. Sonatype documentation includes an example selecting the highest SemVer version for a Maven coordinate by combining repository, `groupId`, `artifactId`, and `extension`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 /service/rest/v1/search/assets/download?sort=version&repository=maven-releases&maven.groupId=org.example&maven.artifactId=payment-api&maven.extension=jar
 ~~~
 
-Đừng dùng `sort=version` như một phép so sánh version chung cho mọi format. Với Maven SNAPSHOT, cần điều kiện base version thích hợp; với Docker tag, Raw path hoặc npm dist-tag, semantics khác nhau. Production release nên pin version/digest đã duyệt thay vì tải `latest` không xác định.
+Do not treat `sort=version` as a universal version comparator across all formats. For Maven SNAPSHOTs, appropriate base version conditions are required; for Docker tags, Raw paths, or npm dist-tags, semantics differ. Production releases should pin approved versions/digests rather than pulling an indeterminate `latest`.
 
-## 9. Search behavior và thay đổi từ Nexus 3.88.0
+## 9. Search Behavior and Changes Since Nexus 3.88.0
 
-Sonatype ghi nhận Nexus Repository 3.88.0 chuyển hoàn toàn sang SQL search và loại bỏ Elasticsearch. Thay đổi này làm search chính xác hơn, đồng thời một số wildcard patterns từng hoạt động có thể không còn hoạt động.
+Sonatype notes that Nexus Repository 3.88.0 migrated completely to SQL search and removed Elasticsearch. This change makes search more accurate, while certain wildcard patterns that previously worked may no longer work.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Giá trị query rỗng được xem là **không có giá trị**, không phải wildcard.
-- `repository` và `format` là thông tin bắt buộc trong ngữ cảnh component search vì mọi component thuộc một repository và format.
-- Wildcard behavior tuân theo SQL search rules của Nexus UI.
-- Hỗ trợ positional wildcard cho một số trường như group/name/version phụ thuộc cấu hình `nexus.search.multi.wildcard.regex.enabled` và giới hạn được tài liệu nêu.
-- Không mặc định `*` hoặc chuỗi rỗng sẽ trả mọi kết quả.
+- Empty query values are treated as **no value**, not wildcards.
+- `repository` and `format` are required context in component searches because every component belongs to a repository and format.
+- Wildcard behavior follows Nexus UI SQL search rules.
+- Positional wildcard support for certain fields like `group`/`name`/`version` depends on the `nexus.search.multi.wildcard.regex.enabled` setting and documented limits.
+- Never assume `*` or an empty string returns all results.
 
-Khi chuyển từ version cũ lên 3.88.0 trở lên, hãy chạy regression tests với query thực tế của automation. Thay query wildcard cũ bằng điều kiện explicit hoặc cơ chế search được phiên bản hiện tại hỗ trợ.
+When upgrading from older versions to 3.88.0 or later, run regression tests against your actual automation queries. Replace legacy wildcard queries with explicit conditions or search mechanisms supported by the current version.
 
-## 10. Xử lý lỗi và tính bền vững của client
+## 10. Error Handling and Client Resilience
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `400 Bad Request` | Query parameter sai, format-specific filter không hợp lệ, URL encoding sai | Đối chiếu Swagger và encode query đúng |
-| `401 Unauthorized` | Thiếu/sai credential hoặc token hết hạn | Kiểm tra auth realm, credential và secret injection |
-| `403 Forbidden` | Account không có browse/read privilege | Cấp quyền read tối thiểu cho repository cần tìm |
-| `404 Not Found` | Base path sai, endpoint không có ở version hiện tại hoặc repository/path không tồn tại | Kiểm tra instance API reference và repository name |
-| `5xx`/timeout | Nexus quá tải, DB/search chậm hoặc network/proxy lỗi | Retry có backoff, giảm concurrency và xem server logs |
-| Có item nhưng thiếu asset kỳ vọng | Component có nhiều file hoặc filter quá hẹp | Dùng asset search và kiểm tra classifier/extension |
-| Chỉ nhận trang đầu | Client không gửi continuationToken | Duy trì token và lặp cho đến `null` |
-| Bỏ sót/trùng item giữa trang | Thay đổi filter/token, client xử lý sai hoặc repository thay đổi trong lúc scan | Giữ query cố định, ghi ID/digest và deduplicate |
-| Token lặp vô hạn | Client bug hoặc response bất thường | Chặn token đã thấy, dừng và lưu response để điều tra |
-| Query wildcard trả ít/không có kết quả sau upgrade | SQL search behavior khác | Review query theo rules của Nexus 3.88.0+ |
-| Download endpoint trả nhiều kết quả | Điều kiện không xác định asset duy nhất | Bổ sung classifier/extension/path filter |
+| `400 Bad Request` | Invalid query parameter, invalid format-specific filter, bad URL encoding | Cross-check Swagger and encode queries properly |
+| `401 Unauthorized` | Missing/invalid credentials or expired token | Check auth realm, credentials, and secret injection |
+| `403 Forbidden` | Account lacks browse/read privilege | Grant minimum read permission for target repositories |
+| `404 Not Found` | Wrong base path, endpoint missing in current version, or nonexistent repository/path | Check instance API reference and repository name |
+| `5xx`/timeout | Nexus overloaded, slow DB/search, or network/proxy issue | Retry with backoff, reduce concurrency, and inspect server logs |
+| Items exist, but expected asset missing | Component has multiple files or overly narrow filter | Use asset search and verify classifier/extension |
+| Only first page received | Client does not send `continuationToken` | Pass token and loop until `null` |
+| Missing/duplicate items across pages | Changing filters/tokens, client bug, or repository modified mid-scan | Keep query constant, record ID/digest, and deduplicate |
+| Infinite token loop | Client bug or anomalous response | Track seen tokens, stop, and save response to investigate |
+| Wildcard query returns fewer/no results after upgrade | Different SQL search behavior | Review queries per Nexus 3.88.0+ rules |
+| Download endpoint matches multiple results | Criteria do not uniquely identify one asset | Add classifier/extension/path filters |
 
-### 10.1. Retry và resume
+### 10.1. Retry and Resume
 
-- Retry lỗi mạng/429/5xx có backoff và giới hạn số lần; không retry vô hạn.
-- Không retry 401/403 như lỗi transient trước khi xử lý credential/privilege.
-- Khi response không phải JSON hoặc thiếu `items`/`continuationToken`, ghi lỗi schema và dừng.
-- Chỉ commit checkpoint sau khi trang đã được ghi bền vững.
-- Khi resume, dùng lại đúng base URL và query; nếu token không còn hợp lệ, chạy lại từ đầu và loại trùng bằng asset ID/digest.
-- Giới hạn concurrency để không gây tải lớn lên Nexus database/search.
+- Retry network/`429`/`5xx` errors with backoff and a retry cap; never retry indefinitely.
+- Do not retry `401`/`403` as transient errors before fixing credentials/privileges.
+- If a response is not JSON or lacks `items`/`continuationToken`, log a schema error and stop.
+- Commit checkpoints only after the page is durably written.
+- When resuming, reuse the exact base URL and query; if the token is no longer valid, restart from the beginning and deduplicate by asset ID/digest.
+- Cap concurrency to avoid heavy load on the Nexus database/search subsystem.
 
-### 10.2. Giữ kết quả nhất quán
+### 10.2. Keeping Results Consistent
 
-Pagination không nhất thiết là snapshot bất biến của repository. Nếu artifact được thêm/xóa trong khi client đang quét nhiều trang, tập kết quả có thể thay đổi theo thời gian. Với báo cáo kiểm toán, ghi thời điểm bắt đầu/kết thúc, query và version Nexus; cân nhắc tạo inventory theo cửa sổ ổn định hoặc đối chiếu lại bằng asset ID/digest.
+Pagination is not necessarily an immutable snapshot of the repository. If artifacts are added/deleted while a client scans multiple pages, the result set can change over time. For audit reports, record start/end timestamps, query, and Nexus version; consider running inventories during quiet windows or reconciling via asset ID/digest.
 
-Không dùng một lần paginated scan như bằng chứng giao dịch snapshot tuyệt đối nếu API không cam kết snapshot semantics.
+Never treat a single paginated scan as an absolute transactional snapshot unless the API guarantees snapshot semantics.
 
-## 11. Bảo mật và hiệu năng khi tự động hóa
+## 11. Security and Performance in Automation
 
-1. Dùng service account read-only cho search/inventory; không dùng admin.
-2. Chỉ cấp browse/read trên repository cần truy vấn.
-3. Đặt HTTPS và xác minh certificate; không dùng `curl -k` để né TLS.
-4. Lấy credential từ secret manager hoặc CI secret variables; không viết vào script/repository.
-5. Không log Authorization header, password, bearer token hoặc toàn bộ URL chứa secret.
-6. Chỉ truy vấn các repository và filter cần thiết; giới hạn concurrency.
-7. Xử lý kết quả theo trang thay vì giữ toàn bộ inventory trong RAM nếu tập dữ liệu lớn.
-8. Lưu audit metadata: query, thời điểm, instance, page count, item count và script version.
-9. Tránh tự động xóa hoặc thay đổi artifact dựa trên kết quả search nếu chưa có bước review/approval riêng.
+1. Use a read-only service account for search/inventory; never use admin.
+2. Grant browse/read only on the repositories being queried.
+3. Enforce HTTPS and certificate verification; never use `curl -k` to bypass TLS.
+4. Retrieve credentials from a secret manager or CI secret variables; never hardcode them into scripts/repositories.
+5. Never log `Authorization` headers, passwords, bearer tokens, or full URLs containing secrets.
+6. Query only the necessary repositories and filters; limit concurrency.
+7. Process results page by page instead of holding the entire inventory in RAM for large datasets.
+8. Save audit metadata: query, timestamp, instance, page count, item count, and script version.
+9. Avoid automatically deleting or modifying artifacts based on search results without a separate review/approval step.
 
-Search API chủ yếu là discovery/read operation; quyền cần thiết phải xác nhận theo endpoint và Nexus version. Không cấp quyền delete chỉ để chạy inventory.
+The Search API is primarily a discovery/read operation; required permissions must be confirmed per endpoint and Nexus version. Never grant delete privileges just to run inventories.
 
-## 12. Ứng dụng vào CI/CD và vận hành
+## 12. Applications in CI/CD and Operations
 
-Search API hỗ trợ các tác vụ như:
+The Search API supports tasks such as:
 
-- Xác minh component/version đã xuất hiện trong hosted sau publish.
-- Đối chiếu asset/checksum trước bước promote.
-- Lập inventory theo repository/format cho báo cáo release.
-- Tìm package cũ phục vụ cleanup planning (quyết định xóa phải qua policy riêng).
-- Kiểm tra artifact cần thiết có sẵn trước khi triển khai.
-- Tạo release report chứa URL, asset ID, version và digest.
+- Verifying that a component/version appeared in hosted after publishing.
+- Checking assets/checksums prior to promotion.
+- Generating per-repository/per-format inventories for release reports.
+- Identifying stale packages for cleanup planning (deletion decisions must follow a separate policy).
+- Verifying required artifacts are available before deployment.
+- Producing release reports containing URLs, asset IDs, versions, and digests.
 
-Luồng publish verification ví dụ:
+Example publish verification flow:
 
 ~~~mermaid
 flowchart TD
-    A["CI publish component vào hosted"] --> B["Search API theo repository + tọa độ + version"]
-    B --> C{"Tìm thấy component?"}
-    C -->|Không| D["Retry có giới hạn / fail pipeline"]
-    C -->|Có| E["Search assets hoặc đọc asset list"]
-    E --> F["Kiểm tra path, checksum và số lượng asset"]
-    F --> G{"Kết quả đúng policy?"}
-    G -->|Không| H["Fail và lưu evidence"]
-    G -->|Có| I["Cho phép bước promote tiếp theo"]
+    A["CI publishes component to hosted"] --> B["Search API by repository + coordinates + version"]
+    B --> C{"Component found?"}
+    C -->|No| D["Bounded retry / fail pipeline"]
+    C -->|Yes| E["Search assets or read asset list"]
+    E --> F["Check path, checksum, and asset count"]
+    F --> G{"Results match policy?"}
+    G -->|No| H["Fail and retain evidence"]
+    G -->|Yes| I["Allow next promote step"]
 ~~~
 
-Đối với publish bất đồng bộ hoặc index/search chưa cập nhật ngay, có thể retry với khoảng chờ có giới hạn. Không dùng polling vô hạn; phân biệt lỗi index/search, lỗi upload và quyền truy cập.
+For asynchronous publishing or delayed search/index updates, retry with bounded wait intervals. Never poll indefinitely; distinguish index/search delays from upload failures and permission errors.
 
-## 13. Bài thực hành: inventory toàn bộ asset theo continuationToken
+## 13. Lab: Full Asset Inventory Using `continuationToken`
 
-**Bối cảnh:** Nhóm Platform cần tạo inventory asset của `maven-releases` để đối chiếu release manifest. Repository có nhiều nghìn file và mỗi response chỉ chứa một phần kết quả.
+**Scenario:** The Platform team needs to build an asset inventory of `maven-releases` to reconcile against a release manifest. The repository contains thousands of files, and each response only returns part of the results.
 
-### Nhiệm vụ A — tạo truy vấn
-1. Chọn endpoint `/service/rest/v1/search/assets`.
-2. Bắt buộc giới hạn repository là `maven-releases`.
-3. Thêm group hoặc artifact filters nếu bài toán chỉ cần một sản phẩm.
-4. Xác minh tham số bằng Swagger của đúng Nexus instance.
-5. Dùng read-only service account.
+### Task A — Build the Query
 
-### Nhiệm vụ B — lấy đủ trang
-1. Gọi trang đầu và đọc `items`, `continuationToken`.
-2. Ghi asset ID, path, format, repository, download URL và checksum có sẵn.
-3. Nếu token khác null, gửi lại đúng query cùng token đó.
-4. Lặp tới khi token bằng null.
-5. Kiểm tra token lặp, response thiếu field, HTTP error và JSON lỗi.
-6. Ghi item count/page count và thời gian scan.
+1. Select the `/service/rest/v1/search/assets` endpoint.
+2. Restrict the repository strictly to `maven-releases`.
+3. Add group or artifact filters if the task targets a single product.
+4. Verify parameters against the exact Nexus instance's Swagger spec.
+5. Use a read-only service account.
 
-### Nhiệm vụ C — kiểm tra kết quả
-1. Deduplicate theo asset ID; ghi nhận nếu ID hoặc checksum trùng bất thường.
-2. Đối chiếu một số asset với UI hoặc endpoint `/assets/{id}`.
-3. Thử truy vấn component và asset để chứng minh số lượng khác nhau.
-4. Thử thay đổi query giữa trang trong lab và giải thích vì sao không được làm như vậy.
-5. Mô phỏng lỗi 401/403, timeout, token lặp và query không hợp lệ.
+### Task B — Retrieve All Pages
 
-### Nhiệm vụ D — xác minh một asset duy nhất
-1. Chọn một Maven component có main JAR và sources JAR.
-2. Tìm bằng `/search/assets` với group/name/version/extension.
-3. Bổ sung classifier rỗng để chọn main JAR.
-4. Dùng `/search/assets/download` với cùng điều kiện.
-5. Theo redirect, kiểm tra file tải được và checksum khớp response.
+1. Call the first page and read `items` and `continuationToken`.
+2. Record asset ID, path, format, repository, download URL, and available checksums.
+3. If the token is non-null, resend the exact same query with that token.
+4. Loop until the token equals `null`.
+5. Check for repeated tokens, missing fields, HTTP errors, and malformed JSON.
+6. Record item count/page count and scan duration.
 
-### Biên bản nghiệm thu
+### Task C — Verify Results
 
-| Trường | Dữ liệu cần ghi |
+1. Deduplicate by asset ID; flag any anomalous duplicate IDs or checksums.
+2. Cross-check sample assets against the UI or `/assets/{id}`.
+3. Run both component and asset queries to demonstrate the difference in counts.
+4. Test changing query filters mid-pagination in lab and explain why this must not be done.
+5. Simulate `401`/`403`, timeouts, repeated tokens, and invalid queries.
+
+### Task D — Verify a Single Unique Asset
+
+1. Pick a Maven component that has both a main JAR and a sources JAR.
+2. Search with `/search/assets` using group/name/version/extension.
+3. Add an empty classifier to select only the main JAR.
+4. Call `/search/assets/download` with the same criteria.
+5. Follow the redirect, inspect the downloaded file, and verify its checksum matches the response.
+
+### Acceptance Record
+
+| Field | Data to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
-| Instance/API base | Hostname và `/service/rest/v1` |
-| Endpoint | Component search hoặc asset search |
-| Query | Repository, format và filters |
-| Identity | Service account read-only |
-| Pagination | Số trang, token cuối null, token loop check |
-| Inventory | Item count, unique asset IDs, checksum |
-| Download | Asset ID, download URL và kết quả hash |
-| Performance | Thời gian, retry, concurrency |
-| Evidence | Query/config/log đã loại secret |
+| Nexus version/edition | Actual version |
+| Instance/API base | Hostname and `/service/rest/v1` |
+| Endpoint | Component search or asset search |
+| Query | Repository, format, and filters |
+| Identity | Read-only service account |
+| Pagination | Page count, final `null` token, token loop check |
+| Inventory | Item count, unique asset IDs, checksums |
+| Download | Asset ID, download URL, and hash result |
+| Performance | Duration, retries, concurrency |
+| Evidence | Redacted query/config/logs |
 
-### Câu hỏi tự đánh giá
-1. Component và asset khác nhau như thế nào?
-2. Khi nào nên dùng `/search` và khi nào dùng `/search/assets`?
-3. `continuationToken` khác page number/offset ra sao?
-4. Vì sao phải giữ nguyên filter khi gọi trang tiếp theo?
-5. Khi nào vòng pagination kết thúc?
-6. Vì sao không được giải mã hoặc tự tạo token?
-7. Tại sao chỉ tìm extension `jar` có thể trả cả main JAR và sources JAR?
-8. Tham số classifier rỗng biểu thị điều gì trong ví dụ Maven?
-9. `/search/assets/download` cần điều kiện gì để tải an toàn?
-10. Thay đổi SQL search trong Nexus 3.88.0 ảnh hưởng wildcard thế nào?
-11. Vì sao paginated scan không mặc nhiên là snapshot bất biến?
-12. Làm thế nào chứng minh inventory không dừng ở trang đầu?
+### Self-Assessment Questions
 
-## 14. Ghi nhớ
+1. How do a component and an asset differ?
+2. When should you use `/search` versus `/search/assets`?
+3. How does `continuationToken` differ from page number/offset?
+4. Why must filters stay unchanged when requesting the next page?
+5. When does a pagination loop terminate?
+6. Why must tokens never be decoded or fabricated?
+7. Why can filtering only by extension `jar` return both main JAR and sources JAR?
+8. What does an empty classifier parameter indicate in the Maven example?
+9. What condition does `/search/assets/download` require to download safely?
+10. How did the SQL search change in Nexus 3.88.0 affect wildcards?
+11. Why is a paginated scan not inherently an immutable snapshot?
+12. How can you prove an inventory did not stop after the first page?
 
-- Search API có endpoint riêng cho **component** (`/search`) và **asset** (`/search/assets`); chọn theo đơn vị dữ liệu cần xử lý.
-- Query nên giới hạn repository và thêm format-specific filters; tham số cụ thể phải đối chiếu OpenAPI của instance.
-- Response thường có `items` và `continuationToken`. Token khác null nghĩa là còn trang; null nghĩa là hết.
-- Gửi token tiếp theo cùng query gốc; không đổi filter, tự tạo token hoặc giả định offset.
-- Dùng asset search khi cần path, download URL và checksum từng file. Component có thể chứa nhiều asset.
-- Dùng search-and-download chỉ khi query xác định đúng một asset; bổ sung classifier/extension khi cần.
-- Nexus 3.88.0 chuyển sang SQL search; wildcard và empty-value behavior có thay đổi, nên chạy regression tests sau upgrade.
-- Dùng read-only identity, HTTPS, retry có giới hạn, phát hiện token lặp và ghi inventory theo trang để tự động hóa tin cậy.
+## 14. Key Takeaways
 
-## Tài liệu tham khảo
+- The Search API provides separate endpoints for **components** (`/search`) and **assets** (`/search/assets`); choose based on the unit of data you need to process.
+- Queries should scope to a repository and add format-specific filters; verify exact parameters against the instance's OpenAPI spec.
+- Responses typically contain `items` and `continuationToken`. A non-null token means more pages remain; `null` means done.
+- Send the next token with the original query; never alter filters, fabricate tokens, or assume offsets.
+- Use asset search when you need per-file paths, download URLs, and checksums. A component can contain multiple assets.
+- Use search-and-download only when the query uniquely identifies one asset; add classifier/extension filters as needed.
+- Nexus 3.88.0 switched to SQL search; wildcard and empty-value behaviors changed, so run regression tests after upgrading.
+- Use read-only identities, HTTPS, bounded retries, loop detection on tokens, and per-page persistence for reliable automation.
+
+## References
 
 - [Sonatype — Search API](https://help.sonatype.com/en/search-api.html)
 - [Sonatype — Pagination](https://help.sonatype.com/en/pagination.html)

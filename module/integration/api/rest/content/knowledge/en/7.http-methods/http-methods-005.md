@@ -1,29 +1,29 @@
-# PUT và ngữ nghĩa thay thế trạng thái tại URI do client biết
+# PUT and state replacement semantics at a client-known URI
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong một REST API, URI xác định resource, còn phương thức HTTP mô tả ý định của client đối với resource đó. `PUT` thể hiện ý định tạo hoặc thay thế trạng thái của resource đích bằng trạng thái được mô tả trong nội dung request.
+In a REST API, the URI identifies a resource, while the HTTP method describes the client's intent toward that resource. `PUT` expresses the intent to create or replace the state of the target resource with the state described in the request content.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Chọn `PUT` khi client biết URI đích và muốn gửi trạng thái thay thế đầy đủ.
-- Xác định rõ phần trạng thái nào client được quản lý, cách xử lý field thiếu và giá trị `null`.
-- Phân biệt thay thế bằng `PUT`, cập nhật một phần bằng `PATCH` và xử lý bằng `POST`.
-- Giải thích tính idempotent mà không nhầm với phản hồi luôn giống nhau.
-- Chọn mã trạng thái và điều kiện HTTP phù hợp khi tạo, thay thế hoặc gặp xung đột cập nhật.
-- Áp dụng hợp đồng trên vào Java/Spring và xác định các tình huống cần kiểm thử.
+- Choose `PUT` when the client knows the target URI and wants to send a full replacement state.
+- Clearly define which portion of state the client manages, and how missing fields and `null` values are handled.
+- Distinguish replacement with `PUT`, partial updates with `PATCH`, and processing with `POST`.
+- Explain idempotency without confusing it with identical responses every time.
+- Select appropriate status codes and HTTP preconditions for creation, replacement, or update conflicts.
+- Apply this contract in Java/Spring and identify scenarios to test.
 
-Ví dụ xuyên suốt là resource cấu hình thông báo của một người dùng:
+The running example is a user's notification preferences resource:
 
 ```text
 /users/u-42/notification-preferences
 ```
 
-Client biết `u-42` và biết quy tắc URI từ hợp đồng API, nên có thể xác định URI cấu hình ngay cả khi cấu hình chưa được tạo. Việc client biết URI không đồng nghĩa client có quyền sửa resource; xác thực và phân quyền vẫn là yêu cầu độc lập.
+The client knows `u-42` and knows the URI pattern from the API contract, so it can identify the preferences URI even before preferences exist. Knowing the URI does not mean the client has permission to edit the resource; authentication and authorization remain independent requirements.
 
-## 2. Ngữ nghĩa cốt lõi: trạng thái mong muốn tại một URI xác định
+## 2. Core semantics: desired state at a specific URI
 
-Giả sử cấu hình hiện tại là:
+Suppose the current preferences are:
 
 ```json
 {
@@ -33,7 +33,7 @@ Giả sử cấu hình hiện tại là:
 }
 ```
 
-Client muốn thay toàn bộ cấu hình bằng trạng thái mới:
+The client wants to replace the entire configuration with a new state:
 
 ```http
 PUT /users/u-42/notification-preferences HTTP/1.1
@@ -47,77 +47,77 @@ Content-Type: application/json
 }
 ```
 
-Nếu server chấp nhận và thực hiện thành công, trạng thái cấu hình mới tương ứng với nội dung client gửi. Server không lấy những field vắng mặt rồi mặc nhiên giữ giá trị cũ như một phép cập nhật từng phần.
+If the server accepts and succeeds, the new configuration state corresponds to the content the client sent. The server does not take absent fields and silently keep old values as in a partial update.
 
-Một cách diễn đạt hữu ích là:
+A helpful way to phrase it is:
 
-> Client nói: “Hãy làm cho resource tại URI này có trạng thái được mô tả trong representation tôi gửi.”
+> The client says: "Make the resource at this URI have the state described in the representation I am sending."
 
-Representation là cách biểu diễn resource trên đường truyền, chẳng hạn JSON. Representation không phải bản sao bắt buộc của một hàng cơ sở dữ liệu. Server có thể lưu dữ liệu thành nhiều bảng, áp dụng ràng buộc nghiệp vụ hoặc cung cấp những representation khác nhau.
+A representation is how a resource is expressed on the wire, such as JSON. A representation is not necessarily a copy of a database row. The server may store data across multiple tables, enforce business constraints, or provide multiple representations.
 
-Vì vậy, không nên diễn giải `PUT` thành “xóa hàng cũ rồi insert hàng mới”. Đó là lựa chọn cài đặt, có thể gây lỗi khóa ngoại, mất lịch sử hoặc thay đổi định danh ngoài ý muốn. Thường có thể cập nhật trạng thái trong một transaction mà vẫn giữ nguyên định danh resource.
+Therefore, `PUT` should not be interpreted as "delete the old row and insert a new row." That is an implementation choice that can cause foreign-key errors, lost history, or unintended identity changes. State can usually be updated within a transaction while preserving resource identity.
 
-### 2.1. “URI do client biết” nghĩa là gì?
+### 2.1. What does "client-known URI" mean?
 
-Client biết chính xác resource đích trước khi gửi request. Có thể là:
+The client knows the exact target resource before sending the request. This could be:
 
-- URI được server trả về từ lần đọc trước.
-- URI được tài liệu API quy định, như cấu hình gắn với một user đã biết.
-- URI chứa khóa do client được phép lựa chọn, như mã tài liệu trong một namespace thuộc quyền quản lý của client.
+- A URI returned by the server from an earlier read.
+- A URI specified by the API documentation, such as preferences tied to a known user.
+- A URI containing a key the client is allowed to choose, such as a document code within a namespace the client manages.
 
-Không nhất thiết client tự đặt mọi định danh. Điều quan trọng là request đã chỉ ra URI của resource sẽ nhận trạng thái mới.
+The client does not necessarily choose every identifier. What matters is that the request specifies the URI of the resource that will receive the new state.
 
-So sánh hai thiết kế:
+Compare two designs:
 
 ```http
 POST /documents
 Content-Type: application/json
 
-{"title":"Hướng dẫn vận hành"}
+{"title":"Operations Guide"}
 ```
 
-Server chọn URI tài liệu mới, ví dụ `/documents/d-901`, rồi trả URI đó cho client.
+The server chooses the new document URI, e.g., `/documents/d-901`, and returns it to the client.
 
 ```http
 PUT /documents/client-guide
 Content-Type: application/json
 
-{"title":"Hướng dẫn vận hành","body":"..."}
+{"title":"Operations Guide","body":"..."}
 ```
 
-Client đã xác định URI `/documents/client-guide`. API phải cho phép client quản lý tên này; không phải API nào cũng cần hỗ trợ cách tạo đó.
+The client already specified the URI `/documents/client-guide`. The API must allow clients to manage this name; not every API needs to support that creation pattern.
 
-### 2.2. PUT không tự động có nghĩa là upsert
+### 2.2. PUT does not automatically mean upsert
 
-HTTP cho phép dùng `PUT` để tạo resource tại URI chưa có representation hiện tại. Tuy nhiên, API có thể chỉ hỗ trợ thay thế resource đã tồn tại.
+HTTP allows using `PUT` to create a resource at a URI that currently has no representation. However, an API may choose to support replacing only existing resources.
 
-Ví dụ, với `/users/u-42/notification-preferences`:
+For example, for `/users/u-42/notification-preferences`:
 
-- Nếu user tồn tại và API cho phép tạo cấu hình khi chưa có: `PUT` có thể tạo cấu hình.
-- Nếu API yêu cầu cấu hình phải được khởi tạo bằng một luồng khác: `PUT` không được tự ý tạo.
-- Nếu user `u-42` không tồn tại: request không có nghĩa là tự tạo cả user và mọi resource cha còn thiếu.
+- If the user exists and the API allows creating preferences when absent: `PUT` may create the preferences.
+- If the API requires preferences to be initialized by another flow: `PUT` must not create them implicitly.
+- If user `u-42` does not exist: the request does not mean automatically creating both the user and any missing parent resources.
 
-Hợp đồng phải nói rõ chính sách này. Không suy ra chính sách tạo mới chỉ từ tên phương thức.
+The contract must state this policy explicitly. Do not infer a creation policy solely from the method name.
 
-## 3. “Thay thế đầy đủ” phải có ranh giới rõ ràng
+## 3. "Full replacement" must have a clear boundary
 
-Một hợp đồng `PUT` tốt xác định đầy đủ phần trạng thái client được phép ghi. Nó không yêu cầu client gửi mọi thuộc tính nội bộ của server.
+A good `PUT` contract fully defines the portion of state the client is permitted to write. It does not require the client to send every internal server attribute.
 
-Với resource cấu hình thông báo, giả sử hợp đồng ghi gồm đúng ba field:
+For the notification preferences resource, suppose the write contract consists of exactly three fields:
 
-| Field | Kiểu | Bắt buộc | Quy tắc |
+| Field | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `emailEnabled` | boolean | Có | Chỉ nhận `true` hoặc `false` |
-| `smsEnabled` | boolean | Có | Chỉ nhận `true` hoặc `false` |
-| `digestFrequency` | string | Có | Một trong `OFF`, `DAILY`, `WEEKLY` |
+| `emailEnabled` | boolean | Yes | Accepts only `true` or `false` |
+| `smsEnabled` | boolean | Yes | Accepts only `true` or `false` |
+| `digestFrequency` | string | Yes | One of `OFF`, `DAILY`, `WEEKLY` |
 
-Định danh user lấy từ URI. Các thông tin như phiên bản lưu trữ, thời điểm tạo và người thực hiện được server quản lý. API không cho client tùy ý ghi những thông tin đó.
+The user identifier comes from the URI. Information such as storage version, creation time, and actor are server-managed. The API does not allow clients to write those fields arbitrarily.
 
-Việc phân biệt mô hình ghi và mô hình đọc giúp tránh yêu cầu client gửi lại dữ liệu chỉ đọc. Ví dụ response có thể có `updatedAt`, nhưng request thay thế không nhất thiết chứa field đó. Nếu sử dụng OpenAPI, nên biểu diễn ranh giới này bằng schema request/response riêng hoặc khai báo field chỉ đọc phù hợp.
+Separating the write model from the read model avoids forcing clients to echo back read-only data. For instance, the response might include `updatedAt`, while the replacement request does not need that field. When using OpenAPI, express this boundary with separate request/response schemas or appropriate read-only markers.
 
-### 3.1. Field bị bỏ qua không được âm thầm mang nghĩa “giữ nguyên”
+### 3.1. Omitted fields must not silently mean "keep unchanged"
 
-Request dưới đây không thỏa hợp đồng của ví dụ:
+The following request does not satisfy the example contract:
 
 ```http
 PUT /users/u-42/notification-preferences HTTP/1.1
@@ -128,15 +128,15 @@ Content-Type: application/json
 }
 ```
 
-Server phải từ chối vì thiếu `smsEnabled` và `digestFrequency`. Trong bài này, API dùng `400 Bad Request` cho lỗi validation. Một API khác có thể chọn `422 Unprocessable Content` cho nội dung có cú pháp đúng nhưng không thỏa schema hoặc nghiệp vụ, miễn hợp đồng và cách xử lý nhất quán.
+The server must reject it because `smsEnabled` and `digestFrequency` are missing. In this lesson, the API uses `400 Bad Request` for validation errors. Another API may choose `422 Unprocessable Content` for syntactically valid content that violates schema or business rules, as long as the contract and handling are consistent.
 
-Nếu server giữ hai giá trị cũ rồi chỉ thay `emailEnabled`, endpoint đang áp dụng phép gộp một phần dưới tên `PUT`. Hành vi này làm người đọc hợp đồng khó dự đoán kết quả, nhất là khi có retry hoặc nhiều client cùng sửa.
+If the server kept the two old values and only changed `emailEnabled`, the endpoint would be applying a partial merge under the name `PUT`. This makes outcomes hard to predict for contract readers, especially during retries or concurrent edits.
 
-Đối với field tùy chọn, hợp đồng vẫn phải định nghĩa ý nghĩa của việc bỏ qua: bỏ giá trị, trở về mặc định hay bị từ chối khi thay thế. Không có quy tắc JSON chung rằng mọi field thiếu trong `PUT` đều tự chuyển thành `null`.
+For optional fields, the contract must still define what omission means: clearing the value, resetting to a default, or rejecting during replacement. There is no universal JSON rule that every missing field in `PUT` automatically becomes `null`.
 
-### 3.2. Phân biệt thiếu field, null và giá trị rỗng
+### 3.2. Distinguish missing field, null, and empty value
 
-Ba request sau có ý nghĩa khác nhau về mặt dữ liệu:
+The following three requests have different data meanings:
 
 ```json
 {}
@@ -150,13 +150,13 @@ Ba request sau có ý nghĩa khác nhau về mặt dữ liệu:
 {"digestFrequency": ""}
 ```
 
-Trong hợp đồng ví dụ, cả ba đều không hợp lệ: field bắt buộc, không nhận `null`, và chuỗi rỗng không thuộc tập giá trị cho phép. Với một resource khác, `null` có thể biểu thị chủ đích xóa giá trị nếu API định nghĩa như vậy.
+In the example contract, all three are invalid: the field is required, does not accept `null`, and an empty string is not in the allowed value set. For a different resource, `null` could indicate intent to clear a value if the API defines it that way.
 
-Trong Java, dùng `Boolean` kết hợp validation cho field bắt buộc giúp phát hiện trường hợp thiếu hoặc `null`. Nếu dùng primitive `boolean`, field vắng mặt có thể trở thành `false` sau deserialize, làm mất khả năng nhận biết request thiếu dữ liệu.
+In Java, using `Boolean` combined with required-field validation detects missing or `null` cases. Using primitive `boolean` can turn an absent field into `false` during deserialization, losing the ability to detect missing data.
 
-### 3.3. Field không được phép ghi
+### 3.3. Fields not allowed to be written
 
-Ví dụ, client gửi thêm:
+For example, the client also sends:
 
 ```json
 {
@@ -168,60 +168,60 @@ Ví dụ, client gửi thêm:
 }
 ```
 
-Server phải bảo đảm `userId` và `role` không thể tác động đến trạng thái được ghi. Chính sách từ chối field lạ hay bỏ qua field lạ cần được tài liệu hóa; ví dụ trong bài chọn từ chối để client phát hiện lỗi sớm.
+The server must ensure `userId` and `role` cannot affect the persisted state. The policy of rejecting vs. ignoring unknown fields must be documented; this lesson's example chooses to reject so clients catch errors early.
 
-Không deserialize trực tiếp request vào entity rồi lưu toàn bộ entity. Hãy dùng DTO có danh sách field được phép ghi, xác định user từ URI và kiểm tra quyền của principal đối với user đó.
+Do not deserialize the request directly into an entity and save the entire entity. Use a DTO listing the writable fields, resolve the user from the URI, and check the principal's permissions for that user.
 
-## 4. Idempotent: lặp lại cùng ý định không nhân đôi tác động mong muốn
+## 4. Idempotent: repeating the same intent does not double the desired effect
 
-`PUT` là phương thức idempotent. Với cùng request hợp lệ, tác động mong muốn lên server khi thực hiện nhiều lần phải tương đương với thực hiện một lần.
+`PUT` is an idempotent method. Given the same valid request, the intended effect on the server when executed multiple times must be equivalent to executing it once.
 
-Gọi `P(S, R)` là kết quả áp dụng representation `R` lên trạng thái `S`. Với phép thay thế hợp lệ, không có cập nhật xen kẽ và bỏ qua các tác động phụ nội bộ:
+Let `P(S, R)` be the result of applying representation `R` to state `S`. For a valid replacement with no intervening updates and ignoring internal incidental effects:
 
 ```text
 P(P(S, R), R) = P(S, R)
 ```
 
-Nếu gửi hai lần cấu hình `emailEnabled = false`, kết quả vẫn là tắt email. Không có ý nghĩa “đảo trạng thái email thêm một lần”.
+Sending `emailEnabled = false` twice still leaves email disabled. There is no meaning of "toggling email state one more time."
 
-### 4.1. Idempotent không yêu cầu response giống hệt nhau
+### 4.1. Idempotent does not require identical responses
 
-Nếu API cho phép tạo bằng `PUT`:
+If the API allows creation via `PUT`:
 
 ```text
-Lần đầu: PUT /users/u-42/notification-preferences → 201 Created
-Lần sau: PUT /users/u-42/notification-preferences → 204 No Content
+First call: PUT /users/u-42/notification-preferences → 201 Created
+Next call:  PUT /users/u-42/notification-preferences → 204 No Content
 ```
 
-Cả hai đều có thể đưa resource về cùng trạng thái mong muốn. Sự khác nhau giữa mã phản hồi tạo mới và thay thế không làm mất tính idempotent.
+Both bring the resource to the same desired state. The difference between creation and replacement status codes does not break idempotency.
 
-Server vẫn có thể ghi log mỗi request hoặc lưu lịch sử xử lý. Tuy nhiên, không nên lợi dụng điều này để thực hiện nghiệp vụ lặp ngoài hợp đồng. Một endpoint `PUT /accounts/a-1/balance` mà mỗi request lại cộng thêm tiền có tác động khác hẳn việc đặt số dư thành một giá trị cụ thể.
+The server may still log each request or record processing history. However, do not use that as an excuse to execute uncontracted repeated business actions. An endpoint `PUT /accounts/a-1/balance` that adds money on each request has a completely different effect from setting a balance to a specific value.
 
-### 4.2. Retry khi không nhận được response
+### 4.2. Retrying when no response is received
 
-Giả sử server đã lưu cấu hình nhưng kết nối bị ngắt trước khi client nhận response. Client chưa biết request đã thành công hay chưa.
+Suppose the server saved the preferences, but the connection broke before the client received the response. The client does not yet know whether the request succeeded.
 
-Với `PUT`, gửi lại cùng representation tiếp tục diễn đạt cùng trạng thái mong muốn. Đây là lý do tính idempotent hữu ích khi lỗi mạng xảy ra.
+With `PUT`, resending the same representation continues to express the same desired state. This is why idempotency helps when network errors occur.
 
-Tuy nhiên, retry không đồng nghĩa có thể bỏ qua mọi điều kiện:
+However, retrying does not mean ignoring all conditions:
 
-- Không retry vô hạn lỗi validation hoặc lỗi quyền truy cập.
-- Nếu request có `If-Match`, sau lần ghi đầu tiên phiên bản có thể đã đổi; lần retry có thể nhận `412 Precondition Failed`.
-- Nếu có client khác sửa xen kẽ, một `PUT` không điều kiện có thể ghi đè cập nhật của họ.
-- Nếu cấu hình kích hoạt gửi thông báo, tạo hóa đơn hoặc phát sự kiện, cần thiết kế riêng để không nhân đôi tác động nghiệp vụ ngoài ý muốn khi retry.
+- Do not infinitely retry validation or permission errors.
+- If the request includes `If-Match`, the version may have changed after the first write; a retry may receive `412 Precondition Failed`.
+- If another client wrote in between, an unconditional `PUT` can overwrite their update.
+- If updating preferences triggers sending notifications, creating invoices, or emitting events, design separately so retries do not duplicate unintended business effects.
 
-Tính idempotent của phương thức không thay thế kiểm soát đồng thời hay bảo đảm exactly-once cho toàn bộ hệ thống phân tán.
+Method idempotency does not replace concurrency control or provide exactly-once guarantees across an entire distributed system.
 
-## 5. PUT khác PATCH và POST ở ý định của request
+## 5. PUT differs from PATCH and POST in request intent
 
-| Tình huống | Phương thức phù hợp thường gặp | Ý nghĩa |
+| Scenario | Common suitable method | Meaning |
 | --- | --- | --- |
-| Client có toàn bộ cấu hình mới tại URI đã biết | `PUT` | Tạo hoặc thay thế trạng thái theo hợp đồng |
-| Client chỉ muốn sửa một phần cấu hình | `PATCH` | Áp dụng tài liệu thay đổi theo media type quy định |
-| Client gửi dữ liệu để server tạo resource và chọn URI | `POST` | Server xử lý nội dung tại resource đích, thường là collection |
-| Client yêu cầu thực hiện một hành động nghiệp vụ | Thường dùng `POST` tại resource phù hợp | Ví dụ yêu cầu gửi lại thông báo hoặc khởi động một lần xử lý |
+| Client has complete new configuration at a known URI | `PUT` | Create or replace state per contract |
+| Client wants to modify only part of the configuration | `PATCH` | Apply a change document per specified media type |
+| Client sends data for server to create resource and pick URI | `POST` | Server processes content at target resource, usually a collection |
+| Client requests executing a business action | Often `POST` on an appropriate resource | E.g., request resending a notification or starting a processing run |
 
-Ví dụ thay thế đầy đủ:
+Full replacement example:
 
 ```http
 PUT /users/u-42/notification-preferences HTTP/1.1
@@ -230,7 +230,7 @@ Content-Type: application/json
 {"emailEnabled":false,"smsEnabled":true,"digestFrequency":"OFF"}
 ```
 
-Ví dụ thay đổi một phần bằng JSON Merge Patch, nếu API hỗ trợ định dạng đó:
+Partial change example using JSON Merge Patch, if supported by the API:
 
 ```http
 PATCH /users/u-42/notification-preferences HTTP/1.1
@@ -239,21 +239,21 @@ Content-Type: application/merge-patch+json
 {"emailEnabled":false}
 ```
 
-Trong JSON Merge Patch, field không xuất hiện không bị thay đổi; `null` có ngữ nghĩa loại bỏ thành viên tương ứng của đối tượng. Quy tắc này thuộc định dạng patch, không được áp dụng tùy tiện cho body JSON của `PUT`.
+In JSON Merge Patch, omitted fields remain unchanged; `null` removes the corresponding object member. That rule belongs to the patch format and must not be arbitrarily applied to `PUT` JSON bodies.
 
-Không phải mọi `PATCH` đều idempotent. Một phép đặt giá trị cố định có thể idempotent, còn một tài liệu thay đổi làm tăng bộ đếm có thể không idempotent. Cũng không nên chọn phương thức chỉ dựa trên tên hàm repository như `save`, `update` hoặc `upsert`.
+Not every `PATCH` is idempotent. Setting a fixed value can be idempotent, whereas a change document incrementing a counter may not be. Nor should you pick an HTTP method solely from repository method names like `save`, `update`, or `upsert`.
 
-## 6. Mã trạng thái và hợp đồng phản hồi
+## 6. Status codes and response contracts
 
-### 6.1. Thành công đồng bộ
+### 6.1. Synchronous success
 
-| Trạng thái trước request | Kết quả | Response phù hợp |
+| State before request | Outcome | Suitable response |
 | --- | --- | --- |
-| Chưa có resource và API cho phép tạo bằng `PUT` | Đã tạo thành công | `201 Created` |
-| Đã có resource | Đã thay thế, trả representation trong body | `200 OK` |
-| Đã có resource | Đã thay thế, không trả body | `204 No Content` |
+| No resource exists and API permits creating with `PUT` | Created successfully | `201 Created` |
+| Resource already exists | Replaced, returns representation in body | `200 OK` |
+| Resource already exists | Replaced, returns no body | `204 No Content` |
 
-Response tạo mới có thể trả `Location` để xác nhận URI của resource:
+A creation response can return `Location` to confirm the resource's URI:
 
 ```http
 HTTP/1.1 201 Created
@@ -261,50 +261,50 @@ Location: /users/u-42/notification-preferences
 Content-Length: 0
 ```
 
-Vì request đã hướng tới URI đích, đừng thiết kế `PUT /users/u-42/notification-preferences` như một yêu cầu âm thầm tạo resource chính ở một URI ngẫu nhiên khác. Nếu server cần chọn URI, hãy xem lại thiết kế `POST`.
+Because the request was already directed to the target URI, do not design `PUT /users/u-42/notification-preferences` to silently create the primary resource at a different random URI. If the server needs to choose the URI, revisit a `POST` design.
 
-Response thay thế không có body:
+Replacement response without a body:
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-Không kèm `{}` hay một thông báo JSON vào response `204`. Nếu cần body, sử dụng `200` và mô tả schema phản hồi.
+Do not include `{}` or a JSON message in a `204` response. If a body is needed, use `200` and document the response schema.
 
-Nếu chỉ tiếp nhận công việc bất đồng bộ, `202 Accepted` có thể phù hợp. Khi đó, server chưa khẳng định trạng thái resource đã được thay thế xong; hợp đồng cần cho client cách theo dõi kết quả.
+If only accepting asynchronous work, `202 Accepted` may be appropriate. In that case, the server is not claiming the resource state has finished being replaced; the contract must give the client a way to track the outcome.
 
-### 6.2. Những lỗi cần phân biệt
+### 6.2. Errors to distinguish
 
-| Mã | Trường hợp minh họa |
+| Code | Illustrative case |
 | --- | --- |
-| `400 Bad Request` | JSON sai cú pháp hoặc thiếu field bắt buộc theo chính sách của bài |
-| `401 Unauthorized` | Chưa có thông tin xác thực hợp lệ |
-| `403 Forbidden` | Đã xác thực nhưng không có quyền sửa cấu hình |
-| `404 Not Found` | User không tồn tại hoặc API không cho tạo resource cấu hình còn thiếu |
-| `405 Method Not Allowed` | URI có resource nhưng không hỗ trợ `PUT`; response phải có `Allow` phù hợp |
-| `409 Conflict` | Trạng thái nghiệp vụ hiện tại không cho phép thay thế, ví dụ cấu hình đã bị khóa bởi chính sách tổ chức |
-| `412 Precondition Failed` | Điều kiện `If-Match` hoặc `If-None-Match` không thỏa |
-| `415 Unsupported Media Type` | Content-Type không được endpoint hỗ trợ |
-| `428 Precondition Required` | API yêu cầu điều kiện chống ghi đè nhưng client không gửi |
+| `400 Bad Request` | Malformed JSON or missing required fields per this lesson's policy |
+| `401 Unauthorized` | Lacks valid authentication credentials |
+| `403 Forbidden` | Authenticated but lacks permission to edit preferences |
+| `404 Not Found` | User does not exist, or API forbids creating missing preferences resource |
+| `405 Method Not Allowed` | URI has a resource but does not support `PUT`; response must include appropriate `Allow` |
+| `409 Conflict` | Current business state disallows replacement, e.g., preferences locked by org policy |
+| `412 Precondition Failed` | `If-Match` or `If-None-Match` precondition not met |
+| `415 Unsupported Media Type` | Content-Type not supported by endpoint |
+| `428 Precondition Required` | API requires overwrite-protection condition but client omitted it |
 
-Một API có thể dùng `404` để không tiết lộ sự tồn tại của resource cho người không có quyền. Lựa chọn này phải nhất quán với chính sách truy cập của hệ thống.
+An API may use `404` to avoid disclosing resource existence to unauthorized callers. This choice must be consistent with the system's access policy.
 
-Đừng dùng `409` cho mọi trường hợp lỗi. Nếu client đã cung cấp điều kiện HTTP và điều kiện đó thất bại, `412` diễn đạt chính xác hơn.
+Do not use `409` for every error case. If the client supplied an HTTP precondition and that precondition failed, `412` expresses it more accurately.
 
-## 7. Tránh lost update bằng ETag và If-Match
+## 7. Preventing lost updates with ETag and If-Match
 
-Thay thế đầy đủ đặc biệt dễ ghi đè dữ liệu khi hai client cùng làm việc.
+Full replacement is especially prone to overwriting data when two clients work concurrently.
 
-Ví dụ:
+Example:
 
-1. A và B cùng đọc cấu hình phiên bản 7.
-2. A bật SMS và gửi cấu hình mới thành công.
-3. B chỉ định đổi email nhưng gửi lại toàn bộ bản đã đọc từ phiên bản 7.
-4. Nếu server chấp nhận vô điều kiện, cấu hình của B có thể tắt SMS trở lại, làm mất thay đổi của A.
+1. A and B both read preferences at version 7.
+2. A enables SMS and submits the new configuration successfully.
+3. B intends only to change email, yet resends the full copy read from version 7.
+4. If the server accepts unconditionally, B's configuration can turn SMS back off, losing A's change.
 
-Đây là lost update. Một cách xử lý là cho client đọc validator bằng `GET` rồi gửi `If-Match` khi ghi.
+This is a lost update. One solution is for clients to read a validator via `GET` and send `If-Match` when writing.
 
-### 7.1. Đọc representation cùng validator
+### 7.1. Reading representation with validator
 
 ```http
 GET /users/u-42/notification-preferences HTTP/1.1
@@ -320,11 +320,11 @@ Cache-Control: private, no-cache
 {"emailEnabled":true,"smsEnabled":false,"digestFrequency":"DAILY"}
 ```
 
-`ETag` là giá trị opaque do server cấp; client lưu và gửi lại nguyên giá trị, gồm dấu ngoặc kép. Không nên tự suy ra ETag từ ID hoặc tự tăng số phiên bản trong header.
+`ETag` is an opaque server-issued value; clients store and resend the exact value, including quotation marks. Do not derive ETags from IDs or increment version numbers client-side in headers.
 
-Để dùng cho `If-Match`, cần strong validator. Một weak ETag như `W/"preferences-7"` không thỏa phép so sánh strong của `If-Match`. Nếu server tạo ETag từ version trong database, version đó phải thay đổi khi representation tương ứng thay đổi và phải được thiết kế phù hợp với các biến thể representation được cung cấp.
+For use with `If-Match`, a strong validator is required. A weak ETag like `W/"preferences-7"` does not satisfy `If-Match`'s strong comparison. If the server generates ETags from a database version, that version must change whenever the corresponding representation changes and be designed consistently with any representation variants provided.
 
-### 7.2. Thay thế có điều kiện
+### 7.2. Conditional replacement
 
 ```http
 PUT /users/u-42/notification-preferences HTTP/1.1
@@ -335,19 +335,19 @@ If-Match: "preferences-7"
 {"emailEnabled":false,"smsEnabled":true,"digestFrequency":"OFF"}
 ```
 
-Server chỉ thực hiện thay thế nếu representation hiện tại còn khớp validator đã gửi. Kiểm tra và ghi phải nguyên tử trong tầng lưu trữ; kiểm tra ở controller rồi ghi sau mà không có khóa hoặc điều kiện phiên bản vẫn có race condition.
+The server performs the replacement only if the current representation still matches the sent validator. Checking and writing must be atomic in the storage layer; checking in the controller and writing afterward without locks or version conditions leaves a race condition.
 
-Nếu A đã cập nhật trước, request của B với validator cũ nhận:
+If A updated first, B's request with the stale validator receives:
 
 ```http
 HTTP/1.1 412 Precondition Failed
 ```
 
-Client nên đọc trạng thái mới và cho người dùng hoặc logic nghiệp vụ quyết định cách kết hợp. Không tự động xóa `If-Match` rồi gửi lại, vì việc đó bỏ chính cơ chế chống mất cập nhật.
+The client should read the new state and let the user or business logic decide how to combine changes. Do not automatically strip `If-Match` and resend, as that defeats the lost-update protection.
 
-### 7.3. Điều kiện “chỉ tạo nếu chưa có”
+### 7.3. "Create only if absent" condition
 
-Khi API cho phép tạo bằng `PUT`, client có thể dùng:
+When the API allows creation via `PUT`, the client can use:
 
 ```http
 PUT /users/u-42/notification-preferences HTTP/1.1
@@ -357,21 +357,21 @@ If-None-Match: *
 {"emailEnabled":true,"smsEnabled":false,"digestFrequency":"DAILY"}
 ```
 
-Nếu resource chưa có representation hiện tại và các điều kiện khác hợp lệ, server có thể tạo rồi trả `201`. Nếu đã có, điều kiện thất bại và server trả `412`, không thay thế dữ liệu đang tồn tại.
+If the resource has no current representation and other conditions are valid, the server can create it and return `201`. If it already exists, the precondition fails and the server returns `412`, leaving existing data intact.
 
-`If-Match: *` lại có ý nghĩa yêu cầu resource đang tồn tại; nó không ràng buộc vào một phiên bản cụ thể nên không bảo vệ khỏi mọi lost update như một ETag cụ thể.
+`If-Match: *` instead means requiring that the resource already exists; it does not bind to a specific version and therefore does not protect against all lost updates the way a specific ETag does.
 
-### 7.4. Retry request có điều kiện
+### 7.4. Retrying conditional requests
 
-Sau một request thành công nhưng mất response, retry cùng `If-Match` cũ có thể nhận `412`. Điều đó không chứng minh lần đầu thất bại.
+After a successful request whose response was lost, retrying with the old `If-Match` can receive `412`. That does not prove the first call failed.
 
-Client có thể đọc lại resource để xác định trạng thái hiện tại và tiếp tục theo nhu cầu nghiệp vụ. Việc dữ liệu đang giống trạng thái mong muốn chỉ xác nhận trạng thái hiện tại; nó không tự chứng minh chính request trước đó là tác nhân đã ghi. Nếu cần truy vết một lần xử lý cụ thể, phải có cơ chế định danh và lưu kết quả xử lý riêng.
+The client can re-read the resource to determine current state and proceed per business needs. Data matching the desired state only confirms current state; it does not by itself prove the prior request was the actor that wrote it. If tracking a specific execution is needed, a dedicated mechanism to identify and store execution outcomes is required.
 
-## 8. Phác thảo triển khai bằng Java/Spring
+## 8. Implementation outline in Java/Spring
 
-Phần này minh họa ranh giới controller, DTO và thao tác lưu có điều kiện. Đây là các mảnh thiết kế, chưa phải ứng dụng Spring hoàn chỉnh có cấu hình security, persistence và exception handler.
+This section illustrates controller, DTO, and conditional save boundaries. These are design fragments, not a complete Spring application with security configuration, persistence, and exception handlers.
 
-### 8.1. DTO cho trạng thái thay thế
+### 8.1. DTO for replacement state
 
 ```java
 import jakarta.validation.constraints.NotNull;
@@ -387,13 +387,13 @@ public record ReplaceNotificationPreferencesRequest(
 }
 ```
 
-Khi request được validate, ba field đều phải có giá trị hợp lệ. Giá trị enum không được hỗ trợ phải được xử lý thành lỗi request theo hợp đồng.
+When the request is validated, all three fields must have valid values. Unsupported enum values must be handled as request errors per the contract.
 
-DTO này không tự bảo đảm tất cả quy tắc của API. Cần cấu hình bộ đọc JSON để từ chối field không biết nếu hợp đồng chọn chính sách đó; giới hạn kiểu dữ liệu cũng phải được cấu hình phù hợp để không vô tình nhận chuỗi hoặc số thay boolean qua cơ chế ép kiểu. Quyền truy cập, điều kiện HTTP và ràng buộc nghiệp vụ thuộc các bước xử lý khác.
+This DTO alone does not enforce all API rules. The JSON reader must be configured to reject unknown fields if the contract selects that policy; data type strictness must also be configured appropriately so strings or numbers are not accidentally coerced into booleans. Access permissions, HTTP preconditions, and business constraints belong to other processing steps.
 
-### 8.2. Controller cho nhánh chỉ thay thế resource đã tồn tại
+### 8.2. Controller for replacing an existing resource only
 
-Ví dụ dưới đây chọn chính sách cụ thể: chỉ thay thế cấu hình đã tồn tại và bắt buộc gửi `If-Match`. Nhánh tạo mới đã mô tả ở trên là một lựa chọn hợp đồng khác, không được controller này tự động hỗ trợ.
+The example below selects a concrete policy: replace only existing preferences and require `If-Match`. The creation branch described earlier is a different contract choice, not automatically supported by this controller.
 
 ```java
 import jakarta.validation.Valid;
@@ -434,23 +434,23 @@ public class NotificationPreferencesController {
 }
 ```
 
-`NotificationPreferencesService` là ranh giới nghiệp vụ cần triển khai. Controller cố ý chuyển cả principal và URI đích xuống service; không tin một `userId` do body cung cấp. Cấu hình security phải yêu cầu xác thực trước khi endpoint được xử lý.
+`NotificationPreferencesService` is the business boundary to implement. The controller intentionally passes both principal and target URI user ID down to the service; do not trust a `userId` supplied in the body. Security configuration must require authentication before the endpoint executes.
 
-Hợp đồng của `replaceExisting` cần bảo đảm:
+The contract of `replaceExisting` must guarantee:
 
-1. Principal được quyền sửa cấu hình của `userId`.
-2. Resource đích phải tồn tại theo chính sách endpoint.
-3. Thiếu `If-Match` được trả thành `428`.
-4. Header sai cú pháp được từ chối theo hợp đồng; header hợp lệ được đánh giá đúng ngữ nghĩa HTTP.
-5. Representation được thay thế đầy đủ, và kiểm tra điều kiện cùng phép ghi diễn ra nguyên tử.
-6. Điều kiện hợp lệ nhưng không còn khớp được trả thành `412`, không ghi dữ liệu.
-7. Exception handler chuyển lỗi thành mã HTTP và body lỗi thống nhất, không trả lỗi nghiệp vụ thành `500` một cách mặc định.
+1. The principal has permission to edit preferences for `userId`.
+2. The target resource exists per endpoint policy.
+3. Missing `If-Match` is returned as `428`.
+4. Syntactically invalid headers are rejected per contract; valid headers are evaluated per HTTP semantics.
+5. The representation is fully replaced, and condition checking plus writing occur atomically.
+6. Valid conditions that no longer match return `412` without writing data.
+7. An exception handler maps errors to consistent HTTP codes and error bodies rather than defaulting business errors to `500`.
 
-Parser `If-Match` phải xét cú pháp thực tế như danh sách entity-tag và dấu `*`. Không nên cài đặt bằng `replace("\"", "")` rồi parse phần còn lại thành số. Các giá trị ETag ở ví dụ chỉ minh họa giao thức, không quy định client hoặc server được bỏ qua cú pháp header.
+The `If-Match` parser must handle real syntax such as entity-tag lists and `*`. Do not implement it with `replace("\"", "")` and parse the remainder as a number. Example ETag values only illustrate the protocol; they do not license clients or servers to ignore header syntax.
 
-### 8.3. Ghi đầy đủ bằng điều kiện phiên bản
+### 8.3. Full write with version condition
 
-Sau khi đã phân quyền và ánh xạ validator hợp lệ tới phiên bản hiện tại, một thao tác lưu có thể dùng ý tưởng sau:
+After authorizing and mapping a valid validator to the current version, a save operation can use this idea:
 
 ```sql
 UPDATE notification_preferences
@@ -462,92 +462,92 @@ WHERE user_id = :userId
   AND version = :expectedVersion;
 ```
 
-Cả ba field của trạng thái ghi đều nhận giá trị từ request. Không dùng cách gộp “field nào có thì sửa field đó” cho hợp đồng này.
+All three write-state fields receive values from the request. Do not use "if field is present, update only that field" merging for this contract.
 
-Nếu không cập nhật được hàng nào, lớp persistence/service phải phân loại theo chính sách và thời điểm kiểm tra: resource không có, điều kiện không còn khớp hay xung đột khác. Không tự biến kết quả bằng không thành một lệnh insert, vì endpoint ví dụ chỉ cho phép thay thế resource đã tồn tại.
+If zero rows are updated, the persistence/service layer must classify the cause per policy and check timing: missing resource, mismatched condition, or another conflict. Do not turn zero updated rows into an insert, since the example endpoint only permits replacing an existing resource.
 
-SQL trên chỉ minh họa nhánh đối chiếu một phiên bản cụ thể. Nhánh `If-Match: *`, nhiều entity-tag hoặc tạo mới bằng `If-None-Match: *` cần được xử lý đúng trước hoặc trong thao tác lưu phù hợp. Với nhánh tạo mới, ràng buộc duy nhất của `user_id` và transaction giúp tránh hai request đồng thời tạo hai cấu hình.
+The SQL above illustrates only matching one specific version. Branches for `If-Match: *`, multiple entity-tags, or creation with `If-None-Match: *` must be handled properly before or within the appropriate save operation. For a creation branch, a unique constraint on `user_id` and a transaction prevent two concurrent requests from creating two configurations.
 
-Nếu ghi cấu hình và phát sự kiện là một nghiệp vụ liên kết, cân nhắc lưu sự kiện cùng transaction bằng cơ chế outbox, đồng thời định nghĩa quy tắc khử trùng lặp ở consumer. Chỉ chọn phương thức `PUT` không làm các tác động qua message broker tự trở thành exactly-once.
+If saving preferences and emitting an event are a coupled business operation, consider persisting the event in the same transaction via an outbox pattern, along with deduplication rules on the consumer. Choosing `PUT` alone does not make effects through a message broker automatically exactly-once.
 
-### 8.4. Cẩn thận khi trả ETag ngay sau PUT
+### 8.4. Be careful returning ETag immediately after PUT
 
-Không nên tự động gắn ETag của trạng thái lưu vào mọi response thành công của `PUT`. HTTP chỉ cho phép trả validator như `ETag` hoặc `Last-Modified` trong response thành công của `PUT` khi dữ liệu representation nhận được được lưu không biến đổi và validator phản ánh representation mới đó.
+Do not automatically attach the saved state's ETag to every successful `PUT` response. HTTP allows returning validators like `ETag` or `Last-Modified` in a successful `PUT` response only when the received representation is stored without transformation and the validator reflects that new representation.
 
-Nếu server chuẩn hóa JSON, bổ sung field, thay đổi representation hoặc biến đổi nội dung trước khi lưu, phải xem xét điều kiện này. Controller ví dụ trả `204` không có validator; client có thể dùng `GET` tiếp theo để lấy representation chuẩn cùng ETag. Việc response `PUT` không có ETag không làm giảm hiệu lực của điều kiện `If-Match` đã được kiểm tra cho request.
+If the server normalizes JSON, adds fields, alters the representation, or transforms content before storing, this condition must be evaluated. The example controller returns `204` without a validator; the client can perform a subsequent `GET` to obtain the canonical representation and ETag. Omitting ETag on the `PUT` response does not diminish the validity of the `If-Match` check performed for the request.
 
-## 9. Cache và các bản sao dữ liệu sau thay thế
+## 9. Caching and data copies after replacement
 
-Response của `PUT` không được cache theo ngữ nghĩa phương thức. Khi một cache nhận response không lỗi cho một phương thức không an toàn như `PUT`, nó phải vô hiệu hóa các response đã lưu cho URI đích theo quy tắc HTTP caching.
+`PUT` responses are not cacheable under method semantics. When a cache receives a non-error response for an unsafe method like `PUT`, it must invalidate stored responses for the target URI per HTTP caching rules.
 
-Điều này không có nghĩa mọi dữ liệu liên quan trên hệ thống đều tự làm mới. Ví dụ:
+This does not mean all related data across the system refreshes automatically. For example:
 
-- Danh sách tổng hợp `/users?hasSms=true` có thể chứa thông tin suy ra từ cấu hình vừa đổi.
-- Cache trong ứng dụng, Redis hoặc bộ nhớ của frontend có thể không phải HTTP cache.
-- Một CDN hoặc cache khác không đi qua đường request ghi có thể không quan sát thấy response `PUT`.
+- An aggregated list `/users?hasSms=true` may contain information derived from the updated preferences.
+- Application caches, Redis, or frontend state might not be HTTP caches.
+- A CDN or another cache not on the write request path may not observe the `PUT` response.
 
-Do đó, thiết kế cần xác định cách invalidation hoặc revalidation cho các bản sao liên quan. Với dữ liệu cấu hình gắn với từng người dùng, chính sách cache còn phải phù hợp với phạm vi truy cập. `Cache-Control: private, no-cache` trong ví dụ `GET` cho phép cache riêng lưu dữ liệu nhưng yêu cầu xác thực lại trước khi tái sử dụng; `no-cache` không có nghĩa là cấm lưu.
+Therefore, the design must determine invalidation or revalidation strategies for related copies. For per-user configuration data, cache policy must also fit access scope. `Cache-Control: private, no-cache` in the `GET` example permits private caches to store data while requiring revalidation before reuse; `no-cache` does not mean forbidding storage.
 
-## 10. Những tình huống cần kiểm thử
+## 10. Scenarios to test
 
-Kiểm thử phải xác nhận hành vi quan sát được từ hợp đồng, không chỉ kiểm tra controller gọi đúng một hàm service.
+Tests must verify contract-observable behavior, not just check that the controller calls a service method.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| Thay thế cấu hình bằng body đầy đủ và điều kiện còn đúng | Các field ghi có đúng giá trị mới; phản hồi `200` hoặc `204` theo hợp đồng |
-| Bỏ một field bắt buộc | Lỗi validation; dữ liệu cũ không bị thay đổi |
-| Gửi `null`, enum lạ hoặc kiểu dữ liệu sai | Bị từ chối nhất quán; không ghi một phần |
-| Gửi field không được phép như `role` | Bị từ chối theo chính sách ví dụ; không ghi field ngoài hợp đồng |
-| Gửi lại cùng body không điều kiện tại endpoint cho phép | Trạng thái mong muốn không bị biến thành phép cộng, đảo giá trị hoặc tạo bản ghi mới |
-| Hai client dùng cùng ETag cũ | Chỉ request còn thỏa điều kiện được ghi; request còn lại nhận `412` |
-| Thiếu `If-Match` tại endpoint bắt buộc điều kiện | Nhận `428`, không ghi |
-| `If-Match` có weak tag, danh sách tag hoặc `*` | Đánh giá đúng cú pháp và phép so sánh tương ứng |
-| Client sửa cấu hình của user không thuộc quyền quản lý | Không được ghi dù URI và body hợp lệ |
-| Resource không có tại endpoint chỉ cho thay thế | Không tự tạo; trả lỗi đã tài liệu hóa |
-| Tạo bằng `PUT` tại endpoint cho phép tạo | URI đúng đích và response `201` |
-| Tạo với `If-None-Match: *` khi resource đã có | Nhận `412`, giữ nguyên trạng thái đã tồn tại |
-| Response `204` | Không có body |
-| Transaction thất bại khi lưu | Không để lại cấu hình chỉ thay được một phần |
+| Replace preferences with full body and matching condition | Writable fields take the exact new values; `200` or `204` response per contract |
+| Omit a required field | Validation error; prior data remains unchanged |
+| Send `null`, unknown enum, or wrong data type | Consistently rejected; no partial write |
+| Send disallowed field such as `role` | Rejected per example policy; out-of-contract field is not persisted |
+| Resend same body unconditionally on permitting endpoint | Desired state does not become addition, toggling, or new record creation |
+| Two clients use the same stale ETag | Only the request still satisfying the condition writes; the other receives `412` |
+| Omit `If-Match` on condition-requiring endpoint | Receives `428`, no write |
+| `If-Match` has weak tag, tag list, or `*` | Evaluates syntax and comparison semantics accurately |
+| Client edits preferences of an unauthorized user | Not written despite valid URI and body |
+| Missing resource on replace-only endpoint | Not auto-created; returns documented error |
+| Create with `PUT` on creation-permitting endpoint | Exact target URI and `201` response |
+| Create with `If-None-Match: *` when resource already exists | Receives `412`, preserves existing state |
+| `204` response | No body |
+| Transaction fails during save | Leaves no partially replaced configuration |
 
-Hai nhóm kiểm thử về resource chưa tồn tại phải chạy theo hợp đồng endpoint tương ứng. Không yêu cầu cùng một endpoint vừa cấm tạo vừa phải trả `201` cho cùng điều kiện đầu vào.
+The two test groups for missing resources must run according to the respective endpoint contract. Do not require the same endpoint to both forbid creation and return `201` for the same input conditions.
 
-Một kiểm thử tích hợp đặc biệt hữu ích là đọc ETag, thực hiện hai request ghi cùng điều kiện và đọc lại resource. Nó xác nhận việc chống lost update thực sự được bảo đảm ở tầng persistence, thay vì chỉ được mô phỏng trong unit test.
+A particularly valuable integration test reads the ETag, issues two write requests with the same condition, and re-reads the resource. It verifies that lost-update protection is genuinely enforced at the persistence layer rather than merely mocked in unit tests.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-### Gọi PUT nhưng xử lý như PATCH
+### Naming it PUT while processing like PATCH
 
-Server chỉ cập nhật field có trong JSON và giữ nguyên field còn lại, trong khi tài liệu mô tả thay thế đầy đủ. Cần chọn lại hợp đồng: yêu cầu body đầy đủ cho `PUT`, hoặc cung cấp `PATCH` với định dạng và ngữ nghĩa rõ ràng.
+The server updates only fields present in JSON and keeps the rest, while documentation describes full replacement. Re-align the contract: require a full body for `PUT`, or provide `PATCH` with clear format and semantics.
 
-### Ép client gửi lại toàn bộ entity
+### Forcing clients to send back the entire entity
 
-Client phải gửi cả `createdAt`, cờ nội bộ và khóa cơ sở dữ liệu chỉ để thay cấu hình. Cách này làm lộ mô hình lưu trữ và tăng nguy cơ ghi field ngoài quyền. Hãy xác định resource cùng DTO ghi có ranh giới rõ ràng.
+Clients have to send `createdAt`, internal flags, and database keys just to update preferences. This exposes storage models and increases the risk of writing privileged fields. Define the resource and write DTO with clear boundaries.
 
-### Dùng tên phương thức để thay thế phân quyền
+### Treating the method name as authorization
 
-Biết URI `/users/u-99/notification-preferences` không trao quyền sửa cấu hình của `u-99`. Phải kiểm tra quyền trên resource đích ở mỗi request.
+Knowing `/users/u-99/notification-preferences` does not grant permission to edit `u-99`'s configuration. Permissions on the target resource must be checked on every request.
 
-### Cho rằng idempotent thì không có lost update
+### Assuming idempotency prevents lost updates
 
-Hai request riêng biệt đều có thể idempotent nhưng vẫn ghi đè lẫn nhau. Dùng điều kiện phiên bản hoặc cơ chế đồng thời phù hợp nếu cần bảo vệ chỉnh sửa của người khác.
+Two distinct requests can both be idempotent yet still overwrite each other. Use version preconditions or suitable concurrency control when edits by others must be protected.
 
-### Chuyển mọi PUT thành upsert trong repository
+### Turning every PUT into a repository upsert
 
-API nói “chỉ thay thế” nhưng repository tự insert khi không tìm thấy, khiến hợp đồng tạo mới bị thay đổi ngoài ý muốn. Chính sách tồn tại phải được quyết định ở tầng nghiệp vụ và được bảo đảm trong thao tác lưu.
+The API states "replace only," yet the repository inserts when not found, silently changing the creation contract. Existence policy must be decided in the business layer and enforced in the save operation.
 
-### Dùng PUT cho hành động lặp
+### Using PUT for repeatable actions
 
-Một request có ý nghĩa “gửi thêm một SMS” hay “tăng hạn mức thêm 10” không diễn đạt trạng thái thay thế như ví dụ cấu hình. Hãy mô hình hóa hành động hoặc resource kết quả phù hợp, đồng thời xác định cơ chế retry riêng.
+A request meaning "send one more SMS" or "increase quota by 10" does not express replacement state like the preferences example. Model an appropriate action or result resource, and define a dedicated retry mechanism.
 
-## 12. Tự kiểm tra bằng một quyết định thiết kế
+## 12. Self-check with a design decision
 
-Giả sử màn hình chỉ có một công tắc bật SMS, trong khi resource cấu hình có ba field. Frontend đang giữ dữ liệu được đọc từ vài phút trước.
+Suppose a screen only has a toggle for SMS, while the preferences resource has three fields. The frontend holds data read a few minutes earlier.
 
-Nếu frontend gửi `PUT` với cả ba field lấy từ bản cũ, request có thể ghi đè thay đổi email của thiết bị khác. Hai cách thiết kế cần cân nhắc là:
+If the frontend sends `PUT` with all three fields from its old copy, the request can overwrite an email setting changed on another device. Two design options to consider are:
 
-1. Tiếp tục dùng `PUT`, yêu cầu ETag và xử lý `412` khi trạng thái đã đổi. Client phải lấy đủ trạng thái để gửi bản thay thế hợp lệ.
-2. Cung cấp `PATCH` cho thay đổi một phần, với media type và điều kiện đồng thời phù hợp. Nếu các field có ràng buộc chéo, patch vẫn phải được validate trên trạng thái kết quả.
+1. Continue using `PUT`, require an ETag, and handle `412` when state has changed. The client must fetch full state to submit a valid replacement.
+2. Provide `PATCH` for partial changes, with an appropriate media type and concurrency precondition. If fields have cross-field constraints, the patch must still be validated against the resulting state.
 
-Việc giao diện chỉ sửa một field không làm `PUT` tự mang ngữ nghĩa gộp. Lựa chọn phương thức phải nhất quán với ý định request và hợp đồng resource.
+The UI editing only one field does not give `PUT` merge semantics automatically. Method choice must align with request intent and the resource contract.
 
-Khi thiết kế một endpoint `PUT`, hãy chốt bốn điểm: URI đích đã xác định; phạm vi trạng thái thay thế đã rõ; chính sách tạo mới hoặc chỉ thay thế đã được công bố; và việc ghi đồng thời có cơ chế bảo vệ phù hợp. Từ đó, mã phản hồi, validation và kiểm thử mới có một nền tảng nhất quán.
+When designing a `PUT` endpoint, lock down four points: the target URI is known; the replaceable state scope is clear; the creation vs. replace-only policy is published; and concurrent writes have appropriate protection. Only then will response codes, validation, and tests rest on a consistent foundation.

@@ -1,51 +1,51 @@
-# Render toàn view và render một phần trong Spring Web Flow
+# Full View Rendering and Partial Rendering in Spring Web Flow
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Spring Web Flow mô hình hóa các hành trình web nhiều bước bằng **state**, **event**, **transition** và **subflow**. Mỗi `view-state` thường chờ người dùng thao tác trước khi flow tiếp tục. Trong chương **Ajax và phân mảnh**, câu hỏi quan trọng là: khi một event được gửi đến server, ứng dụng nên **hiển thị lại cả màn hình** hay chỉ **cập nhật một vùng giao diện**?
+Spring Web Flow models multi-step web journeys using **states**, **events**, **transitions**, and **subflows**. Each `view-state` typically waits for user interaction before the flow continues. In the **Ajax and Fragments** chapter, an important question is: when an event is sent to the server, should the application **re-render the entire screen** or only **update a UI region**?
 
-Bài này giải thích cơ chế **full view rendering** và **partial rendering (fragment rendering)** trong Spring Web Flow, bao gồm:
+This lesson explains **full view rendering** and **partial rendering (fragment rendering)** in Spring Web Flow, including:
 
-- Phân biệt hai cách render theo **phạm vi cập nhật giao diện**, không nhầm với việc chuyển state.
-- Dùng `view-state`, transition không có `to`, `<render fragments="..."/>` và `<on-render>` để triển khai lọc/phân trang.
-- Hiểu các điều kiện cần có ở tầng template, Spring MVC/JSF và Ajax handler để fragment thực sự xuất hiện trên trang.
-- Phân biệt Ajax request ở cùng `view-state` với Ajax request **chuyển sang view-state khác**, cùng ý nghĩa của `mode=embedded`.
-- Xử lý form binding, validation, message, session hết hạn, request gửi trùng và các vấn đề bảo mật.
-- Xây dựng ma trận kiểm thử cho cả render đầy đủ, render một phần và chuyển bước.
+- Distinguishing both rendering modes by **UI update scope**, without confusing them with state transitions.
+- Using `view-state`, transitions without `to`, `<render fragments="..."/>`, and `<on-render>` to implement filtering/pagination.
+- Understanding the requirements at the template, Spring MVC/JSF, and Ajax handler layers so fragments actually appear on the page.
+- Distinguishing Ajax requests in the same `view-state` from Ajax requests that **transition to another view-state**, along with the meaning of `mode=embedded`.
+- Handling form binding, validation, messages, expired sessions, duplicate requests, and security issues.
+- Building a test matrix for full rendering, partial rendering, and step transitions.
 
-## 1. Hai cách render phục vụ hai nhu cầu khác nhau
+## 1. Two Rendering Approaches Serving Different Needs
 
-Giả sử trang tìm kiếm sản phẩm trong quy trình đặt hàng hiển thị các vùng:
+Suppose a product search page in an ordering process displays the following regions:
 
 ```text
 ┌──────────────────────────────────────────────┐
-│ Thanh điều hướng, trạng thái người dùng       │
+│ Navigation bar, user status                  │
 ├──────────────────────────────────────────────┤
-│ Bộ lọc sản phẩm                              │
+│ Product filters                              │
 ├──────────────────────────────────────────────┤
-│ Danh sách kết quả + phân trang               │
+│ Results list + pagination                    │
 ├──────────────────────────────────────────────┤
-│ Thông báo và tổng số sản phẩm                │
+│ Messages and total product count             │
 └──────────────────────────────────────────────┘
 ```
 
-Người dùng mở màn hình lần đầu: server cần tạo **toàn bộ trang**. Nhưng khi nhấn “Trang tiếp”, phần cần thay đổi thường chỉ là **danh sách kết quả** và có thể cả thông báo tổng số. Việc tải lại thanh điều hướng, layout và những vùng không liên quan làm giao diện nhấp nháy hoặc phải tải nhiều nội dung hơn.
+When the user opens the screen initially, the server must produce **the entire page**. However, when they click "Next Page", the part that needs to change is usually only **the results list** and possibly the total count message. Reloading the navigation bar, layout, and unrelated regions makes the UI flicker or transfers more content than necessary.
 
-| Tiêu chí | Render toàn view | Render một phần (fragment) |
+| Criterion | Full view rendering | Partial (fragment) rendering |
 | --- | --- | --- |
-| Phạm vi kết quả | Toàn bộ nội dung view theo cấu hình renderer | Chỉ một hoặc nhiều fragment được chọn |
-| Trải nghiệm điển hình | Mở flow, chuyển màn hình, làm mới trang | Phân trang, lọc danh sách, cập nhật thông báo |
-| HTTP | Thường là điều hướng trình duyệt hoặc response render đầy đủ | Thường là Ajax request, sau đó client thay vùng DOM |
-| Khả năng cần tải layout | Có | Thường không tải lại toàn layout |
-| State của flow | Có thể mới vào `view-state` hoặc render lại state cũ | Thường giữ nguyên `view-state` và xử lý event nội bộ |
-| Dữ liệu/tác vụ phía server | Render action và truy vấn vẫn có thể chạy | Render action và truy vấn **vẫn có thể chạy**, không tự tiết kiệm công sức phía server |
-| Điều kiện tích hợp | Có view resolver/renderer phù hợp | Cần thêm khả năng nhận diện Ajax và **render chính xác fragment** |
+| Output scope | Entire view content per renderer configuration | Only one or more selected fragments |
+| Typical experience | Opening a flow, switching screens, refreshing the page | Pagination, list filtering, updating messages |
+| HTTP | Usually browser navigation or a full-render response | Usually an Ajax request, then client replaces DOM regions |
+| May reload layout | Yes | Usually does not reload the entire layout |
+| Flow state | May newly enter a `view-state` or re-render the old state | Usually stays in the same `view-state` and runs an internal event |
+| Server-side data/work | Render actions and queries can still run | Render actions and queries **can still run**; does not automatically save server work |
+| Integration prerequisites | Appropriate view resolver/renderer | Also requires Ajax detection and **accurate fragment rendering** |
 
-**Phân biệt quan trọng:** “render một phần” mô tả **nội dung phản hồi cập nhật giao diện**, còn “giữ nguyên state” mô tả **điều hướng của flow**. Hai chuyện thường đi cùng nhưng không hoàn toàn tương đương.
+**Important distinction:** "partial rendering" describes **the UI-updating response content**, while "staying in the same state" describes **flow navigation**. The two often go together, but they are not strictly equivalent.
 
-## 2. Full view rendering: render đầy đủ một màn hình
+## 2. Full View Rendering: Rendering an Entire Screen
 
-`view-state` xác định nơi ứng dụng hiển thị giao diện và chờ một event:
+A `view-state` defines where the application displays a UI and waits for an event:
 
 ```xml
 <view-state id="searchProducts" view="catalog/search">
@@ -53,49 +53,49 @@ Người dùng mở màn hình lần đầu: server cần tạo **toàn bộ tra
 </view-state>
 ```
 
-Khi flow vào `searchProducts`, Web Flow giải quyết view logic `catalog/search` theo cấu hình, chuẩn bị dữ liệu, rồi trả giao diện cho trình duyệt. Khi event `chooseProduct` được xử lý thành công, flow chuyển đến `reviewProduct`; một view-state khác có thể được render tiếp theo.
+When the flow enters `searchProducts`, Web Flow resolves the logical view `catalog/search` according to configuration, prepares data, and returns the UI to the browser. When the `chooseProduct` event is handled successfully, the flow transitions to `reviewProduct`; another view-state may be rendered next.
 
-Một lần render đầy đủ thường diễn ra như sau:
+A full render typically proceeds as follows:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant F as Spring Web Flow
     participant V as View renderer
-    U->>F: Mở flow / điều hướng sang view-state
-    F->>F: Chọn state và chạy render actions
+    U->>F: Launch flow / navigate to view-state
+    F->>F: Select state and run render actions
     F->>V: Render view
-    V-->>F: Nội dung view đầy đủ
-    F-->>U: HTTP response / redirect rồi render
-    Note over U,F: Người dùng thao tác; request render đã kết thúc
+    V-->>F: Full view content
+    F-->>U: HTTP response / redirect then render
+    Note over U,F: User interacts; render request has finished
 ```
 
-Trong chế độ thông thường, Spring Web Flow ưu tiên cơ chế **Post/Redirect/Get (PRG)** khi chuyển tới view-state mới: server có thể trả redirect rồi trình duyệt thực hiện GET để lấy view. Điều này giúp hành vi Refresh/Back rõ ràng hơn khi điều hướng nhiều bước.
+In normal mode, Spring Web Flow favors **Post/Redirect/Get (PRG)** when transitioning to a new view-state: the server may return a redirect and the browser performs a GET to fetch the view. This makes Refresh/Back behavior more predictable during multi-step navigation.
 
-Tuy nhiên, **full view** không đồng nghĩa với một state mới. Một `view-state` cũng có thể được render lại đầy đủ nếu:
+However, **full view** is not synonymous with a new state. A `view-state` can also be full-rendered again if:
 
-- Request tới cùng state nhưng không có yêu cầu fragment.
-- Một event được xử lý xong mà không chỉ định partial render.
-- Binding/validation không thành công và màn hình hiện tại cần hiển thị lại lỗi.
-- Client thực hiện một GET/refresh thích hợp để lấy lại cả trang.
+- A request targets the same state without requesting fragments.
+- An event completes without specifying partial rendering.
+- Binding/validation fails and the current screen must re-display errors.
+- The client performs an appropriate GET/refresh to reload the whole page.
 
-Nếu người dùng chỉ chuyển trang kết quả trong cùng màn hình, có thể thiết kế luồng cập nhật một phần thay vì tạo state mới cho từng số trang.
+If the user is only switching result pages on the same screen, you can design a partial-update flow instead of creating a separate state for each page number.
 
-## 3. Partial rendering: chỉ làm mới fragment
+## 3. Partial Rendering: Refreshing Only Fragments
 
-Một **fragment** là vùng giao diện mà công nghệ view có khả năng nhận diện và render độc lập. Ví dụ `resultsPanel` chỉ chứa bảng kết quả và nút phân trang. Với Ajax request, server có thể trả HTML của fragment và phía client thay phần tương ứng trên trang đã mở.
+A **fragment** is a UI region that the view technology can identify and render independently. For instance, `resultsPanel` contains only the results table and pagination buttons. With an Ajax request, the server can return the fragment's HTML and the client swaps the corresponding section on the open page.
 
 ```text
-Trang hiện tại                              Sau event nextPage
+Current page                                After nextPage event
 ─────────────────────────────              ─────────────────────────────
-Header: không đổi                          Header: không đổi
-Bộ lọc: không đổi                          Bộ lọc: không đổi
-resultsPanel: Trang 1       ──────────>    resultsPanel: Trang 2
-Thông báo: không đổi                       Thông báo: không đổi
-Footer: không đổi                          Footer: không đổi
+Header: unchanged                          Header: unchanged
+Filters: unchanged                         Filters: unchanged
+resultsPanel: Page 1        ──────────>    resultsPanel: Page 2
+Messages: unchanged                        Messages: unchanged
+Footer: unchanged                          Footer: unchanged
 ```
 
-Trong Spring Web Flow, cách diễn đạt phổ biến là khai báo `<render>` bên trong một transition:
+In Spring Web Flow, the common way to express this is declaring `<render>` inside a transition:
 
 ```xml
 <view-state id="searchProducts" view="catalog/search">
@@ -106,20 +106,20 @@ Trong Spring Web Flow, cách diễn đạt phổ biến là khai báo `<render>`
 </view-state>
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Flow đang ở state `searchProducts`.
-2. Trình duyệt gửi event `nextPage`.
-3. Transition **không có thuộc tính `to`**, nên đây là một event handler ở **cùng state**.
-4. `<evaluate>` thay đổi số trang của `searchCriteria`.
-5. `<render fragments="resultsPanel" />` đề nghị renderer trả lại fragment `resultsPanel` sau khi xử lý event.
-6. Với Ajax integration tương thích, phía client nhận fragment và cập nhật vùng tương ứng.
+1. The flow is in the `searchProducts` state.
+2. The browser sends the `nextPage` event.
+3. The transition **has no `to` attribute**, so it is an event handler in **the same state**.
+4. `<evaluate>` updates the page number on `searchCriteria`.
+5. `<render fragments="resultsPanel" />` instructs the renderer to return the `resultsPanel` fragment after processing the event.
+6. With compatible Ajax integration, the client receives the fragment and updates the matching region.
 
-Đây là cú pháp fragment rendering được mô tả trong tài liệu Spring Web Flow. **Chỉ thêm `<render>` vào XML chưa đủ để bất kỳ template engine và bất kỳ đoạn JavaScript nào cũng tự cập nhật DOM.** Tầng view phải biết fragment đó là gì và tầng Ajax phải hiểu phản hồi.
+This is the fragment-rendering syntax documented by Spring Web Flow. **Merely adding `<render>` to XML is not enough for arbitrary template engines and JavaScript snippets to update the DOM automatically.** The view layer must know what that fragment is, and the Ajax layer must understand the response.
 
-### Render nhiều fragment cùng lúc
+### Rendering Multiple Fragments Together
 
-Khi thao tác phân trang cũng thay đổi tổng số kết quả hoặc thông báo:
+When pagination also changes the total result count or messages:
 
 ```xml
 <transition on="nextPage">
@@ -128,15 +128,15 @@ Khi thao tác phân trang cũng thay đổi tổng số kết quả hoặc thôn
 </transition>
 ```
 
-Các ID fragment được phân tách bởi **dấu phẩy**. Hai tên phải khớp với các đơn vị được view technology nhận diện. Với Tiles, fragment có thể tương ứng **attribute của Tiles definition**; với JSF, nó có thể là **component ID/client ID**; với cơ chế template tùy chỉnh, nó phụ thuộc cách server phân giải fragment.
+Fragment IDs are separated by **commas**. Both names must match units recognized by the view technology. With Tiles, a fragment can correspond to a **Tiles definition attribute**; with JSF, it can be a **component ID/client ID**; with a custom template mechanism, it depends on how the server resolves fragments.
 
-Không nên mặc định rằng cứ có `<div id="resultsPanel">` trong một file HTML thì mọi `ViewResolver` sẽ tự tách và trả đúng fragment đó.
+Do not assume that simply having `<div id="resultsPanel">` in an HTML file means every `ViewResolver` will automatically slice out and return that fragment.
 
-## 4. Ví dụ hoàn chỉnh: lọc và phân trang trong cùng `view-state`
+## 4. Complete Example: Filtering and Pagination in the Same `view-state`
 
-Giả sử bước đầu của flow đặt hàng cho phép người dùng lọc sản phẩm, xem các trang kết quả rồi chọn một sản phẩm để chuyển sang bước xác nhận.
+Suppose the first step of an ordering flow lets users filter products, browse result pages, and then choose a product to move to the confirmation step.
 
-### 4.1. Định nghĩa flow
+### 4.1. Flow Definition
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -164,13 +164,13 @@ Giả sử bước đầu của flow đặt hàng cho phép người dùng lọc
                       result="viewScope.products" />
         </on-render>
 
-        <!-- Áp dụng bộ lọc nhưng vẫn ở màn hình tìm kiếm. -->
+        <!-- Apply filters while staying on the search screen. -->
         <transition on="applyFilter">
             <evaluate expression="searchCriteria.resetPage()" />
             <render fragments="resultsPanel,messagesPanel" />
         </transition>
 
-        <!-- Hai event phân trang không cần bind lại ô lọc. -->
+        <!-- Two pagination events that do not need to re-bind filter inputs. -->
         <transition on="nextPage" bind="false">
             <evaluate expression="searchCriteria.nextPage()" />
             <render fragments="resultsPanel" />
@@ -181,7 +181,7 @@ Giả sử bước đầu của flow đặt hàng cho phép người dùng lọc
             <render fragments="resultsPanel" />
         </transition>
 
-        <!-- Khi đã chọn sản phẩm, flow chuyển sang màn hình khác. -->
+        <!-- Once a product is chosen, the flow transitions to another screen. -->
         <transition on="chooseProduct" to="reviewSelection" />
 
         <transition on="cancel" to="cancelled" bind="false" />
@@ -197,11 +197,11 @@ Giả sử bước đầu của flow đặt hàng cho phép người dùng lọc
 </flow>
 ```
 
-Đây là mẫu XML tập trung vào cơ chế render. Để chạy thật, dự án cần cấu hình flow, bean `catalogFlowService`, lớp `SearchCriteria`, các view, fragment renderer/Ajax integration, validation và cách chọn sản phẩm. `reviewSelection` ở đây chỉ minh họa điều hướng; ứng dụng thực tế phải có logic ghi lựa chọn và kiểm tra nghiệp vụ trước khi xác nhận.
+This is an XML sample focused on rendering mechanics. To run in practice, a project needs flow configuration, a `catalogFlowService` bean, the `SearchCriteria` class, views, a fragment renderer/Ajax integration, validation, and product selection logic. `reviewSelection` here only illustrates navigation; a real application must persist the selection and run business checks before confirmation.
 
-### 4.2. Ý nghĩa của dữ liệu trong ví dụ
+### 4.2. Meaning of the Data in the Example
 
-`catalogFlowService.newCriteria()` tạo một đối tượng tìm kiếm, được giữ trong `flowScope` vì người dùng có thể đi sang màn hình xem lại rồi quay về. Có thể hình dung model như sau:
+`catalogFlowService.newCriteria()` creates a search object stored in `flowScope` because the user might go to the review screen and return. You can picture the model as follows:
 
 ```java
 import java.io.Serializable;
@@ -225,15 +225,15 @@ public class SearchCriteria implements Serializable {
         page = 0;
     }
 
-    // Getter/setter cho các thuộc tính cần bind và đọc từ service.
+    // Getters/setters for properties needed for binding and reading from the service.
 }
 ```
 
-Model có thể được mở rộng bằng `pageSize`, `sort`, bộ lọc giá và validation. Trong ứng dụng thật, service cần giới hạn số trang hợp lệ, giới hạn số phần tử mỗi trang và không cho client đặt giá trị truy vấn tùy ý không được kiểm tra.
+The model can be extended with `pageSize`, `sort`, price filters, and validation. In a real application, the service should enforce valid page bounds, limit items per page, and prevent the client from setting arbitrary unchecked query values.
 
-Kết quả truy vấn được ghi vào `viewScope.products`, vì dữ liệu này chỉ phục vụ màn hình tìm kiếm. Khi rời state để sang `reviewSelection`, view scope của `searchProducts` kết thúc; nếu quay lại, render action có thể truy vấn lại. Nếu danh sách lớn, nên giữ DTO/projection gọn nhẹ thay vì nguyên object graph JPA.
+Query results are written to `viewScope.products`, since this data only serves the search screen. When leaving the state for `reviewSelection`, `searchProducts`'s view scope ends; if the user returns, the render action can re-query. If the list is large, keep lightweight DTOs/projections rather than entire JPA object graphs.
 
-### 4.3. Vì sao sử dụng `<on-render>`?
+### 4.3. Why Use `<on-render>`?
 
 ```xml
 <on-render>
@@ -242,72 +242,72 @@ Kết quả truy vấn được ghi vào `viewScope.products`, vì dữ liệu n
 </on-render>
 ```
 
-`<on-render>` chạy **trước khi render view** trong các tình huống:
+`<on-render>` executes **before rendering the view** in these situations:
 
-- Vừa vào `searchProducts` lần đầu.
-- Event handler yêu cầu **render lại toàn view**.
-- Event handler yêu cầu **render một hoặc nhiều fragment**.
+- Entering `searchProducts` for the first time.
+- An event handler requests **re-rendering the full view**.
+- An event handler requests **rendering one or more fragments**.
 
-Vì vậy, khi `nextPage()` tăng số trang, lời gọi `search(...)` lấy dữ liệu trang mới trước khi `resultsPanel` được render lại. Nếu chỉ đặt truy vấn trong `<on-entry>`, nó **không tự chạy lại** sau mỗi event phân trang ở cùng state.
+Therefore, when `nextPage()` increments the page number, `search(...)` fetches the new page's data before `resultsPanel` is re-rendered. If the query were placed only in `<on-entry>`, it **would not re-run** after each pagination event in the same state.
 
-Lựa chọn `<on-render>` cũng có hệ quả: **partial rendering vẫn có thể truy vấn database, chạy service và tốn CPU**. Partial rendering chủ yếu giảm vùng giao diện/response phải cập nhật; nó không tự rút ngắn mọi thao tác ở server. Không nên đặt lệnh tạo đơn hàng, gửi email, trừ tiền hoặc ghi dữ liệu không thể lặp lại trong `<on-render>`, vì nó có thể chạy nhiều lần.
+Choosing `<on-render>` also has a consequence: **partial rendering can still query the database, invoke services, and consume CPU**. Partial rendering primarily reduces the UI/response area that must be updated; it does not automatically shortcut all server-side work. Never place order creation, email sending, payment charging, or non-idempotent writes inside `<on-render>`, because it may run multiple times.
 
-### 4.4. Vì sao một số transition không có `to`?
+### 4.4. Why Do Some Transitions Omit `to`?
 
-So sánh:
+Compare:
 
 ```xml
-<!-- Cùng một view-state, xử lý sự kiện rồi render fragment. -->
+<!-- Same view-state, handle event then render fragment. -->
 <transition on="nextPage" bind="false">
     <evaluate expression="searchCriteria.nextPage()" />
     <render fragments="resultsPanel" />
 </transition>
 
-<!-- Rời state hiện tại để tới state khác. -->
+<!-- Leave current state to go to another state. -->
 <transition on="chooseProduct" to="reviewSelection" />
 ```
 
-Transition `nextPage` là một **event handler**: logic flow không rời `searchProducts`, nên `viewScope` của state này vẫn tồn tại. Transition `chooseProduct` làm flow sang `reviewSelection`; trạng thái mới được render theo cơ chế điều hướng tương ứng.
+The `nextPage` transition is an **event handler**: flow logic does not leave `searchProducts`, so the state's `viewScope` remains intact. The `chooseProduct` transition moves the flow to `reviewSelection`; the new state is rendered according to the corresponding navigation mechanism.
 
-**Không nên tạo một state riêng cho “Trang 1”, “Trang 2”, “Trang 3”** nếu chúng đều là cùng một màn hình có dữ liệu khác nhau. Dùng một state với bộ dữ liệu như `SearchCriteria` giúp flow definition dễ đọc hơn.
+**Do not create separate states for "Page 1", "Page 2", "Page 3"** if they are all the same screen displaying different data. Using one state with a model object like `SearchCriteria` keeps the flow definition much easier to read.
 
-## 5. Template phải hỗ trợ fragment thực sự
+## 5. The Template Must Actually Support Fragments
 
-Phần XML:
+The XML fragment:
 
 ```xml
 <render fragments="resultsPanel" />
 ```
 
-là **ý định chọn vùng render** của Spring Web Flow. Để server trả đúng nội dung và client áp dụng nó, cần một **contract fragment** thống nhất giữa view technology, server và thư viện Ajax.
+expresses Spring Web Flow's **intent to select render regions**. For the server to return the right content and the client to apply it, a consistent **fragment contract** is needed across the view technology, server, and Ajax library.
 
-### 5.1. Ví dụ ý tưởng giao diện
+### 5.1. Conceptual UI Example
 
-Một view đầy đủ có thể được tổ chức thành những phần:
+A full view might be structured into sections:
 
 ```html
 <main id="catalogPage">
   <section id="filterPanel">
-    <!-- Form nhập keyword và categoryId -->
+    <!-- Form inputs for keyword and categoryId -->
   </section>
 
   <section id="messagesPanel" aria-live="polite">
-    <!-- Thông báo và lỗi liên quan đến thao tác -->
+    <!-- Messages and errors related to actions -->
   </section>
 
   <section id="resultsPanel" aria-live="polite">
-    <!-- Danh sách sản phẩm + nút phân trang -->
+    <!-- Product list + pagination buttons -->
   </section>
 </main>
 ```
 
-Đây là **mô hình DOM** để người học dễ hình dung các vùng cập nhật. Nó **không phải** một bộ template tự động thực hiện fragment extraction. `id` trong HTML cần được ánh xạ thành tên fragment theo cách mà resolver hoặc view renderer cụ thể hỗ trợ.
+This is a **DOM model** to help learners visualize update regions. It is **not** a template engine that performs fragment extraction automatically. HTML `id` values must map to fragment names in a way supported by the specific resolver or view renderer.
 
-### 5.2. Với Spring MVC và Tiles
+### 5.2. With Spring MVC and Tiles
 
-Tài liệu chính thức của Spring Web Flow mô tả cách tích hợp fragment với **Tiles** thông qua những view class hỗ trợ Ajax. Trong mô hình Tiles, fragment được xác định từ **thuộc tính trong Tiles definition**.
+Official Spring Web Flow documentation describes fragment integration with **Tiles** via Ajax-aware view classes. In the Tiles model, fragments are identified by **attributes in a Tiles definition**.
 
-Ví dụ cấu trúc định nghĩa (minh họa):
+Example definition structure (illustrative):
 
 ```xml
 <definition name="catalog/search" template="/WEB-INF/layouts/main.jsp">
@@ -321,47 +321,47 @@ Ví dụ cấu trúc định nghĩa (minh họa):
 </definition>
 ```
 
-Khi view infrastructure được cấu hình đúng cho Ajax/Tiles, `resultsPanel` có thể là tên fragment dùng trong `<render fragments="resultsPanel"/>`. Tài liệu Web Flow 3.x minh họa các lớp như `AjaxUrlBasedViewResolver` và `FlowAjaxTiles3View` cho trường hợp Tiles 3.
+When the view infrastructure is configured properly for Ajax/Tiles, `resultsPanel` can be used as a fragment name in `<render fragments="resultsPanel"/>`. Web Flow 3.x documentation illustrates classes like `AjaxUrlBasedViewResolver` and `FlowAjaxTiles3View` for Tiles 3.
 
-**Cảnh báo về phiên bản:** đây là cách tích hợp được mô tả trong tài liệu Web Flow, gắn với hệ sinh thái Tiles/Spring JavaScript trước đây. Không nên hiểu Tiles là lựa chọn mặc định cho mọi dự án Spring MVC mới. Trước khi dùng, phải xác nhận dependency và phiên bản Spring/Servlet tương thích.
+**Version warning:** this is the integration described in Web Flow documentation tied to the older Tiles/Spring JavaScript ecosystem. Do not assume Tiles is the default choice for every modern Spring MVC project. Before using it, verify compatible dependencies and Spring/Servlet versions.
 
-### 5.3. Với template engine khác
+### 5.3. With Other Template Engines
 
-Một ứng dụng dùng Thymeleaf, JSP composition, template tự xây dựng hoặc thư viện frontend hiện đại có thể hỗ trợ render từng khối, nhưng cần **bộ phân giải view/fragment và định dạng response tương ứng**.
+An application using Thymeleaf, JSP composition, custom templates, or modern frontend libraries can support rendering individual blocks, provided it has **a matching view/fragment resolver and response format**.
 
-Nếu server chỉ render HTML đầy đủ và trả nguyên trang, một client tự viết `fetch(...)` sẽ **không tự hiểu** `<render fragments="...">`. Bạn cần một trong các hướng tích hợp:
+If the server simply renders full HTML and returns the whole page, a hand-written `fetch(...)` client will **not automatically understand** `<render fragments="...">`. You need one of these integration paths:
 
-- Dùng adapter/view technology có sẵn khả năng render fragment của Web Flow.
-- Viết renderer/adapter tương thích để lấy fragment và trả response theo contract client hiểu được.
-- Thiết kế endpoint phần giao diện riêng, đồng thời giữ rõ ranh giới giữa endpoint đó và event/state của Web Flow.
+- Use an adapter/view technology with built-in Web Flow fragment rendering support.
+- Write a compatible renderer/adapter to extract fragments and return responses in a contract the client understands.
+- Design dedicated partial UI endpoints while maintaining clear boundaries with Web Flow events and states.
 
-Điều quan trọng là tránh dùng hai cơ chế render không tương thích rồi cho rằng chỉ cần đặt cùng tên `id` là hoạt động.
+Crucially, avoid pairing two incompatible rendering mechanisms and assuming that matching `id` names alone will make things work.
 
-## 6. Gửi Ajax event mà vẫn tiếp tục đúng flow execution
+## 6. Sending Ajax Events While Resuming the Right Flow Execution
 
-Mỗi event của Web Flow cần xác định **flow execution hiện tại**. Với Spring MVC view thông thường, framework có thể cung cấp URL tiếp tục flow, thường qua biến `flowExecutionUrl`. Event có thể gửi bằng tham số `_eventId` hoặc tên nút `_eventId_<eventName>`.
+Every Web Flow event must identify **the current flow execution**. With standard Spring MVC views, the framework can provide the flow continuation URL, usually via the `flowExecutionUrl` variable. Events can be sent via the `_eventId` parameter or a button name `_eventId_<eventName>`.
 
-Ví dụ form minh họa trong view JSP:
+Illustrative form in a JSP view:
 
 ```html
 <form id="catalogForm" action="${flowExecutionUrl}" method="post">
     <input name="keyword" type="search" />
     <select name="categoryId">
-        <option value="">Tất cả</option>
-        <!-- Các lựa chọn category được render phía server -->
+        <option value="">All</option>
+        <!-- Category options rendered server-side -->
     </select>
     <button type="submit" name="_eventId_applyFilter">
-        Áp dụng
+        Apply
     </button>
     <button type="submit" name="_eventId_nextPage">
-        Trang tiếp
+        Next Page
     </button>
 </form>
 ```
 
-Trong request **thông thường**, form có thể làm browser điều hướng và nhận trang đầy đủ. Nếu muốn **Ajax**, client phải gửi event qua cơ chế thư viện Ajax tương thích với Web Flow, kèm URL execution hiện hành, form data thích hợp và CSRF token.
+In a **standard** request, the form causes the browser to navigate and receive a full page. For **Ajax**, the client must send the event through an Ajax library mechanism compatible with Web Flow, including the current execution URL, relevant form data, and CSRF token.
 
-Ví dụ **mã minh họa giao thức Ajax**, chưa phải adapter hoàn chỉnh:
+Example **Ajax protocol illustration snippet**, not yet a complete adapter:
 
 ```javascript
 async function sendFlowEvent(form, eventName) {
@@ -378,48 +378,48 @@ async function sendFlowEvent(form, eventName) {
   });
 
   if (!response.ok) {
-    throw new Error("Request cập nhật flow thất bại");
+    throw new Error("Flow update request failed");
   }
 
-  // Từ đây cần adapter phù hợp với contract trả về của server:
-  // - parse response fragment hoặc thông tin redirect,
-  // - xác định element đích,
-  // - thay nội dung an toàn,
-  // - cập nhật flow execution URL/key nếu response yêu cầu.
-  // Không mặc định response.text() là HTML duy nhất của resultsPanel.
+  // From here you need an adapter matching the server's return contract:
+  // - parse the fragment response or redirect information,
+  // - locate the target element,
+  // - replace content safely,
+  // - update the flow execution URL/key if required by the response.
+  // Do not assume response.text() is solely the HTML of resultsPanel.
   return response;
 }
 ```
 
-Đoạn `fetch` trên **không thể tự vận hành end-to-end chỉ bằng việc thêm `X-Requested-With`**. Việc nhận diện Ajax phụ thuộc `AjaxHandler` được cấu hình; nội dung response cũng phụ thuộc view technology. Nếu dự án dùng thư viện Ajax khác Spring JavaScript, thường cần kết nối thư viện đó qua `AjaxHandler` hoặc adapter tương đương.
+The `fetch` snippet above **cannot work end-to-end simply by adding `X-Requested-With`**. Ajax detection depends on the configured `AjaxHandler`; response content depends on the view technology. If a project uses an Ajax library other than Spring JavaScript, it usually must integrate that library via an `AjaxHandler` or equivalent adapter.
 
-Với ứng dụng có giao diện cần hoạt động khi JavaScript bị tắt, nên cho phép form gửi request thường và nhận full view như **phương án dự phòng**, sau đó bổ sung Ajax như một cải tiến trải nghiệm.
+For applications whose UI must work when JavaScript is disabled, allow the form to submit normally and receive a full view as **a fallback**, then layer Ajax on top as progressive enhancement.
 
-### Lưu ý về Spring JavaScript cũ
+### Note on Legacy Spring JavaScript
 
-Tài liệu Web Flow đưa ra ví dụ `Spring.AjaxEventDecoration` và `SpringJavascriptAjaxHandler`. Tuy nhiên, bản 3.x ghi rõ module **`spring-js-resources` là module legacy, chỉ giữ để tương thích ngược và không còn được khuyến nghị cho dự án mới**. Khi học các ví dụ cũ, hãy hiểu nguyên lý event/fragment; khi triển khai mới, xác minh giải pháp Ajax/renderer được hỗ trợ ở phiên bản đang dùng.
+Web Flow documentation shows examples using `Spring.AjaxEventDecoration` and `SpringJavascriptAjaxHandler`. However, the 3.x docs explicitly state that **`spring-js-resources` is a legacy module retained only for backward compatibility and is no longer recommended for new projects**. When studying older examples, focus on the event/fragment principles; for new implementations, verify which Ajax/renderer solution is supported by your target version.
 
-## 7. `AjaxHandler`, redirect và chế độ embedded
+## 7. `AjaxHandler`, Redirects, and Embedded Mode
 
-### 7.1. Server nhận ra Ajax request bằng cách nào?
+### 7.1. How Does the Server Recognize an Ajax Request?
 
-Spring Web Flow có API `org.springframework.js.AjaxHandler` để tích hợp hành vi Ajax, đặc biệt khi cần quyết định **có redirect hay không** sau request. Tài liệu nêu `SpringJavascriptAjaxHandler` làm cấu hình mặc định trong hệ sinh thái Spring JavaScript; có thể dùng implementation khác khi tích hợp thư viện frontend khác.
+Spring Web Flow provides the `org.springframework.js.AjaxHandler` API to integrate Ajax behavior, especially when deciding **whether to redirect** after a request. Documentation notes `SpringJavascriptAjaxHandler` as the default in the Spring JavaScript ecosystem; another implementation can be used when integrating a different frontend library.
 
-Điều đó giải thích vì sao hai request cùng event có thể tạo kết quả khác nhau ở tầng response:
+This explains why two requests carrying the same event can yield different outcomes at the response layer:
 
-| Request | Flow xử lý | Phản hồi giao diện |
+| Request | Flow processing | UI response |
 | --- | --- | --- |
-| POST thường `nextPage` | Event handler, vẫn trong `searchProducts` | Có thể render toàn view để trình duyệt hiển thị |
-| Ajax `nextPage` có fragment renderer phù hợp | Event handler, vẫn trong `searchProducts` | Có thể render và trả `resultsPanel` |
-| POST thường `chooseProduct` | Chuyển sang `reviewSelection` | Thường redirect rồi render view kế tiếp |
-| Ajax `chooseProduct` khi không chạy embedded | Chuyển state | Có thể cần xử lý redirect/toàn trang |
-| Ajax trong flow `mode=embedded` | Có thể chuyển state | Có thể tránh flow execution redirect để cập nhật vùng flow nhúng |
+| Standard POST `nextPage` | Event handler, stays in `searchProducts` | Can render full view for browser display |
+| Ajax `nextPage` with matching fragment renderer | Event handler, stays in `searchProducts` | Can render and return `resultsPanel` |
+| Standard POST `chooseProduct` | Transitions to `reviewSelection` | Usually redirects, then renders next view |
+| Ajax `chooseProduct` when not embedded | Transitions state | May need redirect/full-page handling |
+| Ajax in `mode=embedded` flow | Can transition state | Can avoid flow execution redirect to update embedded flow region |
 
-**Điểm cần nhớ:** `AjaxHandler` giúp Web Flow nhận diện request và xử lý redirect phù hợp; view renderer quyết định **fragment nào được trả** và client cần hiểu **cách cập nhật giao diện**. Hai trách nhiệm này cần kết nối với nhau.
+**Key point:** `AjaxHandler` helps Web Flow recognize requests and handle redirects appropriately; the view renderer decides **which fragments are returned**, and the client must know **how to update the UI**. These responsibilities must connect properly.
 
-### 7.2. Chuyển state thường có redirect
+### 7.2. State Transitions Normally Redirect
 
-Trong chế độ mặc định:
+In default mode:
 
 ```xml
 <transition on="nextPage">
@@ -427,27 +427,27 @@ Trong chế độ mặc định:
 </transition>
 ```
 
-không rời `view-state`; Ajax partial rendering rất phù hợp. Ngược lại:
+does not leave the `view-state`; Ajax partial rendering fits well. Conversely:
 
 ```xml
 <transition on="chooseProduct" to="reviewSelection" />
 ```
 
-chuyển sang state mới. Tài liệu Spring Web Flow 3.x cho biết **việc vào view-state mới thường được theo sau bởi client-side redirect** trong chế độ bình thường. Do đó, không nên giả định client có thể thay một fragment nhỏ ngay khi có chuyển màn hình mới.
+transitions to a new state. Spring Web Flow 3.x documentation states that **entering a new view-state is normally followed by a client-side redirect** in standard mode. Therefore, do not assume the client can simply swap a small fragment when transitioning to a new screen.
 
-### 7.3. `mode=embedded` dành cho flow nhúng
+### 7.3. `mode=embedded` for Embedded Flows
 
-Nếu flow được hiển thị bên trong một vùng của trang lớn hoặc trong hộp thoại, chuyển state mà reload cả trang có thể làm mất nội dung ngoài vùng flow. Spring Web Flow hỗ trợ **embedded mode** để tránh flow execution redirect khi xử lý **Ajax request**.
+If a flow is displayed inside a region of a larger page or inside a dialog, transitioning states by reloading the whole page can lose content outside the flow region. Spring Web Flow supports **embedded mode** to avoid flow execution redirects when handling **Ajax requests**.
 
-Ví dụ khởi chạy flow từ URL:
+Example launching a flow via URL:
 
 ```text
 /checkout?mode=embedded
 ```
 
-Tham số `mode=embedded` được truyền khi **khởi chạy flow**; không cần lặp lại thủ công ở mọi request nếu đã vào embedded mode đúng cách.
+The `mode=embedded` parameter is passed when **launching the flow**; there is no need to repeat it manually on every request once embedded mode has been entered properly.
 
-Với một flow con, tài liệu còn minh họa truyền input:
+For a subflow, the documentation also illustrates passing an input:
 
 ```xml
 <subflow-state id="editDelivery" subflow="deliveryFlow">
@@ -455,11 +455,11 @@ Với một flow con, tài liệu còn minh họa truyền input:
 </subflow-state>
 ```
 
-Embedded mode **không tự xây dựng component frontend**, không tự chọn HTML fragment và không bỏ qua quản lý flow execution. Nó giải quyết phần **redirect** khi flow vận hành bằng Ajax trong một vùng nhúng. Client/rendering vẫn cần tích hợp tương thích.
+Embedded mode **does not build frontend components for you**, does not choose HTML fragments automatically, and does not bypass flow execution management. It solves the **redirect** aspect when a flow operates via Ajax inside an embedded region. Client/rendering still require compatible integration.
 
-## 8. Validation: lỗi có thể cần render nhiều vùng
+## 8. Validation: Errors May Require Rendering Multiple Regions
 
-Giả sử người dùng áp dụng bộ lọc nhưng nhập dữ liệu không hợp lệ, ví dụ `minPrice` lớn hơn `maxPrice`. Form binding/validation có thể ngăn transition hoặc làm view render lại với message.
+Suppose the user applies filters but enters invalid data, such as `minPrice` greater than `maxPrice`. Form binding/validation can prevent the transition or re-render the view with messages.
 
 ```xml
 <view-state id="searchProducts" model="searchCriteria">
@@ -470,187 +470,187 @@ Giả sử người dùng áp dụng bộ lọc nhưng nhập dữ liệu không
 </view-state>
 ```
 
-Nếu validation thành công, transition có thể chạy và yêu cầu cập nhật cả hai fragment. Nếu validation thất bại **trước khi transition chạy**, đừng mặc định `<render>` trong transition vẫn được thực hiện: tùy flow/view integration, framework có thể render lại view hiện tại để hiển thị lỗi.
+If validation succeeds, the transition runs and requests updating both fragments. If validation fails **before the transition runs**, do not assume `<render>` inside the transition still executes: depending on the flow/view integration, the framework may re-render the current view to display errors.
 
-Vì vậy, thiết kế cần trả lời:
+Therefore, your design should answer:
 
-1. Lỗi field nằm trong `filterPanel`, nhưng response chỉ cập nhật `resultsPanel` thì người dùng nhìn thấy lỗi ở đâu?
-2. Khi transition bị chặn bởi validation, đường render lỗi có gửi đủ `messagesPanel` và form controls hay không?
-3. Nếu lỗi xảy ra ngay lúc service truy vấn, có hiển thị nội dung cũ hay thông báo tải lại?
-4. Khi Ajax lỗi, có phương án gửi request thường để nhận toàn bộ màn hình không?
+1. If field errors live inside `filterPanel`, yet the response only updates `resultsPanel`, where will the user see the errors?
+2. When a transition is blocked by validation, does the error rendering path send both `messagesPanel` and form controls?
+3. If an error occurs while querying the service, should old content remain visible or should a retry notice appear?
+4. When Ajax fails, is there a fallback to submit a normal request and receive the full screen?
 
-Một quyết định thiết kế hữu ích là cập nhật cùng lúc **vùng form có lỗi** và **vùng message** khi áp dụng bộ lọc, thay vì chỉ render bảng kết quả.
+A helpful design choice is updating both **the form region containing errors** and **the message region** when applying filters, rather than only rendering the results table.
 
-Ví dụ ở template:
+Template example:
 
 ```html
 <section id="filterPanel">
-  <!-- Các field, nhãn và lỗi field -->
+  <!-- Fields, labels, and field errors -->
 </section>
 
 <section id="messagesPanel" role="status" aria-live="polite">
-  <!-- Thông báo thành công hoặc lỗi -->
+  <!-- Success or error messages -->
 </section>
 
 <section id="resultsPanel">
-  <!-- Kết quả -->
+  <!-- Results -->
 </section>
 ```
 
-Như ở mục 5, `id` này chỉ minh họa **vùng DOM cần cập nhật**, còn tên fragment phía server phải được view technology map đúng. Phần `aria-live` hỗ trợ thông báo động; với lỗi quan trọng, cân nhắc di chuyển focus tới vùng lỗi hoặc cung cấp hướng dẫn có thể đọc bằng bàn phím và screen reader.
+As in section 5, these `id` attributes only illustrate **DOM regions to update**; server-side fragment names must be mapped properly by the view technology. `aria-live` supports dynamic announcements; for critical errors, consider moving focus to the error region or providing instructions readable by keyboard and screen readers.
 
-## 9. Tính nhất quán dữ liệu khi có nhiều Ajax request
+## 9. Data Consistency Across Multiple Ajax Requests
 
-Ajax khiến người dùng dễ gửi nhiều event liên tiếp. Ví dụ:
+Ajax makes it easy for users to fire multiple consecutive events. For example:
 
 ```text
-T0: Người dùng nhấn nextPage (yêu cầu A: từ trang 1 → 2)
-T1: Nhấn tiếp nextPage (yêu cầu B: từ trang 2 → 3)
-T2: Response B về trước response A
+T0: User clicks nextPage (request A: page 1 → 2)
+T1: Clicks nextPage again (request B: page 2 → 3)
+T2: Response B arrives before response A
 ```
 
-Nếu client đơn giản thay DOM khi mỗi response về, kết quả **trang cũ có thể xuất hiện đè lên trang mới**. Repository của Web Flow có cơ chế quản lý execution và locking, nhưng không thể thay thế toàn bộ logic phối hợp response ở client.
+If the client naively swaps the DOM whenever each response arrives, **an older page can overwrite a newer page**. Web Flow's repository provides execution management and locking, but it cannot replace all client-side response coordination logic.
 
-Một số hướng xử lý:
+Several mitigations:
 
-- Vô hiệu hóa tạm nút chuyển trang khi đang tải, hoặc giới hạn số request cùng lúc.
-- Gắn mã yêu cầu/phiên bản dữ liệu với tương tác để chỉ áp dụng response mới nhất.
-- Hủy request cũ ở client nếu thư viện hỗ trợ, nhưng vẫn phải biết request đã tới server hay chưa.
-- Giữ `flowExecutionUrl` và execution key đồng bộ với response/redirect hợp lệ; không gửi lại key cũ một cách tùy tiện.
-- Nếu event có side effect nghiệp vụ, dùng idempotency và transaction ở service; **không đặt tác vụ ghi trong render action**.
+- Temporarily disable pagination buttons while loading, or limit concurrent requests.
+- Attach a request ID/data version to interactions so only the latest response is applied.
+- Abort stale requests on the client if supported by the library, while remembering that an aborted client request may still have reached the server.
+- Keep `flowExecutionUrl` and execution keys synchronized with valid responses/redirects; never resend stale keys arbitrarily.
+- If an event has business side effects, enforce idempotency and transactions in the service; **never put write operations in a render action**.
 
-Đặc biệt, nếu người dùng mở nhiều tab của cùng một flow execution, việc cập nhật đồng thời có thể gây conflict hoặc snapshot cũ. Hãy quyết định rõ chính sách trải nghiệm cho tab cũ: yêu cầu refresh, giải thích phiên hết hạn hoặc khởi chạy flow mới.
+In particular, if a user opens multiple tabs for the same flow execution, concurrent updates can cause conflicts or stale snapshots. Define a clear UX policy for stale tabs: prompt to refresh, explain session expiration, or start a new flow.
 
-## 10. Bảo mật và dữ liệu nhạy cảm
+## 10. Security and Sensitive Data
 
-Render một phần **không làm giảm yêu cầu bảo mật** so với render cả trang. Một request cập nhật fragment vẫn là HTTP request có thể bị gửi thủ công.
+Partial rendering **does not relax security requirements** compared to full-page rendering. A fragment-updating request is still an HTTP request that can be crafted manually.
 
-| Rủi ro | Biện pháp nên áp dụng |
+| Risk | Recommended measure |
 | --- | --- |
-| Gửi event trái phép | Kiểm tra quyền trên state/transition và tại service |
-| Sửa tham số form ngoài phạm vi | Binder whitelist + validation phía server |
-| CSRF trên POST Ajax | Gửi token theo cơ chế Spring Security đã cấu hình |
-| XSS trong fragment HTML | Escape dữ liệu theo ngữ cảnh template; không chèn HTML tùy ý từ input |
-| Lộ dữ liệu khi trả fragment | Kiểm tra quyền truy cập dữ liệu trước khi render, không dựa vào việc “nút bị ẩn” |
-| Flow execution key cũ hoặc bị đánh cắp | Chính sách session, xử lý expiration, không ghi log key nhạy cảm đầy đủ |
-| Render fragment riêng có dữ liệu bí mật | Thiết lập cache và chính sách HTTP phù hợp, không mặc định cache chung |
+| Sending unauthorized events | Check permissions on states/transitions and in services |
+| Tampering with out-of-scope form parameters | Binder whitelist + server-side validation |
+| CSRF on Ajax POST | Send token per configured Spring Security mechanism |
+| XSS inside HTML fragments | Context-aware escaping in templates; never inject raw HTML from input |
+| Data leakage in fragment responses | Check data access permissions before rendering; never rely on "hidden buttons" |
+| Stale or stolen flow execution keys | Session policy, expiration handling, do not log full sensitive keys |
+| Rendering sensitive fragments | Configure appropriate HTTP caching policies; do not allow shared caching by default |
 
-Không dùng `innerHTML` để đổ trực tiếp nội dung không đáng tin nếu không có cơ chế đảm bảo nội dung HTML an toàn và response đến từ nguồn đã xác thực. Với fragment do server render, server vẫn cần escaping và template controls đúng ngữ cảnh.
+Never use `innerHTML` to insert untrusted content directly without guarantees that the HTML is safe and the response came from an authenticated source. For server-rendered fragments, the server still needs proper context-aware escaping and template controls.
 
-## 11. Đánh đổi hiệu năng: giảm HTML tải về chưa chắc giảm truy vấn
+## 11. Performance Trade-offs: Less Downloaded HTML Does Not Guarantee Fewer Queries
 
-Partial rendering có thể cải thiện trải nghiệm vì chỉ cập nhật một vùng DOM và thường giảm số byte truyền qua mạng. Tuy nhiên, nó không tự động giảm mọi chi phí xử lý:
+Partial rendering can improve user experience by updating only one DOM region and typically transferring fewer bytes over the network. However, it does not automatically cut all processing costs:
 
-| Chi phí | Render toàn view | Render một phần |
+| Cost | Full view rendering | Partial rendering |
 | --- | --- | --- |
-| HTML gửi về | Toàn trang | Thường nhỏ hơn |
-| Số vùng DOM bị thay thế | Nhiều, có thể cả trang | Vùng được chọn |
-| `<on-render>` | Chạy | **Vẫn chạy** |
-| Truy vấn trong `catalogFlowService.search(...)` | Có thể chạy | **Vẫn có thể chạy** |
-| Vòng đời transaction service | Theo lời gọi service | Theo lời gọi service, không tự khác |
-| Độ phức tạp client/server | Thường đơn giản hơn | Cần thêm fragment contract, Ajax/redirect và xử lý lỗi |
+| HTML returned | Full page | Usually smaller |
+| DOM regions replaced | Many, possibly the whole page | Selected region(s) |
+| `<on-render>` | Runs | **Still runs** |
+| Queries in `catalogFlowService.search(...)` | May run | **May still run** |
+| Service transaction lifecycle | Follows service calls | Follows service calls; does not change automatically |
+| Client/server complexity | Usually simpler | Requires fragment contract, Ajax/redirect, and error handling |
 
-Ví dụ với catalog có 100.000 sản phẩm, chỉ thay `resultsPanel` không có nghĩa `search(...)` tự dùng pagination trong SQL. Service cần dùng truy vấn phân trang, lấy đúng trường cần hiển thị, đặt kích thước trang hợp lý và tránh tải toàn bộ collection vào session.
+For instance, with a 100,000-product catalog, replacing only `resultsPanel` does not make `search(...)` use SQL pagination automatically. The service must use paginated queries, fetch only displayed fields, enforce reasonable page sizes, and avoid loading huge collections into the session.
 
-Nên dùng `<on-render>` cho hành động **đọc dữ liệu và chuẩn bị giao diện**, có thể lặp lại. Nếu có công việc tốn kém, có thể tối ưu/caching có kiểm soát; cần bảo đảm cache không làm lộ kết quả giữa người dùng hoặc che mất thay đổi quan trọng về quyền truy cập.
+Use `<on-render>` for **repeatable read and view-preparation actions**. For expensive work, controlled optimization/caching can help, provided caching never leaks results across users or hides critical authorization changes.
 
-## 12. Các lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-### 12.1. Bấm Trang tiếp nhưng trang bị reload toàn bộ
+### 12.1. Clicking Next Page Reloads the Whole Page
 
-Hãy kiểm tra request có thật sự là Ajax được `AjaxHandler` nhận diện không, event có khớp `nextPage` không và view technology có hỗ trợ fragment không. Chỉ dùng `<render fragments="resultsPanel"/>` khi HTML form vẫn submit bình thường **không bảo đảm** trình duyệt tự thay một vùng DOM.
+Check whether the request is actually recognized as Ajax by `AjaxHandler`, whether the event matches `nextPage`, and whether the view technology supports fragments. Putting `<render fragments="resultsPanel"/>` on a normal HTML form submission **does not guarantee** the browser will replace a DOM region automatically.
 
-### 12.2. Server trả full HTML nhưng client cố nhét vào `resultsPanel`
+### 12.2. Server Returns Full HTML, Client Tries to Inject It into `resultsPanel`
 
-Kiểm tra resolver và response contract. Nếu fragment không được trích xuất, toàn bộ layout HTML có thể bị nhúng vào vùng bảng kết quả. Không xử lý bằng cách cắt chuỗi HTML tùy tiện; cần view renderer hoặc protocol fragment phù hợp.
+Check the resolver and response contract. If fragments are not extracted, the entire HTML layout can end up nested inside the results table area. Do not hack around this by slicing HTML strings; fix the view renderer or fragment protocol.
 
-### 12.3. Fragment ID không tìm thấy
+### 12.3. Fragment ID Not Found
 
-`resultsPanel` trong XML có thể không tương ứng với ID được renderer hỗ trợ. Với Tiles, kiểm tra tên attribute; với JSF, kiểm tra client ID và naming container; với template engine khác, kiểm tra fragment mapping. Phân biệt **ID HTML trên client** với **định danh fragment phía server**.
+`resultsPanel` in XML may not match an ID supported by the renderer. With Tiles, check attribute names; with JSF, check client IDs and naming containers; with other template engines, check fragment mappings. Distinguish **client HTML IDs** from **server fragment identifiers**.
 
-### 12.4. Kết quả không thay đổi dù `nextPage()` đã chạy
+### 12.4. Results Do Not Change Even Though `nextPage()` Ran
 
-Kiểm tra `<on-render>` có chạy sau event không, service có dùng `searchCriteria.page` không và liệu dữ liệu trong `viewScope.products` đã được cập nhật chưa. Nếu chỉ truy vấn trong `<on-entry>`, có thể kết quả không đổi khi chỉ render lại cùng state.
+Check whether `<on-render>` runs after the event, whether the service reads `searchCriteria.page`, and whether `viewScope.products` is updated. If the query was only in `<on-entry>`, results will not update when re-rendering the same state.
 
-### 12.5. Message validation biến mất
+### 12.5. Validation Messages Disappear
 
-Kiểm tra vùng chứa message có nằm trong danh sách fragment không. Nếu validation ngăn transition, xác nhận cơ chế xử lý lỗi có render form/messages phù hợp. Không chỉ kiểm tra response HTTP 200; phải kiểm tra người dùng nhìn thấy lỗi hay không.
+Check whether the message container is included in the fragment list. If validation blocks the transition, verify that the error path renders the appropriate form/messages. Do not merely check for HTTP 200; verify that users actually see the error.
 
-### 12.6. Ajax chuyển màn hình nhưng mất nội dung trang cha
+### 12.6. Ajax Navigates Screens and Loses Parent Page Content
 
-Nếu flow được nhúng trong modal hoặc một vùng trang, hãy xem xét `mode=embedded` và cách client xử lý response khi chuyển `view-state`. Ở chế độ mặc định, việc vào state mới thường redirect, có thể gây reload trang ngoài vùng flow.
+If a flow is embedded in a modal or page region, review `mode=embedded` and how the client handles responses when changing `view-state`. In default mode, entering a new state usually redirects, which can reload the page outside the flow container.
 
-### 12.7. Request Ajax báo execution không tồn tại
+### 12.7. Ajax Request Reports Non-Existent Execution
 
-Nguyên nhân có thể là session timeout, execution key lỗi/cũ, flow đã hoàn thành hoặc snapshot bị loại. Client cần xử lý luồng hết hạn và cho bắt đầu lại hoặc khôi phục bản nháp nghiệp vụ; không tự giả lập key.
+Causes include session timeout, invalid/stale execution key, an already-completed flow, or evicted snapshots. The client must handle the expiration flow and let the user restart or recover a business draft rather than forging keys.
 
-### 12.8. Hai thao tác liên tiếp làm giao diện nhảy lùi
+### 12.8. Two Rapid Actions Make the UI Jump Backward
 
-Kiểm tra thứ tự request/response và cách client áp dụng kết quả. Cân nhắc disable nút, hủy request cũ hoặc chỉ áp dụng response mới nhất; với thao tác ghi phải kết hợp kiểm tra concurrency/idempotency ở service.
+Check request/response ordering and how the client applies updates. Consider disabling buttons, aborting older requests, or applying only the newest response; for write operations, combine with service-level concurrency/idempotency checks.
 
-### 12.9. Cập nhật fragment mà mất event binding
+### 12.9. Updating a Fragment Loses Event Bindings
 
-Khi thay một phần DOM, listener JavaScript đã gắn trực tiếp vào node cũ có thể mất theo. Dùng event delegation hoặc khởi tạo lại widget/listener có kiểm soát sau khi cập nhật. Đây là vấn đề vòng đời DOM ở client, không phải lỗi của `view-state`.
+When replacing part of the DOM, JavaScript listeners attached directly to old nodes can disappear. Use event delegation or controlled widget/listener re-initialization after updates. This is a client DOM lifecycle issue, not a `view-state` bug.
 
-## 13. Kiểm thử full view và partial rendering
+## 13. Testing Full View and Partial Rendering
 
-Nên kiểm thử hai lớp riêng biệt:
+Test two layers separately:
 
-1. **Logic flow:** event nào ở cùng state, event nào chuyển state, action nào chạy, `viewScope`/`flowScope` thay đổi thế nào.
-2. **Tích hợp HTTP/view/client:** Ajax request có được nhận diện không, fragment có đúng định dạng không, DOM có được thay đúng vùng không, redirect/validation/session lỗi được xử lý ra sao.
+1. **Flow logic:** which events stay in the same state, which transition states, which actions run, and how `viewScope`/`flowScope` change.
+2. **HTTP/view/client integration:** whether Ajax requests are detected, whether fragments match the format, whether the right DOM regions are replaced, and how redirects/validation/session errors are handled.
 
-| Kịch bản | Kỳ vọng ở flow | Kỳ vọng ở giao diện |
+| Scenario | Flow expectation | UI expectation |
 | --- | --- | --- |
-| Mở trang tìm kiếm lần đầu | Vào `searchProducts` | Render full view với bộ lọc và kết quả |
-| Ajax `nextPage` | Vẫn ở `searchProducts`; page tăng | Chỉ vùng `resultsPanel` được cập nhật |
-| Ajax `previousPage` | Vẫn ở state; page giảm có kiểm soát | Kết quả đúng trang; không thay layout ngoài vùng |
-| Ajax `applyFilter` hợp lệ | Bộ lọc được bind, page reset | Fragment kết quả và message cập nhật |
-| Form `applyFilter` không có JavaScript | Vẫn xử lý event phù hợp | Có thể sử dụng phương án render đầy đủ |
-| `applyFilter` dữ liệu sai | Validation ngăn xử lý không hợp lệ | Lỗi field/message nhìn thấy rõ |
-| Event `chooseProduct` | Chuyển `reviewSelection` | Điều hướng sang view mới, xử lý redirect đúng |
-| Flow embedded chuyển state bằng Ajax | Chuyển state theo quy tắc | Vùng flow nhúng cập nhật mà không reload toàn trang cha |
-| Fragment ID sai | Logic có thể chạy | Báo lỗi rendering có thể chẩn đoán |
-| `on-render` có truy vấn | Chạy ở full và partial | Kết quả phù hợp tiêu chí/trang |
-| Session/flow hết hạn | Không resume execution cũ | Thông báo hết hạn và hướng phục hồi |
-| Hai request Ajax liên tiếp | Không làm hỏng flow state | Không áp dụng response cũ đè response mới |
-| Event trái phép hoặc CSRF thiếu | Server từ chối | Không để lộ fragment hoặc dữ liệu nhạy cảm |
+| Open search page first time | Enters `searchProducts` | Renders full view with filters and results |
+| Ajax `nextPage` | Stays in `searchProducts`; page increments | Only `resultsPanel` updates |
+| Ajax `previousPage` | Stays in state; page decrements safely | Correct page shown; surrounding layout unchanged |
+| Valid Ajax `applyFilter` | Filters bound, page reset | Results and message fragments update |
+| `applyFilter` form without JavaScript | Still handles event appropriately | Can fall back to full view rendering |
+| Invalid `applyFilter` data | Validation prevents invalid processing | Field/message errors clearly visible |
+| `chooseProduct` event | Transitions to `reviewSelection` | Navigates to new view, handles redirect properly |
+| Embedded flow state transition via Ajax | Transitions per rules | Embedded flow region updates without reloading parent page |
+| Wrong fragment ID | Logic may run | Produces diagnosable rendering error |
+| `on-render` with query | Runs on both full and partial renders | Results match criteria/page |
+| Expired session/flow | Does not resume old execution | Expiration message and recovery path |
+| Two consecutive Ajax requests | Does not corrupt flow state | Old response does not overwrite new response |
+| Unauthorized event or missing CSRF | Server rejects | No fragment or sensitive data leaked |
 
-**Lưu ý:** `AbstractXmlFlowExecutionTests` hoặc test flow tương tự có thể giúp khẳng định state/event, nhưng **không đủ** để khẳng định fragment HTML đã được `ViewResolver` và browser cập nhật đúng. Phần đó cần kiểm thử tích hợp MVC/view và, nếu có, kiểm thử trình duyệt.
+**Note:** `AbstractXmlFlowExecutionTests` or similar flow tests help assert states/events, yet **are not sufficient** to prove that HTML fragments were rendered by `ViewResolver` and updated properly by the browser. That requires MVC/view integration tests and, where applicable, browser tests.
 
-### Gợi ý kiểm thử bằng HTTP
+### HTTP Testing Suggestions
 
-Trong môi trường chạy thử:
+In a test environment:
 
-1. Gửi request mở flow, xác định view được render và execution URL hợp lệ.
-2. Gửi request tiếp tục flow với event `nextPage`, Ajax indicator đúng loại mà ứng dụng hỗ trợ và CSRF token hợp lệ.
-3. Kiểm tra response không chứa toàn bộ layout ngoài fragment khi ứng dụng đã cấu hình partial rendering.
-4. Kiểm tra dữ liệu trang 2 thực sự xuất hiện và `searchProducts` vẫn là state hiện tại.
-5. Gửi request không dùng Ajax cho cùng event để xác nhận phương án full render (nếu dự án hỗ trợ progressive enhancement).
-6. Gửi event chuyển state để kiểm tra redirect hoặc embedded behavior theo cấu hình.
+1. Send a request to launch the flow, identify the rendered view, and capture the valid execution URL.
+2. Send a request resuming the flow with the `nextPage` event, the Ajax indicator supported by the app, and a valid CSRF token.
+3. Verify the response does not contain the full outer layout when partial rendering is configured.
+4. Verify page 2 data actually appears and `searchProducts` remains the current state.
+5. Send a non-Ajax request for the same event to confirm the full-render path (if progressive enhancement is supported).
+6. Send a state-transitioning event to verify redirect or embedded behavior per configuration.
 
-Các header/parameter cụ thể phụ thuộc `AjaxHandler` và công nghệ view của dự án; không nên viết test dựa trên giả định mọi frontend đều dùng cùng một header Ajax.
+Exact headers/parameters depend on the project's `AjaxHandler` and view technology; do not write tests assuming every frontend uses the same Ajax header.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Bạn xây dựng flow đăng ký khóa học có một màn hình `selectCourse`. Trên màn hình:
+You are building a course enrollment flow with a `selectCourse` screen. On this screen:
 
-- `filterPanel` chứa bộ lọc danh mục và từ khóa.
-- `courseList` chứa danh sách khóa học và phân trang.
-- `messagePanel` hiển thị lỗi nếu không có khóa học phù hợp.
-- Event `nextPage` và `previousPage` chỉ thay kết quả và không rời state.
-- Event `applyFilter` đặt lại trang đầu và cần cập nhật cả danh sách lẫn thông báo.
-- Event `chooseCourse` chuyển sang `reviewEnrollment`.
+- `filterPanel` contains category and keyword filters.
+- `courseList` contains the course list and pagination.
+- `messagePanel` displays errors if no matching courses are found.
+- `nextPage` and `previousPage` events update only the results without leaving the state.
+- `applyFilter` resets to the first page and must update both the list and messages.
+- `chooseCourse` transitions to `reviewEnrollment`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết `view-state` với `<on-render>` truy vấn danh sách dựa trên model.
-2. Viết transition không có `to` cho hai event phân trang và đặt `<render fragments="courseList"/>`.
-3. Viết transition `applyFilter` với `<render fragments="courseList,messagePanel"/>`.
-4. Viết transition có `to="reviewEnrollment"` khi người dùng chọn khóa học.
-5. Giải thích phải cấu hình gì để request Ajax thực sự chỉ trả fragment, và phải làm gì khi form validation lỗi.
-6. Bổ sung kiểm thử xác nhận browser vẫn hoạt động khi JavaScript không chạy hoặc execution đã hết hạn.
+1. Write the `view-state` with `<on-render>` querying the list based on the model.
+2. Write transitions without `to` for the two pagination events with `<render fragments="courseList"/>`.
+3. Write the `applyFilter` transition with `<render fragments="courseList,messagePanel"/>`.
+4. Write a transition with `to="reviewEnrollment"` when the user selects a course.
+5. Explain what must be configured so Ajax requests actually return only fragments, and what to do when form validation fails.
+6. Add tests verifying the browser still works when JavaScript is disabled or the execution has expired.
 
-Gợi ý cấu trúc:
+Suggested structure:
 
 ```xml
 <view-state id="selectCourse" view="enrollment/select"
@@ -679,21 +679,21 @@ Gợi ý cấu trúc:
 </view-state>
 ```
 
-Đây là khung phần flow; người học cần bổ sung model, service, valid template/fragment và Ajax integration tương ứng với ứng dụng thực tế.
+This is the flow skeleton; learners should supply the model, service, valid templates/fragments, and corresponding Ajax integration for a real application.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Full view rendering** trả toàn bộ view, phù hợp khi mở flow hoặc chuyển sang một màn hình khác; chế độ thường có thể dùng redirect theo Post/Redirect/Get.
-- **Partial rendering** chỉ yêu cầu cập nhật một số fragment, thường dùng khi Ajax event vẫn ở cùng `view-state`.
-- Transition không có `to` là **event handler**; `<render fragments="fragmentA,fragmentB" />` chọn những fragment cần render lại.
-- `<on-render>` chạy **cả khi render đầy đủ lẫn khi render fragment**; không đặt lệnh ghi có tác dụng phụ không thể lặp trong đó.
-- `AjaxHandler`, view resolver/renderer và frontend phải dùng **một contract phản hồi tương thích**. Một HTML `id` hoặc header `X-Requested-With` đơn lẻ không bảo đảm partial rendering.
-- `mode=embedded` hỗ trợ flow nhúng tránh redirect khi chuyển state bằng Ajax; nó không thay thế renderer hay client update logic.
-- Binding, validation, bảo mật, quản lý execution key và xử lý session vẫn phải đúng ngay cả khi chỉ làm mới một góc màn hình.
+- **Full view rendering** returns the entire view, fitting flow entry or navigating to another screen; standard mode may use Post/Redirect/Get redirects.
+- **Partial rendering** requests updating only specific fragments, commonly used when an Ajax event stays in the same `view-state`.
+- A transition without `to` is an **event handler**; `<render fragments="fragmentA,fragmentB" />` selects which fragments to re-render.
+- `<on-render>` runs **on both full renders and fragment renders**; do not place non-repeatable side-effecting writes inside it.
+- `AjaxHandler`, the view resolver/renderer, and the frontend must share **a compatible response contract**. A lone HTML `id` or `X-Requested-With` header does not guarantee partial rendering.
+- `mode=embedded` helps embedded flows avoid redirects when transitioning states via Ajax; it does not replace the renderer or client update logic.
+- Binding, validation, security, execution key management, and session handling must still be correct even when refreshing just one corner of a screen.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#rendering-views): `view-state`, `on-render`, event handler và `<render fragments>`.
-- [Spring Web Flow 3.0.2 Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-mvc-integration): form event và embedded flow.
-- [Spring Web Flow 3.0.2 Reference Guide — Spring JavaScript Quick Reference](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-javascript-quick-reference): Ajax handler, fragment rendering với Tiles và ghi chú `spring-js-resources` legacy.
-- [Spring Web Flow 3.0.2 Reference Guide — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#jsf-integration): partial rendering qua JSF Ajax và danh sách component ID.
+- [Spring Web Flow 3.0.2 Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#rendering-views): `view-state`, `on-render`, event handlers, and `<render fragments>`.
+- [Spring Web Flow 3.0.2 Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-mvc-integration): form events and embedded flows.
+- [Spring Web Flow 3.0.2 Reference Guide — Spring JavaScript Quick Reference](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-javascript-quick-reference): Ajax handlers, Tiles fragment rendering, and the legacy `spring-js-resources` note.
+- [Spring Web Flow 3.0.2 Reference Guide — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#jsf-integration): partial rendering via JSF Ajax and component ID lists.

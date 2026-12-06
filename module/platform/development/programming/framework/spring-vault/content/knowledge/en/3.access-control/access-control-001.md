@@ -1,127 +1,127 @@
-# Policy và nguyên tắc cấp quyền theo nhu cầu trong Spring Vault
+# Policies and the Principle of Least Privilege in Spring Vault
 
-Trong hệ thống Java dùng **Spring Vault** để gọi **HashiCorp Vault**, đăng nhập thành công mới giải quyết được câu hỏi *ứng dụng là ai*. Câu hỏi tiếp theo, quan trọng không kém, là *ứng dụng được phép làm gì với secret nào*. Vault trả lời bằng **policy**: tập quy tắc cấp quyền trên các đường dẫn API. Thiết kế policy theo nguyên tắc **quyền tối thiểu** (*principle of least privilege*) giúp một workload chỉ đọc, ghi hoặc sử dụng đúng tài nguyên cần thiết, trong đúng thời gian cần thiết.
+In a Java system using **Spring Vault** to call **HashiCorp Vault**, successful authentication only solves the question of *who the application is*. The next, equally important question is *what the application is allowed to do with which secret*. Vault answers this with a **policy**: a set of permission rules on API paths. Designing policies according to the **principle of least privilege** ensures that a workload only reads, writes, or uses the exact resources it needs, for the exact duration it needs them.
 
-Bài học thuộc chương **Phân quyền truy cập**, tập trung vào policy và cách cấp quyền theo nhu cầu thực tế. Các ví dụ kết nối quyền truy cập với `VaultTemplate`, KV secrets, xác thực theo workload, vòng đời token/lease, Transit encryption và PKI; đồng thời chỉ ra cách kiểm tra lỗi quyền và giám sát trong môi trường triển khai.
+This lesson belongs to the **Access Control** chapter and focuses on policies and granting permissions based on practical needs. The examples connect access permissions with `VaultTemplate`, KV secrets, workload-based authentication, token/lease lifecycle, Transit encryption, and PKI; they also show how to test permission errors and monitor them in deployment environments.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **authentication** (xác thực workload) với **authorization** (quyết định quyền thao tác trên đường dẫn Vault).
-- Đọc và viết policy ACL bằng HCL; chọn đúng `path` và `capabilities` theo yêu cầu sử dụng.
-- Thiết kế policy riêng cho ứng dụng chạy thực tế, job xoay vòng secret và tác vụ quản trị.
-- Giải thích vì sao quyền cho KV v2 phải nhắm đến các đường dẫn `data/`, `metadata/` và những endpoint quản lý phiên bản thích hợp.
-- Ánh xạ thao tác của Spring Vault sang Vault API để xử lý lỗi `403`, `404` và kiểm thử phân quyền bằng đúng danh tính workload.
-- Tránh cấp quyền quản trị Transit, PKI hoặc token chỉ vì ứng dụng cần gọi một vài thao tác nghiệp vụ.
+- Distinguish **authentication** (verifying a workload) from **authorization** (deciding allowed operations on Vault paths).
+- Read and write ACL policies in HCL; choose the right `path` and `capabilities` according to usage requirements.
+- Design separate policies for production runtime applications, secret rotation jobs, and administrative tasks.
+- Explain why permissions for KV v2 must target `data/`, `metadata/`, and the appropriate version-management endpoints.
+- Map Spring Vault operations to the Vault API to troubleshoot `403` and `404` errors and test authorization using the actual workload identity.
+- Avoid granting administrative Transit, PKI, or token permissions just because an application needs to call a few business operations.
 
-## 2. Policy nằm ở đâu trong luồng truy cập?
+## 2. Where Do Policies Sit in the Access Flow?
 
-Một Java service có thể đăng nhập vào Vault qua Kubernetes authentication, AppRole hoặc cơ chế phù hợp với hạ tầng. Phương thức xác thực kiểm tra bằng chứng của workload và dẫn tới token có policy tương ứng. Mỗi yêu cầu tiếp theo được Vault đối chiếu với các policy hiệu lực trước khi chuyển tới secrets engine.
+A Java service can log in to Vault via Kubernetes authentication, AppRole, or a mechanism suited to the infrastructure. The authentication method verifies the workload's credentials/evidence and issues a token with the corresponding policies. Each subsequent request is evaluated by Vault against the effective policies before being forwarded to the secrets engine.
 
 ```mermaid
 flowchart LR
     A[Java service / Spring Vault] -->|Kubernetes, AppRole, ...| B[Vault auth method]
-    B -->|Token và tập policy| C[Vault ACL]
-    A -->|Yêu cầu kèm token| C
-    C -->|Cho phép đường dẫn + thao tác| D[KV v2 / Transit / PKI]
-    C -->|Không đủ quyền| E[403 Permission denied]
+    B -->|Token and policy set| C[Vault ACL]
+    A -->|Request with token| C
+    C -->|Allow path + operation| D[KV v2 / Transit / PKI]
+    C -->|Insufficient permissions| E[403 Permission denied]
 ```
 
-Phân biệt ba thành phần:
+Distinguish three components:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **Auth method / role** | Xác minh workload và quy định cách cấp token, policy, TTL | Kubernetes role chỉ nhận ServiceAccount `invoice-api` thuộc namespace `production` |
-| **Token và identity** | Mang danh tính và tập quyền hiệu lực khi gọi API | Token của `invoice-api` có policy `invoice-api-runtime` |
-| **ACL policy** | Xác định thao tác hợp lệ trên từng đường dẫn API | Được `read` `secret/data/invoice-api/runtime`, không được `list` toàn bộ `secret/` |
+| **Auth method / role** | Verifies the workload and defines how tokens, policies, and TTL are issued | A Kubernetes role accepting only the `invoice-api` ServiceAccount in the `production` namespace |
+| **Token and identity** | Carries the identity and effective permission set when calling the API | The `invoice-api` token has the `invoice-api-runtime` policy |
+| **ACL policy** | Defines valid operations on each API path | Allowed to `read` `secret/data/invoice-api/runtime`, not allowed to `list` all of `secret/` |
 
-**Mặc định từ chối:** nếu không có quy tắc phù hợp cho một đường dẫn và thao tác, Vault từ chối. Nhiều policy có thể cùng đóng góp quyền cho token; trường hợp có quy tắc `deny` phù hợp thì `deny` được ưu tiên. Do đó, chỉ gắn tên policy với token không đủ để khẳng định một request sẽ thành công: phải xét **đường dẫn thực**, **HTTP operation** và **toàn bộ policy hiệu lực**.
+**Default deny:** if there is no matching rule for a path and operation, Vault denies the request. Multiple policies can contribute permissions to a token; if a matching `deny` rule exists, `deny` takes precedence. Therefore, simply attaching a policy name to a token is not enough to guarantee a request will succeed: you must examine the **actual path**, the **HTTP operation**, and **all effective policies**.
 
-> **Lưu ý:** Policy Vault kiểm soát quyền gọi API; nó không thay thế phân quyền người dùng cuối trong chính ứng dụng Java. Nếu API `GET /invoices/{id}` chỉ cho chủ hóa đơn truy cập, ứng dụng vẫn phải tự kiểm tra quyền nghiệp vụ đó.
+> **Note:** Vault policies control API call permissions; they do not replace end-user authorization inside the Java application itself. If `GET /invoices/{id}` only allows the invoice owner to access it, the application must still enforce that business authorization check itself.
 
-## 3. Ngôn ngữ policy ACL: đường dẫn và capability
+## 3. The ACL Policy Language: Paths and Capabilities
 
-Vault ACL thường viết bằng HCL, mỗi khối `path` xác định đường dẫn tương đối với API `/v1/` và các quyền được cấp:
+Vault ACLs are typically written in HCL, where each `path` block specifies a path relative to the `/v1/` API and the granted permissions:
 
 ```hcl
-# Chỉ đọc một secret cụ thể trong KV v2 mount tại "secret".
+# Read only one specific secret in the KV v2 mount at "secret".
 path "secret/data/invoice-api/runtime" {
   capabilities = ["read"]
 }
 ```
 
-Các capability cần nắm:
+Capabilities to know:
 
-| Capability | Ý nghĩa thường gặp | Tình huống sử dụng |
+| Capability | Common meaning | Usage scenario |
 | --- | --- | --- |
-| `create` | Tạo tài nguyên mới | Ghi secret ở đường dẫn chưa tồn tại |
-| `read` | Đọc nội dung/metadata được endpoint cho phép | Đọc KV secret, xem thông tin token của chính mình |
-| `update` | Sửa tài nguyên hoặc gọi thao tác qua request ghi | Gọi `transit/encrypt/...`, yêu cầu cấp chứng chỉ từ PKI |
-| `patch` | Cập nhật một phần trên endpoint hỗ trợ PATCH | Chỉ dùng nếu workload thực sự cần thao tác PATCH |
-| `delete` | Xóa theo ngữ nghĩa của endpoint | Xóa phiên bản secret theo API được cho phép |
-| `list` | Liệt kê tên key hoặc mục con | Liệt kê tên secret dưới một prefix |
-| `sudo` | Quyền bổ sung cho một số endpoint được Vault bảo vệ đặc biệt | Tác vụ quản trị được kiểm soát riêng |
-| `deny` | Từ chối rõ ràng | Chặn một đường dẫn cần loại trừ dù có policy khác cấp quyền |
+| `create` | Create a new resource | Writing a secret at a path that does not yet exist |
+| `read` | Read content/metadata permitted by the endpoint | Reading a KV secret, viewing one's own token info |
+| `update` | Modify a resource or invoke an operation via a write request | Calling `transit/encrypt/...`, requesting a certificate from PKI |
+| `patch` | Perform a partial update on an endpoint supporting PATCH | Use only if the workload genuinely needs PATCH operations |
+| `delete` | Delete according to endpoint semantics | Deleting secret versions as allowed by the API |
+| `list` | List key names or sub-entries | Listing secret names under a prefix |
+| `sudo` | Elevated permission for certain specially protected Vault endpoints | Separately controlled administrative tasks |
+| `deny` | Explicit denial | Blocking a path that must be excluded even if another policy grants access |
 
-`create`/`update` không phải lúc nào cũng tương đương toàn bộ quyền ghi: endpoint và trạng thái tài nguyên quyết định request cần capability nào. Tương tự, thao tác nghiệp vụ có tên “mã hóa” vẫn dùng `update` vì Transit nhận dữ liệu qua request ghi; nó không yêu cầu quyền quản lý key.
+`create`/`update` are not always equivalent to full write access: the endpoint and resource state determine which capability a request requires. Similarly, a business operation called "encrypt" still uses `update` because Transit receives data through a write request; it does not require key management permissions.
 
-### Cách khớp đường dẫn
+### Path Matching
 
-- `path "secret/data/invoice-api/runtime"` khớp **chính xác** một đường dẫn.
-- `path "secret/data/invoice-api/*"` khớp một tập đường dẫn có tiền tố đó; dùng khi các key trong phạm vi thật sự biến động.
-- `+` có thể biểu diễn **một thành phần đường dẫn** trong mẫu phù hợp, ví dụ `secret/data/+/shared`.
-- `*` và `+` **không phải biểu thức chính quy**. Tránh dựa vào suy đoán về thứ tự ưu tiên của các mẫu chồng lấp; kiểm tra policy hiệu lực trên từng đường dẫn nhạy cảm.
+- `path "secret/data/invoice-api/runtime"` matches **exact** single path.
+- `path "secret/data/invoice-api/*"` matches a set of paths with that prefix; use when keys in scope genuinely vary dynamically.
+- `+` can represent **a single path segment** in supported patterns, for example `secret/data/+/shared`.
+- `*` and `+` are **not regular expressions**. Avoid relying on guesses about precedence among overlapping patterns; verify effective policies on every sensitive path.
 
-Không cấp quyền quá rộng kiểu sau cho service chỉ cần một secret:
+Do not grant overly broad permissions like the following to a service that only needs a single secret:
 
 ```hcl
-# PHẢN VÍ DỤ: cho phép rất nhiều thao tác dưới cả mount.
+# ANTI-PATTERN: allows a wide range of operations across the entire mount.
 path "secret/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
 ```
 
-Ngoài phạm vi quá rộng, mẫu trên còn che khuất cấu trúc API KV v2. Policy nên mô tả đúng nhu cầu: **ai**, **dùng endpoint nào**, **để làm gì**, **đến mức nào**.
+Besides having an overly broad scope, the pattern above obscures the KV v2 API structure. A policy should describe the exact requirement: **who**, **which endpoint**, **to do what**, **to what extent**.
 
-## 4. Bắt đầu từ danh mục thao tác thực tế
+## 4. Start from a Practical Operations Inventory
 
-Giả sử một hệ thống phát hành hóa đơn có ba workload: `invoice-api` xử lý yêu cầu người dùng, `invoice-rotation-job` thay secret cấu hình, và `invoice-cert-job` cấp chứng chỉ mTLS. Nhóm vận hành không nên gắn cùng một policy cho cả ba.
+Suppose an invoicing system has three workloads: `invoice-api` handling user requests, `invoice-rotation-job` rotating configuration secrets, and `invoice-cert-job` issuing mTLS certificates. The operations team should not attach the same policy to all three.
 
-| Workload | Nhu cầu bắt buộc | Quyền nên cấp | Không cần cấp |
+| Workload | Mandatory requirement | Permissions to grant | Do not grant |
 | --- | --- | --- | --- |
-| `invoice-api` | Đọc cấu hình bí mật để kết nối dịch vụ | `read` đúng `secret/data/invoice-api/runtime` | Ghi/xóa secret, `list` toàn mount |
-| `invoice-api` | Mã hóa dữ liệu nhạy cảm bằng Transit | `update` `transit/encrypt/invoice-pii` | Tạo/xóa/xuất key Transit |
-| `invoice-api` *(nếu thật sự cần giải mã)* | Giải mã dữ liệu do ứng dụng sở hữu | `update` `transit/decrypt/invoice-pii` | `transit/decrypt/*` cho mọi key |
-| `invoice-rotation-job` | Thay nội dung một secret | `create`/`update` trên đúng đường dẫn `secret/data/...` | Đọc các secret không liên quan, quyền PKI |
-| `invoice-cert-job` | Xin chứng chỉ theo PKI role được duyệt | `update` `pki_int/issue/invoice-client` | Tạo/sửa PKI role, thay CA, thu hồi toàn bộ chứng chỉ |
+| `invoice-api` | Read secret configuration to connect to services | `read` only on `secret/data/invoice-api/runtime` | Write/delete secrets, `list` the entire mount |
+| `invoice-api` | Encrypt sensitive data using Transit | `update` on `transit/encrypt/invoice-pii` | Create/delete/export Transit keys |
+| `invoice-api` *(if decryption is truly needed)* | Decrypt data owned by the application | `update` on `transit/decrypt/invoice-pii` | `transit/decrypt/*` for all keys |
+| `invoice-rotation-job` | Replace the contents of a secret | `create`/`update` on the exact `secret/data/...` path | Reading unrelated secrets, PKI permissions |
+| `invoice-cert-job` | Request certificates using an approved PKI role | `update` on `pki_int/issue/invoice-client` | Create/modify PKI roles, replace CA, revoke all certificates |
 
-Quy trình thiết kế nên theo thứ tự: liệt kê request mà workload thực sự gọi → ghi chính xác đường dẫn API và phương thức → tạo policy hẹp nhất → gắn policy với danh tính workload → kiểm thử cả request hợp lệ lẫn request phải bị chặn. Khi chức năng thay đổi, cập nhật danh mục này trước khi mở rộng quyền.
+The design workflow should follow this order: list the requests the workload actually calls → record the exact API path and method → create the narrowest policy → attach the policy to the workload identity → test both allowed requests and requests that must be blocked. When functionality changes, update this inventory before expanding permissions.
 
-## 5. KV v2: phân quyền theo API, không theo tên secret hiển thị
+## 5. KV v2: Authorize by API Path, Not Display Secret Name
 
-Đây là nguồn gây lỗi `403` phổ biến. Giả sử KV v2 được mount tại `secret/`. Người phát triển gọi:
+This is a common source of `403` errors. Suppose KV v2 is mounted at `secret/`. A developer runs:
 
 ```bash
 vault kv get -mount=secret invoice-api/runtime
 ```
 
-Vault CLI và `VaultKeyValueOperations` có thể che bớt chi tiết API. Ở tầng HTTP, thao tác đọc KV v2 truy cập **`GET /v1/secret/data/invoice-api/runtime`**. Vì vậy, policy cần `secret/data/invoice-api/runtime`, không phải chỉ `secret/invoice-api/runtime`.
+The Vault CLI and `VaultKeyValueOperations` can hide API details. At the HTTP layer, a KV v2 read operation accesses **`GET /v1/secret/data/invoice-api/runtime`**. Therefore, the policy needs `secret/data/invoice-api/runtime`, not just `secret/invoice-api/runtime`.
 
-| Nghiệp vụ KV v2 | Đường dẫn Vault API | Capability điển hình |
+| KV v2 operation | Vault API path | Typical capability |
 | --- | --- | --- |
-| Đọc nội dung một secret | `secret/data/<path>` | `read` |
-| Tạo/cập nhật nội dung secret | `secret/data/<path>` | `create` hoặc `update` tùy thao tác/trạng thái; thường cấp cả hai cho writer cần tạo lẫn sửa |
-| Xóa mềm phiên bản mới nhất | `secret/data/<path>` qua DELETE | `delete` |
-| Liệt kê tên secret trong một thư mục | `secret/metadata/<prefix>` qua LIST | `list` |
-| Xem metadata của secret | `secret/metadata/<path>` qua GET | `read` |
-| Xóa mềm các version chỉ định | `secret/delete/<path>` | `update` |
-| Khôi phục version đã xóa mềm | `secret/undelete/<path>` | `update` |
-| Hủy vĩnh viễn version chỉ định | `secret/destroy/<path>` | `update` |
+| Read a secret's contents | `secret/data/<path>` | `read` |
+| Create/update a secret's contents | `secret/data/<path>` | `create` or `update` depending on operation/state; often grant both for a writer that needs to create and edit |
+| Soft-delete the latest version | `secret/data/<path>` via DELETE | `delete` |
+| List secret names in a folder | `secret/metadata/<prefix>` via LIST | `list` |
+| View a secret's metadata | `secret/metadata/<path>` via GET | `read` |
+| Soft-delete specified versions | `secret/delete/<path>` | `update` |
+| Undelete soft-deleted versions | `secret/undelete/<path>` | `update` |
+| Permanently destroy specified versions | `secret/destroy/<path>` | `update` |
 
-Đường dẫn `metadata/` còn hỗ trợ các tác vụ quản lý metadata/xóa metadata tùy phương thức HTTP. Không cấp quyền cho chúng chỉ vì ứng dụng cần đọc giá trị secret.
+The `metadata/` path also supports metadata management and metadata deletion operations depending on the HTTP method. Do not grant permissions to it simply because an application needs to read secret values.
 
-### Policy chỉ đọc một secret
+### Read-Only Policy for a Single Secret
 
 ```hcl
 # invoice-api-kv-read.hcl
@@ -130,23 +130,23 @@ path "secret/data/invoice-api/runtime" {
 }
 ```
 
-Policy này không cho phép liệt kê tên key, sửa, xóa hoặc đọc các đường dẫn khác. Đó là lựa chọn phù hợp nhất khi code biết trước secret cần đọc. Nếu thực sự cần duyệt thư mục, có thể **bổ sung riêng**:
+This policy does not allow listing key names, editing, deleting, or reading other paths. It is the most appropriate choice when the code already knows the exact secret to read. If directory browsing is genuinely required, it can be **added separately**:
 
 ```hcl
-# Chỉ dùng khi ứng dụng có chức năng liệt kê secret.
+# Use only when the application has secret-listing functionality.
 path "secret/metadata/invoice-api" {
   capabilities = ["list"]
 }
 
-# Cho phép liệt kê ở các cấp con nếu thiết kế dữ liệu yêu cầu.
+# Allow listing at child levels if required by the data design.
 path "secret/metadata/invoice-api/*" {
   capabilities = ["list"]
 }
 ```
 
-`list` không trả về giá trị secret nhưng vẫn để lộ **tên** secret. Tên có thể cho biết dự án, môi trường hoặc hệ thống nội bộ; vì vậy, cũng phải coi việc liệt kê là quyền cần được phê duyệt.
+`list` does not return secret values, but it still exposes secret **names**. Names can reveal projects, environments, or internal systems; therefore, listing must also be treated as a permission requiring approval.
 
-### Tách quyền đọc và quyền xoay vòng
+### Separating Read and Rotation Permissions
 
 ```hcl
 # invoice-rotation-job.hcl
@@ -155,13 +155,13 @@ path "secret/data/invoice-api/runtime" {
 }
 ```
 
-Một job chỉ có nhiệm vụ cập nhật secret không mặc nhiên cần `read`, `delete` hay `list`. Nếu quy trình xoay vòng buộc phải đọc giá trị cũ, cấp `read` **cho đúng key đó** rồi kiểm tra lại thiết kế. Với KV v2, khả năng CAS (*check-and-set*) còn giúp giảm nguy cơ ghi đè khi cập nhật đồng thời; CAS là cơ chế kiểm soát phiên bản, không thay thế policy.
+A job whose sole responsibility is updating a secret does not inherently need `read`, `delete`, or `list`. If the rotation workflow genuinely must read the old value, grant `read` **for that exact key only** and re-examine the design. With KV v2, CAS (*check-and-set*) also helps reduce the risk of overwriting during concurrent updates; CAS is a version-control mechanism, not a substitute for policies.
 
-**Phân biệt với lease:** KV v2 thường lưu static secrets có các **version**; secret KV v2 không tự trở thành dynamic credential có lease chỉ vì ứng dụng lấy nó từ Vault. TTL/renewal của token đăng nhập và lease của dynamic secrets là những vòng đời khác nhau.
+**Distinction from leases:** KV v2 typically stores static secrets with **versions**; a KV v2 secret does not automatically become a dynamic credential with a lease just because the application fetches it from Vault. Login token TTL/renewal and dynamic secret leases are separate lifecycles.
 
-## 6. Transit: cấp quyền thực hiện phép toán, không cấp quyền quản lý key
+## 6. Transit: Grant Operation Permissions, Not Key Management Permissions
 
-Transit hoạt động như dịch vụ mật mã: ứng dụng gửi dữ liệu cần xử lý cho Vault, còn khóa mã hóa nằm phía Vault. Đường dẫn nghiệp vụ phổ biến:
+Transit operates as encryption-as-a-service: the application sends data to be processed to Vault, while encryption keys remain inside Vault. Common business paths:
 
 ```hcl
 # invoice-api-transit.hcl
@@ -169,19 +169,19 @@ path "transit/encrypt/invoice-pii" {
   capabilities = ["update"]
 }
 
-# Chỉ thêm khối này nếu application cần giải mã.
+# Add this block only if the application needs to decrypt.
 path "transit/decrypt/invoice-pii" {
   capabilities = ["update"]
 }
 ```
 
-Việc gọi `POST /v1/transit/encrypt/invoice-pii` thường cần `update`, mặc dù ứng dụng không chỉnh sửa cấu hình key. Ngược lại, các đường dẫn như `transit/keys/`, `transit/export/`, `transit/backup/`, `transit/restore/` hoặc `transit/rewrap/` phục vụ nhu cầu khác và phải được xem xét **từng quyền**. Đặc biệt, quyền xuất khóa và quản lý khóa không thuộc policy xử lý hóa đơn thông thường.
+Calling `POST /v1/transit/encrypt/invoice-pii` typically requires `update`, even though the application does not modify key configuration. Conversely, paths such as `transit/keys/`, `transit/export/`, `transit/backup/`, `transit/restore/`, or `transit/rewrap/` serve other purposes and must be reviewed **permission by permission**. In particular, key export and key management permissions do not belong in a normal invoicing processing policy.
 
-Thiết kế một chiều có thể còn hẹp hơn: nếu dịch vụ chỉ mã hóa trước khi gửi dữ liệu sang một hệ thống khác, **không cấp `decrypt`**. Dữ liệu vẫn phải được bảo vệ ở phía ứng dụng và trên đường truyền; Transit không tự kiểm tra chủ sở hữu bản ghi hay quyền nghiệp vụ của người gọi API Java.
+A one-way design can be even narrower: if a service only encrypts data before sending it to another system, **do not grant `decrypt`**. Data must still be protected on the application side and in transit; Transit does not automatically verify record ownership or the business permissions of the Java API caller.
 
-## 7. PKI: chỉ cho phép cấp chứng chỉ qua role đã kiểm soát
+## 7. PKI: Allow Issuing Certificates Only Through Approved Roles
 
-Khi ứng dụng hoặc một job cần xin chứng chỉ mTLS, endpoint thích hợp có thể là `pki_int/issue/invoice-client`, trong đó `pki_int` là tên mount PKI và `invoice-client` là **PKI role** đã được quản trị viên cấu hình trước:
+When an application or job needs to request an mTLS certificate, the appropriate endpoint might be `pki_int/issue/invoice-client`, where `pki_int` is the PKI mount name and `invoice-client` is a **PKI role** pre-configured by an administrator:
 
 ```hcl
 # invoice-cert-job.hcl
@@ -190,13 +190,13 @@ path "pki_int/issue/invoice-client" {
 }
 ```
 
-Policy ACL chỉ cho phép gọi endpoint; **PKI role** tiếp tục giới hạn các thuộc tính được cấp như domain, SAN và TTL chứng chỉ. Hai lớp giới hạn này bổ sung cho nhau. Việc được issue chứng chỉ không có nghĩa là được quản lý `pki_int/roles/*`, sửa CA, ký tùy ý hoặc thu hồi chứng chỉ của workload khác.
+The ACL policy only permits calling the endpoint; the **PKI role** further constrains issued attributes such as domain, SANs, and certificate TTL. These two layers of restriction complement each other. Being allowed to issue certificates does not imply permission to manage `pki_int/roles/*`, modify the CA, sign arbitrarily, or revoke another workload's certificates.
 
-Nếu ứng dụng phải dùng cơ chế tự động cấp/gia hạn chứng chỉ, xem xét quy trình cấp lại, lưu giữ private key và thời hạn chứng chỉ. Không mặc định đánh đồng **TTL của chứng chỉ** với **TTL của Vault token** hoặc lease của secret động.
+If the application must use automatic certificate issuance/renewal, carefully review the re-issuance workflow, private key storage, and certificate lifetime. Do not blindly equate **certificate TTL** with **Vault token TTL** or dynamic secret leases.
 
-## 8. Policy tổng hợp cho workload Spring Vault
+## 8. Combined Policy for a Spring Vault Workload
 
-Giả sử `invoice-api` cần đọc một secret cấu hình, mã hóa và giải mã dữ liệu PII. Một policy độc lập, gắn với riêng workload này, có thể là:
+Suppose `invoice-api` needs to read a configuration secret, and encrypt and decrypt PII data. An independent policy attached solely to this workload might look like:
 
 ```hcl
 # invoice-api-runtime.hcl
@@ -214,12 +214,12 @@ path "transit/decrypt/invoice-pii" {
 }
 ```
 
-Nếu `invoice-api` không cần giải mã, loại bỏ ngay khối `transit/decrypt/...`. Quyền PKI của `invoice-cert-job` được giữ ở policy và danh tính riêng. Như vậy, việc chiếm quyền điều khiển một workload chỉ mở ra tập endpoint hẹp gắn với nghiệp vụ của workload đó.
+If `invoice-api` does not need decryption, remove the `transit/decrypt/...` block immediately. PKI permissions for `invoice-cert-job` are kept in a separate policy and identity. That way, compromising a single workload only exposes the narrow set of endpoints tied to that workload's business function.
 
-Một số auth method cấp token kèm policy mặc định tên `default`; policy này thường cho phép vài thao tác tự phục vụ như tra cứu/gia hạn token. Không mặc nhiên giả định mọi triển khai đều giữ policy mặc định: role hoặc cách cấp token có thể vô hiệu hóa nó. Nếu ứng dụng cần tự quản lý vòng đời token mà không có các quyền mặc định, hãy cấp **chính xác** endpoint tự phục vụ cần thiết, ví dụ:
+Some auth methods issue tokens with a default policy named `default`; this policy typically permits a few self-service operations such as looking up/renewing one's own token. Do not assume every deployment retains the `default` policy: roles or token issuance settings may disable it. If an application needs to manage its own token lifecycle without default permissions, grant **only the exact** self-service endpoints required, for example:
 
 ```hcl
-# Chỉ bổ sung khi cơ chế quản lý token của ứng dụng yêu cầu.
+# Add only when required by the application's token management mechanism.
 path "auth/token/lookup-self" {
   capabilities = ["read"]
 }
@@ -229,34 +229,34 @@ path "auth/token/renew-self" {
 }
 ```
 
-`renew-self` không biến một token không renewable thành renewable và không thể vượt giới hạn `max_ttl` hay các quy tắc của auth method. Ứng dụng cần sẵn sàng đăng nhập lại khi token hết hạn hoặc bị thu hồi. Với **dynamic secrets**, lease có TTL riêng và chỉ có thể gia hạn khi backend/lease cho phép; không dùng một quyền `auth/token/*` rộng để cố giải quyết mọi bài toán lease.
+`renew-self` does not turn a non-renewable token into a renewable one and cannot exceed `max_ttl` or the rules of the auth method. The application must be ready to re-authenticate when a token expires or is revoked. For **dynamic secrets**, leases have their own TTL and can only be renewed when permitted by the backend/lease; do not grant a broad `auth/token/*` permission to try to solve all lease issues.
 
-## 9. Gắn policy với danh tính workload, không nhúng token cố định vào code
+## 9. Bind Policies to Workload Identities, Never Hardcode Static Tokens
 
-**Với Kubernetes:** cấu hình Kubernetes auth role ràng buộc ServiceAccount, namespace (và audience khi cấu hình yêu cầu), sau đó gắn `invoice-api-runtime` làm token policy. Chỉ Pod có identity phù hợp mới đăng nhập được bằng role đó. **Với AppRole:** phát hành `role_id`/`secret_id` qua kênh bảo mật, giới hạn thời gian/số lần sử dụng khi phù hợp và gắn token policy cho đúng AppRole. Trong cả hai trường hợp, policy có tác dụng **sau khi** danh tính đã được xác thực; policy không tự xác thực Pod hoặc job.
+**With Kubernetes:** configure a Kubernetes auth role bound to a ServiceAccount, namespace (and audience when required by configuration), then attach `invoice-api-runtime` as a token policy. Only a Pod with the matching identity can log in using that role. **With AppRole:** distribute `role_id`/`secret_id` over a secure channel, restrict TTL/usage count where appropriate, and attach the token policy to the right AppRole. In both cases, policies take effect **after** the identity has been authenticated; a policy does not authenticate a Pod or job on its own.
 
-Các nguyên tắc triển khai:
+Deployment principles:
 
-1. Tạo danh tính và policy **riêng theo ứng dụng, môi trường, vai trò**. Ví dụ `invoice-api` production không nên tái sử dụng token của môi trường thử nghiệm.
-2. Dùng token có TTL hợp lý, giới hạn tối đa và cơ chế renew/re-login phù hợp. Không dùng root token làm thông tin xác thực của ứng dụng.
-3. Không lưu token, SecretID hay khóa bí mật vào Git, cấu hình plaintext đã commit hoặc log. Giữ secret ở phạm vi tiến trình cần dùng và bảo vệ kênh TLS.
-4. Phân biệt quyền **cấp phát token** (cấu hình auth role) với quyền **sử dụng token** (gọi KV/Transit/PKI). Workload thông thường không cần quyền tạo role hoặc sửa policy.
-5. Khi một service cần quyền lớn hơn cho một thao tác hiếm gặp, cân nhắc tách thành job/service chuyên trách có danh tính và vòng đời riêng.
+1. Create **separate identities and policies per application, environment, and role**. For example, `invoice-api` in production must not reuse a token from a staging/test environment.
+2. Use tokens with reasonable TTLs, maximum limits, and appropriate renew/re-login mechanisms. Never use a root token as application credentials.
+3. Never store tokens, SecretIDs, or secret keys in Git, committed plaintext configs, or logs. Keep secrets scoped to the process that needs them and protect the TLS channel.
+4. Separate **token-issuing** permissions (configuring auth roles) from **token-using** permissions (calling KV/Transit/PKI). Regular workloads do not need permissions to create roles or edit policies.
+5. When a service needs elevated permissions for a rare operation, consider splitting that out into a dedicated job/service with its own identity and lifecycle.
 
-Trong tổ chức có nhiều nhóm, có thể sử dụng **Vault Identity** và policy templating để tránh tạo policy thủ công cho từng entity. Ví dụ một policy chỉ đọc secret dưới nhánh đội được xác thực:
+In organizations with multiple teams, **Vault Identity** and policy templating can be used to avoid manually writing policies for every entity. For example, a policy that only reads secrets under the authenticated team's branch:
 
 ```hcl
-# Chỉ dùng khi metadata 'team' được quản trị tin cậy.
+# Use only when 'team' metadata is managed by a trusted administrator.
 path "secret/data/teams/{{identity.entity.metadata.team}}/*" {
   capabilities = ["read"]
 }
 ```
 
-Giá trị `team` cần được hệ thống quản lý danh tính gán và bảo vệ; không nên lấy trực tiếp từ tham số người dùng tự khai báo. Với triển khai nhỏ, policy đường dẫn tĩnh dễ kiểm tra và thường là lựa chọn khởi đầu an toàn hơn.
+The `team` value must be assigned and protected by the identity management system; it should never come directly from user-supplied parameters. For smaller deployments, static-path policies are easier to inspect and are usually the safer starting choice.
 
-## 10. Liên hệ với `VaultTemplate` trong Java
+## 10. Connecting to `VaultTemplate` in Java
 
-Ví dụ Spring Vault sau sử dụng API KV v2. Giả định ứng dụng đã cấu hình `VaultTemplate` cùng `ClientAuthentication`/cơ chế quản lý session phù hợp với workload.
+The following Spring Vault example uses the KV v2 API. It assumes the application has configured `VaultTemplate` along with `ClientAuthentication`/session management appropriate for the workload.
 
 ```java
 import java.util.Map;
@@ -279,103 +279,103 @@ public class InvoiceSecretService {
     public Map<String, Object> loadRuntimeConfig() {
         VaultResponse response = kv.get("invoice-api/runtime");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không tìm thấy cấu hình invoice-api/runtime");
+            throw new IllegalStateException("Configuration invoice-api/runtime not found");
         }
         return response.getData();
     }
 }
 ```
 
-Ở đây, tên `invoice-api/runtime` là đường dẫn **tương đối trong mount**. `VaultKeyValueOperations` biết backend `KV_2` nên gửi yêu cầu đến `secret/data/invoice-api/runtime`. Nó không tự nâng quyền: nếu token không được `read` đường dẫn đó, Vault vẫn từ chối.
+Here, `invoice-api/runtime` is the path **relative to the mount**. `VaultKeyValueOperations` knows the backend is `KV_2`, so it sends the request to `secret/data/invoice-api/runtime`. It does not escalate privileges on its own: if the token is not allowed to `read` that path, Vault will still reject it.
 
-Trong code thực tế, không ghi `response.getData()` ra log, không trả nguyên cấu hình bí mật qua REST response và không mặc định biến mọi lỗi Vault thành “secret không tồn tại”. Với secret quan trọng, dùng kiểu dữ liệu có schema rõ ràng và kiểm tra các field bắt buộc trước khi sử dụng.
+In real code, do not log `response.getData()`, do not return raw secret configuration in a REST response, and do not blindly turn every Vault error into "secret not found". For critical secrets, map to typed schemas and validate required fields before use.
 
-### Quyền lỗi không nhất thiết là lỗi dữ liệu
+### Permission Errors Are Not Necessarily Data Errors
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to check | How to resolve |
 | --- | --- | --- |
-| `403 permission denied` | Token thiếu capability; policy nhắm nhầm `secret/...` thay vì `secret/data/...`; role cấp nhầm policy | Đối chiếu request API thực tế, token workload và policy hiệu lực |
-| `404` hoặc kết quả đọc rỗng | Sai mount/path; secret hoặc version không tồn tại; version đã bị xóa | Kiểm tra mount và đường dẫn, không mở rộng policy theo phỏng đoán |
-| Thành công khi dùng root token nhưng thất bại ở ứng dụng | Môi trường thử nghiệm dùng identity có quyền rộng hơn workload thực | Kiểm thử bằng chính cơ chế đăng nhập và token của workload |
-| Đọc secret được nhưng `list` thất bại | `read` trên `data/` không bao gồm `list` trên `metadata/` | Chỉ thêm quyền `list` nếu có nghiệp vụ cần liệt kê |
-| Lệnh Transit thất bại dù key tồn tại | Thiếu `update` đúng `transit/encrypt/<key>` hoặc `decrypt/<key>` | Kiểm tra operation cụ thể thay vì cấp `transit/*` |
-| Dịch vụ ngừng gọi Vault sau một thời gian | Token hết TTL/hết max TTL, lease hết hạn hoặc xác thực lại lỗi | Kiểm tra session management, TTL, renewal và đường đăng nhập lại |
+| `403 permission denied` | Token lacks capability; policy targets `secret/...` instead of `secret/data/...`; role assigns wrong policy | Cross-check the actual API request, workload token, and effective policies |
+| `404` or empty read result | Wrong mount/path; secret or version does not exist; version has been deleted | Check mount and path; do not broaden policies by guesswork |
+| Works with root token but fails in application | Test environment uses an identity with broader permissions than the actual workload | Test using the workload's exact login mechanism and token |
+| Reading a secret works, but `list` fails | `read` on `data/` does not include `list` on `metadata/` | Add `list` only if there is a business requirement to list keys |
+| Transit command fails even though the key exists | Missing `update` on the exact `transit/encrypt/<key>` or `decrypt/<key>` path | Check the specific operation instead of granting `transit/*` |
+| Service stops calling Vault after a while | Token reached TTL/max TTL, lease expired, or re-authentication failed | Check session management, TTL, renewal, and re-login path |
 
-## 11. Kiểm thử policy theo hành vi được phép và bị cấm
+## 11. Testing Policies for Allowed and Denied Behavior
 
-Người quản trị có thể nạp policy sau khi review:
+An administrator can load the policy after review:
 
 ```bash
-# Thao tác quản trị: dùng danh tính có quyền quản lý policy.
+# Administrative operation: use an identity with policy management permissions.
 vault policy write invoice-api-runtime invoice-api-runtime.hcl
 
-# Xem nội dung đã lưu để phát hiện sai mount/path.
+# Inspect stored content to catch mount/path mistakes.
 vault policy read invoice-api-runtime
 ```
 
-Sau khi gắn policy vào auth role, hãy đăng nhập bằng **danh tính kiểm thử tương đương workload** rồi kiểm tra token và từng đường dẫn. `VAULT_TOKEN` bên dưới là token kiểm thử tạm thời; không đưa giá trị thật vào repository hoặc log CI:
+After attaching the policy to an auth role, log in using a **test identity equivalent to the workload** and check both the token and each path. `VAULT_TOKEN` below is a temporary test token; never put real values into repositories or CI logs:
 
 ```bash
 export VAULT_TOKEN="REPLACE_WITH_TEST_WORKLOAD_TOKEN"
 
-# Mong đợi: read
+# Expected: read
 vault token capabilities secret/data/invoice-api/runtime
 
-# Mong đợi: update
+# Expected: update
 vault token capabilities transit/encrypt/invoice-pii
 
-# Mong đợi: deny khi không được liệt kê thư mục.
+# Expected: deny when folder listing is not permitted.
 vault token capabilities secret/metadata/invoice-api
 
-# Mong đợi: deny khi cố thay đổi secret.
+# Expected: deny when attempting to modify/delete the secret.
 vault token capabilities secret/delete/invoice-api/runtime
 
-# Mong đợi: deny đối với secret của workload khác.
+# Expected: deny for another workload's secret.
 vault token capabilities secret/data/payroll/runtime
 ```
 
-`vault token capabilities` giúp kiểm tra capability hiệu lực, nhưng bài kiểm thử tốt còn **gọi request thật**. Có thể dùng `vault kv get -mount=secret invoice-api/runtime` để xác minh đường đọc được cấp, `vault kv list -mount=secret invoice-api` để xác minh quyền liệt kê bị từ chối, và thử thao tác ghi **trên dữ liệu kiểm thử riêng**. Môi trường thử nghiệm phải chuẩn bị mount/secret/key và role tương ứng; một request thất bại do tài nguyên không tồn tại không chứng minh policy đã chặn đúng.
+`vault token capabilities` checks effective capabilities, but a solid test suite also **makes real requests**. You can use `vault kv get -mount=secret invoice-api/runtime` to verify allowed reads, `vault kv list -mount=secret invoice-api` to verify listing is denied, and test write operations **on dedicated test data**. The test environment must prepare the corresponding mounts/secrets/keys and roles; a request failing because a resource does not exist does not prove the policy blocked it properly.
 
-Gợi ý bộ kiểm thử tích hợp cho Java:
+Suggested integration test matrix for Java:
 
-| Kịch bản | Kỳ vọng | Điều cần khẳng định |
+| Scenario | Expected | What to assert |
 | --- | --- | --- |
-| Token `invoice-api` đọc `invoice-api/runtime` | Thành công | Spring Vault truy cập KV v2 bằng token được cấp đúng policy |
-| Token `invoice-api` đọc `payroll/runtime` | Bị từ chối | Không vượt ranh giới giữa workload |
-| Token `invoice-api` ghi/xóa `invoice-api/runtime` | Bị từ chối | Không có quyền cập nhật hoặc xóa do vô tình cấp rộng |
-| Token `invoice-api` mã hóa bằng `invoice-pii` | Thành công | Có đúng `update` trên endpoint Transit cần dùng |
-| Token `invoice-api` quản lý/xuất key Transit | Bị từ chối | Quyền dùng phép toán không kéo theo quyền quản trị khóa |
-| Token của `invoice-cert-job` xin chứng chỉ theo role đã duyệt | Thành công | Policy ACL và ràng buộc PKI role cùng có hiệu lực |
-| Token hết hạn/bị thu hồi | Ứng dụng xử lý xác thực lại hoặc báo lỗi có kiểm soát | Không log token, không lặp retry vô hạn, không âm thầm bỏ qua lỗi |
+| `invoice-api` token reads `invoice-api/runtime` | Succeeds | Spring Vault accesses KV v2 using a token issued with the right policy |
+| `invoice-api` token reads `payroll/runtime` | Denied | Does not cross workload boundaries |
+| `invoice-api` token writes/deletes `invoice-api/runtime` | Denied | No unintended update or delete permissions from overly broad grants |
+| `invoice-api` token encrypts using `invoice-pii` | Succeeds | Has exact `update` capability on the required Transit endpoint |
+| `invoice-api` token manages/exports Transit key | Denied | Permission to use crypto operations does not grant key administration |
+| `invoice-cert-job` token requests a certificate via approved role | Succeeds | ACL policy and PKI role constraints both take effect |
+| Token expired/revoked | Application handles re-authentication or fails in a controlled manner | Does not log the token, does not retry infinitely, does not silently ignore errors |
 
-Nếu dùng Vault chạy trong môi trường tích hợp, hãy tạo dữ liệu thử và các policy/role độc lập, dùng token ngắn hạn và thu hồi sau khi kiểm thử. Đừng chạy bài kiểm tra có thao tác ghi/xóa trên secret production.
+If running Vault in an integration environment, create isolated test data, policies, and roles, use short-lived tokens, and revoke them after testing. Never run tests performing write/delete operations against production secrets.
 
-## 12. Theo dõi và vận hành quyền truy cập
+## 12. Monitoring and Operating Access Permissions
 
-Policy cần được quản lý như mã nguồn cấu hình có review, lịch sử thay đổi và kiểm thử. Khi một service gặp `403`, thay vì mở rộng `path "*"`, hãy xác định chính xác: token nào đang gọi, auth role nào cấp token, API path nào bị từ chối và operation nào cần thiết.
+Policies should be managed like configuration source code with reviews, change history, and tests. When a service hits `403`, instead of opening up `path "*"`, pinpoint: which token is calling, which auth role issued it, which API path was denied, and which operation is required.
 
-- **Audit:** bật audit device phù hợp tại Vault để truy vết hoạt động. Log/audit event cần được bảo vệ, giới hạn truy cập và có thời hạn lưu giữ; tránh tự log request body chứa secret ở ứng dụng.
-- **Chỉ số vận hành:** theo dõi lỗi xác thực/ủy quyền, độ trễ gọi Vault, lỗi renew/re-login, token/lease gần hết hạn và số lần bị từ chối bất thường theo workload.
-- **Thay đổi policy:** review chênh lệch HCL, kiểm tra ảnh hưởng trên các token đang sử dụng, thử nghiệm trong môi trường tương đương trước khi triển khai. Sửa policy có thể thay đổi quyền hiệu lực của workload đang chạy.
-- **Giảm phạm vi sự cố:** tách token và policy giữa các service/môi trường; có kế hoạch thu hồi danh tính/token và xoay vòng secret khi có nghi ngờ lộ lọt.
-- **Rà soát định kỳ:** loại bỏ endpoint không còn được gọi, đặc biệt `list`, `delete`, `destroy`, quyền cấp token, `sudo` và quyền quản lý khóa PKI/Transit.
+- **Audit:** enable an appropriate audit device on Vault to trace activity. Logs/audit events must be protected, access-controlled, and retained appropriately; avoid logging request bodies containing secrets inside the application.
+- **Operational metrics:** monitor authentication/authorization errors, Vault call latency, renew/re-login failures, tokens/leases nearing expiration, and unusual denial counts per workload.
+- **Policy changes:** review HCL diffs, check the impact on active tokens, and test in an equivalent environment before rollout. Editing a policy can immediately change the effective permissions of running workloads.
+- **Blast-radius reduction:** isolate tokens and policies across services/environments; have a plan to revoke identities/tokens and rotate secrets if leakage is suspected.
+- **Periodic reviews:** remove endpoints no longer called, especially `list`, `delete`, `destroy`, token-issuing permissions, `sudo`, and PKI/Transit key management permissions.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-1. **Gắn policy admin cho mọi service để hết `403`:** che mất sai cấu hình, tạo diện tấn công lớn.
-2. **Dùng sai đường dẫn KV v2:** cấp `secret/foo` trong khi code thực gọi `secret/data/foo`.
-3. **Coi `list` là quyền đọc vô hại:** tên secret vẫn tiết lộ thông tin.
-4. **Dùng chung một auth role cho API, batch job và CI:** rất khó xác định workload nào thực sự cần quyền nào.
-5. **Cấp `transit/keys/*` cho service chỉ mã hóa:** nhầm quyền sử dụng với quyền quản lý khóa.
-6. **Kiểm thử bằng root token:** kết quả không phản ánh hành vi của ứng dụng triển khai.
-7. **Đồng nhất token TTL, dynamic-secret lease và TTL chứng chỉ PKI:** dẫn đến cách gia hạn/khôi phục sai.
+1. **Attaching an admin policy to every service to silence `403`:** hides misconfigurations and creates a large attack surface.
+2. **Using the wrong KV v2 path:** granting `secret/foo` while the code actually calls `secret/data/foo`.
+3. **Treating `list` as a harmless read permission:** secret names still leak sensitive context.
+4. **Sharing one auth role across APIs, batch jobs, and CI:** makes it very hard to know which workload genuinely needs which permissions.
+5. **Granting `transit/keys/*` to a service that only encrypts:** confuses operational usage with key management.
+6. **Testing with a root token:** results do not reflect the behavior of the deployed application.
+7. **Equating token TTL, dynamic-secret leases, and PKI certificate TTL:** leads to wrong renewal/recovery logic.
 
-## 13. Bài thực hành tự kiểm tra
+## 13. Self-Check Practice Exercises
 
-**Bài 1 – Chỉ đọc một KV v2 secret.** Service `report-api` được phép đọc `secret/data/report-api/runtime`, nhưng không được liệt kê key hay thay nội dung. Hãy viết policy và xác định hai request kiểm tra âm tính.
+**Exercise 1 – Read-only access to a single KV v2 secret.** The `report-api` service is allowed to read `secret/data/report-api/runtime`, but must not list keys or modify contents. Write the policy and identify two negative test requests.
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
 ```hcl
 path "secret/data/report-api/runtime" {
@@ -383,30 +383,30 @@ path "secret/data/report-api/runtime" {
 }
 ```
 
-Kiểm tra âm tính: `LIST secret/metadata/report-api` và `POST secret/data/report-api/runtime` phải bị từ chối khi dùng token `report-api`.
+Negative tests: `LIST secret/metadata/report-api` and `POST secret/data/report-api/runtime` must be denied when using the `report-api` token.
 
 </details>
 
-**Bài 2 – Tách quyền Transit.** Một service chỉ gửi dữ liệu đi mã hóa bằng key `order-pii` và không bao giờ giải mã. Có nên cấp `transit/decrypt/order-pii` hoặc `transit/keys/order-pii`?
+**Exercise 2 – Separating Transit permissions.** A service only sends data to be encrypted using the `order-pii` key and never decrypts. Should `transit/decrypt/order-pii` or `transit/keys/order-pii` be granted?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Chỉ cấp `update` trên `transit/encrypt/order-pii`. Quyền decrypt và quản lý key là các khả năng độc lập, cần có yêu cầu nghiệp vụ riêng.
+No. Grant only `update` on `transit/encrypt/order-pii`. Decryption and key management are independent capabilities requiring separate business justification.
 
 </details>
 
-**Bài 3 – Chẩn đoán `403` với Spring Vault.** `vaultTemplate.opsForKeyValue("secret", KV_2).get("invoice-api/runtime")` thất bại, nhưng policy hiện có là `path "secret/invoice-api/*"`. Cần kiểm tra gì đầu tiên?
+**Exercise 3 – Diagnosing `403` with Spring Vault.** `vaultTemplate.opsForKeyValue("secret", KV_2).get("invoice-api/runtime")` fails, yet the current policy has `path "secret/invoice-api/*"`. What should be checked first?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Xác minh token workload và capability `read` trên **`secret/data/invoice-api/runtime`**. Với KV v2, đường dẫn từ SDK/CLI được ánh xạ thành API path có đoạn `data/`; policy ban đầu không nhắm đúng endpoint.
+Verify the workload token and the `read` capability on **`secret/data/invoice-api/runtime`**. With KV v2, the path passed to the SDK/CLI maps to an API path containing the `data/` segment; the original policy does not target the right endpoint.
 
 </details>
 
-## 14. Checklist khi duyệt một policy
+## 14. Policy Review Checklist
 
-Trước khi gắn policy vào workload thực tế, hãy tự trả lời: *Tên workload và môi trường có rõ ràng không? Mỗi `path` có gắn với request thật không? Mỗi capability có lý do nghiệp vụ không? Các endpoint quản trị và quyền liệt kê có bị loại bỏ khi không cần không? KV v2 đã dùng đúng `data/`/`metadata/` chưa? Token/lease được xử lý đúng vòng đời chưa? Đã thử cả trường hợp được phép và bị từ chối bằng chính identity của workload chưa? Có audit và cơ chế rà soát sau triển khai không?*
+Before attaching a policy to a real workload, ask yourself: *Are the workload name and environment clear? Is every `path` tied to a real request? Does every capability have a business reason? Are administrative endpoints and listing permissions removed when unnecessary? Does KV v2 use `data/`/`metadata/` properly? Are token/lease lifecycles handled correctly? Have both allowed and denied cases been tested with the workload's own identity? Are auditing and post-deployment reviews in place?*
 
-Một policy tốt đủ hẹp để giới hạn thiệt hại khi một Java workload bị xâm nhập, đồng thời đủ rõ để đội phát triển hiểu vì sao một lệnh `VaultTemplate` được phép hoặc bị từ chối. Đó là cách áp dụng thực tế nguyên tắc **cấp quyền theo nhu cầu** khi tích hợp Spring Vault với HashiCorp Vault.
+A good policy is narrow enough to limit damage if a Java workload is compromised, yet clear enough for the development team to understand why a `VaultTemplate` call is allowed or denied. That is the practical way to apply the **principle of least privilege** when integrating Spring Vault with HashiCorp Vault.

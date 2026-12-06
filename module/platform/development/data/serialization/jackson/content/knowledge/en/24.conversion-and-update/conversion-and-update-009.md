@@ -1,20 +1,20 @@
-# Phân biệt cập nhật đối tượng và giao thức JSON Patch hoặc Merge Patch
+# Distinguishing Object Updates from JSON Patch or Merge Patch Protocols
 
-Khi API nhận một payload chỉ chứa một phần dữ liệu, ứng dụng cần quyết định cách áp dụng phần dữ liệu đó lên trạng thái hiện có. Jackson có thể đọc JSON vào một object đã tồn tại, nhưng thao tác này chỉ là cơ chế data binding. Nó không tự định nghĩa một giao thức cập nhật chuẩn, không mô tả đầy đủ thao tác thêm/xóa/thay thế và không tự giải quyết mọi quy tắc về null, mảng hoặc tính nguyên tử.
+When an API receives a payload containing only partial data, the application needs to decide how to apply that partial data onto the existing state. Jackson can read JSON into an existing object, but this operation is purely a data-binding mechanism. It does not define a standard update protocol, does not fully express add/remove/replace operations, and does not automatically resolve all rules for null, arrays, or atomicity.
 
-JSON Patch và JSON Merge Patch là hai định dạng patch được chuẩn hóa bằng RFC. Chúng mô tả rõ cách thay đổi một JSON document. Jackson có thể làm việc với chúng thông qua `JsonNode` và thư viện hỗ trợ, sau đó ánh xạ kết quả về DTO.
+JSON Patch and JSON Merge Patch are two patch formats standardized by RFCs. They explicitly describe how to modify a JSON document. Jackson can work with them via `JsonNode` and supporting libraries, and then map the result back to a DTO.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-- **Cập nhật object bằng Jackson:** áp dụng các property JSON lên một Java object hiện có.
-- **JSON Patch (RFC 6902):** mô tả một chuỗi thao tác cụ thể như add, remove, replace, move, copy và test.
-- **JSON Merge Patch (RFC 7396):** mô tả một phần object cần hợp nhất; null có nghĩa xóa property và array được thay thế toàn bộ.
+- **Jackson object updates:** applying JSON properties onto an existing Java object.
+- **JSON Patch (RFC 6902):** describing a sequence of specific operations such as add, remove, replace, move, copy, and test.
+- **JSON Merge Patch (RFC 7396):** describing a partial object to merge; null means deleting a property and arrays are replaced wholesale.
 
-## 1. Cập nhật object hiện có bằng Jackson
+## 1. Updating an existing object with Jackson
 
-Jackson Databind có thể đọc JSON vào một instance đã tồn tại bằng `ObjectReader.readerForUpdating(...)`.
+Jackson Databind can read JSON into an existing instance using `ObjectReader.readerForUpdating(...)`.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -33,7 +33,7 @@ String updateJson = """
 mapper.readerForUpdating(user).readValue(updateJson);
 ~~~
 
-Sau khi cập nhật, object giữ trạng thái:
+After updating, the object retains the state:
 
 ~~~text
 name   = "Bình"
@@ -41,27 +41,27 @@ email  = "an@example.com"
 active = true
 ~~~
 
-Property không xuất hiện trong JSON thường không được gán lại, nên giá trị hiện có vẫn còn. Property có mặt sẽ được Jackson xử lý theo deserializer, setter/field và các cấu hình liên quan.
+Properties absent from JSON are usually not reassigned, so existing values remain. Present properties are processed by Jackson according to deserializers, setters/fields, and related configuration.
 
-Đây là cách thuận tiện cho một số trường hợp cập nhật DTO hoặc bean. Tuy nhiên, nó không phải JSON Patch hay Merge Patch. Payload chỉ là JSON object thông thường; nó không thể biểu diễn tường minh thao tác move, copy, test hoặc xóa một property theo chuẩn patch.
+This is a convenient approach for certain DTO or bean update cases. However, it is neither JSON Patch nor Merge Patch. The payload is simply a regular JSON object; it cannot explicitly represent move, copy, test, or deleting a property under patch standards.
 
-### 1.1. ObjectReader và updateValue
+### 1.1. ObjectReader and updateValue
 
-Có hai API thường gặp:
+Two APIs are commonly seen:
 
 ~~~java
 mapper.readerForUpdating(existing).readValue(json);
 ~~~
 
-và:
+and:
 
 ~~~java
 mapper.updateValue(existing, overrides);
 ~~~
 
-`readerForUpdating` đọc JSON text vào instance đích. `updateValue` áp dụng dữ liệu từ một object khác lên instance đích thông qua cơ chế databind. Cả hai đều dựa vào quy tắc cập nhật của Jackson và kiểu dữ liệu cụ thể.
+`readerForUpdating` reads JSON text into the target instance. `updateValue` applies data from another object onto the target instance via databind machinery. Both depend on Jackson's update rules and specific data types.
 
-Ví dụ `updateValue` với Map:
+Example `updateValue` with a Map:
 
 ~~~java
 Map<String, Object> changes = Map.of("name", "Bình");
@@ -69,32 +69,32 @@ Map<String, Object> changes = Map.of("name", "Bình");
 User updated = mapper.updateValue(user, changes);
 ~~~
 
-Các API này không cung cấp ngữ nghĩa patch độc lập với model. Hành vi cập nhật nested POJO, Map và Collection còn phụ thuộc cấu hình merge của property.
+These APIs do not provide model-independent patch semantics. Update behavior for nested POJOs, Maps, and Collections still depends on property merge configuration.
 
-### 1.2. Jackson update không phải giao thức HTTP PATCH
+### 1.2. Jackson update is not an HTTP PATCH protocol
 
-HTTP PATCH chỉ định phương thức HTTP dùng để áp dụng một tập thay đổi lên resource. Bản thân HTTP không bắt buộc body phải là JSON Patch hay JSON Merge Patch; media type và hợp đồng API xác định định dạng patch.
+HTTP PATCH specifies the HTTP method used to apply a set of changes to a resource. HTTP itself does not mandate that the body be JSON Patch or JSON Merge Patch; the media type and API contract determine the patch format.
 
-Ví dụ:
+Example:
 
 ~~~http
 PATCH /users/42
 Content-Type: application/merge-patch+json
 ~~~
 
-Body có thể là Merge Patch. Nếu dùng JSON Patch, Content-Type thường là:
+The body can be a Merge Patch. If using JSON Patch, the Content-Type is usually:
 
 ~~~http
 Content-Type: application/json-patch+json
 ~~~
 
-Một API cũng có thể nhận một DTO update riêng dưới dạng JSON thông thường. Khi đó, đó là hợp đồng update do ứng dụng định nghĩa, không tự động trở thành RFC 6902 hoặc RFC 7396.
+An API can also accept a dedicated update DTO as plain JSON. In that case, it is an application-defined update contract, not automatically RFC 6902 or RFC 7396.
 
-## 2. @JsonMerge điều khiển việc hợp nhất property
+## 2. @JsonMerge controls property merging
 
-Mặc định, khi cập nhật object, một property lồng nhau có thể được thay thế theo cách deserialize thông thường. Annotation `@JsonMerge` cho phép yêu cầu Jackson hợp nhất nội dung mới vào giá trị hiện có đối với property được đánh dấu.
+By default, when updating an object, a nested property may be replaced via standard deserialization. The `@JsonMerge` annotation tells Jackson to merge new content into the existing value for the annotated property.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonMerge;
@@ -105,11 +105,11 @@ public class User {
     @JsonMerge
     private Address address;
 
-    // Getter/setter
+    // Getters/setters
 }
 ~~~
 
-Giả sử object hiện tại có:
+Suppose the current object has:
 
 ~~~json
 {
@@ -121,7 +121,7 @@ Giả sử object hiện tại có:
 }
 ~~~
 
-Payload update:
+Update payload:
 
 ~~~json
 {
@@ -131,17 +131,17 @@ Payload update:
 }
 ~~~
 
-Khi property `address` được cấu hình merge, Jackson có thể cập nhật city trong Address hiện có và giữ street. Nếu không có merge behavior phù hợp, property nested có thể được tạo/thay thế theo deserializer thay vì cập nhật sâu như mong đợi.
+When the `address` property is configured for merge, Jackson can update city inside the existing Address and keep street. Without suitable merge behavior, the nested property may be instantiated/replaced by the deserializer instead of updating deeply as expected.
 
-`@JsonMerge` là quy tắc data binding ở cấp property. Nó không biến JSON body thành một giao thức patch chuẩn và không bổ sung các thao tác như move/copy/test.
+`@JsonMerge` is a property-level data binding rule. It does not turn a JSON body into a standard patch protocol and does not add operations like move/copy/test.
 
-### 2.1. Merge Map và Collection không giống merge object
+### 2.1. Merging Maps and Collections differs from merging objects
 
-Với Map, merge thường cập nhật hoặc thêm các entry theo key; entry cũ không xuất hiện trong payload vẫn được giữ.
+For Maps, merging usually updates or adds entries by key; old entries absent from the payload are preserved.
 
-Với Collection như List, merge behavior thường nối thêm các phần tử đầu vào vào collection hiện tại. Nó không hiểu rằng phần tử thứ hai trong JSON là lệnh thay thế phần tử index 1. Cách xử lý cụ thể còn phụ thuộc loại collection và deserializer.
+For Collections like List, merge behavior usually appends incoming elements to the existing collection. It does not understand that the second element in JSON is an instruction to replace the element at index 1. Exact handling also depends on the collection type and deserializer.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 public class Preferences {
@@ -151,25 +151,25 @@ public class Preferences {
     @JsonMerge
     private List<String> tags;
 
-    // Getter/setter
+    // Getters/setters
 }
 ~~~
 
-Nếu cần thay toàn bộ List, dùng semantics thay thế phù hợp hoặc gán collection mới. Nếu cần thay đổi chính xác một phần tử theo index, JSON Patch có thao tác `replace` với path đến index đó.
+If the entire List needs to be replaced, use replacement semantics or assign a new collection. If an exact element at an index must be modified, JSON Patch provides the `replace` operation with a path to that index.
 
-## 3. Ba khái niệm null, thiếu property và xóa property
+## 3. Three concepts: null, missing property, and deleting a property
 
-Đây là khác biệt quan trọng nhất giữa cập nhật object thông thường và Merge Patch.
+This is the most important difference between regular object updates and Merge Patch.
 
-Giả sử object có property `nickname`.
+Suppose an object has a `nickname` property.
 
-| Payload | Cập nhật object thông thường | JSON Merge Patch |
+| Payload | Regular object update | JSON Merge Patch |
 |---|---|---|
-| Không có key `nickname` | Thường giữ giá trị hiện tại | Giữ giá trị hiện tại |
-| `"nickname": null` | Thường gán null, tùy null policy | Xóa property `nickname` |
-| `"nickname": "An"` | Gán chuỗi "An" | Gán chuỗi "An" |
+| No `nickname` key | Usually keeps current value | Keeps current value |
+| `"nickname": null` | Usually assigns null, depending on null policy | Deletes the `nickname` property |
+| `"nickname": "An"` | Assigns string "An" | Assigns string "An" |
 
-Trong Jackson, null đầu vào có thể được điều khiển bằng `@JsonSetter(nulls = ...)` hoặc cấu hình null handling. Ví dụ:
+In Jackson, incoming null can be controlled via `@JsonSetter(nulls = ...)` or null-handling config. Example:
 
 ~~~java
 @JsonSetter(nulls = Nulls.SKIP)
@@ -178,21 +178,21 @@ public void setNickname(String nickname) {
 }
 ~~~
 
-Với `Nulls.SKIP`, Jackson bỏ qua thao tác gán khi property xuất hiện với giá trị null. Đây là lựa chọn cho update bean nếu muốn null có nghĩa "không thay đổi". Nó vẫn không tương đương với Merge Patch, nơi null trong object patch có nghĩa xóa member.
+With `Nulls.SKIP`, Jackson skips assignment when the property appears with value null. This is an option for bean updates when null should mean "do not change". It is still not equivalent to Merge Patch, where null in a patch object means deleting the member.
 
-Một Java field kiểu String chỉ có thể lưu null hoặc một chuỗi; nó không tự ghi nhớ property đã bị bỏ qua hay đã được gửi với null. Nếu cần phân biệt ba trạng thái trong một DTO update tùy biến, cần một wrapper/presence model hoặc xử lý JSON tree trước khi bind.
+A Java field of type String can only hold null or a string; it does not remember whether the property was omitted or explicitly sent as null. If you need to distinguish three states in a custom update DTO, use a wrapper/presence model or inspect the JSON tree before binding.
 
-## 4. JSON Patch (RFC 6902) là gì?
+## 4. What is JSON Patch (RFC 6902)?
 
-JSON Patch biểu diễn thay đổi dưới dạng một JSON array gồm các operation có thứ tự. Mỗi operation chỉ rõ thao tác và vị trí trong JSON document.
+JSON Patch represents changes as a JSON array of ordered operations. Each operation specifies an action and a location in the JSON document.
 
-Media type chuẩn:
+Standard media type:
 
 ~~~text
 application/json-patch+json
 ~~~
 
-Ví dụ resource ban đầu:
+Example initial resource:
 
 ~~~json
 {
@@ -212,7 +212,7 @@ Patch:
 ]
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 {
@@ -221,22 +221,22 @@ Kết quả:
 }
 ~~~
 
-Mỗi operation được áp dụng tuần tự lên kết quả của operation trước đó. `path` sử dụng JSON Pointer để xác định vị trí trong document.
+Each operation is applied sequentially to the result of the previous operation. `path` uses JSON Pointer to locate positions in the document.
 
-### 4.1. Sáu operation của JSON Patch
+### 4.1. Six operations of JSON Patch
 
-| Operation | Tác dụng | Field thường dùng |
+| Operation | Effect | Common fields |
 |---|---|---|
-| `add` | Thêm member hoặc chèn phần tử array | `op`, `path`, `value` |
-| `remove` | Xóa member hoặc phần tử array | `op`, `path` |
-| `replace` | Thay giá trị tại path đã tồn tại | `op`, `path`, `value` |
-| `move` | Di chuyển giá trị từ path nguồn sang path đích | `op`, `from`, `path` |
-| `copy` | Sao chép giá trị từ path nguồn sang path đích | `op`, `from`, `path` |
-| `test` | Kiểm tra giá trị tại path có bằng giá trị kỳ vọng không | `op`, `path`, `value` |
+| `add` | Add member or insert array element | `op`, `path`, `value` |
+| `remove` | Delete member or array element | `op`, `path` |
+| `replace` | Replace value at an existing path | `op`, `path`, `value` |
+| `move` | Move value from source path to target path | `op`, `from`, `path` |
+| `copy` | Copy value from source path to target path | `op`, `from`, `path` |
+| `test` | Verify value at path equals expected value | `op`, `path`, `value` |
 
 ### 4.2. add
 
-Thêm property vào object:
+Adds a property to an object:
 
 ~~~json
 [
@@ -248,11 +248,11 @@ Thêm property vào object:
 ]
 ~~~
 
-Với object, nếu member đã tồn tại, `add` thay giá trị member đó. Với array, `add` chèn phần tử tại index chỉ định và dịch các phần tử sau sang phải. Dùng `-` ở cuối path để thêm vào cuối array.
+For an object, if the member already exists, `add` replaces that member's value. For an array, `add` inserts the element at the specified index and shifts subsequent elements to the right. Use `-` at the end of the path to append to the end of an array.
 
 ### 4.3. remove
 
-Xóa một member:
+Deletes a member:
 
 ~~~json
 [
@@ -263,11 +263,11 @@ Xóa một member:
 ]
 ~~~
 
-Path phải trỏ đến một giá trị tồn tại. Với array, xóa phần tử tại index và dịch các phần tử sau sang trái.
+The path must point to an existing value. For an array, deletes the element at the index and shifts subsequent elements to the left.
 
 ### 4.4. replace
 
-Thay giá trị đã tồn tại:
+Replaces an existing value:
 
 ~~~json
 [
@@ -279,11 +279,11 @@ Thay giá trị đã tồn tại:
 ]
 ~~~
 
-Khác với add, replace yêu cầu path đích đã tồn tại. Điều này giúp phát hiện trường hợp client định sửa một property nhưng resource không có property đó.
+Unlike add, replace requires the target path to already exist. This helps detect cases where a client attempts to modify a property that the resource does not have.
 
 ### 4.5. move
 
-Di chuyển giá trị từ vị trí nguồn sang vị trí đích:
+Moves a value from a source location to a target location:
 
 ~~~json
 [
@@ -295,11 +295,11 @@ Di chuyển giá trị từ vị trí nguồn sang vị trí đích:
 ]
 ~~~
 
-Về ý nghĩa, move tương đương xóa tại `from` rồi thêm vào `path`. Path nguồn phải tồn tại. Theo RFC, không được di chuyển một giá trị vào bên trong chính descendant của nó.
+Semantically, move is equivalent to removing at `from` and adding at `path`. The source path must exist. Per the RFC, a value must not be moved into one of its own descendants.
 
 ### 4.6. copy
 
-Sao chép giá trị từ vị trí nguồn:
+Copies a value from a source location:
 
 ~~~json
 [
@@ -311,11 +311,11 @@ Sao chép giá trị từ vị trí nguồn:
 ]
 ~~~
 
-Giá trị tại `from` được sao chép sang `path`; nguồn vẫn còn nguyên.
+The value at `from` is copied to `path`; the source remains intact.
 
 ### 4.7. test
 
-Kiểm tra điều kiện trước khi tiếp tục:
+Checks a precondition before proceeding:
 
 ~~~json
 [
@@ -332,38 +332,38 @@ Kiểm tra điều kiện trước khi tiếp tục:
 ]
 ~~~
 
-Nếu test thất bại, patch không được xem là áp dụng thành công. Operation test hữu ích để kiểm tra một trạng thái kỳ vọng, nhưng không thay thế cơ chế kiểm soát concurrency ở tầng HTTP/database.
+If test fails, the patch is not considered successfully applied. The test operation is useful for checking an expected state, but it does not replace HTTP/database concurrency control mechanisms.
 
-## 5. JSON Pointer và path trong JSON Patch
+## 5. JSON Pointer and paths in JSON Patch
 
-Path trong JSON Patch tuân theo JSON Pointer (RFC 6901). Nó bắt đầu bằng dấu `/` cho mỗi segment.
+Paths in JSON Patch follow JSON Pointer (RFC 6901). They start with `/` for each segment.
 
-Ví dụ:
+Examples:
 
-| Path | Ý nghĩa |
+| Path | Meaning |
 |---|---|
-| `/name` | Property name ở root |
-| `/profile/city` | Property city bên trong profile |
-| `/items/0` | Phần tử đầu tiên của array items |
-| `/items/-` | Vị trí cuối array khi dùng add |
-| `/a~1b` | Property có tên `a/b` |
-| `/m~0n` | Property có tên `m~n` |
+| `/name` | Property name at root |
+| `/profile/city` | Property city inside profile |
+| `/items/0` | First element of the items array |
+| `/items/-` | End of array when using add |
+| `/a~1b` | Property named `a/b` |
+| `/m~0n` | Property named `m~n` |
 
-Trong một segment, ký tự `~` phải được escape thành `~0`, còn `/` phải được escape thành `~1`. Khi tạo path từ tên property động, không tự nối chuỗi mà bỏ qua quy tắc escape.
+Inside a segment, `~` must be escaped as `~0`, and `/` must be escaped as `~1`. When constructing paths from dynamic property names, do not concatenate strings directly while ignoring escaping rules.
 
-Path cũng cần được kiểm tra theo quyền nghiệp vụ. Ví dụ, client có thể được phép cập nhật `/profile/displayName` nhưng không được sửa `/role`, `/ownerId` hoặc `/billing/status`.
+Paths also must be validated against business permissions. For example, a client may be allowed to edit `/profile/displayName`, but not `/role`, `/ownerId`, or `/billing/status`.
 
-## 6. JSON Merge Patch (RFC 7396) là gì?
+## 6. What is JSON Merge Patch (RFC 7396)?
 
-JSON Merge Patch biểu diễn phần dữ liệu muốn hợp nhất vào resource. Nó thường có hình dạng gần giống object đích, thay vì một array operation.
+JSON Merge Patch represents the partial data to merge into a resource. It usually has a shape closely resembling the target object, rather than an array of operations.
 
-Media type chuẩn:
+Standard media type:
 
 ~~~text
 application/merge-patch+json
 ~~~
 
-Resource ban đầu:
+Initial resource:
 
 ~~~json
 {
@@ -390,7 +390,7 @@ Merge Patch:
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 {
@@ -403,20 +403,20 @@ Kết quả:
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-- Property không có trong patch được giữ nguyên.
-- Property có giá trị khác null được thêm mới hoặc thay thế.
-- Property có giá trị null bị xóa khỏi object đích.
-- Nếu patch member là object, merge đệ quy vào object đích.
-- Array được thay thế toàn bộ, không merge từng index.
-- Nếu patch ở root là scalar, array hoặc null, toàn bộ target được thay bằng giá trị đó.
+- Properties absent from the patch are preserved.
+- Properties with non-null values are added or replaced.
+- Properties with null values are removed from the target object.
+- If a patch member is an object, merge recursively into the target object.
+- Arrays are replaced wholesale, not merged index by index.
+- If the patch at root is a scalar, array, or null, the entire target is replaced with that value.
 
-### 6.1. Null trong Merge Patch có nghĩa xóa
+### 6.1. Null in Merge Patch means deletion
 
-Đây là điểm dễ nhầm: trong object Merge Patch, null được dành cho thao tác xóa member.
+This is an easy point to confuse: in a Merge Patch object, null is reserved for deleting a member.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -424,13 +424,13 @@ Ví dụ:
 }
 ~~~
 
-có nghĩa xóa member `middleName`, không phải đặt giá trị member thành JSON null.
+means deleting the `middleName` member, not setting its value to JSON null.
 
-Nếu nghiệp vụ cần phân biệt "xóa field" với "đặt field thành null", Merge Patch không biểu diễn được cả hai ý nghĩa trong cùng một object patch theo cách trực tiếp. Có thể dùng JSON Patch `replace` với value null để đặt null, và `remove` để xóa; hoặc thiết kế một DTO update có presence/operation rõ ràng.
+If business rules need to distinguish "delete field" from "set field to null", Merge Patch cannot express both meanings directly within the same object patch. You can use JSON Patch `replace` with value null to set null, and `remove` to delete; or design an update DTO with explicit presence/operations.
 
-### 6.2. Array trong Merge Patch bị thay thế toàn bộ
+### 6.2. Arrays in Merge Patch are replaced completely
 
-Giả sử resource có:
+Suppose a resource has:
 
 ~~~json
 {
@@ -446,7 +446,7 @@ Patch:
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 {
@@ -454,31 +454,31 @@ Kết quả:
 }
 ~~~
 
-Merge Patch không nối thêm `json` và không thay riêng phần tử index 0. Toàn bộ array được thay thế.
+Merge Patch does not append `json` and does not replace just element index 0. The entire array is replaced.
 
-Nếu cần sửa chính xác một phần tử array, thêm/xóa theo index hoặc kiểm tra giá trị trước khi sửa, JSON Patch phù hợp hơn.
+If you need to modify an exact array element, add/remove by index, or test values before modifying, JSON Patch is a better fit.
 
-## 7. Bảng so sánh ba cách cập nhật
+## 7. Comparison table of the three update approaches
 
-| Tiêu chí | Jackson update object | JSON Patch | JSON Merge Patch |
+| Criterion | Jackson object update | JSON Patch | JSON Merge Patch |
 |---|---|---|---|
-| Định dạng đầu vào | JSON object thông thường hoặc Java overrides | Array operation | Object patch hoặc giá trị JSON bất kỳ |
-| Chuẩn hóa giao thức | Theo model và cấu hình Jackson | RFC 6902 | RFC 7396 |
-| Chỉ rõ vị trí thay đổi | Qua property của DTO | JSON Pointer path | Cấu trúc object lồng nhau |
-| Xóa property | Cần quy tắc riêng/logic ứng dụng | Operation remove | Member có giá trị null |
-| Đặt property thành JSON null | Có thể qua null handling | replace/add với value null | Không thể biểu diễn trực tiếp trong object patch vì null nghĩa xóa |
-| Thao tác array | Theo deserializer/merge config | add/remove/replace/move/copy theo index | Thay toàn bộ array |
-| Kiểm tra điều kiện | Tự viết validation | Có operation test | Không có operation test |
-| Di chuyển/sao chép member | Tự viết logic | Có move/copy | Không có |
-| Phù hợp | DTO update đơn giản | Thay đổi chính xác, nhiều thao tác | Cập nhật object từng phần đơn giản |
+| Input format | Regular JSON object or Java overrides | Array of operations | Object patch or any JSON value |
+| Protocol standardization | Follows model and Jackson config | RFC 6902 | RFC 7396 |
+| Specifying change location | Via DTO properties | JSON Pointer path | Nested object structure |
+| Deleting a property | Needs custom rules/application logic | `remove` operation | Member with value null |
+| Setting a property to JSON null | Possible via null handling | `replace`/`add` with value null | Cannot be directly expressed in an object patch since null means delete |
+| Array operations | Follows deserializer/merge config | `add`/`remove`/`replace`/`move`/`copy` by index | Replaces entire array |
+| Precondition checks | Write custom validation | Has `test` operation | No test operation |
+| Moving/copying members | Write custom logic | Has `move`/`copy` | Not available |
+| Best fit | Simple DTO updates | Precise changes, multi-step operations | Simple partial object updates |
 
-Không có một định dạng phù hợp cho mọi API. Hãy chọn dựa trên ngữ nghĩa mà client cần biểu đạt.
+No single format fits every API. Choose based on the semantics clients need to express.
 
-## 8. Áp dụng JSON Patch với Jackson JsonNode
+## 8. Applying JSON Patch with Jackson JsonNode
 
-Jackson Core/Databind cung cấp `JsonParser`, `JsonGenerator` và `JsonNode`, nhưng API databind thông thường không tự biến một JSON array thành giao thức RFC 6902. Có thể dùng thư viện JSON Patch tương thích Jackson hoặc một implementation chuẩn khác.
+Jackson Core/Databind provides `JsonParser`, `JsonGenerator`, and `JsonNode`, but standard databind APIs do not turn a JSON array into RFC 6902 execution on their own. You can use a Jackson-compatible JSON Patch library or another standard implementation.
 
-Ví dụ với thư viện `json-patch` thuộc hệ sinh thái java-json-tools, API thường có dạng:
+For example, with the `json-patch` library from the java-json-tools ecosystem, the API typically looks like:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -503,55 +503,55 @@ JsonNode patchDocument = mapper.readTree("""
 
 JsonPatch patch = JsonPatch.fromJson(patchDocument);
 
-// Làm việc trên bản sao để chỉ commit sau khi patch áp dụng thành công.
+// Work on a copy so we only commit after the patch succeeds.
 JsonNode candidate = target.deepCopy();
 JsonNode patched = patch.apply(candidate);
 ~~~
 
-Tên package và API có thể khác giữa các implementation/version. Cần chọn thư viện hỗ trợ RFC 6902, kiểm tra khả năng tương thích với Jackson đang dùng và xác nhận các operation được hỗ trợ đúng theo hợp đồng.
+Package names and APIs may differ across implementations/versions. Choose a library supporting RFC 6902, verify compatibility with your Jackson version, and confirm supported operations per contract.
 
-Sau khi patch tree thành công, có thể bind về DTO:
+After patching the tree successfully, you can bind back to a DTO:
 
 ~~~java
 User updated = mapper.treeToValue(patched, User.class);
 ~~~
 
-Với DTO bất biến, bước này tạo instance mới thông qua creator. Với entity đang được quản lý bởi ORM, nên xác thực kết quả và cập nhật entity theo transaction của ứng dụng thay vì để client sửa trực tiếp mọi field của entity.
+With immutable DTOs, this step instantiates a new object via creators. With ORM-managed entities, validate the result and update the entity inside the application transaction rather than letting clients directly overwrite every entity field.
 
-### 8.1. Không sửa trạng thái đang lưu trước khi patch hợp lệ
+### 8.1. Do not modify stored state before the patch is valid
 
-Một patch có nhiều operation có thể thành công ở operation đầu rồi thất bại ở operation sau. Vì vậy, nên áp dụng patch lên một bản sao của JSON tree, kiểm tra kết quả, bind/validate và chỉ sau đó mới ghi trạng thái vào database.
+A multi-operation patch can succeed on the first operation and fail on a later one. Therefore, apply the patch onto a copy of the JSON tree, verify the result, bind/validate, and only then persist state to the database.
 
 ~~~text
-JSON hiện tại
+Current JSON
      |
      v
-Tạo bản sao candidate
+Create candidate copy
      |
      v
-Áp dụng tuần tự các operation
+Apply operations sequentially
      |
-     +---- lỗi ----> Bỏ candidate, giữ nguyên resource
-     |
-     v
-Bind thành DTO/domain model
+     +---- error ----> Discard candidate, keep resource unchanged
      |
      v
-Validate nghiệp vụ và quyền
-     |
-     +---- lỗi ----> Không commit
+Bind to DTO/domain model
      |
      v
-Lưu trong transaction
+Validate business rules & permissions
+     |
+     +---- error ----> Do not commit
+     |
+     v
+Save within transaction
 ~~~
 
-Cách này tránh để resource đang lưu bị cập nhật một phần khi patch thất bại giữa chừng.
+This prevents leaving a stored resource partially updated when a patch fails mid-way.
 
-## 9. Áp dụng JSON Merge Patch bằng JsonNode
+## 9. Applying JSON Merge Patch with JsonNode
 
-Có thể dùng implementation RFC 7396 đã được kiểm chứng. Nếu tự triển khai, phải tuân thủ đúng quy tắc đệ quy, null và array của RFC.
+Use a proven RFC 7396 implementation. If implementing manually, strictly follow the RFC's recursion, null, and array rules.
 
-Một hàm minh họa cho merge semantics:
+An illustrative function for merge semantics:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -565,13 +565,13 @@ public static JsonNode applyMergePatch(
         JsonNode target,
         JsonNode patch) {
 
-    // Patch không phải object: thay toàn bộ target.
+    // Non-object patch: replace entire target.
     if (!patch.isObject()) {
         return patch.deepCopy();
     }
 
-    // Khi patch là object nhưng target không phải object,
-    // bắt đầu từ object rỗng.
+    // When patch is an object but target is not an object,
+    // start from an empty object.
     ObjectNode result = target != null && target.isObject()
         ? ((ObjectNode) target).deepCopy()
         : JsonNodeFactory.instance.objectNode();
@@ -598,7 +598,7 @@ public static JsonNode applyMergePatch(
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 JsonNode target = mapper.readTree("""
@@ -623,15 +623,15 @@ JsonNode patch = mapper.readTree("""
 JsonNode result = applyMergePatch(target, patch);
 ~~~
 
-Kết quả giữ lại `profile.language` vì patch không đề cập đến nó.
+The result retains `profile.language` because the patch did not mention it.
 
-Đây là mã minh họa semantics cốt lõi, không phải thư viện production hoàn chỉnh. Trong ứng dụng thật, cần kiểm thử toàn bộ trường hợp RFC, giới hạn kích thước/depth, xử lý lỗi, media type và transaction. Nếu có thể, ưu tiên implementation RFC 7396 đã được duy trì và kiểm thử.
+This is code illustrating core semantics, not a complete production library. In real applications, test all RFC edge cases, size/depth limits, error handling, media types, and transactions. Whenever possible, prefer a maintained and tested RFC 7396 implementation.
 
-## 10. Chuyển kết quả patch về DTO và validate
+## 10. Converting patch results to DTOs and validating
 
-Patch nên được áp dụng lên JSON representation của resource, sau đó mới chuyển về kiểu Java mà ứng dụng sử dụng.
+Patches should be applied to the resource's JSON representation, and only then converted to the Java type used by the application.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonNode currentTree = mapper.valueToTree(existingUser);
@@ -643,23 +643,23 @@ validate(candidate);
 repository.save(candidate);
 ~~~
 
-Luồng này phù hợp khi DTO có thể được tạo lại từ JSON tree. Với entity có quan hệ ORM, proxy, lazy field hoặc logic domain phức tạp, không nên serialize toàn bộ entity rồi deserialize lại như một cách cập nhật mặc định. Thay vào đó, map các thay đổi được phép vào aggregate/domain object bằng logic nghiệp vụ.
+This flow works when the DTO can be reconstructed from a JSON tree. For entities with ORM relationships, proxies, lazy fields, or complex domain logic, do not serialize the entire entity and deserialize it back as a default update strategy. Instead, map permitted changes into the aggregate/domain object via business logic.
 
-Các bước nên tách riêng:
+Separate the steps clearly:
 
-1. Xác định resource hiện tại và quyền truy cập.
-2. Chuyển resource sang representation phù hợp.
-3. Áp dụng patch trên candidate.
-4. Kiểm tra path/field được phép sửa.
-5. Bind hoặc map candidate về kiểu đích.
-6. Chạy validation nghiệp vụ.
-7. Lưu trong transaction nếu mọi bước hợp lệ.
+1. Locate the current resource and verify access permissions.
+2. Convert the resource to an appropriate representation.
+3. Apply the patch onto the candidate.
+4. Check permitted paths/fields.
+5. Bind or map the candidate to the target type.
+6. Run business validation.
+7. Persist within a transaction if all steps succeed.
 
-## 11. Kiểm soát quyền và path được phép sửa
+## 11. Controlling permissions and editable paths
 
-JSON Patch cho client chỉ định path trực tiếp. Điều này mạnh nhưng có thể tạo lỗ hổng nếu API cho phép sửa mọi path.
+JSON Patch lets clients specify paths directly. This is powerful, but can create vulnerabilities if the API allows modifying any path.
 
-Ví dụ, client có thể thử:
+For example, a client might attempt:
 
 ~~~json
 [
@@ -671,25 +671,25 @@ Ví dụ, client có thể thử:
 ]
 ~~~
 
-Nếu `role` là field chỉ quản trị viên được thay đổi, không được áp dụng patch chỉ vì cú pháp hợp lệ.
+If `role` is a field only administrators may change, do not apply the patch simply because its syntax is valid.
 
-Cần xác định allowlist path theo user/role và nghiệp vụ. Đặc biệt kiểm tra:
+Define a path allowlist per user/role and business context. In particular, check:
 
-- ID, owner ID và tenant ID.
-- Role, permission và trạng thái phê duyệt.
-- Trường audit như createdAt/createdBy.
-- Trường tính toán từ server.
-- Quan hệ object mà client không được phép gán tùy ý.
+- IDs, owner IDs, and tenant IDs.
+- Roles, permissions, and approval statuses.
+- Audit fields such as createdAt/createdBy.
+- Server-computed fields.
+- Object relationships clients are not allowed to assign arbitrarily.
 
-Với `move` và `copy`, phải kiểm tra cả `from` lẫn `path`. Với `test`, cân nhắc tránh tiết lộ giá trị nhạy cảm qua kết quả thành công/thất bại.
+For `move` and `copy`, validate both `from` and `path`. For `test`, take care not to leak sensitive values through success/failure outcomes.
 
-JSON Merge Patch không có path operation riêng, nhưng vẫn cần allowlist field và kiểm tra sâu object. Không cho phép client ghi đè field nhạy cảm chỉ vì field đó có mặt trong JSON.
+JSON Merge Patch has no explicit path operations, yet still requires a field allowlist and deep object inspection. Do not allow clients to overwrite sensitive fields simply because those fields appear in the JSON.
 
-## 12. Concurrency và điều kiện cập nhật
+## 12. Concurrency and conditional updates
 
-Một patch có thể được tạo dựa trên trạng thái resource mà client đã đọc trước đó. Nếu một client khác cập nhật resource trong lúc đó, patch cũ có thể ghi đè hoặc làm mất thay đổi mới.
+A patch may be constructed based on a resource state the client read earlier. If another client updated the resource in the meantime, a stale patch can overwrite or lose newer changes.
 
-HTTP API thường dùng ETag và điều kiện `If-Match`:
+HTTP APIs commonly use ETag and the `If-Match` condition:
 
 ~~~http
 GET /users/42
@@ -701,7 +701,7 @@ Response:
 ETag: "v17"
 ~~~
 
-Khi gửi patch:
+When sending a patch:
 
 ~~~http
 PATCH /users/42
@@ -709,61 +709,60 @@ If-Match: "v17"
 Content-Type: application/json-patch+json
 ~~~
 
-Server chỉ áp dụng nếu resource vẫn ở version tương ứng. Nếu đã thay đổi, trả lỗi precondition phù hợp, thường là `412 Precondition Failed`.
+The server only applies the patch if the resource is still at the matching version. If it has changed, return an appropriate precondition error, typically `412 Precondition Failed`.
 
-JSON Patch operation `test` có thể kiểm tra một giá trị cụ thể, nhưng không thay thế kiểm soát phiên bản toàn resource. ETag/version column giúp phát hiện cập nhật cạnh tranh ở phạm vi resource hoặc transaction.
+JSON Patch's `test` operation can check a specific value, but does not replace whole-resource version control. ETag/version columns detect concurrent updates across the resource or transaction scope.
 
-## 13. Chọn JSON Patch hay Merge Patch?
+## 13. Choosing JSON Patch or Merge Patch?
 
-Dùng **JSON Patch** khi:
+Use **JSON Patch** when:
 
-- Cần thêm, xóa, thay thế chính xác từng property.
-- Cần sửa phần tử array theo index.
-- Cần move/copy dữ liệu giữa các path.
-- Cần test điều kiện trước khi thay đổi.
-- Client cần mô tả nhiều thao tác tuần tự trong một request.
+- Precise addition, deletion, and replacement of individual properties are needed.
+- Array elements need editing by index.
+- Data needs moving/copying between paths.
+- Preconditions must be tested before applying changes.
+- Clients need to express multiple sequential operations in one request.
 
-Dùng **JSON Merge Patch** khi:
+Use **JSON Merge Patch** when:
 
-- Payload update có hình dạng gần giống object resource.
-- Chỉ cần thay một số property và giữ các property không gửi.
-- Xóa field bằng cách gửi null là phù hợp.
-- Array được thay thế toàn bộ mỗi khi gửi.
-- Không cần operation move, copy hoặc test.
+- The update payload closely mirrors the resource object shape.
+- Only certain properties need updating while unsent ones stay intact.
+- Deleting fields by sending null is appropriate.
+- Arrays are replaced completely whenever sent.
+- Move, copy, or test operations are unnecessary.
 
-Dùng **Jackson object update** khi:
+Use **Jackson object update** when:
 
-- API có DTO update đơn giản do ứng dụng tự định nghĩa.
-- Không cần một patch format interoperable theo RFC.
-- Có thể kiểm soát rõ absent/null và merge behavior bằng DTO, setter và `@JsonMerge`.
-- Logic cập nhật được xử lý ở tầng service/domain.
+- The API uses a simple application-defined update DTO.
+- An interoperable RFC patch format is not required.
+- Absent/null and merge behavior can be cleanly controlled via DTOs, setters, and `@JsonMerge`.
+- Update logic is handled in the service/domain layer.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-**Cho rằng readerForUpdating là JSON Patch.** Nó chỉ cập nhật object theo quy tắc databind. Nó không hiểu operation array hoặc JSON Pointer.
+**Assuming readerForUpdating is JSON Patch.** It only updates objects per databind rules. It does not understand operation arrays or JSON Pointer.
 
-**Cho rằng null luôn có nghĩa xóa.** Với Jackson object update, null thường được gán theo null policy. Chỉ Merge Patch quy định null member trong object patch có nghĩa xóa.
+**Assuming null always means delete.** With Jackson object updates, null is normally assigned according to null policy. Only Merge Patch defines null members in an object patch as deletion.
 
-**Cho rằng @JsonMerge tự tạo semantics RFC.** Annotation điều khiển merge property của Jackson; nó không cung cấp operation add/remove/test hay media type patch.
+**Assuming @JsonMerge automatically creates RFC semantics.** The annotation controls Jackson property merging; it does not provide add/remove/test operations or patch media types.
 
-**Cho rằng Merge Patch cập nhật từng phần tử array.** RFC 7396 thay thế toàn bộ array.
+**Assuming Merge Patch updates array elements individually.** RFC 7396 replaces the entire array.
 
-**Dùng JSON Patch mà không kiểm soát path.** Một patch hợp lệ về cú pháp vẫn có thể sửa field mà client không được phép.
+**Using JSON Patch without controlling paths.** A syntactically valid patch can still alter fields a client is not permitted to change.
 
-**Áp dụng patch trực tiếp lên entity đang lưu.** Nếu operation giữa chừng lỗi hoặc validation thất bại, có thể để lại trạng thái dở dang. Áp dụng lên candidate rồi commit trong transaction.
+**Applying patches directly to stored entities.** If a mid-way operation fails or validation fails, partial state may be left behind. Apply onto a candidate and commit in a transaction.
 
-**Không phân biệt absent và null trong DTO update.** Java field null không tự cho biết client bỏ field hay gửi null; cần presence model nếu nghiệp vụ cần phân biệt.
+**Failing to distinguish absent and null in update DTOs.** A null Java field cannot tell by itself whether the client omitted the field or sent null; use a presence model if business rules need the distinction.
 
-**Không kiểm soát concurrency.** Patch được tạo trên bản cũ có thể ghi đè thay đổi mới. Dùng ETag/If-Match hoặc version kiểm soát optimistic locking.
+**Neglecting concurrency control.** Patches built against stale reads can overwrite recent updates. Use ETag/If-Match or version-based optimistic locking.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Jackson `readerForUpdating` và `updateValue` là cơ chế cập nhật object theo databind, không phải giao thức patch chuẩn.
-- `@JsonMerge` điều khiển cách hợp nhất property lồng nhau; hành vi Map, Collection và POJO không giống nhau.
-- JSON Patch (RFC 6902) là array operation gồm add, remove, replace, move, copy và test; path dùng JSON Pointer.
-- JSON Merge Patch (RFC 7396) là một phần JSON được hợp nhất đệ quy; null trong object patch xóa member và array được thay thế toàn bộ.
-- Merge Patch không biểu diễn trực tiếp việc đặt một object member thành JSON null; JSON Patch có thể dùng add/replace với value null.
-- Jackson tree model có thể làm representation trung gian; dùng implementation RFC phù hợp hoặc tự triển khai Merge Patch với test đầy đủ.
-- Áp dụng patch trên candidate, kiểm tra path, bind, validate rồi mới commit.
-- Kiểm soát quyền sửa field và concurrency bằng allowlist, ETag/If-Match hoặc optimistic locking.
-
+- Jackson's `readerForUpdating` and `updateValue` are databind object update mechanisms, not standard patch protocols.
+- `@JsonMerge` controls merging of nested properties; Map, Collection, and POJO behaviors differ.
+- JSON Patch (RFC 6902) is an operation array consisting of add, remove, replace, move, copy, and test; paths use JSON Pointer.
+- JSON Merge Patch (RFC 7396) is a partial JSON structure merged recursively; null in an object patch deletes members and arrays are replaced wholesale.
+- Merge Patch cannot directly express setting an object member to JSON null; JSON Patch can use add/replace with value null.
+- Jackson's tree model can serve as an intermediate representation; use an appropriate RFC implementation or implement Merge Patch with thorough tests.
+- Apply patches onto a candidate, check paths, bind, validate, and only then commit.
+- Enforce field modification permissions and concurrency control via allowlists, ETag/If-Match, or optimistic locking.

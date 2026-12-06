@@ -1,49 +1,49 @@
-# So sánh API cục bộ với API qua mạng
+# Comparing Local APIs and Network APIs
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lời gọi API **trong cùng tiến trình** với lời gọi API **vượt qua ranh giới tiến trình hoặc máy tính**.
-- Mô tả cách một yêu cầu được thực hiện, dữ liệu được truyền và lỗi xuất hiện ở mỗi mô hình.
-- So sánh tác động đến hợp đồng dữ liệu, hiệu năng, bảo mật, độ tin cậy, phiên bản và vận hành.
-- Chọn cách tổ chức API phù hợp với một nhu cầu tích hợp cụ thể, thay vì mặc định mọi chức năng đều phải trở thành dịch vụ qua HTTP.
+- Distinguish an **in-process** API call from an API call that **crosses a process or machine boundary**.
+- Describe how a request is executed, how data is transferred, and how errors occur in each model.
+- Compare the impact on data contracts, performance, security, reliability, versioning, and operations.
+- Choose an API organization suited to a specific integration need, rather than assuming every capability must become an HTTP service by default.
 
-## 1. Cùng là API, nhưng ranh giới giao tiếp khác nhau
+## 1. Same "API" Label, Different Communication Boundaries
 
-API (*Application Programming Interface*) là giao diện hoặc hợp đồng quy định bên gọi được phép yêu cầu điều gì, truyền dữ liệu nào và nhận kết quả ra sao. Một API có thể là hàm trong thư viện, phương thức của một thành phần phần mềm, hoặc điểm truy cập do hệ thống khác cung cấp. Điểm phân biệt quan trọng ở đây là **lời gọi phải đi qua những ranh giới nào**.
+An API (*Application Programming Interface*) is an interface or contract specifying what a caller may request, what data it must pass, and what result it receives. An API can be a function in a library, a method of a software component, or an entry point exposed by another system. The crucial distinction here is **which boundaries the call must cross**.
 
-**API cục bộ (local API)**, trong nghĩa chính của bài này, là API được gọi trực tiếp giữa những thành phần đang chạy **trong cùng một tiến trình**. Ví dụ, phần xử lý đơn hàng gọi `calculateShippingFee()` từ thư viện tính phí đã được nạp vào cùng ứng dụng. Bên gọi truyền đối số, nhận giá trị trả về hoặc ngoại lệ theo cơ chế của ngôn ngữ/runtime; thông thường không cần tạo thông điệp mạng.
+A **local API**, in the primary sense used in this lesson, is an API called directly between components running **in the same process**. For example, the order-processing component calls `calculateShippingFee()` from a fee-calculation library loaded into the same application. The caller passes arguments and receives a return value or exception via the language/runtime mechanism; typically, no network message needs to be constructed.
 
-**API qua mạng (network API)** cho phép một chương trình yêu cầu chức năng hoặc dữ liệu từ một đầu nhận thông qua giao thức truyền thông. Hai bên có thể chạy ở những máy khác nhau, trong cùng máy hoặc trong cùng mạng nội bộ. Ví dụ, ứng dụng đặt hàng gửi yêu cầu HTTP tới dịch vụ tính phí giao hàng và nhận một phản hồi JSON. REST/HTTP, gRPC và các giao thức truyền thông khác có thể được dùng để xây dựng API qua mạng.
+A **network API** allows a program to request a capability or data from a receiver over a communication protocol. The two sides may run on different machines, on the same machine, or within the same internal network. For example, an ordering application sends an HTTP request to a shipping-fee service and receives a JSON response. REST/HTTP, gRPC, and other communication protocols can all be used to build network APIs.
 
 ```mermaid
 flowchart LR
-    subgraph P1[Tiến trình ứng dụng đặt hàng]
-        A[Thành phần xử lý đơn]
-        B[Thư viện tính phí]
-        A -->|Gọi hàm trực tiếp| B
+    subgraph P1[Ordering application process]
+        A[Order processing component]
+        B[Shipping fee library]
+        A -->|Direct function call| B
     end
-    subgraph P2[Dịch vụ tính phí độc lập]
-        C[API tính phí]
-        D[Logic tính phí]
+    subgraph P2[Standalone shipping fee service]
+        C[Shipping fee API]
+        D[Fee calculation logic]
         C --> D
     end
-    A -->|Yêu cầu và phản hồi qua giao thức| C
+    A -->|Request and response over protocol| C
 ```
 
-Có hai vùng dễ gây nhầm lẫn:
+Two areas commonly cause confusion:
 
-- **Giao tiếp liên tiến trình trên cùng máy (IPC)** như Unix domain socket, named pipe hoặc shared memory không phải lời gọi hàm trực tiếp trong cùng tiến trình. Nó có chi phí và kiểu lỗi riêng, có thể nằm giữa hai mô hình trên tùy cơ chế sử dụng.
-- **HTTP tới `localhost`** vẫn là lời gọi qua giao thức giữa client và server (thường qua ngăn xếp mạng), dù không đi ra Internet. Ngược lại, một **SDK cài trong ứng dụng** có thể chỉ là lớp bọc gọi tới API của máy chủ từ xa; có SDK không đồng nghĩa API cục bộ.
+- **Inter-process communication on the same machine (IPC)** such as Unix domain sockets, named pipes, or shared memory is not a direct in-process function call. It has its own overhead and failure modes, sitting between the two models above depending on the mechanism used.
+- **HTTP to `localhost`** is still a protocol call between a client and a server (typically over the network stack), even though it never leaves to the Internet. Conversely, an **SDK installed in an application** may merely be a wrapper calling a remote server's API; having an SDK does not imply a local API.
 
-Vì vậy, **API nội bộ** (chỉ dành cho tổ chức), **API công khai** (mở cho đối tác) và **API cục bộ** (vị trí thực thi) là những khái niệm trên các trục khác nhau. API nội bộ vẫn thường chạy qua mạng.
+Therefore, **internal API** (for internal organizational use only), **public API** (open to partners), and **local API** (execution boundary) are concepts along different axes. Internal APIs very commonly run over a network.
 
-## 2. Một lời gọi diễn ra như thế nào?
+## 2. How Does a Call Happen?
 
-### 2.1. API cục bộ: gọi trực tiếp theo hợp đồng của chương trình
+### 2.1. Local API: Calling Directly Under a Program Contract
 
-Giả sử hệ thống bán hàng có một thư viện tính phí giao hàng. Bên gọi truyền `weightKg` và `zone`; thư viện kiểm tra đầu vào, tính toán và trả về `feeVnd`.
+Suppose a sales system has a shipping-fee calculation library. The caller passes `weightKg` and `zone`; the library validates the input, calculates, and returns `feeVnd`.
 
 ```ts
 type ShippingQuote = { feeVnd: number; currency: "VND" };
@@ -65,13 +65,13 @@ const quote = quoteShipping(2, "HCM");
 // { feeVnd: 30000, currency: "VND" }
 ```
 
-Trong ví dụ, hợp đồng được thể hiện bởi tên hàm, kiểu tham số, kiểu kết quả và quy tắc lỗi. TypeScript giúp phát hiện một số sai sót trước khi chạy, nhưng dữ liệu tại runtime vẫn cần kiểm tra. Logic và công thức tính tiền chỉ nhằm minh họa, không đại diện cho biểu phí thực tế.
+In this example, the contract is expressed through the function name, parameter types, return type, and error rules. TypeScript helps catch certain mistakes before runtime, but data at runtime still needs validation. The fee logic and formula are purely illustrative and do not represent actual shipping rates.
 
-Lời gọi thông thường đi qua các bước: `đối số → thực thi hàm → giá trị trả về/ngoại lệ`. Không có DNS, thiết lập kết nối, mã HTTP hay bước chuyển đối tượng thành JSON chỉ vì việc gọi hàm. Tuy nhiên, nếu chính hàm đó truy cập cơ sở dữ liệu hoặc gọi dịch vụ khác, **toàn bộ thao tác vẫn có thể chậm và thất bại do tài nguyên bên ngoài**; chữ “cục bộ” chỉ mô tả ranh giới gọi API đang xét.
+A typical call goes through the steps: `arguments → function execution → return value/exception`. There is no DNS lookup, connection establishment, HTTP status code, or object-to-JSON serialization merely to invoke the function. However, if that function itself accesses a database or calls another service, **the overall operation can still be slow and fail due to external resources**; the word "local" only describes the API call boundary under consideration.
 
-### 2.2. API qua mạng: trao đổi thông điệp theo hợp đồng giao thức
+### 2.2. Network API: Exchanging Messages Under a Protocol Contract
 
-Khi tính phí thuộc một dịch vụ riêng, ứng dụng đặt hàng không gọi trực tiếp hàm trong bộ nhớ của dịch vụ. Nó gửi yêu cầu theo giao thức đã thống nhất, ví dụ:
+When fee calculation belongs to a separate service, the ordering application does not directly call a function in the service's memory. It sends a request according to an agreed protocol, for example:
 
 ```http
 GET /v1/shipping/quotes?weightKg=2&zone=HCM HTTP/1.1
@@ -80,7 +80,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Máy chủ có thể trả về:
+The server may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -89,7 +89,7 @@ Content-Type: application/json
 {"feeVnd":30000,"currency":"VND"}
 ```
 
-Hoặc phản hồi lỗi đầu vào bằng một cấu trúc có thể dự đoán:
+Or respond to invalid input with a predictable structure:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -99,7 +99,7 @@ Content-Type: application/problem+json
  "detail":"weightKg must be greater than 0"}
 ```
 
-Một client Node.js có thể gọi API này như sau (ví dụ dành cho runtime có `fetch` và `AbortSignal.timeout`):
+A Node.js client can call this API as follows (example for a runtime with `fetch` and `AbortSignal.timeout`):
 
 ```ts
 async function quoteShippingRemote(weightKg: number, zone: string) {
@@ -129,137 +129,137 @@ async function quoteShippingRemote(weightKg: number, zone: string) {
 }
 ```
 
-Ở phía client, `fetch` phải chuẩn bị URL, header và deadline; dữ liệu được biểu diễn thành thông điệp; phía server xác thực, kiểm tra đầu vào, xử lý và gửi phản hồi; phía client giải mã phản hồi. Dấu `as` ở cuối chỉ là khẳng định kiểu trong TypeScript, **không xác thực nội dung JSON tại runtime**. Với dữ liệu ngoài biên tin cậy, ứng dụng thực tế nên dùng schema validator, kiểm tra các trường bắt buộc và xử lý lỗi giải mã.
+On the client side, `fetch` must prepare the URL, headers, and deadline; data is represented as a message; the server authenticates, validates input, processes, and sends a response; and the client decodes the response. The `as` cast at the end is only a TypeScript type assertion and **does not validate the JSON content at runtime**. For data crossing a trust boundary, a real application should use a schema validator, check required fields, and handle decoding errors.
 
-Các điểm khác biệt từ ví dụ:
+Key differences illustrated by the example:
 
-1. Một hàm cục bộ có thể `throw` ngay cho bên gọi; API HTTP phải quy ước **mã trạng thái** và **body lỗi** để client hiểu.
-2. Client có thể nhận `timeout`, mất kết nối hoặc phản hồi không hợp lệ dù logic tính phí của server đúng.
-3. Mỗi bên có thể triển khai bằng ngôn ngữ và chu kỳ phát hành khác nhau, miễn vẫn tuân theo hợp đồng đã công bố.
-4. Dịch vụ qua mạng phải xác định danh tính, quyền truy cập, cách bảo vệ dữ liệu trên đường truyền và phương án khi dịch vụ không sẵn sàng.
+1. A local function can `throw` directly to the caller; an HTTP API must establish conventions for **status codes** and **error bodies** so the client can understand failures.
+2. The client can experience a `timeout`, dropped connection, or invalid response even when the server's calculation logic is completely correct.
+3. Each side can be implemented in different languages and release cycles, provided both still adhere to the published contract.
+4. A network service must establish caller identity, access permissions, how data is protected in transit, and how to handle service unavailability.
 
-## 3. Bảng so sánh các tiêu chí thiết kế
+## 3. Design Criteria Comparison Table
 
-| Tiêu chí | API cục bộ, gọi trong cùng tiến trình | API qua mạng |
+| Criterion | Local API (in-process call) | Network API |
 | --- | --- | --- |
-| **Ranh giới** | Giữa các module, đối tượng, thư viện cùng tiến trình | Giữa client và đầu nhận qua giao thức; có thể khác tiến trình, máy, môi trường |
-| **Cách biểu diễn dữ liệu** | Đối số, kiểu dữ liệu, đối tượng của runtime; thường không cần mã hóa thông điệp | Dữ liệu phải theo định dạng/protocol được thỏa thuận như JSON, Protobuf, HTTP header |
-| **Chi phí lời gọi** | Thường thấp hơn vì không cần round trip mạng | Có thêm độ trễ mạng, serialize/deserialize, TLS, proxy hoặc gateway tùy kiến trúc |
-| **Lỗi điển hình** | Ngoại lệ, lỗi lập trình, thiếu bộ nhớ, lỗi tài nguyên được hàm dùng | Thêm mất kết nối, DNS/TLS, timeout, HTTP 4xx/5xx, phản hồi trễ/thiếu hoặc khó xác định kết quả |
-| **Độ sẵn sàng** | Phụ thuộc vào tiến trình và những tài nguyên mà hàm sử dụng | Phụ thuộc thêm vào dịch vụ đầu nhận, đường truyền và hạ tầng trung gian |
-| **Kiểu hợp đồng** | Chữ ký hàm, kiểu, interface, tài liệu thư viện | Đường dẫn/phương thức hoặc RPC method, schema, mã lỗi, quy tắc xác thực, timeout, phiên bản |
-| **Triển khai và nâng cấp** | Thường nâng phiên bản thư viện rồi build/deploy ứng dụng sử dụng | Client và server có thể deploy độc lập; phải quản lý tương thích khi nhiều phiên bản cùng tồn tại |
-| **Bảo mật** | Giới hạn quyền module, runtime và tiến trình; cần bảo vệ cả dữ liệu nhạy cảm trong bộ nhớ | Thêm xác thực, phân quyền, TLS, bảo vệ endpoint, giới hạn lưu lượng, kiểm soát truy cập mạng |
-| **Quan sát và vận hành** | Log, profiler, stack trace trong một ứng dụng | Cần log và metrics hai phía, correlation/request ID, distributed tracing, theo dõi lỗi và độ trễ |
-| **Tái sử dụng** | Dùng chung qua package và phụ thuộc runtime/ngôn ngữ hoặc cơ chế binding | Phục vụ nhiều ứng dụng, nền tảng hoặc đối tác qua giao thức công khai |
+| **Boundary** | Between modules, objects, and libraries within the same process | Between client and receiver over a protocol; may span processes, machines, or environments |
+| **Data representation** | Runtime arguments, data types, and objects; typically no message encoding required | Data must follow an agreed format/protocol such as JSON, Protobuf, and HTTP headers |
+| **Call overhead** | Typically lower because no network round trip is required | Adds network latency, serialization/deserialization, TLS, and proxies or gateways depending on architecture |
+| **Typical failures** | Exceptions, programming bugs, out-of-memory errors, errors in resources used by the function | Adds connection loss, DNS/TLS errors, timeouts, HTTP 4xx/5xx, delayed/missing responses, or ambiguous outcomes |
+| **Availability** | Depends on the current process and the resources the function uses | Additionally depends on the receiving service, network path, and intermediary infrastructure |
+| **Contract form** | Function signatures, types, interfaces, library documentation | Paths/methods or RPC methods, schemas, error codes, authentication rules, timeouts, versioning |
+| **Deployment and upgrades** | Usually upgrade library version, then rebuild/redeploy the consuming application | Client and server can deploy independently; must manage compatibility when multiple versions coexist |
+| **Security** | Module, runtime, and process permission boundaries; still need to protect sensitive data in memory | Adds authentication, authorization, TLS, endpoint protection, rate limiting, and network access control |
+| **Observability and operations** | Logs, profilers, and stack traces within one application | Requires logs and metrics on both sides, correlation/request IDs, distributed tracing, and error/latency tracking |
+| **Reusability** | Shared via packages; depends on runtime/language or binding mechanisms | Serves multiple applications, platforms, or partners over open protocols |
 
-Các mô tả trong bảng là **xu hướng thường gặp**, không phải bảo đảm tuyệt đối. Một API cục bộ chứa thuật toán nặng vẫn có thể chậm; một API qua mạng trong cùng trung tâm dữ liệu có thể đáp ứng rất nhanh. Cần đo theo tải thực tế và kiểm tra phụ thuộc phía sau mỗi lời gọi.
+The descriptions in the table represent **common tendencies**, not absolute guarantees. A local API running heavy algorithms can still be slow; a network API inside the same data center can respond very quickly. Always measure under realistic load and inspect the downstream dependencies behind each call.
 
-## 4. Những khác biệt chi phối chất lượng API
+## 4. Differences That Govern API Quality
 
-### 4.1. Hợp đồng và dữ liệu trao đổi
+### 4.1. Contracts and Data Exchange
 
-Với API cục bộ, người phát triển thường có IDE, type checker và unit test hỗ trợ phát hiện lời gọi sai. Kiểu dữ liệu có thể chứa đối tượng phức tạp, tham chiếu hoặc callback trong cùng runtime. Điều này tiện cho lập trình, nhưng việc gọi một thư viện từ ngôn ngữ khác có thể cần lớp tương thích.
+With local APIs, developers usually have IDEs, type checkers, and unit tests to catch invalid calls early. Data types can include complex objects, references, or callbacks within the same runtime. While convenient for programming, calling a library from another language may require a compatibility layer.
 
-Với API qua mạng, hai bên không được giả định chia sẻ bộ nhớ hay cùng hệ kiểu. Hợp đồng cần nói rõ:
+With network APIs, the two sides must not assume shared memory or the same type system. The contract must explicitly specify:
 
-- **Đầu vào và đầu ra:** tên trường, kiểu, tính bắt buộc, giá trị mặc định, đơn vị, định dạng thời gian/tiền tệ.
-- **Ngữ nghĩa:** `weightKg` tính bằng kilôgam; `feeVnd` là số tiền VND; số nào được phép; trường vắng mặt khác gì `null`.
-- **Kết quả và lỗi:** mã lỗi, body lỗi, hành vi khi dữ liệu không hợp lệ hoặc tài nguyên không tồn tại.
-- **Điều kiện giao tiếp:** xác thực, quyền truy cập, giới hạn request, thời gian chờ, version và quy tắc tương thích.
+- **Inputs and outputs:** field names, types, requiredness, default values, units, and date/currency formats.
+- **Semantics:** `weightKg` is in kilograms; `feeVnd` is an amount in VND; what numeric values are allowed; how an omitted field differs from `null`.
+- **Outcomes and errors:** error codes, error bodies, and behavior when data is invalid or a resource does not exist.
+- **Communication conditions:** authentication, access permissions, rate limits, timeouts, versioning, and compatibility rules.
 
-Đối tượng JSON trông giống kiểu TypeScript không chứng minh nó hợp lệ. Client và server đều cần kiểm tra đầu vào không đáng tin cậy, và nên có **kiểm thử hợp đồng** để phát hiện thay đổi phá vỡ tích hợp.
+A JSON object that looks like a TypeScript type does not prove it is valid. Both client and server must validate untrusted input and should have **contract tests** to catch breaking integration changes.
 
-### 4.2. Mô hình lỗi và tính không chắc chắn
+### 4.2. Failure Models and Uncertainty
 
-Lời gọi cục bộ thường dễ khoanh vùng hơn: hàm trả về hoặc ném ngoại lệ trong luồng thực thi, dù bản thân nó vẫn có thể có tác dụng phụ hoặc phụ thuộc I/O. Với API qua mạng, **không nhận được phản hồi không đồng nghĩa server chưa xử lý yêu cầu**.
+Local calls are usually easier to isolate: the function returns or throws an exception within the execution flow, even though it may still have side effects or I/O dependencies. With a network API, **not receiving a response does not mean the server has not processed the request**.
 
-Ví dụ, client gửi `POST /orders`, server đã tạo đơn nhưng phản hồi bị mất. Nếu client lập tức gửi lại, có thể tạo **hai đơn**. Vì vậy:
+For example, a client sends `POST /orders`, the server creates the order, and the response is lost. If the client immediately resends it, **two orders** may be created. Therefore:
 
-- Đặt **timeout/deadline** để client không phải chờ vô hạn; timeout chỉ giới hạn thời gian chờ, không tự hủy mọi tác dụng ở server.
-- Chỉ **retry có kiểm soát** khi thao tác an toàn để thử lại hoặc server hỗ trợ cơ chế chống thực hiện trùng, chẳng hạn **idempotency key**. Chú ý giới hạn số lần thử, backoff và jitter.
-- Phân biệt **lỗi nghiệp vụ** (ví dụ trọng lượng không hợp lệ), **lỗi HTTP/protocol**, **lỗi truyền tải** và **lỗi quá hạn** để quyết định phản ứng phù hợp.
-- Với thao tác quan trọng, thiết kế cách **tra cứu trạng thái** sau timeout để xác định yêu cầu đã được xử lý hay chưa.
+- Set a **timeout/deadline** so the client does not wait indefinitely; a timeout only bounds how long the client waits and does not automatically cancel side effects on the server.
+- Only **retry in a controlled manner** when the operation is safe to repeat or the server supports duplicate prevention, such as an **idempotency key**. Be sure to limit retry attempts and apply backoff and jitter.
+- Distinguish **business errors** (e.g., invalid weight), **HTTP/protocol errors**, **transport errors**, and **timeout errors** to decide on the appropriate reaction.
+- For critical operations, design a way to **query status** after a timeout to determine whether the request was processed.
 
-Không nên tự động retry mọi yêu cầu `POST`, và cũng không nên cho rằng một request `GET` luôn có thể retry vô hạn: quá tải, giới hạn lưu lượng và ngân sách thời gian vẫn cần được tôn trọng.
+Do not automatically retry every `POST` request, and do not assume a `GET` request can always be retried infinitely: overload, rate limits, and time budgets still need to be respected.
 
-### 4.3. Độ trễ, số lượng lời gọi và khả năng mở rộng
+### 4.3. Latency, Call Volume, and Scalability
 
-Lời gọi trong bộ nhớ thường đủ rẻ để gọi nhiều lần cho từng phần tử. Đối với mạng, chi phí trọn vẹn của một request bao gồm đường truyền đi và về, mã hóa dữ liệu, xử lý tại server và đôi khi cả các tầng trung gian.
+In-memory calls are usually cheap enough to invoke many times per item. Over a network, the full cost of a request includes round-trip transit, data encoding, server processing, and sometimes intermediate layers.
 
-Giả sử màn hình danh sách có 100 sản phẩm. Nếu mỗi sản phẩm cần một lời gọi tuần tự đến dịch vụ tồn kho, riêng thời gian chờ mạng đã có thể tích lũy đáng kể. Hướng xử lý phù hợp là tạo endpoint tra cứu **theo lô**, chỉ lấy trường cần thiết, gọi song song trong giới hạn an toàn hoặc dùng cache với chính sách nhất quán rõ ràng. Cache giúp giảm tải nhưng có nguy cơ trả tồn kho cũ; không thể áp dụng bừa bãi cho một quyết định giữ hàng.
+Suppose a list screen shows 100 products. If each product triggers a sequential call to the inventory service, network wait time alone can accumulate substantially. An appropriate approach is to provide a **batch** lookup endpoint, fetch only the required fields, issue parallel calls within safe limits, or use caching with a clear consistency policy. Caching reduces load but risks returning stale inventory; it cannot be applied indiscriminately to a stock-reservation decision.
 
-Công thức ước lượng đơn giản cho trường hợp **100 lời gọi tuần tự**, mỗi lời gọi mất trung bình 20 ms:
+A simple estimation formula for **100 sequential calls**, each taking 20 ms on average:
 
-`T ≈ 100 × 20 ms = 2.000 ms` (chưa tính các bước xử lý khác).
+`T ≈ 100 × 20 ms = 2,000 ms` (excluding other processing steps).
 
-Đây chỉ là ví dụ về tác động cộng dồn, không phải số đo hiệu năng chuẩn cho API qua mạng. Hãy đo p50/p95/p99, lưu lượng, tỷ lệ lỗi và chi phí CPU/mạng trên hệ thống thực tế trước khi quyết định tách hoặc gộp dịch vụ.
+This is only an illustration of cumulative impact, not a benchmark for network APIs. Measure p50/p95/p99 latency, traffic, error rates, and CPU/network costs on the real system before deciding to split or merge services.
 
-### 4.4. Bảo mật và ranh giới tin cậy
+### 4.4. Security and Trust Boundaries
 
-API cục bộ thường tận dụng quyền của tiến trình đang chạy, nhưng không vì thế mà có thể bỏ qua kiểm tra dữ liệu, kiểm soát thư viện phụ thuộc hoặc nguy cơ rò rỉ thông tin trong log. API qua mạng mở thêm bề mặt truy cập và phải định nghĩa ranh giới tin cậy rõ ràng:
+Local APIs often leverage the permissions of the running process, though that does not mean input validation, dependency control, or the risk of leaking sensitive information in logs can be ignored. Network APIs expose an additional access surface and must define explicit trust boundaries:
 
-- Dùng **TLS** phù hợp để bảo vệ truyền tải; kiểm tra chứng chỉ và cấu hình an toàn.
-- **Xác thực** ai đang gọi, sau đó **phân quyền** hành động nào họ được thực hiện; không chỉ dựa vào việc endpoint nằm trong VPC.
-- Bảo vệ token/secret ở nơi lưu trữ và khi truyền, đặt giới hạn lưu lượng, kiểm tra input, tránh log thông tin nhạy cảm.
-- Phân biệt **service-to-service authentication** với quyền của người dùng cuối; khi gọi thay người dùng, thiết kế cơ chế chuyển tiếp ngữ cảnh và giới hạn quyền đúng mục đích.
+- Use appropriate **TLS** to protect transport; verify certificates and secure configuration.
+- **Authenticate** who is calling, then **authorize** which actions they may perform; do not rely solely on an endpoint residing inside a VPC.
+- Protect tokens/secrets at rest and in transit, enforce rate limits, validate inputs, and avoid logging sensitive information.
+- Distinguish **service-to-service authentication** from end-user permissions; when acting on behalf of a user, design context forwarding and least-privilege scoping appropriately.
 
-### 4.5. Phiên bản và vòng đời triển khai
+### 4.5. Versioning and Deployment Lifecycle
 
-Khi đổi tham số của một hàm cục bộ, các caller trong cùng mã nguồn thường được sửa và kiểm thử trong một vòng build; nếu phát hành thư viện dùng chung, vẫn phải duy trì khả năng tương thích với những ứng dụng đang dùng phiên bản cũ.
+When changing the parameters of a local function, callers in the same codebase are typically updated and tested within one build cycle; if publishing a shared library, compatibility with applications still using older versions must still be maintained.
 
-Với API qua mạng, client và server thường được nâng cấp ở **những thời điểm khác nhau**. Server mới cần xử lý client cũ trong một khoảng thời gian, còn client mới có thể gặp server chưa nâng cấp. Một số quy tắc hữu ích:
+With network APIs, clients and servers are usually upgraded at **different times**. A new server must handle old clients for a transition period, while a new client may encounter a server that has not yet upgraded. Useful rules include:
 
-- Ưu tiên **thêm trường tùy chọn** với mặc định rõ ràng; tránh đổi nghĩa hoặc đơn vị của trường hiện hữu.
-- Không tùy tiện xóa trường, đổi tên endpoint, siết tập giá trị hợp lệ hoặc thay đổi định dạng lỗi.
-- Công bố hợp đồng bằng OpenAPI/JSON Schema hoặc Protobuf tùy giao thức; kiểm thử các phiên bản đang thực sự được hỗ trợ.
-- Khi buộc phải tạo thay đổi không tương thích, cung cấp chiến lược chuyển tiếp, mốc ngừng hỗ trợ và cách chuyển đổi cho client.
+- Prefer **adding optional fields** with clear defaults; avoid changing the meaning or unit of existing fields.
+- Do not arbitrarily remove fields, rename endpoints, tighten allowed value sets, or change error formats.
+- Publish the contract using OpenAPI/JSON Schema or Protobuf depending on the protocol; test against the versions actually supported.
+- When a breaking change is unavoidable, provide a migration strategy, deprecation timeline, and upgrade path for clients.
 
-Đánh số `/v1` trong URL là **một lựa chọn** quản lý phiên bản, không thay thế được việc thiết kế tương thích và quy trình chuyển đổi.
+Putting `/v1` in a URL is **one versioning option**, not a substitute for compatibility design and a migration process.
 
-## 5. Chọn API cục bộ hay API qua mạng?
+## 5. Choosing a Local API or a Network API
 
-Trước khi chọn công nghệ, hãy hỏi: **Ai sở hữu dữ liệu và quy tắc nghiệp vụ? Những ai cần dùng chức năng này? Hai bên phải triển khai độc lập đến mức nào? Mỗi request cần độ trễ, tính sẵn sàng và bảo mật ra sao?**
+Before choosing a technology, ask: **Who owns the data and business rules? Who needs to consume this capability? How independently must the two sides deploy? What latency, availability, and security does each request require?**
 
-| Tình huống | Hướng ưu tiên | Lý do và điều kiện |
+| Scenario | Preferred Direction | Rationale and Conditions |
 | --- | --- | --- |
-| Chuẩn hóa chuỗi, tính thuế/phí theo quy tắc ổn định dùng trong một ứng dụng | API cục bộ qua module/thư viện | Gọi thường xuyên, ít chi phí giao tiếp, triển khai gọn; cần quản lý phiên bản thư viện nếu nhiều ứng dụng cùng dùng |
-| Dịch vụ tồn kho là chủ sở hữu dữ liệu chung cho web, mobile và đối tác | API qua mạng | Một nơi thực thi quy tắc và kiểm soát cập nhật; cần auth, chống truy cập trùng, timeout, quan sát và hợp đồng dữ liệu |
-| Nhiều hệ thống khác ngôn ngữ phải truy cập cùng chức năng | API qua mạng hoặc giao thức tích hợp phù hợp | Giao thức/schema trung lập hơn so với việc chia sẻ một thư viện cùng runtime |
-| Chức năng tính toán thuần túy nhưng dùng hàng nghìn lần trong vòng lặp | API cục bộ hoặc xử lý theo lô | Tránh tạo quá nhiều round trip; nếu dữ liệu do dịch vụ khác sở hữu, cân nhắc batch/caching có kiểm soát |
-| Tác vụ xử lý lâu, không yêu cầu trả kết quả ngay | API qua mạng với job bất đồng bộ hoặc cơ chế thông điệp | Phản hồi mã công việc, cho phép truy vấn trạng thái/callback; cân nhắc retry, duplicate và quy trình đối soát |
-| Ứng dụng cần dữ liệu mới nhất từ hệ thống thanh toán bên thứ ba | API qua mạng do bên thứ ba cung cấp | Phụ thuộc hợp đồng và hạ tầng đối tác; cần kế hoạch lỗi, giới hạn lưu lượng, bảo mật và tương thích |
+| String normalization or tax/fee calculation with stable rules used within one app | Local API via module/library | Frequent calls, low communication overhead, compact deployment; requires library version management if shared across apps |
+| Inventory service acting as shared data owner for web, mobile, and partners | Network API | Single place to enforce rules and control updates; requires auth, duplicate prevention, timeouts, observability, and a data contract |
+| Multiple systems in different languages must access the same capability | Network API or suitable integration protocol | Protocol/schema is more neutral than sharing an in-runtime library |
+| Pure computation called thousands of times inside a loop | Local API or batch processing | Avoids excessive round trips; if data is owned by another service, consider controlled batching/caching |
+| Long-running task that does not require an immediate result | Network API with asynchronous job or messaging | Returns a job ID and allows status polling/callbacks; consider retries, duplicates, and reconciliation |
+| Application needs the latest data from a third-party payment system | Network API provided by the third party | Depends on partner contract and infrastructure; requires failure handling, rate limits, security, and compatibility planning |
 
-Có thể **kết hợp cả hai**: một API qua mạng nhận yêu cầu của đối tác; trong dịch vụ, các module gọi API cục bộ để tính toán; dịch vụ lại gọi API qua mạng của hệ thống sở hữu dữ liệu. Ranh giới chỉ nên được tách khi lợi ích độc lập về dữ liệu, vận hành, bảo mật hoặc khả năng mở rộng đủ lớn để bù chi phí phân tán.
+The two can be **combined**: a network API receives partner requests; inside the service, modules call local APIs for computation; and the service calls the network API of the system that owns the data. A boundary should only be split out when the benefits of independent data ownership, operations, security, or scalability outweigh the costs of distribution.
 
-Một lưu ý quan trọng: **cục bộ/qua mạng** là trục khác với **đồng bộ/bất đồng bộ**. Hàm cục bộ có thể trả `Promise` hoặc thực hiện bất đồng bộ; API qua mạng có thể đợi phản hồi trực tiếp (HTTP request-response) hoặc nhận công việc rồi trả kết quả sau (job, webhook, message/event). Không thể dựa vào từ “async” để kết luận một API chạy ở đâu.
+An important note: **local/network** is a different axis from **synchronous/asynchronous**. A local function can return a `Promise` or execute asynchronously; a network API can wait for an immediate response (HTTP request-response) or accept a job and return the result later (job, webhook, message/event). You cannot determine where an API runs simply from the word "async."
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-| Nhận định | Đánh giá chính xác |
+| Claim | Accurate Assessment |
 | --- | --- |
-| “Cứ dùng HTTP là gọi một API ở Internet.” | HTTP có thể chạy trong cùng máy, mạng nội bộ, VPC hoặc Internet. |
-| “API nội bộ luôn là API cục bộ.” | API nội bộ nói về phạm vi người dùng/quyền truy cập; rất nhiều API nội bộ là giao tiếp giữa dịch vụ qua mạng. |
-| “Dùng SDK thì không cần thiết kế xử lý lỗi mạng.” | SDK có thể gửi HTTP/gRPC ở bên dưới; timeout, xác thực, retry và lỗi dịch vụ vẫn tồn tại. |
-| “API cục bộ không bao giờ gặp lỗi và luôn nhanh.” | Hàm vẫn có thể lỗi logic, làm việc nặng hoặc gọi I/O ở phía sau. |
-| “Chia dịch vụ ra mạng luôn giúp hệ thống dễ mở rộng.” | Có thể triển khai độc lập, nhưng đổi lại có độ trễ, phụ thuộc runtime, phân tán dữ liệu và công vận hành lớn hơn. |
-| “Bật retry là đủ để khắc phục lỗi mạng.” | Retry sai có thể gây ghi dữ liệu trùng, quá tải hoặc tăng độ trễ; cần thiết kế tính idempotent và ngân sách retry. |
+| "Using HTTP means calling an API on the Internet." | HTTP can run on the same machine, an internal network, a VPC, or the Internet. |
+| "Internal APIs are always local APIs." | "Internal" refers to audience/access scope; many internal APIs are service-to-service communication over a network. |
+| "Using an SDK means you don't need to design network error handling." | An SDK may send HTTP/gRPC underneath; timeouts, authentication, retries, and service errors still exist. |
+| "Local APIs never fail and are always fast." | A function can still have logic bugs, heavy computation, or underlying I/O calls. |
+| "Splitting services over a network always makes a system more scalable." | It enables independent deployment, at the cost of latency, runtime dependencies, distributed data, and higher operational effort. |
+| "Turning on retries is enough to fix network errors." | Misconfigured retries can cause duplicate writes, overload, or higher latency; you must design idempotency and retry budgets. |
 
-## 7. Bài tập vận dụng: thiết kế luồng đặt hàng
+## 7. Practice Exercise: Designing an Order-Placement Flow
 
-Một hệ thống thương mại điện tử thực hiện các bước: (1) kiểm tra định dạng mã giảm giá; (2) kiểm tra tồn kho do hệ thống kho sở hữu; (3) tạo đơn hàng; (4) gửi email xác nhận. Nhóm phát triển có thể lựa chọn API cục bộ hoặc qua mạng cho từng bước như thế nào?
+An e-commerce system performs these steps: (1) validate the format of a promo code; (2) check inventory owned by the warehouse system; (3) create the order; (4) send a confirmation email. How should the engineering team choose between local and network APIs for each step?
 
-**Gợi ý phân tích:**
+**Analysis guide:**
 
-1. **Kiểm tra định dạng mã giảm giá:** có thể là hàm cục bộ vì đây là kiểm tra cú pháp đơn giản. Nếu cần xác định mã có hiệu lực và còn lượt sử dụng, phải hỏi hệ thống sở hữu quy tắc/dữ liệu đó.
-2. **Kiểm tra và giữ tồn kho:** thường gọi API qua mạng của dịch vụ kho nếu kho là nguồn dữ liệu chính. Chú ý việc “xem số lượng” và “giữ số lượng” không tương đương; khi giữ hàng phải quản lý cạnh tranh, lỗi không chắc chắn và idempotency.
-3. **Tạo đơn hàng:** dùng thành phần cục bộ nếu hệ thống đặt hàng sở hữu dữ liệu đơn; nếu một dịch vụ đơn hàng độc lập sở hữu dữ liệu thì cần hợp đồng qua mạng. Với yêu cầu tạo đơn qua mạng, nên có idempotency key và cách tra cứu trạng thái sau timeout.
-4. **Gửi email:** thường chuyển thành job hoặc thông điệp cho dịch vụ gửi email vì không cần chặn phản hồi tạo đơn. Cần chính sách gửi lại và chống gửi trùng theo yêu cầu nghiệp vụ.
+1. **Validate promo code format:** can be a local function because it is a simple syntax check. If it needs to verify whether the code is active and has remaining uses, it must ask the system that owns those rules/data.
+2. **Check and reserve inventory:** typically calls a network API on the inventory service if the warehouse is the authoritative data source. Note that "viewing quantity" and "reserving quantity" are not equivalent; reserving stock requires managing concurrency, uncertain failures, and idempotency.
+3. **Create the order:** use a local component if the ordering system owns order data; if a standalone order service owns the data, a network contract is needed. For a network order-creation request, include an idempotency key and a way to query status after a timeout.
+4. **Send email:** typically offloaded as a background job or message to an email service so it does not block the order-creation response. Requires retry and duplicate-prevention policies aligned with business rules.
 
-**Câu hỏi tự kiểm tra:** Nếu endpoint tạo đơn trả timeout sau 3 giây, client có thể kết luận đơn chưa tồn tại không? **Không.** Server có thể đã ghi đơn và mất phản hồi trên đường truyền. Client cần kiểm tra trạng thái bằng mã yêu cầu/idempotency key trước khi quyết định tạo lại.
+**Self-check question:** If the order-creation endpoint times out after 3 seconds, can the client conclude that the order does not exist? **No.** The server may have persisted the order and lost the response in transit. The client must check status using a request ID/idempotency key before deciding to create it again.
 
-## 8. Ghi nhớ khi thiết kế API tích hợp
+## 8. Takeaways for Integration API Design
 
-API cục bộ phù hợp khi các thành phần chia sẻ tiến trình, vòng đời triển khai và cần giao tiếp thường xuyên với chi phí thấp. API qua mạng phù hợp khi các hệ thống cần giao tiếp vượt ranh giới triển khai hoặc quyền sở hữu dữ liệu, nhưng yêu cầu hợp đồng rõ hơn về dữ liệu, bảo mật, lỗi, thời gian chờ và khả năng tương thích.
+Local APIs fit best when components share a process and deployment lifecycle and need frequent, low-overhead communication. Network APIs fit when systems must communicate across deployment boundaries or data ownership lines, requiring clearer contracts around data, security, errors, timeouts, and compatibility.
 
-Quyết định đúng không chỉ dựa trên tốc độ của một lời gọi. Hãy xét **ranh giới trách nhiệm và dữ liệu**, **chi phí vận hành**, **yêu cầu tin cậy** và **cách khôi phục khi giao tiếp thất bại**. Đây là nền tảng để lựa chọn các kiểu API và mô hình tương tác ở những bài tiếp theo.
+The right decision is not based solely on single-call speed. Evaluate **responsibility and data boundaries**, **operational cost**, **reliability requirements**, and **how to recover when communication fails**. This forms the foundation for choosing API styles and interaction models in the lessons that follow.

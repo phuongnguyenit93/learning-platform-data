@@ -1,14 +1,14 @@
-# Các thao tác làm thay đổi hoặc xóa cache của phiên
+# Operations That Modify or Clear the Session Cache
 
-Cache của phiên trong MyBatis là **local cache**, thường được gọi là cache cấp một. Nó thuộc về một `SqlSession`, giúp tái sử dụng kết quả truy vấn trong vòng đời của session đó và còn tham gia xử lý một số tình huống ánh xạ đối tượng có quan hệ lồng nhau.
+The session cache in MyBatis is the **local cache**, commonly called the first-level cache. It belongs to a `SqlSession`, enables reusing query results during that session's lifetime, and participates in handling certain object-mapping scenarios with nested relationships.
 
-Khi làm việc với MyBatis, cần phân biệt hai câu hỏi: thao tác nào làm dữ liệu trong cơ sở dữ liệu thay đổi, và thao tác nào làm MyBatis ngừng tái sử dụng kết quả đã giữ trong session. Hai việc này không luôn xảy ra cùng nhau. Một câu lệnh JDBC chạy bên ngoài MyBatis có thể thay đổi dữ liệu nhưng không xóa local cache; ngược lại, `clearCache()` xóa local cache mà không thực hiện SQL ghi dữ liệu.
+When working with MyBatis, distinguish two questions: which operations change data in the database, and which operations cause MyBatis to stop reusing results held in the session. These two things do not always happen together. A JDBC statement run outside MyBatis can change data without clearing the local cache; conversely, `clearCache()` clears the local cache without executing any write SQL.
 
-Bài học này giải thích các thao tác làm cache của phiên được thêm dữ liệu, bị thay đổi hoặc bị xóa, cùng cách áp dụng trong ứng dụng Java thuần và ứng dụng tích hợp Spring.
+This lesson explains the operations that populate, modify, or clear the session cache, along with how they apply in plain Java applications and Spring-integrated applications.
 
-## 1. Cache của phiên giữ những gì?
+## 1. What Does the Session Cache Hold?
 
-Xét mapper đơn giản:
+Consider a simple mapper:
 
 ```java
 public interface ProductMapper {
@@ -41,127 +41,127 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Nếu local cache có phạm vi `SESSION`, hai lần gọi `findById(10L)` qua cùng session có thể chỉ thực thi SQL một lần:
+If the local cache has `SESSION` scope, two calls to `findById(10L)` through the same session may execute SQL only once:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
          sqlSessionFactory.openSession()) {
     ProductMapper mapper = session.getMapper(ProductMapper.class);
 
-    Product first = mapper.findById(10L);  // Đọc DB, lưu kết quả local.
-    Product second = mapper.findById(10L); // Có thể lấy từ local cache.
+    Product first = mapper.findById(10L);  // Reads DB, stores result locally.
+    Product second = mapper.findById(10L); // Can fetch from local cache.
 }
 ```
 
-Để tập trung vào local cache, các ví dụ giả định không bật cache cấp hai cho mapper và không có interceptor tự thay đổi hành vi truy vấn.
+To focus on the local cache, the examples assume second-level caching is not enabled for the mapper and no interceptor alters query behavior.
 
-MyBatis không chỉ dùng tham số `id` làm khóa. Khóa local cache được tạo từ các thông tin như mapped statement, SQL thực tế sau khi xử lý SQL động, giá trị tham số, giới hạn phân trang `RowBounds` và định danh môi trường khi có. Vì vậy:
+MyBatis does not use only the `id` parameter as the key. The local cache key is built from information such as the mapped statement, actual SQL after dynamic SQL evaluation, parameter values, `RowBounds` pagination limits, and the environment identifier when present. Therefore:
 
-- Cùng statement và cùng điều kiện truy vấn có thể dùng lại một kết quả.
-- Đổi tham số thường tạo mục cache khác, không phải xóa mục cũ.
-- Hai statement khác nhau có thể có khóa khác nhau dù SQL nhìn giống nhau.
-- Hai `SqlSession` khác nhau có local cache riêng, kể cả khi đọc cùng bản ghi.
+- Same statement and same query conditions can reuse a result.
+- Changing parameters usually creates another cache entry rather than clearing the old entry.
+- Two different statements can have different keys even if the SQL looks identical.
+- Two different `SqlSession` instances have separate local caches, even when reading the same record.
 
-Local cache không theo dõi từng hàng dữ liệu như một bộ đồng bộ đối tượng với cơ sở dữ liệu. Nó lưu kết quả theo khóa truy vấn. Khi cần vô hiệu hóa vì thao tác ghi, MyBatis thường xóa toàn bộ local cache của session thay vì suy ra chính xác các truy vấn bị ảnh hưởng.
+The local cache does not track individual rows like an object-to-database synchronizer. It stores results by query key. When invalidation is needed due to a write operation, MyBatis typically clears the entire local cache of the session rather than deducing exactly which queries are affected.
 
-## 2. Bản đồ các thao tác chính
+## 2. Map of Key Operations
 
-| Thao tác | Tác động đến local cache của session |
+| Operation | Impact on Session Local Cache |
 |---|---|
-| SELECT không có mục cache phù hợp | Thực thi truy vấn và có thể đưa kết quả vào local cache |
-| SELECT trùng khóa | Có thể lấy lại kết quả đã giữ, nếu chưa bị xóa |
-| Thay đổi tham số truy vấn | Thường tạo khóa khác; mục cũ vẫn có thể tồn tại |
-| Sửa thuộc tính đối tượng đã được truy vấn | Có thể thay đổi đối tượng mà local cache đang tham chiếu |
-| `insert`, `update`, `delete` qua executor của session | Xóa local cache trước khi thực hiện thao tác ghi |
-| `SqlSession.clearCache()` | Xóa local cache, không commit hoặc rollback |
-| SELECT có `flushCache="true"` ở lời gọi truy vấn cấp ngoài | Xóa local cache trước khi xử lý truy vấn |
-| `commit()` hoặc `rollback()` qua `SqlSession` | Xóa local cache khi executor xử lý ranh giới này |
-| `close()` | Kết thúc session và loại bỏ khả năng tái sử dụng cache của nó |
-| `localCacheScope=STATEMENT` | Giới hạn cache trong một lượt thực thi statement cấp ngoài |
-| `flushStatements()` | Thực thi batch đang chờ; không phải lệnh xóa local cache tổng quát |
-| `useCache="false"` hoặc `cacheEnabled=false` | Không phải cách tắt local cache; các tùy chọn này chủ yếu điều khiển cache cấp hai |
+| SELECT without a matching cache entry | Executes the query and can put the result into the local cache |
+| SELECT with a matching key | Can retrieve the held result, if not cleared |
+| Changing query parameters | Usually creates a different key; old entries can still remain |
+| Mutating properties of a queried object | Can alter the object referenced by the local cache |
+| `insert`, `update`, `delete` via the session's executor | Clears the local cache before executing the write operation |
+| `SqlSession.clearCache()` | Clears the local cache; does not commit or roll back |
+| SELECT with `flushCache="true"` on a top-level query call | Clears the local cache before processing the query |
+| `commit()` or `rollback()` via `SqlSession` | Clears the local cache when the executor handles this boundary |
+| `close()` | Ends the session and eliminates reuse of its cache |
+| `localCacheScope=STATEMENT` | Limits the cache to a single top-level statement execution |
+| `flushStatements()` | Executes pending batch statements; not a general local cache clear command |
+| `useCache="false"` or `cacheEnabled=false` | Not a way to disable the local cache; these options primarily control the second-level cache |
 
-Bảng mô tả hành vi MyBatis thông thường. Khi dùng plugin hoặc cache tự triển khai, cần xem thêm hợp đồng của thành phần đó.
+The table describes standard MyBatis behavior. When using plugins or custom cache implementations, also check the contract of those components.
 
-## 3. SELECT bổ sung cache mà không xóa các kết quả trước
+## 3. SELECT Adds to Cache Without Removing Prior Results
 
-Với phạm vi `SESSION`, một chuỗi truy vấn có thể làm local cache tăng dần:
+With `SESSION` scope, a sequence of queries can cause the local cache to grow:
 
 ```java
-Product p10 = mapper.findById(10L); // Cache cho id = 10.
-Product p20 = mapper.findById(20L); // Thêm cache cho id = 20.
-Product again = mapper.findById(10L); // Có thể dùng lại kết quả đầu.
+Product p10 = mapper.findById(10L); // Caches id = 10.
+Product p20 = mapper.findById(20L); // Adds cache for id = 20.
+Product again = mapper.findById(10L); // Can reuse the first result.
 ```
 
-Việc truy vấn `id = 20` không tự xóa kết quả `id = 10`. Đây là điểm cần nhớ khi xử lý nhiều bản ghi trong một session dài: thay đổi tham số không làm local cache trở nên rỗng.
+Querying `id = 20` does not automatically remove the result for `id = 10`. This is important to remember when processing many records in a long session: changing parameters does not empty the local cache.
 
-Local cache cũng không có cấu hình TTL hoặc giới hạn số mục giống một hệ thống cache độc lập. Nếu một session thực hiện rất nhiều truy vấn khác nhau và tồn tại lâu, kết quả được giữ có thể làm tăng bộ nhớ. Có thể giảm vấn đề bằng cách rút ngắn vòng đời session, xóa cache tại các mốc phù hợp hoặc dùng `localCacheScope=STATEMENT` khi hành vi đó đáp ứng yêu cầu ứng dụng.
+The local cache also has no TTL or entry-count limit configuration like a standalone caching system. If a session runs very many distinct queries and stays open long, retained results can increase memory usage. You can mitigate this by shortening session lifetime, clearing the cache at suitable milestones, or using `localCacheScope=STATEMENT` when that behavior meets application needs.
 
-Nếu truy vấn thực sự không tìm thấy bản ghi, kết quả truy vấn rỗng cũng có thể được tái sử dụng. Vì vậy, sau lần đọc không thấy dữ liệu, một tác nhân khác chèn bản ghi vào cơ sở dữ liệu không bảo đảm session hiện tại sẽ tự phát hiện ở lần gọi y hệt tiếp theo.
+If a query actually finds no record, the empty query result can also be reused. Thus, after a read that finds no data, another actor inserting the record into the database does not guarantee the current session will automatically see it on an identical subsequent call.
 
-## 4. Sửa đối tượng trả về có thể làm thay đổi dữ liệu quan sát từ cache
+## 4. Modifying Returned Objects Can Alter Data Observed from Cache
 
-Local cache không mặc định tạo bản sao độc lập cho mỗi lần trả kết quả. Với mô hình đối tượng có thể thay đổi, các lần truy vấn có thể tham chiếu đến cùng một đối tượng đã được giữ trong session.
+The local cache does not create an independent copy for each returned result by default. With mutable object models, queries can reference the same object held in the session.
 
 ```java
 Product first = mapper.findById(10L);
-first.setName("Tên chỉ sửa trong bộ nhớ");
+first.setName("Name modified only in memory");
 
 Product second = mapper.findById(10L);
 System.out.println(second.getName());
-// Có thể in: Tên chỉ sửa trong bộ nhớ.
+// May print: Name modified only in memory.
 ```
 
-Nếu lần thứ hai dùng kết quả local cache, thay đổi Java ở `first` có thể xuất hiện ở `second` dù chưa gọi `UPDATE`. Điều này không có nghĩa MyBatis đã tự ghi dữ liệu xuống cơ sở dữ liệu.
+If the second call uses the local cache result, the Java mutation on `first` can appear on `second` even though `UPDATE` was never called. This does not mean MyBatis automatically wrote the data to the database.
 
-MyBatis không có cơ chế dirty checking tự động như một persistence context của ORM. Việc sửa thuộc tính đối tượng và việc chạy SQL cập nhật là hai thao tác riêng biệt.
+MyBatis has no automatic dirty-checking mechanism like an ORM persistence context. Modifying object properties and executing SQL updates are two separate operations.
 
-Có thể giảm nhầm lẫn bằng cách:
+Confusion can be reduced by:
 
-- Dùng DTO bất biến cho dữ liệu đọc khi phù hợp.
-- Tạo bản sao trước khi biến đổi dữ liệu phục vụ màn hình hoặc tính toán tạm.
-- Gọi statement cập nhật một cách tường minh khi cần lưu thay đổi.
-- Không dựa vào sự đồng nhất tham chiếu giữa các lần đọc như một hợp đồng nghiệp vụ.
+- Using immutable DTOs for read data where appropriate.
+- Creating a copy before transforming data for display or temporary calculations.
+- Calling an update statement explicitly when changes need to be persisted.
+- Not relying on reference identity across reads as a business contract.
 
-Nếu đã sửa đối tượng rồi gọi `clearCache()`, tham chiếu Java đang giữ trong biến `first` vẫn tồn tại và vẫn mang giá trị đã sửa. Xóa cache chỉ bỏ phần tham chiếu do cache quản lý; nó không khôi phục các đối tượng đã trả cho application code.
+If you mutate an object and then call `clearCache()`, the Java reference held in `first` still exists and still carries the modified value. Clearing the cache only removes the reference managed by the cache; it does not revert objects already returned to application code.
 
-## 5. INSERT, UPDATE và DELETE xóa local cache
+## 5. INSERT, UPDATE, and DELETE Clear the Local Cache
 
-Các lời gọi ghi dữ liệu của MyBatis cuối cùng đi qua đường `Executor.update(...)`, dù mapper thể hiện chúng bằng `insert`, `update` hay `delete`. Executor xóa local cache trước khi thực hiện thao tác ghi.
+MyBatis write calls ultimately pass through the `Executor.update(...)` path, whether expressed in the mapper as `insert`, `update`, or `delete`. The executor clears the local cache before executing the write operation.
 
 ```java
 Product before = mapper.findById(10L);
 
 mapper.updatePrice(10L, new java.math.BigDecimal("125000"));
-// Local cache của session đã bị xóa.
+// The session's local cache has been cleared.
 
 Product after = mapper.findById(10L);
-// Không dùng lại mục local cache được tạo bởi lần findById đầu.
+// Does not reuse the local cache entry created by the first findById.
 ```
 
-Có ba hệ quả quan trọng.
+There are three important consequences.
 
-### 5.1. Không chỉ xóa bản ghi vừa cập nhật
+### 5.1. Clears More Than Just the Updated Record
 
-Nếu session đã truy vấn sản phẩm 10, sản phẩm 20 và danh sách sản phẩm đang bán, một lần `updatePrice(10L, ...)` có thể xóa toàn bộ những kết quả local cache này.
+If the session has queried product 10, product 20, and a list of active products, a single `updatePrice(10L, ...)` call can clear all of those local cache results.
 
-MyBatis không cần phân tích xem statement ghi ảnh hưởng bảng nào hoặc mục cache nào. Cơ chế xóa toàn bộ giúp tránh tái sử dụng nhiều loại kết quả truy vấn không còn phù hợp.
+MyBatis does not need to analyze which table or cache entry the write statement affects. Clearing everything avoids reusing various query results that may no longer be valid.
 
-### 5.2. DML không ảnh hưởng dòng nào vẫn xóa local cache
+### 5.2. DML Affecting Zero Rows Still Clears the Local Cache
 
-Câu lệnh sau có thể trả về `0` vì không có sản phẩm tương ứng:
+The following call may return `0` because no matching product exists:
 
 ```java
 int changed = mapper.updatePrice(-999L, java.math.BigDecimal.ZERO);
 ```
 
-Local cache vẫn bị xóa vì việc xóa diễn ra trước khi executor biết số dòng ảnh hưởng. Nó không phụ thuộc điều kiện `changed > 0`.
+The local cache is still cleared because clearing occurs before the executor knows the affected row count. It does not depend on `changed > 0`.
 
-Cùng lý do đó, nếu thao tác DML gặp lỗi sau khi đã đi vào đường thực thi update, không nên kỳ vọng local cache trước đó còn nguyên vẹn.
+For the same reason, if a DML operation fails after entering the update execution path, you should not expect the previous local cache to remain intact.
 
-### 5.3. `flushCache="false"` trên DML không giữ lại local cache
+### 5.3. `flushCache="false"` on DML Does Not Preserve the Local Cache
 
-Đây là khác biệt dễ gây hiểu nhầm:
+This is an easily misunderstood distinction:
 
 ```xml
 <update id="updatePrice" flushCache="false">
@@ -169,13 +169,13 @@ Cùng lý do đó, nếu thao tác DML gặp lỗi sau khi đã đi vào đườ
 </update>
 ```
 
-Thuộc tính trên không ngăn đường `Executor.update(...)` xóa local cache. Việc xóa local cache khi DML xảy ra là hành vi riêng của executor.
+That attribute does not prevent the `Executor.update(...)` path from clearing the local cache. Clearing the local cache on DML is separate executor behavior.
 
-`flushCache` còn liên quan đến cache cấp hai, nhưng không thể dùng `flushCache="false"` trên update để biến local cache thành một vùng dữ liệu giữ nguyên bất chấp thao tác ghi.
+`flushCache` also pertains to the second-level cache, yet you cannot use `flushCache="false"` on an update to turn the local cache into an area that stays intact across write operations.
 
-## 6. `clearCache()` là lệnh xóa cache của chính session
+## 6. `clearCache()` Clears Only the Current Session's Cache
 
-Khi ứng dụng biết rằng dữ liệu có thể đã thay đổi ngoài đường ghi của session hiện tại, có thể chủ động xóa local cache:
+When the application knows data may have changed outside the current session's write path, it can proactively clear the local cache:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -184,7 +184,7 @@ try (org.apache.ibatis.session.SqlSession session =
 
     Product first = mapper.findById(10L);
 
-    // Một thao tác ngoài session có thể đã làm dữ liệu thay đổi.
+    // An operation outside the session may have changed the data.
     session.clearCache();
 
     Product refreshed = mapper.findById(10L);
@@ -193,19 +193,19 @@ try (org.apache.ibatis.session.SqlSession session =
 
 `clearCache()`:
 
-- Xóa các mục local cache của session hiện tại.
-- Không chạy `COMMIT` hoặc `ROLLBACK`.
-- Không tạo một connection hoặc giao dịch mới.
-- Không tự xóa local cache của session khác.
-- Không phải API xóa cache cấp hai của mapper.
+- Clears the local cache entries of the current session.
+- Does not execute `COMMIT` or `ROLLBACK`.
+- Does not open a new connection or transaction.
+- Does not automatically clear the local cache of any other session.
+- Is not an API to clear the mapper's second-level cache.
 
-Sau `clearCache()`, truy vấn tiếp theo không dùng mục local cache cũ, nhưng nếu cache cấp hai đang bật thì MyBatis vẫn có thể lấy kết quả từ tầng cache đó. Muốn chẩn đoán một lần đọc thực sự xuống cơ sở dữ liệu, cần kiểm soát cả hai tầng, chẳng hạn dùng statement có `useCache="false"` kết hợp xóa local cache hoặc một session thích hợp.
+After `clearCache()`, the next query will not use the old local cache entry, yet if the second-level cache is enabled, MyBatis can still retrieve the result from that cache layer. To diagnose a true database read, you must control both layers—for example, using a statement with `useCache="false"` combined with clearing the local cache or using an appropriate session.
 
-`clearCache()` thường hữu ích tại một ranh giới xử lý có chủ đích. Gọi sau mọi statement chỉ để “cho chắc” sẽ làm giảm khả năng tái sử dụng kết quả và có thể che khuất vấn đề thiết kế session hoặc giao dịch.
+`clearCache()` is typically useful at an intentional processing boundary. Calling it after every statement “just to be safe” reduces result reuse and can mask session or transaction design issues.
 
-## 7. SELECT với `flushCache="true"`
+## 7. SELECT with `flushCache="true"`
 
-SELECT thông thường không xóa cache trước khi đọc. Có thể yêu cầu MyBatis xóa cache khi statement được gọi:
+A regular SELECT does not clear the cache before reading. You can instruct MyBatis to clear the cache when the statement is called:
 
 ```xml
 <select id="findFreshById"
@@ -218,16 +218,16 @@ SELECT thông thường không xóa cache trước khi đọc. Có thể yêu c�
 </select>
 ```
 
-Trong một lời gọi truy vấn cấp ngoài thông thường:
+In a normal top-level query call:
 
-1. MyBatis thấy yêu cầu `flushCache` và xóa local cache.
-2. Statement không tái sử dụng được mục local cache vừa bị xóa.
-3. `useCache="false"` giúp bỏ qua cache cấp hai cho statement này.
-4. Kết quả vẫn có thể được đưa vào local cache trong quá trình truy vấn.
+1. MyBatis sees the `flushCache` request and clears the local cache.
+2. The statement cannot reuse the just-cleared local cache entry.
+3. `useCache="false"` skips the second-level cache for this statement.
+4. The result can still be placed into the local cache during query execution.
 
-Nếu tiếp tục gọi statement `findFreshById` ở cấp ngoài, nó lại xóa local cache trước lần đọc đó. Như vậy, hiệu quả không đến từ `useCache="false"` tắt cache cấp một; hiệu quả đến từ yêu cầu xóa cache trước truy vấn.
+If you continue calling `findFreshById` at the top level, it clears the local cache again before that read. Thus, the effect does not come from `useCache="false"` disabling the first-level cache; it comes from requesting a cache flush before the query.
 
-Với mapper annotation, có thể diễn đạt tương tự:
+With annotation-based mappers, this can be expressed similarly:
 
 ```java
 @org.apache.ibatis.annotations.Select("""
@@ -242,17 +242,17 @@ Với mapper annotation, có thể diễn đạt tương tự:
 Product findFreshById(long id);
 ```
 
-Cần cấu hình ánh xạ phù hợp nếu tên cột và thuộc tính không trùng nhau; ví dụ annotation trên giả định các tên `id`, `name`, `price` đã khớp.
+Configure appropriate mapping if column names and properties do not match; the annotation example above assumes `id`, `name`, and `price` already align.
 
-Ở tầng executor, việc xóa local cache do cờ `flushCache` của SELECT được xét tại ranh giới truy vấn cấp ngoài. Không nên xem thuộc tính này như một lệnh tùy ý xóa cache giữa mọi bước ánh xạ lồng nhau. Local cache còn phục vụ deferred loading và xử lý quan hệ đối tượng trong cùng lượt thực thi.
+At the executor level, clearing the local cache due to a SELECT's `flushCache` flag is evaluated at the top-level query boundary. Do not view this attribute as an arbitrary command to clear cache between every nested mapping step. The local cache also serves deferred loading and object-relationship resolution within the same execution.
 
-Ngoài ra, `flushCache` là thuộc tính đã có ý nghĩa với cache cấp hai nếu mapper bật tầng cache đó. Chỉ dùng nó khi chấp nhận phạm vi vô hiệu hóa tương ứng.
+Furthermore, `flushCache` already carries meaning for the second-level cache if the mapper enables that layer. Use it only when the corresponding invalidation scope is acceptable.
 
-## 8. Commit, rollback và đóng session
+## 8. Commit, Rollback, and Closing the Session
 
-### 8.1. Commit xóa local cache
+### 8.1. Commit Clears the Local Cache
 
-Trong quản lý session thủ công:
+In manual session management:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -263,17 +263,17 @@ try (org.apache.ibatis.session.SqlSession session =
     mapper.updatePrice(10L, new java.math.BigDecimal("150000"));
 
     session.commit();
-    // Local cache không giữ kết quả từ trước ranh giới commit này.
+    // The local cache does not retain results from before this commit boundary.
 
     mapper.findById(10L);
 }
 ```
 
-DML trước đó đã xóa local cache một lần. Commit tiếp tục là một ranh giới làm executor xóa cache và xử lý các statement đang chờ khi cần.
+The earlier DML already cleared the local cache once. Commit continues to act as a boundary where the executor clears the cache and flushes pending statements as needed.
 
-Không cần dùng `commit()` chỉ để làm mới cache. Commit có ý nghĩa giao dịch: nó có thể làm các thay đổi đang chờ trở nên bền vững. Nếu mục tiêu chỉ là bỏ kết quả truy vấn cũ, hãy dùng API dành cho cache.
+There is no need to use `commit()` merely to refresh the cache. Commit has transactional meaning: it can make pending changes durable. If the goal is only to discard stale query results, use the cache-specific API.
 
-### 8.2. Rollback cũng xóa local cache
+### 8.2. Rollback Also Clears the Local Cache
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -284,25 +284,25 @@ try (org.apache.ibatis.session.SqlSession session =
     mapper.updatePrice(10L, new java.math.BigDecimal("999999"));
 
     session.rollback();
-    // Dữ liệu ghi được rollback; local cache cũng bị xóa.
+    // Written data is rolled back; the local cache is also cleared.
 
     Product afterRollback = mapper.findById(10L);
 }
 ```
 
-Tuy nhiên, rollback không khôi phục thuộc tính của các đối tượng Java mà ứng dụng đã sửa và đang giữ. Nó tác động đến giao dịch cơ sở dữ liệu và cache do session quản lý, không phải mọi đối tượng trong bộ nhớ của ứng dụng.
+However, rollback does not restore properties of Java objects that the application already modified and holds. It affects the database transaction and the cache managed by the session, not all objects in application memory.
 
-Việc có gửi commit/rollback vật lý xuống connection còn phụ thuộc trạng thái session, chế độ auto-commit và cách quản lý giao dịch. Không suy ra rằng mọi lời gọi `commit()` hoặc `rollback()` luôn tạo đúng một lệnh JDBC tương ứng chỉ từ việc local cache bị xóa.
+Whether a physical commit/rollback is sent to the connection also depends on session state, auto-commit mode, and transaction management. Do not infer that every `commit()` or `rollback()` call always produces an exact corresponding JDBC command merely from seeing the local cache cleared.
 
-### 8.3. Đóng session kết thúc vòng đời cache
+### 8.3. Closing the Session Ends the Cache Lifecycle
 
-Sau `session.close()`, ứng dụng không được dùng tiếp session hoặc mapper lấy từ session đó. Local cache của session đã đóng không trở thành cache dùng chung cho session kế tiếp.
+After `session.close()`, the application must not continue using the session or mappers obtained from that session. A closed session's local cache does not become a shared cache for the next session.
 
-Dùng `try-with-resources` cho session do ứng dụng tự mở giúp tránh kéo dài connection và bộ nhớ. Trong tích hợp Spring, vòng đời session do MyBatis-Spring quản lý; không tự đóng session do template quản lý.
+Using `try-with-resources` for sessions opened directly by the application helps avoid leaking connections and memory. In Spring integration, session lifecycle is managed by MyBatis-Spring; do not manually close sessions managed by the template.
 
-## 9. `localCacheScope=STATEMENT` thay đổi thời gian giữ cache
+## 9. `localCacheScope=STATEMENT` Changes Cache Retention
 
-Mặc định thông thường là `SESSION`. Có thể giới hạn phạm vi:
+The typical default is `SESSION`. You can restrict the scope:
 
 ```xml
 <configuration>
@@ -312,7 +312,7 @@ Mặc định thông thường là `SESSION`. Có thể giới hạn phạm vi:
 </configuration>
 ```
 
-Với MyBatis Spring Boot Starter, cấu hình tương ứng thường được khai báo qua phần cấu hình MyBatis:
+With MyBatis Spring Boot Starter, the corresponding setting is typically declared in the MyBatis configuration section:
 
 ```yaml
 mybatis:
@@ -320,20 +320,20 @@ mybatis:
     local-cache-scope: STATEMENT
 ```
 
-Cần chọn một cách cấu hình thống nhất với ứng dụng; không đặt các giá trị mâu thuẫn giữa Java configuration, thuộc tính Spring Boot và tệp cấu hình MyBatis.
+Choose one consistent configuration method across the application; avoid putting conflicting values across Java configuration, Spring Boot properties, and the MyBatis config file.
 
-`STATEMENT` không có nghĩa là xóa bỏ hoàn toàn cơ chế local cache. MyBatis vẫn có thể dùng nó trong cùng một lượt thực thi, bao gồm các nhu cầu ánh xạ liên quan. Khi lượt truy vấn cấp ngoài kết thúc, local cache được xóa thay vì giữ để tái sử dụng cho lần gọi độc lập sau đó.
+`STATEMENT` does not mean completely removing the local cache mechanism. MyBatis can still use it within a single execution, including related mapping needs. Once the top-level query finishes, the local cache is cleared instead of being kept for reuse by a subsequent independent call.
 
-| Tình huống | `SESSION` | `STATEMENT` |
+| Scenario | `SESSION` | `STATEMENT` |
 |---|---|---|
-| Gọi cùng truy vấn hai lần độc lập trong một session | Có thể dùng lại kết quả local | Thông thường phải đọc lại qua các tầng tiếp theo |
-| Hỗ trợ ánh xạ trong cùng lượt thực thi | Có | Có |
-| Giữ nhiều kết quả khác nhau trong session dài | Có thể tăng dần | Giảm việc giữ kết quả qua nhiều lượt |
-| Bảo đảm thấy commit mới nhất của giao dịch khác | Không | Cũng không; còn phụ thuộc cache cấp hai và isolation |
+| Calling the same query twice independently in one session | Can reuse local result | Typically must read again through lower layers |
+| Supporting mapping within the same execution | Yes | Yes |
+| Retaining many different results in a long session | Can accumulate | Reduces retaining results across calls |
+| Guaranteeing visibility of another transaction's latest commit | No | Also no; still depends on second-level cache and isolation |
 
-Thay đổi phạm vi local cache cần xuất phát từ nhu cầu về vòng đời dữ liệu và bộ nhớ. Nó không thay thế việc chọn transaction isolation hoặc xây dựng chính sách cache cấp hai.
+Changing local cache scope should stem from data-lifetime and memory requirements. It does not replace choosing transaction isolation or designing a second-level cache policy.
 
-## 10. Những thao tác không tự làm mới local cache
+## 10. Operations That Do Not Automatically Refresh Local Cache
 
 ### 10.1. `useCache="false"`
 
@@ -343,56 +343,56 @@ Thay đổi phạm vi local cache cần xuất phát từ nhu cầu về vòng �
 </select>
 ```
 
-Cờ này điều khiển việc dùng cache cấp hai của statement. Nó không yêu cầu executor bỏ qua local cache. Trong cùng session có phạm vi `SESSION`, gọi lặp statement vẫn có thể dùng kết quả local.
+This flag controls whether the statement uses the second-level cache. It does not tell the executor to skip the local cache. Within the same session under `SESSION` scope, repeated calls to the statement can still use local results.
 
 ### 10.2. `cacheEnabled=false`
 
-Thiết lập toàn cục sau không phải công tắc tắt cache cấp một:
+The following global setting is not a switch to disable the first-level cache:
 
 ```xml
 <setting name="cacheEnabled" value="false"/>
 ```
 
-Ứng dụng vẫn cần hiểu local cache ngay cả khi chưa từng khai báo `<cache/>` trong mapper.
+The application still needs to account for the local cache even if `<cache/>` has never been declared in any mapper.
 
-### 10.3. TTL và `flushInterval` của `<cache>`
+### 10.3. TTL and `flushInterval` on `<cache>`
 
-Thuộc tính như `flushInterval` thuộc cấu hình cache cấp hai. Không dùng nó để giải thích khi nào local cache của một `SqlSession` tự hết hạn.
+Attributes like `flushInterval` belong to second-level cache configuration. Do not use them to explain when a `SqlSession`'s local cache expires.
 
-### 10.4. Ghi bằng JDBC trực tiếp hoặc bằng session khác
+### 10.4. Writing via Direct JDBC or Another Session
 
 ```text
-Session A: SELECT product 10 -> giữ kết quả local
+Session A: SELECT product 10 -> retains local result
 Session B: UPDATE product 10 -> COMMIT
-Session A: SELECT product 10 -> có thể dùng kết quả local cũ
+Session A: SELECT product 10 -> can still use stale local result
 ```
 
-Session B không biết local cache của A. Tương tự, nếu ứng dụng dùng JDBC trực tiếp, `JdbcTemplate`, một framework khác hoặc một tiến trình bên ngoài để ghi, session MyBatis hiện tại không tự nhận thông báo để xóa local cache.
+Session B is unaware of A's local cache. Likewise, if the application uses direct JDBC, `JdbcTemplate`, another framework, or an external process to write, the current MyBatis session is not automatically notified to clear its local cache.
 
-Ngay cả khi thao tác JDBC trực tiếp dùng cùng connection giao dịch, executor MyBatis cũng không tự suy ra rằng application code vừa chạy DML. Nếu cần đọc lại qua MyBatis, phải chủ động xử lý local cache và các điều kiện quan sát dữ liệu liên quan.
+Even when direct JDBC uses the same transaction connection, the MyBatis executor does not automatically infer that application code just executed DML. If you need to re-read through MyBatis, proactively manage the local cache and related data-visibility conditions.
 
 ### 10.5. `flushStatements()`
 
-Trong BATCH executor, `flushStatements()` gửi các DML đã gom xuống JDBC. DML đã đi qua đường update thường xóa local cache từ lúc được tiếp nhận. Vì vậy, có thể quan sát cache đã rỗng quanh một lần flush nhưng không nên quy nguyên nhân cho API flush.
+In the BATCH executor, `flushStatements()` sends queued DML statements down to JDBC. DML that passed through the update path usually cleared the local cache when it was accepted. Thus, you might observe an empty cache around a flush without attributing the cause to the flush API.
 
-`flushStatements()` không phải API xóa local cache tổng quát và cũng không phải commit. Khi cần xóa cache, gọi `clearCache()`; khi cần thực thi batch, gọi `flushStatements()`; khi cần kết thúc giao dịch, dùng cơ chế giao dịch thích hợp.
+`flushStatements()` is neither a general local-cache-clear API nor a commit. When you need to clear cache, call `clearCache()`; when you need to execute a batch, call `flushStatements()`; when you need to finish a transaction, use the appropriate transaction mechanism.
 
-## 11. Xóa cache không bảo đảm thấy dữ liệu mới nhất toàn hệ thống
+## 11. Clearing Cache Does Not Guarantee System-Wide Latest Data
 
-Giả sử session A đang ở trong một giao dịch có snapshot đọc ổn định. Session B cập nhật sản phẩm và commit. Session A gọi `clearCache()` rồi truy vấn lại.
+Suppose session A is inside a transaction using a stable read snapshot. Session B updates a product and commits. Session A calls `clearCache()` and queries again.
 
-Có hai lớp cần phân biệt:
+There are two layers to distinguish:
 
-1. **Lớp MyBatis:** mục local cache cũ đã bị xóa, nên không còn là nguồn cung cấp kết quả ở lần đọc đó.
-2. **Lớp cơ sở dữ liệu:** giao dịch A vẫn có thể nhìn snapshot cũ theo isolation và cơ chế của hệ quản trị cơ sở dữ liệu.
+1. **MyBatis layer:** the old local cache entry has been removed, so it is no longer the source of the result for that read.
+2. **Database layer:** transaction A can still see the old snapshot according to its isolation level and the DBMS mechanism.
 
-Do đó, kết quả không đổi sau `clearCache()` không tự chứng minh lệnh xóa cache không hoạt động. Cần kiểm tra SQL có thực sự được gửi, cache cấp hai có tham gia không, cùng isolation và thời điểm bắt đầu giao dịch.
+Therefore, an unchanged result after `clearCache()` does not prove that the cache-clearing command failed. Check whether SQL was actually sent, whether the second-level cache was involved, and check the isolation level and transaction start time.
 
-Không dùng `clearCache()` làm cơ chế kiểm soát cạnh tranh. Nếu yêu cầu nghiệp vụ cần ngăn cập nhật mất dữ liệu, hãy dùng phương án thích hợp như optimistic locking, câu lệnh cập nhật có điều kiện hoặc khóa của cơ sở dữ liệu.
+Do not use `clearCache()` as a concurrency-control mechanism. If business requirements need to prevent lost updates, use appropriate solutions such as optimistic locking, conditional update statements, or database locks.
 
-## 12. Vòng đời cache khi tích hợp Spring
+## 12. Cache Lifecycle with Spring Integration
 
-Trong một giao dịch Spring, MyBatis-Spring thường giữ một `SqlSession` gắn với `SqlSessionFactory` và giao dịch hiện tại. Nhiều mapper cùng factory có thể cùng dùng session này.
+Within a Spring transaction, MyBatis-Spring typically holds a `SqlSession` bound to the `SqlSessionFactory` and the current transaction. Multiple mappers sharing the same factory can share this session.
 
 ```java
 @org.springframework.transaction.annotation.Transactional
@@ -403,77 +403,77 @@ public void adjustPrice(long id, java.math.BigDecimal newPrice) {
 }
 ```
 
-Local cache bị xóa khi update đi qua executor. Phương thức đọc sau update không được dùng lại mục local cache của lần đọc trước. Điều này không có nghĩa mọi cache bên ngoài hay mọi session khác đã được xóa.
+The local cache is cleared when the update passes through the executor. The read method after the update will not reuse the local cache entry from the earlier read. This does not mean all external caches or all other sessions have been cleared.
 
-Nếu cần xóa chủ động, có thể inject `SqlSessionTemplate` phù hợp rồi gọi:
+If proactive clearing is needed, you can inject the appropriate `SqlSessionTemplate` and call:
 
 ```java
 sqlSessionTemplate.clearCache();
 ```
 
-Trong giao dịch hiện tại, lời gọi phải trỏ tới đúng factory/session đang được các mapper sử dụng. Với nhiều template, factory hoặc `DataSource`, cần phân biệt bean rõ ràng. Gọi `clearCache()` trên một template không liên quan không làm cache của mapper đích biến mất.
+Within the current transaction, the call must target the exact factory/session used by the mappers. With multiple templates, factories, or `DataSource` beans, distinguish the beans clearly. Calling `clearCache()` on an unrelated template does not remove the target mapper's cache.
 
-Ngoài giao dịch Spring, mỗi thao tác qua template thường có một vòng đời session ngắn riêng. Vì vậy, hai lần gọi mapper kế tiếp ở tầng service không mặc nhiên chia sẻ local cache như hai lần gọi trong một `SqlSession` tự mở.
+Outside a Spring transaction, each operation through the template typically has its own short-lived session. Therefore, two consecutive mapper calls at the service layer do not inherently share a local cache the way two calls in a manually opened `SqlSession` do.
 
-Không gọi `commit()`, `rollback()` hay `close()` trên `SqlSessionTemplate` để điều khiển cache. Đây là các thao tác do Spring quản lý và template không cho application code tự thực hiện. Hãy xác định đúng ranh giới giao dịch, rồi dùng `clearCache()` nếu chỉ muốn bỏ kết quả local.
+Do not call `commit()`, `rollback()`, or `close()` on `SqlSessionTemplate` to control caching. These operations are managed by Spring, and the template forbids application code from invoking them directly. Define proper transaction boundaries, then use `clearCache()` if you only want to discard local results.
 
-Một giao dịch cũng không tự lan sang `@Async`, `CompletableFuture` hoặc luồng tự tạo. Cache của session ở luồng gọi không nên được hiểu là một cache dùng chung cho các tác vụ đó.
+A transaction also does not automatically propagate to `@Async`, `CompletableFuture`, or manually spawned threads. The calling thread's session cache should not be treated as a shared cache for those tasks.
 
-## 13. Một số tình huống đặc biệt
+## 13. Some Special Situations
 
-### 13.1. SQL ghi dữ liệu được khai báo dưới `<select>`
+### 13.1. Write SQL Declared Under `<select>`
 
-Một số cơ sở dữ liệu hỗ trợ SQL ghi và trả dữ liệu, chẳng hạn `UPDATE ... RETURNING`. Nếu mapped statement được khai báo như SELECT, không được suy luận rằng mọi hành vi của đường update sẽ tự áp dụng.
+Some databases support SQL that writes and returns data, such as `UPDATE ... RETURNING`. If a mapped statement is declared as a SELECT, do not assume all update-path behaviors will apply automatically.
 
-Với phiên bản MyBatis hỗ trợ, cần cấu hình statement trả dữ liệu ghi đúng mục đích, bao gồm `affectData="true"` để quản lý trạng thái giao dịch phù hợp và `flushCache="true"` khi cần vô hiệu hóa cache. `useCache="false"` giúp tránh cache cấp hai cho kết quả này. Cú pháp SQL và tính hỗ trợ phụ thuộc cơ sở dữ liệu.
+In MyBatis versions that support it, configure the data-returning write statement according to its real intent, including `affectData="true"` for proper transaction state management and `flushCache="true"` when cache invalidation is needed. `useCache="false"` helps avoid second-level caching for this result. SQL syntax and support depend on the database.
 
-Điểm chính là local cache phản ứng theo đường thực thi và metadata của MyBatis, không phải một bộ phân tích SQL có thể tự nhận diện mọi tác dụng phụ.
+The main point is that the local cache reacts to MyBatis execution paths and metadata, not an SQL parser capable of detecting every side effect.
 
-### 13.2. Stored procedure có tác dụng ghi
+### 13.2. Stored Procedures with Write Side Effects
 
-Nếu một stored procedure thay đổi dữ liệu nhưng được gọi theo một đường truy vấn, ứng dụng cần khai báo và quản lý tác dụng đó rõ ràng. Đừng dựa vào tên thủ tục hoặc nội dung bên trong cơ sở dữ liệu để kỳ vọng MyBatis tự xóa cache đúng lúc.
+If a stored procedure modifies data yet is invoked along a query path, the application must declare and manage those effects explicitly. Do not rely on the procedure name or internal database logic expecting MyBatis to automatically clear the cache at the right moment.
 
-### 13.3. Nhiều mapper cùng một session
+### 13.3. Multiple Mappers in One Session
 
-Local cache thuộc session, không thuộc riêng từng namespace. Một DML chạy qua mapper A có thể khiến kết quả local của mapper B trong cùng session bị xóa. Ngược lại, cùng namespace nhưng chạy qua hai session không chia sẻ local cache.
+The local cache belongs to the session, not to individual namespaces. A DML statement executed through mapper A can cause local results of mapper B in the same session to be cleared. Conversely, the same namespace executed across two sessions does not share a local cache.
 
-## 14. Cách kiểm tra hành vi mà không nhầm với isolation hoặc cache cấp hai
+## 14. How to Test Behavior Without Confusing It with Isolation or Second-Level Cache
 
-Một kiểm thử tập trung vào local cache nên:
+A test focused on the local cache should:
 
-1. Dùng một session rõ ràng và tạm không bật cache cấp hai cho mapper thử nghiệm.
-2. Ghi nhận số lần JDBC thực sự thực thi SELECT bằng log hoặc công cụ đếm truy vấn phù hợp.
-3. Gọi cùng statement và cùng tham số hai lần để quan sát lần tái sử dụng.
-4. Thực hiện đúng một thao tác cần kiểm tra, chẳng hạn `clearCache()` hoặc update.
-5. Gọi lại truy vấn và đối chiếu số lần SQL thực thi cùng trạng thái dữ liệu.
+1. Use an explicit session and temporarily disable second-level caching for the test mapper.
+2. Record actual JDBC SELECT executions via logs or an appropriate query counter.
+3. Call the same statement with the same parameters twice to observe reuse.
+4. Perform the exact single operation under test, such as `clearCache()` or an update.
+5. Re-run the query and compare SQL execution counts along with data state.
 
-Các kịch bản có giá trị:
+Valuable scenarios:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Hai SELECT giống nhau trong `SESSION` | Lần hai có thể không gửi SQL |
-| SELECT, `clearCache()`, SELECT | Lần sau không dùng mục local cache trước đó |
-| SELECT, update ảnh hưởng 0 dòng, SELECT | DML vẫn làm local cache bị xóa |
-| SELECT, DML có `flushCache="false"`, SELECT | Local cache vẫn bị xóa bởi đường update |
-| SELECT có `useCache="false"` lặp lại | Local cache vẫn có thể được dùng |
-| Hai lời gọi độc lập trong `STATEMENT` | Không giữ kết quả local qua hai lời gọi |
-| Sửa thuộc tính đối tượng đã đọc | Có thể quan sát cùng thay đổi qua kết quả local |
-| Session khác ghi dữ liệu | Session hiện tại không tự vô hiệu hóa cache |
+| Two identical SELECTs in `SESSION` | Second call may send no SQL |
+| SELECT, `clearCache()`, SELECT | Later call does not use prior local cache entry |
+| SELECT, update affecting 0 rows, SELECT | DML still causes local cache to be cleared |
+| SELECT, DML with `flushCache="false"`, SELECT | Local cache is still cleared by the update path |
+| Repeated SELECT with `useCache="false"` | Local cache can still be used |
+| Two independent calls in `STATEMENT` | Local result is not retained across the two calls |
+| Mutate property of a read object | Same mutation can be observed through local result |
+| Another session writes data | Current session does not automatically invalidate its cache |
 
-Không chỉ dùng `assertSame()` để chứng minh mọi lần truy vấn đều dùng cache: mapper, plugin hoặc cách ánh xạ có thể tác động đến đối tượng trả về. Quan sát SQL giúp kiểm tra trực tiếp việc có thực thi truy vấn hay không.
+Do not rely solely on `assertSame()` to prove every query used the cache: mappers, plugins, or mapping behavior can affect returned objects. Observing SQL directly verifies whether a query executed.
 
-Khi kiểm thử với Spring, cần biết test có đang được bao bởi một giao dịch tự rollback hay không. Điều này ảnh hưởng vòng đời session, thời điểm commit và cách connection khác quan sát dữ liệu.
+When testing with Spring, know whether the test is wrapped in an auto-rolling-back transaction. This affects session lifetime, commit timing, and how other connections observe data.
 
-## 15. Chọn thao tác theo mục tiêu
+## 15. Choosing an Operation Based on the Goal
 
-| Mục tiêu | Cách thực hiện phù hợp |
+| Goal | Appropriate Approach |
 |---|---|
-| Bỏ kết quả truy vấn đã giữ trong session hiện tại | `SqlSession.clearCache()` hoặc `SqlSessionTemplate.clearCache()` đúng session |
-| Ghi thay đổi dữ liệu qua MyBatis | Dùng DML mapper; local cache của session được xóa theo đường update |
-| Đọc bằng statement luôn xóa cache local trước lần gọi cấp ngoài | Cân nhắc `flushCache="true"`, kiểm soát thêm cache cấp hai |
-| Tránh giữ kết quả local qua nhiều lời gọi truy vấn | Cân nhắc `localCacheScope=STATEMENT` hoặc rút ngắn session |
-| Thực thi các DML đã gom ở batch executor | `flushStatements()`, đồng thời giữ đúng ranh giới giao dịch |
-| Làm thay đổi giao dịch trở nên bền vững | Commit bằng cơ chế quản lý giao dịch đang dùng |
-| Đồng bộ cache giữa nhiều session hoặc nhiều máy | Thiết kế cơ chế khác phù hợp; local cache không cung cấp chức năng đó |
+| Discard query results held in the current session | `SqlSession.clearCache()` or `SqlSessionTemplate.clearCache()` on the right session |
+| Write data changes through MyBatis | Use DML mapper; session local cache is cleared along the update path |
+| Read via a statement that always clears local cache before a top-level call | Consider `flushCache="true"`, and also control second-level cache |
+| Avoid retaining local results across multiple query calls | Consider `localCacheScope=STATEMENT` or shorten the session |
+| Execute queued DML in a batch executor | `flushStatements()`, while keeping proper transaction boundaries |
+| Persist transactional changes durably | Commit using the active transaction management mechanism |
+| Synchronize cache across multiple sessions or machines | Design another suitable mechanism; the local cache does not provide that feature |
 
-Hiểu rõ thao tác nào xóa cache và thao tác nào chỉ làm thay đổi dữ liệu giúp dự đoán đúng kết quả đọc. Với local cache của MyBatis, ba điều cần theo dõi là session nào sở hữu cache, ranh giới nào đã vô hiệu hóa nó và kết quả sau đó được lấy từ local cache, cache cấp hai hay cơ sở dữ liệu.
+Knowing clearly which operations clear the cache and which only alter data helps predict read outcomes accurately. With MyBatis's local cache, the three things to track are which session owns the cache, which boundary invalidated it, and whether the subsequent result came from the local cache, the second-level cache, or the database.

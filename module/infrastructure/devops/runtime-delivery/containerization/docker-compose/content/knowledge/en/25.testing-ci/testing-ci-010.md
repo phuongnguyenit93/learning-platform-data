@@ -1,59 +1,59 @@
-# Ngăn kiểm thử truy cập nhầm dữ liệu hoặc dịch vụ của môi trường thật
+# Preventing Tests from Accidentally Touching Real Environment Data or Services
 
-Trong Docker Compose, một lệnh kiểm thử có thể chạy đúng cú pháp nhưng tác động sai hệ thống. Ví dụ, `docker compose run --rm tests` tạo container test thành công, nhưng biến `DATABASE_URL` lại trỏ tới database staging đang dùng chung với người khác; `docker compose down --volumes` được chạy với nhầm project và xóa volume chứa dữ liệu quan trọng; hoặc một pipeline CI lấy nhầm Docker context production và triển khai stack thử nghiệm lên daemon thật. Trạng thái `healthy` hay exit code `0` không chứng minh kiểm thử đã **được cô lập an toàn**.
+In Docker Compose, a test command can be syntactically valid yet hit the wrong system. For example, `docker compose run --rm tests` starts a test container successfully while `DATABASE_URL` points at a shared staging database; `docker compose down --volumes` runs against the wrong project and wipes a volume holding critical data; or a CI pipeline picks up the production Docker context and deploys a test stack onto a real daemon. Reporting `healthy` or exiting `0` never proves tests were **safely isolated**.
 
-Đây là lỗi có tác động lớn vì phép thử thường **chủ động ghi, sửa hoặc xóa dữ liệu**: tạo bảng tạm, seed fixture, thay quyền, dọn queue, gọi API gửi email hay xóa object storage. Nếu endpoint, credential hoặc tài nguyên bị chia sẻ nhầm, một bài test tưởng như vô hại có thể làm mất dữ liệu hay kích hoạt nghiệp vụ thật.
+This mistake carries severe impact because tests often **actively write, modify, or delete data**: creating temporary tables, seeding fixtures, altering roles, purging queues, calling email APIs, or deleting object storage. If an endpoint, credential, or resource is accidentally shared, an apparently harmless test can destroy data or trigger real business side effects.
 
-Bài thuộc chương **Kiểm thử và CI** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là thiết kế nhiều lớp bảo vệ để stack phát triển/kiểm thử tích hợp có thể tái tạo nhưng **không chạm nhầm tài nguyên của môi trường thật**: kiểm tra Docker context/daemon, cô lập Compose project và named volume, dùng network nội bộ, chặn cấu hình trỏ ra ngoài, cấp credential test riêng, xác minh danh tính database trước mọi phép ghi, giới hạn quyền và dọn dẹp đúng phạm vi. Bạn sẽ thực hành trên một Compose stack PostgreSQL cục bộ và một container one-off dùng `psql` làm smoke test.
+This lesson belongs to the **Testing and CI** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is designing defense-in-depth protections so reproducible development/integration test stacks **never touch real environment resources**: verifying the Docker context/daemon, isolating Compose projects and named volumes, using internal networks, blocking outbound misconfiguration, supplying dedicated test credentials, verifying database identity before any write, restricting privileges, and scoping cleanup. You will practice on a local PostgreSQL Compose stack with a one-off `psql` smoke test container.
 
-> **Quy tắc an toàn:** Mọi lệnh tạo/xóa dữ liệu trong bài chỉ dành cho project thử nghiệm do bạn sở hữu. Không chạy trên Docker daemon, volume, database, network hoặc account đang dùng bởi hệ thống thật. Các tên host, mật khẩu và dữ liệu mẫu dưới đây chỉ phục vụ lab. STEP 4 soạn nội dung hướng dẫn; không có kết quả chạy Docker thực tế được khẳng định.
+> **Safety rule:** Every create/delete command in this lesson is strictly for test projects you own. Never run them against a Docker daemon, volume, database, network, or account used by a real system. Hostnames, passwords, and sample data below are for lab use only. STEP 4 authors instructional content; no live Docker execution results are claimed.
 
-## 1. “Cô lập kiểm thử” phải kiểm soát cả đường đi đến đích
+## 1. "Test Isolation" Must Guard the Entire Path to the Target
 
-Một request từ test có thể đi qua nhiều lớp:
+A request from a test can traverse several layers:
 
 ```text
-CI runner / laptop developer
-     │ Docker CLI và biến DOCKER_HOST / DOCKER_CONTEXT
+CI runner / developer laptop
+     │ Docker CLI and DOCKER_HOST / DOCKER_CONTEXT variables
      ▼
-Docker daemon được chọn
+Selected Docker daemon
      │
-     ├── Compose project name (container/network/volume)
+     ├── Compose project name (containers/networks/volumes)
      │       │
      │       ├── test runner container
      │       │       │ network / DNS / env / secrets
      │       │       ▼
-     │       │    database hoặc service đích
+     │       │    target database or service
      │       │       │
      │       │       ▼
-     │       │    dữ liệu, queue, API, storage
+     │       │    data, queue, API, storage
      │       │
      │       └── named volume / bind mount
      │
-     └── Các project KHÁC trên cùng daemon
-             (có thể chứa dữ liệu thật)
+     └── OTHER projects on the same daemon
+             (which may hold real data)
 ```
 
-Phải chặn rủi ro ở **mỗi lớp**. Một tên project có tiền tố `qa-` không đủ nếu container vẫn nhận `DATABASE_URL` của production. Một network riêng không đủ nếu test runner được mount Docker socket hoặc có credential cloud có quyền xóa tài nguyên thật. Một database có tên `test_db` không đủ nếu database đó nằm trên server production và account test có quyền rộng.
+Risk must be blocked at **every layer**. A project name prefixed `qa-` is useless if the container still receives production's `DATABASE_URL`. A private network is useless if the test runner mounts the Docker socket or carries cloud credentials capable of deleting real resources. A database named `test_db` is unsafe if it lives on the production server and the test account holds broad privileges.
 
-| Lớp | Sai sót điển hình | Biện pháp cần có |
+| Layer | Typical mistake | Required safeguard |
 | --- | --- | --- |
-| Docker endpoint | CLI đang trỏ tới daemon production | Xác minh Docker context, endpoint và danh tính daemon; ưu tiên runner/daemon test độc lập |
-| Compose project | Nhiều job dùng cùng `-p`, ghi chung container/volume | Project name duy nhất cho mỗi job; không dùng tên production |
-| Network | Test truy cập URL/hostname của service thật | Network test riêng; không ghép external network production; kiểm soát egress |
-| Storage | `external: true` hoặc `volumes.name` trùng volume thật | Named volume do project test sở hữu, không chia sẻ tài nguyên cố định |
-| Credential | Nạp `.env.production`, cloud token hoặc DB password thật | Test-only secrets ít quyền; không cho CI job giữ credential production |
-| Endpoint ứng dụng | `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET` trỏ nhầm | Allowlist đích, fail-closed guard, kiểm chứng danh tính trước mọi thao tác ghi |
-| Test data | Chạy `DROP`, `TRUNCATE` hay seed vào dữ liệu có người dùng | Schema/DB test riêng, fixtures có thể tái tạo; backup khi thích hợp |
-| Cleanup | `down -v`/prune trên sai project/daemon | Chỉ dọn tài nguyên do job sở hữu sau khi xác minh scope |
+| Docker endpoint | CLI points at a production daemon | Verify Docker context, endpoint, and daemon identity; prefer dedicated test runners/daemons |
+| Compose project | Multiple jobs share `-p`, colliding on containers/volumes | Unique project name per job; never use production names |
+| Network | Test reaches real service URLs/hostnames | Dedicated test network; never join external production networks; restrict egress |
+| Storage | `external: true` or `volumes.name` matches a real volume | Test-project-owned named volumes; never share fixed external resources |
+| Credentials | Loads `.env.production`, cloud tokens, or real DB passwords | Low-privilege test-only secrets; never grant production credentials to CI test jobs |
+| App endpoints | `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET` mispointed | Target allowlist, fail-closed guards, identity verification before writes |
+| Test data | Runs `DROP`, `TRUNCATE`, or seeds against user data | Dedicated test schemas/DBs, reproducible fixtures; backups where relevant |
+| Cleanup | `down -v`/prune targets the wrong project or daemon | Remove only job-owned resources after verifying scope |
 
-**Defense in depth:** Mỗi biện pháp giảm một nhóm lỗi, không biện pháp nào thay thế tất cả những biện pháp còn lại. Đặc biệt, Docker Compose là công cụ quản lý ứng dụng container, **không tự tạo sandbox bảo mật hoàn chỉnh cho mọi kết nối ra ngoài**.
+**Defense in depth:** Each control mitigates one failure class; no single control replaces the rest. In particular, Docker Compose is a container orchestration tool and **does not automatically create a complete egress security sandbox**.
 
-## 2. Nhận diện Docker context và daemon trước khi chạy
+## 2. Identifying the Docker Context and Daemon Before Running
 
-### `docker context show` chỉ là bước đầu
+### `docker context show` Is Only the First Step
 
-Trước mọi `up`, `run` hoặc lệnh dọn dữ liệu, thực hiện:
+Before any `up`, `run`, or data-removal command, inspect:
 
 ```bash
 docker context show
@@ -63,20 +63,20 @@ docker info --format '{{.Name}}'
 docker compose version
 ```
 
-Các lệnh trên giúp nhận diện **context đang dùng**, endpoint cấu hình của context và tên daemon được kết nối. Với Docker Desktop, Docker Engine có thể chạy trong VM; với CI, CLI có thể đang trỏ tới một daemon khác hoặc dùng Docker-in-Docker. **Không suy từ hostname laptop hay thư mục làm việc rằng Docker daemon cũng nằm ở đó.**
+These commands identify the **active context**, its configured endpoint, and the connected daemon's name. With Docker Desktop, Docker Engine may run inside a VM; in CI, the CLI may target a remote daemon or Docker-in-Docker. **Never infer from your laptop hostname or working directory that the Docker daemon is local.**
 
-Kiểm tra thêm các nguồn override:
+Also check override sources:
 
-- `DOCKER_HOST` có thể chỉ định Docker endpoint khác với context mặc định, tùy cách CLI được gọi.
-- `DOCKER_CONTEXT` hoặc `docker --context ...` có thể đổi context; tùy chọn ở command line và biến môi trường có quy tắc ưu tiên riêng.
-- `docker compose --project-directory`, `COMPOSE_FILE` và nhiều tùy chọn `-f` có thể khiến bạn nạp một Compose model khác dự kiến.
-- `COMPOSE_PROJECT_NAME` hoặc `-p` có thể đổi danh tính tài nguyên của project; cần biết giá trị **hiệu lực**.
+- `DOCKER_HOST` can redirect the Docker endpoint away from the default context depending on how the CLI is invoked.
+- `DOCKER_CONTEXT` or `docker --context ...` switches contexts; CLI options and environment variables follow precedence rules.
+- `docker compose --project-directory`, `COMPOSE_FILE`, and multiple `-f` flags can load a different Compose model than expected.
+- `COMPOSE_PROJECT_NAME` or `-p` changes project resource identity; verify the **effective** value.
 
-Trong pipeline đáng tin cậy, runner nên dùng **daemon riêng chỉ dành cho test**, không cấp token có thể điều khiển production Docker host. Kiểm tra context/name là tín hiệu chẩn đoán, **không phải chứng thực bảo mật bất khả giả mạo**: context có thể bị đổi tên, và một endpoint production có thể mang tên nghe giống `test`. Với môi trường nhạy cảm, nên đối chiếu một định danh daemon/endpoint đã được phê duyệt và chặn kết nối production ở cấp hạ tầng.
+In reliable pipelines, runners should use a **dedicated test-only daemon**, without tokens capable of controlling production Docker hosts. Checking context/daemon names is a diagnostic signal, **not tamper-proof security verification**: contexts can be renamed, and a production endpoint could wear a `test`-like label. In sensitive environments, cross-check an approved daemon/endpoint identity and block production connectivity at the infrastructure level.
 
-### Một guard fail-closed đơn giản cho Bash CI
+### A Simple Fail-Closed Guard for Bash CI
 
-Ví dụ dưới đây **chỉ là đoạn kiểm tra trước khi deploy**, không tự tạo dữ liệu:
+The snippet below **only checks preconditions before running** and writes no data:
 
 ```bash
 set -eu
@@ -106,32 +106,32 @@ project="qa-${TEST_JOB_ID}"
 echo "Approved test project: $project"
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `EXPECTED_TEST_DOCKER_CONTEXT` phải là giá trị do **cấu hình CI đáng tin cậy** cấp, không phải đọc từ input do người tạo pull request tự cung cấp.
-2. `TEST_JOB_ID` là mã duy nhất mỗi job; guard giới hạn ký tự và đặt tiền tố `qa-`. Không cho một biến tùy ý thay đổi project thành tên production.
-3. Chặn `DOCKER_HOST` ngoài ý định vì nó có thể chuyển hướng CLI; tùy kiến trúc CI, thay quy tắc này bằng allowlist endpoint tường minh nếu thực sự cần remote daemon.
-4. Guard chưa đối chiếu danh tính daemon ở cấp hạ tầng và không ngăn một câu lệnh HTTP trong test gọi URL production. Cần những lớp bảo vệ tiếp theo.
+1. `EXPECTED_TEST_DOCKER_CONTEXT` must come from **trusted CI configuration**, never from pull-request author inputs.
+2. `TEST_JOB_ID` is unique per job; the guard restricts characters and prefixes `qa-`. Never let arbitrary input rename the project to a production name.
+3. Unintended `DOCKER_HOST` overrides are blocked because they redirect the CLI; depending on CI architecture, replace with an explicit endpoint allowlist if remote daemons are genuinely required.
+4. This guard does not verify daemon identity at the infrastructure layer, nor stop HTTP calls in test code from hitting production URLs. Subsequent layers are still required.
 
-**Quan trọng:** Không sao chép giá trị context `production` vào `EXPECTED_TEST_DOCKER_CONTEXT` chỉ để làm script “qua được”. Nếu không chắc daemon hiện tại có phải test hay không, **không chạy thao tác ghi/xóa** cho tới khi được xác minh.
+**Important:** Never copy `production` into `EXPECTED_TEST_DOCKER_CONTEXT` just to make the script "pass." Whenever unsure whether the current daemon is a test host, **do not run any write/delete commands** until verified.
 
-## 3. Compose project, volume và network: cô lập đúng phạm vi
+## 3. Compose Projects, Volumes, and Networks: Scoping Isolation Properly
 
-### Project name tách tài nguyên managed theo mặc định
+### Project Names Isolate Managed Resources by Default
 
-Ví dụ mỗi CI job dùng:
+For example, each CI job uses:
 
 ```bash
 docker compose -p qa-job-001 -f compose.test.yaml config --quiet
 docker compose -p qa-job-001 -f compose.test.yaml up -d db
 ```
 
-Với Compose dùng cách đặt tên tài nguyên mặc định, tên project tham gia vào tên container, network và named volume do project quản lý. Hai project `qa-job-001` và `qa-job-002` thông thường có những tài nguyên tách biệt.
+Under Compose's default resource naming, the project name prefixes project-managed containers, networks, and named volumes. Two projects `qa-job-001` and `qa-job-002` normally receive separate resources.
 
-Tuy nhiên, project name **không** cô lập tuyệt đối khi YAML chứa:
+However, project names **do not** isolate resources when YAML declares:
 
 ```yaml
-# PHẢN VÍ DỤ: không dùng các nguồn cố định này trong test CI.
+# ANTI-PATTERN: never use these fixed external sources in CI tests.
 volumes:
   shared_data:
     external: true
@@ -143,13 +143,13 @@ networks:
     name: company-backbone
 ```
 
-Hai tài nguyên `external: true` nằm ngoài vòng đời project. Nếu cùng trỏ tới volume/network đang dùng cho môi trường thật, chỉ thay `-p` **không** bảo vệ được dữ liệu.
+Both `external: true` resources live outside the project lifecycle. If they point to volumes or networks used by real environments, changing `-p` alone **cannot** protect the data.
 
-Một cách gây chia sẻ ngoài ý muốn khác là khai báo `volumes.some_data.name: company-shared-db` mà **không** có project prefix. Tên cố định này có thể làm các project đụng nhau hoặc trỏ cùng một tài nguyên managed. Ngoài ra, hai project khác nhau vẫn có thể dùng cùng bind mount host `/srv/company-data`, hoặc hai service có thể kết nối đến cùng external database. Cần review **source thật của tất cả mount và hostname đích**, không chỉ tên project.
+Another source of accidental sharing is setting `volumes.some_data.name: company-shared-db` **without** a project prefix. Fixed names cause projects to collide or share one managed resource. Likewise, two projects can still share a host bind mount `/srv/company-data`, or connect to the same external database. Always review **actual mount sources and target hostnames**, not just project names.
 
-### Test network riêng và giới hạn kết nối ra ngoài
+### Dedicated Test Networks and Limiting Outbound Connections
 
-Với dịch vụ chỉ cần nói chuyện với nhau trong lab:
+When services only need to talk to each other in the lab:
 
 ```yaml
 networks:
@@ -157,16 +157,16 @@ networks:
     internal: true
 ```
 
-Sau đó chỉ gắn `db` và `smoke` vào network này. Không khai báo `ports` cho database, không thêm `network_mode: host`, không gắn external network và không mount Docker socket. Điều này giúp giảm đường đi nhầm từ container test ra môi trường ngoài.
+Attach only `db` and `smoke` to this network. Declare no `ports` for the database, avoid `network_mode: host`, join no external networks, and never mount the Docker socket. This cuts off accidental paths from test containers to external environments.
 
-**Giới hạn cần hiểu:** `internal: true` giới hạn kết nối ngoài của **network đó**, nhưng không phải chính sách egress toàn hệ thống. Nếu container còn nối network khác, có quyền truy cập host/socket hoặc pipeline chạy lệnh trực tiếp trên runner, vẫn có đường truy cập tài nguyên thật. Với bảo vệ production, cần thêm network ACL/firewall, DNS/egress allowlist, phân quyền credential và runner độc lập.
+**Limitation to understand:** `internal: true` restricts outbound routing on **that network**, not system-wide egress. If a container joins a second network, holds host/socket access, or the pipeline runs host commands directly on the runner, paths to real resources still exist. Protecting production requires network ACLs/firewalls, DNS/egress allowlists, credential scoping, and isolated runners.
 
-## 4. Ngăn giá trị production lọt vào test từ biến môi trường và secrets
+## 4. Preventing Production Values from Leaking via Env Vars and Secrets
 
-Một service test có thể vô tình đọc giá trị khác với dự kiến do môi trường người chạy:
+A test service can accidentally read unintended values from the operator's environment:
 
 ```yaml
-# PHẢN VÍ DỤ: giá trị kế thừa có thể nguy hiểm.
+# ANTI-PATTERN: inherited values can be dangerous.
 services:
   tests:
     image: alpine:3.20
@@ -174,17 +174,17 @@ services:
       DATABASE_URL: "${DATABASE_URL}"
 ```
 
-Nếu CI nạp `DATABASE_URL` của production, container test sẽ nhận đúng URL nguy hiểm đó. Thậm chí một pipeline có `env_file: .env` có thể lấy nhầm tệp môi trường được tạo từ một job hoặc workspace khác. Việc đặt profile `test` không ngăn lỗi này.
+If CI has a production `DATABASE_URL` exported, the test container inherits that exact dangerous URL. Even `env_file: .env` can pick up a file left behind by another job or workspace. Setting `profiles: [test]` does not stop this mistake.
 
-Để hạn chế:
+To mitigate:
 
-- **Không truyền URL production vào test job.** Cấu hình test phải định nghĩa hostname/container port cụ thể như `PGHOST=db`, database `qa_sandbox`, role `qa_user`; tránh dùng biến endpoint tùy ý từ shell.
-- **Không reuse `.env.production` hoặc secret production** trong Compose file test. Cấp một file password test riêng, có vòng đời ngắn và quyền tối thiểu.
-- **Không dùng cùng cloud credential** cho test và production. Nếu cần email/payment/object storage, dùng sandbox account, fake service hoặc endpoint test được allowlist.
-- **Dùng `docker compose ... config --quiet` trước `up`** để bắt lỗi cấu hình; kiểm tra mô hình hiệu lực bằng `config` trong môi trường có kiểm soát. Output đầy đủ của `config` có thể lộ giá trị env/đường dẫn secret; không đẩy thẳng vào public CI logs.
-- **Kiểm tra các biến có thể ghi đè network/name** như `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME` và `DOCKER_HOST`, và dùng `-f`/`-p` tường minh cho bài test.
+- **Never pass production URLs into test jobs.** Test configs must declare concrete internal hostnames/ports such as `PGHOST=db`, database `qa_sandbox`, role `qa_user`; avoid inheriting arbitrary endpoint variables from the shell.
+- **Never reuse `.env.production` or production secrets** in test Compose files. Supply a dedicated, short-lived, least-privilege test password file.
+- **Never share cloud credentials** between test and production. For email, payment, or object storage, use sandboxes, fake services, or allowlisted test endpoints.
+- **Run `docker compose ... config --quiet` before `up`** to catch config errors; review the effective model with `config` in controlled environments. Full `config` output can expose env values and secret paths; never dump it directly into public CI logs.
+- **Inspect override variables** like `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME`, and `DOCKER_HOST`, and pass `-f`/`-p` explicitly for tests.
 
-Một mẫu cho ứng dụng test không phụ thuộc vào URL do người chạy cung cấp:
+A pattern that avoids relying on caller-supplied URLs:
 
 ```yaml
 environment:
@@ -194,19 +194,19 @@ environment:
   PGUSER: qa_user
 ```
 
-Ngay cả với mẫu này, nên kiểm tra **database thực đã kết nối** bằng SQL trước bất kỳ lệnh ghi dữ liệu nào; sai DNS, external network hoặc cấu hình ghép nhiều file vẫn có thể làm đích kết nối khác dự kiến.
+Even with this pattern, verify the **actual connected database** via SQL before any write statement; DNS, external networks, or multi-file merges can still route traffic unexpectedly.
 
-## 5. Phòng lab: một DB test cục bộ, một smoke job và không có kết nối production
+## 5. Lab: Local Test DB, One Smoke Job, and Zero Production Connectivity
 
-Lab này chỉ dùng:
+This lab uses only:
 
-1. `db`: PostgreSQL 16 trong named volume riêng của Compose project.
-2. `smoke`: container one-off dùng `psql`, đọc secret test và chạy assertion.
-3. Network `isolated_test_net` đặt `internal: true`, **không publish cổng DB ra host**, không có external network/volume.
+1. `db`: PostgreSQL 16 inside the Compose project's own named volume.
+2. `smoke`: one-off container running `psql`, reading a test secret, and executing assertions.
+3. Network `isolated_test_net` set to `internal: true`, **no published DB host ports**, and no external networks/volumes.
 
-Các lệnh viết trong phần này là cho **database test mới, do bạn sở hữu**. Dù lab không cố xóa dữ liệu, một số câu SQL sẽ tạo bảng và insert marker; đừng dùng Docker context production.
+Commands here target a **brand-new test database you own**. Although the lab avoids destructive wipes, SQL statements create tables and insert markers; never run on a production Docker context.
 
-### Bước 1 — Chuẩn bị thư mục lab
+### Step 1 — Prepare the Lab Directory
 
 ```text
 compose-qa-isolation/
@@ -217,25 +217,25 @@ compose-qa-isolation/
     └── test_db_password.txt
 ```
 
-Từ thư mục `compose-qa-isolation`, với Bash/Zsh hoặc WSL2:
+From `compose-qa-isolation`, in Bash/Zsh or WSL2:
 
 ```bash
 mkdir -p init secrets
 printf 'qa-password-for-local-lab-only\n' > secrets/test_db_password.txt
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\init', '.\secrets' | Out-Null
 Set-Content -Path '.\secrets\test_db_password.txt' -Value 'qa-password-for-local-lab-only'
 ```
 
-Đây là password **công khai chỉ dành cho lab**. Không dùng trên máy chủ dữ liệu thật và không commit file chứa credential thực. Trong repository công ty, file secret từ CI nên được tạo qua cơ chế secret của job và xóa cùng workspace test, không tái sử dụng mật khẩu của môi trường thật.
+This password is **public and strictly for the lab**. Never use it on real database servers and never commit real credential files. In corporate repositories, CI should provision secret files dynamically via the job's secret mechanism and delete them with the test workspace, never reusing real environment passwords.
 
-### Bước 2 — Seed dấu nhận diện riêng cho DB test
+### Step 2 — Seed a Dedicated Identity Marker for the Test DB
 
-Lưu tệp `init/001-identity.sql`:
+Save `init/001-identity.sql`:
 
 ```sql
 CREATE TABLE qa_identity (
@@ -247,11 +247,11 @@ INSERT INTO qa_identity (id, marker)
 VALUES (1, 'compose-qa-sandbox-v1');
 ```
 
-Image PostgreSQL chính thức thực thi các script trong `/docker-entrypoint-initdb.d` khi khởi tạo **cluster mới**. Bảng `qa_identity` đóng vai trò dấu nhận diện để smoke test **đọc và kiểm tra trước khi ghi** vào database.
+The official PostgreSQL image executes scripts in `/docker-entrypoint-initdb.d` when initializing a **fresh cluster**. The `qa_identity` table acts as an identity marker that the smoke test **reads and verifies before writing** to the database.
 
-Dấu `compose-qa-sandbox-v1` chỉ là ví dụ dễ hiểu, **không phải chứng chỉ bảo mật**: một database khác có thể sao chép cùng marker. Trong CI nhạy cảm, nên cấp một marker/test-run identifier khó trùng từ quy trình tạo tài nguyên được kiểm soát, đồng thời đối chiếu daemon, network, database, role và endpoint bằng các hàng rào độc lập.
+`compose-qa-sandbox-v1` is a simple illustrative value, **not a security certificate**: another database could copy the same string. In sensitive CI, inject a unique per-run/provisioned identifier from a controlled resource-creation workflow, and enforce daemon, network, database, role, and endpoint checks independently.
 
-### Bước 3 — Viết `compose.test.yaml`
+### Step 3 — Write `compose.test.yaml`
 
 ```yaml
 services:
@@ -301,7 +301,7 @@ services:
       - |
         export PGPASSWORD="$$(cat /run/secrets/test_db_password)"
 
-        # READ-ONLY identity check trước bất kỳ phép ghi nào.
+        # READ-ONLY identity check before any writes.
         actual_db="$$(psql -X -At -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
         actual_user="$$(psql -X -At -v ON_ERROR_STOP=1 -c 'SELECT current_user')"
         if [ "$$actual_db" != "qa_sandbox" ] || [ "$$actual_user" != "qa_user" ]; then
@@ -316,7 +316,7 @@ services:
           exit 32
         fi
 
-        # Chỉ ghi sau khi đã kiểm tra đúng DB, role và marker.
+        # Write ONLY after confirming exact DB, role, and marker.
         psql -X -v ON_ERROR_STOP=1 <<'SQL'
         BEGIN;
         CREATE TABLE IF NOT EXISTS qa_actions (
@@ -349,22 +349,22 @@ secrets:
     file: ./secrets/test_db_password.txt
 ```
 
-**Điểm bảo vệ quan trọng trong mẫu:**
+**Important safeguards in this template:**
 
-- `db` là **container PostgreSQL thuộc chính project test**, không có `DATABASE_URL` trỏ ra ngoài, không publish `5432` và chỉ tham gia network nội bộ.
-- `smoke` chạy như container one-off, có `profiles: [test]` để không tự khởi động cùng nhóm mặc định. Gọi đích danh `run smoke` vẫn chạy được theo hành vi explicit targeting của Compose V2.
-- `PGHOST=db` buộc client dùng service DNS nội bộ. Không có external network hoặc tên service dạng `prod-db.company...` trong cấu hình.
-- Hai service chỉ nhận **secret test**. Với Compose local, file-backed secret thường được cung cấp qua mount; file nguồn trên host vẫn cần quyền bảo vệ phù hợp.
-- Dấu `$$` trong `command` yêu cầu **Compose để lại ký tự `$`** cho shell bên trong container. Nếu chỉ viết `$actual_db`, Compose có thể nội suy từ môi trường host trước khi chạy container; đây là một lỗi nguy hiểm khi script chứa guard.
-- `PGPASSWORD` được đọc từ file secret vào môi trường của tiến trình test bên trong container. Điều này tránh đưa password vào câu lệnh CI, nhưng environment vẫn có thể đọc được bởi tiến trình có quyền phù hợp trong cùng container; không coi đây là mô hình secret production hoàn chỉnh.
-- `psql -X -At -v ON_ERROR_STOP=1` giúp nhận giá trị truy vấn gọn, không đọc cấu hình `psqlrc` và dừng khi có lỗi SQL. Script có `sh -e` và mã lỗi riêng cho mismatch.
-- Khối `BEGIN ... COMMIT` ghi dữ liệu test sau khi guard thành công; `ON CONFLICT` giúp cùng phép thử có thể chạy lại trên volume test mà không tạo bản ghi trùng.
+- `db` is the **test project's own PostgreSQL container**, with no external `DATABASE_URL`, no published `5432` port, and attached only to the internal network.
+- `smoke` runs as a one-off container with `profiles: [test]` so it does not start with default services. Targeting `run smoke` explicitly still works per Compose V2 explicit targeting rules.
+- `PGHOST=db` forces the client onto internal service DNS. No external network or `prod-db.company...` hostname exists in config.
+- Both services receive **only the test secret**. In local Compose, file-backed secrets are mounted into the container; keep host source files properly permissioned.
+- `$$` in `command` tells **Compose to preserve literal `$`** for the in-container shell. Writing `$actual_db` makes Compose interpolate from the host before container startup—a dangerous bug when scripts contain guards.
+- `PGPASSWORD` is loaded from the secret file into the test process's environment inside the container. This keeps the password out of CI CLI commands, though processes with sufficient container privileges can read environments; do not treat this as a complete production secret model.
+- `psql -X -At -v ON_ERROR_STOP=1` returns clean unaligned values, skips `psqlrc`, and halts on SQL errors. `sh -e` plus distinct exit codes handle mismatches.
+- `BEGIN ... COMMIT` writes test data only after all guards pass; `ON CONFLICT` lets the check rerun against the test volume without duplicate rows.
 
-**Lưu ý bảo mật:** Role `qa_user` được tạo làm role bootstrap của image, vì vậy có quyền cao trong cluster test. Trong hệ thống thật, nên phân tách role quản trị và role ứng dụng ít quyền. Đây là lý do càng phải bảo đảm database chỉ tồn tại trong môi trường thử nghiệm.
+**Security note:** `qa_user` is created as the image's bootstrap superuser role inside the test cluster. In real systems, separate admin roles from least-privilege application roles—all the more reason to ensure the database exists strictly in an isolated test environment.
 
-### Bước 4 — Kiểm tra model trước khi tạo bất kỳ container nào
+### Step 4 — Inspect the Model Before Creating Any Containers
 
-Đứng tại thư mục có `compose.test.yaml`:
+From the directory containing `compose.test.yaml`:
 
 ```bash
 docker context show
@@ -374,18 +374,18 @@ docker compose -p qa-local-001 -f compose.test.yaml config --services
 docker compose -p qa-local-001 -f compose.test.yaml config --profiles
 ```
 
-Kiểm tra thủ công rằng Docker context/endpoint là nơi **được phép chạy lab**, và file Compose **không có**:
+Manually verify that the Docker context/endpoint is **authorized for the lab**, and the Compose file contains **none** of:
 
-- `network_mode: host`, `external: true` trên network/volume hoặc host port database.
-- Bind mount vào thư mục dữ liệu thật, Docker socket, credential home directory hay cloud config.
-- URL database/queue/storage của production trong biến môi trường.
-- Thêm file `-f` không thuộc bộ test hoặc `COMPOSE_FILE` ngoài ý định.
+- `network_mode: host`, `external: true` on networks/volumes, or database host ports.
+- Bind mounts to real data directories, the Docker socket, credential home directories, or cloud configs.
+- Production database/queue/storage URLs in environment variables.
+- Extra `-f` files outside the test set or unintended `COMPOSE_FILE` values.
 
-`config --quiet` chỉ xác nhận mô hình được Compose chấp nhận; **không tự kiểm tra rằng Docker endpoint là test hoặc mọi hostname đều an toàn**. `config --services`/`config --profiles` cho biết các service/profile trong mô hình, không chứng minh service đã chạy.
+`config --quiet` confirms only that Compose accepts the syntax/schema; **it does not check that the Docker endpoint is a test host or that hostnames are safe**. `config --services`/`config --profiles` list configured items, not running containers.
 
-### Bước 5 — Dựng DB cục bộ và chạy smoke job
+### Step 5 — Start the Local DB and Run the Smoke Job
 
-Sau khi đã xác nhận daemon đúng:
+After confirming the target daemon:
 
 ```bash
 docker compose -p qa-local-001 -f compose.test.yaml up -d db
@@ -394,17 +394,17 @@ docker compose -p qa-local-001 -f compose.test.yaml ps -a
 docker compose -p qa-local-001 -f compose.test.yaml run --rm -T smoke
 ```
 
-Kỳ vọng ở một volume test **mới**:
+Expected output on a **fresh** test volume:
 
 ```text
 PASS: correct QA database and transactional write
 ```
 
-Nếu DB vừa tạo, entrypoint dùng secret test để bootstrap `qa_sandbox` và thực thi file `001-identity.sql`. Healthcheck kết nối TCP tới `127.0.0.1` từ trong DB container, tránh việc chỉ thấy PostgreSQL tạm lắng nghe Unix socket trong giai đoạn bootstrap. `smoke` đợi `db` healthy trước khi chạy.
+On first DB creation, the entrypoint uses the test secret to bootstrap `qa_sandbox` and execute `001-identity.sql`. The healthcheck connects over TCP to `127.0.0.1` inside the DB container instead of mistaking temporary Unix-socket bootstrap listening for full readiness. `smoke` waits for `db` healthy before running.
 
-`run --rm -T smoke` tạo **container one-off**. Mã thoát của command test quyết định mã thoát của lệnh; `--rm` xóa container one-off khi kết thúc, **không tự xóa named volume**. Trong CI, không thêm `|| true` sau lệnh test, vì làm vậy có thể biến test thất bại thành job xanh giả.
+`run --rm -T smoke` creates a **one-off container**. The test command's exit code determines the CLI exit code; `--rm` removes the one-off container upon completion **without deleting the named volume**. In CI, never append `|| true` after test commands, as it turns failing tests into false-green jobs.
 
-### Bước 6 — Xác minh từ database và nhận diện tài nguyên
+### Step 6 — Verify from the Database and Identify Resources
 
 ```bash
 docker compose -p qa-local-001 -f compose.test.yaml exec -T db \
@@ -419,11 +419,11 @@ docker volume ls --filter label=com.docker.compose.project=qa-local-001
 docker volume inspect qa-local-001_test_pgdata
 ```
 
-Kỳ vọng thấy đúng marker `compose-qa-sandbox-v1` và note `written-only-in-qa`. Volume được đặt tên theo project, thông thường là `qa-local-001_test_pgdata`. Trên Docker Desktop, mountpoint của named volume có thể ở bên trong VM, không phải một thư mục trên host mà bạn có thể chỉnh sửa trực tiếp.
+Expect marker `compose-qa-sandbox-v1` and note `written-only-in-qa`. The volume is named per project, typically `qa-local-001_test_pgdata`. On Docker Desktop, named volume mountpoints live inside the VM rather than a directly editable host folder.
 
-Những lệnh này xác minh **hệ quả thử nghiệm ở chính database test**. Tuy nhiên, để kết luận không hề chạm môi trường thật, còn cần log audit/network/CI environment và hàng rào quyền truy cập: chỉ một phép SELECT đúng không đủ để chứng minh mọi kết nối ngoài đã bị chặn.
+These checks verify **test effects inside the test database itself**. However, proving no real environment was touched also requires audit/network/CI-env logs and access-control boundaries: a single passing `SELECT` alone never proves all outbound paths are blocked.
 
-### Bước 7 — Chạy lại và dọn đúng tài nguyên sở hữu
+### Step 7 — Rerun and Clean Up Only Owned Resources
 
 ```bash
 docker compose -p qa-local-001 -f compose.test.yaml run --rm -T smoke
@@ -431,49 +431,49 @@ docker compose -p qa-local-001 -f compose.test.yaml down
 docker volume inspect qa-local-001_test_pgdata
 ```
 
-Lần chạy lại dùng `ON CONFLICT` nên kết quả vẫn là một hàng với note như kỳ vọng. `down` thông thường gỡ container và network nhưng **giữ named volume**, thuận tiện khi cần điều tra kết quả test.
+Rerunning uses `ON CONFLICT`, keeping one row with the expected note. Plain `down` removes containers and networks while **preserving named volumes**, useful when inspecting test outcomes.
 
-Nếu thực sự muốn xóa **volume riêng của lab**, chỉ sau khi xác nhận project `qa-local-001`, daemon và dữ liệu đã được phép mất:
+If you truly want to remove **this lab's dedicated volume**, run only after verifying project `qa-local-001`, the daemon, and that the data may be discarded:
 
 ```bash
-# CHỈ dành cho project test disposable đã được kiểm chứng:
+# ONLY for a verified disposable test project:
 docker compose -p qa-local-001 -f compose.test.yaml down --volumes
 ```
 
-Không chạy `down --volumes` hoặc `docker volume prune` trên daemon chứa dữ liệu không thuộc quyền quản lý của bạn. Với tài nguyên `external: true`, `down --volumes` không xóa external volume theo cơ chế Compose, nhưng một thao tác `docker volume rm` thủ công vẫn có thể xóa nếu điều kiện của Engine cho phép.
+Never run `down --volumes` or `docker volume prune` on a daemon holding data you do not own. For `external: true` resources, Compose `down --volumes` skips external volumes, yet a manual `docker volume rm` can still delete them if Engine permissions allow.
 
-## 6. Kiểm tra đúng đích database **trước** khi thực hiện SQL ghi
+## 6. Verifying Database Identity **Before** Any SQL Write
 
-Một pattern test có sức bảo vệ cao hơn `SELECT 1` là **pre-write identity assertion**:
+A pattern offering stronger protection than `SELECT 1` is a **pre-write identity assertion**:
 
 ```text
-1. Kết nối tới hostname đã cho phép (db nội bộ)
-2. Đọc current_database(), current_user, server identity/marker
-3. Nếu sai bất kỳ điều kiện nào → exit != 0, KHÔNG ghi
-4. Nếu đúng → mới chạy INSERT/UPDATE/DELETE phục vụ test
-5. Đọc lại dữ liệu và assert postcondition
+1. Connect to an allowlisted hostname (internal db)
+2. Read current_database(), current_user, server identity/marker
+3. If any check fails → exit non-zero, DO NOT write
+4. Only if all match → execute test INSERT/UPDATE/DELETE
+5. Read back data and assert postconditions
 ```
 
-Khi có địa chỉ server bên ngoài, chỉ tên database `test` thường **không đủ**. Một endpoint thật có thể chứa database tên `test` để QA sử dụng, hoặc một user test có quyền trên schema production. Nên xác minh:
+When external server addresses exist, a database named `test` alone is **insufficient**. A real server might host a QA database named `test`, or a test account might hold privileges across production schemas. Verify:
 
-| Tín hiệu | Ví dụ | Giới hạn |
+| Signal | Example | Limitation |
 | --- | --- | --- |
-| Đúng hostname được allowlist | `db` trên network Compose riêng | DNS/alias có thể bị thay nếu dùng network bên ngoài |
-| Đúng database và role | `current_database() = qa_sandbox`, `current_user = qa_user` | Cùng tên có thể có ở một server khác |
-| Marker tạo khi provision | `qa_identity.marker` khớp dự kiến | Marker copy được; nên dùng giá trị duy nhất cho job nếu rủi ro cao |
-| Đúng server/daemon | Docker context/endpoint đã phê duyệt | Tên context có thể đổi; cần đối chiếu hạ tầng |
-| Đúng quyền | Role test không có quyền tới production | Một role quyền rộng có thể vượt qua guard lỗi |
-| Không có egress production | Network ACL hoặc runner tách biệt | `internal: true` một mình không ngăn mọi đường truy cập |
+| Allowlisted hostname | `db` on private Compose network | DNS/aliases can be altered if external networks are joined |
+| Exact database and role | `current_database() = qa_sandbox`, `current_user = qa_user` | Another server can share identical names |
+| Provisioned marker | `qa_identity.marker` matches expected value | Markers can be copied; use job-unique values where risk is high |
+| Exact server/daemon | Approved Docker context/endpoint | Context names can change; verify at infrastructure level |
+| Restricted privileges | Test role lacks access to production | An overly broad role can bypass flawed guards |
+| No production egress | Network ACLs or isolated runner | `internal: true` alone does not block every path |
 
-**Không dựa vào một biện pháp duy nhất.** Nếu một script có lỗi khiến guard không chạy, credential test **cũng không được có quyền sửa production**. Đây là lợi ích quan trọng của quyền tối thiểu và môi trường CI riêng.
+**Never rely on a single control.** Even if a bug skips the script's guard, test credentials **must still lack permissions to modify production**. That is the core benefit of least privilege and isolated CI environments.
 
-### Test marker khác với dữ liệu seed nghiệp vụ
+### Test Markers Differ from Business Seed Data
 
-Marker không phải thứ được phép thay đổi bởi chức năng đang kiểm thử. Nếu một test tự `INSERT` marker vào bất kỳ database nào mà nó kết nối được **rồi mới kiểm tra marker**, guard sẽ vô dụng: nó có thể vừa ghi dấu vào DB thật. Marker phải được provision **trước** bằng quy trình tạo môi trường test đã kiểm soát, hoặc được đối chiếu với định danh hạ tầng đã tin cậy. Lab đặt marker trong init SQL của chính cluster test mới để diễn giải ý này.
+Markers must never be created by the code under test. If a test first `INSERT`s a marker into whichever database it connected to **and then checks that marker**, the guard is useless: it may have just written into production before noticing the wrong target. Provision markers **beforehand** via controlled test-environment setup, or compare against trusted infrastructure identifiers. The lab seeds its marker via init SQL inside the fresh test cluster to illustrate this.
 
-## 7. Chặn truy cập đến API thật, email, thanh toán, queue và object storage
+## 7. Blocking Calls to Real APIs, Email, Payments, Queues, and Object Storage
 
-Không phải test nào cũng chỉ dùng PostgreSQL. Một test tích hợp có thể gọi webhook, gửi email, trừ tiền giả lập, tạo ticket hoặc xóa object storage. Các endpoint này thường được quyết định bởi environment:
+Not every test talks only to PostgreSQL. Integration tests may trigger webhooks, send emails, charge payments, open tickets, or delete object storage. Those targets are commonly driven by environment variables:
 
 ```text
 PAYMENT_API_URL
@@ -486,69 +486,69 @@ AWS_PROFILE
 KUBECONFIG
 ```
 
-Khi test chạy trong container có network ra ngoài và vô tình nhận credential production, một request có thể gây side effect dù **database test hoàn toàn cô lập**.
+When tests run in a container with external internet/network access and accidentally receive production credentials, one request can cause real side effects even if the **test database is completely isolated**.
 
-Biện pháp:
+Safeguards:
 
-1. **Fake/stub service:** thay payment/email bằng fake container trong Compose, theo dõi request gửi tới fake thay vì dịch vụ thật.
-2. **Sandbox account do nhà cung cấp hỗ trợ:** dùng endpoint và credential được giới hạn ở sandbox; không dựa vào việc URL có chữ `sandbox` nếu quyền account vẫn bao trùm production.
-3. **Network allowlist/deny egress:** chặn lưu lượng từ test runner tới địa chỉ thật ở cấp runner/cluster/firewall; tránh chỉ tin vào quy ước của source code.
-4. **Credential scope:** test account không được phép truy cập resource production, ngay cả khi ai đó cấu hình sai URL.
-5. **Assertion trước thao tác:** kiểm tra endpoint, tenant/account ID, bucket/queue namespace, marker dữ liệu trước request có side effect.
-6. **Quan sát và audit:** ghi request ID, đích gọi và event category không chứa secret, đồng thời thiết lập cảnh báo nếu test identity xuất hiện ở môi trường thật.
+1. **Fake/stub services:** replace payment/email providers with fake containers in Compose and assert requests against the fake instead of live services.
+2. **Provider-supported sandbox accounts:** use sandbox endpoints and credentials scoped strictly to sandbox; never trust `sandbox` in a URL if the account also holds production rights.
+3. **Network allowlists/egress denial:** block traffic from test runners to live addresses at the runner/cluster/firewall layer instead of trusting code conventions alone.
+4. **Credential scoping:** test accounts must be denied access to production resources even if someone misconfigures a URL.
+5. **Pre-action assertions:** check endpoints, tenant/account IDs, bucket/queue namespaces, and data markers before issuing side-effecting calls.
+6. **Observability and auditing:** log request IDs, target destinations, and non-secret event categories, and alert if test identities ever appear in production.
 
-Ví dụ, thay vì để `PAYMENT_API_URL` mặc định trỏ tới hệ thống thật khi biến rỗng, ứng dụng trong chế độ test nên **từ chối khởi động** nếu không có endpoint sandbox được chấp nhận. **Fail closed** tốt hơn việc ngầm fallback sang production.
+For instance, instead of letting an empty `PAYMENT_API_URL` default to production, test mode should **refuse to start** without an approved sandbox endpoint. **Fail closed** beats silently falling back to production.
 
-### Tránh mount Docker socket và credential host vào test container
+### Avoid Mounting the Docker Socket or Host Credentials into Test Containers
 
-Không cấp `/var/run/docker.sock`, `~/.aws`, `~/.kube` hoặc SSH agent cho test runner nếu không bắt buộc. Socket Docker có thể trao quyền mạnh tới daemon; credential cloud/Kubernetes có thể vượt ra ngoài network Compose. Một container bị giới hạn bằng `internal: true` nhưng có Docker socket vẫn có thể yêu cầu daemon thực hiện các hành động khác nếu được phép. Cần kiểm soát khả năng này ở cấp runner thay vì chỉ chỉnh YAML.
+Never pass `/var/run/docker.sock`, `~/.aws`, `~/.kube`, or SSH agents into test runners unless strictly required. The Docker socket grants broad daemon control; cloud/Kubernetes credentials bypass Compose network boundaries. A container restricted by `internal: true` that still mounts the Docker socket can instruct the daemon to launch unisolated actions if permitted. Enforce this at the runner level rather than only editing YAML.
 
-## 8. Phân biệt kiểm thử có quyền ghi và kiểm thử chỉ đọc
+## 8. Separating Write-Capable Tests from Read-Only Tests
 
-Không phải kiểm thử nào cũng cần quyền tạo/xóa dữ liệu. Tách các cấp quyền:
+Not every check needs write or delete permissions. Separate privilege tiers:
 
-| Loại test | Quyền được cấp | Môi trường phù hợp |
+| Test type | Granted privileges | Appropriate environment |
 | --- | --- | --- |
-| Unit test không truy cập network | Không cần Docker secrets hoặc DB quyền ghi | Test runner độc lập, không kết nối production |
-| Smoke test read-only | Chỉ `SELECT`/HTTP GET an toàn theo hợp đồng | Môi trường test; nếu chạy gần production phải có phê duyệt rõ |
-| Integration test ghi dữ liệu | DB/queue/storage test riêng, quyền ghi giới hạn | Project/daemon test và dữ liệu disposable |
-| Migration test | Role quyền DDL trong **cluster test riêng** | Ephemeral DB với backup/fixtures kiểm soát |
-| Destructive/chaos test | Quyền cao nhưng **chỉ trên môi trường disposable** | Sandbox cô lập và có người chịu trách nhiệm cleanup |
+| Offline unit tests | No Docker secrets or writable DB access | Standalone runner with zero production connectivity |
+| Read-only smoke tests | Only safe `SELECT`/HTTP GET per contract | Test environment; if near production, requires explicit approval |
+| Write-capable integration tests | Dedicated test DB/queue/storage with scoped writes | Test project/daemon and disposable data |
+| Migration tests | DDL privileges inside a **separate test cluster** | Ephemeral DB with controlled fixtures/backups |
+| Destructive/chaos tests | High privileges **strictly in disposable environments** | Isolated sandbox with clear cleanup ownership |
 
-Một service `tests` có `profiles: [test]` không tự giảm SQL privileges; `profiles` chỉ quyết định **khi nào service được chọn chạy**. Tương tự, `depends_on` chỉ điều phối start/health, không cấp quyền hoặc xác minh đích database.
+Putting `profiles: [test]` on a `tests` service does not shrink SQL privileges; `profiles` only decides **when the service runs**. Likewise, `depends_on` coordinates startup/health without granting permissions or validating target databases.
 
-Với bài test ghi dữ liệu, nên giới hạn:
+For write-capable tests, constrain:
 
-- Tên schema/table test, quyền DDL/DML cần thiết và database cụ thể.
-- Thời hạn sống của credential, cơ chế rotate/revoke sau job.
-- Số bản chạy đồng thời; tránh hai job tranh cùng một DB/queue hoặc cập nhật cùng key.
-- Thao tác cleanup rõ ràng và có cách khôi phục khi test bị dừng giữa chừng.
+- Allowed test schemas/tables, required DDL/DML privileges, and specific databases.
+- Credential lifetimes and post-job rotation/revocation.
+- Concurrency limits so two jobs never contend over the same DB/queue or overwrite keys.
+- Explicit cleanup and recovery if tests abort mid-run.
 
-Mục tiêu là kể cả khi một test case quên guard, credential và network vẫn khiến việc truy cập production **không thể hoặc khó xảy ra ở mức hạ tầng**, thay vì chỉ tin vào ý thức của người viết test.
+The objective is ensuring that even if a test omits its guard, infrastructure-level credentials and networks make touching production **impossible or very hard**, rather than relying solely on test-author discipline.
 
-## 9. CI: fail-closed preflight, test, thu bằng chứng và cleanup an toàn
+## 9. CI: Fail-Closed Preflight, Testing, Evidence, and Safe Cleanup
 
-Một pipeline có thể dùng thứ tự:
+A pipeline can follow this sequence:
 
 ```text
-CI job trên runner/daemon TEST riêng
+CI job on dedicated TEST runner/daemon
    │
-   ├─ Kiểm tra context/endpoint/daemon identity
-   ├─ Kiểm tra quyền và nguồn biến/secrets
-   ├─ Chọn project name duy nhất, chỉ nạp compose.test.yaml
+   ├─ Verify context/endpoint/daemon identity
+   ├─ Verify permissions and env/secret sources
+   ├─ Pick unique project name; load ONLY compose.test.yaml
    ├─ docker compose config --quiet
-   ├─ Kiểm tra model: không có external prod network/volume/host mount
+   ├─ Inspect model: no external prod networks/volumes/host mounts
    ├─ docker compose up -d db
    ├─ docker compose run --rm -T smoke
-   │       ├─ xác minh DB identity trước SQL write
-   │       └─ assert business result sau write
-   ├─ Thu logs/exit code nếu lỗi (không lộ credential)
-   └─ Dọn CHỈ tài nguyên test job sở hữu
+   │       ├─ verify DB identity before SQL write
+   │       └─ assert business result after write
+   ├─ Collect logs/exit code on failure (no leaked credentials)
+   └─ Clean up ONLY test-job-owned resources
 ```
 
-### Mẫu Bash có guard và trap
+### Bash Template with Guards and Trap
 
-Ví dụ này giả định runner đã được phê duyệt là **Docker daemon riêng cho CI test**, các biến `EXPECTED_TEST_DOCKER_CONTEXT` và `TEST_JOB_ID` được cấp bởi hệ thống CI đáng tin cậy, cùng ba file lab đã chuẩn bị:
+This example assumes the runner is approved as a **CI-test-only Docker daemon**, `EXPECTED_TEST_DOCKER_CONTEXT` and `TEST_JOB_ID` are supplied by trusted CI config, and the three lab files are present:
 
 ```bash
 set -eu
@@ -576,13 +576,13 @@ esac
 project="qa-${TEST_JOB_ID}"
 file="compose.test.yaml"
 
-# Chỉ dùng file test; không nhận file/profile từ shell không đáng tin cậy.
+# Use only the test file; ignore untrusted shell file/profile overrides.
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME
 
 cleanup() {
   rc=$?
   trap - EXIT
-  # Trên daemon test riêng, project này chỉ thuộc job hiện tại.
+  # On a dedicated test daemon, this project belongs solely to the current job.
   docker compose -p "$project" -f "$file" ps -a || true
   docker compose -p "$project" -f "$file" logs --no-color --tail=60 db || true
   docker compose -p "$project" -f "$file" down --volumes --remove-orphans || true
@@ -596,141 +596,141 @@ docker compose -p "$project" -f "$file" run --rm -T smoke
 echo "PASS: isolated Compose CI smoke"
 ```
 
-**Giới hạn quan trọng của đoạn script:**
+**Important limitations of this script:**
 
-- Nó minh họa **thứ tự bảo vệ**, không thay việc phê duyệt daemon/endpoint và review nội dung Compose file. Một tên context đúng nhưng bị trỏ sang endpoint production vẫn nguy hiểm.
-- `unset COMPOSE_FILE ...` làm giảm nguy cơ môi trường shell vô tình chọn file/profile/project khác; các cờ `-f` và `-p` vẫn được truyền trực tiếp.
-- `down --volumes --remove-orphans` trong `cleanup` **chỉ chấp nhận được vì giả định project name duy nhất, tài nguyên test do job sở hữu và daemon tách biệt**. Không sao chép nguyên cleanup này sang shared runner với dữ liệu production. Nếu không chứng minh được toàn bộ giả định, **bỏ bước xóa volume và yêu cầu can thiệp có kiểm soát**.
-- Một số hệ CI chạy trap không đầy đủ khi job bị kill cưỡng bức; cần cơ chế TTL/garbage collection **có phạm vi theo label/job** do nền tảng test quản lý, không dùng `docker system prune` bừa bãi.
-- Để không lộ dữ liệu nhạy cảm, log cần được redacted; `docker compose logs` có thể chứa thông tin do ứng dụng tự in.
-- Script ở đây không triển khai allowlist endpoint mạng ở cấp firewall. Trong CI thật nên cấu hình bảo vệ đó độc lập với YAML của test.
+- It illustrates **protective ordering**, not a replacement for approving daemons/endpoints or reviewing Compose files. A matching context name pointed at a production endpoint remains dangerous.
+- `unset COMPOSE_FILE ...` reduces accidental shell overrides of files/profiles/projects, while `-f` and `-p` are passed explicitly.
+- `down --volumes --remove-orphans` inside `cleanup` is **acceptable only under the assumptions of a unique project name, job-owned test resources, and an isolated daemon**. Never copy this cleanup verbatim to a shared runner holding production data. Unless all assumptions are proven, **omit volume deletion and require controlled intervention**.
+- Some CI systems do not finish traps on hard kills; pair with **label/job-scoped** TTL garbage collection managed by the test platform, never indiscriminate `docker system prune`.
+- Redact logs to avoid leaking sensitive data; `docker compose logs` can contain anything the app printed.
+- This script does not implement firewall-level network egress allowlists. Real CI must enforce those protections independently of test YAML.
 
-### Vấn đề khi nhiều CI job chạy đồng thời
+### Handling Concurrent CI Jobs
 
-Nếu các job cùng dùng daemon, một `-p qa-test` cố định sẽ gây đụng container, volume và network. Mỗi job cần ID thực sự duy nhất. Tuy nhiên **project name khác không tách được host port cố định** như `127.0.0.1:8080:80`, cũng không tách một shared external volume, bind mount hoặc external API. Tránh publish host port khi không cần; dùng test client nằm trong cùng Compose network để kiểm tra nội bộ.
+When jobs share a daemon, a static `-p qa-test` causes container, volume, and network collisions. Every job needs a genuinely unique ID. Remember **different project names do not separate fixed host ports** like `127.0.0.1:8080:80`, shared external volumes, bind mounts, or external APIs. Avoid publishing host ports unnecessarily; put test clients inside the same Compose network for internal testing.
 
-Nếu test cần kiểm chứng ingress HTTP qua gateway, có thể cho một one-off HTTP client tham gia network của gateway rồi gọi `http://gateway:80`; cách này không cần publish cổng ra host nhưng vẫn kiểm chứng luồng proxy → API → DB. Nếu yêu cầu kiểm thử chính xác host-port/TLS bên ngoài, dùng một môi trường test có địa chỉ và port được cấp riêng, không tận dụng port production.
+If tests must verify HTTP ingress through a gateway, attach a one-off HTTP client to the gateway's network and call `http://gateway:80`; this tests proxy → API → DB without binding host ports. If external host-port/TLS testing is required, use a dedicated test environment with its own address and port allocation rather than sharing production ports.
 
-## 10. Kiểm tra cấu hình Compose hiệu lực để bắt đường đi nguy hiểm
+## 10. Inspecting Effective Compose Config to Catch Dangerous Paths
 
-Trước khi cho một file test chạy, cần review:
+Before allowing a test file to run, review:
 
-| Trường/tính năng Compose | Rủi ro | Câu hỏi bắt buộc |
+| Compose field/feature | Risk | Mandatory question |
 | --- | --- | --- |
-| `-f` / `COMPOSE_FILE` | Ghép file production hoặc override khác | File thực dùng là những file nào, theo thứ tự nào? |
-| `-p` / `COMPOSE_PROJECT_NAME` | Trỏ nhầm project đang chạy | Project cuối cùng có ID test duy nhất không? |
-| `services.*.environment` | URL, token, tenant production bị kế thừa | Có biến nào trỏ ngoài allowlist test không? |
-| `env_file` / `.env` | Nạp nhầm cấu hình production | File nguồn từ đâu, ai có thể sửa và giá trị cuối cùng ra sao? |
-| `secrets` / `configs` | Mount dữ liệu thật vào container test | Các source có thuộc môi trường test và được cấp đúng service không? |
-| `volumes` | Bind mount vào dữ liệu host, external volume cố định | Source, mount target và quyền ghi có an toàn không? |
-| `networks` / `external` | Container test chung network với service thật | Mạng có phải do project test sở hữu, cần giới hạn egress không? |
-| `network_mode: host` | Bỏ cơ chế network namespace riêng như mong muốn | Có lý do thật sự phải dùng host network không? |
-| `ports` | Publish DB hoặc test tool ra host | Có port không cần thiết, bind address quá rộng hay collision không? |
-| `depends_on` / `healthcheck` | Chỉ chứng minh ready, không chứng minh đúng target | Có assertion kiểm tra danh tính hệ thống trước write không? |
-| `profiles` | Vô tình bật migration/debug tool có quyền mạnh | Test target cụ thể hay bật cả profile, ai được phép chạy? |
-| `container_name` / resource `name` | Bỏ prefix project, dễ đụng tài nguyên | Có tên cố định hoặc trùng container/volume khác không? |
+| `-f` / `COMPOSE_FILE` | Merges production or stray override files | Exactly which files are active, and in what order? |
+| `-p` / `COMPOSE_PROJECT_NAME` | Targets a running project by mistake | Does the resolved project have a unique test ID? |
+| `services.*.environment` | Inherits production URLs, tokens, or tenants | Does any variable point outside the test allowlist? |
+| `env_file` / `.env` | Loads production configuration accidentally | Where do the files come from, who can edit them, and what resolves? |
+| `secrets` / `configs` | Mounts real data into test containers | Do sources belong to test and reach only intended services? |
+| `volumes` | Bind-mounts host data or fixed external volumes | Are sources, mount targets, and write permissions safe? |
+| `networks` / `external` | Places test containers on networks with real services | Does the test project own the network; is egress restricted? |
+| `network_mode: host` | Drops expected container network namespace isolation | Is there a genuine requirement for host networking? |
+| `ports` | Publishes databases or test tools to the host | Are any ports unnecessary, too broadly bound, or colliding? |
+| `depends_on` / `healthcheck` | Proves readiness only, not target identity | Does the test assert system identity before writing? |
+| `profiles` | Accidentally enables powerful migration/debug tools | Are you targeting a specific test or activating a broad profile? |
+| `container_name` / resource `name` | Bypasses project prefixing, risking collisions | Are any fixed names colliding with other containers/volumes? |
 
-**Đừng dùng `docker compose config` như công cụ cho phép một file nguy hiểm chạy chỉ vì YAML hợp lệ.** Parser kiểm tra cấu trúc, không xác thực rằng `DATABASE_URL` đang trỏ tới máy test. Khi review file phức tạp, có thể kết hợp policy-as-code/OPA/CI rule để chặn `external: true`, `network_mode: host`, Docker socket, source bind mount nhạy cảm, privileged mode và endpoint ngoài allowlist.
+**Never treat `docker compose config` as approval to run a dangerous file just because YAML is valid.** The parser checks structure, not whether `DATABASE_URL` points to a sandbox. For complex configs, pair reviews with policy-as-code/OPA/CI rules blocking `external: true`, `network_mode: host`, Docker sockets, sensitive host bind mounts, privileged mode, and non-allowlisted endpoints.
 
-Ngoài ra, một service có thể hard-code URL trong code ứng dụng, không xuất hiện trong Compose YAML. Vì vậy vẫn cần network egress policy, credential isolation và kiểm thử runtime để kiểm soát đường đi thật.
+Additionally, services can hardcode URLs inside application code absent from Compose YAML. You still need network egress policies, credential isolation, and runtime checks to control actual traffic paths.
 
-## 11. Dấu hiệu sự cố và cách xử lý khi nghi test đã chạm môi trường thật
+## 11. Warning Signs and Safe Response When Tests May Have Touched Production
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động an toàn |
+| Warning sign | Possible cause | Safe response |
 | --- | --- | --- |
-| Test trả dữ liệu giống production dù dùng project `qa-*` | `DATABASE_URL`/secret/external network dùng chung | Dừng các tác vụ ghi, kiểm tra endpoint và credential; không xóa dữ liệu để “làm sạch” |
-| `docker compose down -v` báo xóa volume không mong muốn | Sai project/context hoặc tài nguyên thuộc job khác | Ngừng cleanup tự động, giữ log và đối chiếu volume/backup |
-| CI smoke chạy được dù DB container test chưa khởi động | Client đang dùng endpoint khác hoặc test chỉ mock mà không biết | Kiểm tra `PGHOST`, actual DB identity và DNS của container |
-| DB marker khác, script dừng trước SQL | Đúng hành vi fail-closed, có thể kết nối sai DB hoặc volume cũ | Điều tra `-p`, volume, init SQL và nguồn endpoint; không ghi thử để “sửa marker” |
-| Job test email thật cho người dùng | SMTP endpoint hoặc token production được cấp | Dừng job, khóa credential/đích, thông báo đúng đội vận hành và kiểm tra audit |
-| Payment giả lập gây giao dịch thật | Dùng live credential hoặc sai endpoint | Dừng ngay, kích hoạt incident response theo quy trình thanh toán, đối soát giao dịch |
-| Test runner có thể đọc `/var/run/docker.sock` | Socket host/daemon được mount | Loại bỏ mount, thu hẹp quyền runner và rà soát các thao tác đã xảy ra |
-| Bật profile `test` nhưng thấy container khác còn chạy | Container từ lượt cũ hoặc project trùng tên | Dùng `ps -a`/labels theo đúng daemon và project; không prune toàn cục |
-| Job CI fail nhưng resource không được xóa | Trap không chạy do timeout/kill hoặc daemon lỗi | Dọn theo label/project test sau khi xác minh sở hữu, lưu log cần thiết |
-| Job test làm queue/DB sản xuất tăng tải | Network/credential không bị giới hạn | Ngăn đường truy cập ở tầng hạ tầng, không chỉ sửa tên biến |
+| Tests return production-like data despite `qa-*` project | Shared `DATABASE_URL`, secret, or external network | Halt all write jobs, inspect endpoints and credentials; do not wipe data to "clean up" |
+| `docker compose down -v` reports deleting unexpected volumes | Wrong project/context or another job's resources | Stop automated cleanup, preserve logs, reconcile volumes/backups |
+| CI smoke passes even though test DB container never started | Client hit another endpoint or test silently mocked | Inspect `PGHOST`, actual DB identity, and container DNS |
+| DB marker mismatched and script halted before SQL | Proper fail-closed behavior; hit wrong DB or stale volume | Investigate `-p`, volumes, init SQL, and endpoint source; never write to "fix the marker" |
+| Test job emailed real users | Production SMTP endpoint or token supplied | Stop job, revoke credentials/block target, notify ops, audit |
+| Simulated payment triggered a live transaction | Live credentials or wrong endpoint | Halt immediately, trigger payment incident response, reconcile transactions |
+| Test runner can read `/var/run/docker.sock` | Host/daemon socket mounted | Remove mount, restrict runner privileges, audit executed actions |
+| Enabling profile `test` shows other containers running | Leftover containers or project name collision | Inspect `ps -a`/labels on exact daemon and project; avoid global `prune` |
+| CI job fails and resources are not deleted | Trap skipped on timeout/kill or daemon error | Clean by test label/project after verifying ownership; keep needed logs |
+| Test job spikes load on production DB/queue | Unrestricted network/credentials | Block access at infrastructure level rather than just renaming env vars |
 
-Nếu có bằng chứng khả tín rằng test **đã ghi vào dữ liệu thật**:
+If credible evidence shows tests **wrote to real data**:
 
-1. **Dừng ngay những công việc có thể tiếp tục ghi**, nhưng tránh chạy lệnh xóa/truncate/prune phản xạ.
-2. Ghi lại **thời điểm, Docker context/daemon, Compose project, endpoint, role, request ID, job ID và lệnh đã chạy**; không phát tán secrets vào ticket.
-3. Báo nhóm sở hữu hệ thống và làm theo quy trình incident response; kiểm tra audit/database logs và phạm vi ảnh hưởng.
-4. Thu hồi hoặc rotate credential test nếu có quyền production; chặn egress/đích truy cập nguy hiểm.
-5. Đánh giá dữ liệu bị thay, dùng backup/transaction log hoặc cơ chế đối soát phù hợp để khôi phục **có kiểm soát**.
-6. Sau khi đã giữ bằng chứng, sửa nguyên nhân gốc bằng rào chắn hạ tầng, policy và test guard. Không coi việc đổi một tên file `compose.test.yaml` là đủ.
+1. **Immediately halt jobs that might keep writing**, avoiding knee-jerk delete/truncate/prune commands.
+2. Record **timestamps, Docker context/daemon, Compose project, endpoint, role, request ID, job ID, and exact commands run**; never leak secrets into tickets.
+3. Notify the system owners and follow incident response; inspect audit/database logs and blast radius.
+4. Revoke or rotate any test credentials carrying production privileges; block dangerous egress/targets.
+5. Assess modified data and use backups, transaction logs, or reconciliation for **controlled** recovery.
+6. After preserving evidence, fix root causes with infrastructure barriers, policies, and test guards. Never assume renaming `compose.test.yaml` is enough.
 
-**Không tự chạy SQL rollback hay xóa bản ghi trên production khi chưa biết transaction nào đã phát sinh.** Một thao tác sửa vội có thể khiến mất dữ liệu nhiều hơn.
+**Never run ad-hoc SQL rollbacks or delete production rows before knowing exactly which transactions occurred.** Rushed fixes often cause greater data loss.
 
-## 12. Quy trình review trước khi cho phép một test ghi dữ liệu
+## 12. Review Process Before Allowing a Test to Write Data
 
-Một người review hoặc pipeline nên trả lời lần lượt:
+A reviewer or pipeline should answer sequentially:
 
-1. **Đúng hệ thống chạy:** Docker endpoint có thuộc sandbox test và được xác nhận độc lập, không chỉ qua tên context?
-2. **Đúng Compose model:** lệnh dùng đúng tập `-f` và đúng `-p` duy nhất cho job? Có file override từ môi trường shell không?
-3. **Đúng tài nguyên lưu trữ:** volume, bind source và network có thuộc project test? Có `external: true`, tên cố định hoặc host mount nhạy cảm không?
-4. **Đúng credential:** test không được cấp password/key/token production, kể cả credential có trong runner host hay secret manager?
-5. **Đúng địa chỉ đích:** DB/API/queue/storage endpoint có allowlist được kiểm chứng và egress production bị chặn không?
-6. **Đúng dữ liệu:** schema/DB chỉ dành cho test, đủ marker để phát hiện nhầm đích trước write?
-7. **Đúng quyền:** account test bị giới hạn ở môi trường disposable, không có quyền thay production?
-8. **Đúng assertion:** test fail khi sai DB role/identity hoặc kết quả nghiệp vụ; không nuốt mã lỗi?
-9. **Đúng cleanup:** tài nguyên nào sẽ bị xóa, và chỉ job test sở hữu chúng? Có backup/artifact cần giữ?
-10. **Đúng đối sách khi lỗi:** nếu phát hiện sai đích, pipeline dừng trước phép ghi, báo lỗi rõ và không tự “sửa” bằng xóa volume?
+1. **Right execution host:** Is the Docker endpoint an approved test sandbox verified independently of just the context name?
+2. **Right Compose model:** Does the command pass the exact `-f` set and job-unique `-p`? Are shell overrides blocked?
+3. **Right storage/network resources:** Are volumes, bind sources, and networks owned by the test project? Any `external: true`, fixed names, or sensitive host mounts?
+4. **Right credentials:** Are tests denied production passwords/keys/tokens—even those present on runner hosts or secret managers?
+5. **Right target addresses:** Are DB/API/queue/storage endpoints verified allowlisted and production egress blocked?
+6. **Right data:** Are schemas/DBs strictly for testing, with pre-provisioned markers to catch wrong targets before writes?
+7. **Right privileges:** Is the test account confined to disposable environments with zero rights to alter production?
+8. **Right assertions:** Do tests fail on wrong DB role/identity or business results without swallowing exit codes?
+9. **Right cleanup:** Which resources will be deleted, and are they exclusively owned by this test job? Any backups/artifacts to keep?
+10. **Right failure response:** If target verification fails, does the pipeline abort before writing, report clearly, and avoid "fixing" via volume deletion?
 
-Nếu câu trả lời quan trọng chưa được chứng minh, **chưa chạy phép thử có side effect**.
+If any critical answer lacks proof, **do not run side-effecting tests yet**.
 
-### Một hợp đồng kiểm thử an toàn cần có
+### Essential Safe-Testing Contract
 
 ```text
-TRƯỚC KHI GHI:
+BEFORE WRITING:
   expected Docker endpoint == actual approved test endpoint
   Compose project == unique qa-<job-id>
   mounted storage/network == test-owned resources
   DB host / account / database / marker == known test identity
   credentials cannot authorize production writes
 
-SAU KHI GHI:
+AFTER WRITING:
   SQL/API exit code == success
   observed business state == expected state
   no unexpected external side effect
   logs/audit are available without leaking secrets
 
-KHI DỌN:
+ON CLEANUP:
   target project == job-owned project
   target volumes == disposable test volumes
   preserve evidence before deletion if failed
 ```
 
-## 13. Checklist và câu hỏi tự kiểm tra
+## 13. Checklist and Self-Check Questions
 
-- [ ] Biết project name riêng **không** tự cô lập external networks, external volumes, bind mounts hoặc endpoint cloud.
-- [ ] Kiểm tra Docker context, endpoint và quyền truy cập daemon **trước** lệnh `up`/`run`/`down -v`.
-- [ ] Truyền `-p` và `-f` tường minh; không dựa vào `COMPOSE_PROJECT_NAME`/`COMPOSE_FILE` từ môi trường không rõ nguồn.
-- [ ] Mỗi CI job có project/volume/network độc lập, không dùng tên tài nguyên cố định trùng production.
-- [ ] Không cấp Docker socket, SSH/cloud/Kubernetes credential thật cho test container nếu không có lý do được kiểm soát.
-- [ ] Test database không publish cổng host không cần thiết; runtime network được giới hạn theo nguyên tắc tối thiểu.
-- [ ] Hiểu `internal: true` **không phải** hàng rào egress tuyệt đối nếu còn đường truy cập khác.
-- [ ] Không dùng `DATABASE_URL` từ `.env.production` hoặc bí mật production trong Compose file test.
-- [ ] Test xác minh database/role/marker/endpoint **trước** câu SQL ghi dữ liệu.
-- [ ] Dấu nhận diện test được provision trước, không do chính câu lệnh test tạo trên DB chưa xác minh.
-- [ ] Credential test không có quyền ghi production, ngay cả khi code test có lỗi.
-- [ ] Mỗi phép thử assert cả exit code lẫn trạng thái sau thao tác, không chỉ lệnh `up -d` thành công.
-- [ ] Chỉ dùng `down --volumes` khi đã kiểm chứng project và volume **được phép xóa**.
-- [ ] Có log/alert khi test identity gọi endpoint thật, không log nội dung secrets.
-- [ ] Có cách dừng và xử lý sự cố khi nghi test đã gây side effect trên môi trường thật.
+- [ ] I know unique project names **do not** automatically isolate external networks, external volumes, bind mounts, or cloud endpoints.
+- [ ] I verify Docker context, endpoint, and daemon privileges **before** `up`/`run`/`down -v`.
+- [ ] I pass `-p` and `-f` explicitly instead of relying on unverified `COMPOSE_PROJECT_NAME`/`COMPOSE_FILE` env vars.
+- [ ] Each CI job has an independent project/volume/network with no fixed names matching production.
+- [ ] No Docker socket or real SSH/cloud/Kubernetes credentials are granted to test containers without controlled justification.
+- [ ] Test databases publish no unnecessary host ports; runtime networking follows least privilege.
+- [ ] I understand `internal: true` **is not** an absolute egress boundary if other access paths exist.
+- [ ] I never inject `DATABASE_URL` from `.env.production` or production secrets into test Compose files.
+- [ ] Tests verify database/role/marker/endpoint **before** any SQL write statement.
+- [ ] Test identity markers are pre-provisioned, never created on the fly against an unverified DB.
+- [ ] Test credentials cannot write to production even if test code has bugs.
+- [ ] Every test asserts both exit codes and post-operation state rather than treating `up -d` success as passing.
+- [ ] `down --volumes` runs only after confirming the project and volumes are **authorized for deletion**.
+- [ ] Logging/alerting triggers if test identities hit real endpoints, without logging secret values.
+- [ ] An incident halt and response plan exists if tests are suspected of causing side effects in real environments.
 
-**Câu hỏi 1:** Hai job CI dùng `-p qa-1` và `-p qa-2` nhưng cùng khai báo `volumes.db.name: shared-prod-data`. Có chắc dữ liệu đã tách không? **Không.** Tên volume cố định bỏ đi lợi ích project prefix; phải kiểm tra tài nguyên thực và tránh chia sẻ với production.
+**Question 1:** Two CI jobs use `-p qa-1` and `-p qa-2`, yet both declare `volumes.db.name: shared-prod-data`. Is the data guaranteed separate? **No.** A fixed volume name overrides project prefixing; verify actual resources and never share with production.
 
-**Câu hỏi 2:** Test runner nằm trên network `internal: true`. Liệu có thể khẳng định test không thể truy cập production trong mọi trường hợp không? **Không.** Container có thể có network khác, mount socket/credential; script trên runner host cũng có thể truy cập bên ngoài. Cần network ACL và tách quyền hạ tầng.
+**Question 2:** A test runner sits on an `internal: true` network. Can you guarantee it can never reach production under any circumstances? **No.** The container might attach to another network or mount a socket/credentials, and scripts on the runner host itself can make outbound calls. Infrastructure network ACLs and privilege separation are required.
 
-**Câu hỏi 3:** `docker compose config --quiet` thành công, vậy `DATABASE_URL` chắc chắn an toàn? **Không.** Lệnh này xác nhận cấu hình hợp lệ, không chứng thực đích network/database là sandbox.
+**Question 3:** `docker compose config --quiet` succeeds—is `DATABASE_URL` guaranteed safe? **No.** That command validates configuration syntax/structure, not whether a network/database target is a sandbox.
 
-**Câu hỏi 4:** Test dùng `PGHOST=db`, `PGDATABASE=qa_sandbox`. Vì sao vẫn nên kiểm tra `current_database()`, `current_user` và marker? **Vì DNS, project và dữ liệu có thể bị cấu hình nhầm**; xác minh trong database giảm nguy cơ viết vào đích sai.
+**Question 4:** Tests set `PGHOST=db` and `PGDATABASE=qa_sandbox`. Why still check `current_database()`, `current_user`, and a marker? **Because DNS, projects, and data can still be misconfigured**; verifying inside the database reduces the risk of writing to the wrong target.
 
-**Câu hỏi 5:** Bạn định kiểm tra DB test bằng cách tạo bảng `qa_identity` rồi xem bảng có tồn tại không. Đây có phải pre-write guard tốt không? **Không.** Tạo marker đã là hành động ghi; có thể đã ghi vào production trước khi biết mình sai đích. Marker phải được chuẩn bị bởi quy trình provision test đáng tin cậy.
+**Question 5:** You plan to verify the test DB by creating table `qa_identity` and checking it exists. Is that a good pre-write guard? **No.** Creating the marker is already a write; you could write to production before discovering you hit the wrong target. Markers must be provisioned beforehand by trusted test setup.
 
-**Câu hỏi 6:** `docker compose run --rm smoke` thành công có nghĩa task không để lại dữ liệu không? **Không.** `--rm` chỉ xóa container one-off; các transaction ở DB và thay đổi trong named volume/external service vẫn còn.
+**Question 6:** `docker compose run --rm smoke` succeeded—does that mean the task left no data behind? **No.** `--rm` deletes only the one-off container; DB transactions and changes in named volumes or external services remain.
 
-**Câu hỏi 7:** Pipeline định chạy `down --volumes` sau test. Khi nào chấp nhận được? **Chỉ khi đã xác minh daemon/project đúng, volume thuộc job thử nghiệm disposable, không có tài nguyên production hoặc shared quan trọng, và đã giữ artifact/backup cần thiết.**
+**Question 7:** The pipeline wants to run `down --volumes` after tests. When is that acceptable? **Only after verifying the exact daemon/project, confirming the volumes belong to a disposable test job with no production/shared resources, and saving any needed artifacts/backups.**
 
-**Câu hỏi 8:** Test gửi nhầm email hoặc giao dịch thanh toán thật. Nên chạy cleanup để xóa dấu vết ngay không? **Không.** Dừng side effect, giữ log/audit, báo nhóm phụ trách và xử lý sự cố có kiểm soát. Xóa container/volume phản xạ có thể phá bằng chứng mà không đảo ngược giao dịch thật.
+**Question 8:** Tests accidentally sent real emails or live payments. Should you run cleanup immediately to erase traces? **No.** Stop further side effects, preserve logs/audits, notify responsible teams, and follow controlled incident response. Reflexively deleting containers/volumes destroys forensic evidence without reversing real transactions.
 
-**Kết luận:** Muốn ngăn kiểm thử Docker Compose chạm nhầm dữ liệu hoặc dịch vụ của môi trường thật, phải **cô lập đồng thời daemon, project, network, volume, endpoint, credential và quyền ghi**. Cài đặt tên project `qa-*`, profile `test` hoặc healthcheck là hữu ích nhưng **không đủ**. Hãy kiểm tra danh tính database **trước thao tác ghi**, cấp quyền test không thể sửa production, giữ đường kết nối ra ngoài trong allowlist và chỉ dọn những tài nguyên mà job thật sự sở hữu. Khi những ranh giới này được thực thi và quan sát được, bài test tích hợp mới đáng tin cậy cả về kết quả lẫn độ an toàn vận hành.
+**Conclusion:** Preventing Docker Compose tests from touching real environment data or services requires **isolating daemons, projects, networks, volumes, endpoints, credentials, and write privileges simultaneously**. Naming a project `qa-*`, setting profile `test`, or adding healthchecks helps but **is not enough**. Always verify database identity **before writing**, enforce test credentials incapable of altering production, lock outbound connections to allowlists, and clean up only resources the job genuinely owns. When those boundaries are enforced and observed, integration tests become trustworthy in both accuracy and operational safety.

@@ -1,171 +1,171 @@
-# kube-controller-manager cùng các vòng điều khiển tài nguyên
+# kube-controller-manager and Resource Control Loops
 
-Kubernetes vận hành theo **trạng thái mong muốn** (desired state): người dùng khai báo hệ thống cần có gì, còn các thành phần trong cluster liên tục quan sát thực tế và đưa hệ thống tiến gần đến trạng thái đó. `kube-controller-manager` là một thành phần cốt lõi của control plane, chạy nhiều **controller** chịu trách nhiệm thực hiện công việc điều hòa này.
+Kubernetes operates on **desired state**: users declare what the system should have, while components inside the cluster continuously observe reality and drive the system toward that state. `kube-controller-manager` is a core control plane component that runs multiple **controllers** responsible for performing this reconciliation work.
 
-Bài học thuộc chương **Kiến trúc cụm**. Sau khi học, bạn có thể:
+This lesson belongs to the **Cluster Architecture** chapter. After studying it, you can:
 
-- Giải thích vị trí và trách nhiệm của `kube-controller-manager` trong cluster; phân biệt nó với `kube-apiserver`, `kube-scheduler` và `kubelet`.
-- Mô tả chính xác một **vòng điều khiển** (control loop/reconciliation loop), từ sự kiện thay đổi tài nguyên đến hành động cập nhật qua API.
-- Theo dấu quan hệ giữa `Deployment`, `ReplicaSet`, `Pod` và những controller liên quan.
-- Nhận biết các controller cho node, workload, namespace, lưu trữ, networking và autoscaling.
-- Dùng `kubectl` để kiểm tra `spec`, `status`, `ownerReferences`, sự kiện và dấu hiệu controller chưa hội tụ.
-- Phân tích sự cố theo ranh giới trách nhiệm, tránh sửa trực tiếp những tài nguyên đang được controller khác quản lý.
+- Explain the position and responsibilities of `kube-controller-manager` in a cluster; distinguish it from `kube-apiserver`, `kube-scheduler`, and `kubelet`.
+- Accurately describe a **control loop** (reconciliation loop), from a resource change event to update actions via the API.
+- Trace relationships among `Deployment`, `ReplicaSet`, `Pod`, and related controllers.
+- Recognize controllers for nodes, workloads, namespaces, storage, networking, and autoscaling.
+- Use `kubectl` to inspect `spec`, `status`, `ownerReferences`, events, and signs that a controller has not converged.
+- Analyze incidents along responsibility boundaries, avoiding direct edits to resources managed by another controller.
 
-## 1. kube-controller-manager đứng ở đâu trong kiến trúc cụm?
+## 1. Where does kube-controller-manager sit in the cluster architecture?
 
-Control plane của Kubernetes gồm nhiều thành phần phối hợp với nhau. `kube-controller-manager` là tiến trình tập hợp nhiều controller có nhiệm vụ theo dõi tài nguyên qua **Kubernetes API** và thực hiện các thay đổi cần thiết để duy trì hoặc tiến đến trạng thái mong muốn.
+The Kubernetes control plane consists of multiple coordinating components. `kube-controller-manager` is a process bundling many controllers whose job is to watch resources through the **Kubernetes API** and make necessary changes to maintain or converge toward the desired state.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Example |
 | --- | --- | --- |
-| `kube-apiserver` | Cổng đọc/ghi API, xác thực, phân quyền, admission và giao tiếp với kho dữ liệu cluster | Nhận khai báo `Deployment` có 3 replica |
-| `etcd` | Lưu trữ bền vững trạng thái tài nguyên của cluster | Lưu bản ghi của `Deployment`, `ReplicaSet`, `Pod` |
-| **`kube-controller-manager`** | Chạy các controller để điều hòa tài nguyên qua API | Tạo `ReplicaSet` cho `Deployment`, duy trì số `Pod` qua ReplicaSet controller |
-| `kube-scheduler` | Chọn node phù hợp cho `Pod` chưa được gán node | Gán Pod vào một worker node |
-| `kubelet` | Đảm bảo container trên node chạy theo PodSpec và báo trạng thái | Khởi chạy container, báo Pod Ready/NotReady |
-| CNI, `kube-proxy` hoặc dataplane tương đương | Thực thi kết nối mạng và chuyển tiếp lưu lượng theo cơ chế triển khai của cluster | Đưa traffic Service tới các Pod đích |
+| `kube-apiserver` | API read/write gateway, authentication, authorization, admission, and cluster data store communication | Accepts a `Deployment` declaration with 3 replicas |
+| `etcd` | Durable persistence of cluster resource state | Stores records for `Deployment`, `ReplicaSet`, `Pod` |
+| **`kube-controller-manager`** | Runs controllers to reconcile resources via the API | Creates a `ReplicaSet` for a `Deployment`, maintains `Pod` count via ReplicaSet controller |
+| `kube-scheduler` | Selects an eligible node for an unassigned `Pod` | Assigns a Pod to a worker node |
+| `kubelet` | Ensures containers on a node run per PodSpec and reports status | Starts containers, reports Pod Ready/NotReady |
+| CNI, `kube-proxy`, or equivalent dataplane | Implements network connectivity and traffic forwarding per cluster deployment | Routes Service traffic to target Pods |
 
-Điểm cần phân biệt: **controller quyết định cần tạo/cập nhật/xóa đối tượng API nào**, còn scheduler quyết định Pod chạy trên node nào và kubelet thực thi container tại node đó. `kube-controller-manager` không tự chạy container, không trực tiếp xếp lịch Pod và không ghi thẳng vào `etcd`.
+Key distinction: **controllers decide which API objects need to be created/updated/deleted**, whereas the scheduler decides which node a Pod runs on and kubelet executes containers on that node. `kube-controller-manager` does not run containers itself, directly schedule Pods, or write directly to `etcd`.
 
-Một cụm điển hình có luồng điều phối như sau:
+A typical cluster has the following orchestration flow:
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng / CI-CD / GitOps"] -->|"Gửi trạng thái mong muốn"| API["kube-apiserver"]
-    API <-->|"Lưu / đọc trạng thái"| ETCD[("etcd")]
+    U["User / CI-CD / GitOps"] -->|"Submit desired state"| API["kube-apiserver"]
+    API <-->|"Persist / read state"| ETCD[("etcd")]
     subgraph KCM["kube-controller-manager"]
         DC["Deployment controller"]
         RC["ReplicaSet controller"]
-        O["Các controller khác"]
+        O["Other controllers"]
     end
     API -->|"Watch Deployment"| DC
-    DC -->|"Tạo / cập nhật ReplicaSet"| API
-    API -->|"Watch ReplicaSet và Pod"| RC
-    RC -->|"Tạo / xóa Pod"| API
-    API <-->|"Đọc / cập nhật các tài nguyên khác"| O
-    API -->|"Pod chưa được gán node"| S["kube-scheduler"]
-    S -->|"Binding / gán node"| API
-    API -->|"Pod đã gán node"| K["kubelet trên node"]
-    K -->|"Cập nhật Pod status"| API
+    DC -->|"Create / update ReplicaSet"| API
+    API -->|"Watch ReplicaSet and Pod"| RC
+    RC -->|"Create / delete Pod"| API
+    API <-->|"Read / update other resources"| O
+    API -->|"Unassigned Pod"| S["kube-scheduler"]
+    S -->|"Binding / node assignment"| API
+    API -->|"Assigned Pod"| K["kubelet on node"]
+    K -->|"Update Pod status"| API
 ~~~
 
-Sơ đồ thể hiện **luồng logic**, không có nghĩa API server chủ động gửi một thông điệp riêng đến từng controller. Trong thực tế, controller dùng cơ chế `list/watch` và cache để nhận biết thay đổi từ API server.
+The diagram illustrates **logical flow**, not that the API server actively pushes a dedicated message to each controller. In practice, controllers use `list/watch` mechanisms and caches to observe changes from the API server.
 
-### Phân biệt với cloud-controller-manager
+### Distinguishing from cloud-controller-manager
 
-Trong cluster tích hợp nhà cung cấp cloud, nhiều vòng điều khiển liên quan hạ tầng cloud, chẳng hạn quản lý node từ cloud, route hoặc LoadBalancer, có thể chạy trong **`cloud-controller-manager`**. Các controller đó không mặc nhiên nằm trong `kube-controller-manager` của mọi cluster. Vai trò cụ thể tùy phiên bản, bản phân phối Kubernetes và cloud provider.
+In clusters integrated with a cloud provider, many control loops tied to cloud infrastructure—such as cloud node lifecycle, routes, or LoadBalancers—can run inside **`cloud-controller-manager`**. Those controllers do not necessarily reside inside `kube-controller-manager` in every cluster. Exact responsibilities depend on the Kubernetes version, distribution, and cloud provider.
 
-## 2. Bản chất của vòng điều khiển: quan sát, so sánh, điều hòa
+## 2. Essence of a control loop: observe, diff, reconcile
 
-Một controller thường thực hiện chu trình:
+A controller typically executes this cycle:
 
-1. **Quan sát (observe):** đọc tài nguyên liên quan từ API hoặc từ bộ nhớ cache đồng bộ với API.
-2. **So sánh (diff):** xác định chênh lệch giữa trạng thái mong muốn và trạng thái đang quan sát.
-3. **Điều hòa (reconcile):** gửi yêu cầu tạo, cập nhật hoặc xóa đối tượng qua API để giảm chênh lệch.
-4. **Lặp lại:** xử lý sự kiện tiếp theo, thử lại khi lỗi hoặc tái kiểm tra theo cơ chế của controller.
+1. **Observe:** read relevant resources from the API or from a local cache synchronized with the API.
+2. **Diff:** identify the difference between the desired state and the observed state.
+3. **Reconcile:** send create, update, or delete requests through the API to reduce the gap.
+4. **Repeat:** process the next event, retry on errors, or resync according to the controller's mechanism.
 
-Ví dụ, `ReplicaSet` có `spec.replicas: 3` nhưng chỉ còn hai Pod hoạt động hợp lệ. ReplicaSet controller quan sát thiếu một Pod và tạo thêm Pod mới. Nếu có đúng ba Pod phù hợp và không cần cập nhật gì, vòng điều khiển có thể kết thúc **mà không thực hiện thay đổi**.
+For example, a `ReplicaSet` has `spec.replicas: 3` while only two valid Pods are active. The ReplicaSet controller observes one Pod is missing and creates a new Pod. If three matching Pods already exist and no update is needed, the control loop can finish **without making any changes**.
 
-### spec và status khác nhau như thế nào?
+### How do spec and status differ?
 
-| Trường | Ý nghĩa | Ai thường cập nhật? |
+| Field | Meaning | Who typically updates it? |
 | --- | --- | --- |
-| `metadata` | Tên, namespace, labels, annotations, UID, generation, ownerReferences… | Người dùng và nhiều thành phần hệ thống |
-| `spec` | Trạng thái hoặc cấu hình **mong muốn** | Người dùng, GitOps hoặc controller cấp trên; đôi khi HPA cập nhật số replica qua Scale API |
-| `status` | Thông tin **quan sát được** và tiến trình thực hiện | Controller hoặc thành phần hệ thống chịu trách nhiệm |
+| `metadata` | Name, namespace, labels, annotations, UID, generation, ownerReferences… | Users and various system components |
+| `spec` | **Desired** state or configuration | Users, GitOps, or higher-level controllers; sometimes HPA updates replicas via the Scale API |
+| `status` | **Observed** information and execution progress | Responsible controllers or system components |
 
-Không phải mọi tài nguyên đều có đầy đủ `spec` và `status` giống nhau; hãy xem định nghĩa API của từng loại tài nguyên. Với các workload phổ biến, việc đọc đồng thời `spec` và `status` là nền tảng để chẩn đoán.
+Not all resources share identical `spec` and `status` structures; refer to each resource type's API definition. For common workloads, reading `spec` and `status` together is foundational for troubleshooting.
 
-Ví dụ với Deployment:
+For example, on a Deployment:
 
-- `spec.replicas = 3`: người dùng muốn ba replica.
-- `status.replicas = 3`: controller đang ghi nhận ba Pod tương ứng.
-- `status.readyReplicas = 2`: chỉ hai Pod đã vượt qua điều kiện Ready.
-- `status.availableReplicas = 2`: hai Pod đã đáp ứng điều kiện Available (có xét `minReadySeconds` nếu được cấu hình).
+- `spec.replicas = 3`: the user wants three replicas.
+- `status.replicas = 3`: the controller observes three corresponding Pods.
+- `status.readyReplicas = 2`: only two Pods have passed readiness checks.
+- `status.availableReplicas = 2`: two Pods satisfy the Available condition (taking `minReadySeconds` into account if configured).
 
-**Có đủ đối tượng Pod không đồng nghĩa ứng dụng sẵn sàng phục vụ.** Một Pod có thể tồn tại nhưng Pending, ImagePullBackOff, CrashLoopBackOff hoặc chưa Ready.
+**Having enough Pod objects does not mean the application is ready to serve.** A Pod can exist while being Pending, ImagePullBackOff, CrashLoopBackOff, or not Ready.
 
-### Vòng lặp phải chịu được việc chạy lại
+### Loops must tolerate being re-run
 
-Controller được thiết kế dựa trên một số tính chất:
+Controllers are designed around several properties:
 
-- **Idempotency:** chạy `reconcile` nhiều lần với cùng trạng thái không được tạo hàng loạt tài nguyên trùng lặp.
-- **Eventual consistency:** hệ thống có thể cần thời gian để hội tụ; thay đổi thường không có hiệu lực tức thời.
-- **Level-based reconciliation:** quyết định dựa trên trạng thái hiện tại, không phụ thuộc tuyệt đối vào việc đã nhận đủ mọi sự kiện trung gian.
-- **Retry và rate limiting:** lỗi tạm thời, API timeout hoặc xung đột khi cập nhật thường dẫn đến đưa khóa tài nguyên trở lại hàng đợi và thử lại theo giới hạn.
-- **Optimistic concurrency:** `metadata.resourceVersion` giúp phát hiện cập nhật cạnh tranh; controller cần đọc lại trạng thái và tính toán lại thay vì ghi đè tùy tiện.
+- **Idempotency:** running `reconcile` multiple times against the same state must not spawn duplicate resources.
+- **Eventual consistency:** the system can take time to converge; changes usually do not take effect instantaneously.
+- **Level-based reconciliation:** decisions rely on current state rather than strictly depending on receiving every intermediate event.
+- **Retries and rate limiting:** transient errors, API timeouts, or update conflicts typically put the resource key back into a queue to retry with rate limiting.
+- **Optimistic concurrency:** `metadata.resourceVersion` detects competing updates; controllers must re-read state and recompute rather than blindly overwriting.
 
-Pseudocode dưới đây mô tả ý tưởng chung, **không phải mã nguồn chính thức** của Kubernetes:
+The pseudocode below illustrates the general idea and is **not official Kubernetes source code**:
 
 ~~~text
-Khi nhận sự kiện thay đổi Deployment:
-    đưa khóa namespace/name vào workqueue
+When receiving a Deployment change event:
+    enqueue key namespace/name into workqueue
 
-Với mỗi khóa được lấy từ workqueue:
-    đọc trạng thái Deployment hiện tại
-    nếu đối tượng không còn tồn tại:
-        xử lý dọn dẹp cần thiết rồi kết thúc
-    tìm các ReplicaSet thuộc Deployment
-    tính thay đổi cần thiết theo spec, chiến lược rollout và trạng thái hiện tại
-    gửi yêu cầu cập nhật ReplicaSet/Deployment status qua API
-    nếu gặp lỗi tạm thời hoặc resourceVersion conflict:
-        lên lịch thử lại
-    nếu thành công:
-        chờ sự kiện tiếp theo hoặc thời điểm cần tái kiểm tra
+For each key dequeued from workqueue:
+    read current Deployment state
+    if object no longer exists:
+        perform required cleanup and return
+    find ReplicaSets belonging to Deployment
+    compute needed changes from spec, rollout strategy, and current state
+    send ReplicaSet/Deployment status update requests via API
+    if transient error or resourceVersion conflict occurs:
+        schedule retry
+    if successful:
+        wait for next event or scheduled resync
 ~~~
 
-Trong các controller thực tế, **shared informer**, cache và `workqueue` giúp tránh liên tục quét toàn bộ cluster. Sự kiện watch thường **kích hoạt việc xếp hàng**, chứ không có nghĩa controller chỉ hành động một lần duy nhất cho mỗi sự kiện. Đừng giả định mọi sự kiện đều đến đúng một lần hoặc luôn theo một chuỗi thời gian đơn giản.
+In real controllers, **shared informers**, caches, and `workqueue` prevent constantly scanning the entire cluster. Watch events usually **trigger enqueueing**, rather than meaning the controller acts strictly once per event. Do not assume every event arrives once or always follows a simple linear timeline.
 
-### generation và observedGeneration
+### generation and observedGeneration
 
-Với Deployment, `metadata.generation` biểu thị phiên bản mong muốn của đối tượng sau những thay đổi có liên quan đến `spec`. `status.observedGeneration` cho biết thế hệ cấu hình mà Deployment controller đã quan sát/xử lý. Khi `observedGeneration` còn thấp hơn `generation`, kết quả `status` có thể chưa phản ánh cấu hình mới nhất.
+For a Deployment, `metadata.generation` represents the desired version of the object after changes affecting `spec`. `status.observedGeneration` indicates the configuration generation the Deployment controller has observed/processed. When `observedGeneration` is still lower than `generation`, `status` may not yet reflect the latest configuration.
 
-**Lưu ý:** `observedGeneration` bắt kịp `generation` chỉ thể hiện controller đã quan sát phiên bản đó, **không chứng minh toàn bộ Pod đã Ready**. Cần đọc thêm conditions, replicas và kết quả rollout.
+**Note:** `observedGeneration` catching up to `generation` only indicates the controller observed that version; it **does not prove all Pods are Ready**. Inspect conditions, replica counts, and rollout status as well.
 
-## 3. Các controller chính và tài nguyên chúng điều hòa
+## 3. Major controllers and the resources they reconcile
 
-Trong Kubernetes upstream, một tiến trình `kube-controller-manager` chạy nhiều controller độc lập về logic. Không nên hiểu đây là một vòng lặp duy nhất xử lý mọi loại đối tượng theo cùng quy tắc.
+In upstream Kubernetes, a single `kube-controller-manager` process runs many logically independent controllers. Do not think of it as one monolithic loop handling all object types by the same rules.
 
-| Controller / nhóm controller | Quan sát và điều hòa | Cách nhận biết trong thực tế |
+| Controller / controller group | Observes and reconciles | How to recognize in practice |
 | --- | --- | --- |
-| **Deployment controller** | Đảm bảo các ReplicaSet phù hợp với chiến lược cập nhật Deployment | Deployment thay đổi template → tạo/điều chỉnh ReplicaSet cho bản mới và cũ |
-| **ReplicaSet controller** | Đảm bảo số Pod hợp lệ khớp `spec.replicas` của ReplicaSet | Pod bị xóa → tạo Pod thay thế |
-| **StatefulSet controller** | Điều phối Pod có tên/identity ổn định, thứ tự tạo/xóa/cập nhật và template của PVC khi áp dụng | `web-0`, `web-1` với danh tính cố định |
-| **DaemonSet controller** | Duy trì Pod trên các node đủ điều kiện | Agent log/monitoring chạy theo node |
-| **Job controller** | Theo dõi số lần hoàn thành, các Pod chạy tác vụ và chính sách retry/backoff | Batch Job hoàn thành hoặc thất bại |
-| **CronJob controller** | Tạo Job theo lịch và chính sách cho phép | Job định kỳ theo `schedule` |
-| **Node lifecycle / taint-related controllers** | Theo dõi tình trạng node, cập nhật trạng thái/taint và các hành động xử lý Pod theo quy tắc tương ứng | Node mất liên lạc, Pod có thể bị ảnh hưởng bởi `NoExecute` taint |
-| **Namespace controller** | Thực hiện tiến trình dọn tài nguyên khi xóa namespace | Namespace ở trạng thái `Terminating` |
-| **Garbage collector** | Thu gom đối tượng phụ thuộc dựa vào `ownerReferences` và chính sách xóa | ReplicaSet/Pod phụ thuộc được dọn khi xóa owner |
-| **PersistentVolume controller** | Điều hòa liên kết PV/PVC và các trạng thái vòng đời lưu trữ | PVC được bind với PV phù hợp |
-| **EndpointSlice controller** | Duy trì EndpointSlice cho Service có selector | Danh sách endpoint đổi khi các Pod đích thay đổi |
-| **HorizontalPodAutoscaler controller** | Đọc metric qua API metrics phù hợp và cập nhật số replica của scale target | HPA yêu cầu Deployment tăng/giảm replica |
+| **Deployment controller** | Ensures ReplicaSets match the Deployment update strategy | Deployment template changes → creates/adjusts ReplicaSets for new and old revisions |
+| **ReplicaSet controller** | Ensures valid Pod count matches the ReplicaSet's `spec.replicas` | Pod deleted → replacement Pod created |
+| **StatefulSet controller** | Orchestrates Pods with stable names/identities, ordered creation/deletion/updates, and PVC templates when applicable | `web-0`, `web-1` with stable identities |
+| **DaemonSet controller** | Maintains a Pod on eligible nodes | Log/monitoring agents running per node |
+| **Job controller** | Tracks completion counts, task Pods, and retry/backoff policies | Batch Job completes or fails |
+| **CronJob controller** | Creates Jobs on a schedule and according to concurrency/history policies | Periodic Jobs running per `schedule` |
+| **Node lifecycle / taint-related controllers** | Monitors node health, updates node conditions/taints, and triggers Pod handling per rules | Node loses connectivity, Pods may be affected by `NoExecute` taints |
+| **Namespace controller** | Performs resource cleanup workflow when deleting a namespace | Namespace in `Terminating` state |
+| **Garbage collector** | Cleans up dependent objects based on `ownerReferences` and deletion policies | Dependent ReplicaSets/Pods cleaned up when owner is deleted |
+| **PersistentVolume controller** | Reconciles PV/PVC bindings and storage lifecycle states | PVC binds to a matching PV |
+| **EndpointSlice controller** | Maintains EndpointSlices for Services with selectors | Endpoint list updates when target Pods change |
+| **HorizontalPodAutoscaler controller** | Reads metrics from appropriate metrics APIs and updates target scale replica counts | HPA instructs Deployment to scale up/down |
 
-Danh sách trên mang tính định hướng học tập, không phải danh mục đầy đủ. Một số vòng điều khiển có thể được tắt, chuyển sang tiến trình khác hoặc được triển khai khác nhau tùy bản phân phối và phiên bản cluster.
+This list is for learning orientation, not an exhaustive catalog. Some control loops may be disabled, moved to separate processes, or implemented differently depending on distribution and cluster version.
 
-Các điểm dễ nhầm:
+Common points of confusion:
 
-1. **Deployment không trực tiếp duy trì Pod.** Deployment controller quản lý ReplicaSet; **ReplicaSet controller** mới là vòng điều khiển chủ yếu giữ số Pod phù hợp.
-2. **HPA không tạo ra CPU/memory metric.** Nó cần nguồn metric như Metrics API do metrics-server cung cấp hoặc adapter cho custom/external metrics; HPA controller mới dùng metric để tính số replica đề xuất.
-3. **EndpointSlice controller không chuyển tiếp gói tin.** Nó duy trì mô tả endpoint trong API; dataplane của cluster thực hiện đường đi của traffic.
-4. **Node controller không thay cho scheduler/kubelet.** Khi node sự cố, xử lý trạng thái node, taint/eviction, chọn node mới và chạy container là những công đoạn có thành phần chịu trách nhiệm khác nhau.
-5. **PVC được bind không có nghĩa dữ liệu tự gắn vào container.** CSI drivers, external controllers, kubelet và các cơ chế attach/mount khác còn tham gia vào vòng đời volume.
+1. **Deployments do not directly maintain Pods.** The Deployment controller manages ReplicaSets; the **ReplicaSet controller** is what primarily keeps the Pod count aligned.
+2. **HPA does not generate CPU/memory metrics.** It requires a metric source such as the Metrics API provided by metrics-server or adapters for custom/external metrics; the HPA controller uses those metrics to compute recommended replica counts.
+3. **The EndpointSlice controller does not forward packets.** It maintains endpoint descriptions in the API; the cluster dataplane handles actual traffic routing.
+4. **The Node controller does not replace the scheduler/kubelet.** During a node failure, updating node status, taints/eviction, choosing new nodes, and running containers are handled across distinct components.
+5. **A bound PVC does not automatically mean data is mounted in the container.** CSI drivers, external controllers, kubelet, and attach/mount mechanisms all participate in the volume lifecycle.
 
-## 4. Luồng điều khiển đầy đủ: Deployment → ReplicaSet → Pod
+## 4. Full control flow: Deployment → ReplicaSet → Pod
 
-Giả sử bạn khai báo một Deployment tên `web` với ba replica. Khi gửi YAML qua API server:
+Suppose you declare a Deployment named `web` with three replicas. When submitted as YAML through the API server:
 
-1. API server xác thực, kiểm tra admission và lưu trạng thái tài nguyên.
-2. **Deployment controller** nhận biết Deployment, tạo ReplicaSet mới (nếu cần), điều phối số replica ở ReplicaSet theo chiến lược rollout.
-3. **ReplicaSet controller** quan sát số Pod thuộc ReplicaSet và tạo đủ Pod dựa trên `spec.template`.
-4. **Scheduler** tìm node phù hợp cho Pod chưa có `spec.nodeName`, có xét tài nguyên, taint/toleration, affinity và các ràng buộc liên quan.
-5. **Kubelet** ở node được chọn tải image, khởi chạy container, chạy health probe và cập nhật Pod status.
-6. **Các controller** tiếp tục quan sát kết quả, cập nhật trạng thái ReplicaSet/Deployment và điều hòa khi có thay đổi mới.
+1. The API server authenticates, runs admission checks, and persists resource state.
+2. The **Deployment controller** detects the Deployment, creates a new ReplicaSet (if needed), and adjusts ReplicaSet replica counts according to the rollout strategy.
+3. The **ReplicaSet controller** observes the Pods owned by the ReplicaSet and creates the required Pods from `spec.template`.
+4. The **Scheduler** finds eligible nodes for Pods lacking `spec.nodeName`, considering resources, taints/tolerations, affinity, and related constraints.
+5. **Kubelet** on each selected node pulls the image, starts containers, executes health probes, and updates Pod status.
+6. **Controllers** continue observing outcomes, updating ReplicaSet/Deployment status, and reconciling new changes.
 
-Nếu xóa một Pod, ReplicaSet controller thường tạo một Pod **mới** với UID và tên khác để duy trì số lượng. Nếu container bên trong một Pod đang tồn tại bị crash, trước tiên **kubelet** xử lý restart theo `restartPolicy`; ReplicaSet không nhất thiết tạo Pod khác chỉ vì container rơi vào CrashLoopBackOff.
+If a Pod is deleted, the ReplicaSet controller typically creates a **new** Pod with a different name and UID to maintain the count. If a container inside an existing Pod crashes, **kubelet** handles restarts first according to `restartPolicy`; the ReplicaSet does not necessarily create a different Pod just because a container enters CrashLoopBackOff.
 
-### Ví dụ manifest
+### Example manifest
 
-Tạo file `web.yaml` trên máy có `kubectl` để thử trong một namespace lab:
+Create `web.yaml` on a machine with `kubectl` to test in a lab namespace:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -218,16 +218,16 @@ spec:
       targetPort: 80
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `spec.replicas: 3` là mục tiêu điều hòa số Pod của workload.
-- `selector.matchLabels` phải khớp labels trong `template.metadata.labels` để ReplicaSet nhận đúng Pod.
-- `maxSurge: 1` cho phép tạm có thêm tối đa một Pod so với số mong muốn khi rolling update; `maxUnavailable: 0` yêu cầu không chủ động làm giảm số Pod khả dụng so với mục tiêu trong quá trình cập nhật. Nếu thiếu tài nguyên cho Pod tăng thêm, rollout có thể chờ.
-- `readinessProbe` quyết định tín hiệu Ready ở container; nó ảnh hưởng tới tính sẵn sàng của Pod/Deployment và thông thường ảnh hưởng tới endpoint sẵn sàng của Service.
-- `Service` có selector `app: web`; EndpointSlice controller duy trì các endpoint tương ứng. Việc định tuyến traffic được đảm nhận bởi dataplane networking.
-- `nginx:stable` được dùng cho bài thực hành đơn giản; ở môi trường vận hành cần có chính sách phiên bản image xác định rõ ràng, ưu tiên pin digest để kiểm soát thay đổi.
+- `spec.replicas: 3` is the workload's Pod-count reconciliation target.
+- `selector.matchLabels` must match labels in `template.metadata.labels` so the ReplicaSet claims the right Pods.
+- `maxSurge: 1` allows temporarily having up to one extra Pod above the desired count during a rolling update; `maxUnavailable: 0` forbids intentionally reducing available Pods below the target during the update. If resources are insufficient for the surge Pod, the rollout may wait.
+- `readinessProbe` determines the container's Ready signal; it governs Pod/Deployment readiness and usually determines whether the Pod appears as a ready endpoint in the Service.
+- `Service` has selector `app: web`; the EndpointSlice controller maintains matching endpoints. Actual traffic routing is performed by the networking dataplane.
+- `nginx:stable` is used for a simple lab; production environments need deterministic image versioning policies, preferring digest pinning to control changes.
 
-Có thể đọc quan hệ sở hữu qua `metadata.ownerReferences`:
+Ownership relationships can be inspected via `metadata.ownerReferences`:
 
 ~~~text
 Deployment/web
@@ -237,24 +237,24 @@ Deployment/web
         └── Pod/web-<hash>-<suffix>       (owner: ReplicaSet)
 ~~~
 
-Hash và suffix do hệ thống sinh ra, không có giá trị cố định. `Service` trong ví dụ **không phải con của Deployment**, dù cùng dùng label `app: web`.
+Hashes and suffixes are system-generated and not fixed. The `Service` in this example is **not a child of the Deployment**, even though both use the label `app: web`.
 
-### Khi cập nhật phiên bản Deployment
+### When updating a Deployment version
 
-Khi `spec.template` thay đổi, Deployment controller thường tạo ReplicaSet mới, tăng dần replica của bản mới và giảm replica bản cũ theo `strategy`. Mọi thao tác vẫn phải đi qua API server và phụ thuộc scheduler, kubelet, readiness, tài nguyên node. Vì thế:
+When `spec.template` changes, the Deployment controller typically creates a new ReplicaSet, scaling up the new revision's replicas and scaling down the old revision's replicas per `strategy`. Every step still goes through the API server and depends on the scheduler, kubelet, readiness, and node resources. Therefore:
 
-- `Deployment.status.updatedReplicas` cho biết số replica thuộc Pod template mới.
-- `Deployment.status.readyReplicas` phản ánh số Pod Ready.
-- `Deployment.status.availableReplicas` phản ánh số Pod Available.
-- `Progressing` / `Available` và `reason` trong `status.conditions` giúp hiểu rollout đang tiến triển hay bị chặn.
+- `Deployment.status.updatedReplicas` shows the replica count belonging to the new Pod template.
+- `Deployment.status.readyReplicas` reflects Ready Pods.
+- `Deployment.status.availableReplicas` reflects Available Pods.
+- `Progressing` / `Available` and `reason` inside `status.conditions` show whether a rollout is progressing or blocked.
 
-Chỉ kiểm tra số Pod Running là **chưa đủ** để kết luận rollout thành công; nên dùng thêm `kubectl rollout status` và các trường status.
+Checking only that Pods are Running is **not enough** to conclude a rollout succeeded; also use `kubectl rollout status` and status fields.
 
-## 5. Thực hành quan sát vòng điều khiển trên cluster
+## 5. Hands-on: observing control loops on a cluster
 
-Điều kiện: có cluster thử nghiệm, `kubectl` truy cập được và quyền tạo namespace/workload. Các lệnh dưới đây dùng namespace `kcm-lab` riêng để tránh ảnh hưởng ứng dụng khác.
+Prerequisites: a test cluster, accessible `kubectl`, and permissions to create namespaces/workloads. The commands below use a dedicated `kcm-lab` namespace to avoid affecting other applications.
 
-### Bước 1: Triển khai và quan sát quan hệ sở hữu
+### Step 1: Deploy and observe ownership relationships
 
 ~~~bash
 kubectl create namespace kcm-lab
@@ -264,9 +264,9 @@ kubectl -n kcm-lab rollout status deployment/web
 kubectl -n kcm-lab describe deployment web
 ~~~
 
-Kỳ vọng: Deployment `web` có một ReplicaSet ứng với template hiện tại, ReplicaSet có ba Pod khi hệ thống đủ tài nguyên. Trong lúc hội tụ có thể tạm thấy ít Pod hơn hoặc Pod chưa Ready.
+Expected behavior: Deployment `web` has one ReplicaSet matching the current template, and that ReplicaSet has three Pods if the cluster has enough resources. During convergence, you may temporarily see fewer Pods or unready Pods.
 
-Đọc chi tiết các trạng thái:
+Read detailed status:
 
 ~~~bash
 kubectl -n kcm-lab get deployment web -o yaml
@@ -275,42 +275,42 @@ kubectl -n kcm-lab get pods -l app=web -o wide
 kubectl -n kcm-lab get endpointslices -l kubernetes.io/service-name=web
 ~~~
 
-Ở Deployment, tìm `spec.replicas`, `status.replicas`, `status.readyReplicas`, `status.availableReplicas`, `metadata.generation` và `status.observedGeneration`. Ở ReplicaSet và Pod, tìm `ownerReferences` để biết controller cấp trên.
+In the Deployment, look for `spec.replicas`, `status.replicas`, `status.readyReplicas`, `status.availableReplicas`, `metadata.generation`, and `status.observedGeneration`. In the ReplicaSet and Pods, inspect `ownerReferences` to identify parent controllers.
 
-### Bước 2: Xóa một Pod để quan sát self-healing
+### Step 2: Delete a Pod to observe self-healing
 
-Đầu tiên liệt kê tên Pod:
+First list the Pod names:
 
 ~~~bash
 kubectl -n kcm-lab get pods -l app=web
 ~~~
 
-Sau đó thay `<TEN_POD>` bằng một tên Pod thực có trong kết quả:
+Then replace `<TEN_POD>` with an actual Pod name from the output:
 
 ~~~bash
 kubectl -n kcm-lab delete pod <TEN_POD>
 kubectl -n kcm-lab get pods -l app=web -w
 ~~~
 
-Quan sát Pod cũ chuyển sang Terminating, một Pod mới được tạo và sau đó tiến đến Ready nếu cluster đủ tài nguyên. Dùng `Ctrl+C` để thoát lệnh watch. **Kube-controller-manager không khôi phục chính Pod cũ**; ReplicaSet controller tạo đối tượng thay thế để đáp ứng desired state.
+Observe the old Pod transition to Terminating, a new Pod being created, and then moving to Ready if cluster capacity suffices. Press `Ctrl+C` to exit watch mode. **kube-controller-manager does not revive the old Pod itself**; the ReplicaSet controller creates a replacement object to satisfy the desired state.
 
-### Bước 3: Thay desired state và xem controller hội tụ
+### Step 3: Change desired state and watch controller convergence
 
 ~~~bash
 kubectl -n kcm-lab scale deployment/web --replicas=5
 kubectl -n kcm-lab get deployment,replicaset,pod -l app=web -w
 ~~~
 
-Trong một phiên terminal khác, nếu có, kiểm tra:
+In another terminal session, if available, inspect:
 
 ~~~bash
 kubectl -n kcm-lab describe deployment web
 kubectl -n kcm-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Lúc mới scale, `spec.replicas` có thể đã là `5` trong khi `readyReplicas` chưa đạt `5`. Khi hệ thống đủ điều kiện, ReplicaSet controller tạo Pod bổ sung, scheduler gán node, kubelet khởi chạy và cập nhật status; cuối cùng các chỉ số sẽ hội tụ.
+Right after scaling, `spec.replicas` may already be `5` while `readyReplicas` has not reached `5`. When conditions allow, the ReplicaSet controller creates extra Pods, the scheduler assigns nodes, kubelet starts containers and updates status, and the numbers eventually converge.
 
-### Bước 4: Theo dõi rolling update
+### Step 4: Observe a rolling update
 
 ~~~bash
 kubectl -n kcm-lab rollout restart deployment/web
@@ -319,92 +319,92 @@ kubectl -n kcm-lab get replicaset -l app=web
 kubectl -n kcm-lab describe deployment web
 ~~~
 
-`rollout restart` cập nhật annotation trong Pod template, do đó sinh ra một thế hệ rollout mới. Bạn sẽ thấy ReplicaSet mới tăng dần replica và ReplicaSet cũ giảm về 0 theo chiến lược cập nhật. Nếu pod tăng thêm không schedule được hoặc readiness không đạt, rollout có thể kéo dài hay báo lỗi tiến độ.
+`rollout restart` updates an annotation in the Pod template, triggering a new rollout revision. You will see a new ReplicaSet gradually scale up while the old ReplicaSet scales down to 0 according to the update strategy. If surge Pods cannot be scheduled or fail readiness, the rollout may stall or report a progress deadline error.
 
-### Bước 5: Dọn lab
+### Step 5: Clean up the lab
 
 ~~~bash
 kubectl delete namespace kcm-lab
 ~~~
 
-Lệnh này xóa toàn bộ tài nguyên trong namespace lab vừa tạo. Chỉ chạy sau khi kết thúc thực hành và bảo đảm namespace đó không chứa công việc cần giữ.
+This deletes all resources inside the newly created lab namespace. Run it only after finishing the lab and confirming the namespace contains no work that must be kept.
 
-## 6. Workqueue, watch và cách các controller phối hợp
+## 6. Workqueues, watches, and how controllers coordinate
 
-Mô hình hoạt động thực tế của nhiều controller thường gồm các lớp sau:
+Many real controllers follow an architecture composed of these layers:
 
 ~~~mermaid
 flowchart LR
     API["Kubernetes API"] -->|"LIST + WATCH"| INF["Informer / cache"]
-    INF -->|"Sự kiện tài nguyên"| Q["Rate-limited workqueue"]
+    INF -->|"Resource events"| Q["Rate-limited workqueue"]
     Q --> R["Reconcile(namespace/name)"]
-    R -->|"Đọc trạng thái hiện tại"| INF
+    R -->|"Read current state"| INF
     R -->|"Create / Patch / Update / Delete"| API
-    R -.->|"Lỗi tạm thời: requeue"| Q
+    R -.->|"Transient error: requeue"| Q
 ~~~
 
-**Informer/cache:** controller có thể đọc thông tin nhất quán ở mức cuối cùng từ bộ nhớ cache; cache giúp giảm truy vấn API. Vì cache có thể trễ, controller phải chịu được tình huống đọc dữ liệu chưa mới nhất và xung đột khi cập nhật.
+**Informer/cache:** controllers can read eventually consistent state from an in-memory cache; caching reduces API load. Because the cache may lag slightly, controllers must tolerate reading stale data and encountering update conflicts.
 
-**Khóa hàng đợi:** thay vì giữ nguyên toàn bộ nội dung của mọi sự kiện, hàng đợi thường chứa khóa đối tượng, ví dụ `namespace/name`. Worker lấy khóa và tính toán theo trạng thái được đọc lúc xử lý.
+**Queue keys:** rather than storing the full payload of every event, the workqueue typically stores object keys such as `namespace/name`. A worker dequeues a key and computes actions against the state read at processing time.
 
-**Một sự kiện có thể gây nhiều vòng điều khiển:** tạo một Deployment không trực tiếp hoàn tất mọi thứ trong một lệnh gọi. Deployment controller tạo ReplicaSet; sự xuất hiện ReplicaSet kích hoạt ReplicaSet controller; Pod sinh ra làm scheduler/kubelet và nhiều controller khác tiếp tục làm việc.
+**One event can trigger multiple control loops:** creating a Deployment does not finish everything in a single API call. The Deployment controller creates a ReplicaSet; the ReplicaSet's creation triggers the ReplicaSet controller; created Pods drive the scheduler, kubelet, and various other controllers.
 
-**Sự cố API/server hoặc tắc hàng đợi:** controller có thể không kịp hội tụ ngay. Vì vậy cần kiểm tra cả trạng thái workload lẫn sức khỏe control plane. Một lần `kubectl apply` thành công chỉ chứng minh API đã chấp nhận yêu cầu, không chứng minh rollout đã hoàn thành.
+**API server issues or queue backlogs:** controllers may not converge immediately. Monitor both workload status and control plane health. A successful `kubectl apply` only proves the API accepted the request, not that the rollout has completed.
 
-### Nhiều vòng điều khiển trên cùng một tài nguyên
+### Multiple control loops on the same resource
 
-Một đối tượng có thể được nhiều thành phần đọc và cập nhật, nhưng mỗi controller nên chịu trách nhiệm những phần trạng thái hoặc hành vi xác định:
+An object can be read and updated by multiple components, but each controller should own specific parts of state or behavior:
 
-- Deployment controller quản lý ReplicaSet và trạng thái rollout.
-- ReplicaSet controller quản lý số Pod của ReplicaSet.
-- HPA controller cập nhật số replica mong muốn qua `scale` subresource của workload đích.
-- Scheduler gán Pod chưa được lịch lên node.
-- Kubelet cập nhật Pod status theo việc chạy container.
+- Deployment controller manages ReplicaSets and rollout status.
+- ReplicaSet controller manages the Pod count of a ReplicaSet.
+- HPA controller updates desired replicas through the target workload's `scale` subresource.
+- Scheduler assigns unscheduled Pods to nodes.
+- Kubelet updates Pod status based on container execution.
 
-Nếu bạn liên tục `kubectl scale` trong khi HPA đang hoạt động, số replica có thể sớm bị HPA điều chỉnh trở lại theo metric. Tương tự, sửa trực tiếp Pod do ReplicaSet quản lý thường không phải thay đổi bền vững: khi Pod bị thay thế, Pod mới được sinh từ **Pod template** ở controller cấp trên.
+If you repeatedly run `kubectl scale` while HPA is active, HPA will soon adjust the replica count back based on metrics. Likewise, editing Pods owned by a ReplicaSet directly is usually not durable: when a Pod is replaced, the new Pod is created from the parent controller's **Pod template**.
 
-## 7. Tính sẵn sàng cao của kube-controller-manager
+## 7. High availability of kube-controller-manager
 
-Trong control plane có HA, có thể chạy nhiều instance `kube-controller-manager`. Các controller cần tránh việc nhiều instance đồng thời thực hiện cùng vai trò điều phối một cách xung đột. Kubernetes dùng cơ chế **leader election**, thường thông qua đối tượng `Lease` trong API, để chọn instance đang giữ vai trò chủ động cho các vòng điều khiển được quản lý bởi cơ chế bầu leader.
+In an HA control plane, multiple `kube-controller-manager` instances can run simultaneously. Controllers must avoid multiple instances concurrently performing conflicting orchestration actions. Kubernetes uses **leader election**, typically backed by `Lease` objects in the API, to choose which instance actively runs leader-elected control loops.
 
-Khi leader không thể tiếp tục giữ lease, instance khác có thể giành quyền và tiếp tục điều hòa. Vì vòng điều khiển đọc trạng thái hiện tại và có khả năng chạy lại, quá trình chuyển leader không đòi hỏi phải phát lại nguyên vẹn mọi sự kiện cũ. Trong quá trình chuyển đổi vẫn có thể có độ trễ hội tụ.
+When the current leader can no longer hold its lease, another instance can acquire leadership and continue reconciling. Because control loops inspect current state and can re-run safely, leadership failover does not require replaying all historical events verbatim. Convergence delays can still occur during failover.
 
-Để hiểu giới hạn:
+To understand the boundaries:
 
-- **Leader election** giúp tránh nhiều instance cùng chủ động quản lý một tập controller; nó không tự sửa lỗi ứng dụng bên trong Pod.
-- **API server/etcd** phải đủ khả dụng để controller quan sát và ghi trạng thái; khi mất kết nối, controller không thể hoàn tất reconciliation bình thường.
-- **Số instance và cách triển khai** phụ thuộc cluster: kubeadm thường chạy control plane component dưới dạng static Pod, còn managed Kubernetes có thể che giấu việc truy cập trực tiếp.
-- **Quyền truy cập API** của controller manager có phạm vi rộng; cấu hình xác thực, phân quyền và quyền truy cập endpoint quản trị phải tuân theo mô hình bảo mật control plane. Không cấp cho tài khoản học viên quyền controller manager chỉ để xem trạng thái workload.
+- **Leader election** prevents multiple instances from actively managing the same controller set concurrently; it does not fix application bugs inside Pods.
+- **The API server/etcd** must remain available for controllers to observe and persist state; when disconnected, controllers cannot complete normal reconciliation.
+- **Instance count and deployment layout** depend on the cluster: kubeadm often runs control plane components as static Pods, while managed Kubernetes may abstract away direct access.
+- **Controller manager API permissions** are broad; authentication, authorization, and access to administrative endpoints must follow the control plane security model. Never grant controller-manager-level privileges to learner accounts just to view workload status.
 
-## 8. Đọc tín hiệu hội tụ và tìm đúng điểm lỗi
+## 8. Reading convergence signals and locating the failing stage
 
-Khi workload không đạt trạng thái mong muốn, xác định **khâu nào trong chuỗi** chưa thực hiện được công việc.
+When a workload fails to reach desired state, determine **which stage in the chain** has not completed its work.
 
-| Triệu chứng quan sát | Khâu cần kiểm tra | Hướng kiểm tra tiếp |
+| Observed symptom | Stage to inspect | Next checks |
 | --- | --- | --- |
-| Có Deployment, chưa có ReplicaSet | Deployment reconciliation, quyền/admission, sức khỏe control plane | `kubectl describe deployment`, events, log controller manager nếu có quyền |
-| Có ReplicaSet nhưng số Pod thiếu | ReplicaSet reconciliation, quota, admission, lỗi tạo Pod | `kubectl describe rs`, events và trạng thái API |
-| Pod tồn tại nhưng `Pending` | Scheduler, capacity, taint/toleration, affinity, volume binding | `kubectl describe pod`, `kubectl get nodes`, events |
-| Pod `Running` nhưng chưa `Ready` | Readiness probe, app/dependency, port, network nội bộ | `kubectl describe pod` và `kubectl logs` |
-| Container `CrashLoopBackOff` | Lỗi process/container, cấu hình, dependency | `kubectl logs --previous`, exit code, restartCount |
-| `readyReplicas` thấp, rollout chưa hoàn tất | Phân biệt Pod chưa tạo, chưa schedule, image pull, readiness hoặc thiếu capacity | `rollout status`, `describe deployment`, `get pods` |
-| HPA không scale đúng kỳ vọng | Metric pipeline, HPA conditions, giới hạn min/max, scaling behavior | `kubectl describe hpa`; Metrics API/adapter |
-| Pod biến mất rồi được tạo lại liên tục | Workload controller đang bù số replica hoặc workload/job có lỗi | OwnerReferences, Pod events, logs, Job/backoff |
-| Namespace kẹt `Terminating` | Tài nguyên tồn đọng, finalizer, API discovery hoặc controller liên quan | Xem `status.conditions`, tài nguyên và finalizers |
-| Node `NotReady`, Pod chưa chuyển nơi khác | Node lifecycle, taints/tolerations, thời gian chờ, scheduler, volume constraints | `kubectl describe node` và trạng thái từng Pod |
+| Deployment exists, no ReplicaSet yet | Deployment reconciliation, permissions/admission, control plane health | `kubectl describe deployment`, events, controller manager logs if permitted |
+| ReplicaSet exists, but Pod count is short | ReplicaSet reconciliation, quota, admission, Pod creation errors | `kubectl describe rs`, events, and API errors |
+| Pod exists, stuck `Pending` | Scheduler, capacity, taints/tolerations, affinity, volume binding | `kubectl describe pod`, `kubectl get nodes`, events |
+| Pod `Running`, not `Ready` | Readiness probe, app/dependencies, ports, internal networking | `kubectl describe pod` and `kubectl logs` |
+| Container `CrashLoopBackOff` | Process/container failure, configuration, dependencies | `kubectl logs --previous`, exit code, restartCount |
+| Low `readyReplicas`, rollout incomplete | Distinguish uncreated Pods, unscheduled, image pull, readiness, or lack of capacity | `rollout status`, `describe deployment`, `get pods` |
+| HPA not scaling as expected | Metrics pipeline, HPA conditions, min/max bounds, scaling behavior | `kubectl describe hpa`; Metrics API/adapter |
+| Pods disappearing and recreating repeatedly | Workload controller compensating replica count, or failing workload/Job | OwnerReferences, Pod events, logs, Job/backoff |
+| Namespace stuck `Terminating` | Remaining resources, finalizers, API discovery, or stuck controllers | Check `status.conditions`, resources, and finalizers |
+| Node `NotReady`, Pods not moved elsewhere | Node lifecycle, taints/tolerations, timeouts, scheduler, volume constraints | `kubectl describe node` and individual Pod states |
 
-### Quy trình chẩn đoán gợi ý
+### Recommended diagnostic workflow
 
-**(1) Đọc desired state và observed state:**
+**(1) Read desired state and observed state:**
 
 ~~~bash
 kubectl -n <NAMESPACE> get deployment <NAME> -o yaml
 kubectl -n <NAMESPACE> describe deployment <NAME>
 ~~~
 
-So sánh `spec.replicas` với các trường `status.*Replicas` và `generation` với `observedGeneration`. Nếu status chưa kịp cập nhật, chờ một khoảng phù hợp và quan sát lại; nếu kéo dài, kiểm tra sự kiện hoặc health của control plane.
+Compare `spec.replicas` with `status.*Replicas`, and `generation` with `observedGeneration`. If status has not updated yet, wait briefly and re-check; if it persists, inspect events or control plane health.
 
-**(2) Lần theo owner và các đối tượng con:**
+**(2) Trace the owner and child objects:**
 
 ~~~bash
 kubectl -n <NAMESPACE> get rs,pod -l app=<APP_LABEL> -o wide
@@ -412,9 +412,9 @@ kubectl -n <NAMESPACE> describe rs <REPLICASET_NAME>
 kubectl -n <NAMESPACE> describe pod <POD_NAME>
 ~~~
 
-Labels chỉ giúp lọc nhanh; **`ownerReferences` và selector** mới giúp kết luận quan hệ quản lý. Tránh giả định mọi Pod cùng label đều là con của một ReplicaSet.
+Labels only help filter quickly; **`ownerReferences` and selectors** establish actual ownership relationships. Avoid assuming every Pod sharing a label is owned by the same ReplicaSet.
 
-**(3) Xem events, log và trạng thái ở đúng lớp:**
+**(3) Inspect events, logs, and state at the right layer:**
 
 ~~~bash
 kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
@@ -423,38 +423,38 @@ kubectl -n <NAMESPACE> logs <POD_NAME> --previous
 kubectl get nodes
 ~~~
 
-`--previous` chỉ có ý nghĩa khi có container instance trước đó để đọc log. Sự kiện Kubernetes có thời gian lưu giữ hữu hạn, có thể bị gộp và không phải nhật ký bất biến của mọi thay đổi.
+`--previous` only works when a prior terminated container instance exists. Kubernetes Events have finite retention, may be aggregated, and are not an immutable audit log of every change.
 
-**(4) Chỉ đi đến log của controller manager khi dấu hiệu thực sự nằm ở lớp điều hòa:** nếu workload controller không tạo/cập nhật tài nguyên con dù API đã nhận spec hợp lệ, kiểm tra trạng thái leader/controller manager, lỗi watch/API, quota/admission hoặc các sự kiện liên quan. Trên cluster tự quản lý, control plane logs có thể đọc từ static Pod/node; trên managed cluster hãy dùng tính năng log/monitoring được nhà cung cấp hỗ trợ. Không giả định mọi người dùng có quyền truy cập trực tiếp control plane.
+**(4) Only inspect controller manager logs when symptoms point to the reconciliation layer:** if workload controllers fail to create/update child resources despite a valid spec stored in the API, check leader/controller-manager status, watch/API errors, quotas/admission, or related events. On self-managed clusters, control plane logs may be read from static Pods/nodes; on managed clusters, use provider-supported logging/monitoring. Do not assume every user has direct control plane access.
 
-### Một tình huống dễ phân tích nhầm
+### An easily misdiagnosed scenario
 
-Deployment muốn **3 replica**, và thực tế tồn tại **3 Pod**, nhưng một Pod mắc `ImagePullBackOff`. Deployment/ReplicaSet controller không cần tạo Pod thứ tư chỉ vì Pod thứ ba chưa Ready. Kết quả có thể là `status.replicas = 3` và `status.readyReplicas = 2`. Vấn đề chính nằm ở **khả năng kéo image của Pod**, không nhất thiết ở ReplicaSet controller.
+A Deployment wants **3 replicas**, and **3 Pods** exist, yet one Pod is in `ImagePullBackOff`. The Deployment/ReplicaSet controller does not create a fourth Pod simply because the third Pod is not Ready. The result may show `status.replicas = 3` and `status.readyReplicas = 2`. The root issue lies in **the Pod's ability to pull its image**, not necessarily in the ReplicaSet controller.
 
-Ngược lại, nếu một Pod bị **xóa** hoàn toàn, số Pod do ReplicaSet sở hữu giảm; vòng điều khiển ReplicaSet sẽ tạo Pod mới. Hai triệu chứng nhìn bề ngoài đều là “thiếu một replica sẵn sàng”, nhưng cần hai hướng khắc phục khác nhau.
+Conversely, if one Pod is completely **deleted**, the count of Pods owned by the ReplicaSet drops; the ReplicaSet control loop will create a new Pod. Both symptoms look externally like "missing one ready replica," yet they require two different remediations.
 
-## 9. Các nguyên tắc vận hành an toàn
+## 9. Safe operational principles
 
-1. **Sửa đối tượng sở hữu mong muốn:** cập nhật Deployment/StatefulSet/DaemonSet hoặc cấu hình GitOps nguồn; tránh thay đổi trực tiếp Pod được sinh tự động với kỳ vọng thay đổi sẽ bền vững.
-2. **Đợi hội tụ trước khi kết luận:** dùng `rollout status`, conditions, `observedGeneration` và số replica sẵn sàng, không chỉ dựa vào mã thoát thành công của `kubectl apply`.
-3. **Hiểu chủ sở hữu của trường cấu hình:** khi HPA đang quản lý số replica, thay đổi `spec.replicas` thủ công có thể bị điều chỉnh tiếp; khi GitOps quản lý manifest, thay đổi tại cluster có thể bị đồng bộ ngược.
-4. **Cẩn thận với finalizers và ownerReferences:** finalizer có thể giữ đối tượng ở trạng thái đang xóa để hoàn tất cleanup. Xóa cưỡng bức finalizer có thể bỏ qua quá trình dọn phụ thuộc; chỉ dùng khi đã hiểu hậu quả.
-5. **Tính trước sức chứa cho rolling update:** `maxSurge`, `maxUnavailable`, Pod requests, quota và node capacity ảnh hưởng trực tiếp tốc độ hội tụ và khả năng giữ dịch vụ sẵn sàng.
-6. **Theo dõi đúng lớp:** controller manager cần metrics/log riêng; scheduler, kubelet, CSI và networking cũng có chỉ báo riêng. Một rollout bị kẹt có thể do nhiều lớp khác nhau.
-7. **Giữ phân quyền tối thiểu:** tài khoản ứng dụng và người vận hành chỉ nên có RBAC cần thiết. `kube-controller-manager` dùng danh tính/credential của control plane, không phải ServiceAccount tùy tiện của workload.
+1. **Modify the object owning desired state:** update the Deployment/StatefulSet/DaemonSet or upstream GitOps config; avoid editing controller-generated Pods directly expecting changes to persist.
+2. **Wait for convergence before concluding:** use `rollout status`, conditions, `observedGeneration`, and ready replica counts rather than relying solely on the exit code of `kubectl apply`.
+3. **Know field ownership:** when HPA manages replica counts, manual `spec.replicas` changes may be overwritten; when GitOps manages manifests, in-cluster edits may be reverted during sync.
+4. **Be cautious with finalizers and ownerReferences:** finalizers can keep an object in terminating state until cleanup completes. Force-removing finalizers can skip dependency cleanup; only use it when consequences are understood.
+5. **Account for rolling update capacity:** `maxSurge`, `maxUnavailable`, Pod requests, quotas, and node capacity directly affect convergence speed and service availability.
+6. **Monitor the right layer:** controller manager needs its own metrics/logs; scheduler, kubelet, CSI, and networking also have distinct signals. A stalled rollout can originate from any of these layers.
+7. **Maintain least privilege:** application accounts and operators should only have necessary RBAC permissions. `kube-controller-manager` uses control plane identities/credentials, not arbitrary workload ServiceAccounts.
 
-## 10. Tổng kết khái niệm
+## 10. Concept summary
 
-Mô hình quan trọng nhất cần ghi nhớ là:
+The most important mental model to remember is:
 
 ~~~text
-Khai báo mong muốn (spec)
-    → lưu qua kube-apiserver
-    → controller quan sát và reconcile
-    → tài nguyên con / hành động tiếp theo được tạo hoặc điều chỉnh
-    → scheduler / kubelet / các thành phần khác thực thi phần việc của mình
-    → status phản ánh tình hình mới
-    → controller tiếp tục reconcile cho tới khi hội tụ hoặc có lỗi cần xử lý
+Desired state declared (spec)
+    → persisted via kube-apiserver
+    → controller observes and reconciles
+    → child resources / next actions created or adjusted
+    → scheduler / kubelet / other components execute their parts
+    → status reflects new observations
+    → controller continues reconciling until converged or errors require intervention
 ~~~
 
-**`kube-controller-manager` là “bộ điều hòa” nhiều loại tài nguyên, không phải bộ thực thi mọi công việc trong cluster.** Việc hiểu rõ giới hạn của từng controller, cách đọc chênh lệch giữa `spec` và `status`, cùng chuỗi Deployment → ReplicaSet → Pod giúp bạn triển khai, cập nhật, giám sát và khắc phục sự cố Kubernetes dựa trên nguyên tắc trạng thái mong muốn.
+**`kube-controller-manager` is the "reconciler" of many resource types, not the executor of all work in the cluster.** Understanding each controller's boundaries, reading gaps between `spec` and `status`, and following the Deployment → ReplicaSet → Pod chain enables deploying, updating, monitoring, and troubleshooting Kubernetes grounded in desired-state principles.

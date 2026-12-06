@@ -1,45 +1,45 @@
-# Bật Management Plugin và kiểm tra node sẵn sàng
+# Enabling the Management Plugin and Verifying Node Readiness
 
-> **Chương:** Môi trường thực hành  
-> **Bài lab:** Bật Management Plugin và kiểm tra node sẵn sàng  
-> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, thực hành exchange, queue, binding, routing, Java/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue và vận hành.
+> **Chapter:** Lab Environment  
+> **Lab:** Enabling the Management Plugin and Verifying Node Readiness  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ; practicing exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, and operations.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Acceptance Criteria
 
-Kết thúc bài thực hành, bạn có thể:
+By the end of this lab, you will be able to:
 
-1. Bật plugin `rabbitmq_management` trên RabbitMQ đã cài hoặc khởi chạy container đã tích hợp sẵn plugin.
-2. Mở Management UI, đăng nhập bằng tài khoản được cấp quyền và phân biệt cổng HTTP với cổng AMQP.
-3. Xác nhận node đang chạy, HTTP listener và AMQP listener hoạt động, không có alarm tài nguyên, đồng thời đọc trạng thái readiness bằng HTTP API.
-4. Diễn giải các trường hợp `200`, `401`, `403`, `503`, lỗi kết nối; biết khi nào node chưa đủ điều kiện để ứng dụng Java/Spring AMQP kết nối.
-5. Ghi lại bằng chứng hoàn thành bài lab và nêu được các lưu ý bảo mật khi triển khai nhiều node.
+1. Enable the `rabbitmq_management` plugin on an installed RabbitMQ instance or launch a container with the plugin bundled.
+2. Open the Management UI, log in with an authorized account, and distinguish the HTTP port from the AMQP port.
+3. Verify the node is running, HTTP and AMQP listeners are active, no resource alarms exist, and query readiness via the HTTP API.
+4. Interpret `200`, `401`, `403`, `503`, and connection errors; recognize when a node is not yet ready for Java/Spring AMQP clients to connect.
+5. Record lab completion evidence and explain security considerations for multi-node deployments.
 
-**Điều kiện hoàn thành:** truy cập được Management UI qua cổng HTTP, kiểm tra được listener AMQP, đọc HTTP API bằng tài khoản hợp lệ và endpoint `ready-to-serve-clients` trả `200 OK`. Đồng thời, công cụ diagnostics không báo alarm tài nguyên trên node được kiểm tra. Đây là bước chuẩn bị trước khi làm lab publisher/consumer.
+**Completion criteria:** you can access the Management UI over HTTP, inspect the AMQP listener, query the HTTP API with a valid account, and get `200 OK` from `ready-to-serve-clients`. Meanwhile, diagnostics report no resource alarms on the checked node. This prepares the environment for publisher/consumer labs.
 
-## 2. Management Plugin làm gì, và không làm gì?
+## 2. What Does the Management Plugin Do—and Not Do?
 
-`rabbitmq_management` là plugin đi kèm bản phân phối RabbitMQ, cung cấp:
+`rabbitmq_management` is a plugin included in the RabbitMQ distribution that provides:
 
-- **Management UI:** giao diện web để xem connections, channels, exchanges, queues, bindings, tốc độ publish/deliver/ack, node và alarm.
-- **HTTP API:** các endpoint có xác thực để truy vấn trạng thái, giám sát, quản trị và một số thao tác với tài nguyên.
-- **Thông tin hỗ trợ vận hành:** biểu đồ lưu lượng, thống kê hàng đợi và trạng thái node/cluster, hữu ích khi thực hành message routing, publisher confirm, retry và dead-letter.
+- **Management UI:** a web interface to view connections, channels, exchanges, queues, bindings, publish/deliver/ack rates, nodes, and alarms.
+- **HTTP API:** authenticated endpoints for querying status, monitoring, administration, and certain resource operations.
+- **Operational insights:** traffic charts, queue statistics, and node/cluster health—useful when practicing message routing, publisher confirms, retries, and dead-lettering.
 
-Plugin **không thay thế RabbitMQ broker**. Producer/consumer Java hoặc Spring AMQP vẫn trao đổi thông điệp bằng AMQP tới listener của broker. Bật được web UI chưa chắc worker đã sẵn sàng nhận message nếu listener AMQP bị lỗi hoặc node đang thiếu tài nguyên.
+The plugin **does not replace the RabbitMQ broker**. Java or Spring AMQP producers and consumers still exchange messages via AMQP over the broker's AMQP listener. Reaching the web UI does not guarantee workers can receive messages if the AMQP listener is broken or the node is under resource pressure.
 
-| Thành phần | Cổng mặc định | Giao thức | Mục đích |
+| Component | Default Port | Protocol | Purpose |
 |---|---:|---|---|
-| AMQP không TLS | `5672` | AMQP 0-9-1 và các giao thức AMQP được node hỗ trợ | Java client, Spring AMQP gửi/nhận message |
-| Management UI/HTTP API | `15672` | HTTP | Trình duyệt, `curl`, dashboard, API |
-| AMQP có TLS | `5671` | AMQP over TLS | Kết nối client bảo mật khi được cấu hình |
-| Management HTTPS | `15671` | HTTPS | UI/API qua TLS khi được cấu hình |
-| Inter-node/CLI | Thường `25672` và một số cổng liên quan | Erlang distribution | Giao tiếp cluster/CLI; không cần phơi ra Internet |
+| Non-TLS AMQP | `5672` | AMQP 0-9-1 and AMQP versions enabled on the node | Java client and Spring AMQP sending/receiving messages |
+| Management UI/HTTP API | `15672` | HTTP | Browser, `curl`, dashboard, API |
+| AMQP over TLS | `5671` | AMQP over TLS | Secure client connections when configured |
+| Management HTTPS | `15671` | HTTPS | UI/API over TLS when configured |
+| Inter-node/CLI | Often `25672` and related ports | Erlang distribution | Cluster/CLI communication; never expose to the Internet |
 
-Cổng có thể được thay đổi trong cấu hình. Các giá trị trên là mặc định thường gặp, **không** bảo đảm cổng đã mở trên máy của bạn.
+Ports can be changed in configuration. These values are common defaults and do **not** guarantee those ports are open on your machine.
 
 ```mermaid
 flowchart TB
-    subgraph App["Client / Máy phát triển"]
-        U["Trình duyệt / curl"]
+    subgraph App["Client / Dev Machine"]
+        U["Browser / curl"]
         C["Java / Spring AMQP"]
         D["rabbitmq-diagnostics"]
     end
@@ -50,47 +50,47 @@ flowchart TB
         HTTP --> B
         AMQP --> B
     end
-    U -->|"HTTP + xác thực"| HTTP
-    C -->|"AMQP + xác thực"| AMQP
-    D -.->|"CLI tới node"| B
+    U -->|"HTTP + auth"| HTTP
+    C -->|"AMQP + auth"| AMQP
+    D -.->|"CLI to node"| B
 ```
 
-## 3. Chuẩn bị môi trường
+## 3. Environment Preparation
 
-Bạn có thể dùng **một trong hai cách** dưới đây: RabbitMQ đã cài trực tiếp trên hệ điều hành, hoặc Docker container phục vụ bài lab. Không cần tạo cả hai nếu chúng sẽ tranh chấp cùng cổng `5672` và `15672`.
+You can use **either** of the two methods below: RabbitMQ installed directly on your OS, or a Docker container for the lab. Do not run both simultaneously if they will contend for the same `5672` and `15672` ports.
 
-Trước khi bắt đầu:
+Before starting:
 
-- Có RabbitMQ Server đang chạy, hoặc Docker Engine/ Docker Desktop sẵn sàng.
-- Có quyền chạy `rabbitmq-plugins` và `rabbitmq-diagnostics` trên node hoặc trong container.
-- Có tài khoản RabbitMQ hợp lệ với user tag cho phép truy cập Management UI (chẳng hạn `management`, `monitoring` hoặc `administrator`).
-- Có trình duyệt và công cụ gửi HTTP như `curl` / `curl.exe`.
-- Môi trường lab chỉ mở cổng cần thiết trên máy cục bộ; không công khai cổng quản trị.
+- Have a running RabbitMQ Server, or Docker Engine/Docker Desktop ready.
+- Have permission to run `rabbitmq-plugins` and `rabbitmq-diagnostics` on the node or inside the container.
+- Have a valid RabbitMQ account with a user tag permitting Management UI access (such as `management`, `monitoring`, or `administrator`).
+- Have a browser and an HTTP client such as `curl` / `curl.exe`.
+- Keep the lab environment exposing required ports only locally; never expose the management port publicly.
 
-**Giả định địa chỉ trong bài:** RabbitMQ sẽ truy cập từ cùng máy phát triển qua `127.0.0.1`. Nếu dùng máy ảo, máy chủ từ xa, Docker bridge hoặc Kubernetes, thay địa chỉ và cách publish/forward port cho đúng đường mạng thực tế.
+**Address assumption:** RabbitMQ is accessed from the same development machine via `127.0.0.1`. If using a VM, remote host, Docker bridge, or Kubernetes, adjust the address and port publishing/forwarding to match the actual network path.
 
-### Phương án A — RabbitMQ đã cài trực tiếp
+### Option A — RabbitMQ Installed Natively
 
-Mở terminal trên **máy chạy RabbitMQ**. Nếu dùng Linux/macOS với RabbitMQ CLI trong `PATH`:
+Open a terminal on the **machine running RabbitMQ**. On Linux/macOS with RabbitMQ CLI tools on `PATH`:
 
 ```bash
-# 1. Kiểm tra CLI liên lạc được với node
+# 1. Verify the CLI can contact the node
 rabbitmq-diagnostics -q ping
 
-# 2. Kiểm tra ứng dụng RabbitMQ trên node đang chạy
+# 2. Verify the RabbitMQ application on the node is running
 rabbitmq-diagnostics -q check_running
 
-# 3. Bật plugin khi node đang chạy
+# 3. Enable the plugin while the node is running
 rabbitmq-plugins enable rabbitmq_management
 
-# 4. Xác minh plugin được bật
+# 4. Verify the plugin is enabled
 rabbitmq-plugins list -e
 
-# 5. Kiểm tra node đang lắng nghe cổng nào
+# 5. Check which ports the node is listening on
 rabbitmq-diagnostics -s listeners
 ```
 
-Trên Windows, các lệnh tương ứng là `rabbitmq-diagnostics.bat` và `rabbitmq-plugins.bat`, thường nằm trong thư mục `sbin` của RabbitMQ Server; chạy từ terminal phù hợp với quyền của tiến trình RabbitMQ:
+On Windows, the equivalent commands are `rabbitmq-diagnostics.bat` and `rabbitmq-plugins.bat`, typically located in RabbitMQ Server's `sbin` folder; run them from a terminal matching the permissions of the RabbitMQ process:
 
 ```powershell
 rabbitmq-diagnostics.bat -q ping
@@ -100,13 +100,13 @@ rabbitmq-plugins.bat list -e
 rabbitmq-diagnostics.bat -s listeners
 ```
 
-**Kết quả kỳ vọng:** danh sách plugin có `rabbitmq_management` ở trạng thái enabled, và danh sách listener có mục HTTP API trên cổng `15672`, bên cạnh AMQP listener trên cổng `5672` nếu không thay đổi cấu hình. Theo tài liệu RabbitMQ, việc bật plugin theo cách này **không yêu cầu khởi động lại node**.
+**Expected result:** the plugin list shows `rabbitmq_management` enabled, and the listener list includes an HTTP API entry on port `15672`, alongside the AMQP listener on `5672` if unchanged. Per RabbitMQ docs, enabling the plugin this way **does not require restarting the node**.
 
-> Nếu `rabbitmq-diagnostics ping` thất bại trước khi bật plugin, cần xử lý RabbitMQ node/CLI trước. Việc bật web UI không chữa lỗi broker không chạy. Khi CLI báo sai node name hoặc Erlang cookie, đối chiếu tên node, tài khoản hệ điều hành và môi trường CLI với process đang chạy; không bỏ qua lỗi để đi tiếp.
+> If `rabbitmq-diagnostics ping` fails before enabling the plugin, fix the RabbitMQ node/CLI issue first. Enabling the web UI will not fix a stopped broker. If the CLI reports a mismatched node name or Erlang cookie, align the node name, OS account, and CLI environment with the running process; do not ignore the error and proceed.
 
-### Phương án B — Dùng Docker image tích hợp Management Plugin
+### Option B — Using a Docker Image with the Management Plugin Built In
 
-Với Docker, image biến thể `-management` đã cài/bật plugin. Lệnh minh họa dưới đây chạy **một node riêng cho lab**. Nó dùng tài khoản minh họa `lab-admin` và mật khẩu chỉ dành cho môi trường cục bộ; hãy đổi mật khẩu nếu giữ container lâu hơn buổi thực hành.
+With Docker, the `-management` image variant already has the plugin installed/enabled. The command below starts **a dedicated lab node**. It uses demo account `lab-admin` and a local-only password; change the password if keeping the container longer than a practice session.
 
 ```bash
 docker run -d --name rabbitmq-lab \
@@ -117,13 +117,13 @@ docker run -d --name rabbitmq-lab \
   rabbitmq:4-management
 ```
 
-**PowerShell trên Windows:** dùng dạng một dòng, tránh nhầm ký hiệu xuống dòng giữa Bash và PowerShell.
+**Windows PowerShell:** use the single-line form to avoid mixing Bash and PowerShell line-continuation syntax.
 
 ```powershell
 docker run -d --name rabbitmq-lab -e RABBITMQ_DEFAULT_USER=lab-admin -e RABBITMQ_DEFAULT_PASS=LabOnly_ChangeMe_2026 -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 rabbitmq:4-management
 ```
 
-Tiếp tục kiểm tra **bên trong** container:
+Continue verifying **inside** the container:
 
 ```bash
 docker ps --filter name=rabbitmq-lab
@@ -133,66 +133,66 @@ docker exec rabbitmq-lab rabbitmq-diagnostics -q check_running
 docker exec rabbitmq-lab rabbitmq-diagnostics -s listeners
 ```
 
-Nếu image/tag chưa có trên máy, Docker cần tải image. Khi cần tái lập môi trường chính xác trên nhiều máy, hãy pin **phiên bản RabbitMQ cụ thể** thay cho tag theo nhánh major.
+If the image/tag is not yet cached locally, Docker will pull it. When reproducing environments across machines accurately, pin a **specific RabbitMQ version** instead of a major-branch tag.
 
-**Trường hợp container đã tồn tại:** có thể bật plugin bằng `docker exec <container> rabbitmq-plugins enable rabbitmq_management`. Nhưng nếu container ban đầu **không publish cổng 15672 ra host**, chỉ bật plugin bên trong sẽ **không tự tạo ánh xạ cổng**. Phải cấu hình lại/recreate container hoặc truy cập từ mạng/container cho phép, đồng thời bảo toàn dữ liệu nếu container đang chứa dữ liệu cần giữ.
+**If a container already exists:** you can enable the plugin via `docker exec <container> rabbitmq-plugins enable rabbitmq_management`. However, if the container originally **did not publish port 15672 to the host**, enabling the plugin inside **will not automatically add a port mapping**. You must reconfigure/recreate the container or reach it over an allowed network/container while preserving any data you need to keep.
 
-**Lưu ý bảo mật:** giá trị `RABBITMQ_DEFAULT_PASS` trong câu lệnh ví dụ có thể hiện trong lịch sử terminal và metadata container; không dùng cách này để lưu secret trong triển khai thực. Dùng secrets và TLS phù hợp môi trường.
+**Security note:** `RABBITMQ_DEFAULT_PASS` in the example command can appear in terminal history and container metadata; never supply secrets this way in real deployments. Use secrets and TLS suited to your environment.
 
-## 4. Xác minh Management UI hoạt động
+## 4. Verifying the Management UI Works
 
-Mở địa chỉ trên máy phát triển:
+Open on your development machine:
 
 **http://127.0.0.1:15672/**
 
-Đăng nhập bằng user được phép truy cập Management UI. Với container mới ở phương án B:
+Sign in with a user permitted to access the Management UI. For a fresh container in Option B:
 
 - User: `lab-admin`
-- Password: `LabOnly_ChangeMe_2026` (mật khẩu demo, chỉ dùng cho máy lab cục bộ)
+- Password: `LabOnly_ChangeMe_2026` (demo password, local lab machine only)
 
-Với cài đặt trực tiếp ở phương án A, dùng **tài khoản đã được cấu hình**. Tài khoản mặc định `guest/guest` (nếu node có) thông thường bị giới hạn chỉ kết nối từ loopback interface. Không mở khóa truy cập `guest` từ xa; tạo tài khoản riêng có mật khẩu đủ mạnh và quyền tối thiểu cần thiết.
+For a native installation in Option A, use the **configured account**. The default `guest/guest` account (if present) is normally restricted to loopback connections. Do not unlock remote `guest` access; create a separate account with a strong password and least-privilege permissions.
 
-### Các khu vực cần quan sát
+### Areas to Inspect
 
-| Nơi kiểm tra trong UI | Bạn cần tìm gì? | Ý nghĩa |
+| Where to Check in the UI | What to Look For | Meaning |
 |---|---|---|
-| **Overview** | Trạng thái chung, tốc độ message, tổng số connections/channels/queues, cảnh báo tài nguyên | Cho biết UI lấy được số liệu từ broker và có bất thường hiển thị không |
-| **Nodes** | Node hiện diện, tên node, phiên bản, RAM/disk, trạng thái hoạt động | Xác nhận đang quan sát đúng node/cluster |
-| **Connections / Channels** | Client đang kết nối, trạng thái channels | Là bằng chứng bổ sung sau khi chạy thử Java/Spring AMQP |
-| **Exchanges / Queues** | Topology của lab và message ready/unacknowledged | Chuẩn bị cho bài routing, retry và dead-letter tiếp theo |
+| **Overview** | Overall status, message rates, total connections/channels/queues, resource warnings | Shows the UI fetches metrics from the broker and flags visible anomalies |
+| **Nodes** | Node presence, node name, version, RAM/disk, running status | Confirms you are observing the right node/cluster |
+| **Connections / Channels** | Connected clients, channel states | Additional evidence after running Java/Spring AMQP tests |
+| **Exchanges / Queues** | Lab topology and ready/unacknowledged counts | Preparation for upcoming routing, retry, and dead-letter labs |
 
-**Không diễn giải sai:** giao diện web mở được mới chứng minh listener HTTP và khả năng xác thực của tài khoản; vẫn phải kiểm tra **trạng thái RabbitMQ application**, **listener AMQP** và **health/readiness** ở bước kế tiếp.
+**Avoid misinterpretation:** the web UI opening only proves the HTTP listener and account authentication; you still need to check the **RabbitMQ application status**, **AMQP listener**, and **health/readiness** in the next step.
 
-## 5. Kiểm tra node bằng RabbitMQ CLI
+## 5. Checking the Node with the RabbitMQ CLI
 
-Chạy lệnh trên cùng node đang kiểm tra (hoặc thêm `docker exec rabbitmq-lab` vào đầu lệnh nếu dùng container). Bộ kiểm tra tối thiểu:
+Run these commands on the target node (or prepend `docker exec rabbitmq-lab` when using a container). Minimal check suite:
 
 ```bash
-# Node có phản hồi CLI?
+# Does the node respond to the CLI?
 rabbitmq-diagnostics -q ping
 
-# RabbitMQ application thực sự đang chạy?
+# Is the RabbitMQ application actually running?
 rabbitmq-diagnostics -q check_running
 
-# Không có memory/disk alarms cục bộ?
+# Are there no local memory/disk alarms?
 rabbitmq-diagnostics -q check_local_alarms
 
-# Broker đang lắng nghe AMQP không?
+# Is the broker listening for AMQP?
 rabbitmq-diagnostics -q check_port_listener 5672
 
-# Management listener có mặt không?
+# Is the Management listener present?
 rabbitmq-diagnostics -q check_port_listener 15672
 
-# Xem toàn bộ listener và mục đích từng cổng
+# View all listeners and each port's purpose
 rabbitmq-diagnostics -s listeners
 
-# Thông tin bổ sung để điều tra khi xảy ra lỗi
+# Extra details for troubleshooting when failures occur
 rabbitmq-diagnostics status
 ```
 
-Trên Windows native, thay tên lệnh đầu bằng `rabbitmq-diagnostics.bat`.
+On native Windows, replace the leading command with `rabbitmq-diagnostics.bat`.
 
-**Cách đọc kết quả:** các lệnh `check_*` là health check CLI; khi thành công trả mã thoát `0`, khi không đạt thường trả **mã khác 0** kèm thông tin lỗi. Nếu dùng `-q`, đầu ra có thể ít hoặc rỗng, nên xem exit code của tiến trình thay vì chỉ dựa vào dòng chữ hiện ra.
+**How to read results:** the `check_*` commands are CLI health checks; on success they exit with code `0`, and on failure they typically return a **non-zero exit code** along with error details. Because `-q` produces minimal or empty output, inspect the process exit code rather than relying solely on printed text.
 
 ```bash
 rabbitmq-diagnostics -q check_running
@@ -204,106 +204,106 @@ rabbitmq-diagnostics.bat -q check_running
 Write-Host "exit code: $LASTEXITCODE"
 ```
 
-| Kiểm tra | PASS thể hiện điều gì? | Chưa chứng minh điều gì? |
+| Check | What PASS Indicates | What It Does Not Prove |
 |---|---|---|
-| `ping` | CLI kết nối/trao đổi được với Erlang node đích | Ứng dụng RabbitMQ đã start; queue/AMQP hoạt động |
-| `check_running` | RabbitMQ application đang chạy trên node đích | Cổng AMQP bên ngoài có thể truy cập được |
-| `check_local_alarms` | Node không báo alarm tài nguyên cục bộ | Mọi node khác trong cluster không có alarm |
-| `check_port_listener 5672` | Node có listener ở cổng 5672 | Client có thể kết nối xuyên firewall/proxy và xác thực |
-| `check_port_listener 15672` | Node có listener ở cổng 15672 | UI/API cho user cụ thể được cấp quyền |
-| `listeners` | Cho biết listener thật sự được cấu hình | Node đáp ứng được tải xử lý hiện tại |
+| `ping` | CLI can connect/talk to the target Erlang node | That the RabbitMQ app started or queues/AMQP work |
+| `check_running` | The RabbitMQ application is running on the target node | That external AMQP ports are reachable |
+| `check_local_alarms` | Node reports no local resource alarms | That every other node in the cluster is alarm-free |
+| `check_port_listener 5672` | Node has a listener on port 5672 | That clients can reach it through firewalls/proxies and authenticate |
+| `check_port_listener 15672` | Node has a listener on port 15672 | That UI/API permissions exist for a specific user |
+| `listeners` | Shows which listeners are actually configured | That the node can handle the current processing load |
 
-Nếu triển khai dùng cổng tùy chỉnh, thay `5672` và `15672` bằng cổng thực tế xuất hiện trong `listeners`. Có thể thêm `rabbitmq-diagnostics check_port_connectivity` để thử kết nối TCP tới các listener của node, nhưng đây **không phải** phép bắt tay AMQP hoặc xác thực ứng dụng.
+If your deployment uses custom ports, substitute the actual ports shown by `listeners` for `5672` and `15672`. You can also run `rabbitmq-diagnostics check_port_connectivity` to attempt TCP connections to the node's listeners, though this is **not** an AMQP handshake or application authentication check.
 
-### Trong cluster nhiều node
+### In a Multi-Node Cluster
 
-Mỗi RabbitMQ node có trạng thái chạy, listener và alarm riêng. Chỉ kiểm tra một node **không chứng minh cả cluster khỏe**. Chạy diagnostics trên từng node liên quan và dùng:
+Each RabbitMQ node has its own running state, listeners, and alarms. Checking one node **does not prove the whole cluster is healthy**. Run diagnostics on every relevant node and use:
 
 ```bash
 rabbitmqctl cluster_status
 ```
 
-để xem các node thuộc cluster, node đang chạy và thông tin cluster tổng quát. Nếu dùng quorum queue, readiness của một node riêng lẻ chưa đảm bảo queue có quorum và leader phục vụ được traffic; cần quan sát trạng thái queue/quorum khi sang bài vận hành cụm.
+to view cluster members, running nodes, and overall cluster state. If using quorum queues, a single node's readiness does not guarantee queues have quorum and a leader serving traffic; inspect queue/quorum state when moving to cluster operations.
 
-## 6. Kiểm tra bằng HTTP API
+## 6. Checking via the HTTP API
 
-Sau khi Management Plugin hoạt động, API mặc định nằm dưới `http://127.0.0.1:15672/api/`. Các endpoint thông dụng **yêu cầu xác thực**, nên mã `401 Unauthorized` khi chưa gửi credentials không có nghĩa plugin bị hỏng.
+Once the Management Plugin is active, the API defaults to `http://127.0.0.1:15672/api/`. Common endpoints **require authentication**, so receiving `401 Unauthorized` without credentials does not mean the plugin is broken.
 
-### 6.1 Endpoint tổng quan
+### 6.1 Overview Endpoint
 
-Dùng curl trên Linux/macOS; ví dụ yêu cầu nhập mật khẩu tương tác, tránh ghi password trực tiếp vào lệnh:
+Using `curl` on Linux/macOS; this example prompts interactively for the password instead of embedding it in the command:
 
 ```bash
 curl -i --user lab-admin http://127.0.0.1:15672/api/overview
 ```
 
-Trên **Windows PowerShell**, gọi `curl.exe` để tránh nhầm alias `curl` của Windows PowerShell:
+In **Windows PowerShell**, call `curl.exe` to avoid PowerShell's `curl` alias:
 
 ```powershell
 curl.exe -i --user lab-admin http://127.0.0.1:15672/api/overview
 ```
 
-Với phương án A, thay `lab-admin` bằng tên tài khoản Management UI hợp lệ. Khi thành công, kết quả có **`HTTP/1.1 200 OK`** (hoặc status line tương đương) và JSON chứa thông tin tổng quan broker.
+In Option A, replace `lab-admin` with a valid Management UI account. On success, the response includes **`HTTP/1.1 200 OK`** (or an equivalent status line) and JSON with broker overview information.
 
-### 6.2 Endpoint readiness: node sẵn sàng phục vụ client
+### 6.2 Readiness Endpoint: Node Ready to Serve Clients
 
 ```bash
 curl -i --user lab-admin \
   http://127.0.0.1:15672/api/health/checks/ready-to-serve-clients
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 curl.exe -i --user lab-admin http://127.0.0.1:15672/api/health/checks/ready-to-serve-clients
 ```
 
-Cách hiểu:
+Interpretation:
 
-- **`200 OK`:** node đã boot, đang ở trạng thái phục vụ, có AMQP/AMQPS listener phù hợp và chưa chạm giới hạn số AMQP connection theo kiểm tra readiness này.
-- **`503 Service Unavailable`:** node không đạt ít nhất một điều kiện readiness ở trên; kiểm tra trạng thái node, listener AMQP, giới hạn connection hoặc trạng thái node đang được đưa ra khỏi dịch vụ.
-- **`401 Unauthorized`:** thông tin đăng nhập HTTP sai hoặc thiếu.
-- **`403 Forbidden`:** đăng nhập được nhưng không đủ quyền thực hiện thao tác API.
-- **Không thể kết nối TCP / timeout:** kiểm tra plugin, HTTP listener, ánh xạ Docker, địa chỉ, firewall, proxy và đường mạng.
+- **`200 OK`:** the node has booted, is in service, has a suitable AMQP/AMQPS listener, and has not hit the AMQP connection limit checked by this readiness probe.
+- **`503 Service Unavailable`:** the node failed at least one readiness condition above; inspect node state, AMQP listeners, connection limits, or whether the node is marked out of service.
+- **`401 Unauthorized`:** HTTP credentials are wrong or missing.
+- **`403 Forbidden`:** authenticated, but lacks permission for the API call.
+- **TCP connection failed / timeout:** check the plugin, HTTP listener, Docker port mapping, address, firewall, proxy, and network path.
 
-Endpoint này **không có nghĩa** mọi queue đã khỏe, mọi consumer đang nhận message, hay cluster có đủ quorum. Nó cũng không thay thế `check_local_alarms` và đo kết nối AMQP thực tế từ ứng dụng.
+This endpoint **does not mean** all queues are healthy, all consumers are receiving messages, or a cluster holds quorum. Nor does it replace `check_local_alarms` or testing an actual AMQP connection from the application.
 
-### 6.3 Phân biệt liveness và readiness
+### 6.3 Distinguishing Liveness and Readiness
 
-| Câu hỏi | Nên kiểm tra bằng gì? | Tác dụng khi triển khai |
+| Question | What to Check With | Operational Effect |
 |---|---|---|
-| Erlang node có phản hồi? | `rabbitmq-diagnostics ping` | Tín hiệu kết nối điều khiển tới node |
-| RabbitMQ application đang chạy? | `rabbitmq-diagnostics check_running` | Bước xác minh liveness ở tầng ứng dụng |
-| Node sẵn sàng phục vụ AMQP client? | `GET /api/health/checks/ready-to-serve-clients` | Readiness; không nên đưa lưu lượng mới vào node khi trả 503 |
-| HTTP UI/API đang hoạt động? | `GET /api/overview` hoặc truy cập UI | Xác minh riêng phần management |
-| Tài nguyên node có alarm? | `rabbitmq-diagnostics check_local_alarms` | Tín hiệu broker có thể chặn publisher do áp lực tài nguyên |
-| Đã gửi và nhận message thật? | Một test publish/consume AMQP qua Java hoặc Spring AMQP | Kiểm tra end-to-end, bổ sung sau lab này |
+| Is the Erlang node responding? | `rabbitmq-diagnostics ping` | Control-plane reachability to the node |
+| Is the RabbitMQ application running? | `rabbitmq-diagnostics check_running` | Application-layer liveness check |
+| Is the node ready to serve AMQP clients? | `GET /api/health/checks/ready-to-serve-clients` | Readiness; do not route new traffic to a node returning 503 |
+| Is the HTTP UI/API working? | `GET /api/overview` or UI access | Verifies the management plane specifically |
+| Does the node have resource alarms? | `rabbitmq-diagnostics check_local_alarms` | Signals the broker may block publishers due to resource pressure |
+| Can messages really be sent and received? | A real AMQP publish/consume test via Java or Spring AMQP | End-to-end verification, added after this lab |
 
-**Không dùng `/api/aliveness-test` làm tiêu chí readiness:** endpoint cũ này đã bị deprecated và trong các phiên bản RabbitMQ mới không thực hiện health check thực chất.
+**Do not use `/api/aliveness-test` as a readiness criterion:** this legacy endpoint is deprecated and in newer RabbitMQ versions does not perform a genuine health check.
 
-## 7. Bài tập thao tác: quan sát lỗi và khôi phục
+## 7. Hands-On Exercises: Observing Failures and Recovery
 
-### Thử nghiệm 1 — Tách biệt cổng HTTP và AMQP
+### Experiment 1 — Separating HTTP and AMQP Ports
 
-1. Sau khi mở được UI ở cổng `15672`, xem `rabbitmq-diagnostics -s listeners`.
-2. Xác nhận có listener `amqp` ở `5672` và listener `http` ở `15672`.
-3. Mô tả vì sao kết nối Java AMQP đến `127.0.0.1:15672` là sai và vì sao trình duyệt mở `http://127.0.0.1:5672` không hiển thị UI.
+1. After opening the UI on `15672`, inspect `rabbitmq-diagnostics -s listeners`.
+2. Confirm there is an `amqp` listener on `5672` and an `http` listener on `15672`.
+3. Explain why pointing Java AMQP to `127.0.0.1:15672` is wrong and why opening `http://127.0.0.1:5672` in a browser does not display the UI.
 
-**Kết quả mong đợi:** dùng `15672` cho Management UI/API và `5672` cho AMQP không TLS (nếu chạy với cấu hình mặc định).
+**Expected result:** use `15672` for Management UI/API and `5672` for non-TLS AMQP (under default config).
 
-### Thử nghiệm 2 — Không gửi thông tin đăng nhập
+### Experiment 2 — Omitting Credentials
 
-Thử lệnh:
+Run:
 
 ```bash
 curl -i http://127.0.0.1:15672/api/overview
 ```
 
-Nếu endpoint yêu cầu xác thực, response là `401 Unauthorized`. Lặp lại với tài khoản hợp lệ và quan sát `200 OK`. Thử nghiệm chỉ đọc API; không cần sửa queue hay xóa message.
+Because the endpoint requires authentication, the response is `401 Unauthorized`. Repeat with a valid account and observe `200 OK`. This test only reads the API; do not modify queues or delete messages.
 
-### Thử nghiệm 3 — Đo readiness
+### Experiment 3 — Measuring Readiness
 
-Thực hiện lần lượt:
+Run sequentially:
 
 ```bash
 rabbitmq-diagnostics -q check_running
@@ -311,57 +311,57 @@ rabbitmq-diagnostics -q check_local_alarms
 rabbitmq-diagnostics -q check_port_listener 5672
 ```
 
-Rồi gọi `GET /api/health/checks/ready-to-serve-clients`. Ghi lại HTTP status, timestamp, node đang kiểm tra. Nếu một kiểm tra báo FAIL, truy nguyên trước khi kết luận lab đã hoàn thành.
+Then call `GET /api/health/checks/ready-to-serve-clients`. Record the HTTP status, timestamp, and checked node. If any check reports FAIL, trace the root cause before marking the lab complete.
 
-### Thử nghiệm 4 — Nhận biết tín hiệu trong Management UI
+### Experiment 4 — Recognizing Signals in the Management UI
 
-Ở trang **Overview** hoặc **Nodes**, tìm số node đang hoạt động, trạng thái alarm, số kết nối và queue. Khi chưa có ứng dụng producer/consumer, số connection hoặc message rate bằng 0 **vẫn là hợp lệ**; readiness không đòi hỏi phải có message đang được gửi.
+On the **Overview** or **Nodes** page, check the number of running nodes, alarm state, connections, and queues. When no producer/consumer apps are running yet, seeing zero connections or message rates **is completely valid**; readiness does not require active message traffic.
 
-> Không cố tình tạo alarm bằng cách làm đầy ổ đĩa hoặc cấp phát cạn RAM chỉ để thấy mã 503. Có thể học nhánh lỗi qua bảng giải thích và tài liệu mà không gây ảnh hưởng tới môi trường máy.
+> Do not intentionally trigger alarms by filling up disk space or exhausting RAM just to observe a 503. You can study the failure branches through the explanation tables and documentation without impacting your host environment.
 
-## 8. Xử lý sự cố thường gặp
+## 8. Common Troubleshooting
 
-| Triệu chứng | Khả năng thường gặp | Cách xác minh và xử lý |
+| Symptom | Common Causes | How to Verify and Fix |
 |---|---|---|
-| Truy cập `15672` bị `Connection refused` | Plugin chưa bật, listener chưa chạy, sai host/cổng hoặc container chưa publish port. | Kiểm tra `rabbitmq-plugins list -e`, `rabbitmq-diagnostics -s listeners`, `docker ps` và mapping `15672:15672`. |
-| Đăng nhập UI thất bại | Sai user/password, user chưa tồn tại, dùng `guest` từ máy khác. | Kiểm tra danh sách user/quy tắc truy cập; dùng tài khoản riêng, không tắt giới hạn loopback của `guest`. |
-| HTTP API trả `403` | Thiếu management tag hoặc không có quyền phù hợp. | Kiểm tra `rabbitmqctl list_users`, tags, permissions theo vhost; chỉ cấp quyền cần thiết. |
-| CLI `ping` lỗi nhưng UI đang truy cập được | CLI đang trỏ sai node hoặc Erlang cookie, tài khoản OS không khớp. | Đối chiếu node name, môi trường CLI và quyền trên node; dùng `docker exec` khi kiểm tra trong container. |
-| `check_running` thất bại | RabbitMQ application chưa chạy hoặc đang dừng. | Xem `rabbitmq-diagnostics status` và log của RabbitMQ/container. |
-| `check_local_alarms` thất bại | Memory/disk alarm đang kích hoạt. | Kiểm tra disk free, memory watermark, lượng backlog và chính sách giới hạn tải. |
-| `ready-to-serve-clients` trả `503` | Node chưa in-service, không có AMQP/AMQPS listener phù hợp hoặc đạt connection limit. | Xác minh `check_running`, `listeners`, cấu hình connection limit, trạng thái node drain/bảo trì. |
-| UI ổn nhưng Java/Spring AMQP lỗi | Cổng AMQP chưa được publish, TLS/hostname/vhost/credentials sai, broker đang giới hạn kết nối. | Kiểm tra từ vị trí ứng dụng, dùng cổng `5672`/`5671`, xác thực và quyền vhost. |
-| UI từ máy khác không mở | Firewall, reverse proxy, DNS hoặc bind interface không phù hợp. | Kiểm tra đường mạng; khi thật sự cần truy cập từ xa, dùng HTTPS/VPN và hạn chế IP. |
-| Cluster có nhiều node nhưng chỉ nhìn thấy một | Đang kết nối nhầm broker/node hoặc có vấn đề cluster membership. | Kiểm tra `rabbitmqctl cluster_status` và trạng thái từng node; kiểm tra management plugin trên điểm truy cập. |
+| `Connection refused` on `15672` | Plugin not enabled, listener not running, wrong host/port, or container didn't publish port. | Check `rabbitmq-plugins list -e`, `rabbitmq-diagnostics -s listeners`, `docker ps`, and `15672:15672` mapping. |
+| UI login fails | Wrong username/password, user missing, or using `guest` remotely. | Check user list/access rules; use a dedicated account without disabling `guest` loopback limits. |
+| HTTP API returns `403` | Missing management tag or insufficient permissions. | Check `rabbitmqctl list_users`, tags, and vhost permissions; grant only required permissions. |
+| CLI `ping` fails while UI works | CLI targeting wrong node or mismatched Erlang cookie/OS account. | Align node name, CLI environment, and node permissions; use `docker exec` for containers. |
+| `check_running` fails | RabbitMQ application not started or stopping. | Inspect `rabbitmq-diagnostics status` and RabbitMQ/container logs. |
+| `check_local_alarms` fails | Memory or disk alarm is active. | Check free disk, memory watermark, backlog size, and load-limiting policies. |
+| `ready-to-serve-clients` returns `503` | Node not in-service, no matching AMQP/AMQPS listener, or connection limit reached. | Verify `check_running`, `listeners`, connection limit config, and node drain/maintenance state. |
+| UI works, but Java/Spring AMQP fails | AMQP port unpublished, wrong TLS/hostname/vhost/credentials, or connection limit. | Check from app's network location, use `5672`/`5671`, verify auth and vhost permissions. |
+| UI unreachable from another machine | Firewall, reverse proxy, DNS, or bind interface mismatch. | Check network path; if remote access is genuinely needed, use HTTPS/VPN and IP restrictions. |
+| Multi-node cluster shows only one node | Connected to wrong broker/node or cluster membership issue. | Check `rabbitmqctl cluster_status` and each node's status; check management plugin on the entry point. |
 
-### Lưu ý riêng khi chạy với Docker
+### Docker-Specific Notes
 
-- `127.0.0.1` **bên trong container** là loopback của container, khác `127.0.0.1` trên host. Vì vậy kiểm tra từ host và kiểm tra trong container là hai góc nhìn mạng khác nhau.
-- Câu lệnh `docker exec rabbitmq-lab ...` chạy CLI ngay trên node/container, thường tránh được vấn đề tìm node từ host.
-- `docker logs rabbitmq-lab` hữu ích khi RabbitMQ không khởi động được; `docker ps -a` cho biết container đã thoát hay đang chạy.
-- Không xóa container hoặc volume có dữ liệu lab quan trọng chỉ để thử khắc phục lỗi cổng; hãy kiểm tra mapping trước.
+- `127.0.0.1` **inside a container** is the container's loopback, distinct from `127.0.0.1` on the host. Thus checks from the host and inside the container have two different network viewpoints.
+- Running `docker exec rabbitmq-lab ...` executes the CLI directly inside the node/container, usually avoiding host-side node discovery issues.
+- `docker logs rabbitmq-lab` is essential when RabbitMQ fails to start; `docker ps -a` shows whether the container exited or is running.
+- Never delete a container or volume holding important lab data just to troubleshoot a port error; verify port mappings first.
 
-## 9. Checklist nghiệm thu bài lab
+## 9. Lab Acceptance Checklist
 
-Điền kết quả thực tế; không ghi `PASS` khi chưa chạy lệnh:
+Fill in actual observed results; never mark `PASS` without running the command:
 
-| Hạng mục | Bằng chứng cần chụp/ghi | Kết quả |
+| Item | Evidence to Capture / Record | Result |
 |---|---|---|
-| Management Plugin | `rabbitmq-plugins list -e` có `rabbitmq_management` | PASS / FAIL |
-| Listener HTTP | `listeners` có HTTP API ở cổng thực tế (thường `15672`) | PASS / FAIL |
-| Listener AMQP | `listeners` có AMQP/AMQPS tương ứng (thường `5672`) | PASS / FAIL |
-| Node chạy | `check_running` exit code 0 | PASS / FAIL |
-| Không alarm cục bộ | `check_local_alarms` exit code 0 | PASS / FAIL |
-| UI đăng nhập | Trình duyệt hiển thị Overview/Nodes với tài khoản phù hợp | PASS / FAIL |
-| Overview API | `GET /api/overview` trả 200 với credentials hợp lệ | PASS / FAIL |
-| Readiness API | `GET /api/health/checks/ready-to-serve-clients` trả 200 | PASS / FAIL |
-| Thông tin đối chiếu | Tên node, host, cổng AMQP/HTTP, timestamp kiểm tra | Đã ghi / Chưa ghi |
+| Management Plugin | `rabbitmq-plugins list -e` includes `rabbitmq_management` | PASS / FAIL |
+| HTTP Listener | `listeners` includes HTTP API on actual port (usually `15672`) | PASS / FAIL |
+| AMQP Listener | `listeners` includes matching AMQP/AMQPS (usually `5672`) | PASS / FAIL |
+| Node running | `check_running` exit code 0 | PASS / FAIL |
+| No local alarms | `check_local_alarms` exit code 0 | PASS / FAIL |
+| UI login | Browser displays Overview/Nodes with valid account | PASS / FAIL |
+| Overview API | `GET /api/overview` returns 200 with valid credentials | PASS / FAIL |
+| Readiness API | `GET /api/health/checks/ready-to-serve-clients` returns 200 | PASS / FAIL |
+| Reference metadata | Node name, host, AMQP/HTTP ports, check timestamp | Recorded / Not recorded |
 
-**Mẫu biên bản ngắn:**
+**Short report template:**
 
 ```text
-Ngày kiểm tra:
-Môi trường: Native / Docker
+Check date:
+Environment: Native / Docker
 Node name:
 RabbitMQ version:
 Management port:
@@ -371,32 +371,31 @@ check_running: PASS / FAIL
 check_local_alarms: PASS / FAIL
 GET /api/overview: HTTP ...
 GET /api/health/checks/ready-to-serve-clients: HTTP ...
-Kết luận: READY / NOT READY
-Ghi chú:
+Conclusion: READY / NOT READY
+Notes:
 ```
 
-Để kết luận **READY** trong phạm vi lab này, cần có toàn bộ các điều kiện kỹ thuật của checklist, đặc biệt `check_running`, AMQP listener, `check_local_alarms` và HTTP readiness trả 200. Một kiểm tra thất bại phải được diễn giải rõ thay vì gộp vào trạng thái thành công.
+To conclude **READY** within this lab, every technical item on the checklist must pass—especially `check_running`, the AMQP listener, `check_local_alarms`, and HTTP readiness returning 200. Any failed check must be explained clearly rather than glossed over as a success.
 
-## 10. Câu hỏi ôn tập
+## 10. Review Questions
 
-1. Vì sao UI vào được `15672` nhưng Java client vẫn có thể không kết nối được broker?
-2. `rabbitmq-diagnostics ping` và `check_running` trả lời hai câu hỏi khác nhau như thế nào?
-3. Khi endpoint readiness trả `503`, cần kiểm tra ba nhóm điều kiện nào trước?
-4. Một node trong cluster trả `200` có chứng minh mọi quorum queue ở các node khác đều sẵn sàng không?
-5. Vì sao không nên dùng `guest` để đăng nhập từ xa hoặc công khai HTTP Management UI lên Internet?
-6. Nếu đã bật plugin bên trong container nhưng host vẫn không mở được `15672`, kiểm tra bước Docker nào?
-7. Khi chưa có consumer và queue trống, node có thể được coi là sẵn sàng không? Giải thích.
+1. Why can the UI open on `15672` while a Java client still fails to connect to the broker?
+2. How do `rabbitmq-diagnostics ping` and `check_running` answer two different questions?
+3. When the readiness endpoint returns `503`, which three groups of conditions should you check first?
+4. Does a single cluster node returning `200` prove every quorum queue on other nodes is ready?
+5. Why shouldn't you use `guest` for remote login or expose the HTTP Management UI to the Internet?
+6. If you enabled the plugin inside a container yet the host still cannot open `15672`, which Docker step should you inspect?
+7. When there are no consumers and all queues are empty, can the node still be considered ready? Explain.
 
-**Gợi ý:** (1) Hai listener và hai giao thức khác nhau. (2) Erlang node phản hồi khác với RabbitMQ application đang chạy. (3) In-service, AMQP/AMQPS listener, connection limit. (4) Không, cần kiểm tra từng node và quorum/queue. (5) Mật khẩu mặc định và bề mặt quản trị cần được bảo vệ. (6) Publish port/bind IP. (7) Có, readiness kiểm tra khả năng phục vụ, không đòi hỏi backlog hay consumer.
+**Answer hints:** (1) Two different listeners and two different protocols. (2) Erlang node responsiveness differs from the RabbitMQ application running. (3) In-service state, AMQP/AMQPS listener, connection limit. (4) No, check individual nodes and quorum/queue health. (5) Default credentials and administrative surface need protection. (6) Port publishing / bind IP. (7) Yes, readiness verifies capacity to serve clients, not the presence of backlog or consumers.
 
-## 11. Tài liệu chính thức
+## 11. Official Documentation
 
-- [RabbitMQ Management Plugin](https://www.rabbitmq.com/docs/management) — bật plugin, UI, HTTP listener, phân quyền và TLS.
-- [RabbitMQ HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference) — `/api/overview` và các endpoint health/readiness.
-- [Monitoring](https://www.rabbitmq.com/docs/monitoring) — phân biệt các lớp kiểm tra trạng thái, metrics và readiness.
-- [rabbitmq-diagnostics manual](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8) — `ping`, `check_running`, `check_local_alarms`, `listeners` và kiểm tra cổng.
-- [Authentication and Access Control](https://www.rabbitmq.com/docs/access-control) — user, vhost permissions, tags và giới hạn tài khoản `guest`.
-- [Networking](https://www.rabbitmq.com/docs/networking) — các loại listener và cổng mạng.
+- [RabbitMQ Management Plugin](https://www.rabbitmq.com/docs/management) — enabling the plugin, UI, HTTP listener, permissions, and TLS.
+- [RabbitMQ HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference) — `/api/overview` and health/readiness endpoints.
+- [Monitoring](https://www.rabbitmq.com/docs/monitoring) — distinguishing status checks, metrics, and readiness layers.
+- [rabbitmq-diagnostics manual](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8) — `ping`, `check_running`, `check_local_alarms`, `listeners`, and port checks.
+- [Authentication and Access Control](https://www.rabbitmq.com/docs/access-control) — users, vhost permissions, tags, and `guest` restrictions.
+- [Networking](https://www.rabbitmq.com/docs/networking) — listener types and network ports.
 
-> **Kết nối với bài tiếp theo:** khi broker đã được xác nhận sẵn sàng, hãy dùng đúng AMQP endpoint để cấu hình `ConnectionFactory` của Java client hoặc Spring AMQP, sau đó thử gửi/nhận message và quan sát queue, consumer, publish rate, unacknowledged messages trên Management UI. Việc kiểm tra này giúp tách lỗi **môi trường RabbitMQ** khỏi lỗi **routing và xử lý nghiệp vụ**.
-
+> **Connection to the next lesson:** once the broker is confirmed ready, use the verified AMQP endpoint to configure `ConnectionFactory` in the Java client or Spring AMQP, then test sending/receiving messages and observe queues, consumers, publish rates, and unacknowledged messages in the Management UI. This separates **RabbitMQ environment** issues from **routing and business processing** bugs.

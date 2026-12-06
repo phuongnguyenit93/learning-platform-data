@@ -1,46 +1,46 @@
-# Client trong HTTP: trình duyệt, ứng dụng di động và dịch vụ khác
+# Clients in HTTP: Browsers, Mobile Apps, and Other Services
 
-Khi nói đến mô hình **HTTP request–response**, nhiều người hình dung một người dùng mở trình duyệt và truy cập trang web. Đó là trường hợp phổ biến, nhưng **client không nhất thiết là trình duyệt hoặc thiết bị của người dùng**. Một ứng dụng di động, chương trình dòng lệnh, tác vụ chạy theo lịch hay một dịch vụ backend đều có thể đóng vai trò client nếu chúng **khởi tạo HTTP request** và tiếp nhận HTTP response.
+When people talk about the **HTTP request–response** model, many picture a user opening a browser and visiting a website. That is a common case, but **a client is not necessarily a browser or a user's device**. A mobile app, a command-line program, a scheduled job, or a backend service can all act as a client if they **initiate an HTTP request** and receive an HTTP response.
 
-Trong hành trình HTTP, client quyết định **gửi request đến URL nào, dùng method nào, cung cấp header/body gì và xử lý response ra sao**. Hiểu đúng vai trò này giúp thiết kế giao tiếp client–server phù hợp với ngữ nghĩa method, status code, cache, redirect, content negotiation, phiên bản giao thức và kết nối mạng.
+In the HTTP journey, the client decides **which URL to send the request to, which method to use, what headers/body to provide, and how to handle the response**. Understanding this role properly helps design client–server communication that aligns with method semantics, status codes, caching, redirects, content negotiation, protocol versions, and network connections.
 
-## 1. Client là một vai trò trong cuộc giao tiếp
+## 1. Client as a Role in Communication
 
-**HTTP client** là thành phần tạo và gửi HTTP request đến một HTTP server, sau đó nhận và xử lý response (nếu việc trao đổi thành công đến giai đoạn có response). **HTTP server** là thành phần nhận request và tạo response. Hai tên gọi diễn tả vai trò trong **một lượt trao đổi cụ thể**, không cố định danh tính của cả ứng dụng.
+An **HTTP client** is a component that creates and sends an HTTP request to an HTTP server, then receives and processes the response (if the exchange succeeds up to the stage where a response is received). An **HTTP server** is a component that receives requests and produces responses. These two terms describe roles in **a specific exchange**, not the fixed identity of an entire application.
 
-Ví dụ, khi người dùng xem đơn hàng:
+For example, when a user views an order:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Trình duyệt
+    participant B as Browser
     participant O as Order Service
     participant I as Inventory Service
     B->>O: GET /api/orders/123
-    Note over B,O: B là client; O là server
+    Note over B,O: B is client; O is server
     O->>I: GET /api/items/42/availability
-    Note over O,I: O trở thành client; I là server
-    I-->>O: HTTP 200 + dữ liệu tồn kho
-    O-->>B: HTTP 200 + dữ liệu đơn hàng
+    Note over O,I: O becomes client; I is server
+    I-->>O: HTTP 200 + inventory data
+    O-->>B: HTTP 200 + order data
 ```
 
-Trong sơ đồ, `Order Service` **vừa là server đối với trình duyệt, vừa là client đối với `Inventory Service`**. Một dịch vụ có thể đảm nhiệm cả hai vai trò, kể cả đồng thời ở nhiều request khác nhau.
+In the diagram, `Order Service` is **both a server to the browser and a client to `Inventory Service`**. A single service can perform both roles, even concurrently across different requests.
 
-> **Phân biệt:** Người dùng (human user) không đồng nghĩa với HTTP client. Người dùng thao tác trên giao diện; **phần mềm** như trình duyệt mới tạo request. Một backend tự động gọi API không cần có người dùng đang tương tác vẫn là HTTP client.
+> **Distinction:** A human user is not synonymous with an HTTP client. The user interacts with the UI; **software** such as a browser creates the request. An automated backend calling an API without an interactive user present is still an HTTP client.
 
-### Client thường làm những việc gì?
+### What Does a Client Typically Do?
 
-1. **Xây dựng đích đến:** chọn URL gồm scheme (`https`), host, port (nếu có), path và query string.
-2. **Định nghĩa yêu cầu:** chọn method (`GET`, `POST`, `PUT`, ...), header (`Accept`, `Authorization`, `Content-Type`, ...) và body khi cần.
-3. **Gửi request qua mạng:** phân giải tên miền và sử dụng kết nối phù hợp; với HTTPS cần thiết lập và kiểm tra bảo mật TLS. Thư viện HTTP thường làm phần lớn việc này thay ứng dụng.
-4. **Đọc response:** nhận status code, header, body; giải mã nội dung theo định dạng trả về.
-5. **Quyết định bước tiếp theo:** hiển thị nội dung, ghi cache, đi theo redirect, báo lỗi, xác thực lại, thử lại có kiểm soát hoặc đóng/hủy thao tác.
+1. **Construct the target:** select a URL consisting of a scheme (`https`), host, port (if any), path, and query string.
+2. **Define the request:** select a method (`GET`, `POST`, `PUT`, ...), headers (`Accept`, `Authorization`, `Content-Type`, ...), and a body when needed.
+3. **Send the request over the network:** resolve the domain name and use an appropriate connection; with HTTPS, establish and verify TLS security. HTTP libraries usually handle most of this for the application.
+4. **Read the response:** receive the status code, headers, and body; decode the content according to the returned format.
+5. **Decide the next step:** display content, write to cache, follow a redirect, report an error, re-authenticate, perform a controlled retry, or close/cancel the operation.
 
-Lưu ý: không phải mỗi request đều mở một kết nối mới. Client có thể **tái sử dụng kết nối**; HTTP/2 cho phép nhiều luồng request trên một kết nối và HTTP/3 sử dụng QUIC. Ngữ nghĩa URL, method, status, header và body vẫn áp dụng, dù cách biểu diễn thông điệp trên đường truyền khác nhau giữa các phiên bản.
+Note: not every request opens a new connection. A client can **reuse connections**; HTTP/2 allows multiple request streams over a single connection, and HTTP/3 uses QUIC. The semantics of URLs, methods, status codes, headers, and bodies still apply, even though message representation on the wire differs across versions.
 
-## 2. Một request–response nhìn từ phía client
+## 2. A Request–Response from the Client's Perspective
 
-Giả sử client muốn lấy thông tin sản phẩm `42` từ một API. Ví dụ dưới đây dùng cú pháp thông điệp **HTTP/1.1 dạng văn bản để dễ quan sát**:
+Suppose a client wants to retrieve information about product `42` from an API. The example below uses **text-based HTTP/1.1 message syntax for easy observation**:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -50,7 +50,7 @@ Accept-Language: vi
 
 ```
 
-Server có thể phản hồi:
+The server might respond with:
 
 ```http
 HTTP/1.1 200 OK
@@ -61,41 +61,41 @@ Vary: Accept-Language
 {"id":42,"name":"Bình giữ nhiệt","price":250000,"currency":"VND"}
 ```
 
-Các thành phần client cần hiểu:
+Components the client needs to understand:
 
-| Thành phần | Ý nghĩa đối với client |
+| Component | Meaning to the client |
 | --- | --- |
-| URL `https://api.example.test/v1/products/42?locale=vi` | `https` chọn giao thức bảo mật, `api.example.test` xác định host, `/v1/products/42` là path, `locale=vi` là query. **Fragment `#...` của URL không được gửi trong HTTP request.** |
-| Method `GET` | Đề nghị lấy biểu diễn của tài nguyên; theo ngữ nghĩa HTTP, đây là method an toàn (safe), không dùng để yêu cầu thay đổi trạng thái. |
-| Header request `Accept` | Client thông báo muốn nhận JSON; server có thể dùng thông tin này để lựa chọn biểu diễn hoặc trả `406 Not Acceptable`. |
-| Header request `Accept-Language` | Client nêu ưu tiên ngôn ngữ; server có thể chọn bản phù hợp. |
-| Status `200 OK` | Server đã trả lời thành công cho yêu cầu. Client vẫn cần kiểm tra nội dung có đúng định dạng và schema mong đợi. |
-| Header response `Content-Type` | Cho biết media type của body, ở đây là JSON mã hóa UTF-8. |
-| Header response `Cache-Control` và `Vary` | Cho phép cache tuân theo chính sách tuổi thọ 60 giây và phân biệt biến thể theo `Accept-Language`. |
-| Body JSON | Dữ liệu thực tế để client phân tích cú pháp và sử dụng. |
+| URL `https://api.example.test/v1/products/42?locale=vi` | `https` selects the secure protocol, `api.example.test` identifies the host, `/v1/products/42` is the path, and `locale=vi` is the query. **The `#...` fragment of a URL is not sent in an HTTP request.** |
+| Method `GET` | Requests a representation of the resource; according to HTTP semantics, this is a safe method and is not used to request state changes. |
+| Request header `Accept` | The client indicates it wants JSON; the server can use this information to select a representation or return `406 Not Acceptable`. |
+| Request header `Accept-Language` | The client states a language preference; the server can select an appropriate version. |
+| Status `200 OK` | The server responded successfully to the request. The client still needs to verify that the content matches the expected format and schema. |
+| Response header `Content-Type` | Indicates the media type of the body—here, UTF-8 encoded JSON. |
+| Response headers `Cache-Control` and `Vary` | Allows caching under a 60-second lifetime policy and distinguishes variants by `Accept-Language`. |
+| JSON body | The actual data for the client to parse and use. |
 
-`api.example.test` là tên miền minh họa, không phải dịch vụ API cần truy cập. Trong thực tế, giao dịch qua HTTP/2 hoặc HTTP/3 **không** sử dụng trực tiếp dòng bắt đầu văn bản như ví dụ HTTP/1.1; thư viện HTTP chuyển các thông tin tương đương sang dạng frame/field của phiên bản được thương lượng.
+`api.example.test` is an illustrative domain name, not an actual API service to access. In practice, exchanges over HTTP/2 or HTTP/3 do **not** directly use a text start line like the HTTP/1.1 example; the HTTP library translates equivalent information into frames/fields of the negotiated version.
 
-Phần tiếp theo so sánh ba loại client thường gặp, với **cùng giao thức HTTP** nhưng khác môi trường vận hành và trách nhiệm xử lý.
+The next section compares three common types of clients that share the **same HTTP protocol** but differ in runtime environment and handling responsibilities.
 
-## 3. Trình duyệt web là HTTP client
+## 3. Web Browsers as HTTP Clients
 
-Trình duyệt tạo request khi người dùng nhập URL, nhấn liên kết, tải lại trang, gửi biểu mẫu hoặc khi JavaScript gọi `fetch()`. Một lần mở trang có thể kích hoạt **nhiều request** để tải HTML, CSS, JavaScript, ảnh và dữ liệu API.
+A browser creates requests when a user enters a URL, clicks a link, reloads a page, submits a form, or when JavaScript calls `fetch()`. A single page load can trigger **multiple requests** to fetch HTML, CSS, JavaScript, images, and API data.
 
 ```mermaid
 flowchart LR
-    U[Người dùng mở trang] --> B[Trình duyệt]
+    U[User opens page] --> B[Browser]
     B -->|GET /| W[Web server]
     W -->|HTML| B
     B -->|GET /app.js| W
     B -->|GET /api/products| A[API server]
     A -->|JSON| B
-    B --> R[Hiển thị giao diện]
+    B --> R[Render UI]
 ```
 
-Ở đây, trình duyệt tự quản lý nhiều chi tiết như cookie, cache, redirect, chứng chỉ TLS, kết nối và giải mã nội dung. JavaScript trong trang có thể điều khiển việc gửi request đến API, nhưng vẫn chịu **chính sách bảo mật của trình duyệt**.
+Here, the browser automatically manages many details such as cookies, cache, redirects, TLS certificates, connections, and content decoding. JavaScript on the page can control sending requests to APIs, but it remains subject to **browser security policies**.
 
-Ví dụ gọi API bằng JavaScript:
+Example of calling an API with JavaScript:
 
 ```javascript
 async function laySanPham(id) {
@@ -112,9 +112,9 @@ async function laySanPham(id) {
       }
     );
 
-    // fetch() vẫn trả Response khi server trả HTTP 404/500.
+    // fetch() still returns a Response when the server returns HTTP 404/500.
     if (!response.ok) {
-      throw new Error(`Yêu cầu thất bại: HTTP ${response.status}`);
+      throw new Error(`Request failed: HTTP ${response.status}`);
     }
 
     return await response.json();
@@ -124,35 +124,35 @@ async function laySanPham(id) {
 }
 ```
 
-Trong đoạn mã trên:
+In the snippet above:
 
-- `method`, `Accept` cho biết client yêu cầu dữ liệu gì và muốn định dạng nào.
-- `response.ok` đúng khi status nằm trong khoảng `200`–`299`; **`fetch()` không tự ném lỗi chỉ vì có status `404` hoặc `500`**. Lỗi mạng, yêu cầu bị hủy hoặc việc truy cập bị chính sách trình duyệt chặn mới thường làm promise bị reject.
-- `response.json()` có thể thất bại nếu body không phải JSON hợp lệ, ngay cả khi server trả `200`.
-- `AbortController` đặt giới hạn thời gian chờ ở mức ứng dụng; `fetch` không có tham số `timeout` mặc định theo số giây.
+- `method` and `Accept` indicate what data the client is requesting and in what format.
+- `response.ok` is true when the status is in the `200`–`299` range; **`fetch()` does not automatically throw an error just because of a `404` or `500` status**. Network errors, aborted requests, or access blocked by browser policy are what typically cause the promise to reject.
+- `response.json()` can fail if the body is not valid JSON, even when the server returns `200`.
+- `AbortController` sets an application-level timeout; `fetch` does not have a built-in `timeout` parameter in seconds.
 
-### Same-origin policy, CORS và cookie
+### Same-Origin Policy, CORS, and Cookies
 
-Một điểm đặc thù của **JavaScript chạy trong trang web** là **same-origin policy**. Hai URL có cùng *origin* khi cùng scheme, host và port. Ví dụ, trang `https://app.example.test` và API `https://api.example.test` là **khác origin** dù đều thuộc cùng tên miền cấp cao hơn.
+A specific characteristic of **JavaScript running inside a web page** is the **same-origin policy**. Two URLs share the same *origin* when they have the same scheme, host, and port. For example, the page `https://app.example.test` and the API `https://api.example.test` have **different origins** even though both belong to the same higher-level domain.
 
-Trình duyệt sử dụng **CORS (Cross-Origin Resource Sharing)** để quyết định JavaScript ở origin này có được đọc response từ origin khác hay không. Server phải trả các header CORS phù hợp như `Access-Control-Allow-Origin`. Một số request còn phát sinh **preflight `OPTIONS`** trước request thực tế, tùy method/header và các điều kiện của chuẩn CORS; không phải mọi request cross-origin đều preflight.
+Browsers use **CORS (Cross-Origin Resource Sharing)** to decide whether JavaScript on one origin is allowed to read a response from another origin. The server must return appropriate CORS headers such as `Access-Control-Allow-Origin`. Some requests also trigger a **preflight `OPTIONS`** request before the actual request, depending on the method/headers and CORS specification conditions; not every cross-origin request triggers a preflight.
 
-Cookie có thể được trình duyệt đính kèm theo quy tắc domain, path, `Secure`, `SameSite` và chế độ credentials của request. Nếu dùng xác thực bằng cookie, backend còn phải có biện pháp chống CSRF thích hợp. Với JavaScript `fetch`, việc gửi cookie **cross-origin** cần cấu hình credentials phù hợp từ client và phản hồi CORS phù hợp từ server; `Access-Control-Allow-Origin: *` không hợp lệ cho phản hồi được chia sẻ với credentials.
+Cookies can be attached by the browser according to domain, path, `Secure`, `SameSite`, and the request's credentials mode. If cookie-based authentication is used, the backend must also implement appropriate CSRF protections. With JavaScript `fetch`, sending **cross-origin** cookies requires proper credentials configuration on the client and matching CORS headers from the server; `Access-Control-Allow-Origin: *` is invalid for responses shared with credentials.
 
-**CORS là cơ chế bảo vệ được trình duyệt thực thi, không phải cơ chế xác thực của API.** API vẫn phải xác minh quyền truy cập ngay cả khi request đến từ công cụ dòng lệnh hay backend không chịu hạn chế CORS của trình duyệt.
+**CORS is a protection mechanism enforced by the browser, not an API authentication mechanism.** The API must still verify access permissions even when requests come from command-line tools or backends that are not subject to browser CORS restrictions.
 
-## 4. Ứng dụng di động là HTTP client
+## 4. Mobile Apps as HTTP Clients
 
-Ứng dụng Android/iOS có thể gọi cùng một API như trình duyệt, nhưng thường sử dụng thư viện networking hoặc HTTP stack của hệ điều hành. Chẳng hạn, ứng dụng đặt hàng gửi `POST /v1/orders`, hoặc gọi `GET /v1/orders/123` để cập nhật trạng thái.
+Android/iOS apps can call the exact same APIs as a browser, but they typically use networking libraries or the operating system's HTTP stack. For instance, a shopping app sends `POST /v1/orders`, or calls `GET /v1/orders/123` to update status.
 
-Ví dụ minh họa bằng **Kotlin với thư viện OkHttp** (giả sử dự án đã thêm dependency OkHttp):
+Illustrative example in **Kotlin using the OkHttp library** (assuming the project already includes the OkHttp dependency):
 
 ```kotlin
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-// Chạy trên luồng I/O hoặc trong coroutine Dispatchers.IO,
-// không gọi execute() trực tiếp trên main thread của Android.
+// Run on an I/O thread or within a Dispatchers.IO coroutine;
+// do not call execute() directly on the Android main thread.
 fun laySanPham(client: OkHttpClient): String {
     val request = Request.Builder()
         .url("https://api.example.test/v1/products/42")
@@ -165,30 +165,30 @@ fun laySanPham(client: OkHttpClient): String {
             throw IllegalStateException("HTTP ${response.code}")
         }
         return response.body?.string()
-            ?: throw IllegalStateException("Response không có body")
+            ?: throw IllegalStateException("Response has no body")
     }
 }
 ```
 
-`OkHttpClient` nên được **tái sử dụng** để tận dụng connection pool, thay vì tạo mới cho mọi request. Đoạn mã tập trung minh họa cách tạo và đọc một request; ứng dụng thật cần xử lý timeout, lỗi I/O, trạng thái đăng nhập và cấu trúc JSON theo hợp đồng API.
+An `OkHttpClient` instance should be **reused** to take advantage of its connection pool, rather than creating a new one for every request. The snippet focuses on illustrating how to build and read a request; a real application must handle timeouts, I/O errors, login state, and JSON structure according to the API contract.
 
-Đặc điểm quan trọng khi client chạy trên thiết bị di động:
+Important characteristics when the client runs on a mobile device:
 
-| Tình huống | Hành vi nên thiết kế |
+| Scenario | Behavior to design for |
 | --- | --- |
-| Chuyển giữa Wi-Fi và mạng di động, mất sóng hoặc vào chế độ máy bay | Nhận biết lỗi kết nối, có giao diện thông báo và phương án đồng bộ khi có mạng trở lại. |
-| Độ trễ và dữ liệu mạng có chi phí | Phân trang, nén phản hồi khi phù hợp, tận dụng cache HTTP, hạn chế tải lại dữ liệu không cần thiết. |
-| Ứng dụng chuyển sang nền hoặc người dùng thoát màn hình | Hủy request không còn cần thiết; dùng cơ chế chạy nền đúng với giới hạn của hệ điều hành. |
-| Access token hết hạn | Xử lý phản hồi `401`, thực hiện quy trình làm mới token theo thiết kế bảo mật, tránh vòng lặp retry vô hạn. |
-| Dữ liệu nhạy cảm | Dùng HTTPS, kiểm tra chứng chỉ, lưu token trong kho bảo mật phù hợp với nền tảng; không ghi token vào log. |
+| Switching between Wi-Fi and cellular, losing signal, or entering airplane mode | Detect connection errors, provide a UI notification, and offer a sync plan when connectivity returns. |
+| Latency and metered network data | Paginate, compress responses where appropriate, leverage HTTP caching, and avoid unnecessary reloads. |
+| App moves to the background or user leaves the screen | Cancel unneeded requests; use background execution mechanisms that respect OS limits. |
+| Access token expires | Handle `401` responses, run the token refresh flow per security design, and avoid infinite retry loops. |
+| Sensitive data | Use HTTPS, validate certificates, store tokens in platform-appropriate secure storage; never log tokens. |
 
-Ứng dụng mobile **native** thường không bị chính sách CORS dành cho JavaScript trong trình duyệt chi phối. Tuy nhiên, một thành phần **WebView chạy trang web** vẫn có thể chịu các giới hạn origin/CORS của môi trường web. Không được suy ra rằng “không có CORS” đồng nghĩa với “không cần kiểm tra quyền” ở server.
+**Native** mobile apps are usually not governed by the browser's CORS policy for JavaScript. However, a **WebView running a web page** can still be subject to web origin/CORS restrictions. One must never infer that "no CORS" means "no server-side permission checks are needed."
 
-## 5. Một dịch vụ backend cũng là HTTP client
+## 5. A Backend Service Is Also an HTTP Client
 
-Trong hệ thống nhiều dịch vụ, thành phần A nhận request từ client bên ngoài rồi tiếp tục gọi dịch vụ B. Khi thực hiện cuộc gọi ra ngoài, **A đang là HTTP client**. Các tác vụ không có giao diện như batch job, scheduler, worker xử lý hàng đợi hay ứng dụng tích hợp bên thứ ba cũng vậy.
+In a multi-service system, component A receives a request from an external client and then calls service B. When making that outbound call, **A is acting as an HTTP client**. The same applies to non-UI workloads such as batch jobs, schedulers, queue workers, or third-party integration apps.
 
-Ví dụ Java 11+ dùng `java.net.http.HttpClient` để đọc dữ liệu tồn kho:
+Java 11+ example using `java.net.http.HttpClient` to read inventory data:
 
 ```java
 import java.net.URI;
@@ -219,67 +219,67 @@ public class InventoryClientExample {
         if (response.statusCode() == 200) {
             System.out.println(response.body());
         } else {
-            System.err.println("Inventory API trả HTTP " + response.statusCode());
+            System.err.println("Inventory API returned HTTP " + response.statusCode());
         }
     }
 }
 ```
 
-Ví dụ tắt việc tự động đi theo redirect để caller thấy và quyết định xử lý status `3xx`. Trong code dịch vụ thực tế, nên dùng HTTP client dùng chung, quản lý cấu hình endpoint/timeout, phân biệt các nhóm lỗi, kiểm tra dữ liệu trả về và truyền **correlation/trace ID** giữa các dịch vụ theo quy ước hệ thống.
+The example disables automatic redirect following so the caller can see and decide how to handle `3xx` statuses. In production service code, you should use a shared HTTP client, manage endpoint/timeout configuration, distinguish error categories, validate returned data, and propagate **correlation/trace IDs** across services according to system conventions.
 
-### Khác biệt thường gặp khi gọi giữa các dịch vụ
+### Common Differences in Service-to-Service Calls
 
-- **Xác thực:** thường dùng access token, mTLS hoặc cơ chế định danh giữa các dịch vụ. `User-Agent` hay địa chỉ IP không đủ để chứng minh danh tính và quyền truy cập.
-- **Thời gian chờ:** thời gian của một call downstream tiêu tốn ngân sách thời gian của request upstream. Cần cấu hình connect timeout, request timeout và đôi khi deadline xuyên suốt luồng xử lý.
-- **Độ bền hệ thống:** cân nhắc connection pooling, giới hạn số request đồng thời, circuit breaker, retry có backoff và jitter khi thật sự phù hợp.
-- **Quan sát lỗi:** ghi log status, thời gian, đích gọi, request ID; tránh ghi dữ liệu cá nhân, cookie, token hoặc toàn bộ body nhạy cảm.
-- **Ngữ nghĩa thao tác:** tự động retry `GET` có thể hợp lý khi lỗi tạm thời; retry `POST` tạo thanh toán/đơn hàng có thể gây thao tác lặp nếu server không hỗ trợ idempotency key hoặc cơ chế tương đương.
+- **Authentication:** typically uses access tokens, mTLS, or service-to-service identity mechanisms. `User-Agent` or an IP address is not sufficient to prove identity and access rights.
+- **Timeouts:** the duration of a downstream call consumes the time budget of the upstream request. You need to configure connect timeouts, request timeouts, and sometimes end-to-end deadlines across the processing flow.
+- **Resilience:** consider connection pooling, concurrency limits, circuit breakers, and retries with backoff and jitter when genuinely appropriate.
+- **Error observability:** log status, duration, target destination, and request ID; avoid logging personal data, cookies, tokens, or entire sensitive bodies.
+- **Operation semantics:** automatically retrying `GET` on transient errors can be reasonable; retrying a `POST` that creates a payment/order can cause duplicate operations if the server does not support an idempotency key or equivalent mechanism.
 
-Một backend cũng có thể là client khi gọi đến dịch vụ của **bên thứ ba** (thanh toán, vận chuyển, email). Những endpoint này có giới hạn tốc độ, chính sách xác thực, timeout và mã lỗi riêng cần tuân thủ.
+A backend can also act as a client when calling **third-party** services (payments, shipping, email). Those endpoints have their own rate limits, authentication policies, timeouts, and error codes that must be respected.
 
-## 6. So sánh ba loại client
+## 6. Comparing the Three Client Types
 
-| Tiêu chí | Trình duyệt | Ứng dụng di động native | Dịch vụ backend |
+| Criterion | Browser | Native mobile app | Backend service |
 | --- | --- | --- | --- |
-| Ai kích hoạt request? | Điều hướng, biểu mẫu, tài nguyên của trang, JavaScript | Thao tác người dùng, đồng bộ dữ liệu, công việc nền | Một request khác, job định kỳ, thông điệp hoặc sự kiện |
-| Thư viện/stack thường dùng | Browser networking stack, `fetch`, `XMLHttpRequest` | URLSession, OkHttp, thư viện HTTP của framework | Java HttpClient, OkHttp, Apache HttpClient, thư viện của ngôn ngữ |
-| Chính sách CORS của trình duyệt | Áp dụng với JavaScript trong trang | Thường không áp dụng cho native code; WebView là trường hợp khác | Không áp dụng theo cách trình duyệt thực thi |
-| Xác thực thường gặp | Session cookie, bearer token theo kiến trúc ứng dụng | Access token, cơ chế phiên thiết bị | Service credentials, token máy–máy, mTLS |
-| Rủi ro vận hành | CORS, cookie/CSRF, tải nhiều tài nguyên, tương thích trình duyệt | Mất kết nối, đổi mạng, pin, giới hạn chạy nền | Chuỗi phụ thuộc, nghẽn connection pool, timeout lan truyền |
-| Ai quản lý hiển thị? | Trình duyệt và JavaScript/UI | Giao diện ứng dụng | Thường chuyển kết quả cho service hoặc job khác |
+| What triggers the request? | Navigation, forms, page resources, JavaScript | User actions, data sync, background tasks | Another request, scheduled job, message, or event |
+| Common libraries/stacks | Browser networking stack, `fetch`, `XMLHttpRequest` | URLSession, OkHttp, framework HTTP libraries | Java HttpClient, OkHttp, Apache HttpClient, language HTTP libraries |
+| Browser CORS policy | Applies to JavaScript on the page | Usually does not apply to native code; WebView is a separate case | Does not apply in the way browsers enforce it |
+| Common authentication | Session cookies, bearer tokens depending on app architecture | Access tokens, device session mechanisms | Service credentials, machine-to-machine tokens, mTLS |
+| Operational risks | CORS, cookies/CSRF, loading many assets, browser compatibility | Dropped connections, network switches, battery, background execution limits | Dependency chains, connection pool exhaustion, cascading timeouts |
+| Who manages rendering? | Browser and JavaScript/UI | Application UI | Usually forwards results to another service or job |
 
-Tất cả đều có thể gửi `GET` hoặc `POST`, nhận `2xx`, `4xx`, `5xx` và sử dụng `Content-Type`, `Accept`, `Authorization`. **Loại phần mềm không quyết định ý nghĩa của method hay status code.**
+All of them can send `GET` or `POST`, receive `2xx`, `4xx`, `5xx`, and use `Content-Type`, `Accept`, and `Authorization`. **The type of software does not determine the meaning of HTTP methods or status codes.**
 
-## 7. Cùng một response, các client có thể phản ứng khác nhau
+## 7. Same Response, Different Client Reactions
 
-Giả sử một API trả về các phản hồi sau. HTTP định nghĩa ý nghĩa chung của status/header; phần mềm client quyết định hành động cụ thể theo nhu cầu của nó.
+Suppose an API returns the following responses. HTTP defines the general meaning of statuses/headers; the client software decides the specific action based on its needs.
 
-| Phản hồi/tình huống | Trình duyệt | Ứng dụng di động | Dịch vụ backend |
+| Response / Scenario | Browser | Mobile app | Backend service |
 | --- | --- | --- | --- |
-| `200 OK`, body JSON | Cập nhật giao diện | Cập nhật màn hình và dữ liệu cục bộ | Phân tích JSON, tiếp tục nghiệp vụ |
-| `201 Created` sau `POST` | Hiển thị tài nguyên vừa tạo | Chuyển sang chi tiết đối tượng mới | Lưu định danh trả về; đọc `Location` nếu có |
-| `204 No Content` | Coi là thành công không có body | Hoàn tất thao tác, không parse JSON | Ghi nhận thành công, không chờ payload |
-| `301`/`308` hoặc `302`/`307` | Thường xử lý điều hướng/redirect theo chính sách trình duyệt | Thư viện có thể tự theo redirect tùy cấu hình | Kiểm soát redirect, đặc biệt khi có token hoặc dữ liệu nhạy cảm |
-| `304 Not Modified` | Cache có thể tái sử dụng biểu diễn đã lưu | Cache HTTP sử dụng dữ liệu đã lưu nếu có | Cache HTTP do client hoặc ứng dụng cấu hình quản lý |
-| `400 Bad Request` / `422 Unprocessable Content` | Thông báo dữ liệu nhập không hợp lệ theo API | Hiển thị lỗi gắn với form | Sửa request hoặc trả lỗi nghiệp vụ phù hợp cho caller |
-| `401 Unauthorized` / `403 Forbidden` | Kiểm tra đăng nhập hoặc quyền | Tái xác thực nếu đúng quy trình | Kiểm tra credentials/quyền của dịch vụ; không lặp request vô hạn |
-| `404 Not Found` | Hiển thị không tìm thấy | Hiển thị trạng thái dữ liệu không tồn tại | Xử lý nhánh nghiệp vụ thiếu tài nguyên |
-| `429 Too Many Requests` / `503 Service Unavailable` | Báo bận, thử lại hợp lý | Có thể hoãn đồng bộ | Giảm tải, retry giới hạn; chú ý `Retry-After` nếu được cung cấp |
-| Mất mạng, DNS/TLS lỗi hoặc timeout **chưa có response HTTP** | `fetch` reject hoặc điều hướng báo lỗi | Thư viện báo lỗi I/O | Exception/lỗi mạng; không có status code để đọc |
+| `200 OK`, JSON body | Update the UI | Update the screen and local data | Parse JSON and continue business logic |
+| `201 Created` after `POST` | Display the newly created resource | Navigate to the new object's details | Store the returned identifier; read `Location` if present |
+| `204 No Content` | Treat as success with no body | Complete the action without parsing JSON | Record success, do not expect a payload |
+| `301`/`308` or `302`/`307` | Typically handles navigation/redirects per browser policy | Library may follow redirects depending on configuration | Control redirects carefully, especially when tokens or sensitive data are present |
+| `304 Not Modified` | Cache can reuse the stored representation | HTTP cache uses stored data if available | HTTP cache managed by client or application configuration |
+| `400 Bad Request` / `422 Unprocessable Content` | Show invalid input message per API | Display form-linked errors | Fix the request or return an appropriate business error to the caller |
+| `401 Unauthorized` / `403 Forbidden` | Check login or permissions | Re-authenticate if following the proper flow | Check service credentials/permissions; avoid infinite request loops |
+| `404 Not Found` | Show not-found view | Show non-existent data state | Handle missing-resource business branch |
+| `429 Too Many Requests` / `503 Service Unavailable` | Show busy state, retry sensibly | May defer synchronization | Back off, bounded retries; honor `Retry-After` if provided |
+| Network drop, DNS/TLS error, or timeout **with no HTTP response yet** | `fetch` rejects or navigation shows an error | Library throws an I/O error | Network exception/error; no status code to read |
 
-**Phân biệt rất quan trọng:** nhận `HTTP 500` nghĩa là **đã nhận được HTTP response**. Ngược lại, khi không kết nối được hoặc TLS handshake thất bại, có thể **không có response/status code HTTP nào**. Đừng gom hai trường hợp vào cùng một nhánh xử lý.
+**Crucial distinction:** receiving `HTTP 500` means **an HTTP response was received**. Conversely, when a connection fails or the TLS handshake fails, there may be **no HTTP response or status code at all**. Do not lump both cases into the same error-handling branch.
 
-### Redirect, cache và content negotiation dưới góc nhìn client
+### Redirects, Caching, and Content Negotiation from the Client's Perspective
 
-**Redirect:** với response `3xx` kèm `Location`, client có thể gửi request tiếp đến URL mới. `307 Temporary Redirect` và `308 Permanent Redirect` yêu cầu giữ nguyên method và body khi tự động chuyển hướng; `303 See Other` dẫn đến truy xuất địa chỉ mới bằng `GET` (trừ `HEAD`). Hành vi đối với `301`/`302` có yếu tố tương thích lịch sử với việc chuyển `POST` sang `GET`, vì vậy phải hiểu chính sách redirect của thư viện trước khi dùng cho thao tác thay đổi dữ liệu. Cẩn thận khi theo redirect sang origin khác: không vô tình gửi credentials hoặc dữ liệu nhạy cảm sang đích không tin cậy.
+**Redirects:** on a `3xx` response with `Location`, the client can send a follow-up request to the new URL. `307 Temporary Redirect` and `308 Permanent Redirect` require preserving the method and body when automatically redirecting; `303 See Other` directs retrieval of the new address using `GET` (except for `HEAD`). Behavior for `301`/`302` has historical compatibility aspects regarding changing `POST` to `GET`, so you must understand your library's redirect policy before using it for data-modifying operations. Be careful when following redirects to another origin: do not inadvertently send credentials or sensitive data to an untrusted destination.
 
-**Cache:** client có thể giữ lại response cacheable để giảm độ trễ và băng thông. `Cache-Control` đặt chỉ thị cache; `ETag` và `If-None-Match` giúp kiểm tra lại dữ liệu, và `304 Not Modified` cho phép tái sử dụng body đã lưu. Không phải mọi thư viện HTTP mặc định đều có cache lưu trên ổ đĩa; chính sách cache và khả năng cache cần được kiểm tra cho từng môi trường.
+**Caching:** a client can retain cacheable responses to reduce latency and bandwidth. `Cache-Control` sets caching directives; `ETag` and `If-None-Match` help revalidate data, and `304 Not Modified` allows reusing the stored body. Not every HTTP library has a disk cache enabled by default; caching policies and capabilities must be verified for each environment.
 
-**Content negotiation:** client dùng `Accept`, `Accept-Language`, `Accept-Encoding` để thể hiện định dạng, ngôn ngữ hoặc mã hóa nội dung mong muốn. Server có thể chọn một biến thể và trả `Content-Type`, `Content-Language`, `Content-Encoding` tương ứng. `Vary` cho cache biết header request nào ảnh hưởng tới việc chọn biểu diễn. `Content-Type` của **request body** (ví dụ `application/json`) nói lên định dạng dữ liệu client gửi đi; nó không có nghĩa “muốn response JSON” — đó là vai trò của `Accept`.
+**Content negotiation:** clients use `Accept`, `Accept-Language`, and `Accept-Encoding` to express desired format, language, or content encoding. The server can choose a variant and return `Content-Type`, `Content-Language`, and `Content-Encoding` accordingly. `Vary` tells caches which request headers affect representation selection. `Content-Type` on a **request body** (for example `application/json`) describes the format of data the client is sending; it does not mean "I want a JSON response"—that is the role of `Accept`.
 
-## 8. Ví dụ xuyên suốt: thao tác tạo đơn hàng
+## 8. End-to-End Example: Creating an Order
 
-Một người dùng nhấn **Đặt hàng** trên website. Trình duyệt tạo `POST /api/orders` với JSON. `Order Service` xử lý request, đồng thời đóng vai client khi hỏi `Inventory Service` xem còn hàng hay không.
+A user clicks **Place Order** on a website. The browser issues `POST /api/orders` with JSON. `Order Service` handles the request while also acting as a client to ask `Inventory Service` whether stock is available.
 
 ```mermaid
 sequenceDiagram
@@ -291,40 +291,40 @@ sequenceDiagram
     O->>I: GET /api/stock/42
     I-->>O: 200 OK (available: true)
     O-->>B: 201 Created (Location: /api/orders/123)
-    Note over B: Hiển thị đơn hàng #123
+    Note over B: Display order #123
 ```
 
-Điều gì thay đổi nếu hệ thống gặp sự cố?
+What changes if the system encounters failures?
 
-1. Nếu request từ browser **không tới được** `Order Service`, browser thấy lỗi mạng hoặc timeout; có thể không có status HTTP.
-2. Nếu `Inventory Service` trả `503`, `Order Service` phải quyết định retry trong giới hạn thời gian hay trả lỗi phù hợp (chẳng hạn `503`) cho browser.
-3. Nếu browser **đã gửi `POST` và mất kết nối trước khi nhận response**, đơn hàng **có thể đã được tạo**. Tự động gửi lại `POST` dễ tạo đơn trùng. API nên hỗ trợ **idempotency key** cho các thao tác tạo dữ liệu có nguy cơ lặp do retry; client dùng lại cùng key cho cùng một yêu cầu logic theo hợp đồng của API.
-4. Nếu HTTP response là `201`, client có thể đọc header `Location` để truy cập đơn hàng vừa tạo. URL trong `Location` có thể là tuyệt đối hoặc tương đối, và client xử lý theo quy tắc phân giải URL.
+1. If the request from the browser **never reaches** `Order Service`, the browser sees a network error or timeout; there may be no HTTP status.
+2. If `Inventory Service` returns `503`, `Order Service` must decide whether to retry within its time budget or return an appropriate error (such as `503`) to the browser.
+3. If the browser **already sent `POST` and lost the connection before receiving the response**, the order **might already have been created**. Automatically resending `POST` risks creating duplicate orders. The API should support an **idempotency key** for data-creation operations at risk of duplication from retries; the client reuses the same key for the same logical request per the API contract.
+4. If the HTTP response is `201`, the client can read the `Location` header to access the newly created order. The URL in `Location` may be absolute or relative, and the client processes it according to URL resolution rules.
 
-Ví dụ này cho thấy việc phân vai client/server giúp lần theo lỗi: request browser → Order Service khác với request Order Service → Inventory Service, dù cả hai đều sử dụng HTTP.
+This example shows how separating client/server roles helps trace failures: the browser → Order Service request is distinct from the Order Service → Inventory Service request, even though both use HTTP.
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-- **“Client là frontend.”** Không đúng. Bất kỳ chương trình nào phát HTTP request đều có thể là client, kể cả backend và worker.
-- **“Server chỉ có thể trả lời, không thể gọi nơi khác.”** Không đúng. Một ứng dụng có thể là server ở một kết nối và client ở kết nối khác.
-- **“Browser, mobile, backend có các status code khác nhau.”** Không đúng. Status do HTTP server trả về theo cùng hệ ngữ nghĩa; cách **xử lý** của từng client mới khác nhau.
-- **“Bị CORS nghĩa là API không nhận request hoặc API đã bảo mật.”** Không thể kết luận như vậy. CORS chủ yếu kiểm soát khả năng JavaScript của trang web đọc response cross-origin; server vẫn phải xác thực và phân quyền.
-- **“Có lỗi thì luôn có status 500.”** Không đúng. Lỗi DNS, TLS, timeout hoặc hủy request có thể xảy ra trước khi có HTTP response.
-- **“`Content-Type: application/json` đủ để nhận JSON.”** Không đúng. `Content-Type` mô tả body đang gửi; `Accept` thể hiện định dạng response mong muốn, nhưng client vẫn phải kiểm tra `Content-Type` và dữ liệu thực nhận.
-- **“Retry request nào cũng vô hại.”** Không đúng. Retry cần dựa vào ngữ nghĩa method, tính idempotent thực tế của endpoint và kết quả có thể đã xảy ra ở phía server.
+- **"Client means frontend."** Incorrect. Any program that issues an HTTP request can be a client, including backends and workers.
+- **"A server can only reply; it cannot call elsewhere."** Incorrect. One application can be a server on one connection and a client on another.
+- **"Browsers, mobile apps, and backends have different status codes."** Incorrect. Status codes are returned by the HTTP server using the same semantics; it is how each client **handles** them that differs.
+- **"Getting blocked by CORS means the API didn't receive the request or the API is already secure."** You cannot conclude that. CORS primarily controls whether web page JavaScript can read cross-origin responses; the server must still authenticate and authorize requests.
+- **"Any error always produces status 500."** Incorrect. DNS, TLS, timeout, or cancellation errors can occur before any HTTP response exists.
+- **"`Content-Type: application/json` is enough to receive JSON."** Incorrect. `Content-Type` describes the body being sent; `Accept` expresses the desired response format, and the client must still verify the `Content-Type` and data actually received.
+- **"Retrying any request is harmless."** Incorrect. Retries must account for method semantics, actual endpoint idempotency, and effects that may already have occurred on the server.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Check Your Understanding
 
-**Tình huống A.** Một ứng dụng Android gọi `GET https://api.example.test/v1/products` và nhận `200 OK` kèm JSON. Ai là client, ai là server? Có cần server bật CORS để ứng dụng Android native đọc response không?
+**Scenario A.** An Android app calls `GET https://api.example.test/v1/products` and receives `200 OK` with JSON. Who is the client, and who is the server? Does the server need to enable CORS for the native Android app to read the response?
 
-**Tình huống B.** `Billing Service` nhận `POST /payments` từ `Order Service` rồi trả `201 Created`. Vì sao `Order Service` vẫn có thể gọi là HTTP server trong cùng hệ thống?
+**Scenario B.** `Billing Service` receives `POST /payments` from `Order Service` and returns `201 Created`. Why can `Order Service` still be called an HTTP server in the same system?
 
-**Tình huống C.** JavaScript gọi `fetch()` và API trả `404`. `fetch()` có nhất thiết reject không? Nếu DNS thất bại thì có `response.status === 404` không?
+**Scenario C.** JavaScript calls `fetch()` and the API returns `404`. Does `fetch()` necessarily reject? If DNS fails, will `response.status === 404` be present?
 
-**Gợi ý đối chiếu:**
+**Reference answers:**
 
-1. A: Ứng dụng Android native là client, API là server. Chính sách CORS của trình duyệt thường không áp dụng cho HTTP call từ native code.
-2. B: Vai trò thay đổi theo lượt trao đổi; `Order Service` là client khi gọi `Billing Service`, nhưng vẫn là server khi tiếp nhận request từ nơi khác.
-3. C: `fetch()` thường resolve thành `Response` cho HTTP `404`; ứng dụng tự kiểm tra `response.ok/status`. DNS thất bại có thể làm promise reject và không có HTTP response để đọc status.
+1. A: The native Android app is the client, and the API is the server. Browser CORS policy typically does not apply to HTTP calls from native code.
+2. B: Roles change per exchange; `Order Service` is a client when calling `Billing Service`, but remains a server when receiving requests from elsewhere.
+3. C: `fetch()` normally resolves to a `Response` for HTTP `404`; the application checks `response.ok`/`status` itself. A DNS failure can cause the promise to reject with no HTTP response from which to read a status.
 
-**Điểm cần nắm:** *Client* là **bên khởi tạo request trong một lần giao tiếp HTTP**, không phải tên gọi riêng cho trình duyệt. Dù thực thi ở web, di động hay backend, client đều phải hiểu URL, method, header, body, status và lỗi truyền tải; sự khác biệt nằm ở môi trường thực thi, chính sách bảo mật và cách sử dụng kết quả response.
+**Key takeaway:** *Client* is **the party that initiates a request in an HTTP exchange**, not a label reserved for web browsers. Whether running in the web, mobile, or backend, every client must understand URLs, methods, headers, bodies, status codes, and transport errors; the differences lie in the execution environment, security policies, and how response results are used.

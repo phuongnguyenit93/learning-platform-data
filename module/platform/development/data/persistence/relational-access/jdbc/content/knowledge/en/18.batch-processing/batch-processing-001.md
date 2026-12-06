@@ -1,14 +1,14 @@
-# Khi nào nên gom nhiều thao tác thành một lô trong JDBC?
+# When Should You Group Multiple Operations Into a Batch in JDBC?
 
-Khi làm việc với cơ sở dữ liệu quan hệ qua **JDBC (Java Database Connectivity)**, ứng dụng thường phải thực hiện nhiều câu lệnh có cấu trúc giống nhau: nhập hàng nghìn sản phẩm, ghi các sự kiện, cập nhật số lượng tồn kho, hoặc đồng bộ một danh sách bản ghi. Thực thi từng câu lệnh riêng lẻ tuy đơn giản nhưng có thể tạo ra nhiều lượt trao đổi giữa ứng dụng và cơ sở dữ liệu.
+When working with a relational database through **JDBC (Java Database Connectivity)**, an application often needs to execute many statements with the same structure: importing thousands of products, recording events, updating inventory quantities, or synchronizing a list of records. Executing each statement individually is simple, but it can generate many round trips between the application and the database.
 
-**Batch processing (xử lý theo lô)** cho phép gom nhiều lần thực thi câu lệnh thành một nhóm, sau đó gửi nhóm đó cho JDBC driver xử lý qua phương thức **executeBatch()**. Đây là cách có thể cải thiện hiệu suất khi khối lượng thao tác đủ lớn và mỗi thao tác không cần được đọc kết quả ngay lập tức.
+**Batch processing** lets you group multiple statement executions together and then pass that group to the JDBC driver for processing via the **executeBatch()** method. This approach can improve performance when the volume of operations is large enough and each operation does not need its result read immediately.
 
-Bài này tập trung vào câu hỏi thực tế: **khi nào nên dùng batch, khi nào không nên, chọn kích thước lô ra sao và cần lưu ý điều gì về lỗi và transaction?**
+This lesson focuses on the practical questions: **when should you use a batch, when should you not, how do you choose a batch size, and what should you keep in mind regarding errors and transactions?**
 
-## 1. Lý do cân nhắc xử lý theo lô
+## 1. Why Consider Batch Processing
 
-Giả sử hệ thống cần cập nhật tồn kho cho 5.000 mã sản phẩm. Cách thực thi từng dòng:
+Suppose a system needs to update inventory for 5,000 product SKUs. The row-by-row execution approach is:
 
 ~~~java
 String sql = "UPDATE inventory SET quantity = quantity + ? WHERE sku = ?";
@@ -17,14 +17,14 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     for (StockAdjustment item : adjustments) {
         statement.setInt(1, item.getDelta());
         statement.setString(2, item.getSku());
-        statement.executeUpdate(); // Thực thi sau mỗi lần bind
+        statement.executeUpdate(); // Executes after each bind
     }
 }
 ~~~
 
-Đoạn mã giả định biến connection và danh sách adjustments đã tồn tại. Với cách này, có 5.000 lời gọi executeUpdate(). Mỗi lời gọi có thể phát sinh chi phí giao tiếp, xử lý ở driver và cơ sở dữ liệu. Chi phí mạng đặc biệt đáng kể nếu ứng dụng và cơ sở dữ liệu ở các máy hoặc khu vực mạng khác nhau.
+This snippet assumes the `connection` variable and the `adjustments` list already exist. With this approach, there are 5,000 `executeUpdate()` calls. Each call can incur communication overhead as well as processing overhead in the driver and the database. Network overhead is especially significant if the application and database are on different machines or in different network zones.
 
-Với batch, ứng dụng thêm từng bộ tham số vào lô rồi gọi executeBatch():
+With a batch, the application adds each parameter set to the batch and then calls `executeBatch()`:
 
 ~~~java
 String sql = "UPDATE inventory SET quantity = quantity + ? WHERE sku = ?";
@@ -33,64 +33,64 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     for (StockAdjustment item : adjustments) {
         statement.setInt(1, item.getDelta());
         statement.setString(2, item.getSku());
-        statement.addBatch();       // Thêm bộ tham số vào lô
+        statement.addBatch();       // Adds the parameter set to the batch
     }
     int[] updateCounts = statement.executeBatch();
 }
 ~~~
 
-Các lần cập nhật dùng cùng **cấu trúc SQL**, nhưng có giá trị delta và sku khác nhau. JDBC driver nhận các bộ tham số để xử lý theo lô; tùy driver và DB, cách này có thể giảm chi phí so với nhiều lần gọi riêng lẻ.
+These updates share the same **SQL structure**, differing only in their `delta` and `sku` values. The JDBC driver receives the parameter sets to process as a batch; depending on the driver and database, this can reduce overhead compared to many individual calls.
 
-**Lưu ý:** Batch không bảo đảm chính xác *một* lượt mạng hoặc một câu SQL duy nhất. Driver có thể gửi từng thao tác hoặc tối ưu/gộp chúng theo cách riêng. Vì vậy, cần đo hiệu năng với driver và hệ quản trị cơ sở dữ liệu thực tế.
+**Note:** A batch does not guarantee exactly *one* network round trip or a single SQL statement. The driver may send each operation individually or optimize/combine them in its own way. Therefore, you should benchmark performance with your actual driver and database management system.
 
-## 2. Những trường hợp nên dùng batch
+## 2. Cases Where You Should Use a Batch
 
-Batch thường phù hợp khi các thao tác có **cùng cấu trúc, độc lập về dữ liệu đầu ra và có số lượng đủ lớn**.
+A batch is usually appropriate when operations have **the same structure, independent outputs, and a sufficiently large count**.
 
-| Tình huống | Vì sao batch có ích? | Ví dụ |
+| Scenario | Why is a batch useful? | Example |
 | --- | --- | --- |
-| Nhập dữ liệu hàng loạt | Nhiều hàng cùng mẫu INSERT, không cần xử lý ngay kết quả mỗi hàng. | Nhập 20.000 sản phẩm từ CSV đã được kiểm tra. |
-| Cập nhật nhiều bản ghi | Cùng mẫu UPDATE, thay tham số theo từng bản ghi. | Điều chỉnh tồn kho của 2.000 mã hàng. |
-| Ghi sự kiện nghiệp vụ | Ghi nhiều sự kiện theo một schema. | Lưu 1.000 sự kiện vận chuyển từ hàng đợi. |
-| Đồng bộ dữ liệu định kỳ | Khối lượng lớn, có thể xử lý theo từng phần. | Đồng bộ trạng thái đơn hàng. |
-| Xóa hàng loạt theo khóa | Cùng mẫu DELETE WHERE id = ?. | Dọn các bản ghi hết hạn theo danh sách ID. |
+| Bulk data import | Many rows follow the same INSERT template, without needing immediate results per row. | Importing 20,000 validated products from a CSV. |
+| Updating many records | Same UPDATE template, changing parameters per record. | Adjusting inventory for 2,000 SKUs. |
+| Recording business events | Writing many events under one schema. | Persisting 1,000 shipping events from a queue. |
+| Periodic data synchronization | Large volume that can be processed in chunks. | Synchronizing order statuses. |
+| Bulk deletion by key | Same `DELETE WHERE id = ?` template. | Cleaning up expired records by a list of IDs. |
 
-Một số dấu hiệu cho thấy batch là lựa chọn hợp lý:
+Several signs indicate that a batch is a sensible choice:
 
-1. **Nhiều thao tác tương tự:** Phần SQL giữ nguyên, chỉ khác bộ giá trị bind vào dấu hỏi chấm (?).
-2. **Không cần kết quả sau từng thao tác:** Ứng dụng có thể đợi xử lý xong lô mới kiểm tra số hàng bị ảnh hưởng.
-3. **Chi phí lặp lại đáng kể:** Nhiều lời gọi JDBC hoặc độ trễ mạng là một phần đáng kể trong thời gian xử lý.
-4. **Có thể quản lý lỗi theo nhóm:** Ứng dụng đã xác định rollback, bỏ qua, sửa hoặc thử lại thế nào khi một phần lô gặp lỗi.
-5. **Có giới hạn tài nguyên rõ ràng:** Mỗi lô kiểm soát được bộ nhớ, khóa và thời gian thực thi.
+1. **Many similar operations:** The SQL stays the same; only the parameter sets bound to the question marks (`?`) change.
+2. **No per-operation result needed immediately:** The application can wait until the batch finishes before checking the affected row counts.
+3. **Significant repeated overhead:** Many JDBC calls or network latency account for a substantial portion of processing time.
+4. **Errors can be managed as a group:** The application has already defined how to rollback, skip, fix, or retry when part of a batch fails.
+5. **Clear resource bounds:** Each batch keeps memory usage, locks, and execution time under control.
 
-**Ví dụ:** Một tác vụ nhập 50.000 hàng có thể thử lô 100, 500 hoặc 1.000 hàng. Mục tiêu là cân bằng thời gian thực thi, tải cơ sở dữ liệu và khả năng khôi phục khi lỗi, chứ không phải luôn chọn lô lớn nhất.
+**Example:** A job importing 50,000 rows might test batches of 100, 500, or 1,000 rows. The goal is to balance execution time, database load, and error recovery capability—not always to pick the largest batch.
 
-## 3. Khi nào không nên gom thành lô?
+## 3. When Should You Not Group Into a Batch?
 
-Batch không phải lựa chọn phù hợp cho mọi loại công việc:
+A batch is not the right fit for every kind of workload:
 
-- **Chỉ có một hoặc vài thao tác:** Chi phí tổ chức batch có thể không đem lại lợi ích rõ ràng.
-- **Mỗi bước cần kết quả của bước trước:** Ví dụ phải lấy ID của bản ghi vừa tạo để quyết định câu lệnh kế tiếp. Một số driver hỗ trợ generated keys khi batch, nhưng không nên mặc định mọi driver trả về khóa theo cách và thứ tự ứng dụng cần.
-- **Truy vấn cần đọc dữ liệu ngay:** executeBatch() chủ yếu dành cho các lệnh không trả về ResultSet; không dùng nó để gom nhiều SELECT rồi mong nhận nhiều ResultSet theo cách thông thường.
-- **Các thao tác có nghiệp vụ khác nhau:** Nếu mỗi thao tác cần nhánh xử lý hoặc kiểm tra riêng, batch có thể khiến việc phân tích lỗi khó hơn.
-- **Một câu SQL đã xử lý được toàn bộ tập bản ghi:** Ví dụ câu UPDATE có WHERE chung có thể hiệu quả và rõ ràng hơn cập nhật từng ID qua batch.
-- **Transaction dài gây vấn đề:** Một lô quá lớn có thể giữ khóa lâu, tăng transaction log, chiếm bộ nhớ hoặc xung đột với giao dịch khác.
+- **Only one or a few operations:** The overhead of organizing a batch may bring no clear benefit.
+- **Each step depends on the previous step's result:** For example, needing the generated ID of a newly created record to decide the next statement. Some drivers support generated keys with batches, but you should not assume every driver returns keys in the way and order the application expects.
+- **Queries that need to read data immediately:** `executeBatch()` is mainly meant for statements that do not return a `ResultSet`; do not use it to bundle multiple `SELECT` statements expecting multiple `ResultSet` objects in the usual way.
+- **Operations with different business logic:** If each operation needs its own processing branch or validation, batching can make error analysis harder.
+- **A single SQL statement can handle the entire set of records:** For example, an `UPDATE` with a shared `WHERE` clause can be more efficient and clearer than updating each ID individually in a batch.
+- **Long transactions cause problems:** An overly large batch can hold locks for a long time, grow the transaction log, consume memory, or contend with other transactions.
 
-Đừng gom thao tác chỉ vì có vòng lặp. Cần xác định **nút thắt là số lần tương tác với DB hay là bản thân câu SQL**. Nếu một câu SQL xử lý tập dữ liệu đủ tốt, hãy cân nhắc câu SQL đó trước.
+Do not batch operations simply because there is a loop. Identify whether **the bottleneck is the number of database interactions or the SQL statement itself**. If one set-based SQL statement handles the data well enough, consider that SQL statement first.
 
-## 4. Statement hay PreparedStatement để xử lý theo lô?
+## 4. `Statement` or `PreparedStatement` for Batch Processing?
 
-JDBC hỗ trợ batch qua cả Statement và PreparedStatement:
+JDBC supports batching through both `Statement` and `PreparedStatement`:
 
-| Tiêu chí | Statement | PreparedStatement |
+| Criterion | `Statement` | `PreparedStatement` |
 | --- | --- | --- |
-| Thêm thao tác | addBatch(sql) | Bind bằng setXxx(...), rồi gọi addBatch() không tham số. |
-| Cấu trúc lệnh | Có thể thêm các chuỗi SQL khác nhau. | Một cấu trúc SQL, nhiều bộ tham số. |
-| Truyền dữ liệu thay đổi | Lập trình viên xây dựng chuỗi SQL. | Bind giá trị bằng placeholder ?. |
-| Đầu vào từ bên ngoài | Rủi ro SQL injection nếu nối chuỗi trực tiếp. | Tách giá trị khỏi cú pháp SQL ở các vị trí có thể bind. |
-| Trường hợp thường gặp | Các câu SQL tĩnh, xác định trước. | Nhiều INSERT, UPDATE, DELETE cùng mẫu. |
+| Adding operations | `addBatch(sql)` | Bind using `setXxx(...)`, then call no-arg `addBatch()`. |
+| Statement structure | Can add different SQL strings. | One SQL structure, many parameter sets. |
+| Passing varying data | Developer constructs the SQL string. | Bind values via `?` placeholders. |
+| External input | Risk of SQL injection if strings are concatenated directly. | Separates values from SQL syntax at bindable positions. |
+| Common use case | Static, predefined SQL statements. | Many `INSERT`, `UPDATE`, `DELETE` operations following one template. |
 
-Ví dụ batch với Statement dùng các câu SQL **cố định**:
+Example of batching with `Statement` using **fixed** SQL statements:
 
 ~~~java
 try (Statement statement = connection.createStatement()) {
@@ -102,39 +102,39 @@ try (Statement statement = connection.createStatement()) {
 }
 ~~~
 
-Với dữ liệu thay đổi theo người dùng hoặc theo từng bản ghi, **ưu tiên PreparedStatement**. Placeholder chỉ đại diện cho *giá trị* tại vị trí cú pháp SQL cho phép: không thể dùng dấu ? thay thế tên bảng, tên cột hay từ khóa.
+For data that varies by user or by record, **prefer `PreparedStatement`**. Placeholders only represent *values* at syntactically valid SQL positions: you cannot use `?` to replace table names, column names, or keywords.
 
-## 5. Quy trình batch với PreparedStatement
+## 5. Batch Workflow With `PreparedStatement`
 
 ~~~mermaid
 flowchart TD
-    A[Chuẩn bị SQL với dấu ?] --> B[Tạo PreparedStatement]
-    B --> C[Bind tham số của một bản ghi]
+    A[Prepare SQL with ?] --> B[Create PreparedStatement]
+    B --> C[Bind parameters for one record]
     C --> D[addBatch]
-    D --> E{Đã đủ kích thước lô?}
-    E -- Rồi --> F[executeBatch]
-    F --> G{Còn dữ liệu?}
-    G -- Có --> C
-    G -- Không --> I[Kiểm tra kết quả và commit]
-    E -- Chưa --> H{Còn dữ liệu?}
-    H -- Có --> C
-    H -- Không --> J[executeBatch lô cuối]
+    D --> E{Batch size reached?}
+    E -- Yes --> F[executeBatch]
+    F --> G{More data?}
+    G -- Yes --> C
+    G -- No --> I[Check results and commit]
+    E -- No --> H{More data?}
+    H -- Yes --> C
+    H -- No --> J[executeBatch final batch]
     J --> I
 ~~~
 
-Các phương thức chính:
+Key methods:
 
-- **setXxx(index, value):** Gán tham số vào vị trí ?, chỉ số bắt đầu từ **1**.
-- **addBatch():** Đưa bộ giá trị đã bind vào lô đang chờ.
-- **executeBatch():** Thực thi lô, trả về mảng int[] biểu diễn kết quả từng thao tác.
-- **clearBatch():** Loại bỏ các thao tác đang chờ nếu ứng dụng quyết định hủy lô.
-- **executeLargeBatch():** Biến thể trả về long[] (JDBC 4.2), hữu ích khi số hàng có thể vượt giới hạn int; cần kiểm tra hỗ trợ của driver.
+- **`setXxx(index, value)`:** Binds a parameter to a `?` position, with 1-based indexing.
+- **`addBatch()`:** Adds the bound parameter set to the pending batch.
+- **`executeBatch()`:** Executes the batch and returns an `int[]` array representing the result of each operation.
+- **`clearBatch()`:** Discards pending operations if the application decides to cancel the batch.
+- **`executeLargeBatch()`:** Variant returning `long[]` (JDBC 4.2), useful when row counts can exceed `int` limits; verify driver support.
 
-Khi tái sử dụng PreparedStatement, giá trị tham số có thể vẫn tồn tại từ lần bind trước. Vì vậy **luôn bind đủ các tham số cho từng bản ghi** trước khi addBatch(), kể cả khi một vài giá trị tình cờ trùng nhau.
+When reusing a `PreparedStatement`, parameter values can remain from the previous bind. Therefore, **always bind all parameters for every record** before calling `addBatch()`, even when some values happen to be the same.
 
-## 6. Ví dụ đầy đủ: cập nhật tồn kho theo từng lô
+## 6. Complete Example: Updating Inventory in Batches
 
-Đoạn Java sau cập nhật từng lượng tăng/giảm tồn kho, gom tối đa batchSize thao tác vào mỗi lần executeBatch(), đồng thời sử dụng transaction để có thể rollback cả đợt nếu lỗi. DataSource được ứng dụng cấu hình sẵn; ví dụ giả định bảng inventory có cột sku và quantity.
+The following Java snippet updates inventory increments/decrements, groups up to `batchSize` operations per `executeBatch()` call, and uses a transaction so the entire run can be rolled back on error. `DataSource` is preconfigured by the application; the example assumes an `inventory` table with `sku` and `quantity` columns.
 
 ~~~java
 import java.sql.Connection;
@@ -154,10 +154,10 @@ public final class InventoryBatchWriter {
             int batchSize) throws SQLException {
 
         if (batchSize <= 0) {
-            throw new IllegalArgumentException("batchSize phải lớn hơn 0");
+            throw new IllegalArgumentException("batchSize must be greater than 0");
         }
         if (adjustments == null) {
-            throw new IllegalArgumentException("adjustments không được null");
+            throw new IllegalArgumentException("adjustments must not be null");
         }
         if (adjustments.isEmpty()) {
             return;
@@ -182,7 +182,7 @@ public final class InventoryBatchWriter {
                     }
                 }
 
-                // Không bỏ sót lô cuối khi số phần tử không chia hết batchSize.
+                // Do not miss the final batch when the element count is not divisible by batchSize.
                 if (queued > 0) {
                     checkCounts(statement.executeBatch());
                 }
@@ -204,7 +204,7 @@ public final class InventoryBatchWriter {
     private static void checkCounts(int[] counts) throws SQLException {
         for (int count : counts) {
             if (count == Statement.EXECUTE_FAILED) {
-                throw new SQLException("Có thao tác trong batch thất bại");
+                throw new SQLException("An operation in the batch failed");
             }
         }
     }
@@ -229,7 +229,7 @@ public final class InventoryBatchWriter {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 List<InventoryBatchWriter.StockAdjustment> items =
@@ -241,123 +241,123 @@ List<InventoryBatchWriter.StockAdjustment> items =
 InventoryBatchWriter.apply(dataSource, items, 2);
 ~~~
 
-Với ba thao tác và batchSize = 2, đoạn mã gọi executeBatch() **hai lần**: lô đầu có hai thao tác, lô sau có một thao tác; sau đó mới commit(). Ví dụ phân biệt **kích thước lô** với **phạm vi transaction**: hai lô JDBC vẫn thuộc cùng một transaction vì chúng dùng cùng Connection với autoCommit = false.
+With three operations and `batchSize = 2`, the code calls `executeBatch()` **twice**: the first batch has two operations, the second has one operation, and only then does it call `commit()`. This example distinguishes **batch size** from **transaction scope**: both JDBC batches still belong to the same transaction because they share the same `Connection` with `autoCommit = false`.
 
-checkCounts() chỉ phát hiện mã EXECUTE_FAILED; nó không yêu cầu số hàng cập nhật phải bằng 1. Nếu mỗi sku bắt buộc phải tồn tại, ứng dụng cần thêm quy tắc nghiệp vụ để xử lý kết quả cập nhật 0 hàng. Nếu driver trả về SUCCESS_NO_INFO, không thể suy ra chính xác số hàng từ kết quả đó.
+`checkCounts()` only detects the `EXECUTE_FAILED` code; it does not require the updated row count to equal 1. If every `sku` must exist, the application must add a business rule to handle a 0-row update result. If the driver returns `SUCCESS_NO_INFO`, an exact row count cannot be inferred from that result.
 
-Ví dụ sử dụng transaction giả định cơ sở dữ liệu/bảng có **hỗ trợ transaction và rollback** cho các lệnh UPDATE này. Việc khôi phục autoCommit trong finally giúp trả cấu hình về trạng thái trước đó khi kết nối được đóng/trả cho pool.
+This transaction example assumes the database and table **support transactions and rollback** for these `UPDATE` statements. Restoring `autoCommit` in `finally` returns the configuration to its previous state when the connection is closed or returned to the pool.
 
-## 7. Transaction và batch là hai khái niệm khác nhau
+## 7. Transaction and Batch Are Two Different Concepts
 
-Batch liên quan đến **cách nhóm các lời gọi thực thi**; transaction liên quan đến **phạm vi thành công hoặc rollback của thay đổi dữ liệu**.
+Batching relates to **how execution calls are grouped**; a transaction relates to **the scope of committing or rolling back data changes**.
 
-| Cách chạy | Điều gì xảy ra khi có lỗi giữa chừng? | Phù hợp khi |
+| Execution approach | What happens on a mid-way error? | Suitable when |
 | --- | --- | --- |
-| Nhiều lệnh riêng, auto-commit bật | Những lệnh đã commit thường không bị rollback cùng lệnh sau. | Tác vụ đơn giản, mỗi lệnh độc lập. |
-| Batch, auto-commit bật | Không mặc định rollback toàn bộ các thao tác đã thành công; hành vi tùy driver/DB. | Chấp nhận thành công từng phần và có cơ chế xử lý lại. |
-| Batch trong một transaction | Có thể rollback các thay đổi nếu DB hỗ trợ. | Yêu cầu **toàn bộ cùng thành công hoặc thất bại**. |
-| Nhiều batch, commit sau mỗi lô | Lô đã commit là một phần tiến độ; lỗi ở lô sau không đảo ngược lô trước. | Nhập dữ liệu rất lớn và có cơ chế tiếp tục an toàn. |
+| Multiple separate statements, auto-commit on | Statements already committed are usually not rolled back with a later one. | Simple tasks where each statement is independent. |
+| Batch, auto-commit on | Does not automatically roll back all succeeded operations; behavior depends on driver/DB. | Partial success is acceptable and a retry mechanism exists. |
+| Batch inside one transaction | Changes can be rolled back if the DB supports it. | Requires **all-or-nothing** semantics. |
+| Multiple batches, commit after each batch | Committed batches represent partial progress; a failure in a later batch does not undo earlier ones. | Very large imports with a safe resume mechanism. |
 
-Nếu nghiệp vụ yêu cầu **all-or-nothing**, có thể chạy nhiều batch nhỏ trong **một transaction** rồi commit một lần như ví dụ ở trên. Tuy nhiên, transaction quá lớn có thể tăng thời gian giữ khóa và chi phí phục hồi.
+If business logic requires **all-or-nothing**, you can run multiple small batches within **one transaction** and commit once at the end as shown above. However, an overly large transaction can increase lock duration and recovery overhead.
 
-Nếu tác vụ đồng bộ có thể chia thành các lô độc lập, một chiến lược khác là **commit sau từng lô**, ghi nhận tiến độ và xử lý tiếp từ lô chưa thành công. Khi đó cần cơ chế tránh ghi trùng khi chạy lại: khóa duy nhất, idempotency key hoặc cập nhật có điều kiện phù hợp với nghiệp vụ.
+If a synchronization job can be divided into independent batches, another strategy is to **commit after each batch**, record progress, and resume from the failed batch. In that case, you need mechanisms to prevent duplicate writes on rerun: unique keys, idempotency keys, or conditional updates suited to the business rules.
 
-**Quan trọng:** addBatch() không tự commit; executeBatch() cũng không tự tạo ranh giới transaction độc lập với thiết lập của Connection.
+**Important:** `addBatch()` does not auto-commit; `executeBatch()` also does not create a transaction boundary independent of the `Connection` settings.
 
-## 8. Nếu một phần lô thất bại thì sao?
+## 8. What If Part of a Batch Fails?
 
-Khi gặp lỗi trong quá trình thực thi batch, JDBC có thể ném **BatchUpdateException**, một lớp con của SQLException. Ngoại lệ có thể cung cấp mảng kết quả từ getUpdateCounts() (hoặc getLargeUpdateCounts() với long[]):
+When an error occurs during batch execution, JDBC may throw **`BatchUpdateException`**, a subclass of `SQLException`. The exception may provide a result array via `getUpdateCounts()` (or `getLargeUpdateCounts()` for `long[]`):
 
 ~~~java
 try {
     int[] counts = statement.executeBatch();
-    // Đọc counts nếu cần thống kê từng lệnh.
+    // Inspect counts if per-statement statistics are needed.
 } catch (java.sql.BatchUpdateException e) {
     int[] partialCounts = e.getUpdateCounts();
-    System.err.println("Số kết quả nhận được: " + partialCounts.length);
-    throw e; // Để tầng quản lý transaction quyết định rollback.
+    System.err.println("Number of results received: " + partialCounts.length);
+    throw e; // Let the transaction management layer decide on rollback.
 }
 ~~~
 
-| Giá trị phần tử | Ý nghĩa |
+| Element value | Meaning |
 | --- | --- |
-| Số nguyên không âm | Số hàng bị tác động được driver báo cho thao tác tương ứng. |
-| Statement.SUCCESS_NO_INFO (-2) | Thành công, nhưng không biết/không trả về số hàng chính xác. |
-| Statement.EXECUTE_FAILED (-3) | Thao tác thất bại; có thể xuất hiện khi driver tiếp tục sau lỗi. |
+| Non-negative integer | Number of affected rows reported by the driver for the corresponding operation. |
+| `Statement.SUCCESS_NO_INFO` (-2) | Succeeded, but the exact affected row count is unknown or not returned. |
+| `Statement.EXECUTE_FAILED` (-3) | Operation failed; may appear when the driver continues after an error. |
 
-Sau khi một lệnh thất bại, driver **có thể dừng ngay hoặc tiếp tục những lệnh còn lại**. Vì vậy, mảng từ ngoại lệ có thể ngắn hơn số thao tác trong lô hoặc chứa các mã EXECUTE_FAILED. Không được mặc định mọi thao tác trước lỗi đều đã commit hay mọi thao tác sau lỗi đều chưa chạy.
+After one statement fails, the driver **may stop immediately or continue with the remaining statements**. Therefore, the array from the exception may be shorter than the number of operations in the batch or contain `EXECUTE_FAILED` codes. You must never assume all operations before the error were committed or all operations after the error did not run.
 
-Chiến lược xử lý thường là:
+A typical handling strategy is:
 
-1. **Rollback transaction** nếu toàn bộ công việc phải cùng thành công và cơ sở dữ liệu hỗ trợ rollback.
-2. **Ghi log thông tin cần thiết** (loại thao tác, vị trí lô, SQLState, error code), tránh ghi nguyên văn dữ liệu nhạy cảm.
-3. **Phân loại lỗi:** Vi phạm khóa duy nhất hoặc dữ liệu sai cần sửa đầu vào; lỗi kết nối hoặc deadlock có thể cần retry theo chính sách.
-4. **Thử lại có kiểm soát:** Xác định trạng thái commit và bảo đảm thao tác an toàn khi lặp lại, tránh cộng tồn kho hoặc ghi sự kiện hai lần.
+1. **Rollback the transaction** if the entire unit of work must succeed together and the database supports rollback.
+2. **Log the necessary diagnostic details** (operation type, batch position, `SQLState`, error code), avoiding logging sensitive data verbatim.
+3. **Classify the error:** Unique key violations or invalid data require fixing the input; connection errors or deadlocks may warrant retrying according to policy.
+4. **Retry safely:** Determine commit state and ensure operations are safe to repeat, avoiding double-incrementing inventory or recording events twice.
 
-Không nên coi việc executeBatch() ném ngoại lệ là bằng chứng mọi thay đổi đã được tự động hoàn tác; ứng dụng phải quản lý transaction đúng cách.
+Do not treat `executeBatch()` throwing an exception as proof that all changes were automatically undone; the application must manage the transaction properly.
 
-## 9. Chọn kích thước lô như thế nào?
+## 9. How Do You Choose a Batch Size?
 
-Không có batchSize tối ưu cho mọi ứng dụng. Lô quá nhỏ có thể làm mất lợi ích giảm lời gọi; lô quá lớn có thể tăng bộ nhớ, thời gian chạy, tải cơ sở dữ liệu và chi phí khôi phục khi lỗi.
+There is no single optimal `batchSize` for every application. Batches that are too small lose the benefit of reducing calls; batches that are too large increase memory usage, execution time, database load, and error recovery cost.
 
-| Kích thước | Ưu điểm có thể có | Đánh đổi cần chú ý |
+| Size | Potential advantages | Trade-offs to watch |
 | --- | --- | --- |
-| Nhỏ, ví dụ 20–100 | Dễ kiểm soát lỗi, ít dữ liệu chờ trong bộ nhớ. | Nhiều lời gọi executeBatch() hơn. |
-| Vừa, ví dụ 200–1.000 | Điểm bắt đầu hợp lý để benchmark. | Cần xem giới hạn thực tế của driver/DB. |
-| Lớn, vài nghìn trở lên | Có thể giảm thêm overhead ở một số hệ thống. | Nguy cơ timeout, giới hạn packet/parameter, khóa lâu, tốn bộ nhớ. |
+| Small, e.g., 20–100 | Easier error control, less data buffered in memory. | More `executeBatch()` calls. |
+| Medium, e.g., 200–1,000 | Reasonable starting point for benchmarking. | Must check actual driver/DB limits. |
+| Large, several thousand or more | May further reduce overhead on some systems. | Risk of timeouts, packet/parameter limits, long locks, high memory usage. |
 
-Những khoảng trên chỉ là **giá trị thử nghiệm**, không phải chuẩn JDBC. Hãy benchmark với dữ liệu và môi trường gần sản xuất:
+These ranges are only **experimental starting values**, not a JDBC standard. Benchmark with data and an environment close to production:
 
-- Thử nhiều batchSize, đo tổng thời gian, throughput (bản ghi/giây), độ trễ, CPU và bộ nhớ.
-- Theo dõi giới hạn câu lệnh, kích thước gói tin, số tham số, transaction log và mức tranh chấp khóa.
-- Thử lỗi giữa lô, rollback, retry và khôi phục sau khi tiến trình bị gián đoạn.
-- Quan sát tác động lên truy vấn khác: lô lớn có thể tăng tốc import nhưng cũng tăng độ trễ của người dùng đang giao dịch.
+- Test multiple `batchSize` values and measure total duration, throughput (records/second), latency, CPU, and memory.
+- Monitor statement limits, packet sizes, parameter counts, transaction logs, and lock contention.
+- Test mid-batch failures, rollbacks, retries, and recovery after process interruption.
+- Observe the impact on other queries: a large batch may speed up imports while increasing latency for active user transactions.
 
-Nếu dữ liệu lớn hơn bộ nhớ sẵn có, hãy **đọc theo luồng/chunk**, tạo một lô có giới hạn, thực thi rồi đọc chunk tiếp theo. Không cần tải hàng triệu bản ghi cùng lúc vào List mới có thể dùng JDBC batch.
+If the data is larger than available memory, **stream or chunk reads**, build a bounded batch, execute it, and then read the next chunk. You do not need to load millions of records into a `List` at once to use JDBC batching.
 
-## 10. Batch không đồng nghĩa với SQL bulk operation
+## 10. Batching Is Not the Same as SQL Bulk Operations
 
-Có ba cách xử lý nhiều bản ghi, cần chọn theo yêu cầu:
+There are three ways to process many records, chosen according to requirements:
 
 ~~~sql
--- (A) Chạy nhiều lần, mỗi lần một bộ tham số:
+-- (A) Run multiple times, one parameter set each:
 INSERT INTO products (id, name) VALUES (?, ?);
 
--- (B) Một SQL chứa nhiều hàng, nếu DB hỗ trợ:
+-- (B) One SQL statement with multiple rows, if supported by the DB:
 INSERT INTO products (id, name)
 VALUES (?, ?), (?, ?), (?, ?);
 
--- (C) Một SQL tác động đến cả tập dữ liệu:
+-- (C) One SQL statement affecting an entire set of data:
 UPDATE products SET active = FALSE WHERE expired_at < ?;
 ~~~
 
-Với cách (A), ứng dụng có thể dùng PreparedStatement.addBatch() để xử lý nhiều bộ tham số cho cùng một SQL. Cách (B) là **multi-row insert**: một câu SQL có nhiều hàng, cần tạo số placeholder tương ứng và kiểm tra giới hạn DB; một số driver có thể tự chuyển batch thành dạng tương tự. Cách (C) là **set-based SQL**: cơ sở dữ liệu tự thao tác trên tập hàng thỏa điều kiện.
+With approach (A), the application can use `PreparedStatement.addBatch()` to process multiple parameter sets for the same SQL. Approach (B) is a **multi-row insert**: one SQL statement with multiple rows, requiring the matching number of placeholders and checking DB limits; some drivers can rewrite batches into a similar form automatically. Approach (C) is **set-based SQL**: the database itself operates on the set of rows matching a condition.
 
-Nếu có thể mô tả nghiệp vụ bằng một câu SQL tác động trên tập dữ liệu, cách (C) thường đáng cân nhắc trước vì cơ sở dữ liệu tối ưu cho xử lý tập hợp. Batch đặc biệt hữu ích khi mỗi hàng có các giá trị tham số khác nhau hoặc dữ liệu đến theo từng bản ghi từ ứng dụng.
+If business logic can be expressed as a single set-based SQL statement, approach (C) is usually worth considering first because relational databases are optimized for set processing. Batching is especially useful when each row has different parameter values or data arrives record-by-record from the application.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Cách khắc phục |
+| Mistake | Fix |
 | --- | --- |
-| Gọi executeBatch() sau **mỗi** addBatch() | Chỉ chạy khi đạt kích thước lô hoặc hết dữ liệu. |
-| Không chạy lô cuối khi số phần tử không chia hết | Sau vòng lặp, nếu còn dữ liệu chờ thì gọi executeBatch(). |
-| Cho rằng batch tự tạo transaction nguyên tử | Quản lý autoCommit, commit và rollback rõ ràng. |
-| Dùng một lô khổng lồ vì nghĩ luôn nhanh nhất | Đặt giới hạn số thao tác và đo hiệu năng thực tế. |
-| Mặc định updateCounts[i] luôn là số hàng | Xử lý SUCCESS_NO_INFO và EXECUTE_FAILED. |
-| Bỏ qua trạng thái thành công từng phần khi có lỗi | Xử lý BatchUpdateException, transaction và phương án retry. |
-| Nối dữ liệu người dùng vào SQL bằng Statement.addBatch(sql) | Dùng PreparedStatement và bind tham số cho dữ liệu biến đổi. |
-| Chạy lại lô không kiểm soát sau lỗi kết nối | Kiểm tra trạng thái transaction và tính idempotent trước khi retry. |
-| Mong nhận nhiều ResultSet từ executeBatch() | Dùng cơ chế truy vấn phù hợp nếu cần đọc từng SELECT. |
-| Phụ thuộc tuyệt đối vào generated keys trong batch | Kiểm tra hỗ trợ driver/DB và cách ánh xạ khóa về từng bản ghi. |
+| Calling `executeBatch()` after **every** `addBatch()` | Execute only when the batch size is reached or data ends. |
+| Not running the final batch when the element count is not divisible | After the loop, call `executeBatch()` if pending items remain. |
+| Assuming a batch automatically creates an atomic transaction | Manage `autoCommit`, `commit`, and `rollback` explicitly. |
+| Using a giant batch thinking it is always fastest | Bound the operation count and measure actual performance. |
+| Assuming `updateCounts[i]` is always a row count | Handle `SUCCESS_NO_INFO` and `EXECUTE_FAILED`. |
+| Ignoring partial execution state on error | Handle `BatchUpdateException`, transactions, and a retry strategy. |
+| Concatenating user data into SQL with `Statement.addBatch(sql)` | Use `PreparedStatement` and bind parameters for variable data. |
+| Retrying a batch blindly after a connection error | Check transaction state and idempotency before retrying. |
+| Expecting multiple `ResultSet` objects from `executeBatch()` | Use an appropriate query mechanism when reading `SELECT` results. |
+| Relying unconditionally on generated keys in batches | Verify driver/DB support and how keys map back to each record. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao 10.000 lần executeUpdate() riêng lẻ có thể chậm hơn việc gom thành các lô?
-2. Khi nào nên dùng một câu UPDATE tác động nhiều hàng thay vì batch nhiều UPDATE theo ID?
-3. addBatch() và executeBatch() khác nhau ở điểm nào?
-4. Nếu muốn rollback **toàn bộ** 20 lô khi lô thứ 18 thất bại, cần tổ chức transaction ra sao?
-5. SUCCESS_NO_INFO và EXECUTE_FAILED có ý nghĩa gì?
-6. Tại sao không nên chọn batchSize = 100000 chỉ vì dữ liệu có 100.000 bản ghi?
-7. Nếu mất kết nối sau khi gửi một lô tăng tồn kho, vì sao chạy lại lô ngay có thể gây sai số?
+1. Why can 10,000 individual `executeUpdate()` calls be slower than grouping them into batches?
+2. When should you use a single `UPDATE` affecting multiple rows instead of batching multiple `UPDATE` calls by ID?
+3. How do `addBatch()` and `executeBatch()` differ?
+4. If you want to roll back **all** 20 batches when the 18th batch fails, how should the transaction be structured?
+5. What do `SUCCESS_NO_INFO` and `EXECUTE_FAILED` mean?
+6. Why should you not choose `batchSize = 100000` just because there are 100,000 records?
+7. If the connection drops after sending an inventory-increment batch, why can retrying the batch immediately cause incorrect totals?
 
-**Ghi nhớ:** Nên gom nhiều thao tác JDBC thành batch khi chúng có cấu trúc tương tự, số lượng đủ lớn và có thể xử lý kết quả theo nhóm. Batch giúp giảm overhead lặp lại nhưng hiệu quả phụ thuộc driver và DB. Hãy dùng PreparedStatement, giới hạn kích thước lô, xác định rõ phạm vi transaction, xử lý kết quả từng phần và đo hiệu năng trước khi đưa vào vận hành.
+**Remember:** You should group multiple JDBC operations into a batch when they share a similar structure, have a sufficiently large volume, and can have their results handled as a group. Batching helps reduce repeated overhead, but its effectiveness depends on the driver and database. Use `PreparedStatement`, bound the batch size, define clear transaction boundaries, handle partial results, and benchmark performance before deploying to production.

@@ -1,14 +1,14 @@
-# Ánh xạ giá trị lồng nhau thành thuộc tính ứng dụng trong Spring Vault
+# Mapping Nested Values to Application Properties in Spring Vault
 
-Ứng dụng Java sử dụng **Spring Vault** để truy cập HashiCorp Vault có thể đặt cấu hình nhạy cảm ở KV secrets engine thay vì ghi password, API key hoặc thông tin kết nối vào `application.yml`. Nếu secret chứa JSON lồng nhau, làm thế nào Spring hiểu `gateway.tls.enabled`, `payments.retry.delays[0]` hoặc ánh xạ chúng sang một Java record có kiểu?
+Java applications using **Spring Vault** to access HashiCorp Vault can place sensitive configuration inside the KV secrets engine instead of putting passwords, API keys, or connection details into `application.yml`. When a secret contains nested JSON, how does Spring understand `gateway.tls.enabled`, `payments.retry.delays[0]`, or map them into a typed Java record?
 
-Bài thuộc chương **Nguồn cấu hình** của module **SPRING_VAULT**. Mục tiêu là phân biệt cấu trúc phản hồi KV v1/v2 với dữ liệu thực, hiểu cách `VaultPropertySource` flatten map/list, thiết lập prefix và thứ tự ưu tiên nguồn cấu hình, dùng Spring `Environment` và Spring Boot `@ConfigurationProperties`, xử lý các tình huống khó (list, map đặc biệt, va chạm tên), đồng thời hiểu giới hạn cập nhật cấu hình khi Vault rotation.
+This lesson belongs to the **Configuration Sources** chapter of the **SPRING_VAULT** module. Its goal is to distinguish KV v1/v2 response envelopes from actual secret data, understand how `VaultPropertySource` flattens maps and lists, configure prefixes and source precedence, use Spring `Environment` and Spring Boot `@ConfigurationProperties`, handle tricky cases (lists, special maps, name collisions), and understand configuration update limits during Vault rotation.
 
-> **Nguyên tắc:** Spring Vault **nạp** secret rồi cung cấp property key; Spring Boot Binder **chuyển đổi** những key/value thành Java object. Việc dữ liệu trong Vault được cập nhật không có nghĩa các Spring bean đã khởi tạo sẽ tự đổi theo.
+> **Principle:** Spring Vault **loads** secrets and exposes property keys; the Spring Boot Binder **converts** those key/value pairs into Java objects. Updating data in Vault does not mean already-initialized Spring beans automatically change.
 
-## 1. Ba tầng dữ liệu của KV v2
+## 1. Three data layers of KV v2
 
-Giả sử mount `secret/` là **KV v2**, có logical path `secret/payments/runtime`. Vault HTTP API đọc secret thực tế qua `GET /v1/secret/data/payments/runtime`. Ví dụ response (đã che secret):
+Suppose mount `secret/` is **KV v2**, with logical path `secret/payments/runtime`. The Vault HTTP API actually reads the secret via `GET /v1/secret/data/payments/runtime`. Example response (secret redacted):
 
 ~~~json
 {
@@ -39,23 +39,23 @@ Giả sử mount `secret/` là **KV v2**, có logical path `secret/payments/runt
 }
 ~~~
 
-Có ba nhóm thông tin:
+There are three groups of fields:
 
-| Vùng dữ liệu | Nội dung | Có phải cấu hình nghiệp vụ? |
+| Data region | Contents | Is it business config? |
 | --- | --- | --- |
-| `response.data.data` | Map `gateway`, `retry`, `credentials` do ứng dụng lưu. | **Có.** Đây là dữ liệu cần đưa vào property source. |
-| `response.data.metadata` | Phiên bản, thời gian tạo và metadata của KV v2. | **Không** trong trường hợp binding cấu hình thông thường. |
-| `request_id`, `lease_id`, `lease_duration` | Envelope của Vault HTTP response. | Không phải các thuộc tính như timeout/retry của ứng dụng. |
+| `response.data.data` | Application-stored maps `gateway`, `retry`, `credentials`. | **Yes.** This is the data to feed into the property source. |
+| `response.data.metadata` | Version, creation timestamp, and KV v2 metadata. | **No** for typical configuration binding. |
+| `request_id`, `lease_id`, `lease_duration` | Vault HTTP response envelope. | Not application settings like timeouts or retries. |
 
-`VaultPropertySource` và cơ chế KV của Spring Vault biết cách đọc **dữ liệu secret**, thay vì bắt người dùng lấy property `data.data.gateway.url`. Sau khi flatten, tên sẽ là `gateway.url` hoặc `payments.gateway.url` nếu ứng dụng thêm prefix.
+`VaultPropertySource` and Spring Vault's KV mechanism know how to extract the **secret payload**, rather than forcing callers to query `data.data.gateway.url`. After flattening, the property becomes `gateway.url`, or `payments.gateway.url` if the application adds a prefix.
 
-**Lưu ý về path:** khi tạo `VaultPropertySource` hoặc `@VaultPropertySource` cho **KV v2**, dùng **logical path** `secret/payments/runtime`, **không tự chèn `data/`**. Trong Vault ACL policy, đường dẫn thực vẫn cần capability `read` trên `secret/data/payments/runtime`. Hai quy tắc không mâu thuẫn vì một bên là đường dẫn Spring Vault quản lý, một bên là REST API của Vault.
+**Path reminder:** when creating `VaultPropertySource` or `@VaultPropertySource` for **KV v2**, pass the **logical path** `secret/payments/runtime`—**do not manually insert `data/`**. In the Vault ACL policy, the actual path still requires `read` capability on `secret/data/payments/runtime`. These two rules do not conflict because one is the path Spring Vault manages, and the other is Vault's REST API path.
 
-## 2. Flatten map và list thành tên property
+## 2. Flattening maps and lists into property names
 
-Spring Vault có `org.springframework.vault.support.JsonMapFlattener`. Nó biến `Map<String,Object>` lồng nhau thành map phẳng, trong đó key là **đường dẫn tới giá trị**.
+Spring Vault provides `org.springframework.vault.support.JsonMapFlattener`. It converts nested `Map<String,Object>` structures into a flat map whose keys are **paths to values**.
 
-Đầu vào là map nghiệp vụ (không bao gồm envelope):
+Input is the business map (excluding the envelope):
 
 ~~~json
 {
@@ -72,7 +72,7 @@ Spring Vault có `org.springframework.vault.support.JsonMapFlattener`. Nó biế
 }
 ~~~
 
-Đầu ra tương đương:
+Equivalent flattened output:
 
 ~~~properties
 gateway.url=https://gateway.internal.example
@@ -84,15 +84,15 @@ retry.delays[1]=1s
 credentials.api-key=<REDACTED>
 ~~~
 
-| Kiểu nguồn | Quy tắc key | Ví dụ |
+| Source type | Key rule | Example |
 | --- | --- | --- |
-| Scalar (String, number, boolean) | Giữ đường dẫn tới leaf. | `gateway.url`, `retry.max-attempts`, `gateway.tls.enabled`. |
-| Map chứa Map | Ghép các nhánh bằng dấu chấm. | `gateway.tls.enabled`. |
-| List các giá trị | Chỉ số dùng `[0]`, `[1]`… | `retry.delays[0]`, `retry.delays[1]`. |
-| List các Map | Dùng chỉ số rồi đến tên trường. | `clients[0].name`, `clients[1].timeout`. |
-| Key vốn có dấu chấm | Có nguy cơ trùng với đường dẫn sau flatten. | `"gateway.url"` và `{"gateway":{"url":...}}`. |
+| Scalar (String, number, boolean) | Keeps path to leaf. | `gateway.url`, `retry.max-attempts`, `gateway.tls.enabled`. |
+| Map containing Map | Joins branches with dots. | `gateway.tls.enabled`. |
+| List of values | Uses indices `[0]`, `[1]`… | `retry.delays[0]`, `retry.delays[1]`. |
+| List of Maps | Uses index followed by field name. | `clients[0].name`, `clients[1].timeout`. |
+| Key already containing dots | Risk of colliding with flattened paths. | `"gateway.url"` vs. `{"gateway":{"url":...}}`. |
 
-### 2.1. Ví dụ Java dùng JsonMapFlattener
+### 2.1. Java example using JsonMapFlattener
 
 ~~~java
 import java.util.List;
@@ -112,20 +112,20 @@ public final class FlattenExample {
 
         Map<String, Object> properties = JsonMapFlattener.flatten(data);
 
-        System.out.println(properties.get("gateway.url"));      // URL minh họa.
+        System.out.println(properties.get("gateway.url"));      // Illustrative URL.
         System.out.println(properties.get("gateway.tls.enabled")); // true
         System.out.println(properties.get("retry.delays[0]"));   // 200ms
     }
 }
 ~~~
 
-`flatten(...)` giữ các leaf value là `Object` phù hợp; `flattenToStringMap(...)` trả về `Map<String,String>`. Đây là bước **đổi cấu trúc key**, không phải giải mã mật khẩu hay tự động chuyển một chuỗi `"3s"` thành `Duration`. Type conversion diễn ra khi Binder hoặc conversion service sử dụng các property.
+`flatten(...)` preserves leaf values as appropriate `Object` instances; `flattenToStringMap(...)` returns `Map<String,String>`. This is a **key-restructuring** step, not password decryption or automatic conversion of `"3s"` into a `Duration`. Type conversion occurs when the Binder or conversion service consumes the properties.
 
-Trong ứng dụng thật, **không log toàn bộ** `properties` hoặc input map vì chúng có thể chứa bearer token và password.
+In real applications, **never log the entire** `properties` or input map because they may contain bearer tokens and passwords.
 
-### 2.2. Tránh tên va chạm
+### 2.2. Avoiding name collisions
 
-Đây là JSON có hai cách biểu diễn cùng một key phẳng:
+Here is JSON with two ways of representing the same flat key:
 
 ~~~json
 {
@@ -136,28 +136,28 @@ Trong ứng dụng thật, **không log toàn bộ** `properties` hoặc input m
 }
 ~~~
 
-Khi trải phẳng, cả hai có thể trở thành `gateway.url`. Không được dựa vào thứ tự duyệt map để xác định giá trị thắng. Chọn **một schema nhất quán**: hoặc lưu nested object, hoặc lưu flat key, nhưng không để trùng nhau.
+When flattened, both become `gateway.url`. Never rely on map iteration order to decide which value wins. Choose **one consistent schema**: store either nested objects or flat keys, never both overlapping.
 
-## 3. VaultPropertySource đọc secret và đưa vào Environment
+## 3. VaultPropertySource reads secrets and feeds Environment
 
-`VaultPropertySource` nằm ở package `org.springframework.vault.core.env` và kế thừa `EnumerablePropertySource`. Spring Vault cung cấp constructor đọc secret bằng `VaultOperations`/`VaultTemplate`:
+`VaultPropertySource` lives in package `org.springframework.vault.core.env` and extends `EnumerablePropertySource`. Spring Vault provides constructors reading secrets via `VaultOperations`/`VaultTemplate`:
 
 ~~~java
 import org.springframework.vault.core.env.VaultPropertySource;
 
-// vaultTemplate đã được cấu hình Vault URL, TLS và ClientAuthentication.
+// vaultTemplate is already configured with Vault URL, TLS, and ClientAuthentication.
 VaultPropertySource source =
         new VaultPropertySource(
                 vaultTemplate, "secret/payments/runtime");
 ~~~
 
-Property source đọc dữ liệu khi **khởi tạo**, flatten nested map thành các key như `gateway.url` và `retry.delays[0]`. Nó không tự động đưa các key vào Spring `Environment` cho đến khi được **đăng ký**.
+The property source reads data upon **initialization**, flattening nested maps into keys such as `gateway.url` and `retry.delays[0]`. It does not automatically add keys to Spring `Environment` until it is **registered**.
 
-Để truy cập Vault KV v2, Spring Vault có thể cần tra cứu thông tin mount qua `sys/internal/ui/mounts/...`. Vì thế workload token cần quyền truy cập path secret thực tế và môi trường Vault cần cho phép xác định mount. Đừng ghi đè ACL quá rộng khi gặp lỗi; xác định request nào bị từ chối.
+To access Vault KV v2, Spring Vault may need to inspect mount metadata via `sys/internal/ui/mounts/...`. Therefore, the workload token needs access to the actual secret path and the Vault environment must allow mount detection. Do not widen ACLs indiscriminately when an error occurs; identify which specific request was denied.
 
-### 3.1. Đăng ký bằng @VaultPropertySource
+### 3.1. Registering with @VaultPropertySource
 
-Cách khai báo ngắn gọn trên một lớp `@Configuration`:
+Concise declaration on a `@Configuration` class:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -172,7 +172,7 @@ public class PaymentVaultConfiguration {
 }
 ~~~
 
-Annotation sẽ đóng góp property source vào Spring Environment. `propertyNamePrefix` được **ghép nguyên văn** vào tên property đã flatten; với `"payments."` sẽ có:
+The annotation contributes the property source to Spring `Environment`. `propertyNamePrefix` is **concatenated verbatim** onto flattened property names; with `"payments."` you get:
 
 ~~~properties
 payments.gateway.url=https://gateway.internal.example
@@ -184,11 +184,11 @@ payments.retry.delays[1]=1s
 payments.credentials.api-key=<REDACTED>
 ~~~
 
-**Prefix không đổi Vault path.** `payments.` chỉ giúp tổ chức tên property. Nếu viết `propertyNamePrefix="payments"` (không có dấu chấm cuối), key có thể trở thành `paymentsgateway.url` và không khớp prefix mà Binder tìm.
+**The prefix does not change the Vault path.** `payments.` merely organizes property names. If you write `propertyNamePrefix="payments"` (without a trailing dot), the key becomes `paymentsgateway.url` and will not match the prefix the Binder looks for.
 
-`ignoreSecretNotFound` mặc định **true** ở annotation. Nếu secret này bắt buộc, đặt `false` và kiểm tra lỗi khởi tạo. Không dùng giá trị rỗng thay cho credential chỉ để cho ứng dụng chạy tiếp.
+`ignoreSecretNotFound` defaults to **true** on the annotation. When this secret is mandatory, set it to `false` and handle startup failures. Never substitute empty values for credentials just to let the application keep running.
 
-### 3.2. Đọc qua Environment
+### 3.2. Reading via Environment
 
 ~~~java
 import org.springframework.core.env.Environment;
@@ -204,7 +204,7 @@ public final class PaymentEndpoint {
                 "payments.gateway.url");
 
         if (!configured.startsWith("https://")) {
-            throw new IllegalStateException("Endpoint phải dùng HTTPS");
+            throw new IllegalStateException("Endpoint must use HTTPS");
         }
 
         this.url = configured;
@@ -216,9 +216,9 @@ public final class PaymentEndpoint {
 }
 ~~~
 
-Có thể dùng `@Value("${payments.gateway.url}")` nếu source đã có tại thời điểm bean khởi tạo. Với cấu hình nhiều nhánh, nên dùng `@ConfigurationProperties` thay vì tạo nhiều chục `@Value`.
+You can use `@Value("${payments.gateway.url}")` if the source is already registered when the bean initializes. For multi-branch configuration, prefer `@ConfigurationProperties` rather than creating dozens of `@Value` annotations.
 
-### 3.3. Placeholder trong path
+### 3.3. Placeholders in paths
 
 ~~~java
 @Configuration
@@ -230,11 +230,11 @@ class ContextualVaultProperties {
 }
 ~~~
 
-`my.vault.context` phải đến từ một property source **đã đăng ký trước**, ví dụ môi trường hoặc system property. Nếu thiếu, path fallback thành `secret/payments/runtime`. Không trông chờ dùng property nằm trong chính secret Vault này để tính path của nó: điều đó gây vòng phụ thuộc bootstrap.
+`my.vault.context` must come from a **previously registered** property source, such as environment variables or system properties. If absent, the path falls back to `secret/payments/runtime`. Do not expect to use a property inside this very Vault secret to compute its own path: that causes a bootstrap circular dependency.
 
-## 4. Bind JSON lồng nhau sang @ConfigurationProperties của Spring Boot
+## 4. Binding nested JSON to Spring Boot @ConfigurationProperties
 
-`Environment` cho phép lấy từng property dạng String/Object, còn Spring Boot **Binder** chuyển chúng thành Java object có cấu trúc. Ví dụ với **Spring Boot 3.x và Java 17+**, một record:
+`Environment` lets you retrieve individual properties as Strings/Objects, whereas the Spring Boot **Binder** turns them into structured Java objects. Example with **Spring Boot 3.x and Java 17+**, using a record:
 
 ~~~java
 import java.net.URI;
@@ -262,7 +262,7 @@ public record PaymentProperties(
 }
 ~~~
 
-Đăng ký bean cấu hình:
+Registering the configuration bean:
 
 ~~~java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -274,7 +274,7 @@ class PaymentPropertiesRegistration {
 }
 ~~~
 
-Sử dụng ở service:
+Using it in a service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -294,38 +294,38 @@ public final class PaymentService {
         System.out.println(properties.retry().maxAttempts());
         System.out.println(properties.retry().delays().get(0));
 
-        // Không log properties.credentials().apiKey().
+        // Do not log properties.credentials().apiKey().
     }
 }
 ~~~
 
-Ánh xạ kết quả:
+Mapping result:
 
-| Property được flatten và prefix | Field record | Type conversion |
+| Flattened and prefixed property | Record field | Type conversion |
 | --- | --- | --- |
-| `payments.gateway.url` | `gateway.url` | String URL → `URI`. |
-| `payments.gateway.connect-timeout` | `gateway.connectTimeout` | `"3s"` → `Duration` 3 giây. |
+| `payments.gateway.url` | `gateway.url` | URL String → `URI`. |
+| `payments.gateway.connect-timeout` | `gateway.connectTimeout` | `"3s"` → 3-second `Duration`. |
 | `payments.gateway.tls.enabled` | `gateway.tls.enabled` | `true` → `boolean`. |
-| `payments.retry.max-attempts` | `retry.maxAttempts` | Số nguyên → `int`. |
+| `payments.retry.max-attempts` | `retry.maxAttempts` | Integer → `int`. |
 | `payments.retry.delays[0]` | `retry.delays.get(0)` | `"200ms"` → `Duration`. |
 | `payments.retry.delays[1]` | `retry.delays.get(1)` | `"1s"` → `Duration`. |
-| `payments.credentials.api-key` | `credentials.apiKey` | Credential → `String` (nhạy cảm). |
+| `payments.credentials.api-key` | `credentials.apiKey` | Credential → `String` (sensitive). |
 
-`JsonMapFlattener` không tự chuyển kebab-case sang camelCase. **Spring Boot relaxed binding** mới làm cho `connect-timeout` và `connectTimeout` khớp nhau.
+`JsonMapFlattener` does not convert kebab-case to camelCase itself. **Spring Boot relaxed binding** is what matches `connect-timeout` with `connectTimeout`.
 
-Đừng dùng `toString()` của record `PaymentProperties` trong log: record chứa cả `apiKey` và `toString()` mặc định có thể tiết lộ nó. Với credential production, cân nhắc tách secret object và cơ chế truyền trực tiếp cho consumer.
+Never call `toString()` on `PaymentProperties` in logs: the record contains `apiKey` and the default `toString()` can expose it. For production credentials, consider isolating the secret object and passing it directly to consumers.
 
-### 4.1. Validation và dữ liệu bị thiếu
+### 4.1. Validation and missing data
 
-Một secret có thể thiếu `gateway.url`, chứa timeout sai định dạng hoặc một `retry.delays` rỗng. Sau binding, nên kiểm tra các invariant cần thiết và fail startup nếu cấu hình bắt buộc không hợp lệ. Có thể dùng `@Validated` + Jakarta Bean Validation nếu dự án đã cấu hình dependency và annotation tương ứng.
+A secret might lack `gateway.url`, contain a malformed timeout, or have an empty `retry.delays`. After binding, validate required invariants and fail startup if mandatory configuration is invalid. You can use `@Validated` + Jakarta Bean Validation if the project configures the corresponding dependencies and annotations.
 
-`@ConfigurationProperties` thuộc **Spring Boot**, không thuộc Spring Vault core. Nếu dùng Spring Framework thuần và chỉ có `VaultTemplate`, bạn có thể dùng `Environment` rồi chuyển đổi, hoặc tích hợp Binder riêng. Không giả định chỉ thêm dependency `spring-vault-core` là đủ để bind record theo kiểu Spring Boot.
+`@ConfigurationProperties` belongs to **Spring Boot**, not Spring Vault core. If you use plain Spring Framework with only `VaultTemplate`, you can read via `Environment` and convert manually, or integrate the Binder separately. Do not assume adding only the `spring-vault-core` dependency enables Spring Boot-style record binding.
 
-## 5. Điều khiển thứ tự các nguồn bằng MutablePropertySources
+## 5. Controlling source order with MutablePropertySources
 
-Khi nhiều nguồn cùng cung cấp `payments.gateway.url` (Vault, YAML, environment variables), **thứ tự ưu tiên** quyết định giá trị nào được dùng.
+When multiple sources supply `payments.gateway.url` (Vault, YAML, environment variables), **precedence order** determines which value wins.
 
-Ví dụ đăng ký bằng code trong một pha bootstrap thích hợp:
+Example programmatic registration during an appropriate bootstrap phase:
 
 ~~~java
 import org.springframework.context.support.GenericApplicationContext;
@@ -336,79 +336,79 @@ GenericApplicationContext context = new GenericApplicationContext();
 MutablePropertySources sources =
         context.getEnvironment().getPropertySources();
 
-// vaultTemplate đã được tạo và xác thực trước, không phụ thuộc
-// vào chính secret đang chờ nạp.
+// vaultTemplate is already created and authenticated beforehand, without
+// depending on the very secret waiting to be loaded.
 VaultPropertySource vaultSource = new VaultPropertySource(
         "vault-payments",
         vaultTemplate,
         "secret/payments/runtime");
 
-// Nguồn Vault được tìm kiếm đầu tiên trong ví dụ này.
+// The Vault source is searched first in this example.
 sources.addFirst(vaultSource);
 
 String url = context.getEnvironment()
         .getRequiredProperty("gateway.url");
 
-// Đây chỉ minh họa property source ordering; production cần
-// đăng ký trước context.refresh() và bean binding.
+// This only illustrates property source ordering; production requires
+// registration before context.refresh() and bean binding.
 ~~~
 
-| API `MutablePropertySources` | Ý nghĩa |
+| `MutablePropertySources` API | Meaning |
 | --- | --- |
-| `addFirst(source)` | Ưu tiên source mới cao nhất. |
-| `addLast(source)` | Ưu tiên source mới thấp hơn những source có sẵn. |
-| `addBefore(name, source)` | Chèn source trước nguồn có tên xác định. |
-| `addAfter(name, source)` | Chèn source sau nguồn có tên xác định. |
-| `replace(name, source)` | Thay source bằng source khác. |
+| `addFirst(source)` | Gives the new source highest priority. |
+| `addLast(source)` | Gives the new source lower priority than existing sources. |
+| `addBefore(name, source)` | Inserts the source before the named source. |
+| `addAfter(name, source)` | Inserts the source after the named source. |
+| `replace(name, source)` | Replaces a source with another. |
 
-Nếu có:
+Given:
 
 ~~~properties
-# Vault source (ưu tiên cao)
+# Vault source (higher priority)
 gateway.url=https://vault.example
 
-# YAML source (ưu tiên thấp)
+# YAML source (lower priority)
 gateway.url=https://yaml.example
 ~~~
 
-`Environment.getProperty("gateway.url")` nhận `https://vault.example`. Nhưng điều này **không đồng nghĩa** Spring ghép hai object JSON trước khi bind. Các key được xử lý theo từng tên property và quy tắc Binder.
+`Environment.getProperty("gateway.url")` returns `https://vault.example`. However, this **does not mean** Spring merges two JSON objects before binding. Keys are resolved individually by property name and Binder rules.
 
-### 5.1. Danh sách thường thay thế toàn bộ, không ghép từng phần
+### 5.1. Lists generally replace wholly, not element-by-element
 
-Một trường hợp dễ sai:
+A subtle trap:
 
 ~~~properties
-# application.yml biểu diễn dạng flat:
+# application.yml expressed in flat form:
 payments.retry.delays[0]=200ms
 payments.retry.delays[1]=1s
 ~~~
 
-Source có ưu tiên cao hơn chỉ cung cấp:
+A higher-priority source defines only:
 
 ~~~properties
 payments.retry.delays[0]=500ms
 ~~~
 
-Khi Binder bind `List<Duration>`, Spring Boot thường dùng **list từ source ưu tiên cao hơn**, không tự ghép thêm `[1]` của source thấp hơn. Với `Map`, có thể kết hợp key khác nhau từ nhiều nguồn, nhưng **cùng key** thì nguồn ưu tiên cao thắng. Vì vậy, khi thay đổi precedence hãy test cả **giá trị** và **hình dạng object kết quả**.
+When the Binder binds `List<Duration>`, Spring Boot normally uses **the list from the higher-priority source**, without merging `[1]` from the lower-priority source. With `Map`, distinct keys from multiple sources can combine, while **for the same key** the higher-priority source wins. Therefore, whenever changing precedence, test both **values** and **resulting object shapes**.
 
-### 5.2. Annotation order có thể khó dự đoán
+### 5.2. Annotation order can be unpredictable
 
-Khi dùng nhiều `@VaultPropertySource` ở những class `@Configuration` được component-scan, thứ tự đăng ký không phải lúc nào cũng tiện kiểm soát. Nếu cần precedence tuyệt đối, nên dùng `MutablePropertySources` có chủ đích hoặc Spring Cloud Vault ConfigData ở pha bootstrap.
+When using multiple `@VaultPropertySource` annotations across component-scanned `@Configuration` classes, registration order is not always easy to control. When strict precedence is required, prefer `MutablePropertySources` explicitly or Spring Cloud Vault ConfigData during bootstrap.
 
-Không tự động `addFirst` trong mọi ứng dụng: có hệ thống cần environment override để xử lý khẩn cấp, có hệ thống bắt buộc Vault là nguồn quyền cao nhất của credential. Cần lựa chọn quy tắc theo chính sách vận hành.
+Do not blindly call `addFirst` in every application: some systems need environment overrides for emergency handling, while others require Vault to be the authoritative source for credentials. Choose the rule to fit operational policy.
 
-## 6. Spring Vault core khác Spring Cloud Vault ConfigData
+## 6. Spring Vault core vs. Spring Cloud Vault ConfigData
 
-Spring Vault core và Spring Cloud Vault đều có thể đưa secret vào `Environment` nhưng khác cấp độ tích hợp:
+Both Spring Vault core and Spring Cloud Vault can feed secrets into `Environment`, at different levels of integration:
 
-| Giải pháp | Ưu điểm | Lưu ý |
+| Option | Advantage | Caveat |
 | --- | --- | --- |
-| `@VaultPropertySource` | Dùng trực tiếp trong Spring configuration; phù hợp ứng dụng đã có `VaultTemplate`. | Cần đúng thứ tự khởi tạo source và consumer. |
-| `new VaultPropertySource(...)` | Kiểm soát rõ path và vị trí trong `MutablePropertySources`. | Phải tự đảm bảo client Vault/TLS/auth đã sẵn sàng ở pha bootstrap. |
-| Spring Cloud Vault `spring.config.import` | Spring Boot import Vault contexts qua ConfigData từ sớm. | Cần starter và phiên bản Spring Boot/Cloud tương thích. |
-| `VaultTemplate.opsForKeyValue(...)` | Mã nghiệp vụ nhận object secret trực tiếp, metadata/version theo nhu cầu. | Không tự đưa map vào `Environment` hay binder. |
+| `@VaultPropertySource` | Used directly in Spring configuration; fits apps that already have `VaultTemplate`. | Requires proper initialization ordering of sources and consumers. |
+| `new VaultPropertySource(...)` | Explicit control over path and position in `MutablePropertySources`. | Must ensure Vault client/TLS/auth are ready at bootstrap time. |
+| Spring Cloud Vault `spring.config.import` | Spring Boot imports Vault contexts via ConfigData early. | Requires compatible Spring Boot/Cloud starters and versions. |
+| `VaultTemplate.opsForKeyValue(...)` | Business code receives secret objects, metadata, and versions directly. | Does not feed maps into `Environment` or the binder automatically. |
 
-Ví dụ Spring Cloud Vault khi đã có dependency tương ứng:
+Spring Cloud Vault example with the matching dependency present:
 
 ~~~yaml
 spring:
@@ -424,7 +424,7 @@ spring:
         backend: secret
 ~~~
 
-`vault://` dùng những context paths mặc định theo application/profile. Có thể chỉ định contextual path và prefix theo tính năng ConfigData:
+`vault://` loads default context paths by application/profile. You can specify contextual paths and prefixes via ConfigData features:
 
 ~~~yaml
 spring:
@@ -432,13 +432,13 @@ spring:
     import: "vault:///secret/payments/runtime?prefix=payments."
 ~~~
 
-Đây là **cấu hình Spring Cloud Vault**, không phải annotation của Spring Vault core. Cần kiểm tra context path thực, KV backend, phiên bản và cấu hình auth trong deployment. Đừng tự thêm `data/` vào logical path chỉ vì Vault KV v2 REST API sử dụng đoạn đó.
+This is **Spring Cloud Vault configuration**, not a Spring Vault core annotation. Verify the actual context path, KV backend, version, and auth setup in deployment. Never manually insert `data/` into the logical path just because the Vault KV v2 REST API uses that segment.
 
-Nếu đã dùng ConfigData nạp cùng path, việc thêm một `@VaultPropertySource` riêng có thể tạo nguồn trùng và precedence khó hiểu; nên chọn một chiến lược phù hợp.
+If ConfigData already loads a path, adding a separate `@VaultPropertySource` for the same path can create duplicate sources and confusing precedence; choose one coherent strategy.
 
-## 7. Các kiểu dữ liệu lồng nhau cần kiểm thử riêng
+## 7. Nested data patterns requiring dedicated testing
 
-### 7.1. List chứa object
+### 7.1. Lists of objects
 
 ~~~json
 {
@@ -451,7 +451,7 @@ Nếu đã dùng ConfigData nạp cùng path, việc thêm một `@VaultProperty
 }
 ~~~
 
-Sau flatten:
+After flattening:
 
 ~~~properties
 gateway.endpoints[0].name=primary
@@ -460,9 +460,9 @@ gateway.endpoints[1].name=backup
 gateway.endpoints[1].url=https://backup.internal
 ~~~
 
-Có thể bind sang `List<Endpoint>` nếu model Java đúng. Trường bắt buộc thiếu hoặc index không liên tục cần được validate; đừng coi list rỗng mặc nhiên là cấu hình hợp lệ.
+This can bind to `List<Endpoint>` given the right Java model. Missing required fields or non-contiguous indices should be validated; never treat an empty list as valid configuration by default.
 
-### 7.2. Map có key chứa dấu chấm
+### 7.2. Maps with keys containing dots
 
 ~~~json
 {
@@ -472,15 +472,15 @@ Có thể bind sang `List<Endpoint>` nếu model Java đúng. Trường bắt bu
 }
 ~~~
 
-Flatten thông thường tạo `limits.api.v1.requests`; Binder có thể hiểu `api.v1` là nhiều cấp thay vì một literal key trong `Map`. Nếu business key phải giữ dấu chấm, kiểm tra cú pháp map bracket của Spring Boot hoặc đổi schema sang key an toàn (`api-v1`) trước khi nạp.
+Standard flattening produces `limits.api.v1.requests`; the Binder may interpret `api.v1` as nested levels rather than a literal `Map` key. If business keys must keep dots, check Spring Boot's bracket map syntax or normalize the schema to safe keys (`api-v1`) before loading.
 
-### 7.3. Null, map rỗng và list rỗng
+### 7.3. Nulls, empty maps, and empty lists
 
-Flat properties không giữ nguyên mọi phân biệt giữa `null`, nhánh không tồn tại, map rỗng hay list rỗng. `Environment.getProperty(...) == null` không luôn đủ để biết nguyên nhân. Với nhu cầu phải bảo toàn JSON đầy đủ, nên đọc trực tiếp qua `VaultTemplate`/`VaultKeyValueOperations` và parse object theo schema riêng, thay vì ép tất cả vào application properties.
+Flat properties do not preserve every distinction among `null`, absent branches, empty maps, and empty lists. `Environment.getProperty(...) == null` is not always enough to tell why. When full JSON fidelity must be preserved, read directly via `VaultTemplate`/`VaultKeyValueOperations` and parse according to your own schema instead of forcing everything into application properties.
 
-### 7.4. Một tên key xuất hiện nhiều dạng
+### 7.4. One key appearing in multiple forms
 
-Tránh vừa có:
+Avoid having both:
 
 ~~~json
 {
@@ -489,24 +489,24 @@ Tránh vừa có:
 }
 ~~~
 
-Hai nhánh có thể flatten thành cùng `gateway.url`; giá trị cuối có thể phụ thuộc thứ tự duyệt map. Không dựa vào kết quả ngẫu nhiên: định nghĩa quy ước tên và kiểm thử fixture có va chạm.
+Both branches flatten to `gateway.url`; the final value can depend on map iteration order. Never rely on accidental behavior: define naming conventions and test colliding fixtures.
 
-## 8. Secret thay đổi: property source có cập nhật bean không?
+## 8. Secret changes: does the property source update beans?
 
-Một hiểu lầm phổ biến: cập nhật KV v2 trong Vault thì các field `@Value` hoặc `@ConfigurationProperties` của bean đang chạy sẽ lập tức đổi theo.
+A common misconception: updating KV v2 in Vault immediately updates `@Value` or `@ConfigurationProperties` fields in running beans.
 
-Thực tế có nhiều tầng:
+In reality, there are multiple layers:
 
-1. Vault KV v2 tạo **phiên bản dữ liệu mới**.
-2. `VaultPropertySource` mặc định **đọc dữ liệu khi được tạo**, không tự nhận mọi thay đổi KV theo thời gian thực.
-3. `LeaseAwareVaultPropertySource` hoặc cơ chế renewal/rotation có thể cập nhật **property source hiện tại** khi nó xử lý sự kiện, tùy backend và cấu hình.
-4. `@Value` thông thường tiêm một giá trị vào bean khi khởi tạo; không tự động tiêm lại.
-5. `@ConfigurationProperties` thường bind lúc bean khởi tạo; không tự rebind chỉ vì một property source vừa thay đổi.
-6. Nếu consumer cần cập nhật runtime, phải triển khai **refresh/rebinding hoặc callback rotation** tương ứng và kiểm tra kết nối thực sự sử dụng credential mới.
+1. Vault KV v2 creates a **new data version**.
+2. Standard `VaultPropertySource` **reads data upon creation** and does not automatically receive real-time KV changes.
+3. `LeaseAwareVaultPropertySource` or renewal/rotation mechanisms can update the **active property source** when handling events, depending on backend and configuration.
+4. Standard `@Value` injects a value when the bean initializes; it does not automatically re-inject.
+5. `@ConfigurationProperties` typically binds at bean creation; it does not rebind merely because a property source changed.
+6. If consumers need runtime updates, implement corresponding **refresh/rebinding or rotation callbacks** and verify connections actually switch to new credentials.
 
-### 8.1. Renewal/rotation của @VaultPropertySource
+### 8.1. Renewal/rotation on @VaultPropertySource
 
-`@VaultPropertySource` có thuộc tính `renewal`, mặc định `Renewal.OFF`. Với dynamic database secrets, ví dụ:
+`@VaultPropertySource` has a `renewal` attribute, defaulting to `Renewal.OFF`. For dynamic database secrets, e.g.:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -522,64 +522,64 @@ class ReportingVaultPropertySource {
 }
 ~~~
 
-Ví dụ này liên quan **dynamic secret có lease**, không có nghĩa KV v2 tĩnh luôn có `lease_id`. Khi credential được rotate, property source có thể nhận giá trị mới; JDBC pool đã mở không tự đổi username/password trên mọi connection.
+This example involves **leased dynamic secrets**, not static KV v2 (which does not always have a `lease_id`). When credentials rotate, the property source can receive new values; an already-open JDBC pool does not automatically replace usernames/passwords on existing connections.
 
-Nếu cần cập nhật pool hoặc client theo vòng đời secret, cân nhắc `SecretLeaseContainer` và listener/`ManagedSecret` (khi phiên bản hỗ trợ), kiểm tra consumer kết nối thành công với credential mới rồi mới đánh readiness=READY. Tránh block thread renewal bằng tác vụ JDBC kéo dài.
+If pools or clients must update along with secret lifecycles, consider `SecretLeaseContainer` and listeners/`ManagedSecret` (where version-supported), verify consumers connect cleanly with new credentials before reporting `readiness=READY`, and avoid blocking renewal threads with long-running JDBC work.
 
-## 9. Troubleshooting: sai schema, path, prefix và thứ tự
+## 9. Troubleshooting: schema, path, prefix, and order errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `getProperty("data.data.gateway.url")` là null | Nhầm envelope KV v2 với data business mà property source đã bóc. | Tra cứu `gateway.url` hoặc `payments.gateway.url` nếu có prefix. |
-| `payments.gateway.url` là null | Prefix thiếu dấu chấm, path sai, source chưa được thêm hoặc key không có. | Kiểm tra `propertyNamePrefix="payments."` và thời điểm bootstrap. |
-| HTTP 403 khi tạo VaultPropertySource | Token thiếu ACL, namespace/mount sai hoặc kiểm tra mount không được cho phép. | Xem Vault ACL tại `secret/data/...` và mount lookup, không cấp root để sửa tạm. |
-| HTTP 404 / secret không tồn tại | Path/mount sai hoặc key chưa được ghi. | Kiểm tra logical path, KV version và `ignoreSecretNotFound`. |
-| Bean record có field null | Binder chưa chạy, model/prefix sai hoặc field không tồn tại. | Kiểm tra `@EnableConfigurationProperties`, property key và validation. |
-| `Duration` không parse được | String không đúng duration format hoặc type dữ liệu bất thường. | Dùng `3s`, `200ms`, `1m` theo Binder. |
-| List bị mất phần tử | Source ưu tiên cao thay toàn bộ list. | Định nghĩa list đầy đủ và test precedence. |
-| API key bị log ra console | In `Map`/`Environment` hoặc record `toString()`. | Redact, không expose Actuator env values. |
-| Vault đã rotate nhưng bean giữ password cũ | Source và bean lifecycle khác nhau; không có rebind/cập nhật consumer. | Thiết kế callback/reload và chuyển pool có kiểm soát. |
-| App start dù secret bắt buộc không tồn tại | `ignoreSecretNotFound` mặc định true, không có validation. | Đặt false và kiểm tra required config khi khởi động. |
-| Cấu hình đúng nhưng precedence bất ngờ | Có nhiều Vault path/YAML/config imports cùng tên property. | Xác định `PropertySources` order, dùng prefix hoặc thứ tự chèn tường minh. |
+| `getProperty("data.data.gateway.url")` is null | Confusing KV v2 envelope with business data already unwrapped by the property source. | Look up `gateway.url`, or `payments.gateway.url` if prefixed. |
+| `payments.gateway.url` is null | Prefix missing trailing dot, wrong path, source not added, or key missing. | Check `propertyNamePrefix="payments."` and bootstrap timing. |
+| HTTP 403 creating VaultPropertySource | Token lacks ACL, wrong namespace/mount, or mount lookup denied. | Check Vault ACLs on `secret/data/...` and mount lookup; never use root as a quick fix. |
+| HTTP 404 / secret not found | Wrong path/mount or key not written. | Check logical path, KV version, and `ignoreSecretNotFound`. |
+| Bean record has null fields | Binder did not run, wrong model/prefix, or missing field. | Check `@EnableConfigurationProperties`, property keys, and validation. |
+| `Duration` fails to parse | String does not match duration syntax or unexpected data type. | Use `3s`, `200ms`, `1m` per Binder format. |
+| List loses elements | Higher-priority source replaces the entire list. | Declare the full list and test precedence. |
+| API key logged to console | Printing `Map`/`Environment` or record `toString()`. | Redact and avoid exposing Actuator env values. |
+| Vault rotated but bean retains old password | Source and bean lifecycles differ; missing rebind/consumer update. | Implement callbacks/reload and perform controlled pool replacement. |
+| App starts even though required secret is missing | `ignoreSecretNotFound` defaults to true with no validation. | Set `false` and validate required config at startup. |
+| Config valid yet unexpected precedence | Multiple Vault paths/YAML/config imports share property names. | Check `PropertySources` order; use prefixes or explicit insertion order. |
 
-### 9.1. Kiểm tra chỉ tên thuộc tính
+### 9.1. Inspecting property names only
 
-`VaultPropertySource` có `getPropertyNames()`. Khi kiểm tra, chỉ xác nhận key tồn tại, không in giá trị nhạy cảm:
+`VaultPropertySource` provides `getPropertyNames()`. When checking, verify only key existence without printing sensitive values:
 
 ~~~java
 import java.util.Arrays;
 import org.springframework.vault.core.env.VaultPropertySource;
 
-// source là VaultPropertySource đã được tạo bằng VaultTemplate.
+// source is a VaultPropertySource already created with VaultTemplate.
 String[] names = source.getPropertyNames();
 
 if (!Arrays.asList(names).contains("gateway.url")) {
-    throw new IllegalStateException("Thiếu gateway.url");
+    throw new IllegalStateException("Missing gateway.url");
 }
 ~~~
 
-Đừng in toàn bộ `source`, `Map` chứa secret hoặc exception chứa HTTP body/token để debug.
+Never print the whole `source`, secret `Map`s, or exceptions containing HTTP bodies/tokens when debugging.
 
-## 10. Kiểm thử tích hợp trên Vault
+## 10. Integration testing against Vault
 
-Dùng Vault trong môi trường test cô lập, mount KV v2 `secret/` và policy chỉ cho đọc `secret/data/payments/runtime`. Hãy kiểm tra bằng token của workload, không chỉ bằng Vault root token.
+Use an isolated test Vault environment with KV v2 mount `secret/` and a policy allowing reads only on `secret/data/payments/runtime`. Test using the workload token, not only the Vault root token.
 
-| Ca thử | Dữ liệu đầu vào | Kỳ vọng |
+| Test case | Input data | Expected outcome |
 | --- | --- | --- |
-| Nested map | `gateway.tls.enabled = true` trong map lồng nhau. | `payments.gateway.tls.enabled` tồn tại và bind boolean. |
-| List | `retry.delays = ["200ms","1s"]`. | Có `[0]`/`[1]` và bind `List<Duration>`. |
-| Scalar conversion | `"connect-timeout": "3s"`. | Bind thành `Duration.ofSeconds(3)`. |
-| Prefix sai | Dùng `"payments"` thay vì `"payments."`. | Test phát hiện key sai; sửa prefix. |
-| KV2 API path | Path logical cho annotation và path REST cho ACL khác nhau. | Source đọc được khi ACL đúng; không cần tự chèn `data/` vào annotation. |
-| Source priority | Cùng key ở Vault và application YAML. | Environment nhận giá trị từ source ưu tiên cao. |
-| List override | Nguồn cao chỉ đặt `delays[0]`. | Binder dùng quy tắc list replacement, không trộn ngầm. |
-| Missing secret | `ignoreSecretNotFound=false`, key không tồn tại. | Khởi tạo fail theo chính sách; không silently dùng credential null. |
-| Secret refresh | Sửa giá trị Vault sau khi bean được tạo. | Xác minh source và bean có đổi hay không; thiết kế refresh nếu cần. |
-| Collision | Flat key và nested key trùng tên sau flatten. | Bộ kiểm thử phát hiện dữ liệu mơ hồ, schema bị từ chối. |
+| Nested map | `gateway.tls.enabled = true` inside nested map. | `payments.gateway.tls.enabled` exists and binds as boolean. |
+| List | `retry.delays = ["200ms","1s"]`. | Has `[0]`/`[1]` and binds to `List<Duration>`. |
+| Scalar conversion | `"connect-timeout": "3s"`. | Binds to `Duration.ofSeconds(3)`. |
+| Wrong prefix | Use `"payments"` instead of `"payments."`. | Test catches wrong key; fix prefix. |
+| KV2 API path | Annotation logical path differs from ACL REST path. | Source reads cleanly when ACL is right; no manual `data/` in annotation. |
+| Source priority | Same key in Vault and application YAML. | Environment receives value from the higher-priority source. |
+| List override | Higher-priority source sets only `delays[0]`. | Binder applies list replacement rule without silent merging. |
+| Missing secret | `ignoreSecretNotFound=false`, nonexistent key. | Initialization fails per policy; never silently uses null credentials. |
+| Secret refresh | Modify Vault value after beans are created. | Verify whether source and beans change; implement refresh if needed. |
+| Collision | Flat key and nested key collide after flattening. | Test suite detects ambiguous data and rejects schema. |
 
-### 10.1. Bài tập tình huống
+### 10.1. Scenario exercises
 
-**A.** Vault KV v2 trả:
+**A.** Vault KV v2 returns:
 
 ~~~json
 {
@@ -595,61 +595,61 @@ Dùng Vault trong môi trường test cô lập, mount KV v2 `secret/` và polic
 }
 ~~~
 
-Annotation có `propertyNamePrefix="internal."`. Tên thuộc tính là gì?
+The annotation sets `propertyNamePrefix="internal."`. What are the property names?
 
-**Đáp án:** `internal.service.port` và `internal.service.tls.enabled`; không phải `internal.data.data.service.port` hay `internal.metadata.version`.
+**Answer:** `internal.service.port` and `internal.service.tls.enabled`; not `internal.data.data.service.port` or `internal.metadata.version`.
 
-**B.** Vault có `{"retry":{"delays":["100ms","500ms"]}}`. Tại sao `retry.delays.0` không tìm thấy?
+**B.** Vault contains `{"retry":{"delays":["100ms","500ms"]}}`. Why is `retry.delays.0` not found?
 
-**Đáp án:** List được flatten thành `retry.delays[0]` và `retry.delays[1]`; hãy dùng cú pháp bracket.
+**Answer:** Lists flatten to `retry.delays[0]` and `retry.delays[1]`; use bracket notation.
 
-**C.** `@VaultPropertySource("secret/payments/runtime")` không có prefix, còn bean bind `@ConfigurationProperties(prefix="payments")`. Điều gì xảy ra?
+**C.** `@VaultPropertySource("secret/payments/runtime")` has no prefix, while the bean binds `@ConfigurationProperties(prefix="payments")`. What happens?
 
-**Đáp án:** Source cung cấp `gateway.*` nhưng binder tìm `payments.gateway.*`, dẫn tới thiếu cấu hình. Thêm `propertyNamePrefix="payments."` hoặc thay schema/binding cho phù hợp.
+**Answer:** The source supplies `gateway.*` while the binder looks for `payments.gateway.*`, causing missing configuration. Add `propertyNamePrefix="payments."` or adjust schema/binding accordingly.
 
-**D.** Vault property source đã đổi password nhưng bean `PaymentProperties` vẫn giữ password ban đầu. Tại sao?
+**D.** The Vault property source updated its password, yet the `PaymentProperties` bean still holds the initial password. Why?
 
-**Đáp án:** Binding thường xảy ra khi bean khởi tạo; cập nhật property source không tự động rebind bean. Cần refresh hoặc callback rotation chuyển credential mới tới consumer.
+**Answer:** Binding usually happens when beans are initialized; updating a property source does not automatically rebind beans. You need a refresh or rotation callback to deliver new credentials to consumers.
 
-**E.** Hai nguồn đặt `payments.retry.delays`: nguồn ưu tiên cao chỉ có index 0, nguồn thấp có index 0 và 1. Có thể giả định Binder nối hai list không?
+**E.** Two sources set `payments.retry.delays`: the higher-priority source has only index 0, while the lower-priority source has indices 0 and 1. Can you assume the Binder concatenates both lists?
 
-**Đáp án:** Không. List thường bị thay thế hoàn toàn theo nguồn ưu tiên; test và khai báo list đầy đủ ở nguồn chủ đích.
+**Answer:** No. Lists are normally replaced wholesale by the higher-priority source; test and declare complete lists in the authoritative source.
 
-**F.** Một secret có cả `"service.url"` và `{"service":{"url":...}}`. Rủi ro?
+**F.** A secret contains both `"service.url"` and `{"service":{"url":...}}`. What is the risk?
 
-**Đáp án:** Hai nhánh có thể tạo cùng flat key, gây xung đột. Nên chuẩn hóa tên và tránh biểu diễn trùng.
+**Answer:** Both branches can flatten to the same flat key, causing a collision. Standardize naming and avoid duplicate representations.
 
-## 11. Bảo mật và vận hành
+## 11. Security and operations
 
-Khi đưa dữ liệu Vault vào `Environment`, bí mật sẽ xuất hiện trong bộ nhớ ứng dụng, có thể được đưa qua cơ chế property binding và nguy cơ lọt vào error report hoặc monitoring nếu cấu hình bất cẩn.
+When bringing Vault data into `Environment`, secrets reside in application memory, flow through property binding, and can leak into error reports or monitoring if misconfigured.
 
-- Chỉ cấp Vault token **quyền đọc đúng API path** cần thiết, không dùng root token hoặc policy wildcard để dễ chạy demo.
-- Giữ `VaultTemplate` kết nối qua TLS hợp lệ; không tắt kiểm chứng certificate.
-- Không commit token, password, SecretID hay JSON credential vào Git; dùng workload authentication thích hợp (AppRole, Kubernetes, GCP, AWS...).
-- Không log raw Vault response, property map, record `toString()` chứa API key, hoặc `Environment` dump.
-- Bảo vệ endpoint Actuator như `/actuator/env` và `/actuator/configprops` theo cấu hình an toàn; không expose secret values.
-- Khi rotation, theo dõi cả **trạng thái Vault** lẫn **consumer đang dùng credential nào**, không coi source refresh là thành công cuối cùng.
-- Tránh vòng phụ thuộc: muốn tạo Vault client cần một số bootstrap properties đã có **trước** khi đọc secret, không thể yêu cầu Vault cấp chính thông tin cần để kết nối tới Vault mà không có cơ chế bootstrap độc lập.
-- Nếu secret là cấu hình bắt buộc, fail startup hoặc giữ readiness=false thay vì dùng chuỗi rỗng/giá trị giả làm credential.
+- Grant Vault tokens **read permission only on the exact required API paths**; never use root tokens or wildcard policies for convenience.
+- Keep `VaultTemplate` communicating over valid TLS; never disable certificate verification.
+- Never commit tokens, passwords, SecretIDs, or credential JSON into Git; use proper workload authentication (AppRole, Kubernetes, GCP, AWS...).
+- Never log raw Vault responses, property maps, record `toString()` outputs containing API keys, or `Environment` dumps.
+- Secure Actuator endpoints such as `/actuator/env` and `/actuator/configprops` safely; never expose secret values.
+- During rotation, track both **Vault state** and **which credentials consumers currently use**; do not treat source refresh alone as end-to-end success.
+- Avoid circular dependencies: creating the Vault client requires bootstrap properties present **before** reading secrets; Vault cannot provide the exact information needed to reach Vault without an independent bootstrap mechanism.
+- If a secret is mandatory configuration, fail startup or keep `readiness=false` rather than substituting empty strings or dummy values as credentials.
 
-## 12. Tóm tắt và tài liệu gốc
+## 12. Summary and official references
 
-- `VaultPropertySource` nạp dữ liệu secret vào Spring `Environment`; với KV v2, dùng **logical path** không tự chèn `data/`.
-- `JsonMapFlattener` chuyển nested map thành **dot notation** (`gateway.tls.enabled`), list thành **bracket notation** (`retry.delays[0]`).
-- `propertyNamePrefix` thêm prefix **nguyên văn**; để tạo phân cấp hãy dùng `"payments."` thay vì `"payments"`.
-- `@ConfigurationProperties` của **Spring Boot** bind các key phẳng sang Java records/object và đổi kiểu, gồm `Duration`, `URI`, `boolean` và list.
-- **Precedence** quyết định giá trị của property key trùng; list từ nhiều nguồn thường **không** merge theo chỉ số.
-- **Binding và refresh khác nhau**: secret đổi trong Vault không làm Java bean đã bind tự đổi nếu thiếu chiến lược reload/rotation.
-- Hãy test schema, path, type, prefix, precedence và consumer rotation bằng workload token có quyền tối thiểu.
+- `VaultPropertySource` loads secret data into Spring `Environment`; for KV v2, use the **logical path** without manually inserting `data/`.
+- `JsonMapFlattener` converts nested maps into **dot notation** (`gateway.tls.enabled`) and lists into **bracket notation** (`retry.delays[0]`).
+- `propertyNamePrefix` prepends strings **verbatim**; to create dot hierarchies use `"payments."` rather than `"payments"`.
+- **Spring Boot** `@ConfigurationProperties` binds flat keys to Java records/objects and converts types including `Duration`, `URI`, `boolean`, and lists.
+- **Precedence** determines the value of colliding property keys; lists across sources typically do **not** merge by index.
+- **Binding and refreshing are distinct**: changing a secret in Vault does not update already-bound Java beans without a reload/rotation strategy.
+- Test schema, paths, types, prefixes, precedence, and consumer rotation using a least-privilege workload token.
 
-Tài liệu chính thức:
+Official documentation:
 
-1. [Spring Vault – Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): `VaultPropertySource`, `@VaultPropertySource`, logical KV paths và precedence.
-2. [Spring Vault – VaultPropertySource API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/VaultPropertySource.html): constructor, `flattenMap`, `getPropertyNames()`.
-3. [Spring Vault – JsonMapFlattener API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/JsonMapFlattener.html): nested maps/lists và cú pháp flatten.
+1. [Spring Vault – Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): `VaultPropertySource`, `@VaultPropertySource`, logical KV paths, and precedence.
+2. [Spring Vault – VaultPropertySource API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/VaultPropertySource.html): constructors, `flattenMap`, `getPropertyNames()`.
+3. [Spring Vault – JsonMapFlattener API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/JsonMapFlattener.html): nested maps/lists and flattening syntax.
 4. [Spring Vault – @VaultPropertySource API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/annotation/VaultPropertySource.html): prefix, renewal, ignoreSecretNotFound.
 5. [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): Binder, relaxed binding, list/map precedence.
-6. [Spring Cloud Vault – ConfigData](https://docs.spring.io/spring-cloud-vault/reference/config-data.html): ConfigData import và contextual locations.
-7. [HashiCorp Vault – KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioned KV và metadata.
+6. [Spring Cloud Vault – ConfigData](https://docs.spring.io/spring-cloud-vault/reference/config-data.html): ConfigData imports and contextual locations.
+7. [HashiCorp Vault – KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioned KV and metadata.
 
-Hiểu đúng **các lớp dữ liệu của Vault**, **quy tắc flatten**, **Spring property naming** và **vòng đời bean** giúp ứng dụng ánh xạ cấu hình lồng nhau chính xác, giảm lỗi runtime và quản lý secret an toàn.
+Understanding **Vault data layers**, **flattening rules**, **Spring property naming**, and **bean lifecycles** helps applications map nested configuration accurately, reduce runtime errors, and manage secrets securely.

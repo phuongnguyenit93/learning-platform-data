@@ -1,176 +1,176 @@
-# Dùng shadow traffic để bổ sung bằng chứng trước giai đoạn phục vụ thật
+# Using Shadow Traffic to Gather Additional Evidence Before Live Serving
 
-Trước khi chuyển traffic production sang một phiên bản mới, nhóm triển khai có thể gửi bản sao của một phần request đang chạy tới candidate để quan sát cách phiên bản đó xử lý. Cách làm này thường được gọi là **shadow traffic**, **traffic mirroring** hoặc **request mirroring**. Người dùng vẫn nhận response từ phiên bản Stable; response của candidate không được trả về caller và không quyết định kết quả giao dịch. Nhờ vậy, nhóm có thể kiểm tra khả năng parse request thật, tương thích API, lỗi runtime, latency và mức tiêu thụ tài nguyên trước khi cho candidate phục vụ người dùng.
+Before shifting production traffic to a new version, a deployment team can send copies of a portion of live requests to the candidate to observe how it handles them. This practice is commonly called **shadow traffic**, **traffic mirroring**, or **request mirroring**. Users still receive responses from the Stable version; the candidate's responses are never returned to the caller and do not determine transaction outcomes. This lets the team verify real request parsing, API compatibility, runtime errors, latency, and resource consumption before allowing the candidate to serve users.
 
-Shadow traffic bổ sung bằng chứng cho các chiến lược Recreate, Rolling Update, Blue-Green và Canary. Nó đặc biệt hữu ích khi test tổng hợp chưa đại diện đủ cho request production hoặc khi muốn kiểm tra candidate trên dữ liệu đầu vào thật. Tuy nhiên, shadow traffic không tự chứng minh candidate an toàn để ghi dữ liệu hoặc thực hiện side effect: request bị nhân đôi có thể tạo hai đơn hàng, gửi hai email, charge hai lần hoặc làm tăng tải lên database dùng chung nếu candidate không được cô lập đúng cách.
+Shadow traffic provides supplemental evidence for Recreate, Rolling Update, Blue-Green, and Canary strategies. It is especially useful when synthetic tests do not sufficiently represent production requests or when validating the candidate against real input data. However, shadow traffic does not by itself prove the candidate is safe to write data or execute side effects: duplicated requests can create duplicate orders, send duplicate emails, double-charge payments, or increase load on shared databases if the candidate is not properly isolated.
 
-Bài học này hướng dẫn thiết kế luồng mirroring, chọn tỷ lệ traffic, cô lập side effect, bảo vệ dữ liệu, so sánh kết quả Stable/Candidate, quan sát tài nguyên và dùng evidence để quyết định bước tiếp theo. Shadow là một giai đoạn kiểm chứng trước khi phục vụ thật; nó không thay thế Canary có phản hồi thật, kiểm thử migration hay diễn tập rollback.
+This lesson guides designing mirroring flows, choosing traffic percentages, isolating side effects, protecting data, comparing Stable/Candidate results, observing resources, and using evidence to decide next steps. Shadow is a verification phase prior to live serving; it does not replace a live-response Canary, migration testing, or rollback rehearsals.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích shadow traffic và phân biệt nó với Canary, A/B testing, replay và dark launch.
-2. Thiết kế traffic mirroring sao cho response của candidate không ảnh hưởng caller.
-3. Ngăn candidate tạo side effect trùng và bảo vệ database, queue, payment, email hoặc webhook.
-4. Chọn tỷ lệ mirror, sampling, concurrency và observation window theo capacity.
-5. So sánh response/behavior của Stable và Candidate bằng semantic diff.
-6. Bảo vệ PII, credential, tenant boundary và dữ liệu nhạy cảm trong request được mirror.
-7. Kiểm tra request đồng bộ và event/message bất đồng bộ theo semantics phù hợp.
-8. Dùng metrics, traces, logs và business invariant để tạo evidence bundle.
-9. Đưa shadow evidence vào quality gate trước Canary, Blue-Green hoặc Rolling Update.
-10. Nhận biết giới hạn của shadow và xác định các kiểm thử vẫn cần thực hiện trên traffic phục vụ thật.
+1. Explain shadow traffic and distinguish it from Canary, A/B testing, replay, and dark launch.
+2. Design traffic mirroring so candidate responses do not affect callers.
+3. Prevent the candidate from producing duplicate side effects and protect databases, queues, payments, emails, or webhooks.
+4. Select mirror ratios, sampling, concurrency, and observation windows according to capacity.
+5. Compare Stable and Candidate responses/behavior using semantic diffs.
+6. Protect PII, credentials, tenant boundaries, and sensitive data in mirrored requests.
+7. Validate synchronous requests and asynchronous events/messages with appropriate semantics.
+8. Use metrics, traces, logs, and business invariants to build an evidence bundle.
+9. Feed shadow evidence into quality gates prior to Canary, Blue-Green, or Rolling Update.
+10. Recognize the limitations of shadow traffic and identify checks that still must be run against live-serving traffic.
 
-## 1. Shadow traffic là gì?
+## 1. What is shadow traffic?
 
-### 1.1. Nguyên lý hoạt động
+### 1.1. Operating principle
 
-Trong traffic mirroring, proxy/gateway hoặc tầng ứng dụng tạo một bản sao request và gửi tới candidate. Request gốc tiếp tục tới Stable và response từ Stable được trả về client. Candidate xử lý bản sao trong luồng riêng; response của candidate chỉ dùng để quan sát, so sánh hoặc ghi nhận metrics.
+In traffic mirroring, a proxy/gateway or application layer creates a copy of a request and sends it to the candidate. The original request proceeds to Stable, and the response from Stable is returned to the client. The candidate processes the copy in a separate path; candidate responses are used solely for observation, comparison, or recording metrics.
 
 ```mermaid
 flowchart LR
     C[Client] --> P[Gateway / Proxy]
-    P -->|Request gốc| S[Stable v1]
-    S -->|Response chính thức| P
+    P -->|Original request| S[Stable v1]
+    S -->|Official response| P
     P -->|Mirror copy| M[Shadow Candidate v2]
     M --> D[Shadow telemetry / diff]
-    P -->|Chỉ response Stable| C
+    P -->|Stable response only| C
 ```
 
-Điểm quan trọng: response candidate không được trộn vào response chính thức. Nếu candidate timeout hoặc crash, request gốc vẫn được xử lý theo đường Stable, miễn là mirror path được thiết kế non-blocking và không làm proxy chờ candidate.
+Key point: candidate responses must not be mixed into the official response. If the candidate times out or crashes, the original request still completes along the Stable path, provided the mirror path is designed to be non-blocking and does not make the proxy wait on the candidate.
 
-### 1.2. Shadow traffic cung cấp bằng chứng gì?
+### 1.2. What evidence does shadow traffic provide?
 
-- Candidate có parse được request production không?
-- Contract/API field, header, enum và payload có tương thích không?
-- Candidate có exception, timeout hoặc dependency error không?
-- Kết quả tính toán có khác Stable ngoài mức cho phép không?
-- Latency và CPU/memory của candidate ra sao dưới traffic đại diện?
-- Candidate có xử lý được request từ client version cũ hoặc tenant đặc biệt không?
-- Có lỗi chỉ xuất hiện với payload hiếm hoặc traffic pattern thật không?
+- Can the candidate parse production requests?
+- Are contract/API fields, headers, enums, and payloads compatible?
+- Does the candidate throw exceptions, time out, or encounter dependency errors?
+- Do calculation results differ from Stable beyond acceptable tolerances?
+- How do candidate latency and CPU/memory behave under representative traffic?
+- Can the candidate handle requests from older client versions or special tenants?
+- Are there bugs triggered only by rare payloads or real traffic patterns?
 
-Shadow giúp giảm bất định trước khi candidate phục vụ thật, nhưng kết quả tốt chỉ áp dụng cho phạm vi request đã mirror, dữ liệu được tái tạo và dependency đã kết nối trong test.
+Shadow reduces uncertainty before the candidate serves live traffic, yet positive results apply only to the scope of mirrored requests, reproduced data, and connected dependencies in the test.
 
-### 1.3. Response candidate không phải response của người dùng
+### 1.3. Candidate responses are not user responses
 
-Với shadow mode chuẩn:
+In standard shadow mode:
 
-- Client chỉ nhận response từ Stable.
-- Candidate không được quyết định status code/body cho client.
-- Candidate failure không được làm hỏng request gốc.
-- Candidate response được thu thập nội bộ để diff/metrics.
-- Candidate side effect bị tắt, giả lập hoặc chuyển sang môi trường cô lập.
+- Clients only receive responses from Stable.
+- Candidate must not determine status codes/bodies sent to clients.
+- Candidate failures must not break original requests.
+- Candidate responses are collected internally for diff/metrics.
+- Candidate side effects are disabled, mocked, or redirected to an isolated environment.
 
-Nếu hệ thống vô tình route response candidate tới client, đó không còn là shadow-only path; cần xem lại routing policy và kiểm thử trước khi dùng production traffic.
+If the system accidentally routes candidate responses to clients, it is no longer a shadow-only path; review the routing policy and test before using production traffic.
 
-## 2. Phân biệt Shadow, Canary, A/B testing và Replay
+## 2. Distinguishing Shadow, Canary, A/B testing, and Replay
 
-| Cách làm | Candidate nhận input gì? | Response/behavior nào ảnh hưởng người dùng? | Mục tiêu chính |
+| Approach | What input does Candidate receive? | Which response/behavior affects users? | Primary goal |
 | --- | --- | --- | --- |
-| **Shadow traffic** | Bản sao request/event thật | Stable vẫn trả response chính; candidate không tạo side effect production | Kiểm chứng behavior và compatibility trước phục vụ thật |
-| **Canary** | Một phần request thật được route tới candidate | Candidate trả response thật cho cohort được chọn | Đo chất lượng trên người dùng/traffic thật với exposure giới hạn |
-| **A/B testing** | Các biến thể được phân cohort | Mỗi cohort nhận trải nghiệm của một variant | So sánh outcome sản phẩm/UX theo experiment design |
-| **Replay** | Request/event đã lưu từ trước được phát lại | Thường không trực tiếp ảnh hưởng caller; phụ thuộc replay environment | Tái hiện lỗi, regression hoặc kiểm thử offline |
-| **Synthetic testing** | Input do test tạo | Không phải response của người dùng thật | Kiểm tra luồng đã biết và health cơ bản |
-| **Dark launch** | Feature/code mới được triển khai nhưng chưa mở cho người dùng | Feature mới không được hiển thị hoặc kích hoạt công khai | Kiểm tra khả năng deploy và chuẩn bị tính năng |
+| **Shadow traffic** | Copies of real requests/events | Stable still returns official responses; candidate creates no production side effects | Verify behavior and compatibility before live serving |
+| **Canary** | A portion of real requests routed to candidate | Candidate returns real responses to a selected cohort | Measure quality on real users/traffic with bounded exposure |
+| **A/B testing** | Variants assigned by cohort | Each cohort experiences a variant | Compare product/UX outcomes via experiment design |
+| **Replay** | Previously recorded requests/events replayed | Usually does not directly affect callers; depends on replay environment | Reproduce bugs, regressions, or run offline testing |
+| **Synthetic testing** | Test-generated inputs | Not real user responses | Verify known flows and basic health |
+| **Dark launch** | New feature/code deployed but hidden from users | New feature is not displayed or publicly activated | Verify deployability and stage feature readiness |
 
-Shadow và Canary khác nhau ở quyền ảnh hưởng response và side effect. Canary candidate thực sự phục vụ một phần traffic; shadow candidate quan sát bản sao trong khi Stable vẫn là đường trả response. A/B testing trả các variant khác nhau cho cohort để đo outcome; shadow không đo trực tiếp hành vi người dùng với variant mới.
+Shadow and Canary differ in their authority to affect responses and side effects. A Canary candidate actually serves a slice of traffic; a shadow candidate observes copies while Stable remains the response path. A/B testing serves different variants to cohorts to measure outcomes; shadow does not directly measure user behavior with a new variant.
 
-## 3. Vị trí của shadow trong quy trình triển khai
+## 3. Where shadow fits in the deployment workflow
 
-### 3.1. Chuỗi kiểm chứng đề xuất
+### 3.1. Recommended verification chain
 
-Một luồng có thể dùng:
+A workflow can use:
 
-1. Unit/integration/contract test trên artifact đã pin.
-2. Deploy candidate ở chế độ không nhận user traffic.
-3. Chạy startup/readiness và synthetic smoke test.
-4. Bật shadow traffic với tỷ lệ nhỏ, giới hạn concurrency và thời gian.
-5. So sánh Candidate với Stable, kiểm tra side effect và dependency load.
-6. Mở rộng tỷ lệ mirror nếu capacity và evidence cho phép.
-7. Đánh giá quality gate và ghi quyết định.
-8. Chuyển sang Canary/Blue-Green/Rolling/Recreate theo policy.
-9. Quan sát response thật và giữ rollback path.
+1. Unit/integration/contract tests on the pinned artifact.
+2. Deploy candidate in a mode receiving no user traffic.
+3. Run startup/readiness checks and synthetic smoke tests.
+4. Enable shadow traffic at a low ratio with bounded concurrency and duration.
+5. Compare Candidate vs. Stable, checking side effects and dependency load.
+6. Increase mirror ratio if capacity and evidence permit.
+7. Evaluate quality gates and record the decision.
+8. Proceed to Canary/Blue-Green/Rolling/Recreate per policy.
+9. Observe live responses and maintain rollback readiness.
 
 ```mermaid
 flowchart TD
-    A[Build artifact + contract tests] --> B[Deploy Candidate, chưa phục vụ user]
+    A[Build artifact + contract tests] --> B[Deploy Candidate, not yet serving users]
     B --> C[Startup/readiness + synthetic smoke]
-    C --> D[Shadow traffic nhỏ]
+    C --> D[Small shadow traffic]
     D --> E[Response diff + health + capacity + side-effect checks]
-    E --> F{Đủ sample và đạt gate?}
-    F -->|Chưa đủ| G[Hold / thêm sample / sửa telemetry]
+    E --> F{Sufficient samples and gates pass?}
+    F -->|Insufficient| G[Hold / collect more samples / fix telemetry]
     G --> D
-    F -->|Fail| H[Pause mirror, điều tra hoặc loại candidate]
+    F -->|Fail| H[Pause mirror, investigate or reject candidate]
     F -->|Pass| I[Canary / Blue-Green / Rolling / Recreate]
-    I --> J[Quan sát traffic thật + rollback readiness]
+    I --> J[Observe live traffic + rollback readiness]
 ```
 
-### 3.2. Shadow không phải một deployment strategy độc lập
+### 3.2. Shadow is not a standalone deployment strategy
 
-Shadow là kỹ thuật tạo bằng chứng và kiểm chứng candidate. Nó có thể đi trước nhiều chiến lược:
+Shadow is an evidence-gathering and candidate-verification technique. It can precede multiple strategies:
 
-- Trước Canary: kiểm tra candidate với bản sao traffic trước khi cho một cohort nhận response mới.
-- Trước Blue-Green: kiểm tra Green bằng traffic mirror trước cutover.
-- Trước Rolling Update: kiểm tra bản mới trên một số instance candidate trước khi thay từng batch.
-- Trước Recreate: xác minh artifact và behavior trên môi trường tương tự trước maintenance window.
+- Before Canary: test candidate on traffic copies before letting a cohort receive new responses.
+- Before Blue-Green: test Green via mirrored traffic prior to cutover.
+- Before Rolling Update: test the new version on candidate instances before replacing batches.
+- Before Recreate: verify artifacts and behavior in a similar environment prior to the maintenance window.
 
-Shadow không thay thế việc tính capacity khi Stable bị rút khỏi pool, cũng không chứng minh downtime của Recreate hay cutover của Blue-Green đã đạt mục tiêu.
+Shadow does not replace calculating capacity when Stable is removed from the pool, nor does it prove Recreate downtime or Blue-Green cutover meets targets.
 
-### 3.3. Khi nào nên dùng?
+### 3.3. When should it be used?
 
-Shadow đặc biệt hữu ích khi:
+Shadow is particularly useful when:
 
-- Request production đa dạng và khó tổng hợp đầy đủ bằng test fixture.
-- Candidate thay đổi parser, serializer, query, business calculation hoặc runtime.
-- Muốn kiểm tra compatibility với client/API version cũ.
-- Cần đo latency/resource dưới traffic có hình dạng thực tế.
-- Muốn phát hiện khác biệt kết quả trước khi candidate trả response thật.
-- Có thể cô lập side effect và bảo vệ dữ liệu.
+- Production requests are diverse and hard to cover fully with test fixtures.
+- The candidate modifies parsers, serializers, queries, business calculations, or runtimes.
+- You want to verify compatibility with older client/API versions.
+- You need to measure latency/resources under realistic traffic shapes.
+- You want to detect output differences before the candidate returns real responses.
+- Side effects can be isolated and data protected.
 
-Không nên mirror mọi request nếu candidate chưa có cơ chế ngăn side effect, nếu dữ liệu không được phép sao chép, hoặc nếu candidate sẽ làm quá tải dependency production.
+Do not mirror requests if the candidate lacks side-effect prevention, if data may not be copied, or if the candidate would overload production dependencies.
 
-## 4. Thiết kế kiến trúc traffic mirroring
+## 4. Designing traffic mirroring architecture
 
-### 4.1. Mirror tại gateway/proxy
+### 4.1. Mirroring at the gateway/proxy
 
-Gateway hoặc service mesh nhận request, gửi request chính tới Stable và tạo bản sao gửi tới Candidate. Đây là cách phù hợp khi muốn mirror một tỷ lệ request mà không thay đổi nhiều code producer.
+The gateway or service mesh receives requests, forwards the primary request to Stable, and sends a copy to the Candidate. This fits when mirroring a percentage of requests without changing much producer code.
 
-Ưu điểm:
+Advantages:
 
-- Có thể chọn route, header, cohort hoặc tỷ lệ mirror ở một điểm tập trung.
-- Không cần sửa từng client.
-- Có thể giữ response candidate ngoài đường trả về client.
-- Dễ đo traffic share theo route/cluster nếu proxy hỗ trợ.
+- Can select routes, headers, cohorts, or mirror ratios from a central point.
+- No need to modify individual clients.
+- Keeps candidate responses off the client return path.
+- Easy to measure traffic share per route/cluster if the proxy supports it.
 
-Giới hạn:
+Limitations:
 
-- Proxy có thể không sao chép chính xác body stream, connection context hoặc timing.
-- Request mirror có thể bị drop khi proxy quá tải hoặc candidate chậm.
-- Một số protocol/upgrade/stream không được hỗ trợ giống HTTP request thông thường.
-- Header/identity có thể bị biến đổi hoặc loại bỏ.
-- Cần xác minh mirror path không block request gốc.
+- Proxies may not accurately duplicate streaming bodies, connection context, or timing.
+- Mirrored requests may be dropped when the proxy is overloaded or the candidate is slow.
+- Certain protocols/upgrades/streams are not supported like standard HTTP requests.
+- Headers/identities may be altered or stripped.
+- Must verify the mirror path does not block the original request.
 
-### 4.2. Mirror tại tầng ứng dụng
+### 4.2. Mirroring at the application layer
 
-Service có thể gửi bản sao input tới candidate qua client nội bộ, message bus hoặc một shadow adapter. Cách này cho phép chọn field và chuẩn hóa payload trước khi mirror.
+A service can send input copies to the candidate via an internal client, message bus, or shadow adapter. This allows selecting fields and normalizing payloads before mirroring.
 
-Ưu điểm:
+Advantages:
 
-- Có thể loại bỏ dữ liệu nhạy cảm hoặc chuyển sang test token.
-- Có thể mirror domain command/event sau khi xác thực.
-- Có thể kiểm soát timeout, retry, sampling và metadata chi tiết.
+- Can strip sensitive data or substitute test tokens.
+- Can mirror domain commands/events post-authentication.
+- Provides fine-grained control over timeouts, retries, sampling, and metadata.
 
-Giới hạn:
+Limitations:
 
-- Tăng coupling giữa producer và shadow infrastructure.
-- Code mirror có nguy cơ làm tăng latency nếu thực hiện đồng bộ.
-- Nếu lỗi xử lý mirror làm fail request gốc, shadow path không còn độc lập.
-- Cần quản lý phiên bản adapter và schema.
+- Increases coupling between producer and shadow infrastructure.
+- Mirroring code risks adding latency if executed synchronously.
+- If a mirror error fails the original request, the shadow path is no longer independent.
+- Requires managing adapter and schema versions.
 
-### 4.3. Mirror bất đồng bộ qua queue/topic
+### 4.3. Asynchronous mirroring via queue/topic
 
-Đối với event-driven service, producer có thể phát bản sao event vào shadow topic/queue riêng. Candidate consumer xử lý bản sao để kiểm tra schema, logic và latency.
+For event-driven services, producers can emit copies of events to a dedicated shadow topic/queue. The candidate consumer processes the copies to validate schemas, logic, and latency.
 
 ```mermaid
 flowchart LR
@@ -182,55 +182,55 @@ flowchart LR
     C2 -.-> S[(Isolated shadow state)]
 ```
 
-Không nên để shadow consumer cùng đọc queue production theo cách cạnh tranh message với consumer chính nếu mục tiêu là sao chép. Với queue work-sharing, một message thường được giao cho một consumer trong nhóm; thêm consumer mới có thể lấy mất task của Stable thay vì tạo bản sao. Cần dùng fan-out subscription, event bus rule, producer-side copy hoặc cơ chế mirror chuyên dụng.
+Do not have a shadow consumer read the same production work-sharing queue in competition with the primary consumer when the goal is copying. In work-sharing queues, each message goes to one consumer in the group; adding a new consumer steals tasks from Stable instead of creating a copy. Use fan-out subscriptions, event bus rules, producer-side copying, or dedicated mirroring mechanisms.
 
-### 4.4. Bảo đảm shadow path không block đường chính
+### 4.4. Ensuring the shadow path never blocks the primary path
 
-Shadow path cần có:
+The shadow path requires:
 
-- Timeout ngắn và độc lập.
-- Queue/buffer bounded nếu mirror bất đồng bộ.
-- Drop policy rõ khi candidate hoặc shadow broker quá tải.
-- Không retry vô hạn.
-- Không propagate lỗi candidate về response Stable.
-- Circuit breaker hoặc kill switch để tắt mirror nhanh.
-- Metrics về số request được mirror, bỏ qua, lỗi gửi và lỗi xử lý.
+- Short, independent timeouts.
+- Bounded queues/buffers if mirroring asynchronously.
+- Explicit drop policies when the candidate or shadow broker is overloaded.
+- No unbounded retries.
+- No propagation of candidate errors into Stable responses.
+- A circuit breaker or kill switch to shut off mirroring quickly.
+- Metrics for mirrored, dropped, send-failed, and processing-failed requests.
 
-Nếu mirror copy không thể gửi, request gốc vẫn phải hoàn tất theo contract. Tuy nhiên, cần ghi nhận tỷ lệ mirror bị mất; sample không đầy đủ thì quality gate phải Hold/Unknown thay vì coi candidate pass.
+If a mirror copy cannot be sent, the original request must still finish per contract. However, record the mirror loss rate; incomplete samples require quality gates to Hold/Unknown rather than marking the candidate as passing.
 
-## 5. An toàn side effect: nguyên tắc quan trọng nhất
+## 5. Side-effect safety: the most critical rule
 
-### 5.1. Vì sao nhân đôi request có thể gây hại?
+### 5.1. Why duplicating requests can cause harm
 
-Một request production có thể:
+A production request may:
 
-- Tạo đơn hàng hoặc invoice.
-- Charge/capture/refund payment.
-- Giảm tồn kho hoặc giữ reservation.
-- Gửi email, SMS, push notification.
-- Gọi webhook/partner API.
-- Ghi audit event hoặc publish message.
-- Tạo file, object hoặc job.
+- Create an order or invoice.
+- Charge/capture/refund a payment.
+- Decrement inventory or hold a reservation.
+- Send emails, SMS, or push notifications.
+- Call webhooks/partner APIs.
+- Write audit events or publish messages.
+- Create files, objects, or jobs.
 
-Nếu Stable và Candidate cùng chạy logic side effect trên cùng hệ thống production, một request được mirror có thể thực hiện hành động hai lần. Việc bỏ response candidate không tự ngăn side effect.
+If both Stable and Candidate execute side-effect logic against the same production systems, a mirrored request executes the action twice. Discarding the candidate's response does not prevent side effects.
 
-### 5.2. Các lớp bảo vệ
+### 5.2. Layers of protection
 
-Ưu tiên kết hợp nhiều lớp:
+Prefer defense-in-depth across multiple layers:
 
-1. **Read-only mode:** candidate không có quyền ghi database hoặc gọi API ghi.
-2. **Side-effect adapter:** thay email/payment/webhook/queue publisher bằng stub hoặc sink chỉ ghi nhận ý định.
-3. **Isolated data store:** dùng database/schema/bucket/queue riêng cho candidate.
-4. **Sandbox credentials:** dùng credential sandbox cho payment và partner API.
-5. **Network policy:** chặn candidate gọi endpoint production có side effect.
-6. **Feature guard:** kiểm tra shadow mode ở server side, không chỉ dựa vào header từ client.
-7. **Audit:** ghi mọi attempt side effect bị chặn để phát hiện code path ngoài dự kiến.
+1. **Read-only mode:** candidate lacks permissions to write databases or call write APIs.
+2. **Side-effect adapters:** replace email/payment/webhook/queue publishers with stubs or sinks that only log intent.
+3. **Isolated data stores:** use dedicated databases/schemas/buckets/queues for the candidate.
+4. **Sandbox credentials:** use sandbox credentials for payment and partner APIs.
+5. **Network policies:** block the candidate from calling production endpoints with side effects.
+6. **Feature guards:** enforce shadow mode server-side, never trusting client headers alone.
+7. **Auditing:** log every blocked side-effect attempt to catch unexpected code paths.
 
-Không dựa duy nhất vào một biến môi trường `SHADOW=true` nếu candidate vẫn có credential production và không có guardrail ở tầng network/permission.
+Do not rely solely on a `SHADOW=true` environment variable if the candidate still holds production credentials and lacks network/permission guardrails.
 
-### 5.3. Shadow mode ở application layer
+### 5.3. Shadow mode at the application layer
 
-Một interface có thể tách business logic khỏi side effect:
+An interface can decouple business logic from side effects:
 
 ```python
 class PaymentGateway:
@@ -240,7 +240,7 @@ class PaymentGateway:
 
 class ShadowPaymentGateway(PaymentGateway):
     def capture(self, payment):
-        # Chỉ ghi nhận ý định; tuyệt đối không gọi provider thật.
+        # Record intent only; never call the real provider.
         return {
             "mode": "shadow",
             "wouldCapture": True,
@@ -249,173 +249,173 @@ class ShadowPaymentGateway(PaymentGateway):
         }
 ```
 
-Đây là ví dụ minh họa. Cần bảo đảm mọi đường side effect đều đi qua adapter được kiểm soát. Code có thể gọi trực tiếp SDK hoặc database ở một nhánh khác; vì vậy phải kiểm tra quyền IAM/network và audit log, không chỉ review một interface.
+This is an illustrative example. Ensure every side-effect path goes through a controlled adapter. Code might call an SDK or database directly on another branch; therefore, verify IAM/network permissions and audit logs, not just a single interface review.
 
-### 5.4. Database và cache
+### 5.4. Database and cache
 
-Candidate có thể cần đọc production data để tính kết quả giống Stable. Rủi ro:
+The candidate may need to read production data to compute results matching Stable. Risks:
 
-- Query mới làm tăng CPU/IO/lock trên database dùng chung.
-- Candidate tạo connection pool riêng làm cạn connection limit.
-- Cache miss gây tải dồn lên database.
-- Candidate ghi cache key trùng làm thay đổi response của Stable.
-- Candidate chạy migration hoặc background cleanup ngoài ý muốn.
+- New queries increase CPU/IO/locks on shared databases.
+- Candidate creates a separate connection pool that exhausts connection limits.
+- Cache misses push load surges onto the database.
+- Candidate writes overlapping cache keys, altering Stable responses.
+- Candidate unintentionally runs migrations or background cleanup jobs.
 
-Biện pháp:
+Mitigations:
 
-- Dùng database read replica hoặc snapshot/sanitized copy khi phù hợp.
-- Nếu đọc production, cấp read-only identity và query budget.
-- Giới hạn concurrency, query timeout và connection pool.
-- Dùng cache namespace riêng, không ghi đè key của Stable.
-- Tắt migration, cleanup, scheduler và consumer ghi dữ liệu.
-- Theo dõi DB saturation, query latency, lock wait và cache hit ratio.
+- Use a database read replica or snapshot/sanitized copy when appropriate.
+- If reading production, grant a read-only identity and query budget.
+- Cap concurrency, query timeouts, and connection pools.
+- Use a separate cache namespace; never overwrite Stable keys.
+- Disable migrations, cleanup, schedulers, and write consumers.
+- Monitor DB saturation, query latency, lock waits, and cache hit ratios.
 
-Read replica có replication lag; kết quả diff có thể khác Stable vì snapshot không đồng thời. Ghi rõ data freshness khi diễn giải mismatch.
+Read replicas have replication lag; diff results may diverge from Stable due to non-simultaneous snapshots. Note data freshness when interpreting mismatches.
 
-### 5.5. Queue, email và webhook
+### 5.5. Queues, emails, and webhooks
 
-Candidate không được publish message production hoặc gửi notification thật. Dùng shadow topic, fake provider hoặc sink. Nếu cần kiểm tra payload gửi đi, lưu payload đã được làm sạch và không chứa token/PII không cần thiết.
+The candidate must not publish production messages or send real notifications. Use shadow topics, fake providers, or sinks. If outbound payloads must be inspected, store sanitized payloads without unnecessary tokens/PII.
 
-### 5.6. Payment và nghiệp vụ không thể lặp
+### 5.6. Payments and non-repeatable operations
 
-Không dùng production mirror để thực hiện charge/refund thật. Dùng sandbox provider, deterministic simulation hoặc read-only reconciliation. Đối với các thao tác không thể lặp, chỉ so sánh quyết định/tính toán trước side effect, không thực hiện side effect trong candidate.
+Never use production mirrors to execute real charges/refunds. Use sandbox providers, deterministic simulations, or read-only reconciliation. For non-repeatable operations, compare only the decision/calculation prior to the side effect—never execute the side effect in the candidate.
 
-## 6. Bảo vệ dữ liệu và quyền riêng tư
+## 6. Data protection and privacy
 
-### 6.1. Request mirror có thể chứa dữ liệu nhạy cảm
+### 6.1. Mirrored requests may contain sensitive data
 
-Request production có thể chứa:
+Production requests can contain:
 
-- PII như tên, email, số điện thoại, địa chỉ.
-- Access token, cookie, API key hoặc session identifier.
-- Dữ liệu thanh toán hoặc thông tin định danh.
-- Payload nội bộ, dữ liệu tenant và thông tin nghiệp vụ bí mật.
+- PII such as names, emails, phone numbers, and addresses.
+- Access tokens, cookies, API keys, or session identifiers.
+- Payment data or identity documents.
+- Internal payloads, tenant data, and confidential business details.
 
-Việc mirror tạo thêm bản sao dữ liệu ở candidate, proxy buffer, log, trace và storage. Cần xác định mục đích, quyền truy cập, retention và vị trí lưu trữ trước khi bật.
+Mirroring creates additional copies of data in the candidate, proxy buffers, logs, traces, and storage. Define purpose, access rights, retention, and storage locations before enabling.
 
 ### 6.2. Data minimization
 
-- Chỉ mirror route cần kiểm tra.
-- Loại bỏ header không cần thiết như `Authorization`, `Cookie` hoặc token.
-- Mask/redact field nhạy cảm trước khi lưu hoặc phát sang môi trường khác.
-- Dùng token giả lập có cùng shape/format nhưng không có quyền production.
-- Giới hạn payload logging; ưu tiên hash/field summary thay vì lưu body đầy đủ.
-- Giới hạn retention và quyền truy cập evidence.
-- Không chuyển dữ liệu production sang region/environment không được phép.
+- Mirror only the routes that need verification.
+- Strip unnecessary headers such as `Authorization`, `Cookie`, or tokens.
+- Mask/redact sensitive fields before storing or sending to another environment.
+- Use simulated tokens with the same shape/format but no production privileges.
+- Limit payload logging; prefer hashes/field summaries over full bodies.
+- Restrict evidence retention and access permissions.
+- Never transfer production data into unauthorized regions/environments.
 
-Nếu candidate cần dữ liệu chính xác để tái hiện logic, sử dụng môi trường production có kiểm soát và quyền read-only theo policy; không tự ý copy dữ liệu sang môi trường thấp hơn.
+If the candidate needs exact data to reproduce logic, use a controlled production environment with read-only permissions per policy; never arbitrarily copy data to lower environments.
 
 ### 6.3. Tenant isolation
 
-Không để shadow candidate của tenant A đọc hoặc ghi dữ liệu tenant B. Kiểm tra tenant context, authorization policy và database row-level security. Candidate có thể chạy cùng service identity với Stable nhưng nên dùng identity riêng, quyền tối thiểu và audit riêng để phân biệt.
+Never let a shadow candidate for tenant A read or write tenant B's data. Verify tenant context, authorization policies, and database row-level security. While the candidate can share service characteristics with Stable, it should use a distinct identity, least privilege, and separate auditing.
 
-### 6.4. Trace/log an toàn
+### 6.4. Safe tracing/logging
 
-Không ghi nguyên request/response body nếu chứa PII hoặc credential. Dùng request ID, trace ID, release ID, route, schema version, payload size và các field đã mask. Nếu cần lưu payload mẫu, đặt retention, encryption, access control và quy trình xóa rõ ràng.
+Do not log raw request/response bodies if they contain PII or credentials. Use request IDs, trace IDs, release IDs, routes, schema versions, payload sizes, and masked fields. If sample payloads must be stored, enforce explicit retention, encryption, access controls, and deletion procedures.
 
-## 7. Chọn tỷ lệ mirror và giới hạn tải
+## 7. Selecting mirror ratios and load limits
 
-### 7.1. Mirror percentage không đồng nghĩa candidate traffic share trong Canary
+### 7.1. Mirror percentage is not Canary traffic share
 
-Mirror 10% có nghĩa khoảng 10% request gốc được sao chép tới candidate. Candidate không phục vụ 10% người dùng; Stable vẫn phục vụ request gốc. Nếu candidate có concurrency hoặc query cost cao hơn, mirror 10% vẫn có thể tạo tải đáng kể.
+Mirroring 10% means roughly 10% of original requests are copied to the candidate. The candidate is not serving 10% of users; Stable still serves the original requests. If the candidate has higher concurrency or query costs, a 10% mirror can still generate substantial load.
 
-Tỷ lệ thực tế có thể lệch do sampling, routing theo connection, retry, request size hoặc policy theo route/cohort. Đo actual mirrored request count và dropped mirror count thay vì chỉ nhìn cấu hình phần trăm.
+Actual ratios can drift due to sampling, connection-based routing, retries, request size, or route/cohort policies. Measure actual mirrored request counts and dropped mirror counts rather than looking only at the configured percentage.
 
-### 7.2. Ước lượng tải candidate
+### 7.2. Estimating candidate load
 
-Đặt:
+Let:
 
-- `R`: request rate tổng của route được chọn.
-- `p`: tỷ lệ mirror từ 0 tới 1.
-- `k`: hệ số chi phí candidate so với Stable cho mỗi request.
+- `R`: total request rate of the selected routes.
+- `p`: mirror ratio from 0 to 1.
+- `k`: candidate cost multiplier relative to Stable per request.
 
-Ước lượng request rate candidate:
+Estimated candidate request rate:
 
 \[
 R_{shadow} = R \times p
 \]
 
-Ước lượng tải tương đối lên candidate:
+Estimated relative load on the candidate:
 
 \[
 Load_{shadow} \approx R \times p \times k
 \]
 
-Ví dụ route nhận 1.000 request/giây, mirror 5%, candidate có query cost gấp 1,5 lần Stable:
+For example, a route receives 1,000 requests/second, mirror is 5%, and the candidate has 1.5x Stable's query cost:
 
 \[
 R_{shadow} = 1000 \times 0.05 = 50\ request/s
 \]
 
-Tải xử lý tương đối có thể tương đương khoảng 75 request/s theo chi phí Stable nếu `k = 1.5`. Đây là ước lượng sơ bộ; benchmark theo CPU, DB query, payload size và concurrency thực tế mới xác nhận được.
+Relative processing load can be roughly equivalent to 75 requests/second at Stable cost when `k = 1.5`. This is a rough estimate; only benchmarking CPU, DB queries, payload sizes, and actual concurrency confirms it.
 
-### 7.3. Bắt đầu nhỏ và tăng theo gate
+### 7.3. Start small and scale by gate
 
-Ví dụ policy:
+Example policy:
 
-| Stage | Mirror ratio | Mục đích | Điều kiện mở rộng |
+| Stage | Mirror ratio | Purpose | Expansion condition |
 | --- | ---: | --- | --- |
-| Smoke | 0% production mirror | Xác minh startup và synthetic test | Candidate healthy, side effect guard pass |
-| Shadow 1 | 1% | Kiểm tra luồng request cơ bản | Không có lỗi critical, dependency còn headroom |
-| Shadow 2 | 5% | Tăng payload/route coverage | Diff và error rate trong ngưỡng, đủ sample |
-| Shadow 3 | 10–20% | Kiểm tra tải và case hiếm | Candidate capacity và DB/queue budget đạt |
-| Pre-Canary | Theo policy | Hoàn tất evidence cho route/cohort mục tiêu | Owner chấp thuận chuyển sang traffic phục vụ thật |
+| Smoke | 0% production mirror | Verify startup and synthetic tests | Candidate healthy, side-effect guards pass |
+| Shadow 1 | 1% | Verify basic request flows | No critical errors, dependencies have headroom |
+| Shadow 2 | 5% | Increase payload/route coverage | Diff and error rates within thresholds, sufficient samples |
+| Shadow 3 | 10–20% | Test load and edge cases | Candidate capacity and DB/queue budgets met |
+| Pre-Canary | Per policy | Complete evidence for target routes/cohorts | Owner approves moving to live-serving traffic |
 
-Các tỷ lệ chỉ minh họa. Không tăng mirror khi DB/queue đang gần saturation hoặc mirror drop rate cao.
+Percentages are illustrative. Never increase mirroring when DBs/queues are near saturation or mirror drop rates are high.
 
-### 7.4. Giới hạn concurrency và backpressure
+### 7.4. Concurrency limits and backpressure
 
-Candidate nên có:
+The candidate should have:
 
-- Maximum concurrency riêng.
-- Queue bounded cho mirror event.
-- Request timeout ngắn hơn đường Stable nếu không cần đợi lâu.
-- Sampling/drop policy khi quá tải.
-- Circuit breaker và kill switch.
-- Rate limit theo route/tenant nếu phù hợp.
+- Dedicated maximum concurrency.
+- Bounded queues for mirrored events.
+- Shorter request timeouts than the Stable path if long waits aren't needed.
+- Sampling/drop policies under overload.
+- Circuit breakers and kill switches.
+- Rate limits per route/tenant where appropriate.
 
-Khi candidate quá tải, drop mirror copy trước; không để mirror queue tăng vô hạn hoặc chiếm connection pool của Stable. Ghi nhận số mirror bị drop để điều chỉnh evidence completeness.
+When the candidate is overloaded, drop mirror copies first; never let mirror queues grow unbounded or exhaust Stable's connection pools. Record dropped mirror counts to adjust evidence completeness.
 
-### 7.5. Chọn traffic đại diện
+### 7.5. Selecting representative traffic
 
-Không chỉ chọn request ngẫu nhiên nếu route critical hiếm. Có thể phân tầng sampling theo:
+Do not rely solely on random sampling if critical routes are rare. Stratify sampling by:
 
-- Route/method và business operation.
+- Route/method and business operation.
 - Region/zone.
 - Client version.
-- Tenant tier hoặc cohort đã được phép.
+- Approved tenant tier or cohort.
 - Payload size/workload class.
-- Success/error class nếu replay có thể tái hiện lỗi.
+- Success/error class when replay can reproduce errors.
 
-Sampling theo user ID có thể tạo bias hoặc privacy risk; nếu cần cohort ổn định, dùng hash/identifier được phép và không đưa identifier nhạy cảm vào metric label.
+Sampling by user ID can introduce bias or privacy risks; if stable cohorts are needed, use approved hashes/identifiers and avoid putting sensitive identifiers into metric labels.
 
-## 8. So sánh kết quả Stable và Candidate
+## 8. Comparing Stable and Candidate results
 
-### 8.1. Không so sánh response thô một cách máy móc
+### 8.1. Do not compare raw responses mechanically
 
-Response có thể khác nhau hợp lệ vì:
+Responses can legitimately differ because of:
 
-- Timestamp, request ID hoặc generated ID khác nhau.
-- Thứ tự field trong JSON không có ý nghĩa.
-- Giá trị ngẫu nhiên hoặc nonce.
-- Cache state, replication lag hoặc dữ liệu thay đổi giữa hai lần đọc.
-- Candidate chạy sau Stable nên nhìn thấy trạng thái dữ liệu khác.
-- Response có field nội bộ chỉ xuất hiện ở một version.
+- Different timestamps, request IDs, or generated IDs.
+- Meaningless JSON field ordering differences.
+- Random values or nonces.
+- Cache state, replication lag, or data changing between two reads.
+- The candidate running after Stable and seeing a newer data state.
+- Internal fields appearing only in one version.
 
-Trước khi diff, định nghĩa normalization và semantic contract. Không loại bỏ field quan trọng chỉ để giảm mismatch.
+Before diffing, define normalization and semantic contracts. Never strip critical fields just to lower mismatch counts.
 
 ### 8.2. Semantic diff
 
-Một bộ so sánh có thể:
+A comparator can:
 
-1. Parse response theo schema.
-2. Loại/normalize field volatile đã được duyệt.
-3. Chuẩn hóa thứ tự collection nếu contract không đảm bảo ordering.
-4. So sánh status, business result, amount, permission và invariant.
-5. Phân loại mismatch: expected, harmless, compatibility, business-critical hoặc unknown.
-6. Gắn mismatch với route, release, trace và input profile.
+1. Parse responses against the schema.
+2. Remove/normalize approved volatile fields.
+3. Canonicalize collection ordering if the contract does not guarantee order.
+4. Compare statuses, business results, amounts, permissions, and invariants.
+5. Classify mismatches: `expected`, `harmless`, `compatibility`, `business-critical`, or `unknown`.
+6. Correlate mismatches with route, release, trace, and input profile.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ```python
 def compare_responses(stable, candidate):
@@ -434,114 +434,114 @@ def compare_responses(stable, candidate):
     return "MATCH"
 ```
 
-Đây là ví dụ đơn giản. Logic normalization phải dựa trên contract; không ignore amount, permission, tenant ID hoặc field nghiệp vụ chỉ vì chúng thường khác nhau.
+This is a simple example. Normalization logic must follow the contract; never ignore amounts, permissions, tenant IDs, or business fields simply because they frequently differ.
 
-### 8.3. Phân loại mismatch
+### 8.3. Classifying mismatches
 
-| Loại | Ví dụ | Hành động |
+| Category | Example | Action |
 | --- | --- | --- |
-| Expected | Request ID/timestamp khác | Normalize hoặc bỏ qua có kiểm soát |
-| Harmless | Field debug nội bộ khác nhưng contract không ảnh hưởng | Ghi nhận và review |
-| Compatibility | Candidate không parse enum/field từ client cũ | Fail/hold và sửa contract handling |
-| Business | Tổng tiền, trạng thái đơn hoặc quyền truy cập khác | Hard stop, điều tra |
-| Data freshness | Stable và Candidate đọc replica có lag khác nhau | Xác minh snapshot/consistency trước khi kết luận |
-| Unknown | Diff không phân loại được | Hold, giữ sample/trace và điều tra |
+| Expected | Different Request ID/timestamp | Normalize or ignore in a controlled manner |
+| Harmless | Internal debug field differs without affecting contract | Record and review |
+| Compatibility | Candidate fails to parse enum/field from older clients | Fail/hold and fix contract handling |
+| Business | Total amount, order status, or access permissions differ | Hard stop, investigate |
+| Data freshness | Stable and Candidate read replicas with different lag | Verify snapshot/consistency before concluding |
+| Unknown | Unclassified diff | Hold, preserve sample/trace, and investigate |
 
-### 8.4. Không dùng tỷ lệ match tổng để che mismatch nghiêm trọng
+### 8.4. Never use overall match rate to mask severe mismatches
 
-Nếu 99,99% response match nhưng 0,01% request bị sai quyền truy cập hoặc amount, candidate vẫn có thể không đạt. Đặt hard gate cho business invariant critical riêng; không để một score trung bình làm mất tín hiệu.
+If 99.99% of responses match but 0.01% of requests return wrong permissions or amounts, the candidate still fails. Set dedicated hard gates for critical business invariants; never let an average score obscure a critical signal.
 
-### 8.5. Candidate latency và resource metrics
+### 8.5. Candidate latency and resource metrics
 
-So sánh:
+Compare:
 
 - p50/p95/p99 candidate duration.
-- Error/timeout/exception rate.
-- CPU/memory/GC/cold start.
-- DB query count/latency/lock/connection.
-- Cache hit/miss và external dependency call.
-- Queue lag/processing duration nếu async.
-- Mirror delivery/drop rate.
+- Error/timeout/exception rates.
+- CPU/memory/GC/cold starts.
+- DB query count/latency/locks/connections.
+- Cache hit/miss and external dependency calls.
+- Queue lag/processing duration if asynchronous.
+- Mirror delivery/drop rates.
 
-Candidate không trả response cho client nhưng vẫn tiêu thụ tài nguyên và có thể làm shared dependency chậm đi. Theo dõi cả candidate và Stable để phát hiện tác động chéo.
+Even though the candidate returns no response to clients, it still consumes resources and can slow down shared dependencies. Monitor both Candidate and Stable to detect cross-impact.
 
-## 9. Shadow cho event và background processing
+## 9. Shadow for events and background processing
 
-### 9.1. Fan-out event, không tranh message với consumer chính
+### 9.1. Fan-out events; never compete for messages with the primary consumer
 
-Nếu production dùng queue work-sharing, thêm shadow consumer vào cùng queue có thể khiến nó nhận message thay vì Stable. Muốn shadow, cần copy event sang topic/subscription riêng hoặc dùng broker fan-out. Giữ event ID, schema version, correlation ID và causation ID để đối chiếu.
+If production uses a work-sharing queue, adding a shadow consumer to the same queue lets it steal messages from Stable. To shadow, copy events to a separate topic/subscription or use broker fan-out. Preserve event ID, schema version, correlation ID, and causation ID for comparison.
 
-### 9.2. Không thực hiện side effect trong shadow consumer
+### 9.2. Never execute side effects in a shadow consumer
 
-Shadow consumer nên:
+A shadow consumer should:
 
-- Parse và validate event.
-- Chạy business calculation ở chế độ read-only/sandbox.
-- Ghi kết quả vào shadow store riêng.
-- Không ACK/modify message production thay consumer chính.
-- Không publish event production downstream.
-- Không gửi email/payment/webhook.
-- Có TTL/retention cho shadow output.
+- Parse and validate events.
+- Execute business calculations in read-only/sandbox mode.
+- Write results to a dedicated shadow store.
+- Never ACK/modify production messages on behalf of the primary consumer.
+- Never publish downstream production events.
+- Never send emails/payments/webhooks.
+- Enforce TTLs/retention on shadow outputs.
 
-### 9.3. Ordering và timing
+### 9.3. Ordering and timing
 
-Event mirror có thể tới trễ hoặc sai thứ tự so với consumer Stable. Nếu business logic phụ thuộc thứ tự, lưu sequence/aggregate version và so sánh theo entity. Không kết luận mismatch là bug khi Candidate xử lý snapshot khác thời điểm mà chưa kiểm tra data freshness.
+Mirrored events may arrive late or out of order compared to the Stable consumer. If business logic depends on ordering, store sequence/aggregate versions and compare per entity. Never conclude a mismatch is a bug when the Candidate processed a different point-in-time snapshot without checking data freshness.
 
-### 9.4. Queue replay và visibility timeout
+### 9.4. Queue replay and visibility timeouts
 
-Replay event cũ có thể kích hoạt logic không giống request trực tiếp: message có thể đã hết hạn, state đã đổi hoặc consumer version khác. Dùng shadow topic, idempotent read-only handler và sample window rõ. Không reset visibility timeout hoặc ack message production chỉ để phục vụ shadow.
+Replaying old events can trigger logic unlike live requests: messages may have expired, state may have changed, or consumer versions differ. Use shadow topics, idempotent read-only handlers, and clear sample windows. Never reset visibility timeouts or ack production messages solely for shadow testing.
 
-## 10. Observability cho shadow traffic
+## 10. Observability for shadow traffic
 
-### 10.1. Metrics cần có
+### 10.1. Required metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `mirror_requests_total` | Số request được tạo bản sao |
-| `mirror_delivered_total` | Số bản sao tới candidate |
-| `mirror_dropped_total` | Số bản sao bị drop do sampling/overload/error |
-| `shadow_candidate_requests_total` | Số request candidate thực sự xử lý |
-| `shadow_candidate_errors_total` | Lỗi candidate theo loại |
-| `shadow_response_diff_total` | Số mismatch theo category |
-| `shadow_duration_seconds` | Thời gian xử lý candidate |
-| `shadow_inflight_requests` | Số request candidate đang xử lý |
-| `shadow_side_effect_blocked_total` | Attempt side effect bị chặn |
-| `shadow_dependency_saturation` | Tác động candidate lên dependency |
-| `shadow_queue_age_seconds` | Tuổi event mirror đang chờ |
+| `mirror_requests_total` | Requests selected for copying |
+| `mirror_delivered_total` | Copies delivered to candidate |
+| `mirror_dropped_total` | Copies dropped due to sampling/overload/errors |
+| `shadow_candidate_requests_total` | Requests actually processed by candidate |
+| `shadow_candidate_errors_total` | Candidate errors by type |
+| `shadow_response_diff_total` | Mismatches by category |
+| `shadow_duration_seconds` | Candidate processing duration |
+| `shadow_inflight_requests` | In-flight requests on candidate |
+| `shadow_side_effect_blocked_total` | Blocked side-effect attempts |
+| `shadow_dependency_saturation` | Candidate impact on dependencies |
+| `shadow_queue_age_seconds` | Age of queued mirrored events |
 
-Tên metric là gợi ý; cần giữ cardinality thấp. Dùng label như service, release, route group, region và diff category. Không dùng raw URL, user ID, order ID hoặc payload làm label.
+Metric names are suggestions; keep cardinality low. Use labels like `service`, `release`, `route group`, `region`, and `diff category`. Never use raw URLs, user IDs, order IDs, or payloads as labels.
 
-### 10.2. Correlation và trace
+### 10.2. Correlation and tracing
 
-Giữ liên kết giữa request gốc và mirror copy bằng:
+Link the original request and mirror copy using:
 
-- `traceId` hoặc parent span phù hợp.
-- `requestId` gốc đã được phép dùng.
-- `mirrorId` riêng cho bản sao.
-- `releaseId` và candidate version/digest.
-- `route`, `region`, `clientVersion` ở mức phân loại an toàn.
-- `shadowMode=true` trong metadata nội bộ được tin cậy.
+- `traceId` or an appropriate parent span.
+- Approved original `requestId`.
+- Dedicated `mirrorId` for the copy.
+- `releaseId` and candidate version/digest.
+- `route`, `region`, `clientVersion` at safe granularity.
+- `shadowMode=true` in trusted internal metadata.
 
-Không cho client tự gửi `shadowMode=true` để bật quyền đặc biệt; chỉ proxy/service identity có thẩm quyền mới được đánh dấu mirror. Trace của candidate nên có span relationship để reviewer xem riêng latency và lỗi.
+Never allow clients to pass `shadowMode=true` to trigger special privileges; only authorized proxy/service identities may mark a mirror. Candidate traces should retain span relationships so reviewers can inspect latency and errors independently.
 
-### 10.3. Dashboard so sánh
+### 10.3. Comparison dashboard
 
-Dashboard nên hiển thị:
+The dashboard should display:
 
-- Stable request rate và success/error rate.
-- Mirror attempted/delivered/dropped rate.
-- Candidate request rate và error rate.
-- Response diff theo category/route.
-- Candidate p95/p99 và resource saturation.
-- Database/cache/queue impact lên Stable và Candidate.
-- Side effect blocked count.
-- Sample count, observation duration và telemetry freshness.
+- Stable request rate and success/error rate.
+- Mirror attempted/delivered/dropped rates.
+- Candidate request rate and error rate.
+- Response diffs by category/route.
+- Candidate p95/p99 and resource saturation.
+- Database/cache/queue impact on Stable and Candidate.
+- Blocked side-effect count.
+- Sample count, observation duration, and telemetry freshness.
 
-Nếu mirror delivery rate thấp hơn dự kiến hoặc telemetry stale, kết luận candidate pass là không hợp lệ.
+If mirror delivery rates are lower than expected or telemetry is stale, a candidate pass conclusion is invalid.
 
-### 10.4. Logs có cấu trúc
+### 10.4. Structured logs
 
-Ví dụ event log an toàn:
+Example safe event log:
 
 ```json
 {
@@ -556,207 +556,207 @@ Ví dụ event log an toàn:
 }
 ```
 
-Ví dụ này không chứa request body, token, PII hoặc business identifier. Khi cần điều tra một request cụ thể, dùng trace access có kiểm soát thay vì log toàn bộ payload.
+This example contains no request bodies, tokens, PII, or business identifiers. When investigating a specific request, use controlled trace access rather than logging full payloads.
 
-## 11. Quality gate trước khi chuyển sang phục vụ thật
+## 11. Quality gates before shifting to live serving
 
-### 11.1. Các điều kiện bắt buộc
+### 11.1. Mandatory conditions
 
-Một shadow stage chỉ nên pass khi:
+A shadow stage should only pass when:
 
-- Candidate artifact/config đúng release identity đã được kiểm chứng.
-- Candidate startup/readiness và synthetic smoke pass.
-- Side effect được chặn hoặc cô lập và có evidence.
-- Mirror delivery đủ sample/coverage theo policy.
-- Candidate error/timeout nằm trong ngưỡng.
-- Business-critical response diff không có mismatch.
-- Shared dependency còn headroom; Stable không bị degradation do mirror.
-- Telemetry fresh, có version mapping và có thể truy vết.
-- Event/schema/API compatibility pass cho client/consumer versions cần hỗ trợ.
+- Candidate artifact/config matches the verified release identity.
+- Candidate startup/readiness and synthetic smoke tests pass.
+- Side effects are blocked or isolated with evidence.
+- Mirror delivery achieves required sample/coverage per policy.
+- Candidate errors/timeouts are within thresholds.
+- Business-critical response diffs have zero mismatches.
+- Shared dependencies retain headroom; Stable shows no degradation from mirroring.
+- Telemetry is fresh, version-mapped, and traceable.
+- Event/schema/API compatibility passes for supported client/consumer versions.
 
-### 11.2. Pass, Warn, Hold, Fail và Unknown
+### 11.2. Pass, Warn, Hold, Fail, and Unknown
 
-| Trạng thái | Điều kiện | Hành động |
+| Status | Condition | Action |
 | --- | --- | --- |
-| `PASS` | Đủ sample/coverage, side-effect isolation pass, critical diff không có lỗi và capacity ổn định | Có thể xem xét chuyển sang Canary/strategy tiếp theo |
-| `WARN` | Có mismatch nhỏ đã phân loại hoặc regression trong tolerance | Giữ mirror stage, yêu cầu review/owner |
-| `HOLD` | Sample chưa đủ, mirror drop cao, route chưa được bao phủ hoặc cần thêm chu kỳ | Không promote; bổ sung evidence |
-| `FAIL` | Business-critical mismatch, side effect lọt ra production, shared dependency saturation hoặc security issue | Tắt mirror/candidate, điều tra và sửa |
-| `UNKNOWN` | Telemetry stale, correlation mất hoặc evaluator không đáng tin | Không promote; khôi phục quan sát |
+| `PASS` | Sufficient samples/coverage, side-effect isolation passes, zero critical diffs, stable capacity | Eligible to proceed to Canary/next strategy |
+| `WARN` | Minor classified mismatches or regressions within tolerance | Hold mirror stage, require review/owner sign-off |
+| `HOLD` | Insufficient samples, high mirror drops, uncovered routes, or additional cycles needed | Do not promote; gather more evidence |
+| `FAIL` | Business-critical mismatch, side effect leaked to production, shared dependency saturation, or security issue | Disable mirror/candidate, investigate and fix |
+| `UNKNOWN` | Telemetry stale, broken correlation, or untrusted evaluator | Do not promote; restore observability |
 
-Không coi mirror drop là request candidate thành công. Không coi candidate không có error khi candidate thực tế không nhận request. Thiếu bằng chứng phải là Hold/Unknown.
+Do not count dropped mirrors as successful candidate requests. Do not treat zero candidate errors as passing when the candidate received no requests. Lack of evidence must be `Hold`/`Unknown`.
 
-### 11.3. Observation window và sample floor
+### 11.3. Observation window and sample floor
 
-Đặt trước:
+Set upfront:
 
 - Minimum duration.
 - Minimum mirrored request/event count.
 - Route/cohort/region coverage.
 - Candidate concurrency/throughput.
-- Mirror delivery/drop threshold.
-- Business invariant check.
+- Mirror delivery/drop thresholds.
+- Business invariant checks.
 - Telemetry freshness.
 
-Nếu candidate nhận 20 request/giây và cần 12.000 request hợp lệ, sample floor cần 600 giây, tức 10 phút. Nếu một route critical chỉ có 0,1 request/giây ở tỷ lệ mirror hiện tại, cần khoảng 33 giờ để đạt 12.000 mẫu; hãy bổ sung test chuyên biệt hoặc chọn cohort đại diện thay vì tăng mirror toàn hệ thống một cách thiếu kiểm soát.
+If the candidate receives 20 requests/second and requires 12,000 valid requests, the sample floor takes 600 seconds (10 minutes). If a critical route receives only 0.1 requests/second at the current mirror ratio, it would take ~33 hours to reach 12,000 samples; supplement with targeted tests or pick representative cohorts rather than blindly increasing global mirroring.
 
-### 11.4. Shadow pass không đồng nghĩa production canary pass
+### 11.4. Shadow pass does not equal production canary pass
 
-Shadow chưa chứng minh:
+Shadow does not prove:
 
-- Candidate response được client chấp nhận.
-- Client retry/cancel behavior hoạt động đúng.
-- Candidate side effect thật hoạt động đúng.
-- Write transaction và concurrency control an toàn.
-- Rollback sau khi candidate ghi dữ liệu thực tế thành công.
-- Candidate đủ capacity ở 100% traffic.
+- Clients accept candidate responses.
+- Client retry/cancel behaviors work properly.
+- Candidate real side effects work properly.
+- Write transactions and concurrency controls are safe.
+- Rollback after the candidate successfully writes real data.
+- Candidate has sufficient capacity at 100% traffic.
 
-Vì vậy, sau shadow pass vẫn cần Canary/Blue-Green/Rolling test có response thật trong exposure được kiểm soát, cùng migration/rollback evidence phù hợp.
+Therefore, after a shadow pass, a live-response Canary/Blue-Green/Rolling test under controlled exposure plus appropriate migration/rollback evidence is still required.
 
-## 12. Áp dụng shadow trước bốn chiến lược triển khai
+## 12. Applying shadow before the four deployment strategies
 
-### 12.1. Trước Recreate
+### 12.1. Before Recreate
 
-Recreate có thể dừng workload cũ trước khi workload mới phục vụ. Shadow giúp kiểm tra candidate trên request thật trước maintenance window:
+Recreate stops old workloads before new workloads serve. Shadow helps validate the candidate against real requests before the maintenance window:
 
-- Deploy candidate riêng và không đăng ký vào pool user-facing.
-- Mirror các route cần kiểm chứng.
-- So sánh business result và latency.
-- Xác minh startup, config, schema và dependency.
-- Diễn tập khởi động lại artifact cũ và tính downtime/recovery.
+- Deploy the candidate separately without registering it in user-facing pools.
+- Mirror routes needing verification.
+- Compare business results and latency.
+- Verify startup, config, schema, and dependencies.
+- Rehearse restarting the old artifact and measure downtime/recovery.
 
-Shadow không loại bỏ downtime nếu Recreate không có pool/failover khác. Nó giảm rủi ro logic trước thời điểm dừng phiên bản cũ.
+Shadow does not eliminate downtime if Recreate lacks another pool/failover. It reduces logic risk ahead of stopping the old version.
 
-### 12.2. Trước Rolling Update
+### 12.2. Before Rolling Update
 
-Shadow candidate có thể chạy song song với Stable trước khi bắt đầu thay batch:
+A shadow candidate can run alongside Stable before starting batch replacements:
 
-- Xác minh candidate chịu được request shape thật.
-- Kiểm tra mixed-version API/schema behavior.
-- Đo CPU/DB query cost để chọn `maxSurge`/batch size.
-- Kiểm tra side effect và worker compatibility.
-- Sau khi pass, rollout từng batch và tiếp tục theo dõi Candidate/Stable.
+- Verify the candidate handles real request shapes.
+- Check mixed-version API/schema behavior.
+- Measure CPU/DB query costs to size `maxSurge`/batch size.
+- Verify side effects and worker compatibility.
+- Once passed, roll out in batches and continue monitoring Candidate/Stable.
 
-Shadow không chứng minh capacity sau khi rút một số Pod/VM; cần load/capacity test riêng cho trạng thái reduced pool.
+Shadow does not prove capacity after removing some Pods/VMs; run separate load/capacity tests for reduced-pool states.
 
-### 12.3. Trước Blue-Green
+### 12.3. Before Blue-Green
 
-Green có thể nhận mirror traffic trong khi Blue tiếp tục trả response:
+Green can receive mirrored traffic while Blue continues returning responses:
 
-- Deploy Green với artifact/config đã pin.
-- Chưa chuyển traffic user-facing.
-- Mirror request vào Green, so sánh với Blue.
-- Warm cache và đánh giá capacity Green.
-- Kiểm tra schema/data compatibility để Blue còn rollback-ready.
-- Chỉ cutover khi routing và business gates đạt.
+- Deploy Green with pinned artifact/config.
+- Do not switch user-facing traffic yet.
+- Mirror requests to Green and compare with Blue.
+- Warm caches and evaluate Green capacity.
+- Verify schema/data compatibility so Blue stays rollback-ready.
+- Cut over only when routing and business gates pass.
 
-Green cần dùng side-effect adapter hoặc sandbox; nếu Green ghi database production, Blue có thể không đọc được state mới dù shadow response diff đẹp.
+Green needs side-effect adapters or sandboxes; if Green writes to the production database, Blue might fail to read new state even if shadow response diffs look clean.
 
-### 12.4. Trước Canary
+### 12.4. Before Canary
 
-Shadow là bước pre-canary:
+Shadow serves as a pre-canary step:
 
-- Bắt đầu mirror tỷ lệ thấp.
-- Đạt sample floor và critical route coverage.
-- Phân loại mismatch, sửa candidate.
-- Xác minh dependency load và side-effect isolation.
-- Sau đó chuyển một tỷ lệ nhỏ request thật tới candidate và để candidate trả response cho cohort đó.
+- Start low-ratio mirroring.
+- Reach sample floor and critical route coverage.
+- Classify mismatches and fix the candidate.
+- Verify dependency load and side-effect isolation.
+- Then shift a small percentage of live requests to the candidate and let it return real responses to that cohort.
 
-Canary cần gate riêng cho user-facing response, client behavior, transaction correctness và rollback. Không chuyển thẳng 100% chỉ vì shadow diff match.
+Canary needs separate gates for user-facing responses, client behavior, transaction correctness, and rollback. Never jump straight to 100% just because shadow diffs match.
 
-## 13. Hạn chế và sai lầm thường gặp
+## 13. Limitations and common mistakes
 
-### 13.1. Shadow không tái hiện đúng state
+### 13.1. Shadow does not reproduce identical state
 
-Stable và Candidate có thể xử lý cùng request ở thời điểm khác nhau; database, cache hoặc inventory state đã thay đổi. Response diff có thể là do state drift, không phải code regression. Ghi data snapshot/version và kiểm tra consistency.
+Stable and Candidate may process the same request at slightly different times; database, cache, or inventory state may have changed. Response diffs may reflect state drift rather than code regressions. Record data snapshots/versions and check consistency.
 
-### 13.2. Shadow candidate gây tải lên production dependency
+### 13.2. Shadow candidate loads production dependencies
 
-Candidate read-only vẫn có thể làm tăng query, connection và cache miss. Giới hạn concurrency, dùng read replica/snapshot và theo dõi shared dependency. Read-only không có nghĩa là zero impact.
+A read-only candidate still adds queries, connections, and cache misses. Bound concurrency, use read replicas/snapshots, and monitor shared dependencies. Read-only does not mean zero impact.
 
-### 13.3. Mirror drop nhưng dashboard vẫn xanh
+### 13.3. Mirrors drop while dashboards look green
 
-Proxy có thể drop bản sao khi quá tải; candidate nhận ít request hơn mong đợi. Nếu chỉ xem candidate error rate mà không xem mirror delivery ratio, sample có thể thiếu nghiêm trọng.
+Proxies may drop copies under overload; the candidate receives fewer requests than expected. If you look only at candidate error rates without mirror delivery ratios, samples can be severely insufficient.
 
-### 13.4. Side effect bị bỏ sót ở một nhánh code
+### 13.4. Side effect missed on one code branch
 
-Một route có thể gửi email trực tiếp hoặc publish message qua SDK không đi qua adapter. Kiểm tra IAM/network egress, audit log, mock provider và test mọi branch side effect.
+A route might send an email directly or publish a message via an SDK bypassing the adapter. Audit IAM/network egress, audit logs, mock providers, and test every side-effect branch.
 
-### 13.5. Candidate dùng dữ liệu đã bị mask không còn đại diện
+### 13.5. Masked data is no longer representative
 
-Masking có thể làm thay đổi format/length/uniqueness hoặc quan hệ giữa các field. Thiết kế dữ liệu synthetic giữ đặc tính cần kiểm tra nhưng không tiết lộ dữ liệu thật. Ghi rõ giới hạn khi kết luận.
+Masking can alter formats, lengths, uniqueness, or cross-field relationships. Design synthetic data that preserves testable properties without exposing real data. Document limitations when drawing conclusions.
 
-### 13.6. Mirror request không bao phủ client behavior
+### 13.6. Mirrored requests miss client behavior
 
-Request mirror không tái hiện việc client nhận response, đọc cookie/header, retry, cancel hoặc follow redirect. Những behavior đó cần Canary, contract test hoặc end-to-end test.
+Mirroring does not reproduce how clients handle responses, read cookies/headers, retry, cancel, or follow redirects. Those behaviors require Canary, contract tests, or end-to-end tests.
 
-### 13.7. Shadow pass bị hiểu nhầm là rollback-ready
+### 13.7. Shadow pass mistaken for rollback readiness
 
-Shadow thường không thực hiện write thật và không thử cutover. Nó không chứng minh rollback sau migration hoặc side effect đã an toàn. Cần rollback rehearsal riêng.
+Shadow typically performs no real writes and tests no cutover. It does not prove rollback after migrations or side effects is safe. Rehearse rollback separately.
 
-### 13.8. Không có kill switch
+### 13.8. Missing kill switch
 
-Nếu candidate làm DB quá tải hoặc mirror gây latency, cần tắt mirroring nhanh mà không ảnh hưởng request chính. Kiểm tra kill switch và fallback trước khi bật production mirror.
+If the candidate overloads the DB or mirroring adds latency, you need to disable mirroring quickly without impacting primary requests. Test kill switches and fallbacks before enabling production mirroring.
 
-## 14. Runbook bật và tắt shadow traffic
+## 14. Runbook for enabling and disabling shadow traffic
 
 ### 14.1. Preflight
 
-1. Xác định release ID, artifact digest và candidate endpoint.
-2. Xác minh candidate không nằm trong pool phục vụ user traffic.
-3. Kiểm tra side-effect guard, IAM, network policy và sandbox credential.
-4. Xác minh request data handling, redaction và retention.
-5. Kiểm tra timeout, concurrency, queue capacity và kill switch.
-6. Xác nhận dashboard có Stable/Candidate version, mirror delivery/drop và dependency metrics.
-7. Chạy synthetic smoke trước khi bật mirror.
+1. Identify release ID, artifact digest, and candidate endpoint.
+2. Confirm candidate is not in any user-facing target pool.
+3. Verify side-effect guards, IAM, network policies, and sandbox credentials.
+4. Verify request data handling, redaction, and retention.
+5. Verify timeouts, concurrency, queue capacity, and kill switch.
+6. Confirm dashboards include Stable/Candidate versions, mirror delivery/drop, and dependency metrics.
+7. Run synthetic smoke tests before turning on mirroring.
 
-### 14.2. Bật mirror
+### 14.2. Enabling mirroring
 
-1. Bắt đầu với route/cohort và tỷ lệ thấp.
-2. Xác minh request gốc vẫn chỉ trả response Stable.
-3. Kiểm tra candidate nhận đúng bản sao và không ghi side effect production.
-4. Theo dõi mirror delivery, candidate errors, response diff và shared dependency.
-5. Chờ đủ sample/window trước khi tăng tỷ lệ.
-6. Ghi lại policy version, actual ratio và decision.
+1. Start with low ratios and narrow routes/cohorts.
+2. Confirm original requests still return only Stable responses.
+3. Confirm candidate receives copies and writes no production side effects.
+4. Monitor mirror delivery, candidate errors, response diffs, and shared dependencies.
+5. Wait for sufficient samples/windows before increasing ratios.
+6. Record policy version, actual ratio, and decision.
 
-### 14.3. Tắt mirror
+### 14.3. Disabling mirroring
 
-1. Đưa mirror ratio về 0 hoặc disable route policy.
-2. Xác minh không còn request copy mới.
-3. Drain shadow queue/in-flight candidate theo policy.
-4. Giữ evidence/log cần thiết theo retention đã duyệt.
-5. Xóa/expire shadow data và resource khi hết thời hạn.
-6. Xác minh Stable không còn bị ảnh hưởng bởi candidate.
+1. Set mirror ratio to 0 or disable route policy.
+2. Confirm no new request copies arrive.
+3. Drain shadow queues/in-flight candidate work per policy.
+4. Retain required evidence/logs per approved retention.
+5. Delete/expire shadow data and resources upon expiration.
+6. Confirm Stable is completely unaffected by the candidate.
 
-### 14.4. Khi cần dừng khẩn cấp
+### 14.4. Emergency stop triggers
 
-Tắt mirror ngay nếu:
+Disable mirroring immediately if:
 
-- Có side effect production lọt khỏi shadow candidate.
-- Candidate gây DB/cache/queue saturation hoặc ảnh hưởng Stable.
-- PII/credential được gửi tới nơi lưu trữ không được phép.
-- Mirror path làm tăng latency/error của request gốc.
-- Candidate tạo retry storm hoặc queue backlog không kiểm soát.
-- Telemetry mất khiến không thể biết mirror đang làm gì.
+- Any production side effect leaks from the shadow candidate.
+- Candidate causes DB/cache/queue saturation or impacts Stable.
+- PII/credentials are sent to unauthorized storage.
+- Mirror path increases latency/errors on original requests.
+- Candidate triggers a retry storm or uncontrolled queue backlog.
+- Telemetry drops out, making mirror behavior unobservable.
 
-Sau khi tắt, giữ evidence và đối soát side effect đã xảy ra. Không xóa log hoặc queue trước khi xác định impact.
+After stopping, preserve evidence and reconcile any occurred side effects. Do not purge logs or queues before determining impact.
 
-## 15. Evidence bundle cho shadow stage
+## 15. Evidence bundle for the shadow stage
 
-Một evidence bundle nên gồm:
+An evidence bundle should include:
 
-1. Release manifest: service, release ID, commit, digest, config và candidate version.
-2. Shadow policy: route/cohort, mirror ratio, sampling, concurrency và timeout.
-3. Data handling: redaction, identity, network policy, retention và side-effect controls.
+1. Release manifest: service, release ID, commit, digest, config, and candidate version.
+2. Shadow policy: routes/cohorts, mirror ratio, sampling, concurrency, and timeouts.
+3. Data handling: redaction, identity, network policies, retention, and side-effect controls.
 4. Mirror statistics: attempted, delivered, dropped, candidate processed.
-5. Response diff: match/mismatch theo category, route và version.
-6. Runtime evidence: error, timeout, duration, CPU/memory/cold start.
-7. Dependency evidence: DB/cache/queue saturation và tác động lên Stable.
-8. Business evidence: invariant checks, duplicate/side-effect blocked count.
+5. Response diffs: matches/mismatches by category, route, and version.
+6. Runtime evidence: errors, timeouts, duration, CPU/memory/cold starts.
+7. Dependency evidence: DB/cache/queue saturation and impact on Stable.
+8. Business evidence: invariant checks, blocked duplicate/side-effect counts.
 9. Sample/window report: request count, duration, route/region/cohort coverage.
-10. Decision record: Pass/Warn/Hold/Fail/Unknown, owner, timestamp và next strategy.
+10. Decision record: Pass/Warn/Hold/Fail/Unknown, owner, timestamp, and next strategy.
 
-### 15.1. Mẫu decision record
+### 15.1. Sample decision record
 
 ```yaml
 shadowDecision:
@@ -786,92 +786,92 @@ shadowDecision:
   recordedAt: "2026-11-30T08:30:00Z"
 ```
 
-Đây là schema minh họa, không phải dữ liệu production. `mirrorAttempted`, `mirrorDelivered` và `candidateProcessed` phải lấy từ metric/log thực tế. Nếu có chênh lệch lớn giữa các số, cần giải thích trước khi đánh giá sample floor.
+This is an illustrative schema, not production data. `mirrorAttempted`, `mirrorDelivered`, and `candidateProcessed` must come from actual metrics/logs. Large discrepancies among these numbers must be explained before evaluating sample floors.
 
-### 15.2. Mẫu kết luận
+### 15.2. Sample conclusion statement
 
-“Candidate digest X đã nhận 14.980/15.000 mirror request trên hai route trong 15 phút. Không phát hiện mismatch business-critical; side-effect adapter chặn toàn bộ payment/email publisher; DB headroom và Stable latency không thay đổi vượt ngưỡng. Route order-write chưa được mirror do policy read-only nên chưa có bằng chứng cho write path. Quyết định: Pass cho bước Canary read/preview; Hold đối với write path tới khi hoàn tất sandbox transaction và compatibility test.”
+"Candidate digest X received 14,980/15,000 mirrored requests across two routes over 15 minutes. Zero business-critical mismatches were detected; side-effect adapters blocked all payment/email publishers; DB headroom and Stable latency remained within thresholds. Route `order-write` was not mirrored due to read-only policy, so no write-path evidence exists. Decision: Pass for read/preview Canary; Hold for write path until sandbox transactions and compatibility tests are complete."
 
-Kết luận cần nêu rõ route chưa được kiểm chứng. Không mở rộng phạm vi kết luận vượt quá input và behavior thực tế đã mirror.
+Conclusions must explicitly state unverified routes. Never extrapolate conclusions beyond actual mirrored inputs and behaviors.
 
-## 16. Checklist trước khi chuyển sang phục vụ thật
+## 16. Checklist before shifting to live serving
 
-### Kiến trúc và routing
+### Architecture and routing
 
-- [ ] Response chính thức vẫn đến từ Stable.
-- [ ] Candidate không nằm trong user-facing target pool.
-- [ ] Mirror path non-blocking và có timeout độc lập.
-- [ ] Mirror ratio/route/cohort được đo thực tế.
-- [ ] Có bounded queue, drop policy, circuit breaker và kill switch.
+- [ ] Official responses still come from Stable.
+- [ ] Candidate is not in user-facing target pools.
+- [ ] Mirror path is non-blocking with independent timeouts.
+- [ ] Mirror ratio/routes/cohorts are measured in practice.
+- [ ] Bounded queues, drop policies, circuit breakers, and kill switches exist.
 
-### Side effect và data safety
+### Side effects and data safety
 
-- [ ] Candidate read-only hoặc dùng sandbox/isolated state.
-- [ ] Payment/email/webhook/queue publisher đã được stub hoặc chặn.
-- [ ] IAM/network policy không cho candidate ghi production ngoài ý muốn.
-- [ ] Database/cache load có budget và metrics.
-- [ ] PII/credential được redacted/minimized.
-- [ ] Tenant isolation và retention được xác minh.
+- [ ] Candidate is read-only or uses sandbox/isolated state.
+- [ ] Payment/email/webhook/queue publishers are stubbed or blocked.
+- [ ] IAM/network policies prevent candidate from writing to production unintentionally.
+- [ ] Database/cache load has budgets and metrics.
+- [ ] PII/credentials are redacted/minimized.
+- [ ] Tenant isolation and retention are verified.
 
-### Evidence và quality gate
+### Evidence and quality gates
 
-- [ ] Candidate artifact/config có release identity rõ.
-- [ ] Sample floor, observation duration và route coverage đạt.
-- [ ] Mirror delivery/drop rate nằm trong ngưỡng.
-- [ ] Response diff được normalize theo contract và phân loại.
-- [ ] Critical business invariant không có mismatch.
-- [ ] Candidate resource và shared dependency còn headroom.
-- [ ] Telemetry fresh, có correlation và version mapping.
-- [ ] Decision record có owner, timestamp và giới hạn evidence.
+- [ ] Candidate artifact/config has clear release identity.
+- [ ] Sample floor, observation duration, and route coverage are met.
+- [ ] Mirror delivery/drop rates are within thresholds.
+- [ ] Response diffs are contract-normalized and classified.
+- [ ] Zero mismatches on critical business invariants.
+- [ ] Candidate resources and shared dependencies retain headroom.
+- [ ] Telemetry is fresh, correlated, and version-mapped.
+- [ ] Decision record includes owner, timestamp, and evidence limits.
 
-### Bước tiếp theo
+### Next steps
 
-- [ ] Shadow pass không bị hiểu nhầm là Canary/rollback pass.
-- [ ] Canary/Blue-Green/Rolling/Recreate có test plan riêng.
-- [ ] Write path/migration/side effect được kiểm thử trong môi trường phù hợp.
-- [ ] Rollback/roll-forward và data compatibility được diễn tập.
+- [ ] Shadow pass is not mistaken for Canary/rollback pass.
+- [ ] Canary/Blue-Green/Rolling/Recreate have separate test plans.
+- [ ] Write paths/migrations/side effects are tested in appropriate environments.
+- [ ] Rollback/roll-forward and data compatibility are rehearsed.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài tập 1 — Phân biệt Shadow và Canary
+### Exercise 1 — Distinguishing Shadow and Canary
 
-Gateway mirror 10% request tới v2. Client vẫn nhận response từ v1; v2 chỉ ghi metrics và không được phép ghi database. Hãy giải thích đây là shadow hay Canary, và nêu hai bằng chứng cần có để xác nhận.
+The gateway mirrors 10% of requests to v2. Clients still receive responses from v1; v2 only records metrics and has no permission to write to the database. Explain whether this is shadow or Canary, and state two pieces of evidence required to confirm.
 
-**Gợi ý:** Đây là shadow traffic. Xác minh response client đến từ v1 và candidate side effect bị chặn/read-only; kiểm tra mirror delivered count và candidate trace.
+**Hint:** This is shadow traffic. Verify client responses originate from v1 and candidate side effects are blocked/read-only; inspect mirror delivered counts and candidate traces.
 
-### Bài tập 2 — Candidate gây side effect trùng
+### Exercise 2 — Candidate causing duplicate side effects
 
-Candidate nhận bản sao request tạo đơn và gọi payment provider production. Dashboard response diff đều match nhưng phát hiện hai payment cho cùng order. Hãy xác định lỗi thiết kế và hành động khẩn cấp.
+Candidate receives copied order-creation requests and calls the production payment provider. The response diff dashboard shows all matches, yet two payments are detected for the same order. Identify the design flaw and immediate emergency actions.
 
-**Gợi ý:** Shadow response không ngăn side effect. Tắt mirror/candidate, ngăn thêm payment, đối soát provider/order và refund/repair theo quy trình nghiệp vụ. Thay payment adapter bằng sandbox/stub, IAM/network deny và kiểm thử mọi nhánh ghi.
+**Hint:** Discarding shadow responses does not stop side effects. Turn off mirror/candidate, prevent further payments, reconcile provider/orders, and refund/repair per business procedure. Replace the payment adapter with a sandbox/stub, enforce IAM/network denies, and test all write branches.
 
-### Bài tập 3 — Tính tải mirror
+### Exercise 3 — Calculating mirror load
 
-Một route có 800 request/giây. Mirror 4%; candidate có chi phí xử lý mỗi request gấp 2 lần Stable. Ước tính request rate candidate và tải tương đối. Nêu hai guardrail cần có.
+A route receives 800 requests/second. Mirror is 4%; candidate processing cost per request is 2x Stable. Estimate the candidate request rate and relative load. State two required guardrails.
 
-**Gợi ý:** Candidate nhận khoảng 32 request/giây; tải tương đối xấp xỉ 64 request/giây theo chi phí Stable. Giới hạn concurrency, DB connection/query budget, timeout và kill switch.
+**Hint:** Candidate receives ~32 requests/second; relative load is roughly equivalent to 64 requests/second at Stable cost. Enforce concurrency limits, DB connection/query budgets, timeouts, and a kill switch.
 
-### Bài tập 4 — Response mismatch do data drift
+### Exercise 4 — Response mismatch due to data drift
 
-Stable đọc primary database, Candidate đọc read replica chậm 3 giây. Một số order status khác nhau trong response diff. Hãy xác định điều cần kiểm tra trước khi kết luận candidate sai.
+Stable reads from the primary database; Candidate reads from a read replica lagging by 3 seconds. Several order statuses differ in response diffs. Identify what to check before concluding the candidate is buggy.
 
-**Gợi ý:** Kiểm tra replication lag, snapshot/time consistency và request timing. Gắn data freshness vào evidence; không normalize bỏ field status nếu đây là business-critical.
+**Hint:** Check replication lag, snapshot/time consistency, and request timing. Include data freshness in evidence; never normalize away the status field if it is business-critical.
 
-### Bài tập 5 — Shadow pass nhưng write path chưa được kiểm chứng
+### Exercise 5 — Shadow passes, write path unverified
 
-Candidate pass 20.000 mirror request cho API đọc và preview. API tạo đơn chưa được mirror vì side effect bị chặn. Có thể promote thẳng 100% không? Hãy nêu bước tiếp theo.
+Candidate passes 20,000 mirrored requests for read and preview APIs. The order-creation API was not mirrored because side effects were blocked. Can it be promoted straight to 100%? State the next steps.
 
-**Gợi ý:** Không. Evidence chỉ bao phủ read/preview. Cần contract test, sandbox transaction, idempotency, schema compatibility và business invariant cho write path; sau đó Canary có response thật ở exposure nhỏ và rollback plan.
+**Hint:** No. Evidence covers only read/preview. You need contract tests, sandbox transactions, idempotency, schema compatibility, and business invariants for the write path; then a live-response Canary at small exposure with a rollback plan.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Shadow traffic gửi bản sao request/event tới candidate; Stable vẫn trả response chính thức cho client.
-- Candidate response không ảnh hưởng người dùng nhưng candidate vẫn có thể tạo side effect và tiêu thụ tài nguyên.
-- Shadow khác Canary: Canary candidate phục vụ response thật cho một phần traffic; shadow chỉ quan sát bản sao.
-- Không để shadow consumer cạnh tranh message với production consumer khi mục tiêu là fan-out bản sao.
-- Dùng read-only identity, sandbox/stub, isolated state, network policy và audit để ngăn side effect.
-- Bảo vệ PII/credential bằng data minimization, redaction, access control và retention.
-- Mirror percentage phải đi cùng concurrency, dependency budget, drop metrics và kill switch.
-- So sánh response theo semantic contract; không bỏ qua mismatch business-critical để tăng match rate.
-- Shadow pass chỉ chứng minh phạm vi request đã mirror; không chứng minh write path, user experience, 100% capacity hoặc rollback.
-- Lưu evidence bundle và chuyển sang Canary/Blue-Green/Rolling/Recreate chỉ khi các gate tiếp theo có kế hoạch riêng.
+- Shadow traffic sends copies of requests/events to the candidate; Stable still returns official responses to clients.
+- Candidate responses do not affect users, yet the candidate can still execute side effects and consume resources.
+- Shadow differs from Canary: a Canary candidate serves real responses to a portion of traffic; shadow only observes copies.
+- Never let a shadow consumer compete for messages with production consumers when the goal is fan-out copying.
+- Use read-only identities, sandboxes/stubs, isolated state, network policies, and audits to prevent side effects.
+- Protect PII/credentials via data minimization, redaction, access controls, and retention.
+- Mirror percentages must be paired with concurrency caps, dependency budgets, drop metrics, and kill switches.
+- Compare responses by semantic contracts; never ignore business-critical mismatches to inflate match rates.
+- A shadow pass validates only the scope of mirrored requests; it does not prove write paths, user experience, 100% capacity, or rollback.
+- Save an evidence bundle and transition to Canary/Blue-Green/Rolling/Recreate only with dedicated plans for subsequent gates.

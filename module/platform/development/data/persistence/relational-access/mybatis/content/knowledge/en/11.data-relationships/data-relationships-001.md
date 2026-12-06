@@ -1,54 +1,54 @@
-# Ánh xạ quan hệ một–một và một–nhiều
+# Mapping One-to-One and One-to-Many Relationships
 
-Dữ liệu quan hệ được lưu thành các hàng trong nhiều bảng, còn ứng dụng Java thường muốn đọc một cấu trúc có đối tượng lồng nhau và danh sách con. MyBatis nối hai hình dạng đó bằng SQL do bạn viết và `resultMap` mô tả cách xây đối tượng.
+Relational data is stored as rows across multiple tables, whereas a Java application often wants to read a structure with nested objects and child lists. MyBatis bridges these two shapes using SQL that you write and a `resultMap` that describes how to build the objects.
 
-Với một quan hệ có một đối tượng liên quan, dùng `association`. Với một quan hệ có nhiều phần tử liên quan, dùng `collection`. Hai phần tử này không tạo ràng buộc cơ sở dữ liệu và không tự quyết định truy vấn cần chạy; chúng mô tả cách kết quả được đưa về Java.
+For a relationship with a single related object, use `association`. For a relationship with multiple related elements, use `collection`. These two elements do not create database constraints and do not decide which query to run on their own; they describe how results are mapped back to Java.
 
-Bài này mở đầu chương **Quan hệ dữ liệu** của module **MYBATIS**. Chúng ta sẽ đi từ schema một–một và một–nhiều đến Mapper, SQL JOIN, `resultMap`, truy vấn lồng, giao dịch và kiểm thử. Mục tiêu là giữ việc viết SQL chủ động nhưng ánh xạ tham số và kết quả nhất quán, đồng thời kiểm soát số truy vấn và kích thước dữ liệu đọc.
+This lesson opens the **Data Relationships** chapter of the **MYBATIS** module. We will go from one-to-one and one-to-many schemas to Mappers, SQL JOINs, `resultMap`, nested queries, transactions, and testing. The goal is to keep SQL authoring under your control while keeping parameter and result mapping consistent, and controlling query count and read payload size.
 
-## 1. Phân biệt quan hệ trong schema và hình dạng Java
+## 1. Distinguishing Schema Relationships from Java Shapes
 
-Ví dụ:
+For example:
 
 ```text
-Khách hàng
-├── Một hồ sơ mở rộng, có thể chưa được tạo
-└── Nhiều đơn hàng, có thể chưa có đơn nào
+Customer
+├── One extended profile, which may not have been created yet
+└── Many orders, which may have no orders yet
 ```
 
-Ở phía Java:
+On the Java side:
 
 ```java
 private ProfileView profile;
 private List<OrderSummary> orders;
 ```
 
-Ở phía MyBatis:
+On the MyBatis side:
 
 ```xml
 <association property="profile" .../>
 <collection property="orders" .../>
 ```
 
-Ở phía cơ sở dữ liệu, ràng buộc mới là thứ bảo đảm số lượng quan hệ hợp lệ:
+On the database side, constraints are what enforce valid relationship cardinality:
 
-- Khóa ngoại bảo đảm giá trị tham chiếu trỏ tới hàng cha phù hợp.
-- Khóa duy nhất hoặc khóa chính trên khóa ngoại có thể giới hạn mỗi cha chỉ có tối đa một hàng hồ sơ.
-- Khóa ngoại không duy nhất ở bảng đơn cho phép một khách hàng có nhiều đơn.
+- A foreign key ensures the referenced value points to a matching parent row.
+- A unique key or primary key on the foreign key can limit each parent to at most one profile row.
+- A non-unique foreign key on the order table allows one customer to have multiple orders.
 
-`association` không tự biến một bảng có nhiều hàng cùng khách hàng thành quan hệ một–một. Nếu dữ liệu hoặc SQL vi phạm giả định đó, kết quả có thể mơ hồ hoặc không đúng hợp đồng.
+`association` does not automatically turn a table with multiple rows for the same customer into a one-to-one relationship. If the data or SQL violates that assumption, the result can be ambiguous or break the contract.
 
-## 2. Một–một không chỉ là một khóa ngoại
+## 2. One-to-One Is Not Just a Foreign Key
 
-Giả sử bảng hồ sơ chỉ có:
+Suppose the profile table only has:
 
 ```sql
 customer_id BIGINT REFERENCES customer(id)
 ```
 
-Nếu không có ràng buộc duy nhất phù hợp, nhiều hàng hồ sơ vẫn có thể cùng tham chiếu một khách hàng. Đây chưa đủ để bảo đảm mỗi khách hàng có tối đa một hồ sơ.
+Without an appropriate unique constraint, multiple profile rows can still reference the same customer. This alone is not enough to guarantee each customer has at most one profile.
 
-Trong ví dụ của bài, bảng hồ sơ dùng khóa chính chia sẻ với khách hàng:
+In this lesson's example, the profile table uses a shared primary key with the customer:
 
 ```sql
 CREATE TABLE customer_profile (
@@ -58,18 +58,18 @@ CREATE TABLE customer_profile (
 );
 ```
 
-Vì `customer_id` là khóa chính, một khách hàng không thể có hai hàng hồ sơ cùng khóa đó.
+Because `customer_id` is the primary key, a customer cannot have two profile rows with that same key.
 
-Tuy nhiên, ràng buộc này không bắt buộc mọi khách hàng phải có hồ sơ. Quan hệ theo hướng khách hàng sang hồ sơ là **không hoặc một**, thường được biểu diễn bằng `profile == null` khi chưa có hồ sơ.
+However, this constraint does not require every customer to have a profile. The relationship from customer to profile is **zero or one**, usually represented by `profile == null` when no profile exists yet.
 
-Hãy phân biệt:
+Distinguish between:
 
 ```text
-Tối đa một hồ sơ: được giới hạn bởi khóa duy nhất/khóa chính phù hợp
-Bắt buộc có hồ sơ: còn cần một chính sách dữ liệu và nghiệp vụ tương ứng
+At most one profile: enforced by an appropriate unique key/primary key
+Required profile: also requires a corresponding data and business policy
 ```
 
-## 3. Schema và dữ liệu đầy đủ
+## 3. Complete Schema and Data
 
 ```sql
 CREATE TABLE customer (
@@ -94,7 +94,7 @@ CREATE INDEX idx_purchase_order_customer
     ON purchase_order(customer_id);
 ```
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 erDiagram
@@ -115,7 +115,7 @@ erDiagram
     }
 ```
 
-Dữ liệu thực hành:
+Practice data:
 
 ```sql
 INSERT INTO customer (id, name)
@@ -143,19 +143,19 @@ INSERT INTO purchase_order (id, customer_id, total_amount)
 VALUES (1003, 103, 250.00);
 ```
 
-Các trường hợp được tạo ra:
+Cases created:
 
-| Khách hàng | Hồ sơ | Đơn hàng |
+| Customer | Profile | Orders |
 | --- | --- | --- |
-| `101` | Có hồ sơ và số điện thoại | Hai đơn |
-| `102` | Chưa có hồ sơ | Chưa có đơn |
-| `103` | Có hồ sơ nhưng số điện thoại null | Một đơn |
+| `101` | Has profile and phone number | Two orders |
+| `102` | No profile yet | No orders yet |
+| `103` | Has profile but phone number is null | One order |
 
-Khách hàng `103` giúp phân biệt “không có hồ sơ” với “có hồ sơ nhưng một thuộc tính chưa có giá trị”.
+Customer `103` helps distinguish "has no profile" from "has a profile, but one attribute has no value yet".
 
-## 4. Mô hình Java cho kết quả đọc
+## 4. Java Models for Read Results
 
-### 4.1. Hồ sơ
+### 4.1. Profile
 
 ```java
 package com.example.customer;
@@ -185,7 +185,7 @@ public class ProfileView {
 }
 ```
 
-### 4.2. Một đơn hàng
+### 4.2. Single Order
 
 ```java
 package com.example.customer;
@@ -217,7 +217,7 @@ public class OrderSummary {
 }
 ```
 
-### 4.3. Khách hàng chứa một đối tượng và một tập phần tử
+### 4.3. Customer Containing One Object and One Collection of Elements
 
 ```java
 package com.example.customer;
@@ -268,9 +268,9 @@ public class CustomerDetail {
 }
 ```
 
-Đây là mô hình đọc theo nhu cầu truy vấn, không phải yêu cầu phải sao chép toàn bộ schema vào một đồ thị Java duy nhất. Một màn hình chỉ cần tên và tổng số đơn có thể dùng projection nhỏ hơn.
+This is a read model tailored to query needs, not a requirement to mirror the entire schema into a single Java graph. A screen that only needs the name and total order count can use a smaller projection.
 
-## 5. Viết JOIN với nhãn cột rõ ràng
+## 5. Writing JOINs with Clear Column Labels
 
 ```sql
 SELECT c.id AS customer_id,
@@ -285,22 +285,22 @@ LEFT JOIN purchase_order o ON o.customer_id = c.id
 ORDER BY c.id, o.id;
 ```
 
-Kết quả khái niệm:
+Conceptual result:
 
-| Khách hàng | ID hồ sơ | Điện thoại | ID đơn |
+| Customer | Profile ID | Phone | Order ID |
 | --- | --- | --- | --- |
 | 101 | 101 | 0901000001 | 1001 |
 | 101 | 101 | 0901000001 | 1002 |
 | 102 | `NULL` | `NULL` | `NULL` |
 | 103 | 103 | `NULL` | 1003 |
 
-Có bốn hàng SQL nhưng chỉ có ba khách hàng. Thông tin hồ sơ của khách hàng `101` lặp lại vì khách hàng ấy có hai đơn.
+There are four SQL rows but only three customers. Customer `101`'s profile information repeats because that customer has two orders.
 
-Alias phân biệt vai trò của từng ID. Không dùng những cột cùng nhãn `id` rồi mong tên bảng SQL tự giúp MyBatis biết dữ liệu nào thuộc đối tượng nào.
+Aliases distinguish the role of each ID. Do not use columns with the same `id` label and expect SQL table names alone to tell MyBatis which object each piece of data belongs to.
 
-`LEFT JOIN` giữ khách hàng không có quan hệ con. Đổi sang `INNER JOIN` là thay đổi ý nghĩa tập kết quả, không chỉ là một lựa chọn cú pháp.
+`LEFT JOIN` preserves customers without child relationships. Switching to `INNER JOIN` changes the meaning of the result set, not just the syntax.
 
-## 6. Ánh xạ một–một bằng `association`, một–nhiều bằng `collection`
+## 6. Mapping One-to-One with `association` and One-to-Many with `collection`
 
 Mapper:
 
@@ -362,38 +362,38 @@ XML:
 </mapper>
 ```
 
-Các vai trò chính:
+Main roles:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 | --- | --- |
-| `resultMap.type` | Kiểu khách hàng gốc |
-| `association.property` | Thuộc tính giữ một đối tượng liên quan |
-| `association.javaType` | Kiểu đối tượng liên quan khi cần chỉ rõ |
-| `collection.property` | Thuộc tính giữ tập phần tử |
-| `collection.ofType` | Kiểu một phần tử trong tập |
-| `<id>` tại mỗi cấp | Định danh đối tượng ở cấp ánh xạ đó |
+| `resultMap.type` | Root customer type |
+| `association.property` | Property holding a single related object |
+| `association.javaType` | Type of the related object when it needs to be specified explicitly |
+| `collection.property` | Property holding a collection of elements |
+| `collection.ofType` | Type of a single element in the collection |
+| `<id>` at each level | Object identifier at that mapping level |
 
-Danh sách `List<CustomerDetail>` ngoài cùng được mô tả ở kiểu trả về Mapper. Nó khác `orders` bên trong mỗi khách hàng.
+The outermost `List<CustomerDetail>` is declared as the Mapper return type. It is distinct from `orders` inside each customer.
 
-## 7. MyBatis xây đồ thị như thế nào?
+## 7. How Does MyBatis Build the Graph?
 
-Với hai hàng đầu:
+For the first two rows:
 
 ```text
-Hàng 1
+Row 1
 customer_id = 101
 profile_customer_id = 101
 order_id = 1001
 
-Hàng 2
+Row 2
 customer_id = 101
 profile_customer_id = 101
 order_id = 1002
 ```
 
-Các định danh cho MyBatis thông tin để nhận diện lại cùng khách hàng và cùng hồ sơ, đồng thời thêm hai đơn khác nhau.
+Identifiers give MyBatis the information to recognize the same customer and the same profile again while adding two distinct orders.
 
-Kết quả mong muốn:
+Expected result:
 
 ```text
 CustomerDetail 101
@@ -406,36 +406,36 @@ CustomerDetail 101
     └── OrderSummary 1002
 ```
 
-Không dùng tên khách hàng hoặc số tiền làm định danh thay cho khóa nếu các giá trị ấy có thể trùng.
+Do not use customer name or total amount as an identifier instead of a key if those values can collide.
 
-MyBatis có cơ chế suy ra khóa kết quả trong các trường hợp không khai báo `<id>`, nhưng với nested result mapping, định danh tường minh giúp hợp đồng rõ ràng và tránh phụ thuộc vào những cột không phù hợp.
+MyBatis has a mechanism to infer result keys when `<id>` is not declared, but with nested result mapping, explicit identifiers make the contract clear and avoid relying on unsuitable columns.
 
-Với khóa ghép, khai báo đủ những thành phần cần để phân biệt đối tượng. Một `customer_id` chỉ duy nhất bên trong một tenant không phải định danh đầy đủ cho truy vấn đi qua nhiều tenant.
+For composite keys, declare all components needed to distinguish objects. A `customer_id` that is only unique within one tenant is not a complete identifier for queries spanning multiple tenants.
 
-## 8. Phân biệt không có đối tượng với thuộc tính null
+## 8. Distinguishing a Missing Object from a Null Attribute
 
-Với khách hàng `102`:
+For customer `102`:
 
 ```text
 profile_customer_id = NULL
 profile_phone = NULL
 ```
 
-nên:
+so:
 
 ```text
 profile = null
 orders = []
 ```
 
-Với khách hàng `103`:
+For customer `103`:
 
 ```text
 profile_customer_id = 103
 profile_phone = NULL
 ```
 
-nên:
+so:
 
 ```text
 profile != null
@@ -443,17 +443,17 @@ profile.customerId = 103
 profile.phone = null
 ```
 
-Đó là lý do `notNullColumn` của hồ sơ dùng khóa `profile_customer_id`, không dùng cột `profile_phone` có thể null dù hồ sơ tồn tại.
+That is why `notNullColumn` for the profile uses the key `profile_customer_id`, rather than `profile_phone`, which can be null even when the profile exists.
 
-Với collection, `notNullColumn="order_id"` giúp tránh thêm một phần tử con toàn null cho khách hàng chưa có đơn.
+For the collection, `notNullColumn="order_id"` avoids adding an all-null child element for customers who have no orders yet.
 
-Đừng dùng `COALESCE` để thay ID con null thành `0` chỉ để làm các trường khác null ít hơn. Một giá trị thay thế ở cột định danh có thể khiến mapping hoặc mã nghiệp vụ hiểu nhầm rằng quan hệ tồn tại.
+Do not use `COALESCE` to replace a null child ID with `0` just to make other fields less null. A surrogate value in an identifier column can cause the mapping or business code to mistakenly assume the relationship exists.
 
-## 9. Tách resultMap con để tái sử dụng
+## 9. Extracting Child resultMaps for Reuse
 
-Khi hồ sơ hoặc đơn hàng được đọc ở nhiều truy vấn, có thể tách mapping con và dùng `columnPrefix`.
+When profiles or orders are read across multiple queries, you can extract child mappings and use `columnPrefix`.
 
-Ví dụ phần hồ sơ:
+Example for the profile part:
 
 ```xml
 <resultMap id="profileResult"
@@ -464,7 +464,7 @@ Ví dụ phần hồ sơ:
 </resultMap>
 ```
 
-Trong resultMap cha:
+In the parent resultMap:
 
 ```xml
 <association property="profile"
@@ -473,22 +473,22 @@ Trong resultMap cha:
              notNullColumn="customer_id"/>
 ```
 
-Các nhãn hiệu lực là:
+The effective labels are:
 
 ```text
 customer_id + profile_ -> profile_customer_id
 phone + profile_       -> profile_phone
 ```
 
-Prefix được ghép vào tên cột tương đối của mapping con. Nó không tự viết alias trong SQL; projection vẫn phải cung cấp những nhãn đó.
+The prefix is prepended to the relative column names of the child mapping. It does not write aliases into SQL automatically; the projection must still provide those labels.
 
-Cơ chế tương tự dùng được cho `<collection>` tham chiếu resultMap phần tử. Không ghi prefix cả trong tên cột con lẫn nơi tham chiếu nếu điều đó làm tiền tố bị lặp.
+The same mechanism works for `<collection>` referencing an element resultMap. Do not write the prefix in both the child column names and the reference site if doing so causes the prefix to be duplicated.
 
-## 10. Truy vấn lồng là một lựa chọn khác
+## 10. Nested Queries as an Alternative
 
-Thay vì JOIN mọi dữ liệu trong một ResultSet, có thể lấy khách hàng trước rồi dùng statement khác nạp từng quan hệ.
+Instead of JOINing all data in a single ResultSet, you can fetch customers first and then use other statements to load each relationship.
 
-Ví dụ một resultMap khác trong cùng namespace:
+Example of another resultMap in the same namespace:
 
 ```xml
 <resultMap id="customerDetailBySelect"
@@ -533,93 +533,93 @@ Ví dụ một resultMap khác trong cùng namespace:
 </select>
 ```
 
-Mapper có thể thêm:
+The Mapper can add:
 
 ```java
 List<CustomerDetail> findAllDetailsBySelect();
 ```
 
-`column="{customerId=customer_id}"` chuyển giá trị cột của hàng cha thành tham số có tên `customerId` cho statement con.
+`column="{customerId=customer_id}"` passes the parent row's column value as a parameter named `customerId` to the child statement.
 
-Đừng nhầm `column` ở nested select với một `<id>` của đối tượng con. Ở đây nó mô tả đầu vào của truy vấn khác.
+Do not confuse `column` in a nested select with an `<id>` of the child object. Here it describes the input to another query.
 
-Statement con của collection vẫn dùng `OrderSummary` làm kiểu mỗi kết quả. Nó không khai báo `resultType="List"`.
+The child statement of a collection still uses `OrderSummary` as the result type of each element. It does not declare `resultType="List"`.
 
-## 11. Chọn JOIN, nested select hay lấy theo lô
+## 11. Choosing Between JOIN, Nested Select, and Batch Loading
 
-| Cách đọc | Điểm phù hợp | Chi phí cần quản lý |
+| Read approach | Best fit | Cost to manage |
 | --- | --- | --- |
-| JOIN và nested resultMap | Cần đồ thị đầy đủ, quan hệ có kích thước phù hợp | Lặp cột cha, số hàng tăng theo số con |
-| Nested select eager | Truy vấn con tách rõ, cần quan hệ ngay | Có thể tạo N+1 |
-| Nested select lazy | Chỉ một số nơi cần truy cập quan hệ | Truy vấn phát sinh lúc truy cập, vòng đời phiên |
-| Lấy cha rồi lấy con theo lô | Trang cha có nhiều đối tượng, muốn tránh N truy vấn riêng | Cần nhóm và gán kết quả rõ ràng |
+| JOIN and nested resultMap | Full graph needed, moderate relationship sizes | Repeated parent columns, row count grows with children |
+| Eager nested select | Clearly separated child queries, relationships needed immediately | Can cause N+1 |
+| Lazy nested select | Only some paths access the relationship | Queries triggered on access, session lifecycle |
+| Load parents then batch-load children | Parent page has many objects, want to avoid N separate queries | Requires explicit grouping and assignment of results |
 
-Với N khách hàng và hai quan hệ eager qua nested select, một kiểu chi phí thường gặp là một truy vấn cha cộng hai truy vấn cho mỗi khách hàng. Cache và dữ liệu tham số có thể ảnh hưởng số lần thực thi thật, nhưng không nên mặc định cache sẽ che chi phí thiết kế.
+With N customers and two eager relationships via nested select, a common cost pattern is one parent query plus two queries per customer. Caching and parameter data can affect actual execution counts, but you should not assume caching will hide design costs.
 
-Lazy loading chỉ trì hoãn, không tự gom các truy vấn riêng thành truy vấn theo lô. Truy cập collection, serialize đối tượng hoặc ghi log có thể dẫn tới nạp dữ liệu theo cấu hình proxy và trigger thực tế.
+Lazy loading only defers; it does not automatically batch individual queries into a batch query. Accessing a collection, serializing objects, or logging can trigger data loading depending on the actual proxy configuration and triggers.
 
-Khi lấy theo lô, một thiết kế có thể:
+When batch loading, a design can:
 
-1. Lấy trang khách hàng.
-2. Lấy các hồ sơ theo tập ID khách hàng.
-3. Lấy các đơn theo tập ID khách hàng.
-4. Nhóm và gán chúng vào đúng đối tượng cha.
+1. Fetch the page of customers.
+2. Fetch profiles for the set of customer IDs.
+3. Fetch orders for the set of customer IDs.
+4. Group and assign them to the right parent objects.
 
-Cần xử lý danh sách ID rỗng và giới hạn số tham số của hệ quản trị. Đây là một chiến lược được triển khai có chủ đích, không phải hành vi tự động của `<collection select="...">`.
+You need to handle empty ID lists and DBMS parameter limits. This is an intentionally implemented strategy, not automatic behavior of `<collection select="...">`.
 
-## 12. Phân trang và nhiều quan hệ một–nhiều
+## 12. Pagination and Multiple One-to-Many Relationships
 
-### 12.1. Phân trang đúng đơn vị
+### 12.1. Paginating by the Right Unit
 
-Nếu giới hạn trực tiếp số hàng của truy vấn JOIN, một khách hàng nhiều đơn có thể chiếm nhiều hàng. Trang có thể thiếu khách hàng hoặc chỉ có một phần collection con.
+If you limit the row count of a JOIN query directly, one customer with many orders can occupy multiple rows. A page may end up with fewer customers or only a partial child collection.
 
-Nếu mục tiêu là trang khách hàng, hãy thiết kế việc chọn trang cha trước rồi lấy các quan hệ cần thiết, bằng một truy vấn dẫn xuất/CTE phù hợp hệ quản trị hoặc bằng các truy vấn riêng có kiểm soát.
+If the goal is a page of customers, design the query to select the parent page first and then fetch the required relationships, using a derived query/CTE suited to the DBMS or controlled separate queries.
 
-Tổng số dùng cho phân trang cũng phải đếm khách hàng, không vô tình đếm các hàng join.
+The total count used for pagination must also count customers, rather than accidentally counting joined rows.
 
-### 12.2. Join nhiều tập con có thể nhân dữ liệu
+### 12.2. Joining Multiple Child Sets Can Multiply Rows
 
-Một khách hàng có hai đơn và ba nhãn có thể tạo sáu tổ hợp hàng nếu join cả hai quan hệ một–nhiều trong một câu lệnh.
+A customer with two orders and three tags can produce six row combinations if both one-to-many relationships are joined in a single statement.
 
-Các `<id>` phù hợp giúp nhận diện phần tử khi xây đồ thị, nhưng không loại bỏ chi phí các hàng được cơ sở dữ liệu xử lý và truyền về.
+Appropriate `<id>` declarations help identify elements when building the graph, but they do not eliminate the cost of rows processed and transferred by the database.
 
-Nếu chỉ cần tổng số đơn hoặc tổng tiền, dùng projection tổng hợp có thể phù hợp hơn việc nạp toàn bộ đồ thị rồi tính trong Java.
+If you only need order counts or total amounts, an aggregate projection may be more suitable than loading the entire graph and computing in Java.
 
-## 13. Điều kiện lọc cần khớp ý nghĩa quan hệ trả về
+## 13. Filter Conditions Must Match Returned Relationship Semantics
 
-Với `LEFT JOIN`, điều kiện phía con đặt trong `WHERE` có thể loại các cha không có con:
+With `LEFT JOIN`, a child condition placed in `WHERE` can filter out parents without children:
 
 ```sql
 WHERE o.total_amount > 100
 ```
 
-Nếu yêu cầu là giữ mọi khách hàng nhưng chỉ đưa các đơn thỏa điều kiện vào collection, điều kiện cần được thiết kế theo mục tiêu đó ở JOIN hoặc truy vấn con.
+If the requirement is to keep all customers but only include matching orders in the collection, the condition needs to be designed for that goal in the JOIN or child query.
 
-Một yêu cầu khác là “chỉ lấy khách hàng có ít nhất một đơn trên 100, nhưng trả toàn bộ đơn của họ”. Nó không giống “collection chỉ có các đơn trên 100”. Có thể cần `EXISTS` để lọc cha và một đường lấy toàn bộ con riêng.
+Another requirement is "only fetch customers who have at least one order over 100, but return all of their orders". That is not the same as "the collection only contains orders over 100". You may need `EXISTS` to filter parents and a separate path to fetch all children.
 
-Hãy xác định liệu `orders` là toàn bộ đơn hay chỉ là tập đã lọc. Tên thuộc tính và hợp đồng phía gọi cần phản ánh điều đó, tránh để một collection không đầy đủ được dùng như toàn bộ lịch sử.
+Determine whether `orders` represents all orders or only a filtered subset. Property names and caller contracts should reflect that, avoiding an incomplete collection being treated as the complete history.
 
-## 14. Giao dịch và thao tác ghi không tự đi theo đồ thị
+## 14. Transactions and Write Operations Do Not Follow the Graph Automatically
 
-Khai báo `association` và `collection` chủ yếu mô tả cách đọc kết quả. Nó không tự tạo cascade insert/update/delete hoặc tự ghi những thay đổi trên các đối tượng con.
+`association` and `collection` declarations primarily describe how results are read. They do not automatically generate cascade inserts/updates/deletes or persist changes made on child objects.
 
-Ví dụ sửa:
+For example, modifying:
 
 ```java
 customer.getOrders().add(newOrder);
 ```
 
-không tự phát sinh `INSERT` chỉ vì `orders` đã được khai báo bằng `<collection>`. Ứng dụng cần gọi các statement ghi được thiết kế tương ứng.
+does not automatically emit an `INSERT` just because `orders` is declared with `<collection>`. The application must call the correspondingly designed write statements.
 
-Nếu thêm khách hàng, hồ sơ và đơn trong cùng một nghiệp vụ, hãy quản lý giao dịch để các thao tác cần nguyên tử cùng commit hoặc cùng rollback. Khi khóa cha do cơ sở dữ liệu sinh, phải nhận được khóa trước khi dùng làm khóa ngoại ở các lệnh con.
+If adding a customer, profile, and orders in the same business operation, manage transactions so that operations requiring atomicity commit or roll back together. When parent keys are generated by the database, you must obtain the key before using it as a foreign key in child statements.
 
-Với cách đọc bằng nhiều truy vấn, mức nhất quán giữa các lần đọc phụ thuộc giao dịch và mức cô lập. Một annotation chỉ định đọc không tự bảo đảm mọi hệ quản trị luôn cung cấp cùng một snapshot theo mọi cấu hình.
+With multi-query reads, the consistency level across reads depends on the transaction and isolation level. A read annotation alone does not guarantee that every DBMS will always provide the same snapshot under every configuration.
 
-Trong Spring Boot, Mapper cần dùng đúng DataSource và transaction manager. Với lazy loading, nên hoàn thành việc nạp hoặc chuyển sang DTO trong phạm vi phiên/giao dịch được quản lý phù hợp, thay vì dựa vào một phiên đã đóng.
+In Spring Boot, Mappers must use the right DataSource and transaction manager. With lazy loading, you should finish loading or convert to DTOs within a properly managed session/transaction scope rather than relying on an already closed session.
 
-## 15. Kiểm thử cả cấu trúc và dữ liệu
+## 15. Testing Both Structure and Data
 
-Với fixture nền, phần xác nhận JUnit có thể là:
+With the baseline fixture, the JUnit assertions can be:
 
 ```java
 List<CustomerDetail> customers = mapper.findAllDetails();
@@ -649,56 +649,56 @@ assertNull(binh.getProfile().getPhone());
 assertEquals(1, binh.getOrders().size());
 ```
 
-Đoạn kiểm tra cần fixture, Mapper thật, JUnit và vòng đời `SqlSession` hoặc ngữ cảnh Spring đã được cấu hình. Kiểm tra theo vị trí dựa trên `ORDER BY` của SQL mẫu.
+This check requires the fixture, a real Mapper, JUnit, and a configured `SqlSession` lifecycle or Spring context. Positional checks rely on the `ORDER BY` in the sample SQL.
 
-Những ca có giá trị khác:
+Other valuable cases:
 
-- Không có khách hàng: danh sách gốc rỗng.
-- Nhiều khách hàng có cùng tên nhưng khác ID.
-- Hai con khác ID nhưng có giá trị hiển thị giống nhau.
-- Dữ liệu nullable trong đối tượng con vẫn hiện diện.
-- Khóa ghép trong mô hình đa tenant.
-- Phân trang không cắt dở collection con.
-- Nested select có số truy vấn đúng ngân sách đọc.
+- No customers: root list is empty.
+- Multiple customers with the same name but different IDs.
+- Two children with different IDs but identical display values.
+- Nullable data in a child object that is still present.
+- Composite keys in a multi-tenant model.
+- Pagination without splitting a child collection mid-way.
+- Nested select staying within its read query budget.
 
-Mock Mapper không kiểm tra SQL, định danh hay `notNullColumn`. Kiểm thử tích hợp mới chứng minh đồ thị được tạo đúng qua MyBatis và JDBC.
+Mocking the Mapper does not test SQL, identifiers, or `notNullColumn`. Only integration tests prove the graph is built properly through MyBatis and JDBC.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Một khách hàng bị lặp ở danh sách gốc | Định danh cha, alias và cấu trúc nested resultMap |
-| Hồ sơ không null khi thật sự không tồn tại | Cột hiện diện, giá trị thay thế trong SQL và `notNullColumn` |
-| Hồ sơ mất khi chỉ số điện thoại null | Đang dùng cột nghiệp vụ nullable làm điều kiện hiện diện |
-| Collection có một phần tử toàn null | `LEFT JOIN` và điều kiện hiện diện của con |
-| Con bị thiếu hoặc gộp nhầm | ID con, khóa ghép và projection |
-| SQL có nhiều hồ sơ cho cùng khách hàng | Ràng buộc schema hoặc điều kiện JOIN không giữ quan hệ một–một |
-| Nạp danh sách làm phát sinh nhiều truy vấn | Nested select eager hoặc truy cập nhiều quan hệ lazy |
-| Trang có ít cha hơn mong muốn | Phân trang trên hàng join thay vì đối tượng cha |
-| Sửa đồ thị Java nhưng cơ sở dữ liệu không thay đổi | Chưa gọi các statement ghi tương ứng |
+| A customer is duplicated in the root list | Parent identifier, aliases, and nested resultMap structure |
+| Profile is non-null when it does not actually exist | Presence column, replacement values in SQL, and `notNullColumn` |
+| Profile disappears when only the phone number is null | Using a nullable business column as the presence check |
+| Collection has an all-null element | `LEFT JOIN` and child presence condition |
+| Children are missing or wrongly merged | Child ID, composite key, and projection |
+| SQL returns multiple profiles for the same customer | Schema constraints or JOIN condition not enforcing one-to-one |
+| Loading a list triggers many queries | Eager nested select or accessing multiple lazy relationships |
+| Page has fewer parents than expected | Paginating on joined rows instead of parent objects |
+| Modifying the Java graph leaves the database unchanged | Corresponding write statements were not called |
 
-Cache không sửa một mapping sai hoặc một schema thiếu ràng buộc. `TypeHandler` có thể giải quyết chuyển kiểu của một cột, nhưng không thay thế cách mô tả quan hệ và định danh đối tượng.
+Caching does not fix a broken mapping or a schema missing constraints. A `TypeHandler` can handle type conversion for a column, but it does not replace relationship descriptions and object identifiers.
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-1. Tạo schema có hồ sơ dùng khóa chính chia sẻ và bảng đơn có khóa ngoại không duy nhất.
-2. Viết SQL JOIN với alias riêng cho từng cấp.
-3. Tạo resultMap dùng `association` cho hồ sơ và `collection` cho đơn.
-4. Xác nhận ba khách hàng có cấu trúc đúng theo fixture.
-5. Tách một resultMap con để tái sử dụng với `columnPrefix`.
-6. Viết một phiên bản nested select và quan sát số truy vấn thực tế.
-7. Thử một điều kiện lọc đơn, ghi rõ bạn đang lọc cha hay lọc phần tử trong collection.
-8. Mô tả cách thêm một khách hàng cùng hồ sơ và đơn trong một giao dịch, nêu những statement ghi cần gọi.
+1. Create a schema with a profile using a shared primary key and an order table with a non-unique foreign key.
+2. Write a SQL JOIN with distinct aliases for each level.
+3. Create a resultMap using `association` for the profile and `collection` for orders.
+4. Verify that the three customers have the exact structure matching the fixture.
+5. Extract a child resultMap for reuse with `columnPrefix`.
+6. Write a nested select version and observe the actual number of queries.
+7. Try an order filter condition, noting explicitly whether you are filtering parents or elements inside the collection.
+8. Describe how to insert a customer along with a profile and orders in a single transaction, specifying which write statements need to be called.
 
-Bạn hoàn thành bài khi có thể phân biệt ràng buộc quan hệ trong schema, hình dạng đối tượng Java và chiến lược SQL dùng để nạp dữ liệu.
+You have completed this lesson when you can distinguish relationship constraints in the schema, Java object shapes, and the SQL strategies used to load the data.
 
-## 18. Các điểm cần ghi nhớ
+## 18. Key Takeaways
 
-- Một–một cần ràng buộc duy nhất phù hợp, không chỉ một khóa ngoại.
-- `association` ánh xạ một đối tượng; `collection` ánh xạ tập phần tử bên trong cha.
-- Alias và `<id>` tại các cấp giúp xây đồ thị đúng từ các hàng JOIN.
-- Dùng cột hiện diện đáng tin cậy để phân biệt không có con với con có thuộc tính null.
-- JOIN, nested select và lấy theo lô có chi phí khác nhau; lazy loading chỉ trì hoãn việc đọc.
-- Phân trang và lọc phải theo đúng đơn vị, đúng mức đầy đủ của quan hệ cần trả.
-- Mapping đọc không tự thực hiện cascade ghi; ứng dụng vẫn chủ động SQL và giao dịch.
-- Kiểm thử cần xác nhận số cha, số con, định danh và dữ liệu của từng quan hệ quan trọng.
+- One-to-one requires an appropriate unique constraint, not just a foreign key.
+- `association` maps a single object; `collection` maps a set of elements inside a parent.
+- Aliases and `<id>` elements at each level allow the graph to be built accurately from JOIN rows.
+- Use a reliable presence column to distinguish a missing child from a child with null attributes.
+- JOIN, nested select, and batch loading have different costs; lazy loading only defers reads.
+- Pagination and filtering must match the right unit and the intended completeness of the returned relationship.
+- Read mappings do not automatically perform write cascades; the application remains in control of SQL and transactions.
+- Tests should verify parent count, child count, identifiers, and data for each critical relationship.

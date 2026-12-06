@@ -1,106 +1,106 @@
-# Quản lý tệp mẫu `.env.example` và dữ liệu riêng của từng môi trường
+# Managing `.env.example` Template Files and Per-Environment Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `.env.example` trong một repository Docker Compose và vì sao nó **không phải tệp biến Compose tự động nạp**.
-- Tổ chức biến cấu hình chung, biến dành riêng cho **development**, **integration test/CI** và **staging/production** mà không đặt thông tin nhạy cảm trong Git.
-- Phân biệt `.env` / `--env-file` dùng để **nội suy Compose**, với `services.<tên>.env_file` và `environment` dùng để **cấp biến vào container**.
-- Thiết kế tệp mẫu có tên biến, giá trị mặc định **không bí mật**, hướng dẫn cho biến bắt buộc, đồng thời tránh đồng bộ credential thật.
-- Dùng `docker compose config` để xác minh bộ giá trị của từng môi trường; chẩn đoán sai lệch do biến shell, đường dẫn, tệp chưa tạo và thứ tự ưu tiên.
-- Đưa quy trình trên vào onboarding, lập trình nhóm và CI mà vẫn giữ stack nhiều container có khả năng tái tạo.
+- Explain the role of `.env.example` in a Docker Compose repository and why it is **not a variable file automatically loaded by Compose**.
+- Organize shared configuration variables alongside variables specific to **development**, **integration testing/CI**, and **staging/production** without storing sensitive data in Git.
+- Distinguish `.env` / `--env-file` used for **Compose interpolation** from `services.<name>.env_file` and `environment` used to **pass variables into containers**.
+- Design template files with variable names, **non-secret** default values, and guidance for required variables, while avoiding syncing real credentials.
+- Use `docker compose config` to verify each environment's value set; diagnose discrepancies caused by shell variables, paths, missing files, and precedence order.
+- Integrate this workflow into onboarding, team development, and CI while keeping multi-container stacks reproducible.
 
-Bài thuộc chương **Biến môi trường container** của module **DEVOPS_DOCKER_COMPOSE**. Phạm vi module là khai báo và vận hành ứng dụng nhiều container qua service, network, volume, biến môi trường, healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, quản lý phụ thuộc, secrets và dữ liệu bền vững. Trong phạm vi đó, **quản lý bộ giá trị cấu hình** là nhiệm vụ tách biệt với **khai báo cấu trúc ứng dụng**: cùng một tệp Compose có thể dùng cho nhiều môi trường mà không phải sửa image, service hoặc logic của ứng dụng mỗi lần.
+This lesson belongs to the **Container Environment Variables** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module covers declaring and operating multi-container applications across services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration-testing stacks; and managing dependencies, secrets, and persistent data. Within that scope, **managing configuration value sets** is separate from **declaring application structure**: the same Compose file can serve multiple environments without editing images, services, or application logic every time.
 
-## 1. `.env.example` là hợp đồng cấu hình, không phải kho mật khẩu
+## 1. `.env.example` Is a Configuration Contract, Not a Password Store
 
-Một repository có thể chứa:
+A repository might contain:
 
 ```text
 project/
 ├── compose.yaml
-├── .env.example       # Mẫu được commit, không có credential thật
-├── .env               # Bản local của từng người, không commit
+├── .env.example       # Committed template, no real credentials
+├── .env               # Each person's local copy, not committed
 ├── .gitignore
 └── app/
     └── ...
 ```
 
-Ý nghĩa của hai tệp:
+Meaning of these files:
 
-| Tệp | Vai trò | Có nên commit? | Ai cung cấp giá trị? |
+| File | Role | Should It Be Committed? | Who Supplies the Values? |
 | --- | --- | --- | --- |
-| `.env.example` | **Hợp đồng/danh mục**: liệt kê tên biến, giá trị mẫu không nhạy cảm, giải thích các biến cần thiết. | **Có**, nếu nội dung chỉ là giá trị minh họa an toàn. | Nhóm phát triển bảo trì cùng mã nguồn. |
-| `.env` | Giá trị cụ thể cho phiên làm việc/địa phương, có thể khác theo từng máy. | **Không**, nếu có dữ liệu cá nhân/môi trường hoặc bí mật. | Mỗi thành viên tạo từ mẫu; có thể được công cụ dev cấp. |
-| `env/dev.env`, `env/ci.env` | Bộ giá trị dành riêng cho môi trường và được chọn bằng `--env-file`. | Tùy chính sách; **không commit** nếu có dữ liệu riêng hoặc bí mật. | Lập trình viên, CI job hoặc hệ thống quản lý cấu hình. |
-| `env/dev.env.example` | Mẫu cho riêng môi trường dev. | Có, với giá trị an toàn. | Nhóm phát triển. |
-| Secret store / vault | Mật khẩu, token, khóa riêng, giá trị không nên lưu trong file mẫu hoặc Git. | Không lưu giá trị trong repository. | Hệ thống quản lý bí mật/identity của tổ chức. |
+| `.env.example` | **Contract/catalog**: lists variable names, non-sensitive sample values, and notes on required variables. | **Yes**, provided contents are only safe sample values. | The development team maintains it alongside source code. |
+| `.env` | Concrete values for a local session, which may differ per machine. | **No**, if it holds personal/environment data or secrets. | Each team member creates it from the template; may be provisioned by dev tooling. |
+| `env/dev.env`, `env/ci.env` | Per-environment value sets selected via `--env-file`. | Policy-dependent; **do not commit** if holding private data or secrets. | Developers, CI jobs, or configuration management systems. |
+| `env/dev.env.example` | Template specifically for the dev environment. | Yes, with safe values. | Development team. |
+| Secret store / vault | Passwords, tokens, private keys—values that should not live in templates or Git. | Never store values in the repository. | Organization's secrets/identity management system. |
 
-**Quy tắc rất quan trọng:** Docker Compose có thể tự tìm tệp `.env` mặc định (tùy working directory, project directory và cách chọn file), nhưng **không tự tìm `.env.example`**. Tên `.env.example` là **quy ước làm việc của nhóm**, không phải một cơ chế nạp biến đặc biệt.
+**Critical rule:** Docker Compose can automatically look up a default `.env` file (depending on working directory, project directory, and file selection), but it **never automatically loads `.env.example`**. The name `.env.example` is a **team workflow convention**, not a special variable-loading mechanism.
 
-Vì vậy, sau khi clone repository, học viên cần **sao chép/khởi tạo một file được Compose sử dụng**, hoặc truyền file qua `--env-file`. Chỉ có `.env.example` trong repo không chứng minh Compose đã nhận những giá trị bên trong nó.
+Therefore, after cloning a repository, learners must **copy/initialize a file used by Compose**, or pass a file explicitly via `--env-file`. Merely having `.env.example` in the repo does not mean Compose receives any values inside it.
 
-### 1.1. Một tệp mẫu tốt nên chứa gì?
+### 1.1. What Should a Good Template File Contain?
 
-Ví dụ `.env.example`:
+Example `.env.example`:
 
 ```dotenv
-# Giá trị minh họa không bí mật dành cho môi trường local.
-# Sao chép thành .env và thay đổi cho máy của bạn.
+# Non-secret sample values for local development.
+# Copy to .env and adjust for your machine.
 
 APP_MODE=development
 LOG_LEVEL=info
 WEB_PORT=8080
 IMAGE_TAG=alpine
 
-# Các biến bắt buộc phải được xác định rõ trong compose.yaml.
-# Ví dụ CI có thể đặt APP_MODE=integration và WEB_PORT=18080.
+# Required variables must be explicitly enforced in compose.yaml.
+# For example, CI may set APP_MODE=integration and WEB_PORT=18080.
 
-# Mật khẩu, token, khóa riêng KHÔNG được ghi giá trị thật ở đây.
-# Hãy dùng secret store/Compose secrets theo quy trình dự án.
+# Real passwords, tokens, and private keys MUST NOT be written here.
+# Use a secret store/Compose secrets per project policy.
 ```
 
-Đặc điểm tốt:
+Good characteristics:
 
-1. **Đầy đủ tên biến được cấu hình công khai**: người mới biết cần chuẩn bị những gì.
-2. **Giá trị mặc định an toàn và sử dụng được để thực hành**, nhưng không chứa tên host nội bộ nhạy cảm, token hoặc dữ liệu người dùng.
-3. **Đơn vị và ý nghĩa rõ ràng**: `WEB_PORT` là cổng **trên host**, `LOG_LEVEL` có thể nhận `debug/info/warn`, `APP_MODE` có tập giá trị do ứng dụng quy định.
-4. **Biến bắt buộc được tài liệu hóa**: nơi cấp giá trị, cách kiểm tra và người chịu trách nhiệm, không dùng chuỗi giống mật khẩu thật để “lấp chỗ trống”.
-5. **Thay đổi đồng bộ với code/Compose**: khi thêm hoặc bỏ biến trong ứng dụng, cập nhật mẫu và hướng dẫn kiểm tra ngay trong cùng thay đổi.
+1. **Complete list of public configuration variable names**: newcomers know what to prepare.
+2. **Safe defaults usable for hands-on work**, without sensitive internal hostnames, tokens, or user data.
+3. **Clear units and meanings**: `WEB_PORT` is the **host** port, `LOG_LEVEL` accepts `debug/info/warn`, `APP_MODE` takes values defined by the application.
+4. **Required variables are documented**: where values come from, how to validate them, and who owns them—without using password-like strings as "placeholders."
+5. **Kept in sync with code/Compose**: when adding or removing variables in the app, update templates and verification notes in the same change.
 
-**Không** đưa access token thật, mật khẩu database thật, private key, cookie đăng nhập, chuỗi kết nối chứa credential, hoặc URL có thông tin nhạy cảm vào tệp mẫu. Một URL/hostname demo như `localhost` thường an toàn hơn đường dẫn hạ tầng production.
+**Never** put real access tokens, real database passwords, private keys, login cookies, connection strings with credentials, or URLs containing sensitive info into template files. Demo hostnames/URLs like `localhost` are generally safer than production infrastructure paths.
 
-## 2. Từ mẫu đến tệp riêng của người phát triển
+## 2. From Template to Developer's Own File
 
-### 2.1. Tạo tệp local từ mẫu
+### 2.1. Creating a Local File from the Template
 
-Trên Linux/macOS/WSL Bash:
+On Linux/macOS/WSL Bash:
 
 ```bash
 cp .env.example .env
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Mở `.env` vừa tạo, chỉ sửa các giá trị phù hợp với máy local, ví dụ `WEB_PORT=8088` nếu port 8080 đã được ứng dụng khác sử dụng.
+Open the newly created `.env` and adjust only values suited for the local machine, such as `WEB_PORT=8088` if port 8080 is already taken by another app.
 
-**Không cần đổi `compose.yaml` chỉ để chỉnh giá trị này.** Mục tiêu là giữ cấu trúc dịch vụ nhất quán, đưa khác biệt môi trường vào lớp giá trị cấu hình.
+**You do not need to modify `compose.yaml` just to adjust this value.** The goal is to keep service structure consistent while putting environment differences into the configuration value layer.
 
-Nếu project dùng nhiều file có tên cụ thể theo môi trường, không nhất thiết phải tạo `.env`. Ví dụ:
+If a project uses multiple files named specifically for each environment, creating `.env` is not mandatory. For example:
 
 ```bash
 cp env/dev.env.example env/dev.env
 docker compose --env-file ./env/dev.env config --quiet
 ```
 
-Trong trường hợp đó, file `env/dev.env` được chọn **tường minh** bằng `--env-file`, giảm phụ thuộc vào `.env` mặc định.
+In that case, `env/dev.env` is chosen **explicitly** with `--env-file`, reducing reliance on the default `.env`.
 
-### 2.2. Những lệnh nên chạy sau khi tạo file
+### 2.2. Commands to Run After Creating the File
 
 ```bash
 docker compose version
@@ -108,38 +108,38 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Nếu dùng file riêng:
+If using a dedicated file:
 
 ```bash
 docker compose --env-file ./env/dev.env config --quiet
 docker compose --env-file ./env/dev.env config --services
 ```
 
-`config --quiet` kiểm tra mô hình Compose mà **không tạo container**. `config --services` cho biết những service được nhận diện; nó **không** xác nhận Docker Engine đã chạy hoặc container thật đang healthy.
+`config --quiet` checks the Compose model **without creating containers**. `config --services` shows recognized services; it **does not** confirm Docker Engine is running or that real containers are healthy.
 
-Khi có bí mật trong nguồn biến, **không đăng nguyên output của `docker compose config` hoặc `config --environment`** lên log công khai vì các lệnh đó có thể hiển thị giá trị đã nội suy. Chỉ dùng `--quiet` cho bước kiểm tra tự động thông thường.
+When secrets exist in variable sources, **do not post raw output from `docker compose config` or `config --environment`** to public logs because those commands can display interpolated values. Use `--quiet` only for routine automated validation.
 
-### 2.3. Khi nào cần tạo tệp riêng cho mỗi môi trường?
+### 2.3. When Should You Create Separate Files per Environment?
 
-Bạn có thể dùng một trong hai mô hình sau:
+You can follow either of two models:
 
-- **Mô hình đơn giản cho cá nhân**: `.env.example` được commit, `.env` được bỏ qua trong Git; dùng `docker compose up` từ đúng thư mục project.
-- **Mô hình rõ ràng cho nhiều môi trường**: `env/dev.env.example`, `env/ci.env.example` được commit; mỗi môi trường có file giá trị riêng như `env/dev.env`, `env/ci.env` hoặc nguồn biến do CI secret store cấp. Lệnh luôn dùng `--env-file` tường minh.
+- **Simple model for individuals**: `.env.example` is committed, `.env` is ignored in Git; run `docker compose up` from the project directory.
+- **Explicit model for multiple environments**: `env/dev.env.example` and `env/ci.env.example` are committed; each environment has its own value file like `env/dev.env`, `env/ci.env`, or sources provisioned by a CI secret store. Commands always pass `--env-file` explicitly.
 
-Không bắt buộc dùng cả hai mô hình cùng lúc. Nếu vừa có `.env`, vừa có `env/dev.env`, lại thêm biến shell, người vận hành phải hiểu quy tắc ưu tiên mới tránh sai giá trị.
+You do not have to combine both models at once. If `.env`, `env/dev.env`, and shell variables all coexist, operators must understand precedence rules to avoid getting the wrong values.
 
-## 3. Phân biệt nội suy Compose với biến bên trong container
+## 3. Distinguishing Compose Interpolation from Variables Inside Containers
 
-Bốn tên sau dễ gây nhầm lẫn:
+These four items are easily confused:
 
-| Thành phần | Được xử lý ở đâu? | Dùng để làm gì? |
+| Component | Where Processed? | Used For What? |
 | --- | --- | --- |
-| `.env` | Docker Compose CLI khi đọc cấu hình. | Cung cấp giá trị nội suy như image tag, host port và giá trị được tham chiếu bằng cú pháp `${VAR}`. |
-| `--env-file ./env/dev.env` | Tùy chọn **toàn cục** của lệnh `docker compose`. | Chọn tệp biến cho quá trình nội suy Compose; thay đường dẫn `.env` mặc định. |
-| `services.api.env_file` | Thuộc tính **bên trong YAML**, thuộc service. | Đọc các cặp tên/giá trị và **đưa vào môi trường của container** thuộc service đó. |
-| `services.api.environment` | Thuộc tính **bên trong YAML**, thuộc service. | Đặt/ghi đè các biến môi trường của container, có thể sử dụng giá trị đã nội suy. |
+| `.env` | Docker Compose CLI while reading configuration. | Provides interpolation values such as image tags, host ports, and values referenced via `${VAR}` syntax. |
+| `--env-file ./env/dev.env` | **Global** option on the `docker compose` command. | Selects the variable file for Compose interpolation; overrides the default `.env` path. |
+| `services.api.env_file` | Property **inside YAML**, belonging to a service. | Reads name/value pairs and **injects them into the container environment** of that service. |
+| `services.api.environment` | Property **inside YAML**, belonging to a service. | Sets/overrides container environment variables; can consume interpolated values. |
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -152,28 +152,28 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
 ```
 
-Giả sử `.env` chứa `APP_MODE=integration`, `LOG_LEVEL=debug` và `defaults/runtime.env` chứa `FEATURE_FLAG=false`:
+Suppose `.env` contains `APP_MODE=integration`, `LOG_LEVEL=debug`, and `defaults/runtime.env` contains `FEATURE_FLAG=false`:
 
-- Compose dùng `.env` để **nội suy** `APP_MODE` và `LOG_LEVEL`.
-- `environment` đưa **APP_MODE=integration** và **LOG_LEVEL=debug** vào container.
-- `env_file` đưa **FEATURE_FLAG=false** vào container.
-- Một biến khác chỉ có trong `.env` nhưng **không được tham chiếu** trong `environment` và **không xuất hiện** trong `env_file` sẽ **không tự động** được đưa vào container.
+- Compose uses `.env` to **interpolate** `APP_MODE` and `LOG_LEVEL`.
+- `environment` passes **APP_MODE=integration** and **LOG_LEVEL=debug** into the container.
+- `env_file` passes **FEATURE_FLAG=false** into the container.
+- Any other variable present only in `.env` that is **not referenced** in `environment` and **absent** from `env_file` is **not automatically** passed into the container.
 
-**Điểm then chốt:** tệp `.env.example` không thay thế `env_file` của service. Việc sao chép `.env.example` thành `.env` giúp Compose có nguồn để nội suy; muốn ứng dụng trong container nhận giá trị, Compose file phải chỉ rõ cách truyền vào.
+**Key takeaway:** `.env.example` does not replace a service's `env_file`. Copying `.env.example` to `.env` gives Compose an interpolation source; for the application inside the container to receive values, the Compose file must explicitly specify how they are passed.
 
-### 3.1. Ưu tiên bên trong container
+### 3.1. Precedence Inside the Container
 
-Nếu cùng một biến xuất hiện ở nhiều nguồn, Docker Compose có thứ tự ưu tiên cho **môi trường container**. Theo tài liệu Docker, xét các nguồn điển hình:
+When the same variable appears across multiple sources, Docker Compose defines a precedence order for **the container environment**. According to Docker documentation, for typical sources:
 
-1. `docker compose run -e VAR=...` với lệnh `run`.
-2. Giá trị trong `environment` hoặc `env_file` được nội suy từ shell/nguồn file biến của Compose theo quy tắc ưu tiên tương ứng.
-3. Giá trị khai báo trực tiếp ở `environment`.
-4. Giá trị từ `env_file` của service.
-5. `ENV` mặc định bên trong image nếu Compose không cấp giá trị thay thế.
+1. `docker compose run -e VAR=...` with the `run` command.
+2. Values in `environment` or `env_file` interpolated from the shell or Compose variable files per their precedence rules.
+3. Values declared directly in `environment`.
+4. Values from the service's `env_file`.
+5. Default `ENV` inside the image if Compose supplies no replacement value.
 
-Với một service cụ thể, giá trị trong `environment` ghi đè giá trị cùng tên từ `env_file`, **kể cả nếu giá trị được khai báo là chuỗi rỗng**. Không nên suy rằng `env_file` sẽ thắng chỉ vì nằm “gần” container hơn.
+For a specific service, a value in `environment` overrides the same-named value from `env_file`, **even if declared as an empty string**. Never assume `env_file` wins simply because it feels "closer" to the container.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -185,41 +185,41 @@ services:
       LOG_LEVEL: "debug"
 ```
 
-Nếu `defaults/runtime.env` có `LOG_LEVEL=info` thì container nhận `debug`. Để tránh sự phụ thuộc khó kiểm soát, mỗi nhóm nên quy định rõ biến nào đến từ tệp runtime chung và biến nào được override trong `environment`.
+If `defaults/runtime.env` has `LOG_LEVEL=info`, the container receives `debug`. To avoid hard-to-trace dependencies, every team should specify clearly which variables come from shared runtime files and which are overridden in `environment`.
 
-Tài liệu: [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) và [Set environment variables](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/).
+References: [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) and [Set environment variables](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/).
 
-## 4. Tổ chức file cho development, CI và production
+## 4. Organizing Files for Development, CI, and Production
 
-Một layout có kiểm soát:
+A controlled layout:
 
 ```text
 project/
 ├── compose.yaml
-├── .env.example                # Mẫu onboarding đơn giản
-├── .env                        # Local nếu sử dụng cơ chế mặc định; không commit
+├── .env.example                # Simple onboarding template
+├── .env                        # Local if using default mechanism; not committed
 ├── .gitignore
 ├── defaults/
-│   └── runtime.env             # Chỉ chứa runtime defaults không nhạy cảm, được commit
+│   └── runtime.env             # Non-sensitive runtime defaults only, committed
 └── env/
-    ├── dev.env.example         # Mẫu giá trị dev, được commit
-    ├── ci.env.example          # Mẫu giá trị CI, được commit
-    ├── dev.env                 # Giá trị cụ thể, không commit
-    └── ci.env                  # Sinh trong CI, không commit
+    ├── dev.env.example         # Dev value template, committed
+    ├── ci.env.example          # CI value template, committed
+    ├── dev.env                 # Concrete values, not committed
+    └── ci.env                  # Generated in CI, not committed
 ```
 
-Không phải mọi project cần đúng cấu trúc này. Cốt lõi là **phân biệt rõ tệp nào là mẫu, tệp nào là dữ liệu riêng và tệp nào được chủ động đưa vào container**.
+Not every project needs this exact layout. The essence is **clearly separating which files are templates, which hold private data, and which are actively passed into containers**.
 
-| Môi trường | Cách lấy giá trị | Quy tắc quản lý |
+| Environment | How Values Are Obtained | Management Rules |
 | --- | --- | --- |
-| **Development** | Sao chép từ `env/dev.env.example` thành `env/dev.env` rồi dùng `--env-file`. | File riêng trên máy; có giá trị local an toàn, không commit credential. |
-| **Integration test/CI** | CI cấp biến hoặc sinh `env/ci.env` từ template và biến đã kiểm soát. | Không dùng token của máy phát triển; file CI là artifact tạm, không chia sẻ công khai. |
-| **Staging/production** | Cấu hình được quản lý theo release và secret store/identity của tổ chức. | Không sao chép `.env` của developer; kiểm soát quyền, review thay đổi và backup dữ liệu liên quan. |
-| **Runtime defaults không nhạy cảm** | `defaults/runtime.env` với giá trị chung. | Có thể commit nếu chỉ chứa thông số an toàn và không thay đổi theo bí mật của từng môi trường. |
+| **Development** | Copy `env/dev.env.example` to `env/dev.env` and pass via `--env-file`. | Machine-local file; holds safe local values, never commit credentials. |
+| **Integration test/CI** | CI supplies variables or generates `env/ci.env` from a template and controlled variables. | Do not reuse developer-machine tokens; CI files are temporary artifacts, never shared publicly. |
+| **Staging/production** | Configuration managed per release and the organization's secret store/identity system. | Never copy a developer's `.env`; enforce permissions, change reviews, and backups for related data. |
+| **Non-sensitive runtime defaults** | `defaults/runtime.env` with shared values. | Safe to commit only when containing non-sensitive settings that do not vary by environment secret. |
 
-### 4.1. Nên để gì trong `.env.example` và file mẫu riêng?
+### 4.1. What Belongs in `.env.example` and Dedicated Templates?
 
-Ví dụ `env/dev.env.example`:
+Example `env/dev.env.example`:
 
 ```dotenv
 APP_MODE=development
@@ -227,7 +227,7 @@ LOG_LEVEL=debug
 WEB_PORT=8088
 ```
 
-Ví dụ `env/ci.env.example`:
+Example `env/ci.env.example`:
 
 ```dotenv
 APP_MODE=integration
@@ -235,57 +235,57 @@ LOG_LEVEL=info
 WEB_PORT=18088
 ```
 
-Ví dụ `defaults/runtime.env` (không có bí mật, được commit):
+Example `defaults/runtime.env` (no secrets, committed):
 
 ```dotenv
 FEATURE_FLAG=false
 REQUEST_TIMEOUT_SECONDS=10
 ```
 
-Ở CI, dùng `env/ci.env.example` làm **nguồn danh mục** các tên và giá trị mặc định đã được review; hệ thống CI có thể sinh `env/ci.env` hoặc cấp biến shell tương ứng. Không coi file `.example` là “môi trường CI thật” nếu CI phải có giá trị động như mã job, địa chỉ service hoặc secret. Thông số nhạy cảm phải được cấp qua cơ chế riêng.
+In CI, use `env/ci.env.example` as a **catalog** of reviewed names and default values; the CI system can generate `env/ci.env` or supply matching shell variables. Never treat an `.example` file as the "real CI environment" when CI requires dynamic values like job IDs, service addresses, or secrets. Sensitive parameters must be supplied through a dedicated mechanism.
 
-### 4.2. Cập nhật mẫu cùng thay đổi ứng dụng
+### 4.2. Update Templates Alongside Application Changes
 
-Khi thêm `REQUEST_TIMEOUT_SECONDS` vào ứng dụng, cùng một pull request nên:
+When adding `REQUEST_TIMEOUT_SECONDS` to the application, the same pull request should:
 
-1. Bổ sung tên và ý nghĩa trong `.env.example` hoặc tệp mẫu môi trường liên quan.
-2. Đặt giá trị mặc định an toàn hoặc khai báo rõ rằng biến **bắt buộc**.
-3. Bổ sung/điều chỉnh cách cấp biến trong Compose (`environment`, `env_file` hoặc secret file).
-4. Bổ sung kiểm tra cấu hình tương ứng trong CI.
-5. Xem xét tác động nếu thay default ở dev, test và production.
+1. Add its name and description to `.env.example` or the relevant environment template.
+2. Provide a safe default or explicitly document that the variable is **required**.
+3. Add/update how the variable is passed in Compose (`environment`, `env_file`, or secret file).
+4. Add matching configuration checks in CI.
+5. Review the impact if changing defaults across dev, test, and production.
 
-Bỏ sót cập nhật tệp mẫu thường khiến người mới clone project gặp lỗi “môi trường của tôi thiếu biến”, còn CI có thể dùng một giá trị fallback khác mà người viết không dự kiến.
+Forgetting to update template files often leaves newcomers cloning the project with "my environment is missing a variable" errors, while CI may fall back to an unintended value.
 
-## 5. Cấu hình Git để không commit dữ liệu riêng
+## 5. Configuring Git to Avoid Committing Private Data
 
-Trong `.gitignore` ở gốc repo, một mẫu thường dùng:
+In `.gitignore` at the repository root, a common pattern is:
 
 ```gitignore
-# Không theo dõi file biến local
+# Ignore local variable files
 .env
 .env.*
 
-# Giữ lại các file mẫu
+# Keep template files
 !.env.example
 !.env.*.example
 
-# Các file biến cụ thể ở thư mục env/
+# Specific variable files in env/
 env/*.env
 
-# File kết thúc bằng .env.example là mẫu, không bị loại
+# Files ending in .env.example are templates, not ignored
 !env/*.env.example
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `.env` và `.env.dev`/`.env.ci` ở gốc được bỏ qua.
-- `.env.example` và `.env.dev.example` vẫn có thể được đưa vào Git.
-- `env/dev.env` và `env/ci.env` được bỏ qua; `env/dev.env.example` và `env/ci.env.example` vẫn có thể theo dõi.
-- `defaults/runtime.env` ở thư mục khác không bị quy tắc `env/*.env` áp dụng, vì đây là file chung **đã xác minh không có secret**.
+- `.env` and `.env.dev`/`.env.ci` at the root are ignored.
+- `.env.example` and `.env.dev.example` can still be tracked in Git.
+- `env/dev.env` and `env/ci.env` are ignored; `env/dev.env.example` and `env/ci.env.example` remain trackable.
+- `defaults/runtime.env` in another directory is unaffected by `env/*.env`, as it is a shared file **verified to contain no secrets**.
 
-**Hạn chế của `.gitignore`:** nó ngăn Git **tự động thêm file chưa được track**, không xóa dữ liệu đã commit từ lịch sử Git. Nếu secret từng được đưa vào commit, chỉ thêm `.gitignore` là **không đủ**: phải thu hồi/xoay vòng secret theo quy trình an ninh và xử lý lịch sử/artifact nếu cần.
+**Limitation of `.gitignore`:** it prevents Git from **automatically adding untracked files**, not from retaining data already committed in Git history. If a secret was ever committed, adding `.gitignore` alone is **insufficient**: revoke/rotate the secret per security procedures and clean history/artifacts if needed.
 
-Các lệnh kiểm tra sau chỉ dùng trên repository của bạn, không cần đưa nội dung file bí mật lên mạng:
+The following checks run locally on your repository without exposing private file contents online:
 
 ```bash
 git status --short
@@ -293,13 +293,13 @@ git check-ignore -v .env env/dev.env
 git ls-files .env env/dev.env
 ```
 
-`git check-ignore` giúp xem file nào bị bỏ qua theo quy tắc nào; `git ls-files` giúp phát hiện file local đã **bị track trước đó**. Không chạy thao tác loại file khỏi index hoặc sửa lịch sử Git khi chưa xác định quyền sở hữu và quy trình xử lý secret của nhóm.
+`git check-ignore` shows which rule ignores a file; `git ls-files` detects local files that were **already tracked previously**. Do not run index-removal or Git history-rewriting commands without confirming ownership and the team's secret-incident workflow.
 
-**Lưu ý:** `.dockerignore` và `.gitignore` có mục đích khác nhau. File không được commit vẫn có thể nằm trong build context nếu `.dockerignore` không loại nó. Nếu build có `COPY . .`, hãy bổ sung quy tắc loại `.env`, tệp riêng từng môi trường và secrets khỏi context.
+**Note:** `.dockerignore` and `.gitignore` serve different purposes. Uncommitted files can still end up in the Docker build context unless `.dockerignore` excludes them. If your build runs `COPY . .`, add rules excluding `.env`, per-environment files, and secrets from the context.
 
-## 6. Cú pháp file biến và những lỗi nhỏ khó phát hiện
+## 6. Variable File Syntax and Subtle Bugs
 
-Tệp `.env` / file biến Compose thường gồm các cặp `KEY=VALUE`, comment bắt đầu bằng `#`, dòng trống và giá trị có thể được quote.
+`.env` / Compose variable files typically contain `KEY=VALUE` pairs, comments starting with `#`, blank lines, and optionally quoted values.
 
 ```dotenv
 APP_MODE=development
@@ -308,44 +308,44 @@ FEATURE_FLAG=false
 PUBLIC_URL=http://localhost:8088
 ```
 
-Những lưu ý:
+Notes:
 
-- `#` trong giá trị không quote có thể được hiểu khác khi có hoặc không có khoảng trắng trước nó; giá trị chứa dấu cách hoặc ký tự đặc biệt nên được quote đúng.
-- Trong file biến của Compose, giá trị **không quote** và **double-quoted** có thể được nội suy; giá trị **single-quoted** thường được xử lý như literal. Đừng sao chép logic parser của Bash hoặc shell script và giả định hành vi giống hệt.
-- Biến boolean trong YAML `environment` nên quote khi muốn giữ đúng dạng chuỗi như `"true"` hoặc `"false"`; tránh để YAML parser biến nó thành kiểu boolean ngoài ý muốn.
-- Các tệp có tên `.env` là **tệp dữ liệu**, không phải script shell bắt buộc chạy. Không chạy `source .env` hoặc `. .env` một cách máy móc: các cú pháp được Compose chấp nhận không nhất thiết tương đương shell, và thực thi file không tin cậy có rủi ro.
-- Một biến đặt **rỗng** khác với biến **chưa đặt**. Quy tắc fallback khi nội suy phụ thuộc biểu thức đang dùng.
+- `#` inside an unquoted value may be parsed differently depending on whether whitespace precedes it; values containing spaces or special characters should be properly quoted.
+- In Compose variable files, **unquoted** and **double-quoted** values can be interpolated; **single-quoted** values are generally treated literally. Do not copy Bash or shell script parser assumptions and expect identical behavior.
+- Boolean-looking variables in YAML `environment` should be quoted to preserve string values like `"true"` or `"false"`, preventing the YAML parser from turning them into booleans unintentionally.
+- `.env` files are **data files**, not shell scripts meant to be executed. Do not blindly run `source .env` or `. .env`: syntax accepted by Compose is not necessarily valid shell syntax, and executing untrusted files carries risk.
+- A variable set to **empty** differs from an **unset** variable. Fallback rules during interpolation depend on the exact operator used.
 
-### 6.1. Bắt buộc, mặc định, và rỗng
+### 6.1. Required, Default, and Empty
 
-Xét:
+Consider:
 
 ```yaml
 services:
   api:
     image: "myorg/api:${IMAGE_TAG:-dev}"
     environment:
-      APP_MODE: "${APP_MODE:?Phải cung cấp APP_MODE}"
+      APP_MODE: "${APP_MODE:?APP_MODE must be provided}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       OPTIONAL_NOTE: "${OPTIONAL_NOTE-default}"
 ```
 
-| Biểu thức | Khi biến chưa đặt | Khi biến có giá trị rỗng |
+| Expression | When Variable Is Unset | When Variable Has an Empty Value |
 | --- | --- | --- |
-| `${VAR:-default}` | Dùng `default` | Dùng `default` |
-| `${VAR-default}` | Dùng `default` | Giữ rỗng |
-| `${VAR:?message}` | Báo lỗi | Báo lỗi |
-| `${VAR?message}` | Báo lỗi | Cho phép rỗng |
+| `${VAR:-default}` | Uses `default` | Uses `default` |
+| `${VAR-default}` | Uses `default` | Keeps empty |
+| `${VAR:?message}` | Errors out | Errors out |
+| `${VAR?message}` | Errors out | Allows empty |
 
-Dùng `${APP_MODE:?...}` giúp **thất bại sớm** trong `docker compose config --quiet` nếu môi trường thiếu giá trị bắt buộc, thay vì khởi chạy ứng dụng rồi mới phát hiện. Tuy nhiên, việc định nghĩa các biến mặc định không nên che giấu một giá trị thực sự bắt buộc đối với production.
+Using `${APP_MODE:?...}` helps **fail fast** during `docker compose config --quiet` if a required value is missing from the environment, instead of launching the app only to fail later. However, defining defaults should never mask a value that is genuinely mandatory for production.
 
-**Không** dùng fallback như `${DATABASE_PASSWORD:-changeme}` trong cấu hình production. Đây là ví dụ dễ khiến người chạy vô tình tạo một database với mật khẩu yếu nếu secret thật bị thiếu. Với password database, ưu tiên **Compose secrets** hoặc secret store.
+**Never** use fallbacks like `${DATABASE_PASSWORD:-changeme}` in production configurations. Doing so easily lets someone spin up a database with a weak password if the real secret is missing. For database passwords, prefer **Compose secrets** or a secret store.
 
-## 7. Bài thực hành: một Compose file, hai bộ biến riêng
+## 7. Hands-On: One Compose File, Two Separate Variable Sets
 
-Bài thực hành dùng một service Alpine để in các giá trị **không nhạy cảm**, đồng thời có service Nginx với port được nội suy. Bạn sẽ kiểm tra bằng `config`, sau đó có thể chạy container thử trên Docker Engine.
+This hands-on lab uses an Alpine service to print **non-sensitive** values alongside an Nginx service whose port is interpolated. You will validate with `config` and optionally run test containers on Docker Engine.
 
-### 7.1. Chuẩn bị cấu trúc
+### 7.1. Prepare the Structure
 
 ```text
 compose-env-lab/
@@ -361,12 +361,12 @@ compose-env-lab/
     └── ci.env
 ```
 
-Tạo các tệp mẫu như sau.
+Create the template files as follows.
 
 **`.env.example`:**
 
 ```dotenv
-# Thông số công khai của lab
+# Public lab parameters
 APP_MODE=development
 LOG_LEVEL=info
 WEB_PORT=8080
@@ -406,7 +406,7 @@ services:
     env_file:
       - ./defaults/runtime.env
     environment:
-      APP_MODE: "${APP_MODE:?Phải đặt APP_MODE}"
+      APP_MODE: "${APP_MODE:?APP_MODE must be set}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
     command:
       - sh
@@ -420,15 +420,15 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
 ```
 
-Giải thích ngắn:
+Brief explanation:
 
-- `APP_MODE` và `LOG_LEVEL` được lấy từ file biến **dùng để nội suy** rồi cấp qua `environment` cho `inspector`.
-- `FEATURE_FLAG` đi vào container từ `env_file: ./defaults/runtime.env`; nó không cần nằm trong file `--env-file`.
-- `WEB_PORT` được nội suy vào port phía host của Nginx; nó không tự trở thành một biến trong container Nginx.
-- `$$APP_MODE` và các biến tương tự trong `command` có dấu `$$` để **ngăn Compose nội suy sớm**; shell bên trong container mới mở rộng thành giá trị runtime.
-- `COMPOSE_LAB_NAME` có default `compose-env-lab` để phân biệt project. Nếu cần chạy song song dev/CI trên **cùng daemon**, sẽ dùng `-p` khác nhau trong lệnh.
+- `APP_MODE` and `LOG_LEVEL` are read from the variable file **used for interpolation** and then passed via `environment` to `inspector`.
+- `FEATURE_FLAG` enters the container via `env_file: ./defaults/runtime.env`; it does not need to be in the `--env-file` file.
+- `WEB_PORT` is interpolated into Nginx's host port; it does not automatically become a variable inside the Nginx container.
+- `$$APP_MODE` and similar variables in `command` have `$$` to **prevent premature Compose interpolation**; the shell inside the container expands them to runtime values.
+- `COMPOSE_LAB_NAME` defaults to `compose-env-lab` to identify the project. When running dev and CI in parallel on **the same daemon**, use distinct `-p` values in commands.
 
-### 7.2. Tạo file riêng từ mẫu
+### 7.2. Create Private Files from Templates
 
 Bash:
 
@@ -444,11 +444,11 @@ Copy-Item env/dev.env.example env/dev.env
 Copy-Item env/ci.env.example env/ci.env
 ```
 
-Các file này chỉ chứa dữ liệu lab, không có secrets. Trong project thực tế, `env/ci.env` có thể do runner tạo hoặc biến được cấp trực tiếp bởi CI.
+These files contain only lab data and no secrets. In real projects, `env/ci.env` may be generated by the runner or variables supplied directly by CI.
 
-### 7.3. Kiểm tra cấu hình dev không cần chạy container
+### 7.3. Verify Dev Configuration Without Starting Containers
 
-Chạy trong `compose-env-lab`:
+Run inside `compose-env-lab`:
 
 ```bash
 docker compose version
@@ -456,116 +456,116 @@ docker compose --env-file ./env/dev.env -p env_dev config --quiet
 docker compose --env-file ./env/dev.env -p env_dev config --services
 ```
 
-Kỳ vọng `config --quiet` thành công và `config --services` liệt kê `inspector` cùng `web`.
+Expect `config --quiet` to succeed and `config --services` to list `inspector` and `web`.
 
-Có thể xem mô hình đầy đủ **chỉ vì lab không có secret**:
+You can view the full model **only because the lab contains no secrets**:
 
 ```bash
 docker compose --env-file ./env/dev.env -p env_dev config
 ```
 
-Tìm những giá trị sau:
+Check for these values:
 
-| Trường trong mô hình | Giá trị dự kiến ở dev |
+| Field in Model | Expected Dev Value |
 | --- | --- |
-| Tên project | `env_dev` (do `-p` ưu tiên hơn `name:`) |
+| Project name | `env_dev` (`-p` overrides `name:`) |
 | `inspector.environment.APP_MODE` | `development` |
 | `inspector.environment.LOG_LEVEL` | `debug` |
-| `inspector.environment.FEATURE_FLAG` | `false` từ service `env_file` |
+| `inspector.environment.FEATURE_FLAG` | `false` from service `env_file` |
 | `web` host port | `8088` |
 | `web` image | `nginx:alpine` |
 
-Trong output chuẩn hóa, Compose có thể hiển thị `env_file` đã được resolve thành các biến trong `environment`, và port theo dạng mapping; đừng kỳ vọng từng dòng tương ứng nguyên văn với YAML gốc.
+In normalized output, Compose may display resolved `env_file` variables inside `environment` and ports in mapping form; do not expect a line-for-line match with the original YAML.
 
-### 7.4. So sánh kết quả CI
+### 7.4. Compare CI Output
 
 ```bash
 docker compose --env-file ./env/ci.env -p env_ci config --quiet
 docker compose --env-file ./env/ci.env -p env_ci config
 ```
 
-Kỳ vọng `APP_MODE=integration`, `LOG_LEVEL=info`, host port `18088`. `FEATURE_FLAG=false` vẫn đến từ `defaults/runtime.env`, vì nó là giá trị chung được cấp qua service `env_file`.
+Expect `APP_MODE=integration`, `LOG_LEVEL=info`, host port `18088`. `FEATURE_FLAG=false` still comes from `defaults/runtime.env`, as it is a shared default passed via service `env_file`.
 
-Nếu kết quả khác bảng, xem liệu shell đã đặt `APP_MODE`, `WEB_PORT` hoặc `LOG_LEVEL` chưa. Biến shell có thể **ghi đè** giá trị cùng tên trong `--env-file`. Với CI, nên kiểm soát rõ môi trường job và không để biến cũ vô tình tác động.
+If output differs from the table, check whether the shell already set `APP_MODE`, `WEB_PORT`, or `LOG_LEVEL`. Shell variables can **override** values of the same name in `--env-file`. In CI, tightly control the job environment so stale variables do not interfere accidentally.
 
-### 7.5. Quan sát biến bên trong container (tùy chọn)
+### 7.5. Observe Variables Inside the Container (Optional)
 
-Khi Docker Engine chạy được Linux containers và tải được Alpine:
+When Docker Engine can run Linux containers and pull Alpine:
 
 ```bash
 docker compose --env-file ./env/dev.env -p env_dev run --rm inspector
 ```
 
-Kỳ vọng in ra các giá trị tương đương:
+Expected output equivalent to:
 
 ```text
 mode=development level=debug flag=false
 ```
 
-Lệnh `run --rm` tạo container một lần để thực thi command rồi xóa container sau khi kết thúc. Giá trị `FEATURE_FLAG` xuất hiện vì file `defaults/runtime.env` được cấp **vào container**.
+`run --rm` creates a one-off container to execute the command and removes it afterward. `FEATURE_FLAG` appears because `defaults/runtime.env` is passed **into the container**.
 
-Chạy bản CI:
+Run the CI variant:
 
 ```bash
 docker compose --env-file ./env/ci.env -p env_ci run --rm inspector
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 mode=integration level=info flag=false
 ```
 
-Các lệnh này chỉ in cấu hình không nhạy cảm của lab. **Không dùng `env`/`printenv` để in toàn bộ môi trường** nếu ứng dụng thật chứa mật khẩu hoặc token.
+These commands print only the lab's non-sensitive configuration. **Never use `env`/`printenv` to dump the whole environment** if a real application contains passwords or tokens.
 
-### 7.6. Kiểm tra cổng Nginx nếu cần
+### 7.6. Verify Nginx Port If Needed
 
-Khi host port còn trống và Docker Engine hoạt động:
+When the host port is free and Docker Engine is running:
 
 ```bash
 docker compose --env-file ./env/dev.env -p env_dev up -d web
 docker compose --env-file ./env/dev.env -p env_dev ps
 ```
 
-Mở `http://127.0.0.1:8088`, sẽ thấy trang mặc định Nginx nếu image và network hoạt động bình thường. Dọn stack bằng **đúng bộ tham số đã dùng**:
+Open `http://127.0.0.1:8088`, and you should see the default Nginx page if the image and network work normally. Clean up the stack with **the exact same parameters used to start it**:
 
 ```bash
 docker compose --env-file ./env/dev.env -p env_dev down
 ```
 
-Không chạy cả hai bản dev/CI cùng host port nếu bạn đã đặt trùng `WEB_PORT`. Trong môi trường thật, project name khác nhau không tự làm các host port trở nên độc lập.
+Do not run both dev and CI simultaneously on the same host port if they share `WEB_PORT`. In real environments, distinct project names do not automatically make host ports independent.
 
-### 7.7. Thử lỗi biến bắt buộc
+### 7.7. Test Required-Variable Failure
 
-Tạo file `env/empty.env` chỉ chứa:
+Create `env/empty.env` containing only:
 
 ```dotenv
 WEB_PORT=19090
 ```
 
-Đảm bảo shell **không** có `APP_MODE`. Chạy:
+Ensure the shell **does not** have `APP_MODE`. Run:
 
 ```bash
 docker compose --env-file ./env/empty.env config --quiet
 ```
 
-Kỳ vọng thất bại do biểu thức `${APP_MODE:?Phải đặt APP_MODE}`. Đây là lỗi **cố ý** để xác minh cơ chế báo thiếu cấu hình trước khi tạo container. Xóa file `env/empty.env` sau bài lab nếu không cần; không dùng nó để triển khai.
+Expect failure due to `${APP_MODE:?APP_MODE must be set}`. This is an **intentional** error verifying early missing-config detection before container creation. Delete `env/empty.env` after the lab if not needed; never use it for deployment.
 
-Nếu bạn thấy lệnh vẫn thành công, có thể `APP_MODE` đang đến từ môi trường shell. Kiểm tra nguồn biến một cách an toàn; trong project này không có credential nên có thể xem `docker compose --env-file ./env/empty.env config --environment`, nhưng với hệ thống thật lệnh này có thể làm lộ dữ liệu nhạy cảm.
+If the command still succeeds, `APP_MODE` may be coming from your shell environment. Check the variable source safely; in this project there are no credentials so you could inspect `docker compose --env-file ./env/empty.env config --environment`, but in real systems that command can expose sensitive data.
 
-## 8. Quy tắc kiểm soát biến cho CI và nhóm
+## 8. Variable Control Rules for CI and Teams
 
-Một quy trình đủ an toàn và tái tạo được nên có các bước:
+A sufficiently safe and reproducible workflow should include these steps:
 
-1. **Xác định danh mục biến từ mẫu**: tên, kiểu dữ liệu, mặc định, phạm vi môi trường, biến bắt buộc và nơi lưu secret.
-2. **Chọn bộ file rõ ràng**: `-f compose.yaml` và override tương ứng; `--env-file` chính xác cho môi trường; `-p` riêng cho job.
-3. **Cấp dữ liệu không nhạy cảm** từ cấu hình được review. Cấp secrets qua CI secret store/identity hoặc file secret có quyền hạn chế, không qua repo.
-4. **Kiểm tra sớm** bằng `docker compose ... config --quiet` với đúng file/biến sẽ dùng khi `up`.
-5. **Kiểm tra mô hình tối thiểu**: `config --services`, `config --images`, danh sách port/healthcheck đã dự kiến; chỉ in mô hình đầy đủ khi dữ liệu đã được kiểm soát.
-6. **Chạy runtime** và xác minh healthcheck, log, kết nối service, dữ liệu volume và secret mount bằng cách không lộ giá trị secret.
-7. **Dọn bằng đúng project và Docker context**, không dùng `down -v` nếu cần giữ named volume.
+1. **Define the variable catalog from templates**: names, data types, defaults, environment scope, required variables, and where secrets live.
+2. **Choose explicit files**: `-f compose.yaml` and matching overrides; exact `--env-file` for the environment; dedicated `-p` for the job.
+3. **Supply non-sensitive data** from reviewed configurations. Supply secrets via CI secret stores/identities or restricted-permission secret files, never via the repository.
+4. **Validate early** using `docker compose ... config --quiet` with the exact files/variables used for `up`.
+5. **Perform minimal model checks**: `config --services`, `config --images`, expected port/healthcheck lists; print the full model only when data is vetted.
+6. **Run at runtime** and verify healthchecks, logs, service connectivity, volume data, and secret mounts without exposing secret values.
+7. **Clean up with the exact project and Docker context**, avoiding `down -v` when named volumes must be preserved.
 
-Ví dụ khung CI có file và giá trị đã được tạo từ pipeline:
+Example CI scaffold where the file and values are generated by the pipeline:
 
 ```bash
 docker context show
@@ -582,23 +582,23 @@ docker compose \
   up -d
 ```
 
-`env/ci.env` ở đây phải tồn tại trong job. Nếu pipeline cần kết hợp file base và override, thêm `-f compose.ci.yaml` vào **cả hai lệnh** và dùng cùng danh sách khi kiểm tra/truy vấn/dọn. Việc đổi file `--env-file` giữa validation và runtime làm giảm giá trị kiểm tra trước triển khai.
+`env/ci.env` must exist in the job here. If the pipeline needs to combine a base file and an override file, pass `-f compose.ci.yaml` to **both commands** and use the exact same list for validation, inspection, and cleanup. Switching `--env-file` between validation and runtime undermines pre-deployment checks.
 
-### 8.1. Bí mật nên nằm ở đâu?
+### 8.1. Where Should Secrets Live?
 
-| Loại giá trị | Khuyến nghị |
+| Value Type | Recommendation |
 | --- | --- |
-| Port, log level, chế độ phát triển, tên service nội bộ không nhạy cảm | Có thể nằm trong `.env.example` hoặc file runtime defaults được review. |
-| Token registry để Docker pull/push image | Dùng Docker CLI credential helper/login và CI secret store, **không** đặt trong Compose YAML. |
-| Mật khẩu DB, API token cho ứng dụng lúc chạy | Compose `secrets` hoặc secret manager của runtime; không commit giá trị thật. |
-| Credential chỉ dùng khi Docker build tải dependency | BuildKit build secrets/secret mount; không `COPY` vào image. |
-| Địa chỉ/tài khoản nhạy cảm riêng production | Quản lý trong hệ cấu hình/secret store có phân quyền và audit, không đặt giá trị thật trong mẫu. |
+| Ports, log levels, dev modes, non-sensitive internal service names | Can live in `.env.example` or reviewed runtime defaults files. |
+| Registry tokens for Docker pull/push | Use Docker CLI credential helpers/login and CI secret stores, **never** in Compose YAML. |
+| DB passwords, runtime API tokens for apps | Compose `secrets` or a runtime secret manager; never commit real values. |
+| Credentials used only when Docker build downloads dependencies | BuildKit build secrets/secret mounts; never `COPY` into images. |
+| Production-specific sensitive addresses/accounts | Manage in config/secret stores with RBAC and auditing; never put real values in templates. |
 
-**Lưu ý:** Không phải vì một biến có tên `PASSWORD` thì Compose tự xem nó là secret. `environment` và `env_file` là cơ chế đặt biến tiến trình, không phải kho mã hóa bí mật. Nếu không thể chuyển ứng dụng sang đọc file secret ngay, phải đánh giá rủi ro và bảo vệ nguồn cấp theo chính sách tổ chức.
+**Note:** Naming a variable `PASSWORD` does not make Compose treat it as a secret automatically. `environment` and `env_file` are process variable mechanisms, not encrypted secret vaults. If an app cannot switch to reading secret files immediately, assess the risk and protect input sources per organizational policy.
 
-### 8.2. Secret và database đã khởi tạo
+### 8.2. Secrets and Already-Initialized Databases
 
-Ví dụ PostgreSQL dùng:
+PostgreSQL example using:
 
 ```yaml
 services:
@@ -621,74 +621,74 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-File `./secrets/db_password.txt` phải được tạo/cấp an toàn ngoài Git. Thay file secret hoặc tệp `.env` **không tự thay đổi** mật khẩu đã lưu trong PostgreSQL nếu database đã khởi tạo trong named volume; muốn đổi mật khẩu cần thực hiện quy trình database riêng. Đây là lý do quản lý biến môi trường phải đi kèm hiểu biết về dữ liệu bền vững.
+`./secrets/db_password.txt` must be created/provisioned securely outside Git. Changing the secret file or `.env` **does not automatically change** the password stored inside PostgreSQL if the database was already initialized in the named volume; changing the password requires a separate database operation. This is why environment variable management must go hand in hand with understanding persistent data.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Quan sát | Nguyên nhân phổ biến | Cách xử lý |
+| Observation | Common Cause | Resolution |
 | --- | --- | --- |
-| Clone repo có `.env.example` nhưng Compose báo thiếu biến | File mẫu không được tự động nạp. | Sao chép thành `.env` hoặc truyền file cụ thể qua `--env-file`. |
-| `docker compose config` dùng port khác với file dev | Shell đặt `WEB_PORT` từ trước, hoặc lệnh đang đọc `.env` khác. | Kiểm tra shell, `--env-file`, working directory và project directory. |
-| Container không có biến dù `.env` có giá trị | `.env` chỉ là nguồn nội suy, chưa được cấp qua `environment`/`env_file`. | Thêm tham chiếu phù hợp trong service hoặc dùng `env_file`. |
-| Giá trị trong `env_file` không đúng | Có nhiều `env_file`; file sau ghi đè file trước hoặc `environment` ghi đè. | Kiểm tra thứ tự file và trường `environment` của service. |
-| Compose báo không tìm thấy `env_file` | Tệp không tồn tại hoặc đường dẫn tính theo Compose file/base khác dự tính. | Kiểm tra path, file đầu tiên của `-f` và working directory. |
-| Compose chấp nhận YAML nhưng runtime lỗi | `config` không kiểm tra đầy đủ network/port/image/secret/permission. | Kiểm tra Docker Engine, `ps`, `logs`, image, mounts và healthcheck. |
-| CI dùng nhầm giá trị dev | Pipeline dùng `.env` mặc định hoặc tái sử dụng `COMPOSE_FILE`/`--env-file` cũ. | Chỉ định bộ file và nguồn biến rõ ràng cho mỗi job, xác minh trước `up`. |
-| `.env` vẫn xuất hiện trong commit dù đã thêm `.gitignore` | File đã được Git track từ trước. | Kiểm tra `git ls-files`, áp dụng quy trình gỡ khỏi index/lịch sử và thu hồi secret nếu bị lộ. |
-| Build image chứa `.env` local | `.gitignore` không ảnh hưởng tới Docker build context. | Loại file bằng `.dockerignore`, tránh `COPY . .` bừa bãi. |
-| Port 8088 trên máy dev đang bị chiếm | Giá trị host port trùng dịch vụ khác. | Chọn `WEB_PORT` khác trong file local; `config` chỉ hiển thị cấu hình, không kiểm tra port rảnh. |
-| Đổi password trong `.env` nhưng DB không nhận | Database đã khởi tạo trong named volume, hoặc biến password chưa được cấp đúng. | Kiểm tra cách cấp secret và quy trình đổi mật khẩu của DB. |
-| Log CI lộ token sau `config` | In môi trường và mô hình chứa giá trị nhạy cảm. | Sử dụng `--quiet` và hạn chế log; quay vòng token nếu đã lộ. |
+| Cloned repo has `.env.example`, yet Compose reports missing variables | Template files are not automatically loaded. | Copy to `.env` or pass an explicit file via `--env-file`. |
+| `docker compose config` uses a different port than dev file | Shell already set `WEB_PORT`, or command reads a different `.env`. | Check shell, `--env-file`, working directory, and project directory. |
+| Container lacks variable despite `.env` having a value | `.env` is only an interpolation source, not passed via `environment`/`env_file`. | Add matching reference in the service or use `env_file`. |
+| Value in `env_file` is wrong | Multiple `env_file` entries; later file overrides earlier, or `environment` overrides it. | Check file ordering and the service's `environment` field. |
+| Compose reports `env_file` not found | File does not exist or path resolves relative to a different Compose file/base than expected. | Check path, first `-f` file, and working directory. |
+| Compose accepts YAML, yet runtime fails | `config` does not fully validate networks/ports/images/secrets/permissions. | Check Docker Engine, `ps`, `logs`, images, mounts, and healthchecks. |
+| CI accidentally uses dev values | Pipeline uses default `.env` or reuses old `COMPOSE_FILE`/`--env-file`. | Explicitly specify file set and variable sources per job; validate before `up`. |
+| `.env` still appears in commits despite adding `.gitignore` | File was already tracked by Git beforehand. | Check `git ls-files`, follow index/history cleanup procedures, and revoke exposed secrets. |
+| Built image contains local `.env` | `.gitignore` does not affect the Docker build context. | Exclude files via `.dockerignore`, avoid indiscriminate `COPY . .`. |
+| Port 8088 on dev machine is already in use | Host port conflicts with another service. | Pick a different `WEB_PORT` in local file; `config` only renders config and does not check port availability. |
+| Changed password in `.env` yet DB rejects it | Database was already initialized in named volume, or password var was not passed properly. | Check secret delivery and DB password-change procedures. |
+| CI logs leak token after `config` | Printing environment and model containing sensitive values. | Use `--quiet` and restrict logging; rotate token if exposed. |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-### Câu 1 — `.env.example` đã đủ chưa?
+### Question 1 — Is `.env.example` Enough?
 
-Repo có `compose.yaml` với `APP_MODE: "${APP_MODE:?required}"` và file `.env.example` chứa `APP_MODE=development`. Một người clone repo rồi chạy `docker compose config --quiet`, không có `APP_MODE` trong shell hoặc file `.env`.
+A repo has `compose.yaml` with `APP_MODE: "${APP_MODE:?required}"` and `.env.example` containing `APP_MODE=development`. Someone clones the repo and runs `docker compose config --quiet`, with no `APP_MODE` in the shell or `.env`.
 
-**Đáp án:** Compose có thể báo thiếu `APP_MODE`, vì `.env.example` **không được tự nạp**. Người học cần tạo `.env` từ mẫu hoặc dùng `--env-file .env.example` **chỉ cho mục đích kiểm tra tĩnh không nhạy cảm**, hoặc file giá trị riêng của môi trường. Trong thực tế nên tạo file riêng được Git bỏ qua.
+**Answer:** Compose will report `APP_MODE` missing, because `.env.example` **is not automatically loaded**. The learner must create `.env` from the template or pass `--env-file .env.example` **strictly for non-sensitive static validation**, or use an environment-specific value file. In practice, create a private file ignored by Git.
 
-### Câu 2 — Biến có được đưa vào container không?
+### Question 2 — Does the Variable Enter the Container?
 
-Tệp `.env` có `FEATURE_FLAG=true`, nhưng Compose service chỉ có `image: alpine:3.20`, không có `environment`/`env_file`.
+`.env` has `FEATURE_FLAG=true`, yet the Compose service has only `image: alpine:3.20` with no `environment`/`env_file`.
 
-**Đáp án:** Không thể kết luận container nhận `FEATURE_FLAG=true` chỉ vì `.env` tồn tại. Compose không tự truyền toàn bộ `.env` vào container; phải cấu hình truyền biến rõ ràng.
+**Answer:** You cannot conclude the container receives `FEATURE_FLAG=true` just because `.env` exists. Compose does not automatically pass all of `.env` into containers; variable delivery must be configured explicitly.
 
-### Câu 3 — Ai thắng khi giá trị trùng nhau?
+### Question 3 — Who Wins on Collision?
 
-`env/dev.env` có `LOG_LEVEL=debug`. Shell có `LOG_LEVEL=warn`. Compose khai báo `environment.LOG_LEVEL: "${LOG_LEVEL:-info}"` và chạy `docker compose --env-file env/dev.env config`.
+`env/dev.env` has `LOG_LEVEL=debug`. The shell has `LOG_LEVEL=warn`. Compose declares `environment.LOG_LEVEL: "${LOG_LEVEL:-info}"` and runs `docker compose --env-file env/dev.env config`.
 
-**Đáp án:** Biến shell được dùng để nội suy nên giá trị hiệu lực là `warn`. Trong trường hợp khác, nếu service còn có `env_file` đặt `LOG_LEVEL=trace` thì trường `environment` đã được nội suy vẫn ghi đè `env_file`.
+**Answer:** The shell variable is used for interpolation, so the effective value is `warn`. In another scenario, if the service also had an `env_file` setting `LOG_LEVEL=trace`, the interpolated `environment` field would still override `env_file`.
 
-### Câu 4 — Hai môi trường dùng chung một file Compose
+### Question 4 — Two Environments Sharing One Compose File
 
-Nhóm dùng cùng `compose.yaml` trên máy dev và CI. Dev yêu cầu `WEB_PORT=8088`, CI yêu cầu `WEB_PORT=18088`. Cần làm gì?
+A team shares one `compose.yaml` between dev laptops and CI. Dev needs `WEB_PORT=8088`, while CI needs `WEB_PORT=18088`. What should be done?
 
-**Đáp án:** Duy trì một `compose.yaml` dùng `${WEB_PORT}` hoặc fallback phù hợp; tạo file mẫu riêng dev/CI và cung cấp bộ giá trị tương ứng qua `--env-file`. Trong CI dùng project name/host port tách biệt, kiểm tra `config --quiet` với đúng file rồi mới `up`.
+**Answer:** Maintain a single `compose.yaml` using `${WEB_PORT}` or an appropriate fallback; create separate dev/CI templates and supply the matching value set via `--env-file`. In CI, use separate project names/host ports, validate `config --quiet` with the exact file before `up`.
 
-### Câu 5 — Secret đã bị commit
+### Question 5 — Secret Already Committed
 
-Bạn phát hiện file `.env` chứa token thật đã nằm trong Git history, sau đó thêm nó vào `.gitignore`.
+You discover `.env` containing a real token is already in Git history, and then you add it to `.gitignore`.
 
-**Đáp án:** `.gitignore` không xóa token khỏi commit cũ. Cần thu hồi hoặc xoay vòng token ngay theo chính sách an ninh, kiểm tra logs/artifacts liên quan và phối hợp xử lý Git history đúng quy trình. Từ đó duy trì `.env.example` chỉ chứa ví dụ an toàn, không chứa token thật.
+**Answer:** `.gitignore` does not remove the token from past commits. Immediately revoke or rotate the token per security policy, inspect related logs/artifacts, and coordinate proper Git history remediation. Going forward, keep `.env.example` strictly with safe examples and no real tokens.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi hiểu `.env.example` là **tài liệu mẫu** cần bảo trì, không tự được Compose nạp.
-- Tôi biết tạo `.env` hoặc tệp dành riêng cho dev/CI từ mẫu và bỏ dữ liệu riêng khỏi Git.
-- Tôi phân biệt nguồn biến cho **nội suy Compose** với nguồn biến **bên trong container**.
-- Tôi hiểu thứ tự ưu tiên shell, `--env-file`, `environment` và `env_file` trong ngữ cảnh tương ứng.
-- Tôi có thể chạy `docker compose config --quiet` bằng bộ biến của từng môi trường và giải thích mô hình cuối.
-- Tôi biết tránh commit secrets, không lộ dữ liệu khi log và không nhầm `.gitignore` với `.dockerignore`.
-- Tôi giữ nguyên tắc **cùng tập file và biến đầu vào** trong validation, runtime và cleanup của CI.
+- I understand `.env.example` is a **template document** to maintain, not automatically loaded by Compose.
+- I know how to create `.env` or dev/CI-specific files from templates and exclude private data from Git.
+- I distinguish variable sources for **Compose interpolation** from variable sources **inside containers**.
+- I understand precedence order across shell, `--env-file`, `environment`, and `env_file` in their respective contexts.
+- I can run `docker compose config --quiet` with each environment's variable set and explain the resulting model.
+- I know how to avoid committing secrets, avoid leaking data in logs, and avoid confusing `.gitignore` with `.dockerignore`.
+- I uphold the rule of using **the same set of input files and variables** across validation, runtime, and cleanup in CI.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Best practices for environment variables](https://docs.docker.com/compose/how-tos/environment-variables/best-practices/) — tách biến theo môi trường, chú ý bảo mật và thứ tự ưu tiên.
-- [Docker Docs — Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/) — `.env`, `--env-file`, cú pháp `${VAR}` và nguồn nội suy.
-- [Docker Docs — Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) — ưu tiên biến trong môi trường container.
-- [Docker Docs — Set environment variables within containers](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/) — `environment` và `env_file`.
-- [Docker Docs — Compose services reference](https://docs.docker.com/reference/compose-file/services/) — `env_file`, `environment` và các thuộc tính service.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — kiểm tra mô hình được nội suy/chuẩn hóa mà không chạy container.
-- [Docker Docs — Manage secrets securely](https://docs.docker.com/compose/how-tos/use-secrets/) — cấp secrets tại runtime không cần để giá trị thật trong tệp mẫu.
-- [Docker Docs — Build context and .dockerignore](https://docs.docker.com/build/concepts/context/#dockerignore-files) — loại file riêng khỏi build context trước khi đóng gói image.
+- [Docker Docs — Best practices for environment variables](https://docs.docker.com/compose/how-tos/environment-variables/best-practices/) — separating variables by environment, security considerations, and precedence.
+- [Docker Docs — Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/) — `.env`, `--env-file`, `${VAR}` syntax, and interpolation sources.
+- [Docker Docs — Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) — variable precedence in the container environment.
+- [Docker Docs — Set environment variables within containers](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/) — `environment` and `env_file`.
+- [Docker Docs — Compose services reference](https://docs.docker.com/reference/compose-file/services/) — `env_file`, `environment`, and service attributes.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — validating the interpolated/normalized model without running containers.
+- [Docker Docs — Manage secrets securely](https://docs.docker.com/compose/how-tos/use-secrets/) — supplying runtime secrets without placing real values in template files.
+- [Docker Docs — Build context and .dockerignore](https://docs.docker.com/build/concepts/context/#dockerignore-files) — excluding private files from the build context before packaging an image.

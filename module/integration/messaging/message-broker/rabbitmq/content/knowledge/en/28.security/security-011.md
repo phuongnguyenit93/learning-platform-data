@@ -1,174 +1,174 @@
-# User tags khác quyền đọc, ghi tài nguyên như thế nào
+# How User Tags Differ from Resource Read and Write Permissions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **user tags** (`management`, `policymaker`, `monitoring`, `administrator`) với **resource permissions** (`configure`, `write`, `read`) trong RabbitMQ.
-2. Giải thích vì sao một user **không có tag** vẫn có thể publish/consume qua AMQP, trong khi user mang tag `administrator` **không tự động** được `basic.publish` vào một exchange chưa được cấp quyền.
-3. Hiểu phạm vi của tag trong **Management UI/HTTP API**, phạm vi của các regex trong **virtual host**, và lý do không dùng tag để thay thế quyền resource.
-4. Tạo nhóm tài khoản publisher, consumer, monitoring, policymaker và administrator có quyền tối thiểu; xác minh bằng RabbitMQ CLI.
-5. Kiểm thử riêng khả năng truy cập UI, thao tác quản trị và thao tác AMQP; nhận diện `ACCESS_REFUSED`, lỗi vhost và các nguy cơ cấp quyền quá rộng.
-6. Thiết kế quy trình vận hành an toàn: không dùng administrator cho runtime, quản lý credentials/TLS, audit, thay đổi tags, thu hồi và kiểm thử lại quyền.
+1. Distinguish **user tags** (`management`, `policymaker`, `monitoring`, `administrator`) from **resource permissions** (`configure`, `write`, `read`) in RabbitMQ.
+2. Explain why a user **with no tags** can still publish/consume via AMQP, whereas a user carrying the `administrator` tag **is not automatically** allowed to `basic.publish` to an unpermitted exchange.
+3. Understand the scope of tags in the **Management UI/HTTP API**, the scope of regexes inside a **virtual host**, and why tags must never substitute for resource permissions.
+4. Create separate accounts for publisher, consumer, monitoring, policymaker, and administrator with least privilege, verifying via RabbitMQ CLI.
+5. Independently test UI access, administrative operations, and AMQP operations; recognize `ACCESS_REFUSED`, vhost errors, and over-privilege risks.
+6. Design safe operational workflows: never using administrator for runtimes, managing credentials/TLS, auditing, updating tags, revoking, and re-testing permissions.
 
-Đây là bài thuộc chương **Bảo mật** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module đào sâu kiến trúc gửi nhận bất đồng bộ với RabbitMQ, từ exchange, queue, binding và routing đến Java/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue và vận hành cluster. Bài này tập trung vào một khác biệt dễ gây lỗi cấu hình: **quyền đăng nhập giao diện quản trị không đồng nghĩa quyền đọc/ghi message**.
+This lesson belongs to the **Security** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module explores asynchronous messaging with RabbitMQ, from exchanges, queues, bindings, and routing to Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, and cluster operations. This lesson focuses on a common source of misconfiguration: **management UI login rights do not equal message read/write rights**.
 
-> **Kết luận trước:** **User tags** quyết định một người dùng được truy cập và thực hiện những nhóm chức năng nào qua **Management UI/HTTP API**. **Resource permissions** quyết định người dùng được **configure, write, read** đối với tên exchange/queue trong **một vhost cụ thể**. Cả hai là các lớp ủy quyền **riêng**, phải kết hợp theo thao tác thực tế.
+> **Bottom line first:** **User tags** govern which feature groups a user can access and execute through the **Management UI/HTTP API**. **Resource permissions** govern whether a user can **configure, write, or read** exchange/queue names inside a **specific vhost**. Both are **separate** authorization layers that must be combined according to actual operations.
 
-## 1. Ba câu hỏi độc lập của hệ thống phân quyền
+## 1. Three Independent Questions in the Authorization System
 
-Khi một ứng dụng hoặc người vận hành truy cập RabbitMQ, cần phân biệt:
+When an application or operator accesses RabbitMQ, distinguish:
 
-| Câu hỏi | Cơ chế kiểm soát | Ví dụ |
+| Question | Control Mechanism | Example |
 | --- | --- | --- |
-| **Bạn là ai?** | Authentication: username/password, OAuth 2, TLS client certificate tùy backend | `svc-orders` xác thực thành công |
-| **Bạn được thao tác message/resource nào?** | Per-vhost permissions `configure`/`write`/`read`, có thể thêm topic permissions | `svc-orders` chỉ được write vào `orders.events.x` |
-| **Bạn được làm gì trên Management UI/HTTP API?** | User tags kết hợp với resource permissions và vhost scope | `ops-observer` có tag `monitoring` để xem metrics |
+| **Who are you?** | Authentication: username/password, OAuth 2, TLS client certificate per backend | `svc-orders` authenticates successfully |
+| **Which messages/resources may you act on?** | Per-vhost permissions `configure`/`write`/`read`, optionally plus topic permissions | `svc-orders` can only write to `orders.events.x` |
+| **What may you do in Management UI/HTTP API?** | User tags combined with resource permissions and vhost scope | `ops-observer` has tag `monitoring` to view metrics |
 
-Hai tình huống tương phản:
+Two contrasting scenarios:
 
-- Một Java consumer không có bất kỳ tag nào nhưng có `read` trên `inventory.orders.q`: nó **vẫn nhận message** qua AMQP bình thường; nó **không thể đăng nhập Management UI** nếu không có tag phù hợp.
-- Một tài khoản có tag `monitoring`, nhưng regex `configure=^$`, `write=^$` và `read=^$`: tài khoản có thể được dùng để quan sát thống kê quản trị, nhưng **không có quyền publish/consume/declare** những queue/exchange thông thường.
+- A Java consumer has no tags at all yet holds `read` on `inventory.orders.q`: it **still receives messages** over AMQP normally; it **cannot log into the Management UI** without an appropriate tag.
+- An account has tag `monitoring`, yet regexes `configure=^$`, `write=^$`, and `read=^$`: the account can observe management metrics, yet **has no permission to publish/consume/declare** standard queues or exchanges.
 
 ~~~mermaid
 flowchart TD
-    U["RabbitMQ user đã xác thực"] --> P{"Đường truy cập?"}
-    P -->|AMQP 0-9-1 Java/Spring| V{"Có quyền vào vhost?"}
-    V -->|Không| DENY["Từ chối"]
-    V -->|Có| ACL{"configure/write/read<br/>regex match resource?"}
-    ACL -->|Có| MSG["Cho phép AMQP operation"]
-    ACL -->|Không| DENY
-    P -->|Management UI/HTTP API| TAG{"Có user tag phù hợp?"}
-    TAG -->|Không| DENY
-    TAG -->|Có| SCOPE["Kiểm tra chức năng của tag<br/>và vhost/resource permissions"]
-    SCOPE --> API["Cho phép đúng thao tác API/UI"]
+    U["Authenticated RabbitMQ user"] --> P{"Access path?"}
+    P -->|AMQP 0-9-1 Java/Spring| V{"Allowed on vhost?"}
+    V -->|No| DENY["Denied"]
+    V -->|Yes| ACL{"configure/write/read<br/>regex matches resource?"}
+    ACL -->|Yes| MSG["Allow AMQP operation"]
+    ACL -->|No| DENY
+    P -->|Management UI/HTTP API| TAG{"Has appropriate user tag?"}
+    TAG -->|No| DENY
+    TAG -->|Yes| SCOPE["Check tag capabilities<br/>and vhost/resource permissions"]
+    SCOPE --> API["Allow matching API/UI operation"]
 ~~~
 
-**Không dùng tag để suy ra quyền trên exchange/queue.** Một account có tag `administrator` có quyền **quản trị user và ACL qua Management API**; nó có thể tự cấp thêm resource permissions nếu đủ quyền quản trị, nhưng **chính cái tag** không trực tiếp biến mọi `basic.publish` hay `basic.consume` thành hợp lệ.
+**Never infer exchange/queue permissions from tags.** An account with `administrator` can **manage users and ACLs via the Management API**—so it could grant itself resource permissions if authorized—yet **the tag itself** does not directly make every `basic.publish` or `basic.consume` valid.
 
-## 2. User tags là gì?
+## 2. What Are User Tags?
 
-User tags là nhãn gắn cho danh tính RabbitMQ, thường dùng bởi **management plugin** để phân quyền UI và HTTP API. Người dùng mới được tạo trong internal backend mặc định **không có tag nào**. Các tag thông dụng là:
+User tags are labels attached to a RabbitMQ identity, primarily evaluated by the **management plugin** to authorize UI and HTTP API access. Newly created users in the internal backend have **no tags by default**. Common tags are:
 
-| Tag | Khả năng qua Management UI/HTTP API | Cần lưu ý |
+| Tag | Management UI/HTTP API Capabilities | Key Caveats |
 | --- | --- | --- |
-| *(Không có tag)* | Không truy cập management plugin | Vẫn có thể publish/consume qua AMQP nếu được cấp resource permissions |
-| `management` | Đăng nhập UI, xem queue/exchange/binding ở các vhost được cấp quyền; xem thống kê tương ứng và các connection/channel của bản thân | Không mặc nhiên được thao tác trên mọi resource |
-| `policymaker` | Quyền của `management` **và** quản lý policies/parameters trong những vhost được truy cập | Sửa policy có thể ảnh hưởng TTL, DLX, max-length; không phải tag chỉ-đọc |
-| `monitoring` | Quyền của `management` **và** xem thêm chỉ số cluster/node, danh sách vhost, connection/channel và thống kê tổng thể | Có khả năng **quan sát rộng** hơn, không phải quyền publish/consume |
-| `administrator` | Tổng hợp quyền `policymaker` và `monitoring`; thêm quản lý users, vhosts, permissions và có thể đóng connection người khác | Có thể **tự leo quyền tài nguyên bằng cách sửa ACL**; không dùng cho app runtime |
+| *(No tag)* | No access to the management plugin | Can still publish/consume over AMQP if granted resource permissions |
+| `management` | Log into UI; view queues/exchanges/bindings in permitted vhosts; view related stats and own connections/channels | Does not inherently grant operations on every resource |
+| `policymaker` | `management` rights **plus** managing policies/parameters in accessible vhosts | Editing policies affects TTL, DLX, max-length; not a read-only tag |
+| `monitoring` | `management` rights **plus** cluster/node metrics, vhost list, all connections/channels, and global stats | Grants **broader visibility**, not publish/consume permissions |
+| `administrator` | Combines `policymaker` and `monitoring`; manages users, vhosts, permissions, and can close others' connections | Can **escalate its own resource access by editing ACLs**; never use for app runtime |
 
-### Hai điều dễ suy luận sai
+### Two Common Misconceptions
 
-**Một:** `monitoring` không phải “cao hơn” `policymaker` theo cùng một trục. Monitoring mở rộng khả năng **quan sát**, còn policymaker mở rộng khả năng **sửa policy**. `administrator` kết hợp các khả năng đó. Với một nhu cầu cụ thể, chọn **một tag thấp nhất đáp ứng đúng mục tiêu**, thay vì luôn gắn thêm nhiều tags.
+**First:** `monitoring` is not "higher" than `policymaker` on a single linear scale. `monitoring` expands **observability**, whereas `policymaker` expands **policy mutation**. `administrator` combines both. For a given need, choose the **single lowest tag that meets the goal** rather than piling on extra tags.
 
-**Hai:** user mang tag `monitoring` có thể nhìn thấy thông tin tổng thể như danh sách vhost và chỉ số node ngoài các vhost mà nó đăng nhập AMQP được; tuy nhiên **thông tin chi tiết đối tượng, thao tác trên queue/exchange** vẫn chịu hạn chế từ phạm vi vhost và resource permissions. Không mặc định “có monitoring ⇒ đọc được payload của mọi queue”.
+**Second:** a `monitoring` user can view global information such as vhost lists and node metrics beyond vhosts it can AMQP-login to; however, **object details and queue/exchange actions** remain bounded by vhost scope and resource permissions. Never assume "has monitoring ⇒ can read every queue's payload."
 
-### Tag không phải permission của giao thức AMQP
+### Tags Are Not AMQP Protocol Permissions
 
-Không có AMQP command `basic.publish` hoặc `basic.consume` nào “hỏi user có tag monitoring không” để quyết định quyền gửi/nhận. RabbitMQ kiểm tra operation với vhost/resource authorization; user tags không cấp thêm các permission đó. Quy tắc áp dụng cho Java Client, `RabbitTemplate` và `@RabbitListener` như nhau.
+No AMQP `basic.publish` or `basic.consume` command checks "does the user hold tag `monitoring`?" to decide send/receive rights. RabbitMQ evaluates operations against vhost/resource authorization; user tags grant none of those permissions. This rule applies identically across the Java Client, `RabbitTemplate`, and `@RabbitListener`.
 
-## 3. Resource permissions: configure, write, read
+## 3. Resource Permissions: configure, write, read
 
-Đây là bộ ba **regular expressions theo từng virtual host**:
+These are trios of **regular expressions per virtual host**:
 
 ~~~text
 rabbitmqctl set_permissions -p VHOST USER CONFIGURE_REGEX WRITE_REGEX READ_REGEX
 ~~~
 
-| Quyền | AMQP operation phổ biến | Resource được kiểm tra |
+| Permission | Common AMQP Operations | Resource Checked |
 | --- | --- | --- |
-| `configure` | `exchange.declare` / `exchange.delete`, `queue.declare` / `queue.delete` | **Tên exchange** hoặc **tên queue** |
-| `write` | `basic.publish` | **Tên exchange** đích |
-| `read` | `basic.consume`, `basic.get`, `queue.purge` | **Tên queue** |
-| `write` + `read` | `queue.bind` / `queue.unbind` | **Write trên queue đích** + **read trên exchange nguồn** |
-| `write` + `read` | `exchange.bind` / `exchange.unbind` | **Write trên exchange đích** + **read trên exchange nguồn** |
+| `configure` | `exchange.declare` / `exchange.delete`, `queue.declare` / `queue.delete` | **Exchange name** or **queue name** |
+| `write` | `basic.publish` | Destination **exchange name** |
+| `read` | `basic.consume`, `basic.get`, `queue.purge` | **Queue name** |
+| `write` + `read` | `queue.bind` / `queue.unbind` | **Write on destination queue** + **read on source exchange** |
+| `write` + `read` | `exchange.bind` / `exchange.unbind` | **Write on destination exchange** + **read on source exchange** |
 
-Vì vậy:
+Accordingly:
 
-- **Publisher** thường chỉ cần `write` trên exchange mà nó gửi tới.
-- **Consumer** thường chỉ cần `read` trên queue của mình.
-- **Provisioner** tạo exchange/queue/binding cần `configure` cùng các quyền bổ sung cho binding.
-- User chỉ có tag `administrator` nhưng chưa có permission trên một vhost không mặc nhiên thao tác được các tài nguyên của vhost ấy qua AMQP.
+- **Publishers** normally need only `write` on the target exchange.
+- **Consumers** normally need only `read` on their queue.
+- **Provisioners** creating exchanges/queues/bindings need `configure` plus auxiliary permissions for bindings.
+- A user holding only `administrator` without permissions on a vhost cannot inherently operate on that vhost's resources over AMQP.
 
-### Regex đúng nghĩa
+### Proper Regexes
 
-| Regex | Ý nghĩa |
+| Regex | Meaning |
 | --- | --- |
-| `^$` | Không khớp tên resource thông thường; dùng khi **không cấp** loại quyền tương ứng |
-| `.*` | Khớp mọi tên, **quá rộng** cho service account thông thường |
-| `^lab\.orders\.x$` | Chỉ exchange `lab.orders.x` |
-| `^lab\.inventory\.q$` | Chỉ queue `lab.inventory.q` |
-| `^(lab\.orders\.x|lab\.inventory\.q)$` | Một trong hai tên cụ thể |
+| `^$` | Matches no normal resource name; used to **grant none** of that permission category |
+| `.*` | Matches everything; **overly broad** for normal service accounts |
+| `^lab\.orders\.x$` | Only exchange `lab.orders.x` |
+| `^lab\.inventory\.q$` | Only queue `lab.inventory.q` |
+| `^(lab\.orders\.x\|lab\.inventory\.q)$` | Either of the two exact names |
 
-Regex được đánh giá trên **tên resource**, không phải routing key. Dấu chấm literal cần `\.`; không escape sẽ match bất kỳ ký tự. Hai ký hiệu `^`, `$` hạn chế đầu/cuối và tránh vô tình match những resource có tiền tố gần giống.
+Regexes evaluate against **resource names**, not routing keys. Literal dots need `\.`; unescaped dots match any character. Anchors `^` and `$` constrain start and end to avoid accidentally matching lookalike prefixes.
 
-**Mặc định AMQP exchange:** giao thức dùng tên exchange chuỗi rỗng `""` khi gửi qua default exchange; RabbitMQ ánh xạ nó sang `amq.default` khi kiểm tra quyền. Không cấp `amq.default` nếu app không có nhu cầu, vì nó có thể được dùng để publish thẳng vào queue thông qua tên queue làm routing key.
+**Default AMQP exchange:** the protocol passes an empty exchange string `""` when publishing to the default exchange; RabbitMQ maps this to `amq.default` during permission checks. Never grant `amq.default` unless the app genuinely needs it, because it lets callers publish straight to queues using the queue name as routing key.
 
-**Topic permissions:** nếu muốn giới hạn routing key trên **topic exchange**, RabbitMQ còn hỗ trợ `set_topic_permissions`. Đây là lớp kiểm tra bổ sung, khác cả user tags và ba regex resource. Không nên hiểu “có write trên exchange” là đã tự giới hạn mọi routing key.
+**Topic permissions:** to restrict routing keys on a **topic exchange**, RabbitMQ also supports `set_topic_permissions`. This is an extra check layer distinct from both user tags and the three resource regexes. Never assume "having `write` on an exchange" restricts routing keys.
 
-## 4. Đối chiếu bằng ma trận hai chiều
+## 4. Comparing via a Two-Dimensional Matrix
 
-Giả sử vhost `tags-lab` có exchange `lab.orders.x` và queue `lab.inventory.q` đã được kết nối bằng một binding.
+Suppose vhost `tags-lab` contains exchange `lab.orders.x` and queue `lab.inventory.q` connected by a binding.
 
-| User | User tag | Configure / write / read trong `tags-lab` | Đăng nhập UI? | Publish vào `lab.orders.x`? | Consume `lab.inventory.q`? |
+| User | User Tag | Configure / write / read in `tags-lab` | UI Login? | Publish to `lab.orders.x`? | Consume `lab.inventory.q`? |
 | --- | --- | --- | --- | --- | --- |
-| `svc_orders_pub` | Không | `^$` / `^lab\.orders\.x$` / `^$` | **Không** | **Có** | Không |
-| `svc_inventory_cons` | Không | `^$` / `^$` / `^lab\.inventory\.q$` | **Không** | Không | **Có** |
-| `ops_observer` | `monitoring` | `^$` / `^$` / `^$` | **Có**, xem monitoring | Không | Không |
-| `ops_policy_manager` | `policymaker` | `^$` / `^$` / `^$` | **Có**, quản lý policy trong vhost | Không | Không |
-| `ops_admin` | `administrator` | `^$` / `^$` / `^$` | **Có**, quản lý users/vhosts/ACL | **Không, nếu giữ nguyên ACL** | **Không, nếu giữ nguyên ACL** |
-| `deploy_topology` | Không | `^(lab\.orders\.x\|lab\.inventory\.q)$` / `^lab\.inventory\.q$` / `^lab\.orders\.x$` | Không | Không theo bảng này | **Không trên queue** |
+| `svc_orders_pub` | None | `^$` / `^lab\.orders\.x$` / `^$` | **No** | **Yes** | No |
+| `svc_inventory_cons` | None | `^$` / `^$` / `^lab\.inventory\.q$` | **No** | No | **Yes** |
+| `ops_observer` | `monitoring` | `^$` / `^$` / `^$` | **Yes**, view monitoring | No | No |
+| `ops_policy_manager` | `policymaker` | `^$` / `^$` / `^$` | **Yes**, manage vhost policies | No | No |
+| `ops_admin` | `administrator` | `^$` / `^$` / `^$` | **Yes**, manage users/vhosts/ACLs | **No, while ACL stays as-is** | **No, while ACL stays as-is** |
+| `deploy_topology` | None | `^(lab\.orders\.x\|lab\.inventory\.q)$` / `^lab\.inventory\.q$` / `^lab\.orders\.x$` | No | No per this table | **No on queue** |
 
-**Giải thích dòng `deploy_topology`:** nó có `read` trên exchange để tạo binding, **không có read trên queue**; nó có `write` trên queue để tạo binding, **không có write trên exchange** để publish. Nó có thể tạo topology nhưng không tự được quyền gửi/nhận message ứng dụng.
+**Explaining `deploy_topology`:** it has `read` on the exchange for binding, **not `read` on the queue**; it has `write` on the queue for binding, **not `write` on the exchange** to publish. It can provision topology without gaining access to send/receive application messages.
 
-**Giải thích dòng `ops_admin`:** “không được phép publish theo ACL hiện tại” là nhận định về **direct AMQP operation** tại thời điểm kiểm tra. Vì user có tag `administrator` có quyền sửa permissions qua Management API, người giữ credential admin có thể **tự cấp quyền write/read** về sau. Do đó đây vẫn là danh tính **đặc quyền cao**, không được xem là an toàn chỉ vì ba regex hiện là `^$`.
+**Explaining `ops_admin`:** "not allowed to publish under the current ACL" describes a **direct AMQP operation** at the moment checked. Because an `administrator` user can edit permissions via the Management API, anyone holding admin credentials can **grant themselves write/read** later. Thus it remains a **high-privilege** identity and must never be considered safe merely because the three regexes currently read `^$`.
 
 ~~~mermaid
 flowchart LR
-    PUB["svc_orders_pub<br/>không tag, WRITE exchange"] -->|AMQP publish OK| X{"lab.orders.x"}
+    PUB["svc_orders_pub<br/>no tag, WRITE exchange"] -->|AMQP publish OK| X{"lab.orders.x"}
     X -->|order.created| Q[("lab.inventory.q")]
-    Q -->|AMQP consume OK| CON["svc_inventory_cons<br/>không tag, READ queue"]
+    Q -->|AMQP consume OK| CON["svc_inventory_cons<br/>no tag, READ queue"]
     OPS["ops_observer<br/>monitoring, ACL ^$ ^$ ^$"] -->|HTTP API metrics| MON["Management UI"]
-    OPS -. "AMQP publish/consume từ chối" .-> X
-    ADM["ops_admin<br/>administrator, ACL ^$ ^$ ^$"] -->|quản lý user/ACL| MON
-    ADM -. "AMQP trực tiếp chưa có read/write" .-> Q
+    OPS -. "AMQP publish/consume denied" .-> X
+    ADM["ops_admin<br/>administrator, ACL ^$ ^$ ^$"] -->|manage users/ACL| MON
+    ADM -. "direct AMQP lacks read/write" .-> Q
 ~~~
 
-### Vì sao ví dụ quan trọng trong thực tế?
+### Why Does This Example Matter in Practice?
 
-Khi vận hành microservice:
+When running microservices:
 
-1. **Không cấp tag `management` cho service chỉ cần AMQP.** Runtime vẫn publish/consume bình thường theo ACL, trong khi credential bị lộ không dùng được Management UI.
-2. **Không cấp `read=.*` cho account monitoring** chỉ để xem số liệu. Tag `monitoring` và **permission entry rỗng** là cách chính thức để có tài khoản quan sát mà không được consume/purge.
-3. **Không cấp `administrator` cho ứng dụng khởi động lỗi `ACCESS_REFUSED`.** Sửa resource ACL hoặc tách provision topology, vì admin có khả năng quản trị user và sửa ACL toàn hệ thống qua HTTP API.
-4. **Không cấp `policymaker` chỉ để xem biểu đồ.** Account này có thể thay đổi TTL, DLX và policy khác trên vhost thuộc phạm vi.
+1. **Never grant `management` to AMQP-only services.** Runtime still publishes/consumes normally via ACLs, while leaked credentials cannot enter the Management UI.
+2. **Never grant `read=.*` to monitoring accounts** just to read metrics. The `monitoring` tag plus an **empty permission entry** is the official pattern for observing without consuming/purging.
+3. **Never grant `administrator` when an app hits `ACCESS_REFUSED` at startup.** Fix resource ACLs or separate topology provisioning, since admin grants user/ACL control across the system via HTTP API.
+4. **Never grant `policymaker` just to view charts.** That account can modify TTL, DLX, and other policies on accessible vhosts.
 
-## 5. Lab: tạo user tags và resource ACL tách biệt
+## 5. Lab: Creating Separate User Tags and Resource ACLs
 
-> **Chỉ dùng RabbitMQ lab hoặc Testcontainers.** Các lệnh `rabbitmqctl` là thao tác quản trị node, không phải AMQP request từ một user bất kỳ. Không thay tags/perms của tài khoản production để làm bài tập.
+> **Use only a RabbitMQ lab or Testcontainers.** `rabbitmqctl` commands are node-level admin actions, not arbitrary user AMQP calls. Never alter tags/permissions on production accounts for exercises.
 
-### 5.1. Điều kiện đầu vào
+### 5.1. Prerequisites
 
-- Một RabbitMQ node test có Management Plugin và AMQP 0-9-1 listener.
-- Có người hoặc automation giữ quyền quản trị để chạy `rabbitmqctl`.
-- Đã chuẩn bị nguồn mật khẩu test riêng cho từng account; không ghi password thật vào Git, shell history hay lệnh có thể bị log.
-- Phân biệt **đường AMQP** (thường port 5672/5671 TLS) với **Management HTTP API/UI** (thường 15672/15671 TLS); port có thể được cấu hình khác.
+- A test RabbitMQ node with the Management Plugin and AMQP 0-9-1 listener.
+- An operator or automation holding admin privileges to run `rabbitmqctl`.
+- Separate test passwords prepared per account; never write real passwords into Git, shell history, or logged commands.
+- Distinguish the **AMQP path** (typically port 5672/5671 TLS) from the **Management HTTP API/UI** (typically 15672/15671 TLS); ports may vary by configuration.
 
-Tạo vhost:
+Create the vhost:
 
 ~~~bash
 rabbitmqctl add_vhost tags-lab
 rabbitmqctl list_vhosts
 ~~~
 
-Một vhost mới thường chưa cấp quyền cho account thông thường; tuy nhiên một số cluster có cấu hình **default user permissions** lúc tạo vhost. Luôn kiểm tra thực tế thay vì giả định mọi môi trường giống nhau.
+A new vhost starts with no permissions for regular accounts, though some clusters configure **default user permissions** upon vhost creation. Always verify empirically instead of assuming every environment matches.
 
-### 5.2. Tạo sáu users, không truyền password trên command line
+### 5.2. Create Six Users Without Passing Passwords on the Command Line
 
 ~~~bash
-# add_user không có password argument sẽ yêu cầu nhập tương tác
-# trên các phiên bản RabbitMQ CLI hỗ trợ; hoặc dùng stdin/secret API.
+# add_user without a password argument prompts interactively
+# on supported RabbitMQ CLI versions; or use stdin/secret APIs.
 rabbitmqctl add_user svc_orders_pub
 rabbitmqctl add_user svc_inventory_cons
 rabbitmqctl add_user ops_observer
@@ -177,41 +177,41 @@ rabbitmqctl add_user ops_admin
 rabbitmqctl add_user deploy_topology
 ~~~
 
-Trong automation không tương tác, sử dụng cơ chế cung cấp password được bảo vệ hoặc salted password hash theo hướng dẫn RabbitMQ; không dùng `rabbitmqctl add_user user 'secret123'` trong lịch sử lệnh.
+In non-interactive automation, use secure password delivery or salted password hashes per RabbitMQ docs—never put `rabbitmqctl add_user user 'secret123'` in command history.
 
-### 5.3. Gắn tags cho đúng vai trò
+### 5.3. Assign Tags per Role
 
 ~~~bash
-# Hai service runtime và provisioner không cần Management UI:
+# Two runtime services and provisioner do not need Management UI:
 rabbitmqctl set_user_tags svc_orders_pub
 rabbitmqctl set_user_tags svc_inventory_cons
 rabbitmqctl set_user_tags deploy_topology
 
-# Ba vai trò quản trị tách biệt:
+# Three distinct administrative roles:
 rabbitmqctl set_user_tags ops_observer monitoring
 rabbitmqctl set_user_tags ops_policy_manager policymaker
 rabbitmqctl set_user_tags ops_admin administrator
 
-# Lệnh này chỉ hiển thị USERNAME và TAGS:
+# Displays only USERNAME and TAGS:
 rabbitmqctl list_users
 ~~~
 
-**Đặc biệt:** `set_user_tags USER TAG...` **thay thế toàn bộ tập tags đang có**, không phải thêm từng tag như một phép cộng. Ví dụ:
+**Important:** `set_user_tags USER TAG...` **replaces the entire existing tag set**, rather than appending a tag. Example:
 
 ~~~bash
-# Thay administrator bằng monitoring — KHÔNG giữ administrator.
+# Replaces administrator with monitoring — does NOT retain administrator.
 rabbitmqctl set_user_tags ops_admin monitoring
 
-# Muốn phục hồi vai trò admin trong vhost LAB sau kiểm thử:
+# Restore admin role in the LAB vhost after testing:
 rabbitmqctl set_user_tags ops_admin administrator
 
-# Xóa toàn bộ tags:
+# Remove all tags:
 rabbitmqctl set_user_tags svc_orders_pub
 ~~~
 
-Đừng thực hành “hạ quyền” trực tiếp trên **tài khoản admin duy nhất** của một cluster đang vận hành: bạn có thể tự làm mất quyền sử dụng Management API/UI. Với bài lab, luôn có một phương thức quản trị node dự phòng.
+Never practice "downgrading" directly on a live cluster's **only admin account**: you can lock yourself out of the Management API/UI. In labs, always keep a fallback node-admin path.
 
-### 5.4. Cấp quyền vhost/resource cho publisher và consumer
+### 5.4. Grant Vhost/Resource Permissions for Publisher and Consumer
 
 ~~~bash
 rabbitmqctl set_permissions -p tags-lab svc_orders_pub \
@@ -221,9 +221,9 @@ rabbitmqctl set_permissions -p tags-lab svc_inventory_cons \
   '^$' '^$' '^lab\.inventory\.q$'
 ~~~
 
-Các quyền này nằm **trong vhost `tags-lab`** và không thay đổi tag. User `svc_orders_pub` được gửi vào `lab.orders.x` nhưng không được khai báo exchange hoặc đọc queue; user `svc_inventory_cons` chỉ được đọc queue `lab.inventory.q`.
+These permissions apply **within `tags-lab`** and do not alter tags. `svc_orders_pub` can send to `lab.orders.x` without declaring exchanges or reading queues; `svc_inventory_cons` can only read queue `lab.inventory.q`.
 
-### 5.5. Cấp một permission entry rỗng cho monitoring/policymaker/admin
+### 5.5. Grant Empty Permission Entries for Monitoring/Policymaker/Admin
 
 ~~~bash
 rabbitmqctl set_permissions -p tags-lab ops_observer \
@@ -236,15 +236,15 @@ rabbitmqctl set_permissions -p tags-lab ops_admin \
   '^$' '^$' '^$'
 ~~~
 
-Tại sao không bỏ hẳn `set_permissions`? Tài khoản cần một **vhost permission entry** để truy cập tài nguyên/vhost tương ứng qua nhiều đường quản trị, dù các regex không cho phép thao tác đọc/ghi/configure trên resource. RabbitMQ có ví dụ chính thức về tài khoản `monitoring` với bộ ba empty regex.
+Why not skip `set_permissions` altogether? Accounts need a **vhost permission entry** to access the corresponding vhost/resources across management paths, even when the regexes allow zero configure/write/read operations on resources. RabbitMQ officially documents `monitoring` accounts configured with three empty regexes.
 
-**Khác biệt về rủi ro:**
+**Differences in risk:**
 
-- `ops_observer` với `monitoring` có thể xem số liệu nhưng không publish/consume/declare. Monitoring còn có quyền xem thông tin kết nối/node toàn cụm, nên vẫn bảo vệ credential của nó.
-- `ops_policy_manager` có thể quản lý policies/parameters trong vhost mà nó có quyền truy cập; thông qua policy có thể thay đổi TTL, giới hạn queue, DLX… Dù không `configure` trực tiếp trên queue, nó **không phải** một account read-only.
-- `ops_admin` có thể quản lý users, vhosts và ACL toàn cụm qua management API. Nó có thể **tự đổi** `^$` thành `.*`. Đừng dùng account này để chạy service.
+- `ops_observer` with `monitoring` can inspect metrics without publishing/consuming/declaring. `monitoring` still reveals cluster-wide connection/node info, so protect its credentials.
+- `ops_policy_manager` can manage policies/parameters on accessible vhosts; via policies it can change TTL, queue limits, DLX, and more. Despite lacking direct `configure` on queues, it is **not** a read-only account.
+- `ops_admin` can manage users, vhosts, and ACLs cluster-wide through the management API. It can **rewrite** `^$` to `.*`. Never run services under this account.
 
-### 5.6. Cấp quyền cho workflow tạo topology
+### 5.6. Grant Permissions for the Topology Provisioning Workflow
 
 ~~~bash
 rabbitmqctl set_permissions -p tags-lab deploy_topology \
@@ -253,26 +253,26 @@ rabbitmqctl set_permissions -p tags-lab deploy_topology \
   '^lab\.orders\.x$'
 ~~~
 
-Lý do gồm:
+Rationale:
 
-| Operation | Resource permission cần |
+| Operation | Required Resource Permission |
 | --- | --- |
-| `exchange.declare(lab.orders.x)` | Configure trên `lab.orders.x` |
-| `queue.declare(lab.inventory.q)` | Configure trên `lab.inventory.q` |
-| `queue.bind(queue, exchange)` | Write trên **queue**, read trên **exchange** |
+| `exchange.declare(lab.orders.x)` | Configure on `lab.orders.x` |
+| `queue.declare(lab.inventory.q)` | Configure on `lab.inventory.q` |
+| `queue.bind(queue, exchange)` | Write on **queue**, read on **exchange** |
 
-Tài khoản này không có tag, nhưng vẫn có quyền khai báo tài nguyên tương ứng qua AMQP. Nếu ứng dụng dùng dead-letter exchange hoặc alternate exchange, còn có **quyền bổ sung** lúc declare; bài lab giữ topology đơn giản để quan sát độc lập tags và ACL.
+This account carries no tags, yet can declare resources over AMQP. If an app uses dead-letter exchanges or alternate exchanges, **additional permissions** apply during declaration; this lab keeps topology minimal to observe tags and ACLs independently.
 
-### 5.7. Đọc lại trạng thái tags và ACL
+### 5.7. Inspect Tags and ACL State
 
 ~~~bash
-# Tag của từng user:
+# Tags per user:
 rabbitmqctl list_users
 
-# Mọi resource permissions trong một vhost:
+# All resource permissions in one vhost:
 rabbitmqctl list_permissions -p tags-lab
 
-# Các vhost/regex mà từng user được cấp:
+# Vhosts/regexes granted to each user:
 rabbitmqctl list_user_permissions svc_orders_pub
 rabbitmqctl list_user_permissions svc_inventory_cons
 rabbitmqctl list_user_permissions ops_observer
@@ -281,11 +281,11 @@ rabbitmqctl list_user_permissions ops_admin
 rabbitmqctl list_user_permissions deploy_topology
 ~~~
 
-**Không được suy quyền AMQP chỉ từ `list_users`.** Nó chỉ trả user và tags. Ngược lại, `list_user_permissions` không thay cho `list_users` khi cần biết user có thể đăng nhập Management UI hay không. Để audit một identity, đọc **cả hai**.
+**Never infer AMQP permissions solely from `list_users`.** It reports only usernames and tags. Conversely, `list_user_permissions` cannot replace `list_users` when checking whether a user can open the Management UI. To audit an identity, read **both**.
 
-## 6. Ví dụ Java Client: kiểm tra quyền độc lập với tag
+## 6. Java Client Example: Verifying Permissions Independently of Tags
 
-Đầu tiên, chạy việc khai báo topology bằng `deploy_topology` trong một bước riêng:
+First, declare the topology as `deploy_topology` in a separate step:
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -325,9 +325,9 @@ public class ProvisionLabTopology {
 }
 ~~~
 
-Lưu ý: `set_user_tags deploy_topology` đã để tài khoản này **không tag**, nhưng `exchangeDeclare`/`queueDeclare`/`queueBind` vẫn thành công nếu đúng ACL. Đây là bằng chứng thực tế rằng **tag không điều khiển AMQP resource operations**.
+Note: `set_user_tags deploy_topology` left this account **tagless**, yet `exchangeDeclare`/`queueDeclare`/`queueBind` still succeed with the right ACL. That proves **tags do not govern AMQP resource operations**.
 
-### 6.1. Publisher không tag vẫn gửi được message
+### 6.1. Tagless Publisher Still Sends Messages
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -365,9 +365,9 @@ public class LabPublisher {
 }
 ~~~
 
-Publisher có `write` trên `lab.orders.x` nhưng không có tag `management`. Nó không cần Management API để gửi message. **Publisher ACK** ở ví dụ xác nhận broker xử lý publish, không bảo đảm Inventory đã ghi DB; khi cần phát hiện unroutable message, phải thêm mandatory returns bên cạnh confirms.
+The publisher holds `write` on `lab.orders.x` without the `management` tag. It needs no Management API access to send messages. **Publisher ACK** confirms broker acceptance, not that Inventory wrote to its DB; to detect unroutable messages, add mandatory returns alongside confirms.
 
-### 6.2. Consumer không tag vẫn nhận được message
+### 6.2. Tagless Consumer Still Receives Messages
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -397,7 +397,7 @@ public class LabConsumer {
                 "lab.inventory.q", false);
 
             if (received == null) {
-                System.out.println("Queue chưa có message");
+                System.out.println("Queue is empty");
                 return;
             }
 
@@ -405,8 +405,8 @@ public class LabConsumer {
                 received.getBody(), StandardCharsets.UTF_8);
             System.out.println("Received: " + payload);
 
-            // Trong hệ thống thật, commit nghiệp vụ idempotent
-            // trước khi ACK.
+            // In real systems, commit idempotent business work
+            // before sending ACK.
             channel.basicAck(
                 received.getEnvelope().getDeliveryTag(), false);
         }
@@ -414,13 +414,13 @@ public class LabConsumer {
 }
 ~~~
 
-Ở đây `basicGet(queue, false)` lấy delivery mà **chưa ACK**; consumer gọi `basicAck` sau khi xử lý. Account chỉ có `read` queue nên hợp lệ. Không thử `queueDeclare` bằng tài khoản này: nó không có configure.
+Here `basicGet(queue, false)` fetches a delivery **unacked**; the consumer sends `basicAck` after processing. Because the account has queue `read`, it works. Do not call `queueDeclare` with this account: it lacks `configure`.
 
-**Mục tiêu bài tập:** chạy `ProvisionLabTopology`, `LabPublisher` rồi `LabConsumer` bằng ba credentials tương ứng; tất cả đều không có Management UI tag, nhưng quy trình gửi nhận AMQP vẫn hoạt động.
+**Exercise goal:** run `ProvisionLabTopology`, `LabPublisher`, and `LabConsumer` with their three credentials; none has a Management UI tag, yet the full AMQP messaging flow succeeds.
 
-## 7. Spring Boot: RabbitTemplate và @RabbitListener không cần user tag
+## 7. Spring Boot: RabbitTemplate and @RabbitListener Need No User Tags
 
-Với Spring Boot 3.x/4.0–4.1, RabbitMQ AMQP 0-9-1 thường dùng `spring-boot-starter-amqp`; từ Boot 4.2, starter tương ứng là `spring-boot-starter-rabbitmq`. Cấu hình connection vẫn lấy username/password/vhost:
+On Spring Boot 3.x/4.0–4.1, RabbitMQ AMQP 0-9-1 typically uses `spring-boot-starter-amqp`; from Boot 4.2, the starter is `spring-boot-starter-rabbitmq`. Connection config still supplies username/password/vhost:
 
 ~~~yaml
 spring:
@@ -436,7 +436,7 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Khi chạy **Orders**, inject `RABBITMQ_USERNAME=svc_orders_pub` và password của riêng nó; khi chạy **Inventory**, inject `svc_inventory_cons`. Không thêm `management` hay `administrator` để `RabbitTemplate`/`@RabbitListener` hoạt động.
+When running **Orders**, inject `RABBITMQ_USERNAME=svc_orders_pub` and its password; when running **Inventory**, inject `svc_inventory_cons`. Never add `management` or `administrator` just to make `RabbitTemplate`/`@RabbitListener` work.
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -465,40 +465,40 @@ import org.springframework.stereotype.Component;
 class InventoryService {
     @RabbitListener(queues = "lab.inventory.q")
     public void receive(String orderId) {
-        // Transaction nghiệp vụ phải hoàn tất trước khi method return.
+        // Business transaction must commit before returning.
         System.out.println("Update inventory for " + orderId);
     }
 }
 ~~~
 
-**`spring.rabbitmq.dynamic=false`** giúp tắt bean `AmqpAdmin` mặc định do Boot tự cấu hình, phù hợp với các runtime accounts không có `configure`. Nếu ứng dụng tự tạo `RabbitAdmin`, `Declarables` hoặc code gọi `queueDeclare`, vẫn có thể bị `ACCESS_REFUSED`; tách bước provision topology thay vì cấp admin tag để “chữa” lỗi.
+**`spring.rabbitmq.dynamic=false`** disables Boot's auto-configured default `AmqpAdmin` bean, matching runtime accounts lacking `configure`. If code manually registers a `RabbitAdmin`, `Declarables`, or calls `queueDeclare`, `ACCESS_REFUSED` can still occur; separate topology provisioning instead of adding an admin tag to "fix" the error.
 
-Đừng nhầm `acknowledge-mode=AUTO` của Spring với `autoAck=true` của broker: Spring container ACK sau khi listener thành công. Việc user không có tag Management UI không ảnh hưởng logic ACK đó.
+Do not confuse Spring's `acknowledge-mode=AUTO` with the broker's `autoAck=true`: Spring's container ACKs after the listener succeeds. Having no Management UI tag has zero impact on that ACK behavior.
 
-## 8. Kiểm thử các trường hợp bị chặn
+## 8. Testing Denied Cases
 
-Để chứng minh ACL hoạt động, cần test **positive** và **negative** bằng user thật, trên broker/vhost lab:
+To prove ACLs work, run both **positive** and **negative** tests using real users against a lab broker/vhost:
 
-| Test | User | Thao tác | Kỳ vọng | Điều được chứng minh |
+| Test | User | Operation | Expected | What It Proves |
 | --- | --- | --- | --- | --- |
-| A1 | `svc_orders_pub` | `basic.publish` vào `lab.orders.x` | Thành công | Không tag vẫn có quyền write |
-| A2 | `svc_orders_pub` | `basic.consume`/`basic.get` từ `lab.inventory.q` | `ACCESS_REFUSED` | Không có read queue |
-| A3 | `svc_orders_pub` | Declare `lab.orders.x` | `ACCESS_REFUSED` | Không có configure exchange |
-| B1 | `svc_inventory_cons` | `basic.get` từ `lab.inventory.q` | Thành công | Không tag vẫn có read |
-| B2 | `svc_inventory_cons` | Declare `lab.inventory.q` | `ACCESS_REFUSED` | Read không đồng nghĩa configure |
-| M1 | `ops_observer` | Đăng nhập Management UI | Thành công nếu plugin/config hợp lệ | Tag monitoring cho UI |
-| M2 | `ops_observer` | `basic.publish` / `basic.get` | `ACCESS_REFUSED` | Monitoring không cấp AMQP write/read |
-| P1 | `ops_policy_manager` | Quản lý policy trong `tags-lab` qua UI/API | Thành công theo quyền tag/vhost | Policymaker có quyền vận hành policy |
-| P2 | `ops_policy_manager` | `basic.publish` / `basic.get` | Bị từ chối | Policymaker không tự cấp AMQP ACL |
-| D1 | `deploy_topology` | Declare exchange/queue + bind | Thành công | Không tag vẫn có configure/bind |
-| G1 | `ops_admin` | Quản lý user/permissions bằng Management API | Có quyền theo tag administrator | Admin là quyền quản trị cao |
-| G2 | `ops_admin` | Publish AMQP trước khi sửa ACL | Bị từ chối theo `^$` | Admin tag không tự cấp write |
+| A1 | `svc_orders_pub` | `basic.publish` to `lab.orders.x` | Succeeds | Tagless user still has `write` |
+| A2 | `svc_orders_pub` | `basic.consume`/`basic.get` from `lab.inventory.q` | `ACCESS_REFUSED` | No queue `read` |
+| A3 | `svc_orders_pub` | Declare `lab.orders.x` | `ACCESS_REFUSED` | No exchange `configure` |
+| B1 | `svc_inventory_cons` | `basic.get` from `lab.inventory.q` | Succeeds | Tagless user still has `read` |
+| B2 | `svc_inventory_cons` | Declare `lab.inventory.q` | `ACCESS_REFUSED` | `read` does not imply `configure` |
+| M1 | `ops_observer` | Log into Management UI | Succeeds if plugin/config valid | `monitoring` tag grants UI access |
+| M2 | `ops_observer` | `basic.publish` / `basic.get` | `ACCESS_REFUSED` | `monitoring` does not grant AMQP write/read |
+| P1 | `ops_policy_manager` | Manage policies in `tags-lab` via UI/API | Succeeds per tag/vhost rights | `policymaker` operates policies |
+| P2 | `ops_policy_manager` | `basic.publish` / `basic.get` | Denied | `policymaker` does not grant AMQP ACL |
+| D1 | `deploy_topology` | Declare exchange/queue + bind | Succeeds | Tagless user has `configure`/bind |
+| G1 | `ops_admin` | Manage users/permissions via Management API | Allowed by `administrator` tag | Admin holds high management rights |
+| G2 | `ops_admin` | AMQP publish before editing ACL | Denied per `^$` | Admin tag does not grant `write` automatically |
 
-**Cảnh báo G2:** sau đó admin **có thể tự cấp thêm write** bằng quyền quản trị. Vì vậy `administrator` vẫn là danh tính rất nhạy cảm, không bao giờ dùng làm “monitoring-only”.
+**Warning on G2:** afterward the admin **can grant itself `write`** using its management rights. Thus `administrator` remains highly sensitive and must never be used as "monitoring-only."
 
-### 8.1. Negative AMQP operations có thể đóng channel
+### 8.1. Negative AMQP Operations May Close the Channel
 
-Ví dụ JUnit 5 trên RabbitMQ lab, không chạy với user production:
+JUnit 5 example against the RabbitMQ lab—never run against production users:
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -531,39 +531,39 @@ class ResourcePermissionsIT {
 }
 ~~~
 
-Đây là **khung integration test**, cần có RabbitMQ lab và credentials trước khi chạy. Assertion `IOException` mới chứng minh operation thất bại, **chưa đủ** để khẳng định chính xác `ACCESS_REFUSED`: một test hoàn thiện phải kiểm tra `ShutdownSignalException`/`AMQP.Channel.Close`, broker reply code **403**, đồng thời bảo đảm connection đã mở thành công trước khi gửi thao tác. Đừng để test pass vì broker không chạy hoặc secret sai.
+This is an **integration test skeleton** requiring a running RabbitMQ lab and valid credentials. Asserting `IOException` proves only that the call failed, **not yet** specifically `ACCESS_REFUSED`: a thorough test inspects `ShutdownSignalException`/`AMQP.Channel.Close` for broker reply code **403** while also verifying the connection opened cleanly first. Never let a test pass due to a down broker or wrong password.
 
-Khi operation bị từ chối, broker thường **đóng channel**. Không dùng cùng channel vừa lỗi để test publish hợp lệ tiếp theo. Với `basic.publish`, frame được gửi bất đồng bộ; lỗi permission có thể xuất hiện dưới dạng channel shutdown sau lời gọi, nên không suy luận “method không ném exception tức thì = publish được phép”.
+When an operation is denied, the broker usually **closes the channel**. Never reuse that failed channel for a subsequent positive publish test. With `basic.publish`, frames send asynchronously; permission errors can arrive as channel shutdowns after the method returns, so never equate "no synchronous exception" with "publish permitted."
 
-### 8.2. Management UI test không thay thế AMQP test
+### 8.2. Management UI Tests Do Not Replace AMQP Tests
 
-Với `ops_observer`:
+With `ops_observer`:
 
-1. Đăng nhập Management UI và quan sát node statistics, vhost listings trong phạm vi tag.
-2. Xem queue metadata được phép hiển thị theo vhost permissions.
-3. Thử publish/get/declare một resource lab qua UI; chỉ với bộ ba `^$`, không nên thực hiện được các thao tác AMQP resource.
-4. Đăng nhập bằng `svc_orders_pub` (không tag) qua UI: không được phép dùng management plugin, dù Java `basic.publish` của user này vẫn hợp lệ.
+1. Log into the Management UI and view node statistics and vhost listings permitted by the tag.
+2. View queue metadata visible under vhost permissions.
+3. Try publishing/getting/declaring a lab resource via the UI; with `^$ ^$ ^$`, those AMQP resource actions should be denied.
+4. Try logging into the UI as `svc_orders_pub` (no tag): management plugin access is denied even though Java `basic.publish` succeeds.
 
-Khi cùng một API trả `401 Unauthorized` hoặc `403 Forbidden`, phân biệt **authentication fail**, **tag không đủ** và **resource ACL không đủ**. Kiểm tra access logs/broker logs; không mặc định mọi 403 đều do cùng nguyên nhân.
+When the API returns `401 Unauthorized` or `403 Forbidden`, distinguish **authentication failure**, **insufficient tag**, and **insufficient resource ACL**. Inspect access logs and broker logs; never assume every 403 shares one root cause.
 
-## 9. User tags không thay thế topic permissions
+## 9. User Tags Do Not Replace Topic Permissions
 
-Ba phép kiểm soát độc lập:
+Three independent controls:
 
-| Cơ chế | Đối tượng xét | Ví dụ |
+| Mechanism | Evaluated Against | Example |
 | --- | --- | --- |
-| User tag | Nhóm chức năng Management UI/HTTP API | `monitoring` |
-| Resource permission | Tên resource exchange/queue trong vhost | `^lab\.orders\.topic\.x$` cho write |
-| Topic permission | Routing key liên quan topic exchange | `^order\.created$` |
+| User tag | Management UI/HTTP API capability tiers | `monitoring` |
+| Resource permission | Exchange/queue names in a vhost | `^lab\.orders\.topic\.x$` for write |
+| Topic permission | Routing keys on topic exchanges | `^order\.created$` |
 
-Ví dụ **nếu ứng dụng dùng một topic exchange riêng** `lab.orders.topic.x` thay vì direct exchange của lab:
+Example **if the app uses a separate topic exchange** `lab.orders.topic.x` rather than the lab's direct exchange:
 
 ~~~bash
-# Đầu tiên cấp resource write trên topic exchange mới:
+# First grant resource write on the new topic exchange:
 rabbitmqctl set_permissions -p tags-lab svc_orders_pub \
   '^$' '^lab\.orders\.topic\.x$' '^$'
 
-# Sau đó giới hạn publisher chỉ được gửi routing key order.created:
+# Next restrict the publisher to routing key order.created only:
 rabbitmqctl set_topic_permissions -p tags-lab \
   svc_orders_pub lab.orders.topic.x \
   '^order\.created$' '^$'
@@ -571,138 +571,138 @@ rabbitmqctl set_topic_permissions -p tags-lab \
 rabbitmqctl list_user_topic_permissions svc_orders_pub
 ~~~
 
-Lệnh này dành cho topology topic exchange **riêng**; nó **thay thế** resource permissions trước đó của publisher trong vhost `tags-lab`, nên không chạy trong lúc vẫn kiểm thử direct exchange ở phần 6 nếu muốn giữ kết quả cũ. `set_permissions` thay thế cả bộ ba regex trong vhost, không phải chỉ “thêm quyền write”.
+This command targets a **separate** topic exchange topology; it **overwrites** the publisher's prior resource permissions in `tags-lab`, so do not run it while expecting Section 6's direct-exchange test to keep working. `set_permissions` replaces the whole regex trio in the vhost rather than "adding write."
 
-Với topic exchange, resource permissions kiểm tra tên exchange, còn topic permissions kiểm tra routing key. Topic exchange binding key `order.*` theo cú pháp AMQP wildcard **khác** regex `^order\.created$`. Không đặt một tag `management` và kỳ vọng broker tự lọc routing keys.
+On a topic exchange, resource permissions check the exchange name while topic permissions check the routing key. Topic exchange binding key `order.*` follows AMQP wildcard syntax, which **differs** from regex `^order\.created$`. Never assign a `management` tag expecting the broker to filter routing keys.
 
-## 10. Một số nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-### Nhầm 1 — “Có tag administrator thì publish được mọi exchange”
+### Misconception 1 — "Holding the `administrator` tag allows publishing to any exchange"
 
-**Sai về mặt kiểm tra AMQP trực tiếp.** User vẫn cần vhost/resource write permission. Nhưng administrator **có thể thay đổi permissions qua Management API**, nên trong mô hình đe dọa, credential này mang khả năng **leo quyền**. Không cấp administrator cho runtime kể cả khi ba regex hiện đang hạn chế.
+**False for direct AMQP checks.** The user still needs vhost/resource `write` permissions. However, an administrator **can modify permissions via the Management API**, so in a threat model those credentials carry **privilege-escalation capability**. Never assign `administrator` to runtime services even while all three regexes are restricted.
 
-### Nhầm 2 — “Không có tag management nên Java client không thể kết nối”
+### Misconception 2 — "Without the `management` tag, a Java client cannot connect"
 
-**Sai.** AMQP connection kiểm tra credentials và quyền vhost; AMQP operations kiểm tra resource ACL. User có thể không có tag nhưng vẫn publish/consume được.
+**False.** AMQP connections check credentials and vhost permissions; AMQP operations check resource ACLs. A tagless user can publish and consume normally.
 
-### Nhầm 3 — “Monitoring phải có read=.* trên mọi queue”
+### Misconception 3 — "Monitoring needs `read=.*` on every queue"
 
-**Sai.** Tag `monitoring` cho phép xem statistics trong Management UI/HTTP API, và một vhost permission entry `^$ ^$ ^$` là cấu hình **monitoring-only** được RabbitMQ hướng dẫn. Cấp read trên queue có thể cho phép **consume, basic.get và queue.purge**, trái mục tiêu read-only monitoring.
+**False.** The `monitoring` tag permits viewing statistics in the Management UI/HTTP API, and a vhost permission entry of `^$ ^$ ^$` is RabbitMQ's documented **monitoring-only** setup. Granting `read` on queues can allow **consume, `basic.get`, and `queue.purge`**, violating read-only monitoring.
 
-### Nhầm 4 — “Tag policymaker chỉ xem policies”
+### Misconception 4 — "The `policymaker` tag only views policies"
 
-**Sai.** Nó có quyền **thêm/sửa/xóa** policies và runtime parameters trên những vhost phù hợp. Một thay đổi TTL hoặc DLX có thể gây mất hoặc chuyển hướng message. Cần change control và audit riêng cho account này.
+**False.** It grants permission to **create/edit/delete** policies and runtime parameters on matching vhosts. Altering TTL or DLX can drop or reroute messages. Enforce change control and dedicated auditing on this account.
 
-### Nhầm 5 — “User tags là quyền riêng của từng vhost”
+### Misconception 5 — "User tags are per-vhost permissions"
 
-**Sai.** Tags gắn với **user** và định nghĩa phạm vi chức năng của management plugin. Resource permissions lại được lưu **theo vhost**. User có tag monitoring vẫn có khả năng quan sát tổng thể ở một mức nhất định; nhưng không vì vậy có quyền AMQP trong mọi vhost.
+**False.** Tags attach to the **user** and define management plugin capabilities. Resource permissions are stored **per vhost**. A `monitoring` user has a degree of global visibility, yet does not gain AMQP permissions across vhosts.
 
-### Nhầm 6 — “rabbitmqctl chỉ chạy được với user có tag administrator”
+### Misconception 6 — "`rabbitmqctl` runs only under a user with the `administrator` tag"
 
-**Không chính xác.** `rabbitmqctl` là công cụ vận hành node chạy bằng quyền hệ điều hành/điều khiển RabbitMQ, không phải một AMQP session dùng trực tiếp các user tags nói trên. Management UI/HTTP API lại có authentication và tag-based authorization riêng.
+**Inaccurate.** `rabbitmqctl` is a node-administration CLI running via OS/Erlang distribution control, not an AMQP session checking Management UI user tags. The Management UI/HTTP API has its own authentication and tag-based authorization.
 
-### Nhầm 7 — “Có quyền read queue nghĩa là chỉ xem metadata”
+### Misconception 7 — "Queue `read` permission means metadata-only viewing"
 
-**Sai.** `read` trên queue cho phép consumer đọc message, và `queue.purge` cũng được kiểm tra bằng read. Nếu mục tiêu chỉ xem thống kê/metadata, tránh cấp read và ưu tiên monitoring tag kết hợp resource regex rỗng.
+**False.** Queue `read` allows consuming messages, and `queue.purge` also checks `read`. When only metrics/metadata are needed, avoid granting `read` and use `monitoring` paired with empty resource regexes.
 
-## 11. Bảng xử lý sự cố
+## 11. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / xử lý |
+| Symptom | Possible Cause | Check / Resolution |
 | --- | --- | --- |
-| Java/Spring app publish được nhưng không đăng nhập Management UI | User không có tag | Nếu app không cần UI thì **không cần sửa**; xác nhận bằng `list_users` |
-| User monitoring đăng nhập UI được nhưng `basicGet` bị từ chối | Có tag nhưng `read=^$` | Đúng với mô hình monitoring-only; không cấp read nếu không cần consume |
-| User administrator bị `ACCESS_REFUSED` khi basic.publish | Không có resource write trong vhost | Kiểm tra `list_user_permissions`; đừng hiểu tag tự cấp AMQP rights |
-| Service có tag management nhưng declare exchange không được | Thiếu `configure` trên tên exchange | Provision topology riêng hoặc cấp configure regex chính xác |
-| Policymaker thay TTL/DLX được nhưng không consume queue | Tag cho sửa policy, resource read rỗng | Hai quyền độc lập; kiểm tra theo đúng đường truy cập |
-| User mới tạo không truy cập AMQP được | Chưa có vhost permission entry | `set_permissions -p ...` với regex tối thiểu |
-| Tài khoản không có tag nhận `401/403` từ UI | Management plugin cần tag cho API/UI | Xem broker/UI logs; không sửa resource read/write vô cớ |
-| Topic routing key ngoài phạm vi vẫn được gửi | Resource write và topic permission không tương ứng | Kiểm tra `set_topic_permissions` trên **topic exchange** |
-| Đổi tags mà resource rights không đổi | `set_user_tags` và `set_permissions` tách biệt | Đọc cả `list_users` và `list_permissions` |
-| Đặt thêm tag làm tag cũ biến mất | `set_user_tags` thay thế toàn bộ tags | Khai báo danh sách tags mong muốn đầy đủ |
-| Vừa đổi ACL nhưng connection cũ vẫn chạy khác kỳ vọng | Có cơ chế cache authorization ở connection/channel | Reconnect, kiểm tra broker logs và lại test trên session mới |
-| Consumer read queue có thể purge | `queue.purge` dùng read permission | Thiết kế guardrails application/process; không cấp read cho account chỉ monitoring |
-| User admin bị lộ credentials dù write/read đang `^$` | Có quyền quản trị ACL/user qua Management API | Xử lý như compromise đặc quyền cao, revoke/rotate/cắt sessions |
-| Runtime app thiếu configure và startup lỗi RabbitAdmin | Boot/app tự khai báo topology bằng account ít quyền | Provision trước; kiểm tra `dynamic=false` và các `RabbitAdmin` tự tạo |
+| Java/Spring app publishes fine yet cannot open Management UI | User has no tag | If the app needs no UI, **change nothing**; confirm via `list_users` |
+| Monitoring user logs into UI yet `basicGet` fails | Has tag yet `read=^$` | Expected monitoring-only behavior; do not grant `read` unless consuming |
+| `administrator` user hits `ACCESS_REFUSED` on `basic.publish` | Lacks resource `write` in vhost | Check `list_user_permissions`; tags do not auto-grant AMQP rights |
+| Service has `management` tag yet cannot declare exchange | Missing `configure` on exchange name | Pre-provision topology or grant exact configure regex |
+| `policymaker` changes TTL/DLX yet cannot consume queue | Tag allows policy edits; resource `read` is empty | Independent layers; inspect exact access path |
+| Newly created user cannot reach AMQP | Missing vhost permission entry | Run `set_permissions -p ...` with minimal regexes |
+| Tagless account gets `401/403` from UI | Management plugin requires a tag for UI/API | Check broker/UI logs; do not alter resource read/write unnecessarily |
+| Out-of-scope topic routing keys still publish | Resource write vs. topic permission mismatch | Verify `set_topic_permissions` on the **topic exchange** |
+| Changing tags did not change resource rights | `set_user_tags` and `set_permissions` are separate | Inspect both `list_users` and `list_permissions` |
+| Adding a tag removed old tags | `set_user_tags` replaces all tags | Pass the full desired list of tags |
+| ACL changed yet old connection behaves differently | Connection/channel authorization caching | Reconnect, inspect broker logs, re-test on fresh session |
+| Read-only consumer can purge queue | `queue.purge` uses `read` permission | Add app/process guardrails; never grant `read` to monitor-only users |
+| Admin credentials leaked despite `write/read = ^$` | Can modify ACLs/users via Management API | Treat as high-privilege compromise: revoke, rotate, drop sessions |
+| Runtime app lacks `configure` and fails at `RabbitAdmin` startup | Boot/app auto-declaring topology with restricted account | Pre-provision; check `dynamic=false` and custom `RabbitAdmin` beans |
 
-## 12. Checklist bảo mật và quản trị
+## 12. Security and Governance Checklist
 
-1. **Inventory user:** ghi owner, service, môi trường, tag, vhost, configure/write/read regex và topic permissions.
-2. **Service identities:** không tag, chỉ có quyền AMQP cần thiết; mỗi ứng dụng/môi trường một account hoặc identity tương đương.
-3. **Monitoring-only:** tag `monitoring`; trong các vhost cần quan sát cấp `^$ ^$ ^$` theo mẫu RabbitMQ; không cấp read queue vì chỉ muốn metrics.
-4. **Policy automation:** account `policymaker` riêng, giới hạn vhost được phép, có kiểm soát thay đổi và review nội dung policies.
-5. **Administrator:** số lượng tối thiểu, bảo vệ bằng secret manager/TLS/network policies, audit truy cập HTTP API, không tái sử dụng ở workload.
-6. **Topology deployment:** account riêng với configure và quyền bind theo resource, không dùng admin mặc định trong Spring application.
-7. **Permission tests:** kiểm thử những gì được phép và **bị từ chối** trên broker test, cả AMQP lẫn Management API.
-8. **Credentials:** rotate định kỳ, không lưu plaintext trong source/log, đóng connections khi cần thu hồi khẩn cấp.
-9. **Version/backends:** nếu dùng LDAP, OAuth 2/JWT, chứng chỉ hoặc plugin tùy chỉnh, kiểm tra cách cung cấp tags và resource authorization của backend.
-10. **Audit thay đổi:** giữ snapshot tags/perms trước khi thay; `set_user_tags` thay tags, `set_permissions` thay cả ba regex trong vhost; sau thay đổi phải readback.
+1. **User inventory:** document owner, service, environment, tags, vhosts, `configure/write/read` regexes, and topic permissions.
+2. **Service identities:** tagless, holding only required AMQP rights; one account/identity per app and environment.
+3. **Monitoring-only:** `monitoring` tag; `^$ ^$ ^$` on observed vhosts per RabbitMQ pattern; never grant queue `read` just for metrics.
+4. **Policy automation:** dedicated `policymaker` account, restricted vhosts, change control, and policy reviews.
+5. **Administrators:** minimal count, protected by secret manager/TLS/network policies, HTTP API audited, never reused in workloads.
+6. **Topology deployment:** dedicated account with `configure` and binding permissions per resource; never default admin inside Spring apps.
+7. **Permission tests:** test both allowed and **denied** operations against a test broker across both AMQP and Management API.
+8. **Credentials:** rotate periodically, keep plaintext out of source/logs, and close connections during emergency revocations.
+9. **Versions/backends:** with LDAP, OAuth 2/JWT, certificates, or custom plugins, verify how the backend supplies tags and resource authorization.
+10. **Change audits:** snapshot tags/perms before edits; `set_user_tags` replaces tags and `set_permissions` replaces the whole regex trio in a vhost; read back after changes.
 
-### Thu hồi và rollback trong lab
+### Revocation and Rollback in the Lab
 
 ~~~bash
-# Chỉ thao tác với user/vhost test; không đụng production.
+# Operate only on test users/vhosts; never touch production.
 rabbitmqctl set_user_tags ops_observer
 rabbitmqctl clear_permissions -p tags-lab ops_observer
 rabbitmqctl list_users
 rabbitmqctl list_user_permissions ops_observer
 
-# Nếu cần xóa tài khoản lab sau khi hoàn thành:
+# To delete the lab account when finished:
 # rabbitmqctl delete_user ops_observer
 ~~~
 
-**Thận trọng:** `clear_permissions` gỡ entry của một vhost, không nhất thiết chấm dứt ngay mọi connection hiện có do authorization cache. Với internal user database, `delete_user` có thể đóng các connection hiện có của user, phù hợp hơn khi cần thu hồi credential đã lộ; với OAuth/LDAP phải xử lý thêm ở identity provider/backend tương ứng.
+**Caution:** `clear_permissions` removes one vhost entry and does not guarantee existing connections drop immediately due to authorization caching. With the internal user database, `delete_user` closes active connections for that user and fits better when revoking leaked credentials; with OAuth/LDAP, also handle revocation in the identity provider/backend.
 
-Thay đổi tags cũng không đồng nghĩa phải tự động restart cluster. Với một hành vi cần xác minh ngay, dùng **connection mới**, kiểm tra kết quả qua UI/AMQP và server logs; không xem một session lâu đời như bằng chứng quyền đã cập nhật.
+Changing tags likewise does not require an automatic cluster restart. To verify an updated permission immediately, use a **fresh connection**, inspect results via UI/AMQP and server logs, and never rely on a long-lived session as proof of updated permissions.
 
-## 13. Bài thực hành
+## 13. Hands-On Practice
 
-### Bài A — Hai user có quyền đối lập
+### Exercise A — Two Users with Opposite Privileges
 
-1. Tạo `svc_orders_pub` không tag nhưng có `write` exchange; gửi `ORD-1001` thành công bằng `LabPublisher`.
-2. Thử đăng nhập Management UI bằng tài khoản ấy: không được phép truy cập plugin dù AMQP publish đã thành công.
-3. Tạo `ops_observer` có tag monitoring và `^$ ^$ ^$`; đăng nhập UI, xem node/vhost metrics.
-4. Thử publish/consume bằng `ops_observer` trên một **channel lab riêng**: nhận `ACCESS_REFUSED` dù có tag.
+1. Create tagless `svc_orders_pub` with exchange `write`; send `ORD-1001` cleanly via `LabPublisher`.
+2. Try logging into the Management UI with that account: plugin access is denied despite AMQP publishing working.
+3. Create `ops_observer` with `monitoring` tag and `^$ ^$ ^$`; log into the UI and view node/vhost metrics.
+4. Try publishing/consuming as `ops_observer` on a **dedicated lab channel**: receive `ACCESS_REFUSED` despite having a tag.
 
-**Kết quả mong đợi:** user không tag vẫn làm messaging được; user có tag vẫn không có quyền AMQP trên resource chưa cấp.
+**Expected outcome:** tagless users can still message; tagged users still have zero AMQP access to ungranted resources.
 
-### Bài B — Tags không thay thế configure/write/read
+### Exercise B — Tags Do Not Replace configure/write/read
 
-1. Dùng `deploy_topology` không tag tạo exchange, queue và binding.
-2. Dùng `svc_inventory_cons` đọc một message với `basicGet` và ACK.
-3. Dùng `svc_inventory_cons` thử `queueDeclare` hoặc `exchangeDeclare`: bị từ chối do thiếu configure, không phải vì thiếu management tag.
-4. Dùng `ops_admin` có administrator tag nhưng `^$ ^$ ^$`, thử một direct AMQP publish trước khi cấp thêm permission: bị từ chối.
-5. Giải thích vì sao `ops_admin` vẫn là danh tính đặc quyền nguy hiểm dù thử AMQP trực tiếp bị từ chối.
+1. Use tagless `deploy_topology` to create the exchange, queue, and binding.
+2. Use `svc_inventory_cons` to fetch one message via `basicGet` and ACK it.
+3. Try `queueDeclare` or `exchangeDeclare` with `svc_inventory_cons`: denied for lacking `configure`, not for lacking a management tag.
+4. Use `ops_admin` (`administrator` tag, `^$ ^$ ^$`) to attempt a direct AMQP publish before adding permissions: denied.
+5. Explain why `ops_admin` remains a dangerous high-privilege identity even though direct AMQP fails.
 
-### Bài C — Policymaker và monitoring
+### Exercise C — Policymaker and Monitoring
 
-1. Đăng nhập UI bằng `ops_policy_manager` và kiểm tra chức năng quản lý policy trong `tags-lab`.
-2. Đăng nhập bằng `ops_observer`: kiểm tra khả năng quan sát khác `policymaker`; không tự suy cả hai là “read-only”.
-3. Không thay TTL/DLX của queue đang dùng; nếu thử tạo policy thì dùng **tên/pattern riêng trong vhost lab**, kiểm tra lại rồi rollback.
-4. Ghi lại rủi ro: một tag policymaker có thể thay đổi lưu lượng và retention dù không có AMQP write trực tiếp.
+1. Log into the UI as `ops_policy_manager` and inspect policy management in `tags-lab`.
+2. Log in as `ops_observer`: observe how visibility differs from `policymaker`; never assume both are "read-only."
+3. Do not alter TTL/DLX on active queues; if testing policy creation, use a **dedicated test name/pattern in the lab vhost**, verify, and roll back.
+4. Document the risk: `policymaker` can alter traffic and retention despite lacking direct AMQP `write`.
 
-### Câu hỏi tự đánh giá
+### Self-Evaluation Questions
 
-1. User không có tag `management` có kết nối AMQP được không? Cần những điều kiện nào?
-2. Vì sao tag `administrator` không trực tiếp đồng nghĩa `write=.*`, nhưng vẫn được xem là đặc quyền cao?
-3. Một account chỉ xem metrics có cần `read=.*` không? Tại sao?
-4. Khi `queue.bind`, broker kiểm tra những quyền nào trên queue và exchange?
-5. `set_user_tags username monitoring` là thêm tag hay thay toàn bộ tags?
-6. Tại sao cần xem **cả `list_users` và `list_user_permissions`** khi audit?
-7. Topic permissions khác với user tags và resource permissions ở điểm nào?
-8. Vì sao một user có `read` queue có thể trở thành nguy cơ dữ liệu, ngay cả khi tag của user chỉ là management hoặc không có tag?
+1. Can a user without the `management` tag connect over AMQP? What conditions are required?
+2. Why does the `administrator` tag not directly equal `write=.*`, yet still represent high privilege?
+3. Does a metrics-only account need `read=.*`? Why or why not?
+4. During `queue.bind`, which permissions does the broker check on the queue and exchange?
+5. Does `set_user_tags username monitoring` append a tag or replace all tags?
+6. Why must an audit check **both `list_users` and `list_user_permissions`**?
+7. How do topic permissions differ from user tags and resource permissions?
+8. Why can a user holding queue `read` pose a data risk even with only the `management` tag or no tag at all?
 
-**Tiêu chí hoàn thành:** từ một tổ hợp `user tag + vhost + configure/write/read regex`, bạn dự đoán được kết quả UI/API và AMQP một cách **độc lập**; biết cấu hình monitoring-only không có quyền message và phát hiện nguy cơ của administrator/policymaker trước khi triển khai.
+**Completion criteria:** given any combination of `user tag + vhost + configure/write/read regex`, predict UI/API and AMQP outcomes **independently**; configure monitoring-only accounts with no message permissions; and identify `administrator`/`policymaker` risks before deployment.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [RabbitMQ — Management Plugin: Access and Permissions](https://www.rabbitmq.com/docs/management): bảng tags `management`, `policymaker`, `monitoring`, `administrator` và ví dụ monitoring-only.
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): phân biệt authentication/authorization, vhost, resource regex và user tags.
+- [RabbitMQ — Management Plugin: Access and Permissions](https://www.rabbitmq.com/docs/management): table of `management`, `policymaker`, `monitoring`, and `administrator` tags plus the monitoring-only example.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): separating authn/authz, vhosts, resource regexes, and user tags.
 - [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `set_user_tags`, `list_users`, `set_permissions`, `list_permissions`, `list_user_permissions`.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): user permissions theo vhost, soft isolation, ranh giới cluster.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): API quản lý users, permissions, vhosts và policies.
-- [RabbitMQ — OAuth 2.0 Authentication Backend](https://www.rabbitmq.com/docs/oauth2): mô hình tags và resource scopes khi dùng JWT/identity provider.
-- [RabbitMQ — TLS](https://www.rabbitmq.com/docs/ssl): bảo vệ transport khi dùng AMQP và management endpoint.
-- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `ConnectionFactory`, `basicPublish`, `basicGet`, publisher confirms và consumer ACK.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html) và [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitTemplate`, `@RabbitListener`, `RabbitAdmin` và declare topology.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): per-vhost user permissions, soft isolation, and cluster boundaries.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): APIs for managing users, permissions, vhosts, and policies.
+- [RabbitMQ — OAuth 2.0 Authentication Backend](https://www.rabbitmq.com/docs/oauth2): tag and resource-scope models with JWTs/identity providers.
+- [RabbitMQ — TLS](https://www.rabbitmq.com/docs/ssl): transport security for AMQP and management endpoints.
+- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `ConnectionFactory`, `basicPublish`, `basicGet`, publisher confirms, and consumer ACKs.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html) and [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitTemplate`, `@RabbitListener`, `RabbitAdmin`, and topology declaration.
 
-> **Ghi nhớ:** **Tags trả lời “được làm gì trong Management UI/API?”**, còn **resource ACL trả lời “được làm gì với exchange/queue trong vhost?”**. Một publisher/consumer **không cần tag**, một account `monitoring` **không cần read message**, và tag `administrator` tuy không tự cấp AMQP write/read nhưng có quyền quản trị để **thay đổi ACL**. Đó là lý do phải cấp tối thiểu và kiểm thử **hai lớp quyền riêng biệt**.
+> **Key Takeaway:** **Tags answer "what may I do in the Management UI/API?"**, whereas **resource ACLs answer "what may I do with exchanges/queues in a vhost?"** Publishers/consumers **need no tags**, `monitoring` accounts **need no message read rights**, and while `administrator` does not automatically grant AMQP write/read, its management powers let it **alter ACLs**. That is why both layers must be kept minimal and tested **separately**.

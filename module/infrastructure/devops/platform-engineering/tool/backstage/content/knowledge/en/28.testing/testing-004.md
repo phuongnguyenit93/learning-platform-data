@@ -1,75 +1,75 @@
-# Kiểm thử UI plugin với trạng thái tải, lỗi và thiếu quyền
+# Testing Plugin UI with Loading, Error, and Unauthorized States
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt trạng thái tải dữ liệu, tải permission, lỗi, bị từ chối quyền và không có dữ liệu.
-- Thiết kế UI có phản hồi rõ ràng trong từng trạng thái.
-- Dùng `renderInTestApp` và `renderTestApp` để kiểm thử component trong Backstage app.
-- Mock Utility API và API riêng của plugin bằng `mockApis`.
-- Dùng React Testing Library để chờ kết quả bất đồng bộ và kiểm tra UI qua role, label và nội dung hiển thị.
-- Kiểm thử permission bằng `usePermission` và `RequirePermission`.
-- Kiểm thử hành vi khi API pending, reject, retry hoặc trả dữ liệu.
-- Kiểm thử extension của Frontend System bằng `createExtensionTester`.
-- Thiết kế test accessibility và tránh để UI che giấu lỗi bảo mật.
-- Phân biệt component tests, extension tests và end-to-end tests.
+- Distinguish data loading, permission loading, error, permission denied, and empty states.
+- Design UI that provides clear feedback in each state.
+- Use `renderInTestApp` and `renderTestApp` to test components inside a Backstage app.
+- Mock Utility APIs and plugin-specific APIs using `mockApis`.
+- Use React Testing Library to wait for asynchronous results and assert UI via roles, labels, and visible content.
+- Test permissions using `usePermission` and `RequirePermission`.
+- Test behavior when APIs are pending, rejected, retried, or returning data.
+- Test Frontend System extensions using `createExtensionTester`.
+- Design accessibility tests and avoid masking security failures in the UI.
+- Distinguish component tests, extension tests, and end-to-end tests.
 
-## 1. Vì sao phải kiểm thử các trạng thái của UI?
+## 1. Why Must UI States Be Tested?
 
-Một plugin trong **DEVOPS_BACKSTAGE** có thể hiển thị trạng thái deployment, thông tin service, build history hoặc nút restart workload. Dữ liệu thường được tải bất đồng bộ từ backend; quyền thực hiện thao tác lại được xác định bởi Permission Framework.
+A plugin in **DEVOPS_BACKSTAGE** might display deployment status, service details, build history, or a workload restart button. Data is typically fetched asynchronously from the backend, while action permissions are determined by the Permission Framework.
 
-Một component chỉ được kiểm thử ở trạng thái thành công vẫn có thể gặp nhiều vấn đề khi chạy thật:
+A component tested only in its success state can still suffer from several issues in production:
 
-- Người dùng nhìn thấy trang trống trong lúc request đang chạy.
-- Request thất bại nhưng UI không giải thích được cách khôi phục.
-- Nút restart xuất hiện trước khi permission được xác minh.
-- Người không có quyền vẫn có thể kích hoạt một thao tác từ UI.
-- Lỗi của permission service bị hiển thị như thể người dùng không có quyền.
-- UI giữ dữ liệu cũ của entity trước khi dữ liệu entity mới tải xong.
+- Users see a blank page while requests are in flight.
+- Requests fail yet the UI fails to explain how to recover.
+- A restart button appears before permissions are verified.
+- Unauthorized users can still trigger an operation from the UI.
+- A permission service outage is presented as if the user lacked permissions.
+- The UI retains stale data from a previous entity before the new entity's data loads.
 
-Vì vậy, cần kiểm tra toàn bộ vòng đời của một vùng giao diện: đang tải, tải thành công, không có dữ liệu, lỗi tải dữ liệu, đang kiểm tra quyền, bị từ chối và được phép thực hiện thao tác.
+Therefore, you must test the entire lifecycle of a UI region: loading, loaded, empty, data fetch error, checking permissions, denied, and allowed to execute actions.
 
-## 2. Phân biệt các trạng thái cần kiểm thử
+## 2. Distinguishing the States to Test
 
-Không gộp tất cả trường hợp không hiển thị dữ liệu thành một trạng thái duy nhất.
+Do not lump every non-data state into a single fallback state.
 
-| Trạng thái | Ý nghĩa | UI nên thể hiện |
+| State | Meaning | What the UI Should Show |
 | --- | --- | --- |
-| Loading data | Request lấy dữ liệu đang chạy | Progress hoặc skeleton, có thông báo đang tải |
-| Loading permission | Permission Framework chưa trả quyết định | Không cho thực hiện action; có thể hiển thị đang kiểm tra quyền |
-| Success | Dữ liệu đã tải thành công | Nội dung và các hành động phù hợp |
-| Empty | Request thành công nhưng không có dữ liệu | Empty state và hướng dẫn bước tiếp theo |
-| Data error | Backend hoặc network trả lỗi | Thông báo dễ hiểu, nút thử lại nếu phù hợp |
-| Permission denied | Policy trả quyết định DENY | Ẩn hoặc disable action, giải thích thiếu quyền |
-| Permission error | Không thể lấy quyết định do permission service lỗi | Báo không thể xác minh quyền; giữ action ở trạng thái disabled |
-| Action error | Người dùng có quyền nhưng thao tác thất bại | Giữ ngữ cảnh, hiển thị lỗi và hướng dẫn retry |
+| Loading data | Request to fetch data is in flight | Progress indicator or skeleton with loading message |
+| Loading permission | Permission Framework has not returned a decision yet | Disallow executing action; optionally indicate permission check in progress |
+| Success | Data loaded successfully | Content and eligible actions |
+| Empty | Request succeeded with no data | Empty state and guidance on next steps |
+| Data error | Backend or network returned an error | Understandable message, retry button if appropriate |
+| Permission denied | Policy returned DENY | Hide or disable action, explain missing permission |
+| Permission error | Unable to obtain decision due to permission service failure | Report unable to verify permission; keep action disabled |
+| Action error | User is permitted yet action execution failed | Preserve context, show error and retry instructions |
 
-**DENY và error là hai kết quả khác nhau.** DENY là một quyết định hợp lệ của policy. Permission error có thể do backend permission không sẵn sàng, timeout hoặc lỗi kết nối. Không hiển thị thông báo “Bạn không có quyền” khi chưa nhận được quyết định.
+**DENY and error are two distinct outcomes.** DENY is a valid policy decision. A permission error may result from an unavailable permission backend, timeout, or connection error. Never display "You do not have permission" when no decision has been received.
 
-### 2.1. Quy tắc cho loading state
+### 2.1. Rules for Loading States
 
-- Cho người dùng biết dữ liệu nào đang được tải.
-- Dùng progress indicator hoặc skeleton có ý nghĩa, không để vùng nội dung trống.
-- Giữ layout ổn định để tránh nhảy nội dung.
-- Với action phụ thuộc permission, không cho phép click khi permission còn đang loading.
-- Không dùng timeout cố định trong test để giả lập request chậm; hãy điều khiển Promise trong mock.
+- Tell the user which data is currently loading.
+- Use a meaningful progress indicator or skeleton; do not leave the content area blank.
+- Keep layout stable to avoid content jumping.
+- For permission-gated actions, disallow clicks while permissions are still loading.
+- Do not use fixed timeouts in tests to simulate slow requests; control Promises inside mocks instead.
 
-### 2.2. Quy tắc cho error state
+### 2.2. Rules for Error States
 
-- Thông báo lỗi bằng ngôn ngữ người dùng hiểu được.
-- Giữ lại ngữ cảnh của trang hoặc entity đang xem.
-- Cho phép retry khi thao tác có thể thực hiện an toàn.
-- Không đưa stack trace, access token hoặc chi tiết nội bộ vào nội dung hiển thị.
-- Phân biệt lỗi đọc dữ liệu với lỗi thực hiện action.
+- Display errors in language users can understand.
+- Preserve the context of the page or entity being viewed.
+- Allow retrying when the operation is safe to repeat.
+- Do not expose stack traces, access tokens, or internal details in displayed messages.
+- Distinguish data-fetching errors from action-execution errors.
 
-### 2.3. Quy tắc cho permission state
+### 2.3. Rules for Permission States
 
-Một action chỉ nên được bật sau khi permission được xác minh và kết quả là ALLOW.
+An action should only be enabled after permissions are verified and the result is ALLOW.
 
-Với resource permission, phải truyền đúng entity reference hoặc resource reference. `usePermission` trả về `allowed: false` khi `resourceRef` chưa có; điều này không có nghĩa policy đã từ chối người dùng. Hook dùng stale-while-revalidate để giảm hiện tượng nhấp nháy khi kiểm tra lại permission.
+For resource permissions, you must pass the exact entity reference or resource reference. `usePermission` returns `allowed: false` when `resourceRef` is missing; this does not mean the policy denied the user. The hook uses stale-while-revalidate to reduce flicker during permission re-checks.
 
-Nếu muốn ẩn hẳn một vùng giao diện khi người dùng không được phép, có thể dùng `RequirePermission`:
+To hide an entire UI region when a user is unauthorized, you can use `RequirePermission`:
 
 ~~~tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -83,18 +83,18 @@ import { RequirePermission } from '@backstage/plugin-permission-react';
 </RequirePermission>
 ~~~
 
-Dùng `usePermission` khi component cần tự trình bày loading, error và disabled states. Dùng `RequirePermission` khi muốn bảo vệ toàn bộ vùng UI và cung cấp nội dung thay thế khi không được phép.
+Use `usePermission` when the component needs to present loading, error, and disabled states itself. Use `RequirePermission` when protecting an entire UI section and providing fallback content when disallowed.
 
-## 3. Thiết kế component có thể kiểm thử
+## 3. Designing a Testable Component
 
-Ví dụ, plugin Deployment hiển thị trạng thái của một Catalog Component và cho phép restart workload.
+For example, the Deployment plugin displays the status of a Catalog Component and allows restarting the workload.
 
-Giả sử package dùng chung của plugin đã export:
+Suppose the plugin's shared package exports:
 
-- `deploymentApiRef`: API đọc trạng thái và gửi lệnh restart.
-- `deploymentRestartPermission`: ResourcePermission cho phép restart một deployment.
+- `deploymentApiRef`: API for reading status and sending restart commands.
+- `deploymentRestartPermission`: ResourcePermission authorizing restarting a deployment.
 
-API contract minh họa:
+Illustrative API contract:
 
 ~~~ts
 export type DeploymentStatus = {
@@ -108,7 +108,7 @@ export interface DeploymentApi {
 }
 ~~~
 
-### 3.1. Component xử lý loading, error và permission
+### 3.1. Component Handling Loading, Errors, and Permissions
 
 ~~~tsx
 import { useCallback, useEffect, useState } from 'react';
@@ -236,43 +236,43 @@ export function DeploymentPanel({ entityRef }: { entityRef: string }) {
 }
 ~~~
 
-Component này tách ba luồng:
+This component separates three flows:
 
-1. `api.getStatus` tải dữ liệu deployment.
-2. `usePermission` kiểm tra quyền restart cho đúng entity.
-3. `api.restart` thực hiện action sau khi người dùng đã được phép.
+1. `api.getStatus` fetches deployment data.
+2. `usePermission` checks restart permission for the specific entity.
+3. `api.restart` executes the action once the user is authorized.
 
-Permission error được hiển thị riêng với permission denied. Khi không thể xác minh quyền, nút restart vẫn disabled. Khi policy trả DENY, UI giải thích người dùng không có quyền. Khi policy trả ALLOW, nút mới có thể được kích hoạt.
+Permission errors are displayed separately from permission denied. When permission cannot be verified, the restart button remains disabled. When the policy returns DENY, the UI explains the user lacks permission. Only when the policy returns ALLOW can the button become active.
 
-Trong implementation production, cần xử lý request cũ khi `entityRef` thay đổi, ví dụ dùng AbortSignal hoặc request sequence guard để response của entity trước không ghi đè dữ liệu entity hiện tại. Có thể giữ dữ liệu cũ trong lúc refresh nếu UI hiển thị rõ đó là dữ liệu trước lần cập nhật.
+In a production implementation, handle stale requests when `entityRef` changes—such as using an `AbortSignal` or request sequence guard so a response for a previous entity does not overwrite the current entity's data. Old data may be retained during a refresh if the UI clearly indicates it is pre-update data.
 
-## 4. Công cụ kiểm thử UI của Backstage
+## 4. Backstage UI Testing Tools
 
-Frontend System cung cấp package `@backstage/frontend-test-utils`:
+The Frontend System provides the `@backstage/frontend-test-utils` package:
 
-| Helper | Mục đích |
+| Helper | Purpose |
 | --- | --- |
-| `renderInTestApp` | Render React component bên trong một Backstage test app |
-| `renderTestApp` | Render frontend extensions trong một test app |
-| `createExtensionTester` | Tạo môi trường test cho một extension |
-| `mockApis` | Tạo fake hoặc Jest mock cho Utility APIs |
-| `TestApiProvider` | Cung cấp API mock cho component render độc lập |
+| `renderInTestApp` | Render a React component inside a Backstage test app |
+| `renderTestApp` | Render frontend extensions in a test app |
+| `createExtensionTester` | Create a test harness for an extension |
+| `mockApis` | Create fakes or Jest mocks for Utility APIs |
+| `TestApiProvider` | Supply API mocks for standalone component rendering |
 
-React Testing Library cung cấp các công cụ truy vấn và tương tác:
+React Testing Library provides query and interaction utilities:
 
-| Công cụ | Khi nào dùng |
+| Tool | When to Use |
 | --- | --- |
-| `getByRole` | Phần tử phải xuất hiện ngay sau render |
-| `queryByRole` | Kiểm tra phần tử không tồn tại |
-| `findByRole` | Chờ phần tử xuất hiện bất đồng bộ |
-| `waitFor` | Chờ một điều kiện hoặc assertion trở thành đúng |
-| `userEvent` | Mô phỏng thao tác người dùng như click, type và tab |
+| `getByRole` | Element must exist immediately after render |
+| `queryByRole` | Verify an element does not exist |
+| `findByRole` | Wait for an element to appear asynchronously |
+| `waitFor` | Wait for a condition or assertion to become true |
+| `userEvent` | Simulate user interactions such as click, type, and tab |
 
-Trong Backstage monorepo, thêm `@backstage/frontend-test-utils` và các thư viện testing cần thiết vào đúng workspace package. Giữ phiên bản package tương thích với release train Backstage của ứng dụng.
+In a Backstage monorepo, add `@backstage/frontend-test-utils` and required testing libraries to the proper workspace package. Keep package versions compatible with the application's Backstage release train.
 
-## 5. Mock API của plugin
+## 5. Mocking Plugin APIs
 
-Component sử dụng `useApi(deploymentApiRef)` nên test cần cung cấp một implementation giả của Deployment API.
+The component calls `useApi(deploymentApiRef)`, so tests must supply a mock implementation of the Deployment API.
 
 ~~~ts
 import type { DeploymentApi } from '@internal/plugin-deployment-react';
@@ -288,7 +288,7 @@ function createDeploymentApi() {
 }
 ~~~
 
-Truyền mock qua tùy chọn `apis` của `renderInTestApp`:
+Pass mocks through the `apis` option of `renderInTestApp`:
 
 ~~~tsx
 import { renderInTestApp, mockApis } from '@backstage/frontend-test-utils';
@@ -306,19 +306,19 @@ await renderInTestApp(
 );
 ~~~
 
-Mảng `apis` nhận fake, Jest mock hoặc tuple `[apiRef, implementation]`. API mock được đưa vào app context nên component có thể dùng `useApi` như khi chạy trong app thật.
+The `apis` array accepts fakes, Jest mocks, or `[apiRef, implementation]` tuples. Mock APIs are injected into the app context so components can call `useApi` just as in the real app.
 
-### 5.1. Khi nào dùng fake và khi nào dùng Jest mock?
+### 5.1. When to Use a Fake vs. a Jest Mock?
 
-- Fake có hành vi đơn giản và hữu ích khi test cần một implementation hoạt động.
-- Jest mock phù hợp khi cần kiểm soát Promise, mô phỏng lỗi hoặc xác minh một method đã được gọi.
-- Với API riêng của plugin, tạo helper mock dùng chung để các test không phải tự viết lại implementation.
+- Fakes have simple behavior and are useful when tests need a working implementation.
+- Jest mocks are suitable when you need to control Promises, simulate errors, or verify method calls.
+- For plugin-specific APIs, create shared mock helpers so tests do not duplicate implementations.
 
-Không gọi API thật từ unit test. Test cần có kết quả lặp lại được, không phụ thuộc network, trạng thái CI/CD hoặc permission policy của môi trường bên ngoài.
+Never call real APIs from unit tests. Tests must produce repeatable results independent of networks, CI/CD states, or external environment permission policies.
 
-## 6. Kiểm thử trạng thái tải dữ liệu
+## 6. Testing Data Loading State
 
-Một Promise chưa hoàn tất giúp kiểm tra UI trong lúc request còn đang chạy.
+An unresolved Promise lets you inspect the UI while a request is still in flight.
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -356,16 +356,16 @@ it('shows loading state while deployment data is pending', async () => {
 });
 ~~~
 
-Test kiểm tra cả hai thời điểm:
+The test verifies both points in time:
 
-1. Request chưa hoàn tất và UI có loading message.
-2. Promise hoàn tất và UI hiển thị dữ liệu.
+1. Request is pending and the UI displays the loading message.
+2. Promise resolves and the UI displays the data.
 
-Không chỉ kiểm tra spinner xuất hiện. Hãy xác nhận loading state biến mất khi request hoàn thành và dữ liệu mới được hiển thị.
+Do not check only that a spinner appears. Confirm the loading state disappears once the request finishes and the new data is displayed.
 
-## 7. Kiểm thử lỗi tải dữ liệu và retry
+## 7. Testing Data Load Errors and Retry
 
-Mock API reject một lần, sau đó trả dữ liệu thành công:
+Mock the API to reject once, then resolve with data:
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -407,13 +407,13 @@ it('shows an error and retries the failed request', async () => {
 });
 ~~~
 
-Test này xác nhận UI có thông báo lỗi, nút retry hoạt động và component gọi lại API. Không assert vào message lỗi nội bộ như stack trace; hãy assert nội dung mà người dùng thực sự nhìn thấy.
+This test verifies the UI displays an error message, the retry button works, and the component re-invokes the API. Do not assert against internal error details like stack traces; assert against the content users actually see.
 
-Nếu API trả lỗi 403, cần kiểm tra thiết kế quyền của endpoint. Backend có thể trả lỗi authorization cho một request không được phép; frontend nên hiển thị thông điệp phù hợp với chính sách của plugin.
+If an API returns 403, review the endpoint's permission design. The backend may return an authorization error for an unauthorized request; the frontend should display a message aligned with the plugin's policy.
 
-### 7.1. Kiểm thử empty state
+### 7.1. Testing Empty State
 
-API có thể trả thành công nhưng không có deployment cho entity:
+The API may succeed yet return no deployment for the entity:
 
 ~~~tsx
 it('shows an empty state when no deployment exists', async () => {
@@ -436,9 +436,9 @@ it('shows an empty state when no deployment exists', async () => {
 });
 ~~~
 
-## 8. Kiểm thử permission bị từ chối
+## 8. Testing Permission Denied
 
-`mockApis.permission` cho phép trả quyết định ALLOW hoặc DENY. Mặc định helper này trả ALLOW; test thiếu quyền cần cấu hình DENY rõ ràng.
+`mockApis.permission` can return ALLOW or DENY decisions. By default, this helper returns ALLOW; unauthorized tests must explicitly configure DENY.
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -477,17 +477,17 @@ it('disables restart when permission is denied', async () => {
 });
 ~~~
 
-Test xác nhận:
+The test confirms:
 
-- UI giải thích người dùng không có quyền.
-- Nút restart bị disabled.
-- Không có request restart nào được gửi khi người dùng click vào nút disabled.
+- The UI explains that the user lacks permission.
+- The restart button is disabled.
+- No restart request is sent when the user clicks the disabled button.
 
-Nếu thiết kế của plugin chọn ẩn action thay vì disable, hãy dùng `queryByRole` để xác nhận button không xuất hiện. Cả hai cách đều hợp lệ khi phù hợp với UX; điều quan trọng là không để action có thể được kích hoạt khi bị từ chối.
+If the plugin's design hides the action instead of disabling it, use `queryByRole` to verify the button does not appear. Either pattern is valid when appropriate for UX; what matters is that the action cannot be triggered when denied.
 
-## 9. Kiểm thử permission loading
+## 9. Testing Permission Loading
 
-Permission request cũng là thao tác bất đồng bộ. Cần xác nhận nút không được bật trước khi policy trả ALLOW.
+Permission checks are also asynchronous operations. Verify the button is not enabled before the policy returns ALLOW.
 
 ~~~tsx
 import { screen, waitFor } from '@testing-library/react';
@@ -536,17 +536,17 @@ it('keeps restart disabled until permission is resolved', async () => {
 });
 ~~~
 
-Ở đây, `mockApis.permission.mock` tạo Jest mock cho Permission API. Test giữ Promise ở trạng thái pending, kiểm tra button disabled rồi mới resolve permission thành ALLOW.
+Here, `mockApis.permission.mock` creates a Jest mock for the Permission API. The test holds the Promise pending, verifies the button is disabled, and only then resolves the permission to ALLOW.
 
-Không chỉ test DENY. Nếu component hiển thị action trong lúc permission loading, người dùng có thể nhìn thấy một nút mà policy chưa xác nhận họ được phép sử dụng.
+Do not test only DENY. If a component displays an action while permission is loading, users could see and click a button the policy has not yet authorized.
 
-## 10. Kiểm thử permission service error
+## 10. Testing Permission Service Errors
 
-Permission service có thể lỗi hoặc không phản hồi. Trường hợp này không phải một quyết định DENY.
+The permission service may fail or become unresponsive. This situation is not a DENY decision.
 
-Hook `usePermission` trả về các thuộc tính `loading`, `allowed` và `error`. Khi request lỗi, component cần giữ action disabled và hiển thị thông báo rằng chưa thể xác minh quyền.
+The `usePermission` hook returns `loading`, `allowed`, and `error` properties. When the request errors, the component must keep the action disabled and show a message stating permissions could not be verified.
 
-Có thể mô phỏng lỗi bằng Jest mock:
+You can simulate an error using a Jest mock:
 
 ~~~tsx
 const permissionApi = mockApis.permission.mock({
@@ -556,17 +556,17 @@ const permissionApi = mockApis.permission.mock({
 });
 ~~~
 
-Khi dùng SWR trong hook permission, test lỗi có thể cần cấu hình retry behavior để kết quả xác định. Ví dụ, đặt `shouldRetryOnError: false` trong `SWRConfig` bao quanh component trong test. Sau đó xác nhận:
+When SWR is used inside the permission hook, error tests may need to configure retry behavior for deterministic results. For example, set `shouldRetryOnError: false` in an `SWRConfig` wrapping the component in the test. Then verify:
 
-- UI hiển thị thông báo không thể xác minh quyền.
-- Nút action vẫn disabled.
-- UI không hiển thị thông điệp “Bạn không có quyền” như thể policy đã trả DENY.
+- The UI displays a message saying permissions could not be verified.
+- The action button stays disabled.
+- The UI does not display a "You do not have permission" message as though the policy returned DENY.
 
-Nếu sản phẩm có chức năng thử lại permission, hãy kiểm thử cả lần retry và trường hợp permission service hồi phục.
+If the product supports retrying permission checks, test both the retry and recovery when the permission service comes back up.
 
-## 11. Kiểm thử action thành công và action error
+## 11. Testing Action Success and Action Error
 
-Khi permission được ALLOW, test cần xác nhận thao tác gọi đúng API với đúng resource reference.
+When permission is ALLOW, tests must verify the action calls the right API with the right resource reference.
 
 ~~~tsx
 import { screen, waitFor } from '@testing-library/react';
@@ -600,15 +600,15 @@ it('restarts the selected deployment when allowed', async () => {
 });
 ~~~
 
-Với action error, dùng `api.restart.mockRejectedValueOnce` để mô phỏng lỗi. Xác nhận UI hiển thị thông báo lỗi và người dùng có thể thử lại nếu thao tác đó an toàn.
+For action errors, use `api.restart.mockRejectedValueOnce` to simulate a failure. Verify the UI displays an error alert and lets the user retry if the operation is safe.
 
-Đối với action có thể bị gửi lặp, cần bảo đảm backend có cơ chế idempotency hoặc kiểm tra trạng thái trước khi thực hiện lại. UI retry không thay thế cơ chế an toàn của backend.
+For actions that might be submitted repeatedly, ensure the backend implements idempotency or checks state before re-executing. UI retries do not replace backend safety checks.
 
-## 12. Kiểm thử extension thay vì chỉ component
+## 12. Testing Extensions Instead of Just Components
 
-Component test xác nhận logic và trạng thái của React component. Extension test xác nhận component được đăng ký đúng trong Frontend System và hoạt động trong app harness.
+Component tests verify the logic and states of a React component. Extension tests verify the component is properly registered in the Frontend System and works inside the app harness.
 
-Với một page extension:
+For a page extension:
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -632,22 +632,22 @@ it('renders the deployment page extension', async () => {
 });
 ~~~
 
-Nếu cần kiểm thử nhiều extension cùng nhau, dùng `createExtensionTester(extension).add(otherExtension)`. Điều này hữu ích khi một page nhận header, action hoặc content extension từ plugin khác.
+To test multiple extensions together, use `createExtensionTester(extension).add(otherExtension)`. This is helpful when a page receives header, action, or content extensions from other plugins.
 
-Với entity card hoặc entity content, dùng `renderTestApp` cùng test entity page và các extension cần kiểm tra. Test cần xác nhận entity filter, route và API context đều hoạt động đúng.
+For entity cards or entity content, use `renderTestApp` with a test entity page and the extensions under test. Verify that entity filters, routes, and API contexts all function correctly.
 
-## 13. Kiểm thử accessibility và nội dung hiển thị
+## 13. Testing Accessibility and Displayed Content
 
-Test UI nên truy vấn theo cách người dùng và công nghệ hỗ trợ nhìn thấy component:
+UI tests should query the way users and assistive technologies perceive the component:
 
-- Loading indicator dùng role `status` và thông báo có thể đọc bằng screen reader.
-- Error message dùng role `alert` khi cần thông báo ngay.
-- Button có accessible name rõ ràng.
-- Disabled action phải có trạng thái disabled thật của HTML, không chỉ đổi màu.
-- Focus không bị mất sau khi retry hoặc khi dữ liệu được tải lại.
-- Nội dung trạng thái không chỉ dựa vào màu sắc.
+- Loading indicators use role `status` with screen-reader-friendly messages.
+- Error messages use role `alert` when immediate announcement is needed.
+- Buttons have clear accessible names.
+- Disabled actions use real HTML `disabled` state, not just visual styling changes.
+- Focus is preserved across retries or data reloads.
+- Status states do not rely solely on color.
 
-Ví dụ:
+Example:
 
 ~~~tsx
 expect(screen.getByRole('status')).toHaveTextContent(
@@ -663,179 +663,179 @@ expect(
 ).toBeDisabled();
 ~~~
 
-Ưu tiên `getByRole`, `getByLabelText` và `getByText` cho nội dung người dùng nhìn thấy. Tránh truy vấn theo class CSS hoặc cấu trúc DOM nội bộ vì chúng dễ làm test hỏng khi thay đổi layout.
+Prefer `getByRole`, `getByLabelText`, and `getByText` for user-visible content. Avoid querying by CSS classes or internal DOM structure, as those make tests brittle when layouts change.
 
-## 14. Tránh các lỗi phổ biến trong async UI tests
+## 14. Avoiding Common Pitfalls in Async UI Tests
 
-| Lỗi trong test | Vì sao không ổn | Cách sửa |
+| Test Mistake | Why It Is Unreliable | How to Fix |
 | --- | --- | --- |
-| Dùng getByText ngay sau request async | Nội dung chưa xuất hiện | Dùng findByText hoặc findByRole |
-| Dùng sleep cố định | Test chậm và không ổn định | Điều khiển Promise và dùng waitFor |
-| Không mock API | Test phụ thuộc network thật | Cung cấp mock qua apis |
-| Mock permission mặc định ALLOW cho mọi test | Không kiểm tra nhánh DENY | Tạo permission mock riêng cho từng trường hợp |
-| Không kiểm tra permission loading | Có thể lộ action trước khi quyết định có hiệu lực | Dùng Promise pending trong mock |
-| Xem permission error như DENY | Người dùng nhận thông báo sai | Hiển thị lỗi xác minh quyền riêng |
-| Chỉ kiểm tra button bị ẩn | Có thể bỏ sót action vẫn gọi API được | Xác nhận backend được bảo vệ và action không được gọi |
-| Dùng cùng mock state cho nhiều test | Test có thể ảnh hưởng lẫn nhau | Tạo mock mới trong mỗi test |
-| Assert vào class hoặc snapshot lớn | Test phụ thuộc chi tiết trình bày | Assert role, accessible name và nội dung quan trọng |
-| Không kiểm tra retry | Người dùng có thể không phục hồi được sau lỗi | Mô phỏng reject rồi resolve và kiểm tra lần gọi tiếp theo |
+| Using `getByText` right after an async request | Content has not appeared yet | Use `findByText` or `findByRole` |
+| Using fixed sleeps | Slow and flaky tests | Control Promises and use `waitFor` |
+| Not mocking APIs | Tests depend on real networks | Supply mocks via `apis` |
+| Mocking permission ALLOW for every test | Leaves DENY branch untested | Create per-case permission mocks |
+| Skipping permission loading checks | May expose action before decision arrives | Use pending Promises in mocks |
+| Treating permission error as DENY | Users receive misleading messages | Display permission verification error separately |
+| Checking only that a button is hidden | Action might still be callable via API | Verify backend protection and that action is not called |
+| Sharing mock state across tests | Tests leak side effects into each other | Create fresh mocks in each test |
+| Asserting on classes or giant snapshots | Tests coupled to presentation details | Assert roles, accessible names, and key content |
+| Not testing retry | Users may get stuck after an error | Mock reject then resolve and verify subsequent call |
 
-### 14.1. Dùng findBy và waitFor đúng mục đích
+### 14.1. Using `findBy` and `waitFor` Properly
 
-- Dùng `findByRole` khi chờ một phần tử xuất hiện.
-- Dùng `queryByRole` khi kiểm tra một phần tử không xuất hiện.
-- Dùng `waitFor` khi chờ một điều kiện khác như mock API được gọi hoặc button chuyển sang enabled.
-- Dùng `userEvent` để mô phỏng hành động người dùng.
+- Use `findByRole` when waiting for an element to appear.
+- Use `queryByRole` when asserting an element does not exist.
+- Use `waitFor` when waiting on another condition such as a mock API call or a button becoming enabled.
+- Use `userEvent` to simulate user actions.
 
-Không bọc mọi assertion trong `waitFor`. Assertion đồng bộ nên dùng trực tiếp `getByRole` hoặc `getByText`.
+Do not wrap every assertion inside `waitFor`. Synchronous assertions should use `getByRole` or `getByText` directly.
 
-### 14.2. Không để test chỉ pass vì UI không render
+### 14.2. Avoid Passing Tests Only Because the UI Failed to Render
 
-Một test có thể pass sai nếu component crash hoặc không render nội dung do thiếu API provider. Hãy xác nhận test app không báo lỗi, các heading chính xuất hiện và mock API được gọi như dự kiến.
+A test can pass falsely if a component crashes or skips rendering due to a missing API provider. Confirm the test app emits no errors, primary headings render, and mock APIs are invoked as expected.
 
-## 15. Kiểm thử với Frontend System và phiên bản Backstage
+## 15. Testing with the Frontend System and Backstage Versions
 
-Backstage v1.57.0 đưa Frontend System lên mốc 1.0. Các public API của `@backstage/frontend-plugin-api`, `@backstage/frontend-app-api` và `@backstage/frontend-test-utils` đã ổn định theo package versioning policy.
+Backstage v1.57.0 brought the Frontend System to 1.0. Public APIs of `@backstage/frontend-plugin-api`, `@backstage/frontend-app-api`, and `@backstage/frontend-test-utils` are now stable under the package versioning policy.
 
-Release này cũng siết chặt frontend tests:
+That release also tightened frontend tests:
 
-- `renderInTestApp`, `renderTestApp` và `createExtensionTester` throw khi test app hoặc extension tree báo lỗi.
-- Lỗi được xem là ngoài dự kiến sẽ làm test fail, kể cả trường hợp runtime app trước đây chỉ log warning.
-- Có thể dùng `isExpectedError` cho lỗi đã biết và chủ động chấp nhận trong test.
-- API overrides phải được truyền qua tùy chọn `apis`; không tạo factory xung đột qua `extensions`.
-- Storage, toast và error APIs có fake mặc định cô lập theo test app; test cần hiển thị hoặc kiểm tra notification phải dùng API instance phù hợp.
+- `renderInTestApp`, `renderTestApp`, and `createExtensionTester` throw when the test app or extension tree reports an error.
+- Unexpected errors fail tests even in cases where the runtime app previously only logged a warning.
+- `isExpectedError` can be used for known errors deliberately expected in a test.
+- API overrides must be passed via the `apis` option; do not create conflicting factories through `extensions`.
+- Storage, toast, and error APIs have default fakes isolated per test app; tests checking notifications must use the appropriate API instance.
 
-Khi nâng cấp lên v1.57, rà soát test đang phụ thuộc vào ancestor loading UI, API mock cũ hoặc notification mặc định. Không dùng `isExpectedError` để che lỗi setup chưa được xử lý. [Backstage v1.57.0 Release Notes](https://backstage.io/docs/releases/v1.57.0/)
+When upgrading to v1.57, audit tests that rely on ancestor loading UI, legacy API mocks, or default notifications. Do not use `isExpectedError` to suppress unresolved setup bugs. [Backstage v1.57.0 Release Notes](https://backstage.io/docs/releases/v1.57.0/)
 
-### 15.1. Frontend System mới
+### 15.1. New Frontend System
 
-Với plugin dùng Frontend System mới, ưu tiên:
+For plugins using the new Frontend System, prefer:
 
-- `renderInTestApp` cho component.
-- `createExtensionTester` cho extension riêng lẻ.
-- `renderTestApp` khi cần render nhiều extension trong cùng một app harness.
-- `mockApis` cho core Utility APIs và permission API.
+- `renderInTestApp` for components.
+- `createExtensionTester` for individual extensions.
+- `renderTestApp` when rendering multiple extensions together in one app harness.
+- `mockApis` for core Utility APIs and the permission API.
 
-### 15.2. Plugin dùng frontend system cũ
+### 15.2. Legacy Frontend System Plugins
 
-Các plugin cũ có thể vẫn dùng `@backstage/test-utils` và các API từ `@backstage/core-plugin-api`. Hãy dùng test helpers tương ứng với frontend system của app đang chạy. Không trộn component providers của hai hệ thống chỉ để làm một test pass.
+Older plugins may still use `@backstage/test-utils` and APIs from `@backstage/core-plugin-api`. Use the test helpers matching the frontend system running in your app. Do not mix providers from both systems just to make a test pass.
 
-Khi migrate, kiểm tra API refs, permission provider, router context và các helper test đã được thay đổi. Giữ một bộ test ở cấp component để bảo vệ behavior độc lập với quá trình migration.
+When migrating, check API refs, permission providers, router contexts, and updated test helpers. Keep a suite of component-level tests to protect behavior independently of the migration.
 
-## 16. Kiểm thử end-to-end với permission thật
+## 16. End-to-End Testing with Real Permissions
 
-Mock API phù hợp để kiểm tra component và các nhánh UI. Nó không chứng minh permission policy thực tế, backend authorization hoặc cấu hình app đã được tích hợp đúng.
+Mock APIs are great for testing components and UI branches. They do not prove the real permission policy, backend authorization, or app configuration are wired correctly.
 
-Với luồng quan trọng như restart deployment, nên có E2E test chạy với Backstage app và permission backend thật:
+For critical flows like restarting a deployment, maintain an E2E test running against a real Backstage app and permission backend:
 
-1. Đăng nhập bằng user được phép restart.
-2. Mở entity page của service.
-3. Xác nhận action restart xuất hiện và enabled.
-4. Thực hiện thao tác và xác nhận backend nhận đúng resource.
-5. Đăng nhập bằng user không có quyền.
-6. Xác nhận action bị ẩn hoặc disabled.
-7. Gửi request trực tiếp tới backend để xác nhận backend từ chối thao tác.
-8. Kiểm tra lỗi permission service hoặc backend unavailable được hiển thị rõ ràng.
+1. Sign in as a user permitted to restart.
+2. Open the service's entity page.
+3. Verify the restart action is visible and enabled.
+4. Perform the action and verify the backend receives the right resource.
+5. Sign in as an unauthorized user.
+6. Verify the action is hidden or disabled.
+7. Send a direct request to the backend to verify the backend rejects the action.
+8. Verify permission service or backend unavailable errors display clearly.
 
-Không chỉ dựa vào việc frontend ẩn nút. Backend route phải tự kiểm tra permission trước khi thực hiện side effect. Người dùng có thể gửi HTTP request trực tiếp mà không cần đi qua UI.
+Do not rely only on the frontend hiding buttons. Backend routes must independently enforce permissions before executing side effects. Users can send HTTP requests directly without going through the UI.
 
-## 17. Ma trận test cho UI plugin
+## 17. Test Matrix for UI Plugins
 
-Với một deployment panel, có thể dùng ma trận sau làm tiêu chí hoàn thành:
+For a deployment panel, the following matrix can serve as completion criteria:
 
-| Data API | Permission API | Action | Kết quả cần xác nhận |
+| Data API | Permission API | Action | Expected Verification |
 | --- | --- | --- | --- |
-| Pending | Pending | Restart | Hiển thị loading; button disabled |
-| Success | ALLOW | Restart | Dữ liệu hiện; button enabled; gọi restart |
-| Success | DENY | Restart | Hiển thị thiếu quyền; button disabled; không gọi restart |
-| Success | Permission error | Restart | Hiển thị lỗi xác minh; button disabled |
-| Reject | ALLOW | Không thao tác | Hiển thị data error và retry |
-| Success | ALLOW | Restart reject | Hiển thị action error |
-| Empty | ALLOW | Không thao tác | Hiển thị empty state |
-| Success | ALLOW | Restart success | Tải lại trạng thái và hiển thị kết quả mới |
+| Pending | Pending | Restart | Shows loading; button disabled |
+| Success | ALLOW | Restart | Shows data; button enabled; calls restart |
+| Success | DENY | Restart | Shows missing permission; button disabled; restart not called |
+| Success | Permission error | Restart | Shows verification error; button disabled |
+| Reject | ALLOW | None | Shows data error and retry |
+| Success | ALLOW | Restart reject | Shows action error |
+| Empty | ALLOW | None | Shows empty state |
+| Success | ALLOW | Restart success | Reloads status and displays updated result |
 
-Một test suite tốt không cần lặp lại mọi tổ hợp ở mọi component. Hãy kiểm thử từng trạng thái ở component sở hữu logic đó, sau đó có một số integration/E2E test cho các luồng quan trọng.
+A good test suite does not have to repeat every combination on every component. Test each state in the component that owns that logic, then cover critical journeys with integration/E2E tests.
 
-## 18. Quy trình viết test cho UI plugin
+## 18. Process for Writing UI Plugin Tests
 
-1. **Liệt kê state:** data loading, permission loading, success, empty, data error, permission error, denied và action error.
-2. **Xác định API boundary:** API nào cần mock, API nào là permission API.
-3. **Viết component test:** render component trong test app và xác nhận nội dung theo role.
-4. **Điều khiển async:** dùng Promise pending, resolve hoặc reject để tạo từng trạng thái.
-5. **Mock permission:** kiểm tra ALLOW, DENY, pending và error.
-6. **Kiểm tra action:** dùng userEvent và xác nhận API chỉ được gọi khi được phép.
-7. **Kiểm tra accessibility:** role, accessible name, alert, status, disabled và focus.
-8. **Kiểm tra extension:** render extension trong test app với route và API cần thiết.
-9. **Chạy E2E:** xác nhận policy thật và backend authorization cho action quan trọng.
-10. **Rà soát khi nâng cấp:** kiểm tra thay đổi test helpers và API mocks theo release train.
+1. **List states:** data loading, permission loading, success, empty, data error, permission error, denied, and action error.
+2. **Identify API boundaries:** which APIs need mocking and which is the permission API.
+3. **Write component tests:** render components in the test app and assert content by role.
+4. **Control async flows:** use pending, resolved, or rejected Promises to trigger each state.
+5. **Mock permissions:** test ALLOW, DENY, pending, and error.
+6. **Test actions:** use `userEvent` and confirm APIs are called only when permitted.
+7. **Test accessibility:** roles, accessible names, `alert`, `status`, `disabled`, and focus.
+8. **Test extensions:** render extensions in the test app with required routes and APIs.
+9. **Run E2E:** verify real policies and backend authorization for critical actions.
+10. **Review on upgrades:** check for changes to test helpers and API mocks along the release train.
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài tập A — Kiểm thử loading state
+### Exercise A — Testing Loading State
 
-Deployment panel tải trạng thái từ API bất đồng bộ.
+The deployment panel fetches status from an asynchronous API.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo API mock trả về Promise pending.
-2. Render component bằng `renderInTestApp`.
-3. Xác nhận loading indicator có role status.
-4. Resolve Promise và xác nhận dữ liệu xuất hiện.
-5. Xác nhận loading indicator biến mất.
+1. Create an API mock returning a pending Promise.
+2. Render the component with `renderInTestApp`.
+3. Verify the loading indicator has role `status`.
+4. Resolve the Promise and confirm data appears.
+5. Confirm the loading indicator disappears.
 
-### Bài tập B — Kiểm thử lỗi và retry
+### Exercise B — Testing Error and Retry
 
-API deployment trả lỗi ở lần đầu và thành công ở lần thứ hai.
+The deployment API errors on the first call and succeeds on the second.
 
-Yêu cầu:
+Requirements:
 
-1. Dùng `mockRejectedValueOnce` và `mockResolvedValueOnce`.
-2. Xác nhận thông báo lỗi có role alert.
-3. Dùng userEvent click Retry.
-4. Xác nhận dữ liệu xuất hiện và API được gọi hai lần.
+1. Use `mockRejectedValueOnce` and `mockResolvedValueOnce`.
+2. Verify the error message has role `alert`.
+3. Use `userEvent` to click Retry.
+4. Verify data appears and the API was called twice.
 
-### Bài tập C — Kiểm thử thiếu quyền
+### Exercise C — Testing Missing Permission
 
-User hiện tại không có quyền restart workload.
+The current user lacks permission to restart the workload.
 
-Yêu cầu:
+Requirements:
 
-1. Cấu hình `mockApis.permission({ authorize: 'DENY' })`.
-2. Xác nhận UI giải thích thiếu quyền.
-3. Xác nhận nút restart disabled hoặc không được render.
-4. Xác nhận API restart không được gọi.
+1. Configure `mockApis.permission({ authorize: 'DENY' })`.
+2. Verify the UI explains missing permission.
+3. Verify the restart button is disabled or not rendered.
+4. Verify the restart API is never called.
 
-### Bài tập D — Kiểm thử permission loading và error
+### Exercise D — Testing Permission Loading and Errors
 
-Permission API chưa trả quyết định hoặc bị lỗi.
+The Permission API has not returned a decision yet or encounters an error.
 
-Yêu cầu:
+Requirements:
 
-1. Mock authorize bằng Promise pending.
-2. Xác nhận nút restart disabled khi đang kiểm tra quyền.
-3. Resolve thành ALLOW và xác nhận nút được bật.
-4. Tạo một test khác để permission API reject.
-5. Xác nhận permission error được phân biệt với DENY.
+1. Mock `authorize` with a pending Promise.
+2. Verify the restart button is disabled while checking permission.
+3. Resolve to ALLOW and verify the button becomes enabled.
+4. Write another test where the Permission API rejects.
+5. Verify permission errors are distinguished from DENY.
 
-### Bài tập E — Kiểm thử extension và backend authorization
+### Exercise E — Testing Extensions and Backend Authorization
 
-Deployment page được đăng ký như một frontend extension. Backend route restart cũng có permission check.
+The deployment page is registered as a frontend extension. The backend restart route also enforces a permission check.
 
-Yêu cầu:
+Requirements:
 
-1. Dùng `createExtensionTester` để kiểm thử page extension.
-2. Dùng `renderInTestApp` hoặc `renderTestApp` để cung cấp API mocks.
-3. Kiểm tra user được phép và user bị từ chối.
-4. Chạy E2E test với permission backend thật.
-5. Gửi request trực tiếp tới backend bằng user không có quyền và xác nhận server trả kết quả từ chối.
+1. Use `createExtensionTester` to test the page extension.
+2. Use `renderInTestApp` or `renderTestApp` to supply API mocks.
+3. Test both allowed and denied users.
+4. Run an E2E test against a real permission backend.
+5. Send a direct request to the backend as an unauthorized user and confirm the server rejects it.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Kiểm thử UI plugin cần xác nhận người dùng nhìn thấy trạng thái đúng khi dữ liệu hoặc permission chưa sẵn sàng, khi request lỗi và khi policy từ chối thao tác. Hãy tách data error, permission error và permission denied để tránh thông báo sai hoặc vô tình bật action.
+Plugin UI testing must confirm users see accurate states while data or permissions are still loading, when requests fail, and when policies deny an action. Separate data errors, permission errors, and permission denied to avoid misleading messages or accidentally enabling actions.
 
-`renderInTestApp`, `renderTestApp`, `createExtensionTester` và `mockApis` cung cấp môi trường test phù hợp với Frontend System. Dùng Promise pending/reject để kiểm tra trạng thái bất đồng bộ, React Testing Library để assert theo role và userEvent để mô phỏng thao tác. Với thao tác nhạy cảm, luôn kiểm thử backend authorization bằng E2E test; UI permission chỉ cải thiện trải nghiệm và không thay thế bảo vệ phía server.
+`renderInTestApp`, `renderTestApp`, `createExtensionTester`, and `mockApis` provide a test harness tailored to the Frontend System. Use pending/rejected Promises to exercise async states, React Testing Library to assert by role, and `userEvent` to simulate interactions. For sensitive operations, always verify backend authorization with E2E tests; UI permission checks only improve UX and never replace server-side protection.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Testing Frontend Plugins](https://backstage.io/docs/next/frontend-system/building-plugins/testing/)
 - [Testing with Utility APIs](https://backstage.io/docs/frontend-system/utility-apis/testing/)

@@ -1,51 +1,51 @@
-# Khai báo tài nguyên XML cần kiểm tra trong Spring Web Flow
+# Declaring XML Resources to Test in Spring Web Flow
 
-Khi kiểm thử một hành trình web nhiều bước bằng **Spring Web Flow (SWF)**, câu hỏi đầu tiên không phải “gửi event `next` như thế nào?” mà là **“bộ kiểm thử đang nạp chính xác flow XML nào?”**. Một phép thử có thể trông rất hợp lý nhưng lại kiểm tra bản XML cũ, bản sao trong `src/test/resources` hoặc một flow khác có cùng tên. Khi đó test PASS chưa chắc định nghĩa đang triển khai hoạt động đúng.
+When testing a multi-step web journey with **Spring Web Flow (SWF)**, the first question is not "how do I send the `next` event?" but **"which exact XML flow is the test suite loading?"**. A test might look completely reasonable yet actually exercise an outdated XML copy, a duplicate in `src/test/resources`, or another flow with the same name. In that case, a passing test does not guarantee the deployed definition works properly.
 
-Bài học thuộc chương **Kiểm thử flow** của module **SPRING_WEB_FLOW**, nơi hành trình web được mô hình hóa bằng **state, event, transition và subflow**, kết hợp **form binding, validation, scope/phiên, Spring MVC** và khả năng phục hồi khi lỗi. Trọng tâm của bài là cách **khai báo tài nguyên định nghĩa flow XML** cho test harness, phân biệt filesystem với classpath, khai báo flow cha khi có kế thừa, chuẩn bị các bean/subflow phụ thuộc và xác nhận test thực sự chạy trên tài nguyên mong muốn.
+This lesson belongs to the **Flow Testing** chapter of the **SPRING_WEB_FLOW** module, where web journeys are modeled using **states, events, transitions, and subflows**, combined with **form binding, validation, scopes/sessions, Spring MVC**, and error recovery. The focus of this lesson is how to **declare XML flow definition resources** for the test harness, distinguish the filesystem from the classpath, declare parent flows when inheritance is used, prepare dependent beans/subflows, and verify that the test actually runs against the intended resource.
 
-> **Phạm vi:** Ví dụ API tập trung vào họ `AbstractXmlFlowExecutionTests` trong Spring Web Flow 2.x. Đây là một test harness truyền thống xây trên JUnit 3; tên lớp và API cần đối chiếu với phiên bản Spring Web Flow cụ thể của dự án. Bài này không mặc định mọi ứng dụng Spring Boot đều tự cấu hình test harness SWF.
+> **Scope:** API examples focus on the `AbstractXmlFlowExecutionTests` family in Spring Web Flow 2.x. This is a traditional test harness built on JUnit 3; class names and APIs must be verified against the project's specific Spring Web Flow version. This lesson does not assume every Spring Boot application auto-configures the SWF test harness.
 
-## 1. Tài nguyên XML trong kiểm thử flow là gì?
+## 1. What Is an XML Resource in Flow Testing?
 
-Một flow definition là mô tả hành trình: những state có thể đi đến, event kích hoạt transition, action phải chạy, dữ liệu nào được tạo và khi nào flow kết thúc. Trong dự án dùng XML, định nghĩa này nằm trong một tệp, chẳng hạn:
+A flow definition describes a journey: which states can be reached, which events trigger transitions, which actions must run, what data is created, and when the flow ends. In an XML-based project, this definition resides in a file, such as:
 
 ```text
 src/main/webapp/WEB-INF/flows/registration/registration.xml
 ```
 
-Tệp XML đó **không phải** URL người dùng nhập trên trình duyệt. Nó là **nguồn đầu vào để flow builder dựng thành flow definition**. Registry trong ứng dụng có thể đăng ký flow với ID `registration`, còn test harness có thể nạp trực tiếp tài nguyên bằng đường dẫn của file.
+That XML file is **not** a URL entered by a user in the browser. It is the **input source for the flow builder to construct a flow definition**. The application's registry may register the flow under the ID `registration`, while the test harness can load the resource directly by file path.
 
-Trong quá trình kiểm thử cần phân biệt:
+During testing, distinguish these concepts:
 
-| Đối tượng | Ví dụ | Ý nghĩa |
+| Artifact | Example | Meaning |
 |---|---|---|
-| **Tài nguyên XML** | `.../registration.xml` | File chứa cấu hình các state và transition |
-| **`FlowDefinitionResource`** | Kết quả từ `FlowDefinitionResourceFactory` | Mô tả tài nguyên dùng để dựng flow definition trong test |
-| **Flow ID** | `registration` | Định danh logic của flow |
-| **Execution** | Một lần chạy bắt đầu từ `contact` | Có state/scope thay đổi theo event |
-| **Execution key** | Chuỗi opaque do SWF cấp | Dùng để tiếp tục execution ở tầng web |
-| **Resource của flow cha** | `.../common.xml` | Mô hình phụ trợ khi định nghĩa đang kiểm tra kế thừa flow khác |
+| **XML resource** | `.../registration.xml` | File containing state and transition configurations |
+| **`FlowDefinitionResource`** | Result from `FlowDefinitionResourceFactory` | Resource descriptor used to build the flow definition in tests |
+| **Flow ID** | `registration` | Logical identifier of the flow |
+| **Execution** | A single run starting from `contact` | Holds state/scopes that change across events |
+| **Execution key** | Opaque string issued by SWF | Used to resume execution at the web tier |
+| **Parent flow resource** | `.../common.xml` | Supporting model when the definition under test inherits from another flow |
 
-Trong **flow execution test**, ta thường bắt đầu từ một `FlowDefinitionResource` để dựng flow rồi mô phỏng `startFlow()` và `signalEvent(...)`. Kiểm thử qua HTTP thì đi từ URL/Spring MVC và kiểm tra thêm `FlowHandlerMapping`, session, execution key và view rendering. Hai kiểu kiểm thử bổ sung cho nhau, không thay thế nhau.
+In a **flow execution test**, we typically start from a `FlowDefinitionResource` to build the flow and then simulate `startFlow()` and `signalEvent(...)`. HTTP testing starts from the URL/Spring MVC layer and additionally tests `FlowHandlerMapping`, sessions, execution keys, and view rendering. Both testing styles complement rather than replace each other.
 
 ```mermaid
 flowchart TB
-    F["Tệp registration.xml"] --> R["FlowDefinitionResourceFactory"]
+    F["File registration.xml"] --> R["FlowDefinitionResourceFactory"]
     R --> D["FlowDefinitionResource"]
     D --> B["XML Flow Builder"]
-    B --> M["Flow definition: state, event, transition"]
+    B --> M["Flow definition: states, events, transitions"]
     M --> E["Flow execution test"]
     E --> S["startFlow()"]
     S --> T["signalEvent(next)"]
     T --> A["assertCurrentStateEquals(review)"]
 ```
 
-Nếu mũi tên từ file XML tới `FlowDefinitionResource` trỏ sai, mọi assertion ở phía sau đều có thể không kiểm tra đúng tài nguyên mà bạn muốn.
+If the arrow from the XML file to `FlowDefinitionResource` points to the wrong target, all downstream assertions may fail to check the resource you actually intended.
 
-## 2. Dự án ví dụ và flow XML cần kiểm tra
+## 2. Sample Project and XML Flow Under Test
 
-Giả sử hệ thống có flow đăng ký, dùng hai màn hình `contact` và `review`. Cấu trúc file:
+Suppose a system has a registration flow using two screens, `contact` and `review`. File layout:
 
 ```text
 registration-app/
@@ -58,10 +58,10 @@ registration-app/
 │   └── test/
 │       └── java/com/example/registration/
 │           └── RegistrationFlowXmlTests.java
-└── pom.xml hoặc build.gradle
+└── pom.xml or build.gradle
 ```
 
-Ví dụ nội dung `registration.xml`:
+Sample contents of `registration.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -96,20 +96,20 @@ Ví dụ nội dung `registration.xml`:
 </flow>
 ```
 
-Đối tượng `RegistrationDraft` phải tồn tại và tạo được theo cách khai báo bằng `<var>`. Có thể dùng một JavaBean tối giản với constructor không tham số, các trường `fullName`, `email` và getter/setter. Nếu dùng execution repository có serialization, hãy thiết kế dữ liệu flow scope phù hợp với cơ chế lưu snapshot/session.
+The `RegistrationDraft` class must exist and be instantiable as declared by `<var>`. You can use a minimal JavaBean with a no-arg constructor, `fullName` and `email` fields, and getters/setters. If using an execution repository with serialization, design flow-scope data to be compatible with snapshot/session persistence.
 
-Đây là **flow đơn giản để quan sát cách nạp XML**, chưa phải biểu mẫu có validation và persist đầy đủ. Sau khi xác nhận tài nguyên được nạp đúng, ta có thể bổ sung các trường hợp binding, validation, action, subflow và xử lý lỗi.
+This is a **simple flow for observing XML loading**, not yet a form with full validation and persistence. After verifying the resource loads properly, you can add test cases for binding, validation, actions, subflows, and error handling.
 
-## 3. Khai báo resource bằng AbstractXmlFlowExecutionTests
+## 3. Declaring Resources with AbstractXmlFlowExecutionTests
 
-Trong Spring Web Flow 2.x, lớp `org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests` cho phép kiểm thử một flow definition viết bằng XML. Điểm mở rộng quan trọng nhất là:
+In Spring Web Flow 2.x, `org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests` lets you test a flow definition written in XML. The most important extension point is:
 
 ```java
 protected FlowDefinitionResource getResource(
         FlowDefinitionResourceFactory resourceFactory)
 ```
 
-Bạn **override** phương thức này để chỉ rõ file XML cần dựng thành flow. Một phiên bản test dùng filesystem:
+You **override** this method to specify the XML file to build into a flow. A filesystem-based test version:
 
 ```java
 package com.example.registration;
@@ -146,25 +146,25 @@ public class RegistrationFlowXmlTests
 }
 ```
 
-Hãy đọc đoạn code theo thứ tự:
+Read the code in order:
 
-1. `AbstractXmlFlowExecutionTests` là harness có khả năng dựng flow từ XML.
-2. `getResource(...)` chọn **tài nguyên XML chính** của test.
-3. `FlowDefinitionResourceFactory` tạo đối tượng mô tả tài nguyên thay vì tự truyền chuỗi path vào `startFlow()`.
-4. `startFlow()` bắt đầu một lần thực thi flow vừa được dựng.
-5. `assertCurrentStateEquals("contact")` và `assertCurrentStateEquals("review")` xác nhận state theo cấu hình đã đọc.
+1. `AbstractXmlFlowExecutionTests` is the harness capable of building flows from XML.
+2. `getResource(...)` selects the **primary XML resource** for the test.
+3. `FlowDefinitionResourceFactory` creates the resource descriptor instead of passing a raw path string into `startFlow()`.
+4. `startFlow()` starts an execution of the newly built flow.
+5. `assertCurrentStateEquals("contact")` and `assertCurrentStateEquals("review")` assert the state according to the loaded configuration.
 
-Lớp này dựa trên **JUnit 3-style `TestCase`**, vì vậy ví dụ dùng các phương thức công khai `testFlowStartsAtContact()` và `testNextOpensReview()`. Không nên tự thêm `@Test` của JUnit Jupiter rồi kỳ vọng runner JUnit 5 mặc định sẽ nhận ra mọi phương thức của lớp cơ sở. Khi dùng nền kiểm thử khác, cần adapter/engine hoặc cách tích hợp tương thích.
+This class is based on **JUnit 3-style `TestCase`**, so the example uses public methods `testFlowStartsAtContact()` and `testNextOpensReview()`. Do not simply add JUnit Jupiter's `@Test` and expect the default JUnit 5 runner to recognize every base-class method. When using a different test framework, configure a compatible adapter/engine or integration approach.
 
-### Vì sao nên override getResource thay vì tự đọc file trong test?
+### Why Override getResource Instead of Reading the File Manually?
 
-SWF test harness cần làm nhiều việc hơn `Files.readString(...)`: nạp XML, áp dụng cấu hình parser/builder, giải quyết các tài nguyên liên quan và dựng đối tượng flow definition có thể chạy. `getResource(...)` đặt đường dẫn đúng vào **vòng đời dựng flow** của harness, giúp `startFlow()` và các helper hoạt động với định nghĩa đó.
+The SWF test harness needs to do much more than `Files.readString(...)`: parse XML, apply parser/builder settings, resolve related resources, and construct an executable flow definition object. `getResource(...)` places the path directly into the harness's **flow-building lifecycle**, allowing `startFlow()` and helper methods to operate on that definition.
 
-Việc đọc file bằng Java IO rồi tự kiểm tra `contains("<view-state")` chỉ xác minh văn bản tồn tại, không chứng minh flow definition dựng và thực thi được.
+Reading the file with Java IO and checking `contains("<view-state")` only proves the text exists; it does not prove the flow definition builds and executes.
 
-## 4. createFileResource: đường dẫn trên filesystem
+## 4. createFileResource: Paths on the Filesystem
 
-Cách khai báo này thường xuất hiện trong tài liệu tham khảo SWF:
+This declaration commonly appears in the SWF reference documentation:
 
 ```java
 @Override
@@ -177,47 +177,47 @@ protected FlowDefinitionResource getResource(
 }
 ```
 
-`createFileResource(...)` dùng một đường dẫn kiểu filesystem, thích hợp khi test chạy **trong thư mục gốc của module dự án** và file có thể truy cập trực tiếp tại đường dẫn đó.
+`createFileResource(...)` takes a filesystem-style path, suitable when tests run **from the project module's root directory** and the file is directly accessible at that path.
 
-### Ưu điểm
+### Advantages
 
-- Kiểm tra **chính XML mà ứng dụng đang đóng gói** nếu đường dẫn trỏ tới file nguồn thật.
-- Không cần tạo một bản sao XML riêng trong `src/test/resources` chỉ để test.
-- Rất rõ ràng về tên file khi đọc test hoặc kiểm tra lỗi thiếu tài nguyên.
+- Tests **the exact XML the application packages** when the path points to the real source file.
+- Avoids creating a separate XML copy in `src/test/resources` just for testing.
+- Very explicit about the filename when reading tests or diagnosing missing-resource errors.
 
-### Điểm cần lưu ý
+### Points to Watch Out For
 
-- Đường dẫn tương đối được giải quyết dựa trên **working directory của tiến trình test**, không mặc định là nơi đặt class Java.
-- Trong dự án nhiều module, IDE và CI có thể khởi động test ở các working directory khác nhau.
-- File có thể tồn tại trong source tree nhưng **không được đóng gói** vào artifact hoặc không nằm ở vị trí tương đương khi ứng dụng thực chạy.
-- Đường dẫn kiểu Windows có dấu `\` hoặc khoảng trắng cần xử lý cẩn thận; nên dùng đường dẫn dạng `/` dễ đọc khi framework và môi trường hỗ trợ.
+- Relative paths resolve against the **test process's working directory**, not necessarily the Java class location.
+- In multi-module projects, IDEs and CI runners may launch tests from different working directories.
+- The file may exist in the source tree yet **not be packaged** into the artifact or reside in an equivalent path when the application actually runs.
+- Windows paths with `\` or spaces need careful handling; prefer readable `/` paths where the framework and environment support them.
 
-Không nên “chữa” mọi lỗi file not found bằng đường dẫn tuyệt đối từ máy cá nhân, vì build trên máy khác sẽ vỡ. Ưu tiên một cấu trúc project và thư mục chạy test được xác định rõ, hoặc dùng classpath nếu tài nguyên được đóng gói phù hợp.
+Do not "fix" file-not-found errors with an absolute path from a personal machine, as builds on other machines will break. Prefer a well-defined project layout and test working directory, or use the classpath if resources are packaged accordingly.
 
-### Phân biệt file path với URL của flow
+### Distinguishing File Paths from Flow URLs
 
-Nếu người dùng truy cập:
+If a user accesses:
 
 ```text
 http://localhost:8080/registration
 ```
 
-không có nghĩa test phải đọc `registration.xml` bằng HTTP. URL này do `FlowHandlerMapping` và flow registry trong ứng dụng quyết định. Còn `getResource(...)` trỏ tới **định nghĩa XML trên filesystem/classpath**.
+that does not mean the test reads `registration.xml` over HTTP. This URL is determined by `FlowHandlerMapping` and the application's flow registry. Meanwhile, `getResource(...)` points to the **XML definition on the filesystem/classpath**.
 
-Hai mối liên hệ cần được test riêng:
+These two concerns should be tested separately:
 
-| Câu hỏi | Kiểm thử nên dùng |
+| Question | Test to use |
 |---|---|
-| File XML dựng thành flow đúng không? | `AbstractXmlFlowExecutionTests` + `getResource` |
-| `GET /registration` có nhận diện đúng flow không? | Integration test qua Spring MVC/HTTP |
-| `POST next` có dùng đúng execution key/session không? | HTTP integration test |
-| `next` chuyển từ `contact` sang `review` đúng không? | Flow execution test |
+| Does the XML file build into a valid flow? | `AbstractXmlFlowExecutionTests` + `getResource` |
+| Does `GET /registration` resolve the right flow? | Spring MVC/HTTP integration test |
+| Does `POST next` use the right execution key/session? | HTTP integration test |
+| Does `next` transition from `contact` to `review`? | Flow execution test |
 
-Một flow XML có thể hoàn toàn hợp lệ nhưng `/registration` vẫn 404 nếu ứng dụng không đăng ký `FlowHandlerMapping` hoặc URL mapping sai.
+A flow XML can be completely valid yet `/registration` can still return 404 if the application does not register `FlowHandlerMapping` or has incorrect URL mappings.
 
-## 5. createClassPathResource: tài nguyên đóng gói trên classpath
+## 5. createClassPathResource: Resources Packaged on the Classpath
 
-Lựa chọn còn lại thường phù hợp khi XML được đưa vào classpath của test:
+The other option is often suitable when the XML is placed on the test classpath:
 
 ```text
 src/test/
@@ -227,7 +227,7 @@ src/test/
     └── registration.xml
 ```
 
-Khi đó có thể khai báo:
+In that case, you can declare:
 
 ```java
 @Override
@@ -241,9 +241,9 @@ protected FlowDefinitionResource getResource(
 }
 ```
 
-Theo cách này, tên tài nguyên được giải quyết **tương đối với package của class** truyền vào. Nếu class test nằm trong package `com.example.registration`, file `registration.xml` cần nằm ở vị trí tài nguyên tương ứng trên classpath.
+With this approach, the resource name is resolved **relative to the package of the class** passed in. If the test class is in package `com.example.registration`, `registration.xml` must reside in the matching resource location on the classpath.
 
-Khi muốn chỉ rõ đường dẫn tính từ classpath root, có thể dùng path bắt đầu bằng `/` cùng class anchor, theo quy tắc của `ClassPathResource` mà factory dùng:
+To specify a path from the classpath root, use a leading `/` with the anchor class, following the rules of `ClassPathResource` used by the factory:
 
 ```java
 return resourceFactory.createClassPathResource(
@@ -252,41 +252,41 @@ return resourceFactory.createClassPathResource(
 );
 ```
 
-Đoạn này giả định `flows/registration/registration.xml` được đóng gói trong `src/test/resources` hoặc `src/main/resources` và có mặt trên test runtime classpath.
+This assumes `flows/registration/registration.xml` is packaged in `src/test/resources` or `src/main/resources` and is present on the test runtime classpath.
 
-### Ưu điểm của classpath resource
+### Advantages of Classpath Resources
 
-- Không phụ thuộc trực tiếp vào working directory của test runner.
-- Tương thích với nhiều môi trường CI khi build tool đưa tài nguyên vào test classpath đúng cách.
-- Phù hợp với các XML fixture nhỏ, flow chuyên dụng cho test và những định nghĩa nằm dưới `src/main/resources`.
+- Does not depend directly on the test runner's working directory.
+- Compatible with many CI environments when build tools place resources on the test classpath properly.
+- Well-suited for small XML fixtures, test-specific flows, and definitions under `src/main/resources`.
 
-### Rủi ro của bản sao trong test resources
+### Risk of Copies in Test Resources
 
-Giả sử XML production nằm dưới `src/main/webapp/WEB-INF/flows/registration/registration.xml`, nhưng bạn **copy** nó sang `src/test/resources/com/example/registration/registration.xml`. Khi developer sửa XML production mà quên copy bản test, flow test vẫn PASS trên **phiên bản lỗi thời**.
+Suppose the production XML lives under `src/main/webapp/WEB-INF/flows/registration/registration.xml`, but you **copy** it to `src/test/resources/com/example/registration/registration.xml`. When a developer updates the production XML and forgets to update the test copy, flow tests continue to PASS against the **stale version**.
 
-Nên lựa chọn rõ:
+Make a deliberate choice:
 
-1. **Kiểm thử định nghĩa production:** trỏ trực tiếp đến file đang triển khai hoặc cấu hình build để cung cấp cùng một tài nguyên trên test classpath.
-2. **Kiểm thử một fixture độc lập:** đặt XML riêng trong `src/test/resources`, nhưng đặt tên test và mô tả rõ đây không phải bằng chứng về flow production.
-3. **Kiểm thử XML do build sinh ra:** chỉ test artifact khi chính artifact đó được đưa vào runtime; không suy đoán vị trí sau đóng gói từ source path.
+1. **Testing the production definition:** point directly to the deployed file or configure the build to expose the same resource on the test classpath.
+2. **Testing an isolated fixture:** keep a dedicated XML in `src/test/resources`, but name and document the test clearly so it is not mistaken for proof about the production flow.
+3. **Testing build-generated XML:** test the artifact only when that artifact is actually placed on the runtime classpath; do not guess the post-packaging location from source paths.
 
-## 6. So sánh hai cách khai báo tài nguyên
+## 6. Comparing the Two Resource Declaration Approaches
 
-| Tiêu chí | `createFileResource(path)` | `createClassPathResource(path, clazz)` |
+| Criterion | `createFileResource(path)` | `createClassPathResource(path, clazz)` |
 |---|---|---|
-| Tài nguyên ở đâu? | File truy cập từ filesystem | Tài nguyên truy cập trên classpath |
-| Điểm neo đường dẫn tương đối | Working directory của tiến trình | Class/package anchor hoặc classpath root |
-| Phù hợp với | XML dưới `src/main/webapp/WEB-INF`, source tree | XML dưới `src/main/resources` hoặc `src/test/resources` |
-| Ảnh hưởng từ CI working directory | Có thể cao | Thường thấp hơn |
-| Nguy cơ kiểm tra bản sao cũ | Thấp nếu trỏ đúng file production | Có nếu copy XML riêng và không đồng bộ |
-| Có cần HTTP server? | Không | Không |
-| Có tự tạo `FlowHandlerMapping` không? | Không | Không |
+| Where is the resource? | File accessed from the filesystem | Resource accessed on the classpath |
+| Relative path anchor | Process working directory | Class/package anchor or classpath root |
+| Best suited for | XML under `src/main/webapp/WEB-INF`, source tree | XML under `src/main/resources` or `src/test/resources` |
+| Sensitivity to CI working directory | Potentially high | Generally lower |
+| Risk of testing a stale copy | Low if pointing to the real production file | Exists if copied separately and left out of sync |
+| Requires an HTTP server? | No | No |
+| Automatically creates `FlowHandlerMapping`? | No | No |
 
-Cả hai cách đều **trả về `FlowDefinitionResource`**, không trực tiếp chạy flow và cũng không bảo đảm resource hợp lệ cho đến khi builder cố dựng định nghĩa. Sau khi chọn resource, hãy viết ít nhất một test gọi `startFlow()` và assert state để thực sự thử quá trình nạp.
+Both approaches **return a `FlowDefinitionResource`**; neither runs the flow directly nor guarantees the resource is valid until the builder attempts to construct the definition. After selecting the resource, write at least one test that calls `startFlow()` and asserts a state to genuinely exercise the loading process.
 
-### Đừng trộn đường dẫn XML với flow ID
+### Do Not Confuse XML Paths with Flow IDs
 
-Ví dụ:
+For example:
 
 ```java
 factory.createFileResource(
@@ -294,22 +294,22 @@ factory.createFileResource(
 );
 ```
 
-**không đồng nghĩa** flow được đăng ký bằng ID `registration` ở web runtime. Tài nguyên có thể được factory suy ID từ đường dẫn theo quy tắc riêng; production `FlowDefinitionRegistry` lại có thể dùng ID tường minh.
+**does not mean** the flow is registered under the ID `registration` in the web runtime. The factory may derive an ID from the path using its own convention, whereas the production `FlowDefinitionRegistry` might assign an explicit ID.
 
-Nếu mục tiêu là kiểm thử URL `/registration` và registry ID, phải có integration test nạp cấu hình registry/MVC của ứng dụng. Nếu mục tiêu là kiểm tra logic của XML, test tài nguyên trực tiếp là phù hợp.
+If the goal is to test the `/registration` URL and registry ID, write an integration test loading the application's registry/MVC configuration. If the goal is to test the XML's logic, testing the resource directly is appropriate.
 
-## 7. getModelResources: bổ sung định nghĩa cha khi flow kế thừa
+## 7. getModelResources: Supplying Parent Definitions for Flow Inheritance
 
-Một dự án lớn có thể khai báo flow **kế thừa** các trạng thái hoặc cấu hình chung từ một flow cha. Khi kiểm thử một flow XML độc lập, builder vẫn cần nhìn thấy **tài nguyên flow model cha** nếu định nghĩa con phụ thuộc vào nó.
+Large projects may declare flows that **inherit** common states or configurations from a parent flow. When testing an XML flow in isolation, the builder still needs to see the **parent flow model resources** if the child definition depends on them.
 
-SWF cung cấp điểm mở rộng:
+SWF provides the extension point:
 
 ```java
 protected FlowDefinitionResource[] getModelResources(
         FlowDefinitionResourceFactory resourceFactory)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -324,31 +324,31 @@ protected FlowDefinitionResource[] getModelResources(
 }
 ```
 
-Khi có cả flow đang kiểm tra và flow cha:
+When both the flow under test and the parent flow are present:
 
 ```mermaid
 flowchart TD
     CHILD["getResource(): registration.xml"] --> BUILDER["XML flow builder"]
     PARENT["getModelResources(): common.xml"] --> BUILDER
-    BUILDER --> EXEC["Flow definition có kế thừa"]
+    BUILDER --> EXEC["Flow definition with inheritance"]
     EXEC --> TEST["startFlow() / signalEvent()"]
 ```
 
-Phân biệt vai trò:
+Distinguish the roles:
 
-- `getResource(...)`: chọn **một flow XML chính** đang được test.
-- `getModelResources(...)`: bổ sung **tài nguyên flow model** cần cho quá trình kế thừa trong lúc build.
-- `configureFlowBuilderContext(...)`: cấu hình ngữ cảnh builder, mock bean và subflow test.
+- `getResource(...)`: selects the **single primary XML flow** under test.
+- `getModelResources(...)`: supplies **flow model resources** needed for inheritance during build time.
+- `configureFlowBuilderContext(...)`: configures the builder context, mock beans, and test subflows.
 
-`getModelResources` **không phải** nơi liệt kê tất cả XML mà ứng dụng dùng, và cũng **không tự đồng nghĩa** với đăng ký subflow. Nếu ứng dụng chỉ gọi một flow con bằng `<subflow-state>`, hãy xử lý phụ thuộc subflow qua flow registry/builder context test phù hợp, không thêm flow con vào mảng model resources chỉ vì nó có tên `*.xml`.
+`getModelResources` is **not** a place to list every XML file the application uses, nor is it equivalent to registering subflows. If the application merely invokes a subflow via `<subflow-state>`, handle the subflow dependency through the appropriate test flow registry/builder context—do not add the subflow to the model resources array just because its filename ends in `*.xml`.
 
-### Khi nào không cần override getModelResources?
+### When Do You Not Need to Override getModelResources?
 
-Nếu flow đang test **không kế thừa** flow model nào, cứ để hành vi mặc định. Đừng thêm mảng rỗng hoặc đường dẫn tài nguyên cha tưởng tượng chỉ vì dự án có nhiều file XML. Mỗi tài nguyên bổ sung nên có lý do và được xác minh đúng theo cấu trúc flow.
+If the flow under test **does not inherit** from any flow model, leave the default behavior alone. Do not add an empty array or imaginary parent resource paths just because the project has multiple XML files. Every extra resource should have a clear reason and match the flow structure.
 
-## 8. Đăng ký service phụ thuộc khi dựng flow XML
+## 8. Registering Dependent Services When Building XML Flows
 
-Một flow có thể tham chiếu bean nghiệp vụ:
+A flow may reference business beans:
 
 ```xml
 <on-start>
@@ -357,9 +357,9 @@ Một flow có thể tham chiếu bean nghiệp vụ:
 </on-start>
 ```
 
-Nếu test nạp XML này nhưng **không cung cấp** `registrationService`, flow có thể dựng hoặc bắt đầu thất bại khi expression cần bean. Đây là vấn đề **dependency của flow**, không phải lỗi đường dẫn XML.
+If a test loads this XML **without providing** `registrationService`, the flow may fail to build or start when the expression needs the bean. This is a **flow dependency** issue, not an XML path error.
 
-Với `AbstractXmlFlowExecutionTests`, có thể đăng ký stub thông qua `MockFlowBuilderContext`:
+With `AbstractXmlFlowExecutionTests`, you can register a stub via `MockFlowBuilderContext`:
 
 ```java
 import org.springframework.webflow.test.MockFlowBuilderContext;
@@ -375,9 +375,9 @@ protected void configureFlowBuilderContext(
 }
 ```
 
-`StubRegistrationService` là lớp test double do dự án định nghĩa, có các phương thức với chữ ký phù hợp expression trong flow. Để ví dụ chạy đầy đủ, stub `newDraft()` phải trả về một `RegistrationDraft` hợp lệ.
+`StubRegistrationService` is a test double class defined by the project, exposing methods whose signatures match the flow's expressions. For the example to run completely, the stub's `newDraft()` must return a valid `RegistrationDraft`.
 
-Một lớp test tổng hợp cho flow gọi service:
+A complete test class for a flow that calls a service:
 
 ```java
 package com.example.registration;
@@ -418,19 +418,19 @@ public class RegistrationServiceFlowTests
 }
 ```
 
-**Lưu ý:** đoạn tổng hợp giả định `registration.xml` đã được điều chỉnh để khởi tạo draft bằng `registrationService.newDraft()` thay cho `<var name="draft" .../>` trong ví dụ tối giản ở phần 2. Không dùng cả hai cách khởi tạo cho cùng biến nếu không có mục đích rõ ràng, vì dễ ghi đè draft.
+**Note:** this combined snippet assumes `registration.xml` has been updated to initialize the draft via `registrationService.newDraft()` instead of `<var name="draft" .../>` from the minimal example in section 2. Do not use both initialization mechanisms for the same variable without a clear purpose, as one can easily overwrite the draft.
 
-### Chọn test double phù hợp
+### Choosing the Right Test Double
 
-- Stub có thể trả object cố định/được tạo mới để test luồng đơn giản.
-- Mock có thể xác nhận số lần gọi và tham số khi action diễn ra.
-- Service thật có thể dùng cho integration test phức tạp hơn, nhưng cần kiểm soát database/transaction và các side effect.
+- A stub can return fixed or newly created objects to test simple flows.
+- A mock can verify invocation counts and arguments when actions run.
+- A real service can be used in more complex integration tests, provided database/transactions and side effects are controlled.
 
-Không cần dùng dependency của production ở mọi flow test. Mục tiêu của bài kiểm thử tài nguyên XML là chứng minh **flow definition được dựng và thực thi đúng theo hợp đồng**; logic của database và hệ thống ngoài có thể kiểm tra riêng.
+Production dependencies are not needed in every flow test. The goal of an XML resource test is to prove **the flow definition builds and executes according to contract**; database and external system logic can be tested separately.
 
-## 9. Phụ thuộc subflow không phải tài nguyên kế thừa
+## 9. Subflow Dependencies Are Not Inherited Resources
 
-Xét XML:
+Consider the XML:
 
 ```xml
 <subflow-state id="verifyContact"
@@ -439,33 +439,33 @@ Xét XML:
 </subflow-state>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `verifyContact` là **state ID** thuộc flow cha.
-- `contact-verification` là **flow ID** mà SWF cần tra cứu khi bắt đầu subflow.
-- Tên tệp XML của flow con có thể khác ID trên, tùy registry.
+- `verifyContact` is the **state ID** in the parent flow.
+- `contact-verification` is the **flow ID** SWF needs to look up when starting the subflow.
+- The subflow's XML filename may differ from that ID, depending on the registry.
 
-Nếu test harness chỉ nạp `registration.xml` mà flow gọi subflow chưa được đăng ký trong ngữ cảnh test, việc chuyển vào `verifyContact` có thể thất bại dù `startFlow()` ở `contact` vẫn PASS.
+If the test harness only loads `registration.xml` and the invoked subflow is not registered in the test context, transitioning into `verifyContact` can fail even though `startFlow()` at `contact` passes.
 
-Cần chủ động **đăng ký subflow test** thông qua `MockFlowBuilderContext`/`FlowDefinitionRegistry` theo API của phiên bản, hoặc nạp flow definition con vào test registry. SWF có cơ chế `registerSubflow(Flow)` trong `MockFlowBuilderContext` để gắn một flow/stub đã được dựng; khi cần, bạn có thể tạo stub trả về đúng outcome mà flow cha chờ.
+You must proactively **register test subflows** via `MockFlowBuilderContext`/`FlowDefinitionRegistry` according to your SWF version's API, or load the subflow definition into the test registry. SWF provides `registerSubflow(Flow)` in `MockFlowBuilderContext` to attach a constructed flow/stub; when needed, you can create a stub that returns the exact outcome the parent flow expects.
 
-Đừng nhầm ba mục đích:
+Do not confuse these three purposes:
 
-| Mục đích | Điểm mở rộng/cơ chế |
+| Purpose | Extension point / mechanism |
 |---|---|
-| Chọn flow XML **chính** để kiểm tra | `getResource(...)` |
-| Nạp flow model **cha** phục vụ kế thừa | `getModelResources(...)` |
-| Cung cấp flow **con** sẽ được gọi lúc chạy | `MockFlowBuilderContext.registerSubflow(...)` hoặc registry trong test |
+| Select the **primary** XML flow to test | `getResource(...)` |
+| Load **parent** flow models for inheritance | `getModelResources(...)` |
+| Provide **subflows** invoked at runtime | `MockFlowBuilderContext.registerSubflow(...)` or test registry |
 
-Nếu subflow cần kiểm thử độc lập, nên có **test class riêng** với `getResource(...)` trỏ đến XML của chính subflow; test flow cha chỉ cần kiểm tra hợp đồng input, output và transition bằng subflow giả hoặc subflow thật tùy mục tiêu.
+If a subflow requires independent testing, give it a **dedicated test class** whose `getResource(...)` points to the subflow's own XML; parent flow tests only need to verify input, output, and transition contracts using a fake or real subflow depending on the goal.
 
-## 10. Đặt đường dẫn theo cấu trúc project để không bị lỗi trên CI
+## 10. Structuring Paths by Project Layout to Avoid CI Failures
 
-Một đường dẫn có thể chạy thành công trên IDE của người viết nhưng thất bại trên runner khác. Nguyên nhân có thể là khác working directory, tài nguyên không được đưa vào test classpath hoặc artifact không chứa file XML.
+A path may work in the author's IDE yet fail on another runner. Causes include different working directories, resources omitted from the test classpath, or artifacts missing the XML file.
 
-### Cấu trúc nhiều module
+### Multi-Module Layout
 
-Ví dụ:
+Example:
 
 ```text
 workspace/
@@ -476,19 +476,19 @@ workspace/
     └── src/main/java/...
 ```
 
-Nếu test runner được khởi động với working directory là `workspace/application-web`, path filesystem:
+If the test runner starts with `workspace/application-web` as its working directory, the filesystem path:
 
 ```text
 src/main/webapp/WEB-INF/flows/registration/registration.xml
 ```
 
-có thể đúng. Nhưng khi chạy từ `workspace`, đường dẫn đó lại thiếu tiền tố `application-web/`. Điều này cần được xác minh trong cấu hình build, không nên chữa bằng cách gắn một ổ đĩa riêng của máy người viết.
+works. However, when run from `workspace`, that path is missing the `application-web/` prefix. Verify this in the build configuration rather than fixing it with a drive path specific to the author's machine.
 
-### Tài nguyên từ test classpath
+### Resources from the Test Classpath
 
-Nếu XML nằm dưới `src/test/resources/flows/registration.xml`, build tool thông thường đưa nó lên test runtime classpath ở vị trí `flows/registration.xml`. Khi khai báo bằng classpath resource phải tính theo **đường dẫn sau khi đóng gói**, không bao gồm tiền tố `src/test/resources`.
+If the XML resides under `src/test/resources/flows/registration.xml`, build tools typically place it on the test runtime classpath at `flows/registration.xml`. When declaring it as a classpath resource, use the **packaged path**, without the `src/test/resources` prefix.
 
-Ví dụ **sai** nếu dùng classpath factory:
+**Incorrect** example when using the classpath factory:
 
 ```java
 return factory.createClassPathResource(
@@ -496,7 +496,7 @@ return factory.createClassPathResource(
 );
 ```
 
-Ví dụ hợp lý nếu resource đặt ở classpath root:
+Reasonable example when the resource is at the classpath root:
 
 ```java
 return factory.createClassPathResource(
@@ -504,25 +504,25 @@ return factory.createClassPathResource(
 );
 ```
 
-Tuy nhiên, nếu test phải kiểm tra XML production dưới `src/main/webapp`, hãy chắc chắn nó thực sự hiện diện ở classpath tương ứng trước khi chọn phương án classpath.
+However, if the test must check production XML under `src/main/webapp`, make sure it is actually present on the corresponding classpath before choosing the classpath approach.
 
-### Có nên đặt XML bên trong JAR?
+### Should XML Be Placed Inside a JAR?
 
-Có thể, nếu ứng dụng/runner thực sự dùng classpath resource. `ClassPathResource` đọc được tài nguyên trên classpath kể cả khi nó nằm trong artifact phù hợp; nhưng **filesystem path tới bên trong JAR** không phải đường dẫn file thông thường. Cần chọn factory theo cách tài nguyên được đóng gói và truy cập.
+Yes, if the application/runner genuinely consumes classpath resources. `ClassPathResource` can read resources on the classpath even inside an appropriate artifact; however, a **filesystem path into a JAR** is not a normal file path. Choose the factory based on how the resource is packaged and accessed.
 
-## 11. Xác minh test thật sự đang kiểm tra đúng XML
+## 11. Verifying the Test Actually Exercises the Right XML
 
-Một test chỉ assert “không có exception khi khởi động” có thể bỏ sót việc nạp nhầm flow. Để bảo vệ tốt hơn:
+A test that only asserts "no exception on startup" can miss loading the wrong flow. For stronger protection:
 
-1. **Đặt tên test theo flow:** `RegistrationFlowXmlTests`, thay vì `FlowTest` chung chung.
-2. **Khai báo duy nhất một tài nguyên chính:** trong `getResource(...)`.
-3. **Kiểm tra state đặc trưng:** `contact` và transition `next` sang `review`.
-4. **Kiểm tra data contract:** biến `draft` tồn tại đúng scope, nếu flow khai báo.
-5. **Kiểm tra action/subflow quan trọng:** khi event được phát, flow gọi dependency đúng.
-6. **Duy trì tính nhất quán với production:** tránh bản copy test XML không được cập nhật.
-7. **Gắn regression test cho lỗi path/ID từng xảy ra:** nếu đổi vị trí XML, test phải báo lỗi rõ ràng.
+1. **Name the test after the flow:** `RegistrationFlowXmlTests`, rather than a generic `FlowTest`.
+2. **Declare a single primary resource:** in `getResource(...)`.
+3. **Verify distinctive states:** `contact` and the `next` transition to `review`.
+4. **Verify the data contract:** the `draft` variable exists in the right scope, if declared by the flow.
+5. **Verify key actions/subflows:** when an event fires, the flow calls the right dependency.
+6. **Stay consistent with production:** avoid stale test XML copies.
+7. **Add a regression check for past path/ID issues:** if the XML moves, the test should fail clearly.
 
-Ví dụ:
+Example:
 
 ```java
 public void testDefinitionAndMainTransition() {
@@ -536,76 +536,76 @@ public void testDefinitionAndMainTransition() {
 }
 ```
 
-Test này **không chứng minh** form HTML gửi đúng `_eventId_next`, binding đúng field hay HTTP session được giữ. Nó chứng minh test harness đã dựng một định nghĩa đủ để bắt đầu và xử lý transition chính. Muốn bảo đảm URL và biểu mẫu thực tế, hãy bổ sung HTTP integration test qua Spring MVC.
+This test **does not prove** that HTML forms send `_eventId_next`, fields bind properly, or HTTP sessions persist. It proves the test harness built a definition sufficient to start and handle the main transition. To verify URLs and real forms, add HTTP integration tests through Spring MVC.
 
-### Phân biệt nạp XML với kiểm tra hành vi
+### Distinguishing XML Loading from Behavioral Testing
 
-| Kiểm tra | Kết quả chứng minh |
+| Check | What it proves |
 |---|---|
-| Đường dẫn tài nguyên tồn tại | Test runner tìm được file hoặc classpath resource |
-| Flow builder dựng được definition | XML phù hợp cơ chế dựng flow trong ngữ cảnh test |
-| `startFlow()` đến `contact` | Flow khởi đầu được theo điều kiện test |
-| `signalEvent("next")` đến `review` | Transition/event đang kiểm tra hoạt động |
-| `GET /registration` qua MVC | URL và flow registry được tích hợp đúng |
-| `POST` với session/execution key | Đường đi web có khả năng tiếp tục flow |
+| Resource path exists | The test runner located the file or classpath resource |
+| Flow builder builds definition | The XML fits the flow-building mechanism in the test context |
+| `startFlow()` reaches `contact` | The flow initializes under test conditions |
+| `signalEvent("next")` reaches `review` | The tested transition/event works |
+| `GET /registration` via MVC | URL and flow registry are integrated properly |
+| `POST` with session/execution key | The web path can resume the flow |
 
-Không nên dùng kết quả kiểm tra file tồn tại làm kết luận “flow vận hành đúng”.
+Do not use a file-existence check to conclude "the flow operates correctly."
 
-## 12. Xử lý các lỗi tài nguyên XML thường gặp
+## 12. Troubleshooting Common XML Resource Errors
 
-### 12.1. Resource not found
+### 12.1. Resource Not Found
 
-**Triệu chứng:** test fail khi build flow, log nêu file hoặc classpath resource không tồn tại.
+**Symptom:** the test fails while building the flow; logs state the file or classpath resource does not exist.
 
-**Kiểm tra:**
+**Check:**
 
-- Đường dẫn đã trỏ tới **đúng file** chưa?
-- File nằm trên filesystem hay được đưa vào classpath?
-- Working directory của runner là thư mục nào?
-- File có được đóng gói vào `testRuntimeClasspath` hoặc artifact tương đương không?
-- Có dùng sai chữ hoa/thường khi CI chạy trên hệ thống case-sensitive không?
+- Does the path point to the **right file**?
+- Is the file on the filesystem or packaged onto the classpath?
+- What is the runner's working directory?
+- Is the file packaged into `testRuntimeClasspath` or the equivalent artifact?
+- Is there a casing mismatch when CI runs on a case-sensitive filesystem?
 
-**Cách khắc phục:** dùng đúng factory, đường dẫn và cấu hình build; không sao chép ngẫu nhiên nhiều bản XML.
+**Resolution:** use the proper factory, path, and build configuration; do not randomly duplicate XML files.
 
-### 12.2. XML parse/build error
+### 12.2. XML Parse/Build Error
 
-**Triệu chứng:** đã đọc được XML nhưng flow builder báo lỗi namespace, schema, thuộc tính hoặc expression.
+**Symptom:** the XML is read, but the flow builder reports errors on namespace, schema, attributes, or expressions.
 
-**Kiểm tra:** nội dung XML, namespace `http://www.springframework.org/schema/webflow`, schema location, phiên bản SWF, cú pháp các state/transition và bean phụ thuộc. Đây là lỗi **định nghĩa hoặc ngữ cảnh dựng flow**, không nhất thiết là resource path.
+**Check:** XML content, the `http://www.springframework.org/schema/webflow` namespace, schema location, SWF version, state/transition syntax, and dependent beans. This is a **definition or builder-context** error, not necessarily a resource path issue.
 
-### 12.3. Không tìm được bean khi flow chạy
+### 12.3. Bean Not Found at Flow Runtime
 
-**Triệu chứng:** test tới `<evaluate expression="registrationService...">` rồi fail vì bean không tồn tại.
+**Symptom:** the test reaches `<evaluate expression="registrationService...">` and fails because the bean does not exist.
 
-**Cách khắc phục:** override `configureFlowBuilderContext(...)` và `registerBean(...)` đúng tên. Nếu flow thực sử dụng một factory/service có dependency sâu, ưu tiên stub ở đúng tầng hơn là bật cả hệ thống production trong một flow test.
+**Resolution:** override `configureFlowBuilderContext(...)` and call `registerBean(...)` with the exact name. If the real flow uses a factory/service with deep dependencies, prefer stubbing at the right layer rather than booting the entire production stack inside a flow test.
 
-### 12.4. Parent flow model không được tìm thấy
+### 12.4. Parent Flow Model Not Found
 
-**Triệu chứng:** flow con kế thừa state/config từ flow cha nhưng quá trình build không thể giải quyết parent.
+**Symptom:** the child flow inherits states/configs from a parent flow, but the build cannot resolve the parent.
 
-**Cách khắc phục:** xác nhận quy tắc kế thừa và override `getModelResources(...)` với **tài nguyên model cha thực tế**. Không dùng giải pháp này để chữa lỗi subflow lookup không liên quan tới kế thừa.
+**Resolution:** confirm inheritance rules and override `getModelResources(...)` with the **actual parent model resources**. Do not use this fix for unrelated subflow lookup failures.
 
-### 12.5. Subflow ID không được đăng ký
+### 12.5. Subflow ID Not Registered
 
-**Triệu chứng:** flow chính chạy nhưng fail khi transition tới `subflow-state`.
+**Symptom:** the main flow runs but fails when transitioning to a `subflow-state`.
 
-**Cách khắc phục:** xác nhận thuộc tính `subflow` và registry test có flow ID tương ứng; tạo stub subflow qua builder context hoặc nạp definition của subflow phù hợp.
+**Resolution:** verify the `subflow` attribute and ensure the test registry contains the matching flow ID; create a stub subflow via the builder context or load the subflow definition appropriately.
 
-### 12.6. Test PASS trên bản XML cũ
+### 12.6. Test Passes Against an Old XML Copy
 
-**Triệu chứng:** sửa `registration.xml` production nhưng các flow tests vẫn PASS theo state/transition cũ.
+**Symptom:** production `registration.xml` is modified, yet flow tests still PASS under the old states/transitions.
 
-**Cách khắc phục:** xem `getResource(...)` đang trỏ đến bản sao nào. Nên ưu tiên nạp **một nguồn sự thật** khi muốn xác minh definition sản xuất; nếu test fixture riêng là chủ ý, ghi rõ tính chất fixture.
+**Resolution:** check which copy `getResource(...)` points to. Prefer loading a **single source of truth** when verifying production definitions; if a separate test fixture is intentional, document its fixture nature clearly.
 
-### 12.7. Test dùng API/runners khác phiên bản
+### 12.7. Test Uses Incompatible APIs or Runners
 
-**Triệu chứng:** compile fail ở `getResource`, thiếu `MockFlowBuilderContext`, test không được phát hiện bởi runner hoặc không tương thích Java/Jakarta/Servlet.
+**Symptom:** compilation fails on `getResource`, missing `MockFlowBuilderContext`, tests are not discovered by the runner, or Java/Jakarta/Servlet incompatibilities occur.
 
-**Cách khắc phục:** xác định phiên bản SWF đang dùng, mở Javadoc đúng phiên bản và chạy test với engine tương thích với test base (JUnit 3-style). Không suy luận rằng ví dụ dùng `@Test` của JUnit 5 sẽ tự hoạt động với test base cũ.
+**Resolution:** identify the active SWF version, consult the matching Javadoc, and run tests with an engine compatible with the test base class (JUnit 3-style). Do not assume JUnit 5 `@Test` examples automatically work with the legacy test base class.
 
-## 13. Bài tập thực hành: kiểm tra hai flow XML
+## 13. Practice Exercise: Testing Two XML Flows
 
-Giả sử dự án có hai flow:
+Suppose a project has two flows:
 
 ```text
 src/main/webapp/WEB-INF/flows/
@@ -613,63 +613,62 @@ src/main/webapp/WEB-INF/flows/
 └── booking-confirmation/booking-confirmation.xml
 ```
 
-**Bài A — Kiểm thử XML chính**
+**Part A — Testing the Primary XML**
 
-1. Tạo test `BookingFlowXmlTests` kế thừa `AbstractXmlFlowExecutionTests`.
-2. Override `getResource(FlowDefinitionResourceFactory)` và chọn đúng `booking/booking.xml` bằng `createFileResource(...)`.
-3. Khởi động flow, assert state đầu tiên và biến trong flow scope.
-4. Phát một event hợp lệ, assert transition tới state tiếp theo.
-5. Đổi tạm resource path thành một đường dẫn không tồn tại, quan sát cách test thất bại; sau đó trả về đường dẫn chính xác.
+1. Create `BookingFlowXmlTests` extending `AbstractXmlFlowExecutionTests`.
+2. Override `getResource(FlowDefinitionResourceFactory)` and select `booking/booking.xml` via `createFileResource(...)`.
+3. Start the flow and assert the initial state and flow-scope variables.
+4. Dispatch a valid event and assert the transition to the next state.
+5. Temporarily change the resource path to a nonexistent path and observe how the test fails; then restore the right path.
 
-**Bài B — Thử dùng classpath**
+**Part B — Trying the Classpath**
 
-1. Tạo một XML fixture riêng trong `src/test/resources/com/example/booking/booking-fixture.xml`.
-2. Dùng `createClassPathResource("booking-fixture.xml", getClass())` từ class test cùng package.
-3. Giải thích vì sao test này chỉ chứng minh fixture hợp lệ nếu XML production là file khác.
-4. So sánh tác động của working directory lên cách A và B.
+1. Create a separate XML fixture in `src/test/resources/com/example/booking/booking-fixture.xml`.
+2. Use `createClassPathResource("booking-fixture.xml", getClass())` from a test class in the same package.
+3. Explain why this test only proves the fixture is valid if the production XML is a different file.
+4. Compare the impact of working directory on Part A and Part B.
 
-**Bài C — Kiểm tra dependency**
+**Part C — Testing Dependencies**
 
-1. Thêm một action trong XML gọi `bookingService.prepare()` lúc flow bắt đầu.
-2. Override `configureFlowBuilderContext(...)`, đăng ký `StubBookingService` với đúng tên `bookingService`.
-3. Assert action gọi stub đúng kỳ vọng.
-4. Nếu flow kế thừa `common.xml`, thêm `getModelResources(...)` để trả tài nguyên cha.
-5. Nếu flow gọi subflow `booking-confirmation`, khai báo subflow riêng trong test context; **không** thay việc đăng ký subflow bằng cách thêm XML này vào mảng parent model resources.
+1. Add an action in XML calling `bookingService.prepare()` when the flow starts.
+2. Override `configureFlowBuilderContext(...)` and register `StubBookingService` under the exact name `bookingService`.
+3. Assert the action calls the stub as expected.
+4. If the flow inherits `common.xml`, add `getModelResources(...)` to return the parent resource.
+5. If the flow invokes subflow `booking-confirmation`, register the subflow separately in the test context; **do not** substitute subflow registration by adding this XML to the parent model resources array.
 
-### Tự kiểm tra hiểu biết
+### Self-Check Questions
 
-**1. Phương thức quan trọng nhất cần override để chỉ rõ XML trong `AbstractXmlFlowExecutionTests` là gì?** `getResource(FlowDefinitionResourceFactory)`, trả về một `FlowDefinitionResource`.
+**1. What is the primary method to override to specify the XML in `AbstractXmlFlowExecutionTests`?** `getResource(FlowDefinitionResourceFactory)`, returning a `FlowDefinitionResource`.
 
-**2. Khi nào nên dùng `createClassPathResource`?** Khi XML có thể truy cập trên test classpath với đường dẫn/class anchor xác định được.
+**2. When should `createClassPathResource` be used?** When the XML is accessible on the test classpath with a well-defined path/class anchor.
 
-**3. Vì sao `createFileResource("src/...")` chạy trên IDE nhưng fail trên CI?** Đường dẫn tương đối phụ thuộc working directory hoặc bố cục project/artifact của runner.
+**3. Why can `createFileResource("src/...")` pass in an IDE yet fail on CI?** Relative paths depend on the runner's working directory or project/artifact layout.
 
-**4. `getModelResources(...)` dùng để nạp mọi subflow phải không?** Không. Nó phục vụ các flow model liên quan, thường là **flow cha khi kế thừa**; subflow cần đăng ký vào context/registry thích hợp.
+**4. Is `getModelResources(...)` used to load every subflow?** No. It supplies related flow models, typically **parent flows in inheritance**; subflows must be registered in the appropriate test context/registry.
 
-**5. Flow XML nạp thành công có chứng minh `GET /booking` chạy qua Spring MVC không?** Không. Cần kiểm thử riêng URL, handler mapping, executor, view và session qua HTTP.
+**5. Does a successfully loaded XML flow prove `GET /booking` works through Spring MVC?** No. URLs, handler mappings, executors, views, and sessions must be tested separately over HTTP.
 
-**6. Vì sao cần kiểm tra state đặc trưng sau `startFlow()`?** Để giảm nguy cơ test nạp sai tài nguyên nhưng vẫn kết luận thành công chỉ vì file tồn tại.
+**6. Why assert a distinctive state after `startFlow()`?** To reduce the risk of loading the wrong resource and falsely concluding success just because a file exists.
 
-## 14. Checklist khi khai báo resource cho flow test
+## 14. Checklist When Declaring Resources for Flow Tests
 
-- [ ] Đã xác định **flow XML chính xác** mà bài test muốn kiểm tra.
-- [ ] `getResource(...)` trả một `FlowDefinitionResource` hợp lệ.
-- [ ] Chọn `createFileResource` hoặc `createClassPathResource` đúng theo nơi tài nguyên được lưu.
-- [ ] Với file path, đã kiểm tra working directory của IDE và CI.
-- [ ] Với classpath resource, đã kiểm tra đường dẫn sau khi build/đóng gói và package anchor.
-- [ ] Không vô tình test bản copy XML cũ thay cho definition production.
-- [ ] Nếu flow kế thừa, đã khai báo đúng parent model resources bằng `getModelResources(...)`.
-- [ ] Nếu flow gọi bean ngoài, đã đăng ký stub/mock đúng tên trong builder context.
-- [ ] Nếu flow gọi subflow, test registry/builder context có subflow cần thiết.
-- [ ] Test thực sự gọi `startFlow()`, kiểm tra state và ít nhất một transition quan trọng.
-- [ ] Test runner tương thích API SWF và kiểu JUnit mà test base sử dụng.
-- [ ] Phần URL/form/session được kiểm chứng bằng test HTTP riêng khi thuộc phạm vi ứng dụng.
+- [ ] Identified the **exact XML flow** the test is meant to verify.
+- [ ] `getResource(...)` returns a valid `FlowDefinitionResource`.
+- [ ] Chose `createFileResource` or `createClassPathResource` appropriately for where the resource lives.
+- [ ] For file paths, checked both IDE and CI working directories.
+- [ ] For classpath resources, checked the post-build/packaged path and package anchor.
+- [ ] Not accidentally testing an old XML copy instead of the production definition.
+- [ ] If the flow uses inheritance, declared parent model resources properly via `getModelResources(...)`.
+- [ ] If the flow invokes external beans, registered stubs/mocks with exact names in the builder context.
+- [ ] If the flow calls subflows, populated the test registry/builder context with the needed subflows.
+- [ ] The test actually calls `startFlow()`, verifies the state, and exercises at least one key transition.
+- [ ] The test runner is compatible with the SWF API and JUnit style used by the test base class.
+- [ ] URL/form/session behavior is verified with separate HTTP tests when within application scope.
 
-**Kết luận:** Trong Spring Web Flow, `getResource(FlowDefinitionResourceFactory)` xác định **định nghĩa XML nào được đưa vào bộ máy kiểm thử**. Chọn đúng filesystem hoặc classpath resource là nền tảng; `getModelResources` xử lý tài nguyên kế thừa, còn `configureFlowBuilderContext` cung cấp dependency để flow chạy trong test. Khi phân biệt đúng các cơ chế đó, bạn có thể tin tưởng hơn rằng test `startFlow()` và `signalEvent(...)` đang kiểm tra *đúng hành trình*, không phải một tài nguyên khác vô tình cùng tồn tại trong project.
+**Conclusion:** In Spring Web Flow, `getResource(FlowDefinitionResourceFactory)` determines **which XML definition is fed into the test engine**. Choosing the right filesystem or classpath resource is foundational; `getModelResources` handles inherited resources, while `configureFlowBuilderContext` supplies dependencies so the flow can run in tests. When these mechanisms are properly distinguished, you can trust that `startFlow()` and `signalEvent(...)` are testing *the right journey*, rather than another resource that happens to exist in the project.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow Reference Guide — Testing flows (2.5.x)](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/testing.html)
 - [Spring Web Flow API — AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html)
 - [Spring Web Flow API — FlowDefinitionResourceFactory](https://docs.spring.io/spring-webflow/docs/2.4.5.RELEASE/api/org/springframework/webflow/config/FlowDefinitionResourceFactory.html)
-

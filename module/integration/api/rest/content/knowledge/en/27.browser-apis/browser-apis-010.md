@@ -1,82 +1,82 @@
-# XSS, lưu token và đánh đổi giữa bộ nhớ, cookie, localStorage
+# XSS, Token Storage, and Trade-offs Between Memory, Cookies, and localStorage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **XSS (Cross-Site Scripting)** ảnh hưởng trực tiếp tới access token, refresh token và phiên đăng nhập của ứng dụng REST API chạy trong trình duyệt.
-- So sánh lưu token trong **bộ nhớ JavaScript**, **`localStorage`** và **cookie** theo mức độ tồn tại, phạm vi truy cập, nguy cơ XSS/CSRF và trải nghiệm người dùng.
-- Thiết kế một luồng đăng nhập cho SPA/REST API với **HttpOnly cookie**, hoặc **access token trong bộ nhớ** khi thực sự cần gửi Bearer token.
-- Phân biệt CORS, SameSite, CSRF, HttpOnly và cơ chế xác thực/phân quyền ở backend Java/Spring.
-- Thực hành chẩn đoán và kiểm thử các lỗi bảo mật phổ biến mà không xem một phương án lưu token là “an toàn tuyệt đối”.
+- Explain why **XSS (Cross-Site Scripting)** directly impacts access tokens, refresh tokens, and login sessions in browser-based REST API applications.
+- Compare storing tokens in **JavaScript memory**, **`localStorage`**, and **cookies** across persistence, accessibility, XSS/CSRF risks, and user experience.
+- Design a login flow for an SPA/REST API using **`HttpOnly` cookies**, or **in-memory access tokens** when Bearer tokens are genuinely required.
+- Distinguish CORS, `SameSite`, CSRF, `HttpOnly`, and backend Java/Spring authentication/authorization.
+- Practice diagnosing and testing common security flaws without assuming any single token-storage method is "100% secure."
 
-## 1. Bối cảnh: một SPA gọi REST API
+## 1. Context: An SPA Calling a REST API
 
-Giả sử có:
+Assume:
 
-- Frontend: `https://app.example.com`, chạy React/Vue/JavaScript.
-- REST API: `https://api.example.com`, chạy Java/Spring.
-- Người dùng đã đăng nhập và có quyền tạo đơn hàng qua `POST /api/orders`.
+- Frontend: `https://app.example.com`, running React/Vue/JavaScript.
+- REST API: `https://api.example.com`, running Java/Spring.
+- The user is logged in and authorized to create orders via `POST /api/orders`.
 
-Hai host này **khác origin**, nên request `fetch` chịu quy tắc CORS. Tuy nhiên, chúng thường là **cùng site** (cùng scheme và registrable domain `example.com`). Phân biệt này quan trọng vì **CORS dựa trên origin**, còn thuộc tính cookie `SameSite` dựa trên site. Hai cơ chế không thay thế nhau.
+These two hosts are **cross-origin**, so `fetch` requests follow CORS rules. However, they are typically **same-site** (sharing scheme and registrable domain `example.com`). This distinction matters because **CORS operates on origin**, whereas the `SameSite` cookie attribute operates on site. Neither replaces the other.
 
-Sau khi đăng nhập, trình duyệt cần chứng minh danh tính trên các request sau. Có hai kiểu phổ biến:
+After logging in, the browser must prove identity on subsequent requests. Two common patterns exist:
 
-1. Frontend đọc **access token** và tự gắn `Authorization: Bearer ...` vào request.
-2. Backend tạo **session** hoặc lưu refresh token trong cookie; trình duyệt tự đính kèm cookie vào các request phù hợp, còn JavaScript không cần đọc giá trị bí mật.
+1. The frontend reads an **access token** and explicitly attaches `Authorization: Bearer ...` to requests.
+2. The backend creates a **session** or stores a refresh token in a cookie; the browser attaches the cookie automatically to eligible requests without JavaScript needing to read the secret.
 
-**Câu hỏi thiết kế** là: ai có thể đọc credential, credential tồn tại bao lâu và chuyện gì xảy ra khi script độc hại chạy được trong origin của frontend?
+**The design question** is: who can read the credential, how long does it persist, and what happens if malicious script executes inside the frontend's origin?
 
-## 2. Threat model: XSS có thể làm gì?
+## 2. Threat Model: What Can XSS Do?
 
-XSS xảy ra khi dữ liệu không tin cậy bị diễn giải như mã JavaScript hoặc HTML có khả năng thực thi trong trang. Có ba nhóm thường được nhắc tới:
+XSS occurs when untrusted data is interpreted as executable JavaScript or HTML in a page. Three categories are commonly cited:
 
-| Nhóm | Tình huống điển hình |
+| Category | Typical Scenario |
 | --- | --- |
-| Reflected XSS | Dữ liệu từ URL/query được đưa ngay vào HTML mà không xử lý đúng ngữ cảnh |
-| Stored XSS | Nội dung bình luận, hồ sơ hay mô tả sản phẩm chứa mã độc được lưu rồi hiển thị cho người khác |
-| DOM-based XSS | JavaScript phía client chuyển dữ liệu không tin cậy vào một DOM sink nguy hiểm như `innerHTML` |
+| Reflected XSS | Data from URL/query is rendered directly into HTML without context-aware handling |
+| Stored XSS | Comments, profiles, or product descriptions containing malicious code are persisted and later rendered to others |
+| DOM-based XSS | Client-side JavaScript passes untrusted data into a dangerous DOM sink such as `innerHTML` |
 
-Ví dụ DOM-based XSS:
+Example DOM-based XSS:
 
 ```javascript
-// KHÔNG AN TOÀN: dữ liệu URL được phân tích như HTML.
+// UNSAFE: URL input is parsed as HTML.
 const title = new URLSearchParams(location.search).get("title") ?? "";
 document.querySelector("#product-title").innerHTML = title;
 
-// An toàn hơn cho nội dung chỉ cần hiển thị như văn bản:
+// Safer for content that only needs to display as plain text:
 document.querySelector("#product-title").textContent = title;
 ```
 
-Nếu cần hiển thị rich text do người dùng nhập, phải dùng **bộ lọc HTML theo allowlist** đã được duy trì và kiểm chứng, không tự thay thế ký tự thủ công rồi tin là đủ. Framework hiện đại thường tự escape khi bind text, nhưng các cơ chế chèn HTML trực tiếp (như `dangerouslySetInnerHTML`) vẫn là điểm cần kiểm soát.
+When rendering user-supplied rich text is required, use a **maintained, vetted allowlist HTML sanitizer** rather than rolling manual character replacements. Modern frameworks usually escape bound text by default, yet direct HTML injection APIs (such as `dangerouslySetInnerHTML`) remain points requiring strict control.
 
-Một khi script tấn công đã chạy **trong origin đáng tin của ứng dụng**, nó có thể:
+Once an attacker's script executes **inside the application's trusted origin**, it can:
 
-- Đọc `localStorage` và `sessionStorage` của origin.
-- Đọc các biến, DOM, kết quả API hoặc token mà mã cùng origin có khả năng tiếp cận; hook lời gọi `fetch` để quan sát thông tin được sử dụng sau đó.
-- Gửi request theo quyền của người dùng và đọc response mà ứng dụng hợp lệ cũng đọc được.
-- Đọc cookie **không** gắn `HttpOnly`, nhưng không đọc trực tiếp cookie **HttpOnly** qua `document.cookie`.
+- Read the origin's `localStorage` and `sessionStorage`.
+- Read variables, DOM nodes, API responses, or tokens reachable by same-origin code; hook `fetch` calls to capture secrets used later.
+- Issue requests with the user's privileges and read any response the legitimate app can read.
+- Read cookies **without** `HttpOnly`, though it cannot read **`HttpOnly`** cookies directly via `document.cookie`.
 
-Điểm cuối rất quan trọng: **HttpOnly giảm khả năng lấy cắp giá trị cookie**, nhưng **không ngăn XSS thao tác thay người dùng** trong phiên hiện tại. Nếu attacker có thể chạy JavaScript trong trang, việc đổi chỗ lưu token không sửa được lỗ hổng XSS gốc.
+That last point is vital: **`HttpOnly` reduces cookie-value theft**, yet **does not stop XSS from acting on the user's behalf** during the active session. If an attacker can execute JavaScript on the page, moving where tokens live does not fix the underlying XSS vulnerability.
 
-## 3. So sánh các cách giữ credential
+## 3. Comparing Credential Storage Options
 
-| Nơi lưu | Sống qua reload? | JavaScript đọc được? | Tác động khi có XSS | Nguy cơ CSRF khi xác thực bằng cơ chế này |
+| Storage Location | Survives Reload? | Readable by JavaScript? | Impact Under XSS | CSRF Risk Under This Auth Mechanism |
 | --- | --- | --- | --- | --- |
-| **Bộ nhớ JS** (biến/module/closure) | Thường không; mất khi reload/tab bị hủy | Có, trực tiếp hoặc gián tiếp khi script độc hại chạy | Có thể dùng token, chặn/intercept request hoặc đánh cắp trong lúc token còn sống; giảm thời gian bí mật tồn tại sau khi tab đóng | Bearer token tự đặt vào header thường **không tự phát sinh** trên cross-site form/request, nhưng XSS vẫn dùng được |
-| **`localStorage`** | Có; giữ qua reload và đóng/mở trình duyệt cho tới khi bị xóa | Có với script cùng origin | Token dễ bị đọc rồi gửi ra ngoài; credential tồn tại lâu hơn phiên trang | Không tự động gắn token vào request, nhưng XSS vẫn có thể đọc và dùng |
-| **`sessionStorage`** | Có qua reload trong tab; thường mất khi phiên tab kết thúc | Có với script cùng origin | Vẫn dễ bị lấy bởi XSS ở tab; thời hạn ngắn hơn localStorage không chữa được XSS | Tương tự localStorage |
-| **Cookie `HttpOnly`** | Tùy `Max-Age`/`Expires` hoặc cookie phiên | **Không** qua `document.cookie`/JavaScript | Không đọc trực tiếp được giá trị cookie, nhưng XSS vẫn gửi request và đọc dữ liệu theo phiên | Cookie được browser tự đính kèm khi chính sách cookie cho phép; cần bảo vệ CSRF cho thao tác thay đổi trạng thái |
-| **Cookie không `HttpOnly`** | Tùy thuộc tính hết hạn | Có | Có thể bị đọc như token trong localStorage | Có vì browser đính kèm tự động, tùy chính sách cookie |
+| **JS Memory** (variable/module/closure) | Usually no; lost on reload/tab close | Yes, directly or indirectly while malicious script runs | Can use token, intercept requests, or steal it while alive; shortens secret lifetime once tab closes | Explicit header-attached Bearer tokens usually **do not auto-attach** on cross-site forms/requests, though XSS can still use them |
+| **`localStorage`** | Yes; persists across reloads and browser restarts until cleared | Yes to any same-origin script | Token is easily exfiltrated; credential outlives page session | Not auto-attached to requests, yet XSS can still read and use it |
+| **`sessionStorage`** | Survives reloads within the tab; usually cleared when tab session ends | Yes to any same-origin script | Still easily stolen by XSS in that tab; shorter lifetime than `localStorage` does not cure XSS | Similar to `localStorage` |
+| **`HttpOnly` Cookie** | Depends on `Max-Age`/`Expires` or session cookie | **No** via `document.cookie`/JavaScript | Cannot read raw cookie value directly, yet XSS can still send requests and read data during the session | Cookies auto-attach when policy permits; requires CSRF protection on state-changing operations |
+| **Non-`HttpOnly` Cookie** | Depends on expiration attributes | Yes | Can be read just like tokens in `localStorage` | Yes due to automatic browser attachment, per cookie policy |
 
-**Không có nơi lưu nào loại bỏ nguy cơ từ XSS.** Cần nhìn cả hệ thống: loại credential, vòng đời, khả năng thu hồi, nội dung lộ được nếu XSS xảy ra, cơ chế xác thực và phòng vệ backend.
+**No storage option eliminates XSS risk.** Evaluate the whole system: credential type, lifetime, revocation capability, what leaks if XSS occurs, authentication mechanism, and backend defenses.
 
-### 3.1. Access token chỉ giữ trong bộ nhớ
+### 3.1. Keeping Access Tokens Only in Memory
 
-Ví dụ SPA nhận một access token thời hạn ngắn và giữ trong phạm vi một module:
+Example SPA holding a short-lived access token scoped within a module:
 
 ```javascript
-// auth-state.js — minh họa bộ nhớ tạm
+// auth-state.js — temporary in-memory example
 let accessToken = null;
 
 export function setAccessToken(token) {
@@ -88,7 +88,7 @@ export function clearAccessToken() {
 }
 
 export async function apiGet(path) {
-  if (!accessToken) throw new Error("Chưa đăng nhập");
+  if (!accessToken) throw new Error("Not authenticated");
 
   return fetch("https://api.example.com" + path, {
     headers: { Authorization: "Bearer " + accessToken }
@@ -96,18 +96,18 @@ export async function apiGet(path) {
 }
 ```
 
-**Ưu điểm:** bí mật không được chủ động ghi vào persistent browser storage; reload/tab đóng thường xóa state; dễ dùng `Authorization` cho API chấp nhận Bearer token.
+**Pros:** secrets are not explicitly written to persistent browser storage; reload/tab close clears state; straightforward `Authorization` usage for Bearer-accepting APIs.
 
-**Đánh đổi:** reload có thể làm mất đăng nhập, nhiều tab không tự chia sẻ state; cần một phương án khôi phục phiên nếu muốn trải nghiệm đăng nhập liên tục. **XSS vẫn có thể sử dụng credential trong lúc trang đang hoạt động**, kể cả khi biến không nằm trên `window`. Closure/module scope chỉ giảm khả năng truy cập trực tiếp, không phải ranh giới bảo mật trước mã độc chạy trong cùng origin.
+**Trade-offs:** reloads drop login state and tabs do not share state automatically; a session-recovery strategy is needed for seamless UX. **XSS can still abuse the credential while the page is active**, even when the variable is not on `window`. Closures/module scope only limit casual access; they are not a security boundary against malicious code running in the same origin.
 
-Mô hình thực tế thường dùng **access token ngắn hạn trong bộ nhớ + cơ chế refresh được bảo vệ tốt hơn**. Nếu endpoint refresh dựa trên HttpOnly cookie, cần xử lý CSRF và chính sách cookie, không mặc nhiên coi đó là giao thức an toàn hoàn chỉnh.
+Real-world architectures often pair **short-lived in-memory access tokens + a better-protected refresh mechanism**. If the refresh endpoint relies on an `HttpOnly` cookie, address CSRF and cookie policies rather than assuming it is automatically a complete security protocol.
 
-### 3.2. Token trong localStorage
+### 3.2. Tokens in localStorage
 
-Mã sau về mặt chức năng có thể hoạt động, nhưng tiềm ẩn rủi ro khi lưu credential:
+The following works functionally yet carries credential-storage risks:
 
 ```javascript
-// Ví dụ để nhận diện rủi ro; không khuyến nghị lưu refresh token tại đây.
+// Example illustrating risk; storing refresh tokens here is not recommended.
 localStorage.setItem("access_token", token);
 const saved = localStorage.getItem("access_token");
 
@@ -116,13 +116,13 @@ await fetch("https://api.example.com/api/me", {
 });
 ```
 
-`localStorage` tiện vì tồn tại qua reload và dùng chung giữa các tab cùng origin. Nhưng chính tính bền vững đó khiến token có thể bị lấy cắp bởi **một lần XSS**, extension độc hại có quyền phù hợp, hoặc mã bên thứ ba bị xâm nhập chạy trên trang. Kẻ tấn công có thể dùng token từ máy khác cho tới khi token hết hạn hoặc bị thu hồi.
+`localStorage` is convenient because it survives reloads and is shared across same-origin tabs. Yet that very persistence lets tokens be stolen by a **single XSS**, a privileged malicious browser extension, or compromised third-party scripts on the page. An attacker can then replay the token from another machine until it expires or is revoked.
 
-Không nên lưu **refresh token dài hạn**, session ID hoặc credential đặc quyền trong `localStorage` chỉ để tránh trạng thái “mất đăng nhập khi refresh trang”. Mã hóa token rồi lưu khóa giải mã cũng ở JavaScript/localStorage thường **không giúp chống XSS**: script độc hại có thể lấy khóa hoặc gọi luôn thao tác giải mã. `sessionStorage` giảm thời gian tồn tại giữa các phiên tab nhưng vẫn chịu cùng vấn đề JavaScript cùng origin có thể đọc.
+Do not store **long-lived refresh tokens**, session IDs, or privileged credentials in `localStorage` just to avoid "losing login on page refresh." Encrypting tokens and storing the decryption key in JavaScript/`localStorage` **does not defeat XSS** either: malicious scripts can grab the key or invoke decryption directly. `sessionStorage` shortens cross-tab persistence yet suffers the same readability by same-origin JavaScript.
 
-### 3.3. HttpOnly cookie cho session hoặc refresh token
+### 3.3. HttpOnly Cookies for Sessions or Refresh Tokens
 
-Ví dụ response sau khi backend xác thực thành công:
+Example response after successful backend authentication:
 
 ```http
 HTTP/1.1 204 No Content
@@ -130,25 +130,25 @@ Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSit
 Cache-Control: no-store
 ```
 
-Ý nghĩa các thuộc tính:
+Attribute meanings:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 | --- | --- |
-| `HttpOnly` | JavaScript không đọc/sửa giá trị cookie qua `document.cookie`; browser vẫn có thể gửi cookie trong HTTP request |
-| `Secure` | Chỉ gửi qua kết nối an toàn (HTTPS; hành vi với localhost phục vụ phát triển có thể đặc biệt) |
-| `SameSite=Lax` | Giảm nhiều kiểu gửi cookie cross-site; vẫn cho phép một số điều hướng top-level an toàn, nên không thay thế CSRF token |
-| `SameSite=Strict` | Chặt hơn, nhưng có thể ảnh hưởng điều hướng từ site khác và các luồng đăng nhập |
-| `SameSite=None; Secure` | Cho phép cookie được xét gửi trong ngữ cảnh cross-site; chịu giới hạn/chính sách chặn third-party cookie của trình duyệt |
-| `Max-Age`/`Expires` | Quy định thời gian cookie tồn tại; cần đi kèm vòng đời session/token ở server |
-| `__Host-` prefix | Yêu cầu `Secure`, `Path=/`, không có thuộc tính `Domain`; giới hạn việc cookie bị đặt cho toàn bộ domain |
+| `HttpOnly` | JavaScript cannot read/modify the cookie value via `document.cookie`; the browser can still send it on HTTP requests |
+| `Secure` | Sent only over secure connections (HTTPS; development behavior on `localhost` can differ) |
+| `SameSite=Lax` | Reduces many cross-site cookie sends; still permits certain safe top-level navigations, so does not replace CSRF tokens |
+| `SameSite=Strict` | Stricter, though it can disrupt inbound links from other sites and login flows |
+| `SameSite=None; Secure` | Allows cookie consideration in cross-site contexts; subject to browser third-party cookie restrictions/blocking |
+| `Max-Age`/`Expires` | Sets cookie lifetime; must align with server-side session/token lifecycles |
+| `__Host-` prefix | Requires `Secure`, `Path=/`, and no `Domain` attribute; prevents setting the cookie across the wider domain |
 
-Cookie `__Host-session` trên do `api.example.com` phát hành sẽ là **host-only** cho `api.example.com`, không phải cookie chia sẻ tùy ý cho các subdomain. `HttpOnly` không ẩn cookie khỏi DevTools của chính người dùng hoặc khỏi máy chủ nhận nó, chỉ giới hạn truy cập bằng JavaScript.
+The `__Host-session` cookie issued above by `api.example.com` is **host-only** for `api.example.com`, not shared freely across subdomains. `HttpOnly` does not hide cookies from the user's own DevTools or the receiving server; it restricts access by JavaScript.
 
-Với cookie phiên, backend giữ trạng thái phiên và có thể thu hồi session tập trung. Nếu dùng **JWT bên trong HttpOnly cookie** thay vì session ID opaque, rủi ro CSRF vẫn tồn tại vì cookie tự được gửi. JWT không tự động làm chính sách cookie an toàn hơn.
+With session cookies, the backend tracks session state and can revoke sessions centrally. If placing a **JWT inside an `HttpOnly` cookie** instead of an opaque session ID, CSRF risk remains because the cookie is still sent automatically. JWT format alone does not make cookie policies safer.
 
-## 4. Cookie, CORS và CSRF: ba vấn đề khác nhau
+## 4. Cookies, CORS, and CSRF: Three Distinct Concerns
 
-Trong ví dụ `https://app.example.com` → `https://api.example.com`:
+In the `https://app.example.com` → `https://api.example.com` example:
 
 ```javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -157,7 +157,7 @@ const response = await fetch("https://api.example.com/api/me", {
 const profile = await response.json();
 ```
 
-`credentials: "include"` yêu cầu trình duyệt xem xét gửi cookie phù hợp kể cả khi request **khác origin**. Nó không vượt qua các hạn chế `SameSite`, `Secure`, domain/path, third-party cookie hay chính sách người dùng. API cần trả CORS response tương ứng:
+`credentials: "include"` tells the browser to consider sending eligible cookies even though the request is **cross-origin**. It does not override `SameSite`, `Secure`, domain/path, third-party cookie blocks, or user privacy settings. The API must return corresponding CORS headers:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -165,11 +165,11 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Với request dùng credentials mode `include`, **`Access-Control-Allow-Origin: *` không hợp lệ**. Nếu request có `Content-Type: application/json` hoặc header `X-CSRF-TOKEN`, trình duyệt thường gửi **CORS preflight OPTIONS**; preflight phải được xử lý trước yêu cầu xác thực của endpoint. Preflight không mang session cookie của request chính.
+For requests using credentials mode `include`, **`Access-Control-Allow-Origin: *` is invalid**. If the request carries `Content-Type: application/json` or an `X-CSRF-TOKEN` header, the browser normally sends a **CORS `OPTIONS` preflight**; preflights must be handled before endpoint authentication checks. Preflights do not carry the actual request's session cookies.
 
-**CSRF (Cross-Site Request Forgery)** là nguy cơ một trang khác khiến browser gửi request thay đổi dữ liệu tới site đã đăng nhập bằng credential được gửi tự động, như cookie. Chặn JavaScript đọc response bằng CORS **không đủ** để ngăn server thực hiện request. `SameSite=Lax` giảm đáng kể một số trường hợp, nhưng vẫn cần cân nhắc CSRF token/kiểm tra Origin cho thao tác thay đổi trạng thái và mô hình ứng dụng cụ thể.
+**CSRF (Cross-Site Request Forgery)** is the risk of another site causing the browser to send a state-changing request to a logged-in site using automatically attached credentials such as cookies. Blocking JavaScript from reading responses via CORS is **not enough** to stop the server from executing the request. `SameSite=Lax` mitigates many cases, yet you still need to evaluate CSRF tokens/`Origin` checks for state-changing operations and your specific application model.
 
-Ví dụ một API dùng session cookie và CSRF token:
+Example API using session cookies and CSRF tokens:
 
 ```http
 GET /api/csrf HTTP/1.1
@@ -186,7 +186,7 @@ Access-Control-Allow-Credentials: true
 {"token":"<csrf-token>"}
 ```
 
-Sau đó frontend gửi:
+Then the frontend sends:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -199,50 +199,50 @@ X-CSRF-TOKEN: <csrf-token>
 {"productId":42,"quantity":2}
 ```
 
-CSRF token được phát cho phiên và server kiểm tra ở các request nguy hiểm; API **không dùng GET để thay đổi trạng thái**. CSRF token có thể hiện diện trong bộ nhớ JavaScript để gửi header; nó **không phải session secret** và **không ngăn XSS**. Một XSS chạy trong frontend hợp lệ cũng có thể lấy CSRF token rồi thao tác thay người dùng.
+The CSRF token is issued for the session and checked by the server on dangerous requests; the API **never mutates state on `GET`**. The CSRF token can reside in JavaScript memory to set the header; it is **not a session secret** and **does not prevent XSS**. XSS running in the valid frontend can also fetch the CSRF token and act as the user.
 
-> **Cần phân biệt:** CORS kiểm soát khả năng JavaScript đọc response khác origin; `SameSite` điều khiển điều kiện gửi cookie theo site; `HttpOnly` giới hạn đọc cookie qua JavaScript; xác thực/phân quyền quyết định người dùng được làm gì; CSRF protection kiểm soát request thay đổi trạng thái dựa trên credential tự động gửi.
+> **Keep distinct:** CORS controls cross-origin JavaScript response reading; `SameSite` governs cookie sending by site; `HttpOnly` blocks JS reading cookies; authentication/authorization decide what a user may do; CSRF protection guards state-changing requests relying on auto-sent credentials.
 
-## 5. Lựa chọn kiến trúc lưu token
+## 5. Choosing a Token-Storage Architecture
 
-### Phương án A — Session cookie + backend giữ trạng thái
+### Approach A — Session Cookie + Stateful Backend
 
-Phù hợp với ứng dụng web first-party có backend của riêng mình:
+Fits first-party web apps with their own backend:
 
-1. Browser gửi thông tin đăng nhập tới backend qua HTTPS, sau khi lấy CSRF token nếu cơ chế xác thực dựa trên cookie yêu cầu.
-2. Backend xác thực, tạo session ID **ngẫu nhiên, khó đoán**, lưu session ở server (có thể dùng Spring Session/Redis nếu cần chia sẻ giữa node).
-3. Backend gửi cookie `Secure; HttpOnly; SameSite` với hạn dùng phù hợp.
-4. Browser gửi cookie khi gọi API. Backend kiểm tra session, authorization theo tài nguyên và CSRF token cho thao tác thay đổi trạng thái.
-5. Logout thu hồi session phía server và xóa cookie. Đăng nhập nhạy cảm nên có timeout/đổi session ID phù hợp để chống session fixation.
+1. Browser submits credentials to the backend over HTTPS, after obtaining a CSRF token if cookie-based login requires it.
+2. Backend authenticates, generates a **random, unpredictable** session ID, and stores the session server-side (optionally Spring Session/Redis for multi-node sharing).
+3. Backend sets a `Secure; HttpOnly; SameSite` cookie with an appropriate lifetime.
+4. Browser attaches the cookie on API calls. Backend checks session, per-resource authorization, and CSRF tokens on state-changing operations.
+5. Logout revokes the server session and clears the cookie. Sensitive logins should enforce timeouts and session ID rotation to prevent session fixation.
 
-**Lợi ích:** JavaScript không cần nắm token dài hạn; backend dễ thu hồi phiên. **Chi phí:** cần quản lý session và CSRF, chú ý cookie trên các subdomain/cross-site và điều kiện mở rộng hạ tầng.
+**Benefits:** JavaScript never holds long-lived tokens; backend revokes sessions easily. **Costs:** requires session and CSRF management, careful handling of subdomains/cross-site cookies, and infrastructure scaling considerations.
 
-### Phương án B — Backend for Frontend (BFF)
+### Approach B — Backend for Frontend (BFF)
 
-Với frontend gọi nhiều downstream API hoặc tích hợp OAuth/OIDC, **BFF** là lựa chọn đáng xem xét: browser giữ session cookie tới backend cùng origin (hoặc cùng site đã được cấu hình chặt), BFF giữ access/refresh token trên server và gọi các API phía sau.
+When a frontend calls multiple downstream APIs or integrates OAuth/OIDC, a **BFF** is worth strong consideration: the browser holds a session cookie to a same-origin (or tightly configured same-site) backend, while the BFF keeps access/refresh tokens server-side and calls downstream APIs.
 
 ```mermaid
 flowchart LR
-    U["Trình duyệt / SPA"] -->|"Cookie HttpOnly + CSRF"| B["BFF / Spring"]
-    B -->|"Bearer access token"| A["REST API phía sau"]
+    U["Browser / SPA"] -->|"HttpOnly Cookie + CSRF"| B["BFF / Spring"]
+    B -->|"Bearer access token"| A["Downstream REST API"]
     B -->|"Refresh token (server-side)"| I["Authorization Server"]
 ```
 
-Điều này làm giảm số lượng credential OAuth mà JavaScript nhìn thấy và tránh phụ thuộc vào việc lưu refresh token trong trình duyệt. Tuy nhiên **BFF vẫn chịu nguy cơ hành động trái phép khi có XSS**; cần phòng ngừa XSS, authorization ở API và cơ chế chống CSRF.
+This reduces the OAuth credentials visible to JavaScript and avoids storing refresh tokens in the browser. Still, **a BFF remains exposed to unauthorized actions under XSS**; XSS prevention, downstream API authorization, and CSRF defenses remain mandatory.
 
-### Phương án C — SPA trực tiếp dùng OAuth/OIDC Bearer token
+### Approach C — SPA Directly Using OAuth/OIDC Bearer Tokens
 
-Khi không có BFF và frontend là OAuth public client, dùng **Authorization Code flow với PKCE** và kiểm tra `state`, redirect URI theo yêu cầu của hệ thống định danh; **không** nhúng client secret vào mã JavaScript. Giữ access token **ngắn hạn trong bộ nhớ** khi khả thi.
+When no BFF exists and the frontend is an OAuth public client, use the **Authorization Code flow with PKCE** and validate `state` and redirect URIs per identity-provider rules; **never** embed a client secret in JavaScript. Keep access tokens **short-lived in memory** where feasible.
 
-Nếu cần refresh token cho public client, tuân thủ chính sách của authorization server (chẳng hạn rotation, ràng buộc token và hạn dùng phù hợp) và cân nhắc rằng refresh token tồn tại trong browser là mục tiêu hấp dẫn với XSS. Rotation/expiry giảm hậu quả của token bị đánh cắp nhưng **không chữa được XSS đang hoạt động**.
+If public-client refresh tokens are needed, follow authorization server policies (e.g., rotation, token binding, tight lifetimes) while recognizing that refresh tokens present in the browser are attractive XSS targets. Rotation/expiry limits the blast radius of stolen tokens yet **does not stop active XSS**.
 
-Không đưa access token vào URL/query string, `localStorage` lâu dài, log, công cụ analytics hay lỗi frontend. Khi có thể chọn lại kiến trúc, cân nhắc BFF/session để giảm phạm vi token lộ cho JavaScript.
+Never place access tokens in URLs/query strings, persistent `localStorage`, logs, analytics tools, or frontend error reports. When architecture permits, prefer a BFF/session model to shrink token exposure in JavaScript.
 
-## 6. Cấu hình minh họa với Java/Spring
+## 6. Illustrative Configuration with Java/Spring
 
-### 6.1. Thiết lập session cookie
+### 6.1. Session Cookie Settings
 
-Với ứng dụng **Spring Boot** dùng HTTP session, có thể đặt trong `application.yml`:
+In a **Spring Boot** app using HTTP sessions, configure in `application.yml`:
 
 ```yaml
 server:
@@ -256,9 +256,9 @@ server:
         same-site: lax
 ```
 
-Trong triển khai production cần HTTPS, không cấu hình `Domain` cho cookie `__Host-` và đặt timeout session ở server theo chính sách. Reverse proxy phải chuyển tiếp đúng thông tin giao thức HTTPS nếu ứng dụng suy ra scheme từ request. `SameSite=Lax` phù hợp một số luồng cùng site; frontend và backend **khác site** cần đánh giá `SameSite=None; Secure`, CSRF và chính sách cookie bên thứ ba, thay vì đổi sang `None` một cách máy móc.
+Production deployments require HTTPS, omitting `Domain` on `__Host-` cookies, and server-side session timeouts per policy. Reverse proxies must forward HTTPS protocol metadata accurately if the app infers request scheme. `SameSite=Lax` suits many same-site flows; frontends and backends on **different sites** must evaluate `SameSite=None; Secure`, CSRF, and third-party cookie restrictions rather than blindly switching to `None`.
 
-Với Spring Security, cấu hình minh họa:
+Illustrative Spring Security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -279,9 +279,9 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là **khung cấu hình** sử dụng form login mặc định của Spring Security. SPA đăng nhập qua JSON sẽ cần endpoint/cơ chế authentication tương ứng; phần này không thay thế cấu hình xác thực thực tế. `csrf(Customizer.withDefaults())` giữ bảo vệ CSRF cho các method thay đổi trạng thái; ứng dụng SPA cần có cách **phát và gửi CSRF token** thích hợp, đồng thời kiểm thử login/logout theo cách Spring Security xử lý.
+This is a **skeleton configuration** using Spring Security's default form login. An SPA logging in via JSON needs an appropriate authentication endpoint/mechanism; this does not replace real auth configuration. `csrf(Customizer.withDefaults())` preserves CSRF protection on state-changing methods; the SPA needs a flow to **retrieve and submit CSRF tokens** and tests verifying login/logout under Spring Security's behavior.
 
-Ví dụ một endpoint phát CSRF token đang được Spring Security lưu trong request:
+Example endpoint exposing the CSRF token stored on the request by Spring Security:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -305,9 +305,9 @@ class CsrfApi {
 }
 ```
 
-Ví dụ dùng `CsrfToken` trong request do CSRF filter đặt; cần test với phiên bản Spring Security và cấu hình `CsrfTokenRequestHandler` thực tế. Nếu dùng `CookieCsrfTokenRepository` và SPA riêng, header mặc định có thể là `X-XSRF-TOKEN`, đồng thời cần xử lý cơ chế token được expose/rotate sau authentication. Không lấy giá trị của **session cookie HttpOnly** để dùng làm CSRF token.
+This reads `CsrfToken` placed on the request by the CSRF filter; test against your actual Spring Security version and `CsrfTokenRequestHandler` setup. With `CookieCsrfTokenRepository` and an SPA, the default header may be `X-XSRF-TOKEN`, and you must handle token exposure/rotation after authentication. Never use an **`HttpOnly` session cookie's** value as a CSRF token.
 
-### 6.2. CORS đúng khi frontend khác origin
+### 6.2. Proper CORS When the Frontend Is Cross-Origin
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -328,14 +328,14 @@ class ApiCorsConfig implements WebMvcConfigurer {
 }
 ```
 
-Khi backend kiểm tra CSRF token qua `X-CSRF-TOKEN` và nhận JSON, frontend có thể gọi:
+When the backend checks CSRF tokens via `X-CSRF-TOKEN` and accepts JSON, the frontend can call:
 
 ```javascript
 const base = "https://api.example.com";
 const csrfResponse = await fetch(base + "/api/csrf", {
   credentials: "include"
 });
-if (!csrfResponse.ok) throw new Error("Không lấy được CSRF token");
+if (!csrfResponse.ok) throw new Error("Failed to obtain CSRF token");
 const { token: csrfToken } = await csrfResponse.json();
 
 const result = await fetch(base + "/api/orders", {
@@ -350,52 +350,52 @@ const result = await fetch(base + "/api/orders", {
 if (!result.ok) throw new Error("HTTP " + result.status);
 ```
 
-Đây là ví dụ **sau khi đã đăng nhập thành công** và server sử dụng cơ chế CSRF tương thích. `Content-Type: application/json` và `X-CSRF-TOKEN` khiến browser cần preflight; OPTIONS được cấu hình CORS xử lý trước lớp authentication. Response thực tế cũng phải chứa CORS header phù hợp. Nếu frontend và backend được reverse proxy về **cùng origin**, thường giảm được độ phức tạp CORS.
+This example assumes **already-authenticated login** and a compatible server CSRF setup. `Content-Type: application/json` and `X-CSRF-TOKEN` trigger a preflight; `OPTIONS` is handled by CORS before authentication. Actual responses must also include matching CORS headers. Placing frontend and backend behind a reverse proxy on the **same origin** often eliminates much of this CORS complexity.
 
-## 7. Giảm nguy cơ XSS ngoài việc chọn chỗ lưu token
+## 7. Reducing XSS Risk Beyond Token Storage
 
-**Thứ tự ưu tiên nên bắt đầu từ chặn thực thi script độc hại:**
+**Priority order should start by preventing malicious script execution:**
 
-1. **Escape/output encoding theo ngữ cảnh:** dùng `textContent`/binding text, không đưa dữ liệu người dùng vào `innerHTML`, `eval` hoặc URL JavaScript. Dùng sanitization đáng tin cậy khi business bắt buộc cho phép HTML.
-2. **Content Security Policy (CSP):** dùng script nonce/hash được tạo đúng cách, giới hạn nguồn script, `object-src 'none'`, `base-uri 'none'`. CSP giảm bề mặt tấn công, không thay thế việc loại bỏ XSS.
-3. **Quản lý script bên thứ ba và dependency:** giảm số script thực thi trong origin ứng dụng; pin/đánh giá dependency, kiểm soát CSP/script loading.
-4. **Nguyên tắc quyền tối thiểu:** access token có audience/scope phù hợp, TTL ngắn, kiểm tra authorization ở từng endpoint và từng resource.
-5. **Vòng đời phiên:** logout thu hồi session/refresh token, có cơ chế xử lý token hết hạn, giám sát bất thường, không ghi credential vào log, URL hoặc analytics.
+1. **Context-aware escaping/output encoding:** use `textContent`/text bindings; never pass user input into `innerHTML`, `eval`, or `javascript:` URLs. Use vetted sanitization when business rules mandate HTML.
+2. **Content Security Policy (CSP):** use properly randomized script nonces/hashes, restrict script sources, `object-src 'none'`, `base-uri 'none'`. CSP reduces attack surface without replacing XSS elimination.
+3. **Third-party script and dependency governance:** minimize scripts executing inside the app origin; pin/audit dependencies and control CSP/script loading.
+4. **Principle of least privilege:** keep access tokens scoped to narrow audiences/scopes with short TTLs, and enforce authorization on every endpoint and resource.
+5. **Session lifecycle:** revoke sessions/refresh tokens on logout, handle token expiry cleanly, monitor anomalies, and never log credentials in URLs, logs, or analytics.
 
-Ví dụ một CSP minh họa (nonce thực tế phải ngẫu nhiên theo từng response, không dùng giá trị cố định):
+Illustrative CSP (nonces must be freshly randomized per response, never static):
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-<random-per-response>'; object-src 'none'; base-uri 'none'
 ```
 
-Có thể bổ sung **Trusted Types** trên các trình duyệt hỗ trợ để hạn chế DOM sink nguy hiểm. Không bật chính sách quá rộng như `unsafe-inline` chỉ vì một đoạn mã bị CSP chặn; hãy chỉnh cách nạp script và kiểm tra CSP bằng chế độ report-only trước khi cưỡng chế trên hệ thống lớn.
+**Trusted Types** can be added in supporting browsers to lock down dangerous DOM sinks. Never relax CSP broadly with `unsafe-inline` just because a snippet gets blocked; fix script loading and roll out CSP in report-only mode before enforcing on large systems.
 
-## 8. Kiểm thử và chẩn đoán trong browser/Spring
+## 8. Testing and Diagnostics in Browsers and Spring
 
-### 8.1. Checklist theo ranh giới bảo mật
+### 8.1. Checklist by Security Boundary
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Sau đăng nhập, kiểm tra DevTools → Application → Cookies | Cookie session có `HttpOnly`, `Secure`, `SameSite`, phạm vi host/path và thời hạn đúng |
-| Gõ `document.cookie` trên trang hợp lệ | Không xuất hiện giá trị session cookie `HttpOnly` |
-| Mở DevTools → Application → Local Storage | Không có access/refresh token nếu kiến trúc đã chọn session/BFF |
-| Gửi `POST` bằng session cookie nhưng thiếu/sai CSRF token | Backend từ chối (thường `403`), không ghi đơn hàng |
-| Gửi request từ origin không được phép | Browser không cho đọc response; authorization phía server vẫn phải tự kiểm tra |
-| Đăng xuất rồi phát lại session ID cũ | Server từ chối session đã bị hủy |
-| Reload/tab đóng với token chỉ trong memory | State token mất; luồng khôi phục phiên nếu có phải được thiết kế rõ |
-| Render dữ liệu chứa ký tự HTML đặc biệt | Hiển thị như văn bản, không thực thi script |
+| After login, inspect DevTools → Application → Cookies | Session cookie has `HttpOnly`, `Secure`, `SameSite`, right host/path scope, and lifetime |
+| Run `document.cookie` on the legitimate page | `HttpOnly` session cookie value does not appear |
+| Open DevTools → Application → Local Storage | No access/refresh tokens present if session/BFF architecture is used |
+| Send `POST` with session cookie yet missing/wrong CSRF token | Backend rejects (typically `403`), order not persisted |
+| Send request from disallowed origin | Browser blocks reading response; server-side authorization still enforces checks |
+| Log out and replay old session ID | Server rejects the invalidated session |
+| Reload/close tab with in-memory-only tokens | Token state clears; any session-recovery flow is explicitly designed |
+| Render data containing special HTML characters | Displayed as plain text, zero script execution |
 
-Để quan sát HTTP response của endpoint phát CSRF token (endpoint này có thể tạo session mới và gửi cookie, tùy cấu hình):
+To inspect the HTTP response of the CSRF token endpoint (which may create a new session and emit a cookie, depending on config):
 
 ```bash
 curl -i "https://api.example.com/api/csrf"
 ```
 
-Lệnh trên chỉ kiểm tra HTTP response; `curl` không tự thực thi `HttpOnly`, `SameSite` hay CORS như browser. Kiểm tra header `Set-Cookie` trên response thực sự phát cookie (ví dụ khi tạo session/đăng nhập) tại Network; JavaScript không đọc được `Set-Cookie` qua `response.headers.get("set-cookie")`.
+This checks only the HTTP response; `curl` does not enforce `HttpOnly`, `SameSite`, or CORS like a browser. Inspect `Set-Cookie` on the response that actually issues the cookie (e.g., login/session creation) in Network; JavaScript cannot read `Set-Cookie` via `response.headers.get("set-cookie")`.
 
-### 8.2. MockMvc: CSRF được kiểm tra ở backend
+### 8.2. MockMvc: Verifying Backend CSRF Enforcement
 
-Giả sử endpoint `POST /api/orders` yêu cầu người dùng đã đăng nhập và trả `201 Created` khi tạo thành công. Với Spring Security Test:
+Suppose `POST /api/orders` requires an authenticated user and returns `201 Created` on success. With Spring Security Test:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -423,33 +423,33 @@ void postWithCsrfCanReachAuthorizedEndpoint() throws Exception {
 }
 ```
 
-Đây là **mẫu test**: cần `mockMvc` đã khởi tạo, `@Test`, security filter chain, controller và data/test setup cho `alice`. Trường hợp thứ hai có thể trả status khác tùy hợp đồng endpoint và quyền; mục tiêu là xác nhận request đã đi qua CSRF filter và authorization, không mặc định rằng `with(csrf())` cấp quyền tạo mọi tài nguyên.
+This is a **test template**: it needs an initialized `mockMvc`, `@Test`, the security filter chain, controller, and data/test setup for `alice`. The second test may return another status depending on endpoint contract and permissions; the goal is proving requests traverse the CSRF filter and authorization, not assuming `with(csrf())` authorizes arbitrary resources.
 
-Các kiểm thử bổ sung cần có:
+Additional tests to include:
 
-- **Cookie:** assert `Set-Cookie` chứa `HttpOnly`/`Secure`/`SameSite`; thử cookie hết hạn và session đã revoke.
-- **CORS:** origin hợp lệ nhận `Access-Control-Allow-Origin` cụ thể, không kết hợp wildcard với credentials; preflight không bị trả `401`.
-- **XSS:** đưa chuỗi HTML kiểm thử vào tên sản phẩm/bình luận; xác nhận frontend render dạng text và không có mã thực thi. Kiểm thử ở browser thực bằng Playwright/Cypress, không dựa vào MockMvc để khẳng định DOM an toàn.
-- **Authorization:** token hoặc session của tài khoản A phải bị từ chối khi truy cập tài nguyên riêng của B, kể cả khi frontend sửa URL.
-- **Secrets:** token không xuất hiện trong URL, history, localStorage (nếu không chủ ý), response error, log và dịch vụ telemetry.
+- **Cookies:** assert `Set-Cookie` includes `HttpOnly`/`Secure`/`SameSite`; test expired cookies and revoked sessions.
+- **CORS:** valid origins receive an explicit `Access-Control-Allow-Origin`, never wildcard + credentials; preflights never return `401`.
+- **XSS:** inject test HTML strings into product names/comments; verify the frontend renders them as text with zero script execution. Test in a real browser via Playwright/Cypress rather than relying on `MockMvc` for DOM safety.
+- **Authorization:** account A's token or session must be rejected when accessing B's private resources, even if the frontend alters URLs.
+- **Secrets:** tokens never appear in URLs, history, `localStorage` (unless intended), error responses, logs, or telemetry services.
 
-## 9. Bài tập tình huống
+## 9. Scenario Exercises
 
-**Bài 1 — So sánh thiết kế.** Một SPA ngân hàng hiện lưu access token 15 phút và refresh token 30 ngày trong `localStorage`. Hãy chỉ ra rủi ro khi XSS xảy ra, thời gian credential còn dùng được, và đề xuất thiết kế BFF/session cookie hoặc refresh flow an toàn hơn. Nêu cả CSRF, logout và khả năng revoke.
+**Exercise 1 — Architecture comparison.** A banking SPA currently stores a 15-minute access token and a 30-day refresh token in `localStorage`. Identify the risks under XSS, how long credentials remain usable, and propose a safer BFF/session-cookie or refresh design. Cover CSRF, logout, and revocation.
 
-**Bài 2 — Phân tích hành vi.** Trang có cookie `Secure; HttpOnly; SameSite=Lax`. Một script XSS được chèn từ bình luận. Script có đọc được chuỗi cookie bằng `document.cookie` không? Có thể gọi `POST /api/orders` thay người dùng không? Nếu API dùng CSRF token, script XSS cùng origin có thể lấy token đó không?
+**Exercise 2 — Behavior analysis.** A page uses a `Secure; HttpOnly; SameSite=Lax` cookie. An XSS script is injected via a comment. Can the script read the cookie string via `document.cookie`? Can it call `POST /api/orders` on the user's behalf? If the API uses a CSRF token, can the same-origin XSS script obtain that token?
 
-**Gợi ý:** Không đọc trực tiếp được giá trị cookie HttpOnly; nhưng script chạy cùng origin có thể gửi request bằng cookie và lấy CSRF token mà frontend hợp lệ cũng lấy được. Vì vậy vẫn phải khắc phục XSS và enforce authorization ở backend.
+**Hint:** It cannot read the `HttpOnly` cookie value directly; however, same-origin script can submit requests carrying the cookie and obtain any CSRF token reachable by the legitimate frontend. That is why fixing XSS and enforcing backend authorization remain essential.
 
-**Bài 3 — Debug.** Frontend ở `https://app.example.com` gọi API ở `https://api.example.com` bằng `credentials: "include"`. Preflight `OPTIONS` trả `204`, nhưng browser báo CORS error và không đọc được `GET /api/me`. API đang trả `Access-Control-Allow-Origin: *`. Hãy sửa CORS response và nêu điều kiện về `Access-Control-Allow-Credentials`, cookie, `SameSite` và `Secure`.
+**Exercise 3 — Debugging.** Frontend at `https://app.example.com` calls API at `https://api.example.com` with `credentials: "include"`. `OPTIONS` preflight returns `204`, yet the browser reports a CORS error and cannot read `GET /api/me`. The API returns `Access-Control-Allow-Origin: *`. Fix the CORS response and list the requirements for `Access-Control-Allow-Credentials`, cookies, `SameSite`, and `Secure`.
 
-**Bài 4 — Thực hành Spring.** Thiết lập Spring Security session-based login, bật CSRF, trả endpoint `GET /api/csrf`, bảo vệ `POST /api/orders`. Tạo hai test MockMvc cho request thiếu/có CSRF token và một browser test kiểm tra cookie HttpOnly. Giải thích vì sao GET không được làm thao tác ghi dữ liệu.
+**Exercise 4 — Spring practice.** Configure Spring Security session-based login, enable CSRF, expose `GET /api/csrf`, and protect `POST /api/orders`. Write two `MockMvc` tests for missing/present CSRF tokens and one browser test verifying the `HttpOnly` cookie. Explain why `GET` must never perform write operations.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-Bạn có thể trả lời rõ: **Token cần được JavaScript đọc hay chỉ cần browser mang credential?** Nếu JavaScript không cần đọc, vì sao lại đưa refresh token vào `localStorage`? Nếu quyết định lưu access token trong memory, luồng reload/refresh sẽ hoạt động thế nào? Nếu dùng cookie, CSRF được kiểm tra ở đâu? Và nếu có XSS, những thao tác nào attacker vẫn thực hiện được?
+Can you answer clearly: **Does JavaScript need to read the token, or does the browser just need to carry the credential?** If JavaScript does not need to read it, why put a refresh token in `localStorage`? If storing access tokens in memory, how does the reload/refresh flow work? If using cookies, where is CSRF verified? And if XSS occurs, what actions can an attacker still execute?
 
-## Tài liệu tham khảo
+## References
 
 - [OWASP — HTML5 Security Cheat Sheet: Local Storage](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html)
 - [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)

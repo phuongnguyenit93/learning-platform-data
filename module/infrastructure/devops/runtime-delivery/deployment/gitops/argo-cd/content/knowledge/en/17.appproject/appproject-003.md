@@ -1,14 +1,14 @@
-# Giới hạn destination theo cluster và namespace
+# Restricting Destinations by Cluster and Namespace
 
-Một tên namespace chưa đủ để xác định nơi ứng dụng được triển khai. `catalog-staging` trên cluster thử nghiệm khác với namespace cùng tên trên cluster production. Trong AppProject, destination cần được review như **một cặp cluster và namespace**.
+A namespace name alone is not enough to identify where an application is deployed. `catalog-staging` on a test cluster is different from a namespace with the same name on a production cluster. In an AppProject, a destination must be reviewed as **a cluster and namespace pair**.
 
-Giới hạn đúng cặp này giúp nhóm ứng dụng phát hành trong phạm vi đã thống nhất. Nó cũng giúp phân biệt lỗi chính sách với lỗi kết nối, quyền Kubernetes hoặc namespace chưa được cấp.
+Restricting the right pair helps application teams release within agreed boundaries. It also helps distinguish policy errors from connectivity errors, Kubernetes permission issues, or unprovisioned namespaces.
 
-Bài thuộc chương **AppProject** của module **DEVOPS_ARGO_CD**, tập trung vào khai báo destination, cách đọc allow/deny, namespace trong manifest và kiểm chứng những trường hợp được phép hoặc bị từ chối.
+This lesson belongs to the **AppProject** chapter of the **DEVOPS_ARGO_CD** module, focusing on destination declarations, reading allow/deny rules, namespaces in manifests, and verifying allowed or denied cases.
 
-## 1. Tách destination của Application và policy của AppProject
+## 1. Separate the Application destination from the AppProject policy
 
-Application nêu nơi nó muốn triển khai:
+The Application states where it wants to deploy:
 
 ```yaml
 spec:
@@ -18,7 +18,7 @@ spec:
     namespace: catalog-staging
 ```
 
-AppProject nêu những nơi được phép:
+The AppProject states where deployment is permitted:
 
 ```yaml
 spec:
@@ -27,16 +27,16 @@ spec:
       namespace: catalog-staging
 ```
 
-Hai cấu hình phục vụ hai câu hỏi khác nhau:
+The two configurations serve two different questions:
 
-| Đối tượng | Câu hỏi |
+| Object | Question |
 |---|---|
-| Application | Lần đối soát ứng dụng này nhắm cluster/namespace nào? |
-| AppProject | Những cluster/namespace nào nằm trong phạm vi được phép? |
+| Application | Which cluster/namespace does this application reconciliation target? |
+| AppProject | Which clusters/namespaces lie within the permitted scope? |
 
-Application không được phép chọn đích ngoài policy chỉ vì nó khai báo destination hợp lệ về schema. Ngược lại, project cho phép một đích không có nghĩa mọi Application tự triển khai tới đích đó.
+An Application is not permitted to pick a target outside the policy just because it declares a schema-valid destination. Conversely, a project permitting a destination does not mean every Application automatically deploys to it.
 
-### Namespace chứa Application là một trục khác
+### The namespace containing the Application is a separate axis
 
 ```yaml
 metadata:
@@ -44,13 +44,13 @@ metadata:
   namespace: argocd
 ```
 
-Namespace `argocd` ở trên là nơi chứa Application CR trong ví dụ. Nó không tự trở thành namespace workload, cũng không quyết định thay `spec.destination.namespace`.
+The `argocd` namespace above is where the Application CR resides in the example. It does not become the workload namespace, nor does it override `spec.destination.namespace`.
 
-Khi review, ghi rõ namespace của control plane/Application và namespace của resource ứng dụng. Tên giống nhau trong một môi trường không làm hai vai trò này trở thành một.
+When reviewing, clearly record the control plane/Application namespace and the application resource namespace. Having the same name in one environment does not merge these two roles into one.
 
-## 2. Mỗi entry cho phép một cặp, không tạo tích chéo tùy ý
+## 2. Each entry permits one pair, not an arbitrary Cartesian product
 
-Ví dụ một project có hai đích:
+Example of a project with two destinations:
 
 ```yaml
 spec:
@@ -61,28 +61,28 @@ spec:
       namespace: catalog-production
 ```
 
-Đọc theo từng dòng ghép cluster với namespace:
+Read row by row pairing cluster with namespace:
 
-| Cluster | Namespace | Được hai entry trên cho phép? |
+| Cluster | Namespace | Permitted by the two entries above? |
 |---|---|---|
-| staging-api | catalog-staging | Có |
-| production-api | catalog-production | Có |
-| staging-api | catalog-production | Không |
-| production-api | catalog-staging | Không |
+| staging-api | catalog-staging | Yes |
+| production-api | catalog-production | Yes |
+| staging-api | catalog-production | No |
+| production-api | catalog-staging | No |
 
-Hai server và hai namespace trong YAML không tạo ra bốn tổ hợp được phép. Từng destination cần khớp một entry phù hợp, rồi còn phải xét những rule từ chối và cấu hình hiệu lực khác.
+Two servers and two namespaces in YAML do not create four permitted combinations. Each destination must match a suitable entry, and must also be evaluated against deny rules and other effective configurations.
 
-Các rule destination và quy tắc cho phép/từ chối được mô tả trong [Projects — Managing Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#managing-projects).
+Destination rules and allow/deny logic are described in [Projects — Managing Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#managing-projects).
 
-### Khi nào nên tách project thay vì thêm đích?
+### When should you split the project instead of adding a destination?
 
-Nếu production có nguồn đáng tin cậy hoặc người được sync khác staging, thêm production vào cùng project có thể mở rộng trách nhiệm vượt ý định. Hãy cân nhắc một project riêng cho production và các role tương ứng.
+If production has different trusted sources or different sync operators than staging, adding production to the same project can expand responsibilities beyond intent. Consider a dedicated project for production with corresponding roles.
 
-Nếu nhiều đích thật sự thuộc cùng trách nhiệm, giữ một project vẫn có thể phù hợp. Quyết định dựa trên quyền và quy trình vận hành, không chỉ dựa trên số lượng cluster.
+If multiple destinations genuinely share the same responsibility, keeping one project can still fit. Base the decision on permissions and operational workflows, not solely on cluster count.
 
-## 3. Xác định đúng cluster trước khi viết policy
+## 3. Identify the right cluster before writing the policy
 
-Trong Application, cluster có thể được chỉ định bằng server hoặc tên cluster đã đăng ký. Ví dụ chọn server:
+In an Application, a cluster can be specified by server or by registered cluster name. Example selecting server:
 
 ```yaml
 destination:
@@ -90,7 +90,7 @@ destination:
   namespace: catalog-staging
 ```
 
-Hoặc chọn tên đã đăng ký tương ứng:
+Or selecting the corresponding registered name:
 
 ```yaml
 destination:
@@ -98,41 +98,41 @@ destination:
   namespace: catalog-staging
 ```
 
-Chọn một cách xác định cluster cho Application, không điền cả server và name như hai yêu cầu độc lập. Xem cấu trúc destination trong [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Choose one way to identify the cluster for an Application; do not fill in both `server` and `name` as two independent requirements. See destination structure in the [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-### Không nhầm tên cluster với kube-context
+### Do not confuse cluster names with kube-contexts
 
-| Giá trị | Vai trò |
+| Value | Role |
 |---|---|
-| Tên cluster trong Argo CD | Danh tính cluster do Argo CD đăng ký/tra cứu |
-| Server URL của cluster | Kubernetes API endpoint trong cấu hình đích |
-| Kube-context cục bộ | Cách kubectl trên máy người vận hành chọn cluster/user/namespace |
-| Argo CD CLI context | Cách CLI chọn endpoint của server Argo CD |
+| Cluster name in Argo CD | Cluster identity registered/looked up by Argo CD |
+| Cluster server URL | Kubernetes API endpoint in the target configuration |
+| Local kube-context | How `kubectl` on the operator's machine selects cluster/user/namespace |
+| Argo CD CLI context | How the CLI selects the Argo CD server endpoint |
 
-Những giá trị này có thể được đặt tên tương tự cho dễ nhớ nhưng không tự thay thế nhau.
+These values may be named similarly for convenience, but they do not substitute for each other.
 
-Đặc biệt, `--server` của CLI Argo CD dùng để chọn server Argo CD trong ngữ cảnh lệnh tương ứng; đừng lấy nó làm bằng chứng `spec.destination.server` đã nhắm đúng Kubernetes API.
+Specifically, `--server` on the Argo CD CLI selects the Argo CD server in that command context; do not take it as proof that `spec.destination.server` points to the right Kubernetes API.
 
-### Đọc inventory có mục tiêu
+### Read the inventory with targeted commands
 
 ```bash
 argocd cluster list
 argocd cluster list -o json
 ```
 
-Đối chiếu server, tên, phạm vi đăng ký và tình trạng kết nối của cluster mà người đọc có quyền xem. Lệnh list và các dạng output được mô tả tại [argocd cluster list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_list/).
+Verify the server, name, registration scope, and connection status of clusters the reader is authorized to view. The `list` command and output formats are described in [argocd cluster list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_list/).
 
-Dùng URL thực tế trong inventory thay vì tự gõ một hostname có vẻ tương đương. Hai endpoint hoặc alias cần được xác minh theo cấu hình đăng ký, không suy từ việc cùng trỏ vào một hạ tầng mạng.
+Use the actual URL from the inventory rather than typing a seemingly equivalent hostname. Two endpoints or aliases must be verified against the registration config, not inferred from pointing to the same network infrastructure.
 
-### Server và name trong AppProject
+### Server and name in AppProject
 
-Project specification hiện hành cho phép định danh cluster bằng server, name hoặc các trường tương ứng trong destination. Mã matching hiện hành xét server **hoặc** name cho phần cluster; thêm cả hai không biến nó thành điều kiện bắt buộc cả hai cùng khớp. [Project Specification Reference](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/), [Destination matching implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/app_project_types.go).
+The current project specification allows identifying clusters by `server`, `name`, or corresponding fields in `destination`. Current matching code checks `server` **or** `name` for the cluster part; adding both does not turn it into a requirement that both match simultaneously. [Project Specification Reference](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/), [Destination matching implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/app_project_types.go).
 
-Bài dùng server trong policy để dễ đối chiếu cặp đích. Nếu dùng name, xác minh hỗ trợ và cách matching của đúng phiên bản API/CLI đang vận hành; không trộn hai cách biểu đạt để tạo một mức hạn chế chỉ tồn tại trong suy đoán.
+This lesson uses `server` in policies to make destination pair matching clear. If using `name`, verify support and matching behavior for your exact API/CLI version; do not mix both expressions to create a restriction that exists only by assumption.
 
-## 4. Bắt đầu từ đích cụ thể trước khi mở wildcard
+## 4. Start from explicit targets before opening wildcards
 
-Một policy dễ review:
+An easy-to-review policy:
 
 ```yaml
 spec:
@@ -143,7 +143,7 @@ spec:
       namespace: catalog-worker-staging
 ```
 
-Nếu tổ chức quản lý nhất quán một dải namespace, có thể cân nhắc glob:
+If the organization consistently manages a range of namespaces, globbing may be considered:
 
 ```yaml
 spec:
@@ -152,18 +152,18 @@ spec:
       namespace: catalog-staging-*
 ```
 
-Ý nghĩa vận hành phụ thuộc những namespace nào có tên khớp. Quy ước đặt tên cần gắn với quy trình cấp namespace và ownership thật.
+Operational meaning depends on which namespaces match the name. Naming conventions must tie into actual namespace provisioning and ownership processes.
 
-| Pattern | Phạm vi cần review |
+| Pattern | Scope to review |
 |---|---|
-| catalog-staging-api | Một namespace cụ thể |
-| catalog-staging-* | Những namespace khớp tiền tố |
-| catalog-* | Có thể gồm cả môi trường/trách nhiệm khác của Catalog |
-| * | Mọi namespace trong phần cluster được matching |
+| catalog-staging-api | One specific namespace |
+| catalog-staging-* | Namespaces matching the prefix |
+| catalog-* | Could include other Catalog environments/responsibilities |
+| * | Every namespace in the matched cluster portion |
 
-Pattern không chứng minh ai sở hữu namespace. Nếu một namespace production cũng khớp `catalog-*`, tên pattern không tự biết đó là production để loại ra.
+A pattern does not prove who owns a namespace. If a production namespace also matches `catalog-*`, the pattern string does not know it is production to exclude it.
 
-### Hai wildcard mở hai chiều
+### Two wildcards open two dimensions
 
 ```yaml
 spec:
@@ -172,13 +172,13 @@ spec:
       namespace: "*"
 ```
 
-Phạm vi này rất rộng. Một ngoại lệ từ chối vài namespace không làm nó tương đương một allow-list nhỏ, vì những cluster/namespace mới xuất hiện sau này vẫn cần được xét theo policy đó.
+This scope is very broad. A deny exception for a few namespaces does not make it equivalent to a small allow-list, because new clusters/namespaces appearing later will still be evaluated under that policy.
 
-Chỉ dùng phạm vi rộng khi nó đúng trách nhiệm đã được giao. Không thêm wildcard tạm thời để xử lý một lỗi chưa được phân loại rồi quên thu hồi.
+Use a broad scope only when it matches assigned responsibilities. Do not add a temporary wildcard to work around an unclassified error and then forget to revoke it.
 
-## 5. Dùng deny để biểu đạt ngoại lệ rõ ràng
+## 5. Use deny to express clear exceptions
 
-Ví dụ cho phép nhóm namespace staging nhưng loại một namespace đã dành riêng:
+Example permitting a group of staging namespaces while excluding one reserved namespace:
 
 ```yaml
 spec:
@@ -189,34 +189,34 @@ spec:
       namespace: "!catalog-staging-reserved"
 ```
 
-Bảng cần kiểm chứng cho policy ví dụ:
+Verification table for the example policy:
 
-| Cluster | Namespace | Kỳ vọng |
+| Cluster | Namespace | Expected |
 |---|---|---|
-| staging-api | catalog-staging-api | Cho phép |
-| staging-api | catalog-staging-reserved | Từ chối |
-| staging-api | billing-staging-api | Từ chối vì ngoài phần cho phép |
-| production-api | catalog-staging-api | Từ chối vì cluster không được cho phép |
+| staging-api | catalog-staging-api | Allowed |
+| staging-api | catalog-staging-reserved | Denied |
+| staging-api | billing-staging-api | Denied because outside the allowed portion |
+| production-api | catalog-staging-api | Denied because the cluster is not allowed |
 
-Dùng dấu `!` ở rule từ chối theo cú pháp hỗ trợ; quote chuỗi trong YAML. Không dùng một danh sách chỉ có phủ định rồi suy rằng nó là thiết kế allow-list hoàn chỉnh.
+Use the `!` prefix on deny rules per supported syntax; quote strings in YAML. Do not write a deny-only list and assume it is a complete allow-list design.
 
-### Deny không bị ghi đè bằng cách đặt allow xuống dưới
+### Deny is not overridden by placing an allow below it
 
-Đừng đọc danh sách như firewall theo kiểu gặp một dòng allow cuối cùng là thắng. Mục tiêu là có rule cho phép phù hợp và không bị rule từ chối áp dụng.
+Do not read the list like a firewall where encountering a final allow line wins. The requirement is to have a matching allow rule and no matching deny rule applied.
 
-Một rule từ chối namespace cần phần cluster đúng phạm vi. Muốn chỉ chặn một namespace trên cluster staging, hãy biểu đạt cluster đó; một deny có server wildcard có thể tác động nhiều cluster hơn ý định.
+A namespace deny rule needs the cluster part properly scoped. To block a namespace only on the staging cluster, express that cluster; a deny with a wildcard server can affect more clusters than intended.
 
-Không dùng `!*` như cách tạo policy không cho phép gì. Với nhu cầu đóng phạm vi, dùng cấu hình được hỗ trợ và kiểm chứng trạng thái hiệu lực thay vì tạo một pattern bị tài liệu coi là không hợp lệ.
+Do not use `!*` as a way to create a policy allowing nothing. To close a scope, use supported configurations and verify effective state instead of crafting a pattern considered invalid by documentation.
 
-### Giữ số ngoại lệ vừa đủ hiểu
+### Keep exceptions few enough to understand
 
-Một allow-list nhỏ thường dễ soát hơn nhiều rule wildcard xen kẽ phủ định. Nếu phải giải thích quá lâu vì sao một cặp được phép, cân nhắc chia project hoặc chuyển sang các entry cụ thể hơn.
+A small allow-list is usually easier to audit than many wildcard rules interleaved with negations. If it takes too long to explain why a pair is permitted, consider splitting the project or switching to more explicit entries.
 
-Các thay đổi deny cần có ví dụ được phép và bị chặn đi kèm. Chỉ kiểm tra một trường hợp thành công có thể bỏ sót phạm vi được mở rộng ngoài ý định.
+Deny changes should include both allowed and blocked test cases. Testing only a successful case can miss scope that expanded unintentionally.
 
-## 6. Namespace trong manifest mới là nơi resource sẽ được gửi tới
+## 6. The namespace in the manifest is where resources are sent
 
-Ví dụ Application có destination namespace `catalog-staging`, nhưng manifest chứa:
+For example, an Application has destination namespace `catalog-staging`, but the manifest contains:
 
 ```yaml
 apiVersion: v1
@@ -228,37 +228,37 @@ data:
   mode: staging
 ```
 
-Không suy rằng Argo CD sẽ tự viết lại namespace trên thành `catalog-staging`. Field destination cung cấp namespace cho resource namespaced chưa khai báo giá trị tương ứng; namespace đã có trong manifest cần được đọc riêng.
+Do not assume Argo CD will automatically rewrite the namespace above to `catalog-staging`. The destination field provides a default namespace for namespaced resources that do not declare one; namespaces explicitly present in manifests must be inspected separately.
 
-Controller hiện hành kiểm tra namespace của resource namespaced với destination policy khi đánh giá quyền sync. [Sync permission validation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
+The current controller checks the namespace of namespaced resources against the destination policy when evaluating sync permissions. [Sync permission validation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
 
-### Vì sao chỉ review Application là chưa đủ?
+### Why reviewing only the Application is not enough
 
-Một nguồn có thể render nhiều namespace. Helm values, Kustomize namespace transform hoặc manifest thô có thể làm namespace cuối khác với điều người review nhìn thấy ở một file đầu vào.
+A source can render multiple namespaces. Helm values, Kustomize namespace transformers, or raw manifests can make the final namespace differ from what a reviewer sees in an input file.
 
-Dùng một bảng inventory của **kết quả render**:
+Use an inventory table of **rendered outputs**:
 
-| Group/kind | Tên | Namespace sau render | Cluster đích |
+| Group/kind | Name | Rendered namespace | Target cluster |
 |---|---|---|---|
 | ConfigMap | catalog-settings | catalog-staging | staging-api |
 | apps/Deployment | catalog-api | catalog-staging | staging-api |
 | Service | internal-api | shared-services | staging-api |
 
-Dòng thứ ba cần được giải thích bằng quyền và ownership riêng. Đừng tự mở cả `shared-services` vào project chỉ vì một chart mặc định chọn namespace đó.
+The third row must be explained with separate permissions and ownership. Do not open all of `shared-services` in the project just because a chart defaults to that namespace.
 
-### Application nhiều namespace
+### Multi-namespace Applications
 
-Nếu một Application thực sự cần nhiều namespace trên cùng cluster, project phải cho phép những cặp tương ứng và manifest phải thể hiện chúng đúng ý định.
+If an Application truly needs multiple namespaces on the same cluster, the project must permit the corresponding pairs and manifests must reflect them intentionally.
 
-Làm rõ nhóm chịu trách nhiệm từng namespace và tác động khi thay đổi/xóa Application. Được phép deploy vào nhiều nơi không tự bảo đảm lifecycle của mọi consumer ở những nơi đó đã được thiết kế.
+Clarify the team responsible for each namespace and the impact of modifying/deleting the Application. Being permitted to deploy to multiple locations does not guarantee the lifecycle of all consumers in those locations has been designed.
 
-## 7. Destination không thay chính sách cho resource cấp cluster
+## 7. Destinations do not replace policies for cluster-scoped resources
 
-Namespace, CRD, ClusterRole hoặc những loại resource cluster-scoped không nằm bên trong namespace workload theo cùng cách ConfigMap nằm trong namespace.
+Namespace, CRD, ClusterRole, or other cluster-scoped resource types do not live inside a workload namespace the same way a ConfigMap lives inside a namespace.
 
-Một destination namespace cụ thể không tự hạn chế tên của mọi resource cấp cluster mà Application có thể khai báo. Cần đọc policy resource kind và các ràng buộc hỗ trợ tương ứng.
+A specific destination namespace does not restrict the names of cluster-scoped resources an Application can declare. Resource kind policies and corresponding supporting constraints must be checked.
 
-Ví dụ một project lab chỉ dùng ConfigMap:
+Example of a lab project using only ConfigMap:
 
 ```yaml
 spec:
@@ -268,88 +268,88 @@ spec:
       kind: ConfigMap
 ```
 
-Thiết kế này tách việc triển khai workload namespaced khỏi trách nhiệm cung cấp Namespace hoặc CRD. Namespace đích được chuẩn bị trước trong lab.
+This design separates deploying namespaced workloads from the responsibility of provisioning Namespaces or CRDs. The target namespace is pre-provisioned in the lab.
 
-### Tạo namespace là một quyết định riêng
+### Creating a namespace is a separate decision
 
-`CreateNamespace=true` là một sync option cho việc cung cấp namespace đích theo cơ chế của Argo CD. Nó không phải cách bỏ qua project destination hoặc cấp thêm quyền Kubernetes cho controller. Xem hành vi của tùy chọn tại [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
+`CreateNamespace=true` is a sync option for provisioning the target namespace via Argo CD's mechanism. It is not a way to bypass project destinations or grant extra Kubernetes permissions to the controller. See the option behavior at [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
 
-Nếu nguồn có cả một manifest Namespace, còn phải review ownership, resource policy và dữ liệu trong namespace đó khi thu hồi. Không mở toàn bộ cluster resource chỉ để làm một lần tạo namespace vượt qua lỗi.
+If the source also contains a Namespace manifest, ownership, resource policy, and data inside that namespace upon deletion must also be reviewed. Do not open all cluster resources just to push a one-off namespace creation past an error.
 
-## 8. Phạm vi hiệu lực có thể đến từ nhiều nguồn cấu hình
+## 8. Effective scope can come from multiple configuration sources
 
-Đọc `spec.destinations` là bước cần thiết nhưng có thể chưa đủ trong một hệ thống dùng tính năng nâng cao.
+Reading `spec.destinations` is necessary, but may not be sufficient in a system using advanced features.
 
-### Project-scoped cluster
+### Project-scoped clusters
 
-Tài liệu hiện hành mô tả rằng cluster được gắn với một project có thể bổ sung destination ngầm khi đánh giá. Nếu không giới hạn namespaces trên cấu hình cluster đó, phạm vi bổ sung có thể tương đương mọi namespace của cluster.
+Current documentation describes that a cluster attached to a project can implicitly add destinations during evaluation. If `namespaces` is not restricted on that cluster config, the added scope may be equivalent to all namespaces on that cluster.
 
-Những entry hiệu lực này không nhất thiết xuất hiện trong spec hoặc UI giống các entry được viết trực tiếp. Cần kiểm tra cấu hình cluster liên quan khi đánh giá phạm vi. [Project scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
+These effective entries do not necessarily appear in the spec or UI like directly written entries. Related cluster configurations must be inspected when evaluating scope. [Project scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
 
-Ví dụ tình huống điều tra:
+Example investigation scenario:
 
 ```text
-File AppProject chỉ ghi catalog-staging
-Nhưng cluster được gắn project và không giới hạn namespaces
-Người vận hành cần kiểm tra phạm vi được bổ sung khi đánh giá
+The AppProject file lists only catalog-staging
+Yet the cluster is attached to the project with no namespaces restriction
+The operator must inspect the scope added during evaluation
 ```
 
-Không khẳng định “chỉ một namespace” chỉ từ file đầu tiên.
+Do not claim "only one namespace" from the first file alone.
 
 ### permitOnlyProjectScopedClusters
 
-Tùy chọn sau ràng buộc việc dùng cluster theo phạm vi gắn project trong cơ chế tương ứng:
+The following option restricts cluster usage to the project-scoped range under that mechanism:
 
 ```yaml
 spec:
   permitOnlyProjectScopedClusters: true
 ```
 
-Nó không có nghĩa “chỉ cho namespace được viết trong file này” và không tự tạo một danh sách namespace nhỏ. Phải hiểu cả destination matching, cluster được gắn project và cấu hình namespace của cluster.
+It does not mean "only allow the namespaces written in this file" and does not create a small namespace list on its own. You must understand destination matching, project-attached clusters, and the cluster's namespace configuration together.
 
-### Global project và nguồn sở hữu policy
+### Global projects and policy-owning sources
 
-Nếu có global project hoặc chính sách được kế thừa, đọc cấu hình hiệu lực của phiên bản đang vận hành. Nếu AppProject được Helm, Kustomize hay một ứng dụng quản trị tạo ra, sửa đúng nguồn đó.
+If global projects or inherited policies exist, read the effective configuration of the running version. If the AppProject is generated by Helm, Kustomize, or a management application, fix that owning source.
 
-Một patch live không được giữ trong nguồn có thể bị khôi phục. Ngược lại, một commit chưa được áp dụng không phải bằng chứng controller đã dùng policy mới.
+A live patch not persisted in the source may be reverted. Conversely, an unapplied commit is not proof the controller is already using the new policy.
 
-## 9. Cho phép destination không bảo đảm operation thành công
+## 9. Permitting a destination does not guarantee the operation will succeed
 
-Tách các lớp kiểm tra để tránh mở quyền sai nguyên nhân:
+Separate the verification layers to avoid opening permissions for the wrong cause:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Đăng ký cluster | Argo CD có biết và phân giải được cluster đích không? |
-| Destination policy | Cặp cluster–namespace có nằm trong phạm vi hiệu lực không? |
-| Resource policy | Những loại resource render có được cho phép không? |
-| Argo CD RBAC | Người hoặc automation có quyền yêu cầu operation không? |
-| Kubernetes authorization | Identity thực thi có quyền API cần thiết không? |
-| Admission/API | Nội dung resource có được chấp nhận không? |
-| Trạng thái môi trường | Namespace, API hoặc controller cần thiết đã sẵn sàng chưa? |
+| Cluster registration | Does Argo CD know and resolve the target cluster? |
+| Destination policy | Does the cluster–namespace pair fall within the effective scope? |
+| Resource policy | Are the rendered resource types permitted? |
+| Argo CD RBAC | Does the user or automation have permission to request the operation? |
+| Kubernetes authorization | Does the executing identity have the required API permissions? |
+| Admission/API | Is the resource content accepted? |
+| Environment state | Are the required namespace, APIs, or controllers ready? |
 
-Cluster management là một phần cấu hình riêng với project policy. [Cluster Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/).
+Cluster management is a separate configuration area from project policies. [Cluster Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/).
 
-Một lỗi `Forbidden` từ API không tự chứng minh destination thiếu entry. Một namespace chưa tồn tại không tự chứng minh cần server wildcard. Một lỗi credential không được giải quyết bằng cách cho phép mọi namespace.
+A `Forbidden` error from the API does not prove a destination entry is missing. A non-existent namespace does not prove a server wildcard is needed. A credential error is not solved by permitting all namespaces.
 
-### Namespace control plane cần được nhận diện riêng
+### Control plane namespace must be identified separately
 
-Destination mở vào namespace cài Argo CD có thể cho ứng dụng khả năng thay đổi những thành phần quản trị hệ thống phân phối. Tài liệu declarative setup coi project triển khai được vào namespace Argo CD là phạm vi ở mức quản trị. [Declarative Setup — Projects](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects).
+A destination opened to the namespace where Argo CD is installed can give an application the ability to modify components governing the delivery system. The declarative setup documentation treats projects able to deploy into the Argo CD namespace as administrative-level scope. [Declarative Setup — Projects](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects).
 
-Không đưa namespace control plane vào pattern sản phẩm chỉ vì tên của nó vô tình khớp quy ước hoặc vì một chart đòi tạo cấu hình ở đó.
+Do not include the control plane namespace in product patterns simply because its name happens to match a convention or because a chart asks to create config there.
 
-## 10. Lab: kiểm chứng destination bằng một ConfigMap
+## 10. Lab: verify destination with a ConfigMap
 
-Lab không cần production hay nhiều cluster để quan sát giới hạn namespace. Chuẩn bị:
+The lab does not need production or multiple clusters to observe namespace restrictions. Preparation:
 
-- Argo CD ở namespace `argocd` trên cluster lab.
-- Kube-context `workload-lab` đã được xác minh cho cluster này.
-- Namespace `destination-lab-a` được cấp trước; phạm vi thử từ chối cũng chỉ dùng tên namespace lab.
-- Repository lab có thể truy cập từ Argo CD.
-- Project riêng không nhận destination bổ sung từ global/project-scoped cluster ngoài ý định.
+- Argo CD in the `argocd` namespace on the lab cluster.
+- Kube-context `workload-lab` verified for this cluster.
+- Namespace `destination-lab-a` pre-provisioned; denial test scopes also use only lab namespace names.
+- Lab repository reachable from Argo CD.
+- Dedicated project receiving no unintended extra destinations from global/project-scoped clusters.
 
-Application trong bài không bật automated sync. Mục tiêu là đọc từng trường hợp, không tạo tài nguyên ngoài phạm vi cho phép.
+Applications in this exercise do not enable automated sync. The goal is to inspect each case without creating resources outside the permitted scope.
 
-### 10.1. Project cho phép đúng một cặp
+### 10.1. Project permitting exactly one pair
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -358,7 +358,7 @@ metadata:
   name: destination-lab
   namespace: argocd
 spec:
-  description: Kiểm chứng cặp cluster và namespace đích
+  description: Verify target cluster and namespace pair
   sourceRepos:
     - https://git.example.com/training/argo-labs.git
   destinations:
@@ -370,18 +370,18 @@ spec:
       kind: ConfigMap
 ```
 
-Thay repository bằng địa chỉ thật. Tạo project qua quy trình lab và đọc lại cấu hình:
+Replace the repository with a real address. Create the project via the lab workflow and read back the configuration:
 
 ```bash
 argocd proj get destination-lab
 kubectl --context workload-lab get appproject destination-lab -n argocd -o yaml
 ```
 
-Nếu control plane ở cluster khác, lệnh kubectl đọc AppProject phải trỏ cluster control plane tương ứng. Trong giả định lab hiện tại, hai nơi là cùng một cluster.
+If the control plane is on a different cluster, the `kubectl` command reading the AppProject must point to the corresponding control plane cluster. In the current lab assumption, both are on the same cluster.
 
-### 10.2. Manifest chưa khai báo namespace
+### 10.2. Manifest without a declared namespace
 
-Đặt tại path `labs/destination-policy`:
+Place in path `labs/destination-policy`:
 
 ```yaml
 apiVersion: v1
@@ -392,7 +392,7 @@ data:
   purpose: destination-policy-lab
 ```
 
-Không có metadata.namespace trong nguồn này để quan sát việc dùng destination namespace. Xác minh tên object chưa bị nguồn khác quản lý trong namespace lab.
+Omit `metadata.namespace` in this source to observe use of the destination namespace. Verify the object name is not already managed by another source in the lab namespace.
 
 Application:
 
@@ -413,7 +413,7 @@ spec:
     namespace: destination-lab-a
 ```
 
-Commit/push nguồn, tạo Application đúng quy trình, review rồi sync:
+Commit/push the source, create the Application through the proper process, review, then sync:
 
 ```bash
 argocd app get destination-demo --refresh
@@ -422,26 +422,26 @@ argocd app sync destination-demo
 kubectl --context workload-lab get configmap destination-demo -n destination-lab-a -o yaml
 ```
 
-Ghi namespace thật, UID, tracking metadata phù hợp và kết quả operation.
+Record the actual namespace, UID, relevant tracking metadata, and operation result.
 
-### 10.3. Chọn namespace không có trong allow-list
+### 10.3. Select a namespace not in the allow-list
 
-Đổi riêng destination namespace của Application lab sang `destination-lab-b` trong nguồn sở hữu Application. Không thay policy để thêm namespace này.
+Change only the destination namespace of the lab Application to `destination-lab-b` in the Application-owning source. Do not edit the policy to add this namespace.
 
-Làm mới và đọc condition/message:
+Refresh and read the condition/message:
 
 ```bash
 argocd app get destination-demo --refresh
 kubectl --context workload-lab get application destination-demo -n argocd -o yaml
 ```
 
-Kỳ vọng là cặp đích không được project cho phép. Không cần cố phát operation triển khai vào namespace bị từ chối để chứng minh lỗi policy.
+The expectation is that the destination pair is not permitted by the project. There is no need to force a deployment operation into the denied namespace to prove the policy error.
 
-Phục hồi Application về `destination-lab-a`, xác nhận cấu hình hợp lệ trở lại. Đổi destination không phải phương án di chuyển ConfigMap cũ; bản đã triển khai vẫn cần được quan sát theo lifecycle thực tế.
+Restore the Application to `destination-lab-a` and confirm the configuration is valid again. Changing the destination is not a plan for migrating old ConfigMaps; anything already deployed still needs to be observed according to its actual lifecycle.
 
-### 10.4. Destination hợp lệ nhưng manifest nhắm namespace khác
+### 10.4. Valid destination but manifest targets another namespace
 
-Giữ destination của Application là `destination-lab-a`. Sửa ConfigMap trong nguồn:
+Keep the Application destination as `destination-lab-a`. Edit the ConfigMap in the source:
 
 ```yaml
 metadata:
@@ -449,17 +449,17 @@ metadata:
   namespace: destination-lab-b
 ```
 
-Commit/push, đọc manifest render và review khác biệt. Trong phạm vi lab đã chuẩn bị, yêu cầu sync để quan sát kiểm tra namespace của resource; **không bật prune** cho thử nghiệm này.
+Commit/push, read the rendered manifest, and review the diff. Within the prepared lab scope, request a sync to observe resource namespace checking; **do not enable prune** for this test.
 
-Ghi resource result/message phù hợp và xác minh không có ConfigMap mới được tạo ở namespace ngoài policy qua operation đó. Việc giữ prune tắt giúp tránh dùng một thử nghiệm policy làm thao tác dọn object đã triển khai trước đó.
+Record the appropriate resource result/message and verify no new ConfigMap was created in the out-of-policy namespace by that operation. Keeping prune off avoids turning a policy test into a cleanup operation on the previously deployed object.
 
-Nếu namespace lab-b chưa được cấp, lỗi API về namespace cũng là dữ liệu cần phân biệt. Bằng chứng về destination policy phải đến từ message kiểm tra quyền/phạm vi tương ứng, không chỉ từ việc không thấy object.
+If `lab-b` has not been provisioned, an API error about the namespace is also data to distinguish. Evidence for destination policy must come from the corresponding permission/scope check message, not merely from not seeing the object.
 
-Phục hồi nguồn ConfigMap không có namespace như ban đầu, commit/push và đối soát lại Application. Lưu dấu vết thử nghiệm thay vì đổi sang credential rộng để bỏ qua kiểm tra.
+Restore the source ConfigMap without a namespace as before, commit/push, and reconcile the Application again. Keep the test trace instead of switching to broad credentials to bypass checks.
 
-### 10.5. Mở prefix và thêm ngoại lệ có chủ đích
+### 10.5. Open a prefix and add an intentional exception
 
-Sau khi baseline đã được phục hồi, cập nhật nguồn AppProject lab:
+Once the baseline is restored, update the lab AppProject source:
 
 ```yaml
 spec:
@@ -470,107 +470,107 @@ spec:
       namespace: "!destination-lab-blocked"
 ```
 
-Giữ nguyên source/resource policy khác. Áp dụng và đọc lại project live trước khi thử.
+Keep other source/resource policies unchanged. Apply and read back the live project before testing.
 
-Chuẩn bị bảng xét policy:
+Prepare the policy verification table:
 
-| Namespace | Kỳ vọng trong cluster lab |
+| Namespace | Expectation in lab cluster |
 |---|---|
-| destination-lab-a | Cho phép |
-| destination-lab-b | Cho phép theo prefix, nếu các điều kiện khác phù hợp |
-| destination-lab-blocked | Từ chối do ngoại lệ |
-| unrelated-lab | Từ chối vì ngoài allow-list |
+| destination-lab-a | Allowed |
+| destination-lab-b | Allowed by prefix, if other conditions match |
+| destination-lab-blocked | Denied due to exception |
+| unrelated-lab | Denied because outside allow-list |
 
-Dùng thay đổi Application có kiểm soát, mỗi lần chỉ một destination, để đọc validation tương ứng. Không sync sang nhiều namespace chỉ để tạo đủ object minh họa. Khả năng chọn destination và khả năng triển khai thành công cần được ghi riêng.
+Use controlled Application changes, one destination at a time, to inspect the corresponding validation. Do not sync to multiple namespaces just to create illustrative objects. The ability to select a destination and the ability to deploy successfully must be recorded separately.
 
-Kết thúc, phục hồi Application và policy lab về trạng thái đã chọn. Thu hồi đúng resource thực hành theo ownership đã ghi; không mặc định được xóa namespace được cấp trước.
+At the end, restore the lab Application and policy to the chosen state. Clean up only practice resources according to recorded ownership; do not assume pre-provisioned namespaces can be deleted.
 
-## 11. Kiểm chứng nhiều cluster bằng ma trận trước khi thao tác
+## 11. Verify multiple clusters with a matrix before acting
 
-Khi có hai cluster lab đã được đăng ký và được phép dùng, mở rộng bảng kiểm thử theo cả hai chiều:
+When two registered and permitted lab clusters are available, expand the test matrix across both dimensions:
 
-| Cluster | Namespace | Lý do kỳ vọng |
+| Cluster | Namespace | Expected reason |
 |---|---|---|
-| lab-east | catalog-staging | Có entry cho phép đúng cặp |
-| lab-west | catalog-staging | Chưa có entry cho phép cluster này |
-| lab-east | billing-staging | Namespace ngoài phạm vi |
-| lab-west | billing-staging | Không có cặp phù hợp |
+| lab-east | catalog-staging | Matching entry permitting the exact pair |
+| lab-west | catalog-staging | No entry permitting this cluster |
+| lab-east | billing-staging | Namespace out of scope |
+| lab-west | billing-staging | No matching pair |
 
-Không đăng ký thêm cluster production hoặc cấp credential mới chỉ để hoàn thành một bài thử policy. Ma trận vẫn có giá trị để review cấu hình; kiểm chứng runtime cần môi trường và quyền đã được chuẩn bị.
+Do not register production clusters or issue new credentials just to complete a policy exercise. The matrix is still valuable for reviewing configurations; runtime verification requires a prepared environment and permissions.
 
-### Điều cần ghi khi một cặp được cho phép bất ngờ
+### What to record when a pair is unexpectedly allowed
 
 ```text
-Application và project:
-Cluster đã được phân giải: name + server:
-Namespace đích hoặc namespace resource:
-Entry allow trực tiếp có thể khớp:
-Entry deny liên quan:
+Application and project:
+Resolved cluster: name + server:
+Target namespace or resource namespace:
+Directly matching allow entries:
+Related deny entries:
 Project-scoped cluster/namespaces:
-Global policy hoặc nguồn kế thừa:
-Phiên bản và message thực tế:
+Global policy or inherited sources:
+Version and actual message:
 ```
 
-Không tự kết luận lỗi matching chỉ vì file nguồn đầu tiên có ít entry. Tìm đầy đủ các phần tạo policy hiệu lực trước khi sửa phạm vi.
+Do not assume a matching bug just because the first source file has few entries. Locate all parts contributing to the effective policy before editing the scope.
 
-## 12. Quản lý thay đổi destination bằng nguồn khai báo
+## 12. Manage destination changes through a declarative source
 
-Khi một đội cần namespace mới, yêu cầu nên nêu cặp cluster–namespace, nguồn ứng dụng, loại resource và người chịu trách nhiệm. Thêm destination là thay đổi quyền triển khai cho những Application dùng project đó.
+When a team needs a new namespace, the request should specify the cluster–namespace pair, application source, resource types, and responsible owner. Adding a destination changes deployment permissions for Applications using that project.
 
-Một trình tự có thể review:
+A reviewable sequence:
 
-1. Kiểm kê Application hiện thuộc project và đích chúng đang dùng.
-2. Đọc source policy hiệu lực và cấu hình cluster liên quan.
-3. Nêu cặp cần thêm/bỏ cùng ví dụ phải được phép và phải bị từ chối.
-4. Sửa nguồn AppProject với phạm vi nhỏ nhất đáp ứng nhu cầu đã chốt.
-5. Đọc lại project live, kiểm chứng Application và kết quả operation phù hợp.
-6. Ghi trách nhiệm đối với resource đã triển khai ở đích cũ hoặc đích mới.
+1. Inventory Applications currently belonging to the project and the targets they use.
+2. Inspect effective source policies and related cluster configurations.
+3. State pairs to add/remove along with examples that must be allowed and must be denied.
+4. Edit the AppProject source with the smallest scope meeting the agreed need.
+5. Read back the live project, verify Applications, and check relevant operation results.
+6. Record responsibility for resources already deployed at old or new targets.
 
-### Lệnh CLI và nguồn quản lý phải nhất quán
+### CLI commands and management sources must align
 
-CLI hiện hành có cú pháp thêm destination như sau:
+The current CLI syntax to add a destination is:
 
 ```bash
 argocd proj add-destination catalog-staging https://staging-api.example.com:6443 catalog-staging
 ```
 
-Nếu dùng tên cluster theo khả năng phiên bản hỗ trợ, CLI có tùy chọn tương ứng; xem [argocd proj add-destination](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_add-destination/).
+If using a cluster name where supported by the version, the CLI has a corresponding option; see [argocd proj add-destination](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_add-destination/).
 
-Đây là ví dụ thao tác cấu hình, không phải chỉ dẫn sửa live khi project đang do một nguồn GitOps khác quản lý. Trong trường hợp đó, thay đổi nguồn và đọc lại hiệu lực là đường giữ chính sách bền vững.
+This is an example configuration command, not an instruction to patch live when the project is managed by another GitOps source. In that case, changing the source and reading back effective state is the sustainable path for maintaining policies.
 
-### Bỏ destination không phải xóa tài sản
+### Removing a destination is not deleting assets
 
-Khi bỏ một cặp khỏi project, những resource đã được triển khai không tự trở thành một kế hoạch thu hồi hoàn chỉnh. Operation hoặc quan sát sau đó có thể bị ảnh hưởng bởi phạm vi mới.
+When removing a pair from a project, deployed resources do not automatically turn into a complete cleanup plan. Subsequent operations or observability may be affected by the new scope.
 
-Lập kế hoạch bàn giao/thu hồi riêng, bao gồm dữ liệu, consumer và khả năng quản lý còn lại. Không dùng thay đổi policy để thay một lần migration namespace hoặc cluster chưa được chuẩn bị.
+Plan handover/cleanup separately, covering data, consumers, and remaining management capabilities. Do not use a policy change to replace an unprepared namespace or cluster migration.
 
-### Đổi destination của Application không phải migration dữ liệu
+### Changing an Application's destination is not data migration
 
-Một Application nhắm sang cluster hoặc namespace mới có thể tạo một tập resource ở nơi mới theo nguồn. Nó không tự chuyển PV, credential, DNS hoặc mọi consumer từ nơi cũ.
+An Application targeting a new cluster or namespace can create a set of resources in the new location from source. It does not automatically move PVs, credentials, DNS, or all consumers from the old location.
 
-Trước khi thay, xác định định danh resource ở hai nơi, ý định giữ hay thu hồi bản cũ và phương án phục hồi. Tránh gộp đổi destination với bật prune khi chưa review đầy đủ tác động.
+Before changing, identify resource identities in both places, whether old copies should be kept or reclaimed, and the recovery plan. Avoid combining destination changes with enabling prune before thoroughly reviewing the impact.
 
-## 13. Điều tra lỗi destination theo đúng bằng chứng
+## 13. Investigate destination errors by evidence
 
-| Quan sát | Điều kiểm tra trước |
+| Observation | First check |
 |---|---|
-| Destination không được cho phép | Cặp server/name đã phân giải và namespace có khớp policy hiệu lực không? |
-| Application dùng name nhưng policy có vẻ sai | Tên đó phân giải tới server nào, phiên bản matching xử lý ra sao? |
-| Cùng tên namespace nhưng một cluster bị chặn | Entry có cho phép đúng cluster đó không? |
-| App destination hợp lệ nhưng ConfigMap bị chặn | Namespace sau render của chính resource là gì? |
-| Pattern cho phép rộng ngoài ý định | Glob khớp những namespace/cluster nào, có phạm vi ngầm không? |
-| Namespace not found | Namespace đã được cấp hoặc có cơ chế tạo phù hợp chưa? |
-| Forbidden từ Kubernetes API | Credential thực thi có quyền trên namespace/resource đó không? |
-| Lỗi kết nối cluster | Endpoint, credential và trạng thái đăng ký cluster |
-| Sửa policy rồi trở về cũ | Nguồn Helm/Kustomize/operator/GitOps nào đang đối soát? |
-| Thu hẹp project rồi không quản lý được tài sản cũ | Kế hoạch lifecycle và phạm vi cho operation tiếp theo đã được review chưa? |
+| Destination not permitted | Do the resolved server/name and namespace match the effective policy? |
+| Application uses name yet policy looks wrong | Which server does that name resolve to, and how does this version handle matching? |
+| Same namespace name yet one cluster blocked | Does an entry permit that specific cluster? |
+| App destination valid yet ConfigMap blocked | What is the rendered namespace of the resource itself? |
+| Pattern permits more broadly than intended | Which namespaces/clusters does the glob match, and is there implicit scope? |
+| Namespace not found | Has the namespace been provisioned or is a creation mechanism set up? |
+| Forbidden from Kubernetes API | Do execution credentials have permissions on that namespace/resource? |
+| Cluster connection error | Endpoint, credentials, and cluster registration status |
+| Policy edited then reverted | Which Helm/Kustomize/operator/GitOps source is reconciling? |
+| Project narrowed then old assets unmanageable | Were lifecycle plans and scope for subsequent operations reviewed? |
 
-Khi đọc kết quả, gắn chúng với cùng instance Argo CD, cùng cluster đích và cùng thời điểm. Một kube-context đang chọn cluster khác có thể khiến lệnh kiểm chứng sự tồn tại của resource dẫn đến kết luận sai.
+When reading results, tie them to the same Argo CD instance, the same target cluster, and the same point in time. A kube-context pointing to another cluster can make commands checking resource existence lead to wrong conclusions.
 
-Không chữa lỗi bằng cách mở `server: "*"` và `namespace: "*"` trước khi biết lớp nào từ chối operation. Mục tiêu của điều tra là xác định điều kiện sai hoặc nhu cầu quyền thật, rồi sửa đúng nguồn tương ứng.
+Do not fix errors by opening `server: "*"` and `namespace: "*"` before knowing which layer rejected the operation. The goal of investigation is to identify the misconfiguration or true permission need, then fix the corresponding source.
 
-## 14. Kết quả cần đạt
+## 14. Expected outcomes
 
-Bạn cần đọc được destination như một cặp cluster–namespace, giải thích được allow/deny của những cặp cụ thể và kiểm tra namespace cuối của resource sau render.
+You should be able to read a destination as a cluster–namespace pair, explain allow/deny outcomes for specific pairs, and inspect the final namespace of resources after rendering.
 
-Một policy tốt có phạm vi rõ, nguồn quản lý ổn định và ví dụ kiểm chứng cả trường hợp thành công lẫn bị chặn. Khi kết hợp thêm inventory cluster, quyền thực thi và kế hoạch lifecycle tài nguyên, giới hạn destination trở thành một ranh giới vận hành có thể review trong GitOps.
+A good policy has a clear scope, a stable management source, and test cases verifying both allowed and blocked scenarios. Combined with cluster inventories, execution permissions, and resource lifecycle plans, destination restrictions become a reviewable operational boundary in GitOps.

@@ -1,35 +1,35 @@
-# Ghép nhiều luồng tương tác (multiplexing) và định danh từng luồng
+# Multiplexing Interaction Streams and Stream Identification
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt một kết nối RSocket với các luồng tương tác chạy bên trong kết nối đó.
-- Giải thích multiplexing và cách frame được gắn với từng stream ID.
-- Mô tả quy tắc cấp stream ID trong mô hình client/server.
-- Phân biệt frame ở cấp kết nối với frame ở cấp luồng.
-- Hiểu cách các luồng hoạt động đồng thời, kết thúc hoặc bị hủy độc lập.
-- Đọc log và thiết kế kiểm thử để xác minh nhiều tương tác đang dùng chung một kết nối.
+- Distinguish an RSocket connection from the interaction streams running inside that connection.
+- Explain multiplexing and how frames are associated with each stream ID.
+- Describe stream ID allocation rules in the client/server model.
+- Distinguish connection-level frames from stream-level frames.
+- Understand how streams operate concurrently, complete, or get cancelled independently.
+- Read logs and design tests to verify multiple interactions sharing a single connection.
 
-## Kết nối và luồng là hai khái niệm khác nhau
+## Connection and Stream Are Different Concepts
 
-Một kết nối RSocket được thiết lập trên một transport như TCP hoặc WebSocket. Kết nối đó tạo ra một phiên giao tiếp giữa hai peer. Trong phiên này, hai bên có thể khởi tạo nhiều tương tác độc lập.
+An RSocket connection is established over a transport such as TCP or WebSocket. That connection creates a communication session between two peers. Within this session, both sides can initiate multiple independent interactions.
 
-Mỗi tương tác được gọi là một **stream**. Stream có thể biểu diễn request-response, fire-and-forget, request-stream hoặc request-channel. Nhiều stream có thể cùng tồn tại trên một kết nối vật lý. Việc ghép các stream đó vào cùng kết nối được gọi là **multiplexing**.
+Each interaction is called a **stream**. A stream can represent request-response, fire-and-forget, request-stream, or request-channel. Multiple streams can coexist on a single physical connection. Combining those streams onto the same connection is called **multiplexing**.
 
-Ví dụ, một ứng dụng theo dõi danh mục đầu tư có thể đồng thời:
+For example, a portfolio tracking application can concurrently:
 
-- Gửi yêu cầu lấy thông tin tài khoản và chờ một phản hồi.
-- Đăng ký luồng giá của một mã chứng khoán.
-- Gửi thao tác cập nhật danh mục trong một phiên hai chiều.
+- Send a request to fetch account details and wait for a single response.
+- Subscribe to a price stream for a stock symbol.
+- Send portfolio updates in a bidirectional session.
 
-Ba tương tác này có thể dùng chung một kết nối RSocket. Mỗi tương tác có stream ID riêng để hai peer biết frame nhận được thuộc về hoạt động nào.
+These three interactions can share a single RSocket connection. Each interaction has its own stream ID so both peers know which operation a received frame belongs to.
 
 ```mermaid
 flowchart TB
-    C[Java client] <-->|Một kết nối TCP hoặc WebSocket| R[RSocket connection]
+    C[Java client] <-->|One TCP or WebSocket connection| R[RSocket connection]
     R <--> S[RSocket server]
-    subgraph M["Các stream trên cùng kết nối"]
+    subgraph M["Streams on the same connection"]
         A["Stream 1: request-response"]
         B["Stream 3: request-stream"]
         D["Stream 5: request-channel"]
@@ -39,23 +39,23 @@ flowchart TB
     R --- D
 ```
 
-Sơ đồ chỉ minh họa các stream logic. Trong mạng, dữ liệu của chúng vẫn được đóng thành frame và truyền qua cùng transport connection.
+The diagram only illustrates logical streams. On the network, their data is still packaged into frames and transmitted over the same transport connection.
 
-## Multiplexing hoạt động như thế nào?
+## How Does Multiplexing Work?
 
-RSocket đóng gói thông tin tương tác thành các frame. Mỗi frame có phần header, trong đó có stream ID và loại frame cùng các cờ liên quan. Phần còn lại tùy loại frame có thể chứa thông tin điều khiển, metadata hoặc data payload.
+RSocket packages interaction data into frames. Each frame has a header containing the stream ID, frame type, and relevant flags. Depending on the frame type, the remainder may contain control information, metadata, or data payload.
 
-Ở mức khái niệm, header cho biết:
+Conceptually, the header indicates:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Stream ID | Xác định stream mà frame thuộc về |
-| Frame type | Cho biết đây là frame thiết lập, payload, yêu cầu thêm dữ liệu, hủy hay lỗi |
-| Flags | Mang các cờ điều khiển tùy loại frame |
+| Stream ID | Identifies the stream to which the frame belongs |
+| Frame type | Indicates whether this is setup, payload, demand request, cancel, or error |
+| Flags | Carries control flags specific to the frame type |
 
-Stream ID giúp bên nhận phân luồng frame tới đúng state machine của tương tác. Khi nhiều tương tác đang hoạt động, frame của chúng có thể xen kẽ nhau trên kết nối.
+The stream ID lets the receiver route the frame to the right interaction state machine. When multiple interactions are active, their frames can interleave on the connection.
 
-Ví dụ, client khởi tạo ba tương tác. Server có thể gửi phản hồi của stream 3 trước, sau đó gửi phản hồi của stream 1, rồi tiếp tục phát dữ liệu cho stream 3. Client dựa vào stream ID để ghép từng frame với đúng tương tác.
+For example, the client initiates three interactions. The server can send a response for stream 3 first, then send the response for stream 1, and then continue emitting data for stream 3. The client relies on the stream ID to match each frame to the corresponding interaction.
 
 ```mermaid
 sequenceDiagram
@@ -71,113 +71,113 @@ sequenceDiagram
     S-->>C: PAYLOAD (stream 5)
 ```
 
-Đây là ví dụ minh họa thứ tự frame có thể xen kẽ; không có yêu cầu stream 1 phải kết thúc trước khi stream 3 bắt đầu. Một stream có thể tiếp tục hoạt động trong khi stream khác đã hoàn tất hoặc bị hủy.
+This example illustrates how frame order can interleave; there is no requirement for stream 1 to finish before stream 3 starts. One stream can keep running while another stream has completed or been cancelled.
 
-Multiplexing cũng không có nghĩa mỗi stream sở hữu một socket riêng. Các frame của nhiều stream cùng chia sẻ một kết nối và băng thông của kết nối đó.
+Multiplexing also does not mean each stream owns a dedicated socket. Frames from multiple streams share a single connection and that connection's bandwidth.
 
-## Quy tắc định danh stream
+## Stream Identification Rules
 
-### Stream ID nằm trong header của frame
+### Stream ID Lives in the Frame Header
 
-RSocket dùng stream ID để định danh một tương tác trong phạm vi một kết nối. Theo định dạng frame, stream ID là trường 31 bit trong header. Giá trị **0** được dành cho frame ở cấp kết nối; các tương tác thông thường sử dụng stream ID khác 0.
+RSocket uses a stream ID to identify an interaction within the scope of a connection. Per the frame format, the stream ID is a 31-bit field in the header. The value **0** is reserved for connection-level frames; regular interactions use non-zero stream IDs.
 
-Stream ID được cấp bởi peer khởi tạo tương tác. Trong mô hình client/server thông thường:
+The stream ID is assigned by the peer initiating the interaction. In the standard client/server model:
 
-- Client khởi tạo stream bằng các ID lẻ: 1, 3, 5, 7, ...
-- Server khởi tạo stream bằng các ID chẵn: 2, 4, 6, 8, ...
+- The client initiates streams with odd IDs: 1, 3, 5, 7, ...
+- The server initiates streams with even IDs: 2, 4, 6, 8, ...
 
-Mỗi peer tăng ID của mình thêm 2 khi tạo stream tiếp theo. Quy tắc chẵn/lẻ giúp hai phía có thể khởi tạo tương tác độc lập mà không cấp trùng ID trên cùng kết nối.
+Each peer increments its ID by 2 when creating the next stream. The odd/even rule lets both sides initiate interactions independently without colliding on IDs over the same connection.
 
-| Bên khởi tạo | Các ID minh họa | Quy tắc |
+| Initiator | Example IDs | Rule |
 |---|---|---|
-| Client | 1, 3, 5, 7, ... | Bắt đầu từ số lẻ và tăng 2 |
-| Server | 2, 4, 6, 8, ... | Bắt đầu từ số chẵn và tăng 2 |
-| Cấp kết nối | 0 | Không đại diện cho một stream nghiệp vụ |
+| Client | 1, 3, 5, 7, ... | Starts with odd numbers and increments by 2 |
+| Server | 2, 4, 6, 8, ... | Starts with even numbers and increments by 2 |
+| Connection level | 0 | Does not represent a business stream |
 
-Trong một tương tác, cả hai phía dùng cùng stream ID để trao đổi các frame thuộc tương tác đó. Ví dụ, client mở request-stream với ID 3 thì các frame phản hồi của server cũng mang ID 3. Nếu server chủ động mở một tương tác mới với client, server cấp một ID chẵn riêng cho stream mới đó.
+Within an interaction, both sides use the same stream ID to exchange frames belonging to that interaction. For instance, if the client opens a request-stream with ID 3, the server's response frames also carry ID 3. If the server proactively opens a new interaction toward the client, the server allocates a separate even ID for that new stream.
 
-### Stream ID có phạm vi theo kết nối
+### Stream ID Is Connection-Scoped
 
-Stream ID không phải mã định danh toàn cục. ID 3 trên kết nối A và ID 3 trên kết nối B là hai stream khác nhau. Khi ghi log hoặc truy vết, cần ghép stream ID với định danh kết nối hoặc phiên để tránh nhầm lẫn.
+A stream ID is not a global identifier. ID 3 on connection A and ID 3 on connection B are two different streams. When logging or tracing, pair the stream ID with a connection or session identifier to avoid confusion.
 
-Stream ID cũng không phải:
+A stream ID is also not:
 
-- Route name dùng để chọn handler.
-- ID của người dùng, đơn hàng hoặc giao dịch nghiệp vụ.
-- Request ID do ứng dụng tự tạo để chống xử lý trùng.
-- Connection ID dùng để nhận diện phiên transport.
+- A route name used to select a handler.
+- A user, order, or business transaction ID.
+- An application-generated request ID used for deduplication.
+- A connection ID used to identify a transport session.
 
-Các giá trị này có mục đích khác nhau và có thể cùng xuất hiện trong một lần tương tác.
+These values serve different purposes and can coexist within a single interaction.
 
-### Không tự cấp hoặc tái sử dụng stream ID
+### Do Not Manually Assign or Reuse Stream IDs
 
-Stream ID là chi tiết của giao thức và được implementation quản lý. Ứng dụng thường không cần tự tạo hoặc truyền stream ID trong payload. Không nên tự đặt ID theo route hay ID nghiệp vụ.
+The stream ID is a protocol detail managed by the implementation. Applications generally do not need to generate or pass stream IDs in payloads. Never manually set IDs based on routes or business IDs.
 
-Trong cùng một kết nối, stream ID đã được dùng không được tái sử dụng cho một tương tác mới. ID tăng dần theo quy tắc của peer khởi tạo. Khi kết nối được tạo mới, không gian định danh stream của kết nối mới cũng được bắt đầu lại theo quy tắc giao thức.
+Within the same connection, a used stream ID is not reused for a new interaction. IDs increase monotonically per the initiating peer's rule. When a new connection is created, the stream ID space of the new connection starts over according to protocol rules.
 
-## Frame cấp kết nối và frame cấp stream
+## Connection-Level Frames vs. Stream-Level Frames
 
-Không phải frame nào cũng thuộc về một tương tác riêng. RSocket có các frame điều khiển ở cấp kết nối, thường dùng stream ID bằng 0, và các frame thuộc một stream cụ thể.
+Not every frame belongs to a specific interaction. RSocket has connection-level control frames, typically using stream ID 0, and frames belonging to a specific stream.
 
-| Phạm vi | Ví dụ frame | Vai trò |
+| Scope | Example Frame | Role |
 |---|---|---|
-| Kết nối | SETUP | Khởi tạo phiên RSocket và thương lượng thông tin cần thiết |
-| Kết nối | KEEPALIVE | Duy trì hoặc kiểm tra trạng thái kết nối |
-| Kết nối | LEASE | Điều tiết quyền khởi tạo tương tác khi cơ chế lease được sử dụng |
-| Kết nối | ERROR với stream ID 0 | Báo lỗi ở cấp kết nối |
-| Stream | REQUEST_RESPONSE | Khởi tạo tương tác cần một phản hồi |
-| Stream | REQUEST_FNF | Khởi tạo tương tác fire-and-forget |
-| Stream | REQUEST_STREAM | Khởi tạo tương tác một yêu cầu, nhiều phản hồi |
-| Stream | REQUEST_CHANNEL | Khởi tạo tương tác hai luồng dữ liệu |
-| Stream | PAYLOAD | Chuyển data và/hoặc metadata của tương tác |
-| Stream | REQUEST_N | Yêu cầu thêm số phần tử trong stream có điều tiết demand |
-| Stream | CANCEL | Hủy một tương tác cụ thể |
-| Stream | ERROR hoặc PAYLOAD có cờ COMPLETE | Kết thúc stream bằng lỗi hoặc báo hoàn tất |
+| Connection | SETUP | Initializes the RSocket session and negotiates required parameters |
+| Connection | KEEPALIVE | Maintains or checks connection liveness |
+| Connection | LEASE | Regulates interaction initiation rights when the lease mechanism is used |
+| Connection | ERROR with stream ID 0 | Reports a connection-level error |
+| Stream | REQUEST_RESPONSE | Initiates an interaction expecting one response |
+| Stream | REQUEST_FNF | Initiates a fire-and-forget interaction |
+| Stream | REQUEST_STREAM | Initiates a single-request, multiple-response interaction |
+| Stream | REQUEST_CHANNEL | Initiates a bidirectional two-stream interaction |
+| Stream | PAYLOAD | Transfers data and/or metadata of an interaction |
+| Stream | REQUEST_N | Requests additional elements in a demand-regulated stream |
+| Stream | CANCEL | Cancels a specific interaction |
+| Stream | ERROR or PAYLOAD with COMPLETE flag | Ends a stream with an error or signals completion |
 
-Bảng là phần nhận diện các frame thường gặp; một số loại frame có quy tắc cờ và trạng thái chi tiết riêng trong giao thức.
+The table highlights commonly encountered frames; certain frame types have specific flag and state rules in the protocol.
 
-Một điểm quan trọng: **stream ID bằng 0 không phải stream đầu tiên**. Nó biểu thị phạm vi kết nối. Các frame của tương tác thông thường phải gắn với ID stream tương ứng.
+An important point: **stream ID 0 is not the first stream**. It denotes connection scope. Regular interaction frames must carry their corresponding stream ID.
 
-## Vòng đời của một stream
+## Lifecycle of a Stream
 
-Một stream thường bắt đầu khi một peer gửi frame khởi tạo tương tác. Peer còn lại xử lý yêu cầu và có thể gửi payload, tín hiệu hoàn tất hoặc lỗi theo kiểu tương tác.
+A stream typically begins when a peer sends an interaction-initiating frame. The other peer handles the request and can send payloads, completion signals, or errors according to the interaction model.
 
-Ở mức khái niệm, vòng đời gồm:
+Conceptually, the lifecycle consists of:
 
-1. **Khởi tạo:** một peer cấp stream ID và gửi frame mở đầu tương tác.
-2. **Đang hoạt động:** hai bên trao đổi payload và các frame điều khiển thuộc stream.
-3. **Kết thúc:** stream hoàn tất, phát sinh lỗi hoặc bị hủy.
-4. **Giải phóng trạng thái:** implementation dọn tài nguyên và state liên quan tới stream.
+1. **Initiation:** one peer allocates a stream ID and sends the opening frame of the interaction.
+2. **Active:** both sides exchange payloads and control frames belonging to the stream.
+3. **Termination:** the stream completes, encounters an error, or is cancelled.
+4. **State cleanup:** the implementation cleans up resources and state associated with the stream.
 
-Các stream có vòng đời riêng. Khi stream 3 hoàn tất, stream 5 trên cùng kết nối vẫn có thể tiếp tục. Khi client hủy stream 5, stream 3 không tự động bị hủy theo.
+Streams have independent lifecycles. When stream 3 completes, stream 5 on the same connection can continue. When the client cancels stream 5, stream 3 is not automatically cancelled along with it.
 
-Ngược lại, nếu kết nối vật lý bị đóng hoặc phiên RSocket gặp lỗi cấp kết nối, tất cả stream đang phụ thuộc vào kết nối đó đều bị ảnh hưởng. Đây là ranh giới quan trọng giữa lỗi của một tương tác và lỗi của toàn phiên.
+Conversely, if the physical connection closes or the RSocket session encounters a connection-level error, all streams depending on that connection are affected. This is an important boundary between a single interaction's failure and a whole-session failure.
 
-### Hủy một stream không đồng nghĩa đóng kết nối
+### Cancelling a Stream Does Not Close the Connection
 
-Ví dụ, client đang nhận dữ liệu giá qua request-stream. Khi người dùng rời màn hình, client có thể hủy subscription tương ứng. Việc hủy được truyền xuống tầng RSocket để kết thúc stream đó. Các request-response khác đang chạy trên cùng kết nối vẫn có thể tiếp tục.
+For example, a client is receiving price data via a request-stream. When the user leaves the screen, the client can cancel the corresponding subscription. The cancellation propagates down to the RSocket layer to terminate that stream. Other request-response calls running on the same connection can still continue.
 
-Chỉ đóng requester hoặc kết nối mới tác động đến toàn bộ các tương tác còn gắn với kết nối đó. Vì vậy, quản lý subscription và vòng đời kết nối là hai trách nhiệm khác nhau.
+Only closing the requester or connection impacts all remaining interactions attached to that connection. Therefore, managing subscriptions and managing connection lifecycle are two separate responsibilities.
 
-## Điều tiết luồng diễn ra theo từng stream
+## Flow Control Happens Per Stream
 
-Multiplexing cho phép nhiều stream chia sẻ kết nối; backpressure giúp điều tiết lượng dữ liệu được phát trong một stream. Với request-stream và request-channel, bên nhận có thể gửi REQUEST_N để yêu cầu thêm một số lượng phần tử. Khi có nhiều stream, demand được theo dõi theo từng stream.
+Multiplexing lets multiple streams share a connection; backpressure regulates the amount of data emitted within a stream. With request-stream and request-channel, the receiver can send REQUEST_N to ask for an additional number of elements. When multiple streams exist, demand is tracked per stream.
 
-Ví dụ:
+For example:
 
-- Stream 3 đang theo dõi giá và chỉ yêu cầu thêm 10 phần tử.
-- Stream 5 đang trao đổi dữ liệu cộng tác và có demand riêng.
-- Việc yêu cầu thêm phần tử ở stream 5 không có nghĩa client đã yêu cầu thêm phần tử ở stream 3.
+- Stream 3 is watching prices and only requests 10 more elements.
+- Stream 5 is exchanging collaborative data and has its own demand.
+- Requesting more elements on stream 5 does not mean the client requested more elements on stream 3.
 
-Điều này cho phép mỗi tương tác thể hiện tốc độ tiêu thụ phù hợp. Tuy nhiên, các stream vẫn dùng chung socket, bộ đệm, băng thông và tài nguyên xử lý. Một consumer chậm không nhất thiết làm mất demand của stream khác, nhưng tải chung hoặc nghẽn ở transport vẫn có thể ảnh hưởng đến toàn kết nối.
+This lets each interaction express an appropriate consumption pace. However, streams still share the socket, buffers, bandwidth, and processing resources. A slow consumer does not necessarily remove demand from another stream, but shared load or transport congestion can still impact the entire connection.
 
-Không nên nhầm REQUEST_N với số byte. Demand biểu thị số phần tử mà bên nhận muốn nhận tiếp trong luồng, không phải dung lượng dữ liệu tính bằng byte.
+Do not confuse REQUEST_N with byte count. Demand represents the number of elements the receiver wants next in the stream, not data size in bytes.
 
-## Ví dụ với Spring RSocketRequester
+## Example with Spring RSocketRequester
 
-Trong Spring, một `RSocketRequester` đã kết nối đại diện cho phiên giao tiếp mà ứng dụng dùng để tạo các request. Ta có thể tạo nhiều tương tác từ cùng requester; implementation RSocket sẽ quản lý stream ID và ghép frame trên kết nối tương ứng.
+In Spring, a connected `RSocketRequester` represents the communication session that the application uses to make requests. Multiple interactions can be created from the same requester; the RSocket implementation manages stream IDs and multiplexes frames over the corresponding connection.
 
-Ví dụ, một client vừa lấy thông tin tài khoản vừa theo dõi giá:
+For example, a client both fetches account information and watches prices:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -217,83 +217,82 @@ class PortfolioClient {
             error -> System.err.println("Price stream failed: " + error)
         );
 
-        // Khi màn hình theo dõi giá đóng, hủy subscription này.
-        // Việc hủy stream không yêu cầu đóng toàn bộ requester.
-        // Caller giữ Disposable ở lifecycle owner và gọi dispose()
-        // khi không còn cần stream.
+        // When the price-watching screen closes, cancel this subscription.
+        // Cancelling the stream does not require closing the entire requester.
+        // Caller retains the Disposable in the lifecycle owner and calls dispose()
+        // when the stream is no longer needed.
         return priceSubscription;
     }
 }
 ```
 
-Hai request được khởi tạo từ cùng requester. Tại tầng giao thức, mỗi tương tác có stream ID riêng: request-response có một stream, request-stream có một stream khác. Các frame phản hồi có thể xen kẽ nhưng vẫn được ghép đúng với subscriber tương ứng.
+Both requests are initiated from the same requester. At the protocol layer, each interaction gets its own stream ID: the request-response has one stream, and the request-stream has another. Response frames can interleave while still being matched to their respective subscribers.
 
-Đoạn code minh họa cách tạo hai tương tác. Trong ứng dụng thực tế, cần lưu `Disposable` vào đối tượng quản lý vòng đời để hủy subscription đúng lúc. Việc gọi `dispose()` sẽ hủy đăng ký phía client và được chuyển thành tín hiệu hủy stream khi tương tác còn hoạt động.
+This snippet illustrates creating two interactions. In a real application, store the `Disposable` in a lifecycle-managed owner to cancel the subscription at the right time. Calling `dispose()` cancels the client-side subscription and translates into a stream cancellation signal while the interaction is active.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Mỗi request cần một TCP connection riêng | Nhiều tương tác có thể dùng chung một RSocket connection |
-| Stream ID là ID nghiệp vụ | Stream ID chỉ định danh tương tác trong phạm vi một kết nối |
-| Stream ID 0 là stream đầu tiên | 0 dành cho frame ở cấp kết nối |
-| Server chỉ có thể phản hồi các stream do client mở | Server cũng có thể khởi tạo tương tác riêng và dùng ID chẵn |
-| Request-channel có hai stream ID vì hai chiều | Hai chiều dữ liệu thuộc cùng một stream ID |
-| Hủy một stream sẽ đóng socket | Hủy stream chỉ kết thúc tương tác đó; đóng kết nối ảnh hưởng toàn phiên |
-| Multiplexing khiến các stream hoàn toàn độc lập về hiệu năng | Các stream vẫn chia sẻ transport và tài nguyên kết nối |
+| Every request needs its own TCP connection | Multiple interactions can share a single RSocket connection |
+| Stream ID is a business ID | Stream ID only identifies an interaction within the scope of one connection |
+| Stream ID 0 is the first stream | 0 is reserved for connection-level frames |
+| Only the client can initiate streams and server only responds | The server can also initiate its own interactions using even IDs |
+| Request-channel has two stream IDs because it is bidirectional | Both data directions belong to the same stream ID |
+| Cancelling a stream closes the socket | Cancelling a stream ends only that interaction; closing the connection affects the whole session |
+| Multiplexing makes streams completely independent in performance | Streams still share transport and connection resources |
 
-## Quan sát và chẩn đoán multiplexing
+## Observing and Troubleshooting Multiplexing
 
-Khi debug hệ thống, chỉ ghi stream ID thường chưa đủ vì cùng ID có thể xuất hiện trên nhiều kết nối. Một bản ghi log hữu ích nên có:
+When debugging a system, logging only the stream ID is usually insufficient because the same ID can appear on multiple connections. Useful log entries should include:
 
-- Connection ID hoặc session ID do ứng dụng/implementation cung cấp.
-- Stream ID nếu thư viện cho phép quan sát.
-- Route hoặc tên thao tác nghiệp vụ.
-- Kiểu tương tác: request-response, fire-and-forget, request-stream hay request-channel.
-- Thời điểm bắt đầu và kết thúc.
-- Kết quả: complete, cancel, error hoặc connection closed.
-- Request ID nghiệp vụ nếu cần liên kết log qua nhiều dịch vụ.
+- Connection ID or session ID provided by the application/implementation.
+- Stream ID if the library exposes it.
+- Route or business operation name.
+- Interaction type: request-response, fire-and-forget, request-stream, or request-channel.
+- Start and end timestamps.
+- Outcome: complete, cancel, error, or connection closed.
+- Business request ID if log correlation across services is needed.
 
-Không nên dùng stream ID làm khóa theo dõi lâu dài hoặc đưa nó vào dữ liệu nghiệp vụ. Nó là định danh giao thức có phạm vi và vòng đời gắn với kết nối.
+Do not use the stream ID as a long-term tracking key or embed it into business data. It is a protocol identifier whose scope and lifecycle are tied to the connection.
 
-Một số chỉ số có ích khi vận hành:
+Useful operational metrics include:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| Số kết nối đang mở | Tài nguyên socket và quy mô phiên giao tiếp |
-| Số stream đang hoạt động trên mỗi kết nối | Mức độ multiplexing và tải trên từng phiên |
-| Thời gian sống của stream | Stream bị treo hoặc kéo dài bất thường |
-| Tỷ lệ complete, cancel và error | Chất lượng vòng đời tương tác |
-| Số lượng phần tử được yêu cầu và phát | Nhu cầu tiêu thụ và tốc độ dữ liệu |
-| Lỗi cấp kết nối | Sự cố ảnh hưởng đồng thời nhiều stream |
+| Open connections | Socket resources and session scale |
+| Active streams per connection | Degree of multiplexing and load per session |
+| Stream lifetime | Hung or abnormally long-running streams |
+| Complete, cancel, and error rates | Interaction lifecycle health |
+| Requested and emitted element counts | Consumption demand and data rate |
+| Connection-level errors | Incidents impacting multiple streams simultaneously |
 
-Nếu một thao tác thất bại, trước tiên xác định lỗi thuộc stream hay thuộc kết nối. Lỗi stream thường chỉ ảnh hưởng một tương tác. Lỗi kết nối có thể làm gián đoạn tất cả tương tác đang chạy qua phiên đó.
+If an operation fails, first determine whether the error belongs to the stream or to the connection. A stream error typically affects only one interaction. A connection error can disrupt all interactions running over that session.
 
-## Kiểm thử nhiều stream trên một kết nối
+## Testing Multiple Streams Over One Connection
 
-Một bài kiểm thử multiplexing nên xác minh hành vi quan sát được, không chỉ xác minh từng handler chạy riêng lẻ.
+A multiplexing test should verify observable behavior, not just that individual handlers run in isolation.
 
-Có thể thực hiện theo trình tự:
+You can follow this sequence:
 
-1. Thiết lập một kết nối RSocket giữa client và server.
-2. Khởi tạo đồng thời một request-response và một request-stream qua cùng requester.
-3. Cho server phát nhiều phần tử trong request-stream trong khi request-response vẫn đang chờ xử lý.
-4. Xác minh client nhận đúng phản hồi và các phần tử thuộc đúng subscriber.
-5. Hủy request-stream và xác minh request-response hoặc tương tác khác vẫn hoạt động.
-6. Đóng kết nối và xác minh các stream còn lại nhận được tín hiệu kết thúc hoặc lỗi phù hợp.
+1. Establish an RSocket connection between client and server.
+2. Concurrently initiate a request-response and a request-stream via the same requester.
+3. Have the server emit multiple elements in the request-stream while the request-response is still pending.
+4. Verify the client receives the right responses and elements belong to the right subscribers.
+5. Cancel the request-stream and verify the request-response or other interactions still work.
+6. Close the connection and verify remaining streams receive the appropriate termination or error signals.
 
-Khi kiểm tra ở mức frame, có thể xác minh ID khác 0 của từng tương tác, quy tắc chẵn/lẻ của bên khởi tạo và việc frame phản hồi dùng đúng ID của stream đã mở. Khi chỉ kiểm thử ở API Spring, không nhất thiết phải phụ thuộc vào stream ID nội bộ; hãy tập trung vào việc các tương tác đồng thời được ghép đúng và có vòng đời độc lập.
+When testing at the frame level, you can verify non-zero IDs for each interaction, the initiator's odd/even rule, and that response frames use the opened stream's ID. When testing only at the Spring API level, you do not strictly need to rely on internal stream IDs; focus on verifying that concurrent interactions are routed accurately and have independent lifecycles.
 
-## Khi thiết kế ứng dụng
+## When Designing Applications
 
-Khi một tính năng cần nhiều tương tác realtime, hãy xác định rõ:
+When a feature requires multiple realtime interactions, clearly determine:
 
-- Những thao tác nào nên chia thành các stream độc lập.
-- Những dữ liệu nào nên trao đổi hai chiều trong cùng request-channel.
-- Stream nào cần demand và giới hạn tốc độ phát.
-- Khi nào một stream cần bị hủy và thành phần nào sở hữu subscription.
-- Những lỗi nào chỉ kết thúc một stream và lỗi nào buộc phải tạo lại kết nối.
-- Log và metric nào giúp liên kết stream với kết nối và nghiệp vụ.
+- Which operations should be split into independent streams.
+- Which data should be exchanged bidirectionally in the same request-channel.
+- Which streams require demand and emission rate limits.
+- When a stream needs to be cancelled and which component owns the subscription.
+- Which errors only terminate one stream and which force recreating the connection.
+- Which logs and metrics correlate streams with connections and business operations.
 
-Multiplexing giúp một kết nối phục vụ nhiều tương tác đồng thời và giảm nhu cầu quản lý nhiều kết nối riêng. Để khai thác đúng, ứng dụng cần quản lý stream theo vòng đời, quan sát stream ID trong đúng phạm vi kết nối và tính đến các giới hạn tài nguyên chung của transport.
-
+Multiplexing allows a single connection to serve multiple concurrent interactions and reduces the need to manage separate connections. To use it effectively, applications must manage stream lifecycles, interpret stream IDs within the proper connection scope, and account for shared transport resource limits.

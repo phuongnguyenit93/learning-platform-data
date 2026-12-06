@@ -1,39 +1,39 @@
-# Viết inventory tĩnh bằng YAML hoặc INI trong Ansible
+# Writing Static Inventory in YAML or INI in Ansible
 
-Trong Ansible, **inventory** là nơi xác định *máy nào* sẽ được quản lý, *máy thuộc nhóm nào* và những biến kết nối hoặc cấu hình nào gắn với từng máy, nhóm. Một playbook có thể mô tả việc cài đặt ứng dụng rất chính xác, nhưng nếu inventory chọn sai máy thì kết quả vẫn có thể tác động sai môi trường.
+In Ansible, the **inventory** is where you define *which machines* will be managed, *which groups they belong to*, and which connection or configuration variables are attached to each machine or group. A playbook may describe installing an application very accurately, but if the inventory selects the wrong machines, the result can still affect the wrong environment.
 
-Bài này thuộc chương **Inventory** của module tự động hóa cấu hình hạ tầng bằng Ansible. Mục tiêu là tự viết được **inventory tĩnh** (*static inventory*) bằng **INI** hoặc **YAML**, hiểu cách khai báo host, group, group con và biến, rồi kiểm tra chính xác danh sách máy trước khi chạy playbook. Kiến thức này là nền tảng để kết hợp inventory với kết nối SSH, playbook, module, biến Jinja2, roles, collections và Ansible Vault khi quản trị nhiều máy nhất quán.
+This lesson belongs to the **Inventory** chapter of the infrastructure configuration automation module with Ansible. The goal is to write a **static inventory** in **INI** or **YAML**, understand how to declare hosts, groups, child groups, and variables, and accurately inspect the machine list before running a playbook. This knowledge is the foundation for combining inventory with SSH connections, playbooks, modules, Jinja2 variables, roles, collections, and Ansible Vault when operating many machines consistently.
 
-## 1. Inventory tĩnh là gì và khi nào nên dùng?
+## 1. What Is a Static Inventory and When Should You Use It?
 
-Inventory tĩnh là danh sách các máy hoặc nhóm máy được khai báo trong tệp do người quản trị duy trì. Thông thường danh sách này ít thay đổi hoặc được cập nhật có chủ đích thông qua Git.
+A static inventory is a list of machines or machine groups declared in a file maintained by an administrator. Typically, this list changes infrequently or is updated intentionally through Git.
 
-Ví dụ, một dự án có ba máy:
+For example, a project has three machines:
 
-| Tên trong inventory | Địa chỉ kết nối | Nhóm | Vai trò |
+| Inventory name | Connection address | Group | Role |
 | --- | --- | --- | --- |
-| `web01` | `192.0.2.11` | `webservers` | Máy web thứ nhất |
-| `web02` | `192.0.2.12` | `webservers` | Máy web thứ hai |
-| `db01` | `192.0.2.21` | `dbservers` | Máy cơ sở dữ liệu |
+| `web01` | `192.0.2.11` | `webservers` | First web server |
+| `web02` | `192.0.2.12` | `webservers` | Second web server |
+| `db01` | `192.0.2.21` | `dbservers` | Database server |
 
-Các địa chỉ thuộc dải `192.0.2.0/24` chỉ dành cho ví dụ tài liệu; cần thay bằng địa chỉ thật của môi trường do bạn quản lý.
+Addresses in the `192.0.2.0/24` range are reserved for documentation examples only; replace them with real addresses in the environment you manage.
 
-Với danh sách trên, bạn có thể yêu cầu Ansible:
+With this list, you can instruct Ansible to:
 
-- Chạy task trên cả ba máy bằng mẫu host `all`.
-- Chỉ cập nhật máy web bằng mẫu `webservers`.
-- Chỉ chọn `web01` để thử một thay đổi trước khi triển khai rộng.
-- Áp dụng biến chung cho mọi máy và biến riêng cho từng nhóm hoặc từng host.
+- Run tasks on all three machines using the `all` host pattern.
+- Update only web servers using the `webservers` pattern.
+- Target only `web01` to test a change before rolling it out broadly.
+- Apply common variables to all machines and specific variables to individual groups or hosts.
 
-Inventory trả lời câu hỏi **“thực thi ở đâu và với thông tin nào?”**. Playbook trả lời **“thực thi những công việc gì?”**. Inventory không tự cài phần mềm, không tự kiểm tra kết nối và cũng không tạo ra máy chủ.
+The inventory answers the question **“where to execute and with what information?”**. The playbook answers **“what tasks to execute?”**. An inventory does not install software by itself, does not test connectivity by itself, and does not provision servers.
 
-Inventory tĩnh phù hợp với lab, hệ thống on-premises, nhóm máy ít biến động hoặc danh sách endpoint được quản lý bằng quy trình rõ ràng. Khi máy được tạo/hủy liên tục trên cloud hay hệ thống điều phối, có thể cân nhắc *dynamic inventory* và inventory plugin; đó là cơ chế khác với tệp tĩnh đang học.
+Static inventory suits labs, on-premises systems, relatively static machine groups, or endpoint lists managed by a clear workflow. When machines are continuously created/destroyed on the cloud or by an orchestrator, you can consider *dynamic inventory* and inventory plugins; that is a different mechanism from the static files covered here.
 
-## 2. Các khái niệm cần biết trước khi viết file
+## 2. Concepts to Know Before Writing the File
 
-### Host: tên định danh của máy
+### Host: Identifying Name of a Machine
 
-Một **host** là một mục tiêu trong inventory. Host có thể khai báo bằng tên DNS:
+A **host** is a target in the inventory. A host can be declared using a DNS name:
 
 ```ini
 [webservers]
@@ -41,7 +41,7 @@ web01.example.net
 web02.example.net
 ```
 
-Hoặc bằng **alias** ổn định và một địa chỉ kết nối thực tế:
+Or using a stable **alias** and an actual connection address:
 
 ```ini
 [webservers]
@@ -49,38 +49,38 @@ web01 ansible_host=192.0.2.11
 web02 ansible_host=192.0.2.12
 ```
 
-`web01` là `inventory_hostname`, tên được dùng trong host pattern, log và các biến liên quan. `ansible_host` cho biết địa chỉ đích mà connection plugin sẽ dùng để kết nối. Hai giá trị không bắt buộc giống nhau.
+`web01` is the `inventory_hostname`, the name used in host patterns, logs, and related variables. `ansible_host` specifies the target address that the connection plugin will use to connect. The two values do not have to be identical.
 
-### Group: tập hợp host theo chức năng hoặc môi trường
+### Group: Collection of Hosts by Function or Environment
 
-**Group** giúp áp dụng cùng playbook hoặc biến cho nhiều host. Một máy có thể thuộc **nhiều group** cùng lúc, chẳng hạn `webservers` và `staging`. Các group được dùng để tổ chức phạm vi triển khai; chúng không tự tạo ra sự cách ly mạng hay bảo mật.
+**Groups** help apply the same playbook or variables to multiple hosts. A machine can belong to **multiple groups** at the same time, such as `webservers` and `staging`. Groups are used to organize deployment scope; they do not automatically create network or security isolation.
 
-Ansible có hai group đặc biệt:
+Ansible has two special groups:
 
-- `all`: chứa tất cả các host có trong inventory.
-- `ungrouped`: chứa các host không được đặt trong group do người dùng định nghĩa.
+- `all`: contains every host in the inventory.
+- `ungrouped`: contains hosts not placed in any user-defined group.
 
-Bạn thường không cần khai báo thủ công `ungrouped`; Ansible sẽ tự xác định.
+You normally do not need to declare `ungrouped` manually; Ansible determines it automatically.
 
-### Biến host và biến group
+### Host Variables and Group Variables
 
-**Host variables** (*host vars*) gắn với một máy, ví dụ `ansible_host` hoặc `ansible_user`. **Group variables** (*group vars*) gắn với một nhóm, ví dụ `app_env`, `http_port` hoặc giá trị kết nối chung.
+**Host variables** (*host vars*) are attached to a single machine, such as `ansible_host` or `ansible_user`. **Group variables** (*group vars*) are attached to a group, such as `app_env`, `http_port`, or shared connection values.
 
-Các biến kết nối hay gặp:
+Commonly encountered connection variables:
 
-| Biến | Ý nghĩa | Ví dụ |
+| Variable | Meaning | Example |
 | --- | --- | --- |
-| `ansible_host` | DNS/IP đích thực sự cần kết nối | `192.0.2.11` |
-| `ansible_user` | Tài khoản đăng nhập trên máy đích | `deploy` |
-| `ansible_port` | Cổng kết nối (SSH thường là 22) | `22` |
-| `ansible_connection` | Loại connection plugin | `ssh`, `local` |
-| `ansible_ssh_private_key_file` | Đường dẫn khóa SSH ở control node | `~/.ssh/ansible_deploy` |
+| `ansible_host` | Actual target DNS/IP to connect to | `192.0.2.11` |
+| `ansible_user` | Login account on the target machine | `deploy` |
+| `ansible_port` | Connection port (SSH is usually 22) | `22` |
+| `ansible_connection` | Connection plugin type | `ssh`, `local` |
+| `ansible_ssh_private_key_file` | Path to SSH key on the control node | `~/.ssh/ansible_deploy` |
 
-Nên sử dụng tài khoản có quyền tối thiểu phù hợp; khi task cần quyền quản trị, dùng `become` theo yêu cầu. Không đưa mật khẩu hoặc private key dạng văn bản thuần vào inventory được commit lên Git.
+Use an account with appropriate least privilege; when a task requires administrative privileges, use `become` as needed. Do not put plaintext passwords or private keys into an inventory committed to Git.
 
-## 3. Viết inventory tĩnh bằng INI
+## 3. Writing a Static Inventory in INI
 
-INI dễ đọc với danh sách máy nhỏ. Tạo tệp `inventories/dev/hosts.ini`:
+INI is easy to read for small machine lists. Create the file `inventories/dev/hosts.ini`:
 
 ```ini
 [webservers]
@@ -99,25 +99,25 @@ ansible_user=deploy
 ansible_port=22
 ```
 
-Giải thích:
+Explanation:
 
-1. `[webservers]` khai báo group hai máy web. Mỗi dòng tiếp theo khai báo một host cùng biến gắn với host đó.
-2. `[dbservers]` khai báo group cơ sở dữ liệu. Host `db01` có `ansible_user=dbadmin` nên có thể dùng tài khoản khác với mặc định chung.
-3. `[webservers:vars]` đặt biến cho tất cả host thuộc `webservers`. `app_env=dev` và `http_port=8080` là các biến do dự án đặt, không phải từ khóa đặc biệt của Ansible.
-4. `[all:vars]` đặt biến mặc định cho mọi host; trong ví dụ này là tài khoản `deploy` và cổng kết nối 22.
+1. `[webservers]` declares a group of two web servers. Each subsequent line declares a host along with variables attached to that host.
+2. `[dbservers]` declares the database group. Host `db01` has `ansible_user=dbadmin` so it can use a different account from the common default.
+3. `[webservers:vars]` sets variables for all hosts belonging to `webservers`. `app_env=dev` and `http_port=8080` are project-defined variables, not special Ansible keywords.
+4. `[all:vars]` sets default variables for every host; in this example, the `deploy` account and connection port 22.
 
-Nếu `web01` không có giá trị riêng cho `ansible_user` thì nó nhận `deploy` từ `all`. Host `db01` có giá trị riêng `dbadmin` nên thông thường biến host đó được ưu tiên hơn biến group `all`. Nên để ý các nguồn khác như `host_vars`, biến playbook và tùy chọn chạy vì chúng có thể tiếp tục ảnh hưởng giá trị cuối cùng.
+If `web01` has no specific value for `ansible_user`, it receives `deploy` from `all`. Host `db01` has its own `dbadmin` value, so that host variable normally takes precedence over the `all` group variable. Keep an eye on other sources such as `host_vars`, playbook variables, and run options, as they can further affect the final value.
 
-### INI có hai cách khai báo biến và cách diễn giải khác nhau
+### INI Has Two Variable Declaration Methods with Different Interpretation
 
-Trong inventory INI, **biến viết trên dòng host** có thể được parser diễn giải bằng cú pháp literal của Python. Ví dụ:
+In an INI inventory, **variables written on a host line** can be interpreted by the parser using Python literal syntax. For example:
 
 ```ini
 [webservers]
 web01 ansible_host=192.0.2.11 max_connections=100 enabled=True
 ```
 
-`max_connections=100` thường thành số nguyên, `enabled=True` thường thành boolean. Ngược lại, các giá trị đặt trong section `:vars` được coi là **chuỗi**:
+`max_connections=100` usually becomes an integer, and `enabled=True` usually becomes a boolean. Conversely, values placed in a `:vars` section are treated as **strings**:
 
 ```ini
 [webservers:vars]
@@ -125,24 +125,24 @@ max_connections=100
 enabled=True
 ```
 
-Ở đây hai giá trị trên được đọc dưới dạng chuỗi. Sự khác nhau này có thể tạo lỗi khi đem biến đi so sánh, tính toán hoặc dùng trong template Jinja2. Nếu cần kiểm soát kiểu dữ liệu rõ ràng, **ưu tiên inventory YAML** hoặc chuyển đổi kiểu có chủ đích, chẳng hạn `http_port | int` khi thực sự cần số nguyên.
+Here both values above are read as strings. This difference can cause bugs when comparing, computing, or using variables in Jinja2 templates. If you need explicit control over data types, **prefer a YAML inventory** or convert types intentionally, such as `http_port | int` when an integer is truly needed.
 
-Không nên phụ thuộc vào một chuỗi như `False` trong `:vars` để đại diện boolean; chuỗi không rỗng có thể được coi là đúng ở các ngữ cảnh kiểm tra truthiness. Hãy dùng kiểu YAML chuẩn hoặc chuyển đổi phù hợp.
+Do not rely on a string like `False` in `:vars` to represent a boolean; a non-empty string can evaluate as truthy in truthiness checks. Use standard YAML types or appropriate conversions.
 
-### Cú pháp rút gọn khi có nhiều host tuần tự
+### Shorthand Syntax for Many Sequential Hosts
 
-INI inventory hỗ trợ host range để giảm lặp lại:
+INI inventory supports host ranges to reduce repetition:
 
 ```ini
 [workers]
 worker[01:05].example.net
 ```
 
-Ansible mở rộng biểu thức này thành năm host từ `worker01.example.net` đến `worker05.example.net`. Cách viết hữu ích khi DNS đã theo quy luật cố định. Không dùng range nếu danh sách host thực tế có khoảng trống hoặc nếu mỗi host cần alias hay thông tin kết nối riêng.
+Ansible expands this expression into five hosts from `worker01.example.net` to `worker05.example.net`. This syntax is useful when DNS follows a fixed pattern. Do not use ranges if the actual host list has gaps or if each host needs a distinct alias or connection info.
 
-## 4. Viết inventory tĩnh bằng YAML
+## 4. Writing a Static Inventory in YAML
 
-YAML thể hiện rõ cấu trúc lồng nhau, kiểu dữ liệu và các nhóm con. Tạo tệp `inventories/dev/hosts.yml`:
+YAML clearly expresses nested structure, data types, and child groups. Create the file `inventories/dev/hosts.yml`:
 
 ```yaml
 all:
@@ -166,18 +166,18 @@ all:
           ansible_user: dbadmin
 ```
 
-Hai ví dụ INI và YAML ở các phần 3–4 mô tả **cùng ba host, group và giá trị nghiệp vụ**, nhưng cần chú ý kiểu dữ liệu: YAML diễn giải `8080` là số nguyên, còn giá trị `http_port=8080` trong `[webservers:vars]` của INI là chuỗi. Vì vậy, chúng tương đương về ý nghĩa triển khai dự kiến nhưng chưa chắc hoàn toàn giống nhau về kiểu dữ liệu sau khi parse.
+The INI and YAML examples in sections 3–4 describe **the exact same three hosts, groups, and business values**, but note the data types: YAML parses `8080` as an integer, whereas `http_port=8080` in INI's `[webservers:vars]` is a string. Therefore, they are equivalent in intended deployment meaning, though not necessarily identical in parsed data types.
 
-Trong cấu trúc YAML:
+In the YAML structure:
 
-- `all` là gốc của inventory.
-- `vars` bên dưới `all` chứa biến chung của mọi host.
-- `children` khai báo các group con của `all`.
-- `webservers` và `dbservers` là tên group.
-- `hosts` của mỗi group chứa tên host và các biến dành riêng cho host.
-- `vars` của `webservers` chỉ áp dụng cho các host thuộc group web.
+- `all` is the root of the inventory.
+- `vars` beneath `all` contains variables shared by all hosts.
+- `children` declares child groups of `all`.
+- `webservers` and `dbservers` are group names.
+- `hosts` of each group contains host names and host-specific variables.
+- `vars` of `webservers` applies only to hosts in the web group.
 
-Nếu một host chưa có biến nào, dùng đối tượng rỗng để làm rõ ý định:
+If a host has no variables yet, use an empty object to make the intent clear:
 
 ```yaml
 all:
@@ -187,11 +187,11 @@ all:
     node01: {}
 ```
 
-**Lưu ý về YAML:** dùng khoảng trắng thay cho tab để thụt lề; giữ đúng cấp `children`, `hosts` và `vars`. Một khóa sai mức lồng nhau có thể khiến Ansible bỏ sót host hoặc hiểu nhầm biến. Những tên file `.yml` và `.yaml` đều thường được dùng cho inventory YAML; đừng gắn đuôi `.yml` cho nội dung thực chất là INI.
+**YAML notes:** use spaces instead of tabs for indentation; maintain the correct levels for `children`, `hosts`, and `vars`. A key at the wrong nesting level can cause Ansible to miss hosts or misinterpret variables. Both `.yml` and `.yaml` extensions are commonly used for YAML inventories; do not give a `.yml` extension to content that is actually INI.
 
-### Những lỗi YAML rất dễ gặp
+### Very Common YAML Mistakes
 
-**Sai: thiếu lớp `hosts` dưới group**
+**Wrong: missing the `hosts` layer beneath the group**
 
 ```yaml
 all:
@@ -201,7 +201,7 @@ all:
         ansible_host: 192.0.2.11
 ```
 
-**Đúng: host đặt dưới `hosts`**
+**Correct: host placed under `hosts`**
 
 ```yaml
 all:
@@ -212,16 +212,16 @@ all:
           ansible_host: 192.0.2.11
 ```
 
-Một lỗi khác là viết lẫn kiểu dữ liệu hoặc biến thành chuỗi vô ý:
+Another mistake is mixing data types or unintentionally turning values into strings:
 
 ```yaml
 webservers:
   vars:
-    http_port: "8080"  # chuỗi
-    enabled: "false"   # chuỗi, không phải boolean
+    http_port: "8080"  # string
+    enabled: "false"   # string, not boolean
 ```
 
-Khi bạn cần số và boolean, nên khai báo:
+When you need numbers and booleans, declare them as:
 
 ```yaml
 webservers:
@@ -230,11 +230,11 @@ webservers:
     enabled: false
 ```
 
-Hai đoạn vừa rồi chỉ minh họa phần nội dung của **một group**; muốn dùng làm inventory hoàn chỉnh, phải đặt group dưới `all.children` hoặc một cấu trúc group YAML hợp lệ khác.
+The two snippets above only illustrate the content of **one group**; to use as a complete inventory, the group must be placed under `all.children` or another valid YAML group structure.
 
-## 5. Tạo group cha, group con và dùng host nhiều nhóm
+## 5. Creating Parent Groups, Child Groups, and Multi-Group Hosts
 
-Nhóm có thể lồng nhau. Ví dụ, dự án có group cha `application`, bao gồm nhóm máy web và nhóm cơ sở dữ liệu:
+Groups can be nested. For example, a project has a parent group `application`, containing the web servers group and the database servers group:
 
 **INI:**
 
@@ -275,7 +275,7 @@ all:
               ansible_host: 192.0.2.21
 ```
 
-Kết quả logic:
+Logical result:
 
 ```text
 all
@@ -287,9 +287,9 @@ all
         └── db01
 ```
 
-Biến `managed_by` của `application` được các host thuộc các group con kế thừa, trừ khi nguồn biến có độ ưu tiên cao hơn ghi đè. Group cha hữu ích để chia sẻ cấu hình liên quan đến một ứng dụng hoặc một môi trường.
+The `managed_by` variable of `application` is inherited by hosts in the child groups, unless overridden by a variable source with higher precedence. Parent groups are useful for sharing configuration related to an application or an environment.
 
-**Một host có thể nằm trong nhiều group**. Ví dụ:
+**A host can belong to multiple groups**. For example:
 
 ```ini
 [webservers]
@@ -301,24 +301,24 @@ web01
 db01
 ```
 
-`web01` là một host duy nhất thuộc cả `webservers` và `monitoring_targets`. Nếu hai group cùng cấp cùng đặt một biến với giá trị khác nhau, kết quả phụ thuộc quy tắc độ ưu tiên và thứ tự xử lý của Ansible. Tránh tạo biến trùng tên mâu thuẫn nếu không có chủ đích; với giá trị riêng cho một máy, đặt ở host vars.
+`web01` is a single host belonging to both `webservers` and `monitoring_targets`. If two sibling groups set the same variable to different values, the result depends on Ansible's precedence rules and processing order. Avoid creating conflicting duplicate variable names unintentionally; for values specific to a single machine, place them in host vars.
 
-### Biến nên đặt ở đâu?
+### Where Should Variables Be Placed?
 
-| Nhu cầu | Nơi đặt gợi ý |
+| Need | Suggested location |
 | --- | --- |
-| Chung cho tất cả máy | `all:vars` hoặc `group_vars/all.yml` |
-| Chung cho nhóm máy web | `webservers:vars` hoặc `group_vars/webservers.yml` |
-| Riêng cho một máy | Inline dưới host hoặc `host_vars/web01.yml` |
-| Cùng cấu hình cho nhóm con | Group cha chứa nhóm con |
-| Giá trị theo môi trường triển khai | Inventory và `group_vars` của từng môi trường |
-| Mật khẩu hoặc token | File biến mã hóa bằng Ansible Vault hoặc hệ thống quản lý secret |
+| Common to all machines | `all:vars` or `group_vars/all.yml` |
+| Common to web servers group | `webservers:vars` or `group_vars/webservers.yml` |
+| Specific to one machine | Inline under the host or `host_vars/web01.yml` |
+| Shared configuration across child groups | Parent group containing the child groups |
+| Values per deployment environment | Inventory and `group_vars` of each environment |
+| Passwords or tokens | Variable files encrypted with Ansible Vault or a secret management system |
 
-Inventory có thể **gắn biến trực tiếp trong cùng file** như các ví dụ trên. Khi số lượng biến tăng lên, tách ra `group_vars` và `host_vars` sẽ dễ bảo trì hơn. Cần giữ cách bố trí nhất quán với cách Ansible tải biến theo inventory hoặc playbook, tránh cùng một biến được khai báo ở nhiều nơi mà không rõ mục đích.
+An inventory can **attach variables directly in the same file** as in the examples above. As the number of variables grows, separating them into `group_vars` and `host_vars` becomes easier to maintain. Keep the layout consistent with how Ansible loads variables per inventory or playbook, avoiding declaring the same variable in multiple places without a clear purpose.
 
-## 6. Chọn đúng inventory khi chạy lệnh
+## 6. Selecting the Right Inventory When Running Commands
 
-Giả sử cấu trúc dự án như sau:
+Suppose the project structure is as follows:
 
 ```text
 ansible-project/
@@ -333,135 +333,135 @@ ansible-project/
     └── site.yml
 ```
 
-Hai tệp `hosts.ini` và `hosts.yml` trong `dev` chỉ là **hai cách viết tương đương để thực hành**. Khi chạy, hãy chỉ định **một tệp** để tránh nạp trùng nguồn inventory. Với dự án thật, nên chọn một định dạng chính và dùng nó nhất quán.
+The two files `hosts.ini` and `hosts.yml` in `dev` are merely **two equivalent ways of writing for practice**. When running, specify **one file** to avoid loading duplicate inventory sources. In a real project, pick one primary format and use it consistently.
 
-Truyền đường dẫn cụ thể bằng `-i`:
+Pass a specific path with `-i`:
 
 ```bash
 ansible-inventory -i inventories/dev/hosts.ini --graph
 ansible-inventory -i inventories/dev/hosts.yml --graph
 ```
 
-Nếu `ansible.cfg` của dự án có:
+If the project's `ansible.cfg` has:
 
 ```ini
 [defaults]
 inventory = ./inventories/dev/hosts.yml
 ```
 
-thì Ansible có thể dùng inventory phát triển mặc định khi bạn không truyền `-i`, miễn là nó thực sự nạp đúng `ansible.cfg`. Dùng `ansible --version` để xem đường dẫn cấu hình đang hoạt động và `ansible-config dump --only-changed` để đối chiếu các thiết lập hiệu lực.
+then Ansible can use the development inventory by default when you omit `-i`, provided it actually loads the right `ansible.cfg`. Use `ansible --version` to check the active config path and `ansible-config dump --only-changed` to verify effective settings.
 
-**Quy tắc an toàn:** với môi trường production, chỉ định rõ đường dẫn inventory và phạm vi host, chẳng hạn:
+**Safety rule:** for the production environment, explicitly specify the inventory path and host scope, for example:
 
 ```bash
 ansible-inventory -i inventories/prod/hosts.yml --graph
 ansible-playbook -i inventories/prod/hosts.yml playbooks/site.yml --limit webservers --check --diff
 ```
 
-`--check` giúp dự đoán thay đổi ở các module có hỗ trợ, `--diff` giúp xem chênh lệch khi module hỗ trợ; không phải một bảo đảm rằng chạy thật sẽ thành công. Nếu cấu hình có bí mật, tránh để chế độ diff làm lộ thông tin trong console hoặc log CI.
+`--check` helps predict changes on supported modules, and `--diff` helps inspect differences when supported by modules; it is not a guarantee that an actual run will succeed. If configurations contain secrets, avoid letting diff mode expose sensitive information in the console or CI logs.
 
-### Nhận biết host pattern
+### Recognizing Host Patterns
 
-Host pattern xác định tập host mà Ansible sẽ chọn trong inventory:
+A host pattern determines the set of hosts Ansible will select from the inventory:
 
-| Host pattern | Ý nghĩa |
+| Host pattern | Meaning |
 | --- | --- |
-| `all` | Tất cả host |
-| `webservers` | Tất cả host trong group `webservers` |
-| `web01` | Chỉ host có tên `web01` |
-| `webservers:dbservers` | Hợp của hai group |
-| `webservers:&staging` | Các host vừa thuộc `webservers` vừa thuộc `staging` |
-| `webservers:!maintenance` | Host của `webservers` nhưng không thuộc `maintenance` |
+| `all` | All hosts |
+| `webservers` | All hosts in group `webservers` |
+| `web01` | Only the host named `web01` |
+| `webservers:dbservers` | Union of the two groups |
+| `webservers:&staging` | Hosts belonging to both `webservers` and `staging` |
+| `webservers:!maintenance` | Hosts in `webservers` that do not belong to `maintenance` |
 
-Các mẫu có dấu `:`, `&`, `!` nên được đặt trong dấu nháy khi truyền cho shell. Nếu một group trong ví dụ chưa được khai báo, pattern liên quan sẽ không tìm thấy host; bạn cần bổ sung group tương ứng trước khi sử dụng.
+Patterns containing `:`, `&`, and `!` should be enclosed in quotes when passed to a shell. If a group in the example has not been declared yet, the corresponding pattern will match no hosts; you must add that group before using it.
 
-**`hosts:` trong playbook cũng dùng host pattern**, còn `--limit` thu hẹp tập host được phép chạy khi invocation diễn ra. Một lỗi thường gặp là playbook có `hosts: all` và inventory mặc định trỏ sang production; do đó phải xác nhận cả file inventory lẫn giá trị `--limit` khi triển khai.
+**`hosts:` in a playbook also uses a host pattern**, while `--limit` narrows the set of hosts allowed to execute during that invocation. A common mistake is having a playbook with `hosts: all` while the default inventory points to production; therefore, always verify both the inventory file and `--limit` value when deploying.
 
-## 7. Kiểm tra inventory trước khi kết nối thật
+## 7. Verifying Inventory Before Making Real Connections
 
-Sau khi tạo file, ưu tiên bước **đọc và kiểm tra cấu trúc mà không SSH tới host**.
+After creating the file, prioritize **reading and checking the structure without SSHing to hosts**.
 
-### Kiểm tra cây group
+### Checking the Group Tree
 
 ```bash
 ansible-inventory -i inventories/dev/hosts.yml --graph
 ```
 
-Với ví dụ ở phần 4, output sẽ biểu thị các group `all`, `webservers`, `dbservers` và các host tương ứng. Định dạng trình bày có thể thay đổi theo phiên bản Ansible.
+With the example in section 4, the output displays `all`, `webservers`, `dbservers`, and the corresponding hosts. Formatting may vary by Ansible version.
 
-### Xem toàn bộ inventory sau khi parse
+### Viewing the Entire Parsed Inventory
 
 ```bash
 ansible-inventory -i inventories/dev/hosts.yml --list
 ```
 
-Lệnh xuất cấu trúc inventory (thường dạng JSON) để bạn kiểm tra host, group và biến có được đọc đúng hay không.
+This command outputs the inventory structure (usually in JSON) so you can verify whether hosts, groups, and variables were read properly.
 
-### Xem biến đã tổng hợp của một host
+### Viewing Merged Variables of a Single Host
 
 ```bash
 ansible-inventory -i inventories/dev/hosts.yml --host web01
 ```
 
-Bạn có thể tìm `ansible_host`, `ansible_user`, `ansible_port`, `app_env` và `http_port`. Đây là cách phát hiện host nhận nhầm biến của group khác hoặc sai kiểu dữ liệu.
+You can look for `ansible_host`, `ansible_user`, `ansible_port`, `app_env`, and `http_port`. This is how you detect a host inheriting the wrong group's variables or having incorrect data types.
 
-### Xem trước tập host phù hợp
+### Previewing the Matching Host Set
 
 ```bash
 ansible -i inventories/dev/hosts.yml webservers --list-hosts
 ansible -i inventories/dev/hosts.yml web01 --list-hosts
 ```
 
-`--list-hosts` giúp kiểm tra phạm vi, **không thực thi module trên host**. Khi đã xác minh inventory và sẵn sàng thử kết nối SSH, có thể chạy:
+`--list-hosts` checks scope **without executing modules on the hosts**. Once the inventory is verified and you are ready to test SSH connectivity, you can run:
 
 ```bash
 ansible -i inventories/dev/hosts.yml webservers -m ansible.builtin.ping
 ```
 
-`ansible.builtin.ping` là **module kiểm tra việc Ansible kết nối và chạy Python trên máy đích**, không phải lệnh ICMP `ping`. Kết nối SSH, thông tin xác thực và Python trên máy đích phải hoạt động; một inventory hợp lệ chưa đủ để bảo đảm tác vụ này thành công.
+`ansible.builtin.ping` is a **module that tests whether Ansible can connect and run Python on the target machine**, not an ICMP `ping` command. SSH connectivity, authentication credentials, and Python on the target machine must all work; a valid inventory alone does not guarantee this task will succeed.
 
-## 8. Sử dụng biến inventory trong playbook và Jinja2
+## 8. Using Inventory Variables in Playbooks and Jinja2
 
-Inventory không chỉ xác định tập host; các biến có thể được tham chiếu trong playbook hoặc template Jinja2.
+Inventory does more than define the host set; variables can be referenced in playbooks or Jinja2 templates.
 
-Ví dụ `playbooks/show-inventory.yml`:
+Example `playbooks/show-inventory.yml`:
 
 ```yaml
 ---
-- name: Xem thông tin host lấy từ inventory
+- name: View host information retrieved from inventory
   hosts: webservers
   gather_facts: false
   tasks:
-    - name: In các giá trị được chọn
+    - name: Print selected values
       ansible.builtin.debug:
         msg:
-          - "Tên inventory: {{ inventory_hostname }}"
-          - "Địa chỉ kết nối: {{ ansible_host | default(inventory_hostname) }}"
-          - "Môi trường: {{ app_env | default('unspecified') }}"
-          - "Cổng HTTP: {{ http_port | int }}"
+          - "Inventory name: {{ inventory_hostname }}"
+          - "Connection address: {{ ansible_host | default(inventory_hostname) }}"
+          - "Environment: {{ app_env | default('unspecified') }}"
+          - "HTTP port: {{ http_port | int }}"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventories/dev/hosts.yml playbooks/show-inventory.yml
 ```
 
-Task `debug` minh họa cách Ansible kết hợp dữ liệu inventory với biểu thức Jinja2. `gather_facts: false` tránh thu thập facts từ host trước khi chạy ví dụ. `inventory_hostname` luôn là tên được định nghĩa trong inventory; địa chỉ kết nối có thể khác thông qua `ansible_host`.
+The `debug` task illustrates how Ansible combines inventory data with Jinja2 expressions. `gather_facts: false` avoids collecting facts from hosts before running the example. `inventory_hostname` is always the name defined in the inventory; the connection address can differ via `ansible_host`.
 
-Bộ lọc `| int` ở biến `http_port` giúp xử lý cả trường hợp INI khai báo chuỗi và YAML khai báo số. Khi đưa các biến kết nối vào playbook thật, nên kiểm soát rõ ràng kiểu dữ liệu và giới hạn giá trị để tránh tạo cấu hình sai.
+The `| int` filter on `http_port` handles both the INI case (declared as a string) and the YAML case (declared as a number). When passing connection or app variables into real playbooks, explicitly control data types and value constraints to avoid generating invalid configurations.
 
-Nếu biến tồn tại ở nhiều nguồn, giá trị playbook nhìn thấy là kết quả sau quy tắc tổng hợp và ưu tiên biến của Ansible. **Không nên suy ra rằng một biến ở `ansible.cfg` luôn thắng inventory:** những biến kết nối như `ansible_user` có thể ưu tiên hơn thiết lập cùng mục đích ở lớp cấu hình.
+If a variable exists in multiple sources, the value seen by the playbook is the result of Ansible's variable merging and precedence rules. **Do not assume a setting in `ansible.cfg` always beats the inventory:** connection variables such as `ansible_user` can take precedence over equivalent settings at the configuration layer.
 
-## 9. Quy tắc đặt tên, bảo mật và quản lý nhiều môi trường
+## 9. Naming Conventions, Security, and Managing Multiple Environments
 
-### Đặt tên ổn định
+### Stable Naming
 
-Chọn một quy tắc tên host và group dễ hiểu: `web01`, `db01`, `webservers`, `dbservers`, `staging`, `production`. Với group, nên ưu tiên chữ cái, số và dấu gạch dưới để tránh nhầm lẫn khi dùng `groups` trong Jinja2. Tránh thay đổi tên inventory vô cớ vì `inventory_hostname` có thể được dùng trong template, log và cơ chế nhắm mục tiêu.
+Choose clear host and group naming conventions: `web01`, `db01`, `webservers`, `dbservers`, `staging`, `production`. For groups, prefer letters, digits, and underscores to avoid confusion when referencing `groups` in Jinja2. Avoid changing inventory names unnecessarily because `inventory_hostname` may be used in templates, logs, and targeting mechanisms.
 
-### Tách inventory theo môi trường
+### Separating Inventory by Environment
 
-Nếu công ty có dev, staging, production, một bố cục dễ kiểm soát là:
+If a company has dev, staging, and production, a controllable layout is:
 
 ```text
 inventories/
@@ -479,69 +479,69 @@ inventories/
         └── all.yml
 ```
 
-Các playbook/roles có thể dùng chung nhưng inventory và biến theo môi trường phải được chọn có chủ đích. Thao tác trực tiếp lên production nên có bước `ansible-inventory --graph` và `--list-hosts` để xác minh đích.
+Playbooks/roles can be shared, while environment-specific inventories and variables must be selected intentionally. Direct operations on production should include `ansible-inventory --graph` and `--list-hosts` steps to confirm the target.
 
-### Dùng Vault đúng mục đích
+### Using Vault for Its Intended Purpose
 
-Inventory thường lưu metadata không nhạy cảm như host, group, port và tên tài khoản. Đối với mật khẩu hoặc token, dùng Ansible Vault để mã hóa file biến khi lưu trữ hoặc hệ thống secret được tổ chức phê duyệt. Không ghi private key SSH trong nội dung inventory; nếu cần, chỉ tham chiếu **đường dẫn** đến khóa được cấp quyền phù hợp trên control node.
+Inventories typically store non-sensitive metadata such as hosts, groups, ports, and usernames. For passwords or tokens, use Ansible Vault to encrypt variable files at rest or use an organization-approved secret management system. Do not write SSH private keys inside inventory content; if needed, only reference the **path** to a key with appropriate permissions on the control node.
 
-Ansible Vault mã hóa **dữ liệu lưu trên đĩa**, không tự động ngăn secret xuất hiện trong log hoặc output task. Khi dùng biến nhạy cảm trong playbook, áp dụng `no_log: true` ở những task cần bảo vệ kết quả và tránh hiển thị diff chứa bí mật.
+Ansible Vault encrypts **data stored on disk**; it does not automatically prevent secrets from appearing in logs or task output. When using sensitive variables in playbooks, apply `no_log: true` on tasks that need output protection and avoid displaying diffs containing secrets.
 
-### Phân biệt nguồn inventory với thực tế kết nối
+### Distinguishing Inventory Sources from Actual Connectivity
 
-Một host được khai báo trong file không có nghĩa là nó còn hoạt động. Với inventory tĩnh, đội vận hành phải cập nhật tệp khi IP đổi, hostname đổi hoặc máy bị loại bỏ. Dùng Git để review mọi thay đổi inventory; ưu tiên sửa từ nguồn chuẩn và triển khai có kiểm soát thay vì mỗi thành viên duy trì một bản danh sách riêng.
+A host being declared in a file does not mean it is still online. With static inventory, the operations team must update the file when an IP changes, hostname changes, or a machine is decommissioned. Use Git to review every inventory change; prefer editing from a canonical source and deploying in a controlled manner rather than each team member maintaining a separate list.
 
-## 10. Những lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Ansible báo không có host phù hợp | Sai tên group/host hoặc dùng sai `-i` | Chạy `ansible-inventory --graph` và `--list-hosts` |
-| YAML không nhận group/host | Thụt lề sai, thiếu `children`/`hosts`, dùng tab | Kiểm tra cấu trúc và chạy `ansible-inventory --list` |
-| INI báo lỗi khi parse | Sai tên section `:vars`/`:children` hoặc khai báo host sai nhóm | Xem output parse, so lại cú pháp INI |
-| Host có tên đúng nhưng SSH tới IP sai | Chưa khai báo hoặc khai báo nhầm `ansible_host` | Chạy `ansible-inventory --host <host>` |
-| Host dùng sai tài khoản | `ansible_user` bị ghi đè bởi biến host/group hoặc nguồn khác | Xem biến đã tổng hợp và các tùy chọn kết nối |
-| Boolean/số hoạt động khác nhau giữa INI và YAML | INI `:vars` đọc giá trị dưới dạng chuỗi | Xem `--host`, chuyển đổi kiểu có chủ đích |
-| Máy có mặt ở nhiều nhóm, biến bị thay giá trị | Xung đột group vars hoặc thứ tự ưu tiên | Xem `--host`, chuyển biến riêng về host vars |
-| Chạy nhầm production | Inventory mặc định hoặc đường dẫn `-i` không đúng | Kiểm tra `ansible --version`, `ansible-config dump`, `--graph` và `--list-hosts` |
-| `ansible.builtin.ping` thất bại nhưng `--graph` đúng | Sai SSH, quyền truy cập, key hoặc Python trên host | Kiểm tra kết nối và thông tin xác thực độc lập với cấu trúc inventory |
+| Ansible reports no hosts matched | Wrong group/host name or wrong `-i` | Run `ansible-inventory --graph` and `--list-hosts` |
+| YAML does not recognize group/host | Bad indentation, missing `children`/`hosts`, tabs used | Check structure and run `ansible-inventory --list` |
+| INI throws a parse error | Wrong `:vars`/`:children` section name or host declared in wrong group | Inspect parse output, check INI syntax |
+| Host has right name but SSHs to wrong IP | `ansible_host` missing or misconfigured | Run `ansible-inventory --host <host>` |
+| Host uses wrong account | `ansible_user` overridden by host/group vars or another source | Check merged variables and connection options |
+| Booleans/numbers behave differently between INI and YAML | INI `:vars` reads values as strings | Check `--host`, cast types intentionally |
+| Machine is in multiple groups, variable value changes | Group vars conflict or precedence order | Check `--host`, move machine-specific vars to host vars |
+| Accidentally ran against production | Wrong default inventory or `-i` path | Check `ansible --version`, `ansible-config dump`, `--graph`, and `--list-hosts` |
+| `ansible.builtin.ping` fails though `--graph` looks right | SSH, permissions, key, or Python issue on host | Check connectivity and credentials independently of inventory structure |
 
-Cần phân biệt **lỗi parse inventory** (Ansible không đọc đúng danh sách host) với **lỗi kết nối** (đã đọc đúng danh sách nhưng không thể truy cập máy). Hai lỗi này cần hướng điều tra khác nhau.
+Distinguish **inventory parse errors** (Ansible fails to read the host list properly) from **connection errors** (Ansible read the list properly but cannot reach the machine). These two error types require different troubleshooting paths.
 
-## 11. Bài thực hành và câu hỏi tự kiểm tra
+## 11. Practice Exercise and Self-Check Questions
 
-### Bài thực hành
+### Practice Exercise
 
-1. Tạo `inventories/lab/hosts.ini` gồm một nhóm `webservers` với hai host và một nhóm `dbservers` với một host. Dùng địa chỉ máy thật bạn quản lý, không dùng IP ví dụ.
-2. Tạo `inventories/lab/hosts.yml` có cùng danh sách host, tên group, `ansible_user` và `ansible_port`.
-3. Chạy `ansible-inventory -i inventories/lab/hosts.ini --graph` và cùng lệnh với `hosts.yml`. So sánh tên group và host.
-4. Thêm `app_env=lab` cho group web, rồi dùng `ansible-inventory --host web01` để xác nhận biến đã tới host.
-5. Thêm biến riêng `ansible_user` cho `db01`, kiểm tra giá trị cuối cùng của từng host.
-6. Dùng `ansible -i inventories/lab/hosts.yml webservers --list-hosts` để xác định phạm vi. Chỉ thử `ansible.builtin.ping` sau khi đã cấu hình SSH trên lab.
-7. Thử thêm một host vào group thứ hai và đặt biến khác nhau ở hai group để quan sát quy tắc ưu tiên; sửa cấu hình để không còn xung đột mơ hồ.
+1. Create `inventories/lab/hosts.ini` with a `webservers` group containing two hosts and a `dbservers` group containing one host. Use real machine addresses you manage, not example IPs.
+2. Create `inventories/lab/hosts.yml` with the same host list, group names, `ansible_user`, and `ansible_port`.
+3. Run `ansible-inventory -i inventories/lab/hosts.ini --graph` and the same command for `hosts.yml`. Compare group and host names.
+4. Add `app_env=lab` for the web group, then use `ansible-inventory --host web01` to confirm the variable reaches the host.
+5. Add a specific `ansible_user` variable for `db01`, and inspect the final value for each host.
+6. Use `ansible -i inventories/lab/hosts.yml webservers --list-hosts` to verify scope. Only test `ansible.builtin.ping` after SSH is configured in the lab.
+7. Try adding a host to a second group and setting different variables in both groups to observe precedence rules; fix the configuration so there is no ambiguous conflict.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. `web01 ansible_host=192.0.2.11` có hai tên nào?**  
-`web01` là tên host trong inventory; `192.0.2.11` là địa chỉ Ansible sẽ kết nối theo biến `ansible_host`.
+**1. What two names does `web01 ansible_host=192.0.2.11` have?**  
+`web01` is the host name in the inventory; `192.0.2.11` is the address Ansible will connect to according to the `ansible_host` variable.
 
-**2. Trong INI, `[app:children]` dùng để khai báo gì?**  
-Danh sách các **group con** của `app`. Các dòng bên dưới là tên group, không phải tên host riêng lẻ.
+**2. In INI, what does `[app:children]` declare?**  
+A list of **child groups** of `app`. The lines below it are group names, not individual host names.
 
-**3. Tại sao `http_port=8080` trong `[webservers:vars]` có thể khác `http_port: 8080` của YAML?**  
-Vì giá trị trong INI section `:vars` được xem là chuỗi, còn YAML ở ví dụ trên phân tích `8080` thành số nguyên.
+**3. Why can `http_port=8080` in `[webservers:vars]` differ from `http_port: 8080` in YAML?**  
+Because values in an INI `:vars` section are treated as strings, whereas YAML in the example above parses `8080` as an integer.
 
-**4. Lệnh nào kiểm tra group/host mà không SSH tới máy đích?**  
-`ansible-inventory -i path/to/hosts.yml --graph`, `--list` hoặc `ansible ... --list-hosts`.
+**4. Which commands inspect groups/hosts without SSHing to target machines?**  
+`ansible-inventory -i path/to/hosts.yml --graph`, `--list`, or `ansible ... --list-hosts`.
 
-**5. Có nên đưa mật khẩu SSH vào inventory Git không?**  
-Không. Sử dụng cơ chế secret phù hợp, chẳng hạn file biến mã hóa bằng Ansible Vault, đồng thời quản lý quyền truy cập và output khi chạy.
+**5. Should SSH passwords be put into an inventory in Git?**  
+No. Use an appropriate secret mechanism, such as variable files encrypted with Ansible Vault, while also managing access permissions and runtime output.
 
-**6. Inventory tĩnh có tự phát hiện máy mới trong cloud không?**  
-Không. Bạn cần cập nhật tệp tĩnh hoặc chuyển sang một nguồn inventory động phù hợp.
+**6. Does a static inventory automatically discover new machines in the cloud?**  
+No. You must update the static file or switch to an appropriate dynamic inventory source.
 
-Kỹ năng quan trọng nhất khi viết inventory tĩnh là **diễn đạt rõ host và group, hiểu biến nào được thừa kế, chọn chính xác inventory lúc chạy và kiểm chứng danh sách máy trước khi tác động tới hạ tầng**. Khi làm được điều đó, các playbook, roles, collections và template Jinja2 mới có nền tảng đầu vào ổn định để vận hành nhiều máy một cách nhất quán.
+The most important skill when writing a static inventory is **expressing hosts and groups clearly, understanding which variables are inherited, selecting the exact inventory at runtime, and verifying the machine list before impacting infrastructure**. Once you master that, playbooks, roles, collections, and Jinja2 templates have a reliable input foundation to operate many machines consistently.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
 - [Ansible — Working with patterns](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html)

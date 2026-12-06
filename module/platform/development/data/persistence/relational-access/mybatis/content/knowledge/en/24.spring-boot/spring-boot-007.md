@@ -1,15 +1,15 @@
-# Phân biệt configuration-properties với các thiết lập của Configuration
+# Distinguishing configuration-properties from Configuration Settings
 
-Trong MyBatis Spring Boot Starter, `mybatis.configuration-properties` và `mybatis.configuration` phục vụ hai việc khác nhau:
+In the MyBatis Spring Boot Starter, `mybatis.configuration-properties` and `mybatis.configuration` serve two distinct roles:
 
-- `configuration-properties` cung cấp một tập biến kiểu `Properties` để MyBatis thay thế các placeholder như `${lookupTimeoutSeconds}` trong cấu hình XML hoặc mapper XML.
-- `configuration` khai báo trực tiếp các thiết lập của `org.apache.ibatis.session.Configuration`, chẳng hạn ánh xạ tên cột có dấu gạch dưới, timeout mặc định và phạm vi local cache.
+- `configuration-properties` provides a `Properties` variable map for MyBatis to substitute placeholders like `${lookupTimeoutSeconds}` inside XML configuration or mapper XML.
+- `configuration` directly declares settings of `org.apache.ibatis.session.Configuration`, such as underscore-to-camel-case column mapping, default timeout, and local cache scope.
 
-Một biến có tên giống setting không tự trở thành setting. Ví dụ, đặt `mapUnderscoreToCamelCase=true` trong `configuration-properties` không tự bật ánh xạ camel case nếu không có nơi sử dụng biến đó.
+A variable with the same name as a setting does not automatically become that setting. For example, setting `mapUnderscoreToCamelCase=true` in `configuration-properties` does not turn on camel-case mapping unless something consumes that variable.
 
-Hiểu ranh giới này giúp tránh cấu hình hợp lệ về YAML nhưng không tạo hành vi mong muốn.
+Understanding this boundary prevents configurations that are valid YAML yet fail to produce the expected behavior.
 
-## 1. Ba nhóm thuộc tính nên nhìn riêng
+## 1. Three Property Groups to View Separately
 
 ```yaml
 mybatis:
@@ -23,16 +23,16 @@ mybatis:
     default-statement-timeout: 20
 ```
 
-Ba nhóm trong ví dụ:
+The three groups in this example:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `mapper-locations` | Cho starter biết nơi tìm mapper XML |
-| `configuration-properties.productLookupTimeoutSeconds` | Tạo biến để MyBatis dùng khi thay placeholder |
-| `configuration.map-underscore-to-camel-case` | Bật một thiết lập thực tế của MyBatis |
-| `configuration.default-statement-timeout` | Đặt timeout mặc định cho statement, theo giây |
+| `mapper-locations` | Tells the starter where to find mapper XMLs |
+| `configuration-properties.productLookupTimeoutSeconds` | Defines a variable for MyBatis to use when substituting placeholders |
+| `configuration.map-underscore-to-camel-case` | Enables an actual MyBatis setting |
+| `configuration.default-statement-timeout` | Sets the default statement timeout, in seconds |
 
-`productLookupTimeoutSeconds` là tên biến do ứng dụng chọn. Nó chỉ có tác dụng khi được sử dụng, chẳng hạn trong thuộc tính `timeout` của một SELECT:
+`productLookupTimeoutSeconds` is an application-chosen variable name. It only takes effect where consumed, such as in the `timeout` attribute of a SELECT:
 
 ```xml
 <select id="findById"
@@ -44,15 +44,15 @@ Ba nhóm trong ví dụ:
 </select>
 ```
 
-SELECT này nhận timeout 8 giây từ biến. Một statement không đặt timeout riêng có thể sử dụng timeout mặc định 20 giây được khai báo trong `configuration`.
+This SELECT receives a timeout of 8 seconds from the variable. A statement without its own timeout can use the 20-second default declared in `configuration`.
 
-Ví dụ cho thấy hai nhóm có thể cùng tồn tại: một nhóm thiết lập hành vi chung, nhóm kia cung cấp biến được nơi khác tham chiếu.
+The example shows how the two groups can coexist: one configures global behavior, while the other supplies variables referenced elsewhere.
 
-## 2. `Configuration` là đối tượng thiết lập hành vi MyBatis
+## 2. `Configuration` Is the MyBatis Behavior Settings Object
 
-`org.apache.ibatis.session.Configuration` chứa các thiết lập mà executor, mapper và cơ chế ánh xạ sử dụng. Starter chuyển nhóm `mybatis.configuration` thành các thiết lập tương ứng khi xây dựng factory theo cơ chế tự cấu hình.
+`org.apache.ibatis.session.Configuration` holds the settings used by the executor, mappers, and mapping engine. The starter converts `mybatis.configuration` into the corresponding settings when building the factory via auto-configuration.
 
-Ví dụ:
+Example:
 
 ```yaml
 mybatis:
@@ -62,19 +62,19 @@ mybatis:
     local-cache-scope: STATEMENT
 ```
 
-| Setting | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `map-underscore-to-camel-case` | Hỗ trợ ánh xạ tên cột kiểu `display_name` sang thuộc tính kiểu `displayName` trong các trường hợp auto-mapping phù hợp |
-| `default-statement-timeout` | Timeout mặc định của statement theo giây, còn phụ thuộc hỗ trợ của driver và cấu hình ghi đè |
-| `local-cache-scope` | Phạm vi giữ local cache, ví dụ `SESSION` hoặc `STATEMENT` |
+| `map-underscore-to-camel-case` | Supports mapping column names like `display_name` to properties like `displayName` in eligible auto-mapping cases |
+| `default-statement-timeout` | Default statement timeout in seconds, subject to driver support and per-statement overrides |
+| `local-cache-scope` | Scope for retaining local cache, e.g. `SESSION` or `STATEMENT` |
 
-Đây là các thiết lập có kiểu và ý nghĩa đã được MyBatis định nghĩa. Không tự thêm một tên nghiệp vụ vào `configuration` rồi kỳ vọng MyBatis coi nó là biến tùy ý.
+These are settings whose types and meanings are defined by MyBatis. Do not add a custom business key under `configuration` expecting MyBatis to treat it as an arbitrary variable.
 
-Cũng cần phân biệt setting chung với giá trị ghi đè ở statement. Timeout riêng trên một `<select>` có thể được ưu tiên so với timeout mặc định; một `resultMap` tường minh vẫn có vai trò riêng dù auto-mapping camel case đang bật.
+Also distinguish global settings from per-statement overrides. An explicit timeout on a `<select>` can take precedence over the default timeout; an explicit `resultMap` still plays its own role even when camel-case auto-mapping is enabled.
 
-## 3. `configuration-properties` là dữ liệu đầu vào cho thay biến
+## 3. `configuration-properties` Is Input Data for Variable Substitution
 
-Ví dụ:
+Example:
 
 ```yaml
 mybatis:
@@ -83,16 +83,16 @@ mybatis:
     mapCamelCase: "true"
 ```
 
-Nhóm này cung cấp các cặp tên/giá trị cho cơ chế biến của MyBatis. Giá trị cuối cùng được sử dụng như chuỗi trong quá trình thay placeholder, rồi nơi tiêu thụ có thể chuyển chuỗi sang kiểu cần thiết.
+This group supplies key/value pairs to MyBatis's variable mechanism. The resulting value is used as a string during placeholder substitution, after which the consumer can parse it into the required type.
 
-Nó không tự gọi tương đương:
+It does not automatically invoke the equivalent of:
 
 ```java
 configuration.setDefaultStatementTimeout(10);
 configuration.setMapUnderscoreToCamelCase(true);
 ```
 
-Muốn hai biến trên thiết lập hành vi qua XML, cần có phần tiêu thụ rõ ràng:
+For those two variables to configure behavior via XML, an explicit consumer is required:
 
 ```xml
 <settings>
@@ -103,13 +103,13 @@ Muốn hai biến trên thiết lập hành vi qua XML, cần có phần tiêu t
 </settings>
 ```
 
-Nếu không có các placeholder đó, biến có thể tồn tại trong `Configuration.getVariables()` nhưng không làm thay đổi các setting tương ứng.
+Without those placeholders, the variables may exist inside `Configuration.getVariables()`, yet leave the corresponding settings unchanged.
 
-Đây là khác biệt cốt lõi giữa **khai báo dữ liệu cấu hình** và **áp dụng dữ liệu đó vào một thiết lập**.
+This is the core difference between **declaring configuration data** and **applying that data to a setting**.
 
-## 4. Hai cách cấu hình settings cần chọn rõ ràng
+## 4. Two Ways to Configure Settings Must Be Chosen Clearly
 
-### 4.1. Cách A: khai báo trực tiếp bằng Spring Boot properties
+### 4.1. Approach A: Declare Directly via Spring Boot Properties
 
 ```yaml
 mybatis:
@@ -120,9 +120,9 @@ mybatis:
     local-cache-scope: SESSION
 ```
 
-Cách này phù hợp khi muốn các setting nằm cùng hệ thống cấu hình của Spring Boot và không cần một file MyBatis config XML để chứa chúng.
+This fits when you want settings inside Spring Boot's configuration system without needing a MyBatis config XML file to hold them.
 
-Không cần tạo một biến trung gian chỉ để lặp lại từng setting. Có thể dùng placeholder của Spring cho giá trị môi trường ngay tại setting:
+You do not need to create an intermediate variable just to mirror each setting. You can use Spring placeholders for environment values directly on the setting:
 
 ```yaml
 mybatis:
@@ -130,9 +130,9 @@ mybatis:
     default-statement-timeout: ${MYBATIS_TIMEOUT_SECONDS:10}
 ```
 
-Ở đây, Spring xử lý biến môi trường rồi binding vào giá trị timeout. Không có bước MyBatis đọc `${MYBATIS_TIMEOUT_SECONDS:10}` trong XML.
+Here, Spring resolves the environment variable and binds the timeout value. There is no step where MyBatis reads `${MYBATIS_TIMEOUT_SECONDS:10}` inside XML.
 
-### 4.2. Cách B: dùng config-location và biến cho MyBatis XML
+### 4.2. Approach B: Use config-location and Variables for MyBatis XML
 
 `application.yml`:
 
@@ -162,13 +162,13 @@ File `src/main/resources/mybatis/mybatis-config.xml`:
 </configuration>
 ```
 
-Trong mô hình này, XML quyết định biến nào được dùng cho setting nào. `configuration-properties` cung cấp giá trị để thay vào.
+In this model, the XML decides which variable feeds each setting. `configuration-properties` supplies the values to substitute.
 
-Với tích hợp datasource Spring, không cần khai báo lại một môi trường JDBC thủ công trong XML chỉ để dùng `<settings>`. Factory tích hợp Spring sẽ nhận datasource theo wiring của ứng dụng.
+With Spring datasource integration, there is no need to re-declare a manual JDBC environment inside XML just to use `<settings>`. The Spring-integrated factory receives the datasource via application wiring.
 
-## 5. Không khai báo đồng thời config-location và configuration cho cùng factory
+## 5. Do Not Declare Both config-location and configuration for the Same Factory
 
-Một cấu hình cần tránh:
+A configuration to avoid:
 
 ```yaml
 mybatis:
@@ -177,23 +177,23 @@ mybatis:
     map-underscore-to-camel-case: true
 ```
 
-Trong cách xây dựng factory tiêu chuẩn, `configLocation` và một đối tượng `Configuration` được cung cấp trực tiếp là hai nguồn cấu hình loại trừ nhau. Việc dùng đồng thời có thể làm khởi tạo factory thất bại thay vì tạo một cơ chế trộn setting theo thứ tự người viết mong muốn.
+In standard factory construction, `configLocation` and a directly supplied `Configuration` object are mutually exclusive configuration sources. Using both simultaneously can fail factory initialization rather than merging settings in an order the author expects.
 
-Các cách kết hợp hợp lệ cần phân biệt:
+Distinguish valid combinations:
 
-| Kết hợp | Mục đích |
+| Combination | Purpose |
 |---|---|
-| `configuration` + `configuration-properties` | Setting trực tiếp, đồng thời cung cấp biến cho các tài nguyên cần dùng |
-| `config-location` + `configuration-properties` | XML định nghĩa setting và tham chiếu biến được truyền vào |
-| `config-location` + `configuration` | Không dùng như hai nguồn setting song song trong factory tiêu chuẩn |
+| `configuration` + `configuration-properties` | Direct settings, while supplying variables to resources that consume them |
+| `config-location` + `configuration-properties` | XML defines settings and references passed-in variables |
+| `config-location` + `configuration` | Do not use as two parallel settings sources in a standard factory |
 
-`configuration-properties` không phải đối tượng `Configuration`, nên nó không tạo ra cùng loại xung đột với `config-location`.
+`configuration-properties` is not a `Configuration` object, so it does not create the same conflict with `config-location`.
 
-Nếu cần cấu hình tùy chỉnh sâu hơn bằng Java, hãy thiết kế một nguồn chính rõ ràng và kiểm tra giá trị cuối trên factory, thay vì dựa vào một thứ tự ghi đè không được xác định.
+If deeper Java customization is required, establish one clear primary source and inspect final values on the factory rather than relying on an unspecified override order.
 
-## 6. Một ví dụ “đặt nhầm chỗ nhưng không có hiệu quả”
+## 6. An Example of "Placed in the Wrong Bucket with No Effect"
 
-Cấu hình dễ gây nhầm:
+An easily misleading configuration:
 
 ```yaml
 mybatis:
@@ -201,11 +201,11 @@ mybatis:
     mapUnderscoreToCamelCase: "true"
 ```
 
-Giả sử mapper dùng `resultType` cho một bean có thuộc tính `displayName` và SQL trả cột `display_name`. Người viết kỳ vọng camel-case mapping tự bật, nhưng chỉ tạo một biến cùng tên.
+Suppose a mapper uses `resultType` for a bean with property `displayName` and the SQL returns column `display_name`. The author expects camel-case mapping to turn on automatically, but only defined a variable with that name.
 
-Có hai cách sửa theo mô hình đã chọn.
+There are two ways to fix this depending on the chosen model.
 
-Cách trực tiếp:
+The direct approach:
 
 ```yaml
 mybatis:
@@ -213,7 +213,7 @@ mybatis:
     map-underscore-to-camel-case: true
 ```
 
-Hoặc dùng XML:
+Or using XML:
 
 ```yaml
 mybatis:
@@ -222,7 +222,7 @@ mybatis:
     mapUnderscoreToCamelCase: "true"
 ```
 
-và trong XML:
+and in XML:
 
 ```xml
 <settings>
@@ -231,22 +231,22 @@ và trong XML:
 </settings>
 ```
 
-Tên biến trùng tên setting là hợp lệ, nhưng không tạo liên kết tự động. Chính placeholder trong XML tạo ra liên kết đó.
+Naming a variable identically to a setting is valid, yet creates no automatic binding. The placeholder in XML is what creates that binding.
 
-## 7. Cùng ký hiệu `${...}` nhưng khác bộ xử lý
+## 7. Same `${...}` Syntax, Different Processors
 
-Trong một ứng dụng có ít nhất ba ngữ cảnh dễ nhầm:
+In one application there are at least three easily confused contexts:
 
-| Vị trí | Bộ xử lý và ý nghĩa |
+| Location | Processor and meaning |
 |---|---|
-| `${MYBATIS_TIMEOUT_SECONDS:10}` trong `application.yml` | Placeholder của Spring, có thể đọc môi trường và giá trị mặc định theo cú pháp Spring |
-| `${lookupTimeoutSeconds}` trong thuộc tính XML MyBatis | Biến cấu hình MyBatis được thay khi phân tích tài nguyên |
-| `${columnName}` trong nội dung SQL động | Có thể là nội suy chuỗi SQL ở thời gian chạy nếu còn được xử lý như biểu thức động |
-| `#{id}` trong SQL MyBatis | Bind tham số qua JDBC, không phải nội suy trực tiếp chuỗi SQL |
+| `${MYBATIS_TIMEOUT_SECONDS:10}` in `application.yml` | Spring placeholder, capable of reading environment variables and default values per Spring syntax |
+| `${lookupTimeoutSeconds}` in a MyBatis XML attribute | MyBatis configuration variable substituted when parsing resources |
+| `${columnName}` inside dynamic SQL content | Can be runtime SQL string interpolation if still processed as a dynamic expression |
+| `#{id}` in MyBatis SQL | JDBC parameter binding, not direct SQL string interpolation |
 
-Không mặc định cú pháp giá trị mặc định của Spring được hỗ trợ y hệt trong mọi placeholder XML MyBatis. MyBatis có bộ phân tích và tùy chọn thay biến riêng.
+Do not assume Spring's default-value syntax is supported identically in every MyBatis XML placeholder. MyBatis has its own parser and variable substitution options.
 
-Ví dụ hai tầng xử lý rõ ràng:
+Example of a clear two-stage resolution:
 
 ```yaml
 mybatis:
@@ -264,44 +264,44 @@ mybatis:
 </select>
 ```
 
-Trình tự:
+Sequence:
 
-1. Spring giải quyết biến môi trường hoặc giá trị mặc định 10.
-2. Starter truyền giá trị thành property `lookupTimeoutSeconds` cho MyBatis.
-3. MyBatis thay placeholder trong thuộc tính timeout.
-4. Khi gọi mapper, `id` được bind qua `#{id}`.
+1. Spring resolves the environment variable or default value `10`.
+2. Starter passes the value as property `lookupTimeoutSeconds` to MyBatis.
+3. MyBatis substitutes the placeholder in the timeout attribute.
+4. On mapper invocation, `id` is bound via `#{id}`.
 
-Các bước có thời điểm và mục đích khác nhau.
+These steps have different timing and purposes.
 
-## 8. Biến cấu hình trong SQL vẫn cần kiểm soát nội dung
+## 8. Configuration Variables in SQL Still Require Content Control
 
-Một số ứng dụng dùng biến cấu hình để chọn schema hoặc phần SQL cố định:
+Some applications use configuration variables to choose a schema or fixed SQL fragment:
 
 ```xml
 SELECT id, name FROM ${schemaName}.product WHERE id = #{id}
 ```
 
-Nếu `schemaName` được thay từ cấu hình tin cậy khi nạp mapper, nó trở thành một phần của SQL. Nhưng nó vẫn không có đặc tính bind tham số của `#{id}`.
+If `schemaName` is substituted from trusted configuration when loading mappers, it becomes part of the SQL. Even so, it does not have the parameter-binding safety of `#{id}`.
 
-Tên schema, tên bảng hoặc tên cột cần có tập giá trị được kiểm soát. Không chuyển dữ liệu request vào một chuỗi SQL theo cách đó rồi coi nó an toàn chỉ vì nằm trong một nhóm có tên `configuration-properties`.
+Schema names, table names, or column names need a controlled set of allowed values. Never pass request data into a SQL string this way and assume it is safe just because it came from a group named `configuration-properties`.
 
-Nếu một placeholder không được thay như dự định, nó có thể gây lỗi phân tích, lỗi chuyển kiểu hoặc còn được xử lý ở một giai đoạn khác tùy vị trí trong XML. Vì vậy, nên kiểm tra biến bắt buộc khi khởi động thay vì chờ một đường SQL hiếm gặp mới phát hiện cấu hình thiếu.
+If a placeholder is not substituted as intended, it can cause parse errors, type conversion errors, or be processed at a different stage depending on where it sits in XML. Validate required variables at startup instead of waiting for a rare SQL path to uncover a missing configuration.
 
-Đối với giá trị nghiệp vụ như mã sản phẩm, tên tìm kiếm, ngày hoặc số lượng, dùng tham số mapper và `#{...}` theo kiểu dữ liệu phù hợp.
+For business values like product IDs, search terms, dates, or quantities, use mapper parameters and `#{...}` with appropriate data types.
 
-## 9. Thứ tự ưu tiên giữa các nguồn biến MyBatis
+## 9. Precedence Among MyBatis Variable Sources
 
-MyBatis XML có thể khai báo `<properties>` trực tiếp hoặc đọc từ resource/URL. Khi kết hợp với các properties được truyền từ bên ngoài, cần phân biệt thứ tự nguồn biến với thứ tự setting.
+MyBatis XML can declare `<properties>` inline or load them from a resource/URL. When combined with externally passed properties, distinguish variable source precedence from setting precedence.
 
-Theo cơ chế MyBatis thông thường, mức ưu tiên biến tăng theo hướng:
+Under standard MyBatis mechanics, variable precedence increases in this direction:
 
 ```text
-Properties khai báo trực tiếp bên trong <properties>
-    < properties đọc từ resource hoặc URL
-    < properties được truyền vào lúc xây dựng cấu hình
+Properties declared inline inside <properties>
+    < properties read from resource or URL
+    < properties passed in at configuration build time
 ```
 
-Ví dụ XML:
+Example XML:
 
 ```xml
 <configuration>
@@ -325,17 +325,17 @@ mybatis:
     lookupTimeoutSeconds: "12"
 ```
 
-Trong cách tích hợp tiêu chuẩn truyền properties vào lúc xây dựng, biến từ Spring Boot có thể ghi đè giá trị inline 5, nên setting nhận 12.
+In standard integration passing properties at build time, the variable from Spring Boot overrides the inline value `5`, so the setting receives `12`.
 
-Đây là thứ tự ưu tiên **của biến**. Nó không có nghĩa application code có thể khai báo `configuration` và `config-location` cùng lúc rồi hy vọng mọi setting tự trộn theo quy tắc tương tự.
+This is the precedence **of variables**. It does not mean application code can declare `configuration` and `config-location` simultaneously and expect settings to merge by a similar rule.
 
-Phía Spring còn có thứ tự ưu tiên riêng giữa file cấu hình, profile, biến môi trường và nguồn thuộc tính khác. Giá trị đến MyBatis đã là kết quả của bước xử lý đó; khi chẩn đoán cần xem cả hai tầng.
+On the Spring side, there is also its own precedence across config files, profiles, environment variables, and other property sources. The value reaching MyBatis is already the output of that resolution step; inspect both layers when diagnosing.
 
-## 10. Tên biến và relaxed binding không phải một khái niệm
+## 10. Variable Names and Relaxed Binding Are Not the Same Concept
 
-Spring Boot hỗ trợ cách viết tên thuộc tính theo quy tắc binding của nó, ví dụ dạng kebab-case cho setting. Nhưng MyBatis thay placeholder theo tên biến được cung cấp.
+Spring Boot supports writing property names under its binding rules, such as kebab-case for settings. MyBatis, however, substitutes placeholders by the exact variable name provided.
 
-Không mặc định các tên sau đều là cùng một biến:
+Do not assume the following names are all the same variable:
 
 ```text
 lookupTimeoutSeconds
@@ -343,27 +343,27 @@ lookup-timeout-seconds
 LOOKUP_TIMEOUT_SECONDS
 ```
 
-Nếu YAML cung cấp `lookupTimeoutSeconds`, hãy tham chiếu chính xác `${lookupTimeoutSeconds}` trong XML.
+If YAML provides `lookupTimeoutSeconds`, reference `${lookupTimeoutSeconds}` verbatim in XML.
 
-Một biến môi trường có thể được Spring chuyển thành giá trị của biến đó qua placeholder tường minh. Điều này khác với việc MyBatis tự áp dụng relaxed binding cho tên trong XML.
+An environment variable can be mapped by Spring to that variable's value via an explicit placeholder. That differs from MyBatis applying relaxed binding to names inside XML.
 
-Nên đặt tên biến có ý nghĩa và dùng nhất quán, tránh tên quá giống một setting nhưng thực tế lại phục vụ mục đích khác.
+Choose meaningful variable names and use them consistently, avoiding names that look almost identical to a setting while serving a different purpose.
 
-## 11. Khi tự tạo SqlSessionFactory bằng Java
+## 11. When Creating SqlSessionFactory Manually in Java
 
-Properties trong YAML không tự tác động vào mọi factory do application code tạo. Nếu cơ chế tự cấu hình lùi lại vì ứng dụng khai báo bean riêng, cần chủ động áp dụng phần cấu hình cần dùng.
+YAML properties do not automatically affect every factory created by application code. If auto-configuration backs off because the application declares its own bean, explicitly apply the configuration pieces needed.
 
-Phân biệt hai lời gọi:
+Distinguish two calls:
 
 ```java
 org.mybatis.spring.SqlSessionFactoryBean factoryBean =
     new org.mybatis.spring.SqlSessionFactoryBean();
 
-// Truyền các biến cấu hình:
+// Pass configuration variables:
 factoryBean.setConfigurationProperties(properties);
 ```
 
-và:
+and:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -371,19 +371,19 @@ org.apache.ibatis.session.Configuration configuration =
 configuration.setMapUnderscoreToCamelCase(true);
 configuration.setDefaultStatementTimeout(10);
 
-// Truyền trực tiếp đối tượng thiết lập:
+// Pass the settings object directly:
 factoryBean.setConfiguration(configuration);
 ```
 
-Hai API tương ứng với hai vai trò đã học. Một `Properties` chứa khóa `defaultStatementTimeout` không tự gọi setter trên đối tượng `Configuration`.
+These two APIs correspond to the two roles discussed. A `Properties` object containing key `defaultStatementTimeout` does not automatically invoke the setter on `Configuration`.
 
-Nếu dùng `setConfigLocation(...)` để nạp MyBatis XML, không đồng thời cung cấp một `Configuration` trực tiếp theo mô hình factory tiêu chuẩn. Có thể cung cấp configuration properties để XML tham chiếu các biến.
+If using `setConfigLocation(...)` to load MyBatis XML, do not simultaneously supply a direct `Configuration` under the standard factory model. You may pass `configurationProperties` for the XML to reference variables.
 
-Với nhiều factory, mỗi factory cần nhận đúng setting và biến riêng. Một property toàn cục không tự phân phối khác nhau theo package mapper hoặc theo datasource.
+With multiple factories, each factory must receive its own appropriate settings and variables. A global property does not automatically distribute differently by mapper package or datasource.
 
-## 12. Cách kiểm tra giá trị thực tế
+## 12. How to Inspect Actual Values
 
-Sau khi Spring đã tạo factory, có thể xem các thiết lập đang có hiệu lực:
+Once Spring has created the factory, inspect the effective settings:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -395,7 +395,7 @@ org.apache.ibatis.session.LocalCacheScope scope =
     configuration.getLocalCacheScope();
 ```
 
-Với các biến:
+For variables:
 
 ```java
 java.util.Properties variables = configuration.getVariables();
@@ -404,31 +404,31 @@ String lookupTimeout = variables == null
     : variables.getProperty("lookupTimeoutSeconds");
 ```
 
-Hai kết quả kiểm tra không thay thế nhau. Có biến `lookupTimeoutSeconds=12` chưa chứng minh setting timeout bằng 12; cần kiểm tra setter/placeholder nào đã áp dụng biến đó.
+These two checks do not replace each other. Having variable `lookupTimeoutSeconds=12` does not prove the timeout setting equals `12`; verify which setter or placeholder applied that variable.
 
-Một test tích hợp có thể assert các setting quan trọng và thực thi mapper trên dữ liệu fixture. Với ví dụ camel case, kiểm tra giá trị `displayName` sau khi đọc cột `display_name`, không chỉ kiểm tra ứng dụng khởi động được.
+An integration test can assert critical settings and execute a mapper against fixture data. For the camel-case example, assert the `displayName` value after reading column `display_name`, not merely that the application starts.
 
-Không ghi toàn bộ variables ra log nếu tập biến có dữ liệu nhạy cảm. Chỉ quan sát các giá trị chẩn đoán cần thiết.
+Do not log the entire variables map if it may contain sensitive data. Inspect only the diagnostic values needed.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Đặt setting nhưng hành vi không đổi | Có đặt nhầm vào `configuration-properties` mà không có nơi dùng biến không? |
-| Lỗi tạo factory khi thêm config XML | Có đồng thời `config-location` và `configuration` không? |
-| Lỗi chuyển chuỗi timeout sang số | Placeholder chưa được thay hoặc giá trị biến không phải số hợp lệ |
-| Một biến không được tìm thấy | Tên biến khác chữ hoa/chữ thường hoặc khác dạng viết giữa YAML và XML |
-| Chạy profile này đúng, profile khác sai | Nguồn cấu hình hoặc override môi trường khác nhau |
-| Đặt property nhưng factory riêng không nhận | Code tự tạo factory chưa áp dụng properties/setting tương ứng |
-| Có biến trong `getVariables()` nhưng setting khác mong đợi | Biến chưa được tiêu thụ, hoặc nơi tiêu thụ/ghi đè không như dự kiến |
-| Kết quả mapping đúng ở statement này nhưng sai ở statement khác | Có result map/alias hoặc cấu hình ánh xạ riêng; không chỉ do setting toàn cục |
+| Set a setting, but behavior did not change | Was it mistakenly placed in `configuration-properties` with nothing consuming the variable? |
+| Factory creation error after adding config XML | Are both `config-location` and `configuration` active? |
+| Error parsing timeout string to integer | Placeholder was not substituted or variable value is not a valid number |
+| A variable is not found | Case mismatch or naming format mismatch between YAML and XML |
+| Works in one profile, fails in another | Different configuration sources or environment overrides |
+| Property set, but custom factory ignores it | Manual factory code did not apply the corresponding properties/settings |
+| Variable exists in `getVariables()`, but setting differs from expectation | Variable was never consumed, or consumer/override differs from expected |
+| Mapping works on one statement, fails on another | Separate result map, alias, or mapping config; not solely global settings |
 
-Khi có lỗi, hãy xác định nó nằm ở bước Spring binding, MyBatis thay biến, phân tích XML hay thực thi mapper. Sửa ở đúng tầng thường đơn giản hơn việc chuyển toàn bộ cấu hình sang một hình thức khác.
+When an error occurs, pinpoint whether it lies in Spring binding, MyBatis variable substitution, XML parsing, or mapper execution. Fixing at the right layer is usually simpler than switching the entire configuration style.
 
-## 14. Cách tổ chức cấu hình dễ hiểu
+## 14. Organizing Configuration Clearly
 
-Với ứng dụng không cần MyBatis config XML riêng, dùng `mybatis.configuration` cho các setting chuẩn và chỉ dùng `configuration-properties` khi thực sự có placeholder cần biến cấu hình.
+For applications not needing a separate MyBatis config XML, use `mybatis.configuration` for standard settings and use `configuration-properties` only when placeholders genuinely require configuration variables.
 
-Với ứng dụng đã dùng XML làm nguồn định nghĩa settings, dùng `config-location` và truyền biến từ Spring Boot qua `configuration-properties`. Giữ tên biến rõ ràng và tránh khai báo cùng setting ở nhiều nơi mà không có quy tắc.
+For applications already using XML as the source of settings, use `config-location` and supply variables from Spring Boot via `configuration-properties`. Keep variable names clear and avoid declaring the same setting in multiple places without a rule.
 
-Ranh giới cần nhớ là: `configuration-properties` cung cấp giá trị để tham chiếu; `Configuration` chứa hành vi cuối cùng mà MyBatis thực thi. Khi một cấu hình không có tác dụng, hãy tìm đường từ giá trị đầu vào đến setting thực tế, thay vì chỉ nhìn tên khóa có vẻ đúng.
+The boundary to remember is: `configuration-properties` supplies values to reference; `Configuration` holds the final behavior MyBatis executes. When a configuration has no effect, trace the path from input value to actual setting rather than looking only at a key name that seems right.

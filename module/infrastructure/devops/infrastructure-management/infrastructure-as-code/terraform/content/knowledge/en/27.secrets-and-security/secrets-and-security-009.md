@@ -1,27 +1,27 @@
-# Phòng tránh lộ bí mật qua output, provisioner và nhật ký gỡ lỗi
+# Preventing Secret Leaks via Outputs, Provisioners, and Debug Logs
 
-## Mục tiêu
+## Objectives
 
-Một secret có thể được đánh dấu `sensitive` nhưng vẫn xuất hiện trong đầu ra JSON, file plan, lệnh provisioner, shell trace hoặc nhật ký gỡ lỗi của provider. Rủi ro thường xuất hiện khi nhóm cần debug một lần apply, in output để hỗ trợ ứng dụng hoặc chạy script cấu hình máy chủ. Chỉ cần một bước ghi giá trị ra log hoặc artifact, secret có thể được lưu lâu hơn thời hạn credential và được nhiều người truy cập hơn dự kiến.
+A secret can be marked `sensitive` and still appear in JSON outputs, plan files, provisioner commands, shell traces, or provider debug logs. Risk typically surfaces when a team needs to debug an apply run, print outputs for an application, or run server-configuration scripts. A single step that writes a value to logs or artifacts can leave the secret stored longer than the credential's intended lifetime and accessible to far more people than expected.
 
-Bài học này tập trung vào ba đường rò rỉ thường gặp trong Terraform: output, provisioner và debug log. Bạn sẽ học cách thiết kế output không chứa secret, xử lý dữ liệu khi xuất ở dạng raw/JSON, truyền dữ liệu cho provisioner mà giảm nguy cơ lộ trên command line, kiểm soát log và artifact trong CI/CD, cũng như xử lý sự cố khi secret đã xuất hiện ngoài phạm vi.
+This lesson focuses on three common leak paths in Terraform: outputs, provisioners, and debug logs. You will learn how to design secret-free outputs, handle raw/JSON export data safely, pass inputs to provisioners while minimizing command-line exposure, control logs and artifacts in CI/CD, and respond when a secret has appeared out of scope.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Bảo mật và bí mật`, trọng tâm là bảo vệ bí mật xuyên suốt các điểm xuất dữ liệu, chạy provisioner và thu thập nhật ký.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module teaches practical infrastructure management using Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and dependency graphs—while helping you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure delivery. Within the `Secrets and Security` chapter, the focus is on protecting secrets across output paths, provisioner execution, and log collection.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích `sensitive` redacts output ở những trường hợp nào và giới hạn của nó.
-- Nhận diện các lệnh `terraform output`, `terraform show` và state inspection có thể trả về dữ liệu nhạy cảm.
-- Thiết kế output chỉ công bố metadata hoặc secret reference thay vì secret value.
-- Tránh truyền secret trực tiếp trong provisioner command hoặc shell argument.
-- Sử dụng `environment`, `quiet` và script wrapper đúng giới hạn.
-- Nhận biết rủi ro của `TF_LOG`, `TF_LOG_PATH`, TRACE logging và shell tracing.
-- Bảo vệ log, saved plan, JSON output và CI artifacts bằng quyền truy cập cùng retention phù hợp.
-- Xử lý secret đã bị lộ bằng rotation, audit và làm sạch bản sao theo quy trình.
+- Explain when `sensitive` redacts outputs and what its limitations are.
+- Identify `terraform output`, `terraform show`, and state inspection commands that can return sensitive data.
+- Design outputs to publish only metadata or secret references rather than secret values.
+- Avoid passing secrets directly in provisioner commands or shell arguments.
+- Use `environment`, `quiet`, and wrapper scripts within their proper boundaries.
+- Recognize the risks of `TF_LOG`, `TF_LOG_PATH`, TRACE logging, and shell tracing.
+- Protect logs, saved plans, JSON outputs, and CI artifacts with proper access controls and retention.
+- Respond to exposed secrets through rotation, auditing, and cleaning up copies per procedure.
 
-## Secret có thể rò rỉ qua những đường nào?
+## Through Which Paths Can Secrets Leak?
 
-Trong một lần Terraform plan/apply, dữ liệu có thể đi qua nhiều nơi:
+During a Terraform plan/apply run, data can flow through several places:
 
 ```text
 Variable / provider / resource
@@ -39,114 +39,114 @@ Variable / provider / resource
                         +--> TF_LOG / TF_LOG_PATH / CI artifact
 ```
 
-| Đường rò rỉ | Ví dụ | Vì sao cần chú ý |
+| Leak Path | Example | Why It Needs Attention |
 |---|---|---|
-| Output | `terraform output -json` | Dạng JSON có thể chứa giá trị sensitive ở dạng rõ |
-| Plan/state inspection | `terraform show -json`, `terraform state pull` | Dữ liệu raw phục vụ automation có thể chứa secret và metadata nhạy cảm |
-| Provisioner | `local-exec` với token trong command | Secret có thể xuất hiện trong command echo, process arguments hoặc shell trace |
-| Provisioner output | Script in biến môi trường hoặc response | Output của tiến trình có thể được Terraform và CI ghi lại |
-| Debug log | `TF_LOG=TRACE` | Log có thể chứa request/response, cấu hình provider hoặc dữ liệu nhạy cảm |
-| CI artifact | Plan, JSON, log, crash report | Bản sao tồn tại sau job và có thể được chia sẻ rộng |
-| Shell tracing | `set -x`, PowerShell transcript | Lệnh đã mở rộng biến có thể được ghi vào log |
+| Output | `terraform output -json` | JSON format can expose sensitive values in plaintext |
+| Plan/state inspection | `terraform show -json`, `terraform state pull` | Raw data for automation can contain secrets and sensitive metadata |
+| Provisioner | `local-exec` with token in command | Secrets can appear in command echoes, process arguments, or shell traces |
+| Provisioner output | Script printing env vars or responses | Process output can be captured by Terraform and CI |
+| Debug log | `TF_LOG=TRACE` | Logs can contain requests/responses, provider config, or sensitive data |
+| CI artifact | Plans, JSON, logs, crash reports | Copies persist after the job and may be broadly shared |
+| Shell tracing | `set -x`, PowerShell transcript | Variable-expanded commands can be written to logs |
 
-Hãy xem raw output, state, plan và debug log là dữ liệu nhạy cảm nếu chúng có thể chứa giá trị từ provider hoặc resource. Việc terminal hiển thị `(sensitive value)` không chứng minh các bản dữ liệu khác cũng đã được che.
+Treat raw outputs, state, plans, and debug logs as sensitive data whenever they may contain values from providers or resources. Seeing `(sensitive value)` in the terminal does not prove other copies are masked.
 
-## Bảo vệ output
+## Protecting Outputs
 
-### Đánh dấu output nhạy cảm
+### Marking Sensitive Outputs
 
-Nếu module thực sự cần công bố một giá trị bí mật, đánh dấu output là sensitive:
+If a module genuinely must export a secret value, mark the output as sensitive:
 
 ```hcl
 output "bootstrap_password" {
-  description = "Mật khẩu bootstrap được đánh dấu nhạy cảm."
+  description = "Bootstrap password marked as sensitive."
   value       = var.bootstrap_password
   sensitive   = true
 }
 ```
 
-Terraform che output nhạy cảm trong các lệnh hiển thị thông thường. Ví dụ `terraform output` có thể hiển thị:
+Terraform hides sensitive outputs in standard display commands. For instance, `terraform output` may display:
 
 ```text
 bootstrap_password = <sensitive>
 ```
 
-Redaction giúp giảm việc secret vô tình xuất hiện trong terminal hoặc log thông thường. Nó không loại giá trị khỏi state và không phải cơ chế mã hóa. Nếu output nhạy cảm được lưu trong root module state, người có quyền đọc raw state có thể lấy giá trị thật.
+Redaction reduces the chance of a secret accidentally appearing in terminals or routine logs. It does not remove the value from state and is not an encryption mechanism. If a sensitive output is stored in root module state, anyone with permission to read raw state can retrieve the actual value.
 
-Đừng tạo output secret chỉ để thuận tiện cho người dùng cuối hoặc pipeline. Ưu tiên công bố secret reference, chẳng hạn ARN, resource ID hoặc tên secret manager; workload lấy secret trực tiếp khi chạy bằng identity riêng.
+Do not create secret outputs merely for convenience for end users or pipelines. Prefer publishing secret references such as ARNs, resource IDs, or secret manager names; workloads fetch secrets directly at runtime using their own identities.
 
-### Cẩn thận với terraform output -raw và -json
+### Be Careful with `terraform output -raw` and `-json`
 
-Các tùy chọn `-raw` và `-json` được thiết kế cho automation và có thể xuất giá trị sensitive ở dạng rõ. Ví dụ:
+The `-raw` and `-json` options are built for automation and can print sensitive values in plaintext. Examples:
 
 ```shell
 terraform output -raw bootstrap_password
 terraform output -json
 ```
 
-Không chạy các lệnh này trong pipeline log công khai, step summary, pull request comment hoặc terminal đang được ghi hình nếu output có thể chứa secret. Nếu automation thực sự cần raw value, truyền nó qua kênh bảo mật và không echo ra stdout.
+Never run these commands in public pipeline logs, step summaries, pull request comments, or recorded terminals when outputs may contain secrets. If automation genuinely requires a raw value, pass it over a secure channel and never echo it to stdout.
 
-Ví dụ shell có rủi ro:
+Risky shell example:
 
 ```shell
-# Tránh: giá trị được in ra log của job.
+# Avoid: the value is printed into the job log.
 terraform output -raw bootstrap_password
 ```
 
-Nếu script cần lấy một giá trị không nhạy cảm, chỉ truy xuất output cụ thể và xử lý theo nguyên tắc tối thiểu. Nếu cần secret, hãy xem xét việc để workload đọc trực tiếp từ secret manager thay vì đưa secret qua Terraform output.
+If a script needs a non-sensitive value, retrieve only that specific output and follow least privilege. If it needs a secret, consider having the workload read directly from the secret manager instead of routing secrets through Terraform outputs.
 
-### terraform show -json và state inspection
+### `terraform show -json` and State Inspection
 
-`terraform show -json` có thể xuất dữ liệu plan/state dưới dạng JSON cho policy engine hoặc công cụ tự động. Các giá trị sensitive có thể vẫn xuất hiện trong JSON; metadata sensitive giúp consumer nhận biết trường nhạy cảm nhưng không tự loại bỏ giá trị.
+`terraform show -json` exports plan/state data in JSON for policy engines or automation tools. Sensitive values can still appear inside the JSON; sensitivity metadata helps consumers recognize sensitive fields without stripping the values themselves.
 
 ```shell
 terraform show -json tfplan
 ```
 
-Tương tự, `terraform state pull` lấy raw state hiện tại và các lệnh state inspection có thể hiển thị thuộc tính nhạy cảm. Hạn chế chạy chúng trong log, chia sẻ output hoặc lưu JSON vào artifact không được bảo vệ.
+Similarly, `terraform state pull` fetches raw current state, and state inspection commands can display sensitive attributes. Avoid running them into logs, sharing their output, or storing JSON in unprotected artifacts.
 
-Nếu policy engine cần plan JSON:
+If a policy engine needs plan JSON:
 
-- Chuyển JSON qua pipe hoặc file tạm có quyền đọc hạn chế.
-- Không dùng `tee` để sao chép JSON vào log job.
-- Bảo vệ file tạm và artifact bằng quyền truy cập, mã hóa và retention.
-- Xóa file tạm theo chính sách sau khi policy evaluation hoàn tất.
-- Kiểm tra policy/report không đưa giá trị nhạy cảm vào thông báo lỗi.
+- Pass JSON over a pipe or temporary file with restricted read permissions.
+- Never use `tee` to copy JSON into job logs.
+- Protect temporary files and artifacts with access control, encryption, and retention.
+- Delete temporary files per policy once policy evaluation finishes.
+- Verify policy reports do not include sensitive values in error messages.
 
-### Công bố metadata thay vì secret value
+### Publishing Metadata Instead of Secret Values
 
-Thay vì output nội dung password, token hoặc private key, hãy công bố định danh của secret:
+Instead of outputting passwords, tokens, or private keys, publish the secret's identifier:
 
 ```hcl
 output "database_secret_arn" {
-  description = "ARN để workload tìm secret trong secret manager."
+  description = "ARN for the workload to locate the secret in the secret manager."
   value       = aws_secretsmanager_secret.database.arn
 }
 ```
 
-Ứng dụng sử dụng workload identity để gọi secret manager và đọc secret khi cần. Terraform chỉ quản lý secret resource, access policy và reference; nó không cần đọc nội dung bí mật để xuất ra output.
+The application uses its workload identity to call the secret manager and read the secret when needed. Terraform manages only the secret resource, access policy, and reference; it does not need to read secret contents to publish them as outputs.
 
-Không nhầm secret ARN/reference với secret value. Reference thường không đủ để truy cập nội dung nếu IAM policy được cấu hình đúng, nhưng vẫn là metadata nội bộ và không nhất thiết nên công bố công khai.
+Do not confuse a secret ARN/reference with a secret value. A reference alone is normally insufficient to read the secret contents when IAM policies are properly configured, though it remains internal metadata and should not necessarily be published publicly.
 
-### Output từ child module và remote state
+### Outputs from Child Modules and Remote State
 
-Child module cần đánh dấu output sensitive nếu output đó mang giá trị nhạy cảm. Root module cũng phải giữ tính sensitive khi truyền tiếp. Tuy nhiên, sensitivity chỉ điều khiển hiển thị; raw state vẫn có thể chứa dữ liệu.
+Child modules must mark outputs `sensitive` if they carry sensitive values. Root modules must preserve sensitivity when forwarding them. Still, sensitivity controls only display; raw state can still contain the data.
 
-Nếu module khác dùng `terraform_remote_state`, hãy tránh đưa secret value vào output để chia sẻ. Consumer có thể cần quyền đọc state object, và quyền đọc state có thể rộng hơn việc chỉ lấy một output. Dùng secret manager với policy riêng hoặc công bố reference không nhạy cảm thay cho secret.
+When another module uses `terraform_remote_state`, avoid placing secret values in outputs for sharing. Consumers may require read access to the state object, which can grant broader access than just reading one output. Use a secret manager with a dedicated policy or publish non-sensitive references instead of secrets.
 
-## Provisioner là một bề mặt rò rỉ
+## Provisioners as a Leak Surface
 
-Provisioner chạy lệnh hoặc script trong quá trình Terraform tạo, cập nhật hoặc hủy resource. Các loại thường gặp:
+Provisioners run commands or scripts while Terraform creates, updates, or destroys resources. Common types:
 
-- `local-exec`: chạy lệnh trên máy đang chạy Terraform.
-- `remote-exec`: chạy lệnh trên máy từ xa thông qua connection block.
-- `file`: sao chép file từ máy chạy Terraform tới máy từ xa.
+- `local-exec`: runs commands on the machine executing Terraform.
+- `remote-exec`: runs commands on a remote machine over a `connection` block.
+- `file`: copies files from the machine executing Terraform to the remote machine.
 
-Provisioner có thể hữu ích cho một số bước bootstrap, nhưng Terraform khuyến nghị ưu tiên cơ chế native của nền tảng, image baking, cloud-init, configuration management hoặc hệ thống triển khai chuyên dụng khi có thể. Provisioner làm tăng phụ thuộc vào máy chạy, SSH/WinRM, thứ tự thao tác và xử lý lỗi; chúng cũng tạo thêm đường để secret đi qua command, environment và output.
+Provisioners can help with certain bootstrap steps, yet Terraform recommends preferring native platform mechanisms, image baking, cloud-init, configuration management, or dedicated deployment systems whenever possible. Provisioners introduce dependencies on the runner machine, SSH/WinRM, operation ordering, and error handling; they also create extra paths for secrets to flow through commands, environments, and outputs.
 
-### Tránh nội suy secret trực tiếp vào command
+### Avoid Interpolating Secrets Directly into Commands
 
-Ví dụ không an toàn:
+Insecure example:
 
 ```hcl
 resource "terraform_data" "configure_app" {
@@ -156,13 +156,13 @@ resource "terraform_data" "configure_app" {
 }
 ```
 
-Giá trị đã nội suy có thể xuất hiện trong command được thực thi, process arguments, shell trace hoặc log của công cụ. Ngay cả khi Terraform che một phần output, tiến trình con hoặc script vẫn có thể ghi secret ra nơi khác.
+Interpolated values can appear in executed commands, process arguments, shell traces, or tool logs. Even when Terraform masks part of its output, child processes or scripts can still record the secret elsewhere.
 
-Không đưa password, token hoặc private key vào command string, URL, tham số dòng lệnh hay thông báo lỗi. Đặc biệt tránh bật `set -x` trong script có xử lý secret.
+Never place passwords, tokens, or private keys into command strings, URLs, command-line arguments, or error messages. Specifically avoid enabling `set -x` in scripts handling secrets.
 
-### Truyền dữ liệu qua environment khi bắt buộc dùng local-exec
+### Passing Data via `environment` When `local-exec` Is Unavoidable
 
-Nếu một provisioner là lựa chọn bắt buộc, có thể truyền giá trị qua `environment` thay vì nội suy vào command:
+If a provisioner is strictly necessary, pass values via `environment` instead of interpolating them into the command:
 
 ```hcl
 resource "terraform_data" "configure_app" {
@@ -177,9 +177,9 @@ resource "terraform_data" "configure_app" {
 }
 ```
 
-Script đọc `API_TOKEN` từ environment và không in giá trị ra stdout/stderr. Cách này giảm việc secret nằm trực tiếp trong command line, nhưng không loại bỏ mọi rủi ro: environment có thể được đọc bởi tiến trình có quyền phù hợp trên cùng máy, child process có thể log biến và Terraform/provider vẫn có thể lưu dữ liệu tùy ngữ cảnh.
+The script reads `API_TOKEN` from the environment without printing it to stdout/stderr. This keeps the secret off the command line directly, though it does not eliminate all risk: sufficiently privileged processes on the same host can inspect the environment, child processes may log variables, and Terraform/providers may still store data depending on context.
 
-Ví dụ script nên chỉ xác nhận biến đã có mà không in giá trị:
+A script should only verify the variable is present without printing its value:
 
 ```bash
 #!/usr/bin/env bash
@@ -192,13 +192,13 @@ EOF
 unset API_TOKEN
 ```
 
-Chỉ dùng giao diện `--token-stdin` nếu công cụ thực sự hỗ trợ. Không giả định mọi CLI đều có stdin secret input. Nếu công cụ chỉ nhận secret qua argument, hãy cân nhắc lại cách tích hợp và rủi ro process inspection trước khi dùng.
+Use `--token-stdin` only if the tool actually supports it. Do not assume every CLI accepts secret input on stdin. If a tool accepts secrets only via arguments, reconsider the integration and process inspection risks before using it.
 
-Script không nên bật shell tracing (`set -x`) khi có secret trong environment. Nếu script gọi tool con, kiểm tra tool có log request, command hoặc biến môi trường hay không. `unset` giảm thời gian tồn tại trong shell hiện tại nhưng không xóa các bản sao mà tiến trình khác đã ghi.
+Scripts must never enable shell tracing (`set -x`) while secrets are in the environment. If the script invokes child tools, verify whether those tools log requests, commands, or environment variables. `unset` shortens lifetime in the current shell, but does not erase copies already logged by other processes.
 
-### Hiểu đúng quiet của local-exec
+### Understanding `quiet` in `local-exec`
 
-`local-exec` hỗ trợ `quiet = true` để Terraform không in command được thực thi trong output thông thường:
+`local-exec` supports `quiet = true` so Terraform omits printing the executed command in normal output:
 
 ```hcl
 resource "terraform_data" "configure_app" {
@@ -209,13 +209,13 @@ resource "terraform_data" "configure_app" {
 }
 ```
 
-`quiet` không phải secret vault và không mã hóa command. Nó không ngăn script tự in secret, không chặn shell tracing, không bảo vệ process environment và không làm sạch debug log. Dùng `quiet` như một biện pháp giảm hiển thị bổ sung, không thay cho thiết kế truyền secret an toàn.
+`quiet` is not a secret vault and does not encrypt commands. It does not prevent the script itself from printing secrets, does not block shell tracing, does not protect the process environment, and does not sanitize debug logs. Use `quiet` as an extra display-reduction measure, never as a substitute for secure secret delivery.
 
-Provisioner output có thể được hiển thị trong quá trình apply. Giữ stdout/stderr tối giản; chỉ in trạng thái thành công/thất bại và mã lỗi đã làm sạch. Không in environment, command response hoặc nội dung file chứa secret.
+Provisioner output can be displayed during apply. Keep stdout/stderr minimal; print only sanitized success/failure statuses and error codes. Never print environments, command responses, or file contents holding secrets.
 
-### remote-exec và connection block
+### `remote-exec` and `connection` Blocks
 
-`remote-exec` thường cần thông tin kết nối như host, user, password hoặc private key. Ví dụ:
+`remote-exec` typically requires connection details such as host, user, password, or private key. Example:
 
 ```hcl
 resource "terraform_data" "remote_setup" {
@@ -235,47 +235,47 @@ resource "terraform_data" "remote_setup" {
 }
 ```
 
-Đây là ví dụ cấu trúc, không phải khuyến nghị đưa private key vào HCL hoặc tfvars được commit. Nếu buộc phải dùng SSH, cấp key ngắn hạn từ cơ chế an toàn của CI/secret manager, giới hạn quyền trên runner và máy đích, tránh in connection details và thu hồi key sau thao tác.
+This is a structural example, not a recommendation to commit private keys in HCL or tfvars. When SSH is unavoidable, issue short-lived keys via a secure CI/secret manager mechanism, restrict permissions on the runner and target host, avoid printing connection details, and revoke keys afterward.
 
-Không truyền private key qua command line. Không đặt nội dung key vào `inline` command, file provisioner hoặc user data nếu các thành phần đó được lưu trong state, plan, API metadata hoặc log. Ưu tiên Session Manager, managed identity hoặc cơ chế kết nối không cần key dài hạn khi nền tảng hỗ trợ.
+Never pass private keys on the command line. Do not place key contents into `inline` commands, file provisioners, or user data if those components get stored in state, plans, API metadata, or logs. Prefer Session Manager, managed identities, or keyless connection mechanisms when supported by the platform.
 
-### File provisioner và user data không phải secret store
+### File Provisioners and User Data Are Not Secret Stores
 
-File provisioner sao chép nội dung file tới máy đích. Nếu file chứa secret, bản sao có thể còn trên runner, artifact, máy đích hoặc backup. Hãy giới hạn quyền file, truyền qua kênh bảo mật, xóa theo quy trình và tránh đưa secret vào repository.
+A file provisioner copies file contents to the target machine. If a file contains secrets, copies may remain on the runner, in artifacts, on the target machine, or in backups. Restrict file permissions, transfer over secure channels, delete per procedure, and avoid putting secrets in repositories.
 
-Cloud-init hoặc user data thường phù hợp cho bootstrap, nhưng không mặc định an toàn để mang secret lâu dài. User data có thể được lưu trong state hoặc metadata dịch vụ, đọc được qua API bởi identity có quyền và xuất hiện trong log bootstrap. Nên dùng user data để cài workload identity hoặc secret retrieval agent, sau đó để ứng dụng lấy secret runtime từ secret manager.
+Cloud-init or user data often suits bootstrapping, but is not safe by default for carrying long-lived secrets. User data can be stored in state or service metadata, read via API by authorized identities, and captured in bootstrap logs. Use user data to configure workload identities or secret retrieval agents, letting the application fetch secrets at runtime from a secret manager.
 
-## Hạn chế provisioner và chọn phương án thay thế
+## Limiting Provisioners and Choosing Alternatives
 
-Ưu tiên theo thứ tự phù hợp với nền tảng:
+Prefer alternatives suited to the platform:
 
-| Nhu cầu | Phương án nên xem xét | Lợi ích bảo mật/vận hành |
+| Need | Alternative to Consider | Security/Operational Benefit |
 |---|---|---|
-| Bootstrap máy ảo | Image baking, cloud-init với dữ liệu không bí mật | Giảm lệnh chạy từ runner và tránh đưa secret vào user data |
-| Cấp secret cho ứng dụng | Workload identity + secret manager | Ứng dụng lấy secret runtime; Terraform chỉ quản lý policy/reference |
-| Cài đặt và cấu hình hệ điều hành | Configuration management hoặc image pipeline | Có lifecycle và logging chuyên dụng hơn |
-| Chạy lệnh trên cloud VM | SSM/managed session hoặc công cụ quản trị có audit | Giảm phụ thuộc SSH key dài hạn |
-| Triển khai ứng dụng | CI/CD hoặc deployment controller | Tách vòng đời ứng dụng khỏi provisioning hạ tầng |
-| Tạo dữ liệu cấu hình | Resource/provider native hoặc template không chứa secret | Dễ review và ít phụ thuộc shell |
+| VM bootstrapping | Image baking, cloud-init with non-secret data | Reduces commands run from runners and keeps secrets out of user data |
+| Delivering application secrets | Workload identity + secret manager | Applications read secrets at runtime; Terraform manages only policies/references |
+| OS installation and configuration | Configuration management or image pipelines | Better lifecycle tracking and dedicated logging |
+| Running commands on cloud VMs | SSM/managed sessions or audited admin tools | Reduces reliance on long-lived SSH keys |
+| Application deployment | CI/CD or deployment controllers | Decouples application lifecycle from infrastructure provisioning |
+| Generating configuration data | Native resources/providers or secret-free templates | Easier to review with fewer shell dependencies |
 
-Provisioner không nên là nơi lưu hoặc chuyển secret lâu dài. Nếu cần dùng, giới hạn tác vụ, quyền và thời gian; không để script tự tạo log chứa bí mật.
+Provisioners should not store or transport long-lived secrets. If used, bound the task, permissions, and lifetime, and ensure scripts do not generate logs containing secrets.
 
-## Bảo vệ debug log của Terraform
+## Protecting Terraform Debug Logs
 
-Terraform có hệ thống logging điều khiển qua biến môi trường. Khi bật debug, log có thể ghi thông tin nội bộ của Terraform core và provider, bao gồm dữ liệu request/response hoặc giá trị cấu hình có liên quan tới secret.
+Terraform has a logging system controlled via environment variables. When debugging is enabled, logs can capture internal details of Terraform core and providers, including request/response payloads or configuration values related to secrets.
 
-Các biến thường gặp:
+Common variables:
 
-| Biến | Vai trò |
+| Variable | Role |
 |---|---|
-| `TF_LOG` | Bật logging và chọn mức độ như `ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE` hoặc `JSON` theo hỗ trợ của phiên bản |
-| `TF_LOG_CORE` | Điều khiển mức log của Terraform core |
-| `TF_LOG_PROVIDER` | Điều khiển mức log của provider |
-| `TF_LOG_PATH` | Ghi log vào file được chỉ định khi logging được bật |
+| `TF_LOG` | Enables logging and sets verbosity such as `ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`, or `JSON` as supported by the version |
+| `TF_LOG_CORE` | Controls log level for Terraform core |
+| `TF_LOG_PROVIDER` | Controls log level for providers |
+| `TF_LOG_PATH` | Writes logs to the specified file when logging is enabled |
 
-Mức `TRACE` rất chi tiết và không nên bật trong pipeline thông thường hoặc trên môi trường production nếu chưa có lý do và biện pháp bảo vệ. Log JSON vẫn có thể chứa dữ liệu nhạy cảm; định dạng máy đọc được không làm dữ liệu an toàn hơn.
+`TRACE` is highly verbose and should not be enabled in routine pipelines or production environments without justification and protective controls. JSON logs can still contain sensitive data; a machine-readable format does not make data safer.
 
-Ví dụ bật debug có kiểm soát trong một phiên làm việc cô lập:
+Example enabling controlled debugging in an isolated session:
 
 ```bash
 export TF_LOG=DEBUG
@@ -284,92 +284,92 @@ terraform plan
 unset TF_LOG TF_LOG_PATH
 ```
 
-Đây chỉ là ví dụ thao tác. Trước khi bật log, xác định thư mục file có quyền đọc hạn chế, retention ngắn và không được đồng bộ vào thư mục chia sẻ. Sau khi thu thập xong, tắt logging và xử lý file theo chính sách. Không gửi log thô lên issue công khai hoặc chat không được phân loại.
+This is purely an operational example. Before enabling logs, verify the destination directory has restricted read access, short retention, and is not synced to shared folders. Once collected, disable logging and handle the file per policy. Never send raw logs to public issues or unclassified chat.
 
-### Dùng mức log thấp nhất đủ để chẩn đoán
+### Use the Lowest Log Level Needed to Diagnose
 
-- Bắt đầu từ thông báo lỗi thông thường và provider diagnostics.
-- Chỉ tăng lên `INFO`/`DEBUG` khi cần thêm thông tin.
-- Chỉ dùng `TRACE` cho tình huống đã xác định, trong thời gian ngắn và phạm vi cô lập.
-- Nếu chỉ lỗi thuộc một provider, xem xét `TF_LOG_PROVIDER` thay vì bật trace cho toàn bộ Terraform core.
-- Không giữ `TF_LOG` hoặc `TF_LOG_PATH` trong cấu hình runner mặc định.
-- Gỡ biến môi trường sau khi debug và xác minh job kế tiếp không kế thừa cấu hình đó.
+- Start from standard error messages and provider diagnostics.
+- Increase to `INFO`/`DEBUG` only when more detail is required.
+- Use `TRACE` only for targeted scenarios, briefly, and within an isolated scope.
+- If an issue belongs to one provider, consider `TF_LOG_PROVIDER` instead of tracing all of Terraform core.
+- Never keep `TF_LOG` or `TF_LOG_PATH` in default runner configurations.
+- Unset environment variables after debugging and confirm subsequent jobs do not inherit them.
 
-Không giả định Terraform sẽ redacts mọi giá trị trong provider debug log. Provider có thể tự ghi request, response, header hoặc payload. Hãy xử lý log debug như dữ liệu nhạy cảm ngay cả khi bạn không nhìn thấy secret trong terminal.
+Do not assume Terraform redacts every value inside provider debug logs. Providers may independently log requests, responses, headers, or payloads. Treat debug logs as sensitive data even if you do not see secrets in the terminal.
 
-### Bảo vệ TF_LOG_PATH
+### Protecting `TF_LOG_PATH`
 
-Nếu dùng `TF_LOG_PATH`, file có thể tồn tại sau khi lệnh Terraform kết thúc. Cần:
+When using `TF_LOG_PATH`, the file can persist after Terraform exits. Ensure you:
 
-1. Ghi vào thư mục tạm có quyền truy cập hạn chế.
-2. Không đặt đường dẫn vào workspace được public làm artifact mặc định.
-3. Không dùng tên file chứa secret hoặc thông tin cá nhân.
-4. Đặt retention ngắn và xóa an toàn theo policy runner.
-5. Nếu cần chia sẻ, tạo bản đã rà soát và redacted thủ công; giữ bản gốc ở nơi hạn chế quyền.
+1. Write to a temporary directory with restricted access permissions.
+2. Never point the path into a workspace published as a default artifact.
+3. Never use filenames containing secrets or personal data.
+4. Set short retention and securely delete files per runner policy.
+5. When sharing is required, create a manually reviewed and redacted copy while keeping the original restricted.
 
-Xóa file khỏi workspace không bảo đảm nó đã bị xóa khỏi cache, snapshot, backup hoặc artifact upload trước đó. Cần kiểm tra toàn bộ nơi pipeline lưu trữ.
+Deleting a file from the workspace does not guarantee it was purged from earlier caches, snapshots, backups, or artifact uploads. Inspect every place the pipeline stores files.
 
-## Shell tracing và output của công cụ con
+## Shell Tracing and Child Tool Output
 
-Secret có thể bị lộ ngoài Terraform. Ví dụ shell script dùng `set -x` sẽ in lệnh sau khi biến được mở rộng:
+Secrets can leak outside Terraform. For instance, a shell script using `set -x` prints commands after variable expansion:
 
 ```bash
 set -x
 deploy-tool --token "$API_TOKEN"
 ```
 
-Không bật tracing trong đoạn xử lý secret. Nếu cần trace phần khác, tắt tracing quanh đoạn nhạy cảm và bảo đảm không có trap/error handler in environment:
+Never enable tracing in sections handling secrets. If tracing is needed elsewhere, disable tracing around sensitive sections and ensure no trap/error handler dumps the environment:
 
 ```bash
 set +x
 deploy-tool --token-stdin < "$TOKEN_FILE"
 ```
 
-Ví dụ này chỉ phù hợp nếu tool hỗ trợ stdin và file được bảo vệ. Hạn chế tạo file secret; nếu phải tạo, dùng quyền truy cập tối thiểu, thư mục tạm riêng, không upload artifact và xóa sau khi sử dụng.
+This example applies only if the tool supports stdin and the file is protected. Avoid creating secret files; when unavoidable, use minimal permissions, a dedicated temp directory, no artifact uploads, and delete right after use.
 
-PowerShell transcript, verbose mode, command history và CI shell tracing cũng có thể ghi lệnh hoặc dữ liệu mở rộng. Tắt transcript/verbose trong phần nhạy cảm theo policy của runner, không echo biến và kiểm tra error output trước khi gửi đi.
+PowerShell transcripts, verbose mode, command history, and CI shell tracing can also record expanded commands or data. Disable transcripts/verbose logging in sensitive sections per runner policy, never echo variables, and inspect error outputs before forwarding them.
 
-## Kiểm soát log và artifact trong CI/CD
+## Controlling Logs and Artifacts in CI/CD
 
-Một pipeline có thể tạo ra nhiều bản sao dữ liệu:
+A pipeline can produce many copies of data:
 
-- Log của Terraform command và provisioner.
-- File `tfplan` và JSON được tạo từ `terraform show -json`.
-- Debug log theo `TF_LOG_PATH`.
-- Test output, crash report và shell transcript.
-- Cache, workspace snapshot và artifact upload.
-- Summary/comment tự động đăng lên pull request.
+- Logs from Terraform commands and provisioners.
+- `tfplan` files and JSON generated via `terraform show -json`.
+- Debug logs written via `TF_LOG_PATH`.
+- Test outputs, crash reports, and shell transcripts.
+- Caches, workspace snapshots, and uploaded artifacts.
+- Automated summaries/comments posted on pull requests.
 
-Áp dụng các biện pháp:
+Apply these safeguards:
 
-| Biện pháp | Cách áp dụng |
+| Control | How to Apply |
 |---|---|
-| Least privilege | Chỉ job cần thiết mới đọc secret/state; tách plan và apply identity |
-| Secret masking | Đăng ký secret với hệ thống CI masking, nhưng không dựa vào masking như lớp duy nhất |
-| Output minimization | Không echo raw output; chỉ ghi status, resource address và mã lỗi đã làm sạch |
-| Artifact access | Hạn chế ai được download plan/log/JSON và yêu cầu xác thực |
-| Retention | Đặt thời hạn lưu phù hợp, ngắn nhất có thể theo yêu cầu audit |
-| Encryption | Mã hóa artifact và storage; bảo vệ key riêng |
-| Redaction review | Kiểm tra report/comment trước khi đăng ra nơi rộng hơn |
-| Runner isolation | Dùng runner cô lập cho job xử lý secret, dọn workspace sau job |
-| Audit | Ghi ai chạy job, ai tải artifact, ai phê duyệt và identity nào apply |
+| Least privilege | Only required jobs read secrets/state; separate plan and apply identities |
+| Secret masking | Register secrets with CI masking, without relying on masking as the sole defense |
+| Output minimization | Never echo raw outputs; print only status, resource addresses, and sanitized error codes |
+| Artifact access | Restrict who can download plans/logs/JSON and require authentication |
+| Retention | Set the shortest retention aligned with audit needs |
+| Encryption | Encrypt artifacts and storage; protect keys separately |
+| Redaction review | Inspect reports/comments before posting to broader audiences |
+| Runner isolation | Use isolated runners for secret-handling jobs and clean workspaces afterward |
+| Auditing | Log who ran jobs, downloaded artifacts, approved runs, and which identity applied |
 
-CI masking chỉ nhận diện các giá trị đã đăng ký và có thể bỏ sót secret sau khi encode, nối chuỗi, cắt bớt hoặc biến đổi. Cách tốt nhất là không đưa secret vào output ngay từ đầu.
+CI masking matches only registered values and can miss secrets that are encoded, concatenated, truncated, or transformed. The best defense is keeping secrets out of outputs from the start.
 
-### Ví dụ pipeline không in secret output
+### Example Pipeline That Avoids Printing Secret Outputs
 
-Không nên:
+Avoid:
 
 ```yaml
 - name: Print Terraform outputs
   run: terraform output -json
 ```
 
-Nên chỉ công bố output không nhạy cảm cần cho bước tiếp theo, hoặc dùng một bước có quyền hạn chế để đọc secret từ secret manager khi workload cần. Nếu cần chuyển metadata, ghi đúng trường cụ thể và kiểm tra nó không phải secret value.
+Instead, export only non-sensitive outputs needed by subsequent steps, or use a narrowly scoped step to read secrets from a secret manager when workloads need them. If metadata must be passed along, extract only the exact field and verify it is not a secret value.
 
-## Thiết kế thông báo lỗi an toàn
+## Designing Safe Error Messages
 
-Thông báo lỗi cần đủ thông tin để sửa vấn đề nhưng không chứa secret. Trong HCL, dùng `error_message` mô tả điều kiện và giá trị mong đợi, không nội suy token/password:
+Error messages should provide enough context to fix problems without exposing secrets. In HCL, use `error_message` to describe conditions and expected values without interpolating tokens/passwords:
 
 ```hcl
 variable "api_token" {
@@ -378,69 +378,69 @@ variable "api_token" {
 
   validation {
     condition     = length(var.api_token) > 0
-    error_message = "api_token phải được cấp qua secret manager hoặc CI secret store."
+    error_message = "api_token must be supplied via secret manager or CI secret store."
   }
 }
 ```
 
-Không viết:
+Never write:
 
 ```hcl
-# Không nên: thông báo lỗi có thể làm lộ giá trị.
-error_message = "Token không hợp lệ: ${var.api_token}"
+# Avoid: error message can expose the value.
+error_message = "Invalid token: ${var.api_token}"
 ```
 
-Script/provisioner nên trả mã lỗi và mã correlation/ticket thay vì in payload hoặc credential. Nếu cần debug request, lưu bản gốc ở nơi hạn chế quyền và tạo bản đã làm sạch để chia sẻ.
+Scripts/provisioners should return error codes and correlation/ticket IDs rather than printing payloads or credentials. When request debugging is required, store originals in an access-restricted location and share only sanitized copies.
 
-## Xử lý khi secret đã xuất hiện trong output hoặc log
+## Responding When a Secret Has Appeared in Outputs or Logs
 
-Nếu phát hiện password/token/private key trong output, provisioner log, debug log hoặc CI artifact:
+If a password/token/private key is discovered in outputs, provisioner logs, debug logs, or CI artifacts:
 
-1. **Giới hạn truy cập:** ngừng chia sẻ log/artifact và thu hẹp quyền đọc ngay.
-2. **Xác định phạm vi:** tìm loại secret, hệ thống đích, quyền của credential và tất cả nơi đã ghi bản sao.
-3. **Rotate/revoke:** thu hồi hoặc thay credential tại hệ thống đích; xóa log không thay thế thao tác này.
-4. **Kiểm tra audit:** xem credential có bị sử dụng ngoài dự kiến hay không.
-5. **Xử lý bản sao:** kiểm tra CI logs, artifact, cache, runner disk, Git history, backup và debug path theo policy.
-6. **Cập nhật luồng cấp secret:** chuyển sang workload identity, secret manager, ephemeral value hoặc write-only argument nếu phù hợp.
-7. **Xác minh:** chạy lại quy trình với log tối thiểu và xác nhận secret mới không xuất hiện trong output.
-8. **Ghi incident:** lưu owner, thời điểm, phạm vi, rotation và biện pháp phòng ngừa; không đưa secret thật vào báo cáo.
+1. **Restrict access:** stop sharing logs/artifacts and narrow read permissions immediately.
+2. **Determine scope:** identify secret type, target system, credential permissions, and every location where copies were written.
+3. **Rotate/revoke:** revoke or replace the credential at the target system; deleting logs does not replace this action.
+4. **Inspect audits:** check whether the credential was used unexpectedly.
+5. **Handle copies:** inspect CI logs, artifacts, caches, runner disks, Git history, backups, and debug paths per policy.
+6. **Update secret delivery:** move to workload identity, secret managers, ephemeral values, or write-only arguments if applicable.
+7. **Verify:** re-run the workflow with minimal logging and confirm the new secret does not appear in outputs.
+8. **Record incident:** document owner, timestamps, scope, rotation, and preventive measures without putting real secrets in the report.
 
-Nếu credential có thể đã bị truy cập bởi người không được phép, xử lý như một sự cố bảo mật theo quy trình của tổ chức. Không chờ hoàn tất việc xóa artifact mới rotate credential.
+If an unauthorized party could have accessed the credential, treat it as a security incident per organizational procedures. Never wait to finish deleting artifacts before rotating credentials.
 
-## Checklist review output, provisioner và debug log
+## Checklist for Reviewing Outputs, Provisioners, and Debug Logs
 
-- [ ] Output chỉ công bố metadata hoặc secret reference khi có thể.
-- [ ] Output mang secret được đánh dấu `sensitive` nhưng vẫn được coi là dữ liệu nằm trong state.
-- [ ] Không dùng `terraform output -raw` hoặc `-json` trong log công khai khi output có thể chứa secret.
-- [ ] `terraform show -json`, state pull và state inspection được xử lý như dữ liệu nhạy cảm.
-- [ ] Không nội suy secret trực tiếp vào provisioner command, URL hoặc argument.
-- [ ] Nếu cần local-exec, dùng environment hoặc cơ chế stdin được tool hỗ trợ; script không echo secret.
-- [ ] `quiet = true` chỉ được xem là giảm hiển thị command, không phải bảo vệ toàn diện.
-- [ ] remote-exec connection dùng credential ngắn hạn và không ghi key/password vào source.
-- [ ] User data, file provisioner và script artifact không chứa secret lâu dài.
-- [ ] Không bật `set -x`, PowerShell transcript hoặc verbose tracing trong đoạn nhạy cảm.
-- [ ] `TF_LOG`/`TF_LOG_PROVIDER` chỉ bật khi cần và ở mức thấp nhất đủ dùng.
-- [ ] `TF_LOG_PATH` trỏ tới file có quyền hạn chế và retention ngắn.
-- [ ] CI artifact, plan, JSON và log có encryption, access control và retention.
-- [ ] CI masking chỉ là lớp bổ sung; output được giảm thiểu ngay từ nguồn.
-- [ ] Có quy trình rotate/revoke và kiểm tra mọi bản sao khi secret bị lộ.
+- [ ] Outputs publish only metadata or secret references whenever possible.
+- [ ] Outputs carrying secrets are marked `sensitive` yet still treated as residing in state.
+- [ ] `terraform output -raw` or `-json` is never used in public logs when outputs may hold secrets.
+- [ ] `terraform show -json`, state pull, and state inspections are treated as sensitive data.
+- [ ] Secrets are never interpolated directly into provisioner commands, URLs, or arguments.
+- [ ] When `local-exec` is needed, `environment` or tool-supported stdin is used; scripts never echo secrets.
+- [ ] `quiet = true` is treated strictly as reduced command display, not comprehensive protection.
+- [ ] `remote-exec` connections use short-lived credentials without keys/passwords in source.
+- [ ] User data, file provisioners, and script artifacts do not contain long-lived secrets.
+- [ ] `set -x`, PowerShell transcripts, and verbose tracing are disabled during sensitive steps.
+- [ ] `TF_LOG`/`TF_LOG_PROVIDER` are enabled only when needed and at the lowest useful level.
+- [ ] `TF_LOG_PATH` points to an access-restricted file with short retention.
+- [ ] CI artifacts, plans, JSON, and logs have encryption, access controls, and retention.
+- [ ] CI masking is treated strictly as a supplement; outputs are minimized at the source.
+- [ ] A rotate/revoke and copy-inspection procedure exists when secrets leak.
 
-## Bài tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao output có `sensitive = true` vẫn có thể bị lộ qua `terraform output -json`?
-2. `terraform show -json` và `terraform state pull` cần được bảo vệ như thế nào?
-3. Vì sao nội suy token trực tiếp vào `local-exec.command` có rủi ro hơn truyền qua environment?
-4. `quiet = true` của local-exec có ngăn script in secret ra stdout không?
-5. Vì sao user data hoặc file provisioner không nên được dùng như secret store?
-6. `TF_LOG=TRACE` và `TF_LOG_PATH` tạo ra những rủi ro nào trong CI?
-7. Vì sao CI masking không thể thay thế output minimization?
-8. Khi secret xuất hiện trong log, những bước nào cần làm ngoài việc xóa file log?
+1. Why can an output marked `sensitive = true` still be exposed via `terraform output -json`?
+2. How should `terraform show -json` and `terraform state pull` be protected?
+3. Why is interpolating a token directly into `local-exec.command` riskier than passing it via `environment`?
+4. Does `local-exec` `quiet = true` stop a script from printing secrets to stdout?
+5. Why should user data or file provisioners not be used as secret stores?
+6. What risks do `TF_LOG=TRACE` and `TF_LOG_PATH` introduce in CI?
+7. Why can CI masking not replace output minimization?
+8. When a secret appears in logs, what steps are required beyond deleting the log file?
 
-Bạn hoàn thành bài khi có thể rà soát một pipeline Terraform, chỉ ra nơi output/provisioner/debug logging có thể làm lộ secret, thiết kế lại luồng truyền dữ liệu và chứng minh log/artifact chỉ chứa thông tin cần thiết.
+You have completed this lesson when you can audit a Terraform pipeline, pinpoint where outputs/provisioners/debug logging can leak secrets, redesign the data flow, and verify that logs and artifacts contain only necessary information.
 
-Trong module Terraform, output, provisioner và debug log là những điểm cần kiểm soát chặt vì chúng có thể tạo bản sao secret ngoài state/backend. Hãy ưu tiên công bố reference thay vì secret value, tránh truyền bí mật trên command line, giới hạn provisioner và chỉ bật debug trong phạm vi cô lập. Bảo vệ mọi JSON, plan, log và artifact như dữ liệu nhạy cảm; nếu đã lộ, rotate credential và kiểm tra toàn bộ bản sao.
+In Terraform modules, outputs, provisioners, and debug logs require tight control because they can create secret copies outside state and backends. Prefer publishing references instead of secret values, avoid passing secrets on command lines, minimize provisioner usage, and enable debugging only inside isolated scopes. Protect all JSON, plans, logs, and artifacts as sensitive data; if exposure occurs, rotate credentials and check every copy.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
 - [Terraform: Output command](https://developer.hashicorp.com/terraform/cli/commands/output)

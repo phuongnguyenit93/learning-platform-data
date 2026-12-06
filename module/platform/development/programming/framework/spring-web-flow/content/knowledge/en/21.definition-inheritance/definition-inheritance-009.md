@@ -1,31 +1,31 @@
-# Phân biệt tái sử dụng định nghĩa với gọi subflow
+# Distinguishing Definition Reuse from Subflow Invocation
 
-Trong chương **Kế thừa định nghĩa**, Spring Web Flow có hai cách tổ chức lại những phần luồng được dùng chung: kế thừa flow definition và gọi một subflow. Cả hai đều giúp tránh lặp logic điều hướng trong controller, nhưng giải quyết hai nhu cầu khác nhau. Kế thừa tái sử dụng cấu trúc của một flow ngay ở mức định nghĩa; subflow gọi một quy trình con riêng trong lúc flow cha đang chạy.
+In the **Definition Inheritance** chapter, Spring Web Flow offers two ways to organize shared parts of a flow: flow definition inheritance and subflow invocation. Both avoid duplicating navigation logic in controllers, yet they address different needs. Inheritance reuses a flow's structure right at the definition level; a subflow invokes a separate child process while the parent flow is running.
 
-Với **SPRING_WEB_FLOW**, sự phân biệt này quan trọng khi thiết kế các hành trình nhiều bước. Nếu nhiều flow có cùng khung state và transition nhưng khác một vài màn hình hoặc kết quả, kế thừa định nghĩa thường phù hợp. Nếu một quy trình có vòng đời và kết quả riêng, có thể được gọi từ nhiều flow cha, subflow thường là ranh giới tốt hơn.
+With **SPRING_WEB_FLOW**, this distinction matters when designing multi-step journeys. If multiple flows share the same skeleton of states and transitions while differing in a few screens or outcomes, definition inheritance is usually suitable. If a process has its own lifecycle and outcomes and can be called from multiple parent flows, a subflow is usually a better boundary.
 
-## 1. Hai cơ chế giải quyết hai loại tái sử dụng
+## 1. Two Mechanisms Solving Two Types of Reuse
 
-Hãy hình dung hệ thống có hai hành trình: đặt phòng tiêu chuẩn và đặt phòng dành cho khách doanh nghiệp. Cả hai đều có bước xem lại thông tin, xác nhận và kết thúc. Chúng có thể dùng chung khung flow, nhưng khác view xác nhận và một số bước riêng.
+Imagine a system with two journeys: standard room booking and corporate booking. Both share review, confirmation, and completion steps. They can share a flow skeleton while differing in confirmation views and a few specific steps.
 
-Một quy trình khác là thanh toán. Thanh toán có các state, event, xử lý lỗi và kết quả riêng; nhiều hành trình đặt phòng hoặc mua hàng đều có thể gọi quy trình này. Đây là một ứng viên tự nhiên cho subflow.
+Another process is payment. Payment has its own states, events, error handling, and outcomes; multiple booking or purchasing journeys can invoke this process. That makes it a natural candidate for a subflow.
 
-| Tiêu chí | Kế thừa flow definition | Gọi subflow |
+| Criterion | Flow Definition Inheritance | Subflow Invocation |
 |---|---|---|
-| Mục đích | Tạo flow cụ thể từ một flow definition dùng chung. | Gọi một quy trình con có thể tái sử dụng trong flow đang chạy. |
-| Thời điểm kết hợp | Khi Web Flow xây dựng definition của flow con kế thừa. | Khi flow cha đi đến `subflow-state` trong lúc thực thi. |
-| Cấu trúc runtime | Flow kế thừa chạy như một flow execution của chính nó. | Flow cha tạm dừng tại `subflow-state` trong khi flow con thực thi. |
-| State và transition | Child flow nhận các state và transition được kế thừa, có thể bổ sung hoặc ghi đè phần cần tùy biến. | Flow con có state, transition và kết quả kết thúc riêng. |
-| Trao đổi dữ liệu | Dùng model và scope của flow kế thừa; các thành phần định nghĩa được kế thừa theo cấu hình. | Dùng input/output mapping và outcome của subflow để trao đổi với flow cha. |
-| Kết thúc | Kết thúc flow kế thừa theo end state của nó. | Subflow kết thúc và trả outcome cho flow cha; flow cha tiếp tục từ transition tương ứng. |
+| Purpose | Create a concrete flow from a shared flow definition. | Call a reusable sub-process from a running flow. |
+| When combined | When Web Flow builds the inheriting child flow's definition. | When the parent flow reaches a `subflow-state` at runtime. |
+| Runtime structure | The inherited flow runs as its own flow execution. | The parent flow pauses at the `subflow-state` while the child flow executes. |
+| States and transitions | Child flow receives inherited states and transitions, and can add or customize parts as needed. | Child flow has its own states, transitions, and end outcomes. |
+| Data exchange | Uses the inherited flow's model and scope; definition elements are inherited per configuration. | Uses subflow input/output mappings and outcomes to exchange data with the parent flow. |
+| Completion | Ends the inherited flow at its end-state. | Subflow ends and returns an outcome to the parent flow; parent resumes along the matching transition. |
 
-Điểm cần nhớ là kế thừa không tạo ra một flow con chạy lồng bên trong flow cha. Subflow mới là một lần thực thi flow được gọi từ một state của flow cha.
+Remember that inheritance does not create a nested child flow running inside a parent flow. A subflow is what represents a nested flow execution invoked from a state of a parent flow.
 
-## 2. Kế thừa một flow definition
+## 2. Inheriting a Flow Definition
 
-Một flow definition có thể được khai báo là `abstract="true"` để dùng làm định nghĩa cha. Flow cụ thể khai báo thuộc tính `parent` bằng ID của flow cha. Các state, transition và biến được định nghĩa chung có thể được tái sử dụng; flow con có thể bổ sung state hoặc định nghĩa lại state cùng ID để tùy biến hành vi.
+A flow definition can be declared `abstract="true"` to serve as a parent definition. A concrete flow declares the `parent` attribute with the parent flow's ID. Shared states, transitions, and variables can be reused; a child flow can add states or redeclare a state with the same ID to customize behavior.
 
-Ví dụ, flow cha `baseBooking` định nghĩa bước xem lại và transition xác nhận:
+For example, a parent flow `baseBooking` defines a review step and confirmation transitions:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -46,7 +46,7 @@ Ví dụ, flow cha `baseBooking` định nghĩa bước xem lại và transition
 </flow>
 ```
 
-Flow dành cho khách doanh nghiệp kế thừa định nghĩa này và bổ sung view cuối riêng:
+The corporate booking flow inherits this definition and supplies its own end views:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -61,15 +61,15 @@ Flow dành cho khách doanh nghiệp kế thừa định nghĩa này và bổ su
 </flow>
 ```
 
-Flow con nhận model `booking`, state `reviewBooking` và các transition từ definition cha. Nó định nghĩa lại end state để chọn view phù hợp với khách doanh nghiệp. Cả flow cha và flow con cần được đăng ký theo cách mà flow registry có thể tìm thấy definition tương ứng; giá trị `parent` phải khớp ID của definition cha.
+The child flow receives the `booking` model, the `reviewBooking` state, and the transitions from the parent definition. It redefines the end-states to pick views tailored for corporate customers. Both parent and child flows must be registered so the flow registry can locate each definition; the `parent` value must match the parent definition's ID.
 
-Trong thực tế, flow cha thường không được khởi chạy trực tiếp nếu nó là abstract. Ứng dụng khởi chạy flow cụ thể kế thừa nó. Điều này giúp tránh việc người dùng truy cập nhầm một bộ khung chưa có view hoặc quy tắc hoàn chỉnh.
+In practice, an abstract parent flow is not launched directly. The application launches the concrete flows that inherit from it. This prevents users from accidentally accessing a skeleton that lacks complete views or rules.
 
-## 3. Bổ sung hoặc ghi đè phần cần tùy biến
+## 3. Adding or Customizing What Needs Adaptation
 
-Flow con không phải sao chép toàn bộ định nghĩa cha. Nó có thể giữ nguyên các state dùng chung và bổ sung state riêng cho biến thể nghiệp vụ. Nếu cần thay đổi cách một state hoạt động, child flow có thể khai báo state cùng ID để ghi đè định nghĩa tương ứng.
+A child flow does not need to duplicate the entire parent definition. It can keep shared states unchanged and add states specific to a business variant. When a state's behavior needs adjustment, the child flow can declare a state with the same ID to customize the corresponding definition.
 
-Ví dụ, biến thể doanh nghiệp cần thêm bước kiểm tra mã hợp đồng trước khi xem lại:
+For example, the corporate variant needs an extra contract-code check before reviewing:
 
 ```xml
 <flow parent="baseBooking" start-state="checkContract">
@@ -81,15 +81,15 @@ Ví dụ, biến thể doanh nghiệp cần thêm bước kiểm tra mã hợp �
 </flow>
 ```
 
-State `reviewBooking` vẫn được kế thừa và có thể được dùng làm đích của transition từ state mới. Khi cần ghi đè một state, hãy đọc kỹ định nghĩa cuối cùng mà flow con sẽ sử dụng: không nên giả định mọi node con tự động được trộn vào state cha. Cần khai báo rõ các transition mà biến thể thực sự hỗ trợ và bảo đảm mọi đích transition đều tồn tại.
+The `reviewBooking` state is still inherited and can serve as the target of a transition from the new state. When customizing a state, carefully inspect the final definition the child flow will use: never assume every child node automatically merges or replaces as expected without checking. Explicitly declare the transitions the variant actually supports and ensure every transition target exists.
 
-Kế thừa có ích khi các flow cùng chia sẻ phần lớn cấu trúc và chỉ khác một số điểm. Nếu flow con phải thay đổi gần như toàn bộ state graph, việc kế thừa có thể khiến quan hệ phụ thuộc khó hiểu; khi đó hãy cân nhắc tách các quy trình độc lập hoặc tạo một flow chung nhỏ hơn.
+Inheritance helps when flows share most of their structure and differ in only a few points. If a child flow must change nearly the entire state graph, inheritance can make dependencies hard to follow; in that case, consider separating independent processes or creating a smaller shared flow.
 
-## 4. Gọi subflow từ flow cha
+## 4. Calling a Subflow from a Parent Flow
 
-Subflow được gọi bằng `subflow-state`. Flow cha chỉ định flow ID ở thuộc tính `subflow`, truyền dữ liệu đầu vào qua `<input>` và khai báo transition theo outcome mà flow con trả về.
+A subflow is called via `subflow-state`. The parent flow specifies the flow ID in the `subflow` attribute, passes inputs via `<input>`, and declares transitions keyed by the outcomes returned by the child flow.
 
-Ví dụ, flow đặt phòng gọi flow `payment` để xử lý thanh toán:
+For example, a booking flow calls the `payment` flow to handle payment:
 
 ```xml
 <subflow-state id="payForBooking" subflow="payment">
@@ -109,14 +109,14 @@ Ví dụ, flow đặt phòng gọi flow `payment` để xử lý thanh toán:
 <end-state id="cancelled" view="booking/cancelled" />
 ```
 
-Flow `payment` nhận input, thực hiện các bước thanh toán và kết thúc bằng một outcome. Khi thanh toán thành công, end state trả mã tham chiếu:
+The `payment` flow receives inputs, executes the payment steps, and finishes with an outcome. On successful payment, the end-state returns a reference code:
 
 ```xml
 <flow>
     <input name="amount" type="java.math.BigDecimal" />
     <input name="bookingReference" />
 
-    <!-- Các state nhập phương thức và xác nhận thanh toán -->
+    <!-- States for entering payment method and confirming payment -->
 
     <end-state id="paid">
         <output name="paymentReference" value="payment.reference" />
@@ -126,93 +126,93 @@ Flow `payment` nhận input, thực hiện các bước thanh toán và kết th
 </flow>
 ```
 
-ID của end state (`paid`, `declined`, `cancelled`) trở thành outcome mà flow cha dùng trong thuộc tính `on` của transition tại `subflow-state`. Output `paymentReference` được trả về trong event attributes; flow cha có thể lưu nó vào scope của mình để dùng ở các bước tiếp theo.
+The end-state IDs (`paid`, `declined`, `cancelled`) become the outcomes that the parent flow matches in the `on` attribute of transitions on `subflow-state`. The `paymentReference` output is returned in event attributes; the parent flow can store it in its own scope for subsequent steps.
 
-Flow cha chờ subflow kết thúc rồi mới tiếp tục. Nếu subflow trả outcome không có transition tương ứng, flow cha không thể đi theo nhánh mong đợi. Vì vậy, hãy khai báo rõ các outcome có thể xảy ra và quyết định cách xử lý từng trường hợp.
+The parent flow waits for the subflow to finish before continuing. If the subflow returns an outcome without a matching transition, the parent flow cannot follow the expected branch. Therefore, explicitly declare all possible outcomes and decide how to handle each case.
 
-## 5. Khác biệt về scope và vòng đời
+## 5. Differences in Scope and Lifecycle
 
-Kế thừa định nghĩa không tạo một ranh giới flow runtime mới. Các state kế thừa chạy trong flow execution của flow cụ thể; model và `flowScope` thuộc execution đó.
+Definition inheritance does not create a new runtime flow boundary. Inherited states run inside the concrete flow's execution; the model and `flowScope` belong to that execution.
 
-Subflow có flow scope riêng. Dữ liệu nội bộ của subflow tồn tại trong thời gian subflow chạy và được giải phóng khi subflow kết thúc. Conversation scope có thể được chia sẻ giữa flow cha và subflow trong cùng conversation. Dữ liệu mà flow cha cần sau khi subflow kết thúc nên được trả qua output hoặc được lưu ở scope phù hợp của flow cha.
+A subflow has its own flow scope. Internal subflow data lives while the subflow runs and is released when the subflow ends. Conversation scope can be shared between a parent flow and its subflows within the same conversation. Data needed by the parent flow after the subflow finishes should be returned via `output` or stored in an appropriate parent scope.
 
-| Dữ liệu | Kế thừa definition | Gọi subflow |
+| Data | Definition Inheritance | Subflow Invocation |
 |---|---|---|
-| Model chung | Thuộc flow execution của child flow cụ thể. | Flow cha và flow con có model/flow scope riêng; truyền dữ liệu qua input/output. |
-| Biến nội bộ | Các biến được kế thừa thuộc flow cụ thể đang chạy. | Biến trong flow scope của subflow không tự trở thành biến flow scope của cha. |
-| Dữ liệu chia sẻ qua nhiều bước | Giữ trong scope của flow kế thừa. | Dùng input/output, conversation scope hoặc nơi lưu bền vững tùy vòng đời. |
-| Khi kết thúc | Flow cụ thể giải phóng scope của nó. | Subflow giải phóng flow scope riêng; flow cha tiếp tục và conversation vẫn còn. |
+| Shared model | Belongs to the concrete child flow's execution. | Parent and child flows have separate models/flow scopes; data passes via input/output. |
+| Internal variables | Inherited variables belong to the running concrete flow. | Variables in a subflow's flow scope do not automatically become variables in the parent's flow scope. |
+| Data shared across multiple steps | Kept in the inherited flow's scope. | Use input/output, conversation scope, or persistent storage depending on lifecycle. |
+| On completion | The concrete flow releases its scope. | Subflow releases its own flow scope; parent resumes and the conversation remains active. |
 
-Đừng dùng conversation scope chỉ vì muốn truyền một giá trị từ subflow về cha. Với dữ liệu kết quả rõ ràng, input/output mapping làm hợp đồng giữa hai flow dễ hiểu và dễ kiểm thử hơn.
+Do not use conversation scope just to pass a single value back from a subflow to its parent. For explicit result data, input/output mappings make the contract between the two flows easier to understand and test.
 
-## 6. Chọn cơ chế nào cho tình huống thực tế?
+## 6. Choosing the Right Mechanism for Real Scenarios
 
-Hãy dùng kế thừa definition khi các flow có cùng một quy trình tổng thể, cùng các state chính và cùng quy tắc chuyển bước. Những khác biệt thường là view, action, một số transition hoặc bước bổ sung của từng biến thể. Ví dụ: quy trình đặt phòng tiêu chuẩn và quy trình đặt phòng doanh nghiệp có chung bước nhập, xem lại và xác nhận.
+Use definition inheritance when flows share the same overall process, the same main states, and the same transition rules. Differences are typically views, actions, a few transitions, or extra variant-specific steps. For example, standard booking and corporate booking share entry, review, and confirmation steps.
 
-Hãy dùng subflow khi phần được tái sử dụng là một quy trình nghiệp vụ có thể mô tả độc lập, có state graph riêng và có kết quả rõ ràng. Ví dụ: thanh toán, xác minh danh tính hoặc chọn địa chỉ giao hàng. Flow con nên có input/output và outcome ổn định để nhiều flow cha có thể gọi mà không cần biết chi tiết nội bộ.
+Use a subflow when the reusable piece is a business process that can be described independently, has its own state graph, and produces clear outcomes. Examples include payment, identity verification, or shipping address selection. The child flow should have stable inputs/outputs and outcomes so multiple parent flows can call it without knowing internal details.
 
-Một ứng dụng có thể dùng cả hai. Các flow đặt phòng có thể kế thừa `baseBooking`, sau đó mỗi flow cụ thể gọi cùng một subflow `payment`. Kế thừa chia sẻ khung của hành trình đặt phòng; subflow đóng gói quy trình thanh toán.
+An application can combine both. Booking flows can inherit `baseBooking`, and then each concrete flow calls the same `payment` subflow. Inheritance shares the booking journey skeleton; the subflow encapsulates the payment process.
 
 ```mermaid
 flowchart TD
-    A[baseBooking: flow definition trừu tượng] --> B[standardBooking: flow kế thừa]
-    A --> C[businessBooking: flow kế thừa]
+    A[baseBooking: abstract flow definition] --> B[standardBooking: inherited flow]
+    A --> C[businessBooking: inherited flow]
     B --> D[subflow-state: payment]
     C --> D
     D --> E[Outcome paid / declined / cancelled]
-    E --> F[Flow cha tiếp tục theo outcome]
+    E --> F[Parent flow continues by outcome]
 ```
 
-## 7. Kiểm thử hai cơ chế ở đúng cấp độ
+## 7. Testing Both Mechanisms at the Right Level
 
-Kiểm thử kế thừa cần xác nhận flow cụ thể sau khi được xây dựng có đầy đủ state và transition mong đợi:
+Testing inheritance requires verifying that the concrete flow after building has all expected states and transitions:
 
-- Khởi chạy child flow, xác nhận start state đúng.
-- Gửi event qua state được kế thừa và xác nhận transition đi đúng đích.
-- Kiểm tra state bị ghi đè sử dụng view hoặc action của child flow.
-- Kiểm tra biến được kế thừa có kiểu và giá trị khởi tạo đúng.
-- Xác nhận flow cha abstract không bị dùng như một flow entry point ngoài ý muốn.
+- Launch the child flow and verify the start state is right.
+- Fire events through inherited states and verify transitions reach the right targets.
+- Verify customized states use the child flow's view or actions.
+- Verify inherited variables have the expected types and initial values.
+- Confirm the abstract parent flow is not exposed as an unintended flow entry point.
 
-Kiểm thử subflow cần tách thành hai lớp:
+Testing a subflow should be split into two layers:
 
-- **Test riêng subflow:** cung cấp input, gửi các event của flow con và xác nhận từng end-state/outcome cùng output.
-- **Test tích hợp flow cha:** chạy đến `subflow-state`, xác nhận input được truyền đúng, sau đó kiểm tra từng outcome đưa flow cha đến đúng state và nhận đúng output.
+- **Testing the subflow in isolation:** provide inputs, send the child flow's events, and assert each end-state/outcome along with outputs.
+- **Integration testing the parent flow:** run up to `subflow-state`, confirm inputs are passed properly, then verify each outcome routes the parent flow to the right state and receives the right outputs.
 
-Ví dụ ma trận cho quy trình thanh toán:
+Example test matrix for the payment process:
 
-| Input hoặc tình huống | Outcome từ subflow | Kết quả ở flow cha |
+| Input or Situation | Outcome from Subflow | Result in Parent Flow |
 |---|---|---|
-| Số tiền và mã đặt phòng hợp lệ, thanh toán thành công | `paid` kèm `paymentReference` | Đi đến `completed`, lưu mã giao dịch. |
-| Cổng thanh toán từ chối | `declined` | Đi đến `paymentProblem`. |
-| Người dùng hủy | `cancelled` | Đi đến end state hủy. |
-| Thiếu input bắt buộc | Lỗi khởi tạo hoặc lỗi hợp đồng input | Test xác nhận lỗi được xử lý theo cấu hình, không giả định subflow hoàn tất bình thường. |
+| Valid amount and booking reference, payment succeeds | `paid` with `paymentReference` | Proceeds to `completed`, stores transaction code. |
+| Payment gateway declines | `declined` | Proceeds to `paymentProblem`. |
+| User cancels | `cancelled` | Proceeds to cancel end-state. |
+| Missing required input | Initialization error or input contract error | Test asserts error is handled per configuration rather than assuming normal subflow completion. |
 
-Khi kiểm thử, hãy dùng cùng flow registry và cách resolve definition như môi trường ứng dụng. Test chỉ tạo trực tiếp flow con mà không kiểm tra mapping của flow cha sẽ không phát hiện lỗi tên input, output hoặc outcome ở ranh giới tích hợp.
+When testing, use the same flow registry and definition resolution setup as the application environment. A test that only invokes the child flow directly without checking the parent flow's mappings will not catch input, output, or outcome name mismatches at the integration boundary.
 
-## 8. Lỗi thiết kế thường gặp
+## 8. Common Design Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 |---|---|
-| Child flow không tìm thấy parent | `parent` không khớp ID definition cha hoặc parent chưa được đăng ký trong flow registry. |
-| Flow abstract bị khởi chạy trực tiếp | Definition dùng làm khuôn chưa được đánh dấu `abstract="true"` hoặc registry cho phép truy cập entry point ngoài ý muốn. |
-| Transition kế thừa đi đến state không tồn tại | Child ghi đè hoặc loại bỏ state đích mà không cập nhật các transition liên quan. |
-| Child flow không dùng view tùy biến | State cần thay đổi chưa được định nghĩa lại đúng ID hoặc view name của child sai. |
-| Flow cha không tiếp tục sau subflow | `on` không khớp ID end state của subflow hoặc thiếu transition cho outcome đó. |
-| Flow cha không nhận output | Tên output, biểu thức nguồn hoặc event attribute không khớp mapping đã khai báo. |
-| Dữ liệu subflow biến mất sau khi kết thúc | Dữ liệu chỉ nằm trong flow scope của subflow nhưng flow cha chưa nhận qua output hoặc scope dùng chung. |
+| Child flow cannot find parent | `parent` does not match parent definition ID or parent is not registered in the flow registry. |
+| Abstract flow launched directly | Template definition was not marked `abstract="true"` or registry permits unintended entry point access. |
+| Inherited transition goes to nonexistent state | Child customized or removed the target state without updating related transitions. |
+| Child flow does not use customized view | State needing customization was not redeclared with the exact ID, or the child's view name is wrong. |
+| Parent flow does not continue after subflow | `on` does not match subflow end-state ID or transition for that outcome is missing. |
+| Parent flow does not receive output | Output name, source expression, or event attribute does not match the declared mapping. |
+| Subflow data disappears after completion | Data lived only in the subflow's flow scope and parent did not receive it via output or shared scope. |
 
-Khi gặp lỗi, trước hết xác định vấn đề xảy ra lúc xây dựng definition hay lúc flow đang thực thi. Lỗi `parent`, state kế thừa và ghi đè thường thuộc giai đoạn resolve/build definition; lỗi input, output và outcome thường xuất hiện ở ranh giới runtime của subflow.
+When diagnosing errors, first determine whether the issue occurs while building definitions or at flow execution time. Errors involving `parent`, inherited states, and customizations typically belong to definition resolution/building; errors involving inputs, outputs, and outcomes usually surface at the subflow runtime boundary.
 
-## 9. Thực hành
+## 9. Practice
 
-Thiết kế hai biến thể đặt phòng và một quy trình thanh toán dùng chung.
+Design two booking variants and one shared payment process.
 
-1. Tạo flow abstract `baseBooking` với model, state xem lại và các outcome xác nhận/hủy.
-2. Tạo `standardBooking` kế thừa `baseBooking`, dùng view xác nhận tiêu chuẩn.
-3. Tạo `businessBooking` kế thừa cùng definition, bổ sung bước kiểm tra hợp đồng và ghi đè view xác nhận.
-4. Tạo subflow `payment` nhận `amount` và `bookingReference`, trả các outcome `paid`, `declined`, `cancelled`.
-5. Cho cả hai flow đặt phòng gọi `payment` bằng `subflow-state`; ánh xạ `paymentReference` về flow cha khi thành công.
-6. Kiểm thử riêng hai child flow để xác nhận state kế thừa và phần tùy biến.
-7. Kiểm thử subflow riêng và kiểm thử tích hợp từng outcome để xác nhận flow cha đi đúng nhánh.
+1. Create an abstract flow `baseBooking` with a model, review state, and confirm/cancel outcomes.
+2. Create `standardBooking` inheriting `baseBooking`, using a standard confirmation view.
+3. Create `businessBooking` inheriting the same definition, adding a contract-check step and customizing the confirmation view.
+4. Create a `payment` subflow accepting `amount` and `bookingReference`, returning outcomes `paid`, `declined`, and `cancelled`.
+5. Have both booking flows call `payment` using `subflow-state`; map `paymentReference` back to the parent flow on success.
+6. Test both child flows separately to verify inherited states and customizations.
+7. Test the subflow in isolation and integration-test each outcome to confirm the parent flow takes the right branch.
 
-Bạn hoàn thành bài khi giải thích được kế thừa definition kết hợp cấu trúc flow ở thời điểm xây dựng, subflow tạo một quy trình con lúc runtime, và chọn đúng cơ chế dựa trên ranh giới nghiệp vụ, scope cùng hợp đồng input/output.
+You have mastered this lesson when you can explain that definition inheritance combines flow structure at build time while a subflow spawns a runtime sub-process, and choose the right mechanism based on business boundaries, scope, and input/output contracts.

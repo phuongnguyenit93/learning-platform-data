@@ -1,44 +1,44 @@
-# Tránh cố định địa chỉ IP khi tên dịch vụ đã đáp ứng yêu cầu
+# Avoiding Hardcoded IP Addresses When Service Names Meet Requirements
 
-Trong chương **Mạng và phân giải tên** của module **DEVOPS_DOCKER_COMPOSE**, một nguyên tắc quan trọng khi dựng ứng dụng nhiều container là: **kết nối tới service bằng tên logic trên Docker network, không ghi cứng địa chỉ IP của container vào cấu hình ứng dụng** nếu DNS service đã đáp ứng nhu cầu. Điều này làm stack phát triển và kiểm thử tích hợp dễ tái tạo hơn khi container được khởi động lại, tạo lại, thay đổi image hoặc di chuyển sang một project Compose khác.
+In the **Networking and Name Resolution** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a key principle when building multi-container applications is: **connect to services by logical name on the Docker network, never hardcoding container IP addresses into application configuration** when service DNS already meets the requirement. This makes development and integration testing stacks much more reproducible when containers are restarted, recreated, updated to new images, or moved to another Compose project.
 
-Bài học giải thích vì sao IP container không phải định danh bền vững, Docker Compose cung cấp DNS theo tên service thế nào, khi nào tên service có thể dùng được, cách sửa cấu hình đang ghi cứng IP và cách chẩn đoán lỗi mà không cần tự thiết lập địa chỉ IP tĩnh.
+This lesson explains why container IPs are not durable identifiers, how Docker Compose provides service-name DNS, when service names work, how to fix configs with hardcoded IPs, and how to diagnose errors without manually configuring static IPs.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt **service name**, container ID, container IP, hostname, port nội bộ và port được publish ra host.
-- Thay cấu hình kiểu `REDIS_HOST=172.20.0.5` bằng `REDIS_HOST=cache` khi hai service nằm trên network chung.
-- Quan sát kết nối vẫn hoạt động **theo tên** sau khi container được tạo lại, dù IP thực tế có thể đổi.
-- Hiểu giới hạn DNS theo network/project, vấn đề nhiều replica, cache DNS và kết nối TCP đang mở.
-- Biết khi nào dùng tên service là đủ và khi nào việc cấp IP tĩnh có lý do đặc biệt, kèm rủi ro vận hành.
+- Distinguish **service name**, container ID, container IP, hostname, internal port, and host-published port.
+- Replace configurations like `REDIS_HOST=172.20.0.5` with `REDIS_HOST=cache` when both services share a network.
+- Observe connectivity continuing to work **by name** after a container is recreated, even though its actual IP may change.
+- Understand DNS scoping by network/project, multi-replica considerations, DNS caching, and open TCP connections.
+- Know when service names suffice and when assigning a static IP has a legitimate justification, along with operational risks.
 
-## 1. Vì sao hard-code IP container là một lỗi thiết kế phổ biến?
+## 1. Why Is Hardcoding a Container IP a Common Design Mistake?
 
-Giả sử một API được cấu hình:
+Suppose an API is configured as:
 
 ```yaml
 services:
   api:
-    image: example.invalid/team/api:dev  # Chỉ minh họa, không dùng để chạy
+    image: example.invalid/team/api:dev  # Illustrative only, not runnable
     environment:
       REDIS_HOST: "172.20.0.5"
       REDIS_PORT: "6379"
 ```
 
-Ở đây `172.20.0.5` được ghi cố định vào cấu hình ứng dụng. Nếu địa chỉ này là IP hiện tại của một container Redis, cấu hình **có thể hoạt động tạm thời** nhưng không mang ý nghĩa bền vững:
+Here `172.20.0.5` is hardcoded into the application config. If that address happens to be a Redis container's current IP, the config **might work temporarily**, yet is not sustainable:
 
-1. Khi `docker compose down` xóa container/network rồi `up -d` tạo lại, Docker có thể cấp dải mạng hoặc địa chỉ khác.
-2. Khi `docker compose up -d --force-recreate cache` thay container, endpoint mạng cũ bị tháo ra; container mới có thể nhận IP khác.
-3. Nếu thay project name hoặc chạy nhiều project cùng cấu hình, mỗi project thường có network riêng và tập IP khác nhau.
-4. Khi scale service, tên logic có thể gắn với **nhiều endpoint**, không còn một địa chỉ IP duy nhất đại diện cho mọi instance.
-5. IP hard-code khiến file cấu hình phụ thuộc vào trạng thái tạm thời của **một Docker Engine cụ thể**, làm CI và máy đồng đội khó tái tạo.
+1. When `docker compose down` deletes containers/networks and `up -d` recreates them, Docker may allocate a different subnet or address.
+2. When `docker compose up -d --force-recreate cache` replaces the container, the old network endpoint detaches; the new container may receive a different IP.
+3. If you change the project name or run multiple projects with the same config, each project normally has its own network and IP range.
+4. When scaling a service, the logical name can map to **multiple endpoints**, so no single IP represents every instance.
+5. Hardcoded IPs tie the config file to transient state on **one specific Docker Engine**, making CI and teammates' machines hard to reproduce.
 
-Cách cấu hình nên ưu tiên:
+Preferred configuration:
 
 ```yaml
 services:
   api:
-    image: example.invalid/team/api:dev  # Chỉ minh họa, không dùng để chạy
+    image: example.invalid/team/api:dev  # Illustrative only, not runnable
     environment:
       REDIS_HOST: cache
       REDIS_PORT: "6379"
@@ -47,52 +47,52 @@ services:
     image: redis:7-alpine
 ```
 
-Cả `api` và `cache` không khai báo network riêng nên Compose nối chúng vào **default network** của cùng project. Ứng dụng trong `api` có thể kết nối tới `cache:6379`, với điều kiện có Redis đang lắng nghe ở cổng 6379. **`cache` là định danh logic theo cấu hình**, không phải giá trị suy ra từ IP đã cấp một lần.
+Neither `api` nor `cache` declares a custom network, so Compose attaches them to the same project's **default network**. The app in `api` can connect to `cache:6379`, provided Redis is listening on port 6379. **`cache` is a configuration-level logical identifier**, not a value inferred from a one-time assigned IP.
 
-> Hai đoạn YAML trên chỉ minh họa sự khác biệt trong cấu hình; image `example.invalid/team/api:dev` là tên giả, **không phải image có thể pull**. Bài thực hành chạy được ở phần tiếp theo dùng image Redis có thật.
+> Both YAML snippets above only illustrate configuration differences; `example.invalid/team/api:dev` is a dummy name, **not a pullable image**. The runnable lab in the next section uses real Redis images.
 
-## 2. DNS theo tên service hoạt động ra sao?
+## 2. How Does Service-Name DNS Work?
 
-Khi bạn khai báo các service mà không chỉ định `networks:`, Compose tạo một **default network** cho project (thường là user-defined bridge network trên Docker Engine đơn máy). Các container cùng network đó có thể khám phá service khác qua **tên service**.
+When you declare services without specifying `networks:`, Compose creates a **default network** for the project (typically a user-defined bridge network on a single-host Docker Engine). Containers on that network can discover other services by **service name**.
 
 ```mermaid
 flowchart LR
-    A["client container"] -->|"DNS tra tên cache"| D["Docker DNS trên network"]
-    D -->|"Endpoint hiện tại của cache"| B["cache container: Redis :6379"]
+    A["client container"] -->|"DNS lookup for cache"| D["Docker DNS on network"]
+    D -->|"Current endpoint of cache"| B["cache container: Redis :6379"]
     B --- V[("Named volume: redis_data")]
     subgraph N["Compose project: ip-free-lab / default network"]
         A
         D
         B
     end
-    X["IP cũ: có thể hết hiệu lực sau recreate"] -.->|"Không nên cấu hình cố định"| B
+    X["Old IP: may expire after recreate"] -.->|"Do not configure statically"| B
 ```
 
-Về mặt vận hành:
+Operationally:
 
-- **Project name** xác định phạm vi tài nguyên Compose. Network mặc định thường có tên dạng `<project>_default`.
-- **Service name** như `cache` là một tên để các container cùng network phân giải. Docker duy trì thông tin kết nối giữa tên và endpoint hiện có.
-- **Container IP** là địa chỉ mạng hiện được Docker cấp cho một endpoint. IP đó **không phải hợp đồng ổn định** qua những lần tạo lại container.
-- **Container ID** và tên container (thường dạng `<project>-<service>-1`) là danh tính của container cụ thể, không nên dùng làm địa chỉ phụ thuộc lâu dài.
-- **DNS chỉ giúp tìm địa chỉ**, không chứng minh ứng dụng đã healthy, đã xác thực được bằng secret hay có thể phục vụ yêu cầu nghiệp vụ.
+- **Project name** defines the scope of Compose resources. The default network is typically named `<project>_default`.
+- **Service name** like `cache` is a name resolvable by containers on the same network. Docker keeps resolution aligned with active endpoints.
+- **Container IP** is the network address currently assigned by Docker to an endpoint. That IP **is not a stable contract** across container recreations.
+- **Container ID** and container name (often `<project>-<service>-1`) identify a specific container instance and should not be used as long-term dependency addresses.
+- **DNS only finds an address**; it does not prove the app is healthy, authenticated via secrets, or ready to serve business requests.
 
-User-defined bridge network của Compose khác với network `bridge` mặc định có sẵn của Docker; trong trường hợp thông thường, DNS nội bộ của Docker cho phép các container trên network Compose tra tên service mà không cần sửa `/etc/hosts` thủ công.
+Compose's user-defined bridge network differs from Docker's pre-created default `bridge` network; normally, Docker's internal DNS lets containers on Compose networks look up service names without manually editing `/etc/hosts`.
 
-### Cần phân biệt tên service với hostname
+### Distinguishing Service Name from `hostname`
 
-`hostname:` đặt hostname nhìn từ trong container; `container_name:` đặt tên đối tượng Docker container. Cả hai không thay thế vai trò chính của **service name trên network**, và cố định `container_name` có thể gây xung đột hoặc ngăn scale service theo cách Compose thông thường. Nếu cần một tên bổ sung, bạn có thể sử dụng **network alias**, nhưng alias cũng bị giới hạn trong network tương ứng.
+`hostname:` sets the hostname seen inside the container; `container_name:` sets the Docker container object name. Neither replaces the primary role of **service name on the network**, and fixing `container_name` can cause collisions or prevent scaling a service normally in Compose. If an extra name is needed, use a **network alias**, keeping in mind aliases are scoped to their respective network.
 
-## 3. Ví dụ chạy được: Redis server và Redis client trong hai container
+## 3. Runnable Example: Redis Server and Redis Client in Two Containers
 
-Ta dựng stack gồm hai service:
+We stand up a two-service stack:
 
-- `cache`: Redis lắng nghe cổng 6379 bên trong container, bật AOF để ghi dữ liệu xuống named volume `redis_data` và có healthcheck.
-- `client`: một container dùng image Redis để có sẵn `redis-cli`, nhưng **không chạy Redis server**; nó được giữ sống để thử DNS/kết nối từ một container khác.
-- Hai service **không khai báo `networks:`**, nên tự động cùng tham gia default network của project `ip-free-lab`.
+- `cache`: Redis listening on container port 6379, with AOF enabled to write data to named volume `redis_data`, plus a healthcheck.
+- `client`: a container using the Redis image so `redis-cli` is available, yet **not running a Redis server**; kept alive to test DNS/connectivity from another container.
+- Both services **omit `networks:`**, automatically joining the `ip-free-lab` project's default network.
 
-### 3.1. Cấu hình compose.yaml
+### 3.1. `compose.yaml` Configuration
 
-Tạo thư mục `ip-free-lab`, đặt file `compose.yaml`:
+Create directory `ip-free-lab` and place `compose.yaml` inside:
 
 ```yaml
 name: ip-free-lab
@@ -123,24 +123,24 @@ volumes:
   redis_data:
 ```
 
-Các điểm cần chú ý:
+Key elements:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `name: ip-free-lab` | Định danh project, giúp đặt tên network và volume mặc định. |
-| Không có `networks:` | Hai service cùng tham gia default network của project. |
-| `REDIS_HOST: cache` | Cấu hình endpoint Redis theo **tên service** thay vì IP. |
-| `REDIS_PORT: "6379"` | Port **bên trong** container Redis; không phải cổng host. |
-| Không có `ports:` | Redis không được publish ra host; container cùng mạng vẫn có thể kết nối. |
-| `redis_data:/data` | Named volume giữ dữ liệu Redis khi container được tái tạo. |
-| `healthcheck` | Redis báo `healthy` khi trả lời `PING`; đây là tín hiệu kỹ thuật, không phải kiểm thử toàn bộ nghiệp vụ. |
-| `depends_on: condition: service_healthy` | Compose chờ `cache` healthy lúc khởi tạo `client`. Không thay thế retry khi Redis mất kết nối về sau. |
+| `name: ip-free-lab` | Identifies the project, naming default networks and volumes accordingly. |
+| Omitted `networks:` | Both services share the project's default network. |
+| `REDIS_HOST: cache` | Configures the Redis endpoint by **service name** instead of IP. |
+| `REDIS_PORT: "6379"` | Port **inside** the Redis container; not a host port. |
+| Omitted `ports:` | Redis is not published to the host; same-network containers can still connect. |
+| `redis_data:/data` | Named volume retains Redis data across container recreations. |
+| `healthcheck` | Redis reports `healthy` when replying to `PING`; technical signal, not full business testing. |
+| `depends_on: condition: service_healthy` | Compose waits for `cache` to become healthy when starting `client`. Does not replace retries if Redis later drops. |
 
-Ví dụ dùng Redis không đặt mật khẩu để đơn giản hóa thao tác **trên máy thực hành cô lập**. Không dùng cấu hình Redis không xác thực này như dịch vụ có thể truy cập từ mạng không tin cậy. Với ứng dụng thực, cần xem xét authentication, network segmentation và secrets.
+This example omits a Redis password to keep commands simple **on an isolated practice machine**. Never use an unauthenticated Redis setup where untrusted networks can reach it. Real applications require authentication, network segmentation, and secrets.
 
-### 3.2. Khởi động và kiểm tra tên service
+### 3.2. Start Up and Verify the Service Name
 
-Tại đúng thư mục có `compose.yaml`, chạy:
+From the directory containing `compose.yaml`, run:
 
 ```bash
 docker compose version
@@ -149,54 +149,54 @@ docker compose up -d
 docker compose ps --all
 ```
 
-Đợi `cache` healthy và `client` running. Từ container `client`, xác minh biến cấu hình:
+Wait for `cache` to become `healthy` and `client` to be `running`. From `client`, verify environment variables:
 
 ```bash
 docker compose exec client printenv REDIS_HOST
 docker compose exec client printenv REDIS_PORT
 ```
 
-Kết quả mong đợi là `cache` và `6379`. Tiếp theo, kiểm tra kết nối thực sự bằng giao thức Redis:
+Expected output: `cache` and `6379`. Next, verify actual connectivity using the Redis protocol:
 
 ```bash
 docker compose exec client redis-cli -h cache -p 6379 PING
 ```
 
-Kết quả thành công là `PONG`. Đây là phép thử **từ container client sang container cache**: lệnh không cần biết IP hiện tại của `cache`.
+Success output is `PONG`. This tests **from `client` to `cache`**: the command needs no knowledge of `cache`'s current IP.
 
-Nếu image cung cấp tiện ích `nslookup` của BusyBox, bạn có thể xem kết quả tra DNS:
+If the image includes BusyBox `nslookup`, you can inspect the DNS lookup result:
 
 ```bash
 docker compose exec client nslookup cache
 ```
 
-Phần trả lời thường gồm một hoặc nhiều địa chỉ IP của endpoint trên network. Địa chỉ nào xuất hiện là **thông tin quan sát tại thời điểm đó**, không nên sao chép vào `REDIS_HOST`.
+The response typically contains one or more endpoint IPs on the network. Any IP displayed is **an observation at that moment**, never to be copied into `REDIS_HOST`.
 
-> Nếu image được thay thế bằng một image tối giản không có `nslookup`, đây là hạn chế của **công cụ trong container**, không tự chứng minh Docker DNS hỏng. Bài kiểm tra `redis-cli -h cache ... PING` vẫn giúp xác định kết nối ứng dụng đang hoạt động.
+> If the image is swapped for a minimal one lacking `nslookup`, that is a limitation of **tools inside the container**, not proof Docker DNS is broken. Running `redis-cli -h cache ... PING` still confirms application connectivity works.
 
-### 3.3. Quan sát network và địa chỉ được cấp
+### 3.3. Inspect the Network and Assigned Addresses
 
-Xem network mà Compose tạo:
+Inspect the Compose-created network:
 
 ```bash
 docker network ls --filter "label=com.docker.compose.project=ip-free-lab"
 docker network inspect ip-free-lab_default
 ```
 
-Trong kết quả `docker network inspect`, tìm phần endpoint/container và các địa chỉ được gắn cho `cache`, `client`. Các địa chỉ đó phụ thuộc vào Engine và có thể khác với máy khác.
+In `docker network inspect` output, locate the endpoints/containers section and addresses assigned to `cache` and `client`. Those addresses depend on the Engine and can differ across machines.
 
-Có thể kiểm tra cấu hình service hiệu lực:
+You can check effective service config:
 
 ```bash
 docker compose config --services
 docker compose ps --all
 ```
 
-Đừng nhầm IP nhìn thấy từ `inspect` với địa chỉ nên lưu trong code hoặc file `.env`. **DNS service mới là lớp trừu tượng hợp lý** cho ứng dụng cùng network.
+Do not mistake IPs seen in `inspect` for addresses to save in code or `.env` files. **Service DNS is the proper abstraction** for apps on the same network.
 
-## 4. Tạo lại container để quan sát vì sao tên service tốt hơn IP
+## 4. Recreate the Container to Observe Why Service Names Beat IPs
 
-Một bài tập có giá trị là thay container Redis mà **giữ tên service**. Trong môi trường thực hành, chạy:
+A valuable exercise is replacing the Redis container while **keeping the service name**. In the lab, run:
 
 ```bash
 docker compose up -d --force-recreate cache
@@ -204,7 +204,7 @@ docker compose ps --all
 docker compose exec client redis-cli -h cache -p 6379 PING
 ```
 
-Kết quả mong đợi sau khi Redis hoàn tất khởi động là `PONG`. Nếu gọi quá sớm, có thể thấy lỗi kết nối tạm thời; hãy chờ container Redis ready và thử lại. Dùng:
+Expected output once Redis finishes starting is `PONG`. If called too early, a temporary connection error may occur; wait for Redis to become ready and retry. Use:
 
 ```bash
 docker compose logs --tail=50 cache
@@ -212,61 +212,61 @@ docker compose ps --all
 docker network inspect ip-free-lab_default
 ```
 
-### Điều gì thay đổi và điều gì ổn định?
+### What Changes and What Stays Stable?
 
-- Container `cache` được **tái tạo**, nên container ID thay đổi.
-- Địa chỉ IP **có thể** thay đổi; Docker cũng có thể cấp lại cùng địa chỉ trong một số lần thử. Không nên viết bài test đòi IP bắt buộc phải khác.
-- Tên service `cache` trong cấu hình vẫn giữ nguyên. Docker quản lý thông tin DNS liên quan đến endpoint hiện đang gắn trên network.
-- Named volume `redis_data` vẫn được gắn vào `/data` của Redis, nên dữ liệu được lưu trên volume không phụ thuộc IP/container ID.
-- Kết nối TCP đang mở tới container cũ có thể bị đóng. DNS **không tự sửa socket đã mất**; ứng dụng phải reconnect và thường cần retry/backoff.
+- Container `cache` is **recreated**, so its container ID changes.
+- Its IP address **may** change; Docker can also reassign the same address on some runs. Never write tests requiring the IP to change.
+- Service name `cache` in the config remains unchanged. Docker updates DNS records for the active endpoint currently attached to the network.
+- Named volume `redis_data` stays mounted at Redis `/data`, so stored data does not depend on IP or container ID.
+- Open TCP connections to the old container may close. DNS **does not fix dropped sockets automatically**; applications must reconnect and usually need retry/backoff.
 
-Nếu một client giữ cache DNS hoặc cache IP quá lâu, nó có thể tiếp tục thử kết nối tới endpoint cũ. Vì vậy, khuyến nghị **dùng hostname service** cần đi cùng với **phân giải lại tên và chính sách kết nối lại** phù hợp trong thư viện client.
+If a client caches DNS or IPs for too long, it can keep trying to connect to the old endpoint. Thus, using **service hostnames** should go hand-in-hand with **name re-resolution and reconnect policies** in client libraries.
 
-### Kiểm chứng dữ liệu bền vững
+### Verify Persistent Data
 
-Ghi dữ liệu trước khi tạo lại container:
+Write data before recreating the container:
 
 ```bash
 docker compose exec client redis-cli -h cache SET lesson:marker retained
 docker compose exec client redis-cli -h cache GET lesson:marker
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 docker compose up -d --force-recreate cache
 docker compose exec client redis-cli -h cache GET lesson:marker
 ```
 
-Nếu Redis đã sẵn sàng và quá trình dừng diễn ra bình thường, giá trị vẫn là `"retained"` do AOF lưu trong named volume. Dữ liệu này tồn tại nhờ **volume**, không phải nhờ tên service. Trong ứng dụng cần mức bảo toàn dữ liệu cao hơn, vẫn phải xem xét cơ chế flush, backup và recovery của database.
+Once Redis is ready after normal shutdown, the value remains `"retained"` thanks to AOF persistence in the named volume. This data survives because of **the volume**, not the service name. Applications requiring stronger durability still need to account for flushing, backups, and database recovery.
 
-## 5. localhost, IP host và published port không thay thế service DNS
+## 5. `localhost`, Host IPs, and Published Ports Do Not Replace Service DNS
 
-Một lỗi phổ biến khác là cấu hình trong container:
+Another common configuration mistake inside containers:
 
 ```dotenv
 REDIS_HOST=localhost
 REDIS_PORT=6379
 ```
 
-Nếu các biến này được cấp cho `client` ở ví dụ, `localhost` hoặc `127.0.0.1` sẽ trỏ tới **chính container client**. Redis server lại nằm trong container `cache`, nên kết nối tới `localhost:6379` thường thất bại.
+If supplied to `client` in our example, `localhost` or `127.0.0.1` points to **the `client` container itself**. Since Redis runs in `cache`, connecting to `localhost:6379` fails.
 
-Sửa thành:
+Fix it to:
 
 ```dotenv
 REDIS_HOST=cache
 REDIS_PORT=6379
 ```
 
-| Vị trí gọi | Hostname/cổng nên dùng | Cần publish cổng không? |
+| Calling location | Hostname/port to use | Need to publish port? |
 |---|---|---|
-| Container `client` → Redis `cache` cùng network | `cache:6379` | **Không** |
-| Container API → PostgreSQL `db` cùng network | `db:5432` | **Không** |
-| Trình duyệt trên host → web service | `localhost:8080` nếu cấu hình host port 8080 | **Có**, nếu truy cập trực tiếp từ host |
-| Tiến trình trong container → chính container đó | `localhost:<cổng-nội-bộ>` | Không |
-| Container → service ở project khác trên network tách biệt | Tên service thường **không tự phân giải** | Cần thiết kế network chung hoặc một endpoint được công bố phù hợp |
+| Container `client` → Redis `cache` on same network | `cache:6379` | **No** |
+| Container API → PostgreSQL `db` on same network | `db:5432` | **No** |
+| Host browser → web service | `localhost:8080` if host port 8080 is configured | **Yes**, if accessing directly from host |
+| Process inside container → same container | `localhost:<internal-port>` | No |
+| Container → service in another project on separate network | Service name normally **does not auto-resolve** | Needs shared network design or a properly published endpoint |
 
-Ví dụ nếu muốn host truy cập Redis phục vụ mục đích debug **chỉ trên máy cá nhân**, có thể bổ sung vào service `cache`:
+For example, if you want host access to Redis for debugging **solely on a personal machine**, you can add to `cache`:
 
 ```yaml
 services:
@@ -276,39 +276,39 @@ services:
       - "127.0.0.1:6380:6379"
 ```
 
-Sau khi áp dụng thay đổi, client **trên host** có thể dùng cổng 6380, còn container `client` trên network Compose vẫn dùng `cache:6379`. Cổng host `6380` không phải cổng mà các container nội bộ phải gọi.
+After applying the change, clients **on the host** can use port 6380, while `client` on the Compose network still uses `cache:6379`. Host port `6380` is not the port internal containers should call.
 
-**Không cần publish Redis/PostgreSQL ra host chỉ để các service trong cùng Compose giao tiếp với nhau.** Việc publish database ra địa chỉ ngoài loopback có thể mở rộng bề mặt tấn công; trong môi trường thực, kiểm soát firewall, authentication và secret phù hợp. `expose:` nếu có chỉ mô tả cổng nội bộ, không phải tường lửa và không phải ánh xạ port ra host.
+**Never publish Redis/PostgreSQL to the host merely so services in the same Compose stack can talk to each other.** Publishing databases beyond loopback widens attack surface; in real environments, enforce proper firewalls, authentication, and secrets. `expose:`, if used, only documents internal ports—it is neither a firewall nor a host port mapping.
 
-## 6. Phạm vi DNS: cùng network mới nhìn thấy tên nhau
+## 6. DNS Scope: Only Same-Network Services See Each Other's Names
 
-Tên service được phân giải **theo network**, không phải một sổ địa chỉ toàn cục cho mọi container trên mọi Engine.
+Service names resolve **per network**, not as a global directory across every container on every Engine.
 
-### 6.1. Hai project có default network riêng
+### 6.1. Two Projects Have Separate Default Networks
 
-Giả sử bạn chạy cùng cấu hình dưới hai project khác nhau:
+Suppose you run the same configuration under two different project names:
 
 ```bash
 docker compose -p env-a up -d
 docker compose -p env-b up -d
 ```
 
-Trong cấu hình thông thường, mỗi project có network mặc định và volume riêng theo tên project, chẳng hạn `env-a_default` và `env-b_default`. Container `client` của `env-a` tra `cache` sẽ hướng đến service `cache` trong **network của env-a**, không tự nhìn thấy container Redis ở `env-b`.
+In normal setups, each project gets its own default network and volumes named after the project, such as `env-a_default` and `env-b_default`. Container `client` in `env-a` looking up `cache` reaches `cache` on **`env-a`'s network**, without automatically seeing the Redis container in `env-b`.
 
-Lưu ý: hai project cùng Docker Engine vẫn có thể xung đột nếu bạn publish **cùng cổng host** hoặc khai báo tài nguyên external/tên cố định dùng chung. Ví dụ chính của bài không publish cổng nên có thể dùng để so sánh hai project mà không có xung đột port.
+Note: two projects on the same Docker Engine can still collide if you publish **the same host port** or declare shared external/fixed-name resources. Our main example publishes no ports, so both projects can be compared without port conflicts.
 
-Dọn đúng project sau bài tập:
+Clean up each project properly afterward:
 
 ```bash
 docker compose -p env-a down
 docker compose -p env-b down
 ```
 
-Project mặc định `ip-free-lab` nếu đã được tạo trước đó là một project khác, cần dọn riêng bằng `docker compose down` theo đúng cấu hình/project name.
+The default `ip-free-lab` project, if created earlier, is a separate project and must be cleaned up separately via `docker compose down` under its config/project name.
 
-### 6.2. Nếu service không có network chung
+### 6.2. When Services Share No Network
 
-Ví dụ độc lập về phân đoạn network:
+An independent network segmentation example:
 
 ```yaml
 name: network-groups
@@ -338,18 +338,18 @@ networks:
   data_net:
 ```
 
-- `frontend` chỉ nằm trên `public_net`.
-- `db` chỉ nằm trên `data_net`.
-- `api` nằm trên **cả hai network**, nên có thể dùng tên service khi kết nối tới các service tương ứng.
-- `frontend` và `db` **không có network chung**, nên không thể mặc định giao tiếp trực tiếp qua service DNS giữa chúng.
+- `frontend` sits only on `public_net`.
+- `db` sits only on `data_net`.
+- `api` sits on **both networks**, so it can use service names to connect to each corresponding service.
+- `frontend` and `db` **share no network**, so they cannot directly communicate via service DNS between them by default.
 
-Đây là sơ đồ mạng minh họa, không phải một ứng dụng frontend/API hoàn chỉnh. Mật khẩu mẫu chỉ dành cho lab cô lập; với hệ thống thật phải dùng secrets và quyền truy cập phù hợp.
+This is an illustrative network diagram, not a complete frontend/API application. The sample password is strictly for isolated labs; real systems require proper secrets and access controls.
 
-Khi một service có khai báo `networks:` tường minh, Compose nối nó vào **những network đã chỉ định**, không tự thêm default network như khi không khai báo. Nếu muốn API kết nối DB bằng tên `db`, API phải có network chung với DB. Đừng thay lỗi thiếu network bằng cách cố gắng lấy rồi hard-code IP của DB.
+Once a service explicitly declares `networks:`, Compose attaches it to **only the specified networks**, without auto-attaching the default network as happens when `networks:` is omitted. For `api` to reach `db` by name `db`, `api` must share a network with `db`. Never work around a missing network by grabbing and hardcoding `db`'s IP.
 
-### 6.3. Network alias và external network
+### 6.3. Network Aliases and External Networks
 
-Khi cần một hostname khác tên service, có thể đặt alias trên network:
+When a hostname different from the service name is needed, you can set a network alias:
 
 ```yaml
 services:
@@ -364,69 +364,69 @@ networks:
   backend:
 ```
 
-Các container cùng network `backend` có thể dùng `cache` hoặc `redis-internal`. Alias là định danh **trong network**, không được bảo đảm là tên duy nhất trên toàn Engine; nếu nhiều endpoint có cùng alias, việc tên phân giải tới endpoint nào có thể không xác định.
+Containers on `backend` can use either `cache` or `redis-internal`. Aliases are **network-scoped identifiers**, not guaranteed unique across the entire Engine; if multiple endpoints share an alias, which endpoint it resolves to can be non-deterministic.
 
-Network `external: true` cho phép những project được cấu hình cùng tham gia một network tồn tại sẵn; điều này mở rộng phạm vi khám phá và kết nối. Chỉ làm như vậy khi có chủ đích, hiểu rõ vấn đề trùng alias/service name và ranh giới bảo mật. `docker compose down` không xóa các network external được khai báo.
+An `external: true` network allows configured projects to attach to an already-existing network, widening discovery and connectivity scope. Do this only intentionally, with clear awareness of alias/service-name collisions and security boundaries. `docker compose down` does not delete declared external networks.
 
-## 7. Nhiều replica: vì sao hard-code một IP càng không phù hợp?
+## 7. Multiple Replicas: Why Hardcoding One IP Fails Even Worse
 
-Trong một hệ thống, một service có thể chạy nhiều container/replica để thử tải hoặc tăng năng lực xử lý. Khi đó tên service có thể liên quan tới **nhiều địa chỉ IP endpoint** trên network:
+In a system, a service can run multiple containers/replicas for load testing or capacity. The service name can then map to **multiple endpoint IP addresses** on the network:
 
 ```mermaid
 flowchart LR
-    C["Client"] -->|"Tên service worker"| D["Docker DNS / các endpoint worker"]
+    C["Client"] -->|"Service name worker"| D["Docker DNS / worker endpoints"]
     D --> W1["worker replica 1"]
     D --> W2["worker replica 2"]
     D --> W3["worker replica 3"]
 ```
 
-Ghi cứng `172.20.0.5` là gắn ứng dụng với **một replica cụ thể** và không phản ánh các replica khác. Tuy nhiên, không nên suy luận rằng **DNS một mình là một load balancer đầy đủ**: cách client chọn địa chỉ, cache DNS, duy trì kết nối, retry và điều phối replica đều ảnh hưởng phân phối lưu lượng.
+Hardcoding `172.20.0.5` pins the app to **one specific replica** and ignores the others. However, do not assume **DNS alone is a complete load balancer**: how clients pick addresses, DNS caching, connection pooling, retries, and replica orchestration all affect traffic distribution.
 
-Ở Compose đơn máy, nếu service có nhiều replica thì việc publish **cùng một cổng host cố định** cho mỗi container có thể xung đột. Muốn triển khai cân bằng tải thực tế, cần thiết kế thêm reverse proxy/load balancer, chính sách kết nối và khả năng chịu lỗi phù hợp; đó là bài toán khác với chỉ thay IP bằng hostname.
+In single-host Compose, if a service has multiple replicas, publishing **the same fixed host port** on every container will conflict. Real load balancing requires adding a reverse proxy/load balancer, connection policies, and fault tolerance; that is a separate problem from merely replacing IPs with hostnames.
 
-**Tóm lại:** Tên service giải quyết việc nhận diện logic; nó không bảo đảm tự động health-aware routing, session persistence hay failover ở cấp ứng dụng.
+**In short:** service names handle logical identification; they do not automatically guarantee health-aware routing, session persistence, or application-level failover.
 
-## 8. Chẩn đoán: lỗi DNS, lỗi TCP và lỗi ứng dụng không giống nhau
+## 8. Diagnostics: DNS Errors, TCP Errors, and Application Errors Are Different
 
-Khi kết nối tới `cache` thất bại, hãy xác định **lớp nào** có vấn đề:
+When connecting to `cache` fails, pinpoint **which layer** has the problem:
 
-| Hiện tượng | Khả năng thường gặp | Cách kiểm tra |
+| Symptom | Common possibilities | Check steps |
 |---|---|---|
-| `nslookup cache` không trả địa chỉ | Sai tên service, container không cùng network, project khác hoặc endpoint chưa tồn tại. | `docker compose config --services`; `docker network inspect`. |
-| DNS trả IP nhưng `redis-cli` báo connection refused | Redis chưa lắng nghe, service đang khởi động/dừng, hoặc cổng không đúng. | `docker compose ps --all`; `docker compose logs cache`; healthcheck. |
-| Sau recreate, một client cũ tiếp tục lỗi | Socket TCP cũ đã đóng hoặc client cache IP/DNS quá lâu. | Retry bằng kết nối mới, kiểm tra DNS và hành vi reconnect của client library. |
-| Container dùng `localhost:6379` nhưng Redis ở service khác | `localhost` đang trỏ tới container gọi. | Dùng `cache:6379` trên network chung. |
-| DNS và TCP tốt nhưng ứng dụng báo xác thực thất bại | Sai credential, cấu hình bảo mật hoặc quyền. | Kiểm tra secret, cấu hình ứng dụng và log bảo mật; **không** in mật khẩu ra log. |
-| Kết nối tới đúng tên nhưng sai môi trường | Nhiều project, network external dùng chung, alias trùng, cấu hình project name không thống nhất. | Kiểm tra Docker context, project label, network và alias. |
-| Host không vào được Redis bằng `localhost:6379` | Service không publish port, hoặc host port khác container port. | Kiểm tra `docker compose ps` và `ports`; chỉ publish khi thực sự cần. |
-| `nslookup` không tồn tại | Image thiếu tiện ích chẩn đoán. | Dùng image toolbox phù hợp hoặc kiểm tra kết nối bằng client ứng dụng có sẵn. |
+| `nslookup cache` returns no address | Wrong service name, containers not on same network, different project, or endpoint doesn't exist yet. | `docker compose config --services`; `docker network inspect`. |
+| DNS returns IP yet `redis-cli` reports connection refused | Redis not listening, starting/stopping, or wrong port. | `docker compose ps --all`; `docker compose logs cache`; healthcheck. |
+| After recreate, an old client keeps failing | Old TCP socket closed or client cached IP/DNS too long. | Retry with a fresh connection, check DNS and client library reconnect behavior. |
+| Container uses `localhost:6379` while Redis is in another service | `localhost` points to the calling container. | Use `cache:6379` on a shared network. |
+| DNS and TCP succeed yet app reports auth failure | Wrong credentials, security config, or permissions. | Check secrets, app config, and security logs; **never** log passwords. |
+| Connects to right name yet hits wrong environment | Multiple projects, shared external network, duplicate aliases, inconsistent project names. | Check Docker context, project labels, networks, and aliases. |
+| Host cannot reach Redis via `localhost:6379` | Service didn't publish port, or host port differs from container port. | Check `docker compose ps` and `ports`; publish only when genuinely needed. |
+| `nslookup` missing | Image lacks diagnostic utility. | Use a suitable toolbox image or test with the available app client. |
 
-### Quy trình kiểm tra trong lab
+### Lab Inspection Sequence
 
 ```bash
-# 1. Xác minh cấu hình và trạng thái.
+# 1. Verify config and status.
 docker compose config --quiet
 docker compose config --services
 docker compose ps --all
 
-# 2. Xem network và endpoint.
+# 2. Inspect network and endpoints.
 docker network ls --filter "label=com.docker.compose.project=ip-free-lab"
 docker network inspect ip-free-lab_default
 
-# 3. Thử DNS / kết nối từ container client.
+# 3. Test DNS / connection from client container.
 docker compose exec client nslookup cache
 docker compose exec client redis-cli -h cache -p 6379 PING
 
-# 4. Xem sức khỏe và lỗi ứng dụng.
+# 4. Inspect health and app errors.
 docker compose logs --tail=100 cache
 docker compose logs --tail=100 client
 ```
 
-Nếu `client` chưa chạy vì `cache` chưa healthy, hãy xử lý lỗi Redis/volume trước khi kết luận DNS có vấn đề. Khi dùng một Docker Engine remote, cần kiểm tra đúng context, vì mạng và IP quan sát trên laptop không nhất thiết là mạng của Engine đang chạy project.
+If `client` has not started because `cache` is not healthy yet, fix the Redis/volume issue before blaming DNS. When using a remote Docker Engine, verify the active context, because networks and IPs seen on your laptop are not necessarily those of the Engine running the project.
 
-### Cách xử lý khi sửa cấu hình endpoint
+### How to Apply Endpoint Configuration Fixes
 
-Giả sử trước đó service có `REDIS_HOST=172.20.0.5`, sau khi sửa thành `REDIS_HOST=cache` trong `compose.yaml`, chạy:
+Suppose a service previously had `REDIS_HOST=172.20.0.5`; after changing it to `REDIS_HOST=cache` in `compose.yaml`, run:
 
 ```bash
 docker compose config --quiet
@@ -435,67 +435,67 @@ docker compose exec client printenv REDIS_HOST
 docker compose exec client redis-cli -h cache PING
 ```
 
-`docker compose up -d` giúp Compose so khớp và tạo lại container nếu cấu hình đã thay đổi. **`docker compose restart` chỉ khởi động lại container hiện có**, không phải cách chắc chắn để cập nhật environment được khai báo lúc tạo container.
+`docker compose up -d` reconciles changes and recreates containers whose configuration changed. **`docker compose restart` only restarts existing containers** and is not a reliable way to update environment variables declared at container creation.
 
-## 9. Khi nào địa chỉ IP tĩnh thực sự có lý do?
+## 9. When Is a Static IP Address Actually Justified?
 
-Không phải mọi địa chỉ IP tĩnh đều sai. Có trường hợp hệ thống bên ngoài yêu cầu một IP cố định, ví dụ thiết bị legacy chỉ hỗ trợ allowlist IP hoặc giải pháp mạng cần một địa chỉ được cấp theo IPAM định sẵn. Tuy vậy, trước khi chọn IP tĩnh cho container, hãy hỏi:
+Not every static IP is wrong. Cases exist where an external system demands a fixed IP—such as a legacy appliance supporting only IP allowlists or a network integration requiring a pre-allocated IPAM address. Still, before assigning a static IP to a container, ask:
 
-1. **Có thể dùng service DNS hoặc DNS/endpoint ổn định ở bên ngoài không?** Nếu có, thường dễ vận hành hơn.
-2. **Yêu cầu là địa chỉ của container hay địa chỉ mạng đối ngoại?** Static IP nội bộ của container không tự giải quyết yêu cầu về IP nguồn/đích ổn định của host khi truy cập hệ thống bên ngoài.
-3. **Ai quản lý dải IP và tránh xung đột?** Cần IPAM/subnet, không được tùy tiện lấy một IP đang thấy trong `inspect` rồi “pin” lại.
-4. **Khi scale/migrate/CI trên Engine khác thì sao?** IP tĩnh làm giảm tính linh hoạt và dễ xung đột với network khác.
-5. **Có kiểm soát bảo mật và vận hành phù hợp không?** DNS, firewall, secrets, TLS, healthcheck và giám sát vẫn cần thiết.
+1. **Can we use service DNS or a stable external DNS/endpoint instead?** If so, it is usually easier to operate.
+2. **Is the requirement for the container's IP or the outbound network IP?** An internal container static IP does not automatically solve requirements for a stable host source/destination IP when reaching external systems.
+3. **Who manages the IP range and prevents conflicts?** You need IPAM/subnets rather than grabbing an IP observed in `inspect` and pinning it arbitrarily.
+4. **What happens on scaling, migration, or CI on another Engine?** Static IPs reduce flexibility and easily collide with other networks.
+5. **Are security and operational controls in place?** DNS, firewalls, secrets, TLS, healthchecks, and monitoring remain necessary.
 
-Compose có cấu hình nâng cao như `ipv4_address` với network được thiết kế và cấu hình IPAM phù hợp. Đó là **ngoại lệ có chủ đích**, không nên dùng để sửa nhanh lỗi phân giải tên do service ở sai network.
+Compose offers advanced settings like `ipv4_address` with properly designed networks and IPAM configurations. That is an **intentional exception**, never a quick fix for name-resolution errors caused by services being on the wrong network.
 
-## 10. Checklist thay IP hard-code bằng tên service
+## 10. Checklist for Replacing Hardcoded IPs with Service Names
 
-Khi chuyển một stack sang cấu hình có thể tái tạo, hãy đi theo thứ tự:
+When refactoring a stack into a reproducible configuration, follow these steps:
 
-| Bước | Việc cần xác nhận | Ví dụ |
+| Step | What to confirm | Example |
 |---|---|---|
-| 1 | Endpoint đích là **service cùng Compose** hay dịch vụ bên ngoài? | Redis trong stack → `cache`; SaaS bên ngoài → DNS công khai/endpoint được cấp. |
-| 2 | Hai container có **network chung** không? | Cả `client` và `cache` trên default network. |
-| 3 | Tên service viết đúng như YAML chưa? | `cache` chứ không phải tên image `redis` hoặc tên thư mục. |
-| 4 | Dùng **cổng container** hay cổng publish trên host? | `cache:6379`, không phải host port `6380`. |
-| 5 | Biến môi trường có được truyền vào **đúng container** không? | `REDIS_HOST: cache` dưới `environment:` của client. |
-| 6 | Service đích có healthy/lắng nghe không? | `redis-cli PING`, `ps --all`, log và healthcheck. |
-| 7 | Ứng dụng có reconnect/retry khi endpoint thay đổi không? | Kết nối mới sau khi `cache` recreate. |
-| 8 | Dữ liệu và secrets được quản lý độc lập với IP chưa? | Named volume `redis_data`, credential riêng và không log secret. |
+| 1 | Is the target endpoint a **service in the same Compose stack** or external? | In-stack Redis → `cache`; external SaaS → public DNS/provided endpoint. |
+| 2 | Do the two containers share a **common network**? | Both `client` and `cache` on the default network. |
+| 3 | Is the service name spelled exactly as in YAML? | `cache`, not the image name `redis` or directory name. |
+| 4 | Are you using the **container port** or host-published port? | `cache:6379`, not host port `6380`. |
+| 5 | Is the environment variable passed to the **right container**? | `REDIS_HOST: cache` under `client`'s `environment:`. |
+| 6 | Is the target service healthy/listening? | `redis-cli PING`, `ps --all`, logs, and healthcheck. |
+| 7 | Does the app reconnect/retry when endpoints change? | Fresh connection after `cache` is recreated. |
+| 8 | Are data and secrets managed independently of IP? | Named volume `redis_data`, separate credentials, no secrets in logs. |
 
-Một địa chỉ logic ổn định là nền tảng tốt cho Compose, nhưng **kết nối được hay không còn phụ thuộc network, port, readiness và bảo mật**.
+A stable logical address is a solid foundation for Compose, yet **whether connections succeed still depends on networks, ports, readiness, and security**.
 
-## 11. Bài thực hành và câu hỏi tự kiểm tra
+## 11. Hands-On Exercises and Self-Check Questions
 
-**Bài 1 — Chỉ ra lỗi thiết kế.** Một ứng dụng sử dụng `CACHE_HOST=172.20.0.5` lấy từ `docker inspect`. Sau `down` rồi `up -d`, kết nối thất bại. Nêu ít nhất ba lý do IP này không phù hợp để lưu cố định, và đề xuất hostname thay thế.
+**Exercise 1 — Spot the design flaw.** An app uses `CACHE_HOST=172.20.0.5` taken from `docker inspect`. After `down` and `up -d`, connections fail. Give at least three reasons this IP is unsuitable to store permanently, and propose the replacement hostname.
 
-**Bài 2 — Kết nối đúng từ container khác.** Chạy `docker compose up -d` với `ip-free-lab`, sau đó `docker compose exec client redis-cli -h cache -p 6379 PING`. Vì sao không cần publish Redis ra host? Nếu đổi thành `localhost` trong client, lệnh có thể lỗi như thế nào?
+**Exercise 2 — Connect properly from another container.** Run `docker compose up -d` with `ip-free-lab`, then `docker compose exec client redis-cli -h cache -p 6379 PING`. Why is publishing Redis to the host unnecessary? If you change it to `localhost` inside `client`, how will the command fail?
 
-**Bài 3 — Recreate không làm thay tên service.** Ghi key `lesson:marker`, chạy `docker compose up -d --force-recreate cache` rồi thử GET từ client. Phân biệt thay đổi của container ID, IP có thể thay đổi, hostname service và named volume. Vì sao không bắt buộc quan sát IP khác sau recreate?
+**Exercise 3 — Recreate without changing service name.** Write key `lesson:marker`, run `docker compose up -d --force-recreate cache`, and test `GET` from `client`. Distinguish changes across container ID, potentially changing IP, service hostname, and named volume. Why is observing a different IP after recreation not strictly guaranteed?
 
-**Bài 4 — Tách project.** Khởi động hai project bằng `-p env-a` và `-p env-b` với file không có published port. Vì sao cùng hostname `cache` có thể trỏ tới endpoint khác nhau tùy network của container gọi? Kiểm tra bằng cách nào?
+**Exercise 4 — Separate projects.** Start two projects using `-p env-a` and `-p env-b` with the file that has no published ports. Why can the same hostname `cache` route to different endpoints depending on the calling container's network? How do you verify it?
 
-**Bài 5 — DNS chưa đủ.** `nslookup cache` thành công nhưng Redis client báo connection refused. Hãy phân biệt DNS, TCP và readiness; đề xuất trình tự chẩn đoán với `ps`, `logs` và healthcheck.
+**Exercise 5 — DNS is not enough.** `nslookup cache` succeeds yet the Redis client reports connection refused. Distinguish DNS, TCP, and readiness; propose a diagnostic sequence using `ps`, `logs`, and healthchecks.
 
-**Bài 6 — Scale và reconnect.** Vì sao cố định một IP không biểu diễn tốt service có nhiều replica? DNS có tự đảm bảo cân bằng tải và phục hồi mọi socket cũ không? Kiến trúc ứng dụng cần bổ sung những cơ chế nào?
+**Exercise 6 — Scaling and reconnecting.** Why does hardcoding one IP poorly represent a multi-replica service? Does DNS alone guarantee load balancing and recovery of existing sockets? What mechanisms must the application architecture add?
 
-**Bài 7 — Ngoại lệ hợp lý.** Hãy nêu một trường hợp cần IP tĩnh vì yêu cầu tích hợp thực sự. Bạn phải xác nhận subnet, IPAM, môi trường triển khai và khả năng dùng DNS/endpoint thay thế ra sao trước khi chọn `ipv4_address`?
+**Exercise 7 — Valid exception.** Describe a scenario requiring a static IP due to a genuine integration constraint. What must you verify regarding subnets, IPAM, deployment environments, and alternative DNS/endpoint options before choosing `ipv4_address`?
 
-### Dọn tài nguyên sau thực hành
+### Clean Up Resources After Practice
 
-Tại thư mục ví dụ và đúng project được dùng:
+In the example directory and for the active project:
 
 ```bash
 docker compose down
 ```
 
-Lệnh trên giữ named volume theo mặc định. Nếu đã thực hành thêm `env-a` hoặc `env-b`, dọn riêng bằng `docker compose -p env-a down` và `docker compose -p env-b down`. **Chỉ dùng `down --volumes` khi chắc chắn muốn xóa dữ liệu Redis** trên các named volume thuộc phạm vi lệnh.
+This preserves named volumes by default. If you also ran `env-a` or `env-b`, clean them up individually with `docker compose -p env-a down` and `docker compose -p env-b down`. **Use `down --volumes` only when certain you want to erase Redis data** on the named volumes in scope.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Đừng hard-code IP container** chỉ vì `docker inspect` cho thấy một địa chỉ đang hoạt động. IP có thể thay đổi khi recreate, thay project/network hoặc scale.
-- **Ưu tiên tên service** như `cache:6379`, `db:5432` cho các container có network chung. Docker DNS quản lý endpoint hiện có, không cần sửa `/etc/hosts` thủ công.
-- **Dùng cổng container khi gọi service nội bộ**; `localhost` bên trong container là chính container đó, không phải service khác hay host.
-- **Tên service là định danh logic, không phải cam kết sẵn sàng**. Hãy thiết kế healthcheck, retry/reconnect, DNS refresh và authentication/secrets phù hợp.
-- **Static IP là ngoại lệ cần thiết kế**, không phải cách mặc định để dựng stack dev/CI có thể tái tạo; network segmentation và dữ liệu bền vững vẫn phải được quản lý độc lập.
+- **Never hardcode container IPs** just because `docker inspect` shows a working address. IPs can change on recreation, project/network changes, or scaling.
+- **Prefer service names** like `cache:6379` and `db:5432` for containers sharing a network. Docker DNS tracks current endpoints without manually editing `/etc/hosts`.
+- **Use container ports when calling internal services**; `localhost` inside a container is that container itself, not another service or the host.
+- **A service name is a logical identifier, not a readiness guarantee**. Design proper healthchecks, retry/reconnect, DNS refresh, and authentication/secrets.
+- **Static IPs are a deliberate exception**, not the default way to build reproducible dev/CI stacks; network segmentation and persistent data still require independent management.

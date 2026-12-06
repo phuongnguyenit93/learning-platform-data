@@ -1,217 +1,217 @@
-# Lựa chọn khi mạng bị phân tách và cách hiểu đúng đánh đổi CAP
+# Choices During Network Partitions and Understanding the CAP Trade-Off Accurately
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java cần truy cập các hệ lưu trữ NoSQL gồm document (MongoDB), key-value (Redis), wide-column (Cassandra) và graph (Neo4j). Khi dữ liệu được nhân bản qua nhiều node hoặc nhiều vùng mạng, một câu lệnh đọc/ghi không chỉ phụ thuộc vào driver và schema: nó còn phụ thuộc vào **node có thể liên lạc với nhau hay không**, **bản sao nào đang trả lời** và **hợp đồng nhất quán mà ứng dụng yêu cầu**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications need to access NoSQL storage systems including document (MongoDB), key-value (Redis), wide-column (Cassandra), and graph (Neo4j). When data is replicated across multiple nodes or network zones, a read or write statement does not depend solely on drivers and schemas: it also depends on **whether nodes can communicate**, **which replica is answering**, and **which consistency contract the application requires**.
 
-Một câu hỏi thiết kế điển hình: *Nếu hai nhóm máy chủ không liên lạc được nhưng khách hàng vẫn gửi yêu cầu đặt hàng, hệ thống nên tiếp tục nhận đơn trên cả hai phía hay từ chối một số yêu cầu để không bán vượt kho?* Định lý **CAP** giải thích vì sao trong những điều kiện nhất định ta không thể đồng thời bảo đảm cả hai mục tiêu. Nó **không** nói rằng mọi hệ quản trị cơ sở dữ liệu luôn luôn phải mang một nhãn “CP” hoặc “AP”, cũng không nói một hệ thống đơn giản có thể tùy ý “chọn hai trong ba chữ”.
+A classic design question: *If two groups of servers lose connectivity with each other while customers continue submitting orders, should the system keep accepting orders on both sides or reject some requests to prevent overselling inventory?* The **CAP** theorem explains why under specific conditions we cannot simultaneously guarantee both goals. It **does not** claim every database management system must forever carry a “CP” or “AP” label, nor that a simple system can arbitrarily “pick two out of three letters”.
 
-Bài học giúp bạn hiểu đúng đánh đổi khi có *network partition*, đọc tài liệu nhất quán của từng kho và thiết kế API Java trả kết quả trung thực trong các tình huống ghi thành công, dữ liệu trễ, xung đột hoặc kết quả chưa xác định.
+This lesson helps you accurately understand trade-offs during a *network partition*, read each store's consistency documentation properly, and design Java APIs that return truthful outcomes across successful writes, lagged data, conflicts, or indeterminate results.
 
-## 1. Một sự cố mạng làm xuất hiện đánh đổi
+## 1. A Network Incident Creates the Trade-Off
 
-Giả sử ba node lưu bản sao của một bản ghi tồn kho `available = 1`. Ban đầu cả ba liên lạc bình thường. Mạng xảy ra phân tách (*partition*) thành hai nhóm:
+Suppose three nodes store replicas of an inventory record `available = 1`. Initially all three communicate normally. A network *partition* splits them into two groups:
 
 ~~~text
-                   Trước sự cố
+                   Before the incident
 
                A ---- B ---- C
                 \____________/
 
-                available = 1
+                 available = 1
 
-                   Sau sự cố
+                   After the incident
 
                A ---- B  X  C
-               nhóm 2       nhóm 1
-               liên lạc     bị cô lập
-               được nhau
+               group 2      group 1
+               can reach    isolated
+               each other
 
-Khách hàng K1 gửi "mua món cuối" vào nhóm A-B.
-Khách hàng K2 gửi "mua món cuối" vào node C.
+Customer K1 sends "buy last item" to group A-B.
+Customer K2 sends "buy last item" to node C.
 ~~~
 
-Dù A, B, C đều còn chạy, node C không trao đổi thông điệp với A và B được. Không phía nào có thể biết tức thời phía còn lại đã xử lý đơn hàng gì. Nếu **cả hai phía đều chấp nhận yêu cầu mua món cuối** dựa trên bản sao `available = 1`, khi kết nối phục hồi có thể xuất hiện hai đơn đặt hàng cho một món hàng.
+Even though A, B, and C are all still running, node C cannot exchange messages with A and B. Neither side can instantaneously know what orders the other side processed. If **both sides accept the request to buy the last item** based on their `available = 1` copy, two orders for a single unit may exist once connectivity recovers.
 
-Có hai định hướng:
+There are two approaches:
 
-1. **Ưu tiên không cho phép hai phía ra quyết định mâu thuẫn:** chỉ phía có đủ điều kiện phối hợp mới được xác nhận giao dịch; phía còn lại phải từ chối, báo không sẵn sàng hoặc không kết thúc yêu cầu khi thiếu bảo đảm.
-2. **Ưu tiên tiếp tục phục vụ trên cả hai phía:** mỗi phía có thể chấp nhận một số yêu cầu ngay; ứng dụng phải chấp nhận khả năng trạng thái khác nhau và có quy tắc phát hiện, hợp nhất hoặc bù trừ sau khi mạng phục hồi.
+1. **Prioritize preventing conflicting decisions across sides:** only the side meeting coordination requirements confirms the transaction; the other side must reject, report unavailable, or withhold completion when guarantees are lacking.
+2. **Prioritize continuing to serve on both sides:** each side may accept certain requests immediately; the application must accept divergent states and provide detection, merge, or compensation rules once the network recovers.
 
-Không có một lựa chọn duy nhất cho mọi nghiệp vụ. Đọc mô tả sản phẩm có thể chấp nhận chậm cập nhật; **xác nhận bán đơn vị tồn kho cuối cùng** thường không thể dễ dàng dùng cơ chế “hợp nhất sau” mà không có rủi ro nghiệp vụ.
+There is no single choice for every business domain. Reading product descriptions can tolerate delayed updates; **confirming the sale of the last inventory unit** usually cannot safely rely on “merge later” without business risk.
 
-## 2. Ba chữ C, A, P thực sự mang nghĩa gì?
+## 2. What Do C, A, and P Actually Mean?
 
-CAP là một phát biểu về **hệ thống dữ liệu phân tán** với khả năng mất liên lạc giữa các node không bị lỗi. Để diễn giải đúng, cần dùng nghĩa kỹ thuật của ba chữ:
+CAP is a statement about **distributed data systems** facing potential loss of communication among non-failed nodes. To interpret it accurately, use the technical meanings of the three letters:
 
-| Chữ | Khái niệm | Nghĩa liên quan đến CAP | Không được nhầm với |
+| Letter | Concept | Meaning in CAP | Must Not Be Confused With |
 | --- | --- | --- | --- |
-| **C** | *Consistency* | **Linearizability**: các thao tác trên đối tượng được nhìn như xảy ra nguyên tử tại một thời điểm giữa lúc gọi và lúc trả lời, phù hợp thứ tự thời gian thực. | “Dữ liệu hợp lệ theo schema”, `C` của ACID, hoặc mọi transaction đa bảng đều serializable. |
-| **A** | *Availability* | Một yêu cầu gửi tới node đang hoạt động phải **cuối cùng nhận phản hồi hợp lệ**, kể cả khi một số node khác không liên lạc được; định nghĩa CAP không đặt giới hạn độ trễ cố định. | SLA 99,99%, p99 latency thấp, hoặc chỉ cần trả một HTTP response bất kể là lỗi. |
-| **P** | *Partition tolerance* | Hệ thống phải xét đến khả năng thông điệp giữa các nhóm node bị mất/chậm vô hạn, dù các node còn hoạt động. | “Có thể bật/tắt sự cố mạng theo ý muốn”, hay “P là một tính năng tùy chọn không cần nếu dùng cloud”. |
+| **C** | *Consistency* | **Linearizability**: operations on an object appear to occur atomically at a single point between invocation and response, matching real-time order. | “Schema-valid data”, the `C` in ACID, or all multi-table transactions being serializable. |
+| **A** | *Availability* | A request sent to a non-failing node must **eventually receive a valid response**, even when some other nodes are unreachable; CAP's formal definition sets no fixed latency bound. | 99.99% SLA, low p99 latency, or merely returning any HTTP response regardless of error. |
+| **P** | *Partition tolerance* | The system must account for messages between node groups being dropped or arbitrarily delayed even while nodes stay alive. | “Can toggle network faults off at will”, or “P is an optional feature unnecessary in the cloud”. |
 
-### 2.1. C là tính nhất quán tuyến tính
+### 2.1. C Means Linearizability
 
-Nếu một thao tác ghi `x = 9` **đã hoàn tất và được xác nhận**, rồi một thao tác đọc `x` **bắt đầu sau đó**, một hệ thống linearizable phải trả kết quả tương thích với việc ghi đã hoàn tất (trừ khi có thao tác ghi mới khác chen vào). Mỗi thao tác phải có thể đặt vào một lịch sử tuần tự tôn trọng thứ tự thời gian thực giữa các thao tác không chồng lấn.
+If a write operation `x = 9` **has completed and been acknowledged**, and a read operation on `x` **starts afterward**, a linearizable system must return a result compatible with the completed write (unless another newer write intervened). Every operation must fit into a sequential history respecting the real-time order of non-overlapping operations.
 
-Ví dụ:
+Example:
 
 ~~~text
-thời gian ----->
+time --------->
 
 Client A: WRITE x=9  [------ OK]
 Client B:                         [READ x ------> 9]
 
-Nếu B đọc 8, và không có ghi khác, lịch sử này không tuyến tính hóa được.
+If B reads 8, with no other writes, this history is not linearizable.
 ~~~
 
-Định nghĩa này **không tự hứa hẹn** tính nguyên tử của một workflow trên MongoDB, Redis, Cassandra và Neo4j cùng lúc. Linearizability có thể được xét cho **một register/bản ghi/khóa hoặc một tập thao tác được triển khai trong ranh giới phù hợp**. Các thuộc tính như *serializability* của transaction, ràng buộc khóa ngoại, tính hợp lệ của số tiền hay quan hệ giữa nhiều thực thể là những vấn đề khác.
+This definition **does not promise** atomicity for a workflow spanning MongoDB, Redis, Cassandra, and Neo4j simultaneously. Linearizability can be defined for **a single register/record/key or a set of operations implemented within an appropriate boundary**. Properties such as transaction *serializability*, foreign-key constraints, monetary validity, or multi-entity relationships are separate issues.
 
-“Đọc thấy dữ liệu mới nhất” cũng phải xác định **mới nhất trong quan hệ thời gian nào**. Nếu hai ghi diễn ra đồng thời, linearizability cho phép một trong những thứ tự phù hợp. Nó không bảo đảm thứ tự nghiệp vụ dựa trên đồng hồ máy khách không đồng bộ.
+“Reading the latest data” also requires defining **latest with respect to what time relation**. If two writes occur concurrently, linearizability allows either valid ordering. It does not guarantee business ordering based on unsynchronized client clocks.
 
-### 2.2. A không chỉ là trả lời nhanh
+### 2.2. A Does Not Simply Mean Responding Fast
 
-Theo CAP, *availability* yêu cầu những request được gửi đến node không hỏng cuối cùng nhận phản hồi theo hợp đồng của phép toán, ngay cả dưới partition. Không có giới hạn số mili giây trong định nghĩa hình thức; vì thế **CAP-availability không đồng nghĩa một SLO độ trễ tốt**.
+Under CAP, *availability* requires requests reaching non-failed nodes to eventually receive a response valid under the operation's contract, even during a partition. There is no millisecond cap in the formal definition; hence **CAP-availability is not synonymous with a good latency SLO**.
 
-Nếu API `POST /reservations` không thể giữ bất biến tồn kho và trả `503 Service Unavailable`, phản hồi 503 là hành vi minh bạch, nhưng **phép đặt chỗ không khả dụng theo nghĩa CAP** trong giai đoạn đó. Không thể “đạt A” bằng cách luôn trả `200 OK` dù thực ra chưa biết đơn hàng đã được lưu hay chưa.
+If `POST /reservations` cannot preserve an inventory invariant and returns `503 Service Unavailable`, returning 503 is honest behavior, yet **the reservation operation is unavailable in the CAP sense** during that interval. You cannot “achieve A” by always returning `200 OK` when you do not actually know whether the order was saved.
 
-Trong vận hành, một hệ thống có thể đạt tỷ lệ uptime cao dù **chủ động từ chối ghi** khi mất quorum; ngược lại hệ “luôn trả lời” có thể trả dữ liệu cũ hoặc phản hồi quá chậm để dùng được. Hai thước đo phải được trình bày riêng.
+Operationally, a system can achieve high uptime even while **deliberately rejecting writes** when quorum is lost; conversely, an “always-answering” system might return stale data or respond too slowly to be usable. Both metrics must be reported separately.
 
-### 2.3. P là điều kiện phải chịu, không phải lợi ích chọn thêm
+### 2.3. P Is a Condition You Must Endure, Not an Optional Feature
 
-Trong mạng thực, đứt đường truyền, quá tải, lỗi routing, sự cố vùng hoặc mất kết nối tạm thời đều có thể làm các nhóm node không trao đổi được. Một hệ phân tán không thể tự chứng minh một node đối diện “đã chết” thay vì “đang chậm/mất kết nối” chỉ từ timeout.
+In real networks, fiber cuts, congestion, routing bugs, zone outages, or transient disconnects can prevent node groups from communicating. A distributed system cannot prove a remote node “is dead” rather than “slow/disconnected” solely from a timeout.
 
-Vì vậy với hệ **đã phân tán qua ranh giới mạng có thể bị chia cắt**, việc xem xét P là yêu cầu thiết kế. Câu “chọn CA và bỏ P” không loại bỏ được nguy cơ partition; thường nó có nghĩa kiến trúc **không đáp ứng yêu cầu khi mạng phân tách**, hoặc đã thu hẹp phạm vi vào một node duy nhất và nhận thêm điểm lỗi đơn.
+Thus, for systems **distributed across network boundaries that can split**, accounting for P is a design requirement. Saying “choose CA and drop P” does not eliminate partition risks; it usually means the architecture **fails to meet requirements during a partition**, or collapsed down to a single node and accepted a single point of failure.
 
-## 3. Định lý CAP nói gì, và không nói gì?
+## 3. What Does the CAP Theorem Say, and What Does It Not Say?
 
-Nội dung cốt lõi: trong mô hình có partition mạng và các yêu cầu thích hợp, một hệ lưu trữ dữ liệu phân tán **không thể bảo đảm đồng thời linearizability (C) và availability (A) cho tất cả các thao tác liên quan trong mọi tình huống partition**.
+The core theorem: in a model with network partitions and corresponding requirements, a distributed data store **cannot simultaneously guarantee both linearizability (C) and availability (A) for all relevant operations across all partition scenarios**.
 
-Để thấy lý do, xét một giá trị `x = 0` đã được nhân bản ở hai nhóm mạng không liên lạc:
+To see why, consider a value `x = 0` replicated across two disconnected network sides:
 
 ~~~text
-Nhóm trái                          Nhóm phải
+Left group                         Right group
     L                                  R
   x = 0                              x = 0
 
-1) Client 1 ghi x = 1 vào L.
-2) L trả thành công trước khi client 2 bắt đầu đọc.
-3) Client 2 đọc x từ R, khi L và R vẫn không trao đổi được.
+1) Client 1 writes x = 1 to L.
+2) L returns success before client 2 starts reading.
+3) Client 2 reads x from R while L and R still cannot communicate.
 
-R không thể biết chắc thao tác ghi tại L đã xảy ra hay chưa.
+R cannot know for sure whether the write at L happened.
 ~~~
 
-Nếu R **buộc phải trả lời** theo điều kiện A, nó không thể luôn bảo đảm đọc đúng `1` trong mọi lịch sử có thể. Nếu R **chờ thông tin từ L hoặc từ chối đọc** để không trả dữ liệu cũ, thao tác đọc tại phía R không còn thỏa A trong thời gian phân tách. Nếu L từ chối xác nhận ghi vì không thể phối hợp, phía L đã hy sinh availability của thao tác ghi để giữ bảo đảm nhất quán.
+If R **must answer** per condition A, it cannot always guarantee reading `1` in every possible history. If R **waits for info from L or rejects the read** to avoid returning stale data, the read on R no longer satisfies A during the split. If L refuses to confirm the write because it cannot coordinate, L sacrifices write availability to preserve consistency guarantees.
 
-Từ đây rút ra bốn lưu ý quan trọng:
+Four key lessons follow:
 
-- **Đánh đổi bắt buộc xuất hiện khi mạng bị partition**, không phải luôn luôn. Khi mạng khỏe, hệ thống có thể vừa trả lời vừa giữ nhất quán mạnh.
-- **Chọn theo thao tác và phạm vi dữ liệu.** Cùng một hệ có thể chặn các ghi cần quorum nhưng vẫn phục vụ những phép đọc có thể chịu stale data; một số API có thể chấp nhận kết quả “đang đồng bộ”.
-- **Một hệ có nhiều thành phần không có một nhãn CAP duy nhất.** Driver, consistency level, replication mode, transaction, topology, cache và workload cùng quyết định hành vi.
-- **CAP không phải một bảng xếp hạng chất lượng.** CP không “tốt hơn” AP về mọi mặt; AP cũng không đồng nghĩa dữ liệu luôn sai. Chúng thể hiện những yêu cầu khác nhau dưới điều kiện lỗi xác định.
+- **The forced trade-off arises during network partitions**, not all the time. When the network is healthy, a system can both respond and maintain strong consistency.
+- **Choose per operation and data scope.** The same system can block quorum-requiring writes while serving reads that tolerate stale data; some APIs can accept a “syncing” outcome.
+- **A multi-component system has no single CAP label.** Drivers, consistency levels, replication modes, transactions, topology, caches, and workloads jointly determine behavior.
+- **CAP is not a quality ranking.** CP is not “better” than AP in all respects; AP does not mean data is always wrong. They represent different requirements under defined failure conditions.
 
-### 3.1. Phân biệt fail-stop và network partition
+### 3.1. Distinguishing Fail-Stop from Network Partitions
 
-Một node **crash** có thể được thay thế bằng replica khác nếu có quorum hoặc cơ chế failover. Một network partition có thể khiến **cả hai phía đều có node khỏe**, nhưng các phía không thể trao đổi với nhau. Hệ thống phải ngăn *split-brain* khi cần có đúng một nơi quyết định ghi, không chỉ kiểm tra “process còn sống”.
+A **crashed** node can be replaced by another replica when quorum or failover exists. A network partition can leave **healthy nodes running on both sides**, unable to talk to one another. Systems must prevent *split-brain* whenever a single write authority is required, rather than merely checking “is the process alive”.
 
-Ví dụ kiểm tra sức khỏe tại từng node trả `200` chưa đủ chứng minh cluster có thể nhận một ghi đòi hỏi quorum. Readiness probe của service cần phản ánh **dependency theo loại thao tác**: trang danh sách cache có thể sẵn sàng, nhưng lệnh thanh toán cần từ chối nếu không có điều kiện commit an toàn.
+For example, per-node health checks returning `200` do not prove the cluster can accept a quorum write. Service readiness probes should reflect **operation-specific dependencies**: a cached catalog page may remain ready while checkout must refuse requests lacking safe commit conditions.
 
-## 4. Quorum: bảo đảm nào đến từ đa số?
+## 4. Quorums: What Guarantees Come from a Majority?
 
-Một cách tổ chức phối hợp là yêu cầu **quorum**: một nhóm replica đủ lớn đồng ý trước khi một thao tác được coi là hoàn tất. Với ba bản sao và chính sách **đa số**, một nhóm cần ít nhất hai bản sao.
+One way to organize coordination is requiring a **quorum**: a sufficiently large subset of replicas agrees before an operation completes. With three replicas and a **majority** policy, a group needs at least two replicas.
 
 ~~~text
-RF = 3, partition mạng chia 2 + 1
+RF = 3, network partition splits 2 + 1
 
        A -------- B         X         C
-           có quorum                   không có quorum
+         has quorum                  no quorum
 
-Phía A-B: có thể tiếp tục một số thao tác yêu cầu đa số.
-Phía C:  phải từ chối/chờ những thao tác đó.
+Side A-B: can continue certain majority-requiring operations.
+Side C:   must reject or block those operations.
 ~~~
 
-Với hệ lưu trữ kiểu quorum đọc/ghi, một điều kiện thường dùng để **suy luận về giao nhau giữa quorum** là:
+For read/write quorum stores, a common condition for **reasoning about quorum intersection** is:
 
 \[
 R + W > N
 \]
 
-Trong đó `N` là số bản sao trong phạm vi giả định, `R` là số replica cần cho phép đọc và `W` là số replica cần xác nhận ghi. Với `N = 3`, chọn `R = 2` và `W = 2` tạo giao nhau của các tập hai replica. Nếu mạng chia 2+1, chỉ phía có ít nhất hai replica có thể đáp ứng cả hai loại yêu cầu đó.
+Here `N` is the number of replicas in the assumed scope, `R` is the replica count required for reads, and `W` is the replica count required for writes. With `N = 3`, choosing `R = 2` and `W = 2` guarantees two-replica sets intersect. In a 2+1 split, only the side with at least two replicas can satisfy both operations.
 
-**Nhưng giao nhau không tự chứng minh linearizability cho mọi implementation.** Còn phải xét cách phiên bản/giá trị được chọn, thông điệp trễ, ghi đồng thời, xung đột, đồng hồ, read repair, session, thuật toán đồng thuận và ngữ nghĩa transaction. Đặc biệt, **Cassandra `QUORUM` cho đọc/ghi thông thường không nên bị mô tả như một bảo đảm linearizable tổng quát**. Để quyết định có điều kiện, Cassandra có cơ chế lightweight transaction (LWT) với phạm vi và chi phí riêng.
+**Yet intersection does not automatically prove linearizability for every implementation.** You must also account for how versions/values are chosen, delayed messages, concurrent writes, conflicts, clocks, read repair, sessions, consensus protocols, and transaction semantics. In particular, **Cassandra `QUORUM` for regular reads/writes must not be described as a general linearizable guarantee**. For conditional decisions, Cassandra provides lightweight transactions (LWT) with their own scope and overhead.
 
-### 4.1. Rủi ro khi chỉ quan sát “đa số node còn sống”
+### 4.1. Risks of Checking Only “Majority of Nodes Alive”
 
-Quorum thực tế thường được tính theo **nhóm voting member, replica của một key, region/datacenter hoặc cấu hình topology**, không đơn giản là số container còn chạy. Ví dụ:
+Real quorums are usually computed over **voting members, replicas of a specific key, regions/datacenters, or topology rules**, not simply the count of running containers. For instance:
 
-- Một khóa có replica placement khác với khóa khác.
-- Một datacenter được chọn cho `LOCAL_QUORUM` có thể bị cô lập khỏi client.
-- Một node đã có TCP connection nhưng không tham gia được thuật toán commit.
-- Một replica có dữ liệu cũ hoặc đang phục hồi sau mất kết nối.
+- One key may have different replica placement than another key.
+- A datacenter selected for `LOCAL_QUORUM` may be isolated from clients.
+- A node may hold an open TCP connection yet fail to participate in commit protocols.
+- A replica may hold stale data or still be recovering after a disconnect.
 
-Phải dùng chính thuật ngữ và công cụ giám sát của **sản phẩm cùng phiên bản** để xác định nhóm nào có khả năng đọc/ghi theo hợp đồng.
+Always use the exact terminology and monitoring tools of the **deployed product and version** to determine which group can read/write per contract.
 
-### 4.2. Quorum vẫn có giá về độ trễ và khả dụng
+### 4.2. Quorums Still Have Latency and Availability Costs
 
-Đợi nhiều replica có thể làm tăng latency khi mạng chậm; nếu mất đủ replica, thao tác không thể hoàn tất dù một node vẫn trả lời ping. Đổi lại, có thể ngăn một nhóm thiểu số xác nhận ghi mới trong khi nhóm đa số đang xử lý giao dịch.
+Waiting for multiple replicas can raise latency on slow networks; if too many replicas are lost, operations cannot complete even if one node still answers pings. In exchange, minority groups can be prevented from confirming new writes while the majority processes transactions.
 
-Không phải lúc nào “đọc cũng cần quorum”. Một API catalog có thể đọc replica hoặc cache ở mức nhất quán yếu hơn, trong khi ghi đơn hàng hoặc thay đổi quyền truy cập cần chính sách mạnh hơn. Sự lựa chọn phải gắn với **bất biến nghiệp vụ và yêu cầu freshness**, không dựa vào sở thích chung cho một hệ database.
+Not every read needs a quorum. A catalog API can read from replicas or caches at a weaker level, whereas placing orders or modifying permissions needs stronger policies. Choices must align with **business invariants and freshness requirements**, not blanket preference for a database.
 
-## 5. Nếu chấp nhận tiếp tục ở cả hai phía: xử lý bất đồng ra sao?
+## 5. If Both Sides Keep Accepting Requests: How Do We Handle Divergence?
 
-Một hướng ưu tiên khả dụng dưới partition là cho phép các nhóm **chấp nhận các thao tác độc lập** trước rồi đồng bộ khi mạng phục hồi. Khi đó cùng một khóa có thể tồn tại nhiều phiên bản hoặc có các thay đổi xung đột.
+One availability-first approach during a partition lets groups **accept independent operations** first and synchronize once connectivity recovers. The same key can then hold multiple versions or conflicting updates.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu: cart = {sku-A}
+Initial: cart = {sku-A}
 
-Partition trái:  ADD sku-B   -> {sku-A, sku-B}
-Partition phải: REMOVE sku-A -> {}
+Left partition:  ADD sku-B    -> {sku-A, sku-B}
+Right partition: REMOVE sku-A -> {}
 
-Sau hồi phục: cart nên là {sku-B}, {sku-A, sku-B}, hay {}?
+After recovery: should cart be {sku-B}, {sku-A, sku-B}, or {}?
 ~~~
 
-Không thể giải quyết an toàn chỉ bằng quy tắc “lấy bản ghi có timestamp mới hơn” nếu đồng hồ khác nhau hoặc người dùng thực sự thực hiện các thao tác có ý nghĩa khác nhau. Cần định nghĩa **ngữ nghĩa merge**:
+You cannot safely resolve this merely with “pick the record with the newer timestamp” when clocks differ or users performed semantically distinct actions. You must define **merge semantics**:
 
-| Kiểu dữ liệu/nghiệp vụ | Cơ chế có thể cân nhắc | Lưu ý |
+| Data / Business Type | Mechanisms to Consider | Notes |
 | --- | --- | --- |
-| Like/view counter | Counter có ngữ nghĩa hội tụ, CRDT hoặc sự kiện cộng dồn có idempotency | Đếm trùng, quyền cập nhật và yêu cầu chính xác tuyệt đối vẫn phải được xử lý |
-| Giỏ hàng | Set/CRDT có quy tắc add/remove hoặc log sự kiện | Phải xác định xử lý thao tác remove đồng thời với add |
-| Hồ sơ người dùng | Version/field-level merge hoặc yêu cầu người dùng xử lý xung đột | Last-write-wins có thể làm mất cập nhật |
-| Chỉ số tìm kiếm/recommendation | Chấp nhận stale state, tái xây projection từ nguồn chính | Không dùng projection trễ để quyết định thanh toán |
-| Tồn kho và số dư | Điều kiện ghi được đồng thuận, phân phối hạn mức trước hoặc từ chối ghi khi thiếu quorum | Merge sau không thể “hoàn tác” mọi hậu quả bên ngoài một cách vô hại |
+| Like/view counters | Convergent counters, CRDTs, or idempotent additive events | Double counting, update permissions, and exactness rules still need handling |
+| Shopping cart | Set/CRDT with add/remove rules or event log | Must define how concurrent remove interacts with add |
+| User profile | Version/field-level merge or prompt user to resolve conflict | Last-write-wins can drop valid edits |
+| Search indexes / recommendations | Accept stale state; rebuild projection from canonical source | Never use lagged projections for payment decisions |
+| Inventory and balances | Consensus-backed conditional writes, pre-allocated quotas, or reject writes without quorum | Merging later cannot harmlessly “undo” external side effects |
 
-**CRDT** (conflict-free replicated data type) cho phép một số cấu trúc và phép toán hội tụ khi áp dụng đúng giả định và ngữ nghĩa. Nó **không tự xử lý mọi bất biến liên quan đến nhiều khóa**, cũng không biến thao tác đặt hàng thành transaction phân tán miễn phí.
+A **CRDT** (conflict-free replicated data type) enables certain structures and operations to converge when assumptions and semantics hold. It **does not automatically enforce multi-key invariants**, nor turn order placement into a free distributed transaction.
 
-### 5.1. Last-write-wins không phải “giữ lại dữ liệu đúng”
+### 5.1. Last-Write-Wins Does Not Mean “Keep the Right Data”
 
-Chiến lược **last-write-wins (LWW)** thường chọn một phiên bản theo timestamp hoặc quy tắc phân xử. Nó có thể giúp các replica hội tụ, nhưng:
+A **last-write-wins (LWW)** strategy picks one version by timestamp or tie-breaker. It helps replicas converge, yet:
 
-- Đồng hồ các node có thể lệch; timestamp mới hơn không luôn là thao tác có ý nghĩa nghiệp vụ xảy ra sau.
-- Hai cập nhật trên những trường độc lập có thể bị ghi đè nếu được hợp nhất như cả một object.
-- Ghi đã được trả thành công có thể không còn xuất hiện sau hòa giải nếu chính sách cho phép.
-- LWW của một hàng không bảo đảm không bán vượt kho, không chi trùng tiền hoặc không mất thông tin pháp lý cần lưu.
+- Node clocks can drift; a larger timestamp is not always the business-later operation.
+- Concurrent updates to independent fields can overwrite each other if merged as a whole object.
+- A write previously reported as successful may vanish after reconciliation if policy allows.
+- Per-row LWW does not prevent overselling inventory, double spending, or losing required audit records.
 
-Với dữ liệu có tính cộng dồn hoặc sự kiện kiểm toán, có thể giữ các event riêng, định danh command ổn định và xây projection hội tụ từ event. Tuy nhiên việc **ghi và nhân bản event** vẫn cần một chính sách xác nhận, lưu bền và xử lý trùng phù hợp.
+For cumulative data or audit trails, you can store separate events, stable command IDs, and build convergent projections from events. However, **writing and replicating events** still needs appropriate acknowledgment, durability, and deduplication policies.
 
-## 6. Áp dụng với MongoDB: replica set, majority và read concern
+## 6. Applying to MongoDB: Replica Sets, Majority, and Read Concerns
 
-MongoDB Java Sync Driver truy cập server qua driver và có thể sử dụng replica set/sharded cluster. Trong một replica set, quá trình bầu **primary** và nhân bản dữ liệu tác động trực tiếp đến hành vi khi có partition.
+MongoDB Java Sync Driver connects via the driver to replica sets or sharded clusters. In a replica set, **primary** election and data replication directly shape partition behavior.
 
-Giả sử ba member có quyền bầu, mạng chia 2+1. Theo điều kiện bầu chọn, một phía có đủ đa số có thể duy trì/bầu primary có khả năng xử lý ghi. Phía thiểu số không thể hợp lệ tự duy trì một primary ghi độc lập sau khi nhận biết mất đa số. Trong thời gian bầu lại, write có thể thất bại hoặc bị gián đoạn. Hành vi chi tiết phụ thuộc topology, voting members, timeout và trạng thái cluster; đừng coi số node vật lý là toàn bộ mô hình quorum.
+Suppose three voting members split 2+1. Under election rules, the side with a majority can retain or elect a primary capable of accepting writes. The minority side cannot validly sustain an independent writable primary once it detects loss of majority. During re-election, writes may fail or experience interruption. Exact behavior depends on topology, voting members, timeouts, and cluster state; never equate raw physical node counts with the full quorum model.
 
-### 6.1. Write concern và read concern không phải cùng một thứ
+### 6.1. Write Concern and Read Concern Are Not the Same Thing
 
-| Khái niệm | Tác động chính | Những điều không được suy ra |
+| Concept | Primary Effect | What Must Not Be Inferred |
 | --- | --- | --- |
-| `writeConcern: { w: "majority" }` | Mức xác nhận ghi dựa trên đa số thành viên lưu trữ phù hợp | Không tự biến mọi truy vấn đọc sau đó thành linearizable |
-| `readPreference: primary` | Định tuyến đọc vào primary | Không tự mô tả đầy đủ lịch sử ghi hay ranh giới transaction |
-| `readPreference: secondary` | Có thể giảm tải primary/đọc ở vùng khác tùy topology | Có thể đọc stale data; không nên dùng cho một invariant cần read-after-write mạnh |
-| `readConcern: "majority"` | Đọc dữ liệu được xác nhận theo bảo đảm majority của MongoDB | **Không đồng nghĩa** mọi đọc là linearizable theo thời gian thực |
-| `readConcern: "linearizable"` | Bảo đảm mạnh hơn cho các đọc phù hợp, khi kết hợp điều kiện topology, read preference và write concern cần thiết | Có điều kiện sử dụng và chi phí; không phải mọi loại query/transaction đều được phép |
+| `writeConcern: { w: "majority" }` | Write acknowledgment based on a majority of eligible data-bearing members | Does not turn all subsequent reads into linearizable reads |
+| `readPreference: primary` | Routes reads to the primary | Does not fully describe write history or transaction boundaries |
+| `readPreference: secondary` | Can offload the primary or read in another region per topology | Can read stale data; avoid for invariants needing strong read-after-write |
+| `readConcern: "majority"` | Reads data acknowledged under MongoDB's majority guarantee | **Does not mean** all reads are real-time linearizable |
+| `readConcern: "linearizable"` | Stronger guarantee for eligible reads when combined with required topology, read preference, and write concern | Has usage constraints and cost; not supported on every query/transaction type |
 
-Trong MongoDB, các đọc `linearizable` theo tài liệu được hỗ trợ trong ranh giới xác định (đọc tại primary, thường là các thao tác trên một document) và nên **đặt giới hạn thời gian chờ** phù hợp. Để bảo đảm mạnh, còn phải xem các ghi liên quan có `majority` write concern và phiên bản/topology được hỗ trợ hay không. Với giao dịch nhiều document, phải nghiên cứu thêm session, transaction và read concern riêng; không suy từ một tùy chọn có tên “linearizable” rằng mọi workflow nhiều collection đã tuyến tính hóa.
+In MongoDB, `linearizable` reads are documented as supported within specific boundaries (primary reads, typically single-document operations) and should specify **appropriate wait timeouts**. For strong guarantees, verify that related writes also use `majority` write concern and check version/topology support. For multi-document transactions, examine sessions, transactions, and read concerns separately; never assume an option named “linearizable” linearizes every multi-collection workflow.
 
-### 6.2. Ví dụ cấu hình đọc/ghi có chủ đích trong Java
+### 6.2. Java Example of Intentional Read/Write Configuration
 
 ~~~java
 import com.mongodb.ReadConcern;
@@ -220,7 +220,7 @@ import com.mongodb.WriteConcern;
 import com.mongodb.client.MongoCollection;
 import org.bson.Document;
 
-// baseOrders đã được lấy từ MongoDatabase, chỉ ví dụ chọn concern.
+// baseOrders was obtained from MongoDatabase; shown only to illustrate concern selection.
 MongoCollection<Document> ordersForMajorityWrites =
     baseOrders.withWriteConcern(WriteConcern.MAJORITY);
 
@@ -228,67 +228,67 @@ MongoCollection<Document> ordersForMajorityReads =
     baseOrders.withReadPreference(ReadPreference.primary())
               .withReadConcern(ReadConcern.MAJORITY);
 
-// Hai cấu hình trên KHÔNG tạo ra một transaction nhiều document
-// và không tự khẳng định một đọc linearizable.
+// These two configurations DO NOT create a multi-document transaction
+// and do not automatically assert linearizable reads.
 ~~~
 
-Với yêu cầu thật sự cần đọc linearizable, sử dụng `ReadConcern.LINEARIZABLE` **chỉ trên loại thao tác hỗ trợ** theo tài liệu MongoDB của phiên bản đang chạy, cấu hình timeout phù hợp và kiểm thử failover. Nếu không cần bảo đảm này, dùng mức đọc/ghi nhẹ hơn có thể giảm độ trễ hoặc tăng khả năng phục vụ theo hợp đồng.
+When linearizable reads are genuinely required, apply `ReadConcern.LINEARIZABLE` **only on supported operations** per documentation for your MongoDB version, set proper timeouts, and test failover. When this guarantee is unnecessary, lighter read/write settings can reduce latency or improve availability per contract.
 
-### 6.3. Timeout, failover và ghi chưa xác định
+### 6.3. Timeouts, Failovers, and Indeterminate Writes
 
-Ví dụ client gửi lệnh ghi, primary xử lý được nhưng **phản hồi bị mất**. Driver hoặc service nhận timeout, nhưng không thể kết luận ghi thất bại. Nếu client lập tức tạo một đơn mới với UUID khác và retry, có thể dẫn đến đơn trùng.
+Suppose a client sends a write, the primary processes it, and **the response is lost**. The driver or service sees a timeout, yet cannot conclude the write failed. Immediately creating a new order with a different UUID and retrying can create duplicate orders.
 
-Giải pháp thường gồm **idempotency key** ổn định, unique constraint/định danh nghiệp vụ phù hợp, retryable writes khi được hỗ trợ và kiểm tra trạng thái theo command ID. Retryable writes **không thay thế** idempotency của cả một workflow nghiệp vụ gồm ghi database, phát sự kiện và gọi thanh toán bên ngoài.
+Typical mitigations combine stable **idempotency keys**, unique constraints/business identifiers, retryable writes where supported, and status checks by command ID. Retryable writes **do not replace** end-to-end idempotency across a business workflow spanning database writes, event emission, and external payment calls.
 
-Nếu ghi chỉ được xác nhận ở một member trước failover mà không có mức bền vững phù hợp, có thể bị rollback sau election. Vì vậy không dùng “driver trả OK” làm câu trả lời duy nhất khi thiết kế bất biến hoặc xác nhận kết quả quan trọng: phải xác định **mức write concern** theo mong đợi của API.
+If a write was acknowledged by only one member prior to failover without sufficient durability, it may be rolled back after election. Thus never treat “the driver returned OK” as the sole criterion when designing invariants or confirming critical outcomes: define **write concern levels** aligned with API expectations.
 
-## 7. Áp dụng với Redis: replication không tự tạo strong consistency
+## 7. Applying to Redis: Replication Does Not Create Strong Consistency
 
-Redis cung cấp key-value và nhiều cấu trúc dữ liệu phù hợp cache, session, counter, queue. Trong các cách triển khai primary–replica phổ biến, **replication diễn ra bất đồng bộ**. Một lệnh `SET` thành công tại primary không mặc nhiên bảo đảm mọi replica đã nhận được thay đổi trước khi primary mất kết nối hoặc failover.
+Redis provides keys and data structures well suited to caches, sessions, counters, and queues. In common primary–replica deployments, **replication is asynchronous**. A `SET` succeeding on the primary does not guarantee replicas received the change before the primary disconnects or fails over.
 
-### 7.1. Cache và nguồn dữ liệu có thẩm quyền
+### 7.1. Cache vs. Authoritative Data Source
 
-Với Redis làm cache:
+With Redis as a cache:
 
 ~~~text
-GET product:42 -> dữ liệu có thể cũ
+GET product:42 -> data may be stale
                    |
                    v
-       Nếu miss/expired -> đọc nguồn chính
+       If miss/expired -> read canonical source
 ~~~
 
-Ứng dụng có thể chấp nhận cache trễ trong một khoảng thời gian, đặt TTL và invalidation, sau đó tái xây cache. Ở đây **khả dụng đọc dữ liệu mô tả** có thể được ưu tiên hơn tính mới nhất tuyệt đối.
+The application can tolerate brief cache lag, set TTLs and invalidation, and rebuild cache entries. Here, **availability of reading descriptive data** can take precedence over absolute freshness.
 
-Ngược lại, Redis lưu **tồn kho/số dư có thẩm quyền** cần thiết kế ranh giới ghi, persistence, failover và hậu quả mất ghi chặt chẽ. Thao tác `DECRBY` là nguyên tử tại một instance Redis đối với một lệnh, nhưng điều đó **không tương đương** một transaction linearizable/bền vững giữa các replica khi có partition hoặc failover.
+Conversely, using Redis for **authoritative inventory/balances** requires strict design around write boundaries, persistence, failovers, and write-loss consequences. `DECRBY` is atomic on a single Redis instance for one command, yet that **is not equivalent** to a linearizable/durable cross-replica transaction during partitions or failovers.
 
-### 7.2. Redis Cluster khi chia mạng
+### 7.2. Redis Cluster During Network Splits
 
-Redis Cluster phân phối key vào các hash slot và có cơ chế failover theo cấu hình majority của primary nodes. Trong các tình huống partition, một phía không có điều kiện tham gia failover có thể **ngừng phục vụ một số thao tác** sau khi phát hiện trạng thái cluster; phía còn lại chỉ có thể phục vụ những slot/nhiệm vụ đáp ứng điều kiện của cluster. Chi tiết phụ thuộc cluster state, slot coverage, cấu hình và việc lỗi đã được phát hiện đến đâu.
+Redis Cluster partitions keys across hash slots and handles failover based on a majority of primary nodes. During partitions, a side lacking failover conditions can **stop serving certain operations** once it detects cluster state; the remaining side serves only slots/tasks meeting cluster rules. Exact behavior depends on cluster state, slot coverage, configuration, and fault-detection progress.
 
-Do đó gắn nhãn “Redis = AP, nên hai phía luôn ghi được” là **không đúng**. Redis Cluster cũng không tự biến thành hệ có linearizability toàn cục; replication bất đồng bộ có thể dẫn đến **mất một số ghi đã được ACK** khi failover theo những điều kiện nhất định.
+Therefore, labeling “Redis = AP, so both sides can always write” is **incorrect**. Nor does Redis Cluster gain global linearizability; asynchronous replication can still cause **loss of some ACKed writes** during failover under specific conditions.
 
-### 7.3. `WAIT`/`WAITAOF` có ích nhưng không phải đồng thuận
+### 7.3. `WAIT`/`WAITAOF` Help, Yet Are Not Consensus
 
-Redis có các lệnh như `WAIT` (chờ một số replica xác nhận đã nhận đến offset replication) và `WAITAOF` ở những phiên bản hỗ trợ (liên quan tới xác nhận ghi xuống AOF). Chúng có thể cải thiện một số bảo đảm vận hành, nhưng **không biến kiến trúc replication thành một hệ consensus không thể mất ghi** trong mọi sự cố mạng/failover. Phải kiểm tra cả persistence mode và tài liệu của Redis server được triển khai.
+Redis offers commands such as `WAIT` (waiting for replicas to acknowledge receipt up to a replication offset) and `WAITAOF` in supported versions (pertaining to AOF write acknowledgments). They improve certain operational guarantees, yet **do not turn asynchronous replication into a zero-write-loss consensus system** across all network/failover failures. Verify persistence modes and documentation for your deployed Redis server.
 
-Một cách sử dụng thận trọng: lấy dữ liệu mô tả sản phẩm qua Redis, nhưng **xác nhận đơn hàng và kiểm tra tồn kho** qua nguồn transaction/consistency phù hợp. Redis có thể giữ token trạng thái tạm thời hoặc hạn mức được cấp trước, nếu quy tắc cấp phát hạn mức và hòa giải được thiết kế riêng.
+A prudent pattern: serve product descriptions from Redis, while **confirming orders and checking inventory** against an appropriate transactional/consistent source. Redis can hold temporary status tokens or pre-allocated quotas if allocation and reconciliation rules are explicitly designed.
 
-## 8. Áp dụng với Cassandra: consistency level có thể điều chỉnh
+## 8. Applying to Cassandra: Tunable Consistency Levels
 
-Cassandra phân phối partition lên các replica; Java Driver cho phép chỉ định **consistency level** cho từng statement. Đây là ví dụ rõ ràng của việc lựa chọn **theo thao tác**, nhưng không có nghĩa có thể đổi sang một mức và tự có mọi thuộc tính CAP mong muốn.
+Cassandra distributes partitions across replicas; the Java Driver lets you specify a **consistency level** per statement. This clearly illustrates **per-operation** selection, though you cannot flip one level and expect every desired CAP property automatically.
 
-Giả sử replication factor `RF = 3` trong phạm vi đang xét:
+Suppose replication factor `RF = 3` within the target scope:
 
-| Consistency level | Ý nghĩa giản lược | Tác động trong split 2+1 |
+| Consistency Level | Simplified Meaning | Impact in a 2+1 Split |
 | --- | --- | --- |
-| `ONE` | Một replica đáp ứng mức xác nhận thường của thao tác | Có thể tiếp tục ở nhiều tình huống không có quorum; nhưng nguy cơ stale read/xung đột cần xét |
-| `QUORUM` | Phải đáp ứng số replica là đa số trong phạm vi nhất quán | Nhóm chỉ có một replica không đáp ứng được yêu cầu majority; phía có hai replica có thể tiếp tục nếu điều kiện khác thỏa |
-| `LOCAL_QUORUM` | Quorum trong datacenter cục bộ theo cấu hình | Không đồng nhất với quorum toàn bộ đa DC; phải biết local DC và replica placement |
-| `ALL` | Cần các replica liên quan đáp ứng theo ngữ nghĩa thao tác | Khó giữ khả dụng khi thiếu/mất liên lạc với bất kỳ replica bắt buộc nào |
+| `ONE` | One replica satisfies standard operation acknowledgment | Can proceed in many scenarios lacking quorum; stale reads/conflicts must be evaluated |
+| `QUORUM` | Must satisfy a majority of replicas within the consistency scope | The 1-replica side cannot meet majority requirements; the 2-replica side can proceed if other conditions hold |
+| `LOCAL_QUORUM` | Quorum within the configured local datacenter | Not identical to multi-DC global quorum; must know local DC and replica placement |
+| `ALL` | Requires all relevant replicas to respond per operation semantics | Hard to keep available when any required replica is unreachable |
 
-Lưu ý bảng trên mô tả **điều kiện xác nhận/đọc thường**, không chứng minh linearizability. Việc đọc `ONE` thấy dữ liệu cũ phụ thuộc replica được chọn và trạng thái đồng bộ; read/write timeout không xác định hoàn toàn ghi đã áp dụng ở bao nhiêu replica.
+Note that this table describes **regular read/write acknowledgment conditions**, not proof of linearizability. Whether `ONE` reads stale data depends on the chosen replica and sync state; read/write timeouts leave uncertainty over how many replicas applied the write.
 
-### 8.1. CQL và Java Driver: chọn consistency tường minh
+### 8.1. CQL and Java Driver: Explicit Consistency Selection
 
 ~~~sql
 CREATE TABLE inventory_by_sku (
@@ -302,7 +302,7 @@ import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 
-// session: CqlSession đã cấu hình keyspace, DC và lifecycle.
+// session: CqlSession configured with keyspace, DC, and lifecycle.
 PreparedStatement readInventory = session.prepare(
     "SELECT available FROM inventory_by_sku WHERE sku = ?"
 );
@@ -312,29 +312,29 @@ BoundStatement read = readInventory.bind("sku-42")
 
 var row = session.execute(read).one();
 if (row == null) {
-    // Không có hàng trong kết quả hợp lệ.
+    // No row in valid result.
 } else {
     long quantity = row.getLong("available");
-    // Kết quả này không tự chứng minh quyết định trừ kho
-    // là linearizable với các lệnh ghi đồng thời.
+    // This result does not prove an inventory deduction decision
+    // is linearizable against concurrent writes.
 }
 ~~~
 
-Chỉ nâng mức `SELECT` lên `QUORUM` **không đủ** nếu ứng dụng vẫn thực hiện quy trình:
+Raising `SELECT` alone to `QUORUM` **is insufficient** if the application still follows this pattern:
 
 ~~~text
-Client A: đọc available = 1
-Client B: đọc available = 1
-Client A: ghi available = 0
-Client B: ghi available = 0
-=> hai đơn được xác nhận, dù giá trị lưu cuối cùng là 0.
+Client A: reads available = 1
+Client B: reads available = 1
+Client A: writes available = 0
+Client B: writes available = 0
+=> two orders confirmed, even though final stored value is 0.
 ~~~
 
-Đó là lỗi *read–modify–write race*. Cần dùng một cơ chế **ghi có điều kiện** hoặc phân phối quyền tiêu thụ tài nguyên được thiết kế phù hợp.
+That is a *read–modify–write race*. You need a **conditional write** mechanism or properly designed resource-allocation rights.
 
-### 8.2. Lightweight transaction (LWT) có phạm vi rõ ràng
+### 8.2. Lightweight Transactions (LWT) Have Clear Scope
 
-Cassandra hỗ trợ thao tác điều kiện `IF`/`IF NOT EXISTS` sử dụng cơ chế lightweight transaction, phục vụ compare-and-set trong ranh giới mà tính năng cho phép:
+Cassandra supports `IF`/`IF NOT EXISTS` conditional operations via lightweight transactions for compare-and-set within supported boundaries:
 
 ~~~sql
 UPDATE inventory_by_sku
@@ -343,90 +343,90 @@ WHERE sku = 'sku-42'
 IF available = 1;
 ~~~
 
-Hai người mua đồng thời cùng cố đổi `1 -> 0`: chỉ một lệnh điều kiện có thể được áp dụng theo thứ tự phù hợp, nếu hệ đáp ứng được yêu cầu consensus của LWT. Người còn lại nhận kết quả “không áp dụng”, cần đọc lại trạng thái hoặc trả hết hàng. Nếu partition khiến không thể đạt yêu cầu đồng thuận, thao tác phải **không được xác nhận như thành công**.
+Two buyers simultaneously try `1 -> 0`: at most one conditional write can apply in valid order if the system satisfies LWT consensus requirements. The other receives “not applied” and must re-read or report out-of-stock. If a partition prevents reaching consensus, the operation must **not be acknowledged as successful**.
 
-Trong Java Driver dòng 4.x, kết quả LWT có thể được kiểm tra qua cột `[applied]`; cấu hình normal consistency và serial consistency (`SERIAL`/`LOCAL_SERIAL`) phải phù hợp với topology và phạm vi yêu cầu. **LWT không biến nhiều partition, nhiều bảng và kho Redis/MongoDB/Neo4j thành một transaction duy nhất**, đồng thời có thêm latency, contention và khả năng không khả dụng khi thiếu consensus.
+In Java Driver 4.x, LWT outcomes are checked via the `[applied]` column; both regular consistency and serial consistency (`SERIAL`/`LOCAL_SERIAL`) must match topology and scope requirements. **LWT does not turn multiple partitions, tables, or Redis/MongoDB/Neo4j stores into one transaction**, and it adds latency, contention, and unavailability when consensus is unreachable.
 
-Tính toán số tồn kho và retry phải xử lý idempotency. Nếu client mất phản hồi sau LWT, kết quả vẫn có thể **chưa xác định với client**; không được phát hành thêm một đơn khác chỉ vì gọi lại nhận xung đột. Sử dụng operation ID bất biến và bản ghi quyết định nghiệp vụ để biết một đặt chỗ đã được xác nhận hay chưa.
+Inventory accounting and retries must enforce idempotency. If the client loses the response after an LWT, the outcome remains **indeterminate to the client**; never issue a second order just because a retry returns a conflict. Use immutable operation IDs and business decision records to determine whether a reservation was already confirmed.
 
-### 8.3. Timestamp, hội tụ và stale reads
+### 8.3. Timestamps, Convergence, and Stale Reads
 
-Các ghi Cassandra thông thường sử dụng thông tin timestamp và cơ chế giải quyết xung đột của storage engine; việc dữ liệu **hội tụ sau đồng bộ** không tự bảo đảm các thao tác ghi đồng thời có thứ tự tuyến tính. Clock skew và các bản cập nhật ngoài thứ tự có thể tạo hành vi khó hiểu nếu hệ dựa vào timestamp sai.
+Regular Cassandra writes rely on timestamps and storage-engine conflict resolution; data **converging after sync** does not guarantee concurrent writes have linearizable order. Clock skew and out-of-order updates can produce surprising behavior if the system relies on flawed timestamps.
 
-Điều kiện kiểu `R + W > RF` là công cụ suy luận **quorum overlap**, không phải giấy phép tuyên bố rằng `QUORUM` của Cassandra luôn thỏa mọi invariant, mọi yêu cầu read-your-writes và mọi transaction đa khóa. Cần thiết kế dựa trên yêu cầu cụ thể, consistency level của cả đọc/ghi, cơ chế LWT và thử nghiệm dưới partition.
+Conditions like `R + W > RF` are tools for reasoning about **quorum overlap**, not a license to claim Cassandra `QUORUM` satisfies every invariant, read-your-writes need, or multi-key transaction. Design around concrete requirements, read and write consistency levels, LWT mechanisms, and partition testing.
 
-## 9. Áp dụng với Neo4j: commit theo consensus và đọc nhân quả
+## 9. Applying to Neo4j: Consensus Commits and Causal Reads
 
-Neo4j tổ chức dữ liệu theo graph; các triển khai clustered hỗ trợ nhiều bản sao và điều phối giao dịch tùy phiên bản/edition. Với kiến trúc cluster có **leader và consensus giữa các thành viên primary/voting** cho việc commit, khi mạng phân tách phía không có điều kiện quorum sẽ **không thể tiếp tục xác nhận một số ghi** như thể có leader hợp lệ độc lập.
+Neo4j organizes data as graphs; clustered deployments support multiple replicas and transaction coordination depending on version/edition. In cluster architectures with a **leader and consensus among primary/voting members** for commits, during a network split the side without quorum **cannot continue confirming certain writes** as if it held an independent valid leader.
 
-Nhóm còn quorum có thể tiếp tục khi đáp ứng các điều kiện của cluster; phía thiểu số có thể vẫn trả lời một số phép đọc từ dữ liệu đang có nhưng không bảo đảm nó mới nhất. Khi leader thay đổi, driver có thể cần rediscover/reroute và retry transaction theo chính sách.
+The side retaining quorum can continue when cluster conditions are met; the minority side may still answer some reads from existing data without guaranteeing latest state. When leadership changes, the driver may need to rediscover/reroute and retry transactions per policy.
 
-### 9.1. Bookmarks cho quan hệ nhân quả
+### 9.1. Bookmarks for Causal Relationships
 
-Một yêu cầu của sản phẩm thường là: sau khi ứng dụng tạo một node `Order`, bước đọc tiếp theo phải **thấy kết quả từ lần ghi của chính người dùng**. Đây là nhu cầu *causal consistency/read-your-writes*, không đồng nhất với “mọi phép đọc toàn hệ linearizable”.
+A common product requirement is: after creating an `Order` node, the next read must **see the result of the user's own write**. This is a *causal consistency / read-your-writes* need, not “every read system-wide is linearizable”.
 
-Neo4j Java Driver hỗ trợ **bookmarks** để chuyển ngữ cảnh nhân quả giữa các session/transaction theo API phiên bản đang dùng. Khi sử dụng routing `neo4j://`, driver có thể gửi truy vấn tới máy chủ thích hợp; bookmark giúp reader yêu cầu quan sát ít nhất tiến độ giao dịch liên quan, nhưng cũng có thể phải chờ hoặc gặp lỗi khi các replica cần thiết chưa theo kịp hoặc mạng bị phân tách.
+Neo4j Java Driver supports **bookmarks** to pass causal context across sessions/transactions per your driver version's API. With `neo4j://` routing, the driver targets eligible servers; bookmarks let readers require observing at least the relevant transaction progress, though readers may wait or fail if required replicas lag or the network is partitioned.
 
-Ví dụ trình bày ranh giới:
+Boundary flow example:
 
 ~~~text
-Tạo Order (write transaction)
+Create Order (write transaction)
        |
        v
-Lấy bookmark / causal context
+Obtain bookmark / causal context
        |
        v
-Đọc Order ở session khác, truyền causal context
+Read Order in another session, passing causal context
        |
        v
-Nếu replica chưa bắt kịp: chờ / retry có giới hạn / báo lỗi
-không được âm thầm trả "không có Order" như kết luận vĩnh viễn.
+If replica has not caught up: wait / bounded retry / return error;
+never silently return "Order does not exist" as a permanent conclusion.
 ~~~
 
-Không dựa vào `ORDER BY` hay index graph để sửa lỗi replica chưa nhận transaction. Chỉ mục cải thiện **đường tìm kiếm**, còn bookmark/transaction/routing liên quan đến **bảo đảm quan sát cập nhật**.
+Do not rely on `ORDER BY` or graph indexes to fix a replica that has not received a transaction. Indexes improve **lookup paths**, whereas bookmarks/transactions/routing govern **visibility guarantees for updates**.
 
-### 9.2. Không kết luận “Neo4j luôn CP ở mọi API”
+### 9.2. Do Not Conclude “Neo4j Is Always CP on Every API”
 
-Hành vi thực tế phụ thuộc standalone hay cluster, role của node, routing, transaction type, read mode, bookmark và phiên bản Neo4j. Một node đọc trễ phục vụ truy vấn recommendation có thể đáp ứng mục tiêu sản phẩm, trong khi nghiệp vụ cần ghi đơn hàng phải tuân theo consensus. Vì vậy hãy ghi **bảo đảm của đường thao tác** thay vì dùng một nhãn sản phẩm cho tất cả.
+Actual behavior depends on standalone vs. cluster, node roles, routing, transaction type, read mode, bookmarks, and Neo4j version. A lagging reader serving recommendation queries may meet product goals, while order writes must follow consensus. Always document **per-operation-path guarantees** rather than applying a single product-wide label.
 
-## 10. So sánh các lựa chọn từ góc nhìn ứng dụng Java
+## 10. Comparing Options from a Java Application Perspective
 
-| Vấn đề | MongoDB | Redis | Cassandra | Neo4j |
+| Issue | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Cơ chế nhân bản chủ đạo cần xem | Replica set/sharding, primary election, write/read concerns | Primary–replica async, Sentinel/Cluster và slot failover | Replicas theo partition; consistency level; LWT | Cluster transaction/leader/quorum, routing, causal bookmarks |
-| Đọc có thể cũ khi nào? | Secondary/read concern/routing cho phép lag | Cache/replica trễ, TTL và invalidation | Replica chưa đồng bộ, CL và topology | Follower/secondary hoặc graph projection chưa theo kịp |
-| Ghi khi nhóm client thiếu điều kiện phối hợp | Có thể lỗi khi không có writable primary hoặc không đáp ứng majority write concern | Tùy topology; Cluster có thể từ chối thao tác, replica async có nguy cơ mất ghi | CL quorum/ALL hoặc LWT có thể không đạt; ONE có đánh đổi khác | Ghi cần leader/consensus có thể bị từ chối hoặc chờ |
-| Bảo đảm mạnh hơn cần xem xét | Majority write concern, readConcern thích hợp, transaction trên phạm vi hỗ trợ | Thiết kế source of truth khác, cấp quyền/hạn mức hoặc cơ chế đồng thuận ngoài Redis | Quorum cho một số mục tiêu, LWT cho conditional update theo phạm vi hỗ trợ | Transaction clustered và bookmarks cho read-your-writes |
-| Không nên suy ra | “Majority read = linearizable cho tất cả query” | “ACK của primary = mọi replica đã bền vững” | “QUORUM luôn linearizable mọi hàng và transaction” | “Bookmark là global linearizability cho mọi thao tác” |
+| Primary replication mechanism to inspect | Replica set/sharding, primary election, write/read concerns | Async primary–replica, Sentinel/Cluster and slot failover | Per-partition replicas; consistency levels; LWT | Cluster transactions/leader/quorum, routing, causal bookmarks |
+| When can reads be stale? | Secondary/read concern/routing allowing lag | Cache/replica lag, TTL, and invalidation | Un-synced replicas, CL, and topology | Follower/secondary or graph projection lagging |
+| Writes when client group lacks coordination conditions | Can fail when no writable primary exists or majority write concern cannot be met | Depends on topology; Cluster may reject operations, async replicas risk write loss | Quorum/ALL CL or LWT may fail; ONE carries different trade-offs | Writes needing leader/consensus may be rejected or wait |
+| Stronger guarantees to consider | Majority write concern, suitable readConcern, transactions within supported scope | Different source of truth, quotas/allocations, or external consensus | Quorum for certain goals, LWT for conditional updates within supported scope | Clustered transactions and bookmarks for read-your-writes |
+| What not to infer | “Majority read = linearizable for every query” | “Primary ACK = all replicas durable” | “QUORUM is always linearizable for all rows and transactions” | “Bookmark gives global linearizability for all operations” |
 
-**Không có bảng này nào thay thế compatibility matrix và tài liệu phiên bản thực tế.** Một Java service có thể dùng MongoDB như nguồn có thẩm quyền, Redis làm cache, Cassandra để đọc lịch sử và Neo4j cho quan hệ. Khi đó **toàn bộ pipeline liên kho** thường có độ trễ đồng bộ; không thể suy từ một transaction đã commit ở MongoDB rằng kết quả ngay lập tức hiện ra trên mọi projection.
+**No table replaces compatibility matrices and real version documentation.** A Java service might use MongoDB as canonical source, Redis as cache, Cassandra for history reads, and Neo4j for relationships. In that setup **the entire cross-store pipeline** has synchronization lag; you cannot infer from a committed MongoDB transaction that results instantly appear in every projection.
 
-### 10.1. CAP theo thao tác: chọn bằng bất biến nghiệp vụ
+### 10.1. Per-Operation CAP: Choosing via Business Invariants
 
-| Nhu cầu | Hành vi hợp lý khi partition | Rủi ro được chấp nhận hoặc tránh |
+| Need | Reasonable Behavior During Partition | Risk Accepted or Avoided |
 | --- | --- | --- |
-| Xem mô tả sản phẩm | Đọc cache/replica đã có, gắn freshness policy | Chấp nhận stale data trong khoảng xác định |
-| Gợi ý sản phẩm | Trả kết quả projection gần nhất hoặc fallback | Có thể thiếu sự kiện mới, không ảnh hưởng tiền |
-| Xem lịch sử đơn hàng | Có thể trả dữ liệu trễ với thông báo rõ; hoặc đọc nguồn chính nếu yêu cầu | Không khẳng định “không có đơn” khi projection chưa cập nhật |
-| Chốt đơn món cuối | Yêu cầu quyết định có điều kiện tại nguồn có thẩm quyền, từ chối/chờ khi không đủ bảo đảm | Tránh oversell/split-brain |
-| Chuyển tiền/số dư | Không xác nhận nếu không thể duy trì invariant và định danh giao dịch | Tránh chi hai lần và trạng thái không thể bù trừ |
-| Thu thập telemetry | Có thể đệm hoặc tiếp nhận cục bộ rồi hợp nhất sau | Chấp nhận độ trễ/duplicate nếu pipeline hỗ trợ |
+| View product description | Read existing cache/replica with freshness policy | Accepts stale data within defined bounds |
+| Product recommendations | Return latest projection or fallback | May miss recent events; no monetary impact |
+| View order history | May return lagged data with clear notice, or read canonical source if required | Avoids claiming “no order exists” when projection lags |
+| Checkout last item | Require conditional decision at authoritative source; reject/wait without sufficient guarantees | Prevents overselling / split-brain |
+| Transfers / balance updates | Never confirm if invariant and transaction identity cannot be maintained | Prevents double spending and uncompensable states |
+| Telemetry ingestion | May buffer or ingest locally and reconcile later | Accepts lag/duplicates if pipeline handles them |
 
-Điểm mấu chốt là **“khả dụng của một trang đọc” không đồng nghĩa “khả dụng của mọi thao tác ghi có invariant”**. API có thể thiết kế chế độ *degraded read-only* trong lúc mất kết nối, nhưng phải công bố rõ khi kết quả có thể cũ.
+The key takeaway is that **“availability of a read page” does not imply “availability of every invariant-protected write”**. APIs can offer a *degraded read-only* mode during disconnects while clearly disclosing when results may be stale.
 
-## 11. Thiết kế mã Java khi kết quả chưa xác định
+## 11. Designing Java Code When Outcomes Are Indeterminate
 
-Một lỗi phổ biến là catch mọi exception rồi trả `false` hoặc `Optional.empty()`. Trong hệ phân tán, **timeout của một lệnh ghi không chứng minh lệnh chưa commit**: có thể chỉ thông điệp phản hồi bị mất. Nếu retry bằng một command mới, tác dụng phụ có thể xảy ra hai lần.
+A common mistake is catching all exceptions and returning `false` or `Optional.empty()`. In distributed systems, **a write timeout does not prove the command failed to commit**: only the response message may have been lost. Retrying with a new command can execute the side effect twice.
 
-### 11.1. Tách trạng thái nghiệp vụ khỏi lỗi hạ tầng
+### 11.1. Separating Business Outcomes from Infrastructure Errors
 
-Một hợp đồng thao tác đặt chỗ có thể được viết rõ:
+A reservation contract can be expressed clearly:
 
 ~~~java
 import java.util.UUID;
 
 record ReserveCommand(
-    UUID operationId,  // Idempotency key bất biến qua các lần retry.
+    UUID operationId,  // Immutable idempotency key across retries.
     String sku,
     long quantity
 ) {}
@@ -440,55 +440,55 @@ sealed interface ReserveOutcome
 
     record Rejected(String reason) implements ReserveOutcome {}
 
-    // Client chưa thể xác nhận thao tác đã commit hay chưa.
+    // Client could not confirm whether the operation committed.
     record Indeterminate(UUID operationId) implements ReserveOutcome {}
 }
 
 interface InventoryGateway {
-    // Implementation tự chịu trách nhiệm consistency boundary và dedup.
+    // Implementation owns consistency boundaries and deduplication.
     ReserveOutcome reserve(ReserveCommand command);
     ReserveOutcome lookupDecision(UUID operationId);
 }
 ~~~
 
-`Indeterminate` không phải thành công cũng không phải từ chối vì hết hàng. Nó báo rằng client **không biết kết quả chắc chắn**. Service có thể dùng `operationId` tra lại quyết định tại nguồn có thẩm quyền hoặc yêu cầu khách thử lại **cùng operation ID**, nếu backend bảo đảm idempotency theo command.
+`Indeterminate` is neither success nor out-of-stock rejection. It signals that the client **does not know the outcome with certainty**. The service can use `operationId` to look up the decision at the authoritative source or ask the caller to retry with **the same operation ID**, provided the backend enforces per-command idempotency.
 
-Lưu ý: chỉ đưa UUID vào request **chưa tạo ra idempotency**. Kho ghi phải có cách lưu **operation ID và tác động nghiệp vụ trong cùng ranh giới nhất quán/atomic phù hợp**, hoặc một workflow có khả năng phục hồi và chống lặp rõ ràng. Nếu ghi trạng thái tồn kho và lưu operation ID tách biệt mà không có cơ chế phối hợp, vẫn có thể xuất hiện “đã trừ kho nhưng không thấy command ID”.
+Note: merely putting a UUID in a request **does not create idempotency**. The write store must record **the operation ID and business effect within an appropriate atomic/consistent boundary**, or use a workflow with explicit recovery and deduplication. If inventory deduction and operation ID persistence happen separately without coordination, “inventory deducted yet command ID missing” can still occur.
 
-### 11.2. Không tự động retry mọi loại lỗi
+### 11.2. Do Not Automatically Retry Every Failure
 
-| Kết quả/lỗi | Có thể retry? | Điều kiện |
+| Result / Error | Can Retry? | Conditions |
 | --- | --- | --- |
-| Read timeout của truy vấn chỉ đọc | Có thể, với deadline/backoff | Không mở rộng tải quá mức và chấp nhận consistency của lần đọc khác |
-| Write timeout | Chỉ khi idempotency được bảo đảm hoặc có cơ chế tra cứu quyết định | Lệnh có thể đã được áp dụng |
-| Conflict do ghi điều kiện thất bại | Thường đọc lại và xử lý nghiệp vụ | Không phải lỗi hạ tầng để retry vô hạn |
-| Không đủ quorum / không có leader | Chờ hoặc từ chối theo SLO | Retry liên tục không làm node thiểu số tự có quorum |
-| Unauthorized / schema error | Không retry tự động | Cần sửa quyền, cấu hình hoặc dữ liệu |
-| Projection trả dữ liệu cũ | Chuyển sang nguồn chính hoặc hiển thị stale theo hợp đồng | Không báo “đã hủy”/“không tồn tại” nếu chỉ vì lag |
+| Read timeout on read-only query | Yes, with deadline/backoff | Avoid excessive load amplification and verify consistency of alternate read |
+| Write timeout | Only when idempotency is guaranteed or decision lookup exists | Command may already have been applied |
+| Conflict from failed conditional write | Usually re-read and handle in business logic | Not an infrastructure error to retry endlessly |
+| Insufficient quorum / no leader | Wait or reject per SLO | Continuous retries will not give a minority node quorum |
+| Unauthorized / schema error | Do not retry automatically | Must fix permissions, configuration, or input data |
+| Projection returns stale data | Fall back to canonical source or show stale per contract | Never report “cancelled”/“not found” solely due to lag |
 
-Đặt **timeout, overall deadline, circuit breaker và giới hạn retry** phù hợp. Retry ở cả driver và service có thể nhân số lần gửi thực tế; phải biết tầng nào chịu trách nhiệm. Một request thất bại có thể vẫn đang chạy phía server khi client đã hết deadline.
+Set appropriate **timeouts, overall deadlines, circuit breakers, and retry caps**. Retries at both driver and service layers can multiply actual attempts; know which layer owns retries. A failed client request may still be executing server-side after the client's deadline expired.
 
-### 11.3. Fencing token và lease không tự bảo đảm độc quyền
+### 11.3. Fencing Tokens and Leases Alone Do Not Guarantee Exclusivity
 
-Trong một số thiết kế, Java service dùng Redis lock/lease để chỉ một worker xử lý việc quan trọng. Nếu worker A giữ lease nhưng bị dừng lâu, lease hết hạn và worker B nhận lease mới, A có thể hoạt động lại và **ghi muộn**. Vì vậy:
+In some designs, a Java service uses a Redis lock/lease so only one worker handles a critical job. If worker A holds the lease yet pauses too long, the lease expires and worker B acquires a new lease; A may wake up and **write late**. Thus:
 
 ~~~text
-Worker A lấy lease #7 ---> bị pause
-Lease #7 hết hạn
-Worker B lấy lease #8 ---> ghi trạng thái mới
-Worker A tiếp tục ------> ghi trạng thái cũ nếu kho đích không kiểm tra token
+Worker A acquires lease #7 ---> pauses
+Lease #7 expires
+Worker B acquires lease #8 ---> writes new state
+Worker A resumes --------------> writes stale state if target store ignores token
 ~~~
 
-Một **fencing token tăng đơn điệu**, được kho có thẩm quyền **kiểm tra khi ghi**, có thể ngăn worker giữ lease cũ ghi đè dữ liệu mới. Chỉ kiểm tra token tại Redis mà không buộc backend đích từ chối token cũ là chưa đủ. Phải thiết kế cách cấp token an toàn trong các tình huống partition và failover.
+A **monotonically increasing fencing token**, **checked on write by the authoritative store**, prevents a stale lease holder from overwriting newer data. Checking the token only in Redis without forcing the target backend to reject old tokens is insufficient. Design safe token issuance under partition and failover conditions.
 
-## 12. Khi ứng dụng kết hợp nhiều NoSQL: CAP của một kho không đủ
+## 12. Combining Multiple NoSQL Stores: One Store's CAP Is Not Enough
 
-Giả sử quy trình:
+Suppose a workflow runs:
 
 ~~~text
 Java Order Service
     |
-    +--> MongoDB: tạo đơn (nguồn có thẩm quyền)
+    +--> MongoDB: create order (authoritative source)
     |
     +--> Redis: cache OrderView
     |
@@ -497,23 +497,23 @@ Java Order Service
     +--> Neo4j: (:Customer)-[:PLACED]->(:Order)
 ~~~
 
-Một transaction ở MongoDB **không tự commit đồng thời** trên Redis, Cassandra và Neo4j. Dù mỗi thành phần có bảo đảm cục bộ mạnh, trạng thái đọc xuyên các kho vẫn có thể khác nhau. Network partition hoặc backlog trong pipeline sự kiện làm tăng độ trễ này.
+A MongoDB transaction **does not automatically commit simultaneously** in Redis, Cassandra, and Neo4j. Even if each component has strong local guarantees, read state across stores can still diverge. Network partitions or event-pipeline backlogs widen that lag.
 
-Thiết kế thường dùng là **một nguồn quyết định**, phát sự kiện theo cơ chế đáng tin cậy (ví dụ transactional outbox tại nơi phù hợp), các consumer cập nhật projection **có idempotency**, và hệ thống có thể phát lại hoặc xây lại projection từ dữ liệu gốc.
+A common design uses **one decision source**, emits events reliably (e.g., transactional outbox where appropriate), updates projections via **idempotent consumers**, and supports replaying or rebuilding projections from canonical data.
 
-### 12.1. Quy tắc cho trạng thái người dùng nhìn thấy
+### 12.1. Rules for User-Visible State
 
-- Sau `POST /orders` thành công, trả `orderId` và quyết định commit từ nguồn có thẩm quyền; không đòi Cassandra/Neo4j đã đồng bộ nếu workflow không hứa điều đó.
-- Nếu trang lịch sử đọc từ Cassandra chưa thấy đơn mới, có thể hiển thị “đang đồng bộ”, đọc trực tiếp nguồn chính hoặc cung cấp trạng thái freshness cụ thể.
-- Nếu Redis cache mất kết nối, không tự suy rằng MongoDB cũng mất dữ liệu; có thể fallback theo khả năng chịu tải và SLO.
-- Nếu phát sự kiện thất bại, không giả vờ projection đã cập nhật; cần outbox/retry/dead-letter và monitoring theo thiết kế.
-- Nếu workflow có tác động bên ngoài (thanh toán, vận chuyển), phải có saga/compensation khi thích hợp và cơ chế idempotency; **bù trừ** không luôn có thể đảo ngược hoàn toàn tác động đã xảy ra.
+- After `POST /orders` succeeds, return `orderId` and commit decision from the authoritative source; do not require Cassandra/Neo4j to be synced unless the workflow promises it.
+- If the history page reading Cassandra does not show the new order yet, display “syncing”, read the canonical source directly, or surface explicit freshness metadata.
+- If Redis cache loses connectivity, do not infer MongoDB also lost data; fall back within load capacity and SLOs.
+- If event publishing fails, never pretend projections updated; use outbox/retry/dead-letter and monitoring as designed.
+- If the workflow has external side effects (payments, shipping), use sagas/compensation where appropriate and idempotency; **compensation** cannot always perfectly reverse external effects that already occurred.
 
-Trong hệ này, “chọn CP hay AP” nên được thay bằng câu hỏi thực tế hơn: **“Bước nào có quyền xác nhận quyết định không thể vi phạm invariant, bước nào có thể chấp nhận projection trễ, và bước nào phải trả Unknown khi mất liên lạc?”**
+In such systems, replace “pick CP or AP” with a more practical question: **“Which steps hold authority over non-violable invariants, which steps can accept lagged projections, and which steps must return Unknown when connectivity fails?”**
 
-## 13. PACELC: lựa chọn còn tồn tại khi mạng khỏe
+## 13. PACELC: Trade-Offs That Remain When the Network Is Healthy
 
-CAP tập trung vào điều gì không thể cùng bảo đảm **khi mạng bị phân tách**. Trong nhiều hệ, kể cả khi mạng khỏe, có thêm đánh đổi giữa **độ trễ** và **mức nhất quán**. Cách ghi nhớ **PACELC** nói:
+CAP focuses on what cannot be guaranteed together **during network partitions**. In many systems, even when the network is healthy, there is still a trade-off between **latency** and **consistency**. The **PACELC** mnemonic states:
 
 ~~~text
 If Partition (P):
@@ -522,97 +522,97 @@ Else (E):
     tradeoff Latency (L) vs Consistency (C)
 ~~~
 
-Ví dụ đọc từ replica gần người dùng có thể giảm RTT nhưng không nhất thiết thấy ghi mới nhất; đợi quorum hoặc đọc primary có thể tăng latency nhưng cải thiện một số bảo đảm. Tùy cấu hình và workload, **đường đọc mạnh hơn không nhất thiết lúc nào cũng chậm hơn một cách tuyệt đối**, và read-local không luôn bảo đảm availability trong mọi sự cố.
+For example, reading from a replica near the user lowers RTT yet may not see the latest write; waiting for quorum or reading primary can raise latency while strengthening certain guarantees. Depending on config and workload, **stronger read paths are not universally slower in absolute terms**, and local reads do not always guarantee availability during all outages.
 
-PACELC là **khung tư duy bổ sung**, không phải cách gắn nhãn chính xác tuyệt đối lên từng sản phẩm hay chứng minh formal về tất cả giao thức. Hãy đọc service-level contract, thử nghiệm latency và failure mode trong topology cụ thể.
+PACELC is a **complementary mental framework**, not an absolute classification label for every product or formal proof of all protocols. Read service-level contracts and benchmark latency and failure modes on your concrete topology.
 
-## 14. Kiểm thử tình huống phân tách mạng có kiểm soát
+## 14. Controlled Testing of Network Partition Scenarios
 
-Chạy unit test khi tất cả node cùng mạng là chưa đủ. Để đánh giá quyết định nhất quán, cần fault injection trong môi trường thử nghiệm an toàn với **topology phù hợp**: MongoDB replica set, Redis Cluster/Sentinel, Cassandra nhiều replica hoặc Neo4j cluster nếu workload dùng các khả năng đó.
+Running unit tests with all nodes on one network is insufficient. To evaluate consistency decisions, run fault injection in a safe test environment with **realistic topologies**: MongoDB replica set, Redis Cluster/Sentinel, multi-replica Cassandra, or Neo4j cluster if the workload uses those features.
 
-Một ma trận thử nghiệm:
+Test matrix:
 
-| Kịch bản | Cần kiểm tra | Dấu hiệu thiết kế lỗi |
+| Scenario | What to Verify | Signs of Broken Design |
 | --- | --- | --- |
-| Mạng khỏe, ghi rồi đọc ngay | Mức read-your-writes theo hợp đồng và latency baseline | Trả stale dù API hứa đọc sau ghi |
-| Tách cluster 3 node thành 2+1 | Bên nào có quyền ghi; bên nào phải từ chối; thời gian phát hiện | Hai phía cùng xác nhận một ghi đòi hỏi độc quyền |
-| Client đang kết nối phía thiểu số | Lỗi nào trả về; deadline, retry và failover | Trả `200` hoặc `NotFound` thay vì trạng thái không sẵn sàng |
-| Mất response sau commit | Request lặp với cùng `operationId` | Ghi/thu tiền hai lần |
-| Ghi đồng thời cùng một số tồn kho | LWT/conditional write/transaction có chặn oversell không | Hai client cùng nhận “đã giữ hàng cuối” |
-| Replica đọc trễ | MongoDB readConcern, Cassandra CL, Neo4j bookmark hoặc Redis cache policy | Không phân biệt stale với trạng thái không tồn tại |
-| Mạng được nối lại | Replica hội tụ, conflict resolution, repair/backfill | Dữ liệu bị mất âm thầm hoặc projection vĩnh viễn lệch |
-| Node chậm thay vì mất hoàn toàn | P99 latency, retry storm, circuit breaker | Hệ tự tạo quá tải vì chờ/retry dây chuyền |
-| Đổi leader/primary sau partition | Có split-brain, rollback, lag hoặc lỗi routing không | Ứng dụng tiếp tục gửi ghi tới node cũ |
-| Cache và kho chính phân tách | Fallback, stale threshold, negative cache | Coi Redis miss là đơn hàng bị xóa |
+| Healthy network, immediate write-then-read | Read-your-writes per contract and baseline latency | Returns stale data even though API promises read-after-write |
+| Split 3-node cluster into 2+1 | Which side retains write authority; which rejects; detection time | Both sides confirm a write requiring exclusivity |
+| Client connected to minority side | Which errors return; deadlines, retries, and failover | Returns `200` or `NotFound` instead of unavailable status |
+| Lost response after commit | Retrying with the same `operationId` | Double writes or double charges |
+| Concurrent writes to the same inventory unit | Do LWT/conditional writes/transactions block oversell? | Two clients both get “reserved last item” |
+| Lagging read replica | MongoDB readConcern, Cassandra CL, Neo4j bookmark, or Redis cache policy | Fails to distinguish stale from non-existent |
+| Network heals | Replicas converge, conflict resolution, repair/backfill | Data silently lost or projections permanently out of sync |
+| Slow node rather than full outage | P99 latency, retry storms, circuit breakers | System cascades into overload due to chained waits/retries |
+| Leader/primary switch after partition | Split-brain, rollbacks, lag, or routing errors | Application keeps sending writes to the old node |
+| Cache and primary store separated | Fallbacks, stale thresholds, negative caching | Treats Redis miss as deleted order |
 
-Có thể dùng công cụ mô phỏng mạng như **Toxiproxy**, quy tắc firewall hoặc network fault injection của môi trường thử nghiệm. Không thực hiện thí nghiệm cắt mạng hoặc gây mất quorum trên production khi chưa có runbook/ủy quyền phù hợp. Một test chỉ kill process chưa mô phỏng được đầy đủ việc node **vẫn sống nhưng không thể liên lạc**.
+You can use network fault simulators like **Toxiproxy**, firewall rules, or test-environment fault injection. Never run network-cut or quorum-loss experiments in production without proper runbooks and authorization. Tests that only kill processes do not fully simulate nodes that **remain alive yet unreachable**.
 
-### 14.1. Cần ghi nhận gì trong test?
+### 14.1. What to Record in Tests
 
-Theo từng yêu cầu, lưu:
+Per request, capture:
 
 ~~~text
 operationId / correlationId
-tenant / loại nghiệp vụ (không lộ dữ liệu nhạy cảm)
-node hoặc region được định tuyến
-consistency/readConcern/writeConcern áp dụng
+tenant / business type (without leaking sensitive data)
+routed node or region
+applied consistency/readConcern/writeConcern
 startedAt, deadline, completedAt, latency
-kết quả: Found / Committed / Rejected / Indeterminate / Error
+outcome: Found / Committed / Rejected / Indeterminate / Error
 retry count, exception category
-cluster state và thời điểm bắt đầu/kết thúc partition
+cluster state and partition start/end timestamps
 ~~~
 
-Không đặt UUID đơn hàng hay tenant ID có cardinality cao làm **metric label** vô giới hạn; lưu chúng trong trace/log có chính sách bảo mật và retention phù hợp. Các metric quan trọng gồm **failed quorum requests**, election/failover duration, stale read rate, unknown commit outcomes, replica lag, latency p95/p99, retry rate, conflict rate và projection backlog.
+Never put order UUIDs or high-cardinality tenant IDs into unbounded **metric labels**; store them in traces/logs under proper security and retention policies. Key metrics include **failed quorum requests**, election/failover duration, stale read rate, unknown commit outcomes, replica lag, p95/p99 latency, retry rate, conflict rate, and projection backlog.
 
-Đặc biệt phải đo **độ trễ phát hiện sự cố**: trước khi các node nhận biết phân tách, một số client có thể vẫn nhận các kiểu phản hồi khác nhau. Kết luận hành vi không nên chỉ dựa vào một giây sau khi cưỡng ép firewall.
+In particular, measure **fault-detection lag**: before nodes recognize a split, some clients may observe varying response types. Do not draw conclusions solely from one second after enforcing a firewall rule.
 
-## 15. Những hiểu lầm thường gặp về CAP
+## 15. Common Misconceptions About CAP
 
-**“CAP nghĩa là chọn đúng hai trong ba thuộc tính.”** Với một hệ thực sự phải chịu partition, không thể chọn bỏ tác động của partition bằng cấu hình. Đánh đổi C/A xuất hiện trong những khoảng xảy ra sự cố, theo thao tác và bảo đảm cụ thể.
+**“CAP means pick exactly two of three properties.”** For a system that actually faces partitions, you cannot configure away the effects of partitions. The C/A trade-off appears during incidents, per operation and guarantee.
 
-**“C trong CAP là C của ACID.”** C của CAP nói về linearizability trong mô hình liên quan. C của ACID nói về việc transaction giữ các ràng buộc nhất quán của database; đó không phải cùng một định nghĩa. Một hệ có transaction ACID trong một node không vì thế có bảo đảm linearizable cho toàn bộ hệ phân tán.
+**“C in CAP is the C in ACID.”** CAP's C means linearizability in the relevant model. ACID's C means transactions preserve database consistency constraints; they are not the same definition. A single-node ACID transaction system does not automatically provide linearizability for an entire distributed system.
 
-**“Availability trong CAP có nghĩa luôn trả HTTP 200 trong 50 ms.”** CAP không định nghĩa latency bound theo cách đó; trả 200 cho một ghi chưa xác định cũng là sai hợp đồng. Phải tách khả dụng của phép toán, độ trễ vận hành và tính trung thực của kết quả.
+**“Availability in CAP means always returning HTTP 200 in 50 ms.”** CAP defines no such latency bound; returning 200 on an indeterminate write also breaks the contract. Separate operation availability, operational latency, and outcome truthfulness.
 
-**“NoSQL đều AP, SQL đều CP.”** Không đúng. Mỗi sản phẩm có mô hình triển khai, lựa chọn nhất quán, giới hạn transaction và failure behavior riêng. MongoDB, Redis, Cassandra, Neo4j đều có các quyết định khác nhau theo topology và thao tác.
+**“All NoSQL is AP, all SQL is CP.”** False. Each product has its own deployment modes, consistency choices, transaction bounds, and failure behavior. MongoDB, Redis, Cassandra, and Neo4j all behave differently depending on topology and operation.
 
-**“Cassandra QUORUM tạo linearizability mặc định.”** Quorum overlap là một yếu tố, không thay thế CAS/LWT và các giả định về cách giải quyết ghi đồng thời.
+**“Cassandra QUORUM gives linearizability by default.”** Quorum overlap is one factor; it does not replace CAS/LWT and assumptions around concurrent write resolution.
 
-**“Redis có replica nên ACK của SET không thể mất.”** Replication bất đồng bộ và failover có thể dẫn tới mất ghi trong những trường hợp nhất định. `WAIT` hay persistence option phải được hiểu đúng giới hạn.
+**“Redis has replicas, so ACKed SETs cannot be lost.”** Asynchronous replication and failovers can lose writes in certain scenarios. Understand the true bounds of `WAIT` and persistence options.
 
-**“Sau khi partition hồi phục, cứ lấy timestamp mới nhất là xong.”** LWW có thể ghi đè thao tác hợp lệ, làm mất dữ liệu hoặc vi phạm bất biến. Conflict resolution phải theo kiểu dữ liệu/nghiệp vụ và cả cơ chế khôi phục projection.
+**“After a partition heals, just take the latest timestamp.”** LWW can overwrite valid operations, lose data, or break invariants. Conflict resolution must match data/business semantics and projection recovery.
 
-**“Client timeout nghĩa là ghi thất bại.”** Phản hồi có thể mất sau khi server đã commit. Không retry non-idempotent operation bằng ID mới mà chưa xác định kết quả.
+**“A client timeout means the write failed.”** The response may be lost after server commit. Never retry non-idempotent operations with a new ID before resolving outcome.
 
-**“Có thể đạt tính nhất quán mạnh chỉ bằng đặt cache TTL ngắn.”** TTL hạn chế thời gian lưu cache trong điều kiện bình thường nhưng không thiết lập ranh giới commit/consensus với nguồn chính. Không dùng cache cho quyết định bất biến nếu không có cơ chế phối hợp đúng.
+**“You get strong consistency just by setting a short cache TTL.”** TTL bounds normal cache lifetime without establishing commit/consensus boundaries with the canonical source. Never use caches for invariant decisions without proper coordination.
 
-## 16. Bài tập vận dụng và câu hỏi tự kiểm tra
+## 16. Applied Exercise and Self-Check Questions
 
-Một hệ thống thương mại có:
+An e-commerce system has:
 
-- **MongoDB** lưu đơn hàng chính và kết quả đặt hàng đã commit.
-- **Redis** cache tình trạng hiển thị sản phẩm và giỏ hàng.
-- **Cassandra** lưu sự kiện/đơn hàng phục vụ truy vấn lịch sử theo khách.
-- **Neo4j** lưu quan hệ gợi ý sản phẩm và khách hàng.
+- **MongoDB** storing canonical orders and committed order outcomes.
+- **Redis** caching product display availability and shopping carts.
+- **Cassandra** storing order events for customer history queries.
+- **Neo4j** storing product and customer recommendation relationships.
 
-Khi có hai datacenter mất kết nối với nhau trong 90 giây, các mục tiêu là: người dùng vẫn xem được mô tả sản phẩm, không xác nhận bán vượt kho, người đã tạo đơn không bị trả nhầm 404 nếu projection chưa cập nhật, và sau phục hồi hệ thống có thể đối soát mọi thao tác.
+When two datacenters lose connectivity with each other for 90 seconds, the goals are: users can still view product descriptions, inventory is never oversold, users who created an order do not wrongly get 404 if projections lag, and after recovery the system can reconcile all operations.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Xác định **nguồn có thẩm quyền** cho tồn kho và quyết định đơn hàng; kho nào chỉ là cache hoặc projection. Giải thích tại sao không thể xác nhận độc lập hai đơn mua món cuối trên hai phía.
-2. Vẽ lịch sử ghi/đọc phân tách mạng để chỉ ra một trường hợp vi phạm linearizability nếu hai phía đều tiếp tục trả thành công.
-3. Với cluster RF=3, so sánh trường hợp `R=1, W=1` và `R=2, W=2` ở mức điều kiện khả dụng; nêu vì sao đây **chưa phải chứng minh linearizability** cho Cassandra thường.
-4. Chọn chính sách cho từng API: `GET /products/{id}`, `POST /reservations`, `GET /orders/{id}`, `GET /recommendations`. Nêu khi nào trả stale, khi nào chờ, khi nào từ chối.
-5. Viết hợp đồng Java có `operationId`, kết quả `Committed`/`Rejected`/`Indeterminate` và quy trình truy vấn lại khi ghi timeout. Xác định nơi lưu idempotency key cùng với quyết định nghiệp vụ.
-6. Mô tả một thí nghiệm partition 2+1; đo khả năng ghi từng phía, thời gian failover, số ghi có kết quả chưa xác định, dữ liệu trùng và độ trễ đồng bộ projection sau khôi phục.
-7. Nêu cách xử lý khi Redis đã cache `stock=1` nhưng nguồn chính đã trừ về `0`; giải thích tại sao chỉ dùng Redis cache để xác nhận đơn là sai trong kiến trúc đã chọn.
+1. Identify the **authoritative source** for inventory and order decisions; which stores are only caches or projections. Explain why both sides cannot independently confirm orders for the last item.
+2. Draw a partitioned read/write history demonstrating a linearizability violation if both sides keep returning success.
+3. With an RF=3 cluster, compare `R=1, W=1` vs. `R=2, W=2` for availability; explain why this **still does not prove linearizability** for regular Cassandra operations.
+4. Choose policies per API: `GET /products/{id}`, `POST /reservations`, `GET /orders/{id}`, `GET /recommendations`. State when to serve stale, when to wait, and when to reject.
+5. Write a Java contract with `operationId`, `Committed`/`Rejected`/`Indeterminate` outcomes, and a re-query flow on write timeouts. Identify where the idempotency key lives alongside the business decision.
+6. Describe a 2+1 partition experiment; measure write capability on each side, failover duration, indeterminate write counts, duplicates, and post-recovery projection sync lag.
+7. Explain how to handle Redis caching `stock=1` after the authoritative source decremented to `0`; explain why confirming orders solely from Redis cache is wrong in this architecture.
 
-Một lời giải tốt không nhất thiết chọn “mọi request phải khả dụng” hoặc “mọi request phải nhất quán mạnh”. Nó phải **chỉ ra ranh giới chịu trách nhiệm quyết định**, hành vi chấp nhận được khi mạng phân tách, và cách khôi phục sau khi sự cố chấm dứt.
+A good answer does not blindly pick “every request must be available” or “every request must be strongly consistent”. It **identifies decision authority boundaries**, acceptable behavior during network splits, and how data recovers once the incident ends.
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Principles to Remember
 
-**CAP không phải nhãn sản phẩm; đó là giới hạn bảo đảm khi các node không thể trao đổi thông tin.** Với dữ liệu nhân bản, ta cần xác định rõ thao tác nào đòi hỏi linearizability/consensus, thao tác nào chấp nhận stale state, và kết quả nào chỉ có thể trả là “chưa xác định” khi mạng lỗi.
+**CAP is not a product label; it is a boundary on guarantees when nodes cannot exchange messages.** For replicated data, clarify which operations demand linearizability/consensus, which accept stale state, and which outcomes must return “indeterminate” when the network fails.
 
-Khi dùng **MongoDB**, cần hiểu election, majority write concern, read concern và rollback; với **Redis**, cần hiểu replication bất đồng bộ, cache, Cluster và giới hạn xác nhận replica; với **Cassandra**, cần tách consistency level thường với LWT; với **Neo4j**, cần hiểu consensus cho commit cùng bookmarks cho đọc nhân quả. Cuối cùng, ứng dụng **Java** phải giữ rạch ròi `Committed`, `Rejected`, `NotFound`, `Stale` và `Indeterminate`, quản lý idempotency và thử nghiệm network partition có kiểm soát.
+With **MongoDB**, understand elections, majority write concerns, read concerns, and rollbacks; with **Redis**, understand asynchronous replication, caches, Cluster, and replica-ACK limits; with **Cassandra**, separate regular consistency levels from LWT; with **Neo4j**, understand consensus commits alongside bookmarks for causal reads. Finally, the **Java** application must cleanly separate `Committed`, `Rejected`, `NotFound`, `Stale`, and `Indeterminate`, enforce idempotency, and run controlled network-partition tests.
 
-Thiết kế đúng không cố loại bỏ sự cố mạng bằng lời hứa “luôn nhất quán và luôn sẵn sàng”. Nó công bố được **bất biến nào không được vi phạm, dịch vụ nào có thể suy giảm và cách kiểm chứng hoặc hòa giải dữ liệu sau khi kết nối phục hồi**.
+Sound design does not try to wish away network failures by promising “always consistent and always available”. It explicitly states **which invariants must never break, which services may degrade, and how data is verified or reconciled once connectivity returns**.

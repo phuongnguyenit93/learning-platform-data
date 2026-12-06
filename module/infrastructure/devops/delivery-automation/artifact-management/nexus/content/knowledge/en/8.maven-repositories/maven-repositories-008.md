@@ -1,92 +1,92 @@
-# Chọn deployment policy và kiểm soát ghi đè phiên bản trong Maven repository
+# Choosing a Deployment Policy and Controlling Version Overwrites in Maven Repositories
 
-## 1. Tình huống khởi đầu: vì sao cùng một phiên bản lại có hai nội dung?
+## 1. Opening Scenario: Why Does One Version Have Two Different Contents?
 
-Giả sử pipeline phát hành thư viện Java lên **Sonatype Nexus Repository** với tọa độ Maven:
+Suppose a pipeline publishes a Java library to **Sonatype Nexus Repository** with Maven coordinates:
 
 ~~~text
 com.example.platform:payment-client:2.3.0
 ~~~
 
-Ngày thứ Hai, bản `2.3.0` được build từ commit A. Ngày thứ Ba, một người sửa mã rồi chạy lại pipeline nhưng vẫn giữ `<version>2.3.0</version>`. Nếu kho chấp nhận ghi đè, một ứng dụng đã tải JAR từ hôm trước có thể dùng nội dung A, còn ứng dụng tải hôm sau lại nhận nội dung B dưới **cùng một tọa độ**.
+On Monday, version `2.3.0` is built from commit A. On Tuesday, someone modifies the code and re-runs the pipeline while keeping `<version>2.3.0</version>`. If the repository permits overwrites, an application that downloaded the JAR yesterday runs content A, whereas an application downloading today receives content B under **the exact same coordinates**.
 
-Hệ quả là khó tái hiện build, kiểm chứng checksum, truy nguồn thay đổi hoặc rollback. Ngay cả khi package đã được kiểm thử, việc thay byte mà không thay version khiến bản được triển khai có thể khác bản được phê duyệt.
+The result is broken build reproducibility, failed checksum verification, broken change traceability, and unreliable rollbacks. Even if the package passed tests, changing bytes without bumping the version means deployed code may no longer match the approved release.
 
-**Deployment policy** trong Maven hosted repository của Nexus quyết định repo có tiếp nhận upload mới, có cho ghi đè asset đã tồn tại hay chỉ phục vụ đọc. Chính sách này cần được thiết kế cùng **Maven version policy** (Release/Snapshot/Mixed), quyền CI và cách cấp phiên bản.
+**Deployment policy** in a Nexus Maven hosted repository controls whether the repo accepts new uploads, allows overwriting existing assets, or serves read-only. This policy must be designed alongside **Maven version policy** (Release/Snapshot/Mixed), CI permissions, and project versioning rules.
 
-Bài thuộc chương **Kho Maven** trong module học vận hành Sonatype Nexus Repository cho chuỗi build/phát hành. Nội dung tập trung vào việc chọn policy phù hợp cho **Maven hosted**, xác minh bằng Maven client, và xử lý việc publish trùng phiên bản. Các khái niệm hosted, proxy và group được dùng để đặt chính sách vào đúng vị trí trong kiến trúc Nexus.
+This lesson belongs to the **Maven Repositories** chapter in the module on operating Sonatype Nexus Repository for build/release pipelines. It focuses on choosing the right policy for **Maven hosted** repositories, verifying with a Maven client, and handling duplicate version publishes. Hosted, proxy, and group concepts are used to situate policies accurately within Nexus architecture.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác **Maven version policy**, **deployment policy** và **quy tắc cấp phiên bản** của dự án.
-2. Chọn `Disable redeploy`, `Allow redeploy` hoặc `Read-only` theo vòng đời release/snapshot.
-3. Cấu hình URL `distributionManagement` để Maven deploy tới hosted thay vì group.
-4. Thiết kế pipeline ngăn trùng release và kiểm chứng không có hành vi ghi đè ngoài ý muốn.
-5. Phân tích lỗi deploy do version policy, deployment policy, quyền, URL hoặc kết nối.
-6. Đối chiếu checksum và lịch sử build để xử lý tình huống một phiên bản đã tồn tại.
+1. Accurately distinguish **Maven version policy**, **deployment policy**, and project **versioning rules**.
+2. Choose `Disable redeploy`, `Allow redeploy`, or `Read-only` according to the release/snapshot lifecycle.
+3. Configure `distributionManagement` URLs so Maven deploys to hosted instead of group.
+4. Design pipelines that prevent duplicate releases and verify no unintended overwrites occur.
+5. Analyze deploy errors caused by version policy, deployment policy, permissions, URLs, or connectivity.
+6. Compare checksums and build history to handle situations where a version already exists.
 
-> Tên kho, URL, tọa độ và mã lỗi minh họa trong bài không phản ánh một Nexus cụ thể. Tên trường UI và hành vi trả mã HTTP có thể khác theo phiên bản Nexus Repository 3, phiên bản Maven, cơ chế reverse proxy và cách client upload. Hãy kiểm chứng trong môi trường thử nghiệm trước khi áp dụng cho dịch vụ dùng chung.
+> Repository names, URLs, coordinates, and error codes in this lesson do not reflect a specific live Nexus instance. UI field names and returned HTTP codes can vary by Nexus Repository 3 version, Maven version, reverse proxies, and client upload tools. Verify behavior in a test environment before applying to shared services.
 
-## 2. Ba lớp quy tắc thường bị nhầm lẫn
+## 2. Three Commonly Confused Policy Layers
 
-### 2.1. Maven version policy: phiên bản nào hợp lệ?
+### 2.1. Maven version policy: which versions are valid?
 
-Một Maven hosted repository trong Nexus có **Version policy**, thường với các lựa chọn:
+A Maven hosted repository in Nexus has a **Version policy**, usually with these options:
 
-| Version policy | Ý nghĩa | Cách dùng phổ biến |
+| Version policy | Meaning | Common usage |
 | --- | --- | --- |
-| **Release** | Chấp nhận các artifact Maven có version phát hành, không mang hậu tố `-SNAPSHOT` | `maven-releases` |
-| **Snapshot** | Chấp nhận artifact/version theo cơ chế Maven SNAPSHOT | `maven-snapshots` |
-| **Mixed** | Cho phép cả release và snapshot theo chính sách tương ứng | Môi trường có lý do đặc biệt để chung kho |
+| **Release** | Accepts Maven artifacts with release versions lacking the `-SNAPSHOT` suffix | `maven-releases` |
+| **Snapshot** | Accepts artifacts/versions following the Maven SNAPSHOT mechanism | `maven-snapshots` |
+| **Mixed** | Permits both releases and snapshots under their respective rules | Environments with a special reason to share one repo |
 
-Ví dụ:
+Examples:
 
 ~~~text
 2.3.0            -> Release
 2.4.0-SNAPSHOT   -> Snapshot
-2.4.0-beta.1     -> Vẫn là phiên bản không có hậu tố -SNAPSHOT
+2.4.0-beta.1     -> Still a version without the -SNAPSHOT suffix
 ~~~
 
-Maven phân biệt snapshot chủ yếu bằng hậu tố `-SNAPSHOT`; các phiên bản kiểu `-RC1`, `-beta`, `-alpha` **không tự trở thành snapshot Maven**. Tổ chức có thể đặt quy tắc release riêng cho prerelease, nhưng không được nhầm quy tắc đó với bộ lọc snapshot của repository.
+Maven distinguishes snapshots primarily via the `-SNAPSHOT` suffix; qualifiers like `-RC1`, `-beta`, or `-alpha` **do not automatically make a version a Maven snapshot**. Organizations may enforce separate release policies for prereleases, but should not confuse those rules with the repository's snapshot filter.
 
-### 2.2. Deployment policy: được phép ghi những gì?
+### 2.2. Deployment policy: what writes are permitted?
 
-Deployment policy điều khiển hành vi **upload/redeploy asset** của hosted repository. Những lựa chọn thường thấy trong Nexus Repository 3:
+Deployment policy governs **asset upload/redeploy** behavior in a hosted repository. Options commonly seen in Nexus Repository 3:
 
-| Deployment policy | Hành vi dự kiến | Rủi ro hoặc mục đích |
+| Deployment policy | Expected behavior | Risk or purpose |
 | --- | --- | --- |
-| **Disable redeploy** | Cho phép publish asset mới; từ chối ghi đè cùng asset/path đã có | Phù hợp giữ nội dung release ổn định |
-| **Allow redeploy** | Cho phép upload lại và ghi đè nội dung tại cùng asset/path khi các điều kiện khác cho phép | Hữu ích cho một số workflow snapshot/phát triển, nhưng không phù hợp mặc định cho release bất biến |
-| **Read-only** | Không tiếp nhận upload mới qua đường deploy thông thường; nội dung hiện có vẫn có thể phục vụ đọc nếu có quyền | Đóng băng kho, migration/cutover hoặc giai đoạn chỉ đọc có kiểm soát |
+| **Disable redeploy** | Allows publishing new assets; rejects overwriting an existing asset/path | Best for keeping release contents stable |
+| **Allow redeploy** | Permits re-uploading and overwriting content at the same asset/path when other checks pass | Useful for certain snapshot/dev workflows, unsuitable as a default for immutable releases |
+| **Read-only** | Rejects new uploads via standard deploy paths; existing content remains readable if authorized | Repository freeze, migration/cutover, or controlled read-only phase |
 
-**Version policy** trả lời “loại phiên bản này có được nhận vào repository không?”. **Deployment policy** trả lời “asset/path này được tạo mới, ghi đè hay không được ghi?”. Hai chính sách hoạt động đồng thời.
+**Version policy** answers "is this version category allowed into the repository?". **Deployment policy** answers "can this asset/path be created, overwritten, or blocked from writing?". Both policies operate together.
 
-Chẳng hạn, một kho cấu hình `Release + Allow redeploy` có thể nhận release mới và có thể ghi đè release cũ, nên **Release policy một mình không bảo đảm bất biến**.
+For instance, a repo configured with `Release + Allow redeploy` accepts new releases and permits overwriting old releases—so **Release policy alone does not guarantee immutability**.
 
-### 2.3. Project version và quyền phát hành
+### 2.3. Project versioning and release permissions
 
-Bên cạnh hai policy phía Nexus còn có:
+Alongside the two Nexus-side policies are:
 
-- **Phiên bản trong POM**: `<version>2.3.0</version>` hoặc `<version>2.4.0-SNAPSHOT</version>`.
-- **CI release rules**: chỉ nhánh/tag được bảo vệ mới được publish release; metadata phát hành liên kết tới commit và pipeline run.
-- **Repository privilege**: tài khoản CI có quyền ghi đúng hosted, tránh cấp delete/admin không cần thiết.
-- **Quy ước bất biến**: một version release đã phát hành phải tham chiếu tới cùng byte nội dung và đủ thông tin để truy lại.
+- **Version in POM**: `<version>2.3.0</version>` or `<version>2.4.0-SNAPSHOT</version>`.
+- **CI release rules**: only protected branches/tags may publish releases; release metadata ties back to commits and pipeline runs.
+- **Repository privileges**: CI accounts receive write access only on the target hosted repo, avoiding unnecessary delete/admin rights.
+- **Immutability convention**: a published release version must always refer to identical bytes with enough metadata to trace back.
 
-Nexus deployment policy giúp thực thi rào chắn ở tầng kho, nhưng **không thay thế hoàn toàn quản trị quyền và provenance**. Người có quyền quản trị sâu vẫn có thể thay policy hoặc xóa artifact nếu không được kiểm soát; `Disable redeploy` không tự biến kho thành hệ thống lưu trữ WORM hoặc cơ chế chữ ký mật mã.
+Nexus deployment policy enforces a repository-level guardrail, yet **does not completely replace access governance and provenance**. Privileged admins could still change policies or delete artifacts unless controlled; `Disable redeploy` does not turn a repository into WORM storage or a cryptographic signing system.
 
-## 3. Release và Snapshot có vòng đời khác nhau
+## 3. Releases and Snapshots Have Different Lifecycles
 
-### 3.1. Release là đơn vị được phê duyệt
+### 3.1. A release is an approved unit
 
-Release thường được dùng trong staging, production, rollback và các hệ thống consumer độc lập. Với một tọa độ:
+Releases are used in staging, production, rollbacks, and independent consuming systems. For a coordinate:
 
 ~~~text
 com.example.platform:payment-client:2.3.0
 ~~~
 
-mọi lần resolve hợp lệ cần nhận lại nội dung đã được phát hành dưới version đó. Nếu cần sửa bug, hãy phát hành **2.3.1** (hoặc version mới theo quy tắc tổ chức), rồi chọn phiên bản nào được triển khai.
+every valid resolution should receive the exact content published under that version. When a bug fix is needed, publish **2.3.1** (or a new version per org rules), then choose which version to deploy.
 
-Đối với Maven release, thiết kế mặc định có thể là:
+For Maven releases, a standard default design is:
 
 ~~~text
 Repository:         maven-releases
@@ -97,17 +97,17 @@ Producer:           CI release account
 Consumer:           Maven group / application builds
 ~~~
 
-**Không ghi đè release** giúp hỗ trợ kiểm tra checksum, truy nguồn từ commit và rollback về version đã biết.
+**Preventing release overwrites** supports checksum verification, commit traceability, and safe rollbacks to known versions.
 
-### 3.2. Snapshot phục vụ vòng lặp phát triển
+### 3.2. Snapshots serve the development loop
 
-SNAPSHOT cho phép nhiều bản build liên tiếp của một version phát triển:
+SNAPSHOTs allow repeated consecutive builds of a development version:
 
 ~~~text
 com.example.platform:payment-client:2.4.0-SNAPSHOT
 ~~~
 
-Trong cách deploy Maven snapshot thông dụng, phiên bản logic `2.4.0-SNAPSHOT` có thể ánh xạ tới các asset gắn timestamp và số build, ví dụ:
+In standard Maven snapshot deployments, logical version `2.4.0-SNAPSHOT` maps to assets carrying timestamps and build numbers, for example:
 
 ~~~text
 payment-client-2.4.0-20261130.023000-1.jar
@@ -115,49 +115,49 @@ payment-client-2.4.0-20261130.031500-2.jar
 maven-metadata.xml
 ~~~
 
-Đây là **minh họa mẫu tên**, không phải danh sách file được bảo đảm cho mỗi lần deploy. `maven-metadata.xml` mô tả các phiên bản snapshot để consumer resolve bản phù hợp. Cách triển khai timestamp/build number, metadata và việc ghi cập nhật asset phụ thuộc Maven và Nexus.
+These are **illustrative filename patterns**, not a guaranteed list for every deploy. `maven-metadata.xml` lists snapshot builds so consumers resolve the active one. Exact timestamp/build number handling, metadata, and asset updates depend on Maven and Nexus.
 
-Vì snapshot có thể cần cập nhật metadata liên tục, thiết kế phổ biến là:
+Because snapshots regularly update metadata, a common design is:
 
 ~~~text
 Repository:         maven-snapshots
 Format/type:        maven2 / hosted
 Version policy:     Snapshot
 Deployment policy:  Allow redeploy
-Retention:          Cleanup snapshot cũ theo nhu cầu
+Retention:          Clean up old snapshots as needed
 ~~~
 
-Điểm quan trọng: **snapshot có tính thay đổi theo thời gian**, ngay cả khi các file snapshot gắn timestamp riêng không bị ghi đè. Nếu muốn áp dụng `Disable redeploy` cho snapshot vì chính sách riêng, cần kiểm thử toàn bộ flow publish và cập nhật metadata trên đúng phiên bản Nexus/Maven; không chỉ thử upload một JAR duy nhất rồi kết luận ổn.
+Crucial detail: **snapshots change over time**, even if individual timestamped snapshot files are not overwritten. If you consider applying `Disable redeploy` to snapshots for a special policy, test the full publish and metadata-update flow on your exact Nexus/Maven versions rather than testing a single JAR upload and assuming it works.
 
-### 3.3. Vì sao không nên dùng Mixed cho mọi trường hợp?
+### 3.3. Why avoid Mixed for everything?
 
-`Mixed` có thể tiện cho một số workflow cũ, nhưng gộp release và snapshot vào cùng hosted repository làm phức tạp:
+`Mixed` can be convenient for legacy workflows, but merging releases and snapshots into one hosted repository complicates:
 
-- Chính sách chặn ghi đè release nhưng vẫn cập nhật snapshot.
-- Phân quyền giữa pipeline release và pipeline nhánh phát triển.
-- Cleanup/retention: release cần giữ, snapshot có thể bị xóa theo thời gian.
-- Báo cáo và điều tra khi nhiều producer dùng chung một URL publish.
+- Blocking release overwrites while still updating snapshots.
+- Separating permissions between release pipelines and development branch pipelines.
+- Cleanup/retention: releases must be retained while snapshots expire over time.
+- Reporting and troubleshooting when multiple producers share a single publish URL.
 
-Không phải `Mixed` luôn sai; nhưng nếu ưu tiên rõ ràng về immutable release và vòng đời snapshot, **hai hosted riêng** dễ quản trị và kiểm chứng hơn.
+`Mixed` is not always wrong; however, when immutable releases and distinct snapshot lifecycles matter, **two separate hosted repositories** are easier to govern and verify.
 
-## 4. Ma trận quyết định chọn policy
+## 4. Policy Selection Decision Matrix
 
-| Mục đích repository | Version policy | Deployment policy gợi ý | Lý do |
+| Repository purpose | Version policy | Recommended deployment policy | Rationale |
 | --- | --- | --- | --- |
-| Hosted Maven release dùng cho production | Release | **Disable redeploy** | Cấm thay asset đã công bố dưới cùng đường dẫn |
-| Hosted Maven snapshot cho CI phát triển | Snapshot | **Allow redeploy** | Phù hợp quy trình cập nhật snapshot metadata và vòng lặp publish |
-| Hosted release đã ngừng nhận bản mới trong cutover | Release | **Read-only** | Giữ phục vụ đọc trong khi chặn publish |
-| Hosted dùng để tiếp nhận artifact cũ khi migration | Tùy dữ liệu | Quyết định theo kịch bản migration, thường bảo vệ khỏi overwrite | Tránh mất byte gốc và tránh cấu hình tạm kéo dài |
-| Hosted thử nghiệm trong lab | Release/Snapshot theo bài thử | Theo mục tiêu thử nghiệm | Có thể thử hành vi từng policy bằng version bỏ đi |
-| Mixed repository phục vụ hệ thống legacy | Mixed | Cần đánh giá đặc thù trước | Một policy ghi áp dụng cho cả release và snapshot trong kho |
+| Production Maven release hosted | Release | **Disable redeploy** | Prohibits replacing published assets at the same path |
+| Dev CI Maven snapshot hosted | Snapshot | **Allow redeploy** | Fits snapshot metadata updates and iterative publishing |
+| Frozen release hosted during cutover | Release | **Read-only** | Keeps reads working while blocking new publishes |
+| Hosted ingesting legacy artifacts during migration | Per data | Decide per migration scenario; usually protect against overwrites | Preserves original bytes and avoids lingering temporary settings |
+| Lab test hosted repo | Release/Snapshot per test | Per test objective | Allows verifying each policy with disposable versions |
+| Legacy mixed repository | Mixed | Evaluate specific needs first | A single write policy applies to both releases and snapshots in that repo |
 
-Đối với **proxy** và **group**, không áp dụng khái niệm deploy vào hosted theo cách trên: proxy lấy dữ liệu từ upstream, group tổng hợp nhiều repository để consumer tải. **Không thiết kế `distributionManagement` tới group** rồi mong deployment policy của các member tự chọn nơi ghi.
+For **proxy** and **group** repositories, hosted deployment concepts do not apply in the same way: proxies pull from upstream, and groups aggregate repositories for consumer reads. **Never point `distributionManagement` at a group** expecting member deployment policies to route writes automatically.
 
-### Sơ đồ đường ghi và đường đọc
+### Write path and read path diagram
 
 ~~~mermaid
 flowchart LR
-  CI1["CI release (tag bảo vệ)"] -->|"mvn deploy, version 2.3.0"| R["maven-releases hosted
+  CI1["CI release (protected tag)"] -->|"mvn deploy, version 2.3.0"| R["maven-releases hosted
 Release + Disable redeploy"]
   CI2["CI development"] -->|"mvn deploy, 2.4.0-SNAPSHOT"| S["maven-snapshots hosted
 Snapshot + Allow redeploy"]
@@ -168,48 +168,48 @@ Snapshot + Allow redeploy"]
   P --> U["Maven Central"]
 ~~~
 
-Các tên `maven-releases`, `maven-snapshots`, `maven-public` là quy ước ví dụ, không phải tên cố định của Nexus. Group có thể bỏ snapshot nếu consumer production không được phép tải dependency snapshot.
+Names like `maven-releases`, `maven-snapshots`, and `maven-public` are illustrative conventions, not fixed Nexus names. Groups can omit snapshots if production consumers must not download snapshot dependencies.
 
-## 5. Cách áp dụng chính sách trong giao diện Nexus
+## 5. Applying Policies in the Nexus UI
 
-Các bước thao tác sau phù hợp mô hình quản trị Nexus Repository 3, còn tên chính xác của mục giao diện có thể thay đổi tùy bản:
+The following steps match the Nexus Repository 3 administration model, though exact UI labels may vary by version:
 
-1. Đăng nhập bằng tài khoản có quyền quản lý repository trên môi trường được cấp phép.
-2. Mở **Administration** và danh sách **Repositories**.
-3. Chọn repository hiện có hoặc tạo repository **maven2 (hosted)** mới.
-4. Đặt tên và cấu hình **Version policy**: `Release` hoặc `Snapshot`.
-5. Cấu hình **Deployment policy**: `Disable redeploy`, `Allow redeploy` hoặc `Read-only`, theo ma trận quyết định.
-6. Kiểm tra **Blob store**, trạng thái online và các mục áp dụng như layout policy hoặc cleanup policy.
-7. Lưu cấu hình nếu được ủy quyền, kiểm tra lại giá trị đã lưu và ghi nhận thay đổi.
-8. Kiểm tra riêng với tài khoản **CI publisher** và **consumer** ở môi trường thử nghiệm.
+1. Sign in with an account authorized to manage repositories in the target environment.
+2. Open **Administration** and navigate to **Repositories**.
+3. Select an existing repository or create a new **maven2 (hosted)** repository.
+4. Set the name and configure **Version policy**: `Release` or `Snapshot`.
+5. Configure **Deployment policy**: `Disable redeploy`, `Allow redeploy`, or `Read-only` per the decision matrix.
+6. Check the **Blob store**, online status, and applicable settings such as layout policy or cleanup policy.
+7. Save if authorized, verify saved values, and log the change.
+8. Test separately with **CI publisher** and **consumer** accounts in a test environment.
 
-Một số bản Nexus có trường **Layout policy** (ví dụ Strict/Permissive) để kiểm soát mức tuân thủ cấu trúc Maven. Layout policy liên quan đường dẫn/metadata, **không thay thế Deployment policy**. Tên trường và lựa chọn chính xác phải được xác nhận trên phiên bản đang chạy.
+Some Nexus versions also offer a **Layout policy** (e.g., Strict/Permissive) enforcing Maven path compliance. Layout policy concerns paths/metadata and **does not replace Deployment policy**. Confirm exact field names and choices on your running instance.
 
-### 5.1. Vì sao không đổi policy trực tiếp khi đang có pipeline?
+### 5.1. Why avoid changing policies mid-pipeline?
 
-Nếu đổi một kho release từ `Disable redeploy` sang `Allow redeploy` trong lúc CI còn publish, cùng tọa độ đã tồn tại có thể bị thay byte. Nếu chuyển đột ngột sang `Read-only`, mọi pipeline dự kiến publish mới có thể thất bại.
+Switching a release repo from `Disable redeploy` to `Allow redeploy` while CI is publishing risks silently replacing bytes under existing coordinates. Switching abruptly to `Read-only` can break active pipelines expecting to publish.
 
-Trước thay đổi trên kho dùng chung, cần biết producer, consumer, phiên bản đang deploy, thời điểm publish và rollback plan. Kết hợp bảo vệ quyền CI cùng cảnh báo thay đổi cấu hình để tránh việc tạm bật `Allow redeploy` nhưng quên bật lại.
+Before modifying shared repositories, identify producers, consumers, active versions, publish windows, and a rollback plan. Pair CI permission boundaries with config-change alerts so temporarily enabling `Allow redeploy` is never left forgotten.
 
-### 5.2. Quyền xóa khác với quyền ghi
+### 5.2. Delete privileges differ from write privileges
 
-Một tài khoản có quyền upload artifact mới không nhất thiết cần quyền xóa component, sửa repository hoặc tạo cleanup task. Thực thi **nguyên tắc quyền tối thiểu**:
+An account allowed to upload new artifacts does not automatically need rights to delete components, edit repositories, or create cleanup tasks. Enforce **least privilege**:
 
-| Vai trò | Quyền cần có | Không nên có |
+| Role | Required permissions | Should NOT have |
 | --- | --- | --- |
-| Maven consumer | Đọc/browse đúng group và kho liên quan | Upload, delete, sửa policy |
-| CI release publisher | Publish version mới vào maven-releases | Delete/redeploy release cũ, quản trị repo |
-| CI snapshot publisher | Publish vào maven-snapshots | Quản trị releases, xóa tùy ý |
-| Repository maintainer | Xem/duyệt các thay đổi chính sách theo phân quyền | Quyền admin toàn cục nếu không cần |
-| Nexus operator | Vận hành cấu hình, quyền, backup và sự cố | Dùng tài khoản admin chung cho job build |
+| Maven consumer | Read/browse approved groups and relevant repos | Upload, delete, edit policies |
+| CI release publisher | Publish new versions to `maven-releases` | Delete/redeploy existing releases, repo admin |
+| CI snapshot publisher | Publish to `maven-snapshots` | Manage releases, arbitrary deletion |
+| Repository maintainer | Review/approve scoped policy changes | Global admin rights unless required |
+| Nexus operator | Operate configuration, permissions, backups, incidents | Using shared admin accounts inside build jobs |
 
-Privilege chi tiết khác nhau theo phiên bản/format; kiểm tra bằng tài khoản thử có đúng vai trò, không chỉ dựa vào menu trong UI.
+Detailed privilege names vary by version/format; test with realistic role-scoped accounts rather than relying purely on UI menus.
 
-## 6. Cấu hình Maven producer phát hành đúng hosted repository
+## 6. Configuring a Maven Producer to Publish to the Right Hosted Repo
 
-### 6.1. Ví dụ POM
+### 6.1. POM example
 
-Trong project `payment-client`, Maven cần tọa độ và URL đích deploy:
+In the `payment-client` project, Maven needs coordinates and deploy URLs:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -236,13 +236,13 @@ Trong project `payment-client`, Maven cần tọa độ và URL đích deploy:
 </project>
 ~~~
 
-Đây là POM rút gọn để minh họa tọa độ và `distributionManagement`. Dự án thực tế cần source code, plugins, compiler/toolchain và tests tương ứng. Khi phiên bản kết thúc `-SNAPSHOT`, Maven deploy tới `snapshotRepository`; với `2.4.0`, Maven deploy tới `repository`.
+This abbreviated POM illustrates coordinates and `distributionManagement`. Real projects need source code, plugins, compiler/toolchain settings, and tests. When the version ends with `-SNAPSHOT`, Maven deploys to `snapshotRepository`; with `2.4.0`, Maven deploys to `repository`.
 
-**Không trỏ `distributionManagement` vào Maven group** như `maven-public`. Group phục vụ dependency resolution; chỉ hosted mới là đích publish của producer trong mô hình này.
+**Do not point `distributionManagement` to a Maven group** like `maven-public`. Groups serve dependency resolution; only hosted repositories act as producer publish targets in this model.
 
-### 6.2. Maven settings: xác thực và mirror
+### 6.2. Maven settings: authentication and mirror
 
-Tệp settings dành cho CI có thể đặt ở `.mvn/ci-settings.xml`, còn thông tin bí mật được cấp qua môi trường CI:
+A CI settings file can live at `.mvn/ci-settings.xml`, with secrets injected via CI environment variables:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -274,72 +274,72 @@ Tệp settings dành cho CI có thể đặt ở `.mvn/ci-settings.xml`, còn th
 </settings>
 ~~~
 
-Nếu hệ thống cho phép anonymous read, có thể không cần credential cho mirror đọc. Còn với hosted cần xác thực, `server.id` phải khớp `distributionManagement.repository.id` hoặc `snapshotRepository.id`. **Tên server ID không bắt buộc trùng tên repository** nhưng nên đặt rõ nghĩa để tránh lỗi.
+If anonymous reads are enabled, read mirror credentials may be unnecessary. For authenticated hosted repos, `server.id` must match `distributionManagement.repository.id` or `snapshotRepository.id`. **The server ID does not have to match the repository name**, though clear naming prevents mistakes.
 
-`mirrorOf=*` yêu cầu group có thể phục vụ các remote repository mà build cần; với môi trường có repository ngoài đặc thù, cần điều chỉnh thay vì vô tình chặn nguồn dependency. Password và token thật không được lưu trong Git, log hoặc tài liệu học.
+`mirrorOf=*` assumes the group serves every remote repository the build needs; environments using specialized external repositories must adjust this rule instead of inadvertently blocking dependency sources. Real passwords and tokens must never be committed to Git, printed in logs, or stored in learning docs.
 
-Chạy từ máy build có Java/Maven, quyền và kết nối thích hợp:
+Run from a build machine with appropriate Java/Maven, permissions, and connectivity:
 
 ~~~bash
 mvn -B -ntp -s .mvn/ci-settings.xml clean deploy
 ~~~
 
-Lệnh đi qua các phase build/test tương ứng với POM rồi chạy `deploy`. Thành công của Maven client cần được kiểm tra cùng trạng thái artifact trong Nexus, không chỉ qua một dòng log upload.
+This runs build/test phases per the POM and then runs `deploy`. Success on the Maven client should be cross-checked against artifact state in Nexus rather than relying solely on a single upload log line.
 
-## 7. Chính xác điều gì có thể bị ghi đè?
+## 7. What Exactly Can Be Overwritten?
 
-### 7.1. Phân biệt component, asset và metadata
+### 7.1. Distinguishing component, asset, and metadata
 
-Một Maven release thường bao gồm nhiều asset:
+A Maven release typically includes multiple assets:
 
 ~~~text
 com/example/platform/payment-client/2.3.0/
   payment-client-2.3.0.pom
   payment-client-2.3.0.jar
-  payment-client-2.3.0-sources.jar      (nếu có)
-  payment-client-2.3.0-javadoc.jar      (nếu có)
+  payment-client-2.3.0-sources.jar      (if present)
+  payment-client-2.3.0-javadoc.jar      (if present)
 ~~~
 
-Nexus có thể lưu thêm checksum và metadata theo cách định dạng Maven yêu cầu. **Component** là đơn vị package/version được quản lý; **asset** là tệp cụ thể có đường dẫn và nội dung.
+Nexus also stores checksums and metadata as required by the Maven format. **Component** is the managed package/version unit; **asset** is a specific file with a path and payload.
 
-Deployment policy được áp dụng trên thao tác upload/ghi đè asset qua cơ chế triển khai được Nexus hỗ trợ. Chính vì một component có nhiều asset, một lượt `mvn deploy` có thể bao gồm nhiều request và metadata updates. Không giả định toàn bộ lượt deploy nhiều asset là **một transaction nguyên tử**: khi một request cuối bị từ chối, những asset trước đó có thể đã được tạo hoặc có trạng thái cần đối chiếu.
+Deployment policy applies when uploading/overwriting assets through supported Nexus endpoints. Because a single component contains multiple assets, one `mvn deploy` issues multiple HTTP requests and metadata updates. Do not assume an entire multi-asset deploy is **an atomic transaction**: if a later request is rejected, earlier assets may already have been written or left in a state requiring inspection.
 
-Do đó, khi một lượt redeploy thất bại, phải kiểm tra component/asset và checksum ở repository trước khi sửa hoặc chạy lại; **không tự xóa file blob**.
+Consequently, when a redeploy fails partway, inspect components, assets, and checksums in the repository before repairing or retrying; **never manually delete blob files**.
 
-### 7.2. Release không nên được sửa theo cùng version
+### 7.2. Releases must not be modified under the same version
 
-Với `Disable redeploy`, nếu một upload nhắm tới **asset/path đã tồn tại**, Nexus dự kiến từ chối việc thay nó. Điều này ngăn ghi đè trực tiếp một JAR/POM đã phát hành theo đường upload thông thường.
+With `Disable redeploy`, if an upload targets an **already existing asset/path**, Nexus is expected to reject replacing it. That stops direct overwrites of a published JAR/POM via normal upload paths.
 
-Tuy nhiên, **một upload tới asset mới dưới cùng thư mục/version chưa chắc bị chặn chỉ vì version đã tồn tại**. Ví dụ một lần build đầu chỉ publish JAR/POM; lần sau thử bổ sung classifier sources ở một path chưa có. Chính sách là rào chắn đối với ghi đè asset, không nên coi là cơ chế “khóa vĩnh viễn toàn bộ tọa độ version” cho mọi loại asset tương lai.
+However, **uploading a brand-new asset under the same directory/version is not guaranteed to be blocked merely because the version already exists**. For example, an initial build might publish only the JAR/POM, and a later run might try adding a `sources` classifier at a previously unused path. The policy guards against asset overwrites rather than acting as a permanent "version-wide lock" against every future classifier.
 
-Để đạt bất biến ở mức release package, ngoài policy phải kiểm soát quy trình publish, danh sách asset dự kiến, quyền, phiên bản và kiểm thử sau phát hành.
+To achieve package-level release immutability, combine the repository policy with publish workflow controls, expected asset inventories, access restrictions, versioning, and post-publish verification.
 
-### 7.3. Metadata snapshot có thể cần được cập nhật
+### 7.3. Snapshot metadata may require updates
 
-Các file `maven-metadata.xml` là một phần của cơ chế Maven để consumer tìm đúng bản snapshot timestamped. Pipeline thường tạo asset snapshot mới, đồng thời phải cập nhật metadata phục vụ resolution. Vì vậy, chính sách snapshot cần được thử với **hai lần publish liên tiếp cùng base version** và một lần consumer resolve, thay vì chỉ kiểm tra rằng request đầu tiên được chấp nhận.
+`maven-metadata.xml` files let consumers locate the right timestamped snapshot build. Pipelines usually create new snapshot assets while updating resolution metadata. Therefore, snapshot policies should be tested with **two consecutive publishes of the same base version** followed by a consumer resolution, rather than only verifying the first upload succeeds.
 
-Nếu muốn cho snapshot bất biến hoàn toàn vì yêu cầu audit, cân nhắc **version duy nhất cho từng build** hoặc một release/prerelease được cấp phiên bản mới, cộng với chính sách kho và quy tắc consume cố định. Không thể chỉ thay một tùy chọn trong UI mà bảo đảm mọi Maven client tự nhận đúng phiên bản mong muốn.
+If strict snapshot immutability is required for auditing, consider assigning a **unique version per build** or a newly versioned release/prerelease combined with repository policies and pinned consumption rules. Toggling a single UI option alone cannot guarantee every Maven client receives the exact intended version.
 
-## 8. Kiểm thử policy bằng ma trận có thể tái hiện
+## 8. Testing Policies with a Reproducible Matrix
 
-Thực hiện trên **Nexus lab hoặc hosted repository thử nghiệm** được phép dùng, với package/version riêng để không ảnh hưởng production. Một kế hoạch thử ngắn:
+Run on a **Nexus lab or authorized test hosted repository** using a dedicated test package/version so production is unaffected. A concise test plan:
 
-| Lần | Repository | Version | Hành động | Kỳ vọng |
+| Run | Repository | Version | Action | Expected result |
 | --- | --- | --- | --- | --- |
-| A1 | `maven-releases` (Release + Disable redeploy) | `0.1.0` | Publish mới | Thành công nếu đủ quyền, POM và artifact hợp lệ |
-| A2 | Cùng kho | `0.1.0` | Publish lại cùng các asset/path | Ghi đè bị từ chối |
-| A3 | Cùng kho | `0.1.1` | Publish mới | Thành công nếu đủ điều kiện |
-| B1 | `maven-snapshots` (Snapshot + Allow redeploy) | `0.2.0-SNAPSHOT` | Publish build 1 | Thành công |
-| B2 | Cùng kho | `0.2.0-SNAPSHOT` | Publish build 2 | Thành công theo workflow snapshot thông dụng; metadata cập nhật |
-| B3 | Cùng kho | `0.2.0-SNAPSHOT` | Consumer resolve sau build 2 | Maven nhận bản snapshot phù hợp metadata/update policy |
-| C1 | `maven-releases` (Read-only) | `0.1.2` | Publish mới | Bị từ chối |
-| D1 | `maven-releases` (Release) | `0.3.0-SNAPSHOT` | Publish snapshot | Bị từ chối theo version policy |
+| A1 | `maven-releases` (Release + Disable redeploy) | `0.1.0` | Fresh publish | Succeeds if authorized and POM/artifact are valid |
+| A2 | Same repo | `0.1.0` | Republish same assets/paths | Overwrite rejected |
+| A3 | Same repo | `0.1.1` | Fresh publish | Succeeds if prerequisites met |
+| B1 | `maven-snapshots` (Snapshot + Allow redeploy) | `0.2.0-SNAPSHOT` | Publish build 1 | Succeeds |
+| B2 | Same repo | `0.2.0-SNAPSHOT` | Publish build 2 | Succeeds per standard snapshot workflow; metadata updates |
+| B3 | Same repo | `0.2.0-SNAPSHOT` | Consumer resolves after build 2 | Maven gets snapshot matching metadata/update policy |
+| C1 | `maven-releases` (Read-only) | `0.1.2` | Fresh publish | Rejected |
+| D1 | `maven-releases` (Release) | `0.3.0-SNAPSHOT` | Publish snapshot | Rejected by version policy |
 
-Các kỳ vọng cần đối chiếu response và giao diện của bản Nexus cụ thể. Nếu thử snapshot với cùng source tree, vẫn phải phân biệt hai lần publish có cùng byte hay không và có tạo timestamp mới hay không.
+Compare expectations against responses and UI state on your specific Nexus version. When testing snapshots from the same source tree, verify whether the two publishes produced identical or differing bytes and whether a new timestamp was generated.
 
-### 8.1. Chuẩn bị artifact thử nghiệm
+### 8.1. Preparing a test artifact
 
-Dùng một project Maven nhỏ mang tên `repo-policy-lab`, POM có:
+Use a small Maven project named `repo-policy-lab` with POM:
 
 ~~~xml
 <groupId>com.example.training</groupId>
@@ -347,87 +347,87 @@ Dùng một project Maven nhỏ mang tên `repo-policy-lab`, POM có:
 <version>0.1.0</version>
 ~~~
 
-Để chạy nhiều vòng mà vẫn bảo toàn dữ liệu test:
+To run multiple rounds without polluting test data:
 
-1. Xác nhận trong môi trường thử nghiệm chưa tồn tại version `0.1.0`.
-2. Chạy `mvn clean deploy` với đúng settings và URL hosted.
-3. Ghi tọa độ, thời điểm, mã HTTP, đường dẫn POM/JAR và checksum.
-4. Chạy lại cùng version để xác minh từ chối overwrite.
-5. So sánh checksum sau lượt bị từ chối với checksum ban đầu.
-6. Chuyển POM sang `0.1.1` và publish lại để xác minh version mới đi qua.
+1. Confirm version `0.1.0` does not yet exist in the test environment.
+2. Run `mvn clean deploy` with the proper settings and hosted URL.
+3. Record coordinates, timestamp, HTTP status, POM/JAR paths, and checksum.
+4. Re-run with the same version to confirm overwrite rejection.
+5. Compare the checksum after the rejected attempt against the original checksum.
+6. Bump the POM to `0.1.1` and publish again to confirm a new version succeeds.
 
-Nếu `0.1.0` đã tồn tại từ lần thử trước, hãy dùng version thử nghiệm khác. Không xóa hoặc bật `Allow redeploy` với release thật chỉ để lặp lại bài học.
+If `0.1.0` already exists from an earlier run, pick a new test version. Never delete a real release or enable `Allow redeploy` just to repeat a lab exercise.
 
-### 8.2. Xác minh bằng checksum
+### 8.2. Verifying with checksums
 
-Một cách kiểm chứng tính bất biến là lưu hash SHA-256 của tệp JAR được publish. Tính hash ở máy build bằng công cụ phù hợp:
+One way to verify immutability is recording the SHA-256 hash of the published JAR. Compute the hash on the build host with the appropriate tool:
 
 ~~~bash
 sha256sum target/repo-policy-lab-0.1.0.jar
 ~~~
 
-Trên hệ điều hành khác có thể dùng công cụ tính SHA-256 tương ứng, chẳng hạn PowerShell `Get-FileHash -Algorithm SHA256`. Để tránh lỗi cache, lấy lại artifact bằng Maven hoặc HTTP client từ endpoint thực sự, rồi tính hash trên tệp được tải về.
+On other OSes, use the native SHA-256 tool, such as PowerShell `Get-FileHash -Algorithm SHA256`. To avoid cache illusions, download the artifact back from the real endpoint via Maven or an HTTP client, then hash the downloaded file.
 
-Ví dụ bảng bằng chứng:
+Sample evidence table:
 
-| Kiểm tra | SHA-256 | Kết quả |
+| Check | SHA-256 | Result |
 | --- | --- | --- |
-| Build A, upload lần 1 | `SHA256_A` | Publish thành công |
-| Tải sau lần 1 | `SHA256_A` | Trùng |
-| Build B (đã sửa code) cùng version | `SHA256_B` | Không được ghi đè |
-| Tải sau nỗ lực redeploy | `SHA256_A` | Byte ở Nexus không đổi |
+| Build A, upload 1 | `SHA256_A` | Publish succeeded |
+| Download after upload 1 | `SHA256_A` | Match |
+| Build B (modified code), same version | `SHA256_B` | Overwrite blocked |
+| Download after redeploy attempt | `SHA256_A` | Bytes in Nexus unchanged |
 
-Các chuỗi `SHA256_A`, `SHA256_B` là placeholder để ghi giá trị thật, **không phải hash hợp lệ**. Sự trùng khớp hash xác nhận nội dung tệp so sánh là giống nhau với xác suất rất cao; nguồn gốc build vẫn cần pipeline provenance, quyền truy cập và bản ghi phiên bản.
+`SHA256_A` and `SHA256_B` are placeholders for real hashes, **not valid digests**. Matching hashes confirm with very high probability that the compared files share identical bytes; build origin still relies on pipeline provenance, access controls, and version records.
 
-### 8.3. Kiểm tra phần asset còn thiếu sau deploy lỗi
+### 8.3. Checking for partial assets after a failed deploy
 
-Nếu upload nhiều asset và lỗi xảy ra ở bước sau, kiểm tra xem POM, JAR, metadata và các classifier có đầy đủ hay không. Không giả định một mã lỗi cuối cùng có nghĩa **mọi** request trước đều bị rollback. Những bước khắc phục có thể gồm phát hành version mới hoặc một thủ tục quản trị được phê duyệt; thao tác xóa/sửa thủ công trên repository production phải được kiểm soát vì ảnh hưởng consumer.
+If uploading multiple assets fails at a later step, inspect whether the POM, JAR, metadata, and classifiers are complete. Never assume a final error status rolled back **every** earlier request. Remediation may mean cutting a new version or following an approved administrative procedure; manual edits/deletes on production repositories must be strictly governed due to consumer impact.
 
-## 9. Tích hợp chính sách vào CI/CD
+## 9. Integrating Policies into CI/CD
 
-### 9.1. Nguyên tắc kiểm soát hai đầu
+### 9.1. Dual-layer control principle
 
-Tầng **Nexus** đặt rào chắn ghi đè. Tầng **CI** quyết định khi nào phiên bản mới được xuất bản và ai có quyền làm việc đó. Dùng cả hai tầng giúp giảm lỗi cấu hình hoặc thao tác thủ công.
+**Nexus** enforces the overwrite guardrail. **CI** decides when a new version may be published and who has permission to run it. Using both layers reduces configuration mistakes and manual errors.
 
-Một pipeline ví dụ:
+Example pipeline:
 
 ~~~mermaid
 flowchart TD
-  A["Commit / pull request / tag"] --> B["Checkout và xác định Maven version"]
+  A["Commit / pull request / tag"] --> B["Checkout and determine Maven version"]
   B --> C["Build + unit/integration tests"]
-  C --> D{"Chất lượng đạt?"}
-  D -->|"Không"| STOP["Dừng; ghi log"]
-  D -->|"Có"| E{"Nguồn phát hành"}
-  E -->|"PR"| PR["Không publish release"]
-  E -->|"Nhánh phát triển"| F{"Version kết thúc -SNAPSHOT?"}
-  F -->|"Có"| S["Publish maven-snapshots"]
-  F -->|"Không"| STOP
-  E -->|"Tag release được bảo vệ"| R{"Version release mới hợp lệ?"}
-  R -->|"Có"| U["Publish maven-releases (immutable)"]
-  R -->|"Không"| STOP
-  S --> V["Xác minh metadata và artifact"]
+  C --> D{"Quality gates pass?"}
+  D -->|"No"| STOP["Stop; log failure"]
+  D -->|"Yes"| E{"Release trigger"}
+  E -->|"PR"| PR["Do not publish release"]
+  E -->|"Development branch"| F{"Version ends with -SNAPSHOT?"}
+  F -->|"Yes"| S["Publish maven-snapshots"]
+  F -->|"No"| STOP
+  E -->|"Protected release tag"| R{"Valid new release version?"}
+  R -->|"Yes"| U["Publish maven-releases (immutable)"]
+  R -->|"No"| STOP
+  S --> V["Verify metadata and artifacts"]
   U --> V
-  V --> W["Ghi tọa độ, checksum và CI run ID"]
+  V --> W["Record coordinates, checksum, and CI run ID"]
 ~~~
 
-Sơ đồ không buộc CI phải chạy riêng mọi bước, nhưng thể hiện ranh giới quan trọng giữa pull request, build phát triển và release được phê duyệt.
+The diagram does not require CI to isolate every single stage, yet highlights critical boundaries between pull requests, development builds, and approved releases.
 
-### 9.2. Các kiểm tra nên có trước khi publish
+### 9.2. Pre-publish checks
 
-| Kiểm tra | Lý do |
+| Check | Reason |
 | --- | --- |
-| Version của POM khớp loại pipeline | Tránh publish release dưới nhánh phát triển hoặc publish SNAPSHOT dưới tag release |
-| Tag release được bảo vệ và gắn với commit xác định | Truy vết được source tạo artifact |
-| Unit/integration/security/quality gates cần thiết đã đạt | Không phát hành package chưa qua tiêu chí chất lượng |
-| Version chưa được phát hành dưới tọa độ dự kiến | Tránh lỗi deploy muộn và giảm khả năng đè nội dung |
-| Tài khoản CI chỉ có privilege trên hosted đích | Không để workflow của team A thay artifact team B |
-| Repository đang có đúng version/deployment policy | Phát hiện cấu hình bị thay đổi trước đợt release |
-| Không có hai pipeline đồng thời publish cùng release | Tránh race condition khi kiểm tra rồi upload |
-| Build ghi được checksum, commit và CI run ID | Hỗ trợ audit, tái hiện và rollback |
+| POM version matches pipeline type | Prevents publishing a release from a dev branch or a SNAPSHOT from a release tag |
+| Release tag is protected and bound to an exact commit | Traces the exact source behind the artifact |
+| Required unit/integration/security/quality gates pass | Blocks releasing packages that failed quality checks |
+| Version has not already been published at target coordinates | Avoids late deploy failures and overwrite attempts |
+| CI account only has privileges on target hosted repo | Prevents team A's workflow from touching team B's artifacts |
+| Repository still has expected version/deployment policies | Detects policy drift prior to a release |
+| No two pipelines publish the same release concurrently | Prevents check-then-upload race conditions |
+| Build records checksum, commit, and CI run ID | Supports auditing, reproduction, and rollbacks |
 
-Bước “version chưa tồn tại” là **kiểm tra tiện ích**, không thay được rào chắn `Disable redeploy` phía server: hai pipeline có thể đồng thời thấy version chưa tồn tại. Nexus phải tiếp tục chặn ghi đè ở thời điểm upload.
+Checking "version does not exist yet" is a **convenience pre-check** and cannot replace server-side `Disable redeploy`: two concurrent pipelines could both observe the version missing. Nexus must still enforce overwrite rejection at upload time.
 
-### 9.3. Pseudocode kiểm soát pipeline
+### 9.3. Pipeline control pseudocode
 
 ~~~text
 verify_branch_and_tag_policy()
@@ -448,42 +448,42 @@ else:
     run_tests_only()
 ~~~
 
-Đây là logic minh họa, không phải mã cấu hình hoàn chỉnh của Jenkins, GitLab CI hay GitHub Actions. Một triển khai thật phải xử lý secret injection, runner trust, các tag được bảo vệ và dữ liệu lỗi.
+This is illustrative logic, not complete Jenkins, GitLab CI, or GitHub Actions configuration. Real implementations must handle secret injection, runner trust, protected tags, and failure cleanup.
 
-### 9.4. “Build once, promote the same bytes”
+### 9.4. "Build once, promote the same bytes"
 
-Một lỗi thiết kế là CI build bản `2.3.0` để kiểm thử nhưng lúc triển khai production lại rebuild từ nhánh có thể đã thay đổi. Ngay cả khi source commit không đổi, môi trường, dependency không khóa hoặc công cụ build có thể tạo byte khác.
+A common design flaw is having CI build `2.3.0` for testing, then rebuilding during production deployment from a branch that may have drifted. Even if the source commit stays identical, runner environments, unlocked dependencies, or build tools can emit different bytes.
 
-Quy trình tốt là:
+A sound workflow is:
 
 ~~~text
 Git commit → CI build & test → Maven release artifact (checksum)
-           → phê duyệt → deployment lấy đúng artifact/checksum
+           → approval → deployment pulls the exact artifact/checksum
 ~~~
 
-Nếu cần chuyển artifact giữa các repository hoặc hệ thống, việc copy/promotion phải **giữ nguyên byte, metadata và provenance** theo cơ chế được công cụ và phiên bản hỗ trợ. Không mặc định rằng mọi bản Nexus có workflow promotion giống nhau hoặc thao tác copy luôn giữ đầy đủ chứng cứ; cần kiểm thử.
+If artifacts must be promoted between repositories or instances, copying/promotion must **preserve exact bytes, metadata, and provenance** via tool- and version-supported mechanisms. Do not assume every Nexus version shares identical promotion workflows or that copying preserves all evidence; test it first.
 
-## 10. Những lỗi thường gặp và cách phân loại
+## 10. Common Errors and How to Classify Them
 
-| Hiện tượng | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Causes to inspect | Remediation |
 | --- | --- | --- |
-| `401 Unauthorized` | Thiếu/sai thông tin xác thực, server ID Maven không khớp | Kiểm tra `settings.xml`, secret CI và cơ chế auth |
-| `403 Forbidden` | Tài khoản đã xác thực nhưng thiếu privilege trên repository đích | Kiểm tra role/read/add/edit phù hợp, không cấp admin để thử |
-| `404 Not Found` | Sai URL hosted, đường dẫn sai hoặc endpoint không tồn tại | Kiểm tra repository name/format và reverse proxy |
-| `400/409` khi deploy trùng | Deployment policy từ chối ghi đè hoặc version không hợp lệ | Xem log cụ thể, policy, tọa độ và asset đã tồn tại |
-| `405 Method Not Allowed` hoặc lỗi tương đương | Trỏ tới group/proxy hoặc HTTP routing sai | Xác minh `distributionManagement` trỏ hosted |
-| Release `-SNAPSHOT` bị từ chối | Version policy Release | Đổi đúng version hoặc đích hosted snapshots |
-| Mới upload snapshot nhưng consumer thấy bản cũ | Maven metadata/cache/update policy, proxy/group membership | Kiểm tra metadata, URL group, `mvn -U` khi phù hợp |
-| Upload báo timeout, retry lại báo trùng version | Lần đầu có thể đã thành công phía server | Kiểm tra component/asset/hash trước khi retry |
-| Deploy dừng giữa nhiều asset | Mạng, proxy, storage, request policy | Rà soát asset đã có và checksum, tránh giả định rollback |
-| Một version release có checksum khác giữa các môi trường | Ghi đè, rebuild hoặc cache/mirror dùng nguồn khác | Dừng phát hành, truy nguồn và điều tra artifact |
-| `mvn deploy` chạy được nhưng không thấy trên repo dự kiến | URL deploy/profile/settings sai, repository đã đổi | Đối chiếu effective settings, log upload và UI Browse |
+| `401 Unauthorized` | Missing/invalid credentials, Maven server ID mismatch | Inspect `settings.xml`, CI secrets, auth mechanism |
+| `403 Forbidden` | Authenticated account lacks privileges on target repository | Verify read/add/edit roles; do not grant admin just to test |
+| `404 Not Found` | Wrong hosted URL, wrong path, or missing endpoint | Verify repository name/format and reverse proxy |
+| `400/409` on duplicate deploy | Deployment policy rejects overwrite or invalid version | Check detailed logs, policies, coordinates, and existing assets |
+| `405 Method Not Allowed` or equivalent | Pointing to a group/proxy or wrong HTTP routing | Confirm `distributionManagement` targets hosted |
+| `-SNAPSHOT` rejected on release repo | Version policy Release | Fix version or target hosted snapshots |
+| New snapshot uploaded yet consumer sees old build | Maven metadata/cache/update policy, proxy/group membership | Inspect metadata, group URL, use `mvn -U` when appropriate |
+| Upload times out; retry reports duplicate version | Initial request may have succeeded server-side | Check component/asset/hash before retrying |
+| Deploy halts partway across multiple assets | Network, proxy, storage, request policy | Audit existing assets and checksums; do not assume rollback |
+| One release version shows different checksums across envs | Overwrite, rebuild, or cache/mirror pointing to different source | Halt release, trace origin, and investigate artifacts |
+| `mvn deploy` succeeds yet missing from expected repo | Wrong deploy URL/profile/settings, or repository changed | Inspect effective settings, upload logs, and Browse UI |
 
-Mã HTTP cụ thể không nên coi là quy tắc tuyệt đối cho mọi nguyên nhân: Nexus hoặc reverse proxy có thể trả mã khác theo định dạng, phiên bản và điểm thất bại. **Thông điệp lỗi, log client, server, repository configuration và trạng thái artifact** mới là bộ bằng chứng đủ để kết luận.
+Specific HTTP codes should not be treated as rigid 1-to-1 mappings for every cause: Nexus or reverse proxies can return varying codes by format, version, and failure point. **Error messages, client/server logs, repository settings, and artifact state** together provide the full evidence needed.
 
-### 10.1. Lỗi do trỏ sai URL
+### 10.1. Misconfigured URL error
 
-Cấu hình sai:
+Incorrect configuration:
 
 ~~~xml
 <distributionManagement>
@@ -494,9 +494,9 @@ Cấu hình sai:
 </distributionManagement>
 ~~~
 
-`maven-public` là **group** trong ví dụ, phù hợp tải dependency nhưng không phải nơi publish.
+`maven-public` is a **group** in this example—suited for downloading dependencies, not publishing.
 
-Cấu hình đúng:
+Correct configuration:
 
 ~~~xml
 <distributionManagement>
@@ -507,28 +507,28 @@ Cấu hình đúng:
 </distributionManagement>
 ~~~
 
-Đường đọc dependency vẫn có thể dùng Maven mirror group trong `settings.xml`.
+Dependency downloads can still route through the Maven mirror group in `settings.xml`.
 
-### 10.2. Trường hợp timeout sau khi đã upload
+### 10.2. Timeout after upload completion
 
-Một pipeline báo lỗi network ở cuối `mvn deploy`. Lập tức retry cùng release version có thể tạo **lỗi redeploy** dù artifact thật đã được Nexus nhận.
+A pipeline hits a network error at the tail end of `mvn deploy`. Blindly retrying with the same release version can trigger a **redeploy rejection** even though Nexus already saved the artifact.
 
-Cách xử lý:
+How to handle it:
 
-1. Kiểm tra log client để xác định asset nào đã được upload và thời điểm lỗi.
-2. Dùng Browse/API hoặc client đọc để xác định component/version hiện có.
-3. Tải lại POM/JAR và đối chiếu checksum với bản build đã được phê duyệt.
-4. Kiểm tra các asset còn thiếu, metadata và tác động tới consumer.
-5. Nếu đầy đủ và đúng byte, ghi nhận artifact đã tồn tại rồi cho pipeline tiếp tục theo quy trình phát hành được duyệt.
-6. Nếu không đầy đủ hoặc byte khác, đưa vào quy trình xử lý release sự cố, quyết định version mới hoặc phương án phục hồi được phép. Không tự bật `Allow redeploy`.
+1. Inspect client logs to see which assets were uploaded and when the failure occurred.
+2. Use Browse/API or a read client to check which component/version exists.
+3. Download the POM/JAR and compare checksums against the approved build.
+4. Check for missing assets, metadata, and consumer impact.
+5. If complete and byte-identical, record the existing artifact and let the approved release pipeline proceed.
+6. If incomplete or bytes differ, escalate through release incident handling to cut a new version or apply an approved remediation—never unilaterally switch on `Allow redeploy`.
 
-Nhờ vậy, một lỗi mạng tạm thời không trở thành lý do phá policy bất biến.
+That keeps transient network glitches from breaking immutability policies.
 
-## 11. Chính sách redeploy liên quan thế nào đến cache và consumer?
+## 11. How Redeploy Policies Interact with Caches and Consumers
 
-### 11.1. Tại sao ghi đè release đặc biệt nguy hiểm?
+### 11.1. Why overwriting releases is uniquely dangerous
 
-Giả sử service A và B đều khai báo:
+Suppose services A and B both declare:
 
 ~~~xml
 <dependency>
@@ -538,19 +538,19 @@ Giả sử service A và B đều khai báo:
 </dependency>
 ~~~
 
-Service A đã cache JAR có hash A trong local Maven repository. Sau đó, ai đó ghi đè bản `2.3.0` lên Nexus bằng hash B. Service B build trên runner sạch và nhận hash B. Hai service chia sẻ cùng tọa độ Maven nhưng thực tế khác byte, khiến lỗi khó tái hiện.
+Service A already cached the JAR with hash A in its local Maven repository. Later, someone overwrites `2.3.0` in Nexus with hash B. Service B builds on a clean runner and pulls hash B. Both services share identical Maven coordinates yet execute different bytes, producing elusive bugs.
 
-Đây không chỉ là vấn đề Nexus. Maven local cache, proxy cache, remote mirror và công cụ build có thể giữ nội dung ở các thời điểm khác nhau. **Tăng TTL hoặc xóa cache client không sửa được nguyên tắc version phải bất biến**.
+This goes beyond Nexus alone. Maven local caches, proxy caches, remote mirrors, and build tools retain copies at different times. **Increasing TTLs or wiping client caches cannot fix a broken version-immutability rule.**
 
-### 11.2. SNAPSHOT cần ghi rõ mức độ “trôi”
+### 11.2. Documenting SNAPSHOT "drift"
 
-Consumer dùng `2.4.0-SNAPSHOT` có thể nhận bản build mới hơn khi metadata/update policy cho phép. Đây là hành vi có ích cho tích hợp liên tục nhưng không phù hợp với tình huống phải tái hiện chính xác production sau nhiều tuần.
+Consumers using `2.4.0-SNAPSHOT` can pick up newer builds whenever metadata and update policies allow. While helpful for continuous integration, it is unsuitable when you must reproduce an exact production state weeks later.
 
-Đối với production, nên dùng release version bất biến và lưu checksum hoặc artifact identifier. Với môi trường thử nghiệm snapshot, cần ghi chính xác timestamped snapshot hoặc CI run/digest tương ứng khi truy lỗi, thay vì chỉ ghi base version.
+For production, use immutable release versions and record checksums or artifact identifiers. For snapshot test environments, record the exact timestamped snapshot or CI run/digest when investigating issues, rather than logging only the base version.
 
-### 11.3. Mối quan hệ với Maven Central proxy và group
+### 11.3. Relationship with Maven Central proxy and group
 
-Trong kiến trúc thông dụng:
+In a typical layout:
 
 ~~~text
 CI release  → maven-releases (hosted, no redeploy)
@@ -558,143 +558,143 @@ CI snapshot → maven-snapshots (hosted, allow redeploy)
 
 Maven/Gradle client → maven-public (group)
                         ├─ maven-releases (hosted)
-                        ├─ maven-snapshots (hosted, nếu cần)
+                        ├─ maven-snapshots (hosted, if needed)
                         └─ maven-central (proxy)
 ~~~
 
-Maven group cần chứa đúng member cho phạm vi consumer. Kho proxy lấy gói từ upstream, không phải nơi người dùng ghi artifact nội bộ. Nếu có cùng tọa độ version ở nhiều member với byte khác nhau, cần điều tra thứ tự và nội dung; đổi deployment policy của một kho không tự giải quyết xung đột nguồn đã tồn tại.
+The Maven group must contain only the members appropriate for its consumer scope. Proxies fetch upstream packages and are not places to push internal artifacts. If the same version coordinate appears across multiple members with differing bytes, investigate ordering and contents; changing one repository's deployment policy does not resolve an existing source collision.
 
-## 12. Chuyển kho cũ sang chính sách bất biến
+## 12. Migrating a Legacy Repository to Immutability
 
-Một tổ chức đã vận hành `maven-internal` với `Mixed + Allow redeploy` nhiều năm. Việc chuyển sang hai hosted riêng và khóa release cần có kế hoạch vì có thể đã tồn tại version bị thay nội dung.
+Suppose an organization ran `maven-internal` with `Mixed + Allow redeploy` for years. Splitting into two separate hosted repositories and locking down releases requires planning, since some versions may have been overwritten in the past.
 
-### 12.1. Khảo sát hiện trạng
+### 12.1. Assessing current state
 
-Thu thập:
+Gather:
 
-- Danh sách package/version được publish gần đây, pipeline producer và consumer.
-- Release nào có bằng chứng checksum/provenance, release nào có nguy cơ đã redeploy.
-- Version nào đang phục vụ production, staging hoặc rollback.
-- POM/`distributionManagement`, server ID, secret CI và URL group.
-- Cleanup/retention và bản backup/khôi phục có thể kiểm chứng.
-- Quyền write/delete và những người có thể thay deployment policy.
+- Recent published packages/versions, producer pipelines, and consumers.
+- Which releases have checksum/provenance records versus those potentially redeployed.
+- Which versions are actively serving production, staging, or rollback windows.
+- POM `distributionManagement`, server IDs, CI secrets, and group URLs.
+- Cleanup/retention rules and verifiable backups/restore tests.
+- Write/delete privileges and who can alter deployment policies.
 
-Nếu phát hiện cùng một release có nhiều byte khác nhau trong cache hoặc môi trường khác nhau, phải xử lý xung đột trước khi coi version đó là bản phát hành đáng tin cậy.
+If a single release is found with differing bytes across caches or environments, resolve the discrepancy before treating that version as a trusted baseline.
 
-### 12.2. Tạo hosted mới và chuyển producer
+### 12.2. Creating new hosted repos and migrating producers
 
-Ví dụ tạo:
+For example, create:
 
 ~~~text
 maven-releases  -> maven2 hosted, Release, Disable redeploy
 maven-snapshots -> maven2 hosted, Snapshot, Allow redeploy
-maven-public    -> maven2 group, chứa các member theo nhu cầu
+maven-public    -> maven2 group, containing members as needed
 ~~~
 
-Cập nhật template CI và POM `distributionManagement`, thử bằng package/version mới trên lab hoặc môi trường chuyển đổi. Chuyển dần producer, đặt điều kiện không có hai job cùng publish một release ở hai endpoint. Đối với artifact cũ, kế hoạch migration cần giữ byte/metadata và đối chiếu hash trước-sau; không “build lại” artifact lịch sử rồi giữ nguyên version nếu cần khả năng tái hiện.
+Update CI templates and POM `distributionManagement`, and validate with new test packages/versions in a lab or transition environment. Migrate producers incrementally, ensuring no two jobs publish the same release to two endpoints simultaneously. For historical artifacts, migration plans must preserve bytes/metadata and verify hashes before and after—never "rebuild" historical artifacts under existing versions if reproducibility matters.
 
-### 12.3. Bật chính sách nghiêm ngặt đúng thời điểm
+### 12.3. Enforcing strict policies at the right time
 
-Sau khi kiểm chứng producer/consumer, giữ group read ổn định, khóa hosted releases và giảm quyền upload/delete không cần thiết. Có thể đưa kho legacy sang `Read-only` trong giai đoạn ngừng tiếp nhận, nếu vẫn có consumer cần tải các gói cũ.
+Once producers and consumers are verified, keep group reads stable, lock down hosted releases, and trim unnecessary upload/delete privileges. You can switch the legacy repo to `Read-only` during wind-down if consumers still pull older packages from it.
 
-Không nên xóa kho cũ chỉ vì không thấy lượt download gần đây; cần đối chiếu dependency, khả năng rollback, retention và backup. Không nên vội đổi group members khi một release cùng tọa độ tồn tại ở hai kho với byte khác nhau.
+Do not delete an old repository merely because recent download counts look low; check dependencies, rollback needs, retention, and backups first. Avoid hastily altering group members while duplicate releases with differing bytes exist across repositories.
 
-## 13. Bảo mật, retention và khả năng khôi phục
+## 13. Security, Retention, and Recoverability
 
-### 13.1. Chặn redeploy không phải là cơ chế sao lưu
+### 13.1. Blocking redeploys is not a backup strategy
 
-`Disable redeploy` bảo vệ khỏi một loại thao tác ghi đè thông thường, nhưng không thay thế backup, kiểm soát tài khoản quản trị hoặc bảo vệ blob store. Để khôi phục Nexus cần tính nhất quán giữa **metadata/database và blob store** theo kiến trúc được bản Nexus hỗ trợ.
+`Disable redeploy` prevents standard overwrite mistakes, yet does not replace backups, admin account controls, or blob store protection. Restoring Nexus requires consistency between **metadata/database and blob store** per the architecture supported by your Nexus version.
 
-Bài kiểm tra khôi phục cần tải lại những release đại diện và đối chiếu checksum. Quy trình phải ghi RPO/RTO, phạm vi lưu giữ, cách bảo vệ bí mật và kiểm chứng sau restore.
+Restore drills should re-download representative releases and verify checksums. Runbooks should document RPO/RTO, retention scope, secret protection, and post-restore validation.
 
-### 13.2. Retention cần phân biệt release và snapshot
+### 13.2. Retention must separate releases and snapshots
 
-| Nhóm dữ liệu | Cách đặt retention | Cần tránh |
+| Data group | Retention approach | Pitfalls to avoid |
 | --- | --- | --- |
-| Release Maven đã dùng | Giữ theo vòng đời sản phẩm và nghĩa vụ rollback | Cleanup tự động làm mất version cần thiết |
-| Snapshot Maven phát triển | Cleanup bản cũ theo thời gian sử dụng hoặc số bản được giữ | Xóa snapshot mà môi trường test còn tham chiếu |
-| Maven proxy cache | Cache theo nhu cầu dependency/upstream và giới hạn lưu trữ | Dọn quá mạnh gây cache miss và lệ thuộc upstream |
-| Artifact trong quá trình chuyển kho | Giữ bản xác minh/backup cho tới khi migration có bằng chứng | Xóa source trước khi kiểm tra checksum và consumer |
+| Active Maven releases | Retain per product lifecycle and rollback obligations | Automatic cleanup deleting needed versions |
+| Dev Maven snapshots | Clean up old snapshots by age or kept count | Deleting snapshots still referenced by test environments |
+| Maven proxy cache | Cache per dependency/upstream demand and storage limits | Aggressive purging causing cache misses and upstream load |
+| Artifacts mid-migration | Keep verified copies/backups until migration is proven | Deleting source before checking checksums and consumers |
 
-Một chính sách xóa snapshot khác với **deployment policy**: snapshot có thể được publish nhiều lần nhưng chỉ giữ số bản phù hợp. Việc xóa component và thu hồi dung lượng blob store có thể qua các tác vụ khác nhau; không tự xóa file blob theo đường dẫn vật lý.
+A snapshot deletion policy is separate from **deployment policy**: snapshots can be published repeatedly while only retaining a bounded set. Deleting components and reclaiming blob store capacity may require distinct tasks; never manually delete blob files on disk.
 
-### 13.3. Kiểm tra policy và quyền định kỳ
+### 13.3. Periodic policy and permission audits
 
-Sau các đợt nâng cấp, thay đổi đội ngũ hoặc tích hợp CI mới, kiểm tra:
+After upgrades, team changes, or new CI integrations, verify:
 
-- Maven release hosted vẫn có `Version policy = Release` và `Deployment policy = Disable redeploy`.
-- Snapshot hosted vẫn tương thích cách Maven deploy và cập nhật metadata.
-- `distributionManagement` của các producer không trỏ nhầm group.
-- Secret CI còn hiệu lực, chỉ có quyền cần thiết trên đúng hosted.
-- Không có workflow dùng tài khoản admin để upload hoặc tạm đổi policy khi lỗi build.
-- Có đường truy vết version → commit → pipeline run → checksum.
-- Restore test chứng minh release còn tải được và giữ nguyên nội dung.
+- Maven release hosted still has `Version policy = Release` and `Deployment policy = Disable redeploy`.
+- Snapshot hosted remains compatible with Maven deploys and metadata updates.
+- Producer `distributionManagement` blocks do not mistakenly point to a group.
+- CI secrets are valid and scoped strictly to the target hosted repository.
+- No workflow uses an admin account to upload or temporarily flips policies when builds fail.
+- Traceability exists from version → commit → pipeline run → checksum.
+- Restore tests confirm releases remain downloadable with intact contents.
 
-## 14. Bài thực hành: thiết kế và kiểm chứng chính sách phát hành
+## 14. Hands-On Lab: Designing and Verifying Release Policies
 
-### 14.1. Bối cảnh
+### 14.1. Scenario
 
-Một công ty có ba pipeline Java:
+A company operates three Java pipelines:
 
-- **Library CI** phát hành `com.example.platform:payment-client`.
-- **Integration CI** publish snapshot nhiều lần mỗi ngày.
-- **Checkout CI** tải dependency qua `maven-public`.
+- **Library CI** publishes `com.example.platform:payment-client`.
+- **Integration CI** publishes snapshots multiple times daily.
+- **Checkout CI** downloads dependencies through `maven-public`.
 
-Trên Nexus tồn tại hai Maven hosted: `maven-releases` và `maven-snapshots`. Hiện tại một số pipeline đôi khi chạy lại tag release cũ và thử publish cùng version.
+Nexus has two Maven hosted repositories: `maven-releases` and `maven-snapshots`. Currently, some pipelines occasionally re-run old release tags and try publishing the same version again.
 
-### 14.2. Yêu cầu
+### 14.2. Requirements
 
-1. Cấu hình và giải thích **Version policy** cùng **Deployment policy** cho từng hosted.
-2. Viết `distributionManagement` trỏ đúng hai URL.
-3. Xác định role tối thiểu của Release CI, Snapshot CI và Checkout CI.
-4. Publish release thử nghiệm `0.1.0`, ghi checksum và chạy lại một build có nội dung khác nhưng cùng version.
-5. Chứng minh nỗ lực ghi đè bị chặn và byte của artifact đã publish không thay đổi.
-6. Publish hai bản `0.2.0-SNAPSHOT`, đối chiếu metadata và khả năng consumer resolve.
-7. Đưa hosted release sang chế độ `Read-only` trong lab rồi thử upload version mới để hiểu hành vi; khôi phục policy ban đầu sau khi ghi nhận kết quả.
-8. Ghi lại cách xử lý khi CI timeout sau upload nhưng phiên bản release có thể đã tồn tại.
+1. Configure and explain **Version policy** and **Deployment policy** for each hosted repository.
+2. Write `distributionManagement` pointing to the two hosted URLs.
+3. Define least-privilege roles for Release CI, Snapshot CI, and Checkout CI.
+4. Publish test release `0.1.0`, record its checksum, and re-run a build with modified content under the same version.
+5. Demonstrate that the overwrite attempt is blocked and the published artifact bytes remain unchanged.
+6. Publish two builds of `0.2.0-SNAPSHOT`, verifying metadata and consumer resolution.
+7. Switch the release hosted repo to `Read-only` in the lab and test uploading a new version to observe behavior; restore the original policy after recording results.
+8. Document how to handle a CI timeout after upload when the release version may already exist.
 
-### 14.3. Phiếu kiểm chứng mẫu
+### 14.3. Sample verification sheet
 
-| Test ID | Điều kiện | Kết quả kỳ vọng | Bằng chứng |
+| Test ID | Condition | Expected outcome | Evidence |
 | --- | --- | --- | --- |
-| R1 | Release mới + Disable redeploy | Publish thành công | Maven log, Nexus Browse, checksum |
-| R2 | Publish lại asset cùng version/path | Từ chối ghi đè | HTTP/client log; checksum không đổi |
-| R3 | Release version kế tiếp | Publish thành công | Artifact mới có tọa độ mới |
-| S1 | Snapshot build 1 và build 2 | Workflow snapshot thành công | Asset timestamped, metadata và log |
-| S2 | Consumer resolve snapshot sau build 2 | Nhận bản phù hợp update policy | Effective settings, resolved artifact |
-| RO1 | Kho Read-only + version mới | Upload bị từ chối | HTTP/client log |
-| VP1 | SNAPSHOT tới Release hosted | Từ chối | Log và policy xác nhận |
-| RBAC1 | Consumer cố publish | Từ chối vì thiếu quyền | Privilege, tài khoản thử |
-| AUD1 | Release đã duyệt, truy lại từ CI run | Đúng checksum/provenance | Hash, commit và pipeline ID |
+| R1 | New release + Disable redeploy | Publish succeeds | Maven log, Nexus Browse, checksum |
+| R2 | Republish asset at same version/path | Overwrite rejected | HTTP/client log; checksum unchanged |
+| R3 | Next release version | Publish succeeds | New artifact under new coordinates |
+| S1 | Snapshot build 1 and build 2 | Snapshot workflow succeeds | Timestamped assets, metadata, and logs |
+| S2 | Consumer resolves snapshot after build 2 | Receives build matching update policy | Effective settings, resolved artifact |
+| RO1 | Read-only repo + new version | Upload rejected | HTTP/client log |
+| VP1 | SNAPSHOT to Release hosted | Rejected | Logs and confirmed policy |
+| RBAC1 | Consumer tries to publish | Rejected for insufficient rights | Privileges, test account |
+| AUD1 | Approved release traced from CI run | Matching checksum/provenance | Hash, commit, and pipeline ID |
 
-Thực hiện test trên kho lab với tài khoản được cấp quyền; không chỉnh cấu hình production chỉ để mô phỏng một lỗi. Thông tin đăng nhập phải đến từ secret manager/credential store, không để trong báo cáo.
+Run tests in a lab repository with authorized test accounts; never modify production configuration just to simulate a failure. Credentials must come from a secret manager/credential store and never appear in reports.
 
-### 14.4. Câu hỏi tự đánh giá
+### 14.4. Self-assessment questions
 
-1. `Release` trong Version policy có tự động ngăn mọi upload ghi đè không? Vì sao?
-2. `Disable redeploy` khác `Read-only` ở tình huống publish version mới thế nào?
-3. Vì sao snapshot `2.4.0-SNAPSHOT` có thể cần cập nhật `maven-metadata.xml` sau nhiều lần deploy?
-4. Nếu một lượt `mvn deploy` upload bốn asset rồi thất bại ở asset cuối, có thể khẳng định không asset nào được lưu không?
-5. Tại sao kiểm tra “version chưa tồn tại” ở CI không thay thế rào chắn phía Nexus?
-6. Vì sao phải so hash sau một nỗ lực redeploy bị từ chối thay vì chỉ nhìn Maven exit code?
-7. Khi release upload timeout và retry báo trùng version, hành động tiếp theo nên là gì?
-8. Nếu cùng version release có byte khác giữa hai group member, nguyên nhân và hướng xử lý có liên quan tới deployment policy thế nào?
-9. Vì sao dùng `Read-only` khi cutover có thể hợp lý nhưng không thay được backup?
-10. Bạn sẽ thiết kế quyền của release publisher như thế nào để giảm nguy cơ xóa hoặc sửa artifact đã phát hành?
+1. Does `Release` under Version policy automatically block every overwrite upload? Why or why not?
+2. How does `Disable redeploy` differ from `Read-only` when publishing a brand-new version?
+3. Why might snapshot `2.4.0-SNAPSHOT` need to update `maven-metadata.xml` across multiple deploys?
+4. If a single `mvn deploy` uploads four assets and fails on the fourth, can you assume none of the assets were saved?
+5. Why does a CI "version does not exist" pre-check not replace the Nexus-side guardrail?
+6. Why must you compare hashes after a rejected redeploy attempt rather than checking only the Maven exit code?
+7. When a release upload times out and retrying reports a duplicate version, what should the next step be?
+8. If the same release version has different bytes across two group members, how do cause and remediation relate to deployment policy?
+9. Why can `Read-only` make sense during a cutover yet never replace backups?
+10. How should release publisher permissions be designed to minimize the risk of deleting or altering published artifacts?
 
-### 14.5. Checklist nghiệm thu
+### 14.5. Acceptance checklist
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required evidence |
 | --- | --- |
-| Phân biệt Version policy và Deployment policy | Nêu chính xác Release/Snapshot/Mixed và ba lựa chọn upload |
-| Release immutable | Hosted release chặn ghi đè cùng asset/path |
-| Snapshot publish liên tục | Hai lần deploy và resolve được metadata phù hợp |
-| Maven URL đúng | `distributionManagement` hướng về hosted, mirror hướng về group |
-| Role phân tách | Consumer không publish; publisher không admin/xóa tùy ý |
-| CI gate | Chỉ tag/nhánh phù hợp được publish và có kiểm thử |
-| Checksum/provenance | Tọa độ liên kết commit, CI run và byte artifact |
-| Retry an toàn | Timeout không dẫn tới mở khóa redeploy tùy tiện |
-| Retention | Release, snapshot và proxy cache có chính sách riêng |
-| Khôi phục | Có kế hoạch backup/restore và kiểm tra tải lại artifact |
+| Distinguish Version policy and Deployment policy | Accurately state Release/Snapshot/Mixed and the three upload options |
+| Immutable releases | Release hosted blocks overwriting existing assets/paths |
+| Continuous snapshot publishing | Two deploys and matching metadata resolution confirmed |
+| Proper Maven URLs | `distributionManagement` points to hosted, mirror points to group |
+| Separated roles | Consumers cannot publish; publishers lack arbitrary admin/delete rights |
+| CI gates | Only matching tags/branches can publish after passing tests |
+| Checksum/provenance | Coordinates tied to commit, CI run, and artifact bytes |
+| Safe retries | Timeouts do not lead to carelessly disabling overwrite protection |
+| Retention | Releases, snapshots, and proxy caches have separate policies |
+| Recovery | Backup/restore plan and artifact readback verified |
 
-**Tiêu chí hoàn thành:** người học có thể giải thích lựa chọn deployment policy cho **Maven hosted releases/snapshots**, chứng minh bằng phép thử rằng release không bị ghi đè, hiểu cách cập nhật snapshot metadata, đồng thời thiết kế đường publish, quyền CI và quy trình xử lý version trùng mà vẫn giữ được tính tái hiện của artifact trong Nexus Repository.
+**Completion criteria:** learners can explain deployment policy choices for **Maven hosted releases/snapshots**, prove via testing that releases cannot be overwritten, understand snapshot metadata updates, and design publish paths, CI permissions, and duplicate-version handling while preserving artifact reproducibility in Nexus Repository.

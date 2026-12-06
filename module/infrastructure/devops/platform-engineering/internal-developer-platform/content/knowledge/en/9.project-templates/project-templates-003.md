@@ -1,47 +1,47 @@
-# Sinh pipeline, tài liệu, thông tin catalog và cấu hình quan sát mặc định
+# Generating Pipelines, Documentation, Catalog Metadata, and Default Observability
 
-## 1. Mục tiêu của bộ khung dự án trong Internal Developer Platform
+## 1. Purpose of a Project Skeleton in an Internal Developer Platform
 
-Khi một lập trình viên bấm **Create service** trong Internal Developer Platform (IDP), việc tạo thành công một kho mã mới chưa đủ để gọi đó là trải nghiệm tự phục vụ hoàn chỉnh. Dịch vụ cần biết **kiểm thử và phát hành ở đâu**, **cách chạy và xử lý sự cố**, **ai sở hữu**, và **cách nhìn thấy trạng thái của nó khi đang hoạt động**.
+When a developer clicks **Create service** in an Internal Developer Platform (IDP), simply creating a new repository is not enough to call it a complete self-service experience. The service must know **where it is tested and released**, **how to run and troubleshoot**, **who owns it**, and **how to observe its state in operation**.
 
-Bốn nhóm sản phẩm đầu ra quan trọng từ project template là:
+Four critical output groups from a project template are:
 
-1. **Pipeline:** tự động hóa kiểm tra, build, phát hành và triển khai qua golden path.
-2. **Tài liệu:** hướng dẫn khởi động, cấu hình, sử dụng, thay đổi và xử lý sự cố.
-3. **Service catalog:** khai báo danh tính, chủ sở hữu, vòng đời và liên kết của dịch vụ.
-4. **Quan sát mặc định (observability):** cấu hình thu thập logs, metrics, traces và cách truy cập dashboard, cảnh báo.
+1. **Pipelines:** automating verification, building, releasing, and deploying along the golden path.
+2. **Documentation:** guides for startup, configuration, usage, changes, and incident response.
+3. **Service catalog:** declaring the service's identity, owner, lifecycle, and links.
+4. **Default observability:** configuring collection of logs, metrics, and traces along with access to dashboards and alerts.
 
-Bốn nhóm này phải thống nhất với nhau. Nếu repo có tên `orders-api` nhưng CI tạo image `order-service`, catalog ghi owner không tồn tại và dashboard tìm `checkout-api`, lập trình viên sẽ phải sửa thủ công dù template có vẻ đã “chạy thành công”.
+These four groups must stay aligned. If the repo is named `orders-api` while CI builds an image called `order-service`, the catalog lists a non-existent owner, and the dashboard queries `checkout-api`, developers must perform manual fixes even though the template appeared to "succeed."
 
-Bài học này tập trung vào cách **thiết kế và sinh các đầu ra đó như một hợp đồng thống nhất**, đồng thời kết nối chúng với service catalog, self-service API, chính sách bảo vệ và vận hành nền tảng. Ví dụ xuyên suốt sử dụng dịch vụ HTTP `orders-api` do nhóm `team-checkout` sở hữu. Tên hệ thống, tên tổ chức Git và địa chỉ bên dưới chỉ là minh họa.
+This lesson focuses on **designing and generating those outputs as a unified contract**, connecting them to the service catalog, self-service API, guardrails, and platform operations. Examples throughout use the `orders-api` HTTP service owned by `team-checkout`. System names, Git organizations, and addresses below are illustrative only.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể giải thích hoặc thực hiện:
+After this lesson, you will be able to explain or implement:
 
-- Thiết kế danh sách artifact bắt buộc cho một loại template.
-- Sinh pipeline CI có quyền tối thiểu, sử dụng dependency lockfile và tách rõ các bước có đặc quyền.
-- Sinh README, hướng dẫn vận hành và tài liệu liên hệ có giá trị ngay khi repo được tạo.
-- Sinh metadata catalog hợp lệ, kết nối đúng owner và đăng ký entity đáng tin cậy.
-- Sinh cấu hình telemetry có cùng định danh dịch vụ, ngăn rò rỉ dữ liệu và kiểm soát cardinality.
-- Kiểm thử đầu ra từ template và xử lý workflow tạo dự án bị lỗi một phần.
+- Designing a required artifact checklist for a given template type.
+- Generating least-privilege CI pipelines using dependency lockfiles and isolating privileged steps.
+- Generating READMEs, operational guides, and contact docs that are immediately valuable upon repo creation.
+- Generating valid catalog metadata, binding the right owner, and registering entities reliably.
+- Generating telemetry configurations with a unified service identity, preventing data leaks and controlling cardinality.
+- Testing template outputs and handling partial failures in project creation workflows.
 
-## 2. Xem bộ file sinh ra như một hợp đồng đầu ra
+## 2. Treating Generated Files as an Output Contract
 
-Với mỗi loại template, đội nền tảng nên công bố **output contract**: file nào bắt buộc, file nào có điều kiện, hệ thống nào sẽ sử dụng nó và điều kiện nghiệm thu. Việc này giúp portal mô tả chính xác điều người dùng nhận được sau khi yêu cầu hoàn thành.
+For each template type, the platform team should publish an **output contract**: which files are mandatory, which are conditional, which systems consume them, and what the acceptance criteria are. This lets the portal accurately describe what users receive when their request completes.
 
-| Nhóm | Đầu ra điển hình | Hệ thống tiêu thụ | Điều kiện nghiệm thu |
+| Category | Typical Outputs | Consuming Systems | Acceptance Criteria |
 | --- | --- | --- | --- |
-| CI | `.github/workflows/ci.yml`, lockfile, scripts test/build | Git hosting + CI runner | Workflow hợp lệ và build xanh từ repo mới |
-| CD | Manifest/deploy config, workflow phát hành hoặc tham chiếu GitOps | CD controller/registry | Không triển khai với đặc quyền ngoài policy |
-| Tài liệu | `README.md`, `docs/operations.md`, `docs/configuration.md` | Developer, on-call, portal | Hướng dẫn có thể làm theo, không có link giả |
-| Catalog | `catalog-info.yaml` hoặc metadata tương đương | Service catalog | Entity có thể truy vấn, owner hợp lệ |
-| Quan sát | Cấu hình OTel/SDK, log format, dashboard/alert links | Collector, metrics/log/tracing backend | Service được nhận diện thống nhất, dữ liệu nhạy cảm được bảo vệ |
-| Dấu vết nguồn | `template.lock.yaml` hoặc metadata phiên bản | IDP, công cụ nâng cấp | Biết template và phiên bản đã dùng |
+| CI | `.github/workflows/ci.yml`, lockfile, test/build scripts | Git hosting + CI runner | Valid workflow and green build from the fresh repo |
+| CD | Manifests/deploy config, release workflow, or GitOps refs | CD controller/registry | Never deploys with privileges outside policy |
+| Documentation | `README.md`, `docs/operations.md`, `docs/configuration.md` | Developers, on-call, portal | Actionable instructions, no fake links |
+| Catalog | `catalog-info.yaml` or equivalent metadata | Service catalog | Queryable entity, valid owner |
+| Observability | OTel/SDK config, log format, dashboard/alert links | Collector, metrics/log/tracing backends | Consistent service identity, sensitive data protected |
+| Provenance trail | `template.lock.yaml` or version metadata | IDP, upgrade tooling | Identifies which template and version were used |
 
-Không phải mọi template đều cần cùng bộ file. Library có thể không cần deployment hoặc alert production; background worker cần hướng dẫn retry, queue depth và dead-letter queue; frontend cần phân biệt telemetry trình duyệt với telemetry server. **Phạm vi phải phù hợp loại workload**, thay vì cố sao chép một cây thư mục duy nhất sang mọi dự án.
+Not every template needs the same file set. A library may not need deployment manifests or production alerts; a background worker needs guidance on retries, queue depth, and dead-letter queues; a frontend must distinguish browser telemetry from server telemetry. **Scope must fit the workload kind** instead of copying a single directory tree into every project.
 
-### Ví dụ repository sau khi sinh
+### Example Generated Repository
 
 ~~~text
 orders-api/
@@ -74,63 +74,63 @@ orders-api/
 └── Dockerfile
 ~~~
 
-`observability/dashboard.json` chỉ có ý nghĩa khi tổ chức định nghĩa được dashboard-as-code và hệ thống có cơ chế nạp/đồng bộ file đó. Nếu dashboard được cấp qua API của nền tảng, template có thể sinh **metadata/truy cập** thay cho file JSON. Không nên tạo file trang trí mà không thành phần nào sử dụng.
+`observability/dashboard.json` only makes sense when the organization supports dashboard-as-code and has a mechanism to ingest/sync that file. If dashboards are provisioned via a platform API, the template can generate **metadata/access links** instead of a JSON file. Avoid generating decorative files that no component uses.
 
-## 3. Luồng sinh artifact: từ input đến sản phẩm vận hành
+## 3. Artifact Generation Flow: From Input to Operational Product
 
-Template nhận một bộ tham số đã được xác thực. Cùng một tập định danh đã chuẩn hóa phải được truyền cho các bước render, repository, catalog và provisioning, thay vì mỗi bước tự ghép tên.
+The template receives a validated parameter set. The exact same normalized identifiers must flow into rendering, repository creation, catalog registration, and provisioning, rather than having each step re-assemble names independently.
 
-| Thuộc tính nguồn | Ví dụ | Sử dụng |
+| Source Attribute | Example | Usage |
 | --- | --- | --- |
 | `serviceName` | `orders-api` | Repository, artifact, `service.name`, component name |
-| `displayName` | `Orders API` | Tiêu đề README và catalog |
-| `ownerTeam` | `group:default/team-checkout` | Ownership catalog, chính sách repo, hỗ trợ |
-| `templateVersion` | `2.1.0` | Audit, kiểm thử đầu ra, hướng dẫn nâng cấp |
-| `dataClassification` | `internal` | Repo visibility, logging, truy cập, telemetry |
-| `deploymentTarget` | `kubernetes` | Manifest/CD, tài liệu triển khai, đường dẫn dashboard |
-| `repositoryUrl` | URL thật sau khi tạo | Liên kết README/catalog, kết quả workflow |
-| `catalogRef` | Ref thật sau khi đăng ký | Kết quả self-service, backlink portal |
+| `displayName` | `Orders API` | README and catalog titles |
+| `ownerTeam` | `group:default/team-checkout` | Catalog ownership, repo policies, support |
+| `templateVersion` | `2.1.0` | Auditing, output testing, upgrade guidance |
+| `dataClassification` | `internal` | Repo visibility, logging, access, telemetry |
+| `deploymentTarget` | `kubernetes` | Manifests/CD, deployment docs, dashboard paths |
+| `repositoryUrl` | Real URL after creation | README/catalog links, workflow results |
+| `catalogRef` | Real ref after registration | Self-service output, portal backlinks |
 
-Các giá trị như `repositoryUrl` chỉ biết chắc chắn **sau bước tạo repository**. Nếu file cần URL, có thể render lần hai hoặc cập nhật bằng đầu ra thực tế trong bước có kiểm soát. Không công bố liên kết được tự suy đoán như thể đã tồn tại.
+Values like `repositoryUrl` are only known for certain **after repository creation**. If files need the URL, perform a second render pass or update them with real outputs in a controlled step. Never publish guessed URLs as if they already exist.
 
 ~~~mermaid
 flowchart TD
-    A[Portal / Self-service API] --> B[Xác thực tham số & quyền]
-    B --> C[Resolve định danh thống nhất]
-    C --> D[Render skeleton và artifact]
-    D --> E[Kiểm định file & cú pháp]
-    E --> F[Tạo repository và policy]
-    F --> G[Thiết lập pipeline / CD]
-    G --> H[Đăng ký service catalog]
-    H --> I[Kết nối quan sát & links]
-    I --> J[Đánh giá điều kiện READY]
-    J --> K[Trả URL, owner và hướng dẫn]
+    A[Portal / Self-service API] --> B[Validate parameters & permissions]
+    B --> C[Resolve unified identifiers]
+    C --> D[Render skeleton and artifacts]
+    D --> E[Verify files & syntax]
+    E --> F[Create repository and policies]
+    F --> G[Configure pipeline / CD]
+    G --> H[Register service catalog]
+    H --> I[Wire observability & links]
+    I --> J[Evaluate READY criteria]
+    J --> K[Return URLs, owner, and guide]
 ~~~
 
-Tách rõ **render** khỏi **provisioning**. Render tạo file theo template đã duyệt; provisioning tương tác với Git hosting, CI, catalog, registry và hạ tầng. Mỗi bước có trạng thái và đầu ra riêng. Khi đăng ký catalog thất bại nhưng repo đã tồn tại, hệ thống cần biết phải thử lại bước nào, không xóa hoặc tạo repo khác một cách mù quáng.
+Clearly separate **rendering** from **provisioning**. Rendering creates files from an approved template; provisioning interacts with Git hosting, CI, catalog, registries, and infrastructure. Each step maintains its own state and outputs. If catalog registration fails after the repo already exists, the system must know which step to retry rather than deleting or recreating another repository blindly.
 
-## 4. Sinh pipeline CI: bắt đầu bằng hành vi có thể kiểm chứng
+## 4. Generating CI Pipelines: Start with Verifiable Behavior
 
-Pipeline mẫu cần chứng minh repository mới là điểm khởi đầu **có thể phát triển được**. Bộ kiểm tra tối thiểu thường gồm cài dependency có khóa phiên bản, lint/format check, unit test, build và quét những rủi ro cơ bản theo policy.
+The template pipeline must prove that the new repository is a **developable starting point**. A baseline check suite typically includes locked dependency installation, lint/format checks, unit tests, build, and basic policy risk scans.
 
-**Luồng tham khảo cho HTTP service:**
+**Reference flow for an HTTP service:**
 
-| Giai đoạn | Mục đích | Điều kiện để qua |
+| Stage | Purpose | Passing Condition |
 | --- | --- | --- |
-| Checkout | Lấy đúng revision đang kiểm tra | Runner chỉ có quyền đọc mã nguồn |
-| Dependency install | Cài dependency tái lập từ lockfile | Không thay đổi dependency ngoài ý muốn |
-| Static checks | Lint, typecheck, kiểm tra cấu hình | Không có lỗi vi phạm tiêu chuẩn |
-| Tests | Unit và integration thích hợp với CI | Test xanh, kết quả có thể xem |
-| Build | Tạo artifact hoặc image từ revision đã kiểm tra | Artifact được tạo thành công |
-| Security checks | Dependency, secret, IaC/container scan theo chuẩn | Không vượt ngưỡng chặn đã công bố |
-| Publication | Đưa artifact hợp lệ vào registry | Chỉ chạy ở ngữ cảnh được cấp quyền |
-| Deployment | Triển khai đúng môi trường, theo chính sách | Có bằng chứng triển khai, rollback/health check |
+| Checkout | Fetch exact revision under test | Runner has read-only source access |
+| Dependency install | Reproducibly install dependencies from lockfile | No unintended dependency drift |
+| Static checks | Lint, typecheck, config validation | Zero standards violations |
+| Tests | Unit and CI-appropriate integration tests | Green tests, viewable results |
+| Build | Produce artifact or image from checked revision | Artifact built successfully |
+| Security checks | Dependency, secret, IaC/container scans per standard | No findings above blocking threshold |
+| Publication | Push valid artifacts to registry | Runs only in authorized contexts |
+| Deployment | Deploy to target environment per policy | Deployment evidence, rollback/health checks |
 
-**Không cấp quyền publish/deploy cho pull request chưa được tin cậy.** Các bước có credential nên ở pipeline/job riêng và chỉ chạy sau kiểm tra, phê duyệt hay bảo vệ môi trường phù hợp.
+**Never grant publish/deploy permissions to untrusted pull requests.** Credentialed steps should reside in separate pipelines/jobs and run only after appropriate checks, approvals, or environment protections.
 
-### Ví dụ GitHub Actions cho CI tối thiểu
+### Example Minimal GitHub Actions CI
 
-Đoạn dưới minh họa cấu trúc workflow khi template Node.js đã sinh các script `lint`, `test`, `build`, file `.nvmrc` và `package-lock.json` tương ứng:
+The snippet below illustrates the workflow structure when a Node.js template generates matching `lint`, `test`, and `build` scripts, `.nvmrc`, and `package-lock.json`:
 
 ~~~yaml
 name: Verify service
@@ -168,95 +168,95 @@ jobs:
         run: npm run build
 ~~~
 
-Ở đây `@v4` chỉ minh họa cách tham chiếu action. Khi triển khai thật, tổ chức nên **pin action bằng commit SHA đã phê duyệt** và có quy trình cập nhật SHA, cùng chính sách runner, quyền action, network và dependency. Bản sinh ra phải được kiểm thử trên chính template version đó, thay vì giả định mọi project Node đều có các script giống nhau.
+Here `@v4` merely illustrates how actions are referenced. In real deployments, organizations should **pin actions by approved commit SHA** with an SHA update process, alongside runner, action permission, network, and dependency policies. Generated outputs must be tested on that exact template version rather than assuming every Node project shares identical scripts.
 
-Mẫu workflow trên cố ý **không có bí mật hoặc quyền ghi registry**. Một pipeline phát hành có thể dùng workflow gọi lại thành phần CI dùng chung, chỉ chạy khi có merge/tag theo chính sách, kiểm tra provenance và đăng nhập registry qua danh tính workload/OIDC ngắn hạn. Nên tham chiếu image qua **digest bất biến** ở bước triển khai, không xem tag `latest` là bằng chứng của bản build.
+The sample workflow intentionally **contains no secrets or registry write permissions**. A release pipeline can call a shared CI component, run only on merges/tags per policy, verify provenance, and authenticate to registries via short-lived workload identity/OIDC. Reference images by **immutable digest** at deployment rather than treating the `latest` tag as build proof.
 
-### Các quyết định quan trọng khi thiết kế pipeline
+### Key Pipeline Design Decisions
 
-- **Branch protection:** yêu cầu các job kiểm định bắt buộc xanh trước khi merge; người tạo template không được lách policy bằng cách bỏ tên job.
-- **Quyền tối thiểu:** `permissions: contents: read` là mặc định cho CI đọc mã; cấp quyền ghi hoặc `id-token: write` chỉ cho job thực sự cần và trong ngữ cảnh đã bảo vệ.
-- **Tách trusted/untrusted:** mã từ fork hoặc pull request không được tùy ý truy cập secret, token, runner đặc quyền hay bước phát hành.
-- **Dependency lock:** file lock được tạo cùng skeleton; `npm ci` phải chạy được mà không âm thầm viết lại package versions.
-- **Cache:** key cache dựa trên lockfile và ngữ cảnh phù hợp; cache giúp tốc độ nhưng không được coi là nguồn đáng tin cho artifact phát hành.
-- **Artifact:** ghi lại commit SHA, template version, kết quả scan, digest và môi trường phát hành; chính sách lưu giữ phù hợp dữ liệu.
-- **Failure handling:** timeout, retry có giới hạn, log dễ tra cứu và nguyên nhân thất bại rõ ràng; không tự retry lệnh tạo tài nguyên thiếu idempotency.
+- **Branch protection:** require mandatory verification jobs to pass before merge; template users must not bypass policy by renaming or deleting job names.
+- **Least privilege:** `permissions: contents: read` is the default for read-only CI; grant write permissions or `id-token: write` only to jobs that genuinely need them in protected contexts.
+- **Trusted/untrusted isolation:** code from forks or pull requests must not gain arbitrary access to secrets, tokens, privileged runners, or release steps.
+- **Dependency lock:** the lockfile is generated alongside the skeleton; `npm ci` must succeed without silently rewriting package versions.
+- **Caching:** cache keys derive from the lockfile and appropriate context; caching improves speed but must never be treated as an authoritative source for release artifacts.
+- **Artifacts:** record commit SHA, template version, scan results, digest, and release environment; retention policies match data classification.
+- **Failure handling:** timeouts, bounded retries, searchable logs, and clear failure reasons; never auto-retry non-idempotent resource-creation commands.
 
-### Khi nào nên dùng workflow dùng chung?
+### When to Use Shared Workflows?
 
-Nếu nhiều template cùng kiểm tra Node.js, quét bảo mật và xuất SBOM, hãy đặt logic ổn định trong **reusable workflow/component có phiên bản** do đội nền tảng duy trì. Template chỉ cần sinh lời gọi, tham số và policy phù hợp. Cách này giảm việc sửa cùng một lỗi trong hàng trăm repo.
+If multiple templates run Node.js checks, security scans, and SBOM generation, place stable logic in a **versioned reusable workflow/component** maintained by the platform team. Templates only need to generate the call, parameters, and appropriate policy hooks. This avoids fixing the same bug across hundreds of repositories.
 
-Tuy nhiên, version của reusable workflow phải được pin hoặc kiểm soát rollout. Nếu mọi repo tự động dùng nhánh `main` của workflow chung, một lần thay đổi có thể làm hỏng đồng loạt pipeline. Cần kiểm thử tương thích, thông báo thay đổi và cơ chế rollback.
+However, reusable workflow versions must be pinned or have controlled rollouts. If every repo tracks the `main` branch of a shared workflow, a single change can break pipelines across the fleet simultaneously. Compatibility tests, change notices, and rollback mechanisms are essential.
 
-## 5. Sinh tài liệu: từ repository trống đến lần chạy đầu tiên
+## 5. Generating Documentation: From Empty Repo to First Run
 
-README được tạo sẵn là **giao diện đầu tiên của dịch vụ**. Người dùng nên clone, cài, chạy test, khởi động dev và tìm được nơi nhờ hỗ trợ mà không cần đọc nguồn template. Tài liệu không chỉ dành cho người viết mã; người trực sự cố và đội phụ thuộc cũng cần biết dịch vụ này thuộc ai.
+The generated README is the **service's primary interface**. Users should be able to clone, install, run tests, start locally, and find support without reading template source code. Documentation is not just for code authors; incident responders and dependent teams also need to know who owns the service.
 
-### Bộ tài liệu tối thiểu
+### Minimal Documentation Set
 
-| File | Câu hỏi phải trả lời | Chủ thể duy trì |
+| File | Questions It Must Answer | Maintainer |
 | --- | --- | --- |
-| `README.md` | Đây là gì, làm sao chạy/test, liên kết CI/catalog? | Đội sở hữu dịch vụ |
-| `docs/configuration.md` | Cấu hình nào bắt buộc, giá trị mặc định, secret lấy qua đâu? | Đội ứng dụng + nền tảng |
-| `docs/operations.md` | Health check, dashboard, logs, deploy/rollback, escalation ở đâu? | On-call/service owner |
-| `docs/architecture.md` | Ranh giới dịch vụ, dependency, luồng dữ liệu chính ra sao? | Đội sở hữu dịch vụ |
-| `CODEOWNERS` | Ai review thay đổi ở các đường dẫn nhạy cảm? | Nhóm được cấp quyền trên Git host |
+| `README.md` | What is this, how to run/test, where are CI/catalog links? | Service owning team |
+| `docs/configuration.md` | Which configs are required, defaults, where to get secrets? | App team + platform |
+| `docs/operations.md` | Where are health checks, dashboards, logs, deploy/rollback, escalation? | On-call / service owner |
+| `docs/architecture.md` | What are the service boundaries, dependencies, and main data flows? | Service owning team |
+| `CODEOWNERS` | Who reviews changes to sensitive paths? | Authorized groups on Git host |
 
-Không nên tự sinh “kiến trúc hoàn chỉnh” cho ứng dụng chưa tồn tại. Với tài liệu kiến trúc, tạo khuôn rõ phần bắt buộc đội ứng dụng bổ sung; phân biệt dữ liệu đã biết từ template với quyết định đang chờ thiết kế.
+Do not auto-generate a "complete architecture" for an application that does not exist yet. For architecture docs, create clear sections for the app team to fill in, distinguishing facts known from the template from pending design decisions.
 
-### Ví dụ README sau render
+### Example Rendered README
 
 ~~~markdown
 # Orders API
 
-HTTP API cho nghiệp vụ đơn hàng.
+HTTP API for order workflows.
 
 - Owner: group:default/team-checkout
-- Catalog: liên kết được cập nhật sau khi đăng ký thành công
-- CI: liên kết được cập nhật sau khi tạo pipeline thành công
+- Catalog: link updated upon successful registration
+- CI: link updated upon successful pipeline creation
 
-## Chạy cục bộ
+## Local Development
 
-1. Cài phiên bản Node.js được khai báo trong .nvmrc.
-2. Chạy npm ci.
-3. Sao chép .env.example thành .env và chỉnh thông số không nhạy cảm.
-4. Chạy npm test rồi npm run dev.
-5. Kiểm tra GET /healthz.
+1. Install the Node.js version specified in .nvmrc.
+2. Run npm ci.
+3. Copy .env.example to .env and adjust non-sensitive parameters.
+4. Run npm test followed by npm run dev.
+5. Check GET /healthz.
 
-## Cấu hình
+## Configuration
 
-Xem docs/configuration.md. Không commit secret hoặc .env.
+See docs/configuration.md. Never commit secrets or .env.
 
-## Vận hành
+## Operations
 
-Xem docs/operations.md để tìm dashboard, log, trace và hướng dẫn xử lý sự cố.
+See docs/operations.md for dashboards, logs, traces, and troubleshooting guides.
 ~~~
 
-Đây là **mẫu minh họa trước bước cập nhật liên kết**. Khi bàn giao trạng thái `READY`, những trường mà hợp đồng yêu cầu phải có liên kết thật hoặc phải hiển thị minh bạch là “chưa được cấp”; không nên để URL ví dụ hoặc `TODO` trông như liên kết đã hoạt động. Các lệnh và endpoint trong README phải tồn tại trong repo được sinh và được kiểm thử tự động.
+This is an **illustrative example prior to link updates**. When handing off a `READY` state, contract-required fields must hold real links or clearly show "not yet provisioned"—avoid leaving example URLs or `TODO` strings that look like working links. Commands and endpoints in the README must exist in the generated repo and be covered by automated tests.
 
-### Chú ý khi sinh tài liệu có biến động
+### Considerations for Generating Dynamic Documentation
 
-**Liên kết:** repository, CI, catalog, dashboard và runbook ngoài repo nên dùng URL được trả về từ hệ thống thật; nếu chưa được cấp, cung cấp trạng thái và hướng dẫn bước tiếp theo.
+**Links:** external links to repositories, CI, catalog, dashboards, and runbooks should use URLs returned by real systems; if not provisioned yet, show status and next steps.
 
-**Đội sở hữu:** tên owner phải từ danh mục nhóm hợp lệ; không tự tạo địa chỉ email hay kênh chat. Khi không biết lịch trực, trỏ tới nơi tra cứu on-call được tổ chức quản lý.
+**Owning team:** owner names must come from valid group directories; never invent email addresses or chat channels. When on-call schedules are unknown, link to the organization's managed on-call lookup directory.
 
-**Bí mật:** `.env.example` chứa tên biến và giá trị mẫu **không nhạy cảm**. Tài liệu chỉ mô tả cách xin/quản lý secret qua nền tảng; không dán token thật vào README, YAML hay ví dụ log.
+**Secrets:** `.env.example` contains variable names and **non-sensitive** sample values. Docs should only describe how to request/manage secrets via the platform; never paste real tokens into READMEs, YAML, or log examples.
 
-**Thao tác phá hủy:** lệnh reset database, xóa namespace hay rollback lớn phải được giải thích điều kiện và quyền, không đưa làm bước mặc định trong phần “Quick start”.
+**Destructive operations:** database resets, namespace deletions, or major rollbacks must explain preconditions and permissions—never list them as default steps in "Quick start."
 
-**Tính cập nhật:** phiên bản runtime, đường dẫn dashboard và lệnh triển khai cần được cập nhật qua PR khi golden path đổi; có owner chịu trách nhiệm kiểm tra link và nội dung.
+**Freshness:** runtime versions, dashboard paths, and deployment commands need PR updates when the golden path changes, with clear ownership for verifying links and content.
 
-### Runbook ban đầu nên có gì?
+### What Should the Initial Runbook Include?
 
-Một `docs/operations.md` đủ hữu ích có thể gồm: trạng thái health/readiness, nguồn metric/log/trace, dashboard chính, định nghĩa mức độ cảnh báo, cách xác nhận deployment mới, cách rollback đã duyệt, phụ thuộc thiết yếu và đường dẫn escalation. Các phần chưa được xác định phải đánh dấu **chưa cấu hình** theo cách có thể nhận biết; không bịa ra SLO hay lịch on-call.
+A useful `docs/operations.md` can cover: health/readiness endpoints, metric/log/trace sources, primary dashboards, alert severity definitions, how to verify a new deployment, approved rollback procedures, critical dependencies, and escalation paths. Sections not yet configured must be clearly marked **not configured**; never fabricate SLOs or on-call rotations.
 
-## 6. Sinh và đăng ký thông tin service catalog
+## 6. Generating and Registering Service Catalog Metadata
 
-Service catalog cung cấp bản đồ nội bộ: dịch vụ nào đang tồn tại, ai sở hữu, thuộc hệ thống nào, dùng API/tài nguyên gì và tìm code, tài liệu, dashboard ở đâu. Template giúp mọi dịch vụ bắt đầu với metadata tối thiểu có chất lượng.
+The service catalog provides an internal map: which services exist, who owns them, which system they belong to, what APIs/resources they use, and where to find code, docs, and dashboards. Templates ensure every service starts with quality baseline metadata.
 
-### Entity và metadata khởi tạo
+### Initial Entity and Metadata
 
-Nếu nền tảng dùng Backstage-compatible catalog, template có thể sinh file sau (đã được render cho `orders-api`):
+If the platform uses a Backstage-compatible catalog, the template can generate the following file (rendered for `orders-api`):
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -264,7 +264,7 @@ kind: Component
 metadata:
   name: orders-api
   title: Orders API
-  description: HTTP API cho nghiệp vụ đơn hàng
+  description: HTTP API for order workflows
   annotations:
     github.com/project-slug: example-org/orders-api
 spec:
@@ -273,65 +273,65 @@ spec:
   owner: group:default/team-checkout
 ~~~
 
-Đây là ví dụ **Backstage Component**, không phải schema chung của mọi service catalog. `example-org` là tổ chức Git minh họa; khi chạy thật, `github.com/project-slug` phải lấy từ repository đã tạo. Entity `group:default/team-checkout` phải thực sự tồn tại và được nền tảng xác minh quyền sở hữu.
+This is a **Backstage Component** example, not a universal schema for all service catalogs. `example-org` is an illustrative Git organization; in real execution, `github.com/project-slug` must come from the created repository. The `group:default/team-checkout` entity must actually exist and have its ownership verified by the platform.
 
-| Trường | Ý nghĩa | Yêu cầu kiểm tra |
+| Field | Meaning | Validation Requirement |
 | --- | --- | --- |
-| `metadata.name` | ID thành phần dùng tra cứu | Hợp lệ, duy nhất trong loại/namespace |
-| `metadata.title` | Tên dễ đọc | Có thể khác slug mà không làm đổi ID |
-| `metadata.description` | Mục đích | Không để chuỗi mơ hồ mặc định sau khi bàn giao |
-| `spec.type` | Dạng thành phần | Thuộc loại catalog hỗ trợ |
-| `spec.lifecycle` | Giai đoạn vận hành | Giá trị phù hợp thực tế: thử nghiệm, production, deprecated... |
-| `spec.owner` | Đội chịu trách nhiệm | Tham chiếu group hợp lệ và được ủy quyền |
-| `annotations` | Liên kết tích hợp | Đúng định dạng của plugin/tích hợp đang bật |
+| `metadata.name` | Component lookup ID | Valid, unique within kind/namespace |
+| `metadata.title` | Human-readable title | Can differ from slug without changing ID |
+| `metadata.description` | Purpose | Not left as a vague default after handoff |
+| `spec.type` | Component kind | Supported catalog type |
+| `spec.lifecycle` | Operational stage | Realistic value: experimental, production, deprecated, etc. |
+| `spec.owner` | Responsible team | Valid, authorized group reference |
+| `annotations` | Integration links | Matches enabled plugin/integration format |
 
-Các tham chiếu như `system`, `dependsOn`, `providesApis` và `consumesApis` có thể sinh **khi nguồn dữ liệu xác thực đã có**. Đừng đưa dependency hoặc API không tồn tại chỉ để file trông đầy đủ.
+References like `system`, `dependsOn`, `providesApis`, and `consumesApis` can be generated **only when verified source data exists**. Never add non-existent dependencies or APIs just to make the file look complete.
 
-### Hai lớp trách nhiệm: file và thao tác đăng ký
+### Two Responsibility Layers: File and Registration Action
 
-Sinh `catalog-info.yaml` không đồng nghĩa dịch vụ đã xuất hiện trong portal. Cần có bước đăng ký location/entity qua cơ chế catalog, hoặc một bộ thu nhận tự động theo quy ước tổ chức, và xác minh entity đã được xử lý thành công.
+Generating `catalog-info.yaml` does not mean the service has appeared in the portal. There must be a step to register the location/entity via catalog mechanisms—or an automated ingestion process per organizational convention—followed by verification that the entity was processed successfully.
 
 ~~~mermaid
 sequenceDiagram
     participant P as IDP Scaffolder
     participant G as Git Provider
     participant C as Service Catalog
-    P->>G: Tạo repository và ghi catalog-info.yaml
-    G-->>P: repository URL thực tế
-    P->>C: Đăng ký location/entity
-    C-->>P: Catalog reference hoặc lỗi
-    P->>C: Đọc lại entity và kiểm tra owner
-    C-->>P: Entity khả dụng
+    P->>G: Create repository and write catalog-info.yaml
+    G-->>P: Real repository URL
+    P->>C: Register location/entity
+    C-->>P: Catalog reference or error
+    P->>C: Read back entity and verify owner
+    C-->>P: Entity available
 ~~~
 
-Tình huống đăng ký thất bại sau khi tạo repo là lỗi **một phần**: repo vẫn tồn tại, workflow cần lưu output và cho phép retry đăng ký catalog có kiểm soát. Không gửi lại yêu cầu tạo repo chỉ vì không tìm được entity trong catalog.
+Registration failing after repo creation is a **partial failure**: the repo still exists, so the workflow must persist outputs and permit controlled retries of catalog registration. Never re-submit repo creation just because an entity could not be found in the catalog.
 
-### Các liên kết nên đưa vào catalog
+### Links to Include in the Catalog
 
-Chỉ thêm liên kết khi có đối tượng thật và chính sách cho phép: source repo, CI, tài liệu, runbook, dashboard/log/trace, kênh hỗ trợ hoặc endpoint API. Hệ thống có thể dùng annotations, links hoặc plugin riêng; template cần tuân theo schema nền tảng đang triển khai.
+Add links only when real objects exist and policy permits: source repo, CI, documentation, runbooks, dashboards/logs/traces, support channels, or API endpoints. Systems may rely on annotations, links, or custom plugins; the template must follow the deployed platform's schema.
 
-Metadata catalog nên được lưu gần mã nguồn để đội sở hữu có thể cập nhật bằng pull request; những trường do chính sách trung tâm quyết định, như quyền tài nguyên hay nhãn phân loại nhạy cảm, vẫn phải được kiểm soát từ nguồn đáng tin cậy.
+Catalog metadata should live alongside source code so owning teams can update it via pull requests; centrally governed fields such as resource permissions or sensitivity labels must remain controlled by authoritative sources.
 
-## 7. Sinh cấu hình quan sát mặc định
+## 7. Generating Default Observability Configuration
 
-**Observability** giúp trả lời: dịch vụ có khỏe không, phản hồi chậm ở đâu, lỗi bắt đầu khi nào và yêu cầu nào gây lỗi? Template nên tạo khả năng quan sát ngay từ lần chạy đầu tiên, nhưng không gây chi phí dữ liệu quá cao hoặc ghi thông tin nhạy cảm.
+**Observability** answers: is the service healthy, where is it slow, when did errors start, and which requests are failing? Templates should provide out-of-the-box observability from the very first run without incurring excessive data costs or logging sensitive information.
 
-Ba nguồn tín hiệu cơ bản:
+Three foundational signal sources:
 
-| Tín hiệu | Câu hỏi | Mặc định nên có |
+| Signal | Question | Recommended Defaults |
 | --- | --- | --- |
-| Metrics | Tỷ lệ lỗi, độ trễ, lưu lượng, mức bão hòa thế nào? | Request count, duration histogram, error count; runtime/resource metrics phù hợp |
-| Logs | Điều gì đã xảy ra tại một thời điểm? | Log có cấu trúc với level, timestamp, service, trace correlation |
-| Traces | Yêu cầu đi qua những thành phần nào? | Span inbound/outbound và trace context giữa các dịch vụ |
+| Metrics | What are the error rate, latency, traffic, and saturation? | Request count, duration histogram, error count; relevant runtime/resource metrics |
+| Logs | What happened at a specific point in time? | Structured logs with level, timestamp, service, and trace correlation |
+| Traces | Which components did a request traverse? | Inbound/outbound spans and cross-service trace context propagation |
 
-Hình ảnh trạng thái kết hợp tốt nhất khi cả ba loại cùng sử dụng **định danh dịch vụ, môi trường và phiên bản**.
+Operational visibility works best when all three signals share the same **service identity, environment, and version**.
 
-### Quy ước danh tính telemetry
+### Telemetry Identity Conventions
 
-Với hệ sinh thái OpenTelemetry, template có thể thống nhất resource attributes và tham số cho exporter. Ví dụ file `.env.example` ở môi trường phát triển:
+In the OpenTelemetry ecosystem, templates can standardize resource attributes and exporter settings. Example `.env.example` for local development:
 
 ~~~dotenv
-# Dùng cho local development; endpoint collector chỉ là ví dụ.
+# Used for local development; collector endpoint is illustrative.
 OTEL_SERVICE_NAME=orders-api
 OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=local,service.version=dev
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
@@ -340,22 +340,22 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.10
 ~~~
 
-Những biến này chỉ cấu hình SDK/agent **nếu ứng dụng thực sự đã tích hợp OpenTelemetry**. Generator phải sinh instrumentation hoặc nối agent được hỗ trợ; đặt biến môi trường thôi không tự sinh ra metrics, spans hay logs. Bản địa chỉ collector local phải được đổi sang endpoint theo policy cho dev/staging/production, và phải cấu hình network/TLS/xác thực khi phù hợp.
+These variables only configure the SDK/agent **if the application actually integrates OpenTelemetry**. The generator must wire up supported instrumentation or attach a supported agent; setting environment variables alone does not emit metrics, spans, or logs. Local collector addresses must be swapped for policy-defined endpoints in dev/staging/production with appropriate network/TLS/authentication settings.
 
-Khi triển khai thực tế, service identity thường gồm:
+In real deployments, service identity typically includes:
 
-- `service.name`: tên canonical ổn định (`orders-api`).
-- `service.version`: phiên bản hoặc revision đang chạy; nên gắn được với artifact/deployment.
-- `deployment.environment.name`: `dev`, `staging`, `production` hoặc quy ước chuẩn của tổ chức.
-- Thuộc tính ownership/team do tổ chức định nghĩa: dùng đúng key và taxonomy được tài liệu hóa, không tùy tiện đổi nhãn qua từng template.
+- `service.name`: stable canonical name (`orders-api`).
+- `service.version`: running version or revision; should tie back to the artifact/deployment.
+- `deployment.environment.name`: `dev`, `staging`, `production`, or organizational convention.
+- Organization-defined ownership/team attributes: use documented keys and taxonomies rather than inventing ad-hoc labels across templates.
 
-Cần phân biệt **trường do OpenTelemetry chuẩn hóa** với nhãn nội bộ riêng. Một ví dụ YAML theo DSL của tổ chức không tự động trở thành cấu hình chuẩn của OTel Collector.
+Distinguish **OpenTelemetry standard attributes** from internal custom labels. A sample YAML using an organization's internal DSL does not automatically constitute a valid OTel Collector configuration.
 
-### Instrumentation và correlation
+### Instrumentation and Correlation
 
-Với HTTP service, template nên cung cấp instrumentation cho request inbound, HTTP/database client khi thích hợp và khả năng truyền trace context qua chuẩn được nền tảng chọn (ví dụ W3C Trace Context). Logs có cấu trúc nên chứa `trace_id` và `span_id` khi request đang nằm trong trace để có thể đi từ lỗi log sang trace.
+For HTTP services, templates should include instrumentation for inbound requests, HTTP/database clients where applicable, and trace context propagation via the platform's chosen standard (such as W3C Trace Context). Structured logs should include `trace_id` and `span_id` when a request executes within a trace so engineers can pivot from log errors to traces.
 
-Ví dụ log **đã được làm sạch**:
+Example **scrubbed** log entry:
 
 ~~~json
 {
@@ -370,66 +370,66 @@ Ví dụ log **đã được làm sạch**:
 }
 ~~~
 
-`trace_id` chỉ là một giá trị ví dụ. Không đưa authorization header, access token, password, request body chứa dữ liệu cá nhân hoặc thông tin thanh toán vào logs/spans. Nếu bắt buộc ghi định danh nghiệp vụ để điều tra, cần xem xét tính nhạy cảm, retention và kỹ thuật che/hàm băm được phê duyệt.
+`trace_id` is an example value. Never log authorization headers, access tokens, passwords, or request bodies containing personal or payment data in logs or spans. If recording business identifiers is mandatory for investigation, evaluate sensitivity, retention, and approved masking/hashing techniques.
 
-### Độ phân giải, cardinality và chi phí
+### Resolution, Cardinality, and Cost Control
 
-- **Route template:** gắn nhãn `/orders/{id}` (hoặc dạng route chuẩn của framework) thay vì URL chứa order ID ngẫu nhiên.
-- **Tránh nhãn không giới hạn:** không gắn user ID, session ID, email, request ID làm metric label vì gây cardinality cao.
-- **Sampling:** có thể giảm tỷ lệ trace theo môi trường và nhu cầu; cần giữ tương quan parent/child và xét các luồng quan trọng trước khi hạ mức lấy mẫu.
-- **Retention:** logs, metrics, traces có thời hạn lưu khác nhau theo loại dữ liệu, chi phí và yêu cầu tuân thủ.
-- **PII và secrets:** lọc tại ứng dụng và collector nếu có, nhưng ưu tiên **không phát sinh** dữ liệu nhạy cảm ngay từ đầu.
+- **Route templates:** label `/orders/{id}` (or standard framework route patterns) instead of raw URLs containing random order IDs.
+- **Avoid unbounded labels:** never attach user IDs, session IDs, emails, or request IDs as metric labels due to high cardinality.
+- **Sampling:** trace sampling rates can vary by environment and need; preserve parent/child correlation and account for critical flows before lowering sampling.
+- **Retention:** logs, metrics, and traces carry different retention periods based on data type, cost, and compliance requirements.
+- **PII and secrets:** scrub at the application and collector if available, but prioritize **never emitting** sensitive data in the first place.
 
-Số liệu nên có **kích thước nhãn nhỏ và có kiểm soát**. Một metric về thời gian phản hồi thường cần môi trường, dịch vụ, phương thức, mẫu route, status group; nó hiếm khi cần từng URL thực tế.
+Metrics should keep **small, bounded label dimensions**. A latency metric typically needs environment, service, method, route template, and status group; it rarely needs every concrete URL.
 
-### Dashboard và cảnh báo mặc định
+### Default Dashboards and Alerts
 
-Một dashboard khởi tạo cho HTTP service có thể hiển thị:
+An initial dashboard for an HTTP service can display:
 
-| Nhóm biểu đồ | Gợi ý chỉ số | Mục đích |
+| Chart Group | Suggested Metrics | Purpose |
 | --- | --- | --- |
-| Traffic | Requests/second theo route template | Biết mức tải |
-| Errors | 5xx rate và tỷ lệ 5xx | Phát hiện lỗi phía dịch vụ |
-| Latency | p50/p95/p99 duration (histogram phù hợp) | Nhận diện chậm trễ |
-| Saturation | CPU, memory, connection pool, queue depth nếu có | Đánh giá giới hạn tài nguyên |
-| Release | Version/revision và mốc deployment | Liên hệ thay đổi với sự cố |
-| Dependencies | Lỗi, timeout của downstream | Khoanh vùng nguyên nhân |
+| Traffic | Requests/second by route template | Understand load |
+| Errors | 5xx rate and 5xx percentage | Detect service-side failures |
+| Latency | p50/p95/p99 duration (proper histograms) | Identify slowdowns |
+| Saturation | CPU, memory, connection pool, queue depth if applicable | Assess resource headroom |
+| Releases | Version/revision and deployment markers | Correlate changes with incidents |
+| Dependencies | Downstream errors and timeouts | Isolate root causes |
 
-Không tự sinh SLO số học hoặc paging alert production chưa được đội sở hữu chấp nhận. Với dịch vụ thử nghiệm, template có thể tạo dashboard sẵn và cảnh báo cơ bản không paging; alert production phải được thiết kế theo độ tin cậy cần thiết, lịch trực và noise budget. Khi service lên production, các tiêu chí uptime/latency/error budget cần được phê duyệt, sau đó mới cấu hình cảnh báo burn-rate nếu phù hợp.
+Do not auto-generate numeric SLOs or paging production alerts that the owning team has not accepted. For experimental services, templates can provision a ready dashboard and basic non-paging alerts; production alerts must be designed around required reliability, on-call rotations, and noise budgets. Once a service reaches production, uptime/latency/error-budget targets should be approved before configuring burn-rate alerts where appropriate.
 
-Dashboard có thể được tạo từ IaC/dashboard-as-code hoặc API. Link trong catalog/README phải trỏ đến dashboard đã được cấp thực tế, và quyền xem dashboard cần phù hợp với nhóm chủ sở hữu.
+Dashboards can be created via IaC/dashboard-as-code or APIs. Links in the catalog/README must point to actually provisioned dashboards, and dashboard viewing permissions should match the owning team.
 
-## 8. Gắn bốn nhóm artifact vào cùng một pipeline khởi tạo
+## 8. Tying All Four Artifact Groups Into One Initialization Pipeline
 
-Một workflow ổn định phải kiểm tra quan hệ giữa các file và các hệ thống sau render. Đừng coi nhiệm vụ kết thúc ở việc có đủ file trên ổ đĩa.
+A robust workflow must verify relationships between files and systems after rendering. Do not treat the job as done simply because files exist on disk.
 
-**Các bước đề xuất:**
+**Recommended steps:**
 
-1. Kiểm tra input và authorization. Resolve tên repo, component, telemetry identity và owner từ nguồn chính thức.
-2. Chọn template version được duyệt. Render skeleton, CI, docs, catalog metadata và config quan sát với một `renderContext` bất biến.
-3. Kiểm tra file: không còn placeholder thiếu dữ liệu, schema/YAML hợp lệ, CI tham chiếu script có thật, không chứa secret.
-4. Tạo repository và áp chính sách (visibility, branch protection, quyền nhóm).
-5. Kết nối CI/CD, registry, môi trường hoặc GitOps theo lựa chọn được phép.
-6. Đăng ký catalog; đọc lại entity; ghi nhận catalog ref.
-7. Cấp hoặc tìm dashboard/collector integration và xác minh identity đã cấu hình.
-8. Điền liên kết thật vào README/catalog hoặc đánh dấu rõ bước chưa hoàn tất; tổng hợp output cho portal.
+1. Validate inputs and authorization. Resolve repo name, component, telemetry identity, and owner from authoritative sources.
+2. Select the approved template version. Render skeleton, CI, docs, catalog metadata, and observability config using an immutable `renderContext`.
+3. Verify files: no missing placeholders, valid schemas/YAML, CI calls real scripts, no secrets present.
+4. Create repository and enforce policies (visibility, branch protection, team permissions).
+5. Connect CI/CD, registry, environments, or GitOps per allowed choices.
+6. Register catalog; read back entity; record catalog ref.
+7. Provision or locate dashboard/collector integration and verify configured identity.
+8. Populate real links in README/catalog or clearly flag incomplete steps; aggregate outputs for the portal.
 
-### Phân biệt mức hoàn thành
+### Distinguishing Completion Levels
 
-| Trạng thái | Điều kiện thực tế |
+| Status | Actual Condition |
 | --- | --- |
-| `VALIDATED` | Input, quyền và policy hợp lệ |
-| `RENDERED` | Bộ file được sinh và kiểm tra tĩnh thành công |
-| `REPOSITORY_CREATED` | Repository tồn tại, mã và policy cơ bản đã áp |
-| `PIPELINE_CONFIGURED` | CI được nhận diện và cấu hình đúng, chưa chắc đã chạy xanh |
-| `CATALOG_REGISTERED` | Entity đã xuất hiện hợp lệ trong catalog |
-| `OBSERVABILITY_CONFIGURED` | Integration/config đã cấp theo hợp đồng, chưa khẳng định có traffic |
-| `READY` | Mọi điều kiện bàn giao bắt buộc của template đã đạt |
-| `PARTIAL_FAILURE` | Có tài nguyên đã tạo nhưng một hoặc nhiều bước bắt buộc thất bại |
+| `VALIDATED` | Inputs, permissions, and policies are valid |
+| `RENDERED` | File tree generated and static checks passed |
+| `REPOSITORY_CREATED` | Repository exists with code and baseline policies applied |
+| `PIPELINE_CONFIGURED` | CI recognized and configured properly, not necessarily green yet |
+| `CATALOG_REGISTERED` | Entity exists validly in the catalog |
+| `OBSERVABILITY_CONFIGURED` | Integrations/configs provisioned per contract, traffic not yet confirmed |
+| `READY` | All mandatory handoff conditions of the template met |
+| `PARTIAL_FAILURE` | Some resources created, but one or more mandatory steps failed |
 
-Một template có thể định nghĩa **`READY` chỉ khi first green build thành công**, hoặc định nghĩa `READY` là bộ hạ tầng đã cấu hình và theo dõi “first green build” riêng. Lựa chọn nào cũng được nếu hợp đồng công bố rõ, API trả trạng thái chính xác và không tô hồng kết quả.
+A template may define **`READY` only once the first green build passes**, or define `READY` as baseline infrastructure configured while tracking "first green build" separately. Either choice works if the contract states it clearly, the API returns accurate status, and results are not overstated.
 
-### Kết quả bàn giao qua self-service API
+### Handoff Response via Self-Service API
 
 ~~~json
 {
@@ -444,81 +444,81 @@ Một template có thể định nghĩa **`READY` chỉ khi first green build th
 }
 ~~~
 
-Các URL là ví dụ minh họa. Thực tế, lấy URL và ref từ API provider/công cụ catalog. Nếu một dashboard chưa được tạo và không nằm trong hợp đồng bắt buộc, đừng sinh `dashboardUrl` giả; có thể trả `observabilityStatus` kèm hành động cần làm.
+URLs are illustrative. In production, read URLs and refs from provider APIs and catalog tools. If a dashboard has not been created and is not part of the mandatory contract, never fabricate a `dashboardUrl`; return `observabilityStatus` with required next actions instead.
 
-## 9. Bảo mật và khả năng vận hành mặc định
+## 9. Built-In Security and Operability
 
-Artifact khởi tạo thường được sao chép tới rất nhiều kho mã, nên cấu hình kém an toàn có thể lan rộng. Golden path phải có guardrail tương ứng với từng điểm tiêu thụ.
+Initialization artifacts are replicated across many repositories, so insecure configurations can spread widely. Golden paths require guardrails aligned with each consumption point.
 
-| Điểm kiểm soát | Mặc định khuyến nghị |
+| Control Point | Recommended Default |
 | --- | --- |
-| CI permission | Chỉ quyền đọc cho verify; cấp write/OIDC ở job phát hành đã bảo vệ |
-| CI dependencies | Lockfile + version/pin action được duyệt, kiểm định nguồn gốc |
-| Repository | Visibility theo phân loại dữ liệu, branch protection, CODEOWNERS hợp lệ |
-| Secrets | Runtime identity/secret manager; không render token vào YAML, docs, Git |
-| Catalog | Owner đã xác thực, không mạo danh hoặc tham chiếu entity không có |
-| Telemetry | Scrub dữ liệu nhạy cảm, kiểm soát nhãn, quyền truy cập, retention |
-| Deployment | Resource limits, image bất biến, health probes, policy môi trường |
-| Audit | Lưu request ID, template version, hành động/đầu ra, không ghi credential |
+| CI permissions | Read-only for verification; grant write/OIDC only in protected release jobs |
+| CI dependencies | Lockfile + approved pinned actions/versions, provenance verification |
+| Repository | Visibility matching data classification, branch protection, valid CODEOWNERS |
+| Secrets | Runtime identity/secret manager; never render tokens into YAML, docs, or Git |
+| Catalog | Verified owner, no impersonation or dangling entity references |
+| Telemetry | Scrub sensitive data, bound labels, enforce access controls and retention |
+| Deployment | Resource limits, immutable images, health probes, environment policies |
+| Audit | Log request ID, template version, actions/outputs; never log credentials |
 
-CI và catalog là các “điểm thực thi” khác nhau: file có branch policy đẹp không có nghĩa Git host đã áp branch protection; catalog YAML đúng schema không có nghĩa entity đã được đăng ký. Kiểm tra cả **artifact được sinh** lẫn **trạng thái thực tế ở hệ thống đích**.
+CI and the catalog are separate "enforcement points": a nice branch policy file does not prove the Git host enabled branch protection; valid catalog YAML does not mean the entity is registered. Verify both **generated artifacts** and **actual state in target systems**.
 
-Một lỗi dễ bỏ sót là **template injection**: tham số như `description` có thể chứa ký tự đặc biệt làm vỡ YAML/Markdown nếu render bằng thay chuỗi thô. Nên dùng serializer hoặc escape theo ngữ cảnh, validate đường dẫn, giới hạn đầu vào và không chuyển bất kỳ input tự do nào thành shell command. Metadata được đọc từ hệ thống bên ngoài phải được xem là dữ liệu chưa tin cậy cho đến khi xác thực.
+An easily overlooked bug is **template injection**: parameters like `description` can contain special characters that break YAML/Markdown if rendered via raw string substitution. Use serializers or context-aware escaping, validate paths, bound inputs, and never pass arbitrary free-form inputs into shell commands. Treat metadata read from external systems as untrusted until validated.
 
-## 10. Kiểm thử chất lượng bộ đầu ra
+## 10. Testing Output Quality
 
-Chỉ kiểm thử chức năng generator “ghi file thành công” là chưa đủ. Cần chạy kiểm thử trên **repository được sinh** để bảo đảm lập trình viên có thể dùng ngay.
+Testing only that the generator "writes files successfully" is insufficient. Tests must run against the **generated repository** to ensure developers can use it immediately.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tầng | Nội dung kiểm tra | Ví dụ kết quả lỗi |
+| Layer | What to Check | Example Failure |
 | --- | --- | --- |
-| Template schema | Input đúng loại, thiếu field bị báo rõ | `ownerTeam` sai không được lọt vào catalog |
-| Render snapshot | Các file bắt buộc tồn tại, placeholder không sót | CI trỏ `app_name` chưa render |
-| YAML / workflow lint | CI, catalog và manifest hợp lệ | YAML parsing thất bại |
-| Build/test từ repo sinh | Install, lint, test, build xanh | Script `npm run build` không tồn tại |
-| Doc validation | Lệnh trong README chạy, link bắt buộc đúng | `GET /healthz` không tồn tại |
-| Catalog integration | Entity hợp lệ, owner/ref/URL khớp | Catalog không resolve `owner` |
-| Observability smoke | Dịch vụ phát metrics/spans/logs khi có request | Đặt biến OTel nhưng không có instrumentation |
-| Security | Secret scan, quyền CI/repo, telemetry scrub | Secret lộ trong file hoặc artifact |
-| Failure/retry | Lỗi bước catalog/collector, retry an toàn | Tạo repository trùng sau timeout |
+| Template schema | Inputs typed properly, missing fields clearly reported | Invalid `ownerTeam` leaks into catalog |
+| Render snapshot | Required files exist, no leftover placeholders | CI references unrendered `app_name` |
+| YAML / workflow lint | CI, catalog, and manifests are valid | YAML parsing fails |
+| Generated repo build/test | Install, lint, test, build pass | `npm run build` script missing |
+| Doc validation | README commands execute, required links valid | `GET /healthz` does not exist |
+| Catalog integration | Valid entity, owner/ref/URL match | Catalog cannot resolve `owner` |
+| Observability smoke | Service emits metrics/spans/logs on request | OTel variables set without instrumentation |
+| Security | Secret scan, CI/repo permissions, telemetry scrubbing | Secret leaked in files or artifacts |
+| Failure/retry | Catalog/collector step fails, safe retry | Duplicate repo created after timeout |
 
-### Test theo đặc tả hành vi
+### Behavior-Driven Testing
 
 ~~~text
 Given: node-http-service@2.1.0
 And:   serviceName=orders-api
 And:   ownerTeam=group:default/team-checkout
-When:  template được render và chạy trong môi trường test
-Then:  repository có CI, README, docs, catalog, telemetry config
-And:   các script mà CI gọi tồn tại và chạy xanh
-And:   service.name của telemetry là orders-api
-And:   metadata catalog dùng đúng owner và repository đã tạo
-And:   README hướng dẫn đúng endpoint/commands có thật
-And:   không file nào chứa secret hoặc placeholder chưa render
+When:  template is rendered and executed in test environment
+Then:  repository contains CI, README, docs, catalog, telemetry config
+And:   scripts invoked by CI exist and pass
+And:   telemetry service.name equals orders-api
+And:   catalog metadata uses the real owner and created repository
+And:   README documents real endpoints and commands
+And:   no file contains secrets or unresolved placeholders
 ~~~
 
-Với integration test có tạo repo, dashboard hoặc namespace thật, nên dùng sandbox có quota và cơ chế dọn dẹp riêng. Không dùng quyền production để kiểm thử template; không tái sử dụng credential nội bộ trong snapshot. Nếu môi trường test không hỗ trợ collector, có thể dùng collector giả hoặc exporter nội bộ để xác minh có telemetry, nhưng không tuyên bố đã kiểm chứng hệ thống quan sát production.
+For integration tests that create real repos, dashboards, or namespaces, use a sandbox with quotas and dedicated cleanup. Never use production credentials to test templates, and never embed internal credentials in snapshots. If the test environment lacks a collector, a mock collector or in-memory exporter can verify telemetry emission, without claiming full validation of the production observability backend.
 
-### Tình huống lỗi một phần cần kiểm thử
+### Partial Failure Scenarios to Test
 
-- Repo đã có, catalog service bị từ chối: giữ `repositoryUrl`, trả lỗi có thể retry bước catalog.
-- Repo và CI thành công nhưng dashboard provisioning timeout: đánh dấu đúng trạng thái và thử lại bằng `operationId`, không sinh dashboard trùng.
-- Workflow YAML đúng nhưng không tìm thấy `npm run lint`: test của template phải phát hiện trước khi công bố.
-- Owner group bị xóa sau lúc nhập form: kiểm tra lại khi đăng ký catalog và báo lỗi rõ.
-- Pipeline có quyền `write` trên untrusted PR: kiểm tra policy phải chặn phát hành template.
-- Thay đổi tên dịch vụ khi đã cấp phát một phần: không âm thầm đổi tên các resource đã tạo; cần operation/migration rõ ràng.
+- Repo created, catalog service rejects registration: preserve `repositoryUrl` and return an error allowing catalog retry.
+- Repo and CI succeed, dashboard provisioning times out: record accurate status and retry via `operationId` without creating duplicate dashboards.
+- Workflow YAML is valid, but `npm run lint` is missing: template tests must catch this before release.
+- Owner group is deleted after form submission: re-verify during catalog registration and return a clear error.
+- Pipeline grants `write` permissions on untrusted PRs: policy checks must block template release.
+- Service name is changed during partial failure: never silently rename already-created resources; require explicit operations/migrations.
 
-## 11. Phiên bản hóa và nâng cấp sau khi tạo repository
+## 11. Versioning and Upgrading After Repository Creation
 
-Project template là sản phẩm nội bộ có phiên bản, nhưng bản sao mã được sinh ra trở thành repository do đội ứng dụng vận hành. Một bản cập nhật template **không tự động sửa** mọi repository cũ. Cần tách hai loại thay đổi:
+A project template is a versioned internal product, while generated copies become repositories operated by application teams. A template update **does not automatically patch** existing repositories. Separate two kinds of changes:
 
-- **Template release:** cập nhật skeleton, CI, docs, metadata catalog hoặc cấu hình telemetry cho dịch vụ tạo mới.
-- **Fleet update:** cập nhật các repo đã tồn tại qua reusable workflow, module dùng chung, pull request tự động hoặc migration có review.
+- **Template release:** updates the skeleton, CI, docs, catalog metadata, or telemetry configs for newly created services.
+- **Fleet update:** updates existing repos via reusable workflows, shared modules, automated pull requests, or reviewed migrations.
 
-Ví dụ, khi nền tảng đổi quy ước `service.name` hoặc chuyển sang exporter OTLP mới, sửa template mới thôi chưa đủ cho những repo đang chạy. Đội nền tảng cần biết repo nào được tạo từ template/version nào để xây dựng kế hoạch cập nhật phù hợp.
+For example, when the platform changes the `service.name` convention or switches to a new OTLP exporter, updating the template alone is not enough for running repos. The platform team must know which repos were created from which template/version to build an upgrade plan.
 
-Có thể sinh metadata nhỏ:
+A lightweight metadata file can be generated:
 
 ~~~yaml
 # template.lock.yaml
@@ -528,45 +528,45 @@ template:
   generatedBy: internal-developer-platform
 ~~~
 
-File này không nên chứa input nhạy cảm. Ghi nhận thêm thông tin môi trường chỉ khi policy cho phép và có nhu cầu vận hành thực tế.
+This file should not contain sensitive inputs. Record additional environment details only when allowed by policy and genuinely needed operationally.
 
-### Chế độ bảo trì nên công bố
+### Published Maintenance Model
 
-| Thành phần | Cách cập nhật |
+| Component | Upgrade Mechanism |
 | --- | --- |
-| CI workflow | Reusable workflow versioned hoặc PR cập nhật file được sinh |
-| Runtime/dependencies | PR theo lịch, lockfile và kiểm tra tương thích |
-| Docs/runbook | Owner cập nhật sát thay đổi ứng dụng; nền tảng cung cấp mẫu mới |
-| Catalog metadata | Owner sửa qua Git; nền tảng kiểm tra policy và đồng bộ |
-| Telemetry conventions | Bộ chuẩn chung có version, migration theo dịch vụ |
-| Dashboard/alert | Dashboard-as-code hoặc platform-managed, có ownership rõ |
+| CI workflow | Versioned reusable workflow or PR updating generated file |
+| Runtime/dependencies | Scheduled PRs, lockfile updates, and compatibility checks |
+| Docs/runbooks | Owners keep current with app changes; platform provides updated templates |
+| Catalog metadata | Owners edit via Git; platform enforces policy and syncs |
+| Telemetry conventions | Versioned shared standards, per-service migration |
+| Dashboards/alerts | Dashboard-as-code or platform-managed, with clear ownership |
 
-Khi thay đổi lớn như quy tắc naming, quyền CI hoặc định dạng catalog, cần có changelog, compatibility test, kế hoạch deprecation và đường dẫn rollback. Số lượng PR nâng cấp thành công, số repo còn lệch chuẩn và ticket hỗ trợ là những chỉ số hữu ích để theo dõi sức khỏe sản phẩm nền tảng.
+Major changes to naming rules, CI permissions, or catalog formats require a changelog, compatibility tests, deprecation timeline, and rollback plan. Successful upgrade PR counts, remaining drifted repos, and support tickets are useful metrics for platform product health.
 
-## 12. Thực hành: bàn giao dịch vụ `orders-api` có khả năng vận hành
+## 12. Practice: Handing Off an Operable `orders-api` Service
 
-**Yêu cầu:** một developer của nhóm Checkout tạo `orders-api` bằng mẫu HTTP service, repository private, có pipeline kiểm định, tài liệu khởi động, catalog và quan sát mặc định ở môi trường dev.
+**Requirement:** a Checkout team developer creates `orders-api` using the HTTP service template as a private repository with a verification pipeline, startup docs, catalog registration, and default dev observability.
 
-**Bước 1 — Xác nhận contract.** Generator có template version, slug, owner, dữ liệu và đích triển khai hợp lệ; policy tính ra repo organization, namespace và quyền truy cập. Không lấy tên nhóm từ chuỗi người dùng nhập tự do nếu chưa được identity/catalog xác thực.
+**Step 1 — Verify contract.** The generator confirms valid template version, slug, owner, data classification, and deployment target; policy resolves the repo organization, namespace, and access permissions. Never accept a free-text group name without identity/catalog verification.
 
-**Bước 2 — Render bộ khung.** Từ cùng một định danh, tạo `package.json`, lockfile, source/health test, `ci.yml`, README/docs, `catalog-info.yaml`, cấu hình instrumentation và metadata template. Các file nhất quán về tên dịch vụ, owner và môi trường.
+**Step 2 — Render skeleton.** From the same canonical identifier, generate `package.json`, lockfile, source/health test, `ci.yml`, README/docs, `catalog-info.yaml`, instrumentation setup, and template metadata. All files agree on service name, owner, and environment.
 
-**Bước 3 — Kiểm tra bộ file.** Parse YAML, xác minh không có placeholder hoặc secret, chạy lint/test/build trên repository tạm. Kiểm tra dashboard manifest hoặc config telemetry với bộ schema thực tế của nền tảng.
+**Step 3 — Validate file set.** Parse YAML, ensure zero unresolved placeholders or secrets, and run lint/test/build in a temporary repo. Validate dashboard manifests or telemetry configs against real platform schemas.
 
-**Bước 4 — Cấp phát.** Tạo repo và branch protection, cấu hình pipeline, đăng ký catalog và kết nối dashboard. Mỗi bước ghi output thực tế và trạng thái. Có lỗi thì workflow hỗ trợ retry theo idempotency key và tài nguyên đã tồn tại.
+**Step 4 — Provision.** Create the repo and branch protection, configure the pipeline, register the catalog entity, and connect dashboards. Each step records real outputs and status. On errors, the workflow supports retries keyed by idempotency key and existing resources.
 
-**Bước 5 — Bàn giao.** Developer nhận repository URL, CI URL, catalog ref, README và nơi xem log/metrics/traces khi đã được cấp. Họ chạy `npm ci`, `npm test`, `npm run dev`, gọi `GET /healthz` và xác nhận CI xanh. Nếu hợp đồng yêu cầu dashboard, truy cập dashboard để kiểm tra có telemetry sau một request thử.
+**Step 5 — Handoff.** The developer receives the repository URL, CI URL, catalog ref, README, and links to logs/metrics/traces once provisioned. They run `npm ci`, `npm test`, `npm run dev`, hit `GET /healthz`, and confirm CI passes. If the contract includes a dashboard, they open it to verify telemetry arrives after a test request.
 
-### Checklist trước khi phát hành project template
+### Pre-Release Checklist for a Project Template
 
-- [ ] Pipeline mẫu trỏ tới scripts/runtime/lockfile thực sự có trong repository được sinh.
-- [ ] CI có quyền tối thiểu; bước publish/deploy được bảo vệ và có quản lý credential riêng.
-- [ ] README và runbook có lệnh đúng, owner đúng, liên kết thật hoặc trạng thái chưa cấp rõ ràng.
-- [ ] Catalog entity dùng canonical slug, owner hợp lệ và đã được đăng ký/xác minh.
-- [ ] Cấu hình telemetry có `service.name`, môi trường, version; instrumentation và exporter được kết nối.
-- [ ] Logs/traces/metrics tránh secret, PII và nhãn cardinality không giới hạn.
-- [ ] Dashboard/alert có nơi sở hữu, cơ chế cấp phát và điều kiện sử dụng đã công bố.
-- [ ] Có kiểm thử render, chạy thử repo sinh, kiểm thử policy và lỗi một phần.
-- [ ] Template version được ghi nhận; có phương án nâng cấp CI, catalog và telemetry cho repo cũ.
+- [ ] Sample pipeline targets scripts, runtime, and lockfile that actually exist in the generated repository.
+- [ ] CI enforces least privilege; publish/deploy steps are protected with dedicated credential management.
+- [ ] README and runbooks contain accurate commands, valid owner, and real links or explicit unprovisioned status.
+- [ ] Catalog entity uses the canonical slug, valid owner, and is registered and verified.
+- [ ] Telemetry configuration includes `service.name`, environment, and version; instrumentation and exporter are wired up.
+- [ ] Logs/traces/metrics avoid secrets, PII, and unbounded cardinality labels.
+- [ ] Dashboards/alerts have documented ownership, provisioning mechanisms, and usage criteria.
+- [ ] Automated tests cover rendering, running the generated repo, policy enforcement, and partial failures.
+- [ ] Template version is recorded; upgrade paths exist for CI, catalog, and telemetry in older repos.
 
-**Dấu hiệu một template tốt** là lập trình viên có thể chuyển từ yêu cầu tạo dịch vụ sang commit đầu tiên, build xanh và tìm thấy dịch vụ trong catalog mà không phải truy tìm tài liệu hay sửa các mảnh cấu hình rời rạc. Đối với IDP, pipeline, tài liệu, catalog và quan sát là các phần liên kết của cùng một trải nghiệm sản phẩm: sinh ra nhất quán, kiểm thử được và có người chịu trách nhiệm vận hành.
+**The hallmark of a great template** is that developers move from a service creation request to their first commit, green build, and catalog listing without hunting through docs or stitching together scattered config snippets. In an IDP, pipelines, documentation, catalog metadata, and observability are interconnected facets of one product experience: generated consistently, thoroughly tested, and backed by clear operational ownership.

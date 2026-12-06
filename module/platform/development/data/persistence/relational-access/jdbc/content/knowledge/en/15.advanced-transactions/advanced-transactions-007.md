@@ -1,124 +1,124 @@
-# Xử lý trạng thái giao dịch sau khi một câu SQL thất bại trong JDBC
+# Handling Transaction State After an SQL Statement Fails in JDBC
 
-Trong chương **Giao dịch nâng cao**, vấn đề khó không chỉ là phát hiện một lệnh SQL đã thất bại. Câu hỏi quan trọng hơn là: **transaction đang ở trạng thái nào, những thay đổi nào còn hiệu lực, và ứng dụng được phép làm gì tiếp theo?**
+In the **Advanced Transactions** chapter, the hard part is not just detecting that an SQL statement failed. The more important question is: **what state is the transaction in, which changes remain in effect, and what is the application allowed to do next?**
 
-Với **JDBC**, ứng dụng Java truy cập cơ sở dữ liệu quan hệ thông qua `Connection`, `PreparedStatement` và `ResultSet`. Khi quản lý các tác vụ CRUD, transaction, batching và lỗi SQL, một `SQLException` không tự động cho biết mọi thay đổi trước đó đã được hoàn tác. Cũng không thể mặc định rằng kết nối vẫn sẵn sàng để chạy lệnh tiếp theo.
+With **JDBC**, a Java application accesses a relational database via `Connection`, `PreparedStatement`, and `ResultSet`. When managing CRUD operations, transactions, batching, and SQL errors, an `SQLException` does not automatically indicate that all prior changes were undone. Nor can you assume the connection is still ready to execute the next statement.
 
-Bài học này xây dựng cách xử lý có hệ thống: phân biệt lỗi của một câu lệnh với lỗi của cả giao dịch, kiểm tra `autoCommit`, chọn `rollback()` hoặc `rollback(Savepoint)`, xử lý lỗi `commit()` và quyết định khi nào cần hủy kết nối hoặc thử lại.
+This lesson establishes a systematic approach: distinguishing a single-statement failure from a transaction-wide failure, checking `autoCommit`, choosing `rollback()` or `rollback(Savepoint)`, handling `commit()` errors, and deciding when to discard a connection or retry.
 
-## 1. Ba mức cần phân biệt khi SQL thất bại
+## 1. Three Levels to Distinguish When SQL Fails
 
-Giả sử một transaction gồm ba bước:
+Suppose a transaction has three steps:
 
 ```text
-Bước A: UPDATE inventory ...           -- thành công
-Bước B: INSERT reservations ...         -- thất bại
-Bước C: UPDATE orders ...               -- chưa chạy
+Step A: UPDATE inventory ...           -- succeeds
+Step B: INSERT reservations ...        -- fails
+Step C: UPDATE orders ...              -- not yet executed
 ```
 
-Sau lỗi ở bước B, có **ba câu hỏi độc lập**:
+After the error in step B, there are **three independent questions**:
 
-1. **Trạng thái câu lệnh B:** B có thực hiện được phần nào không? Khi lệnh SQL thất bại, nhiều hệ quản trị có cơ chế atomicity ở mức câu lệnh, nhưng phạm vi và các tác dụng phụ phụ thuộc loại lệnh, engine và DBMS. Không suy luận rằng mọi thành phần của nghiệp vụ đều đã quay về như cũ.
-2. **Trạng thái transaction:** Những thay đổi từ A có còn nằm trong giao dịch đang mở? Transaction còn cho phép thực thi câu lệnh khác, đã bị đánh dấu thất bại hay đã bị DBMS tự rollback hoàn toàn?
-3. **Trạng thái kết nối:** `Connection` có còn hoạt động và an toàn để tái sử dụng không? Lỗi mạng, timeout hoặc lỗi nghiêm trọng có thể khiến ứng dụng không biết chính xác phía server đã làm gì.
+1. **Statement B's status:** Did B partially execute? When an SQL statement fails, many DBMSs enforce statement-level atomicity, but the scope and side effects depend on statement type, engine, and DBMS. Do not assume every part of the business operation reverted as before.
+2. **Transaction status:** Are the changes from A still in an open transaction? Does the transaction still permit executing other statements, has it been marked failed, or has the DBMS already rolled it back completely?
+3. **Connection status:** Is `Connection` still alive and safe to reuse? Network failures, timeouts, or severe errors can leave the application uncertain of what the server actually did.
 
-Một `catch (SQLException e)` chỉ báo có ngoại lệ ở phía JDBC. **Không tồn tại quy tắc JDBC chung rằng mọi `SQLException` đều rollback toàn bộ giao dịch, hoặc rằng có thể tiếp tục chạy SQL sau mọi ngoại lệ.**
+A `catch (SQLException e)` only signals an exception on the JDBC side. **There is no universal JDBC rule that every `SQLException` rolls back the entire transaction, or that SQL can continue running after every exception.**
 
-### Sơ đồ quyết định ban đầu
+### Initial Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Một thao tác JDBC thất bại"] --> B{"autoCommit đang bật?"}
-    B -- "Có" --> C["Các câu lệnh trước đã hoàn tất có thể đã commit"]
-    C --> D["Dừng luồng; đánh giá nghiệp vụ bù trừ nếu cần"]
-    B -- "Không" --> E{"Connection còn khả dụng?"}
-    E -- "Không rõ / không" --> F["Ghi nhận trạng thái chưa chắc chắn và loại kết nối lỗi"]
-    E -- "Có" --> G{"Có savepoint hợp lệ trước bước lỗi và lỗi cho phép phục hồi?"}
-    G -- "Có" --> H["rollback(savepoint), kiểm tra kết quả rồi tiếp tục có chủ đích"]
-    G -- "Không" --> I["rollback() toàn bộ transaction"]
-    I --> J["Mở giao dịch mới nếu cần xử lý lại"]
-    H --> K["Cuối cùng commit hoặc rollback giao dịch còn lại"]
+    A["A JDBC operation fails"] --> B{"Is autoCommit enabled?"}
+    B -- "Yes" --> C["Prior completed statements may already be committed"]
+    C --> D["Stop flow; evaluate business compensation if needed"]
+    B -- "No" --> E{"Is Connection still usable?"}
+    E -- "Unknown / No" --> F["Record uncertain state and discard broken connection"]
+    E -- "Yes" --> G{"Valid savepoint before failed step and recoverable error?"}
+    G -- "Yes" --> H["rollback(savepoint), check result, then continue intentionally"]
+    G -- "No" --> I["rollback() entire transaction"]
+    I --> J["Open a new transaction if reprocessing is needed"]
+    H --> K["Finally commit or roll back remaining transaction"]
 ```
 
-Sơ đồ biểu diễn **quy trình quyết định**, không phải API chuẩn để tự động nhận diện mọi trạng thái DBMS. Đánh giá “connection còn khả dụng” và “lỗi cho phép phục hồi” phải dựa trên driver, DBMS, SQLState/mã lỗi và hợp đồng nghiệp vụ; khi không chắc chắn, ưu tiên dừng transaction và rollback toàn phần.
+The diagram represents a **decision workflow**, not a standard API for automatically detecting every DBMS state. Evaluating "Connection still usable" and "recoverable error" must rely on the driver, DBMS, SQLState/error code, and business contract; when unsure, prefer stopping the transaction and rolling back in full.
 
-## 2. `autoCommit` quyết định phần nào còn có thể rollback
+## 2. `autoCommit` Determines What Can Still Be Rolled Back
 
-`Connection.getAutoCommit()` trả về chế độ hiện tại:
+`Connection.getAutoCommit()` returns the current mode:
 
-| Trước khi lỗi xảy ra | Đặc điểm | Điều có thể làm sau lỗi |
+| Before the error occurred | Characteristic | What can be done after the error |
 | --- | --- | --- |
-| `autoCommit = true` | Mỗi câu SQL được commit tự động khi hoàn tất theo quy tắc JDBC | Không thể dùng `rollback()` để hủy những câu đã commit trước đó; cần xử lý nghiệp vụ bù trừ nếu cần |
-| `autoCommit = false` | Nhiều câu SQL chạy trên **cùng `Connection`** trong giao dịch ứng dụng điều khiển | Có thể rollback transaction chưa commit, hoặc rollback tới savepoint nếu được hỗ trợ và trạng thái còn hợp lệ |
+| `autoCommit = true` | Each SQL statement is automatically committed on completion per JDBC rules | Cannot use `rollback()` to undo earlier committed statements; business compensation is needed if required |
+| `autoCommit = false` | Multiple SQL statements run on **the same `Connection`** inside an application-controlled transaction | Can roll back the uncommitted transaction, or roll back to a savepoint if supported and state remains valid |
 
-Ví dụ:
+Example:
 
 ```java
-// Hai câu UPDATE độc lập nếu connection đang autoCommit = true.
-debit.executeUpdate();   // Thành công, có thể đã commit.
-credit.executeUpdate();  // Ném SQLException.
+// Two independent UPDATE statements if connection has autoCommit = true.
+debit.executeUpdate();   // Succeeds, may already be committed.
+credit.executeUpdate();  // Throws SQLException.
 ```
 
-Một thao tác `rollback()` được gọi sau đó **không đảo ngược được câu `debit` đã commit**. Ngoài ra, `commit()` và `rollback()` không phải cách dùng hợp lệ khi kết nối vẫn ở chế độ auto-commit.
+A `rollback()` called afterward **cannot reverse the already-committed `debit` statement**. Moreover, `commit()` and `rollback()` are not valid usage while the connection remains in auto-commit mode.
 
-Nếu yêu cầu nghiệp vụ là “cả hai bước cùng thành công hoặc cùng thất bại”, phải tắt auto-commit **trước bước đầu**, dùng cùng một kết nối và quản lý toàn bộ transaction.
+If the business requirement is "both steps succeed together or fail together," disable auto-commit **before the first step**, use the same connection, and manage the entire transaction.
 
-> Với `SELECT` và các thao tác trả `ResultSet`, “hoàn tất câu lệnh” có thể phụ thuộc việc đọc hoặc đóng kết quả. Đừng hiểu auto-commit theo nghĩa cứng nhắc là mọi câu lệnh được commit đúng tại thời điểm gọi `executeQuery()`.
+> With `SELECT` and operations returning a `ResultSet`, "statement completion" can depend on reading or closing the result. Do not interpret auto-commit rigidly as every statement committing at the exact instant `executeQuery()` is called.
 
-## 3. Trạng thái sau `SQLException` phụ thuộc DBMS và loại lỗi
+## 3. State After `SQLException` Depends on DBMS and Error Type
 
-Không nên dùng một nhánh chung theo kiểu “lỗi nào cũng rollback riêng câu vừa thất bại, rồi chạy tiếp”. Sau cùng một lỗi ràng buộc hoặc deadlock, các hệ quản trị có thể xử lý khác nhau.
+Do not apply a single blanket branch like "on any error, undo only the failed statement and keep going." After the same constraint violation or deadlock, different DBMSs can behave differently.
 
-| Tình huống | Hành vi có thể gặp | Hướng xử lý an toàn |
+| Situation | Possible behavior | Safe handling approach |
 | --- | --- | --- |
-| Vi phạm `UNIQUE` hoặc khóa ngoại | DBMS có thể chỉ hủy câu lệnh, hoặc đánh dấu toàn transaction bị lỗi | Mặc định rollback toàn bộ; chỉ tiếp tục nếu biết rõ DBMS và đã thiết kế savepoint |
-| PostgreSQL: một câu SQL trong transaction bị lỗi | Transaction thường chuyển sang trạng thái **aborted**; các SQL thông thường tiếp theo có thể nhận `25P02` | `ROLLBACK` toàn phần, hoặc `ROLLBACK TO SAVEPOINT` đã tạo **trước** lỗi |
-| MySQL/InnoDB: lỗi duplicate key thông thường | Câu lệnh lỗi có thể bị rollback nhưng transaction vẫn tồn tại | Không mặc định tiếp tục; xác định lỗi và quyết định rollback hay phục hồi có kiểm soát |
-| Deadlock hoặc lỗi serialization | DBMS có thể hủy toàn transaction hoặc buộc giao dịch phải retry | Rollback/dọn trạng thái nếu còn phù hợp; retry **toàn bộ transaction** trong giao dịch mới khi an toàn |
-| Lock timeout | Có DBMS chỉ rollback statement; cấu hình có thể làm thay đổi phạm vi rollback | Kiểm tra quy tắc của DBMS và cấu hình; không tự xem transaction là hợp lệ |
-| Đứt kết nối hoặc lỗi truyền thông | Client có thể không biết câu lệnh hoặc commit đã hoàn tất ở server chưa | Ngừng dùng connection lỗi; xác minh kết quả trước khi thử lại thao tác không idempotent |
-| `executeUpdate()` trả `0` | **Không phải `SQLException`**; SQL có thể thực thi hợp lệ nhưng không khớp bản ghi | Dựa vào nghiệp vụ để quyết định rollback |
+| `UNIQUE` or foreign key violation | DBMS may abort only the statement, or mark the whole transaction failed | Default to full rollback; continue only if you know the DBMS and designed a savepoint |
+| PostgreSQL: an SQL statement inside a transaction errors | Transaction typically enters **aborted** state; subsequent ordinary SQL may fail with `25P02` | Full `ROLLBACK`, or `ROLLBACK TO SAVEPOINT` created **before** the error |
+| MySQL/InnoDB: ordinary duplicate key error | Failed statement may roll back while the transaction remains alive | Do not continue by default; identify error and choose rollback or controlled recovery |
+| Deadlock or serialization failure | DBMS may abort the whole transaction or force retry | Roll back/clean up if applicable; retry **entire transaction** in a new transaction when safe |
+| Lock timeout | Some DBs roll back only the statement; settings can alter rollback scope | Check DBMS rules and config; do not assume transaction is valid |
+| Dropped connection or communication failure | Client may not know whether statement or commit completed on server | Stop using broken connection; verify state before retrying non-idempotent operations |
+| `executeUpdate()` returns `0` | **Not an `SQLException`**; SQL may execute validly without matching any rows | Decide rollback based on business logic |
 
-Ví dụ, trong PostgreSQL khi chưa có savepoint:
+For example, in PostgreSQL without a savepoint:
 
 ```sql
 BEGIN;
 UPDATE inventory SET available = available - 1 WHERE product_id = 10;
 INSERT INTO reservations (reservation_id, product_id)
-VALUES (99, 10); -- giả sử vi phạm UNIQUE
+VALUES (99, 10); -- suppose UNIQUE violation
 
--- Transaction đã bị đánh dấu lỗi;
--- nhiều SQL tiếp theo sẽ bị từ chối với SQLSTATE 25P02.
-SELECT * FROM inventory; -- không thể coi như vẫn chạy bình thường
+-- Transaction is now marked failed;
+-- subsequent SQL will be rejected with SQLSTATE 25P02.
+SELECT * FROM inventory; -- cannot be treated as running normally
 ROLLBACK;
 ```
 
-Không phải lỗi nào cũng trả đúng `25P02` ngay từ câu bị lỗi: câu gây lỗi có thể trả SQLState riêng, ví dụ `23505` cho vi phạm unique của PostgreSQL; **các câu sau** mới báo transaction đang ở trạng thái aborted.
+Not every error returns `25P02` on the failing statement itself: the offending statement returns its specific SQLState, such as `23505` for a PostgreSQL unique violation; **subsequent statements** report that the transaction is in an aborted state.
 
-Với MySQL/InnoDB, lỗi deadlock thường khiến engine rollback toàn transaction, còn nhiều lỗi khác có thể chỉ rollback statement. Bởi vậy không thể dùng kinh nghiệm từ một DBMS để áp dụng cho mọi driver.
+With MySQL/InnoDB, a deadlock error typically causes the engine to roll back the entire transaction, while many other errors may roll back only the statement. Therefore, you cannot apply habits from one DBMS blindly to every driver.
 
-### Những trạng thái ứng dụng cần tự theo dõi
+### States the Application Must Track Itself
 
-JDBC **không cung cấp một API tiêu chuẩn chung** kiểu `connection.getTransactionState()` để hỏi “transaction đang active, aborted hay committed?” cho tất cả DBMS. Ứng dụng nên theo dõi ít nhất:
+JDBC **does not provide a universal standard API** like `connection.getTransactionState()` to ask "is the transaction active, aborted, or committed?" across all DBMSs. Applications should track at least:
 
-- `originalAutoCommit`: chế độ đã có khi nhận connection.
-- `transactionEnded`: ứng dụng đã hoàn tất `commit()` hoặc `rollback()` thành công hay chưa.
-- `commitAttempted`: đã gửi yêu cầu commit hay chưa; nếu lỗi ngay lúc này, kết quả có thể chưa rõ.
-- Loại `SQLException`/`SQLState`, cùng thông tin DBMS nếu cần quyết định retry hoặc recover.
-- Phạm vi công việc đã có side effect ngoài CSDL, vì các side effect đó không được `rollback()` của JDBC hoàn tác.
+- `originalAutoCommit`: the mode present when receiving the connection.
+- `transactionEnded`: whether the application completed `commit()` or `rollback()` successfully.
+- `commitAttempted`: whether commit has been sent; if an error happens right here, the outcome may be unknown.
+- `SQLException`/`SQLState` type, plus DBMS info if needed to decide retry or recovery.
+- Scope of work that produced external side effects, since those are not undone by JDBC `rollback()`.
 
-Những cờ trạng thái này giúp tổ chức đường đi của mã. Chúng **không chứng minh trạng thái nội bộ của máy chủ** khi mất kết nối hoặc commit trả lỗi.
+These state flags help structure code paths. They **do not prove internal server state** when a connection drops or commit throws an error.
 
-## 4. Quy tắc mặc định: rollback toàn bộ giao dịch khi một bước bắt buộc thất bại
+## 4. Default Rule: Roll Back the Entire Transaction When a Mandatory Step Fails
 
-Giả sử việc đặt chỗ gồm:
+Suppose reservation consists of:
 
-1. Trừ số lượng hàng còn lại.
-2. Tạo bản ghi đặt chỗ với `reservation_id` duy nhất.
+1. Deducting remaining product inventory.
+2. Creating a reservation record with a unique `reservation_id`.
 
-Nếu bước 2 lỗi, hệ thống phải trả lại số lượng đã trừ ở bước 1. Vì thế cả hai thuộc **một transaction**.
+If step 2 fails, the system must restore the quantity deducted in step 1. Thus both belong to **one transaction**.
 
-Lược đồ tham khảo (cách tạo bảng và khóa có thể khác nhau theo DBMS):
+Reference schema (table and key syntax may vary by DBMS):
 
 ```sql
 CREATE TABLE inventory (
@@ -134,7 +134,7 @@ CREATE TABLE reservations (
 );
 ```
 
-### Triển khai bằng `Connection` và `PreparedStatement`
+### Implementation Using `Connection` and `PreparedStatement`
 
 ```java
 import javax.sql.DataSource;
@@ -154,7 +154,7 @@ public final class ReservationService {
             long reservationId, long productId, long quantity
     ) throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
 
         try (Connection conn = dataSource.getConnection()) {
@@ -178,7 +178,7 @@ public final class ReservationService {
                     ps.setLong(3, quantity);
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                            "Sản phẩm không tồn tại hoặc không đủ hàng"
+                            "Product missing or insufficient inventory"
                         );
                     }
                 }
@@ -196,7 +196,7 @@ public final class ReservationService {
                     ps.setLong(3, quantity);
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                            "Không tạo được đúng một bản ghi đặt chỗ"
+                            "Failed to create exactly one reservation record"
                         );
                     }
                 }
@@ -217,8 +217,8 @@ public final class ReservationService {
                 throw ex;
 
             } finally {
-                // Chỉ khôi phục chế độ khi đã xác nhận transaction kết thúc.
-                // setAutoCommit(true) khi transaction còn mở có thể COMMIT!
+                // Only restore mode after confirming transaction has ended.
+                // setAutoCommit(true) while transaction is open can COMMIT!
                 if (transactionEnded) {
                     try {
                         conn.setAutoCommit(originalAutoCommit);
@@ -236,64 +236,64 @@ public final class ReservationService {
 }
 ```
 
-Ví dụ trên mô tả transaction JDBC thuần, không dùng framework quản lý transaction và giả định các bảng sử dụng engine có hỗ trợ transaction.
+The example above describes a plain JDBC transaction, without a transaction management framework, assuming the tables use a transaction-supporting engine.
 
-**Giải thích đường đi khi `INSERT` thất bại:**
+**Path explanation when `INSERT` fails:**
 
-1. `UPDATE inventory` chạy thành công nhưng **chưa commit**.
-2. `INSERT reservations` gặp lỗi, ví dụ trùng `reservation_id`, và ném `SQLException`.
-3. `catch` cố gọi `conn.rollback()` để hủy toàn bộ công việc chưa commit, **bao gồm cả thao tác giảm `available`**.
-4. Nếu rollback thành công, transaction kết thúc; phương thức ném lại lỗi gốc để tầng trên xử lý.
-5. Nếu rollback thất bại, lỗi rollback được đính kèm bằng `addSuppressed(...)`. Không gọi `setAutoCommit(true)` trong trạng thái chưa rõ vì thay đổi chế độ này có thể dẫn tới commit ngoài ý muốn.
-6. `try-with-resources` đóng/trả connection; nó không thay thế cho yêu cầu `rollback()` tường minh.
+1. `UPDATE inventory` succeeds but is **uncommitted**.
+2. `INSERT reservations` fails, e.g., duplicate `reservation_id`, and throws `SQLException`.
+3. `catch` attempts `conn.rollback()` to discard all uncommitted work, **including the reduction of `available`**.
+4. If rollback succeeds, the transaction ends; the method rethrows the original error for the upper layer to handle.
+5. If rollback fails, the rollback error is attached via `addSuppressed(...)`. Do not call `setAutoCommit(true)` in an uncertain state because changing that mode can cause an unintended commit.
+6. `try-with-resources` closes/returns the connection; it does not replace an explicit `rollback()` call.
 
-Nếu câu `UPDATE` trả `0`, phương thức cũng ném ngoại lệ và rollback, dù SQL không báo lỗi kỹ thuật. Đó là **lỗi điều kiện nghiệp vụ**, không đồng nghĩa với việc server từ chối câu SQL.
+If the `UPDATE` statement returns `0`, the method also throws an exception and rolls back, even though SQL raised no technical error. That is a **business condition failure**, not synonymous with the server rejecting the SQL statement.
 
-**Giới hạn quan trọng:** Nếu lỗi xảy ra **đúng lúc `commit()`**, việc ứng dụng nhận `SQLException` không chứng minh DBMS chưa commit. Một số lỗi mạng tạo ra trạng thái **không xác định**: server có thể đã commit nhưng phản hồi không về tới Java. Dù đoạn mã thử rollback, bên gọi vẫn phải xem xét tình huống này theo mục 7 và không retry mù quáng.
+**Important limitation:** If an error occurs **right during `commit()`**, the application receiving an `SQLException` does not prove the DBMS did not commit. Certain network errors create an **unknown** state: the server may have committed while the response failed to reach Java. Even though the code attempts rollback, the caller must account for this scenario per section 7 and not blindly retry.
 
-### Vì sao phải giữ cùng một `Connection`?
+### Why Keep the Same `Connection`?
 
 ```java
-// Cách chia sai transaction: mỗi DAO tự lấy connection mới từ pool.
+// Wrong transaction split: each DAO acquires a new connection from the pool.
 inventoryDao.decrease(dataSource, productId, quantity);
 reservationDao.insert(dataSource, reservationId, productId, quantity);
 ```
 
-Nếu hai DAO tự lấy và commit trên hai connection khác nhau, không thể rollback chung từ một connection thứ ba. Khi muốn cùng transaction, truyền **chính connection do tầng service đang quản lý** tới các DAO:
+If two DAOs acquire and commit on two different connections, they cannot be rolled back together from a third connection. When you want the same transaction, pass **the exact connection managed by the service layer** to the DAOs:
 
 ```java
 inventoryDao.decrease(conn, productId, quantity);
 reservationDao.insert(conn, reservationId, productId, quantity);
 ```
 
-DAO nhận connection từ service nên không tự `commit()`, `rollback()`, `close()` hoặc đổi `autoCommit`; tầng sở hữu transaction chịu trách nhiệm các thao tác đó.
+A DAO receiving a connection from the service must not `commit()`, `rollback()`, `close()`, or alter `autoCommit`; the transaction-owning layer is responsible for those operations.
 
-## 5. Khi nào có thể tiếp tục bằng `Savepoint`?
+## 5. When Can You Continue Using a `Savepoint`?
 
-**Savepoint** cho phép đánh dấu một điểm trong transaction, rồi hủy các thay đổi **sau** điểm đó mà vẫn giữ các thay đổi **trước** điểm đó:
+A **Savepoint** lets you mark a point in a transaction, then discard changes **after** that point while preserving changes **before** it:
 
 ```text
-Transaction bắt đầu
-  ├─ A: UPDATE order        (bắt buộc)
+Transaction starts
+  ├─ A: UPDATE order        (mandatory)
   ├─ SAVEPOINT S
-  ├─ B: INSERT optional tag (có thể lỗi trùng)
-  │     └─ Nếu lỗi dự kiến: ROLLBACK TO S
-  ├─ C: UPDATE audit count  (tiếp tục)
+  ├─ B: INSERT optional tag (may fail on duplicate)
+  │     └─ If expected error: ROLLBACK TO S
+  ├─ C: UPDATE audit count  (continue)
   └─ COMMIT
 ```
 
-Để dùng savepoint hợp lệ:
+To use a savepoint validly:
 
-- Kết nối phải ở chế độ `autoCommit = false`.
-- DBMS/driver phải hỗ trợ savepoint (`DatabaseMetaData.supportsSavepoints()` có thể giúp kiểm tra).
-- Tạo savepoint **trước** câu SQL có khả năng thất bại.
-- Chỉ chấp nhận tiếp tục đối với **loại lỗi đã biết** và chính sách nghiệp vụ thực sự cho phép bỏ qua thao tác tùy chọn.
-- Nếu toàn bộ transaction đã bị DBMS rollback (ví dụ một số deadlock), rollback tới savepoint cũ có thể không còn hợp lệ.
-- Gặp lỗi khi rollback đến savepoint thì **không tiếp tục chạy SQL**; chuyển sang đường rollback toàn phần hoặc xử lý kết nối lỗi.
+- Connection must be in `autoCommit = false` mode.
+- DBMS/driver must support savepoints (`DatabaseMetaData.supportsSavepoints()` helps verify).
+- Create the savepoint **before** the SQL statement that might fail.
+- Only permit continuing for **known error types** where business policy genuinely allows skipping the optional operation.
+- If the entire transaction was already rolled back by the DBMS (e.g., certain deadlocks), rolling back to an old savepoint may no longer be valid.
+- If rolling back to the savepoint fails, **do not continue executing SQL**; switch to the full-rollback path or handle the broken connection.
 
-### Mẫu mã rollback tới savepoint
+### Code Sample for Rolling Back to a Savepoint
 
-Đoạn sau minh họa việc bổ sung một tag **tùy chọn** trong một transaction đang mở. Phần bắt trùng dùng SQLState `23505` của **PostgreSQL** làm ví dụ; đây **không phải cách nhận diện trùng khóa chung cho mọi DBMS**. Trong thực tế cần kiểm tra thêm đúng tên constraint hoặc điều kiện nghiệp vụ, tránh bỏ qua một lỗi unique khác ngoài dự kiến.
+The following snippet illustrates adding an **optional** tag within an active transaction. Catching duplicates uses **PostgreSQL** SQLState `23505` as an example; this is **not a universal way to detect duplicate keys across all DBMSs**. In practice, you should also verify the exact constraint name or business condition, avoiding accidentally ignoring an unexpected unique error.
 
 ```java
 import java.sql.Connection;
@@ -302,13 +302,13 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 
 public final class OptionalTagStep {
-    // Hàm này chỉ thực hiện bước tùy chọn; bên gọi phải quản lý
-    // commit/rollback của transaction lớn hơn.
+    // This method only performs the optional step; the caller must manage
+    // commit/rollback of the outer transaction.
     public static void insertIfAbsent(
             Connection conn, long orderId, String tag
     ) throws SQLException {
         if (conn.getAutoCommit()) {
-            throw new SQLException("Phải tắt autoCommit trước khi dùng savepoint");
+            throw new SQLException("autoCommit must be disabled before using savepoints");
         }
 
         Savepoint beforeOptionalInsert = conn.setSavepoint();
@@ -322,34 +322,34 @@ public final class OptionalTagStep {
 
         } catch (SQLException failure) {
             // PostgreSQL: 23505 = unique_violation.
-            // Chỉ minh họa khi đã biết constraint duy nhất liên quan
-            // là (order_id, tag), và trùng tag được phép bỏ qua.
+            // Illustrative only when known that the sole constraint involved
+            // is (order_id, tag), and duplicate tags may be skipped.
             if (!"23505".equals(failure.getSQLState())) {
                 throw failure;
             }
 
-            // PostgreSQL có thể phục hồi transaction đang aborted
-            // qua ROLLBACK TO SAVEPOINT đã tồn tại trước lỗi.
+            // PostgreSQL can recover an aborted transaction
+            // via ROLLBACK TO SAVEPOINT created before the error.
             conn.rollback(beforeOptionalInsert);
-            // Sau đây caller có thể tiếp tục các bước khác.
+            // Afterward, the caller can proceed with other steps.
         }
     }
 }
 ```
 
-Vì savepoint thuộc giao dịch hiện hành, code bên gọi vẫn phải `commit()` hoặc `rollback()` cho toàn bộ transaction. Có thể `releaseSavepoint()` khi không còn cần điểm đánh dấu, nếu driver/DBMS hỗ trợ; việc release **không commit transaction**.
+Because the savepoint belongs to the current transaction, calling code must still `commit()` or `rollback()` the overall transaction. You may call `releaseSavepoint()` when the marker is no longer needed if supported by the driver/DBMS; releasing **does not commit the transaction**.
 
-Với PostgreSQL, cách làm này giúp phục hồi sau một lỗi SQL có thể đưa transaction vào trạng thái aborted, miễn là savepoint hợp lệ đã được lập trước. Với các hệ quản trị khác, phải kiểm chứng cả việc savepoint được hỗ trợ lẫn phạm vi rollback khi gặp loại lỗi cụ thể.
+In PostgreSQL, this approach recovers from an SQL error that puts the transaction in an aborted state, provided a valid savepoint was established beforehand. For other DBMSs, verify both savepoint support and rollback scope for the specific error types.
 
-### Khi không nên dùng savepoint để cố tiếp tục
+### When You Should Not Use a Savepoint to Force Continuing
 
-Nếu thao tác lỗi là **bắt buộc** để bảo đảm tính nhất quán (ví dụ trừ tồn kho không thành công khi tạo đơn), rollback đến savepoint rồi vẫn commit phần còn lại có thể làm dữ liệu sai. Hãy rollback toàn bộ.
+If the failed operation is **mandatory** for consistency (for example, failing to deduct inventory when creating an order), rolling back to a savepoint and committing the rest will corrupt data. Perform a full rollback.
 
-Nếu lỗi là **deadlock, serialization failure, sự cố kết nối hoặc lỗi trạng thái transaction**, thường cần chấm dứt transaction hiện tại và cân nhắc retry ở phạm vi lớn hơn. Savepoint không bảo đảm phục hồi mọi tình huống.
+If the error is a **deadlock, serialization failure, connection loss, or transaction-state error**, you typically need to terminate the current transaction and consider retrying at a broader level. Savepoints do not guarantee recovery from every situation.
 
-## 6. Đọc `SQLException` để phân loại, không đoán trạng thái transaction
+## 6. Reading `SQLException` to Classify, Not Guess Transaction State
 
-JDBC cung cấp những thông tin quan trọng:
+JDBC provides important diagnostic details:
 
 ```java
 try {
@@ -371,81 +371,81 @@ try {
         );
     }
 
-    throw e; // Để transaction owner quyết định rollback/retry.
+    throw e; // Let the transaction owner decide rollback/retry.
 }
 ```
 
-**Cần ghi nhớ:**
+**Remember:**
 
-- `getSQLState()` cung cấp mã trạng thái SQL do driver trả về. Khi driver dùng chuẩn SQLState, tiền tố `08` thường liên quan sự cố kết nối, `23` liên quan vi phạm ràng buộc, `40` liên quan transaction rollback. **Không phải mọi driver đều cung cấp cùng mức chi tiết hoặc cùng cách ánh xạ.**
-- `getErrorCode()` là mã nhà cung cấp, hữu ích khi đọc tài liệu DBMS.
-- `getNextException()` giúp đọc chuỗi lỗi liên quan, đặc biệt khi batch có nhiều lỗi.
-- Các lớp như `SQLIntegrityConstraintViolationException`, `SQLTransactionRollbackException`, `SQLTransientException`, `SQLRecoverableException` giúp gợi ý cách xử lý, nhưng **không thay thế việc xác minh hành vi DBMS/driver**.
-- `SQLWarning` là cảnh báo, không tự động tương đương một câu SQL đã thất bại.
-- Exception cũng có thể xảy ra khi duyệt `ResultSet.next()` hoặc đóng/thao tác với các tài nguyên JDBC, không chỉ tại `executeUpdate()`.
+- `getSQLState()` provides the SQL state code returned by the driver. When a driver uses standard SQLState, prefix `08` usually relates to connection exceptions, `23` to constraint violations, and `40` to transaction rollbacks. **Not all drivers provide the same level of detail or exact mapping.**
+- `getErrorCode()` is the vendor code, useful when consulting DBMS documentation.
+- `getNextException()` reads the chain of linked exceptions, especially when a batch has multiple errors.
+- Subclasses such as `SQLIntegrityConstraintViolationException`, `SQLTransactionRollbackException`, `SQLTransientException`, and `SQLRecoverableException` hint at how to handle errors, but **do not replace verifying DBMS/driver behavior**.
+- `SQLWarning` is a warning, not automatically equivalent to a failed SQL statement.
+- Exceptions can also happen while iterating `ResultSet.next()` or closing/manipulating JDBC resources, not only at `executeUpdate()`.
 
-Đừng đưa SQL kèm dữ liệu cá nhân, mật khẩu hoặc giá trị nhạy cảm vào log. Nên ghi mã lỗi, tên thao tác, mã correlation và thông tin đã được kiểm soát quyền truy cập.
+Do not put SQL containing personal data, passwords, or sensitive values into logs. Log error codes, operation names, correlation IDs, and access-controlled information.
 
-## 7. Trường hợp khó nhất: `commit()` trả `SQLException`
+## 7. The Hardest Case: `commit()` Throws `SQLException`
 
-Xét chuỗi sự kiện:
+Consider this sequence of events:
 
 ```text
-Ứng dụng Java              Mạng                    CSDL
+Java Application           Network                 Database
       |                      |                       |
       |------ COMMIT ------->|------ COMMIT -------->|
-      |                      |                Ghi bền thành công
-      |                      X  mất phản hồi         |
+      |                      |                Durable commit succeeds
+      |                      X  response lost        |
       |<--- SQLException ----|                       |
 ```
 
-Ở phía Java, `commit()` ném lỗi. Nhưng **không thể suy ra transaction chắc chắn chưa được commit**: server có thể đã ghi bền, còn thông báo thành công bị mất trên đường truyền.
+On the Java side, `commit()` throws an error. Yet **you cannot deduce that the transaction definitely did not commit**: the server may have durably persisted it while the success acknowledgment was lost over the network.
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-1. **Lỗi SQL trước khi thử commit:** Nếu rollback thành công trên kết nối khả dụng, các thay đổi chưa commit có thể được hủy theo khả năng transaction của DBMS.
-2. **Lỗi khi gọi commit:** Kết quả có thể là **unknown outcome**. Một lệnh rollback gọi sau đó không chứng minh server chưa commit trước đó.
-3. **Lỗi rollback hoặc đứt kết nối:** Connection không còn là cơ sở đáng tin để tiếp tục; cần chính sách loại bỏ kết nối và xác minh trạng thái nghiệp vụ.
+1. **SQL error before attempting commit:** If rollback succeeds on a usable connection, uncommitted changes can be discarded according to the DBMS's transactional capabilities.
+2. **Error when calling commit:** The result can be an **unknown outcome**. A subsequent rollback call does not prove the server did not commit earlier.
+3. **Rollback error or lost connection:** The connection is no longer a reliable basis for continuing; you need a connection-eviction policy and business state verification.
 
-Cách xử lý đối với nghiệp vụ không thể tạo bản ghi trùng:
+How to handle operations that must not create duplicate records:
 
-- Cấp **idempotency key** hoặc `transaction_id` duy nhất cho yêu cầu trước khi ghi.
-- Thiết lập ràng buộc `UNIQUE` tương ứng trong CSDL.
-- Sau lỗi commit, kiểm tra trạng thái bằng **kết nối mới, lành mạnh** và khóa nghiệp vụ đó.
-- Nếu phát hiện giao dịch đã tồn tại, trả kết quả tương ứng; nếu chưa có, thực hiện lại theo quy tắc an toàn khi còn rủi ro dữ liệu đang được xử lý.
-- Chỉ retry tự động khi có thiết kế bảo đảm lặp lại không tạo side effect sai.
+- Assign a unique **idempotency key** or `transaction_id` to the request before writing.
+- Establish a corresponding `UNIQUE` constraint in the database.
+- After a commit error, check status using a **fresh, healthy connection** and that business key.
+- If the transaction already exists, return the corresponding result; if not, re-execute under safe rules when concurrent processing risks still exist.
+- Only retry automatically when your design ensures repetition causes no wrong side effects.
 
-Đối với việc gửi email, gọi cổng thanh toán, ghi sang CSDL khác, một giao dịch JDBC cục bộ không thể tự rollback side effect bên ngoài. Có thể cần transactional outbox hoặc quy trình phối hợp/đối soát riêng.
+For sending emails, calling payment gateways, or writing to another DB, a local JDBC transaction cannot roll back external side effects. You may need a transactional outbox or separate coordination/reconciliation workflows.
 
-## 8. Retry sau lỗi: thử lại câu lệnh hay toàn bộ giao dịch?
+## 8. Retrying After Failure: Retry the Statement or the Whole Transaction?
 
-Các lỗi tạm thời như deadlock, serialization failure hoặc một số timeout có thể phù hợp với retry. Nhưng thử lại ngay **câu SQL cuối cùng** trong transaction cũ thường không đủ an toàn:
+Transient errors like deadlocks, serialization failures, or some timeouts may be suitable for retrying. However, immediately retrying **only the last SQL statement** inside the old transaction is rarely safe:
 
-- Transaction có thể đã bị DBMS đánh dấu aborted hoặc tự hủy.
-- Dữ liệu đọc trước đó có thể đã cũ; phép tính phụ thuộc dữ liệu cũ cần tính lại.
-- Có thể đã phát sinh side effect bên ngoài không rollback được.
-- Nếu commit vừa trả lỗi mạng, lần thực hiện trước có thể **đã thành công**.
+- The transaction may already have been marked aborted or destroyed by the DBMS.
+- Previously read data may be stale; calculations depending on old data must be recomputed.
+- Unrollbackable external side effects may already have occurred.
+- If commit just returned a network error, the previous attempt may **have already succeeded**.
 
-Với các lỗi có thể retry và kết quả transaction trước đã được xác nhận là **chưa commit**, mô hình hợp lý thường là **retry toàn bộ đơn vị nghiệp vụ từ một transaction mới**:
+For retryable errors where the prior transaction's outcome is confirmed **uncommitted**, the sound pattern is usually to **retry the entire business unit from a new transaction**:
 
 ```mermaid
 flowchart TD
-    S["Tạo transaction mới"] --> R["Đọc dữ liệu cần thiết và chạy mọi bước"]
-    R --> C{"Commit thành công?"}
-    C -- "Có" --> OK["Thành công"]
-    C -- "Không" --> T{"Lỗi retry được và outcome đã rõ?"}
-    T -- "Không" --> STOP["Dừng / đối soát / báo lỗi"]
-    T -- "Có" --> N{"Còn lượt retry?"}
-    N -- "Không" --> STOP
-    N -- "Có" --> W["Backoff có giới hạn"]
+    S["Create new transaction"] --> R["Read required data and run all steps"]
+    R --> C{"Commit succeeded?"}
+    C -- "Yes" --> OK["Success"]
+    C -- "No" --> T{"Retryable error and outcome clear?"}
+    T -- "No" --> STOP["Stop / reconcile / report error"]
+    T -- "Yes" --> N{"Retries remaining?"}
+    N -- "No" --> STOP
+    N -- "Yes" --> W["Bounded backoff"]
     W --> S
 ```
 
-Đặt số lần thử tối đa, backoff hợp lý, theo dõi thời gian và phân biệt lỗi **cần người dùng sửa đầu vào** (như vi phạm ràng buộc dữ liệu) với lỗi tạm thời. Không retry vô hạn và không retry mù sau commit không rõ trạng thái.
+Set a maximum attempt limit, reasonable backoff, track elapsed time, and distinguish errors **requiring the user to fix input** (like data constraint violations) from transient errors. Never retry infinitely and never blindly retry after an ambiguous commit state.
 
-## 9. Khi câu SQL thất bại trong batch
+## 9. When an SQL Statement Fails Inside a Batch
 
-Một batch JDBC có thể phát sinh `BatchUpdateException`. Tùy driver và DBMS, batch có thể dừng tại lệnh lỗi hoặc tiếp tục thực hiện một số lệnh khác. `getUpdateCounts()` cung cấp thông tin về các lệnh đã được xử lý, có thể gồm `Statement.SUCCESS_NO_INFO` hoặc `Statement.EXECUTE_FAILED`.
+A JDBC batch can throw `BatchUpdateException`. Depending on the driver and DBMS, a batch may stop at the failing command or continue executing subsequent commands. `getUpdateCounts()` provides info on processed commands, which may include `Statement.SUCCESS_NO_INFO` or `Statement.EXECUTE_FAILED`.
 
 ```java
 import java.sql.BatchUpdateException;
@@ -456,7 +456,7 @@ import java.sql.SQLException;
 public void saveBatch(Connection conn, long[] ids)
         throws SQLException {
     if (conn.getAutoCommit()) {
-        throw new SQLException("Batch nguyên tử yêu cầu manual transaction");
+        throw new SQLException("Atomic batch requires a manual transaction");
     }
 
     try (PreparedStatement ps = conn.prepareStatement(
@@ -468,65 +468,65 @@ public void saveBatch(Connection conn, long[] ids)
         ps.executeBatch();
 
     } catch (BatchUpdateException e) {
-        // Có thể kiểm tra e.getUpdateCounts() để chẩn đoán.
-        // Không commit chỉ vì một số thao tác trong batch đã thành công.
-        throw e; // Caller chịu trách nhiệm rollback toàn transaction.
+        // Can inspect e.getUpdateCounts() for diagnostics.
+        // Do not commit just because some operations in the batch succeeded.
+        throw e; // Caller is responsible for rolling back the entire transaction.
     }
 }
 ```
 
-Nếu yêu cầu là **cả batch thành công hoặc không thay đổi gì**, tầng sở hữu connection phải chạy trong `autoCommit = false`, rollback khi có lỗi và chỉ commit khi toàn bộ batch cũng như các bước nghiệp vụ liên quan đã thành công.
+If the requirement is **either the entire batch succeeds or nothing changes**, the connection-owning layer must run with `autoCommit = false`, roll back on error, and commit only when the whole batch and related business steps succeed.
 
-**Bản thân `executeBatch()` không phải lời hứa về atomicity của cả batch.** Kiểm tra `updateCounts` phục vụ chẩn đoán; không thay thế `rollback()` hoặc quyết định commit.
+**`executeBatch()` by itself is not a promise of atomicity for the entire batch.** Checking `updateCounts` is for diagnostics; it does not replace `rollback()` or the commit decision.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `catch(SQLException)` rồi chạy SQL tiếp ngay | Có thể gặp trạng thái aborted, hoặc commit dữ liệu dở dang | Dừng và quyết định rollback hoặc phục hồi từ savepoint hợp lệ |
-| Coi lỗi unique luôn vô hại | Có thể che mất lỗi dữ liệu, hoặc tiếp tục trong transaction đã bị lỗi | Chỉ bỏ qua lỗi đã xác định chính xác và nghiệp vụ cho phép |
-| Bật `setAutoCommit(true)` trong `finally` trước rollback | Có nguy cơ commit phần thay đổi chưa mong muốn | Kết thúc transaction thành công rồi mới khôi phục chế độ |
-| Bỏ qua lỗi `rollback()` | Che dấu trạng thái CSDL không chắc chắn | Ghi nhận lỗi rollback, không tiếp tục dùng connection không rõ trạng thái |
-| Coi `close()` là rollback | Hành vi khi đóng connection còn transaction phụ thuộc môi trường | Rollback tường minh trước khi trả connection cho pool |
-| Retry mỗi câu SQL ngay sau deadlock | Dùng lại transaction đã bị hủy hoặc dữ liệu đã cũ | Retry cả đơn vị nghiệp vụ trong transaction mới, có giới hạn |
-| Coi mọi lỗi `executeBatch()` là không có hàng nào đã chạy | Dễ commit dữ liệu một phần | Quản lý batch trong transaction, rollback khi lỗi |
-| Coi lỗi `commit()` chắc chắn đồng nghĩa thất bại | Có thể tạo giao dịch trùng khi retry | Theo dõi khóa idempotency và đối soát kết quả |
-| Không kiểm tra `executeUpdate()` | Lỗi nghiệp vụ bị bỏ qua dù JDBC không ném ngoại lệ | Kiểm tra số hàng tác động theo điều kiện nghiệp vụ |
+| `catch(SQLException)` then run next SQL right away | May hit aborted state, or commit partial data | Stop and decide to roll back or recover from a valid savepoint |
+| Assuming unique errors are always harmless | Can hide data errors, or continue in a failed transaction | Ignore only precisely identified errors permitted by business rules |
+| Setting `setAutoCommit(true)` in `finally` before rollback | Risks committing unintended partial changes | End the transaction cleanly first, then restore mode |
+| Ignoring `rollback()` errors | Masks uncertain database state | Record rollback error, stop reusing connections with unknown state |
+| Treating `close()` as rollback | Behavior when closing a connection with an active transaction depends on environment | Explicitly roll back before returning connection to pool |
+| Retrying individual SQL right after deadlock | Reuses a destroyed transaction or stale data | Retry the entire business unit in a new transaction, with limits |
+| Assuming every `BatchUpdateException` means zero rows ran | Risks committing partial data | Manage batch inside a transaction, roll back on error |
+| Assuming a `commit()` error definitely means failure | May create duplicate transactions on retry | Track idempotency keys and reconcile outcome |
+| Not checking `executeUpdate()` | Business failure silently ignored even without JDBC exception | Check affected row count against business conditions |
 
-Một chi tiết khác: một số DBMS có quy tắc **implicit commit** cho DDL (`CREATE`, `ALTER`, `DROP`), hoặc cách xử lý đặc biệt với storage engine không hỗ trợ transaction. Không suy đoán rằng mọi SQL đều có thể được hủy bằng `rollback()` mà chưa xác minh môi trường.
+One more detail: some DBMSs have **implicit commit** rules for DDL (`CREATE`, `ALTER`, `DROP`), or special handling for non-transactional storage engines. Never assume every SQL command can be canceled via `rollback()` without verifying your environment.
 
-## 11. Tự kiểm tra với tình huống
+## 11. Self-Check with Scenarios
 
-**Tình huống A.** Bước 1 giảm tồn kho thành công, bước 2 insert bản ghi đặt chỗ vi phạm `UNIQUE`. Cả hai thuộc cùng manual transaction và nghiệp vụ yêu cầu tất cả cùng thành công. Cần làm gì?
+**Scenario A.** Step 1 deducts inventory successfully; step 2 inserts a reservation violating `UNIQUE`. Both belong to the same manual transaction, and business rules require all to succeed together. What should you do?
 
-**Trả lời:** Gọi `rollback()` toàn transaction (nếu connection còn khả dụng), báo lỗi, không commit bước 1. Không cố gắng tiếp tục insert khác trên transaction chưa được xử lý.
+**Answer:** Call `rollback()` on the entire transaction (if the connection is still usable), report the error, and do not commit step 1. Do not attempt another insert on an unhandled failed transaction.
 
-**Tình huống B.** Trong PostgreSQL, câu SQL vi phạm unique khiến transaction aborted. Câu `SELECT` tiếp theo báo `25P02`. Có nên retry riêng câu `SELECT` liên tục không?
+**Scenario B.** In PostgreSQL, a unique violation aborts the transaction. The next `SELECT` reports `25P02`. Should you retry that `SELECT` repeatedly?
 
-**Trả lời:** Không. Trước hết phải `ROLLBACK` toàn transaction, hoặc `ROLLBACK TO SAVEPOINT` đã tạo trước lỗi nếu quy trình hỗ trợ; sau đó mới chạy SQL hợp lệ.
+**Answer:** No. First you must `ROLLBACK` the entire transaction, or `ROLLBACK TO SAVEPOINT` created before the error if supported by the workflow; only then run valid SQL.
 
-**Tình huống C.** Bước tạo tag là tùy chọn và được phép bỏ qua khi trùng. Muốn vẫn commit các bước bắt buộc, cần chuẩn bị gì **trước** câu lệnh tạo tag?
+**Scenario C.** Creating a tag is optional and may be skipped on duplicate. To still commit the mandatory steps, what must you prepare **before** the tag-creation statement?
 
-**Trả lời:** Thiết lập savepoint trong transaction hiện tại, xác định chính xác lỗi trùng được cho phép, rồi rollback tới savepoint khi lỗi xảy ra. Nếu không thể phục hồi tại savepoint, dừng transaction và rollback toàn phần.
+**Answer:** Set a savepoint in the current transaction, precisely identify the allowed duplicate error, then roll back to the savepoint when that error occurs. If recovery at the savepoint fails, stop the transaction and roll back in full.
 
-**Tình huống D.** Driver ném lỗi kết nối tại `commit()`. Có thể chắc chắn rằng dữ liệu chưa được commit và gửi lại yêu cầu ngay không?
+**Scenario D.** The driver throws a connection error during `commit()`. Can you be sure data was not committed and immediately resend the request?
 
-**Trả lời:** Không. Kết quả có thể chưa rõ. Cần đối soát bằng khóa nghiệp vụ/idempotency và một kết nối mới đáng tin; chỉ retry khi đảm bảo không làm lặp thao tác.
+**Answer:** No. The outcome may be unknown. Reconcile using a business/idempotency key on a reliable new connection; only retry when guaranteed not to duplicate the operation.
 
-**Tình huống E.** `executeUpdate()` trả `0` cho lệnh trừ số dư có điều kiện `balance >= amount`. Đây có phải lỗi SQL kỹ thuật không?
+**Scenario E.** `executeUpdate()` returns `0` for a balance deduction conditioned on `balance >= amount`. Is this a technical SQL error?
 
-**Trả lời:** Không nhất thiết. SQL có thể hợp lệ nhưng không có bản ghi phù hợp. Đó có thể là lỗi nghiệp vụ buộc rollback cả giao dịch chuyển tiền.
+**Answer:** Not necessarily. The SQL can be valid yet match no rows. That can be a business failure requiring rollback of the whole transfer transaction.
 
-**Tình huống F.** Sau khi rollback thành công, `autoCommit` có tự trở lại `true` không?
+**Scenario F.** After a successful rollback, does `autoCommit` automatically revert to `true`?
 
-**Trả lời:** Không. `rollback()` kết thúc transaction hiện tại nhưng không tự thay đổi chế độ auto-commit. Tầng sở hữu connection phải khôi phục trạng thái sau khi transaction đã kết thúc; với connection pool cần chú ý để kết nối tái sử dụng không mang trạng thái sai.
+**Answer:** No. `rollback()` ends the current transaction but does not automatically change the auto-commit mode. The connection-owning layer must restore state after the transaction has ended; with connection pools, ensure reused connections do not carry stale state.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Một câu SQL thất bại không đồng nghĩa toàn bộ transaction đã rollback**, và cũng không đảm bảo transaction có thể chạy tiếp.
-- **Mặc định an toàn cho bước bắt buộc:** dừng nghiệp vụ, `rollback()` toàn bộ giao dịch trên connection còn dùng được, báo lỗi.
-- **Chỉ dùng `rollback(Savepoint)` để tiếp tục** khi đã tạo savepoint trước lỗi, biết DBMS/driver hỗ trợ và lỗi thuộc trường hợp nghiệp vụ cho phép.
-- **Đọc `SQLState`, mã lỗi, `getNextException()`** để chẩn đoán; không coi chúng là API trạng thái transaction toàn cục.
-- **Không khôi phục `autoCommit` trước khi kết thúc giao dịch**, đặc biệt khi rollback thất bại.
-- **Lỗi ở `commit()` có thể tạo kết quả không xác định**; idempotency và đối soát quan trọng hơn retry ngay lập tức.
-- **Retry cả transaction trong một connection/transaction mới** đối với lỗi tạm thời đủ điều kiện, có giới hạn và bảo vệ dữ liệu khỏi ghi lặp.
+- **A failed SQL statement does not mean the whole transaction rolled back**, nor does it guarantee the transaction can keep running.
+- **Safe default for mandatory steps:** stop the business flow, `rollback()` the entire transaction on a usable connection, and report the error.
+- **Only use `rollback(Savepoint)` to continue** when a savepoint was created before the error, the DBMS/driver supports it, and the error falls under an allowed business case.
+- **Read `SQLState`, error codes, and `getNextException()`** for diagnostics; do not treat them as a global transaction-state API.
+- **Do not restore `autoCommit` before ending the transaction**, especially when rollback fails.
+- **Errors at `commit()` can produce an unknown outcome**; idempotency and reconciliation matter more than immediate retries.
+- **Retry the entire transaction in a fresh connection/transaction** for eligible transient errors, with bounds and duplicate-write protection.

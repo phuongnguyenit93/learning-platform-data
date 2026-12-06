@@ -1,19 +1,19 @@
-# Host và authority: xác định máy chủ đích trong yêu cầu
+# Host and Authority: Identifying the Target Server in a Request
 
-Một địa chỉ IP có thể phục vụ hàng chục website, và một hostname có thể trỏ đến nhiều địa chỉ IP qua DNS hoặc CDN. Vì vậy, **biết client đang kết nối đến địa chỉ IP nào chưa đủ để biết HTTP request nhắm đến website hoặc tài nguyên nào**. HTTP sử dụng thông tin về **authority** — thường được thể hiện bằng trường `Host` trong HTTP/1.1 và pseudo-header `:authority` trong HTTP/2, HTTP/3 — để nhận diện máy chủ đích trong ngữ cảnh target URI.
+A single IP address can serve dozens of websites, and a single hostname can point to multiple IP addresses through DNS or a CDN. Therefore, **knowing which IP address a client is connecting to is not enough to know which website or resource an HTTP request is targeting**. HTTP uses **authority** information — typically expressed via the `Host` field in HTTP/1.1 and the `:authority` pseudo-header in HTTP/2 and HTTP/3 — to identify the target server within the context of the target URI.
 
-Đây là bài học thuộc chương **Yêu cầu HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu của module là hiểu trọn hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; từ đó phân tích đúng cache, redirect, content negotiation và lỗi truyền tải. Bài này tập trung vào **Host và authority**, đặc biệt là cách chúng tác động đến định tuyến, virtual hosting, proxy, TLS và xử lý lỗi.
+This lesson belongs to the **HTTP Requests** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module's goal is to understand the complete HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, enabling accurate analysis of caching, redirects, content negotiation, and transport errors. This lesson focuses on **Host and authority**, particularly how they affect routing, virtual hosting, proxies, TLS, and error handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách `scheme`, `host`, `port`, `authority`, `path` và `query` của một URI.
-- Giải thích tại sao HTTP/1.1 cần `Host`, và tại sao HTTP/2/3 sử dụng `:authority`.
-- Phân tích đúng máy chủ đích khi client đi qua forward proxy, reverse proxy, load balancer hoặc TLS.
-- Nhận diện những trường hợp sai `Host`/`:authority` gây lỗi định tuyến, cache và bảo mật.
+- Separate the `scheme`, `host`, `port`, `authority`, `path`, and `query` of a URI.
+- Explain why HTTP/1.1 requires `Host`, and why HTTP/2/3 use `:authority`.
+- Correctly identify the target server when a client goes through a forward proxy, reverse proxy, load balancer, or TLS.
+- Recognize incorrect `Host`/`:authority` cases that cause routing, caching, and security bugs.
 
-## 1. Phân biệt host, authority, origin và địa chỉ kết nối
+## 1. Distinguishing host, authority, origin, and connection address
 
-Xét URI:
+Consider the URI:
 
 ```text
 https://api.example.test:8443/orders/42?view=short#details
@@ -22,35 +22,35 @@ scheme  host             port path       query     fragment
         └──────── authority ────────┘
 ```
 
-Trong hình, **authority chỉ gồm `api.example.test:8443`**; dấu ngoặc minh họa khái niệm, không phải cú pháp URI. Phần `/orders/42` là path và **không thuộc authority**.
+In the diagram, **the authority consists only of `api.example.test:8443`**; the brackets illustrate the concept and are not URI syntax. The `/orders/42` part is the path and **does not belong to the authority**.
 
-| Khái niệm | Giá trị ví dụ | Dùng để làm gì? |
+| Concept | Example value | What is it used for? |
 |---|---|---|
-| Scheme | `https` | Xác định giao thức truy cập và ngữ cảnh kết nối bảo vệ bằng TLS. |
-| Host | `api.example.test` | Định danh máy chủ logic theo tên DNS hoặc địa chỉ IP literal. |
-| Port | `8443` | Xác định cổng dịch vụ trên đích; là một phần của authority nếu được nêu. |
-| Authority | `api.example.test:8443` | Phần định danh máy chủ và cổng trong URI HTTP. |
-| Origin | `https://api.example.test:8443` | Bộ ba `scheme`, `host`, `port` được chuẩn hóa theo quy tắc origin; dùng trong các mô hình như same-origin. |
-| Path + query | `/orders/42?view=short` | Xác định tài nguyên/truy vấn bên trong đích. |
-| Fragment | `#details` | Do client dùng để điều hướng; không được gửi như fragment trong HTTP request-target. |
-| Địa chỉ kết nối | Ví dụ `192.0.2.10:8443` | Địa chỉ mạng client thực sự mở kết nối; có thể là CDN hoặc load balancer. |
+| Scheme | `https` | Identifies the access protocol and TLS-protected connection context. |
+| Host | `api.example.test` | Identifies the logical server via DNS name or literal IP address. |
+| Port | `8443` | Identifies the service port on the target; part of the authority if specified. |
+| Authority | `api.example.test:8443` | The host and port identification portion of an HTTP URI. |
+| Origin | `https://api.example.test:8443` | The normalized `scheme`, `host`, `port` triple per origin rules; used in models such as same-origin. |
+| Path + query | `/orders/42?view=short` | Identifies the resource/query inside the target. |
+| Fragment | `#details` | Used client-side for navigation; not sent as a fragment in the HTTP request-target. |
+| Connection address | e.g., `192.0.2.10:8443` | The network address the client actually connects to; may be a CDN or load balancer. |
 
-**Host khác authority:** `api.example.test` là host, còn `api.example.test:8443` là authority. Khi cổng không được nêu trong URI, authority chỉ gồm hostname, ví dụ `api.example.test`. Với HTTP, cổng mặc định của `http` là **80**, của `https` là **443**. Ví dụ `https://api.example.test/` và `https://api.example.test:443/` có cùng origin sau chuẩn hóa, nhưng **chuỗi authority trong hai URI có thể khác nhau** vì URI thứ hai ghi cổng tường minh.
+**Host differs from authority:** `api.example.test` is the host, while `api.example.test:8443` is the authority. When no port is specified in the URI, the authority consists only of the hostname, e.g., `api.example.test`. For HTTP, the default port of `http` is **80** and of `https` is **443**. For instance, `https://api.example.test/` and `https://api.example.test:443/` share the same origin after normalization, yet **the authority strings in the two URIs can differ** because the second specifies the port explicitly.
 
-**Host không phải luôn là tên DNS:** địa chỉ IPv4 hoặc IPv6 literal cũng có thể làm host. Với IPv6, cú pháp URI cần dấu ngoặc vuông để không lẫn dấu `:` trong địa chỉ với dấu tách cổng:
+**Host is not always a DNS name:** an IPv4 or IPv6 literal address can also serve as a host. For IPv6, URI syntax requires square brackets so the colons `:` inside the address are not confused with the port separator:
 
 ```text
 http://127.0.0.1:8080/health
 http://[2001:db8::10]:8080/health
 ```
 
-Khi dùng hostname quốc tế hóa, client cần chuyển đổi sang biểu diễn tên miền phù hợp với DNS và cú pháp URI (thường là IDNA/Punycode). Không nên tự ghép hostname Unicode hoặc chuỗi chứa dấu cách vào header mà không qua thư viện URI hợp lệ.
+When using internationalized hostnames, the client must convert them into a domain representation compatible with DNS and URI syntax (typically IDNA/Punycode). Do not manually concatenate Unicode hostnames or strings containing spaces into headers without going through a valid URI library.
 
-Một URI HTTP thông thường **không chứa username/password trong authority**. Dù cú pháp URI tổng quát có khái niệm `userinfo`, không nên tạo hoặc chấp nhận `https://user:password@api.example.test/` làm địa chỉ đích trong giao tiếp HTTP hiện đại: việc này dễ gây nhầm lẫn danh tính host và rò rỉ thông tin.
+A standard HTTP URI **does not include username/password in the authority**. Although general URI syntax includes `userinfo`, you should not construct or accept `https://user:password@api.example.test/` as a target address in modern HTTP communication: doing so easily causes host identity confusion and credential leakage.
 
-## 2. Vì sao một địa chỉ IP có thể cần nhiều Host?
+## 2. Why might one IP address need multiple Hosts?
 
-Giả sử cùng một reverse proxy lắng nghe tại `203.0.113.20:443` cho hai tên miền:
+Suppose the same reverse proxy listens at `203.0.113.20:443` for two domain names:
 
 ```text
              DNS                          TLS / HTTP
@@ -62,7 +62,7 @@ blog.example.test  ──┘                              │
                                              Shop         Blog
 ```
 
-Client gửi `GET / HTTP/1.1` đến cùng IP nhưng với `Host: shop.example.test` hoặc `Host: blog.example.test`. Reverse proxy có thể chọn ứng dụng tương ứng dựa trên host; ứng dụng sau đó định tuyến bằng path và method.
+Clients send `GET / HTTP/1.1` to the same IP, but with `Host: shop.example.test` or `Host: blog.example.test`. The reverse proxy can select the corresponding application based on the host; the application then routes by path and method.
 
 ```http
 GET /products/42 HTTP/1.1
@@ -78,13 +78,13 @@ Accept: text/html
 
 ```
 
-Ở cả hai ví dụ, **địa chỉ socket có thể giống nhau**, nhưng **target URI** khác nhau. Ngay cả `GET / HTTP/1.1` với hai `Host` khác nhau cũng có thể nhận hai website hoàn toàn khác nhau. Cơ chế này được gọi là **name-based virtual hosting**.
+In both examples, **the socket address can be identical**, yet **the target URIs differ**. Even `GET / HTTP/1.1` with two different `Host` headers can receive two completely different websites. This mechanism is called **name-based virtual hosting**.
 
-> Các tên miền `example.test` và IP thuộc dải ví dụ như `203.0.113.20` chỉ nhằm mô tả; chúng không giả định có máy chủ thực tế đang hoạt động.
+> The `example.test` domains and documentation-range IPs like `203.0.113.20` are illustrative only; they do not assume any live server.
 
-## 3. Header `Host` trong HTTP/1.1
+## 3. The `Host` header in HTTP/1.1
 
-HTTP/1.1 gửi yêu cầu thông thường bằng một **request-line** và các header field:
+HTTP/1.1 sends standard requests using a **request-line** and header fields:
 
 ```http
 GET /orders/42?view=short HTTP/1.1
@@ -93,26 +93,26 @@ Accept: application/json
 
 ```
 
-Ở đây:
+Here:
 
-- `GET` là method.
-- `/orders/42?view=short` là **request-target dạng origin-form**, không chứa host.
-- `Host: api.example.test:8443` cung cấp authority của target URI.
-- `HTTP/1.1` biểu diễn phiên bản giao thức trên request-line.
+- `GET` is the method.
+- `/orders/42?view=short` is the **origin-form request-target**, which contains no host.
+- `Host: api.example.test:8443` provides the target URI's authority.
+- `HTTP/1.1` indicates the protocol version on the request-line.
 
-Với kết nối HTTPS được cấu hình cho `api.example.test:8443`, server có thể xác định target URI tương ứng là `https://api.example.test:8443/orders/42?view=short`. Trong HTTP/1.1, request-line **không tự mang scheme** khi dùng origin-form; scheme được xác định từ ngữ cảnh nhận request.
+On an HTTPS connection configured for `api.example.test:8443`, the server can determine the corresponding target URI as `https://api.example.test:8443/orders/42?view=short`. In HTTP/1.1, the request-line **does not carry the scheme itself** when using origin-form; the scheme is determined from the context in which the request is received.
 
-### 3.1. Quy tắc bắt buộc của `Host`
+### 3.1. Mandatory rules for `Host`
 
-Theo HTTP/1.1:
+Under HTTP/1.1:
 
-1. **Client phải gửi trường `Host`** trong request HTTP/1.1; kể cả request `OPTIONS *` hoặc `CONNECT` thông thường cũng có `Host`.
-2. Nếu target URI có authority, client tạo `Host` từ authority đó, **không đưa userinfo vào**.
-3. Một request chỉ được có **một trường `Host`**, với giá trị hợp lệ. Server phải phản hồi **`400 Bad Request`** nếu request HTTP/1.1 thiếu `Host`, có nhiều trường `Host`, hoặc `Host` không hợp lệ.
-4. `Host` phải biểu diễn đúng host và cổng của đích mà client định yêu cầu. Không tùy tiện dùng IP kết nối thay cho hostname chỉ vì DNS phân giải hostname đó ra IP.
-5. Khi cổng là một phần được ghi tường minh trong authority của target URI, `Host` cần mang cổng tương ứng.
+1. **The client must send the `Host` field** in an HTTP/1.1 request; even standard `OPTIONS *` or `CONNECT` requests include `Host`.
+2. If the target URI has an authority, the client constructs `Host` from that authority **without including userinfo**.
+3. A request may have only **one `Host` field**, with a valid value. The server must respond **`400 Bad Request`** if an HTTP/1.1 request lacks `Host`, has multiple `Host` fields, or has an invalid `Host`.
+4. `Host` must represent the exact host and port of the target the client intends to request. Do not arbitrarily substitute the connected IP for the hostname just because DNS resolved the hostname to that IP.
+5. When a port is explicitly written in the target URI's authority, `Host` must carry the corresponding port.
 
-Ví dụ request thiếu Host:
+Example request missing Host:
 
 ```http
 GET /health HTTP/1.1
@@ -120,7 +120,7 @@ Accept: application/json
 
 ```
 
-Ví dụ chứa hai Host:
+Example containing two Hosts:
 
 ```http
 GET /health HTTP/1.1
@@ -129,9 +129,9 @@ Host: admin.example.test
 
 ```
 
-Cả hai đều phải được server HTTP/1.1 xem là request không hợp lệ và trả `400 Bad Request`. **Không có quy tắc “Host cuối cùng thắng” hoặc “Host đầu tiên thắng”** để ứng dụng tự lựa chọn.
+Both must be treated by an HTTP/1.1 server as invalid requests returning `400 Bad Request`. **There is no “last Host wins” or “first Host wins” rule** for the application to choose between them.
 
-### 3.2. Cổng trong `Host`: có và không có
+### 3.2. Ports in `Host`: present and absent
 
 ```http
 GET /health HTTP/1.1
@@ -139,7 +139,7 @@ Host: api.example.test
 
 ```
 
-Nếu target URI là `https://api.example.test/health`, authority không ghi cổng. Ngược lại, với `https://api.example.test:8443/health`, request có:
+If the target URI is `https://api.example.test/health`, the authority omits the port. Conversely, for `https://api.example.test:8443/health`, the request has:
 
 ```http
 GET /health HTTP/1.1
@@ -147,20 +147,20 @@ Host: api.example.test:8443
 
 ```
 
-Đừng suy luận “thấy `:443` trong `Host` thì chắc chắn request đang dùng HTTPS”. `Host` **không mang scheme**, và cổng tùy ý có thể chạy nhiều loại dịch vụ. Scheme được biết từ target URI hoặc ngữ cảnh kết nối. Ngược lại, `Host: api.example.test` không tự quyết định cổng mạng mà client đã kết nối.
+Do not deduce “seeing `:443` in `Host` guarantees the request uses HTTPS.” `Host` **does not carry the scheme**, and arbitrary ports can run various services. The scheme is known from the target URI or connection context. Conversely, `Host: api.example.test` does not dictate which network port the client connected to.
 
-Tên DNS không phân biệt chữ hoa/chữ thường trong phép so sánh theo DNS, nhưng **path và query có thể phân biệt**, còn cách chuẩn hóa authority phải dựa trên URI và quy tắc hệ thống. Khi lưu log hoặc tạo cache key, nên dùng parser URI có quy tắc rõ ràng thay vì so sánh những chuỗi chưa chuẩn hóa tùy tiện.
+DNS names are case-insensitive under DNS comparison rules, whereas **path and query may be case-sensitive**, and authority normalization must follow URI and system rules. When logging or generating cache keys, use a URI parser with explicit rules rather than comparing arbitrary unnormalized strings.
 
-### 3.3. `Host` trong bốn dạng request-target
+### 3.3. `Host` across the four forms of request-target
 
-| Request-target HTTP/1.1 | Request-line minh họa | Vai trò của `Host` |
+| HTTP/1.1 request-target | Illustrative request-line | Role of `Host` |
 |---|---|---|
-| **Origin-form** | `GET /items/42 HTTP/1.1` | Chỉ ra host/port vì request-line chỉ mang path và query. |
-| **Absolute-form** | `GET http://shop.example.test/items HTTP/1.1` | Client vẫn gửi `Host`; proxy sử dụng authority trong URI của request-line để xác định đích. |
-| **Authority-form** | `CONNECT shop.example.test:443 HTTP/1.1` | Header `Host` cũng mang authority đích; request-target dành riêng cho CONNECT. |
-| **Asterisk-form** | `OPTIONS * HTTP/1.1` | `Host` xác định server được hỏi, còn `*` nghĩa là không nhắm tới một path cụ thể. |
+| **Origin-form** | `GET /items/42 HTTP/1.1` | Indicates host/port because the request-line carries only path and query. |
+| **Absolute-form** | `GET http://shop.example.test/items HTTP/1.1` | Client still sends `Host`; the proxy uses the authority in the request-line URI to determine the target. |
+| **Authority-form** | `CONNECT shop.example.test:443 HTTP/1.1` | `Host` header also carries target authority; request-target is specific to CONNECT. |
+| **Asterisk-form** | `OPTIONS * HTTP/1.1` | `Host` identifies the server being queried, while `*` means no specific resource path is targeted. |
 
-**Absolute-form qua forward proxy** cần đặc biệt chú ý. Nếu request-line ghi URI đầy đủ:
+**Absolute-form via forward proxy** deserves special attention. If the request-line contains the full URI:
 
 ```http
 GET http://shop.example.test/catalog HTTP/1.1
@@ -168,17 +168,17 @@ Host: unexpected.example.test
 
 ```
 
-Một **forward proxy HTTP/1.1** tuân thủ chuẩn phải lấy authority từ **absolute-form request-target**, bỏ qua giá trị `Host` nhận được khi xác định đích, và tạo lại `Host` phù hợp khi chuyển tiếp. Nó không được chọn `unexpected.example.test` làm đích chỉ vì trường Host mâu thuẫn. Đây là quy tắc của proxy khi xử lý absolute-form, **không phải** giấy phép để client cố tình tạo request thiếu nhất quán.
+A compliant **HTTP/1.1 forward proxy** must take the authority from the **absolute-form request-target**, ignore the received `Host` value when determining the target, and regenerate an appropriate `Host` when forwarding. It must not choose `unexpected.example.test` as the target merely because of the conflicting Host field. This is a proxy rule for handling absolute-form, **not** permission for clients to intentionally craft inconsistent requests.
 
-### 3.4. `Host` không phải thông tin xác thực
+### 3.4. `Host` is not authentication information
 
-`Host: admin.example.test` chỉ là một **giá trị do client gửi**; tự nó không chứng minh client là quản trị viên, đang ở mạng nội bộ hoặc có quyền truy cập tài nguyên. Server cần xác thực và phân quyền độc lập, kể cả khi chỉ một số hostname dành cho giao diện quản trị.
+`Host: admin.example.test` is merely a **client-supplied value**; on its own, it does not prove the client is an administrator, on an internal network, or authorized to access the resource. The server must authenticate and authorize independently, even if certain hostnames are dedicated to admin interfaces.
 
-## 4. HTTP/2 và HTTP/3: `:authority` thay cho request-line
+## 4. HTTP/2 and HTTP/3: `:authority` replaces the request-line
 
-HTTP/2 và HTTP/3 giữ ngữ nghĩa của target URI nhưng **không truyền** dòng văn bản `GET /orders HTTP/1.1`. Chúng biểu diễn method, scheme, authority và path trong **pseudo-header fields**.
+HTTP/2 and HTTP/3 preserve the semantics of target URI, but **do not transmit** the text line `GET /orders HTTP/1.1`. They represent method, scheme, authority, and path inside **pseudo-header fields**.
 
-Ví dụ logic cho request HTTP/2 hoặc HTTP/3:
+Logical example of an HTTP/2 or HTTP/3 request:
 
 ```text
 :method: GET
@@ -188,34 +188,34 @@ Ví dụ logic cho request HTTP/2 hoặc HTTP/3:
 accept: application/json
 ```
 
-| Ý nghĩa | HTTP/1.1 với origin-form | HTTP/2 và HTTP/3 |
+| Meaning | HTTP/1.1 with origin-form | HTTP/2 and HTTP/3 |
 |---|---|---|
-| Method | Trong request-line | `:method` |
-| Scheme | Từ target URI/ngữ cảnh kết nối | `:scheme` |
+| Method | In the request-line | `:method` |
+| Scheme | From target URI / connection context | `:scheme` |
 | Authority | `Host: api.example.test:8443` | `:authority: api.example.test:8443` |
-| Path và query | `/orders/42?view=short` trong request-line | `:path: /orders/42?view=short` |
-| Phiên bản | `HTTP/1.1` trong request-line | Từ giao thức kết nối |
+| Path and query | `/orders/42?view=short` in request-line | `:path: /orders/42?view=short` |
+| Version | `HTTP/1.1` in request-line | From connection protocol |
 
-**Lưu ý:** ví dụ trên là cách hiển thị **ngữ nghĩa**, không phải dữ liệu wire. HTTP/2 dùng framing và nén header HPACK; HTTP/3 dùng QUIC và nén header QPACK. Pseudo-header phải xuất hiện trước header thông thường, còn tên header thông thường ở dạng chữ thường.
+**Note:** the example above is a **semantic display**, not wire data. HTTP/2 uses framing and HPACK header compression; HTTP/3 uses QUIC and QPACK header compression. Pseudo-headers must appear before regular headers, and regular header names are lowercase.
 
-Trong các request HTTP/2/3 thông thường, `:authority` diễn đạt authority của target URI. Nếu đồng thời tồn tại header `host`, hai giá trị không nên mâu thuẫn; gateway và server cần áp dụng kiểm tra cú pháp/nhất quán đúng giao thức, tránh tự ý chọn một trong hai. Khi `:authority` có mặt, intermediary không nên dùng một `host` khác để suy đoán target URI.
+In standard HTTP/2/3 requests, `:authority` expresses the target URI's authority. If a `host` header is also present, the two values should not conflict; gateways and servers must apply protocol-compliant syntax and consistency checks rather than arbitrarily picking one over the other. When `:authority` is present, an intermediary should not use a differing `host` header to guess the target URI.
 
-### `CONNECT` và `OPTIONS *` vẫn có ngoại lệ
+### `CONNECT` and `OPTIONS *` still have exceptions
 
-Với `CONNECT` theo ngữ nghĩa truyền thống trên HTTP/2:
+For traditional `CONNECT` semantics over HTTP/2:
 
 ```text
 :method: CONNECT
 :authority: api.example.test:443
 ```
 
-Request này không mang `:scheme` và `:path` như request thường. Các biến thể **extended CONNECT** được mở rộng bằng giao thức khác có quy tắc riêng, nên không áp dụng ví dụ này cho mọi loại tunnel.
+This request carries neither `:scheme` nor `:path` as standard requests do. **Extended CONNECT** variants extended for other protocols have their own rules, so do not apply this example to every tunnel type.
 
-Với `OPTIONS *` khi biểu diễn bằng HTTP/2/3, `:path` có thể là `*` theo ngữ nghĩa nhắm đến server nói chung.
+For `OPTIONS *` when represented in HTTP/2/3, `:path` can be `*` according to the semantics of targeting the server in general.
 
-### Gateway chuyển đổi giữa HTTP/1.1 và HTTP/2/3
+### Gateways translating between HTTP/1.1 and HTTP/2/3
 
-Một gateway nhận:
+A gateway receives:
 
 ```text
 :method: GET
@@ -224,7 +224,7 @@ Một gateway nhận:
 :path: /health
 ```
 
-Nếu chuyển thành HTTP/1.1 ở chặng sau, nó cần biểu diễn request nhất quán, ví dụ:
+If converting to HTTP/1.1 on the next hop, it must represent the request consistently, for example:
 
 ```http
 GET /health HTTP/1.1
@@ -232,11 +232,11 @@ Host: api.example.test
 
 ```
 
-Khi chuyển đổi, gateway phải giữ **đúng target URI và authority**, kiểm tra các giá trị mâu thuẫn, đồng thời tuân thủ quy tắc riêng về header kết nối. Việc “hạ cấp” giao thức không cho phép đổi âm thầm đích mà client đã yêu cầu.
+When translating, the gateway must preserve the **exact target URI and authority**, validate conflicting values, and obey rules for connection-specific headers. Protocol “downgrading” does not allow silently changing the target the client requested.
 
-## 5. DNS, IP đích, TLS SNI và Host là những lớp khác nhau
+## 5. DNS, target IP, TLS SNI, and Host are separate layers
 
-Khi gọi một HTTPS URL, client thường trải qua các bước:
+When calling an HTTPS URL, a client typically goes through these steps:
 
 ```mermaid
 sequenceDiagram
@@ -244,35 +244,35 @@ sequenceDiagram
     participant D as DNS resolver
     participant E as CDN / TLS endpoint
     participant A as HTTP application
-    C->>D: Tra địa chỉ api.example.test
-    D-->>C: Trả về IP (có thể có nhiều IP)
-    C->>E: Kết nối tới IP:443
-    C->>E: TLS ClientHello (có thể có SNI và ALPN)
-    E-->>C: TLS handshake, chứng chỉ
-    Note over C,E: Client kiểm tra danh tính server theo hostname dự định
-    C->>E: HTTP request tới api.example.test
-    E->>A: Định tuyến theo authority, path, method...
+    C->>D: Look up address for api.example.test
+    D-->>C: Return IP (possibly multiple IPs)
+    C->>E: Connect to IP:443
+    C->>E: TLS ClientHello (may include SNI and ALPN)
+    E-->>C: TLS handshake, certificate
+    Note over C,E: Client verifies server identity against intended hostname
+    C->>E: HTTP request to api.example.test
+    E->>A: Route by authority, path, method...
     A-->>E: HTTP response
     E-->>C: HTTP response
 ```
 
-Các thông tin này đóng vai trò khác nhau:
+These pieces of information serve distinct purposes:
 
-| Lớp | Giá trị thường gặp | Mục đích |
+| Layer | Common value | Purpose |
 |---|---|---|
-| DNS | `api.example.test → 203.0.113.20` | Tìm địa chỉ mạng để mở kết nối. |
-| TCP/QUIC | `203.0.113.20:443` | Chọn endpoint vận chuyển. |
-| TLS SNI | `api.example.test` | Giúp máy chủ chọn cấu hình/chứng chỉ TLS khi cần. |
-| TLS certificate | Danh tính hợp lệ cho hostname | Client xác minh máy chủ được kết nối có quyền đại diện cho hostname yêu cầu. |
-| ALPN | Ví dụ `h2`, `http/1.1` | Thương lượng giao thức ứng dụng trên kết nối TLS. |
-| HTTP `Host` / `:authority` | `api.example.test` | Chọn đích HTTP logic và virtual host. |
-| Path + method | `GET /orders/42` | Chọn tài nguyên và thao tác của request. |
+| DNS | `api.example.test → 203.0.113.20` | Finds network address(es) to open a connection. |
+| TCP/QUIC | `203.0.113.20:443` | Selects the transport endpoint. |
+| TLS SNI | `api.example.test` | Helps the server choose the TLS configuration/certificate when needed. |
+| TLS certificate | Valid identity for hostname | Client verifies the connected server is authorized to represent the requested hostname. |
+| ALPN | e.g., `h2`, `http/1.1` | Negotiates the application protocol over the TLS connection. |
+| HTTP `Host` / `:authority` | `api.example.test` | Selects the logical HTTP target and virtual host. |
+| Path + method | `GET /orders/42` | Selects the resource and operation of the request. |
 
-**SNI không phải `Host`.** SNI là một phần của bước TLS handshake, còn `Host`/`:authority` thuộc thông điệp HTTP. Chúng thường cùng hostname trong request đơn giản, nhưng có thể khác trong hệ thống dùng kết nối chung, proxy hoặc HTTP/2 connection coalescing; server vẫn phải xác định quyền phục vụ authority của từng request.
+**SNI is not `Host`.** SNI is part of the TLS handshake, whereas `Host`/`:authority` belongs to the HTTP message. They often share the same hostname in simple requests, but can differ in systems using shared connections, proxies, or HTTP/2 connection coalescing; the server must still verify authority eligibility for each request.
 
-**Địa chỉ IP không phải bằng chứng về quyền phục vụ mọi hostname.** CDN có thể dùng cùng IP cho nhiều miền. Trình duyệt/client cần kiểm tra chứng chỉ TLS phù hợp hostname của URL; một kết nối mã hóa thành công không tự làm cho bất kỳ `Host` nào trở thành hợp lệ.
+**An IP address is not proof of authority to serve arbitrary hostnames.** A CDN can share the same IP across many domains. Browsers/clients must verify the TLS certificate matches the URL's hostname; a successful encrypted connection does not automatically make any `Host` valid.
 
-**CORS `Origin` khác host đích.** Header `Origin: https://app.example.test` mô tả origin của ngữ cảnh gửi yêu cầu (ví dụ ứng dụng web), trong khi `Host: api.example.test` chỉ máy chủ nhận yêu cầu:
+**CORS `Origin` differs from the target host.** The `Origin: https://app.example.test` header describes the origin of the sending context (e.g., a web app), whereas `Host: api.example.test` specifies the receiving server:
 
 ```http
 GET /profile HTTP/1.1
@@ -281,13 +281,13 @@ Origin: https://app.example.test
 
 ```
 
-Ở đây `app.example.test` là nguồn gửi trong ngữ cảnh CORS; `api.example.test` là đích. Không được dùng `Origin` thay `Host` để định tuyến, cũng không được xem bất kỳ header nào trong hai header đó là cơ chế xác thực người dùng.
+Here `app.example.test` is the sending source in a CORS context; `api.example.test` is the target. Do not use `Origin` in place of `Host` for routing, and do not treat either header as a user authentication mechanism.
 
-## 6. Proxy và load balancer: authority đi qua nhiều chặng
+## 6. Proxies and load balancers: authority across multiple hops
 
-### 6.1. Forward proxy phục vụ phía client
+### 6.1. Client-side forward proxy
 
-Khi gửi HTTP qua forward proxy, client thường dùng **absolute-form** để proxy biết origin:
+When sending HTTP through a forward proxy, the client typically uses **absolute-form** so the proxy knows the origin:
 
 ```mermaid
 sequenceDiagram
@@ -295,15 +295,15 @@ sequenceDiagram
     participant P as Forward proxy
     participant O as Origin
     C->>P: GET http://shop.example.test/items/42 HTTP/1.1
-    Note over P: Xác định đích từ absolute URI
+    Note over P: Determine target from absolute URI
     P->>O: GET /items/42 HTTP/1.1, Host: shop.example.test
     O-->>P: HTTP/1.1 200 OK
     P-->>C: HTTP/1.1 200 OK
 ```
 
-Trong ví dụ này, proxy có thể gửi origin-form khi nói chuyện trực tiếp với origin, nhưng nếu proxy tiếp tục chuyển cho **một proxy khác**, chặng đó có thể vẫn cần absolute-form.
+In this example, the proxy can send origin-form when talking directly to the origin, but if it forwards to **another proxy**, that hop may still need absolute-form.
 
-Với HTTPS qua HTTP forward proxy truyền thống, client thường yêu cầu tunnel trước:
+For HTTPS through a traditional HTTP forward proxy, the client typically requests a tunnel first:
 
 ```http
 CONNECT shop.example.test:443 HTTP/1.1
@@ -311,11 +311,11 @@ Host: shop.example.test:443
 
 ```
 
-Sau response 2xx cho `CONNECT`, client thực hiện TLS handshake với đích trong tunnel rồi gửi HTTP request bình thường. Proxy chỉ thấy endpoint tunnel; với TLS end-to-end, proxy không mặc nhiên đọc được path, body hay `Host` HTTP bên trong.
+After a 2xx response to `CONNECT`, the client conducts a TLS handshake with the target inside the tunnel and then sends standard HTTP requests. The proxy sees only the tunnel endpoint; with end-to-end TLS, the proxy cannot by default read the path, body, or HTTP `Host` inside.
 
-### 6.2. Reverse proxy và ingress phục vụ phía server
+### 6.2. Server-side reverse proxy and ingress
 
-Ở mô hình reverse proxy, client gọi URL công khai; proxy nhận request và lựa chọn upstream phù hợp:
+In the reverse proxy model, the client calls the public URL; the proxy receives the request and selects the appropriate upstream:
 
 ```text
 Client: https://api.example.test/orders/42
@@ -326,19 +326,19 @@ Client: https://api.example.test/orders/42
       └── Host: blog.example.test -> content-service.internal:8081
 ```
 
-Ở chặng giữa client và proxy, authority công khai là `api.example.test`. Ở chặng proxy tới upstream, host kết nối mạng có thể là `order-service.internal`; tùy cấu hình proxy, header `Host` được giữ nguyên hoặc viết lại để upstream định tuyến. Vì thế:
+On the hop between client and proxy, the public authority is `api.example.test`. On the hop from proxy to upstream, the network connection host may be `order-service.internal`; depending on proxy configuration, the `Host` header is either preserved or rewritten for upstream routing. Therefore:
 
-- **Host nhìn từ client** không nhất thiết bằng hostname của upstream.
-- **Host được upstream nhận** phụ thuộc chính sách rewrite của proxy.
-- Nếu backend cần tạo URL tuyệt đối hoặc redirect, nó phải dùng **public origin đã xác thực qua cấu hình đáng tin cậy**, không tự suy đoán từ một header client có thể làm giả.
+- **The Host seen by the client** does not necessarily equal the upstream's hostname.
+- **The Host received by the upstream** depends on the proxy's rewrite policy.
+- If the backend needs to generate absolute URLs or redirects, it must use a **verified public origin from trusted configuration**, rather than guessing from a header a client can spoof.
 
-Trong một số triển khai, proxy thêm `Forwarded: host=api.example.test;proto=https` hoặc các header phổ biến như `X-Forwarded-Host` và `X-Forwarded-Proto`. Những header này phản ánh metadata của chặng trước **chỉ khi proxy đáng tin cậy quản lý chúng**. Ứng dụng phải biết danh sách proxy được tin cậy và cách loại bỏ header giả mạo do client tự đưa vào.
+In some deployments, proxies add `Forwarded: host=api.example.test;proto=https` or common headers like `X-Forwarded-Host` and `X-Forwarded-Proto`. These headers reflect metadata from the previous hop **only when managed by trusted proxies**. The application must know the list of trusted proxies and how to strip spoofed headers injected by clients.
 
-### 6.3. Connection coalescing và `421 Misdirected Request`
+### 6.3. Connection coalescing and `421 Misdirected Request`
 
-HTTP/2 có thể tái sử dụng một kết nối TLS cho nhiều origin khi thỏa các điều kiện nghiêm ngặt về danh tính và khả năng phục vụ. Điều đó **không biến các origin thành một**: từng request vẫn mang `:authority` của đích riêng.
+HTTP/2 can reuse a single TLS connection across multiple origins when strict identity and eligibility conditions are satisfied. That **does not merge those origins into one**: each request still carries its own target's `:authority`.
 
-Nếu server nhận request trên một kết nối mà nó không được cấu hình hoặc không có quyền phục vụ target URI được chỉ định, server có thể trả:
+If a server receives a request on a connection that it is not configured or authorized to serve for the specified target URI, the server can return:
 
 ```http
 HTTP/1.1 421 Misdirected Request
@@ -346,13 +346,13 @@ Content-Length: 0
 
 ```
 
-`421` minh họa rằng **authority và kết nối không phù hợp**. Mã này có thể xuất hiện trong các tình huống liên quan đến lựa chọn kết nối, SNI, định tuyến upstream và connection reuse. Không nên “chữa” mọi lỗi `421` bằng cách cố gửi một Host khác; phải kiểm tra cấu hình phục vụ origin, chứng chỉ, tuyến proxy và kết nối.
+`421` illustrates that **the authority and connection do not match**. This status can appear in scenarios involving connection selection, SNI, upstream routing, and connection reuse. Do not “fix” every `421` error by trying a different Host; inspect origin serving configuration, certificates, proxy routes, and connections.
 
-## 7. Host/authority ảnh hưởng thế nào đến cache, redirect và bảo mật?
+## 7. How does Host/authority affect caching, redirects, and security?
 
-### 7.1. Cache phải phân biệt đúng đích
+### 7.1. Caches must distinguish targets properly
 
-Hai request sau **không nhắm cùng target URI**, dù method và path giống nhau:
+The following two requests **do not target the same target URI**, even though their method and path are identical:
 
 ```http
 GET /offers HTTP/1.1
@@ -366,11 +366,11 @@ Host: store-b.example.test
 
 ```
 
-Cache dùng khóa đúng phải phân biệt **scheme, authority và path/query** theo quy tắc khóa cache. `Vary` trong response giúp xét thêm những header chọn biểu diễn (ví dụ `Accept-Language`), nhưng **không thay thế authority trong cache key**. Nếu proxy chỉ tạo cache key từ path `/offers`, dữ liệu của site A có thể bị trả nhầm cho site B — một lỗi nghiêm trọng trong hệ thống đa tenant.
+A properly keyed cache must distinguish **scheme, authority, and path/query** according to cache-key rules. `Vary` in a response accounts for representation-selecting headers (such as `Accept-Language`), but **does not replace authority in the cache key**. If a proxy keys its cache solely on the `/offers` path, site A's data could be erroneously served to site B — a critical bug in multi-tenant systems.
 
-### 7.2. Redirect và URL tuyệt đối phải dùng authority đúng
+### 7.2. Redirects and absolute URLs must use the right authority
 
-Giả sử server muốn đưa người dùng từ `/old` tới `/new`:
+Suppose the server wants to send users from `/old` to `/new`:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -379,23 +379,23 @@ Content-Length: 0
 
 ```
 
-Đây là redirect bằng **tham chiếu tương đối**, client giải quyết `/new` theo URI của request hiện tại. Nếu server tạo `Location: https://api.example.test/new`, hostname trong URL tuyệt đối phải dựa trên cấu hình/authority hợp lệ. Không ghép trực tiếp giá trị `Host` chưa kiểm tra vào `Location`, link xác nhận email hoặc đường dẫn đặt lại mật khẩu; kẻ tấn công có thể gửi Host giả để gây **Host header injection**, open redirect hoặc liên kết sai miền.
+This is a redirect using a **relative reference**, which the client resolves against the current request's URI. If the server constructs `Location: https://api.example.test/new`, the hostname in the absolute URL must come from valid configuration/authority. Never concatenate an unvalidated `Host` value directly into `Location`, email verification links, or password-reset URLs; attackers can send a spoofed Host to cause **Host header injection**, open redirects, or wrong-domain links.
 
-### 7.3. Quy tắc ứng dụng không thay thế xác thực đích
+### 7.3. Application rules do not replace target authorization
 
-Một số hệ thống dùng subdomain để chia tenant, ví dụ `tenant-a.example.test` và `tenant-b.example.test`. Khi đó `Host` có thể giúp xác định **tenant được yêu cầu**, nhưng backend vẫn cần kiểm tra **người dùng có quyền truy cập tenant đó hay không**. Chỉ dựa vào hostname do client gửi sẽ dễ dẫn tới truy cập chéo tenant.
+Some systems use subdomains to partition tenants, such as `tenant-a.example.test` and `tenant-b.example.test`. In that case, `Host` can help identify **the requested tenant**, but the backend still needs to verify **whether the user is authorized to access that tenant**. Relying solely on a client-supplied hostname easily leads to cross-tenant access.
 
-Về bảo mật, có ba ranh giới cần giữ rõ:
+Regarding security, three boundaries must remain clear:
 
-1. **Host/authority là đầu vào của định tuyến, có thể do client kiểm soát.** Validate theo danh sách host, suffix hợp lệ và cổng được phép; không tin mọi hostname trỏ cùng IP.
-2. **TLS xác thực danh tính endpoint cho hostname dự định**, còn HTTP authorization xác thực và phân quyền người dùng/token. Hai việc này độc lập.
-3. **Proxy/gateway phải thống nhất cách đọc authority**, tránh lớp đầu cho phép một Host nhưng lớp sau định tuyến theo header hoặc request-target khác. Những sai lệch có thể dẫn tới cache poisoning, bypass chính sách hoặc định tuyến nhầm upstream.
+1. **Host/authority is a routing input that can be client-controlled.** Validate against an allowlist of hosts, valid suffixes, and permitted ports; do not trust every hostname pointing to the same IP.
+2. **TLS authenticates the endpoint's identity for the intended hostname**, while HTTP authorization authenticates and authorizes the user/token. These two checks are independent.
+3. **Proxies/gateways must parse authority consistently**, avoiding a setup where the front layer permits one Host while a downstream layer routes using another header or request-target. Discrepancies can cause cache poisoning, policy bypass, or misrouted upstream traffic.
 
-## 8. Thực hành phân tích Host bằng `curl`
+## 8. Hands-on Host analysis with `curl`
 
-Các ví dụ dùng một HTTP server thử nghiệm do bạn kiểm soát ở `127.0.0.1:8080`. Chúng minh họa `Host` mà request gửi tới server; không giả định server đã có các route tương ứng.
+These examples use a test HTTP server you control at `127.0.0.1:8080`. They demonstrate the `Host` header sent to the server and do not assume the server already defines those routes.
 
-### 8.1. Một IP, hai Host khác nhau
+### 8.1. One IP, two different Hosts
 
 ```bash
 curl --http1.1 -v \
@@ -409,11 +409,11 @@ curl --http1.1 -v \
   'http://127.0.0.1:8080/'
 ```
 
-Trong cả hai lần, kết nối TCP đi đến `127.0.0.1:8080`, nhưng giá trị `Host` khác nhau. Nếu server có cấu hình name-based virtual hosting, nó có thể định tuyến hai request tới hai website khác nhau. Nếu không, nó có thể dùng site mặc định hoặc trả lỗi; đó là hành vi cấu hình của server.
+In both runs, the TCP connection goes to `127.0.0.1:8080`, yet the `Host` value differs. If the server is configured for name-based virtual hosting, it can route the two requests to two different websites. Otherwise, it may serve a default site or return an error; that depends on server configuration.
 
-### 8.2. Kiểm tra Host và SNI nhất quán khi dùng HTTPS
+### 8.2. Verifying consistent Host and SNI with HTTPS
 
-Nếu bạn có **HTTPS server thử nghiệm** tại `127.0.0.1:8443` với chứng chỉ hợp lệ cho `api.example.test`, có thể định tuyến kết nối bằng `--resolve` mà vẫn giữ hostname trong URL:
+If you have a **test HTTPS server** at `127.0.0.1:8443` with a valid certificate for `api.example.test`, you can direct the connection using `--resolve` while keeping the hostname in the URL:
 
 ```bash
 curl --http1.1 -v \
@@ -421,52 +421,52 @@ curl --http1.1 -v \
   'https://api.example.test:8443/health'
 ```
 
-Lệnh yêu cầu curl kết nối tới địa chỉ kiểm thử nhưng vẫn dùng hostname `api.example.test` cho việc xác minh TLS/SNI phù hợp và tạo `Host: api.example.test:8443`. Nếu chứng chỉ không khớp hoặc CA chưa được tin cậy, curl có thể dừng ở lỗi TLS **trước khi gửi HTTP request**. Không cần tắt xác thực chứng chỉ chỉ để kiểm tra Host.
+This tells curl to connect to the test address while still using the `api.example.test` hostname for matching TLS/SNI verification and producing `Host: api.example.test:8443`. If the certificate does not match or the CA is untrusted, curl may stop at a TLS error **before sending the HTTP request**. Do not disable certificate validation just to test `Host`.
 
-### 8.3. Quan sát HTTP/2 `:authority`
+### 8.3. Observing HTTP/2 `:authority`
 
-Với server có hỗ trợ HTTP/2 và curl được build cùng hỗ trợ HTTP/2:
+With a server supporting HTTP/2 and curl built with HTTP/2 support:
 
 ```bash
 curl --http2 -v 'https://api.example.test/health'
 ```
 
-Phần verbose của curl có thể hiển thị thông tin được diễn giải dưới dạng `:authority: api.example.test`. Đây là mô tả logic của header block; HTTP/2 không truyền request-line dạng HTTP/1.1. Nếu mục đích là kiểm tra virtual host trong HTTP/2, hãy đối chiếu `:scheme`, `:authority`, `:path` và ngữ cảnh TLS, thay vì chỉ tìm chuỗi `Host:`.
+curl's verbose output may display information rendered as `:authority: api.example.test`. This is a logical depiction of the header block; HTTP/2 does not transmit an HTTP/1.1-style request-line. If your goal is to inspect virtual hosting in HTTP/2, examine `:scheme`, `:authority`, `:path`, and the TLS context rather than looking solely for a `Host:` string.
 
-## 9. Chẩn đoán lỗi theo từng lớp
+## 9. Diagnosing errors layer by layer
 
-| Triệu chứng | Kiểm tra trước | Diễn giải thường gặp |
+| Symptom | Check first | Common interpretation |
 |---|---|---|
-| `400 Bad Request` | Số lượng `Host`, cú pháp authority, dấu ngoặc IPv6, cổng | Request HTTP/1.1 thiếu/trùng/sai Host hoặc cú pháp request không hợp lệ. |
-| `404 Not Found` | `Host`/`:authority`, route, path, cấu hình virtual host | Request có thể bị chuyển vào site hoặc ứng dụng không có tài nguyên đó. |
-| `421 Misdirected Request` | Origin được phục vụ, SNI, chứng chỉ, HTTP/2 reuse, ingress | Server/kết nối không phù hợp với authority của request. |
-| `502 Bad Gateway` | Mapping host đến upstream, địa chỉ/cổng upstream | Gateway có thể không nhận được response hợp lệ từ upstream; chưa đủ kết luận Host sai. |
-| `403 Forbidden` | Host allowlist, chính sách truy cập, quyền tài khoản | Server có thể từ chối host hoặc thao tác theo chính sách; kiểm tra log. |
-| TLS certificate mismatch | Hostname URL, SNI, SAN trong chứng chỉ | Xảy ra trước HTTP status; đổi `Host` không sửa được chứng chỉ sai. |
-| Redirect sang miền lạ | `Host`, `Forwarded`, `X-Forwarded-Host`, base URL | Server có thể xây URL tuyệt đối từ metadata không đáng tin cậy. |
-| Nội dung của site khác | Host/authority, cache key, virtual host, proxy rewrite | Có thể do định tuyến hoặc cache không phân biệt authority. |
+| `400 Bad Request` | `Host` count, authority syntax, IPv6 brackets, port | HTTP/1.1 request missing/duplicate/invalid Host or invalid request syntax. |
+| `404 Not Found` | `Host`/`:authority`, route, path, virtual host config | Request may have been routed to a site or app lacking that resource. |
+| `421 Misdirected Request` | Served origins, SNI, certificate, HTTP/2 reuse, ingress | Server/connection is not appropriate for the request's authority. |
+| `502 Bad Gateway` | Host-to-upstream mapping, upstream address/port | Gateway may have failed to receive a valid upstream response; insufficient alone to conclude Host is wrong. |
+| `403 Forbidden` | Host allowlist, access policy, account permissions | Server may reject the host or operation by policy; check logs. |
+| TLS certificate mismatch | URL hostname, SNI, certificate SANs | Happens before any HTTP status; changing `Host` cannot fix a wrong certificate. |
+| Redirect to unfamiliar domain | `Host`, `Forwarded`, `X-Forwarded-Host`, base URL | Server may be constructing absolute URLs from untrusted metadata. |
+| Content from another site | Host/authority, cache key, virtual host, proxy rewrite | Likely caused by routing or cache failing to distinguish authority. |
 
-Khi debug một request qua nhiều chặng, ghi lại **scheme ban đầu**, **authority mà client định gọi**, **IP/cổng kết nối**, **Host hoặc `:authority` ở từng chặng**, **SNI/TLS**, **upstream được chọn** và **status cuối cùng**. Chỉ ghi những dữ liệu cần thiết; tránh log cookie, access token hoặc thông tin nhạy cảm trong query.
+When debugging a multi-hop request, record the **initial scheme**, **client-intended authority**, **connection IP/port**, **`Host` or `:authority` at each hop**, **SNI/TLS**, **selected upstream**, and **final status**. Log only necessary data; avoid logging cookies, access tokens, or sensitive query parameters.
 
-Quy trình đọc log đơn giản:
+A simple log-reading workflow:
 
-1. **Xác định URI người dùng định gọi:** ví dụ `https://api.example.test/orders/42`.
-2. **Xác định kết nối tới đâu:** DNS, load balancer, TLS endpoint, proxy.
-3. **So sánh thông tin đích ở từng lớp:** SNI, `Host`/`:authority`, `Forwarded` đáng tin cậy.
-4. **Kiểm tra route sau khi chọn host:** method và path, upstream/service thực tế.
-5. **Đối chiếu response:** `400`, `404`, `421`, lỗi TLS hoặc timeout chỉ ra các nhóm nguyên nhân khác nhau.
+1. **Identify the URI the user intended to call:** e.g., `https://api.example.test/orders/42`.
+2. **Identify where the connection went:** DNS, load balancer, TLS endpoint, proxy.
+3. **Compare target information at each layer:** SNI, `Host`/`:authority`, trusted `Forwarded` headers.
+4. **Check routing after host selection:** method and path, actual upstream/service.
+5. **Cross-check the response:** `400`, `404`, `421`, TLS errors, or timeouts point to different categories of root causes.
 
-## 10. Bài tập áp dụng
+## 10. Practice exercises
 
-### Bài 1 — Tách authority
+### Exercise 1 — Separating authority
 
-Với URI `https://[2001:db8::10]:9443/v1/items?lang=vi#top`, hãy tìm scheme, host, port, authority, path, query và phần không gửi trong HTTP request.
+Given the URI `https://[2001:db8::10]:9443/v1/items?lang=vi#top`, identify the scheme, host, port, authority, path, query, and the part not sent in the HTTP request.
 
-**Đáp án:** Scheme `https`; host là IPv6 literal `[2001:db8::10]` theo cú pháp URI; port `9443`; authority `[2001:db8::10]:9443`; path `/v1/items`; query `lang=vi`. Fragment `#top` chỉ dùng ở phía client, không được gửi như fragment trong request-target. Với origin-form HTTP/1.1, request-line là `GET /v1/items?lang=vi HTTP/1.1`, header Host là `[2001:db8::10]:9443`.
+**Answer:** Scheme `https`; host is the IPv6 literal `[2001:db8::10]` per URI syntax; port `9443`; authority `[2001:db8::10]:9443`; path `/v1/items`; query `lang=vi`. The fragment `#top` is used only client-side and is not sent as a fragment in the request-target. With HTTP/1.1 origin-form, the request-line is `GET /v1/items?lang=vi HTTP/1.1`, and the `Host` header is `[2001:db8::10]:9443`.
 
-### Bài 2 — Hai request tới cùng IP
+### Exercise 2 — Two requests to the same IP
 
-Client kết nối đến `203.0.113.20:80` và gửi:
+A client connects to `203.0.113.20:80` and sends:
 
 ```http
 GET / HTTP/1.1
@@ -474,13 +474,13 @@ Host: tenant-a.example.test
 
 ```
 
-Lần sau vẫn kết nối cùng IP/cổng và gửi `Host: tenant-b.example.test`. Hai request có bắt buộc nhận cùng nội dung không?
+Next time it connects to the same IP/port and sends `Host: tenant-b.example.test`. Must the two requests receive the same content?
 
-**Đáp án:** Không. Cùng địa chỉ mạng không đồng nghĩa cùng target URI. Với name-based virtual hosting, server có thể chọn hai site/tenant khác nhau theo `Host`. Quyền đọc dữ liệu tenant vẫn phải được ứng dụng kiểm tra độc lập.
+**Answer:** No. The same network address does not mean the same target URI. With name-based virtual hosting, the server can select two different sites/tenants based on `Host`. Authorization to read tenant data must still be checked independently by the application.
 
-### Bài 3 — Thiếu hoặc trùng `Host`
+### Exercise 3 — Missing or duplicate `Host`
 
-Một HTTP/1.1 client gửi:
+An HTTP/1.1 client sends:
 
 ```http
 GET /health HTTP/1.1
@@ -489,11 +489,11 @@ Host: backup.example.test
 
 ```
 
-Server được chọn `backup.example.test` vì dòng Host cuối cùng không?
+May the server pick `backup.example.test` because it is the last Host line?
 
-**Đáp án:** Không. Nhiều dòng `Host` trong một request HTTP/1.1 là không hợp lệ; server phải trả `400 Bad Request` thay vì tự chọn một dòng.
+**Answer:** No. Multiple `Host` lines in an HTTP/1.1 request are invalid; the server must return `400 Bad Request` rather than choosing one line.
 
-### Bài 4 — Forward proxy và Host không khớp
+### Exercise 4 — Forward proxy and mismatched Host
 
 ```http
 GET http://catalog.example.test/items HTTP/1.1
@@ -501,11 +501,11 @@ Host: portal.example.test
 
 ```
 
-Nếu forward proxy HTTP/1.1 nhận request này, nó dựa vào đâu để chọn origin?
+If an HTTP/1.1 forward proxy receives this request, what does it rely on to choose the origin?
 
-**Đáp án:** Với absolute-form, proxy xác định đích từ URI trong request-line: `catalog.example.test`. Proxy phải bỏ qua giá trị `Host` mâu thuẫn khi xác định đích và tạo `Host` phù hợp nếu chuyển tiếp. Client nên tạo request nhất quán để tránh các tầng xử lý khác nhau.
+**Answer:** For absolute-form, the proxy determines the target from the URI in the request-line: `catalog.example.test`. The proxy must ignore the conflicting `Host` value when identifying the target and generate an appropriate `Host` if forwarding. Clients should construct consistent requests to avoid discrepancies across processing layers.
 
-### Bài 5 — Phân biệt Origin và Host
+### Exercise 5 — Distinguishing Origin and Host
 
 ```http
 POST /checkout HTTP/1.1
@@ -515,13 +515,13 @@ Content-Length: 0
 
 ```
 
-Hostname nào là đích HTTP và hostname nào là nguồn của ngữ cảnh gọi?
+Which hostname is the HTTP target and which is the source of the calling context?
 
-**Đáp án:** Đích là `payments.example.test`; origin của ngữ cảnh gửi là `https://store.example.test`. `Origin` không thay thế `Host`, và server vẫn phải kiểm tra xác thực/phân quyền cho thao tác checkout.
+**Answer:** The target is `payments.example.test`; the sending context's origin is `https://store.example.test`. `Origin` does not replace `Host`, and the server must still check authentication/authorization for the checkout operation.
 
-### Bài 6 — `:authority` trên HTTP/2
+### Exercise 6 — `:authority` over HTTP/2
 
-Gateway nhận header block logic:
+A gateway receives the logical header block:
 
 ```text
 :method: GET
@@ -530,14 +530,14 @@ Gateway nhận header block logic:
 :path: /guides/http?edition=2026
 ```
 
-Khi chuyển sang HTTP/1.1 trực tiếp tới origin, request-line và Host hợp lý là gì?
+When converting to direct HTTP/1.1 toward the origin, what are the appropriate request-line and Host?
 
-**Đáp án:** `GET /guides/http?edition=2026 HTTP/1.1` và `Host: docs.example.test`. Gateway phải giữ đúng ngữ nghĩa của target URI khi đổi biểu diễn giao thức.
+**Answer:** `GET /guides/http?edition=2026 HTTP/1.1` and `Host: docs.example.test`. The gateway must preserve the target URI's semantics when changing protocol representations.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Host** là hostname hoặc địa chỉ IP literal xác định máy chủ logic; **authority** thường là `host[:port]`; **origin** là `scheme + host + port` sau chuẩn hóa. HTTP/1.1 dùng header **`Host`** bắt buộc, còn HTTP/2 và HTTP/3 biểu diễn authority chủ yếu qua **`:authority`**.
+**Host** is the hostname or literal IP address identifying the logical server; **authority** is typically `host[:port]`; **origin** is the normalized `scheme + host + port`. HTTP/1.1 uses the mandatory **`Host`** header, while HTTP/2 and HTTP/3 represent authority primarily through **`:authority`**.
 
-Khi xác định máy chủ đích, luôn tách bạch **DNS/IP kết nối**, **TLS SNI và danh tính chứng chỉ**, **HTTP Host/authority**, **path/method** và **quyền người dùng**. Sai khác giữa các lớp này giải thích nhiều lỗi virtual hosting, redirect, cache và giao tiếp qua proxy.
+When identifying the target server, always separate **DNS/connection IP**, **TLS SNI and certificate identity**, **HTTP Host/authority**, **path/method**, and **user permissions**. Discrepancies among these layers explain many virtual hosting, redirect, caching, and proxy communication failures.
 
-**Tài liệu chuẩn để tra cứu:** RFC 9110 (*HTTP Semantics*: URI, origin, target URI, Host, `421`), RFC 9112 (*HTTP/1.1*: Host và request-target), RFC 9113 (*HTTP/2*: pseudo-header), RFC 9114 (*HTTP/3*), RFC 3986 (*URI Generic Syntax*) và RFC 6454 (*The Web Origin Concept*).
+**Authoritative references:** RFC 9110 (*HTTP Semantics*: URI, origin, target URI, Host, `421`), RFC 9112 (*HTTP/1.1*: Host and request-target), RFC 9113 (*HTTP/2*: pseudo-headers), RFC 9114 (*HTTP/3*), RFC 3986 (*URI Generic Syntax*), and RFC 6454 (*The Web Origin Concept*).

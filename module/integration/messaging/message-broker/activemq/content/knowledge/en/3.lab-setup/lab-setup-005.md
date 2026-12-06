@@ -1,25 +1,25 @@
-# Gắn volume dữ liệu và phân biệt khởi động lại container với tạo broker mới
+# Mounting Data Volumes and Distinguishing Container Restarts from Creating a New Broker
 
-> **Chương: Môi trường thực hành.** Bài thuộc module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**, tìm hiểu Apache ActiveMQ Classic và Apache Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS. Trọng tâm là quản lý **vòng đời broker chạy trong Docker**: dữ liệu nào nằm trong container, dữ liệu nào nằm trong volume, khi nào là khởi động lại cùng broker, khi nào một broker instance mới được tạo, và cách tự kiểm chứng bằng message JMS. Các vấn đề acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành sẽ được liên hệ tới khả năng phục hồi sau restart.
+> **Chapter: Lab Setup.** This lesson belongs to the **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ** module, exploring Apache ActiveMQ Classic and Apache Artemis for asynchronous communication via queues, topics, routing, and JMS. The focus is managing the **lifecycle of a broker running in Docker**: which data lives inside the container, which lives in a volume, when you are restarting the same broker, when a new broker instance is created, and how to verify this yourself with JMS messages. Acknowledgment, transactions, redelivery, DLQs, security, and operations will be connected to recovery after restarts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this guide, you will be able to:
 
-1. Giải thích sự khác nhau giữa **Docker image**, **container**, **container writable layer**, **Docker named volume**, **bind mount** và **broker instance**.
-2. Dự đoán trạng thái queue/message khi chạy `docker restart`, `docker compose restart`, `docker compose up --force-recreate`, `docker compose down` rồi `up`, đổi volume, hoặc chủ động xóa volume.
-3. Khởi chạy một Artemis broker bằng Docker Compose, **gắn đúng thư mục dữ liệu và cấu hình** vào named volume, kiểm tra mount thực tế.
-4. Viết producer/consumer Java JMS để gửi persistent message, duyệt queue mà không tiêu thụ, thử rollback/commit và xác nhận khả năng phục hồi.
-5. Phân biệt dữ liệu biến mất vì **thay broker** với dữ liệu không còn vì **message đã ack, hết TTL, bị xóa/expiry, hoặc chưa từng được yêu cầu lưu bền vững**.
-6. Liệt kê điều kiện cần cho môi trường đáng tin cậy: journal persistence, bảo vệ volume, quyền file, sao lưu, redelivery/DLQ, giữ định danh broker và quan sát sự cố.
+1. Explain the differences between a **Docker image**, **container**, **container writable layer**, **Docker named volume**, **bind mount**, and **broker instance**.
+2. Predict queue/message states when running `docker restart`, `docker compose restart`, `docker compose up --force-recreate`, `docker compose down` followed by `up`, switching volumes, or intentionally deleting volumes.
+3. Start an Artemis broker with Docker Compose, **mount the data and configuration directories properly** to a named volume, and verify the actual mounts.
+4. Write a Java JMS producer/consumer to send persistent messages, browse the queue without consuming, test rollback/commit, and confirm recovery capability.
+5. Distinguish data disappearing due to **replacing the broker** from data no longer present because **messages were acked, expired by TTL, purged/expired, or were never sent as persistent**.
+6. List the requirements for a reliable environment: journal persistence, volume protection, file permissions, backups, redelivery/DLQs, preserving broker identity, and incident observability.
 
-**Tình huống:** Một ứng dụng đặt hàng gửi lệnh `ProcessOrder` vào queue. Bạn dừng Docker, khởi động lại và bất ngờ thấy queue trống. Có phải ActiveMQ đã làm mất message? Có thể, nhưng cũng có thể bạn đã tạo broker instance mới với volume rỗng, message đã được consumer nhận/ack, hoặc producer gửi message không bền vững. Bài thực hành dưới đây giúp phân biệt từng khả năng bằng bằng chứng cụ thể.
+**Scenario:** An ordering application sends a `ProcessOrder` command to a queue. You stop Docker, start it again, and unexpectedly find the queue empty. Did ActiveMQ lose the messages? Possibly—or you may have created a new broker instance with an empty volume, a consumer may have already received/acked the messages, or the producer sent non-persistent messages. The lab below helps distinguish each possibility using concrete evidence.
 
-## 2. Ba đối tượng cần phân biệt: image, container và broker instance
+## 2. Three Objects to Distinguish: Image, Container, and Broker Instance
 
-Một **Docker image** chứa chương trình ActiveMQ, runtime Java, tập tin cấu hình mẫu và entrypoint. **Container** là một lần tạo môi trường chạy dựa trên image: nó có ID, process, network namespace và một writable layer riêng. **Broker instance** là tập cấu hình và trạng thái mà chương trình broker sử dụng khi chạy: cấu hình address/queue, journal, paging, message chưa ack, metadata broker, v.v.
+A **Docker image** contains the ActiveMQ program, Java runtime, sample configuration files, and entrypoint. A **container** is a runtime environment instantiation based on an image: it has an ID, process, network namespace, and its own writable layer. A **broker instance** is the set of configuration and state that the broker process uses when running: address/queue configuration, journals, paging, unacknowledged messages, broker metadata, etc.
 
-Ba đối tượng này có vòng đời khác nhau:
+These three objects have distinct lifecycles:
 
 ```text
                   image apache/artemis:2.57.0-alpine
@@ -28,9 +28,9 @@ Ba đối tượng này có vòng đời khác nhau:
                                │
               ┌────────────────▼────────────────┐
               │ Container: broker               │
-              │  • process Java                 │
-              │  • writable layer riêng         │
-              │  • mount point                   │
+              │  • Java process                 │
+              │  • own writable layer           │
+              │  • mount point                  │
               │    /var/lib/artemis-instance ───────┐
               └─────────────────────────────────┘   │
                                                     ▼
@@ -42,77 +42,77 @@ Ba đối tượng này có vòng đời khác nhau:
                                           └── ...
 ```
 
-Trong image Artemis chính thức dùng ở bài này, thư mục **`/var/lib/artemis-instance`** chứa cấu hình **và** dữ liệu của broker. Khi thư mục đó được gắn vào named volume, container mới có thể dùng lại instance cũ, miễn là nó gắn **đúng volume** và phiên bản broker tương thích.
+In the official Artemis image used in this guide, **`/var/lib/artemis-instance`** holds both configuration **and** broker data. When that directory is mounted to a named volume, a new container can reuse the old instance, provided it mounts **the exact same volume** and the broker version is compatible.
 
-**Phân biệt cực kỳ quan trọng:**
+**Crucial distinctions:**
 
-- **Khởi động lại container**: dừng và chạy lại **cùng container ID**; writable layer chưa bị xóa. Một thí nghiệm chỉ dùng `docker restart` có thể thấy dữ liệu còn nguyên **kể cả khi chưa gắn volume**. Nó chưa chứng minh bạn đã thiết kế persistence đúng.
-- **Tạo lại container**: container ID mới, writable layer mới. Dữ liệu ngoài volume/bind mount cũ thường không tự chuyển sang container mới. Nếu gắn lại **chính volume cũ**, broker có thể phục hồi state đã persist.
-- **Tạo broker instance mới**: thư mục instance chưa từng được khởi tạo hoặc được cấp một thư mục/volume rỗng. Entry point của Artemis tạo cấu hình và các data directory mới. Container mới **không đồng nghĩa** broker mới; container cũ **không đồng nghĩa** state chắc chắn còn.
-- **Đổi image version**: có thể vẫn dùng lại volume hiện hữu, nhưng đây là thao tác nâng cấp broker, cần xét tương thích định dạng journal/config và quy trình rollback. Không tự coi mọi phiên bản có thể đọc cùng dữ liệu.
+- **Restarting a container**: stops and starts **the same container ID**; the writable layer is not deleted. An experiment using only `docker restart` might show data intact **even without a volume mounted**. It does not prove you designed persistence correctly.
+- **Recreating a container**: creates a new container ID and a new writable layer. Data outside volumes/bind mounts does not automatically carry over to the new container. If you mount **the same old volume** again, the broker can recover persisted state.
+- **Creating a new broker instance**: the instance directory has never been initialized or is given an empty directory/volume. Artemis's entrypoint creates fresh configuration and data directories. A new container **does not mean** a new broker; an old container **does not guarantee** state still exists.
+- **Changing the image version**: you can reuse an existing volume, but this is a broker upgrade operation requiring journal/config format compatibility checks and a rollback procedure. Do not assume every version can read the same data.
 
-Tên container (ví dụ `broker`), hostname, cổng `61616` hay `8161` **không phải định danh duy nhất của broker instance**. Một container mới mang cùng tên và map cùng cổng vẫn có thể dùng một storage hoàn toàn rỗng.
+Container names (such as `broker`), hostnames, and ports `61616` or `8161` **are not the unique identity of a broker instance**. A new container with the same name and port mappings can still point to completely empty storage.
 
-### 2.1. State nằm ở đâu?
+### 2.1. Where Does State Live?
 
-Với **Artemis file journal**, một instance thường có:
+With an **Artemis file journal**, an instance typically has:
 
-| Phần | Vai trò | Vì sao liên quan tới volume |
+| Part | Role | Why it relates to volumes |
 |---|---|---|
-| `etc/` | `broker.xml`, cấu hình bảo mật, cấu hình runtime | Đổi container mà không giữ `etc/` có thể tạo broker với setting khác |
-| `data/bindings/` | Thông tin định nghĩa và binding của queue/address, metadata | Giúp broker khôi phục cấu trúc destination có lưu bền vững |
-| `data/journal/` | Message journal, trạng thái nhận/xóa/ack và metadata có liên quan | Bảo toàn các persistent message chưa xử lý theo chính sách |
-| `data/paging/` | Các message page khi lượng dữ liệu vượt giới hạn bộ nhớ | Không được quên nếu muốn khôi phục backlog lớn |
-| `data/largemessages/` hoặc đường dẫn đã cấu hình | Dữ liệu large message bên ngoài journal | Mất đường dẫn này có thể khiến bản ghi journal trỏ tới nội dung thiếu |
-| `log/`, `tmp/` | Log/đối tượng tạm của instance | Hữu ích khi điều tra nhưng không thay thế dữ liệu nghiệp vụ |
+| `etc/` | `broker.xml`, security configuration, runtime configuration | Replacing a container without keeping `etc/` may create a broker with different settings |
+| `data/bindings/` | Queue/address definitions, bindings, and metadata | Helps the broker restore durable destination structures |
+| `data/journal/` | Message journal, receive/delete/ack state, and related metadata | Preserves unprocessed persistent messages according to policy |
+| `data/paging/` | Paged messages when data exceeds memory limits | Must not be overlooked if recovering large backlogs |
+| `data/largemessages/` or configured path | Large message payloads stored outside the journal | Losing this path can leave journal records pointing to missing content |
+| `log/`, `tmp/` | Instance logs and temporary objects | Useful for investigation, but does not replace business data |
 
-Các đường dẫn con là **giá trị phổ biến trong instance Artemis file journal**, không phải cam kết bất biến của mọi phiên bản/configuration. Kiểm tra `broker.xml` thực tế vì `bindings-directory`, `journal-directory`, `paging-directory` và `large-messages-directory` có thể được đổi; nếu chúng trỏ ra **ngoài** mount, chỉ gắn một thư mục có thể chưa đủ.
+These subpaths are **common values in an Artemis file-journal instance**, not immutable guarantees across all versions/configurations. Inspect your actual `broker.xml` because `bindings-directory`, `journal-directory`, `paging-directory`, and `large-messages-directory` can be customized; if they point **outside** the mount, mounting a single directory may not be enough.
 
-**ActiveMQ Classic** thường dùng **KahaDB** làm persistent message store trong thư mục dữ liệu (thường là `/opt/apache-activemq/data` ở image Classic chính thức) và sử dụng cấu hình tại `conf/activemq.xml`. Classic và Artemis có định dạng lưu trữ khác nhau: không thể đem volume journal của Artemis gắn thẳng cho Classic hoặc ngược lại để “khôi phục”.
+**ActiveMQ Classic** typically uses **KahaDB** as its persistent message store in its data directory (commonly `/opt/apache-activemq/data` in the official Classic image) and reads configuration from `conf/activemq.xml`. Classic and Artemis have different storage formats: you cannot mount an Artemis journal volume directly into Classic or vice versa to "recover" messages.
 
-**Ngoại lệ khác:** Artemis cũng có thể dùng JDBC store thay vì file journal. Khi đó trạng thái nằm trong database; volume cho thư mục instance vẫn có thể cần để giữ cấu hình, nhưng khả năng phục hồi message phụ thuộc vào DB, schema, kết nối và backup của DB.
+**Another exception:** Artemis can also use a JDBC store instead of a file journal. In that case, message state resides in a database; a volume for the instance directory may still be needed to keep configuration, but message recovery depends on the DB, schema, connectivity, and DB backups.
 
-### 2.2. Hai trục độc lập: Docker persistence và JMS persistence
+### 2.2. Two Independent Axes: Docker Persistence and JMS Persistence
 
-Cần **đồng thời** nhìn vào storage của container và chính sách giao nhận message:
+You must look **simultaneously** at container storage and message delivery semantics:
 
-| Trục | Câu hỏi | Ví dụ |
+| Axis | Question | Example |
 |---|---|---|
-| Docker storage | “File journal có tồn tại sau khi container bị xóa?” | Named volume gắn đúng `/var/lib/artemis-instance` |
-| Broker persistence | “Broker có ghi trạng thái message xuống store?” | Artemis `persistence-enabled=true`, sync journal thích hợp |
-| JMS delivery | “Producer yêu cầu message bền vững?” | `DeliveryMode.PERSISTENT` thay cho `NON_PERSISTENT` |
-| Destination/consumer | “Message còn chờ ở đâu, có bị ai xử lý/ack chưa?” | Queue durable; subscription bền vững cho topic nếu cần nhận khi offline |
-| TTL và chính sách | “Message có thể hết hạn, hết backlog, bị purge hoặc bị chuyển DLQ?” | Expiry, max delivery attempts, auto-delete queue, retention |
+| Docker storage | "Do journal files survive after the container is removed?" | Named volume mounted directly to `/var/lib/artemis-instance` |
+| Broker persistence | "Does the broker flush message state to store?" | Artemis `persistence-enabled=true`, appropriate journal sync |
+| JMS delivery | "Did the producer request a durable message?" | `DeliveryMode.PERSISTENT` instead of `NON_PERSISTENT` |
+| Destination/consumer | "Where is the message waiting, and has anyone processed/acked it?" | Durable queue; durable subscription for a topic if offline delivery is needed |
+| TTL and policies | "Could the message expire, overflow backlog, be purged, or move to DLQ?" | Expiry, max delivery attempts, auto-delete queues, retention |
 
-**Gắn volume không tự biến NON_PERSISTENT message thành PERSISTENT.** Ngược lại, producer gửi PERSISTENT vào broker có file journal nhưng chỉ ghi trong writable layer sẽ vẫn mất khả năng khôi phục khi container bị *remove* và tạo container khác không mang theo state.
+**Mounting a volume does not automatically turn `NON_PERSISTENT` messages into `PERSISTENT` ones.** Conversely, a producer sending `PERSISTENT` messages to a broker with a file journal that only writes to the container's writable layer will still lose recovery capability when the container is *removed* and replaced by a container without that state.
 
-## 3. Bảng quyết định: lệnh Docker tác động tới dữ liệu ra sao?
+## 3. Decision Matrix: How Docker Commands Affect Data
 
-Bảng này giả định một broker Artemis đơn lẻ, persistent message còn trong queue, không có consumer tự ack và mount đúng named volume:
+This table assumes a single Artemis broker, persistent messages remaining in a queue, no consumer automatically acking, and a properly mounted named volume:
 
-| Thao tác | Container ID | Named volume | Kỳ vọng với message đang chờ |
+| Operation | Container ID | Named volume | Expectation for pending messages |
 |---|---|---|---|
-| `docker restart <container>` | Giữ nguyên | Giữ nguyên | Còn sau broker khởi động lại |
-| `docker stop` rồi `docker start` | Giữ nguyên | Giữ nguyên | Còn |
-| `docker compose restart broker` | Giữ nguyên | Giữ nguyên | Còn |
-| `docker compose up -d` khi service đã có | Thường giữ nếu không cần recreate | Giữ nguyên | Còn |
-| `docker compose up -d --force-recreate` | **Đổi** | **Giữ volume cũ** | Còn |
-| `docker compose down` rồi `docker compose up -d` | **Đổi** | **Giữ named volume** | Còn |
-| `docker compose down -v` rồi `up` | Đổi | **Xóa named volume do Compose quản lý** | **Mất dữ liệu của volume bị xóa** |
-| Tạo service với **một named volume rỗng khác** | Có thể đổi | Volume khác | Broker mới, queue/message cũ không hiện |
-| Đổi **Compose project name** khi volume dùng tên theo project | Thường đổi | Tự tạo volume khác | Có thể thấy broker rỗng như mới |
-| Xóa container **không có mount lưu dữ liệu** rồi tạo mới | Đổi | Không có volume để dùng lại | Writable layer cũ bị loại bỏ; dữ liệu không được giữ |
-| Dùng image broker mới nhưng mount **cùng volume** | Đổi | Cũ | Có thể phục hồi nếu hỗ trợ nâng cấp/tương thích |
+| `docker restart <container>` | Unchanged | Preserved | Remain after broker restarts |
+| `docker stop` then `docker start` | Unchanged | Preserved | Remain |
+| `docker compose restart broker` | Unchanged | Preserved | Remain |
+| `docker compose up -d` when service exists | Usually unchanged if no recreate needed | Preserved | Remain |
+| `docker compose up -d --force-recreate` | **Changed** | **Keeps old volume** | Remain |
+| `docker compose down` then `docker compose up -d` | **Changed** | **Keeps named volume** | Remain |
+| `docker compose down -v` then `up` | Changed | **Deletes Compose-managed named volumes** | **Data in deleted volume is lost** |
+| Creating service with **a different empty named volume** | May change | Different volume | New broker; old queues/messages do not appear |
+| Changing **Compose project name** when volume uses project prefix | Usually changes | Creates another volume | May appear as a fresh empty broker |
+| Removing container **with no persistent mount** and recreating | Changed | No volume to reuse | Old writable layer discarded; data not preserved |
+| Using a newer broker image mounting **the same volume** | Changed | Old | May recover if upgrade/compatibility is supported |
 
-Các kết quả “còn” dựa trên giả định broker ghi bền vững thành công, dữ liệu chưa bị tiêu thụ/ack, không hết hạn và hệ lưu trữ không lỗi. **Cùng volume không đồng nghĩa tất cả message đều phải còn**.
+"Remain" results assume the broker persisted data successfully, messages were not consumed/acked, did not expire, and the storage system did not fail. **Same volume does not guarantee every message must still be there**.
 
-> **Không chạy `docker compose down -v`, `docker volume rm` hoặc xóa thư mục bind mount trên một môi trường đang giữ dữ liệu cần thiết.** Đó là thao tác reset/xóa dữ liệu, không phải cách restart thông thường. Trong bài này, lệnh có `-v` chỉ được phân tích để nhận biết rủi ro; không cần thực thi để chứng minh mount hoạt động.
+> **Do not run `docker compose down -v`, `docker volume rm`, or delete bind-mount directories on an environment holding data you need.** Those are reset/deletion operations, not routine restarts. In this guide, commands with `-v` are analyzed to recognize risk; you do not need to run them to prove mounts work.
 
-### 3.1. Named volume, bind mount và anonymous volume
+### 3.1. Named Volumes, Bind Mounts, and Anonymous Volumes
 
-**Named volume** do Docker quản lý, ví dụ `broker_instance:/var/lib/artemis-instance`, là lựa chọn thuận tiện cho lab và nhiều môi trường triển khai. Dữ liệu không phụ thuộc writable layer của container và có thể được một container mới gắn lại bằng tên. Với Docker Compose, tên thực tế thường có tiền tố project, ví dụ `artemis-volume-lab_broker_instance`.
+**Named volumes** are managed by Docker, e.g., `broker_instance:/var/lib/artemis-instance`, and are convenient for labs and many deployments. Data is independent of the container's writable layer and can be reattached by name to a new container. With Docker Compose, the actual name usually includes the project prefix, such as `artemis-volume-lab_broker_instance`.
 
-**Bind mount** ánh xạ một thư mục host vào container:
+**Bind mounts** map a host directory into the container:
 
 ```yaml
 services:
@@ -121,24 +121,24 @@ services:
       - ./artemis-instance:/var/lib/artemis-instance
 ```
 
-Bind mount dễ thấy file trên máy host và dễ backup bằng công cụ host, nhưng phải kiểm soát quyền đọc/ghi, khác biệt đường dẫn Windows/Linux và trạng thái của ổ đĩa. Trên Linux, thư mục bind mount phải writable cho UID/GID đang chạy broker; không khắc phục lỗi permission bằng cách mặc định chạy broker dưới quyền root.
+Bind mounts make files easy to see on the host and back up with host tools, but you must manage read/write permissions, Windows/Linux path differences, and host disk state. On Linux, the bind-mounted directory must be writable by the UID/GID running the broker; do not fix permission errors by running the broker as root by default.
 
-**Anonymous volume** không đặt tên tường minh. Nó có thể tồn tại sau khi xóa container nhưng thường khó gắn lại đúng volume ở lần tạo mới; việc Docker image khai báo `VOLUME` **không thay cho** thiết kế named volume rõ ràng. Vì thế một lần restart thấy data còn không chứng minh lần recreate tiếp theo sẽ tự tìm lại anonymous volume.
+**Anonymous volumes** have no explicit name. They can survive container deletion, yet are hard to reattach cleanly on recreation; a Docker image declaring `VOLUME` **does not replace** explicit named-volume design. Thus, seeing data survive one restart does not prove the next recreate will automatically reattach the anonymous volume.
 
-**Cần thêm sự phân biệt:** `docker compose down` mặc định không xóa named volumes, nhưng `docker compose down -v` có thể xóa volumes do Compose quản lý; việc đổi project name sẽ đổi prefix của named volume trừ khi volume đặt `name` cố định hoặc là external volume.
+**Additional distinction:** `docker compose down` preserves named volumes by default, whereas `docker compose down -v` removes Compose-managed volumes; changing the project name changes the named-volume prefix unless the volume sets a fixed `name` or is an `external` volume.
 
-## 4. Lab chính: tạo Artemis với named volume
+## 4. Main Lab: Creating Artemis with a Named Volume
 
-Ví dụ dùng image Apache Artemis **`apache/artemis:2.57.0-alpine`**, tương ứng một bản release đã phát hành. Việc cố định tag giúp kết quả lab lặp lại được; trong môi trường được quản trị chặt hơn, có thể pin image digest và kiểm thử quy trình nâng cấp riêng.
+This example uses Apache Artemis image **`apache/artemis:2.57.0-alpine`**, corresponding to a published release. Pinning a tag keeps lab results repeatable; in more tightly governed environments, you can pin an image digest and test upgrade procedures separately.
 
-### 4.1. Điều kiện chuẩn bị
+### 4.1. Prerequisites
 
-- Docker Engine/Docker Desktop hoạt động và có Docker Compose v2 (`docker compose version`).
-- Máy có cổng `61616` (client messaging) và `8161` (web console) chưa bị process khác sử dụng.
-- JDK 17 trở lên, Maven 3.9+ cho phần Java JMS. Thực hành trên terminal Linux/macOS hoặc PowerShell với Docker Desktop đều được.
-- Lab trên máy cá nhân, không mở cổng broker ra Internet.
+- Docker Engine/Docker Desktop running with Docker Compose v2 (`docker compose version`).
+- Ports `61616` (client messaging) and `8161` (web console) free on the machine.
+- JDK 17 or later, Maven 3.9+ for the Java JMS portion. Either a Linux/macOS terminal or PowerShell with Docker Desktop works.
+- Local personal-machine lab; do not expose broker ports to the Internet.
 
-Hãy tạo **một thư mục lab độc lập trên máy của bạn** và đặt nội dung bên dưới vào `compose.yaml`. Đây là **mẫu minh họa** để người học tự thực hiện; bài học không cần thêm file cấu hình nào vào repo hiện tại.
+Create **an independent lab directory on your machine** and place the content below in `compose.yaml`. This is an **illustrative example** for the learner to run; the lesson does not require adding any configuration files to the current repository.
 
 ```yaml
 name: artemis-volume-lab
@@ -162,20 +162,20 @@ volumes:
   broker_instance:
 ```
 
-Giải thích từng điểm liên quan đến mục tiêu:
+Explanation of each point related to the objectives:
 
-- `image` là **chương trình broker**; `volume` là **state instance**, không phải một phần mới của image.
-- `broker_instance:/var/lib/artemis-instance` giữ cả `etc` và `data` của Artemis, giúp container được recreate mà vẫn dùng cùng instance.
-- `ARTEMIS_USER` và `ARTEMIS_PASSWORD` là thông tin **khởi tạo** của image cho instance mới. Nếu instance đã tồn tại trong volume, **đổi biến môi trường không tự ghi đè user/password trong config cũ**. Thay đổi tài khoản về sau phải thực hiện bằng quy trình quản trị broker thích hợp.
-- Bind cổng vào `127.0.0.1` để chỉ phục vụ trên loopback host trong lab. Không coi cấu hình này là đủ bảo mật cho production.
-- `stop_grace_period` cho broker thời gian kết thúc process sạch hơn khi dừng; nó không thay thế durability/sao lưu.
-- `restart: unless-stopped` là chính sách tự khởi động lại container khi phù hợp; nó không quyết định việc tạo hay gắn volume.
+- `image` is the **broker program**; `volume` is the **instance state**, not a new part of the image.
+- `broker_instance:/var/lib/artemis-instance` keeps both `etc` and `data` for Artemis, enabling container recreation while reusing the same instance.
+- `ARTEMIS_USER` and `ARTEMIS_PASSWORD` are **initialization** settings for a new instance. If the instance already exists inside the volume, **changing environment variables does not automatically overwrite credentials in the old config**. Subsequent account changes must use proper broker administration procedures.
+- Binding ports to `127.0.0.1` serves only host loopback in the lab. Do not treat this configuration as sufficient security for production.
+- `stop_grace_period` gives the broker time to shut down cleanly when stopped; it does not replace durability/backups.
+- `restart: unless-stopped` is a container auto-restart policy where applicable; it does not govern volume creation or attachment.
 
-**Cảnh báo về secret:** Đặt một mật khẩu **chỉ dùng cho lab** và không commit vào Git. Production cần cơ chế lưu secret thích hợp, TLS, mạng riêng, role/permission theo destination và quản trị tài khoản.
+**Secret warning:** Choose a password **only for lab use** and never commit it to Git. Production requires proper secret storage, TLS, private networking, per-destination roles/permissions, and credential management.
 
-### 4.2. Đặt biến môi trường và khởi động
+### 4.2. Setting Environment Variables and Starting Up
 
-Trên **PowerShell**, tại thư mục chứa `compose.yaml`:
+In **PowerShell**, inside the directory containing `compose.yaml`:
 
 ```powershell
 $env:ARTEMIS_PASSWORD = 'lab-only-change-this-password'
@@ -188,7 +188,7 @@ docker compose ps
 docker compose logs --tail 80 broker
 ```
 
-Trên **Bash/zsh**:
+In **Bash/zsh**:
 
 ```bash
 export ARTEMIS_PASSWORD='lab-only-change-this-password'
@@ -201,31 +201,31 @@ docker compose ps
 docker compose logs --tail 80 broker
 ```
 
-`docker compose config` kiểm tra cú pháp và các biến đã được interpolate. Lệnh này có thể **in mật khẩu** trong phần output `environment`; đừng sao chép output đó vào ticket, screenshot hoặc log công khai. Nếu dùng shell mới cho các bước tiếp theo, bạn phải nạp lại biến môi trường cần thiết; biến PowerShell của terminal trước không tự truyền sang terminal mới.
+`docker compose config` validates syntax and variable interpolation. Note that this command can **print passwords** in the `environment` output; never paste that output into tickets, screenshots, or public logs. If you open a new shell for later steps, re-export the required environment variables; PowerShell variables from one terminal do not carry over to a new terminal.
 
-Nếu broker khởi động đúng, trang quản trị ở `http://127.0.0.1:8161` và client JMS kết nối `tcp://127.0.0.1:61616`. Tên đăng nhập là `labuser` và mật khẩu do bạn đặt. Web console và network listener dùng cùng broker nhưng khác mục đích; hoạt động của trang web **không tự chứng minh** journal đã được gắn đúng.
+If the broker starts cleanly, the management UI is at `http://127.0.0.1:8161` and JMS clients connect to `tcp://127.0.0.1:61616`. Username is `labuser` with the password you set. The web console and network listener belong to the same broker but serve different roles; the web page working **does not by itself prove** the journal is mounted properly.
 
-### 4.3. Xác minh mount thực sự tồn tại
+### 4.3. Verifying the Mount Actually Exists
 
 ```bash
 docker compose ps
 docker compose ps -q broker
 
-# Xem danh sách mount thực của container hiện tại:
+# Inspect actual mounts on the current container:
 docker inspect --format '{{json .Mounts}}' artemis-volume-lab-broker-1
 
-# Xem các volume do Docker quản lý:
+# List Docker-managed volumes:
 docker volume ls
 
-# Với project và key ở compose.yaml, thông thường:
+# With the project and key in compose.yaml, typically:
 docker volume inspect artemis-volume-lab_broker_instance
 ```
 
-Tên container tự sinh có thể khác theo Compose/project/version; nếu `artemis-volume-lab-broker-1` không tồn tại, hãy lấy tên thực trong `docker compose ps`. Một lệnh thay thế ít phụ thuộc tên container là `docker compose exec broker sh -c 'ls -la /var/lib/artemis-instance'`.
+The generated container name may vary by Compose/project/version; if `artemis-volume-lab-broker-1` does not exist, take the actual name from `docker compose ps`. An alternative less dependent on container naming is `docker compose exec broker sh -c 'ls -la /var/lib/artemis-instance'`.
 
-Trong `docker inspect`, kiểm tra **`Type=volume`**, **`Destination=/var/lib/artemis-instance`**, tên volume thực tế, và mount **không phải read-only**. `docker volume inspect` cho biết `Mountpoint` trên host Docker. Với Docker Desktop, đó thường là path nằm trong VM/WSL do Docker quản lý; đừng sửa trực tiếp file journal đang được broker sử dụng.
+In `docker inspect`, check **`Type=volume`**, **`Destination=/var/lib/artemis-instance`**, the actual volume name, and that the mount **is not read-only**. `docker volume inspect` shows the `Mountpoint` on the Docker host. With Docker Desktop, this is typically a path inside the Docker-managed VM/WSL; never edit journal files directly while the broker is using them.
 
-Kiểm tra cấu trúc bên trong:
+Inspect the internal structure:
 
 ```bash
 docker compose exec broker sh -c 'ls -la /var/lib/artemis-instance'
@@ -233,15 +233,15 @@ docker compose exec broker sh -c 'ls -la /var/lib/artemis-instance/data'
 docker compose exec broker sh -c 'ls -la /var/lib/artemis-instance/etc'
 ```
 
-Thường thấy `etc` và `data` được tạo trong lần bootstrap đầu tiên. Với file journal, có thể có file journal đã được preallocate dù queue không chứa message; **kích thước file lớn không phải bằng chứng có message đang chờ**. Dùng console/JMS để kiểm tra message thực tế.
+You will normally see `etc` and `data` created during the initial bootstrap. With a file journal, preallocated journal files may exist even when the queue holds no messages; **large file sizes are not proof of pending messages**. Use the console or JMS to inspect actual messages.
 
-## 5. Thực hành Java/JMS: gửi và quan sát message chưa ack
+## 5. Java/JMS Practice: Sending and Observing Unacknowledged Messages
 
-Mục tiêu thí nghiệm là tạo một message **PERSISTENT** vào queue, không có consumer chạy liên tục, sau đó dùng **QueueBrowser** kiểm tra trạng thái trước và sau thao tác Docker. QueueBrowser xem message nhưng không tiêu thụ/ack, giúp kết quả thí nghiệm dễ kiểm soát hơn.
+The goal of this experiment is to send a **PERSISTENT** message to a queue with no consumer running continuously, then use **`QueueBrowser`** to inspect queue state before and after Docker operations. `QueueBrowser` inspects messages without consuming/acknowledging them, making experiment results easier to control.
 
-### 5.1. Maven dependency phù hợp Artemis 2.57.0
+### 5.1. Maven Dependency Matching Artemis 2.57.0
 
-Đặt file `pom.xml` trong một project Maven lab độc lập, với nội dung tối thiểu:
+Create `pom.xml` in an independent Maven lab project with minimal content:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -283,11 +283,11 @@ Mục tiêu thí nghiệm là tạo một message **PERSISTENT** vào queue, kh�
 </project>
 ```
 
-Từ Artemis 2.57, Maven group ID được sử dụng trong tài liệu hiện hành là `org.apache.artemis`; artifact `artemis-jakarta-client` sử dụng API `jakarta.jms`. Khi dùng client Classic/JMS cũ có thể cần tọa độ và namespace khác; **không trộn `javax.jms` và `jakarta.jms` một cách ngẫu nhiên**.
+Starting from Artemis 2.57, the Maven group ID used in current documentation is `org.apache.artemis`; the `artemis-jakarta-client` artifact uses the `jakarta.jms` API. When using older Classic/JMS clients, different Maven coordinates and namespaces may be needed; **do not mix `javax.jms` and `jakarta.jms` arbitrarily**.
 
-### 5.2. Một chương trình dùng lại cho mọi vòng test
+### 5.2. One Reusable Program for Every Test Round
 
-Tạo `src/main/java/demo/BrokerVolumeProbe.java`:
+Create `src/main/java/demo/BrokerVolumeProbe.java`:
 
 ```java
 package demo;
@@ -345,7 +345,7 @@ public final class BrokerVolumeProbe {
                     "Use persistent or nonpersistent");
         };
 
-        // Producer gửi trong JMS transaction và commit rõ ràng.
+        // Producer sends inside a JMS transaction and commits explicitly.
         try (JMSContext context =
                      factory.createContext(Session.SESSION_TRANSACTED)) {
             Queue queue = context.createQueue(QUEUE_NAME);
@@ -357,7 +357,7 @@ public final class BrokerVolumeProbe {
                     .setDeliveryMode(persistent
                             ? DeliveryMode.PERSISTENT
                             : DeliveryMode.NON_PERSISTENT)
-                    .setTimeToLive(0L); // Không tự đặt TTL từ producer.
+                    .setTimeToLive(0L); // Do not set a producer-side TTL.
             producer.send(queue, message);
             context.commit();
 
@@ -438,17 +438,17 @@ public final class BrokerVolumeProbe {
 }
 ```
 
-**Lưu ý về bản chất thí nghiệm:**
+**Notes on the nature of this experiment:**
 
-- `send persistent` sử dụng `DeliveryMode.PERSISTENT` và `context.commit()` để chốt **JMS transaction gửi**. Điều này chưa phải bằng chứng broker đã đặt file ở volume mong muốn; ta cần test recreate.
-- `browse` gọi `QueueBrowser`, không acknowledge. Vì vậy message đang chờ vẫn có thể tồn tại qua restart.
-- `receive-commit` thực sự nhận rồi commit transaction tiêu thụ: message được ack/loại khỏi queue theo semantics, **không được kỳ vọng xuất hiện trở lại sau restart**.
-- `receive-rollback` nhận nhưng rollback: broker có thể phân phối lại, có thể kèm delay theo cấu hình redelivery.
-- Đoạn code không chạy consumer nền, không xử lý nghiệp vụ và không thay thế idempotency. Nó chỉ là **đầu dò về durability**.
+- `send persistent` uses `DeliveryMode.PERSISTENT` and `context.commit()` to finalize the **JMS send transaction**. That alone does not prove the broker placed files on the desired volume; we need a recreate test.
+- `browse` invokes `QueueBrowser` and does not acknowledge. Pending messages can therefore survive across restarts.
+- `receive-commit` actually receives and commits the consumption transaction: the message is acknowledged/removed from the queue per JMS semantics and **is not expected to reappear after restart**.
+- `receive-rollback` receives and rolls back: the broker may redeliver, potentially after a delay depending on redelivery configuration.
+- This code does not run a background consumer, execute business logic, or replace idempotency. It is solely a **durability probe**.
 
-### 5.3. Gửi và duyệt queue trước khi restart
+### 5.3. Sending and Browsing the Queue Before Restart
 
-Từ thư mục Maven lab, với các biến `BROKER_USER`, `BROKER_PASSWORD` đã đặt:
+From the Maven lab directory, with `BROKER_USER` and `BROKER_PASSWORD` set:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=send persistent P-001'
@@ -456,13 +456,13 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-Kết quả kỳ vọng: có dòng `SENT P-001` và `BROWSED count=1`, kèm payload `probe=P-001;delivery=persistent`. Không dùng `receive-commit` trước thử nghiệm restart nếu muốn chứng minh message còn chờ. Broker có thể tự tạo queue `lab.persistence.queue` nhờ setting `auto-create-queues` của cấu hình lab mặc định; trong môi trường đã khóa quyền auto-create, tạo trước queue **durable/anycast** qua công cụ quản trị phù hợp.
+Expected output: `SENT P-001` and `BROWSED count=1` with payload `probe=P-001;delivery=persistent`. Do not run `receive-commit` before the restart experiment if you want to prove the message remains queued. The broker may auto-create queue `lab.persistence.queue` thanks to `auto-create-queues` in the default lab configuration; in environments where auto-create is locked down, pre-create a **durable/anycast** queue via the appropriate management tool.
 
-Mỗi lần thử với queue cũ đã chứa nhiều message, `BROWSED count` có thể lớn hơn 1. Hãy dùng `probeId` riêng cho mỗi vòng để truy dấu message và ghi lại ID trong kết quả; không cần xóa queue để thực hiện lại bài.
+When reusing an existing queue containing multiple messages, `BROWSED count` may exceed 1. Use a unique `probeId` for each round to trace messages and record the ID in your notes; you do not need to delete the queue to repeat the exercise.
 
-## 6. Thí nghiệm A — restart cùng container
+## 6. Experiment A — Restarting the Same Container
 
-Sau khi thấy `P-001` trong queue:
+After seeing `P-001` in the queue:
 
 ```bash
 docker compose ps -q broker
@@ -471,21 +471,21 @@ docker compose ps -q broker
 docker compose logs --tail 50 broker
 ```
 
-Chạy lại:
+Run again:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-Dự kiến `P-001` vẫn được duyệt thấy, do broker đọc lại state đã persist.
+`P-001` should still appear during browsing, because the broker reads back its persisted state.
 
-**Nhưng đây chưa phải phép thử volume đầy đủ.** `restart` vẫn giữ nguyên container và writable layer của nó. Một container được khởi tạo **không có named volume** nhưng ghi journal trong writable layer cũng có thể vượt qua thử nghiệm này. Vì thế cần tiếp tục **thí nghiệm B**.
+**However, this is not yet a complete volume test.** `restart` keeps the same container and its writable layer. A container created **without a named volume** that writes its journal into the writable layer can still pass this test. That is why **Experiment B** is required.
 
-**Nếu message không còn:** kiểm tra có consumer nào đã ack, message có TTL/expiry không, đã gửi persistent đúng chưa, nhật ký broker có lỗi journal hay không. Đừng quy kết ngay rằng `restart` đã tạo broker mới.
+**If the message is gone:** check whether a consumer acked it, whether the message had TTL/expiry, whether it was actually sent persistent, and whether broker logs show journal errors. Do not immediately blame `restart` for creating a new broker.
 
-## 7. Thí nghiệm B — ép tạo container mới nhưng dùng cùng volume
+## 7. Experiment B — Forcing a New Container While Keeping the Same Volume
 
-Lấy ID hiện tại qua `docker compose ps -q broker`. Sau đó:
+Record the current ID via `docker compose ps -q broker`. Then run:
 
 ```bash
 docker compose up -d --force-recreate broker
@@ -493,50 +493,50 @@ docker compose ps -q broker
 docker compose logs --tail 50 broker
 ```
 
-Đọc lại:
+Read again:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-**Quan sát quan trọng:**
+**Key observations:**
 
-1. Container ID **đổi** vì đã recreate.
-2. `docker volume inspect artemis-volume-lab_broker_instance` vẫn chỉ ra **cùng named volume**.
-3. `P-001` vẫn hiện trong kết quả browse.
-4. Thông tin cấu hình của instance trước (bao gồm tài khoản được khởi tạo lần đầu) vẫn được dùng.
+1. The Container ID **changes** because it was recreated.
+2. `docker volume inspect artemis-volume-lab_broker_instance` still points to **the same named volume**.
+3. `P-001` still appears in the browse output.
+4. The previous instance's configuration (including the credentials initialized on first startup) is still in use.
 
-Đây là phép thử tốt hơn vì nó cho thấy data **không phụ thuộc vào writable layer của container cũ**. Nếu container mới không thể start do lỗi quyền ghi volume, broker có thể chưa hề khôi phục thành công; hãy xem log và xử lý permission trước khi đánh giá kết quả.
+This is a much stronger test because it shows the data **does not depend on the old container's writable layer**. If the new container fails to start due to volume write-permission errors, the broker may not have recovered at all; inspect logs and fix permissions before evaluating the result.
 
-Có thể dùng `docker compose down` rồi `docker compose up -d` để kiểm tra thêm đường vòng đời khác. `down` xóa container/network của project, nhưng **mặc định không xóa named volume**. Trong lab này, `P-001` vẫn phải xuất hiện sau khi start lại, nếu các điều kiện persistence khác vẫn thỏa.
+You can also use `docker compose down` followed by `docker compose up -d` to test another lifecycle path. `down` removes the project's containers and networks, but **preserves named volumes by default**. In this lab, `P-001` must still appear after starting up again, provided all other persistence conditions hold.
 
-## 8. Thí nghiệm C — tạo broker mới bằng volume khác
+## 8. Experiment C — Creating a New Broker with a Different Volume
 
-Thí nghiệm này chứng minh ý nghĩa của cụm từ **“broker mới”**. Chỉ cần trỏ cùng image tới **một volume rỗng khác**: Artemis phải bootstrap instance khác. Không cần xóa volume trước đó để quan sát sự khác biệt.
+This experiment proves what **"new broker"** actually means. Simply point the same image to **a different empty volume**: Artemis must bootstrap a distinct instance. You do not need to delete the previous volume to observe the difference.
 
-Với Compose file đã có, thực hiện khi project `artemis-volume-lab` **đã dừng** để tránh xung đột cổng:
+With the existing Compose file, run while `artemis-volume-lab` is **stopped** to avoid port conflicts:
 
 ```bash
 docker compose down
 
-# -p ghi đè tên project của Compose.
-# Project mới dùng named volume có prefix khác:
+# -p overrides the Compose project name.
+# The new project uses a named volume with a different prefix:
 docker compose -p artemis-fresh-lab up -d
 docker compose -p artemis-fresh-lab ps
 docker volume ls
 ```
 
-Vì volume khai báo là `broker_instance` nhưng project đã đổi tên, Docker Compose thường tạo volume `artemis-fresh-lab_broker_instance` mới. Cấu hình ở `environment` được dùng để bootstrap instance này, miễn volume ban đầu thực sự rỗng.
+Because the declared volume key is `broker_instance` while the project name changed, Docker Compose creates a new `artemis-fresh-lab_broker_instance` volume. The `environment` settings are used to bootstrap this new instance, as long as the initial volume is truly empty.
 
-Bây giờ chạy:
+Now run:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-Kết quả kỳ vọng: `P-001` **không xuất hiện** trong broker mới. Thậm chí queue `lab.persistence.queue` có thể chưa tồn tại cho tới khi JMS client tạo/auto-create. **Điều đó không chứng minh dữ liệu cũ đã bị xóa**: nó vẫn ở volume `artemis-volume-lab_broker_instance` của project trước.
+Expected output: `P-001` **does not appear** in the new broker. Even queue `lab.persistence.queue` may not exist until the JMS client creates/auto-creates it. **This does not prove the old data was deleted**: it remains in the previous project's `artemis-volume-lab_broker_instance` volume.
 
-Trở về broker cũ:
+Switch back to the old broker:
 
 ```bash
 docker compose -p artemis-fresh-lab down
@@ -544,22 +544,22 @@ docker compose up -d
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-Nếu state cũ còn đúng và không có actor khác consume, `P-001` hiện lại vì Compose gắn volume cũ. Hai lần container mới chạy cùng image, cùng cổng, cùng username ban đầu **nhưng là hai broker instance khác nhau**. Khác biệt nằm ở **volume được gắn**, không nằm ở lệnh `restart` hay tên cổng.
+Provided the old state is intact and no other actor consumed it, `P-001` reappears because Compose attaches the old volume. Both runs launched containers with the same image, ports, and initial username, **yet they were two different broker instances**. The difference lies in **the attached volume**, not in the `restart` command or port number.
 
-> **Tại sao bài dùng project name thay vì xóa volume?** Đổi project tạo namespace volume riêng, cho phép so sánh hai instance mà không xóa dữ liệu cũ. Để làm đúng thí nghiệm, project mới và project cũ không chạy đồng thời trên cùng hai host port.
+> **Why use a project name instead of deleting the volume?** Changing the project creates a separate volume namespace, allowing comparison of two instances without deleting old data. For a valid experiment, the old and new projects must not run simultaneously on the same two host ports.
 
-## 9. Thí nghiệm D — nhận, rollback, commit và kiểm tra sau restart
+## 9. Experiment D — Receiving, Rolling Back, Committing, and Checking After Restart
 
-Dùng lại broker cũ có `P-001`. Thử nhận message nhưng **rollback**:
+Reuse the old broker holding `P-001`. Try receiving the message and **rolling back**:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=receive-rollback'
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-Kết quả: message thường vẫn trong queue hoặc được lên lịch redelivery; nếu có delay cấu hình, có thể chưa hiện ngay lập tức cho consumer. `JMSRedelivered` có thể cho biết message đã được phát lại. Lặp lại quá nhiều lần có thể khiến message chạm chính sách `max-delivery-attempts` và bị chuyển DLQ, nên chỉ làm một lần trong lab.
+Result: the message typically remains in the queue or is scheduled for redelivery; if a redelivery delay is configured, it may not be immediately available to consumers. `JMSRedelivered` may indicate the message has been redelivered. Repeating too many times can push the message past `max-delivery-attempts` into the DLQ, so perform this only once in the lab.
 
-Sau đó:
+Next:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=receive-commit'
@@ -570,77 +570,77 @@ docker compose restart broker
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=browse'
 ```
 
-Nếu `P-001` đã được consumer nhận và commit, **không còn `P-001` ở queue** là kết quả đúng của broker đáng tin cậy. Volume phải giữ **cả thông tin gửi message lẫn trạng thái ack/xóa message**. “Có volume nhưng sau restart không thấy message” tự nó **không phải dấu hiệu mất dữ liệu**.
+Once `P-001` has been received and committed by the consumer, **having no `P-001` left in the queue** is the expected behavior of a reliable broker. The volume must persist **both message enqueue records and acknowledgment/deletion state**. "Volume exists yet no message appears after restart" is **not by itself a sign of data loss**.
 
-### 9.1. NON_PERSISTENT là thí nghiệm đối chứng
+### 9.1. `NON_PERSISTENT` as a Control Experiment
 
-Gửi một message khác:
+Send another message:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.BrokerVolumeProbe' '-Dexec.args=send nonpersistent NP-001'
 ```
 
-Đừng dùng trường hợp `NP-001` để kiểm chứng bảo đảm khôi phục. Theo ngữ nghĩa JMS, `NON_PERSISTENT` không yêu cầu broker bảo toàn message qua sự cố/restart; có thể thấy message tồn tại trong một số lần dừng/start thuận lợi, nhưng đó **không phải cam kết durability**. Giá trị của thí nghiệm này là phân biệt thiết lập **volume** với **delivery mode** và chính sách của broker.
+Do not use `NP-001` to verify recovery guarantees. By JMS semantics, `NON_PERSISTENT` does not require the broker to preserve messages across crashes or restarts; a message may occasionally survive clean stop/start cycles, but that is **not a durability guarantee**. The value of this experiment is separating **volume** setup from **delivery mode** and broker policies.
 
-### 9.2. Điều gì xảy ra với topic và durable subscription?
+### 9.2. What Happens with Topics and Durable Subscriptions?
 
-Với topic, producer `PERSISTENT` là một điều kiện, nhưng **subscriber thường** (non-durable) offline có thể bỏ lỡ event. Nếu cần backlog qua downtime, phải tạo durable subscription theo contract JMS, giữ định danh subscription (`clientID`/subscription name hoặc shared durable subscription tùy API và topology), và kiểm tra broker có lưu queue subscription thích hợp. Volume giúp state đó sống qua recreate; volume không tự biến subscriber không bền vững thành durable subscriber.
+For topics, a `PERSISTENT` producer is only one requirement; a **standard (non-durable) subscriber** that is offline can miss events. To retain backlog across downtime, you must create a durable subscription per the JMS contract, preserve the subscription identity (`clientID`/subscription name, or shared durable subscription depending on API and topology), and confirm the broker persists the corresponding subscription queue. Volumes keep that state across container recreation; volumes do not turn a non-durable subscriber into a durable one.
 
-## 10. Thí nghiệm E — nhận biết lệnh xóa volume và cơ chế “reset” broker
+## 10. Experiment E — Recognizing Volume-Deletion Commands and Broker "Reset" Mechanisms
 
-Các lệnh dưới đây **khác nhau về mức độ xóa**:
+The commands below **differ in how much they delete**:
 
 ```bash
-docker compose stop                 # Chỉ dừng service
-docker compose start                # Start container hiện hữu
-docker compose down                 # Xóa container và network mặc định
-docker compose down -v              # Xóa thêm volumes do Compose quản lý
+docker compose stop                 # Only stops the service
+docker compose start                # Starts the existing container
+docker compose down                 # Removes containers and default network
+docker compose down -v              # Also deletes Compose-managed volumes
 ```
 
-**`docker compose down -v` có thể phá hủy toàn bộ journal/data của lab**. Chỉ dùng nếu bạn đã **chủ động muốn reset**, hiểu đúng tên project/volume, không có dữ liệu cần giữ và có backup thích hợp. Bài học không yêu cầu thực thi lệnh này.
+**`docker compose down -v` can destroy the entire lab journal/data.** Run it only if you **intentionally want to reset**, know the exact project/volume names, have no data worth keeping, and have proper backups. This lesson does not require running this command.
 
-Tương tự, đừng dùng `docker volume rm` hay lệnh dọn dẹp volume hàng loạt như `docker volume prune` trên máy có dữ liệu quan trọng nếu chưa kiểm tra toàn bộ volume sẽ bị ảnh hưởng. Docker không tự khôi phục message khi một named volume đã bị xóa mà không có bản sao lưu bên ngoài.
+Similarly, avoid running `docker volume rm` or bulk cleanup commands like `docker volume prune` on a machine holding important data without inspecting every affected volume first. Docker cannot automatically restore messages once a named volume is deleted without an external backup.
 
-**Một trường hợp dễ gây nhầm lẫn:** Bạn dùng `docker run --rm` trên image Artemis mà **không chỉ định named volume**. Khi container kết thúc, Docker có thể loại bỏ container và anonymous volume gắn kèm theo cơ chế `--rm`. Lần chạy sau có thể bootstrap instance mới. Tên image không đổi nhưng trạng thái khác nhau.
+**One common source of confusion:** running `docker run --rm` with the Artemis image **without specifying a named volume**. When the container exits, Docker may remove both the container and any attached anonymous volume under `--rm`. The next run bootstraps a fresh instance. The image name did not change, yet the state is different.
 
-**Một trường hợp khác:** Dùng Compose nhưng đổi thư mục chạy hoặc thay `COMPOSE_PROJECT_NAME`; nếu Compose project name mới và volume không đặt tên cố định, broker sẽ được cấp volume khác. Bằng chứng nên lấy từ **`docker inspect` Mounts và `docker volume inspect`**, không đoán theo tên container.
+**Another case:** using Compose after changing working directories or `COMPOSE_PROJECT_NAME`; if the Compose project name changes and the volume does not have a fixed `name`, the broker receives a different volume. Gather evidence from **`docker inspect` Mounts and `docker volume inspect`**, not by guessing from container names.
 
-## 11. Cấu hình persistence của Artemis: volume đúng vẫn cần broker ghi đúng
+## 11. Artemis Persistence Configuration: Even the Right Volume Needs the Broker Writing Properly
 
-Trong trường hợp file journal, một số setting liên quan có thể được nhìn thấy trong `/var/lib/artemis-instance/etc/broker.xml`. Ví dụ fragment **nằm bên trong phần `<core>` của cấu hình hiện hữu**, không phải một file XML hoàn chỉnh:
+For a file journal, related settings can be inspected in `/var/lib/artemis-instance/etc/broker.xml`. Example fragment **placed inside `<core>` of the existing configuration**, not a standalone XML file:
 
 ```xml
 <persistence-enabled>true</persistence-enabled>
 
-<!-- Các setting cần cân nhắc theo yêu cầu durability/hiệu năng. -->
+<!-- Settings to evaluate based on durability vs. performance requirements. -->
 <journal-datasync>true</journal-datasync>
 <journal-sync-transactional>true</journal-sync-transactional>
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `persistence-enabled=true`: broker sử dụng cơ chế lưu trạng thái bền vững; đặt `false` sẽ bỏ khả năng lưu journal theo cách cần cho bài.
-- `journal-datasync` và `journal-sync-*` kiểm soát hành vi đồng bộ ghi; thay đổi để “tăng tốc” có thể đánh đổi tính bền vững khi mất điện/host crash. Chọn theo tài liệu phiên bản thực tế và yêu cầu vận hành.
-- `bindings-directory`, `journal-directory`, `paging-directory`, `large-messages-directory` có thể tùy biến. Khi đổi sang đường dẫn tuyệt đối ngoài `/var/lib/artemis-instance`, phải thiết kế mount khác tương ứng.
-- Với journal mặc định, file có thể được cấp phát trước. Không suy số message đang chờ bằng kích thước thư mục `data/journal`; dùng management/JMS/metrics.
+- `persistence-enabled=true`: the broker enables durable state storage; setting `false` disables journal persistence required for this guide.
+- `journal-datasync` and `journal-sync-*` control write synchronization behavior; changing them to "speed things up" can trade off durability during power loss or host crashes. Choose settings according to the actual release documentation and operational requirements.
+- `bindings-directory`, `journal-directory`, `paging-directory`, and `large-messages-directory` are configurable. If changed to absolute paths outside `/var/lib/artemis-instance`, you must design corresponding mounts.
+- With the default journal, files can be preallocated. Do not estimate pending message counts from `data/journal` directory size; use management tools, JMS, or metrics.
 
-**Đừng chỉnh trực tiếp journal hoặc copy một phần journal khi broker đang ghi.** Dữ liệu gồm nhiều nhóm file và trạng thái liên kết. Việc backup/restore phải được thiết kế nhất quán.
+**Never edit journal files directly or copy partial journal files while the broker is writing.** Data spans multiple coordinated file sets and state metadata. Backups and restores must be designed for consistency.
 
-### 11.1. Cấu hình cũng là một phần của broker instance
+### 11.1. Configuration Is Also Part of the Broker Instance
 
-Image Artemis có cơ chế bootstrap: khi volume instance rỗng, entrypoint tạo instance và các file như `broker.xml`, cấu hình user/role. Khi mount lại volume cũ, broker dùng instance đã tồn tại. Bởi vậy:
+The Artemis image has a bootstrap mechanism: when the instance volume is empty, the entrypoint creates the instance and files like `broker.xml` and user/role configs. When mounting an existing volume, the broker uses the existing instance. Therefore:
 
-- Đổi `ARTEMIS_USER` hay `ARTEMIS_PASSWORD` trong Compose sau lần chạy đầu có thể **không đổi** account của broker cũ.
-- Đổi image từ phiên bản A sang B **không có nghĩa** mọi giá trị mặc định của image B tự ghi đè `broker.xml` trong volume.
-- Đối với một số image Artemis, thư mục `etc-override` được hỗ trợ để cung cấp các file cấu hình tùy chỉnh; cần nắm rõ thời điểm entrypoint sao chép file và tác động lên instance hiện hữu trước khi triển khai.
-- Nếu cần tạo instance mới thực sự, phải chỉ định một storage rỗng **khác** hoặc thực hiện quy trình reset có kiểm soát; đơn thuần `restart` không “làm mới” cấu hình khởi tạo.
+- Changing `ARTEMIS_USER` or `ARTEMIS_PASSWORD` in Compose after the first run may **not change** the old broker's accounts.
+- Upgrading the image from version A to B **does not mean** defaults from image B automatically overwrite `broker.xml` inside the volume.
+- On some Artemis images, an `etc-override` directory is supported for supplying custom configuration files; understand when the entrypoint copies files and how that affects existing instances before deploying.
+- To create a truly fresh instance, specify **another** empty storage volume or run a controlled reset procedure; a simple `restart` does not "refresh" initial bootstrap configuration.
 
-Đây là lý do **quản lý state của broker và quản lý cấu hình** phải đi cùng nhau. Khi vận hành, nên theo dõi image digest, cấu hình đang áp dụng, phiên bản schema/client, tên volume, user chạy broker và lịch sử migration.
+This is why **managing broker state and managing configuration** must go hand in hand. In operations, track image digests, active configs, schema/client versions, volume names, broker users, and migration history.
 
-## 12. ActiveMQ Classic: cùng nguyên lý, khác thư mục và định dạng store
+## 12. ActiveMQ Classic: Same Principle, Different Directories and Store Format
 
-Artemis và Classic đều là message broker thuộc hệ sinh thái ActiveMQ nhưng khác triển khai. Với image Classic chính thức `apache/activemq` và dữ liệu mặc định tại `/opt/apache-activemq/data`, có thể dùng named volume như sau (một **Compose project riêng**, không chạy cùng Artemis nếu dùng chung cổng host):
+Artemis and Classic are both message brokers in the ActiveMQ ecosystem, yet their implementations differ. With the official Classic image `apache/activemq` and default data at `/opt/apache-activemq/data`, you can use a named volume as follows (a **separate Compose project**—do not run simultaneously with Artemis if sharing host ports):
 
 ```yaml
 name: classic-volume-lab
@@ -658,146 +658,146 @@ volumes:
   classic_data:
 ```
 
-Đây là mẫu tập trung vào mount. **Trước khi dùng trong hệ thống thật**, pin image tag/digest, xác minh đường dẫn `ACTIVEMQ_DATA` của image đã chọn, cấu hình authentication/authorization và xác định store thực tế (KahaDB hay JDBC). Image Classic có thể có cách bootstrap và đường dẫn cấu hình khác Artemis; không suy cấu trúc từ tên container.
+This example focuses on mounts. **Before using in real systems**, pin the image tag/digest, verify the `ACTIVEMQ_DATA` path of the chosen image, configure authentication/authorization, and confirm the actual store (KahaDB vs. JDBC). Classic images may bootstrap and lay out config paths differently from Artemis; do not infer directory structure from container names.
 
-Khác biệt đáng nhớ:
+Key differences worth remembering:
 
-| Nội dung | ActiveMQ Artemis | ActiveMQ Classic |
+| Aspect | ActiveMQ Artemis | ActiveMQ Classic |
 |---|---|---|
-| Image minh họa | `apache/artemis:2.57.0-alpine` | `apache/activemq:latest` |
-| Mount minh họa | `/var/lib/artemis-instance` | `/opt/apache-activemq/data` |
-| Dữ liệu lưu trên disk mặc định | Journal, bindings, paging, large messages | Thường KahaDB và dữ liệu liên quan |
-| Config broker | Thường `etc/broker.xml` trong instance | Thường `conf/activemq.xml` |
-| Định tuyến | Address + anycast/multicast + queue | JMS queue/topic và cơ chế destination Classic |
-| Chuyển store giữa hai sản phẩm | Không copy trực tiếp journal để thay engine | Không đọc trực tiếp journal Artemis |
+| Example image | `apache/artemis:2.57.0-alpine` | `apache/activemq:latest` |
+| Example mount | `/var/lib/artemis-instance` | `/opt/apache-activemq/data` |
+| Default disk storage | Journal, bindings, paging, large messages | Typically KahaDB and related data |
+| Broker config | Usually `etc/broker.xml` inside instance | Usually `conf/activemq.xml` |
+| Routing | Address + anycast/multicast + queues | JMS queues/topics and Classic destination mechanisms |
+| Moving store between products | Cannot copy journal directly to swap engines | Cannot read Artemis journals directly |
 
-Với Classic, nếu chỉ gắn `data`, cấu hình nằm ngoài mount có thể **không được giữ** khi recreate. Vì thế phải phân biệt nhu cầu giữ **message store** và nhu cầu giữ **cấu hình tùy biến**. Nếu dùng JDBC store, đảm bảo DB và config liên quan được bảo toàn.
+With Classic, mounting only `data` means customized configurations outside that mount may **not be preserved** across recreate. Thus, distinguish between preserving the **message store** and preserving **custom configuration**. If using a JDBC store, ensure both the DB and related config are protected.
 
-## 13. Cách chẩn đoán khi “restart xong mất message”
+## 13. Diagnosing "Messages Lost After Restart"
 
-Đừng đoán nguyên nhân chỉ bằng cách nhìn queue trống. Làm tuần tự:
+Do not guess the cause simply by seeing an empty queue. Work systematically:
 
-| Triệu chứng quan sát | Giả thuyết | Cách kiểm chứng an toàn |
+| Observed symptom | Hypothesis | Safe way to verify |
 |---|---|---|
-| Sau `restart` message không còn | Consumer đã ack, TTL/expiry, DLQ, broker failure | Browse/management, consumer log, `JMSMessageID`/`probeId`, expiry/DLQ |
-| Sau `--force-recreate` mất queue | Mount sai hoặc volume khác | `docker inspect` Mounts, `docker volume inspect`, project name |
-| Volume có file nhưng queue không có message | Message đã ack; file journal được cấp phát sẵn | JMS QueueBrowser, queue metrics; không dựa vào `du -sh` |
-| Đổi password trong Compose nhưng đăng nhập bằng mật khẩu mới thất bại | Instance đã tồn tại, bootstrap vars không được áp lại | Xem cấu hình security của instance được dùng; quản trị credential đúng cách |
-| Khởi động container mới có cùng name nhưng queue trống | Container mới đang dùng instance rỗng | So sánh volume name/mount point, config, metadata instance |
-| Broker không thể start khi gắn bind mount | UID/GID hoặc SELinux/file permission | Broker log, owner/mode của mount, chính sách host |
-| Message queue còn nhưng nội dung large message lỗi | Mount không chứa đủ large-message store | Kiểm tra đường dẫn large messages, journal/paging config, backup |
-| Topic subscriber offline không nhận được event | Non-durable subscriber hoặc subscription identity khác | Kiểm tra durable subscription, client ID, retention, routing |
-| Message bị chuyển queue khác sau nhiều lần nhận | Redelivery/DLQ policy | Quan sát delivery count, DLQ, error log của consumer |
-| Cùng volume nhưng broker báo lỗi journal/version | Hỏng file, lock, nâng cấp không tương thích | Dừng broker, giữ nguyên bản sao state, đọc log và quy trình migration |
-| Hai broker cùng sử dụng storage không đúng thiết kế | Cạnh tranh lock, hỏng state hoặc startup thất bại | Kiểm tra topology/HA mode, mount, stop broker thứ hai |
+| Message gone after `restart` | Consumer already acked, TTL/expiry, DLQ, or broker failure | Browse/management, consumer logs, `JMSMessageID`/`probeId`, expiry/DLQ |
+| Queue gone after `--force-recreate` | Wrong mount or different volume | `docker inspect` Mounts, `docker volume inspect`, project name |
+| Volume has files but queue is empty | Messages were acked; journal files are preallocated | JMS QueueBrowser, queue metrics; do not rely on `du -sh` |
+| Changed password in Compose but login with new password fails | Existing instance ignored bootstrap vars | Inspect security config of the active instance; manage credentials properly |
+| Started new container with same name but queue is empty | New container uses an empty instance | Compare volume name/mount point, config, and instance metadata |
+| Broker fails to start with bind mount | UID/GID or SELinux/file permissions | Broker logs, mount owner/mode, host policies |
+| Queue message remains, large message body errors | Mount excludes large-message store | Check large-messages path, journal/paging config, backups |
+| Offline topic subscriber missed event | Non-durable subscriber or different subscription identity | Check durable subscription, client ID, retention, routing |
+| Message moved to another queue after multiple deliveries | Redelivery/DLQ policy | Check delivery count, DLQ, consumer error logs |
+| Same volume, broker reports journal/version error | File corruption, lock, or incompatible upgrade | Stop broker, preserve a copy of state, read logs and migration docs |
+| Two brokers sharing storage improperly | Lock contention, state corruption, or startup failure | Check topology/HA mode, mounts, stop second broker |
 
-### 13.1. Mẫu quy trình chẩn đoán tối thiểu
+### 13.1. Minimal Diagnostic Workflow
 
-1. **Chứng minh đúng service**: `docker compose ps`, image/version, hostname, endpoint client đang dùng; tránh gửi đến broker khác ở cùng môi trường.
-2. **Chứng minh đúng volume**: `docker inspect` Mounts có expected `Destination` và đúng tên volume hay host path.
-3. **Chứng minh message được gửi bền vững**: sender báo commit, `JMSDeliveryMode=PERSISTENT`, broker có persistence đang bật, không có transaction bị rollback.
-4. **Chứng minh message chưa được xử lý/xóa**: tắt các consumer nền, dùng QueueBrowser; xem TTL/expiry, DLQ, auto-delete queues và broker metrics.
-5. **Chứng minh quá trình khôi phục**: theo dõi broker logs ở thời điểm start, xem lỗi permission/journal, chờ broker thực sự sẵn sàng rồi mới browse.
-6. **Chứng minh không đổi broker**: so sánh project name, volume identity và các cấu hình instance; đừng chỉ so container name.
+1. **Prove the right service:** `docker compose ps`, image/version, hostname, and client endpoint; avoid sending to a different broker in the same environment.
+2. **Prove the right volume:** `docker inspect` Mounts shows the expected `Destination` and the right volume name or host path.
+3. **Prove the message was sent durably:** sender reported commit, `JMSDeliveryMode=PERSISTENT`, broker persistence enabled, and transaction not rolled back.
+4. **Prove the message was not processed/removed:** stop background consumers, run `QueueBrowser`; check TTL/expiry, DLQ, auto-delete queues, and broker metrics.
+5. **Prove recovery:** follow broker logs at startup for permission/journal errors, and wait until the broker is actually ready before browsing.
+6. **Prove the broker did not change:** compare project name, volume identity, and instance settings; do not compare container names alone.
 
-**Ví dụ nghiệp vụ:** Order Service gửi `ProcessOrder` với `DeliveryMode.PERSISTENT` vào queue có consumer chạy. Nếu consumer nhận, ghi DB rồi commit JMS, queue trống sau restart **là đúng**. Nếu consumer crash trước JMS commit, message có thể xuất hiện lại sau restart. Vì vậy business handler phải có `orderId`/`commandId` chống lặp; volume không giải quyết vấn đề idempotency.
+**Business example:** Order Service sends `ProcessOrder` with `DeliveryMode.PERSISTENT` to a queue with an active consumer. If the consumer receives, writes to the DB, and commits JMS, an empty queue after restart **is expected**. If the consumer crashes before the JMS commit, the message may reappear after restart. Therefore, the business handler must use an `orderId`/`commandId` to prevent duplicates; volumes do not solve idempotency.
 
-## 14. Độ tin cậy thật sự của volume và giới hạn vận hành
+## 14. True Volume Reliability and Operational Limits
 
-Named volume chỉ giải quyết **vòng đời dữ liệu so với container**. Nó không tự cung cấp high availability, backup, replication hay chống mất dữ liệu khi host/volume hỏng.
+Named volumes only solve **data lifecycle relative to containers**. They do not inherently provide high availability, backups, replication, or protection against host/volume failure.
 
-### 14.1. Backup và khôi phục
+### 14.1. Backups and Recovery
 
-- Sao lưu phải **nhất quán** giữa journal, bindings, paging, large messages và config. Tránh copy ngẫu nhiên trong khi broker đang ghi. Dùng phương án backup/snapshot được hỗ trợ hoặc đưa broker về trạng thái yên trước khi chụp bản sao phù hợp.
-- Thực hành **restore vào môi trường cô lập** và chứng minh bằng JMS browse hoặc metrics; backup “có file” nhưng không khởi động được broker thì chưa đạt yêu cầu.
-- Nếu dùng **JDBC store**, phải backup/restore database theo quy trình DB phù hợp, cùng với cấu hình broker cần thiết.
-- Không gắn cùng một file journal volume vào **hai broker active** đồng thời nếu không có kiến trúc HA/shared-store và cơ chế lock được hỗ trợ, đã được cấu hình và kiểm thử chính thức.
-- Theo dõi free space, inode, journal/paging growth, I/O latency, permission và filesystem health; disk đầy có thể gây block producer hoặc broker failure, ngay cả khi volume không bị xóa.
+- Backups must be **consistent** across journal, bindings, paging, large messages, and config. Avoid copying files arbitrarily while the broker is actively writing. Use supported backup/snapshot methods or quiesce the broker before taking an appropriate copy.
+- Practice **restoring into an isolated environment** and verify with JMS browsing or metrics; a backup that "has files" yet fails to start the broker is inadequate.
+- If using a **JDBC store**, back up and restore the database using appropriate DB procedures alongside the necessary broker config.
+- Never attach the same file journal volume to **two active brokers** simultaneously without a supported, properly configured, and formally tested HA/shared-store locking architecture.
+- Monitor free space, inodes, journal/paging growth, I/O latency, permissions, and filesystem health; a full disk can block producers or crash the broker even if the volume is never deleted.
 
-### 14.2. Trường hợp gây mất tính bền vững dù volume còn
+### 14.2. Cases Where Durability Fails Even Though the Volume Survives
 
-- **Không persistent**: producer gửi `NON_PERSISTENT` hoặc server cấu hình `persistence-enabled=false`.
-- **Consumer đã ack**: một tác vụ đã hoàn tất và broker dọn message khỏi queue.
-- **Expiry/purge**: message TTL hết, queue bị purge, subscription không durable, hoặc policy xóa queue/address phù hợp.
-- **Dữ liệu nằm ngoài mount**: journal đặt ở thư mục khác, chỉ mount `logs` hoặc `data` nhưng bỏ quên cấu hình/large-message store.
-- **Thay đổi instance**: tên project thay đổi, volume mới, bind path khác, image bootstrap trên thư mục rỗng.
-- **Thiếu bảo đảm durability cấp host**: journal sync, volume driver, filesystem, cloud disk và phần cứng có thể có các failure mode khác nhau.
+- **Not persistent:** producer sent `NON_PERSISTENT` or server set `persistence-enabled=false`.
+- **Consumer already acked:** work completed and the broker removed the message from the queue.
+- **Expiry/purge:** message TTL expired, queue was purged, subscription was non-durable, or auto-delete queue/address policies applied.
+- **Data stored outside the mount:** journal placed in another path, or only `logs`/`data` mounted while forgetting configuration or the large-message store.
+- **Instance changed:** project name changed, new volume, different bind path, or image bootstrapped on an empty directory.
+- **Lack of host-level durability guarantees:** journal sync settings, volume drivers, filesystems, cloud disks, and hardware all have distinct failure modes.
 
-### 14.3. Bảo mật trong lab và production
+### 14.3. Security in Lab and Production
 
-- Giới hạn port ở `127.0.0.1` cho lab; production nên đặt broker trong private network và dùng TLS cho kết nối phù hợp.
-- Áp dụng authentication/authorization cho queue/topic, management console, JMX/Jolokia; mỗi service có quyền cần thiết, không dùng tài khoản admin chung cho mọi producer/consumer.
-- Không lưu plaintext production secrets trong Compose, source code, output `docker compose config` hoặc backup không được mã hóa.
-- Bảo vệ quyền truy cập volume: journal có thể chứa nội dung message, metadata vận hành, dữ liệu liên quan tới nghiệp vụ và cấu hình bảo mật.
-- Với DLQ, đảm bảo dữ liệu nhạy cảm được quản lý như dữ liệu ban đầu; thông điệp lỗi vẫn có thể được lưu dài ngày.
+- Restrict ports to `127.0.0.1` in labs; production should place brokers on private networks and enforce TLS for relevant connections.
+- Enforce authentication and authorization for queues/topics, management consoles, and JMX/Jolokia; grant each service only the permissions it needs rather than sharing an admin account across all producers/consumers.
+- Never store plaintext production secrets in Compose files, source code, `docker compose config` output, or unencrypted backups.
+- Protect volume access: journals may contain message payloads, operational metadata, business-sensitive data, and security configurations.
+- For DLQs, ensure sensitive data is governed with the same controls as primary data; failed messages can linger for long periods.
 
-### 14.4. Quan sát cần có
+### 14.4. Essential Observability
 
-| Chỉ số / bằng chứng | Giúp trả lời |
+| Metric / Evidence | Helps answer |
 |---|---|
-| Container ID, image digest, Compose project | Đang restart hay recreate? Có đổi image không? |
-| Volume name và mount destination | Container mới có đọc cùng instance không? |
-| Broker version, startup/recovery log | Có lỗi recover journal, lock hoặc permission? |
-| Queue message count / delivering count | Bao nhiêu message chờ và bao nhiêu đang được phát tới consumer? |
-| Persistent send/commit, producer error | Sender có thực sự chốt việc gửi? |
-| ACK/rollback/redelivery count | Message đã bị xóa hợp lệ hay đang chờ retry? |
-| DLQ và expiry address metrics | Message đã được chuyển đi vì lỗi/timeout? |
-| Disk/volume capacity và I/O | Có nguy cơ broker không ghi được journal? |
+| Container ID, image digest, Compose project | Was it a restart or recreate? Did the image change? |
+| Volume name and mount destination | Is the new container reading the same instance? |
+| Broker version, startup/recovery logs | Were there journal recovery, lock, or permission errors? |
+| Queue message count / delivering count | How many messages are waiting vs. currently dispatched to consumers? |
+| Persistent send/commit, producer errors | Did the sender actually finalize the send? |
+| ACK/rollback/redelivery counts | Was the message legitimately removed or awaiting retry? |
+| DLQ and expiry address metrics | Were messages moved due to errors or timeouts? |
+| Disk/volume capacity and I/O | Is the broker at risk of failing to write its journal? |
 
-## 15. Bộ bài tập tự kiểm chứng
+## 15. Self-Verification Exercises
 
-**Bài 1 — Chứng minh restart không đủ để test volume.** Giải thích vì sao container ID không đổi sau `docker compose restart`. Một broker không gắn named volume nhưng dùng writable layer sẽ có thể vượt qua test này theo cơ chế nào?
+**Exercise 1 — Prove restart is insufficient to test volumes.** Explain why the container ID stays the same after `docker compose restart`. By what mechanism can a broker without a named volume—using only its writable layer—still pass this test?
 
-**Đáp án gợi ý:** `restart` chỉ restart process trong container cũ; writable layer còn tồn tại. Bài kiểm thử quyết định phải bao gồm `--force-recreate` hoặc `down` rồi `up`, cùng quan sát volume ID và QueueBrowser.
+**Suggested answer:** `restart` only restarts the process inside the old container; the writable layer remains intact. A decisive test must include `--force-recreate` or `down` followed by `up`, alongside verifying volume IDs and `QueueBrowser`.
 
-**Bài 2 — Hai broker có cùng port, cùng image.** Project A gửi `P-001`, project B dùng tên project khác và volume khác nên thấy queue trống. Có được kết luận project A mất dữ liệu không?
+**Exercise 2 — Two brokers, same port, same image.** Project A sends `P-001`, while Project B uses a different project name and volume and sees an empty queue. Can you conclude Project A lost data?
 
-**Đáp án gợi ý:** Không. Cần trở lại project A, mount lại volume A và browse. Tên host port giống nhau vì hai project chạy lần lượt không chứng minh hai broker dùng cùng state.
+**Suggested answer:** No. Switch back to Project A, remount volume A, and browse. Using the same host port sequentially does not mean two brokers share state.
 
-**Bài 3 — Nêu đủ điều kiện để `P-001` còn sau recreate.**
+**Exercise 3 — State all conditions for `P-001` to survive recreate.**
 
-**Đáp án gợi ý:** Sender gửi `PERSISTENT` và commit; broker bật persistence, journal ghi thành công; đúng volume chứa đủ state được gắn lại; message chưa ack/expiry/purge/DLQ; broker/version/config cho phép phục hồi; không có consumer khác tiêu thụ trong thời gian test.
+**Suggested answer:** Sender sends `PERSISTENT` and commits; broker has persistence enabled and writes the journal cleanly; the right volume containing full state is reattached; the message was not acked/expired/purged/moved to DLQ; broker/version/config supports recovery; and no other consumer consumed it during the test.
 
-**Bài 4 — Vì sao `receive-commit` làm queue trống qua restart lại là dấu hiệu tốt?**
+**Exercise 4 — Why is `receive-commit` leaving the queue empty across a restart a good sign?**
 
-**Đáp án gợi ý:** ACK/commit là trạng thái bền vững của quá trình tiêu thụ; broker phải nhớ message đã hoàn tất để không phát lại sai. Không còn message là kết quả đúng sau khi xử lý thành công.
+**Suggested answer:** ACK/commit is durable consumption state; the broker must remember completed messages to avoid erroneous redelivery. Having no message left is the correct outcome after successful processing.
 
-**Bài 5 — Mật khẩu cũ vẫn hoạt động sau khi đã đổi `ARTEMIS_PASSWORD` trong Compose, dù container ID mới. Giải thích.**
+**Exercise 5 — The old password still works after changing `ARTEMIS_PASSWORD` in Compose, even with a new container ID. Explain.**
 
-**Đáp án gợi ý:** Biến môi trường dùng cho bootstrap instance ban đầu; volume cũ giữ các file cấu hình tài khoản. Recreate container không tạo lại instance. Cần thay đổi credential ở cơ chế quản trị của broker chứ không xóa volume để “sửa password”.
+**Suggested answer:** The environment variable initializes the instance on first creation; the old volume retains existing account configuration files. Recreating the container does not recreate the instance. Update credentials using the broker's management mechanism rather than deleting the volume to "fix a password."
 
-**Bài 6 — Một team muốn share volume journal giữa hai broker đang chạy để tăng throughput. Có đúng không?**
+**Exercise 6 — A team wants to share one journal volume between two running brokers to boost throughput. Is this valid?**
 
-**Đáp án gợi ý:** Không với cấu hình standalone: cùng truy cập một journal có thể tranh lock, khởi động thất bại hoặc hỏng dữ liệu. Cần thiết kế cluster, replication hoặc shared-store HA theo mô hình broker hỗ trợ, với cơ chế quản lý failover và fencing thích hợp.
+**Suggested answer:** No for standalone setups: concurrent access to one journal causes lock contention, startup failures, or data corruption. Use a cluster, replication, or shared-store HA architecture supported by the broker, with proper failover and fencing.
 
-### 15.1. Checklist hoàn thành lab
+### 15.1. Lab Completion Checklist
 
-- [ ] Compose khai báo named volume trỏ tới **`/var/lib/artemis-instance`**.
-- [ ] `docker inspect` xác nhận đúng `Type=volume` và `Destination`.
-- [ ] Gửi `P-001` ở chế độ `PERSISTENT`, commit thành công và browse thấy.
-- [ ] `docker compose restart broker` xong vẫn thấy `P-001`.
-- [ ] `--force-recreate` đổi container ID nhưng dùng cùng volume, vẫn thấy `P-001`.
-- [ ] Dùng project name khác tạo volume mới, không thấy `P-001`; quay về volume cũ lại thấy.
-- [ ] `receive-rollback` không xóa kết quả nghiệp vụ; `receive-commit` làm message rời queue đúng ngữ nghĩa.
-- [ ] Phân biệt được message mất vì ACK/TTL/expiry/DLQ với volume/broker bị thay.
-- [ ] Biết các lệnh reset mang tính phá hủy và quy trình backup/restore trước khi thao tác.
+- [ ] Compose declares a named volume pointing to **`/var/lib/artemis-instance`**.
+- [ ] `docker inspect` confirms the expected `Type=volume` and `Destination`.
+- [ ] Sent `P-001` in `PERSISTENT` mode, committed successfully, and verified via browse.
+- [ ] `P-001` remains visible after `docker compose restart broker`.
+- [ ] `--force-recreate` changes the container ID while keeping the same volume, and `P-001` remains visible.
+- [ ] Using a different project name creates a new volume without `P-001`; switching back to the old volume restores visibility.
+- [ ] `receive-rollback` preserves the message for redelivery; `receive-commit` removes the message from the queue per semantics.
+- [ ] Can distinguish messages disappearing due to ACK/TTL/expiry/DLQ from volume/broker replacement.
+- [ ] Understands destructive reset commands and backup/restore procedures before taking action.
 
-## 16. Tóm tắt trọng tâm
+## 16. Core Summary
 
-**Volume giữ broker state qua vòng đời container, nhưng không tự bảo đảm delivery/processing đúng trong mọi tình huống.** Phân biệt các thực thể bằng ba câu hỏi thực dụng:
+**Volumes preserve broker state across container lifecycles, but do not by themselves guarantee correct delivery/processing in every scenario.** Distinguish the entities using three practical questions:
 
-1. **Container có được tạo lại hay chỉ restart process?** Xem container ID và hành vi `restart`/`recreate`.
-2. **Broker đang dùng lại đúng state cũ không?** Xem volume name, mount destination, cấu hình instance và dấu vết journal.
-3. **Message có lý do hợp lệ để không còn ở queue không?** Xem delivery mode, JMS transaction/ack, consumer, TTL/expiry, redelivery/DLQ và broker persistence.
+1. **Was the container recreated or only the process restarted?** Check container IDs and `restart`/`recreate` behavior.
+2. **Is the broker reusing the exact same prior state?** Check volume name, mount destination, instance configuration, and journal traces.
+3. **Is there a valid reason a message is no longer in the queue?** Check delivery mode, JMS transaction/ack, consumers, TTL/expiry, redelivery/DLQ, and broker persistence.
 
-Một người vận hành tốt có thể **chứng minh** ba câu trả lời trên bằng `docker inspect`, `docker volume inspect`, broker log và JMS QueueBrowser. Khi làm được, bạn sẽ không nhầm **“tạo container mới”** với **“tạo broker mới”**, và biết cách giữ backlog quan trọng khi triển khai lại một ActiveMQ broker.
+A capable operator can **prove** all three answers using `docker inspect`, `docker volume inspect`, broker logs, and JMS `QueueBrowser`. Once you can do that, you will never confuse **"creating a new container"** with **"creating a new broker"**, and you will know how to preserve critical backlogs when redeploying an ActiveMQ broker.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
 - [Apache Artemis — Docker: official image, environment, instance mapping](https://artemis.apache.org/components/artemis/documentation/latest/docker.html).
 - [Apache Artemis — Using the Server: instance `etc`/`data`](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html).
 - [Apache Artemis — Persistence: journal, bindings, paging, JDBC store](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html).
-- [Apache Artemis — Address Settings: auto-create và auto-delete queue](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html).
+- [Apache Artemis — Address Settings: auto-create and auto-delete queues](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html).
 - [Apache Artemis — Client Classpath: Maven Jakarta client](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html).
 - [Apache ActiveMQ Classic — Official Docker Image](https://activemq.apache.org/components/classic/documentation/docker-image).
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/) và [Docker Compose — `down`](https://docs.docker.com/reference/cli/docker/compose/down/).
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/) and [Docker Compose — `down`](https://docs.docker.com/reference/cli/docker/compose/down/).

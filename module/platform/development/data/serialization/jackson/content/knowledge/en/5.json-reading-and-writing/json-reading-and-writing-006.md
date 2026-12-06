@@ -1,67 +1,67 @@
-# Phân biệt tài liệu JSON rỗng, giá trị `null` và dữ liệu đầu vào không có
+# Distinguishing Empty JSON Documents, `null` Values, and Missing Input
 
-## 1. Vì sao cần phân biệt ba trạng thái?
+## 1. Why distinguish the three states?
 
-Khi một ứng dụng nhận dữ liệu JSON, có những trường hợp thoạt nhìn đều giống như “không có dữ liệu”: request không gửi body, body có độ dài bằng không, body chỉ chứa khoảng trắng, hoặc body chứa giá trị JSON `null`. Tuy nhiên, đây là những trạng thái khác nhau ở các tầng khác nhau của chương trình.
+When an application receives JSON data, there are cases that look similar at first glance—like "no data": the request sends no body, the body has zero length, the body contains only whitespace, or the body contains the JSON `null` value. However, these are different states at different layers of the program.
 
-Trong Jackson, sự khác biệt này đặc biệt quan trọng khi dùng `ObjectMapper.readTree(...)` để đọc JSON thành `JsonNode`. Nếu gộp mọi trường hợp thành một giá trị `null` của Java, chương trình có thể bỏ qua một request bị thiếu, hiểu nhầm một tài liệu JSON rỗng là giá trị JSON `null`, hoặc đánh mất ý nghĩa của một thuộc tính được gửi rõ ràng với giá trị `null`.
+In Jackson, this distinction is especially important when using `ObjectMapper.readTree(...)` to read JSON into a `JsonNode`. If you collapse every case into a single Java `null`, the program might ignore a missing request, mistake an empty JSON document for a JSON `null` value, or lose the meaning of a property explicitly sent with the value `null`.
 
-Ba khái niệm cần tách bạch:
+Three concepts need to be separated:
 
-1. **Dữ liệu đầu vào không có (missing input):** tầng ứng dụng không nhận được dữ liệu để phân tích, chẳng hạn request không có body hoặc biến đầu vào chưa được cung cấp. Đây là trạng thái của giao tiếp hoặc chương trình, không phải một giá trị trong cú pháp JSON.
-2. **Tài liệu JSON rỗng (empty JSON document):** có một chuỗi đầu vào nhưng chuỗi đó không chứa token JSON nào. Chuỗi có thể có độ dài bằng không hoặc chỉ gồm khoảng trắng hợp lệ của JSON.
-3. **Giá trị JSON `null`:** tài liệu có nội dung là token `null`. Đây là một giá trị JSON hợp lệ và Jackson biểu diễn nó bằng `NullNode`.
+1. **Missing input:** the application layer did not receive any data to parse, such as a request with no body or an unprovided input variable. This is a communication or program state, not a value in JSON syntax.
+2. **Empty JSON document:** an input string exists, but it contains no JSON tokens. The string may have zero length or consist solely of valid JSON whitespace.
+3. **JSON `null` value:** the document's content is the `null` token. This is a valid JSON value, and Jackson represents it as `NullNode`.
 
-Ngoài ba trạng thái trên, còn có những trường hợp dễ nhầm như object rỗng `{}`, array rỗng `[]`, chuỗi rỗng `""`, thuộc tính không xuất hiện trong object và tài liệu JSON sai cú pháp. Chúng cần được nhận diện riêng.
+Beyond those three states, there are other easily confused cases such as an empty object `{}`, empty array `[]`, empty string `""`, a property absent from an object, and malformed JSON documents. These must be identified separately.
 
-## 2. Nhìn từ cú pháp JSON
+## 2. Looking from JSON syntax
 
-Một JSON text phải chứa một giá trị JSON. Giá trị đó có thể là object, array, string, number, boolean hoặc `null`. Khoảng trắng có thể xuất hiện trước hoặc sau giá trị, nhưng khoảng trắng không tự tạo thành một giá trị.
+A JSON text must contain a JSON value. That value can be an object, array, string, number, boolean, or `null`. Whitespace may appear before or after the value, but whitespace by itself does not form a value.
 
-| Nội dung đầu vào | Có phải JSON text chứa một giá trị? | Giá trị gốc |
+| Input content | Is it a JSON text containing a value? | Root value |
 |---|---|---|
-| Chuỗi độ dài 0: `` | Không | Không có root value |
-| Chỉ có dấu cách hoặc xuống dòng | Không | Không có root value |
-| `null` | Có | Giá trị null |
-| `{}` | Có | Object rỗng |
-| `[]` | Có | Array rỗng |
-| `""` | Có | String rỗng |
-| `0` | Có | Number bằng 0 |
-| `false` | Có | Boolean false |
-| `{` | Không | Tài liệu không hợp lệ, thiếu phần còn lại |
+| Zero-length string: `` | No | No root value |
+| Only spaces or line breaks | No | No root value |
+| `null` | Yes | `null` value |
+| `{}` | Yes | Empty object |
+| `[]` | Yes | Empty array |
+| `""` | Yes | Empty string |
+| `0` | Yes | Number equal to 0 |
+| `false` | Yes | Boolean false |
+| `{` | No | Invalid document, missing the rest |
 
-Điểm cần nhớ là **rỗng về mặt văn bản không đồng nghĩa với một giá trị JSON rỗng**. Object rỗng và array rỗng vẫn là những giá trị hoàn chỉnh. Ngược lại, tài liệu không có token nào thì chưa cung cấp một giá trị để Jackson tạo node gốc.
+The key point to remember is that **textually empty is not synonymous with an empty JSON value**. An empty object and an empty array are still complete values. Conversely, a document with no tokens has not provided a value for Jackson to construct a root node.
 
-JSON cũng cho phép giá trị scalar ở cấp gốc. Vì vậy, `null`, `"hello"`, `42` và `true` đều có thể là toàn bộ nội dung của một tài liệu JSON; không bắt buộc root phải là object.
+JSON also allows scalar values at the root level. Therefore, `null`, `"hello"`, `42`, and `true` can all be the entire content of a JSON document; the root is not required to be an object.
 
-## 3. Jackson biểu diễn các trạng thái như thế nào?
+## 3. How does Jackson represent these states?
 
-Với Tree Model, `ObjectMapper.readTree(...)` trả về node gốc của tài liệu. Hành vi quan trọng cần ghi nhớ trong Jackson Databind là:
+With the Tree Model, `ObjectMapper.readTree(...)` returns the root node of the document. The important behavior to remember in Jackson Databind is:
 
-- Nếu parser không tìm thấy nội dung JSON nào, chẳng hạn đầu vào rỗng hoặc chỉ có khoảng trắng, `readTree(...)` trả về `null` của Java vì không có node gốc.
-- Nếu nội dung là token JSON `null`, `readTree(...)` trả về một đối tượng `NullNode`.
-- Nếu nội dung là `{}`, Jackson trả về `ObjectNode` không có thuộc tính.
-- Nếu nội dung là `[]`, Jackson trả về `ArrayNode` không có phần tử.
-- Nếu nội dung là `""`, Jackson trả về `TextNode` chứa chuỗi có độ dài bằng không.
-- Nếu nội dung không đúng cú pháp JSON, Jackson ném ngoại lệ thuộc nhóm `JsonProcessingException` thay vì coi dữ liệu sai cú pháp là tài liệu rỗng.
+- If the parser finds no JSON content at all, such as empty or whitespace-only input, `readTree(...)` returns Java `null` because there is no root node.
+- If the content is the JSON `null` token, `readTree(...)` returns a `NullNode` object.
+- If the content is `{}`, Jackson returns an `ObjectNode` with no properties.
+- If the content is `[]`, Jackson returns an `ArrayNode` with no elements.
+- If the content is `""`, Jackson returns a `TextNode` containing a zero-length string.
+- If the content is syntactically invalid JSON, Jackson throws an exception in the `JsonProcessingException` hierarchy rather than treating malformed data as an empty document.
 
-Bảng sau tổng hợp loại kết quả thường thấy:
+The following table summarizes typical results:
 
-| Đầu vào | Kết quả từ `readTree` | Cách nhận biết |
+| Input | Result from `readTree` | How to detect |
 |---|---|---|
-| `""` theo nghĩa chuỗi Java không có ký tự | `null` Java | `root == null` |
-| `"  \n\t"` | `null` Java | `root == null` |
+| `""` in the sense of a Java string with no characters | Java `null` | `root == null` |
+| `"  \n\t"` | Java `null` | `root == null` |
 | `"null"` | `NullNode` | `root.isNull()` |
-| `"{}"` | `ObjectNode` | `root.isObject()` và `root.size() == 0` |
-| `"[]"` | `ArrayNode` | `root.isArray()` và `root.size() == 0` |
-| `"\"\""` | `TextNode` | `root.isTextual()` và `root.asText().isEmpty()` |
-| `"{"` | Ngoại lệ phân tích | Bắt `JsonProcessingException` |
+| `"{}"` | `ObjectNode` | `root.isObject()` and `root.size() == 0` |
+| `"[]"` | `ArrayNode` | `root.isArray()` and `root.size() == 0` |
+| `"\"\""` | `TextNode` | `root.isTextual()` and `root.asText().isEmpty()` |
+| `"{"` | Parse exception | Catch `JsonProcessingException` |
 
-Trong bảng, chuỗi Java được viết theo dạng escape để phân biệt rõ chuỗi Java với nội dung JSON mà nó chứa. Ví dụ, chuỗi Java `"null"` chứa bốn ký tự `n`, `u`, `l`, `l`, tức là một tài liệu có giá trị JSON null. Chuỗi Java `""` không chứa ký tự nào, tức là không có tài liệu JSON.
+In the table, Java strings are written in escaped form to clearly distinguish the Java string from the JSON content it holds. For example, the Java string `"null"` contains four characters `n`, `u`, `l`, `l`, which is a document with the JSON null value. The Java string `""` contains no characters, meaning there is no JSON document.
 
-### `null` của Java và `NullNode` không giống nhau
+### Java `null` and `NullNode` are not the same
 
-Đây là khác biệt quan trọng nhất khi đọc JSON thành cây:
+This is the most important difference when reading JSON into a tree:
 
 ```java
 JsonNode absentRoot = mapper.readTree("");
@@ -72,32 +72,32 @@ System.out.println(nullRoot == null);   // false
 System.out.println(nullRoot.isNull());  // true
 ```
 
-`absentRoot` không tham chiếu đến một node nào. `nullRoot` là một đối tượng node có kiểu cụ thể, biểu diễn giá trị JSON null. Vì vậy, điều kiện `root == null` và `root.isNull()` trả lời hai câu hỏi khác nhau.
+`absentRoot` does not reference any node. `nullRoot` is a concrete node object representing the JSON null value. Therefore, the conditions `root == null` and `root.isNull()` answer two different questions.
 
-Không nên gọi `root.isNull()` trước khi kiểm tra `root != null`, bởi nếu tài liệu không có root node thì biến `root` là tham chiếu Java null và lời gọi phương thức sẽ gây `NullPointerException`.
+You should not call `root.isNull()` before checking `root != null`, because if the document has no root node, the `root` variable is a Java null reference and the method call will cause a `NullPointerException`.
 
-## 4. Dữ liệu đầu vào không có nằm ở tầng nào?
+## 4. Which layer does missing input belong to?
 
-Jackson phân tích nội dung được cung cấp cho parser. Việc một nguồn dữ liệu có cung cấp nội dung hay không thường phải được xác định trước đó, tại tầng gọi hàm, tầng đọc file hoặc tầng giao tiếp HTTP.
+Jackson parses the content supplied to the parser. Whether a data source supplied content at all must usually be determined beforehand, at the calling function layer, file-reading layer, or HTTP communication layer.
 
-Ví dụ, một API có thể phân biệt:
+For example, an API may distinguish:
 
-- Request không gửi body: tầng HTTP hoặc framework biểu diễn body là không có.
-- Request gửi body có độ dài 0: có body nhưng không có byte nội dung.
-- Request gửi body chứa `null`: có nội dung JSON và giá trị gốc là null.
-- Request gửi body chứa `{}`: có nội dung JSON và giá trị gốc là object rỗng.
+- Request sends no body: the HTTP layer or framework represents the body as absent.
+- Request sends a zero-length body: a body exists, but has no content bytes.
+- Request sends a body containing `null`: JSON content exists and the root value is null.
+- Request sends a body containing `{}`: JSON content exists and the root value is an empty object.
 
-Không nên tự động quy định rằng mọi framework đều ánh xạ các tình huống này thành cùng một kiểu Java. Tùy API, một body không có có thể được biểu diễn bằng `null`, `Optional.empty()`, một trạng thái riêng hoặc một đối tượng request không có entity. Hãy xem hợp đồng của tầng nhận dữ liệu để xác định trạng thái thực tế.
+You should not automatically assume every framework maps these situations to the same Java type. Depending on the API, an absent body may be represented by `null`, `Optional.empty()`, a dedicated status, or a request object with no entity. Check the contract of the receiving layer to determine the actual state.
 
-Khi viết hàm nhận chuỗi, một tham chiếu `String` bằng `null` cũng là dữ liệu đầu vào không được cung cấp ở tầng Java. Nó khác với chuỗi chứa bốn ký tự `null`. Nên kiểm tra tham chiếu trước khi gọi Jackson và quyết định rõ ứng dụng sẽ xử lý trạng thái này ra sao.
+When writing a function that accepts a string, a `null` `String` reference is also unprovided input at the Java layer. It differs from a string containing the four characters `null`. You should check the reference before calling Jackson and clearly decide how the application handles that state.
 
-Ví dụ, nếu một endpoint yêu cầu body bắt buộc, request không có body có thể phải bị từ chối ở tầng API. Nếu body là tùy chọn, ứng dụng có thể bỏ qua bước phân tích và giữ trạng thái “không được cung cấp”. Jackson không tự quyết định quy tắc nghiệp vụ đó.
+For example, if an endpoint requires a mandatory body, a request without a body may need to be rejected at the API layer. If the body is optional, the application can skip the parsing step and keep the "not provided" state. Jackson does not decide that business rule on its own.
 
-## 5. Viết hàm phân loại đầu vào rõ ràng
+## 5. Writing a clear input classification function
 
-Một cách an toàn là biểu diễn kết quả phân tích bằng một trạng thái riêng, thay vì chỉ trả về `JsonNode` và buộc nơi gọi suy đoán ý nghĩa của `null`.
+A safe approach is to represent the parse result with a dedicated state, instead of returning only `JsonNode` and forcing the caller to guess the meaning of `null`.
 
-Ví dụ sau dùng Java 17. Hàm `classifyInput` phân biệt đầu vào không được cung cấp, tài liệu rỗng, JSON null và một giá trị JSON thông thường:
+The example below uses Java 17. The `classifyInput` function distinguishes unprovided input, empty document, JSON null, and a normal JSON value:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -120,19 +120,19 @@ public class JsonInputClassifier {
     public static ParseOutcome classifyInput(String input)
             throws JsonProcessingException {
 
-        // null ở đây là tham chiếu Java, nghĩa là bên gọi không cung cấp chuỗi.
+        // null here is a Java reference, meaning the caller did not provide a string.
         if (input == null) {
             return new ParseOutcome(InputKind.MISSING_INPUT, null);
         }
 
-        // Không có token JSON nào nếu chuỗi rỗng hoặc chỉ có JSON whitespace.
+        // There are no JSON tokens if the string is empty or contains only JSON whitespace.
         if (containsOnlyJsonWhitespace(input)) {
             return new ParseOutcome(InputKind.EMPTY_DOCUMENT, null);
         }
 
         JsonNode root = MAPPER.readTree(input);
 
-        // Giữ kiểm tra này để thể hiện rõ hợp đồng của readTree khi không có root.
+        // Keep this check to make readTree's contract explicit when there is no root.
         if (root == null) {
             return new ParseOutcome(InputKind.EMPTY_DOCUMENT, null);
         }
@@ -179,15 +179,15 @@ public class JsonInputClassifier {
 }
 ```
 
-Hàm `containsOnlyJsonWhitespace` kiểm tra đúng bốn ký tự khoảng trắng mà cú pháp JSON cho phép: dấu cách, tab, xuống dòng và carriage return. Cách kiểm tra này giúp ví dụ bám sát cú pháp JSON. Nếu dùng `String.isBlank()`, Java còn nhận diện một số ký tự Unicode là khoảng trắng; một số ký tự đó không phải whitespace hợp lệ trong JSON và nên được để parser báo lỗi.
+`containsOnlyJsonWhitespace` checks the exact four whitespace characters allowed by JSON syntax: space, tab, line feed, and carriage return. This check keeps the example faithful to JSON syntax. If `String.isBlank()` were used, Java also recognizes certain Unicode characters as whitespace; some of those are not valid whitespace in JSON and should be left for the parser to reject.
 
-Trong `ParseOutcome`, trường `root` có thể là Java null ở hai trạng thái `MISSING_INPUT` và `EMPTY_DOCUMENT`. Trường `kind` giữ thông tin để phân biệt hai nguyên nhân. Với `JSON_NULL`, `root` là `NullNode`; với `JSON_VALUE`, `root` là node tương ứng với giá trị JSON đã đọc.
+In `ParseOutcome`, the `root` field can be Java null in two states: `MISSING_INPUT` and `EMPTY_DOCUMENT`. The `kind` field preserves the information to distinguish the two causes. For `JSON_NULL`, `root` is a `NullNode`; for `JSON_VALUE`, `root` is the node corresponding to the parsed JSON value.
 
-Nếu chuỗi không rỗng nhưng sai cú pháp, `MAPPER.readTree(input)` ném `JsonProcessingException`. Hàm không bắt rồi đổi ngoại lệ thành `EMPTY_DOCUMENT`, vì làm như vậy sẽ che giấu dữ liệu hỏng. Nơi gọi có thể bắt ngoại lệ để ghi log, trả lỗi đầu vào không hợp lệ hoặc áp dụng chính sách phù hợp với ứng dụng.
+If the string is non-empty yet syntactically invalid, `MAPPER.readTree(input)` throws `JsonProcessingException`. The function does not catch and convert the exception into `EMPTY_DOCUMENT`, because doing so would hide corrupted data. The caller can catch the exception to log it, return an invalid-input error, or apply an application-appropriate policy.
 
-## 6. Phân biệt thuộc tính bị thiếu với thuộc tính có giá trị `null`
+## 6. Distinguishing a missing property from a property with value `null`
 
-Sau khi đã có một `ObjectNode`, một vấn đề tương tự xuất hiện ở cấp thuộc tính. Ví dụ:
+Once you have an `ObjectNode`, a similar issue appears at the property level. For example:
 
 ```json
 {
@@ -196,18 +196,18 @@ Sau khi đã có một `ObjectNode`, một vấn đề tương tự xuất hiệ
 }
 ```
 
-Trong object trên, thuộc tính `middleName` tồn tại và có giá trị JSON null. Thuộc tính `phone` không xuất hiện. Hai trạng thái này khác nhau dù khi đọc bằng cách không kiểm tra kỹ, chương trình có thể vô tình xử lý chúng giống nhau.
+In the object above, the `middleName` property exists and has the JSON null value. The `phone` property does not appear. These two states differ even though without careful checking, a program might accidentally handle them identically.
 
-Jackson cung cấp một số API để phân biệt:
+Jackson provides several APIs to tell them apart:
 
-| API | Thuộc tính không tồn tại | Thuộc tính tồn tại với JSON `null` | Thuộc tính có giá trị |
+| API | Property does not exist | Property exists with JSON `null` | Property has a value |
 |---|---|---|---|
-| `get("field")` | Trả về Java `null` | Trả về `NullNode` | Trả về node tương ứng |
-| `path("field")` | Trả về `MissingNode` | Trả về `NullNode` | Trả về node tương ứng |
+| `get("field")` | Returns Java `null` | Returns `NullNode` | Returns the corresponding node |
+| `path("field")` | Returns `MissingNode` | Returns `NullNode` | Returns the corresponding node |
 | `has("field")` | `false` | `true` | `true` |
 | `hasNonNull("field")` | `false` | `false` | `true` |
 
-Ví dụ:
+Example:
 
 ```java
 JsonNode user = MAPPER.readTree("""
@@ -228,19 +228,19 @@ System.out.println(user.has("middleName"));       // true
 System.out.println(user.hasNonNull("middleName"));// false
 ```
 
-`MissingNode` là node đặc biệt do API cây dùng làm dấu hiệu cho đường dẫn không tồn tại. Nó không phải token `null` trong JSON. `NullNode` mới là node biểu diễn giá trị JSON null.
+`MissingNode` is a special node used by the tree API as a marker for a nonexistent path. It is not the `null` token in JSON. `NullNode` is the node representing a JSON null value.
 
-Sự khác biệt này có ý nghĩa khi cập nhật dữ liệu. Trong một API cập nhật hồ sơ, chẳng hạn:
+This distinction matters when updating data. In a profile update API, for instance:
 
-- Không gửi `middleName`: có thể hiểu là không yêu cầu thay đổi trường này.
-- Gửi `"middleName": null`: có thể hiểu là yêu cầu xóa giá trị hiện tại.
-- Gửi `"middleName": "An"`: yêu cầu cập nhật thành một giá trị cụ thể.
+- Omitting `middleName`: can be interpreted as requesting no change to this field.
+- Sending `"middleName": null`: can be interpreted as requesting to clear the current value.
+- Sending `"middleName": "An"`: requests updating to a specific value.
 
-Đây chỉ là một quy ước nghiệp vụ thường gặp; ứng dụng phải định nghĩa rõ hợp đồng của mình. Jackson giúp nhận diện trạng thái dữ liệu, còn quyết định cập nhật hay xóa thuộc về logic nghiệp vụ.
+This is only a common business convention; the application must define its own contract explicitly. Jackson helps identify the data state, while the decision to update or clear belongs to business logic.
 
-## 7. Đọc dữ liệu an toàn khi root có thể là bất kỳ kiểu JSON nào
+## 7. Reading data safely when the root can be any JSON type
 
-Không phải mọi tài liệu JSON đều bắt đầu bằng object. Nếu chương trình cần object gốc, hãy kiểm tra loại node trước khi truy cập thuộc tính:
+Not every JSON document starts with an object. If the program expects a root object, check the node type before accessing properties:
 
 ```java
 JsonNode root = MAPPER.readTree(input);
@@ -269,17 +269,17 @@ if (nameNode.isMissingNode()) {
 }
 ```
 
-Đoạn mã trên thể hiện ba lớp kiểm tra khác nhau:
+The code above shows three distinct layers of checks:
 
-1. Kiểm tra có node gốc hay không.
-2. Kiểm tra kiểu của giá trị gốc có phù hợp với hợp đồng đầu vào hay không.
-3. Kiểm tra thuộc tính cụ thể có bị thiếu, được gửi rõ ràng với null hay có kiểu dữ liệu hợp lệ hay không.
+1. Check whether a root node exists.
+2. Check whether the root value's type matches the input contract.
+3. Check whether a specific property is missing, explicitly sent as null, or has a valid data type.
 
-Không nên gọi `asText()` ngay trên một node chưa kiểm tra nếu chương trình cần phân biệt sai kiểu với giá trị hợp lệ. Các phương thức `as...` có thể chuyển đổi hoặc trả về giá trị mặc định; điều đó tiện cho một số trường hợp nhưng không thay thế kiểm tra dữ liệu đầu vào.
+You should not call `asText()` immediately on an unchecked node if the program needs to distinguish wrong types from valid values. The `as...` methods can coerce types or return default values; that is convenient in some cases, but does not replace input validation.
 
-## 8. Ghi JSON: giá trị null, object rỗng và trường bị lược bỏ
+## 8. Writing JSON: null values, empty objects, and omitted fields
 
-Sự khác biệt giữa null và không có dữ liệu cũng quan trọng ở chiều ghi. Jackson có thể ghi một số trường hợp như sau:
+The difference between null and no data also matters on the write side. Jackson can write several cases as follows:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -296,9 +296,9 @@ System.out.println(emptyObjectJson); // {}
 System.out.println(emptyArrayJson);  // []
 ```
 
-Ở đây, `nullJson` là một chuỗi có bốn ký tự `null`, tức là một tài liệu JSON hợp lệ chứa giá trị null. Nó không phải chuỗi Java null và cũng không phải body có độ dài bằng không.
+Here, `nullJson` is a four-character string `null`, meaning a valid JSON document containing a null value. It is neither a Java null string nor a zero-length body.
 
-Để tạo object có một thuộc tính null và một thuộc tính không tồn tại:
+To build an object with one null property and one nonexistent property:
 
 ```java
 ObjectNode response = mapper.createObjectNode();
@@ -310,61 +310,61 @@ String json = mapper.writeValueAsString(response);
 System.out.println(json);
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```json
 {"name":"Lan","middleName":null}
 ```
 
-`putNull("middleName")` tạo một thuộc tính hiện diện với giá trị JSON null. `remove("phone")` bảo đảm thuộc tính `phone` không xuất hiện trong object. Không có thuộc tính `phone` trong kết quả vì object không chứa node tương ứng.
+`putNull("middleName")` creates a present property with a JSON null value. `remove("phone")` ensures the `phone` property does not appear in the object. There is no `phone` property in the result because the object does not contain a corresponding node.
 
-Nếu ứng dụng không có dữ liệu đầu vào, điều đó không tự động có nghĩa là cần gọi `writeValueAsString(null)`. Lời gọi này chủ động tạo ra văn bản JSON `null`. Việc có gửi body hay không là quyết định của tầng giao tiếp. Chẳng hạn, một endpoint có thể trả response không có entity, trong khi endpoint khác trả JSON `null`; hai hợp đồng đó không tương đương.
+If the application has no input data, that does not automatically mean calling `writeValueAsString(null)`. That call actively generates the JSON text `null`. Whether to send a body is a communication-layer decision. For instance, one endpoint may return a response with no entity, while another returns JSON `null`; those two contracts are not equivalent.
 
-## 9. Chính sách xử lý ở ranh giới API
+## 9. Handling policies at the API boundary
 
-Một ứng dụng nên quy định rõ cách xử lý từng trạng thái trước khi gọi nghiệp vụ. Ví dụ, một endpoint cập nhật thông tin có thể chọn chính sách như sau:
+An application should explicitly specify how each state is handled before invoking business logic. For example, an update endpoint might choose the following policy:
 
-| Trạng thái nhận được | Ví dụ | Một chính sách có thể áp dụng |
+| Received state | Example | A possible policy |
 |---|---|---|
-| Không có body | Framework không cung cấp nội dung | Trả lỗi yêu cầu thiếu body nếu body bắt buộc; bỏ qua nếu body tùy chọn |
-| Body rỗng hoặc chỉ có whitespace | Không có byte/token JSON | Trả lỗi tài liệu JSON rỗng hoặc áp dụng quy tắc body rỗng đã công bố |
-| Body là `null` | `null` | Chấp nhận hoặc từ chối theo schema/hợp đồng endpoint |
-| Body là `{}` | Object không có trường | Có thể xem là request hợp lệ nhưng không có trường cập nhật, hoặc từ chối vì thiếu trường bắt buộc |
-| Body chứa thuộc tính với null | `{"middleName":null}` | Có thể hiểu là yêu cầu xóa giá trị nếu hợp đồng quy định như vậy |
-| Body sai cú pháp | `{"name":` | Trả lỗi JSON không hợp lệ; không coi như body rỗng |
+| No body | Framework provides no content | Return missing-body error if body is required; ignore if body is optional |
+| Empty or whitespace-only body | No JSON bytes/tokens | Return empty-JSON-document error or apply published empty-body rule |
+| Body is `null` | `null` | Accept or reject according to endpoint schema/contract |
+| Body is `{}` | Object with no fields | Can treat as valid request with no fields to update, or reject for missing required fields |
+| Body contains property with null | `{"middleName":null}` | Can interpret as request to clear value if the contract specifies so |
+| Malformed body | `{"name":` | Return invalid-JSON error; do not treat as empty body |
 
-Điều quan trọng là không dùng một nhánh xử lý duy nhất cho tất cả trường hợp `null` hoặc “empty”. Một thiết kế API rõ ràng nên nói được:
+The key is not to use a single branch for all `null` or "empty" cases. A clear API design should answer:
 
-- Body có bắt buộc không?
-- Root JSON phải là object hay được phép là scalar/array/null?
-- Trường bị lược bỏ có khác trường được gửi với null không?
-- Object rỗng có được chấp nhận không?
-- JSON sai cú pháp được trả về lỗi nào?
+- Is the body required?
+- Must the root JSON be an object, or are scalar/array/null allowed?
+- Does an omitted field differ from a field sent with null?
+- Is an empty object accepted?
+- What error is returned for malformed JSON?
 
-Các quy tắc này nên được thực thi tại ranh giới đầu vào trước khi dữ liệu được truyền sâu vào logic nghiệp vụ. Nhờ vậy, các lớp bên trong không phải suy đoán liệu một `null` Java là do người dùng gửi JSON null, do thiếu body hay do một thuộc tính không tồn tại.
+These rules should be enforced at the input boundary before data is passed deep into business logic. That way, inner layers do not have to guess whether a Java `null` came from the user sending JSON null, missing body, or an absent property.
 
-## 10. Các tình huống cần chú ý khi dùng Jackson
+## 10. Situations to watch out for when using Jackson
 
-### Không dùng `root == null` để kết luận JSON chứa null
+### Do not use `root == null` to conclude JSON contains null
 
-`root == null` sau `readTree` biểu thị không có node gốc, thường là tài liệu không có nội dung. JSON literal `null` được biểu diễn bởi `NullNode`, nên cần `root.isNull()` sau khi đã kiểm tra root không phải Java null.
+`root == null` after `readTree` indicates there is no root node, typically a document with no content. The JSON literal `null` is represented by `NullNode`, so `root.isNull()` is needed after verifying `root` is not Java null.
 
-### Không dùng `isEmpty()` để thay thế kiểm tra trạng thái đầu vào
+### Do not use `isEmpty()` as a substitute for input state checking
 
-Kiểm tra kích thước object hoặc array chỉ có ý nghĩa khi đã có node. `{}` và `[]` là hai node hợp lệ có kích thước bằng 0. Chúng không tương đương tài liệu không có root node.
+Checking object or array size only makes sense once you already have a node. `{}` and `[]` are two valid nodes with size 0. They are not equivalent to a document without a root node.
 
-### Không biến lỗi cú pháp thành dữ liệu rỗng
+### Do not turn syntax errors into empty data
 
-Một chuỗi như `{` hoặc `{"name":` có nội dung nhưng không phải JSON hoàn chỉnh. Hãy giữ ngoại lệ phân tích để tầng gọi nhận biết dữ liệu hỏng, thay vì bắt mọi lỗi rồi trả về trạng thái empty.
+A string like `{` or `{"name":` has content, yet is not complete JSON. Preserve the parse exception so the calling layer recognizes corrupted data, instead of catching all errors and returning an empty state.
 
-### Không truyền tham chiếu Java null như thể đó là JSON text
+### Do not pass a Java null reference as if it were JSON text
 
-Nếu biến chuỗi body bằng Java null, hãy xử lý đó là trạng thái không có đầu vào theo hợp đồng của ứng dụng. Chỉ gọi Jackson khi đã có chuỗi nội dung cần phân tích.
+If a body string variable is Java null, handle it as missing input according to the application's contract. Only invoke Jackson when you have content text to parse.
 
-### Không đánh đồng trường thiếu với trường null
+### Do not equate a missing field with a null field
 
-Khi xử lý JSON object, dùng `get`, `path`, `has` hoặc `hasNonNull` phù hợp với câu hỏi cần trả lời. Nếu nghiệp vụ cần phân biệt “không cập nhật” với “xóa giá trị”, thông tin này phải được giữ lại trong bước chuyển đổi.
+When working with a JSON object, use `get`, `path`, `has`, or `hasNonNull` according to the question you need to answer. If business logic needs to distinguish "do not update" from "clear value", this information must be preserved during conversion.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Trong Jackson, tài liệu JSON không có nội dung và tài liệu chứa giá trị JSON `null` được biểu diễn khác nhau: `readTree` trả về Java null khi không có node gốc, còn token `null` tạo ra `NullNode`. Dữ liệu đầu vào không được cung cấp còn thuộc tầng gọi hàm hoặc giao tiếp, nên cần được nhận diện trước khi phân tích. Ở cấp object, `MissingNode` biểu diễn đường dẫn không tồn tại, trong khi `NullNode` biểu diễn thuộc tính có mặt với giá trị null. Khi ghi, `null`, `{}`, `[]`, trường null và trường bị lược bỏ cũng tạo ra các kết quả JSON khác nhau. Giữ riêng những trạng thái này giúp chương trình xử lý request, cập nhật dữ liệu và thiết kế hợp đồng API chính xác hơn.
+In Jackson, a JSON document with no content and a document containing the JSON `null` value are represented differently: `readTree` returns Java null when there is no root node, whereas the `null` token produces `NullNode`. Unprovided input also belongs to the calling or communication layer, so it must be identified before parsing. At the object level, `MissingNode` represents a nonexistent path, while `NullNode` represents a property present with a null value. On the write side, `null`, `{}`, `[]`, a null field, and an omitted field also produce different JSON outputs. Keeping these states separate helps programs handle requests, update data, and design API contracts accurately.

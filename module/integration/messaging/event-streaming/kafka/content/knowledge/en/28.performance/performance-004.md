@@ -1,12 +1,12 @@
-# Tối ưu batching, compression và số kết nối producer
+# Optimizing Producer Batching, Compression, and Connection Count
 
-Hiệu năng ghi Kafka phụ thuộc nhiều vào cách producer gom record thành batch, nén batch và tái sử dụng kết nối tới broker. Nếu gửi từng record với batch nhỏ, không nén và tạo producer mới cho mỗi request, ứng dụng có thể tạo nhiều request mạng, tăng CPU/socket overhead và giảm throughput. Ngược lại, batch quá lớn, `linger.ms` quá cao hoặc compression nặng có thể làm tăng latency, memory pressure và thời gian chờ.
+Kafka write performance depends heavily on how producers group records into batches, compress batches, and reuse connections to brokers. Sending individual records in small uncompressed batches and creating a new producer per request can generate excessive network requests, increase CPU/socket overhead, and reduce throughput. Conversely, overly large batches, excessive `linger.ms`, or heavy compression can raise latency, memory pressure, and wait times.
 
-Mục tiêu tối ưu là tìm điểm cân bằng giữa throughput, latency, CPU, network và tài nguyên broker. Cần đo theo payload, partition, key distribution và durability requirement thực tế; không có một bộ cấu hình producer tốt cho mọi workload.
+The optimization goal is finding a balance among throughput, latency, CPU, network, and broker resources. Tuning must be measured against real payloads, partitions, key distributions, and durability requirements; no single producer configuration fits every workload.
 
-## 1. Đường đi của một record qua KafkaProducer
+## 1. Path of a Record Through KafkaProducer
 
-Khi ứng dụng gọi `producer.send(record)`, Kafka producer không gửi ngay từng record thành một request riêng. Record được serialize, chọn partition rồi đưa vào bộ đệm của partition tương ứng. Producer gom record thành batch và gửi batch tới broker đang giữ leader của partition.
+When an application calls `producer.send(record)`, the Kafka producer does not immediately transmit each record as a separate request. The record is serialized, assigned a partition, and placed into that partition's buffer. The producer accumulates records into batches and sends them to the broker holding the partition leader.
 
 ```mermaid
 flowchart TD
@@ -22,34 +22,34 @@ flowchart TD
     I --> J[Callback or Future completion]
 ```
 
-Các bước chính:
+Key steps:
 
-1. Serializer chuyển key/value thành bytes.
-2. Partitioner chọn topic-partition đích.
-3. RecordAccumulator giữ record trong buffer và batch theo partition.
-4. Sender thread chọn các batch đã sẵn sàng và gửi produce request.
-5. Broker leader xử lý record và replica theo cấu hình.
-6. Khi có kết quả, producer hoàn tất callback/Future.
+1. Serializer converts key/value into bytes.
+2. Partitioner selects the target topic-partition.
+3. `RecordAccumulator` holds records in buffers and batches them per partition.
+4. Sender thread picks ready batches and sends produce requests.
+5. Broker leader processes records and replicates according to configuration.
+6. Upon completion, the producer completes the callback/Future.
 
-Điểm quan trọng là batching diễn ra theo partition. Một producer ghi vào nhiều partition sẽ có nhiều batch đang được tích lũy độc lập. Nếu mỗi partition chỉ nhận vài record rải rác, batch có thể không đầy dù tổng lưu lượng toàn ứng dụng khá cao.
+Crucially, batching happens per partition. A producer writing to many partitions maintains multiple accumulating batches independently. If each partition receives only sparse records, batches may remain underfilled even when total application traffic is fairly high.
 
-## 2. Vì sao batching cải thiện throughput?
+## 2. Why Batching Improves Throughput
 
-Mỗi request mạng có chi phí cố định: framing, syscall, network round trip, request queue, xử lý protocol và callback. Gửi 1.000 record trong 1.000 request thường tốn overhead hơn gửi chúng trong một số batch lớn.
+Every network request incurs fixed overhead: framing, syscalls, network round trips, request queuing, protocol handling, and callbacks. Sending 1,000 records in 1,000 requests usually incurs far more overhead than sending them in a few large batches.
 
-Batching giúp:
+Batching helps:
 
-- Giảm số produce request trên cùng lượng record.
-- Giảm số lần xử lý request và response ở broker.
-- Tận dụng network packet và compression tốt hơn.
-- Tăng số record trên mỗi request.
-- Giảm overhead serialization/protocol ở cấp request.
+- Reduce produce request count for the same record volume.
+- Reduce request and response handling cycles on brokers.
+- Utilize network packets and compression more effectively.
+- Increase records per request.
+- Lower request-level serialization/protocol overhead.
 
-Batch lớn không tự động làm record được xử lý nhanh hơn. Producer phải chờ đủ dữ liệu hoặc hết thời gian linger; broker cũng phải xử lý batch và replicate theo cấu hình. Nếu latency là ưu tiên cao, batch nhỏ và linger thấp có thể phù hợp hơn dù throughput tối đa thấp hơn.
+Larger batches do not automatically mean faster record processing. The producer must wait for enough data or for linger expiration; the broker also has to process and replicate larger batches according to configuration. If low latency is the primary goal, smaller batches and lower linger may fit better despite lower peak throughput.
 
-### Batching theo từng partition
+### Batching Per Partition
 
-Ví dụ producer ghi vào topic có 8 partition:
+For example, a producer writing to an 8-partition topic:
 
 ```text
 Producer
@@ -63,178 +63,178 @@ Producer
   └── partition 7 accumulator -> batch H
 ```
 
-Nếu tổng lưu lượng là 8.000 record/giây nhưng phân bố đều trên 8 partition, mỗi partition nhận khoảng 1.000 record/giây. Nếu payload nhỏ và `linger.ms` rất thấp, batch ở từng partition có thể chỉ chứa ít record. Tăng partition count trong khi throughput không đổi có thể làm batch nhỏ hơn vì dữ liệu bị chia ra nhiều accumulator.
+If total throughput is 8,000 records/second distributed evenly across 8 partitions, each partition receives roughly 1,000 records/second. With small payloads and very low `linger.ms`, per-partition batches may contain only a few records. Increasing partition count without increasing throughput can actually shrink batches because data is spread across more accumulators.
 
-Đây là một trong những lý do không nên tăng partition chỉ để “tăng hiệu năng producer” mà chưa đo throughput, key skew và batch fullness.
+This is one reason not to add partitions solely to "boost producer performance" without first measuring throughput, key skew, and batch fullness.
 
-## 3. `batch.size`: kích thước batch mục tiêu
+## 3. `batch.size`: Target Batch Size
 
-`batch.size` là kích thước batch mục tiêu theo byte cho mỗi partition. Khi batch gần đầy hoặc không thể thêm record tiếp theo, producer có thể gửi batch đó. Giá trị thường gặp mặc định là 16 KiB trong nhiều phiên bản Kafka client, nhưng cần kiểm tra đúng phiên bản đang dùng.
+`batch.size` is the target batch size in bytes per partition. Once a batch is full or cannot fit the next record, the producer can send that batch. A common default is 16 KiB across many Kafka client versions, though you should verify the exact version in use.
 
-Ví dụ:
+Example:
 
 ```properties
 batch.size=65536
 ```
 
-Giá trị trên đặt batch mục tiêu 64 KiB cho mỗi partition. Nếu record trung bình 1 KiB, batch đầy có thể chứa khoảng vài chục record, tùy overhead record, headers và format. Nếu record trung bình 20 KiB, một batch chỉ chứa được ít record.
+This sets a 64 KiB target batch per partition. With 1 KiB average records, a full batch can hold dozens of records, depending on record, header, and format overhead. With 20 KiB average records, a batch holds only a few records.
 
-### Khi nào tăng batch.size?
+### When to Increase `batch.size`
 
-Có thể thử tăng batch khi:
+Try increasing batch size when:
 
-- `batch-size-avg` thấp đáng kể so với batch size cấu hình.
-- `records-per-request-avg` thấp.
-- Producer có throughput cao nhưng số request/giây quá lớn.
-- CPU broker/request handler bị tiêu tốn bởi request overhead.
-- Payload tương đối nhỏ và có thể gom thành batch lớn hơn.
+- `batch-size-avg` is significantly below the configured batch size.
+- `records-per-request-avg` is low.
+- Producer throughput is high but requests/second are excessive.
+- Broker/request-handler CPU is consumed by request overhead.
+- Payloads are relatively small and can pack into larger batches.
 
-Tăng batch size có thể không giúp nếu `linger.ms` quá thấp, lưu lượng theo partition quá thưa, producer chỉ ghi vào một số ít record hoặc buffer memory đã là nút nghẽn.
+Increasing batch size may not help if `linger.ms` is too low, per-partition traffic is too sparse, the producer sends only a handful of records, or buffer memory is already the bottleneck.
 
-### Khi nào không nên tăng?
+### When Not to Increase
 
-- Ứng dụng cần latency rất thấp.
-- Payload vốn đã lớn và ít record có thể ghép chung.
-- Có nhiều partition với lưu lượng thấp trên mỗi partition.
-- Producer có nhiều batch đồng thời khiến memory tăng.
-- Broker/network đã nghẽn và batch lớn chỉ làm request/queue lớn hơn.
+- The application requires very low latency.
+- Payloads are already large so few records can share a batch.
+- Many partitions have low per-partition traffic.
+- Many concurrent batches raise producer memory usage.
+- Brokers/network are already congested and larger batches just make requests/queues heavier.
 
-`batch.size` không phải giới hạn kích thước message duy nhất. Record/batch còn chịu giới hạn `max.request.size` phía producer, `message.max.bytes` phía broker và `max.message.bytes` phía topic. Phải kiểm tra cả chuỗi giới hạn khi gửi record lớn.
+`batch.size` is not the sole message size limit. Records/batches are also constrained by producer `max.request.size`, broker `message.max.bytes`, and topic `max.message.bytes`. Verify the full chain of limits when sending large records.
 
-`batch.size` cũng không phải giới hạn cứng khiến một record lớn hơn bị cắt hoặc tự động từ chối. Producer không cố gom record lớn hơn kích thước batch mục tiêu với các record khác; record vẫn cần thỏa giới hạn request và message của producer/broker/topic.
+Nor is `batch.size` a hard limit causing larger individual records to be split or rejected automatically. The producer does not attempt to pack records larger than the target batch size with other records; the record still must satisfy producer/broker/topic request and message size limits.
 
-## 4. `linger.ms`: chờ thêm record để gom batch
+## 4. `linger.ms`: Waiting for More Records to Batch
 
-`linger.ms` quy định khoảng thời gian producer có thể chờ thêm record trước khi gửi batch chưa đầy. Producer không nhất thiết chờ hết thời gian nếu batch đã đầy hoặc có điều kiện gửi khác.
+`linger.ms` specifies how long the producer may wait for additional records before sending an unfilled batch. The producer does not necessarily wait the full duration if the batch fills up or another send condition triggers.
 
-Ví dụ:
+Example:
 
 ```properties
 linger.ms=5
 ```
 
-Producer có thể chờ tối đa khoảng 5 ms để gom thêm record cho batch. Nếu batch đầy sớm hơn, nó có thể được gửi trước. Nếu không có record mới, batch được gửi khi linger hết hạn.
+The producer can wait up to roughly 5 ms to accumulate more records into a batch. If the batch fills earlier, it can be sent sooner. If no new records arrive, the batch is sent when linger expires.
 
-### Tác động của linger
+### Impact of Linger
 
-| Thay đổi | Tác động thường gặp |
+| Change | Typical Effect |
 |---|---|
-| Tăng `linger.ms` | Batch có cơ hội đầy hơn, request rate giảm, compression thường tốt hơn; latency enqueue-to-send tăng |
-| Giảm `linger.ms` | Record được gửi sớm hơn, latency thấp hơn; batch có thể nhỏ và request rate cao |
-| `linger.ms=0` | Không chủ động chờ để gom thêm record; batching vẫn có thể xảy ra khi record đến liên tục hoặc batch đầy |
+| Increase `linger.ms` | Batches fill more fully, request rate drops, compression often improves; enqueue-to-send latency rises |
+| Decrease `linger.ms` | Records are sent earlier, lower latency; batches may be smaller and request rate higher |
+| `linger.ms=0` | Does not actively wait to batch more records; batching can still occur under continuous arrivals or full batches |
 
-Không hiểu `linger.ms=5` là mọi record luôn bị trì hoãn đúng 5 ms. Nếu batch đầy ngay, producer có thể gửi sớm. Nếu producer không có record mới, thời gian chờ của batch chưa đầy có thể gần với giá trị linger.
+Do not interpret `linger.ms=5` to mean every record is always delayed by exactly 5 ms. If a batch fills immediately, the producer can send early. If no new records arrive, an unfilled batch waits near the linger value.
 
-### Chọn linger theo SLA
+### Choosing Linger by SLA
 
-- API tương tác yêu cầu p99 latency thấp: bắt đầu với linger thấp và đo end-to-end.
-- Event streaming throughput cao, chấp nhận vài ms thêm: thử tăng dần 2–10 ms rồi đo.
-- Batch ingest lớn: có thể dùng linger cao hơn nếu latency không phải ràng buộc chính.
+- Interactive APIs requiring low p99 latency: start with low linger and measure end-to-end.
+- High-throughput event streaming tolerating a few extra ms: gradually test 2–10 ms and measure.
+- Large batch ingestion: higher linger can be used when latency is not a primary constraint.
 
-Giá trị mặc định của `linger.ms` thay đổi giữa các thế hệ Kafka client; Kafka client mới đã thay đổi default so với các bản cũ. Hãy cấu hình rõ trong production thay vì dựa vào default không được kiểm soát.
+The default `linger.ms` has changed across Kafka client generations; newer clients changed the default compared to older releases. Configure it explicitly in production rather than relying on unverified defaults.
 
-## 5. `buffer.memory`: bộ đệm tổng của producer
+## 5. `buffer.memory`: Total Producer Buffer Pool
 
-`buffer.memory` là lượng bộ nhớ producer dành cho record đang chờ được gửi. Nó được chia cho các batch/partition và được tái sử dụng khi batch hoàn tất.
+`buffer.memory` is the amount of memory the producer allocates for records waiting to be sent. It is shared across batches/partitions and recycled once batches complete.
 
-Ví dụ:
+Example:
 
 ```properties
 buffer.memory=67108864
 ```
 
-Giá trị trên tương đương 64 MiB. Nếu ứng dụng gửi nhanh hơn broker có thể nhận, buffer dần đầy. Khi không còn buffer để cấp cho record mới, `send()` có thể block tới `max.block.ms` trong lúc chờ buffer hoặc metadata.
+This equals 64 MiB. If the application sends faster than brokers accept, the buffer gradually fills. When no buffer remains for new records, `send()` can block up to `max.block.ms` waiting for buffer space or metadata.
 
-Các dấu hiệu buffer pressure:
+Signs of buffer pressure:
 
-- `bufferpool-wait-time` tăng.
-- `bufferpool-wait-ratio` tăng.
-- `waiting-threads` lớn hơn 0 kéo dài.
-- `send()` block lâu hoặc ném `TimeoutException` khi chờ metadata/buffer.
-- Heap/direct memory và số batch đang chờ tăng.
+- `bufferpool-wait-time` rises.
+- `bufferpool-wait-ratio` rises.
+- `waiting-threads` stays above 0.
+- `send()` blocks for long periods or throws `TimeoutException` waiting for metadata/buffer.
+- Heap/direct memory and queued batches rise.
 
-Tăng `buffer.memory` có thể hấp thụ burst ngắn, nhưng không sửa được tình trạng broker liên tục nhận thấp hơn tốc độ producer. Nếu backlog tăng không giới hạn, buffer lớn chỉ trì hoãn thời điểm lỗi và tăng memory footprint.
+Increasing `buffer.memory` can absorb short bursts, but it cannot fix a broker continuously accepting less than the producer's rate. If backlogs grow unbounded, a larger buffer merely delays failure and increases memory footprint.
 
-### Phân biệt buffer memory và batch size
+### Distinguishing `buffer.memory` and `batch.size`
 
-`batch.size` là kích thước mục tiêu cho mỗi batch/partition; `buffer.memory` là ngân sách buffer tổng của producer. Ví dụ batch 64 KiB và buffer 64 MiB không có nghĩa chỉ có một batch hoặc đúng 1.024 batch; overhead, số partition, batch đang gửi và cách quản lý buffer ảnh hưởng số lượng thực tế.
+`batch.size` is the target size per batch/partition; `buffer.memory` is the producer's total buffer budget. For example, a 64 KiB batch and 64 MiB buffer does not mean only one batch or exactly 1,024 batches; overhead, partition count, in-flight batches, and buffer management affect the actual count.
 
-## 6. Giới hạn request và thời gian gửi
+## 6. Request Limits and Send Timeouts
 
-Một số cấu hình liên quan cần được xem cùng nhau:
+Several related settings must be evaluated together:
 
-| Config | Vai trò | Khi cần chú ý |
+| Config | Role | When to Pay Attention |
 |---|---|---|
-| `max.request.size` | Giới hạn kích thước request producer gửi | Record/batch lớn hoặc payload có headers |
-| `request.timeout.ms` | Thời gian chờ broker phản hồi request | Network/broker latency cao |
-| `delivery.timeout.ms` | Thời hạn tối đa từ lúc `send()` tới khi báo thành công/thất bại, gồm delay batching và retry | Retry kéo dài hoặc broker không phản hồi |
-| `max.block.ms` | Giới hạn thời gian các API như `send()` chờ metadata hoặc buffer cấp phát | Buffer cạn hoặc metadata chưa sẵn sàng |
-| `retries` | Số lần retry trong một số phiên bản/cấu hình; hiện thường phối hợp với delivery timeout | Lỗi tạm thời và ordering |
+| `max.request.size` | Limits producer request size | Large records/batches or payloads with headers |
+| `request.timeout.ms` | Wait time for broker response | High network/broker latency |
+| `delivery.timeout.ms` | Max duration from `send()` until success/failure, including batching delay and retries | Prolonged retries or unresponsive brokers |
+| `max.block.ms` | Limits how long APIs like `send()` block waiting for metadata or buffer allocation | Exhausted buffer or metadata unavailable |
+| `retries` | Retry count in certain versions/configs; typically coordinated with delivery timeout now | Transient errors and ordering |
 
-`delivery.timeout.ms` nên lớn hơn hoặc bằng `request.timeout.ms + linger.ms`. Nếu cấu hình nhỏ hơn quan hệ này, producer có thể từ chối cấu hình hoặc hành vi không đạt mục tiêu dự kiến tùy client version.
+`delivery.timeout.ms` should be greater than or equal to `request.timeout.ms + linger.ms`. If configured smaller than this sum, the producer may reject the configuration or behave unexpectedly depending on client version.
 
-`max.block.ms` không phải thời gian chờ broker xác nhận một record đã gửi. Nó chủ yếu giới hạn thời gian caller bị block khi chờ metadata/buffer trong `send()` và một số API liên quan. Sau khi `send()` trả về Future, thời gian giao record được kiểm soát bởi delivery timeout và retry/network behavior.
+`max.block.ms` is not how long the producer waits for the broker to acknowledge a sent record. It primarily bounds caller blocking time waiting for metadata/buffer inside `send()` and related APIs. Once `send()` returns a `Future`, delivery duration is governed by delivery timeout and retry/network behavior.
 
-`max.request.size` phía producer cần tương thích với `message.max.bytes` của broker và `max.message.bytes` của topic. Compression có thể giảm kích thước trên wire nhưng không nên giả định nó cho phép gửi record vượt mọi giới hạn uncompressed hoặc cấu hình broker.
+Producer `max.request.size` must be compatible with broker `message.max.bytes` and topic `max.message.bytes`. Compression can reduce wire size, but do not assume it permits sending records exceeding all uncompressed or broker limits.
 
-## 7. Compression hoạt động ở cấp batch
+## 7. Compression Operates at the Batch Level
 
-Kafka producer nén record batch trước khi gửi. Nén theo batch hiệu quả hơn nén từng record riêng lẻ vì codec có thể tận dụng mẫu lặp giữa nhiều record.
+The Kafka producer compresses record batches before sending. Compressing batches is more effective than compressing individual records because codecs can exploit repeating patterns across multiple records.
 
-Các codec phổ biến:
+Common codecs:
 
-| Codec | Đặc điểm | Đánh đổi |
+| Codec | Characteristics | Trade-offs |
 |---|---|---|
-| `none` | Không nén | CPU thấp hơn, network/disk bytes cao hơn |
-| `gzip` | Tỷ lệ nén thường tốt | CPU cao hơn và tốn thời gian nén/giải nén |
-| `snappy` | Tốc độ nhanh, tỷ lệ nén vừa phải | Tỷ lệ nén thường thấp hơn gzip/zstd |
-| `lz4` | Tốc độ nén/giải nén cao, latency thấp | Tỷ lệ nén tùy dữ liệu, thường ưu tiên tốc độ |
-| `zstd` | Tỷ lệ nén tốt, có nhiều mức compression level | CPU tăng theo mức nén; cần benchmark theo payload và phần cứng |
+| `none` | No compression | Lower CPU, higher network/disk bytes |
+| `gzip` | Typically good compression ratio | Higher CPU and compress/decompress time |
+| `snappy` | Fast speed, moderate compression ratio | Ratio typically lower than gzip/zstd |
+| `lz4` | High compress/decompress speed, low latency | Ratio depends on data, usually favors speed |
+| `zstd` | Good compression ratio, configurable compression levels | CPU rises with compression level; benchmark per payload and hardware |
 
-Ví dụ:
+Example:
 
 ```properties
 compression.type=zstd
 ```
 
-Chọn codec dựa trên bottleneck:
+Pick a codec based on the bottleneck:
 
-- Network bandwidth là giới hạn: codec có tỷ lệ nén tốt có thể tăng throughput hiệu dụng.
-- CPU producer/broker là giới hạn: codec nhanh hơn hoặc không nén có thể phù hợp.
-- Consumer CPU là giới hạn: cần tính cả chi phí giải nén ở phía đọc.
-- Storage là giới hạn: compression giúp giảm bytes lưu trên broker khi batch được giữ ở định dạng nén.
+- Network bandwidth is constrained: codecs with strong compression ratios can raise effective throughput.
+- Producer/broker CPU is constrained: faster codecs or `none` may fit better.
+- Consumer CPU is constrained: factor in decompression cost on the read side.
+- Storage is constrained: compression reduces bytes stored on brokers when batches remain stored compressed.
 
-### Batch lớn giúp compression tốt hơn
+### Larger Batches Improve Compression
 
-Một batch có nhiều record tương tự nhau thường nén tốt hơn nhiều batch nhỏ. Vì vậy `batch.size` và `linger.ms` ảnh hưởng gián tiếp tới compression ratio. Nếu bật zstd nhưng mỗi batch chỉ có một record nhỏ, lợi ích có thể thấp và CPU overhead không đáng.
+A batch with many similar records typically compresses much better than many tiny batches. Thus `batch.size` and `linger.ms` indirectly influence compression ratio. Enabling zstd when each batch holds only one small record yields low benefit and unnecessary CPU overhead.
 
-### Compression ở broker
+### Compression on the Broker
 
-Producer chọn codec trong record batch. Broker có cấu hình `compression.type` để quyết định giữ codec producer hay chuyển đổi codec theo policy. Nếu broker phải giải nén rồi nén lại, CPU broker tăng. Hãy kiểm tra cấu hình topic/broker và tránh giả định codec producer luôn được giữ nguyên ở mọi đường đi.
+The producer picks the codec in the record batch. Brokers have a `compression.type` setting deciding whether to retain the producer's codec or recompress per policy. If brokers decompress and recompress, broker CPU increases. Check topic/broker configuration and avoid assuming the producer's codec is always preserved end-to-end.
 
-## 8. Compression ratio và cách đọc metric
+## 8. Compression Ratio and Reading Metrics
 
-Metric `compression-rate-avg` thường thể hiện tỷ lệ kích thước sau nén so với trước nén; cách diễn giải chính xác phụ thuộc metric/client version. Giá trị nhỏ hơn 1 thường biểu thị batch sau nén nhỏ hơn dữ liệu chưa nén. Không so sánh metric này giữa các producer nếu payload hoặc batch size khác nhau mà không ghi rõ điều kiện.
+The metric `compression-rate-avg` generally represents compressed size relative to uncompressed size; exact interpretation depends on metric/client version. Values below 1 typically indicate compressed batches are smaller than uncompressed data. Do not compare this metric across producers with different payloads or batch sizes without documenting conditions.
 
-Đo compression bằng nhiều đại lượng:
+Measure compression across multiple dimensions:
 
-- Bytes trước nén và sau nén.
-- Compression ratio theo batch.
-- CPU producer và broker.
+- Uncompressed vs. compressed bytes.
+- Per-batch compression ratio.
+- Producer and broker CPU.
 - Network bytes/sec.
-- Disk bytes/sec và storage growth.
-- Record-send rate và request rate.
+- Disk bytes/sec and storage growth.
+- Record-send rate and request rate.
 - p95/p99 latency.
 
-Ví dụ dữ liệu JSON có field lặp lại như `customerId`, `eventType`, `timestamp`, `status` có thể nén tốt. Payload đã mã hóa, ảnh, ciphertext hoặc dữ liệu ngẫu nhiên có thể nén rất ít. Đừng chọn codec chỉ từ phần trăm nén của một payload mẫu.
+For instance, JSON with repeating fields like `customerId`, `eventType`, `timestamp`, and `status` often compresses well. Encrypted payloads, images, ciphertext, or random data may barely compress. Do not pick a codec solely from the compression percentage of one sample payload.
 
-## 9. Số kết nối producer tới broker
+## 9. Producer Connection Count to Brokers
 
-`KafkaProducer` duy trì các kết nối TCP tới broker cần giao tiếp. Bootstrap server chỉ là điểm khởi đầu để lấy metadata; sau đó producer gửi record trực tiếp tới broker đang là leader của các partition đích.
+`KafkaProducer` maintains TCP connections to the brokers it must communicate with. Bootstrap servers are only the entry point for fetching metadata; afterward, the producer sends records directly to brokers holding leaders for target partitions.
 
-Một producer instance thường tái sử dụng connection tới broker thay vì mở một connection mới cho mỗi record. Nếu ứng dụng tạo quá nhiều producer instance, mỗi instance có buffer, sender thread, metadata cache, metrics và connection lifecycle riêng. Tổng số socket, thread và memory tăng theo số producer.
+A producer instance normally reuses connections to brokers rather than opening a new connection per record. Creating too many producer instances gives each instance its own buffer, sender thread, metadata cache, metrics, and connection lifecycle. Total sockets, threads, and memory grow with producer count.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 Application process
@@ -242,19 +242,19 @@ Application process
   ├── KafkaProducer B ── connections to broker 1, 2, 3
   └── KafkaProducer C ── connections to broker 1, 2, 3
 
-Mỗi producer giữ accumulator, sender/network resources và metrics riêng.
+Each producer maintains its own accumulator, sender/network resources, and metrics.
 ```
 
-Số connection thực tế phụ thuộc broker leader của partition, coordinator cần thiết, trạng thái metadata, idle timeout, retry và client version. Không có công thức cố định “một producer luôn mở đúng một connection cho mỗi broker”, nhưng số producer instance nhân với số broker mà chúng phải truy cập là một ước lượng ban đầu hữu ích để dự báo socket.
+Actual connection counts depend on partition leader placement, required coordinators, metadata state, idle timeouts, retries, and client version. There is no fixed rule that "one producer always opens exactly one connection per broker," though producer count multiplied by reachable brokers is a useful initial estimate for forecasting sockets.
 
-## 10. Tái sử dụng producer thay vì tạo theo request
+## 10. Reusing Producers Instead of Creating Per Request
 
-`KafkaProducer` thread-safe và được thiết kế để chia sẻ giữa nhiều application thread. Với ứng dụng thông thường, hãy tạo producer ở application lifecycle (singleton/service-level) rồi tái sử dụng.
+`KafkaProducer` is thread-safe and designed to be shared across multiple application threads. For normal applications, instantiate the producer at the application lifecycle level (singleton/service-level) and reuse it.
 
-Không nên:
+Do not do this:
 
 ```java
-// Không tạo producer cho từng HTTP request hoặc từng record.
+// Do not create a producer per HTTP request or per record.
 public void publish(OrderEvent event) {
     try (KafkaProducer<String, OrderEvent> producer =
                  new KafkaProducer<>(producerProperties)) {
@@ -263,9 +263,9 @@ public void publish(OrderEvent event) {
 }
 ```
 
-Mỗi lần gọi tạo mới serializer, accumulator, sender thread, metadata cache, metrics và kết nối. Việc close ngay sau send còn có thể khiến caller phải chờ hoàn tất, làm mất lợi ích bất đồng bộ.
+Every call creates new serializers, an accumulator, a sender thread, a metadata cache, metrics, and connections. Closing immediately after send can also force the caller to wait for completion, forfeiting asynchronous benefits.
 
-Nên tạo và tái sử dụng:
+Create and reuse:
 
 ```java
 import java.time.Duration;
@@ -287,7 +287,7 @@ public final class OrderPublisher implements AutoCloseable {
 
         producer.send(record, (metadata, exception) -> {
             if (exception != null) {
-                // Ghi log/metric có correlation ID; không log payload nhạy cảm.
+                // Log/record metrics with correlation ID; do not log sensitive payloads.
                 handlePublishFailure(event.id(), exception);
             } else {
                 recordPublishSuccess(
@@ -303,51 +303,51 @@ public final class OrderPublisher implements AutoCloseable {
 }
 ```
 
-Đoạn code minh họa cần các method `handlePublishFailure` và `recordPublishSuccess` do ứng dụng định nghĩa. Trong production, khởi tạo publisher bằng dependency injection và đóng producer khi ứng dụng shutdown.
+This illustrative snippet requires application-defined `handlePublishFailure` and `recordPublishSuccess` methods. In production, initialize the publisher via dependency injection and close the producer on application shutdown.
 
-Callback được gọi trên luồng I/O của producer trong client implementation phổ biến; callback nên ngắn và không block bằng database/network call dài. Nếu cần xử lý hậu kỳ tốn thời gian, chuyển phần đó sang executor riêng có giới hạn.
+In common client implementations, callbacks execute on the producer's I/O thread; keep callbacks short and avoid blocking on long database/network calls. If expensive post-processing is needed, offload it to a separate bounded executor.
 
-### Có nên dùng một producer cho toàn ứng dụng?
+### Should One Producer Serve the Entire Application?
 
-Một producer có thể phục vụ nhiều topic và nhiều thread nếu dùng chung serializer/configuration và cùng security identity. Có thể cần producer riêng khi:
+One producer can serve multiple topics and threads if they share serializers/configuration and security identity. Separate producers may be warranted when:
 
-- Cấu hình security/principal khác nhau.
-- Transactional ID và transaction lifecycle cần tách biệt.
-- Cần isolation/bulkhead giữa workload latency thấp và bulk ingest.
-- Cần codec, batching hoặc durability policy khác nhau rõ rệt.
-- Một workload có thể gây buffer pressure ảnh hưởng workload khác.
+- Security/principal configurations differ.
+- Transactional IDs and transaction lifecycles need separation.
+- Isolation/bulkheading is required between low-latency workloads and bulk ingestion.
+- Codecs, batching, or durability policies differ significantly.
+- One workload could cause buffer pressure affecting another.
 
-Không tạo producer riêng chỉ vì mỗi service method gửi tới topic khác nhau. Topic/partition được chọn trong `ProducerRecord`; producer không gắn cứng với một topic.
+Do not create separate producers solely because different service methods write to different topics. Topic/partition is specified on `ProducerRecord`; a producer is not bound to a single topic.
 
-## 11. Producer thread-safe nhưng transaction có ranh giới riêng
+## 11. Producers Are Thread-Safe, but Transactions Have Distinct Scopes
 
-KafkaProducer hỗ trợ gọi `send()` đồng thời từ nhiều thread. Tuy nhiên, transaction là một đơn vị công việc có trạng thái: `beginTransaction()`, gửi record, `sendOffsetsToTransaction()` nếu có, rồi `commitTransaction()` hoặc `abortTransaction()`.
+`KafkaProducer` supports concurrent `send()` calls from multiple threads. However, a transaction is a stateful unit of work: `beginTransaction()`, sending records, `sendOffsetsToTransaction()` if applicable, then `commitTransaction()` or `abortTransaction()`.
 
-Không để nhiều thread tùy ý dùng chung một transactional producer và bắt đầu/commit transaction chồng lấn. Transactional producer cần được quản lý theo transaction scope, thường thông qua framework hoặc producer instance/cache phù hợp.
+Do not allow arbitrary threads to share one transactional producer and start/commit overlapping transactions. Transactional producers must be managed per transaction scope, typically via a framework or an appropriate producer instance/cache.
 
-`transactional.id` còn dùng để fencing producer instance cũ khi một instance mới khởi tạo cùng logical ID. Do đó, không gán một transactional ID tĩnh cho nhiều producer đang chạy độc lập nếu không có chiến lược ownership rõ ràng.
+`transactional.id` also fences older producer instances when a new instance initializes with the same logical ID. Therefore, do not assign a static transactional ID to multiple independently running producers without a clear ownership strategy.
 
-Trong Spring Kafka, `DefaultKafkaProducerFactory` quản lý producer lifecycle và có cơ chế cache/transactional producer theo cấu hình. Hãy dùng `KafkaTemplate` và transaction manager theo tài liệu Spring Kafka version đang dùng thay vì tự tạo producer trong từng method.
+In Spring Kafka, `DefaultKafkaProducerFactory` manages producer lifecycles and caches/transactional producers according to configuration. Use `KafkaTemplate` and the transaction manager per your Spring Kafka version's documentation instead of instantiating producers inside each method.
 
-## 12. Số partition ảnh hưởng batch và connection như thế nào?
+## 12. How Partition Count Affects Batching and Connections
 
-Mỗi partition có accumulator/batch riêng. Tăng partition có thể:
+Every partition has its own accumulator/batch. Increasing partitions can:
 
-- Tăng mức song song và số leader broker mà producer cần kết nối.
-- Tăng số batch đang mở và overhead metadata.
-- Chia lưu lượng thành nhiều batch nhỏ hơn nếu tổng throughput không đổi.
-- Làm compression ratio giảm do batch ít record hơn.
-- Tăng số connection tới broker nếu leader phân tán trên nhiều broker.
+- Increase parallelism and the number of leader brokers the producer must connect to.
+- Increase open batches and metadata overhead.
+- Split traffic into smaller batches if total throughput stays unchanged.
+- Reduce compression ratio because batches hold fewer records.
+- Increase broker connections if leaders spread across more brokers.
 
-Ngược lại, quá ít partition có thể khiến một số broker/partition thành bottleneck và giảm khả năng song song. Chọn partition count dựa trên throughput mục tiêu, key cardinality, ordering, consumer parallelism và broker capacity; không tối ưu producer riêng lẻ.
+Conversely, too few partitions can turn some brokers/partitions into bottlenecks and limit parallelism. Choose partition count based on target throughput, key cardinality, ordering, consumer parallelism, and broker capacity; do not tune the producer in isolation.
 
-### Key skew
+### Key Skew
 
-Nếu một key nóng chiếm phần lớn traffic, partition chứa key đó có thể bão hòa trong khi partition khác rảnh. Tăng partition count không tự chia một key thành nhiều partition vì cùng key thường phải đi cùng partition để giữ ordering. Có thể cần thiết kế key sharding có chủ đích, nhưng phải chấp nhận xử lý hợp nhất và ordering phức tạp hơn.
+If a hot key accounts for most traffic, the partition holding that key can saturate while other partitions stay idle. Raising partition count does not automatically split one key across partitions because identical keys normally route to the same partition to preserve ordering. Intentional key sharding may be needed, at the cost of more complex merging and ordering.
 
-## 13. Các cấu hình producer thường được tối ưu cùng nhau
+## 13. Producer Settings Commonly Tuned Together
 
-Ví dụ cấu hình khởi đầu cho workload throughput tương đối cao, payload vừa và chấp nhận thêm vài ms batching delay:
+Example starting configuration for a relatively high-throughput workload with medium payloads that tolerates a few ms of batching delay:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -371,17 +371,17 @@ max.block.ms=60000
 max.request.size=1048576
 ```
 
-Đây là điểm bắt đầu để benchmark, không phải cấu hình tối ưu phổ quát. `OrderEventSerializer` là serializer do ứng dụng cung cấp. Cần xác nhận broker/topic message size, replication, `min.insync.replicas`, network và CPU trước khi áp dụng.
+This is a starting point for benchmarking, not a universal optimal config. `OrderEventSerializer` is an application-provided serializer. Confirm broker/topic message sizes, replication, `min.insync.replicas`, network, and CPU before applying.
 
-### Vì sao vẫn giữ `acks=all` và idempotence?
+### Why Keep `acks=all` and Idempotence?
 
-Tuning batch/compression không nên làm giảm durability chỉ để tăng số record/giây mà không đánh giá rủi ro. `acks=all` kết hợp `min.insync.replicas` đặt yêu cầu replication; idempotence giúp xử lý retry mà hạn chế duplicate do producer retry trong phạm vi Kafka hỗ trợ.
+Batch/compression tuning should not lower durability just to boost records/second without evaluating risk. `acks=all` combined with `min.insync.replicas` enforces replication requirements; idempotence handles retries while limiting duplicates caused by producer retries within Kafka's guarantees.
 
-`max.in.flight.requests.per.connection` là số request có thể đang chờ phản hồi trên một connection. Nó không phải số TCP connection. Khi idempotence bật, Kafka giới hạn giá trị tối đa được hỗ trợ để duy trì ordering; giá trị 5 thường được dùng với producer hiện đại.
+`max.in.flight.requests.per.connection` is the number of requests allowed to await responses on a single connection. It is not the TCP connection count. With idempotence enabled, Kafka caps the maximum supported value to preserve ordering; 5 is commonly used with modern producers.
 
-## 14. Ví dụ cấu hình Spring Boot
+## 14. Spring Boot Configuration Example
 
-Spring Boot ánh xạ một số producer property thành thuộc tính có kiểu, đồng thời cho phép truyền Kafka client property qua `spring.kafka.producer.properties`.
+Spring Boot maps certain producer properties to typed attributes while passing raw Kafka client properties via `spring.kafka.producer.properties`.
 
 ```yaml
 spring:
@@ -401,134 +401,134 @@ spring:
         max.block.ms: "60000"
 ```
 
-`batch-size`, `buffer-memory`, `compression-type` và `acks` là các thuộc tính Spring Boot có ánh xạ tương ứng. Các key như `linger.ms` là Kafka client property truyền qua map `properties`; dùng chuỗi trong YAML để tránh binding kiểu không mong muốn. Tên property và khả năng cấu hình có thể thay đổi giữa Spring Boot release.
+`batch-size`, `buffer-memory`, `compression-type`, and `acks` are mapped Spring Boot properties. Keys like `linger.ms` are Kafka client properties passed via the `properties` map; quote values as strings in YAML to prevent unintended type binding. Property names and availability may change between Spring Boot releases.
 
-Trong Spring application, inject một `KafkaTemplate` được quản lý bởi container. Không khởi tạo `KafkaProducer` mới trong mỗi controller/service call. Nếu dùng transaction, cấu hình `transaction-id-prefix` duy nhất theo instance/deployment strategy và để Spring Kafka quản lý transaction lifecycle.
+In a Spring application, inject a container-managed `KafkaTemplate`. Do not instantiate a new `KafkaProducer` on every controller/service call. When using transactions, configure a unique `transaction-id-prefix` per instance/deployment strategy and let Spring Kafka manage transaction lifecycles.
 
-## 15. `flush()` và `close()` ảnh hưởng batching
+## 15. How `flush()` and `close()` Affect Batching
 
-`flush()` buộc producer gửi các record đang buffer và chờ hoàn tất các request trước đó. Gọi `flush()` sau mỗi record sẽ phá hủy cơ hội gom batch:
+`flush()` forces the producer to transmit buffered records and blocks until prior requests complete. Calling `flush()` after every record destroys batching opportunities:
 
 ```java
 producer.send(record);
-producer.flush(); // Không nên gọi sau từng record trong luồng throughput cao.
+producer.flush(); // Avoid calling after every record in high-throughput paths.
 ```
 
-Thay vào đó, gửi bất đồng bộ và chỉ flush ở ranh giới cần bảo đảm, ví dụ shutdown có kiểm soát hoặc trước một bước đồng bộ đặc biệt. `close(Duration)` đóng producer và chờ hoàn tất trong thời gian được cấp; nếu timeout, các record chưa hoàn tất có thể thất bại.
+Instead, send asynchronously and flush only at explicit boundaries, such as controlled shutdown or before a specific synchronous barrier. `close(Duration)` closes the producer and waits for completion up to the supplied duration; on timeout, incomplete records may fail.
 
-Với Spring Kafka, để container quản lý lifecycle của producer factory/template. Không gọi flush tùy tiện trên shared producer sau từng `KafkaTemplate.send()`.
+With Spring Kafka, let the container manage the lifecycle of the producer factory/template. Do not arbitrarily call flush on a shared producer after each `KafkaTemplate.send()`.
 
-## 16. Producer metrics cần theo dõi
+## 16. Producer Metrics to Monitor
 
-Các metric producer phổ biến (tên/định dạng có thể khác theo Kafka client và exporter):
+Common producer metrics (names/formats may vary by Kafka client and exporter):
 
-| Metric | Ý nghĩa | Dấu hiệu cần chú ý |
+| Metric | Meaning | Signs to Watch |
 |---|---|---|
-| `record-send-rate` | Số record gửi mỗi giây | Throughput thực tế |
-| `record-error-rate` | Tỷ lệ record lỗi | Retry, timeout, authorization hoặc serialization failure |
-| `request-rate` | Số request mỗi giây | Request overhead và batching efficiency |
-| `records-per-request-avg` | Số record trung bình trên mỗi request | Thấp kéo dài có thể cho thấy batch nhỏ |
-| `batch-size-avg` / `batch-size-max` | Kích thước batch | So sánh với `batch.size` |
-| `compression-rate-avg` | Tỷ lệ nén batch | Đánh giá codec/payload |
-| `record-queue-time-avg` | Thời gian record nằm trong accumulator trước khi gửi | Tác động của linger, buffer pressure và sender throughput |
-| `request-latency-avg` / `request-latency-max` | Latency request broker | Phân biệt network/broker latency |
-| `bufferpool-wait-time` | Thời gian chờ buffer pool | Dấu hiệu buffer cạn hoặc gửi chậm |
-| `bufferpool-wait-ratio` | Tỷ lệ thời gian chờ buffer | Áp lực buffer kéo dài |
-| `waiting-threads` | Số thread chờ buffer | Caller có thể bị block |
-| `connection-count` | Số kết nối broker hiện có | Phát hiện producer instance/connection tăng bất thường |
-| `connection-creation-rate` | Tốc độ tạo connection | Connection churn, reconnect hoặc broker instability |
+| `record-send-rate` | Records sent per second | Actual throughput |
+| `record-error-rate` | Record error rate | Retries, timeouts, authorization, or serialization failures |
+| `request-rate` | Requests per second | Request overhead and batching efficiency |
+| `records-per-request-avg` | Average records per request | Sustained low values may indicate small batches |
+| `batch-size-avg` / `batch-size-max` | Batch size | Compare against `batch.size` |
+| `compression-rate-avg` | Batch compression ratio | Evaluate codec/payload |
+| `record-queue-time-avg` | Time records spend in accumulator before send | Effect of linger, buffer pressure, and sender throughput |
+| `request-latency-avg` / `request-latency-max` | Broker request latency | Isolate network/broker latency |
+| `bufferpool-wait-time` | Time waiting for buffer pool | Signs of buffer exhaustion or slow sending |
+| `bufferpool-wait-ratio` | Ratio of time waiting for buffer | Sustained buffer pressure |
+| `waiting-threads` | Threads waiting for buffer | Callers may be blocking |
+| `connection-count` | Open broker connections | Detect abnormal producer instances/connections |
+| `connection-creation-rate` | Rate of connection creation | Connection churn, reconnects, or broker instability |
 
-Không tối ưu dựa trên một metric duy nhất. Ví dụ `batch-size-avg` thấp có thể do throughput thấp hoặc nhiều partition, không nhất thiết do `batch.size` quá nhỏ. `request-latency-avg` cao có thể do broker/network, không thể sửa chỉ bằng tăng linger.
+Do not tune from a single metric. For instance, low `batch-size-avg` may result from low throughput or many partitions, not necessarily too small a `batch.size`. High `request-latency-avg` may stem from brokers/network, which cannot be fixed by increasing linger.
 
-## 17. Phân tích các dấu hiệu thường gặp
+## 17. Diagnosing Common Symptoms
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng thử nghiệm |
+| Symptom | Possible Cause | Experiment to Try |
 |---|---|---|
-| `records-per-request-avg` thấp, request rate cao | Batch nhỏ, linger thấp hoặc lưu lượng phân tán | Tăng linger/batch có kiểm soát; xem phân bố theo partition |
-| Batch size thấp nhưng producer throughput thấp | Không đủ record để lấp batch | Không cần tăng batch; kiểm tra nguồn phát và SLA latency |
-| Batch size gần giới hạn nhưng buffer wait cao | Nhiều batch đồng thời, broker/network không theo kịp | Kiểm tra broker throughput; sizing buffer chỉ khi burst ngắn |
-| Compression ratio gần 1 | Payload khó nén hoặc batch nhỏ | Thử codec khác và batch lớn hơn bằng dữ liệu thực |
-| CPU producer cao khi nén | Codec/level nén nặng | So sánh lz4/snappy/zstd hoặc giảm compression level nếu hỗ trợ |
-| Network outbound cao | Không nén hoặc compression ratio kém | Benchmark codec; kiểm tra batch fullness và payload |
-| Connection count cao | Tạo nhiều producer hoặc connection churn | Tái sử dụng producer, xem idle/reconnect và lifecycle |
-| `send()` block lâu | Buffer cạn hoặc metadata chưa sẵn sàng | Xem buffer wait, broker health, metadata và `max.block.ms` |
-| p99 latency cao sau khi tăng linger | Batch chờ lâu hoặc downstream broker chậm | Giảm linger, kiểm tra queue time và request latency |
-| Một partition nóng, các partition khác rảnh | Key skew hoặc partitioner | Kiểm tra key distribution và thiết kế sharding |
+| Low `records-per-request-avg`, high request rate | Small batches, low linger, or scattered traffic | Increase linger/batch cautiously; inspect per-partition distribution |
+| Low batch size and low producer throughput | Insufficient records to fill batches | Do not increase batch size; check upstream rate and latency SLA |
+| Batch size near limit but high buffer wait | Many concurrent batches, brokers/network falling behind | Check broker throughput; size buffers only for short bursts |
+| Compression ratio near 1 | Incompressible payload or small batches | Test other codecs and larger batches with real data |
+| High producer CPU during compression | Heavy codec/compression level | Compare lz4/snappy/zstd or lower compression level if supported |
+| High outbound network | No compression or poor compression ratio | Benchmark codecs; inspect batch fullness and payloads |
+| High connection count | Creating many producers or connection churn | Reuse producers, check idle/reconnects, and lifecycle |
+| `send()` blocks for long | Buffer exhausted or metadata unavailable | Check buffer wait, broker health, metadata, and `max.block.ms` |
+| High p99 latency after raising linger | Batches waiting longer or slow downstream brokers | Lower linger, inspect queue time and request latency |
+| One hot partition, others idle | Key skew or partitioner | Inspect key distribution and sharding design |
 
-## 18. Quy trình benchmark batching và compression
+## 18. Process for Benchmarking Batching and Compression
 
-Một benchmark có ý nghĩa phải giữ nguyên điều kiện giữa các lần chạy:
+A meaningful benchmark keeps conditions constant across runs:
 
-1. Chọn payload đại diện: JSON, Avro/Protobuf, event nhỏ/lớn, có/không có headers.
-2. Chọn key distribution giống production: uniform, skewed hoặc key null.
-3. Dùng cùng topic partition count, replication factor và broker hardware.
-4. Giữ nguyên `acks`, idempotence, TLS/SASL và consumer isolation.
-5. Warm-up producer và broker trước khi lấy số liệu.
-6. Chạy đủ lâu để loại bỏ ảnh hưởng startup, cache và burst ngắn.
-7. Đo records/sec, MiB/sec, p50/p95/p99 latency, request/sec, batch size, compression ratio, CPU, network và disk.
-8. Thay một nhóm cấu hình tại một thời điểm để biết nguyên nhân thay đổi.
-9. Lặp lại nhiều lần và so sánh kết quả ổn định, không chọn theo một lần chạy tốt nhất.
+1. Select representative payloads: JSON, Avro/Protobuf, small/large events, with/without headers.
+2. Choose production-like key distribution: uniform, skewed, or null keys.
+3. Use identical topic partition count, replication factor, and broker hardware.
+4. Keep `acks`, idempotence, TLS/SASL, and consumer isolation unchanged.
+5. Warm up producers and brokers before capturing measurements.
+6. Run long enough to remove startup, cache, and short burst artifacts.
+7. Measure records/sec, MiB/sec, p50/p95/p99 latency, requests/sec, batch size, compression ratio, CPU, network, and disk.
+8. Change one config group at a time to identify cause.
+9. Repeat multiple times and compare stable results rather than picking a single best run.
 
-Ma trận thử nghiệm khởi đầu:
+Starting test matrix:
 
-| Lần chạy | `batch.size` | `linger.ms` | Compression | Mục tiêu |
+| Run | `batch.size` | `linger.ms` | Compression | Goal |
 |---|---:|---:|---|---|
-| A | 16 KiB | 0 | none | Baseline gần mặc định |
-| B | 64 KiB | 5 | none | Tác động batching |
-| C | 64 KiB | 5 | lz4 | Compression ưu tiên tốc độ |
-| D | 64 KiB | 5 | zstd | Compression cân bằng |
-| E | 128 KiB | 10 | zstd | Thử throughput cao hơn và đo latency |
+| A | 16 KiB | 0 | none | Near-default baseline |
+| B | 64 KiB | 5 | none | Effect of batching |
+| C | 64 KiB | 5 | lz4 | Speed-oriented compression |
+| D | 64 KiB | 5 | zstd | Balanced compression |
+| E | 128 KiB | 10 | zstd | Test higher throughput and measure latency |
 
-Đây chỉ là ma trận ví dụ. Nếu workload có SLA latency 5 ms, không nên thử linger 10 ms như cấu hình mục tiêu; hãy thiết kế ma trận quanh ngân sách latency thật.
+This is an example matrix only. If a workload has a 5 ms latency SLA, do not test 10 ms linger as a target setting; design the matrix around your real latency budget.
 
-### Tiêu chí chọn cấu hình
+### Configuration Selection Criteria
 
-- Đáp ứng throughput đỉnh với headroom hợp lý.
-- p95/p99 latency nằm trong SLA.
-- CPU producer/broker/consumer không bão hòa.
-- Network và disk throughput có dự phòng.
-- Buffer wait gần 0 trong điều kiện bình thường.
-- Connection count ổn định, không tăng theo số request.
-- Không giảm durability hoặc ordering requirement để lấy throughput nếu chưa được chấp thuận.
+- Meets peak throughput with reasonable headroom.
+- p95/p99 latency stays within SLA.
+- Producer/broker/consumer CPU does not saturate.
+- Network and disk throughput retain reserve capacity.
+- Buffer wait is near zero under normal conditions.
+- Connection count stays stable and does not grow with request count.
+- Durability or ordering requirements are not weakened for throughput without approval.
 
-## 19. Tuning số producer và connection
+## 19. Tuning Producer Count and Connections
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Đo số producer instance trong mỗi process và toàn cluster ứng dụng.
-2. Kiểm tra producer có được tạo theo request/message hay được tái sử dụng.
-3. Quan sát `connection-count`, `connection-creation-rate`, thread count và memory.
-4. Kiểm tra leader distribution: producer có phải kết nối tới tất cả broker hay chỉ một phần.
-5. Hợp nhất producer có cùng security/configuration nếu có thể.
-6. Tách producer chỉ khi cần transaction isolation, bulkhead hoặc policy khác nhau.
-7. Đóng producer đúng lifecycle và tránh reconnect liên tục.
+1. Measure the number of producer instances per process and across the application cluster.
+2. Verify whether producers are created per request/message or reused.
+3. Observe `connection-count`, `connection-creation-rate`, thread count, and memory.
+4. Check leader distribution: whether producers must connect to all brokers or only a subset.
+5. Consolidate producers sharing identical security/configuration where possible.
+6. Separate producers only when transaction isolation, bulkheading, or distinct policies are required.
+7. Close producers cleanly on lifecycle end and avoid continuous reconnects.
 
-Một process chạy 20 producer instance trên cluster 6 broker có thể tạo ra số lượng connection lớn hơn đáng kể so với một producer dùng chung. Nếu mỗi request HTTP tạo một producer rồi close, connection creation/close rate có thể tăng vọt dù số connection đồng thời không quá lớn.
+A process running 20 producer instances against a 6-broker cluster can open significantly more connections than one shared producer. Creating and closing a producer on every HTTP request can spike connection creation/close rates even if concurrent connections are moderate.
 
-### Connection idle timeout
+### Connection Idle Timeout
 
-`connections.max.idle.ms` quy định thời gian connection không hoạt động trước khi producer đóng connection idle. Đây không phải giới hạn tổng số connection hoặc thời gian sống của producer. Đặt quá thấp có thể gây đóng/mở connection liên tục; đặt quá cao giữ socket idle lâu hơn. Thường nên giữ default phù hợp và chỉ thay đổi khi metric cho thấy connection churn hoặc giới hạn socket là vấn đề.
+`connections.max.idle.ms` controls how long an idle connection remains open before the producer closes it. It does not cap total connections or producer lifetime. Setting it too low can cause constant connection teardown/setup; setting it too high keeps idle sockets open longer. Usually keep the appropriate default and adjust only when metrics prove connection churn or socket limits are an issue.
 
-Các cấu hình `reconnect.backoff.ms`, `reconnect.backoff.max.ms` và `socket.connection.setup.timeout.ms` liên quan retry/kết nối khi broker không sẵn sàng. Chúng không thay thế việc tái sử dụng producer hoặc sizing connection pool.
+Settings like `reconnect.backoff.ms`, `reconnect.backoff.max.ms`, and `socket.connection.setup.timeout.ms` govern retries/connecting when brokers are unavailable. They do not substitute for producer reuse or connection pool sizing.
 
-## 20. Producer connection không phải request in-flight
+## 20. Producer Connections Are Not In-Flight Requests
 
-Một connection TCP có thể mang nhiều request đang chờ phản hồi. `max.in.flight.requests.per.connection` điều khiển số request chưa hoàn tất trên mỗi connection; nó không điều khiển số socket.
+A single TCP connection can carry multiple requests awaiting responses. `max.in.flight.requests.per.connection` controls unresolved requests per connection; it does not control socket count.
 
-| Khái niệm | Điều khiển |
+| Concept | Controls |
 |---|---|
-| Số `KafkaProducer` instance | Số accumulator, sender resource, metadata cache và connection lifecycle |
-| `connection-count` | Số connection đang mở tới broker |
-| `max.in.flight.requests.per.connection` | Số request có thể chờ phản hồi trên mỗi connection |
-| `batch.size` | Kích thước batch mục tiêu cho mỗi partition |
-| `linger.ms` | Thời gian chờ gom thêm record trước khi gửi batch chưa đầy |
-| `buffer.memory` | Ngân sách buffer tổng của producer |
+| Number of `KafkaProducer` instances | Number of accumulators, sender resources, metadata caches, and connection lifecycles |
+| `connection-count` | Number of open connections to brokers |
+| `max.in.flight.requests.per.connection` | Number of requests awaiting responses per connection |
+| `batch.size` | Target batch size per partition |
+| `linger.ms` | Wait time to accumulate additional records before sending an unfilled batch |
+| `buffer.memory` | Total producer buffer budget |
 
-Tăng `max.in.flight.requests.per.connection` có thể tăng throughput khi broker xử lý request song song tốt, nhưng cần xem retry/ordering và idempotence. Không tăng nó để chữa connection count cao.
+Increasing `max.in.flight.requests.per.connection` can boost throughput when brokers handle concurrent requests well, but check retries/ordering and idempotence. Do not increase it to fix high connection counts.
 
-## 21. Lưu ý khi có retry và ordering
+## 21. Notes on Retries and Ordering
 
-Producer có thể retry request tạm thời khi lỗi network hoặc broker. Nếu cần ordering khi retry, bật idempotence và giữ cấu hình tương thích. Producer hiện đại thường bật idempotence mặc định, nhưng nên cấu hình rõ nếu durability/duplicate behavior là yêu cầu.
+Producers can retry transient requests on network or broker errors. If ordering during retries is needed, enable idempotence and keep compatible settings. Modern producers usually enable idempotence by default, though configuring it explicitly is good practice when durability/duplicate behavior is required.
 
 ```properties
 enable.idempotence=true
@@ -536,73 +536,73 @@ acks=all
 max.in.flight.requests.per.connection=5
 ```
 
-Với idempotence bật, Kafka producer hỗ trợ nhiều request in-flight trong giới hạn được client cho phép mà vẫn giữ ordering của record trong partition khi retry theo semantics idempotent. Nếu tắt idempotence, retry với nhiều request in-flight có thể làm batch sau thành công trước batch trước sau lỗi/retry, dẫn tới thứ tự thay đổi.
+With idempotence enabled, the Kafka producer supports multiple in-flight requests within client-allowed limits while preserving per-partition record order during retries per idempotent semantics. With idempotence disabled, retrying with multiple in-flight requests can let a later batch succeed before a retried earlier batch, altering order.
 
-Idempotence chống duplicate do producer retry trong phạm vi session/producer protocol hỗ trợ; nó không biến side effect downstream thành exactly-once và không loại bỏ duplicate do ứng dụng gửi cùng event hai lần.
+Idempotence prevents duplicates from producer retries within supported session/producer protocol boundaries; it does not make downstream side effects exactly-once and does not remove duplicates if the application submits the same event twice.
 
-## 22. Các lỗi cấu hình thường gặp
+## 22. Common Configuration Errors
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Error | Cause | Fix |
 |---|---|---|
-| `RecordTooLargeException` | Record/request vượt `max.request.size` hoặc broker/topic message limit | Kiểm tra payload, serializer, compression và giới hạn broker/topic; tránh tăng limit mù quáng |
-| `TimeoutException` khi gọi send | Chờ buffer/metadata vượt `max.block.ms` | Kiểm tra broker, metadata, buffer wait và throughput |
-| Delivery timeout | Record không được xác nhận trước `delivery.timeout.ms` | Kiểm tra request latency, retry, broker health và timeout relation |
-| Compression codec lỗi | Client/broker không hỗ trợ codec hoặc dependency không phù hợp | Kiểm tra Kafka client version và codec support |
-| Batch không đầy | Lưu lượng theo partition thấp hoặc linger quá thấp | Đo batch metrics; thử linger/batch phù hợp SLA |
-| Memory tăng mạnh | Nhiều producer instance, nhiều partition hoặc buffer quá lớn | Tái sử dụng producer, giảm instance và sizing buffer |
-| Broker connection tăng liên tục | Producer tạo/đóng liên tục hoặc reconnect | Dùng singleton lifecycle, kiểm tra network và idle timeout |
-| Ordering thay đổi sau retry | Idempotence tắt hoặc in-flight/retry config không phù hợp | Bật idempotence và dùng cấu hình tương thích |
-| Spring app tạo nhiều producer | Khởi tạo factory/template không đúng lifecycle hoặc cấu hình producer-per-thread không cần thiết | Dùng bean singleton và kiểm tra producer factory cache/lifecycle |
+| `RecordTooLargeException` | Record/request exceeds `max.request.size` or broker/topic message limit | Check payload, serializers, compression, and broker/topic limits; avoid blindly raising limits |
+| `TimeoutException` on send | Waiting for buffer/metadata exceeded `max.block.ms` | Check brokers, metadata, buffer wait, and throughput |
+| Delivery timeout | Record not acknowledged before `delivery.timeout.ms` | Check request latency, retries, broker health, and timeout relationships |
+| Compression codec error | Client/broker does not support codec or missing dependency | Verify Kafka client version and codec support |
+| Underfilled batches | Low per-partition traffic or low linger | Measure batch metrics; tune linger/batch per SLA |
+| Sharp memory growth | Many producer instances, many partitions, or oversized buffers | Reuse producers, reduce instances, and size buffers |
+| Steadily rising broker connections | Producers constantly created/closed or reconnecting | Use singleton lifecycle, check network and idle timeouts |
+| Ordering changed after retry | Idempotence disabled or incompatible in-flight/retry configs | Enable idempotence and use compatible settings |
+| Spring app creates multiple producers | Improper factory/template lifecycle or unnecessary producer-per-thread setup | Use singleton bean and check producer factory cache/lifecycle |
 
-## 23. Checklist production
+## 23. Production Checklist
 
 **Batching:**
 
-- Chọn `batch.size` theo payload và lưu lượng mỗi partition.
-- Chọn `linger.ms` theo ngân sách latency.
-- Theo dõi batch size, records per request và request rate.
-- Đánh giá partition count và key skew vì batching diễn ra theo partition.
-- Không gọi `flush()` sau từng record.
+- Choose `batch.size` based on payload and per-partition traffic.
+- Choose `linger.ms` based on latency budget.
+- Monitor batch size, records per request, and request rate.
+- Evaluate partition count and key skew since batching happens per partition.
+- Never call `flush()` after every record.
 
 **Compression:**
 
-- Benchmark `none`, `lz4`, `snappy`, `gzip` và `zstd` với payload thực.
-- Theo dõi compression ratio và CPU ở producer/broker/consumer.
-- Kiểm tra broker/topic compression policy.
-- Không kỳ vọng dữ liệu mã hóa hoặc random nén tốt.
+- Benchmark `none`, `lz4`, `snappy`, `gzip`, and `zstd` with real payloads.
+- Monitor compression ratio and CPU across producer/broker/consumer.
+- Check broker/topic compression policies.
+- Do not expect encrypted or random data to compress well.
 
-**Buffer và timeout:**
+**Buffers and timeouts:**
 
-- Sizing `buffer.memory` cho burst ngắn, không dùng để che backlog liên tục.
-- Đảm bảo `delivery.timeout.ms` tương thích `request.timeout.ms + linger.ms`.
-- Phân biệt `max.block.ms` với delivery timeout.
-- Kiểm tra `max.request.size`, broker `message.max.bytes` và topic `max.message.bytes`.
+- Size `buffer.memory` for short bursts, not to mask sustained backlogs.
+- Ensure `delivery.timeout.ms` is compatible with `request.timeout.ms + linger.ms`.
+- Distinguish `max.block.ms` from delivery timeout.
+- Check `max.request.size`, broker `message.max.bytes`, and topic `max.message.bytes`.
 
-**Producer lifecycle và connection:**
+**Producer lifecycle and connections:**
 
-- Tái sử dụng `KafkaProducer` thread-safe hoặc `KafkaTemplate` do Spring quản lý.
-- Không tạo producer theo HTTP request hoặc theo record.
-- Tách producer khi có khác biệt security, transaction hoặc isolation cần thiết.
-- Theo dõi connection count/creation rate và đóng producer khi shutdown.
-- Không nhầm `max.in.flight.requests.per.connection` với số TCP connection.
+- Reuse thread-safe `KafkaProducer` or Spring-managed `KafkaTemplate`.
+- Do not create producers per HTTP request or per record.
+- Separate producers only when security, transaction, or isolation differences require it.
+- Monitor connection count/creation rate and close producers on shutdown.
+- Do not confuse `max.in.flight.requests.per.connection` with TCP connection count.
 
-**Reliability và benchmark:**
+**Reliability and benchmarking:**
 
-- Giữ `acks`, idempotence và replication theo durability requirement.
-- Kiểm tra ordering/retry khi thay đổi in-flight config.
-- Benchmark với payload, key distribution, partition count và replication giống production.
-- Đo throughput, p95/p99 latency, CPU, network, disk và buffer wait.
-- Thay đổi từng nhóm config, ghi lại baseline và rollback value.
+- Keep `acks`, idempotence, and replication aligned with durability requirements.
+- Verify ordering/retry semantics when changing in-flight configs.
+- Benchmark with production-like payloads, key distributions, partition counts, and replication.
+- Measure throughput, p95/p99 latency, CPU, network, disk, and buffer wait.
+- Change one config group at a time, recording baselines and rollback values.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Kafka producer gom record thành batch theo partition trước khi gửi. `batch.size` là kích thước batch mục tiêu; `linger.ms` cho thêm thời gian gom record; `buffer.memory` là ngân sách buffer tổng. Tăng batch và linger thường cải thiện throughput/request efficiency nhưng có thể tăng latency và memory. Compression chạy trên batch; `lz4` thường ưu tiên tốc độ, `gzip` thiên về tỷ lệ nén, `zstd` cân bằng tùy mức nén và CPU. Phải benchmark trên payload thực.
+The Kafka producer groups records into per-partition batches before sending. `batch.size` is the target batch size; `linger.ms` provides extra time to collect records; `buffer.memory` is the total buffer budget. Raising batch size and linger usually improves throughput and request efficiency, though it can increase latency and memory. Compression runs per batch; `lz4` generally favors speed, `gzip` favors compression ratio, and `zstd` balances depending on level and CPU. Always benchmark with real payloads.
 
-`KafkaProducer` thread-safe và nên được tái sử dụng trong application lifecycle. Mỗi producer có buffer, sender resource, metadata cache và các connection riêng; tạo producer theo request làm tăng socket/thread/memory và connection churn. Một producer có thể gửi tới nhiều topic/partition; chỉ tách instance khi có yêu cầu security, transaction hoặc isolation khác nhau. `max.in.flight.requests.per.connection` là số request chờ phản hồi trên mỗi connection, không phải số connection.
+`KafkaProducer` is thread-safe and should be reused across the application lifecycle. Each producer maintains its own buffer, sender resources, metadata cache, and connections; creating producers per request inflates sockets/threads/memory and connection churn. One producer can write to multiple topics/partitions; separate instances only when security, transaction, or isolation requirements differ. `max.in.flight.requests.per.connection` bounds unresolved requests per connection, not socket count.
 
-Tối ưu cần nhìn đồng thời throughput, p95/p99 latency, batch fullness, compression ratio, buffer wait, connection count, CPU, network và disk. Giữ durability/idempotence/ordering theo yêu cầu hệ thống, không hy sinh chúng chỉ để đạt số record/giây cao hơn.
+Tuning requires watching throughput, p95/p99 latency, batch fullness, compression ratio, buffer wait, connection count, CPU, network, and disk together. Preserve required durability, idempotence, and ordering rather than sacrificing them solely for higher records/second.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka – Producer Configs](https://kafka.apache.org/documentation/#producerconfigs)
 - [Apache Kafka – Producer API](https://kafka.apache.org/documentation/#producerapi)

@@ -1,96 +1,96 @@
-# Mở rộng repository hoặc ConversationManager khi có yêu cầu cụ thể
+# Extending the Repository or ConversationManager When Specific Requirements Arise
 
-Trong Spring Web Flow, một hành trình như đăng ký dịch vụ có thể đi qua các bước nhập thông tin, xác minh bằng subflow, xem lại và xác nhận. Giữa hai request, framework phải giữ được execution đang chạy, nhận diện đúng phiên tương tác và khôi phục trạng thái để xử lý event tiếp theo. Repository và `ConversationManager` nằm ở tầng hạ tầng phục vụ công việc này.
+In Spring Web Flow, a journey such as service registration can walk through data entry, verification via a subflow, review, and confirmation. Between two requests, the framework must keep the running execution alive, identify the right interaction session, and restore state to process the next event. The repository and `ConversationManager` sit at the infrastructure layer to handle this work.
 
-Thuộc chương **Listener và mở rộng** của module **SPRING_WEB_FLOW**, bài học này giải thích cách chọn đúng điểm mở rộng khi cơ chế mặc định không còn đáp ứng yêu cầu. Mục tiêu là tiếp tục mô hình hóa điều hướng bằng state, event, transition và subflow, đồng thời kiểm soát nơi lưu trạng thái, giới hạn tài nguyên, cạnh tranh giữa request và cách phục hồi lỗi.
+Belonging to the **Listeners and Extensions** chapter of the **SPRING_WEB_FLOW** module, this lesson explains how to choose the right extension point when default mechanisms no longer meet requirements. The goal is to keep modeling navigation with states, events, transitions, and subflows while controlling where state lives, resource limits, contention across requests, and error recovery.
 
-## 1. Xác định yêu cầu trước khi thay thành phần mặc định
+## 1. Define Requirements Before Replacing Defaults
 
-Một yêu cầu mở rộng tốt cần mô tả được hành vi quan sát được và tiêu chí nghiệm thu. “Dùng Redis cho hiện đại” chưa xác định vấn đề cần giải quyết. “Sau khi node A dừng, request kế tiếp tới node B tiếp tục được execution trong thời hạn cho phép” là yêu cầu có thể kiểm tra.
+A solid extension requirement describes observable behavior and acceptance criteria. "Use Redis because it's modern" does not define a problem to solve. "After node A stops, the next request hitting node B resumes the execution within the allowed timeout" is a testable requirement.
 
-| Yêu cầu | Hướng xử lý nên xem xét trước | Khi nào cần mở rộng sâu hơn |
+| Requirement | Approach to Consider First | When Deeper Extension Is Needed |
 | --- | --- | --- |
-| Mỗi session chỉ được mở tối đa tám hành trình | Cấu hình giới hạn execution/conversation | Có quota riêng theo nhóm người dùng hoặc tenant |
-| Giảm bộ nhớ dành cho lịch sử nút Back | Giới hạn số snapshot; giảm kích thước model | Chính sách lưu lịch sử đặc thù mà cấu hình không diễn tả được |
-| Đo thời gian lưu và khôi phục execution | Decorator quanh repository hoặc tầng lưu trữ | Cần đo các bước nội bộ chưa có điểm quan sát phù hợp |
-| Tiếp tục hành trình trên node khác | Đánh giá session replication hoặc session dùng chung và cơ chế khóa | Hệ thống cần kho conversation độc lập cùng khóa liên node |
-| Cho phép người dùng lưu đơn và tiếp tục sau nhiều ngày | Lưu bản nháp nghiệp vụ có định danh và phân quyền riêng | Chỉ lưu execution dài hạn nếu đã giải quyết tương thích phiên bản và vòng đời |
-| Từ chối lưu snapshot quá lớn | Đo payload và giới hạn model trước | Cần chính sách cưỡng chế tại snapshot factory hoặc repository |
+| At most eight open journeys per session | Configure execution/conversation limits | Custom quotas per user group or tenant |
+| Reduce memory used for Back-button history | Limit snapshot count; shrink model size | Custom history retention policy configuration cannot express |
+| Measure execution save and restore time | Decorator around repository or storage layer | Need metrics on internal steps lacking observation hooks |
+| Resume journey on a different node | Evaluate session replication or shared sessions and locking | System needs an independent conversation store with cross-node locking |
+| Let users save a draft and resume days later | Save a business draft with its own ID and authorization | Keep long-lived executions only after solving version compatibility and lifecycle |
+| Reject saving overly large snapshots | Measure payloads and bound models first | Need enforcement policy in the snapshot factory or repository |
 
-Các lựa chọn về kho dùng chung, quota theo tenant và bản nháp ở bảng trên là phân tích thiết kế ứng dụng; chúng không phải tính năng tự có chỉ vì đã thay một bean Spring.
+Shared-store, per-tenant quota, and business-draft options in the table above are application design analyses; they are not features that appear automatically merely by swapping a Spring bean.
 
-Một tiêu chí nghiệm thu ví dụ:
+An example acceptance criterion:
 
-> Hai request gửi cùng execution tới hai node không được đồng thời ghi đè trạng thái của nhau. Nếu execution hết hạn, ứng dụng hiển thị đường phục hồi từ bản nháp; không tự gửi lại thao tác xác nhận.
+> Two requests sending the same execution to two nodes must not concurrently overwrite each other's state. If the execution expires, the application displays a recovery path from a saved draft rather than re-submitting the confirmation operation.
 
-Nếu chỉ cần ghi nhận flow bắt đầu, chuyển state hoặc kết thúc, listener thường đủ. Nếu cần thay cách lưu, lấy khóa hoặc nhận diện execution thì cần nhìn xuống các SPI bên dưới. Đừng đưa điều hướng nghiệp vụ vào repository: transition vẫn thuộc định nghĩa flow, xử lý nghiệp vụ vẫn thuộc service.
+If you only need to record flow starts, state changes, or completion, a listener is usually sufficient. If you must change how state is stored, locked, or identified across executions, look down at the SPIs below. Never put business navigation into the repository: transitions still belong in the flow definition, and business logic still belongs in services.
 
-## 2. Repository và ConversationManager có trách nhiệm khác nhau
+## 2. Repository and `ConversationManager` Have Distinct Responsibilities
 
-### 2.1. FlowExecutionRepository: lưu và khôi phục execution
+### 2.1. `FlowExecutionRepository`: Storing and Restoring Executions
 
-`FlowExecutionRepository` là hợp đồng lưu, lấy lại và xóa execution. Các thao tác chính gồm `parseFlowExecutionKey`, `getLock`, `getFlowExecution`, `putFlowExecution` và `removeFlowExecution`. Execution được tra cứu bằng `FlowExecutionKey`; việc lấy, lưu hoặc xóa cần tuân thủ hợp đồng khóa. Đây là repository của runtime Web Flow, không phải Spring Data repository của đơn hàng. Xem [API FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
+`FlowExecutionRepository` is the contract for saving, retrieving, and removing executions. Its main operations include `parseFlowExecutionKey`, `getLock`, `getFlowExecution`, `putFlowExecution`, and `removeFlowExecution`. Executions are looked up by `FlowExecutionKey`; fetching, saving, or removing must honor the key contract. This is Web Flow's runtime repository, not a Spring Data repository for orders. See [FlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
 
-Trong triển khai mặc định, `DefaultFlowExecutionRepository` phối hợp conversation và các snapshot của execution. Một conversation quản lý một tương tác logic; các snapshot cho phép trở lại những điểm trước đó của execution. Khi execution kết thúc, repository mặc định dọn conversation và lịch sử tương ứng. Xem [API DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
+In the default implementation, `DefaultFlowExecutionRepository` coordinates a conversation and execution snapshots. A conversation manages one logical interaction; snapshots allow returning to earlier points of the execution. When the execution ends, the default repository cleans up the conversation and its history. See [DefaultFlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
 
-### 2.2. ConversationManager: quản lý vùng tương tác logic
+### 2.2. `ConversationManager`: Managing Logical Interaction Areas
 
-`ConversationManager` cung cấp ba thao tác:
+`ConversationManager` provides three operations:
 
-- `beginConversation(parameters)`: bắt đầu một conversation.
-- `getConversation(id)`: lấy một conversation đã tồn tại.
-- `parseConversationId(encodedId)`: chuyển biểu diễn chuỗi thành `ConversationId`.
+- `beginConversation(parameters)`: starts a conversation.
+- `getConversation(id)`: retrieves an existing conversation.
+- `parseConversationId(encodedId)`: converts a string representation into a `ConversationId`.
 
-Đối tượng `Conversation` cung cấp khóa, thuộc tính và thao tác kết thúc. Đặc biệt, hai lần lấy cùng ID phải tham chiếu tới cùng trạng thái logic, dù không bắt buộc trả cùng Java object. Xem [API ConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/ConversationManager.html).
+The `Conversation` object provides locking, attributes, and termination. Notably, two lookups for the same ID must refer to the same logical state, even if they are not required to return the same Java object instance. See [ConversationManager API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/ConversationManager.html).
 
-`SessionBindingConversationManager` lưu conversation trong session attribute map. Nó có thể giới hạn số conversation đang tồn tại và loại conversation cũ nhất khi vượt giới hạn. Nếu ứng dụng có nhiều manager cho các executor độc lập, cần dùng `sessionKey` khác nhau. Xem [API SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html).
+`SessionBindingConversationManager` stores conversations in a session attribute map. It can cap the number of active conversations and evict the oldest one when the cap is exceeded. If an application runs multiple managers for independent executors, give them distinct `sessionKey` values. See [SessionBindingConversationManager API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html).
 
-### 2.3. Nhìn toàn bộ đường đi
+### 2.3. Seeing the Full Path
 
 ```mermaid
 flowchart TD
-    A[Spring MVC và FlowHandlerAdapter] --> B[FlowExecutor]
+    A[Spring MVC and FlowHandlerAdapter] --> B[FlowExecutor]
     B --> C[FlowExecutionRepository]
     C --> D[Snapshot factory]
     C --> E[ConversationManager]
-    E --> F[Conversation: khóa và thuộc tính]
-    F --> G[Session hoặc kho do ứng dụng triển khai]
-    B --> H[Flow execution: state, event, transition, subflow]
+    E --> F[Conversation: lock and attributes]
+    F --> G[Session or application-implemented store]
+    B --> H[Flow execution: states, events, transitions, subflows]
 ```
 
-Sơ đồ mô tả vai trò, không khẳng định mọi implementation có đúng cùng cấu trúc nội bộ. Nếu chỉ đổi nơi chứa conversation mà vẫn dùng repository mặc định, ứng dụng giữ được phần lớn cơ chế snapshot sẵn có. Nếu đổi cả repository, ứng dụng phải chịu thêm trách nhiệm về execution key, lịch sử và phục hồi execution.
+The diagram depicts roles, not an assertion that every implementation shares the exact same internal structure. If you replace only where conversations are stored while keeping the default repository, the application preserves most of the built-in snapshot mechanism. If you replace the repository itself, the application takes on responsibility for execution keys, history, and execution restoration.
 
-## 3. Phân biệt conversation hạ tầng với các scope của flow
+## 3. Distinguishing Infrastructure Conversations from Flow Scopes
 
-Từ “conversation” xuất hiện ở cả tầng lưu trữ và mô hình scope, nhưng hai khái niệm không đồng nhất.
+The word "conversation" appears in both the storage layer and the scope model, yet the two concepts are not identical.
 
-| Khái niệm | Vai trò trong hành trình nhiều bước |
+| Concept | Role in a Multi-Step Journey |
 | --- | --- |
-| `requestScope` | Dữ liệu cần trong một request đang xử lý |
-| `viewScope` | Dữ liệu gắn với một view-state đang hoạt động |
-| `flowScope` | Dữ liệu của một flow session; subflow có flow scope riêng |
-| `conversationScope` | Dữ liệu chia sẻ trong tương tác gồm flow gốc và các subflow |
-| Thuộc tính của `Conversation` hạ tầng | Nơi repository có thể giữ dữ liệu kỹ thuật phục vụ lưu và khôi phục |
-| HTTP session | Bối cảnh phiên người dùng, có thể chứa nhiều conversation độc lập |
+| `requestScope` | Data needed within the current request being processed |
+| `viewScope` | Data tied to an active `view-state` |
+| `flowScope` | Data of one flow session; subflows have their own flow scope |
+| `conversationScope` | Data shared within an interaction across the root flow and subflows |
+| Infrastructure `Conversation` attributes | Where the repository can store technical data for save and restore |
+| HTTP session | User session context, which can hold multiple independent conversations |
 
-API `Conversation` nêu rõ các thuộc tính của nó không đồng nghĩa với `conversationScope` trong execution. `Conversation` cũng không an toàn để chia sẻ tùy ý giữa các thread; cần khóa trước khi thao tác thuộc tính hoặc kết thúc. Xem [API Conversation](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/Conversation.html).
+The `Conversation` API explicitly notes that its attributes are not equivalent to `conversationScope` in an execution. `Conversation` is also not safe for arbitrary cross-thread sharing; it must be locked before manipulating attributes or ending it. See [Conversation API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/conversation/Conversation.html).
 
-Ví dụ một flow đăng ký có:
+For example, a registration flow might have:
 
 ```text
-flowScope.registrationForm   = dữ liệu đang nhập ở flow gốc
-conversationScope.draftId    = ID bản nháp dùng chung với subflow xác minh
-HTTP session                = ngữ cảnh phiên và các conversation đang mở
-Conversation attributes     = dữ liệu nội bộ do repository quản lý
+flowScope.registrationForm   = data being entered in the root flow
+conversationScope.draftId    = draft ID shared with verification subflow
+HTTP session                 = session context and open conversations
+Conversation attributes      = internal data managed by the repository
 ```
 
-Nếu một manager tùy biến chỉ giữ những biến do lập trình viên khai báo trong `conversationScope`, nó có thể bỏ sót dữ liệu kỹ thuật mà repository cần. Thiết kế phải tôn trọng đầy đủ hợp đồng thuộc tính của `Conversation`, thay vì tự phỏng đoán tên khóa nội bộ.
+If a custom manager persists only variables declared by developers in `conversationScope`, it can drop technical metadata that the repository relies on. Designs must honor the full attribute contract of `Conversation` rather than guessing internal key names.
 
-Cũng không nên hứa rằng nút Back khôi phục toàn bộ dữ liệu chia sẻ về giá trị cũ. `conversationScope` có thể được dùng chung giữa nhiều bản sao vật lý của execution. Cơ chế phục hồi của `FlowExecutionFactory` nhận scope này riêng với execution vừa giải tuần tự hóa. Vì vậy, phải kiểm tra hành vi Back với dữ liệu chia sẻ và tách quyết định nghiệp vụ không thể hoàn tác khỏi lịch sử giao diện. Xem [API FlowExecutionFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionFactory.html).
+You also should not promise that the Back button rolls back all shared data to prior values. `conversationScope` can be shared across multiple physical copies of an execution. `FlowExecutionFactory`'s restoration mechanism receives this scope independently of the deserialized execution. Therefore, test Back behavior with shared data and separate irreversible business decisions from UI history. See [FlowExecutionFactory API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionFactory.html).
 
-## 4. Thử cấu hình trước khi viết SPI mới
+## 4. Try Configuration Before Writing a New SPI
 
-Ví dụ sau dùng manager sẵn có, đặt giới hạn tám conversation và thời gian chờ khóa ba giây. Đây là các giá trị minh họa cần điều chỉnh theo thời gian xử lý thực tế.
+The example below uses the built-in manager, setting a limit of eight conversations and a three-second lock timeout. These are illustrative values to tune according to real processing times.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -127,21 +127,21 @@ public class WebFlowRuntimeConfig {
 }
 ```
 
-`FlowDefinitionRegistry` cần được ứng dụng cấu hình sẵn; đoạn mã chỉ trình bày tầng runtime. `FlowHandlerAdapter` của tích hợp Spring MVC phải được nối tới `FlowExecutor` này. Nếu adapter vẫn dùng executor khác, bean manager vừa khai báo sẽ không tác động tới các request thực tế.
+`FlowDefinitionRegistry` must already be configured by the application; the snippet shows only the runtime layer. Spring MVC's `FlowHandlerAdapter` must be wired to this `FlowExecutor`. If the adapter still points to another executor, the declared manager bean will have no effect on real requests.
 
-`FlowExecutorBuilder` có điểm nối `setConversationManager`. Có thể dùng XML với thuộc tính `conversation-manager` của phần tử `flow-execution-repository` nếu dự án đang cấu hình bằng namespace Web Flow. Xem [API FlowExecutorBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowExecutorBuilder.html) và [hướng dẫn cấu hình Web Flow](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
+`FlowExecutorBuilder` exposes `setConversationManager`. In XML using the Web Flow namespace, use the `conversation-manager` attribute on `flow-execution-repository`. See [FlowExecutorBuilder API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowExecutorBuilder.html) and the [Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
 
-Ba lưu ý khi thay cấu hình:
+Three notes when changing configuration:
 
-1. Tám conversation là giới hạn theo session của manager này, không phải tám người dùng toàn hệ thống.
-2. Khi vượt giới hạn, tab cũ có thể mất execution. Sản phẩm cần có phản hồi phù hợp cho tình huống đó.
-3. Giới hạn snapshot quyết định mức lịch sử còn sử dụng được. Đặt bằng `0` để tắt snapshot không tương đương một chính sách Back không giới hạn; theo hướng dẫn Web Flow, khóa cũ có thể trỏ tới snapshot không được ghi nhận.
+1. Eight conversations is a per-session limit for this manager, not eight users system-wide.
+2. When the limit is exceeded, an older tab can lose its execution. The product needs an appropriate user-facing response for that situation.
+3. The snapshot limit governs how much history remains usable. Setting `0` to disable snapshots does not equate to an unlimited Back policy; per the Web Flow guide, old keys can point to unrecorded snapshots.
 
-Không suy ra rằng giảm thời gian chờ khóa sẽ làm xử lý nhanh hơn. Nó chỉ thay đổi khoảng chờ trước khi báo không lấy được khóa; một action gọi dịch vụ chậm vẫn cần được đo và xử lý riêng.
+Do not assume reducing the lock timeout makes processing faster. It only shortens how long a request waits before failing to acquire the lock; a slow service call in an action still must be measured and optimized separately.
 
-## 5. Mở rộng nhỏ bằng decorator trước khi thay kho lưu trữ
+## 5. Small Extension via Decorator Before Replacing the Store
 
-Giả sử yêu cầu là đo số lần và độ trễ của thao tác bắt đầu, lấy và phân tích ID conversation. Một decorator có thể giữ nguyên manager đang dùng và bổ sung quan sát.
+Suppose the requirement is to measure counts and latency for starting, fetching, and parsing conversation IDs. A decorator can keep the existing manager while adding observation.
 
 ```java
 import java.util.Objects;
@@ -193,51 +193,51 @@ public final class ObservedConversationManager
             try {
                 recorder.record(operation, System.nanoTime() - started, success);
             } catch (RuntimeException ignored) {
-                // Chính sách của ví dụ: lỗi metric không làm hỏng request.
-                // Hệ thống thật cần kênh quan sát lỗi metric độc lập.
+                // Example policy: metric failures must not break the request.
+                // Production systems need an independent channel for metric errors.
             }
         }
     }
 }
 ```
 
-Thay giá trị trả về của bean `conversationManager` bằng decorator này, với `Recorder` do ứng dụng triển khai. Recorder cần thực hiện nhanh, tránh I/O chặn request lâu và dùng nhãn có số lượng hữu hạn như `begin`, `get`, `parse`.
+Wrap the `conversationManager` bean return value with this decorator, using an application-implemented `Recorder`. The recorder should execute quickly, avoid long blocking I/O on the request thread, and use bounded label values such as `begin`, `get`, and `parse`.
 
-Ví dụ này giữ nguyên đối tượng `Conversation` do delegate trả về. Vì vậy nó không đo thời gian giữ khóa, không đo trực tiếp việc đọc snapshot và không biến session manager thành kho phân tán. Nếu yêu cầu là đo `lock()` hoặc `end()`, cần decorator cho cả `Conversation`, đồng thời bảo toàn quan hệ giữa ID, trạng thái và khóa.
+This example returns the delegate's `Conversation` object untouched. Therefore, it does not measure lock hold time, does not directly measure snapshot reads, and does not turn the session manager into a distributed store. If you must measure `lock()` or `end()`, decorate `Conversation` as well while preserving the relationship between ID, state, and lock.
 
-Không dùng execution key, session ID hoặc ID người dùng làm nhãn metric. Chúng tạo số lượng chuỗi thời gian lớn và có thể làm lộ thông tin. Log phục vụ truy vết nên dùng correlation ID riêng, với chính sách che dữ liệu của ứng dụng.
+Never use execution keys, session IDs, or user IDs as metric labels. They explode time-series cardinality and risk leaking sensitive information. Trace logs should use a dedicated correlation ID with the application's masking policy.
 
-## 6. Khi nào thực sự cần thay ConversationManager?
+## 6. When Do You Truly Need to Replace `ConversationManager`?
 
-Một ví dụ đáng cân nhắc là ứng dụng có nhiều node, muốn lưu conversation trong kho dùng chung nhưng vẫn giữ repository và snapshot factory chuẩn. Tại đây, manager mới phải làm nhiều hơn thao tác `GET` và `SET`.
+A case worth considering is a multi-node application wanting conversations in a shared store while keeping the standard repository and snapshot factory. Here, the new manager must do more than `GET` and `SET`.
 
-### 6.1. Hợp đồng cần bảo toàn
+### 6.1. Contract to Preserve
 
-| Thành phần | Trách nhiệm của implementation tùy biến |
+| Component | Responsibility of a Custom Implementation |
 | --- | --- |
-| `ConversationId` | Ổn định trong vòng đời conversation; có biểu diễn chuỗi phân tích ngược được |
-| `beginConversation` | Tạo bản ghi hợp lệ, áp dụng quota và gắn bối cảnh sở hữu |
-| `getConversation` | Trả handle tới cùng trạng thái logic; phát hiện không tồn tại hoặc hết hạn |
-| `parseConversationId` | Kiểm tra định dạng; không biến việc parse thành quyền truy cập |
-| `Conversation.lock/unlock` | Cung cấp quyền truy cập độc quyền đúng trên phạm vi cần hỗ trợ |
-| Đọc, ghi, xóa thuộc tính | Giữ đúng ngữ nghĩa dữ liệu mà repository sử dụng |
-| `Conversation.end` | Kết thúc vòng đời, dọn tài nguyên, ngăn request cũ làm sống lại dữ liệu |
+| `ConversationId` | Stable across the conversation lifecycle; has a parseable string representation |
+| `beginConversation` | Create a valid record, enforce quotas, and bind ownership context |
+| `getConversation` | Return a handle to the same logical state; detect missing or expired conversations |
+| `parseConversationId` | Validate format; do not turn parsing into an authorization check |
+| `Conversation.lock/unlock` | Provide exclusive access across the required scope |
+| Read, write, remove attributes | Preserve the data semantics used by the repository |
+| `Conversation.end` | End lifecycle, clean up resources, prevent stale requests from reviving data |
 
-Các chính sách quota, TTL, chủ sở hữu và lưu trữ là quyết định của implementation trong ví dụ; interface không tự triển khai chúng.
+Quota, TTL, ownership, and storage policies are decisions of the implementation in this example; the interface does not enforce them automatically.
 
-### 6.2. Thiết kế dữ liệu minh họa
+### 6.2. Illustrative Data Model
 
-Một mô hình lưu trữ có thể tách metadata, dữ liệu thuộc tính và thông tin khóa:
+A storage schema can separate metadata, attribute payload, and lock details:
 
 ```text
 ConversationRecord
   id
-  ownerBinding        // ràng buộc session hoặc người dùng/tenant đã xác thực
+  ownerBinding        // binding to session or authenticated user/tenant
   createdAt
   expiresAt
   revision
-  lifecycleStatus     // ACTIVE hoặc ENDED
-  attributesPayload   // biểu diễn đầy đủ thuộc tính theo codec đã chọn
+  lifecycleStatus     // ACTIVE or ENDED
+  attributesPayload   // complete attribute encoding per chosen codec
 
 LockRecord
   conversationId
@@ -246,91 +246,91 @@ LockRecord
   leaseUntil
 ```
 
-Đây là mô hình đề xuất cho ứng dụng, không phải schema nội bộ Spring Web Flow. Cách mã hóa `attributesPayload` phải hỗ trợ những loại giá trị repository thực sự lưu. Chuyển tùy tiện toàn bộ object thành JSON không đủ để bảo đảm khôi phục được runtime execution.
+This is a suggested application model, not an internal Spring Web Flow schema. How `attributesPayload` is encoded must support the value types the repository actually stores. Naively serializing arbitrary objects to JSON is not enough to guarantee restoring runtime executions.
 
-Nếu có nhiều handle cho cùng ID trong một request, chúng phải dùng chung trạng thái thay đổi hoặc có cơ chế đọc lại nhất quán. Ví dụ, handle thứ nhất ghi thuộc tính dưới khóa thì handle thứ hai phải thấy giá trị phù hợp; hai bản sao cục bộ không đồng bộ sẽ làm mất cập nhật.
+If multiple handles exist for the same ID within one request, they must share mutable state or use consistent re-reads. For example, if handle 1 writes an attribute under a lock, handle 2 must observe the updated value; two unsynchronized local copies will lose updates.
 
-### 6.3. Định nghĩa chính sách hết hạn
+### 6.3. Defining an Expiration Policy
 
-Phải chọn rõ TTL là thời gian nhàn rỗi hay thời hạn tuyệt đối. Nếu là thời gian nhàn rỗi, xác định thao tác nào được gia hạn: request thành công, ghi snapshot hay mọi lần đọc? Cho phép mọi truy cập thất bại gia hạn cũng có thể khiến dữ liệu không được dọn như dự kiến.
+Decide clearly whether TTL is idle time or an absolute deadline. If idle time, define which operations renew it: successful requests, snapshot writes, or every read? Allowing failed accesses to renew TTL can prevent cleanup from occurring as expected.
 
-TTL của conversation, snapshot và dữ liệu scope liên quan cần tương thích. Nếu metadata còn sống nhưng snapshot đã hết hạn, hệ thống không thể tiếp tục như bình thường. Nếu snapshot còn nhưng conversation đã kết thúc, không được tự tạo lại conversation để phục vụ một khóa cũ.
+TTLs of the conversation, snapshots, and related scoped data must align. If metadata stays alive after snapshots expire, the system cannot continue normally. If snapshots remain after the conversation has ended, never auto-recreate a conversation to serve an old key.
 
-Khóa đang tồn tại cũng không nên vô tình bị xóa giữa một thao tác hợp lệ chỉ vì TTL hết hạn. Thiết kế cần quy định rõ việc gia hạn, kiểm tra trạng thái sau khi lấy khóa và cách xử lý khi tài nguyên bị thu hồi.
+An active lock must also never be silently deleted mid-operation merely because a TTL elapsed. The design must specify renewal, post-lock state verification, and behavior when resources are reclaimed.
 
-## 7. Khóa phải bao phủ toàn bộ chu kỳ đọc – xử lý – ghi
+## 7. Locking Must Cover the Entire Read – Process – Write Cycle
 
-Lỗi phổ biến nhất khi đưa conversation ra kho dùng chung là chỉ khóa quanh lệnh ghi. Hai request vẫn có thể đọc cùng trạng thái cũ, xử lý event riêng rồi lần lượt ghi đè kết quả.
+The most common mistake when moving conversations to a shared store is locking only around the write call. Two requests can still read the same stale state, process separate events, and sequentially overwrite each other's results.
 
-Chu kỳ cần bảo vệ về mặt logic:
+Logical cycle to protect:
 
 ```text
-nhận execution key
-    -> phân tích key và xác định conversation
-    -> lấy khóa
-    -> kiểm tra lại trạng thái tồn tại/quyền truy cập
-    -> khôi phục execution
-    -> xử lý event, binding, validation, action và transition
-    -> lưu trạng thái tạm dừng hoặc dọn execution đã kết thúc
-    -> giải phóng khóa
+receive execution key
+    -> parse key and identify conversation
+    -> acquire lock
+    -> re-verify existence / access permissions
+    -> restore execution
+    -> process event, binding, validation, action, and transition
+    -> save paused state or clean up ended execution
+    -> release lock
 ```
 
-Trong request Web Flow thông thường, executor điều phối chu kỳ này thông qua hợp đồng repository. Không yêu cầu mỗi controller tự lấy khóa hoặc tự lưu execution.
+In a normal Web Flow request, the executor coordinates this cycle through the repository contract. Individual controllers are not expected to acquire locks or save executions manually.
 
-Mã minh họa cách dùng hợp đồng khóa ở tầng hạ tầng:
+Illustrative code showing the lock contract at the infrastructure layer:
 
 ```java
 FlowExecutionLock lock = repository.getLock(key);
 lock.lock();
 try {
     FlowExecution execution = repository.getFlowExecution(key);
-    // Thực hiện công việc hạ tầng cần thiết dưới cùng khóa.
-    // Request web thông thường để FlowExecutor điều phối xử lý event.
+    // Perform required infrastructure work under the same lock.
+    // Normal web requests let FlowExecutor coordinate event processing.
 } finally {
     lock.unlock();
 }
 ```
 
-Đặt `lock()` trước `try` ở ví dụ này có ý nghĩa: nếu không lấy được khóa thì không gọi `unlock()` cho một khóa chưa sở hữu. Mọi đường thoát sau khi lấy khóa thành công đều phải giải phóng nó.
+Placing `lock()` before `try` here is intentional: if acquiring the lock fails, `unlock()` is not called on an unowned lock. Every exit path after successfully acquiring the lock must release it.
 
-### 7.1. Khóa cục bộ không bảo vệ hai node
+### 7.1. Local Locks Do Not Protect Two Nodes
 
-`ReentrantLock` hoặc `synchronized` trên node A không ngăn node B ghi cùng conversation. Kho session dùng chung cũng không tự chứng minh rằng thao tác sửa nhiều thuộc tính đã được tuần tự hóa giữa các node. Khi chọn giải pháp session dùng chung, phải kiểm tra cơ chế lưu thay đổi và đồng thời của chính giải pháp đó.
+`ReentrantLock` or `synchronized` on node A does not stop node B from writing the same conversation. Shared session storage also does not automatically prove multi-attribute mutations are serialized across nodes. When choosing a shared-session solution, inspect that solution's change-persistence and concurrency mechanisms.
 
-Với kho phân tán, cần một chiến lược khóa hoặc kiểm soát phiên bản đủ để bảo toàn toàn bộ chu kỳ xử lý. Chỉ dùng compare-and-set ở cuối có thể phát hiện xung đột ghi, nhưng các action nghiệp vụ đã chạy trước đó vẫn có thể gây tác dụng phụ hai lần.
+With a distributed store, you need a locking or versioning strategy strong enough to guard the entire processing cycle. Using compare-and-set only at the end can detect write conflicts, yet business actions that already ran earlier may still have caused duplicate side effects.
 
-### 7.2. Lease hết hạn tạo ra người ghi cũ
+### 7.2. Expired Leases Create Stale Writers
 
-Giả sử node A giữ lease mười giây, sau đó dừng lâu do GC. Node B lấy lease mới; khi A hoạt động lại, A có thể vẫn tin rằng mình giữ khóa.
+Suppose node A holds a ten-second lease, then pauses due to a long GC. Node B acquires a new lease; when A resumes, A may still believe it holds the lock.
 
-Với thiết kế dùng lease, cần xử lý ít nhất:
+In a lease-based design, address at least:
 
-- Token chủ sở hữu để chỉ bên giữ khóa hiện tại được giải phóng khóa.
-- Gia hạn lease hoặc giới hạn thời gian xử lý phù hợp.
-- Fencing token tăng dần hoặc cơ chế tương đương để từ chối ghi từ bên giữ khóa đã lỗi thời.
-- Kiểm tra quyền ghi tại nơi lưu dữ liệu, không chỉ kiểm tra trong bộ nhớ ứng dụng.
+- Owner tokens so only the current holder can release the lock.
+- Lease renewal or bounded processing timeouts.
+- Monotonically increasing fencing tokens or equivalent mechanisms to reject writes from stale lock holders.
+- Write validation at the storage layer, not solely in application memory.
 
-Các cơ chế này thuộc thiết kế hệ thống phân tán của ứng dụng. Spring Web Flow không tự bổ sung chúng khi một `ConversationManager` mới được đăng ký.
+These mechanisms belong to the application's distributed systems design. Spring Web Flow does not add them automatically when a new `ConversationManager` is registered.
 
-Khóa conversation cũng không thay thế idempotency nghiệp vụ. Hai request nối tiếp nhau vẫn có thể cùng cố xác nhận một đơn. Service xác nhận cần khóa nghiệp vụ, ràng buộc dữ liệu hoặc idempotency key phù hợp.
+Conversation locking also does not replace business idempotency. Two sequential requests can still try to confirm the same order. Confirmation services still need business locks, database constraints, or idempotency keys.
 
-## 8. Khi nào cần mở rộng FlowExecutionRepository?
+## 8. When Do You Need to Extend `FlowExecutionRepository`?
 
-Thay repository phù hợp khi yêu cầu tác động tới ngữ nghĩa execution key, lịch sử snapshot, cách phục hồi hoặc chính sách lưu execution mà thay manager không giải quyết được. Ví dụ: kho snapshot có chính sách lưu trữ riêng và cần kiểm soát cả thao tác cập nhật, xóa lịch sử lẫn phục hồi.
+Replacing the repository makes sense when requirements affect execution key semantics, snapshot history, restoration mechanics, or execution storage policies that replacing the manager alone cannot solve—for example, a snapshot store with its own retention rules requiring control over updates, history pruning, and restoration.
 
-Có ba mức can thiệp:
+There are three levels of intervention:
 
-1. **Decorator quanh repository**: thêm đo lường hoặc chính sách ở ranh giới gọi mà vẫn giữ triển khai bên trong.
-2. **Kế thừa lớp hỗ trợ phù hợp**: tái sử dụng một phần cơ chế khóa, conversation hoặc snapshot, sau khi kiểm tra các extension point của phiên bản dự án.
-3. **Triển khai SPI đầy đủ**: chủ động chịu trách nhiệm về hợp đồng lưu, phục hồi, khóa và lỗi; đồng thời giải quyết cơ chế cấp execution key mà execution factory sử dụng.
+1. **Decorator around the repository:** adds instrumentation or policies at the call boundary while keeping the inner implementation.
+2. **Subclassing an appropriate support class:** reuses parts of the locking, conversation, or snapshot machinery after inspecting your version's extension points.
+3. **Full SPI implementation:** assumes full responsibility for save, restore, locking, and error contracts, as well as the execution key issuance mechanism used by the execution factory.
 
-Không giả định rằng repository chỉ có hai hàm `save` và `load`. Thay một lớp theo cách đó dễ bỏ sót việc thu hồi key, xóa lịch sử khi kết thúc hoặc khôi phục execution ở một snapshot cũ.
+Never assume a repository has only `save` and `load`. Replacing it that way easily overlooks key revocation, history cleanup on completion, or restoring an execution at an older snapshot.
 
-### 8.1. Nối repository với execution factory
+### 8.1. Wiring the Repository to the Execution Factory
 
-`FlowExecutorImpl` nhận definition locator, execution factory và repository qua constructor. `FlowExecutionImplFactory` có `setExecutionKeyFactory` để nối chiến lược cấp key. Với repository mặc định, chính repository đảm nhiệm vai trò key factory. Xem [API FlowExecutorImpl](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/executor/FlowExecutorImpl.html) và [API FlowExecutionImplFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
+`FlowExecutorImpl` receives a definition locator, execution factory, and repository via constructor. `FlowExecutionImplFactory` exposes `setExecutionKeyFactory` to wire the key issuance strategy. With the default repository, the repository itself acts as the key factory. See [FlowExecutorImpl API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/executor/FlowExecutorImpl.html) and [FlowExecutionImplFactory API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
 
-Đoạn cấu hình dưới đây minh họa việc lắp các thành phần bằng tay. Nó dùng repository chuẩn để chỉ rõ các mối nối, chưa triển khai kho tùy biến:
+The configuration below demonstrates assembling components manually. It uses the standard repository to highlight the wiring points rather than implementing a custom store:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -371,17 +371,17 @@ public class ExplicitWebFlowRuntimeConfig {
 }
 ```
 
-Chọn cấu hình này **thay cho** cấu hình `FlowExecutorBuilder` ở phần trước, không đăng ký cả hai bean `flowExecutor`. Bean `ConversationManager` vẫn cần được cung cấp.
+Choose this configuration **instead of** the `FlowExecutorBuilder` configuration from the previous section; do not register two `flowExecutor` beans. A `ConversationManager` bean must still be provided.
 
-Nếu thay repository bằng subclass của `DefaultFlowExecutionRepository`, có thể tiếp tục tận dụng vai trò key factory đã có. Nếu tạo decorator chỉ triển khai `FlowExecutionRepository`, không truyền nó vào `setExecutionKeyFactory` vì hai interface khác nhau. Cần giữ key factory bên trong hoặc cung cấp một implementation tương thích, để key được sinh và key được repository đọc luôn cùng ngữ nghĩa.
+If you replace the repository with a subclass of `DefaultFlowExecutionRepository`, you can continue leveraging its key-factory role. If you create a decorator implementing only `FlowExecutionRepository`, do not pass it to `setExecutionKeyFactory` because the two interfaces differ. Keep the underlying key factory or supply a compatible implementation so generated keys and repository-read keys always share the same semantics.
 
-Khi tự lắp runtime, cũng cần chuyển các listener loader và execution attributes mà ứng dụng đang dùng sang execution factory. Đoạn cấu hình tối thiểu trên không tự sao chép những tùy chỉnh đã tồn tại trong một builder khác. Nguồn [FlowExecutorBuilder của Spring Web Flow](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/config/FlowExecutorBuilder.java) cho thấy quá trình lắp repository, snapshot factory và key factory; khi triển khai thực tế phải đối chiếu với đúng phiên bản dependency của dự án.
+When assembling the runtime manually, also forward any listener loaders and execution attributes used by your application to the execution factory. The minimal snippet above does not automatically copy customizations present in another builder. Inspecting [Spring Web Flow's FlowExecutorBuilder](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/config/FlowExecutorBuilder.java) shows how repository, snapshot factory, and key factory are wired; verify against your project's exact dependency version when implementing.
 
-### 8.2. Đừng giải tuần tự hóa rồi trả ngay execution
+### 8.2. Do Not Deserialize and Immediately Return an Execution
 
-Execution vừa đọc từ bytes còn cần khôi phục những tham chiếu runtime như flow definition và các thành phần liên quan. `SerializedFlowExecutionSnapshotFactory` tạo snapshot bằng Java serialization và hỗ trợ phục hồi execution với definition locator, key, conversation scope cùng key factory. Xem [API SerializedFlowExecutionSnapshotFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html).
+An execution just read from bytes still needs runtime references restored, such as flow definitions and related components. `SerializedFlowExecutionSnapshotFactory` builds snapshots via Java serialization and restores executions with the definition locator, key, conversation scope, and key factory. See [SerializedFlowExecutionSnapshotFactory API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshotFactory.html).
 
-Do đó, mã tự viết kiểu sau chưa đủ:
+Thus, custom code like this is insufficient:
 
 ```text
 bytes = store.get(key)
@@ -389,13 +389,13 @@ execution = deserialize(bytes)
 return execution
 ```
 
-Phải sử dụng hoặc tái hiện đầy đủ cơ chế phục hồi được SPI yêu cầu. Đây là lý do nên giữ snapshot factory chuẩn khi nhu cầu thực tế chỉ là thay nơi lưu conversation.
+You must use or faithfully reproduce the full restoration mechanism required by the SPI. That is why keeping the standard snapshot factory is preferable when the real goal is merely changing where conversations are stored.
 
-## 9. Serialization, dung lượng và tương thích phiên bản
+## 9. Serialization, Capacity, and Version Compatibility
 
-Khi chọn snapshot tuần tự hóa, dữ liệu nằm trong model của form và các scope liên quan phải phù hợp với cơ chế serialization đó. Một form có vài thuộc tính đơn giản dễ quản lý hơn một object graph chứa entity, proxy lazy, service hoặc tài nguyên đang mở.
+When choosing serialized snapshots, data inside form models and related scopes must fit that serialization mechanism. A form with a few simple fields is far easier to manage than an object graph holding entities, lazy proxies, services, or open resources.
 
-Ví dụ DTO dành cho trạng thái form:
+Example DTO for form state:
 
 ```java
 import java.io.Serializable;
@@ -424,122 +424,122 @@ public final class RegistrationDraft implements Serializable {
 }
 ```
 
-DTO này hỗ trợ form binding thông qua getter/setter và không mang service vào snapshot. Các ràng buộc validation vẫn cần được khai báo hoặc triển khai ở tầng validation của ứng dụng; repository không chịu trách nhiệm kiểm tra email hay điều kiện đăng ký.
+This DTO supports form binding via getters/setters and brings no services into the snapshot. Validation constraints still belong in the application's validation layer; the repository is not responsible for validating emails or registration rules.
 
-Những nguyên tắc thiết kế nên áp dụng:
+Design principles to follow:
 
-- Lưu ID và dữ liệu biểu mẫu cần thiết; tải lại dữ liệu nghiệp vụ qua service khi phù hợp.
-- Đưa file upload vào kho tạm riêng, giữ định danh file thay vì toàn bộ bytes trong execution.
-- Đo kích thước thực tế của snapshot và toàn bộ conversation; không chỉ đo số trường trên DTO.
-- Giới hạn số execution, số snapshot và kích thước payload theo ngân sách tài nguyên.
-- Chỉ giải tuần tự hóa dữ liệu từ kho tin cậy, với kiểm soát truy cập và biện pháp lọc phù hợp cho runtime đang dùng.
+- Store IDs and essential form fields; reload business entities through services when needed.
+- Place uploaded files in temporary external storage and keep a file identifier rather than raw bytes inside the execution.
+- Measure the actual serialized size of snapshots and whole conversations, not just the field count on DTOs.
+- Bound execution counts, snapshot counts, and payload sizes according to your resource budget.
+- Deserialize data only from trusted stores, with access controls and filtering appropriate for your runtime.
 
-Ước lượng dung lượng thô, trước overhead và replication:
+Rough capacity estimate before overhead and replication:
 
 ```text
-10.000 session đang hoạt động
-× 4 execution/session
-× 12 snapshot/execution
+10,000 active sessions
+× 4 executions/session
+× 12 snapshots/execution
 × 40 KiB/snapshot
-≈ 18,3 GiB
+≈ 18.3 GiB
 ```
 
-Đây là phép tính giả định để thấy tác động nhân của các giới hạn; đo triển khai thật còn phải tính metadata, conversation scope, khóa, bản sao và chi phí mã hóa.
+This is a hypothetical calculation showing the multiplicative effect of limits; real sizing must also account for metadata, conversation scope, locks, replicas, and encoding overhead.
 
-`serialVersionUID` không bảo đảm một execution của bản ứng dụng cũ sẽ chạy được trên bản mới. Đổi tên state, cấu trúc subflow hoặc lớp model đều có thể ảnh hưởng khôi phục. Với rolling deployment, cần chính sách tương thích, định tuyến theo phiên bản hoặc kết thúc có kiểm soát các execution cũ. Nếu không hỗ trợ migration, hãy cho phép phục hồi từ bản nháp nghiệp vụ thay vì hứa tiếp tục nguyên trạng mọi execution.
+`serialVersionUID` does not guarantee an execution from an older application release will run on a newer release. Renaming states, changing subflow structure, or modifying model classes can all break restoration. For rolling deployments, plan compatibility policies, version-pinned routing, or controlled termination of older executions. If migration is unsupported, allow recovery from a saved business draft instead of promising seamless continuation of every old execution.
 
-## 10. Thiết kế lỗi và phục hồi mà không lặp tác dụng phụ
+## 10. Designing Error Handling and Recovery Without Duplicate Side Effects
 
-Kho lưu conversation dùng chung trở thành một phụ thuộc trên đường request. Mỗi nhóm lỗi cần hành vi khác nhau:
+A shared conversation store becomes a dependency on the request path. Each failure category needs distinct handling:
 
-| Tình huống | Phản hồi có thể thiết kế | Điều phải tránh |
+| Situation | Possible Designed Response | What to Avoid |
 | --- | --- | --- |
-| Key sai định dạng | Thông báo yêu cầu không hợp lệ, cho phép về điểm bắt đầu | Ghép key vào truy vấn hoặc log nguyên dữ liệu chưa kiểm soát |
-| Conversation hết hạn hoặc đã bị loại | Thông báo phiên tương tác không còn; mở bản nháp nếu có quyền | Tự tạo conversation rỗng dưới ID cũ |
-| Snapshot lịch sử đã bị dọn | Giải thích bước cũ không còn khả dụng; đề xuất lối tiếp tục đã xác minh | Giả vờ đã khôi phục đúng màn hình và dữ liệu cũ |
-| Không lấy được khóa | Thông báo hành trình đang được xử lý, cho phép thử lại phù hợp | Tiếp tục chạy action khi chưa sở hữu khóa |
-| Kho lưu tạm thời không truy cập được | Giữ lỗi hạ tầng để lớp xử lý lỗi quyết định phản hồi | Giả thành không có conversation hoặc âm thầm chuyển sang bộ nhớ cục bộ |
-| Nghiệp vụ đã commit nhưng lưu snapshot thất bại | Tra cứu kết quả nghiệp vụ bằng định danh ổn định | Tự gửi lại thao tác thanh toán/xác nhận |
-| Payload không tương thích phiên bản | Cung cấp lối mở lại từ bản nháp và ghi nhận nguyên nhân kỹ thuật | Bắt mọi exception rồi ép execution sang một state tùy ý |
+| Malformed key | Report invalid request and offer a fresh start | Interpolating the key into queries or logging raw untrusted input |
+| Expired or evicted conversation | Inform the user the interaction ended; reopen draft if authorized | Creating a blank conversation under the old ID |
+| History snapshot pruned | Explain the old step is unavailable; offer a verified continuation path | Pretending the old screen and state were restored |
+| Lock acquisition failure | Inform the user the journey is currently busy; allow safe retry | Running actions without holding the lock |
+| Store temporarily unreachable | Surface infrastructure failure to the error-handling layer | Pretending no conversation exists or silently falling back to local memory |
+| Business write committed yet snapshot save failed | Look up business result by stable identifier | Automatically re-sending payment or confirmation |
+| Version-incompatible payload | Offer reopening from business draft and log technical cause | Catching all exceptions and forcing the execution into an arbitrary state |
 
-Đây là các chính sách ứng dụng cần hiện thực và kiểm thử. Không phải mọi lỗi ở repository đều chuyển thành một event có thể bắt bằng transition trong flow. Chẳng hạn, không khôi phục được execution có thể xảy ra trước khi có flow context hợp lệ; lúc đó cần xử lý tại lớp tích hợp Web Flow/MVC hoặc cơ chế xử lý exception tương ứng.
+These are application policies to implement and test. Not every repository error turns into an event catchable by a flow transition. For example, failing to restore an execution can happen before a valid flow context exists; such cases must be handled at the Web Flow/MVC integration layer or matching exception handler.
 
-Một thứ tự sự cố điển hình:
-
-```text
-1. Event confirm được xử lý.
-2. Service ghi đơn thành công với submissionId ổn định.
-3. Lưu trạng thái execution thất bại do mất kết nối kho.
-4. Người dùng bấm thử lại.
-```
-
-Ở bước 4, chỉ phục hồi snapshot cũ không cho biết chắc nghiệp vụ đã thất bại. Service phải nhận diện `submissionId` đã xử lý và trả kết quả đã có, hoặc áp dụng cơ chế chống lặp tương đương. Snapshot của giao diện và transaction dữ liệu nghiệp vụ thường không cùng một transaction nguyên tử.
-
-Bản nháp cũng cần kiểm tra chủ sở hữu khi mở lại. ID được giữ trong `conversationScope` giúp liên kết hành trình, nhưng không thay thế kiểm tra quyền trên bản nháp.
-
-## 11. Kiểm thử đúng hợp đồng, không chỉ happy path
-
-Các tình huống dưới đây là kế hoạch kiểm thử dành cho implementation mở rộng. Không thể chứng minh tính đúng của kho phân tán chỉ bằng unit test map trong bộ nhớ.
-
-### 11.1. Contract test cho ConversationManager
-
-1. Tạo conversation, chuyển ID thành chuỗi và parse lại; ID sau parse phải truy cập đúng tương tác.
-2. Dưới khóa, ghi rồi đọc lại một thuộc tính; kiểm tra xóa thuộc tính.
-3. Lấy cùng ID qua hai handle; thay đổi qua một handle phải hiện diện nhất quán qua handle còn lại theo hợp đồng.
-4. Kết thúc conversation; lần truy cập sau phải báo không còn tồn tại, không tự hồi sinh dữ liệu.
-5. Kiểm tra quota và TTL, gồm trường hợp request đang chờ khóa khi conversation hết hạn.
-6. Kiểm tra hai session/tenant không đọc được conversation của nhau chỉ bằng việc biết ID.
-
-### 11.2. Kiểm thử tích hợp execution
-
-Cho một flow `enterDetails -> verifySubflow -> review -> done`:
-
-- Gửi form hợp lệ, tạo snapshot, khôi phục và xác nhận state cùng model đúng.
-- Gửi form không hợp lệ, xác nhận lỗi validation và dữ liệu nhập được xử lý đúng sau redirect/khôi phục theo cấu hình ứng dụng.
-- Vào và ra subflow, kiểm tra dữ liệu scope riêng và dữ liệu chia sẻ.
-- Dùng key cũ còn trong lịch sử, kiểm tra hành vi Back và dữ liệu dùng chung.
-- Kết thúc flow, xác nhận các key cũ không tiếp tục được execution đã hoàn tất.
-- Dọn snapshot cũ theo giới hạn, xác nhận đường xử lý lỗi khi truy cập lại key đó.
-
-Test flow thuần túy thường không đi qua repository thật. Cần thêm test qua executor hoặc đường request thực tế để kiểm tra điểm nối, serialization và lưu trữ.
-
-### 11.3. Kiểm thử đồng thời và lỗi trên nhiều node
+A typical failure sequence:
 
 ```text
-Chuẩn bị: cùng execution key K, hai instance A và B, một kho dùng chung.
-
-A lấy khóa và dừng tại barrier trước khi ghi.
-B gửi request tiếp tục K.
-Kiểm tra B chờ hoặc thất bại theo chính sách, không chạy song song trái phép.
-Cho A hoàn tất; kiểm tra kết quả và số tác dụng phụ nghiệp vụ.
-
-Lặp lại với A bị dừng, lease hết hạn và A hoạt động trở lại.
-Kiểm tra lần ghi từ chủ khóa cũ bị từ chối.
+1. The confirm event is processed.
+2. The service persists the order with a stable submissionId.
+3. Saving execution state fails due to a store connection drop.
+4. The user clicks retry.
 ```
 
-Dùng barrier/latch hoặc khả năng điều khiển tiến trình thay cho phỏng đoán bằng `sleep`. Cũng cần tạo lỗi ở ranh giới sau commit nghiệp vụ nhưng trước lưu snapshot, vì đây là tình huống phát hiện thiết kế retry không an toàn.
+At step 4, merely restoring the old snapshot cannot tell whether the business write failed. The service must recognize the already-processed `submissionId` and return the existing result, or enforce an equivalent deduplication mechanism. UI snapshots and business data writes rarely share a single atomic transaction.
 
-## 12. Bài thực hành: chọn thay đổi nhỏ nhất đáp ứng yêu cầu
+Drafts must also enforce ownership checks when reopened. An ID stored in `conversationScope` links the journey, but never replaces authorization checks on the draft itself.
 
-### Bối cảnh
+## 11. Testing the Contract, Not Just the Happy Path
 
-Một ứng dụng đăng ký dịch vụ chạy Spring MVC và Spring Web Flow. Người dùng mở nhiều tab; bộ nhớ tăng do model chứa dữ liệu dư thừa. Đội vận hành muốn đo độ trễ quản lý conversation và đang cân nhắc chuyển dữ liệu sang kho dùng chung.
+The scenarios below form a test plan for custom extensions. You cannot prove a distributed store works correctly using only an in-memory map unit test.
 
-### Các bước thực hiện
+### 11.1. Contract Tests for `ConversationManager`
 
-1. Viết tiêu chí nghiệm thu: tối đa tám conversation/session, tối đa mười hai snapshot/execution, đo được thời gian `begin/get/parse`, không rò dữ liệu giữa các tab.
-2. Dùng `SessionBindingConversationManager` và cấu hình runtime ở phần 4; rút gọn model, giữ ID thay cho dữ liệu lớn.
-3. Bọc manager bằng `ObservedConversationManager`; kiểm tra metric thành công và thất bại, bảo đảm lỗi metric không che lỗi gốc.
-4. Kiểm tra Back, validation, subflow và việc tab cũ bị loại khi vượt giới hạn.
-5. Nếu cần chịu lỗi node, lập tiêu chí riêng cho session dùng chung hoặc manager phân tán; bổ sung kiểm thử khóa liên node trước khi chuyển kho.
-6. Nếu chỉ cần lưu đơn nhiều ngày, triển khai bản nháp nghiệp vụ và khởi tạo execution mới từ bản nháp đã kiểm tra quyền.
+1. Create a conversation, encode its ID to string, and parse it back; the parsed ID must access the same interaction.
+2. Under a lock, write and read back an attribute; test attribute removal.
+3. Obtain two handles for the same ID; mutations via one handle must be visible consistently through the other per contract.
+4. End the conversation; subsequent access must report non-existence without resurrecting data.
+5. Test quotas and TTL, including a request waiting on a lock when the conversation expires.
+6. Verify two sessions/tenants cannot read each other's conversations merely by knowing an ID.
 
-### Sản phẩm cần giải thích được
+### 11.2. Execution Integration Tests
 
-- Vì sao cấu hình hoặc decorator đã đủ cho yêu cầu ban đầu?
-- Nếu thay manager, phần nào của repository và snapshot vẫn được giữ lại?
-- Nếu thay repository, key factory và cơ chế phục hồi execution được nối thế nào?
-- Hệ thống phản hồi thế nào khi execution mất nhưng bản nháp vẫn còn?
-- Sau một lần xác nhận thành công nhưng mất snapshot, điều gì ngăn đơn bị tạo lần hai?
+For a flow `enterDetails -> verifySubflow -> review -> done`:
 
-Nguyên tắc lựa chọn là gắn mỗi thay đổi hạ tầng với một yêu cầu có thể kiểm chứng. Giữ điều hướng trong flow, binding và validation ở các lớp tương ứng, nghiệp vụ trong service; chỉ mở rộng repository hoặc `ConversationManager` đến mức cần thiết để đáp ứng cách lưu trữ, đồng thời và phục hồi đã cam kết.
+- Submit a valid form, create snapshots, restore, and assert state and model match.
+- Submit an invalid form, assert validation errors and input preservation across redirects/restorations per configuration.
+- Enter and exit the subflow, checking both private flow scope and shared conversation scope.
+- Use an older key still within history limits, verifying Back behavior and shared data.
+- End the flow and confirm older keys cannot resume a completed execution.
+- Evict older snapshots per the cap and verify the error path when accessing an evicted key again.
+
+Pure flow tests often bypass a real repository. Add tests running through the executor or real request paths to verify wiring, serialization, and persistence.
+
+### 11.3. Multi-Node Concurrency and Failure Tests
+
+```text
+Setup: same execution key K, two instances A and B, one shared store.
+
+A acquires the lock and pauses at a barrier before writing.
+B sends a request to resume K.
+Verify B waits or fails per policy, without running concurrently.
+Let A finish; verify final state and business side-effect count.
+
+Repeat with A paused, lease expiring, and A waking up again.
+Verify the write from the stale lock holder is rejected.
+```
+
+Use barriers/latches or deterministic process controls instead of guessing with `sleep`. Also inject a failure right after business commit and before snapshot persistence, as that exposes unsafe retry designs.
+
+## 12. Practice Exercise: Choosing the Minimal Change to Meet Requirements
+
+### Context
+
+A service-registration application runs on Spring MVC and Spring Web Flow. Users open multiple tabs; memory grows because models retain excess data. The operations team wants to measure conversation-management latency and is considering moving state to a shared store.
+
+### Implementation Steps
+
+1. Write acceptance criteria: max eight conversations/session, max twelve snapshots/execution, measurable `begin/get/parse` latency, and no data leakage across tabs.
+2. Use `SessionBindingConversationManager` and the runtime setup from section 4; slim down the model, keeping IDs instead of large objects.
+3. Wrap the manager with `ObservedConversationManager`; test both success and failure metrics, ensuring metric errors never mask underlying errors.
+4. Test Back, validation, subflows, and eviction of the oldest tab when limits are exceeded.
+5. If node failover is required, write explicit criteria for shared sessions or a distributed manager; add cross-node lock tests before switching stores.
+6. If multi-day draft persistence is the goal, implement a business draft and launch a fresh execution from an authorized draft.
+
+### Outcomes You Should Be Able to Explain
+
+- Why configuration or a decorator sufficed for the initial requirements?
+- If replacing the manager, which parts of the repository and snapshots remain intact?
+- If replacing the repository, how are the key factory and execution restoration wired together?
+- How does the system respond when the execution is gone yet the business draft still exists?
+- After a successful confirmation whose snapshot save failed, what prevents the order from being created a second time?
+
+The guiding rule is to tie every infrastructure change to a testable requirement. Keep navigation in flows, binding and validation in their layers, and business logic in services; extend the repository or `ConversationManager` only as far as needed to satisfy committed storage, concurrency, and recovery guarantees.

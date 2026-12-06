@@ -1,65 +1,65 @@
-# Không xem việc apply thành công là bằng chứng dịch vụ đã hoạt động đúng
+# Never Treat a Successful Apply as Proof That the Service Works Correctly
 
-## Vì sao cần kiểm chứng sau apply?
+## Why is post-apply verification necessary?
 
-Trong Terraform, `terraform apply` áp dụng kế hoạch thay đổi bằng cách yêu cầu provider tạo, cập nhật hoặc xóa các resource, sau đó ghi nhận kết quả vào state. Khi lệnh kết thúc thành công, điều đó cho biết Terraform và provider đã hoàn tất các thao tác được quản lý trong kế hoạch theo kết quả mà provider báo về.
+In Terraform, `terraform apply` executes a change plan by instructing providers to create, update, or destroy resources, and then records the results in state. When the command exits successfully, it indicates that Terraform and the providers completed the planned operations according to what the provider APIs reported.
 
-Kết quả đó chưa chứng minh người dùng có thể truy cập dịch vụ, ứng dụng xử lý đúng yêu cầu hay toàn bộ luồng nghiệp vụ đang hoạt động. Một máy ảo có thể đã được tạo nhưng ứng dụng chưa khởi động. Load balancer có thể có địa chỉ DNS nhưng chưa có backend khỏe mạnh. DNS có thể phân giải đúng trong mạng nội bộ nhưng người dùng bên ngoài không truy cập được. Một API có thể trả về HTTP 200 cho health endpoint trong khi thao tác thanh toán hoặc ghi dữ liệu vẫn lỗi.
+That outcome does not prove users can reach the service, that the application handles requests properly, or that end-to-end business flows work. A virtual machine may be provisioned while the application has not started yet. A load balancer may have a DNS name yet have zero healthy backends. DNS may resolve inside an internal network while external users cannot connect. An API may return HTTP 200 on a health endpoint while payment or database write operations fail.
 
-Vì vậy, quy trình triển khai cần kiểm tra ở nhiều lớp: cấu hình Terraform, trạng thái resource, khả năng kết nối, sức khỏe ứng dụng và hành vi nghiệp vụ. Việc kiểm chứng phải chạy từ vị trí mạng và danh tính gần với người sử dụng dịch vụ thực tế. Nếu chỉ kiểm tra từ runner trong cùng VPC, ta chưa biết người dùng Internet hoặc mạng văn phòng có thể truy cập hay không.
+Therefore, deployment pipelines must verify across multiple layers: Terraform configuration, resource state, network connectivity, application health, and functional behavior. Verification must run from network locations and identities resembling real service consumers. Checking solely from a runner inside the same VPC tells nothing about whether Internet users or office networks can reach the service.
 
-## Phân biệt kết quả Terraform với sức khỏe dịch vụ
+## Distinguishing Terraform outcomes from service health
 
-Có thể chia tín hiệu sau triển khai thành các lớp sau:
+Post-deployment signals can be organized into the following layers:
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ tín hiệu |
+| Verification layer | Question to answer | Example signals |
 |---|---|---|
-| Cấu hình và kế hoạch | Thay đổi có đúng với ý định không? | `terraform validate`, review plan, policy check |
-| Hạ tầng | Resource có được tạo với thuộc tính mong muốn không? | Instance, subnet, listener, security group, DNS record |
-| Kết nối | Client có thể phân giải tên và thiết lập kết nối không? | DNS lookup, TCP connect, TLS handshake |
-| Ứng dụng | Tiến trình có sẵn sàng nhận yêu cầu không? | Readiness endpoint, HTTP status, dependency check |
-| Chức năng | Luồng quan trọng có cho kết quả đúng không? | Đăng nhập thử, đọc/ghi dữ liệu thử, giao dịch mẫu |
-| Vận hành | Dịch vụ có duy trì được chất lượng sau triển khai không? | Error rate, latency, saturation, alert và log |
+| Configuration and plan | Does the change match intent? | `terraform validate`, plan review, policy checks |
+| Infrastructure | Were resources created with desired attributes? | Instances, subnets, listeners, security groups, DNS records |
+| Connectivity | Can clients resolve names and establish connections? | DNS lookup, TCP connect, TLS handshake |
+| Application | Is the process ready to serve requests? | Readiness endpoint, HTTP status, dependency checks |
+| Functional | Do critical business flows yield correct results? | Test login, test read/write, sample transaction |
+| Operational | Does the service sustain quality after rollout? | Error rate, latency, saturation, alerts, and logs |
 
-Các lớp này bổ sung cho nhau. `terraform validate` kiểm tra cú pháp và tính nhất quán tĩnh của cấu hình trong phạm vi Terraform hiểu được; nó không gọi ứng dụng. `terraform plan` cho biết thay đổi dự kiến; nó không chứng minh tài nguyên đã hoạt động. `terraform apply` thực hiện thay đổi và cập nhật state; nó không thay thế bài kiểm tra end-to-end.
+These layers complement one another. `terraform validate` checks syntax and static consistency within Terraform's scope; it does not call the application. `terraform plan` shows proposed changes; it does not prove resources are operational. `terraform apply` executes changes and updates state; it does not replace end-to-end testing.
 
-Ngay cả khi provider trả về trạng thái tạo resource thành công, trạng thái đó thường chỉ phản ánh vòng đời của resource trong control plane của nhà cung cấp. Nó không nhất thiết phản ánh tiến trình ứng dụng, dữ liệu phụ thuộc, quyền truy cập của người dùng hoặc chất lượng dịch vụ.
+Even when a provider reports resource creation succeeded, that status typically reflects only the resource lifecycle in the cloud provider's control plane. It does not necessarily reflect application processes, dependent data, user permissions, or service quality.
 
-## Những tình huống apply thành công nhưng dịch vụ vẫn lỗi
+## Scenarios where apply succeeds yet the service fails
 
-Một số tình huống thường gặp:
+Common scenarios include:
 
-- **Máy đã tạo nhưng ứng dụng chưa sẵn sàng:** cloud-init hoặc user data còn chạy, gói phần mềm tải thất bại, service không khởi động hoặc ứng dụng cần thời gian migrate database.
-- **Load balancer không có backend khỏe mạnh:** target group đã tạo nhưng health check sai đường dẫn, sai port, sai protocol hoặc security group chặn lưu lượng.
-- **DNS chưa hoạt động như dự kiến:** record đã được tạo nhưng cache resolver chưa hết hạn, zone sai, tên miền chưa được ủy quyền hoặc client dùng resolver khác.
-- **TLS có vấn đề:** listener hoạt động nhưng chứng chỉ hết hạn, hostname không khớp, chuỗi chứng chỉ thiếu hoặc client không tin cậy CA.
-- **Sai quyền truy cập:** workload có identity nhưng thiếu IAM/RBAC permission để đọc secret, truy cập bucket hoặc gọi API phụ thuộc.
-- **Dependency chưa sẵn sàng:** ứng dụng chạy nhưng database, message broker, cache hoặc dịch vụ bên ngoài không thể truy cập.
-- **Cấu hình đúng về mặt hạ tầng nhưng sai về hành vi:** biến môi trường, feature flag, endpoint hoặc schema dữ liệu không phù hợp với phiên bản ứng dụng mới.
-- **Chỉ một vùng hoặc một nhóm client gặp lỗi:** kiểm tra từ runner thành công nhưng tuyến mạng, firewall, CDN hoặc chính sách truy cập của người dùng thực tế khác.
+- **Machine created but application not ready:** cloud-init or user data is still running, package installation failed, the service failed to start, or the app is still running database migrations.
+- **Load balancer has no healthy backends:** the target group was created, but health checks hit the wrong path, port, or protocol, or security groups block traffic.
+- **DNS not working as expected:** the record was created, but resolver caches have not expired, the wrong zone was updated, domain delegation is missing, or clients use a different resolver.
+- **TLS problems:** the listener is active, but the certificate is expired, hostname mismatches, intermediate chains are missing, or clients do not trust the CA.
+- **Incorrect access permissions:** the workload has an identity, yet lacks IAM/RBAC permissions to read secrets, access buckets, or call downstream APIs.
+- **Dependencies unavailable:** the application is running, but the database, message broker, cache, or external service is unreachable.
+- **Infrastructure configured correctly yet behavior is wrong:** environment variables, feature flags, endpoints, or data schemas do not match the new application version.
+- **Only one region or client group fails:** checks from the CI runner succeed, while routing, firewalls, CDNs, or access policies differ for real users.
 
-Những lỗi này thường nằm ngoài ranh giới mà Terraform quản lý trực tiếp. Cần xác định lớp nào đang thất bại trước khi quyết định sửa HCL, cấu hình ứng dụng, mạng hay dịch vụ phụ thuộc.
+These failures often lie outside the boundary Terraform manages directly. Identify which layer is failing before deciding whether to edit HCL, application config, networking, or dependent services.
 
-## Đặt output để chuyển thông tin triển khai sang bước kiểm tra
+## Exporting outputs to pass deployment details to verification steps
 
-Terraform output có thể công bố endpoint hoặc định danh mà bước kiểm tra sau apply cần dùng. Ví dụ, nếu module tạo một Application Load Balancer có listener HTTPS:
+Terraform outputs can expose endpoints or identifiers needed by post-apply verification steps. For instance, if a module provisions an Application Load Balancer with an HTTPS listener:
 
 ```hcl
 output "service_url" {
-  description = "Endpoint HTTPS của ứng dụng"
+  description = "HTTPS endpoint of the application"
   value       = format("https://%s", aws_lb.app.dns_name)
 }
 ```
 
-Sau khi apply, pipeline có thể lấy URL bằng `terraform output -raw service_url`. Output giúp các bước kiểm tra dùng đúng endpoint do cấu hình tạo ra, tránh chép một địa chỉ thủ công dễ lỗi thời.
+After `apply`, the pipeline can fetch the URL via `terraform output -raw service_url`. Outputs ensure verification steps target the exact endpoint created by the configuration, avoiding manually copied addresses that go stale.
 
-Chỉ công bố các giá trị cần thiết. Output có thể mang thông tin nhạy cảm; đánh dấu `sensitive = true` sẽ hạn chế cách hiển thị trong CLI nhưng không biến state thành kho dữ liệu an toàn tuyệt đối. Không in token, mật khẩu hoặc nội dung secret vào log CI/CD. Với endpoint nội bộ, cần bảo đảm runner thực hiện health check có tuyến mạng và DNS phù hợp.
+Publish only necessary values. Outputs can carry sensitive data; marking `sensitive = true` restricts CLI display, but does not turn state into an absolute vault. Never print tokens, passwords, or secret contents into CI/CD logs. For internal endpoints, verify that the runner performing health checks has appropriate network routing and internal DNS access.
 
-## Thực hiện smoke test sau apply
+## Running post-apply smoke tests
 
-Smoke test là nhóm kiểm tra ngắn để xác nhận dịch vụ có thể thực hiện một số thao tác cơ bản sau triển khai. Nó không thay thế kiểm thử đầy đủ, nhưng có thể phát hiện nhanh lỗi cấu hình, kết nối và khởi động.
+A smoke test is a concise suite of checks confirming the service can perform core operations after deployment. It does not replace full testing, but quickly catches configuration, connectivity, and startup failures.
 
-Ví dụ Bash dưới đây chờ endpoint readiness trả về thành công. Script giả định pipeline đã apply một plan được review và có output `service_url`:
+The Bash example below waits for a readiness endpoint to respond successfully. The script assumes the pipeline has already applied a reviewed plan and exposes the `service_url` output:
 
 ```bash
 #!/usr/bin/env bash
@@ -88,140 +88,140 @@ echo "Service did not become ready: $health_url" >&2
 exit 1
 ```
 
-Trong ví dụ, pipeline chờ tối đa khoảng hai phút rưỡi, với mỗi lần gọi có timeout riêng. `curl --fail` coi phản hồi HTTP lỗi như một lần kiểm tra thất bại. Nếu endpoint trả về nội dung JSON, có thể bổ sung bước phân tích để xác nhận trường `status`, phiên bản hoặc dependency mong đợi thay vì chỉ kiểm tra mã HTTP.
+In this example, the pipeline waits up to roughly two and a half minutes, with per-request timeouts. `curl --fail` treats HTTP error responses as check failures. If the endpoint returns JSON, add payload parsing to verify the expected `status` field, version, or dependency states instead of checking only the HTTP status code.
 
-Health endpoint cần có hợp đồng rõ ràng:
+Health endpoints should adhere to clear contracts:
 
-- **Liveness:** cho biết tiến trình còn sống và có thể tiếp tục chạy hay cần được khởi động lại. Liveness không nên thất bại chỉ vì một dependency tạm thời mất kết nối nếu việc restart không giúp ích.
-- **Readiness:** cho biết instance có đủ điều kiện nhận traffic hay chưa. Readiness có thể kiểm tra các dependency bắt buộc, migration hoặc trạng thái khởi tạo.
-- **Startup:** cho biết ứng dụng đã hoàn thành giai đoạn khởi động dài hay chưa, nếu nền tảng triển khai hỗ trợ loại probe này.
+- **Liveness:** indicates whether the process is alive and can keep running or needs restarting. Liveness should not fail solely because a temporary dependency drops if restarting the process will not help.
+- **Readiness:** indicates whether the instance is eligible to receive traffic. Readiness can check mandatory dependencies, migrations, or initialization status.
+- **Startup:** indicates whether the application has finished a slow startup phase, if the platform supports this probe type.
 
-Không dùng cùng một endpoint cho mọi mục đích nếu ý nghĩa của các tín hiệu khác nhau. Ví dụ, database tạm thời gián đoạn có thể làm readiness thất bại để ngừng gửi traffic, nhưng chưa chắc cần restart tiến trình liên tục.
+Do not reuse the same endpoint for every purpose when their signal meanings differ. For instance, a transient database blip should fail readiness to stop sending traffic, without necessarily triggering continuous process restarts.
 
-Một health check chỉ trả về HTTP 200 cũng có thể chưa đủ. Ứng dụng có thể trả 200 dù kết nối database lỗi hoặc một nghiệp vụ quan trọng không thực hiện được. Cần chọn endpoint và nội dung phản hồi phản ánh đúng tiêu chí sẵn sàng của dịch vụ.
+A health check returning HTTP 200 alone can also be insufficient. An application might return 200 even when database connectivity is broken or a core workflow fails. Choose endpoints and response checks that reflect true service readiness.
 
-## Kiểm tra kết nối từ đúng vị trí
+## Verifying connectivity from the right vantage point
 
-Kiểm tra mạng phải xuất phát từ nơi người dùng hoặc hệ thống phụ thuộc sẽ truy cập. Với endpoint công khai, có thể kiểm tra từ runner bên ngoài mạng riêng hoặc từ hệ thống synthetic monitoring. Với endpoint private, runner phải có tuyến mạng, DNS nội bộ và danh tính phù hợp.
+Network checks must originate from where users or dependent systems actually connect. For public endpoints, test from external runners or synthetic monitoring systems. For private endpoints, the runner must possess proper network routing, internal DNS resolution, and identity.
 
-Một trình tự kiểm tra hữu ích:
+A helpful verification sequence:
 
-1. **DNS:** tên dịch vụ phân giải về địa chỉ mong đợi trong resolver của client.
-2. **TCP:** kết nối đến đúng port có thể thiết lập; security group, firewall, route table và network ACL cho phép lưu lượng.
-3. **TLS:** handshake thành công, hostname khớp chứng chỉ, chứng chỉ còn hạn và chuỗi tin cậy đầy đủ.
-4. **HTTP:** endpoint trả về status code và header phù hợp.
-5. **Ứng dụng:** payload thể hiện đúng trạng thái, phiên bản hoặc thông tin cần kiểm tra.
-6. **Dependency:** các thành phần bắt buộc như database, cache và message broker có thể được sử dụng.
+1. **DNS:** the service hostname resolves to the expected address on the client's resolver.
+2. **TCP:** a connection to the expected port succeeds; security groups, firewalls, route tables, and network ACLs permit traffic.
+3. **TLS:** handshake succeeds, hostname matches certificate, certificate is valid/unexpired, and trust chain is complete.
+4. **HTTP:** endpoint returns expected status codes and headers.
+5. **Application:** payload reflects expected status, version, or check fields.
+6. **Dependencies:** required components such as databases, caches, and message brokers are usable.
 
-Không kết luận DNS hoặc mạng hỏng chỉ từ một lần kiểm tra. Cache DNS, propagation, proxy, VPN và resolver của từng môi trường có thể làm kết quả khác nhau. Ghi lại thời điểm, vị trí chạy, hostname, địa chỉ phân giải, port và lỗi cụ thể để so sánh.
+Do not conclude DNS or networking is broken from a single check. DNS caching, propagation, proxies, VPNs, and environment-specific resolvers can produce varying results. Record timestamp, execution vantage point, hostname, resolved IP, port, and exact error details for comparison.
 
-## Kiểm tra chức năng và tương thích sau triển khai
+## Functional and compatibility checks after deployment
 
-Sau smoke test, chạy một tập kiểm thử nhỏ cho luồng quan trọng. Ví dụ với một dịch vụ quản lý đơn hàng, kiểm tra có thể gồm:
+After smoke tests pass, run a small test suite covering critical paths. For example, for an order management service, checks might include:
 
-- Gọi API đọc trạng thái hệ thống bằng tài khoản kiểm thử.
-- Tạo một bản ghi thử có định danh riêng.
-- Đọc lại bản ghi và xác nhận dữ liệu đúng.
-- Kiểm tra quyền truy cập của tài khoản không được phép.
-- Xóa dữ liệu thử hoặc đánh dấu dữ liệu đó để dọn dẹp an toàn.
+- Querying system status via API using a test account.
+- Creating a test record with a dedicated test identifier.
+- Reading back the record and verifying data accuracy.
+- Verifying that unauthorized accounts are denied access.
+- Deleting the test record or tagging it for safe cleanup.
 
-Kiểm thử phải có tính lặp lại và không gây tác động lên dữ liệu thật. Dùng tenant, namespace, project hoặc tài khoản thử riêng; tránh chạy giao dịch tài chính hoặc gửi thông báo thật trong smoke test.
+Tests must be repeatable and must not impact real customer data. Use dedicated test tenants, namespaces, projects, or accounts; avoid executing real financial transactions or sending real user notifications during smoke tests.
 
-Khi triển khai phiên bản ứng dụng mới cùng thay đổi hạ tầng, cần kiểm tra tương thích giữa hai phía. Ví dụ, ứng dụng mới có thể yêu cầu biến môi trường hoặc quyền IAM mới; schema database có thể chưa được migrate; secret đã được đổi nhưng workload chưa reload. Apply thành công cho cả resource hạ tầng vẫn không chứng minh các điều kiện tương thích này đã được đáp ứng.
+When deploying a new application version alongside infrastructure changes, verify compatibility between both sides. For example, the new app may require new environment variables or IAM permissions; database schemas may not yet be migrated; or a rotated secret may not have reloaded in the workload. A successful apply of all infrastructure resources does not prove those compatibility conditions are satisfied.
 
-## Dùng precondition, postcondition và check đúng phạm vi
+## Using `precondition`, `postcondition`, and `check` within their proper scope
 
-Terraform có các cơ chế kiểm tra điều kiện trong cấu hình:
+Terraform provides built-in condition checks in configurations:
 
-- `precondition` xác nhận điều kiện đầu vào trước khi Terraform thực hiện một thao tác liên quan.
-- `postcondition` xác nhận thuộc tính của resource hoặc data source sau khi Terraform nhận kết quả từ provider.
-- `check` block đánh giá các assertion để phát hiện điều kiện không đạt.
+- `precondition` validates input assumptions before Terraform performs a related operation.
+- `postcondition` validates attributes of a resource or data source after Terraform receives provider results.
+- `check` blocks evaluate assertions to warn when conditions fail.
 
-Các cơ chế này hữu ích để kiểm tra giả định mà Terraform có thể quan sát, chẳng hạn một thuộc tính bắt buộc có giá trị hoặc một data source trả về thông tin mong đợi. Tuy nhiên, `postcondition` trên resource thường kiểm tra dữ liệu provider trả về, không tự chứng minh ứng dụng đang xử lý request của người dùng. `check` block có tính chất cảnh báo khi assertion không đạt; không dùng nó thay cho cổng triển khai bắt buộc phải dừng pipeline. Nếu cần điều kiện chặn, hãy dùng bước kiểm tra trong pipeline với mã thoát thất bại rõ ràng hoặc cơ chế điều phối triển khai có gate.
+These mechanisms are useful for validating assumptions Terraform can observe, such as ensuring a required attribute is populated or a data source returns expected metadata. However, resource `postcondition` checks evaluate provider-returned data—they do not prove the application is handling user requests. `check` blocks emit warnings when assertions fail; never use them as a substitute for blocking deployment gates. When blocking enforcement is required, use pipeline verification steps with explicit non-zero exit codes or deployment orchestration gates.
 
-Ví dụ, một điều kiện kiểm tra giá trị đầu ra của resource có thể giúp phát hiện cấu hình thiếu endpoint:
+For example, a condition verifying a resource output attribute can catch missing endpoints:
 
 ```hcl
 resource "aws_lb" "app" {
-  # Các thuộc tính cấu hình load balancer được khai báo tại đây.
+  # Load balancer configuration attributes are declared here.
 
   lifecycle {
     postcondition {
       condition     = self.dns_name != ""
-      error_message = "Load balancer phải có DNS name."
+      error_message = "Load balancer must have a DNS name."
     }
   }
 }
 ```
 
-Điều kiện trên chỉ kiểm tra thuộc tính `dns_name` do provider trả về. Nó không kiểm tra listener có nhận traffic hay target group có healthy target hay không. Những điều đó cần health check hoặc truy vấn trạng thái chuyên biệt sau khi resource đã được tạo.
+The condition above only checks the `dns_name` attribute returned by the provider. It does not check whether the listener accepts traffic or whether the target group has healthy targets. Those require external health checks or dedicated status queries after the resource is created.
 
-## Tổ chức cổng kiểm tra trong CI/CD
+## Structuring verification gates in CI/CD
 
-Một pipeline triển khai nên chia các bước theo mục đích và giữ lại bằng chứng của mỗi bước:
+A deployment pipeline should organize stages by purpose and preserve evidence at every step:
 
-| Giai đoạn | Việc thực hiện | Điều kiện đi tiếp |
+| Stage | Activities | Gate to proceed |
 |---|---|---|
-| Kiểm tra cấu hình | Format, validate, kiểm tra policy và review plan | Cấu hình và thay đổi được chấp thuận |
-| Apply | Áp dụng plan đã được review | Terraform/provider báo hoàn tất |
-| Kiểm tra hạ tầng | Kiểm tra thuộc tính resource, route, listener và security | Resource đạt tiêu chí hạ tầng |
-| Smoke test | DNS, TCP, TLS và readiness endpoint | Endpoint phản hồi đúng trong thời hạn |
-| Kiểm tra chức năng | Chạy một số luồng nghiệp vụ không phá hủy | Kết quả và dữ liệu kiểm tra đúng |
-| Theo dõi sau triển khai | Quan sát log, metric, alert và lỗi người dùng | Không có tín hiệu vượt ngưỡng trong thời gian quan sát |
+| Config checks | Format, validate, policy checks, and plan review | Configuration and changes approved |
+| Apply | Execute the reviewed plan | Terraform/provider reports completion |
+| Infrastructure checks | Verify resource attributes, routes, listeners, and security | Resources meet infrastructure criteria |
+| Smoke test | DNS, TCP, TLS, and readiness endpoint | Endpoint responds accurately within timeout |
+| Functional checks | Execute non-destructive core business flows | Test outcomes and data verified |
+| Post-deploy observation | Monitor logs, metrics, alerts, and user errors | No threshold breaches during observation window |
 
-Nếu smoke test hoặc kiểm tra chức năng thất bại, pipeline nên dừng promotion sang môi trường tiếp theo và lưu log cần thiết. Không tự động chạy lại `terraform apply` nhiều lần như một cách chữa mọi lỗi: lỗi runtime có thể không liên quan đến HCL, còn apply lặp lại có thể tạo thêm thay đổi hoặc làm khó việc điều tra.
+If smoke tests or functional checks fail, the pipeline should halt promotion to subsequent environments and preserve relevant logs. Do not automatically rerun `terraform apply` repeatedly as a universal fix: runtime failures may be unrelated to HCL, and repeated applies can introduce extra changes or obscure root-cause investigation.
 
-Rollback cũng cần được thiết kế theo loại thay đổi. Với thay đổi cấu hình ứng dụng, có thể triển khai lại phiên bản trước. Với thay đổi hạ tầng, rollback có thể cần một plan mới để khôi phục thuộc tính cũ. Với thay đổi schema dữ liệu, quay lại phiên bản ứng dụng trước có thể không an toàn nếu migration không tương thích ngược. Hãy xác định chiến lược rollback hoặc roll-forward trước khi triển khai thay đổi có rủi ro.
+Rollbacks must also be designed per change type. For application configuration changes, redeploying the previous version may work. For infrastructure changes, rolling back may require generating a new plan to restore prior attributes. For data schema changes, reverting the application may be unsafe if migrations are not backward-compatible. Define rollback or roll-forward strategies before deploying risky changes.
 
-Một triển khai có thể dùng canary hoặc blue-green để giới hạn phạm vi ảnh hưởng. Khi đó, chỉ chuyển thêm traffic sau khi nhóm instance mới vượt qua readiness, smoke test và các chỉ số quan sát ban đầu. Health check của load balancer cần được cấu hình đồng bộ với tiêu chí readiness của ứng dụng.
+Deployments can use canary or blue-green patterns to limit blast radius. Shift additional traffic only after the new instances pass readiness, smoke tests, and initial observability checks. Load balancer health checks must align with application readiness criteria.
 
-## Theo dõi sau khi pipeline báo thành công
+## Monitoring after the pipeline reports success
 
-Kiểm tra ngay sau apply chỉ là một lát cắt theo thời gian. Một dịch vụ có thể sẵn sàng lúc kiểm tra nhưng lỗi sau vài phút do tải tăng, connection pool cạn, quota bị chạm hoặc job nền thất bại.
+Checks immediately after `apply` represent only a snapshot in time. A service can appear healthy during initial checks and fail minutes later under rising traffic, connection pool exhaustion, quota limits, or failing background jobs.
 
-Cần quan sát tối thiểu:
+Monitor at a minimum:
 
-- **Availability:** tỷ lệ request thành công hoặc số lần probe thất bại.
-- **Latency:** thời gian phản hồi, đặc biệt là percentile cao như p95 và p99.
-- **Errors:** HTTP 5xx, exception, timeout và lỗi dependency.
-- **Saturation:** CPU, memory, disk, connection pool, worker queue và giới hạn dịch vụ.
-- **Business signals:** số giao dịch hoàn tất, tác vụ bị bỏ dở hoặc độ trễ xử lý hàng đợi.
+- **Availability:** request success rate or probe failure counts.
+- **Latency:** response times, especially high percentiles such as p95 and p99.
+- **Errors:** HTTP 5xx responses, exceptions, timeouts, and dependency errors.
+- **Saturation:** CPU, memory, disk, connection pools, worker queues, and service limits.
+- **Business signals:** completed transactions, abandoned workflows, or queue processing lag.
 
-Đặt ngưỡng và thời gian quan sát dựa trên SLO hoặc tiêu chí vận hành của dịch vụ. Nếu chưa có SLO, hãy thống nhất tiêu chí tối thiểu trước khi dùng kết quả kiểm tra để tự động promotion. Lưu lại phiên bản ứng dụng, commit cấu hình, run ID của pipeline, thời điểm apply và kết quả smoke test để có thể liên hệ sự cố với lần triển khai.
+Set thresholds and observation windows based on service SLOs or operational criteria. If no SLO exists yet, agree on baseline criteria before allowing check results to drive automated promotion. Record application version, config commit, pipeline run ID, apply timestamp, and smoke test results so incidents can be correlated to deployments.
 
-## Khi kiểm tra thất bại: điều tra theo lớp
+## When verification fails: investigate by layer
 
-Khi apply thành công nhưng dịch vụ không hoạt động, hãy xử lý theo thứ tự:
+When `apply` succeeds but the service does not work, investigate systematically:
 
-1. **Xác nhận phạm vi:** xác định endpoint, môi trường, workspace, phiên bản ứng dụng và vị trí client đang kiểm tra.
-2. **Đọc kết quả apply:** xem resource nào thay đổi, output nào được tạo và có cảnh báo nào từ provider.
-3. **Kiểm tra resource:** xem trạng thái instance, listener, target group, DNS record, route và security policy.
-4. **Kiểm tra đường truyền:** kiểm tra DNS, TCP, TLS, proxy, firewall và route từ đúng mạng.
-5. **Kiểm tra ứng dụng:** xem process, container, readiness, log khởi động và biến môi trường.
-6. **Kiểm tra dependency:** xác nhận database, secret store, queue, cache và dịch vụ bên ngoài.
-7. **So sánh với phiên bản trước:** xem thay đổi cấu hình, image, secret, IAM policy hoặc schema.
-8. **Chọn hành động:** sửa đúng lớp gây lỗi, triển khai lại có kiểm soát và lặp lại toàn bộ kiểm tra liên quan.
+1. **Confirm scope:** identify target endpoint, environment, workspace, application version, and client test location.
+2. **Inspect apply output:** review which resources changed, which outputs were generated, and any provider warnings.
+3. **Inspect resources:** check instance, listener, target group, DNS record, route, and security policy statuses.
+4. **Inspect network path:** test DNS, TCP, TLS, proxies, firewalls, and routes from the appropriate network.
+5. **Inspect application:** review processes, containers, readiness, startup logs, and environment variables.
+6. **Inspect dependencies:** verify databases, secret stores, queues, caches, and external services.
+7. **Compare with previous version:** inspect changes to config, images, secrets, IAM policies, or schemas.
+8. **Take corrective action:** fix the failing layer, redeploy in a controlled manner, and rerun all relevant checks.
 
-Giữ nguyên log, plan đã áp dụng và bằng chứng từ health check. Tránh xóa resource hoặc chạy lệnh state thủ công khi chưa hiểu quan hệ giữa Terraform state và hạ tầng thực tế. Nếu cần thay đổi thủ công để khôi phục dịch vụ, ghi nhận thay đổi và thực hiện quy trình reconcile/drift phù hợp sau đó.
+Preserve logs, the applied plan, and health check evidence. Avoid deleting resources or running manual state commands before understanding the relationship between Terraform state and live infrastructure. If manual changes are required to restore service, document the action and follow up with proper drift reconciliation.
 
-## Checklist hoàn tất triển khai
+## Deployment completion checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 |---|---|
-| Terraform đã áp dụng đúng kế hoạch? | Plan được duyệt, apply result và state |
-| Endpoint có thể truy cập từ đúng vị trí? | DNS, TCP và TLS check |
-| Ứng dụng đã sẵn sàng? | Readiness check đạt trong thời hạn |
-| Luồng quan trọng có hoạt động? | Smoke test hoặc integration test thành công |
-| Dependency có đáp ứng? | Trạng thái và log của database, queue, cache hoặc API |
-| Chất lượng dịch vụ ổn định? | Metric, log, alert trong khoảng quan sát |
-| Có thể điều tra và khôi phục? | Run ID, phiên bản, log và kế hoạch rollback/roll-forward |
+| Did Terraform apply the intended plan? | Approved plan, apply result, and state |
+| Is the endpoint reachable from the right location? | DNS, TCP, and TLS checks |
+| Is the application ready? | Readiness check passing within deadline |
+| Do critical flows work? | Passing smoke test or integration test |
+| Are dependencies responsive? | Status and logs for database, queue, cache, or APIs |
+| Is service quality stable? | Metrics, logs, and alerts over the observation window |
+| Can we investigate and recover? | Run ID, version, logs, and rollback/roll-forward plan |
 
-## Tự kiểm tra
+## Self-check
 
-1. `terraform apply` báo hoàn tất nhưng load balancer không có healthy target. Những lớp nào cần kiểm tra?
-2. Vì sao `terraform output` có URL không chứng minh người dùng truy cập được dịch vụ?
-3. Readiness và liveness khác nhau như thế nào? Vì sao không nên dùng chúng thay thế nhau?
-4. Khi nào nên dùng `postcondition`, và vì sao nó không thay thế smoke test từ bên ngoài?
-5. Nếu smoke test thất bại sau apply, vì sao không nên mặc định chạy lại apply hoặc rollback toàn bộ hạ tầng?
+1. `terraform apply` reports completion, yet the load balancer shows zero healthy targets. Which layers must be checked?
+2. Why does `terraform output` returning a URL not prove users can access the service?
+3. How do readiness and liveness differ? Why should they not be used interchangeably?
+4. When should `postcondition` be used, and why does it not replace external smoke tests?
+5. If smoke tests fail after `apply`, why shouldn't you blindly rerun `apply` or roll back the entire infrastructure by default?
 
-Người học hoàn thành bài này khi có thể giải thích giới hạn của kết quả apply, thiết kế các bước kiểm chứng phù hợp với từng lớp của dịch vụ và tổ chức pipeline chỉ promotion khi hạ tầng, ứng dụng và luồng quan trọng đã đáp ứng tiêu chí vận hành.
+Learners complete this lesson when they can explain the limits of `apply` results, design verification checks tailored to each service layer, and structure pipelines to promote deployments only after infrastructure, application, and critical flows meet operational criteria.

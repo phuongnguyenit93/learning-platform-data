@@ -1,140 +1,140 @@
-# Giữ bản gốc và dấu vết của thay đổi khi cần đối soát
+# Preserving Raw Values and Change Trails for Reconciliation
 
-Chuẩn hóa dữ liệu thường làm đầu vào dễ sử dụng hơn: xóa khoảng trắng thừa, thống nhất trạng thái, chuyển chuỗi tiền thành kiểu số, quy đổi thời gian về một mốc chuẩn và bổ sung thông tin từ bảng tham chiếu. Nhưng sau nhiều bước biến đổi, nếu báo cáo doanh thu bị lệch, câu hỏi khó nhất lại là: **số liệu này đã được tạo ra từ bản ghi gốc nào, áp dụng quy tắc gì, và dữ liệu đã thay đổi ở đâu?**
+Data normalization typically makes inputs easier to consume: stripping extra spaces, standardizing statuses, parsing currency strings into numbers, converting timestamps to a canonical point, and enriching from lookup tables. Yet after several transformation steps, when a revenue report disagrees with expectations, the hardest question is: **which raw records produced this figure, which rules were applied, and where did the data change?**
 
-Ví dụ, nguồn gửi `" paid "`, hệ thống lưu `PAID`; nguồn gửi `2026-11-29T00:05:00+07:00`, hệ thống lưu `2026-11-28T17:05:00Z`. Hai phép chuẩn hóa có thể đúng, nhưng nếu chỉ còn giá trị sau xử lý, ta không dễ biết nguồn đã gửi gì, quy tắc nào được áp dụng hay vì sao một bản ghi bị cách ly. **Giữ bản gốc và dấu vết thay đổi** giúp truy vết, đối soát, tính lại kết quả sau khi sửa quy tắc và giải thích được báo cáo.
+For example, a source sends `" paid "` and the system stores `PAID`; the source sends `2026-11-29T00:05:00+07:00` and the system stores `2026-11-28T17:05:00Z`. Both normalizations may be correct, yet if only the processed values remain, it is hard to see what the source actually sent, which rule ran, or why a record was quarantined. **Preserving raw data and change trails** enables traceability, reconciliation, recomputation after rule fixes, and explainable reporting.
 
-Trong chương **Chuẩn hóa dữ liệu** của module **DATA_PROCESSING**, bài này kết nối kỹ thuật chuẩn hóa với các thao tác **lọc, biến đổi, gom nhóm, join và tổng hợp** bằng Java Collections và Stream API. Cùng một nguyên tắc truy vết còn cần thiết cho xử lý **batch, streaming và phân tán** khi phải phục hồi trạng thái, xử lý cửa sổ thời gian, điều tiết tải, phát lại dữ liệu lỗi và kiểm chứng kết quả.
+Within the **Data Normalization** chapter of **DATA_PROCESSING**, this lesson connects normalization with **filtering, transformation, grouping, joining, and aggregation** using Java Collections and the Stream API. The same lineage principles apply to **batch, streaming, and distributed** execution when recovering state, handling time windows, managing backpressure, replaying failed data, and verifying results.
 
-## 1. Phân biệt bản gốc, bản chuẩn hóa và dấu vết xử lý
+## 1. Distinguishing Raw Data, Normalized Data, and Processing Lineage
 
-Một thiết kế dễ đối soát thường phân biệt ba loại dữ liệu:
+An easily reconcilable design usually distinguishes three data layers:
 
-| Thành phần | Lưu điều gì? | Mục đích chính | Ví dụ |
+| Layer | What is stored? | Primary purpose | Example |
 | --- | --- | --- | --- |
-| **Bản gốc (raw)** | Dữ liệu đúng như đã nhận, kèm nguồn và vị trí/phiên bản nguồn | Đối chiếu với đầu vào, điều tra lỗi, xử lý lại | Dòng `E-1, paid ,100000,2026-11-29T00:05:00+07:00` |
-| **Bản chuẩn hóa (normalized/curated)** | Trường được parse, kiểm tra, thống nhất kiểu và ý nghĩa theo quy tắc | Lọc, join, group, tổng hợp ổn định | `eventId=E-1`, `status=PAID`, `amount=100000`, `eventTime=2026-11-28T17:05:00Z` |
-| **Dấu vết xử lý (audit/lineage)** | Bản gốc nào sinh bản nào, phiên bản quy tắc, quyết định nhận/loại, thay đổi và lỗi | Giải thích kết quả, truy ngược và kiểm chứng các bước | `sourceRef`, `ruleVersion`, `rawHash`, `decision=ACCEPTED`, danh sách trường đã đổi |
+| **Raw data (raw)** | Data exactly as received, with source and source position/version | Reconcile against input, investigate errors, reprocess | Row `E-1, paid ,100000,2026-11-29T00:05:00+07:00` |
+| **Normalized data (normalized/curated)** | Fields parsed, validated, and unified in type and meaning per rules | Stable filtering, joining, grouping, aggregation | `eventId=E-1`, `status=PAID`, `amount=100000`, `eventTime=2026-11-28T17:05:00Z` |
+| **Processing trail (audit/lineage)** | Which raw records produced which outputs, rule versions, accept/reject decisions, changes, and errors | Explain outputs, trace backward, verify each step | `sourceRef`, `ruleVersion`, `rawHash`, `decision=ACCEPTED`, changed-fields list |
 
-Ba loại này **không phải ba bản sao giống hệt nhau**. Bản gốc giúp giữ bằng chứng đầu vào; bản chuẩn hóa phục vụ tính toán; dấu vết nối chúng lại với nhau bằng định danh và quyết định có thể giải thích.
+These three layers are **not three identical copies**. Raw data preserves input evidence; normalized data powers computation; the audit trail links them together with explainable identifiers and decisions.
 
 ```mermaid
 flowchart LR
-    A["Nguồn: file, API, CDC, event"] --> B["Ghi bản gốc + sourceRef"]
-    B --> C["Parse và kiểm tra schema"]
-    C -->|"Đạt"| D["Chuẩn hóa và biến đổi"]
-    C -->|"Sai"| X["Cách ly + reasonCode"]
-    D --> E["Khử trùng, lọc, join, group, sum"]
-    E --> F["Kết quả có khóa + metricVersion"]
-    C -.-> G["Dấu vết quyết định"]
+    A["Source: file, API, CDC, event"] --> B["Store raw + sourceRef"]
+    B --> C["Parse and validate schema"]
+    C -->|"Pass"| D["Normalize and transform"]
+    C -->|"Fail"| X["Quarantine + reasonCode"]
+    D --> E["Deduplicate, filter, join, group, sum"]
+    E --> F["Outputs with key + metricVersion"]
+    C -.-> G["Decision trail"]
     D -.-> G
     E -.-> G
     F -.-> G
     G -.-> B
 ```
 
-Đối với hệ thống nhỏ, ba nhóm có thể là những cấu trúc dữ liệu trong một chương trình. Khi cần độ bền và đối soát sau sự cố, bản gốc, bản chuẩn hóa và dấu vết phải được ghi vào nơi lưu phù hợp, có cơ chế commit và chính sách giữ dữ liệu rõ ràng.
+In small programs, these three layers may simply be data structures in one process. When durability and post-incident reconciliation are needed, raw records, normalized records, and lineage must be persisted to appropriate storage with commit guarantees and clear retention policies.
 
-## 2. Vì sao không được chỉ lưu bản đã chuẩn hóa?
+## 2. Why Must You Not Store Only Normalized Data?
 
-Hãy xét một tập đơn hàng từ đối tác. Bước chuẩn hóa đầu tiên dùng quy tắc `status.trim().toUpperCase()`, sau đó chọn `PAID` để tính doanh thu. Một tuần sau, đối tác thông báo đã gửi nhầm giá trị `PAID_BACK` nhưng hệ thống hiểu đó là trạng thái không hợp lệ. Nếu chỉ lưu kết quả cuối, ta có thể không biết **bao nhiêu bản ghi đã bị bỏ**, từ nguồn nào và cách đọc lại cho đúng.
+Consider partner orders. An initial normalization step applies `status.trim().toUpperCase()`, then selects `PAID` for revenue. A week later, the partner reports they mistakenly sent `PAID_BACK`, which the system treated as an invalid status. If only final outputs were kept, you cannot easily determine **how many records were dropped**, from which source, or how to re-read them properly.
 
-Giữ bản gốc cho phép:
+Keeping raw data enables:
 
-1. **Đối soát với nguồn:** so sánh số dòng, checksum, định danh và giá trị thực sự đã nhận, kể cả bản ghi sai định dạng.
-2. **Giải thích quyết định:** trả lời vì sao `E-102` được giữ, `E-103` bị cách ly hoặc `E-104` bị loại khỏi doanh thu.
-3. **Tái xử lý có kiểm soát (replay/reprocessing):** chạy lại tập dữ liệu gốc bằng quy tắc mới và so sánh đầu ra trước/sau.
-4. **Khắc phục lỗi sau phát hành:** khôi phục dữ liệu đã bị chuẩn hóa nhầm, như mất số 0 đầu của mã định danh, đổi múi giờ sai hoặc làm tròn tiền không đúng.
-5. **Chứng minh tính đầy đủ:** xác nhận không mất bản ghi giữa nơi nhận, bộ lọc, phép join, phép tổng và nơi ghi kết quả.
+1. **Source reconciliation:** compare row counts, checksums, identifiers, and actual received values, including malformed records.
+2. **Explaining decisions:** answer why `E-102` was kept, `E-103` was quarantined, or `E-104` was excluded from revenue.
+3. **Controlled reprocessing (replay):** re-run the raw dataset under updated rules and diff outputs before and after.
+4. **Post-release bug recovery:** repair data corrupted by bad normalization—such as stripped leading zeros on IDs, wrong timezone shifts, or improper monetary rounding.
+5. **Proving completeness:** confirm no records vanished between ingestion, filters, joins, sums, and output sinks.
 
-Tuy nhiên, giữ bản gốc **không có nghĩa lưu vô hạn mọi dữ liệu**. Hợp đồng cần cân bằng thời hạn đối soát với quyền riêng tư, dung lượng, yêu cầu xóa dữ liệu và quyền truy cập. Bản gốc có thể chứa thông tin nhạy cảm chưa được che hoặc chuẩn hóa, nên cần được bảo vệ chặt hơn dữ liệu báo cáo.
+However, keeping raw data **does not mean retaining everything indefinitely**. Contracts must balance reconciliation windows against privacy, storage cost, deletion requests, and access controls. Raw records may contain unmasked or unnormalized sensitive fields and therefore require stricter protection than reporting tables.
 
-### 2.1. “Nguyên vẹn” cần được định nghĩa chính xác
+### 2.1. "Intact" Must Be Defined Precisely
 
-Giữ một đối tượng đã parse thành JSON mới **không hẳn tương đương** giữ payload gốc: thứ tự trường, khoảng trắng, cách viết số, encoding hoặc trường không được nhận diện có thể đã thay đổi.
+Keeping an object re-serialized into fresh JSON is **not necessarily equivalent** to keeping the original payload: field ordering, whitespace, number formatting, encoding, or unrecognized fields may have changed.
 
-- Nếu cần đối chiếu byte-for-byte, lưu **chuỗi byte nhận được**, định dạng/encoding, checksum và thông tin nguồn. Chuyển từ bytes sang `String` có thể đã làm mất khác biệt về encoding nếu giải mã lỗi.
-- Nếu hợp đồng chỉ yêu cầu đối chiếu ý nghĩa của bản ghi, có thể lưu biểu diễn được chuẩn hóa có kiểm soát; vẫn phải nêu rõ không giữ được mọi byte gốc.
-- Nếu file có thể bị thay thế, `fileName + lineNumber` **chưa phải địa chỉ bền vững**. Nên gắn phiên bản file, object version hoặc content hash của snapshot, cộng vị trí dòng/byte.
-- Với broker, `(topic, partition, offset)` định danh **vị trí trong log**, còn `eventId` định danh sự kiện nghiệp vụ theo hợp đồng nguồn. Hai khóa này phục vụ hai cách truy vết khác nhau.
+- When byte-for-byte reconciliation is required, store the **received byte sequence**, format/encoding, checksum, and source metadata. Converting bytes into a `String` may already have erased encoding differences if decoding failed.
+- When the contract only requires semantic record reconciliation, you may store a controlled canonical representation while documenting that exact original bytes are not retained.
+- If files can be overwritten, `fileName + lineNumber` **is not a durable address**. Attach file version, object version, or snapshot content hash alongside line/byte offset.
+- For message brokers, `(topic, partition, offset)` identifies **position in the log**, whereas `eventId` identifies the business event per source contract. These two keys serve different tracing purposes.
 
-Khi nguồn có chữ ký số hoặc checksum, cần ghi rõ **thuật toán, phạm vi byte được băm/ký và nơi tin cậy để đối chiếu**. Một hash trùng khớp giúp kiểm tra tính toàn vẹn, nhưng **hash tự tính và tự lưu ở cùng một nơi không tự chứng minh nguồn phát dữ liệu đáng tin hoặc dữ liệu chưa bị sửa có chủ ý**.
+When sources provide digital signatures or checksums, document **the algorithm, exact byte range hashed/signed, and trusted verification anchor**. A matching hash checks integrity, yet **a self-computed hash stored in the same place does not by itself prove the sender is authentic or that data was not intentionally altered**.
 
-## 3. Những metadata nào cần đi cùng bản gốc?
+## 3. Which Metadata Should Accompany Raw Data?
 
-Một dấu vết tốt bắt đầu từ lúc thu thập, trước khi biết bản ghi có hợp lệ hay không.
+A solid audit trail starts at ingestion, before knowing whether a record is valid.
 
-| Metadata | Ví dụ | Dùng để làm gì? |
+| Metadata | Example | Purpose |
 | --- | --- | --- |
-| `sourceSystem` | `payment-partner-A` | Xác định hệ thống phát dữ liệu |
-| `sourceRef` | `file-version=42, line=17` hoặc `(topic, partition, offset)` | Tìm đúng vị trí đầu vào đã nhận |
-| `ingestedAt` | `2026-11-29T03:15:00Z` | Đo lúc nhận, phân biệt với lúc giao dịch xảy ra |
-| `rawHash` | SHA-256 trên payload gốc | Kiểm tra nội dung raw còn khớp không |
-| `schemaVersion` | `payment-event.v2` | Biết cách parse và giải thích trường |
-| `eventId`/`businessKey` | `E-101`/`(tenant, orderId)` | Phát hiện gửi trùng và nối về thực thể nghiệp vụ |
-| `runId`/`attempt` | `batch-20261129-01`/`2` | Phân biệt một lần chạy và lần thử lại |
-| `ruleVersion` | `normalize-v3` | Biết bộ quy tắc biến đổi đã dùng |
-| `referenceSnapshot` | `customers@2026-11-28` | Tái tạo phép join với dữ liệu tham chiếu cùng phiên bản |
-| `decision`/`reasonCode` | `REJECTED / INVALID_AMOUNT` | Giải thích dữ liệu đi đâu và vì sao |
-| `outputKey`/`metricVersion` | `(day, segment)`/`v5` | Liên kết đến kết quả hoặc phiên bản chỉ số |
+| `sourceSystem` | `payment-partner-A` | Identifies the emitting system |
+| `sourceRef` | `file-version=42, line=17` or `(topic, partition, offset)` | Locates the exact received input position |
+| `ingestedAt` | `2026-11-29T03:15:00Z` | Records arrival time, separate from transaction time |
+| `rawHash` | SHA-256 over raw payload | Verifies raw content still matches |
+| `schemaVersion` | `payment-event.v2` | Determines parsing and field interpretation |
+| `eventId`/`businessKey` | `E-101`/`(tenant, orderId)` | Detects redeliveries and links to business entities |
+| `runId`/`attempt` | `batch-20261129-01`/`2` | Distinguishes a run from a retry attempt |
+| `ruleVersion` | `normalize-v3` | Identifies the transformation rule set applied |
+| `referenceSnapshot` | `customers@2026-11-28` | Reproduces joins against the same reference version |
+| `decision`/`reasonCode` | `REJECTED / INVALID_AMOUNT` | Explains where the record went and why |
+| `outputKey`/`metricVersion` | `(day, segment)`/`v5` | Links to outputs or metric definitions |
 
-Không nhất thiết ghi mọi trường cho mọi hệ thống. Cần chọn những trường **đủ để tái dựng quyết định** trong phạm vi nghiệp vụ. `runId` là lần chạy, `eventId` là định danh logic; **không lấy `runId` làm khóa chống trùng** vì cùng sự kiện có thể được xử lý lại ở nhiều run khác nhau.
+Not every system needs all fields. Select fields **sufficient to reconstruct decisions** within business scope. `runId` identifies a run while `eventId` is the logical identity; **never use `runId` as the deduplication key**, because the same event can be reprocessed across runs.
 
-### 3.1. Dấu vết thay đổi ở mức bản ghi và mức trường
+### 3.1. Record-Level and Field-Level Change Trails
 
-**Lineage mức bản ghi** trả lời “bản ghi kết quả này đến từ những bản ghi gốc nào?”. **Lineage mức trường** trả lời “trường này được tính từ trường nguồn nào, theo quy tắc nào?”. Ví dụ:
+**Record-level lineage** answers "which raw records produced this output record?". **Field-level lineage** answers "which source field produced this field, and by which rule?". For example:
 
-| Giá trị gốc | Giá trị chuẩn | Quy tắc | Cần lưu gì? |
+| Raw value | Canonical value | Rule | What to store? |
 | --- | --- | --- | --- |
-| `" paid "` | `PAID` | `trim`, `toUpperCase(Locale.ROOT)` | `field=status`, before/after hoặc mã quy tắc |
-| `" 100000 "` | `BigDecimal("100000")` | Xóa khoảng trắng, parse số tiền nguyên VND | Trường nguồn, đơn vị và phiên bản quy tắc |
-| `2026-11-29T00:05:00+07:00` | `2026-11-28T17:05:00Z` | `OffsetDateTime -> Instant` | Giữ event time gốc và zone/offset |
-| `customerId=C1` | `segment=VIP` | Join snapshot phân khúc | Khóa join và phiên bản bảng tham chiếu |
+| `" paid "` | `PAID` | `trim`, `toUpperCase(Locale.ROOT)` | `field=status`, before/after or rule code |
+| `" 100000 "` | `BigDecimal("100000")` | Strip spaces, parse integer VND | Source field, unit, and rule version |
+| `2026-11-29T00:05:00+07:00` | `2026-11-28T17:05:00Z` | `OffsetDateTime -> Instant` | Keep original event time and zone/offset |
+| `customerId=C1` | `segment=VIP` | Join segment snapshot | Join key and reference table version |
 
-Không nên lặp vô điều kiện **toàn bộ giá trị gốc** vào audit log: vừa tốn dung lượng vừa làm tăng nơi chứa dữ liệu nhạy cảm. Một cách thường dùng là lưu `sourceRef`, định danh, mã quy tắc và giá trị trước/sau **chỉ ở những trường cần giải thích**; giữ payload gốc tại vùng dữ liệu có kiểm soát truy cập. Với dữ liệu nhạy cảm, nhật ký có thể chỉ lưu tên trường, loại thay đổi và định danh tham chiếu.
+Avoid unconditionally duplicating **every raw value** into audit logs: it inflates storage and spreads sensitive data. A common pattern records `sourceRef`, identifiers, rule codes, and before/after values **only for fields needing explanation**, keeping full raw payloads in an access-controlled store. For sensitive data, logs can record only field name, change type, and reference ID.
 
-### 3.2. Nhật ký xử lý nên bổ sung, không âm thầm sửa lịch sử
+### 3.2. Processing Logs Should Append, Not Silently Rewrite History
 
-Nếu một lần chạy cũ đã ghi quyết định `REJECTED` và lần chạy mới chấp nhận cùng bản ghi sau khi sửa quy tắc, hãy giữ được **cả hai quyết định theo phiên bản/run**. Việc cập nhật trạng thái hiện hành của bản ghi là cần thiết, nhưng không nên xóa mất thông tin “đã từng bị từ chối vì sao”. Có thể dùng audit log theo kiểu append-only hoặc phiên bản hóa thích hợp, tùy yêu cầu truy vết và chính sách lưu trữ.
+If an earlier run recorded `REJECTED` and a newer run accepts the same record after a rule fix, preserve **both decisions by version/run**. Updating current record status is necessary, yet you should not erase "why it was once rejected." Use an append-only audit log or appropriate versioning depending on audit requirements and retention policies.
 
-## 4. Hợp đồng chuẩn hóa phải bảo toàn điều gì?
+## 4. What Must a Normalization Contract Preserve?
 
-Các thao tác làm sạch có thể thay đổi cách biểu diễn, nhưng không được tự ý đổi **ý nghĩa**.
+Cleaning operations may change representation, yet must never arbitrarily change **semantics**.
 
-| Bước xử lý | Điều cần giữ hoặc kiểm chứng | Rủi ro khi không có dấu vết |
+| Processing step | What to preserve or verify | Risk without lineage |
 | --- | --- | --- |
-| **Parse schema** | Có thể xác định nguồn, vị trí bản ghi; báo lỗi khi thiếu trường | Mất bản ghi lỗi mà không biết nguồn |
-| **Chuẩn hóa chuỗi** | Giữ nguyên định danh nếu ID phân biệt hoa/thường; chỉ chuẩn hóa enum theo hợp đồng | Gộp nhầm hai khách hoặc hai đơn khác nhau |
-| **Chuẩn hóa số** | Đơn vị tiền và độ chính xác; không tự làm tròn khoản tiền không hợp lệ | Tổng doanh thu không khớp nguồn |
-| **Chuẩn hóa thời gian** | Giữ cùng một `Instant`, tách event/ingestion/processing time | Giao dịch bị chuyển sai ngày báo cáo |
-| **Lọc** | Đếm riêng bản ghi hợp lệ nhưng không thuộc chỉ số và bản ghi lỗi | Không thể giải thích chênh lệch số lượng |
-| **Chống trùng** | Cùng logical event chỉ góp kết quả một lần, nhận biết xung đột cùng ID | Retry làm tăng doanh thu |
-| **Join** | Chọn đúng khóa, bội số join và phiên bản tham chiếu | Một giao dịch nhân đôi khi bảng dimension trùng khóa |
-| **Group, aggregate** | Mỗi đóng góp thuộc nhóm được định nghĩa; tổng nhóm khớp tổng đầu vào đủ điều kiện | Không thể truy về giao dịch làm lệch một nhóm |
-| **Ghi kết quả** | Khóa nhóm và phiên bản ổn định; retry không tạo thêm giá trị | Hai lần tính lại tạo hai hàng cùng chỉ số |
+| **Schema parsing** | Identify source and record position; report missing fields | Lose bad records without knowing source |
+| **String normalization** | Preserve ID case if case-sensitive; normalize enums only per contract | Accidentally merge two distinct customers or orders |
+| **Numeric normalization** | Currency unit and precision; never round invalid amounts silently | Revenue totals fail to reconcile with source |
+| **Time normalization** | Preserve exact `Instant`; separate event/ingestion/processing time | Transactions shift to wrong reporting days |
+| **Filtering** | Count valid-but-out-of-scope records separately from invalid records | Cannot explain count discrepancies |
+| **Deduplication** | Same logical event contributes once; detect same-ID conflicts | Retries inflate revenue |
+| **Joining** | Exact keys, join multiplicity, and reference version | Duplicate dimension rows multiply transactions |
+| **Grouping, aggregation** | Every contribution maps to a defined group; group sums match eligible inputs | Cannot trace which transaction skewed a group |
+| **Writing output** | Stable group keys and versions; retries add no extra values | Re-runs create duplicate metric rows |
 
-Với một lần nhận dữ liệu, có thể định nghĩa **các nhánh loại trừ nhau**: `ACCEPTED_UNIQUE`, `DUPLICATE_DELIVERY`, `REJECTED`. Khi đó, trong cùng một phạm vi nguồn/offset/run:
+For a single ingestion batch, you can define **mutually exclusive outcomes**: `ACCEPTED_UNIQUE`, `DUPLICATE_DELIVERY`, and `REJECTED`. Within a single source/offset/run scope:
 
 ```text
 receivedCount = acceptedUniqueCount + duplicateDeliveryCount + rejectedCount
 acceptedUniqueCount = includedByRuleCount + excludedByRuleCount
-sum(groupTotals) = sum(amount của các sự kiện hợp lệ, duy nhất, đủ điều kiện)
+sum(groupTotals) = sum(amount of valid, unique, eligible events)
 ```
 
-Đây là **hợp đồng minh họa**, không phải công thức bất biến cho mọi pipeline. Nếu có trạng thái `PENDING_REFERENCE`, `RETRYING` hay cửa sổ vẫn mở, phải bổ sung các nhánh vào phép đối soát. Khi nhóm theo sliding window chồng nhau, một sự kiện có thể đóng góp vào nhiều cửa sổ; tổng các cửa sổ có thể khác tổng duy nhất của các sự kiện và cần kiểm chứng theo đúng quy tắc cửa sổ.
+This is an **illustrative contract**, not a universal formula for every pipeline. If `PENDING_REFERENCE`, `RETRYING`, or open windows exist, include those branches in reconciliation. With overlapping sliding windows, one event can contribute to multiple windows; the sum across windows differs from the unique-event sum and must be verified against the exact window specification.
 
-## 5. Ví dụ Java 17: giữ raw, ghi audit và đối soát kết quả
+## 5. Java 17 Example: Keeping Raw Data, Recording Audits, and Reconciling Outputs
 
-Ta xét một nguồn CSV tối giản gồm bốn trường `eventId,status,amountVnd,eventTime`. Bài toán: chuẩn hóa trạng thái, số tiền VND và thời gian, chống trùng theo `eventId` của **một nguồn duy nhất**, chỉ tính `PAID`, rồi gom doanh thu theo ngày Việt Nam. Mỗi dòng nhận được luôn có một mục audit, kể cả khi parse thất bại.
+Consider a minimal CSV source with four fields: `eventId,status,amountVnd,eventTime`. Task: normalize status, VND amount, and timestamp, deduplicate by `eventId` from **a single source**, count only `PAID`, and sum revenue by Vietnam day. Every received row gets an audit entry even when parsing fails.
 
-Quy tắc của ví dụ:
+Example rules:
 
-- Chuỗi input được giữ nguyên trong `RawRow`. `sourceRef` là `source#lineNumber`, mô phỏng một file đã chốt phiên bản.
-- Chuẩn hóa ID bằng `trim` theo hợp đồng ví dụ; ID phân biệt chữ hoa/thường. `status` được `trim` và viết hoa.
-- `amountVnd` phải là số nguyên không âm, dùng `BigDecimal`. `eventTime` phải có offset và được chuyển thành `Instant`.
-- Cùng `eventId`, cùng toàn bộ giá trị chuẩn hóa: lần gửi trùng. Cùng `eventId`, giá trị chuẩn hóa khác: cách ly **lần nhận xung đột**, giữ sự kiện đã được nhận trước theo chính sách ví dụ.
-- `CANCELLED` là trạng thái hợp lệ nhưng không góp vào doanh thu. Bản ghi sai schema, tiền âm hoặc timestamp không rõ offset vào nhánh `REJECTED`.
-- Audit lưu mã quyết định, lý do, danh sách trường thay đổi và **SHA-256 của chuỗi raw đã nhận**. Dùng hash để đối chiếu tính toàn vẹn; không coi hash là cách ẩn danh.
+- Raw input strings are preserved in `RawRow`. `sourceRef` is `source#lineNumber`, simulating a versioned file.
+- IDs are normalized with `trim` per sample contract and remain case-sensitive. `status` is trimmed and uppercased.
+- `amountVnd` must be a non-negative integer stored as `BigDecimal`. `eventTime` must include an offset and convert to `Instant`.
+- Same `eventId` with identical normalized fields: duplicate delivery. Same `eventId` with differing normalized fields: quarantine **conflicting delivery**, keeping the earlier accepted event per sample policy.
+- `CANCELLED` is valid yet excluded from revenue. Schema errors, negative amounts, or offset-less timestamps enter `REJECTED`.
+- Audit stores decision code, reason, changed fields list, and **SHA-256 of the received raw string**. Use hashes for integrity checks; never treat hashing as anonymization.
 
 ```java
 import java.math.BigDecimal;
@@ -200,7 +200,7 @@ public class NormalizationTraceDemo {
     }
 
     static Candidate normalize(RawRow raw) {
-        // Chỉ là CSV đơn giản không chứa dấu phẩy được quote.
+        // Simple CSV only, without quoted commas.
         String[] fields = raw.payload().split(",", -1);
         if (fields.length != 4) {
             throw new IllegalArgumentException("COLUMN_COUNT");
@@ -283,7 +283,7 @@ public class NormalizationTraceDemo {
             }
         }
 
-        // Chỉ tổng hợp các sự kiện đã nhận hợp lệ, duy nhất và PAID.
+        // Only aggregate accepted, valid, unique, PAID events.
         Map<LocalDate, BigDecimal> revenueByDay = acceptedById.values()
             .stream().filter(e -> e.status().equals("PAID"))
             .collect(Collectors.groupingBy(
@@ -308,7 +308,7 @@ public class NormalizationTraceDemo {
         BigDecimal actual = revenueByDay.values().stream()
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // Cân đối theo phạm vi một file/snapshot đã nhận.
+        // Reconcile within the scope of one received file/snapshot.
         if (rawStore.size() != auditLog.size()
                 || rawStore.size() != acceptedById.size() + duplicates + rejected
                 || acceptedById.size() != included + excluded
@@ -323,7 +323,7 @@ public class NormalizationTraceDemo {
             rawStore.size(), acceptedById.size(), duplicates,
             rejected, included, excluded, actual.toPlainString());
 
-        // Tra ngược bản ghi có quyết định từ chối.
+        // Trace back records with REJECTED decisions.
         auditLog.stream().filter(a -> a.decision().equals("REJECTED"))
             .forEach(a -> System.out.printf("%s -> %s%n",
                 a.sourceRef(), a.reason()));
@@ -331,7 +331,7 @@ public class NormalizationTraceDemo {
 }
 ```
 
-Kết quả dự kiến (các dòng đã sắp theo ngày bởi `TreeMap`):
+Expected output (rows sorted by date via `TreeMap`):
 
 ```text
 2026-11-28 | 25000 VND
@@ -341,164 +341,164 @@ orders.csv@v1#4 -> INVALID_INPUT: INVALID_AMOUNT
 orders.csv@v1#6 -> CONFLICTING_EVENT_ID
 ```
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-1. `E-1` xuất hiện ở hai chuỗi timestamp khác nhau nhưng cùng `Instant`, cùng số tiền và cùng trạng thái sau chuẩn hóa. Lần ở dòng 3 được ghi `DUPLICATE` dù **raw hash khác** dòng 1. Hash của raw kiểm tra nội dung đầu vào; quyết định trùng được dựa vào **định danh và ngữ nghĩa chuẩn hóa** theo hợp đồng.
-2. Dòng 6 dùng cùng `eventId=E-1` nhưng số tiền khác, nên được ghi `CONFLICTING_EVENT_ID`. Ví dụ giữ lần đầu đã chấp nhận và cách ly lần xung đột; hệ thống tài chính có thể cần chính sách nghiêm hơn như tạm dừng công bố cả khóa cho đến khi xử lý.
-3. `E-2` hợp lệ nhưng `CANCELLED`, nằm trong `accepted` và `excluded`, **không nằm trong tổng doanh thu**. `E-3` có tiền âm nên bị cách ly trước khi tính.
-4. `E-4` được tính vào ngày **28/11**, `E-1` và `E-5` vào ngày **29/11** theo `Asia/Ho_Chi_Minh`. Tổng là **25.000 + 100.000 + 30.000 = 155.000 VND**.
-5. Có **7 bản ghi raw và 7 dòng audit**. Bất biến số lượt nhận là `7 = 4 unique + 1 duplicate + 2 rejected`; bất biến số sự kiện hợp lệ là `4 = 3 included + 1 excluded`.
+1. `E-1` appears with two different timestamp strings that convert to the same `Instant`, amount, and status after normalization. Row 3 is recorded as `DUPLICATE` even though its **raw hash differs** from row 1. Raw hashes verify input content; duplicate detection relies on **identity and normalized semantics** per contract.
+2. Row 6 uses the same `eventId=E-1` with a different amount, so it is recorded as `CONFLICTING_EVENT_ID`. The example retains the first accepted event and quarantines the conflict; financial systems may need stricter policies such as halting publication for that key until resolved.
+3. `E-2` is valid yet `CANCELLED`, counted in `accepted` and `excluded`, **not in revenue**. `E-3` has a negative amount and is quarantined prior to calculation.
+4. `E-4` belongs to **Nov 28**, while `E-1` and `E-5` belong to **Nov 29** in `Asia/Ho_Chi_Minh`. Total is **25,000 + 100,000 + 30,000 = 155,000 VND**.
+5. There are **7 raw rows and 7 audit entries**. Delivery invariant is `7 = 4 unique + 1 duplicate + 2 rejected`; valid-event invariant is `4 = 3 included + 1 excluded`.
 
-Trong ví dụ này, raw chỉ được mô phỏng bằng `List`, hash dùng UTF-8 của **chuỗi đã giải mã**, audit cũng nằm trong RAM. Điều đó giúp thấy rõ logic nhưng **không chứng minh lưu bền vững, lưu đúng byte gốc hay bảo đảm không mất dữ liệu khi crash**. Với CSV sản xuất, hãy dùng parser hỗ trợ quoting/escape; với nguồn nhiều hệ thống, cần khóa sự kiện ghép như `(sourceId, eventId)` thay cho `eventId` đơn lẻ. `List<Change>` minh họa dấu vết trường, có thể cần thay bằng reason code và quy tắc biến đổi để hạn chế ghi dữ liệu nhạy cảm.
+In this example, raw storage is simulated with a `List`, hashes are computed over UTF-8 of **already-decoded strings**, and the audit log sits in RAM. That clarifies the logic but **does not prove durable storage, exact raw byte retention, or crash resilience**. For production CSVs, use a parser supporting quoting/escaping; for multi-source inputs, use a composite key such as `(sourceId, eventId)` rather than bare `eventId`. `List<Change>` illustrates field trails; in practice, replace raw values with reason codes and transformation rules where needed to limit exposure of sensitive data.
 
-## 6. Truy ngược từ báo cáo về bản ghi nguồn
+## 6. Tracing Backward from Reports to Source Records
 
-Một hàng báo cáo như `2026-11-29 | 130000 VND` là kết quả **nhiều–một**: không thể chỉ nhìn tổng rồi biết nó gồm những sự kiện nào. Muốn có khả năng giải trình, cần tạo đường dẫn truy vết qua các bước:
+A report row like `2026-11-29 | 130000 VND` is a **many-to-one** aggregate: looking at the sum alone does not reveal which events formed it. To ensure explainability, build a traceable chain across stages:
 
 ```text
 ReportKey / metricVersion
-  -> runId hoặc checkpoint + outputVersion
+  -> runId or checkpoint + outputVersion
     -> groupKey / ruleVersion / referenceSnapshot
-      -> EventKey của các đóng góp hoặc tập input range có thể tái dựng
+      -> EventKeys of contributors or reproducible input range
         -> sourceRef -> raw object version -> original bytes
 ```
 
-Không phải hệ thống nào cũng lưu **danh sách hàng triệu eventId cho từng ô tổng**. Có thể lưu phạm vi offset, snapshot dữ liệu, khóa partition, phiên bản phép tính và dùng truy vấn/tái dựng để tìm các bản ghi đóng góp. Điều kiện là nguồn và phiên bản tham chiếu phải còn khả dụng và cách xử lý phải đủ xác định để chạy lại.
+Not every system stores **millions of `eventId`s per summary cell**. You can store offset ranges, data snapshots, partition keys, and calculation versions, and query/reconstruct contributors on demand. This requires that sources and reference versions remain available and processing is deterministic enough to reproduce.
 
-Với phép **join**, dấu vết phải chỉ ra bảng tham chiếu nào đã dùng. Ví dụ cùng `customerId=C1` nhưng phân khúc thay đổi từ `VIP` sang `NEW`, việc tính lại từ raw với **snapshot hiện tại** sẽ đưa giao dịch vào nhóm khác dù raw không thay đổi. Do đó, để tái lập kết quả, phải chọn đúng **phiên bản dữ liệu tham chiếu và chính sách join theo thời gian**.
+For **joins**, lineage must indicate which reference table version was used. For instance, if `customerId=C1` changes segment from `VIP` to `NEW`, recomputing from raw data against **the current snapshot** shifts transactions into a different group even though raw events did not change. Thus, reproducibility requires picking the exact **reference data version and temporal join policy**.
 
-Với phép **lọc**, cần phân biệt ba trường hợp: bản ghi không parse được (`REJECTED`), bản ghi hợp lệ nhưng không đủ điều kiện chỉ số (`EXCLUDED_BY_RULE`), và bản ghi bị trùng (`DUPLICATE`). Nếu chỉ báo “đầu vào 7, tổng hợp 3” mà không có các nhóm quyết định, số liệu chênh lệch bốn bản ghi sẽ khó giải thích.
+For **filters**, distinguish three cases: unparseable/invalid records (`REJECTED`), valid records failing metric criteria (`EXCLUDED_BY_RULE`), and duplicates (`DUPLICATE`). Reporting only `"7 input, 3 aggregated"` without decision breakdowns leaves a four-record gap unexplained.
 
-## 7. Tái xử lý khi quy tắc chuẩn hóa thay đổi
+## 7. Reprocessing When Normalization Rules Change
 
-Giả sử quy tắc `normalize-v1` từ chối chuỗi tiền `"100000.00"` vì chỉ chấp nhận số nguyên không có phần thập phân. Sau khi xác nhận với nguồn rằng `.00` là biểu diễn hợp lệ của số VND nguyên, ta có thể triển khai `normalize-v2` và **chạy lại raw đã lưu**. Khi đó cần:
+Suppose `normalize-v1` rejects `"100000.00"` because it allows only integers without `.00`. After confirming with the source that `.00` is a valid representation of integer VND, you can deploy `normalize-v2` and **re-run stored raw data**. When doing so:
 
-1. **Giữ nguyên tập đầu vào:** cùng raw snapshot hoặc cùng các khoảng offset, có hash/phiên bản để đối chiếu.
-2. **Ghi phiên bản code và cấu hình:** quy tắc parse, timezone, logic lọc, các bảng tham chiếu và cách tính chỉ số.
-3. **Chạy thành một đợt có định danh riêng:** không âm thầm ghi đè audit của lần chạy cũ.
-4. **So sánh sự khác biệt:** số accepted/rejected, số nhóm, số tiền, những ID đổi trạng thái hoặc đổi khóa nhóm.
-5. **Công bố kết quả mới theo khóa/phiên bản:** ghi upsert, thay thế snapshot hoặc xuất bản phiên bản metric mới theo hợp đồng; tránh tạo bản ghi nhóm trùng.
-6. **Lưu quyết định chuyển đổi:** ai/chương trình nào áp dụng quy tắc mới, khi nào và phạm vi nào được tính lại, trong mức truy vết được phép.
+1. **Keep inputs unchanged:** use the exact same raw snapshot or offset ranges, verified via hashes/versions.
+2. **Record code and configuration versions:** parsing rules, timezones, filter logic, lookup tables, and metric definitions.
+3. **Run under a distinct run identifier:** never silently overwrite the old run's audit log.
+4. **Diff the outputs:** changes in accepted/rejected counts, group counts, amounts, and which IDs changed status or group key.
+5. **Publish new results by key/version:** upsert, swap snapshots, or publish a new metric version per contract; avoid duplicate group rows.
+6. **Record the transition decision:** who/what applied the new rules, when, and which scope was recomputed, within permitted audit bounds.
 
-Nếu chỉ lưu raw mà **không lưu phiên bản bảng join hoặc bản cấu hình xử lý**, phép tái xử lý có thể cho kết quả khác dù code không đổi. Nếu chỉ lưu audit mà **không còn raw**, có thể giải thích một số quyết định nhưng không chắc tái dựng được toàn bộ nội dung bản ghi. Hai loại dữ liệu bổ trợ nhau.
+Keeping raw data **without keeping join-table versions or processing configs** can still cause reprocessing to diverge without code changes. Keeping audits **without raw data** explains some past decisions yet may prevent reconstructing full records. Both complement each other.
 
-### Đối chiếu kết quả trước và sau khi sửa quy tắc
+### Comparing Results Before and After a Rule Fix
 
-| Chỉ số so sánh | Câu hỏi cần trả lời |
+| Comparison metric | Question to answer |
 | --- | --- |
-| `acceptedCount` | Có thêm hoặc mất bản ghi hợp lệ không? Vì sao? |
-| `rejectedByReason` | Mã lỗi nào giảm/tăng? Bản ghi nào chuyển trạng thái? |
-| `duplicateCount` | Cách xác định trùng có thay đổi không? |
-| `sumByGroup` | Nhóm ngày/khách hàng nào thay đổi tổng và thay đổi bao nhiêu? |
-| `lineageCompleteness` | Các kết quả mới có nguồn tham chiếu truy ngược đầy đủ không? |
-| `referenceVersion` | Có dùng đúng cùng bảng tham chiếu khi so sánh không? |
-| `outputVersion` | Người dùng dashboard đang xem bộ kết quả nào? |
+| `acceptedCount` | Were valid records gained or lost? Why? |
+| `rejectedByReason` | Which error codes rose or fell? Which records changed status? |
+| `duplicateCount` | Did duplicate detection semantics change? |
+| `sumByGroup` | Which day/customer groups changed totals, and by how much? |
+| `lineageCompleteness` | Do all new outputs trace fully back to source references? |
+| `referenceVersion` | Was the exact same reference table version used in comparisons? |
+| `outputVersion` | Which output version are dashboard users viewing? |
 
-Thay đổi quy tắc không phải lúc nào cũng cần sửa số liệu đã công bố. Quyết định **tái tính lịch sử hay chỉ áp dụng cho dữ liệu mới** là một phần của hợp đồng nghiệp vụ, cần ghi rõ để người đọc báo cáo hiểu ý nghĩa các thời kỳ.
+Rule updates do not always require rewriting already-published numbers. Deciding whether to **recompute history or apply only to new data** is part of the business contract and must be documented so report consumers understand period-over-period comparisons.
 
-## 8. Batch, streaming và phân tán cần dấu vết khác nhau ở đâu?
+## 8. How Traceability Differs Across Batch, Streaming, and Distributed Processing
 
-| Mô hình | Phạm vi đối soát chính | Dấu vết đặc biệt cần có |
+| Model | Primary reconciliation scope | Special lineage required |
 | --- | --- | --- |
-| **Batch hữu hạn** | Một file/snapshot hoặc tập offset có đầu-cuối | `runId`, input snapshot, checksum, số nhận–hợp lệ–lỗi, output version |
-| **Streaming liên tục** | Từng checkpoint, partition/offset, window hoặc chu kỳ công bố | event ID, checkpoint/state version, watermark, allowed lateness, cập nhật output |
-| **Xử lý phân tán** | Nhiều partition/worker và bước shuffle/join | khóa partition, task attempt, trạng thái commit, phiên bản dữ liệu chung |
+| **Bounded batch** | One file/snapshot or bounded offset range | `runId`, input snapshot, checksum, received–valid–error counts, output version |
+| **Continuous streaming** | Checkpoints, partition/offset ranges, windows, or emission cycles | Event ID, checkpoint/state version, watermark, allowed lateness, output updates |
+| **Distributed processing** | Multiple partitions/workers and shuffle/join stages | Partition keys, task attempts, commit status, shared data versions |
 
-### 8.1. Streaming: cùng sự kiện có thể được xử lý nhiều lần
+### 8.1. Streaming: The Same Event May Be Processed Multiple Times
 
-Một consumer ghi kết quả rồi crash trước khi commit offset có thể nhận lại cùng sự kiện lúc khởi động. Nếu audit ghi thêm một dòng `RECEIVED` cho lần thứ hai, đó có thể là **hai lần nhận** nhưng chỉ **một logical event**. Hãy phân biệt:
+A consumer that writes outputs and crashes before committing offsets can re-receive the same event on restart. If the audit logs another `RECEIVED` row on the second delivery, those are **two deliveries** of **one logical event**. Distinguish:
 
-- **Delivery/processing attempt:** mỗi lần nhận hay xử lý, phục vụ đo retry và truy vết lỗi vận hành.
-- **Logical event identity:** khóa dùng để xác định hiệu ứng nghiệp vụ đã được áp dụng chưa.
-- **State/checkpoint/output commit:** tiến độ và hiệu ứng cuối cùng được bảo toàn thế nào khi crash.
+- **Delivery/processing attempt:** each delivery or attempt, used to measure retries and trace operational failures.
+- **Logical event identity:** the key determining whether the business effect has already been applied.
+- **State/checkpoint/output commit:** how progress and final effects remain intact across crashes.
 
-Hệ thống cần idempotency, transaction hoặc giao thức ghi/commit phù hợp để ngăn việc một sự kiện được cộng hai lần. Một audit log đầy đủ **không tự bảo đảm** rằng tổng doanh thu là chính xác; nó chỉ tạo bằng chứng để kiểm tra. Tương tự, một `HashSet` trong RAM không bảo đảm chống trùng sau khi worker restart.
+Systems need idempotency, transactions, or coordinated write/commit protocols to prevent double-counting an event. A thorough audit log **does not by itself guarantee** revenue totals are accurate; it provides evidence for verification. Likewise, an in-memory `HashSet` does not prevent duplicates across worker restarts.
 
-### 8.2. Window và sự kiện đến muộn
+### 8.2. Windows and Late Events
 
-Giả sử sự kiện xảy ra lúc 10:03, đến lúc 10:12 và thuộc cửa sổ event-time `[10:00, 10:05)`. Nếu kết quả cửa sổ đã công bố lúc 10:08, phải có chính sách rõ ràng: giữ state để cập nhật muộn, phát một **bản sửa theo khóa window**, cách ly nếu quá thời hạn hoặc tính bù từ raw bằng batch.
+Suppose an event occurs at 10:03, arrives at 10:12, and belongs to event-time window `[10:00, 10:05)`. If that window already emitted results at 10:08, an explicit policy is needed: retain state for late updates, emit a **revision keyed by `windowKey`**, quarantine beyond a cutoff, or reconcile via batch backfill.
 
-Watermark cho biết tiến độ thời gian sự kiện theo giả định của engine, **không chứng minh tuyệt đối nguồn không còn sự kiện cũ**. Dấu vết của bản cập nhật nên chỉ ra `windowKey`, `previousResultVersion`, `newResultVersion`, thời điểm cập nhật và lý do `LATE_EVENT`. Nếu lưu theo `upsert`, tránh coi mọi phiên bản kết quả như các hàng doanh thu độc lập rồi cộng cả hai.
+Watermarks indicate the engine's assumed event-time progress, **not absolute proof that no older events remain upstream**. Update lineage should record `windowKey`, `previousResultVersion`, `newResultVersion`, update timestamp, and reason `LATE_EVENT`. When storing via `upsert`, avoid treating successive result versions as independent revenue rows and summing them together.
 
-Với **cửa sổ trượt chồng nhau**, một sự kiện có thể góp vào nhiều window theo hợp đồng. Dấu vết phải phản ánh số lượng đóng góp được phép thay vì áp dụng cứng công thức một sự kiện tương ứng một nhóm.
+With **overlapping sliding windows**, one event can contribute to multiple windows by contract. Lineage must reflect allowed contribution multiplicity rather than forcing a rigid one-event-one-group formula.
 
-### 8.3. Trạng thái, TTL và điều tiết tải
+### 8.3. State, TTL, and Backpressure
 
-Các bảng `seenEventIds`, tổng theo window, bộ đệm join và checkpoint cũng cần vòng đời. Giữ tất cả `eventId` mãi mãi làm state tăng không giới hạn; xóa quá sớm có thể khiến sự kiện phát lại sau thời hạn TTL bị tính lại. Quy tắc TTL phải phù hợp thời hạn phát lại, allowed lateness và yêu cầu tái tính.
+`seenEventIds` tables, window totals, join buffers, and checkpoints also need lifecycle bounds. Retaining every `eventId` forever causes unbounded state growth; expiring it too early risks double-counting replayed events after TTL expiry. Align TTL with replay windows, allowed lateness, and recomputation requirements.
 
-Khi đầu vào nhanh hơn năng lực xử lý, **backpressure** và hàng đợi có giới hạn giúp tránh hết bộ nhớ. Dấu vết cần ghi được lúc nhận, lúc xử lý, độ trễ, backlog, lần thử lại và quyết định cách ly để phân biệt “nguồn chưa gửi” với “đã nhận nhưng đang chờ”. Không được thay `eventTime` bằng `processingTime` để che đi độ trễ thực tế.
+When input outpaces processing, **backpressure** and bounded queues prevent out-of-memory errors. Lineage should record arrival time, processing time, lag, backlog, retries, and quarantine decisions to distinguish "source hasn't sent yet" from "received and queued." Never replace `eventTime` with `processingTime` to hide real lag.
 
-### 8.4. Phân tán: kiểm soát phiên bản và lần thử lại của worker
+### 8.4. Distributed: Controlling Versions and Worker Retries
 
-Ở hệ nhiều worker, các phân vùng có thể hoàn tất ở các thời điểm khác nhau hoặc một task được chạy lại. Cần đủ metadata để phân biệt **kết quả chính thức đã commit** với đầu ra tạm của attempt thất bại; nếu cộng cả hai, kết quả có thể bị nhân đôi. Đồng thời, các worker phải dùng cùng quy tắc chuẩn hóa, schema, timezone và phiên bản dữ liệu join khi tính một kết quả thống nhất.
+In multi-worker systems, partitions complete at different times or tasks get retried. Include sufficient metadata to distinguish **committed official outputs** from speculative/partial outputs of failed attempts; summing both double-counts results. Workers must also share identical normalization rules, schemas, timezones, and join snapshots when computing a unified output.
 
-Đối soát phân tán thường gồm **số lượng theo partition**, **tổng cục bộ**, **tổng sau shuffle**, **số bản ghi bị loại khi join** và **tập output đã commit**. Có thể cộng các tổng cục bộ khi các tập đóng góp không chồng nhau và phép tổng được định nghĩa rõ; với số tiền, `BigDecimal` và chính sách làm tròn nhất quán giúp tránh lệch do thứ tự cộng.
+Distributed reconciliation typically checks **per-partition counts**, **local partial sums**, **post-shuffle sums**, **join drop counts**, and **committed outputs**. Local partial sums can be summed when contributions are disjoint and the addition operation is well-defined; for money, `BigDecimal` and consistent rounding prevent order-dependent drift.
 
-## 9. Giữ dấu vết nhưng vẫn bảo vệ dữ liệu và hiệu năng
+## 9. Preserving Lineage While Protecting Data and Performance
 
-Khả năng đối soát có chi phí vận hành. Đừng biến audit thành bản sao không kiểm soát của tất cả thông tin cá nhân và payload:
+Traceability carries operational cost. Do not turn audit trails into uncontrolled copies of all PII and raw payloads:
 
-| Quyết định | Hướng áp dụng |
+| Decision | Practical direction |
 | --- | --- |
-| **Phân quyền** | Giới hạn người/hệ được xem raw; dữ liệu tổng hợp có thể có phạm vi truy cập khác |
-| **Mã hóa và quản lý khóa** | Bảo vệ raw, audit và backup khi lưu/truyền; kiểm soát người có quyền giải mã |
-| **Giảm dữ liệu trong log** | Ưu tiên `sourceRef`, mã lỗi, phiên bản quy tắc; che trường nhạy cảm khi có thể |
-| **Thời hạn lưu** | Gắn retention theo mục đích đối soát và yêu cầu pháp lý; có quy trình xóa phù hợp |
-| **Tính toàn vẹn** | Hash/manifest, kiểm soát ghi và lịch sử thay đổi ở nơi lưu; ghi nhận version |
-| **Chi phí và truy vấn** | Phân vùng raw/audit theo ngày và nguồn, index định danh truy vết, tránh lưu mọi quan hệ đóng góp nếu có thể tái dựng |
-| **Khả năng phát lại** | Lưu nguồn và metadata ở dạng có thể đọc lại đúng version, nêu rõ giới hạn thời gian replay |
+| **Access control** | Restrict who/what can read raw data; aggregated data can have broader access |
+| **Encryption and key management** | Protect raw, audit, and backups at rest and in transit; control decryption access |
+| **Log data minimization** | Prefer `sourceRef`, error codes, and rule versions; mask sensitive fields when possible |
+| **Retention** | Tie retention to reconciliation needs and legal mandates, with proper deletion workflows |
+| **Integrity** | Hashes/manifests, write controls, and change history in storage; record versions |
+| **Cost and querying** | Partition raw/audit by date and source, index trace keys, avoid storing all contributor links if reconstructible |
+| **Replayability** | Store sources and metadata in readable versioned formats; state replay time limits |
 
-**Hash không thay thế ẩn danh hoặc mã hóa**: người biết tập giá trị đầu vào có thể thử băm để suy đoán nội dung, nhất là dữ liệu có không gian giá trị nhỏ. Nếu cần chứng minh tính toàn vẹn chống sửa đổi có chủ ý, phải có **điểm tin cậy** ngoài bản ghi tự khai, chẳng hạn manifest được ký hoặc hệ lưu không cho phép tùy ý sửa lịch sử, theo yêu cầu hệ thống.
+**Hashes do not replace anonymization or encryption:** anyone knowing the input domain can brute-force hashes to guess values, especially in low-cardinality fields. To prove tamper resistance against intentional modification, establish a **trust anchor** outside self-reported rows—such as signed manifests or append-only immutable storage per system requirements.
 
-## 10. Kiểm thử và đối soát xuyên suốt pipeline
+## 10. Testing and Reconciling End-to-End Across the Pipeline
 
-Một bài kiểm thử hữu ích cần **đầu vào gốc**, **kết quả dự kiến**, **quy tắc đã sử dụng** và **bằng chứng vì sao một bản ghi được/không được tính**.
+A useful test needs **raw inputs**, **expected outputs**, **rules used**, and **evidence explaining why each record was included or excluded**.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Chuỗi `" paid "` chuẩn hóa thành `PAID` | Raw giữ nguyên; audit có mã quy tắc hoặc dấu vết trường đã đổi |
-| Cùng timestamp, offset khác nhau | Parse về cùng `Instant`; vẫn phân biệt sự kiện bằng `eventId` |
-| Hai lần gửi cùng event ID và cùng nội dung chuẩn | Chỉ một đóng góp doanh thu; audit lưu một lần nhận trùng |
-| Cùng event ID nhưng payload nghiệp vụ khác | Ghi xung đột rõ ràng; không âm thầm ghi đè dữ liệu đã được tính |
-| Bản ghi thiếu offset, sai tiền, sai enum | Raw vẫn truy xuất được; audit có reason code, kết quả không bị ô nhiễm |
-| `CANCELLED` hợp lệ | Đếm ở `excludedByRule`, không đếm là `rejected` |
-| Join dimension có hai hàng trùng khóa | Kiểm tra bội số join và phiên bản nguồn, tránh nhân đôi tổng |
-| Re-run cùng snapshot và quy tắc | Cùng kết quả nghiệp vụ, cùng số lỗi; không nhân đôi bảng đầu ra |
-| Chạy lại bằng quy tắc mới | So sánh có định danh rõ các bản ghi đổi trạng thái và nhóm đổi tổng |
-| Crash giữa ghi sink và commit offset | Sau phát lại, hiệu ứng cuối đúng; audit phân biệt attempt và logical event |
-| Cửa sổ có sự kiện đến muộn | Có bản cập nhật hoặc cách ly đúng chính sách, truy được các phiên bản kết quả |
+| `" paid "` normalized to `PAID` | Raw preserved; audit captures rule code or field change trail |
+| Same instant, different offsets | Parse to identical `Instant`; still distinguish events by `eventId` |
+| Two deliveries with same `eventId` and normalized content | Only one revenue contribution; audit logs one duplicate delivery |
+| Same `eventId` with differing business payload | Explicit conflict recorded; never silently overwrite accepted data |
+| Missing offset, invalid amount, invalid enum | Raw remains retrievable; audit holds reason code; totals uncontaminated |
+| Valid `CANCELLED` record | Counted in `excludedByRule`, not counted as `rejected` |
+| Dimension join with two matching key rows | Check join multiplicity and source version; prevent doubling sums |
+| Re-run on same snapshot and rules | Identical business outputs and error counts; no duplicate output rows |
+| Re-run with updated rules | Clear diff of records changing status and groups changing totals |
+| Crash between sink write and offset commit | After replay, final state is accurate; audit distinguishes attempt from logical event |
+| Window receiving late event | Emits update or quarantines per policy, with traceable result versions |
 
-### Công thức kiểm tra cốt lõi
+### Core Reconciliation Formulas
 
-Với một snapshot đầu vào được chốt và các nhánh xử lý **loại trừ nhau**, ta có:
+For a finalized input snapshot with **mutually exclusive** processing branches:
 
 ```text
 rawReceived = acceptedUnique + duplicateDeliveries + rejected
 acceptedUnique = includedByRule + excludedByRule
-sum(groupTotals) = sum(amount của các bản ghi duy nhất được tính)
-count(auditRows) = rawReceived                # nếu hợp đồng ghi 1 audit mỗi lượt nhận
+sum(groupTotals) = sum(amount of unique eligible records)
+count(auditRows) = rawReceived                # if contract logs 1 audit per delivery
 ```
 
-Nếu hệ thống còn bản ghi `PENDING`, hãy đưa chúng vào công thức theo đúng trạng thái hiện tại. Nếu dữ liệu chảy liên tục, so sánh ở **cùng checkpoint/offset và phiên bản kết quả**; không so số đếm đầu vào mới nhất với tổng của một cửa sổ đã chốt từ trước. Nếu tiền dùng `BigDecimal`, so giá trị bằng `compareTo(...) == 0` khi chênh lệch scale không mang ý nghĩa nghiệp vụ.
+If `PENDING` records remain, include them explicitly under their current status. For continuous streams, reconcile at **the exact same checkpoint/offset and result version**; never compare the latest ingestion counts against an earlier finalized window total. For `BigDecimal` money values, compare with `compareTo(...) == 0` when scale differences carry no business meaning.
 
-Đối soát cũng phải kiểm tra **sự đầy đủ của lineage**: một hàng output có liên kết đến rule/version, input snapshot/offset và reference snapshot; một bản ghi rejected có `sourceRef` và reason; một bản cập nhật window có previous/new result version. Các chỉ số vận hành như số lỗi mỗi nguồn, backlog, độ trễ, số lần retry và mức sử dụng state giúp phát hiện sự mất cân đối trước khi dashboard bị sai đáng kể.
+Reconciliation must also verify **lineage completeness**: output rows link to rules/versions, input snapshots/offsets, and reference snapshots; rejected records hold `sourceRef` and reasons; window updates track previous/new result versions. Operational metrics—errors per source, backlog, latency, retries, and state size—surface imbalances before dashboards drift noticeably.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Truy vết lỗi chuẩn hóa.** Nguồn gửi `E-17, paid ,100000.00,2026-11-28T17:05:00Z`. Quy tắc v1 chỉ cho phép số tiền nguyên không có phần `.00`; v2 chấp nhận `.00` và chuẩn hóa về `BigDecimal` scale 0. Hãy liệt kê những dữ liệu và phiên bản cần giữ để chứng minh v1 đã từ chối, v2 đã nhận và kết quả báo cáo thay đổi thế nào.
+**Exercise 1 — Tracing a normalization error.** A source sends `E-17, paid ,100000.00,2026-11-28T17:05:00Z`. Rule v1 permits only integer amounts without `.00`; v2 accepts `.00` and normalizes to scale-0 `BigDecimal`. List the artifacts and versions you must retain to prove v1 rejected it, v2 accepted it, and how report totals changed.
 
-**Bài 2 — Cân đối số lượng.** Một lô nhận 1.000 dòng: 900 bản ghi hợp lệ duy nhất, 40 lượt gửi trùng, 35 bản ghi sai schema và 25 bản ghi thiếu dữ liệu tham chiếu. Trong 900 bản ghi hợp lệ duy nhất có 100 bản ghi `CANCELLED`. Hãy lập công thức cân đối và nêu rõ 25 bản ghi thiếu tham chiếu được tính là `REJECTED`, `PENDING` hay nhóm khác theo hợp đồng.
+**Exercise 2 — Count reconciliation.** A batch receives 1,000 rows: 900 unique valid records, 40 duplicate deliveries, 35 schema-invalid records, and 25 records missing reference data. Among the 900 unique valid records, 100 are `CANCELLED`. Write the reconciliation formulas and clarify whether the 25 missing-reference records belong to `REJECTED`, `PENDING`, or another contracted group.
 
-**Bài 3 — Truy ngược tổng doanh thu.** Dashboard hiển thị 500.000 VND cho ngày 29/11 và phân khúc VIP, nhưng bản đối soát từ raw chỉ được 470.000 VND. Hãy nêu thứ tự kiểm tra: khóa chống trùng, điều kiện lọc, `eventTime` và timezone, phiên bản bảng phân khúc, bội số join, kết quả ghi lại và phiên bản chỉ số.
+**Exercise 3 — Tracing a revenue discrepancy.** The dashboard shows 500,000 VND for Nov 29 VIP segment, while raw reconciliation sums to only 470,000 VND. Outline the inspection order: dedup keys, filter predicates, `eventTime` and timezone, segment table version, join multiplicity, sink writes, and metric version.
 
-**Bài 4 — Streaming và phát lại.** Worker xử lý `E-20`, cập nhật tổng cửa sổ rồi crash trước khi commit offset. Sau restart, `E-20` được nhận lại. Hãy phân biệt hai lần nhận với một sự kiện logic; thiết kế dấu vết cần những khóa/metadata gì và phải kiểm tra điều gì để tổng cuối không tăng hai lần?
+**Exercise 4 — Streaming and replays.** A worker processes `E-20`, updates the window total, and crashes before committing offsets. On restart, `E-20` is redelivered. Distinguish the two deliveries from one logical event; specify which lineage keys/metadata are needed and what guarantees prevent the final total from increasing twice.
 
-**Gợi ý tự đối chiếu:** Bài 1 cần raw snapshot, sourceRef/hash, schema/rule version, quyết định lỗi và version đầu ra; Bài 2 phải định nghĩa các nhánh loại trừ nhau trước khi cộng số lượng, `CANCELLED` là excluded hợp lệ; Bài 3 đối chiếu theo cùng input và reference version; Bài 4 cần event identity ổn định, checkpoint và cơ chế ghi idempotent hoặc phối hợp giao dịch, vì chỉ có audit log chưa đủ.
+**Self-check hints:** Exercise 1 needs raw snapshot, `sourceRef`/hash, schema/rule versions, error decision, and output version; Exercise 2 must define mutually exclusive branches before summing counts, with `CANCELLED` as valid excluded; Exercise 3 reconciles under identical input and reference versions; Exercise 4 requires stable event identity, checkpoints, and idempotent or transactional sinks, because an audit log alone is insufficient.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Bản gốc** giữ dữ liệu đã nhận để đối chiếu và tái xử lý; **bản chuẩn hóa** phục vụ tính toán; **dấu vết** giải thích sự liên hệ và quyết định giữa hai bên.
-- Giữ `sourceRef`, phiên bản raw, định danh nghiệp vụ, `ruleVersion`, `referenceSnapshot`, reason code và khóa/phiên bản kết quả theo mức truy vết cần thiết.
-- Phân biệt **bản ghi lỗi**, **bản ghi hợp lệ bị loại theo nghiệp vụ** và **lượt nhận trùng** khi đối soát; mọi phép lọc, join, group và aggregate đều phải có bất biến phù hợp.
-- Với batch, streaming và phân tán, phải xét **retry, checkpoint, trạng thái, cửa sổ, watermark, dữ liệu đến muộn, backpressure và phiên bản kết quả**; dấu vết giúp tìm sai lệch nhưng phải đi cùng thiết kế ghi đúng.
-- Khả năng kiểm toán cần đi cùng **quyền truy cập, mã hóa, retention và hạn chế dữ liệu nhạy cảm**. Giữ được bằng chứng chỉ có giá trị khi bằng chứng còn toàn vẹn, truy cập được theo quyền và gắn với đúng quy tắc xử lý.
+- **Raw data** preserves received input for reconciliation and reprocessing; **normalized data** serves computation; **lineage** explains the link and decisions between them.
+- Retain `sourceRef`, raw version, business identifiers, `ruleVersion`, `referenceSnapshot`, reason codes, and output keys/versions according to required traceability.
+- Separate **invalid records**, **valid business-excluded records**, and **duplicate deliveries** when reconciling; every filter, join, group, and aggregate needs matching invariants.
+- In batch, streaming, and distributed systems, account for **retries, checkpoints, state, windows, watermarks, late data, backpressure, and output versioning**; audit trails locate discrepancies yet must be paired with proper write mechanics.
+- Auditability must be paired with **access controls, encryption, retention limits, and sensitive-data minimization**. Evidence only retains value when it remains intact, properly access-controlled, and tied to the exact processing rules.

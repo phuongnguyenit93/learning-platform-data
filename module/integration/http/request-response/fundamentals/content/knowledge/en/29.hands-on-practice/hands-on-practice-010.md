@@ -1,82 +1,82 @@
-# Quan sát cookie, phiên đăng nhập và yêu cầu liên nguồn có preflight
+# Observing Cookies, Login Sessions, and Cross-Origin Requests with Preflight
 
-> **Thực hành tổng hợp — HTTP request–response.** Trong bài này, bạn vận hành hai HTTP server trên máy mình, đăng nhập để nhận cookie phiên, đọc request/response bằng DevTools, rồi quan sát một lời gọi JavaScript đi qua CORS preflight. Qua đó, bạn phân biệt **trạng thái đăng nhập ở server**, **quy tắc trình duyệt gửi cookie** và **quy tắc trình duyệt cho phép JavaScript đọc phản hồi**.
+> **Hands-On Practice — HTTP Request–Response.** In this lesson, you run two HTTP servers on your machine, log in to receive a session cookie, inspect requests/responses in DevTools, and observe a JavaScript call passing through a CORS preflight. Through this, you distinguish **server-side login state**, **browser cookie-sending rules**, and **browser rules allowing JavaScript to read responses**.
 
-## 1. Mục tiêu và kết quả cần nộp
+## 1. Objectives and Deliverables
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra URL, method, status code, header và body trong một chu trình đăng nhập dựa trên session cookie.
-2. Phân biệt `Set-Cookie` ở **response**, `Cookie` ở **request** và session record nằm tại **server**.
-3. Giải thích `HttpOnly`, `SameSite`, `Path`, `Max-Age`, tùy chọn `credentials` của `fetch`, và vì sao hai origin khác nhau không nhất thiết là hai site khác nhau.
-4. Quan sát lúc trình duyệt tự động gửi `OPTIONS` preflight trước một request `GET` có custom header.
-5. Đọc `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`, `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Allow-Credentials`.
-6. Phân biệt lỗi `401 Unauthorized` do chưa xác thực với lỗi CORS khiến JavaScript không đọc được phản hồi.
-7. Nhận diện rủi ro khi dùng cookie cho xác thực: HTTPS/Secure, CSRF, phạm vi cookie, thời hạn phiên và cấu hình CORS.
+1. Identify the URL, method, status code, headers, and body in a session-cookie login flow.
+2. Distinguish `Set-Cookie` in the **response**, `Cookie` in the **request**, and the session record stored on the **server**.
+3. Explain `HttpOnly`, `SameSite`, `Path`, `Max-Age`, the `credentials` option of `fetch`, and why two different origins are not necessarily two different sites.
+4. Observe when a browser automatically sends an `OPTIONS` preflight before a `GET` request with a custom header.
+5. Read `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`, `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Allow-Credentials`.
+6. Distinguish a `401 Unauthorized` error due to missing authentication from a CORS error preventing JavaScript from reading a response.
+7. Identify risks when using cookies for authentication: HTTPS/Secure, CSRF, cookie scope, session lifetime, and CORS configuration.
 
-**Sản phẩm nộp:** một bảng nhật ký gồm các request `POST`, `GET`, `OPTIONS` và kết quả ở Network; ảnh chụp hoặc ghi chú vị trí cookie trong DevTools; lời giải cho các tình huống cuối bài. Mọi dữ liệu đăng nhập trong lab là **giả lập**, chỉ dùng trên địa chỉ loopback.
+**Deliverables:** a log table covering the `POST`, `GET`, and `OPTIONS` requests and their Network results; screenshots or notes showing cookie location in DevTools; and answers to the end-of-lesson scenarios. All login data in the lab is **simulated** and used strictly on loopback.
 
-## 2. Mô hình và kiến thức HTTP nền
+## 2. Model and HTTP Background Knowledge
 
-### 2.1. Hai origin, một site trong bài lab
+### 2.1. Two Origins, One Site in the Lab
 
-| Vai trò | URL gốc | Mục đích |
+| Role | Root URL | Purpose |
 | --- | --- | --- |
-| Trang web (frontend) | `http://127.0.0.1:8765` | Nơi JavaScript chạy và phát sinh `fetch` |
-| API (backend) | `http://127.0.0.1:8766` | Tạo session, gửi cookie, xử lý CORS và API dữ liệu |
+| Web page (frontend) | `http://127.0.0.1:8765` | Where JavaScript runs and initiates `fetch` |
+| API (backend) | `http://127.0.0.1:8766` | Creates sessions, sets cookies, handles CORS and data API |
 
-**Origin** gồm *scheme + host + port*. Hai địa chỉ trên khác port nên là **cross-origin**: JavaScript của trang `:8765` gọi API `:8766` chịu chính sách CORS. Tuy nhiên, cả hai đều dùng `http` và cùng host `127.0.0.1` nên vẫn là **same-site** theo cách xác định site có xét scheme của trình duyệt hiện đại.
+**Origin** consists of *scheme + host + port*. The two addresses above use different ports, so they are **cross-origin**: JavaScript on `:8765` calling API `:8766` is governed by CORS policy. However, both use `http` and the same host `127.0.0.1`, so they remain **same-site** under modern browsers' scheme-aware site definition.
 
-Điều này quyết định cách đọc kết quả:
+This determines how to read the results:
 
-- `SameSite=Lax` **không tự ngăn cookie** trong bài lab vì yêu cầu từ trang sang API là same-site.
-- `fetch` mặc định dùng `credentials: "same-origin"`; vì API **khác origin**, cookie không được gửi theo mặc định, dù hai bên same-site.
-- `credentials: "include"` cho phép trình duyệt xét gửi/nhận cookie trong yêu cầu cross-origin; nó **không vượt qua** quy tắc `SameSite`, bảo mật cookie hoặc giới hạn của trình duyệt.
-- Cookie theo host và path, **không phân vùng theo port**. Trong lab, `Path=/api` giới hạn đường dẫn request; đừng coi `Path` là ranh giới bảo mật giữa các dịch vụ cùng host.
+- `SameSite=Lax` **does not block the cookie** in this lab because the request from the page to the API is same-site.
+- `fetch` defaults to `credentials: "same-origin"`; because the API is a **different origin**, cookies are not sent by default, even though both sides are same-site.
+- `credentials: "include"` allows the browser to consider sending/receiving cookies on cross-origin requests; it **does not bypass** `SameSite` rules, cookie security flags, or browser restrictions.
+- Cookies are scoped by host and path, **not partitioned by port**. In the lab, `Path=/api` restricts the request path; do not treat `Path` as a security boundary between services on the same host.
 
-> Dùng **đúng** `127.0.0.1` ở cả trang và API. Tự ý đổi một bên thành `localhost` sẽ thay đổi host/site và có thể làm cookie không được gửi theo các quy tắc khác, gây sai kết luận về CORS.
+> Use **exactly** `127.0.0.1` for both the page and the API. Switching one side to `localhost` changes the host/site and can prevent cookies from being sent under different rules, leading to wrong conclusions about CORS.
 
-### 2.2. Đường đi của một session cookie
+### 2.2. Path of a Session Cookie
 
-Khi đăng nhập thành công, server sinh ID khó đoán, lưu bản ghi session trong bộ nhớ, rồi gửi một response chứa `Set-Cookie`:
+Upon successful login, the server generates an unpredictable ID, stores a session record in memory, and sends a response with `Set-Cookie`:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
-Set-Cookie: sid=<gia-tri-ngau-nhien>; Path=/api; HttpOnly; SameSite=Lax; Max-Age=600
+Set-Cookie: sid=<random-value>; Path=/api; HttpOnly; SameSite=Lax; Max-Age=600
 Access-Control-Allow-Origin: http://127.0.0.1:8765
 Access-Control-Allow-Credentials: true
 
 {"login":"ok","user":"student"}
 ```
 
-Trong request kế tiếp phù hợp chính sách và có `credentials: "include"`, trình duyệt tự tạo header:
+On the next policy-compliant request with `credentials: "include"`, the browser automatically attaches the header:
 
 ```http
 GET /api/me HTTP/1.1
 Host: 127.0.0.1:8766
 Origin: http://127.0.0.1:8765
-Cookie: sid=<gia-tri-ngau-nhien>
+Cookie: sid=<random-value>
 ```
 
-Backend tra ID trong bảng session và trả thông tin người dùng. **Cookie chỉ mang khóa tham chiếu**, không phải toàn bộ trạng thái đăng nhập. Bản ghi session bị xóa hoặc mất (ví dụ khởi động lại server) thì cookie cũ không còn xác thực được.
+The backend looks up the ID in the session table and returns user info. **The cookie carries only a reference key**, not the entire login state. If the session record is deleted or lost (e.g., server restart), the old cookie can no longer authenticate.
 
-| Thuộc tính | Ý nghĩa trong lab | Điều không được suy diễn |
+| Attribute | Meaning in Lab | What Must Not Be Inferred |
 | --- | --- | --- |
-| `HttpOnly` | JavaScript trang không đọc được cookie qua `document.cookie` | Không ngăn trình duyệt tự gửi cookie trong request hợp lệ |
-| `SameSite=Lax` | Hạn chế một số bối cảnh cross-site; không chặn tình huống same-site khác port | Không thay thế cơ chế chống CSRF đầy đủ |
-| `Path=/api` | Cookie chỉ được đính vào request có path khớp `/api` | Không cô lập cookie theo port |
-| `Max-Age=600` | Cookie có tuổi thọ tối đa 600 giây ở trình duyệt | Server có thể hủy session trước thời hạn cookie |
-| Không có `Domain` | Tạo host-only cookie cho `127.0.0.1` | Cookie không tự gắn với bất kỳ tên host thay thế nào |
-| Không có `Secure` | Cho phép lab chạy trên HTTP loopback | Ứng dụng thật cần HTTPS và `Secure` cho session cookie |
+| `HttpOnly` | Page JavaScript cannot read the cookie via `document.cookie` | Does not stop the browser from auto-sending the cookie on valid requests |
+| `SameSite=Lax` | Restricts certain cross-site contexts; does not block same-site cross-port | Does not replace full CSRF protection |
+| `Path=/api` | Cookie is attached only to requests matching path `/api` | Does not isolate cookies by port |
+| `Max-Age=600` | Cookie lives up to 600 seconds in the browser | Server can revoke the session before the cookie expires |
+| No `Domain` | Creates a host-only cookie for `127.0.0.1` | Cookie does not attach to any alternate hostname |
+| No `Secure` | Lets the lab run over HTTP loopback | Real applications need HTTPS and `Secure` for session cookies |
 
-Header `Set-Cookie` là **forbidden response-header name** đối với JavaScript: đọc `response.headers.get("set-cookie")` sẽ không cung cấp giá trị cookie, kể cả khi request đã cho phép credentials. Để quan sát nó, dùng **Network/Storage** của DevTools.
+The `Set-Cookie` header is a **forbidden response-header name** for JavaScript: calling `response.headers.get("set-cookie")` will not expose the cookie value, even when the request allows credentials. Use DevTools **Network/Storage** to inspect it.
 
-### 2.3. CORS và preflight giải quyết vấn đề khác session
+### 2.3. CORS and Preflight Solve a Different Problem from Sessions
 
-CORS là cơ chế **trình duyệt** kiểm soát việc JavaScript ở origin A đọc response từ origin B. CORS không tạo phiên đăng nhập và không tự cấp quyền API; server vẫn phải xác thực, phân quyền từng request.
+CORS is a **browser** mechanism controlling whether JavaScript at origin A may read responses from origin B. CORS does not create login sessions or grant API authorization; the server must still authenticate and authorize each request.
 
-Một `GET` bình thường có thể đi thẳng đến server, còn `GET` kèm custom header `X-Lab-Trace` không thuộc danh sách header được CORS cho phép mặc định sẽ khiến trình duyệt gửi **preflight `OPTIONS` trước**:
+A plain `GET` can go straight to the server, whereas a `GET` carrying a custom header `X-Lab-Trace` outside the CORS-safelisted request headers makes the browser send a **preflight `OPTIONS` first**:
 
 ```http
 OPTIONS /api/data HTTP/1.1
@@ -86,7 +86,7 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: x-lab-trace
 ```
 
-Nếu được cho phép, API đáp:
+If permitted, the API replies:
 
 ```http
 HTTP/1.1 204 No Content
@@ -98,27 +98,27 @@ Access-Control-Max-Age: 30
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Sau đó trình duyệt mới phát request `GET /api/data` thực sự với `X-Lab-Trace` và cookie phù hợp. **Preflight không mang cookie phiên**, kể cả khi request thật đặt `credentials: "include"`. Server không nên đòi session cookie để trả lời preflight; xác thực thực hiện ở request thật.
+Only then does the browser send the actual `GET /api/data` with `X-Lab-Trace` and the appropriate cookie. **Preflight does not carry session cookies**, even when the actual request sets `credentials: "include"`. The server must not require a session cookie to answer preflight; authentication happens on the actual request.
 
 ```mermaid
 sequenceDiagram
-    participant P as Trang web :8765
+    participant P as Web page :8765
     participant A as API :8766
     P->>A: POST /api/login (credentials: include)
     A-->>P: 200 + Set-Cookie sid; HttpOnly
-    Note over P: Trình duyệt lưu cookie
-    P->>A: OPTIONS /api/data (preflight; không Cookie)
+    Note over P: Browser stores cookie
+    P->>A: OPTIONS /api/data (preflight; no Cookie)
     A-->>P: 204 + Access-Control-Allow-*
     P->>A: GET /api/data + Cookie sid + X-Lab-Trace
     A-->>P: 200 JSON + CORS headers
-    Note over P: JS được đọc body nếu CORS thành công
+    Note over P: JS may read body if CORS succeeds
 ```
 
-## 3. Dựng lab Node.js bằng hai server
+## 3. Building the Two-Server Node.js Lab
 
-**Yêu cầu:** Node.js bản còn được hỗ trợ (có `node:http`, `node:crypto`), trình duyệt hiện đại có Developer Tools; `curl` chỉ cần nếu muốn kiểm tra HTTP bằng terminal. Lab hoạt động không cần Internet hoặc thư viện npm. Trên Windows, lệnh `curl.exe` tránh nhầm alias `curl` trong Windows PowerShell cũ.
+**Requirements:** A supported Node.js release (with `node:http`, `node:crypto`), a modern browser with Developer Tools; `curl` is only needed if testing HTTP from the terminal. The lab works offline with no npm packages. On Windows, `curl.exe` avoids the legacy Windows PowerShell `curl` alias.
 
-Tạo thư mục riêng `cookie-preflight-lab`, rồi tạo file `session-cors-lab.js` với **toàn bộ** đoạn mã sau:
+Create a separate folder `cookie-preflight-lab`, then create `session-cors-lab.js` with **the entire** code below:
 
 ```javascript
 const http = require("node:http");
@@ -129,7 +129,7 @@ const API_ORIGIN = "http://127.0.0.1:8766";
 const sessions = new Map();
 
 const page = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Cookie + CORS Preflight Lab</title>
@@ -140,20 +140,20 @@ const page = `<!doctype html>
   </style>
 </head>
 <body>
-  <h1>Cookie, session và CORS preflight</h1>
-  <p>Mở DevTools → Network, bật Preserve log, rồi chọn nút theo thứ tự.</p>
+  <h1>Cookies, Sessions, and CORS Preflight</h1>
+  <p>Open DevTools → Network, enable Preserve log, then click buttons in order.</p>
   <div>
-    <button data-task="before">1. GET trước đăng nhập</button>
-    <button data-task="login">2. POST đăng nhập</button>
-    <button data-task="without">3. GET thiếu credentials</button>
-    <button data-task="with">4. GET có credentials</button>
-    <button data-task="preflight">5. GET có preflight</button>
-    <button data-task="denySimple">6. Chặn CORS của GET</button>
-    <button data-task="denyPreflight">7. Từ chối preflight</button>
-    <button data-task="logout">8. POST đăng xuất</button>
-    <button data-task="after">9. GET sau đăng xuất</button>
+    <button data-task="before">1. GET before login</button>
+    <button data-task="login">2. POST login</button>
+    <button data-task="without">3. GET without credentials</button>
+    <button data-task="with">4. GET with credentials</button>
+    <button data-task="preflight">5. GET with preflight</button>
+    <button data-task="denySimple">6. Block CORS on GET</button>
+    <button data-task="denyPreflight">7. Deny preflight</button>
+    <button data-task="logout">8. POST logout</button>
+    <button data-task="after">9. GET after logout</button>
   </div>
-  <pre id="output">Chọn một nút để xem status và body mà JS đọc được.</pre>
+  <pre id="output">Click a button to see the status and body readable by JS.</pre>
   <script>
     const API = "http://127.0.0.1:8766";
     const tasks = {
@@ -193,7 +193,7 @@ const page = `<!doctype html>
         output.textContent = result;
         console.log(result);
       } catch (error) {
-        const result = task + ": JS không đọc được response: " + error;
+        const result = task + ": JS cannot read response: " + error;
         output.textContent = result;
         console.error(result);
       }
@@ -236,7 +236,7 @@ http.createServer((req, res) => {
     corsHeaders["Access-Control-Allow-Credentials"] = "true";
   }
 
-  // Chỉ log có/không có cookie, không in giá trị bí mật.
+  // Log only cookie presence/absence, never print secret values.
   console.log("[API]", req.method, req.url,
     "Origin:", origin || "-",
     "Cookie:", req.headers.cookie ? "present" : "absent");
@@ -252,7 +252,7 @@ http.createServer((req, res) => {
     res.end(body);
   }
 
-  // CORS preflight tự động do trình duyệt gửi khi dùng X-Lab-Trace.
+  // Automatic CORS preflight sent by browsers when using X-Lab-Trace.
   if (req.method === "OPTIONS") {
     const askedMethod = req.headers["access-control-request-method"];
     const askedHeaders = String(
@@ -280,7 +280,7 @@ http.createServer((req, res) => {
     return;
   }
 
-  // Mật khẩu cố định CHỈ cho lab, không dùng lại trong ứng dụng thật.
+  // Hardcoded password ONLY for the lab, never reuse in real apps.
   if (url.pathname === "/api/login" && req.method === "POST") {
     let body = "";
     req.setEncoding("utf8");
@@ -339,80 +339,80 @@ http.createServer((req, res) => {
 });
 ```
 
-> Đây là **mô hình quan sát**, không phải hệ thống xác thực triển khai thực tế: session chỉ được lưu trong RAM; người dùng/mật khẩu cố định; cookie chưa có `Secure` vì chạy HTTP loopback; chưa có cơ chế chống CSRF, chống brute force, quản lý hạn phiên ở server, kiểm soát tài nguyên hoặc xử lý production-grade.
+> This is an **observation model**, not a production authentication system: sessions live only in RAM; username/password are hardcoded; cookies omit `Secure` because the lab uses HTTP loopback; and there is no CSRF protection, brute-force protection, server-side session expiration management, resource limits, or production-grade error handling.
 
-**Chạy server** tại terminal trong thư mục lab:
+**Start the servers** in a terminal inside the lab folder:
 
 ```powershell
 node session-cors-lab.js
 ```
 
-Kỳ vọng terminal in:
+Expect the terminal to print:
 
 ```text
 Web: http://127.0.0.1:8765
 API: http://127.0.0.1:8766
 ```
 
-Nếu một cổng đang bị ứng dụng khác chiếm, đổi cổng tương ứng ở **cả** nơi tạo server và các chuỗi URL trong mã, sau đó truy cập theo cổng mới. Đừng thay host giữa `127.0.0.1` và `localhost` khi đang thực hiện thí nghiệm cookie.
+If either port is occupied by another application, update the port consistently in **both** the server creation calls and the URL strings in the code, then visit the new port. Do not mix `127.0.0.1` and `localhost` while running the cookie experiments.
 
-## 4. Thiết lập quan sát bằng DevTools
+## 4. Setting Up Observation in DevTools
 
-Mở `http://127.0.0.1:8765/` trong trình duyệt. Trước khi nhấn nút:
+Open `http://127.0.0.1:8765/` in your browser. Before clicking any buttons:
 
-1. Mở Developer Tools (thường là `F12`), vào tab **Network**.
-2. Bật **Preserve log** để giữ request khi điều hướng và bật **Disable cache** nếu cần quan sát response mới. Khi tìm `OPTIONS`, xem cả bộ lọc **All**; trong một số phiên bản DevTools, cần bật tùy chọn **Show CORS preflight requests** để chúng hiện rõ.
-3. Chọn một dòng request để đọc **Headers** → Request URL, Request Method, Status Code, Request Headers, Response Headers; xem tab **Payload** khi là POST và **Response** để đọc body JSON.
-4. Mở **Application/Storage → Cookies → http://127.0.0.1:8766** hoặc mục cookie được nhóm theo host tương ứng; kiểm tra hàng `sid`. Cách trình duyệt hiển thị theo host/origin có thể khác nhau; điều cần quan sát là tên, Path, HttpOnly, SameSite và thời hạn.
-5. Quan sát đồng thời **terminal server**: mỗi request đến API được log method, path, Origin và trạng thái **Cookie: present/absent**, không in session ID.
+1. Open Developer Tools (usually `F12`) and go to the **Network** tab.
+2. Enable **Preserve log** to keep requests across navigations and **Disable cache** if needed to observe fresh responses. When looking for `OPTIONS`, check the **All** filter; in some DevTools versions, enable **Show CORS preflight requests** so they appear clearly.
+3. Click a request row to inspect **Headers** → Request URL, Request Method, Status Code, Request Headers, Response Headers; check the **Payload** tab for POST and **Response** for the JSON body.
+4. Open **Application/Storage → Cookies → http://127.0.0.1:8766** or the corresponding host-grouped cookie section; inspect the `sid` row. How browsers group by host/origin may vary; verify name, Path, HttpOnly, SameSite, and expiration.
+5. Simultaneously watch the **server terminal**: every API request logs method, path, Origin, and **Cookie: present/absent**, without printing the session ID.
 
-**Làm sạch trạng thái:** nếu đã chạy trước đó, nhấn nút **8. POST đăng xuất**, rồi reload và thực hiện từ nút 1. Nếu vừa khởi động lại Node, session trong RAM đã rỗng dù trình duyệt có thể còn cookie cũ; đăng xuất xóa cookie đó.
+**Resetting state:** if you ran tests earlier, click **8. POST logout**, reload, and start from button 1. If you just restarted Node, RAM sessions are empty even though the browser may still hold an old cookie; logging out clears that cookie.
 
-## 5. Thực hành A — Tạo session và quan sát Set-Cookie / Cookie
+## 5. Practice A — Creating a Session and Observing Set-Cookie / Cookie
 
-### A1. GET trước đăng nhập
+### A1. GET Before Login
 
-Nhấn **1. GET trước đăng nhập**.
+Click **1. GET before login**.
 
-- Network xuất hiện `GET http://127.0.0.1:8766/api/me` với `Origin: http://127.0.0.1:8765`.
-- Status dự kiến: `401 Unauthorized`; response JSON `{"error":"not_authenticated"}`.
-- Chưa có phiên hợp lệ nên log server là `Cookie: absent` (nếu còn cookie cũ, có thể là `present` nhưng vẫn `401` vì session trong RAM không còn).
-- Response vẫn có `Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials`: JavaScript **đọc được lỗi 401**, do đây là lỗi xác thực chứ không phải lỗi CORS.
+- Network shows `GET http://127.0.0.1:8766/api/me` with `Origin: http://127.0.0.1:8765`.
+- Expected status: `401 Unauthorized`; JSON response `{"error":"not_authenticated"}`.
+- No valid session exists, so the server logs `Cookie: absent` (if an old cookie lingers, it logs `present` yet still returns `401` because the RAM session is gone).
+- The response still carries `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials`: JavaScript **can read the 401 error**, because this is an authentication failure rather than a CORS failure.
 
-### A2. POST đăng nhập
+### A2. POST Login
 
-Nhấn **2. POST đăng nhập**. Đây là request cross-origin nhưng dùng `Content-Type: application/x-www-form-urlencoded`, một trong các loại content type được CORS cho phép mặc định trong điều kiện phù hợp, nên thông thường **không cần preflight**.
+Click **2. POST login**. This is a cross-origin request using `Content-Type: application/x-www-form-urlencoded`, one of the CORS-safelisted content types under appropriate conditions, so it normally **requires no preflight**.
 
-Mở dòng `POST /api/login` và ghi lại:
+Open the `POST /api/login` entry and record:
 
-| Thành phần | Giá trị quan sát dự kiến |
+| Component | Expected Observed Value |
 | --- | --- |
 | Request method / body | `POST` / `user=student&password=lab-pass` |
 | Request `Origin` | `http://127.0.0.1:8765` |
 | Status | `200 OK` |
 | Response `Content-Type` | `application/json; charset=utf-8` |
 | Response `Set-Cookie` | `sid=<ID>; Path=/api; HttpOnly; SameSite=Lax; Max-Age=600` |
-| Response CORS | `Access-Control-Allow-Origin: http://127.0.0.1:8765` và `Access-Control-Allow-Credentials: true` |
+| Response CORS | `Access-Control-Allow-Origin: http://127.0.0.1:8765` and `Access-Control-Allow-Credentials: true` |
 | JSON body | `{"login":"ok","user":"student"}` |
 
-Kiểm tra cookie `sid` trong tab Storage/Application. Không chép hay nộp giá trị thực của session ID vào báo cáo; chỉ cần ghi **có cookie**, tên `sid`, thuộc tính và thời hạn.
+Inspect the `sid` cookie in Storage/Application. Do not copy or submit the actual session ID value in your report; record only **cookie present**, name `sid`, attributes, and expiration.
 
-**Câu hỏi A:** Vì sao `document.cookie` không thấy `sid`, dù API vẫn dùng được? Vì `HttpOnly` ngăn JavaScript đọc cookie, còn trình duyệt vẫn đính `Cookie` vào request phù hợp. Và vì response chứa `Set-Cookie` không làm nó trở thành giá trị mà `fetch().headers` được phép đọc.
+**Question A:** Why does `document.cookie` not show `sid`, even though the API still works? Because `HttpOnly` blocks JavaScript from reading the cookie while the browser still attaches `Cookie` to matching requests. Also, a response carrying `Set-Cookie` does not allow `fetch().headers` to read it.
 
-### A3. Cùng session, thay đổi credentials của fetch
+### A3. Same Session, Changing fetch Credentials
 
-Nhấn **3. GET thiếu credentials** rồi **4. GET có credentials**.
+Click **3. GET without credentials**, then **4. GET with credentials**.
 
-- Nút 3 gọi `fetch(API + "/api/me")`. Giá trị mặc định `credentials: "same-origin"` khiến trình duyệt **không gửi cookie** đến origin khác port → dự kiến `401`.
-- Nút 4 gọi cùng endpoint nhưng có `credentials: "include"` → header `Cookie: sid=...` xuất hiện ở request, server tra session → dự kiến `200` và `{"user":"student"}`.
+- Button 3 calls `fetch(API + "/api/me")`. Default `credentials: "same-origin"` stops the browser from **sending cookies** to a different-port origin → expects `401`.
+- Button 4 calls the same endpoint with `credentials: "include"` → `Cookie: sid=...` appears in the request, server finds the session → expects `200` and `{"user":"student"}`.
 
-Tại Network, so sánh *Request Headers* của hai lượt GET. Không có cách đáng tin cậy để gán header `Cookie` thủ công trong JavaScript trình duyệt; nó là header được trình duyệt kiểm soát. Khi xác thực không thành công, hãy kiểm tra thêm server đã khởi động lại chưa, `sid` có hết hạn chưa và bạn có truy cập đúng `127.0.0.1` không.
+In Network, compare *Request Headers* across the two GETs. Browser JavaScript has no reliable way to set the `Cookie` header manually; it is a browser-controlled header. When authentication fails, also verify whether the server restarted, `sid` expired, and you visited the exact `127.0.0.1` host.
 
-## 6. Thực hành B — Bắt request OPTIONS preflight
+## 6. Practice B — Capturing the OPTIONS Preflight Request
 
-Bảo đảm bạn đã đăng nhập thành công và nút 4 trả `200`, sau đó nhấn **5. GET có preflight**.
+Confirm you are logged in and button 4 returns `200`, then click **5. GET with preflight**.
 
-Đoạn mã thực sự gọi:
+The code executes:
 
 ```javascript
 fetch("http://127.0.0.1:8766/api/data", {
@@ -421,9 +421,9 @@ fetch("http://127.0.0.1:8766/api/data", {
 });
 ```
 
-**Quan sát kỳ vọng:** trên tab Network có hai bước **theo thứ tự**:
+**Expected observation:** Network shows two steps **in sequence**:
 
-**Bước 1 — OPTIONS preflight.**
+**Step 1 — OPTIONS preflight.**
 
 ```http
 OPTIONS /api/data HTTP/1.1
@@ -432,170 +432,170 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: x-lab-trace
 ```
 
-Phản hồi `204 No Content` chứa `Access-Control-Allow-Origin` đúng origin của trang, `Access-Control-Allow-Methods: GET, OPTIONS`, `Access-Control-Allow-Headers: X-Lab-Trace`, `Access-Control-Allow-Credentials: true` và `Access-Control-Max-Age: 30`. Status `204` nghĩa là thành công nhưng **không có body**.
+The `204 No Content` response carries `Access-Control-Allow-Origin` matching the page origin, `Access-Control-Allow-Methods: GET, OPTIONS`, `Access-Control-Allow-Headers: X-Lab-Trace`, `Access-Control-Allow-Credentials: true`, and `Access-Control-Max-Age: 30`. Status `204` means success with **no body**.
 
-**Bước 2 — GET thật.**
+**Step 2 — Actual GET.**
 
 ```http
 GET /api/data HTTP/1.1
 Origin: http://127.0.0.1:8765
 X-Lab-Trace: request-001
-Cookie: sid=<gia-tri-ngau-nhien>
+Cookie: sid=<random-value>
 ```
 
-API xác thực session, trả `200 OK` và response:
+The API validates the session, returning `200 OK` and response:
 
 ```json
 {"user":"student","trace":"request-001","items":["alpha","beta"]}
 ```
 
-Bảng đối chiếu:
+Comparison table:
 
-| Thuộc tính | OPTIONS preflight | GET thực tế |
+| Property | OPTIONS Preflight | Actual GET |
 | --- | --- | --- |
-| Ai phát sinh? | Trình duyệt tự tạo | Lời gọi `fetch` yêu cầu |
+| Who initiates it? | Browser automatically | Requested by `fetch` call |
 | Method | `OPTIONS` | `GET` |
-| Có `Access-Control-Request-Method`? | Có, giá trị `GET` | Không |
-| Có `Access-Control-Request-Headers`? | Có, giá trị `x-lab-trace` | Không |
-| Có `X-Lab-Trace`? | Không | Có |
-| Có `Cookie`? | **Không** | Có nếu cookie hợp lệ và `credentials: "include"` |
-| Status dự kiến | `204` | `200` |
-| Response body | Không | JSON dữ liệu |
+| Has `Access-Control-Request-Method`? | Yes, value `GET` | No |
+| Has `Access-Control-Request-Headers`? | Yes, value `x-lab-trace` | No |
+| Has `X-Lab-Trace`? | No | Yes |
+| Has `Cookie`? | **No** | Yes if cookie valid and `credentials: "include"` |
+| Expected status | `204` | `200` |
+| Response body | None | JSON data |
 
-Nếu không thấy OPTIONS trong lần bấm thứ hai, kiểm tra **preflight cache**: `Access-Control-Max-Age: 30` cho phép trình duyệt nhớ quyền trong một thời gian ngắn, có giới hạn riêng của từng trình duyệt. Để quan sát lại, đợi hết thời hạn, dùng endpoint/combination chưa được cache hoặc khởi tạo phiên kiểm tra mới. **Disable cache** trong DevTools không phải bằng chứng chắc chắn rằng preflight cache cũng đã bị xóa.
+If OPTIONS does not appear on a second click, check the **preflight cache**: `Access-Control-Max-Age: 30` lets the browser remember permission briefly, subject to each browser's cap. To observe it again, wait for expiry, test an uncached endpoint/combination, or start a fresh test session. **Disable cache** in DevTools does not guarantee the preflight cache is cleared.
 
-**Câu hỏi B:** Vì sao OPTIONS không gửi session cookie? Vì preflight là bước hỏi quyền CORS, không phải request ứng dụng. Trình duyệt cố ý không mang credentials trong preflight; server phải quyết định policy theo `Origin`, method và header được yêu cầu, rồi xác thực session ở GET thật.
+**Question B:** Why does OPTIONS omit the session cookie? Because preflight is a CORS permission check, not an application request. The browser intentionally omits credentials on preflight; the server evaluates policy from `Origin`, requested method, and requested headers, and authenticates the session on the actual GET.
 
-## 7. Thực hành C — Lỗi CORS khác lỗi đăng nhập
+## 7. Practice C — CORS Errors Differ from Login Errors
 
-Hai nút 6 và 7 cố tình dùng query `?cors=deny` để server **bỏ các response header CORS cần thiết**. Chúng chỉ phục vụ thí nghiệm.
+Buttons 6 and 7 intentionally append `?cors=deny` so the server **omits the required CORS response headers**. They exist solely for experimentation.
 
-### C1. GET đơn giản vẫn đến server nhưng JavaScript không đọc được
+### C1. Simple GET Reaches the Server, Yet JavaScript Cannot Read It
 
-Khi session còn hợp lệ, nhấn **6. Chặn CORS của GET**.
+While the session is still valid, click **6. Block CORS on GET**.
 
-- Browser gửi `GET /api/me?cors=deny` với `Origin` và cookie hợp lệ; request **không có custom header nên không phát preflight**.
-- Server vẫn xác thực và tạo phản hồi HTTP `200` cùng body JSON.
-- Tuy nhiên response không có `Access-Control-Allow-Origin`. JavaScript thấy lời gọi `fetch` **bị từ chối (thường là `TypeError: Failed to fetch`)**; trong Network có thể vẫn xem status/server response và lỗi chính sách CORS.
+- The browser sends `GET /api/me?cors=deny` with `Origin` and valid cookie; the request **has no custom header so no preflight is sent**.
+- The server still authenticates and generates an HTTP `200` response with a JSON body.
+- However, the response lacks `Access-Control-Allow-Origin`. JavaScript sees the `fetch` call **rejected (typically `TypeError: Failed to fetch`)**; in Network you can still inspect the server status/response and CORS policy error.
 
-Đây là điểm quan trọng: **server có thể đã xử lý request và tạo `200`, nhưng JavaScript không được truy cập nội dung**. CORS không phải là cơ chế bảo đảm request không chạm đến server. Không tự suy ra `500` hoặc mất kết nối khi thấy `TypeError`.
+This is crucial: **the server may have already processed the request and returned `200`, yet JavaScript is barred from accessing the content**. CORS is not a mechanism guaranteeing requests never reach the server. Do not assume `500` or a dropped connection when seeing `TypeError`.
 
-### C2. Preflight bị từ chối nên GET thật không được gửi
+### C2. Denied Preflight Prevents the Actual GET from Being Sent
 
-Nhấn **7. Từ chối preflight**.
+Click **7. Deny preflight**.
 
-- Browser dự định gửi `GET /api/data?cors=deny` có `X-Lab-Trace`.
-- Trước tiên browser gửi `OPTIONS /api/data?cors=deny`. Server trả `403` và thiếu header CORS cho phép origin.
-- Preflight không đạt, nên **trình duyệt không gửi GET thật**. Nút 7 hiển thị lỗi `fetch` ở JavaScript.
+- The browser intends to send `GET /api/data?cors=deny` with `X-Lab-Trace`.
+- First, the browser sends `OPTIONS /api/data?cors=deny`. The server returns `403` without CORS headers allowing the origin.
+- Preflight fails, so **the browser never sends the actual GET**. Button 7 displays a `fetch` error in JavaScript.
 
-Quan sát terminal: có dòng `[API] OPTIONS /api/data?cors=deny ... Cookie: absent` nhưng **không có** dòng `GET /api/data?cors=deny` đi theo (trừ khi có request từ công cụ hoặc luồng kiểm tra khác).
+Check the terminal: `[API] OPTIONS /api/data?cors=deny ... Cookie: absent` appears, with **no** `GET /api/data?cors=deny` following (unless sent by another tool or flow).
 
-> `403` trong response OPTIONS thuộc bước kiểm tra policy của lab; `401` tại `/api/me` thuộc xác thực session của request thực. Cả hai đều là HTTP status ở phía server, nhưng trình duyệt có thể báo **CORS error** cho JavaScript thay vì cho phép đọc status/body trong nhánh CORS bị chặn.
+> `403` on OPTIONS belongs to the lab's policy check; `401` on `/api/me` belongs to session authentication on the actual request. Both are server-side HTTP statuses, yet the browser reports a **CORS error** to JavaScript rather than exposing status/body on CORS-blocked branches.
 
-### C3. So sánh cả ba kiểu thất bại
+### C3. Comparing All Three Failure Modes
 
-| Trường hợp | Request HTTP đã đến server? | Status phía server | JavaScript đọc được response? |
+| Scenario | Did HTTP Request Reach Server? | Server-Side Status | Can JavaScript Read Response? |
 | --- | --- | --- | --- |
-| Chưa đăng nhập, CORS hợp lệ | `GET /api/me` | `401` | Có; đọc được JSON lỗi |
-| Đã đăng nhập, GET bị chặn CORS | `GET /api/me?cors=deny` | `200` | Không; `fetch` reject |
-| Preflight bị từ chối | Chỉ `OPTIONS /api/data?cors=deny` | `403` ở OPTIONS; **không có GET** | Không; `fetch` reject |
+| Not logged in, valid CORS | `GET /api/me` | `401` | Yes; reads error JSON |
+| Logged in, GET blocked by CORS | `GET /api/me?cors=deny` | `200` | No; `fetch` rejects |
+| Preflight denied | Only `OPTIONS /api/data?cors=deny` | `403` on OPTIONS; **no GET** | No; `fetch` rejects |
 
-## 8. Thực hành D — Đăng xuất và trạng thái phiên
+## 8. Practice D — Logout and Session State
 
-Nhấn **8. POST đăng xuất** rồi **9. GET sau đăng xuất**.
+Click **8. POST logout**, then **9. GET after logout**.
 
-- `POST /api/logout` gửi cookie còn hợp lệ và xóa session khỏi `Map` ở server.
-- Response trả `Set-Cookie: sid=; Path=/api; HttpOnly; SameSite=Lax; Max-Age=0`, khiến trình duyệt xóa cookie `sid` đúng phạm vi.
-- Request `GET /api/me` sau đó trả `401`, vì session đã bị xóa.
+- `POST /api/logout` sends the valid cookie and deletes the session from the server's `Map`.
+- The response returns `Set-Cookie: sid=; Path=/api; HttpOnly; SameSite=Lax; Max-Age=0`, causing the browser to delete the scoped `sid` cookie.
+- The subsequent `GET /api/me` returns `401` because the session was deleted.
 
-Bạn có thể khởi động lại Node khi đang đăng nhập, sau đó thử nút 4: cookie còn tồn tại trong browser một thời gian nhưng server không còn bảng session → `401`. Điều này chứng minh **có cookie ≠ còn phiên đăng nhập hợp lệ**.
+You can also restart Node while logged in and click button 4: the cookie persists briefly in the browser, yet the server no longer has a session table → `401`. This proves **having a cookie ≠ having a valid login session**.
 
-## 9. Kiểm tra preflight trực tiếp bằng HTTP client (tùy chọn)
+## 9. Testing Preflight Directly with an HTTP Client (Optional)
 
-Mở **terminal khác** trong khi Node vẫn chạy. Lệnh dưới đây chỉ gửi request `OPTIONS` giống cấu trúc preflight để bạn đọc header:
+Open **another terminal** while Node keeps running. The command below sends an `OPTIONS` request shaped like a preflight so you can read the headers directly:
 
 ```powershell
 curl.exe -i -X OPTIONS "http://127.0.0.1:8766/api/data" -H "Origin: http://127.0.0.1:8765" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: X-Lab-Trace"
 ```
 
-Kỳ vọng `204` cùng các header `Access-Control-Allow-*` như phần B. Có thể thử đổi `Access-Control-Request-Headers` thành `X-Not-Allowed` để thấy fixture trả `403`.
+Expect `204` with the same `Access-Control-Allow-*` headers as in Practice B. Try changing `Access-Control-Request-Headers` to `X-Not-Allowed` to see the fixture return `403`.
 
-**Điểm cần nhớ:** `curl.exe` không thực thi chính sách CORS của trình duyệt. Nó có thể gửi trực tiếp request cross-origin, đọc status/body dù response thiếu `Access-Control-Allow-Origin`, và cũng **không tự thực hiện browser preflight** trước request tùy ý. Vì vậy, dùng trình duyệt để kết luận về hành vi CORS của JavaScript.
+**Remember:** `curl.exe` does not enforce browser CORS policy. It can send cross-origin requests directly, read statuses/bodies even when `Access-Control-Allow-Origin` is missing, and **does not automatically perform browser preflight** before arbitrary requests. Therefore, use a browser to draw conclusions about JavaScript CORS behavior.
 
-## 10. Ghép các tầng kiến thức HTTP request–response
+## 10. Connecting the HTTP Request–Response Layers
 
-| Thành phần | Dấu vết trong lab | Ý nghĩa |
+| Component | Trace in Lab | Meaning |
 | --- | --- | --- |
-| URL và origin | `127.0.0.1:8765` so với `:8766` | Khác port tạo cross-origin |
-| Method | `POST /api/login`, `OPTIONS /api/data`, `GET /api/data` | Hành động và quy tắc preflight khác nhau |
-| Status | `200`, `204`, `401`, `403` | Phải phân biệt thành công request, không body, thất bại xác thực và thất bại preflight |
-| Header request | `Origin`, `Cookie`, `X-Lab-Trace` | Nguồn, phiên đăng nhập, metadata tùy biến |
-| Header response | `Set-Cookie`, `Access-Control-Allow-*`, `Vary` | Lưu phiên và chính sách cho JavaScript cross-origin |
-| Body | Form đăng nhập; JSON người dùng/dữ liệu | Dữ liệu truyền khác với header |
-| Cache | `Cache-Control: no-store`, `Access-Control-Max-Age: 30` | Tránh lưu response dữ liệu; trình duyệt vẫn có thể cache kết quả preflight theo cơ chế riêng |
-| Kết nối/phiên bản | HTTP/1.1 trong bản tin minh họa | HTTP/2/3 thay cách truyền trên kết nối, không thay ngữ nghĩa cookie, CORS hay HTTP status |
+| URL and origin | `127.0.0.1:8765` vs. `:8766` | Different port creates cross-origin |
+| Method | `POST /api/login`, `OPTIONS /api/data`, `GET /api/data` | Different actions and preflight rules |
+| Status | `200`, `204`, `401`, `403` | Distinguish request success, bodyless response, auth failure, and preflight failure |
+| Request headers | `Origin`, `Cookie`, `X-Lab-Trace` | Source origin, login session, custom metadata |
+| Response headers | `Set-Cookie`, `Access-Control-Allow-*`, `Vary` | Session storage and cross-origin JavaScript policy |
+| Body | Login form; user/data JSON | Transferred payload distinct from headers |
+| Cache | `Cache-Control: no-store`, `Access-Control-Max-Age: 30` | Prevents caching data responses; browser may still cache preflight results separately |
+| Connection/version | HTTP/1.1 in illustrative messages | HTTP/2/3 change wire transport without changing cookie, CORS, or HTTP status semantics |
 
-Một vài phân biệt bổ sung cần nắm:
+Additional distinctions to keep in mind:
 
-- `Content-Type` của **request** có thể làm preflight xuất hiện: `POST` với `application/json` không thuộc nhóm content type được CORS cho phép mặc định; `application/x-www-form-urlencoded` trong lab thường không kích hoạt preflight. `Content-Type: application/json` ở **response** không tự làm phát sinh preflight.
-- `Accept`, `Accept-Language` và các header content negotiation khác có thể khiến cùng URL trả các biểu diễn khác nhau. Khi response phụ thuộc `Origin`, cần dùng `Vary: Origin` nếu cache trung gian có thể lưu các biến thể; lab đặt thêm `Cache-Control: no-store` để đơn giản hóa.
-- `Access-Control-Allow-Headers` cho biết request header nào được phép, khác `Access-Control-Expose-Headers` dùng để cho JavaScript đọc thêm **response header**. `Set-Cookie` vẫn không đọc được bằng JavaScript theo cách đó.
-- `Access-Control-Allow-Origin: *` không hợp lệ cho response mà JavaScript cần đọc trong yêu cầu có credentials; khi dùng `credentials: "include"`, server phải trả **origin cụ thể** phù hợp và `Access-Control-Allow-Credentials: true`.
-- `Origin` xác định origin của JavaScript gửi request, khác với `Host` (địa chỉ đích trong HTTP/1.1). `Referer` là thông tin điều hướng có thể bị giảm/bỏ vì privacy policy; không dùng nó thay thế kiểm tra `Origin` trong CORS.
-- Preflight không phải biện pháp chống CSRF toàn diện: một số request cross-site vẫn có thể được phát mà không cần preflight, và CORS chủ yếu bảo vệ quyền **đọc response** của JavaScript. API có tác dụng thay đổi trạng thái phải tự chống CSRF bằng chính sách cookie phù hợp, token hoặc kiểm tra `Origin` và kiểm soát quyền ở server.
-- Nếu có redirect (`3xx`), hãy kiểm tra request cuối cùng, origin đích và response CORS. Lỗi kết nối/TLS có thể khiến `fetch` reject nhưng khác lỗi CORS; đối chiếu Network, console và log server thay vì đoán từ một thông báo chung.
+- Request **`Content-Type`** can trigger preflight: `POST` with `application/json` is not CORS-safelisted; `application/x-www-form-urlencoded` in the lab usually avoids preflight. **Response** `Content-Type: application/json` does not trigger preflight.
+- `Accept`, `Accept-Language`, and other content negotiation headers can cause one URL to serve different representations. When responses depend on `Origin`, use `Vary: Origin` if intermediate caches might store variants; the lab also sets `Cache-Control: no-store` for simplicity.
+- `Access-Control-Allow-Headers` declares permitted request headers, unlike `Access-Control-Expose-Headers` which lets JavaScript read extra **response headers**. `Set-Cookie` remains unreadable by JavaScript either way.
+- `Access-Control-Allow-Origin: *` is invalid when JavaScript needs to read responses for credentialed requests; with `credentials: "include"`, the server must return the **specific matching origin** and `Access-Control-Allow-Credentials: true`.
+- `Origin` identifies the origin of the script issuing the request, unlike `Host` (the target address in HTTP/1.1). `Referer` is navigation metadata that may be truncated/omitted by privacy policies; do not use it in place of `Origin` for CORS checks.
+- Preflight is not a comprehensive CSRF defense: some cross-site requests can still fire without preflight, and CORS primarily protects JavaScript's **ability to read responses**. State-changing APIs must defend against CSRF using proper cookie policies, tokens, or `Origin` checks plus server-side authorization.
+- If redirects (`3xx`) occur, inspect the final request, target origin, and CORS response headers. Connection/TLS errors can reject `fetch` differently from CORS errors; cross-check Network, console, and server logs rather than guessing from a generic message.
 
-## 11. Câu hỏi vận dụng và đáp án
+## 11. Applied Questions and Answers
 
-**1.** Trang `http://127.0.0.1:8765` gọi `http://127.0.0.1:8766/api/me`. Đây là cross-site hay cross-origin?
+**1.** Page `http://127.0.0.1:8765` calls `http://127.0.0.1:8766/api/me`. Is this cross-site or cross-origin?
 
-**Đáp án:** Cross-origin vì khác port; same-site vì cùng scheme và host. Vì thế `SameSite=Lax` không tự chặn cookie, nhưng `fetch` vẫn cần `credentials: "include"` nếu muốn gửi cookie sang origin khác.
+**Answer:** Cross-origin because of different ports; same-site because scheme and host match. Thus `SameSite=Lax` does not block cookies, yet `fetch` still needs `credentials: "include"` to send cookies to the other origin.
 
-**2.** Khi thấy `Set-Cookie` trong response đăng nhập, tại sao `response.headers.get("set-cookie")` không đọc được?
+**2.** When `Set-Cookie` is visible in the login response, why does `response.headers.get("set-cookie")` fail to read it?
 
-**Đáp án:** Trình duyệt cố ý giấu header `Set-Cookie` khỏi JavaScript. Quan sát trong Network/Storage và để trình duyệt tự quản lý cookie; `HttpOnly` bổ sung lớp ngăn JS truy cập cookie qua `document.cookie`.
+**Answer:** Browsers deliberately hide `Set-Cookie` from JavaScript. Inspect it in Network/Storage and let the browser manage cookies; `HttpOnly` adds another barrier blocking JS access via `document.cookie`.
 
-**3.** Khi gửi `GET /api/data` kèm `X-Lab-Trace`, có bắt buộc lập trình JavaScript gọi `OPTIONS` trước không?
+**3.** When sending `GET /api/data` with `X-Lab-Trace`, must JavaScript explicitly call `OPTIONS` first?
 
-**Đáp án:** Không. Trình duyệt tự gửi preflight khi request thỏa điều kiện, dựa vào method/header/content type và trạng thái preflight cache. Ứng dụng gọi `fetch` GET như bình thường.
+**Answer:** No. The browser sends preflight automatically when conditions require it, based on method/headers/content type and preflight cache state. Application code calls `fetch` GET normally.
 
-**4.** Browser phát `OPTIONS`, nhưng không có `Cookie`. Backend có nên trả `401` vì thiếu cookie không?
+**4.** The browser sends `OPTIONS` without a `Cookie`. Should the backend return `401` for missing cookie?
 
-**Đáp án:** Không nên dùng session cookie để quyết định preflight. CORS preflight không kèm credentials; backend kiểm tra origin, method và header được yêu cầu, trả lời policy, rồi xác thực ở request thật.
+**Answer:** Do not require session cookies on preflight. CORS preflight omits credentials; the backend checks origin, requested method, and requested headers, responds with policy, and authenticates the actual request.
 
-**5.** Server ghi log `GET /api/me?cors=deny`, xử lý thành công `200`, nhưng JavaScript nhận `TypeError`. Điều này có mâu thuẫn không?
+**5.** The server logs `GET /api/me?cors=deny` and completes `200`, yet JavaScript receives `TypeError`. Is that a contradiction?
 
-**Đáp án:** Không. Network request đã được server xử lý, nhưng response thiếu header CORS nên trình duyệt không cho JavaScript đọc kết quả. Cần phân biệt lỗi truy cập response với status server.
+**Answer:** No. The network request was processed by the server, yet the response lacked CORS headers so the browser blocked JavaScript from reading the result. Distinguish response-reading restrictions from server status.
 
-**6.** Nếu bật `credentials: "include"` và server trả `Access-Control-Allow-Origin: *` kèm `Access-Control-Allow-Credentials: true`, request có được JavaScript đọc không?
+**6.** If `credentials: "include"` is enabled and the server returns `Access-Control-Allow-Origin: *` alongside `Access-Control-Allow-Credentials: true`, can JavaScript read the response?
 
-**Đáp án:** Không. Response cho yêu cầu có credentials phải cho phép origin cụ thể, không dùng wildcard `*`.
+**Answer:** No. Responses to credentialed requests must allow a specific origin, never the wildcard `*`.
 
-**7.** Bấm đăng nhập lần trước rồi restart Node, browser vẫn có `sid`. Tại sao `GET /api/me` trả `401`?
+**7.** After logging in, you restart Node while the browser still holds `sid`. Why does `GET /api/me` return `401`?
 
-**Đáp án:** Session lưu trong `Map` của tiến trình đã mất. Cookie cũ không chứng minh server vẫn có session tương ứng.
+**Answer:** The session stored in the process's `Map` was lost. Holding an old cookie does not prove the server still has a matching session.
 
-**8.** Đổi frontend thành `http://localhost:8765` nhưng giữ API ở `http://127.0.0.1:8766`. Có thể giữ nguyên toàn bộ kết luận không?
+**8.** You change the frontend to `http://localhost:8765` while keeping the API at `http://127.0.0.1:8766`. Do all conclusions stay unchanged?
 
-**Đáp án:** Không. Host và site đã thay đổi, cookie host-only và `SameSite` ảnh hưởng khác; server fixture cũng chỉ allow origin `http://127.0.0.1:8765`. Cần xem xét lại cả cookie lẫn CORS theo origin/site thực tế.
+**Answer:** No. Host and site changed, affecting host-only cookies and `SameSite` differently; the fixture server also only allows origin `http://127.0.0.1:8765`. Re-evaluate both cookies and CORS for the actual origins/sites.
 
-## 12. Nhật ký thí nghiệm và tiêu chí hoàn thành
+## 12. Experiment Log and Completion Criteria
 
-Sau khi chạy theo thứ tự, đối chiếu bảng sau. Trường `Cookie` trong bảng nói về **request**, không phải header `Set-Cookie` của response.
+After running the buttons in order, compare against this table. The `Cookie` column refers to the **request**, not the response's `Set-Cookie` header.
 
-| Nút | Request quan sát | Cookie ở request | Status của HTTP phía server | Kết quả JavaScript |
+| Button | Observed Request | Cookie in Request | Server HTTP Status | JavaScript Outcome |
 | --- | --- | --- | --- | --- |
-| 1 | `GET /api/me` | Không / không hợp lệ | `401` | Đọc được JSON lỗi |
-| 2 | `POST /api/login` | Có thể chưa có | `200`, response có `Set-Cookie` | Đọc được JSON đăng nhập |
-| 3 | `GET /api/me` thiếu credentials | Không | `401` | Đọc được JSON lỗi |
-| 4 | `GET /api/me` có credentials | Có | `200` | Đọc được JSON user |
-| 5a | `OPTIONS /api/data` | **Không** | `204` | Bước trung gian |
-| 5b | `GET /api/data` | Có | `200` | Đọc được JSON dữ liệu |
-| 6 | `GET /api/me?cors=deny` | Có | `200` | `fetch` reject do CORS |
-| 7 | `OPTIONS /api/data?cors=deny`, không có GET tiếp | **Không** | `403` ở OPTIONS | `fetch` reject do CORS |
-| 8 | `POST /api/logout` | Có | `200` + cookie hết hạn | Đọc được JSON đăng xuất |
-| 9 | `GET /api/me` | Không | `401` | Đọc được JSON lỗi |
+| 1 | `GET /api/me` | Absent / invalid | `401` | Reads error JSON |
+| 2 | `POST /api/login` | Possibly absent | `200`, response has `Set-Cookie` | Reads login JSON |
+| 3 | `GET /api/me` without credentials | Absent | `401` | Reads error JSON |
+| 4 | `GET /api/me` with credentials | Present | `200` | Reads user JSON |
+| 5a | `OPTIONS /api/data` | **Absent** | `204` | Intermediate step |
+| 5b | `GET /api/data` | Present | `200` | Reads data JSON |
+| 6 | `GET /api/me?cors=deny` | Present | `200` | `fetch` rejected by CORS |
+| 7 | `OPTIONS /api/data?cors=deny`, no follow-up GET | **Absent** | `403` on OPTIONS | `fetch` rejected by CORS |
+| 8 | `POST /api/logout` | Present | `200` + expired cookie | Reads logout JSON |
+| 9 | `GET /api/me` | Absent | `401` | Reads error JSON |
 
-**Hoàn thành bài** khi bạn (a) xác minh được ít nhất một cặp `Set-Cookie` response / `Cookie` request, (b) chứng minh nút 3 và 4 khác nhau vì `credentials`, (c) bắt được `OPTIONS` preflight và `GET` thật ở nút 5, (d) phân biệt được hai kiểu lỗi CORS ở nút 6 và 7, và (e) giải thích được `401` sau đăng xuất hoặc mất server session.
+**Lab complete** when you (a) verify at least one `Set-Cookie` response / `Cookie` request pair, (b) prove buttons 3 and 4 differ because of `credentials`, (c) capture both `OPTIONS` preflight and actual `GET` on button 5, (d) distinguish the two CORS error modes on buttons 6 and 7, and (e) explain `401` after logout or lost server session.
 
-**Dọn lab:** nhấn nút 8 để xóa cookie, sau đó nhấn `Ctrl+C` ở terminal đang chạy Node. Nếu muốn xóa dữ liệu trước khi nộp máy cho người khác, kiểm tra cookie `sid` trong DevTools đã biến mất. Không nộp mật khẩu cá nhân, cookie session thật hoặc giá trị ID phiên trong ảnh chụp.
+**Cleanup:** click button 8 to clear the cookie, then press `Ctrl+C` in the terminal running Node. To wipe state before handing off a shared machine, confirm the `sid` cookie disappeared in DevTools. Never include real personal passwords, live session cookies, or session ID values in screenshots.

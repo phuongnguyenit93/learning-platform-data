@@ -1,57 +1,57 @@
-# Liên kết dashboard giám sát, cảnh báo và hướng dẫn xử lý sự cố
+# Linking Monitoring Dashboards, Alerts, and Incident Runbooks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích cách Software Catalog trở thành điểm truy cập tới công cụ vận hành của từng service.
-- Dùng metadata.links để liên kết dashboard, alert console, incident và runbook.
-- Dùng metadata.annotations để gắn entity với Grafana, PagerDuty và các plugin DevOps.
-- Phân biệt liên kết tĩnh tới công cụ với card hiển thị dữ liệu động trong trang entity.
-- Cấu hình Grafana plugin để hiển thị dashboard và alert phù hợp với Component.
-- Ánh xạ Component với PagerDuty service để xem on-call và incident.
-- Kết nối TechDocs runbook với entity và thiết kế đường dẫn xử lý sự cố rõ ràng.
-- Kiểm tra URL, quyền truy cập, credential và metadata trong portal DEVOPS_BACKSTAGE.
+- Explain how the Software Catalog serves as an entry point to each service's operational tools.
+- Use `metadata.links` to link dashboards, alert consoles, incidents, and runbooks.
+- Use `metadata.annotations` to connect entities with Grafana, PagerDuty, and DevOps plugins.
+- Distinguish static tool links from cards rendering live dynamic data on an entity page.
+- Configure the Grafana plugin to display dashboards and alerts relevant to a Component.
+- Map a Component to a PagerDuty service to view on-call schedules and active incidents.
+- Connect TechDocs runbooks to an entity and design a clear incident response path.
+- Verify URLs, access permissions, credentials, and metadata in the DEVOPS_BACKSTAGE portal.
 
-## 1. Từ Software Catalog đến trung tâm vận hành service
+## 1. From Software Catalog to Service Operations Hub
 
-Khi một service gặp sự cố, lập trình viên thường phải mở nhiều hệ thống: dashboard để xem metric, alert console để xác định cảnh báo, PagerDuty để biết ai đang trực và runbook để thực hiện các bước xử lý. Nếu mỗi công cụ dùng một cách đặt tên hoặc tìm kiếm khác nhau, người xử lý mất thời gian xác định đúng tài nguyên.
+When a service experiences an incident, developers often have to open multiple systems: dashboards to check metrics, an alert console to inspect firing alerts, PagerDuty to find who is on call, and a runbook to follow remediation steps. If each tool uses different naming or search conventions, responders waste valuable time locating the right resources.
 
-Software Catalog có thể trở thành điểm bắt đầu chung. Mỗi Component trong Catalog lưu metadata nhận diện service và các liên kết tới công cụ vận hành. Các plugin có thể đọc annotation của entity để hiển thị dữ liệu động ngay trên trang chi tiết.
+The Software Catalog can serve as a shared starting point. Each Component in the Catalog stores service identification metadata and links to operational tools. Plugins can also read entity annotations to display live data directly on the entity details page.
 
-Ví dụ trong DEVOPS_BACKSTAGE, trang entity orders-service có thể cung cấp:
+For example, in DEVOPS_BACKSTAGE, the `orders-service` entity page can provide:
 
-- Dashboard latency, throughput, error rate và saturation trong Grafana.
-- Alert đang firing hoặc trạng thái rule liên quan tới service.
-- PagerDuty service, người đang on-call và incident đang mở.
-- Runbook xử lý lỗi 5xx, database connection pool và rollback deployment trong TechDocs.
-- Liên kết tới deployment history, CI/CD pipeline hoặc log explorer.
+- Latency, throughput, error rate, and saturation dashboards in Grafana.
+- Firing alerts or rule statuses related to the service.
+- PagerDuty service details, current on-call responders, and open incidents.
+- Runbooks for handling 5xx errors, database connection pool exhaustion, and deployment rollbacks in TechDocs.
+- Links to deployment history, CI/CD pipelines, or log explorers.
 
-Catalog lưu metadata tương đối ổn định như owner, tên service, liên kết và định danh tích hợp. Dashboard, alert state, incident và deployment là dữ liệu thay đổi liên tục; plugin hoặc API của hệ thống chuyên trách mới là nguồn cung cấp trạng thái hiện thời. Không dùng Catalog như nơi lưu telemetry hoặc bản sao trạng thái vận hành theo thời gian thực.
+The Catalog stores relatively stable metadata such as owners, service names, links, and integration identifiers. Dashboards, alert states, incidents, and deployments change continuously; specialized plugins or APIs remain the source of truth for current state. Do not use the Catalog to store telemetry or real-time copies of operational state.
 
-## 2. Hai cơ chế liên kết trong entity metadata
+## 2. Two Linking Mechanisms in Entity Metadata
 
-Backstage cung cấp hai trường metadata quan trọng để kết nối entity với công cụ bên ngoài: metadata.links và metadata.annotations.
+Backstage provides two key metadata fields for connecting entities to external tools: `metadata.links` and `metadata.annotations`.
 
-### 2.1. metadata.links: đường dẫn để người dùng mở công cụ
+### 2.1. `metadata.links`: Navigation URLs for Users
 
-metadata.links là danh sách hyperlink liên quan đến entity. Mỗi link cần có url; title, icon và type là tùy chọn.
+`metadata.links` is a list of hyperlinks associated with an entity. Each link requires `url`; `title`, `icon`, and `type` are optional.
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
   links:
     - url: https://grafana.acme.example.com/d/orders-overview/orders-service
-      title: Dashboard giám sát
+      title: Monitoring Dashboard
       icon: dashboard
       type: monitoring
     - url: https://alerts.acme.example.com/#/alerts?filter=service%3Dorders-service
-      title: Alert của Orders Service
+      title: Orders Service Alerts
       icon: alert
       type: alerting
     - url: https://backstage.acme.example.com/docs/default/component/orders-service/
-      title: Runbook vận hành
+      title: Operational Runbooks
       icon: docs
       type: documentation
     - url: https://pagerduty.com/service-directory/P123456
@@ -60,17 +60,17 @@ metadata:
       type: incident-management
 ```
 
-Các link này hiển thị trong khu vực Links của entity. Người dùng cần có quyền trên hệ thống đích để xem nội dung. Backstage chỉ điều hướng tới URL, không tự cấp quyền truy cập.
+These links appear in the entity's Links section. Users still need permissions on the target system to view the content. Backstage only navigates to the URL; it does not grant access.
 
-Trường type là nhãn phân loại do tổ chức quy ước; Backstage không áp đặt một danh sách type cố định. Có thể thống nhất các type như monitoring, alerting, incident-management, documentation và deployment.
+The `type` field is an organization-defined classification label; Backstage does not enforce a fixed list of types. You can standardize types such as `monitoring`, `alerting`, `incident-management`, `documentation`, and `deployment`.
 
-Giá trị icon là khóa ngữ nghĩa. Ứng dụng có thể cần ánh xạ khóa như dashboard, alert, docs hoặc search sang icon component; nếu không có mapping, Backstage có thể dùng icon dự phòng. Nếu không chắc ứng dụng đã đăng ký icon nào, bỏ trường icon và để giao diện dùng biểu tượng mặc định.
+The `icon` value is a semantic key. The app may need to map keys like `dashboard`, `alert`, `docs`, or `search` to icon components; if no mapping exists, Backstage may fall back to a default icon. If you are unsure which icons your app registers, omit `icon` and let the UI render its default symbol.
 
-### 2.2. metadata.annotations: định danh để plugin tích hợp
+### 2.2. `metadata.annotations`: Identifiers for Plugin Integrations
 
-metadata.annotations là các cặp key/value dạng chuỗi, thường dùng để tham chiếu hệ thống ngoài hoặc cung cấp dữ liệu cho plugin.
+`metadata.annotations` consists of string key/value pairs commonly used to reference external systems or supply data to plugins.
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -81,66 +81,66 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-Annotation không tự tạo giao diện hoặc tự gọi API. Plugin phải được cài và cấu hình để đọc annotation tương ứng. Cùng một key có thể được một plugin cụ thể quy định ý nghĩa riêng; hãy theo đúng tài liệu của phiên bản plugin đang cài.
+Annotations do not generate UI or call APIs by themselves. The corresponding plugin must be installed and configured to read those annotations. The same key may carry plugin-specific semantics; always follow the documentation for your installed plugin version.
 
-Không dùng prefix backstage.io/ cho annotation tự định nghĩa. Prefix này dành cho các annotation do Backstage core quy định. Với key nội bộ, dùng domain do tổ chức sở hữu hoặc namespace của plugin như acme.io/.
+Never use the `backstage.io/` prefix for custom annotations. That prefix is reserved for Backstage core annotations. For internal keys, use an organization-owned domain or plugin namespace such as `acme.io/`.
 
-### 2.3. Khi nào dùng links, khi nào dùng annotations?
+### 2.3. When to Use `links` vs. `annotations`
 
-| Nhu cầu | Cơ chế nên dùng | Ví dụ |
+| Need | Mechanism to use | Example |
 | --- | --- | --- |
-| Mở dashboard trong Grafana | metadata.links | URL dashboard đầy đủ. |
-| Mở Alertmanager hoặc log explorer | metadata.links | URL có filter service đã chọn. |
-| Mở runbook TechDocs | metadata.links và TechDocs annotation | Link trang tài liệu cùng backstage.io/techdocs-ref. |
-| Plugin tự tìm dashboard theo service | metadata.annotations | grafana/dashboard-selector. |
-| Plugin tìm alert theo label | metadata.annotations | grafana/alert-label-selector. |
-| Ánh xạ Component với PagerDuty service | metadata.annotations | pagerduty.com/service-id. |
+| Open a dashboard in Grafana | `metadata.links` | Full dashboard URL |
+| Open Alertmanager or a log explorer | `metadata.links` | URL pre-filtered for the service |
+| Open a TechDocs runbook | `metadata.links` and TechDocs annotation | Direct link to the doc page plus `backstage.io/techdocs-ref` |
+| Plugin discovers dashboards by service | `metadata.annotations` | `grafana/dashboard-selector` |
+| Plugin queries alerts by label | `metadata.annotations` | `grafana/alert-label-selector` |
+| Map Component to a PagerDuty service | `metadata.annotations` | `pagerduty.com/service-id` |
 
-Backstage khuyến nghị dùng annotation đã biết khi một annotation đáp ứng đúng mục đích tích hợp; links phù hợp cho điều hướng bổ sung. Link không tự kích hoạt hành vi của plugin.
+Backstage recommends using well-known annotations when an annotation matches the integration purpose; `links` are best suited for supplementary navigation. Links do not trigger plugin behavior.
 
-## 3. Liên kết dashboard giám sát và alert bằng Grafana
+## 3. Linking Monitoring Dashboards and Alerts with Grafana
 
-Grafana là ví dụ điển hình cho tích hợp quan sát service. Community plugin của Backstage có thể hiển thị danh sách dashboard, alert gần đây và dashboard tổng quan trên trang entity.
+Grafana is a canonical example of service observability integration. The Backstage Community plugin can display a dashboard list, recent alerts, and an embedded overview dashboard on the entity page.
 
-### 3.1. Các thành phần của Grafana plugin
+### 3.1. Grafana Plugin Components
 
-Community plugin @backstage-community/plugin-grafana cung cấp các thành phần chính:
+The community plugin `@backstage-community/plugin-grafana` provides these primary components:
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| EntityGrafanaDashboardsCard | Hiển thị các dashboard được chọn cho entity. |
-| EntityGrafanaAlertsCard | Hiển thị alert liên quan tới entity. |
-| EntityOverviewDashboardViewer | Nhúng dashboard tổng quan đã khai báo trên entity. |
-| DashboardViewer | Nhúng một dashboard cụ thể. |
+| `EntityGrafanaDashboardsCard` | Displays dashboards selected for the entity |
+| `EntityGrafanaAlertsCard` | Displays alerts associated with the entity |
+| `EntityOverviewDashboardViewer` | Embeds the overview dashboard declared on the entity |
+| `DashboardViewer` | Embeds a specific dashboard |
 
-Card dashboard và alert giúp người dùng nhìn thấy thông tin liên quan tới Component ngay trên entity page. URL dashboard tĩnh trong metadata.links vẫn hữu ích khi cần mở thẳng Grafana hoặc khi portal chưa cài plugin.
+Dashboard and alert cards let users see Component-relevant signals right on the entity page. Static dashboard URLs in `metadata.links` remain useful for jumping straight into Grafana or when the portal does not have the plugin installed.
 
-### 3.2. Cài frontend plugin
+### 3.2. Installing the Frontend Plugin
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-grafana
 ```
 
-Với New Frontend System và feature discovery, plugin có thể được tự động phát hiện. Nếu cần bật thủ công, thêm feature theo hướng dẫn của phiên bản đang dùng:
+With the New Frontend System and feature discovery, the plugin can be discovered automatically. To enable it manually, add the feature according to your version's guide:
 
 ```tsx
 import grafanaPlugin from '@backstage-community/plugin-grafana/alpha';
 
 export const app = createApp({
   features: [
-    // Các feature khác
+    // Other features
     grafanaPlugin,
   ],
 });
 ```
 
-Nếu ứng dụng dùng Legacy Frontend System, cách import và gắn card vào EntityPage.tsx khác với New Frontend System. Không trộn hai kiểu cấu hình trong cùng ứng dụng.
+If the app uses the Legacy Frontend System, imports and card wiring in `EntityPage.tsx` differ from the New Frontend System. Do not mix both styles in the same application.
 
-### 3.3. Cấu hình proxy và credential
+### 3.3. Configuring Proxy and Credentials
 
-Community plugin sử dụng Backstage proxy để gọi Grafana API. Ví dụ một Grafana instance:
+The community plugin uses the Backstage proxy to call the Grafana API. Example for a single Grafana instance:
 
 ```yaml
 proxy:
@@ -154,20 +154,20 @@ grafana:
   unifiedAlerting: true
 ```
 
-Đặt token trong secret store hoặc environment variable của backend. Cấu hình proxy giữ API token ở phía server; không đặt token trong entity annotation, catalog-info.yaml hoặc mã frontend.
+Store the token in your backend secret store or environment variables. Proxy configuration keeps the API token server-side; never place tokens in entity annotations, `catalog-info.yaml`, or frontend code.
 
-Tài khoản Grafana dùng cho plugin chỉ nên có quyền đọc cần thiết. Hướng dẫn community plugin nêu quyền Viewer là đủ cho các chức năng đọc dashboard và alert. Nếu cần nhiều Grafana instance, cấu hình từng host với proxy path và credential riêng, sau đó chọn instance cho entity.
+The Grafana account used by the plugin should hold only the minimum read permissions required. Community plugin docs state that the `Viewer` role is sufficient for reading dashboards and alerts. If you need multiple Grafana instances, configure each host with its own proxy path and credentials, then select the instance on the entity.
 
-### 3.4. Gắn Component với dashboard và alert
+### 3.4. Binding a Component to Dashboards and Alerts
 
-Ví dụ catalog-info.yaml của Orders Service:
+Example `catalog-info.yaml` for Orders Service:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-service
-  description: Backend service xử lý đơn hàng.
+  description: Backend service for processing orders.
   annotations:
     grafana/dashboard-selector: orders-service
     grafana/alert-label-selector: service=orders-service
@@ -177,19 +177,19 @@ spec:
   owner: group:default/team-orders
 ```
 
-Ý nghĩa:
+Meaning:
 
-- grafana/host-id chọn Grafana instance đã khai báo trong cấu hình plugin.
-- grafana/dashboard-selector chọn dashboard phù hợp với service.
-- grafana/alert-label-selector chọn alert theo label trong Grafana Unified Alerting.
+- `grafana/host-id` selects a Grafana instance declared in plugin configuration.
+- `grafana/dashboard-selector` selects dashboards matching the service.
+- `grafana/alert-label-selector` selects alerts by label in Grafana Unified Alerting.
 
-Với Grafana Legacy Alerting, cách liên kết alert có thể dùng tag của dashboard thay vì label selector. Kiểm tra cấu hình unifiedAlerting và tài liệu đúng phiên bản plugin trước khi chọn annotation. Không dùng nhầm cú pháp selector giữa các thế hệ plugin.
+For Grafana Legacy Alerting, alert linking may use dashboard tags instead of a label selector. Check your `unifiedAlerting` setting and exact plugin version docs before choosing annotations. Avoid mixing selector syntaxes across plugin generations.
 
-Nếu plugin có nhiều host, giá trị annotation phải khớp ID instance đã cấu hình. Nếu không có annotation host, plugin có thể dùng default host theo cấu hình của nó.
+If the plugin configures multiple hosts, the annotation value must match a configured instance ID. If no host annotation is set, the plugin falls back to its configured default host.
 
-### 3.5. Nhúng dashboard tổng quan
+### 3.5. Embedding an Overview Dashboard
 
-Nếu muốn dashboard xuất hiện trực tiếp trong trang entity, community plugin cung cấp EntityOverviewDashboardViewer. Dashboard URL được khai báo qua annotation:
+If you want a dashboard rendered directly inside the entity page, the community plugin provides `EntityOverviewDashboardViewer`. The dashboard URL is declared via annotation:
 
 ```yaml
 metadata:
@@ -197,46 +197,46 @@ metadata:
     grafana/overview-dashboard: https://grafana.acme.example.com/d/abc123/orders-overview?orgId=1&kiosk
 ```
 
-Thành phần này nhúng dashboard bằng iframe. Grafana phải cho phép embed và cấu hình cookie phù hợp; hướng dẫn plugin nêu allow_embedding=true và cookie_samesite=none trong grafana.ini. Đây là thay đổi liên quan đến bảo mật trình duyệt và cookie, chỉ bật khi đã đánh giá chính sách bảo mật của Grafana.
+This component embeds the dashboard via an `iframe`. Grafana must permit embedding and configure appropriate cookie settings; plugin docs note `allow_embedding=true` and `cookie_samesite=none` in `grafana.ini`. Because this impacts browser and cookie security, enable it only after reviewing Grafana security policies.
 
-Nếu không cần nhúng dashboard, dùng card danh sách dashboard hoặc link mở Grafana sẽ đơn giản hơn và tránh phụ thuộc vào iframe.
+If embedded dashboards are unnecessary, using the dashboard list card or an external Grafana link is simpler and avoids `iframe` dependencies.
 
-## 4. Liên kết cảnh báo và incident bằng PagerDuty
+## 4. Linking Alerts and Incidents with PagerDuty
 
-Grafana giúp quan sát metric và alert rule. PagerDuty bổ sung góc nhìn điều phối sự cố: service nào bị ảnh hưởng, ai đang on-call, incident nào đang mở và thay đổi gần đây.
+Grafana helps observe metrics and alert rules. PagerDuty adds the incident coordination perspective: which service is impacted, who is on call, which incidents are open, and what recent changes occurred.
 
-### 4.1. PagerDuty plugin hiển thị gì?
+### 4.1. What Does the PagerDuty Plugin Display?
 
-PagerDuty plugin cho Backstage có thể hiển thị dữ liệu PagerDuty liên quan đến entity:
+The PagerDuty plugin for Backstage can display PagerDuty data tied to an entity:
 
-- Người hoặc lịch trực hiện tại.
-- Incident đang active.
-- Thay đổi gần đây của service.
-- Quan hệ phụ thuộc giữa các service.
-- Khả năng tạo incident từ Backstage khi cấu hình tích hợp và quyền cho phép.
+- Current on-call responder or schedule.
+- Active incidents.
+- Recent service changes.
+- Service dependencies.
+- Ability to trigger/create an incident from Backstage when integration and permissions allow.
 
-Plugin ánh xạ PagerDuty service với Backstage entity. Khi mapping đúng, người dùng không phải tự tìm service trong PagerDuty rồi đối chiếu với tên Component.
+The plugin maps a PagerDuty service to a Backstage entity. When properly mapped, users do not need to search PagerDuty manually and cross-reference Component names.
 
-### 4.2. Cài frontend và backend
+### 4.2. Installing Frontend and Backend
 
-Theo hướng dẫn PagerDuty, cài các package:
+Per PagerDuty's guide, install the packages:
 
 ```bash
 yarn --cwd packages/app add @pagerduty/backstage-plugin
 yarn --cwd packages/backend add @pagerduty/backstage-plugin-backend
 ```
 
-Với New Backend System, thêm backend plugin vào entry point:
+With the New Backend System, add the backend plugin to your entry point:
 
 ```ts
 backend.add(import('@pagerduty/backstage-plugin-backend'));
 ```
 
-Frontend cần gắn card PagerDuty vào trang entity hoặc bật extension tương ứng theo phiên bản plugin. Nếu dùng Legacy Frontend System, thực hiện theo hướng dẫn gắn EntityPagerDutyCard vào EntityPage.tsx.
+The frontend needs the PagerDuty card added to the entity page or the corresponding extension enabled per your plugin version. If using the Legacy Frontend System, follow the guide to wire `EntityPagerDutyCard` into `EntityPage.tsx`.
 
-### 4.3. Ánh xạ Component bằng service ID
+### 4.3. Mapping a Component via Service ID
 
-Trong descriptor của Component, thêm annotation:
+In the Component's descriptor, add the annotation:
 
 ```yaml
 metadata:
@@ -244,21 +244,21 @@ metadata:
     pagerduty.com/service-id: P123456
 ```
 
-P123456 chỉ là ID minh họa; cần thay bằng PagerDuty service ID thật của tổ chức. Có thể dùng pagerduty.com/account khi một Backstage instance kết nối nhiều PagerDuty account.
+`P123456` is only an illustrative ID; replace it with your organization's real PagerDuty service ID. You can use `pagerduty.com/account` when a single Backstage instance connects to multiple PagerDuty accounts.
 
-Khi chỉ khai báo pagerduty.com/service-id, PagerDuty card có thể hiển thị dữ liệu service nhưng nút Create Incident bị tắt. Khả năng tạo incident cần cấu hình integration phù hợp và annotation integration key theo hướng dẫn plugin. Không đặt integration key thật trực tiếp trong YAML catalog nếu nó là secret.
+When only `pagerduty.com/service-id` is declared, the PagerDuty card can display service information, but the Create Incident button remains disabled. Creating incidents requires appropriate integration configuration and the integration key annotation per plugin docs. Never place a real integration key directly into Catalog YAML if it is treated as a secret.
 
-### 4.4. Entity Processor và đồng bộ mapping
+### 4.4. Entity Processor and Mapping Synchronization
 
-PagerDuty cung cấp Entity Processor bổ sung. Processor này được khuyến nghị khi cần mapping service qua giao diện /pagerduty và đồng bộ service dependency giữa PagerDuty với Backstage. Các tính năng đồng bộ này không có đầy đủ nếu chỉ cài frontend/backend plugin.
+PagerDuty provides an optional Entity Processor. This processor is recommended when you want to map services through the `/pagerduty` UI and synchronize service dependencies between PagerDuty and Backstage. These sync features are not fully available with just the frontend/backend plugins alone.
 
-Nếu tổ chức chỉ cần hiển thị dữ liệu theo annotation đã quản lý trong Git, có thể bắt đầu với mapping tĩnh. Nếu cần discovery và đồng bộ tự động, đánh giá Entity Processor cùng quyền API và luồng thay đổi metadata.
+If your organization only needs to display data from Git-managed annotations, you can start with static mapping. If you need automated discovery and synchronization, evaluate the Entity Processor alongside API permissions and metadata update workflows.
 
-## 5. Liên kết Alertmanager, log explorer và các hệ thống khác
+## 5. Linking Alertmanager, Log Explorers, and Other Systems
 
-Không phải công cụ DevOps nào cũng có plugin Backstage phù hợp với phiên bản hoặc nhu cầu của tổ chức. Trong trường hợp đó, metadata.links là phương án tích hợp nhẹ và rõ ràng.
+Not every DevOps tool has a Backstage plugin compatible with your version or organizational requirements. In those cases, `metadata.links` offers a lightweight, clear integration option.
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -281,17 +281,17 @@ metadata:
       type: deployment
 ```
 
-Đường dẫn ví dụ cần được thay bằng URL và cú pháp filter thực tế của Alertmanager, log platform, tracing backend hoặc deployment tool mà tổ chức đang sử dụng.
+Replace the example URLs with the actual endpoints and filter syntax of your organization's Alertmanager, log platform, tracing backend, or deployment tool.
 
-Link tĩnh phù hợp khi người dùng chỉ cần mở giao diện ngoài. Nếu muốn hiển thị trạng thái alert, log hoặc deployment ngay trên trang entity, cần plugin tương ứng hoặc custom frontend/backend plugin. Annotation có thể cung cấp service ID, cluster, namespace hoặc selector cho plugin, nhưng phải có code tích hợp đọc các giá trị đó.
+Static links are appropriate when users simply need to launch the external UI. If you want live alert, log, or deployment status rendered directly on the entity page, you need a matching plugin or a custom frontend/backend plugin. Annotations can supply service IDs, clusters, namespaces, or selectors to a plugin, but integration code must exist to read those values.
 
-## 6. Kết nối runbook và hướng dẫn xử lý sự cố bằng TechDocs
+## 6. Connecting Runbooks and Incident Guides with TechDocs
 
-Dashboard cho biết điều gì đang xảy ra; alert giúp nhận biết điều kiện bất thường; runbook hướng dẫn người xử lý nên làm gì tiếp theo. Vì vậy, mỗi service production cần có runbook gắn với owner và quy trình cập nhật rõ ràng.
+Dashboards show what is happening; alerts detect abnormal conditions; runbooks tell responders what to do next. Every production service therefore needs runbooks with a clear owner and update workflow.
 
-### 6.1. Đưa runbook vào TechDocs
+### 6.1. Placing Runbooks in TechDocs
 
-Lưu tài liệu trong repository của service, ví dụ:
+Store documentation in the service's repository, for example:
 
 ```text
 orders-service/
@@ -305,7 +305,7 @@ orders-service/
         └── rollback-deployment.md
 ```
 
-Trong catalog-info.yaml, bật TechDocs source:
+In `catalog-info.yaml`, enable the TechDocs source:
 
 ```yaml
 metadata:
@@ -313,11 +313,11 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-Descriptor, mkdocs.yml và thư mục docs nằm cùng thư mục thì dir:. là đường dẫn nguồn phù hợp. Nếu docs nằm ở thư mục con hoặc repository riêng, chọn source reference theo cấu trúc repository thực tế.
+When the descriptor, `mkdocs.yml`, and `docs` directory live in the same folder, `dir:.` is the right source reference. If docs live in a subdirectory or separate repository, choose the source reference matching your actual repository layout.
 
-### 6.2. Liên kết trực tiếp tới runbook
+### 6.2. Linking Directly to Runbooks
 
-Thêm link tới trang hướng dẫn tổng hợp hoặc runbook thường dùng:
+Add links to the overview documentation or commonly used runbooks:
 
 ```yaml
 metadata:
@@ -336,28 +336,28 @@ metadata:
       type: runbook
 ```
 
-Đường dẫn trang TechDocs có thể khác theo namespace, entity name và cấu hình frontend. Sau khi publish TechDocs, mở trang thực tế trong portal và copy URL chuẩn vào metadata thay vì đoán slug.
+TechDocs page paths can vary by namespace, entity name, and frontend configuration. After publishing TechDocs, open the live page in the portal and copy the canonical URL into metadata rather than guessing the slug.
 
-Annotation backstage.io/techdocs-ref cho TechDocs biết nguồn tài liệu; nó không tự tạo link riêng cho từng runbook. metadata.links cung cấp đường dẫn điều hướng rõ ràng tới những runbook quan trọng.
+The `backstage.io/techdocs-ref` annotation tells TechDocs where the documentation source resides; it does not automatically create individual links for each runbook. `metadata.links` provides clear navigation shortcuts to critical runbooks.
 
-### 6.3. Nội dung runbook nên có cấu trúc nhất quán
+### 6.3. Structuring Runbook Content Consistently
 
-Một runbook hữu ích cần giúp người trực xử lý an toàn và nhanh chóng. Nên có:
+A useful runbook helps on-call responders act safely and quickly. It should include:
 
-1. **Triệu chứng:** alert, dashboard signal hoặc log pattern nào dẫn tới runbook.
-2. **Phạm vi ảnh hưởng:** service, endpoint, dependency và nhóm người dùng bị tác động.
-3. **Điều kiện trước khi thao tác:** quyền truy cập, công cụ, cửa sổ thay đổi và người cần thông báo.
-4. **Chẩn đoán:** câu truy vấn metric/log/trace và cách xác định nguyên nhân.
-5. **Khôi phục:** từng bước giảm tác động, rollback hoặc chuyển traffic.
-6. **Xác minh:** metric và alert nào phải trở về trạng thái bình thường.
-7. **Escalation:** owner, on-call và điều kiện chuyển cấp.
-8. **Follow-up:** ghi nhận timeline, tạo post-incident review và cập nhật runbook.
+1. **Symptoms:** which alerts, dashboard signals, or log patterns lead to this runbook.
+2. **Impact scope:** affected services, endpoints, dependencies, and user groups.
+3. **Prerequisites:** required permissions, tools, change windows, and who to notify.
+4. **Diagnosis:** metric/log/trace queries and how to identify root cause.
+5. **Recovery:** step-by-step mitigation, rollback, or traffic shifting procedures.
+6. **Verification:** which metrics and alerts must return to normal.
+7. **Escalation:** owner, on-call rotation, and escalation criteria.
+8. **Follow-up:** recording the timeline, creating a post-incident review, and updating the runbook.
 
-Không viết runbook chỉ gồm các lệnh phá hủy hoặc thay đổi production mà thiếu điều kiện xác nhận, bước rollback và quyền cần thiết. Những thao tác có rủi ro cao cần quy trình phê duyệt riêng.
+Never write runbooks consisting solely of destructive or production-mutating commands without confirmation checks, rollback steps, and required permissions. High-risk operations require explicit approval procedures.
 
-## 7. Ví dụ hoàn chỉnh catalog-info.yaml cho Orders Service
+## 7. Complete `catalog-info.yaml` Example for Orders Service
 
-Ví dụ dưới đây kết hợp dashboard, alert, PagerDuty và TechDocs. Các URL và ID là dữ liệu minh họa; thay bằng endpoint, định danh và đường dẫn thực tế trước khi dùng.
+The example below combines dashboards, alerts, PagerDuty, and TechDocs. URLs and IDs are illustrative; replace them with real endpoints, identifiers, and paths before use.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -365,7 +365,7 @@ kind: Component
 metadata:
   name: orders-service
   title: Orders Service
-  description: Backend service quản lý vòng đời đơn hàng.
+  description: Backend service managing order lifecycle.
   tags:
     - java
     - spring-boot
@@ -377,7 +377,7 @@ metadata:
     pagerduty.com/service-id: P123456
   links:
     - url: https://grafana.acme.example.com/d/abc123/orders-overview
-      title: Dashboard giám sát
+      title: Monitoring Dashboard
       icon: dashboard
       type: monitoring
     - url: https://alertmanager.acme.example.com/#/alerts?filter=%7Bservice%3D%22orders-service%22%7D
@@ -407,199 +407,199 @@ spec:
   system: commerce-platform
 ```
 
-Khi Catalog ingest descriptor, Backstage hiển thị metadata và links. Grafana/PagerDuty plugin cần được cài và cấu hình riêng để đọc các annotation. Nếu plugin không được cài, các link vẫn có thể hoạt động như hyperlink thông thường.
+When the Catalog ingests the descriptor, Backstage displays the metadata and links. Grafana and PagerDuty plugins must be installed and configured separately to read the annotations. Even if a plugin is not installed, static links still function as standard hyperlinks.
 
-## 8. Quy trình xử lý sự cố từ trang entity
+## 8. Incident Response Workflow from the Entity Page
 
-Một luồng xử lý có thể tổ chức như sau:
+A workflow can be organized as follows:
 
-1. Mở Component bị ảnh hưởng trong Software Catalog.
-2. Kiểm tra dashboard để xác định thời điểm bắt đầu, error rate, latency, saturation và dependency.
-3. Mở alert card hoặc Alertmanager để xem rule, labels, severity và trạng thái.
-4. Kiểm tra PagerDuty để xác định incident, người on-call và timeline.
-5. Mở runbook tương ứng với alert hoặc triệu chứng.
-6. Thực hiện bước chẩn đoán và khôi phục theo runbook.
-7. Quay lại dashboard để xác minh metric đã hồi phục và alert đã resolve.
-8. Cập nhật incident, ghi nhận nguyên nhân và bổ sung follow-up vào runbook.
+1. Open the affected Component in the Software Catalog.
+2. Check dashboards to identify onset time, error rate, latency, saturation, and dependencies.
+3. Open the alert card or Alertmanager to inspect the rule, labels, severity, and state.
+4. Check PagerDuty to identify the incident, on-call responder, and timeline.
+5. Open the runbook matching the alert or symptom.
+6. Execute diagnosis and recovery steps per the runbook.
+7. Return to the dashboard to confirm metrics have recovered and alerts have resolved.
+8. Update the incident, record the root cause, and add follow-ups to the runbook.
 
 ```mermaid
 flowchart TD
-    A[Alert phát sinh] --> B[Mở Component trong Catalog]
-    B --> C[Kiểm tra dashboard và logs]
-    C --> D[Kiểm tra incident và on-call]
-    D --> E[Mở runbook theo triệu chứng]
-    E --> F[Chẩn đoán và khôi phục]
-    F --> G{Metric ổn định?}
-    G -->|Chưa| C
-    G -->|Rồi| H[Resolve incident]
+    A[Alert triggers] --> B[Open Component in Catalog]
+    B --> C[Check dashboards and logs]
+    C --> D[Check incident and on-call]
+    D --> E[Open runbook by symptom]
+    E --> F[Diagnose and recover]
+    F --> G{Metrics stable?}
+    G -->|No| C
+    G -->|Yes| H[Resolve incident]
     H --> I[Post-incident review]
-    I --> J[Cập nhật runbook và dashboard]
+    I --> J[Update runbook and dashboard]
 ```
 
-Catalog là điểm điều hướng và cung cấp ngữ cảnh ownership. Các thao tác thay đổi production vẫn được thực hiện trong công cụ vận hành theo quyền và quy trình của tổ chức.
+The Catalog serves as a navigation hub and provides ownership context. Production-changing operations are still executed in the operational tools subject to organizational permissions and processes.
 
-## 9. Bảo mật và quyền truy cập
+## 9. Security and Access Control
 
-Các liên kết và plugin vận hành thường dẫn tới dữ liệu production. Cần thiết kế quyền ở cả Backstage và hệ thống đích.
+Operational links and plugins often lead to production data. Permissions must be designed on both Backstage and target systems.
 
-- Không ghi API token, integration key, password hoặc private key trong entity YAML.
-- Dùng secret store hoặc environment variable để cấu hình credential cho backend/proxy.
-- Cấp quyền đọc tối thiểu cho Grafana service account nếu chỉ cần dashboard và alert.
-- Giới hạn PagerDuty OAuth scopes theo chức năng thực tế; không cấp quyền tạo incident nếu portal chỉ cần xem on-call và incident.
-- Không nhúng dashboard qua iframe nếu chưa đánh giá rủi ro cookie, CSP và khả năng truy cập từ trình duyệt.
-- Không coi việc ẩn link trong Backstage là cơ chế authorization. Người dùng có thể biết URL nhưng vẫn phải được hệ thống đích xác thực.
-- Với runbook nội bộ, bảo đảm quyền đọc TechDocs phù hợp với chính sách bảo mật tài liệu.
-- Không đưa query string chứa thông tin nhạy cảm hoặc dữ liệu cá nhân vào link metadata.
+- Never write API tokens, integration keys, passwords, or private keys into entity YAML.
+- Use a secret store or environment variables to configure backend/proxy credentials.
+- Grant minimum read permissions to the Grafana service account when only dashboards and alerts are needed.
+- Scope PagerDuty OAuth scopes to actual features; do not grant incident-creation rights if the portal only views on-call schedules and incidents.
+- Do not embed dashboards via `iframe` without evaluating cookie, CSP, and browser accessibility risks.
+- Do not treat hiding a link in Backstage as an authorization mechanism. Users who know the URL must still be authenticated by the target system.
+- For internal runbooks, ensure TechDocs read permissions align with documentation security policies.
+- Never include query strings containing sensitive info or personal data in link metadata.
 
-Nếu dữ liệu dashboard, incident hoặc runbook có phân quyền theo người dùng, kiểm tra xem plugin có hỗ trợ chuyển tiếp identity hoặc chỉ dùng service account dùng chung. Service account dùng chung có thể làm dữ liệu xuất hiện trong Backstage rộng hơn quyền gốc nếu không có cơ chế authorization phù hợp.
+If dashboard, incident, or runbook data has per-user access controls, check whether the plugin forwards user identity or uses a shared service account. A shared service account can expose broader data inside Backstage than a user's native permissions unless proper authorization is enforced.
 
-## 10. Kiểm tra liên kết và tích hợp
+## 10. Verifying Links and Integrations
 
-Sau khi cập nhật descriptor và cấu hình plugin, thực hiện các bước kiểm tra:
+After updating the descriptor and configuring plugins, run these checks:
 
-### 10.1. Kiểm tra Catalog metadata
+### 10.1. Verifying Catalog Metadata
 
-- Mở entity và xác nhận owner, System, tags và links.
-- Kiểm tra từng URL có đúng host, path, query filter và môi trường.
-- Kiểm tra annotation đúng tên key và giá trị.
-- Xác nhận descriptor đã được Catalog ingest sau khi merge thay đổi.
+- Open the entity and confirm owner, System, tags, and links.
+- Verify every URL has the right host, path, query filter, and environment.
+- Verify annotations use exact keys and values.
+- Confirm the descriptor was ingested by the Catalog after merging changes.
 
-### 10.2. Kiểm tra Grafana
+### 10.2. Verifying Grafana
 
-- Backend proxy truy cập được Grafana API.
-- Token được đọc từ secret/environment và không xuất hiện ở frontend.
-- Entity được ánh xạ tới đúng Grafana host.
-- Dashboard selector trả về dashboard mong muốn.
-- Alert selector khớp label của rule hoặc tag theo chế độ alerting.
-- Nếu nhúng dashboard, kiểm tra iframe, cookie và CSP.
+- Backend proxy can reach the Grafana API.
+- Token is read from secret/environment and does not appear in the frontend.
+- Entity maps to the right Grafana host.
+- Dashboard selector returns the expected dashboards.
+- Alert selector matches rule labels or tags according to the alerting mode.
+- If embedding dashboards, check `iframe`, cookies, and CSP.
 
-### 10.3. Kiểm tra PagerDuty
+### 10.3. Verifying PagerDuty
 
-- Service ID trong annotation khớp PagerDuty service.
-- Card hiển thị on-call và incident đúng service.
-- Nếu dùng nhiều account, account mapping chính xác.
-- Nếu bật Create Incident, xác minh integration key và quyền API.
-- Nếu dùng Entity Processor, kiểm tra module đã được đăng ký và đồng bộ mapping thành công.
+- Service ID in the annotation matches the PagerDuty service.
+- Card shows on-call and incidents for the right service.
+- If using multiple accounts, account mapping is accurate.
+- If Create Incident is enabled, verify the integration key and API permissions.
+- If using the Entity Processor, confirm the module is registered and syncing mappings properly.
 
-### 10.4. Kiểm tra TechDocs
+### 10.4. Verifying TechDocs
 
-- Entity có TechDocs source annotation.
-- Tài liệu đã được build và publish.
-- Trang runbook mở đúng nội dung và không trả 404.
-- Hướng dẫn có owner, bước khôi phục, bước xác minh và escalation.
+- Entity has the TechDocs source annotation.
+- Documentation has been built and published.
+- Runbook pages open with the right content and do not return 404.
+- Guides contain owner, recovery steps, verification steps, and escalation info.
 
 ## 11. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Không thấy khu vực Links | Entity thiếu metadata.links hoặc Catalog chưa refresh. | Kiểm tra descriptor, YAML syntax và trạng thái ingest. |
-| Link dashboard mở sai service | URL hoặc dashboard UID/selector không đúng. | Xác nhận dashboard trên Grafana và sửa metadata. |
-| Grafana card không xuất hiện | Plugin chưa cài, extension chưa bật hoặc entity thiếu annotation. | Kiểm tra frontend plugin và annotation theo version. |
-| Grafana API trả 401/403 | Token sai, hết hạn hoặc service account thiếu quyền. | Kiểm tra secret và cấp quyền Viewer tối thiểu. |
-| Không có dashboard trong card | Selector không khớp tên/tag dashboard hoặc sai Grafana host. | Kiểm tra selector, host ID và dashboard metadata. |
-| Alert card không có dữ liệu | Unified Alerting/Legacy Alerting không khớp annotation. | Dùng alert label selector cho Unified Alerting hoặc tag selector theo tài liệu legacy. |
-| Dashboard embed bị từ chối | Grafana không cho iframe hoặc cookie/CSP chặn. | Kiểm tra allow_embedding, cookie_samesite và chính sách CSP trước khi bật embed. |
-| PagerDuty card không xuất hiện | Thiếu service-id hoặc frontend/backend plugin chưa được cấu hình. | Kiểm tra annotation và backend plugin. |
-| PagerDuty không hiển thị đúng service | Service ID hoặc account mapping sai. | Đối chiếu ID với PagerDuty service directory. |
-| Nút Create Incident bị tắt | Chỉ có service-id nhưng chưa cấu hình integration key/quyền ghi. | Cấu hình integration theo tài liệu và chỉ bật khi được phép. |
-| Không thấy runbook | TechDocs source chưa được cấu hình hoặc site chưa publish. | Kiểm tra techdocs-ref, build/publish và URL. |
-| Runbook link trả 404 | Đường dẫn TechDocs sai namespace/entity/slug. | Mở trang từ portal và copy URL chính xác. |
-| Alert link mở quá nhiều alert | Filter không giới hạn service hoặc label không duy nhất. | Dùng label selector cụ thể và kiểm tra quy ước labels. |
-| Link chỉ hoạt động với một số người | Người dùng không có quyền ở hệ thống đích. | Kiểm tra SSO, role và quyền của repository/tool. |
-| Metadata đã merge nhưng portal chưa đổi | Catalog chưa ingest phiên bản mới hoặc processor lỗi. | Refresh entity và xem processing errors. |
+| Links section not visible | Entity missing `metadata.links` or Catalog not refreshed | Check descriptor, YAML syntax, and ingestion status |
+| Dashboard link opens wrong service | Incorrect URL or dashboard UID/selector | Verify dashboard in Grafana and fix metadata |
+| Grafana card missing | Plugin not installed, extension disabled, or entity missing annotation | Check frontend plugin and version-specific annotations |
+| Grafana API returns 401/403 | Invalid/expired token or service account lacks permissions | Check secret and grant minimum Viewer role |
+| No dashboards in card | Selector does not match dashboard name/tag or wrong Grafana host | Check selector, host ID, and dashboard metadata |
+| Alert card has no data | Unified Alerting vs. Legacy Alerting annotation mismatch | Use alert label selector for Unified Alerting or tag selector per legacy docs |
+| Dashboard embed refused | Grafana disallows iframes or cookie/CSP blocks it | Check `allow_embedding`, `cookie_samesite`, and CSP policy before enabling embeds |
+| PagerDuty card missing | Missing `service-id` or frontend/backend plugin unconfigured | Check annotation and backend plugin |
+| PagerDuty shows wrong service | Incorrect Service ID or account mapping | Cross-check ID against PagerDuty service directory |
+| Create Incident button disabled | Only `service-id` configured without integration key/write permission | Configure integration per docs and enable only when allowed |
+| Runbooks not visible | TechDocs source unconfigured or site not published | Check `techdocs-ref`, build/publish status, and URL |
+| Runbook link returns 404 | Wrong TechDocs path for namespace/entity/slug | Open page via portal and copy exact URL |
+| Alert link opens too many alerts | Filter not scoped to service or label not unique | Use specific label selector and standardize label conventions |
+| Link works only for some users | Users lack permissions on the target system | Check SSO, roles, and repository/tool permissions |
+| Metadata merged but portal unchanged | Catalog has not ingested new version or processor errored | Refresh entity and inspect processing errors |
 
-## 12. Bài thực hành: hoàn thiện trang vận hành Orders Service
+## 12. Guided Lab: Completing the Orders Service Operations Page
 
-### Đề bài
+### Problem Statement
 
-DEVOPS_BACKSTAGE cần giúp nhóm Team Orders xử lý alert production từ một trang entity duy nhất. Component orders-service cần có dashboard, alert, PagerDuty service và TechDocs runbook.
+DEVOPS_BACKSTAGE needs to help Team Orders handle production alerts from a single entity page. Component `orders-service` needs dashboards, alerts, a PagerDuty service, and TechDocs runbooks.
 
-### Bước 1. Chuẩn bị nguồn dữ liệu
+### Step 1. Prepare Data Sources
 
-- Chọn một Grafana dashboard dành riêng cho Orders Service.
-- Xác định label của alert rule, ví dụ service=orders-service.
-- Xác định PagerDuty service ID.
-- Tạo ít nhất hai runbook: High Error Rate và Rollback Deployment.
+- Choose a Grafana dashboard dedicated to Orders Service.
+- Identify the alert rule label, such as `service=orders-service`.
+- Identify the PagerDuty service ID.
+- Create at least two runbooks: High Error Rate and Rollback Deployment.
 
-### Bước 2. Cấu hình Grafana
+### Step 2. Configure Grafana
 
-- Cài community Grafana plugin.
-- Cấu hình proxy và token trong secret/environment.
-- Khai báo Grafana host và Unified Alerting.
-- Thêm dashboard selector và alert label selector vào Component.
+- Install the community Grafana plugin.
+- Configure the proxy and token in secrets/environment.
+- Declare the Grafana host and Unified Alerting.
+- Add the dashboard selector and alert label selector to the Component.
 
-### Bước 3. Cấu hình PagerDuty
+### Step 3. Configure PagerDuty
 
-- Cài frontend và backend plugin.
-- Ánh xạ Component bằng pagerduty.com/service-id.
-- Kiểm tra on-call và active incident.
-- Chỉ cấu hình Create Incident nếu tổ chức cho phép thao tác từ portal.
+- Install the frontend and backend plugins.
+- Map the Component using `pagerduty.com/service-id`.
+- Verify on-call and active incidents.
+- Configure Create Incident only if the organization permits triggering from the portal.
 
-### Bước 4. Cấu hình TechDocs
+### Step 4. Configure TechDocs
 
-- Viết runbook trong thư mục docs.
-- Cấu hình backstage.io/techdocs-ref.
-- Build và publish TechDocs.
-- Thêm link trực tiếp tới trang tổng hợp và hai runbook.
+- Write runbooks in the `docs` directory.
+- Configure `backstage.io/techdocs-ref`.
+- Build and publish TechDocs.
+- Add direct links to the documentation home and both runbooks.
 
-### Bước 5. Kiểm tra luồng sự cố
+### Step 5. Test the Incident Flow
 
-- Mở entity orders-service.
-- Kiểm tra dashboard và alert card.
-- Kiểm tra PagerDuty on-call và incident.
-- Mở runbook từ Links.
-- Xác minh các URL hoạt động với tài khoản có quyền.
+- Open the `orders-service` entity.
+- Check the dashboard and alert cards.
+- Check PagerDuty on-call and incidents.
+- Open a runbook from Links.
+- Verify URLs work with an authorized account.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Entity có links cho dashboard, alert console, PagerDuty và TechDocs.
-- [ ] Annotation Grafana khớp instance và selector.
-- [ ] Grafana card hiển thị dashboard/alert đúng service.
-- [ ] PagerDuty card ánh xạ đúng service và on-call.
-- [ ] Runbook được publish trong TechDocs và mở đúng URL.
-- [ ] Credential không xuất hiện trong entity metadata hoặc frontend bundle.
-- [ ] Quyền truy cập ở công cụ đích được kiểm tra.
-- [ ] Có thể đi từ alert đến dashboard, incident và runbook theo một luồng rõ ràng.
+- [ ] Entity has links for dashboards, alert console, PagerDuty, and TechDocs.
+- [ ] Grafana annotations match the instance and selectors.
+- [ ] Grafana cards display dashboards/alerts for the right service.
+- [ ] PagerDuty card maps the exact service and on-call schedule.
+- [ ] Runbooks are published in TechDocs and open at valid URLs.
+- [ ] Credentials do not appear in entity metadata or frontend bundles.
+- [ ] Access permissions on target tools are verified.
+- [ ] Responders can navigate from alert to dashboard, incident, and runbook in a clear flow.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. metadata.links khác metadata.annotations như thế nào?**
+**1. How does `metadata.links` differ from `metadata.annotations`?**
 
-Links cung cấp URL để người dùng điều hướng. Annotations cung cấp định danh hoặc metadata để plugin và hệ thống tích hợp đọc, từ đó quyết định cách hiển thị hoặc truy vấn dữ liệu.
+Links provide URLs for user navigation. Annotations provide identifiers or metadata read by plugins and integrations to decide what data to query or display.
 
-**2. Vì sao Catalog không nên lưu trạng thái alert trực tiếp?**
+**2. Why should the Catalog not store alert statuses directly?**
 
-Alert state thay đổi liên tục. Catalog phù hợp với metadata và quan hệ tương đối ổn định; plugin nên lấy trạng thái hiện thời từ hệ thống monitoring/incident.
+Alert states change continuously. The Catalog suits relatively stable metadata and relationships; plugins should fetch current state from monitoring and incident systems.
 
-**3. Grafana plugin cần annotation nào để lọc dashboard và alert?**
+**3. Which annotations does the Grafana plugin use to filter dashboards and alerts?**
 
-Theo community plugin, có thể dùng grafana/host-id để chọn instance, grafana/dashboard-selector để chọn dashboard và grafana/alert-label-selector cho Unified Alerting. Kiểm tra tài liệu của phiên bản plugin cụ thể.
+Per the community plugin, you can use `grafana/host-id` to pick an instance, `grafana/dashboard-selector` to filter dashboards, and `grafana/alert-label-selector` for Unified Alerting. Always check docs for your specific plugin version.
 
-**4. Vì sao Grafana token phải nằm ở backend/proxy?**
+**4. Why must the Grafana token remain in the backend/proxy?**
 
-Để không công khai credential cho trình duyệt và người dùng portal. Service account chỉ nên có quyền đọc cần thiết.
+So credentials are never exposed to browsers or portal users. The service account should also carry only required read permissions.
 
-**5. pagerduty.com/service-id có tự bật Create Incident không?**
+**5. Does `pagerduty.com/service-id` automatically enable Create Incident?**
 
-Không. Service ID ánh xạ entity với PagerDuty service; khả năng tạo incident còn cần integration và quyền ghi phù hợp.
+No. The Service ID maps the entity to a PagerDuty service; creating incidents requires additional integration configuration and write permissions.
 
-**6. backstage.io/techdocs-ref có tự tạo link cho từng runbook không?**
+**6. Does `backstage.io/techdocs-ref` automatically generate links to individual runbooks?**
 
-Không. Annotation xác định nguồn tài liệu TechDocs. Dùng metadata.links để cung cấp đường dẫn trực tiếp tới các runbook quan trọng.
+No. That annotation specifies the TechDocs documentation source. Use `metadata.links` to provide direct shortcuts to critical runbooks.
 
-**7. Nếu một công cụ chưa có plugin Backstage thì tích hợp thế nào?**
+**7. How do you integrate a tool that lacks a Backstage plugin?**
 
-Có thể thêm metadata.links trỏ tới URL có filter theo service. Muốn hiển thị dữ liệu động trong entity page, cần cài plugin phù hợp hoặc phát triển plugin riêng.
+You can add `metadata.links` pointing to URLs pre-filtered for the service. To display live data inside the entity page, you need an appropriate plugin or a custom plugin.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): ý nghĩa metadata.links và metadata.annotations.
-- [Backstage — Creating the Catalog Graph](https://backstage.io/docs/features/software-catalog/creating-the-catalog-graph/): Catalog làm trung tâm liên kết các entity với công cụ ngoài và plugin.
-- [Backstage Community Plugins — Grafana](https://github.com/backstage/community-plugins/tree/main/workspaces/grafana/plugins/grafana): Grafana cards, dashboard viewer và cấu hình plugin.
-- [Backstage Community Plugins — Embed dashboards](https://github.com/backstage/community-plugins/blob/main/workspaces/grafana/plugins/grafana/docs/embed-dashboards-on-page.md): annotation grafana/overview-dashboard và yêu cầu iframe.
-- [PagerDuty — Backstage Plugin Guide](https://docs.pagerduty.com/integrations/backstage-integration-guide): cài plugin, service mapping, Entity Processor và annotation.
-- [Backstage — TechDocs](https://backstage.io/docs/features/techdocs/): quản lý tài liệu docs-like-code và hiển thị runbook trong portal.
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): roles of `metadata.links` and `metadata.annotations`.
+- [Backstage — Creating the Catalog Graph](https://backstage.io/docs/features/software-catalog/creating-the-catalog-graph/): the Catalog as the hub linking entities with external tools and plugins.
+- [Backstage Community Plugins — Grafana](https://github.com/backstage/community-plugins/tree/main/workspaces/grafana/plugins/grafana): Grafana cards, dashboard viewer, and plugin configuration.
+- [Backstage Community Plugins — Embed dashboards](https://github.com/backstage/community-plugins/blob/main/workspaces/grafana/plugins/grafana/docs/embed-dashboards-on-page.md): `grafana/overview-dashboard` annotation and iframe requirements.
+- [PagerDuty — Backstage Plugin Guide](https://docs.pagerduty.com/integrations/backstage-integration-guide): plugin installation, service mapping, Entity Processor, and annotations.
+- [Backstage — TechDocs](https://backstage.io/docs/features/techdocs/): managing docs-like-code documentation and displaying runbooks in the portal.
 
-## Kết luận
+## Conclusion
 
-Để liên kết dashboard giám sát, cảnh báo và hướng dẫn xử lý sự cố, DEVOPS_BACKSTAGE dùng Software Catalog làm điểm truy cập chung cho từng service. metadata.links cung cấp đường dẫn trực tiếp tới Grafana, Alertmanager, PagerDuty và TechDocs; metadata.annotations giúp plugin ánh xạ entity với dashboard, alert và incident tương ứng. Khi kết hợp Grafana/PagerDuty cards với runbook TechDocs có cấu trúc, lập trình viên có thể đi từ triệu chứng đến người trực, thực hiện khôi phục và xác minh kết quả ngay từ trang service. Credential vẫn phải được quản lý ở backend và quyền truy cập phải được kiểm tra tại từng hệ thống đích.
+To link monitoring dashboards, alerts, and incident runbooks, DEVOPS_BACKSTAGE uses the Software Catalog as a unified entry point for every service. `metadata.links` provides direct paths to Grafana, Alertmanager, PagerDuty, and TechDocs, while `metadata.annotations` allows plugins to map entities to their corresponding dashboards, alerts, and incidents. Combining Grafana and PagerDuty cards with structured TechDocs runbooks enables developers to move seamlessly from symptom to on-call responder, execute recovery, and verify results straight from the service page—while keeping credentials managed on the backend and access enforced on every target system.

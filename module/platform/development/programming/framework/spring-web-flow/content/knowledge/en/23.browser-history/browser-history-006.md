@@ -1,102 +1,102 @@
-# Liên kết cũ sau khi flow đã hoàn thành
+# Stale links after a flow has completed
 
-> **Chương:** Lịch sử trình duyệt  
+> **Chapter:** Browser History  
 > **Module:** SPRING_WEB_FLOW  
-> **Mục tiêu:** Hiểu vì sao URL/execution key cũ có thể còn trong browser history, bookmark hoặc email sau khi một Spring Web Flow đã kết thúc; biết cách xử lý request tiếp tục execution đã đóng/hết hạn, thiết kế trang đích ổn định, ngăn submit lặp và kiểm thử Back, Forward, Refresh.
+> **Goal:** Understand why old URLs/execution keys can persist in browser history, bookmarks, or emails after a Spring Web Flow has ended; learn how to handle requests resuming a closed/expired execution, design stable destination pages, prevent duplicate submits, and test Back, Forward, and Refresh.
 
-## 1. Vấn đề: flow kết thúc nhưng liên kết vẫn còn
+## 1. The problem: the flow ended, yet the link remains
 
-Một khách hàng hoàn tất quy trình đặt lịch:
+A customer completes an appointment-booking workflow:
 
 ~~~text
 chooseSlot → contact → review → reserve → completed
 ~~~
 
-Trong quá trình sử dụng, trình duyệt có thể lưu lại nhiều URL:
+During usage, the browser may retain several URLs:
 
-- URL khởi tạo flow.
-- URL chứa execution key để tiếp tục một lần chạy cụ thể.
-- URL của trang review trước khi xác nhận.
-- URL hiển thị kết quả hoàn tất.
+- The URL that initializes the flow.
+- A URL containing an execution key to resume a specific run.
+- The URL of the review page before confirmation.
+- The URL displaying the completion result.
 
-Sau khi flow kết thúc, người dùng có thể:
+After the flow finishes, the user can:
 
-1. Nhấn **Back** để quay lại trang review.
-2. Nhấn **Forward** để trở lại trang hoàn tất.
-3. Refresh trang cũ.
-4. Mở bookmark đã lưu từ lần trước.
-5. Nhấp liên kết trong email được gửi từ một phiên flow cũ.
-6. Mở cùng URL trong tab khác hoặc gửi lại request từ lịch sử.
+1. Click **Back** to return to the review page.
+2. Click **Forward** to return to the completion page.
+3. Refresh an old page.
+4. Open a bookmark saved from earlier.
+5. Click a link in an email sent from an old flow session.
+6. Open the same URL in another tab or resend a request from history.
 
-Những liên kết này có thể vẫn hiển thị trong thanh địa chỉ hoặc browser history, nhưng **không có nghĩa flow execution còn hoạt động**.
+These links may still show up in the address bar or browser history, but **that does not mean the flow execution is still active**.
 
-Điều cần phân biệt:
+What must be distinguished:
 
-- **URL:** địa chỉ mà trình duyệt đang yêu cầu.
-- **Flow ID:** tên quy trình được đăng ký trong FlowRegistry.
-- **Execution key:** khóa dùng để tiếp tục một flow execution theo cơ chế Web Flow.
-- **FlowExecution:** một lần chạy có state và dữ liệu riêng.
-- **Kết quả nghiệp vụ:** booking/order đã được ghi bền vững trong hệ thống.
+- **URL:** the address the browser is requesting.
+- **Flow ID:** the workflow name registered in `FlowRegistry`.
+- **Execution key:** the key used to resume a flow execution per Web Flow's mechanism.
+- **FlowExecution:** a single run with its own state and data.
+- **Business outcome:** the booking/order durably written in the system.
 
-Một flow đã kết thúc không thể được “mở lại” chỉ bằng cách quay lại URL cũ. Ứng dụng phải xác định request đó có thể tiếp tục execution, phải bắt đầu flow mới hay cần hiển thị trang kết quả đã lưu.
+An ended flow cannot be "reopened" merely by revisiting an old URL. The application must decide whether that request can resume an execution, should start a new flow, or needs to display the persisted result page.
 
-## 2. Flow execution và liên kết trình duyệt khác nhau thế nào?
+## 2. How do flow executions and browser links differ?
 
-Spring Web Flow cho phép một hành trình tồn tại qua nhiều HTTP request. Framework lưu và khôi phục execution thông qua cơ chế repository và execution key theo cấu hình.
+Spring Web Flow lets a journey span multiple HTTP requests. The framework saves and restores executions through a configured repository and execution key mechanism.
 
 ~~~mermaid
 flowchart TD
-    A["GET /booking"] --> B["FlowExecutor khởi tạo execution"]
+    A["GET /booking"] --> B["FlowExecutor initializes execution"]
     B --> C["chooseSlot"]
     C --> D["review"]
     D --> E["reserve"]
     E --> F["completed / end-state"]
-    C -.-> H["Browser history giữ URL cũ"]
+    C -.-> H["Browser history retains old URL"]
     D -.-> H
-    F --> G["Flow execution kết thúc"]
-    H --> I["Người dùng mở lại URL cũ"]
-    I --> J{"Execution key còn hợp lệ?"}
-    J -->|"Có theo repository/config"| K["Tiếp tục theo execution đã lưu"]
-    J -->|"Không"| L["Xử lý stale/expired execution"]
-    G --> M["Kết quả nghiệp vụ được lưu riêng"]
-    L --> N["Trang thông báo hoặc trang kết quả ổn định"]
+    F --> G["Flow execution ends"]
+    H --> I["User reopens old URL"]
+    I --> J{"Execution key still valid?"}
+    J -->|"Yes per repository/config"| K["Resume per saved execution"]
+    J -->|"No"| L["Handle stale/expired execution"]
+    G --> M["Business outcome stored separately"]
+    L --> N["Notice page or stable result page"]
     M --> N
 ~~~
 
-Sơ đồ mô tả hai vòng đời độc lập:
+The diagram depicts two independent lifecycles:
 
-- Browser có thể giữ URL trong history lâu hơn thời gian sống của flow execution.
-- Booking/order có thể tồn tại lâu dài trong database sau khi execution đã kết thúc.
+- The browser can keep URLs in history far longer than the lifetime of a flow execution.
+- Bookings/orders can remain in the database long after the execution has ended.
 
-**Không dùng browser history làm kho lưu trạng thái nghiệp vụ.** Một trang cũ chỉ là một bản điều hướng phía client; dữ liệu bền vững phải được tra cứu từ hệ thống.
+**Do not use browser history as a store of business state.** An old page is merely a client-side navigation record; durable data must be looked up from the system.
 
-### 2.1. Execution key không phải mã kết quả
+### 2.1. An execution key is not a result ID
 
-Một URL minh họa:
+An illustrative URL:
 
 ~~~text
 /booking?execution=e1s4
 ~~~
 
-Giá trị **e1s4** chỉ là minh họa. Trong thực tế, tên tham số và định dạng key phụ thuộc URL generation, repository và cấu hình của Web Flow.
+The value **e1s4** is illustrative only. In practice, parameter names and key formats depend on URL generation, the repository, and Web Flow configuration.
 
-Execution key giúp framework xác định execution/snapshot cần tiếp tục. Nó không nên được dùng như:
+The execution key helps the framework locate the execution/snapshot to resume. It should not be used as:
 
-- Booking ID để tra cứu nghiệp vụ.
-- Bằng chứng người dùng sở hữu booking.
-- Token xác thực.
-- Idempotency key của thao tác đặt lịch.
-- Liên kết công khai có thể chia sẻ để người khác truy cập dữ liệu.
+- A booking ID for business lookups.
+- Proof that the user owns the booking.
+- An authentication token.
+- An idempotency key for the booking operation.
+- A shareable public link allowing others to access data.
 
-### 2.2. Flow ID không xác định một lần chạy cụ thể
+### 2.2. A Flow ID does not identify a specific run
 
-**booking** có thể là Flow ID dùng chung cho hàng nghìn khách hàng. Mỗi người dùng/lần mở flow có execution riêng. Vì vậy, URL bắt đầu flow và URL tiếp tục một execution có mục đích khác nhau.
+**booking** may be a shared Flow ID used by thousands of customers. Each user/flow launch has its own execution. Thus, a flow start URL and an execution continuation URL serve different purposes.
 
-Nếu người dùng mở lại URL bắt đầu flow, ứng dụng có thể khởi tạo một execution mới theo cấu hình handler. Nếu họ mở URL mang execution key cũ, framework cố gắng tiếp tục execution tương ứng; hai hành vi không được coi là giống nhau.
+If a user reopens the flow start URL, the application can launch a new execution per handler configuration. If they open a URL carrying an old execution key, the framework attempts to resume the corresponding execution; these two behaviors must not be treated as identical.
 
-## 3. Điều gì xảy ra khi flow đi vào end-state?
+## 3. What happens when a flow enters an end-state?
 
-Một flow có thể khai báo:
+A flow may declare:
 
 ~~~xml
 <action-state id="reserve">
@@ -107,116 +107,116 @@ Một flow có thể khai báo:
 <end-state id="completed" view="booking/completed"/>
 ~~~
 
-Khi action phát event **booked**, execution đi đến **completed**. End-state biểu thị flow session kết thúc theo mô hình điều khiển. Framework hoàn tất execution theo lifecycle và repository đang cấu hình.
+When the action emits the **booked** event, the execution moves to **completed**. An end-state marks the termination of the flow session under the control model. The framework finalizes the execution according to its configured lifecycle and repository.
 
-Các chi tiết như snapshot nào còn được giữ, key cũ được chấp nhận trong bao lâu, request tiếp tục sau end-state trả lỗi hay được handler chuyển hướng phụ thuộc implementation/repository/version và cách ứng dụng tích hợp.
+Details such as which snapshots remain retained, how long old keys are accepted, and whether a continuation request after an end-state returns an error or is redirected by the handler depend on the implementation/repository/version and how the application is integrated.
 
-**Không nên viết logic sản phẩm dựa trên giả định rằng mọi URL sau end-state đều trả đúng một HTTP status cố định.** Hãy thiết kế một hành vi stale-link rõ ràng ở ranh giới web và kiểm thử với repository thực tế.
+**Do not write product logic assuming every URL after an end-state always returns one fixed HTTP status.** Design explicit stale-link behavior at the web boundary and test it against the real repository.
 
-### 3.1. End-state không phải trang có thể mở mãi bằng execution key
+### 3.1. An end-state is not a page you can reopen forever by execution key
 
-Thuộc tính **view="booking/completed"** chỉ định view dùng để trình bày kết quả ở điểm kết thúc theo flow definition. Nó không tự tạo một URL vĩnh viễn để xem booking.
+The attribute **view="booking/completed"** specifies the view used to present the outcome at the endpoint per the flow definition. It does not automatically create a permanent URL to view the booking.
 
-Nếu người dùng cần xem lại kết quả ngày mai, tuần sau hoặc từ email, hãy cung cấp một **trang kết quả ổn định** dựa trên booking ID và kiểm tra quyền truy cập.
+If the user needs to review the result tomorrow, next week, or from an email, provide a **stable result page** based on the booking ID with access-permission checks.
 
-### 3.2. Kết thúc flow không xóa kết quả nghiệp vụ
+### 3.2. Ending a flow does not delete the business outcome
 
-Giả sử **bookingService.reserveOnce()** đã commit booking với ID **B-1042**. Sau đó flow kết thúc. Dù execution key cũ không còn sử dụng được, booking **B-1042** vẫn tồn tại trong database.
+Suppose **bookingService.reserveOnce()** committed a booking with ID **B-1042**. Then the flow ends. Even though the old execution key can no longer be used, booking **B-1042** still exists in the database.
 
-Không xóa booking khi flow execution bị dọn khỏi repository. Ngược lại, không giữ flow execution vô hạn chỉ để người dùng xem lại booking.
+Do not delete the booking when the flow execution is purged from the repository. Conversely, do not keep flow executions alive indefinitely just so users can revisit their booking.
 
-## 4. Browser Back và Forward sau khi hoàn tất
+## 4. Browser Back and Forward after completion
 
-Browser history lưu các mục điều hướng ở phía trình duyệt. Hành vi khi Back/Forward phụ thuộc browser, cache policy, redirect và loại response.
+Browser history stores navigation entries on the browser side. Back/Forward behavior depends on the browser, cache policy, redirects, and response types.
 
-### 4.1. Back có thể hiển thị nội dung cũ mà chưa gửi request
+### 4.1. Back can display old content without sending a request
 
-Người dùng nhấn Back và thấy form review. Điều đó không chứng minh:
+The user clicks Back and sees the review form. That does not prove:
 
-- Server đã khôi phục execution.
-- Execution key còn hợp lệ.
-- State hiện tại vẫn là **review**.
-- Booking chưa được tạo.
-- Người dùng còn quyền xác nhận.
+- The server restored the execution.
+- The execution key is still valid.
+- The current state is still **review**.
+- The booking has not yet been created.
+- The user still has permission to confirm.
 
-Browser có thể hiển thị trang đã cache. Chỉ khi người dùng gửi request tiếp theo, server mới xử lý request với session, CSRF, execution key và quyền hiện hành.
+The browser may display a cached page. Only when the user sends a subsequent request does the server process it with the current session, CSRF, execution key, and permissions.
 
-### 4.2. Forward cũng không khôi phục trạng thái server
+### 4.2. Forward also does not restore server state
 
-Forward có thể đưa người dùng trở lại một trang hoàn tất đã lưu trong browser. Nội dung đó có thể cũ so với trạng thái booking hiện tại.
+Forward may return the user to a completion page saved in the browser. That content may be stale compared to the booking's current status.
 
-Nếu booking đã bị hủy hoặc cập nhật sau khi trang được render, browser vẫn có thể hiển thị bản cũ. Khi cần dữ liệu mới, trang kết quả nên tải từ endpoint đọc dữ liệu hiện hành và kiểm tra quyền.
+If the booking was canceled or updated after the page rendered, the browser may still display the old snapshot. When fresh data is needed, the result page should load from a current-data read endpoint and verify permissions.
 
-### 4.3. Refresh có thể gửi lại request
+### 4.3. Refresh can resend a request
 
-Nếu trang hiện tại được tạo từ POST, refresh có thể khiến browser hỏi người dùng có muốn gửi lại form hay không. Nếu request cũ là **confirm**, gửi lại có thể lặp thao tác ghi nếu service không được bảo vệ.
+If the current page was produced directly from a POST, refreshing may cause the browser to ask the user whether to resubmit the form. If the old request was **confirm**, resending can repeat the write operation unless the service is protected.
 
-Không dựa vào nút Back, cảnh báo browser hay tên end-state để ngăn duplicate booking. **Idempotency phải được bảo vệ ở tầng nghiệp vụ/database.**
+Do not rely on the Back button, browser warnings, or end-state names to prevent duplicate bookings. **Idempotency must be enforced at the business/database layer.**
 
-## 5. Liên kết cũ có thể xuất hiện ở đâu?
+## 5. Where can stale links appear?
 
-| Nguồn liên kết | Vì sao cũ? | Cách xử lý nên cân nhắc |
+| Link source | Why is it stale? | Handling approach to consider |
 | --- | --- | --- |
-| Browser Back/Forward | History giữ trang từ trước khi flow kết thúc | Render lại dữ liệu hiện hành khi có request; xử lý stale execution |
-| Bookmark | Người dùng lưu URL mang execution key | Hướng dẫn mở trang bắt đầu flow hoặc trang kết quả ổn định |
-| Email | Email chứa URL của execution cũ | Gửi liên kết tới trang tra cứu/kết quả có token nghiệp vụ an toàn hoặc yêu cầu đăng nhập |
-| Chat/tài liệu nội bộ | URL được copy từ thanh địa chỉ | Không xem execution key là liên kết chia sẻ lâu dài |
-| Tab thứ hai | Tab khác giữ snapshot cũ | Xử lý execution hết hạn và submit trùng |
-| Lịch sử form POST | Browser có thể gửi lại request | PRG khi phù hợp và idempotency ở service |
-| Trang cache | Nội dung cũ còn ở client | Chính sách cache phù hợp; xác minh quyền và dữ liệu trên server |
+| Browser Back/Forward | History retains pages from before the flow ended | Re-render current data on request; handle stale executions |
+| Bookmark | User saved a URL carrying an execution key | Direct to the flow start page or a stable result page |
+| Email | Email contains the URL of an old execution | Link to a lookup/result page with a secure business token or login requirement |
+| Chat/internal docs | URL copied from address bar | Do not treat execution keys as long-lived shareable links |
+| Second tab | Another tab holds an old snapshot | Handle expired executions and duplicate submits |
+| POST form history | Browser may resend request | Use PRG where appropriate and idempotency in service |
+| Cached page | Old content remains on client | Appropriate cache policies; verify permissions and data on server |
 
-Một liên kết có thể **cũ về execution** nhưng vẫn có ích nếu nó dẫn tới trang đích ổn định. Vì vậy, nên tách URL điều khiển flow khỏi URL tra cứu kết quả.
+A link may be **stale as an execution** yet still useful if it leads to a stable destination page. Therefore, separate flow-control URLs from result-lookup URLs.
 
-## 6. Thiết kế URL cho trang hoàn tất ổn định
+## 6. Designing URLs for a stable completion page
 
-Thay vì gửi email chứa URL tiếp tục execution:
+Instead of sending an email containing an execution continuation URL:
 
 ~~~text
 /booking?execution=e1s4
 ~~~
 
-hãy dẫn người dùng tới một route kết quả có định danh nghiệp vụ:
+direct the user to a result route carrying a business identifier:
 
 ~~~text
 /bookings/B-1042
 ~~~
 
-URL này chỉ là ví dụ. Endpoint thực tế phải:
+This URL is an example only. The real endpoint must:
 
-1. Xác thực người dùng nếu nội dung yêu cầu đăng nhập.
-2. Kiểm tra principal có quyền xem booking ID đó.
-3. Tải trạng thái booking mới nhất từ service/database.
-4. Không phụ thuộc flow execution cũ.
-5. Trả thông báo phù hợp nếu booking không tồn tại, đã bị hủy hoặc không thuộc người dùng.
+1. Authenticate the user if the content requires login.
+2. Verify the principal has permission to view that booking ID.
+3. Load the latest booking status from the service/database.
+4. Not depend on the old flow execution.
+5. Return an appropriate message if the booking does not exist, was canceled, or does not belong to the user.
 
-### 6.1. Booking ID không tự động là bí mật hoặc quyền truy cập
+### 6.1. A Booking ID is not automatically a secret or access right
 
-ID có thể được đoán, copy hoặc lộ trong log. Không coi ID dạng **B-1042** là authorization token.
+IDs can be guessed, copied, or exposed in logs. Do not treat an ID like **B-1042** as an authorization token.
 
-Nếu nghiệp vụ cần liên kết trong email cho người dùng chưa đăng nhập, thiết kế một **token truy cập có chủ đích** với:
+If the business requires an email link for unauthenticated users, design an **intentional access token** with:
 
-- Entropy đủ lớn và khó đoán.
-- Scope chỉ cho đúng thao tác cần thiết.
-- Hạn dùng rõ ràng.
-- Cơ chế thu hồi/đổi token khi cần.
-- Không đưa thông tin nhạy cảm trực tiếp vào URL.
-- Không dùng lại execution key của Web Flow làm token email.
+- Sufficient entropy so it is hard to guess.
+- Scope restricted strictly to the required operation.
+- Clear expiration.
+- Token revocation/rotation capability when needed.
+- No sensitive data placed directly in the URL.
+- Never reusing a Web Flow execution key as an email token.
 
-Khi có thể, yêu cầu đăng nhập và kiểm tra ownership vẫn là phương án dễ quản lý hơn.
+Whenever possible, requiring login and checking ownership remains easier to manage.
 
-### 6.2. Trang kết quả nên là read-only
+### 6.2. The result page should be read-only
 
-Trang **/bookings/B-1042** thường chỉ hiển thị trạng thái đã lưu. Nếu người dùng muốn đổi giờ hoặc hủy, hãy yêu cầu một thao tác nghiệp vụ riêng, có quyền và xác nhận thích hợp.
+The page **/bookings/B-1042** should normally only display the saved status. If the user wants to reschedule or cancel, require a dedicated business operation with proper authorization and confirmation.
 
-Không dùng GET để tạo booking, hủy booking hoặc thay đổi trạng thái. GET phải giữ tính chất đọc để browser prefetch, crawler hoặc refresh không tạo side effect.
+Never use GET to create a booking, cancel a booking, or mutate state. GET must remain read-only so browser prefetching, crawlers, or refreshes cause no side effects.
 
-## 7. Post/Redirect/Get sau khi flow hoàn tất
+## 7. Post/Redirect/Get after a flow finishes
 
-Một nguyên tắc web hữu ích là **Post/Redirect/Get (PRG)**:
+A helpful web principle is **Post/Redirect/Get (PRG)**:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant F as FlowExecutor
     participant S as BookingService
@@ -225,122 +225,122 @@ sequenceDiagram
     B->>F: POST event=confirm
     F->>S: reserveOnce(requestId)
     S-->>F: Booking B-1042 confirmed
-    F-->>B: Redirect tới URL kết quả ổn định
+    F-->>B: Redirect to stable result URL
     B->>R: GET /bookings/B-1042
     R->>S: findAuthorizedBooking(B-1042, principal)
     S-->>R: Booking result
-    R-->>B: Trang kết quả
+    R-->>B: Result page
 ~~~
 
-Sơ đồ minh họa kiến trúc mong muốn. Cách redirect cụ thể phụ thuộc cách kết thúc flow, end-state view, MVC handler và cấu hình Web Flow.
+The diagram illustrates the desired architecture. Exact redirect mechanics depend on how the flow ends, the end-state view, the MVC handler, and Web Flow configuration.
 
-Lợi ích:
+Benefits:
 
-- Refresh trang kết quả gửi lại GET, không lặp POST xác nhận.
-- Bookmark trỏ đến trang kết quả ổn định.
-- Email có thể trỏ tới trang tra cứu đã bảo vệ.
-- Kết quả được tải từ dữ liệu hiện hành.
+- Refreshing the result page resends GET, without repeating the confirm POST.
+- Bookmarks point to a stable result page.
+- Emails can link to a protected lookup page.
+- Results are loaded from current data.
 
-### 7.1. End-state view và redirect là hai lựa chọn cần thiết kế
+### 7.1. End-state view vs. redirect are two design choices
 
-Một end-state có thể được cấu hình để render view kết thúc. Trong một số ứng dụng, việc render view này là đủ cho response cuối cùng. Nếu cần URL kết quả ổn định, hãy thiết kế redirect/landing route phù hợp với integration đang dùng.
+An end-state can be configured to render a completion view. In some applications, rendering that view is sufficient for the final response. If a stable result URL is required, design a redirect/landing route matching your active integration.
 
-Không giả định chỉ cần thêm thuộc tính view vào end-state là browser sẽ tự nhận URL mới có thể bookmark lâu dài.
+Do not assume that merely adding a view attribute to an end-state causes the browser to automatically receive a new URL suitable for long-term bookmarking.
 
-### 7.2. Tránh redirect quay lại execution đã đóng
+### 7.2. Avoid redirecting back to a closed execution
 
-Một redirect tới URL vẫn mang execution key cũ có thể tạo vòng lặp hoặc lỗi stale execution. URL đích phải độc lập với execution đã kết thúc, hoặc phải bắt đầu một flow mới theo ý định rõ ràng.
+A redirect to a URL still carrying an old execution key can cause a redirect loop or stale execution error. The destination URL must be independent of the finished execution, or start a new flow by explicit intent.
 
-## 8. Xử lý request mang execution key cũ
+## 8. Handling requests carrying an old execution key
 
-Khi nhận request tiếp tục flow, framework cần tìm execution tương ứng trong repository. Nếu key không còn hợp lệ, repository không thể khôi phục execution theo yêu cầu.
+When receiving a request to resume a flow, the framework must locate the corresponding execution in the repository. If the key is no longer valid, the repository cannot restore the execution as requested.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Flow đã kết thúc.
-- Snapshot cũ đã bị loại bỏ theo chính sách repository.
-- Execution hết hạn.
-- Session đã hết hạn hoặc bị hủy.
-- Key sai, bị sửa hoặc không thuộc context hiện tại.
-- Ứng dụng đã restart và repository lưu execution trong memory không còn dữ liệu.
-- Flow definition/version thay đổi làm execution cũ không thể tiếp tục.
+- The flow already ended.
+- The old snapshot was evicted per repository policy.
+- The execution expired.
+- The session expired or was invalidated.
+- The key is malformed, tampered with, or does not belong to the current context.
+- The application restarted and an in-memory execution repository lost its data.
+- Flow definition/version changes made the old execution unresumable.
 
-### 8.1. Không đồng nhất mọi trường hợp với “flow đã hoàn tất”
+### 8.1. Do not equate every case with "flow completed"
 
-Một execution key không hợp lệ có thể do:
+An invalid execution key may stem from:
 
-| Tình huống | Ý nghĩa |
+| Scenario | Meaning |
 | --- | --- |
-| Execution đã kết thúc | Quy trình đã đi đến end-state |
-| Snapshot hết hạn | Execution có thể từng hợp lệ nhưng repository đã dọn |
-| Session hết hạn | Ngữ cảnh người dùng không còn |
-| Key sai/giả mạo | Request không trỏ tới execution hợp lệ |
-| Repository mất dữ liệu | Hạ tầng không còn snapshot cần khôi phục |
-| Version incompatibility | Snapshot cũ không tương thích code/definition mới |
+| Execution ended | The workflow reached an end-state |
+| Snapshot expired | The execution may have been valid earlier, but the repository evicted it |
+| Session expired | The user context is gone |
+| Invalid/forged key | The request does not point to a valid execution |
+| Repository lost data | Infrastructure no longer holds the snapshot needed to restore |
+| Version incompatibility | Old snapshot is incompatible with new code/definition |
 
-Phản hồi nên đủ an toàn để không tiết lộ execution nào tồn tại, đồng thời giúp người dùng biết bước tiếp theo.
+Responses should be safe enough not to leak which executions exist, while helping the user know what to do next.
 
-### 8.2. HTTP status và thông báo phụ thuộc integration
+### 8.2. HTTP status and messages depend on integration
 
-Không có một HTTP status duy nhất phù hợp cho mọi lỗi stale execution. Ứng dụng có thể trả trang thông báo, redirect đến trang bắt đầu, hoặc để handler MVC xử lý exception theo chính sách.
+There is no single HTTP status fitting all stale execution errors. The application can return an informational page, redirect to a start page, or let an MVC handler process the exception per policy.
 
-Điều quan trọng là:
+What matters is:
 
-- Không tự động chạy lại action ghi.
-- Không lộ stack trace hoặc execution key.
-- Không tuyên bố booking thất bại nếu kết quả chưa được đối soát.
-- Có đường tra cứu kết quả nghiệp vụ khi thao tác trước đó có thể đã commit.
+- Do not automatically re-run write actions.
+- Do not expose stack traces or execution keys.
+- Do not declare the booking failed if the outcome has not been reconciled.
+- Provide a path to look up the business outcome when the prior operation may have committed.
 
-## 9. Tách stale-link handler khỏi logic nghiệp vụ
+## 9. Separating the stale-link handler from business logic
 
-Một handler ở tầng web có thể nhận biết request không thể tiếp tục execution và đưa người dùng đến trang hướng dẫn.
+A web-layer handler can recognize requests unable to resume an execution and direct the user to a guidance page.
 
 ~~~java
-// Minh họa ý tưởng; API exception/handler phải khớp phiên bản SWF/MVC.
+// Illustrates the idea; exception/handler APIs must match your SWF/MVC version.
 public ModelAndView handleExpiredFlowLink(Exception exception) {
     return new ModelAndView("flow/expired-link");
 }
 ~~~
 
-Trang **flow/expired-link** có thể giải thích:
+The **flow/expired-link** page can explain:
 
-- Liên kết đã hết hiệu lực.
-- Nếu người dùng vừa hoàn tất, hãy mở trang kết quả hoặc mục lịch sử.
-- Nếu chưa hoàn tất, hãy bắt đầu một flow mới.
-- Nếu trạng thái thanh toán/đặt lịch chưa rõ, hãy tra cứu bằng mã yêu cầu.
+- The link is no longer valid.
+- If the user just completed the action, open the results page or history section.
+- If not yet completed, start a new flow.
+- If payment/booking status is unclear, look it up using the request code.
 
-**Không gọi bookingService.reserveOnce() trong stale-link handler.** Handler giải quyết điều hướng và trải nghiệm lỗi; service mới là nơi kiểm soát giao dịch.
+**Never call bookingService.reserveOnce() inside a stale-link handler.** The handler resolves navigation and error UX; the service is where transactions are controlled.
 
-### 9.1. Handler phải tránh redirect loop
+### 9.1. The handler must avoid redirect loops
 
-Nếu trang expired-link lại nằm trong cùng flow và yêu cầu execution key cũ, request có thể tiếp tục thất bại. Hãy dùng route MVC độc lập hoặc trang tĩnh không phụ thuộc execution cũ.
+If the expired-link page sits inside the same flow and requires the old execution key, requests may keep failing. Use an independent MVC route or static page that does not depend on the old execution.
 
-### 9.2. Không tự động khởi tạo flow mới khi nhận mọi key cũ
+### 9.2. Do not auto-start a new flow for every old key
 
-Tự động chuyển mọi request stale sang flow mới có thể:
+Automatically redirecting every stale request into a new flow can:
 
-- Tạo nhiều execution không cần thiết.
-- Làm người dùng tưởng một thao tác cũ chưa hoàn thành.
-- Mất dữ liệu draft hoặc tạo lại hành động ghi.
-- Tạo đường bypass nếu flow mới có logic khởi tạo side effect.
+- Create unnecessary executions.
+- Make the user think an old operation never finished.
+- Lose draft data or trigger write actions again.
+- Create a bypass path if the new flow runs side-effecting initialization logic.
 
-Chỉ bắt đầu flow mới khi đó là hành vi người dùng chủ động chọn, ví dụ nút **Bắt đầu đặt lịch mới**.
+Only start a new flow when it is an intentional user choice, such as clicking a **Start new booking** button.
 
-## 10. Chống submit lặp khi người dùng quay lại trang review
+## 10. Preventing duplicate submits when the user returns to review
 
-Một kịch bản:
+A scenario:
 
-1. Người dùng mở review.
-2. Nhấn confirm.
-3. Service tạo booking và commit.
-4. Response bị mất hoặc browser chưa nhận redirect.
-5. Người dùng nhấn Back và gửi lại form cũ.
+1. User opens review.
+2. Clicks confirm.
+3. Service creates the booking and commits.
+4. Response is lost or the browser never receives the redirect.
+5. User clicks Back and resubmits the old form.
 
-Nếu service tạo booking mới mỗi lần gọi, một ý định đặt lịch có thể tạo nhiều bản ghi.
+If the service creates a new booking on every call, one booking intent can create multiple records.
 
-### 10.1. Idempotency ở service
+### 10.1. Idempotency in the service
 
-Tạo request ID một lần cho ý định đặt lịch và lưu trong draft:
+Generate a request ID once per booking intent and store it in the draft:
 
 ~~~java
 public ReservationResult reserveOnce(
@@ -356,79 +356,79 @@ public ReservationResult reserveOnce(
 }
 ~~~
 
-Đây là pseudocode minh họa. Trong implementation thực tế, cần xử lý race condition bằng transaction và unique constraint/idempotency record trong database; mẫu find rồi insert đơn giản không tự chống được hai request đồng thời.
+This is illustrative pseudocode. In a real implementation, handle race conditions with transactions and unique constraints/idempotency records in the database; a simple find-then-insert pattern does not by itself block two concurrent requests.
 
-### 10.2. Execution key không phải idempotency key
+### 10.2. An execution key is not an idempotency key
 
-Execution key dùng để tiếp tục flow. Nếu người dùng bắt đầu flow mới, execution key có thể khác dù đó là cùng một ý định nghiệp vụ.
+An execution key serves to resume a flow. If the user starts a new flow, the execution key may differ even for the same business intent.
 
-Idempotency key phải đại diện cho **thao tác nghiệp vụ** và được giữ ổn định qua retry. Không dùng execution key làm idempotency key vì hai vòng đời và mục đích khác nhau.
+An idempotency key must represent **the business operation** and remain stable across retries. Do not use the execution key as an idempotency key because the two have different lifecycles and purposes.
 
-### 10.3. Bảo vệ cả trường hợp request đồng thời
+### 10.3. Protect against concurrent requests as well
 
-Hai tab có thể gửi confirm gần như cùng lúc. Cả hai request đều có thể vượt qua kiểm tra “chưa tồn tại” nếu chỉ dùng truy vấn trước khi insert.
+Two tabs can submit confirm nearly simultaneously. Both requests could pass a "not yet exists" check if using only a query before insert.
 
-Cần một trong các cơ chế phù hợp:
+You need one of the appropriate mechanisms:
 
-- Unique constraint trên request ID.
-- Idempotency table có khóa duy nhất.
-- Optimistic/pessimistic locking theo tài nguyên.
-- Transaction bảo vệ thao tác kiểm tra và ghi.
+- Unique constraint on the request ID.
+- Idempotency table with a unique key.
+- Optimistic/pessimistic locking on the resource.
+- Transactions protecting check-and-write operations.
 
-Service phải trả lại kết quả đã tạo trước đó khi request ID được dùng lại, thay vì tạo booking thứ hai.
+The service must return the previously created result when the request ID is reused, rather than creating a second booking.
 
-## 11. Session, security và liên kết cũ
+## 11. Sessions, security, and stale links
 
-Execution key cũ không được xem là bằng chứng người dùng đã đăng nhập. Khi nhận request:
+An old execution key must never be treated as proof the user is logged in. When receiving a request:
 
-1. Spring Security filter chain xác thực session/token hiện hành.
-2. CSRF protection kiểm tra request thay đổi trạng thái.
-3. Web Flow kiểm tra execution key/repository theo cơ chế của nó.
-4. Service kiểm tra quyền trên booking/order ID.
+1. Spring Security filter chain authenticates the current session/token.
+2. CSRF protection validates state-changing requests.
+3. Web Flow checks the execution key/repository per its mechanism.
+4. The service checks permissions on the booking/order ID.
 
-Một người có URL cũ không mặc nhiên có quyền xem dữ liệu.
+Someone holding an old URL does not automatically have permission to view data.
 
-### 11.1. Không đặt execution key vào email công khai
+### 11.1. Do not put execution keys into public emails
 
-Execution URL có thể chứa thông tin dùng để tiếp tục một execution trong thời hạn nhất định. Việc gửi URL đó qua email/chat có thể khiến người khác có được một đường truy cập không mong muốn, tùy security/session configuration.
+An execution URL may contain information usable to resume an execution within a certain window. Sending that URL over email/chat may give someone else unintended access depending on security/session configuration.
 
-Email nên trỏ tới:
+Emails should point to:
 
-- Trang đăng nhập rồi điều hướng tới lịch sử của người dùng.
-- Trang kết quả có authorization kiểm tra ở server.
-- Liên kết xác minh có token giới hạn quyền, thời hạn và có thể thu hồi.
+- A login page that navigates to the user's history.
+- A result page with server-side authorization checks.
+- A verification link with a scoped, time-limited, revocable token.
 
-Không gửi URL chứa session ID, token xác thực hoặc execution key nếu không có thiết kế bảo mật rõ ràng.
+Do not send URLs containing session IDs, authentication tokens, or execution keys without an explicit security design.
 
-### 11.2. CSRF và GET
+### 11.2. CSRF and GET
 
-Một stale GET không nên tạo side effect. Các hành động như xác nhận, hủy hoặc đổi lịch phải dùng HTTP method thay đổi trạng thái và được bảo vệ CSRF theo cấu hình.
+A stale GET should not produce side effects. Actions like confirming, canceling, or rescheduling must use state-changing HTTP methods protected by CSRF per configuration.
 
-Không dùng một liên kết GET trong email để trực tiếp hủy booking. Nếu email có nút thao tác, hãy đưa người dùng đến trang xác nhận an toàn rồi gửi POST.
+Never use a GET link in an email to cancel a booking directly. If an email has an action button, bring the user to a safe confirmation page and submit a POST.
 
-## 12. Cache và dữ liệu cũ trên browser
+## 12. Cache and stale data in the browser
 
-Ngay cả khi server xử lý stale execution đúng, browser vẫn có thể hiển thị trang đã cache. Với những view nhạy cảm như review hoặc kết quả chứa dữ liệu cá nhân, cân nhắc cache policy phù hợp.
+Even when the server handles stale executions properly, the browser may still show a cached page. For sensitive views like review or results containing personal data, consider an appropriate cache policy.
 
-Ví dụ header minh họa:
+Illustrative header example:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-**no-store** có thể phù hợp với trang chứa thông tin nhạy cảm hoặc form có thao tác quan trọng. Tuy nhiên, không áp dụng máy móc cho mọi tài nguyên; ảnh, CSS và nội dung tĩnh có thể có chính sách cache khác.
+**no-store** may fit pages containing sensitive info or critical action forms. However, do not apply it mechanically to all resources; images, CSS, and static assets can have different cache policies.
 
-### 12.1. Cache không thay thế authorization
+### 12.1. Cache does not replace authorization
 
-Header cache giúp giảm khả năng lưu nội dung ở cache theo chính sách HTTP. Nó không thay thế kiểm tra quyền trên mỗi request đọc dữ liệu.
+Cache headers reduce the chance of content being saved in caches per HTTP rules. They do not replace permission checks on every data-read request.
 
-Nếu browser hiển thị một trang cũ, khi người dùng thực hiện hành động mới, server vẫn phải kiểm tra session, CSRF, ownership và trạng thái tài nguyên.
+If a browser shows an old page, when the user performs a new action, the server must still check session, CSRF, ownership, and resource state.
 
-## 13. Browser history với flow lồng nhau và nhiều tab
+## 13. Browser history with nested flows and multiple tabs
 
-### 13.1. Subflow đã kết thúc
+### 13.1. Ended subflows
 
-Flow cha có thể gọi subflow xác minh liên hệ:
+A parent flow can invoke a contact-verification subflow:
 
 ~~~xml
 <subflow-state id="verifyContact" subflow="verifyContact">
@@ -438,78 +438,78 @@ Flow cha có thể gọi subflow xác minh liên hệ:
 </subflow-state>
 ~~~
 
-Khi subflow kết thúc, flow cha tiếp tục theo outcome. Một URL cũ của flow con không nên được coi là cách mở lại subflow đã kết thúc. Nếu người dùng muốn xác minh lại, flow cha cần có transition/action khởi tạo một lần xác minh mới theo chính sách.
+Once the subflow ends, the parent flow continues per its outcome. An old URL of the child flow should not be treated as a way to reopen an ended subflow. If the user wants to re-verify, the parent flow needs a transition/action launching a new verification run per policy.
 
-### 13.2. Nhiều tab
+### 13.2. Multiple tabs
 
-Hai tab có thể:
+Two tabs can:
 
-- Cùng tham chiếu một execution.
-- Giữ snapshot khác nhau của cùng execution.
-- Tạo hai execution riêng biệt.
+- Reference the same execution.
+- Hold different snapshots of the same execution.
+- Create two separate executions.
 
-Hành vi cụ thể phụ thuộc cách người dùng mở URL và repository. Không giả định tab A hoàn tất thì nội dung đang mở ở tab B tự cập nhật.
+Exact behavior depends on how the user opened the URL and on the repository. Do not assume that when Tab A finishes, content open in Tab B automatically updates.
 
-Khi tab B submit form cũ, server phải kiểm tra execution và service phải bảo vệ idempotency. Nếu execution đã đóng, hiển thị stale-link message hoặc kết quả đã lưu.
+When Tab B submits an old form, the server must check the execution and the service must protect idempotency. If the execution is already closed, display a stale-link message or the saved result.
 
-### 13.3. Không giữ trạng thái UI bằng URL cũ
+### 13.3. Do not preserve UI state via old URLs
 
-Nếu sản phẩm cần cho người dùng mở lại một bước chưa hoàn tất sau vài ngày, hãy thiết kế **draft bền vững** có ID, quyền sở hữu, hạn dùng và trạng thái rõ ràng. Không giữ flow execution vô hạn chỉ để URL cũ tiếp tục hoạt động.
+If the product needs users to reopen an incomplete step days later, design a **durable draft** with explicit ID, ownership, expiration, and status. Do not keep flow executions alive forever just so old URLs continue working.
 
-## 14. Thiết kế trạng thái draft và trang kết quả
+## 14. Designing draft states and result pages
 
 ~~~text
 Flow execution:
-  phục vụ điều hướng trong một phiên tương tác
-  có thể hết hạn hoặc kết thúc
+  serves navigation during an interactive session
+  can expire or end
 
 Booking draft:
-  dữ liệu tạm của nghiệp vụ
-  có thể được lưu riêng nếu cần tiếp tục lâu dài
+  temporary business data
+  can be persisted separately if long-term continuation is needed
 
 Booking:
-  kết quả nghiệp vụ đã commit
-  có ID và trạng thái bền vững
+  committed business outcome
+  has durable ID and status
 
 Result page:
-  route đọc booking theo ID
-  kiểm tra authentication/authorization
+  route reading booking by ID
+  enforces authentication/authorization
 ~~~
 
-### 14.1. Draft dài hạn cần vòng đời riêng
+### 14.1. Long-lived drafts need their own lifecycle
 
-Nếu người dùng có thể lưu và tiếp tục booking sau nhiều ngày:
+If users can save and resume a booking after several days:
 
-- Lưu draft vào database.
-- Gắn owner/principal.
-- Có trạng thái DRAFT, SUBMITTED, EXPIRED hoặc tương đương.
-- Có thời hạn và chính sách dọn dữ liệu.
-- Khi mở lại, khởi tạo flow execution mới từ draft đã kiểm tra quyền.
+- Store the draft in the database.
+- Attach owner/principal.
+- Have statuses like DRAFT, SUBMITTED, EXPIRED, or equivalent.
+- Have an expiration and data-cleanup policy.
+- Upon reopening, launch a new flow execution from the authorized draft.
 
-Đây là một hành trình mới dựa trên dữ liệu nghiệp vụ đã lưu, không phải khôi phục vô hạn một execution key cũ.
+This is a fresh journey built on persisted business data, not infinitely restoring an old execution key.
 
-### 14.2. Không tái sử dụng flow execution sau end-state
+### 14.2. Do not reuse a flow execution after an end-state
 
-Một execution đã kết thúc không phải đối tượng tái sử dụng cho lần đặt lịch mới. Hãy khởi tạo execution mới hoặc draft mới theo thao tác người dùng. Việc tái sử dụng ID/key cũ làm mờ ranh giới giữa hai ý định nghiệp vụ.
+A finished execution is not a reusable object for a new booking. Launch a new execution or a new draft per user action. Reusing old IDs/keys blurs the boundary between two business intents.
 
-## 15. Kiểm thử liên kết cũ sau khi flow hoàn thành
+## 15. Testing stale links after a flow completes
 
-Kiểm thử cần đi qua browser/repository/service thay vì chỉ kiểm tra XML end-state.
+Testing must cover browser/repository/service layers rather than checking only XML end-states.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Hoàn tất flow rồi nhấn Back | Trang cũ có thể hiện; request tiếp theo không thực thi ghi trái phép |
-| Mở lại URL mang execution key cũ | Hành vi stale execution theo repository được xử lý an toàn |
-| Refresh trang kết quả sau redirect | GET tải lại kết quả, không gửi lại lệnh confirm |
-| Bookmark URL execution cũ | Có thông báo/link bắt đầu lại hoặc trang kết quả phù hợp |
-| Mở URL từ email sau nhiều ngày | Trang đích ổn định và kiểm tra quyền |
-| Session hết hạn | Người dùng được yêu cầu xác thực lại; không ghi nghiệp vụ |
-| Hai tab submit cùng request ID | Chỉ một booking được tạo |
-| Browser gửi lại POST confirm | Idempotency trả kết quả cũ, không tạo trùng |
-| Booking bị hủy sau khi trang cache | GET trang kết quả hiển thị trạng thái mới |
-| Execution repository restart/cleanup | Key cũ được xử lý theo chính sách, không crash không kiểm soát |
-| URL cũ của subflow | Không mở lại subflow đã kết thúc trái quy tắc |
-| Người khác mở result URL | Không xem được booking không thuộc quyền |
+| Complete flow then click Back | Old page may appear; next request does not perform unauthorized writes |
+| Reopen URL with old execution key | Stale execution behavior per repository is handled safely |
+| Refresh result page after redirect | GET reloads result without resending confirm command |
+| Bookmark old execution URL | Shows restart message/link or appropriate result page |
+| Open URL from email days later | Destination page is stable and checks permissions |
+| Session expired | User is prompted to re-authenticate; no business writes |
+| Two tabs submit same request ID | Only one booking is created |
+| Browser resends POST confirm | Idempotency returns old result without duplicating |
+| Booking canceled after page cached | GET result page shows updated status |
+| Execution repository restart/cleanup | Old key handled per policy, no uncontrolled crash |
+| Old subflow URL | Does not reopen ended subflow against rules |
+| Someone else opens result URL | Cannot view a booking they do not own |
 
 ### 15.1. Flow integration test
 
@@ -528,56 +528,56 @@ assert response does not create another booking
 assert response follows stale-link policy
 ~~~
 
-Đây là pseudocode mô tả ý tưởng, không phải API Java chạy nguyên văn. Test thực tế cần dùng repository, FlowExecutor và servlet/MVC integration đúng phiên bản.
+This is pseudocode illustrating the concept, not verbatim runnable Java API code. Real tests must use the repository, `FlowExecutor`, and servlet/MVC integration matching your version.
 
 ### 15.2. Browser-level test
 
-Một test trình duyệt nên:
+A browser test should:
 
-1. Mở flow.
-2. Đi đến review.
-3. Xác nhận booking.
-4. Kiểm tra redirect đến URL kết quả.
-5. Refresh trang kết quả.
-6. Nhấn Back/Forward.
-7. Mở URL execution cũ trong tab mới.
-8. Gửi lại form cũ nếu browser cho phép.
-9. Kiểm tra booking chỉ được tạo một lần và thông tin được bảo vệ.
+1. Open the flow.
+2. Proceed to review.
+3. Confirm the booking.
+4. Verify redirect to the result URL.
+5. Refresh the result page.
+6. Click Back/Forward.
+7. Open the old execution URL in a new tab.
+8. Resubmit the old form if the browser allows it.
+9. Verify the booking was created only once and information is protected.
 
-### 15.3. Test race condition ở service/database
+### 15.3. Service/database race condition test
 
-Gửi hai request đồng thời với cùng idempotency key và xác minh:
+Send two concurrent requests with the same idempotency key and verify:
 
-- Database chỉ có một bản ghi nghiệp vụ.
-- Hai request nhận cùng booking ID/kết quả.
-- Unique constraint không để lộ lỗi 500 không kiểm soát.
-- Flow không phát thông báo thành công trước khi kết quả được xác định.
+- The database has only one business record.
+- Both requests receive the same booking ID/outcome.
+- Unique constraints do not expose uncontrolled 500 errors.
+- The flow does not emit a success notice before the outcome is determined.
 
-## 16. Chẩn đoán sự cố stale URL
+## 16. Diagnosing stale URL issues
 
-Khi người dùng báo URL cũ bị lỗi:
+When a user reports an old URL failing:
 
-1. Xác định URL là URL bắt đầu flow, URL execution hay URL kết quả nghiệp vụ.
-2. Không yêu cầu người dùng gửi token/session/execution key qua kênh công khai.
-3. Kiểm tra Flow ID và handler mapping.
-4. Xác định execution repository đang dùng và chính sách snapshot/expiration.
-5. Kiểm tra flow đã vào end-state hay session đã hết hạn.
-6. Kiểm tra có booking/order đã được commit không bằng request ID/booking ID.
-7. Kiểm tra log có flow/state context và correlation ID.
-8. Kiểm tra response/redirect có quay lại URL execution cũ không.
-9. Xác minh quyền người dùng trên trang kết quả.
-10. Kiểm tra retry có tạo side effect trùng không.
+1. Identify whether the URL is a flow start URL, execution URL, or business result URL.
+2. Do not ask users to send tokens/sessions/execution keys over public channels.
+3. Check the Flow ID and handler mapping.
+4. Identify the active execution repository and snapshot/expiration policy.
+5. Check whether the flow entered an end-state or the session expired.
+6. Check whether a booking/order already committed using request ID/booking ID.
+7. Check logs with flow/state context and correlation ID.
+8. Check whether any response/redirect loops back to the old execution URL.
+9. Verify user permissions on the result page.
+10. Verify retries do not create duplicate side effects.
 
-### 16.1. Phân biệt lỗi execution và lỗi tra cứu kết quả
+### 16.1. Distinguishing execution errors from result-lookup errors
 
-Nếu URL execution cũ không thể khôi phục nhưng booking đã tồn tại, người dùng vẫn có thể xem kết quả qua route nghiệp vụ ổn định. Hai lỗi cần xử lý riêng:
+If an old execution URL cannot be restored yet the booking already exists, the user can still view the outcome via a stable business route. Handle the two errors separately:
 
-- **Không tiếp tục được flow:** lỗi điều hướng/execution.
-- **Không tra cứu được booking:** lỗi nghiệp vụ, quyền hoặc dữ liệu.
+- **Cannot resume flow:** navigation/execution error.
+- **Cannot look up booking:** business, authorization, or data error.
 
-Không biến cả hai thành một trang “Booking thất bại”.
+Do not turn both into a single "Booking failed" page.
 
-### 16.2. Log hữu ích
+### 16.2. Helpful logging
 
 ~~~text
 flowId=booking
@@ -588,84 +588,84 @@ correlationId=...
 action=redirect_to_result
 ~~~
 
-Đây là định dạng minh họa. Không log nguyên URL có query chứa execution key hoặc token nếu không cần thiết.
+This is an illustrative format. Do not log raw URLs containing query strings with execution keys or tokens unless necessary.
 
-## 17. Những thiết kế dễ gây lỗi
+## 17. Designs prone to bugs
 
-**Gửi email chứa execution URL.** Execution key có vòng đời của flow, không phải liên kết kết quả lâu dài. Gửi route tra cứu đã bảo vệ hoặc token có scope/hạn dùng riêng.
+**Sending emails containing execution URLs.** Execution keys follow the flow lifecycle, not long-term result links. Send a protected lookup route or a dedicated scoped/expiring token.
 
-**Cho rằng end-state view là bookmark vĩnh viễn.** End-state kết thúc flow session; view không thay thế trang đọc dữ liệu nghiệp vụ ổn định.
+**Assuming an end-state view is a permanent bookmark.** An end-state terminates the flow session; the view does not replace a stable business-data read page.
 
-**Bắt mọi stale execution rồi tạo flow mới.** Có thể tạo nhiều execution hoặc khiến người dùng vô tình lặp thao tác. Yêu cầu người dùng chủ động bắt đầu lại.
+**Catching every stale execution and launching a new flow.** Can spawn extra executions or make users accidentally repeat actions. Require users to start over intentionally.
 
-**Dùng execution key làm booking ID.** Hai giá trị có mục đích và vòng đời khác nhau. Dùng ID nghiệp vụ riêng.
+**Using an execution key as a booking ID.** The two values have different purposes and lifecycles. Use a separate business ID.
 
-**Cho GET thực hiện thao tác ghi.** Refresh, crawler hoặc prefetch có thể kích hoạt side effect. Dùng POST và CSRF.
+**Allowing GET to perform write operations.** Refreshes, crawlers, or prefetching can trigger side effects. Use POST and CSRF.
 
-**Chỉ dựa vào browser warning để chống submit lặp.** Warning không bảo vệ request đồng thời hoặc client khác. Dùng idempotency/unique constraint.
+**Relying solely on browser warnings to stop duplicate submits.** Warnings do not protect against concurrent requests or custom clients. Use idempotency/unique constraints.
 
-**Giữ flow execution vô hạn để hỗ trợ bookmark.** Tăng tài nguyên và làm mờ vòng đời. Lưu draft/result riêng nếu nghiệp vụ yêu cầu.
+**Keeping flow executions indefinitely to support bookmarks.** Increases resource usage and blurs lifecycles. Persist drafts/results separately if business rules require it.
 
-**Không kiểm tra quyền trên result URL.** Booking ID có thể bị đoán hoặc chia sẻ. Kiểm tra ownership ở service.
+**Skipping authorization checks on result URLs.** Booking IDs can be guessed or shared. Verify ownership in the service.
 
-**Redirect tới URL cũ sau khi flow kết thúc.** Có thể gây redirect loop/stale key. Chuyển đến route độc lập với execution.
+**Redirecting to an old URL after the flow ends.** Can cause redirect loops/stale keys. Navigate to an execution-independent route.
 
-**Hiển thị dữ liệu cache như trạng thái hiện hành.** Tải lại dữ liệu từ service khi cần và đặt cache policy phù hợp.
+**Displaying cached data as current state.** Reload data from the service when needed and configure appropriate cache policies.
 
-## 18. Bài thực hành: xử lý URL cũ của flow đặt lịch
+## 18. Practice exercise: handling stale URLs in an appointment flow
 
-Một flow đặt lịch có hành trình:
+An appointment-booking flow has the journey:
 
 ~~~text
 chooseSlot → contact → review → reserve → completed
 ~~~
 
-Ứng dụng gửi email xác nhận sau khi booking được tạo. Hiện tại email chứa URL của flow execution đã hoàn tất. Người dùng nhấp lại sau vài ngày và gặp lỗi.
+The application sends a confirmation email after the booking is created. Currently the email contains the URL of the completed flow execution. Users click it a few days later and encounter an error.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Phân biệt URL khởi tạo flow, URL tiếp tục execution và URL kết quả booking.
-2. Thiết kế route kết quả ổn định, ví dụ **/bookings/{bookingId}**.
-3. Kiểm tra authentication và ownership khi tải booking.
-4. Thay liên kết email bằng route kết quả hoặc token có scope/hạn dùng rõ ràng.
-5. Thiết kế stale-link page độc lập với flow execution.
-6. Sau confirm, đưa người dùng tới GET result page theo PRG nếu phù hợp với MVC/Web Flow integration.
-7. Tạo request ID ổn định cho thao tác booking và bảo vệ bằng unique constraint/idempotency.
-8. Kiểm thử browser Back, Forward, Refresh và mở bookmark cũ.
-9. Kiểm thử hai tab submit cùng request ID.
-10. Mô phỏng execution repository hết hạn trong khi booking đã commit.
-11. Đảm bảo stale URL không tạo booking mới và không lộ thông tin của người khác.
-12. Ghi log flow/state/correlation phù hợp mà không ghi raw execution key.
+1. Distinguish the flow initialization URL, execution continuation URL, and booking result URL.
+2. Design a stable result route, e.g. **/bookings/{bookingId}**.
+3. Enforce authentication and ownership checks when loading the booking.
+4. Replace the email link with the result route or an explicitly scoped/expiring token.
+5. Design a stale-link page independent of the flow execution.
+6. After confirm, take the user to the GET result page via PRG if compatible with your MVC/Web Flow integration.
+7. Generate a stable request ID for the booking operation and protect it with a unique constraint/idempotency.
+8. Test browser Back, Forward, Refresh, and opening an old bookmark.
+9. Test two tabs submitting the same request ID.
+10. Simulate the execution repository expiring while the booking has already committed.
+11. Ensure stale URLs create no new bookings and leak no one else's info.
+12. Log appropriate flow/state/correlation info without logging raw execution keys.
 
-**Bảng thiết kế đầu ra:**
+**Output design table:**
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| Booking vừa hoàn tất | Redirect/đi tới trang kết quả |
-| Refresh trang kết quả | GET đọc booking hiện hành |
-| Mở execution URL cũ | Stale-link handling an toàn |
-| Mở result URL hợp lệ | Kiểm tra quyền rồi hiển thị |
-| Booking không thuộc user | Từ chối theo chính sách, không lộ dữ liệu |
-| Submit confirm lặp | Trả cùng kết quả, không tạo booking thứ hai |
-| Kết quả commit chưa rõ | Đối soát theo request ID |
+| Booking just completed | Redirect/navigate to result page |
+| Refresh result page | GET reads current booking |
+| Open old execution URL | Safe stale-link handling |
+| Open valid result URL | Check permissions then display |
+| Booking does not belong to user | Reject per policy, leak no data |
+| Duplicate confirm submit | Return same result, create no second booking |
+| Commit outcome unclear | Reconcile by request ID |
 
-**Tiêu chí đạt:** người dùng có liên kết lâu dài để xem kết quả; flow execution được phép kết thúc và hết hạn; URL cũ không tạo side effect; browser history không được coi là nguồn sự thật; service bảo vệ quyền và tính duy nhất của giao dịch.
+**Pass criteria:** users have a durable link to view outcomes; flow executions are allowed to end and expire; old URLs cause no side effects; browser history is never treated as the source of truth; the service protects permissions and transaction uniqueness.
 
-## 19. Tổng kết và câu hỏi tự kiểm tra
+## 19. Summary and self-check questions
 
-Sau khi Spring Web Flow đi vào end-state, URL chứa execution key có thể vẫn còn trong browser history, bookmark hoặc email. **Liên kết còn tồn tại không có nghĩa execution còn sống.** Repository và lifecycle quyết định execution có thể tiếp tục hay không; hành vi HTTP cụ thể phụ thuộc cấu hình và phiên bản.
+After Spring Web Flow enters an end-state, URLs containing execution keys may remain in browser history, bookmarks, or emails. **A link still existing does not mean the execution is still alive.** The repository and lifecycle determine whether an execution can resume; exact HTTP behavior depends on configuration and version.
 
-Hãy tách vòng đời flow execution khỏi vòng đời kết quả nghiệp vụ. Dùng route kết quả ổn định theo booking/order ID với kiểm tra quyền; dùng PRG để refresh không lặp POST; dùng request ID/idempotency và ràng buộc database để chống ghi trùng; xử lý stale link bằng trang độc lập với execution cũ. Không gửi execution key như liên kết lâu dài hoặc token xác thực.
+Separate the flow execution lifecycle from the business outcome lifecycle. Use stable result routes keyed by booking/order ID with authorization checks; use PRG so refreshes do not repeat POSTs; use request IDs/idempotency and database constraints to prevent duplicate writes; handle stale links with pages independent of old executions. Never send execution keys as permanent links or authentication tokens.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao URL vẫn nằm trong browser history sau khi flow đã hoàn tất?
-2. Flow ID, execution key và booking ID khác nhau thế nào?
-3. End-state view có tự tạo một URL kết quả lâu dài không?
-4. Vì sao browser Back có thể hiển thị trang review cũ mà server không còn execution tương ứng?
-5. Khi execution key hết hạn nhưng booking đã commit, người dùng nên xem kết quả qua đâu?
-6. PRG giúp giảm vấn đề nào khi refresh trang sau submit?
-7. Vì sao execution key không nên dùng làm idempotency key?
-8. Một result URL chứa booking ID vẫn cần kiểm tra quyền vì sao?
-9. Khi nào nên lưu draft bền vững thay vì giữ flow execution lâu dài?
-10. Cần những test nào để chứng minh Back/Forward, stale link và submit đồng thời không gây giao dịch trùng?
+1. Why do URLs remain in browser history after a flow has completed?
+2. How do Flow ID, execution key, and booking ID differ?
+3. Does an end-state view automatically create a long-lived result URL?
+4. Why can browser Back display an old review page when the server no longer has the corresponding execution?
+5. When an execution key has expired yet the booking committed, where should the user view the outcome?
+6. What problem does PRG help reduce when refreshing a page after submitting?
+7. Why shouldn't an execution key be used as an idempotency key?
+8. Why does a result URL containing a booking ID still need authorization checks?
+9. When should you persist a durable draft instead of keeping a flow execution alive long-term?
+10. Which tests are needed to prove Back/Forward, stale links, and concurrent submits do not cause duplicate transactions?

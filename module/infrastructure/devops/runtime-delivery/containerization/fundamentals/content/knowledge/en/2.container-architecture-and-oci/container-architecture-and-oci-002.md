@@ -1,199 +1,199 @@
-# Luồng yêu cầu từ Docker CLI qua Docker Engine API đến container
+# Request Flow from Docker CLI Through Docker Engine API to Container
 
-Khi chạy lệnh `docker run`, người dùng đang yêu cầu một hệ thống gồm nhiều thành phần phối hợp để biến cấu hình image thành một tiến trình được cô lập trên máy chủ. Docker CLI tiếp nhận lệnh, Docker Engine API chuyển yêu cầu đến Docker daemon, daemon điều phối containerd và runtime tương thích OCI, sau đó runtime nhờ Linux kernel tạo môi trường thực thi.
+When running `docker run`, a user is asking a multi-component system to collaborate in turning an image configuration into an isolated process on a host. The Docker CLI accepts the command, the Docker Engine API sends the request to the Docker daemon, the daemon orchestrates `containerd` and an OCI-compatible runtime, and the runtime relies on the Linux kernel to create the execution environment.
 
-Hiểu luồng này giúp người học DevOps containerization fundamentals xác định đúng thành phần chịu trách nhiệm khi một container không khởi động, image không tải được, cổng không truy cập được hoặc tài nguyên bị giới hạn. Nó cũng làm rõ ranh giới giữa Docker Engine API và các chuẩn OCI trong hệ sinh thái container.
+Understanding this flow helps DevOps containerization fundamentals learners pinpoint which component is responsible when a container fails to start, an image fails to pull, a port is unreachable, or resources are constrained. It also clarifies the boundary between the Docker Engine API and OCI standards in the container ecosystem.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Trong một cài đặt Docker Engine điển hình trên Linux, luồng xử lý có thể khái quát như sau:
+In a typical Docker Engine installation on Linux, the processing flow can be summarized as follows:
 
-1. **Docker CLI** phân tích lệnh và lựa chọn Docker context để xác định Engine đích.
-2. **Docker Engine API** cung cấp giao diện HTTP để CLI gửi yêu cầu đến daemon.
-3. **Docker daemon (`dockerd`)** xác thực và kiểm tra yêu cầu, quản lý đối tượng Docker rồi điều phối các thành phần bên dưới.
-4. **containerd** quản lý vòng đời container ở mức thấp hơn, nội dung image, snapshot hệ thống tệp và task.
-5. **OCI runtime**, thường là `runc` thông qua `containerd-shim-runc-v2`, thiết lập môi trường chạy theo cấu hình OCI.
-6. **Linux kernel** tạo tiến trình và áp dụng cơ chế cô lập, giới hạn tài nguyên cũng như kiểm soát quyền.
+1. **Docker CLI** parses the command and selects a Docker context to identify the target Engine.
+2. **Docker Engine API** provides an HTTP interface for the CLI to send requests to the daemon.
+3. **Docker daemon (`dockerd`)** authenticates and validates the request, manages Docker objects, and orchestrates underlying components.
+4. **containerd** manages the lower-level container lifecycle, image content, filesystem snapshots, and tasks.
+5. **OCI runtime**, commonly `runc` via `containerd-shim-runc-v2`, sets up the execution environment according to the OCI configuration.
+6. **Linux kernel** creates the process and enforces isolation, resource limits, and privilege controls.
 
 ```mermaid
 flowchart TD
-    A[Người dùng chạy lệnh docker] --> B[Docker CLI]
-    B --> C[Docker Engine API<br/>HTTP qua Unix socket, named pipe hoặc TCP TLS]
+    A[User runs docker command] --> B[Docker CLI]
+    B --> C[Docker Engine API<br/>HTTP over Unix socket, named pipe, or TCP TLS]
     C --> D[dockerd]
     D --> E[containerd]
     E --> F[containerd-shim]
     F --> G[OCI runtime: runc]
     G --> H[Linux kernel]
-    H --> I[Tiến trình trong container]
-    D --> J[Quản lý image, network, volume và cấu hình Engine]
-    E --> K[Content store, snapshotter và task]
+    H --> I[Process inside container]
+    D --> J[Manage images, networks, volumes, and Engine config]
+    E --> K[Content store, snapshotter, and tasks]
 ```
 
-Đây là mô hình kiến trúc phổ biến của Docker Engine hiện đại. Tên tiến trình, cách phân chia một số trách nhiệm và runtime được sử dụng có thể thay đổi theo phiên bản, nền tảng, cấu hình hoặc runtime được cài đặt. Trên Windows, macOS hoặc khi dùng Docker Desktop, daemon thường chạy trong một môi trường máy ảo hoặc Linux backend; CLI vẫn gửi yêu cầu đến Engine thông qua endpoint mà context đã cấu hình.
+This is the common architecture model of modern Docker Engine. Process names, how certain responsibilities are split, and the runtime used can vary by version, platform, configuration, or installed runtime. On Windows, macOS, or when using Docker Desktop, the daemon usually runs inside a virtual machine or Linux backend; the CLI still sends requests to the Engine through the endpoint configured by the context.
 
-## 2. Vai trò của từng thành phần
+## 2. Role of Each Component
 
-### 2.1. Docker CLI: giao diện dòng lệnh của người vận hành
+### 2.1. Docker CLI: The Operator's Command-Line Interface
 
-Docker CLI là chương trình người dùng tương tác trong terminal, thường được gọi bằng lệnh `docker`. CLI nhận tham số, kiểm tra cú pháp ở phía client, đọc cấu hình và chuyển thao tác thành yêu cầu API. CLI không tự tạo namespace, mount filesystem hay khởi chạy tiến trình container.
+The Docker CLI is the program users interact with in the terminal, usually invoked via the `docker` command. The CLI accepts flags, validates client-side syntax, reads configuration, and translates operations into API requests. The CLI does not create namespaces, mount filesystems, or launch container processes itself.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --name web -d -p 8080:80 nginx:alpine
 ```
 
-CLI phân tích các lựa chọn:
+The CLI parses the options:
 
-- `--name web`: đặt tên container là `web`.
-- `-d`: chạy ở chế độ detached, trả quyền điều khiển terminal về cho người dùng.
-- `-p 8080:80`: yêu cầu công bố cổng TCP 80 của container qua cổng 8080 trên host.
-- `nginx:alpine`: image và tag cần dùng để tạo container.
+- `--name web`: names the container `web`.
+- `-d`: runs in detached mode, returning terminal control to the user.
+- `-p 8080:80`: requests publishing container TCP port 80 to host port 8080.
+- `nginx:alpine`: the image and tag used to create the container.
 
-Sau khi phân tích lệnh, CLI chọn endpoint của Docker Engine. Endpoint này được quyết định bởi Docker context và cấu hình client, chẳng hạn biến môi trường `DOCKER_HOST`. Vì vậy, lệnh được nhập trên máy cá nhân có thể điều khiển một daemon ở máy chủ từ xa.
+After parsing the command, the CLI selects the Docker Engine endpoint. This endpoint is determined by the Docker context and client configuration, such as the `DOCKER_HOST` environment variable. Thus, a command typed on a local workstation can control a daemon on a remote server.
 
-### 2.2. Docker Engine API: hợp đồng giao tiếp giữa client và Engine
+### 2.2. Docker Engine API: The Communication Contract Between Client and Engine
 
-Docker Engine API là giao diện HTTP dạng REST để client yêu cầu Engine thực hiện các thao tác như liệt kê image, tạo container, khởi động, dừng, đọc log hoặc quản lý network và volume. Docker CLI là một client của API này; các công cụ khác cũng có thể gọi API nếu tuân thủ giao thức và quyền truy cập.
+The Docker Engine API is a REST-style HTTP interface enabling clients to ask the Engine to perform operations such as listing images, creating containers, starting, stopping, reading logs, or managing networks and volumes. The Docker CLI is one client of this API; other tools can also call the API if they conform to the protocol and permissions.
 
-API thường được truy cập qua một trong các kiểu endpoint sau:
+The API is typically accessed through one of the following endpoint types:
 
-| Endpoint | Cách hoạt động | Trường hợp thường gặp |
+| Endpoint | How It Works | Common Use Case |
 |---|---|---|
-| Unix domain socket, thường là `/var/run/docker.sock` | Trao đổi HTTP qua socket cục bộ | Docker Engine trên Linux |
-| Named pipe, thường là `npipe:////./pipe/docker_engine` | Trao đổi qua pipe của Windows | Docker Engine trên Windows |
-| TCP có TLS | Gửi HTTP qua kết nối mạng được mã hóa và xác thực | Điều khiển Engine từ xa |
-| SSH context | CLI dùng SSH để kết nối máy từ xa và chuyển tiếp đến socket của daemon | Quản trị máy chủ mà không mở API TCP công khai |
+| Unix domain socket, typically `/var/run/docker.sock` | HTTP communication over a local socket | Docker Engine on Linux |
+| Named pipe, typically `npipe:////./pipe/docker_engine` | Communication over a Windows pipe | Docker Engine on Windows |
+| TCP with TLS | Sends HTTP over an encrypted, authenticated network connection | Controlling an Engine remotely |
+| SSH context | CLI uses SSH to connect to a remote host and forward to the daemon socket | Server administration without exposing a public TCP API |
 
-Các đường dẫn API thường có phiên bản, ví dụ `/v1.47/containers/create`. Số phiên bản trong ví dụ chỉ minh họa; client và daemon có thể thương lượng hoặc chọn phiên bản API tương thích tùy cấu hình. API version khác với phiên bản image và cũng khác phiên bản OCI runtime.
+API paths are typically versioned, such as `/v1.47/containers/create`. The version number in this example is illustrative; client and daemon can negotiate or select a compatible API version depending on configuration. The API version is distinct from both the image version and the OCI runtime version.
 
-Khi gọi API, client nhận mã trạng thái HTTP cùng dữ liệu phản hồi. Một yêu cầu tạo container có thể trả về ID container; yêu cầu thất bại có thể trả về lỗi cho biết image không tồn tại, tham số không hợp lệ, daemon không sẵn sàng hoặc người gọi không đủ quyền.
+When calling the API, the client receives an HTTP status code along with response data. A container creation request may return a container ID; a failed request may return an error indicating the image does not exist, invalid parameters, daemon unavailability, or insufficient permissions.
 
-### 2.3. Docker daemon (`dockerd`): điều phối Docker Engine
+### 2.3. Docker Daemon (`dockerd`): Orchestrating Docker Engine
 
-`dockerd` là tiến trình nền nhận yêu cầu từ Docker Engine API. Nó kiểm tra dữ liệu, quản lý trạng thái và điều phối các chức năng cấp Engine, bao gồm:
+`dockerd` is the background process receiving requests from the Docker Engine API. It validates input, manages state, and orchestrates Engine-level features, including:
 
-- Quản lý metadata và vòng đời các đối tượng Docker như container, image, network và volume.
-- Xử lý thao tác build, pull, push và các yêu cầu liên quan đến image.
-- Phối hợp cấu hình mạng, ánh xạ cổng và volume khi tạo container.
-- Gọi các thành phần bên dưới để chuẩn bị filesystem và khởi chạy tiến trình.
-- Trả kết quả, trạng thái và sự kiện về cho client.
+- Managing metadata and lifecycles of Docker objects such as containers, images, networks, and volumes.
+- Handling build, pull, push, and image-related requests.
+- Coordinating network setup, port mappings, and volumes when creating a container.
+- Calling underlying components to prepare the filesystem and launch the process.
+- Returning results, status, and events to the client.
 
-Daemon thường hoạt động liên tục để tiếp nhận yêu cầu. Nếu daemon dừng hoặc CLI không kết nối được đến endpoint, lệnh quản trị có thể thất bại ngay cả khi tiến trình của một số container đang chạy vẫn còn tồn tại. Khả năng tiếp tục hoạt động và cách phục hồi phụ thuộc vào cấu hình Engine, containerd và hệ điều hành.
+The daemon normally runs continuously to accept requests. If the daemon stops or the CLI cannot connect to the endpoint, management commands can fail even if some running container processes still remain alive. Continuity and recovery behavior depend on Engine, `containerd`, and operating system configuration.
 
-### 2.4. containerd: quản lý vòng đời container ở lớp runtime
+### 2.4. containerd: Managing Container Lifecycle at the Runtime Layer
 
-Docker Engine hiện đại thường giao nhiều thao tác vòng đời mức thấp cho `containerd`. containerd quản lý nội dung image, tải và giải nén các lớp filesystem, làm việc với snapshotter, tạo task và phối hợp với runtime để chạy tiến trình.
+Modern Docker Engine delegates many low-level lifecycle operations to `containerd`. `containerd` manages image content, downloads and unpacks filesystem layers, works with snapshotters, creates tasks, and coordinates with the runtime to run processes.
 
-Một số khái niệm quan trọng:
+Key concepts:
 
-- **Content store** lưu các nội dung image theo digest, chẳng hạn manifest, config và layer blob.
-- **Snapshotter** chuẩn bị filesystem root cho container bằng cách kết hợp các lớp image và snapshot có thể ghi. Cách triển khai cụ thể tùy snapshotter và storage backend.
-- **Task** đại diện cho tiến trình container đang được quản lý ở lớp containerd.
-- **Runtime handler** xác định runtime được dùng để tạo và chạy container.
+- **Content store** stores image contents by digest, such as manifests, configs, and layer blobs.
+- **Snapshotter** prepares the container's root filesystem by combining image layers and a writable snapshot. Specific implementation depends on the snapshotter and storage backend.
+- **Task** represents a running container process managed at the `containerd` layer.
+- **Runtime handler** specifies the runtime used to create and run the container.
 
-containerd không thay thế toàn bộ chức năng của Docker Engine. Docker vẫn cung cấp giao diện và các khái niệm cấp cao như lệnh CLI, cấu hình network, publish port, volume và API dành cho người vận hành.
+`containerd` does not replace all Docker Engine capabilities. Docker still provides the interface and higher-level concepts such as CLI commands, network configuration, port publishing, volumes, and operator APIs.
 
-### 2.5. containerd-shim và OCI runtime
+### 2.5. containerd-shim and OCI Runtime
 
-Với runtime `runc` phổ biến, containerd thường làm việc thông qua shim như `containerd-shim-runc-v2`. Shim hỗ trợ quản lý tiến trình container, luồng standard input/output, trạng thái thoát và liên lạc giữa containerd với tiến trình đang chạy. Nó giúp vòng đời của tiến trình container không phụ thuộc hoàn toàn vào thời gian sống của một tiến trình `runc` ngắn hạn.
+With the common `runc` runtime, `containerd` typically works through a shim such as `containerd-shim-runc-v2`. The shim assists in managing the container process, standard input/output streams, exit status, and communication between `containerd` and the running process. It keeps the container process lifecycle independent of the lifespan of a short-lived `runc` process.
 
-`runc` là một OCI runtime. Nó nhận một runtime bundle gồm cấu hình `config.json` và filesystem root, rồi yêu cầu kernel thiết lập môi trường thực thi theo cấu hình đó. Các thao tác có thể bao gồm tạo namespace, thiết lập mount, cấu hình user và capability, áp dụng giới hạn cgroup, cấu hình seccomp hoặc cơ chế bảo mật được chỉ định, rồi khởi chạy tiến trình.
+`runc` is an OCI runtime. It takes a runtime bundle consisting of a `config.json` configuration and a root filesystem, then instructs the kernel to set up the execution environment per that configuration. Operations may include creating namespaces, setting up mounts, configuring users and capabilities, applying cgroup limits, configuring seccomp or specified security mechanisms, and then launching the process.
 
-`runc` thường tham gia ở giai đoạn tạo và bắt đầu container; sau khi tiến trình chính đã được khởi chạy, shim tiếp tục theo dõi và quản lý trạng thái của nó. Vì vậy, không nên hiểu `runc` là một daemon thường trực đứng giữa mọi lệnh của người dùng và container.
+`runc` typically participates during the container creation and start phases; once the main process is launched, the shim continues tracking and managing its state. Therefore, `runc` should not be thought of as a persistent daemon sitting between every user command and the container.
 
-### 2.6. Linux kernel: nơi thực thi cô lập và giới hạn
+### 2.6. Linux Kernel: Where Isolation and Limits Are Enforced
 
-Container không phải là một máy ảo có kernel riêng. Tiến trình container sử dụng kernel của host, còn kernel cung cấp các cơ chế để phân tách và kiểm soát tiến trình:
+A container is not a virtual machine with its own kernel. Container processes use the host's kernel, while the kernel provides mechanisms to separate and control processes:
 
-| Cơ chế | Vai trò trong container |
+| Mechanism | Role in Containers |
 |---|---|
-| Namespaces | Tạo góc nhìn cô lập về PID, network, mount, IPC, UTS, user và các tài nguyên namespace khác được hỗ trợ |
-| cgroups | Theo dõi và giới hạn tài nguyên như CPU, bộ nhớ, I/O và số tiến trình |
-| Capabilities | Chia nhỏ quyền đặc biệt vốn thuộc về root thành các nhóm quyền riêng |
-| Seccomp | Lọc các system call mà tiến trình được phép thực hiện |
-| Linux Security Modules (ví dụ AppArmor hoặc SELinux) | Áp dụng chính sách kiểm soát truy cập bổ sung |
+| Namespaces | Create isolated views of PIDs, networks, mounts, IPC, UTS, users, and other supported namespace resources |
+| cgroups | Track and limit resources such as CPU, memory, I/O, and process count |
+| Capabilities | Split special privileges traditionally belonging to root into separate privilege sets |
+| Seccomp | Filter system calls that a process is allowed to make |
+| Linux Security Modules (e.g., AppArmor or SELinux) | Enforce additional access control policies |
 
-Các cơ chế này được áp dụng theo cấu hình container và khả năng của host. Một container chạy với quyền cao, dùng privileged mode hoặc được cấp nhiều capability có thể làm suy yếu đáng kể ranh giới cô lập.
+These mechanisms are applied according to container configuration and host capabilities. A container running with elevated privileges, privileged mode, or broad capabilities can significantly weaken the isolation boundary.
 
-## 3. Theo dấu một lệnh `docker run`
+## 3. Tracing a `docker run` Command
 
-Xét lệnh:
+Consider the command:
 
 ```bash
 docker run --name web -d -p 8080:80 nginx:alpine
 ```
 
-Lệnh `docker run` là thao tác cấp cao. Về mặt vòng đời, nó kết hợp việc chuẩn bị image, tạo container và khởi động container. Có thể chia quá trình thành các giai đoạn sau.
+`docker run` is a high-level operation. In lifecycle terms, it combines preparing the image, creating the container, and starting the container. The process can be divided into the following stages.
 
-### Giai đoạn 1: CLI chọn Engine và gửi yêu cầu
+### Stage 1: CLI Selects Engine and Sends Request
 
-CLI đọc lệnh, cấu hình client và Docker context. Sau khi xác định endpoint, CLI kết nối tới daemon. Với cài đặt Linux cục bộ phổ biến, kết nối đi qua Unix socket; với Engine từ xa, kết nối có thể đi qua TCP/TLS hoặc SSH context.
+The CLI reads the command, client configuration, and Docker context. After determining the endpoint, the CLI connects to the daemon. In a common local Linux installation, the connection goes through a Unix socket; for a remote Engine, it may go through TCP/TLS or an SSH context.
 
-Client có thể kiểm tra thông tin daemon và xử lý phiên bản API trước khi gọi endpoint cụ thể. Dữ liệu được gửi qua HTTP, kể cả khi lớp truyền tải bên dưới là Unix socket hoặc named pipe.
+The client may query daemon information and negotiate the API version before calling specific endpoints. Data is sent over HTTP, even when the underlying transport is a Unix socket or named pipe.
 
-### Giai đoạn 2: Engine bảo đảm image sẵn sàng
+### Stage 2: Engine Ensures the Image Is Ready
 
-Daemon kiểm tra image `nginx:alpine` đã có trong kho image cục bộ chưa. Nếu chưa có, Engine thực hiện luồng pull từ registry theo cấu hình và thông tin xác thực hiện có.
+The daemon checks whether `nginx:alpine` is already present in the local image store. If not, the Engine performs a pull flow from the registry using available configuration and credentials.
 
-Ở mức khái niệm, luồng pull gồm các bước:
+Conceptually, the pull flow consists of:
 
-1. Xác định registry, repository và tag được yêu cầu.
-2. Lấy manifest để biết config và danh sách layer cần thiết.
-3. Tải các blob layer và dữ liệu cấu hình còn thiếu.
-4. Kiểm tra nội dung dựa trên digest, lưu nội dung và chuẩn bị các lớp filesystem.
-5. Đánh dấu image sẵn sàng để tạo container.
+1. Resolving the requested registry, repository, and tag.
+2. Fetching the manifest to learn the config and required layer list.
+3. Downloading missing layer blobs and configuration data.
+4. Verifying content against digests, storing the content, and preparing filesystem layers.
+5. Marking the image ready for container creation.
 
-Trong Docker Engine hiện đại, containerd thường tham gia quản lý content store và giải nén image. Việc tải, xác thực và lưu trữ cụ thể phụ thuộc registry, credential helper, phiên bản Engine và cấu hình snapshotter. Nếu image đã tồn tại và hợp lệ trong cache cục bộ, daemon có thể bỏ qua bước tải.
+In modern Docker Engine, `containerd` typically participates in managing the content store and unpacking images. Specific download, authentication, and storage behavior depends on the registry, credential helper, Engine version, and snapshotter configuration. If the image already exists and is valid in the local cache, the daemon can skip the download step.
 
-### Giai đoạn 3: Engine tạo container
+### Stage 3: Engine Creates the Container
 
-Sau khi image sẵn sàng, CLI yêu cầu tạo container. Ở mức API, thao tác này tương ứng với endpoint tạo container, thường có dạng:
+Once the image is ready, the CLI requests container creation. At the API level, this corresponds to the container creation endpoint, typically formatted as:
 
 ```http
 POST /v1.47/containers/create?name=web
 ```
 
-Đường dẫn và phiên bản ở đây chỉ là ví dụ. Phần thân yêu cầu chứa cấu hình image, lệnh khởi chạy, biến môi trường, mount, giới hạn tài nguyên, cấu hình mạng và các tùy chọn host. Với lệnh mẫu, thông tin ánh xạ cổng `8080:80` được chuyển thành cấu hình publish port.
+The path and version here are examples. The request body includes image configuration, startup command, environment variables, mounts, resource limits, network settings, and host options. For the sample command, the port mapping `8080:80` is translated into port publishing configuration.
 
-Daemon kiểm tra cấu hình, tạo metadata và phối hợp containerd chuẩn bị filesystem cho container. Filesystem nhìn từ container thường có các lớp image chỉ đọc kết hợp với một lớp ghi riêng của container. Engine cũng chuẩn bị các cấu hình mạng và mount cần thiết. Ở thời điểm này, container đã được tạo nhưng tiến trình chính chưa nhất thiết chạy.
+The daemon validates the configuration, creates metadata, and coordinates with `containerd` to prepare the container filesystem. The filesystem seen from inside the container typically combines read-only image layers with a container-specific writable layer. The Engine also prepares necessary network configurations and mounts. At this moment, the container has been created, though the main process is not yet running.
 
-### Giai đoạn 4: Engine yêu cầu khởi động container
+### Stage 4: Engine Requests Starting the Container
 
-CLI tiếp tục gửi yêu cầu start, thường có dạng:
+The CLI next sends a start request, typically formatted as:
 
 ```http
 POST /v1.47/containers/{container-id}/start
 ```
 
-Daemon phối hợp thiết lập phần cấu hình còn lại như network endpoint, địa chỉ IP, route, DNS, port publishing và các mount cần thiết. Cách triển khai phụ thuộc network driver và nền tảng. Trên Linux, một bridge network thường dùng cặp veth để nối network namespace của container với bridge trên host; quy tắc firewall hoặc NAT có thể được cấu hình để publish cổng.
+The daemon coordinates setting up remaining configurations such as network endpoints, IP addresses, routes, DNS, port publishing, and required mounts. Implementation depends on the network driver and platform. On Linux, a bridge network commonly uses a veth pair to connect the container's network namespace to a host bridge; firewall or NAT rules may be configured to publish ports.
 
-Sau đó, daemon yêu cầu containerd tạo task. containerd chuẩn bị runtime bundle và làm việc với shim/runtime handler. Với `runc`, runtime đọc cấu hình OCI, yêu cầu kernel tạo các namespace, mount root filesystem, áp dụng cgroup và chính sách bảo mật, rồi khởi chạy tiến trình được chỉ định bởi image hoặc cấu hình container.
+Next, the daemon asks `containerd` to create a task. `containerd` prepares the runtime bundle and works with the shim/runtime handler. With `runc`, the runtime reads the OCI configuration, asks the kernel to create namespaces, mounts the root filesystem, applies cgroups and security policies, and starts the process specified by the image or container configuration.
 
-### Giai đoạn 5: Tiến trình chạy và trạng thái được trả về
+### Stage 5: Process Runs and Status Is Returned
 
-Khi tiến trình chính khởi chạy thành công, container chuyển sang trạng thái running. Shim tiếp tục theo dõi tiến trình, chuyển tiếp luồng I/O và thông báo trạng thái cho containerd. Daemon cập nhật trạng thái đối tượng Docker và phản hồi cho CLI.
+When the main process starts successfully, the container transitions to the `running` state. The shim continues monitoring the process, forwarding I/O streams, and reporting state to `containerd`. The daemon updates the Docker object's state and responds to the CLI.
 
-Với tùy chọn `-d`, CLI thường in container ID rồi trả terminal về cho người dùng. Nếu chạy ở chế độ foreground, CLI có thể gắn vào luồng output và input theo cấu hình. Log có thể được truy xuất qua `docker logs`, tùy logging driver.
+With `-d`, the CLI typically prints the container ID and returns the terminal to the user. When running in foreground mode, the CLI may attach to output and input streams as configured. Logs can be retrieved via `docker logs`, depending on the logging driver.
 
-Nếu tiến trình chính kết thúc, container chuyển sang trạng thái exited. Container vẫn có thể tồn tại dưới dạng đối tượng đã dừng cho đến khi được xóa. Lệnh `docker stop web` yêu cầu Engine dừng container theo cơ chế tín hiệu và thời gian chờ; `docker rm web` xóa đối tượng container sau khi nó đã dừng, theo các quy tắc của Engine.
+If the main process exits, the container transitions to the `exited` state. The container can remain as a stopped object until removed. `docker stop web` asks the Engine to stop the container via signal and timeout mechanisms; `docker rm web` removes the container object after it has stopped, subject to Engine rules.
 
-## 4. Các lời gọi API tiêu biểu
+## 4. Typical API Calls
 
-Một lệnh CLI cấp cao có thể tạo ra nhiều lời gọi API. Bảng sau mô tả các thao tác thường gặp; tên endpoint có thể thay đổi theo phiên bản API và không phải mọi lệnh đều chỉ tạo đúng một request.
+A single high-level CLI command can trigger multiple API calls. The table below describes common operations; endpoint names may vary by API version and not every command triggers only a single request.
 
-| Ý định của người dùng | Lệnh CLI ví dụ | Thao tác API thường gặp |
+| User Intent | Example CLI Command | Common API Operation |
 |---|---|---|
-| Kiểm tra Engine | `docker version`, `docker info` | Lấy thông tin phiên bản hoặc thông tin hệ thống daemon |
-| Liệt kê container | `docker ps -a` | Liệt kê container |
-| Tải image | `docker pull nginx:alpine` | Tạo yêu cầu pull image |
-| Tạo container | Phần tạo trong `docker run` | `POST /containers/create` |
-| Khởi động container | Phần start trong `docker run`, `docker start` | `POST /containers/{id}/start` |
-| Xem log | `docker logs web` | Lấy log của container |
-| Dừng container | `docker stop web` | Gửi yêu cầu stop container |
-| Xóa container | `docker rm web` | Xóa container đã dừng |
+| Inspect Engine | `docker version`, `docker info` | Retrieve version or daemon system info |
+| List containers | `docker ps -a` | List containers |
+| Pull image | `docker pull nginx:alpine` | Trigger image pull request |
+| Create container | Create phase in `docker run` | `POST /containers/create` |
+| Start container | Start phase in `docker run`, `docker start` | `POST /containers/{id}/start` |
+| View logs | `docker logs web` | Fetch container logs |
+| Stop container | `docker stop web` | Send container stop request |
+| Remove container | `docker rm web` | Delete stopped container |
 
-Để minh họa, hai request cốt lõi khi tạo và chạy container có thể được biểu diễn như sau:
+To illustrate, the two core requests for creating and starting a container can be represented as follows:
 
 ```http
 POST /v1.47/containers/create?name=web
@@ -214,21 +214,21 @@ Content-Type: application/json
 }
 ```
 
-API trả về ID container. Client dùng ID đó cho request start:
+The API returns a container ID. The client uses that ID for the start request:
 
 ```http
 POST /v1.47/containers/{container-id}/start
 ```
 
-Ví dụ này tập trung vào cấu trúc giao tiếp. Một request thực tế có thể cần thêm cấu hình mạng, mount, restart policy, biến môi trường, command, user, health check hoặc các trường khác tùy ứng dụng.
+This example focuses on communication structure. A real request may include additional network configuration, mounts, restart policies, environment variables, commands, user settings, health checks, or other fields depending on the application.
 
-## 5. Sơ đồ tuần tự của yêu cầu
+## 5. Request Sequence Diagram
 
-Sơ đồ dưới đây thể hiện thứ tự khái quát khi chạy container từ image đã có hoặc được pull thành công:
+The diagram below shows the general sequence when running a container from an existing or successfully pulled image:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người vận hành
+    actor User as Operator
     participant CLI as Docker CLI
     participant API as Docker Engine API
     participant D as dockerd
@@ -238,81 +238,81 @@ sequenceDiagram
     participant K as Linux kernel
 
     User->>CLI: docker run --name web -d -p 8080:80 nginx:alpine
-    CLI->>API: Kết nối endpoint theo Docker context
-    API->>D: Request kiểm tra/pull image nếu cần
-    D->>C: Lấy nội dung và chuẩn bị snapshot image
-    C-->>D: Image và filesystem sẵn sàng
-    D-->>API: Kết quả chuẩn bị image
-    API-->>CLI: Tiếp tục tạo container
+    CLI->>API: Connect endpoint per Docker context
+    API->>D: Request image check/pull if needed
+    D->>C: Fetch content and prepare image snapshot
+    C-->>D: Image and filesystem ready
+    D-->>API: Image preparation result
+    API-->>CLI: Proceed to container creation
     CLI->>API: POST /containers/create
-    API->>D: Cấu hình container
-    D->>C: Chuẩn bị rootfs và metadata task
-    C-->>D: Tạo container thành công
-    D-->>CLI: Trả container ID
+    API->>D: Configure container
+    D->>C: Prepare rootfs and task metadata
+    C-->>D: Container created successfully
+    D-->>CLI: Return container ID
     CLI->>API: POST /containers/{id}/start
-    API->>D: Khởi động container
-    D->>C: Tạo task với cấu hình OCI
-    C->>S: Tạo shim và yêu cầu runtime
-    S->>R: Tạo và bắt đầu container
-    R->>K: Thiết lập namespace, mount, cgroup và tiến trình
-    K-->>R: Tiến trình được khởi chạy
-    R-->>S: Kết quả khởi chạy
-    S-->>C: Theo dõi task
-    C-->>D: Task đang chạy
-    D-->>API: Trạng thái running
-    API-->>CLI: Kết quả start
-    CLI-->>User: In container ID ở chế độ detached
+    API->>D: Start container
+    D->>C: Create task with OCI config
+    C->>S: Create shim and invoke runtime
+    S->>R: Create and start container
+    R->>K: Set up namespaces, mounts, cgroups, and process
+    K-->>R: Process launched
+    R-->>S: Launch result
+    S-->>C: Monitor task
+    C-->>D: Task running
+    D-->>API: Running state
+    API-->>CLI: Start result
+    CLI-->>User: Print container ID in detached mode
 ```
 
-Trong thực tế, CLI có thể thực hiện thêm các request phụ như kiểm tra image, thương lượng phiên bản API hoặc lấy thông tin container. Việc pull image có thể diễn ra trước request create, và một số bước nội bộ được thực hiện bất đồng bộ. Sơ đồ tập trung vào quan hệ trách nhiệm thay vì mô tả mọi request mạng.
+In practice, the CLI may perform additional auxiliary requests such as inspecting the image, negotiating the API version, or fetching container info. Image pulling may happen before the create request, and some internal steps execute asynchronously. The diagram focuses on responsibility relationships rather than detailing every network request.
 
-## 6. Docker Engine API và các chuẩn OCI liên quan như thế nào?
+## 6. How Do Docker Engine API and OCI Standards Relate?
 
-Docker Engine API và OCI giải quyết các lớp vấn đề khác nhau. Docker Engine API là giao diện quản trị do Docker cung cấp cho client. OCI định nghĩa các đặc tả mở để image và runtime có thể tương tác qua những hợp đồng chung.
+Docker Engine API and OCI address different layers of concern. The Docker Engine API is the management interface provided by Docker for clients. OCI defines open specifications so images and runtimes can interoperate via shared contracts.
 
-| Đặc tả | Phạm vi | Vai trò trong luồng |
+| Specification | Scope | Role in the Flow |
 |---|---|---|
-| Docker Engine API | Giao diện HTTP của Docker Engine | CLI yêu cầu daemon pull image, tạo, chạy, dừng và quan sát container |
-| OCI Image Specification | Cấu trúc image, manifest, config và layer | Mô tả image để công cụ có thể phân phối và giải nén theo định dạng thống nhất |
-| OCI Distribution Specification | Giao thức phân phối artifact qua registry | Quy định cách client trao đổi manifest và blob với registry |
-| OCI Runtime Specification | Cấu hình runtime bundle và môi trường thực thi | Mô tả cách runtime tạo container, tiến trình, mount và các thuộc tính cô lập |
+| Docker Engine API | HTTP interface of Docker Engine | CLI requests the daemon to pull images, create, run, stop, and inspect containers |
+| OCI Image Specification | Image structure, manifest, config, and layers | Describes images so tools can distribute and unpack them in a uniform format |
+| OCI Distribution Specification | Protocol for distributing artifacts via registry | Defines how clients exchange manifests and blobs with registries |
+| OCI Runtime Specification | Runtime bundle configuration and execution environment | Describes how a runtime creates containers, processes, mounts, and isolation attributes |
 
-Khi pull image, hệ thống làm việc với registry và dữ liệu image theo các định dạng/giao thức tương ứng. Khi chạy container, Engine và containerd chuyển cấu hình cần thiết thành runtime bundle theo OCI Runtime Specification để runtime như `runc` thực thi.
+When pulling an image, the system interacts with registries and image data using the corresponding formats and protocols. When running a container, the Engine and `containerd` translate the required configuration into a runtime bundle conforming to the OCI Runtime Specification for a runtime like `runc` to execute.
 
-Điều này giúp phân biệt ba khái niệm thường bị nhầm:
+This helps distinguish three frequently confused concepts:
 
-- **Image** là mẫu filesystem và metadata dùng để tạo container; image chưa phải là tiến trình đang chạy.
-- **Container** là một môi trường thực thi được tạo từ image cùng cấu hình cụ thể, có filesystem, namespace, giới hạn tài nguyên và tiến trình riêng.
-- **Runtime** là thành phần thiết lập và khởi chạy môi trường thực thi đó theo cấu hình; runtime không đồng nghĩa với toàn bộ Docker Engine.
+- **Image**: a filesystem template and metadata used to create a container; an image is not yet a running process.
+- **Container**: an execution environment created from an image with specific configuration, having its own filesystem, namespaces, resource limits, and process.
+- **Runtime**: the component that sets up and launches that execution environment according to configuration; runtime is not synonymous with the entire Docker Engine.
 
-OCI thúc đẩy khả năng tương tác giữa các công cụ và runtime. Tuy vậy, việc tuân thủ OCI không có nghĩa mọi công cụ đều có cùng CLI, API quản trị, cách cấu hình network hoặc trải nghiệm vận hành.
+OCI promotes interoperability between tools and runtimes. However, OCI compliance does not mean all tools share the exact same CLI, management API, network configuration approach, or operational experience.
 
-## 7. Kết nối mạng, lưu trữ và tài nguyên nằm ở đâu trong luồng?
+## 7. Where Do Networking, Storage, and Resources Fit in the Flow?
 
-Khi container được tạo và khởi động, nhiều cấu hình đi theo các nhánh phối hợp khác nhau. Chúng cùng góp phần tạo nên container hoạt động hoàn chỉnh.
+When a container is created and started, multiple configurations flow along coordinated paths. Together they produce a fully functioning container.
 
-**Mạng:** Docker Engine xử lý cấu hình network và port publishing thông qua network driver. Trên Linux, bridge network phổ biến có thể dùng network namespace, cặp veth, bridge và quy tắc NAT/firewall. Khi dùng host network, overlay network hoặc driver khác, đường đi sẽ khác. Việc `-p 8080:80` hoạt động hay không phụ thuộc cấu hình publish port, firewall, địa chỉ bind và network driver.
+**Networking:** Docker Engine handles network configuration and port publishing through network drivers. On Linux, a common bridge network can use network namespaces, veth pairs, bridges, and NAT/firewall rules. With host networks, overlay networks, or other drivers, the path differs. Whether `-p 8080:80` works depends on port publishing configuration, firewalls, bind addresses, and the network driver.
 
-**Lưu trữ:** Các layer image thường được dùng làm nền chỉ đọc. Container có lớp ghi riêng để lưu thay đổi phát sinh trong vòng đời của nó. Nếu dữ liệu cần tồn tại độc lập với container, người vận hành nên khai báo volume hoặc bind mount. Snapshotter chuẩn bị filesystem root; volume driver và cơ chế mount xử lý dữ liệu được gắn vào container.
+**Storage:** Image layers are generally used as a read-only base. A container gets its own writable layer to store changes occurring during its lifecycle. If data must persist independently of the container, operators should declare volumes or bind mounts. The snapshotter prepares the root filesystem; volume drivers and mount mechanisms handle data attached to the container.
 
-**Tài nguyên:** Các giới hạn CPU, memory, PID và I/O được biểu diễn trong cấu hình container, được Engine chuyển xuống lớp runtime và áp dụng thông qua cgroups mà kernel hỗ trợ. Khai báo giới hạn không bảo đảm ứng dụng luôn dùng hết phần tài nguyên được cấp; nó đặt ra ngưỡng hoặc trọng số mà kernel thực thi theo loại controller và cấu hình host.
+**Resources:** Limits for CPU, memory, PIDs, and I/O are expressed in container configuration, passed by the Engine down to the runtime layer, and enforced via kernel-supported cgroups. Declaring a limit does not guarantee an application will always consume its full allocation; it sets thresholds or weights enforced by the kernel depending on controller type and host configuration.
 
-**Bảo mật:** Cấu hình user, capabilities, seccomp, AppArmor/SELinux, read-only root filesystem và quyền mount được chuyển thành thiết lập cho runtime. Mỗi tùy chọn có phạm vi riêng. Việc dùng image đáng tin cậy và giới hạn quyền container vẫn cần được thực hiện ngay cả khi runtime hỗ trợ các cơ chế cô lập của kernel.
+**Security:** Settings for user, capabilities, seccomp, AppArmor/SELinux, read-only root filesystems, and mount permissions are translated into runtime settings. Each option has its own scope. Using trusted images and limiting container privileges remain necessary even when the runtime supports kernel isolation mechanisms.
 
-## 8. Chẩn đoán sự cố theo từng lớp
+## 8. Layer-by-Layer Troubleshooting
 
-Khi một lệnh Docker thất bại, hãy xác định request dừng ở lớp nào. Một số biểu hiện thường gặp:
+When a Docker command fails, identify at which layer the request stopped. Some common symptoms:
 
-| Biểu hiện | Lớp nên kiểm tra trước | Hướng kiểm tra |
+| Symptom | Layer to Check First | Investigation Direction |
 |---|---|---|
-| `Cannot connect to the Docker daemon` | Endpoint, context, daemon | Kiểm tra `docker context ls`, context đang dùng, trạng thái dịch vụ và endpoint socket/pipe |
-| `permission denied` khi truy cập socket | Quyền truy cập API | Kiểm tra quyền socket và nhóm người dùng; quyền điều khiển daemon rootful thường tương đương quyền quản trị rất cao trên host |
-| `manifest unknown` hoặc lỗi xác thực khi pull | Registry và image | Kiểm tra tên repository, tag, registry, credential và kết nối mạng |
-| Container được tạo nhưng không chạy | Cấu hình container, containerd, runtime | Dùng `docker inspect`, `docker logs` và sự kiện Engine để xem trạng thái, exit code và thông báo lỗi |
-| Container chạy nhưng không truy cập được cổng | Network, publish port, firewall và ứng dụng | Kiểm tra `docker port`, network inspect, địa chỉ bind và việc ứng dụng lắng nghe đúng cổng trong container |
-| Container bị dừng do thiếu bộ nhớ | cgroup và ứng dụng | Kiểm tra giới hạn memory, trạng thái OOM, log hệ thống và mức sử dụng bộ nhớ của tiến trình |
+| `Cannot connect to the Docker daemon` | Endpoint, context, daemon | Check `docker context ls`, active context, service status, and socket/pipe endpoint |
+| `permission denied` accessing socket | API access permissions | Check socket permissions and user group; control over a rootful daemon is typically equivalent to very high host administrative privilege |
+| `manifest unknown` or auth failure on pull | Registry and image | Check repository name, tag, registry, credentials, and network connectivity |
+| Container created but not running | Container config, containerd, runtime | Use `docker inspect`, `docker logs`, and Engine events to view state, exit code, and error messages |
+| Container running but port unreachable | Network, port publishing, firewall, and app | Check `docker port`, network inspect, bind address, and whether the app listens on the right port inside the container |
+| Container stopped due to out of memory | cgroup and application | Check memory limits, OOM status, system logs, and process memory usage |
 
-Một quy trình kiểm tra cơ bản có thể bắt đầu bằng:
+A basic diagnostic workflow can begin with:
 
 ```bash
 docker context ls
@@ -324,26 +324,26 @@ docker logs web
 docker events
 ```
 
-Các lệnh này giúp phân biệt lỗi kết nối client-daemon, lỗi image, lỗi cấu hình container và lỗi xảy ra sau khi tiến trình đã chạy. Khi cần kiểm tra sâu hơn, quản trị viên có thể xem log của daemon, containerd và thông tin kernel trên host, tùy quyền truy cập và nền tảng triển khai.
+These commands help distinguish client-daemon connection errors, image errors, container configuration errors, and errors occurring after the process starts. When deeper inspection is needed, administrators can examine daemon, `containerd`, and kernel logs on the host, depending on permissions and deployment platform.
 
-### Lưu ý bảo mật đối với Docker Engine API
+### Security Notes for the Docker Engine API
 
-Endpoint API là cổng quản trị host. Trên cài đặt Linux rootful, người có quyền ghi vào `/var/run/docker.sock` thường có thể yêu cầu daemon tạo container với quyền rất cao và truy cập filesystem của host. Vì vậy:
+The API endpoint is a host administration gateway. On a rootful Linux setup, anyone with write access to `/var/run/docker.sock` can typically instruct the daemon to create containers with high privileges and access the host filesystem. Therefore:
 
-- Chỉ cấp quyền truy cập socket cho người dùng và tiến trình thực sự cần quản trị Engine.
-- Không mở Docker API qua TCP không mã hóa và không xác thực, thường được cấu hình ở cổng 2375.
-- Khi cần truy cập từ xa, dùng TLS với xác thực phù hợp hoặc SSH context và kiểm soát danh tính truy cập.
-- Cân nhắc rootless mode khi phù hợp với yêu cầu vận hành; mode này thay đổi mô hình quyền và có một số giới hạn tính năng.
-- Giới hạn capability, quyền mount, quyền truy cập thiết bị và đặc quyền của container theo nhu cầu ứng dụng.
+- Grant socket access only to users and processes that genuinely need to administer the Engine.
+- Do not expose the Docker API over unencrypted, unauthenticated TCP, commonly configured on port 2375.
+- When remote access is needed, use TLS with proper authentication or an SSH context, and control access identities.
+- Consider rootless mode when compatible with operational requirements; this mode changes the privilege model and has certain feature limitations.
+- Restrict capabilities, mount permissions, device access, and container privileges according to application needs.
 
-## 9. Những điểm cần ghi nhớ
+## 9. Key Takeaways
 
-- Docker CLI là client; nó chuyển thao tác của người dùng thành các request gửi đến Docker Engine API.
-- Docker Engine API là giao diện HTTP quản trị daemon; endpoint có thể là socket cục bộ, named pipe, TCP/TLS hoặc kết nối SSH.
-- `dockerd` điều phối các đối tượng và chức năng cấp Engine, rồi phối hợp với containerd cho nhiều thao tác vòng đời mức thấp.
-- containerd quản lý content, snapshot và task; shim theo dõi tiến trình container; runtime như `runc` thiết lập môi trường thực thi theo OCI Runtime Specification.
-- Linux kernel cung cấp namespaces, cgroups và các cơ chế bảo mật để cô lập, giới hạn tiến trình container.
-- `docker run` thường bao gồm chuẩn bị image, tạo container và khởi động container; tạo thành công chưa đồng nghĩa tiến trình đã chạy thành công.
-- OCI Image, Distribution và Runtime Specification chuẩn hóa các phần khác nhau của hệ sinh thái; chúng không phải là tên gọi khác của Docker Engine API.
+- The Docker CLI is a client; it translates user actions into requests sent to the Docker Engine API.
+- The Docker Engine API is the HTTP interface for administering the daemon; endpoints can be a local socket, named pipe, TCP/TLS, or SSH connection.
+- `dockerd` orchestrates Engine-level objects and features, then coordinates with `containerd` for many low-level lifecycle operations.
+- `containerd` manages content, snapshots, and tasks; the shim monitors the container process; a runtime like `runc` sets up the execution environment per the OCI Runtime Specification.
+- The Linux kernel provides namespaces, cgroups, and security mechanisms to isolate and constrain container processes.
+- `docker run` typically encompasses preparing the image, creating the container, and starting the container; creation succeeding does not imply the process is running successfully.
+- The OCI Image, Distribution, and Runtime Specifications standardize different parts of the ecosystem; they are not alternate names for the Docker Engine API.
 
-Khi có thể lần theo đường đi từ CLI đến API, daemon, containerd, runtime và kernel, người vận hành sẽ khoanh vùng sự cố chính xác hơn và hiểu rõ thành phần nào cần được kiểm tra hoặc cấu hình.
+When you can trace the path from CLI to API, daemon, `containerd`, runtime, and kernel, you can isolate failures more accurately and understand which component needs inspection or configuration.

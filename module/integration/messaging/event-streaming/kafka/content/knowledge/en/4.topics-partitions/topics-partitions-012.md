@@ -1,189 +1,189 @@
-# Chính sách tự tạo topic và quản lý cấu hình topic
+# Topic Auto-Creation Policy and Topic Configuration Management
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka có thể tự tạo topic khi client tham chiếu đến một topic chưa tồn tại nếu broker và request cho phép. Cơ chế này tiện cho môi trường thử nghiệm, nhưng trong hệ thống thật, topic cần có số partition, replication, retention, cleanup policy và quyền truy cập phù hợp với yêu cầu vận hành. Bài học này giải thích cách Kafka tạo topic, nơi các giá trị mặc định được lấy, và cách quản lý topic một cách có kiểm soát.
+Kafka can automatically create a topic when a client references a non-existent topic if the broker and request allow it. While convenient for experiments, production systems require topics with deliberate partition counts, replication, retention, cleanup policies, and access permissions matching operational requirements. This lesson explains how Kafka creates topics, where defaults come from, and how to manage topics under control.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tự tạo topic với tạo topic chủ động bằng công cụ quản trị hoặc ứng dụng quản trị.
-- Giải thích các cấu hình broker ảnh hưởng đến topic được tự tạo.
-- Chọn chiến lược tạo topic phù hợp giữa môi trường local, test và production.
-- Tạo và kiểm tra topic bằng Kafka CLI, Java AdminClient và Spring Kafka.
-- Quản lý topic-level configuration, nhận diện cấu hình mặc định và cấu hình override.
-- Phân biệt thay đổi cấu hình topic với thay đổi partition hoặc replica assignment.
+- Distinguish topic auto-creation from proactive topic creation via administrative tools or management apps.
+- Explain broker settings that govern auto-created topics.
+- Choose appropriate topic creation strategies across local, test, and production environments.
+- Create and inspect topics using Kafka CLI, Java `AdminClient`, and Spring Kafka.
+- Manage topic-level configurations, distinguishing defaults from overrides.
+- Distinguish modifying topic configs from changing partition counts or replica assignments.
 
-## 1. Topic được tạo khi nào?
+## 1. When Are Topics Created?
 
-### 1.1. Tạo topic chủ động
+### 1.1. Proactive Topic Creation
 
-Tạo topic chủ động nghĩa là một thao tác quản trị xác định trước tên topic, số partition, replication factor và các cấu hình cần thiết. Thao tác có thể được thực hiện bằng Kafka CLI, AdminClient, Spring Kafka `KafkaAdmin`, hoặc hệ thống quản lý hạ tầng.
+Proactive topic creation means an explicit administrative action defining the topic name, partition count, replication factor, and required settings upfront. This can be executed via Kafka CLI, `AdminClient`, Spring Kafka `KafkaAdmin`, or infrastructure management tooling.
 
-Ví dụ một topic cho sự kiện đơn hàng có thể được chuẩn bị với:
+For example, an order events topic might be provisioned with:
 
-- Tên `orders`.
-- 6 partition để phân phối tải và cho phép consumer group xử lý song song.
-- Replication factor 3 để có ba bản sao của mỗi partition.
-- Retention theo thời gian phù hợp với yêu cầu replay.
-- `min.insync.replicas` phù hợp với chính sách durability khi producer dùng `acks=all`.
+- Name `orders`.
+- 6 partitions to distribute load and enable parallel consumer group processing.
+- Replication factor 3 for three copies of every partition.
+- Time-based retention suited to replay needs.
+- `min.insync.replicas` aligned with durability policy when producers use `acks=all`.
 
-Các con số trên chỉ là ví dụ. Số partition cần dựa trên thông lượng, số consumer, ordering theo key và khả năng tăng trưởng. Replication factor cần dựa trên số broker, vị trí lỗi cần chịu được và dung lượng lưu trữ.
+These numbers are examples only. Partition counts must reflect throughput, consumer counts, key ordering, and growth. Replication factor must reflect broker count, failure domains, and storage capacity.
 
-### 1.2. Tự động tạo topic
+### 1.2. Topic Auto-Creation
 
-Kafka broker có cấu hình `auto.create.topics.enable` để quyết định có cho phép tự tạo topic hay không. Khi một client gửi request metadata tham chiếu đến topic chưa tồn tại và request cho phép auto creation, broker có thể tạo topic theo các giá trị mặc định của cluster.
+Kafka brokers expose `auto.create.topics.enable` to control whether auto-creation is permitted. When a client sends a metadata request referencing a topic that does not yet exist and the request allows auto-creation, the broker can create the topic using cluster defaults.
 
-Ở phía consumer, cấu hình `allow.auto.create.topics` kiểm soát việc consumer có cho phép request metadata của nó kích hoạt tự tạo topic hay không. Đặt cấu hình này thành `false` giúp consumer không vô tình tạo topic chỉ vì tên topic sai hoặc topic chưa được triển khai. Hành vi thực tế vẫn phụ thuộc cấu hình broker và loại request/client đang sử dụng.
+On the consumer side, `allow.auto.create.topics` controls whether the consumer's metadata requests may trigger auto-creation. Setting it to `false` prevents consumers from accidentally creating topics due to typos or undeployed topics. Actual behavior still depends on broker config and the client/request type used.
 
-Luồng khái quát:
+General flow:
 
 ```text
-Client tham chiếu topic "orders"
+Client references topic "orders"
               |
               v
-      Topic đã tồn tại?
+      Topic already exists?
          /         \
-       Có           Không
-       |              |
-       v              v
-  Trả metadata   Broker cho phép auto-create?
-                    /       \
-                  Có         Không
-                  |            |
-                  v            v
-          Tạo theo defaults   Client không có topic metadata
-                  |            |
-                  v            v
-             Trả metadata   Request có thể thất bại
+       Yes          No
+       |             |
+       v             v
+Return metadata  Broker allows auto-create?
+                   /       \
+                 Yes        No
+                 |           |
+                 v           v
+      Create from defaults  Client lacks topic metadata
+                 |           |
+                 v           v
+          Return metadata  Request may fail
 ```
 
-Tự tạo topic không có nghĩa mọi thao tác gửi dữ liệu đều chắc chắn thành công. Broker vẫn phải xử lý metadata, tạo partition và leader, đáp ứng quyền truy cập và các điều kiện cluster. Client có thể thấy lỗi tạm thời trong quá trình topic được tạo hoặc leader được bầu.
+Auto-creation does not guarantee every send operation succeeds immediately. The broker still must process metadata, create partitions and elect leaders, enforce permissions, and meet cluster conditions. Clients may encounter transient errors while the topic is initialized or leaders are elected.
 
-### 1.3. Các giá trị mặc định khi tự tạo
+### 1.3. Defaults Used During Auto-Creation
 
-Khi broker tự tạo topic, các giá trị mặc định chính thường liên quan đến:
+When a broker auto-creates a topic, primary defaults typically involve:
 
-| Broker configuration | Vai trò |
+| Broker Configuration | Role |
 |---|---|
-| `auto.create.topics.enable` | Bật/tắt khả năng broker tự tạo topic |
-| `num.partitions` | Số partition mặc định cho topic được tạo tự động |
-| `default.replication.factor` | Replication factor mặc định cho topic được tạo tự động |
-| `log.retention.*` | Giá trị retention mặc định ở cấp broker nếu topic không override |
-| `log.cleanup.policy` | Chính sách cleanup mặc định ở cấp broker nếu topic không override |
-| `min.insync.replicas` | Ngưỡng ISR mặc định ở cấp broker nếu topic không override |
+| `auto.create.topics.enable` | Enables/disables broker auto-creation of topics |
+| `num.partitions` | Default partition count for auto-created topics |
+| `default.replication.factor` | Default replication factor for auto-created topics |
+| `log.retention.*` | Broker-level default retention if the topic defines no override |
+| `log.cleanup.policy` | Broker-level default cleanup policy if the topic defines no override |
+| `min.insync.replicas` | Broker-level default ISR threshold if the topic defines no override |
 
-Trong nhiều cấu hình Kafka, `num.partitions` mặc định là 1 và `default.replication.factor` mặc định là 1. Các giá trị này có thể không phù hợp cho production. Không nên giả định cluster đang chạy dùng đúng các giá trị mặc định; nhà vận hành có thể thay đổi chúng và nhà cung cấp Kafka managed có thể áp dụng chính sách riêng.
+In many Kafka setups, `num.partitions` defaults to 1 and `default.replication.factor` defaults to 1. Such defaults are usually unsuitable for production. Never assume a running cluster uses stock defaults; operators may customize them, and managed Kafka providers often enforce their own policies.
 
-Điểm quan trọng: giá trị mặc định được lấy từ cấu hình broker/cluster tại thời điểm topic được tạo. Thay đổi broker default sau đó không tự động đồng nghĩa mọi topic hiện có sẽ được cập nhật theo. Hãy kiểm tra topic-level config và nguồn cấu hình thực tế khi cần xác nhận.
+Important detail: defaults are read from broker/cluster configuration at the moment the topic is created. Changing broker defaults later does not automatically update all existing topics. Check topic-level configs and actual config sources whenever confirming behavior.
 
-## 2. Khi nào nên bật hoặc tắt auto creation?
+## 2. When to Enable or Disable Auto-Creation
 
-### 2.1. Môi trường local và thử nghiệm
+### 2.1. Local and Sandbox Environments
 
-Auto creation có thể hữu ích khi:
+Auto-creation can be helpful when:
 
-- Người học muốn chạy producer/consumer nhanh mà chưa phải thực hiện bước tạo topic riêng.
-- Môi trường demo hoặc sandbox được tạo mới thường xuyên.
-- Topic thử nghiệm không cần retention, replication hoặc ACL đặc biệt.
+- Learners want to run producers/consumers quickly without a separate topic creation step.
+- Demo or sandbox environments are frequently recreated from scratch.
+- Experimental topics need no custom retention, replication, or ACLs.
 
-Tuy vậy, ngay trong lab, tạo topic tường minh cũng có lợi: người học nhìn thấy số partition, replication factor và cấu hình thực tế thay vì vô tình dùng mặc định của broker.
+Even in labs, creating topics explicitly has real value: you directly observe the actual partition count, replication factor, and settings rather than relying silently on broker defaults.
 
-### 2.2. Môi trường production
+### 2.2. Production Environments
 
-Production thường nên tạo topic chủ động trước khi triển khai producer và consumer. Cách này giúp đội vận hành review các quyết định về partition, replication, retention, cleanup và security.
+Production should normally provision topics proactively before deploying producers and consumers. This lets teams review partitions, replication, retention, cleanup, and security decisions.
 
-Nếu auto creation được bật rộng rãi, các vấn đề có thể xuất hiện:
+When auto-creation is left broadly enabled, issues arise:
 
-- Lỗi đánh máy trong tên topic tạo ra một topic mới không ai dự định quản lý.
-- Topic được tạo với một partition và replication factor thấp hơn yêu cầu.
-- Topic nhận retention hoặc cleanup policy không phù hợp với dữ liệu.
-- Không có quy trình rõ ràng để gắn ACL, quota, schema và ownership.
-- Số lượng topic tăng ngoài kiểm soát, gây thêm metadata và chi phí vận hành.
+- Typos in topic names spawn unintended unmanaged topics.
+- Topics get created with one partition and lower replication than required.
+- Topics inherit inappropriate retention or cleanup policies for their data.
+- There is no clear gate for attaching ACLs, quotas, schemas, and ownership.
+- Topic sprawl increases metadata and operational overhead.
 
-Một chính sách thường dùng là tắt `auto.create.topics.enable` ở production và tạo topic qua pipeline quản trị. Consumer cũng nên đặt `allow.auto.create.topics=false` nếu không có lý do cụ thể để cho phép tự tạo. Cần triển khai topic trước khi ứng dụng bắt đầu sử dụng; nếu không, client có thể nhận lỗi topic chưa tồn tại.
+A standard policy disables `auto.create.topics.enable` in production and creates topics through governed pipelines. Consumers should also set `allow.auto.create.topics=false` unless there is a specific reason to allow it. Provision topics before applications start using them; otherwise, clients may receive topic-not-found errors.
 
-### 2.3. Phân quyền tạo topic
+### 2.3. Authorizing Topic Creation
 
-Tạo topic là thao tác quản trị cluster. Nên dùng một principal hoặc pipeline có quyền tạo và thay đổi topic. Producer/consumer runtime chỉ nên có quyền cần thiết để ghi, đọc và truy cập consumer group theo thiết kế bảo mật.
+Creating topics is a cluster administrative operation. Restrict creation and modification rights to a dedicated principal or pipeline. Runtime producers and consumers should receive only permissions needed to write, read, and manage consumer groups per security design.
 
-ACL và cơ chế authorization cụ thể phụ thuộc cấu hình cluster. Trong một số cấu hình, thao tác tạo topic có thể được cấp quyền ở phạm vi topic hoặc cluster. Không nên cấp quyền tạo topic rộng cho mọi service chỉ để khắc phục lỗi `UNKNOWN_TOPIC_OR_PARTITION`.
+Exact ACLs and authorization behavior depend on cluster security setup. In some configurations, topic creation can be scoped at the topic or cluster level. Never grant broad topic creation rights to every service merely to work around `UNKNOWN_TOPIC_OR_PARTITION` errors.
 
-Khi kiểm tra lỗi, phân biệt:
+When troubleshooting errors, distinguish among:
 
-- Topic chưa tồn tại hoặc chưa có metadata.
-- Principal không có quyền tạo hoặc truy cập topic.
-- Broker chưa sẵn sàng hoặc partition chưa có leader.
-- Tên topic trong cấu hình client không khớp với tên được provision.
+- Topic does not exist yet or metadata is unavailable.
+- Principal lacks permission to create or access the topic.
+- Brokers are not ready or a partition lacks a leader.
+- Client configuration misspells the provisioned topic name.
 
-## 3. Quản lý topic như một tài nguyên có khai báo
+## 3. Managing Topics as Declared Resources
 
-### 3.1. Khai báo cấu hình mong muốn
+### 3.1. Declaring Desired Configuration
 
-Một topic production nên có định nghĩa rõ ràng về:
+Every production topic should have an explicit definition covering:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Questions to Answer |
 |---|---|
-| Name | Tên topic theo quy ước nào, team/service nào sở hữu? |
-| Partitions | Cần bao nhiêu mức song song và lưu lượng tối đa dự kiến? |
-| Replication factor | Cần chịu được bao nhiêu lỗi broker/rack? |
-| `min.insync.replicas` | Cần tối thiểu bao nhiêu replica đồng bộ khi ghi với `acks=all`? |
-| `retention.ms` / `retention.bytes` | Consumer cần replay trong bao lâu và cluster có bao nhiêu dung lượng? |
-| `cleanup.policy` | Giữ log theo thời gian/dung lượng hay compact theo key? |
-| `compression.type` | Broker dùng kiểu nén nào theo chính sách cluster/topic? |
-| `max.message.bytes` | Kích thước record/batch tối đa có phù hợp producer và consumer không? |
-| ACL | Principal nào được ghi, đọc, tạo hoặc mô tả topic? |
+| Name | Which naming convention applies, and which team/service owns it? |
+| Partitions | What parallelism and peak throughput are expected? |
+| Replication factor | How many broker/rack failures must it tolerate? |
+| `min.insync.replicas` | Minimum in-sync replicas required when writing with `acks=all`? |
+| `retention.ms` / `retention.bytes` | How long must consumers replay, and how much disk does the cluster have? |
+| `cleanup.policy` | Retain log by time/size or compact by key? |
+| `compression.type` | Which broker/topic compression policy applies? |
+| `max.message.bytes` | Does max record/batch size match producer and consumer limits? |
+| ACLs | Which principals may write, read, create, or describe the topic? |
 
-Lưu định nghĩa này trong hệ thống quản lý cấu hình hoặc Infrastructure as Code giúp review thay đổi, truy vết lịch sử và dựng lại môi trường. Có thể dùng Terraform, Ansible, Helm, pipeline riêng hoặc công cụ quản trị đang được tổ chức chuẩn hóa; điều quan trọng là một nguồn khai báo có chủ sở hữu.
+Storing this declaration in configuration management or Infrastructure as Code enables change review, audit trails, and repeatable environment provisioning. You can use Terraform, Ansible, Helm, custom pipelines, or your organization's standardized admin tooling; what matters is a single owned source of truth.
 
-### 3.2. Tách broker defaults và topic overrides
+### 3.2. Separating Broker Defaults and Topic Overrides
 
-Kafka có cấu hình ở nhiều cấp. Broker config đặt giá trị mặc định hoặc hành vi chung cho broker. Topic config có thể override một số thuộc tính cho một topic cụ thể.
+Kafka applies configuration at multiple levels. Broker configs establish cluster/broker defaults. Topic configs can override specific properties for an individual topic.
 
-Ví dụ:
+Example:
 
 ```text
-Broker default:
+Broker defaults:
   log.retention.hours = 168
   log.cleanup.policy = delete
   min.insync.replicas = 1
 
-Topic "orders" override:
+Topic "orders" overrides:
   retention.ms = 2592000000
   min.insync.replicas = 2
 ```
 
-Trong ví dụ, topic `orders` có retention riêng và yêu cầu tối thiểu hai ISR. Những giá trị khác vẫn có thể kế thừa broker default nếu không được override. Các tên cấu hình và cách ưu tiên cần được xác nhận trên phiên bản Kafka đang chạy.
+In this example, topic `orders` has custom retention and requires at least two ISRs. Other properties continue inheriting broker defaults unless overridden. Exact property names and precedence should be confirmed on your Kafka version.
 
-Một số topic config thường gặp:
+Common topic configs:
 
-| Topic config | Ý nghĩa |
+| Topic Config | Meaning |
 |---|---|
-| `retention.ms` | Thời gian giữ log theo thời gian |
-| `retention.bytes` | Giới hạn dung lượng log theo partition |
-| `cleanup.policy` | `delete`, `compact` hoặc kết hợp `compact,delete` |
-| `min.insync.replicas` | Ngưỡng ISR tối thiểu để chấp nhận ghi với `acks=all` |
-| `compression.type` | Chính sách nén record batch ở broker |
-| `max.message.bytes` | Giới hạn kích thước record batch được chấp nhận ở topic |
-| `segment.bytes` | Kích thước mục tiêu của log segment |
-| `message.timestamp.type` | Chọn `CreateTime` hoặc `LogAppendTime` |
+| `retention.ms` | Time-based log retention |
+| `retention.bytes` | Per-partition log size cap |
+| `cleanup.policy` | `delete`, `compact`, or combined `compact,delete` |
+| `min.insync.replicas` | Minimum ISR threshold to accept writes with `acks=all` |
+| `compression.type` | Broker-side record batch compression policy |
+| `max.message.bytes` | Maximum record batch size accepted by the topic |
+| `segment.bytes` | Target size of log segments |
+| `message.timestamp.type` | Selects `CreateTime` or `LogAppendTime` |
 
-Không cần override tất cả cấu hình. Mỗi override làm tăng số quyết định cần review và theo dõi. Chỉ tạo override khi có yêu cầu rõ ràng khác với mặc định cluster.
+Do not override every setting needlessly. Every override adds decisions to review and track. Add overrides only where requirements intentionally differ from cluster defaults.
 
-### 3.3. Hiểu cleanup policy trước khi chọn retention
+### 3.3. Understand Cleanup Policy Before Choosing Retention
 
-`cleanup.policy=delete` giữ log trong giới hạn retention theo thời gian hoặc dung lượng rồi xóa segment đủ điều kiện. Đây là lựa chọn thường gặp cho event stream cần lưu lịch sử trong một khoảng thời gian.
+`cleanup.policy=delete` keeps logs within time or size retention limits and deletes eligible segments. It is standard for event streams needing historical retention over a window.
 
-`cleanup.policy=compact` giữ lại giá trị mới nhất theo key theo tiến trình compaction. Nó hữu ích cho topic biểu diễn trạng thái hiện tại theo key, chẳng hạn cấu hình thiết bị hoặc trạng thái tài khoản. Compaction chạy nền; nó không xóa ngay lập tức mọi phiên bản cũ khi có record mới.
+`cleanup.policy=compact` retains the latest value per key via background compaction. It suits topics representing current state by key, such as device configs or account states. Compaction runs asynchronously; it does not instantaneously erase every old version upon new writes.
 
-`cleanup.policy=compact,delete` kết hợp compaction với giới hạn retention. Cần hiểu rõ mục đích khôi phục và thời gian giữ dữ liệu trước khi chọn kết hợp này.
+`cleanup.policy=compact,delete` combines compaction with retention limits. Understand recovery goals and retention horizons before choosing this combination.
 
-Tombstone là record có key và value `null`, thường dùng để biểu thị xóa key trong compacted topic. Tombstone chỉ được giữ theo các quy tắc liên quan như `delete.retention.ms`; consumer cần có thời gian phù hợp để quan sát tombstone nếu cần tái dựng trạng thái.
+A tombstone is a record with a key and `null` value, used to signify key deletion in compacted topics. Tombstones are retained only per related settings such as `delete.retention.ms`; consumers must have sufficient time to observe tombstones if reconstructing state.
 
-## 4. Tạo topic bằng Kafka CLI
+## 4. Creating Topics with Kafka CLI
 
-### 4.1. Tạo topic tường minh
+### 4.1. Explicit Topic Creation
 
-Trên Linux/macOS, lệnh thường có dạng:
+On Linux/macOS, the command typically looks like:
 
 ```bash
 kafka-topics.sh \
@@ -194,11 +194,11 @@ kafka-topics.sh \
   --replication-factor 3
 ```
 
-Trên Windows, dùng `kafka-topics.bat` nếu bản phân phối Kafka cung cấp script `.bat` tương ứng. Thay bootstrap server bằng địa chỉ listener mà máy chạy CLI truy cập được.
+On Windows, use `kafka-topics.bat` if your Kafka distribution ships `.bat` wrappers. Replace the bootstrap server with a listener reachable from the CLI host.
 
-Replication factor không được lớn hơn số broker có thể nhận replica. Nếu cluster chỉ có một broker, ví dụ trên sẽ thất bại; với lab một broker, có thể dùng replication factor 1 để thực hành nhưng không đại diện cho cấu hình chịu lỗi production.
+The replication factor cannot exceed the number of brokers available to host replicas. On a single-broker cluster, the command above will fail; in a single-node lab, use replication factor 1 for practice while keeping in mind it does not represent production fault tolerance.
 
-### 4.2. Kiểm tra topic và partition assignment
+### 4.2. Inspecting Topics and Partition Assignments
 
 ```bash
 kafka-topics.sh \
@@ -207,11 +207,11 @@ kafka-topics.sh \
   --topic orders
 ```
 
-Kết quả mô tả số partition, replication factor, leader, replica và ISR của từng partition. Hãy kiểm tra mọi partition có leader hợp lệ và số replica đúng dự kiến. Replication factor được khai báo khi tạo topic là mục tiêu phân bổ replica; trạng thái ISR thực tế có thể thấp hơn nếu broker mất kết nối hoặc replica chưa đồng bộ.
+The output lists partition count, replication factor, leader, replicas, and ISR for each partition. Verify every partition has a valid leader and expected replica count. Declared replication factor is the target replica allocation; actual ISR count can drop below it if brokers disconnect or replicas lag.
 
-### 4.3. Kiểm tra và thay đổi topic config
+### 4.3. Inspecting and Altering Topic Configs
 
-Xem cấu hình topic:
+View topic configuration:
 
 ```bash
 kafka-configs.sh \
@@ -221,7 +221,7 @@ kafka-configs.sh \
   --describe
 ```
 
-Thay đổi một số cấu hình topic có thể được thực hiện bằng lệnh alter:
+Certain topic settings can be updated via alter:
 
 ```bash
 kafka-configs.sh \
@@ -232,13 +232,13 @@ kafka-configs.sh \
   --add-config retention.ms=2592000000,min.insync.replicas=2
 ```
 
-Lệnh cụ thể và các config có thể thay đổi phụ thuộc phiên bản Kafka và quyền principal. Sau khi thay đổi, chạy lại `--describe` để xác nhận giá trị được áp dụng. Với môi trường được quản lý bằng IaC, cập nhật nguồn khai báo cùng lúc để tránh lần triển khai sau ghi đè thay đổi thủ công.
+Exact flags and mutable configs depend on Kafka version and principal permissions. Re-run `--describe` afterward to confirm values took effect. In IaC-managed environments, update declarative definitions simultaneously so subsequent deployments do not overwrite manual edits.
 
-## 5. Tạo topic bằng Java AdminClient
+## 5. Creating Topics with Java AdminClient
 
-AdminClient cung cấp API quản trị để tạo topic, mô tả topic và thay đổi cấu hình. Nó phù hợp cho công cụ provisioning hoặc service quản trị có quyền phù hợp.
+`AdminClient` provides administrative APIs to create topics, describe topics, and update configurations. It fits provisioning tools or management services holding appropriate permissions.
 
-### 5.1. Tạo topic
+### 5.1. Creating a Topic
 
 ```java
 import java.util.List;
@@ -274,11 +274,11 @@ try (AdminClient admin = AdminClient.create(props)) {
 }
 ```
 
-Đây là ví dụ Java minh họa API; cần có dependency `kafka-clients` tương thích với cluster và cấu hình bảo mật nếu cluster yêu cầu TLS/SASL. `Map.of` yêu cầu Java 9 trở lên.
+This Java example illustrates the API; you need a cluster-compatible `kafka-clients` dependency and TLS/SASL settings if the cluster enforces security. `Map.of` requires Java 9 or newer.
 
-`createTopics` không phải thao tác reconcile toàn bộ trạng thái. Nếu topic đã tồn tại, Kafka trả lỗi `TopicExistsException`; ứng dụng không nên coi điều đó là bằng chứng topic đã đúng. Hãy tiếp tục gọi `describeTopics` và `describeConfigs` để kiểm tra số partition, replica assignment và các config cần thiết.
+`createTopics` is not a full state reconciliation call. If the topic already exists, Kafka throws `TopicExistsException`; applications must not treat that as proof the existing topic matches desired specs. Follow up with `describeTopics` and `describeConfigs` to verify partition counts, replica placement, and settings.
 
-### 5.2. Mô tả topic và cấu hình
+### 5.2. Describing Topics and Configurations
 
 ```java
 var descriptions = admin.describeTopics(List.of("orders"))
@@ -299,11 +299,11 @@ for (var partition : description.partitions()) {
 }
 ```
 
-Đoạn mã trên cho biết trạng thái partition assignment hiện tại. Để đọc topic config, tạo `ConfigResource` kiểu `TOPIC` với tên topic rồi gọi `describeConfigs`. Khi đọc kết quả, chú ý nguồn của cấu hình: giá trị có thể là topic override, broker default hoặc giá trị mặc định của Kafka. Các config nhạy cảm có thể không trả về giá trị thật.
+This snippet inspects current partition assignments. To inspect topic configs, create a `ConfigResource` of type `TOPIC` with the topic name and call `describeConfigs`. When reading results, inspect the config source: values may originate from topic overrides, broker defaults, or built-in Kafka defaults. Sensitive configs may be redacted.
 
-### 5.3. Thay đổi cấu hình
+### 5.3. Altering Configurations
 
-Kafka client hiện đại hỗ trợ `incrementalAlterConfigs` để đặt, thêm, trừ hoặc xóa override theo từng config. Ví dụ khái niệm:
+Modern Kafka clients support `incrementalAlterConfigs` to set, append, subtract, or delete individual config overrides. Conceptual example:
 
 ```java
 ConfigResource topicResource = new ConfigResource(
@@ -321,13 +321,13 @@ admin.incrementalAlterConfigs(
 ).all().get();
 ```
 
-Ví dụ cần import `ConfigResource`, `ConfigEntry` và `AlterConfigOp` từ Kafka Admin API. Hãy xác nhận config là dynamic và có thể thay đổi trên phiên bản cluster đang dùng. Một số thuộc tính là read-only hoặc yêu cầu thay đổi ở broker level.
+The example requires importing `ConfigResource`, `ConfigEntry`, and `AlterConfigOp` from the Kafka Admin API. Confirm that the property is dynamic and mutable on your cluster version. Some properties are read-only or must be modified at the broker level.
 
-Khi xóa một topic override bằng thao tác `DELETE`, topic sẽ quay lại kế thừa giá trị mặc định theo cấu hình broker. Xóa override không có nghĩa giá trị trở thành 0 hoặc vô hạn; hãy đọc lại cấu hình sau khi thay đổi để xác nhận.
+Removing a topic override with `DELETE` reverts the topic to inheriting the broker default. Deleting an override does not mean the setting becomes 0 or unlimited; re-read the config afterward to verify.
 
-## 6. Tạo topic bằng Spring Kafka
+## 6. Creating Topics with Spring Kafka
 
-Spring Kafka hỗ trợ khai báo `NewTopic` bean. Khi `KafkaAdmin` được cấu hình trong ứng dụng, các bean này có thể được dùng để gửi yêu cầu tạo topic khi application context khởi động.
+Spring Kafka supports declaring `NewTopic` beans. When `KafkaAdmin` is configured in the application, these beans can trigger topic creation when the application context starts.
 
 ```java
 import org.apache.kafka.clients.admin.NewTopic;
@@ -351,92 +351,92 @@ public class KafkaTopicConfiguration {
 }
 ```
 
-Ứng dụng cần có cấu hình `KafkaAdmin`/bootstrap server và quyền tạo topic. Spring Boot thường tự cấu hình `KafkaAdmin` khi có Spring Kafka trên classpath và có cấu hình kết nối tương ứng; hãy kiểm tra cấu hình của dự án cụ thể. Không nên để mọi service runtime đều tạo hoặc thay đổi toàn bộ topic nếu tổ chức đã có pipeline quản trị tập trung.
+The application needs `KafkaAdmin`/bootstrap server settings and topic creation permissions. Spring Boot normally auto-configures `KafkaAdmin` when Spring Kafka is on the classpath with connection properties configured; check your project's setup. Avoid letting every runtime microservice create or alter arbitrary topics if your organization relies on a centralized provisioning pipeline.
 
-Khai báo bean giúp topic được tạo khi chưa tồn tại. Với topic đã tồn tại, việc kiểm tra và cập nhật cấu hình phụ thuộc phiên bản Spring Kafka và thiết lập admin; hãy xác minh hành vi thực tế, không xem bean như một cơ chế migration hoàn chỉnh cho mọi thay đổi topology.
+Declaring beans handles creating topics if missing. For existing topics, whether configurations are inspected or updated depends on Spring Kafka version and admin settings; verify actual behavior rather than treating beans as a complete migration tool for all topology changes.
 
-## 7. Những thay đổi nào có thể thực hiện sau khi tạo?
+## 7. What Can Be Changed After Topic Creation?
 
-Không phải mọi thuộc tính topic đều có thể sửa theo cùng một cách.
+Not all topic attributes can be modified in the same way.
 
-| Thay đổi | Cách xử lý và lưu ý |
+| Change | Handling and Notes |
 |---|---|
-| Topic-level config động như `retention.ms` | Có thể thay đổi qua Admin API/CLI nếu config được hỗ trợ là dynamic |
-| Số partition | Có thể tăng; không hỗ trợ giảm số partition trực tiếp trong topic hiện có |
-| Replication factor | Thay đổi bằng partition reassignment, không phải chỉ sửa topic config |
-| Replica placement | Dùng partition reassignment để chuyển replica giữa broker/rack |
-| Tên topic | Không có thao tác rename topic thông thường; thường tạo topic mới rồi migrate |
-| Xóa topic | Thao tác phá hủy dữ liệu; cần quy trình kiểm soát và xác nhận ownership |
+| Dynamic topic-level configs like `retention.ms` | Updatable via Admin API/CLI if the config is dynamic |
+| Partition count | Can be increased; direct partition reduction on an existing topic is unsupported |
+| Replication factor | Changed via partition reassignment, not simply altering a topic config |
+| Replica placement | Use partition reassignment to move replicas across brokers/racks |
+| Topic name | No standard rename operation; typically create a new topic and migrate |
+| Topic deletion | Destructive operation; requires governance checks and ownership confirmation |
 
-### 7.1. Tăng partition
+### 7.1. Increasing Partitions
 
-Tăng partition có thể tăng mức song song cho consumer group và phân phối tải ghi. Tuy nhiên, nó có thể thay đổi mapping key-partition của partitioner dựa trên hash và làm các event mới của cùng key đi vào partition khác với event cũ. Điều này ảnh hưởng đến ordering theo key.
+Increasing partitions adds consumer group parallelism and distributes write load. However, it can alter key-to-partition mappings for hash-based partitioners and route new events for a key to a different partition than older events, affecting key-based ordering.
 
-Trước khi tăng partition:
+Before increasing partitions:
 
-- Đo throughput và lag để xác định partition là nút thắt.
-- Kiểm tra số consumer, giới hạn xử lý và tải broker.
-- Xác định có yêu cầu ordering theo key hay không.
-- Đánh giá partitioner và kế hoạch chuyển đổi nếu mapping key thay đổi.
-- Xác nhận hệ thống downstream có chịu được số partition mới không.
+- Measure throughput and lag to confirm partitions are the bottleneck.
+- Check consumer count, processing limits, and broker load.
+- Determine whether key-based ordering is required.
+- Assess the partitioner and migration plan if key mappings change.
+- Confirm downstream systems handle the new partition count.
 
-### 7.2. Thay đổi replication factor
+### 7.2. Changing Replication Factor
 
-Replication factor xác định số replica của từng partition. Tăng hoặc giảm replica yêu cầu thay đổi assignment; việc này có thể tạo lưu lượng mạng và I/O đáng kể trong quá trình đồng bộ. Nên thực hiện theo từng đợt, theo dõi ISR, disk, network và trạng thái broker.
+Replication factor determines how many copies exist per partition. Increasing or decreasing replicas requires modifying assignments, which can generate heavy network and disk I/O during sync. Execute changes in batches while monitoring ISRs, disk, network, and broker health.
 
-Không nhầm replication factor với `min.insync.replicas`. Replication factor là số bản sao được phân bổ; `min.insync.replicas` là ngưỡng replica đồng bộ tối thiểu để chấp nhận ghi với `acks=all`. Ví dụ RF=3 và min ISR=2 cho phép ghi khi ít nhất hai replica nằm trong ISR; nếu ISR tụt dưới 2, ghi có thể bị từ chối cho đến khi cluster phục hồi hoặc chính sách được thay đổi.
+Do not confuse replication factor with `min.insync.replicas`. Replication factor is the allocated copy count; `min.insync.replicas` is the minimum synchronized replica threshold to accept writes under `acks=all`. For instance, RF=3 and min ISR=2 permit writes while at least two replicas remain in the ISR; if the ISR drops below 2, writes may be rejected until the cluster recovers or policy changes.
 
-### 7.3. Thay đổi retention và cleanup
+### 7.3. Changing Retention and Cleanup
 
-Giảm `retention.ms` hoặc `retention.bytes` có thể khiến segment đủ điều kiện bị xóa sớm hơn, làm giảm khả năng replay. Tăng retention làm tăng dung lượng cần thiết. Với compacted topic, thay đổi cleanup policy có thể ảnh hưởng cách hệ thống tái dựng trạng thái.
+Lowering `retention.ms` or `retention.bytes` can make segments eligible for earlier deletion, shrinking the replay window. Raising retention increases storage demand. On compacted topics, changing cleanup policy can affect how systems reconstruct state.
 
-Trước khi thay đổi, hãy ước lượng tốc độ ghi, kích thước record, replication factor, thời gian replay cần hỗ trợ và dung lượng còn trống. Sau thay đổi, theo dõi disk usage và tốc độ xóa/compaction.
+Before adjusting, estimate write rates, record sizes, replication factor, required replay duration, and available disk space. Afterward, monitor disk usage and deletion/compaction rates.
 
-## 8. Quản lý drift và vòng đời topic
+## 8. Managing Configuration Drift and Topic Lifecycle
 
-Một topic có thể lệch khỏi định nghĩa mong muốn vì ai đó thay đổi thủ công, pipeline triển khai thất bại hoặc broker defaults được cập nhật. Đây là configuration drift.
+A live topic can drift from its desired definition due to manual edits, failed deployment pipelines, or updated broker defaults. This is configuration drift.
 
-Một quy trình reconcile có thể gồm:
+A reconciliation workflow can include:
 
-1. Đọc định nghĩa mong muốn từ repository hoặc hệ thống quản lý hạ tầng.
-2. Gọi Admin API để mô tả topic, partition assignment và config hiện tại.
-3. So sánh các thuộc tính có thể thay đổi an toàn với giá trị mong muốn.
-4. Tạo topic còn thiếu; với topic đã tồn tại, kiểm tra thay đổi có tương thích và được phép không.
-5. Áp dụng topic config động; lập kế hoạch riêng cho partition increase hoặc replica reassignment.
-6. Xác minh lại trạng thái và ghi log/audit kết quả.
+1. Read desired definitions from the repository or infrastructure management system.
+2. Call the Admin API to describe current topics, partition assignments, and configs.
+3. Compare safely mutable properties against desired values.
+4. Create missing topics; for existing topics, verify changes are compatible and authorized.
+5. Apply dynamic topic configs; schedule partition increases or replica reassignments separately.
+6. Re-verify live state and log/audit results.
 
-Không tự động xóa topic chỉ vì nó không còn xuất hiện trong file khai báo mà không có quy trình xác nhận. Topic có thể còn được consumer khác sử dụng hoặc chứa dữ liệu cần lưu giữ. Xóa topic và tạo lại cùng tên không khôi phục được dữ liệu đã mất.
+Never automatically delete a topic simply because it disappeared from a declarative file without explicit confirmation. Other consumers might still depend on it, or it may hold required historical data. Deleting a topic and recreating the same name does not recover lost data.
 
-Nên ghi lại owner, mục đích, data classification, retention, contact và quy trình decommission cho từng topic. Khi một service ngừng hoạt động, xác nhận không còn producer/consumer phụ thuộc trước khi thu hồi ACL hoặc xóa topic.
+Document owner, purpose, data classification, retention, contacts, and decommissioning steps for each topic. When a service retires, confirm no producers or consumers remain dependent before revoking ACLs or deleting topics.
 
-## 9. Checklist triển khai topic
+## 9. Topic Deployment Checklist
 
-Trước khi đưa topic vào production, kiểm tra:
+Before releasing a topic to production, verify:
 
-- Tên topic đúng quy ước, có owner và mục đích rõ ràng.
-- Số partition đáp ứng throughput, consumer parallelism và ordering theo key.
-- Replication factor phù hợp số broker và failure domain.
-- `min.insync.replicas` phù hợp với producer `acks` và mục tiêu durability.
-- Retention và cleanup policy đáp ứng replay, compaction và dung lượng.
-- Message size, compression và timestamp policy tương thích producer/consumer.
-- ACL cấp quyền tối thiểu cho từng principal.
-- Topic được tạo trước khi ứng dụng cần dùng nếu auto creation đã tắt.
-- Topic config được quản lý trong nguồn khai báo và có quy trình phát hiện drift.
-- Có dashboard/alert cho under-replicated partitions, offline partitions, ISR, disk usage và request errors.
+- Topic name follows conventions, with an assigned owner and clear purpose.
+- Partition count satisfies throughput, consumer parallelism, and per-key ordering.
+- Replication factor matches broker count and failure domains.
+- `min.insync.replicas` aligns with producer `acks` and durability targets.
+- Retention and cleanup policies satisfy replay, compaction, and disk capacity.
+- Message size, compression, and timestamp policies are compatible with producers and consumers.
+- ACLs enforce least privilege per principal.
+- Topics are provisioned before application startup when auto-creation is disabled.
+- Topic configs are tracked in a declarative source of truth with drift detection.
+- Dashboards and alerts cover under-replicated partitions, offline partitions, ISRs, disk usage, and request errors.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Broker config nào bật hoặc tắt khả năng tự tạo topic?
-2. `num.partitions` và `default.replication.factor` ảnh hưởng thế nào đến topic được tạo tự động?
-3. Vì sao auto creation tiện cho lab nhưng có thể nguy hiểm trong production?
-4. `allow.auto.create.topics` ở consumer có vai trò gì?
-5. Sự khác nhau giữa broker defaults và topic-level overrides là gì?
-6. `cleanup.policy=delete` khác `compact` như thế nào?
-7. Vì sao `createTopics` trả `TopicExistsException` không chứng minh topic hiện tại đúng cấu hình mong muốn?
-8. Có thể giảm số partition của topic hiện có không? Vì sao tăng partition có thể ảnh hưởng ordering theo key?
-9. Replication factor khác `min.insync.replicas` ở điểm nào?
-10. Vì sao thay đổi topic config thủ công cần được cập nhật vào nguồn khai báo quản lý hạ tầng?
+1. Which broker config enables or disables topic auto-creation?
+2. How do `num.partitions` and `default.replication.factor` affect auto-created topics?
+3. Why is auto-creation convenient in labs yet risky in production?
+4. What is the role of `allow.auto.create.topics` on the consumer?
+5. What is the difference between broker defaults and topic-level overrides?
+6. How does `cleanup.policy=delete` differ from `compact`?
+7. Why does `createTopics` returning `TopicExistsException` not prove the existing topic has the desired configuration?
+8. Can an existing topic's partition count be reduced? Why can increasing partitions affect key-based ordering?
+9. How does replication factor differ from `min.insync.replicas`?
+10. Why should manual topic configuration edits be synced back into declarative infrastructure definitions?
 
-## Kết luận
+## Conclusion
 
-Auto creation dùng broker defaults để giúp client bắt đầu nhanh, nhưng không thay thế việc thiết kế topic. Với hệ thống vận hành thật, hãy khai báo topic tường minh, chọn partition và replication theo yêu cầu, đặt retention/cleanup phù hợp, cấp ACL tối thiểu và kiểm tra trạng thái sau mỗi thay đổi. AdminClient, Spring Kafka và Kafka CLI cung cấp các cách thực hiện; một nguồn cấu hình có quản lý giúp topic nhất quán qua nhiều môi trường và vòng đời triển khai.
+Auto-creation uses broker defaults to help clients get started quickly, but it is no substitute for intentional topic design. For production systems, declare topics explicitly, size partitions and replication for requirements, set appropriate retention and cleanup policies, grant least-privilege ACLs, and verify state after every change. `AdminClient`, Spring Kafka, and Kafka CLI provide the execution mechanisms; a managed configuration source keeps topics consistent across environments and deployment lifecycles.

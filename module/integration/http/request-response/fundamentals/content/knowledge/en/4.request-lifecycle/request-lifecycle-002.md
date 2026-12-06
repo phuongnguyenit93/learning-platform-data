@@ -1,111 +1,111 @@
-# Thiết lập TCP cho HTTP/1.1 và HTTP/2 trong các trường hợp tương ứng
+# Establishing TCP for HTTP/1.1 and HTTP/2 in Their Respective Cases
 
-Trong hành trình **HTTP request–response**, sau khi client đã xác định URL và có địa chỉ mạng phù hợp, nó phải có một đường truyền để trao đổi thông điệp với phía nhận. Với **HTTP/1.1** và **HTTP/2 dùng TCP**, đường truyền cơ sở là một **kết nối TCP**. Tuy nhiên, trình tự thực tế khác nhau tùy URL dùng `http` hay `https`, client và server thống nhất HTTP version nào, có proxy hay không và có sẵn kết nối để tái sử dụng hay không.
+In the **HTTP request–response** lifecycle, after the client identifies the URL and obtains a suitable network address, it must have a transport channel to exchange messages with the receiver. For **HTTP/1.1** and **HTTP/2 over TCP**, the underlying channel is a **TCP connection**. However, the actual sequence differs depending on whether the URL uses `http` or `https`, which HTTP version the client and server agree upon, whether a proxy is present, and whether an existing connection is available for reuse.
 
-Bài học này thuộc chương **Hành trình yêu cầu** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`: theo dấu từ lúc cần kết nối đến lúc có thể gửi request, phân biệt rõ **TCP handshake**, **TLS handshake**, **thương lượng HTTP/1.1 hoặc HTTP/2**, các cách tái sử dụng kết nối và lỗi thường gặp. Khả năng đọc đúng từng bước giúp chẩn đoán vấn đề client–server trước khi phân tích method, status code, header, body, redirect, cache hay content negotiation.
+This lesson belongs to the **Request Lifecycle** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`: tracing from needing a connection to being able to send a request, clearly distinguishing the **TCP handshake**, **TLS handshake**, **HTTP/1.1 or HTTP/2 negotiation**, connection reuse patterns, and common errors. Being able to read each step accurately helps diagnose client–server issues before analyzing methods, status codes, headers, bodies, redirects, caching, or content negotiation.
 
-## 1. TCP nằm ở đâu trong hành trình gửi HTTP request?
+## 1. Where does TCP sit in the HTTP request lifecycle?
 
-Hãy xét một request tới:
+Consider a request to:
 
 ```text
 https://api.example.com:443/v1/orders?limit=10
 ```
 
-Một client kết nối **trực tiếp** và chưa có kết nối mở thường đi qua:
+A client connecting **directly** with no existing open connection typically goes through:
 
-1. Phân tích URL: scheme `https`, hostname `api.example.com`, port `443`, path `/v1/orders` và query `limit=10`.
-2. Xác định địa chỉ IP đích từ cấu hình, cache, DNS hoặc IP literal đã có trong URL; có thể thử nhiều địa chỉ IPv4/IPv6.
-3. Hệ điều hành chọn địa chỉ IP nguồn, cổng nguồn tạm thời, tuyến mạng rồi **thiết lập TCP** với `IP_đích:443`.
-4. Vì đây là **HTTPS qua TCP**, hai phía tiếp tục **TLS handshake** để xác thực và thiết lập bảo mật; **ALPN** có thể chọn `h2` hoặc `http/1.1`.
-5. Client gửi HTTP request theo phiên bản đã thống nhất; server trả HTTP response qua kết nối.
+1. Parsing the URL: scheme `https`, hostname `api.example.com`, port `443`, path `/v1/orders`, and query `limit=10`.
+2. Determining the target IP address from configuration, cache, DNS, or an IP literal already in the URL; multiple IPv4/IPv6 addresses may be tried.
+3. The operating system selects a source IP address, an ephemeral source port, and a network route, then **establishes TCP** with `target_IP:443`.
+4. Because this is **HTTPS over TCP**, both sides continue with a **TLS handshake** for authentication and security setup; **ALPN** may select `h2` or `http/1.1`.
+5. The client sends the HTTP request according to the agreed version; the server returns the HTTP response over the connection.
 
-Nếu ứng dụng đã có kết nối còn phù hợp trong connection pool, các bước 2–4 có thể không cần lặp lại cho request mới. Nếu dùng HTTP/3, bước vận chuyển thuộc **QUIC/UDP**, không thuộc phạm vi thiết lập TCP ở bài này.
+If the application already has a suitable connection in its connection pool, steps 2–4 may not need to be repeated for the new request. If HTTP/3 is used, the transport step belongs to **QUIC/UDP**, which is outside the scope of TCP setup in this lesson.
 
 ```mermaid
 flowchart TD
-    U["Client có URL cần gọi"] --> P{"Đã có kết nối phù hợp?"}
-    P -- "Có" --> R["Tái sử dụng kết nối, gửi HTTP request"]
-    P -- "Chưa" --> D["Xác định IP, port và tuyến mạng"]
+    U["Client has a URL to call"] --> P{"Suitable connection already exists?"}
+    P -- "Yes" --> R["Reuse connection, send HTTP request"]
+    P -- "No" --> D["Determine IP, port, and network route"]
     D --> T["TCP three-way handshake"]
-    T --> S{"Scheme và cách giao tiếp?"}
-    S -- "http, không TLS" --> A["HTTP/1.1 hoặc HTTP/2 cleartext nếu được hỗ trợ"]
-    S -- "https" --> L["TLS handshake và ALPN"]
-    L --> H{"HTTP được chọn"}
-    H -- "http/1.1" --> B["Gửi request HTTP/1.1"]
-    H -- "h2" --> C["HTTP/2 connection preface rồi các stream"]
-    A --> R2["Gửi request/nhận response"]
+    T --> S{"Scheme and communication mode?"}
+    S -- "http, no TLS" --> A["HTTP/1.1 or cleartext HTTP/2 if supported"]
+    S -- "https" --> L["TLS handshake and ALPN"]
+    L --> H{"Selected HTTP version"}
+    H -- "http/1.1" --> B["Send HTTP/1.1 request"]
+    H -- "h2" --> C["HTTP/2 connection preface then streams"]
+    A --> R2["Send request/receive response"]
     B --> R2
     C --> R2
 ```
 
-**Phân biệt các khái niệm:**
+**Distinguishing the concepts:**
 
-| Khái niệm | Chức năng | Điều nó **không** bảo đảm |
+| Concept | Function | What it does **not** guarantee |
 | --- | --- | --- |
-| DNS | Tìm thông tin để xác định địa chỉ ứng viên cho hostname. | Không chứng minh port đang mở hay server HTTP đang khỏe. |
-| TCP | Tạo luồng byte hai chiều, có thứ tự và có cơ chế truyền lại dữ liệu bị mất. | Không tự mã hóa dữ liệu và không quyết định HTTP version. |
-| TLS | Bảo vệ, xác thực kết nối HTTPS; có thể thỏa thuận giao thức ứng dụng qua ALPN. | Không tự biến HTTP/1.1 thành HTTP/2 khi hai bên chưa hỗ trợ. |
-| HTTP/1.1, HTTP/2 | Quy định cách biểu diễn request, response và quản lý trao đổi thông điệp. | Không bắt buộc mỗi request mở một TCP connection. |
+| DNS | Finds information to determine candidate addresses for a hostname. | Does not prove the port is open or the HTTP server is healthy. |
+| TCP | Creates a bidirectional, ordered byte stream with retransmission for lost data. | Does not encrypt data itself and does not decide the HTTP version. |
+| TLS | Protects and authenticates HTTPS connections; can negotiate the application protocol via ALPN. | Does not turn HTTP/1.1 into HTTP/2 if both sides do not support it. |
+| HTTP/1.1, HTTP/2 | Defines how requests and responses are represented and how message exchanges are managed. | Does not require opening a new TCP connection for every request. |
 
-## 2. TCP three-way handshake diễn ra như thế nào?
+## 2. How does the TCP three-way handshake work?
 
-TCP giao tiếp theo cặp socket endpoint và phân biệt một kết nối bằng thông tin địa chỉ/cổng ở hai đầu cùng giao thức TCP. Trong một lần kết nối ra ngoài, client thường dùng **ephemeral port** (cổng nguồn do hệ điều hành cấp), chẳng hạn:
+TCP communicates between a pair of socket endpoints and identifies a connection by the address/port tuple at both ends along with the TCP protocol. For an outbound connection, the client typically uses an **ephemeral port** (a source port assigned by the operating system), such as:
 
 ```text
 Client  10.0.0.25:53142   →   Server 203.0.113.20:443   (TCP)
 ```
 
-Các IP trong ví dụ thuộc dải dùng cho tài liệu hoặc mạng riêng; không phải endpoint API thực.
+The IPs in the example belong to ranges reserved for documentation or private networks; they are not real API endpoints.
 
-### 2.1. Ba bước mở kết nối
+### 2.1. Three steps to open a connection
 
 ```mermaid
 sequenceDiagram
     participant C as Client (TCP)
     participant S as Server (TCP)
-    Note over C,S: Server đang lắng nghe trên IP:port
+    Note over C,S: Server is listening on IP:port
     C->>S: SYN, seq = x
     Note left of C: SYN-SENT
     S-->>C: SYN + ACK, seq = y, ack = x+1
     Note right of S: SYN-RECEIVED
     C->>S: ACK, ack = y+1
-    Note over C,S: Kết nối TCP ở trạng thái ESTABLISHED
+    Note over C,S: TCP connection in ESTABLISHED state
 ```
 
-1. **SYN:** client yêu cầu mở kết nối, gửi số thứ tự khởi đầu (initial sequence number) và các TCP option thích hợp, như MSS hoặc hỗ trợ window scaling.
-2. **SYN–ACK:** server đồng ý thiết lập, xác nhận SYN của client và gửi SYN của server.
-3. **ACK:** client xác nhận SYN của server. Khi handshake hoàn tất, hai phía có luồng byte TCP để ứng dụng sử dụng.
+1. **SYN:** the client requests to open a connection, sending an initial sequence number and appropriate TCP options, such as MSS or window scaling support.
+2. **SYN–ACK:** the server agrees to establish the connection, acknowledges the client's SYN, and sends the server's SYN.
+3. **ACK:** the client acknowledges the server's SYN. Once the handshake completes, both sides have a TCP byte stream for application use.
 
-Trong trường hợp thông thường, **three-way handshake tiêu tốn khoảng một RTT (round-trip time)** trước khi client có thể gửi dữ liệu ứng dụng trên kết nối mới. Đây không phải một thời gian cố định: còn phụ thuộc độ trễ, mất gói, truyền lại SYN và hành vi của hệ điều hành. Các cơ chế tùy chọn như TCP Fast Open có thể thay đổi thời điểm gửi dữ liệu, nên không được xem mô hình ba bước là mô tả tuyệt đối cho mọi triển khai.
+In the typical case, the **three-way handshake costs about one RTT (round-trip time)** before the client can send application data on a new connection. This is not a fixed duration: it also depends on latency, packet loss, SYN retransmissions, and OS behavior. Optional mechanisms like TCP Fast Open can change when data is sent, so the three-step model should not be treated as an absolute description of every deployment.
 
-**TCP `ESTABLISHED` không có nghĩa HTTPS đã sẵn sàng.** Sau TCP, HTTPS còn cần TLS. Ngược lại, với HTTP/1.1 không mã hóa trên `http://`, client có thể gửi HTTP sau khi TCP sẵn sàng mà không cần TLS.
+**TCP `ESTABLISHED` does not mean HTTPS is ready.** After TCP, HTTPS still requires TLS. Conversely, for unencrypted HTTP/1.1 over `http://`, the client can send HTTP once TCP is ready without TLS.
 
-### 2.2. TCP bảo đảm điều gì khi truyền HTTP?
+### 2.2. What does TCP guarantee when carrying HTTP?
 
-TCP cung cấp **luồng byte có thứ tự**, không bảo toàn ranh giới từng lần `send()` hay một HTTP message. Một HTTP request có thể chia thành nhiều TCP segment; nhiều phần dữ liệu HTTP có thể nằm cùng một segment. TCP dùng ACK, truyền lại gói mất, cửa sổ nhận và điều khiển tắc nghẽn để truyền byte đáng tin cậy theo thứ tự trong phạm vi kết nối.
+TCP provides an **ordered byte stream**; it does not preserve boundaries of individual `send()` calls or individual HTTP messages. One HTTP request can be split across multiple TCP segments; parts of multiple HTTP payloads can sit in the same segment. TCP uses ACKs, retransmission of lost packets, receive windows, and congestion control to deliver bytes reliably in order within a connection.
 
-Do đó:
+Consequently:
 
-- HTTP/1.1 phải dùng cú pháp message và quy tắc **message framing** như `Content-Length` hoặc `Transfer-Encoding: chunked` để biết body kết thúc ở đâu.
-- HTTP/2 có **binary frames** và **streams** để phân chia thông điệp trên cùng luồng byte TCP.
-- Nếu TCP mất một segment, các byte đến sau có thể phải chờ phần còn thiếu được truyền lại trước khi ứng dụng đọc chúng theo thứ tự. Hiện tượng này tạo **head-of-line blocking ở tầng TCP** kể cả khi HTTP/2 multiplex nhiều stream.
+- HTTP/1.1 must use message syntax and **message framing** rules such as `Content-Length` or `Transfer-Encoding: chunked` to know where the body ends.
+- HTTP/2 uses **binary frames** and **streams** to separate messages over the same TCP byte stream.
+- If TCP loses a segment, bytes arriving afterward may have to wait for the missing part to be retransmitted before the application can read them in order. This causes **TCP-level head-of-line blocking**, even when HTTP/2 multiplexes multiple streams.
 
-TCP không biết `GET`, `POST`, `404` hay JSON; các thông tin này được diễn giải ở các tầng phía trên.
+TCP knows nothing about `GET`, `POST`, `404`, or JSON; that information is interpreted at higher layers.
 
-## 3. Trường hợp HTTP/1.1: TCP trực tiếp, rồi có thể thêm TLS
+## 3. The HTTP/1.1 case: TCP directly, then optionally TLS
 
-HTTP/1.1 có thể chạy trực tiếp trên TCP không mã hóa hoặc trên TCP được bảo vệ bằng TLS.
+HTTP/1.1 can run directly over unencrypted TCP or over TCP protected by TLS.
 
-### 3.1. HTTP/1.1 qua `http://`
+### 3.1. HTTP/1.1 over `http://`
 
-Ví dụ:
+Example:
 
 ```text
 http://example.com:80/products?sort=asc
 ```
 
-Nếu chưa có kết nối phù hợp, client có thể thực hiện:
+If no suitable connection exists yet, the client may perform:
 
 ```mermaid
 sequenceDiagram
@@ -116,10 +116,10 @@ sequenceDiagram
     C->>S: TCP ACK
     C->>S: GET /products?sort=asc HTTP/1.1 + Host
     S-->>C: HTTP/1.1 200 OK + headers + body
-    Note over C,S: Có thể giữ TCP để dùng lại
+    Note over C,S: TCP may be kept open for reuse
 ```
 
-Một request gửi trực tiếp đến origin có dạng:
+A request sent directly to the origin looks like:
 
 ```http
 GET /products?sort=asc HTTP/1.1
@@ -128,19 +128,19 @@ Accept: application/json
 
 ```
 
-Đây là ví dụ request-line, header và dòng trống kết thúc header; request `GET` này không mang body. Nếu URL có port khác mặc định, giá trị `Host` thông thường cần thể hiện port, chẳng hạn `Host: example.com:8080`.
+This is an example of a request-line, headers, and an empty line ending the headers; this `GET` request carries no body. If the URL has a non-default port, the `Host` value normally needs to include the port, such as `Host: example.com:8080`.
 
-Không có TLS chỉ vì client dùng TCP hoặc server lắng nghe port 443; **scheme và cấu hình dịch vụ** mới quyết định trình tự giao tiếp.
+There is no TLS merely because the client uses TCP or the server listens on port 443; **the scheme and service configuration** determine the communication sequence.
 
-### 3.2. HTTP/1.1 qua `https://`
+### 3.2. HTTP/1.1 over `https://`
 
-Với:
+With:
 
 ```text
 https://example.com:443/products
 ```
 
-Client thiết lập TCP, tiếp tục **TLS handshake**, kiểm tra chứng chỉ và sau đó mới gửi request HTTP/1.1 dưới dạng dữ liệu đã mã hóa. Trong trường hợp server hỗ trợ cả HTTP/1.1 và HTTP/2, TLS **ALPN** có thể chọn `http/1.1` khi phù hợp. Kết quả không phải HTTP/2 chỉ vì URL dùng HTTPS.
+The client establishes TCP, proceeds with the **TLS handshake**, verifies the certificate, and only then sends the HTTP/1.1 request as encrypted data. In cases where the server supports both HTTP/1.1 and HTTP/2, TLS **ALPN** may select `http/1.1` when appropriate. The outcome is not HTTP/2 merely because the URL uses HTTPS.
 
 ```mermaid
 sequenceDiagram
@@ -149,47 +149,47 @@ sequenceDiagram
     C->>S: TCP three-way handshake
     Note over C,S: TCP ESTABLISHED
     C->>S: TLS ClientHello (SNI, ALPN)
-    S-->>C: TLS handshake, chứng chỉ, lựa chọn ALPN
-    Note over C,S: TLS hoàn tất và xác thực đạt
-    C->>S: HTTP/1.1 request qua TLS
-    S-->>C: HTTP/1.1 response qua TLS
+    S-->>C: TLS handshake, certificate, ALPN selection
+    Note over C,S: TLS complete and verified
+    C->>S: HTTP/1.1 request over TLS
+    S-->>C: HTTP/1.1 response over TLS
 ```
 
-Sơ đồ rút gọn các message TLS, không thể hiện chính xác từng flight của TLS 1.2/TLS 1.3. **SNI** giúp server chọn cấu hình TLS cho hostname; chứng chỉ phải hợp lệ với tên dịch vụ client đang truy cập. **ALPN** cho phép thỏa thuận protocol identifier như `http/1.1` hoặc `h2` trong TLS handshake.
+The diagram condenses the TLS messages and does not show the exact flights of TLS 1.2/TLS 1.3. **SNI** helps the server select the TLS configuration for the hostname; the certificate must be valid for the service name the client is accessing. **ALPN** enables negotiating an application protocol identifier such as `http/1.1` or `h2` during the TLS handshake.
 
-### 3.3. HTTP/1.1 và keep-alive
+### 3.3. HTTP/1.1 and keep-alive
 
-Với HTTP/1.1, kết nối **persistent** mặc định được sử dụng nếu không có thỏa thuận hoặc header buộc đóng. Khi HTTP response đã được đọc hết đúng quy tắc framing, một request khác có thể dùng lại **cùng TCP connection**.
+In HTTP/1.1, **persistent** connections are used by default unless an agreement or header forces closure. Once an HTTP response has been completely read according to framing rules, another request can reuse the **same TCP connection**.
 
 ```text
 TCP connection #1:
-  [TCP handshake] [TLS nếu HTTPS]
+  [TCP handshake] [TLS if HTTPS]
   [HTTP/1.1 request A] → [response A]
   [HTTP/1.1 request B] → [response B]
   [HTTP/1.1 request C] → [response C]
-  [đóng TCP khi cần]
+  [close TCP when needed]
 ```
 
-Một số lưu ý:
+A few notes:
 
-- `Connection: close` cho biết bên gửi không muốn giữ kết nối sau response/request tương ứng.
-- **HTTP/1.1 pipelining** từng cho phép gửi nhiều request trước khi nhận response, nhưng ít được sử dụng trong client hiện đại do khó xử lý và vấn đề chặn ở cấp response. Thực tế thường trao đổi tuần tự trên mỗi kết nối HTTP/1.1, hoặc mở nhiều kết nối TCP để có concurrency.
-- Connection pool có thể duy trì nhiều kết nối tới cùng origin. Chính sách thời gian idle, số kết nối và điều kiện tái sử dụng phụ thuộc client và server.
-- **HTTP keep-alive** (tái sử dụng kết nối) khác **TCP keepalive** (các probe tùy chọn của hệ điều hành để phát hiện kết nối chết khi nhàn rỗi).
+- `Connection: close` indicates that the sender does not wish to keep the connection open after the corresponding response/request.
+- **HTTP/1.1 pipelining** once allowed sending multiple requests before receiving responses, but it is rarely used in modern clients due to implementation complexity and response-level blocking issues. In practice, exchanges usually run sequentially on each HTTP/1.1 connection, or multiple TCP connections are opened for concurrency.
+- A connection pool can maintain multiple connections to the same origin. Idle timeouts, connection counts, and reuse conditions depend on the client and server.
+- **HTTP keep-alive** (connection reuse) differs from **TCP keepalive** (optional OS probes used to detect dead connections while idle).
 
-## 4. Trường hợp HTTP/2: vẫn dùng TCP, nhưng cách sử dụng kết nối khác
+## 4. The HTTP/2 case: still uses TCP, but uses the connection differently
 
-HTTP/2 thường triển khai qua HTTPS, với tên giao thức trong ALPN là **`h2`**. HTTP/2 **không thay TCP handshake**: nếu cần kết nối mới, TCP vẫn thiết lập bằng SYN → SYN–ACK → ACK. Điểm khác nằm ở **thỏa thuận phiên bản HTTP và cách nhiều request cùng dùng một kết nối**.
+HTTP/2 is commonly deployed over HTTPS, where the ALPN protocol identifier is **`h2`**. HTTP/2 **does not replace the TCP handshake**: if a new connection is needed, TCP is still established via SYN → SYN–ACK → ACK. The difference lies in **negotiating the HTTP version and how multiple requests share a single connection**.
 
-### 4.1. HTTP/2 qua HTTPS (`h2`)
+### 4.1. HTTP/2 over HTTPS (`h2`)
 
-Trình tự điển hình:
+Typical sequence:
 
-1. Client tạo kết nối TCP với địa chỉ IP/cổng của origin hoặc đích tương ứng.
-2. Trong TLS handshake, client đề xuất những giao thức ứng dụng mà nó hỗ trợ qua **ALPN**, ví dụ `h2` và `http/1.1`.
-3. Server chọn `h2` nếu đáp ứng được điều kiện. Client xác thực TLS như bình thường.
-4. Hai phía khởi tạo **HTTP/2 connection**, gồm connection preface và các frame `SETTINGS` theo giao thức.
-5. Client gửi request dưới dạng frame trên các **stream**, với các pseudo-header như `:method`, `:scheme`, `:authority` và `:path`. Server trả response trên stream tương ứng.
+1. The client opens a TCP connection to the IP address/port of the origin or corresponding target.
+2. During the TLS handshake, the client advertises the application protocols it supports via **ALPN**, for example `h2` and `http/1.1`.
+3. The server selects `h2` if conditions are met. The client validates TLS as usual.
+4. Both sides initialize the **HTTP/2 connection**, including the connection preface and protocol `SETTINGS` frames.
+5. The client sends requests as frames on **streams**, using pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path`. The server returns responses on the corresponding streams.
 
 ```mermaid
 sequenceDiagram
@@ -199,20 +199,20 @@ sequenceDiagram
     S-->>C: TCP SYN-ACK
     C->>S: TCP ACK
     C->>S: TLS ClientHello, ALPN: h2 / http/1.1
-    S-->>C: TLS handshake, chọn ALPN: h2
-    Note over C,S: TLS đã thiết lập
+    S-->>C: TLS handshake, selected ALPN: h2
+    Note over C,S: TLS established
     C->>S: HTTP/2 connection preface + SETTINGS
     S-->>C: HTTP/2 SETTINGS
     C->>S: HEADERS (stream 1)
     C->>S: HEADERS (stream 3)
     S-->>C: HEADERS/DATA (stream 3)
     S-->>C: HEADERS/DATA (stream 1)
-    Note over C,S: Hai response có thể hoàn thành khác thứ tự
+    Note over C,S: Two responses may complete out of order
 ```
 
-HTTP/2 có connection preface dành cho client (bao gồm chuỗi mở đầu đặc trưng) và trao đổi frame `SETTINGS`. Sơ đồ lược bỏ ACK của SETTINGS, luồng TLS chi tiết và các frame điều khiển khác để nhấn mạnh thứ tự các giai đoạn.
+HTTP/2 has a client connection preface (including a characteristic opening byte sequence) and exchanges `SETTINGS` frames. The diagram omits SETTINGS ACKs, detailed TLS flows, and other control frames to emphasize stage ordering.
 
-**Ví dụ request HTTP/2 về mặt logic:**
+**Logical HTTP/2 request example:**
 
 ```text
 :method: GET
@@ -222,174 +222,174 @@ HTTP/2 có connection preface dành cho client (bao gồm chuỗi mở đầu đ
 accept: application/json
 ```
 
-Đây **không phải request-line văn bản truyền trực tiếp trên dây**: HTTP/2 mã hóa header thành các block và đóng gói trong binary frames. Header `Host` của HTTP/1.1 tương ứng chủ yếu với `:authority` ở HTTP/2; các quy tắc của giao thức vẫn kiểm soát tính hợp lệ của authority.
+This is **not a text request-line sent directly on the wire**: HTTP/2 encodes headers into header blocks and packages them in binary frames. HTTP/1.1's `Host` header corresponds primarily to `:authority` in HTTP/2; protocol rules still govern authority validity.
 
-### 4.2. Multiplexing: nhiều stream trên một TCP connection
+### 4.2. Multiplexing: multiple streams on one TCP connection
 
-HTTP/2 cho phép nhiều request/response đang hoạt động đồng thời trên các **stream logic riêng**, dù các frame của chúng xen kẽ trên cùng kết nối TCP.
+HTTP/2 allows multiple active requests/responses simultaneously on **separate logical streams**, even though their frames are interleaved on the same TCP connection.
 
 ```text
                      TCP connection (1)
 ┌─────────────────────────────────────────────────────────┐
-│ TLS nếu dùng h2                                        │
-│ [S1 HEADERS] [S3 HEADERS] [S1 DATA] [S3 DATA] [S1 DATA]│
+│ TLS when using h2                                       │
+│ [S1 HEADERS] [S3 HEADERS] [S1 DATA] [S3 DATA] [S1 DATA] │
 └─────────────────────────────────────────────────────────┘
   Stream 1: GET /orders      ↔ response /orders
   Stream 3: GET /products    ↔ response /products
 ```
 
-So với cách dùng HTTP/1.1 thông thường:
+Compared with typical HTTP/1.1 usage:
 
-| Tiêu chí | HTTP/1.1 | HTTP/2 |
+| Criterion | HTTP/1.1 | HTTP/2 |
 | --- | --- | --- |
-| TCP handshake khi mở kết nối mới | Cần. | Cũng cần. |
-| TLS cho URL HTTPS | Cần. | Cần khi dùng `h2`. |
-| Cách biểu diễn thông điệp | Request-line/status-line, header dạng văn bản; body được framing theo HTTP/1.1. | Binary frames, header được nén bằng HPACK, stream độc lập ở tầng HTTP. |
-| Đồng thời trên một kết nối | Thường một request đang chờ response tại một thời điểm; pipelining hiếm dùng. | Nhiều stream đồng thời; frame có thể xen kẽ. |
-| Số kết nối tới một origin | Client có thể tạo nhiều TCP connection để phục vụ concurrency. | Thường tái sử dụng ít kết nối hơn nhờ multiplexing, nhưng không bảo đảm chỉ một. |
-| Truyền lại gói bị mất | Do TCP. | Vẫn do TCP; stream khác có thể bị chậm vì mất byte trên cùng TCP. |
+| TCP handshake when opening a new connection | Required. | Also required. |
+| TLS for HTTPS URLs | Required. | Required when using `h2`. |
+| Message representation | Text request-line/status-line and headers; body framed per HTTP/1.1. | Binary frames, HPACK-compressed headers, independent streams at the HTTP layer. |
+| Concurrency on one connection | Usually one request awaiting a response at a time; pipelining rarely used. | Multiple concurrent streams; frames can be interleaved. |
+| Connections to one origin | Clients may open multiple TCP connections for concurrency. | Typically reuses fewer connections due to multiplexing, though not guaranteed to be only one. |
+| Retransmission of lost packets | Handled by TCP. | Still handled by TCP; other streams may be delayed by lost bytes on the same TCP connection. |
 
-Không nên hiểu “HTTP/2 có nhiều stream” là “HTTP/2 có nhiều TCP connection”. **Stream** là khái niệm tầng HTTP/2, còn TCP vẫn chỉ cung cấp một luồng byte có thứ tự. Server/client có giới hạn stream đồng thời và có thể mở thêm kết nối tùy chính sách.
+Do not interpret “HTTP/2 has multiple streams” as “HTTP/2 has multiple TCP connections”. A **stream** is an HTTP/2-layer concept, while TCP still provides a single ordered byte stream. Servers/clients have concurrent stream limits and may open additional connections depending on policy.
 
-### 4.3. Khi ALPN không chọn `h2`
+### 4.3. When ALPN does not select `h2`
 
-Nếu client hỗ trợ HTTP/2 nhưng server chỉ thương lượng `http/1.1`, phiên HTTPS thường tiếp tục bằng **HTTP/1.1** (nếu client chấp nhận). Chỉ bật tùy chọn `--http2` ở client không bảo đảm server sẽ sử dụng HTTP/2.
+If the client supports HTTP/2 but the server only negotiates `http/1.1`, the HTTPS session typically proceeds using **HTTP/1.1** (if the client accepts it). Simply enabling a `--http2` flag on the client does not guarantee the server will use HTTP/2.
 
-Nếu không có giao thức ứng dụng chung, yêu cầu ALPN hoặc chính sách client/server có thể làm kết nối thất bại; hành vi phụ thuộc triển khai. **Không được tự gửi frame HTTP/2** trên một kết nối TLS mà hai bên đã thỏa thuận HTTP/1.1.
+If there is no common application protocol, ALPN requirements or client/server policy can cause the connection to fail; behavior depends on the implementation. **Never send HTTP/2 frames** over a TLS connection where both sides negotiated HTTP/1.1.
 
-### 4.4. HTTP/2 không mã hóa (`h2c`)
+### 4.4. Cleartext HTTP/2 (`h2c`)
 
-HTTP/2 cũng được định nghĩa cho kết nối cleartext dùng scheme `http`; tên thường gặp là **`h2c`**. Hai cách khởi động được mô tả trong giao thức là:
+HTTP/2 is also defined for cleartext connections using the `http` scheme; its common identifier is **`h2c`**. Two startup mechanisms are described in the protocol:
 
-- **Upgrade từ HTTP/1.1:** client gửi HTTP/1.1 request có header `Upgrade: h2c` và `HTTP2-Settings` hợp lệ; server chấp nhận bằng `101 Switching Protocols`, sau đó hai phía chuyển sang trao đổi HTTP/2.
-- **Prior knowledge:** client đã biết server hỗ trợ HTTP/2 cleartext tại đích nên mở TCP rồi gửi HTTP/2 connection preface trực tiếp, không cần bước HTTP/1.1 Upgrade.
+- **Upgrade from HTTP/1.1:** the client sends an HTTP/1.1 request with valid `Upgrade: h2c` and `HTTP2-Settings` headers; the server accepts with `101 Switching Protocols`, after which both sides switch to HTTP/2 exchange.
+- **Prior knowledge:** the client already knows the server supports cleartext HTTP/2 at the destination, so it opens TCP and sends the HTTP/2 connection preface directly without an HTTP/1.1 Upgrade step.
 
-Cả hai cách đều sử dụng **TCP**, nhưng không thực hiện TLS hoặc ALPN cho kết nối cleartext đó. **Hỗ trợ `h2c` không phổ biến hoặc có thể bị tắt** trên browser, proxy và các server triển khai Internet công cộng. Không suy đoán rằng mọi URL `http://` sẽ chạy HTTP/2.
+Both approaches use **TCP**, but neither performs TLS or ALPN for that cleartext connection. **`h2c` support is uncommon or may be disabled** in browsers, proxies, and public Internet servers. Do not assume every `http://` URL runs HTTP/2.
 
-Lưu ý `101 Switching Protocols` trong nhánh `h2c` là một **HTTP response phục vụ nâng cấp giao thức**, khác với kết quả ALPN `h2` trong TLS handshake; khi HTTPS thương lượng `h2` qua ALPN thì **không cần response 101**.
+Note that `101 Switching Protocols` in the `h2c` branch is an **HTTP response for protocol upgrade**, unlike an ALPN `h2` result inside a TLS handshake; when HTTPS negotiates `h2` via ALPN, **no 101 response is needed**.
 
-## 5. Bảng quyết định: Khi nào TCP và TLS được tạo?
+## 5. Decision table: When are TCP and TLS created?
 
-| Tình huống | TCP connection mới? | TLS handshake? | Giao thức HTTP sau đó |
+| Situation | New TCP connection? | TLS handshake? | Subsequent HTTP protocol |
 | --- | --- | --- | --- |
-| `http://...`, chưa có kết nối, server dùng HTTP/1.1 | Có. | Không. | HTTP/1.1. |
-| `https://...`, chưa có kết nối, ALPN chọn `http/1.1` | Có. | Có. | HTTP/1.1 qua TLS. |
-| `https://...`, chưa có kết nối, ALPN chọn `h2` | Có. | Có. | HTTP/2 qua TLS. |
-| `http://...`, client/server thống nhất `h2c` | Có. | Không. | HTTP/2 cleartext. |
-| Request mới dùng connection HTTP/1.1 còn phù hợp | Không. | Không lặp lại. | HTTP/1.1 trên kết nối cũ. |
-| Request mở stream HTTP/2 mới trên connection còn phù hợp | Không. | Không lặp lại. | HTTP/2 trên stream mới. |
-| HTTPS sử dụng HTTP/3 | Không dùng TCP cho kết nối HTTP/3. | TLS 1.3 được tích hợp vào QUIC. | HTTP/3 qua QUIC/UDP. |
+| `http://...`, no existing connection, server uses HTTP/1.1 | Yes. | No. | HTTP/1.1. |
+| `https://...`, no existing connection, ALPN selects `http/1.1` | Yes. | Yes. | HTTP/1.1 over TLS. |
+| `https://...`, no existing connection, ALPN selects `h2` | Yes. | Yes. | HTTP/2 over TLS. |
+| `http://...`, client/server agree on `h2c` | Yes. | No. | Cleartext HTTP/2. |
+| New request uses an eligible existing HTTP/1.1 connection | No. | Not repeated. | HTTP/1.1 on existing connection. |
+| Request opens a new HTTP/2 stream on an eligible existing connection | No. | Not repeated. | HTTP/2 on a new stream. |
+| HTTPS using HTTP/3 | Does not use TCP for the HTTP/3 connection. | TLS 1.3 is integrated into QUIC. | HTTP/3 over QUIC/UDP. |
 
-Bảng mô tả kết nối **tới origin trong trường hợp trực tiếp**. Nếu qua proxy, client có thể thiết lập TCP tới proxy thay vì IP origin; tham khảo phần 7.
+The table describes connections **to the origin in the direct case**. If going through a proxy, the client may establish TCP to the proxy instead of the origin IP; refer to Section 7.
 
-Cách nghĩ chính xác là **mỗi lần cần kết nối TCP mới mới có TCP handshake**, còn một **HTTP request** có thể chỉ là lần trao đổi tiếp theo trên kết nối đã tồn tại.
+The accurate mental model is: **a TCP handshake occurs only when a new TCP connection is needed**, whereas a **new HTTP request** may simply be the next exchange on an already-open connection.
 
-## 6. Thời gian thiết lập kết nối ảnh hưởng request latency ra sao?
+## 6. How does connection setup time affect request latency?
 
-Một request đầu tiên trên HTTPS/TCP có thể phải trả chi phí của nhiều giai đoạn:
+A first request over HTTPS/TCP may pay the cost of several stages:
 
 ```text
-Bắt đầu request
-  |-- phân giải địa chỉ nếu cần ------|
+Request start
+  |-- address resolution if needed --|
                                      |-- TCP connect (≈ 1 RTT) --|
                                                                 |-- TLS handshake --|
-                                                                                    |-- gửi HTTP request --|
-                                                                                                          |-- nhận byte response đầu tiên
+                                                                                    |-- send HTTP request --|
+                                                                                                          |-- receive first response byte
 ```
 
-**RTT** là thời gian một lượt đi và về của tín hiệu giữa hai phía. Trong mô hình điển hình, TCP three-way handshake tốn khoảng một RTT. TLS 1.3 full handshake thông thường có thể hoàn tất trong khoảng một RTT bổ sung trước khi dữ liệu ứng dụng thông thường được gửi; TLS 1.2 full handshake có thể cần nhiều vòng hơn. Những giá trị này chỉ để xây dựng trực giác: TLS session resumption, packet loss, TCP Fast Open, kết nối đã có sẵn, proxy, phát hiện IPv4/IPv6 và triển khai client/server có thể thay đổi thời gian thực tế.
+**RTT** is the round-trip time for a signal between the two parties. In a typical model, the TCP three-way handshake takes about one RTT. A typical TLS 1.3 full handshake can complete in roughly one additional RTT before normal application data is sent; a TLS 1.2 full handshake may require more round trips. These figures are only for intuition: TLS session resumption, packet loss, TCP Fast Open, existing connections, proxies, IPv4/IPv6 probing, and client/server implementations can alter actual timings.
 
-Có thể tách thời gian tổng thành các pha quan sát được:
+Total time can be broken down into observable phases:
 
-- **DNS time:** client cần bao lâu để có đáp án tên miền nếu phải tra cứu.
-- **TCP connect time:** bao lâu để kết nối transport được mở.
-- **TLS time:** thời gian thiết lập và xác thực TLS cho HTTPS.
-- **Time to first byte (TTFB):** thời điểm nhận byte đầu tiên của response, tính từ mốc mà công cụ đo quy định; bao gồm cả thời gian gửi request và xử lý phía server, không phải chỉ thời gian mạng.
-- **Transfer time:** thời gian nhận phần còn lại của response, chịu ảnh hưởng băng thông, flow control, congestion và kích thước body.
+- **DNS time:** how long the client takes to obtain a domain answer if a lookup is required.
+- **TCP connect time:** how long it takes to open the transport connection.
+- **TLS time:** time to establish and authenticate TLS for HTTPS.
+- **Time to first byte (TTFB):** when the first byte of the response arrives, measured from the tool's defined start point; includes request sending and server-side processing, not just network time.
+- **Transfer time:** time to receive the remainder of the response, affected by bandwidth, flow control, congestion, and body size.
 
-**Các mốc của công cụ có thể mang tính tích lũy.** Ví dụ trong `curl`, `time_connect` là thời gian tính từ khi bắt đầu transfer tới lúc thiết lập transport kết nối; `time_appconnect` là thời gian tới lúc thiết lập ứng dụng/TLS hoàn tất. Không được cộng các mốc tích lũy với nhau để tính tổng.
+**Tool timestamps may be cumulative.** For instance, in `curl`, `time_connect` is the time from the start of the transfer until transport connection establishment; `time_appconnect` is the time until application/TLS setup completes. Do not add cumulative timestamps together to get a total.
 
-Tái sử dụng TCP connection và TLS session tiết kiệm các bước thiết lập khác nhau: **connection reuse** bỏ qua cả TCP lẫn TLS handshake cho request mới trên kết nối đó, còn **TLS resumption** có thể rút ngắn TLS handshake khi vẫn phải tạo TCP connection mới.
+Reusing a TCP connection and resuming a TLS session save different setup steps: **connection reuse** skips both the TCP and TLS handshakes for a new request on that connection, whereas **TLS resumption** can shorten the TLS handshake when a new TCP connection still has to be created.
 
-## 7. Những nhánh đặc biệt trong request lifecycle
+## 7. Special branches in the request lifecycle
 
-### 7.1. Client kết nối qua proxy
+### 7.1. Client connecting through a proxy
 
-Với HTTP proxy cấu hình rõ, **TCP connection đầu tiên thường nối tới proxy**:
+With an explicitly configured HTTP proxy, **the first TCP connection usually goes to the proxy**:
 
 ```text
-Client --TCP--> Proxy --(kết nối tới origin)--> HTTP origin
+Client --TCP--> Proxy --(connect to origin)--> HTTP origin
 ```
 
-Cho HTTPS qua proxy HTTP/1.1 thông thường, client có thể gửi `CONNECT api.example.com:443 HTTP/1.1`. Sau khi proxy chấp nhận đường hầm, client thực hiện TLS **xuyên qua tunnel** với origin rồi gửi HTTP/1.1 hoặc HTTP/2 theo khả năng thương lượng. Proxy có thể là bên phân giải tên origin; client chỉ phân giải hostname của proxy.
+For HTTPS through a typical HTTP/1.1 proxy, the client may send `CONNECT api.example.com:443 HTTP/1.1`. After the proxy accepts the tunnel, the client performs TLS **through the tunnel** with the origin and then sends HTTP/1.1 or HTTP/2 as negotiated. The proxy may be the party resolving the origin name; the client only resolves the proxy's hostname.
 
-Vì vậy, log TCP của client không nhất thiết hiển thị IP của origin, và thời gian `connect` có thể chỉ là thời gian kết nối tới proxy. Các proxy khác nhau có cơ chế riêng; ví dụ trên chỉ mô tả trường hợp phổ biến, không bao quát mọi cách triển khai proxy hay HTTP/2 proxying.
+Therefore, client TCP logs may not show the origin's IP, and `connect` time may only measure connecting to the proxy. Different proxies have their own mechanisms; the example above only illustrates the common case and does not cover all proxy deployments or HTTP/2 proxying.
 
-### 7.2. Nhiều IP, IPv4/IPv6 và kết nối thử lại
+### 7.2. Multiple IPs, IPv4/IPv6, and connection retries
 
-Cùng hostname có thể có nhiều bản ghi A/AAAA. Client có thể thử IPv6 rồi IPv4, hoặc điều phối gần song song theo kiểu **Happy Eyeballs**. Mỗi địa chỉ ứng viên được thử bằng một lần thiết lập kết nối riêng; một lần thử timeout không nhất thiết làm cả request thất bại nếu còn ứng viên khả dụng.
+The same hostname can have multiple A/AAAA records. The client may try IPv6 then IPv4, or coordinate nearly in parallel via **Happy Eyeballs**. Each candidate address is tried with its own connection setup attempt; one timed-out attempt does not necessarily fail the whole request if other candidates are usable.
 
-TCP tự truyền lại gói SYN hoặc segment mất theo chính sách retransmission của TCP; cơ chế này **khác** việc HTTP client quyết định thử lại toàn bộ request. Nếu ứng dụng retry request, phải cân nhắc method, tính idempotent và khả năng server đã xử lý request trước khi kết nối đứt.
+TCP automatically retransmits lost SYNs or segments per TCP retransmission policy; this mechanism **differs** from an HTTP client deciding to retry an entire request. If the application retries a request, it must consider the method, idempotency, and the possibility that the server already processed the request before the connection broke.
 
-### 7.3. Redirect sang origin khác và connection pool
+### 7.3. Redirecting to another origin and the connection pool
 
-Nếu server trả `301`, `302`, `307` hay `308` trỏ tới origin khác, client có thể phải phân giải host và mở TCP/TLS connection tương ứng với origin mới. Nếu vẫn đúng origin và kết nối còn phù hợp, client có thể tái sử dụng kết nối.
+If the server returns `301`, `302`, `307`, or `308` pointing to another origin, the client may have to resolve the host and open a corresponding TCP/TLS connection to the new origin. If it remains the same origin and the connection is still eligible, the client can reuse the connection.
 
-Kết nối HTTP/2 còn có thể được tái sử dụng cho nhiều origin trong **một số điều kiện chặt chẽ** về chứng chỉ, khả năng phục vụ authority, địa chỉ, chính sách và triển khai. Không giả định “mỗi hostname đúng một TCP connection” hay “hai hostname luôn dùng chung kết nối”.
+An HTTP/2 connection can also be reused across multiple origins under **strict conditions** regarding certificates, authority eligibility, addresses, policies, and implementation. Do not assume “one TCP connection per hostname” or “two hostnames always share a connection”.
 
-### 7.4. Kết thúc kết nối: FIN, RST và GOAWAY
+### 7.4. Connection termination: FIN, RST, and GOAWAY
 
-- **TCP FIN** thường dùng khi một phía đóng truyền dữ liệu có trật tự; một kết nối có thể trải qua quá trình đóng theo từng chiều.
-- **TCP RST** thường biểu thị reset/đứt kết nối ở tầng vận chuyển. Nó không phải một HTTP status code.
-- **HTTP/1.1 `Connection: close`** báo ý định không giữ kết nối persistent sau trao đổi.
-- **HTTP/2 `GOAWAY`** là frame tầng HTTP/2 báo dừng nhận stream mới trên kết nối; đây không đồng nghĩa TCP bị RST ngay. Client có thể cần tạo kết nối mới theo quy tắc của giao thức.
+- **TCP FIN** is typically used when one side closes data transmission cleanly; a connection can undergo half-closed termination in each direction.
+- **TCP RST** typically indicates a transport-layer connection reset/abort. It is not an HTTP status code.
+- **HTTP/1.1 `Connection: close`** signals intent not to keep the connection persistent after the exchange.
+- **HTTP/2 `GOAWAY`** is an HTTP/2-layer frame signaling a stop to accepting new streams on the connection; this does not mean TCP is immediately RST. The client may need to create a new connection per protocol rules.
 
-## 8. Chẩn đoán lỗi: kết nối TCP đã thành công chưa?
+## 8. Diagnosing errors: did the TCP connection succeed?
 
-Một lỗi “không gọi được API” có thể nằm ở nhiều giai đoạn. Hãy nhìn dấu vết của từng tầng:
+An error saying “cannot call API” can occur at many stages. Look at the traces at each layer:
 
-| Hiện tượng | Giai đoạn cần điều tra | Gợi ý đọc dấu vết |
+| Symptom | Stage to investigate | Trace reading hints |
 | --- | --- | --- |
-| Không tìm được địa chỉ host | DNS / cấu hình tên miền. | `NXDOMAIN`, resolver timeout, `hosts`, VPN, proxy. |
-| `Connection refused` | Thiết lập TCP. | Không có listener ở IP:port, TCP RST, firewall/chính sách từ chối. |
-| TCP connect timeout | Thiết lập TCP / mạng. | SYN bị lọc, mất gói, đường truyền, host không reachable. |
-| TCP thành công nhưng TLS fail | TLS. | SNI, chứng chỉ, CA trust, version/cipher, chính sách TLS. |
-| TLS thành công nhưng không lên HTTP/2 | ALPN / hỗ trợ HTTP. | ALPN chọn `http/1.1`, client `curl` không hỗ trợ HTTP/2, server chưa bật h2. |
-| HTTP/2 `PROTOCOL_ERROR` / `GOAWAY` | Giao thức HTTP/2. | Frames, streams, settings, proxy hoặc phía server đóng phiên. |
-| Có HTTP `400`, `404` hay `503` | Đã đến giai đoạn HTTP response. | Method, path, header, upstream, ứng dụng; không coi là lỗi TCP handshake. |
-| Chạy được request đầu nhưng request sau lỗi | Connection reuse / pool / timeout / đóng kết nối. | Server idle timeout, kết nối cũ, xử lý retry và health check. |
+| Cannot find host address | DNS / domain configuration. | `NXDOMAIN`, resolver timeout, `hosts`, VPN, proxy. |
+| `Connection refused` | TCP setup. | No listener at IP:port, TCP RST, firewall/policy rejection. |
+| TCP connect timeout | TCP setup / network. | Filtered SYN, packet loss, network path, unreachable host. |
+| TCP succeeds but TLS fails | TLS. | SNI, certificate, CA trust, version/cipher, TLS policy. |
+| TLS succeeds but does not use HTTP/2 | ALPN / HTTP support. | ALPN selected `http/1.1`, `curl` build lacks HTTP/2, server has not enabled h2. |
+| HTTP/2 `PROTOCOL_ERROR` / `GOAWAY` | HTTP/2 protocol. | Frames, streams, settings, proxy, or server closing session. |
+| Received HTTP `400`, `404`, or `503` | Reached the HTTP response stage. | Method, path, headers, upstream, application; do not treat as TCP handshake failure. |
+| First request works, later requests fail | Connection reuse / pool / timeout / connection close. | Server idle timeout, stale connection, retry handling, and health checks. |
 
-Phân biệt một vài dấu hiệu thực tế:
+Distinguish a few practical signs:
 
-- **Có log “Connected to …”** thường cho biết TCP connect đã thành công; vẫn cần kiểm tra TLS và HTTP.
-- **Có TLS certificate error** nghĩa là đã đi xa hơn bước TCP trong trường hợp HTTPS/TCP.
-- **Có HTTP response status** cho thấy đã trao đổi được thông điệp HTTP ở kết nối tương ứng, dù status là lỗi `4xx` hoặc `5xx`.
-- **Server không nhận được HTTP request** có thể do lỗi xảy ra trước HTTP, do proxy/ngắt kết nối, hoặc do ghi log không đầy đủ; không thể suy ra chỉ từ một phía.
+- **A log showing “Connected to …”** usually indicates TCP connect succeeded; TLS and HTTP still need checking.
+- **A TLS certificate error** means execution progressed beyond the TCP step in the HTTPS/TCP case.
+- **An HTTP response status** shows HTTP messages were exchanged on that connection, even if the status is a `4xx` or `5xx` error.
+- **The server did not receive an HTTP request** can be due to a failure before HTTP, a proxy/disconnect, or incomplete logging; you cannot infer this from only one side.
 
-## 9. Thực hành quan sát TCP, TLS và HTTP version
+## 9. Hands-on observing TCP, TLS, and HTTP version
 
-Có thể kiểm tra với `example.com` (domain dành cho ví dụ tài liệu). Kết quả thay đổi theo mạng, proxy và tính năng của phiên bản công cụ đang cài.
+You can test against `example.com` (a domain reserved for documentation examples). Results vary depending on network, proxy, and features compiled into the installed tool version.
 
 ### 9.1. Windows PowerShell
 
 ```powershell
-# 1. Kiểm tra khả năng kết nối TCP tới port 443
+# 1. Test TCP connectivity to port 443
 Test-NetConnection example.com -Port 443
 
-# 2. Xem phiên bản curl và tính năng được biên dịch
+# 2. Check curl version and compiled features
 curl.exe --version
 
-# 3. Yêu cầu HTTP/1.1 qua HTTPS, hiển thị thông tin kết nối/TLS
+# 3. Request HTTP/1.1 over HTTPS, showing connection/TLS details
 curl.exe -v --http1.1 https://example.com/
 
-# 4. Đề nghị HTTP/2 qua HTTPS (cần curl có hỗ trợ HTTP/2)
+# 4. Propose HTTP/2 over HTTPS (requires curl with HTTP/2 support)
 curl.exe -v --http2 https://example.com/
 
-# 5. Đọc các mốc thời gian tích lũy của một transfer
+# 5. Read cumulative timing milestones of a transfer
 curl.exe -sS -o NUL -w 'dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total} version=%{http_version}\n' https://example.com/
 ```
 
-Trong PowerShell, dùng rõ `curl.exe` để tránh nhầm với alias `curl` trong một số phiên bản. Lệnh `Test-NetConnection` kiểm tra TCP, **không xác nhận TLS hoặc HTTP**. `curl --http2` chỉ đề nghị HTTP/2 khi có khả năng thương lượng; hãy đọc `version` hay log ALPN để biết phiên thực tế.
+In PowerShell, explicitly use `curl.exe` to avoid confusion with the `curl` alias in some versions. `Test-NetConnection` tests TCP; **it does not verify TLS or HTTP**. `curl --http2` only offers HTTP/2 when negotiation is possible; inspect `version` or ALPN logs for the actual protocol used.
 
 ### 9.2. Linux/macOS
 
@@ -403,69 +403,69 @@ curl -sS -o /dev/null \
   https://example.com/
 ```
 
-Nếu muốn xem trực tiếp ALPN và chứng chỉ khi có OpenSSL:
+If you want to view ALPN and certificates directly when OpenSSL is available:
 
 ```bash
 openssl s_client -connect example.com:443 \
   -servername example.com -alpn h2,http/1.1
 ```
 
-Một số điều quan sát có ý nghĩa:
+Meaningful observations:
 
-1. Trong verbose output, tìm “Trying …”, “Connected to …”: đây là dấu hiệu của giai đoạn chọn IP và thiết lập TCP (hoặc kết nối tới proxy).
-2. Tìm ALPN được đề xuất và kết quả được chấp nhận: ví dụ `h2` hoặc `http/1.1`. Không tự suy HTTP/2 từ URL HTTPS.
-3. So sánh `time_connect` với `time_appconnect`: ở một kết nối HTTPS mới điển hình, chênh lệch phản ánh một phần thời gian TLS; các mốc tích lũy không phải độc lập, và proxy/tái sử dụng kết nối làm việc diễn giải khác đi.
-4. Tìm dòng biểu thị HTTP version thực tế, status response và quá trình reuse khi gọi nhiều request.
-5. Nếu `curl --version` không liệt kê HTTP2 trong Features hoặc `--http2` báo không hỗ trợ, đó là giới hạn của bản build công cụ, **không chứng minh server không hỗ trợ HTTP/2**.
+1. In verbose output, look for “Trying …” and “Connected to …”: these indicate the IP selection and TCP setup stage (or connecting to a proxy).
+2. Look for the offered ALPN list and accepted result: e.g., `h2` or `http/1.1`. Never infer HTTP/2 just from an HTTPS URL.
+3. Compare `time_connect` with `time_appconnect`: on a typical new HTTPS connection, the difference partially reflects TLS time; cumulative milestones are not independent, and proxies/connection reuse alter interpretation.
+4. Look for lines showing the actual HTTP version, response status, and reuse behavior when making multiple requests.
+5. If `curl --version` does not list HTTP2 under Features or `--http2` reports unsupported, that is a limitation of your tool build, **not proof that the server lacks HTTP/2 support**.
 
-Không bắt buộc phải thấy đầy đủ từng TCP packet từ `curl -v`: công cụ này chủ yếu báo hoạt động ở mức client. Nếu cần nhìn chính xác SYN, SYN–ACK và ACK, dùng packet capture phù hợp với quyền và môi trường làm việc; nội dung HTTPS sau TLS được mã hóa.
+You should not expect to see every individual TCP packet in `curl -v`: that tool mainly reports client-level activity. If you need to see exact SYN, SYN–ACK, and ACK packets, use packet capture appropriate to your permissions and environment; HTTPS payload after TLS is encrypted.
 
-### 9.3. Bài thực hành phân tích
+### 9.3. Analysis practice
 
-Giả sử lần gọi đầu tới `https://api.example.com/orders` ghi lại:
+Suppose the first call to `https://api.example.com/orders` records:
 
 ```text
-DNS: trả về IPv4 và IPv6
-TCP: kết nối thành công tới một địa chỉ IPv4, port 443
-TLS: thành công; ALPN chọn h2
-HTTP: gửi GET /orders trên stream 1; nhận status 200
+DNS: returned IPv4 and IPv6
+TCP: connected successfully to an IPv4 address, port 443
+TLS: succeeded; ALPN selected h2
+HTTP: sent GET /orders on stream 1; received status 200
 ```
 
-Ngay sau đó, ứng dụng gửi đồng thời thêm hai GET tới cùng origin và dùng được connection HTTP/2 cũ.
+Immediately afterward, the application concurrently sends two more GET requests to the same origin and can use the existing HTTP/2 connection.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Request đầu tiên đi qua những handshake nào?
-2. Hai request tiếp theo có cần mở thêm hai TCP connection và TLS handshake mới không?
-3. Nếu một stream HTTP/2 truyền chậm do mất TCP segment, stream còn lại có thể bị ảnh hưởng không?
-4. Nếu client chỉ đề xuất HTTP/1.1 trong ALPN, có thể tiếp tục dùng frame HTTP/2 như cũ không?
+1. Which handshakes did the first request go through?
+2. Do the next two requests need to open two new TCP connections and TLS handshakes?
+3. If one HTTP/2 stream slows down due to a lost TCP segment, can the other stream be affected?
+4. If the client only offers HTTP/1.1 in ALPN, can it continue using HTTP/2 frames as before?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. TCP three-way handshake, sau đó TLS handshake có ALPN chọn `h2`; rồi HTTP/2 connection preface và trao đổi request/response.
-2. Không nhất thiết; theo giả thiết chúng dùng connection HTTP/2 còn sống, request mới chỉ mở stream mới, không lặp TCP/TLS handshake.
-3. Có. HTTP/2 multiplex ở tầng HTTP nhưng vẫn dùng một luồng byte TCP theo thứ tự, nên mất gói có thể trì hoãn các stream khác trên cùng TCP connection.
-4. Không. Nếu thương lượng và chọn HTTP/1.1, client phải gửi thông điệp đúng HTTP/1.1; muốn dùng h2 cần một kết nối phù hợp có thỏa thuận/thiết lập đúng.
+1. TCP three-way handshake, followed by a TLS handshake with ALPN selecting `h2`; then the HTTP/2 connection preface and request/response exchange.
+2. Not necessarily; by assumption they use the still-alive HTTP/2 connection, so the new requests only open new streams without repeating TCP/TLS handshakes.
+3. Yes. HTTP/2 multiplexes at the HTTP layer but still uses a single ordered TCP byte stream, so packet loss can delay other streams on the same TCP connection.
+4. No. If HTTP/1.1 is negotiated and selected, the client must send proper HTTP/1.1 messages; using h2 requires a suitable connection with proper negotiation/setup.
 
-## 10. Tự kiểm tra các tình huống dễ nhầm
+## 10. Self-check on common misconceptions
 
-| Nhận định | Đúng/sai | Giải thích |
+| Statement | True/False | Explanation |
 | --- | --- | --- |
-| “Cứ mỗi GET là phải có SYN/SYN–ACK/ACK mới.” | **Sai.** | Keep-alive, connection pool và HTTP/2 multiplex có thể tái sử dụng TCP. |
-| “HTTP/2 không cần TCP.” | **Sai với h2/h2c.** | HTTP/2 trên các trường hợp đang xét dùng TCP; HTTP/3 mới sử dụng QUIC/UDP. |
-| “HTTP/1.1 dùng HTTPS thì cần TCP và TLS.” | **Đúng trong trường hợp kết nối mới, trực tiếp.** | TCP trước, TLS sau, rồi HTTP/1.1 nếu được chọn. |
-| “TCP đã connected thì chắc chắn HTTP request thành công.” | **Sai.** | TLS, ALPN, HTTP routing và xử lý ứng dụng còn có thể lỗi. |
-| “ALPN chọn h2 nên gửi HTTP/1.1 request-line dạng văn bản.” | **Sai.** | HTTP/2 dùng pseudo-header và binary frames. |
-| “HTTP/2 multiplex sẽ loại bỏ mọi head-of-line blocking.” | **Sai.** | Multiplex giảm chặn ở tầng HTTP nhưng vẫn có chặn do mất byte trên TCP. |
-| “HTTP/2 cleartext bắt buộc TLS ALPN.” | **Sai.** | `h2c` có cơ chế Upgrade hoặc prior knowledge trên TCP cleartext. |
+| “Every GET must have a new SYN/SYN–ACK/ACK.” | **False.** | Keep-alive, connection pools, and HTTP/2 multiplexing can reuse TCP. |
+| “HTTP/2 does not need TCP.” | **False for h2/h2c.** | HTTP/2 in the cases discussed uses TCP; HTTP/3 is the one using QUIC/UDP. |
+| “HTTP/1.1 using HTTPS needs TCP and TLS.” | **True for a new, direct connection.** | TCP first, TLS second, then HTTP/1.1 if selected. |
+| “Once TCP is connected, the HTTP request will definitely succeed.” | **False.** | TLS, ALPN, HTTP routing, and application processing can still fail. |
+| “ALPN selects h2 so send a text HTTP/1.1 request-line.” | **False.** | HTTP/2 uses pseudo-headers and binary frames. |
+| “HTTP/2 multiplexing eliminates all head-of-line blocking.” | **False.** | Multiplexing reduces HTTP-layer blocking, but byte-loss blocking on TCP still exists. |
+| “Cleartext HTTP/2 requires TLS ALPN.” | **False.** | `h2c` uses Upgrade or prior knowledge over cleartext TCP. |
 
-## 11. Những điều cần nhớ
+## 11. Things to remember
 
-- **TCP connection mới** cho HTTP/1.1 hoặc HTTP/2 trên TCP bắt đầu bằng quá trình thiết lập TCP; **HTTP request mới** có thể sử dụng lại kết nối đã mở.
-- **`http://` và `https://` không giống nhau**: HTTPS qua TCP còn cần TLS. Với HTTPS, **ALPN** quyết định `h2` hay `http/1.1` khi hai bên cùng hỗ trợ và thống nhất.
-- **HTTP/1.1** thường trao đổi tuần tự trên mỗi TCP connection; **HTTP/2** có nhiều stream được multiplex trên một kết nối.
-- **HTTP/2 vẫn chịu tác động của TCP**, nhất là độ trễ, truyền lại segment và head-of-line blocking ở tầng vận chuyển.
-- **Proxy, cache kết nối, IPv4/IPv6, TLS resumption và redirect** có thể làm hành trình thực tế khác với sơ đồ kết nối trực tiếp đơn giản.
-- Khi debug, xác định lần lượt **DNS → TCP connect → TLS/ALPN → HTTP version → HTTP request/response** để biết vấn đề xảy ra ở tầng nào. HTTP status code chỉ xuất hiện khi đã đi đến giai đoạn trao đổi HTTP.
+- **A new TCP connection** for HTTP/1.1 or HTTP/2 over TCP starts with TCP setup; a **new HTTP request** can reuse an already-open connection.
+- **`http://` and `https://` are not the same**: HTTPS over TCP also requires TLS. With HTTPS, **ALPN** decides `h2` or `http/1.1` when both sides support and agree on it.
+- **HTTP/1.1** typically exchanges sequentially per TCP connection; **HTTP/2** multiplexes multiple streams over a single connection.
+- **HTTP/2 is still subject to TCP's behavior**, especially latency, segment retransmission, and transport-layer head-of-line blocking.
+- **Proxies, connection caching, IPv4/IPv6, TLS resumption, and redirects** can make the actual path differ from a simple direct-connection diagram.
+- When debugging, determine in order **DNS → TCP connect → TLS/ALPN → HTTP version → HTTP request/response** to locate which layer has the issue. An HTTP status code only appears once the HTTP exchange phase is reached.
 
-Từ nền tảng này, bạn có thể đọc traffic HTTP/1.1 và HTTP/2 đúng theo tầng, hiểu vì sao một số request mất thời gian ở bước `connect`, vì sao một số request dùng lại connection mà không handshake, và vì sao chọn HTTP/2 giúp nhiều request cùng chạy nhưng không làm biến mất những giới hạn của TCP.
+With this foundation, you can read HTTP/1.1 and HTTP/2 traffic accurately by layer, understand why some requests spend time in the `connect` step, why some reuse connections without handshakes, and why choosing HTTP/2 lets many requests run concurrently without making TCP's limits disappear.

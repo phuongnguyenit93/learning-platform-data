@@ -1,22 +1,22 @@
-# Biểu thức bảng chung (CTE) và truy vấn đệ quy khi được hỗ trợ
+# Common Table Expressions (CTEs) and Recursive Queries When Supported
 
-**Common Table Expression (CTE)**, hay *biểu thức bảng chung*, cho phép đặt tên một kết quả truy vấn trung gian bằng mệnh đề `WITH` rồi tham chiếu kết quả đó trong truy vấn chính. Trong HQL nâng cao của Hibernate, CTE giúp chia một phép tính phức tạp thành các bước dễ đọc, tái sử dụng tập dữ liệu trung gian và — khi Hibernate cùng cơ sở dữ liệu hỗ trợ — biểu diễn các truy vấn đệ quy trên cây hoặc đồ thị.
+A **Common Table Expression (CTE)** lets you name an intermediate query result using the `WITH` clause and reference it in the main query. In Hibernate's advanced HQL, CTEs help break complex computations into readable steps, reuse intermediate datasets, and—when both Hibernate and the database support it—express recursive queries over trees or graphs.
 
-Truy vấn đệ quy thường xuất hiện trong các bài toán như:
+Recursive queries commonly appear in problems such as:
 
-- Lấy toàn bộ đơn vị con của một phòng ban.
-- Tìm các cấp quản lý hoặc nhân viên cấp dưới.
-- Duyệt cây danh mục sản phẩm.
-- Truy vết các nhiệm vụ phụ thuộc hoặc quan hệ cha–con.
-- Tính độ sâu, đường đi và thứ tự duyệt trên một cấu trúc phân cấp.
+- Retrieving all sub-units under a department.
+- Finding management chains or subordinate employees.
+- Traversing a product category tree.
+- Tracing dependent tasks or parent–child relationships.
+- Computing depth, path, and traversal order over a hierarchy.
 
-**Phạm vi và lưu ý tương thích:** CTE là một phần mở rộng quan trọng của **HQL trong Hibernate ORM 6.2 trở lên**, không phải cú pháp JPQL di động giữa mọi JPA provider. Hibernate có thể chuyển CTE *không đệ quy* thành subquery trên một số database không hỗ trợ CTE gốc, nhưng **không thể giả lập truy vấn đệ quy khi database không hỗ trợ recursive CTE**. Cú pháp cụ thể, hỗ trợ `SEARCH`/`CYCLE` và gợi ý materialization cần được đối chiếu với Hibernate version, dialect và database đang sử dụng.
+**Scope and compatibility notes:** CTEs are a major **HQL extension in Hibernate ORM 6.2 and later**, not portable JPQL syntax across all JPA providers. Hibernate can translate *non-recursive* CTEs into subqueries on some databases lacking native CTE support, yet it **cannot emulate recursive queries when the database lacks recursive CTE support**. Exact syntax, `SEARCH`/`CYCLE` support, and materialization hints must be verified against your Hibernate version, dialect, and database.
 
-Bài học đi từ CTE cơ bản tới recursive CTE với `UNION ALL`, phát hiện chu trình, thứ tự duyệt, ví dụ Java với `EntityManager`, thiết kế hiệu năng, giới hạn portability và các phương án thay thế.
+This lesson progresses from basic CTEs to recursive CTEs with `UNION ALL`, cycle detection, traversal ordering, Java examples with `EntityManager`, performance design, portability limits, and alternatives.
 
-## 1. CTE là gì và khác subquery thế nào?
+## 1. What Is a CTE and How Does It Differ from a Subquery?
 
-Giả sử cần xác định các khách hàng có tổng giá trị đơn hàng đã hoàn tất vượt một ngưỡng. Cách truyền thống có thể dùng subquery trong `FROM` hoặc một query tổng hợp trực tiếp. Với CTE, ta đặt tên cho tập kết quả trung gian:
+Suppose you need customers whose total completed order value exceeds a threshold. Traditionally, you might use a subquery in `FROM` or a direct aggregate query. With a CTE, you name the intermediate result set:
 
 ~~~hql
 with CustomerTotals as (
@@ -32,37 +32,37 @@ where t.amount >= :minimum
 order by t.amount desc
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `CustomerTotals` là **tên CTE**, không phải tên `@Entity`.
-2. Phần trong dấu ngoặc là truy vấn HQL tạo một tập hàng trung gian.
-3. `customerId` và `amount` là alias của các biểu thức được chọn.
-4. Truy vấn chính tham chiếu CTE như một nguồn dữ liệu trong `FROM`.
-5. `:status` và `:minimum` là named parameters được bind từ Java.
+1. `CustomerTotals` is the **CTE name**, not an `@Entity` name.
+2. The parenthesized part is an HQL query producing an intermediate row set.
+3. `customerId` and `amount` are aliases of the selected expressions.
+4. The main query references the CTE as a data source in `FROM`.
+5. `:status` and `:minimum` are named parameters bound from Java.
 
-SQL tạo ra tùy dialect có thể sử dụng `WITH ... AS (...)` hoặc một dạng truy vấn được Hibernate biến đổi. Ta không phải tự khai báo entity mới có tên CustomerTotals.
+Depending on the dialect, generated SQL may use `WITH ... AS (...)` or a transformed query form. You do not need to declare a new entity named `CustomerTotals`.
 
-### 1.1. CTE có phải bảng tạm vật lý?
+### 1.1. Is a CTE a Physical Temporary Table?
 
-Không nhất thiết. CTE là một **cấu trúc truy vấn logic**. Database optimizer có thể inline, gộp, tái sử dụng hoặc materialize kết quả trung gian tùy hệ quản trị, phiên bản và kế hoạch truy vấn.
+Not necessarily. A CTE is a **logical query construct**. The database optimizer may inline, merge, reuse, or materialize the intermediate result depending on the DBMS, version, and query plan.
 
-Đừng mặc định rằng mỗi CTE luôn tạo một bảng vật lý, hay CTE được chạy đúng một lần. Việc nó thực thi và lưu kết quả như thế nào là quyết định của SQL engine, có thể chịu ảnh hưởng từ `MATERIALIZED`/`NOT MATERIALIZED` nếu hệ thống hỗ trợ.
+Do not assume every CTE always creates a physical table or executes exactly once. How it executes and caches results is up to the SQL engine, though it may be influenced by `MATERIALIZED`/`NOT MATERIALIZED` where supported.
 
-### 1.2. Khi nào CTE đáng dùng?
+### 1.2. When Is a CTE Worth Using?
 
-CTE hữu ích khi:
+CTEs are helpful when:
 
-- Một bước tổng hợp hoặc lọc phức tạp cần có tên và được sử dụng rõ ràng.
-- Có nhiều bước tính toán phụ thuộc nhau.
-- Muốn tách truy vấn thành các khối để người đọc dễ hiểu.
-- Cần tái sử dụng một tập kết quả trung gian trong một query.
-- Cần biểu diễn đệ quy — năng lực không thể thay bằng subquery thông thường trong mọi trường hợp.
+- A complex aggregation or filtering step needs a name and explicit reuse.
+- Multiple calculation steps depend on one another.
+- You want to break a query into blocks for readability.
+- An intermediate result set must be reused within a single query.
+- Recursion is needed—a capability ordinary subqueries cannot replace in all cases.
 
-Với truy vấn đơn giản, một `SELECT ... WHERE` trực tiếp có thể rõ ràng và hiệu quả hơn. Không thêm CTE chỉ vì cú pháp trông “nâng cao”.
+For simple queries, a direct `SELECT ... WHERE` is often clearer and more efficient. Do not add a CTE just because the syntax looks "advanced."
 
-## 2. Cú pháp WITH trong HQL
+## 2. `WITH` Syntax in HQL
 
-Cấu trúc khái quát:
+General structure:
 
 ~~~text
 WITH CteName AS (
@@ -73,7 +73,7 @@ FROM CteName alias
 WHERE ...
 ~~~
 
-Có thể có nhiều CTE, ngăn cách bằng dấu phẩy:
+Multiple CTEs can be comma-separated:
 
 ~~~hql
 with
@@ -95,17 +95,17 @@ where r.orderId = p.orderId
   and p.paid < r.required
 ~~~
 
-Trong ví dụ, hai CTE được tạo độc lập và được nối logic bằng điều kiện `r.orderId = p.orderId`. Đây là minh họa về cấu trúc, không phải công thức tài chính có thể sử dụng cho mọi trạng thái thanh toán; ứng dụng thật có thể cần xử lý `NULL`, hoàn tiền và các ràng buộc khác.
+In this example, two CTEs are defined independently and logically joined by `r.orderId = p.orderId`. This illustrates structure, not a financial formula suitable for every payment state; real applications may need to handle `NULL`, refunds, and other constraints.
 
-### 2.1. Vị trí và tên CTE
+### 2.1. Placement and Naming of CTEs
 
-Mệnh đề `WITH` đứng đầu query expression tương ứng. Mỗi CTE có tên nhận diện trong phạm vi truy vấn. Không đặt tên trùng với entity, alias hoặc reserved keyword một cách mơ hồ.
+The `WITH` clause precedes its corresponding query expression. Each CTE has an identifying name scoped to the query. Avoid ambiguous names colliding with entities, aliases, or reserved keywords.
 
-Tên CTE chỉ tồn tại trong phạm vi câu truy vấn đó; nó không phải bảng database được tạo và lưu vĩnh viễn.
+A CTE name exists only for the duration of that query; it is not a permanently created and stored database table.
 
-### 2.2. Khai báo các cột được tham chiếu
+### 2.2. Declaring Referenced Columns
 
-Trong HQL, các alias của select item trong CTE đặc biệt quan trọng:
+In HQL, select-item aliases inside a CTE are especially important:
 
 ~~~hql
 with RankedCustomers as (
@@ -119,24 +119,24 @@ from RankedCustomers r
 where r.points > :threshold
 ~~~
 
-Truy vấn chính tham chiếu `r.points` vì select item bên trong được đặt alias `points`. Không nên nhầm alias của CTE với property của một `@Entity`; CTE tạo một tập hàng mang các trường từ projection.
+The main query references `r.points` because the inner select item was aliased `points`. Do not confuse a CTE alias with an `@Entity` property; the CTE produces a row set carrying fields from its projection.
 
-### 2.3. HQL dùng tên entity và property
+### 2.3. HQL Uses Entity and Property Names
 
-Khi viết bên trong CTE:
+When writing inside a CTE:
 
 ~~~hql
 from PurchaseOrder o
 where o.customer.id = :customerId
 ~~~
 
-`PurchaseOrder` là entity name và `customer` là property của entity. Đây là **HQL**, không phải SQL native sử dụng tên bảng `purchase_orders` hoặc cột `customer_id`.
+`PurchaseOrder` is the entity name and `customer` is an entity property. This is **HQL**, not native SQL using table `purchase_orders` or column `customer_id`.
 
-Nếu muốn dùng cú pháp riêng của PostgreSQL, SQL Server, Oracle hoặc một DB khác, có thể dùng `createNativeQuery()`, nhưng khi đó phải dùng schema/table/column names thực tế và tự quản lý portability.
+If you want dialect-specific syntax from PostgreSQL, SQL Server, Oracle, or another DB, you can use `createNativeQuery()`, in which case you use physical schema/table/column names and manage portability yourself.
 
-## 3. CTE không đệ quy qua EntityManager
+## 3. Non-Recursive CTEs via `EntityManager`
 
-Một ví dụ Java hoàn chỉnh cho CTE tổng hợp:
+A complete Java example for an aggregate CTE:
 
 ~~~java
 String hql = """
@@ -166,11 +166,11 @@ for (Object[] row : results) {
 }
 ~~~
 
-Ví dụ giả định `PurchaseOrder.totalAmount` là `BigDecimal` và `PurchaseOrder.customer.id` có kiểu `Long`; kiểu thực tế của aggregate cần tương ứng với mapping/provider.
+The example assumes `PurchaseOrder.totalAmount` is `BigDecimal` and `PurchaseOrder.customer.id` is `Long`; actual aggregate return types must match your mapping/provider.
 
-### 3.1. DTO thay cho Object[]
+### 3.1. DTOs Instead of `Object[]`
 
-Kết quả nhiều cột có thể được chuyển thành DTO trong Java:
+Multi-column results can be mapped into a DTO in Java:
 
 ~~~java
 public record CustomerTotalView(
@@ -179,27 +179,27 @@ public record CustomerTotalView(
 ) {}
 ~~~
 
-Sau khi nhận `Object[]` từ query, ánh xạ từng hàng sang DTO. Với các phiên bản Hibernate hỗ trợ constructor projection phù hợp, có thể dùng `select new ...` hoặc typed result projection theo API hiện hành.
+After fetching `Object[]` from the query, map each row to the DTO. On Hibernate versions supporting suitable constructor projections, `select new ...` or typed result projections can be used per current APIs.
 
-Không mặc định mọi CTE có thể được trả thẳng thành entity managed. Kết quả CTE có thể là aggregate và computed fields, không tương ứng với một row entity có persistent identity.
+Do not assume every CTE can be returned directly as managed entities. CTE outputs often contain aggregates and computed fields that do not correspond to entity rows with persistent identity.
 
-### 3.2. CTE có thể thay derived subquery không?
+### 3.2. Can CTEs Replace Derived Subqueries?
 
-Về logic, một CTE không đệ quy thường gần với một derived table/subquery trong `FROM`. Ưu điểm của CTE là có thể đặt tên, sắp xếp nhiều bước hoặc tái sử dụng.
+Logically, a non-recursive CTE is close to a derived table/subquery in `FROM`. The advantages of a CTE are naming, structuring multi-step logic, and reuse.
 
-Tuy nhiên, việc viết lại có tương đương và hiệu quả không còn phụ thuộc:
+However, whether rewriting is equivalent and efficient depends on:
 
-- Correlation tới query ngoài.
-- Các điều kiện grouping/aggregation.
-- DISTINCT hoặc lọc kết quả.
-- Kế hoạch optimizer.
-- Việc một CTE được dùng một hay nhiều lần.
+- Correlation to the outer query.
+- Grouping/aggregation clauses.
+- `DISTINCT` or filtering.
+- Optimizer plans.
+- Whether the CTE is referenced once or multiple times.
 
-Đừng giả định mọi CTE đều nhanh hơn subquery.
+Never assume every CTE is faster than a subquery.
 
-## 4. Materialization hint: MATERIALIZED và NOT MATERIALIZED
+## 4. Materialization Hints: `MATERIALIZED` and `NOT MATERIALIZED`
 
-HQL hỗ trợ khai báo gợi ý materialization theo cú pháp:
+HQL supports materialization hints with this syntax:
 
 ~~~hql
 with CustomerTotals as materialized (
@@ -212,7 +212,7 @@ select t.customerId, t.amount
 from CustomerTotals t
 ~~~
 
-Và:
+And:
 
 ~~~hql
 with CustomerTotals as not materialized (
@@ -225,25 +225,25 @@ select t.customerId, t.amount
 from CustomerTotals t
 ~~~
 
-Ý nghĩa định hướng:
+Directional meanings:
 
-| Hint | Ý định |
+| Hint | Intent |
 | --- | --- |
-| `MATERIALIZED` | Gợi ý DB materialize kết quả trung gian |
-| `NOT MATERIALIZED` | Gợi ý DB inline/tránh materialization khi phù hợp |
-| Không ghi hint | Để optimizer/provider quyết định theo mặc định |
+| `MATERIALIZED` | Suggests the DB materialize the intermediate result |
+| `NOT MATERIALIZED` | Suggests the DB inline/avoid materialization when suitable |
+| Omitted | Lets the optimizer/provider decide by default |
 
-Đây là **hint**, không phải mệnh lệnh bắt buộc với mọi dialect. Hibernate/database có thể bỏ qua hoặc xử lý khác nhau. Một số database không hỗ trợ cú pháp này trực tiếp; provider có thể dịch hoặc bỏ hint tùy khả năng.
+These are **hints**, not mandatory directives across all dialects. Hibernate or the database may ignore or handle them differently. Some databases lack direct syntax for them; the provider may translate or omit the hint depending on capabilities.
 
-### 4.1. Khi nào hint có thể có ích?
+### 4.1. When Can Hints Help?
 
-Khi CTE được tham chiếu nhiều lần hoặc tính toán đắt, materialization đôi khi giúp tránh lặp việc tính. Ngược lại, materialization có thể ngăn optimizer đẩy điều kiện lọc sâu xuống query và làm tăng chi phí lưu kết quả trung gian.
+When a CTE is referenced multiple times or performs expensive computation, materialization sometimes avoids recomputation. Conversely, materialization can block the optimizer from pushing outer filter predicates down into the query and add storage overhead for intermediate results.
 
-Chọn hint dựa trên `EXPLAIN`/execution plan và đo đạc với dữ liệu thật, không dùng một quy tắc cứng rằng MATERIALIZED luôn nhanh hơn.
+Choose hints based on `EXPLAIN`/execution plans and measurements on real data, never a rigid rule that `MATERIALIZED` is always faster.
 
-## 5. Truy vấn đệ quy giải quyết bài toán nào?
+## 5. What Problems Do Recursive Queries Solve?
 
-Một cấu trúc cây gồm các node có quan hệ cha–con:
+A tree structure consists of nodes in parent–child relationships:
 
 ~~~text
 Company
@@ -256,31 +256,31 @@ Company
     └── Support
 ~~~
 
-Nếu muốn lấy toàn bộ node dưới Engineering, một query cố định chỉ có một hoặc hai JOIN không đủ khi độ sâu cây thay đổi. Có thể viết nhiều lệnh Java lặp để lấy từng cấp, nhưng số lần truy vấn sẽ tăng.
+To fetch all nodes under Engineering, a fixed query with one or two `JOIN`s breaks down whenever tree depth varies. You could issue repeated Java queries level by level, yet query round-trips increase.
 
-**Recursive CTE** cho phép database tự lặp truy vấn lấy con từ những node tìm được ở vòng trước, dừng khi không còn node mới.
+A **Recursive CTE** lets the database iteratively query children of nodes found in the previous round, stopping when no new nodes remain.
 
-Một CTE đệ quy thường có:
+A recursive CTE typically contains:
 
-1. **Anchor/base query**: chọn tập node ban đầu.
-2. **UNION ALL**: hợp nhất kết quả anchor với các vòng đệ quy.
-3. **Recursive member**: tham chiếu CTE để tìm node kế tiếp.
-4. **Điều kiện kết thúc**: không còn child hoặc có giới hạn rõ ràng.
-5. **Chống chu trình**: cần xử lý khi cấu trúc không thực sự là cây.
+1. **Anchor/base query**: selects the initial set of nodes.
+2. **`UNION ALL`**: combines anchor rows with recursive iterations.
+3. **Recursive member**: references the CTE itself to find the next level of nodes.
+4. **Termination condition**: no more children or an explicit bound.
+5. **Cycle prevention**: required when the structure is not guaranteed to be a true tree.
 
 ~~~mermaid
 flowchart TD
-    A["Anchor: lấy node gốc"] --> B["Working set: node vừa tìm"]
-    B --> C["Recursive member: tìm node con"]
-    C --> D{"Có node mới?"}
-    D -->|"Có"| E["Thêm kết quả và tiếp tục"]
+    A["Anchor: select root nodes"] --> B["Working set: newly discovered nodes"]
+    B --> C["Recursive member: find child nodes"]
+    C --> D{"New nodes found?"}
+    D -->|"Yes"| E["Append results and continue"]
     E --> B
-    D -->|"Không"| F["Kết thúc, trả toàn bộ tập"]
+    D -->|"No"| F["Terminate, return complete set"]
 ~~~
 
-## 6. Entity mẫu cho cây tổ chức
+## 6. Sample Entity for an Organization Tree
 
-Giả sử entity `OrgUnit`:
+Assume entity `OrgUnit`:
 
 ~~~java
 import jakarta.persistence.*;
@@ -321,7 +321,7 @@ public class OrgUnit {
 }
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE org_units (
@@ -336,9 +336,9 @@ CREATE INDEX idx_org_units_parent
     ON org_units(parent_id);
 ~~~
 
-`parent_id` tạo quan hệ tự tham chiếu. Chỉ với khóa ngoại này, database biết parent tồn tại nhưng **không tự chứng minh dữ liệu không có cycle**.
+`parent_id` creates a self-referencing relationship. With this foreign key alone, the database ensures parents exist, yet it **does not automatically prove the data is cycle-free**.
 
-Ví dụ có thể xảy ra nếu nghiệp vụ cho phép cập nhật parent tùy ý:
+For example, if business operations permit arbitrary parent updates:
 
 ~~~text
 A.parent = B
@@ -346,11 +346,11 @@ B.parent = C
 C.parent = A
 ~~~
 
-Đó là đồ thị có chu trình, không còn là cây đúng nghĩa. Truy vấn đệ quy cần tính tới tình huống này.
+That is a cyclic graph, no longer a true tree. Recursive queries must account for this scenario.
 
-## 7. Recursive CTE trong HQL: anchor + UNION ALL
+## 7. Recursive CTEs in HQL: Anchor + `UNION ALL`
 
-HQL Hibernate hỗ trợ cú pháp đệ quy theo cấu trúc:
+Hibernate HQL supports recursive syntax structured as:
 
 ~~~hql
 with Subtree as (
@@ -374,9 +374,9 @@ from Subtree s
 order by s.depth, s.id
 ~~~
 
-Đây là ví dụ dành cho **HQL hỗ trợ CTE trong Hibernate 6.2+**, không phải JPQL thuần. Lưu ý tên property như `child.parent.id` là HQL property path; không viết `child.parent_id` nếu entity không có property đó.
+This example targets **HQL CTE support in Hibernate 6.2+**, not plain JPQL. Notice property names like `child.parent.id` are HQL property paths; never write `child.parent_id` unless the entity actually has that property.
 
-### 7.1. Anchor query
+### 7.1. Anchor Query
 
 ~~~hql
 select root.id as id,
@@ -386,17 +386,17 @@ from OrgUnit root
 where root.id = :rootId
 ~~~
 
-Anchor chọn node bắt đầu, gán độ sâu bằng 0.
+The anchor selects the starting node and assigns depth 0.
 
-Nếu muốn lấy mọi node gốc của toàn cây:
+To fetch all root nodes across the entire forest:
 
 ~~~hql
 where root.parent is null
 ~~~
 
-Nếu ứng dụng có tenant hoặc phân quyền theo cây, anchor phải lọc chính xác tập node mà người dùng được quyền truy cập; đừng bắt đầu từ tất cả roots nếu không có lý do.
+If the application uses tenants or tree-based authorization, the anchor must filter accurately to nodes the user is allowed to access; do not start from all roots unnecessarily.
 
-### 7.2. Recursive member
+### 7.2. Recursive Member
 
 ~~~hql
 select child.id as id,
@@ -407,33 +407,33 @@ join OrgUnit child
   on child.parent.id = parent.id
 ~~~
 
-`Subtree parent` là nguồn CTE từ vòng trước, còn `OrgUnit child` là entity mapping thông thường. Điều kiện JOIN tìm các node có parent tương ứng với node đã được phát hiện.
+`Subtree parent` is the CTE working set from the prior step, and `OrgUnit child` is a regular mapped entity. The `JOIN` condition finds nodes whose parent matches already-discovered nodes.
 
-Mỗi vòng sinh ra các hàng mới, tăng độ sâu thêm 1.
+Each iteration produces new rows and increments depth by 1.
 
-### 7.3. Vì sao dùng UNION ALL?
+### 7.3. Why Use `UNION ALL`?
 
-`UNION ALL` giữ các hàng của anchor và recursive member, không tự loại trùng toàn bộ hàng như `UNION`.
+`UNION ALL` keeps rows from the anchor and recursive member without deduplicating full rows like `UNION`.
 
-Trong duyệt cây đúng nghĩa, một node có một parent và việc sinh row theo mỗi tầng thường phù hợp với `UNION ALL`. Nó tránh chi phí loại trùng không cần thiết.
+In a proper tree traversal, each node has one parent and row generation per level naturally aligns with `UNION ALL`, avoiding unnecessary deduplication overhead.
 
-Tuy nhiên, `UNION ALL` sẽ lặp vô hạn hoặc phát sinh nhiều hàng lặp nếu có cycle mà không có cơ chế dừng. `UNION` có thể loại các hàng trùng hoàn toàn, nhưng **không phải cách chống cycle đáng tin** nếu projection có `depth` thay đổi mỗi vòng, vì cùng node với độ sâu khác vẫn là hàng khác nhau.
+However, `UNION ALL` will loop infinitely or generate repeated rows if a cycle exists without a stopping mechanism. While `UNION` eliminates exact duplicate rows, it is **not a reliable cycle guard** when the projection includes `depth` changing every step, because the same node at different depths remains distinct rows.
 
-### 7.4. Không thêm từ khóa WITH RECURSIVE vào HQL một cách máy móc
+### 7.4. Do Not Blindly Add `WITH RECURSIVE` in HQL
 
-Trong SQL của PostgreSQL hoặc một số database, CTE đệ quy thường viết:
+In PostgreSQL or some other SQL dialects, recursive CTEs are written:
 
 ~~~sql
 WITH RECURSIVE ...
 ~~~
 
-Nhưng HQL Hibernate hỗ trợ cú pháp `WITH ... AS (...)` và nhận biết sự tự tham chiếu của CTE; ví dụ HQL ở trên **không yêu cầu từ khóa `RECURSIVE`**. Hibernate sẽ tạo SQL phù hợp dialect, trong đó từ khóa `RECURSIVE` có thể được thêm khi database yêu cầu.
+In Hibernate HQL, `WITH ... AS (...)` detects self-referencing CTEs automatically; the HQL example above **does not require the `RECURSIVE` keyword**. Hibernate generates dialect-appropriate SQL, adding `RECURSIVE` when the target database requires it.
 
-Đừng sao chép nguyên văn SQL native vào HQL mà chưa kiểm tra grammar HQL.
+Never paste native SQL verbatim into HQL without checking the HQL grammar.
 
-## 8. Gọi recursive CTE từ Java
+## 8. Calling a Recursive CTE from Java
 
-Một cách sử dụng `EntityManager`:
+One way using `EntityManager`:
 
 ~~~java
 public record OrgUnitTreeRow(
@@ -480,30 +480,30 @@ List<OrgUnitTreeRow> result = rows.stream()
     .toList();
 ~~~
 
-Ví dụ giả định `id` được ánh xạ thành `Long`. Với hệ thống thật, kiểu số trả về cho biểu thức tính toán có thể khác theo provider/dialect; `Number.intValue()` giúp chuyển độ sâu sang `int` trong DTO.
+The example assumes `id` maps to `Long`. In real systems, the numeric type returned for computed expressions can vary by provider/dialect; `Number.intValue()` safely converts depth to `int` in the DTO.
 
-Truy vấn trả về **projection**, không phải một danh sách `OrgUnit` managed đầy đủ. Nếu sau đó cần thao tác cập nhật entity, hãy tải entity cần thiết trong transaction thay vì giả định CTE đã tạo một object graph managed.
+The query returns a **projection**, not a list of fully managed `OrgUnit` entities. If you subsequently need to mutate entities, load the necessary entities inside a transaction rather than assuming the CTE hydrated a managed object graph.
 
-### 8.1. Nếu rootId không tồn tại
+### 8.1. What If `rootId` Does Not Exist?
 
-Anchor trả 0 hàng, nên recursive member không có dữ liệu để mở rộng. Kết quả toàn query rỗng. Tùy API, có thể trả danh sách rỗng hoặc phân biệt rõ root không tồn tại bằng một phép kiểm tra trước đó.
+The anchor returns 0 rows, so the recursive member has nothing to expand. The whole query returns an empty list. Depending on the API contract, return an empty list or distinguish a missing root via a prior check.
 
-### 8.2. Nếu root có nhiều nhánh
+### 8.2. What If the Root Has Multiple Branches?
 
-Recursive member sinh toàn bộ child thỏa điều kiện cho từng parent ở working set. CTE không chỉ đi theo một đường tới node lá, mà có thể lấy **toàn bộ cây con**.
+The recursive member generates all matching children for every parent in the working set. The CTE does not merely follow a single path to one leaf—it retrieves the **entire subtree**.
 
-### 8.3. Độ sâu trong ví dụ
+### 8.3. Depth in the Example
 
 - Root: depth 0.
-- Con trực tiếp: depth 1.
-- Cháu: depth 2.
-- Cấp tiếp theo: depth 3, v.v.
+- Direct children: depth 1.
+- Grandchildren: depth 2.
+- Next level: depth 3, etc.
 
-Độ sâu là kết quả logic do query tính; không bắt buộc lưu một cột depth trong bảng `org_units`.
+Depth is a logical result computed by the query; storing a physical `depth` column in `org_units` is not mandatory.
 
-## 9. Bảo vệ đệ quy khỏi cycle
+## 9. Protecting Recursion Against Cycles
 
-Nếu dữ liệu chứa A → B → C → A, một recursive CTE dùng `UNION ALL` có thể sinh:
+If the data contains A → B → C → A, a recursive CTE using `UNION ALL` can produce:
 
 ~~~text
 A depth 0
@@ -515,11 +515,11 @@ C depth 5
 ...
 ~~~
 
-Tình huống này có thể tiêu tốn tài nguyên hoặc khiến database dừng query vì đạt giới hạn đệ quy. **Không giả định cấu trúc parent–child luôn hợp lệ** chỉ vì có foreign key.
+This consumes resources or causes the database to abort the query upon hitting recursion limits. **Never assume parent–child data is valid** solely because a foreign key exists.
 
-### 9.1. Mệnh đề CYCLE trong HQL
+### 9.1. The `CYCLE` Clause in HQL
 
-Hibernate hỗ trợ cú pháp `CYCLE` cho recursive CTE:
+Hibernate supports `CYCLE` syntax for recursive CTEs:
 
 ~~~hql
 with Subtree as (
@@ -544,29 +544,29 @@ from Subtree s
 order by s.depth, s.id
 ~~~
 
-Ở đây:
+Here:
 
-- `id` là trường trong CTE dùng làm khóa phát hiện cycle.
-- `isCycle` là trường phụ do `CYCLE` tạo.
-- Giá trị `true` biểu thị cycle theo semantics của clause.
-- Engine có thể dừng mở rộng nhánh đã phát hiện cycle.
+- `id` is the CTE column used as the cycle-detection key.
+- `isCycle` is the synthetic marker column produced by `CYCLE`.
+- `true` indicates a cycle according to the clause semantics.
+- The engine stops expanding branches where a cycle is detected.
 
-Cú pháp `CYCLE` và khả năng sinh SQL tương ứng phụ thuộc Hibernate/dialect. Hibernate có thể mô phỏng `CYCLE` khi DB hỗ trợ đệ quy nhưng không hỗ trợ clause CYCLE trực tiếp, tùy khả năng dialect.
+`CYCLE` syntax and generated SQL depend on Hibernate/dialect support. Hibernate can emulate `CYCLE` when the DB supports recursion but lacks native `CYCLE` syntax, depending on dialect capabilities.
 
-### 9.2. CYCLE không thay validation cây
+### 9.2. `CYCLE` Does Not Replace Tree Validation
 
-Tốt nhất vẫn phải kiểm tra khi cập nhật parent:
+Best practice is still validating parent updates on write:
 
-- Không cho node làm parent của chính nó.
-- Không cho một node trỏ về descendant của chính nó.
-- Giữ quan hệ trong đúng tenant/miền dữ liệu.
-- Có transaction và concurrency control phù hợp.
+- Forbid a node from being its own parent.
+- Forbid a node from pointing to any of its own descendants.
+- Keep relationships within the same tenant/data domain.
+- Enforce proper transaction and concurrency controls.
 
-`CYCLE` giúp truy vấn an toàn hơn khi dữ liệu có lỗi hoặc cấu trúc thật sự là graph, nhưng không phải lý do để bỏ validation nghiệp vụ.
+`CYCLE` makes queries safer when data is corrupt or genuinely graph-shaped, not an excuse to skip business validation.
 
-### 9.3. Giới hạn độ sâu
+### 9.3. Limiting Depth
 
-Một lớp bảo vệ bổ sung:
+An additional safeguard:
 
 ~~~hql
 with Subtree as (
@@ -590,15 +590,15 @@ select s.id, s.name, s.depth
 from Subtree s
 ~~~
 
-`:maxDepth` giới hạn độ sâu trả về, ví dụ 10. Điều này giúp chặn recursion quá sâu nhưng **không tự phân biệt** cây hợp lệ với cycle, và có thể làm thiếu node nếu dữ liệu thật sự sâu hơn giới hạn.
+`:maxDepth` bounds returned depth, e.g., 10. This blocks runaway recursion, yet **does not distinguish** a valid deep tree from a cycle and can truncate legitimate nodes if the tree exceeds the bound.
 
-Đặt giới hạn phù hợp nghiệp vụ, kết hợp kiểm tra cycle khi cần.
+Pick limits fitting business rules and combine with cycle checks where appropriate.
 
-## 10. SEARCH: thứ tự duyệt chiều sâu và chiều rộng
+## 10. `SEARCH`: Depth-First and Breadth-First Traversal Order
 
-Trong truy vấn cây, đôi khi muốn kết quả theo **depth-first** (duyệt sâu trước) hoặc **breadth-first** (duyệt rộng trước).
+In tree queries, you sometimes want results ordered **depth-first** or **breadth-first**.
 
-HQL hỗ trợ `SEARCH` trong recursive CTE; ví dụ:
+HQL supports `SEARCH` on recursive CTEs; for example:
 
 ~~~hql
 with Tree as (
@@ -621,7 +621,7 @@ from Tree t
 order by t.traversalOrder
 ~~~
 
-Đổi sang breadth-first:
+Switching to breadth-first:
 
 ~~~hql
 with Tree as (
@@ -644,30 +644,30 @@ from Tree t
 order by t.traversalOrder
 ~~~
 
-Ở đây `traversalOrder` là trường phụ do `SEARCH` tạo để hỗ trợ sắp xếp.
+Here `traversalOrder` is a synthetic column generated by `SEARCH` for sorting.
 
-**Điểm dễ nhầm:** `SEARCH` định nghĩa thứ tự logic của duyệt và trường để sắp xếp; ứng dụng vẫn nên có `ORDER BY traversalOrder` nếu cần **thứ tự result set ổn định**. Đừng dựa vào thứ tự hàng ngẫu nhiên của SQL engine.
+**Common pitfall:** `SEARCH` defines the logical traversal order and ordering column; the application must still include `ORDER BY traversalOrder` to guarantee a **deterministic result set order**. Never rely on arbitrary SQL engine row ordering.
 
-### 10.1. SEARCH không giống ORDER BY depth
+### 10.1. `SEARCH` Differs from `ORDER BY depth`
 
-`ORDER BY depth, id` sắp theo cấp, gần với breadth-first cho cây đơn giản nhưng không tự mã hóa toàn bộ path/order của traversal. `SEARCH DEPTH FIRST` có thể xây dựng thứ tự duyệt sâu dựa trên các trường quy định.
+`ORDER BY depth, id` sorts by level, approximating breadth-first for simple trees without encoding full traversal paths/order. `SEARCH DEPTH FIRST` constructs full depth-first traversal ordering over the specified columns.
 
-Khi chỉ cần hiển thị nhóm theo depth, một cột depth tự tính có thể đủ. Khi cần thứ tự traversal rõ ràng, `SEARCH` có ý nghĩa hơn.
+When you only need level grouping, a computed depth column may suffice. When explicit traversal order is required, `SEARCH` is more meaningful.
 
-### 10.2. Khả năng hỗ trợ phụ thuộc dialect
+### 10.2. Dialect-Dependent Support
 
-Không phải database nào cũng hỗ trợ cú pháp SQL `SEARCH` trực tiếp. Hibernate có cơ chế mô phỏng search clause trên những database phù hợp trong một số trường hợp. Tuy nhiên, nếu bản thân database không hỗ trợ recursive CTE, việc mô phỏng `SEARCH` không làm recursive query trở nên khả thi.
+Not every database supports native SQL `SEARCH` syntax. Hibernate can emulate the search clause on eligible databases in certain cases. However, if the database itself lacks recursive CTE support, emulating `SEARCH` cannot make a recursive query feasible.
 
-Luôn kiểm tra SQL được sinh ra và test trên database thật của hệ thống.
+Always inspect the generated SQL and test on your system's real database.
 
-## 11. CYCLE và SEARCH có thể kết hợp
+## 11. Combining `CYCLE` and `SEARCH`
 
-Một bài toán duyệt graph có thể cần cả:
+Graph traversal problems often require both:
 
-- Thứ tự duyệt phù hợp cho UI.
-- Phát hiện vòng lặp dữ liệu để tránh đệ quy vô hạn.
+- Traversal ordering suitable for the UI.
+- Cycle detection to avoid infinite recursion.
 
-Cấu trúc HQL có thể gồm cả `SEARCH` và `CYCLE` sau định nghĩa CTE:
+HQL can include both `SEARCH` and `CYCLE` after the CTE definition:
 
 ~~~hql
 with Tree as (
@@ -691,19 +691,19 @@ from Tree t
 order by t.traversalOrder
 ~~~
 
-Nếu dùng `SEARCH` và `CYCLE` cùng lúc, hãy kiểm tra khả năng dịch cú pháp của dialect và giới hạn database. Các cột phụ `traversalOrder` và `isCycle` do CTE định nghĩa không phải field thật trong entity OrgUnit.
+When combining `SEARCH` and `CYCLE`, verify your dialect's translation support and database limits. The synthetic columns `traversalOrder` and `isCycle` defined by the CTE are not real fields on the `OrgUnit` entity.
 
-### 11.1. Cycle marker có thể nằm ở hàng nào?
+### 11.1. Which Row Receives the Cycle Marker?
 
-Khi phát hiện một node lặp trên đường duyệt, provider/database có thể trả về hàng đánh dấu cycle và dừng mở rộng từ đó, tùy semantics của clause. Không nên mặc định hàng bị lặp luôn bị loại hoàn toàn khỏi kết quả. Nếu UI chỉ muốn node không tạo cycle, có thể lọc `isCycle = false` theo kiểu dữ liệu và cú pháp HQL phù hợp.
+When a repeated node is encountered along a path, the provider/database may emit the cycle-marked row and stop expanding from it, per clause semantics. Do not assume repeated rows are automatically omitted from the result. If the UI wants only non-cyclic rows, filter `isCycle = false` using compatible data types and HQL syntax.
 
-### 11.2. Khóa phát hiện cycle
+### 11.2. Cycle Detection Key
 
-Trong ví dụ, mỗi OrgUnit có ID duy nhất nên `cycle id` phù hợp. Với graph có trạng thái bổ sung, cần xác định khóa đủ để nhận diện một node/trạng thái. Chọn trường không đủ phân biệt có thể chặn nhánh hợp lệ; chọn trường luôn thay đổi như depth có thể khiến cycle không được phát hiện như mong muốn.
+In our example, each `OrgUnit` has a unique ID, so `cycle id` fits. For graphs carrying extra state, select a key sufficient to identify a node/state uniquely. Choosing a non-unique column can block valid branches; choosing a constantly changing column like depth prevents cycles from being detected as intended.
 
-## 12. Phân biệt HQL CTE với SQL native
+## 12. Distinguishing HQL CTEs from Native SQL
 
-Ví dụ HQL:
+HQL example:
 
 ~~~hql
 with Tree as (
@@ -725,7 +725,7 @@ select id, name, depth
 from Tree
 ~~~
 
-Còn trên PostgreSQL, SQL native có thể viết:
+On PostgreSQL, native SQL would be written:
 
 ~~~sql
 WITH RECURSIVE tree(id, name, depth) AS (
@@ -743,114 +743,114 @@ SELECT id, name, depth
 FROM tree;
 ~~~
 
-Các khác biệt quan trọng:
+Key differences:
 
-| Nội dung | HQL | SQL native |
+| Aspect | HQL | Native SQL |
 | --- | --- | --- |
-| Tên nguồn dữ liệu | `OrgUnit` entity name | `org_units` table name |
-| Quan hệ parent | `c.parent.id` property path | `c.parent_id` column |
-| Đệ quy | `WITH Tree AS (...)` tự tham chiếu | Nhiều DB dùng `WITH RECURSIVE` |
-| Tính di động | Phụ thuộc Hibernate HQL + dialect | Phụ thuộc SQL dialect của DB |
-| Kết quả | HQL projection/entity tùy select | Native result mapping/projection |
-| Hỗ trợ SEARCH/CYCLE | Hibernate có thể dịch/mô phỏng | Tùy DB hỗ trợ trực tiếp |
+| Data source name | `OrgUnit` entity name | `org_units` table name |
+| Parent relationship | `c.parent.id` property path | `c.parent_id` column |
+| Recursion | Self-referencing `WITH Tree AS (...)` | Many DBs require `WITH RECURSIVE` |
+| Portability | Depends on Hibernate HQL + dialect | Depends on DB SQL dialect |
+| Results | HQL projection/entity per select | Native result mapping/projection |
+| `SEARCH`/`CYCLE` support | Hibernate may translate/emulate | Depends on direct DB support |
 
-Nếu Hibernate/dialect không hỗ trợ tạo SQL đệ quy phù hợp cho database đang dùng, native SQL cũng **không thể vượt qua việc DB không có tính năng recursive CTE**; lúc đó phải dùng chiến lược khác hoặc một tính năng đặc thù của DB.
+If Hibernate/dialect cannot generate suitable recursive SQL for your database, native SQL still **cannot overcome a DB that lacks recursive CTEs**; in that case, use another strategy or a DB-specific feature.
 
-### 12.1. Khi nào native SQL phù hợp hơn?
+### 12.1. When Is Native SQL More Appropriate?
 
-Native SQL đáng cân nhắc khi:
+Native SQL is worth considering when:
 
-- Cần hint riêng của database không được HQL diễn đạt.
-- Cần các hàm path/array/JSON đặc thù.
-- Cần truy vấn graph với tính năng đặc thù như `CONNECT BY` ở một hệ quản trị.
-- Cần tối ưu query dựa trên execution plan riêng.
-- Phải hỗ trợ Hibernate version chưa có HQL CTE tương ứng.
+- Database-specific hints not expressible in HQL are needed.
+- Vendor-specific path/array/JSON functions are required.
+- Graph queries rely on proprietary features like `CONNECT BY` in a specific DBMS.
+- Query optimization requires direct control over a specialized execution plan.
+- Supporting an older Hibernate version lacking HQL CTE support.
 
-Đổi lại, native SQL cần test theo từng DB, tự quản lý tên bảng/cột và ánh xạ kết quả.
+In return, native SQL requires per-DB testing, manual management of table/column names, and explicit result mapping.
 
-## 13. Database có hỗ trợ CTE không?
+## 13. Does the Database Support CTEs?
 
-CTE không đệ quy và CTE đệ quy là hai mức năng lực khác nhau. Hibernate có thể rewrite một số CTE không đệ quy thành subquery khi DB không có CTE native. Nhưng recursive CTE cần SQL engine có khả năng xử lý đệ quy.
+Non-recursive CTEs and recursive CTEs are two different capability tiers. Hibernate can rewrite certain non-recursive CTEs into subqueries when a DB lacks native CTEs. Recursive CTEs, however, require an SQL engine capable of recursive execution.
 
-Theo Hibernate dialect, có thể tồn tại các capability tương ứng như:
+Hibernate dialects may expose corresponding capabilities such as:
 
 - `supportsRecursiveCTE()`
 - `supportsRecursiveSearchClause()`
 - `supportsRecursiveCycleClause()`
 
-Đây là thông tin nội bộ/API dialect, không phải lời hứa rằng mọi cấu hình mọi phiên bản hỗ trợ giống nhau. Hãy dùng dialect chính xác của DB và phiên bản Hibernate để kiểm chứng.
+These are internal/dialect API indicators, not promises that every configuration across all versions behaves identically. Verify using your exact DB dialect and Hibernate version.
 
-### 13.1. Kiểm tra theo các bước
+### 13.1. Step-by-Step Verification
 
-1. Xác định Hibernate ORM version.
-2. Xác định database product và version.
-3. Xác định Hibernate dialect đang được sử dụng.
-4. Thử một CTE không đệ quy đơn giản.
-5. Thử recursive CTE với cây nhỏ, không cycle.
-6. Thử trường hợp có cycle và `CYCLE` nếu cần.
-7. Kiểm tra SQL được Hibernate sinh ra.
-8. Chạy trên DB thật trong integration test, không chỉ DB in-memory.
-9. Kiểm tra giới hạn recursion của DB.
-10. Đo execution plan với tập dữ liệu lớn.
+1. Determine the Hibernate ORM version.
+2. Determine the database product and version.
+3. Identify the active Hibernate dialect.
+4. Test a simple non-recursive CTE.
+5. Test a recursive CTE on a small, cycle-free tree.
+6. Test a cyclic case and `CYCLE` if needed.
+7. Inspect the SQL generated by Hibernate.
+8. Run integration tests on the real DB, not just an in-memory DB.
+9. Check DB recursion limits.
+10. Measure execution plans on large datasets.
 
-### 13.2. JPQL compliance mode
+### 13.2. JPQL Compliance Mode
 
-CTE là một extension của HQL so với JPQL truyền thống. Nếu ứng dụng bật chế độ strict JPQL compliance của Hibernate, truy vấn dùng extension có thể bị từ chối.
+CTEs are an HQL extension relative to traditional JPQL. If an application enables Hibernate's strict JPQL compliance mode, queries using extensions may be rejected.
 
-Đừng mặc định một query chạy trong `EntityManager.createQuery()` tức là cú pháp JPQL portable. API EntityManager có thể chạy HQL extension của Hibernate khi Hibernate là JPA provider.
+Do not assume a query running via `EntityManager.createQuery()` is portable JPQL syntax. `EntityManager` executes Hibernate HQL extensions whenever Hibernate is the JPA provider.
 
-## 14. Hiệu năng và chỉ mục cho truy vấn cây
+## 14. Performance and Indexing for Tree Queries
 
-Recursive CTE có thể hiệu quả khi được thiết kế đúng, nhưng không phải lúc nào cũng rẻ.
+Recursive CTEs can be efficient when properly designed, but they are not automatically cheap.
 
-### 14.1. Index trên khóa parent
+### 14.1. Indexing the Parent Key
 
-Ở recursive member:
+In the recursive member:
 
 ~~~hql
 join OrgUnit child
   on child.parent.id = parent.id
 ~~~
 
-SQL thường cần tìm child theo `parent_id`. Chỉ mục:
+SQL typically looks up children by `parent_id`. An index:
 
 ~~~sql
 CREATE INDEX idx_org_units_parent
 ON org_units(parent_id);
 ~~~
 
-có thể giúp truy vấn tìm con nhanh hơn, tùy kích thước bảng, phân phối dữ liệu và optimizer.
+can speed up child lookups depending on table size, data distribution, and the optimizer.
 
-Không nhất thiết index này giải quyết mọi performance issue; vẫn cần kiểm tra `EXPLAIN`, số hàng thực và lock/IO.
+This index will not solve every performance bottleneck automatically; still check `EXPLAIN`, actual row counts, and lock/I/O overhead.
 
-### 14.2. Giới hạn điểm bắt đầu
+### 14.2. Restricting the Starting Point
 
-Nếu chỉ cần cây con của một root, dùng:
+If you only need the subtree of one root, use:
 
 ~~~hql
 where root.id = :rootId
 ~~~
 
-trong anchor thay vì lấy mọi root. Giới hạn seed sớm giúp giảm lượng node được mở rộng.
+in the anchor rather than selecting all roots. Narrowing the seed early reduces the number of expanded nodes.
 
-### 14.3. Giới hạn độ sâu khi nghiệp vụ cho phép
+### 14.3. Limiting Depth When Business Rules Permit
 
-Điều kiện `parent.depth < :maxDepth` trong recursive member giúp giới hạn work. Nhưng phải xác định rõ UI cần **toàn bộ cây** hay chỉ 2–3 cấp. Giới hạn ngầm có thể khiến người dùng không thấy node sâu hơn.
+Adding `parent.depth < :maxDepth` inside the recursive member bounds work. Ensure you know whether the UI expects the **entire tree** or only 2–3 levels. Implicit limits can silently hide deeper nodes from users.
 
-### 14.4. Chỉ project những cột cần thiết
+### 14.4. Project Only Needed Columns
 
-Nếu cần id, tên và depth:
+If you only need ID, name, and depth:
 
 ~~~hql
 select s.id, s.name, s.depth
 from Subtree s
 ~~~
 
-Không nhất thiết tải toàn bộ OrgUnit entity, mọi association hoặc collection để dựng cây cho màn hình. Projection giúp giảm lượng dữ liệu qua JDBC và tránh tự phát sinh N+1 do serializer truy cập entity lazy.
+Avoid loading full `OrgUnit` entities along with all associations/collections just to render a tree UI. Projection shrinks JDBC payload and prevents accidental N+1 queries caused by serializers touching lazy entities.
 
-### 14.5. LIMIT ngoài query có thể không giới hạn recursion
+### 14.5. Outer `LIMIT` May Not Limit Recursion
 
-Viết:
+Writing:
 
 ~~~hql
 select s.id, s.name
@@ -859,38 +859,38 @@ order by s.depth
 limit 100
 ~~~
 
-không bảo đảm database chỉ mở rộng 100 node trước khi dừng. Tùy execution plan, database có thể phải tạo hoặc sắp xếp nhiều kết quả của recursive CTE trước khi áp dụng LIMIT.
+does not guarantee the database stops after expanding 100 nodes. Depending on the execution plan, the database may materialize or sort large recursive CTE outputs before applying `LIMIT`.
 
-Khi cần chống query quá rộng, đặt điều kiện trong anchor/recursive member, giới hạn độ sâu, xác thực input và áp dụng query timeout phù hợp.
+To guard against runaway queries, place predicates in the anchor/recursive member, limit depth, validate inputs, and apply appropriate query timeouts.
 
-## 15. CTE và transaction, tính nhất quán dữ liệu
+## 15. CTEs, Transactions, and Data Consistency
 
-Một recursive CTE đọc một snapshot/hàng tập hợp theo isolation của transaction đang chạy. Nếu transaction khác sửa cây cùng lúc, tính nhất quán của kết quả có thể phụ thuộc database MVCC, locking và isolation level.
+A recursive CTE reads a snapshot/set of rows under the active transaction's isolation level. If concurrent transactions modify the tree, result consistency depends on database MVCC, locking, and isolation level.
 
-Ví dụ khi ứng dụng đang đọc descendant nodes, transaction khác có thể chuyển một node sang parent khác. Truy vấn đệ quy không tự đặt pessimistic lock trên mọi node chỉ vì nó đang duyệt cây.
+For instance, while reading descendants, another transaction might reparent a node. A recursive query does not automatically acquire pessimistic locks on every node merely by traversing the tree.
 
-Nếu dùng kết quả để thực hiện thao tác quan trọng như:
+If using the results for critical mutations such as:
 
-- Xóa toàn bộ cây con.
-- Thay đổi phân quyền theo nhánh.
-- Di chuyển danh mục có nhiều node con.
-- Tính hạn mức tổng trên cây.
+- Deleting an entire subtree.
+- Changing branch permissions.
+- Moving a category with many child nodes.
+- Calculating tree-wide quota totals.
 
-thì cần thiết kế transaction và concurrency control bảo vệ invariant, không chỉ dựa vào việc recursive CTE trả danh sách ID.
+design transaction and concurrency controls that protect invariants, rather than relying solely on the ID list returned by a recursive CTE.
 
-### 15.1. CTE đọc không có nghĩa dữ liệu luôn mới nhất
+### 15.1. Reading via CTE Does Not Guarantee Freshness vs. Managed Entities
 
-Persistence context Hibernate có thể đã giữ entity managed từ trước. Một CTE projection đọc trực tiếp kết quả query có thể có semantics khác với các entity đã managed. Nếu trộn truy vấn CTE với việc sửa entity trong cùng transaction, lưu ý flush mode, isolation và managed state.
+Hibernate's persistence context may already hold previously loaded managed entities. A CTE projection reading directly from the database can have different state semantics from managed entities. When mixing CTE queries with entity mutations in the same transaction, account for flush mode, isolation, and managed state.
 
-### 15.2. CTE không tự commit
+### 15.2. CTEs Do Not Auto-Commit
 
-`EntityManager.createQuery()` cho một CTE đọc không tự kết thúc transaction. Nếu ứng dụng thực hiện DML sau đó, commit/rollback vẫn do transaction boundary quản lý.
+`EntityManager.createQuery()` executing a read CTE does not end the transaction. If the application performs DML afterward, commit/rollback remains governed by the transaction boundary.
 
-## 16. Bài toán đa tenant và an toàn truy vấn
+## 16. Multi-Tenancy and Query Safety
 
-Trong hệ thống đa tenant, một cây có thể chứa các node thuộc nhiều tenant. Truy vấn chỉ lọc anchor chưa chắc đủ nếu dữ liệu sai hoặc mapping cho phép liên kết cross-tenant.
+In multi-tenant systems, a tree table may hold nodes from multiple tenants. Filtering only the anchor may be insufficient if bad data or mappings allow cross-tenant links.
 
-Ví dụ có thuộc tính `tenantId` trên OrgUnit:
+Suppose `OrgUnit` has `tenantId`:
 
 ~~~hql
 with Subtree as (
@@ -915,65 +915,65 @@ select s.id, s.depth
 from Subtree s
 ~~~
 
-Điều kiện tenant trong cả anchor và recursive member giúp tránh mở rộng qua node không thuộc tenant dự định. Thiết kế database cũng nên có constraint phù hợp để cấm liên kết parent–child sai tenant, thay vì chỉ dựa vào query.
+Tenant predicates in both the anchor and recursive member prevent expanding across unintended tenants. The database schema should also enforce constraints forbidding cross-tenant parent–child links, rather than relying on queries alone.
 
-### 16.1. Bind parameter, không nối chuỗi HQL từ input
+### 16.1. Bind Parameters; Never Concatenate Input into HQL
 
-Không tạo query bằng cách nối trực tiếp `rootId`, `tenantId` hoặc điều kiện tùy ý từ client vào HQL. Sử dụng named parameter:
+Do not build queries by concatenating `rootId`, `tenantId`, or arbitrary client filters into HQL. Use named parameters:
 
 ~~~java
 query.setParameter("rootId", rootId);
 query.setParameter("tenantId", tenantId);
 ~~~
 
-Tên CTE/alias nên do code cố định, không cho input người dùng tự quyết định biểu thức HQL tùy ý.
+CTE names and aliases should be hardcoded, never letting user input dictate arbitrary HQL expressions.
 
-### 16.2. Tránh request không giới hạn
+### 16.2. Prevent Unbounded Requests
 
-Một API nhận rootId bất kỳ rồi duyệt toàn bộ graph lớn có thể tạo truy vấn rất đắt. Có thể áp dụng:
+An API accepting any `rootId` and traversing an entire large graph can trigger very expensive queries. Apply safeguards:
 
-- Kiểm tra quyền truy cập root.
-- Giới hạn độ sâu hoặc số node theo nghiệp vụ.
-- Query timeout.
-- Pagination/lazy expansion ở tầng UI.
-- Tách các workload phân tích lớn sang job bất đồng bộ.
-- Metrics và cảnh báo truy vấn chậm.
+- Authorize access to the root.
+- Bound depth or node count per business rules.
+- Set query timeouts.
+- Use UI-level pagination or lazy expansion.
+- Offload large analytical workloads to asynchronous jobs.
+- Track slow-query metrics and alerts.
 
-## 17. Khi không hỗ trợ recursive CTE thì làm gì?
+## 17. What to Do When Recursive CTEs Are Not Supported?
 
-Nếu database không hỗ trợ recursive CTE, Hibernate không thể mô phỏng đệ quy chỉ bằng cách chuyển HQL sang subquery thông thường.
+If the database lacks recursive CTE support, Hibernate cannot emulate recursion simply by rewriting HQL into a normal subquery.
 
-Các lựa chọn thay thế:
+Alternatives include:
 
-### 17.1. Duyệt theo từng tầng trong Java
+### 17.1. Level-by-Level Traversal in Java
 
-Thuật toán breadth-first khái quát:
+General breadth-first algorithm:
 
 ~~~text
-result  = []
+result   = []
 frontier = [rootId]
-visited = set()
+visited  = set()
 
-while frontier không rỗng:
+while frontier is not empty:
     nextFrontier = []
-    query tất cả child WHERE parent_id IN frontier
+    query all children WHERE parent_id IN frontier
 
     for child:
-        nếu child.id chưa thuộc visited:
-            thêm child vào result
-            đánh dấu visited
-            thêm child.id vào nextFrontier
+        if child.id not in visited:
+            add child to result
+            mark visited
+            add child.id to nextFrontier
 
     frontier = nextFrontier
 ~~~
 
-Có thể batch truy vấn theo từng tầng thay vì một query cho từng node, giảm N+1. Phải có visited set để tránh cycle, giới hạn độ sâu/nodes và lưu ý giới hạn số parameter trong `IN`.
+You can batch queries per level instead of querying per node, avoiding N+1. Maintain a `visited` set to handle cycles, cap depth/node count, and respect `IN`-clause parameter limits.
 
-Nhược điểm là nhiều round-trip phụ thuộc độ sâu và cần duy trì một góc nhìn dữ liệu nhất quán giữa các truy vấn nếu có concurrent updates.
+The downside is multiple network round-trips proportional to depth and maintaining a consistent read view across queries under concurrent updates.
 
-### 17.2. Closure table
+### 17.2. Closure Table
 
-Lưu quan hệ ancestor–descendant trong bảng riêng:
+Store ancestor–descendant pairs in a dedicated table:
 
 ~~~sql
 CREATE TABLE org_unit_closure (
@@ -984,7 +984,7 @@ CREATE TABLE org_unit_closure (
 );
 ~~~
 
-Khi cần toàn bộ descendants:
+Fetching all descendants:
 
 ~~~sql
 SELECT descendant_id, depth
@@ -992,61 +992,61 @@ FROM org_unit_closure
 WHERE ancestor_id = ?;
 ~~~
 
-Ưu điểm: truy vấn descendant/ancestor rất nhanh với index phù hợp. Nhược điểm: thêm hoặc di chuyển một nhánh cần cập nhật nhiều hàng closure table một cách nhất quán.
+Pros: very fast descendant/ancestor queries with proper indexes. Cons: adding or moving a branch requires updating many closure table rows consistently.
 
-### 17.3. Materialized path
+### 17.3. Materialized Path
 
-Lưu đường dẫn tổ tiên, ví dụ:
+Store the ancestor path, for example:
 
 ~~~text
 /1/4/9/
 ~~~
 
-Tìm descendants theo prefix có thể nhanh với index và kiểu dữ liệu/path phù hợp. Nhưng đổi parent có thể yêu cầu cập nhật path của toàn bộ nhánh; cách query/index phụ thuộc DB.
+Finding descendants by prefix can be fast with appropriate path data types and indexes. However, reparenting requires updating paths across the entire subtree; querying/indexing depends on the DB.
 
-### 17.4. Nested set
+### 17.4. Nested Set
 
-Lưu hai giá trị left/right để biểu diễn thứ tự duyệt trong cây. Descendant query có thể dựa vào khoảng, nhưng thêm, xóa hoặc di chuyển node thường phức tạp hơn và gây nhiều update.
+Store `left`/`right` values representing tree traversal order. Descendant queries become range queries, yet inserts, deletes, and node moves are complex and write-heavy.
 
-### 17.5. Tính năng cây riêng của DB
+### 17.5. Database-Specific Tree Features
 
-Một số database có tính năng hierarchical query riêng như `CONNECT BY`. Nếu dùng, cần native SQL hoặc API hỗ trợ, chấp nhận vendor lock-in và kiểm thử riêng. Hibernate HQL không biến tất cả những tính năng đặc thù thành một cú pháp portable duy nhất.
+Some databases provide proprietary hierarchical query syntax like `CONNECT BY`. Using them requires native SQL or provider-specific APIs, accepting vendor lock-in and dedicated tests. Hibernate HQL does not unify all proprietary tree features into a single portable syntax.
 
-## 18. So sánh các phương án biểu diễn cây
+## 18. Comparing Tree Representation Approaches
 
-| Phương án | Đọc descendants | Cập nhật cây | Portability | Điểm cần nhớ |
+| Approach | Reading descendants | Updating tree | Portability | Key notes |
 | --- | --- | --- | --- | --- |
-| Adjacency list + recursive CTE | Tốt nếu DB hỗ trợ | Thường sửa parent_id | HQL phụ thuộc dialect recursive CTE | Đơn giản, dễ quản lý schema |
-| Java traversal theo tầng | Nhiều query theo depth | Thường sửa parent_id | Cao với JPQL/SQL cơ bản | Cần visited set, batching và consistency |
-| Closure table | Truy vấn descendant nhanh | Cập nhật closure phức tạp | Khá cao với SQL phổ biến | Tốn thêm bảng/ghi |
-| Materialized path | Prefix/path query | Di chuyển nhánh có thể tốn cập nhật | Phụ thuộc kiểu path/index | Hữu ích khi đọc nhiều |
-| Nested set | Range query | Cập nhật cây đắt | SQL tương đối phổ biến | Phù hợp cây ít thay đổi |
-| Native hierarchical SQL | Theo khả năng DB | Tùy mô hình | Thấp | Dùng feature đặc thù DB |
+| Adjacency list + recursive CTE | Good if DB supports it | Usually updates `parent_id` | HQL depends on recursive CTE dialect | Simple, easy schema management |
+| Level-by-level Java traversal | Multiple queries by depth | Usually updates `parent_id` | High with basic JPQL/SQL | Requires visited set, batching, consistency |
+| Closure table | Fast descendant queries | Complex closure updates | High with standard SQL | Extra table and write overhead |
+| Materialized path | Prefix/path queries | Moving branches can be write-heavy | Depends on path type/index | Good for read-heavy workloads |
+| Nested set | Range queries | Expensive tree updates | Fairly standard SQL | Fits rarely modified trees |
+| Native hierarchical SQL | Depends on DB capability | Model-dependent | Low | Relies on proprietary DB features |
 
-Không có mô hình tốt nhất cho mọi hệ thống. Chọn theo số node, độ sâu, số lần đọc/ghi, thao tác di chuyển và khả năng database.
+No single model fits every system. Choose based on node count, depth, read/write ratio, move frequency, and database capabilities.
 
-## 19. Các lỗi thường gặp khi viết HQL CTE
+## 19. Common Errors When Writing HQL CTEs
 
-| Tình huống | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Parser từ chối `WITH` | Hibernate quá cũ hoặc strict JPQL compliance | Xác định Hibernate version và chế độ HQL |
-| HQL dùng `WITH RECURSIVE` như PostgreSQL | Lẫn cú pháp SQL native với HQL | Dùng `WITH ... AS (...)` theo Hibernate HQL |
-| Tên `org_units` trong HQL không được nhận | Dùng tên bảng thay entity | Dùng `OrgUnit` entity name |
-| Dùng `parent_id` như property HQL | Lẫn cột SQL với property Java | Dùng `child.parent.id` |
-| Không khai báo alias cho field CTE | CTE field không truy cập rõ ràng | Đặt `AS id`, `AS depth`, ... |
-| UNION/UNION ALL có số cột khác nhau | Anchor và recursive member không tương thích | Đồng nhất số lượng, thứ tự và kiểu biểu thức |
-| Không dừng khi có cycle | Đồ thị có vòng lặp, UNION ALL tiếp tục mở rộng | Dùng CYCLE, visited set, depth guard |
-| Dùng UNION để mong chắc chắn hết cycle | Các hàng có depth khác nhau vẫn khác | Chọn cycle detection đúng khóa |
-| `SEARCH` được khai báo nhưng kết quả không có thứ tự | Thiếu ORDER BY trên trường search | ORDER BY traversalOrder |
-| Recursive CTE không chạy trên DB | Dialect/database không hỗ trợ recursion | Chọn DB/mô hình/thuật toán thay thế |
-| Materialization hint không cải thiện tốc độ | Hint không được hỗ trợ hoặc optimizer chọn plan khác | Đo EXPLAIN thay vì dự đoán |
-| Query rất chậm trên cây lớn | Thiếu index parent_id hoặc root quá rộng | Thêm index, lọc anchor, giới hạn phạm vi |
-| API đọc vượt tenant | Chỉ lọc root hoặc dữ liệu cross-tenant | Ràng buộc cả recursive member |
-| LIMIT 100 nhưng query vẫn chậm | DB phải thực hiện recursion trước LIMIT | Giới hạn recursive member và thiết kế query |
+| Parser rejects `WITH` | Hibernate too old or strict JPQL compliance | Check Hibernate version and HQL mode |
+| HQL uses `WITH RECURSIVE` like PostgreSQL | Mixing native SQL syntax into HQL | Use `WITH ... AS (...)` per Hibernate HQL |
+| `org_units` unrecognized in HQL | Using table name instead of entity | Use entity name `OrgUnit` |
+| Using `parent_id` as an HQL property | Confusing SQL column with Java property | Use `child.parent.id` |
+| Missing aliases on CTE fields | CTE fields cannot be referenced clearly | Declare `AS id`, `AS depth`, ... |
+| `UNION`/`UNION ALL` column counts differ | Anchor and recursive member mismatch | Align expression count, order, and types |
+| Does not terminate on cycles | Cyclic graph keeps expanding via `UNION ALL` | Use `CYCLE`, visited set, depth guard |
+| Using `UNION` assuming it stops all cycles | Rows with differing depth are still distinct | Pick cycle detection on the right key |
+| `SEARCH` declared but output unordered | Missing `ORDER BY` on search column | Add `ORDER BY traversalOrder` |
+| Recursive CTE fails on DB | Dialect/DB lacks recursion support | Choose alternative DB, model, or algorithm |
+| Materialization hint does not speed up query | Hint unsupported or optimizer chooses another plan | Measure with `EXPLAIN` instead of guessing |
+| Very slow on large trees | Missing `parent_id` index or overly broad root | Add index, narrow anchor, limit scope |
+| API leaks across tenants | Filtering only root or cross-tenant data | Constrain recursive member too |
+| `LIMIT 100` still slow | DB executes recursion before `LIMIT` | Bound recursive member and redesign query |
 
-## 20. Một service ví dụ: lấy cây con có giới hạn độ sâu
+## 20. Sample Service: Fetching a Depth-Bounded Subtree
 
-Đối với API hiển thị cây, có thể định nghĩa DTO:
+For a tree display API, define a DTO:
 
 ~~~java
 public record OrgUnitNodeView(
@@ -1056,7 +1056,7 @@ public record OrgUnitNodeView(
 ) {}
 ~~~
 
-Service minh họa:
+Illustrative service:
 
 ~~~java
 @Service
@@ -1071,11 +1071,11 @@ public class OrgUnitQueryService {
             int maxDepth) {
 
         if (rootId == null) {
-            throw new IllegalArgumentException("rootId bắt buộc");
+            throw new IllegalArgumentException("rootId is required");
         }
         if (maxDepth < 0 || maxDepth > 20) {
             throw new IllegalArgumentException(
-                "maxDepth ngoài phạm vi cho phép");
+                "maxDepth is out of allowed range");
         }
 
         String hql = """
@@ -1119,29 +1119,29 @@ public class OrgUnitQueryService {
 }
 ~~~
 
-**Giả định của ví dụ:** Hibernate version và dialect hỗ trợ recursive CTE cùng biểu thức `CYCLE` phù hợp, database thực sự hỗ trợ recursion, `OrgUnit` có các mapping đã mô tả, `rootId` được xác thực quyền ở tầng thích hợp. Nếu dialect không thể xử lý `CYCLE`, dùng cơ chế cycle detection khác hoặc một query chỉ áp dụng cho cây đã được validation không có cycle.
+**Example assumptions:** Hibernate version and dialect support recursive CTEs and the `CYCLE` clause, the database supports recursion, `OrgUnit` has the described mappings, and `rootId` is authorized at the proper layer. If the dialect cannot handle `CYCLE`, use another cycle-detection strategy or apply the query only to trees validated to be acyclic.
 
-### 20.1. Vì sao giới hạn maxDepth nằm trong recursive member?
+### 20.1. Why Is the `maxDepth` Bound Inside the Recursive Member?
 
-Điều kiện:
+The condition:
 
 ~~~hql
 where parent.depth < :maxDepth
 ~~~
 
-hạn chế việc mở rộng node tại các tầng sâu hơn. Nếu chỉ lọc `s.depth <= :maxDepth` ở query ngoài, database vẫn có thể thực hiện nhiều bước recursion không cần thiết trước khi áp dụng filter cuối.
+prevents expanding nodes at deeper levels. If you only filter `s.depth <= :maxDepth` in the outer query, the database may still perform many unnecessary recursion iterations before applying the outer filter.
 
-### 20.2. Nếu muốn trả luôn isCycle
+### 20.2. What If You Want to Return `isCycle` Too?
 
-Có thể thêm `s.isCycle` vào `SELECT` và DTO, rồi cho client biết nhánh nào bị chặn vì cycle. Đây là lựa chọn hữu ích cho công cụ quản trị sửa cây lỗi; còn API thông thường có thể chỉ trả các node không bị đánh dấu cycle.
+Add `s.isCycle` to `SELECT` and the DTO to inform the client which branch was halted due to a cycle. This helps administrative tools fix broken trees, whereas normal APIs typically return only non-cyclic nodes.
 
-### 20.3. Vì sao không trả thẳng OrgUnit entity?
+### 20.3. Why Not Return `OrgUnit` Entities Directly?
 
-Một cây có thể chứa hàng nghìn node. Trả entity managed với các association lazy có thể khiến serializer sinh N+1 hoặc kéo theo object graph không kiểm soát. DTO chỉ mang ID, tên, depth giúp giao diện dựng cây mà không cần mọi association.
+A tree can contain thousands of nodes. Returning managed entities with lazy associations can cause serializers to trigger N+1 queries or pull in uncontrolled object graphs. A DTO carrying ID, name, and depth lets the UI render the tree without extra associations.
 
-## 21. Kiểm thử CTE và truy vấn đệ quy
+## 21. Testing CTEs and Recursive Queries
 
-Một bộ integration test nên bao gồm những dữ liệu tối thiểu:
+An integration test suite should include at least this minimal dataset:
 
 ~~~text
 A (root)
@@ -1150,43 +1150,43 @@ A (root)
 └── C
     └── E
 
-F (root khác)
+F (another root)
 ~~~
 
-Các tình huống:
+Test scenarios:
 
-1. **Root A:** kết quả gồm A, B, C, D, E; không có F.
-2. **Root B:** kết quả chỉ gồm B và D.
-3. **Root không tồn tại:** kết quả rỗng.
-4. **maxDepth = 0:** chỉ trả root.
-5. **maxDepth = 1:** root và các child trực tiếp.
-6. **Node không có child:** trả đúng một hàng.
-7. **Cycle:** không treo, phát hiện hoặc từ chối dữ liệu lỗi theo contract.
-8. **Nhiều tenant:** không đọc node ngoài tenant.
-9. **Dữ liệu lớn:** đo thời gian query và số hàng xử lý.
-10. **DB thực tế:** xác nhận SQL và dialect chính xác.
+1. **Root A:** returns A, B, C, D, E; excludes F.
+2. **Root B:** returns only B and D.
+3. **Non-existent root:** returns empty result.
+4. **`maxDepth = 0`:** returns only the root.
+5. **`maxDepth = 1`:** root and direct children.
+6. **Leaf node with no children:** returns exactly one row.
+7. **Cycle:** does not hang; detects or rejects invalid data per contract.
+8. **Multi-tenant:** does not read nodes from other tenants.
+9. **Large dataset:** measure query duration and rows processed.
+10. **Real DB:** verify exact SQL and dialect behavior.
 
-Nếu dùng H2 hoặc database in-memory cho unit test nhưng production dùng PostgreSQL/SQL Server/Oracle, nên có integration test chạy trên cùng database product/version chính của production vì recursive CTE, materialization và search/cycle có thể khác nhau.
+If unit tests run on H2 or an in-memory DB while production runs PostgreSQL, SQL Server, or Oracle, add integration tests running on the production database product and major version, because recursive CTEs, materialization, and search/cycle support differ.
 
-### 21.1. Kiểm tra kết quả depth
+### 21.1. Verifying Depth Values
 
-Với A depth 0, B/C depth 1, D/E depth 2. Kiểm tra cả số node và độ sâu; đừng chỉ assert số hàng, vì một truy vấn bị duplicate đường đi vẫn có thể trùng số hàng trong vài dataset nhỏ.
+Expect A at depth 0, B/C at depth 1, D/E at depth 2. Assert both node counts and depths; do not assert row counts alone, since a query with duplicate paths can match expected row counts on small datasets.
 
-### 21.2. Kiểm tra query timeout
+### 21.2. Query Timeouts
 
-Với cấu trúc lỗi hoặc root quá rộng, database có thể chạy lâu. Bên cạnh `CYCLE` và giới hạn depth, có thể cấu hình timeout cho query:
+With broken hierarchies or very wide roots, queries can run long. Alongside `CYCLE` and depth bounds, configure a query timeout:
 
 ~~~java
 query.setHint("jakarta.persistence.query.timeout", 3000);
 ~~~
 
-Thời gian tính bằng millisecond theo JPA hint thông dụng; mức độ áp dụng và cách driver cancel query phụ thuộc provider/database. Timeout là lớp bảo vệ bổ sung, không thay validation và giới hạn truy vấn.
+Timeout is in milliseconds under the standard JPA hint; enforcement and driver cancellation behavior depend on the provider and database. Timeouts are an extra safeguard, not a substitute for validation and query bounds.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 — Phân biệt CTE và bảng thật
+### Exercise 1 — Distinguishing a CTE from a Real Table
 
-Đọc HQL:
+Read this HQL:
 
 ~~~hql
 with ActiveOrders as (
@@ -1198,63 +1198,63 @@ select a.id, a.total
 from ActiveOrders a
 ~~~
 
-`ActiveOrders` là entity, table, view hay kết quả trung gian trong phạm vi query? Tại sao không cần tạo `@Entity` cho nó?
+Is `ActiveOrders` an entity, table, view, or query-scoped intermediate result? Why does it not need an `@Entity` class?
 
-### Bài 2 — Hai CTE liên tiếp
+### Exercise 2 — Two Sequential CTEs
 
-Viết query HQL khai báo CTE thống kê số đơn theo customer và CTE thống kê tổng giá trị theo customer, sau đó ghép theo customerId. Cần đặt alias cho những select item nào?
+Write an HQL query declaring one CTE summarizing order count per customer and another summarizing total amount per customer, then joining them by `customerId`. Which select items need aliases?
 
-### Bài 3 — Anchor và recursive member
+### Exercise 3 — Anchor and Recursive Member
 
-Cho cây A → B → D, A → C. Viết recursive CTE lấy toàn bộ descendants của A cùng độ sâu. Anchor chọn gì? Recursive member nối những dữ liệu nào?
+Given tree A → B → D, A → C, write a recursive CTE returning all descendants of A with depth. What does the anchor select? How does the recursive member join?
 
-### Bài 4 — UNION và UNION ALL
+### Exercise 4 — `UNION` vs. `UNION ALL`
 
-Vì sao thường dùng `UNION ALL` cho traversal? Nếu dữ liệu có cycle A → B → A và projection có depth tăng mỗi vòng, dùng `UNION` liệu chắc chắn dừng được hay không?
+Why is `UNION ALL` normally used for traversal? If data has cycle A → B → A and the projection increments `depth` each step, is `UNION` guaranteed to terminate?
 
-### Bài 5 — SEARCH và CYCLE
+### Exercise 5 — `SEARCH` and `CYCLE`
 
-Trong truy vấn recursive CTE, `SEARCH BREADTH FIRST` và `CYCLE id` giải quyết hai vấn đề khác nhau ra sao? Vì sao vẫn nên có `ORDER BY traversalOrder`?
+In a recursive CTE, how do `SEARCH BREADTH FIRST` and `CYCLE id` solve two different problems? Why is `ORDER BY traversalOrder` still needed?
 
-### Bài 6 — HQL khác PostgreSQL SQL thế nào?
+### Exercise 6 — How Does HQL Differ from PostgreSQL SQL?
 
-Một developer chép `WITH RECURSIVE ... FROM org_units ... parent_id` vào `EntityManager.createQuery()`. Hãy giải thích vì sao có thể bị parser từ chối, và cách viết với entity `OrgUnit`/property `parent` theo HQL.
+A developer pastes `WITH RECURSIVE ... FROM org_units ... parent_id` into `EntityManager.createQuery()`. Explain why the parser can reject it and how to rewrite it using `OrgUnit`/`parent` in HQL.
 
-### Bài 7 — Hỗ trợ database
+### Exercise 7 — Database Support
 
-Một database không hỗ trợ recursive CTE. Vì sao Hibernate không thể rewrite truy vấn đệ quy thành subquery thông thường? Đề xuất hai giải pháp thay thế.
+A database lacks recursive CTE support. Why can Hibernate not rewrite a recursive query into an ordinary subquery? Propose two alternatives.
 
-### Bài 8 — Hiệu năng và bảo mật
+### Exercise 8 — Performance and Security
 
-Một API cho phép người dùng nhập rootId để tải toàn bộ cây. Hãy nêu tối thiểu năm biện pháp giúp tránh truy vấn quá lớn hoặc lộ dữ liệu giữa các tenant.
+An API lets users supply `rootId` to load an entire tree. List at least five measures to prevent oversized queries or cross-tenant data leaks.
 
-### Bài 9 — Materialization
+### Exercise 9 — Materialization
 
-So sánh `AS MATERIALIZED` và `AS NOT MATERIALIZED`. Tại sao cần dùng execution plan thay vì giả định mọi CTE materialized đều nhanh hơn?
+Compare `AS MATERIALIZED` and `AS NOT MATERIALIZED`. Why use execution plans rather than assuming materialized CTEs are always faster?
 
-### Bài 10 — Test với dữ liệu lỗi
+### Exercise 10 — Testing Bad Data
 
-Một OrgUnit tự đặt parent bằng chính nó. Viết kịch bản test đảm bảo truy vấn không lặp mãi và API trả lỗi hoặc chặn cycle phù hợp.
+An `OrgUnit` sets its parent to itself. Write a test scenario ensuring the query does not loop infinitely and the API returns an error or halts the cycle appropriately.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-- **Bài 1:** ActiveOrders là CTE scoped theo query, không phải entity hoặc bảng vật lý bắt buộc.
-- **Bài 2:** Đặt alias cho customerId, count, total và dùng các tên đó từ CTE query.
-- **Bài 3:** Anchor lấy A depth 0; recursive member tìm child có parent ID bằng ID của CTE từ vòng trước.
-- **Bài 4:** UNION ALL tránh loại trùng; UNION không chắc chặn cycle nếu depth thay đổi và hàng không hoàn toàn trùng.
-- **Bài 5:** SEARCH điều khiển thứ tự traversal, CYCLE phát hiện lặp; ORDER BY bảo đảm thứ tự result.
-- **Bài 6:** HQL dùng entity/property và WITH self-reference; native SQL dùng table/column và có thể cần WITH RECURSIVE.
-- **Bài 7:** Recursion đòi engine lặp theo working set; dùng Java BFS có batching hoặc closure table/materialized path.
-- **Bài 8:** Kiểm tra quyền root, tenant filter cả anchor/recursive branch, maxDepth, maxNodes, timeout, indexes, metrics và DTO.
-- **Bài 9:** Hai hint định hướng materialize/inline; kết quả phụ thuộc optimizer/dialect và phải đo.
-- **Bài 10:** Ngăn self-parent khi ghi, dùng CYCLE hoặc visited set và timeout/giới hạn độ sâu khi đọc.
+- **Exercise 1:** `ActiveOrders` is a query-scoped CTE, not an entity or required physical table.
+- **Exercise 2:** Alias `customerId`, `count`, and `total` and reference those names in the outer query.
+- **Exercise 3:** The anchor selects A at depth 0; the recursive member finds children whose parent ID matches the ID from the previous CTE iteration.
+- **Exercise 4:** `UNION ALL` avoids deduplication cost; `UNION` will not reliably stop a cycle if `depth` changes and rows are not identical.
+- **Exercise 5:** `SEARCH` controls traversal ordering and `CYCLE` detects loops; `ORDER BY` guarantees result ordering.
+- **Exercise 6:** HQL uses entities/properties and self-referencing `WITH`; native SQL uses tables/columns and may require `WITH RECURSIVE`.
+- **Exercise 7:** Recursion requires iterative working-set execution in the engine; use batched Java BFS or closure tables/materialized paths.
+- **Exercise 8:** Root authorization, tenant filters in both anchor and recursive branches, `maxDepth`, `maxNodes`, timeouts, indexes, metrics, and DTOs.
+- **Exercise 9:** The two hints steer materialization vs. inlining; actual performance depends on the optimizer/dialect and must be measured.
+- **Exercise 10:** Block self-parenting on write, and use `CYCLE` or visited sets plus timeouts/depth bounds on read.
 
 ---
 
-## Tóm tắt
+## Summary
 
-**CTE không đệ quy** trong HQL đặt tên cho một tập kết quả trung gian bằng `WITH`, giúp cấu trúc truy vấn phức tạp dễ đọc và tái sử dụng. **Recursive CTE** mở rộng tập kết quả bằng anchor query cộng recursive member qua `UNION ALL`, phù hợp dữ liệu cây/đồ thị; HQL không cần từ khóa SQL `WITH RECURSIVE`.
+**Non-recursive CTEs** in HQL name intermediate result sets with `WITH`, making complex queries easier to read and reuse. **Recursive CTEs** expand result sets via an anchor query plus a recursive member using `UNION ALL`, fitting tree and graph data; HQL does not require SQL's `WITH RECURSIVE` keyword.
 
-**Giới hạn quan trọng nhất:** khả năng recursive CTE thực sự phụ thuộc Hibernate version, dialect và database. Hibernate có thể rewrite CTE thông thường nhưng không thể tự mô phỏng recursion khi DB thiếu năng lực đệ quy. Khi dùng recursion, cần kiểm soát cycle, độ sâu, quyền truy cập và hiệu năng; nếu không được hỗ trợ, hãy cân nhắc traversal theo tầng, closure table hoặc mô hình cây khác.
+**Most critical limitation:** true recursive CTE capability depends on the Hibernate version, dialect, and database. Hibernate can rewrite ordinary CTEs, yet cannot emulate recursion when the DB lacks recursive execution. When using recursion, guard against cycles, cap depth, enforce access controls, and monitor performance; when unsupported, consider level-by-level traversal, closure tables, or another tree model.
 
-**Tài liệu tham khảo chính thức:** [Hibernate ORM 6.6 — HQL Guide, Common Table Expressions](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/#hql-with).
+**Official reference:** [Hibernate ORM 6.6 — HQL Guide, Common Table Expressions](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/#hql-with).

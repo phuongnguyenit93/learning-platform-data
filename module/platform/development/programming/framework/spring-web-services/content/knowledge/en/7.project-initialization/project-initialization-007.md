@@ -1,120 +1,120 @@
-# Tách cấu hình theo môi trường và quản lý URL dịch vụ
+# Separating Configuration by Environment and Managing Service URLs
 
-## 1. Vấn đề khi khởi tạo dự án SOAP ở nhiều môi trường
+## 1. The Challenge of Initializing a SOAP Project Across Multiple Environments
 
-Một dịch vụ **Spring Web Services (Spring-WS)** theo hướng **contract-first** có thể hoạt động trong máy phát triển (*local*), môi trường tích hợp (*development*), kiểm thử nghiệm thu (*staging/UAT*) và sản xuất (*production*). Cấu trúc thông điệp XML, namespace nghiệp vụ, SOAP operation và các ràng buộc XSD/WSDL thường phải giữ ổn định theo phiên bản hợp đồng. Tuy nhiên, nhiều thông tin vận hành lại thay đổi theo môi trường: cổng HTTP, địa chỉ hệ thống đối tác, URL công bố dịch vụ, chứng chỉ TLS, timeout và chính sách bảo mật.
+A **contract-first** **Spring Web Services (Spring-WS)** service runs across developer machines (*local*), integration (*development*), acceptance testing (*staging/UAT*), and *production*. XML message structures, business namespaces, SOAP operations, and XSD/WSDL constraints usually stay locked per contract version. However, many operational details vary by environment: HTTP ports, partner system addresses, published service URLs, TLS certificates, timeouts, and security policies.
 
-Nếu ghi cứng những giá trị đó trong mã Java, rất dễ xảy ra tình trạng:
+Hardcoding those values in Java code quickly causes failures such as:
 
-- Bản build dành cho production vô tình gọi URL của staging.
-- Client lấy WSDL rồi cố kết nối tới `localhost` hoặc một hostname nội bộ.
-- Reverse proxy phục vụ HTTPS nhưng WSDL quảng bá `http://`.
-- Chuyển môi trường làm thay đổi `targetNamespace` hoặc `SOAPAction`, phá vỡ client đã sinh từ hợp đồng.
-- Một mật khẩu keystore hoặc token xuất hiện trong repository, file cấu hình mẫu hoặc log.
-- Môi trường production chạy được ứng dụng nhưng thất bại khi handshake TLS hoặc truy cập endpoint của đối tác.
+- A production build accidentally calls a staging URL.
+- Clients fetch the WSDL and try connecting to `localhost` or an internal hostname.
+- A reverse proxy serves HTTPS while the WSDL advertises `http://`.
+- Switching environments alters `targetNamespace` or `SOAPAction`, breaking contract-generated clients.
+- A keystore password or token leaks into the repository, sample configs, or logs.
+- Production starts cleanly yet fails on TLS handshakes or partner endpoint connections.
 
-Mục tiêu của bài là xây dựng **một ứng dụng Spring-WS, một hợp đồng SOAP có kiểm soát và cách cấu hình riêng cho từng môi trường**. Ví dụ xuyên suốt gồm:
+The goal of this lesson is to build **one Spring-WS application, one controlled SOAP contract, and environment-specific configuration**. The running example includes:
 
-- **Dịch vụ cung cấp (SOAP provider):** `OrdersService`, xử lý `GetOrderRequest` và trả `GetOrderResponse`.
-- **Dịch vụ được gọi (SOAP consumer/client):** `PartnerOrdersClient` gọi hệ thống đối tác.
-- **Hợp đồng nghiệp vụ:** namespace `https://example.org/orders/v1`, operation `GetOrder`, action `urn:example:orders:GetOrder`.
-- **Endpoint công bố ra ngoài:** khác nhau giữa local, staging và production, tùy cấu hình hạ tầng.
+- **Provided service (SOAP provider):** `OrdersService`, handling `GetOrderRequest` and returning `GetOrderResponse`.
+- **Called service (SOAP consumer/client):** `PartnerOrdersClient` calling a partner system.
+- **Business contract:** namespace `https://example.org/orders/v1`, operation `GetOrder`, action `urn:example:orders:GetOrder`.
+- **Published external endpoint:** differs across local, staging, and production depending on infrastructure config.
 
-Các địa chỉ `example.org` dưới đây chỉ mang tính minh họa và **không phải endpoint có thể gọi thật**.
+The `example.org` addresses below are illustrative only and **are not live callable endpoints**.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt các URL liên quan tới SOAP: endpoint client gọi, SOAP endpoint của server, URL tải WSDL, địa chỉ trong `soap:address`, URL XSD import và URI của namespace/SOAPAction.
-2. Dùng **Spring Boot externalized configuration** và **Spring profiles** để tách phần chung với thông số local, staging, production.
-3. Bind và kiểm tra cấu hình bằng `@ConfigurationProperties` thay cho rải chuỗi URL trong endpoint/client.
-4. Cấu hình `WebServiceTemplate`, `MessageDispatcherServlet` và công bố WSDL đúng chính sách.
-5. Xử lý reverse proxy, TLS, WS-Security, chứng chỉ, timeout, logging và các lỗi thường gặp khi đổi môi trường.
-6. Thiết kế kiểm thử để phát hiện sai URL và sai hợp đồng trước khi phát hành.
+1. Distinguish SOAP-related URLs: client target endpoint, server SOAP endpoint, WSDL download URL, `soap:address`, XSD import URL, and namespace/SOAPAction URIs.
+2. Use **Spring Boot externalized configuration** and **Spring profiles** to separate shared defaults from local, staging, and production settings.
+3. Bind and validate configuration with `@ConfigurationProperties` instead of scattering URL strings across endpoints/clients.
+4. Configure `WebServiceTemplate`, `MessageDispatcherServlet`, and policy-compliant WSDL publication.
+5. Handle reverse proxies, TLS, WS-Security, certificates, timeouts, logging, and common errors when switching environments.
+6. Design tests catching wrong URLs and contract drift before release.
 
-## 2. Phân biệt những «URL» dễ bị nhầm trong dự án Spring-WS
+## 2. Distinguishing Commonly Confused "URLs" in a Spring-WS Project
 
-Từ «URL dịch vụ» thường bị dùng cho nhiều thứ khác nhau. Trước khi cấu hình phải xác định rõ **vai trò và nguồn chuẩn của từng giá trị**.
+The term "service URL" gets overloaded for very different things. Before configuring, clarify **the role and authoritative source of each value**.
 
-| Giá trị | Ví dụ | Dùng để làm gì? | Có thường đổi theo môi trường? |
+| Value | Example | What Is It For? | Usually Varies by Environment? |
 |---|---|---|---|
-| **Client target URL** | `https://partner-stg.example.org/soap/orders` | `WebServiceTemplate` gửi SOAP POST tới hệ thống đối tác | Có |
-| **Public SOAP endpoint** | `https://soap.example.org/ws` | Hệ thống bên ngoài gửi SOAP POST tới dịch vụ của ta | Có thể |
-| **WSDL document URL** | `https://soap.example.org/ws/orders.wsdl` | Client tải metadata WSDL bằng HTTP GET | Có thể |
-| **WSDL `soap:address location`** | `https://soap.example.org/ws` | Địa chỉ được hợp đồng quảng bá cho một `port` | Phụ thuộc chính sách công bố |
-| **XSD import URL** | `https://soap.example.org/ws/orders.xsd` | Công cụ client lấy schema tham chiếu từ WSDL/XSD | Phụ thuộc cách đóng gói/công bố |
-| **Namespace URI** | `https://example.org/orders/v1` | Xác định QName của XML element/type, WSDL definitions | Thường **không đổi theo môi trường** |
-| **SOAPAction / action URI** | `urn:example:orders:GetOrder` | Định danh ý định SOAP request theo binding | Không tự đổi theo môi trường |
-| **WS-Addressing `wsa:To`** | `https://soap.example.org/ws` | Địa chỉ đích logic trong SOAP Header khi dùng WS-Addressing | Có thể, theo routing/policy |
+| **Client target URL** | `https://partner-stg.example.org/soap/orders` | `WebServiceTemplate` sends SOAP POST to partner system | Yes |
+| **Public SOAP endpoint** | `https://soap.example.org/ws` | External systems send SOAP POST to our service | Possibly |
+| **WSDL document URL** | `https://soap.example.org/ws/orders.wsdl` | Clients fetch WSDL metadata via HTTP GET | Possibly |
+| **WSDL `soap:address location`** | `https://soap.example.org/ws` | Address advertised by the contract for a `port` | Depends on publication policy |
+| **XSD import URL** | `https://soap.example.org/ws/orders.xsd` | Client tools fetch referenced schemas from WSDL/XSD | Depends on packaging/publication |
+| **Namespace URI** | `https://example.org/orders/v1` | Identifies XML element/type QNames and WSDL definitions | Typically **constant across environments** |
+| **SOAPAction / action URI** | `urn:example:orders:GetOrder` | Identifies SOAP request intent per binding | Does not vary by environment |
+| **WS-Addressing `wsa:To`** | `https://soap.example.org/ws` | Logical target address in SOAP Header when using WS-Addressing | Possibly, per routing/policy |
 
-**Cốt lõi:** `https://example.org/orders/v1` là một **XML namespace URI**, không phải URL để `WebServiceTemplate` gọi. Tương tự, `urn:example:orders:GetOrder` là **action** của operation, không phải endpoint HTTP. Đừng thay namespace hoặc SOAPAction khi chuyển staging sang production chỉ để «đồng bộ» với domain.
+**Core principle:** `https://example.org/orders/v1` is an **XML namespace URI**, not a URL for `WebServiceTemplate` to call. Similarly, `urn:example:orders:GetOrder` is an operation **action**, not an HTTP endpoint. Never change namespaces or SOAPAction when moving from staging to production just to "match" the domain.
 
-### Một yêu cầu, hai phía URL khác nhau
+### One Flow, Two Different URL Sides
 
 ```mermaid
 flowchart LR
-  subgraph Inbound["SOAP provider của chúng ta"]
-    Ext["Client doanh nghiệp"] -->|"POST https://soap.example.org/ws"| RP["Reverse proxy"]
-    RP -->|"HTTP nội bộ /ws"| APP["Spring-WS MessageDispatcherServlet"]
+  subgraph Inbound["Our SOAP Provider"]
+    Ext["Enterprise client"] -->|"POST https://soap.example.org/ws"| RP["Reverse proxy"]
+    RP -->|"Internal HTTP /ws"| APP["Spring-WS MessageDispatcherServlet"]
     APP --> EP["@Endpoint: GetOrder"]
     Ext -.->|"GET /ws/orders.wsdl"| RP
   end
-  subgraph Outbound["SOAP client của chúng ta"]
+  subgraph Outbound["Our SOAP Client"]
     APP --> C["WebServiceTemplate"]
-    C -->|"POST partner URL cấu hình riêng"| PARTNER["Đối tác SOAP"]
+    C -->|"POST partner URL from separate config"| PARTNER["SOAP Partner"]
   end
 ```
 
-Có thể một ứng dụng chỉ làm provider hoặc chỉ làm consumer. Bài này đưa cả hai vai trò vào ví dụ để làm rõ **URL inbound công bố** và **URL outbound của client không phải cùng một cấu hình**.
+An application may act purely as provider or purely as consumer. This lesson includes both roles to clarify that **published inbound URLs** and **outbound client URLs are not the same configuration**.
 
-## 3. Quy tắc chia cấu hình: hợp đồng ổn định, hạ tầng thay đổi
+## 3. Configuration Split Rule: Stable Contract, Varying Infrastructure
 
-### 3.1. Những thành phần nên bất biến theo một phiên bản hợp đồng
+### 3.1. Elements That Should Stay Immutable per Contract Version
 
-Với một bản WSDL/XSD đã được phê duyệt, cần kiểm soát:
+For an approved WSDL/XSD, control:
 
-- `targetNamespace`, QName của request/response/fault và thứ tự cấu trúc XML.
-- Operation name, `wsdl:message`, SOAP binding, phiên bản SOAP, SOAPAction được công bố.
-- Ràng buộc XSD như `minOccurs`, `nillable`, enum và định dạng mã nghiệp vụ.
-- Chính sách bảo mật/WS-Security là một phần của hợp đồng tích hợp, nếu có.
+- `targetNamespace`, request/response/fault QNames, and XML element ordering.
+- Operation names, `wsdl:message`, SOAP binding, SOAP version, and published SOAPAction.
+- XSD constraints such as `minOccurs`, `nillable`, enums, and business code formats.
+- Security/WS-Security policies forming part of the integration contract, if any.
 
-Thay đổi các thành phần trên thường phải trải qua review hợp đồng và kiểm thử tương thích. **Profile** không phải cơ chế để tạo nhiều định nghĩa operation khác nhau dưới cùng một version mà các consumer không biết.
+Changing these usually requires contract review and compatibility testing. **Profiles** are not a mechanism to publish different operation definitions under the same version behind consumers' backs.
 
-### 3.2. Những thành phần thường là cấu hình môi trường
+### 3.2. Elements That Typically Belong in Environment Config
 
-| Nhóm | Ví dụ nên externalize |
+| Group | Examples to Externalize |
 |---|---|
 | HTTP runtime | `server.port`, context path, TLS termination, forwarding |
-| Outbound client | URL của partner, connect/read timeout, network proxy |
-| Inbound publication | Có cho phép rewrite `soap:address` theo request/proxy hay không |
-| Security deployment | Truststore, keystore, alias, đường dẫn chứng chỉ, secret từ hệ quản lý bí mật |
-| Diagnostics | Log level, correlation ID, telemetry endpoint, mức che nội dung nhạy cảm |
-| Feature tích hợp | Mở/tắt stub local, lựa chọn endpoint mock được kiểm soát |
+| Outbound client | Partner URL, connect/read timeouts, network proxy |
+| Inbound publication | Whether rewriting `soap:address` per request/proxy is permitted |
+| Security deployment | Truststore, keystore, aliases, certificate paths, secrets from secret managers |
+| Diagnostics | Log levels, correlation IDs, telemetry endpoints, sensitive-content masking |
+| Integration toggles | Enabling/disabling local stubs, controlled mock endpoints |
 
-Lưu ý: `soap:address` **đôi khi** được phép khác nhau theo môi trường, nhưng cũng có các hợp đồng yêu cầu địa chỉ trong WSDL được giữ nguyên. Điều này phải được quyết định bởi chính sách hợp đồng; không tự ý biến đổi WSDL đã ký duyệt.
+Note: `soap:address` is **sometimes** permitted to differ per environment, yet some contracts require the address inside the WSDL to remain fixed. Let contract policy decide; never alter an approved WSDL on a whim.
 
-### 3.3. Nguồn cấu hình và thứ tự ưu tiên
+### 3.3. Configuration Sources and Precedence
 
-Spring Boot hỗ trợ nhiều nguồn cấu hình bên ngoài như `application.yml`, các file `application-<profile>.yml`, biến môi trường, system properties và command-line arguments. Các nguồn có độ ưu tiên theo quy tắc **externalized configuration** của Spring Boot; giá trị có độ ưu tiên cao hơn có thể ghi đè giá trị thấp hơn.
+Spring Boot supports multiple externalized sources such as `application.yml`, `application-<profile>.yml` files, environment variables, system properties, and command-line arguments. Sources follow Spring Boot's **externalized configuration** precedence rules; higher-precedence values override lower-precedence ones.
 
-Thực hành phù hợp là:
+Good practices:
 
-1. File chung giữ **cấu trúc cấu hình, default không nhạy cảm và tên property**.
-2. Profile local chứa địa chỉ mock/service chạy trên máy phát triển.
-3. Staging và production lấy endpoint được cấp từ môi trường triển khai hoặc hệ quản lý cấu hình; không cần rebuild JAR.
-4. Secret và password đến từ secret manager/Kubernetes Secret/vault hoặc cơ chế quản lý bí mật tương đương.
-5. Cấu hình bắt buộc phải được kiểm tra **ngay khi khởi động**, tránh để lỗi chỉ xuất hiện ở lần gọi SOAP đầu tiên.
+1. Keep **property structure, non-sensitive defaults, and property names** in the base file.
+2. Put local mock/service addresses in the `local` profile.
+3. Supply staging and production endpoints from the deployment environment or config server without rebuilding the JAR.
+4. Load secrets and passwords from a secret manager/Kubernetes Secret/vault or equivalent mechanism.
+5. Validate required settings **at startup** so errors never wait until the first live SOAP call.
 
-Không sử dụng nhiều profile chồng nhau một cách ngẫu nhiên. Nếu đồng thời kích hoạt `local,prod`, một giá trị có thể bị override theo thứ tự khiến hệ thống gọi sai đích. Mỗi bản triển khai cần quy định một **tập profile hợp lệ** và phát hiện profile xung đột trong pipeline hoặc bootstrap nếu cần.
+Never combine overlapping profiles haphazardly. Activating `local,prod` simultaneously can cause ordering overrides that point production at the wrong target. Every deployment should define a **valid profile set** and reject conflicting combinations in CI or bootstrap if needed.
 
-## 4. Gợi ý cấu trúc dự án Spring-WS
+## 4. Recommended Spring-WS Project Structure
 
-Một cấu trúc khởi đầu gọn cho ví dụ:
+A clean starter structure for the example:
 
 ```text
 orders-soap/
-  pom.xml                         (hoặc build.gradle)
+  pom.xml                         (or build.gradle)
   src/
     main/
       java/org/example/orders/
@@ -130,7 +130,7 @@ orders-soap/
         service/
           OrdersService.java
         contract/
-          ...                    (JAXB được sinh từ XSD)
+          ...                    (JAXB generated from XSD)
       resources/
         application.yml
         application-local.yml
@@ -142,22 +142,22 @@ orders-soap/
           orders.xsd
     test/
       java/
-        ...                      (test cấu hình và contract)
+        ...                      (config and contract tests)
 ```
 
-Đây là **sơ đồ minh họa**, không yêu cầu tạo các file phụ trong bài học. Phần `contract/` có thể nằm dưới thư mục build sinh mã, phụ thuộc plugin JAXB/XJC. Tránh chỉnh trực tiếp class JAXB được sinh: khi cần đổi wire format, sửa XSD/hợp đồng theo quy trình kiểm soát thay đổi rồi sinh lại.
+This is an **illustrative layout**, not a requirement to create extra files during this lesson. `contract/` may live in the build's generated-sources directory depending on your JAXB/XJC plugin. Avoid editing generated JAXB classes directly: to change wire format, update the XSD/contract via change control and regenerate.
 
-Với Spring Boot 3.x và Spring-WS 4.x, nhóm dependency thường cần gồm **Spring Web Services starter**, JAXB runtime/tooling tương thích với `jakarta.xml.bind`, **validation starter** nếu dùng `jakarta.validation`, cùng test starter/Spring-WS test. Không trộn thư viện `javax.xml.bind` của stack cũ với `jakarta.xml.bind` của stack mới. Phiên bản cụ thể cần khớp Spring Boot BOM và yêu cầu dự án; không đặt version ngẫu nhiên cho từng dependency.
+With Spring Boot 3.x and Spring-WS 4.x, dependencies typically include the **Spring Web Services starter**, `jakarta.xml.bind`-compatible JAXB runtime/tooling, the **validation starter** if using `jakarta.validation`, plus test starters/Spring-WS test. Never mix legacy `javax.xml.bind` with modern `jakarta.xml.bind`. Pin specific versions via the Spring Boot BOM and project policy rather than picking random per-dependency versions.
 
-## 5. Tách cấu hình bằng `application.yml` và profile
+## 5. Splitting Configuration with `application.yml` and Profiles
 
-Ví dụ bên dưới minh họa **một cấu trúc thuộc tính duy nhất** để cả provider và client đọc nhất quán:
+The examples below illustrate **one unified property schema** read consistently by both provider and client:
 
-- `app.soap.publisher.transform-wsdl-locations` điều khiển có thay `soap:address` theo request khi công bố WSDL hay không.
-- `app.soap.partner.endpoint` là HTTP URL **outbound** mà SOAP client gọi.
-- `app.soap.partner.connect-timeout` và `read-timeout` là thời gian chờ của HTTP transport.
+- `app.soap.publisher.transform-wsdl-locations` controls whether `soap:address` is rewritten per request when serving WSDL.
+- `app.soap.partner.endpoint` is the **outbound** HTTP URL called by the SOAP client.
+- `app.soap.partner.connect-timeout` and `read-timeout` are HTTP transport timeouts.
 
-### 5.1. File chung: `application.yml`
+### 5.1. Base File: `application.yml`
 
 ```yaml
 spring:
@@ -177,11 +177,11 @@ app:
       read-timeout: ${PARTNER_READ_TIMEOUT:10s}
 ```
 
-Trong cấu hình này, `${PARTNER_SOAP_URL}` là **placeholder bắt buộc** khi không có profile nào override property. Nếu thiếu giá trị, ứng dụng cần báo lỗi cấu hình lúc bind khởi động. Điều đó giúp phát hiện deployment chưa được cấp endpoint, tránh âm thầm fallback sang staging.
+In this config, `${PARTNER_SOAP_URL}` is a **mandatory placeholder** whenever no active profile overrides the property. If omitted, the app fails configuration binding at startup. This catches unprovisioned deployments immediately instead of silently falling back to staging.
 
-Không đặt `PARTNER_SOAP_URL` mặc định là một URL production hoặc staging cố định trong file chung: thiếu cấu hình phải được nhìn thấy rõ thay vì dẫn request đến môi trường ngoài dự kiến.
+Never set `PARTNER_SOAP_URL` in the shared base file to default to a fixed production or staging URL: missing config must fail loudly rather than routing traffic to an unintended environment.
 
-### 5.2. Profile phát triển: `application-local.yml`
+### 5.2. Development Profile: `application-local.yml`
 
 ```yaml
 app:
@@ -198,9 +198,9 @@ logging:
     org.springframework.ws: DEBUG
 ```
 
-Local sử dụng một SOAP stub/test server ở cổng 9090. Đây là endpoint **minh họa**, cần khởi chạy hoặc thay thế bằng mock thực trong bài thực hành. DEBUG phù hợp lúc phát triển, nhưng không nên tự động bật logging toàn bộ nội dung SOAP chứa dữ liệu thật hoặc header WS-Security.
+Local targets a SOAP stub/test server on port 9090. This endpoint is **illustrative** and must be started or replaced with a real mock during practice. `DEBUG` suits local development, yet never turn on full SOAP body/WS-Security header logging against real data.
 
-### 5.3. Profile tích hợp: `application-staging.yml`
+### 5.3. Integration Profile: `application-staging.yml`
 
 ```yaml
 app:
@@ -212,9 +212,9 @@ server:
   forward-headers-strategy: framework
 ```
 
-Ở ví dụ này, staging **cho phép** rewrite địa chỉ trong WSDL và hạ tầng staging có reverse proxy đáng tin. Outbound `app.soap.partner.endpoint` vẫn lấy từ biến `PARTNER_SOAP_URL` của deployment. Phần `forward-headers-strategy` chỉ phù hợp nếu proxy đã kiểm soát, thay thế/xóa header do client ngoài gửi và cung cấp `Forwarded` hoặc `X-Forwarded-*` đúng. Nếu hệ thống không có proxy đáng tin, không nên bật xử lý forwarded headers chỉ để «sửa» URL.
+Here, staging **permits** WSDL address rewriting and runs behind a trusted reverse proxy. Outbound `app.soap.partner.endpoint` still comes from the deployment's `PARTNER_SOAP_URL` variable. `forward-headers-strategy` is safe only when the proxy is controlled, strips/overwrites client-supplied headers, and sends accurate `Forwarded` or `X-Forwarded-*` headers. Without a trusted proxy, never enable forwarded header processing just to "fix" URLs.
 
-### 5.4. Profile sản xuất: `application-prod.yml`
+### 5.4. Production Profile: `application-prod.yml`
 
 ```yaml
 app:
@@ -227,28 +227,28 @@ logging:
     org.springframework.ws: INFO
 ```
 
-Ở ví dụ này, production dùng **WSDL có địa chỉ công khai được phê duyệt**, nên không rewrite. Nếu kiến trúc production yêu cầu rewrite, phải thay chính sách theo hợp đồng và kiểm thử qua URL công khai trước khi phát hành. `PARTNER_SOAP_URL` trong production được cấp qua deployment environment/secret store; không commit chuỗi chứa credential vào source.
+Here, production uses a **WSDL containing the approved public address**, so rewriting is off. If production architecture requires rewriting, align the policy with the contract and test through the public URL before release. `PARTNER_SOAP_URL` in production is injected by the deployment environment/secret store; never commit credential-bearing URLs to source control.
 
-### 5.5. Bảng giá trị thực tế giữa các môi trường
+### 5.5. Cross-Environment Value Matrix
 
-| Thuộc tính | Local | Staging | Production |
+| Property | Local | Staging | Production |
 |---|---|---|---|
 | `SPRING_PROFILES_ACTIVE` | `local` | `staging` | `prod` |
-| `server.port` | `8080` | Port container nội bộ | Port container nội bộ |
-| `PARTNER_SOAP_URL` | Local mock `http://localhost:9090/ws` | URL đối tác staging được cấp | URL đối tác production được cấp |
-| `transform-wsdl-locations` | `false` | `true` nếu contract cho phép | `false` theo ví dụ hợp đồng cố định |
-| Xác thực/TLS | Có thể dùng mock/stub an toàn | Cert/CA staging | Cert/CA production |
-| Log payload | Chỉ bật cục bộ khi dữ liệu giả và đã che | Hạn chế | Hạn chế nghiêm ngặt |
+| `server.port` | `8080` | Internal container port | Internal container port |
+| `PARTNER_SOAP_URL` | Local mock `http://localhost:9090/ws` | Provisioned staging partner URL | Provisioned production partner URL |
+| `transform-wsdl-locations` | `false` | `true` if contract allows | `false` per fixed-contract example |
+| Auth / TLS | Safe mock/stub permitted | Staging certs/CA | Production certs/CA |
+| Payload logging | Local only with masked synthetic data | Restricted | Strictly restricted |
 
-Chú ý: `localhost` **bên trong container** là chính container đó, không phải máy host hoặc container đối tác. Khi chạy Docker Compose/Kubernetes, cần dùng tên service, DNS hoặc endpoint được hạ tầng cấp, thay vì sao chép URL local vào deployment.
+Note: `localhost` **inside a container** refers to that container itself, not the host machine or a partner container. Under Docker Compose/Kubernetes, use service names, DNS, or infrastructure-provided endpoints instead of copying local URLs into deployments.
 
-## 6. Bind cấu hình theo kiểu dữ liệu và kiểm tra lúc khởi động
+## 6. Type-Safe Configuration Binding and Startup Validation
 
-Đọc chuỗi rải rác bằng `@Value("${...}")` có thể hoạt động với vài property, nhưng dự án có nhiều URL và timeout sẽ khó kiểm tra tính nhất quán. Spring Boot hỗ trợ `@ConfigurationProperties` để bind các thuộc tính liên quan vào một object có kiểu rõ ràng.
+Scattering `@Value("${...}")` strings may work for a couple of properties, yet makes consistency checks brittle as URLs and timeouts grow. Spring Boot provides `@ConfigurationProperties` to bind related settings into a typed object.
 
-### 6.1. Định nghĩa `SoapProperties`
+### 6.1. Defining `SoapProperties`
 
-Ví dụ dùng Java record, Spring Boot 3.x và Bean Validation:
+Example using a Java record, Spring Boot 3.x, and Bean Validation:
 
 ```java
 package org.example.orders.config;
@@ -278,7 +278,7 @@ public record SoapProperties(
 }
 ```
 
-Kích hoạt binding bằng một trong các cơ chế được Spring Boot hỗ trợ, ví dụ:
+Enable binding using one of Spring Boot's supported mechanisms, for example:
 
 ```java
 package org.example.orders;
@@ -297,13 +297,13 @@ public class OrdersSoapApplication {
 }
 ```
 
-Không cần đồng thời bật cả `@ConfigurationPropertiesScan` và `@EnableConfigurationProperties` cho cùng record. Binding dùng **relaxed property naming**, nên YAML `transform-wsdl-locations` được ánh xạ sang field Java `transformWsdlLocations`.
+Do not enable both `@ConfigurationPropertiesScan` and `@EnableConfigurationProperties` for the same record. Binding uses **relaxed property naming**, mapping YAML `transform-wsdl-locations` to Java field `transformWsdlLocations`.
 
-**Điều kiện để validation hoạt động:** cần có Bean Validation provider tương thích (ví dụ dependency `spring-boot-starter-validation` trong Boot 3). `@NotBlank`/`@NotNull` phát hiện thiếu giá trị, nhưng **chưa chứng minh endpoint URL hợp lệ**. Cần kiểm tra thêm scheme, host, userinfo và quy tắc bảo mật.
+**Condition for validation to run:** a compatible Bean Validation provider is required (e.g., `spring-boot-starter-validation` in Boot 3). `@NotBlank`/`@NotNull` catch missing values, yet **do not prove an endpoint URL is valid**. Validate scheme, host, userinfo, and security constraints separately.
 
-### 6.2. Kiểm tra URL và timeout trước khi tạo client
+### 6.2. Validating URLs and Timeouts Before Creating the Client
 
-Ví dụ một helper chỉ chấp nhận endpoint HTTP(S) có host:
+Example helper accepting only HTTP(S) endpoints with a host:
 
 ```java
 import java.net.URI;
@@ -339,17 +339,17 @@ public final class EndpointChecks {
 }
 ```
 
-Có thể gọi helper trong constructor hoặc bean factory của client để **fail fast**. Trong production, thường còn cần ràng buộc `https` bắt buộc, hostname/domain nằm trong danh sách được phép và chứng chỉ tin cậy. Các quyết định này thuộc chính sách triển khai; không nên cấm `http://localhost` cho stub local nếu môi trường local đã được xác định là không chứa dữ liệu thật.
+Call this helper in the client's constructor or bean factory to **fail fast**. In production, you will often also enforce `https`, allowlisted hostnames/domains, and trusted certificates. Those rules belong to deployment policy; do not block `http://localhost` for local stubs if the local environment strictly uses synthetic data.
 
-**Không đặt username/password trong URL** như `https://user:password@host/ws`. URI parser có thể chấp nhận userinfo, nhưng thông tin đó dễ bị lộ qua exception, monitoring và log, đồng thời không thay thế cấu hình xác thực SOAP/TLS đúng cách.
+**Never embed username/password in URLs** such as `https://user:password@host/ws`. URI parsers may accept userinfo, yet credentials leak via exceptions, monitoring, and logs, and are no substitute for proper SOAP/TLS authentication.
 
-## 7. Cấu hình SOAP client outbound bằng `WebServiceTemplate`
+## 7. Configuring an Outbound SOAP Client with `WebServiceTemplate`
 
-Đối tượng **`WebServiceTemplate`** thường được dùng để marshal request JAXB, gửi SOAP request qua HTTP và unmarshal response. Điểm quan trọng trong quản lý môi trường là **địa chỉ gọi phải đến từ cấu hình**, không nằm cứng trong service code.
+**`WebServiceTemplate`** marshals JAXB requests, sends SOAP requests over HTTP, and unmarshals responses. The key to environment management is that **target addresses must come from configuration**, never hardcoded in service code.
 
-### 7.1. Cấu hình marshaller và template
+### 7.1. Configuring Marshaller and Template
 
-Giả định JAXB classes đã sinh từ XSD hợp đồng nằm trong package `org.example.orders.contract`:
+Assuming contract JAXB classes live in package `org.example.orders.contract`:
 
 ```java
 package org.example.orders.config;
@@ -380,11 +380,11 @@ public class SoapClientConfig {
 }
 ```
 
-Đây là cấu hình tối thiểu minh họa **XML mapping**. Để timeout `connectTimeout`/`readTimeout` thực sự có hiệu lực, cần cấu hình **HTTP message sender** của `WebServiceTemplate` theo API và phiên bản Spring-WS/HTTP client đang dùng. Việc chỉ khai báo hai timeout trong YAML **chưa tự động tác động** lên transport SOAP. Tương tự, TLS truststore, mTLS, HTTP proxy và authentication phải được cấu hình ở tầng transport phù hợp.
+This minimal setup illustrates **XML mapping**. For `connectTimeout`/`readTimeout` to actually take effect, configure an **HTTP message sender** on `WebServiceTemplate` matching your Spring-WS/HTTP client APIs. Declaring two timeouts in YAML **does not automatically affect** SOAP transport. Likewise, configure TLS truststores, mTLS, HTTP proxies, and authentication at the appropriate transport layer.
 
-Nếu dự án có nhiều SOAP partners, nên đặt tên riêng từng `WebServiceTemplate` hoặc dùng `@Qualifier` để tránh inject nhầm template.
+If a project calls multiple SOAP partners, name each `WebServiceTemplate` distinctly or use `@Qualifier` to avoid injecting the wrong template.
 
-### 7.2. Dùng URL từ properties tại thời điểm gọi
+### 7.2. Using the URL from Properties at Call Time
 
 ```java
 package org.example.orders.client;
@@ -433,37 +433,37 @@ public class PartnerOrdersClient {
 }
 ```
 
-Đoạn này giả định generator tạo JAXB root classes có thể marshal và unmarshal trực tiếp, đồng thời project đã có marshaller mapping thích hợp. Nếu root được tạo qua `JAXBElement`/`ObjectFactory`, phải bọc request và giải bọc response theo generated model; tránh ép kiểu trực tiếp như ví dụ khi không phù hợp.
+This snippet assumes the generator produces root JAXB classes that marshal/unmarshal directly with a configured marshaller mapping. If root elements use `JAXBElement`/`ObjectFactory`, wrap requests and unwrap responses per the generated model rather than casting directly.
 
-Phần **`ACTION`** đến từ WSDL binding nên được quản lý cùng hợp đồng, không gắn vào URL môi trường. Đối với SOAP 1.1, `SoapActionCallback` đặt SOAPAction phù hợp; với SOAP 1.2, message factory/binding và cơ chế action phải được kiểm chứng riêng bằng HTTP capture. Callback không tự chuyển SOAP version.
+**`ACTION`** comes from the WSDL binding and belongs with the contract, not environment URLs. For SOAP 1.1, `SoapActionCallback` sets the matching `SOAPAction`; for SOAP 1.2, verify the message factory/binding and action mechanism separately via HTTP capture. The callback does not switch SOAP versions by itself.
 
-**Điểm thiếu có chủ đích của ví dụ tối thiểu:** helper kiểm tra timeout, nhưng template chưa cài HTTP sender để áp dụng timeout. Đây là một việc triển khai bắt buộc trước khi dùng production. Không đánh dấu hoàn thành chỉ vì properties được bind đúng và helper đã chạy.
+**Intentional gap in this minimal example:** the helper validates timeouts, yet the template has no HTTP sender wired to enforce them. Wiring the HTTP sender is mandatory before production use. Never consider configuration complete just because properties bind and validation helpers run.
 
-### 7.3. Có thể cấu hình default URI của template không?
+### 7.3. Can You Configure a Default URI on the Template?
 
-Có. Ví dụ:
+Yes. For example:
 
 ```java
 template.setDefaultUri(properties.partner().endpoint());
 ```
 
-Khi đó client có thể dùng overload `marshalSendAndReceive(request, callback)` không truyền URI mỗi lần. Chọn một trong hai cách tùy mô hình:
+The client can then call the `marshalSendAndReceive(request, callback)` overload without passing the URI on every call. Pick the pattern fitting your model:
 
-- **Đối tác cố định cho một client:** cấu hình `defaultUri` từ properties và gọi qua template.
-- **Đối tác/môi trường được chọn theo nghiệp vụ:** truyền URI cho từng lần gọi, nhưng phải lấy từ **danh sách endpoint được phép**, không nhận URL tùy ý từ người dùng cuối để tránh server-side request forgery (SSRF).
+- **One fixed partner per client:** set `defaultUri` from properties and invoke via template.
+- **Partner/environment chosen dynamically per business rule:** pass the URI per call, drawing strictly from an **allowlisted endpoint set**—never accept arbitrary URLs from end users to prevent server-side request forgery (SSRF).
 
-Thay URL đích không đòi sửa JAXB class nếu XSD/WSDL contract giữ nguyên. Tuy nhiên, URL mới có thể dùng chính sách TLS, certificate, WS-Security hoặc SOAP binding khác, nên vẫn cần kiểm thử trên môi trường đích.
+Changing the target URL does not require editing JAXB classes if the XSD/WSDL contract stays intact. However, the new URL may enforce different TLS, certificates, WS-Security, or SOAP bindings, so re-test against the target environment.
 
-## 8. Cấu hình SOAP provider và URL WSDL được công bố
+## 8. Configuring the SOAP Provider and Exposed WSDL URL
 
-Khi đóng vai trò provider, Spring-WS thường có `MessageDispatcherServlet` tiếp nhận SOAP POST và phục vụ metadata WSDL/XSD. Hai URL phải được phân biệt:
+Acting as a provider, Spring-WS uses `MessageDispatcherServlet` to accept SOAP POSTs and serve WSDL/XSD metadata. Distinguish two URLs:
 
-- **WSDL URL:** trình duyệt/client dùng HTTP GET, ví dụ `/ws/orders.wsdl`.
-- **SOAP endpoint:** client gửi SOAP POST, ví dụ `/ws` nếu WSDL có `soap:address location="/ws"` hoặc địa chỉ public tương ứng.
+- **WSDL URL:** fetched by browsers/clients via HTTP GET, e.g. `/ws/orders.wsdl`.
+- **SOAP endpoint:** where clients send SOAP POSTs, e.g. `/ws` if WSDL has `soap:address location="/ws"` or the corresponding public address.
 
-### 8.1. Công bố WSDL tĩnh đã phê duyệt
+### 8.1. Exposing an Approved Static WSDL
 
-Nếu đối tác yêu cầu đúng bản `orders.wsdl` đã được phê duyệt, dùng `SimpleWsdl11Definition`:
+If partners require the exact approved `orders.wsdl`, use `SimpleWsdl11Definition`:
 
 ```java
 package org.example.orders.config;
@@ -506,18 +506,18 @@ public class SoapServerConfig {
 }
 ```
 
-Với cấu hình trên và context path mặc định:
+With this configuration and default context path:
 
-- Bean `orders` thường được phục vụ ở `GET /ws/orders.wsdl`.
-- SOAP POST thường đi qua mapping `/ws/*`, với URL thực phụ thuộc `soap:address`/reverse proxy.
-- Khi `transformWsdlLocations=false`, địa chỉ trong static WSDL được giữ theo tài liệu nguồn.
-- Khi `transformWsdlLocations=true`, Spring-WS có thể biến đổi location trong WSDL theo request hiện tại. Điều này chỉ nên bật khi hợp đồng cho phép, và phải kiểm tra URL thực trả về.
+- Bean `orders` is typically served at `GET /ws/orders.wsdl`.
+- SOAP POSTs route through `/ws/*`, with actual external URLs governed by `soap:address`/reverse proxies.
+- When `transformWsdlLocations=false`, addresses inside the static WSDL remain as authored.
+- When `transformWsdlLocations=true`, Spring-WS can rewrite WSDL locations based on incoming requests. Enable this only when allowed by contract, and inspect the actual returned URL.
 
-**Không kết luận** servlet mapping `/ws/*` tự quyết định chính xác tất cả các địa chỉ trong WSDL: file WSDL vẫn có thể công bố một `soap:address` độc lập. Nếu thử local bằng file WSDL production, client cần override endpoint URL hoặc dùng bản hợp đồng dành riêng cho môi trường theo quy trình phê duyệt.
+**Never assume** servlet mapping `/ws/*` alone dictates every address inside a static WSDL: the WSDL file can advertise a separate `soap:address`. When testing locally with a production WSDL, clients must override the endpoint URL or use an environment-specific contract artifact per approval policy.
 
-### 8.2. Nếu WSDL sinh từ XSD
+### 8.2. Generating WSDL from XSD
 
-Khi hợp đồng được quản lý ở dạng XSD và nhóm cho phép Spring-WS sinh WSDL, có thể dùng `DefaultWsdl11Definition`:
+When the contract is authored as XSD and the team allows Spring-WS to generate the WSDL, use `DefaultWsdl11Definition`:
 
 ```java
 @Bean(name = "orders")
@@ -532,47 +532,47 @@ public DefaultWsdl11Definition ordersWsdl(XsdSchema ordersSchema) {
 }
 ```
 
-Đây là **lựa chọn thay thế** bean `SimpleWsdl11Definition` ở mục 8.1, không đăng ký cả hai bean cùng tên `orders`. Khi sinh WSDL, phải kiểm tra snapshot đã công bố, SOAPAction, request/response naming convention và tính tương thích. Đừng để tên Java method hoặc môi trường thay đổi hợp đồng ngoài dự kiến.
+This is an **alternative** to the `SimpleWsdl11Definition` bean in section 8.1—never register both beans under the same name `orders`. When generating WSDLs, verify the exposed snapshot, SOAPAction, request/response naming conventions, and compatibility. Never let Java method names or environment config alter the contract unexpectedly.
 
-## 9. Reverse proxy, hostname công khai và `soap:address`
+## 9. Reverse Proxies, Public Hostnames, and `soap:address`
 
-Trong production, SOAP provider thường nhận request qua load balancer hoặc API gateway:
+In production, SOAP providers typically sit behind a load balancer or API gateway:
 
 ```text
-Client đối tác
+Partner client
   -> https://soap.example.org/ws/orders.wsdl
   -> HTTPS reverse proxy / gateway
   -> http://orders-service:8080/ws/orders.wsdl
 
-Client đối tác
+Partner client
   -> https://soap.example.org/ws         (SOAP POST)
   -> HTTPS reverse proxy / gateway
   -> http://orders-service:8080/ws
 ```
 
-Vấn đề xuất hiện khi ứng dụng xây `soap:address` dựa vào URL nội bộ `http://orders-service:8080/ws` thay vì URL bên ngoài. Client tải được WSDL nhưng code được sinh ra lại gọi hostname nội bộ không tồn tại trong mạng đối tác.
+Problems occur when the app constructs `soap:address` from the internal URL `http://orders-service:8080/ws` instead of the external URL. Clients download the WSDL, generate code, and attempt to connect to an internal hostname unreachable from the partner network.
 
-### 9.1. Hai chính sách quản lý address
+### 9.1. Two Address Management Policies
 
-**Chính sách A — địa chỉ cố định trong WSDL đã phê duyệt**
+**Policy A — Fixed address in approved WSDL**
 
-- File `orders.wsdl` chứa `soap:address location="https://soap.example.org/ws"`.
-- Giữ `transformWsdlLocations=false`.
-- Proxy route đến đúng endpoint nội bộ.
-- Test xác nhận tài liệu GET được công bố vẫn có address chính xác như bản đã phê duyệt.
+- `orders.wsdl` declares `soap:address location="https://soap.example.org/ws"`.
+- Keep `transformWsdlLocations=false`.
+- Proxy routes traffic to the internal endpoint.
+- Tests confirm GET WSDL returns the exact approved address.
 
-**Chính sách B — address thay đổi có kiểm soát theo môi trường**
+**Policy B — Controlled environment-specific address**
 
-- Hợp đồng cho phép thay hostname/scheme/port/path của `soap:address` mà vẫn giữ operation và XML contract.
-- Bật `transformWsdlLocations=true` với `MessageDispatcherServlet`.
-- Proxy gửi các forwarded headers được chuẩn hóa, ứng dụng xử lý chúng theo cấu hình phù hợp.
-- Test từ mạng ngoài chứng minh WSDL quảng bá đúng URL public của **từng** môi trường.
+- Contract permits changing hostname/scheme/port/path of `soap:address` while preserving operations and XML contract.
+- Enable `transformWsdlLocations=true` on `MessageDispatcherServlet`.
+- Proxy sends standardized forwarded headers, and the app processes them per configuration.
+- External network tests confirm WSDL advertises the exact public URL of **each** environment.
 
-Nếu file WSDL được xác thực bằng checksum hoặc ký số byte-for-byte, mọi rewrite sẽ thay đổi bytes; cần xác định chính sách chữ ký/phê duyệt và không âm thầm đổi nội dung. Ngay cả khi chỉ đổi `soap:address`, client có thể bị ảnh hưởng bởi TLS, firewall hoặc chính sách mạng.
+If the WSDL is checksum-verified or byte-signed, any rewrite changes bytes; respect signature/approval policies and never silently mutate content. Even changing `soap:address` alone can affect clients via TLS, firewalls, or network policies.
 
-### 9.2. Forwarded headers phải đến từ proxy đáng tin
+### 9.2. Forwarded Headers Must Come from Trusted Proxies
 
-Reverse proxy có thể gửi:
+Reverse proxies may send:
 
 ```http
 X-Forwarded-Proto: https
@@ -580,25 +580,25 @@ X-Forwarded-Host: soap.example.org
 X-Forwarded-Port: 443
 ```
 
-hoặc HTTP `Forwarded` theo chuẩn tương ứng. Cấu hình Spring Boot có thể sử dụng:
+or the standard HTTP `Forwarded` header. Spring Boot can enable:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Tuy nhiên, forwarded headers có thể bị **giả mạo** nếu proxy chuyển nguyên header do client bên ngoài tự đặt. Chỉ tin dữ liệu này khi:
+However, forwarded headers can be **spoofed** if a proxy forwards client-supplied headers verbatim. Trust these headers only when:
 
-1. Proxy/gateway thay thế hoặc xóa header không đáng tin trước khi chuyển tiếp.
-2. Backend chỉ nhận request qua các điểm vào tin cậy.
-3. Hostname, scheme và prefix công khai được kiểm tra trong staging/integration test.
-4. Hệ thống tránh tạo WSDL quảng bá một host do người gửi HTTP tự quyết định.
+1. The proxy/gateway strips or overwrites untrusted client headers before forwarding.
+2. Backend instances accept requests strictly from trusted ingress points.
+3. Public hostname, scheme, and path prefix are verified in staging/integration tests.
+4. The system prevents generating WSDLs pointing to attacker-chosen hosts.
 
-Khi gateway thay đổi prefix (ví dụ public `/api/soap` thành internal `/ws`), cần kiểm tra cả path và context path. Việc bật `forward-headers-strategy` không bảo đảm mọi cấu hình path rewrite đều tự động khớp; hãy tải WSDL **qua URL public** và đối chiếu `soap:address`, không chỉ thử với localhost.
+When a gateway rewrites path prefixes (e.g. public `/api/soap` to internal `/ws`), verify both path and context path. Enabling `forward-headers-strategy` does not guarantee arbitrary path rewrites align automatically; fetch the WSDL **through the public URL** and check `soap:address`, never test only on localhost.
 
-### 9.3. Trường hợp WSDL import XSD bên ngoài
+### 9.3. When WSDL Imports External XSDs
 
-Ví dụ:
+Example:
 
 ```xml
 <xs:import
@@ -606,23 +606,23 @@ Ví dụ:
     schemaLocation="orders.xsd"/>
 ```
 
-Nếu WSDL được tải từ `https://soap.example.org/ws/orders.wsdl`, client thường giải quyết relative location thành `https://soap.example.org/ws/orders.xsd`. Vì vậy, service phải **công bố đúng schema URL** hoặc cung cấp catalog/gói offline; không thể giả định file `src/main/resources/xsd/orders.xsd` tự có thể tải qua mạng.
+If WSDL is fetched from `https://soap.example.org/ws/orders.wsdl`, clients normally resolve the relative location to `https://soap.example.org/ws/orders.xsd`. Therefore, the service must **expose the schema URL properly** or provide offline bundles/catalogs; never assume `src/main/resources/xsd/orders.xsd` is automatically fetchable over the network.
 
-Spring-WS có thể phục vụ `XsdSchema` bean qua servlet và hỗ trợ biến đổi một số schema locations tùy cấu hình. Khi áp dụng, phải kiểm tra toàn bộ cây `xs:include`/`xs:import`, `wsdl:import` và cơ chế rewrite; tránh chỉ kiểm tra duy nhất file WSDL gốc.
+Spring-WS can serve `XsdSchema` beans via the servlet and rewrite certain schema locations depending on config. Always test the entire `xs:include`/`xs:import` and `wsdl:import` tree plus location rewriting rather than inspecting only the root WSDL file.
 
-## 10. TLS, WS-Security và chứng chỉ theo môi trường
+## 10. TLS, WS-Security, and Certificates by Environment
 
-Thông tin bảo mật thường có phần **ổn định theo hợp đồng** và phần **biến động theo môi trường**:
+Security settings usually have a **contract-stable part** and an **environment-varying part**:
 
-| Nội dung | Gần hợp đồng | Gần triển khai |
+| Aspect | Closer to Contract | Closer to Deployment |
 |---|---|---|
-| Dịch vụ yêu cầu HTTPS/mTLS | Chính sách xác thực và bảo mật kết nối | Host, port, CA, client cert, truststore |
-| WS-Security signing/encryption | Element phải ký/mã hóa, thuật toán/profile chấp nhận | Key alias, certificate chain, keystore, secrets |
-| Timestamp/replay | Quy tắc chấp nhận, tolerance theo policy | Đồng bộ đồng hồ, retention/cache và giám sát |
-| Authorization | Quy tắc quyền theo operation/role | Mapping client identity, quyền theo tenant/môi trường |
-| Endpoint URL | Phân biệt port/service hợp đồng | DNS và route thực tế theo môi trường |
+| HTTPS/mTLS requirement | Auth and transport security policy | Host, port, CA, client cert, truststore |
+| WS-Security signing/encryption | Elements to sign/encrypt, accepted algorithms/profiles | Key alias, certificate chain, keystore, secrets |
+| Timestamp/replay | Acceptance rules, policy tolerance | Clock sync, retention/cache, and monitoring |
+| Authorization | Operation/role authorization rules | Client identity mapping, tenant/environment permissions |
+| Endpoint URL | Logical contract port/service identity | Environment-specific DNS and routes |
 
-Không nên đưa password keystore, private key hoặc token thật vào `application-prod.yml`. Tên property có thể xuất hiện trong YAML, còn giá trị do môi trường triển khai cung cấp:
+Never put real keystore passwords, private keys, or tokens into `application-prod.yml`. Property keys may live in YAML while values are injected by the runtime environment:
 
 ```yaml
 app:
@@ -634,124 +634,124 @@ app:
       trust-store-password: ${SOAP_TRUSTSTORE_PASSWORD}
 ```
 
-Đây là **ví dụ một cấu trúc property bảo mật có thể bổ sung**; record `SoapProperties` ở mục 6 mới chỉ mô hình hóa `publisher` và `partner`. Muốn cấu hình này có hiệu lực, phải mở rộng cấu hình typed properties, wiring TLS transport/mTLS hoặc `Wss4jSecurityInterceptor` và test tương ứng. Việc đặt property trong YAML tự nó **không tự bật TLS client authentication hay WS-Security**.
+This shows **example security properties you can add**; the `SoapProperties` record in section 6 modeled only `publisher` and `partner`. To make these settings take effect, extend typed properties, wire TLS transport/mTLS or `Wss4jSecurityInterceptor`, and write corresponding tests. Placing properties in YAML **does not automatically enable TLS client authentication or WS-Security**.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Staging và production dùng **chứng chỉ/khóa tách biệt**; chỉ trust CA được phê duyệt.
-- Kiểm tra certificate expiry, hostname verification, certificate chain và quy trình luân chuyển khóa.
-- Không tắt hostname verification hoặc certificate validation để «chữa» lỗi môi trường.
-- Không log chuỗi chứa password, private key, token WS-Security hoặc nguyên văn SOAP Header nhạy cảm.
-- Nếu URL chuyển từ `https://partner.example.org` sang hostname khác, phải kiểm tra lại chứng chỉ và trust policy dù XML contract không đổi.
-- Mã xử lý SOAP Fault nên che thông tin nội bộ, nhưng vẫn có correlation ID đủ để truy vết.
+- Staging and production use **separate certificates/keys**; trust only approved CAs.
+- Monitor certificate expiration, hostname verification, certificate chains, and key rotation procedures.
+- Never disable hostname verification or certificate validation to "work around" environment errors.
+- Never log strings containing passwords, private keys, WS-Security tokens, or raw sensitive SOAP Headers.
+- When a URL switches from `https://partner.example.org` to another hostname, re-verify certificates and trust policies even when the XML contract is unchanged.
+- SOAP Fault handlers should hide internal details while keeping a correlation ID for tracing.
 
-## 11. Khởi động theo profile và kiểm tra thông số đã nạp
+## 11. Starting with a Profile and Verifying Loaded Settings
 
-### 11.1. Chọn profile đúng môi trường
+### 11.1. Selecting the Right Environment Profile
 
-Trong shell POSIX, ví dụ local:
+In a POSIX shell, e.g. local:
 
 ```bash
 SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run
 ```
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = 'local'
 .\mvnw.cmd spring-boot:run
 ```
 
-Trong deployment staging:
+In staging deployment:
 
 ```text
 SPRING_PROFILES_ACTIVE=staging
 PARTNER_SOAP_URL=https://partner-stg.example.org/soap/orders
 ```
 
-Trong deployment production:
+In production deployment:
 
 ```text
 SPRING_PROFILES_ACTIVE=prod
 PARTNER_SOAP_URL=https://partner.example.org/soap/orders
 ```
 
-Đây là **giá trị minh họa**, cần được cấp bằng manifest/deployment system thay vì copy thủ công vào source. Tránh đưa các credential production vào command line dễ xuất hiện trong shell history hoặc process list.
+These are **illustrative values**, supplied via deployment manifests/orchestration rather than copied into source code. Avoid passing production credentials on command lines where they can appear in shell history or process listings.
 
-### 11.2. Kiểm tra giá trị hiệu lực thay vì đoán
+### 11.2. Verify Effective Values Instead of Guessing
 
-Một file cấu hình tồn tại trong repository không chứng minh nó đã được nạp. Trước khi cho phép ứng dụng bắt đầu nhận traffic, cần xác nhận:
+A configuration file existing in the repository does not prove it was loaded. Before allowing the app to serve traffic, confirm:
 
-1. Active profile đúng (local/staging/prod) và không có tổ hợp profile xung đột.
-2. Client endpoint URL có scheme, host, port và path mong đợi.
-3. Timeout đã được bind **và thực sự gắn vào HTTP message sender**.
-4. Cấu hình TLS/truststore/keystore và WS-Security được wiring, chứng chỉ hợp lệ.
-5. `MessageDispatcherServlet` có mapping đúng, WSDL/XSD GET thành công và địa chỉ quảng bá đúng.
-6. Không có cấu hình fallback làm production vô tình gọi mock/staging.
+1. Active profile matches the environment (local/staging/prod) with no conflicting profile combinations.
+2. Client endpoint URL has the expected scheme, host, port, and path.
+3. Timeouts are bound **and wired into the HTTP message sender**.
+4. TLS/truststore/keystore and WS-Security configs are wired with valid certificates.
+5. `MessageDispatcherServlet` has the right mapping, WSDL/XSD GET succeeds, and advertised addresses are correct.
+6. No fallback config allows production to accidentally call mocks or staging.
 
-Khi ghi log xác nhận cấu hình, chỉ nên ghi tên profile, hostname đã được phê duyệt và kết quả kiểm tra. Không dump toàn bộ Spring `Environment`, query string có bí mật, passwords hoặc raw SOAP security headers. Nếu cần cung cấp health/readiness signal, giới hạn thông tin phù hợp với quyền của người xem.
+When logging startup verification, record only the profile name, approved hostnames, and check status. Never dump the full Spring `Environment`, secret-bearing query strings, passwords, or raw SOAP security headers. If exposing health/readiness endpoints, restrict detail to authorized viewers.
 
-## 12. Kiểm thử cấu hình và URL theo từng lớp
+## 12. Layered Testing of Configuration and URLs
 
-Quản lý cấu hình chỉ thực sự đáng tin khi có **kiểm thử ở cả mức binding properties và network integration**.
+Configuration management is trustworthy only with **tests at both property-binding and network-integration layers**.
 
-### 12.1. Test startup và profile resolution
+### 12.1. Startup and Profile Resolution Tests
 
-| Ca kiểm thử | Cách thực hiện | Kỳ vọng |
+| Test Case | How to Execute | Expectation |
 |---|---|---|
-| Profile local | Bật `local` với mock SOAP server | Endpoint trỏ tới mock, timeout ngắn |
-| Profile staging | Bật `staging`, cấp `PARTNER_SOAP_URL` staging | Không dùng URL local/prod; config bind thành công |
-| Profile prod thiếu URL | Bật `prod` nhưng không cấp `PARTNER_SOAP_URL` | **Fail fast**, không khởi động ở trạng thái sai |
-| URL không hợp lệ | Cấp `ftp://...` hoặc URI thiếu host | Validation từ chối trước SOAP call |
-| URL có userinfo | Cấp `https://user:pass@host/ws` | Validation từ chối |
-| Timeout âm/0 | Cấp `PARTNER_READ_TIMEOUT=0s` | Validation từ chối |
-| Trộn profile | Cấp `local,prod` | Pipeline/bootstrap phát hiện và chặn theo policy |
+| Local profile | Activate `local` with mock SOAP server | Endpoint targets mock, short timeouts |
+| Staging profile | Activate `staging`, set staging `PARTNER_SOAP_URL` | Does not use local/prod URL; config binds cleanly |
+| Prod profile missing URL | Activate `prod` without `PARTNER_SOAP_URL` | **Fail fast**, refuses to start misconfigured |
+| Invalid URL | Supply `ftp://...` or hostless URI | Validation rejects before any SOAP call |
+| URL with userinfo | Supply `https://user:pass@host/ws` | Validation rejects |
+| Zero/negative timeout | Supply `PARTNER_READ_TIMEOUT=0s` | Validation rejects |
+| Mixed profiles | Supply `local,prod` | Pipeline/bootstrap detects and blocks per policy |
 
-Ví dụ `@ConfigurationProperties` dễ kiểm thử bằng `ApplicationContextRunner` hoặc test khởi động Spring Boot với một tập property cụ thể. Khi test profile production, tránh tạo kết nối thật tới đối tác: test phân giải config là một bước, test tích hợp mạng là bước riêng có môi trường và quyền rõ ràng.
+`@ConfigurationProperties` classes are straightforward to test with `ApplicationContextRunner` or Spring Boot startup tests using specific property sets. When testing the production profile, avoid opening live partner connections: config resolution testing is one step, while network integration testing is a separate step in an authorized environment.
 
-### 12.2. Test outbound SOAP client
+### 12.2. Outbound SOAP Client Tests
 
-Sử dụng `MockWebServiceServer` của Spring-WS cho phần logic SOAP client:
+Use Spring-WS `MockWebServiceServer` for SOAP client logic:
 
-1. Mock request `GetOrderRequest` phải có đúng QName và namespace.
-2. Kiểm tra `SOAPAction` theo WSDL khi SOAP 1.1 binding yêu cầu.
-3. Trả response hợp lệ và xác nhận JAXB unmarshal đúng.
-4. Trả SOAP Fault để xác nhận exception mapping.
-5. Giả lập các lỗi kết nối/timeout trong lớp thích hợp để kiểm tra hành vi xử lý lỗi.
+1. Mock `GetOrderRequest` assertions verify exact QName and namespace.
+2. Verify `SOAPAction` per WSDL when required by a SOAP 1.1 binding.
+3. Return valid responses and assert proper JAXB unmarshalling.
+4. Return SOAP Faults to verify exception mapping.
+5. Simulate connection/timeout failures at the appropriate layer to test error handling.
 
-Mock HTTP/SOAP chỉ xác nhận ứng dụng phản ứng đúng khi giao thức được giả lập. Để kiểm tra **thật sự gọi đúng host, DNS, proxy, timeout và TLS**, cần một integration test trên mạng dành riêng cho môi trường.
+Mock HTTP/SOAP only confirms application logic under simulated protocol behavior. To verify **actual target hosts, DNS, proxies, timeouts, and TLS**, run a dedicated network integration test in the target environment.
 
-### 12.3. Test inbound WSDL publication
+### 12.3. Inbound WSDL Publication Tests
 
-Nếu local server chạy ở cổng 8080:
+If running locally on port 8080:
 
 ```bash
 curl -i "http://localhost:8080/ws/orders.wsdl"
 ```
 
-Trong staging:
+In staging:
 
 ```bash
 curl -i "https://soap-stg.example.org/ws/orders.wsdl"
 ```
 
-Đối chiếu:
+Verify:
 
-- HTTP GET tải được WSDL 1.1 hợp lệ.
-- `targetNamespace`, `wsdl:operation`, `soap:operation@soapAction` và SOAP binding khớp hợp đồng.
-- `soap:address@location` quảng bá **đúng URL public** đã được phê duyệt cho môi trường.
-- Mọi `xs:import` và `wsdl:import` có thể resolve với quyền của client.
-- Khi dự án yêu cầu static WSDL giữ nguyên bytes, so sánh checksum hoặc snapshot theo quy tắc phê duyệt.
+- HTTP GET downloads a valid WSDL 1.1 document.
+- `targetNamespace`, `wsdl:operation`, `soap:operation@soapAction`, and SOAP binding match the contract.
+- `soap:address@location` advertises the **exact approved public URL** for that environment.
+- All `xs:import` and `wsdl:import` links resolve with client permissions.
+- When static WSDLs must stay byte-identical, compare checksums or snapshots per approval rules.
 
-Nếu có thay đổi có chủ đích chỉ ở `soap:address` theo môi trường, CI phải diff có kiểm soát: **chỉ** những khác biệt đã cho phép được chấp nhận. Một thay đổi ngoài ý muốn ở operation, XSD QName hoặc SOAPAction phải khiến kiểm thử thất bại.
+If `soap:address` intentionally varies by environment, CI diffs must be scoped: **only** permitted differences pass. Unexpected changes to operations, XSD QNames, or SOAPAction must fail the build.
 
-### 12.4. Test toàn đường đi qua reverse proxy
+### 12.4. Full End-to-End Tests Through Reverse Proxy
 
-Một kiểm thử end-to-end cần đi đúng đường mà client thực dùng:
+An end-to-end test must traverse the exact path real clients take:
 
 ```mermaid
 flowchart LR
-  T["Test client ngoài mạng backend"] --> P["Public HTTPS + DNS"]
+  T["Test client outside backend network"] --> P["Public HTTPS + DNS"]
   P --> R["Gateway / reverse proxy"]
   R --> S["MessageDispatcherServlet"]
   S --> E["SOAP endpoint"]
@@ -760,50 +760,50 @@ flowchart LR
   E --> T
 ```
 
-Các điều kiện kiểm:
+Checks to verify:
 
-1. DNS resolution và TLS handshake thành công, hostname trên chứng chỉ khớp.
-2. WSDL tải được từ URL public, `soap:address` không lộ IP/host nội bộ.
-3. Request SOAP POST đi qua đúng proxy path, không lệch context path.
-4. SOAPAction, content type, SOAP version và payload QName phù hợp WSDL.
-5. Schema validation, SOAP Fault và WS-Security hoạt động khi dùng client độc lập.
-6. Request lỗi xác thực, sai chữ ký hoặc sai XSD bị chặn mà không rò dữ liệu bí mật.
+1. DNS resolution and TLS handshake succeed with a matching certificate hostname.
+2. WSDL loads from the public URL; `soap:address` leaks no internal IPs or hostnames.
+3. SOAP POST traverses the exact proxy path without context-path mismatches.
+4. SOAPAction, content type, SOAP version, and payload QName match the WSDL.
+5. Schema validation, SOAP Faults, and WS-Security work with an independent client.
+6. Requests failing authentication, signatures, or XSD are rejected without leaking secrets.
 
-## 13. Ma trận lỗi thường gặp khi chuyển môi trường
+## 13. Common Environment Transition Error Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra và cách xử lý |
+| Symptom | Likely Cause | Check and Fix |
 |---|---|---|
-| Local chạy được, staging không kết nối được | `PARTNER_SOAP_URL` sai DNS/port/path, firewall chặn | Kiểm tra host, route, connectivity từ **mạng chạy ứng dụng** |
-| Production gọi nhầm staging | Fallback URL hoặc profile bị override | In effective profile và URL đã mask, chặn prod->staging qua policy |
-| WSDL trả về `http://orders-service:8080/ws` | Proxy headers/rewrite sai | Kiểm tra `soap:address` khi tải WSDL từ URL public |
-| WSDL GET chạy nhưng SOAP POST lỗi 404 | URL document khác endpoint SOAP; gateway sai route | Đối chiếu `soap:address`, servlet mapping và proxy path |
-| Client download WSDL được nhưng sinh mã thất bại | XSD import URL trả 404, schemaLocation sai | Truy cập các import và đóng gói schema/catalog phù hợp |
-| TLS handshake failure | CA/chứng chỉ không tin cậy, cert hết hạn, mTLS chưa gửi client cert | Kiểm tra chain, truststore, key alias và hostname |
-| SOAP Fault bảo mật chỉ có ở staging | Khác biệt profile WS-Security/timestamp hoặc clock | Đối chiếu policy, đồng bộ thời gian, chứng chỉ môi trường |
-| HTTP 415 hoặc VersionMismatch | SOAP version hoặc media type không khớp binding | Kiểm tra `text/xml`/`application/soap+xml` và Envelope namespace |
-| `No endpoint mapping found` | QName request khác hợp đồng, namespace đổi theo profile | Giữ namespace ổn định, kiểm tra `@PayloadRoot` |
-| Có config timeout nhưng client treo lâu | Timeout chưa gắn vào HTTP sender, retry không giới hạn | Kiểm tra message sender, retry, proxy/network timeout |
-| Endpoint chạy được trong container nhưng `localhost` từ nơi khác không tới | Nhầm network namespace | Dùng DNS service/port mapping phù hợp |
-| Profile prod khởi động dù thiếu biến URL | Có default âm thầm trong YAML hoặc validation thiếu | Loại fallback nguy hiểm, ràng buộc fail-fast |
-| Log lộ thông tin nội bộ | Ghi full SOAP Envelope, exception chứa URL có credential | Mask/redact logs và phân quyền truy cập telemetry |
+| Works locally, fails to connect in staging | Wrong `PARTNER_SOAP_URL` DNS/port/path, firewall block | Test host, routing, and connectivity from the **app runtime network** |
+| Production accidentally calls staging | Fallback URL or overridden profile | Log masked active profile/URL; block prod→staging via policy |
+| WSDL returns `http://orders-service:8080/ws` | Proxy headers/rewriting misconfigured | Inspect `soap:address` when fetching WSDL via public URL |
+| WSDL GET works but SOAP POST gets 404 | Document URL differs from SOAP endpoint; gateway route mismatch | Align `soap:address`, servlet mapping, and proxy path |
+| Client downloads WSDL but fails codegen | XSD import URL returns 404, wrong `schemaLocation` | Test all imports and bundle schemas/catalogs properly |
+| TLS handshake failure | Untrusted CA/cert, expired cert, mTLS missing client cert | Inspect chain, truststore, key alias, and hostname |
+| Security SOAP Fault only in staging | WS-Security/timestamp profile or clock skew mismatch | Align policies, NTP clock sync, environment certificates |
+| HTTP 415 or VersionMismatch | SOAP version or media type mismatches binding | Check `text/xml`/`application/soap+xml` and Envelope namespace |
+| `No endpoint mapping found` | Request QName differs from contract; namespace changed per profile | Keep namespaces stable; inspect `@PayloadRoot` |
+| Timeout configured yet client hangs | Timeout not wired to HTTP sender, unbounded retries | Inspect message sender, retries, proxy/network timeouts |
+| Endpoint works inside container yet `localhost` fails externally | Network namespace confusion | Use service DNS/port mappings |
+| Prod profile boots despite missing URL variable | Silent YAML fallback default or missing validation | Remove unsafe fallbacks; enforce fail-fast checks |
+| Logs leak internal info | Logging full SOAP Envelopes or credential-bearing URLs in exceptions | Mask/redact logs and restrict telemetry access |
 
-### Quy trình chẩn đoán nhanh, có thể tái lập
+### Fast, Reproducible Diagnostic Workflow
 
-Khi thấy lỗi môi trường, thực hiện theo thứ tự:
+When encountering an environment error, follow this sequence:
 
-1. Xác định profile đang kích hoạt, giá trị config đã bind và nguồn override chính.
-2. Phân biệt lỗi là **inbound SOAP provider** hay **outbound SOAP client**.
-3. Với outbound, kiểm tra URL client dùng, DNS, TCP/TLS, certificate và HTTP request trước khi kiểm tra SOAP payload.
-4. Với inbound, tải WSDL qua URL public, kiểm tra `soap:address` và import, sau đó mới gửi SOAP POST.
-5. So sánh SOAP version, media type, SOAPAction và QName với WSDL/XSD đã chốt.
-6. Xem SOAP Fault, correlation ID và metrics ở nơi được phép; không in secrets hoặc toàn bộ payload nhạy cảm.
-7. Thêm regression test để sự cố không tái diễn trong lần chuyển môi trường tiếp theo.
+1. Identify the active profile, bound config values, and primary override source.
+2. Distinguish **inbound SOAP provider** errors from **outbound SOAP client** errors.
+3. For outbound, verify client URL, DNS, TCP/TLS, certificates, and HTTP request before inspecting SOAP payloads.
+4. For inbound, fetch the WSDL via public URL, verify `soap:address` and imports, then test SOAP POST.
+5. Compare SOAP version, media type, SOAPAction, and QName against the locked WSDL/XSD.
+6. Inspect SOAP Faults, correlation IDs, and permitted metrics without printing secrets or full sensitive payloads.
+7. Add a regression test so the issue does not recur on future environment promotions.
 
-## 14. Những thực hành cần tránh
+## 14. Practices to Avoid
 
-### 14.1. Không thay namespace theo hostname
+### 14.1. Do Not Vary Namespaces by Hostname
 
-**Sai hướng thiết kế:**
+**Wrong design:**
 
 ```xml
 <!-- Local -->
@@ -812,96 +812,96 @@ Khi thấy lỗi môi trường, thực hiện theo thứ tự:
 <xs:schema targetNamespace="https://soap.example.org/orders"/>
 ```
 
-Namespace xác định kiểu XML. Thay namespace theo hostname khiến QName khác nhau, JAXB/WSDL/client có thể không tương thích. Thay đổi namespace chỉ nên diễn ra theo **version hợp đồng**, không chỉ vì đổi môi trường.
+Namespaces identify XML types. Changing namespaces per hostname alters QNames and breaks JAXB/WSDL/client compatibility. Namespace changes belong strictly to **contract versions**, never environment shifts.
 
-### 14.2. Không gắn URL outbound vào Java source
+### 14.2. Do Not Hardcode Outbound URLs in Java Source
 
-**Dễ gây lỗi:**
+**Error-prone:**
 
 ```java
 private static final String SOAP_URL =
     "https://partner-stg.example.org/soap/orders";
 ```
 
-**Tốt hơn:** lấy `SoapProperties.partner.endpoint` từ nguồn cấu hình đã được kiểm tra. Cách này cho phép một artifact deploy nhiều môi trường và hỗ trợ đổi endpoint khẩn cấp theo quy trình vận hành mà không sửa Java.
+**Better:** inject validated `SoapProperties.partner.endpoint` from configuration. One artifact deploys across environments and supports emergency endpoint updates via operational config without recompiling Java.
 
-### 14.3. Không tùy tiện tắt xác thực TLS
+### 14.3. Do Not Arbitrarily Disable TLS Verification
 
-Chứng chỉ staging không hợp lệ không phải lý do để tắt hostname verification hoặc trust-all certificates. Sửa truststore, CA, cert chain, hostname hoặc cấu hình mTLS; test bằng chứng chỉ test hợp lệ.
+An invalid staging certificate is never a reason to turn off hostname verification or trust all certificates. Fix the truststore, CA, cert chain, hostname, or mTLS setup; test with valid test certificates.
 
-### 14.4. Không tin header forwarded từ client bất kỳ
+### 14.4. Do Not Trust Forwarded Headers from Arbitrary Clients
 
-Nếu proxy cho phép bên ngoài tự đặt `X-Forwarded-Host`, ứng dụng có thể tạo WSDL với địa chỉ do kẻ gọi quyết định. Cần kiểm soát trusted proxies và xử lý headers tại edge.
+If a proxy lets external callers set `X-Forwarded-Host`, the app may generate WSDLs advertising attacker-controlled addresses. Restrict trusted proxies and sanitize edge headers.
 
-### 14.5. Không coi HTTP 200 của WSDL là đã tích hợp thành công
+### 14.5. Do Not Mistake HTTP 200 on WSDL for Integration Success
 
-GET WSDL 200 chỉ chứng minh metadata có thể tải. Cần kiểm tra SOAP POST, JAXB mapping, schema validation, SOAP Fault, TLS/WS-Security, timeout và client liên thông thực.
+HTTP 200 on WSDL GET proves only that metadata downloads. Still verify SOAP POST, JAXB mapping, schema validation, SOAP Faults, TLS/WS-Security, timeouts, and real client interoperability.
 
-## 15. Bài thực hành theo từng mốc
+## 15. Milestone-Based Practice Exercise
 
-Giả sử bạn xây ứng dụng **Orders SOAP Provider** có thêm client gửi yêu cầu tới đối tác.
+Suppose you are building an **Orders SOAP Provider** app that also calls a partner SOAP service.
 
-**Mốc A — tách cấu hình**
+**Milestone A — Separate Configuration**
 
-1. Tạo `application.yml` cho cấu hình chung, các file `application-local.yml`, `application-staging.yml`, `application-prod.yml`.
-2. Đặt outbound target URL vào `app.soap.partner.endpoint` và truyền bằng environment variable ở staging/prod.
-3. Tạo `SoapProperties` với `@ConfigurationProperties` và validation.
-4. Chứng minh ứng dụng không khởi động khi thiếu URL ở production.
+1. Create `application.yml` for shared config, plus `application-local.yml`, `application-staging.yml`, and `application-prod.yml`.
+2. Map the outbound target URL to `app.soap.partner.endpoint` fed by an environment variable in staging/prod.
+3. Build `SoapProperties` with `@ConfigurationProperties` and validation.
+4. Prove the application refuses to start if the URL is missing in production.
 
-**Mốc B — công bố WSDL**
+**Milestone B — Expose WSDL**
 
-1. Đóng gói WSDL tĩnh hoặc XSD làm nguồn sinh WSDL theo chính sách hợp đồng.
-2. Đăng ký `MessageDispatcherServlet` và bean `orders`.
-3. Kiểm tra GET `/ws/orders.wsdl`; xác nhận SOAPAction, QName, namespace và `soap:address`.
-4. Thử cả hai chế độ rewrite location trong môi trường kiểm thử và giải thích khác biệt; chỉ dùng chế độ được hợp đồng cho phép khi deploy thực.
+1. Bundle a static WSDL or XSD for WSDL generation per contract policy.
+2. Register `MessageDispatcherServlet` and the `orders` bean.
+3. Test GET `/ws/orders.wsdl`; verify SOAPAction, QNames, namespaces, and `soap:address`.
+4. Test both location-rewriting modes in a test environment and explain the difference; deploy only the contract-approved mode.
 
-**Mốc C — SOAP client**
+**Milestone C — SOAP Client**
 
-1. Sinh JAXB từ XSD, cấu hình `WebServiceTemplate` và `Jaxb2Marshaller`.
-2. Gọi SOAP operation qua endpoint từ `SoapProperties`, không có URL hard-coded trong client.
-3. Cấu hình HTTP message sender để áp dụng `connect-timeout` và `read-timeout` thực sự.
-4. Kiểm thử request/response, SOAP Fault và timeout với mock/stub trước khi gọi đối tác thật.
+1. Generate JAXB from XSD, configure `WebServiceTemplate` and `Jaxb2Marshaller`.
+2. Call the SOAP operation using the endpoint from `SoapProperties`, with zero hardcoded URLs in client code.
+3. Configure an HTTP message sender so `connect-timeout` and `read-timeout` take real effect.
+4. Test request/response, SOAP Faults, and timeouts against mocks/stubs before calling a real partner.
 
-**Mốc D — tích hợp vận hành**
+**Milestone D — Operational Integration**
 
-1. Cấu hình HTTPS, truststore, mTLS hoặc WS-Security theo môi trường và hợp đồng.
-2. Test qua public proxy; xác minh WSDL, imported XSD, SOAP POST, hostname certificate và logging an toàn.
-3. Tạo ma trận local/staging/prod cho endpoint, profile, cert, timeout và chính sách WSDL rewrite.
-4. Thêm regression checks vào CI để phát hiện thay đổi hợp đồng và URL sai môi trường.
+1. Configure HTTPS, truststores, mTLS, or WS-Security per environment and contract.
+2. Test through a public proxy; verify WSDL, imported XSDs, SOAP POST, certificate hostnames, and safe logging.
+3. Produce a local/staging/prod matrix covering endpoints, profiles, certs, timeouts, and WSDL rewrite policy.
+4. Add CI regression checks catching contract drift and wrong-environment URLs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao `targetNamespace` không nên thay đổi giữa local và production, trong khi client target URL thường phải thay?
-2. Khác biệt giữa `https://soap.example.org/ws/orders.wsdl` và `https://soap.example.org/ws` là gì?
-3. Nếu `setTransformWsdlLocations(true)`, điều kiện nào khiến WSDL được trả về có thể sai hoặc không đáng tin?
-4. Vì sao dùng `@ConfigurationProperties` và `@NotBlank` vẫn chưa đủ để chứng minh client chỉ gọi HTTPS endpoint hợp lệ?
-5. Vì sao khai báo timeout trong YAML không bảo đảm `WebServiceTemplate` thực sự timeout đúng hạn?
-6. Khi chuyển client sang partner production URL, cần xác nhận điều gì về TLS, WS-Security và SOAP binding?
-7. Nếu staging và production dùng hai WSDL khác nhau về SOAPAction hoặc namespace, đó có còn là «chỉ thay cấu hình môi trường» không?
+1. Why should `targetNamespace` stay constant between local and production while the client target URL usually changes?
+2. What is the difference between `https://soap.example.org/ws/orders.wsdl` and `https://soap.example.org/ws`?
+3. When `setTransformWsdlLocations(true)` is enabled, what conditions can cause the returned WSDL to be wrong or untrustworthy?
+4. Why are `@ConfigurationProperties` and `@NotBlank` insufficient to prove a client calls only valid HTTPS endpoints?
+5. Why does declaring timeouts in YAML not guarantee `WebServiceTemplate` actually times out on schedule?
+6. When switching a client to a partner's production URL, what must you verify regarding TLS, WS-Security, and SOAP bindings?
+7. If staging and production use two WSDLs with different SOAPActions or namespaces, is that still "just an environment config change"?
 
-## 16. Definition of Done: quản lý URL và cấu hình theo môi trường
+## 16. Definition of Done: Environment-Based URL and Config Management
 
-Một ứng dụng Spring-WS sẵn sàng tích hợp ổn định khi đáp ứng các điều kiện:
+A Spring-WS application is ready for stable integration when it meets these criteria:
 
-- [ ] **Tách biệt cấu hình:** artifact Java/Spring có thể triển khai ở các môi trường mục tiêu mà không sửa source; endpoint không bị hard-code.
-- [ ] **Hợp đồng:** QName, SOAPAction, XSD/WSDL và SOAP binding giữ đúng version đã phê duyệt.
-- [ ] **Fail-fast:** profile, URL, scheme, host, timeout và cấu hình bắt buộc được kiểm tra khi khởi động.
-- [ ] **SOAP client:** `WebServiceTemplate` dùng URL từ properties; message sender có timeout, proxy/TLS và chính sách retry hợp lý.
-- [ ] **SOAP provider:** URL tải WSDL và địa chỉ trong `soap:address` đúng chính sách của mỗi môi trường; schema import tải được.
-- [ ] **Proxy và TLS:** hostname public, forwarded headers, chứng chỉ và kết nối qua gateway đã được kiểm thử.
-- [ ] **Bảo mật:** credential, private key, token và mật khẩu không nằm trong repository/log; chứng chỉ được quản lý riêng theo môi trường.
-- [ ] **Liên thông:** ít nhất một client ngoài stack Spring-WS gọi thành công, nhận response/fault đúng hợp đồng.
-- [ ] **Hồi quy:** pipeline có test cấu hình, WSDL snapshot/diff, kiểm thử âm tính và smoke test HTTP(S).
+- [ ] **Separated config:** Java/Spring artifacts deploy across target environments without source edits; no hardcoded endpoints.
+- [ ] **Contract:** QNames, SOAPAction, XSD/WSDL, and SOAP bindings remain locked to the approved version.
+- [ ] **Fail-fast:** active profiles, URLs, schemes, hosts, timeouts, and required settings validate at startup.
+- [ ] **SOAP client:** `WebServiceTemplate` gets URLs from properties; message sender enforces timeouts, proxy/TLS, and sound retry policies.
+- [ ] **SOAP provider:** WSDL download URL and `soap:address` adhere to each environment's policy; schema imports resolve.
+- [ ] **Proxy and TLS:** public hostnames, forwarded headers, certificates, and gateway routing are verified.
+- [ ] **Security:** credentials, private keys, tokens, and passwords never appear in repositories/logs; certificates are managed per environment.
+- [ ] **Interoperability:** at least one non-Spring-WS client calls successfully and receives contract-compliant responses/faults.
+- [ ] **Regression:** pipeline includes config tests, WSDL snapshots/diffs, negative tests, and HTTP(S) smoke tests.
 
-Khi đạt các điểm trên, bạn có thể điều chỉnh môi trường triển khai mà vẫn giữ **ranh giới hợp đồng SOAP ổn định**: phía client biết nơi cần gọi, phía server công bố đúng địa chỉ và cả hai cùng tuân thủ XSD/WSDL đã thống nhất.
+Once these criteria are met, you can adjust deployment environments freely while preserving **stable SOAP contract boundaries**: the client knows where to connect, the server advertises the right address, and both honor the agreed XSD/WSDL.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): nguồn property, thứ tự ưu tiên, environment variables và cách bind.
-- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): cơ chế profile-specific configuration và cách kích hoạt.
-- [Spring Boot — Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties): typed binding và validation.
-- [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/reference/web/servlet.html): runtime servlet và các yếu tố web server liên quan.
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): SOAP client/server, contract-first, JAXB, WSDL publication và security.
-- [Spring Web Services — MessageDispatcherServlet API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html): servlet xử lý SOAP và công bố metadata WSDL/XSD.
-- [Spring Web Services — WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/client/core/WebServiceTemplate.html): gọi SOAP và cấu hình transport/message factory.
-- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): `soap:address`, binding, namespace và SOAP operation.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, precedence order, environment variables, and binding.
+- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profile-specific configuration and activation.
+- [Spring Boot — Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties): typed binding and validation.
+- [Spring Boot — Embedded Web Servers](https://docs.spring.io/spring-boot/reference/web/servlet.html): servlet runtimes and related web server settings.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): SOAP client/server, contract-first, JAXB, WSDL publication, and security.
+- [Spring Web Services — MessageDispatcherServlet API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html): servlet handling SOAP requests and exposing WSDL/XSD metadata.
+- [Spring Web Services — WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/client/core/WebServiceTemplate.html): invoking SOAP and configuring transport/message factories.
+- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): `soap:address`, bindings, namespaces, and SOAP operations.

@@ -1,8 +1,8 @@
-# Tôn trọng Retry-After và các chỉ dẫn giảm tốc từ bên phục vụ
+# Honoring Retry-After and Server-Side Throttling Directives
 
-## 1. Khi server nói “hãy chậm lại”, client phải hiểu điều gì?
+## 1. When the Server Says "Slow Down," What Must the Client Understand?
 
-Một ứng dụng bán hàng gửi `GET /v1/inventory` để cập nhật số lượng tồn kho. Hệ thống inventory đang chịu tải cao, trả:
+A sales application sends `GET /v1/inventory` to refresh stock quantities. The inventory system is under heavy load and returns:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -19,112 +19,112 @@ Cache-Control: no-store
 }
 ```
 
-Một client xử lý kém có thể retry ngay lập tức, gửi thêm hàng trăm request từ nhiều worker. Lượng request thất bại tăng, tài nguyên vốn đang quá tải tiếp tục bị tiêu thụ, cuối cùng cả những client tuân thủ cũng không được phục vụ. Đây là **retry storm**, một vòng phản hồi bất lợi giữa sự cố và hành vi phục hồi.
+A poorly written client might retry immediately, firing hundreds more requests across multiple workers. Failed requests spike, already-overloaded resources keep getting consumed, and eventually even compliant clients stop being served. This is a **retry storm** — an adverse feedback loop between an incident and recovery behavior.
 
-Client tốt không chỉ nhận diện status `429`. Nó phải hiểu **chỉ dẫn giảm tốc** của server, chờ đúng mức, điều chỉnh tốc độ của **những request liên quan** và dừng khi không còn thời gian hoặc không thể retry an toàn. Ngay cả khi server không gửi header, client vẫn cần retry budget, backoff và bảo vệ trước quá tải.
+A well-behaved client does more than recognize status `429`. It must understand the server's **throttling directive**, wait appropriately, pace **related requests**, and stop when time runs out or retrying is unsafe. Even when the server omits the header, the client still needs a retry budget, backoff, and overload protection.
 
-Bài **“Tôn trọng Retry-After và các chỉ dẫn giảm tốc từ bên phục vụ”** thuộc chương **Độ tin cậy và hành vi khi có sự cố** của module `INTEGRATION_API_FUNDAMENTALS`. Module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản và khả năng tương thích, đồng thời cân nhắc bảo mật, độ tin cậy và hiệu năng. Ở đây, **thời điểm client được thử lại, phạm vi bị giới hạn, cách phục hồi và cách báo lỗi** là những nội dung phải được công bố trong hợp đồng tích hợp.
+The lesson **"Honoring Retry-After and Server-Side Throttling Directives"** belongs to the **Reliability and Failure Handling** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. The module builds foundations for designing APIs as communication contracts between systems — from request–response, data exchange, and HTTP to errors, versioning, and compatibility, balancing security, reliability, and performance. Here, **when clients may retry, what scope is limited, how to recover, and how errors are reported** must be published in the integration contract.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Retry-After` theo HTTP và phân biệt `429`, `503`, `3xx` và các tình huống liên quan.
-2. Phân tích đúng hai định dạng: **delay-seconds** và **HTTP-date**; tránh lỗi đồng hồ, đơn vị và dữ liệu không hợp lệ.
-3. Kết hợp chỉ dẫn của server với **exponential backoff, jitter, retry budget và deadline**.
-4. Nhận biết khi nào **không được retry**, nhất là POST/PATCH có side effect chưa rõ.
-5. Thiết kế client nhiều worker tôn trọng quota/rate/concurrency theo phạm vi phù hợp.
-6. Mô tả cách server trả status, header và lỗi giúp client giảm tốc có kiểm soát.
-7. Kiểm thử khả năng phục hồi mà không gây retry storm, trùng giao dịch hoặc lộ dữ liệu giữa tenant.
+1. Explain `Retry-After` per HTTP and distinguish `429`, `503`, `3xx`, and related situations.
+2. Parse both formats accurately: **delay-seconds** and **HTTP-date**, avoiding clock, unit, and malformed-data bugs.
+3. Combine server guidance with **exponential backoff, jitter, retry budgets, and deadlines**.
+4. Recognize when **not to retry**, especially POST/PATCH with uncertain side effects.
+5. Design multi-worker clients that respect quotas/rates/concurrency at the right scope.
+6. Describe how servers return statuses, headers, and errors to help clients back off smoothly.
+7. Test recovery behavior without causing retry storms, duplicate transactions, or cross-tenant leaks.
 
-## 2. Phân biệt lỗi tạm thời với sự từ chối cần sửa request
+## 2. Distinguishing Transient Errors from Rejections Requiring Request Changes
 
-Không phải mọi HTTP response không thành công đều có nghĩa “gửi lại ngay”. Mỗi loại tình huống dẫn đến một hành động khác nhau.
+Not every unsuccessful HTTP response means "send again right away." Each situation leads to a different action.
 
-| Tình huống | Ví dụ | Hành động thường phù hợp |
+| Situation | Example | Usually appropriate action |
 |---|---|---|
-| **Vượt quota/tốc độ** | `429 Too Many Requests` | Chờ theo `Retry-After` nếu có; giảm nhịp gửi và tổng concurrency. |
-| **Dịch vụ tạm quá tải/bảo trì** | `503 Service Unavailable` | Không retry nóng; áp lịch server gợi ý hoặc backoff có giới hạn. |
-| **Gateway không nhận response upstream đúng hạn** | `504 Gateway Timeout` | Kết quả thao tác có thể chưa rõ; chỉ retry nếu an toàn hoặc có idempotency/tra cứu. |
-| **Kết nối bị ngắt giữa chừng** | Timeout, connection reset | Không có status HTTP để đọc; retry theo method, intent và ngân sách. |
-| **Thiếu xác thực** | `401 Unauthorized` | Xử lý token/credential; không cố giải bằng cách chờ `Retry-After`. |
-| **Không có quyền** | `403 Forbidden` | Không retry liên tục; xử lý quyền hoặc yêu cầu hỗ trợ. |
-| **Body sai** | `400`, `415`, `422` | Sửa request; không retry nguyên request như thể lỗi tải. |
-| **Conflict dữ liệu** | `409`, `412` | Đọc trạng thái/ETag và giải quyết xung đột; không tự retry mọi trường hợp. |
-| **Yêu cầu đã được tiếp nhận để xử lý** | `202 Accepted` | Theo dõi operation theo hợp đồng; không gửi lại POST tạo việc một cách mù quáng. |
+| **Quota/rate exceeded** | `429 Too Many Requests` | Wait per `Retry-After` if present; slow down send rate and overall concurrency. |
+| **Service temporarily overloaded/maintenance** | `503 Service Unavailable` | Do not hot-retry; follow server schedule hint or bounded backoff. |
+| **Gateway did not get timely upstream response** | `504 Gateway Timeout` | Operation outcome may be uncertain; retry only if safe or with idempotency/lookup. |
+| **Connection dropped mid-way** | Timeout, connection reset | No HTTP status to read; retry per method, intent, and budget. |
+| **Missing authentication** | `401 Unauthorized` | Handle token/credentials; do not try to solve by waiting for `Retry-After`. |
+| **Unauthorized** | `403 Forbidden` | Do not retry repeatedly; resolve permissions or request access. |
+| **Invalid body** | `400`, `415`, `422` | Fix request; never resend unchanged request as if it were a load error. |
+| **Data conflict** | `409`, `412` | Read state/ETag and resolve conflict; do not auto-retry blindly. |
+| **Request accepted for processing** | `202 Accepted` | Track operation per contract; do not blindly resend job-creating POSTs. |
 
-Đây là **ma trận định hướng**, không thay thế policy riêng của API. Một số dịch vụ có mã lỗi ứng dụng cho quota, payment state hoặc việc giữ quyền thao tác. Client phải kết hợp **HTTP status + mã lỗi ổn định + chỉ dẫn header + tính an toàn của operation**, không chỉ so status theo nhóm `4xx`/`5xx`.
+This is a **guiding matrix**, not a replacement for an API's specific policy. Some services emit application error codes for quotas, payment states, or operation locks. Clients must combine **HTTP status + stable error code + header hints + operation safety**, not just group by `4xx`/`5xx`.
 
-## 3. Retry-After là gì theo HTTP?
+## 3. What Is Retry-After According to HTTP?
 
-`Retry-After` là trường header response mà server gửi để chỉ dẫn **người dùng tác nhân HTTP (user agent) nên đợi bao lâu trước request tiếp theo** trong ngữ cảnh của response. RFC 9110, mục 10.2.3, định nghĩa hai dạng giá trị:
+`Retry-After` is a response header field a server sends to indicate **how long a user agent should wait before making a follow-up request** in the context of that response. RFC 9110, Section 10.2.3 defines two value forms:
 
 ```text
 Retry-After = HTTP-date / delay-seconds
 delay-seconds = 1*DIGIT
 ```
 
-Ví dụ:
+Examples:
 
 ```http
 Retry-After: 120
 ```
 
-Yêu cầu chờ **120 giây**, không phải 120 mili-giây hay Unix timestamp.
+Asks to wait **120 seconds**, not 120 milliseconds or a Unix timestamp.
 
 ```http
 Retry-After: Fri, 27 Nov 2026 10:05:00 GMT
 ```
 
-Yêu cầu đợi đến thời điểm HTTP-date đó theo cách diễn giải nhất quán. Đây là **mốc thời gian tuyệt đối**, không phải số giây.
+Asks to wait until that HTTP-date under consistent interpretation. This is an **absolute timestamp**, not a second count.
 
-### 3.1. Header có nghĩa gì với từng response?
+### 3.1. What Does the Header Mean per Response?
 
-- Với **`503 Service Unavailable`**, `Retry-After` cho biết thời gian dự kiến dịch vụ không sẵn sàng.
-- Với **response chuyển hướng `3xx`**, `Retry-After` mô tả **thời gian chờ tối thiểu trước khi gửi request đến đích chuyển hướng**, không nhất thiết retry request cũ.
-- Với **`429 Too Many Requests`**, RFC 6585 cho phép server gửi `Retry-After` chỉ dẫn khi nào nên thử lại.
-- Một số API sử dụng `Retry-After` cho **`202`, `413` hoặc tình huống đặc thù** theo HTTP semantics/chính sách ứng dụng. Client phải đọc đúng ý nghĩa của response cụ thể, không tự suy ra mọi lần có header đều là “gửi lại POST giống hệt”.
+- With **`503 Service Unavailable`**, `Retry-After` indicates the expected period of service unavailability.
+- With **`3xx` redirect responses**, `Retry-After` specifies the **minimum wait time before sending a request to the redirect target**, not necessarily retrying the old request.
+- With **`429 Too Many Requests`**, RFC 6585 allows servers to send `Retry-After` indicating when to retry.
+- Some APIs use `Retry-After` on **`202`, `413`, or specialized cases** per HTTP semantics/application policy. Clients must interpret it within the specific response's context rather than assuming every occurrence means "resend the identical POST."
 
-**Không phải mọi `429`/`503` đều có `Retry-After`.** Khi vắng mặt, client vẫn phải có chính sách backoff, giới hạn thử lại và bảo vệ tải.
+**Not every `429`/`503` includes `Retry-After`.** When absent, clients still need backoff, retry caps, and load protection.
 
-### 3.2. Retry-After không phải cam kết thành công
+### 3.2. Retry-After Is Not a Guarantee of Success
 
-Server nói “đợi 30 giây” không bảo đảm sau 30 giây request sẽ thành công, quota đã phục hồi hoặc dữ liệu sẽ luôn được chấp nhận. Lúc retry, có thể gặp `429` lần nữa, token hết hạn, policy thay đổi hoặc đơn hàng đã ở trạng thái khác.
+A server saying "wait 30 seconds" does not guarantee that after 30 seconds the request will succeed, quota will have replenished, or data will remain valid. Upon retry, you may hit `429` again, an expired token, policy changes, or an order in a different state.
 
-**Tôn trọng chỉ dẫn giảm tốc** là hành vi hợp tác để hạn chế tải và lỗi, không phải một giao kèo bảo đảm tài nguyên.
+**Honoring throttling hints** is cooperative behavior to curb load and errors, not a resource reservation contract.
 
-## 4. Phân tích delay-seconds chính xác
+## 4. Parsing delay-seconds Accurately
 
-Theo RFC 9110, `delay-seconds` là **số nguyên thập phân không âm**. Các trường hợp:
+Per RFC 9110, `delay-seconds` is a **non-negative decimal integer**. Cases:
 
-| Giá trị | Cách diễn giải |
+| Value | Interpretation |
 |---|---|
-| `Retry-After: 0` | Không yêu cầu đợi thêm theo header; client vẫn có thể áp backoff/jitter riêng. |
-| `Retry-After: 3` | Đợi ít nhất khoảng 3 giây kể từ khi nhận phản hồi. |
-| `Retry-After: 60` | Đợi ít nhất khoảng 1 phút. |
-| `Retry-After: 120` | Đợi khoảng 2 phút; không phải 120 ms. |
-| `Retry-After: 1.5` | **Không hợp lệ** theo `delay-seconds`. Không tự giả định 1,5 giây theo chuẩn. |
-| `Retry-After: -5` | **Không hợp lệ**: số giây không được âm. |
-| `Retry-After: abc` | **Không hợp lệ**, nếu cũng không phải HTTP-date. |
-| Một số nguyên cực lớn | Có thể hợp cú pháp nhưng không khả thi với client; phải kiểm tra overflow và retry budget. |
+| `Retry-After: 0` | No extra wait demanded by header; client may still apply its own backoff/jitter. |
+| `Retry-After: 3` | Wait at least ~3 seconds from receiving the response. |
+| `Retry-After: 60` | Wait at least ~1 minute. |
+| `Retry-After: 120` | Wait ~2 minutes; not 120 ms. |
+| `Retry-After: 1.5` | **Invalid** as `delay-seconds`. Never assume 1.5 seconds per spec. |
+| `Retry-After: -5` | **Invalid**: seconds cannot be negative. |
+| `Retry-After: abc` | **Invalid**, if also not a valid HTTP-date. |
+| Huge integer | Syntactically valid yet impractical for client; check overflow and retry budget. |
 
-Client không nên ép mọi giá trị về số bằng phép parse lỏng như `parseInt("15junk")`, vì chuỗi lỗi có thể bị chấp nhận thành 15. Nên kiểm tra chính xác `^[0-9]+$` và chỉ sau đó chuyển sang số theo đơn vị giây.
+Clients must not coerce strings loosely like `parseInt("15junk")`, which would silently accept a malformed string as 15. Validate strictly against `^[0-9]+$` before converting to seconds.
 
-### Lỗi đơn vị thường gặp
+### Common Unit Bug
 
 ```text
-Server: Retry-After: 30  (giây)
+Server: Retry-After: 30  (seconds)
 
-Sai:
-  setTimeout(retry, 30)     → chỉ đợi 30 ms
+Wrong:
+  setTimeout(retry, 30)     → waits only 30 ms
 
-Đúng về đơn vị:
-  setTimeout(retry, 30000)  → đợi 30.000 ms
+Correct units:
+  setTimeout(retry, 30000)  → waits 30,000 ms
 ```
 
-Đây là minh họa; trong production vẫn cần hủy, deadline, số lần retry tối đa và xử lý lịch chạy khi ứng dụng ngủ/khởi động lại.
+This is an illustration; production code still needs cancellation, deadlines, max retry counts, and schedule persistence across app sleep/restart.
 
-## 5. HTTP-date và vấn đề đồng hồ giữa hai hệ thống
+## 5. HTTP-date and Cross-System Clock Issues
 
-Khi `Retry-After` là ngày giờ HTTP:
+When `Retry-After` is an HTTP-date:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -132,33 +132,33 @@ Date: Fri, 27 Nov 2026 10:00:00 GMT
 Retry-After: Fri, 27 Nov 2026 10:02:00 GMT
 ```
 
-Theo thời điểm server nêu, dịch vụ gợi ý còn khoảng **120 giây**. Client cần chuyển HTTP-date thành thời điểm và so với thời gian hiện tại ước lượng.
+Based on the server's stated time, the service suggests waiting roughly **120 seconds**. The client parses the HTTP-date into a timestamp and compares it against estimated current time.
 
-### 5.1. Lệch đồng hồ
+### 5.1. Clock Skew
 
-Giả sử đồng hồ máy client nhanh hơn server 5 phút. Nếu client dùng trực tiếp `Date.now()`, thời điểm `Retry-After` có thể trông như **đã qua**, khiến client retry ngay dù server đang yêu cầu chờ.
+Suppose the client machine's clock runs 5 minutes fast relative to the server. If the client directly compares against `Date.now()`, the `Retry-After` timestamp looks **already in the past**, causing immediate retries despite the server asking to wait.
 
-Các biện pháp:
+Mitigations:
 
-- Đồng bộ đồng hồ hệ thống bằng cơ chế thời gian đáng tin cậy.
-- Khi xử lý date-form, cân nhắc **`Date` của response**, độ trễ nhận response và `Age` nếu ngữ cảnh cache phù hợp, theo thiết kế HTTP stack.
-- Không giả định độ lệch đồng hồ luôn bằng 0 hoặc network latency không đáng kể.
-- Dùng **đồng hồ đơn điệu (monotonic clock)** cho việc đếm thời gian chờ sau khi đã xác định delay, để thay đổi giờ hệ thống không khiến timer chạy sai.
-- Đặt ngưỡng/lối xử lý khi thời gian bị lệch lớn, nhưng không dùng “clock skew” làm lý do cố retry sớm.
+- Synchronize system clocks via reliable time infrastructure.
+- When handling date-form, consider response **`Date`**, response transit latency, and `Age` if caching context applies, per HTTP stack design.
+- Never assume clock skew is zero or network latency is negligible.
+- Use a **monotonic clock** to count down the wait once delay is computed, so system clock changes do not break timers.
+- Set thresholds/handling for large clock drift, but never use "clock skew" as an excuse to retry early.
 
-### 5.2. Giá trị HTTP-date đã ở quá khứ
+### 5.2. HTTP-date Already in the Past
 
-Nếu ngày giờ đã qua thực sự theo thông tin đáng tin, delay từ header có thể được tính là 0. Client vẫn có thể dùng **backoff và jitter riêng** để tránh đồng loạt dội lại lên hệ thống.
+If the date truly lies in the past per trustworthy information, the header-derived delay can be 0. The client should still apply **its own backoff and jitter** to avoid synchronized spikes.
 
-### 5.3. Header sai format hoặc rất lớn
+### 5.3. Malformed or Huge Header Values
 
-Khi parse thất bại, không crash, không chờ vô hạn và không áp `NaN` làm timeout. Fallback về backoff theo policy; log một mã sự kiện không nhạy cảm để phát hiện server gửi header lỗi. Nếu một thời điểm xa tương lai vượt quá retry budget, **không gửi trước hạn chỉ vì local maxDelay thấp**; thay vào đó hãy dừng/hoãn tác vụ và báo cần thử lại sau.
+On parse failure, never crash, hang indefinitely, or feed `NaN` as a timeout. Fall back to policy backoff; log a non-sensitive event code to detect servers emitting broken headers. If a far-future timestamp exceeds the retry budget, **do not send early just because local maxDelay is small**; stop/defer the task and report that it must wait until later.
 
-## 6. 429 Too Many Requests: giảm tốc vì quota
+## 6. 429 Too Many Requests: Slowing Down for Quota
 
-RFC 6585 định nghĩa `429 Too Many Requests` khi client gửi quá nhiều request trong một khoảng thời gian. Cách server nhận diện “client” hoặc đếm quota **không bắt buộc thống nhất**: có thể theo người dùng, token, ứng dụng, địa chỉ IP, tenant, endpoint hoặc nhiều điều kiện.
+RFC 6585 defines `429 Too Many Requests` for when a client sends too many requests in a given time. How a server identifies "client" or counts quota **is not required to be uniform**: it may be by user, token, application, IP address, tenant, endpoint, or a combination.
 
-Ví dụ một giới hạn theo API client:
+Example of a per-API-client limit:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -176,25 +176,25 @@ Cache-Control: no-store
 }
 ```
 
-`code` là extension member do API định nghĩa, không phải trường bắt buộc của RFC 9457. **Không cần tiết lộ thuật toán chặn abuse hay hạn mức chi tiết của tenant khác** trong body lỗi.
+`code` is an API-defined extension member, not a mandatory RFC 9457 field. **Never expose anti-abuse algorithms or another tenant's exact limits** in error bodies.
 
-### 6.1. Tôn trọng phạm vi của quota
+### 6.1. Respect the Scope of the Quota
 
-Nếu server giới hạn **mỗi client ID**, 10 worker dùng chung client ID không thể mỗi worker tự chờ 45 giây rồi cùng gửi 10 request. Cần điều phối tốc độ tại phạm vi **toàn client**. Nếu quota theo **tenant**, yêu cầu giảm tốc của tenant A không nhất thiết phải khóa toàn bộ tenant B.
+If the server limits **per client ID**, 10 workers sharing that client ID cannot each wait 45 seconds and then fire 10 requests together. Rate coordination must happen across the **entire client**. If quota is per **tenant**, throttling tenant A does not automatically mean blocking all of tenant B.
 
-Bất kỳ phạm vi nào cũng phải **được công bố đủ rõ** để client biết nên giảm tốc cho một request, một endpoint, một user, một app hay toàn dịch vụ.
+Any quota scope must be **documented clearly enough** that clients know whether to slow down a single request, an endpoint, a user, an app, or the whole service.
 
-### 6.2. 429 không phải “thiếu scope”
+### 6.2. 429 Does Not Mean "Missing Scope"
 
-Một `403 Forbidden` thường phản ánh quyền truy cập, không tự được chữa bằng cách chờ. `429` là tín hiệu về lượng sử dụng/giới hạn, nhưng ngay cả khi đã chờ xong, client vẫn phải có credential và quyền hợp lệ.
+A `403 Forbidden` typically reflects access permissions and is not cured by waiting. `429` signals usage volume/limits, yet even after waiting, the client must still hold valid credentials and permissions.
 
-### 6.3. Không giả định server luôn trả 429
+### 6.3. Do Not Assume the Server Always Returns 429
 
-Khi bị tấn công hoặc quá tải, server có thể ngắt kết nối hay xử lý khác thay vì tạo đầy đủ response `429`. Client cũng cần chiến lược cho **timeout, connection errors và `5xx`**, không phụ thuộc hoàn toàn vào header.
+Under attack or extreme overload, a server may drop connections or respond differently instead of constructing full `429` responses. Clients also need strategies for **timeouts, connection errors, and `5xx`**, without relying exclusively on headers.
 
-## 7. 503 Service Unavailable: giảm tốc vì năng lực phục vụ
+## 7. 503 Service Unavailable: Slowing Down for Server Capacity
 
-`503` cho biết server tạm không xử lý được request do quá tải hoặc bảo trì. Khi có `Retry-After`, server đang gợi ý khoảng thời gian chưa sẵn sàng:
+`503` indicates the server is temporarily unable to handle requests due to overload or maintenance. With `Retry-After`, the server hints at the expected unavailability window:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -209,21 +209,21 @@ Cache-Control: no-store
 }
 ```
 
-So sánh:
+Comparison:
 
 | 429 | 503 |
 |---|---|
-| Tín hiệu chủ yếu về **giới hạn request** đối với một tập client/đối tượng theo policy | Tín hiệu chủ yếu về **năng lực server tạm thời** hoặc bảo trì |
-| Nên giảm **tần suất/chi phí** request trong phạm vi quota | Nên giảm thử lại để hệ thống có thời gian phục hồi |
-| Có thể chỉ ảnh hưởng một tenant/client | Có thể ảnh hưởng toàn endpoint, cluster hoặc một upstream |
-| `Retry-After` có thể kèm theo, không bắt buộc | `Retry-After` có thể kèm theo, không bắt buộc |
-| Thời gian chờ không bảo đảm quota ngay lập tức được cấp lại | Thời gian chờ không bảo đảm dịch vụ chắc chắn hoạt động lại |
+| Signals primarily **request rate limits** for a caller/entity per policy | Signals primarily **temporary server capacity** or maintenance |
+| Should lower **request rate/cost** within the quota scope | Should reduce retries so the system has time to recover |
+| May affect only one tenant/client | May affect an entire endpoint, cluster, or upstream |
+| `Retry-After` may accompany, optional | `Retry-After` may accompany, optional |
+| Wait time does not guarantee quota is immediately replenished | Wait time does not guarantee the service is definitely back up |
 
-Không áp một con số retry chung cho mọi `5xx`. Với `503` trong bảo trì đã biết, đợi theo giờ server nêu có thể thích hợp hơn retry liên tục. Với `504`, thao tác đã được upstream thực hiện hay chưa có thể **không xác định**.
+Do not apply one generic retry count to every `5xx`. On `503` during known maintenance, waiting until the server-stated time can beat rapid retries. On `504`, whether upstream already executed the operation may be **undetermined**.
 
-## 8. Retry-After trong chuyển hướng 3xx có nghĩa khác
+## 8. Retry-After in 3xx Redirects Means Something Different
 
-RFC 9110 cho phép `Retry-After` cùng response `3xx`. Ở đây, header nói **đợi tối thiểu bao lâu trước khi gửi request đến Location**, không đồng nghĩa cứ retry địa chỉ cũ.
+RFC 9110 permits `Retry-After` on `3xx` responses. Here, the header states **the minimum wait before sending a request to Location**, not retrying the old address.
 
 ```http
 HTTP/1.1 302 Found
@@ -231,23 +231,23 @@ Location: https://api-new.example.test/v1/catalog
 Retry-After: 10
 ```
 
-Client theo hợp đồng có thể đợi ít nhất 10 giây trước khi thực hiện redirected request. Cần xử lý cả:
+Under contract, the client may wait at least 10 seconds before performing the redirected request. Also check:
 
-- `Location` có hợp lệ, thuộc origin được phép không?
-- Redirect có giữ method/body hay đổi sang GET theo status và hành vi client library?
-- Có nguy cơ chuyển `Authorization` hoặc cookie sang origin khác không?
-- Delay có vượt deadline của người dùng không?
-- Redirect loop, URL hết hạn hoặc lỗi TLS phía đích có được giới hạn không?
+- Is `Location` valid and on an allowed origin?
+- Does the redirect preserve method/body or switch to GET per status and client library behavior?
+- Is there a risk of leaking `Authorization` or cookies to another origin?
+- Does the delay exceed the user's deadline?
+- Are redirect loops, expired URLs, or target TLS errors bounded?
 
-**Đừng dùng `Retry-After` của `3xx` làm tín hiệu “thực hiện lại POST tại origin cũ”.** Với `307`/`308`, HTTP quy định không tự đổi method khi redirect; việc phát lại body có side effect cần cẩn trọng. Với `303`, đích thường được truy xuất bằng GET. Trách nhiệm an toàn không chỉ là chờ bao nhiêu giây.
+**Never treat `Retry-After` on a `3xx` as a signal to "repeat the POST against the old origin."** For `307`/`308`, HTTP forbids changing the method on redirect; replaying bodies with side effects requires care. For `303`, the target is normally retrieved with GET. Safety goes beyond just counting wait seconds.
 
-## 9. Một số status khác có thể liên quan đến việc chờ
+## 9. Other Statuses That May Relate to Waiting
 
-### 9.1. 413 Content Too Large và điều kiện tạm thời
+### 9.1. 413 Content Too Large and Temporary Conditions
 
-Nếu server từ chối request vì nội dung quá lớn, giải pháp thường là **giảm kích thước, đổi kiểu upload hoặc tuân theo quota**; retry cùng body sau 1 giây không có ích. HTTP semantics cho phép server nêu `Retry-After` khi việc từ chối do kích thước **là tạm thời**.
+If a server rejects a request because its payload is too large, the fix is normally **reducing size, switching upload style, or respecting quotas**; retrying the same body after 1 second helps nothing. HTTP semantics allow `Retry-After` when a size rejection **is temporary**.
 
-Ví dụ một endpoint tạm hạn chế kích thước do quá tải:
+Example of an endpoint temporarily capping upload size due to overload:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -261,11 +261,11 @@ Content-Type: application/problem+json
 }
 ```
 
-**Không hiểu mọi `413` là retryable.** Nếu file 5 GiB nhưng hợp đồng giới hạn cứng 10 MiB, chờ 300 giây không làm file hợp lệ. Body lỗi và API contract phải phân biệt giới hạn tạm với giới hạn cố định.
+**Do not treat every `413` as retryable.** If a file is 5 GiB while the contract has a hard 10 MiB limit, waiting 300 seconds will not make the file valid. Error bodies and the API contract must distinguish temporary limits from permanent ones.
 
-### 9.2. 202 Accepted khi xử lý bất đồng bộ
+### 9.2. 202 Accepted for Asynchronous Processing
 
-Một API nhận yêu cầu xuất báo cáo:
+An API accepting a report-export request:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -276,26 +276,26 @@ Content-Type: application/json
 {"operationId":"op_901","status":"PENDING"}
 ```
 
-Một số API dùng `Retry-After` để gợi ý **khoảng chờ trước lần polling operation status tiếp theo**. Đây phải được mô tả thành **quy ước của API**, không phải ngữ nghĩa mặc định rằng client được retry nguyên `POST` tạo báo cáo.
+Some APIs use `Retry-After` to suggest **how long to wait before the next operation-status poll**. This must be documented as an **API convention**, not a default assumption that the client should resend the report-creating `POST`.
 
-Client nên `GET /v1/operations/op_901` khi đến lịch theo dõi, không gửi thêm 10 `POST /v1/report-exports` làm tạo 10 công việc.
+The client should `GET /v1/operations/op_901` when the polling interval elapses, rather than sending 10 more `POST /v1/report-exports` calls that create 10 duplicate jobs.
 
-### 9.3. 408, 425 và các lỗi mạng
+### 9.3. 408, 425, and Network Errors
 
-`408 Request Timeout`, `425 Too Early` hoặc ngắt kết nối có điều kiện retry riêng theo giao thức và side effect, không thể lấy `Retry-After` làm công thức duy nhất. Với request không idempotent, cần bảo đảm trạng thái gốc được tra cứu/đối soát trước khi chạy lại.
+`408 Request Timeout`, `425 Too Early`, or dropped connections have their own retry conditions based on protocol and side effects, so `Retry-After` cannot serve as the sole rule. For non-idempotent requests, ensure original state is looked up/reconciled before re-running.
 
-## 10. Backoff của client và chỉ dẫn của server: kết hợp thế nào?
+## 10. Client Backoff and Server Guidance: How to Combine Them?
 
-Một chính sách retry tốt không chỉ làm theo server hoặc chỉ làm theo client; nó kết hợp cả hai.
+A good retry policy neither blindly obeys only the server nor only the client; it combines both.
 
-- **Server hint:** khoảng thời gian **không nên thử trước** theo response.
-- **Exponential backoff:** thời gian chờ tăng sau mỗi lần thất bại để không tạo tải nóng.
-- **Jitter:** độ ngẫu nhiên giảm nguy cơ các client đồng loạt thức dậy.
-- **Retry budget:** giới hạn số lần, tổng thời gian và tổng chi phí cho một ý định.
-- **Deadline/cancellation:** không thử lại nếu tác vụ không còn cần hoặc quá hạn.
-- **Concurrency/admission control:** giảm số request đồng thời khi dịch vụ đang tải cao.
+- **Server hint:** duration **before which you should not retry** per response.
+- **Exponential backoff:** wait interval growing after each failure to prevent hot loops.
+- **Jitter:** randomness reducing the risk of clients waking up together.
+- **Retry budget:** limits on attempts, total time, and overall cost for one intent.
+- **Deadline/cancellation:** stop retrying if the task is no longer needed or expired.
+- **Concurrency/admission control:** reduce simultaneous in-flight requests when the service is heavily loaded.
 
-Một cách chọn thời gian chờ cho lần retry đủ điều kiện:
+One way to choose wait duration for an eligible retry:
 
 \[
 d_{\mathrm{client}}(n)=\operatorname{random}(0,\min(d_{\max},d_0 2^{n-1}))
@@ -305,87 +305,87 @@ d_{\mathrm{client}}(n)=\operatorname{random}(0,\min(d_{\max},d_0 2^{n-1}))
 d_{\mathrm{wait}}=\max(d_{\mathrm{server}},d_{\mathrm{client}})
 \]
 
-Với `n` là số lần thất bại tính từ 1, `d_0` là nền backoff, `d_max` là trần **cho thành phần backoff của client**, còn `d_server` là thời gian phải chờ do server gợi ý đã diễn giải hợp lệ.
+Where `n` is the failure count starting from 1, `d_0` is the backoff base, `d_max` is the cap **for the client's backoff component**, and `d_server` is the validly parsed server-requested wait time.
 
-**Điểm rất quan trọng:** Nếu server yêu cầu chờ 120 giây mà client chỉ cho backoff tối đa 30 giây, **không được dùng `min(120,30)=30` rồi retry sau 30 giây**. Trần 30 giây chỉ giới hạn delay tự tính; với server hint 120 giây, client phải **đợi ít nhất 120 giây hoặc không retry trong tác vụ này**.
+**Critical point:** If the server asks to wait 120 seconds while client max backoff is 30 seconds, **never take `min(120,30)=30` and retry after 30 seconds**. The 30-second cap only bounds locally computed delay; for a 120-second server hint, the client must **wait at least 120 seconds or stop retrying in this task**.
 
-### Ví dụ số
+### Numerical Example
 
-Giả sử:
+Suppose:
 
 ```text
-Backoff cơ sở: 500 ms
-Backoff tối đa của client: 30 s
-Lần thất bại thứ 3: d_client được jitter trong [0, 2 s]
+Base backoff: 500 ms
+Client max backoff: 30 s
+3rd failure: d_client jittered in [0, 2 s]
 Retry-After: 10
 
 → d_wait >= 10 s
 ```
 
-Nếu `Retry-After: 90` nhưng deadline của request chỉ còn 8 giây, lựa chọn đúng là **ngừng retry và thông báo trạng thái phù hợp**, không cắt delay xuống 8 giây rồi gửi request bất chấp lời server.
+If `Retry-After: 90` yet the request deadline only has 8 seconds left, the right choice is to **stop retrying and surface an appropriate status**, not trim the delay to 8 seconds and fire a request defying the server.
 
-## 11. Jitter giải quyết thundering herd như thế nào?
+## 11. How Jitter Solves the Thundering Herd
 
-Giả sử 10.000 client đều nhận:
+Suppose 10,000 clients all receive:
 
 ```http
 Retry-After: 60
 ```
 
-Nếu tất cả cùng retry chính xác ở giây 60, server có thể gặp một đỉnh tải thứ hai. **Jitter** giúp phân tán thời điểm gửi.
+If all retry at exactly second 60, the server can suffer a second load spike. **Jitter** disperses send timestamps.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish:
 
-- Jitter **chỉ được thêm sau mốc tối thiểu server yêu cầu**, không làm retry sớm hơn.
-- Nếu có deadline, dừng tác vụ không còn hợp lệ; không tạo hàng chờ vô hạn.
-- Chỉ jitter ở từng request có thể chưa đủ nếu 10.000 client có cùng quota và cùng giờ thức dậy. Cần cả **global pacing/concurrency control**.
-- Server có thể dùng thêm chỉ dẫn chính sách quota để client giảm tốc **trước khi** chạm giới hạn.
+- Jitter **must only be added after the server's minimum threshold**, never making a retry happen earlier.
+- If a deadline applies, drop tasks no longer valid; never create unbounded queues.
+- Request-level jitter alone may be insufficient if 10,000 clients share the same quota and wake-up window. You also need **global pacing/concurrency control**.
+- Servers can emit additional quota policy hints so clients slow down **before** hitting hard limits.
 
-Ví dụ lập lịch:
+Scheduling example:
 
 ```text
-serverNotBefore = thời điểm nhận + 60 s
-jitter = ngẫu nhiên 0..5 s
+serverNotBefore = receipt time + 60 s
+jitter = random 0..5 s
 
 nextAttempt = serverNotBefore + jitter
 ```
 
-Ở ví dụ này, không client nào thử trước 60 giây; những request được phân tán trong 5 giây sau đó. Đừng thay bằng `60 ± 5` nếu điều đó tạo request sớm ở giây 55.
+In this example, no client retries before 60 seconds; requests disperse over the following 5 seconds. Never replace with `60 ± 5` if that sends requests early at second 55.
 
-## 12. Retry budget, deadline và hủy tác vụ
+## 12. Retry Budgets, Deadlines, and Task Cancellation
 
-Một người dùng nhấn “Cập nhật tồn kho” có thể không muốn UI đứng chờ 10 phút. Một batch job ban đêm có thể chấp nhận chờ dài hơn. Cùng một `Retry-After: 120` phải được đánh giá trong **ngân sách tác vụ**, không phải áp vô điều kiện.
+A user clicking "Update stock" may not want the UI stuck for 10 minutes. An overnight batch job can tolerate longer waits. The exact same `Retry-After: 120` must be evaluated within the **task's budget**, not applied unconditionally.
 
-| Ràng buộc | Ví dụ | Hành vi |
+| Constraint | Example | Behavior |
 |---|---|---|
-| **Tổng deadline** | 8 giây cho request UI | Nếu phải đợi 120 giây, dừng, trả trạng thái có thể phục hồi |
-| **Số attempt** | Tối đa 4 lần trong một intent | Không tạo vòng lặp vô hạn |
-| **Tổng thời gian chờ** | 90 giây cho batch task | Có thể trì hoãn/cấp lịch chạy lại khi cần |
-| **Cancellation** | User đóng màn hình hoặc job bị hủy | Ngừng tạo retry mới, giải phóng tài nguyên |
-| **Lưu trạng thái** | Job còn `PENDING` | Lưu not-before time nếu chạy nền và có restart |
-| **Mức ưu tiên** | Payment capture quan trọng hơn refresh bảng dữ liệu | Chia quota theo class/task phù hợp |
+| **Total deadline** | 8 seconds for UI request | If needing to wait 120 seconds, stop and return recoverable state |
+| **Attempt cap** | Max 4 attempts for an intent | Never create infinite loops |
+| **Total wait time** | 90 seconds for batch task | Defer/reschedule execution when needed |
+| **Cancellation** | User closes screen or job cancelled | Stop issuing new retries, free resources |
+| **State persistence** | Job still `PENDING` | Persist not-before time if running in background across restarts |
+| **Priority** | Payment capture over table refresh | Allocate quota across task classes appropriately |
 
-**Deadline không phải lý do thử sớm**: nếu không còn đủ thời gian đợi theo server, không retry trong request đó. Với tác vụ nền, có thể đưa công việc vào hàng chờ chậm và phục hồi sau khi thời gian đến.
+**Deadlines are never an excuse to try early**: if insufficient time remains to wait per the server, do not retry within that request. For background tasks, push work onto a delayed queue and resume once the wait expires.
 
-### Không ngủ chiếm worker/connection vô hạn
+### Do Not Sleep While Holding Workers/Connections Indefinitely
 
-Một service có 500 request đồng thời đều gặp `Retry-After: 600`. Nếu giữ 500 thread/connection trong 10 phút, client tự gây cạn tài nguyên. Với delay dài, **lên lịch lại trên queue/scheduler** thường tốt hơn giữ một request HTTP mở.
+A service has 500 concurrent requests all hit `Retry-After: 600`. Holding 500 threads/connections for 10 minutes makes the client exhaust its own resources. For long delays, **rescheduling on a queue/scheduler** is generally far better than keeping an HTTP request open.
 
-## 13. Retry chỉ an toàn nếu thao tác có thể thực hiện lại
+## 13. Retries Are Only Safe If the Operation Can Be Re-Executed
 
-`Retry-After` **không tự biến một thao tác không idempotent thành idempotent**. Một POST tạo thanh toán có thể đã được server ghi thành công trước khi gateway trả `503` hoặc kết nối mất response.
+`Retry-After` **does not automatically turn a non-idempotent operation into an idempotent one**. A payment-creation POST may have been persisted by the server before the gateway returned `503` or the connection lost the response.
 
-### 13.1. GET và HEAD
+### 13.1. GET and HEAD
 
-GET/HEAD có ngữ nghĩa safe theo HTTP. Retry đọc thông tin thường ít rủi ro về side effect nghiệp vụ nếu endpoint tuân thủ chuẩn; vẫn cần tôn trọng backoff, rate limit, quyền và chi phí.
+GET/HEAD have safe semantics per HTTP. Retrying reads carries little risk of business side effects if the endpoint obeys the spec; still respect backoff, rate limits, permissions, and cost.
 
-### 13.2. PUT, DELETE và tính idempotent
+### 13.2. PUT, DELETE, and Idempotency
 
-PUT/DELETE idempotent về **tác động dự định** theo HTTP; nhưng retry có thể gặp điều kiện `If-Match`, `If-None-Match`, phiên bản, xử lý downstream hoặc lỗi mạng. Hãy kiểm tra conflict/ETag thay vì kết luận retry chắc chắn cho cùng response.
+PUT/DELETE are idempotent on **intended effect** per HTTP; yet retries can encounter `If-Match`, `If-None-Match`, versions, downstream processing, or network errors. Check conflicts/ETags rather than assuming retries always yield the exact same response.
 
-### 13.3. POST và PATCH có side effect
+### 13.3. POST and PATCH with Side Effects
 
-Một request:
+A request:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -395,24 +395,24 @@ Content-Type: application/json
 {"orderId":"ord_771","amountMinor":250000,"currency":"VND"}
 ```
 
-Nếu server đã charge nhưng proxy trả `503`, retry với **key mới** có thể double charge. Cần:
+If the server already charged yet the proxy returned `503`, retrying with a **new key** can double-charge. You need:
 
-- Idempotency key gắn với đúng intent và payload.
-- Lưu kết quả/status bền vững; chống hai request cùng key song song.
-- Endpoint tra cứu payment/operation khi response không rõ.
-- Provider transaction reference và reconciliation nếu external payment API involved.
-- Không retry mù request không idempotent chỉ vì có `Retry-After`.
+- Idempotency key bound to the exact intent and payload.
+- Durable storage of results/status; preventing two concurrent same-key requests.
+- A payment/operation lookup endpoint when the response is unclear.
+- Provider transaction references and reconciliation if an external payment API is involved.
+- Never blindly retrying non-idempotent requests merely because `Retry-After` is present.
 
-### 13.4. Hai quyết định độc lập
+### 13.4. Two Independent Decisions
 
-Trước khi retry, cần trả lời cả:
+Before retrying, answer both:
 
-1. **WHEN:** đã qua mốc `Retry-After` và đủ retry budget chưa?
-2. **WHETHER:** operation có thể retry an toàn mà không tạo tác động trùng không?
+1. **WHEN:** have `Retry-After` elapsed and sufficient retry budget remained?
+2. **WHETHER:** can the operation safely retry without creating duplicate effects?
 
-“Đã đến lúc” không đồng nghĩa “được phép tái thực hiện”.
+"It is time" does not mean "it is allowed to re-execute."
 
-## 14. Một thuật toán retry tổng quát ở mức khái niệm
+## 14. Conceptual General Retry Algorithm
 
 ```text
 perform(operation, intent):
@@ -447,15 +447,15 @@ perform(operation, intent):
     stop; expose final transport/result state without fabricating success
 ```
 
-Đây là **pseudocode kiến trúc**, không phải implementation đã đủ để đưa vào production. Cần xử lý body có thể không replay được, token refresh, tracing, phạm vi quota, sự khác nhau giữa các HTTP library và việc shutdown/cancel.
+This is **architectural pseudocode**, not a production-ready implementation. You must handle non-replayable bodies, token refresh, tracing, quota scoping, HTTP library differences, and shutdown/cancellation.
 
-## 15. Ví dụ mã TypeScript: parse Retry-After có kiểm soát
+## 15. TypeScript Example: Controlled Retry-After Parsing
 
-Ví dụ dưới đây minh họa **cách diễn giải header**, không phải parser HTTP hoàn chỉnh. Trước khi dùng production, cần kiểm tra nghiêm ngặt HTTP-date theo runtime được chọn và xử lý lệch đồng hồ bằng thông tin thời gian tin cậy.
+The example below illustrates **header interpretation**, not a full HTTP parser. Before production use, validate HTTP-date strictly per the chosen runtime and handle clock skew using trusted time info.
 
 ```typescript
-// null: không có chỉ dẫn hợp lệ.
-// Infinity: số giây hợp cú pháp nhưng quá lớn để lên timer an toàn.
+// null: no valid hint present.
+// Infinity: syntactically valid seconds but too large to schedule safely.
 function parseRetryAfterMs(
   value: string | null,
   receivedAtMs: number
@@ -470,7 +470,7 @@ function parseRetryAfterMs(
     return seconds * 1000;
   }
 
-  // Minh họa. Production cần một HTTP-date parser phù hợp RFC 9110.
+  // Illustrative. Production needs an RFC 9110 compliant HTTP-date parser.
   const dateMs = Date.parse(raw);
   if (!Number.isFinite(dateMs)) return null;
   return Math.max(0, dateMs - receivedAtMs);
@@ -495,51 +495,51 @@ function fitsRetryBudget(waitMs: number, remainingMs: number): boolean {
 }
 ```
 
-Những điểm cần chú ý:
+Key points to note:
 
-- `receivedAtMs` là mốc client dùng để tính delay từ response. Trong production có thể cần điều chỉnh bằng `Date`/ước lượng clock skew; tính xong nên dùng monotonic clock để đếm thời gian thực.
-- `Number.MAX_SAFE_INTEGER` tránh số cực lớn tạo overflow. Nếu server yêu cầu đợi quá lâu, **bỏ retry hiện tại hoặc hẹn job**, không ép thành khoảng chờ ngắn.
-- `Math.random()` ở đây dùng để **phân tán tải**, không phải tạo khóa bí mật hay token bảo mật.
-- `chooseNextDelayMs` giữ nguyên **server minimum** vì dùng `Math.max`, không giới hạn server hint bằng trần backoff local.
-- Nếu `Retry-After` sai, `null` chuyển về policy backoff. Cần log metric về malformed hints để phát hiện hợp đồng sai.
-- Một request với `Retry-After` trên response không retryable **vẫn không được tự retry** chỉ vì parser trả delay.
+- `receivedAtMs` is the client timestamp used to compute delay from the response. Production may need adjustment via `Date`/skew estimation; once computed, use a monotonic clock to measure real elapsed wait.
+- `Number.MAX_SAFE_INTEGER` avoids overflow from huge numbers. If the server requests waiting too long, **drop the current retry or schedule a job** rather than clamping into a short wait.
+- `Math.random()` here is for **load dispersion**, never for generating secrets or security tokens.
+- `chooseNextDelayMs` preserves the **server minimum** via `Math.max`, never capping server hints with local max backoff.
+- If `Retry-After` is invalid, `null` falls back to backoff policy. Log metrics on malformed hints to spot broken contracts.
+- A request with `Retry-After` on a non-retryable response **must still not auto-retry** merely because the parser returned a delay.
 
-### Lưu ý về thời gian tuyệt đối
+### Note on Absolute Time
 
-Khi HTTP-date nằm trong tương lai và thời gian cần chờ vượt deadline, client **không được kết luận nó bằng một timer 0 ms**. Tính toán lịch gửi phải được duy trì trong trạng thái có thể phục hồi nếu là công việc nền.
+When an HTTP-date lies in the future and wait time exceeds the deadline, the client **must not collapse it to a 0 ms timer**. The send schedule must persist in recoverable state if it is background work.
 
-## 16. Quản lý concurrency và tốc độ trên nhiều worker
+## 16. Managing Concurrency and Rate Across Multiple Workers
 
-Một client SDK chạy trong 20 worker thường có 20 retry loops độc lập. Nếu mỗi loop chỉ tôn trọng timer cá nhân mà không có hạn mức chung, tổng tải vẫn quá lớn.
+A client SDK running across 20 workers often has 20 independent retry loops. If each loop only obeys its private timer without a shared limit, total load remains excessive.
 
-Có thể cần điều phối:
+Coordination may require:
 
-- **Token bucket/leaky bucket** theo app/tenant hoặc quota partition phù hợp.
-- **Concurrency semaphore** giới hạn số request đang bay.
-- **Shared cooldown**: khi một worker nhận `429 Retry-After: 60`, những worker khác cùng phạm vi quota cũng giảm tốc hoặc chờ.
-- **Admission control**: không nhận thêm công việc nền khi backlog vượt khả năng xử lý.
-- **Priority policy**: dành phần tải cho tác vụ quan trọng thay vì để polling chiếm hết quota.
-- **Budget cho retry**: request retry không được chiếm đa số capacity khiến request mới hợp lệ bị đói.
+- **Token bucket/leaky bucket** per app/tenant or appropriate quota partition.
+- **Concurrency semaphore** capping in-flight requests.
+- **Shared cooldown**: when one worker gets `429 Retry-After: 60`, sibling workers sharing that quota partition also slow down or pause.
+- **Admission control**: stop accepting background tasks when backlog exceeds capacity.
+- **Priority policy**: reserve capacity for critical operations instead of letting polling consume all quota.
+- **Retry budget**: retry requests must not starve valid new requests by consuming most capacity.
 
-### Ví dụ quota phối hợp
+### Coordinated Quota Example
 
 ```text
-Server công bố: tối đa 100 request/phút cho client A
-Client A có 10 worker, mỗi worker 20 request/phút
+Server publishes: max 100 requests/minute for client A
+Client A has 10 workers, each sending 20 requests/minute
 
-Nếu không điều phối:
-  Tổng khoảng 200 request/phút → chạm 429
+Without coordination:
+  Total ~200 requests/minute → hits 429
 
-Nếu có limiter chung:
-  Worker cùng lấy quyền gửi từ một ngân sách 100/phút
-  Có pacing, không để burst cao vượt policy
+With shared limiter:
+  Workers draw send permits from one 100/minute budget
+  Pacing applied, avoiding bursts exceeding policy
 ```
 
-**Phải hỏi server về scope của limit**: per API key, tenant, user, endpoint, vùng hay tổ hợp nhiều điều kiện? Nếu một client phục vụ nhiều tenant, không nên đặt cooldown của tenant A lên tenant B khi hai quota độc lập; ngược lại, một global limit có thể yêu cầu giảm tốc toàn ứng dụng.
+**Ask the server about limit scope**: per API key, tenant, user, endpoint, region, or a combination? If one client serves multiple tenants, never impose tenant A's cooldown onto tenant B when their quotas are independent; conversely, a global limit may require throttling the whole app.
 
-## 17. Các chỉ dẫn hạn mức ngoài Retry-After
+## 17. Rate-Limit Hints Beyond Retry-After
 
-Nhiều API cung cấp các header như:
+Many APIs return headers such as:
 
 ```http
 X-RateLimit-Limit: 1000
@@ -547,32 +547,32 @@ X-RateLimit-Remaining: 12
 X-RateLimit-Reset: 1795773600
 ```
 
-**Đây là ví dụ theo quy ước riêng của nhà cung cấp, không phải bộ header HTTP chung có ngữ nghĩa đồng nhất.** Một API có thể hiểu `X-RateLimit-Reset` là Unix epoch seconds, API khác dùng delay theo giây, milliseconds hoặc HTTP-date. Không lấy parser của dịch vụ A áp cho B nếu chưa đọc contract.
+**These are vendor-specific convention examples, not a universal HTTP header set with uniform semantics.** One API treats `X-RateLimit-Reset` as Unix epoch seconds, another uses relative seconds, milliseconds, or HTTP-date. Never apply service A's parser to service B without reading its contract.
 
-Một hướng tiêu chuẩn hóa đang được thảo luận qua **Internet-Draft của IETF HTTPAPI** cho `RateLimit` và `RateLimit-Policy`. Tại thời điểm biên soạn (27/11/2026), tài liệu [draft-ietf-httpapi-ratelimit-headers-12](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/12/) vẫn là **dự thảo**, không nên trình bày cú pháp của nó như RFC ổn định đã được mọi client hỗ trợ. Khi triển khai cần kiểm tra phiên bản tài liệu và hợp đồng của server cụ thể.
+A standardization effort is being discussed via an **IETF HTTPAPI Internet-Draft** for `RateLimit` and `RateLimit-Policy`. At the time of writing (2026-11-27), [draft-ietf-httpapi-ratelimit-headers-12](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/12/) remains a **draft**, and its syntax should not be presented as a finalized RFC supported by all clients. Verify the document version and the specific server's contract during implementation.
 
-### 17.1. Các thông tin cần hỏi server
+### 17.1. Questions to Ask the Server Contract
 
-| Thông tin | Câu hỏi cho hợp đồng |
+| Info | Contract question |
 |---|---|
-| **Limit** | Bao nhiêu đơn vị chi phí trong một cửa sổ? |
-| **Remaining** | Còn lại bao nhiêu tại thời điểm response? Có tính request đang bay không? |
-| **Reset/TTL** | Thời điểm quota phục hồi là mốc tuyệt đối hay thời lượng? |
-| **Scope** | Quota theo client, tenant, token, IP, endpoint, tổ hợp hoặc global? |
-| **Unit** | Một request = một đơn vị hay theo cost/bytes/tokens? |
-| **Window** | Fixed window, sliding window, token bucket hay thuật toán khác? |
-| **Multiple limits** | Đồng thời giới hạn theo phút, ngày, user, tenant và toàn dịch vụ? |
-| **Precedence** | Khi `Retry-After` và quota reset khác nhau, client nên hành xử ra sao? |
-| **Visibility** | Các trường có được trả cả trên `200` để client chủ động giảm tốc không? |
-| **Privacy** | Có lộ thông tin quota của tenant/người dùng khác không? |
+| **Limit** | How many cost units per window? |
+| **Remaining** | How much remains at response time? Are in-flight requests counted? |
+| **Reset/TTL** | Is quota recovery an absolute timestamp or duration? |
+| **Scope** | Quota per client, tenant, token, IP, endpoint, combination, or global? |
+| **Unit** | One request = one unit, or weighted by cost/bytes/tokens? |
+| **Window** | Fixed window, sliding window, token bucket, or another algorithm? |
+| **Multiple limits** | Simultaneous limits per minute, day, user, tenant, and whole service? |
+| **Precedence** | When `Retry-After` and quota reset differ, how should the client behave? |
+| **Visibility** | Are fields returned on `200` too so clients can proactively slow down? |
+| **Privacy** | Could quota data of another tenant/user leak? |
 
-### 17.2. Thông tin “remaining > 0” không bảo đảm request tới sẽ được chấp nhận
+### 17.2. "Remaining > 0" Does Not Guarantee the Next Request Will Succeed
 
-Còn 10 đơn vị quota lúc response được sinh ra không có nghĩa một phút sau hoặc giữa 20 worker vẫn còn 10. Các request đồng thời, các policy khác và thay đổi capacity đều có thể làm kết quả khác. Thông tin này giúp **điều chỉnh tốc độ có dự phòng**, không phải giấy phép bỏ kiểm tra `429`.
+Having 10 quota units left when a response was generated does not mean 10 remain a minute later or across 20 concurrent workers. Parallel requests, other policies, and capacity shifts can change the outcome. This data helps **pace requests proactively with margin**, not skip `429` handling.
 
-## 18. Khi nhiều chỉ dẫn mâu thuẫn: ưu tiên tính an toàn
+## 18. When Multiple Directives Conflict: Prioritize Safety
 
-Giả sử:
+Suppose:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -581,48 +581,48 @@ X-RateLimit-Remaining: 0
 X-RateLimit-Reset: 1795773600
 ```
 
-Không thể tự lấy `Reset` làm số giây mà không biết semantics. Với những chỉ dẫn đã được diễn giải đúng và áp dụng cho **cùng request/quota**, một hướng bảo thủ là chọn **mốc không thử trước muộn nhất**, sau đó thêm jitter. Nếu không đủ thời gian, dừng/đặt lịch lại.
+You cannot blindly assume `Reset` is seconds without knowing its semantics. Among correctly interpreted hints applying to the **same request/quota**, a conservative approach is picking the **latest not-before timestamp**, then adding jitter. If insufficient time remains, stop or reschedule.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Tín hiệu | Quyết định |
+| Signal | Decision |
 |---|---|
-| `Retry-After` hợp lệ, retryable operation | Không retry trước mốc đó; kết hợp backoff/jitter. |
-| `Retry-After` hợp lệ nhưng request không an toàn để replay | Không tự retry; đối soát hoặc báo thao tác cần xử lý thủ công. |
-| Không có `Retry-After` | Dùng backoff và limit nội bộ, không retry nóng. |
-| Header sai cú pháp | Bỏ giá trị sai, metric + fallback; không crash. |
-| Hint dài hơn deadline | Không retry sớm; trả trạng thái/đặt lịch lại. |
-| Quota còn ít ngay trên response thành công | Chủ động giảm nhịp, giới hạn concurrency hoặc phân bổ lại công việc. |
-| Nhiều quota theo scope khác nhau | Áp mọi quota liên quan, không lấy một limit lớn để bỏ qua limit nhỏ. |
-| Server đổi policy giữa các response | Theo policy mới còn hiệu lực, nhưng tránh “reset” cooldown sớm vì một response stale. |
+| Valid `Retry-After`, retryable operation | Do not retry before that point; combine with backoff/jitter. |
+| Valid `Retry-After` but request unsafe to replay | Do not auto-retry; reconcile or flag for manual handling. |
+| No `Retry-After` | Use internal backoff and limits; never hot-retry. |
+| Malformed header | Discard bad value, emit metric + fallback; never crash. |
+| Hint exceeds deadline | Never retry early; return status/reschedule. |
+| Low remaining quota on success response | Proactively slow pacing, cap concurrency, or rebalance work. |
+| Multiple quotas at different scopes | Respect every relevant constraint; never let a larger limit override a smaller one. |
+| Server changes policy across responses | Follow active new policy, while avoiding resetting cooldown early due to a stale response. |
 
-Một response có thể đến **muộn hoặc không đúng thứ tự**. Nếu một worker mới đã nhận cooldown 60 giây, còn worker cũ vừa trả về một snapshot quota với thời gian reset ngắn hơn, không được vô tình hạ shared cooldown mà không có chứng cứ hợp lệ.
+Responses can arrive **late or out of order**. If a fresh worker just recorded a 60-second cooldown while an older worker delivers a stale snapshot with a shorter reset, never accidentally shorten the shared cooldown without valid evidence.
 
-## 19. Circuit breaker, bulkhead và backpressure bổ sung cho Retry-After
+## 19. Circuit Breakers, Bulkheads, and Backpressure Complement Retry-After
 
-`Retry-After` là chỉ dẫn từ server **sau khi client đã gửi request**. Khi server mất khả năng trả response, client vẫn cần cơ chế bảo vệ của chính mình.
+`Retry-After` is server guidance **after the client has already sent a request**. When a server loses the ability to respond, the client still needs its own protections.
 
-### 19.1. Circuit breaker
+### 19.1. Circuit Breaker
 
-Nếu nhiều request liên tiếp gặp `503`, timeout hoặc lỗi kết nối, circuit breaker có thể tạm **mở mạch**, không gửi thêm cho tới khi chính sách cho phép thử lại. Trạng thái half-open thường cho phép một số request thử phục hồi có giới hạn.
+If consecutive requests hit `503`, timeouts, or connection errors, a circuit breaker can temporarily **open**, stopping further requests until policy allows probing recovery. Half-open states typically allow a bounded number of probe requests.
 
-**Đừng bỏ qua `Retry-After` chỉ vì circuit breaker đã chuyển sang half-open.** Một lần thử probe cũng phải tuân thủ mốc không gửi trước, quota và quyền của operation.
+**Never ignore `Retry-After` merely because the circuit breaker entered half-open.** Probes must still honor not-before thresholds, quotas, and operation authorization.
 
 ### 19.2. Bulkhead
 
-Tách pool tài nguyên cho những tích hợp khác nhau để một upstream lỗi không ăn hết thread/connection/queue của toàn ứng dụng. Ví dụ dịch vụ phân tích ảnh bị `503` không nên ngăn API đặt đơn hoạt động.
+Isolate resource pools across integrations so one failing upstream does not exhaust threads/connections/queues for the whole app. For example, an image-analysis service returning `503` must not stop the order-placement API from working.
 
 ### 19.3. Backpressure
 
-Nếu hàng chờ đang dài, upstream/downstream có thể cần giảm nhịp nhận công việc. Client nên kiểm soát **số việc đang chạy, số việc đã chờ và tốc độ phát mới**, không chỉ tăng timeout.
+If queues are growing, upstreams/downstreams may need to reduce intake rates. Clients should bound **in-flight tasks, queued tasks, and new emission rates**, not just raise timeouts.
 
-### 19.4. Retry budget
+### 19.4. Retry Budget
 
-Khi nhiều request ban đầu thất bại, 3 retries cho mỗi request có thể biến 100 request thành 400 attempts. Một retry budget toàn hệ thống giới hạn phần năng lực dành cho attempts bổ sung để tránh tự khuếch đại sự cố.
+When many initial requests fail, 3 retries per request can turn 100 requests into 400 attempts. A system-wide retry budget caps the capacity spent on extra attempts to prevent self-amplified incidents.
 
-## 20. Đừng retry ở mọi tầng cùng lúc
+## 20. Do Not Retry at Every Layer Simultaneously
 
-Một request thường đi qua:
+A request typically traverses:
 
 ```text
 Mobile App
@@ -632,32 +632,32 @@ Mobile App
   → Database / External Provider
 ```
 
-Giả sử mỗi tầng retry 3 lần trong lúc upstream chậm. Tải có thể bị nhân lên rất nhanh: một yêu cầu từ người dùng kích hoạt nhiều lần gọi phía sau dù user chỉ nhấn một lần.
+Suppose every layer retries 3 times while upstream is slow. Load multiplies rapidly: a single user tap triggers numerous backend calls.
 
 ```mermaid
 flowchart TD
-    A[Client gửi một request] --> B[Gateway retry nhiều lần]
-    B --> C[Orders tự retry]
-    C --> D[Inventory tự retry]
-    D --> E[Database/Provider quá tải]
-    E --> F[Timeout và 503/429]
-    F --> G[Nhiều tầng cùng tăng retry]
+    A[Client sends one request] --> B[Gateway retries multiple times]
+    B --> C[Orders retries independently]
+    C --> D[Inventory retries independently]
+    D --> E[Database/Provider overloaded]
+    E --> F[Timeouts and 503/429]
+    F --> G[Multiple layers ramp up retries]
     G --> E
 ```
 
-**Một chiến lược tốt:**
+**A sound strategy:**
 
-- Chọn **tầng sở hữu trách nhiệm retry** cho từng hop và operation.
-- Truyền deadline/cancellation phù hợp để không tiếp tục làm việc vô ích.
-- Hạn chế max attempts ở từng tầng và cả end-to-end.
-- Giữ nguyên idempotency/correlation context khi retry theo ý định.
-- Không để gateway retry tự động POST tạo side effect khi không chứng minh an toàn.
-- Quản lý quota theo client và downstream; không để việc retry chồng nhau làm lạm dụng dịch vụ.
-- Log attempt number/hop rõ ràng để quan sát tổng tải.
+- Choose the **layer owning retry responsibility** per hop and operation.
+- Propagate deadlines/cancellation properly to avoid wasted work.
+- Cap max attempts per layer and end-to-end.
+- Preserve idempotency/correlation context across intent retries.
+- Never let the gateway auto-retry side-effecting POSTs without proving safety.
+- Manage quotas per client and downstream; prevent overlapping retries from abusing services.
+- Log attempt numbers/hops clearly to observe total load.
 
-## 21. Khi gateway trả 429/503 thay cho backend
+## 21. When the Gateway Returns 429/503 Instead of the Backend
 
-Đôi khi một request bị chặn tại CDN, WAF, API Gateway hoặc service mesh trước khi vào ứng dụng. Body lỗi có thể khác schema của backend:
+Sometimes a request is blocked at CDN, WAF, API Gateway, or service mesh before reaching the application. The error body may differ from the backend's schema:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -672,39 +672,39 @@ Content-Type: application/problem+json
 }
 ```
 
-**Header `Server` ở đây là minh họa**, không phải bằng chứng xác thực nguồn phát. Client vẫn phải xem response đến qua kết nối/route được tin cậy.
+**The `Server` header here is illustrative**, not cryptographic proof of origin. Clients must still rely on responses arriving over trusted connections/routes.
 
-Cần thống nhất:
+Align on:
 
-- Gateway và backend có cùng định nghĩa scope quota không?
-- Khi gateway trả `Retry-After`, client có giảm tốc các request khác qua gateway hay chỉ endpoint hiện tại?
-- Gateway có giữ/chuyển `Retry-After` từ upstream, hay thay bằng chính sách riêng?
-- Một `503` của gateway là bảo trì thật hay lỗi kết nối tới backend?
-- Có tạo nhiều tầng rate limit với các thời gian reset mâu thuẫn không?
-- Các response lỗi có `Date`, content type, request ID và no-store policy phù hợp không?
+- Do gateway and backend share the same quota scope definitions?
+- When the gateway returns `Retry-After`, should the client throttle all requests through the gateway or only that endpoint?
+- Does the gateway preserve/forward upstream `Retry-After`, or replace it with its own policy?
+- Is a gateway `503` true maintenance or a backend connection failure?
+- Are multiple rate-limit layers producing conflicting reset times?
+- Do error responses include `Date`, proper content type, request ID, and no-store policy?
 
-**Không mặc định backend đã thấy request chỉ vì client nhận response từ gateway**. Điều này đặc biệt quan trọng với POST có side effect: gateway có thể trả timeout sau khi upstream đã commit.
+**Never assume the backend saw the request just because the client got a gateway response.** This matters especially for side-effecting POSTs: the gateway may return a timeout after upstream already committed.
 
-## 22. Cache, proxy và thông tin thời gian có thể cũ
+## 22. Caching, Proxies, and Stale Timing Info
 
-Một response giới hạn tốc độ được cache hoặc tái sử dụng sai có thể khiến client trì hoãn quá lâu hoặc retry quá sớm. Theo RFC 6585, response `429` **không được lưu bởi cache**. Với `503` và những response khác, cacheability phụ thuộc HTTP caching rules và directives; API nên đặt chính sách phù hợp với dữ liệu/quota nhạy cảm.
+A cached or improperly reused rate-limit response can make clients wait far too long or retry prematurely. Per RFC 6585, `429` responses **must not be stored by caches**. For `503` and other responses, cacheability depends on HTTP caching rules and directives; APIs should set policies suitable for sensitive quota/state data.
 
-### Những điều cần lưu ý
+### Key Precautions
 
-- Dùng `Cache-Control: no-store` khi không muốn lưu response chứa quota/caller-specific details.
-- Nếu một quota theo người dùng/tenant, không để shared cache phát response có quota của A cho B.
-- `Date` và `Age` có thể giúp hiểu tuổi của response khi tính HTTP-date; không coi mọi response nhận được là được sinh ra “ngay bây giờ”.
-- Khi response có `Retry-After` đã quá hạn, client không tự khẳng định dịch vụ ổn; vẫn áp backoff và budget.
-- Không ghi bearer token, credential, PII hoặc signed URLs vào body/header log theo cơ chế quota.
-- Cache của kết quả `GET` hợp lệ không thay thế **thực thi rate limit tại server**.
+- Use `Cache-Control: no-store` when preventing storage of responses containing caller-specific quota details.
+- If a quota is per user/tenant, never let a shared cache serve A's quota response to B.
+- `Date` and `Age` help determine response age when computing HTTP-dates; never assume every received response was generated "right now."
+- When a response carries an already-expired `Retry-After`, the client must not declare the service healthy; keep backoff and budgets active.
+- Never log bearer tokens, credentials, PII, or signed URLs in quota-related headers/bodies.
+- Caching valid `GET` results does not replace **server-side rate-limit enforcement**.
 
-Nếu nhiều proxy xử lý khác nhau, cần contract tests ở đường đi thực tế, không chỉ unit test backend.
+If multiple proxies behave differently, run contract tests along the actual network path, not just backend unit tests.
 
-## 23. Thiết kế response giảm tốc đủ rõ cho client
+## 23. Designing Clear Throttling Responses for Clients
 
-Một API có thể chọn contract cho quota theo tenant như sau.
+An API can define a per-tenant quota contract as follows.
 
-### 23.1. Khi quota còn đủ
+### 23.1. When Quota Remains
 
 ```http
 HTTP/1.1 200 OK
@@ -717,16 +717,16 @@ X-RateLimit-Reset: 1795773600
 {"items":[{"id":"ord_771","status":"PENDING"}]}
 ```
 
-Trong **hợp đồng ví dụ này**:
+In this **example contract**:
 
-- `X-RateLimit-Limit` là tối đa 100 request cho một cửa sổ theo policy.
-- `X-RateLimit-Remaining` là ước lượng còn lại tại thời điểm phát response.
-- `X-RateLimit-Reset` được **quy định riêng** là Unix epoch seconds.
-- Scope là tenant đã xác thực + API client trên collection `orders`; nếu có thêm global quota, contract phải nói rõ.
+- `X-RateLimit-Limit` is max 100 requests per policy window.
+- `X-RateLimit-Remaining` is the estimated remaining count when generating the response.
+- `X-RateLimit-Reset` is **specifically defined** as Unix epoch seconds.
+- Scope is authenticated tenant + API client on the `orders` collection; any additional global quota must be stated in the contract.
 
-Đây là **định nghĩa minh họa của một API**, không phải quy tắc chung cho mọi `X-RateLimit-*`.
+This is an **illustrative API definition**, not a universal rule for all `X-RateLimit-*` headers.
 
-### 23.2. Khi bị giới hạn
+### 23.2. When Rate-Limited
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -743,9 +743,9 @@ Cache-Control: no-store
 }
 ```
 
-Client nên trì hoãn **mọi request cùng quota partition** nếu hợp đồng quy định như vậy, không chỉ request thất bại.
+Clients should defer **all requests sharing that quota partition** if the contract specifies so, not only the failed request.
 
-### 23.3. Khi quá tải toàn dịch vụ
+### 23.3. During Service-Wide Overload
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -760,13 +760,13 @@ Cache-Control: no-store
 }
 ```
 
-Một `503` có thể đến từ ingress/gateway trước khi Orders xử lý request, hoặc đến từ Orders sau khi nhận yêu cầu. Contract cần giúp client xác định operation nào có thể retry, operation nào cần đối soát trạng thái gốc.
+A `503` may originate at ingress/gateway before Orders processes the request, or from Orders after receiving it. The contract should help clients distinguish which operations may retry from which require reconciling original state.
 
-## 24. OpenAPI và chính sách retry của endpoint
+## 24. OpenAPI and Endpoint Retry Policies
 
-OpenAPI có thể mô tả **headers và responses**, nhưng không tự thực thi backoff, scope quota, idempotency hoặc deadline.
+OpenAPI can describe **headers and responses**, though it does not enforce backoff, quota scopes, idempotency, or deadlines by itself.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Condensed OpenAPI 3.1 example:
 
 ```yaml
 openapi: 3.1.0
@@ -776,7 +776,7 @@ info:
 paths:
   /v1/orders:
     get:
-      summary: Lấy danh sách đơn thuộc phạm vi đã xác thực
+      summary: List orders within authenticated scope
       parameters:
         - in: query
           name: limit
@@ -787,7 +787,7 @@ paths:
             default: 20
       responses:
         "200":
-          description: Trang danh sách đơn
+          description: Page of orders
           content:
             application/json:
               schema:
@@ -798,7 +798,7 @@ paths:
                     items:
                       type: object
         "429":
-          description: Quá hạn mức theo tenant và API client
+          description: Quota exceeded per tenant and API client
           headers:
             Retry-After:
               description: Non-negative delay-seconds or HTTP-date
@@ -809,7 +809,7 @@ paths:
               schema:
                 type: object
         "503":
-          description: Tạm thời không phục vụ được
+          description: Temporarily unavailable
           headers:
             Retry-After:
               description: Suggested time before another attempt
@@ -821,56 +821,56 @@ paths:
                 type: object
 ```
 
-Trong mô tả production phải bổ sung:
+Production specs must also add:
 
-- Xác thực, phạm vi rate limit và chính sách quyền.
-- Định nghĩa retryable status và loại lỗi ứng dụng.
-- Max attempts/deadline kỳ vọng hoặc hướng dẫn client.
-- Quy tắc không retry trước `Retry-After`, xử lý header vắng/sai.
-- Các quota metadata theo đúng ngữ nghĩa API và thời gian reset.
-- Idempotency cho thao tác ghi và tra cứu trạng thái sau timeout.
-- Cam kết về polling, đổi phiên bản response và tương thích client cũ.
+- Authentication, rate-limit scope, and authorization policy.
+- Definitions of retryable statuses and application error types.
+- Expected max attempts/deadlines or client guidance.
+- Rules against retrying before `Retry-After`, plus missing/invalid header handling.
+- Quota metadata matching API semantics and reset windows.
+- Idempotency for writes and status lookup after timeouts.
+- Commitments around polling, response versioning, and backward compatibility.
 
-`Retry-After` không nên chỉ xuất hiện trong ví dụ văn bản mà mất khỏi OpenAPI và client SDK nếu sản phẩm yêu cầu consumer tuân thủ nó.
+`Retry-After` should not appear only in prose examples while missing from OpenAPI and client SDKs if the product expects consumers to obey it.
 
-## 25. Ma trận kiểm thử client và server
+## 25. Client and Server Testing Matrix
 
-Kiểm thử không chỉ so “client retry được hay không” mà phải kiểm tra **thời điểm, tổng attempts, side effects, global quota và hành vi dưới tải**.
+Testing must check not just "did the client retry?" but **timing, total attempts, side effects, global quotas, and behavior under load**.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| `429 Retry-After: 30` | Không có retry trước 30 giây; có giới hạn attempts và jitter. |
-| `503 Retry-After: 120` | Không retry trước 120 giây hoặc dừng/hẹn lại nếu deadline ngắn. |
-| `Retry-After: 0` | Không bắt buộc delay từ server, nhưng vẫn áp backoff/jitter/budget. |
-| Giá trị `Retry-After: 1.5` | Bị nhận diện sai cú pháp delay-seconds; fallback an toàn. |
-| Giá trị âm/chữ rác hoặc quá lớn | Không crash, overflow hoặc timer âm; có metrics. |
-| HTTP-date hợp lệ | Tính đúng mốc UTC và chờ tương ứng. |
-| Client clock lệch ±5 phút | Có chính sách bù/đánh giá lệch; không tạo retry storm. |
-| HTTP-date ở quá khứ | Không chờ âm; vẫn tôn trọng backoff và quota khác. |
-| `Retry-After` dài hơn deadline | Không rút ngắn server minimum rồi retry sớm. |
-| `429` không có header | Áp backoff exponential+jitter và limit nội bộ. |
-| `503` không có header | Không retry nóng; áp retryable policy/budget. |
-| Một response `200` báo quota còn rất thấp | Client chủ động giảm tốc theo quota contract. |
-| Scope theo client với nhiều worker | Shared limiter giữ tổng request trong giới hạn. |
-| Scope theo tenant A/B độc lập | Quota của A không khóa nhầm B. |
-| Nhiều quota đồng thời | Client tôn trọng mọi constraint liên quan. |
-| 10.000 client cùng `Retry-After: 60` | Jitter/pacing tránh đỉnh tải tập trung tại giây 60. |
-| Response đến không đúng thứ tự | Không hạ shared cooldown sớm do header cũ. |
-| `3xx + Retry-After` | Chờ trước redirected request, không retry nhầm origin cũ. |
-| Redirect sang host khác | Không tự chuyển bearer token/cookie trái chính sách. |
-| `202 + Retry-After` theo quy ước polling | GET operation status, không tạo thêm POST job. |
-| POST payment trả timeout sau charge | Reconcile/idempotency; không double charge dù có 503 hint. |
-| GET inventory với `429` | Retry sau chỉ dẫn, không làm trùng side effect nghiệp vụ. |
-| `401`, `403`, `422` | Không retry tự động như lỗi tải. |
-| Gateway và backend đều retry | Tổng attempts end-to-end bị giới hạn. |
-| User hủy thao tác | Hủy timer, không gửi request sau cancel. |
-| Quota header có giá trị khác chuẩn nhà cung cấp | Parser theo API contract, không dùng sai đơn vị. |
-| Response `429` riêng tư qua CDN | Không bị cache/replay sang tenant khác. |
-| Server bảo trì kết thúc muộn hơn dự kiến | Client tiếp tục backoff và không gửi vòng lặp dày. |
-| Nhiều request retry chiếm quá nửa traffic | Retry budget toàn client giới hạn tải phát sinh. |
-| Bài test mất mạng kéo dài | Circuit breaker/backpressure giúp client không cạn connection/queue. |
+| `429 Retry-After: 30` | No retry before 30 seconds; attempt caps and jitter applied. |
+| `503 Retry-After: 120` | No retry before 120 seconds, or stop/reschedule if deadline is short. |
+| `Retry-After: 0` | No mandatory server delay, yet backoff/jitter/budget still apply. |
+| `Retry-After: 1.5` | Recognized as invalid delay-seconds syntax; safe fallback. |
+| Negative/garbage/huge value | No crash, overflow, or negative timer; metrics emitted. |
+| Valid HTTP-date | Computes UTC target accurately and waits accordingly. |
+| Client clock skewed ±5 minutes | Drift compensation/evaluation policy; no retry storm. |
+| Past HTTP-date | No negative wait; still honors backoff and other quotas. |
+| `Retry-After` longer than deadline | Never trims server minimum to retry early. |
+| `429` without header | Applies exponential backoff + jitter and internal limits. |
+| `503` without header | Never hot-retries; applies retryable policy/budget. |
+| `200` response reports near-zero remaining quota | Client proactively slows down per quota contract. |
+| Client-scoped quota across multiple workers | Shared limiter keeps total requests within bounds. |
+| Independent tenant A/B scopes | A's quota never accidentally blocks B. |
+| Multiple simultaneous quotas | Client respects every applicable constraint. |
+| 10,000 clients get `Retry-After: 60` | Jitter/pacing avoids synchronized spike at second 60. |
+| Out-of-order responses | Never shortens shared cooldown from a stale header. |
+| `3xx + Retry-After` | Waits before redirected request; never retries old origin mistakenly. |
+| Redirect to another host | Never forwards bearer tokens/cookies against policy. |
+| `202 + Retry-After` per polling convention | GETs operation status; creates no extra POST jobs. |
+| Payment POST times out after charge | Reconciles/idempotency; no double charge despite 503 hint. |
+| Inventory GET hits `429` | Retries after hint, creates no duplicate business side effects. |
+| `401`, `403`, `422` | Does not auto-retry as a load error. |
+| Gateway and backend both retry | End-to-end total attempts bounded. |
+| User cancels operation | Cancels timers, sends no requests post-cancel. |
+| Vendor-specific quota header values | Parsed per API contract, no unit mix-up. |
+| Private `429` response via CDN | Never cached/replayed to another tenant. |
+| Server maintenance ends later than expected | Client keeps backing off without tight loops. |
+| Retry requests exceed half of traffic | Client-wide retry budget caps extra load. |
+| Prolonged network outage test | Circuit breakers/backpressure keep client from exhausting connections/queues. |
 
-### 25.1. Kiểm tra header của server bằng curl
+### 25.1. Inspecting Server Headers with curl
 
 ```bash
 curl -i --max-time 10 \
@@ -879,11 +879,11 @@ curl -i --max-time 10 \
   'https://api.example.test/v1/orders?limit=20'
 ```
 
-`-i` cho thấy header của response. Tuy nhiên, **curl đơn giản không tự chứng minh SDK đã lập lịch chờ đúng `Retry-After`**; cần fake clock/HTTP mock hoặc test quan sát request timestamps ở client.
+`-i` shows response headers. However, **simple curl alone does not prove the SDK schedules waits properly for `Retry-After`**; use fake clocks/HTTP mocks or observe client request timestamps.
 
-### 25.2. Test retry bằng clock giả lập
+### 25.2. Testing Retries with a Simulated Clock
 
-Thay vì thực sự chờ 120 giây trong mọi unit test:
+Instead of literally sleeping 120 seconds in every unit test:
 
 ```text
 Fake HTTP server:
@@ -892,87 +892,87 @@ Fake HTTP server:
 
 Fake clock:
   T0: request #1
-  T0 + 10 s: assert chưa có request #2
-  T0 + 29 s: assert chưa có request #2
-  T0 + >= 30 s: client có thể gửi request #2 (sau jitter)
+  T0 + 10 s: assert request #2 not sent yet
+  T0 + 29 s: assert request #2 not sent yet
+  T0 + >= 30 s: client may send request #2 (after jitter)
 ```
 
-Cần test cả **không gửi trước min delay** và **không tạo infinite retries**. Dùng clock có kiểm soát giúp test nhanh, ổn định và tái hiện race.
+Test both **no premature send before min delay** and **no infinite retries**. Controlled clocks keep tests fast, deterministic, and able to reproduce races.
 
-## 26. Tình huống thực hành: Inventory API trong đợt cao điểm
+## 26. Practice Scenario: Inventory API During Peak Sale
 
-Một hệ thống thương mại điện tử có:
+An e-commerce system has:
 
-- 12 worker của Order Service cùng gọi Inventory API.
-- Inventory giới hạn 600 request/phút theo **API client** và có thêm giới hạn theo tenant.
-- Khi có đợt sale, gateway trả `429 Retry-After: 60` cho một tenant.
-- Một số request `GET` có kết quả từ cache; request `POST /v1/reservations` tạo giữ chỗ hàng.
-- Orders SDK hiện retry mọi `5xx`/`429` ngay tối đa 5 lần.
-- Sau timeout, một số worker tạo **idempotency key mới** khi tạo reservation.
-- Một worker đọc `X-RateLimit-Reset` như milliseconds, worker khác hiểu là Unix seconds.
-- UI có deadline 7 giây, batch sync có thể chờ tối đa 20 phút.
-- API Gateway và Orders SDK đều được cấu hình tự retry.
-- Inventory đôi khi trả `503` khi đang bảo trì, nhưng có lần không gửi `Retry-After`.
+- 12 Order Service workers calling Inventory API concurrently.
+- Inventory enforces 600 requests/minute per **API client** plus per-tenant limits.
+- During a flash sale, the gateway returns `429 Retry-After: 60` for one tenant.
+- Some `GET` requests hit cache; `POST /v1/reservations` reserves stock.
+- Orders SDK currently retries every `5xx`/`429` immediately up to 5 times.
+- After timeouts, some workers mint a **new idempotency key** when creating reservations.
+- One worker reads `X-RateLimit-Reset` as milliseconds while another reads it as Unix seconds.
+- UI deadline is 7 seconds; batch sync can wait up to 20 minutes.
+- Both API Gateway and Orders SDK are configured to auto-retry.
+- Inventory occasionally returns `503` during maintenance, sometimes omitting `Retry-After`.
 
-### Câu hỏi
+### Questions
 
-1. Chỉ ra ít nhất sáu điểm có nguy cơ tạo retry storm hoặc side effect trùng.
-2. Với `Retry-After: 60` và UI deadline 7 giây, client có nên retry sau 7 giây không? Vì sao?
-3. Thiết kế shared rate limiter cho 12 worker theo quota client và tenant.
-4. Khi response `200` báo remaining gần 0, client nên làm gì **trước khi** nhận 429?
-5. Khi server chỉ trả `503` không có header, chính sách nào thay thế?
-6. Vì sao không được tự coi `X-RateLimit-Reset` là một kiểu thời gian chung?
-7. Đề xuất retry policy khác nhau cho GET stock và POST reservation.
-8. Nếu reservation đã commit nhưng response mất, client cần khôi phục trạng thái thế nào?
-9. Thiết kế để tránh gateway và SDK cùng nhân số lần retry không kiểm soát.
-10. Đề xuất ít nhất tám contract tests với mock response, fake clock và side-effect counter.
+1. Identify at least six issues risking retry storms or duplicate side effects.
+2. With `Retry-After: 60` and a 7-second UI deadline, should the client retry after 7 seconds? Why?
+3. Design a shared rate limiter across the 12 workers by client and tenant quota.
+4. When a `200` response reports remaining near 0, what should the client do **before** receiving 429?
+5. When the server returns `503` without the header, what policy substitutes?
+6. Why must `X-RateLimit-Reset` not be assumed to have one universal time format?
+7. Propose distinct retry policies for stock GETs vs. reservation POSTs.
+8. If a reservation committed yet the response was lost, how should the client recover state?
+9. Design to prevent gateway and SDK from multiplying retries uncontrollably.
+10. Propose at least eight contract tests using mock responses, fake clocks, and side-effect counters.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-- **(1)** Retry ngay, retry ở nhiều tầng, thiếu jitter, giới hạn phân tán không phối hợp, key mới sau timeout, đọc sai đơn vị reset và không có retry budget là những vấn đề chính.
-- **(2)** Không. Nếu server yêu cầu ít nhất 60 giây, deadline 7 giây không cho phép gửi sớm; UI nên trả trạng thái chậm/đang chờ, có thể lập lịch nền nếu tác vụ cần.
-- **(3)** Có limiter chung theo client và phạm vi tenant được xác thực, giới hạn concurrency, áp cooldown tới những worker cùng partition.
-- **(4)** Giảm pacing và tránh tạo burst, vì remaining là snapshot không bảo đảm mọi request tương lai chắc chắn thành công.
-- **(5)** Exponential backoff với jitter, max attempts, circuit breaker/retry budget và chính sách timeout theo operation.
-- **(6)** `X-RateLimit-*` là quy ước vendor, có thể khác nhau về đơn vị/thời điểm; phải đọc contract.
-- **(7)** GET an toàn hơn để retry có giới hạn; POST reservation cần idempotency key ổn định, stored result/status và đối soát.
-- **(8)** Tra operation/reservation intent hoặc query idempotency, không tạo key mới và không tự giữ chỗ lần hai.
-- **(9)** Chỉ định rõ tầng sở hữu retry và giới hạn tổng attempts end-to-end; bảo đảm không tự retry POST khi kết quả không rõ.
-- **(10)** Kiểm thử 429 với 60 giây, HTTP-date lệch clock, header sai, deadline 7 giây, nhiều worker, multi-tenant quotas, POST timeout sau commit, 503 không header, gateway+SDK retry và client cancel.
+- **(1)** Immediate retries, multi-layer retries, missing jitter, uncoordinated distributed limits, minting new keys after timeouts, misreading reset units, and missing retry budgets are the primary issues.
+- **(2)** No. When the server requests at least 60 seconds, a 7-second deadline does not permit sending early; UI should return a slow/pending status, optionally scheduling background execution if needed.
+- **(3)** Maintain a shared limiter per client and authenticated tenant scope, cap concurrency, and propagate cooldowns across workers sharing that partition.
+- **(4)** Slow pacing and avoid bursts, because remaining is a snapshot that does not guarantee all future requests succeed.
+- **(5)** Exponential backoff with jitter, max attempts, circuit breaker/retry budget, and operation-specific timeouts.
+- **(6)** `X-RateLimit-*` are vendor conventions whose units/timestamps can vary; always follow the contract.
+- **(7)** GETs are safer for bounded retries; reservation POSTs need stable idempotency keys, stored results/status, and reconciliation.
+- **(8)** Look up the operation/reservation intent or query idempotency, never generate a new key or reserve a second time.
+- **(9)** Designate the retry-owning layer and cap total end-to-end attempts; ensure POSTs with unclear outcomes are never blindly retried.
+- **(10)** Test 429 with 60s, HTTP-date with clock skew, malformed headers, 7s deadline, multi-worker coordination, multi-tenant quotas, POST timeout after commit, headerless 503, gateway+SDK retries, and client cancellation.
 
-**Bài tập mở rộng:** Thiết kế một bộ điều phối retry gồm `notBeforeByQuota`, `retryBudget`, `maxInflight` và `operationId`. Mô tả cách cập nhật trạng thái khi hai worker nhận `429` khác nhau, cách lập lịch job vượt deadline UI và cách khôi phục sau restart mà không bỏ qua `Retry-After`.
+**Extension exercise:** Design a retry coordinator with `notBeforeByQuota`, `retryBudget`, `maxInflight`, and `operationId`. Describe how to update state when two workers receive different `429`s, how to schedule jobs exceeding the UI deadline, and how to recover after restarts without ignoring `Retry-After`.
 
-## 27. Checklist trước khi công bố và triển khai
+## 27. Pre-Publish and Deployment Checklist
 
-- [ ] Biết những response nào có thể mang `Retry-After` theo HTTP và theo hợp đồng API.
-- [ ] Parse chính xác **delay-seconds nguyên không âm** và **HTTP-date**.
-- [ ] Không đọc giây như mili-giây; không giả định HTTP-date là Unix timestamp.
-- [ ] Có xử lý clock skew, Date/Age thích hợp và timer monotonic.
-- [ ] Header sai hoặc thiếu có fallback an toàn; không crash hoặc retry nóng.
-- [ ] Tôn trọng server minimum; không dùng local max delay để retry trước hạn.
-- [ ] Có exponential backoff, jitter và retry budget toàn tác vụ/toàn client.
-- [ ] Chỉ retry khi method, side effect và idempotency/status cho phép.
-- [ ] POST/PATCH không bị replay mù sau timeout hoặc gateway error.
-- [ ] Tác vụ có deadline và cancellation; job dài được hẹn lại thay vì giữ thread vô hạn.
-- [ ] Global limiter chia theo phạm vi thực: client, tenant, endpoint, cost và concurrency.
-- [ ] Những header RateLimit riêng được giải thích bằng contract cụ thể, không đoán đơn vị.
-- [ ] Client có thể giảm tốc trước 429 khi nhận thông tin remaining/capacity hợp lệ.
-- [ ] Không xem `Retry-After` là bảo đảm retry sẽ thành công.
-- [ ] Không áp retry lên 401/403/422 như lỗi tải hoặc bỏ qua quyền.
-- [ ] Xử lý `3xx` là chuyển hướng chậm, không retry nhầm POST tại origin.
-- [ ] `202` dùng lịch polling theo quy ước API, không tạo tác vụ mới khi đang chạy.
-- [ ] Gateway, SDK, service và worker không cùng nhân số retry ngoài kiểm soát.
-- [ ] Circuit breaker, backpressure, bulkhead và connection pooling hỗ trợ phục hồi.
-- [ ] Quota/cooldown không bị trộn giữa tenant/credentials và cache không rò dữ liệu.
-- [ ] Response 429/503 có thông tin lỗi ổn định, Retry-After nếu biết, policy và observability.
-- [ ] Kiểm thử fake clock, hàng loạt client, nhiều worker, timeout sau commit và các response lỗi.
+- [ ] Know which responses can carry `Retry-After` per HTTP and per API contract.
+- [ ] Accurately parse **non-negative integer delay-seconds** and **HTTP-date**.
+- [ ] Never read seconds as milliseconds; never treat HTTP-date as a Unix timestamp.
+- [ ] Handle clock skew, appropriate Date/Age headers, and monotonic wait timers.
+- [ ] Safe fallback for missing or invalid headers; never crash or hot-retry.
+- [ ] Respect server minimum; never use local max delay to retry early.
+- [ ] Have exponential backoff, jitter, and per-operation/per-client retry budgets.
+- [ ] Retry only when method, side effects, and idempotency/status allow.
+- [ ] POST/PATCH never blindly replayed after timeouts or gateway errors.
+- [ ] Tasks have deadlines and cancellation; long jobs reschedule instead of holding threads forever.
+- [ ] Global limiters partition by real scope: client, tenant, endpoint, cost, and concurrency.
+- [ ] Custom RateLimit headers are interpreted per specific contract, never by guessing units.
+- [ ] Client can proactively throttle before 429 upon receiving valid remaining/capacity info.
+- [ ] Never treat `Retry-After` as a guarantee that the retry will succeed.
+- [ ] Never retry 401/403/422 as load errors or bypass permissions.
+- [ ] Handle `3xx` as delayed redirect, never mistakenly retrying POST at old origin.
+- [ ] `202` uses polling schedule per API convention without creating duplicate jobs while running.
+- [ ] Gateway, SDK, service, and workers do not multiply retries uncontrollably.
+- [ ] Circuit breakers, backpressure, bulkheads, and connection pooling aid recovery.
+- [ ] Quotas/cooldowns never leak across tenants/credentials, and caches never leak sensitive quota data.
+- [ ] 429/503 responses include stable error info, Retry-After when known, clear policy, and observability.
+- [ ] Tests cover fake clocks, large client populations, multiple workers, post-commit timeouts, and error responses.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-**`Retry-After` là chỉ dẫn server muốn client chờ trước request tiếp theo** trong ngữ cảnh response. Giá trị có thể là **số giây nguyên không âm** hoặc **HTTP-date**. Với `429`, nó giúp client tránh vượt quota; với `503`, nó cho biết khoảng tạm không sẵn sàng; với `3xx`, nó hướng dẫn **đợi trước redirect**. Những trường hợp như `202` polling có thể dùng header theo **quy ước API** và cần được mô tả rõ.
+**`Retry-After` is the server instructing the client how long to wait before the next request** in that response's context. Values may be **non-negative integer seconds** or an **HTTP-date**. On `429`, it helps clients avoid exceeding quotas; on `503`, it indicates temporary unavailability; on `3xx`, it instructs **waiting before following the redirect**. Cases like `202` polling may use the header by **API convention** and must be clearly documented.
 
-Tôn trọng `Retry-After` không có nghĩa cứ ngủ rồi gửi lại: client phải **kiểm tra request có thể retry an toàn không**, kết hợp server minimum với backoff+jitter, deadline, retry budget, giới hạn số request đồng thời và phạm vi quota. Nếu thời gian đợi dài hơn ngân sách, **dừng hoặc lên lịch lại, không retry trước thời điểm server yêu cầu**. Với POST có side effect, cần idempotency, lưu kết quả và đối soát khi timeout vì không nhận response **không chứng minh thao tác thất bại**.
+Honoring `Retry-After` does not mean blindly sleeping and resending: clients must **verify the request is safe to retry**, combining the server minimum with backoff+jitter, deadlines, retry budgets, concurrency limits, and quota scopes. If wait time exceeds the budget, **stop or reschedule — never retry earlier than the server requested**. For side-effecting POSTs, idempotency, result persistence, and reconciliation on timeout are essential because missing a response **does not prove the operation failed**.
 
-Cuối cùng, chỉ giảm tốc từng request chưa đủ để phòng retry storm trong hệ thống phân tán. SDK, gateway, service và worker cần một hợp đồng rõ về **ai retry, ở tầng nào, trong phạm vi quota nào và cách phát hiện lỗi**. Thiết kế đó vừa bảo vệ bên phục vụ khỏi quá tải, vừa giúp phía tiêu thụ hoạt động đáng tin cậy và giữ đúng ngữ nghĩa API.
+Finally, throttling individual requests is not enough to prevent retry storms in distributed systems. SDKs, gateways, services, and workers need a clear contract on **who retries, at which layer, under which quota scope, and how errors are surfaced**. Such design both shields servers from overload and keeps consumers reliable while preserving API semantics.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (`Retry-After`, `503`, `3xx`, tính idempotent của method); [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) (`429` và `Retry-After` tùy chọn); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (cache và header thời gian); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (body lỗi); [RFC 9110 — HTTP-date và Date/Age](https://www.rfc-editor.org/rfc/rfc9110) (định dạng thời gian); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả response headers); [IETF Internet-Draft — RateLimit header fields for HTTP, bản -12 tháng 11/2026](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/12/) (tài liệu dự thảo, **chưa phải RFC** tại thời điểm biên soạn).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (`Retry-After`, `503`, `3xx`, method idempotency); [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) (`429` and optional `Retry-After`); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (caching and timing headers); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (error bodies); [RFC 9110 — HTTP-date and Date/Age](https://www.rfc-editor.org/rfc/rfc9110) (time formats); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (describing response headers); [IETF Internet-Draft — RateLimit header fields for HTTP, draft -12, Nov 2026](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/12/) (draft document, **not yet an RFC** at the time of writing).

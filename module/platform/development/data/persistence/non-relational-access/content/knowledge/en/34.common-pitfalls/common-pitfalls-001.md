@@ -1,84 +1,84 @@
-# Coi mọi kho phi quan hệ đều không có lược đồ hoặc không hỗ trợ giao dịch
+# Assuming Every Non-Relational Store Is Schemaless or Lacks Transaction Support
 
-## 1. Hiểu lầm dễ khiến thiết kế NoSQL thất bại
+## 1. A Misconception That Easily Causes NoSQL Designs to Fail
 
-Khi chuyển từ cơ sở dữ liệu quan hệ sang MongoDB, Redis, Cassandra hoặc Neo4j, một số nhóm phát triển đưa ra hai kết luận quá mức:
+When migrating from relational databases to MongoDB, Redis, Cassandra, or Neo4j, some development teams draw two overly broad conclusions:
 
-- **“NoSQL là schemaless”:** có thể ghi bất kỳ kiểu dữ liệu hoặc cấu trúc nào mà không cần thiết kế lược đồ, kiểm tra dữ liệu, migration hay ràng buộc.
-- **“NoSQL không có transaction”:** muốn thay đổi dữ liệu liên quan thì phải tự xử lý toàn bộ, mọi thao tác đều có thể bị xen ngang hoặc mất tính nguyên tử.
+- **“NoSQL is schemaless”:** any data type or structure can be written without schema design, data validation, migrations, or constraints.
+- **“NoSQL has no transactions”:** any changes to related data must be handled entirely by yourself, and every operation can be interleaved or lose atomicity.
 
-Cả hai kết luận đều **sai nếu áp dụng cho toàn bộ hệ NoSQL**. Sự thật phụ thuộc vào **sản phẩm, mô hình dữ liệu, thao tác cụ thể, topology, phiên bản và phạm vi giao dịch**. MongoDB có thể xác thực schema document và hỗ trợ giao dịch nhiều document trong điều kiện phù hợp; Redis có các lệnh nguyên tử và MULTI/EXEC; Cassandra có lược đồ CQL chặt chẽ và thao tác điều kiện kiểu lightweight transaction; Neo4j có transaction ACID cho thao tác graph và các ràng buộc schema.
+Both conclusions are **false if applied across all NoSQL systems**. The truth depends on **the product, data model, specific operation, topology, version, and transaction scope**. MongoDB can validate document schemas and support multi-document transactions under suitable conditions; Redis provides atomic commands and `MULTI/EXEC`; Cassandra enforces strict CQL schemas and conditional operations like lightweight transactions; Neo4j provides ACID transactions for graph operations and schema constraints.
 
-Trong module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, mục tiêu là học Java truy cập document, key-value, wide-column và graph, đánh giá chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này nhấn mạnh cách **tránh thiết kế theo nhãn “NoSQL”**, thay bằng cách đọc hợp đồng dữ liệu và khả năng thực tế của từng hệ.
+In the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, the goal is to learn how Java accesses document, key-value, wide-column, and graph stores, and to evaluate indexes, consistency, transactions, scaling, and error handling. This lesson emphasizes **avoiding design decisions based on the “NoSQL” label**, and instead reading the data contract and actual capabilities of each system.
 
-### 1.1. Một tình huống thực tế
+### 1.1. A Real-World Scenario
 
-Ứng dụng đặt hàng dùng:
+An ordering application uses:
 
-- MongoDB lưu đơn hàng và lịch sử thanh toán.
-- Redis lưu cache, số lượng tồn kho tạm và idempotency key.
-- Cassandra lưu sự kiện trạng thái theo tenant và ngày.
-- Neo4j lưu quan hệ giữa người dùng, nhóm mua hàng và chương trình ưu đãi.
+- MongoDB to store orders and payment history.
+- Redis to store caches, temporary inventory counts, and idempotency keys.
+- Cassandra to store status events by tenant and day.
+- Neo4j to store relationships among users, buying groups, and promotional programs.
 
-Developer A cho rằng “NoSQL không có schema”, nên insert MongoDB document thiếu `tenantId`; một batch job sau đó đọc tài liệu như thể trường ấy luôn tồn tại, dẫn đến lỗi và nguy cơ lọt dữ liệu tenant. Developer B tin “NoSQL không có transaction”, nên ghi hai document MongoDB liên quan bằng hai lệnh độc lập mặc dù use case đòi hỏi chúng commit cùng nhau. Developer C lại cho rằng vì Redis có `MULTI/EXEC` nên có thể rollback giao dịch gồm Redis và MongoDB. Cả ba lựa chọn đều xuất phát từ khái quát hóa sai.
+Developer A assumes “NoSQL has no schema”, so they insert a MongoDB document missing `tenantId`; a later batch job reads the document as if that field always existed, causing failures and risking tenant data leakage. Developer B believes “NoSQL has no transactions”, so they write two related MongoDB documents with two independent statements even though the use case requires them to commit together. Developer C assumes that because Redis has `MULTI/EXEC`, a transaction spanning Redis and MongoDB can be rolled back. All three choices stem from faulty generalizations.
 
-**Kết luận cốt lõi:** phải trả lời riêng hai câu hỏi: **dữ liệu nào được phép tồn tại?** và **những thay đổi nào được bảo đảm cùng xảy ra hoặc cùng thất bại?**
+**Core takeaway:** two separate questions must be answered independently: **what data is allowed to exist?** and **which changes are guaranteed to succeed together or fail together?**
 
-## 2. “Schema” không chỉ là bảng và cột
+## 2. “Schema” Is More Than Just Tables and Columns
 
-Schema là **hợp đồng về cấu trúc, kiểu, ý nghĩa, ràng buộc và cách truy xuất dữ liệu**. Lược đồ có thể được lưu và kiểm tra bởi database, được định nghĩa bởi ứng dụng, hoặc tồn tại ở cả hai nơi.
+A schema is **a contract covering structure, types, semantics, constraints, and data access patterns**. A schema may be stored and enforced by the database, defined by the application, or exist in both places.
 
-| Loại lược đồ | Được thể hiện ở đâu? | Ví dụ |
+| Schema Type | Where Is It Expressed? | Examples |
 | --- | --- | --- |
-| **Schema lưu trữ** | Cấu trúc mà storage engine tổ chức và giải mã. | BSON document, Redis data type, CQL row/partition, Neo4j node và relationship. |
-| **Schema được database thực thi** | DDL, validator, constraint, index. | MongoDB `$jsonSchema`, Cassandra `CREATE TABLE`, Neo4j uniqueness constraint. |
-| **Schema của ứng dụng** | Java DTO/record, codec, serializer, domain model. | `OrderRequest` phải có `tenantId` hợp lệ và trạng thái thuộc tập cho phép. |
-| **Schema thông điệp / API** | OpenAPI, JSON Schema, Avro/Protobuf, event contract. | `OrderPlacedV2` chứa `eventId` và `schemaVersion`. |
-| **Schema truy vấn / truy cập** | Quy tắc partition key, key prefix, labels và index. | Cassandra cần partition key; Redis key `stock:{sku}:available`. |
-| **Bất biến nghiệp vụ** | Quy tắc không thể chỉ diễn đạt bằng kiểu dữ liệu. | Một đơn `PAID` không thể trở lại `NEW` nếu không có thao tác hoàn tiền thích hợp. |
+| **Storage schema** | Structure organized and decoded by the storage engine. | BSON document, Redis data type, CQL row/partition, Neo4j node and relationship. |
+| **Database-enforced schema** | DDL, validator, constraint, index. | MongoDB `$jsonSchema`, Cassandra `CREATE TABLE`, Neo4j uniqueness constraint. |
+| **Application schema** | Java DTO/record, codec, serializer, domain model. | `OrderRequest` must have a valid `tenantId` and a status in the allowed set. |
+| **Message / API schema** | OpenAPI, JSON Schema, Avro/Protobuf, event contract. | `OrderPlacedV2` contains `eventId` and `schemaVersion`. |
+| **Query / access schema** | Partition key rules, key prefixes, labels, and indexes. | Cassandra requires a partition key; Redis key `stock:{sku}:available`. |
+| **Business invariants** | Rules that cannot be expressed by data types alone. | A `PAID` order cannot return to `NEW` without an appropriate refund operation. |
 
-“Schema linh hoạt” nghĩa là một số ràng buộc có thể được **định nghĩa hoặc kiểm soát ngoài database**, chứ không có nghĩa dữ liệu không có hợp đồng. Ngược lại, “schema cố định” không đồng nghĩa mọi bất biến đã được kiểm tra: bảng Cassandra khai báo `price decimal` không tự ngăn giá âm nếu thiếu validation nghiệp vụ.
+A “flexible schema” means certain constraints can be **defined or controlled outside the database**, not that the data has no contract. Conversely, a “fixed schema” does not mean every invariant has been checked: a Cassandra table declaring `price decimal` does not automatically prevent negative prices without business validation.
 
-### 2.1. Schema-on-write và schema-on-read
+### 2.1. Schema-on-Write and Schema-on-Read
 
-- **Schema-on-write:** kiểm tra kiểu/ràng buộc lúc ghi hoặc cập nhật. Ví dụ MongoDB collection validator từ chối document sai dạng; CQL table không nhận giá trị khác kiểu đã khai báo.
-- **Schema-on-read:** dữ liệu được diễn giải và kiểm tra khi đọc. Ví dụ Java đọc MongoDB document cũ rồi chuyển từ `schemaVersion=1` sang DTO hiện tại.
+- **Schema-on-write:** checks types/constraints at write or update time. For example, a MongoDB collection validator rejects malformed documents; a CQL table does not accept values of a different type than declared.
+- **Schema-on-read:** data is interpreted and validated when read. For example, Java reads an older MongoDB document and converts it from `schemaVersion=1` to the current DTO.
 
-Hai cách **có thể cùng tồn tại**. MongoDB có thể lưu nhiều version document nhưng vẫn có validator cho các trường cốt lõi. Cassandra có schema chặt ở table, trong khi một cột `text` chứa JSON cần schema riêng do ứng dụng thực thi. Neo4j có node property động nhưng service vẫn có thể bắt buộc các thuộc tính và quan hệ theo hợp đồng.
+Both approaches **can coexist**. MongoDB can store multiple document versions while still having a validator for core fields. Cassandra has a strict table schema, whereas a `text` column containing JSON requires its own application-enforced schema. Neo4j has dynamic node properties, yet the service can still enforce properties and relationships according to a contract.
 
-Một hệ thống tốt không chọn “cứng” hay “linh hoạt” theo cảm tính, mà ghi rõ **nơi nào chịu trách nhiệm xác thực mỗi ràng buộc**, cách xử lý dữ liệu kế thừa và cách phát hiện sai lệch.
+A well-designed system does not choose “strict” or “flexible” by intuition; it explicitly documents **where each constraint is validated**, how legacy data is handled, and how drift is detected.
 
-## 3. “Transaction” cũng có nhiều cấp độ bảo đảm
+## 3. “Transactions” Also Have Multiple Levels of Guarantees
 
-Một thao tác có thể nguyên tử trên **một khóa**, **một document**, **một partition**, **nhiều document cùng database** hoặc **một giao dịch graph**. Cùng từ “transaction” không bảo đảm chúng có phạm vi và tính chất giống nhau.
+An operation can be atomic over **a single key**, **a single document**, **a single partition**, **multiple documents in the same database**, or **a graph transaction**. Sharing the word “transaction” does not guarantee they share the same scope and properties.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-1. **Atomicity:** các thay đổi thuộc phạm vi được định nghĩa xảy ra trọn vẹn hoặc không xảy ra theo hợp đồng của hệ thống.
-2. **Isolation:** thao tác đồng thời có thể quan sát/can thiệp lẫn nhau đến đâu; không tự suy ra serializable isolation từ tên “transaction”.
-3. **Durability:** dữ liệu đã được xác nhận còn tồn tại sau loại sự cố nào; phụ thuộc persistence, replication, write concern và topology.
-4. **Consistency của ACID:** transaction bảo vệ các bất biến do mô hình/DB quản lý, khác với “consistency level” ở hệ phân tán.
-5. **Conditional write / CAS:** cập nhật chỉ khi điều kiện trên trạng thái hiện tại đúng, giúp kiểm soát cạnh tranh; không nhất thiết có nghĩa giao dịch nhiều thực thể.
-6. **Distributed transaction đa kho:** thay đổi MongoDB, Redis, Cassandra và Neo4j cùng một đơn vị atomic; **không tự xuất hiện** chỉ vì chúng được gọi trong một method Java.
+1. **Atomicity:** changes within the defined scope occur completely or not at all according to the system's contract.
+2. **Isolation:** how far concurrent operations can observe or interfere with each other; never infer serializable isolation from the name “transaction”.
+3. **Durability:** which types of failures acknowledged data survives; depends on persistence, replication, write concern, and topology.
+4. **ACID Consistency:** a transaction preserves invariants managed by the model/DB, which differs from “consistency level” in distributed systems.
+5. **Conditional write / CAS:** updates only when a condition on the current state holds, helping control contention; does not necessarily mean a multi-entity transaction.
+6. **Multi-store distributed transaction:** updating MongoDB, Redis, Cassandra, and Neo4j as a single atomic unit; **does not appear automatically** just because they are called inside one Java method.
 
-### 3.1. Bảng so sánh khái niệm
+### 3.1. Concept Comparison Table
 
-| Hệ | Schema/ràng buộc tiêu biểu | Bảo đảm giao dịch/atomicity tiêu biểu | Điều **không** được tự suy ra |
+| System | Typical Schema / Constraints | Typical Transaction / Atomicity Guarantees | What Must **Not** Be Assumed |
 | --- | --- | --- | --- |
-| **MongoDB** | Document BSON linh hoạt; collection validation, unique index, codec và DTO. | Ghi một document nguyên tử; multi-document transaction được hỗ trợ trên topology phù hợp. | Mọi collection tự có schema nghiêm ngặt; một transaction MongoDB bao gồm Redis/Cassandra. |
-| **Redis** | Key và kiểu dữ liệu rõ (string, hash, list, set, zset, stream); hợp đồng key/payload do app quản lý. | Lệnh đơn nguyên tử theo mô hình thực thi Redis; `MULTI/EXEC`, `WATCH` và Lua hỗ trợ nhóm thao tác có điều kiện trong phạm vi tương ứng. | `MULTI/EXEC` rollback như SQL; lệnh Redis đã ack đương nhiên bền qua mọi sự cố. |
-| **Cassandra** | CQL `CREATE TABLE`, kiểu cột, partition/clustering key và ràng buộc mô hình truy vấn. | Ghi có semantics theo partition/replica; conditional updates bằng LWT; batch có semantics riêng, không cung cấp SQL-style transaction isolation tổng quát. | BATCH là giao dịch OLTP xuyên partition với rollback và isolation mạnh. |
-| **Neo4j** | Labels, relationship types, properties; indexes/constraints tùy phiên bản/edition. | Database transaction ACID cho các thao tác graph trong phạm vi hỗ trợ. | Không cần schema hoặc transaction; Neo4j transaction bao trùm MongoDB/Redis. |
+| **MongoDB** | Flexible BSON documents; collection validation, unique indexes, codecs, and DTOs. | Single-document writes are atomic; multi-document transactions are supported on suitable topologies. | That every collection automatically has a strict schema; that a MongoDB transaction includes Redis/Cassandra. |
+| **Redis** | Explicit keys and data types (string, hash, list, set, zset, stream); key/payload contract managed by the app. | Single commands are atomic under Redis's execution model; `MULTI/EXEC`, `WATCH`, and Lua support conditional command groups within their respective scopes. | That `MULTI/EXEC` rolls back like SQL; that an acknowledged Redis command is automatically durable across all failures. |
+| **Cassandra** | CQL `CREATE TABLE`, column types, partition/clustering keys, and query-model constraints. | Writes have per-partition/replica semantics; conditional updates via LWT; batches have specific semantics and do not provide general SQL-style transaction isolation. | That `BATCH` is a cross-partition OLTP transaction with rollback and strong isolation. |
+| **Neo4j** | Labels, relationship types, properties; indexes/constraints depending on version/edition. | ACID database transactions for graph operations within supported scope. | That no schema or transactions are needed; that a Neo4j transaction encompasses MongoDB/Redis. |
 
-Bảng là **định hướng lựa chọn**, không phải đặc tả tất cả tùy chọn và phiên bản. Muốn quyết định một invariant cụ thể, phải xác minh đúng API và điều kiện triển khai của driver/database.
+This table is a **decision guide**, not a specification of every option and version. To rely on a specific invariant, you must verify the exact API and deployment conditions of your driver/database.
 
-## 4. MongoDB: linh hoạt document nhưng không có nghĩa vô lược đồ
+## 4. MongoDB: Flexible Documents Do Not Mean Schemaless
 
-MongoDB cho phép document cùng collection có tập trường khác nhau; điều đó hữu ích khi tiến hóa dữ liệu. Tuy nhiên, dữ liệu thiếu trường bắt buộc, sai kiểu hoặc có trạng thái ngoài tập cho phép vẫn có thể làm hỏng nghiệp vụ.
+MongoDB allows documents in the same collection to have different sets of fields; this is useful as data evolves. However, documents missing required fields, having wrong types, or holding statuses outside the allowed set can still break business logic.
 
-### 4.1. Đặt ràng buộc ngay tại collection khi phù hợp
+### 4.1. Place Constraints Directly on the Collection When Appropriate
 
-Ví dụ một collection mới có validator JSON Schema cho các trường cốt lõi:
+Example of a new collection with a JSON Schema validator for core fields:
 
 ```javascript
 db.createCollection("orders", {
@@ -103,19 +103,19 @@ db.orders.createIndex(
 );
 ```
 
-Đây là schema **ví dụ** cho collection được tạo mới; khi triển khai thực tế, phải chọn biểu diễn amount và luật tiền tệ phù hợp, không coi `null` là giá trị hợp lệ nếu nghiệp vụ cấm. Unique index ghép `tenantId + orderId` chống trùng trong phạm vi tương ứng, nhưng **không tự xác thực người đang truy cập thuộc tenant nào**.
+This is an **example** schema for a newly created collection; in real deployments, choose an appropriate amount representation and currency rules, and do not treat `null` as valid if business rules forbid it. A compound unique index on `tenantId + orderId` prevents duplicates within that scope, but **does not itself authenticate which tenant the caller belongs to**.
 
-Các câu hỏi cần trả lời trước khi mở validation:
+Questions to answer before enabling validation:
 
-- Dữ liệu cũ đã tuân thủ validator chưa? Nếu chưa, cần backfill, migration hoặc chính sách chuyển tiếp.
-- Những đường ghi nào có thể dùng quyền `bypassDocumentValidation`? Hạn chế quyền bypass khi không thật sự cần.
-- Validator kiểm tra *trường nào và kiểu gì*; domain service vẫn phải kiểm tra chuyển trạng thái, quyền tenant và các invariant nhiều thực thể.
-- `validationLevel` và `validationAction` có chế độ khác nhau; đừng giả định mọi thao tác ghi lịch sử đều bị từ chối nếu đang dùng chế độ không nghiêm ngặt.
-- Index có chi phí lưu trữ/ghi; cần kiểm tra query shape và uniqueness với dữ liệu thật.
+- Does existing data already conform to the validator? If not, backfill, migration, or a transition policy is required.
+- Which write paths can use the `bypassDocumentValidation` privilege? Restrict bypass privileges unless truly necessary.
+- The validator checks *which fields exist and their types*; the domain service must still enforce state transitions, tenant authorization, and multi-entity invariants.
+- `validationLevel` and `validationAction` have different modes; do not assume all historical writes are rejected if a non-strict mode is configured.
+- Indexes carry storage/write overhead; verify query shapes and uniqueness against real data.
 
-### 4.2. DTO và codec Java vẫn là schema
+### 4.2. Java DTOs and Codecs Are Still Schema
 
-Ví dụ Spring/Java:
+Spring/Java example:
 
 ```java
 record CreateOrderRequest(
@@ -133,15 +133,15 @@ record OrderDocument(
 ) {}
 ```
 
-Request không cho phép caller gửi `tenantId` để tự quyết định quyền. Service lấy tenant từ ngữ cảnh đã xác thực, validate `orderId`, `status` và `amount`, rồi map các field được phép vào document. Khi đọc document cũ, ứng dụng phải có chính sách cho `schemaVersion`, trường bị thiếu, kiểu thay đổi và dữ liệu không hợp lệ.
+The request does not allow the caller to supply `tenantId` to self-assert permissions. The service obtains the tenant from the authenticated context, validates `orderId`, `status`, and `amount`, and maps allowed fields to the document. When reading older documents, the application must have a policy for `schemaVersion`, missing fields, changed types, and invalid data.
 
-Mặc dù document có thể chứa các trường mới, `ObjectMapper`/MongoDB codec có thể có quy tắc khác nhau khi gặp unknown fields hoặc kiểu không khớp. Khả năng deserialize không chứng minh dữ liệu phù hợp nghiệp vụ.
+Even though a document may contain new fields, `ObjectMapper`/MongoDB codecs can have different rules for unknown fields or type mismatches. Successful deserialization does not prove the data satisfies business rules.
 
-### 4.3. MongoDB hỗ trợ giao dịch nhiều document
+### 4.3. MongoDB Supports Multi-Document Transactions
 
-MongoDB ghi một document theo thao tác đơn có tính nguyên tử. Khi một use case cần cập nhật **hai document/collection cùng lúc**, MongoDB cũng hỗ trợ transaction nhiều document trong điều kiện topology/phiên bản phù hợp (ví dụ replica set hoặc sharded cluster được hỗ trợ).
+MongoDB writes to a single document atomically in a single operation. When a use case must update **two documents/collections at once**, MongoDB also supports multi-document transactions under suitable topology/version conditions (for example, a supported replica set or sharded cluster).
 
-Mã Java Driver minh họa:
+Illustrative Java Driver code:
 
 ```java
 TransactionOptions options = TransactionOptions.builder()
@@ -165,17 +165,17 @@ try (ClientSession session = mongoClient.startSession()) {
 }
 ```
 
-Các biến và import phụ thuộc vào driver/ứng dụng; `mongoClient` đã được tạo với topology cho phép transaction. MongoDB Driver có cơ chế retry theo loại lỗi của transaction, nên **callback của `withTransaction` có thể chạy lại**. Không gửi email, gọi payment gateway hoặc publish sự kiện không idempotent bên trong callback rồi giả định nó chỉ chạy một lần.
+Variables and imports depend on the driver/application; `mongoClient` is assumed to be configured with a topology that supports transactions. The MongoDB Driver has a retry mechanism depending on the transaction error category, so **the `withTransaction` callback can be executed multiple times**. Do not send emails, call payment gateways, or publish non-idempotent events inside the callback assuming it runs only once.
 
-Transaction không miễn trừ việc thiết kế index, phân quyền, giới hạn thời gian và tài nguyên; giao dịch nhiều document có chi phí và không phải mặc định tối ưu hơn thiết kế một document phù hợp aggregate. Cũng không tự bảo đảm atomicity với Redis, Cassandra hoặc Neo4j.
+Transactions do not exempt you from designing indexes, access control, timeouts, and resource limits; multi-document transactions carry overhead and are not automatically better than a well-modeled single-document aggregate. Nor do they guarantee atomicity with Redis, Cassandra, or Neo4j.
 
-## 5. Redis: không có bảng SQL nhưng vẫn có kiểu, hợp đồng và atomicity
+## 5. Redis: No SQL Tables, Yet Still Has Types, Contracts, and Atomicity
 
-Redis không có schema bảng theo nghĩa truyền thống, song mỗi key có **kiểu dữ liệu** và mỗi loại lệnh có điều kiện áp dụng rõ. `HGET` trên một key không phải hash có thể thất bại với lỗi kiểu; đọc value JSON bằng Java vẫn cần schema và validation.
+Redis has no table schema in the traditional sense, yet every key has a **data type** and each command has clear applicability rules. Calling `HGET` on a key that is not a hash fails with a type error; reading JSON values in Java still requires a schema and validation.
 
-### 5.1. Key naming cũng là một phần schema
+### 5.1. Key Naming Is Also Part of the Schema
 
-Một hợp đồng khóa:
+A key contract:
 
 ```text
 order-cache:v2:tenant:{tenantId}:order:{orderId}
@@ -183,15 +183,15 @@ inventory:v1:sku:{sku}:available
 idempotency:v1:tenant:{tenantId}:request:{requestId}
 ```
 
-Cần định nghĩa:
+You must define:
 
-- Kiểu Redis của mỗi key (`string`, `hash`, `stream`...), đơn vị giá trị, serializer và phiên bản.
-- TTL, eviction policy và nguồn dữ liệu có thẩm quyền nếu key mất.
-- Quy tắc xác minh tenant/owner; không đọc key tenant khác chỉ vì client biết key.
-- Trạng thái hợp lệ của một giá trị, lỗi parse và cách migrate cache version cũ.
-- Những key nào yêu cầu atomic update và liệu chúng phải nằm cùng hash slot trong Redis Cluster.
+- The Redis type of each key (`string`, `hash`, `stream`...), value units, serializer, and version.
+- TTL, eviction policy, and the authoritative data source if a key is lost.
+- Rules for verifying tenant/owner; never read another tenant's key just because a client knows the key format.
+- Valid value states, parse error handling, and how to migrate older cache versions.
+- Which keys require atomic updates and whether they must reside in the same hash slot in Redis Cluster.
 
-Ví dụ dùng Lettuce để thao tác hash:
+Example using Lettuce to manipulate a hash:
 
 ```java
 RedisCommands<String, String> cmd = connection.sync();
@@ -210,30 +210,30 @@ if (!"2".equals(fields.get("schemaVersion"))) {
 }
 ```
 
-`canonicalId(...)` là hàm ứng dụng phải tự định nghĩa; `trustedTenantId` lấy từ nguồn xác thực. Hợp đồng kiểu/phiên bản ở tầng Java tồn tại dù Redis không buộc một bảng cột cứng.
+`canonicalId(...)` is an application-defined helper; `trustedTenantId` comes from the authenticated source. The type/version contract at the Java layer exists even though Redis does not enforce a rigid column table.
 
-### 5.2. Lệnh đơn và giao dịch Redis
+### 5.2. Single Commands and Redis Transactions
 
-- `INCR` và nhiều lệnh đơn khác được thực thi nguyên tử theo semantics Redis: nhiều client không xen vào **giữa thao tác của một lệnh**.
-- `MULTI`/`EXEC` sắp xếp nhóm lệnh để thực thi tuần tự mà lệnh từ client khác không chen vào giữa trong phạm vi node thực thi.
-- `WATCH` hỗ trợ **optimistic concurrency**: kiểm tra key đã thay đổi trước `EXEC` để quyết định hủy giao dịch cạnh tranh.
-- Lua script cho phép thực thi nhiều bước kiểm tra/cập nhật nguyên tử trên server trong phạm vi các key và node hợp lệ.
+- `INCR` and many single commands execute atomically under Redis semantics: multiple clients cannot interleave **within a single command**.
+- `MULTI`/`EXEC` queues a group of commands to execute sequentially without commands from other clients interleaving within the executing node's scope.
+- `WATCH` supports **optimistic concurrency**: checking whether watched keys changed before `EXEC` to abort a competing transaction.
+- Lua scripts enable multi-step server-side check-and-update execution atomically within valid key and node scopes.
 
-**Không nhầm với rollback của SQL:** Redis `MULTI/EXEC` không cung cấp rollback tổng quát khi một lệnh đã thực thi rồi gặp lỗi runtime. Lua script cũng có thể để lại thay đổi đã thực hiện trước một lỗi runtime, dù script không bị xen giữa bởi client khác. Phải validate kiểu, điều kiện và tham số trước khi thực hiện thao tác nhiều bước; không thiết kế dựa vào khả năng rollback ngầm.
+**Do not confuse with SQL rollback:** Redis `MULTI/EXEC` does not provide general rollback when an already-executed command encounters a runtime error. A Lua script can also leave behind changes performed before a runtime error, even though other clients do not interleave with the script. Validate types, preconditions, and parameters before performing multi-step operations; do not design around an implicit rollback capability.
 
-Với Redis Cluster, nhóm thao tác nhiều key cần tuân thủ yêu cầu **cùng hash slot** tương ứng, nếu không có thể gặp `CROSSSLOT` hoặc giới hạn khác. Việc đưa tất cả key vào cùng slot để thuận tiện transaction lại có nguy cơ tạo hot slot.
+In Redis Cluster, multi-key operation groups must satisfy the corresponding **same hash slot** requirement, otherwise you may encounter `CROSSSLOT` or other limitations. Placing all keys into the same slot purely for transaction convenience risks creating a hot slot.
 
-### 5.3. Atomic không đồng nghĩa durable
+### 5.3. Atomic Does Not Mean Durable
 
-Giả sử `INCR stock:reserved` trả kết quả thành công. Điều đó không tự bảo đảm tăng đếm sẽ tồn tại trong mọi sự cố mất node/điện, bởi persistence và replication của Redis có cấu hình/đánh đổi riêng (`RDB`, `AOF`, replication bất đồng bộ...). Một bản ghi có thể nguyên tử khi xử lý nhưng vẫn có độ bền không đáp ứng yêu cầu nghiệp vụ.
+Suppose `INCR stock:reserved` returns success. That alone does not guarantee the increment survives every node/power failure, because Redis persistence and replication have their own configurations and trade-offs (`RDB`, `AOF`, asynchronous replication...). A write can be atomic during execution yet still fail to meet business durability requirements.
 
-Đối với số dư, thanh toán hoặc tồn kho nghiêm ngặt, hãy xác định hệ thống nguồn có thẩm quyền và cách đối soát nếu Redis mất key hoặc failover. Không biến Redis thành ledger chỉ vì Redis có `MULTI/EXEC`.
+For balances, payments, or strict inventory, identify the authoritative system of record and a reconciliation strategy in case Redis loses keys or fails over. Do not turn Redis into a ledger simply because Redis has `MULTI/EXEC`.
 
-## 6. Cassandra: lược đồ CQL chặt và giao dịch có phạm vi đặc thù
+## 6. Cassandra: Strict CQL Schemas and Specifically Scoped Transactions
 
-Cassandra được gọi là wide-column NoSQL nhưng **không phải database “schema-free”**. CQL định nghĩa table, kiểu cột, partition key và clustering columns. Cấu trúc này quyết định khả năng truy vấn hiệu quả, cách phân phối dữ liệu và phạm vi ghi/đọc.
+Cassandra is called wide-column NoSQL, yet it is **not a “schema-free” database**. CQL defines tables, column types, partition keys, and clustering columns. This structure governs efficient queryability, data distribution, and read/write scope.
 
-### 6.1. Một bảng thiết kế theo truy vấn
+### 6.1. A Query-Driven Table Design
 
 ```sql
 CREATE TABLE orders_by_tenant_day (
@@ -247,19 +247,19 @@ CREATE TABLE orders_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `(tenant_id, day_bucket)` là **partition key**; các hàng của tenant trong một ngày được đặt vào cùng partition logic.
-- `created_at, order_id` là **clustering columns**, xác định thứ tự/hình dạng truy vấn trong partition.
-- `status` và `amount` có kiểu CQL; dữ liệu không thể tự do đổi cấu trúc như JSON tùy ý.
-- Schema phải phù hợp với truy vấn cần phục vụ; query thiếu partition key có thể dẫn đến scan/filtering tốn kém hoặc không được hỗ trợ theo cách mong muốn.
-- Cassandra không tự kiểm tra mọi domain invariant: `status text` vẫn có thể là một chuỗi không hợp lệ nếu code không validate.
+- `(tenant_id, day_bucket)` is the **partition key**; rows for a tenant on a given day are placed in the same logical partition.
+- `created_at, order_id` are **clustering columns**, defining ordering and query shape within the partition.
+- `status` and `amount` have CQL types; data cannot freely change structure like arbitrary JSON.
+- The schema must match the queries to be served; queries missing the partition key can cause costly scans/filtering or fail to run as intended.
+- Cassandra does not automatically enforce every domain invariant: `status text` can still hold an invalid string if code does not validate it.
 
-Nếu ứng dụng cần truy vấn đơn hàng theo `order_id` xuyên mọi tenant/ngày, có thể phải thiết kế thêm bảng theo truy vấn hoặc index phù hợp; không giả định chỉ cần một bảng như RDBMS sẽ tối ưu cho mọi access pattern.
+If the application needs to query orders by `order_id` across all tenants/days, you may need an additional query-specific table or suitable index; do not assume a single RDBMS-like table will be optimal for every access pattern.
 
-### 6.2. Lightweight transaction (LWT): CAS cho thao tác điều kiện
+### 6.2. Lightweight Transactions (LWT): CAS for Conditional Operations
 
-Cassandra hỗ trợ **conditional write** qua cú pháp như `IF NOT EXISTS` hoặc `IF column = value`, thường gọi là **lightweight transaction**. Đây là công cụ hữu ích để tạo một giá trị duy nhất hoặc chuyển trạng thái có điều kiện trong phạm vi được hỗ trợ.
+Cassandra supports **conditional writes** via syntax such as `IF NOT EXISTS` or `IF column = value`, commonly called **lightweight transactions**. This is useful for creating a unique value or performing a conditional state transition within supported scope.
 
 ```sql
 CREATE TABLE reservations_by_id (
@@ -275,7 +275,7 @@ INSERT INTO reservations_by_id (
 IF NOT EXISTS;
 ```
 
-Với Java Driver 4.x, ví dụ kiểm tra một phép insert điều kiện:
+With Java Driver 4.x, an example checking a conditional insert:
 
 ```java
 PreparedStatement statement = session.prepare(
@@ -293,38 +293,38 @@ if (!result.wasApplied()) {
 }
 ```
 
-`wasApplied()` cho biết phép ghi có điều kiện đã được áp dụng hay không theo kết quả Cassandra trả về. Đây **không** phải một transaction đa bảng tùy ý: cần xem phạm vi partition, điều kiện, consistency và chi phí Paxos/LWT theo phiên bản được dùng.
+`wasApplied()` indicates whether the conditional write was applied according to Cassandra's response. This is **not** an arbitrary multi-table transaction: you must account for partition scope, conditions, consistency, and Paxos/LWT overhead for the version in use.
 
-LWT có chi phí đồng thuận và latency cao hơn thao tác ghi thường trong nhiều workload. Không áp dụng cho mọi insert chỉ vì muốn có cảm giác “ACID”.
+LWT incurs consensus overhead and higher latency than regular writes in many workloads. Do not apply it to every insert just to feel “ACID”.
 
-### 6.3. BATCH không đồng nghĩa transaction kiểu SQL
+### 6.3. BATCH Is Not Equivalent to SQL-Style Transactions
 
-Cassandra `BATCH` hữu ích trong một số trường hợp để nhóm nhiều mutation và bảo đảm semantics ghi theo loại batch, nhưng không có isolation và rollback đa hàng/bảng giống transaction tổng quát của RDBMS. Với **logged batch**, cơ chế batchlog giúp bảo đảm các mutation được áp dụng cuối cùng theo khả năng/điều kiện của hệ thống; không đồng nghĩa những reader khác sẽ không bao giờ thấy trạng thái trung gian giữa các partition. **Unlogged batch** xuyên nhiều partition không có cùng bảo đảm atomicity như logged batch.
+Cassandra `BATCH` is useful in certain cases to group mutations and provide batch-type write semantics, but it lacks general multi-row/multi-table isolation and rollback like RDBMS transactions. With a **logged batch**, the batchlog mechanism helps ensure mutations are eventually applied according to system capabilities/conditions; it does not guarantee other readers will never observe intermediate states across partitions. An **unlogged batch** across multiple partitions lacks the atomicity guarantee of a logged batch.
 
-Một batch rất lớn trải nhiều partition cũng có thể tăng tải coordinator, latency và network; không phải thủ thuật để tăng throughput tùy ý. Trường hợp ghi nhiều row trong một partition hoặc cần điều kiện CAS có quy tắc riêng và cần xem kỹ tài liệu/version cụ thể.
+A very large batch spanning many partitions can also increase coordinator load, latency, and network traffic; it is not a trick to arbitrarily boost throughput. Writing multiple rows within a single partition or combining with CAS conditions has specific rules and requires checking the documentation for your exact version.
 
-Ngoài ra:
+In addition:
 
-- **Consistency level** như `ONE`, `LOCAL_QUORUM` và `QUORUM` xác định điều kiện phản hồi của đọc/ghi trên replica; không tương đương transaction isolation level trong SQL.
-- **TTL** và tombstone làm thay đổi cách dữ liệu hết hạn và chi phí đọc; không phải cách tự động rollback.
-- Kể cả khi ghi có consistency cao, vẫn cần xử lý timeout và **ambiguous outcome**: client không thể suy ra chắc write chưa xảy ra chỉ vì không nhận ack.
+- **Consistency levels** like `ONE`, `LOCAL_QUORUM`, and `QUORUM` specify replica response requirements for reads/writes; they are not equivalent to SQL transaction isolation levels.
+- **TTL** and tombstones affect how data expires and read overhead; they are not an automatic rollback mechanism.
+- Even with high write consistency, you must still handle timeouts and **ambiguous outcomes**: a client cannot conclude a write did not happen merely because no ack arrived.
 
-## 7. Neo4j: graph linh hoạt nhưng có schema/constraint và ACID transaction
+## 7. Neo4j: Flexible Graph With Schema/Constraints and ACID Transactions
 
-Neo4j biểu diễn dữ liệu bằng **nodes, labels, relationships, properties**. Nó có tính linh hoạt về thuộc tính và cấu trúc quan hệ, nhưng vẫn hỗ trợ **indexes và constraints** để kiểm soát danh tính và truy vấn.
+Neo4j represents data using **nodes, labels, relationships, and properties**. It offers flexibility in properties and relationship structure, while still supporting **indexes and constraints** to control identity and queries.
 
-Ví dụ Cypher:
+Cypher example:
 
 ```cypher
 CREATE CONSTRAINT order_id_unique IF NOT EXISTS
 FOR (o:Order) REQUIRE o.id IS UNIQUE;
 ```
 
-Khả năng và cú pháp của constraints cần đối chiếu **Neo4j version/edition** thực tế; một số loại constraint yêu cầu edition phù hợp. Nếu cần uniqueness theo tenant, có thể chọn khóa nghiệp vụ tổng hợp (`tenantId + orderId`) và constraint/index phù hợp với phiên bản, tránh chỉ thêm `id` rồi nghĩ đã bảo vệ toàn bộ ngữ cảnh.
+Constraint capabilities and syntax must be verified against your actual **Neo4j version/edition**; some constraint types require an appropriate edition. If per-tenant uniqueness is needed, you can use a composite business key (`tenantId + orderId`) and a version-appropriate constraint/index rather than adding only `id` and assuming the entire context is protected.
 
-### 7.1. Transaction graph thực sự tồn tại
+### 7.1. Graph Transactions Truly Exist
 
-Một use case cần tạo order và quan hệ sở hữu trong **cùng Neo4j database** có thể đặt chúng trong một transaction:
+A use case that must create an order and an ownership relationship within **the same Neo4j database** can place them in a single transaction:
 
 ```java
 try (Session session = driver.session()) {
@@ -350,69 +350,69 @@ try (Session session = driver.session()) {
 }
 ```
 
-`executeWrite` quản lý transaction theo API driver; callback có thể chạy lại trong một số tình huống retry. Vì vậy không gửi email, gọi thanh toán hoặc ghi Redis với side effect không idempotent ngay bên trong callback rồi giả định chúng commit/rollback cùng Neo4j.
+`executeWrite` manages the transaction per the driver API; the callback can be retried in certain retry scenarios. Therefore, never send emails, invoke payment services, or write non-idempotent side effects to Redis inside the callback assuming they commit/roll back together with Neo4j.
 
-Nếu không tìm thấy `User` trong `MATCH`, câu Cypher minh họa có thể tạo **0 order** mà không ném lỗi. Service cần xác minh kết quả/counter và xử lý thiếu user theo hợp đồng nghiệp vụ, đồng thời giữ kiểm tra quyền tenant. Transaction atomic không biến một truy vấn có logic thiếu kiểm tra thành đúng.
+If no `User` matches in `MATCH`, this illustrative Cypher query can create **0 orders** without throwing an exception. The service must verify result counters and handle missing users per the business contract while preserving tenant authorization checks. An atomic transaction does not turn a query missing logical checks into a correct one.
 
-### 7.2. Một transaction graph không bao phủ nguồn dữ liệu ngoài
+### 7.2. A Graph Transaction Does Not Cover External Data Sources
 
-Neo4j transaction có thể bảo đảm các thay đổi node/relationship thuộc phạm vi transaction Neo4j. Nó không thể tự rollback một lệnh `INSERT` trong Cassandra hoặc `SET` Redis đã thực hiện. Cần cơ chế phối hợp bên ngoài như outbox, saga, idempotent event handlers và reconciliation.
+A Neo4j transaction guarantees node/relationship changes within the scope of that Neo4j transaction. It cannot automatically roll back an `INSERT` in Cassandra or a `SET` in Redis that has already executed. External coordination mechanisms such as outbox, sagas, idempotent event handlers, and reconciliation are needed.
 
-**Sai lầm cần tránh:** tin rằng graph không có schema nên để bất kỳ label/relationship type nào đến trực tiếp từ payload người dùng rồi ghép vào query string. Schema linh hoạt vẫn đòi hỏi allowlist mô hình dữ liệu, parameterized values, kiểm tra quyền và giới hạn traversal.
+**Mistake to avoid:** believing a graph has no schema and therefore letting arbitrary labels/relationship types come directly from user payloads and concatenating them into query strings. A flexible schema still requires data-model allowlists, parameterized values, authorization checks, and traversal bounds.
 
-## 8. Đặt các bảo đảm cạnh nhau để chọn đúng công cụ
+## 8. Placing Guarantees Side by Side to Choose the Right Tool
 
-| Nhu cầu nghiệp vụ | MongoDB | Redis | Cassandra | Neo4j |
+| Business Need | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Kiểm tra trường/kiểu khi ghi | Validator, typed mapping, unique index. | Key/data type + DTO/schema validator trong app. | CQL type/table/primary key. | Labels/properties + constraints và validation app. |
-| Nguyên tử một thực thể | Ghi một document. | Một lệnh đơn, script theo điều kiện. | Mutation theo semantics key/partition; cần xem điều kiện và consistency. | Thao tác trong transaction graph. |
-| Nhiều thực thể trong một kho | Multi-document transaction nếu topology hỗ trợ. | MULTI/EXEC/Lua theo phạm vi node/slot; **không rollback tổng quát**. | BATCH/LWT có semantics riêng, **không phải transaction tổng quát**. | ACID transaction trong Neo4j database. |
-| Chặn cạnh tranh cập nhật | Version/conditional filter, unique index, transaction. | WATCH/CAS script, atomic commands. | LWT/IF condition. | Transaction + constraints + kiểm soát cạnh tranh. |
-| Tham gia atomic commit xuyên MongoDB + Redis + Cassandra + Neo4j | Không có mặc định. | Không có mặc định. | Không có mặc định. | Không có mặc định. |
-| Tính bền sau sự cố | Phụ thuộc write concern, replication, backup và topology. | Phụ thuộc persistence/replication/failover. | Phụ thuộc consistency, replication, commitlog và topology. | Phụ thuộc transaction/cluster/backup và topology. |
+| Field/type validation on write | Validator, typed mapping, unique index. | Key/data type + DTO/schema validator in app. | CQL types/table/primary key. | Labels/properties + constraints and app validation. |
+| Single-entity atomicity | Single-document write. | Single command, conditional script. | Mutation per key/partition semantics; check conditions and consistency. | Operations inside a graph transaction. |
+| Multiple entities in one store | Multi-document transaction if topology supports it. | `MULTI/EXEC`/Lua within node/slot scope; **no general rollback**. | `BATCH`/LWT with specific semantics, **not general transactions**. | ACID transaction within a Neo4j database. |
+| Preventing concurrent update races | Version/conditional filter, unique index, transaction. | `WATCH`/CAS script, atomic commands. | LWT/`IF` condition. | Transactions + constraints + concurrency control. |
+| Atomic commit across MongoDB + Redis + Cassandra + Neo4j | Not built-in. | Not built-in. | Not built-in. | Not built-in. |
+| Crash durability | Depends on write concern, replication, backups, and topology. | Depends on persistence/replication/failover. | Depends on consistency, replication, commitlog, and topology. | Depends on transactions/cluster/backups and topology. |
 
-Bảng này giúp đặt câu hỏi đúng trước khi viết code. Nếu invariant nằm trong **một aggregate MongoDB**, model một document có thể đơn giản hơn transaction nhiều document. Nếu cần ghi nhận một event duy nhất theo reservation ID trong Cassandra, LWT có thể phù hợp; nếu cần rollback nhiều nghiệp vụ ở nhiều kho, LWT không giải quyết.
+This table helps you ask the right questions before writing code. If an invariant lives within **one MongoDB aggregate**, a single-document model can be simpler than a multi-document transaction. If you need to record a unique event by reservation ID in Cassandra, LWT may fit; if you must roll back multiple business actions across stores, LWT does not solve that.
 
-## 9. Tính linh hoạt của schema cần chiến lược tiến hóa dữ liệu
+## 9. Schema Flexibility Requires a Data Evolution Strategy
 
-Khi nói “MongoDB/Neo4j linh hoạt”, rất dễ chọn cách sửa code hôm nay và để dữ liệu cũ tự tương thích. Nhưng với hệ phục vụ lâu dài, cùng một thời điểm có thể có:
+When people say “MongoDB/Neo4j are flexible”, it is tempting to edit today's code and leave old data to stay compatible on its own. Yet in a long-lived system, at any moment there can exist:
 
-- Document MongoDB từ phiên bản 1 thiếu field mới.
-- Redis cache JSON version 1 trong khi Java service mới đã mong version 2.
-- Cassandra table thêm cột mới nhưng writer cũ chưa gửi giá trị.
-- Neo4j graph có node mới nhưng thiếu relationship bắt buộc cho query mới.
-- Event producer và consumer được deploy lệch phiên bản.
+- MongoDB documents from version 1 missing a new field.
+- Redis cache JSON version 1 while the new Java service expects version 2.
+- A Cassandra table with a newly added column that older writers do not yet populate.
+- A Neo4j graph with new nodes missing a relationship required by a new query.
+- Event producers and consumers deployed at skewed versions.
 
-Một chu trình **expand → migrate → contract** giúp giảm sự cố:
+An **expand → migrate → contract** cycle reduces incidents:
 
-1. **Expand:** bổ sung field/cột/index/decoder mới theo cách tương thích ngược; giữ hỗ trợ dữ liệu cũ.
-2. **Deploy reader tương thích:** đọc được cả phiên bản cũ và mới, với default **được định nghĩa rõ về nghiệp vụ**, không lấp field bảo mật bằng giá trị cho phép rộng.
-3. **Deploy writer mới:** ghi schema mới/`schemaVersion` mới, nhưng vẫn tuân thủ giai đoạn chuyển tiếp.
-4. **Backfill có kiểm soát:** chuyển dữ liệu cũ theo batch, giới hạn tải, theo dõi lỗi và tỷ lệ hoàn thành.
-5. **Validate/invariant:** kiểm tra dữ liệu hiện hữu và đường ghi không còn vi phạm hợp đồng mới.
-6. **Contract:** bỏ decoder/schema cũ và siết validator/constraint chỉ khi đã an toàn cho mọi consumer còn hoạt động.
+1. **Expand:** add new fields/columns/indexes/decoders backward-compatibly; keep supporting old data.
+2. **Deploy compatible readers:** read both old and new versions with **business-defined** defaults, never filling security fields with overly permissive values.
+3. **Deploy new writers:** write the new schema/`schemaVersion`, while respecting the transition period.
+4. **Controlled backfill:** convert old data in batches with load throttling, error tracking, and completion metrics.
+5. **Validate invariants:** verify existing data and write paths no longer violate the new contract.
+6. **Contract:** remove old decoders/schemas and tighten validators/constraints only when safe for all active consumers.
 
-Ví dụ cache key có phiên bản:
+Example versioned cache keys:
 
 ```text
 order-cache:v1:tenant-a:order-1
 order-cache:v2:tenant-a:order-1
 ```
 
-Tạo cache v2 không tự chuyển được dữ liệu v1; cần fallback hợp lệ hoặc invalidate v1 theo chính sách. Với Redis cluster cần tính cả phân phối key/slot và nguy cơ hotspot. Với Cassandra, đổi primary key thường đồng nghĩa tạo bảng mới và chuyển dữ liệu, không chỉ `ALTER TABLE`.
+Creating v2 cache entries does not migrate v1 data automatically; you need a valid fallback or policy-driven v1 invalidation. With Redis Cluster, also account for key/slot distribution and hotspot risk. With Cassandra, changing a primary key usually means creating a new table and migrating data, not just running `ALTER TABLE`.
 
-**Không đánh đồng schema evolution với bỏ validation.** Nếu field chưa có ở document cũ, dịch vụ phải quyết định cách chuyển đổi hoặc từ chối có kiểm soát, không gán `isAdmin=true` hay tenant mặc định một cách nguy hiểm.
+**Do not equate schema evolution with dropping validation.** If a field is absent in an old document, the service must decide how to transform or reject it in a controlled way—never default `isAdmin=true` or assign a default tenant dangerously.
 
-## 10. Ví dụ khi hiểu sai transaction làm lệch dữ liệu đa kho
+## 10. Example: Misunderstanding Transactions Causes Cross-Store Drift
 
-Giả sử use case “đặt hàng” gồm bốn bước:
+Suppose an “order placement” use case consists of four steps:
 
-1. Lưu đơn hàng vào MongoDB.
-2. Giảm giá trị tồn kho dự kiến trong Redis.
-3. Phát sự kiện đơn hàng để Cassandra lưu lịch sử.
-4. Cập nhật quan hệ đơn–khách tại Neo4j.
+1. Save the order to MongoDB.
+2. Decrement projected inventory in Redis.
+3. Emit an order event so Cassandra stores history.
+4. Update the order–customer relationship in Neo4j.
 
-Nếu code chạy:
+If the code runs:
 
 ```java
 mongoOrders.insert(order);
@@ -421,9 +421,9 @@ cassandraEvents.append(orderEvent);
 neo4jGraph.linkOrderToCustomer(order);
 ```
 
-thì không có một transaction bao trùm mọi thao tác. Nếu bước 3 timeout, không thể đơn giản gọi `rollback()` và kỳ vọng bước 1, 2 tự quay lại. Thậm chí một timeout có thể là kết quả **chưa rõ**: lệnh đã commit ở phía database nhưng client chưa nhận phản hồi.
+then no single transaction covers all operations. If step 3 times out, you cannot simply call `rollback()` and expect steps 1 and 2 to undo automatically. Even a timeout may be an **unknown outcome**: the command committed on the database side, but the client never received the response.
 
-### 10.1. Mẫu outbox với source of truth rõ ràng
+### 10.1. Outbox Pattern With a Clear Source of Truth
 
 ```mermaid
 sequenceDiagram
@@ -436,52 +436,52 @@ sequenceDiagram
     API->>M: Transaction: order + outbox event
     M-->>API: Commit result
     R->>M: Poll/change stream outbox
-    M-->>R: Event với ID ổn định
+    M-->>R: Event with stable ID
     R->>C: Publish/consume event
     R->>N: Publish/consume event
     R->>K: Invalidate cache
-    Note over C,N: Consumer phải idempotent và có checkpoint
+    Note over C,N: Consumers must be idempotent and maintain checkpoints
 ```
 
-Mẫu này giả định MongoDB là **source of truth**, order và outbox event được commit trong **cùng MongoDB transaction** hoặc thiết kế atomic trên cùng document nếu phù hợp. Nó không tạo exactly-once toàn bộ hệ; relay có thể phát lại, consumer có thể nhận trùng và các read model sẽ có độ trễ.
+This pattern assumes MongoDB is the **source of truth**, and the order plus outbox event are committed in **the same MongoDB transaction** or an atomic single-document design where suitable. It does not provide end-to-end exactly-once across the entire system; the relay can redeliver, consumers can receive duplicates, and read models will lag.
 
-Các điều kiện cần có:
+Required conditions:
 
-- Mỗi event có `eventId`, `orderId` và version hoặc sequence được định nghĩa rõ.
-- Consumer Cassandra/Neo4j/Redis không áp dụng side effect trùng với cùng event nếu nghiệp vụ yêu cầu.
-- Lưu checkpoint/offset đủ bền để replay khi mất kết nối; checkpoint và effect cần cơ chế bảo đảm tránh “đã ack nhưng chưa xử lý”.
-- Khi projection chậm, API quyết định rõ cho phép đọc eventual consistency hay chờ checkpoint.
-- Khi xác nhận thanh toán/tồn kho nghiêm ngặt, không lấy cache Redis là chứng cứ duy nhất; cần quyết định authoritative store và quy tắc reservation.
+- Every event has a clearly defined `eventId`, `orderId`, and version or sequence.
+- Cassandra/Neo4j/Redis consumers do not apply duplicate side effects for the same event when business rules forbid it.
+- Persist durable checkpoints/offsets to replay after disconnects; checkpoints and effects need mechanisms to prevent “acked but not processed”.
+- When projections lag, the API explicitly decides whether eventual consistency reads are allowed or whether to wait for a checkpoint.
+- When confirming strict payments/inventory, do not treat the Redis cache as sole evidence; define the authoritative store and reservation rules.
 
-### 10.2. Saga và compensation không phải rollback ACID
+### 10.2. Sagas and Compensation Are Not ACID Rollback
 
-Một **saga** điều phối nhiều thao tác có thể có bước bù (compensation) như hủy reservation nếu tạo đơn thất bại. Nhưng bù không giống rollback nguyên tử:
+A **saga** orchestrates multiple operations that can have compensating actions, such as cancelling a reservation if order creation fails. However, compensation is not atomic rollback:
 
-- Có thể đã gửi email hoặc giao hàng, không thể “undo” như một write local.
-- Bước bù cũng có thể thất bại và cần retry/idempotency.
-- Trong khoảng trước khi bù, các kho có thể hiển thị trạng thái trung gian.
-- Cần quan sát trạng thái saga, thời hạn xử lý, event version và quy trình đối soát thủ công cho trường hợp khó.
+- Emails or shipments may already have been triggered and cannot be “undone” like a local write.
+- Compensating steps can also fail and require retries/idempotency.
+- Before compensation completes, stores may expose intermediate states.
+- You need saga state visibility, processing deadlines, event versioning, and manual reconciliation procedures for edge cases.
 
-Dùng saga khi nghiệp vụ **chấp nhận trạng thái trung gian có kiểm soát** và thiết kế rõ cách phục hồi. Không chọn saga chỉ vì tin rằng mọi NoSQL đều thiếu transaction nội bộ.
+Use a saga when the business **accepts controlled intermediate states** and explicitly designs recovery. Do not pick a saga solely because you believe all NoSQL databases lack internal transactions.
 
-## 11. Tránh “một dữ liệu, hai định nghĩa đúng” trong Java
+## 11. Avoiding “One Piece of Data, Two Definitions of Truth” in Java
 
-Khi dữ liệu có thể nằm ở nhiều nơi, câu hỏi không chỉ là có transaction hay không mà còn là **ràng buộc được kiểm tra ở đâu và thời điểm nào**.
+When data can live in multiple places, the question is not just whether transactions exist, but also **where and when constraints are checked**.
 
-Ví dụ trường hợp “chỉ owner mới được xem đơn”:
+Consider “only the owner may view an order”:
 
-- MongoDB validator kiểm tra `tenantId` là string, nhưng **không xác thực caller**.
-- Redis cache chứa `orderId` và JSON, nhưng không biết người nào đang đọc cache key.
-- Cassandra CQL table có `tenant_id` trong partition key, nhưng driver có thể truy vấn tenant khác nếu service dựng sai parameter.
-- Neo4j uniqueness constraint kiểm tra ID, nhưng không biết quan hệ nào được phép xem.
+- A MongoDB validator checks that `tenantId` is a string, but **does not authenticate the caller**.
+- Redis cache holds `orderId` and JSON, but does not know who is reading the cache key.
+- A Cassandra CQL table has `tenant_id` in its partition key, yet the driver can query another tenant if the service binds the wrong parameter.
+- A Neo4j uniqueness constraint enforces IDs, but does not know which relationships are authorized for viewing.
 
-Một luồng đọc an toàn:
+A safe read flow:
 
 ```java
 Optional<OrderView> findOrder(
         String orderId, AuthenticatedPrincipal principal) {
 
-    String tenantId = principal.tenantId(); // Nguồn đáng tin cậy
+    String tenantId = principal.tenantId(); // Trusted source
 
     return repository.findByIdAndTenantId(orderId, tenantId)
         .filter(order -> authorization.canRead(principal, order))
@@ -490,116 +490,116 @@ Optional<OrderView> findOrder(
 }
 ```
 
-Các interface/record là hợp đồng ứng dụng cần triển khai. **Schema và transaction không thay thế authorization**. Khi thêm index/partition key hoặc đổi cache format, phải bảo đảm scoping theo tenant/owner được giữ nguyên.
+These interfaces/records represent application contracts to be implemented. **Schemas and transactions do not replace authorization.** When adding indexes/partition keys or changing cache formats, ensure tenant/owner scoping remains intact.
 
-Có thể đặt nhiều lớp bảo vệ: DTO validation, domain rule, DB validator/constraint, conditional update/transaction, logging có kiểm duyệt và kiểm thử integration. Mỗi lớp xử lý một loại lỗi, không có một lớp duy nhất đủ cho tất cả.
+Multiple layers of defense can be used: DTO validation, domain rules, DB validators/constraints, conditional updates/transactions, redacted logging, and integration tests. Each layer catches a different class of bugs; no single layer covers everything.
 
-## 12. Hỏi đúng khi chọn database cho một use case
+## 12. Asking the Right Questions When Choosing a Database for a Use Case
 
-Trước khi thiết kế dữ liệu hoặc transaction, lập danh sách:
+Before designing data or transactions, list out:
 
-1. **Aggregate là gì?** Một đơn, một giỏ hàng, một quan hệ graph hay nhiều nguồn dữ liệu?
-2. **Bất biến cần bảo vệ là gì?** Ví dụ không tạo trùng reservation, không cho tồn kho âm, trạng thái thanh toán chỉ chuyển hợp lệ.
-3. **Phạm vi atomicity cần thiết?** Một document, một key, một partition, nhiều document hay nhiều kho?
-4. **Điều kiện concurrency?** Một writer hay hàng nghìn writer cùng cập nhật một khóa; cần unique constraint hay compare-and-set?
-5. **Read consistency nào đủ?** Read-your-writes, causal, snapshot, quorum hay eventual consistency được chấp nhận?
-6. **Durability cần chịu lỗi nào?** Process crash, mất node, mất vùng, mất toàn cụm, thao tác xóa nhầm?
-7. **Schema thực thi ở đâu?** Database DDL/validator, serializer, API, domain service; nếu dữ liệu cũ sai thì xử lý ra sao?
-8. **Query pattern và shard/partition key?** Có dữ liệu nóng, phân vùng quá lớn hoặc scatter-gather khi mở rộng?
-9. **Retry/idempotency?** Một timeout có thể để lại trạng thái gì; client có thể lặp lại lệnh không?
-10. **Migration/observability?** Cần đo lỗi validation, constraint violation, transaction retry, LWT contention, cache format mismatch.
+1. **What is the aggregate?** An order, a shopping cart, a graph relationship, or multiple data sources?
+2. **What invariants must be protected?** E.g., no duplicate reservations, no negative inventory, only valid payment state transitions.
+3. **What atomicity scope is required?** Single document, single key, single partition, multiple documents, or multiple stores?
+4. **What are the concurrency conditions?** One writer or thousands of writers updating one key; do you need unique constraints or compare-and-set?
+5. **What read consistency is sufficient?** Read-your-writes, causal, snapshot, quorum, or is eventual consistency acceptable?
+6. **What durability failures must it survive?** Process crash, node loss, zone loss, full-cluster loss, accidental deletion?
+7. **Where is the schema enforced?** Database DDL/validator, serializer, API, domain service; how is invalid legacy data handled?
+8. **What are the query patterns and shard/partition keys?** Are there hot keys, oversized partitions, or scatter-gather at scale?
+9. **Retry/idempotency?** What state can a timeout leave behind; can clients safely repeat commands?
+10. **Migration/observability?** Need to measure validation errors, constraint violations, transaction retries, LWT contention, and cache format mismatches.
 
-Trả lời bằng bằng chứng từ **phiên bản và deployment cụ thể**. Một bảng marketing “ACID/no schema” hoặc một tên framework Java không đủ để quyết định.
+Answer using evidence from your **specific version and deployment**. A marketing “ACID/no schema” table or a Java framework name is not enough to decide.
 
-## 13. Bộ kiểm thử để bác bỏ hai hiểu lầm
+## 13. A Test Suite to Disprove Both Misconceptions
 
-Không chỉ kiểm thử happy path. Mỗi kho cần ca **dữ liệu sai cấu trúc**, **cạnh tranh**, **thất bại giữa chừng** và **phục hồi** để xác minh giới hạn thực tế.
+Do not test only the happy path. Each store needs cases for **malformed data**, **contention**, **mid-flight failures**, and **recovery** to verify actual boundaries.
 
-| Hệ | Kiểm thử schema | Kiểm thử atomicity/concurrency | Kiểm thử lỗi và phục hồi |
+| System | Schema Tests | Atomicity / Concurrency Tests | Failure & Recovery Tests |
 | --- | --- | --- | --- |
-| **MongoDB** | Insert thiếu `tenantId`/sai type bị validator từ chối. | Hai insert thuộc cùng transaction; rollback khi cố tình gây lỗi. | Chặn giữa transaction, retry/ambiguous commit và kiểm tra không nhân đôi. |
-| **Redis** | `HGET` vào key kiểu string gây type error; JSON version sai bị app từ chối. | Nhiều client `INCR`; `WATCH` phát hiện sửa cạnh tranh; script có guard. | Xác minh `MULTI/EXEC` không rollback như SQL; thử mất cache và replay. |
-| **Cassandra** | CQL từ chối sai kiểu/cột; query theo partition key đúng. | `IF NOT EXISTS`: hai client cùng tạo reservation, chỉ một được áp dụng. | Thử timeout có thể mơ hồ, batch semantics và dữ liệu qua replica/consistency. |
-| **Neo4j** | Constraint/index ngăn khóa trùng theo cấu hình. | Tạo node + relationship trong transaction, cố tình throw để rollback. | Retry callback, kiểm tra relationship không tạo dở; failover và đọc sau commit. |
-| **Đa kho** | Event/DTO version không tương thích bị xử lý có kiểm soát. | Không giả định transaction của một DB rollback được kho còn lại. | Relay trùng event, consumer fail giữa chừng, đối soát projection và cache. |
+| **MongoDB** | Insert missing `tenantId`/wrong type rejected by validator. | Two inserts in the same transaction; rollback on intentional error. | Interrupt mid-transaction, retry/ambiguous commit, and verify no duplication. |
+| **Redis** | `HGET` on a string key raises type error; wrong JSON version rejected by app. | Concurrent `INCR` clients; `WATCH` detects concurrent edit; guarded script. | Verify `MULTI/EXEC` does not roll back like SQL; test cache loss and replay. |
+| **Cassandra** | CQL rejects wrong types/columns; queries specify valid partition key. | `IF NOT EXISTS`: two clients create same reservation, at most one applied. | Test ambiguous timeouts, batch semantics, and data across replicas/consistency levels. |
+| **Neo4j** | Constraints/indexes block duplicate keys as configured. | Create node + relationship in transaction, intentionally throw to roll back. | Callback retry, verify partial relationships not created; failover and post-commit reads. |
+| **Multi-store** | Incompatible event/DTO versions handled cleanly. | Never assume one DB's transaction rolls back another store. | Duplicate event relay, consumer mid-crash, reconciliation of projections and cache. |
 
-### 13.1. MongoDB: một ca âm tính về document validation
+### 13.1. MongoDB: A Negative Test for Document Validation
 
 ```java
 Document invalid = new Document("orderId", "order-17")
-    .append("status", "NEW"); // Thiếu tenantId
+    .append("status", "NEW"); // Missing tenantId
 
 assertThrows(MongoWriteException.class,
     () -> orders.insertOne(invalid));
 ```
 
-Đoạn kiểm thử giả định `orders` là collection **đã bật validator strict/error** như phần trước và không dùng quyền bypass. Import JUnit/driver tương ứng cần được bổ sung theo dự án. Nếu assertion lại thành công, hãy kiểm tra xem validator chưa được tạo, validation mode đang nới lỏng hoặc insert đang đi tới collection khác, thay vì kết luận MongoDB “không có schema”.
+This test assumes `orders` is a collection **with strict/error validation enabled** as shown earlier and without bypass privileges. Project-appropriate JUnit/driver imports must be added. If the assertion fails because the insert succeeds, check whether the validator was not created, validation mode is permissive, or the insert hit a different collection—rather than concluding MongoDB “has no schema”.
 
-### 13.2. Cassandra: kiểm tra CAS bằng hai client đồng thời
+### 13.2. Cassandra: Testing CAS With Two Concurrent Clients
 
-Khởi tạo hai session/worker cùng cố insert `(tenantId, reservationId)` với `IF NOT EXISTS`. Kỳ vọng: **không quá một** thao tác được áp dụng; sau cùng có một bản ghi mang giá trị hợp lệ. Ghi đo latency khi tranh chấp để cân nhắc chi phí LWT. Cần dùng cùng keyspace, partition key và topology test phù hợp; không chứng minh điều này bằng fake repository.
+Spin up two sessions/workers concurrently attempting to insert `(tenantId, reservationId)` with `IF NOT EXISTS`. Expectation: **at most one** operation is applied; ultimately one record holds a valid value. Measure latency under contention to evaluate LWT cost. Use the same keyspace, partition key, and a suitable test topology; do not attempt to prove this with a fake repository.
 
-### 13.3. Neo4j: rollback khi ném lỗi trong transaction
+### 13.3. Neo4j: Rollback When Throwing Inside a Transaction
 
-Trong một `executeWrite` callback, tạo node test và relationship rồi cố tình throw một exception trước khi callback hoàn tất. Sau đó query bằng session mới: node/relationship thuộc transaction lỗi phải **không tồn tại**. Việc callback có thể được retry đối với lỗi tạm thời cần được xét trong cách chọn loại lỗi và điều kiện kiểm thử.
+Inside an `executeWrite` callback, create a test node and relationship, then intentionally throw an exception before the callback completes. Afterwards, query in a new session: the node/relationship from the failed transaction must **not exist**. The fact that callbacks can be retried for transient errors must be factored into error type selection and test conditions.
 
-### 13.4. Redis: phân biệt atomicity và rollback
+### 13.4. Redis: Distinguishing Atomicity From Rollback
 
-Tạo một giá trị string cố định. Chạy `MULTI` gồm một lệnh tăng một key hợp lệ và một lệnh thao tác sai kiểu trên key string, sau đó `EXEC`. Quan sát lỗi lệnh và dữ liệu thực tế; đừng thiết kế assertion rằng mọi thay đổi trước lỗi đều được rollback. Thực hiện trên Redis riêng của test, dùng key prefix duy nhất và cleanup cuối test.
+Create a fixed string value. Run `MULTI` containing one command incrementing a valid key and one command performing an invalid-type operation on the string key, followed by `EXEC`. Observe the command error and actual data; do not assert that every change prior to the error was rolled back. Run on an isolated test Redis instance using unique key prefixes and clean up afterward.
 
-### 13.5. Kiểm tra giao dịch đa kho bằng failure injection
+### 13.5. Testing Multi-Store Transactions via Failure Injection
 
-Thực thi workflow ghi MongoDB rồi **cố ý** làm Redis/Cassandra/Neo4j thất bại. Kỳ vọng không phải “MongoDB tự rollback” mà là trạng thái nghiệp vụ chuyển sang retry/compensation/reconciliation theo thiết kế. Ghi nhận event ID, số lần retry, trạng thái cuối và cách tránh xử lý trùng.
+Execute the workflow writing to MongoDB, then **intentionally** fail Redis/Cassandra/Neo4j. The expected behavior is not “MongoDB rolls back automatically”, but that the business state transitions to retry/compensation/reconciliation per the design. Record the event ID, retry count, final state, and deduplication behavior.
 
-## 14. Các anti-pattern nổi bật
+## 14. Notable Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách thay thế |
+| Anti-Pattern | Consequence | Alternative |
 | --- | --- | --- |
-| “MongoDB schemaless nên không cần validator.” | Document sai kiểu/thiếu field lan vào nhiều consumer. | Validator phù hợp, DTO/domain validation và migration dữ liệu cũ. |
-| “Cassandra NoSQL nên cột nào cũng thêm tùy ý lúc ghi.” | Query/schema không khớp, khó mở rộng và có thể lỗi CQL. | Thiết kế table/partition/clustering key theo access pattern. |
-| “Neo4j graph linh hoạt nên không cần uniqueness constraint.” | Node/relationship trùng và query lệch nghĩa. | Constraint/index theo phiên bản/edition và kiểm tra nghiệp vụ. |
-| “Redis là map bytes, serializer nào cũng ổn.” | Type mismatch, cache version lỗi hoặc unsafe deserialization. | Key/DTO/schema version rõ, serializer an toàn, TTL và validation. |
-| “Tất cả NoSQL đều eventual consistency.” | Chọn sai đọc/ghi, không dùng được bảo đảm hiện có. | Chọn read/write concern, consistency và isolation theo từng hệ. |
-| “NoSQL không có transaction nên ghi hai MongoDB collection độc lập.” | Dữ liệu nửa vời khi một lệnh lỗi. | Transaction phù hợp hoặc thiết kế aggregate một document. |
-| “Redis MULTI/EXEC rollback lỗi như SQL.” | Một số thay đổi vẫn tồn tại sau lỗi runtime. | Validate trước, CAS/script đúng phạm vi và cơ chế bù khi cần. |
-| “Cassandra BATCH = transaction đa bảng SQL.” | Giả định sai về isolation, tăng tải và có thể đọc trạng thái trung gian. | Hiểu batch semantics; dùng LWT khi cần CAS hoặc redesign. |
-| “Transaction Neo4j commit được thì Redis cũng commit.” | Sai lệch giữa graph và cache/source of truth. | Outbox, projection, invalidation, idempotency. |
-| “Đã dùng transaction thì không cần idempotency.” | Retry/ambiguous outcome gây side effect lặp ngoài transaction. | Stable IDs, unique constraints và retry semantics rõ. |
-| “Schema cố định là không thể thay đổi.” | Tạo migration gấp hoặc duy trì nhiều mô hình không quản lý. | Expand/migrate/contract, versioned DTO và backfill kiểm soát. |
+| “MongoDB is schemaless so no validator is needed.” | Wrong-type or missing-field documents spread to multiple consumers. | Suitable validator, DTO/domain validation, and legacy data migration. |
+| “Cassandra is NoSQL so any column can be added freely at write time.” | Query/schema mismatch, poor scalability, and potential CQL errors. | Design tables/partition/clustering keys around access patterns. |
+| “Neo4j graphs are flexible so no uniqueness constraints are needed.” | Duplicate nodes/relationships and skewed query semantics. | Version/edition-appropriate constraints/indexes and business checks. |
+| “Redis is a byte map; any serializer works.” | Type mismatches, broken cache versions, or unsafe deserialization. | Clear key/DTO/schema versions, safe serializers, TTLs, and validation. |
+| “All NoSQL is eventually consistent.” | Wrong read/write choices; failure to leverage available guarantees. | Choose read/write concern, consistency, and isolation per system. |
+| “NoSQL has no transactions so write two MongoDB collections independently.” | Half-written data when one command fails. | Appropriate transaction or single-document aggregate design. |
+| “Redis `MULTI/EXEC` rolls back errors like SQL.” | Partial changes persist after runtime errors. | Validate upfront, use properly scoped CAS/scripts, and compensate when needed. |
+| “Cassandra `BATCH` = multi-table SQL transaction.” | Wrong isolation assumptions, extra load, and dirty intermediate reads. | Understand batch semantics; use LWT for CAS or redesign. |
+| “If Neo4j transaction commits, Redis commits too.” | Drift between graph and cache/source of truth. | Outbox, projections, invalidation, and idempotency. |
+| “Using transactions eliminates the need for idempotency.” | Retries/ambiguous outcomes cause duplicate external side effects. | Stable IDs, unique constraints, and explicit retry semantics. |
+| “Fixed schemas cannot be changed.” | Rushed migrations or unmanaged parallel models. | Expand/migrate/contract, versioned DTOs, and controlled backfills. |
 
-## 15. Quy trình review thiết kế và thay đổi schema/transaction
+## 15. Review Process for Schema and Transaction Design and Changes
 
-Khi review một feature sử dụng NoSQL, yêu cầu một trang thiết kế ngắn nhưng kiểm chứng được:
+When reviewing a feature that uses NoSQL, require a concise yet verifiable design sheet:
 
-**Dữ liệu:** danh sách entity/aggregate, trường bắt buộc, kiểu, version, nguồn thẩm quyền, retention, owner/tenant scope. Chỉ ra ràng buộc nào ở database và ràng buộc nào ở Java.
+**Data:** list of entities/aggregates, required fields, types, versions, authoritative source, retention, and owner/tenant scope. Specify which constraints live in the database and which live in Java.
 
-**Truy cập:** query shape, partition/shard key hoặc index/label path; expected cardinality, tính nóng, khoảng thời gian và giới hạn truy vấn.
+**Access:** query shapes, partition/shard keys or index/label paths; expected cardinality, hotspots, time ranges, and query limits.
 
-**Giao dịch:** phép ghi nào phải cùng commit, phạm vi database hỗ trợ, isolation/concurrency, timeout, retry, ambiguous outcome và cơ chế idempotency. Nếu nhiều kho, định nghĩa eventual consistency window, outbox/saga và reconciliation.
+**Transactions:** which writes must commit together, database-supported scope, isolation/concurrency, timeouts, retries, ambiguous outcomes, and idempotency mechanisms. If spanning multiple stores, define the eventual consistency window, outbox/saga, and reconciliation.
 
-**Triển khai:** migration/backfill cho dữ liệu cũ, chiến lược rollback thay đổi schema, feature flags, kiểm tra compatibility giữa producer/consumer. Không rollout validator nghiêm ngặt trước khi biết dữ liệu cũ có hợp lệ hay không.
+**Deployment:** migration/backfill for old data, schema rollback strategy, feature flags, and producer/consumer compatibility checks. Never roll out strict validators before verifying whether existing data conforms.
 
-**Kiểm thử:** ca vi phạm schema, CAS/unique, cạnh tranh, rollback, failure injection, failover và kiểm tra không lọt dữ liệu tenant. Test với database thật khi cần chứng minh behavior của driver.
+**Testing:** schema violations, CAS/uniqueness, concurrency, rollbacks, failure injection, failover, and tenant-isolation checks. Test against real databases when proving driver behavior.
 
-**Quan sát:** đo lỗi validation, duplicate key, transaction retries, conditional-write contention, lock/timeout, schema version mismatch, cache miss và độ trễ truy vấn. Không log payload hoặc thông tin nhạy cảm để chẩn đoán lỗi schema.
+**Observability:** track validation failures, duplicate keys, transaction retries, conditional-write contention, locks/timeouts, schema version mismatches, cache misses, and query latency. Never log raw payloads or sensitive data just to diagnose schema errors.
 
-Một cuộc review tốt phải hỏi: **“Nếu bước thứ hai thất bại thì bước thứ nhất còn hay mất? Cơ chế nào chứng minh điều đó?”** và **“Dữ liệu sai schema bị chặn tại lớp nào, bằng ca kiểm thử nào?”**.
+A good review asks: **“If step two fails, does step one stay or disappear? What mechanism proves it?”** and **“At which layer is malformed data blocked, and by which test case?”**
 
-## 16. Bài tập tổng hợp
+## 16. Capstone Exercise
 
-**Bối cảnh:** dự án Java xây chức năng đặt chỗ. MongoDB lưu `Reservation` và audit, Redis cache trạng thái ghế, Cassandra lưu event history, Neo4j lưu quan hệ nhóm cùng đặt. Nhóm phát triển đang định bỏ mọi validator, tạo cache object bằng Java native serialization và dùng một method `@Transactional` để coi bốn kho thành một giao dịch chung.
+**Context:** A Java project is building a reservation feature. MongoDB stores `Reservation` and audit entries, Redis caches seat availability, Cassandra stores event history, and Neo4j stores co-booking group relationships. The team plans to omit all validators, cache objects using Java native serialization, and wrap everything in a `@Transactional` method treating all four stores as one shared transaction.
 
-Hãy sửa thiết kế đó:
+Fix that design:
 
-1. **Lập bảng schema:** mô tả các trường bắt buộc, kiểu dữ liệu, version và nơi kiểm tra cho mỗi kho; đề xuất ràng buộc MongoDB, cấu trúc Redis key, bảng Cassandra có partition/clustering key và constraint graph.
-2. **Xác định aggregate:** phân biệt `Reservation`, audit, cache, event và relationship; chọn thao tác nào thực sự phải atomic.
-3. **Chọn transaction MongoDB:** nếu `Reservation` và audit cùng phải commit, dùng một transaction hợp lệ hoặc mô hình document/embedded event thích hợp; nêu topology và chi phí.
-4. **Đánh giá Redis:** cho một thao tác ghi số lượng chỗ bằng lệnh nguyên tử hoặc CAS đúng phạm vi; giải thích vì sao `MULTI/EXEC` không tự rollback và Redis cache có thể mất sau failover.
-5. **Đánh giá Cassandra:** viết CQL schema và một `INSERT ... IF NOT EXISTS` cho reservation/event phù hợp; giải thích giới hạn của LWT/BATCH và consistency level.
-6. **Đánh giá Neo4j:** tạo ràng buộc ID/quan hệ, viết transaction tạo node và relationship; xác định điều kiện query `MATCH` không tìm được node.
-7. **Thiết kế outbox/replay:** chỉ rõ nguồn dữ liệu có thẩm quyền, event ID, checkpoint, idempotency và cách xử lý khi consumer Cassandra/Neo4j thất bại.
-8. **Di trú schema:** lên kế hoạch cho reader version 1/2, bổ sung field mới, backfill và siết validation sau khi dữ liệu đã sẵn sàng.
-9. **Kiểm thử âm tính:** tạo payload thiếu trường, lỗi kiểu, hai writer cạnh tranh, lỗi giữa transaction, timeout không rõ kết quả, cache format cũ và event duplicate; mô tả điều kiện PASS/FAIL.
-10. **Báo cáo đánh đổi:** khi nào transaction mạnh thực sự cần thiết, khi nào eventual consistency được phép và chi phí latency/khả năng mở rộng của từng lựa chọn.
+1. **Create a schema table:** describe required fields, data types, versions, and validation layers for each store; propose MongoDB constraints, Redis key structures, Cassandra tables with partition/clustering keys, and graph constraints.
+2. **Define aggregates:** distinguish `Reservation`, audit, cache, events, and relationships; choose which operations must truly be atomic.
+3. **Choose MongoDB transactions:** if `Reservation` and audit must commit together, use a valid transaction or an appropriate embedded-event document model; state topology requirements and costs.
+4. **Evaluate Redis:** implement a seat-count update using an appropriately scoped atomic command or CAS; explain why `MULTI/EXEC` does not automatically roll back and why Redis cache entries can be lost on failover.
+5. **Evaluate Cassandra:** write a CQL schema and an `INSERT ... IF NOT EXISTS` for a suitable reservation/event; explain LWT/`BATCH` and consistency-level limitations.
+6. **Evaluate Neo4j:** define ID/relationship constraints, write a transaction creating nodes and relationships; specify what happens if `MATCH` finds no node.
+7. **Design outbox/replay:** identify the authoritative data source, event IDs, checkpoints, idempotency, and how to handle Cassandra/Neo4j consumer failures.
+8. **Schema migration:** plan version 1/2 readers, adding new fields, backfilling, and tightening validation once data is ready.
+9. **Negative testing:** construct missing-field payloads, type errors, two competing writers, mid-transaction failures, ambiguous timeouts, stale cache formats, and duplicate events; specify PASS/FAIL criteria.
+10. **Trade-off report:** when strong transactions are genuinely required, when eventual consistency is acceptable, and the latency/scalability cost of each choice.
 
-**Tiêu chí đạt:** người học phân biệt được schema linh hoạt với không có hợp đồng dữ liệu; chỉ đúng các bảo đảm của MongoDB, Redis, Cassandra và Neo4j theo phạm vi/version; sử dụng validator, constraint, conditional write hoặc transaction phù hợp; không suy diễn atomicity xuyên nhiều kho; có migration, kiểm thử cạnh tranh và cơ chế phục hồi nhất quán theo nghiệp vụ.
+**Passing criteria:** the learner distinguishes flexible schemas from having no data contract; accurately states the guarantees of MongoDB, Redis, Cassandra, and Neo4j by scope/version; uses appropriate validators, constraints, conditional writes, or transactions; never infers cross-store atomicity; and includes migrations, concurrency tests, and business-consistent recovery mechanisms.

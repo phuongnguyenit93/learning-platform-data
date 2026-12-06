@@ -1,21 +1,21 @@
-# Producer metrics: retry, buffer, batch và thời gian gửi
+# Producer Metrics: Retries, Buffers, Batches, and Send Latency
 
-## Quan sát producer từ lúc gọi send() đến khi broker xác nhận
+## Observing the Producer from `send()` Call to Broker Acknowledgment
 
-Kafka producer gửi record theo cơ chế bất đồng bộ. Ứng dụng gọi `send()`, producer serialize record, chọn partition, lấy metadata, cấp phát buffer, gom record thành batch, gửi request đến broker và chờ acknowledgement theo cấu hình `acks`. Khi có lỗi tạm thời, producer có thể retry trước khi callback hoàn tất.
+Kafka producers send records asynchronously. The application calls `send()`, the producer serializes the record, selects a partition, fetches metadata, allocates buffer space, accumulates records into a batch, sends the request to a broker, and waits for acknowledgment according to the `acks` configuration. On transient errors, the producer may retry before the callback completes.
 
-Một con số latency đơn lẻ không đủ để đánh giá producer. Cần phân biệt:
+A single latency number is not enough to evaluate a producer. Distinguish:
 
-- **Send-call time:** thời gian lời gọi `send()` chạy đồng bộ, bao gồm chờ metadata hoặc buffer khi cần.
-- **Record queue time:** thời gian batch nằm trong bộ đệm chờ được gửi.
-- **Request latency:** thời gian request Produce chờ phản hồi từ broker.
-- **Application send latency:** thời gian từ lúc ứng dụng bắt đầu gửi đến callback thành công/thất bại; có thể bao gồm chờ buffer, batching, request và retry.
+- **Send-call time:** synchronous execution duration of the `send()` call, including waiting for metadata or buffer space when needed.
+- **Record queue time:** time a batch sits in the buffer waiting to be sent.
+- **Request latency:** time a Produce request waits for a broker response.
+- **Application send latency:** time from when the application begins sending until the final success/failure callback; this can include buffer wait, batching, request time, and retries.
 
-Khi theo dõi đúng các lớp này, ta có thể xác định producer chậm vì ứng dụng đẩy dữ liệu quá nhanh, batch chưa đủ, broker/network phản hồi chậm hay retry đang tăng.
+By monitoring these layers properly, you can tell whether a producer is slow because the application is pushing data too fast, batches are underfilled, brokers/networks are responding slowly, or retries are rising.
 
-## 1. Vòng đời gửi record và vị trí phát sinh độ trễ
+## 1. Record Send Lifecycle and Where Latency Originates
 
-### 1.1 Luồng gửi bất đồng bộ
+### 1.1 Asynchronous Send Flow
 
 ```mermaid
 flowchart TD
@@ -32,109 +32,109 @@ flowchart TD
     H -->|Success or terminal error| J[Invoke callback]
 ```
 
-`send()` thường trả về nhanh sau khi record được chấp nhận vào producer buffer. Tuy nhiên, nó có thể block khi cần lấy metadata hoặc chờ buffer memory; thời gian block này được giới hạn bởi `max.block.ms`. Serialization và custom partitioner chạy trong đường gọi ứng dụng, nên lỗi của chúng có thể xuất hiện đồng bộ trước khi callback được đăng ký.
+`send()` usually returns quickly after the record is accepted into the producer buffer. However, it can block when metadata is needed or buffer memory is full; this blocking time is bounded by `max.block.ms`. Serialization and custom partitioners run on the caller's thread, so their errors can surface synchronously before any callback is registered.
 
-Producer gom record theo partition. Khi batch đạt `batch.size` hoặc hết `linger.ms`, sender thread có thể gửi request. Một request Produce có thể chứa batch của nhiều partition trên broker đích. Broker phản hồi theo `acks`; nếu lỗi có thể retry, record vẫn nằm trong vòng đời gửi cho đến khi thành công hoặc hết deadline.
+The producer groups records by partition. When a batch reaches `batch.size` or `linger.ms` expires, the sender thread can dispatch the request. A single Produce request may contain batches for multiple partitions on the target broker. The broker responds per `acks`; on retryable errors, the record stays in the send lifecycle until it succeeds or hits the delivery deadline.
 
-### 1.2 Bốn lớp latency cần phân biệt
+### 1.2 Four Latency Layers to Distinguish
 
-| Lớp thời gian | Ý nghĩa | Chỉ số/đo lường |
+| Time Layer | Meaning | Metric / Measurement |
 |---|---|---|
-| Lời gọi `send()` | Thời gian ứng dụng bị block trước khi nhận `Future` | Đo quanh lời gọi `send()` |
-| Chờ trong producer | Batch chờ được gửi từ buffer | `record-queue-time-avg/max` |
-| Request đến broker | Thời gian chờ phản hồi Produce | `request-latency-avg/max` |
-| Đầu-cuối ở ứng dụng | Từ lúc bắt đầu gửi đến callback cuối cùng | Đo bằng timestamp ứng dụng |
+| `send()` call | Time the application blocks before receiving the `Future` | Measure around the `send()` call |
+| Waiting in producer | Time a batch waits in the buffer to be sent | `record-queue-time-avg/max` |
+| Request to broker | Time waiting for the Produce response | `request-latency-avg/max` |
+| Application end-to-end | From send start to final callback | Measure with application timestamps |
 
-Không cộng các metric một cách máy móc để suy ra end-to-end latency. Chúng có cửa sổ lấy mẫu và phạm vi đo khác nhau; dùng chúng để định vị tầng đang chậm.
+Do not mechanically add these metrics together to derive end-to-end latency. They have different sampling windows and measurement scopes; use them to locate which layer is slow.
 
-## 2. Bộ metric producer quan trọng
+## 2. Key Producer Metric Suite
 
-Kafka Java producer công bố metrics qua Kafka Metrics và JMX; có thể lấy qua `KafkaProducer.metrics()` hoặc custom `MetricsReporter`. Tên metric dưới đây là tên trong producer metrics của Kafka 4.2. Khi chuyển qua Prometheus/JMX exporter, tên series có thể được chuẩn hóa theo cấu hình exporter.
+Kafka Java producers expose metrics through Kafka Metrics and JMX; they can be accessed via `KafkaProducer.metrics()` or a custom `MetricsReporter`. Metric names below are producer metric names from Kafka 4.2. When exported via Prometheus/JMX exporter, series names may be normalized per exporter configuration.
 
-### 2.1 Retry và lỗi gửi
+### 2.1 Retries and Send Errors
 
-| Metric | Phạm vi | Ý nghĩa |
+| Metric | Scope | Meaning |
 |---|---|---|
-| `record-retry-rate` | Producer/topic | Số record send được retry trung bình mỗi giây |
-| `record-retry-total` | Producer/topic | Tổng số record send đã retry |
-| `record-error-rate` | Producer/topic | Số record send kết thúc với lỗi trung bình mỗi giây |
-| `record-error-total` | Producer/topic | Tổng số record send kết thúc với lỗi |
-| `record-send-rate` | Producer/topic | Số record được gửi trung bình mỗi giây |
-| `record-send-total` | Producer/topic | Tổng số record được gửi |
+| `record-retry-rate` | Producer/topic | Average retried record sends per second |
+| `record-retry-total` | Producer/topic | Total retried record sends |
+| `record-error-rate` | Producer/topic | Average record sends ending in error per second |
+| `record-error-total` | Producer/topic | Total record sends ending in error |
+| `record-send-rate` | Producer/topic | Average records sent per second |
+| `record-send-total` | Producer/topic | Total records sent |
 
-Retry và error là hai tín hiệu khác nhau. Retry tăng nhưng error vẫn bằng 0 có thể nghĩa là producer đang tự phục hồi sau lỗi tạm thời. Error tăng nghĩa là một phần record cuối cùng không được gửi thành công hoặc bị lỗi trước khi gửi.
+Retries and errors are different signals. Rising retries with errors still at 0 can mean the producer is recovering from transient faults. Rising errors mean some records ultimately failed to send or failed prior to sending.
 
-Theo dõi retry theo `client-id` và `topic`. Một producer gửi nhiều topic có thể chỉ gặp lỗi ở một topic/partition hoặc một broker leader; metric tổng thể có thể che khuất vấn đề cục bộ.
+Track retries by `client-id` and `topic`. A producer sending to multiple topics might fail only on one topic/partition or one leader broker; aggregate metrics can mask localized issues.
 
-### 2.2 Buffer và áp lực bộ nhớ
+### 2.2 Buffers and Memory Pressure
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `buffer-total-bytes` | Tổng dung lượng buffer producer có thể dùng |
-| `buffer-available-bytes` | Dung lượng buffer hiện chưa sử dụng hoặc đang ở free list |
-| `buffer-exhausted-rate` | Số lần gửi bị từ chối do buffer cạn trung bình mỗi giây |
-| `buffer-exhausted-total` | Tổng số lần gửi bị từ chối do buffer cạn |
-| `waiting-threads` | Số thread ứng dụng đang block chờ buffer memory |
-| `bufferpool-wait-ratio` | Tỷ lệ thời gian appender chờ cấp phát buffer |
-| `bufferpool-wait-time` | Thời gian appender chờ cấp phát buffer theo metric của client |
+| `buffer-total-bytes` | Total buffer capacity available to the producer |
+| `buffer-available-bytes` | Buffer capacity currently unused or on the free list |
+| `buffer-exhausted-rate` | Average sends rejected due to exhausted buffer per second |
+| `buffer-exhausted-total` | Total sends rejected due to exhausted buffer |
+| `waiting-threads` | Number of application threads blocked waiting for buffer memory |
+| `bufferpool-wait-ratio` | Fraction of time appenders spend waiting for buffer allocation |
+| `bufferpool-wait-time` | Time appenders spend waiting for buffer allocation per client metric |
 
-`buffer.memory` là ngân sách bộ đệm cho record chờ gửi, không phải giới hạn cứng cho toàn bộ heap producer. Compression, in-flight request và các cấu trúc nội bộ còn dùng thêm bộ nhớ. Giá trị mặc định Kafka 4.2 là 32 MiB.
+`buffer.memory` is the buffer budget for records waiting to be sent, not a hard limit on the producer's entire heap. Compression, in-flight requests, and internal structures consume additional memory. The default in Kafka 4.2 is 32 MiB.
 
-Khi producer đẩy record nhanh hơn khả năng broker nhận, buffer available giảm. Nếu buffer cạn, thread gọi `send()` có thể phải chờ đến `max.block.ms`; sau đó producer ném exception nếu vẫn không cấp phát được buffer.
+When the producer pushes records faster than brokers can receive them, available buffer drops. If the buffer runs out, threads calling `send()` may block up to `max.block.ms`; afterward, the producer throws an exception if buffer space still cannot be allocated.
 
-### 2.3 Batch và compression
+### 2.3 Batches and Compression
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `batch-size-avg` | Kích thước trung bình batch gửi cho mỗi partition trong request |
-| `batch-size-max` | Kích thước batch lớn nhất |
-| `records-per-request-avg` | Số record trung bình trong một request |
-| `batch-split-rate/total` | Số batch bị tách trung bình mỗi giây/tổng số lần tách |
-| `compression-rate-avg` | Tỷ lệ kích thước batch nén so với batch trước nén |
-| `record-size-avg/max` | Kích thước record trung bình/lớn nhất |
+| `batch-size-avg` | Average batch size sent per partition per request |
+| `batch-size-max` | Maximum batch size |
+| `records-per-request-avg` | Average number of records per request |
+| `batch-split-rate/total` | Average batches split per second / total splits |
+| `compression-rate-avg` | Ratio of compressed batch size to uncompressed size |
+| `record-size-avg/max` | Average/maximum record size |
 
-`batch-size-avg` thấp có thể do lưu lượng thấp, nhiều partition ít record, `linger.ms` nhỏ hoặc traffic phân tán không đều. Không thể kết luận `batch.size` quá nhỏ chỉ từ metric này.
+Low `batch-size-avg` can stem from low traffic, many partitions with few records each, small `linger.ms`, or uneven traffic distribution. Do not conclude `batch.size` is too small from this metric alone.
 
-`compression-rate-avg` là tỷ lệ compressed/uncompressed; giá trị càng thấp thường biểu thị nén hiệu quả hơn. Compression áp dụng trên record batch, do đó batch đầy hơn thường giúp tăng hiệu quả nén. Đổi compression type có trade-off CPU, throughput, network và latency.
+`compression-rate-avg` is the compressed/uncompressed ratio; lower values generally indicate better compression efficiency. Compression applies per record batch, so fuller batches typically improve compression efficiency. Changing compression types involves trade-offs across CPU, throughput, network, and latency.
 
-### 2.4 Request và send latency
+### 2.4 Request and Send Latency
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `record-queue-time-avg/max` | Thời gian batch nằm trong producer send buffer |
-| `request-latency-avg/max` | Thời gian request chờ phản hồi |
-| `requests-in-flight` | Số request hiện đang chờ phản hồi |
-| `request-rate/total` | Tốc độ/tổng số request |
-| `request-size-avg/max` | Kích thước request trung bình/lớn nhất |
-| `produce-throttle-time-avg/max` | Thời gian broker throttle request |
-| `outgoing-byte-rate` | Tốc độ byte gửi ra theo node |
+| `record-queue-time-avg/max` | Time batches wait in the producer send buffer |
+| `request-latency-avg/max` | Time requests wait for responses |
+| `requests-in-flight` | Number of requests currently awaiting responses |
+| `request-rate/total` | Request rate / total requests |
+| `request-size-avg/max` | Average/maximum request size |
+| `produce-throttle-time-avg/max` | Time requests are throttled by brokers |
+| `outgoing-byte-rate` | Outgoing byte rate per node |
 
-`record-queue-time` phản ánh thời gian batch chờ trong client buffer, không phải thời gian callback end-to-end. `request-latency` phản ánh vòng request/response, không bao gồm toàn bộ thời gian chờ batch trước khi gửi.
+`record-queue-time` reflects how long batches wait in the client buffer, not end-to-end callback time. `request-latency` reflects the request/response round-trip, excluding the full pre-send batch wait time.
 
-Nếu `request-latency` tăng cùng `produce-throttle-time`, kiểm tra quota/throttling. Nếu request latency tăng nhưng throttle thấp, kiểm tra network, broker request queue, leader load và replication acknowledgement.
+If `request-latency` increases alongside `produce-throttle-time`, inspect quotas/throttling. If request latency rises while throttling remains low, inspect network, broker request queues, leader load, and replication acknowledgment.
 
-## 3. Retry: đo khả năng tự phục hồi của producer
+## 3. Retries: Measuring Producer Self-Recovery
 
-### 3.1 Retry là gì?
+### 3.1 What Is a Retry?
 
-Producer retry khi gặp lỗi tạm thời có thể khắc phục, chẳng hạn leader đổi trong lúc gửi, network timeout hoặc broker tạm thời không thể xử lý request. Retry gửi lại record/batch tương ứng. Lỗi không retry được sẽ được trả về ứng dụng.
+Producers retry on recoverable transient errors, such as leadership changes mid-send, network timeouts, or temporary broker inability to process requests. Retries resend the affected records/batches. Non-retryable errors are returned directly to the application.
 
-Trong Kafka 4.2, `retries` mặc định là một giá trị rất lớn (`2147483647`). Tài liệu khuyến nghị thường để mặc định và kiểm soát tổng thời gian chờ bằng `delivery.timeout.ms`, thay vì tự đặt một số retry nhỏ.
+In Kafka 4.2, `retries` defaults to a very large value (`2147483647`). Documentation generally recommends keeping this default and controlling total wait time with `delivery.timeout.ms`, rather than setting a small manual retry count.
 
-`record-retry-rate` tăng không nhất thiết là lỗi nghiêm trọng nếu producer vẫn hoàn tất gửi trong SLA. Nhưng nếu retry tăng cùng `record-queue-time`, `request-latency`, buffer pressure hoặc callback latency, đó là dấu hiệu cần điều tra.
+Rising `record-retry-rate` is not necessarily a critical fault if the producer still finishes sending within SLA. However, if retries rise together with `record-queue-time`, `request-latency`, buffer pressure, or callback latency, investigation is warranted.
 
-### 3.2 Phân biệt các timeout
+### 3.2 Distinguishing Timeouts
 
-| Cấu hình | Kiểm soát điều gì? |
+| Configuration | What It Controls |
 |---|---|
-| `max.block.ms` | Thời gian `send()` có thể block để chờ metadata hoặc buffer memory |
-| `request.timeout.ms` | Thời gian chờ phản hồi của một request |
-| `delivery.timeout.ms` | Giới hạn tổng thời gian record được giữ trước khi báo thành công/thất bại, gồm chờ gửi, chờ ACK và retry |
-| `linger.ms` | Thời gian tối đa chờ thêm record để gom batch trước khi gửi nếu batch chưa đầy |
+| `max.block.ms` | How long `send()` can block waiting for metadata or buffer memory |
+| `request.timeout.ms` | How long to wait for a single request response |
+| `delivery.timeout.ms` | Upper bound on total time a record is held before reporting success/failure, including queuing, ACK wait, and retries |
+| `linger.ms` | Maximum time to wait for additional records to fill a batch before sending if not yet full |
 
-`delivery.timeout.ms` phải lớn hơn hoặc bằng `request.timeout.ms + linger.ms`. Producer có thể báo lỗi sớm hơn nếu gặp lỗi không retry được, retry cạn hoặc batch đã hết deadline riêng.
+`delivery.timeout.ms` must be greater than or equal to `request.timeout.ms + linger.ms`. The producer may fail earlier if it encounters a non-retryable error, exhausts retries, or a batch hits its own deadline.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 request.timeout.ms=30000
@@ -142,117 +142,117 @@ linger.ms=10
 delivery.timeout.ms=120000
 ```
 
-Trong ví dụ, delivery deadline 120 giây đủ lớn so với request timeout cộng linger. Các giá trị production cần dựa trên SLA, network, broker và thời gian phục hồi mong muốn.
+In this example, a 120-second delivery deadline gives ample headroom over request timeout plus linger. Production values should reflect SLA, network, brokers, and desired recovery time.
 
-### 3.3 Retry và idempotence
+### 3.3 Retries and Idempotence
 
-Khi bật `enable.idempotence=true`, producer dùng producer ID và sequence để broker loại bỏ bản ghi trùng do retry trong cùng producer session. Idempotence được bật mặc định nếu không có cấu hình xung đột trong Kafka hiện đại.
+With `enable.idempotence=true`, the producer uses a producer ID and sequence numbers so the broker deduplicates records caused by retries within the same producer session. Idempotence is enabled by default in modern Kafka unless conflicting configurations are set.
 
-Các điều kiện tương thích gồm:
+Compatibility requirements include:
 
 - `acks=all`.
-- `retries` lớn hơn 0.
-- `max.in.flight.requests.per.connection` không vượt quá 5.
+- `retries` greater than 0.
+- `max.in.flight.requests.per.connection` no greater than 5.
 
-Idempotence bảo vệ việc retry ở Kafka producer protocol; nó không làm side effect ở database/API bên ngoài trở thành exactly-once. Nếu callback báo lỗi không xác định và ứng dụng tự gửi lại cùng nghiệp vụ bằng một lệnh send mới, cần event ID hoặc idempotency key ở tầng nghiệp vụ.
+Idempotence protects retries at the Kafka producer protocol level; it does not make external database/API side effects exactly-once. If a callback returns an indeterminate error and the application re-submits the same business operation via a new `send()`, you need an event ID or idempotency key at the business layer.
 
-Khi idempotence tắt, retries bật và `max.in.flight.requests.per.connection` lớn hơn 1, batch sau có thể được ghi trước batch trước nếu batch đầu retry. Điều này có thể làm đảo thứ tự trong một partition. Nếu ordering quan trọng, bật idempotence và giữ các cấu hình tương thích.
+When idempotence is disabled, retries are enabled, and `max.in.flight.requests.per.connection` is greater than 1, a later batch can be written before an earlier batch if the first batch retries. This can reorder records within a partition. If ordering matters, keep idempotence enabled with compatible settings.
 
-### 3.4 Không tạo retry storm ở tầng ứng dụng
+### 3.4 Avoid Creating an Application-Level Retry Storm
 
-Không bọc mọi lỗi callback bằng vòng lặp retry tức thì không giới hạn. Producer đã có retry nội bộ; vòng retry ngoài có thể:
+Do not wrap every callback failure in an immediate, unbounded retry loop. The producer already performs internal retries; an outer retry loop can:
 
-- Gửi trùng nghiệp vụ khi kết quả lần trước không xác định.
-- Làm tăng tải đúng lúc broker đang quá tải.
-- Giữ buffer và thread lâu hơn.
-- Làm sai ordering giữa các record cùng key.
+- Send duplicate business operations when the previous outcome is uncertain.
+- Pile more load onto an already overloaded broker.
+- Hold buffers and threads longer.
+- Break ordering across records sharing a key.
 
-Nếu ứng dụng cần retry sau khi `delivery.timeout.ms` hết, dùng backoff có jitter, giới hạn số lần thử, event ID ổn định và dead-letter/reconciliation phù hợp với nghiệp vụ.
+If the application must retry after `delivery.timeout.ms` expires, use jittered backoff, bounded attempts, a stable event ID, and business-appropriate dead-lettering/reconciliation.
 
-## 4. Buffer: nhận biết producer bị backpressure
+## 4. Buffers: Detecting Producer Backpressure
 
-### 4.1 Vì sao buffer cạn?
+### 4.1 Why Do Buffers Fill Up?
 
-Producer giữ record trong memory cho đến khi batch được gửi và giải phóng buffer. Nếu tốc độ đầu vào lớn hơn tốc độ broker có thể nhận/acknowledge trong thời gian dài, lượng record chờ tăng.
+The producer holds records in memory until batches are sent and buffer space is freed. If the ingestion rate exceeds the broker's receive/acknowledgment rate for a sustained period, queued records accumulate.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Broker/network chậm hoặc mất kết nối.
-- Broker throttle theo quota.
-- Leader partition quá tải hoặc ISR acknowledgement chậm.
-- Compression hoặc serialization tốn CPU.
-- Ứng dụng tạo nhiều record hơn throughput ổn định của cluster.
-- `buffer.memory` quá thấp so với burst hợp lệ và thời gian chờ.
+- Slow or disconnected brokers/network.
+- Broker quota throttling.
+- Overloaded partition leader or slow ISR acknowledgments.
+- CPU-heavy compression or serialization.
+- Application generating more records than the cluster's sustainable throughput.
+- `buffer.memory` sized too small for legitimate bursts and wait times.
 
-### 4.2 Nhận diện buffer pressure
+### 4.2 Identifying Buffer Pressure
 
 ```mermaid
 flowchart TD
-    A[buffer-available-bytes giảm] --> B{waiting-threads hoặc bufferpool-wait-ratio tăng?}
-    B -->|Có| C[Producer đang chờ cấp phát buffer]
-    B -->|Không| D[Quan sát tiếp, có thể chỉ là buffer đang được sử dụng bình thường]
-    C --> E{request latency hoặc throttle tăng?}
-    E -->|Có| F[Điều tra broker, network, quota, ISR]
-    E -->|Không| G[Kiểm tra burst, batching, CPU, serializer và partition distribution]
-    F --> H[Giảm đầu vào có kiểm soát hoặc tăng năng lực xử lý]
+    A[buffer-available-bytes drops] --> B{waiting-threads or bufferpool-wait-ratio rising?}
+    B -->|Yes| C[Producer waiting for buffer allocation]
+    B -->|No| D[Keep observing; buffer may simply be in normal use]
+    C --> E{request latency or throttle rising?}
+    E -->|Yes| F[Investigate broker, network, quota, ISR]
+    E -->|No| G[Check bursts, batching, CPU, serializer, and partition distribution]
+    F --> H[Apply controlled ingress reduction or scale processing capacity]
     G --> H
 ```
 
-Không cảnh báo chỉ vì `buffer-available-bytes` thấp trong một thời điểm ngắn. Buffer có thể được dùng bình thường khi traffic cao. Dấu hiệu đáng quan tâm là available bytes thấp kéo dài cùng waiting threads, bufferpool wait hoặc buffer exhausted tăng.
+Do not alert solely because `buffer-available-bytes` dips briefly. Normal high traffic naturally utilizes buffers. The concerning signal is persistently low available bytes paired with rising waiting threads, bufferpool wait, or buffer exhaustion.
 
-### 4.3 Phân biệt max.block.ms và delivery.timeout.ms
+### 4.3 Distinguishing `max.block.ms` and `delivery.timeout.ms`
 
-`max.block.ms` có thể làm `send()` ném exception trước khi record được xếp vào producer buffer nếu không lấy được metadata/buffer trong thời gian cho phép. `delivery.timeout.ms` giới hạn thời gian gửi sau khi `send()` đã trả về; nó bao gồm chờ batch, request và retry.
+`max.block.ms` can cause `send()` to throw an exception before a record enters the producer buffer if metadata or buffer memory cannot be acquired in time. `delivery.timeout.ms` bounds send time after `send()` returns, covering batch wait, requests, and retries.
 
-Nếu chỉ tăng `delivery.timeout.ms` trong khi buffer đã cạn, thread gọi `send()` vẫn có thể bị chặn bởi `max.block.ms`. Cần xem cả hai và đo send-call time.
+If you only increase `delivery.timeout.ms` while buffers are exhausted, threads calling `send()` can still be blocked by `max.block.ms`. Monitor both and measure send-call time.
 
-### 4.4 Cách xử lý
+### 4.4 Mitigation Approaches
 
-- Kiểm tra broker throttle, request latency, broker request queue và lỗi Produce.
-- Kiểm tra producer có gửi vào quá nhiều partition hoặc có partition hot.
-- Tối ưu batch/compression để tăng throughput nếu CPU và latency cho phép.
-- Điều tiết tốc độ đầu vào hoặc dùng bounded queue ở tầng ứng dụng.
-- Tăng `buffer.memory` chỉ khi có đủ heap/container memory và burst là hợp lệ.
-- Giới hạn thời gian block của caller và xử lý exception rõ ràng.
+- Check broker throttling, request latency, broker request queues, and Produce errors.
+- Check whether the producer sends to too many partitions or hits a hot partition.
+- Optimize batching/compression to boost throughput if CPU and latency allow.
+- Throttle input rates or use a bounded queue at the application layer.
+- Increase `buffer.memory` only when sufficient heap/container memory exists and bursts are legitimate.
+- Bound caller blocking times and handle exceptions explicitly.
 
-Tăng buffer chỉ kéo dài thời gian chịu burst; nó không làm cluster có throughput bền vững cao hơn.
+Increasing buffer memory only extends burst absorption; it does not increase the cluster's sustainable throughput.
 
-## 5. Batch và linger: cân bằng throughput với latency
+## 5. Batching and Linger: Balancing Throughput and Latency
 
-### 5.1 batch.size và linger.ms
+### 5.1 `batch.size` and `linger.ms`
 
-`batch.size` là giới hạn kích thước batch mặc định theo partition. Producer cố gắng gom các record cùng partition thành ít request hơn. Nếu batch chưa đầy, producer có thể chờ đến `linger.ms` để nhận thêm record; nếu batch đầy trước, nó được gửi ngay.
+`batch.size` is the default per-partition batch size limit. The producer tries to group records for the same partition into fewer requests. If a batch is not full, the producer may wait up to `linger.ms` for more records; if the batch fills up earlier, it is sent immediately.
 
-Trong Kafka 4.2, `linger.ms` mặc định là 5 ms; giá trị mặc định thay đổi từ 0 lên 5 ms từ Kafka 4.0. Lý do là hiệu quả batching thường cải thiện throughput mà không làm tăng đáng kể hoặc thậm chí có thể giảm latency tổng thể khi tải phù hợp.
+In Kafka 4.2, `linger.ms` defaults to 5 ms; the default changed from 0 to 5 ms starting in Kafka 4.0. The reason is that batching efficiency usually improves throughput without noticeably increasing—or even reducing—overall latency under appropriate load.
 
-### 5.2 Đọc batch metrics
+### 5.2 Reading Batch Metrics
 
-- `batch-size-avg` thấp và `records-per-request-avg` thấp: batch nhỏ hoặc request ít record.
-- `batch-size-avg` gần `batch.size` thường xuyên: batch thường đầy; kiểm tra throughput và batch split.
-- `batch-split-rate` tăng: batch bị chia trong đường gửi; kiểm tra kích thước record, request size và cấu hình giới hạn.
-- `compression-rate-avg` gần 1: compression giảm kích thước ít; có thể do payload khó nén hoặc batch quá nhỏ.
+- Low `batch-size-avg` and low `records-per-request-avg`: small batches or few records per request.
+- `batch-size-avg` frequently near `batch.size`: batches regularly fill up; check throughput and batch splits.
+- Rising `batch-split-rate`: batches are being split along the send path; check record sizes, request sizes, and configured limits.
+- `compression-rate-avg` near 1: compression yields little reduction; payloads may be incompressible or batches too small.
 
-Không cố làm batch luôn đầy. Với traffic thấp hoặc latency nhạy cảm, batch nhỏ có thể là lựa chọn đúng. Mục tiêu là đáp ứng đồng thời SLA latency, throughput và chi phí broker/network.
+Do not force batches to always be full. For low-traffic or latency-sensitive paths, small batches can be the right choice. The goal is meeting latency SLA, throughput, and broker/network cost simultaneously.
 
-### 5.3 Điều chỉnh theo workload
+### 5.3 Tuning by Workload
 
-| Workload | Hướng cấu hình ban đầu |
+| Workload | Initial Configuration Direction |
 |---|---|
-| Event nhỏ, throughput cao | Batch lớn hơn và linger vài ms để gom dữ liệu |
-| Request tương tác, latency nhạy cảm | Linger thấp; chấp nhận batch nhỏ |
-| Payload lớn | Kiểm tra `max.request.size`, giới hạn topic/broker và batch split |
-| Payload nén tốt | Benchmark `lz4` hoặc `zstd` theo CPU/network |
-| Nhiều partition, traffic rải mỏng | Đo batch size theo partition; tăng linger có thể giúp gom thêm record |
+| Small events, high throughput | Larger batches and a few ms of linger to coalesce data |
+| Interactive requests, latency-sensitive | Low linger; accept smaller batches |
+| Large payloads | Check `max.request.size`, topic/broker limits, and batch splits |
+| Highly compressible payloads | Benchmark `lz4` or `zstd` for CPU/network balance |
+| Many partitions, sparse traffic | Measure per-partition batch size; increasing linger may help coalesce records |
 
-Thay đổi một nhóm cấu hình tại một thời điểm và so sánh cùng traffic profile. Không tăng `batch.size`, `linger.ms`, `buffer.memory` và compression level cùng lúc vì sẽ khó xác định thay đổi nào tạo tác động.
+Change one configuration group at a time and compare under the same traffic profile. Avoid changing `batch.size`, `linger.ms`, `buffer.memory`, and compression level simultaneously, as isolating which change caused the effect becomes difficult.
 
-## 6. Đo send latency ở tầng ứng dụng
+## 6. Measuring Send Latency at the Application Layer
 
-### 6.1 Vì sao cần callback latency?
+### 6.1 Why Measure Callback Latency?
 
-`request-latency-avg` chỉ đo thời gian request/response. Người dùng ứng dụng quan tâm thời gian từ lúc service quyết định gửi event đến khi producer báo kết quả. Đo callback latency giúp bao gồm cả thời gian chờ batch và retry.
+`request-latency-avg` measures only request/response time. Application owners care about the time from when the service decides to send an event until the producer reports the outcome. Measuring callback latency captures batch wait and retries as well.
 
-Ví dụ với Java `KafkaProducer`:
+Example with Java `KafkaProducer`:
 
 ```java
 long startedAt = System.nanoTime();
@@ -281,11 +281,11 @@ try {
 }
 ```
 
-`sendLatencyTimer`, counters và logger là ví dụ instrumentation của ứng dụng, không phải API Kafka. Callback chạy trên thread của producer; giữ callback ngắn, không thực hiện I/O chậm hoặc gọi thao tác block trong callback. Nếu gửi lỗi đồng bộ, callback có thể không được gọi, vì vậy vẫn cần `try/catch` quanh `send()`.
+`sendLatencyTimer`, counters, and logger are application instrumentation examples, not Kafka APIs. Callbacks execute on the producer's I/O thread; keep callbacks short and avoid slow I/O or blocking operations inside them. Because synchronous send errors may bypass the callback, keep a `try/catch` around `send()`.
 
-### 6.2 Đo riêng thời gian gọi send()
+### 6.2 Measuring `send()` Call Time Separately
 
-Nếu muốn biết caller có bị block vì metadata/buffer hay không, đo thời gian quanh chính lời gọi `send()`:
+To tell whether callers are blocking on metadata or buffers, time around the `send()` invocation itself:
 
 ```java
 long callStarted = System.nanoTime();
@@ -296,11 +296,11 @@ long sendCallMs = TimeUnit.NANOSECONDS.toMillis(
 sendCallTimer.record(sendCallMs, TimeUnit.MILLISECONDS);
 ```
 
-Không gọi `future.get()` ngay sau `send()` trong đường request thông thường nếu mục tiêu là asynchronous throughput; thao tác đó biến luồng gửi thành synchronous wait. Dùng callback hoặc pipeline future để xử lý kết quả.
+Do not call `future.get()` immediately after `send()` on standard request paths if asynchronous throughput is the goal; doing so turns sending into a synchronous wait. Use callbacks or future pipelines to handle results.
 
-### 6.3 Đọc metrics trực tiếp từ producer
+### 6.3 Reading Metrics Directly from the Producer
 
-KafkaProducer cung cấp `metrics()` để truy cập các metric đang có:
+`KafkaProducer` exposes `metrics()` to access live metrics:
 
 ```java
 producer.metrics().forEach((metricName, metric) -> {
@@ -320,70 +320,70 @@ producer.metrics().forEach((metricName, metric) -> {
 });
 ```
 
-Đoạn code minh họa cách đọc metric; không nên ghi log toàn bộ metrics ở mỗi lần gửi. Trong production, ưu tiên JMX hoặc custom `MetricsReporter` để scrape theo chu kỳ và giữ tag `client-id`, `topic` khi metric hỗ trợ.
+This snippet illustrates reading metrics; do not log all metrics on every send. In production, prefer JMX or a custom `MetricsReporter` for periodic scraping and preserve `client-id` and `topic` tags where supported.
 
-## 7. Dashboard producer nên có gì?
+## 7. What Should a Producer Dashboard Contain?
 
-### 7.1 Dashboard theo client-id
+### 7.1 Dashboard by `client-id`
 
-Một dashboard tổng quan nên có:
+An overview dashboard should include:
 
-1. `record-send-rate` và `record-error-rate`.
+1. `record-send-rate` and `record-error-rate`.
 2. `record-retry-rate`.
 3. `record-queue-time-avg/max`.
 4. `request-latency-avg/max`.
-5. `buffer-available-bytes` và `buffer-total-bytes`.
+5. `buffer-available-bytes` and `buffer-total-bytes`.
 6. `waiting-threads`, `bufferpool-wait-ratio`, `buffer-exhausted-rate`.
 7. `batch-size-avg`, `records-per-request-avg`, `compression-rate-avg`.
-8. `requests-in-flight` và `produce-throttle-time-avg/max`.
-9. Application send-call latency và callback latency p50/p95/p99.
+8. `requests-in-flight` and `produce-throttle-time-avg/max`.
+9. Application send-call latency and callback latency p50/p95/p99.
 
-### 7.2 Dashboard theo topic
+### 7.2 Dashboard by Topic
 
-Với topic metrics, so sánh:
+For topic metrics, compare:
 
-- `record-send-rate` và `record-error-rate`.
+- `record-send-rate` and `record-error-rate`.
 - `record-retry-rate`.
 - `byte-rate`.
 - `compression-rate`.
 
-Nếu một topic có retry/error tăng trong khi các topic khác bình thường, kiểm tra leader/broker, ACL, quota, record size và cấu hình topic đó trước khi thay đổi toàn bộ producer.
+If one topic experiences rising retries/errors while others remain normal, inspect that topic's leaders/brokers, ACLs, quotas, record sizes, and configs before changing the entire producer.
 
-### 7.3 Correlate với broker metrics
+### 7.3 Correlate with Broker Metrics
 
-Producer metric chỉ phản ánh góc nhìn client. Khi latency/retry tăng, đối chiếu broker:
+Producer metrics only show the client's perspective. When latency/retries increase, cross-check broker metrics:
 
-| Broker metric | Dùng để kiểm tra |
+| Broker Metric | Used to Check |
 |---|---|
-| `FailedProduceRequestsPerSec` | Produce request thất bại ở broker |
-| `TotalProduceRequestsPerSec` | Lưu lượng request Produce |
-| `RequestQueueTimeMs` | Thời gian request chờ trong broker queue |
-| `LocalTimeMs` | Thời gian broker xử lý request tại leader |
-| `RemoteTimeMs` | Thời gian chờ xử lý/replication ở remote replicas |
-| `RequestChannel.RequestQueueSize` | Độ dài request queue |
+| `FailedProduceRequestsPerSec` | Failed Produce requests on the broker |
+| `TotalProduceRequestsPerSec` | Produce request volume |
+| `RequestQueueTimeMs` | Time requests wait in broker queues |
+| `LocalTimeMs` | Time the broker spends processing at the leader |
+| `RemoteTimeMs` | Time waiting for processing/replication on remote replicas |
+| `RequestChannel.RequestQueueSize` | Request queue depth |
 
-Nếu client request latency tăng cùng broker request queue/local/remote time, vấn đề có thể ở broker hoặc replication. Nếu broker khỏe nhưng buffer wait tăng, kiểm tra producer app, serialization, CPU và burst.
+If client request latency rises together with broker request queue/local/remote time, the issue likely involves the broker or replication. If brokers are healthy while buffer wait climbs, check the producer app, serialization, CPU, and bursts.
 
-## 8. Chẩn đoán theo tổ hợp metric
+## 8. Diagnosing by Metric Combinations
 
-| Dấu hiệu | Khả năng | Việc nên kiểm tra |
+| Pattern | Likelihood | What to Check |
 |---|---|---|
-| Retry tăng, error gần 0 | Producer đang tự retry và phục hồi | Leader election, network timeout, broker availability |
-| Retry và error cùng tăng | Nhiều record không hoàn tất trong delivery deadline | Broker/network, `delivery.timeout.ms`, quota, ISR |
-| Buffer available giảm, waiting threads tăng | Producer bị backpressure | Broker drain rate, throttle, request latency, đầu vào |
-| Buffer exhausted tăng | Producer không cấp phát được buffer | `buffer.memory`, `max.block.ms`, heap và throughput |
-| Record queue time tăng, request latency ổn định | Batch chờ lâu trong client hoặc sender bị chậm | `linger.ms`, batch fill, sender CPU, traffic theo partition |
-| Request latency và throttle cùng tăng | Broker đang throttle producer | Quota client/user, broker capacity |
-| Request latency tăng, throttle thấp | Network hoặc broker xử lý chậm | Broker queue, leader load, ISR/replication, network |
-| Batch size thấp, records/request thấp | Batch không gom được nhiều record | Lưu lượng mỗi partition, key distribution, linger |
-| Batch size tốt nhưng callback latency cao | Chờ ACK/retry hoặc send-call bị block | Request latency, retry, buffer wait, app timer |
-| Record error tăng nhưng broker Produce error không tăng | Lỗi có thể xảy ra ở client trước/sau request | Serialization, metadata, buffer, callback exception |
+| Retries up, errors near 0 | Producer retrying and self-recovering | Leader elections, network timeouts, broker availability |
+| Retries and errors both up | Records failing to finish within delivery deadline | Broker/network, `delivery.timeout.ms`, quotas, ISR |
+| Available buffer down, waiting threads up | Producer experiencing backpressure | Broker drain rate, throttling, request latency, ingress rate |
+| Buffer exhausted up | Producer failing to allocate buffers | `buffer.memory`, `max.block.ms`, heap, and throughput |
+| Record queue time up, request latency steady | Batches sitting long in client or sender thread slow | `linger.ms`, batch fill, sender CPU, per-partition traffic |
+| Request latency and throttle both up | Broker throttling the producer | Client/user quotas, broker capacity |
+| Request latency up, throttle low | Network or slow broker processing | Broker queues, leader load, ISR/replication, network |
+| Low batch size, low records/request | Batches not coalescing many records | Per-partition traffic, key distribution, linger |
+| Good batch size but high callback latency | Waiting on ACK/retries or send-call blocked | Request latency, retries, buffer wait, app timer |
+| Record errors up while broker Produce errors flat | Error occurring client-side before/after request | Serialization, metadata, buffer, callback exceptions |
 
-Các tổ hợp chỉ là hướng điều tra. Một metric riêng lẻ không đủ để kết luận nguyên nhân; hãy so sánh với baseline cùng khung giờ và tải.
+Combinations are diagnostic leads. A single metric is never enough to prove root cause; compare against baselines for the same time of day and load.
 
-## 9. Cấu hình mẫu để bắt đầu benchmark
+## 9. Starter Configuration for Benchmarking
 
-Ví dụ Java properties cho workload cần độ tin cậy và throughput cân bằng:
+Example Java properties for a workload balancing reliability and throughput:
 
 ```java
 Properties props = new Properties();
@@ -407,49 +407,49 @@ props.put(ProducerConfig.BUFFER_MEMORY_CONFIG, 64L * 1024 * 1024);
 props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "lz4");
 ```
 
-Đây là điểm bắt đầu để benchmark, không phải cấu hình tối ưu cho mọi hệ thống. Không cần đặt `retries` thủ công nếu đang dùng mặc định hiện đại; `delivery.timeout.ms` là giới hạn thời gian tổng thể hữu ích hơn để kiểm soát retry.
+This is a starting point for benchmarking, not a universal optimum. Do not set `retries` manually if using the modern default; `delivery.timeout.ms` is a better overall deadline for bounding retries.
 
-Đảm bảo `delivery.timeout.ms >= request.timeout.ms + linger.ms`. Đo latency p99, buffer pressure, batch size và broker throughput trước/sau khi điều chỉnh. Nếu producer dùng giao dịch, cần đánh giá thêm transaction timeout và transaction metrics riêng.
+Ensure `delivery.timeout.ms >= request.timeout.ms + linger.ms`. Measure p99 latency, buffer pressure, batch size, and broker throughput before and after tuning. If the producer uses transactions, evaluate transaction timeouts and transaction metrics separately.
 
-## 10. Alerting và SLO
+## 10. Alerting and SLOs
 
-Không dùng một ngưỡng cứng như “retry trên 1/s là lỗi” cho mọi producer. Ngưỡng phụ thuộc throughput, SLA, loại topic và baseline.
+Do not apply a rigid threshold like "retries over 1/s is an error" to every producer. Thresholds depend on throughput, SLA, topic type, and baseline.
 
-Gợi ý thiết kế alert:
+Alert design suggestions:
 
-- **Send failures:** `record-error-rate` lớn hơn 0 kéo dài hoặc vượt error budget.
-- **Retry anomaly:** retry/send ratio tăng đột biến so với baseline, nhất là khi callback latency tăng.
-- **Buffer pressure:** buffer available duy trì thấp cùng waiting threads hoặc bufferpool wait tăng.
-- **Buffer exhaustion:** `buffer-exhausted-rate` khác 0 trong thời gian liên tục; xem đây là tín hiệu cần xử lý.
-- **Latency SLO:** callback latency p95/p99 vượt SLA; phân rã bằng queue time và request latency.
-- **Broker throttling:** `produce-throttle-time-max` tăng và ảnh hưởng đến send latency.
-- **Batch regression:** batch size hoặc records/request giảm mạnh sau deploy/config change.
+- **Send failures:** `record-error-rate` greater than 0 persistently or breaching error budget.
+- **Retry anomaly:** retry/send ratio spikes above baseline, especially when callback latency rises.
+- **Buffer pressure:** available buffer stays low alongside rising waiting threads or bufferpool wait.
+- **Buffer exhaustion:** `buffer-exhausted-rate` non-zero continuously; treat as actionable.
+- **Latency SLO:** callback latency p95/p99 breaches SLA; break down via queue time and request latency.
+- **Broker throttling:** `produce-throttle-time-max` increases and impacts send latency.
+- **Batch regression:** batch size or records/request drops sharply after a deploy/config change.
 
-Alert nên có cửa sổ đánh giá, thời gian duy trì và mức độ nghiêm trọng. Ví dụ, một spike retry ngắn trong leader election có thể tự phục hồi; buffer exhaustion hoặc send failure kéo dài cần báo động cao hơn.
+Alerts should include an evaluation window, sustained duration, and severity level. For instance, a short retry spike during a leader election may self-heal; sustained buffer exhaustion or send failures warrant higher-priority alerting.
 
-## 11. Checklist khi vận hành producer
+## 11. Producer Operations Checklist
 
-- Mỗi producer có `client.id` ổn định và dễ truy vết.
-- Thu thập producer metrics qua JMX hoặc custom `MetricsReporter`.
-- Theo dõi retry, error, send rate theo client và topic.
-- Theo dõi buffer available, waiting threads, wait ratio và exhausted rate.
-- Theo dõi batch size, records/request, batch split và compression.
-- Tách record queue time, request latency, send-call time và callback latency.
-- Đặt `delivery.timeout.ms` theo SLA và bảo đảm quan hệ với request timeout/linger.
-- Bật idempotence và cấu hình `acks`, retries, max in-flight tương thích.
-- Không tạo vòng retry ngoài không giới hạn; dùng backoff và idempotency key.
-- Kiểm tra buffer pressure cùng broker/network/quota trước khi tăng buffer.
-- Benchmark `batch.size`, `linger.ms`, compression theo traffic thực tế.
-- Correlate client metrics với broker Produce request metrics.
-- Dùng baseline và SLO để đặt alert, không áp dụng một ngưỡng cho mọi workload.
+- Give every producer a stable, traceable `client.id`.
+- Collect producer metrics via JMX or a custom `MetricsReporter`.
+- Monitor retries, errors, and send rates by client and topic.
+- Monitor available buffer, waiting threads, wait ratio, and exhausted rate.
+- Monitor batch size, records/request, batch splits, and compression.
+- Separate record queue time, request latency, send-call time, and callback latency.
+- Set `delivery.timeout.ms` per SLA and maintain its relationship with request timeout/linger.
+- Enable idempotence with compatible `acks`, retries, and max in-flight settings.
+- Never build unbounded outer retry loops; use backoff and idempotency keys.
+- Check broker/network/quotas during buffer pressure before increasing buffer memory.
+- Benchmark `batch.size`, `linger.ms`, and compression against realistic traffic.
+- Correlate client metrics with broker Produce request metrics.
+- Base alerts on baselines and SLOs rather than one threshold for all workloads.
 
-## Kết luận
+## Conclusion
 
-Producer observability cần kết hợp retry, buffer, batch và latency. `record-retry-rate` cho biết khả năng tự phục hồi; `buffer-available-bytes`, `waiting-threads` và `bufferpool-wait-ratio` cho thấy áp lực bộ đệm; `batch-size-avg` và `records-per-request-avg` phản ánh hiệu quả gom batch; `record-queue-time` và `request-latency` giúp tách thời gian chờ trong client khỏi thời gian request/response.
+Producer observability must combine retries, buffers, batches, and latency. `record-retry-rate` reveals self-recovery; `buffer-available-bytes`, `waiting-threads`, and `bufferpool-wait-ratio` show buffer pressure; `batch-size-avg` and `records-per-request-avg` reflect batching efficiency; `record-queue-time` and `request-latency` separate client queuing from request/response round-trips.
 
-Hãy đo thêm send-call time và callback latency ở tầng ứng dụng để nhìn thấy trải nghiệm thực tế của service. Khi có sự cố, đối chiếu các metric theo `client-id`/topic với broker request queue, Produce failures, throttle và replication. Điều chỉnh retry deadline, buffer, batch và linger theo SLA cùng benchmark, rồi xác minh bằng dashboard trước khi đưa cấu hình vào production.
+Also measure send-call time and callback latency at the application layer to capture actual service experience. When issues arise, correlate `client-id`/topic metrics against broker request queues, Produce failures, throttling, and replication. Tune delivery deadlines, buffers, batch sizes, and linger based on SLAs and benchmarks, then verify on dashboards before rolling changes to production.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 Monitoring: https://kafka.apache.org/42/operations/monitoring/
 - Apache Kafka 4.2 Producer Configs: https://kafka.apache.org/42/configuration/producer-configs/

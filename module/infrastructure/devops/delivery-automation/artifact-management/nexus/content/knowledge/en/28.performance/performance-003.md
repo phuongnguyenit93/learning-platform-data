@@ -1,98 +1,98 @@
-# Điều chỉnh JVM theo hướng dẫn của phiên bản đang dùng
+# Tuning the JVM According to Your Version's Guidelines
 
-> **Chương:** Hiệu năng
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Điều chỉnh JVM cho Sonatype Nexus Repository theo đúng release, Java runtime và database; phân bổ heap/direct memory, chọn nơi cấu hình theo package/container, quan sát GC và memory pressure, benchmark và rollback.
+> **Chapter:** Performance
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Tuning the JVM for Sonatype Nexus Repository according to the exact release, Java runtime, and database; allocating heap/direct memory, selecting the configuration location per package/container, observing GC and memory pressure, benchmarking, and rolling back.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Xác định Nexus version, Java runtime, database và deployment model trước khi chỉnh JVM.
-2. Phân biệt heap, direct memory, OS page cache, process/container memory và storage I/O.
-3. Áp dụng nguyên tắc `-Xms` bằng `-Xmx` và phân bổ RAM theo hướng dẫn Sonatype.
-4. Chỉnh đúng file `nexus.vmoptions` hoặc biến `INSTALL4J_ADD_VM_PARAMS` theo kiểu cài đặt/version.
-5. Tránh áp dụng GC flags, JVM options hoặc Java runtime cũ vào release mới.
-6. Đo heap, GC pauses, direct memory, RSS, OOM và latency trước/sau thay đổi.
-7. Điều chỉnh theo profile workload và benchmark thay vì tăng heap theo cảm tính.
-8. Lập kế hoạch restart, rollback và xác minh sau khi đổi JVM.
+After this lesson, you will be able to:
+1. Identify the Nexus version, Java runtime, database, and deployment model before tuning the JVM.
+2. Distinguish heap, direct memory, OS page cache, process/container memory, and storage I/O.
+3. Apply the rule of `-Xms` equal to `-Xmx` and allocate RAM according to Sonatype guidance.
+4. Edit the right `nexus.vmoptions` file or `INSTALL4J_ADD_VM_PARAMS` variable based on installation type/version.
+5. Avoid carrying legacy GC flags, JVM options, or Java runtimes into newer releases.
+6. Measure heap, GC pauses, direct memory, RSS, OOMs, and latency before/after changes.
+7. Tune by workload profile and benchmarks instead of increasing heap by intuition.
+8. Plan restarts, rollbacks, and verification after JVM changes.
 
-**Nguyên tắc:** không có một cấu hình JVM tối ưu cho mọi Nexus instance. Xác minh version, Java runtime, database, RAM thực được cấp cho process/container và workload trước. Chỉ thay đổi các tham số Sonatype hỗ trợ, từng nhóm một, có baseline và rollback.
+**Principle:** There is no single optimal JVM configuration for every Nexus instance. Verify the version, Java runtime, database, actual RAM allocated to the process/container, and workload first. Only modify parameters supported by Sonatype, one group at a time, with a baseline and rollback plan.
 
-## 2. Vì sao phải điều chỉnh theo phiên bản?
+## 2. Why Must You Tune According to Version?
 
-JVM options và cách đóng gói Java đã thay đổi qua các release Nexus Repository. Một cấu hình từng đúng ở bản cũ có thể không còn tác dụng hoặc gây lỗi ở bản mới.
+JVM options and Java packaging have changed across Nexus Repository releases. A configuration that was valid in an older version may have no effect or cause errors in a newer release.
 
-### 2.1. Các mốc version quan trọng
+### 2.1. Key Version Milestones
 
-| Nexus release | Thay đổi cần lưu ý | Tác động khi cấu hình |
+| Nexus release | Notable Change | Configuration Impact |
 | --- | --- | --- |
-| Trước 3.78 | JVM options thường lấy từ `bin/nexus.vmoptions`; Java runtime có thể phụ thuộc gói cài hoặc cấu hình external | Đọc hướng dẫn của đúng release, không dùng cấu hình container mới một cách mặc định |
-| 3.78+ Docker image | `nexus.vmoptions` không còn áp dụng cho Docker images; JVM options được truyền qua `INSTALL4J_ADD_VM_PARAMS` | Cập nhật env/container config, không sửa file vmoptions trong image để mong có hiệu lực |
-| 3.87+ official packages/images | Bundle có Java 21 runtime được khuyến nghị | Thông thường không cần cài Java hệ thống riêng; kiểm tra external JVM override nếu có |
-| 3.98 hiện hành | Các release notes có thay đổi runtime/security khác | Luôn đối chiếu release notes và cấu hình mới trước upgrade |
+| Before 3.78 | JVM options typically come from `bin/nexus.vmoptions`; Java runtime may depend on package or external config | Read the guide for the exact release; do not apply newer container configs by default |
+| 3.78+ Docker image | `nexus.vmoptions` no longer applies to Docker images; JVM options are passed via `INSTALL4J_ADD_VM_PARAMS` | Update env/container config; do not edit vmoptions inside the image expecting it to take effect |
+| 3.87+ official packages/images | Bundles the recommended Java 21 runtime | Typically no need to install separate system Java; check external JVM overrides if present |
+| Current 3.98 | Release notes include additional runtime/security changes | Always cross-check release notes and new configurations before upgrading |
 
-Nexus 3.87+ chính thức đi kèm Java 21. Nếu instance dùng external runtime qua `APP_JAVA_HOME` hoặc `INSTALL4J_JAVA_HOME_OVERRIDE`, phải kiểm tra Java Compatibility Matrix; không tự đổi sang một JDK chỉ vì host đã cài bản đó.
+Nexus 3.87+ officially ships with Java 21. If an instance uses an external runtime via `APP_JAVA_HOME` or `INSTALL4J_JAVA_HOME_OVERRIDE`, check the Java Compatibility Matrix; do not arbitrarily switch to a JDK simply because the host has it installed.
 
-### 2.2. Xác minh runtime trước khi sửa
+### 2.2. Verify Runtime Before Making Changes
 
-Ghi lại:
+Record:
 
-- Nexus version/build và edition;
-- Java vendor/version thực tế của process Nexus;
-- Cài đặt Linux/Windows service, Docker hay Kubernetes/Helm;
-- Database: PostgreSQL hoặc H2; các bản rất cũ có thể từng dùng OrientDB;
-- Host RAM, cgroup/container memory limit và CPU quota;
-- Blob store type, database location và storage latency;
+- Nexus version/build and edition;
+- Actual Java vendor/version of the Nexus process;
+- Linux/Windows service, Docker, or Kubernetes/Helm installation;
+- Database: PostgreSQL or H2; very old versions may have used OrientDB;
+- Host RAM, cgroup/container memory limit, and CPU quota;
+- Blob store type, database location, and storage latency;
 - Node count/HA topology;
-- Giá trị JVM options hiện tại và nguồn cấu hình;
-- Ngày thay đổi gần nhất, restart và peak workload.
+- Current JVM options and configuration source;
+- Most recent change date, restarts, and peak workloads.
 
-Không lấy `java -version` từ terminal làm bằng chứng duy nhất nếu Nexus dùng bundled Java hoặc service có `APP_JAVA_HOME` riêng. Xem process command line, startup log và runtime diagnostics.
+Do not take `java -version` from a terminal as sole proof if Nexus uses bundled Java or a service with its own `APP_JAVA_HOME`. Inspect the process command line, startup logs, and runtime diagnostics.
 
-## 3. Hiểu các vùng bộ nhớ
+## 3. Understanding Memory Regions
 
-JVM và Nexus sử dụng nhiều vùng memory; heap chỉ là một phần.
+The JVM and Nexus use multiple memory regions; heap is only one of them.
 
-### 3.1. Heap memory
+### 3.1. Heap Memory
 
-Heap lưu Java objects do ứng dụng tạo. Garbage Collector (GC) thu hồi object không còn được tham chiếu.
+Heap stores Java objects created by the application. The Garbage Collector (GC) reclaims unreferenced objects.
 
 - `-Xms`: initial/minimum heap size.
 - `-Xmx`: maximum heap size.
-- Sonatype yêu cầu hai giá trị bằng nhau trong hướng dẫn memory hiện hành.
-- Tăng heap quá mức không tự động tăng hiệu năng; nó có thể làm OS thiếu RAM và GC pause dài hơn.
+- Sonatype requires both values to be equal in current memory guidelines.
+- Increasing heap excessively does not automatically improve performance; it can starve the OS of RAM and lengthen GC pauses.
 
-### 3.2. Direct memory
+### 3.2. Direct Memory
 
-Direct memory được cấp ngoài heap và hỗ trợ I/O/buffer xử lý dữ liệu lớn. Cờ thường dùng để đặt giới hạn:
+Direct memory is allocated off-heap and supports I/O/buffers for handling large data. Flag commonly used to set the limit:
 
 ```text
 -XX:MaxDirectMemorySize=<size>
 ```
 
-Direct memory không nằm trong `-Xmx`; phải cộng vào ngân sách process. Không đặt heap và direct memory mỗi vùng chiếm 2/3 RAM vì tổng vượt khả năng host.
+Direct memory is not included in `-Xmx`; it must be added to the process budget. Do not set both heap and direct memory to 2/3 of RAM each, as the total will exceed host capacity.
 
-### 3.3. Native/process memory
+### 3.3. Native/Process Memory
 
-Process còn cần:
+The process also needs:
 
-- Metaspace và class metadata;
+- Metaspace and class metadata;
 - Thread stacks;
-- JIT/compiler và code cache;
+- JIT/compiler and code cache;
 - GC structures;
-- Native libraries, TLS buffers và memory-mapped files;
+- Native libraries, TLS buffers, and memory-mapped files;
 - JVM/runtime overhead;
-- Các agent/integration cùng process nếu có.
+- In-process agents/integrations if any.
 
-Do đó RSS/process memory thường lớn hơn heap committed/used. Container OOM có thể xảy ra dù heap chưa chạm `-Xmx`.
+Consequently, RSS/process memory is usually larger than heap committed/used. Container OOM can occur even when heap has not reached `-Xmx`.
 
-### 3.4. OS memory và page cache
+### 3.4. OS Memory and Page Cache
 
-Nexus cần RAM cho hệ điều hành, filesystem page cache, network buffers, database client và các process nền. Sonatype khuyến nghị giữ ít nhất 1/3 host RAM chưa phân bổ cho Nexus heap/direct memory để dành cho OS và buffers.
+Nexus needs RAM for the operating system, filesystem page cache, network buffers, database client, and background processes. Sonatype recommends keeping at least 1/3 of host RAM unallocated from Nexus heap/direct memory for the OS and buffers.
 
-Không coi RAM trống là lãng phí. Cache của OS có thể cải thiện blob read throughput; cấp heap quá lớn có thể làm cache giảm và khiến hệ thống chậm hơn.
+Do not treat unallocated RAM as wasted. The OS cache can improve blob read throughput; allocating too large a heap can shrink the cache and slow down the system.
 
-### 3.5. Tổng quan memory budget
+### 3.5. Memory Budget Overview
 
 ```mermaid
 flowchart TB
@@ -104,63 +104,63 @@ flowchart TB
     JVM --> NATIVE[Metaspace, thread stacks, JIT, GC, native overhead]
 ```
 
-Đây là mô hình khái niệm. Trong container, tổng memory limit phải bao phủ toàn bộ memory mà cgroup tính vào container, không chỉ các cờ heap.
+This is a conceptual model. In containers, the total memory limit must cover all memory charged by cgroups to the container, not just heap flags.
 
-## 4. Nguyên tắc memory theo tài liệu Sonatype
+## 4. Memory Principles per Sonatype Documentation
 
-Trang Nexus Repository Memory Overview hiện hành (cập nhật 20/11/2026) nêu các hướng dẫn sau:
+The current Nexus Repository Memory Overview page (updated 20/11/2026) states the following guidelines:
 
-1. `-Xms` và `-Xmx` phải bằng nhau.
-2. Mức heap tối thiểu được trang này nêu là 2703M.
-3. Không tăng heap vượt khuyến nghị hoặc đặt min/max khác nhau nếu không có chỉ dẫn cụ thể.
-4. Với PostgreSQL/H2, hướng dẫn sizing tham khảo `-Xmx` khoảng 50% host RAM và Max Direct Memory khoảng 25% host RAM.
-5. `max heap + max direct memory` không vượt 2/3 host RAM.
-6. Giữ ít nhất 1/3 host RAM cho OS/buffers.
-7. Nếu heap trên 8G, bảo đảm host đủ RAM và GC phù hợp được bật.
+1. `-Xms` and `-Xmx` must be equal.
+2. The minimum heap stated on this page is `2703M`.
+3. Do not increase heap above recommendations or set different min/max values without specific instruction.
+4. For PostgreSQL/H2, sizing guidance references `-Xmx` around 50% of host RAM and Max Direct Memory around 25% of host RAM.
+5. `max heap + max direct memory` must not exceed 2/3 of host RAM.
+6. Reserve at least 1/3 of host RAM for OS/buffers.
+7. If heap is above 8G, ensure the host has sufficient RAM and appropriate GC is enabled.
 
-Đây là sizing guidance, không phải công thức thay cho capacity planning. Container memory limit, database workload, page cache, HA node sizing, request rate và storage latency đều ảnh hưởng.
+This is sizing guidance, not a formula replacing capacity planning. Container memory limits, database workload, page cache, HA node sizing, request rate, and storage latency all have an impact.
 
-### 4.1. Ví dụ tham khảo PostgreSQL/H2
+### 4.1. PostgreSQL/H2 Reference Examples
 
-| Host RAM | Xms = Xmx | MaxDirectMemorySize | Phần còn lại cho OS/overhead tối thiểu theo ví dụ |
+| Host RAM | Xms = Xmx | MaxDirectMemorySize | Minimum Remainder for OS/Overhead per Example |
 | --- | --- | --- | --- |
 | 8 GiB | 4 GiB | 2 GiB | 2 GiB |
 | 16 GiB | 8 GiB | 4 GiB | 4 GiB |
 | 32 GiB | 16 GiB | 8 GiB | 8 GiB |
 | 64 GiB | 30 GiB | 16 GiB | 18 GiB |
 
-Đây là các cấu hình ví dụ do Sonatype công bố cho PostgreSQL/H2, không phải khuyến nghị áp dụng tự động. Ở 32 GiB, Compressed OOPs có thể bị tắt làm JVM sử dụng nhiều memory hơn. Tài liệu hiện hành khuyến nghị PostgreSQL cho triển khai mới; không dùng cột OrientDB trong bảng cũ để thiết kế deployment mới.
+These are example configurations published by Sonatype for PostgreSQL/H2, not recommendations to apply blindly. At 32 GiB, Compressed OOPs may be disabled, causing the JVM to consume more memory. Current documentation recommends PostgreSQL for new deployments; do not use the OrientDB column from older tables to design new deployments.
 
-### 4.2. Kiểm tra container limit
+### 4.2. Checking Container Limits
 
-Ví dụ container được cấp 8 GiB:
+For example, a container allocated 8 GiB:
 
-- Không thể chỉ đặt heap 8 GiB rồi kỳ vọng container đủ bộ nhớ;
-- Heap và direct memory phải nằm trong container budget;
-- Native memory và OS/container overhead vẫn cần không gian;
-- Cgroup limit có thể thấp hơn host RAM; tính theo giá trị container thực sự được cấp.
+- You cannot simply set an 8 GiB heap and expect the container to have enough memory;
+- Heap and direct memory must fit within the container budget;
+- Native memory and OS/container overhead still require room;
+- Cgroup limits may be lower than host RAM; calculate based on the value actually allocated to the container.
 
-Đối với Kubernetes, kiểm tra `resources.requests` và `resources.limits.memory`; JVM heap không tự động bằng memory limit. Nếu limit thấp hơn tổng heap + direct + native overhead, container có thể bị OOMKilled.
+For Kubernetes, check `resources.requests` and `resources.limits.memory`; JVM heap does not automatically equal the memory limit. If the limit is lower than heap + direct + native overhead, the container may get `OOMKilled`.
 
-## 5. Chọn heap và direct memory
+## 5. Choosing Heap and Direct Memory
 
-### 5.1. Không tăng heap để sửa mọi triệu chứng
+### 5.1. Do Not Increase Heap to Fix Every Symptom
 
-Heap pressure có thể do:
+Heap pressure can be caused by:
 
-- Nhiều concurrent requests hoặc large metadata scans;
-- Search/query workload nặng;
-- Nhiều components/assets hoặc metadata cache;
-- Task cleanup/compact cùng chạy với traffic;
-- Plugin hoặc integration tạo object retention;
-- Memory leak hoặc bug;
-- Heap thực sự quá nhỏ so với profile.
+- High concurrent requests or large metadata scans;
+- Heavy search/query workloads;
+- Many components/assets or metadata cache;
+- Cleanup/compact tasks running alongside traffic;
+- Plugins or integrations causing object retention;
+- Memory leaks or bugs;
+- Heap genuinely too small for the profile.
 
-Nhưng latency cao cũng có thể do disk I/O, network, database, upstream proxy hoặc GC pause. Trước khi tăng heap, đối chiếu GC logs, heap occupancy, CPU, database, storage và request latency.
+However, high latency can also come from disk I/O, network, database, upstream proxy, or GC pauses. Before increasing heap, cross-check GC logs, heap occupancy, CPU, database, storage, and request latency.
 
-### 5.2. Ví dụ tính ngân sách
+### 5.2. Budget Calculation Example
 
-Host 16 GiB, dùng PostgreSQL theo ví dụ Sonatype:
+16 GiB host using PostgreSQL per Sonatype's example:
 
 ```text
 Host RAM:                 16 GiB
@@ -169,65 +169,65 @@ Max Direct Memory:         4 GiB
 Remaining host RAM:        4 GiB
 ```
 
-Phần 4 GiB còn lại dành cho OS, filesystem cache và native/process overhead. Nếu có sidecar, monitoring agent hoặc database chạy cùng host, chúng cũng phải nằm trong ngân sách; cần giảm cấu hình hoặc tách workload.
+The remaining 4 GiB is for the OS, filesystem cache, and native/process overhead. If sidecars, monitoring agents, or the database run on the same host, they must also fit within the budget; configurations must be reduced or workloads separated.
 
-### 5.3. H2 và PostgreSQL
+### 5.3. H2 and PostgreSQL
 
-Không áp dụng ví dụ database cũ như một kế hoạch dài hạn cho production. System Requirements hiện hành khuyến nghị PostgreSQL; H2 embedded chỉ phù hợp workload nhỏ trong giới hạn được công bố và container-based deployments không được hỗ trợ với H2 theo trang requirements.
+Do not apply legacy database examples as a long-term production plan. Current System Requirements recommend PostgreSQL; embedded H2 is only suitable for small workloads within published limits, and container-based deployments are not supported with H2 per the requirements page.
 
-Khi chuyển từ H2 sang PostgreSQL, memory topology cũng thay đổi vì database có thể chạy ngoài host Nexus. Tính heap/direct theo process Nexus, sau đó sizing PostgreSQL riêng; không cộng RAM database ngoài host vào ngân sách JVM Nexus.
+When migrating from H2 to PostgreSQL, memory topology also changes because the database can run off-host from Nexus. Calculate heap/direct for the Nexus process, then size PostgreSQL separately; do not add off-host database RAM into the Nexus JVM budget.
 
 ### 5.4. HA
 
-Trong HA, memory sizing được áp dụng cho từng node. Không chia tổng RAM của cluster cho các node rồi cấu hình mỗi node như thể dùng chung heap. Mỗi node cần đủ RAM, CPU và memory budget riêng theo profile và reference architecture.
+In HA, memory sizing applies per node. Do not divide total cluster RAM across nodes and configure each node as if sharing a single heap. Each node requires sufficient RAM, CPU, and its own memory budget per the profile and reference architecture.
 
 ## 6. Garbage Collection (GC)
 
-GC thu hồi heap nhưng cũng tiêu thụ CPU và có thể tạo pause. Cần xem loại collector đang chạy trước khi đổi flags.
+GC reclaims heap but also consumes CPU and can introduce pauses. Check which collector is currently running before changing flags.
 
-### 6.1. Java runtime hiện hành
+### 6.1. Current Java Runtime
 
-Nexus 3.87+ official bundle có Java 21. JVM hiện đại có mặc định GC được chọn theo runtime/heap/platform. Không thêm một cờ GC cũ chỉ vì thấy trong blog hoặc nexus.vmoptions của bản legacy.
+Official Nexus 3.87+ bundles ship with Java 21. Modern JVMs have default GCs selected based on runtime/heap/platform. Do not add an old GC flag simply because you saw it in a blog post or a legacy release's `nexus.vmoptions`.
 
-### 6.2. G1GC và Java 8 legacy
+### 6.2. G1GC and Legacy Java 8
 
-Trang Memory Overview ghi `-XX:+UseG1GC` trong mục **Legacy Java 8 Only**, với heap từ 8GB trở lên. Đây là hướng dẫn cho runtime legacy đó; không sao chép cờ sang Java 21 một cách máy móc.
+The Memory Overview page lists `-XX:+UseG1GC` under the **Legacy Java 8 Only** section for heaps of 8GB and above. That guidance applies to that legacy runtime; do not mechanically copy the flag to Java 21.
 
-Nếu đang chạy Java 8/Nexus cũ, kiểm tra Java compatibility matrix và đúng tài liệu release. Việc bật G1GC không thay cho sizing heap/direct và quan sát GC pause.
+If running legacy Java 8/older Nexus, check the Java compatibility matrix and exact release documentation. Enabling G1GC does not replace proper heap/direct sizing and GC pause monitoring.
 
-### 6.3. Đọc triệu chứng GC
+### 6.3. Reading GC Symptoms
 
-| Dấu hiệu | Có thể chỉ ra | Kiểm tra tiếp |
+| Symptom | Possible Indication | Next Check |
 | --- | --- | --- |
-| Heap occupancy luôn cao sau full GC | Retained objects, cache, leak hoặc heap thiếu | Heap dump/GC logs, object histogram, allocation |
-| GC pause dài | Heap lớn, allocation pressure hoặc collector/flags không phù hợp | GC log, pause percentiles, CPU |
-| GC liên tục nhưng heap chưa cao | Allocation rate cao hoặc workload burst | Allocation profiling, request/task concurrency |
-| CPU cao trong GC | GC pressure hoặc heap/object churn | GC CPU time, allocation rate |
-| Container OOMKilled nhưng heap dưới Xmx | Direct/native/thread/page cache hoặc cgroup limit | RSS, cgroup memory, NMT nếu được phép |
+| Heap occupancy remains high after full GC | Retained objects, cache, leak, or insufficient heap | Heap dump/GC logs, object histogram, allocation |
+| Long GC pauses | Large heap, allocation pressure, or unsuitable collector/flags | GC logs, pause percentiles, CPU |
+| Frequent GCs while heap is not high | High allocation rate or workload burst | Allocation profiling, request/task concurrency |
+| High CPU during GC | GC pressure or heap/object churn | GC CPU time, allocation rate |
+| Container `OOMKilled` while heap is under `Xmx` | Direct/native/threads/page cache or cgroup limit | RSS, cgroup memory, NMT if allowed |
 
-Không tự động giảm GC pause bằng cách đặt hàng loạt `-XX` flags chưa được Sonatype hỗ trợ. Thu log/profiling trong cửa sổ ngắn, có kế hoạch bảo vệ dữ liệu.
+Do not automatically try to reduce GC pauses by adding stacks of `-XX` flags unsupported by Sonatype. Collect logs/profiling over short windows with a data protection plan.
 
-## 7. Chỉnh JVM theo cách cài đặt
+## 7. Configuring the JVM by Installation Type
 
-### 7.1. Standard self-hosted installation
+### 7.1. Standard Self-Hosted Installation
 
-Sonatype mô tả JVM startup options trong:
+Sonatype documents JVM startup options in:
 
 ```text
 $install-dir/bin/nexus.vmoptions
 ```
 
-Mỗi JVM option nằm trên một dòng. Trước khi chỉnh:
+Each JVM option sits on its own line. Before editing:
 
-1. Xác nhận process thực sự đọc file này.
-2. Backup file hiện tại và ghi checksum.
-3. Chỉnh đúng các dòng memory (`-Xms`, `-Xmx`, `-XX:MaxDirectMemorySize`).
-4. Giữ các property còn lại nguyên vẹn.
-5. Đảm bảo owner/permission của file đúng user chạy Nexus.
-6. Restart Nexus theo service procedure.
-7. Xác minh startup log và runtime arguments.
+1. Confirm the process actually reads this file.
+2. Back up the current file and record its checksum.
+3. Edit the exact memory lines (`-Xms`, `-Xmx`, `-XX:MaxDirectMemorySize`).
+4. Keep the remaining properties intact.
+5. Ensure file ownership/permissions match the user running Nexus.
+6. Restart Nexus per the service procedure.
+7. Verify startup logs and runtime arguments.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 -Xms8G
@@ -235,17 +235,17 @@ Ví dụ cấu trúc:
 -XX:MaxDirectMemorySize=4G
 ```
 
-Chỉ dùng ví dụ khi host/process budget phù hợp, chẳng hạn ví dụ 16 GiB PostgreSQL/H2 trong bảng trên. Không thay nguyên file bằng ba dòng này vì file có thể chứa các property runtime cần thiết khác.
+Only use this example when the host/process budget matches, such as the 16 GiB PostgreSQL/H2 example in the table above. Do not replace the entire file with these three lines, as the file may contain other necessary runtime properties.
 
-### 7.2. Docker image từ Nexus 3.78 trở lên
+### 7.2. Docker Images from Nexus 3.78 Onward
 
-Từ Nexus Repository 3.78, `nexus.vmoptions` không áp dụng cho Docker images. Cấu hình JVM dùng environment variable:
+Starting with Nexus Repository 3.78, `nexus.vmoptions` does not apply to Docker images. JVM configuration uses the environment variable:
 
 ```text
 INSTALL4J_ADD_VM_PARAMS
 ```
 
-Ví dụ Docker Compose:
+Docker Compose example:
 
 ```yaml
 services:
@@ -261,204 +261,204 @@ services:
           memory: 8G
 ```
 
-Đây là ví dụ minh họa cho container limit 8 GiB, không phải sizing universal. Compose `deploy.resources` có thể được triển khai khác tùy runtime; xác minh Docker/Swarm/Kubernetes thực sự enforce limit. Không dùng tag `latest` cho môi trường production.
+This is an illustrative example for an 8 GiB container limit, not a universal sizing. Compose `deploy.resources` may behave differently depending on the runtime; verify that Docker/Swarm/Kubernetes actually enforces the limit. Do not use the `latest` tag in production.
 
 ### 7.3. Kubernetes/Helm
 
-Với Helm chart/operator, đưa JVM params qua values/environment mechanism được chart/version hỗ trợ. Không sửa trực tiếp pod đang chạy vì thay đổi sẽ mất khi reschedule/upgrade.
+With Helm charts/operators, pass JVM params via the values/environment mechanism supported by the chart/version. Do not edit running pods directly because changes will be lost on reschedule/upgrade.
 
-Kiểm tra:
+Check:
 
 - Pod memory request/limit;
-- Env `INSTALL4J_ADD_VM_PARAMS` trong rendered manifest;
-- Java runtime thực tế;
-- Restart rollout và readiness;
-- OOMKilled/restart count;
-- Persistent data volume và database connection.
+- `INSTALL4J_ADD_VM_PARAMS` env in the rendered manifest;
+- Actual Java runtime;
+- Restart rollout and readiness;
+- `OOMKilled`/restart counts;
+- Persistent data volume and database connection.
 
-Chart/operator có thể có cấu hình riêng cho JVM. Dùng values schema của đúng chart release thay vì đoán key.
+Charts/operators may have specific configurations for the JVM. Use the values schema for the exact chart release instead of guessing keys.
 
-### 7.4. Windows service
+### 7.4. Windows Service
 
-Với Windows service, Sonatype có hướng dẫn cấu hình `nexus.vmoptions`, nhưng khi Nexus đã được cài làm Windows service, thay đổi file có thể không được service nhận tự động; tài liệu cài đặt lưu ý service có thể cần được reinstall để nhận thay đổi cấu hình do installer thiết lập.
+For Windows services, Sonatype documents configuring `nexus.vmoptions`, but when Nexus is already installed as a Windows service, file changes may not be picked up automatically by the service; installation documentation notes the service may need to be reinstalled to pick up configuration changes set by the installer.
 
-Trước khi thay:
+Before changing:
 
-1. Xác định cách service được cài và version.
-2. Backup service configuration và vmoptions.
-3. Theo Windows service instructions của release.
-4. Thực hiện restart/reinstall theo hướng dẫn hỗ trợ.
-5. Xác minh process command line và JVM args mới.
+1. Identify how the service was installed and its version.
+2. Back up the service configuration and vmoptions.
+3. Follow the Windows service instructions for your release.
+4. Perform the restart/reinstall per supported guidance.
+5. Verify the process command line and new JVM args.
 
-Không uninstall service theo suy đoán; bảo đảm data directory và service identity được giữ nguyên.
+Do not uninstall the service by guesswork; ensure the data directory and service identity are preserved.
 
-## 8. Java runtime và upgrade
+## 8. Java Runtime and Upgrades
 
 ### 8.1. Bundled Java
 
-Từ Nexus 3.87, official packages/images gồm bundled Java 21. Điều này giảm nhu cầu quản lý system Java riêng nhưng không có nghĩa mọi custom Java option từ runtime cũ đều nên được giữ.
+Starting in Nexus 3.87, official packages/images include bundled Java 21. This reduces the need to manage a separate system Java, though it does not mean every custom Java option from an older runtime should be retained.
 
-### 8.2. Java compatibility matrix
+### 8.2. Java Compatibility Matrix
 
-Nếu dùng external runtime, kiểm tra:
+If using an external runtime, check:
 
-- Nexus version được hỗ trợ với Java major version nào;
-- Vendor/distribution được kiểm thử;
-- `APP_JAVA_HOME` hoặc override đang có hiệu lực;
-- Các native/JVM agents có tương thích Java mới không;
-- Truststore/certificate và DNS behavior sau upgrade;
-- GC flags/diagnostic options còn hợp lệ không.
+- Which Java major versions are supported for your Nexus version;
+- Tested vendor/distribution;
+- `APP_JAVA_HOME` or overrides currently in effect;
+- Whether native/JVM agents are compatible with the new Java;
+- Truststore/certificates and DNS behavior after upgrade;
+- Whether GC flags/diagnostic options are still valid.
 
-### 8.3. Upgrade và custom options
+### 8.3. Upgrades and Custom Options
 
-Trước upgrade:
+Before upgrading:
 
-1. So sánh `nexus.vmoptions` mới với file cũ.
-2. Review từng custom option, không copy tất cả.
-3. Xác minh option còn được nhận trong Java bundle mới.
-4. Revalidate memory budget và container limits.
-5. Benchmark sau upgrade bằng cùng workload.
+1. Compare the new `nexus.vmoptions` against the old file.
+2. Review each custom option individually; do not copy all blindly.
+3. Verify options are still accepted by the new Java bundle.
+4. Revalidate the memory budget and container limits.
+5. Benchmark after the upgrade using the same workload.
 
-Sonatype lưu ý Java 21 bundle từ 3.87+ có truststore mặc định mới; custom certificates được thêm vào Java truststore cũ có thể cần được cấu hình lại. Dù không trực tiếp là memory setting, điều này có thể làm outbound integrations fail sau upgrade; đưa vào smoke test.
+Sonatype notes that the Java 21 bundle from 3.87+ has a new default truststore; custom certificates added to the old Java truststore may need to be reconfigured. Although not directly a memory setting, this can cause outbound integrations to fail after an upgrade; include it in smoke tests.
 
-## 9. Không chỉ JVM: giới hạn hệ thống ảnh hưởng hiệu năng
+## 9. Not Just the JVM: System Limits Affecting Performance
 
-Tài liệu System Requirements nhấn mạnh Nexus thường bị giới hạn bởi I/O (disk và network) hơn CPU. JVM tuning không giải quyết:
+System Requirements emphasizes that Nexus is typically more limited by I/O (disk and network) than by CPU. JVM tuning will not resolve:
 
 - Blob store disk latency/throughput;
-- PostgreSQL latency/connection pool;
-- Network congestion hoặc reverse proxy timeout;
+- PostgreSQL latency/connection pools;
+- Network congestion or reverse proxy timeouts;
 - DNS/upstream registry latency;
-- File descriptor limit;
+- File descriptor limits;
 - Container CPU throttling;
-- Cleanup/compact task cạnh tranh I/O;
-- Quá nhiều concurrent requests/threads.
+- Cleanup/compact tasks competing for I/O;
+- Excessive concurrent requests/threads.
 
-Trước khi tăng heap, kiểm tra CPU, disk queue, storage latency, database wait, network và file descriptors. Sizing profile của Sonatype là hướng dẫn tổng thể cho node (CPU/RAM/requests), không phải bảng heap trực tiếp.
+Before increasing heap, check CPU, disk queues, storage latency, database waits, network, and file descriptors. Sonatype's sizing profile is an overall node guide (CPU/RAM/requests), not a direct heap table.
 
-### 9.1. Khi nào cần tăng node/profile thay vì heap?
+### 9.1. When to Upgrade Node/Profile Instead of Heap?
 
-Cân nhắc tăng profile hoặc scale-out khi:
+Consider upgrading the profile or scaling out when:
 
-- Request rate thường xuyên vượt profile;
-- CPU/thread pool hoặc I/O saturation dù heap ổn;
-- Nhiều consumer song song và queue tăng;
-- HA deployment cần thêm node theo reference architecture;
-- Database/storage đã được tối ưu và vẫn là bottleneck;
-- Một node cần phục vụ workload khác trust/availability domain.
+- Request rates consistently exceed the profile;
+- CPU/thread pools or I/O saturate even while heap is healthy;
+- Many parallel consumers cause queuing to grow;
+- HA deployments need additional nodes per the reference architecture;
+- Database/storage have been optimized and remain the bottleneck;
+- A node needs to serve workloads in a different trust/availability domain.
 
-Không nhân bản node chỉ để che memory leak; trước tiên xác định root cause.
+Do not replicate nodes merely to mask a memory leak; identify the root cause first.
 
-## 10. Quan sát JVM sau khi chỉnh
+## 10. Observing the JVM After Tuning
 
-### 10.1. Baseline trước thay đổi
+### 10.1. Pre-Change Baseline
 
-Ghi ít nhất:
+Record at minimum:
 
-| Chỉ số | Vì sao cần |
+| Metric | Why It Is Needed |
 | --- | --- |
-| Heap used/committed/max | Xác định heap pressure |
-| Direct memory | Phát hiện off-heap pressure |
-| Process RSS/cgroup memory | So với Xmx và container limit |
-| GC count/time/pause | Đánh giá collector và pause |
-| CPU/process throttling | Phân biệt GC/CPU contention |
-| Thread count | Nhận diện concurrency/thread growth |
-| Request latency/error | Xác định tác động người dùng |
-| Upload/download throughput | Đo workload repository thực tế |
-| Disk I/O latency/queue | Phát hiện storage bottleneck |
-| Database latency/connections | Phát hiện DB bottleneck |
+| Heap used/committed/max | Identify heap pressure |
+| Direct memory | Detect off-heap pressure |
+| Process RSS/cgroup memory | Compare against `Xmx` and container limit |
+| GC count/time/pause | Evaluate collector and pauses |
+| CPU/process throttling | Distinguish GC/CPU contention |
+| Thread count | Spot concurrency/thread growth |
+| Request latency/errors | Determine user impact |
+| Upload/download throughput | Measure actual repository workload |
+| Disk I/O latency/queue | Detect storage bottlenecks |
+| Database latency/connections | Detect DB bottlenecks |
 
-### 10.2. GC logs và diagnostics
+### 10.2. GC Logs and Diagnostics
 
-Các cờ JVM logging thay đổi theo Java version. Ưu tiên GC logging syntax được hỗ trợ bởi Java runtime thực tế và tài liệu Sonatype. Không dùng flags Java 8 cũ cho Java 21 nếu chưa xác minh.
+JVM logging flags change across Java versions. Prefer GC logging syntax supported by the actual Java runtime and Sonatype documentation. Do not use old Java 8 flags on Java 21 without verification.
 
-Khi cần heap dump/thread dump:
+When a heap dump/thread dump is required:
 
-- Xác định output path và free disk trước;
-- Bảo vệ dump vì có thể chứa repository metadata, credentials hoặc thông tin nhạy cảm;
-- Chụp trong maintenance/diagnostic window có kiểm soát;
-- Không chụp nhiều heap dump lớn liên tiếp trên production;
-- Xóa/retention theo policy sau khi phân tích.
+- Verify output path and free disk space beforehand;
+- Protect dumps as they may contain repository metadata, credentials, or sensitive information;
+- Capture during a controlled maintenance/diagnostic window;
+- Do not capture multiple large heap dumps consecutively in production;
+- Delete/retain according to policy after analysis.
 
-### 10.3. So sánh trước/sau
+### 10.3. Before/After Comparison
 
-Giữ workload và cửa sổ đo tương đương:
+Keep the workload and measurement window comparable:
 
-- Cùng client mix (Maven/npm/Docker);
-- Cùng tỷ lệ cache hit/miss;
-- Cùng kích thước artifact;
-- Cùng concurrency và request rate;
-- Cùng database/blob store/network;
-- So p50/p95/p99, 5xx, throughput, GC pause và RSS.
+- Same client mix (Maven/npm/Docker);
+- Same cache hit/miss ratio;
+- Same artifact sizes;
+- Same concurrency and request rate;
+- Same database/blob store/network;
+- Compare p50/p95/p99, 5xx, throughput, GC pauses, and RSS.
 
-Nếu chỉ thay heap nhưng benchmark khác tải, không thể kết luận cấu hình mới tốt hơn.
+If you change heap while benchmarking a different load, you cannot conclude the new configuration is better.
 
-## 11. Tuning workflow an toàn
+## 11. Safe Tuning Workflow
 
-1. Ghi version/runtime/database/deployment topology.
-2. Thu baseline trong giờ cao điểm và bình thường.
-3. Xác định triệu chứng cụ thể: heap OOM, direct OOM, GC pause hay host OOM.
-4. Đối chiếu Sonatype memory guidelines và profile sizing.
-5. Chọn một thay đổi nhỏ (heap/direct hoặc runtime) có giả thuyết.
-6. Backup cấu hình và chuẩn bị rollback.
-7. Test ở staging với workload đại diện.
-8. Triển khai theo maintenance window/rolling method được hỗ trợ.
-9. Xác minh JVM args mới, startup, readiness và repository operations.
-10. Theo dõi đủ chu kỳ cao điểm; so sánh baseline.
-11. Giữ hoặc rollback dựa trên số liệu, không dựa cảm giác.
-12. Cập nhật runbook và configuration-as-code.
+1. Record version/runtime/database/deployment topology.
+2. Collect baselines during peak and normal hours.
+3. Identify the specific symptom: heap OOM, direct OOM, GC pauses, or host OOM.
+4. Cross-check Sonatype memory guidelines and profile sizing.
+5. Select one small change (heap/direct or runtime) backed by a hypothesis.
+6. Back up configuration and prepare a rollback.
+7. Test in staging with a representative workload.
+8. Deploy via a supported maintenance window/rolling method.
+9. Verify new JVM args, startup, readiness, and repository operations.
+10. Monitor across enough peak cycles; compare with baseline.
+11. Keep or roll back based on data, not intuition.
+12. Update runbooks and configuration-as-code.
 
-Không thay nhiều JVM flags cùng lúc. Nếu hiệu năng xấu đi, thay từng biến giúp khoanh vùng nguyên nhân.
+Do not change multiple JVM flags simultaneously. If performance worsens, changing one variable at a time isolates the cause.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Nexus không start sau chỉnh | Sai đơn vị, typo, option không hỗ trợ hoặc heap/direct vượt memory | Đọc `jvm.log`/`nexus.log`, rollback vmoptions/env |
-| Container OOMKilled | Heap + direct + native vượt cgroup limit | Kiểm tra cgroup/RSS; tính lại toàn memory budget |
-| `OutOfMemoryError: Java heap space` | Heap thiếu, leak hoặc object retention | GC/heap analysis; tăng heap chỉ khi budget cho phép |
-| `OutOfMemoryError: Direct buffer memory` | Direct memory limit hoặc workload buffer | Xem direct allocation/I/O; kiểm tra guidance trước khi tăng |
-| GC pause kéo dài | Heap/GC/allocation pressure | GC logs, allocation rate, heap sizing, Java runtime |
-| Heap thấp nhưng process RSS cao | Direct/native/thread/file mapping/page cache | OS/cgroup metrics, NMT nếu hỗ trợ |
-| Thay vmoptions không có hiệu lực | Docker 3.78+ hoặc Windows service config khác | Kiểm tra nguồn config đúng deployment |
-| Java version không tương thích | External JVM override hoặc bundle khác | Java compatibility matrix và process args |
-| Chậm sau upgrade | Runtime/GC/database/storage/custom options thay đổi | So release notes, GC, DB và I/O baseline |
-| Nexus chậm nhưng heap bình thường | Disk/network/DB/upstream/thread saturation | Phân tích các lớp ngoài JVM trước |
-| License/custom cert mất sau upgrade | Bundled Java truststore thay đổi | Import lại CA theo hướng dẫn và test outbound |
+| Nexus fails to start after edit | Wrong unit, typo, unsupported option, or heap/direct exceeds memory | Read `jvm.log`/`nexus.log`, roll back vmoptions/env |
+| Container `OOMKilled` | Heap + direct + native exceeds cgroup limit | Check cgroup/RSS; recalculate full memory budget |
+| `OutOfMemoryError: Java heap space` | Insufficient heap, leak, or object retention | GC/heap analysis; increase heap only if budget allows |
+| `OutOfMemoryError: Direct buffer memory` | Direct memory limit or workload buffers | Inspect direct allocation/I/O; check guidance before increasing |
+| Prolonged GC pauses | Heap/GC/allocation pressure | GC logs, allocation rate, heap sizing, Java runtime |
+| Low heap but high process RSS | Direct/native/threads/file mapping/page cache | OS/cgroup metrics, NMT if supported |
+| Editing vmoptions has no effect | Docker 3.78+ or different Windows service config | Check the config source matching the deployment |
+| Incompatible Java version | External JVM override or different bundle | Java compatibility matrix and process args |
+| Slow after upgrade | Runtime/GC/database/storage/custom options changed | Compare release notes, GC, DB, and I/O baseline |
+| Nexus slow while heap is normal | Disk/network/DB/upstream/thread saturation | Analyze layers outside the JVM first |
+| License/custom certs lost after upgrade | Bundled Java truststore changed | Re-import CA per guide and test outbound |
 
-### 12.1. Phân biệt heap OOM và container OOM
+### 12.1. Distinguishing Heap OOM from Container OOM
 
-- `Java heap space`: JVM không cấp thêm object trên heap.
-- `Direct buffer memory`: vùng direct memory không đáp ứng allocation.
-- `OOMKilled`/exit 137: container runtime hoặc OS kết thúc process do memory pressure; không nhất thiết có Java stack trace.
-- Host swap/major page faults: host thiếu memory dù JVM chưa throw OOM.
+- `Java heap space`: JVM cannot allocate more objects on the heap.
+- `Direct buffer memory`: direct memory region cannot satisfy an allocation.
+- `OOMKilled`/exit 137: container runtime or OS terminated the process due to memory pressure; may not produce a Java stack trace.
+- Host swap/major page faults: host is out of memory even if the JVM has not thrown an OOM.
 
-Kiểm tra exit reason, kernel/container event và memory cgroup; không chỉ đọc `nexus.log`.
+Check exit reasons, kernel/container events, and memory cgroups; do not read `nexus.log` alone.
 
-## 13. Bài thực hành: điều chỉnh memory cho một Nexus node
+## 13. Hands-On Lab: Tuning Memory for a Nexus Node
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Nexus Repository self-hosted lab;
-- Ghi được Nexus version và Java runtime;
-- Host hoặc container RAM được kiểm soát;
-- PostgreSQL hoặc H2 lab;
-- Có Prometheus/JMX/OS metrics và log access;
-- Có bản backup config và khả năng rollback.
+- Self-hosted Nexus Repository lab;
+- Able to record Nexus version and Java runtime;
+- Controlled host or container RAM;
+- Lab PostgreSQL or H2;
+- Access to Prometheus/JMX/OS metrics and logs;
+- Configuration backup and rollback capability.
 
-Không thực hành thay JVM memory trên production trong bài này.
+Do not practice changing production JVM memory in this lab.
 
-### Bước A — Khảo sát
+### Step A — Survey
 
-1. Ghi version, Java, database, deployment type.
-2. Xác định host RAM và cgroup limit.
-3. Thu `-Xms`, `-Xmx`, `MaxDirectMemorySize` đang chạy.
-4. Đo heap/direct/RSS/GC/CPU/storage/request latency.
-5. Chạy workload resolve/download/upload có kích thước và concurrency xác định.
+1. Record version, Java, database, and deployment type.
+2. Determine host RAM and cgroup limit.
+3. Capture currently running `-Xms`, `-Xmx`, and `MaxDirectMemorySize`.
+4. Measure heap/direct/RSS/GC/CPU/storage/request latency.
+5. Run a resolve/download/upload workload with defined sizes and concurrency.
 
-### Bước B — Tính ngân sách
+### Step B — Calculate Budget
 
-Với lab PostgreSQL host 16 GiB, tham khảo cấu hình trong Memory Overview:
+For a 16 GiB PostgreSQL lab host, refer to the configuration in Memory Overview:
 
 ```text
 -Xms8G
@@ -466,84 +466,84 @@ Với lab PostgreSQL host 16 GiB, tham khảo cấu hình trong Memory Overview:
 -XX:MaxDirectMemorySize=4G
 ```
 
-Kiểm tra còn khoảng 4 GiB cho OS/native/buffers và các process khác. Nếu container limit thấp hơn host RAM hoặc database cùng host, tính lại; không dùng ví dụ trên nguyên xi.
+Verify roughly 4 GiB remains for OS/native/buffers and other processes. If the container limit is lower than host RAM or the database shares the host, recalculate; do not copy the example verbatim.
 
-### Bước C — Chỉnh đúng cơ chế
+### Step C — Edit the Right Mechanism
 
-- Standard install: backup và chỉnh `bin/nexus.vmoptions`.
-- Docker 3.78+: truyền `INSTALL4J_ADD_VM_PARAMS` trong deployment manifest.
-- Kubernetes: chỉnh Helm values/env theo chart version.
-- Windows service: theo hướng dẫn service configuration và xác nhận service nhận giá trị mới.
+- Standard install: back up and edit `bin/nexus.vmoptions`.
+- Docker 3.78+: pass `INSTALL4J_ADD_VM_PARAMS` in the deployment manifest.
+- Kubernetes: edit Helm values/env per chart version.
+- Windows service: follow service configuration instructions and confirm the service picks up the new values.
 
-### Bước D — Restart và verify
+### Step D — Restart and Verify
 
-1. Restart lab instance.
-2. Kiểm tra startup log không có JVM option errors.
-3. Xác minh process dùng giá trị Xms/Xmx/direct mới.
-4. Kiểm tra health/readiness và UI.
-5. Resolve dependency qua proxy/group.
-6. Upload artifact test vào hosted.
-7. Kiểm tra logs và metrics.
+1. Restart the lab instance.
+2. Check startup logs for absence of JVM option errors.
+3. Verify the process uses the new `Xms`/`Xmx`/direct values.
+4. Check health/readiness and UI.
+5. Resolve dependencies via proxy/group.
+6. Upload a test artifact to hosted.
+7. Check logs and metrics.
 
-### Bước E — So sánh
+### Step E — Compare
 
-| Chỉ số | Baseline | Sau tuning |
+| Metric | Baseline | Post-Tuning |
 | --- | --- | --- |
-| Heap max | Điền | Điền |
-| Peak heap used | Điền | Điền |
-| Peak direct/RSS | Điền | Điền |
-| GC pause p95 | Điền | Điền |
-| CPU | Điền | Điền |
-| Download p95 | Điền | Điền |
-| Upload throughput | Điền | Điền |
-| 5xx/error rate | Điền | Điền |
-| Container/host memory headroom | Điền | Điền |
+| Heap max | Fill in | Fill in |
+| Peak heap used | Fill in | Fill in |
+| Peak direct/RSS | Fill in | Fill in |
+| GC pause p95 | Fill in | Fill in |
+| CPU | Fill in | Fill in |
+| Download p95 | Fill in | Fill in |
+| Upload throughput | Fill in | Fill in |
+| 5xx/error rate | Fill in | Fill in |
+| Container/host memory headroom | Fill in | Fill in |
 
-### Bước F — Rollback
+### Step F — Rollback
 
-1. Nếu startup fail hoặc OOM, dừng rollout.
-2. Khôi phục vmoptions/env manifest đã backup.
-3. Restart theo service/container orchestration procedure.
-4. Xác minh health, repository read/write và task scheduler.
-5. Ghi nguyên nhân, log và chỉ số để thiết kế lần tuning kế tiếp.
+1. If startup fails or OOM occurs, stop the rollout.
+2. Restore the backed-up vmoptions/env manifest.
+3. Restart via the service/container orchestration procedure.
+4. Verify health, repository reads/writes, and the task scheduler.
+5. Document the root cause, logs, and metrics to plan the next tuning attempt.
 
-**Tiêu chí đạt:** xác định đúng runtime và nguồn config; heap/direct nằm trong RAM budget; instance khởi động; artifact read/write hoạt động; metrics chứng minh không tăng GC pause/OOM và không làm giảm OS memory headroom.
+**Pass criteria:** correct runtime and config source identified; heap/direct within RAM budget; instance starts; artifact reads/writes work; metrics prove no increase in GC pauses/OOM and no reduction in OS memory headroom.
 
-## 14. Checklist production
+## 14. Production Checklist
 
-- [ ] Nexus version/build và Java runtime đã xác minh.
-- [ ] External JVM override được ghi nhận nếu có.
-- [ ] Đúng nguồn cấu hình theo package/container/Windows service.
-- [ ] `-Xms` bằng `-Xmx` theo hướng dẫn.
-- [ ] Heap và direct memory cộng lại không vượt ngân sách.
-- [ ] Ít nhất 1/3 host RAM được giữ cho OS/buffers theo guideline.
-- [ ] Container memory limit được tính theo cgroup, không theo host RAM.
-- [ ] GC flags phù hợp Java major version; không copy legacy Java 8 flags sang Java 21.
-- [ ] Database topology và sizing được xem xét riêng.
-- [ ] CPU, I/O, network, DB và file descriptors được kiểm tra trước khi tăng heap.
-- [ ] Có baseline p95/p99, GC pause, RSS và throughput.
-- [ ] Config backup, maintenance window và rollback đã sẵn sàng.
-- [ ] Staging benchmark đạt trước production rollout.
-- [ ] HA sizing áp dụng cho từng node.
-- [ ] Custom JVM options được review sau mỗi Nexus upgrade.
-- [ ] Heap dump/GC logs được bảo vệ và retention phù hợp.
-- [ ] Có alert heap/direct/RSS/OOM/GC pause.
+- [ ] Nexus version/build and Java runtime verified.
+- [ ] External JVM overrides documented if present.
+- [ ] Correct config source used per package/container/Windows service.
+- [ ] `-Xms` equals `-Xmx` per guidelines.
+- [ ] Combined heap and direct memory do not exceed budget.
+- [ ] At least 1/3 of host RAM reserved for OS/buffers per guidelines.
+- [ ] Container memory limits calculated from cgroup, not host RAM.
+- [ ] GC flags match Java major version; legacy Java 8 flags not copied to Java 21.
+- [ ] Database topology and sizing reviewed separately.
+- [ ] CPU, I/O, network, DB, and file descriptors checked before increasing heap.
+- [ ] Baseline exists for p95/p99, GC pauses, RSS, and throughput.
+- [ ] Config backup, maintenance window, and rollback ready.
+- [ ] Staging benchmark passed before production rollout.
+- [ ] HA sizing applied per node.
+- [ ] Custom JVM options reviewed after every Nexus upgrade.
+- [ ] Heap dumps/GC logs secured with appropriate retention.
+- [ ] Alerts configured for heap/direct/RSS/OOM/GC pauses.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-Đối chiếu tài liệu Sonatype của đúng Nexus release/deployment:
+Cross-reference Sonatype documentation for your exact Nexus release/deployment:
 
-1. [Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html): heap, direct memory, RAM budget và ví dụ sizing; trang được cập nhật 20/11/2026.
-2. [Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): `nexus.vmoptions`, memory arguments và container environment variable.
-3. [Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): Java version, profile sizing, RAM, database và I/O considerations.
+1. [Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html): heap, direct memory, RAM budget, and sizing examples; page updated 20/11/2026.
+2. [Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): `nexus.vmoptions`, memory arguments, and container environment variables.
+3. [Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): Java version, profile sizing, RAM, database, and I/O considerations.
 4. [Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html): package/service/container setup.
-5. [Run as a Service](https://help.sonatype.com/en/run-as-a-service.html): service runtime và Windows service behavior.
-6. [Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): compare vmoptions và custom configuration khi upgrade.
-7. [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled Java 21 và external Java runtime.
-8. [Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-runtime-compatibility-matrix.html): Java support theo release.
+5. [Run as a Service](https://help.sonatype.com/en/run-as-a-service.html): service runtime and Windows service behavior.
+6. [Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): comparing vmoptions and custom configurations during upgrades.
+7. [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled Java 21 and external Java runtime.
+8. [Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-runtime-compatibility-matrix.html): Java support by release.
 
-## 16. Tổng kết
+## 16. Summary
 
-JVM tuning cho Nexus bắt đầu bằng version và topology, không bắt đầu bằng cách tăng `-Xmx`. Heap, direct memory, native memory, OS page cache và container limit cùng tiêu thụ tài nguyên; Sonatype khuyến nghị `-Xms` bằng `-Xmx`, giới hạn heap/direct trong khoảng RAM phù hợp và giữ ít nhất một phần ba RAM cho OS/buffers. Ví dụ 16 GiB PostgreSQL/H2 là heap 8 GiB và direct 4 GiB, nhưng chỉ dùng sau khi xác nhận budget thực tế.
+JVM tuning for Nexus starts with version and topology, not with increasing `-Xmx`. Heap, direct memory, native memory, OS page cache, and container limits all consume resources; Sonatype recommends `-Xms` equal to `-Xmx`, bounding heap/direct within an appropriate RAM fraction, and reserving at least one-third of RAM for the OS/buffers. The 16 GiB PostgreSQL/H2 example sets heap to 8 GiB and direct to 4 GiB, but should only be used after confirming the actual budget.
 
-Đường cấu hình cũng thay đổi: standard install dùng `nexus.vmoptions`, Docker từ 3.78 dùng `INSTALL4J_ADD_VM_PARAMS`, còn Nexus 3.87+ có bundled Java 21. Cờ GC legacy Java 8 không nên sao chép sang Java 21. Trước và sau mỗi thay đổi, đo heap/direct/RSS, GC pauses, latency, upload/download throughput và I/O; nếu kết quả không cải thiện hoặc memory headroom giảm, rollback và điều tra database/storage/network thay vì tiếp tục tăng heap.
+Configuration paths have also evolved: standard installs use `nexus.vmoptions`, Docker from 3.78 uses `INSTALL4J_ADD_VM_PARAMS`, and Nexus 3.87+ ships with bundled Java 21. Legacy Java 8 GC flags should not be copied to Java 21. Before and after each change, measure heap/direct/RSS, GC pauses, latency, upload/download throughput, and I/O; if results do not improve or memory headroom drops, roll back and investigate database/storage/network instead of continuing to raise heap.

@@ -1,45 +1,45 @@
-# Phân biệt lớp dữ liệu JAXB với proxy dịch vụ JAX-WS
+# Distinguishing JAXB Data Classes from JAX-WS Service Proxies
 
-Trong một dự án **Spring Web Services (Spring-WS)** triển khai SOAP theo hướng **contract-first**, lập trình viên thường thấy các class được sinh từ XSD/WSDL rồi tưởng rằng tất cả đều là “SOAP client”. Thực tế, **lớp dữ liệu JAXB** và **proxy dịch vụ JAX-WS** đảm nhiệm hai phần việc khác nhau: một bên mô tả **hình dạng dữ liệu XML**, bên còn lại cung cấp **cách gọi operation SOAP qua mạng**.
+In a **contract-first** **Spring Web Services (Spring-WS)** SOAP project, developers often see classes generated from XSD/WSDL and assume all of them are "SOAP clients." In reality, **JAXB data classes** and **JAX-WS service proxies** perform two distinct jobs: one describes **XML data shapes**, while the other provides a **network API to invoke SOAP operations**.
 
-Phân biệt đúng giúp lựa chọn công cụ sinh mã, tránh nhầm package/API, thiết kế endpoint và SOAP client phù hợp với hợp đồng, đồng thời tìm lỗi ở đúng tầng khi gặp SOAP Fault, sai QName, lỗi marshalling hoặc WS-Security. Bài này thuộc chương **Sinh mã JAXB**, tập trung vào sự khác biệt đó và cách dùng các thành phần trong hệ sinh thái Spring-WS. Các tên class/operation dùng trong ví dụ là minh họa; tên Java thực tế phụ thuộc XSD, WSDL và cấu hình công cụ sinh mã.
+Distinguishing them properly helps you pick the right code generation tool, avoid package/API mismatches, design endpoints and SOAP clients faithful to the contract, and troubleshoot at the right layer when encountering SOAP Faults, wrong QNames, marshalling errors, or WS-Security issues. This lesson belongs to the **JAXB Code Generation** chapter, focusing on that distinction and how the components fit into the Spring-WS ecosystem. Class and operation names in the examples are illustrative; actual Java names depend on the XSD, WSDL, and generator configuration.
 
-## 1. Hai câu hỏi khác nhau: dữ liệu XML là gì và gọi dịch vụ ra sao?
+## 1. Two Different Questions: What Is the XML Data vs. How Is the Service Called?
 
-Một hợp đồng SOAP thường gồm **XSD** mô tả element/complexType và **WSDL 1.1** mô tả message, operation, binding, service/port. Từ đó có thể sinh các loại mã:
+A SOAP contract typically pairs an **XSD** (describing elements and complex types) with a **WSDL 1.1** (describing messages, operations, bindings, and services/ports). From these, different artifacts can be generated:
 
-| Câu hỏi | Lớp dữ liệu JAXB | Proxy dịch vụ JAX-WS |
+| Question | JAXB Data Classes | JAX-WS Service Proxy |
 | --- | --- | --- |
-| Được sinh từ đâu? | Chủ yếu từ **XSD**; cũng có thể được tạo gián tiếp khi công cụ đọc WSDL có nhúng/tham chiếu XSD. | Từ **WSDL** với các mô tả message, portType, binding và service. |
-| Nhiệm vụ chính | Biểu diễn dữ liệu XML dưới dạng object Java và quy tắc marshalling/unmarshalling. | Gọi operation SOAP qua endpoint; quản lý invocation, transport, SOAP message và ánh xạ response/fault qua runtime. |
-| Những class thường gặp | `CreateOrderRequestType`, `CreateOrderResponseType`, `ObjectFactory`, `package-info.java`, `JAXBElement`. | Class `OrdersService` gắn `@WebServiceClient`, interface port gắn `@WebService`, method `@WebMethod` và các wrapper/fault classes. |
-| Có HTTP/SOAP client tự thân? | **Không**: object JAXB chỉ là dữ liệu, không tự gửi HTTP. | **Có khi đi qua JAX-WS runtime**: code dùng service/port proxy để thực hiện lời gọi. |
-| Có thể dùng trong Spring-WS? | **Có**: thường dùng với `Jaxb2Marshaller`, `WebServiceTemplate` và endpoint. | Có thể dùng làm **client JAX-WS riêng** để gọi một Spring-WS endpoint nếu binding/WSDL tương thích, nhưng Spring-WS không yêu cầu JAX-WS proxy. |
-| Có kiểm tra toàn bộ XSD facet mặc định? | Không nên giả định; cần bật validation khi muốn bảo đảm ràng buộc. | Không nên giả định chỉ vì gọi qua port; phụ thuộc runtime và cấu hình validation. |
-| Tác động của đổi WSDL endpoint | JAXB DTO có thể giữ nguyên nếu XSD không đổi. | Proxy có thể cần cập nhật WSDL/address/binding nếu hợp đồng vận chuyển hoặc operation thay đổi. |
+| What are they generated from? | Primarily **XSD**; also produced indirectly when a tool reads a WSDL embedding or referencing XSDs. | **WSDL** definitions including messages, portTypes, bindings, and services. |
+| Primary responsibility | Represent XML data as Java objects plus marshalling/unmarshalling rules. | Invoke SOAP operations against an endpoint; manage invocation, transport, SOAP messages, and response/fault mapping via runtime. |
+| Common classes | `CreateOrderRequestType`, `CreateOrderResponseType`, `ObjectFactory`, `package-info.java`, `JAXBElement`. | `OrdersService` class with `@WebServiceClient`, port interface with `@WebService`, `@WebMethod` methods, and wrapper/fault classes. |
+| Built-in HTTP/SOAP client? | **No**: JAXB objects are pure data and cannot send HTTP requests. | **Yes via JAX-WS runtime**: caller uses service/port proxies to execute calls. |
+| Usable inside Spring-WS? | **Yes**: commonly used with `Jaxb2Marshaller`, `WebServiceTemplate`, and endpoints. | Can act as a **separate JAX-WS client** calling a Spring-WS endpoint if binding/WSDL match, though Spring-WS does not require JAX-WS proxies. |
+| Validates all XSD facets by default? | Never assume so; enable validation explicitly when enforcing facets. | Never assume so merely from calling a port; depends on runtime and validation config. |
+| Impact of changing WSDL endpoint | JAXB DTOs can stay unchanged if the XSD is unchanged. | Proxies may need WSDL/address/binding updates if transport or operation contracts shift. |
 
-Hãy xem luồng từ hợp đồng đến lúc gọi dịch vụ:
+Examine the flow from contract to service invocation:
 
 ~~~mermaid
 flowchart TD
-    A["orders.xsd: element/type"] --> B["XJC / JAXB binding compiler"]
+    A["orders.xsd: elements/types"] --> B["XJC / JAXB binding compiler"]
     B --> C["JAXB model: request, response, ObjectFactory"]
     W["orders.wsdl: message/portType/binding/service"] --> D["wsimport / JAX-WS tooling"]
     A --> D
     D --> E["JAX-WS Service + port interface"]
     D --> F["JAXB value types"]
     C --> G["Spring-WS Jaxb2Marshaller"]
-    G --> H["WebServiceTemplate hoặc @Endpoint"]
+    G --> H["WebServiceTemplate or @Endpoint"]
     E --> I["JAX-WS runtime proxy"]
     I --> J["SOAP HTTP request/response"]
     H --> J
 ~~~
 
-Sơ đồ có hai đường triển khai client phổ biến: **Spring-WS với `WebServiceTemplate` + JAXB**, hoặc **JAX-WS với `Service` + port proxy**. Cả hai có thể trao đổi SOAP tuân theo cùng WSDL/XSD, nhưng cách tổ chức mã, cấu hình interceptor và xử lý lỗi khác nhau.
+The diagram shows two common client paths: **Spring-WS with `WebServiceTemplate` + JAXB**, or **JAX-WS with `Service` + port proxy**. Both can exchange SOAP messages conforming to the same WSDL/XSD, yet code organization, interceptor configuration, and error handling differ.
 
-## 2. Hợp đồng mẫu: XSD định nghĩa dữ liệu, WSDL định nghĩa lời gọi
+## 2. Sample Contract: XSD Defines Data, WSDL Defines Calls
 
-Giả sử bên cung cấp triển khai operation `CreateOrder` với namespace nghiệp vụ `urn:example:orders:v1`. Một file `orders.xsd` rút gọn, đầy đủ về cấu trúc XML, như sau:
+Suppose a provider implements the `CreateOrder` operation in business namespace `urn:example:orders:v1`. A concise, structurally complete `orders.xsd` looks like:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -69,13 +69,13 @@ Giả sử bên cung cấp triển khai operation `CreateOrder` với namespace 
 </xs:schema>
 ~~~
 
-Hai `complexType` mô tả **kiểu dữ liệu**. Hai `xs:element` global định nghĩa **phần tử gốc** khi XML xuất hiện trong SOAP Body. Do kiểu được khai báo có tên riêng, công cụ JAXB có thể sinh class `CreateOrderRequestType` và `CreateOrderResponseType` cùng các phương thức `ObjectFactory` tạo `JAXBElement` đại diện phần tử global.
+The two `complexType` definitions describe **data types**. The two global `xs:element` declarations define the **root elements** when XML appears inside the SOAP Body. Because the types are named explicitly, JAXB tooling can generate `CreateOrderRequestType` and `CreateOrderResponseType` along with `ObjectFactory` methods creating `JAXBElement` instances for the global elements.
 
-Một WSDL 1.1 tương ứng có các phần khái niệm:
+A corresponding conceptual WSDL 1.1 excerpt:
 
 ~~~xml
-<!-- Đây là các đoạn nằm bên trong một WSDL đã khai báo
-     các prefix wsdl, soap, tns và schema tương ứng. -->
+<!-- These snippets sit inside a WSDL that has already declared
+     matching wsdl, soap, tns, and schema prefixes. -->
 <wsdl:message name="CreateOrderRequestMessage">
   <wsdl:part name="parameters" element="tns:CreateOrderRequest"/>
 </wsdl:message>
@@ -110,20 +110,20 @@ Một WSDL 1.1 tương ứng có các phần khái niệm:
 </wsdl:service>
 ~~~
 
-Đây là **đoạn WSDL minh họa**, không phải tài liệu WSDL độc lập: `wsdl:definitions`, `wsdl:types` (hoặc import XSD), các khai báo namespace và định nghĩa khác vẫn cần có trong file thật. Cặp XSD/WSDL chia trách nhiệm như sau:
+This is an **illustrative WSDL excerpt**, not a standalone WSDL document: `wsdl:definitions`, `wsdl:types` (or XSD imports), namespace declarations, and other definitions are still needed in a real file. The XSD/WSDL pair splits responsibilities as follows:
 
-- `xs:complexType` và `xs:element`: dữ liệu phải có dạng nào, thuộc namespace gì.
-- `wsdl:message` và `wsdl:portType`: operation nhận/trả những message nào.
-- `wsdl:binding`: dùng SOAP version, transport, style/use và action nào.
-- `wsdl:service/wsdl:port/soap:address`: địa chỉ dịch vụ được công bố cho client.
+- `xs:complexType` and `xs:element`: what shape data must take and which namespace it belongs to.
+- `wsdl:message` and `wsdl:portType`: which messages an operation receives and returns.
+- `wsdl:binding`: which SOAP version, transport, style/use, and action to use.
+- `wsdl:service/wsdl:port/soap:address`: the published service endpoint URL for clients.
 
-Vì vậy, **đọc riêng XSD không đủ để biết gửi HTTP POST tới URL nào, và chỉ có JAXB DTO không đủ để gọi operation**.
+Therefore, **reading the XSD alone is not enough to know which URL to HTTP POST to, and having JAXB DTOs alone is not enough to invoke an operation**.
 
-## 3. XJC sinh ra những gì từ XSD?
+## 3. What Does XJC Generate from XSD?
 
-**XJC** là tên thường dùng của công cụ JAXB schema compiler: lấy XSD và tạo Java source để biểu diễn XML. Ở môi trường hiện đại, công cụ nằm trong bộ tooling/plugin JAXB tương ứng; không mặc định có sẵn trong JDK đang chạy.
+**XJC** is the standard name for the JAXB schema compiler: it takes an XSD and generates Java sources representing XML. In modern environments, the tool resides in the matching JAXB tooling/plugin distribution; it is not bundled by default in modern JDKs.
 
-Một lệnh minh họa khi đã cài bản `xjc` tương thích, có sẵn thư mục đích và tệp XSD:
+An illustrative command once a compatible `xjc` binary, output directory, and XSD file are present:
 
 ~~~text
 xjc -d target/generated-sources/jaxb \
@@ -131,9 +131,9 @@ xjc -d target/generated-sources/jaxb \
     src/main/resources/xsd/orders.xsd
 ~~~
 
-Ký hiệu `\` ở ví dụ trên thể hiện lệnh được ngắt dòng để đọc; cách nối dòng thực tế phụ thuộc shell. Khi tự động hóa build, nên dùng Maven/Gradle plugin để giữ phiên bản JAXB, package và output directory nhất quán, thay vì yêu cầu mọi lập trình viên chạy tay trên máy khác nhau.
+The `\` symbol indicates line continuation for readability; exact line-continuation syntax depends on your shell. In automated builds, use a Maven/Gradle plugin to keep JAXB versions, packages, and output directories consistent rather than requiring every developer to run commands manually across machines.
 
-Các tệp được sinh có thể gồm:
+Generated files may include:
 
 ~~~text
 target/generated-sources/jaxb/
@@ -144,11 +144,11 @@ target/generated-sources/jaxb/
     └── package-info.java
 ~~~
 
-Tùy kiểu XSD, binding customization và phiên bản generator, class có thể mang tên khác hoặc có thêm annotation, enum, adapter. Không được dùng danh sách tệp ở trên như một quy luật bắt buộc của mọi schema.
+Depending on the XSD style, binding customizations, and generator version, classes may have different names or include additional annotations, enums, or adapters. Do not treat the file list above as a rigid rule for every schema.
 
-### 3.1. Một kiểu JAXB DTO đại diện cho dữ liệu, không phải service
+### 3.1. A JAXB DTO Represents Data, Not a Service
 
-Dạng code rút gọn để giải thích vai trò (không phải output nguyên văn của một phiên bản XJC cụ thể):
+Abbreviated code illustrating the role (not verbatim output of a specific XJC version):
 
 ~~~java
 import jakarta.xml.bind.annotation.XmlAccessType;
@@ -180,16 +180,16 @@ public class CreateOrderRequestType {
 }
 ~~~
 
-- `@XmlType` mô tả **XML type** và thứ tự phần tử con theo schema.
-- `@XmlAccessorType(XmlAccessType.FIELD)` cho JAXB biết cách truy cập dữ liệu để marshal/unmarshal.
-- `BigDecimal` phù hợp với kiểu `xs:decimal`; kết quả chính xác còn phụ thuộc mapping và custom bindings.
-- Class **không có method `createOrder()` gửi mạng**, không biết địa chỉ `https://api.example.test/ws` và không tự sinh SOAP Envelope.
+- `@XmlType` describes the **XML type** and child element order per schema.
+- `@XmlAccessorType(XmlAccessType.FIELD)` tells JAXB how to access data for marshalling/unmarshalling.
+- `BigDecimal` fits `xs:decimal`; exact types depend on mappings and custom bindings.
+- The class **has no network-calling `createOrder()` method**, knows nothing about `https://api.example.test/ws`, and does not build SOAP Envelopes.
 
-Sử dụng DTO như một *domain entity* của hệ thống cũng cần cân nhắc. DTO phản ánh contract với đối tác, có thể chứa tên trường, namespace và kiểu số bị ràng buộc bởi schema. Domain model có thể cần bất biến, kiểm tra nghiệp vụ, hoặc mô hình trạng thái khác; có thể có lớp chuyển đổi giữa JAXB DTO và domain model để tránh ràng buộc code nghiệp vụ vào hợp đồng bên ngoài.
+Using DTOs as system *domain entities* also warrants caution. DTOs reflect a partner contract and can carry schema-imposed field names, namespaces, and numeric types. Domain models may need immutability, business invariants, or different state models; place a translation layer between JAXB DTOs and domain models to avoid coupling business code to external contracts.
 
-### 3.2. `ObjectFactory` và `JAXBElement` để biểu diễn phần tử gốc
+### 3.2. `ObjectFactory` and `JAXBElement` for Representing Root Elements
 
-Với `xs:complexType` đặt tên `CreateOrderRequestType` và `xs:element` global `CreateOrderRequest`, JAXB generator thường sinh factory và một khai báo element đại diện cho QName. Ví dụ cách dùng minh họa:
+With a named `xs:complexType` `CreateOrderRequestType` and global `xs:element` `CreateOrderRequest`, JAXB generators typically produce a factory and an element declaration representing the QName. Illustrative usage:
 
 ~~~java
 import java.math.BigDecimal;
@@ -206,15 +206,15 @@ JAXBElement<CreateOrderRequestType> root =
         factory.createCreateOrderRequest(request);
 ~~~
 
-`request` chứa **giá trị dữ liệu**, còn `root` mang thêm thông tin **XML element name** `{urn:example:orders:v1}CreateOrderRequest`. Khi marshal một class không có `@XmlRootElement`, nhiều trường hợp cần `JAXBElement` để chỉ ra phần tử gốc. Không phải class được sinh nào cũng có `@XmlRootElement`; hãy xem chính xác class và `ObjectFactory` do công cụ tạo.
+`request` holds the **data values**, while `root` adds the **XML element name** `{urn:example:orders:v1}CreateOrderRequest`. When marshalling a class without `@XmlRootElement`, you often need `JAXBElement` to identify the root element. Not every generated class has `@XmlRootElement`; inspect the exact generated classes and `ObjectFactory`.
 
-`package-info.java` thường chứa `@XmlSchema` để khai báo namespace và `elementFormDefault` cho package. Một class có field đúng nhưng đóng sai QName vẫn có thể không phù hợp contract của SOAP client hoặc endpoint.
+`package-info.java` typically contains `@XmlSchema` declaring the package namespace and `elementFormDefault`. A class with accurate fields wrapped under the wrong QName will still violate the SOAP client or endpoint contract.
 
-## 4. `wsimport` sinh mã gì từ WSDL?
+## 4. What Does `wsimport` Generate from WSDL?
 
-**`wsimport`** là tên công cụ quen thuộc của hệ sinh thái JAX-WS dùng đọc WSDL và tạo mã client Java. Nó xử lý **phần dịch vụ** ở WSDL, đồng thời dùng JAXB binding để sinh lớp dữ liệu từ XSD nằm trong hoặc được WSDL tham chiếu. Tùy phiên bản Jakarta XML Web Services hoặc JAX-WS cũ, bộ tooling có thể là chương trình độc lập hoặc plugin build.
+**`wsimport`** is the familiar JAX-WS ecosystem tool that reads WSDLs and generates Java client code. It processes the **service contract** in WSDL while invoking JAXB bindings to generate data classes from XSDs embedded in or referenced by the WSDL. Depending on Jakarta XML Web Services or legacy JAX-WS versions, tooling may be a standalone CLI or a build plugin.
 
-Ví dụ ở mức ý tưởng khi đã cài tool tương thích, có thư mục output và có WSDL 1.1 truy cập được:
+Conceptual example once a compatible tool, output folder, and reachable WSDL 1.1 are ready:
 
 ~~~text
 wsimport -keep \
@@ -223,9 +223,9 @@ wsimport -keep \
     https://api.example.test/ws/orders.wsdl
 ~~~
 
-Lệnh trên được ngắt dòng để dễ đọc; dấu `\` phải được thay bằng cú pháp nối dòng phù hợp với shell. Ví dụ dùng hostname `example.test` giả định và không thể chạy để gọi server thật. Khi tích hợp doanh nghiệp, nên generate client từ **file WSDL/XSD đã kiểm soát phiên bản** hoặc URL hợp đồng đáng tin cậy; không phụ thuộc một endpoint mạng luôn online trong mỗi lần build.
+The command is wrapped for readability; replace `\` with your shell's line-continuation syntax. The example uses a placeholder `example.test` hostname and cannot call a live server. In enterprise integration, generate clients from **version-controlled WSDL/XSD files** or trusted contract URLs rather than depending on a live network endpoint on every build.
 
-Các thành phần sinh ra có thể tương tự:
+Generated artifacts may look like:
 
 ~~~text
 com/example/orders/soap/
@@ -235,14 +235,14 @@ com/example/orders/soap/
 ├── CreateOrderResponseType.java  (JAXB response data)
 ├── ObjectFactory.java            (JAXB XML element factories)
 ├── package-info.java
-└── ...                            (wrapper, exception hoặc metadata)
+└── ...                            (wrappers, exceptions, or metadata)
 ~~~
 
-**Không có quy tắc bắt buộc rằng `wsimport` phải tạo một class tên `OrdersProxy`.** JAX-WS thường dùng class `Service` sinh từ WSDL, rồi runtime tạo một **port proxy** tại thời điểm gọi `get...Port()`. Kiểu dữ liệu proxy thực tế có thể là implementation runtime; interface Java của port chính là hợp đồng lập trình mà client sử dụng.
+**There is no rule that `wsimport` must generate a class literally named `OrdersProxy`.** JAX-WS normally generates a `Service` class from the WSDL, and the runtime creates a **port proxy** when `get...Port()` is called. The proxy's concrete class is a runtime implementation; the port's Java interface is the programming contract used by the client.
 
-### 4.1. `@WebServiceClient` và port interface là lớp truy cập dịch vụ
+### 4.1. `@WebServiceClient` and the Port Interface Form the Service Access Layer
 
-Đây là dạng code minh họa của lớp `Service`, lược bỏ phần WSDL metadata và constructor phụ:
+Illustrative sketch of the `Service` class, omitting WSDL metadata and secondary constructors:
 
 ~~~java
 import jakarta.xml.ws.Service;
@@ -254,7 +254,7 @@ import javax.xml.namespace.QName;
     targetNamespace = "urn:example:orders:v1"
 )
 public class OrdersService extends Service {
-    // Constructor va thong tin WSDL do generator quy dinh.
+    // Constructors and WSDL metadata are supplied by the generator.
 
     public OrdersPortType getOrdersSoap11Port() {
         return super.getPort(
@@ -268,9 +268,9 @@ public class OrdersService extends Service {
 }
 ~~~
 
-Đây chỉ là **phác họa cấu trúc**, không phải class có thể chạy độc lập: trong thực tế class `Service` cần constructor khởi tạo `super(wsdlLocation, serviceQName)` hoặc thông tin metadata tương ứng. Tên getter và QName cũng tùy file WSDL.
+This is only a **structural sketch**, not a standalone runnable class: in practice, `Service` needs constructors calling `super(wsdlLocation, serviceQName)` or equivalent metadata. Exact getter names and QNames depend on the WSDL file.
 
-Interface của port thường mang các annotation JAX-WS như:
+The port interface usually carries JAX-WS annotations such as:
 
 ~~~java
 import jakarta.jws.WebMethod;
@@ -295,19 +295,19 @@ public interface OrdersPortType {
 }
 ~~~
 
-Đoạn trên minh họa **hình thái** một service endpoint interface, không khẳng định `wsimport` sẽ generate chính xác method đó. Với `document/literal` và thiết lập wrapper style, công cụ có thể chọn `BARE`, `WRAPPED` hoặc một chữ ký tham số khác, sinh wrapper classes và annotation `@WebParam`/`@WebResult`; tên Java cũng tùy binding customizations. Để viết code client, phải đọc **interface đã generate thực tế**.
+This illustrates the **shape** of a service endpoint interface without claiming `wsimport` always generates that exact method signature. With `document/literal` and wrapper-style settings, the tool may choose `BARE`, `WRAPPED`, or another parameter signature, generating wrapper classes and `@WebParam`/`@WebResult` annotations; Java names also depend on binding customizations. Always read the **actual generated interface** before writing client code.
 
-Điểm khác với JAXB DTO: interface `OrdersPortType` biểu diễn **operation** có thể gọi, còn `CreateOrderRequestType` chỉ biểu diễn **tham số dữ liệu** của operation.
+Key distinction from JAXB DTOs: `OrdersPortType` represents **callable operations**, whereas `CreateOrderRequestType` represents only an operation's **data parameter**.
 
-### 4.2. Client JAX-WS gọi qua proxy như thế nào?
+### 4.2. How Does a JAX-WS Client Call Through the Proxy?
 
-Ví dụ client sử dụng `Service` và port từ WSDL đã generate:
+Example client using generated `Service` and port from WSDL:
 
 ~~~java
 import jakarta.xml.ws.BindingProvider;
 import java.math.BigDecimal;
 
-// Ten API/minh hoa phu thuoc ma thuc te do wsimport sinh ra.
+// API names are illustrative; check actual wsimport output.
 OrdersService service = new OrdersService();
 OrdersPortType port = service.getOrdersSoap11Port();
 
@@ -325,25 +325,25 @@ CreateOrderResponseType response = port.createOrder(request);
 System.out.println(response.getOrderId());
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `service` cung cấp thông tin WSDL `service/port` và cách tạo proxy.
-2. `port` là giao diện gọi operation theo JAX-WS.
-3. `request`/`response` vẫn là các lớp **JAXB data**.
-4. `BindingProvider.ENDPOINT_ADDRESS_PROPERTY` cho phép chỉ định lại địa chỉ SOAP tại runtime khi port hỗ trợ `BindingProvider`.
-5. JAX-WS runtime chuẩn bị SOAP Envelope, gửi HTTP(S), xử lý response và chuyển dữ liệu từ/đến JAXB theo mapping.
+1. `service` provides WSDL `service/port` metadata and proxy creation.
+2. `port` is the JAX-WS interface for invoking operations.
+3. `request`/`response` remain **JAXB data classes**.
+4. `BindingProvider.ENDPOINT_ADDRESS_PROPERTY` overrides the SOAP target URL at runtime when the port supports `BindingProvider`.
+5. The JAX-WS runtime builds the SOAP Envelope, sends HTTP(S), handles the response, and maps data to/from JAXB.
 
-**Chú ý:** `OrdersService()` mặc định có thể tìm WSDL tại một URL/resource do code generator đưa vào metadata; nếu file đó không còn ở runtime, khởi tạo proxy có thể thất bại. Việc client override endpoint address không thay thế việc WSDL contract, binding và runtime provider phải khả dụng.
+**Note:** default `OrdersService()` may look up the WSDL at a URL/resource baked in by the code generator; if that file is unreachable at runtime, proxy creation can fail. Overriding the client's endpoint address does not remove the need for valid WSDL metadata, bindings, and a runtime provider.
 
-JAX-WS proxy không tự quyết định tất cả vấn đề bảo mật. TLS trust, client certificate, WS-Security policy, token, chữ ký, timeout, proxy networking và handler chain cần cấu hình theo JAX-WS runtime/stack được sử dụng. Một dịch vụ SOAP theo Spring-WS có thể tiếp nhận request từ JAX-WS client nếu hai phía dùng đúng WSDL/binding, SOAPAction, envelope namespace, schema và chính sách bảo mật.
+A JAX-WS proxy does not automatically handle all security requirements. TLS trust, client certificates, WS-Security policies, tokens, signatures, timeouts, HTTP proxies, and handler chains must be configured per your JAX-WS runtime/stack. A Spring-WS service can accept requests from a JAX-WS client as long as both agree on WSDL/binding, `SOAPAction`, envelope namespace, schema, and security policies.
 
-## 5. Spring-WS thường chọn JAXB và `WebServiceTemplate`
+## 5. Spring-WS Typically Chooses JAXB and `WebServiceTemplate`
 
-Spring-WS cho phép tạo client SOAP **mà không phải dùng proxy JAX-WS**. Thay vì gọi method Java trên interface `@WebService` do `wsimport` sinh, bạn dùng `WebServiceTemplate` để gửi payload và `Jaxb2Marshaller` để chuyển object ↔ XML.
+Spring-WS lets you build SOAP clients **without using JAX-WS proxies**. Rather than calling Java methods on a `wsimport`-generated `@WebService` interface, you use `WebServiceTemplate` to transmit payloads and `Jaxb2Marshaller` to convert objects ↔ XML.
 
-### 5.1. Cấu hình JAXB marshaller và client template
+### 5.1. Configuring the JAXB Marshaller and Client Template
 
-Ví dụ cấu hình Spring Java, giả định package `com.example.orders.xml` chứa các lớp generate từ XSD:
+Spring Java config example assuming package `com.example.orders.xml` contains classes generated from XSD:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -373,13 +373,13 @@ public class SoapClientConfig {
 }
 ~~~
 
-`setContextPath(...)` trỏ đến **package JAXB** có metadata/factory phù hợp, không trỏ đến URL WSDL hay path file XSD. `setDefaultUri(...)` là địa chỉ SOAP request được gửi đi. Bạn có thể định nghĩa một WSDL bằng bean ở server để publish hợp đồng, nhưng **client `WebServiceTemplate` không tự động đọc WSDL khi mỗi lần gọi**: nó cần biết địa chỉ và payload được marshal theo contract.
+`setContextPath(...)` points to the **JAXB package** holding matching metadata/factories—never to a WSDL URL or an XSD file path. `setDefaultUri(...)` sets the target address for SOAP requests. While a server may expose a WSDL bean to publish the contract, **`WebServiceTemplate` does not automatically fetch WSDLs on each call**: it relies on the configured URI and payloads marshalled per the contract.
 
-Ở trường hợp có nhiều package JAXB hoặc thiếu metadata đủ để tạo `JAXBContext` từ context path, có thể cấu hình `setClassesToBeBound(...)` hoặc `setPackagesToScan(...)` phù hợp với Spring OXM, và nên xác minh bằng test thực tế.
+When multiple JAXB packages are involved or a context path lacks sufficient metadata to initialize `JAXBContext`, configure `setClassesToBeBound(...)` or `setPackagesToScan(...)` per Spring OXM rules and verify with real tests.
 
-### 5.2. Gửi payload JAXB và nhận kết quả
+### 5.2. Sending a JAXB Payload and Reading the Result
 
-Giả định `ObjectFactory` được sinh từ schema ở mục 2 và có factory methods tương ứng:
+Assuming `ObjectFactory` was generated from Section 2's schema with matching factory methods:
 
 ~~~java
 import java.math.BigDecimal;
@@ -398,8 +398,8 @@ JAXBElement<CreateOrderRequestType> root =
 Object rawResponse = ordersWebServiceTemplate
         .marshalSendAndReceive(root);
 
-// Ket qua co the la JAXBElement hoac object,
-// tuy JAXB mapping va cau hinh.
+// Result may be a JAXBElement or direct root object,
+// depending on JAXB mapping and configuration.
 if (rawResponse instanceof JAXBElement<?> element) {
     Object value = element.getValue();
     if (value instanceof CreateOrderResponseType response) {
@@ -408,9 +408,9 @@ if (rawResponse instanceof JAXBElement<?> element) {
 }
 ~~~
 
-Đây là **minh họa phần gọi** trong class đã được tiêm bean `ordersWebServiceTemplate`; nó không gồm toàn bộ class/import hoặc nghiệp vụ. Dạng trả về có thể là `JAXBElement` hoặc object root trực tiếp tùy schema/`@XmlRootElement`/marshaller. Không ép kiểu mù quáng khi chưa đọc lớp generate và thử unmarshalling.
+This illustrates the **call snippet** inside a bean injected with `ordersWebServiceTemplate`; it omits surrounding class declarations, imports, and business logic. The returned object may be a `JAXBElement` or direct root object depending on schema/`@XmlRootElement`/marshaller setup. Never cast blindly without checking the generated classes and testing unmarshalling.
 
-`marshalSendAndReceive` thực hiện gửi nhận qua các cơ chế Spring-WS message factory/sender, trong khi `Jaxb2Marshaller` chỉ đảm nhiệm **phần nội dung XML**. Nếu hợp đồng yêu cầu SOAPAction, có thể đặt thêm callback:
+`marshalSendAndReceive` performs transport I/O via Spring-WS message factories/senders, while `Jaxb2Marshaller` handles only **XML content**. If the contract requires `SOAPAction`, attach a callback:
 
 ~~~java
 import org.springframework.ws.soap.client.core.SoapActionCallback;
@@ -421,11 +421,11 @@ Object response = ordersWebServiceTemplate.marshalSendAndReceive(
 );
 ~~~
 
-Với một số dịch vụ, SOAPAction có thể rỗng/khác ví dụ; phải lấy từ WSDL binding và yêu cầu đối tác. Kết nối HTTPS, timeout, proxy, TLS credentials và WS-Security xử lý ở các lớp message sender/interceptor theo stack hiện tại, không phải do JAXB class tự làm.
+Some services use an empty or different `SOAPAction`; always read the WSDL binding and partner requirements. HTTPS connections, timeouts, proxies, TLS credentials, and WS-Security are configured on message senders/interceptors per your stack—never handled by JAXB classes themselves.
 
-### 5.3. Ở Spring-WS server, JAXB request không phải JAX-WS port
+### 5.3. On a Spring-WS Server, JAXB Requests Are Not JAX-WS Ports
 
-Một endpoint có thể định tuyến theo QName phần tử trong SOAP Body:
+An endpoint routes by the root element QName inside the SOAP Body:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -441,104 +441,104 @@ public class OrdersEndpoint {
     @ResponsePayload
     public CreateOrderResponseType create(
             @RequestPayload CreateOrderRequestType request) {
-        // Logic nghiep vu va tao response.
+        // Business logic and response creation.
         return new CreateOrderResponseType();
     }
 }
 ~~~
 
-Đây là ví dụ **mô tả vai trò** `@Endpoint` và `@PayloadRoot`, chưa phải implementation đầy đủ chạy với schema ở mục 2. Với global element có kiểu `CreateOrderRequestType`, binding như ví dụ thường cần `JAXBElement` hoặc cấu hình JAXB endpoint phù hợp để ánh xạ đúng root; không mặc định mọi `CreateOrderRequestType` gắn `@XmlRootElement`. Dạng tham số/giá trị trả có thể cần đổi thành `JAXBElement<CreateOrderRequestType>` và `JAXBElement<CreateOrderResponseType>` tùy adapter/handler.
+This example **illustrates the roles** of `@Endpoint` and `@PayloadRoot`, not a complete runnable implementation for Section 2's schema. With a global element referencing `CreateOrderRequestType`, bindings typically require `JAXBElement` or matching JAXB endpoint configuration to resolve roots properly; never assume every `CreateOrderRequestType` carries `@XmlRootElement`. Parameter and return types may need to be `JAXBElement<CreateOrderRequestType>` and `JAXBElement<CreateOrderResponseType>` depending on your adapter/handler setup.
 
-**Điểm cốt lõi:** Spring-WS server dùng `@Endpoint`, handler mappings và marshaller; nó **không bắt buộc có interface JAX-WS `OrdersPortType`**. Một JAX-WS client bên ngoài vẫn có thể gọi server này theo hợp đồng SOAP chung.
+**Core takeaway:** Spring-WS servers use `@Endpoint`, handler mappings, and marshallers; they **do not require a JAX-WS `OrdersPortType` interface**. An external JAX-WS client can still call that server using the shared SOAP contract.
 
-## 6. Cách nhận diện nhanh khi mở thư mục mã được sinh
+## 6. How to Identify Generated Files Quickly When Opening a Package
 
-Khi được giao một package có hàng chục tệp từ công cụ sinh mã, hãy **đọc annotation và API public** trước khi kết luận file thuộc lớp nào.
+When handed a package containing dozens of generated files, **read the annotations and public API** before concluding what role a file plays.
 
-| Dấu hiệu | Phân loại thường gặp | Nên kiểm tra gì |
+| Clues | Common Classification | What to Inspect |
 | --- | --- | --- |
-| `@XmlType`, `@XmlAccessorType`, các field và getter/setter | JAXB DTO | Tên XML type, namespace, thứ tự element, kiểu Java, nullable. |
-| `@XmlRootElement` | JAXB root value | QName root thực tế có khớp SOAP Body/XSD không? |
-| `@XmlElementDecl` trong `ObjectFactory` | Factory của JAXB element | QName trong annotation và kiểu `JAXBElement` trả về. |
-| `@XmlSchema` trong `package-info.java` | Metadata JAXB package | Target namespace và element form default. |
-| `@WebServiceClient`, class kế thừa `jakarta.xml.ws.Service` | JAX-WS service class | WSDL location, `serviceQName`, method `get...Port`. |
-| Interface `@WebService` với `@WebMethod` | Service endpoint interface (SEI) | Operation, action, request/response wrappers, binding. |
-| `@WebFault` và exception được sinh | JAX-WS fault mapping | Fault name/namespace và kiểu detail. |
-| `BindingProvider`, `getRequestContext()` | Runtime JAX-WS client port | Endpoint override, timeout, provider-specific settings. |
-| `@Endpoint` + `@PayloadRoot` | Spring-WS server endpoint | QName payload, adapters, handler/interceptor. |
-| `WebServiceTemplate` và `Jaxb2Marshaller` | Spring-WS client/serialization | SOAP URI, callback, marshalling, interceptor. |
+| `@XmlType`, `@XmlAccessorType`, fields, and getters/setters | JAXB DTO | XML type name, namespace, element order, Java types, nullability. |
+| `@XmlRootElement` | JAXB root value | Does the actual root QName match the SOAP Body/XSD? |
+| `@XmlElementDecl` inside `ObjectFactory` | JAXB element factory | QName in annotation and returned `JAXBElement` type. |
+| `@XmlSchema` in `package-info.java` | JAXB package metadata | Target namespace and element form default. |
+| `@WebServiceClient`, class extending `jakarta.xml.ws.Service` | JAX-WS service class | WSDL location, `serviceQName`, `get...Port` methods. |
+| `@WebService` interface with `@WebMethod` | Service endpoint interface (SEI) | Operations, actions, request/response wrappers, bindings. |
+| `@WebFault` and generated exceptions | JAX-WS fault mapping | Fault name/namespace and detail type. |
+| `BindingProvider`, `getRequestContext()` | Runtime JAX-WS client port | Endpoint overrides, timeouts, provider-specific settings. |
+| `@Endpoint` + `@PayloadRoot` | Spring-WS server endpoint | Payload QName, adapters, handlers/interceptors. |
+| `WebServiceTemplate` and `Jaxb2Marshaller` | Spring-WS client/serialization | SOAP URI, callbacks, marshalling, interceptors. |
 
-**Không chỉ dựa vào tên file.** `CreateOrderRequest.java` xuất hiện cả trong output của XJC lẫn phần JAXB mà `wsimport` tạo. Ngược lại, một JAX-WS service class có thể tên `OrdersService` nhưng chứa rất ít logic: hoạt động mạng nằm trong **runtime proxy**.
+**Do not rely solely on filenames.** `CreateOrderRequest.java` appears both in XJC output and in the JAXB portion generated by `wsimport`. Conversely, a JAX-WS service class named `OrdersService` contains very little logic itself: networking happens inside the **runtime proxy**.
 
-Một cách đọc cấu trúc call chain là:
+A clear way to read the call chain:
 
 ~~~text
-Client dùng Spring-WS:
+Client using Spring-WS:
   JAXB request → Jaxb2Marshaller → WebServiceTemplate
      → SOAP/HTTP → server @Endpoint
      → JAXB response → client
 
-Client dùng JAX-WS:
-  JAXB request → port.createOrder(...) trên proxy
+Client using JAX-WS:
+  JAXB request → port.createOrder(...) on proxy
      → JAX-WS runtime → SOAP/HTTP → server
      → JAX-WS runtime → JAXB response
 ~~~
 
-Hai luồng đều có JAXB DTO. Khác biệt nằm ở **API gọi dịch vụ và runtime quản lý SOAP**, không nằm ở chỗ một bên “có XML” còn bên kia “không có XML”.
+Both flows use JAXB DTOs. The difference lies in the **service-invocation API and SOAP management runtime**, not in one side "having XML" and the other "not having XML."
 
-## 7. Những lỗi thường gặp khi nhầm JAXB với JAX-WS
+## 7. Common Errors When Confusing JAXB with JAX-WS
 
-### 7.1. Có XJC classes rồi cố gọi `createOrder()`
+### 7.1. Running XJC and Trying to Call `createOrder()`
 
-Sau khi chạy XJC từ XSD, class request chỉ có field/getter/setter, không có địa chỉ endpoint hay operation method. Code như sau là nhầm trách nhiệm:
+After running XJC on an XSD, the request class has only fields and getters/setters—no endpoint URL or operation methods. Code like this confuses responsibilities:
 
 ~~~java
-// Khong co API call SOAP tu mot JAXB DTO thong thuong:
+// No SOAP network API exists on a plain JAXB DTO:
 CreateOrderRequestType request = new CreateOrderRequestType();
-// request.createOrder(); // khong ton tai
+// request.createOrder(); // does not exist
 ~~~
 
-**Cách làm đúng:** nếu dự án sử dụng Spring-WS, cấu hình `WebServiceTemplate`, marshaller và URI; nếu dùng JAX-WS, sinh/khởi tạo `Service` và lấy port từ WSDL.
+**Right approach:** if the project uses Spring-WS, configure `WebServiceTemplate`, a marshaller, and a URI; if using JAX-WS, generate/instantiate `Service` and obtain a port from the WSDL.
 
-### 7.2. Thấy `OrdersService` rồi tưởng nó là lớp nghiệp vụ server
+### 7.2. Seeing `OrdersService` and Mistaking It for a Server Business Class
 
-JAX-WS `OrdersService` sinh ra ở **client side** chủ yếu giúp tạo proxy tới một endpoint. Nó không phải service nghiệp vụ quản lý đơn hàng trong ứng dụng và cũng không thay thế Spring-WS `@Endpoint`.
+A **client-side** generated JAX-WS `OrdersService` exists primarily to create proxies to an endpoint. It is neither an application order-management business service nor a replacement for Spring-WS `@Endpoint`.
 
-Nên phân biệt trong tên và package của dự án, ví dụ:
+Organize names and packages cleanly in your project, for example:
 
 ~~~text
 com.example.contract.xml      → JAXB data model
-com.example.integrations.soap → client JAX-WS proxy hoặc WebServiceTemplate wrapper
+com.example.integrations.soap → JAX-WS proxy client or WebServiceTemplate wrapper
 com.example.orders.service    → business service
 com.example.orders.endpoint   → Spring-WS @Endpoint
 ~~~
 
-Tên package chỉ là gợi ý tổ chức; tên thực tế do cấu trúc repo và công cụ sinh mã quy định. Không nên sửa code được sinh bằng tay vì lần regenerate sau có thể ghi đè thay đổi.
+Package names are organizational suggestions; actual layout depends on your repo structure and generators. Never edit generated code manually, as subsequent regeneration passes overwrite changes.
 
-### 7.3. JAXB marshal được XML nhưng server trả Fault
+### 7.3. JAXB Marshals XML Successfully, Yet the Server Returns a Fault
 
-Marshal thành công chỉ chứng tỏ thư viện có thể biến một object thành XML, **không chứng minh XML đúng schema hay đúng operation SOAP**. Các nguyên nhân điển hình:
+Successful marshalling proves only that the library can serialize an object to XML—**it does not prove the XML conforms to the schema or matches a valid SOAP operation**. Typical causes:
 
-- JAXB root QName sai: element thực tế không phải `{urn:example:orders:v1}CreateOrderRequest`.
-- Payload đúng kiểu dữ liệu nhưng sai ràng buộc XSD `enumeration`, `pattern`, `minOccurs` hoặc thứ tự `xs:sequence`.
-- SOAP 1.1/1.2 không khớp binding; HTTP `Content-Type`/`SOAPAction` không đúng yêu cầu.
-- Endpoint URL khác `soap:address` đang dùng.
-- SOAP Header yêu cầu WS-Security, timestamp hoặc chữ ký nhưng client không có.
-- Interceptor validation/security chặn request **trước khi vào endpoint**.
+- Wrong JAXB root QName: the actual element is not `{urn:example:orders:v1}CreateOrderRequest`.
+- Payload has valid data types yet violates XSD `enumeration`, `pattern`, `minOccurs`, or `xs:sequence` order.
+- SOAP 1.1/1.2 mismatch with binding; HTTP `Content-Type`/`SOAPAction` does not match requirements.
+- Endpoint URL differs from the intended `soap:address`.
+- SOAP Header requires WS-Security, timestamps, or signatures omitted by the client.
+- Validation/security interceptors block the request **before it reaches the endpoint**.
 
-Ở JAX-WS client, SOAP Fault có thể trở thành `jakarta.xml.ws.soap.SOAPFaultException` hoặc một checked exception theo WSDL fault mapping. Ở Spring-WS client, một SOAP Fault thường được xử lý qua `SoapFaultClientException` hoặc fault resolver tùy cấu hình. HTTP transport error (DNS, TLS, timeout) lại có thể tạo exception ở tầng khác.
+In a JAX-WS client, a SOAP Fault may surface as `jakarta.xml.ws.soap.SOAPFaultException` or a checked exception per WSDL fault mapping. In a Spring-WS client, a SOAP Fault normally surfaces via `SoapFaultClientException` or a configured fault resolver. HTTP transport errors (DNS, TLS, timeouts) raise exceptions at a different layer.
 
-Không nên viết code chỉ bắt một loại exception chung rồi coi tất cả là lỗi nghiệp vụ.
+Never write a catch block trapping one broad exception type and treating every failure as a business error.
 
-### 7.4. Sử dụng `@XmlRootElement` sai giả định
+### 7.4. Wrong Assumptions About `@XmlRootElement`
 
-Với schema có **global element tham chiếu named complexType** như ở mục 2, XJC có thể sinh `CreateOrderRequestType` nhưng **không** gắn `@XmlRootElement`. Nếu gọi:
+With a schema using a **global element referencing a named complexType** as in Section 2, XJC may generate `CreateOrderRequestType` **without** `@XmlRootElement`. Calling:
 
 ~~~java
 marshaller.marshal(request, outputStream);
 ~~~
 
-với object không có root element metadata tương ứng, JAXB có thể báo không marshal được như một phần tử gốc. Khi đó dùng factory:
+on an object lacking root element metadata causes JAXB to fail marshalling it as a root element. Use the factory instead:
 
 ~~~java
 JAXBElement<CreateOrderRequestType> root =
@@ -547,74 +547,74 @@ JAXBElement<CreateOrderRequestType> root =
 marshaller.marshal(root, outputStream);
 ~~~
 
-Đừng tự thêm `@XmlRootElement` vào file sinh nếu có thể dùng `ObjectFactory` hoặc custom binding hợp lệ: việc tự sửa file generated vừa dễ hỏng ở lần build tiếp theo vừa có thể tạo QName không đúng hợp đồng.
+Never manually add `@XmlRootElement` to generated files when `ObjectFactory` or a valid custom binding exists: manual edits break on the next build and risk emitting an off-contract QName.
 
-## 8. Chọn công cụ theo mục tiêu thực tế
+## 8. Choosing Tools Based on Practical Goals
 
-| Tình huống | Hướng thường phù hợp | Điều cần nhớ |
+| Scenario | Recommended Path | Key Reminders |
 | --- | --- | --- |
-| Chỉ có `orders.xsd` và muốn Java DTO | Dùng **XJC/JAXB schema compiler**. | Chỉ sinh mô hình XML, chưa có SOAP client network. |
-| Có WSDL và muốn gọi `port.createOrder(...)` như một method | Dùng **JAX-WS tooling (`wsimport`)** + runtime tương thích. | Sinh service/SEI và JAXB types; phải cấu hình endpoint/security/timeout. |
-| Đang triển khai SOAP client trong dự án Spring-WS | Dùng XSD-generated JAXB + **`WebServiceTemplate`/`Jaxb2Marshaller`**. | SOAPAction, endpoint URI, transport/interceptors cấu hình riêng. |
-| Đang triển khai Spring-WS server contract-first | XSD → JAXB model, WSDL publication, `@Endpoint`. | Định tuyến bằng `@PayloadRoot`, không đòi hỏi JAX-WS proxy. |
-| Hợp đồng WSDL có fault, WS-Addressing/WS-Security policy phức tạp | Chọn stack theo khả năng runtime, policy và đối tác. | Công cụ sinh mã không bảo đảm mọi policy tự được thực thi. |
-| Tích hợp nhiều dịch vụ trong cùng ứng dụng | Cân nhắc wrapper client riêng quanh API đã sinh/template. | Tách cấu hình từng endpoint, tránh trộn model namespace và dependency. |
+| Have only `orders.xsd` and want Java DTOs | Use **XJC / JAXB schema compiler**. | Generates XML models only; no SOAP network client. |
+| Have WSDL and want to invoke `port.createOrder(...)` as a method | Use **JAX-WS tooling (`wsimport`)** + compatible runtime. | Generates service/SEI plus JAXB types; configure endpoint, security, and timeouts. |
+| Implementing a SOAP client in a Spring-WS project | Use XSD-generated JAXB + **`WebServiceTemplate`/`Jaxb2Marshaller`**. | Configure `SOAPAction`, endpoint URI, transport, and interceptors separately. |
+| Implementing a contract-first Spring-WS server | XSD → JAXB model, WSDL publication, `@Endpoint`. | Routes via `@PayloadRoot`; no JAX-WS proxy required. |
+| WSDL has complex faults, WS-Addressing, or WS-Security policies | Pick a stack matching runtime capabilities, policies, and partner specs. | Code generators do not automatically enforce every policy. |
+| Integrating multiple services in one application | Wrap generated APIs/templates in dedicated client adapters. | Isolate per-endpoint configs, model namespaces, and dependencies. |
 
-Một hệ thống có thể dùng Spring-WS server và JAX-WS client ở ứng dụng khác vì chuẩn giao tiếp chung là **SOAP + WSDL/XSD**. Điều kiện là cùng hiểu operation/binding, XML QName, phần tử, SOAP Header và chính sách bảo mật; không cần cùng framework Java.
+One system can run a Spring-WS server while another runs a JAX-WS client because the shared wire protocol is **SOAP + WSDL/XSD**. Compatibility requires agreeing on operations/bindings, XML QNames, elements, SOAP Headers, and security policies—not sharing the same Java framework.
 
-### 8.1. Vì sao không generate cả hai rồi trộn chung một package?
+### 8.1. Why Not Run Both Generators into the Same Package?
 
-Nếu cùng sinh XJC và `wsimport` vào một package, dễ gặp **duplicate class** như `ObjectFactory`/`CreateOrderRequestType` hoặc xung đột JAXB metadata. Đừng thêm cả hai thư mục generated sources lên classpath nếu chúng tạo cùng class name/full qualified name.
+Running both XJC and `wsimport` into the same package easily causes **duplicate classes** such as `ObjectFactory` or `CreateOrderRequestType`, or conflicting JAXB metadata. Never put both generated source trees onto the classpath if they produce identical fully qualified class names.
 
-Nếu dự án thật cần cả hai cách gọi, hãy quyết định ownership của **một bộ JAXB model** theo hợp đồng, phân tách package khi phù hợp và xác minh các lớp proxy có dùng đúng cùng kiểu. Công cụ không phải lúc nào hỗ trợ tái sử dụng DTO theo một cách đơn giản; binding customization và schema catalog có thể cần thiết. Tránh tạo hai bộ DTO giống cấu trúc rồi ép cast giữa chúng, vì hai class khác package là hai kiểu Java khác nhau.
+If a project genuinely needs both invocation styles, establish single ownership of **one contract JAXB model**, separate packages appropriately, and verify proxies reference those shared types. Tooling does not always make DTO reuse trivial; binding customizations and schema catalogs may be needed. Avoid generating two structurally identical DTO sets and casting between them—classes in different packages are distinct Java types.
 
-### 8.2. Sinh mã tự động hóa trong build
+### 8.2. Automating Code Generation in the Build
 
-Với Maven/Gradle, cấu hình plugin tương ứng để:
+With Maven/Gradle, configure the plugin to:
 
-1. Đọc **XSD/WSDL phiên bản đã được kiểm soát**.
-2. Chọn đúng phiên bản `javax` hoặc `jakarta` của API và runtime.
-3. Đặt output vào `target/generated-sources/...` hoặc `build/generated/...` đúng convention.
-4. Đưa generated source directory vào compile source set theo plugin/build tool.
-5. Regenerate khi XSD/WSDL thay đổi, kiểm tra diff và compatibility.
-6. Chạy kiểm thử marshalling, XSD validation và SOAP integration trước phát hành.
+1. Read **version-controlled XSD/WSDL files**.
+2. Target the right `javax` or `jakarta` API and runtime generation.
+3. Place output under `target/generated-sources/...` or `build/generated/...` per convention.
+4. Register the generated directory as a compile source root via the plugin/build tool.
+5. Regenerate when XSD/WSDL changes, inspect diffs, and check compatibility.
+6. Run marshalling, XSD validation, and SOAP integration tests before release.
 
-**Không cần chỉnh sửa generated classes trực tiếp.** Khi muốn đổi tên Java class, package, danh sách field hoặc kiểu mapping, ưu tiên chỉnh XSD/WSDL (nếu có quyền sở hữu contract) hoặc tạo binding customization được tool hỗ trợ. Với WSDL của đối tác, thay đổi tùy tiện schema chỉ ở client có thể khiến bản tin gửi không còn khớp hợp đồng.
+**Never edit generated classes directly.** To rename Java classes, packages, field lists, or type mappings, update the XSD/WSDL (if you own the contract) or use a tool-supported binding customization. For partner WSDLs, arbitrarily editing schemas on the client side alone causes wire messages to diverge from the contract.
 
-## 9. `javax` và `jakarta`: tránh trộn API khi chuyển phiên bản
+## 9. `javax` vs. `jakarta`: Avoiding API Mix-ups Across Versions
 
-Đây là nguồn lỗi lớn ở các dự án Spring-WS/JAXB nâng cấp hoặc khi dùng công cụ sinh mã không cùng thế hệ với runtime.
+This is a major source of errors during Spring-WS/JAXB upgrades or when generators and runtimes target different generations.
 
-| Nhóm API | Hệ cũ | Hệ Jakarta mới |
+| API Group | Legacy Ecosystem | Modern Jakarta Ecosystem |
 | --- | --- | --- |
 | JAXB annotations | `javax.xml.bind.annotation.*` | `jakarta.xml.bind.annotation.*` |
 | JAXB core | `javax.xml.bind.*` | `jakarta.xml.bind.*` |
 | JAX-WS client | `javax.xml.ws.*` | `jakarta.xml.ws.*` |
-| JAX-WS annotations liên quan | `javax.jws.*` | `jakarta.jws.*` |
-| XML nền tảng JDK | `javax.xml.namespace.QName`, `javax.xml.parsers.*` | Vẫn là `javax.xml.*` cho những API Java SE này; **không** đổi toàn bộ mọi `javax` thành `jakarta`. |
+| Related JAX-WS annotations | `javax.jws.*` | `jakarta.jws.*` |
+| Core JDK XML | `javax.xml.namespace.QName`, `javax.xml.parsers.*` | Remains `javax.xml.*` for these Java SE APIs; do **not** blind-replace every `javax` with `jakarta`. |
 
-Với Java 11 trở đi, JAXB và JAX-WS không còn được phát kèm như các module Java EE trong JDK chuẩn; cần cung cấp dependency và tooling phù hợp. Nhiều hệ thống cũ vẫn dùng `javax.xml.bind`/`javax.xml.ws`, còn các runtime Jakarta thế hệ mới dùng `jakarta.xml.bind`/`jakarta.xml.ws`.
+From Java 11 onward, JAXB and JAX-WS are no longer bundled as Java EE modules in the standard JDK; you must supply matching dependencies and tooling. Many legacy systems still use `javax.xml.bind`/`javax.xml.ws`, whereas modern Jakarta runtimes use `jakarta.xml.bind`/`jakarta.xml.ws`.
 
-Ví dụ một class generated import `javax.xml.bind.annotation.XmlType` thường không thể dùng trực tiếp với một runtime JAXB thế hệ Jakarta 4.x chỉ bằng đổi một dependency ở POM. Có thể phải regenerate source bằng XJC mới, điều chỉnh bindings và dependencies theo phiên bản framework. Ngược lại, code `jakarta.xml.ws.Service` không tự hoạt động nếu project chỉ có runtime JAX-WS cũ của hệ `javax`.
+For instance, a generated class importing `javax.xml.bind.annotation.XmlType` cannot usually run directly on a Jakarta 4.x JAXB runtime simply by swapping one POM dependency. You must regenerate sources with a newer XJC and update bindings and dependencies to match the framework. Conversely, `jakarta.xml.ws.Service` code will not work if the project only includes a legacy `javax` JAX-WS runtime.
 
-**Chú ý đặc biệt:** `QName` là `javax.xml.namespace.QName` trong API Java SE và vẫn như vậy ngay cả trong ứng dụng dùng Jakarta JAXB/JAX-WS mới. Không thực hiện tìm-thay `javax` → `jakarta` trên toàn bộ source mà không phân biệt package.
+**Special note:** `QName` is `javax.xml.namespace.QName` in Java SE and remains so even in modern Jakarta JAXB/JAX-WS applications. Never run a global find-and-replace from `javax` to `jakarta` across sources without checking package boundaries.
 
-### 9.1. Lỗi classpath/runtime thường gặp
+### 9.1. Common Classpath/Runtime Errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| `ClassNotFoundException: jakarta.xml.bind.JAXBContext` | Thiếu Jakarta XML Binding API hoặc classpath không thống nhất. |
-| `JAXBException: Implementation of Jakarta XML Binding-API has not been found` | Có API nhưng thiếu implementation runtime tương thích. |
-| `ClassNotFoundException: javax.xml.bind.JAXBContext` | Generated classes/runtime còn dùng `javax` nhưng dependency tương ứng không có. |
-| `Provider... not found` khi dùng JAX-WS `Service` | Thiếu JAX-WS runtime/provider phù hợp, dù đã có API. |
-| Build sinh code với annotation khác dependency ứng dụng | Tool/plugin và runtime thuộc hai thế hệ `javax/jakarta` khác nhau. |
-| `ClassCastException` giữa hai bộ request DTO | Các loại Java trùng cấu trúc nhưng khác package/class loader. |
+| `ClassNotFoundException: jakarta.xml.bind.JAXBContext` | Missing Jakarta XML Binding API or inconsistent classpath. |
+| `JAXBException: Implementation of Jakarta XML Binding-API has not been found` | API is present, yet compatible runtime implementation is missing. |
+| `ClassNotFoundException: javax.xml.bind.JAXBContext` | Generated classes/runtime still expect `javax` while dependency is absent. |
+| `Provider... not found` when using JAX-WS `Service` | Missing compatible JAX-WS runtime/provider despite having the API. |
+| Build generates annotations different from app dependencies | Tool/plugin and runtime belong to different `javax`/`jakarta` generations. |
+| `ClassCastException` between two request DTO sets | Structurally identical Java types loaded from different packages/classloaders. |
 
-Tên lỗi thay đổi theo JDK, implementation và phiên bản. Đọc stack trace, dependency tree và import của mã được sinh để khoanh vùng chính xác trước khi sửa.
+Exact error messages vary by JDK, implementation, and version. Read the stack trace, dependency tree, and imports in generated code to pinpoint the layer before making changes.
 
-## 10. Validation, SOAP Fault và security nằm ở đâu?
+## 10. Where Do Validation, SOAP Faults, and Security Live?
 
-Để tích hợp ổn định, nên nhìn luồng xử lý ở từng lớp:
+For reliable integration, trace the flow layer by layer:
 
 ~~~mermaid
 sequenceDiagram
@@ -623,46 +623,46 @@ sequenceDiagram
     participant T as SOAP runtime/template
     participant S as Server SOAP processor
     participant E as Business endpoint
-    C->>B: Tạo request data
+    C->>B: Populate request data
     B->>T: Marshal XML payload
     T->>S: HTTP(S) + SOAP Envelope
     Note over S: SOAP headers, WS-Security, XSD validation
-    S->>E: Dispatch payload nếu hợp lệ
-    E-->>S: Response object hoặc lỗi
-    S-->>T: SOAP response hoặc Fault
+    S->>E: Dispatch payload if valid
+    E-->>S: Response object or error
+    S-->>T: SOAP response or Fault
     T->>B: Unmarshal payload
-    B-->>C: Object dữ liệu
+    B-->>C: Data object
 ~~~
 
-**JAXB DTO** chịu trách nhiệm biểu diễn data. **JAX-WS runtime hoặc Spring-WS template** chịu trách nhiệm gửi nhận SOAP. **Server-side SOAP processor/interceptor** và ứng dụng xử lý validation, security và nghiệp vụ theo cấu hình.
+**JAXB DTOs** represent data. **JAX-WS runtime or Spring-WS templates** transmit SOAP messages. **Server-side SOAP processors/interceptors** and application logic handle validation, security, and business rules per configuration.
 
-- **XSD validation:** JAXB không mặc định bảo đảm toàn bộ `pattern`, `enumeration`, `min/max` trong XSD đã được kiểm tra. Có thể đặt schema trên JAXB marshaller/unmarshaller hoặc dùng `PayloadValidatingInterceptor` trong Spring-WS; thứ tự và kiểu lỗi phụ thuộc pipeline.
-- **SOAP Fault:** là cấu trúc protocol để phản hồi lỗi SOAP. Một JAX-WS client có thể ánh xạ fault vào checked exception hoặc `SOAPFaultException`; Spring-WS client có fault resolver và exception riêng. HTTP `500` và SOAP Fault có quan hệ theo binding nhưng không đồng nghĩa mọi lỗi mạng đều là SOAP Fault.
-- **XML security:** cấu hình parser/transformer trước XML từ nguồn không tin cậy, hạn chế DTD, external entity, entity expansion và giới hạn resource. Class `@XmlType` tự thân không bảo vệ parser khỏi XXE.
-- **WS-Security:** cấu hình header bảo mật, token, timestamp, XML Signature, trust và chứng chỉ ở SOAP runtime/interceptor. `Jaxb2Marshaller` không tự thêm chữ ký số hay UsernameToken chỉ vì DTO có annotation XML.
-- **TLS và chứng chỉ:** thuộc transport/security config; không được nhầm với namespace XSD hay thông tin trên `ObjectFactory`. Khi truy vết lỗi chứng chỉ cần phân biệt TLS handshake với kiểm tra chữ ký WS-Security.
+- **XSD validation:** JAXB does not automatically enforce all `pattern`, `enumeration`, and `min/max` facets. Attach a `Schema` to the JAXB marshaller/unmarshaller or configure `PayloadValidatingInterceptor` in Spring-WS; error order and format depend on the pipeline.
+- **SOAP Faults:** protocol structures reporting SOAP failures. A JAX-WS client maps faults to checked exceptions or `SOAPFaultException`; Spring-WS clients use fault resolvers and `SoapFaultClientException`. HTTP `500` and SOAP Faults relate via binding rules, yet not every network failure is a SOAP Fault.
+- **XML security:** harden parsers/transformers against untrusted XML by restricting DTDs, external entities, entity expansion, and resource budgets. An `@XmlType` class itself does not protect a parser against XXE.
+- **WS-Security:** configure security headers, tokens, timestamps, XML Signatures, trust, and certificates in the SOAP runtime/interceptors. `Jaxb2Marshaller` does not add digital signatures or UsernameTokens merely because DTOs have XML annotations.
+- **TLS and certificates:** belong to transport/security configuration; never confuse them with XSD namespaces or `ObjectFactory` metadata. When debugging certificate errors, distinguish TLS handshake failures from WS-Security signature verification.
 
-Trong Spring-WS, các interceptor như `Wss4jSecurityInterceptor` hoặc interceptor nghiệp vụ có thể tham gia việc xử lý SOAP Header. Trong JAX-WS, WS-Security/WS-Policy support và handler configuration là khả năng cụ thể của runtime, không nên mặc định mọi JAX-WS provider có cùng chức năng hoặc tự bật chính sách WSDL.
+In Spring-WS, interceptors such as `Wss4jSecurityInterceptor` or custom business interceptors process SOAP Headers. In JAX-WS, WS-Security/WS-Policy support and handler configuration are runtime-specific capabilities; never assume every JAX-WS provider enables WSDL policies automatically.
 
-## 11. Đọc WSDL để chọn đúng công cụ và kiểm tra kết quả
+## 11. Reading WSDLs to Pick the Right Tool and Verify Results
 
-Khi nhận một WSDL 1.1 từ đối tác, làm theo thứ tự:
+When receiving a WSDL 1.1 from a partner, follow this order:
 
-1. Mở `wsdl:definitions/wsdl:types` để xác định XSD, `targetNamespace`, phần tử global và các `xs:include`/`xs:import` phải resolve.
-2. Mở `wsdl:message` và `wsdl:portType` để biết input/output/fault của operation; những phần này là cơ sở sinh JAX-WS SEI.
-3. Mở `wsdl:binding` để biết SOAP 1.1/1.2, `document/literal` hay kiểu khác, SOAPAction, binding chi tiết.
-4. Mở `wsdl:service/wsdl:port` và `soap:address` để kiểm tra endpoint URL, nhưng phải nhớ runtime có thể override URL theo môi trường.
-5. Nếu muốn Java **data model** cho Spring-WS, ưu tiên JAXB generation từ XSD và dùng marshaller/template.
-6. Nếu muốn **method proxy** gọi SOAP theo interface đã generate, chọn JAX-WS tooling và runtime phù hợp với WSDL.
-7. Kiểm thử payload XML thực nhận/truyền, namespace, schema và SOAP Fault; không đánh giá thành công chỉ bằng việc compile source được sinh.
+1. Open `wsdl:definitions/wsdl:types` to inspect XSDs, `targetNamespace`, global elements, and any `xs:include`/`xs:import` dependencies to resolve.
+2. Open `wsdl:message` and `wsdl:portType` to inspect operation inputs/outputs/faults; these drive JAX-WS SEI generation.
+3. Open `wsdl:binding` to inspect SOAP 1.1/1.2, `document/literal` or other styles, `SOAPAction`, and binding specifics.
+4. Open `wsdl:service/wsdl:port` and `soap:address` to inspect the endpoint URL, remembering runtimes can override URLs per environment.
+5. If you want a Java **data model** for Spring-WS, prefer JAXB generation from XSD paired with `Jaxb2Marshaller`/`WebServiceTemplate`.
+6. If you want **method proxies** calling SOAP via generated interfaces, choose JAX-WS tooling and runtime matching the WSDL.
+7. Test actual sent/received XML payloads, namespaces, schemas, and SOAP Faults—never treat successful compilation of generated sources as sufficient proof.
 
-WSDL/XSD có thể được công bố động hay tĩnh từ Spring-WS server. Tên bean WSDL quyết định URL GET `orders.wsdl` trong một cấu hình servlet nhất định, còn `soap:address` trong WSDL xác định URL SOAP mà port proxy hoặc template dùng khi gọi. XJC không tự biết địa chỉ này từ một XSD đơn lẻ.
+WSDL/XSD may be published dynamically or statically from a Spring-WS server. The WSDL bean name governs the GET URL `orders.wsdl` under servlet mapping, while `soap:address` inside the WSDL gives the SOAP URL used by port proxies or templates. XJC cannot infer that address from a standalone XSD.
 
-## 12. Bài thực hành: xác định thành phần nào thực sự gọi SOAP
+## 12. Hands-On Scenarios: Identifying Which Component Actually Sends SOAP
 
-### 12.1. Tình huống A: chỉ sinh JAXB model
+### 12.1. Scenario A: Generating Only the JAXB Model
 
-Một nhóm phát triển tạo `orders.xsd` như mục 2 và chạy XJC. Trong source xuất hiện:
+A team writes `orders.xsd` as in Section 2 and runs XJC. Sources appear:
 
 ~~~text
 CreateOrderRequestType.java
@@ -671,20 +671,20 @@ ObjectFactory.java
 package-info.java
 ~~~
 
-Nhưng code sau báo lỗi vì không tồn tại method:
+Yet the following fails because the method does not exist:
 
 ~~~java
 CreateOrderRequestType request = new CreateOrderRequestType();
-// request.getOrdersSoap11Port(); // Loi: DTO khong co API proxy
+// request.getOrdersSoap11Port(); // Error: DTO has no proxy API
 ~~~
 
-**Câu hỏi:** Thiếu điều gì nếu ứng dụng phải gửi SOAP request?
+**Question:** What is missing if the application needs to send a SOAP request?
 
-**Đáp án:** cần một **SOAP client runtime/cơ chế gửi nhận**. Trong ứng dụng Spring-WS, dùng `WebServiceTemplate`, `Jaxb2Marshaller`, URI và callback/interceptors theo hợp đồng. Trong ứng dụng JAX-WS, sinh và khởi tạo `Service`/port từ WSDL. Không thể biến một DTO thành network client chỉ bằng đổi tên class.
+**Answer:** A **SOAP client runtime / transport mechanism**. In Spring-WS, use `WebServiceTemplate`, `Jaxb2Marshaller`, a target URI, and contract-compliant callbacks/interceptors. In JAX-WS, generate and instantiate `Service`/port from the WSDL. You cannot turn a DTO into a network client by renaming classes.
 
-### 12.2. Tình huống B: sinh JAX-WS client từ WSDL
+### 12.2. Scenario B: Generating a JAX-WS Client from WSDL
 
-Công cụ `wsimport` tạo:
+`wsimport` generates:
 
 ~~~text
 OrdersService.java
@@ -694,51 +694,51 @@ CreateOrderResponseType.java
 ObjectFactory.java
 ~~~
 
-**Câu hỏi:** Khi gọi `port.createOrder(request)`, thành phần nào thực sự phát SOAP HTTP request?
+**Question:** When calling `port.createOrder(request)`, which component actually sends the SOAP HTTP request?
 
-**Đáp án:** `port` là **proxy được JAX-WS runtime cung cấp**, còn `OrdersPortType` là interface mô tả operation. Các JAXB classes chỉ là tham số và kết quả dữ liệu. Nếu runtime provider không có trên classpath hoặc cấu hình TLS chưa đúng, lời gọi vẫn thất bại dù toàn bộ class Java compile thành công.
+**Answer:** `port` is a **proxy provided by the JAX-WS runtime**, while `OrdersPortType` is the operation interface. The JAXB classes serve purely as data parameters and return values. If the runtime provider is missing from the classpath or TLS is misconfigured, the call fails even though every Java class compiles cleanly.
 
-### 12.3. Tình huống C: XSD đổi nhưng JAX-WS proxy không đổi URL
+### 12.3. Scenario C: XSD Changes While the JAX-WS Proxy URL Stays the Same
 
-Đối tác thêm element bắt buộc `customerCode` vào `CreateOrderRequestType` nhưng vẫn dùng cùng WSDL service/port URL.
+A partner adds a mandatory `customerCode` element to `CreateOrderRequestType` while keeping the same WSDL service/port URL.
 
-**Câu hỏi:** Có thể chỉ giữ code JAXB cũ vì `OrdersService` vẫn trỏ đúng URL không?
+**Question:** Can you simply keep the old JAXB code because `OrdersService` still points to the right URL?
 
-**Đáp án:** không thể mặc định. Hợp đồng payload đã thay đổi; phải kiểm tra tương thích, regenerate DTO/port cần thiết, sửa mapping nghiệp vụ và kiểm thử XSD cả chiều gửi/nhận. Port proxy kết nối đúng máy chủ không bảo đảm XML đúng schema mới.
+**Answer:** Never assume so. The payload contract changed; assess compatibility, regenerate DTOs/ports as needed, update business mappings, and test XSD validation in both send and receive directions. Connecting to the right server host does not ensure XML matches the new schema.
 
-### 12.4. Tình huống D: XML SOAP đã marshal nhưng endpoint trả lỗi namespace
+### 12.4. Scenario D: SOAP XML Marshals, Yet the Endpoint Rejects the Namespace
 
-`ObjectFactory` của một package sinh từ XSD cũ đặt QName `{urn:example:orders:v0}CreateOrderRequest`, còn server `@PayloadRoot` chờ namespace `urn:example:orders:v1`.
+An `ObjectFactory` generated from an old XSD emits QName `{urn:example:orders:v0}CreateOrderRequest`, whereas the server's `@PayloadRoot` expects `urn:example:orders:v1`.
 
-**Câu hỏi:** Tại sao serializer vẫn có thể xuất XML nhưng server không chọn đúng endpoint?
+**Question:** Why can the serializer still produce XML while the server fails to match the endpoint?
 
-**Đáp án:** JAXB đang xuất XML **phù hợp metadata của package cũ**, không phù hợp hợp đồng của server v1. So QName đầy đủ của phần tử trong `soap:Body`, WSDL/XSD và `@PayloadRoot`; regenerate từ contract đúng phiên bản thay vì đổi prefix XML thủ công.
+**Answer:** JAXB is emitting XML **matching the old package's metadata**, not the v1 server contract. Compare the full QName inside `soap:Body`, the WSDL/XSD, and `@PayloadRoot`; regenerate from the right contract version rather than hand-patching XML prefixes.
 
-### 12.5. Tình huống E: SOAP Fault vì WS-Security
+### 12.5. Scenario E: SOAP Fault Due to WS-Security
 
-Một JAX-WS client gọi được port nhưng nhận Fault yêu cầu `wsse:Security`. Nhóm phát triển định thêm `@XmlElement(name="Security")` vào `CreateOrderRequestType`.
+A JAX-WS client invokes the port but receives a Fault requiring `wsse:Security`. The team considers adding `@XmlElement(name="Security")` to `CreateOrderRequestType`.
 
-**Câu hỏi:** Có đúng tầng xử lý không?
+**Question:** Is that the right layer?
 
-**Đáp án:** không. WS-Security thuộc **SOAP Header** và cơ chế bảo mật thông điệp; DTO request thuộc **SOAP Body** theo XSD. Cần cấu hình WS-Security trên client runtime hoặc interceptor phù hợp với WSDL/policy của đối tác. Đưa một field tên `Security` vào payload nghiệp vụ không tạo ra header SOAP hợp lệ và có thể làm sai contract.
+**Answer:** No. WS-Security belongs to the **SOAP Header** and message security stack; request DTOs belong to the **SOAP Body** per XSD. Configure WS-Security on the client runtime or via interceptors matching the partner's WSDL/policy. Adding a `Security` field inside the business payload does not create a valid SOAP Header and breaks the contract.
 
-## 13. Kiểm thử nào phân biệt được lỗi JAXB và lỗi proxy?
+## 13. Which Tests Distinguish JAXB Bugs from Proxy Bugs?
 
-Nên xây dựng hai nhóm kiểm thử độc lập rồi ghép thành kiểm thử tích hợp.
+Build two independent test groups, then combine them into integration tests.
 
-| Mức kiểm thử | Đầu vào | Điều quan sát | Thành phần đang được kiểm |
+| Test Level | Input | What Is Observed | Component Under Test |
 | --- | --- | --- | --- |
-| Marshal JAXB | Tạo `CreateOrderRequestType` + `JAXBElement` | XML root QName và các element/giá trị đúng. | JAXB annotations, ObjectFactory, context path. |
-| Unmarshal JAXB | XML hợp lệ theo contract | Đối tượng Java đúng kiểu/giá trị. | JAXB binding, namespace, kiểu dữ liệu. |
-| XSD validation | Payload XML mẫu | Valid/invalid theo facets, thứ tự và required fields. | XSD/schema validator, không phải network client. |
-| JAX-WS proxy invocation | Port và SOAP test server | SOAP Envelope, HTTP headers, SOAPAction, response/fault. | JAX-WS runtime + service/port mapping. |
-| Spring-WS template invocation | Template và SOAP test server | Payload, destination URI, header, interceptor, response. | `WebServiceTemplate`/`Jaxb2Marshaller`/sender. |
-| Integration contract | WSDL/XSD public + server + client | Gọi operation thành công hoặc Fault đúng hợp đồng. | Toàn bộ chuỗi tích hợp. |
-| Security compatibility | TLS/WS-Security test material | Header/signature/timestamp/trust được xử lý như thỏa thuận. | Client/server security stack, không phải DTO. |
+| JAXB Marshal | Build `CreateOrderRequestType` + `JAXBElement` | XML root QName and child elements/values are right. | JAXB annotations, `ObjectFactory`, context path. |
+| JAXB Unmarshal | Contract-valid XML | Java object has right types and values. | JAXB bindings, namespaces, data types. |
+| XSD Validation | Sample XML payloads | Valid/invalid per facets, order, and required fields. | XSD/schema validator, not the network client. |
+| JAX-WS Proxy Invocation | Port and SOAP test server | SOAP Envelope, HTTP headers, `SOAPAction`, response/fault. | JAX-WS runtime + service/port mapping. |
+| Spring-WS Template Invocation | Template and SOAP test server | Payload, destination URI, headers, interceptors, response. | `WebServiceTemplate`/`Jaxb2Marshaller`/sender. |
+| Integration Contract | Published WSDL/XSD + server + client | Operation succeeds or returns contract-compliant Fault. | Entire integration chain. |
+| Security Compatibility | TLS/WS-Security test material | Headers, signatures, timestamps, and trust behave per agreement. | Client/server security stack, not DTOs. |
 
-### 13.1. Test marshalling chỉ dùng JAXB
+### 13.1. JAXB-Only Marshalling Test
 
-Nếu có class sinh từ schema ở mục 2, một bài thử đơn giản:
+Assuming classes were generated from Section 2's schema, a simple test:
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -768,13 +768,13 @@ marshaller.marshal(root, writer);
 System.out.println(writer);
 ~~~
 
-Đoạn này giả định generated package chứa `ObjectFactory` và binding tương ứng; nó **không kết nối mạng**. Nếu muốn validation XSD, cấu hình `Schema` qua `marshaller.setSchema(...)` hoặc validate XML riêng bằng JAXP; marshalling bình thường chưa đủ chứng minh tất cả facets đã được kiểm tra.
+This snippet assumes the generated package contains `ObjectFactory` and matching bindings; it performs **no network calls**. To enforce XSD validation, attach a `Schema` via `marshaller.setSchema(...)` or validate XML separately via JAXP; plain marshalling does not verify all facets.
 
-Vì output là `StringWriter`, khai báo encoding trong XML do marshaller sinh không mô tả một file byte UTF-8 đã được ghi. Khi xuất qua HTTP/file, encoding ở transport/output stream và metadata phải nhất quán; sử dụng `StringWriter` không phải cách xác minh byte trên dây.
+Because output goes to a `StringWriter`, the XML encoding declaration written by the marshaller does not represent actual UTF-8 bytes written to a stream. When writing over HTTP or to disk, keep transport/stream encoding and metadata aligned; `StringWriter` alone does not verify wire bytes.
 
-### 13.2. Test lời gọi proxy/template ở cấp SOAP
+### 13.2. Testing Proxy/Template Calls at the SOAP Level
 
-Với môi trường thử nghiệm đáng tin cậy, quan sát **raw SOAP Envelope** và HTTP metadata:
+In a trusted test environment, inspect the **raw SOAP Envelope** and HTTP metadata:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -789,37 +789,33 @@ Với môi trường thử nghiệm đáng tin cậy, quan sát **raw SOAP Envel
 </soap:Envelope>
 ~~~
 
-Hãy kiểm tra: namespace của `Envelope` (SOAP 1.1), QName payload, text sau XML escaping, `Content-Type` và `SOAPAction` so WSDL, sau đó xem response/Fault. Một lỗi TLS handshake trước HTTP request không phải lỗi JAXB; một lỗi `Invalid XML character` khi marshal lại thường xảy ra trước khi gửi; một SOAP Fault về `MustUnderstand`/security có thể xảy ra sau khi server nhận request nhưng trước endpoint.
+Verify: `Envelope` namespace (SOAP 1.1), payload QName, XML-escaped text, `Content-Type`, and `SOAPAction` against the WSDL, then inspect responses/Faults. A TLS handshake failure before the HTTP request is not a JAXB bug; an `Invalid XML character` failure during marshalling occurs before sending; a `MustUnderstand`/security SOAP Fault occurs after the server receives the request yet before the endpoint runs.
 
-Đừng bật log nguyên văn production SOAP chứa thông tin nhận dạng, token hay chữ ký nếu chưa có kiểm soát; thay bằng dữ liệu giả và metadata đã được lọc.
+Never log raw production SOAP payloads containing PII, tokens, or signatures without proper controls; substitute synthetic data and sanitized metadata.
 
-## 14. Checklist khi tích hợp Spring-WS với client JAXB/JAX-WS
+## 14. Checklist for Integrating Spring-WS with JAXB/JAX-WS Clients
 
-| Câu hỏi | Trạng thái đạt |
+| Question | Passing State |
 | --- | --- |
-| Đâu là nguồn hợp đồng chính? | Có bản WSDL/XSD đã version và xác nhận với đối tác. |
-| Class này có phải DTO? | Chứa binding JAXB (`@XmlType`, `ObjectFactory`, `JAXBElement`), không đảm nhiệm HTTP invocation. |
-| Class này có phải JAX-WS service/SEI? | Có `@WebServiceClient`/`Service` hoặc `@WebService`/`@WebMethod` mô tả operation. |
-| Client chọn stack nào? | Dùng một cơ chế rõ ràng: Spring-WS template hoặc JAX-WS port. |
-| Các dependencies có đồng bộ không? | JAXB và JAX-WS tooling/runtime đúng hệ `javax` hay `jakarta` và đúng phiên bản ứng dụng. |
-| QName của request/response? | Namespace URI + local name đúng XSD/WSDL và `@PayloadRoot`. |
-| JAXB root được marshal ra sao? | Dùng `@XmlRootElement` hoặc `JAXBElement` theo output generator. |
-| Có kiểm tra XSD không? | Bật validation/contract tests khi cần; không nhầm JAXB unmarshal với XSD validation. |
-| Port/Template gửi đến đâu? | Đúng SOAP `soap:address` hoặc override URI của môi trường. |
-| SOAP binding đúng? | SOAP 1.1/1.2, `Content-Type`, SOAPAction, request/response wrapping phù hợp. |
-| Lỗi được xử lý ở đâu? | Phân biệt transport, marshal/unmarshal, schema validation, SOAP Fault, business error. |
-| Security có cấu hình riêng? | TLS/trust, WS-Security interceptor/runtime, header/timestamp/chữ ký được thử nghiệm. |
-| Generated code được bảo trì thế nào? | Tái sinh từ contract và binding customizations, không sửa tay trong source generated. |
+| What is the primary contract source? | Versioned WSDL/XSD confirmed with partners. |
+| Is this class a DTO? | Holds JAXB bindings (`@XmlType`, `ObjectFactory`, `JAXBElement`), never HTTP invocation. |
+| Is this class a JAX-WS service/SEI? | Carries `@WebServiceClient`/`Service` or `@WebService`/`@WebMethod` describing operations. |
+| Which client stack is used? | One explicit mechanism: Spring-WS template or JAX-WS port. |
+| Are dependencies aligned? | JAXB and JAX-WS tooling/runtime consistently use `javax` or `jakarta` matching the app version. |
+| Request/response QNames? | Namespace URI + local name match XSD/WSDL and `@PayloadRoot`. |
+| How are JAXB roots marshalled? | Uses `@XmlRootElement` or `JAXBElement` matching generator output. |
+| Is XSD checked? | Validation/contract tests enabled where required; never confuse JAXB unmarshalling with XSD validation. |
+| Where do Port/Template send? | Exact `soap:address` or environment-specific URI override. |
+| Right SOAP binding? | SOAP 1.1/1.2, `Content-Type`, `SOAPAction`, and request/response wrapping align. |
+| Where are errors handled? | Distinguishes transport, marshal/unmarshal, schema validation, SOAP Fault, and business errors. |
+| Is security configured separately? | TLS/trust, WS-Security interceptors/runtime, headers, timestamps, and signatures are tested. |
+| How is generated code maintained? | Regenerated from contracts and binding customizations; never hand-edited in generated sources. |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **JAXB DTO** được sinh từ cấu trúc XML của XSD: biểu diễn dữ liệu, kiểu và QName; nó **không phải** HTTP/SOAP client.
-- **JAX-WS `Service` + port proxy** được sinh từ WSDL cùng các JAXB classes: cung cấp API gọi operation, còn runtime quản lý SOAP/HTTP.
-- Với Spring-WS, có thể dùng **XJC-generated JAXB + `Jaxb2Marshaller` + `WebServiceTemplate`** để xây SOAP client mà không cần JAX-WS proxy; server dùng `@Endpoint`/`@PayloadRoot`.
-- **`ObjectFactory`/`JAXBElement`** thường xác định root element khi class JAXB không có `@XmlRootElement`. Cần xem output generate thực tế trước khi marshal/cast.
-- **`javax` và `jakarta`** phải nhất quán giữa tool, generated classes, runtime; riêng các Java SE API như `javax.xml.namespace.QName` vẫn giữ tên `javax`.
-- **SOAP Fault, schema validation, TLS và WS-Security** thuộc các tầng khác nhau; chọn công cụ và chẩn đoán theo tầng giúp tích hợp hợp đồng doanh nghiệp ổn định.
-
-
-
-
+- **JAXB DTOs** are generated from XSD XML structures: they model data, types, and QNames, and are **not** HTTP/SOAP clients.
+- **JAX-WS `Service` + port proxies** are generated from WSDL alongside JAXB classes: they provide an operation-calling API while the runtime manages SOAP/HTTP.
+- With Spring-WS, you can pair **XJC-generated JAXB + `Jaxb2Marshaller` + `WebServiceTemplate`** to build SOAP clients without JAX-WS proxies; servers use `@Endpoint`/`@PayloadRoot`.
+- **`ObjectFactory`/`JAXBElement`** normally supplies the root element when a JAXB class lacks `@XmlRootElement`. Always inspect actual generated output before marshalling or casting.
+- **`javax` and `jakarta`** must stay consistent across tools, generated classes, and runtime; standard Java SE APIs such as `javax.xml.namespace.QName` keep their `javax` names.
+- **SOAP Faults, schema validation, TLS, and WS-Security** reside at distinct layers; picking tools and diagnosing issues by layer keeps enterprise contract integrations reliable.

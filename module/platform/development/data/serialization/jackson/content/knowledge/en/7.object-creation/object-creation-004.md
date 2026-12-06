@@ -1,14 +1,14 @@
-# Gắn tên tham số constructor với thuộc tính JSON
+# Binding Constructor Parameters to JSON Properties
 
-Một class Java không nhất thiết phải có constructor không tham số và setter để Jackson tạo object. Với class bất biến, dữ liệu thường được đưa vào qua constructor: mỗi tham số nhận một giá trị, sau đó constructor gán giá trị vào các field final.
+A Java class does not have to provide a no-argument constructor and setters for Jackson to construct an object. For immutable classes, data is usually supplied through a constructor: each parameter receives a value, and the constructor assigns those values to final fields.
 
-Để thực hiện việc này, Jackson cần biết tham số constructor nào tương ứng với thuộc tính JSON nào. Annotation @JsonCreator xác định constructor hoặc factory method được dùng để tạo object; @JsonProperty gắn tên thuộc tính JSON với từng tham số. Khi tên Java và tên JSON khác nhau, annotation này tạo ra mối liên hệ rõ ràng giữa hai phía.
+To do this, Jackson needs to know which constructor parameter corresponds to which JSON property. The @JsonCreator annotation identifies the constructor or factory method used to instantiate the object; @JsonProperty binds a JSON property name to each parameter. When Java names and JSON names differ, this annotation establishes a clear link between the two sides.
 
-Đây là kỹ thuật quan trọng khi ánh xạ JSON vào DTO bất biến, value object, record hoặc các kiểu không cho phép thay đổi trạng thái sau khi tạo.
+This is a key technique when mapping JSON into immutable DTOs, value objects, records, or types that disallow state changes after creation.
 
-## 1. Vì sao Jackson cần biết tên tham số constructor?
+## 1. Why Does Jackson Need to Know Constructor Parameter Names?
 
-Giả sử JSON đầu vào là:
+Suppose the input JSON is:
 
 ~~~json
 {
@@ -17,7 +17,7 @@ Giả sử JSON đầu vào là:
 }
 ~~~
 
-Trong Java, ta muốn dùng tên thuộc tính theo quy ước camelCase:
+In Java, we want to use camelCase property names:
 
 ~~~java
 public final class CustomerRequest {
@@ -39,18 +39,18 @@ public final class CustomerRequest {
 }
 ~~~
 
-Constructor yêu cầu hai giá trị, nhưng JSON lại dùng customer_id và display_name. Jackson cần xác định:
+The constructor requires two values, while JSON uses customer_id and display_name. Jackson needs to determine:
 
-- Tham số customerId nhận giá trị từ thuộc tính customer_id.
-- Tham số displayName nhận giá trị từ thuộc tính display_name.
+- The customerId parameter receives its value from the customer_id property.
+- The displayName parameter receives its value from the display_name property.
 
-Jackson không thể chỉ dựa vào thứ tự các thuộc tính trong JSON. JSON object không yêu cầu thứ tự field cố định, vì vậy client có thể gửi display_name trước customer_id mà kết quả vẫn phải giống nhau.
+Jackson cannot rely solely on the order of properties in JSON. JSON objects do not enforce a fixed field order, so a client may send display_name before customer_id and the result must still be identical.
 
-Nếu không có thông tin tên tham số hoặc annotation creator phù hợp, Jackson có thể không tìm được cách gọi constructor và báo lỗi kiểu không có creator phù hợp hoặc không xác định được tên property cho tham số.
+Without parameter-name information or appropriate creator annotations, Jackson may fail to find a way to call the constructor and report an error that no suitable creator exists or that the property name for a parameter cannot be determined.
 
-## 2. Dùng @JsonCreator và @JsonProperty
+## 2. Using @JsonCreator and @JsonProperty
 
-Cách tường minh và dễ kiểm soát nhất là đánh dấu constructor bằng @JsonCreator và đánh dấu từng tham số bằng @JsonProperty.
+The most explicit and controllable approach is to mark the constructor with @JsonCreator and annotate each parameter with @JsonProperty.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -81,13 +81,13 @@ public final class CustomerRequest {
 }
 ~~~
 
-@JsonCreator(mode = JsonCreator.Mode.PROPERTIES) cho Jackson biết constructor này được gọi bằng cách lấy từng giá trị từ thuộc tính của JSON object.
+@JsonCreator(mode = JsonCreator.Mode.PROPERTIES) tells Jackson this constructor is invoked by extracting individual values from the properties of a JSON object.
 
-@JsonProperty("customer_id") trên tham số constructor xác định tên field đầu vào tương ứng. Tên tham số Java có thể là customerId, nhưng tên trên JSON vẫn là customer_id.
+@JsonProperty("customer_id") on the constructor parameter defines the corresponding input field name. The Java parameter name can be customerId, while the JSON name stays customer_id.
 
-Các annotation trên getter xác định tên thuộc tính khi serialize object trở lại JSON. Việc khai báo rõ cả hai chiều làm hợp đồng dễ đọc và tránh phụ thuộc vào quy tắc đặt tên mặc định.
+The annotations on getters determine the property names when serializing the object back to JSON. Declaring both directions explicitly keeps the contract readable and avoids relying on default naming rules.
 
-Đọc JSON:
+Reading JSON:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -103,25 +103,25 @@ CustomerRequest request =
     mapper.readValue(json, CustomerRequest.class);
 ~~~
 
-Ghi lại JSON:
+Writing JSON back:
 
 ~~~java
 String output = mapper.writeValueAsString(request);
 ~~~
 
-Kết quả dùng lại tên wire customer_id và display_name như đã khai báo.
+The output reuses the declared wire names customer_id and display_name.
 
-## 3. @JsonCreator xác định cách tạo object
+## 3. @JsonCreator Determines How Objects Are Created
 
-@JsonCreator có các chế độ chính:
+@JsonCreator has these primary modes:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| PROPERTIES | Lấy các thuộc tính từ JSON object và truyền từng giá trị vào tham số constructor hoặc factory method. |
-| DELEGATING | Chuyển toàn bộ giá trị JSON gốc cho một tham số của creator. |
-| DEFAULT | Để Jackson áp dụng quy tắc suy luận mặc định dựa trên creator và metadata. |
+| PROPERTIES | Extracts properties from a JSON object and passes each value to a constructor or factory method parameter. |
+| DELEGATING | Passes the entire root JSON value to a single creator parameter. |
+| DEFAULT | Lets Jackson apply default inference rules based on the creator and metadata. |
 
-Với constructor nhiều tham số, chế độ PROPERTIES thường là lựa chọn rõ ràng:
+For multi-parameter constructors, PROPERTIES mode is usually the clearest choice:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -134,7 +134,7 @@ public CustomerRequest(
 }
 ~~~
 
-JSON tương ứng là một object có các thuộc tính:
+The corresponding JSON is an object with properties:
 
 ~~~json
 {
@@ -143,13 +143,13 @@ JSON tương ứng là một object có các thuộc tính:
 }
 ~~~
 
-Jackson tìm từng property theo tên rồi gọi constructor với các giá trị đã ánh xạ. Thứ tự thuộc tính trong JSON không quyết định thứ tự tham số constructor.
+Jackson matches each property by name and invokes the constructor with the mapped values. Property order in JSON does not determine constructor parameter order.
 
-### Property-based creator và delegating creator khác nhau
+### Property-Based Creators and Delegating Creators Differ
 
-Một constructor có một tham số vẫn có thể có hai ý nghĩa khác nhau.
+A single-parameter constructor can still have two distinct meanings.
 
-Nếu constructor nhận một object JSON có thuộc tính value:
+If the constructor expects a JSON object containing a value property:
 
 ~~~java
 public final class CustomerCodeRequest {
@@ -168,13 +168,13 @@ public final class CustomerCodeRequest {
 }
 ~~~
 
-JSON đầu vào phải có dạng:
+Input JSON must look like:
 
 ~~~json
 { "value": "CUS-100" }
 ~~~
 
-Nếu constructor nhận trực tiếp một chuỗi JSON:
+If the constructor receives a JSON string directly:
 
 ~~~java
 public final class CustomerCode {
@@ -192,43 +192,43 @@ public final class CustomerCode {
 }
 ~~~
 
-JSON đầu vào có dạng:
+Input JSON looks like:
 
 ~~~json
 "CUS-100"
 ~~~
 
-Ở chế độ DELEGATING, Jackson đưa toàn bộ root value vào tham số duy nhất. Ở chế độ PROPERTIES, Jackson tìm property trong object rồi truyền giá trị của property đó vào tham số.
+In DELEGATING mode, Jackson passes the entire root value into the sole parameter. In PROPERTIES mode, Jackson looks up the property inside an object and passes that property's value to the parameter.
 
-Khi constructor chỉ có một tham số, hãy chọn mode theo hình dạng JSON mà hợp đồng yêu cầu. Việc ghi rõ mode giúp tránh phụ thuộc vào quy tắc suy luận có thể khác giữa các phiên bản hoặc cấu hình.
+When a constructor has only one parameter, choose the mode matching the JSON shape required by the contract. Specifying mode explicitly avoids relying on inference rules that can vary across versions or configurations.
 
-## 4. Tên tham số Java và tên thuộc tính JSON không bắt buộc giống nhau
+## 4. Java Parameter Names and JSON Property Names Do Not Have to Match
 
-Tên tham số constructor là tên trong mã nguồn Java. Tên thuộc tính JSON là tên wire mà hai hệ thống trao đổi. Hai tên này có thể khác nhau:
+The constructor parameter name is the name in Java source code. The JSON property name is the wire name exchanged between two systems. These two names can differ:
 
-| Tham số Java | Thuộc tính JSON |
+| Java Parameter | JSON Property |
 |---|---|
 | customerId | customer_id |
 | displayName | display_name |
 | createdAt | created_at |
 | orderNumber | order_no |
 
-@JsonProperty cho phép công bố tên JSON ổn định mà không phải đổi tên biến Java hoặc tên field trong domain model.
+@JsonProperty lets you publish a stable JSON name without renaming Java variables or domain model fields.
 
-Điều này đặc biệt hữu ích khi:
+This is especially helpful when:
 
-- API cũ dùng snake_case nhưng code Java dùng camelCase.
-- Tên JSON là một phần hợp đồng công khai và không thể tùy ý đổi.
-- Domain model có tên nội bộ khác với thuật ngữ bên ngoài.
-- Một ứng dụng tích hợp với hệ thống có quy tắc đặt tên riêng.
+- A legacy API uses snake_case while Java code uses camelCase.
+- JSON names are part of a public contract and cannot be changed arbitrarily.
+- The domain model uses internal names different from external terminology.
+- An application integrates with a system that has its own naming conventions.
 
-Có thể dùng @JsonNaming hoặc naming strategy toàn cục để chuyển đổi quy tắc tên, ví dụ camelCase sang snake_case. Tuy nhiên, @JsonProperty phù hợp khi một thuộc tính có tên wire cụ thể cần được giữ ổn định.
+You can use @JsonNaming or a global naming strategy to transform naming conventions, such as camelCase to snake_case. However, @JsonProperty is better suited when a specific property needs a fixed wire name.
 
-Nếu cần chấp nhận nhiều tên cũ khi đọc nhưng chỉ phát ra một tên chuẩn khi ghi, có thể xem xét @JsonAlias trên thuộc tính. Alias chủ yếu hỗ trợ deserialization; tên chuẩn khi serialize vẫn được quyết định bởi property chính.
+If you need to accept multiple legacy names on read while emitting only one canonical name on write, consider @JsonAlias on the property. Aliases primarily support deserialization; the canonical serialization name is still governed by the primary property.
 
-## 5. Không phụ thuộc vào thứ tự thuộc tính JSON
+## 5. Do Not Depend on JSON Property Order
 
-JSON object là tập hợp các cặp tên và giá trị. Hai nội dung sau tương đương về mặt cấu trúc:
+A JSON object is a collection of name-value pairs. The following two payloads are structurally equivalent:
 
 ~~~json
 {
@@ -244,17 +244,17 @@ JSON object là tập hợp các cặp tên và giá trị. Hai nội dung sau t
 }
 ~~~
 
-Với property-based creator, Jackson gắn giá trị theo tên property. Cả hai input đều phải tạo ra cùng một object.
+With a property-based creator, Jackson binds values by property name. Both inputs must produce the same object.
 
-Đây là lý do không nên thiết kế constructor binding theo suy nghĩ “tham số thứ nhất lấy giá trị đầu tiên trong JSON, tham số thứ hai lấy giá trị thứ hai”. JSON object không phải một danh sách positional arguments.
+That is why you should not design constructor binding around the idea that "the first parameter takes the first value in JSON, the second parameter takes the second value". A JSON object is not a positional argument list.
 
-Tên property phải khớp với hợp đồng. Nếu JSON gửi customerId trong khi constructor chờ customer_id, Jackson không tự coi hai tên đó là một nếu không có naming strategy hoặc alias phù hợp.
+Property names must match the contract. If JSON sends customerId while the constructor expects customer_id, Jackson will not treat them as equivalent without a matching naming strategy or alias.
 
-## 6. Suy luận tên tham số từ metadata của Java
+## 6. Inferring Parameter Names from Java Metadata
 
-Không phải lúc nào cũng cần ghi @JsonProperty cho mọi tham số. Java có thể lưu tên tham số trong bytecode khi biên dịch với tùy chọn -parameters. Jackson có module hỗ trợ đọc metadata này: jackson-module-parameter-names.
+You do not always have to put @JsonProperty on every parameter. Java can store parameter names in bytecode when compiled with the -parameters option. Jackson provides a module to read this metadata: jackson-module-parameter-names.
 
-Khai báo dependency, để BOM đang dùng quản lý phiên bản:
+Declare the dependency, letting your BOM manage the version:
 
 ~~~groovy
 dependencies {
@@ -262,7 +262,7 @@ dependencies {
 }
 ~~~
 
-Bật lưu tên tham số khi biên dịch bằng Gradle:
+Enable retaining parameter names during compilation in Gradle:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -270,7 +270,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Đăng ký module:
+Register the module:
 
 ~~~java
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
@@ -281,7 +281,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Sau đó, tên tham số có thể được suy ra từ constructor:
+Parameter names can then be inferred from the constructor:
 
 ~~~java
 public final class CustomerRequest {
@@ -296,23 +296,23 @@ public final class CustomerRequest {
 }
 ~~~
 
-Trong ví dụ này, tên wire mặc định tương ứng là customerId và displayName, trừ khi naming strategy hoặc annotation khác thay đổi cách đặt tên.
+In this example, the default wire names are customerId and displayName, unless a naming strategy or other annotations alter the naming.
 
-Có ba điều kiện cần phân biệt:
+Three conditions must be distinguished:
 
-1. Compiler phải giữ tên tham số bằng -parameters.
-2. Module parameter names phải có trên classpath và được đăng ký hoặc được framework phát hiện theo cấu hình.
-3. Jackson phải xác định constructor là creator phù hợp; ghi rõ @JsonCreator làm ý định này tường minh.
+1. The compiler must retain parameter names via -parameters.
+2. The parameter-names module must be on the classpath and registered or auto-discovered by the framework configuration.
+3. Jackson must identify the constructor as a valid creator; writing @JsonCreator explicitly makes this intent clear.
 
-Nếu thiếu -parameters, reflection có thể chỉ trả về tên dạng arg0, arg1 thay vì tên trong source. Module không thể khôi phục tên đã bị mất khỏi bytecode.
+Without -parameters, reflection may only return synthetic names like arg0 and arg1 instead of source names. The module cannot recover names stripped from bytecode.
 
-Suy luận tên tham số thuận tiện khi tên Java và tên JSON giống nhau. Khi tên wire khác tên Java hoặc là hợp đồng cần ổn định độc lập với quá trình biên dịch, @JsonProperty tường minh thường an toàn hơn.
+Parameter-name inference is convenient when Java names and JSON names match. When wire names differ from Java names or represent a contract that must stay independent of compilation settings, explicit @JsonProperty is generally safer.
 
-## 7. Constructor binding với Java record
+## 7. Constructor Binding with Java Records
 
-Record được thiết kế để biểu diễn dữ liệu bất biến. Các thành phần record đồng thời xác định state, accessor và canonical constructor.
+Records are designed to represent immutable data. Record components simultaneously define state, accessors, and the canonical constructor.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -323,11 +323,11 @@ public record CustomerRequest(
 ) {}
 ~~~
 
-Jackson hỗ trợ Java record từ dòng Jackson 2.12 trở lên. Với phiên bản hỗ trợ record, Jackson có thể sử dụng canonical constructor và tên record component để tạo object.
+Jackson supports Java records starting from the Jackson 2.12 line. In versions supporting records, Jackson can use the canonical constructor and record component names to instantiate objects.
 
-Khi tên component trùng tên JSON, annotation có thể không cần thiết. Khi wire name khác component name, @JsonProperty giúp ánh xạ rõ ràng.
+When component names match JSON names, annotations may be unnecessary. When wire names differ from component names, @JsonProperty makes the mapping explicit.
 
-Đọc JSON:
+Reading JSON:
 
 ~~~java
 CustomerRequest request = mapper.readValue(
@@ -341,15 +341,15 @@ CustomerRequest request = mapper.readValue(
 );
 ~~~
 
-Record giảm lượng code constructor và accessor, nhưng nguyên tắc binding không thay đổi: Jackson vẫn cần biết cách ánh xạ các property JSON vào tham số canonical constructor.
+Records reduce constructor and accessor boilerplate, while the binding principle stays the same: Jackson still needs to know how to map JSON properties to canonical constructor parameters.
 
-Khi dùng Jackson cũ hơn 2.12, không nên giả định record được hỗ trợ như các phiên bản mới. Hãy kiểm tra phiên bản thực tế và nâng cấp cả bộ dependency theo BOM phù hợp nếu cần.
+When using Jackson older than 2.12, do not assume records are supported the same way as in newer versions. Check your actual version and upgrade the full dependency set via the appropriate BOM if needed.
 
-## 8. Xử lý tham số bị thiếu và giá trị null
+## 8. Handling Missing Parameters and Null Values
 
-Gắn tên tham số với property chỉ giải quyết việc ánh xạ. Nó không tự xác định dữ liệu có hợp lệ hay không.
+Binding parameter names to properties only solves mapping. It does not automatically verify whether data is valid.
 
-Ví dụ JSON thiếu display_name:
+For example, JSON missing display_name:
 
 ~~~json
 {
@@ -357,7 +357,7 @@ Ví dụ JSON thiếu display_name:
 }
 ~~~
 
-Và JSON có display_name nhưng giá trị null:
+And JSON with display_name set to null:
 
 ~~~json
 {
@@ -366,12 +366,12 @@ Và JSON có display_name nhưng giá trị null:
 }
 ~~~
 
-Hai trường hợp khác nhau:
+These two cases differ:
 
-- **Thiếu property**: producer không gửi trường.
-- **Null**: producer gửi trường và giá trị của nó là null.
+- **Missing property**: the producer omitted the field.
+- **Null**: the producer sent the field with a null value.
 
-Có thể đánh dấu creator property là bắt buộc:
+You can mark creator properties as required:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -387,9 +387,9 @@ public CustomerRequest(
 }
 ~~~
 
-required = true thể hiện yêu cầu property phải xuất hiện đối với creator property. Cấu hình FAIL_ON_MISSING_CREATOR_PROPERTIES cũng có thể được dùng để yêu cầu các creator property không bị thiếu.
+required = true expresses that the property must be present for a creator property. FAIL_ON_MISSING_CREATOR_PROPERTIES can also be used to require creator properties not be omitted.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -397,13 +397,13 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Việc property có xuất hiện nhưng mang null là một quy tắc khác. Có thể xem xét FAIL_ON_NULL_CREATOR_PROPERTIES hoặc @JsonSetter(nulls = Nulls.FAIL) tùy cách mô hình hóa và phiên bản Jackson. Với giá trị chuỗi, validation như @NotBlank còn kiểm tra cả chuỗi rỗng hoặc chỉ chứa khoảng trắng.
+Having a property present with null is a separate rule. You can consider FAIL_ON_NULL_CREATOR_PROPERTIES or @JsonSetter(nulls = Nulls.FAIL) depending on modeling and Jackson version. For string values, validation such as @NotBlank also checks empty or whitespace-only strings.
 
-Jackson tạo object không có nghĩa dữ liệu đã hợp lệ theo nghiệp vụ. Nếu customerId không được rỗng, cần validation rõ ràng ở tầng phù hợp, ví dụ Bean Validation hoặc kiểm tra trong constructor/domain model.
+Jackson constructing an object does not mean the data is business-valid. If customerId must not be blank, perform explicit validation at the proper layer—for instance via Bean Validation or checks inside the constructor or domain model.
 
-## 9. Constructor nhiều tham số, constructor overload và factory method
+## 9. Multi-Parameter Constructors, Overloaded Constructors, and Factory Methods
 
-Một class có thể có nhiều constructor:
+A class may have multiple constructors:
 
 ~~~java
 public final class Money {
@@ -421,9 +421,9 @@ public final class Money {
 }
 ~~~
 
-Khi deserialize, Jackson cần biết constructor nào là creator. Nếu có nhiều constructor, không nên để việc chọn constructor phụ thuộc vào suy luận không rõ ràng.
+During deserialization, Jackson must know which constructor is the creator. When multiple constructors exist, do not leave constructor selection to ambiguous inference.
 
-Đánh dấu constructor phù hợp:
+Annotate the intended constructor:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -436,7 +436,7 @@ public Money(
 }
 ~~~
 
-Hoặc dùng static factory method:
+Or use a static factory method:
 
 ~~~java
 public final class Money {
@@ -458,13 +458,13 @@ public final class Money {
 }
 ~~~
 
-Factory method hữu ích khi việc tạo object cần kiểm tra điều kiện, chuẩn hóa giá trị hoặc che giấu constructor. Jackson gọi phương thức được đánh dấu để nhận object.
+Factory methods are useful when object creation needs condition checks, value normalization, or hiding the constructor. Jackson invokes the annotated method to obtain the object.
 
-Không đánh dấu nhiều creator cạnh tranh cho cùng một kiểu nếu Jackson không thể phân biệt rõ. Nếu có nhiều cách biểu diễn JSON hợp lệ, hãy thiết kế creator và mode rõ ràng, rồi kiểm tra từng dạng input bằng test.
+Do not annotate multiple competing creators for the same type if Jackson cannot distinguish them unambiguously. If multiple valid JSON representations exist, design creators and modes explicitly and test each input format.
 
-## 10. Naming strategy và alias
+## 10. Naming Strategies and Aliases
 
-Một mapper có thể dùng naming strategy để chuyển tên property Java sang tên JSON:
+A mapper can apply a naming strategy to translate Java property names into JSON names:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -472,11 +472,11 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Với kiểu Java có thuộc tính customerId, naming strategy có thể tạo tên JSON customer_id.
+For a Java type with a customerId property, the naming strategy can produce the JSON name customer_id.
 
-Khi tham số constructor dựa trên tên suy luận, naming strategy cũng tham gia quá trình xác định tên property theo cấu hình mapper. Nếu hợp đồng yêu cầu một tên đặc biệt hoặc không theo quy tắc chung, khai báo @JsonProperty trực tiếp trên tham số creator giúp ý định rõ ràng hơn.
+When constructor parameters rely on inferred names, the naming strategy also participates in determining property names according to mapper configuration. If the contract demands a special name or one outside the general rule, declaring @JsonProperty directly on the creator parameter clarifies intent.
 
-Nếu cần đọc cả tên cũ và tên mới trong giai đoạn chuyển đổi, có thể dùng alias:
+If both old and new names must be accepted during a transition, use an alias:
 
 ~~~java
 public record CustomerRequest(
@@ -486,17 +486,17 @@ public record CustomerRequest(
 ) {}
 ~~~
 
-Trong ví dụ này, customer_id là tên chuẩn để serialize; customerId là tên bổ sung được chấp nhận khi deserialize. Chỉ thêm alias khi hợp đồng cần hỗ trợ producer cũ. Nếu giữ alias vô thời hạn, ứng dụng sẽ phải tiếp tục hỗ trợ nhiều dạng payload hơn.
+In this example, customer_id is the canonical name used for serialization; customerId is an extra name accepted during deserialization. Add aliases only when the contract requires supporting older producers. Leaving aliases indefinitely forces the application to continue supporting multiple payload shapes.
 
-## 11. Kiểm tra constructor binding bằng unit test
+## 11. Verifying Constructor Binding with Unit Tests
 
-Test nên kiểm tra ít nhất ba điều:
+Tests should verify at least three things:
 
-- Tên JSON khác tên tham số Java vẫn được ánh xạ đúng.
-- Thứ tự property trong object không ảnh hưởng đến kết quả.
-- Serialize lại dùng tên wire đã công bố.
+- JSON names differing from Java parameter names still map accurately.
+- Property order in the object does not affect the result.
+- Re-serialization uses the published wire names.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -551,33 +551,32 @@ class CustomerRequestTest {
 }
 ~~~
 
-Ví dụ dùng record để test ngắn gọn; Jackson cần phiên bản có hỗ trợ record. Với class thông thường, giữ nguyên nguyên tắc: đánh dấu creator và từng tham số, sau đó kiểm tra getter hoặc property output.
+The example uses a record for concise tests; Jackson requires a version supporting records. For regular classes, apply the same principle: annotate the creator and each parameter, then assert getters or serialized output properties.
 
-Nếu class có constructor overload, hãy bổ sung test xác nhận đúng creator được gọi. Nếu có tham số bắt buộc hoặc không cho phép null, hãy test riêng trường bị thiếu và trường null để bảo đảm chính sách được thực thi.
+If a class has overloaded constructors, add tests verifying that the intended creator is invoked. If parameters are required or disallow null, add separate tests for missing fields and null fields to confirm the policy is enforced.
 
-## 12. Khi gặp lỗi Jackson không tạo được object
+## 12. Troubleshooting When Jackson Cannot Create an Object
 
-Một số thông báo thường gặp:
+Common error messages include:
 
-- Cannot construct instance ... no Creators, like default constructor, exist: Jackson không tìm thấy creator phù hợp để tạo object.
-- Argument ... has no property name: constructor có nhiều tham số nhưng Jackson không biết tên property để gắn với từng tham số.
-- Missing required creator property: JSON thiếu một property được đánh dấu bắt buộc hoặc cấu hình reader yêu cầu.
-- ValueInstantiationException: constructor hoặc factory method được gọi nhưng phát sinh exception trong quá trình tạo object.
+- Cannot construct instance ... no Creators, like default constructor, exist: Jackson could not find a suitable creator to instantiate the object.
+- Argument ... has no property name: a multi-parameter constructor lacks property names for Jackson to bind each parameter.
+- Missing required creator property: JSON is missing a property marked required or enforced by reader configuration.
+- ValueInstantiationException: the constructor or factory method was called but threw an exception during instantiation.
 
-Cách xử lý nên bắt đầu từ nguyên nhân cụ thể:
+Troubleshooting should start from the specific cause:
 
-1. Xác định JSON đầu vào có đúng hình dạng object hoặc scalar mà creator mong đợi không.
-2. Kiểm tra @JsonCreator đã đánh dấu đúng constructor hoặc factory method chưa.
-3. Kiểm tra từng tham số có @JsonProperty đúng tên wire chưa.
-4. Nếu dựa vào tên tham số tự suy luận, xác nhận compiler có -parameters và module parameter names đã được đăng ký.
-5. Kiểm tra constructor có ném exception do validation hoặc dữ liệu không hợp lệ không.
-6. Kiểm tra phiên bản Jackson và module hỗ trợ đang dùng có tương thích không.
+1. Verify whether input JSON has the object or scalar shape expected by the creator.
+2. Check whether @JsonCreator is placed on the right constructor or factory method.
+3. Check whether each parameter has @JsonProperty with the right wire name.
+4. If relying on inferred parameter names, confirm the compiler has -parameters and the parameter-names module is registered.
+5. Check whether the constructor throws an exception due to validation or invalid data.
+6. Verify that the Jackson version and supporting modules in use are compatible.
 
-Không nên thêm constructor không tham số và setter chỉ để làm biến mất lỗi nếu mục tiêu thiết kế là class bất biến. Hãy xác định creator là phần của hợp đồng deserialize và cấu hình nó một cách tường minh.
+Do not add a no-arg constructor and setters just to silence an error if the design goal is an immutable class. Treat the creator as part of the deserialization contract and configure it explicitly.
 
-## Kết luận
+## Conclusion
 
-Jackson có thể tạo object bất biến bằng cách gọi constructor hoặc factory method. @JsonCreator xác định creator được chọn, còn @JsonProperty gắn từng tham số với tên thuộc tính JSON. Nhờ đó, tên Java có thể khác tên wire và việc ánh xạ không phụ thuộc thứ tự field trong JSON object.
+Jackson can construct immutable objects by calling a constructor or factory method. @JsonCreator designates the chosen creator, while @JsonProperty maps each parameter to a JSON property name. As a result, Java names can differ from wire names and mapping does not depend on field order in the JSON object.
 
-Khi tên tham số được suy luận từ bytecode, cần lưu metadata bằng -parameters và đăng ký ParameterNamesModule; với hợp đồng công khai hoặc tên wire khác quy ước Java, annotation tường minh thường dễ kiểm soát hơn. Hãy kiểm tra cả dữ liệu thiếu, null, constructor overload và JSON serialize ngược để bảo đảm hai chiều trao đổi nhất quán.
-
+When parameter names are inferred from bytecode, retain metadata via -parameters and register ParameterNamesModule; for public contracts or wire names differing from Java conventions, explicit annotations are generally easier to control. Test missing data, nulls, overloaded constructors, and round-trip serialization to ensure both exchange directions stay consistent.

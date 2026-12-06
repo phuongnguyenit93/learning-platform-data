@@ -1,45 +1,45 @@
-# Quản lý chính sách xác thực endpoint, CORS và kênh truy cập production
+# Managing Endpoint Authentication Policies, CORS, and Production Access Channels
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Bảo mật  
-> **Mục tiêu:** Thiết kế đường truy cập an toàn cho Backstage bằng cách kết hợp authentication, authorization, endpoint auth policy, CORS và network ingress. Bài học hướng dẫn phân loại các kênh truy cập từ trình duyệt, backend plugin, CI/CD và operator; cấu hình CORS đúng origin; bảo vệ endpoint trong New Backend System; và triển khai portal production sau reverse proxy/TLS.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Security  
+> **Objective:** Design secure access paths for Backstage by combining authentication, authorization, endpoint auth policies, CORS, and network ingress. This lesson explains how to classify access channels from browsers, backend plugins, CI/CD, and operators; configure CORS with exact origins; protect endpoints in the New Backend System; and deploy a production portal behind a reverse proxy/TLS.
 
-## 1. Backstage cần được đặt trong một ranh giới tin cậy rõ ràng
+## 1. Backstage Must Sit Within Clear Trust Boundaries
 
-Backstage là developer portal có thể truy cập nhiều nguồn dữ liệu nội bộ: Software Catalog, SCM, CI/CD, cloud, Kubernetes, tài liệu kỹ thuật và hệ thống quản trị. Một người dùng đăng nhập có thể nhìn thấy dữ liệu hoặc kích hoạt thao tác mà họ không thể gọi trực tiếp ở từng hệ thống nguồn.
+Backstage is a developer portal capable of accessing multiple internal data sources: Software Catalog, SCM, CI/CD, cloud, Kubernetes, technical documentation, and administrative systems. An authenticated user may view data or trigger actions they cannot invoke directly against each source system.
 
-Vì vậy, bảo mật portal phải bảo vệ cả ba lớp:
+Therefore, portal security must protect all three layers:
 
-- **Danh tính và quyền:** xác định caller là ai, token có hợp lệ không và caller được phép làm gì.
-- **Đường truy cập HTTP:** endpoint nào được gọi từ trình duyệt, service hoặc bên ngoài; origin nào được browser đọc response.
-- **Ranh giới mạng production:** chỉ cho traffic cần thiết đi qua ingress/reverse proxy, giới hạn đường vào backend và bảo vệ dịch vụ phụ trợ.
+- **Identity and privileges:** identify who the caller is, verify token validity, and check what the caller is allowed to do.
+- **HTTP access paths:** which endpoints can be called from browsers, services, or external callers; which origins browsers are allowed to read responses from.
+- **Production network boundaries:** permit only necessary traffic through ingress/reverse proxies, restrict backend entry points, and protect supporting services.
 
-Backstage được thiết kế để chạy trong một môi trường được bảo vệ. Threat model của dự án giả định external user không có quyền truy cập trực tiếp vào instance. Một reverse proxy có authentication, VPN hoặc lớp access gateway như AWS ALB, GCP IAP hay Cloudflare Access có thể là lớp bảo vệ bổ sung.
+Backstage is designed to run in a protected environment. The project's threat model assumes external users do not have direct access to the instance. An authenticating reverse proxy, VPN, or access gateway such as AWS ALB, GCP IAP, or Cloudflare Access provides an additional protective layer.
 
-Không xem màn hình Sign In là ranh giới mạng. Cần bảo vệ endpoint và hạ tầng ngay cả khi người dùng chưa tải giao diện portal.
+Never treat the Sign In screen as a network boundary. Endpoints and infrastructure must be protected even before users load the portal UI.
 
-## 2. Phân biệt authentication, authorization, CORS và network access
+## 2. Distinguishing Authentication, Authorization, CORS, and Network Access
 
-Bốn cơ chế thường bị nhầm lẫn:
+Four mechanisms are frequently confused:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 | --- | --- | --- |
-| Authentication | Caller là ai? Credential có hợp lệ không? | OIDC sign-in, Backstage user token, service token |
-| Authorization | Caller được phép làm hành động nào trên resource nào? | User có quyền tạo production deployment không? |
-| CORS | JavaScript từ browser origin nào được đọc response cross-origin? | Portal tại https://portal.example.com gọi API ở origin khác |
-| Network access | Kết nối có được phép tới host/port/service không? | Ingress public, backend service private, database chỉ nhận kết nối nội bộ |
+| Authentication | Who is the caller? Are credentials valid? | OIDC sign-in, Backstage user token, service token |
+| Authorization | Which actions may the caller perform on which resources? | Is the user allowed to create a production deployment? |
+| CORS | Which browser origins' JavaScript may read cross-origin responses? | Portal at `https://portal.example.com` calling an API at another origin |
+| Network access | Are connections allowed to a host/port/service? | Public ingress, private backend service, internal-only database |
 
-CORS không xác thực caller và không thay thế permission policy. Một request từ curl, server-to-server client hoặc script ngoài browser không bị browser CORS enforcement chặn. Ngược lại, một request có CORS hợp lệ vẫn có thể bị Backstage trả 401 hoặc 403.
+CORS does not authenticate callers and does not replace permission policies. Requests from `curl`, server-to-server clients, or non-browser scripts are not blocked by browser CORS enforcement. Conversely, a CORS-compliant request can still receive `401` or `403` from Backstage.
 
-Network policy/firewall quyết định ai có thể kết nối tới backend. Authentication và authorization quyết định caller đã kết nối được phép làm gì. Production cần cả hai lớp.
+Network policies/firewalls decide who can connect to the backend. Authentication and authorization decide what connected callers are permitted to do. Production requires both layers.
 
-## 3. Hiểu default authentication policy của New Backend System
+## 3. Understanding the New Backend System Default Authentication Policy
 
-New Backend System của Backstage áp dụng default auth policy cho HTTP route: request phải có credential Backstage hợp lệ và mặc định chấp nhận user hoặc service credentials, không chấp nhận limited access token cho route thông thường.
+The Backstage New Backend System applies a default auth policy to HTTP routes: requests must carry valid Backstage credentials and by default accept user or service credentials, rejecting limited access tokens on standard routes.
 
-Điều này giúp các backend plugin mới được bảo vệ ngay cả khi router không tự viết middleware kiểm tra token. Plugin đăng ký route qua coreServices.httpRouter; framework thực hiện authentication policy trước khi request đến handler.
+This protects new backend plugins even when routers do not write manual token-checking middleware. Plugins register routes via `coreServices.httpRouter`; the framework enforces the authentication policy before requests reach handlers.
 
-Có thể vô hiệu hóa hành vi mặc định bằng cấu hình:
+Default behavior can be disabled via configuration:
 
 ~~~yaml
 backend:
@@ -47,24 +47,24 @@ backend:
     dangerouslyDisableDefaultAuthPolicy: true
 ~~~
 
-Không bật cờ này trong production. Khi tắt, request không xác thực có thể đi tới plugin và mỗi plugin phải tự chịu trách nhiệm bảo vệ toàn bộ route. Việc vô hiệu hóa cũng ảnh hưởng đến token service-to-service giữa các plugin.
+Never enable this flag in production. When disabled, unauthenticated requests can reach plugins and every plugin becomes responsible for guarding all of its routes. Disabling it also affects service-to-service tokens between plugins.
 
-Ứng dụng dùng backend cũ hoặc plugin chưa được migrate có thể có hành vi khác. Kiểm tra phiên bản Backstage và mô hình backend thực tế trước khi kết luận một route đã được bảo vệ.
+Applications using the legacy backend or unmigrated plugins may behave differently. Verify your Backstage version and actual backend model before concluding a route is protected.
 
-## 4. Cấu hình sign-in provider và danh tính người dùng
+## 4. Configuring Sign-In Providers and User Identities
 
-Backstage hỗ trợ nhiều authentication provider như GitHub, GitLab, Google, Microsoft, Okta và OIDC. Provider có thể dùng để đăng nhập Backstage hoặc cấp quyền truy cập tài nguyên bên thứ ba. Hai mục đích này có thể dùng chung provider nhưng là hai luồng khác nhau.
+Backstage supports multiple authentication providers such as GitHub, GitLab, Google, Microsoft, Okta, and OIDC. Providers can be used to sign in to Backstage or grant delegated access to third-party resources. Both purposes may share a provider yet operate as separate flows.
 
-Một cấu hình production cần:
+A production configuration requires:
 
-- Chọn provider doanh nghiệp phù hợp với identity provider của tổ chức.
-- Cấu hình callback/redirect URL chính xác theo origin mà người dùng truy cập.
-- Dùng sign-in resolver ánh xạ danh tính provider sang một Backstage User entity ổn định.
-- Chỉ bật các provider thực sự cần dùng.
-- Lưu client secret bằng environment/secret manager.
-- Kiểm tra user entity và membership trước khi dựa vào ownership trong Catalog.
+- Selecting an enterprise provider aligned with the organization's identity provider.
+- Configuring exact callback/redirect URLs matching the origin users visit.
+- Using a sign-in resolver mapping provider identities to stable Backstage User entities.
+- Enabling only genuinely required providers.
+- Storing client secrets via environment variables/secret managers.
+- Verifying User entities and memberships before relying on Catalog ownership.
 
-Ví dụ cấu hình khung cho provider GitHub:
+Example skeleton config for the GitHub provider:
 
 ~~~yaml
 auth:
@@ -76,9 +76,9 @@ auth:
         clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
 ~~~
 
-Đây mới là phần cấu hình provider; cần cài auth backend module và cấu hình sign-in resolver theo tài liệu của provider. Không dùng email hoặc tên hiển thị làm định danh duy nhất nếu tổ chức có immutable subject/ID phù hợp hơn.
+This covers only provider configuration; install the auth backend module and configure the sign-in resolver per the provider documentation. Do not use email or display name as the sole identifier when the organization has an immutable subject/ID.
 
-Guest provider chỉ phù hợp cho local development hoặc môi trường demo cô lập. Tắt guest ở production:
+The guest provider is suitable only for local development or isolated demo environments. Disable guest in production:
 
 ~~~yaml
 auth:
@@ -86,13 +86,13 @@ auth:
     guest: null
 ~~~
 
-Nếu guest login còn bật, nhiều người có thể dùng chung một danh tính guest và các quyết định ownership/permission sẽ mất ý nghĩa.
+If guest login remains enabled, multiple users share a single guest identity and ownership/permission decisions lose meaning.
 
-## 5. Bảo vệ endpoint bằng httpRouter auth policy
+## 5. Protecting Endpoints with `httpRouter` Auth Policies
 
-Plugin đăng ký router dưới prefix /api/<pluginId>. Auth policy khai báo path tương đối với router của plugin, không bao gồm prefix /api/<pluginId>.
+Plugins register routers under `/api/<pluginId>`. Auth policies declare paths relative to the plugin's router, excluding the `/api/<pluginId>` prefix.
 
-Ví dụ chỉ mở endpoint health công khai:
+Example exposing only a public health endpoint:
 
 ~~~typescript
 import {
@@ -123,15 +123,15 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Endpoint đầy đủ là /api/deployment/health. Những route còn lại vẫn giữ default auth policy. Path trong addAuthPolicy phải khớp route, bao gồm placeholder như /:id nếu có.
+The full endpoint is `/api/deployment/health`. All remaining routes retain the default auth policy. The `path` in `addAuthPolicy` must match the route, including placeholders such as `/:id` if present.
 
-Chỉ mở route không chứa dữ liệu nhạy cảm và không thực hiện thao tác thay đổi. Health check công khai nên trả trạng thái tối thiểu như {"status":"ok"}; không trả environment variables, database URL, version secret, cấu hình plugin hoặc thông tin nội bộ.
+Expose only routes containing no sensitive data and performing no mutations. Public health checks should return minimal status such as `{"status":"ok"}`; never return environment variables, database URLs, version secrets, plugin configs, or internal info.
 
-## 6. Khi nào dùng user-cookie cho endpoint?
+## 6. When to Use `user-cookie` on Endpoints
 
-Một số route hiếm gặp cần browser lấy static resource bằng cookie chứa limited user access token. Ví dụ TechDocs có thể dùng luồng phục vụ tài nguyên tĩnh theo danh tính user.
+Some rare routes require browsers to fetch static resources using a cookie carrying a limited user access token. For instance, TechDocs uses cookie-based flows to serve static assets scoped to user identity.
 
-Khai báo policy cụ thể:
+Declare the explicit policy:
 
 ~~~typescript
 httpRouter.addAuthPolicy({
@@ -140,7 +140,7 @@ httpRouter.addAuthPolicy({
 });
 ~~~
 
-Khi lấy credential cho route này, code phải cho phép limited access token:
+When retrieving credentials for this route, code must allow limited access tokens:
 
 ~~~typescript
 const credentials = await httpAuth.credentials(request, {
@@ -148,17 +148,17 @@ const credentials = await httpAuth.credentials(request, {
 });
 ~~~
 
-Đừng bật user-cookie cho API nghiệp vụ thông thường. Limited token chỉ chứng minh user identity ở mức giới hạn; nó không phải full access token. Nếu endpoint không có nhu cầu cookie-based access, giữ default policy yêu cầu user/service credential.
+Do not enable `user-cookie` for standard business APIs. A limited token proves user identity at a restricted level; it is not a full access token. If an endpoint has no cookie-based requirement, keep the default policy requiring user/service credentials.
 
-Cookie-based access cũng cần đánh giá SameSite, Secure, CSRF và origin. CORS không phải cơ chế chống CSRF.
+Cookie-based access must also evaluate `SameSite`, `Secure`, CSRF, and origins. CORS is not a CSRF defense.
 
-## 7. Authentication chưa đồng nghĩa với quyền nghiệp vụ
+## 7. Authentication Does Not Equal Business Authorization
 
-Default auth policy xác nhận caller có credential hợp lệ. Nó không tự suy ra rằng mọi user đều được phép tạo deployment, xóa entity hoặc đọc mọi tài nguyên.
+The default auth policy confirms the caller holds a valid credential. It does not imply every user is allowed to create deployments, delete entities, or read all resources.
 
-Threat model Backstage lưu ý user nội bộ đã đăng nhập thường có quyền truy cập rộng nếu tổ chức không cấu hình permission framework. Khi cần kiểm soát chi tiết, bật permission framework và yêu cầu từng plugin kiểm tra permission phù hợp.
+The Backstage Threat Model notes that authenticated internal users typically hold broad read/action access unless an organization configures the Permission Framework. When granular control is needed, enable the Permission Framework and require plugins to enforce appropriate permissions.
 
-Ví dụ kiểm tra permission trước khi tạo deployment:
+Example checking permissions before creating a deployment:
 
 ~~~typescript
 const credentials = await httpAuth.credentials(request);
@@ -177,34 +177,34 @@ if (decision.result !== AuthorizeResult.ALLOW) {
 await deploymentService.create(input);
 ~~~
 
-Với quyền phụ thuộc resource, dùng resource permission/policy phù hợp để kiểm tra Component, environment hoặc ownership cụ thể. Không chỉ kiểm tra nút Deploy có hiển thị ở frontend hay không; caller có thể gọi API trực tiếp.
+For resource-dependent rights, use resource permissions/policies to check specific Components, environments, or ownership. Never rely solely on whether a Deploy button renders on the frontend; callers can hit APIs directly.
 
-Để sử dụng permission framework, bật permission backend và cài policy của tổ chức:
+To use the Permission Framework, enable the permission backend and install the organization's policy:
 
 ~~~yaml
 permission:
   enabled: true
 ~~~
 
-Việc bật framework không tự tạo quyền cho mọi plugin. Plugin cần khai báo permission tương ứng, gọi permission service ở backend và kết hợp policy/resource rules của tổ chức.
+Enabling the framework does not automatically grant or restrict permissions in every plugin. Plugins must declare corresponding permissions, invoke the backend permission service, and combine them with organizational policy/resource rules.
 
-spec.owner của Catalog giúp xác định trách nhiệm phần mềm, nhưng bản thân field này không tự cấp quyền runtime. Plugin phải thực thi authorization dựa trên permission policy và resource data.
+Catalog's `spec.owner` identifies software responsibility, yet the field itself grants no runtime privileges. Plugins must enforce authorization using permission policies and resource data.
 
-## 8. Kênh backend-to-backend và service-to-service
+## 8. Backend-to-Backend and Service-to-Service Channels
 
-Các plugin chạy trong New Backend System có cơ chế service-to-service auth. Khi plugin gọi plugin khác và sử dụng auth/httpAuth service, Backstage tự phát hành token service được ký và xác minh bằng public key của plugin nhận. Cấu hình thông thường không cần chia sẻ một static token chung giữa mọi plugin.
+Plugins running in the New Backend System include built-in service-to-service auth. When one plugin calls another using the `auth`/`httpAuth` services, Backstage automatically issues signed service tokens verified using the target plugin's public key. Standard configurations do not require sharing a single static token across all plugins.
 
-Giữ cơ chế này bật. Không tắt default auth policy để tránh xử lý credential trong một plugin; hãy inject coreServices.auth và coreServices.httpAuth và truyền credential theo API của Backstage.
+Keep this mechanism enabled. Do not disable the default auth policy to bypass credential handling in a plugin; inject `coreServices.auth` and `coreServices.httpAuth` and pass credentials using Backstage APIs.
 
-Khi một backend plugin gọi plugin khác thay mặt user, framework có thể chuyển user identity trong limited token được bọc trong service token của caller. Plugin nhận chỉ nên chấp nhận limited user token ở endpoint cần chức năng đó.
+When a backend plugin calls another plugin on a user's behalf, the framework can carry user identity in a limited token wrapped within the caller's service token. The receiving plugin should accept limited user tokens only on endpoints needing that behavior.
 
-Đừng chuyển tiếp tùy tiện token đầy đủ của user tới một hệ thống ngoài. Dùng OAuth delegated access hoặc credential service riêng theo đúng phạm vi được cấp.
+Never forward a user's full token arbitrarily to an external system. Use OAuth delegated access or a dedicated credential service scoped to exact grants.
 
-## 9. Cấp quyền cho CI/CD, webhook và external automation
+## 9. Authorizing CI/CD, Webhooks, and External Automation
 
-External caller như CI/CD pipeline, webhook hoặc công cụ vận hành không dùng cơ chế plugin-to-plugin nội bộ. Backstage hỗ trợ backend.auth.externalAccess với static token hoặc JWKS.
+External callers such as CI/CD pipelines, webhooks, or operational tools do not use internal plugin-to-plugin auth. Backstage supports `backend.auth.externalAccess` with static tokens or JWKS.
 
-Ví dụ static token chỉ được phép gọi Events plugin:
+Example static token restricted strictly to the Events plugin:
 
 ~~~yaml
 backend:
@@ -218,9 +218,9 @@ backend:
           - plugin: events
 ~~~
 
-Token phải đủ dài, ngẫu nhiên, lưu trong secret manager và có kế hoạch rotation. subject là tên nhận diện caller trong credentials object.
+Tokens must be long, random, stored in a secret manager, and rotated on schedule. `subject` identifies the caller inside the credentials object.
 
-Có thể dùng JWKS khi bên gọi phát hành JWT:
+JWKS can be used when the caller issues JWTs:
 
 ~~~yaml
 backend:
@@ -236,21 +236,21 @@ backend:
           - plugin: events
 ~~~
 
-Luôn khai báo accessRestrictions theo plugin cần gọi. Nếu bỏ phần này, access method có thể có quyền gọi mọi plugin. Không dùng một token CI/CD duy nhất với quyền quản trị toàn portal.
+Always declare `accessRestrictions` scoped to the target plugin. Omitting this allows the access method to call every plugin. Never use a single CI/CD token holding portal-wide administrative privileges.
 
-## 10. Phân loại các kênh truy cập production
+## 10. Classifying Production Access Channels
 
-| Kênh | Danh tính/credential | Quy tắc |
+| Channel | Identity/credential | Rules |
 | --- | --- | --- |
-| Người dùng truy cập UI | OIDC/SAML/OAuth sign-in và Backstage user token | Resolver ánh xạ user đúng; permission kiểm soát hành động |
-| Frontend gọi backend plugin | Backstage token được Fetch API gắn vào request | Endpoint giữ default auth; kiểm tra permission nếu cần |
-| Plugin gọi plugin | Service token do Backstage phát hành | Giữ service-to-service auth mặc định |
-| CI/CD hoặc webhook | Static token hoặc JWT/JWKS | externalAccess giới hạn plugin và subject |
-| Health probe | Không cần credential nếu được mở có chủ đích | Chỉ trả trạng thái tối thiểu |
-| Operator/admin | SSO/VPN/access gateway và quyền quản trị riêng | Tách quyền vận hành khỏi quyền user thông thường |
-| Upstream API qua proxy | Backstage credential và/hoặc credential upstream | Giới hạn method, header, target và quyền caller |
+| User accessing UI | OIDC/SAML/OAuth sign-in and Backstage user token | Resolver maps user accurately; permissions control actions |
+| Frontend calling backend plugin | Backstage token attached by Fetch API | Endpoint retains default auth; checks permissions as needed |
+| Plugin calling plugin | Backstage-issued service token | Keep default service-to-service auth enabled |
+| CI/CD or webhook | Static token or JWT/JWKS | `externalAccess` restricts plugin and subject |
+| Health probe | Unauthenticated only if intentionally exposed | Return minimal status only |
+| Operator/admin | SSO/VPN/access gateway and separate admin roles | Separate operational privileges from normal user privileges |
+| Upstream API via proxy | Backstage credential and/or upstream credential | Restrict methods, headers, targets, and caller permissions |
 
-Mỗi kênh cần owner, credential rotation, logging và giới hạn quyền riêng. Không tái sử dụng token của CI/CD cho browser hoặc dùng credential của GitHub integration làm danh tính người dùng Backstage.
+Every channel requires an owner, credential rotation, logging, and scoped privileges. Never reuse CI/CD tokens in browsers or treat GitHub integration credentials as Backstage user identities.
 
 ~~~mermaid
 flowchart LR
@@ -262,24 +262,24 @@ flowchart LR
   API --> Data["Database / cache / internal APIs"]
 ~~~
 
-## 11. CORS là gì và khi nào Backstage cần CORS?
+## 11. What Is CORS and When Does Backstage Need It?
 
-CORS (Cross-Origin Resource Sharing) là cơ chế browser kiểm tra JavaScript từ một origin có được đọc response của origin khác hay không.
+CORS (Cross-Origin Resource Sharing) is a browser mechanism checking whether JavaScript from one origin may read responses from another origin.
 
-Origin gồm scheme, host và port. Ví dụ hai địa chỉ sau là hai origin khác nhau:
+An origin consists of scheme, host, and port. For example, these two addresses are distinct origins:
 
-- https://portal.example.com
-- https://api.example.com
+- `https://portal.example.com`
+- `https://api.example.com`
 
-Ngay cả khi cùng domain gốc, khác subdomain hoặc port vẫn là cross-origin. Nếu frontend và backend được reverse proxy phục vụ dưới cùng origin, browser không cần CORS cho các request đó.
+Even on the same root domain, differing subdomains or ports are cross-origin. If frontend and backend are served under the same origin behind a reverse proxy, browsers do not require CORS for those requests.
 
-CORS middleware phản hồi các header như Access-Control-Allow-Origin, Access-Control-Allow-Methods và Access-Control-Allow-Credentials. Với request cần preflight, browser gửi OPTIONS trước request thực tế để hỏi server có chấp nhận origin, method và headers hay không.
+CORS middleware responds with headers such as `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Credentials`. For requests requiring preflight, the browser sends `OPTIONS` ahead of the actual request to ask whether the server permits the origin, method, and headers.
 
-CORS không chặn client server-to-server, không thay firewall và không thay authentication. Một request bị browser chặn đọc response vẫn có thể đã tới server và gây side effect nếu API thiết kế sai.
+CORS does not block server-to-server clients, replace firewalls, or replace authentication. A request whose response is blocked from being read by the browser may still have reached the server and triggered side effects if the API is poorly designed.
 
-## 12. Cấu hình backend.cors cho frontend và backend khác origin
+## 12. Configuring `backend.cors` for Cross-Origin Frontend and Backend
 
-Ví dụ frontend chạy tại https://portal.example.com và backend API chạy tại https://api.example.com:
+Example with frontend at `https://portal.example.com` and backend API at `https://api.example.com`:
 
 ~~~yaml
 app:
@@ -293,15 +293,15 @@ backend:
     credentials: true
 ~~~
 
-origin phải là origin thực của frontend mà người dùng mở trong browser, không phải URL có path như /catalog. Dùng HTTPS cho production.
+`origin` must be the exact frontend origin users open in their browser, never a URL containing a path such as `/catalog`. Use HTTPS in production.
 
-credentials: true chỉ bật khi browser cần gửi credential theo chế độ credentials, thường là cookie/session hoặc HTTP authentication. Nếu không cần cross-origin credential, không bật chỉ để “cho chắc”. Khi bật credentials, không dùng wildcard origin *; browser yêu cầu origin cụ thể.
+Enable `credentials: true` only when the browser must send credentials under credentialed mode—typically cookies/sessions or HTTP authentication. If cross-origin credentials are unnecessary, do not enable it "just in case." When `credentials` is enabled, never use wildcard origin `*`; browsers require a specific origin.
 
-Danh sách methods cần khớp với HTTP method mà frontend thực sự gọi. CORS config là cấu hình backend-level, áp dụng cho các route backend theo cấu hình của instance.
+The `methods` list should match HTTP methods the frontend actually invokes. CORS config is backend-level, applying to backend routes per instance configuration.
 
-## 13. CORS cho local development và same-origin production
+## 13. CORS for Local Development vs. Same-Origin Production
 
-Trong local development, frontend và backend thường chạy ở hai port:
+In local development, frontend and backend commonly run on separate ports:
 
 ~~~yaml
 app:
@@ -315,9 +315,9 @@ backend:
     credentials: true
 ~~~
 
-Đây là cấu hình phát triển cục bộ. Không copy http://localhost:3000 thành cấu hình production.
+This is a local development configuration. Never copy `http://localhost:3000` into production config.
 
-Một kiến trúc production đơn giản hơn là reverse proxy phục vụ frontend và API dưới cùng origin:
+A simpler production architecture uses a reverse proxy serving frontend and API under the same origin:
 
 ~~~text
 Browser
@@ -332,29 +332,29 @@ Ingress / Reverse proxy
                                   +--> PostgreSQL / Redis / internal APIs
 ~~~
 
-Trong mô hình same-origin, frontend gọi /api/... cùng origin và thường không cần cấu hình CORS. Nếu cần tách origin vì kiến trúc, cấu hình allowlist cụ thể như phần trước.
+In a same-origin model, the frontend calls same-origin `/api/...` and normally needs no CORS configuration. If architecture mandates separate origins, configure explicit allowlists as shown above.
 
-## 14. CORS với credential: tránh wildcard và origin phản chiếu
+## 14. CORS with Credentials: Avoid Wildcards and Origin Reflection
 
-Nếu response có Access-Control-Allow-Credentials: true, không trả Access-Control-Allow-Origin: *. Browser sẽ từ chối expose response cho JavaScript. Hãy chỉ định origin cụ thể.
+If a response sets `Access-Control-Allow-Credentials: true`, never return `Access-Control-Allow-Origin: *`. Browsers refuse to expose responses to JavaScript in that case. Specify exact origins instead.
 
-Các sai lầm thường gặp:
+Common mistakes:
 
-- Cho phép mọi origin trong khi endpoint trả dữ liệu user-specific.
-- Bật credentials nhưng dùng wildcard.
-- Đặt origin có path hoặc dấu slash cuối không khớp với origin thực tế.
-- Để cả ingress và Backstage cùng thêm các CORS header khác nhau.
-- Tự thêm Access-Control-Allow-Origin bằng middleware riêng nhưng quên xử lý preflight.
-- Mở CORS để chữa lỗi 401/403 vốn là lỗi authentication/authorization.
-- Coi CORS là lớp bảo vệ API khỏi curl hoặc automation.
+- Allowing all origins when endpoints return user-specific data.
+- Enabling credentials alongside wildcards.
+- Setting origins with paths or trailing slashes that mismatch actual origins.
+- Having both ingress and Backstage emit conflicting CORS headers.
+- Adding `Access-Control-Allow-Origin` in custom middleware while forgetting preflight handling.
+- Opening CORS to fix `401`/`403` errors that are actually authentication/authorization failures.
+- Treating CORS as an API defense against `curl` or automation.
 
-Nên chọn một lớp chịu trách nhiệm phát CORS header, thường là Backstage backend hoặc gateway. Tránh cấu hình trùng ở cả hai nơi nếu không có thiết kế rõ ràng.
+Designate a single layer responsible for emitting CORS headers—typically either the Backstage backend or the gateway. Avoid duplicate configuration in both places without an explicit design.
 
-## 15. Thiết kế base URL và reverse proxy production
+## 15. Designing Production Base URLs and Reverse Proxies
 
-app.baseUrl là URL người dùng thực sự nhìn thấy khi mở portal. backend.baseUrl là URL frontend dùng để gọi backend. Nếu dùng một hostname qua ingress, hai giá trị có thể cùng origin; nếu tách frontend/backend, chúng sẽ khác nhau.
+`app.baseUrl` is the URL users actually see when opening the portal. `backend.baseUrl` is the URL the frontend uses to call the backend. When using one hostname via ingress, both values share the same origin; when splitting frontend/backend, they differ.
 
-Ví dụ same-origin:
+Same-origin example:
 
 ~~~yaml
 app:
@@ -367,9 +367,9 @@ backend:
     port: 7007
 ~~~
 
-Ingress chuyển / tới frontend và /api/* tới backend. Backend port 7007 chỉ được mở trong private network/service mesh; không expose trực tiếp ra Internet chỉ vì process bind 0.0.0.0.
+Ingress routes `/` to frontend and `/api/*` to backend. Backend port `7007` is open only inside the private network/service mesh; never expose it directly to the Internet just because the process binds `0.0.0.0`.
 
-Với split-origin:
+Split-origin example:
 
 ~~~yaml
 app:
@@ -386,36 +386,36 @@ backend:
     credentials: true
 ~~~
 
-Đăng ký callback URL của auth provider theo URL public thực tế và bảo đảm app.baseUrl khớp origin người dùng nhìn thấy. Nếu callback origin sai, sign-in có thể thất bại với lỗi origin không được phép.
+Register auth provider callback URLs using the real public URL and ensure `app.baseUrl` matches the origin users see. If callback origins mismatch, sign-in can fail with disallowed-origin errors.
 
-## 16. TLS, proxy headers và trustProxy
+## 16. TLS, Proxy Headers, and `trustProxy`
 
-Production nên kết thúc TLS tại ingress/load balancer hoặc reverse proxy được quản lý. Dùng HTTPS cho cả browser-facing origin và kết nối giữa các thành phần theo chính sách mạng của tổ chức.
+Production should terminate TLS at a managed ingress/load balancer or reverse proxy. Enforce HTTPS for browser-facing origins and inter-component traffic per organizational network policy.
 
-Reverse proxy thường truyền Host, X-Forwarded-Proto và thông tin client. Backstage có thể cần backend.trustProxy để nhận diện client IP đúng khi rate limiting sau proxy:
+Reverse proxies commonly pass `Host`, `X-Forwarded-Proto`, and client metadata. Backstage may need `backend.trustProxy` to identify accurate client IPs for rate limiting behind a proxy:
 
 ~~~yaml
 backend:
   trustProxy: true
 ~~~
 
-Chỉ bật trustProxy khi backend chỉ nhận traffic từ proxy đáng tin cậy và proxy ghi đè các forwarded headers theo cấu hình an toàn. Nếu backend còn truy cập trực tiếp từ mạng không tin cậy, client có thể giả mạo forwarded headers và làm sai IP-based rate limit hoặc URL detection.
+Enable `trustProxy` only when the backend receives traffic strictly from trusted proxies and proxies overwrite forwarded headers securely. If the backend remains directly reachable from untrusted networks, clients can spoof forwarded headers and bypass IP-based rate limits or distort URL detection.
 
-Ở tầng ingress, cấu hình HSTS và các security header phù hợp với domain. Không chuyển tiếp request HTTP không mã hóa tới một endpoint production có thể nhận credential nếu hạ tầng cho phép bắt buộc HTTPS.
+At the ingress tier, configure HSTS and security headers appropriate for the domain. Never forward unencrypted HTTP requests to production endpoints handling credentials when infrastructure allows enforcing HTTPS.
 
-## 17. Bảo vệ proxy plugin và upstream credentials
+## 17. Protecting the Proxy Plugin and Upstream Credentials
 
-Backstage proxy plugin có thể giúp frontend gọi API bên ngoài qua backend, đặc biệt khi upstream không hỗ trợ CORS hoặc chỉ truy cập được từ mạng nội bộ. Proxy không nên trở thành cổng mở tới mọi hệ thống.
+The Backstage proxy plugin enables the frontend to call external APIs via the backend, especially when upstreams lack CORS support or are reachable only from internal networks. The proxy must not become an open gateway to every internal system.
 
-Mỗi endpoint proxy có credentials:
+Each proxy endpoint specifies `credentials`:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| require | Mặc định; caller phải có Backstage user/service credential, credential không được forward tới upstream |
-| forward | Caller phải xác thực; credential Backstage được forward tới upstream |
-| dangerously-allow-unauthenticated | Không yêu cầu Backstage credential; target tự chịu trách nhiệm xác thực |
+| `require` | Default; caller needs Backstage user/service credentials, which are not forwarded upstream |
+| `forward` | Caller must authenticate; Backstage credentials are forwarded upstream |
+| `dangerously-allow-unauthenticated` | No Backstage credentials required; target handles authentication itself |
 
-Ví dụ endpoint read-only:
+Read-only endpoint example:
 
 ~~~yaml
 proxy:
@@ -426,15 +426,15 @@ proxy:
       allowedMethods: [GET]
 ~~~
 
-Giới hạn allowedMethods và allowedHeaders theo nhu cầu. Không cho phép forward Authorization hoặc Cookie nếu không cần.
+Restrict `allowedMethods` and `allowedHeaders` to actual needs. Do not permit forwarding `Authorization` or `Cookie` unless required.
 
-Đặc biệt cẩn trọng khi cấu hình header upstream cố định như service token. Nếu mọi người có thể gọi proxy endpoint, họ có thể sử dụng credential được gắn vào request upstream. Với API nhạy cảm, nên viết backend plugin có authorization theo caller và resource thay vì inject token quyền rộng vào proxy.
+Exercise extreme caution when configuring fixed upstream headers such as service tokens. Anyone permitted to call the proxy endpoint exercises the credential attached to upstream requests. For sensitive APIs, write a backend plugin enforcing per-caller and per-resource authorization instead of injecting broad tokens into the proxy.
 
-## 18. Content Security Policy và CORS giải quyết hai hướng khác nhau
+## 18. Content Security Policy and CORS Solve Opposite Directions
 
-CORS kiểm soát browser có được đọc response từ origin khác. Content Security Policy (CSP) kiểm soát trang Backstage được phép tải script, ảnh, kết nối, frame và tài nguyên từ đâu.
+CORS controls whether browsers may read responses from other origins. Content Security Policy (CSP) controls where the Backstage page itself may load scripts, images, connections, frames, and assets from.
 
-Backstage cấu hình CSP ở backend.csp, theo format Helmet:
+Backstage configures CSP under `backend.csp`, following Helmet format:
 
 ~~~yaml
 backend:
@@ -444,13 +444,13 @@ backend:
     frame-src: ['https://video.example.com']
 ~~~
 
-Chỉ thêm host cần thiết. Nếu plugin cần gọi API mới, hãy bổ sung origin có chủ đích vào connect-src và kiểm tra cả CORS của upstream. Không mở rộng script-src với unsafe-inline hoặc unsafe-eval để chữa lỗi tải tài nguyên khi chưa hiểu nguyên nhân.
+Add only required hosts. When a plugin must call a new API, explicitly add its origin to `connect-src` and verify upstream CORS too. Never loosen `script-src` with `unsafe-inline` or `unsafe-eval` to fix asset loading issues without understanding the root cause.
 
-CSP không thay authentication/authorization và cũng không thay network egress policy của backend.
+CSP does not replace authentication/authorization, nor does it replace backend network egress policies.
 
-## 19. Rate limiting và chống lạm dụng endpoint
+## 19. Rate Limiting and Endpoint Abuse Prevention
 
-Backstage có rate limiting ở HTTP router service. Có thể bật toàn cục hoặc giới hạn theo plugin:
+Backstage includes rate limiting in the HTTP router service. It can be enabled globally or tuned per plugin:
 
 ~~~yaml
 backend:
@@ -464,7 +464,7 @@ backend:
         incomingRequestLimit: 50
 ~~~
 
-Mặc định rate-limit counters có thể nằm trong memory theo từng backend instance. Khi chạy nhiều replica và cần quota chia sẻ, cấu hình store dùng chung như Redis:
+By default, rate-limit counters reside in memory per backend instance. When running multiple replicas and shared quotas are needed, configure a shared store such as Redis:
 
 ~~~yaml
 backend:
@@ -475,76 +475,76 @@ backend:
       connection: ${REDIS_URL}
 ~~~
 
-Chọn giới hạn dựa trên traffic thật, API tốn tài nguyên và năng lực upstream. Health check, webhook, search và endpoint tạo resource có thể cần policy khác nhau.
+Set limits based on real traffic patterns, resource-heavy APIs, and upstream capacity. Health checks, webhooks, search, and resource-creation endpoints may warrant distinct policies.
 
-Rate limiting trong Backstage không thay WAF, DDoS protection hoặc giới hạn kết nối ở ingress. Nếu backend đứng sau proxy, chỉ tin proxy đã được cấu hình; nếu không, client IP có thể bị giả mạo.
+Backstage rate limiting does not replace WAFs, DDoS protection, or ingress connection limits. When behind a proxy, trust only properly configured proxies; otherwise client IPs can be spoofed.
 
-## 20. Bảo vệ frontend bundle và cấu hình công khai
+## 20. Protecting Frontend Bundles and Public Configuration
 
-Default auth policy bảo vệ backend route trong New Backend System, nhưng frontend bundle không tự được bảo vệ khỏi tải xuống. Bundle chứa code frontend đã build và các tài nguyên tĩnh; không đặt secret, private key, client secret hoặc token trong frontend config.
+The default auth policy protects backend routes in the New Backend System, yet frontend bundles are not automatically protected from download. Bundles contain built frontend code and static assets; never place secrets, private keys, client secrets, or tokens in frontend configuration.
 
-Nếu cần chỉ user đã xác thực mới tải main frontend bundle, Backstage có public entry point để tách bundle đăng nhập khỏi bundle chính. Tính năng này hiện là Experimental và cần dùng app backend cùng cấu hình tương ứng.
+If only authenticated users may download the main frontend bundle, Backstage offers a public entry point separating the sign-in bundle from the main bundle. This feature is currently Experimental and requires the app backend with corresponding configuration.
 
-app.publicConfig có thể giới hạn config được inject vào public entry point. Đây là lọc cấu hình frontend công khai, không phải kho bí mật. Mọi giá trị frontend nhận được đều phải được xem là có thể bị người dùng xem.
+`app.publicConfig` can restrict which configuration keys are injected into the public entry point. This filters public frontend config, not a secret vault. Everything delivered to the frontend must be assumed readable by users.
 
-## 21. Quản lý secret và cấu hình theo môi trường
+## 21. Managing Secrets and Per-Environment Configuration
 
-Tách cấu hình local, staging và production. Có thể dùng app-config.production.yaml hoặc cơ chế config deployment để mỗi môi trường có URL, provider, CORS và database tương ứng.
+Separate local, staging, and production configurations. Use `app-config.production.yaml` or deployment config management so each environment receives its own URLs, providers, CORS, and databases.
 
-Các nguyên tắc:
+Principles:
 
-- Lấy OAuth client secret, static token, database password và private key từ secret manager/environment.
-- Không commit secret vào Git, Docker image hoặc frontend config.
-- Giới hạn quyền của credential theo plugin/upstream cần truy cập.
-- Rotation token và key theo lịch, có owner và kế hoạch thay thế.
-- Không log Authorization, cookie, OAuth code, access token hoặc full request body.
-- Kiểm tra config sau khi merge các file môi trường; array config có thể bị thay thế hoàn toàn bởi file ưu tiên cao hơn.
-- Dùng yarn backstage-cli config:docs để xem config schema của đúng ứng dụng và các package đang cài.
+- Retrieve OAuth client secrets, static tokens, database passwords, and private keys from a secret manager/environment.
+- Never commit secrets to Git, Docker images, or frontend config.
+- Scope credentials to the specific plugins/upstreams they serve.
+- Rotate tokens and keys on schedule with clear owners and replacement plans.
+- Never log `Authorization`, cookies, OAuth codes, access tokens, or full request bodies.
+- Inspect merged configs across environment files; array configs can be completely replaced by higher-precedence files.
+- Run `yarn backstage-cli config:docs` to view config schemas for your exact app and installed packages.
 
-Không dùng một file local development làm cấu hình production mà không rà lại guest, CORS origin, database, proxy, provider và secret.
+Never reuse a local development config file in production without auditing guest login, CORS origins, databases, proxies, providers, and secrets.
 
-## 22. Monitoring và audit đường truy cập
+## 22. Monitoring and Auditing Access Paths
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-- Tỷ lệ request 401, 403, 429 và 5xx theo plugin/route.
-- Số request public vào endpoint được mở unauthenticated.
-- Auth provider callback failure và lỗi origin mismatch.
-- CORS preflight failure theo origin/method.
-- Rate limit rejection và upstream latency.
-- External access token subject, plugin đích và kết quả authorization.
-- Thay đổi cấu hình auth, permission, ingress và proxy endpoint.
+- Rates of `401`, `403`, `429`, and `5xx` responses per plugin/route.
+- Public request volume to unauthenticated endpoints.
+- Auth provider callback failures and origin mismatch errors.
+- CORS preflight failures by origin/method.
+- Rate-limit rejections and upstream latency.
+- External access token subjects, target plugins, and authorization outcomes.
+- Configuration changes to auth, permissions, ingress, and proxy endpoints.
 
-Log nên ghi request ID, plugin ID, route, actor/subject, status code và thời gian xử lý. Không ghi token hoặc cookie. Với thao tác nhạy cảm như tạo/xóa deployment, lưu audit event ở nơi bền vững theo retention policy.
+Logs should record request ID, plugin ID, route, actor/subject, status code, and duration. Never log tokens or cookies. For sensitive actions such as creating/deleting deployments, store audit events durably per retention policy.
 
-## 23. Troubleshooting lỗi xác thực, CORS và production ingress
+## 23. Troubleshooting Authentication, CORS, and Production Ingress Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to verify |
 | --- | --- | --- |
-| API trả 401 | Thiếu token, token hết hạn hoặc route yêu cầu credential | Kiểm tra Authorization, auth provider và default auth policy |
-| API trả 403 | Đã xác thực nhưng permission policy từ chối | Kiểm tra permission và resource rule |
-| Health check trả 401 | Chưa khai báo public auth policy hoặc sai path | So khớp route tương đối với addAuthPolicy |
-| Sign-in báo origin không được phép | app.baseUrl không khớp origin trên browser | So sánh scheme/host/port và callback URL |
-| Browser báo CORS error | backend.cors.origin không đúng hoặc preflight không được đáp ứng | Kiểm tra Origin, OPTIONS và response headers |
-| CORS hoạt động nhưng API trả 401 | CORS chỉ cho browser đọc response; authentication vẫn thất bại | Kiểm tra credential độc lập với CORS |
-| Browser gọi được local nhưng không gọi được production | Production config còn localhost hoặc sai public URL | Kiểm tra config theo môi trường và ingress routing |
-| Cookie không được gửi cross-origin | credentials mode, CORS credentials hoặc cookie attributes chưa phù hợp | Kiểm tra request credentials, Secure, SameSite và response headers |
-| Backend nhận sai client IP | Proxy headers không được tin đúng cách hoặc trust proxy quá rộng | Kiểm tra proxy chain và backend.trustProxy |
-| Plugin-to-plugin call trả 401 | Auth service bị tắt hoặc caller không dùng credentials service | Kiểm tra default auth policy và cách tạo request |
-| CI/CD gọi được plugin ngoài ý muốn | External access token thiếu access restrictions | Giới hạn accessRestrictions theo plugin |
-| Proxy cho phép truy cập upstream quá rộng | dangerously-allow-unauthenticated, method/header mở hoặc token inject | Thu hẹp credentials, allowedMethods và allowedHeaders |
-| Frontend bundle vẫn tải khi chưa đăng nhập | Bundle không được bảo vệ mặc định | Đánh giá public entry point Experimental và không chứa secret trong bundle |
-| Rate limit khác nhau giữa replicas | Counter nằm trong memory từng instance | Cấu hình shared store và kiểm tra proxy IP |
+| API returns `401` | Missing token, expired token, or route requires credentials | Check `Authorization`, auth provider, and default auth policy |
+| API returns `403` | Authenticated yet denied by permission policy | Check permissions and resource rules |
+| Health check returns `401` | Public auth policy missing or path mismatch | Match relative route path in `addAuthPolicy` |
+| Sign-in reports disallowed origin | `app.baseUrl` mismatches browser origin | Compare scheme/host/port and callback URLs |
+| Browser reports CORS error | Incorrect `backend.cors.origin` or preflight unhandled | Inspect `Origin`, `OPTIONS`, and response headers |
+| CORS succeeds yet API returns `401` | CORS only allows browser reading; authentication still failed | Check credentials independently of CORS |
+| Browser works locally yet fails in production | Production config retains `localhost` or wrong public URL | Inspect per-environment config and ingress routing |
+| Cookies not sent cross-origin | Mismatched `credentials` mode, CORS credentials, or cookie attributes | Check request credentials, `Secure`, `SameSite`, and response headers |
+| Backend sees wrong client IP | Proxy headers untrusted or `trustProxy` overly broad | Check proxy chain and `backend.trustProxy` |
+| Plugin-to-plugin call returns `401` | Auth service disabled or caller skips credentials service | Check default auth policy and request construction |
+| CI/CD calls unintended plugins | External access token lacks access restrictions | Constrain `accessRestrictions` per plugin |
+| Proxy permits overly broad upstream access | `dangerously-allow-unauthenticated`, open methods/headers, or injected token | Tighten `credentials`, `allowedMethods`, and `allowedHeaders` |
+| Frontend bundle downloads unauthenticated | Bundles are unprotected by default | Evaluate Experimental public entry point and keep secrets out of bundles |
+| Rate limits vary across replicas | Counters stored in per-instance memory | Configure shared Redis store and verify proxy IP |
 
-Khi chẩn đoán CORS, dùng browser DevTools xem request OPTIONS và response header. curl hữu ích để kiểm tra header server trả về, nhưng không mô phỏng browser CORS enforcement.
+When diagnosing CORS, use browser DevTools to inspect `OPTIONS` requests and response headers. `curl` helps inspect headers returned by the server, yet does not simulate browser CORS enforcement.
 
-## 24. Bài thực hành: chuẩn bị kênh truy cập production cho DEVOPS_BACKSTAGE
+## 24. Hands-On Exercise: Preparing Production Access Channels for DEVOPS_BACKSTAGE
 
-### Tình huống
+### Scenario
 
-Portal được triển khai tại https://portal.example.com. Người dùng đăng nhập bằng IdP doanh nghiệp. CI/CD cần gửi deployment event vào Events plugin. Backend chạy nhiều replica sau ingress; chỉ ingress được phép truy cập backend service.
+The portal is deployed at `https://portal.example.com`. Users sign in via an enterprise IdP. CI/CD needs to send deployment events to the Events plugin. The backend runs multiple replicas behind ingress; only ingress may connect to the backend service.
 
-### Bước 1 — Cấu hình URL và sign-in
+### Step 1 — Configure URLs and Sign-In
 
 ~~~yaml
 app:
@@ -553,7 +553,7 @@ app:
 backend:
   baseUrl: https://portal.example.com
   auth:
-    # Giữ default auth policy; không bật dangerouslyDisableDefaultAuthPolicy.
+    # Keep default auth policy; never set dangerouslyDisableDefaultAuthPolicy.
     dangerouslyDisableDefaultAuthPolicy: false
 
 auth:
@@ -562,16 +562,16 @@ auth:
     guest: null
 ~~~
 
-Cài và cấu hình provider doanh nghiệp cùng sign-in resolver theo tài liệu provider. Đảm bảo callback URL dùng đúng public origin.
+Install and configure the enterprise provider and sign-in resolver per provider documentation. Ensure callback URLs use the exact public origin.
 
-### Bước 2 — Giữ endpoint nội bộ được bảo vệ
+### Step 2 — Keep Internal Endpoints Protected
 
-- Endpoint tạo deployment yêu cầu user/service credential.
-- Permission deployment.create được kiểm tra ở backend.
-- Chỉ /health được mở unauthenticated nếu probe cần gọi từ ingress/orchestrator.
-- Health response không trả secret hoặc thông tin hạ tầng.
+- Deployment creation endpoints require user/service credentials.
+- `deployment.create` permission is enforced on the backend.
+- Only `/health` is exposed unauthenticated if probes must call it from ingress/orchestrator.
+- Health responses return no secrets or infrastructure details.
 
-### Bước 3 — Cấp token CI/CD có giới hạn
+### Step 3 — Issue Scoped CI/CD Token
 
 ~~~yaml
 backend:
@@ -585,79 +585,79 @@ backend:
           - plugin: events
 ~~~
 
-CI/CD gửi Bearer token tới Events endpoint. Không dùng token này để gọi Catalog, Scaffolder hoặc deployment API.
+CI/CD sends a Bearer token to the Events endpoint. Never use this token to call Catalog, Scaffolder, or deployment APIs.
 
-### Bước 4 — Cấu hình ingress và CORS
+### Step 4 — Configure Ingress and CORS
 
-Trong kiến trúc same-origin, ingress chuyển / tới frontend và /api/* tới backend; không cần CORS cho browser request cùng origin. Backend service chỉ nhận kết nối từ ingress/private network.
+In a same-origin architecture, ingress forwards `/` to frontend and `/api/*` to backend; CORS is unnecessary for same-origin browser requests. The backend service accepts connections strictly from ingress/private networks.
 
-Nếu frontend và backend buộc phải khác origin, đặt backend.cors.origin bằng đúng frontend origin và chỉ bật credentials khi cần.
+If frontend and backend must use separate origins, set `backend.cors.origin` to the exact frontend origin and enable `credentials` only when needed.
 
-### Bước 5 — Bật rate limit và quan sát
+### Step 5 — Enable Rate Limiting and Observability
 
-- Bật rate limit toàn cục hoặc theo plugin.
-- Dùng Redis store nếu cần quota chia sẻ giữa replicas.
-- Chỉ bật trustProxy sau khi ingress được cấu hình và backend không thể bị truy cập trực tiếp.
-- Theo dõi 401/403/429, external token subject và lỗi sign-in.
-- Thử restart một replica và xác nhận service-to-service calls vẫn hoạt động.
+- Enable global or per-plugin rate limiting.
+- Use a Redis store if shared quotas across replicas are needed.
+- Enable `trustProxy` only after ingress is configured and direct backend access is blocked.
+- Monitor `401`/`403`/`429`, external token subjects, and sign-in errors.
+- Restart a replica and confirm service-to-service calls continue working.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Browser chưa đăng nhập gọi deployment API | 401 |
-| User đã đăng nhập nhưng thiếu permission | 403 |
-| User có permission tạo deployment | Thành công |
-| Probe gọi /health | 200, không có dữ liệu nhạy cảm |
-| CI/CD dùng token đúng gọi Events plugin | Được xác thực |
-| CI/CD token gọi Catalog plugin | Bị từ chối bởi access restriction |
-| Origin không nằm trong CORS allowlist | Browser không được đọc response |
-| Origin hợp lệ gọi API với credential phù hợp | CORS pass; auth/permission vẫn được kiểm tra |
-| Backend replica restart | Endpoint và service-to-service auth tiếp tục hoạt động |
-| Proxy upstream chỉ cho GET | POST/DELETE bị chặn |
-| External token bị rotation | Token cũ bị thu hồi theo kế hoạch |
-| Direct public connection tới backend port | Bị network layer chặn |
+| Unauthenticated browser calls deployment API | `401` |
+| Authenticated user lacking permission | `403` |
+| User with deployment creation permission | Succeeds |
+| Probe calls `/health` | `200`, no sensitive data |
+| CI/CD uses valid token on Events plugin | Authenticated |
+| CI/CD token calls Catalog plugin | Rejected by access restriction |
+| Origin outside CORS allowlist | Browser blocked from reading response |
+| Valid origin calls API with proper credential | CORS passes; auth/permission still enforced |
+| Backend replica restarts | Endpoints and service-to-service auth remain operational |
+| Proxy upstream permits `GET` only | `POST`/`DELETE` blocked |
+| External token rotated | Old token revoked per schedule |
+| Direct public connection to backend port | Blocked by network layer |
 
-## 25. Checklist trước khi mở portal production
+## 25. Pre-Launch Production Checklist
 
-- [ ] Xác nhận đang dùng New Backend System và default auth policy được bật.
-- [ ] Không đặt backend.auth.dangerouslyDisableDefaultAuthPolicy: true.
-- [ ] Guest provider đã bị tắt ở production.
-- [ ] Sign-in provider có resolver ánh xạ danh tính đúng và ổn định.
-- [ ] Callback URL khớp origin mà người dùng truy cập.
-- [ ] Endpoint chỉ public khi có lý do rõ ràng.
-- [ ] Public health route trả dữ liệu tối thiểu.
-- [ ] Endpoint nhạy cảm kiểm tra authentication và permission ở backend.
-- [ ] user-cookie chỉ dùng cho route cần limited access.
-- [ ] Plugin-to-plugin service auth được giữ hoạt động.
-- [ ] Static/JWKS external access có subject và accessRestrictions.
-- [ ] CORS origin là scheme/host/port cụ thể, không phải wildcard khi dùng credentials.
-- [ ] Same-origin deployment không bật CORS không cần thiết.
-- [ ] app.baseUrl và backend.baseUrl phản ánh URL production thực tế.
-- [ ] TLS được bật ở ingress/reverse proxy.
-- [ ] Backend port không public trực tiếp.
-- [ ] trustProxy chỉ bật khi proxy được kiểm soát.
-- [ ] Proxy endpoints có credentials, methods và headers giới hạn.
-- [ ] Không inject upstream credential quyền rộng vào proxy công khai.
-- [ ] CSP chỉ cho phép script/connect/image/frame source cần thiết.
-- [ ] Rate limit được cấu hình và chia sẻ giữa replicas khi cần.
-- [ ] Secrets nằm trong secret manager/environment, không nằm trong frontend bundle.
-- [ ] Public entry point Experimental được đánh giá nếu cần bảo vệ bundle.
-- [ ] Có log/audit cho auth, permission và external access.
-- [ ] Có test 401, 403, CORS preflight, webhook token và direct network access.
+- [ ] Confirm New Backend System is active and default auth policy is enabled.
+- [ ] `backend.auth.dangerouslyDisableDefaultAuthPolicy: true` is not set.
+- [ ] Guest provider is disabled in production.
+- [ ] Sign-in provider has a resolver mapping identities accurately and stably.
+- [ ] Callback URLs match the origin users visit.
+- [ ] Endpoints are public only with explicit justification.
+- [ ] Public health routes return minimal data.
+- [ ] Sensitive endpoints verify authentication and permissions on the backend.
+- [ ] `user-cookie` is used strictly for routes needing limited access.
+- [ ] Plugin-to-plugin service auth remains active.
+- [ ] Static/JWKS external access entries define `subject` and `accessRestrictions`.
+- [ ] CORS origins specify exact scheme/host/port, never wildcards with credentials.
+- [ ] Same-origin deployments do not enable unnecessary CORS.
+- [ ] `app.baseUrl` and `backend.baseUrl` reflect actual production URLs.
+- [ ] TLS is enabled at ingress/reverse proxy.
+- [ ] Backend port is not publicly exposed directly.
+- [ ] `trustProxy` is enabled only behind controlled proxies.
+- [ ] Proxy endpoints constrain `credentials`, `allowedMethods`, and `allowedHeaders`.
+- [ ] Broad upstream credentials are not injected into open proxies.
+- [ ] CSP permits only required script/connect/image/frame sources.
+- [ ] Rate limits are configured and shared across replicas as needed.
+- [ ] Secrets live in secret manager/environment, never in frontend bundles.
+- [ ] Experimental public entry point evaluated if bundle protection is required.
+- [ ] Logs/audits capture auth, permissions, and external access.
+- [ ] Tests cover `401`, `403`, CORS preflight, webhook tokens, and direct network access.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Authentication](https://backstage.io/docs/auth/): auth providers, sign-in identity, resolver và frontend identity.
-- [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): default auth policy, addAuthPolicy và rate limiting.
-- [Backstage — Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/): xử lý request credentials và limited user access.
-- [Backstage — Service to Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): plugin-to-plugin token, static token, JWKS và access restrictions.
-- [Backstage — Permissions Overview](https://backstage.io/docs/permissions/overview/): permission framework và authorization.
-- [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/): trust model, protected environment, frontend bundle và trách nhiệm operator.
-- [Backstage — Deploying to Production](https://backstage.io/docs/next/golden-path/deployment/): production database, authentication, deployment và monitoring.
-- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/next/deployment/k8s/): backend service, public URL, database và cấu hình triển khai.
-- [Backstage — Proxying](https://backstage.io/docs/plugins/proxying/): proxy credentials, allowed methods/headers và upstream access.
-- [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/): environment config, public config và secret substitution.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): origin, preflight, credentialed requests và wildcard restrictions.
+- [Backstage — Authentication](https://backstage.io/docs/auth/): auth providers, sign-in identities, resolvers, and frontend identity.
+- [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): default auth policy, `addAuthPolicy`, and rate limiting.
+- [Backstage — Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/): handling request credentials and limited user access.
+- [Backstage — Service to Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): plugin-to-plugin tokens, static tokens, JWKS, and access restrictions.
+- [Backstage — Permissions Overview](https://backstage.io/docs/permissions/overview/): permission framework and authorization.
+- [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/): trust model, protected environment, frontend bundles, and operator responsibilities.
+- [Backstage — Deploying to Production](https://backstage.io/docs/next/golden-path/deployment/): production database, authentication, deployment, and monitoring.
+- [Backstage — Deploying with Kubernetes](https://backstage.io/docs/next/deployment/k8s/): backend service, public URLs, database, and deployment config.
+- [Backstage — Proxying](https://backstage.io/docs/plugins/proxying/): proxy credentials, allowed methods/headers, and upstream access.
+- [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/): environment config, public config, and secret substitution.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): origins, preflight, credentialed requests, and wildcard restrictions.
 
-> **Lưu ý phiên bản:** Ví dụ tập trung vào New Backend System. Default auth policy, external access, proxy config, CSP và rate-limit schema phụ thuộc Backstage release và package đã cài. Dùng yarn backstage-cli config:docs để xác minh cấu hình của ứng dụng; kiểm tra threat model và API tương ứng trước khi áp dụng.
+> **Version Note:** Examples focus on the New Backend System. Default auth policy, external access, proxy config, CSP, and rate-limit schemas depend on the Backstage release and installed packages. Run `yarn backstage-cli config:docs` to verify your application's schema; inspect the corresponding threat model and APIs before applying.

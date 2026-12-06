@@ -1,35 +1,35 @@
-# Làm việc với kiểu thời gian cũ và Temporal khi cần
+# Working with Legacy Temporal Types and `@Temporal` When Needed
 
-Trong JPA/Hibernate, một thuộc tính thời gian của entity có thể mang ý nghĩa **chỉ ngày**, **chỉ giờ**, hoặc **ngày và giờ**. Với mã Java cũ sử dụng `java.util.Date` hay `java.util.Calendar`, annotation `@Temporal` cho JPA biết phải ánh xạ thuộc tính đó tới dạng SQL nào: `DATE`, `TIME` hoặc `TIMESTAMP`. Hiểu chính xác lựa chọn này giúp tránh mất giờ khi lưu ngày, lưu sai ngày do múi giờ, và sai kết quả khi truy vấn theo khoảng thời gian.
+In JPA/Hibernate, a temporal entity attribute can carry the meaning of **date only**, **time only**, or **date and time**. In legacy Java code using `java.util.Date` or `java.util.Calendar`, the `@Temporal` annotation tells JPA which SQL form to map that attribute to: `DATE`, `TIME`, or `TIMESTAMP`. Understanding this choice accurately prevents losing time components when saving dates, storing wrong dates due to time zones, and getting incorrect results when querying by time ranges.
 
-Trong ứng dụng mới, nên ưu tiên kiểu rõ nghĩa của `java.time` như `LocalDate`, `LocalTime`, `LocalDateTime` và `Instant`. Tuy nhiên, khi bảo trì hệ thống legacy, bạn vẫn cần hiểu `Date`, `Calendar`, `java.sql.*` và cách dùng `@Temporal` một cách có chủ đích.
+In new applications, prefer semantically explicit `java.time` types such as `LocalDate`, `LocalTime`, `LocalDateTime`, and `Instant`. However, when maintaining legacy systems, you still need to understand `Date`, `Calendar`, `java.sql.*`, and how to use `@Temporal` intentionally.
 
-## 1. Phân loại dữ liệu thời gian từ góc nhìn nghiệp vụ
+## 1. Classifying Temporal Data from a Business Perspective
 
-Trước khi viết annotation, hãy hỏi: giá trị mà ứng dụng cần lưu thực sự là gì?
+Before writing annotations, ask: what is the value the application actually needs to store?
 
-| Thông tin | Bản chất | Java hiện đại | SQL điển hình |
+| Information | Nature | Modern Java | Typical SQL |
 |---|---|---|---|
-| Ngày sinh | Một ngày trên lịch, không có giờ | `LocalDate` | `DATE` |
-| Giờ cửa hàng mở cửa hằng ngày | Giờ trong ngày, không có ngày | `LocalTime` | `TIME` |
-| Lịch hẹn lúc 09:00 ngày 15/11 tại một địa điểm | Ngày và giờ theo khu vực; cần biết múi giờ nơi hẹn khi chuyển thành mốc toàn cầu | `LocalDateTime` + `ZoneId`, hoặc `ZonedDateTime` theo domain | Timestamp và khi cần thêm zone ID |
-| Thời điểm đơn hàng được tạo | Mốc thời gian đã xảy ra, so sánh được giữa nhiều hệ thống | `Instant` | Timestamp với chính sách lưu instant rõ ràng |
-| Giờ địa phương của một lịch làm việc lặp lại | Giờ trên đồng hồ gắn với quy tắc vùng địa lý | `LocalTime` và `ZoneId` | `TIME` và khi cần cột zone |
-| Hạn cuối của một ngày | Biên ngày theo timezone nghiệp vụ | `LocalDate`, chuyển thành biên giờ khi truy vấn | `DATE` hoặc timestamp tùy mô hình |
+| Birth date | A calendar date, no time | `LocalDate` | `DATE` |
+| Daily store opening time | Time of day, no date | `LocalTime` | `TIME` |
+| Appointment at 09:00 on Nov 15 at a location | Regional date and time; needs venue's time zone when converting to global instant | `LocalDateTime` + `ZoneId`, or `ZonedDateTime` per domain | Timestamp and, when needed, a zone ID |
+| Timestamp when an order was created | Point in time that occurred, comparable across systems | `Instant` | Timestamp with an explicit instant-storage policy |
+| Local time of a recurring work schedule | Wall-clock time tied to geographic region rules | `LocalTime` and `ZoneId` | `TIME` and, when needed, a zone column |
+| End-of-day deadline | Date boundary per business time zone | `LocalDate`, converted to time boundaries when querying | `DATE` or timestamp depending on model |
 
-Ba khái niệm SQL nền tảng:
+Three foundational SQL concepts:
 
-- **`DATE`** lưu năm, tháng, ngày; không chứa giờ.
-- **`TIME`** lưu giờ, phút, giây và phần giây nếu DBMS hỗ trợ; không chứa ngày.
-- **`TIMESTAMP`** lưu cả ngày lẫn giờ. Chuyện offset/timezone được lưu, diễn giải hay chuẩn hóa như thế nào phụ thuộc kiểu timestamp của DBMS và quá trình bind dữ liệu.
+- **`DATE`** stores year, month, and day; contains no time.
+- **`TIME`** stores hour, minute, second, and fractional seconds if supported by the DBMS; contains no date.
+- **`TIMESTAMP`** stores both date and time. How offsets/time zones are stored, interpreted, or normalized depends on the DBMS timestamp type and data binding process.
 
-Đừng đồng nhất một chuỗi `2026-11-15 09:00` với một instant. Nếu chưa biết zone hoặc quy tắc diễn giải, nó chưa xác định duy nhất một mốc thời gian toàn cầu.
+Do not equate a string `2026-11-15 09:00` with an instant. Without knowing the zone or interpretation rule, it does not uniquely determine a global point in time.
 
-## 2. Các kiểu thời gian legacy trong Java
+## 2. Legacy Temporal Types in Java
 
-### 2.1. java.util.Date
+### 2.1. `java.util.Date`
 
-`java.util.Date` đại diện cho mốc thời gian qua số mili giây kể từ Unix epoch; nó **không giữ một ZoneId hay TimeZone riêng**. Phương thức `toString()` hiển thị theo timezone mặc định của JVM nên dễ khiến người đọc nhầm rằng `Date` có timezone.
+`java.util.Date` represents an instant in time as milliseconds since the Unix epoch; it **does not hold its own `ZoneId` or `TimeZone`**. Its `toString()` method formats using the JVM's default time zone, easily misleading readers into thinking `Date` carries a time zone.
 
 ~~~java
 import java.util.Date;
@@ -41,18 +41,18 @@ System.out.println(millis);
 System.out.println(now);
 ~~~
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-1. `Date` có thể chứa đủ thời điểm đến mili giây, chứ không chỉ có phần ngày như tên gọi gợi ý.
-2. `Date` mutable; người có reference có thể gọi `setTime(...)` để thay đổi đối tượng.
-3. Nhiều constructor và phương thức cũ thao tác từng trường ngày giờ của `Date` đã bị deprecated.
-4. Khi đọc cùng một instant trong các timezone khác nhau, **ngày và giờ hiển thị có thể khác nhau** dù số epoch milliseconds không đổi.
+1. `Date` can hold a full instant down to milliseconds, not just a date part as its name suggests.
+2. `Date` is mutable; anyone holding a reference can call `setTime(...)` to alter the object.
+3. Many legacy constructors and individual date/time field methods on `Date` are deprecated.
+4. When reading the same instant in different time zones, **the displayed date and time can differ** even though epoch milliseconds remain unchanged.
 
-Vì vậy dùng `Date` để biểu diễn ngày sinh là một nhượng bộ tương thích legacy, không phải lựa chọn diễn đạt domain tốt nhất.
+Thus, using `Date` to represent a birth date is a legacy-compatibility concession, not the best way to express the domain.
 
-### 2.2. java.util.Calendar
+### 2.2. `java.util.Calendar`
 
-`Calendar` là API lịch cũ có trường năm, tháng, ngày, giờ và một `TimeZone` dùng để tính toán.
+`Calendar` is an older calendar API holding year, month, day, time fields, and a `TimeZone` used for calculations.
 
 ~~~java
 import java.util.Calendar;
@@ -67,44 +67,44 @@ meeting.set(Calendar.MILLISECOND, 0);
 Date pointInTime = meeting.getTime();
 ~~~
 
-Không tự viết số tháng 10 để ám chỉ tháng 11 nếu người đọc không biết `Calendar` đánh số tháng từ 0; dùng hằng số `Calendar.NOVEMBER` rõ ràng hơn.
+Do not hard-code month number 10 to mean November when readers might not realize `Calendar` indexes months from 0; using the `Calendar.NOVEMBER` constant is much clearer.
 
-`Calendar` cũng mutable; có thông tin timezone ở object Java không đồng nghĩa với việc trường timezone đó sẽ được lưu nguyên vẹn vào cột SQL.
+`Calendar` is also mutable; having timezone info on the Java object does not guarantee that timezone field is preserved intact in a SQL column.
 
-### 2.3. Các kiểu java.sql.Date, Time, Timestamp
+### 2.3. `java.sql.Date`, `Time`, `Timestamp` Types
 
-JDBC có các lớp legacy chuyên biệt:
+JDBC provides dedicated legacy classes:
 
-| Kiểu | Chủ yếu liên quan tới | Lưu ý |
+| Type | Primarily Related To | Notes |
 |---|---|---|
-| `java.sql.Date` | `DATE` | Ngữ nghĩa chỉ ngày; `toInstant()` không được hỗ trợ |
-| `java.sql.Time` | `TIME` | Ngữ nghĩa thời gian trong ngày, không phải instant đầy đủ |
-| `java.sql.Timestamp` | `TIMESTAMP` | Hỗ trợ phần nano giây; API kế thừa và hợp đồng so sánh có những bất tiện lịch sử |
+| `java.sql.Date` | `DATE` | Date-only semantics; `toInstant()` is not supported |
+| `java.sql.Time` | `TIME` | Time-of-day semantics, not a full instant |
+| `java.sql.Timestamp` | `TIMESTAMP` | Supports nanoseconds; legacy API and comparison contract have historical quirks |
 
-Các lớp `java.sql.*` hỗ trợ tương tác JDBC. Đừng nhầm `java.sql.Date` với `java.util.Date` chỉ vì tên lớp giống nhau. Nếu cùng dùng trong một file, nên ghi rõ package khi cần.
+`java.sql.*` classes support JDBC interaction. Do not confuse `java.sql.Date` with `java.util.Date` just because they share the same simple class name. When using both in one file, qualify package names when needed.
 
-**Quy tắc quan trọng:** `@Temporal` dành cho `java.util.Date` và `java.util.Calendar`, không phải công cụ để biến một trường `java.sql.Date` hay `java.time.LocalDate` thành kiểu khác.
+**Important rule:** `@Temporal` is for `java.util.Date` and `java.util.Calendar`, not a tool to turn a `java.sql.Date` or `java.time.LocalDate` field into another type.
 
-## 3. @Temporal: chỉ định phần thời gian cần lưu
+## 3. `@Temporal`: Specifying Which Time Component to Persist
 
-Với Jakarta Persistence, import:
+With Jakarta Persistence, import:
 
 ~~~java
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 ~~~
 
-Dự án dùng JPA đời cũ có thể sử dụng `javax.persistence.Temporal` và `javax.persistence.TemporalType`. Các package này thuộc các thế hệ API khác nhau; phải dùng đồng bộ với version của ứng dụng và provider.
+Older JPA projects may use `javax.persistence.Temporal` and `javax.persistence.TemporalType`. These packages belong to different API generations; use them consistently with your application and provider versions.
 
-Có ba lựa chọn:
+There are three options:
 
-| Cách khai báo | Ý nghĩa khi ánh xạ legacy Date/Calendar | Cột SQL thường tương ứng |
+| Declaration | Meaning When Mapping Legacy Date/Calendar | Common Corresponding SQL Column |
 |---|---|---|
-| `@Temporal(TemporalType.DATE)` | Lưu phần **ngày** | `DATE` |
-| `@Temporal(TemporalType.TIME)` | Lưu phần **giờ** | `TIME` |
-| `@Temporal(TemporalType.TIMESTAMP)` | Lưu **ngày và giờ** | `TIMESTAMP` |
+| `@Temporal(TemporalType.DATE)` | Store the **date** portion | `DATE` |
+| `@Temporal(TemporalType.TIME)` | Store the **time** portion | `TIME` |
+| `@Temporal(TemporalType.TIMESTAMP)` | Store **date and time** | `TIMESTAMP` |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -123,38 +123,38 @@ public class LegacyEvent {
 }
 ~~~
 
-Dù ba thuộc tính cùng là `Date` tại runtime, dữ liệu được lưu có **ý nghĩa khác nhau**. Khi bảo trì entity chứa `Date`/`Calendar`, nên khai báo `@Temporal` tường minh để tránh phụ thuộc giả định của người đọc hoặc khác biệt về cách provider xử lý mapping legacy.
+Even though all three attributes are `Date` at runtime, the stored data carries **different meanings**. When maintaining entities containing `Date`/`Calendar`, declare `@Temporal` explicitly to avoid relying on reader assumptions or differences in how providers handle legacy mappings.
 
-### 3.1. @Temporal không biến java.util.Date thành LocalDate
+### 3.1. `@Temporal` Does Not Turn `java.util.Date` into `LocalDate`
 
 ~~~java
 @Temporal(TemporalType.DATE)
 private Date birthday;
 ~~~
 
-Sau khi load, getter vẫn trả `java.util.Date`. Vì `DATE` chỉ lưu ngày, JPA/JDBC phải chuyển ngày đó thành một object `Date` vốn biểu diễn mốc thời gian. Giờ xuất hiện khi in object thường là hệ quả của cách chuyển đổi và timezone; **nó không phải dữ liệu giờ đã được lưu trong cột DATE**.
+After loading, the getter still returns `java.util.Date`. Because `DATE` only stores a date, JPA/JDBC has to convert that date into a `Date` object representing an instant. Any time component visible when printing the object is merely an artifact of conversion and time zone; **it is not time data stored in the DATE column**.
 
-Tương tự, với `@Temporal(TIME)`, phần ngày giả định trong object `Date` không phải dữ liệu nghiệp vụ được bảo toàn qua cột `TIME`.
+Likewise, with `@Temporal(TIME)`, the assumed date part in the `Date` object is not business data preserved by the `TIME` column.
 
-### 3.2. TIMESTAMP không đồng nghĩa tự động lưu timezone
+### 3.2. `TIMESTAMP` Does Not Mean Automatically Storing a Timezone
 
 ~~~java
 @Temporal(TemporalType.TIMESTAMP)
 private Date createdAt;
 ~~~
 
-Annotation trên chọn ngày cộng giờ. Nó không có nghĩa “bắt buộc UTC”, “tự biết giờ của người dùng”, hay “bảo toàn tên timezone gốc”. Những quy tắc đó được xác định ở thiết kế domain, schema và cách provider/JDBC driver chuyển đổi.
+The annotation above selects date plus time. It does not mean "forces UTC", "automatically knows user's local time", or "preserves the original timezone name". Those rules are determined by domain design, schema, and how the provider/JDBC driver translates values.
 
-Chẳng hạn trên PostgreSQL:
+For example, on PostgreSQL:
 
-- `TIMESTAMP WITHOUT TIME ZONE` lưu ngày/giờ không mang offset.
-- `TIMESTAMP WITH TIME ZONE` biểu diễn mốc thời gian theo semantics của PostgreSQL, được chuẩn hóa, nhưng không lưu lại tên zone gốc như `Asia/Ho_Chi_Minh`.
+- `TIMESTAMP WITHOUT TIME ZONE` stores date/time without carrying an offset.
+- `TIMESTAMP WITH TIME ZONE` represents an instant per PostgreSQL semantics, normalized, without storing the original zone name like `Asia/Ho_Chi_Minh`.
 
-Các DBMS khác có thể xử lý `DATETIME`, `TIMESTAMP` và timezone khác nhau. Vì vậy, kiểm tra kiểu cột thực tế trước khi quyết định chiến lược đọc/ghi.
+Other DBMSs may treat `DATETIME`, `TIMESTAMP`, and time zones differently. Hence, verify the actual column type before deciding on read/write strategies.
 
-### 3.3. Field access hay property access?
+### 3.3. Field Access or Property Access?
 
-Nếu entity đặt `@Id` trên field, nên đặt `@Temporal` trên field tương ứng:
+If the entity places `@Id` on a field, place `@Temporal` on the corresponding field:
 
 ~~~java
 @Id
@@ -164,7 +164,7 @@ private Long id;
 private Date startDate;
 ~~~
 
-Nếu entity dùng property access với `@Id` trên getter, annotation mapping sẽ đặt trên getter:
+If the entity uses property access with `@Id` on a getter, place mapping annotations on the getter:
 
 ~~~java
 @Id
@@ -178,11 +178,11 @@ public Date getStartDate() {
 }
 ~~~
 
-Đừng kết hợp field/getter mapping tùy tiện; cần dùng `@Access` có chủ đích nếu muốn thay đổi chiến lược mặc định.
+Do not mix field/getter mappings arbitrarily; use `@Access` intentionally if you want to override the default strategy.
 
-## 4. Ví dụ thực tế: ánh xạ một bảng lịch làm việc legacy
+## 4. Practical Example: Mapping a Legacy Schedule Table
 
-Giả sử bảng `legacy_schedules` cần lưu ngày áp dụng, giờ bắt đầu làm việc, và thời điểm cập nhật bản ghi. Chương trình cũ sử dụng `Date` cho cả ba.
+Suppose the `legacy_schedules` table needs to store an effective date, work start time, and record update timestamp. The legacy program uses `Date` for all three.
 
 ~~~java
 package com.example.legacy;
@@ -212,7 +212,7 @@ public class LegacySchedule {
     private Date updatedAt;
 
     protected LegacySchedule() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public LegacySchedule(Date effectiveDate, Date startTime) {
@@ -248,15 +248,15 @@ public class LegacySchedule {
 }
 ~~~
 
-Mỗi thuộc tính có mapping khác nhau:
+Each attribute has a different mapping:
 
-- `effectiveDate` → ngày theo lịch; giờ của object Date không được dùng để lưu.
-- `startTime` → giờ trong ngày; phần ngày của object Date không được dùng để lưu.
-- `updatedAt` → ngày và giờ của mốc cập nhật, với chính sách timezone của hệ thống phải rõ ràng.
+- `effectiveDate` → calendar date; the time portion of the `Date` object is not persisted.
+- `startTime` → time of day; the date portion of the `Date` object is not persisted.
+- `updatedAt` → date and time of the update instant, with the system's timezone policy clearly defined.
 
-### 4.1. Schema cơ bản
+### 4.1. Basic Schema
 
-Ví dụ DDL PostgreSQL:
+PostgreSQL DDL example:
 
 ~~~sql
 CREATE TABLE legacy_schedules (
@@ -267,24 +267,24 @@ CREATE TABLE legacy_schedules (
 );
 ~~~
 
-Cột `updated_at` đang là timestamp **không có timezone**, nên khi coi nó là mốc tuyệt đối cần đặt rõ quy ước: giá trị được ghi theo UTC hay theo giờ địa phương nào. Nếu môi trường có nhiều timezone và cần lưu sự kiện tuyệt đối, hãy thiết kế kiểu cột/chuyển đổi phù hợp. Không mặc định rằng mọi DBMS dùng cùng cú pháp hoặc precision như PostgreSQL.
+The `updated_at` column is a timestamp **without time zone**, so when treating it as an absolute instant, establish a clear convention: are values written in UTC or a specific local time? If the environment spans multiple time zones and needs to store absolute events, design matching column types/conversions. Do not assume every DBMS uses the same syntax or precision as PostgreSQL.
 
-### 4.2. Bảo vệ Date mutable bằng defensive copy
+### 4.2. Protecting Mutable `Date` with Defensive Copies
 
-Nếu entity giữ trực tiếp reference `Date` từ bên ngoài, caller có thể sửa object đã truyền vào:
+If the entity retains an external `Date` reference directly, the caller can mutate the passed object:
 
 ~~~java
 Date supplied = new Date();
 LegacySchedule schedule = new LegacySchedule(supplied, supplied);
 
-supplied.setTime(0L); // Không được vô tình thay đổi dữ liệu nội bộ.
+supplied.setTime(0L); // Must not accidentally mutate internal data.
 ~~~
 
-Ví dụ entity sử dụng `new Date(input.getTime())` và getter trả bản sao để ngăn caller chỉnh mutable object đang được giữ trong entity. Một API cho phép caller gọi `entity.getUpdatedAt().setTime(...)` trực tiếp dễ dẫn tới trạng thái khó kiểm soát. Với kiểu bất biến như `Instant`, vấn đề này giảm đáng kể.
+The example entity uses `new Date(input.getTime())` and returns copies from getters to prevent callers from mutating objects held inside the entity. An API allowing callers to invoke `entity.getUpdatedAt().setTime(...)` directly leads to hard-to-track state. With immutable types like `Instant`, this problem diminishes significantly.
 
-### 4.3. Với Calendar thì sao?
+### 4.3. What About `Calendar`?
 
-Nếu ứng dụng cũ dùng `Calendar`:
+If the legacy application uses `Calendar`:
 
 ~~~java
 import java.util.Calendar;
@@ -294,11 +294,11 @@ import java.util.Calendar;
 private Calendar scheduledAt;
 ~~~
 
-`Calendar` có TimeZone trong bộ nhớ, nhưng cột SQL timestamp thông thường không tự lưu tên vùng thời gian; nếu cần tái tạo nơi hẹn chính xác, phải thiết kế lưu vùng thời gian rõ ràng. `Calendar` cũng mutable, nên getter/setter có thể cần clone hoặc chuyển sang kiểu `java.time`.
+`Calendar` holds a `TimeZone` in memory, yet a standard SQL timestamp column does not automatically save the region name; if exact appointment venue reconstruction is needed, design explicit timezone storage. `Calendar` is also mutable, so getters/setters may require cloning or migrating to `java.time`.
 
-## 5. Lưu và đọc dữ liệu với EntityManager
+## 5. Saving and Reading Data with `EntityManager`
 
-Giả sử `EntityManagerFactory` đã cấu hình và ứng dụng Java SE dùng transaction kiểu `RESOURCE_LOCAL`:
+Suppose `EntityManagerFactory` is configured and a Java SE application uses a `RESOURCE_LOCAL` transaction:
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -324,9 +324,9 @@ try {
 }
 ~~~
 
-`java.sql.Date` và `java.sql.Time` là subclass của `java.util.Date`, nên có thể truyền vào constructor. Ví dụ trên chỉ dùng chúng để tạo giá trị tương thích legacy; trong code mới, nên dùng `LocalDate` và `LocalTime`.
+`java.sql.Date` and `java.sql.Time` are subclasses of `java.util.Date`, so they can be passed to the constructor. The snippet above only uses them to construct legacy-compatible values; in new code, use `LocalDate` and `LocalTime`.
 
-Đọc lại bằng một context khác:
+Reading back in another context:
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -342,20 +342,20 @@ try {
 }
 ~~~
 
-**Không suy luận thời gian đầy đủ từ `day` hoặc `hour`**, dù cả hai đều được biểu diễn bằng `Date` trong Java. Database chỉ lưu thành phần tương ứng với cột.
+**Do not infer full timestamps from `day` or `hour`**, even though both are represented by `Date` in Java. The database only stores the component matching the column.
 
-## 6. Bind tham số thời gian trong JPQL
+## 6. Binding Temporal Parameters in JPQL
 
-Ngoài annotation trên entity, JPA còn có overload nhận `Date` hoặc `Calendar` kèm `TemporalType` khi bind tham số:
+Beyond entity annotations, JPA provides overloads accepting `Date` or `Calendar` along with `TemporalType` when binding query parameters:
 
 ~~~java
 query.setParameter("day", dateValue, TemporalType.DATE);
 query.setParameter("from", timestampValue, TemporalType.TIMESTAMP);
 ~~~
 
-Đây là một cơ chế khác với `@Temporal` của field: nó thông báo cách diễn giải **tham số truy vấn** kiểu legacy.
+This is a separate mechanism from `@Temporal` on a field: it tells JPA how to interpret a legacy **query parameter**.
 
-### 6.1. Tìm bản ghi theo cột DATE
+### 6.1. Finding Records by a `DATE` Column
 
 ~~~java
 Date requestedDay = java.sql.Date.valueOf("2026-11-15");
@@ -371,11 +371,11 @@ List<LegacySchedule> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Vì `effectiveDate` ánh xạ SQL `DATE`, sử dụng `TemporalType.DATE` cho tham số là lựa chọn phù hợp.
+Because `effectiveDate` maps to SQL `DATE`, using `TemporalType.DATE` for the parameter is the right choice.
 
-### 6.2. Tìm bản ghi timestamp trong một ngày
+### 6.2. Finding Timestamp Records Within One Day
 
-Nếu dữ liệu là timestamp, không so sánh thẳng bằng một `Date` đại diện đầu ngày. Hãy xác định khoảng `[startOfDay, nextStartOfDay)` theo múi giờ nghiệp vụ:
+If the data is a timestamp, do not compare directly against a single `Date` representing start of day. Instead, determine the range `[startOfDay, nextStartOfDay)` in the business time zone:
 
 ~~~java
 import java.time.Instant;
@@ -409,13 +409,13 @@ List<LegacySchedule> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Khoảng **đầu bao gồm, cuối không bao gồm** tránh phải đoán “cuối ngày” ở `23:59:59.999`. Nó cũng phù hợp với database có precision nhỏ hơn/lớn hơn mili giây và tránh đếm trùng biên giữa hai ngày.
+A **start-inclusive, end-exclusive** range avoids guessing "end of day" at `23:59:59.999`. It also works cleanly with databases having precision lower or higher than milliseconds and avoids double-counting day boundaries.
 
-**Lưu ý thiết yếu:** cách bind `Date` và kiểu cột `updated_at` phải theo cùng một quy ước timezone. Nếu dữ liệu `TIMESTAMP WITHOUT TIME ZONE` đang được ghi theo giờ địa phương, dùng instant biên UTC mà không cấu hình chuyển đổi thống nhất có thể cho kết quả sai. Cần biết dữ liệu đã được lưu theo quy ước nào trước khi áp dụng truy vấn.
+**Essential note:** how `Date` is bound and the `updated_at` column type must follow the exact same timezone convention. If `TIMESTAMP WITHOUT TIME ZONE` data was written in local time, passing UTC instant boundaries without consistent conversion configuration can yield wrong results. Know which convention the stored data follows before applying the query.
 
-Đối với timezone có daylight saving time, khoảng giữa đầu hai ngày liên tiếp có thể dài 23 hoặc 25 giờ; vì vậy tính mỗi biên bằng `atStartOfDay(zone)`, không cộng cố định 24 giờ.
+For time zones with daylight saving time, the span between consecutive day starts may be 23 or 25 hours; therefore compute each boundary via `atStartOfDay(zone)`, never by adding a fixed 24 hours.
 
-### 6.3. Calendar làm tham số truy vấn
+### 6.3. `Calendar` as a Query Parameter
 
 ~~~java
 Calendar cutoff = Calendar.getInstance(
@@ -432,26 +432,26 @@ List<LegacySchedule> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Cách bind `Calendar` này dùng `TemporalType.TIMESTAMP`. Bản thân `Calendar` có timezone không bảo đảm database lưu lại `ZoneId`.
+This `Calendar` parameter binding uses `TemporalType.TIMESTAMP`. Having a timezone on `Calendar` itself does not guarantee the database preserves a `ZoneId`.
 
-### 6.4. Phân biệt Temporal của JPA và Spring Data JPA
+### 6.4. Distinguishing JPA `@Temporal` from Spring Data JPA `@Temporal`
 
-Một số phiên bản Spring Data JPA hỗ trợ annotation `org.springframework.data.jpa.repository.Temporal` trên tham số repository kiểu `Date` để chọn temporal binding. Đây **không phải** `jakarta.persistence.Temporal` gắn trên thuộc tính entity.
+Some versions of Spring Data JPA support `org.springframework.data.jpa.repository.Temporal` on repository method parameters of type `Date` to select temporal binding. That is **not** `jakarta.persistence.Temporal` placed on entity attributes.
 
-| Vị trí | Cơ chế | Mục đích |
+| Location | Mechanism | Purpose |
 |---|---|---|
-| Field/getter của entity dùng Date/Calendar | `jakarta.persistence.Temporal` | Cách ánh xạ thuộc tính xuống SQL |
-| JPQL `Query#setParameter` | `TemporalType` trong overload của `setParameter` | Cách bind tham số Date/Calendar |
-| Repository parameter của Spring Data JPA | `org.springframework.data.jpa.repository.Temporal` khi phiên bản hỗ trợ | Hỗ trợ bind tham số Date ở tầng repository |
+| Entity field/getter using Date/Calendar | `jakarta.persistence.Temporal` | How the attribute maps to SQL |
+| JPQL `Query#setParameter` | `TemporalType` in `setParameter` overload | How `Date`/`Calendar` query parameters bind |
+| Spring Data JPA repository parameter | `org.springframework.data.jpa.repository.Temporal` when version supports it | Assists binding `Date` parameters at the repository layer |
 
-Nếu thấy hai annotation cùng tên `Temporal`, hãy kiểm tra import và nơi sử dụng trước khi chỉnh sửa.
+If you see two annotations both named `Temporal`, check the imports and placement before editing.
 
-## 7. Những cách sử dụng sai phổ biến
+## 7. Common Misuses
 
-### 7.1. Gắn @Temporal lên kiểu java.time
+### 7.1. Putting `@Temporal` on `java.time` Types
 
 ~~~java
-// Không nên viết:
+// Do not write:
 @Temporal(TemporalType.DATE)
 private LocalDate birthDate;
 
@@ -459,7 +459,7 @@ private LocalDate birthDate;
 private LocalDateTime updatedAt;
 ~~~
 
-`@Temporal` chỉ dành cho `java.util.Date` và `java.util.Calendar`. Với kiểu `java.time` được JPA/provider hỗ trợ, dùng mapping phù hợp và **không gắn `@Temporal`**:
+`@Temporal` is strictly for `java.util.Date` and `java.util.Calendar`. For `java.time` types supported by JPA/the provider, use regular mappings **without `@Temporal`**:
 
 ~~~java
 @Column(name = "birth_date")
@@ -469,29 +469,29 @@ private LocalDate birthDate;
 private LocalDateTime updatedAt;
 ~~~
 
-Khi dùng `Instant` hoặc `ZonedDateTime`, phải biết provider, phiên bản Jakarta Persistence và dialect đang ánh xạ thế nào. Đừng coi mọi tính năng riêng của Hibernate là portable trên tất cả JPA provider.
+When using `Instant` or `ZonedDateTime`, know how your provider, Jakarta Persistence version, and dialect map them. Do not assume Hibernate-specific capabilities are portable across all JPA providers.
 
-### 7.2. Lưu thời điểm sự kiện bằng TemporalType.DATE
+### 7.2. Storing an Event Timestamp with `TemporalType.DATE`
 
 ~~~java
 @Temporal(TemporalType.DATE)
 private Date paymentAt;
 ~~~
 
-Nếu `paymentAt` cần giờ/phút/giây, `DATE` không đủ thông tin. Phần giờ có thể bị mất sau roundtrip qua database. Với legacy Date biểu diễn instant, `TIMESTAMP` phù hợp hơn, đồng thời cần quy định timezone. Trong mã mới, `Instant` thường biểu diễn ý nghĩa rõ hơn.
+If `paymentAt` needs hours/minutes/seconds, `DATE` does not hold enough information. The time portion can be lost on round-trip through the database. For legacy `Date` representing an instant, `TIMESTAMP` is appropriate, paired with a defined timezone policy. In new code, `Instant` expresses this intent much more clearly.
 
-### 7.3. Lưu ngày sinh như một timestamp
+### 7.3. Storing a Birth Date as a Timestamp
 
-Ngày sinh theo lịch không nên mặc nhiên bị “đổi giờ” theo timezone người xem. Nếu lưu timestamp đại diện nửa đêm ở một vùng, người ở vùng khác có thể nhìn thành ngày trước đó. Dữ liệu như ngày sinh nên là `LocalDate`/SQL `DATE`; với legacy Date dùng `@Temporal(DATE)` và chú ý cách diễn giải timezone khi chuyển đổi.
+Calendar birth dates should not silently "shift hours" based on the viewer's time zone. Storing a timestamp representing midnight in one zone can cause viewers in another zone to see the previous day. Data like birth dates should use `LocalDate`/SQL `DATE`; with legacy `Date`, use `@Temporal(DATE)` and watch timezone interpretation during conversions.
 
-### 7.4. Cho rằng Date chứa timezone
+### 7.4. Assuming `Date` Holds a Timezone
 
 ~~~java
 Date when = new Date();
-// Không có thuộc tính ZoneId bên trong java.util.Date.
+// There is no ZoneId attribute inside java.util.Date.
 ~~~
 
-Giữ giá trị instant và chuyển nó sang zone khi hiển thị:
+Keep the instant value and convert it to a zone on display:
 
 ~~~java
 String text = when.toInstant()
@@ -499,42 +499,42 @@ String text = when.toInstant()
     .format(java.time.format.DateTimeFormatter.ISO_ZONED_DATE_TIME);
 ~~~
 
-Đừng cộng/trừ số giờ thủ công vào epoch milliseconds chỉ để “sửa lệch múi giờ”. Hãy dùng `ZoneId` và API chuyển đổi đúng.
+Never manually add or subtract hours on epoch milliseconds just to "fix timezone offsets". Use `ZoneId` and proper conversion APIs.
 
-### 7.5. So sánh timestamp bằng một chuỗi DATE
+### 7.5. Comparing Timestamps with a `DATE` String
 
 ~~~sql
--- Câu dưới có thể chỉ so sánh với mốc đầu ngày:
+-- The query below may compare only against the start of the day:
 SELECT * FROM legacy_schedules
 WHERE updated_at = '2026-11-15';
 ~~~
 
-Muốn tìm mọi bản ghi trong ngày, truy vấn theo khoảng từ đầu ngày đến đầu ngày sau. Cách SQL literal được implicit cast phụ thuộc DBMS, nên tốt nhất là bind tham số có kiểu rõ ràng.
+To find all records on a given day, query with a range from start of day to start of the next day. How SQL literals are implicitly cast depends on the DBMS, so binding strongly typed parameters is best.
 
-### 7.6. Coi precision của Date và database như nhau
+### 7.6. Assuming `Date` Precision Matches Database Precision
 
-`java.util.Date` lưu độ phân giải mili giây, còn nhiều DBMS có phần giây đến microsecond; `java.sql.Timestamp` và các kiểu `java.time` có thể biểu diễn nano giây. Provider và JDBC driver có thể làm tròn hoặc cắt bớt, vì vậy không phụ thuộc việc đọc lại chính xác từng nanosecond khi schema không hỗ trợ.
+`java.util.Date` holds millisecond resolution, while many DBMSs hold fractional seconds to microseconds; `java.sql.Timestamp` and `java.time` types can represent nanoseconds. Providers and JDBC drivers may round or truncate, so do not rely on reading back exact nanoseconds when the schema does not support them.
 
-### 7.7. Dùng Date mutable trong equals/hashCode
+### 7.7. Using Mutable `Date` in `equals`/`hashCode`
 
-Một `Date` mutable tham gia `equals()`/`hashCode()` của entity có thể làm giá trị hash thay đổi khi object bị sửa. Nếu entity đã ở trong `HashSet`, hành vi tra cứu có thể bất ngờ. Với `Date`/`Calendar`, nên giới hạn mutation và thiết kế định danh entity tách khỏi các giá trị thời gian dễ đổi.
+A mutable `Date` participating in an entity's `equals()`/`hashCode()` can cause its hash value to change when the object is mutated. If the entity is already inside a `HashSet`, lookup behavior becomes unpredictable. With `Date`/`Calendar`, restrict mutation and keep entity identity independent of volatile temporal values.
 
-## 8. Chuyển sang java.time trong thiết kế mới
+## 8. Moving to `java.time` in New Designs
 
-Các kiểu `java.time` tách rõ ý nghĩa domain:
+`java.time` types clearly separate domain meanings:
 
-| Java type | Ngữ nghĩa | Mapping thường gặp |
+| Java Type | Semantics | Common Mapping |
 |---|---|---|
-| `LocalDate` | Ngày trên lịch | SQL `DATE` |
-| `LocalTime` | Giờ trong ngày | SQL `TIME` |
-| `LocalDateTime` | Ngày và giờ địa phương không gắn offset | SQL `TIMESTAMP` không có timezone |
-| `Instant` | Mốc thời gian trên trục UTC | Timestamp theo cơ chế provider/schema rõ ràng |
-| `OffsetDateTime` | Ngày giờ kèm UTC offset | Kiểu timestamp phù hợp nếu provider/DBMS hỗ trợ; offset gốc không luôn được giữ |
-| `ZonedDateTime` | Ngày giờ gắn với vùng và quy tắc timezone | Cần cơ chế mapping/provider hoặc lưu thêm zone ID |
+| `LocalDate` | Calendar date | SQL `DATE` |
+| `LocalTime` | Time of day | SQL `TIME` |
+| `LocalDateTime` | Local date and time without offset | SQL `TIMESTAMP` without time zone |
+| `Instant` | Point in time on UTC timeline | Timestamp per explicit provider/schema mechanism |
+| `OffsetDateTime` | Date-time with UTC offset | Matching timestamp type if provider/DBMS supports; original offset not always kept |
+| `ZonedDateTime` | Date-time bound to region and timezone rules | Requires provider mapping mechanism or extra zone ID column |
 
-JPA 2.2 đã hỗ trợ các kiểu Java 8 phổ biến như `LocalDate`, `LocalTime`, `LocalDateTime`, `OffsetTime` và `OffsetDateTime`. Các kiểu khác như `Instant` hay `ZonedDateTime` cần xét phiên bản đặc tả/provider đang dùng; Hibernate ORM hiện đại có hỗ trợ riêng cho nhiều kiểu trong số đó.
+JPA 2.2 already standardized common Java 8 types such as `LocalDate`, `LocalTime`, `LocalDateTime`, `OffsetTime`, and `OffsetDateTime`. Others like `Instant` or `ZonedDateTime` depend on the spec/provider version in use; modern Hibernate ORM provides built-in support for many of them.
 
-### 8.1. Entity hiện đại tương đương ví dụ legacy
+### 8.1. Modern Entity Equivalent to the Legacy Example
 
 ~~~java
 package com.example.modern;
@@ -586,13 +586,13 @@ public class OpeningSchedule {
 }
 ~~~
 
-Ví dụ giả định JPA provider hỗ trợ `Instant` với mapping được cấu hình tương thích database. Không có `@Temporal` vì kiểu Java đã mô tả rõ ý nghĩa của từng field.
+This example assumes the JPA provider supports `Instant` with a database-compatible mapping configured. There is no `@Temporal` because the Java types already express each field's semantics clearly.
 
-Một lợi ích quan trọng: `LocalDate`, `LocalTime` và `Instant` là immutable. Những thao tác như `date.plusDays(1)` tạo giá trị mới, không sửa object cũ, nhờ vậy API entity tránh được nhiều vấn đề do `Date`/`Calendar` mutable.
+An important benefit: `LocalDate`, `LocalTime`, and `Instant` are immutable. Operations like `date.plusDays(1)` return a new value without mutating the old object, sparing entity APIs from many bugs caused by mutable `Date`/`Calendar`.
 
-### 8.2. LocalDateTime không phải Instant
+### 8.2. `LocalDateTime` Is Not `Instant`
 
-`LocalDateTime.of(2026, 11, 15, 9, 0)` chỉ nói “9 giờ ngày 15/11”, chưa nói đó là 9 giờ ở Hà Nội, Tokyo hay New York. Nếu phải tạo instant, cần thêm vùng hoặc offset:
+`LocalDateTime.of(2026, 11, 15, 9, 0)` only states "9 AM on Nov 15", without saying whether it is 9 AM in Hanoi, Tokyo, or New York. To produce an instant, you must supply a zone or offset:
 
 ~~~java
 LocalDateTime local = LocalDateTime.of(2026, 11, 15, 9, 0);
@@ -601,11 +601,11 @@ ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 Instant instant = local.atZone(zone).toInstant();
 ~~~
 
-Việc ghép một local date-time với zone còn cần xử lý những giờ bị thiếu hoặc trùng lặp trong khu vực có daylight saving time. Nếu lập lịch cho các địa điểm như vậy, cần quyết định nghiệp vụ cho những thời điểm không tồn tại hoặc mơ hồ.
+Combining a local date-time with a zone also requires handling missing or overlapping hours in regions with daylight saving time. When scheduling for such locations, define business rules for non-existent or ambiguous times.
 
-## 9. Các phép chuyển đổi legacy thường gặp
+## 9. Common Legacy Conversions
 
-### 9.1. Date ↔ Instant
+### 9.1. `Date` ↔ `Instant`
 
 ~~~java
 Date legacy = new Date();
@@ -614,11 +614,11 @@ Instant instant = legacy.toInstant();
 Date again = Date.from(instant);
 ~~~
 
-Đây là phép chuyển đổi phù hợp khi Date thực sự biểu diễn một instant. `Date` chỉ giữ mili giây, nên chuyển một `Instant` có nano giây sang Date có thể mất phần nhỏ hơn mili giây.
+This conversion fits when `Date` genuinely represents an instant. `Date` only retains milliseconds, so converting an `Instant` with nanoseconds to `Date` can lose sub-millisecond precision.
 
-### 9.2. Date → LocalDate
+### 9.2. `Date` → `LocalDate`
 
-Cần xác định zone, vì một instant có thể rơi vào hai ngày lịch khác nhau ở hai nơi:
+You must specify a zone, because one instant can fall on two different calendar dates in two places:
 
 ~~~java
 Date legacy = new Date();
@@ -629,7 +629,7 @@ LocalDate date = legacy.toInstant()
     .toLocalDate();
 ~~~
 
-Chiều ngược:
+Reverse direction:
 
 ~~~java
 LocalDate date = LocalDate.of(2026, 11, 15);
@@ -639,18 +639,18 @@ Date legacyAtDayStart = Date.from(
 );
 ~~~
 
-Dùng một instant để thay cho LocalDate là một **quy ước biểu diễn**, không có nghĩa ngày lịch vốn chứa timezone hoặc giờ.
+Using an instant to stand in for a `LocalDate` is a **representation convention**, not a claim that calendar dates inherently carry a time zone or hour.
 
-Với `java.sql.Date` lấy trực tiếp từ JDBC:
+For `java.sql.Date` obtained directly from JDBC:
 
 ~~~java
 java.sql.Date sqlDate = resultSet.getDate("effective_date");
 LocalDate localDate = sqlDate.toLocalDate();
 ~~~
 
-Không gọi `sqlDate.toInstant()`; phương thức đó không được hỗ trợ trên `java.sql.Date`.
+Never call `sqlDate.toInstant()`; that method is unsupported on `java.sql.Date`.
 
-### 9.3. Calendar → ZonedDateTime
+### 9.3. `Calendar` → `ZonedDateTime`
 
 ~~~java
 Calendar legacyCalendar = Calendar.getInstance(
@@ -661,9 +661,9 @@ ZonedDateTime zoned = legacyCalendar.toInstant()
     .atZone(legacyCalendar.getTimeZone().toZoneId());
 ~~~
 
-Cách chuyển giữ instant đang có và diễn giải theo TimeZone của Calendar. Nếu Calendar được tạo với timezone sai từ đầu, phép chuyển không tự đoán lại zone đúng.
+This preserves the held instant and interprets it in the `Calendar`'s `TimeZone`. If the `Calendar` was created with the wrong timezone initially, the conversion cannot guess the right zone retroactively.
 
-### 9.4. Timestamp → Instant
+### 9.4. `Timestamp` → `Instant`
 
 ~~~java
 java.sql.Timestamp legacyTimestamp = java.sql.Timestamp.from(
@@ -672,64 +672,64 @@ java.sql.Timestamp legacyTimestamp = java.sql.Timestamp.from(
 Instant instant = legacyTimestamp.toInstant();
 ~~~
 
-Khả năng bảo toàn phần nano giây phụ thuộc cột SQL và JDBC driver. Nếu qua `java.util.Date`, có thể bị mất precision.
+Preserving nanoseconds depends on the SQL column and JDBC driver. Going through `java.util.Date` can lose precision.
 
-## 10. Timezone: chọn cách lưu nhất quán
+## 10. Timezone: Choosing a Consistent Storage Strategy
 
-### 10.1. Mốc sự kiện toàn cầu
+### 10.1. Global Event Timestamps
 
-Ví dụ `createdAt`, `paidAt`, `updatedAt` là những mốc đã xảy ra. Trong domain, `Instant` thường phù hợp. Khi hiển thị cho người dùng, chuyển sang zone của họ. Không được lẫn lộn việc **lưu instant** và **hiển thị giờ địa phương**.
+Values like `createdAt`, `paidAt`, and `updatedAt` are events that occurred. In the domain, `Instant` usually fits. When displaying to users, convert to their zone. Never mix up **storing instants** and **displaying local time**.
 
-### 10.2. Giờ lặp lại theo địa điểm
+### 10.2. Recurring Times by Location
 
-Ví dụ “cửa hàng mở cửa 09:00 mỗi ngày tại Hà Nội”. Đó không phải một instant cố định, mà là `LocalTime 09:00` gắn với `ZoneId Asia/Ho_Chi_Minh` nếu cần chuyển thành các mốc ngày cụ thể. Lưu một `Instant` duy nhất sẽ không mô tả đúng lịch lặp lại.
+For example, "the store opens at 09:00 every day in Hanoi." That is not a single fixed instant, but `LocalTime 09:00` paired with `ZoneId Asia/Ho_Chi_Minh` when computing concrete date instants. Storing a single `Instant` will not accurately represent a recurring schedule.
 
-### 10.3. Cấu hình timezone của Hibernate
+### 10.3. Hibernate Timezone Configuration
 
-Một cấu hình quen thuộc:
+A familiar setting:
 
 ~~~properties
 hibernate.jdbc.time_zone=UTC
 ~~~
 
-Tùy phiên bản/provider và kiểu JDBC, tùy chọn trên có thể ảnh hưởng cách Hibernate bind/extract giá trị thời gian. Nó **không làm cột `TIMESTAMP WITHOUT TIME ZONE` có thể lưu zone ID**; cũng không sửa được dữ liệu cũ từng ghi theo timezone khác.
+Depending on provider/version and JDBC types, this option can affect how Hibernate binds/extracts temporal values. It **does not make a `TIMESTAMP WITHOUT TIME ZONE` column store a zone ID**; nor does it fix legacy data previously written in another timezone.
 
-Để dùng đúng, phải biết cả bốn yếu tố: kiểu Java, kiểu SQL thực tế, quy tắc dữ liệu hiện hữu và cách provider/JDBC driver chuyển đổi. Đừng chỉ thêm cấu hình UTC rồi mặc định mọi timestamp sẽ đúng.
+To use it properly, know all four elements: Java type, actual SQL type, existing data conventions, and how the provider/JDBC driver converts values. Do not just add a UTC property and assume every timestamp is now right.
 
-## 11. Di chuyển dữ liệu từ Date/Calendar sang java.time
+## 11. Migrating Data from `Date`/`Calendar` to `java.time`
 
-Thay đổi khai báo Java có thể rất dễ:
+Changing the Java declaration can look simple:
 
 ~~~java
 // Legacy
 @Temporal(TemporalType.DATE)
 private Date birthday;
 
-// Hiện đại
+// Modern
 private LocalDate birthday;
 ~~~
 
-Nếu schema đã là SQL `DATE` và ý nghĩa nghiệp vụ đúng là ngày lịch, thay đổi này thường trực tiếp. Nhưng nếu schema đang là `TIMESTAMP`, chỉ đổi kiểu Java có thể **làm mất thông tin** hoặc **chuyển lệch ngày**.
+If the schema is already SQL `DATE` and the business meaning truly is a calendar date, this change is usually straightforward. Yet if the schema is `TIMESTAMP`, changing only the Java type can **lose information** or **shift dates**.
 
-Ví dụ các trường hợp phải làm rõ:
+Examples of cases needing clarification:
 
-| Dữ liệu cũ | Điều cần xác định trước khi migrate |
+| Legacy Data | What Must Be Clarified Before Migrating |
 |---|---|
-| `birthday TIMESTAMP` | Ngày được nhập theo zone nào, phần giờ có mang ý nghĩa thật không? |
-| `created_at TIMESTAMP WITHOUT TIME ZONE` | Dữ liệu được lưu theo UTC hay theo local time? Có nhiều service với quy tắc khác nhau không? |
-| `daily_start TIMESTAMP` | Phần ngày là ngày thật hay một ngày giả được dùng để chứa giờ? |
-| `expiration_date DATE` | Hết hạn vào đầu hay cuối ngày? Theo timezone của ai? |
-| `schedule_at TIMESTAMP` | Địa điểm lịch hẹn ở đâu? Có cần giữ nguyên zone ID và quy tắc DST không? |
+| `birthday TIMESTAMP` | In which zone was the date entered, and does the time portion carry real meaning? |
+| `created_at TIMESTAMP WITHOUT TIME ZONE` | Was data saved in UTC or local time? Did multiple services use different rules? |
+| `daily_start TIMESTAMP` | Is the date part a real date or a dummy date used just to hold a time? |
+| `expiration_date DATE` | Does it expire at start or end of day? In whose timezone? |
+| `schedule_at TIMESTAMP` | Where is the appointment venue? Must the zone ID and DST rules be preserved? |
 
-Nếu cần chuyển schema, nên dùng migration có kiểm soát như Flyway/Liquibase, xác định quy tắc trước khi cập nhật dữ liệu và đảm bảo các phiên bản ứng dụng chạy song song không ghi theo hai timezone khác nhau.
+When migrating schemas, use controlled migrations such as Flyway/Liquibase, establish rules before updating data, and ensure concurrently running application versions do not write in two different time zones.
 
-**Không có annotation nào khôi phục được timezone đã thất lạc** hoặc phần giờ đã bị cắt đi vì lưu vào SQL `DATE`. Đừng kỳ vọng đổi `TemporalType.DATE` thành `TIMESTAMP` sẽ tự làm dữ liệu cũ đầy đủ hơn.
+**No annotation can recover a lost timezone** or a time portion already truncated by saving into SQL `DATE`. Do not expect changing `TemporalType.DATE` to `TIMESTAMP` to retroactively enrich old data.
 
-### 11.1. Chọn nguồn tạo createdAt
+### 11.1. Choosing the Source for `createdAt`
 
-Có thể cấp giá trị từ service với `Clock` được inject, từ `Instant.now()` trong code, từ callback `@PrePersist`, hoặc default/trigger ở database. Nhưng phải chọn chính sách rõ ràng để tránh các mốc tạo bản ghi được ghi theo các clock/timezone không nhất quán.
+You can supply the value from a service with an injected `Clock`, from `Instant.now()` in code, from a `@PrePersist` callback, or via a database default/trigger. Pick one explicit policy so creation timestamps are not recorded using inconsistent clocks/time zones.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PrePersist
@@ -740,41 +740,41 @@ void assignCreationTime() {
 }
 ~~~
 
-Trong hệ thống cần kiểm thử thời gian chủ động, dùng `Clock` được cung cấp bởi service giúp đơn giản hóa kiểm soát nguồn thời gian.
+In systems requiring deterministic time testing, using a `Clock` provided by the service simplifies controlling the time source.
 
-## 12. Những câu hỏi thường gặp
+## 12. Frequently Asked Questions
 
-### Có phải trường thời gian nào cũng cần @Temporal?
+### Does Every Temporal Field Need `@Temporal`?
 
-Không. `@Temporal` dành cho mapping JPA của `java.util.Date`/`java.util.Calendar` legacy. Với `java.time` được provider hỗ trợ, dùng các mapping tương ứng mà không gắn annotation này.
+No. `@Temporal` is for JPA mapping of legacy `java.util.Date`/`java.util.Calendar`. For `java.time` types supported by the provider, use standard mappings without this annotation.
 
-### @Temporal(TIMESTAMP) có luôn lưu UTC?
+### Does `@Temporal(TIMESTAMP)` Always Store UTC?
 
-Không. Nó xác định ngày + giờ, không định nghĩa mọi khía cạnh timezone. Cần xác định loại cột DB và cách provider/JDBC diễn giải giá trị.
+No. It specifies date + time, not all timezone aspects. You must verify the DB column type and how the provider/JDBC driver interprets values.
 
-### Vì sao trường @Temporal(DATE) đọc lại vẫn in ra giờ?
+### Why Does a `@Temporal(DATE)` Field Still Print a Time When Read Back?
 
-Vì trong Java nó vẫn là `Date`, một object biểu diễn mốc thời gian. Provider phải biến SQL date-only thành một Date instance theo một cách phù hợp. Phần giờ hiển thị không phải giờ nghiệp vụ đã lưu trong cột DATE.
+Because in Java it is still a `Date`, an object representing an instant. The provider must turn a SQL date-only value into a `Date` instance somehow. The displayed time is not business time data persisted in the `DATE` column.
 
-### Có dùng TemporalType.TIME với Date không?
+### Can `TemporalType.TIME` Be Used with `Date`?
 
-Có trong legacy mapping, khi nghiệp vụ chỉ yêu cầu giờ trong ngày. Tuy nhiên `LocalTime` diễn đạt ý nghĩa này tốt hơn cho code mới.
+Yes in legacy mappings, when business logic only requires time of day. However, `LocalTime` expresses that intent much better in new code.
 
-### Calendar có lưu timezone vào cột TIMESTAMP không?
+### Does `Calendar` Save Its Timezone into a `TIMESTAMP` Column?
 
-Không tự động. Object Calendar có TimeZone, nhưng kiểu cột SQL thường không lưu zone ID gốc. Nếu domain cần giữ zone theo khu vực, phải có mapping/schema riêng.
+Not automatically. The `Calendar` object has a `TimeZone`, yet regular SQL timestamp columns do not save the original zone ID. If the domain must retain regional zones, design separate mappings/schema.
 
-### Nếu hai server ở timezone khác nhau thì Date có bằng nhau không?
+### If Two Servers Are in Different Timezones, Will `Date` Values Be Equal?
 
-Nếu chúng đại diện cùng instant, giá trị epoch milliseconds vẫn có thể bằng nhau. Nhưng chuỗi hiển thị và cách lưu/đọc một SQL timestamp không mang timezone có thể khác, tùy cấu hình chuyển đổi.
+If they represent the same instant, epoch milliseconds can match. Yet formatted strings and how a timezone-less SQL timestamp is written/read can differ depending on conversion settings.
 
-### Vì sao không truy vấn created_at bằng equals cho một ngày?
+### Why Not Query `created_at` Using Equality for a Whole Day?
 
-Vì SQL timestamp chứa cả giờ. Equality có thể chỉ khớp một thời điểm đầu ngày; muốn lấy toàn bộ một ngày hãy dùng khoảng `[start, end)` theo zone nghiệp vụ và schema thực tế.
+Because a SQL timestamp contains time. Equality may match only a single midnight instant; to fetch an entire day, use a `[start, end)` range based on business timezone and actual schema.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1:** Hệ thống cũ có:
+**Exercise 1:** A legacy system has:
 
 ~~~java
 private Date birthDate;
@@ -782,24 +782,24 @@ private Date officeOpenTime;
 private Date lastLoginAt;
 ~~~
 
-Hãy chọn `@Temporal` phù hợp cho từng trường và giải thích phần dữ liệu nào không được lưu lại. Gợi ý: `DATE`, `TIME` và `TIMESTAMP` tương ứng với ngày lịch, giờ trong ngày và mốc ngày giờ.
+Choose the appropriate `@Temporal` for each field and explain which part of the data is not saved. Hint: `DATE`, `TIME`, and `TIMESTAMP` correspond to calendar date, time of day, and date-time instant.
 
-**Bài 2:** Chuyển ba trường trên sang các kiểu `java.time` phù hợp. Giải thích vì sao không cần `@Temporal` cho các kiểu mới và trường nào cần quy định timezone.
+**Exercise 2:** Convert the three fields above to appropriate `java.time` types. Explain why `@Temporal` is not needed for the new types and which field requires specifying a time zone.
 
-**Bài 3:** Viết JPQL tìm tất cả bản ghi có `createdAt` nằm trong ngày 15/11/2026 theo zone `Asia/Ho_Chi_Minh`. Dùng hai tham số timestamp và cận trên mở, đồng thời chỉ ra điều kiện cần biết về kiểu cột và quy tắc lưu dữ liệu.
+**Exercise 3:** Write a JPQL query to find all records whose `createdAt` falls on November 15, 2026 in the `Asia/Ho_Chi_Minh` zone. Use two timestamp parameters with an exclusive upper bound, and identify what must be known about the column type and storage rules.
 
-**Bài 4:** Một bảng lưu `birthday TIMESTAMP`, đa số hàng có giờ `00:00` nhưng một số hàng có `07:00`. Trước khi đổi sang `LocalDate` và `DATE`, cần kiểm tra timezone và quy tắc nhập liệu nào để không làm sai ngày?
+**Exercise 4:** A table stores `birthday TIMESTAMP`; most rows have time `00:00` while some rows have `07:00`. Before switching to `LocalDate` and `DATE`, which timezone and input rules must be inspected to avoid shifting dates?
 
-**Bài 5:** Giả sử lịch hẹn diễn ra lúc 09:00 ở một quốc gia có daylight saving time. Vì sao chỉ lưu `LocalDateTime` hoặc một offset cố định có thể chưa đủ để tính đúng mốc thời gian của lịch trong tương lai?
+**Exercise 5:** Suppose an appointment occurs at 09:00 in a country with daylight saving time. Why might storing only `LocalDateTime` or a fixed offset be insufficient to compute the correct future appointment instant?
 
-## 14. Nguyên tắc ghi nhớ
+## 14. Key Rules to Remember
 
-- **`@Temporal` dành cho `java.util.Date` và `java.util.Calendar`**: chọn `DATE`, `TIME` hoặc `TIMESTAMP` theo ngữ nghĩa nghiệp vụ.
-- `DATE` mất phần giờ, `TIME` mất phần ngày; `TIMESTAMP` có ngày và giờ nhưng không tự bảo đảm lưu zone ID.
-- Khi bind tham số JPQL kiểu `Date`/`Calendar`, có thể dùng overload `setParameter(..., TemporalType.XXX)`.
-- Với cột timestamp, tìm theo một ngày bằng khoảng nửa mở xác định từ timezone nghiệp vụ, tránh so sánh một timestamp với một ngày.
-- `Date`/`Calendar` mutable; bảo vệ trạng thái entity và đừng đưa object mutable vào so sánh/hashing thiếu kiểm soát.
-- **Code mới ưu tiên `java.time`**. `LocalDate`, `LocalTime`, `LocalDateTime` và `Instant` có ý nghĩa khác nhau và không cần `@Temporal`.
-- Múi giờ, precision, SQL dialect và JDBC driver là các phần của thiết kế lưu trữ; annotation đơn lẻ không thay thế việc xác định và kiểm soát chúng.
+- **`@Temporal` is for `java.util.Date` and `java.util.Calendar`**: choose `DATE`, `TIME`, or `TIMESTAMP` per business semantics.
+- `DATE` drops time, `TIME` drops date; `TIMESTAMP` has both date and time yet does not guarantee saving a zone ID.
+- When binding JPQL `Date`/`Calendar` parameters, you can use the `setParameter(..., TemporalType.XXX)` overload.
+- On timestamp columns, filter a single day using a half-open range derived from the business timezone, avoiding comparing a timestamp against a date.
+- `Date`/`Calendar` are mutable; protect entity state and avoid putting mutable objects into uncontrolled equality/hashing.
+- **New code should prefer `java.time`**. `LocalDate`, `LocalTime`, `LocalDateTime`, and `Instant` carry distinct semantics and do not use `@Temporal`.
+- Time zones, precision, SQL dialects, and JDBC drivers are all part of storage design; a single annotation does not replace defining and controlling them.
 
-Khi làm việc với ứng dụng JPA cũ, hãy đọc ý nghĩa dữ liệu trước, đối chiếu kiểu cột thật, rồi mới chọn hoặc sửa `@Temporal`. Khi phát triển mới, mô hình hóa bằng kiểu `java.time` đúng với domain để tránh phải dùng một `Date` đa nghĩa cho mọi thông tin thời gian.
+When working with legacy JPA applications, read the data semantics first, verify the actual column types, and only then choose or adjust `@Temporal`. In new development, model with domain-accurate `java.time` types instead of forcing an ambiguous `Date` to represent every kind of temporal information.

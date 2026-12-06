@@ -1,87 +1,87 @@
-# Thiết kế điểm kiểm tra và ranh giới công bố kết quả
+# Designing Checkpoints and Result Publication Boundaries
 
-Một pipeline **DATA_PROCESSING** có thể chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp dữ liệu hoàn toàn chính xác trong bộ nhớ, nhưng vẫn tạo ra kết quả sai khi tiến trình dừng giữa chừng. Nếu lưu tiến độ đọc đầu vào trước khi ghi kết quả, khởi động lại có thể **bỏ sót** bản ghi. Nếu ghi kết quả rồi mới lưu tiến độ, khởi động lại có thể **xử lý lặp**. Nếu công bố một phần dữ liệu của batch trước khi hoàn tất toàn bộ lô, người đọc có thể thấy báo cáo không nhất quán.
+A **DATA_PROCESSING** pipeline can normalize, filter, transform, join, group, and aggregate data completely accurately in memory and still produce wrong results if the process stops mid-flight. If input read progress is saved before writing results, a restart can **drop** records. If results are written before saving progress, a restart can **reprocess duplicates**. If a batch publishes part of its data before the entire batch finishes, readers can observe an inconsistent report.
 
-Vì vậy, trong chương **Thiết kế luồng**, phải thiết kế đồng thời hai ranh giới:
+Therefore, in the **Flow Design** chapter, you must design two boundaries simultaneously:
 
-1. **Điểm kiểm tra (checkpoint):** trạng thái đủ nhất quán và bền vững để pipeline có thể khôi phục hoặc phát lại dữ liệu sau sự cố.
-2. **Ranh giới công bố kết quả (publication/commit boundary):** thời điểm kết quả được xác nhận hợp lệ và trở thành dữ liệu chính thức mà hệ thống khác được phép đọc.
+1. **Checkpoint:** state consistent and durable enough for the pipeline to recover or replay data after a failure.
+2. **Publication / commit boundary:** the point at which results are verified valid and become official data that other systems are permitted to read.
 
-Hai ranh giới này có liên hệ chặt chẽ, nhưng không phải cùng một hành động. Bài học tập trung vào cách xác định, triển khai và kiểm chứng chúng trong **batch, streaming và xử lý phân tán**, kết hợp Java Collections, Stream API và nguyên tắc điều tiết tải, quản lý trạng thái, cửa sổ thời gian, khôi phục lỗi.
+These two boundaries are closely connected, yet they are not the same action. This lesson focuses on defining, implementing, and verifying them across **batch, streaming, and distributed processing**, combining Java Collections, the Stream API, and principles of load throttling, state management, time windows, and failure recovery.
 
-## 1. Điểm kiểm tra khác công bố kết quả như thế nào?
+## 1. How Checkpointing Differs from Publishing Results
 
-| Khía cạnh | Checkpoint | Công bố kết quả |
+| Aspect | Checkpoint | Publishing Results |
 |---|---|---|
-| Mục đích | Cho phép tiếp tục hoặc phát lại từ một vị trí/trạng thái an toàn | Cho phép consumer sử dụng một kết quả nhất quán |
-| Trả lời câu hỏi | “Nếu tiến trình chết ngay bây giờ, bắt đầu lại từ đâu?” | “Từ thời điểm nào người khác được coi kết quả là hoàn tất?” |
-| Dữ liệu điển hình | Source offset, snapshot ID, operator state, window state, watermark, metadata phiên bản | Phiên bản output, manifest, transaction commit, marker hoàn thành, con trỏ kết quả hiện hành |
-| Đối tượng sử dụng | Engine điều phối, worker phục hồi, job replay | API, dashboard, báo cáo, downstream consumer |
-| Điều kiện hợp lệ | Trạng thái cùng vị trí nguồn phải thuộc cùng một lát cắt nhất quán | Output đã qua kiểm tra và được công bố theo một thao tác có semantics rõ ràng |
-| Rủi ro nếu đặt sai | Mất hoặc xử lý lặp dữ liệu | Lộ dữ liệu dở dang, kết quả bị trùng hoặc nửa mới nửa cũ |
+| Purpose | Allow resuming or replaying from a safe position/state | Allow consumers to use a consistent result |
+| Question answered | "If the process dies right now, where do we restart?" | "From what point may others treat results as complete?" |
+| Typical data | Source offsets, snapshot ID, operator state, window state, watermark, version metadata | Output version, manifest, transaction commit, completion marker, current-result pointer |
+| Audience | Orchestration engine, recovery workers, replay jobs | APIs, dashboards, reports, downstream consumers |
+| Validity condition | State and source position must belong to the same consistent cut | Output has passed verification and is published under clear semantics |
+| Risk if misplaced | Lost or doubly processed data | Exposing partial data, duplicate results, or half-old/half-new state |
 
-**Checkpoint thành công không tự động đồng nghĩa output đã công bố.** Một checkpoint có thể ghi nhận trạng thái trung gian chưa được xuất ra; một output đã ghi ở sink cũng có thể chưa được phép đọc bởi consumer.
+**A successful checkpoint does not automatically mean outputs are published.** A checkpoint may record intermediate state not yet emitted; conversely, an output already written to a sink may not yet be safe for consumers to read.
 
-Một luồng tổng quát:
+A general flow:
 
 ```mermaid
 flowchart LR
-    A[Nguồn dữ liệu] --> B[Chuẩn hóa / lọc / biến đổi]
-    B --> C[Join / gom nhóm / tổng hợp]
-    C --> D[Trạng thái + vị trí nguồn]
-    D --> E[Checkpoint bền vững]
-    C --> F[Ghi output vào vùng staging]
-    F --> G[Đối soát / kiểm tra chất lượng]
-    G --> H[Commit hoặc chuyển phiên bản công bố]
-    H --> I[Consumer đọc phiên bản đã commit]
+    A[Data source] --> B[Normalize / filter / transform]
+    B --> C[Join / group / aggregate]
+    C --> D[State + source position]
+    D --> E[Durable checkpoint]
+    C --> F[Write output to staging area]
+    F --> G[Reconcile / quality checks]
+    G --> H[Commit or switch published version]
+    H --> I[Consumers read committed version]
 ```
 
-Sơ đồ mô tả **các trách nhiệm**, không yêu cầu checkpoint luôn xảy ra trước staging hay tất cả engine dùng một thứ tự duy nhất. Với streaming, hệ thống có thể phải phối hợp một checkpoint nhất quán với transaction của sink; với batch, checkpoint các chunk trung gian và công bố kết quả toàn lô có thể xảy ra rất xa nhau.
+The diagram describes **responsibilities**, not a rule that checkpointing must always precede staging or that every engine uses a single fixed order. In streaming, the system may need to coordinate a consistent checkpoint with sink transactions; in batch, intermediate chunk checkpoints and whole-batch publication can occur far apart.
 
-### Bốn trạng thái nên phân biệt
+### Four States to Distinguish
 
-- **RECEIVED:** đầu vào đã được hệ thống nhận và có thể được xử lý; chưa khẳng định có kết quả.
-- **PROCESSED:** thao tác tính toán hoàn tất, có thể mới nằm trong RAM hoặc staging.
-- **CHECKPOINTED:** trạng thái khôi phục đã được lưu bền vững và có thể kiểm chứng.
-- **PUBLISHED:** kết quả hợp lệ đã qua ranh giới công bố; consumer có thể truy cập theo hợp đồng.
+- **RECEIVED:** input has been received by the system and can be processed; no result is guaranteed yet.
+- **PROCESSED:** computation finished, potentially residing only in RAM or staging.
+- **CHECKPOINTED:** recovery state is durably stored and verifiable.
+- **PUBLISHED:** valid results have crossed the publication boundary; consumers may access them per contract.
 
-Một bản ghi có thể được tính xong và nằm trong checkpoint nhưng chưa xuất hiện ở báo cáo; ngược lại, một output đã ghi có thể cần được đối soát và commit trước khi cho phép đọc. Không tự suy luận trạng thái sau chỉ từ trạng thái trước.
+A record can be computed and captured in a checkpoint without yet appearing in a report; conversely, written output may still require reconciliation and commit before becoming readable. Never infer a downstream state solely from an earlier state.
 
-## 2. Định nghĩa “đã hoàn tất” từ góc nhìn consumer
+## 2. Defining "Complete" from the Consumer's Perspective
 
-Trước khi đặt checkpoint, phải chốt **đơn vị công bố**. Đây có thể là:
+Before placing checkpoints, lock down the **unit of publication**. It could be:
 
-| Đơn vị | Ví dụ | Điều consumer mong đợi |
+| Unit | Example | What Consumers Expect |
 |---|---|---|
-| Một bản ghi | Kết quả chuẩn hóa của event có ID xác định | Một event không bị mất hoặc ghi trùng do retry |
-| Một micro-batch | 10.000 bản ghi trong một lô xử lý | Đọc được toàn lô hoặc chưa đọc phần nào, nếu hợp đồng yêu cầu atomic batch |
-| Một cửa sổ | Tổng doanh thu theo từng phút event time | Kết quả có trạng thái sơ bộ/cuối cùng, rõ chính sách cập nhật muộn |
-| Một ngày/partition | Báo cáo doanh thu ngày 29/11 | Đọc cùng một phiên bản, không lẫn dữ liệu cũ và mới |
-| Một snapshot gồm nhiều bảng | Orders và payments đã join, kết quả tổng hợp | Các bảng/công đoạn tương thích về phiên bản và phạm vi dữ liệu |
+| One record | Normalized result of an event with a known ID | One event is neither dropped nor doubly written on retry |
+| One micro-batch | 10,000 records in a processing batch | Read the entire batch or none of it, if the contract requires atomic batches |
+| One window | Total revenue per event-time minute | Results carry preliminary/final status with clear late-update rules |
+| One day / partition | Revenue report for Nov 29 | Read one consistent version, never mixing old and new data |
+| A multi-table snapshot | Joined orders and payments plus summary | Tables/stages align on version and data scope |
 
-Ví dụ, “batch hoàn thành” nên có nghĩa: đầu vào của lần chạy được xác định, các bản ghi hợp lệ được xử lý theo quy tắc, số liệu đã đối soát, output được commit và con trỏ phiên bản hiện hành trỏ đến kết quả đó. “Đã thực thi xong `collect()`” hoặc “đã ghi file CSV lên đĩa” chưa đủ.
+For example, "batch completed" should mean: run inputs are pinned, valid records were processed per rules, figures reconciled, outputs committed, and the active version pointer points to that result. "Finished calling `collect()`" or "wrote CSV file to disk" is not enough.
 
-Một hợp đồng công bố cần nêu **ai** có quyền nhìn thấy output, **khi nào** có quyền nhìn thấy, **đơn vị nào** phải nguyên vẹn, **phiên bản** được xác định thế nào, **lỗi** được báo ra sao và **chính sách cập nhật/thu hồi** kết quả đã công bố.
+A publication contract must specify **who** may view outputs, **when** they may view them, **which unit** must remain atomic, how **versions** are identified, how **errors** are reported, and **policies for updating/retracting** published results.
 
-## 3. Checkpoint phải chứa những gì?
+## 3. What Must a Checkpoint Contain?
 
-Checkpoint có thể là một tập tệp, snapshot trạng thái hoặc giao dịch metadata. Dù cơ chế cụ thể khác nhau, thông tin cần được tái lập nhất quán.
+A checkpoint may be a set of files, state snapshots, or metadata transactions. Regardless of implementation, information must restore consistently.
 
-| Nhóm thông tin | Ví dụ | Vì sao cần |
+| Information Group | Examples | Why Needed |
 |---|---|---|
-| **Định danh job** | `pipelineId`, `jobRunId`, phiên bản logic | Tránh dùng nhầm checkpoint của job hoặc phiên bản xử lý khác |
-| **Vị trí nguồn** | Kafka partition + offset kế tiếp, cursor, file + byte offset, snapshot ID | Biết phần đầu vào đã được đưa vào trạng thái |
-| **Trạng thái toán tử** | Tổng theo khóa, hash join state, bộ đếm, khóa dedup | Không tính lại từ số 0 nếu đã lưu trạng thái hợp lệ |
-| **Trạng thái cửa sổ** | Window start/end, watermark, bộ gom nhóm, timer | Khôi phục event-time logic và quyết định lúc đóng cửa sổ |
-| **Liên hệ đến sink** | Transaction ID, epoch, output version, staging manifest | Phát hiện output nào được chuẩn bị/commit sau crash |
-| **Tính toàn vẹn** | Schema version, checksum, kích thước, checkpoint ID | Nhận diện dữ liệu checkpoint thiếu/hỏng hoặc không tương thích |
-| **Thông tin khôi phục** | Retry generation, source snapshot fingerprint, config hash | Chống đọc lại bằng quy tắc đã đổi nhưng không có kế hoạch migration |
+| **Job identity** | `pipelineId`, `jobRunId`, logic version | Avoid restoring a checkpoint from the wrong job or logic version |
+| **Source position** | Kafka partition + next offset, cursor, file + byte offset, snapshot ID | Know which portion of inputs is already reflected in state |
+| **Operator state** | Per-key sums, hash join state, counters, dedup keys | Avoid recomputing from zero when valid state was persisted |
+| **Window state** | Window start/end, watermark, accumulators, timers | Restore event-time logic and decide when to close windows |
+| **Sink coordination** | Transaction ID, epoch, output version, staging manifest | Detect which outputs were prepared/committed after a crash |
+| **Integrity** | Schema version, checksum, size, checkpoint ID | Detect incomplete/corrupted or incompatible checkpoints |
+| **Recovery info** | Retry generation, source snapshot fingerprint, config hash | Prevent re-reading under changed rules without a migration plan |
 
-Các trường cần thiết phụ thuộc đặc thù engine: batch thuần có thể chỉ cần snapshot ID và tập chunk hoàn thành; stream có trạng thái cần offset **theo từng partition** và state tương ứng; xử lý phân tán cần trạng thái của nhiều worker/partition theo một lát cắt có tính nhất quán.
+Exact required fields depend on engine specifics: pure batch may need only a snapshot ID and completed chunk set; stateful streaming needs **per-partition** offsets and matching state; distributed processing requires state across multiple workers/partitions captured at a consistent cut.
 
-**Đặc biệt:** Không được lưu “đã đọc đến offset 1.000” trong khi state tổng hợp mới phản ánh đến offset 900 rồi coi checkpoint hợp lệ. Sau khôi phục từ offset 1.001, dữ liệu 901–1.000 sẽ mất khỏi kết quả.
+**Crucially:** Never save "read up to offset 1,000" while aggregate state reflects only offset 900 and treat the checkpoint as valid. After recovering from offset 1,001, records 901–1,000 will be lost from results.
 
-### Ví dụ metadata checkpoint
+### Example Checkpoint Metadata
 
 ```yaml
 checkpointId: cp-0042
@@ -106,47 +106,47 @@ sink:
 status: COMPLETED
 ```
 
-Đây là **mẫu cấu trúc minh họa**, không phải schema mặc định của Java hay một streaming engine. Đường dẫn trạng thái, checksum, offset, watermark và sink transaction phải được quản lý bởi một cơ chế có đảm bảo nhất quán. Đặc biệt, `status: COMPLETED` trong metadata chỉ mô tả **checkpoint**, còn `publicationState: STAGED` cho biết output vẫn chưa được công bố.
+This is an **illustrative structure**, not a default schema of Java or a specific streaming engine. State paths, checksums, offsets, watermarks, and sink transactions must be managed by a mechanism guaranteeing consistency. Notice that `status: COMPLETED` describes only the **checkpoint**, while `publicationState: STAGED` indicates outputs are still unpublished.
 
-Phần bền vững của checkpoint cần nằm ngoài tài nguyên tạm thời của worker; ghi snapshot vào RAM của chính worker rồi coi đó là checkpoint phục hồi là không có tác dụng nếu worker chết. Khi lưu lên object storage hay hệ lưu trữ phân tán, phải kiểm tra các đảm bảo về atomicity, ordering, durability và khả năng đọc sau khi ghi của backend cụ thể.
+The durable portion of a checkpoint must live outside a worker's ephemeral resources; saving a snapshot in the worker's own RAM and calling it a recovery checkpoint does nothing if the worker dies. When writing to object storage or distributed storage, verify the specific backend's guarantees for atomicity, ordering, durability, and read-after-write consistency.
 
-## 4. Lát cắt nhất quán và thứ tự hành động
+## 4. Consistent Cuts and Action Ordering
 
-Một checkpoint an toàn phải thể hiện đồng thời **dữ liệu đầu vào đã tiêu thụ** và **trạng thái sinh ra từ dữ liệu đó**.
+A safe checkpoint must simultaneously reflect **consumed input data** and **the state produced from that data**.
 
 ```text
 Input log:    ... E97 E98 E99 E100 E101 E102 ...
                          |      |
                          |      +-- checkpoint position = nextOffset(E101)
-                         +--------- state đã gộp đến E100
+                         +--------- state aggregated up through E100
 
 State:        aggregate(E1 ... E100)
 Checkpoint:   { state(E1 ... E100), nextOffset(E101) }
-Recovery:     restore state + đọc lại bắt đầu từ E101
+Recovery:     restore state + re-read starting from E101
 ```
 
-Nếu state chỉ đến E99, vị trí đọc lại phải bao gồm E100. Nếu checkpoint không đủ tin cậy, an toàn hơn là khôi phục checkpoint **cũ hơn** và đọc lại với cơ chế chống trùng so với tiếp tục từ vị trí vượt quá state.
+If state only reaches E99, the resume position must include E100. If a checkpoint is untrustworthy, it is safer to recover an **older** checkpoint and re-read with deduplication than to resume past what state reflects.
 
-Trong pipeline nhiều toán tử, dữ liệu có thể đang **in flight** giữa các công đoạn khi chụp checkpoint. Một số engine dùng checkpoint barrier để phối hợp, có thể phải ghi lại in-flight data; một số khác dừng/đồng bộ giai đoạn trong batch. Không thể ghép tùy tiện “offset mới nhất” của nguồn với “state mới nhất” từ các worker độc lập mà giả định đây là một snapshot nhất quán.
+In multi-operator pipelines, records can be **in flight** between stages when a checkpoint triggers. Some engines use checkpoint barriers to align and may capture in-flight records; others stop/synchronize batch phases. You cannot arbitrarily pair "latest source offset" with "latest state" from independent workers and assume they form a consistent snapshot.
 
-**Nguyên tắc:** checkpoint ID phải đại diện một mốc logic chung có quy tắc khôi phục rõ ràng. Nếu có nhiều sink, cần thể hiện sink nào đã chuẩn bị và sink nào đã commit, tránh khôi phục rồi công bố một nửa bảng.
+**Principle:** a checkpoint ID must represent a shared logical cut with explicit recovery rules. With multiple sinks, record which sinks prepared and which committed so recovery never publishes half a table.
 
-## 5. Ranh giới công bố trong batch: staging rồi chuyển phiên bản
+## 5. Publication Boundaries in Batch: Staging Then Switching Versions
 
-Giả sử batch hằng ngày thực hiện: đọc snapshot đơn hàng → chuẩn hóa → lọc đơn không hợp lệ → join danh mục → tổng hợp theo nhóm → xuất báo cáo doanh thu.
+Suppose a daily batch runs: read order snapshot → normalize → filter invalid orders → join catalog → aggregate by group → emit revenue report.
 
-Một quy trình khả thi:
+A viable workflow:
 
-1. **Đóng băng phạm vi đầu vào:** xác định snapshot ID hoặc danh sách phiên bản file. Không đọc một tập file đang thay đổi mà không ghi nhận chính xác phạm vi.
-2. **Tính toán ở vùng chưa công bố:** ghi dữ liệu vào thư mục/tập bảng staging theo `jobRunId`, không ghi đè ngay kết quả hiện hành.
-3. **Checkpoint các đoạn có thể khôi phục:** sau mỗi chunk đã xử lý thành công, ghi marker gồm phiên bản nguồn, chunk ID và state/đầu ra tương ứng; chỉ khôi phục chunk có dữ liệu bền vững, kiểm tra được.
-4. **Kiểm tra chất lượng:** số lượng input và filtered/rejected, khóa join không khớp, tổng trước/sau biến đổi, checksum/schema, giới hạn giá trị, dữ liệu trùng.
-5. **Hoàn tất phiên bản mới:** đóng toàn bộ file/transaction, ghi manifest chứa danh sách output, version và checksum.
-6. **Công bố:** thực hiện một thao tác commit hoặc đổi con trỏ `CURRENT`/partition version nguyên tử **theo đảm bảo của backend**.
-7. **Cho consumer đọc:** consumer luôn lấy phiên bản đã công bố và đọc nhất quán trong suốt truy vấn.
-8. **Dọn dẹp theo chính sách:** xóa các tệp staging bỏ dở sau khi đối chiếu checkpoint và thời gian lưu an toàn.
+1. **Freeze input scope:** identify snapshot ID or list of file versions. Never read a changing directory without recording the exact scope.
+2. **Compute in an unpublished area:** write outputs to a staging directory/table keyed by `jobRunId`, without overwriting live results yet.
+3. **Checkpoint recoverable chunks:** after each chunk succeeds, write a marker holding source version, chunk ID, and corresponding state/output; recover only chunks with durable, verified data.
+4. **Quality checks:** input vs. filtered/rejected counts, unmatched join keys, pre/post-transform totals, checksums/schemas, value bounds, duplicates.
+5. **Finalize the new version:** close all files/transactions and write a manifest listing outputs, version, and checksums.
+6. **Publish:** execute an atomic commit or switch the `CURRENT` pointer / partition version **using guarantees supported by the backend**.
+7. **Expose to consumers:** consumers always resolve the published version and read consistently throughout a query.
+8. **Clean up per policy:** remove abandoned staging files after checking checkpoints and safe retention windows.
 
-Ví dụ cấu trúc phiên bản:
+Example versioned layout:
 
 ```text
 reports/
@@ -159,24 +159,24 @@ reports/
 │       ├── part-000.csv
 │       ├── part-001.csv
 │       └── manifest.json
-├── CURRENT                # chứa ID phiên bản đã công bố
+├── CURRENT                # contains the published version ID
 └── staging/
-    └── run-20261130/      # chưa cho reader xem
+    └── run-20261130/      # hidden from readers
 ```
 
-Nếu công bố bằng con trỏ, reader cần **đọc `CURRENT` một lần** cho mỗi lần truy vấn rồi dùng cùng một version; không tra lại `CURRENT` giữa các file, nếu không reader có thể lẫn hai phiên bản. Việc đổi con trỏ cần nguyên tử với người đọc và chỉ thực hiện khi tất cả file của version mới đã bền vững, có thể truy cập.
+When publishing via a pointer, readers must **read `CURRENT` once** per query and use that exact version throughout; never re-read `CURRENT` between files, or a reader can mix two versions. Updating the pointer must be atomic to readers and run only after every file of the new version is durable and accessible.
 
-Không phải filesystem, object store hoặc catalog nào cũng hỗ trợ atomic rename hay compare-and-swap như nhau. Trên object store, thường cần **manifest, transaction log hoặc catalog** có semantics công bố được xác minh, thay vì coi thao tác đổi tên nhiều file là một transaction.
+Not all filesystems, object stores, or catalogs support atomic renames or compare-and-swap identically. On object stores, you often need a **manifest, transaction log, or catalog** with verified publication semantics rather than treating multi-file renames as a transaction.
 
-### Không để checkpoint theo chunk tự động công bố cả báo cáo
+### Do Not Let Chunk Checkpoints Automatically Publish the Whole Report
 
-Một chunk đã checkpoint cho biết pipeline có thể không cần xử lý lại chunk đó. Nó không khẳng định toàn bộ báo cáo đã sẵn sàng. Ví dụ batch có 10 chunk, 9 chunk xong rồi job thất bại: hệ thống có thể tận dụng checkpoint của 9 chunk để chạy lại, nhưng consumer vẫn thấy báo cáo phiên bản trước cho đến khi chunk thứ 10 hoàn tất và version mới được commit.
+A checkpointed chunk indicates the pipeline may skip reprocessing that chunk. It does not certify the whole report is ready. If a batch has 10 chunks and fails after 9, reruns can leverage the 9 chunk checkpoints while consumers continue seeing the previous report version until chunk 10 completes and the new version commits.
 
-Nếu nghiệp vụ cho phép công bố từng phần, cần chọn **đơn vị công bố nhỏ hơn**, như từng partition/ngày hoặc micro-batch, kèm cờ completeness và yêu cầu nhất quán phù hợp. Không được âm thầm thay đổi hợp đồng từ “toàn lô hoặc không có gì” thành “thấy từng phần”.
+If business allows incremental publishing, choose a **smaller unit of publication**, such as per-partition/day or micro-batch, paired with completeness flags and matching consistency requirements. Never silently weaken a contract from "all-or-nothing batch" to "partially visible".
 
-## 6. Ví dụ Java: tính toán bằng Stream API và công bố một phiên bản file
+## 6. Java Example: Computing with the Stream API and Publishing a Versioned File
 
-Đoạn Java 17 dưới đây minh họa hai phần độc lập: tính tổng theo nhóm bằng Collections/Stream API, sau đó ghi dữ liệu của một phiên bản vào file riêng và **đổi con trỏ `CURRENT` bằng atomic move**. Ví dụ giả định một writer duy nhất, filesystem cục bộ hỗ trợ `ATOMIC_MOVE` trên cùng volume, các khóa nhóm đã được kiểm tra và dữ liệu đầu vào là snapshot ổn định.
+The Java 17 snippet below illustrates two independent parts: grouping and summing with Collections/Stream API, then writing a versioned file and **updating the `CURRENT` pointer via atomic move**. The example assumes a single writer, a local filesystem supporting `ATOMIC_MOVE` on the same volume, validated group keys, and an immutable input snapshot.
 
 ```java
 import java.io.IOException;
@@ -209,20 +209,20 @@ public class VersionedReport {
     static void publish(Path root, String version, String serializedReport)
             throws IOException {
 
-        // Version được xác định từ jobRunId/snapshot và kiểm tra trước khi dùng làm tên file.
+        // Version comes from jobRunId/snapshot and is validated before use as a filename.
         if (!version.matches("[A-Za-z0-9_-]{1,100}")) {
             throw new IllegalArgumentException("Invalid version");
         }
         Path versionsDir = root.resolve("versions");
         Files.createDirectories(versionsDir);
 
-        // Ghi vào file tạm cùng filesystem, không công bố khi ghi dở.
+        // Write to a temp file on the same filesystem; never expose partial writes.
         Path tmpData = versionsDir.resolve(version + "." + UUID.randomUUID() + ".tmp");
         Path finalData = versionsDir.resolve(version + ".txt");
         Files.writeString(tmpData, serializedReport, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 
-        // Một version là bất biến: không ghi đè phiên bản đã tồn tại.
+        // A version is immutable: do not overwrite an already existing version.
         if (Files.exists(finalData)) {
             Files.deleteIfExists(tmpData);
             throw new IllegalStateException("Version already exists: " + version);
@@ -235,7 +235,7 @@ public class VersionedReport {
             throw new IOException("Atomic publish not supported by filesystem", e);
         }
 
-        // Chỉ sau khi version đã ghi xong mới thay đổi con trỏ công bố.
+        // Update the publication pointer only after the version file is completely written.
         Path tmpPointer = root.resolve("CURRENT." + UUID.randomUUID() + ".tmp");
         Files.writeString(tmpPointer, version + "\n", StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -267,185 +267,185 @@ public class VersionedReport {
 }
 ```
 
-Nếu thành công, report chỉ gồm `books=150.00` và `games=200.00`; mục `games=999.00` bị lọc vì `valid=false`. Reader đọc version được ghi trong `CURRENT` rồi mở file `versions/<version>.txt` tương ứng.
+When successful, the report contains only `books=150.00` and `games=200.00`; `games=999.00` is filtered out due to `valid=false`. Readers read the version named in `CURRENT` and then open `versions/<version>.txt`.
 
-**Giới hạn cần hiểu rõ trước khi đưa vào production:**
+**Limitations to understand before production:**
 
-- Đây là minh họa **công bố phiên bản trên local filesystem**, không phải một transaction phân tán. `Files.move(..., ATOMIC_MOVE)` yêu cầu backend hỗ trợ atomic rename; không mặc định áp dụng cho object storage, volume khác hoặc hệ thống file ảo.
-- Mã giả định **một writer duy nhất** và tên version mới; việc kiểm tra `Files.exists` không thay thế được khóa phân tán hay compare-and-swap nếu nhiều writer cạnh tranh. Khi restart với cùng version cần quy trình đối chiếu nội dung/checksum và phục hồi idempotent thay vì ghi đè.
-- Để đảm bảo **durability sau mất điện**, cần cơ chế flush dữ liệu và metadata thích hợp với filesystem (chẳng hạn `FileChannel.force` và đồng bộ thư mục theo khả năng hệ điều hành), cùng thử nghiệm crash thực tế. Atomic rename và durability là hai thuộc tính khác nhau.
-- Demo nối chuỗi tab chỉ phù hợp khi giá trị khóa không chứa ký tự phân cách; production nên dùng serializer/CSV chuẩn với escaping hoặc định dạng có schema, checksum và manifest.
-- Mã chưa lưu checkpoint, chưa quản lý nguồn/offset, chưa tự retry hay dọn rác. Mục tiêu là tách rõ **tính toán** khỏi **thao tác công bố** và ngăn reader nhìn thấy file đang được ghi dở.
+- This illustrates **versioned publishing on a local filesystem**, not a distributed transaction. `Files.move(..., ATOMIC_MOVE)` requires a backend supporting atomic renames; it does not automatically apply to object stores, cross-volume moves, or virtual filesystems.
+- The code assumes **a single writer** and a fresh version name; checking `Files.exists` cannot replace distributed locks or compare-and-swap under competing writers. When restarting with the same version, reconcile contents/checksums and recover idempotently rather than blindly overwriting.
+- To guarantee **durability after power loss**, flush data and directory metadata per filesystem capabilities (e.g., `FileChannel.force` and parent-directory sync where supported by the OS), alongside real crash testing. Atomic rename and durability are distinct properties.
+- Tab-concatenated formatting works only if keys contain no delimiter characters; production systems should use proper CSV escaping/serializers or schema-backed formats with checksums and manifests.
+- The code does not store checkpoints, track source/offsets, retry, or garbage-collect. Its goal is separating **computation** from **publication** and preventing readers from seeing half-written files.
 
-Nếu output nằm trong cơ sở dữ liệu quan hệ, có thể thay cơ chế con trỏ file bằng giao dịch: ghi/upsert vào bảng phiên bản, đối soát, rồi trong một transaction đổi bản ghi “active version” và commit. Trường hợp cần commit nhiều bảng/hệ thống độc lập, phải dùng phương án có cam kết liên hệ giữa các sink thay vì giả định mỗi thao tác riêng lẻ tạo ra atomicity toàn cục.
+When outputs live in a relational database, replace file pointers with a transaction: write/upsert into a versioned table, reconcile, then atomically update an "active version" pointer row and commit. When committing across multiple independent tables/systems, use a cross-sink coordination mechanism instead of assuming separate operations yield global atomicity.
 
-## 7. Streaming: vị trí đọc, trạng thái và kết quả phải phối hợp
+## 7. Streaming: Read Position, State, and Outputs Must Coordinate
 
-Một consumer streaming có thể đọc log bất biến, cập nhật trạng thái tổng hợp theo khóa/window rồi ghi xuống sink. Sau mỗi lỗi, engine cần khôi phục sao cho output không mất hoặc trùng ngoài hợp đồng.
+A streaming consumer may read an immutable log, update aggregate state per key/window, and write to a sink. After any failure, the engine must recover so outputs are neither lost nor duplicated beyond the contract.
 
-Hãy xét một sự kiện `E100`:
+Consider an event `E100`:
 
 ```text
-A. Nhận E100
-B. Cập nhật tổng doanh thu trong state
-C. Ghi/commit kết quả vào sink
-D. Lưu checkpoint hoặc commit offset
+A. Receive E100
+B. Update revenue sum in state
+C. Write/commit result to sink
+D. Save checkpoint or commit offset
 ```
 
-Các điểm chết điển hình:
+Typical failure points:
 
-| Vị trí xảy ra lỗi | Điều còn lại | Rủi ro khi restart |
+| Where Failure Occurs | What Remains | Risk on Restart |
 |---|---|---|
-| Trước B | E100 chưa được phản ánh trong state | Cần đọc lại E100 |
-| Sau B, trước checkpoint | State mới chỉ trong RAM | Phục hồi từ snapshot cũ và đọc lại |
-| Sau C, trước D | Sink có thể đã chứa tác động của E100, offset cũ | Đọc lại E100 có thể ghi **trùng** |
-| Sau D nhưng chưa có C bền vững | Offset có thể đã tiến nhưng output còn thiếu | E100 có thể **bị mất** khỏi sink |
-| Khi checkpoint đang ghi dở | Có snapshot một phần | Phải bỏ checkpoint chưa hoàn tất và khôi phục từ checkpoint hợp lệ trước đó |
+| Before B | E100 not yet reflected in state | Must re-read E100 |
+| After B, before checkpoint | New state exists only in RAM | Restores older snapshot and re-reads |
+| After C, before D | Sink may already reflect E100; offset is old | Re-reading E100 can write **duplicates** |
+| After D without durable C | Offset advanced while output is missing | E100 can be **lost** from sink |
+| Mid-checkpoint write | Partial snapshot | Must discard incomplete checkpoint and restore prior valid one |
 
-Vì thế chỉ “commit offset định kỳ” không đủ để bảo đảm xử lý chính xác. Với stateful streaming, checkpoint phải gắn **vị trí nguồn với state**, đồng thời phối hợp sink commit hoặc yêu cầu sink xử lý trùng một cách an toàn.
+Thus, "periodically committing offsets" alone does not guarantee exact processing. In stateful streaming, checkpoints must bind **source position with state**, while coordinating sink commits or requiring idempotent sink writes.
 
-### Ba mức cam kết thường gặp
+### Three Common Delivery Guarantees
 
-- **At-most-once:** có thể mất dữ liệu sau lỗi nhưng không chủ động phát lại; phù hợp một số đo đạc không quan trọng, không phù hợp đối soát tài chính.
-- **At-least-once:** bản ghi đã tiếp nhận được xử lý lại nếu cần, có thể tạo hiệu ứng trùng tại sink. Cần **idempotency/dedup** để có kết quả nghiệp vụ đúng.
-- **Exactly-once effect:** một sự kiện hợp lệ tạo đúng một hiệu ứng quan sát được trên output trong phạm vi ranh giới đã khai báo. Cần checkpoint/state nhất quán **và** transaction/idempotency ở mọi sink liên quan; khái niệm “exactly once” của một engine không tự động bảo đảm cho API, email, database hay file bên ngoài nó.
+- **At-most-once:** data may be lost on failure without active replay; fits non-critical telemetry, unsuitable for financial reconciliation.
+- **At-least-once:** accepted records are reprocessed if needed, potentially producing duplicate sink effects. Requires **idempotency/dedup** for accurate business results.
+- **Exactly-once effect:** a valid event produces exactly one observable output effect within declared boundaries. Requires consistent checkpoint/state **and** transactions/idempotency across all involved sinks; an engine's "exactly once" flag does not automatically cover external APIs, emails, databases, or files.
 
-Một sink upsert theo khóa ổn định (`eventId`, `windowKey+version` hoặc khóa kết quả nghiệp vụ phù hợp) có thể khiến việc xử lý lại cùng sự kiện trở nên an toàn. Nhưng **upsert tổng đã tính** khác với **cộng thêm vào tổng**: chạy lại câu lệnh `total = total + amount` vẫn có thể đếm hai lần nếu không có khóa idempotency/transaction. Cần quyết định semantics theo dạng output.
+A sink upserting by a stable key (`eventId`, `windowKey+version`, or business result key) can make reprocessing the same event safe. However, **upserting a computed total** differs from **adding to a running total**: re-executing `total = total + amount` can still double-count without idempotency keys or transactions. Choose semantics based on output shape.
 
-### Phối hợp checkpoint và transaction của sink
+### Coordinating Checkpoints and Sink Transactions
 
-Một engine có thể sử dụng quy trình khái niệm:
+An engine may follow a conceptual protocol:
 
 ```text
-[Tiêu thụ input & cập nhật state]
+[Consume inputs & update state]
              |
              v
-[Chuẩn bị snapshot và transaction sink cho checkpoint k]
+[Prepare snapshot and sink transaction for checkpoint k]
              |
              v
-[Checkpoint k hoàn tất bền vững trên toàn pipeline]
+[Checkpoint k completes durably across entire pipeline]
              |
              v
-[Commit transaction/phiên bản output liên quan k]
+[Commit output transaction/version associated with k]
              |
              v
-[Reader thấy output đã commit; nguồn được ghi nhận tiến độ an toàn]
+[Readers see committed output; source progress safely recorded]
 ```
 
-Vị trí chính xác của sink commit, source acknowledgement và các bước phục hồi transaction phụ thuộc engine/connector. Trong hai-phase commit, nếu checkpoint hoàn tất nhưng sink transaction chưa commit vì crash, khi restart hệ thống cần metadata để **hoàn tất hoặc hủy giao dịch đúng cách**; nếu không, output có thể thiếu hoặc xuất hiện hai lần.
+Exact timing of sink commits, source acknowledgements, and transaction recovery depends on the engine and connector. In two-phase commit, if a checkpoint completes yet the sink transaction has not committed before a crash, recovery needs metadata to **properly finish or abort the transaction**; otherwise outputs can disappear or duplicate.
 
-Không thực hiện “đánh dấu checkpoint hoàn tất” bằng cách chỉ kiểm tra từng worker đã tự ghi file. Phải bảo đảm tất cả operator và vị trí nguồn thuộc **cùng checkpoint ID**, đồng thời lỗi giữa các bước có đường phục hồi xác định.
+Never mark a checkpoint complete merely because individual workers wrote local files. Ensure all operators and source positions belong to **the same checkpoint ID**, with deterministic recovery paths for mid-step crashes.
 
-## 8. Cửa sổ thời gian và kết quả sơ bộ/cuối cùng
+## 8. Time Windows and Provisional vs. Final Results
 
-Trong streaming event-time, tổng theo phút có thể phải chờ watermark vượt qua thời điểm kết thúc cửa sổ. Có thể xuất **kết quả sơ bộ (provisional)** sớm, sau đó xuất **bản điều chỉnh** khi sự kiện đến muộn.
+In event-time streaming, per-minute totals may have to wait for the watermark to pass window end. You can emit **provisional** results early, followed by **revised** outputs when late events arrive.
 
-Ví dụ cửa sổ doanh thu `[10:00,10:01)`:
+Example revenue window `[10:00,10:01)`:
 
-| Thời điểm quan sát | Sự kiện đã nhận | Kết quả | Trạng thái |
+| Observation Time | Events Received | Result | Status |
 |---|---|---:|---|
-| 10:01:02 | E1 = 100 | 100 | Sơ bộ |
-| 10:01:15 | E2 = 200 (event time 10:00:58) | 300 | Cập nhật |
-| Sau khi watermark và chính sách lateness cho phép chốt | Không còn late event được chấp nhận theo hợp đồng | 300 | Cuối cùng theo chính sách |
+| 10:01:02 | E1 = 100 | 100 | Provisional |
+| 10:01:15 | E2 = 200 (event time 10:00:58) | 300 | Updated |
+| After watermark + lateness policy allow closing | No further late events accepted under contract | 300 | Final per policy |
 
-Ví dụ không hàm ý hệ thống chắc chắn đã nhận tất cả sự kiện trên đời; trạng thái **FINAL** chỉ có nghĩa là dữ liệu đã được kết thúc theo **chính sách tiến độ và lateness đã công bố**. Nếu có điều chỉnh lịch sử ngoài khoảng lateness, phải phát phiên bản sửa/đối soát riêng.
+This does not imply the system guarantees every event in the universe has arrived; **FINAL** simply means data closed under **published progress and lateness policies**. Historical corrections beyond allowed lateness require dedicated correction versions or reconciliation flows.
 
-Một khóa output hữu ích có thể là `(metric, windowStart, windowEnd, dimensionKey)` với `version` tăng dần. Reader có thể dùng:
+A useful output key is `(metric, windowStart, windowEnd, dimensionKey)` with an increasing `version`. Readers can apply:
 
-- **Last-write-wins theo version có thứ tự hợp lệ**, chỉ khi cơ chế so sánh phiên bản và concurrency được bảo đảm.
-- **Upsert giá trị tổng mới**, tránh cộng chồng mỗi lần cửa sổ phát lại.
-- **Changelog/retraction**, nếu downstream hỗ trợ thu hồi giá trị cũ rồi áp dụng giá trị mới.
-- **Snapshot theo version**, khi consumer cần một bản báo cáo đã chốt và không muốn thấy cập nhật từng phần.
+- **Last-write-wins by strictly ordered version**, only when version comparison and concurrency controls are guaranteed.
+- **Upsert of the new total value**, preventing repeated additions upon window re-emissions.
+- **Changelog / retraction**, when downstream supports retracting prior values before applying new ones.
+- **Versioned snapshots**, when consumers need finalized reports without seeing partial updates.
 
-Checkpoint phải giữ lại state và timer liên quan đến cửa sổ còn hoạt động; không dọn state trước khi chính sách late data và phiên bản output hoàn tất. Nếu giữ quá lâu, số khóa và cửa sổ tăng khiến RAM/đĩa checkpoint phình to. Thiết kế **watermark, state TTL, allowed lateness, backpressure** cần thống nhất với đơn vị công bố.
+Checkpoints must retain state and timers for active windows; never purge state before late-data policies and output versioning complete. Retaining too long inflates key/window counts, bloating checkpoint RAM/disk. **Watermark, state TTL, allowed lateness, and backpressure** designs must align with the unit of publication.
 
-## 9. Join và aggregate: nơi dễ bị mất nhất quán
+## 9. Joins and Aggregates: Where Consistency Breaks Most Easily
 
-### Join có trạng thái
+### Stateful Joins
 
-Giả sử hai stream `orders` và `payments` đến lệch thứ tự. Pipeline join theo `orderId` để tính doanh thu đã thanh toán. Nếu checkpoint chỉ giữ phía `orders` mà không lưu các payment đang chờ, restart có thể làm thiếu ghép cặp.
+Suppose two streams `orders` and `payments` arrive out of order. The pipeline joins on `orderId` to compute paid revenue. If checkpoints save only `orders` without saving pending `payments`, a restart loses matches.
 
-Một checkpoint hợp lệ cần bảo toàn trạng thái hai phía (hoặc cho phép replay nguồn dữ liệu của cả hai), giới hạn thời gian lưu bản ghi đang chờ, quy tắc late join, trạng thái dedup và watermark/offset tương ứng.
+A valid checkpoint must preserve state on both sides (or support replaying both sources), bounded wait times for pending records, late-join rules, deduplication state, and corresponding watermarks/offsets.
 
-### Aggregate tăng dần
+### Incremental Aggregates
 
-Nếu state đang là `sum=100` sau E1 và E2 có `amount=200`:
+If state currently holds `sum=100` after E1, and E2 has `amount=200`:
 
-- Sau xử lý E2, state = 300.
-- Nếu sink đã cộng thêm 200 nhưng checkpoint chưa tiến, E2 sẽ được phát lại.
-- Nếu code tiếp tục `sum += 200` trên state đã được phục hồi chứa 300, hoặc sink lại cộng 200, kết quả thành 500.
+- After processing E2, state = 300.
+- If the sink already added 200 before the checkpoint advanced, E2 gets replayed.
+- If code executes `sum += 200` on restored state holding 300, or the sink adds 200 again, the result becomes 500.
 
-Giải pháp phụ thuộc nơi lưu state và sink: khôi phục state/offset nhất quán, chống trùng theo event ID, hoặc ghi **giá trị tuyệt đối được gắn version** của aggregate theo cửa sổ thay vì phát lệnh cộng không idempotent. Đặt checkpoint sau `collect` nhưng trước khi output hoàn tất không tự giải quyết bài toán này.
+Solutions depend on where state and sinks live: restore state and offsets consistently, deduplicate by event ID, or write **versioned absolute values** of the windowed aggregate instead of issuing non-idempotent increment commands. Checkpointing after `collect` but before output completion does not solve this by itself.
 
-### Java Collections/Stream API là công cụ tính toán, không tự tạo commit boundary
+### Java Collections / Stream API Compute Values, Not Commit Boundaries
 
-`stream().filter(...).map(...).collect(...)` không cung cấp transaction, checkpoint phân tán hay cam kết đúng một lần. Với batch nhỏ, có thể tính aggregate trong RAM rồi công bố nguyên phiên bản. Với dữ liệu lớn hoặc streaming liên tục, cần quản lý snapshot/chunk, state bền vững, sink và nguồn độc lập với Java Stream API.
+`stream().filter(...).map(...).collect(...)` provides neither transactions, distributed checkpoints, nor exactly-once delivery. For small batches, you can compute aggregates in RAM and publish the whole version. For large datasets or continuous streaming, manage snapshots/chunks, durable state, sinks, and sources independently of the Java Stream API.
 
-Cần tránh collector có side effect trên hệ thống ngoài ngay trong `map`/`peek`, ví dụ gửi request ghi dữ liệu đến database khi đang tính toán: nếu pipeline thất bại giữa chừng, khó xác định output nào đã ghi để replay. Nên tách **pure transformation** khỏi **stage/commit side effect** có định danh và retry policy.
+Avoid collectors with external side effects inside `map`/`peek`, such as sending DB write requests mid-computation: if the pipeline fails halfway, tracking which outputs were written for replay becomes hard. Separate **pure transformations** from **staged/committed side effects** with identifiers and retry policies.
 
-## 10. Điểm kiểm tra với xử lý phân tán
+## 10. Checkpoints in Distributed Processing
 
-Khi một pipeline có nhiều worker, mỗi worker có thể đang xử lý các partition và tốc độ khác nhau. Checkpoint phải xử lý đồng thời:
+When a pipeline spans multiple workers, workers may process different partitions at different speeds. Checkpoints must handle concurrently:
 
-- **Partition ownership:** worker nào đang sở hữu partition tại checkpoint; cân bằng lại partition sau khôi phục có được phép không?
-- **State theo khóa:** state nào nằm trên worker cũ và chuyển sang worker mới như thế nào; metadata schema/serializer version có tương thích không?
-- **In-flight records:** record đang ở giữa hai toán tử khi chụp checkpoint được replay hay được lưu vào snapshot?
-- **Shuffle và skew:** partition có khóa nóng làm checkpoint/barrier đến trễ; timeout checkpoint xử lý ra sao?
-- **Sink nhiều đích:** nếu cần công bố đồng thời vào database và object storage, thứ tự commit nào bảo đảm consumer không nhìn thấy phiên bản nửa mới nửa cũ?
-- **Quyền commit:** dùng epoch, fencing token hoặc coordinator phù hợp để ngăn worker cũ (zombie) commit output sau khi một worker mới đã nhận trách nhiệm.
+- **Partition ownership:** which worker owns each partition at checkpoint time; is partition rebalancing allowed on recovery?
+- **Keyed state:** which state lived on old workers and how it transfers to new workers; are state schema/serializer versions compatible?
+- **In-flight records:** are records mid-transit between two operators at checkpoint time replayed or snapshotted?
+- **Shuffle and skew:** hot-key partitions delay checkpoint barriers; how are checkpoint timeouts handled?
+- **Multi-sink writes:** when publishing simultaneously to a database and object storage, what commit order prevents consumers from seeing half-old/half-new versions?
+- **Commit authority:** use epochs, fencing tokens, or coordinators to stop stale (zombie) workers from committing outputs after a new worker takes over.
 
-Tăng số worker có thể giúp throughput nhưng cũng tăng chi phí checkpoint state, mạng, coordinator và lượng dữ liệu in-flight. Nếu một worker chậm kéo dài barrier alignment, hệ thống có thể sinh backlog và trễ cửa sổ. Đó là lý do kiểm thử phải bao gồm **mất worker, rebalance, checkpoint thất bại và sink chậm**, không chỉ đo throughput bình thường.
+Adding workers can raise throughput while also increasing state checkpoint size, network traffic, coordinator load, and in-flight data. If one slow worker stalls barrier alignment, backlogs and window delays grow. Therefore, tests must cover **worker loss, rebalances, failed checkpoints, and slow sinks**, not just steady-state throughput.
 
-Với nhiều sink không hỗ trợ transaction chung, có thể áp dụng **logical publish manifest** chỉ chuyển trạng thái thành PUBLISHED khi tất cả sink đã chuẩn bị xong, và buộc consumer chỉ đọc dữ liệu theo manifest/version. Nếu consumer tự đọc thẳng từng sink mà không kiểm tra phiên bản, manifest sẽ không đủ để bảo đảm tính nhất quán toàn cục.
+For multiple sinks lacking a shared transaction, use a **logical publish manifest** switching to PUBLISHED only once all sinks are prepared, and require consumers to read strictly via the manifest/version. If consumers query individual sinks directly without checking versions, the manifest cannot guarantee global consistency.
 
-## 11. Các kiểu lỗi và cách phục hồi
+## 11. Failure Modes and Safe Recovery
 
-| Tình huống lỗi | Phục hồi an toàn | Điều phải kiểm tra |
+| Failure Scenario | Safe Recovery | What to Verify |
 |---|---|---|
-| Worker chết trước khi ghi checkpoint | Khôi phục checkpoint hoàn tất trước đó và replay input | Không bỏ qua record chưa được phản ánh trong state |
-| Ghi checkpoint chỉ được một phần | Bỏ bản checkpoint chưa hoàn tất, dùng snapshot hợp lệ cũ | Metadata/checksum và trạng thái completion rõ ràng |
-| Output ghi staging nhưng chưa commit | Tiếp tục/kiểm tra version staging hoặc xóa theo retention | Consumer không nhìn thấy bản dở dang |
-| Output đã commit, source offset chưa cập nhật | Replay nhưng sink idempotent hoặc transaction recovery | Không tạo hai hiệu ứng nghiệp vụ |
-| Source offset đã tiến, output chưa bền | Thiết kế lại thứ tự/coordination; khôi phục từ checkpoint đúng | Không để mất dữ liệu sau vị trí đã ack |
-| Sink commit thành công nhưng client bị timeout | Truy vấn trạng thái commit bằng transaction/version ID trước khi retry | Retry không tạo bản sao khác |
-| Retry liên tục vì dependency hỏng | Backoff giới hạn, circuit breaker/backpressure, dead-letter theo hợp đồng | Queue không tăng vô hạn, lỗi vẫn quan sát được |
-| Schema state đổi giữa hai bản deploy | Migration hoặc chọn checkpoint tương thích, có rollback rõ ràng | Không giải mã state cũ bằng định dạng sai |
-| Worker cũ hoạt động lại sau failover | Fencing/epoch và quyền commit mới | Worker cũ không được công bố output lỗi thời |
-| Checkpoint store không truy cập được | Dừng tiến độ ack/commit khi không có cơ chế an toàn | Không tự tiếp tục với trạng thái vô căn cứ |
+| Worker dies before writing checkpoint | Restore previous completed checkpoint and replay input | No records omitted that state did not reflect |
+| Partial checkpoint write | Discard incomplete checkpoint, use prior valid snapshot | Clear metadata/checksums and completion flags |
+| Output written to staging, not committed | Resume/verify staging version or purge per retention | Consumers never see partial outputs |
+| Output committed, source offset not updated | Replay safely using idempotent sink or transaction recovery | Zero duplicate business effects |
+| Source offset advanced, output not durable | Redesign ordering/coordination; recover from proper checkpoint | No data lost past acknowledged position |
+| Sink commit succeeded yet client timed out | Query commit status by transaction/version ID before retrying | Retries do not create duplicate entries |
+| Continuous retries on broken dependency | Bounded backoff, circuit breaker/backpressure, dead-letter per contract | Queues stay bounded; errors stay visible |
+| State schema changed between deploys | Deterministic migration or compatible checkpoint with rollback plan | Never decode old state under wrong format |
+| Old worker revives after failover | Fencing/epoch and new commit authority | Zombie worker cannot publish stale outputs |
+| Checkpoint store unreachable | Halt acks/commits when no safe mechanism exists | Never continue blindly with ungrounded state |
 
-**Khả năng replay là điều kiện của nhiều kế hoạch phục hồi.** Nếu nguồn chỉ là một socket không lưu lịch sử, checkpoint offset không giúp đọc lại những bản ghi đã biến mất. Phải xem xét log lưu bền vững, lưu trữ raw event hoặc cơ chế at-most-once có chấp nhận mất dữ liệu. Đồng thời, retention của nguồn phải lớn hơn thời gian dừng và độ lùi cần replay theo hợp đồng.
+**Replayability is a prerequisite for many recovery plans.** If a source is an unbuffered socket with no history, checkpointing offsets cannot re-read vanished records. Evaluate durable logs, raw event archival, or explicit at-most-once data-loss acceptance. Moreover, source retention must exceed maximum downtime plus required replay lookback under the contract.
 
-## 12. Chọn tần suất checkpoint và giới hạn tài nguyên
+## 12. Choosing Checkpoint Frequency and Resource Bounds
 
-Checkpoint mỗi sự kiện thường làm tăng I/O và overhead; checkpoint quá thưa khiến phải replay nhiều dữ liệu sau lỗi, tăng thời gian khôi phục.
+Checkpointing every event spikes I/O and overhead; checkpointing too infrequently forces large replays after failures, lengthening recovery time.
 
-Ví dụ giả định nguồn ổn định **2.000 sự kiện/giây**:
+Hypothetical example at a steady **2,000 events/sec**:
 
-| Chu kỳ checkpoint | Số sự kiện có thể cần replay nếu lỗi ngay trước checkpoint tiếp theo, chỉ xét phần thời gian |
+| Checkpoint Interval | Events Potentially Requiring Replay on Failure Right Before Next Checkpoint (Time Factor Only) |
 |---|---:|
-| 5 giây | Xấp xỉ 10.000 |
-| 30 giây | Xấp xỉ 60.000 |
-| 2 phút | Xấp xỉ 240.000 |
+| 5 seconds | ~10,000 |
+| 30 seconds | ~60,000 |
+| 2 minutes | ~240,000 |
 
-Đây chỉ là **ước lượng tối đa theo công suất đầu vào và khoảng checkpoint** trong mô hình đơn giản, không bao gồm in-flight, bản checkpoint bị bỏ và thời gian restart. Chi phí replay thực tế phụ thuộc vị trí ghi snapshot, throughput khi catch-up, join state, sink và khả năng đọc lại input.
+This is purely a **rough upper bound based on input rate and interval** in a simplified model, excluding in-flight data, aborted checkpoints, and restart latency. Real replay cost depends on snapshot write location, catch-up throughput, join state, sinks, and input reread speed.
 
-Các quyết định tài nguyên thường cần cân bằng:
+Resource trade-offs to balance:
 
-| Tham số | Giảm giá trị | Tăng giá trị |
+| Parameter | Lower Value | Higher Value |
 |---|---|---|
-| Checkpoint interval | Ít replay hơn nhưng nhiều I/O, CPU và write amplification | Ít I/O hơn nhưng recovery lâu hơn, rủi ro chậm backlog |
-| State retention/TTL | Tiết kiệm RAM/đĩa nhưng có thể không xử lý late event | Khả năng sửa dữ liệu muộn tốt hơn, state phình ra |
-| Số snapshot lưu lại | Ít chi phí lưu trữ nhưng ít khả năng fallback | Có nhiều điểm phục hồi nhưng tốn storage |
-| Số task đồng thời | Ít tranh chấp, throughput có thể thấp | Có thể tăng throughput nhưng cũng tăng contention và checkpoint overhead |
-| Queue/buffer giới hạn | Áp dụng backpressure sớm | Hấp thu burst tốt hơn nhưng tăng RAM và thời gian chờ |
+| Checkpoint interval | Less replay, higher I/O, CPU, and write amplification | Less I/O, longer recovery, backlog lag risk |
+| State retention/TTL | Saves RAM/disk, may miss late events | Better late-data corrections, larger state footprint |
+| Retained snapshot count | Lower storage cost, fewer fallback points | More recovery points, higher storage cost |
+| Concurrency | Less contention, potentially lower throughput | Potentially higher throughput, more contention and checkpoint overhead |
+| Queue/buffer limits | Engages backpressure sooner | Absorbs bursts better, raises RAM and wait latency |
 
-Chọn checkpoint frequency theo **recovery point objective (RPO)** và **recovery time objective (RTO)** mà hệ thống cần đạt, đồng thời đo độ trễ xử lý ở tải bình thường và burst. Với nguồn có replay và sink idempotent, mục tiêu RPO có thể hướng tới không mất dữ liệu đã xác nhận nhưng RTO vẫn tăng do replay lớn.
+Pick checkpoint frequency according to **recovery point objective (RPO)** and **recovery time objective (RTO)** targets, measuring processing latency under both normal and burst loads. With replayable sources and idempotent sinks, RPO can target zero loss of acknowledged data while RTO still grows with large replays.
 
-Khi checkpoint không theo kịp tốc độ trạng thái sinh ra, không nên tăng buffer vô hạn. Giảm tốc độ nhận, điều chỉnh kích thước batch/checkpoint, dùng incremental snapshot, chia state theo partition hoặc tối ưu serializer/storage dựa trên đo đạc. Nếu checkpoint thất bại liên tục, phải có ngưỡng cảnh báo và chính sách ngừng ack/nhận dữ liệu an toàn.
+When checkpoints cannot keep pace with state growth, never expand buffers indefinitely. Throttle ingestion, tune batch/checkpoint sizes, use incremental snapshots, shard state by partition, or optimize serializers/storage based on measurements. If checkpoints fail repeatedly, alert and safely pause acks/ingestion.
 
-## 13. Hợp đồng thiết kế: nguồn, state, checkpoint và publication
+## 13. Design Contract: Source, State, Checkpoint, and Publication
 
-Mẫu diễn đạt dưới đây là **hợp đồng kiến trúc tham khảo**, không phải cú pháp chạy trực tiếp của thư viện Java:
+The example below is a **reference architecture contract**, not directly runnable Java library syntax:
 
 ```yaml
 pipeline: order-revenue-summary
@@ -483,70 +483,70 @@ observability:
   report: [checkpoint_success, replay_count, publish_lag, late_events]
 ```
 
-Cần xác nhận thêm thời gian cho phép trễ, số bản ghi/trạng thái tối đa, retention cụ thể, quyền ghi, bản sao, giao dịch sink, các bộ đọc hiện hữu và khả năng rollback. Nếu sink không hỗ trợ versioned upsert hoặc transaction phối hợp, phải đổi thiết kế publication và mô tả mức bảo đảm thực tế. Không gắn nhãn “exactly once” chỉ vì có từ khóa đó trong cấu hình engine.
+Confirm exact allowed lateness, max records/state size, concrete retention, write permissions, replicas, sink transactions, existing readers, and rollback capability. If the sink lacks versioned upsert or coordinated transactions, revise the publication design and document actual guarantees. Never label a pipeline "exactly once" simply because an engine config keyword uses that phrase.
 
-## 14. Quan sát, cảnh báo và kiểm thử
+## 14. Observability, Alerting, and Testing
 
-### Chỉ số vận hành cần ghi
+### Operational Metrics to Track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `checkpoint_duration_seconds` | Thời gian tạo và hoàn tất checkpoint |
-| `checkpoint_success_total` / `checkpoint_failure_total` | Tỷ lệ thành công, lỗi checkpoint |
-| `last_successful_checkpoint_age_seconds` | Độ cũ của điểm phục hồi an toàn nhất |
-| `checkpoint_state_bytes` | Kích thước state và mức tăng theo thời gian |
-| `replayed_records_total` | Khối lượng phải xử lý lại sau sự cố |
-| `sink_commit_failures_total` / `unknown_commit_total` | Các trường hợp commit lỗi hoặc không xác định |
-| `published_version` / `publication_lag_seconds` | Phiên bản và độ trễ công bố kết quả |
-| `unpublished_staging_bytes` | Dung lượng output dở dang, nguy cơ rò rỉ tài nguyên |
-| `source_lag` / `queue_depth` | Backlog, dấu hiệu downstream hoặc checkpoint chậm |
-| `duplicate_input_total` / `deduplicated_total` | Khả năng replay và chống xử lý trùng |
-| `window_revision_total` / `late_event_total` | Mức độ công bố lại do dữ liệu muộn |
-| `recovery_duration_seconds` | Thời gian từ lúc khởi động lại đến khi bắt kịp tiến độ |
+| `checkpoint_duration_seconds` | Time to build and finalize a checkpoint |
+| `checkpoint_success_total` / `checkpoint_failure_total` | Checkpoint success and failure rates |
+| `last_successful_checkpoint_age_seconds` | Age of the most recent safe recovery point |
+| `checkpoint_state_bytes` | State size and growth over time |
+| `replayed_records_total` | Volume reprocessed after failures |
+| `sink_commit_failures_total` / `unknown_commit_total` | Failed or ambiguous commit outcomes |
+| `published_version` / `publication_lag_seconds` | Active version and lag to publish results |
+| `unpublished_staging_bytes` | Volume of unfinalized outputs, resource leak risk |
+| `source_lag` / `queue_depth` | Backlog, signaling slow downstream or checkpoints |
+| `duplicate_input_total` / `deduplicated_total` | Replay rate and deduplication effectiveness |
+| `window_revision_total` / `late_event_total` | Re-publication frequency caused by late arrivals |
+| `recovery_duration_seconds` | Time from restart until catching up with live progress |
 
-Cần đo **end-to-end latency đến lúc kết quả được công bố**, không chỉ đo thời gian toán tử hoàn tất. Nếu checkpoint chạy đều nhưng publication lag tăng liên tục, pipeline vẫn có thể không đáp ứng hợp đồng độ trễ.
+Measure **end-to-end latency until results are published**, not merely operator execution time. If checkpoints succeed regularly yet publication lag steadily climbs, the pipeline may still miss its latency SLA.
 
-### Các kịch bản nghiệm thu nên thực hiện
+### Acceptance Scenarios to Exercise
 
-1. **Happy path:** nhập dữ liệu mẫu đã biết, tính tổng bằng thuật toán chuẩn, kiểm tra output và manifest/version đúng.
-2. **Crash trước checkpoint:** dừng sau khi cập nhật state trong RAM, khôi phục, bảo đảm không mất bản ghi.
-3. **Crash trong checkpoint:** cố ý cắt ngang khi ghi snapshot; engine bỏ checkpoint chưa hoàn tất và chọn checkpoint hợp lệ trước đó.
-4. **Crash sau sink commit, trước offset ack:** replay và xác nhận không cộng hai lần; đối soát số sự kiện input/output.
-5. **Crash sau staging, trước công bố:** reader chỉ thấy phiên bản trước, staging không lộ.
-6. **Crash ngay lúc đổi phiên bản:** reader phải thấy một phiên bản nhất quán; sau recovery trạng thái commit phải được tra cứu chính xác.
-7. **Sink trả timeout sau khi thực tế đã commit:** kiểm tra giao dịch/version ID trước khi retry.
-8. **Nhiều writer cạnh tranh:** fencing hoặc compare-and-swap ngăn writer cũ ghi đè kết quả mới.
-9. **Late event và replay cửa sổ:** kết quả sơ bộ/điều chỉnh/cuối cùng có version và không bị cộng lặp.
-10. **State lớn, partition lệch và backpressure:** đo checkpoint duration, RAM, disk, I/O, queue lag và phục hồi khi tải tăng.
-11. **Thay đổi schema/state serializer:** thử restore checkpoint cũ bằng phiên bản mới có migration xác định.
-12. **Khôi phục toàn bộ cluster:** thử nhiều worker chết cùng lúc để xác nhận checkpoint nhất quán và output bền vững.
+1. **Happy path:** feed known sample data, compute totals via reference algorithm, verify outputs and manifest/version.
+2. **Crash before checkpoint:** halt after updating RAM state, recover, ensure zero lost records.
+3. **Crash mid-checkpoint:** interrupt snapshot writing intentionally; engine discards partial checkpoint and restores prior valid one.
+4. **Crash after sink commit, before offset ack:** replay and confirm no double-counting; reconcile input/output counts.
+5. **Crash after staging, before publication:** readers see only previous version; staging remains hidden.
+6. **Crash right during version switch:** readers see a single consistent version; recovery accurately queries commit state.
+7. **Sink returns timeout after actually committing:** query transaction/version ID before retrying.
+8. **Competing writers:** fencing or compare-and-swap blocks stale writers from overwriting newer results.
+9. **Late events and window replays:** provisional/revised/final outputs carry versions without double-adding.
+10. **Large state, skewed partitions, and backpressure:** measure checkpoint duration, RAM, disk, I/O, queue lag, and recovery under rising load.
+11. **Schema / state serializer change:** test restoring an old checkpoint under a new version with deterministic migration.
+12. **Full cluster recovery:** kill multiple workers simultaneously to verify checkpoint consistency and durable outputs.
 
-**Phép đối soát quan trọng:** với mỗi snapshot/chunk/window, phân loại đầu vào thành accepted, filtered, quarantined, duplicate và processed; đối chiếu với khóa đầu ra, checksum, tổng/đếm đã biết và phiên bản công bố. Chỉ đếm “số request ghi sink thành công” không phát hiện được output đã ghi hai lần theo cùng một giao dịch nghiệp vụ.
+**Key reconciliation check:** for every snapshot/chunk/window, classify inputs into accepted, filtered, quarantined, duplicate, and processed; reconcile against output keys, checksums, known totals/counts, and published versions. Counting only "successful sink write requests" will not catch an output written twice for the same business transaction.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-1. **Cập nhật offset trước khi bảo đảm state/output có thể phục hồi.** Crash có thể làm mất record đã được ack.
-2. **Cho consumer đọc trực tiếp file đang ghi.** Consumer có thể thấy nửa batch, file dở dang hoặc dữ liệu chưa qua kiểm tra.
-3. **Coi checkpoint là công bố.** Checkpoint chỉ chứng minh có trạng thái phục hồi; visibility của output phải có hợp đồng riêng.
-4. **Ghi nhiều file rồi coi toàn bộ là atomic.** Cần manifest/transaction/con trỏ phiên bản có semantics rõ ràng.
-5. **Replay bằng phép cộng không idempotent.** Retry có thể nhân đôi số liệu; cần dedup, transaction hoặc upsert giá trị có version.
-6. **Chụp state từng worker mà không đồng bộ vị trí nguồn.** Checkpoint có thể trộn trạng thái từ những mốc logic khác nhau.
-7. **Không phân biệt provisional và final.** Bản ghi muộn thay đổi tổng đã công bố nhưng consumer không biết số liệu đang được điều chỉnh.
-8. **Giữ state/checkpoint/staging vô hạn.** Chi phí bộ nhớ và đĩa tăng không kiểm soát; phải đặt retention dựa trên khả năng replay và yêu cầu nghiệp vụ.
-9. **Bỏ qua commit trạng thái không xác định.** Timeout sau gửi lệnh commit không nói được thao tác đã thất bại hay thành công; cần reconciliation trước khi retry.
-10. **Tin rằng Java Stream API tự mang lại exactly-once.** Stream API cung cấp toán tử tính toán, còn cơ chế snapshot, giao dịch và công bố thuộc kiến trúc pipeline.
+1. **Updating offsets before ensuring state/output is recoverable.** Crashes can permanently lose acknowledged records.
+2. **Letting consumers read files still being written.** Consumers can see half batches, partial files, or unvalidated data.
+3. **Treating checkpoints as publication.** Checkpoints only guarantee recoverable state; output visibility needs its own contract.
+4. **Writing multiple files and assuming the set is atomic.** You need manifests, transactions, or version pointers with explicit semantics.
+5. **Replaying via non-idempotent additions.** Retries double figures; use dedup, transactions, or versioned value upserts.
+6. **Snapshotting worker state without aligning source positions.** Checkpoints can mix state from inconsistent logical points.
+7. **Failing to distinguish provisional from final.** Late records alter published totals while consumers do not know numbers are still changing.
+8. **Retaining state/checkpoints/staging indefinitely.** Memory and disk grow unchecked; enforce retention aligned with replay windows and business rules.
+9. **Ignoring ambiguous commit outcomes.** A timeout after issuing commit does not tell whether it failed or succeeded; reconcile before retrying.
+10. **Believing the Java Stream API automatically provides exactly-once.** The Stream API offers computational operators; snapshotting, transactions, and publication belong to the pipeline architecture.
 
-## 16. Checklist trước khi đưa pipeline vào vận hành
+## 16. Pre-Production Checklist
 
-- [ ] Đã xác định **đơn vị công bố** (record, chunk, window, partition hay toàn báo cáo) và consumer chỉ nhìn thấy dữ liệu hoàn tất theo hợp đồng.
-- [ ] Mỗi checkpoint gắn với source snapshot/offset, operator state, window/dedup state, phiên bản logic và checksum thích hợp.
-- [ ] Checkpoint chỉ được coi hoàn tất khi ghi bền vững, nhất quán; snapshot ghi dở bị loại.
-- [ ] Có chiến lược giữ staging riêng, kiểm tra chất lượng, công bố atomically bằng cơ chế backend thực sự hỗ trợ.
-- [ ] Có cơ chế chống trùng/transaction/fencing phù hợp khi replay, retry, rebalance và khi sink commit không rõ kết quả.
-- [ ] Đã định nghĩa xử lý late event, watermark, cập nhật cửa sổ, provisional/final và phiên bản output.
-- [ ] Có retry/backpressure/retention giới hạn để checkpoint và state không làm cạn RAM/CPU/disk.
-- [ ] Có phép đo checkpoint age, duration, failure, replay, publication lag, dữ liệu trùng và dữ liệu còn staging.
-- [ ] Đã kiểm tra crash ở các ranh giới quan trọng, khôi phục nhiều worker, rollback schema và khôi phục sau lỗi lưu trữ.
-- [ ] Người vận hành và consumer có cách xác nhận phiên bản nào đang PUBLISHED, phiên bản nào mới STAGED, và cách đối soát khi thất bại.
+- [ ] Defined the **unit of publication** (record, chunk, window, partition, or full report) so consumers see only contract-complete data.
+- [ ] Each checkpoint binds source snapshot/offsets, operator state, window/dedup state, logic version, and appropriate checksums.
+- [ ] Checkpoints are marked complete only when durably and consistently persisted; partial snapshots are rejected.
+- [ ] Separate staging, quality checks, and atomic publication using mechanisms genuinely supported by the backend.
+- [ ] Deduplication, transactions, or fencing handle replays, retries, rebalances, and ambiguous sink commits.
+- [ ] Late-event handling, watermarks, window updates, provisional/final semantics, and output versioning are specified.
+- [ ] Bounded retries, backpressure, and retention keep checkpoints and state from exhausting RAM/CPU/disk.
+- [ ] Metrics track checkpoint age, duration, failures, replays, publication lag, duplicates, and unpublished staging volume.
+- [ ] Tested crashes at critical boundaries, multi-worker recovery, schema rollbacks, and storage failures.
+- [ ] Operators and consumers can verify which version is `PUBLISHED`, which is `STAGED`, and how to reconcile after failures.
 
-**Ghi nhớ:** **Checkpoint là nơi pipeline có thể khôi phục một cách nhất quán; ranh giới công bố là nơi consumer được phép tin và sử dụng kết quả.** Thiết kế tốt phải gắn hai nơi ấy với vị trí đầu vào, trạng thái xử lý và hiệu ứng của sink; sau crash hoặc replay vẫn cho ra kết quả đúng, trong giới hạn độ trễ và tài nguyên đã cam kết.
+**Takeaway:** **A checkpoint is where a pipeline can recover consistently; a publication boundary is where consumers may trust and use results.** A sound design links both boundaries to input positions, processing state, and sink effects—producing accurate results after crashes or replays within committed latency and resource bounds.

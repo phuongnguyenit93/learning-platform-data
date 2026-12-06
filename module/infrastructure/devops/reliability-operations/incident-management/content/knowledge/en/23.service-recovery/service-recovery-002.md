@@ -1,157 +1,157 @@
-# Phân biệt dịch vụ hoạt động lại với phục hồi đầy đủ chức năng
+# Distinguishing Service Resumption from Full Functional Restoration
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **process còn sống**, **instance sẵn sàng nhận traffic**, **đường API hoạt động**, **khả năng phục vụ một phần** và **phục hồi đầy đủ các chức năng trong phạm vi dịch vụ**.
-- Giải thích vì sao tín hiệu `up`, readiness, HTTP 2xx, deployment thành công hay CPU bình thường **không đủ** chứng minh người dùng hoàn tất được hành trình nghiệp vụ.
-- Lập **ma trận năng lực/chức năng** (*capability matrix*) theo hành trình, vùng, loại khách hàng, phiên bản và phụ thuộc; ghi rõ các chức năng **khỏe, suy giảm, vô hiệu hóa, chưa kiểm chứng** hoặc **có rủi ro dữ liệu**.
-- Chọn phép xác minh end-to-end cho luồng đồng bộ, bất đồng bộ và các tính năng ít traffic; định nghĩa **business SLIs, điều kiện an toàn, độ trưởng thành của outcome và cửa sổ ổn định**.
-- Thiết kế quy trình bật lại chức năng đã tắt bằng feature flag/circuit breaker hoặc sau rollback **theo từng nấc**, với kiểm tra tính tương thích, idempotency, capacity và điều kiện hoàn tác.
-- Điều phối xác nhận trong **Incident Command**, truyền thông trung thực khi “dịch vụ hoạt động nhưng chưa đầy đủ”, bàn giao tồn đọng, viết postmortem không đổ lỗi và cải tiến runbook/diễn tập.
+- Distinguish **alive process**, **instance ready to receive traffic**, **working API path**, **partial service availability**, and **full restoration of all in-scope service capabilities**.
+- Explain why `up` signals, readiness probes, HTTP 2xx, successful deployments, or normal CPU are **insufficient** to prove users can complete business journeys.
+- Build a **capability matrix** by journey, region, customer type, version, and dependency; clearly mark capabilities as **healthy, degraded, disabled, unverified**, or **at data risk**.
+- Select end-to-end verification checks for synchronous flows, asynchronous flows, and low-traffic features; define **business SLIs, safety conditions, outcome maturity, and stability windows**.
+- Design a **progressive re-enable** workflow for features disabled via feature flags, circuit breakers, or after rollback, validating compatibility, idempotency, capacity, and rollback triggers.
+- Coordinate verification in **Incident Command**, communicate honestly when "the service is back up but incomplete," hand off backlogs, write blameless postmortems, and improve runbooks/drills.
 
-## 1. Sự trở lại của một endpoint chưa phải là sự trở lại của dịch vụ
+## 1. An Endpoint Returning Is Not the Same as the Service Returning
 
-Giả sử một nền tảng thương mại bị gián đoạn. Đội on-call rollback một bản cập nhật và thấy:
+Suppose a commerce platform suffers an outage. The on-call team rolls back an update and observes:
 
-- Kubernetes pods chuyển sang `Ready`, gateway trả HTTP 200/202 gần như toàn bộ.
-- Trang danh mục hàng hóa mở được, API đăng nhập hoạt động.
-- Đặt hàng mới được chấp nhận nhưng trạng thái **CONFIRMED** đến chậm vì order worker chưa xử lý xong.
-- Tính năng **hoàn tiền** vẫn bị tắt bằng feature flag nhằm tránh giao dịch trùng.
-- **Xuất hóa đơn** hoạt động trở lại nhưng hàng đợi còn dài, nhiều khách chưa tải được file đúng hạn.
+- Kubernetes pods transition to `Ready`, and the gateway returns HTTP 200/202 for almost everything.
+- The product catalog opens, and the login API works.
+- New orders are accepted, but the **CONFIRMED** state arrives slowly because order workers have not caught up.
+- The **refund** feature remains disabled via a feature flag to prevent duplicate transactions.
+- **Invoice generation** is back online, yet the queue is long and many customers cannot download files on time.
 
-Có thể nói **“một phần dịch vụ đã hoạt động lại”**. Không được nói **“toàn bộ chức năng đã phục hồi”** nếu các hành trình quan trọng vẫn bị chặn hoặc nghĩa vụ dữ liệu chưa an toàn.
+You can say **"part of the service is back online."** You cannot say **"all functionality is restored"** while critical journeys remain blocked or data obligations remain unsafe.
 
-Đây là trọng tâm của chương **Phục hồi dịch vụ** trong **DEVOPS_INCIDENT_MANAGEMENT**. Trong một incident, việc khôi phục năng lực kỹ thuật là bước cần thiết, nhưng quyết định recovered phải xét **người dùng thực hiện được việc gì** và các điều kiện đúng đắn, ổn định, xử lý tồn đọng.
+This is the core focus of the **Service Recovery** chapter in **DEVOPS_INCIDENT_MANAGEMENT**. During an incident, restoring technical capacity is a necessary step, but declaring recovery requires evaluating **what users can actually accomplish** alongside correctness, stability, and backlog resolution.
 
-> **Nguyên tắc:** Không dùng một con số “service up” để thay cho việc kiểm chứng **danh sách các chức năng**. Chỉ công bố phạm vi đã khôi phục mà bằng chứng thực sự hỗ trợ.
+> **Principle:** Never substitute a single "service up" metric for verifying a **checklist of capabilities**. Only declare the scope of recovery that evidence actually supports.
 
-### 1.1. Cùng một thời điểm có thể có nhiều mức phục hồi
+### 1.1. Multiple Levels of Recovery Can Exist Simultaneously
 
-| Mức | Câu hỏi xác minh | Tín hiệu điển hình | Chưa được suy ra |
+| Level | Verification Question | Typical Signal | What Cannot Be Inferred Yet |
 | --- | --- | --- | --- |
-| **Liveness** | Process còn chạy và phản hồi kiểm tra nội bộ không? | Liveness probe/heartbeat | Instance có nhận được request thật không |
-| **Readiness** | Instance có được phép nhận traffic theo chính sách sẵn sàng không? | Readiness probe, endpoints/service discovery | Mọi dependency/feature đều khỏe |
-| **API/transport availability** | Request tới route có được xử lý và trả response? | Edge success, latency, timeout | HTTP 202 đã hoàn thành tác vụ bất đồng bộ |
-| **Core journey available** | Chức năng cốt lõi có kết quả người dùng đúng hạn? | Checkout completion, user session thành công | Các chức năng khác như refund/export đều được mở |
-| **Degraded functional mode** | Một số hành trình hoạt động, số khác tạm hạn chế/tắt | Capability matrix, feature flags, fallback | Đã đạt trạng thái **đầy đủ chức năng** |
-| **Full functional restoration** | Các chức năng trong phạm vi đã công bố đạt mức phục vụ và an toàn đã quy định | Business SLIs theo feature/cohort, thử end-to-end, audit | Công việc postmortem đã hoàn tất |
-| **Operational closure** | Incident được bàn giao/đóng theo policy, có giám sát và owner tồn đọng | IC decision, communication, action log | Mọi cải tiến dài hạn đã triển khai |
+| **Liveness** | Is the process running and responding to internal checks? | Liveness probe / heartbeat | Whether the instance can serve real requests |
+| **Readiness** | Is the instance permitted to receive traffic per probe policy? | Readiness probe, endpoints / service discovery | That every dependency or feature is healthy |
+| **API / transport availability** | Are route requests processed and returning responses? | Edge success, latency, timeouts | That HTTP 202 completed the async task |
+| **Core journey available** | Are core capabilities yielding on-time user outcomes? | Checkout completion, successful user sessions | That other features like refund/export are enabled |
+| **Degraded functional mode** | Some journeys work while others remain restricted or off | Capability matrix, feature flags, fallbacks | That **full functionality** has been reached |
+| **Full functional restoration** | All declared in-scope features meet defined service and safety criteria | Feature/cohort business SLIs, end-to-end checks, audits | That postmortem work is complete |
+| **Operational closure** | Incident handed off/closed per policy, with monitoring and backlog owners | IC decision, communication, action log | That all long-term improvements are deployed |
 
-Các nhãn là **mô hình học tập**, không phải thang trạng thái bắt buộc trong mọi tổ chức. Có nơi chỉ dùng “mitigated”, “monitoring”, “resolved”. Điều quan trọng là truyền thông **nghĩa thực tế**, không phải tên trạng thái.
+These labels are a **learning model**, not a mandatory status taxonomy for every organization. Some teams only use "mitigated," "monitoring," and "resolved." What matters is communicating the **actual operational meaning**, not just status names.
 
-### 1.2. “Phục hồi đầy đủ” phải có phạm vi
+### 1.2. "Full Restoration" Must Have a Defined Scope
 
-“Đầy đủ chức năng” không nhất thiết yêu cầu hệ thống không còn bất kỳ bug nhỏ nào. Nó có nghĩa **toàn bộ những hành trình và thuộc tính dịch vụ thuộc phạm vi cam kết phục hồi** đã đạt tiêu chí đã được xác định/chấp thuận: khả dụng, hiệu năng, đúng đắn dữ liệu, bảo mật và trải nghiệm các cohort quan trọng.
+"Full functionality" does not necessarily require zero minor bugs anywhere in the system. It means **all journeys and service attributes within the committed recovery scope** meet defined/approved criteria: availability, performance, data correctness, security, and key cohort experience.
 
-Nếu một chức năng ít ưu tiên vẫn cố ý tắt, tổ chức có thể quyết định **core service recovered with known degradation** theo chính sách; nhưng không được đồng thời tuyên bố “full functionality restored” như thể chức năng đó đã hoạt động.
+If a low-priority feature remains intentionally off, the organization may decide **core service recovered with known degradation** per policy; however, it must not simultaneously declare "full functionality restored" as though that feature were working.
 
-Phân biệt **phạm vi đã hứa với người dùng**, **chức năng cốt lõi**, **chức năng bổ sung**, và **các ràng buộc không được đánh đổi** (ví dụ không charge trùng, không lộ dữ liệu, không ghi sai đơn hàng). Đừng tự thay đổi phạm vi sau khi nhìn thấy số liệu để dễ đạt trạng thái recovered.
+Distinguish **scope promised to users**, **core functions**, **secondary functions**, and **non-negotiable constraints** (e.g., no double charges, no data leaks, no corrupted orders). Never shrink scope after seeing metrics just to make declaring recovery easier.
 
-## 2. Vì sao các phép đo hạ tầng thường tạo cảm giác phục hồi giả?
+## 2. Why Infrastructure Metrics Often Create False Recovery Signals
 
-### 2.1. Liveness, readiness và dependency health
+### 2.1. Liveness, Readiness, and Dependency Health
 
-Một liveness probe chủ yếu giúp biết process còn chạy hay bị kẹt tới mức cần khởi động lại. Readiness cho biết instance **theo điều kiện probe được cấu hình** có nên nhận traffic hay không. Cả hai có thể được thiết kế rất đơn giản, ví dụ trả 200 khi HTTP server đang lắng nghe.
+A liveness probe primarily tells you whether a process is alive or deadlocked badly enough to restart. Readiness indicates whether the instance **under configured probe logic** should receive traffic. Both are often implemented simply—for example, returning 200 whenever the HTTP server listens.
 
-Khi đó hệ thống có thể:
+Consequently, a system can be:
 
-- Pod Ready nhưng không truy cập được payment provider.
-- `GET /health` trả 200 trong khi **refund flag** vẫn là OFF.
-- API trả 202 vì đã enqueue, dù consumer đã crash.
-- Service có CPU và RAM bình thường nhưng đang chờ DB lock hoặc pool.
-- Deployment báo `Available` dù một đường xử lý chỉ dành cho khách doanh nghiệp có lỗi schema.
-- Synthetic “mở trang chủ” pass, nhưng “đặt hàng → xác nhận → tải hóa đơn” fail.
+- Pod Ready, yet unable to reach the payment provider.
+- `GET /health` returning 200 while the **refund flag** is still OFF.
+- API returning 202 because it enqueued work, even though consumers crashed.
+- Service showing normal CPU and RAM while blocked on DB locks or connection pools.
+- Deployment reporting `Available` while an enterprise-only code path fails on schema errors.
+- Synthetic "load homepage" passing while "place order → confirm → download invoice" fails.
 
-Nên có nhiều lớp kiểm tra phù hợp: **liveness đơn giản, readiness có ngữ nghĩa rõ, dependency check hợp lý và user journey SLI riêng**. Không nhét toàn bộ dependencies vào liveness rồi restart hàng loạt khi một provider bên ngoài chậm; cũng không coi readiness 200 là bằng chứng mọi chức năng khỏe.
+Use layered checks appropriately: **simple liveness, semantically clear readiness, sensible dependency checks, and separate user journey SLIs**. Avoid stuffing every dependency into liveness (causing cascading restarts when an external provider slows), and never treat readiness 200 as proof that all capabilities are healthy.
 
-### 2.2. Thành công đồng bộ khác kết quả bất đồng bộ
+### 2.2. Synchronous Success Differs from Asynchronous Outcomes
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Checkout API
     participant Q as Queue
     participant W as Order Worker
     participant P as Payment Provider
     participant D as Order DB
     U->>A: POST /checkout
-    A->>D: Lưu order PENDING
+    A->>D: Save order PENDING
     A->>Q: Publish order.created
     A-->>U: 202 Accepted
-    Note over U,A: Pha tiếp nhận hoạt động
+    Note over U,A: Ingestion phase works
     Q->>W: Deliver order.created
-    W->>P: Xác minh payment outcome
+    W->>P: Verify payment outcome
     P-->>W: Provider result
-    W->>D: Commit trạng thái cuối
-    Note over U,D: Chỉ thành công khi trạng thái cuối đúng hạn và an toàn
+    W->>D: Commit final state
+    Note over U,D: Succeeds only when final state is on time and safe
 ```
 
-Trong luồng này, HTTP 202 cho biết **yêu cầu được tiếp nhận theo hợp đồng API**, không tự chứng minh job được xử lý, payment an toàn hay người dùng nhận trạng thái cuối. Một broker ACK cũng không nhất thiết là database commit.
+In this flow, HTTP 202 shows **the request was accepted under the API contract**, not that the job processed, payment was safe, or the user received the final state. Nor does a broker ACK automatically equal a database commit.
 
-Cần tách **technical success per hop** khỏi **business success per logical operation**. Correlation ID/trace ID giúp tìm đường đi, nhưng trạng thái nghiệp vụ được xác nhận mới trả lời “chức năng đã thực sự hoạt động chưa?”.
+Separate **technical success per hop** from **business success per logical operation**. Correlation IDs and trace IDs help trace execution paths, but verified business state is what answers "is this capability actually working?"
 
-### 2.3. “Không có lỗi” có thể vì không có ai dùng chức năng
+### 2.3. "Zero Errors" May Mean Nobody Can Use the Feature
 
-Giả sử nút “Hoàn tiền” bị ẩn qua feature flag. Endpoint refund ghi **0 request** và **0 lỗi** trong 30 phút. Phép đo này không thể chứng minh refund khỏe; người dùng thậm chí **không được phép bắt đầu hành trình**.
+Suppose the "Refund" button is hidden via a feature flag. The refund endpoint logs **0 requests** and **0 errors** over 30 minutes. This cannot prove refunds are healthy; users are **not even allowed to start the journey**.
 
-Cần quan sát cả:
+Observe all of the following:
 
-1. **Tính khả dụng của chức năng:** nút/route/khả năng được mở đúng đối tượng hay không.
-2. **Nhu cầu hoặc intent:** người dùng đủ điều kiện có thể thử thao tác hay bị chặn trước khi có request?
-3. **Tỷ lệ thành công trên tập đủ điều kiện:** có tử số và mẫu số hợp lệ.
-4. **Độ trễ hoàn tất và trạng thái cuối:** chỉ khi outcome đã trưởng thành.
-5. **Synthetic/integration checks an toàn** cho các feature không có traffic thật.
+1. **Feature availability:** whether the button/route/capability is enabled for the intended audience.
+2. **Demand or intent:** whether eligible users can attempt the action or are blocked before a request occurs.
+3. **Success rate over eligible attempts:** valid numerator and denominator.
+4. **Completion latency and final state:** evaluated only once outcomes mature.
+5. **Safe synthetic/integration checks** for features lacking real traffic.
 
-Không được biến series không tồn tại (*no data*) thành “0 lỗi và 100% success”. **Không có bằng chứng hoạt động** là trạng thái **chưa kiểm chứng**, không phải recovered.
+Never convert a missing series (*no data*) into "0 errors and 100% success." **No evidence of activity** is **unverified**, not recovered.
 
-## 3. Lập bản đồ chức năng cần phục hồi
+## 3. Mapping Capabilities That Need Recovery
 
-### 3.1. Phân loại theo hành trình người dùng, không chỉ service name
+### 3.1. Classify by User Journey, Not Just Service Name
 
-Một hệ thống có thể gồm nhiều container nhưng chỉ phục vụ một hành trình, hoặc một service duy nhất chứa nhiều tính năng độc lập. Hãy bắt đầu từ **capabilities** mà người dùng cần:
+One system may span multiple containers for a single journey, or a single service may host multiple independent features. Start from the **capabilities** users rely on:
 
-| Nhóm | Hành trình/capability | Mức quan trọng minh họa | Điều kiện để nói khỏe |
+| Group | Journey / Capability | Illustrative Criticality | Healthy Condition |
 | --- | --- | --- | --- |
-| **Truy cập** | Đăng nhập, refresh session, phân quyền | Cốt lõi | Login và truy cập tài nguyên phù hợp thành công, không mở sai quyền |
-| **Khám phá** | Tìm kiếm/xem sản phẩm | Cốt lõi theo dịch vụ | Có kết quả đúng/đủ mới trong latency mục tiêu |
-| **Giao dịch** | Checkout, thanh toán và xác nhận đơn | Cốt lõi | Trạng thái cuối đúng hạn; không mất/trùng charge |
-| **Hậu giao dịch** | Hủy đơn, hoàn tiền, tra cứu trạng thái | Quan trọng với nghĩa vụ người dùng | Request được chấp nhận hợp lệ và kết quả cuối đối soát được |
-| **Tài liệu** | Tạo/tải hóa đơn | Có thể trọng yếu tùy pháp lý/nghiệp vụ | File đúng, truy cập được, không lộ dữ liệu, hoàn tất đúng hạn |
-| **Thông báo** | Email/SMS/push cập nhật đơn | Tùy hợp đồng | Trạng thái giao nhận theo cam kết, không gửi trùng/nhầm người |
-| **Quản trị** | Các thao tác admin và hỗ trợ | Quan trọng khi phục hồi | Quyền, audit, workflow sửa chữa/đối soát đúng |
+| **Access** | Login, session refresh, authorization | Core | Login and authorized resource access succeed without over-granting access |
+| **Discovery** | Search / browse catalog | Core depending on service | Accurate, sufficiently fresh results within target latency |
+| **Transaction** | Checkout, payment, and order confirmation | Core | On-time final state; no lost or duplicate charges |
+| **Post-transaction** | Order cancellation, refund, status lookup | Critical to user obligations | Requests properly accepted and final outcomes reconcilable |
+| **Documents** | Invoice generation / download | Critical depending on legal/business rules | Valid file, accessible, no data leaks, ready on time |
+| **Notifications** | Email/SMS/push order updates | Contract-dependent | Delivery states match contract, no duplicate/misdirected sends |
+| **Administration** | Admin and support operations | Critical during recovery | Permissions, audits, and repair/reconciliation workflows work |
 
-“Quan trọng” không phải thuộc tính tuyệt đối. Ví dụ xuất hóa đơn có thể là **bắt buộc** đối với một nghiệp vụ nhưng là tiện ích bổ sung ở nghiệp vụ khác. Trong incident, IC cùng business owner xác nhận **feature nào thuộc phạm vi quyết định**, thay vì tự hạ mức quan trọng để đóng sự cố.
+"Critical" is not absolute. Invoice generation may be **mandatory** in one business line and auxiliary in another. During an incident, the IC and business owner confirm **which features fall within the decision scope**, rather than downgrading criticality just to close the incident.
 
-### 3.2. Ma trận trạng thái chức năng (*capability matrix*)
+### 3.2. Capability Status Matrix
 
-Dùng trạng thái đủ tách biệt để không lẫn “đã bật” với “đã kiểm chứng”:
+Use distinct statuses so "enabled" is never confused with "verified":
 
-| Trạng thái | Nghĩa rõ ràng | Bằng chứng cần có |
+| Status | Clear Meaning | Required Evidence |
 | --- | --- | --- |
-| **HEALTHY** | Chức năng mở cho phạm vi xét và đạt mục tiêu người dùng, an toàn | End-to-end SLI/synthetic, outcome đủ hạn, audit |
-| **DEGRADED** | Có thể dùng nhưng chậm/giới hạn hơn cam kết | Latency hoặc completion thấp; mô tả nhóm chịu tác động |
-| **DISABLED** | Chủ động tắt để bảo vệ hệ thống/dữ liệu | Feature flag/routing được xác minh có hiệu lực |
-| **FAILED** | Đường chức năng lỗi hoặc không thể hoàn tất | Tỷ lệ lỗi, timeout, bad business outcome |
-| **UNKNOWN** | Không đủ traffic, dữ liệu, coverage hoặc phép kiểm tra đáng tin | Thiếu mẫu, telemetry mất, synthetic chưa chạy |
-| **RECOVERING** | Đang cải thiện nhưng thiếu một hay nhiều gate | Business SLI tăng nhưng backlog/unknown còn tồn |
+| **HEALTHY** | Capability enabled for evaluated scope, meets user targets safely | End-to-end SLI/synthetic, mature outcomes, audit |
+| **DEGRADED** | Usable, but slower or more limited than committed | Latency or low completion; affected cohorts described |
+| **DISABLED** | Intentionally turned off to protect system/data | Feature flag/routing verified effective |
+| **FAILED** | Capability path errors out or cannot complete | Error rates, timeouts, bad business outcomes |
+| **UNKNOWN** | Insufficient traffic, data, coverage, or trusted checks | Low sample, missing telemetry, synthetic not run |
+| **RECOVERING** | Improving, but missing one or more gates | Business SLI rising while backlog/unknowns remain |
 
-Một feature có thể ở **HEALTHY** trong region B, **DISABLED** tại region A và **UNKNOWN** cho mobile app đời cũ. Vì vậy matrix cần thêm chiều **cohort/phạm vi**, không chỉ một trạng thái toàn cầu.
+A feature can be **HEALTHY** in region B, **DISABLED** in region A, and **UNKNOWN** on legacy mobile apps. Therefore, the matrix needs **cohort/scope** dimensions, not a single global state.
 
-Ví dụ tại một thời điểm sau rollback:
+Example snapshot after rollback:
 
-| Capability | Region A – Web | Region A – App cũ | Region B | Ghi chú |
+| Capability | Region A – Web | Region A – Legacy App | Region B | Notes |
 | --- | --- | --- | --- | --- |
-| Đăng nhập | HEALTHY | HEALTHY | HEALTHY | Auth SLI đủ mẫu |
-| Đặt hàng → confirmed | RECOVERING | DEGRADED | HEALTHY | App cũ có timeout riêng |
-| Refund | DISABLED | DISABLED | HEALTHY | Flag bảo vệ charge trùng tại A |
-| Tạo/tải hóa đơn | DEGRADED | UNKNOWN | HEALTHY | Queue age cao; app cũ thiếu kiểm chứng |
-| Theo dõi đơn | HEALTHY | HEALTHY | HEALTHY | Đọc trạng thái được, không chứng minh trạng thái cuối đúng |
+| Login | HEALTHY | HEALTHY | HEALTHY | Auth SLI has sufficient samples |
+| Checkout → confirmed | RECOVERING | DEGRADED | HEALTHY | Legacy app has separate timeout behavior |
+| Refund | DISABLED | DISABLED | HEALTHY | Flag protecting against duplicate charges in A |
+| Invoice generation/download | DEGRADED | UNKNOWN | HEALTHY | High queue age; legacy app unverified |
+| Order tracking | HEALTHY | HEALTHY | HEALTHY | Reads work; does not prove final states are right |
 
-Đọc bảng trên, ta có thể tuyên bố **đăng nhập đã hoạt động trở lại**, nhưng không thể tuyên bố **đầy đủ chức năng ở region A**.
+Reading this table, you can state **login is back online**, but you cannot claim **full functionality in region A**.
 
-### 3.3. Kiểm tra chức năng theo chuỗi phụ thuộc
+### 3.3. Verify Capabilities Along Dependency Chains
 
 ```mermaid
 flowchart LR
@@ -167,226 +167,226 @@ flowchart LR
     P --> DB
 ```
 
-Một phép đo “gateway 200” kiểm chứng một đoạn của đồ thị. Để xác nhận full functionality cần kiểm chứng **các nhánh thuộc hợp đồng chức năng**, theo đúng đường đi và trạng thái cuối. Chỉ vì dependency “UP” không có nghĩa mỗi thao tác qua dependency đúng; một provider có thể trả 200 cho status endpoint nhưng hoàn tiền đang bị rate limit.
+A "gateway 200" check verifies only one segment of this graph. Confirming full functionality requires verifying **branches covered by the functional contract** along the true execution path and final state. Simply seeing a dependency marked "UP" does not guarantee every operation through it works; a provider can return 200 on its status endpoint while rate-limiting refunds.
 
-Không cần chạy mọi possible path với mọi tổ hợp dữ liệu ở production. Thay vào đó thiết kế **feature coverage matrix dựa trên rủi ro**, ưu tiên các đường trọng yếu, cohort từng bị ảnh hưởng và đường có side effect; phần chưa kiểm chứng phải được ghi rõ.
+You do not need to test every possible combination of inputs in production. Instead, design a **risk-based feature coverage matrix**, prioritizing critical paths, previously impacted cohorts, and side-effect paths, while explicitly noting unverified areas.
 
-## 4. Chuyển ma trận chức năng thành điều kiện xác minh
+## 4. Turning the Capability Matrix into Verification Conditions
 
-### 4.1. Mỗi feature có một định nghĩa thành công thực
+### 4.1. Every Feature Needs a True Definition of Success
 
-Một entry nên có:
+Each entry should specify:
 
-- **Capability ID và chủ sở hữu**: `checkout-confirm`, `refund`, `invoice-download`.
-- **Phạm vi**: region/tenant/client version/payment method/role.
-- **Entry condition**: người dùng đủ quyền/đủ điều kiện bắt đầu thao tác.
-- **Business success**: trạng thái cuối đúng, được xác minh, trong thời hạn.
-- **SLI và cửa sổ**: tử số, mẫu số, deadline, nguồn audit, độ trưởng thành của outcome.
-- **Độ bao phủ kiểm tra**: real-user metrics, synthetic, canary, feature-flag effectiveness.
-- **Safety invariants**: không charge trùng, sai quyền, mất đơn/hóa đơn.
-- **Backlog/residual**: công việc cũ cần hoàn tất hoặc có owner và kế hoạch theo policy.
+- **Capability ID and owner:** `checkout-confirm`, `refund`, `invoice-download`.
+- **Scope:** region / tenant / client version / payment method / role.
+- **Entry condition:** user is authorized/eligible to initiate the action.
+- **Business success:** accurate, verified final state within deadline.
+- **SLI and windows:** numerator, denominator, deadline, audit source, outcome maturity.
+- **Verification coverage:** real-user metrics, synthetic checks, canary, feature-flag effectiveness.
+- **Safety invariants:** no duplicate charges, wrong permissions, or lost orders/invoices.
+- **Backlog / residual:** older work completed or owned under an approved plan.
 
-Ví dụ **thành công xuất hóa đơn** không phải “worker log complete” nếu file PDF bị lưu sai tenant hoặc không truy cập được. Cần kiểm tra file đúng, object storage/permissions, API download và thời gian sẵn sàng.
+For instance, **invoice generation success** is not "worker logged complete" if the PDF was saved under the wrong tenant or cannot be downloaded. Verify file accuracy, object storage/permissions, download API, and readiness time.
 
-### 4.2. Ba loại điều kiện không thay thế cho nhau
+### 4.2. Three Non-Interchangeable Gate Categories
 
-| Nhóm điều kiện | Ví dụ | Vai trò |
+| Gate Category | Example | Role |
 | --- | --- | --- |
-| **Functional gate** | Refund được bật, nghiệp vụ hoàn tất đúng hạn, mobile client hoạt động | Xác nhận chức năng được cung cấp |
-| **Performance/stability gate** | Success rate và p95 end-to-end đạt ngưỡng qua các cửa sổ trưởng thành | Tránh công bố từ một điểm hồi phục tạm |
-| **Safety/data gate** | Không charge trùng, không cross-tenant access, các unknown có quy trình xử lý | Không đánh đổi tính đúng đắn lấy tốc độ |
+| **Functional gate** | Refund enabled, business flow finishes on time, mobile client works | Confirms capability is delivered |
+| **Performance / stability gate** | Success rate and end-to-end p95 meet thresholds over mature windows | Prevents declaring from a brief rebound |
+| **Safety / data gate** | No duplicate charges, no cross-tenant access, unknowns have a process | Never trade correctness for speed |
 
-Thêm **coverage/observability gate**: phép đo đủ đáng tin để xác minh các điều kiện trên. **Chức năng bật lại nhưng không có dữ liệu đánh giá** là “enabled, not yet verified”, không phải HEALTHY.
+Add a **coverage / observability gate**: measurements are trustworthy enough to verify the gates above. **A re-enabled feature with no evaluation data** is "enabled, not yet verified"—not HEALTHY.
 
-### 4.3. Một bảng điều kiện minh họa cho từng chức năng
+### 4.3. Illustrative Per-Feature Conditions Table
 
-Những ngưỡng sau **chỉ để học**, không phải SLO mặc định:
+The thresholds below are **for learning only**, not default SLOs:
 
-| Chức năng | Thành công đúng nghĩa | Ngưỡng ví dụ | Gate an toàn |
+| Feature | True Business Success | Example Threshold | Safety Gate |
 | --- | --- | --- | --- |
-| Checkout | Logical order đạt CONFIRMED đúng hạn 2 phút | ≥ 99,0% qua 2 cửa sổ trưởng thành | Không tạo payment/order trùng |
-| Refund | Yêu cầu refund hợp lệ có trạng thái provider/ledger nhất quán trong 5 phút | ≥ 99,0% qua 2 cửa sổ trưởng thành | Không hoàn quá số tiền/hoàn lặp |
-| Invoice | File hợp lệ, download được trong 3 phút | ≥ 98,5% qua 2 cửa sổ trưởng thành | Không lộ sai invoice/tenant |
-| Search | Query hợp lệ trả kết quả đúng phạm vi trong mục tiêu latency | Theo SLO đã định | Không trả dữ liệu bị cấm/không thuộc quyền |
-| Notification | Trạng thái gửi theo hợp đồng, không gửi nhầm | Theo cam kết user journey | Không gửi lặp thông tin nhạy cảm |
+| Checkout | Logical order reaches CONFIRMED within 2-minute deadline | ≥ 99.0% across 2 mature windows | No duplicate payments/orders |
+| Refund | Valid refund request reconciled with provider/ledger within 5 minutes | ≥ 99.0% across 2 mature windows | No over-refunds / duplicate refunds |
+| Invoice | Valid file, downloadable within 3 minutes | ≥ 98.5% across 2 mature windows | No cross-tenant invoice exposure |
+| Search | Valid query returns scoped results within target latency | Per defined SLO | No unauthorized data returned |
+| Notification | Delivery state matches contract, no misdirected sends | Per user journey commitment | No duplicate sensitive notifications |
 
-Đặc biệt với **refund**, “provider trả accepted” có thể chỉ là đầu quy trình. Thời hạn hoàn tất 5 phút là giả định cho case, không tương đương thời hạn hoàn tiền thực tế trong các mạng lưới thanh toán. Định nghĩa sản xuất phải theo provider contract và trải nghiệm khách hàng.
+Specifically for **refund**, "provider returned accepted" may only be the start of the workflow. The 5-minute completion deadline is a hypothetical case assumption, not real-world settlement latency across payment networks. Production definitions must match provider contracts and customer expectations.
 
-### 4.4. Số mẫu và định nghĩa mẫu số
+### 4.4. Sample Size and Denominator Definitions
 
-**Đơn vị đo phải là logical operation**, không phải số lần HTTP retry hoặc broker delivery. Nếu mỗi refund được thử lại ba lần, số attempts là 3 nhưng người dùng chỉ có **một** refund intent.
+**The unit of measurement must be a logical operation**, not HTTP retries or broker deliveries. If each refund retries three times, attempt count is 3, while the user had only **one** refund intent.
 
-Một hệ thống feature flag đã vô hiệu hóa refund có thể ghi **0 refund API requests** vì nút UI bị ẩn. Khi không có attempt, **không thể tính completion 0/0 thành 100%**, cũng không được bịa một mẫu số từ traffic checkout. Cần dùng **availability state** của feature và/hoặc synthetic theo quy trình an toàn để xác định tính khả dụng.
+A system whose feature flag disabled refunds may log **0 refund API requests** because the UI button is hidden. With zero attempts, **you cannot treat 0/0 completion as 100%**, nor fabricate a denominator from checkout traffic. Use feature **availability state** and/or safe synthetic checks to establish availability.
 
-Nếu có các refund intent được ghi nhận độc lập ở UI/entrypoint và route trả `503`, những intents này có thể nằm trong mẫu số **khi hợp đồng SLI định nghĩa vậy**. Không trộn “không có nhu cầu” với “người dùng bị cấm thao tác”.
+If refund intents are independently tracked at the UI/entrypoint and the route returns `503`, those intents belong in the denominator **when the SLI contract defines it that way**. Do not conflate "no user demand" with "users prevented from acting."
 
-## 5. Các chức năng có thể suy giảm theo nhiều cách
+## 5. Ways Capabilities Can Degrade
 
-### 5.1. Read-only mode và mất khả năng ghi
+### 5.1. Read-Only Mode and Write Loss
 
-Một dịch vụ có thể cho phép người dùng **xem** dữ liệu nhưng tắt **ghi/thay đổi** để bảo vệ tính nhất quán, ví dụ:
+A service may allow users to **view** data while disabling **writes/mutations** to protect consistency—for example:
 
-- Trang đơn hàng hiển thị lịch sử (read path khỏe).
-- Tạo đơn mới hoặc hủy đơn bị tắt (write path chưa phục hồi).
-- Dữ liệu đọc từ replica có thể **trễ**, dù API trả 200.
+- Order history page loads (read path healthy).
+- Creating or canceling orders is disabled (write path unrecovered).
+- Reads from replicas may be **stale**, even when the API returns 200.
 
-Do đó, “database up” không đủ để nói hệ thống full functional. Kiểm tra đường đọc, đường ghi, quyền hạn và độ mới của dữ liệu. Đừng thực hiện phép ghi test trên dữ liệu thật nếu chưa có giao dịch test được phép và khả năng cleanup/đối soát an toàn.
+Hence, "database up" does not prove full functionality. Check read paths, write paths, permissions, and data freshness. Never run write tests against real production data without authorized test transactions and safe cleanup/reconciliation.
 
-### 5.2. Fallback hoạt động nhưng chất lượng không tương đương
+### 5.2. Working Fallbacks with Non-Equivalent Quality
 
-Một circuit breaker có thể chuyển sang cache cũ hoặc kết quả tìm kiếm tối giản:
+A circuit breaker may fail over to stale cache or stripped-down search results:
 
-- Request hoàn tất rất nhanh nhưng trả dữ liệu **không còn đủ mới**.
-- Người dùng xem sản phẩm nhưng không nhìn thấy tồn kho cập nhật.
-- Notification gửi chậm qua kênh thay thế hoặc bỏ một số kênh.
-- Một đường thanh toán dự phòng chỉ hỗ trợ một tập phương thức nhỏ.
+- Requests return very fast, yet serve **stale** data.
+- Users view products without seeing current inventory.
+- Notifications deliver slowly via fallback channels or drop some channels.
+- Backup payment routing supports only a subset of methods.
 
-Đây có thể là **degraded service hợp lý để giảm blast radius**, không đồng nghĩa toàn bộ chức năng đã đạt cam kết. Nêu rõ *chất lượng mất đi là gì* và *nhóm người dùng nào chịu ảnh hưởng*.
+This can be a **sensible degraded mode to limit blast radius**, but it does not mean full functionality meets commitments. Specify *what quality was lost* and *which user groups are affected*.
 
-### 5.3. Feature flag/circuit breaker còn ở chế độ hạn chế
+### 5.3. Feature Flags / Circuit Breakers Still in Protective Mode
 
-Khi bảo vệ hệ thống, đội có thể tắt refund, tạm dừng job export, chỉ cho phép khách hàng cũ thanh toán hoặc đặt rate limit thấp. Sau khi phần lõi khỏe, các flag này có thể vẫn **OFF**.
+While protecting the system, teams may turn off refunds, pause export jobs, restrict payments to existing customers, or set low rate limits. Even after core services recover, these flags may stay **OFF**.
 
-Một runbook phục hồi phải có **danh sách control đang thay đổi trạng thái chức năng**, gồm owner, lý do, phạm vi, trạng thái hiện tại, điều kiện bật lại, kiểm tra compatibility, ngày rà soát và tác động người dùng. Nếu thiếu “nhật ký chức năng bị vô hiệu hóa”, IC dễ kết luận sai vì dashboard lỗi không còn báo động.
+A recovery runbook must include a **list of controls currently altering capability state**, including owner, reason, scope, current status, re-enable criteria, compatibility checks, review date, and user impact. Without a "disabled features ledger," the IC can easily misread quiet error dashboards.
 
-### 5.4. Hệ thống tiếp nhận yêu cầu nhưng backlog che sự cố
+### 5.4. System Accepts Requests While Backlog Masks Failure
 
-Khi worker hoạt động lại, queue nhận và ack message; tuy nhiên:
+Once workers restart, queues consume and ACK messages; however:
 
-- Một số job mới hoàn tất, các job cũ vẫn chờ lâu.
-- Consumer retry một poison message làm chặn partition.
-- Một số message vào DLQ; ready backlog giảm nhưng nghiệp vụ chưa xong.
-- DB state đã cập nhật nhưng webhook/notification chưa tới.
-- Renderer tạo file nhưng object storage permissions sai.
+- New jobs finish while older jobs stay stuck.
+- Consumers keep retrying a poison message that blocks a partition.
+- Messages land in the DLQ; ready backlog drops while business work remains unfinished.
+- DB state updates, yet webhooks/notifications never arrive.
+- Renderer generates files, yet object storage permissions are wrong.
 
-Phải đo **end-to-end time** và trạng thái cuối, đồng thời kiểm tra *new operations* và *legacy pending*. Một nhóm người dùng cũ tiếp tục chịu ảnh hưởng dù luồng mới khỏe; thông điệp phục hồi phải mô tả cả hai.
+Measure **end-to-end time** and final states while monitoring both *new operations* and *legacy pending*. Older affected customers may still experience disruption even as new flows succeed; recovery updates must address both.
 
-### 5.5. Phụ thuộc bên ngoài tự “healthy” nhưng hợp đồng nghiệp vụ chưa khôi phục
+### 5.5. External Dependency Claims "Healthy" While Business Contract Is Broken
 
-Provider status page có thể báo operational trong khi merchant-specific rate limit, webhook, callback hoặc một endpoint hiếm vẫn lỗi. Đội cần bằng chứng ở **ranh giới tích hợp thật**: response class, latency, callback delivery và kết quả cuối được đối soát; không chỉ tín hiệu status từ bên ngoài.
+A provider's status page may say operational while merchant-specific rate limits, webhooks, callbacks, or rare endpoints still fail. Teams need evidence at the **actual integration boundary**: response classes, latency, callback delivery, and reconciled final outcomes—not external status banners alone.
 
-## 6. Bản đồ trạng thái phục hồi có kiểm soát
+## 6. Controlled Recovery State Map
 
-### 6.1. Cách chuyển trạng thái mà không đánh đồng
+### 6.1. Transitioning States Without Conflating Them
 
 ```mermaid
 flowchart TD
-    A[Incident: nhiều capability lỗi] --> B[Mitigation có hiệu lực]
-    B --> C[Technical transport/API hoạt động]
-    C --> D[Core journeys đã được xác minh]
-    D --> E{Các capability trong scope đều đạt gates?}
-    E -- Chưa --> F[DEGRADED: liệt kê DISABLED / FAILED / UNKNOWN]
-    F --> G[Khôi phục từng capability có guardrails]
+    A[Incident: multiple capabilities failing] --> B[Mitigation takes effect]
+    B --> C[Technical transport/API works]
+    C --> D[Core journeys verified]
+    D --> E{Do all in-scope capabilities pass gates?}
+    E -- Not yet --> F[DEGRADED: list DISABLED / FAILED / UNKNOWN]
+    F --> G[Restore one capability at a time with guardrails]
     G --> E
-    E -- Đạt --> H[Kiểm tra safety, backlog, data reconciliation]
-    H --> I{Đủ stability và coverage?}
-    I -- Chưa --> F
-    I -- Đạt --> J[Full functionality restored trong phạm vi]
-    J --> K[IC xác nhận, truyền thông, monitoring]
+    E -- Pass --> H[Check safety, backlog, data reconciliation]
+    H --> I{Sufficient stability and coverage?}
+    I -- Not yet --> F
+    I -- Pass --> J[Full functionality restored within scope]
+    J --> K[IC confirms, communicates, monitors]
 ```
 
-Đây là **lộ trình kiểm chứng**, không phải state machine kỹ thuật duy nhất. Một incident nghiêm trọng có thể cần tạm quay về degraded mode dù đã bật lại nhiều chức năng để tránh side effect. Thao tác `rollback` cũng có thể làm biến mất một tính năng phiên bản mới; cần xác định **phạm vi chức năng cam kết** sau rollback.
+This is a **verification workflow**, not the sole technical state machine. During a severe incident, returning temporarily to degraded mode after re-enabling features may be necessary to prevent side effects. A `rollback` may also remove a newly released feature; establish the **committed post-rollback capability scope**.
 
-### 6.2. Phục hồi chức năng theo từng nấc (*progressive re-enable*)
+### 6.2. Progressive Feature Re-Enablement
 
-Khi bật lại một feature đã được vô hiệu hóa để giảm thiểu, trình tự an toàn thường gồm:
+When re-enabling a feature turned off during mitigation, a safe sequence typically includes:
 
-1. **Xác nhận lý do tắt trước đó đã hết hoặc được bảo vệ:** dependency khỏe, lỗi schema được khắc phục, capacity còn headroom.
-2. **Kiểm tra dữ liệu tồn và tương thích:** messages trong queue, idempotency records, migrations, DB schema, provider state, client versions.
-3. **Chuẩn bị rollback nhanh:** flag/circuit breaker có thể bật lại trạng thái an toàn; người phụ trách và ngưỡng dừng rõ.
-4. **Kiểm tra trên dữ liệu test được phép:** synthetic hoặc test tenant không tác động tiền/dữ liệu thật.
-5. **Bật một phạm vi nhỏ:** canary/sticky cohort, region/tenant có khả năng giám sát và ranh giới an toàn.
-6. **Theo dõi đúng outcome:** business SLI, latency, lỗi bảo mật/dữ liệu, duplicate events và downstream saturation, không chỉ số 2xx.
-7. **Mở rộng theo nấc** khi ổn định, giữ audit về các mốc `T_apply`, `T_effective` và outcomes.
-8. **Xác minh phạm vi cuối:** mọi cohort quan trọng trong hợp đồng được phục vụ; các flag còn hạn chế được liệt kê/giải quyết.
+1. **Verify the original disable reason is resolved or guarded:** dependency healthy, schema bug fixed, capacity headroom available.
+2. **Check backlog and compatibility:** queued messages, idempotency records, migrations, DB schema, provider state, client versions.
+3. **Prepare rapid rollback:** flag/circuit breaker can return to safe state immediately; clear owner and stop thresholds.
+4. **Test on authorized test data:** synthetic checks or test tenants without real financial/data impact.
+5. **Enable for a narrow scope:** canary/sticky cohort, observable region/tenant with safety boundaries.
+6. **Monitor actual outcomes:** business SLI, latency, security/data errors, duplicate events, and downstream saturation—not just 2xx counts.
+7. **Expand progressively** once stable, auditing `T_apply`, `T_effective`, and outcomes.
+8. **Verify final scope:** every critical cohort under contract is served; any remaining restricted flags are documented/resolved.
 
-**Không mặc định thứ tự hay tỷ lệ canary** (1%, 10%, 50%) phù hợp mọi hệ thống. Với thao tác có side effect, cần đánh giá tính an toàn, không thử “một refund thật” chỉ để kiểm tra một nút vừa bật.
+**Do not assume a fixed canary progression** (1%, 10%, 50%) suits every system. For side-effecting operations, assess safety first—never test with "one real refund" just to check a newly flipped toggle.
 
-### 6.3. Có thể phục hồi “core” nhưng chưa “full”
+### 6.3. Restoring "Core" Before "Full"
 
-Trong các trường hợp rủi ro dữ liệu chưa hết, IC có thể quyết định:
+Where data risks persist, the IC may decide to:
 
-- Cho **đặt hàng mới** trở lại trong phạm vi đủ an toàn.
-- Giữ **hoàn tiền** ở trạng thái DISABLED, vì idempotency/dữ liệu provider chưa đối soát.
-- Giữ **xuất hóa đơn** ở trạng thái DEGRADED với cảnh báo thời gian chờ.
-- Công bố **core checkout đã khôi phục, còn các chức năng hậu giao dịch bị hạn chế**.
+- Re-enable **new orders** within a verified safe scope.
+- Keep **refunds** DISABLED until idempotency/provider data is reconciled.
+- Keep **invoicing** DEGRADED with wait-time notices.
+- Announce **core checkout restored, with post-transaction capabilities restricted**.
 
-Đây là lựa chọn minh bạch và có thể đúng về vận hành. Điều sai là sử dụng nhãn **“full functionality restored”** khi ma trận capability còn DISABLED/DEGRADED/UNKNOWN trong phạm vi đã công bố.
+This is transparent and operationally sound. What is wrong is applying the **"full functionality restored"** label while the capability matrix still contains DISABLED, DEGRADED, or UNKNOWN entries within the declared scope.
 
-## 7. Kiểm chứng chức năng bằng test nhiều lớp
+## 7. Verifying Functionality with Multi-Layer Testing
 
-### 7.1. Chọn công cụ theo câu hỏi
+### 7.1. Match the Tool to the Question
 
-| Phương pháp | Kiểm tra tốt | Giới hạn |
+| Method | What It Checks Well | Limitations |
 | --- | --- | --- |
-| Health/readiness probe | Process/instance có sẵn sàng theo logic probe | Không bao phủ hành trình thật và side effect |
-| API contract/smoke test | Route, auth, schema, response cơ bản | HTTP thành công có thể không đạt business outcome |
-| Synthetic end-to-end | Một hành trình kiểm thử có thể hoàn tất | Chỉ bao phủ đường, region/role và input đã chọn |
-| Real-user/business SLI | Kết quả thực tế trên cohort đủ lớn và đủ hạn | Cần định nghĩa tử/mẫu; có ingest delay |
-| Distributed traces | Biết nhánh chậm/lỗi giữa các service | Có sampling/mất spans, không đo tỷ lệ lỗi toàn hệ thống |
-| Business ledger/audit | Trạng thái cuối, đối soát idempotency | Query cần quyền và hạn chế tải; dữ liệu có thể nhất quán cuối |
-| Feature flag/config audit | Feature thực sự enable/disable cho cohort nào | Flag ON không chứng minh flow thành công |
-| Support report | Tìm đường lỗi instrumentation bỏ sót | Có thiên lệch và độ trễ phản ánh |
+| Health / readiness probe | Process/instance readiness per probe logic | Does not cover real journeys or side effects |
+| API contract / smoke test | Route, auth, schema, basic response | HTTP success may miss business outcomes |
+| Synthetic end-to-end | Whether a test journey can complete | Covers only chosen paths, regions/roles, and inputs |
+| Real-user / business SLI | Real outcomes over large, mature cohorts | Requires clear numerator/denominator; has ingest delay |
+| Distributed traces | Slow/failing hops across services | Subject to sampling/dropped spans; not system-wide error rates |
+| Business ledger / audit | Final state, idempotency reconciliation | Queries require authorization and load limits; eventual consistency |
+| Feature flag / config audit | Which cohorts actually have feature enabled/disabled | Flag ON does not prove flow succeeds |
+| Support reports | Uncovers failure paths missed by instrumentation | Reporting bias and delay |
 
-Một chiến lược tốt là kết hợp: **availability configuration + synthetic có ý nghĩa + real-user SLI + nguồn trạng thái cuối**. Nếu thiếu một mắt xích, báo **độ bao phủ chưa đầy đủ**.
+A strong strategy combines: **availability configuration + meaningful synthetics + real-user SLIs + final-state sources**. If any link is missing, report **incomplete coverage**.
 
-### 7.2. Các loại bài test đầu-cuối cần khác nhau
+### 7.2. End-to-End Checks Must Cover Distinct Paths
 
-Bài test “login và xem dashboard” không đủ xác minh workflow đổi trạng thái. Với hệ thống giao dịch, cân nhắc:
+A "login and view dashboard" test does not verify state-mutating workflows. For transactional systems, consider:
 
-- **Read path:** đăng nhập, quyền đọc, độ mới và tính đúng dữ liệu.
-- **Write path:** tạo một operation test được phép, ghi trạng thái đúng, không trùng.
-- **Async completion:** enqueue → consume → commit → người dùng nhìn thấy kết quả.
-- **Callback/webhook:** xác minh callback hợp lệ, không tin dữ liệu giả, không xử lý lặp.
-- **Failure/idempotency path:** cùng key/operation xử lý duplicate request mà không tạo side effect trùng, chỉ thực hiện trong môi trường kiểm thử an toàn.
-- **Permissions/tenant isolation:** người dùng chỉ truy cập dữ liệu của mình, không được nới quyền khi fallback.
-- **Compatibility:** client/API versions được hỗ trợ và messages tồn từ phiên bản trước.
+- **Read path:** login, read permissions, freshness, and accuracy.
+- **Write path:** creating an authorized test operation, accurate state write, no duplicates.
+- **Async completion:** enqueue → consume → commit → visible to user.
+- **Callback / webhook:** valid callback verification, rejecting spoofed data, no duplicate processing.
+- **Failure / idempotency path:** duplicate requests with the same key/operation cause no duplicate side effects (run only in safe test environments).
+- **Permissions / tenant isolation:** users access only their own data; fallback does not relax authorization.
+- **Compatibility:** supported client/API versions and queued messages from earlier versions.
 
-Trong production, synthetic nên dùng **test tenant** và đường nghiệp vụ được thiết kế không phát sinh thanh toán thật/notification thật cho người dùng; tuân theo quyền hạn, quota và cleanup. Không làm fault injection vào production đang sự cố chỉ để chứng minh feature đã phục hồi.
+In production, synthetics should use **test tenants** and paths engineered not to trigger real payments or real user notifications, honoring permissions, quotas, and cleanup. Never inject faults into an active production incident just to prove a feature recovered.
 
-### 7.3. Khi chức năng ít traffic
+### 7.3. Low-Traffic Capabilities
 
-Không có refund requests trong một cửa sổ không đủ để khẳng định refund khỏe. Có thể:
+Zero refund requests in a window does not prove refunds are healthy. You can:
 
-- Kiểm tra feature flag/permission và endpoint routing.
-- Dùng synthetic có quyền hạn trong sandbox hoặc provider test mode nếu tích hợp cho phép.
-- Giữ capability ở trạng thái **UNKNOWN/UNVERIFIED** cho tới khi có bằng chứng phù hợp.
-- Kéo dài cửa sổ theo lưu lượng và nhu cầu nghiệp vụ.
-- Ghi điều kiện “đã xác nhận qua synthetic” thay vì nói “100% real users thành công” khi không có traffic thật.
+- Verify feature flags/permissions and endpoint routing.
+- Run authorized synthetics in a sandbox or provider test mode if integration permits.
+- Keep the capability at **UNKNOWN/UNVERIFIED** until sufficient evidence exists.
+- Extend the observation window according to traffic and business needs.
+- State "verified via synthetic check" rather than claiming "100% real-user success" when real traffic was absent.
 
-Không cố tạo giao dịch thật để đạt một “sample size” tùy tiện.
+Never manufacture real customer transactions merely to reach an arbitrary sample size.
 
-## 8. SLI chức năng và một số truy vấn minh họa
+## 8. Functional SLIs and Illustrative Queries
 
-### 8.1. Đúng đơn vị logic và cửa sổ đánh giá
+### 8.1. Correct Logical Units and Evaluation Windows
 
-Với checkout end-to-end trong 2 phút:
+For end-to-end checkout within 2 minutes:
 
 ```text
 Checkout on-time SLI
-  = logical checkouts đã CONFIRMED an toàn trong 2 phút
-    / logical checkouts hợp lệ, bắt đầu trong cohort đã đủ hạn
+  = logical checkouts safely CONFIRMED within 2 minutes
+    / eligible logical checkouts started in mature cohort
 
-Ví dụ: 994 / 1.000 = 99,4%
+Example: 994 / 1,000 = 99.4%
 ```
 
-Với invoice trong 3 phút:
+For invoices within 3 minutes:
 
 ```text
 Invoice ready-and-downloadable SLI
-  = requests hợp lệ có file đúng, có thể tải trong 3 phút
-    / invoice operations hợp lệ đã đủ hạn
+  = eligible requests with valid, downloadable file within 3 minutes
+    / mature eligible invoice operations
 
-Ví dụ: 247 / 250 = 98,8%
+Example: 247 / 250 = 98.8%
 ```
 
-Các trạng thái **unknown** phải ghi riêng, không loại khỏi mẫu số chỉ để tăng tỷ lệ. “File created” không tự bằng “file downloadable”; cần kiểm tra ACL, object storage consistency và sự tương ứng với business operation.
+Track **unknown** outcomes separately; never drop them from the denominator just to boost percentages. "File created" does not equal "file downloadable"; check ACLs, object storage consistency, and mapping to the business operation.
 
-### 8.2. PromQL chỉ phản ánh một lát cắt
+### 8.2. PromQL Captures Only One Slice
 
-Các tên metric/labels sau **là giả định minh họa**, không khẳng định có sẵn trong bất kỳ hệ thống nào. Kiểm tra loại metric, units, coverage và sampling trước khi đưa vào runbook thật.
+The following metric/label names are **illustrative assumptions** and are not guaranteed to exist in any system. Verify metric types, units, coverage, and sampling before putting them into real runbooks.
 
-HTTP 5xx checkout theo region:
+Checkout HTTP 5xx by region:
 
 ```promql
 sum by (region) (
@@ -406,9 +406,9 @@ clamp_min(
 )
 ```
 
-Đây là **transport SLI**, không phải on-time checkout. Nếu 5xx series vắng mặt, kết quả phép chia có thể không có series; không tự đọc là 0 khi denominator/telemetry thiếu.
+This is a **transport SLI**, not on-time checkout. If the 5xx series is absent, the division may yield no series; never read missing series as 0 when denominator or telemetry is missing.
 
-Phần trăm lỗi khi gọi refund integration theo provider, chỉ để tìm dependency:
+Refund integration error percentage by provider, useful only for isolating dependencies:
 
 ```promql
 sum by (provider, region) (
@@ -425,9 +425,9 @@ clamp_min(
 )
 ```
 
-Khi refund feature DISABLED, có thể **không có outbound requests**; tỷ lệ trên không thể chứng minh đã phục hồi. Dùng feature availability state và synthetic/ledger phù hợp để xác minh.
+When the refund feature is DISABLED, **zero outbound requests** may occur; this ratio cannot prove recovery. Use feature availability state plus appropriate synthetic/ledger checks.
 
-Queue age cho invoice:
+Queue age for invoices:
 
 ```promql
 max by (region) (
@@ -437,9 +437,9 @@ max by (region) (
 )
 ```
 
-Ready queue age **không bao gồm** job in-flight/DLQ ở nhiều broker. Cần business end-to-end latency và outstanding operations riêng.
+Ready queue age **excludes** in-flight and DLQ jobs in many brokers. Check business end-to-end latency and outstanding operations separately.
 
-Tỷ lệ trạng thái feature flag bật, nếu hệ thống phát một gauge cho từng cohort:
+Feature flag enabled state gauge per cohort, if emitted by the system:
 
 ```promql
 min by (region, feature, cohort) (
@@ -449,17 +449,17 @@ min by (region, feature, cohort) (
 )
 ```
 
-Gauge này chỉ xác minh **cấu hình enabled**, không chứng minh tác động thực đến request; nên đối chiếu với flag evaluation logs và routing/instance versions. Không gắn correlation ID hoặc user ID làm label Prometheus vì high cardinality.
+This gauge only verifies **enabled configuration**, not actual request impact; cross-check with flag evaluation logs and instance versions/routing. Never attach correlation IDs or user IDs as Prometheus labels due to high cardinality.
 
-### 8.3. Đo business outcome theo logical operations
+### 8.3. Measuring Business Outcomes by Logical Operation
 
-Một schema giả định có `order_operations` lưu một dòng cho mỗi logical order, `invoice_operations` cho mỗi invoice request và `refund_operations` cho mỗi refund intent.
+A hypothetical schema has `order_operations` storing one row per logical order, `invoice_operations` per invoice request, and `refund_operations` per refund intent.
 
-Ví dụ SQL có giới hạn một cohort, **kiểu PostgreSQL minh họa**, không phải câu lệnh phải chạy trên production:
+Illustrative cohort-bounded **PostgreSQL-style SQL**—not a command to run blindly in production:
 
 ```sql
--- Chỉ đọc cohort đã đủ 2 phút tại :as_of_utc.
--- Các tham số được binding, không ghép string từ client.
+-- Read only cohorts mature by at least 2 minutes as of :as_of_utc.
+-- Parameters are bound; never concatenate client strings.
 SELECT
   COUNT(*) AS eligible_checkouts,
   COUNT(*) FILTER (
@@ -477,203 +477,203 @@ WHERE region = 'region-A'
   AND started_at <= :as_of_utc - INTERVAL '2 minutes';
 ```
 
-**Yêu cầu ngữ nghĩa:** `outcome_class='UNKNOWN'` phải **không giao** với nhóm on-time; late completed là known not-on-time dù hiện trạng thái CONFIRMED. Muốn đối soát, cần ràng buộc để nhóm **on-time / known not-on-time / unknown** loại trừ nhau. Nếu audit bị thiếu ngay giai đoạn incident, chỉ dùng giới hạn logic chứ không tự tính unknown như success.
+**Semantic requirement:** `outcome_class='UNKNOWN'` must **not overlap** with the on-time group; late completions are known not-on-time even if their current state is CONFIRMED. For reconcilable reporting, enforce constraints so **on-time / known not-on-time / unknown** are mutually exclusive. If audits are missing during the incident, use logical bounds instead of counting unknowns as successes.
 
-Truy vấn cần chỉ mục, giới hạn dữ liệu và phân quyền; một full scan vào bảng order trong lúc DB đang quá tải có thể làm incident nặng hơn. Không đưa payment data/PII ra kênh chung khi phân tích.
+Queries require indexes, data bounds, and access control; a full table scan on orders during DB overload can worsen an incident. Never paste payment data or PII into public channels during analysis.
 
-## 9. Phục hồi công việc tồn và tính đúng đắn dữ liệu
+## 9. Backlog Recovery and Data Correctness
 
-### 9.1. Phục hồi luồng mới khác xử lý backlog cũ
+### 9.1. New-Flow Recovery Differs from Old Backlog Processing
 
-Khi worker được khởi động lại, **new orders** có thể hoàn tất đúng hạn trong khi các order cũ vẫn:
+Once workers restart, **new orders** may complete on time while older orders remain:
 
-- `PENDING` hoặc đang được xử lý lại.
-- Đã được payment provider xác nhận nhưng DB chưa đồng bộ.
-- Đã ghi DB nhưng notification chưa được gửi.
-- Đang nằm trong DLQ do schema cũ không tương thích với worker mới.
-- Bị xử lý trùng do message delivery/replay.
+- `PENDING` or actively retrying.
+- Confirmed by the payment provider but not synced to the DB.
+- Written to the DB without notifications sent.
+- Sitting in the DLQ due to legacy schema incompatibility with new workers.
+- Processed multiple times due to message redelivery or replay.
 
-Đội phải tách **recovery for new journeys** và **reconciliation of impacted operations**. Nếu chính sách cho phép recovered với residual work có owner, truyền thông phải ghi rõ điều đó; **không gọi tất cả nghĩa vụ nghiệp vụ đã hoàn tất**.
+Teams must separate **recovery for new journeys** from **reconciliation of impacted operations**. If policy permits declaring recovered with owned residual work, updates must state this explicitly; **never claim all business obligations are fulfilled**.
 
-### 9.2. Bảng kiểm soát tồn đọng
+### 9.2. Backlog Control Table
 
-| Nhóm công việc | Dấu hiệu | Tiêu chí trước khi bàn giao/kết thúc |
+| Work Category | Indicator | Criteria Before Handoff / Closure |
 | --- | --- | --- |
-| Ready queue | Depth và oldest ready age tăng | Rate và age được kiểm soát, capacity dư địa |
-| In-flight | Worker giữ jobs lâu, không commit | Có heartbeat/timeout và chủ sở hữu điều tra |
-| Scheduled/retry | Delayed retries, attempt count tăng | Có retry budget, backoff và giới hạn side effect |
-| DLQ | Message bị đưa sang nhánh lỗi | Đã phân loại, có owner; không replay hàng loạt |
-| Orphan operations | Không thấy state transition cuối | Reconciliation trên ledger/audit, escalation rõ |
-| Unknown payment outcome | Caller timeout nhưng provider có thể đã commit | Không charge lại mù quáng; kiểm tra idempotency |
-| Old client/tenant cohort | Một nhánh còn lỗi dù trung bình tổng tốt | Gate theo cohort, kế hoạch sửa hoặc truyền thông degraded |
+| Ready queue | Depth and oldest ready age increasing | Rate and age controlled, capacity headroom present |
+| In-flight | Workers holding jobs long without committing | Heartbeats/timeouts active and investigation owner assigned |
+| Scheduled / retry | Delayed retries, rising attempt counts | Retry budget, backoff, and side-effect limits enforced |
+| DLQ | Messages routed to error branch | Triaged and owned; no bulk blind replay |
+| Orphan operations | Missing final state transitions | Reconciled against ledger/audit with clear escalation |
+| Unknown payment outcome | Caller timed out while provider may have committed | No blind re-charges; idempotency verified |
+| Legacy client/tenant cohort | Branch still failing despite good global average | Cohort gates met, remediation plan or degraded notice in place |
 
-### 9.3. Ước lượng thời gian rút backlog phải nói rõ giả định
+### 9.3. Backlog Drain Estimates Must State Assumptions
 
-Giả sử backlog **1.200 invoice jobs** tại thời điểm worker khỏe; new jobs đến **250/phút**, successful completions đạt **350/phút**. Nếu đây là các **logical operations không đếm trùng**, tốc độ ổn định và không có luồng DLQ/requeue đáng kể:
+Suppose a backlog of **1,200 invoice jobs** exists when workers become healthy; new arrivals are **250/min**, and successful completions reach **350/min**. Assuming these are **non-duplicated logical operations**, steady throughput, and negligible DLQ/requeue churn:
 
 ```text
-Net backlog drain rate = 350 - 250 = 100 jobs/phút
-Estimated drain time   = 1.200 / 100 = 12 phút
+Net backlog drain rate = 350 - 250 = 100 jobs/min
+Estimated drain time   = 1,200 / 100 = 12 minutes
 ```
 
-Đây là **ước lượng dưới giả định**, không phải lời hứa. Throughput có thể giảm theo job mix, DB bottleneck hoặc rate limit; retries và old age có thể biến động. Hãy theo dõi actual completion, in-flight, DLQ, tuổi job và kết quả cuối. Nếu queue ready giảm bằng cách đẩy lỗi sang DLQ, đó **không phải** phục hồi chức năng.
+This is an **estimate under assumptions**, not a promise. Throughput can drop due to job mix, DB bottlenecks, or rate limits; retries and oldest age can fluctuate. Track actual completions, in-flight, DLQ, job age, and final states. If ready queue depth drops because errors move to the DLQ, that is **not** functional restoration.
 
-### 9.4. Rủi ro khi bật lại xử lý dữ liệu
+### 9.4. Risks When Re-Enabling Data Processing
 
-Trong một incident, thao tác bật lại refund handler hay replay invoice events có thể gây side effect. Trước khi chạy cần:
+During an incident, re-enabling a refund handler or replaying invoice events can cause side effects. Before running:
 
-1. Xác định *operation ID*, event ID, idempotency key và phạm vi của khóa.
-2. Đối soát trạng thái đã commit ở DB/provider trước khi retry.
-3. Kiểm tra compatibility giữa message cũ và consumer/schema mới.
-4. Thử trên nhóm đủ an toàn, giới hạn tốc độ và giám sát duplicate.
-5. Có quyền hạn, audit, owner, stop condition, rollback/reconciliation plan.
-6. Không dùng “điều kiện phục hồi toàn chức năng” làm lý do để **bật vội chức năng chưa an toàn**.
+1. Identify *operation ID*, event ID, idempotency key, and key scope.
+2. Reconcile committed states in the DB/provider before retrying.
+3. Verify compatibility between older messages and new consumers/schemas.
+4. Test on a safe cohort, throttle rates, and monitor duplicates.
+5. Ensure authorization, audit trails, owners, stop conditions, and rollback/reconciliation plans.
+6. Never use "full functional recovery criteria" as an excuse to **rush re-enabling an unsafe feature**.
 
-**An toàn dữ liệu là hard gate**, không phải chỉ tiêu có thể đánh đổi bằng vài điểm phần trăm completion.
+**Data safety is a hard gate**, never a metric to trade off for a few percentage points of completion.
 
-## 10. Case study giả định: API khỏe nhưng refund và hóa đơn chưa phục hồi
+## 10. Hypothetical Case Study: API Healthy While Refunds and Invoices Remain Unrecovered
 
-> **Mọi số liệu, SLI, thời điểm, tên và quyết định trong phần này đều hư cấu để học quy trình.** Ngưỡng không đại diện một tiêu chuẩn phổ quát, không phải cấu hình khuyến nghị production.
+> **All metrics, SLIs, timestamps, names, and decisions in this section are fictional for learning the workflow.** Thresholds do not represent universal standards or recommended production configs.
 
-### 10.1. Định nghĩa đầy đủ chức năng trước khi điều tra
+### 10.1. Defining Full Functionality Before Investigation
 
-Một nền tảng order management có ba hành trình quan trọng trong phạm vi incident:
+An order management platform has three critical in-scope journeys:
 
-- **Checkout:** logical order đạt CONFIRMED trong **2 phút**, không charge trùng.
-- **Refund:** yêu cầu hoàn tiền hợp lệ đạt trạng thái đã đối soát với provider/ledger trong **5 phút** theo hợp đồng giả định.
-- **Invoice:** hóa đơn đúng, được cấp quyền và tải được trong **3 phút**.
+- **Checkout:** logical order reaches CONFIRMED within **2 minutes**, zero duplicate charges.
+- **Refund:** valid refund requests reconciled with provider/ledger within **5 minutes** per hypothetical contract.
+- **Invoice:** accurate invoice generated, authorized, and downloadable within **3 minutes**.
 
-Trước sự cố, đội và business owner đã thống nhất **recovery gates minh họa**:
+Prior to the incident, the team and business owner agreed on **illustrative recovery gates**:
 
-| Chức năng | Tỷ lệ đúng hạn cần đạt | Tính ổn định | Ràng buộc không được vi phạm |
+| Feature | Required On-Time Rate | Stability | Non-Negotiable Constraints |
 | --- | --- | --- | --- |
-| Checkout | ≥ 99,0% | Hai cohort 10 phút liên tiếp đã đủ hạn | Không thanh toán/đơn trùng |
-| Refund | ≥ 99,0% | Hai cohort 10 phút liên tiếp đã đủ hạn | Không hoàn tiền trùng hoặc sai số tiền |
-| Invoice | ≥ 98,5% | Hai cohort 10 phút liên tiếp đã đủ hạn | File đúng tenant và tải được |
-| Tất cả | Gate theo cohort trọng yếu, telemetry đủ coverage | Dưới tải đại diện, không regression | Pending/unknown có owner theo chính sách |
+| Checkout | ≥ 99.0% | Two consecutive mature 10-minute cohorts | No duplicate payments/orders |
+| Refund | ≥ 99.0% | Two consecutive mature 10-minute cohorts | No duplicate or wrong-amount refunds |
+| Invoice | ≥ 98.5% | Two consecutive mature 10-minute cohorts | Correct tenant file and downloadable |
+| All | Critical cohort gates, adequate telemetry coverage | Under representative load, no regressions | Pending/unknowns owned per policy |
 
-**Tính năng disabled** không được tính pass chỉ vì thiếu requests. Nếu một capability được cố ý tắt hoặc chưa kiểm chứng, trạng thái chung tối đa là **degraded/partial** trừ khi phạm vi đã được điều chỉnh minh bạch theo policy.
+**Disabled features** never count as passing due to lack of requests. If any capability is intentionally disabled or unverified, overall status is at most **degraded/partial** unless scope was transparently adjusted under policy.
 
-### 10.2. Timeline theo các mức phục hồi
+### 10.2. Timeline Across Recovery Levels
 
-| Mốc giả định | Điều xảy ra | Trạng thái có thể công bố |
+| Hypothetical Time | What Happened | Status That Can Be Declared |
 | --- | --- | --- |
-| 13:40–13:50 | Ba chức năng đạt baseline, telemetry khỏe | Bình thường |
-| 14:02 | Worker configuration mới làm xử lý event lỗi; refund bị tắt để bảo vệ payment state | Incident bắt đầu có ứng viên trigger |
-| 14:05 | Checkout completion giảm, invoice queue age tăng | T0 tác động người dùng |
-| 14:09 | Alert business SLI; IC mở bridge và phân vai | Đang điều tra |
-| 14:16 | Rollback worker có hiệu lực, API pods Ready | Đã áp dụng giảm thiểu |
-| 14:20 | Gateway 2xx/202 gần **99,9%**; login/catalog khỏe | Dịch vụ kỹ thuật hoạt động lại |
-| 14:25 | Checkout worker xử lý tốt hơn, nhưng backlog và refund flag OFF | Đang phục hồi một phần |
-| 14:35 | Checkout mới gần gate; invoice vẫn trễ, refund chưa bật | Core checkout tốt hơn, **chưa full functional** |
-| 14:42 | Payment SME xác minh idempotency/ledger; refund bật canary giới hạn | Đang xác minh re-enable |
-| 14:50 | Refund được mở đủ phạm vi theo guardrails, kết quả cần trưởng thành | Partial recovery |
-| 15:00 | Invoice capacity được cải thiện sau kiểm tra downstream; backlog đang được rút | Vẫn chưa thể tuyên bố full |
-| 15:10–15:20 | Cửa sổ xác minh thứ nhất | Chưa đủ hai cửa sổ |
-| 15:20–15:30 | Cửa sổ thứ hai | Cần đủ deadline refund 5 phút + ingest |
-| 15:37 | Dữ liệu hai cửa sổ đã đủ hạn, audit và backlog được kiểm tra | Có cơ sở đề xuất full functionality |
-| 15:40 | IC xác nhận full functional restoration theo gates minh họa | Đã phục hồi đầy đủ trong phạm vi |
-| Sau 15:40 | Giám sát và xử lý residual được bàn giao | Theo dõi, postmortem sau incident |
+| 13:40–13:50 | All three features at baseline, telemetry healthy | Normal |
+| 14:02 | New worker configuration fails event processing; refunds disabled to protect payment state | Incident begins with candidate trigger |
+| 14:05 | Checkout completion drops, invoice queue age rises | T0 user impact |
+| 14:09 | Business SLI alert fires; IC opens bridge and assigns roles | Investigating |
+| 14:16 | Worker rollback effective, API pods Ready | Mitigation applied |
+| 14:20 | Gateway 2xx/202 near **99.9%**; login/catalog healthy | Technical service back up |
+| 14:25 | Checkout workers recovering, yet backlog remains and refund flag OFF | Partially recovering |
+| 14:35 | New checkouts near gate; invoices still late, refunds not yet re-enabled | Core checkout better, **not full functional** |
+| 14:42 | Payment SME verifies idempotency/ledger; limited refund canary enabled | Verifying re-enable |
+| 14:50 | Refunds opened to full scope with guardrails; outcomes maturing | Partial recovery |
+| 15:00 | Invoice capacity improved after downstream check; backlog draining | Still cannot declare full |
+| 15:10–15:20 | First verification window | Not yet two windows |
+| 15:20–15:30 | Second window | Must wait for 5-min refund deadline + ingest |
+| 15:37 | Both windows mature, audits and backlogs verified | Basis to propose full functionality |
+| 15:40 | IC confirms full functional restoration per illustrative gates | Fully restored within scope |
+| After 15:40 | Monitoring and residual work handed off | Monitoring, post-incident review |
 
-Từng thời điểm là **giả định**. Nếu thư viện telemetry có độ trễ hơn 2 phút hoặc refund provider xác nhận muộn hơn giả định, **15:37 chưa đủ** và phải lùi mốc quyết định. Không tự lấy giờ deploy/rollback làm thời điểm người dùng được phục vụ.
+Each timestamp is **hypothetical**. If telemetry lag exceeded 2 minutes or the refund provider confirmed slower than assumed, **15:37 would be insufficient** and the decision must shift later. Never use deploy/rollback time as the user restoration timestamp.
 
-### 10.3. Bảng dữ liệu có cùng đơn vị và mẫu số rõ ràng
+### 10.3. Data Table with Consistent Units and Clear Denominators
 
-Mỗi ô biểu thị **số logical operations thành công đúng hạn / số logical operations hợp lệ đã đủ hạn đánh giá**. Các cửa sổ đều là 10 phút nhưng mỗi chức năng có lưu lượng khác nhau; mẫu số không đại diện cùng một nhóm người dùng:
+Each cell shows **on-time successful logical operations / eligible mature logical operations**. All windows are 10 minutes, though each feature has different volume; denominators do not represent the exact same user group:
 
-| Giai đoạn/cửa sổ | Checkout (n=1.000) | Refund (n=125) | Invoice (n=250) |
+| Phase / Window | Checkout (n=1,000) | Refund (n=125) | Invoice (n=250) |
 | --- | ---: | ---: | ---: |
-| Baseline 13:40–13:50 | 995 / 1.000 = **99,5%** | 124 / 125 = **99,2%** | 248 / 250 = **99,2%** |
-| Incident 14:10–14:20 | 780 / 1.000 = **78,0%** | **DISABLED**, không tính success từ 0 requests | 152 / 250 = **60,8%** |
-| API đã lên 14:20–14:30 | 930 / 1.000 = **93,0%** | **DISABLED**, không được xem là 100% | 190 / 250 = **76,0%** |
-| Partial 14:50–15:00 | 992 / 1.000 = **99,2%** | 123 / 125 = **98,4%** | 245 / 250 = **98,0%** |
-| Verify 1, 15:10–15:20 | 994 / 1.000 = **99,4%** | 124 / 125 = **99,2%** | 248 / 250 = **99,2%** |
-| Verify 2, 15:20–15:30 | 993 / 1.000 = **99,3%** | 124 / 125 = **99,2%** | 247 / 250 = **98,8%** |
+| Baseline 13:40–13:50 | 995 / 1,000 = **99.5%** | 124 / 125 = **99.2%** | 248 / 250 = **99.2%** |
+| Incident 14:10–14:20 | 780 / 1,000 = **78.0%** | **DISABLED**, do not infer success from 0 requests | 152 / 250 = **60.8%** |
+| API up 14:20–14:30 | 930 / 1,000 = **93.0%** | **DISABLED**, never treat as 100% | 190 / 250 = **76.0%** |
+| Partial 14:50–15:00 | 992 / 1,000 = **99.2%** | 123 / 125 = **98.4%** | 245 / 250 = **98.0%** |
+| Verify 1, 15:10–15:20 | 994 / 1,000 = **99.4%** | 124 / 125 = **99.2%** | 248 / 250 = **99.2%** |
+| Verify 2, 15:20–15:30 | 993 / 1,000 = **99.3%** | 124 / 125 = **99.2%** | 247 / 250 = **98.8%** |
 
-Trong 2 cửa sổ refund **DISABLED**, ví dụ giả định UI không cho bắt đầu refund, nên không có số request hợp lệ để tính tỷ lệ. Trạng thái DISABLED từ feature flag và customer journey check **đủ để xác định chức năng chưa được cung cấp**; tuyệt đối không suy số lỗi bằng 0 thành sức khỏe tốt. Nếu có những refund intents bị từ chối có số liệu độc lập, chúng phải được phân tích theo định nghĩa availability SLI, không tự loại ra khỏi tác động.
+In the two windows where refunds were **DISABLED**, this example assumes the UI blocked initiating refunds, leaving zero valid requests to compute a rate. The DISABLED feature flag state and customer journey check **are sufficient to establish the capability is unavailable**; never interpret zero errors as health. If rejected refund intents are tracked independently, analyze them under availability SLI definitions rather than excluding them from impact.
 
-**Kết luận từ bảng:**
+**Conclusions from the table:**
 
-1. Lúc 14:20, gateway khỏe nhưng checkout chỉ 93,0%, refund bị tắt, invoice 76,0%: **đã hoạt động lại một phần, chưa phục hồi đầy đủ**.
-2. Lúc 14:50–15:00, checkout đã vượt gate 99%, nhưng refund **98,4%** thấp hơn 99% và invoice **98,0%** thấp hơn 98,5%; trạng thái vẫn **partial/degraded**.
-3. Cả hai cửa sổ xác minh đều có checkout ≥ 99%, refund ≥ 99%, invoice ≥ 98,5%; có bằng chứng đáp ứng **gate tỷ lệ** của từng chức năng trong phạm vi đã định.
-4. Phải kiểm tra **gate khác**: những request chưa rõ outcome, duplicate refunds, invoice permissions, backlog, canary/stable/client versions, sampling và trạng thái flags.
-5. Mốc full restoration được IC xác nhận **sau khi** cả hai cohort cuối đủ thời gian trưởng thành và dữ liệu được kiểm chứng, không tự động tại 15:30.
+1. At 14:20, the gateway was healthy, yet checkout was only 93.0%, refunds were off, and invoices were 76.0%: **partially back online, not fully recovered**.
+2. During 14:50–15:00, checkout cleared the 99% gate, while refunds (**98.4%**) missed 99% and invoices (**98.0%**) missed 98.5%; status remained **partial/degraded**.
+3. Both verification windows met checkout ≥ 99%, refund ≥ 99%, and invoice ≥ 98.5%, demonstrating **rate gates** passed for each capability within scope.
+4. **Other gates** still require checks: unknown outcomes, duplicate refunds, invoice permissions, backlog, canary/stable/client versions, sampling, and flag states.
+5. Full restoration is confirmed by the IC **after** both final cohorts mature and data is verified—not automatically at 15:30.
 
-Không có mẫu số nào biểu diễn tất cả các feature bằng cùng một điểm “service health %”. Dùng một tỷ lệ trung bình cho 1.000 checkout, 125 refunds và 250 invoices có thể che thiếu hụt nghiêm trọng của refund.
+No single denominator represents all features with one "service health %" score. Averaging across 1,000 checkouts, 125 refunds, and 250 invoices hides severe degradation in refunds.
 
-### 10.4. Kiểm tra tính toán và cách đọc sai
+### 10.4. Checking Calculations and Avoiding Misreads
 
-Tại giai đoạn partial:
-
-```text
-Checkout = 992 / 1000 = 99,2%  (đạt gate tỉ lệ)
-Refund   = 123 / 125  = 98,4%  (chưa đạt gate tỉ lệ 99,0%)
-Invoice  = 245 / 250  = 98,0%  (chưa đạt gate tỉ lệ 98,5%)
-
-=> KHÔNG thể công bố full functionality.
-```
-
-Hai cửa sổ verify:
+During the partial phase:
 
 ```text
-Verify 1: Checkout 99,4% ; Refund 99,2% ; Invoice 99,2%
-Verify 2: Checkout 99,3% ; Refund 99,2% ; Invoice 98,8%
+Checkout = 992 / 1000 = 99.2%  (passes rate gate)
+Refund   = 123 / 125  = 98.4%  (fails 99.0% rate gate)
+Invoice  = 245 / 250  = 98.0%  (fails 98.5% rate gate)
 
-=> Gate tỷ lệ đạt qua hai cửa sổ nếu dữ liệu đầy đủ/đúng ngữ nghĩa.
-=> Cần kiểm tra thêm safety, backlog, stability và feature coverage.
+=> CANNOT declare full functionality.
 ```
 
-**Lưu ý thống kê:** Refund có 125 operations trong 10 phút. Dù 124/125 > 99%, đó vẫn là một tỷ lệ có biến động mẫu; yêu cầu về số mẫu, khả năng đại diện và cửa sổ ổn định phải do mức rủi ro và SLO của dịch vụ quy định. Không lấy một mẫu nhỏ để tuyên bố mọi loại refund đều khỏe, nhất là khi có các loại hoàn tiền ít gặp hoặc client cũ không đi qua cùng route.
+Two verification windows:
 
-### 10.5. Bảng chức năng ở các mốc quan trọng
+```text
+Verify 1: Checkout 99.4% ; Refund 99.2% ; Invoice 99.2%
+Verify 2: Checkout 99.3% ; Refund 99.2% ; Invoice 98.8%
 
-| Capability | 14:20 – API Ready | 15:07 – Partial | 15:40 – Full theo giả định |
+=> Rate gates pass across two windows if data is complete and semantically valid.
+=> Must still verify safety, backlog, stability, and feature coverage.
+```
+
+**Statistical note:** Refunds have 125 operations in 10 minutes. Even though 124/125 > 99%, that rate carries sampling variance; sample requirements, representativeness, and stability windows must follow service risk and SLOs. Never use a small sample to claim all refund variants are healthy, especially if rare refund types or older clients take different routes.
+
+### 10.5. Capability Matrix at Key Milestones
+
+| Capability | 14:20 – API Ready | 15:07 – Partial | 15:40 – Hypothetical Full |
 | --- | --- | --- | --- |
-| Checkout | DEGRADED: 93% on-time | HEALTHY theo cửa sổ đo, tiếp tục giám sát | HEALTHY |
-| Refund | DISABLED | DEGRADED: 98,4%; đã bật trở lại | HEALTHY và đã đối soát |
-| Invoice | DEGRADED: 76%; queue tăng | DEGRADED: 98%; còn backlog | HEALTHY; queue/safety gate đạt |
+| Checkout | DEGRADED: 93% on-time | HEALTHY in measured window, continuing monitoring | HEALTHY |
+| Refund | DISABLED | DEGRADED: 98.4%; re-enabled | HEALTHY and reconciled |
+| Invoice | DEGRADED: 76%; queue growing | DEGRADED: 98%; backlog remains | HEALTHY; queue/safety gates pass |
 | Core user identity | HEALTHY | HEALTHY | HEALTHY |
-| Tính đúng dữ liệu | UNKNOWN: đang rà | Chưa xác nhận hết unknown outcomes | Đạt điều kiện audit/handoff của policy |
+| Data correctness | UNKNOWN: under review | Not all unknown outcomes verified | Meets policy audit/handoff criteria |
 
-Các trạng thái trên là **kết luận dựa trên các gates minh họa và dữ liệu giả định**. Nếu giao dịch refund chưa rõ hoặc còn invoice sai tenant, hard safety gate chưa đạt và IC **không được công bố full** dù các tỷ lệ đạt. Ngay cả khi số pending cũ được bàn giao có owner theo policy, thông báo cần nói rõ rằng một số khách hàng vẫn có tác vụ chờ xử lý, thay vì khẳng định “không còn tác động gì”.
+These statuses are **conclusions based on illustrative gates and hypothetical data**. If unknown refunds or cross-tenant invoices remain, hard safety gates fail and the IC **must not declare full restoration** even if percentages pass. Even when older pending items are handed off with owners per policy, updates must state that some customers still have pending tasks rather than claiming "no remaining impact."
 
-### 10.6. Vì sao không bật refund ngay khi API Ready?
+### 10.6. Why Not Re-Enable Refunds as Soon as the API Is Ready?
 
-Refund là thao tác có side effect tiền tệ. Khi một request refund timeout, provider có thể **đã nhận và xử lý** mặc dù caller chưa thấy response. Nếu người trực bật lại handler và replay refund jobs với idempotency key mới, có nguy cơ hoàn nhiều lần.
+Refunds carry monetary side effects. When a refund request times out, the provider may **have already received and processed it** even if the caller saw no response. Re-enabling handlers and replaying refund jobs with new idempotency keys risks multiple refunds.
 
-Trong ca giả định, payment SME trước hết:
+In this hypothetical case, the payment SME first:
 
-- Đối soát refund intents tồn với provider/ledger.
-- Xác minh idempotency key, duplicate handling và webhook/event schema.
-- Kiểm tra feature flag/routing đúng cohort và quyền truy cập.
-- Dùng kiểm thử an toàn hoặc sandbox theo hợp đồng provider.
-- Bật canary có guardrails: duplicate count, error, throughput, state consistency.
-- Mở rộng sau khi kết quả đã trưởng thành, không chờ lỗi lan rộng rồi mới quay lại tắt.
+- Reconciles pending refund intents against the provider/ledger.
+- Verifies idempotency keys, duplicate handling, and webhook/event schemas.
+- Checks feature flag/routing for target cohorts and permissions.
+- Uses safe checks or sandboxes per provider contract.
+- Enables a guarded canary tracking duplicate counts, errors, throughput, and state consistency.
+- Expands only after outcomes mature, rather than waiting for widespread errors to turn it back off.
 
-**Đánh đổi hợp lý:** hoàn tiền được mở muộn hơn một chút nhưng tránh tạo tổn thất tài chính hoặc sai dữ liệu. Truyền thông cần mô tả refund đang tạm hạn chế thay vì che giấu đằng sau “service operational”.
+**Reasonable trade-off:** refunds return slightly later while preventing financial loss or data corruption. Communication must note that refunds remain temporarily restricted rather than hiding behind "service operational."
 
-### 10.7. Cập nhật trạng thái theo mức phục hồi thật
+### 10.7. Status Updates Matched to Actual Recovery
 
-**14:21 – Dịch vụ đã tiếp nhận trở lại, chưa full:**
+**14:21 – Service accepting requests again, not yet full:**
 
-> Các API chính hiện tiếp nhận yêu cầu trở lại, nhưng một phần đơn chưa được xác nhận đúng hạn. Chức năng hoàn tiền tại region A tiếp tục tạm hạn chế để bảo vệ tính nhất quán giao dịch, và xuất hóa đơn còn bị chậm. Đội đang xử lý tồn đọng, kiểm tra kết quả nghiệp vụ và xác nhận điều kiện an toàn trước khi mở lại từng chức năng.
+> Core APIs are now accepting requests again, though some orders are not yet confirming on time. Refund functionality in region A remains temporarily restricted to protect transaction consistency, and invoice generation is still delayed. The team is draining backlogs, verifying business outcomes, and confirming safety conditions before re-enabling each capability.
 
-**14:56 – Đang phục hồi chức năng:**
+**14:56 – Capabilities recovering:**
 
-> Tỷ lệ hoàn tất checkout đã cải thiện theo các nhóm được theo dõi. Hoàn tiền đã được mở lại dưới giám sát nhưng chưa đạt đủ tiêu chí xác nhận, còn xuất hóa đơn vẫn có độ trễ vượt ngưỡng. Incident Commander tiếp tục điều phối xử lý backlog và theo dõi trạng thái giao dịch chưa rõ.
+> Checkout completion rates have improved across monitored cohorts. Refunds have been re-enabled under close monitoring but have not yet met full verification thresholds, and invoicing still experiences elevated latency. The Incident Commander continues coordinating backlog processing and tracking transactions with unknown outcomes.
 
-**15:40 – Full restoration theo policy của case:**
+**15:40 – Full restoration per case policy:**
 
-> Các hành trình checkout, hoàn tiền và xuất hóa đơn trong phạm vi ảnh hưởng đã đạt các tiêu chí phục vụ và an toàn đã được xác minh qua các cửa sổ quan sát. Những trường hợp còn cần theo dõi có chủ sở hữu và quy trình xử lý; chúng tôi tiếp tục giám sát sau phục hồi và sẽ cập nhật nếu có dấu hiệu tái phát.
+> Checkout, refund, and invoicing journeys within the affected scope have met verified service and safety criteria across observation windows. Remaining items requiring follow-up have assigned owners and workflows; we are continuing post-recovery monitoring and will provide updates if signs of recurrence appear.
 
-Không đưa PII, order/refund IDs hoặc trace payload nội bộ vào thông báo công khai. Khi chưa đủ bằng chứng, dùng “đang phục hồi”, “đã khôi phục chức năng cốt lõi, còn hạn chế X” thay vì “đã hoàn toàn bình thường”.
+Never include PII, order/refund IDs, or internal trace payloads in public updates. When evidence is incomplete, say "recovering" or "core capabilities restored with restriction X" instead of "fully back to normal."
 
-## 11. Runbook xác nhận phục hồi đầy đủ chức năng
+## 11. Runbook for Confirming Full Functional Restoration
 
-### 11.1. Một “hợp đồng chức năng” gắn với recovery gates
+### 11.1. A "Functional Contract" Tied to Recovery Gates
 
-Mẫu YAML sau là **tài liệu đào tạo**, không phải cấu hình cần áp dụng nguyên xi:
+The following YAML is **training material**, not a configuration to copy verbatim:
 
 ```yaml
 service: order-platform
@@ -718,205 +718,204 @@ release:
   after_full: "enhanced monitoring + residual handoff"
 ```
 
-Trong production cần định nghĩa **chức năng thuộc phạm vi**, mức độ trọng yếu, ngưỡng riêng, ai có quyền thay đổi và bằng chứng gì đủ cho từng gate. Những công cụ này không thay chính sách an toàn của hệ thống thanh toán, bảo mật hay pháp lý.
+In production, define **in-scope capabilities**, criticality levels, specific thresholds, who is authorized to change them, and sufficient evidence for each gate. These artifacts do not supersede payment, security, or legal compliance policies.
 
-### 11.2. Checklist trước khi đánh dấu một feature HEALTHY
+### 11.2. Checklist Before Marking a Feature HEALTHY
 
-- [ ] Feature flag/routing đã **bật thật** cho cohort mục tiêu, không chỉ ghi `deploy succeeded`.
-- [ ] Các dependency cần thiết được kiểm tra tại đường request thật.
-- [ ] Có thành công end-to-end đúng ngữ nghĩa và đúng thời hạn.
-- [ ] Business SLI có count/denominator, dữ liệu đủ trưởng thành và nguồn đáng tin.
-- [ ] Nếu ít traffic, synthetic/test phù hợp đã chạy; phạm vi chưa kiểm chứng được ghi rõ.
-- [ ] Có kiểm tra quyền truy cập, tính đúng dữ liệu, idempotency và trạng thái cuối.
-- [ ] Không xuất hiện rủi ro downstream capacity, retry storm hoặc duplicate side effect.
-- [ ] Queue/in-flight/DLQ/unknown liên quan được kiểm soát và có owner.
-- [ ] Canaries, versions, regions, tenant/roles được đánh giá đúng phạm vi.
-- [ ] Có evidence link hoặc snapshot/incident log và người ký xác nhận theo quy trình.
+- [ ] Feature flag/routing is **actually enabled** for the target cohort, not just `deploy succeeded`.
+- [ ] Necessary dependencies verified along the live request path.
+- [ ] Semantically accurate, on-time end-to-end success observed.
+- [ ] Business SLI has valid counts/denominator, mature outcomes, and trusted sources.
+- [ ] If low traffic, appropriate synthetics/tests passed; unverified scope explicitly documented.
+- [ ] Access permissions, data accuracy, idempotency, and final states verified.
+- [ ] No downstream capacity risk, retry storm, or duplicate side-effect risk present.
+- [ ] Relevant queues/in-flight/DLQ/unknowns are controlled and owned.
+- [ ] Canaries, versions, regions, and tenants/roles evaluated across intended scope.
+- [ ] Evidence links or incident log snapshots recorded with sign-off per procedure.
 
-### 11.3. Checklist trước khi công bố “full functionality restored”
+### 11.3. Checklist Before Declaring "Full Functionality Restored"
 
-- [ ] **Tất cả** capabilities thuộc phạm vi công bố đều đạt HEALTHY, không còn DISABLED/DEGRADED/FAILED/UNKNOWN không được xử lý theo policy.
-- [ ] Không dùng 0 requests/0 errors trên feature tắt như bằng chứng success.
-- [ ] Hai hay nhiều cửa sổ ổn định nếu runbook yêu cầu đã đủ deadline và ingest lag.
-- [ ] User journey end-to-end, không chỉ health probe/HTTP 2xx, đã được xác minh.
-- [ ] Hard safety gates về payment, authorization, data integrity đều đạt.
-- [ ] Không có nhóm trọng yếu bị trung bình toàn hệ thống che lấp.
-- [ ] Legacy pending, retry, DLQ và unknown outcomes có kết quả/handoff hợp lệ.
-- [ ] Traffic/capacity đủ đại diện; không chỉ khỏe khi load được giảm 90%.
-- [ ] Telemetry coverage và tính đúng ngữ nghĩa đủ tin cậy.
-- [ ] Người phụ trách feature, payment/DB SME và Incident Commander thống nhất phạm vi, quyết định và thông báo.
-- [ ] Kế hoạch theo dõi sau phục hồi và điều kiện tái mở incident đã rõ.
+- [ ] **All** in-scope capabilities are HEALTHY, with no unaddressed DISABLED/DEGRADED/FAILED/UNKNOWN items under policy.
+- [ ] Zero requests / zero errors on a disabled feature is not treated as proof of success.
+- [ ] Two or more stability windows (if required by runbook) have passed deadline and ingest lag.
+- [ ] End-to-end user journeys—not just health probes or HTTP 2xx—verified.
+- [ ] Hard safety gates for payments, authorization, and data integrity all pass.
+- [ ] No critical segment is masked by global averages.
+- [ ] Legacy pending, retries, DLQs, and unknown outcomes have valid dispositions or handoffs.
+- [ ] Traffic/capacity is representative—not healthy only under 90% load shedding.
+- [ ] Telemetry coverage and semantic correctness are trustworthy.
+- [ ] Feature owners, payment/DB SMEs, and the Incident Commander agree on scope, decision, and communication.
+- [ ] Post-recovery monitoring plan and incident reopen conditions are clear.
 
-Một tổ chức có thể công bố **“core service recovered, known degradation remains”** trước khi tất cả các bước trên đạt. Khi đó **không dùng nhãn full functionality**, và bảng trạng thái chức năng phải còn công khai trong kênh vận hành liên quan.
+An organization may declare **"core service recovered, known degradation remains"** before all items above pass. In that case, **never use the "full functionality" label**, and keep the capability status table visible in relevant operational channels.
 
-## 12. Quyết định và trách nhiệm trong Incident Command
+## 12. Decisions and Responsibilities in Incident Command
 
-| Vai trò | Điều cần xác minh hoặc quyết định |
+| Role | What to Verify or Decide |
 | --- | --- |
-| **Incident Commander (IC)** | Chốt phạm vi chức năng, severity, ưu tiên tác động người dùng, phê duyệt re-enable và trạng thái recovered |
-| **Functional/Business owner** | Xác nhận hành trình cốt lõi, ngưỡng chấp nhận và những khả năng bị mất khi fallback |
-| **Investigator / SRE** | Thu thập SLI, cohort, traces, config; phân biệt technical health và business outcome |
-| **Remediation lead** | Bật lại từng feature có rollback, guardrails và kiểm soát tải |
-| **Payment/Data SME** | Đối soát unknown/duplicate, kiểm tra idempotency, dữ liệu và giao dịch tồn |
-| **Communications lead** | Nói đúng chức năng đã phục hồi, chức năng hạn chế, tác động còn lại và kế hoạch |
-| **Scribe** | Giữ capability matrix, mốc T_effective, chứng cứ và owner residual |
+| **Incident Commander (IC)** | Locks functional scope, severity, user-impact priority, approves re-enablement and recovery status |
+| **Functional / Business owner** | Confirms core journeys, acceptable thresholds, and capabilities lost under fallback |
+| **Investigator / SRE** | Gathers SLIs, cohorts, traces, configs; separates technical health from business outcomes |
+| **Remediation lead** | Re-enables features one by one with rollback, guardrails, and load controls |
+| **Payment / Data SME** | Reconciles unknowns/duplicates, verifies idempotency, data, and legacy transactions |
+| **Communications lead** | Accurately states restored features, restricted features, residual impact, and plans |
+| **Scribe** | Maintains capability matrix, `T_effective` timestamps, evidence, and residual owners |
 
-### 12.1. Nhận diện hai lỗi điều phối
+### 12.1. Recognizing Two Coordination Failures
 
-**Lỗi A – Mọi người chỉ nhìn dashboard của service họ sở hữu.** API owner báo “100% endpoints xanh”, worker owner báo “queue rút”, nhưng không ai kiểm tra refund. IC cần **ma trận hành trình liên chức năng**, không chỉ một báo cáo per-service.
+**Failure A – Everyone watches only their own service dashboard.** The API owner reports "100% green endpoints," the worker owner reports "queue draining," yet nobody checks refunds. The IC needs a **cross-functional journey matrix**, not isolated per-service reports.
 
-**Lỗi B – Bật lại tất cả cùng lúc để rút ngắn incident.** Nếu refund, invoice và notifications đều mở cùng thời điểm, downstream có thể bị đột ngột quá tải, metrics khó phân biệt và tính đúng dữ liệu chưa được xác minh. IC nên điều phối **theo thứ tự rủi ro/capacity**, ngoại trừ giảm thiểu khẩn cấp có cơ sở cần nhiều thao tác đồng thời.
+**Failure B – Re-enabling everything at once to shorten the incident.** If refunds, invoices, and notifications all turn on together, downstream systems may overload abruptly, metrics blur together, and data accuracy remains unverified. The IC should coordinate **in order of risk and capacity**, except where well-grounded emergency mitigation requires parallel actions.
 
-### 12.2. Khi nào được chấp nhận degraded mode kéo dài?
+### 12.2. When Is Extended Degraded Mode Acceptable?
 
-Có thể hợp lý khi chức năng không thiết yếu tạm tắt để giữ checkout và thanh toán an toàn. Nhưng cần:
+It can be reasonable when non-essential features stay off to keep checkout and payments safe. However, you must:
 
-- Ghi **chức năng đang thiếu**, cohort chịu ảnh hưởng, thời điểm bắt đầu.
-- Nêu **nghĩa vụ hỗ trợ/đường thay thế** nếu có.
-- Có owner, thời hạn đánh giá lại, điều kiện mở lại và đường báo sự cố mới.
-- Có communications rõ ràng; không dùng “100% recovered” khi còn giới hạn.
-- Không bỏ qua hard constraints về bảo mật, tài chính hoặc pháp lý.
+- Record the **missing capability**, affected cohorts, and start time.
+- State **support obligations / alternative workarounds** if any.
+- Assign an owner, re-evaluation deadline, re-enable criteria, and escalation path for new issues.
+- Communicate clearly; never say "100% recovered" while restrictions persist.
+- Never violate hard security, financial, or legal constraints.
 
-Đóng incident ở trạng thái degraded có thể hợp lệ **nếu chính sách tổ chức cho phép và đã chấp nhận phần tác động tồn**; đây là **quyết định vận hành** khác với khẳng định “đầy đủ chức năng đã trở lại”.
+Closing an incident in degraded mode can be valid **if organizational policy permits and residual impact is accepted**; this is an **operational decision**, distinct from claiming "full functionality has returned."
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Đồng nhất Pod Ready với full recovery | Bỏ sót đường nghiệp vụ bất đồng bộ | Đo business SLIs và capability matrix |
-| Gộp tất cả endpoints vào một availability % | Nhóm nhỏ hoặc feature hiếm bị che | Tách theo feature/cohort và số mẫu |
-| Coi feature bị tắt là “0 lỗi” | Báo cáo khỏe giả vì 0 demand/attempts | Hiển thị trạng thái DISABLED riêng |
-| Gọi fallback là full functionality | Bỏ qua giới hạn chất lượng/độ mới | Ghi degraded mode và tác động |
-| Bật refund ngay sau khi API khỏe | Nguy cơ hoàn tiền trùng/unknown outcome | Idempotency, ledger reconciliation, canary an toàn |
-| Coi ACK của queue là thành công nghiệp vụ | Job có thể chưa commit hoặc sai dữ liệu | Audit trạng thái cuối và phép kiểm end-to-end |
-| Bỏ qua client/version cũ | Nhóm người dùng còn lỗi dù tổng tốt | Matrix theo supported cohorts |
-| Kết luận từ 1 synthetic test | Không đại diện phân bố tải/permissions | Kết hợp synthetic với business telemetry |
-| Không chờ outcome trưởng thành | Thành công bị đánh giá sai trong workflow async | Dùng started_at cohort và deadline/ingest lag |
-| Scale up vô điều kiện để rút backlog | Downstream có thể bão hòa | Capacity headroom, retry budgets và guardrails |
-| Xử lý backlog bằng replay mù quáng | Duplicate side effects, dữ liệu sai | Phân loại, idempotency, giới hạn tốc độ |
-| Chỉ công bố “service operational” | Người dùng vẫn gặp chức năng bị tắt | Thông báo cụ thể capability và trạng thái |
-| Cho rằng recovered nghĩa là postmortem xong | Bỏ lỡ cải tiến dài hạn | Phân biệt closure và follow-up ownership |
+| Equating Pod Ready with full recovery | Misses async business paths | Measure business SLIs and capability matrix |
+| Rolling all endpoints into one availability % | Masks small cohorts or rare features | Segment by feature/cohort and sample count |
+| Treating a disabled feature as "0 errors" | False health report from 0 demand/attempts | Track DISABLED status explicitly |
+| Calling fallback full functionality | Ignores degraded quality or staleness | Document degraded mode and user impact |
+| Re-enabling refunds as soon as API is up | Risk of duplicate refunds / unknown outcomes | Idempotency, ledger reconciliation, guarded canary |
+| Treating queue ACK as business success | Jobs may not have committed or may have corrupted data | Audit final states and end-to-end checks |
+| Ignoring legacy clients/versions | Cohorts continue failing despite healthy aggregate | Matrix across supported cohorts |
+| Concluding from 1 synthetic pass | Fails to represent load distribution or permissions | Combine synthetics with business telemetry |
+| Not waiting for mature outcomes | Misreads async workflow success | Use started_at cohorts and deadline/ingest lag |
+| Scaling up unconditionally to drain backlog | Downstream saturation | Capacity headroom, retry budgets, and guardrails |
+| Clearing backlog with blind replays | Duplicate side effects, corrupted data | Classify, enforce idempotency, rate limit |
+| Announcing only "service operational" | Users still hit disabled features | Communicate specific capabilities and states |
+| Assuming recovered means postmortem is done | Misses long-term improvements | Separate closure from follow-up ownership |
 
-## 14. Postmortem không đổ lỗi và cải tiến năng lực phục hồi
+## 14. Blameless Postmortems and Recovery Capability Improvements
 
-Một postmortem phải tách **khả năng kỹ thuật hoạt động lại** và **mốc chức năng cuối phục hồi**, cùng khoảng trống giữa chúng. Thay vì quy kết “người trực đã đóng incident quá sớm”, hãy hỏi:
+A postmortem must separate **technical restoration** from **final functional restoration**, along with the gap between them. Rather than blaming "on-call closed the incident too early," ask:
 
-- Vì sao health checks/alert tập trung vào gateway 2xx mà không hiển thị refund/invoice bị tắt?
-- Vì sao runbook không liệt kê **các flag đang ở trạng thái bảo vệ** và điều kiện bật lại?
-- Có chức năng ít traffic nào bị bỏ qua vì không có real-user samples?
-- Có nghĩa vụ dữ liệu/unknown outcomes nào chưa có owner?
-- Tại sao mất thời gian phục hồi invoice sau khi worker khỏe? Có capacity/queue age/compatibility issue?
-- Những cơ chế backpressure, isolation hay canary nào thiếu?
-- Cách truyền thông degraded mode đã giúp người dùng hiểu đúng tác động chưa?
+- Why did health checks/alerts focus on gateway 2xx without showing refunds/invoices were disabled?
+- Why did the runbook omit a list of **protective flags** and their re-enable criteria?
+- Were low-traffic features overlooked due to lack of real-user samples?
+- Were any data obligations or unknown outcomes left unowned?
+- Why did invoicing take so long to recover after workers came back? Were there capacity, queue age, or compatibility issues?
+- Which backpressure, isolation, or canary mechanisms were missing?
+- Did degraded-mode communications accurately convey impact to users?
 
-### 14.1. Mẫu tóm tắt sự cố và khoảng cách chức năng
+### 14.1. Incident Summary and Functional Gap Template
 
 ```text
 Incident / service / business owner:
 Affected user journeys, cohorts, baseline, SLI contract:
 T0 impact / T_detect / T_mitigate / T_technical_up:
 T_core_journey_restored / T_full_functional_restored / T_close:
-Capability matrix tại từng mốc:
-Feature flags/circuit breakers đang hạn chế và vì sao:
-Các dependencies/công đoạn async chưa khỏe:
-Business outcome, denominator, maturity, source quality:
-Pending/backlog/DLQ/unknown, phương án đối soát:
-Những canary re-enable và tác dụng phụ/guardrails:
-Thông báo tới người dùng, nội dung degraded mode:
-Các câu hỏi nguyên nhân còn chưa chắc:
-Action items, owner, tiêu chí kiểm định, game day:
+Capability matrix at each milestone:
+Restricted feature flags / circuit breakers and reasons:
+Unhealthy async dependencies / stages:
+Business outcomes, denominator, maturity, source quality:
+Pending / backlog / DLQ / unknown and reconciliation plan:
+Canary re-enablements and side effects / guardrails:
+User communications and degraded-mode details:
+Open causal questions:
+Action items, owners, validation criteria, game days:
 ```
 
-Đây là **mẫu ghi thông tin**, không phải lệnh cấu hình. Những mốc trên giúp đo “thời gian từ API up đến full functionality” riêng với thời gian phát hiện/giảm thiểu. Không bắt mọi incident có một **root cause duy nhất** khi các thành phần nhiều lớp tạo ra ảnh hưởng khác nhau.
+This is an **information template**, not a configuration command. These timestamps measure "time from API up to full functionality" separately from detection and mitigation times. Never force every incident into a **single root cause** when multi-layer components produced distinct impacts.
 
-### 14.2. Hành động cải tiến gắn với bằng chứng
+### 14.2. Evidence-Linked Improvement Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Readiness không phản ánh luồng user | User journey SLIs và synthetic kiểm tra đường write/async | Game day API 202 xanh nhưng worker dừng |
-| Refund vẫn OFF sau rollback | Feature restriction ledger + re-enable runbook | Diễn tập điều phối mở tính năng với owner/guardrails |
-| Invoice queue còn lâu | Alert queue age và completion SLI; capacity planning | Load test staging, đo thời gian drain an toàn |
-| Không có traffic cho feature hiếm | Test tenant/synthetic kiểm tra trạng thái và phép thực thi | Diễn tập khôi phục feature ít dùng |
-| Client cũ tiếp tục lỗi | Segmented dashboards cho supported versions | Test canary có nhóm mobile cũ chịu ảnh hưởng |
-| Nhiều unknown payments | Idempotency, reconciliation và audit rõ | Test timeout sau commit không gây duplicate |
-| Communication chỉ báo “up” | Template degraded mode nêu capability/impact | Exercise viết cập nhật khôi phục một phần |
-| Quên thời điểm feature có hiệu lực | T_apply/T_effective instrumentation cho flags | Kiểm tra log config thực tại worker/route |
+| Readiness does not reflect user flow | User journey SLIs and synthetics testing write/async paths | Game day: API 202 green while worker paused |
+| Refunds stay OFF after rollback | Feature restriction ledger + re-enable runbook | Drill coordinating feature re-enable with owner/guardrails |
+| Invoice queue lingers too long | Queue age & completion SLI alerts; capacity planning | Staging load test measuring safe drain duration |
+| Zero traffic on rare features | Test tenants/synthetics checking state and execution permissions | Drill restoring low-usage capabilities |
+| Legacy clients keep failing | Segmented dashboards for supported versions | Canary test with affected legacy mobile cohort |
+| Many unknown payments | Clear idempotency, reconciliation, and audit | Timeout-after-commit test without duplicates |
+| Updates only state "up" | Degraded-mode templates naming capabilities/impact | Exercise drafting partial vs. full recovery updates |
+| Forgotten feature effective time | `T_apply`/`T_effective` instrumentation for flags | Verify active config logs at workers/routes |
 
-### 14.3. Game day “API xanh, chức năng vẫn lỗi”
+### 14.3. Game Day: "API Green, Feature Still Broken"
 
-Một buổi diễn tập có guardrails trong sandbox/staging:
+A guarded drill in sandbox/staging:
 
-1. Cho API và health checks trả thành công bình thường.
-2. Làm một worker bất đồng bộ chậm, tạo backlog invoice giả lập.
-3. Tắt refund bằng feature flag và đảm bảo synthetic từ UI phát hiện unavailable.
-4. Giao đội on-call một biểu đồ chỉ có gateway 2xx; yêu cầu tìm tác động nghiệp vụ.
-5. Lập capability matrix theo từng cohort và xác định các safety gates.
-6. Đưa worker trở lại, nhưng giữ một nhóm legacy jobs pending; yêu cầu phân biệt technical up và functional recovery.
-7. Bật lại refund theo quy trình an toàn, không thực hiện charge/refund thật.
-8. Chỉ tuyên bố full functionality sau các cửa sổ outcome trưởng thành, audit và reconciliation; viết communication đúng trạng thái.
-9. Tổng kết nơi thiếu telemetry, owner/approval, runbook và alert.
+1. Keep API and health checks returning normal success.
+2. Slow an asynchronous worker to build a simulated invoice backlog.
+3. Disable refunds via feature flag and verify UI synthetics detect unavailability.
+4. Give on-call a dashboard showing only gateway 2xx; challenge them to uncover business impact.
+5. Build a per-cohort capability matrix and define safety gates.
+6. Bring workers back while leaving a batch of legacy jobs pending; require distinguishing technical up from functional recovery.
+7. Re-enable refunds using safe procedures without executing real charges/refunds.
+8. Declare full functionality only after mature outcome windows, audits, and reconciliation; draft accurate status updates.
+9. Review gaps in telemetry, ownership/approvals, runbooks, and alerts.
 
-Không gây lỗi hoặc thực hiện thanh toán/hoàn tiền thật trên production khi chưa được ủy quyền rõ ràng; diễn tập phải có cách dừng và rollback.
+Never inject faults or execute real payments/refunds in production without explicit authorization; drills must have stop switches and rollback plans.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1 – Readiness xanh.** 100% pods Ready, gateway 2xx đạt 99,9%, nhưng refund flag vẫn OFF. Có thể công bố full functionality không?
+**Exercise 1 – Readiness green.** 100% of pods are Ready and gateway 2xx is 99.9%, yet the refund flag remains OFF. Can full functionality be declared?
 
-**Gợi ý:** Không, vì một chức năng trong phạm vi còn DISABLED. Có thể nói luồng API đã hoạt động, riêng refund còn hạn chế. Phải kiểm tra matrix/gates theo capability.
+**Hint:** No, because an in-scope capability is still DISABLED. You may state API paths are operating while refunds remain restricted. Check the per-capability matrix and gates.
 
-**Bài 2 – Không có traffic.** Refund endpoint có 0 request và 0 lỗi từ khi tắt tính năng. Có nghĩa refund đạt 100% không?
+**Exercise 2 – Zero traffic.** The refund endpoint has 0 requests and 0 errors since the feature was disabled. Does that mean refunds are at 100%?
 
-**Gợi ý:** Không. Không có denominator để tính success, và feature bị tắt. Cần kiểm tra availability state, synthetic an toàn và entrypoint của user journey.
+**Hint:** No. There is no denominator to compute success, and the feature is off. Check availability state, safe synthetics, and user journey entrypoints.
 
-**Bài 3 – Core vs full.** Checkout đạt 99,5% on-time nhưng invoice mới đạt 92%, khi invoice thuộc phạm vi cam kết phục hồi. Trạng thái phù hợp?
+**Exercise 3 – Core vs. full.** Checkout reaches 99.5% on-time, while invoices are at 92% when invoicing is within the committed recovery scope. What is the accurate status?
 
-**Gợi ý:** Core checkout có thể healthy; toàn dịch vụ vẫn DEGRADED/PARTIAL, chưa full. Ghi chức năng còn lỗi, owner và kế hoạch thay vì nói “đã hoàn toàn bình thường”.
+**Hint:** Core checkout may be healthy; overall service remains DEGRADED/PARTIAL, not full. Document the failing feature, owner, and plan rather than claiming "fully back to normal."
 
-**Bài 4 – Tỷ lệ theo feature.** Với ngưỡng checkout ≥ 99,0%, refund ≥ 99,0%, invoice ≥ 98,5%, cohort partial có checkout 992/1000, refund 123/125 và invoice 245/250. Feature nào chưa đạt?
+**Exercise 4 – Per-feature rates.** With thresholds checkout ≥ 99.0%, refund ≥ 99.0%, invoice ≥ 98.5%, a partial cohort has checkout 992/1000, refund 123/125, and invoice 245/250. Which features fail?
 
-**Gợi ý:** Checkout 99,2% đạt; refund 98,4% và invoice 98,0% chưa đạt. Không lấy trung bình ba tỷ lệ rồi công bố đầy đủ.
+**Hint:** Checkout 99.2% passes; refund 98.4% and invoice 98.0% fail. Do not average the three rates and declare full restoration.
 
-**Bài 5 – Outcome chưa trưởng thành.** Refund cần tối đa 5 phút để xác nhận. Lúc 15:30, có thể khẳng định toàn bộ operations bắt đầu 15:20–15:30 đã hoàn tất đúng hạn không?
+**Exercise 5 – Immature outcomes.** Refunds take up to 5 minutes to confirm. At 15:30, can you assert all operations started in 15:20–15:30 finished on time?
 
-**Gợi ý:** Chưa. Những operations gần 15:30 có deadline tới khoảng 15:35, cộng ingest delay. Chỉ kết luận sau khi cohort đã đủ thời hạn và nguồn đo đáng tin.
+**Hint:** Not yet. Operations near 15:30 have deadlines up to ~15:35, plus ingestion delay. Conclude only after the cohort ages out and sources are verified.
 
-**Bài 6 – Bật lại quá nhanh.** Một người đề xuất mở refund handler và replay mọi message trong DLQ khi API đã Ready. Cần xem những gì?
+**Exercise 6 – Re-enabling too fast.** Someone proposes turning on the refund handler and replaying all DLQ messages once the API is Ready. What must be checked?
 
-**Gợi ý:** Idempotency, trạng thái provider/ledger, event schema, duplicate handling, capacity, quyền hạn, owner, canary có guardrails và kế hoạch dừng. Không replay hàng loạt như phép kiểm thử.
+**Hint:** Idempotency, provider/ledger states, event schemas, duplicate handling, capacity, authorization, owners, guarded canary, and stop plan. Never bulk-replay as a test.
 
-**Bài 7 – Read path khỏe, write path lỗi.** Dashboard order hiển thị bình thường nhưng không tạo được đơn mới. Có phải full functionality?
+**Exercise 7 – Read path healthy, write path broken.** The order dashboard displays normally, yet new orders cannot be created. Is this full functionality?
 
-**Gợi ý:** Không. Đường đọc chỉ là một capability; cần kiểm tra write journey, trạng thái cuối, permissions và kết quả nghiệp vụ.
+**Hint:** No. The read path is only one capability; verify the write journey, final states, permissions, and business outcomes.
 
-**Bài 8 – Ready queue giảm.** Invoice ready backlog từ 500 xuống 0, nhưng DLQ tăng 400 và số hóa đơn tải được không đổi. Dịch vụ đã phục hồi tính năng invoice chưa?
+**Exercise 8 – Ready queue drops.** Invoice ready backlog drops from 500 to 0, yet DLQ rises by 400 and downloadable invoices stay flat. Has the invoice capability recovered?
 
-**Gợi ý:** Chưa. Queue ready giảm không chứng minh file được tạo đúng. Cần trạng thái cuối và phân loại DLQ; không replay để che dashboard.
+**Hint:** No. Ready queue drops do not prove files were created properly. Check final states and triage the DLQ; never replay just to clear dashboards.
 
-**Bài 9 – Ước lượng backlog.** Backlog 1.200 jobs, arrivals 250/phút, completions 350/phút. Nếu tốc độ bền vững, không requeue, thời gian drain xấp xỉ?
+**Exercise 9 – Backlog estimate.** Backlog is 1,200 jobs, arrivals 250/min, completions 350/min. Assuming steady rates and no requeues, roughly how long to drain?
 
-**Gợi ý:** 350−250 = 100 jobs/phút; khoảng **12 phút**. Cần kiểm tra biến động throughput, job mix và trạng thái cuối.
+**Hint:** 350 − 250 = 100 jobs/min; roughly **12 minutes**. Monitor throughput variance, job mix, and final states.
 
-**Bài 10 – Một feature hiếm.** Không có user refund nào trong hai cửa sổ quan sát nhưng synthetic test đã qua ở provider sandbox. Có được khẳng định real users đã đạt 99% không?
+**Exercise 10 – Rare feature.** Zero user refunds occurred across two observation windows, though a synthetic test passed in the provider sandbox. Can you assert real users hit 99%?
 
-**Gợi ý:** Không. Có thể nói feature đã bật và phép synthetic có điều kiện đã pass; thiếu real-user sample nên cần mô tả giới hạn, giám sát khi traffic trở lại và áp dụng policy đã duyệt.
+**Hint:** No. You can state the feature is enabled and conditional synthetic checks passed; lacking real-user samples, describe the limitation, monitor as traffic returns, and follow approved policy.
 
-**Bài 11 – Fallback không tương đương.** Search đã trả 200 bằng cache cũ nhưng kết quả có độ mới 24 giờ, trong khi người dùng cần tồn kho hiện tại. Có thể đánh dấu HEALTHY không?
+**Exercise 11 – Non-equivalent fallback.** Search returns 200 using stale cache with 24-hour-old data when users need live inventory. Can it be marked HEALTHY?
 
-**Gợi ý:** Chưa nếu độ mới là một phần contract; đánh dấu DEGRADED và nêu giới hạn. Tỷ lệ 200 cao không đảm bảo tính đúng thông tin.
+**Hint:** Not if freshness is part of the contract; mark DEGRADED and state the limitation. High 200 rates do not guarantee information accuracy.
 
-**Bài 12 – Handoff residual.** Các chức năng mới đều hoạt động, nhưng còn 30 invoices của khách cũ đang chờ. Khi nào có thể đóng incident?
+**Exercise 12 – Residual handoff.** All new capabilities work, yet 30 customer invoices remain pending. When can the incident close?
 
-**Gợi ý:** Phụ thuộc chính sách. Nếu được phép bàn giao, cần owner, hạn xử lý, kênh hỗ trợ và rủi ro được chấp nhận, đồng thời **không nói mọi hóa đơn đã xong**. Nếu chính sách yêu cầu hết pending mới recovered, vẫn giữ incident ở trạng thái đang phục hồi.
+**Hint:** Depends on policy. If handoff is allowed, assign an owner, deadline, support channel, and accepted risk, and **never claim all invoices are done**. If policy requires zero pending before recovery, keep the incident in recovering status.
 
-**Bài 13 – Truyền thông.** Hãy viết lại “Dịch vụ đã trở lại hoàn toàn” khi checkout khỏe, refund tạm tắt và invoice còn chậm.
+**Exercise 13 – Communication.** Rewrite "Service is completely back" when checkout is healthy, refunds are disabled, and invoices remain slow.
 
-**Gợi ý:** “Hành trình checkout đã hoạt động ổn định trở lại. Chức năng hoàn tiền vẫn tạm hạn chế để bảo vệ giao dịch; xuất hóa đơn đang chậm. Đội tiếp tục phục hồi hai chức năng này và theo dõi các tác vụ tồn.”
+**Hint:** "Checkout journeys have returned to stable operation. Refunds remain temporarily restricted to protect transaction consistency, and invoice generation is currently delayed. The team continues restoring these two capabilities and monitoring remaining backlog."
 
-**Bài 14 – Bằng chứng full.** Hai cohort đều đạt các ngưỡng SLI, nhưng audit phát hiện refund trùng ở ba giao dịch. Có thể công bố full restored không?
+**Exercise 14 – Full evidence.** Both cohorts pass SLI thresholds, yet an audit reveals duplicate refunds on three transactions. Can full restoration be declared?
 
-**Gợi ý:** Không. Hard safety gate bị vi phạm dù tỷ lệ hoàn tất đạt. IC cần xử lý rủi ro, đối soát và xác minh không tiếp tục phát sinh trước khi kết luận.
+**Hint:** No. A hard safety gate failed despite passing completion rates. The IC must contain the risk, reconcile, and confirm no recurrence before concluding.
 
 ---
 
-**Ghi nhớ:** **Dịch vụ hoạt động lại** là một dấu hiệu cần thiết nhưng chưa đủ. Process sống, pod Ready, HTTP 2xx và một vài smoke tests cho biết các **đoạn kỹ thuật** đã khỏe; **phục hồi đầy đủ chức năng** đòi hỏi các hành trình trong phạm vi công bố hoạt động đúng, đúng hạn, an toàn và có đủ bằng chứng cho mọi nhóm quan trọng. Khi chức năng còn DISABLED, DEGRADED hoặc UNKNOWN, hãy nói rõ trạng thái **phục hồi một phần** và tiếp tục re-enable có kiểm soát. Incident Command xác nhận dựa trên capability matrix, business SLIs, safety gates và xử lý tồn đọng; những lỗ hổng về alert, runbook và điều phối trở thành hành động trong postmortem không đổ lỗi.
-
+**Key Takeaway:** **Service resumption** is necessary but insufficient. Live processes, Ready pods, HTTP 2xx, and a few smoke tests show **technical segments** are up; **full functional restoration** requires all declared in-scope journeys to operate accurately, on time, safely, and with adequate evidence across all critical cohorts. When capabilities remain DISABLED, DEGRADED, or UNKNOWN, state **partial recovery** clearly and proceed with controlled re-enablement. Incident Command confirms recovery via a capability matrix, business SLIs, safety gates, and backlog resolution; gaps in alerts, runbooks, and coordination become action items in blameless postmortems.

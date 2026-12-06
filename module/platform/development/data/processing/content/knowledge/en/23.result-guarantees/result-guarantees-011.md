@@ -1,110 +1,110 @@
-# Đối soát số lượng, giá trị tổng hợp và các bất biến cuối luồng
+# Reconciling Counts, Aggregated Values, and End-of-Pipeline Invariants
 
-## 1. Job thành công chưa chứng minh được kết quả đúng
+## 1. A Successful Job Does Not Prove Accurate Results
 
-Trong **DATA_PROCESSING**, pipeline đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc hệ thống batch, streaming và xử lý phân tán. Ngoài tính toán, pipeline còn phải xử lý state, cửa sổ thời gian, backpressure, checkpoint, retry và công bố kết quả.
+In **DATA_PROCESSING**, pipelines read data, normalize, filter, transform, group, join, and aggregate via Java Collections, Stream API, or batch, streaming, and distributed frameworks. Beyond computation, pipelines manage state, time windows, backpressure, checkpoints, retries, and publication.
 
-Giả sử một job báo cáo doanh thu theo `(tenantId,region)`. Các worker kết thúc không có exception, sink ghi thành công và scheduler đánh dấu `SUCCESS`. Nhưng job có thể vẫn sai:
+Suppose a job reports revenue by `(tenantId,region)`. Workers finish with zero exceptions, the sink writes cleanly, and the scheduler marks `SUCCESS`. Yet the job can still be wrong:
 
-- Thiếu một source partition nhưng không có worker nào báo lỗi.
-- Một event được phát lại sau retry và bị cộng thêm một lần.
-- Join với dimension nhiều phiên bản làm một đơn thành hai dòng.
-- Một đơn có giá trị 0 bị bỏ, khiến `sum` không đổi nhưng `count` sai.
-- Một bước tổng hợp làm tròn `average` quá sớm.
-- Hai worker áp dụng khác nhau quy tắc chọn revision hiện hành.
-- Một attempt cũ ghi đè báo cáo correction vừa công bố.
-- Sự kiện đến muộn bị đếm vào nhầm event-time window.
-- Source offset được commit dù output vẫn chỉ nằm trong RAM.
+- A source partition was missed without any worker throwing an error.
+- An event redelivered after a retry and was added a second time.
+- Joining against a multi-version dimension turned one order into two rows.
+- A zero-value order was dropped, leaving `sum` intact yet making `count` wrong.
+- An aggregation step rounded `average` prematurely.
+- Two workers applied different rules for choosing active revisions.
+- A stale attempt overwrote a newly published correction report.
+- Late events landed in the wrong event-time window.
+- Source offsets committed while outputs existed only in RAM.
 
-**Đối soát (reconciliation)** là quá trình so kết quả đã tạo với **hợp đồng và bằng chứng độc lập cần thiết**, không chỉ kiểm tra code chạy hết. **Bất biến (invariant)** là một quan hệ phải luôn đúng trong phạm vi đã xác định, ví dụ tổng số bản ghi được phân loại bằng số bản ghi đã quét hoặc tổng số đơn theo nhóm bằng số đơn đủ điều kiện.
+**Reconciliation** compares produced results against **contracts and required independent evidence**, rather than merely checking that code ran to completion. An **invariant** is a relationship that must always hold within a defined scope—for instance, total classified records equals total scanned records, or summed group counts equal eligible orders.
 
-**Một bất biến đúng trong nhóm dữ liệu sai vẫn chưa đủ.** Nếu reader bỏ một partition từ trước khi bắt đầu đếm, các phương trình cộng trên phần dữ liệu còn lại có thể hoàn toàn cân bằng. Do đó bài này luôn phân biệt **internal consistency** với **source completeness**.
+**An invariant holding over the wrong data subset is still insufficient.** If a reader skipped a partition before counting began, arithmetic equations over the remaining data can still balance perfectly. Therefore, this lesson always separates **internal consistency** from **source completeness**.
 
-### 1.1. Mục tiêu
+### 1.1. Objectives
 
-Sau bài học, người học cần:
+After this lesson, learners will be able to:
 
-1. Định nghĩa phạm vi **snapshot, source cut, phiên bản quy tắc và grain dữ liệu** trước khi so số lượng.
-2. Lập ledger `scanned/invalid/duplicate/filtered/eligible` không chồng lặp.
-3. Kiểm chứng `sum/count` theo partition, khóa nhóm và tổng toàn cục.
-4. Nhận diện kiểm tra phụ thuộc **join cardinality, revision, null, window và currency**.
-5. Dùng Java 17 xây một ví dụ có lỗi được phát hiện thay vì âm thầm bỏ qua.
-6. Thiết kế quality gate, checkpoint/sink commit và bản kết quả có version.
-7. Thử các lỗi mất part, trùng partial, replay, data drift và công bố muộn.
+1. Define **snapshot, source cut, rule version, and data grain** before comparing counts.
+2. Build a non-overlapping `scanned/invalid/duplicate/filtered/eligible` ledger.
+3. Verify `sum/count` by partition, group key, and global total.
+4. Identify checks dependent on **join cardinality, revisions, nulls, windows, and currencies**.
+5. Build a Java 17 example that catches errors instead of silently ignoring them.
+6. Design quality gates, checkpoint/sink commits, and versioned outputs.
+7. Test failures including missing parts, duplicate partials, replays, data drift, and late publication.
 
-## 2. Năm mặt của bảo đảm kết quả
+## 2. Five Dimensions of Result Guarantees
 
-| Khía cạnh | Câu hỏi | Loại bằng chứng |
+| Dimension | Question | Evidence Type |
 | --- | --- | --- |
-| **Đầy đủ** | Đã đọc hết input bắt buộc chưa? | Manifest, file/range/partition count, offset, checksum |
-| **Duy nhất** | Có một đóng góp nghiệp vụ bị tính hai lần? | Event ID/entity key, dedup state, commit registry |
-| **Hợp lệ** | Bản ghi lỗi đi đâu và vì sao? | Validation rule, quarantine, reason code |
-| **Nhất quán số** | Sum/count theo nhóm và partition có bảo toàn? | Ledger, aggregate state, phép tính tham chiếu |
-| **Nhất quán công bố** | Consumer có đọc đúng bản committed, không trùng, không cũ? | Result version, transaction, fencing, readback |
+| **Completeness** | Were all mandatory inputs read? | Manifests, file/range/partition counts, offsets, checksums |
+| **Uniqueness** | Was any business contribution counted twice? | Event IDs/entity keys, dedup state, commit registries |
+| **Validity** | Where did invalid records go and why? | Validation rules, quarantine, reason codes |
+| **Numeric consistency** | Do sums/counts conserve across groups and partitions? | Ledgers, aggregate state, reference calculations |
+| **Publication consistency** | Do consumers read exact committed data, un-duplicated and non-stale? | Result versions, transactions, fencing, readbacks |
 
-Trong luồng streaming còn có **đúng thời điểm**: kết quả thuộc event-time window, watermark, source cut, allowed lateness và phiên bản báo cáo nào? Một báo cáo đúng về số tiền nhưng gắn vào **ngày nghiệp vụ sai** là kết quả sai.
+Streaming also adds **timeliness**: which event-time window, watermark, source cut, allowed lateness, and report version do results belong to? A report with accurate monetary sums tagged to the **wrong business day** is wrong.
 
-Đừng so `số dòng raw` với `số dòng aggregate` nếu hai loại có grain khác nhau. Một triệu đơn tạo mười dòng tổng theo khu vực không có nghĩa mất 999.990 đơn. Phải so **tổng `count` của các nhóm** với số đơn đủ điều kiện, nếu mỗi đơn đóng góp đúng một nhóm.
+Never compare `raw row count` to `aggregate row count` when they have different grains. One million orders producing ten regional summary rows does not mean 999,990 orders disappeared. Compare the **sum of group `count`s** against eligible orders when each order contributes to one group.
 
-## 3. Hợp đồng đối soát: chốt trước khi chạy
+## 3. Reconciliation Contract: Freeze Before Running
 
-Một hợp đồng ví dụ:
+Example contract:
 
-| Trường | Giá trị minh họa | Vì sao cần |
+| Field | Illustrative Value | Why Needed |
 | --- | --- | --- |
-| Job | `daily-confirmed-orders` | Xác định phép tính |
-| `businessDate` / `ZoneId` | `2026-11-29` / `Asia/Ho_Chi_Minh` | Đúng kỳ nghiệp vụ |
-| Khoảng event time | `[dayStart,nextDayStart)` | Không đếm hai lần tại biên |
-| `sourceSnapshotId` | `orders-2026-11-29-cut-0215` | Input bất biến |
-| `manifest` | `P0,P1,P2` | Xác minh đủ partition |
-| `ruleVersion` | `confirmed-revenue-v3` | Quy tắc filter/dedup/normalize |
-| Grain đầu vào | Một trạng thái hiện hành trên `(tenantId,orderId)` | Không cộng tất cả revision |
-| Grain đầu ra | `(tenantId,region)` | Mỗi nhóm là một row |
-| Tiền | `amountCents: long`, cùng currency | Cộng chính xác |
-| Không hợp lệ | Quarantine hoặc chặn, có reason | Không làm rơi im lặng |
-| Trùng | Chọn đúng một current-state ảnh | Không double count |
-| Output | Commit có điều kiện sau quality gate | Tránh bảng chưa hoàn tất |
-| Late data | Result correction/version riêng | Không thay input retry kỹ thuật |
+| Job | `daily-confirmed-orders` | Defines computation |
+| `businessDate` / `ZoneId` | `2026-11-29` / `Asia/Ho_Chi_Minh` | Exact business period |
+| Event-time bounds | `[dayStart,nextDayStart)` | Prevents double counting at boundaries |
+| `sourceSnapshotId` | `orders-2026-11-29-cut-0215` | Immutable input |
+| `manifest` | `P0,P1,P2` | Verifies full partition coverage |
+| `ruleVersion` | `confirmed-revenue-v3` | Filter/dedup/normalize rules |
+| Input grain | One current state per `(tenantId,orderId)` | Prevents summing all revisions |
+| Output grain | `(tenantId,region)` | One row per group |
+| Money | `amountCents: long`, same currency | Exact addition |
+| Invalid | Quarantine or block, with reason | Prevents silent drops |
+| Duplicates | Select one current-state image | Prevents double counting |
+| Output | Conditional commit after quality gate | Avoids partial tables |
+| Late data | Separate correction/version | Distinct from technical input retries |
 
-**Không áp dụng grain này cho mọi nguồn.** Nếu đọc immutable payment events, bản ghi duy nhất có thể theo `eventId`; hai thanh toán cho một đơn vẫn là hai sự kiện hợp lệ. Nếu đọc order changelog, phải chọn **revision có thẩm quyền** hoặc áp before/after delta để xây state trước khi tổng hợp doanh thu đơn hiện hành.
+**Do not force this grain onto every source.** Reading immutable payment events keys uniqueness by `eventId`; two payments on one order are two valid events. Reading order changelogs requires selecting the **authoritative revision** or applying before/after deltas to build state before aggregating active order revenue.
 
-### 3.1. Snapshot/cut là một phần của phép so
+### 3.1. Snapshot/Cut Is Part of Every Comparison
 
-Ví dụ cùng ngày nghiệp vụ:
+Example for the same business day:
 
 ~~~text
-Cut A, 00:30: 9.800 đơn đã quan sát
-Cut B, 02:15: 9.930 đơn đã quan sát
+Cut A, 00:30: 9,800 orders observed
+Cut B, 02:15: 9,930 orders observed
 ~~~
 
-Hai báo cáo có thể đều đúng nếu Cut B chứa dữ liệu đến muộn. Đối soát đúng là:
+Both reports can be accurate if Cut B includes late-arriving data. Proper reconciliation follows:
 
-- **Retry cùng cut/rule/reference version:** kết quả nghiệp vụ phải tương đương.
-- **Khác cut:** ghi nhận bổ sung, sửa/xóa và công bố version mới nếu cần.
-- **Khác rule version:** phải kiểm toán thay đổi và không giả đó là retry kỹ thuật.
-- **Cùng cut nhưng khác kết quả:** xác minh input thật bất biến, nguồn/serializer/clock có drift hay không.
+- **Retry same cut/rule/reference version:** business results must match.
+- **Different cut:** account for additions, edits/deletions, and publish a new version if needed.
+- **Different rule version:** audit changes rather than mistaking them for technical retries.
+- **Same cut yet different results:** verify whether inputs were truly immutable or sources/serializers/clocks drifted.
 
-Không chỉ ghi một timestamp lên YAML rồi coi đã chụp snapshot. Nguồn phải **thực sự hỗ trợ lát cắt có thể truy lại** hoặc cursor/manifest có thẩm quyền.
+Never simply write a timestamp into YAML and call it a snapshot. The source must **genuinely support traceable cuts** or authoritative cursors/manifests.
 
-## 4. Ledger phân loại bản ghi
+## 4. Record Classification Ledger
 
-Đặt thứ tự xử lý cho một snapshot:
+Order processing for a snapshot:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc đủ partition theo manifest"] --> B["Validate + normalize"]
-    B -->|Không hợp lệ| I["INVALID / quarantine"]
-    B -->|Hợp lệ| C["Dedup theo grain có thẩm quyền"]
-    C -->|Trùng giống nội dung| D["DUPLICATE / no contribution"]
-    C -->|Trùng xung đột| X["CONFLICT / BLOCK"]
-    C -->|Bản duy nhất| F["Filter theo rule báo cáo"]
-    F -->|Không thuộc báo cáo| E["FILTERED"]
-    F -->|Thuộc báo cáo| G["ELIGIBLE -> aggregate"]
+    A["Read all partitions per manifest"] --> B["Validate + normalize"]
+    B -->|Invalid| I["INVALID / quarantine"]
+    B -->|Valid| C["Dedup by authoritative grain"]
+    C -->|Identical duplicate| D["DUPLICATE / no contribution"]
+    C -->|Conflicting duplicate| X["CONFLICT / BLOCK"]
+    C -->|Unique record| F["Filter per report rules"]
+    F -->|Excluded from report| E["FILTERED"]
+    F -->|Included in report| G["ELIGIBLE -> aggregate"]
     G --> H["Per-partition / global reconciliation"]
     H --> J["Quality gate -> publication"]
 ~~~
 
-Với mỗi record được quét và được xếp vào **đúng một nhóm kết thúc**:
+When every scanned record enters **exactly one terminal bucket**:
 
 \[
 R_{\mathrm{scanned}}
@@ -114,7 +114,7 @@ R_{\mathrm{scanned}}
  R_{\mathrm{eligible}}.
 \]
 
-Vì validation diễn ra trước dedup:
+Because validation precedes deduplication:
 
 \[
 R_{\mathrm{valid}}
@@ -123,29 +123,29 @@ R_{\mathrm{valid}}
  R_{\mathrm{eligible}}.
 \]
 
-Phương trình chỉ đúng khi có **ngữ nghĩa phân loại trên**. Nếu hệ thống phân loại “late beyond grace”, “skipped by policy” thành các loại riêng, phải thêm các hạng tử tương ứng hoặc ghi rõ quan hệ phân cấp. Không được cộng hai metric **có giao nhau** rồi tuyên bố bảo toàn số dòng.
+These equations hold only under **those exact classification semantics**. If a system separates "late beyond grace" or "skipped by policy" into extra categories, add those terms or explicitly document hierarchical relationships. Never add **overlapping** metrics and claim row conservation.
 
-### 4.1. Invalid khác filtered
+### 4.1. Invalid Differs from Filtered
 
-- `amountCents=-1` trong ví dụ đơn hàng hiện hành được định nghĩa là **INVALID**, vì hợp đồng chỉ cho số tiền không âm.
-- `status=CANCELED` nhưng các trường hợp lệ là **FILTERED**, không phải lỗi dữ liệu.
-- `amountCents=0` và `status=CONFIRMED` là **ELIGIBLE**: `sum` tăng 0 nhưng `count` tăng 1.
-- Một bản copy giống hệt trạng thái hiện hành đã ghi nhận là **DUPLICATE** nếu hợp đồng chọn coalesce.
-- Hai bản cùng entity nhưng payload khác nhau không phải “duplicate an toàn”. Nếu không có revision có thẩm quyền, cần **BLOCK hoặc quarantine conflict**.
+- `amountCents=-1` in our current-order example is defined as **INVALID**, because the contract permits only non-negative amounts.
+- `status=CANCELED` with valid fields is **FILTERED**, not a data error.
+- `amountCents=0` and `status=CONFIRMED` is **ELIGIBLE**: `sum` adds 0 while `count` increments by 1.
+- An identical copy of an already-recorded current state is **DUPLICATE** if the contract coalesces copies.
+- Two records sharing an entity key with differing payloads are not "safe duplicates." Without authoritative revisions, **BLOCK or quarantine conflicts**.
 
-Trong các luồng hoàn tiền, số âm có thể là đóng góp hợp lệ. Việc coi số âm là invalid chỉ thuộc **hợp đồng của ví dụ**; không sao chép nguyên điều kiện này sang giao dịch tài chính dạng delta.
+In refund flows, negative amounts can be valid contributions. Treating negatives as invalid belongs strictly to **this example's contract**; never copy that rule blindly to delta financial transactions.
 
-### 4.2. Bản ghi bị loại phải có nơi lưu
+### 4.2. Rejected Records Need Storage
 
-Nếu có quyền tiếp tục qua record lỗi, nên ghi `sourceId/partition/offset/rawId`, loại lỗi, rule version, timestamp và một representation đủ an toàn để điều tra. Với yêu cầu audit, **quarantine phải bền vững** trước khi cho phép source checkpoint vượt record. Không chỉ `catch(Exception ignored)` rồi tăng counter thành công.
+When permitted to continue past bad records, persist `sourceId/partition/offset/rawId`, error type, rule version, timestamp, and a safe representation for investigation. For audit requirements, **quarantine must commit durably** before source checkpoints advance past the record. Never just `catch(Exception ignored)` and increment success counters.
 
-Nếu chính sách yêu cầu **zero invalid** (ví dụ sổ cái), một invalid cũng có thể khiến toàn bộ bản công bố bị chặn, dù các phép tổng hợp của phần còn lại đều cân bằng.
+When policy demands **zero invalid** (such as ledgers), even one invalid record may block publishing entirely even if remaining aggregations balance.
 
-## 5. Bộ dữ liệu xuyên suốt
+## 5. End-to-End Sample Dataset
 
-Ta có snapshot current-state với 3 partition, **12 dòng vật lý**. `rawId` là định danh dòng nguồn, `OrderKey` là `(tenantId,orderId)`. R06 là bản sao giống nội dung của R02 và phải được coalesce.
+We have a current-state snapshot across 3 partitions with **12 physical rows**. `rawId` identifies the source row, `OrderKey` is `(tenantId,orderId)`. R06 is an identical copy of R02 that must be coalesced.
 
-| Part | rawId | Tenant | Order | Region | amountCents | Status | Nhánh |
+| Part | rawId | Tenant | Order | Region | amountCents | Status | Branch |
 | --- | --- | --- | --- | --- | ---: | --- | --- |
 | P0 | R01 | A | O01 | HCM | 1000 | CONFIRMED | ELIGIBLE |
 | P0 | R02 | A | O02 | HN | 2000 | CONFIRMED | ELIGIBLE |
@@ -160,16 +160,16 @@ Ta có snapshot current-state với 3 partition, **12 dòng vật lý**. `rawId`
 | P2 | R11 | B | O04 | HN | 2500 | CANCELED | FILTERED |
 | P2 | R12 | A | O07 | HCM | 500 | CONFIRMED | ELIGIBLE |
 
-### 5.1. Ledger theo partition
+### 5.1. Per-Partition Ledger
 
-| Partition | Scanned | Invalid | Duplicate | Filtered | Eligible | Eligible sum |
+| Partition | Scanned | Invalid | Duplicate | Filtered | Eligible | Eligible Sum |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | P0 | 4 | 1 | 0 | 1 | 2 | 3000 |
 | P1 | 4 | 0 | 1 | 0 | 3 | 7000 |
 | P2 | 4 | 0 | 0 | 1 | 3 | 3000 |
-| **Tổng** | **12** | **1** | **1** | **2** | **8** | **13000** |
+| **Total** | **12** | **1** | **1** | **2** | **8** | **13000** |
 
-Kiểm chứng:
+Verification:
 
 \[
 12=1+1+2+8,\qquad
@@ -177,49 +177,49 @@ Kiểm chứng:
 13000=3000+7000+3000.
 \]
 
-Để gán R06 vào nhóm duplicate của P1, ví dụ duyệt partition trong thứ tự `P0→P1→P2`. Production có thể dùng owner theo entity key/source order khác, nhưng phải có quy tắc ổn định. **Tổng số thực thể unique không phụ thuộc cách sắp partition** khi ảnh snapshot giống nhau; chi tiết partition nào nhận nhãn duplicate có thể phụ thuộc thứ tự chọn bản đại diện.
+To place R06 in P1's duplicate bucket, the example scans partitions in `P0→P1→P2` order. Production may route ownership by entity key or follow different source orders, yet must use deterministic rules. **Unique entity counts do not depend on partition order** for an identical snapshot; which partition gets tagged as holding the duplicate can depend on representative selection order.
 
-### 5.2. Aggregate theo GroupKey
+### 5.2. Aggregates by GroupKey
 
-| GroupKey | Row đóng góp | Sum | Count |
+| GroupKey | Contributing Rows | Sum | Count |
 | --- | --- | ---: | ---: |
 | (A,HCM) | R01, R07, R12 | 1500 | 3 |
 | (A,HN) | R02, R10 | 3000 | 2 |
 | (B,HCM) | R09 | 1500 | 1 |
 | (B,HN) | R05, R08 | 7000 | 2 |
-| **Tổng** | 8 đơn | **13000** | **8** |
+| **Total** | 8 orders | **13000** | **8** |
 
-Average toàn bộ:
+Overall average:
 
 \[
-\frac{13000}{8}=1625\ \text{cents/đơn}.
+\frac{13000}{8}=1625\ \text{cents/order}.
 \]
 
-Nếu lấy trung bình **không trọng số** của bốn average khu vực, có thể cho số sai. Để merge đúng, giữ trạng thái trung gian `(sum,count)`, rồi chia khi cần và chỉ khi count khác 0.
+Taking an **unweighted** average of the four regional averages yields a wrong number. To merge accurately, maintain intermediate `(sum,count)` pairs and divide only when needed and when count is nonzero.
 
-## 6. Count invariants phải dựa trên grain
+## 6. Count Invariants Must Respect Grain
 
-### 6.1. Giữa raw và eligible
+### 6.1. Between Raw and Eligible
 
-Nếu mỗi record vật lý có một quyết định cuối, ledger là một **phân hoạch**. Có thể kiểm tra theo từng partition và toàn cụm. Một partition rỗng có thể hợp lệ nếu manifest nói nó rỗng; không tự coi mọi `scanned=0` là lỗi.
+When every physical record receives one terminal decision, the ledger forms a **partition** of inputs. Verify per partition and globally. An empty partition can be valid if the manifest says it is empty; never assume every `scanned=0` is an error.
 
-### 6.2. Giữa eligible và group
+### 6.2. Between Eligible and Groups
 
-Nếu một record eligible **chỉ thuộc một nhóm**:
+When each eligible record **belongs to exactly one group**:
 
 \[
 \sum_g count_g=R_{\mathrm{eligible}}.
 \]
 
-Nếu pipeline có phép `explode`, một record trở thành nhiều contributions, khi đó phải ghi thêm `contributionCount` rồi so `sum(group.count)=contributionCount`. Không dùng số record trước explode làm đối chứng trực tiếp.
+If a pipeline `explode`s records into multiple contributions, track `contributionCount` and verify `sum(group.count)=contributionCount`. Never compare directly against pre-explode record counts.
 
-### 6.3. Join 1:N có thể là chủ đích hoặc lỗi
+### 6.3. 1:N Joins Can Be Intentional or Bugs
 
-Ví dụ một đơn tham gia ba promotion hợp lệ, join tạo ba cặp order–promotion. Nếu đầu ra muốn đếm **cặp**, ba dòng join có thể đúng. Nhưng nếu đầu ra vẫn là **số đơn duy nhất**, tính `COUNT(*)` sau join có thể nhân ba.
+For example, an order using three valid promotions produces three order–promotion join rows. If output counts **pairs**, three join rows are right. If output counts **unique orders**, calling `COUNT(*)` post-join triples the count.
 
-Cần hạch toán `leftInputRows`, `rightInputRows`, `matchedPairs`, `unmatched`, `fanoutDistribution`, key uniqueness và grain sau join. Đối với `LEFT JOIN`, di chuyển điều kiện lọc trên bảng phải từ `ON` sang `WHERE` có thể làm mất các dòng không match.
+Track `leftInputRows`, `rightInputRows`, `matchedPairs`, `unmatched`, `fanoutDistribution`, key uniqueness, and post-join grain. For `LEFT JOIN`, moving right-table filter predicates from `ON` to `WHERE` silently drops unmatched rows.
 
-### 6.4. Dữ liệu versioned không được cộng mọi ảnh
+### 6.4. Versioned Data Must Not Sum All Snapshots
 
 ~~~text
 DH01 v1: CONFIRMED, amount=100
@@ -227,74 +227,74 @@ DH01 v2: CONFIRMED, amount=130
 DH01 v3: CANCELED
 ~~~
 
-Nếu báo cáo là giá trị **hiện hành**, DH01 không đóng góp gì sau v3. Cộng `100+130` là lỗi. Trước khi group, hãy dựng state theo `OrderKey`, chọn revision đúng hoặc áp delta `-old/+new` với transaction/checkpoint phù hợp.
+If reports track **current** values, DH01 contributes zero after v3. Summing `100+130` is wrong. Before grouping, build state by `OrderKey`, pick the right revision, or apply `-old/+new` deltas under proper transactions/checkpoints.
 
-## 7. Value invariants: tổng đúng theo đơn vị và nhóm
+## 7. Value Invariants: Exact Sums by Unit and Group
 
-Với tập eligible `E` và nhóm không chồng `G`:
+For eligible set `E` and non-overlapping groups `G`:
 
 \[
 ExpectedSum=\sum_{r\in E}amount(r)
 =\sum_{g\in G}GroupedSum_g.
 \]
 
-Với partitions `P` không chồng và bao phủ đủ:
+For non-overlapping, fully covering partitions `P`:
 
 \[
 ExpectedSum=\sum_{p\in P}PartialSum_p
 =\sum_g GlobalSum_g.
 \]
 
-Cần kiểm tra theo **partition, tenant, currency, region, businessDate/window** và toàn cục khi có ích. Một lỗi chuyển tiền từ HCM sang HN có thể **không đổi tổng toàn cục**, nhưng làm số liệu vùng sai.
+Check per **partition, tenant, currency, region, businessDate/window**, and globally where helpful. A bug shifting money from HCM to HN leaves **global sums unchanged** while corrupting regional numbers.
 
-### 7.1. Vì sao chỉ kiểm sum chưa đủ?
+### 7.1. Why Checking Sums Alone Is Insufficient
 
-- Bỏ một record amount=0: sum không đổi, count sai.
-- Thiếu một record 100 và double count record 100 khác: sum có thể đúng, nhưng uniqueness sai.
-- Phân bổ sai hai vùng: sum toàn cục vẫn đúng, theo vùng sai.
-- Hủy một đơn và thêm đơn cùng giá trị: sum không đổi, count và trạng thái có thể khác.
-- Cents bị đọc như đồng tiền nguyên: kiểm tra tổng tự tham chiếu có thể không phát hiện lỗi đơn vị.
+- Dropping a record with amount=0: sum unchanged, count wrong.
+- Dropping one 100 record while double-counting another 100 record: sum matches, uniqueness fails.
+- Misallocating between two regions: global sum matches, per-region totals fail.
+- Canceling one order and adding another of equal value: sum matches, counts and statuses differ.
+- Reading cents as whole currency units: self-referential sum checks miss unit errors.
 
-Cần phối hợp **sum, count, uniqueness, group coverage, source lineage và đối chứng độc lập**.
+Combine **sums, counts, uniqueness, group coverage, source lineage, and independent references**.
 
-### 7.2. Exact arithmetic và overflow
+### 7.2. Exact Arithmetic and Overflow
 
-Với tiền cùng currency trong đơn vị nhỏ nhất:
+For money in the smallest integer unit of a single currency:
 
 ~~~java
 long nextSum = Math.addExact(currentSum, amountCents);
 long nextCount = Math.addExact(currentCount, 1L);
 ~~~
 
-`Math.addExact` ném exception khi `long` bị tràn thay vì wrap-around. Nếu miền số lớn hơn `long`, chọn `BigInteger`/`BigDecimal` phù hợp. Nếu là ngoại tệ nhiều currency, **không cộng trực tiếp USD và VND**; nhóm theo currency hoặc có bản tỷ giá/as-of version đã chốt.
+`Math.addExact` throws on `long` overflow instead of wrapping around. When totals exceed `long`, use `BigInteger`/`BigDecimal`. Across multiple currencies, **never add USD and VND directly**; group by currency or apply pinned FX rates/as-of versions.
 
-### 7.3. Dấu phẩy động và độ tái lập
+### 7.3. Floating Point and Reproducibility
 
 ~~~java
 double a = (1e16 + (-1e16)) + 1.0; // 1.0
 double b = 1e16 + ((-1e16) + 1.0); // 0.0
 ~~~
 
-Thứ tự merge `double` ảnh hưởng sai số. Với phép đo khoa học, định nghĩa tolerance theo đơn vị và quy tắc tính; với số tiền cần chính xác từng đơn vị, nên dùng số nguyên cents hoặc decimal đúng scale/rounding. Đừng chấp nhận một ngưỡng “±1%” vô căn cứ cho kiểm toán tài chính.
+`double` merge order alters rounding error. For scientific measurements, define tolerances by unit and calculation rules; for exact monetary sums, use integer cents or fixed-scale decimals. Never adopt an arbitrary "±1%" tolerance for financial audits.
 
-### 7.4. Null và các phép tổng khác
+### 7.4. Nulls and Other Aggregations
 
-| Chỉ số | State cần giữ | Lưu ý |
+| Metric | State to Maintain | Notes |
 | --- | --- | --- |
-| `SUM(amount)` | Sum, scale, currency, null policy | Null không mặc định là 0 |
-| `COUNT(*)` | Số row đủ điều kiện | Record amount=0 vẫn được đếm |
-| `COUNT(amount)` | Số amount khác null | Có thể khác `COUNT(*)` |
-| `AVG(amount)` | Sum + count hợp lệ | Không average các average worker |
-| Tỷ lệ lỗi | ErrorCount + TotalCount | Không trung bình các tỷ lệ không trọng số |
-| Distinct count | Tập ID/mergeable sketch | Không cộng count từ các tập giao nhau |
-| Min/max | Cực trị, tie-breaker | Xóa cực trị cần state bổ sung |
-| Top-K | K ứng viên và comparator tổng | Cần tie-breaker xác định |
+| `SUM(amount)` | Sum, scale, currency, null policy | Null does not default to 0 |
+| `COUNT(*)` | Eligible row count | Rows with amount=0 still count |
+| `COUNT(amount)` | Non-null amount count | May differ from `COUNT(*)` |
+| `AVG(amount)` | Valid sum + count | Never average worker averages |
+| Error rate | ErrorCount + TotalCount | Never take unweighted averages of rates |
+| Distinct count | ID set / mergeable sketch | Never sum counts across overlapping sets |
+| Min/max | Extremum, tie-breaker | Deletions of extrema need extra state |
+| Top-K | K candidates + total comparator | Needs deterministic tie-breaker |
 
-Khi mẫu số bằng 0, average/tỷ lệ có thể **không xác định**. Không biến `0/0` thành một con số 0 hợp lệ trừ khi hợp đồng quy định cách trình bày rõ.
+When the denominator is 0, averages/rates can be **undefined**. Never turn `0/0` into 0 unless the contract specifies that presentation explicitly.
 
-## 8. Internal consistency khác source completeness
+## 8. Internal Consistency Differs from Source Completeness
 
-Giả sử reader vô tình bỏ P2. Pipeline tính trên P0 và P1 có thể thỏa:
+Suppose a reader accidentally skips P2. The pipeline running on P0 and P1 satisfies:
 
 ~~~text
 scanned = invalid + duplicate + filtered + eligible
@@ -302,27 +302,27 @@ sum(group.count) = eligible
 sum(group.amount) = eligibleSum
 ~~~
 
-Tất cả đều cân bằng **trong phạm vi phần đã đọc**, nhưng vẫn thiếu dữ liệu của P2. Vì vậy cần ba tầng:
+Everything balances **over the read portion**, yet P2 is missing. Thus three verification layers are needed:
 
-1. **Internal checks:** phương trình ledger, sum/count, không overflow.
-2. **Source coverage:** manifest, expected partition IDs, row count, source offset ranges, checksum, snapshot/cut.
-3. **Independent reference:** đối soát từ nguồn có thẩm quyền hoặc con đường tính khác để phát hiện lỗi dùng chung trong pipeline.
+1. **Internal checks:** ledger conservation, sums/counts, zero overflows.
+2. **Source coverage:** manifests, expected partition IDs, row counts, source offset ranges, checksums, snapshots/cuts.
+3. **Independent reference:** reconciliation against authoritative sources or alternate computation paths to catch shared pipeline bugs.
 
-Hash/checksum giúp phát hiện file/range khác nhau hoặc hỏng truyền tải khi canonicalization/encoding được chốt, nhưng **không tự chứng minh dữ liệu kinh doanh đúng**. Một manifest đúng checksum vẫn có thể chứa dữ liệu trùng và một join sai vẫn có thể tạo checksum output “ổn định”.
+Hashes/checksums catch differing files/ranges or transit corruption when canonicalization/encoding is pinned, yet **do not prove business data is accurate**. A valid-checksum manifest can hold duplicate rows, and a buggy join can yield a "stable" output checksum.
 
-## 9. Ví dụ Java 17: ledger, tổng hợp và quality gate
+## 9. Java 17 Example: Ledger, Aggregation, and Quality Gate
 
-Ví dụ dưới chạy trong **một JVM**, mô phỏng ba source partitions trong snapshot ở phần 5. Nó:
+The example runs inside **one JVM**, simulating the three source partitions from Section 5. It:
 
-1. Xác nhận `expectedPartitions` và không cho partition ID xuất hiện hai lần.
-2. Duyệt partition theo ID để chọn bản đại diện có thứ tự xác định.
-3. Phân loại từng raw record vào một nhánh.
-4. Chặn nếu có hai ảnh khác nhau của cùng current `OrderKey`.
-5. Tính `eligibleSum/eligibleCount` và `GroupKey→Totals` bằng `Math.addExact`.
-6. Kiểm tra ledger theo part/toàn cục và so với expected groups.
-7. Không tuyên bố đã giao dịch với sink hoặc checkpoint nguồn.
+1. Validates `expectedPartitions` and rejects duplicate partition IDs.
+2. Iterates partitions sorted by ID for deterministic representative selection.
+3. Classifies every raw record into one bucket.
+4. Halts if two differing images exist for the same current `OrderKey`.
+5. Computes `eligibleSum/eligibleCount` and `GroupKey→Totals` via `Math.addExact`.
+6. Verifies per-partition and global ledgers against expected groups.
+7. Does not claim real sink transactions or source checkpoints.
 
-### 9.1. Mã tự chứa cho Java 17
+### 9.1. Self-Contained Java 17 Code
 
 ~~~java
 import java.util.*;
@@ -509,8 +509,8 @@ public final class ResultReconciliationExample {
                     "Missing/unexpected source partitions");
         }
 
-        // Bản hiện hành phải duy nhất theo OrderKey.
-        // Hai ảnh khác nhau không được tùy ý chọn bản cuối.
+        // Current state must be unique per OrderKey.
+        // Conflicting images must not arbitrarily pick last.
         Map<OrderKey, OrderValue> selected = new HashMap<>();
         List<PartitionResult> perPart = new ArrayList<>();
         Map<GroupKey, Totals> allGroups = new HashMap<>();
@@ -666,7 +666,7 @@ public final class ResultReconciliationExample {
 }
 ~~~
 
-### 9.2. Kết quả kỳ vọng
+### 9.2. Expected Output
 
 ~~~text
 COUNTS=Counters[scanned=12, invalid=1, duplicate=1, filtered=2, eligible=8, eligibleSum=13000]
@@ -680,20 +680,20 @@ GroupKey[tenantId=B, region=HN] => Totals[sumCents=7000, count=2]
 RECONCILIATION=PASS
 ~~~
 
-### 9.3. Ý nghĩa các quality checks trong code
+### 9.3. Meaning of the Code's Quality Checks
 
-- **Row conservation:** mỗi `scanned` được kết luận thành một trong bốn trạng thái. Nếu một nhánh quên tăng counter, phát hiện lệch.
-- **Group conservation:** `sum(group.count) = eligible` và `sum(group.sum)=eligibleSum` trên từng partition và trên toàn bộ snapshot.
-- **Source manifest:** thiếu P2 hoặc có P1 hai lần đều bị từ chối, kể cả khi các số đếm nội bộ còn cân.
-- **Current-state uniqueness:** cùng entity khác nội dung bị chặn; bản giống nhau được coalesce.
-- **Source evidence:** `invalidIds` minh họa liên kết raw record với lý do loại.
-- **Reference:** expected group results được ghi độc lập từ bảng ví dụ, giúp bắt việc một nhóm sai nhưng tổng toàn cục không đổi.
+- **Row conservation:** every `scanned` record terminates in one of the four states. Any branch forgetting a counter is caught.
+- **Group conservation:** `sum(group.count) = eligible` and `sum(group.sum)=eligibleSum` per partition and across the whole snapshot.
+- **Source manifest:** missing P2 or repeating P1 is rejected even when internal counts still balance.
+- **Current-state uniqueness:** conflicting content for the same entity is blocked; identical copies coalesce.
+- **Source evidence:** `invalidIds` illustrates tying raw records to exclusion reasons.
+- **Reference:** expected groups derive independently from the example table, catching errors that swap amounts across groups without altering grand totals.
 
-**Giới hạn:** `HashMap` toàn cục dùng để dedup có thể lớn và không phải giải pháp phân tán; production nên partition theo entity key hoặc sử dụng current-state source có ràng buộc uniqueness. `invalidIds` đang ở RAM, không phải quarantine bền vững. Mã chưa có source offset, sink, checkpoint, transaction, currency metadata, join hay time window.
+**Limitations:** a global `HashMap` for dedup grows large and is non-distributed; production partitions by entity key or uses uniqueness-enforced current-state sources. `invalidIds` sits in RAM rather than durable quarantine. The code omits source offsets, sinks, checkpoints, transactions, currency metadata, joins, and time windows.
 
-## 10. Batch: manifest và per-partition partial
+## 10. Batch: Manifests and Per-Partition Partials
 
-Với batch hữu hạn, có thể chốt một manifest:
+For finite batches, freeze a manifest:
 
 ~~~yaml
 run:
@@ -714,83 +714,83 @@ partial:
   status: VALIDATED_NOT_PUBLISHED
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema chuẩn của một engine. Mỗi partial cần có `snapshotId`, `partitionId` và `ruleVersion`, cùng checksum/manifest hoặc range coverage thích hợp.
+This structure is illustrative, not a standard schema of any specific engine. Each partial needs `snapshotId`, `partitionId`, and `ruleVersion`, plus checksums/manifests or range coverage.
 
-### 10.1. Retry cùng partition không là đóng góp mới
+### 10.1. Retrying the Same Partition Is Not a New Contribution
 
-Nếu worker A ghi partial P1 rồi chết trước ACK, scheduler có thể chạy lại P1. Worker B tạo partial cùng số. Reducer không được làm:
+If worker A writes partial P1 and dies before ACK, the scheduler reruns P1. Worker B produces a partial with identical figures. The reducer must never do:
 
 ~~~text
 P1 attempt-1: (sum=7000, count=3)
 P1 attempt-2: (sum=7000, count=3)
-Sai: cộng thành (sum=14000, count=6)
+Wrong: summed to (sum=14000, count=6)
 ~~~
 
-Phải chọn **một partial committed** cho khóa logic `(job,sourceSnapshot,partitionId,ruleVersion)`. Attempt ID phục vụ staging và đối soát retry, không tạo một nghĩa vụ nghiệp vụ mới. Chọn bằng transaction/conditional commit hoặc giao thức engine được xác minh.
+Select **one committed partial** for logical key `(job,sourceSnapshot,partitionId,ruleVersion)`. Attempt IDs support staging and retry reconciliation rather than creating new business obligations. Enforce selection via transactions, conditional commits, or verified engine protocols.
 
-### 10.2. Staging, quality gate và publish
+### 10.2. Staging, Quality Gates, and Publishing
 
-1. Chốt snapshot/source cut, rule/reference version và manifest bắt buộc.
-2. Từng partition xử lý vào **staging của attempt**, ghi input counts, output count/sum, checksum và lỗi.
-3. Xác nhận mỗi partition có **một partial đã được chọn** và cùng source cut/rule.
-4. Kiểm tra ledger, row coverage, contribution grain, group count/sum.
-5. So với control totals/đối chứng độc lập nếu cần.
-6. Chỉ khi PASS, publish bản output hoàn chỉnh bằng commit/version có thẩm quyền.
-7. Lưu reconciliation report cùng result version/commit ID và bằng chứng sink readback.
-8. Nếu FAIL, **không** công bố FINAL; giữ staging và lineage cho điều tra.
+1. Freeze snapshot/source cut, rule/reference versions, and required manifest.
+2. Each partition processes into **attempt-scoped staging**, recording input counts, output count/sum, checksums, and errors.
+3. Confirm each partition has **one chosen partial** matching the exact source cut and rules.
+4. Verify ledgers, row coverage, contribution grain, and group counts/sums.
+5. Compare against control totals or independent references if required.
+6. Only upon PASS, publish the complete output via authoritative commit/version.
+7. Store the reconciliation report with result version/commit ID and sink readback proof.
+8. On FAIL, **never** publish FINAL; retain staging and lineage for investigation.
 
-Một job `SUCCESS` ở scheduler không thay thế bước 3–7. Sink có thể trả ACK cho vài file đã ghi nhưng bản báo cáo vẫn thiếu file/partition còn lại.
+A scheduler marking a job `SUCCESS` does not substitute for steps 3–7. A sink may ACK a few written files while the report still lacks remaining files/partitions.
 
-## 11. Streaming: đối soát ở một ranh giới nhất quán
+## 11. Streaming: Reconciling at a Consistent Boundary
 
-Stream liên tục không có “tổng cuối cùng của mọi sự kiện” theo nghĩa hữu hạn. Đối soát phải chọn:
+Continuous streams have no finite "final total of all events." Reconciliation must pick:
 
-- Một `source offset range` hoặc micro-batch đã commit.
-- Một `event-time window` và chính sách watermark/grace cụ thể.
-- Một `snapshot/version` của keyed current state.
-- Một `checkpoint epoch` có source positions và operator state nhất quán.
-- Một `PRELIMINARY/FINAL/CORRECTION` result version.
+- A committed `source offset range` or micro-batch.
+- An `event-time window` and explicit watermark/grace policy.
+- A `snapshot/version` of keyed current state.
+- A `checkpoint epoch` aligning source positions and operator state.
+- A `PRELIMINARY/FINAL/CORRECTION` result version.
 
-### 11.1. Incremental updates và retractions
+### 11.1. Incremental Updates and Retractions
 
-Nếu DH01 ở HCM có amount 10000 rồi sửa thành 13000:
+If DH01 in HCM changes from 10000 to 13000:
 
 \[
 \Delta sum= -10000 + 13000 = +3000,\quad
 \Delta count=0
 \]
 
-khi đơn vẫn active. Nếu chuyển HCM → HN:
+while the order stays active. If it moves from HCM → HN:
 
 \[
 HCM: (-oldAmount,-1),\qquad
 HN: (+newAmount,+1).
 \]
 
-Nếu hủy, phải retract đóng góp cũ và giữ tombstone/version guard theo retention. Reconciliation cuối cùng so trạng thái current entities với aggregate state, **không** so tổng các sự kiện cập nhật như thể mỗi update là một đơn mới.
+If canceled, retract the old contribution and preserve tombstones/version guards per retention. Final reconciliation compares current entity states against aggregate state—**never** summing update events as if every update were a new order.
 
-### 11.2. Watermark khác offset
+### 11.2. Watermarks Differ from Offsets
 
-- `source offset` chỉ ra dữ liệu nào đã đọc/commit.
-- `checkpoint` lưu trạng thái và vị trí nguồn nhất quán để phục hồi.
-- `watermark` là tín hiệu tiến độ event time cho phép cửa sổ được phát/dọn theo chính sách.
+- `source offset` indicates which source data was read/committed.
+- `checkpoint` saves consistent state and source positions for recovery.
+- `watermark` signals event-time progress allowing windows to emit/evict per policy.
 
-Một event có offset mới vẫn có thể thuộc event-time window cũ. Nếu watermark đã tiến qua cut theo allowed-lateness policy, event cần side output/quarantine hoặc correction theo contract. Không được đẩy watermark chỉ vì queue lag dài.
+An event at a newer offset can still belong to an older event-time window. Once the watermark crosses the allowed-lateness cutoff, events go to side outputs, quarantine, or corrections per contract. Never push watermarks ahead merely because queue lag is high.
 
-### 11.3. So hai aggregate ở hai thời điểm không đồng nhất
+### 11.3. Comparing Two Aggregates at Unaligned Points
 
-Một worker đã xử lý đến offset 1200, worker khác mới đến 900. Nếu lấy counters ngay lúc đó rồi so với snapshot nguồn đã chốt ở offset 1200 **của cả hai partition**, có thể thấy sai lệch dù pipeline còn đang chạy đúng. Phải dùng **consistent cut/checkpoint** hoặc cơ chế snapshot read có cùng epoch/source positions.
+One worker reached offset 1200 while another reached 900. Sampling counters right then and comparing against a source snapshot frozen at offset 1200 **on both partitions** shows spurious mismatches even when the pipeline runs cleanly. Use **consistent cuts/checkpoints** or snapshot reads sharing the same epoch/source positions.
 
-## 12. Xử lý phân tán: bao phủ, không chồng lặp và fencing
+## 12. Distributed Execution: Full Coverage, Zero Overlap, and Fencing
 
-Với `D` là tập eligible của snapshot và `D_p` thuộc partition p:
+With `D` as the snapshot's eligible set and `D_p` belonging to partition p:
 
 \[
 D=\bigcup_{p\in P}D_p,\quad
 D_p\cap D_q=\varnothing\ (p\ne q).
 \]
 
-Khi đó:
+Then:
 
 \[
 GlobalCount_g=\sum_p PartialCount_{p,g},
@@ -798,59 +798,59 @@ GlobalCount_g=\sum_p PartialCount_{p,g},
 GlobalSum_g=\sum_p PartialSum_{p,g}.
 \]
 
-**Phép cộng associative không idempotent.** `S+S \ne S` với S khác 0. Do đó merge đúng toán học nhưng cộng hai bản retry vẫn sai kết quả.
+**Associative addition is not idempotent.** \(S+S \ne S\) for nonzero S. Hence mathematically sound merges still fail when adding two retry copies.
 
-### 12.1. Khi đổi số worker
+### 12.1. When Scaling Worker Counts
 
-Nếu P1 được tách thành P1a/P1b khi scale, phải bảo đảm **hai phần mới bao phủ đúng P1 và không giao nhau**. Không được merge đồng thời partial P1 cũ với cả P1a/P1b nếu chúng chứa cùng tập dòng. Manifest/partition generation phải tham gia reconciliation.
+If P1 splits into P1a/P1b on scale-out, ensure **the two new parts cover P1 exactly without overlapping**. Never merge an old partial P1 together with P1a/P1b when they cover overlapping rows. Manifests/partition generations must participate in reconciliation.
 
-### 12.2. Owner cũ sống lại
+### 12.2. Stale Owners Coming Back Alive
 
-Worker A có lease/epoch 41, bị pause. Worker B nhận epoch 42 rồi commit. A tỉnh lại và ghi bản cũ. Dù ledger của A tự cân bằng, nó **không còn quyền publish**. Sink/state store hoặc commit layer cần fencing/conditional version để từ chối writer đã mất quyền.
+Worker A holds lease/epoch 41 and pauses. Worker B takes epoch 42 and commits. A wakes up and writes its stale output. Even though A's ledger balances internally, it **no longer owns publish authority**. Sinks/state stores or commit layers need fencing/conditional versioning to reject deposed writers.
 
-### 12.3. Hot key và partial sum
+### 12.3. Hot Keys and Partial Sums
 
-Nếu một region có 90% event, local pre-aggregation có thể giảm shuffle. Nhưng không được tự chia các revision của cùng entity thành nhiều owner không phối hợp. Dedup/state theo `OrderKey` phải được bảo vệ trước khi phát delta/aggregate theo `GroupKey`.
+If one region carries 90% of events, local pre-aggregation cuts shuffle traffic. Yet never split revisions of the same entity across uncoordinated owners. Protect dedup/state by `OrderKey` before emitting deltas/aggregates by `GroupKey`.
 
-## 13. Tính đúng, freshness và SLA là các chỉ số khác nhau
+## 13. Correctness, Freshness, and SLAs Are Separate Metrics
 
-Một kết quả có số tiền đúng nhưng công bố lúc 04:00 thay vì trước 03:00 có thể **vi phạm SLA**. Một kết quả công bố đúng giờ nhưng sử dụng snapshot thiếu upstream lại **sai completeness**.
+A result with accurate numbers published at 04:00 instead of before 03:00 **breaks SLA**. A result published on time from an incomplete upstream snapshot **breaks completeness**.
 
-| Thuộc tính | Kiểm tra |
+| Property | Check |
 | --- | --- |
-| Correctness | Sum/count/grain/rule chính xác? |
-| Completeness | Đủ source partitions và source cut? |
-| Freshness | Checkpoint/source watermark đạt mốc nào? |
-| Timeliness | Có công bố trong deadline không? |
-| Availability | Consumer có đọc được bản committed không? |
-| Reproducibility | Retry cùng snapshot/rule cho cùng kết quả? |
+| Correctness | Are sums/counts/grain/rules accurate? |
+| Completeness | Are all source partitions and cuts included? |
+| Freshness | Which checkpoint/source watermark was reached? |
+| Timeliness | Published within deadline? |
+| Availability | Can consumers read the committed version? |
+| Reproducibility | Do retries on the same snapshot/rules yield identical results? |
 
-Nếu broker đã hết retention của phần log cần replay sau downtime, ledger trên những dòng còn đọc được không chứng minh đủ input. Cần báo **không thể khôi phục đầy đủ** và kích hoạt backfill từ nguồn đáng tin hoặc quy trình xử lý blocker.
+If broker retention expired for segments needed during recovery after downtime, a balanced ledger over remaining readable rows does not prove complete inputs. Report **unable to recover completely** and trigger backfill from an authoritative source or blocker workflow.
 
-## 14. Quality gate và ngưỡng chấp nhận
+## 14. Quality Gates and Acceptance Thresholds
 
-| Kiểm tra | Hành vi đề xuất |
+| Check | Recommended Action |
 | --- | --- |
-| Thiếu partition bắt buộc | BLOCK publish |
-| Ledger không cân | BLOCK, kiểm tra đường lỗi |
+| Missing mandatory partition | BLOCK publish |
+| Imbalanced ledger | BLOCK, inspect error branches |
 | `sum(group.count) != eligible` | BLOCK |
 | `sum(group.sum) != eligibleSum` | BLOCK |
-| Duplicate giống payload đã dedup | Ghi metric, có thể PASS |
-| Xung đột cùng current entity | BLOCK/quarantine có chủ đích |
-| Invalid trong input | Theo rule: BLOCK hoặc WARN+quarantine bền vững |
-| Event đến trong grace | Cập nhật window và công bố theo rule |
-| Event ngoài grace | Side output hoặc correction |
-| `double` lệch trong tolerance hợp đồng | Có thể PASS cho miền đo phù hợp |
-| Writer dùng result version cũ | Từ chối commit |
-| Job quá deadline | Đánh dấu SLA fail/warning riêng |
+| Same-payload duplicate deduped | Record metric, may PASS |
+| Conflicting same current entity | Deliberate BLOCK/quarantine |
+| Invalid records in input | Per rule: BLOCK or WARN+durable quarantine |
+| Event arriving within grace | Update window and publish per rule |
+| Event beyond grace | Side output or correction |
+| `double` drift within contracted tolerance | May PASS for suitable measurement domains |
+| Writer uses older result version | Reject commit |
+| Job past deadline | Flag separate SLA fail/warning |
 
-**Không gắn một tỷ lệ sai lệch tùy tiện lên invariant tuyệt đối.** Ví dụ “chấp nhận thiếu 1% partitions” có thể loại 90% số tiền nếu một partition lớn nhất bị thiếu. Với tài chính, một đơn vị tiền lệch cũng có thể cần BLOCK; với telemetry thống kê, ngưỡng có thể khác nhưng phải dựa trên chính sách được phê duyệt.
+**Never slap an arbitrary mismatch percentage onto strict invariants.** "Accept 1% missing partitions" can wipe out 90% of revenue if the largest partition dropped. In finance, even one unit off may require BLOCK; in statistical telemetry, tolerances may differ yet must follow approved policies.
 
-Khi tính `invalidRate=invalid/scanned` và `scanned=0`, mẫu số 0 **không xác định**. Partition rỗng có thể hợp lệ nếu manifest nói nó rỗng; nếu nguồn phải có record, zero cần được điều tra.
+When computing `invalidRate=invalid/scanned` with `scanned=0`, dividing by zero is **undefined**. An empty partition may be valid per manifest; if the source expected records, zero requires investigation.
 
-## 15. Metadata đối soát và metric vận hành
+## 15. Reconciliation Metadata and Operational Metrics
 
-Một báo cáo đối soát:
+A reconciliation report:
 
 ~~~yaml
 reconciliation:
@@ -874,65 +874,65 @@ reconciliation:
   publication_status: VALIDATED_NOT_PUBLISHED
 ~~~
 
-`VALIDATED_NOT_PUBLISHED` nghĩa là các phép kiểm đạt, **không** có nghĩa sink đã commit. Khi publish, phải ghi thêm `commitId, publishedAt, ownerEpoch` hoặc bằng chứng phù hợp, cùng khả năng readback/đối soát phía consumer.
+`VALIDATED_NOT_PUBLISHED` means checks passed, **not** that the sink committed. On publish, record `commitId, publishedAt, ownerEpoch` or matching proof plus consumer readback verification.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
 | `source_partitions_expected/seen/committed` | Coverage |
-| `source_rows_expected/scanned` | Bỏ sót tại reader? |
-| `invalid/duplicate/filtered/eligible_count` | Vì sao count thay đổi? |
-| `quarantine_persisted_count` | Đã bảo vệ bản ghi lỗi? |
-| `eligible_sum_by_currency` | Tổng tiền đã chấp nhận |
-| `group_count_diff` / `group_sum_diff` | Sai lệch theo nhóm |
-| `join_fanout_distribution` | Join có nhân bản ngoài dự kiến? |
-| `distinct_entity_count` | Có bao nhiêu entity thực? |
-| `late_within_grace/late_beyond_grace` | Late policy được áp? |
-| `checkpoint_age` / `source_lag` | Phạm vi đã commit |
-| `retry_partials_rejected` | Có cộng trùng partition không? |
-| `fencing_rejections` / `latest_result_version` | Writer cũ bị chặn? |
-| `reconciliation_duration` | Quality gate có nghẽn? |
+| `source_rows_expected/scanned` | Reader omissions? |
+| `invalid/duplicate/filtered/eligible_count` | Why did counts change? |
+| `quarantine_persisted_count` | Were error records preserved? |
+| `eligible_sum_by_currency` | Accepted monetary total |
+| `group_count_diff` / `group_sum_diff` | Per-group discrepancies |
+| `join_fanout_distribution` | Unexpected join multiplication? |
+| `distinct_entity_count` | Actual unique entities |
+| `late_within_grace/late_beyond_grace` | Late policy applied? |
+| `checkpoint_age` / `source_lag` | Committed progress scope |
+| `retry_partials_rejected` | Were partition retries blocked from doubling? |
+| `fencing_rejections` / `latest_result_version` | Were stale writers blocked? |
+| `reconciliation_duration` | Is the quality gate a bottleneck? |
 
-Không dùng `orderId` hoặc `eventId` làm label trực tiếp của metric cardinality lớn. Để truy từng record, dùng logs/traces/quarantine có kiểm soát truy cập và retention.
+Never use `orderId` or `eventId` directly as high-cardinality metric labels. Use access-controlled logs/traces/quarantines with defined retention for per-record tracing.
 
-## 16. Ma trận kiểm thử cuối luồng
+## 16. End-of-Pipeline Test Matrix
 
-| Tình huống | Điều kiện PASS |
+| Scenario | PASS Condition |
 | --- | --- |
-| 12 dòng mẫu | Ledger 12=1+1+2+8 |
-| P0/P1/P2 | Eligible 2/3/3, sum 3000/7000/3000 |
-| Bốn nhóm | Sum 13000, count 8 |
-| Amount=0 | Count tăng, sum giữ nguyên |
-| OrderId giống nhưng tenant khác | Không trộn |
-| Copy cùng entity cùng nội dung | Coalesce, không cộng thêm |
-| Cùng entity nhưng nội dung xung đột | Reject thay vì chọn ngẫu nhiên |
-| Status CANCELED hợp lệ | FILTERED, không INVALID |
-| Amount âm của ví dụ | INVALID; không âm thầm chuyển 0 |
-| Source P2 thiếu | Reject manifest |
-| Duplicate partition P1 | Reject hoặc chọn một committed attempt |
-| Source/rule version khác | Không merge |
-| Invalid/quarantine lưu thất bại | Không advance checkpoint nếu policy cần lưu |
-| Reader bỏ trước khi đếm | Đối chứng source manifest phát hiện |
-| Join 1:N không mong muốn | Phát hiện fanout |
-| GroupKey thiếu tenant | Phát hiện data isolation sai |
-| Tổng toàn cục đúng nhưng vùng sai | Per-group reference phát hiện |
-| Sum đúng nhưng count thiếu | Count invariant phát hiện |
-| `long` overflow | Ném lỗi, không publish |
-| `double` merge tree thay đổi | Dùng tolerance nếu contract cho phép |
-| Late within grace | Window/correction cập nhật đúng |
-| Late beyond grace | Side output/correction có dấu vết |
-| Boundary tại endExclusive | Thuộc cửa sổ sau |
-| Retry cùng snapshot/rule | Kết quả tương đương |
-| Sink commit trước checkpoint | Replay không double side effect |
-| Checkpoint nguồn trước sink | Phát hiện và tránh mất record |
-| Worker cũ tiếp tục sau lease expiry | Fencing chặn publish |
-| Repartition khi scale | Coverage không thiếu/trùng |
-| Source retention hết | Không giả báo cáo đủ |
-| Output staging chưa commit | Consumer không thấy FINAL |
-| Partition nguồn thật sự rỗng | Hợp lệ nếu manifest hỗ trợ |
+| 12 sample rows | Ledger 12=1+1+2+8 |
+| P0/P1/P2 | Eligible 2/3/3, sums 3000/7000/3000 |
+| Four groups | Sum 13000, count 8 |
+| Amount=0 | Count increases, sum unchanged |
+| Same orderId across different tenants | Kept separate |
+| Identical copy of same entity | Coalesced, not added again |
+| Conflicting content for same entity | Rejected instead of random selection |
+| Valid CANCELED status | FILTERED, not INVALID |
+| Negative amount in example | INVALID; never silently coerced to 0 |
+| Missing source P2 | Reject manifest |
+| Duplicate partition P1 | Reject or pick one committed attempt |
+| Different source/rule versions | Never merged |
+| Invalid/quarantine persistence fails | Do not advance checkpoint if policy requires persistence |
+| Reader skips rows before counting | Source manifest comparison catches it |
+| Unexpected 1:N join | Fanout check catches it |
+| GroupKey missing tenant | Isolation check catches it |
+| Global sum matches, region wrong | Per-group reference check catches it |
+| Sum matches, count short | Count invariant catches it |
+| `long` overflow | Throws error, blocks publish |
+| `double` merge tree changes | Passes only within contracted tolerance |
+| Late within grace | Window/correction updates cleanly |
+| Late beyond grace | Audited side output or correction |
+| Boundary at endExclusive | Assigned to next window |
+| Retry same snapshot/rule | Equivalent result |
+| Sink commits before checkpoint | Replay produces zero double side effects |
+| Source checkpoints before sink | Detected and prevented to avoid record loss |
+| Stale worker runs past lease expiry | Fencing blocks publish |
+| Repartition on scale | Zero gaps or overlaps in coverage |
+| Source retention expired | Never falsely claims complete report |
+| Output staging uncommitted | Consumers never see FINAL |
+| Truly empty source partition | Valid when manifest matches |
 
-### 16.1. Test phát hiện xung đột trong Java
+### 16.1. Conflict-Detection Test in Java
 
-Ví dụ kiểm thử có thể đặt cạnh mã mục 9:
+An illustrative test alongside Section 9 code:
 
 ~~~java
 var conflicting = new ResultReconciliationExample.Snapshot(
@@ -961,109 +961,109 @@ if (!conflictDetected) {
 }
 ~~~
 
-Đây là code mẫu, chưa chạy tại bước soạn nội dung. Muốn kiểm thử hệ phân tán thực sự, cần giả lập crash ở các điểm: worker tính xong partial nhưng chưa commit, sink ghi xong nhưng checkpoint thất bại, owner cũ vẫn chạy, backpressure pause lâu và source retention hết.
+This sample snippet was not executed separately while authoring. To truly test distributed systems, simulate crashes when a worker computes a partial without committing, when a sink writes before checkpoint fails, when a stale owner stays active, under prolonged backpressure pauses, and when source retention expires.
 
-### 16.2. Property-based và metamorphic tests
+### 16.2. Property-Based and Metamorphic Tests
 
-1. **Partition invariance:** cùng tập entity unique, đổi cách chia partition, sum/count không đổi.
-2. **Permutation invariance:** đổi thứ tự record sau khi đã chốt revision/dedup không đổi sum/count chính xác.
-3. **Merge identity:** thêm partial rỗng không thay kết quả.
-4. **Associativity:** `(A⊕B)⊕C = A⊕(B⊕C)` trong miền số học hợp lệ.
-5. **Conservation:** `sum(group.count)=eligible` với single-group contribution.
-6. **Idempotent retry:** cùng event/partition xử lý lại không tăng output đã commit.
-7. **Version safety:** bản kết quả cũ không thể ghi đè bản mới.
-8. **Tenant isolation:** thêm record của B không làm đổi groups của A nếu không có rule cross-tenant.
-9. **Numerical safety:** tràn số bị phát hiện.
-10. **Window boundary:** event đúng biên endExclusive thuộc window sau.
-11. **Quarantine lineage:** record bị loại có bằng chứng, không mất silently.
-12. **Reference stability:** retry với cùng cut/rule/dimension cho cùng result.
+1. **Partition invariance:** identical unique entity sets across differing partition splits yield identical sums/counts.
+2. **Permutation invariance:** permuting record order after freezing revisions/dedup preserves exact sums/counts.
+3. **Merge identity:** merging an empty partial leaves results unchanged.
+4. **Associativity:** `(A⊕B)⊕C = A⊕(B⊕C)` within valid numeric domains.
+5. **Conservation:** `sum(group.count)=eligible` for single-group contributions.
+6. **Idempotent retry:** reprocessing events/partitions never increases committed outputs.
+7. **Version safety:** older result versions cannot overwrite newer ones.
+8. **Tenant isolation:** adding B's records never alters A's groups absent cross-tenant rules.
+9. **Numerical safety:** overflows are caught.
+10. **Window boundaries:** events right at `endExclusive` belong to the next window.
+11. **Quarantine lineage:** rejected records leave evidence rather than vanishing silently.
+12. **Reference stability:** retrying with identical cuts/rules/dimensions yields identical results.
 
-Property test cần generator sinh cả duplicate, null, value 0, overflow, skew, thiếu partition, event trễ và lỗi join; chỉ sinh dữ liệu đẹp sẽ không kiểm chứng được nhiều bất biến.
+Property generators must produce duplicates, nulls, zero values, overflows, skew, missing partitions, late events, and join errors; generating only clean data fails to verify critical invariants.
 
-## 17. Quy trình điều tra sai lệch
+## 17. Investigation Workflow for Discrepancies
 
-### 17.1. Phân loại nguyên nhân
+### 17.1. Root-Cause Categories
 
-| Nhóm | Dấu hiệu | Nguồn kiểm tra |
+| Category | Symptoms | Where to Inspect |
 | --- | --- | --- |
-| Input coverage | Missing part hoặc row count thấp | Manifest/source cursor, retention |
-| Data quality | Invalid bất thường | Schema, normalize, quarantine |
-| Duplicate/revision | Count tăng sau retry | Event ID, entity key, state TTL |
-| Join | Count tăng sau enrich | Cardinality, dimension version |
-| Numeric | Sum lệch, overflow | Currency, scale, rounding, null |
-| Time/window | Tổng đúng nhưng sai ngày | Event time, timezone, watermark |
-| Partition merge | Một part bị cộng hai lần | Attempt/commit registry |
-| Publication | Bản cũ thay bản mới | Version, fencing, sink transaction |
-| Reference drift | Các nguồn đối chứng khác nhau | Cut và reference versions |
+| Input coverage | Missing parts or low row counts | Manifests/source cursors, retention |
+| Data quality | Unusual invalid spikes | Schemas, normalization, quarantine |
+| Duplicate/revision | Counts rise after retries | Event IDs, entity keys, state TTLs |
+| Joins | Counts jump after enrichment | Cardinality, dimension versions |
+| Numerics | Off sums, overflows | Currencies, scales, rounding, nulls |
+| Time/windows | Right totals on wrong dates | Event times, timezones, watermarks |
+| Partition merges | One part counted twice | Attempt/commit registries |
+| Publication | Old data replaces new | Versions, fencing, sink transactions |
+| Reference drift | Reference sources disagree | Cuts and reference versions |
 
-### 17.2. Các bước xử lý
+### 17.2. Remediation Steps
 
-1. **Chặn công bố FINAL** nếu bất biến bắt buộc FAIL.
-2. Giữ staging, input manifest, partial ledgers và failed invariant details.
-3. Xác nhận so cùng snapshot/cut, rule, schema, currency và dimension version.
-4. Khoanh vùng sai lệch theo partition → tenant → group → time window.
-5. Kiểm tra thiếu nguồn, trùng entity/attempt, join fanout, drift/tombstone.
-6. Kiểm tra owner/fencing, source checkpoint và sink commit.
-7. Sửa nguyên nhân, chạy lại cùng input để kiểm chứng tái lập.
-8. Nếu thay input/rule, tạo **result version/correction mới**, không giả là retry cũ.
-9. Publish có điều kiện rồi đối soát readback và ghi bằng chứng commit.
+1. **Block FINAL publication** whenever mandatory invariants FAIL.
+2. Preserve staging, input manifests, partial ledgers, and failed invariant details.
+3. Confirm comparisons share the same snapshot/cut, rule, schema, currency, and dimension version.
+4. Narrow the diff down through partition → tenant → group → time window.
+5. Inspect missing sources, duplicate entities/attempts, join fanout, drift/tombstones.
+6. Inspect ownership/fencing, source checkpoints, and sink commits.
+7. Fix root cause and rerun identical inputs to confirm reproducibility.
+8. If inputs/rules changed, emit a **new result version/correction** rather than disguising it as an old retry.
+9. Conditionally publish, verify readbacks, and log commit evidence.
 
-### 17.3. Đối soát cũng phải có hiệu năng chấp nhận được
+### 17.3. Reconciliation Must Scale Acceptably Too
 
-Với tập dữ liệu lớn, không nhất thiết đưa **mọi record** về một coordinator chỉ để kiểm số lượng. Có thể tạo local ledgers/sums/checksums rồi merge, đối chiếu source manifest, và drill-down nhóm/partition lệch. Nhưng **giảm chi phí** không được làm mất kiểm tra bắt buộc như đủ partition, uniqueness và version.
+At large scale, you don't need to pull **every record** to one coordinator just to check counts. Build local ledgers/sums/checksums, merge them, cross-check source manifests, and drill down into discrepant groups/partitions. Yet **cost cutting** must never skip mandatory checks like partition coverage, uniqueness, and versions.
 
-## 18. Bài thực hành có đáp án
+## 18. Worked Practice with Answers
 
-Một pipeline báo cáo có:
+A reporting pipeline shows:
 
 ~~~text
-Scanned:                    10.000
+Scanned:                    10,000
 Invalid:                       120
 Duplicate:                      80
-Filtered:                    1.800
-Eligible:                    8.000
-Group count sum:             7.999
-Group amount sum:      125.000.000 cents
-Eligible amount sum:   125.000.000 cents
+Filtered:                    1,800
+Eligible:                    8,000
+Group count sum:             7,999
+Group amount sum:      125,000,000 cents
+Eligible amount sum:   125,000,000 cents
 ~~~
 
-**Câu 1.** Ledger raw có cân bằng? — **Có**: `120+80+1800+8000=10000`.
+**Q1.** Does the raw ledger balance? — **Yes**: `120+80+1800+8000=10000`.
 
-**Câu 2.** Có được công bố FINAL? — **Không**: `sum(group.count)=7999` khác `eligible=8000` dù sum tiền bằng nhau.
+**Q2.** Can FINAL be published? — **No**: `sum(group.count)=7999` differs from `eligible=8000` even though monetary sums match.
 
-**Câu 3.** Vì sao sum tiền đúng vẫn có thể sai count? — Một đơn amount=0 bị bỏ khỏi group sẽ không đổi sum, nhưng giảm count.
+**Q3.** How can monetary sums match while counts are short? — Dropping an order with `amount=0` leaves sum unchanged while decreasing count.
 
-**Câu 4.** Sửa group count thành 8000 có chứng minh đã đọc đủ nguồn không? — **Chưa**. Cần manifest/row count hoặc source offset range làm đối chứng độc lập.
+**Q4.** Does fixing group count to 8,000 prove the full source was read? — **Not yet**. Independent proof such as manifests, row counts, or source offset ranges is still needed.
 
-**Câu 5.** Join một đơn với ba promotions có thể tăng output row không? — Có, nếu output grain là cặp order–promotion. Nếu muốn số đơn, không được dùng count sau join như thể mỗi dòng là một đơn.
+**Q5.** Can joining one order with three promotions raise output rows? — Yes, when output grain is order–promotion pairs. If counting orders, never treat post-join row counts as one row per order.
 
-**Câu 6.** Hai partial từ retry cùng source partition có được cộng không? — **Không**, trừ khi chúng đại diện hai input ranges thực sự độc lập. Phải chọn một partial committed cho partition logic.
+**Q6.** Can two partials from retrying the same source partition be summed? — **No**, unless they cover genuinely disjoint input ranges. Pick one committed partial per logical partition.
 
-**Câu 7.** Late data đến vào ngày hôm sau có phải retry cùng input không? — Không nếu source cut khác; cần correction/backfill hoặc result version mới.
+**Q7.** Is late data arriving the next day a retry of the same input? — No if the source cut changed; handle via correction/backfill or a new result version.
 
-**Câu 8.** Một worker gửi kết quả muộn sau khi mất lease, ledger của nó PASS. Có thể cho publish? — Không, owner cũ phải bị fencing hoặc từ chối theo result version.
+**Q8.** A worker returns late results after lease expiry whose internal ledger passes. May it publish? — No; stale owners must be fenced or rejected by result version.
 
-**Câu 9.** Khi nào tolerance cho `double` chấp nhận được? — Khi miền dữ liệu và yêu cầu độ chính xác cho phép, tolerance được xác định có căn cứ; không dùng để che lệch tiền tài chính.
+**Q9.** When is `double` tolerance acceptable? — When domain accuracy allows it and tolerances are soundly justified; never use it to mask monetary discrepancies in finance.
 
-**Câu 10.** Scanned=0 là lỗi? — Không nhất thiết nếu partition rỗng theo manifest; nếu nguồn báo có dữ liệu thì là lỗi coverage. Tỷ lệ `invalid/scanned` khi đó không xác định.
+**Q10.** Is `Scanned=0` an error? — Not necessarily if the partition is genuinely empty per manifest; if the source reports records exist, it is a coverage error. `invalid/scanned` is undefined then.
 
-## 19. Checklist trước khi phát hành kết quả
+## 19. Pre-Release Reconciliation Checklist
 
-- **Nguồn:** Có snapshot/cut, manifest, source positions, row count/checksum độc lập?
-- **Grain:** Phân biệt physical event, unique entity, contribution và output group?
-- **Phân loại:** Ledger có nhánh không chồng nhau và phương trình conservation?
-- **Dữ liệu lỗi:** Invalid/quarantine có reason và lưu bền vững theo policy?
-- **Dedup/revision:** Bản trùng hoặc bản cũ có bị tính lại; cùng key khác payload có được phát hiện?
-- **Join:** Có kiểm tra fanout và grain trước/sau join?
-- **Số lượng:** `sum(group.count)` có bằng eligible contributions?
-- **Giá trị:** Sum theo group/partition/tenant/currency có khớp expected?
-- **Số học:** Có kiểm soát overflow, null, average denominator, rounding/tolerance?
-- **Phân tán:** Có đủ partition và chỉ một committed attempt cho mỗi partition?
-- **Cửa sổ:** Event time, watermark, grace, late correction và cut đúng?
-- **Khôi phục:** Source checkpoint, state và sink commit nhất quán?
-- **Công bố:** Result version/commit có chặn attempt cũ; consumer chỉ đọc bản hoàn chỉnh?
-- **Đối chứng:** Có source manifest/independent reference chứ không chỉ internal sums?
-- **Quan sát:** Có metrics per-partition/per-tenant/per-window và failed invariant details?
-- **Kiểm thử:** Đã thử missing/duplicate partition, amount=0, null, overflow, join fanout, late event, retry, crash và scale?
+- **Source:** immutable snapshot/cut, manifest, source positions, independent row counts/checksums?
+- **Grain:** physical events, unique entities, contributions, and output groups clearly separated?
+- **Classification:** disjoint ledger branches satisfying conservation equations?
+- **Bad data:** invalid/quarantined items include reasons and persist durably per policy?
+- **Dedup/revisions:** duplicates and stale records blocked from re-adding; same-key payload conflicts caught?
+- **Joins:** fanout and pre/post-join grain verified?
+- **Counts:** `sum(group.count)` equals eligible contributions?
+- **Values:** sums by group/partition/tenant/currency match expectations?
+- **Arithmetic:** overflow, nulls, average denominators, rounding/tolerances controlled?
+- **Distributed:** all partitions present with one committed attempt each?
+- **Windows:** event time, watermarks, grace, late corrections, and cuts aligned?
+- **Recovery:** source checkpoints, state, and sink commits consistent?
+- **Publication:** result versions/commits block stale attempts; readers see only complete data?
+- **Independent checks:** verified against source manifests/independent references, not just internal sums?
+- **Observability:** per-partition/per-tenant/per-window metrics and failed invariant details exposed?
+- **Testing:** tested missing/duplicate partitions, amount=0, nulls, overflows, join fanout, late events, retries, crashes, and scaling?
 
-**Kết luận:** **Đối soát số lượng, giá trị tổng hợp và các bất biến cuối luồng** là một phần độc lập với việc job đã chạy xong. Trong DATA_PROCESSING, kết quả đáng tin cần **đúng snapshot, đúng grain, ledger phân loại có thể kiểm toán, sum/count bảo toàn, đầy đủ partition, checkpoint/sink commit và phiên bản công bố có thẩm quyền**. Chỉ khi các điều kiện đó được kiểm chứng trong batch, streaming và xử lý phân tán, pipeline Java Collections/Stream API mới có thể chạy lại và mở rộng mà không âm thầm bỏ sót, cộng trùng hoặc công bố kết quả sai.
+**Conclusion:** **Reconciling counts, aggregated values, and end-of-pipeline invariants** is a separate discipline from simply letting a job finish. In DATA_PROCESSING, trustworthy results require **the right snapshot, the right grain, auditable classification ledgers, conserved sums and counts, full partition coverage, consistent checkpoint/sink commits, and authoritative published versions**. Only when those conditions are verified across batch, streaming, and distributed execution can Java Collections/Stream API pipelines rerun and scale without silently dropping, double-counting, or publishing wrong results.

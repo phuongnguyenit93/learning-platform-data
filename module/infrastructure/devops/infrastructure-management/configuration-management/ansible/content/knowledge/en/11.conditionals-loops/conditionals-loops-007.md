@@ -1,167 +1,167 @@
-# Kết hợp when với loop và xử lý vòng lặp không có phần tử trong Ansible
+# Combining `when` with `loop` and Handling Empty Loops in Ansible
 
-## 1. Vấn đề thường gặp khi tự động hóa theo danh sách
+## 1. Common Challenges When Automating Over Lists
 
-Trong Ansible, một task có thể phải xử lý nhiều tài khoản, gói phần mềm, service, file cấu hình hoặc máy chủ. Tuy nhiên, **không phải phần tử nào cũng đủ điều kiện để xử lý**. Ví dụ, trong cùng một danh sách ứng dụng chỉ những dịch vụ có `enabled: true` và thuộc môi trường đang triển khai mới được áp dụng cấu hình.
+In Ansible, a single task may have to process multiple accounts, software packages, services, config files, or hosts. However, **not every item qualifies for processing**. For instance, within a single application list, only services with `enabled: true` and matching the target deployment environment should receive configuration.
 
-Ngoài ra, danh sách có thể **rỗng**, chưa được khai báo hoặc trả về từ API mà không có bản ghi. Playbook cần phân biệt:
+In addition, a list may be **empty**, undeclared, or returned from an API with zero records. A playbook needs to distinguish:
 
-- **Không có phần tử:** không có lần thực thi module nào trong loop.
-- **Có phần tử nhưng tất cả bị `when` loại:** Ansible xét điều kiện cho từng phần tử và bỏ qua từng lần thực thi.
-- **Có phần tử hợp lệ:** task chạy riêng với các phần tử được chọn.
+- **No elements:** zero module executions inside the loop.
+- **Elements present, but all excluded by `when`:** Ansible evaluates the condition per item and skips each execution.
+- **Valid elements present:** the task runs specifically for the selected items.
 
-Trong mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, kỹ thuật này nối liền inventory, playbook, module, biến Jinja2, roles/collections và kiểm tra thay đổi trước khi vận hành nhiều máy. Nó cũng giúp tránh triển khai nhầm đối tượng hoặc vô tình coi việc không có dữ liệu đầu vào là một lần triển khai thành công.
+In module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, this technique bridges inventory, playbooks, modules, Jinja2 variables, roles/collections, and change checks before multi-host operations. It also prevents targeting the wrong objects or mistakenly treating missing input data as a successful deployment.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-1. Hiểu thứ tự Ansible chuẩn bị `loop` và đánh giá `when` trên từng `item`.
-2. Dùng `default([])` để xử lý **danh sách tùy chọn chưa được định nghĩa**.
-3. Phân biệt danh sách rỗng với tất cả phần tử bị skip, và biết lúc nào phải dùng `assert` để báo lỗi.
-4. Xử lý danh sách các dictionary, biến kiểu boolean, vòng lặp trên mapping và kết quả `register.results`.
-5. Viết playbook có ví dụ kiểm chứng được mà không cần kết nối máy đích thật.
+1. Understand the order in which Ansible prepares `loop` and evaluates `when` on each `item`.
+2. Use `default([])` to handle **optional undefined lists**.
+3. Distinguish an empty list from all items being skipped, and know when to use `assert` to raise an error.
+4. Handle lists of dictionaries, boolean variables, loops over mappings, and `register.results`.
+5. Write playbooks with verifiable examples without needing real target-machine connections.
 
-## 2. Cơ chế kết hợp when với loop
+## 2. How `when` Combines with `loop`
 
-`loop` yêu cầu một **danh sách** và cung cấp từng phần tử thông qua biến mặc định `item`. `when` là biểu thức điều kiện Jinja2; khi đặt cùng `loop`, Ansible **đánh giá `when` riêng cho mỗi phần tử**. Nếu điều kiện đúng, module được gọi cho phần tử đó; nếu sai, phần tử đó bị bỏ qua.
+`loop` requires a **list** and exposes each element via the default `item` variable. `when` is a Jinja2 conditional expression; when placed alongside `loop`, Ansible **evaluates `when` separately for each element**. If the condition is true, the module runs for that element; if false, that element is skipped.
 
 ```yaml
 ---
-- name: Minh họa lọc phần tử trong vòng lặp
+- name: Demonstrate filtering items in a loop
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: In các số lớn hơn 5
+    - name: Print numbers greater than 5
       ansible.builtin.debug:
-        msg: "Đang xét số {{ item }}"
+        msg: "Evaluating number {{ item }}"
       loop: [0, 2, 4, 6, 8, 10]
       when: item > 5
 ```
 
-Kết quả dự kiến:
+Expected outcome:
 
-| `item` | `item > 5` | Trạng thái |
+| `item` | `item > 5` | Status |
 | ---: | :---: | --- |
 | 0 | false | skipped |
 | 2 | false | skipped |
 | 4 | false | skipped |
-| 6 | true | Task `debug` chạy |
-| 8 | true | Task `debug` chạy |
-| 10 | true | Task `debug` chạy |
+| 6 | true | `debug` task runs |
+| 8 | true | `debug` task runs |
+| 10 | true | `debug` task runs |
 
-**Điểm phân biệt:** `when` không biến toàn bộ danh sách thành một danh sách mới. Nó quyết định **có chạy module cho item hiện tại hay không**. Những item bị skip có thể vẫn được biểu diễn trong kết quả của task nếu bạn dùng `register`.
+**Key distinction:** `when` does not transform the entire list into a new list. It decides **whether to run the module for the current item**. Skipped items can still appear in the task's output if you use `register`.
 
 ```mermaid
 flowchart TD
-    A["Ansible xác định danh sách cho loop"] --> B{"Danh sách có phần tử?"}
-    B -->|"Không"| Z["Không có lần gọi module nào<br/>Vòng lặp không có phần tử"]
-    B -->|"Có"| C["Lấy item hiện tại"]
-    C --> D{"when đúng với item?"}
-    D -->|"Không"| E["Đánh dấu lần lặp là skipped"]
-    D -->|"Có"| F["Thực thi module cho item"]
-    E --> G{"Còn item?"}
+    A["Ansible resolves the list for loop"] --> B{"Does the list have items?"}
+    B -->|"No"| Z["No module calls<br/>Loop has no items"]
+    B -->|"Yes"| C["Pick current item"]
+    C --> D{"Is when true for item?"}
+    D -->|"No"| E["Mark iteration as skipped"]
+    D -->|"Yes"| F["Execute module for item"]
+    E --> G{"More items?"}
     F --> G
-    G -->|"Có"| C
-    G -->|"Không"| H["Tổng hợp kết quả task"]
+    G -->|"Yes"| C
+    G -->|"No"| H["Aggregate task results"]
 ```
 
-### Viết biểu thức when, không bọc thêm dấu nội suy
+### Write `when` Expressions Directly Without Extra Interpolation Braces
 
-Đúng:
+Correct:
 
 ```yaml
 when: item > 5
 ```
 
-Nên tránh:
+Avoid:
 
 ```yaml
 when: "{{ item > 5 }}"
 ```
 
-`when` vốn là ngữ cảnh đánh giá biểu thức Jinja2, vì vậy **không cần `{{ ... }}`**. Ngược lại, các giá trị cần đưa dữ liệu vào tham số module thường dùng dấu nội suy, ví dụ `msg: "{{ item }}"` hoặc `name: "{{ item.name }}"`.
+`when` is already a Jinja2 expression evaluation context, so **`{{ ... }}` is unnecessary**. Conversely, values inserted into module parameters use interpolation, such as `msg: "{{ item }}"` or `name: "{{ item.name }}"`.
 
-## 3. Danh sách rỗng: không có item để đánh giá when
+## 3. Empty Lists: No Item Exists to Evaluate `when`
 
-Xét task:
+Consider the task:
 
 ```yaml
-- name: Hiển thị từng gói trong danh sách
+- name: Show each package in the list
   ansible.builtin.debug:
-    msg: "Gói cần xử lý: {{ item }}"
+    msg: "Package to process: {{ item }}"
   loop: []
   when: item != 'nginx'
 ```
 
-Danh sách `[]` không có item; Ansible **không chạy module và cũng không đánh giá `when` cho một item cụ thể nào**. Một số callback có thể hiển thị thông báo task bị skip vì danh sách không có phần tử; dạng log cụ thể phụ thuộc callback và phiên bản.
+The list `[]` has no items; Ansible **does not run the module and does not evaluate `when` against any item**. Some callbacks may display a message saying the task was skipped due to an empty list; exact formatting depends on callback and version.
 
-Không nên diễn giải như sau:
+Avoid misinterpreting this as:
 
-- “Điều kiện `item != 'nginx'` sai” — **sai**, vì không có item nào được kiểm tra.
-- “Task đã cấu hình thành công một máy” — **sai**, vì module không được gọi.
-- “Playbook chắc chắn phải thất bại khi danh sách rỗng” — **sai**, vì danh sách rỗng thường là đầu vào hợp lệ cho vòng lặp.
+- "The condition `item != 'nginx'` evaluated to false" — **wrong**, because no item was checked.
+- "The task successfully configured a machine" — **wrong**, because the module was never invoked.
+- "The playbook must always fail on an empty list" — **wrong**, because an empty list is often a valid loop input.
 
-Nếu danh sách trống **được chấp nhận** theo yêu cầu vận hành, bỏ qua là đúng. Nếu danh sách trống **là lỗi dữ liệu**, cần một task kiểm tra riêng trước vòng lặp.
+If an empty list is **acceptable** under operational policy, skipping is right. If an empty list is a **data error**, add a separate validation task before the loop.
 
-### Ba trạng thái dễ bị nhầm
+### Three Easily Confused States
 
-| Dữ liệu đầu vào | Cơ chế | Kết quả diễn giải |
+| Input Data | Mechanism | Interpretation |
 | --- | --- | --- |
-| `[]` | Không có item | Không lần gọi module nào |
-| `[{'enabled': false}]`, `when: item.enabled` | Có một item, `when` sai | Một phần tử bị skip |
-| `[{'enabled': true}]`, `when: item.enabled` | Có một item, `when` đúng | Module chạy một lần |
+| `[]` | No items | Zero module calls |
+| `[{'enabled': false}]`, `when: item.enabled` | One item, `when` false | One item skipped |
+| `[{'enabled': true}]`, `when: item.enabled` | One item, `when` true | Module runs once |
 
-Số lần module thực sự được gọi **không đồng nghĩa** số phần tử trong danh sách đầu vào.
+The number of times a module actually runs **is not synonymous** with the number of elements in the input list.
 
-## 4. Biến danh sách chưa được định nghĩa: default([])
+## 4. Undefined List Variables: `default([])`
 
-Một sai lầm phổ biến là viết `when` để “bảo vệ” biến loop chưa có:
+A common mistake is writing `when` to "protect" a missing loop variable:
 
 ```yaml
-# Dễ lỗi khi optional_packages chưa được định nghĩa
-- name: In gói tùy chọn
+# Error-prone when optional_packages is undefined
+- name: Print optional packages
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ optional_packages }}"
   when: optional_packages is defined
 ```
 
-Ở đây Ansible vẫn phải chuẩn bị dữ liệu cho `loop`. Nếu `optional_packages` không có giá trị, lỗi có thể xảy ra **trước khi có bất kỳ item nào để đánh giá `when`**. Điều kiện `when: optional_packages is defined` không phải cách thay thế một iterator hợp lệ.
+Here Ansible still must prepare data for `loop`. If `optional_packages` has no value, an error can occur **before any item exists to evaluate `when`**. `when: optional_packages is defined` is not a substitute for a valid iterator.
 
-Giải pháp khi danh sách thực sự là **tùy chọn**:
+The solution when the list is genuinely **optional**:
 
 ```yaml
-- name: Hiển thị từng gói tùy chọn nếu có
+- name: Display optional packages if present
   ansible.builtin.debug:
-    msg: "Gói: {{ item }}"
+    msg: "Package: {{ item }}"
   loop: "{{ optional_packages | default([]) }}"
 ```
 
-`default([])` làm cho biến **chưa được định nghĩa** trở thành danh sách rỗng. Không có phần tử thì Ansible không thực hiện lần lặp nào, thay vì báo lỗi vì biến không tồn tại.
+`default([])` turns an **undefined** variable into an empty list. With no items, Ansible performs zero iterations instead of failing on a missing variable.
 
-**Chú ý về dữ liệu kiểu `null`:** mặc định, `default([])` thay giá trị *undefined*, **không tự thay giá trị đã được khai báo là `null`/`None`**. Bạn có thể thấy cách viết `default([], true)` để thay cả giá trị falsy, nhưng nó cũng thay `false`, `0` và chuỗi rỗng. Nếu danh sách là đầu vào quan trọng, nên **kiểm tra đúng kiểu** thay vì dùng fallback quá rộng và che lỗi dữ liệu.
+**Watch out for `null` data:** by default, `default([])` replaces *undefined* values, **not values explicitly declared as `null`/`None`**. You may see `default([], true)` used to replace falsy values too, but that also replaces `false`, `0`, and empty strings. If the list is critical input, **validate the exact type** rather than using an overly broad fallback that hides bad data.
 
-### So sánh các trường hợp
+### Comparing Cases
 
-| Trạng thái của `optional_packages` | `optional_packages \| default([])` | Hướng xử lý |
+| State of `optional_packages` | `optional_packages \| default([])` | Recommended Handling |
 | --- | --- | --- |
-| Không khai báo | `[]` | Hợp lý khi biến tùy chọn |
-| `[]` | `[]` | Không gọi module |
-| `['curl', 'git']` | Danh sách hai phần tử | Xét từng item |
-| `null` | Vẫn là `null` | Dữ liệu không đúng danh sách; nên chuẩn hóa hoặc báo lỗi |
-| `'curl'` | Vẫn là chuỗi | Không coi chuỗi là danh sách phần tử để lặp |
-| `false` | Vẫn là boolean | Sai kiểu; không lặng lẽ coi là danh sách rỗng |
+| Undeclared | `[]` | Reasonable for optional variables |
+| `[]` | `[]` | Does not invoke module |
+| `['curl', 'git']` | Two-item list | Evaluates each item |
+| `null` | Remains `null` | Invalid list data; normalize or fail |
+| `'curl'` | Remains string | Do not treat a string as an item list to loop |
+| `false` | Remains boolean | Wrong type; do not silently treat as empty list |
 
-Vì vậy, **`default([])` là cơ chế cho “không có biến tùy chọn”, không phải trình kiểm tra schema**. Nếu API hoặc inventory có thể trả `null`, cần quyết định rõ `null` nghĩa là “không chọn gì” hay là dữ liệu không hợp lệ.
+Thus, **`default([])` is a mechanism for "absent optional variable," not a schema validator**. If an API or inventory may return `null`, decide explicitly whether `null` means "nothing selected" or invalid data.
 
-## 5. Khi danh sách rỗng là lỗi: kiểm tra trước khi loop
+## 5. When an Empty List Is an Error: Validate Before Looping
 
-Giả sử danh sách account bắt buộc phải có ít nhất một phần tử trước khi cấp quyền. Bỏ qua một vòng lặp rỗng có thể khiến pipeline báo xanh dù không tài khoản nào được xử lý.
+Suppose an account list must contain at least one element before granting permissions. Skipping an empty loop could leave a pipeline green even though zero accounts were processed.
 
 ```yaml
 ---
-- name: Xác thực danh sách tài khoản bắt buộc
+- name: Validate required account list
   hosts: localhost
   connection: local
   gather_facts: false
@@ -171,7 +171,7 @@ Giả sử danh sách account bắt buộc phải có ít nhất một phần t�
       - monitor
 
   tasks:
-    - name: Xác nhận danh sách tài khoản hợp lệ và không rỗng
+    - name: Confirm account list is valid and non-empty
       ansible.builtin.assert:
         that:
           - required_accounts is defined
@@ -179,39 +179,39 @@ Giả sử danh sách account bắt buộc phải có ít nhất một phần t�
           - required_accounts is not string
           - required_accounts is not mapping
           - (required_accounts | default([]) | length) > 0
-        fail_msg: "required_accounts phải là danh sách không rỗng"
+        fail_msg: "required_accounts must be a non-empty list"
 
-    - name: Hiển thị những tài khoản cần cấp quyền
+    - name: Display accounts needing permissions
       ansible.builtin.debug:
-        msg: "Tài khoản: {{ item }}"
+        msg: "Account: {{ item }}"
       loop: "{{ required_accounts }}"
 ```
 
-`assert` ở đây là **cổng kiểm soát dữ liệu**. Nó không tự tạo user. Các biểu thức `is sequence`, `is not string`, `is not mapping` tránh nhầm chuỗi hoặc dictionary với một danh sách. Trong một schema quan trọng, có thể bổ sung kiểm tra **kiểu từng phần tử**, định dạng tên và quy định không trùng nhau trước khi thực hiện module thật.
+`assert` acts as a **data validation gate** here. It does not create users itself. `is sequence`, `is not string`, and `is not mapping` avoid mistaking a string or dictionary for a list. In critical schemas, also validate **per-item types**, name formats, and uniqueness before running real modules.
 
-Nếu chính sách cho phép danh sách rỗng nhưng bạn vẫn muốn có log giải thích, dùng task độc lập:
+If policy permits an empty list yet you still want an explanatory log, use an independent task:
 
 ```yaml
-- name: Thông báo không có gói tùy chọn để xử lý
+- name: Notify there are no optional packages to process
   ansible.builtin.debug:
-    msg: "Danh sách optional_packages đang rỗng; không cần thay đổi"
+    msg: "optional_packages list is empty; no changes needed"
   when: (optional_packages | default([]) | length) == 0
 
-- name: Liệt kê các gói tùy chọn
+- name: List optional packages
   ansible.builtin.debug:
-    msg: "Gói: {{ item }}"
+    msg: "Package: {{ item }}"
   loop: "{{ optional_packages | default([]) }}"
 ```
 
-Task đầu chạy khi danh sách rỗng, giúp người đọc log phân biệt “có chủ đích không làm gì” với “vòng lặp thất bại”. Nó không thay đổi dữ liệu đầu vào và không làm vòng lặp sau xuất hiện thêm item.
+The first task runs when the list is empty, helping log readers distinguish "intentionally nothing to do" from "failed loop." It does not modify input data or inject items into the subsequent loop.
 
-## 6. Ví dụ tự chứa: kết hợp nhiều điều kiện trên từng đối tượng
+## 6. Self-Contained Example: Combining Multiple Conditions per Object
 
-Ví dụ thực hành dưới đây chỉ dùng `ansible.builtin.debug`, chạy trực tiếp trên control node nên **không cài gói và không đụng tới máy đích**. Tạo `select-services.yml`:
+The hands-on example below uses only `ansible.builtin.debug`, running directly on the control node so it **installs no packages and touches no target machines**. Create `select-services.yml`:
 
 ```yaml
 ---
-- name: Lựa chọn các dịch vụ cần triển khai trong production
+- name: Select services to deploy in production
   hosts: localhost
   connection: local
   gather_facts: false
@@ -237,96 +237,96 @@ Ví dụ thực hành dưới đây chỉ dùng `ansible.builtin.debug`, chạy 
         port: 8083
 
   tasks:
-    - name: Thông báo khi không có dịch vụ ứng viên
+    - name: Notify when there are no candidate services
       ansible.builtin.debug:
-        msg: "Không có dịch vụ để xét"
+        msg: "No services to evaluate"
       when: (candidate_services | default([]) | length) == 0
 
-    - name: In thông tin dịch vụ được chọn cho production
+    - name: Print selected service info for production
       ansible.builtin.debug:
-        msg: "Chọn {{ item.name }} trên cổng {{ item.port }}"
+        msg: "Selected {{ item.name }} on port {{ item.port }}"
       loop: "{{ candidate_services | default([]) }}"
       loop_control:
-        label: "{{ item.name | default('không có tên') }}"
+        label: "{{ item.name | default('unnamed') }}"
       when:
         - item.enabled | default(false) | bool
         - item.environment | default('') == target_environment
       register: service_selection
 
-    - name: Thống kê số phần tử đủ điều kiện
+    - name: Summarize count of qualifying items
       ansible.builtin.debug:
         msg: >-
-          Số lần debug được thực thi:
+          Number of debug executions:
           {{ service_selection.results | default([])
              | rejectattr('skipped', 'equalto', true)
              | list | length }}
 ```
 
-Thực hiện:
+Execute:
 
 ```bash
 ansible-playbook -i localhost, select-services.yml --syntax-check
 ansible-playbook -i localhost, select-services.yml
 ```
 
-Dấu phẩy trong `-i localhost,` biểu thị inventory dạng danh sách host một dòng; ở ví dụ này play cũng đã đặt `connection: local`. Bài thực hành không cần kết nối SSH đến host khác.
+The comma in `-i localhost,` denotes a single-line host list inventory; in this example the play also sets `connection: local`. No SSH connection to other hosts is needed.
 
-**Từng item được xử lý như sau:**
+**Each item is handled as follows:**
 
-| Dịch vụ | `enabled` | `environment` | Kết luận |
+| Service | `enabled` | `environment` | Outcome |
 | --- | :---: | --- | --- |
-| `billing` | true | production | Chạy task debug |
-| `reports` | false | production | Skip do `enabled` |
-| `catalog` | true | staging | Skip do sai môi trường |
-| `search` | true | production | Chạy task debug |
+| `billing` | true | production | Runs debug task |
+| `reports` | false | production | Skipped due to `enabled` |
+| `catalog` | true | staging | Skipped due to wrong environment |
+| `search` | true | production | Runs debug task |
 
-`when` có thể là danh sách điều kiện; Ansible áp dụng phép **AND** giữa các điều kiện. Để biểu diễn OR, viết biểu thức như `when: item.role == 'web' or item.role == 'api'` hoặc dùng toán tử `in` trên một danh sách cho phép.
+`when` can be a list of conditions; Ansible applies **AND** across conditions. To express OR, write an expression like `when: item.role == 'web' or item.role == 'api'` or use the `in` operator on an allowed list.
 
-Task cuối cho biết có **hai lần thực thi debug được chọn**. Bộ lọc `rejectattr('skipped', 'equalto', true)` loại những phần tử được đánh dấu skip trong `results`. Trong ví dụ debug đơn giản, các phần tử còn lại đại diện cho lần thực thi đã diễn ra; trong tình huống thực tế còn phải kiểm tra trạng thái **`failed`**, **`changed`** và kết quả nghiệp vụ của module, không mặc định “không skip” nghĩa là thành công.
+The final task reports **two debug executions selected**. `rejectattr('skipped', 'equalto', true)` removes entries marked skipped from `results`. In this simple debug example, remaining entries represent actual executions; in real scenarios you must also inspect **`failed`**, **`changed`**, and module business outcomes rather than assuming "not skipped" means success.
 
-### Thử biến danh sách thành rỗng
+### Try Making the List Empty
 
-Đổi trong bản sao `select-services.yml`:
+Change in a copy of `select-services.yml`:
 
 ```yaml
 candidate_services: []
 ```
 
-Khi đó:
+Then:
 
-1. Task thông báo rỗng được chạy.
-2. Task có `loop` không gọi `debug` cho dịch vụ nào.
-3. Task thống kê hiển thị số lần được chọn là **0** vì `results` rỗng.
+1. The empty-notification task runs.
+2. The `loop` task invokes `debug` for zero services.
+3. The summary task displays **0** selected runs because `results` is empty.
 
-Nếu **xóa hẳn** khóa `candidate_services`, hai task có fallback `default([])` vẫn xử lý tương tự. Nếu đặt `candidate_services: null` thì đây là đầu vào **khác** và cần chuẩn hóa/kiểm tra kiểu; ví dụ này không cố biến `null` thành danh sách.
+If you **delete** the `candidate_services` key completely, the two tasks with `default([])` behave identically. If you set `candidate_services: null`, that is a **different** input requiring normalization/type checking; this example does not attempt to coerce `null` into a list.
 
-## 7. when kiểm tra từng item, không kiểm tra toàn bộ danh sách một lần
+## 7. `when` Checks Each Item, Not the Whole List Once
 
-Xét:
+Consider:
 
 ```yaml
-- name: In gói đang được bật
+- name: Print enabled packages
   ansible.builtin.debug:
     msg: "{{ item.name }}"
   loop: "{{ packages | default([]) }}"
   when: item.enabled | default(false) | bool
 ```
 
-Ở đây `item.enabled` thay đổi theo từng phần tử. Nếu `packages` gồm 100 dictionary, Ansible có thể đánh giá điều kiện 100 lần, thực thi module cho các item đúng và ghi skipped cho item sai.
+Here `item.enabled` varies per element. If `packages` has 100 dictionaries, Ansible evaluates the condition 100 times, running the module for matching items and recording skipped for non-matching ones.
 
-Nếu yêu cầu là **chặn cả task** khi môi trường không được phép, đặt một điều kiện độc lập với item:
+If the requirement is to **block the entire task** when an environment is not permitted, place a condition independent of `item`:
 
 ```yaml
-- name: In các gói chỉ khi đang ở môi trường thử nghiệm
+- name: Print packages only in test environment
   ansible.builtin.debug:
-    msg: "Gói: {{ item }}"
+    msg: "Package: {{ item }}"
   loop: "{{ packages | default([]) }}"
   when: target_environment == 'staging'
 ```
 
-Vì điều kiện không phụ thuộc `item`, nó cho cùng kết quả đối với tất cả phần tử. Tuy nhiên, Ansible vẫn chuẩn bị vòng lặp và kiểm tra điều kiện theo từng item; nó không phải một “bộ điều khiển vòng lặp” chạy trước rồi hủy việc đọc biến. Với danh sách lớn và điều kiện tổng thể có thể tắt toàn bộ nhóm công việc, cân nhắc cấu trúc task/`include_tasks` phù hợp.
+Since the condition does not depend on `item`, it yields the same outcome for every element. Nevertheless, Ansible still prepares the loop and checks the condition per item; it is not a "pre-loop controller" that skips reading the loop variable. For large lists and a global condition that can disable an entire group of work, consider structuring tasks/`include_tasks` appropriately.
 
-### Phối hợp cả điều kiện toàn cục và theo item
+### Combining Global and Per-Item Conditions
 
 ```yaml
 when:
@@ -335,16 +335,16 @@ when:
   - item.environment | default('') == target_environment
 ```
 
-Ba điều kiện kết hợp bằng AND: phải cho phép triển khai, item được bật và item đúng môi trường. Mặc dù `default(false)` giúp an toàn khi một field thiếu, dữ liệu metadata sai schema vẫn nên được báo lỗi nếu đó là điều kiện an toàn quan trọng.
+The three conditions combine with AND: deployment must be allowed, the item must be enabled, and the item must match the environment. Although `default(false)` prevents errors when a field is missing, malformed metadata should still raise an error when safety-critical.
 
-## 8. Khi nào tiền lọc danh sách, khi nào dùng when?
+## 8. When to Pre-Filter a List vs. When to Use `when`?
 
-Một cách khác để giảm số item bị skipped là **lọc danh sách trước khi loop**, rồi đưa danh sách đã lọc trực tiếp cho module:
+Another way to reduce skipped items in output is **filtering the list before looping**, passing the filtered list directly:
 
 ```yaml
-- name: In các dịch vụ đã bật sau khi lọc trước
+- name: Print enabled services after pre-filtering
   ansible.builtin.debug:
-    msg: "Dịch vụ: {{ item.name }}"
+    msg: "Service: {{ item.name }}"
   loop: >-
     {{ candidate_services | default([])
        | selectattr('enabled', 'equalto', true)
@@ -353,25 +353,25 @@ Một cách khác để giảm số item bị skipped là **lọc danh sách tr�
     label: "{{ item.name }}"
 ```
 
-Với dữ liệu `enabled` là boolean thật và cấu trúc đồng nhất, task chỉ nhận các item có `enabled: true`. Nếu không có phần tử nào phù hợp, **vòng lặp kết quả cũng rỗng**.
+When `enabled` is a true boolean with uniform structure, the task receives only items with `enabled: true`. If none match, **the resulting loop is also empty**.
 
-| Lựa chọn | Ưu điểm | Điểm cần lưu ý |
+| Option | Advantage | Caveat |
 | --- | --- | --- |
-| `loop: danh_sách` và `when: item.enabled` | Rõ ràng lý do từng item được bỏ qua; dễ debug trong giai đoạn học | Có thể tạo nhiều dòng skipped trong log |
-| `loop: danh_sách \| selectattr(...) \| list` | Đầu vào chỉ còn phần tử cần thực thi, log gọn hơn | Không còn thấy những item bị lọc ở mức task; cần kiểm tra việc lọc riêng |
-| Nhóm task trong `include_tasks` | Áp dụng nhiều bước cho một phần tử, tách quy trình | Cần file task riêng; phân biệt logic include động với import tĩnh |
+| `loop: list` and `when: item.enabled` | Clearly shows why each item was skipped; easy to debug while learning | Can generate many skipped lines in logs |
+| `loop: list \| selectattr(...) \| list` | Input contains only items to execute; cleaner logs | Filtered items are absent at task level; filter logic must be checked separately |
+| Task group in `include_tasks` | Applies multiple steps per item, separates workflow | Needs separate task file; distinguish dynamic include from static import |
 
-Không mặc định `selectattr('enabled', 'equalto', true)` có cùng hành vi với `item.enabled | bool` nếu dữ liệu nguồn chứa chuỗi `"true"`, số hoặc giá trị thiếu. Hãy **chuẩn hóa kiểu dữ liệu** và điều kiện cho đúng với schema trước khi thay đổi cách lọc.
+Do not assume `selectattr('enabled', 'equalto', true)` behaves identically to `item.enabled | bool` if source data contains `"true"` strings, numbers, or missing keys. **Normalize data types** and match conditions to the schema before switching filtering methods.
 
-## 9. Vòng lặp trên dictionary hoặc mapping rỗng
+## 9. Looping Over Dictionaries or Empty Mappings
 
-`loop` phù hợp với **list**. Với một mapping, cần chuyển thành danh sách các cặp key/value. Ansible hỗ trợ `dict2items` hoặc `query('dict', ...)`.
+`loop` is tailored for **lists**. For a mapping, convert it into a list of key/value pairs. Ansible supports `dict2items` or `query('dict', ...)`.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Duyệt cổng dịch vụ khai báo theo tên
+- name: Iterate service ports declared by name
   hosts: localhost
   connection: local
   gather_facts: false
@@ -382,60 +382,60 @@ Ví dụ:
       legacy: 0
 
   tasks:
-    - name: In các dịch vụ có cổng hợp lệ
+    - name: Print services with valid ports
       ansible.builtin.debug:
         msg: "{{ item.key }}: {{ item.value }}"
       loop: "{{ query('dict', service_ports | default({})) }}"
       when: (item.value | int) > 0
 ```
 
-`query('dict', ...)` cung cấp danh sách phần tử có `item.key` và `item.value`. Với `service_ports: {}` hoặc biến không được khai báo, `default({})` cho mapping rỗng và `query('dict', ...)` tạo một danh sách rỗng.
+`query('dict', ...)` produces a list of elements with `item.key` and `item.value`. With `service_ports: {}` or an undeclared variable, `default({})` yields an empty mapping and `query('dict', ...)` yields an empty list.
 
-Phương án tương đương dùng filter:
+An equivalent using the filter:
 
 ```yaml
 loop: "{{ service_ports | default({}) | dict2items }}"
 ```
 
-Trong trường hợp này, `legacy: 0` có mặt trong danh sách nhưng bị skip bởi `when`; nếu mapping hoàn toàn rỗng thì không có lần lặp nào. Đây là hai tình huống khác nhau dù số lần gọi module bằng nhau.
+Here, `legacy: 0` exists in the list and is skipped by `when`; if the mapping is completely empty, zero iterations happen. These are two distinct situations even though the module execution count is the same.
 
-## 10. Register: kết quả của loop rỗng và các item bị skip
+## 10. `register`: Results of Empty Loops and Skipped Items
 
-Nếu task sử dụng `register` với `loop`, biến được đăng ký thông thường chứa một trường **`results`** là danh sách các kết quả riêng của mỗi item. Các cờ `changed`, `failed`, `skipped` bên ngoài mô tả trạng thái tổng thể của task. Theo tài liệu Ansible, `changed` hoặc `failed` tổng thể có thể là true khi ít nhất một item thay đổi/thất bại; `skipped` tổng thể true khi mọi item đều skip.
+When a task uses `register` with `loop`, the registered variable normally contains a **`results`** field holding a list of per-item outcomes. Top-level `changed`, `failed`, and `skipped` flags describe the overall task status. Per Ansible documentation, aggregate `changed` or `failed` can be true if at least one item changed/failed; aggregate `skipped` is true when all items are skipped.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Đọc thông tin mỗi dịch vụ được bật
+- name: Read info for each enabled service
   ansible.builtin.debug:
-    msg: "Dịch vụ {{ item.name }} được xét"
+    msg: "Evaluating service {{ item.name }}"
   loop: "{{ candidate_services | default([]) }}"
   when: item.enabled | default(false) | bool
   register: loop_report
 
-- name: Hiển thị thông tin từng item
+- name: Display info per item
   ansible.builtin.debug:
     msg: >-
-      item={{ item.item.name | default('không tên') }};
+      item={{ item.item.name | default('unnamed') }};
       skipped={{ item.skipped | default(false) }}
   loop: "{{ loop_report.results | default([]) }}"
   loop_control:
-    label: "{{ item.item.name | default('không tên') }}"
+    label: "{{ item.item.name | default('unnamed') }}"
 ```
 
-Trong task thứ hai, `item` là **một kết quả** của task loop trước, nên `item.item` là **đối tượng nguồn** của lần lặp trước đó. Đừng dùng `loop_report.stdout` hoặc `loop_report.item` như một task không có loop.
+In the second task, `item` is **a result** from the previous looped task, so `item.item` is the **source object** from that iteration. Do not access `loop_report.stdout` or `loop_report.item` as if it were a non-looped task.
 
-Khi đầu vào `candidate_services` rỗng, `loop_report.results` thường là danh sách rỗng; đoạn `loop: "{{ loop_report.results | default([]) }}"` sẽ không gọi `debug` lần nào. Cần tách hai trường hợp:
+When `candidate_services` is empty, `loop_report.results` is normally an empty list; `loop: "{{ loop_report.results | default([]) }}"` invokes `debug` zero times. Distinguish the two cases explicitly:
 
 ```yaml
-- name: Báo danh sách dịch vụ đầu vào không có phần tử
+- name: Report empty input service list
   ansible.builtin.debug:
-    msg: "Không có dịch vụ nào trong danh sách"
+    msg: "No services in the list"
   when: (candidate_services | default([]) | length) == 0
 
-- name: Báo danh sách có dữ liệu nhưng không item nào đủ điều kiện
+- name: Report list had data but no item qualified
   ansible.builtin.debug:
-    msg: "Có dịch vụ ứng viên, nhưng không dịch vụ nào được chọn"
+    msg: "Candidate services exist, yet none were selected"
   when:
     - (candidate_services | default([]) | length) > 0
     - >-
@@ -444,37 +444,37 @@ Khi đầu vào `candidate_services` rỗng, `loop_report.results` thường là
        | list | length) == 0
 ```
 
-**Không dùng riêng `loop_report is skipped` để kết luận danh sách nguồn rỗng**: một vòng lặp có các item nhưng tất cả đều bị `when` skip cũng có thể có trạng thái skipped ở cấp tổng thể. Muốn biết **không có dữ liệu đầu vào**, hãy kiểm tra `length` của nguồn; muốn biết **không item nào đủ điều kiện**, kiểm tra kết quả sau khi lọc skip.
+**Do not rely solely on `loop_report is skipped` to conclude the source list was empty**: a loop with items that are all skipped by `when` can also have an aggregate skipped status. To know **there was no input data**, check the source's `length`; to know **no item qualified**, check results after filtering out skipped ones.
 
-### Những giới hạn quan trọng khi đọc kết quả
+### Key Limitations When Reading Results
 
-- Một phần tử bị skip có thể **không có** trường `rc`, `stdout` hoặc dữ liệu trả về đặc thù của module; chỉ đọc khi đã kiểm tra.
-- Một item lỗi có thể khiến task tổng thể failed và host không tiếp tục chạy task sau; nếu phải xử lý lỗi, dùng `block/rescue` hoặc chiến lược lỗi đã được đánh giá.
-- Một task có `loop` nhưng chưa được chạy do lọc tags hoặc không nằm trong phạm vi thực thi có thể chưa tạo biến `loop_report`; cần thêm `is defined` khi thật sự có nhánh này.
-- `register` không phải nơi lưu kết quả lâu dài giữa các lần chạy playbook.
+- A skipped item may **lack** `rc`, `stdout`, or module-specific return fields; read them only after checking.
+- A failing item can mark the overall task failed and halt subsequent tasks on that host; if error handling is needed, use `block/rescue` or a vetted error strategy.
+- A looped task that never ran due to tag filtering or execution scope may not create `loop_report` at all; add `is defined` when such branches exist.
+- `register` is not persistent storage across separate playbook runs.
 
-## 11. Loop control, tên item và an toàn log
+## 11. Loop Control, Item Naming, and Log Safety
 
-Khi item là dictionary lớn, output mặc định có thể in rất nhiều dữ liệu. Dùng `loop_control.label` để hiển thị phần có ý nghĩa nhất:
+When an item is a large dictionary, default output can dump a lot of data. Use `loop_control.label` to show the most meaningful field:
 
 ```yaml
-- name: Kiểm tra service được bật
+- name: Check enabled service
   ansible.builtin.debug:
-    msg: "Đang xét {{ svc.name }}"
+    msg: "Evaluating {{ svc.name }}"
   loop: "{{ candidate_services | default([]) }}"
   loop_control:
     loop_var: svc
-    label: "{{ svc.name | default('không tên') }}"
+    label: "{{ svc.name | default('unnamed') }}"
   when: svc.enabled | default(false) | bool
 ```
 
-`loop_control.loop_var: svc` đổi tên biến lặp từ `item` thành `svc`, hữu ích khi gọi các file task con hoặc tránh nhầm biến trong nhiều cấp lặp. **Khi đã đổi loop_var, phải dùng `svc` nhất quán** ở module, `label` và `when`.
+`loop_control.loop_var: svc` renames the loop variable from `item` to `svc`, helpful when calling included task files or avoiding variable collisions across nested loops. **Once `loop_var` is changed, use `svc` consistently** in the module, `label`, and `when`.
 
-`label` chỉ giảm thông tin hiển thị trong log vòng lặp, **không che dữ liệu bí mật**. Nếu danh sách chứa token hoặc mật khẩu, không chèn chúng vào `name`, `msg` hoặc `label`. Dùng Vault/secret store cùng `no_log: true` khi task xử lý secret và kiểm soát quyền đọc log.
+`label` only reduces text printed in loop logs; it **does not mask secrets**. If a list contains tokens or passwords, never place them in `name`, `msg`, or `label`. Use Vault/secrets store along with `no_log: true` for tasks handling secrets, and control log access.
 
-### Tránh lỗi khi item thiếu field
+### Avoiding Errors When an Item Lacks a Field
 
-Với dữ liệu tùy chọn:
+For optional data:
 
 ```yaml
 when:
@@ -482,16 +482,16 @@ when:
   - item.name is defined
 ```
 
-Khi dữ liệu là đối tượng phức tạp, các kiểm tra này giúp tránh tham chiếu field thiếu. Nhưng nếu `name` là trường bắt buộc cho nhiệm vụ an ninh hoặc cấp quyền, việc im lặng skip một item có thể là **lỗi vận hành**. Khi đó phải kiểm tra tính đầy đủ của input bằng `assert` hoặc một bước xác thực riêng trước khi gọi module.
+For complex objects, these checks prevent referencing missing fields. However, if `name` is mandatory for a security or authorization task, silently skipping an item can be an **operational bug**. In that case, validate input completeness with `assert` or a dedicated validation step before calling the module.
 
-## 12. Lưu ý khi có nhiều host và khi điều kiện dùng facts
+## 12. Notes for Multi-Host Runs and Fact-Based Conditionals
 
-`when` được đánh giá theo **host hiện tại** và theo **item hiện tại**. Một host có thể cho phép triển khai item `billing` trong khi host khác bỏ qua nó vì biến của host khác nhau. Nếu input đến từ `host_vars`/`group_vars` hoặc facts thì kết quả phải được kiểm tra theo từng host.
+`when` is evaluated per **current host** and per **current item**. One host may deploy `billing` while another skips it because host variables differ. When inputs come from `host_vars`/`group_vars` or facts, verify outcomes per host.
 
-Ví dụ gói chỉ cài trên Debian:
+Example installing packages only on Debian:
 
 ```yaml
-- name: Bảo đảm các gói được khai báo cho Debian đã cài đặt
+- name: Ensure Debian-declared packages are installed
   ansible.builtin.package:
     name: "{{ item }}"
     state: present
@@ -499,94 +499,94 @@ Ví dụ gói chỉ cài trên Debian:
   when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Ví dụ này cần facts chứa `os_family` được thu thập hoặc cung cấp trước đó. Nếu đặt `gather_facts: false` mà không có facts tương ứng, điều kiện có thể thất bại vì biến thiếu. Có thể bảo vệ bằng `ansible_facts.get('os_family', '') == 'Debian'` khi `ansible_facts` tồn tại hoặc dùng kiểm tra rõ ràng; tuy nhiên với chính sách triển khai dựa trên hệ điều hành, **thiếu facts nên được xác minh và xử lý**, không nên tự coi đó là một hệ điều hành khác.
+This example requires facts containing `os_family` to have been gathered or supplied earlier. If `gather_facts: false` without corresponding facts, the condition can fail on a missing variable. You can guard with `ansible_facts.get('os_family', '') == 'Debian'` when `ansible_facts` exists or use explicit checks; however, for OS-based deployment policies, **missing facts should be detected and handled**, not treated as a different OS.
 
-Nhớ rằng `loop: []` vẫn không có item để chạy, ngay cả khi điều kiện host đúng. Ngược lại, nếu có 20 item và điều kiện host sai, có thể xuất hiện 20 kết quả skipped tương ứng với việc đánh giá từng item.
+Remember `loop: []` still runs zero items even when the host condition is true. Conversely, with 20 items and a false host condition, 20 skipped results may appear due to per-item evaluation.
 
-## 13. Khi cần chạy nhiều task cho mỗi item
+## 13. When You Need Multiple Tasks per Item
 
-Một task trong `loop` gọi **một module/action** cho mỗi item. Không gắn trực tiếp `loop` lên `block` như thể block là một action có thể lặp; nếu cần nhiều bước cho từng dịch vụ, một thiết kế thường gặp là dùng `ansible.builtin.include_tasks` động.
+One task in `loop` invokes **one module/action** per item. You cannot attach `loop` directly to a `block` as if the block were a loopable action; if multiple steps are needed for each service, a common design uses dynamic `ansible.builtin.include_tasks`.
 
-Ví dụ cấu trúc (**cần tạo file nhiệm vụ tương ứng nếu thực hành**):
+Structural example (**requires creating the referenced task file if practicing**):
 
 ```yaml
-- name: Nạp chuỗi tác vụ cho mỗi ứng dụng được bật
+- name: Load task sequence for each enabled application
   ansible.builtin.include_tasks: tasks/configure-one-service.yml
   loop: "{{ candidate_services | default([]) }}"
   loop_control:
     loop_var: service_item
-    label: "{{ service_item.name | default('không tên') }}"
+    label: "{{ service_item.name | default('unnamed') }}"
   when: service_item.enabled | default(false) | bool
 ```
 
-Khi danh sách trống, không có lần include nào. Khi một item bị skip, file task không được nạp cho item đó. File `tasks/configure-one-service.yml` có thể tham chiếu `service_item` ở nhiều task bên trong. Phân biệt với `import_tasks`, vì import là tái sử dụng tĩnh và có quy tắc áp dụng điều kiện khác.
+When the list is empty, zero includes occur. When an item is skipped, the task file is not loaded for that item. `tasks/configure-one-service.yml` can reference `service_item` across multiple tasks inside. Distinguish this from `import_tasks`, since import is static reuse and has different condition-application rules.
 
-Đây chỉ là minh họa cú pháp include, **không phải một ví dụ chạy độc lập** vì file con chưa được cung cấp. Ví dụ tự chứa ở phần 6 không cần file ngoài.
+This is only a syntax illustration for include, **not a standalone runnable example** because the child file is not provided. The self-contained example in Section 6 needs no external files.
 
-## 14. Các lỗi thường gặp và cách khắc phục
+## 14. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `'optional_packages' is undefined` dù có `when: optional_packages is defined` | `loop` vẫn cần iterator hợp lệ trước khi xét `item` | Dùng `loop: "{{ optional_packages \| default([]) }}"` |
-| `Invalid data passed to 'loop'` | Input là string, mapping, `null` hoặc kiểu khác danh sách | Xác thực schema; dùng `dict2items` cho mapping |
-| `'item' is undefined` | Đặt điều kiện dùng `item` ở task không có loop hoặc đã đổi tên `loop_var` | Đặt `when` cùng task có loop và dùng đúng tên biến |
-| Task không thực hiện gì nhưng play vẫn xanh | Danh sách rỗng được coi là hợp lệ mặc định | Thêm `assert` nếu ít nhất một item là bắt buộc |
-| Có item nhưng tất cả hiển thị skipped | `when` sai đối với từng item, hoặc giá trị là chuỗi/kiểu không mong muốn | Kiểm tra metadata và kiểu boolean; xem `debug` có kiểm soát |
-| Lệnh xử lý số chạy sai | So sánh string với number hoặc filter đặt sai | Dùng `\| int` trên giá trị thích hợp |
-| `result.stdout`/`rc` không tồn tại | Item bị skip hoặc module không trả field đó | Đọc `results` theo từng item và kiểm tra field trước |
-| Kết quả `register` bị hiểu là không có dữ liệu | Nhầm vòng lặp trống với mọi item bị skip | So sánh `length` danh sách nguồn và `results` |
-| Log có nhiều skipped làm khó theo dõi | Nhiều item bị loại ở `when` | Cân nhắc `selectattr` lọc trước nếu schema rõ và cần log gọn |
-| Secret xuất hiện trong item/label | In nguyên dictionary chứa mật khẩu | Dùng `no_log` và label không chứa dữ liệu nhạy cảm |
-| Kiểm tra bằng `--check` nhưng không phát hiện lỗi | Một số module không chạy hoặc không mô phỏng đủ | Đọc mức hỗ trợ check mode; xác minh ở môi trường thử nghiệm |
+| `'optional_packages' is undefined` despite `when: optional_packages is defined` | `loop` still needs a valid iterator before checking `item` | Use `loop: "{{ optional_packages \| default([]) }}"` |
+| `Invalid data passed to 'loop'` | Input is string, mapping, `null`, or non-list type | Validate schema; use `dict2items` for mappings |
+| `'item' is undefined` | `when` references `item` on non-loop task or renamed `loop_var` | Put `when` on the looped task and use matching variable name |
+| Task does nothing yet play stays green | Empty list treated as valid by default | Add `assert` if at least one item is required |
+| Items exist yet all show skipped | `when` is false for every item, or value is string/wrong type | Inspect metadata and boolean types; use controlled `debug` |
+| Numeric comparison behaves wrongly | Comparing string with number or misplaced filter | Apply `\| int` on appropriate values |
+| `result.stdout`/`rc` missing | Item was skipped or module lacks that field | Iterate `results` per item and check fields first |
+| `register` result misread as empty data | Confusing empty loop with all items skipped | Compare `length` of source list and `results` |
+| Logs cluttered with many skipped lines | Many items excluded by `when` | Consider pre-filtering with `selectattr` if schema is clear |
+| Secrets appear in item/label | Printing dictionary holding passwords | Use `no_log` and labels without sensitive data |
+| Check with `--check` misses an error | Some modules do not run or simulate fully | Read check-mode support level; verify in test environment |
 
-### Quy trình debug theo từng lớp
+### Layered Debugging Process
 
-1. **Input:** biến danh sách có tồn tại, đúng kiểu và có phần tử không?
-2. **Iterator:** `loop` nhận đúng list hay chưa, hay cần `default([])`/`dict2items`?
-3. **Điều kiện:** `when` đọc đúng field/kiểu của `item` và biến theo host không?
-4. **Thực thi:** module thực sự chạy bao nhiêu lần và trên host nào?
-5. **Kết quả:** `register.results` có bao nhiêu item, item nào skipped/failed/changed?
-6. **Nghiệp vụ:** số mục được xử lý bằng 0 là trường hợp được phép hay phải báo lỗi?
+1. **Input:** Does the list variable exist, have the right type, and contain items?
+2. **Iterator:** Does `loop` receive a proper list, or does it need `default([])`/`dict2items`?
+3. **Condition:** Does `when` read the right fields/types on `item` and per-host variables?
+4. **Execution:** How many times and on which hosts did the module actually run?
+5. **Results:** How many items are in `register.results`, and which are skipped/failed/changed?
+6. **Business rule:** Is processing zero items permitted, or should it fail?
 
-Kiểm tra theo trình tự này giúp tránh sửa biểu thức Jinja2 khi lỗi thực tế là dữ liệu nguồn không tồn tại hoặc đang dùng sai inventory.
+Following this sequence prevents tweaking Jinja2 expressions when the real problem is missing source data or the wrong inventory.
 
-## 15. Kiểm tra phạm vi và thay đổi trước khi vận hành
+## 15. Verifying Scope and Changes Before Operations
 
-Với playbook `select-services.yml` tự chứa ở phần 6:
+For the self-contained `select-services.yml` playbook from Section 6:
 
 ```bash
-# Không chạy module: kiểm tra cấu trúc playbook
+# Does not run modules: check playbook structure
 ansible-playbook -i localhost, select-services.yml --syntax-check
 
-# Không chạy module: kiểm tra tập host được chọn
+# Does not run modules: inspect selected hosts
 ansible-playbook -i localhost, select-services.yml --list-hosts
 
-# Chạy ví dụ an toàn trên localhost (chỉ dùng module debug)
+# Safe example run on localhost (uses only debug module)
 ansible-playbook -i localhost, select-services.yml
 ```
 
-Với playbook triển khai thật, trước tiên xác minh host pattern và tổng số phần tử sẽ tác động, sau đó dùng `--check --diff` ở những module có hỗ trợ. Kiểm tra `--check` không bảo đảm mọi điều kiện chạy giống hệt chế độ thực, nhất là khi task trước lẽ ra tạo file, facts hoặc kết quả để task sau sử dụng.
+For real deployment playbooks, first verify host patterns and total affected elements, then run `--check --diff` on modules supporting them. `--check` does not guarantee all runtime conditions match real execution, especially when an earlier task creates files, facts, or results needed by a later task.
 
-Khi nhiều host nhận danh sách khác nhau, hãy xác nhận số lượng item và số lượng item **đủ điều kiện** theo từng host. Một loop rỗng có thể là trạng thái bình thường trên nhóm staging, nhưng là lỗi nghiêm trọng nếu production bắt buộc phải có target. Không đặt cùng một fallback rỗng cho cả hai tình huống mà không có quyết định chính sách.
+When different hosts receive different lists, verify both total item count and **qualifying item count** per host. An empty loop can be normal in staging, yet a critical error if production strictly requires targets. Never apply the same empty fallback across both situations without an explicit policy decision.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. **when theo item:** thay `loop` trong ví dụ số bằng `[1, 5, 6, 9]`; dự đoán số task `debug` chạy và item nào bị skip.
-2. **Danh sách rỗng:** đặt `loop: []` và thêm một task `debug` trước đó để thông báo rõ không có mục cần xử lý.
-3. **Biến undefined:** dùng `loop: "{{ optional_packages }}"` khi biến không tồn tại, giải thích lỗi; sửa thành `default([])` rồi kiểm chứng.
-4. **Danh sách bắt buộc:** dùng `assert` để bảo đảm `required_accounts` có ít nhất một mục trước khi chạy loop; kiểm chứng play dừng đúng khi danh sách rỗng.
-5. **Dictionary và điều kiện:** cho mapping `service_ports` gồm một dịch vụ có cổng bằng 0; dùng `query('dict', ...)` và `when` để bỏ qua dịch vụ đó.
-6. **Tất cả item skipped:** đổi `enabled: false` cho mọi dịch vụ của bản sao ví dụ phần 6. Giải thích khác biệt giữa danh sách nguồn không rỗng và số item được xử lý bằng 0.
-7. **Kiểm tra results:** in `service_selection.results` (chỉ trong môi trường thực hành), rồi dùng `rejectattr('skipped', 'equalto', true)` để đếm những item không bị skip.
-8. **An toàn đầu vào:** thử đặt `candidate_services: null` và `candidate_services: "billing"` trong bản sao; nêu lý do không nên âm thầm biến các giá trị này thành list hợp lệ.
+1. **`when` per item:** Replace `loop` in the number example with `[1, 5, 6, 9]`; predict how many `debug` executions run and which items skip.
+2. **Empty list:** Set `loop: []` and add a preceding `debug` task to explicitly log that there are no items to process.
+3. **Undefined variable:** Use `loop: "{{ optional_packages }}"` when the variable does not exist and explain the error; fix with `default([])` and verify.
+4. **Required list:** Use `assert` to guarantee `required_accounts` has at least one entry before looping; verify the play stops properly when empty.
+5. **Dictionary and condition:** Given a `service_ports` mapping containing one service with port 0, use `query('dict', ...)` and `when` to skip that service.
+6. **All items skipped:** Change `enabled: false` on every service in a copy of Section 6's example. Explain the difference between a non-empty source list and zero processed items.
+7. **Inspect `results`:** Print `service_selection.results` (in a lab environment only), then use `rejectattr('skipped', 'equalto', true)` to count non-skipped items.
+8. **Input safety:** Test setting `candidate_services: null` and `candidate_services: "billing"` in a copy; explain why these values should not be silently turned into valid lists.
 
-**Tiêu chí hoàn thành:** bạn viết được một task kết hợp `loop` với `when` mà điều kiện thay đổi theo từng item; xử lý được danh sách tùy chọn không có biến, phân biệt no-op có chủ đích với thiếu dữ liệu bắt buộc, và đọc đúng kết quả `register.results` khi có item bị bỏ qua.
+**Completion criteria:** You can write a task combining `loop` and `when` whose condition varies per item, handle optional undefined lists, distinguish an intentional no-op from missing required data, and accurately read `register.results` when items are skipped.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — Conditionals: Using conditionals in loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` được đánh giá riêng trên từng item, `default([])` cho danh sách undefined và `query('dict', ...)` cho mapping.
-- [Ansible — Loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): input dạng list, `query`, `loop_control`, `register.results` và trạng thái skipped.
-- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): biến theo host và truy cập giá trị từ nguồn inventory/playbook.
-- [Ansible — ansible.builtin.assert](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): kiểm tra tiền điều kiện và báo lỗi có chủ đích.
-- [Ansible — Reusing playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse.html): cách phân biệt include động với import tĩnh khi tách nhiều task.
-- [Ansible — Check and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn mô phỏng trước khi áp dụng cấu hình.
+- [Ansible — Conditionals: Using conditionals in loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): per-item `when` evaluation, `default([])` for undefined lists, and `query('dict', ...)` for mappings.
+- [Ansible — Loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): list inputs, `query`, `loop_control`, `register.results`, and skipped status.
+- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): host variables and accessing values from inventory/playbook sources.
+- [Ansible — ansible.builtin.assert](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): checking preconditions and failing intentionally.
+- [Ansible — Reusing playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse.html): distinguishing dynamic includes from static imports when splitting multiple tasks.
+- [Ansible — Check and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation limits prior to applying configuration.

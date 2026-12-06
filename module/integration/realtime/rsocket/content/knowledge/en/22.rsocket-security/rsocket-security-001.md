@@ -1,140 +1,140 @@
-# Mô hình đe dọa cho kết nối dài hạn và luồng dữ liệu hai chiều
+# Threat Model for Long-Lived Connections and Bidirectional Data Streams
 
-RSocket hỗ trợ kết nối lâu dài, multiplex nhiều stream và trao đổi dữ liệu theo cả hai hướng. Sau khi SETUP hoàn tất, hai peer có thể vừa gửi request vừa xử lý request từ peer còn lại. Request-stream và request-channel còn duy trì luồng dữ liệu trong thời gian dài, có thể kéo theo subscription, buffer, quyền truy cập và trạng thái xác thực tồn tại lâu hơn một HTTP request thông thường.
+RSocket supports long-lived connections, multiplexing multiple streams, and exchanging data in both directions. After `SETUP` completes, both peers can send requests and handle requests from the other peer. Request-stream and request-channel also maintain long-lived data streams, which may keep subscriptions, buffers, access permissions, and authentication state alive much longer than a typical HTTP request.
 
-Đặc điểm này tạo ra một mô hình đe dọa riêng. Xác thực thành công lúc mở kết nối không đồng nghĩa mọi request sau đó đều được phép. Một route được cho phép cũng không có nghĩa mọi phần tử trong channel đều hợp lệ. Kết nối mở lâu làm tăng thời gian khai thác nếu token hết hạn, quyền bị thu hồi hoặc tài nguyên không được giải phóng. Mô hình bảo mật cần xét đồng thời **transport, connection, interaction, từng message và tài nguyên**.
+This characteristic creates a distinct threat model. Successful authentication when opening a connection does not mean every subsequent request is permitted. An authorized route also does not mean every element inside a channel is valid. Long-lived connections increase the window of exposure if tokens expire, permissions are revoked, or resources are not released. The security model must evaluate **transport, connection, interaction, individual messages, and resources** simultaneously.
 
-## 1. Phạm vi và giả định của mô hình
+## 1. Scope and Model Assumptions
 
-Bài này xem xét một ứng dụng Java/Spring Boot dùng RSocket qua TCP hoặc WebSocket, có thể triển khai request-response, fire-and-forget, request-stream và request-channel. Các thành phần điển hình:
+This lesson considers a Java/Spring Boot application using RSocket over TCP or WebSocket, which may implement request-response, fire-and-forget, request-stream, and request-channel. Typical components include:
 
-- Browser, mobile app hoặc service client.
-- RSocket server dùng Spring Messaging và Spring Security.
-- Reverse proxy, load balancer hoặc API gateway nếu có.
-- Các service downstream, database, event broker và hệ thống lưu trữ.
-- Peer nhận request ngược từ server trên cùng một kết nối.
+- Browser, mobile app, or service client.
+- RSocket server using Spring Messaging and Spring Security.
+- Reverse proxy, load balancer, or API gateway if present.
+- Downstream services, databases, event brokers, and storage systems.
+- Peers receiving reverse requests from the server over the same connection.
 
-RSocket là giao thức giao tiếp hai chiều, multiplex và có thể chạy trên TCP hoặc WebSocket. Sau khi kết nối được thiết lập, vai trò requester/responder có thể thay đổi theo từng tương tác; một peer không chỉ luôn là client còn peer kia luôn là server. Vì vậy, mỗi endpoint phải bảo vệ cả những request nó nhận từ peer.
+RSocket is a bidirectional, multiplexed protocol that can run over TCP or WebSocket. Once a connection is established, the requester/responder roles can change per interaction; one peer is not always only the client while the other is always the server. Therefore, each endpoint must also protect the requests it receives from its peer.
 
-### Sơ đồ trust boundary
+### Trust Boundary Diagram
 
 ~~~mermaid
 flowchart LR
-    A[Browser / Mobile / Service] -->|TLS hoặc WSS| B[Proxy / Load Balancer]
-    B -->|Kênh nội bộ được bảo vệ| C[RSocket Server]
+    A[Browser / Mobile / Service] -->|TLS or WSS| B[Proxy / Load Balancer]
+    B -->|Protected internal channel| C[RSocket Server]
     C --> D[Spring Security + Message Handler]
     D --> E[Domain Authorization]
     E --> F[Database / Event Broker]
-    D <--> |RSocket request hai chiều| G[Downstream RSocket Peer]
-    G --> H[Service khác]
+    D <--> |Bidirectional RSocket requests| G[Downstream RSocket Peer]
+    G --> H[Other services]
 ~~~
 
-Các ranh giới tin cậy cần xem xét:
+Trust boundaries to evaluate:
 
-1. **Client đến transport:** dữ liệu đi qua mạng, có thể bị nghe lén hoặc sửa đổi nếu không mã hóa.
-2. **Transport đến RSocket session:** kết nối được mở nhưng peer vẫn cần được xác thực.
-3. **Session đến request:** một session có thể mang nhiều request từ cùng hoặc nhiều người dùng.
-4. **Request đến stream:** một request-stream/channel có thể sống lâu và phát nhiều payload.
-5. **Handler đến domain/data:** route được phép không thay thế kiểm tra quyền trên từng tài nguyên.
-6. **Server đến downstream peer:** server có thể chủ động gửi request ngược, nên chiều dữ liệu này cũng cần xác thực và phân quyền.
+1. **Client to transport:** data travels over the network and can be eavesdropped on or modified if unencrypted.
+2. **Transport to RSocket session:** the connection is opened, but the peer still needs to be authenticated.
+3. **Session to request:** a single session can carry many requests from the same or multiple users.
+4. **Request to stream:** a request-stream/channel can live for a long time and emit many payloads.
+5. **Handler to domain/data:** an authorized route does not replace per-resource permission checks.
+6. **Server to downstream peer:** the server can proactively send reverse requests, so this data direction also requires authentication and authorization.
 
-## 2. Tài sản cần bảo vệ
+## 2. Assets to Protect
 
-Mô hình đe dọa bắt đầu bằng việc xác định dữ liệu và tài nguyên có giá trị:
+Threat modeling begins by identifying valuable data and resources:
 
-| Tài sản | Ví dụ | Hậu quả khi bị xâm phạm |
+| Asset | Examples | Impact if compromised |
 |---|---|---|
-| Danh tính | User ID, service identity, tenant | Giả mạo người dùng hoặc service |
-| Credential | JWT, refresh token, chứng thư, session | Chiếm quyền kết nối và request |
-| Dữ liệu nghiệp vụ | Hồ sơ, đơn hàng, telemetry, lệnh thiết bị | Rò rỉ, sửa đổi hoặc xóa dữ liệu |
-| Quyền truy cập | Scope, role, quyền theo tài nguyên | Vượt quyền hoặc truy cập chéo tenant |
-| Luồng sự kiện | Subscription, command channel, stream | Nghe lén, chèn lệnh, làm sai thứ tự |
-| Tài nguyên kết nối | Socket, stream, buffer, queue, worker | Cạn bộ nhớ, CPU, connection pool |
-| Trạng thái phục hồi | Cursor, sequence, resume state | Phát lại dữ liệu hoặc xử lý trùng |
-| Dấu vết kiểm toán | Route, Stream ID, quyết định authorization | Không thể điều tra sự cố |
+| Identity | User ID, service identity, tenant | Impersonation of users or services |
+| Credentials | JWT, refresh token, certificates, session | Connection and request hijacking |
+| Business data | Profiles, orders, telemetry, device commands | Data leakage, modification, or deletion |
+| Access permissions | Scope, role, resource-level permissions | Privilege escalation or cross-tenant access |
+| Event streams | Subscriptions, command channels, streams | Eavesdropping, command injection, ordering corruption |
+| Connection resources | Sockets, streams, buffers, queues, workers | Memory, CPU, and connection pool exhaustion |
+| Recovery state | Cursors, sequences, resume state | Data replay or duplicate processing |
+| Audit trail | Route, Stream ID, authorization decisions | Inability to investigate incidents |
 
-Một kết nối mở lâu có thể giữ credential và trạng thái phiên trong thời gian dài. Một stream có thể giữ tài nguyên dù người dùng đã rời trang hoặc service downstream đã mất khả năng xử lý. Các tài sản này cần được đưa vào thiết kế ngay từ đầu.
+A long-lived connection can hold credentials and session state for an extended period. A stream can retain resources even after the user has left the page or a downstream service has lost processing capacity. These assets must be factored into the design from the start.
 
-## 3. Tác nhân và mục tiêu tấn công
+## 3. Threat Actors and Attack Goals
 
-Không phải mọi cuộc tấn công đều đến từ người chưa đăng nhập. Với hệ thống realtime, một peer đã xác thực nhưng bị chiếm quyền hoặc có hành vi lạm dụng vẫn là nguồn rủi ro.
+Not all attacks come from unauthenticated users. In realtime systems, an authenticated peer that has been compromised or behaves abusively remains a source of risk.
 
-| Tác nhân | Khả năng | Mục tiêu có thể |
+| Threat Actor | Capabilities | Potential Goals |
 |---|---|---|
-| Attacker trên mạng | Nghe lén, sửa byte, phát lại traffic nếu transport yếu | Lấy token, thay đổi message |
-| Client chưa xác thực | Mở nhiều kết nối, gửi payload lỗi hoặc quá lớn | Exhaustion, dò route |
-| Client hợp lệ nhưng độc hại | Gửi lệnh vượt quyền, flood stream, đổi tenant ID | Truy cập trái phép, DoS |
-| Browser origin độc hại | Khởi tạo WebSocket từ trang không tin cậy trong phiên cookie của nạn nhân | Chiếm phiên realtime |
-| Service downstream bị xâm nhập | Gửi request ngược hoặc response giả | Di chuyển ngang, lấy dữ liệu |
-| Insider hoặc tài khoản bị đánh cắp | Sử dụng quyền hợp lệ vượt mục đích | Rò rỉ dữ liệu và lạm dụng nghiệp vụ |
-| Proxy hoặc gateway cấu hình sai | Kết thúc TLS, log credential, timeout sai | Lộ dữ liệu hoặc làm gián đoạn stream |
+| Network attacker | Eavesdrop, modify bytes, replay traffic if transport is weak | Steal tokens, alter messages |
+| Unauthenticated client | Open many connections, send malformed or oversized payloads | Exhaustion, route probing |
+| Valid but malicious client | Send unauthorized commands, flood streams, spoof tenant ID | Unauthorized access, DoS |
+| Malicious browser origin | Initiate WebSocket from an untrusted page using the victim's cookie session | Realtime session hijacking |
+| Compromised downstream service | Send spoofed reverse requests or responses | Lateral movement, data exfiltration |
+| Insider or stolen account | Abuse valid permissions beyond intended purpose | Data leakage and business logic abuse |
+| Misconfigured proxy or gateway | Terminate TLS, log credentials, wrong timeouts | Data exposure or stream disruption |
 
-## 4. Các đặc điểm RSocket làm thay đổi rủi ro
+## 4. RSocket Characteristics That Change Risk
 
-### Kết nối lâu dài
+### Long-Lived Connections
 
-HTTP request thông thường kết thúc sau khi response hoàn tất. RSocket session có thể sống hàng giờ. Trong thời gian đó:
+A typical HTTP request ends once the response completes. An RSocket session can stay alive for hours. During that time:
 
-- Token có thể hết hạn.
-- Người dùng có thể logout.
-- Role hoặc quyền trên tài nguyên có thể bị thu hồi.
-- Tenant có thể bị khóa.
-- Một subscription có thể tiếp tục phát dữ liệu mà người dùng không còn được phép xem.
-- Một socket có thể giữ buffer và tài nguyên dù phía client không còn sử dụng.
+- Tokens can expire.
+- Users can log out.
+- Roles or resource permissions can be revoked.
+- A tenant can be suspended.
+- A subscription can continue emitting data that the user is no longer permitted to view.
+- A socket can retain buffers and resources even when the client is no longer using it.
 
-Do đó, thời điểm xác thực ban đầu không đủ để quản lý toàn bộ vòng đời phiên.
+Therefore, the initial authentication time is not sufficient to manage the entire session lifecycle.
 
-### Multiplex nhiều stream
+### Multiplexing Multiple Streams
 
-Một kết nối có thể mang nhiều stream đồng thời. Lỗi hoặc hành vi độc hại ở một stream có thể gây tác động đến các stream khác nếu chúng dùng chung queue, scheduler, buffer hoặc connection pool.
+A single connection can carry multiple concurrent streams. An error or malicious behavior in one stream can impact other streams if they share queues, schedulers, buffers, or connection pools.
 
-Cần giới hạn theo cả connection và principal: số stream hoạt động, số request đồng thời, lượng byte, tốc độ message và thời gian giữ tài nguyên.
+Limits must be enforced per connection and per principal: number of active streams, concurrent requests, byte volume, message rate, and resource retention duration.
 
-### Hai hướng dữ liệu
+### Bidirectional Data Flow
 
-Trong request-channel, client gửi một stream command và server phát một stream response. Ngoài ra, peer cũng có thể chủ động khởi tạo request theo chiều ngược lại. Vì vậy cần bảo vệ:
+In request-channel, the client sends a stream of commands and the server emits a stream of responses. Additionally, either peer can proactively initiate requests in the reverse direction. Therefore, you must protect:
 
-- Dữ liệu client gửi lên server.
-- Dữ liệu server gửi về client.
-- Request mà server gửi ngược tới client.
-- Dữ liệu client trả lời cho request do server khởi tạo.
+- Data the client sends to the server.
+- Data the server sends back to the client.
+- Requests the server sends in reverse to the client.
+- Data the client replies with for server-initiated requests.
 
-Không được coi chiều outbound là an toàn chỉ vì nó xuất phát từ server. Quyền xem từng bản ghi và quyền nhận từng loại sự kiện vẫn cần được kiểm tra.
+Do not assume the outbound direction is safe simply because it originates from the server. Permission to view individual records and permission to receive each event type must still be checked.
 
-## 5. STRIDE: phân loại mối đe dọa
+## 5. STRIDE: Threat Categorization
 
-STRIDE giúp rà soát các nhóm rủi ro theo mục tiêu tấn công.
+STRIDE helps review risk categories by attack objective.
 
-| Nhóm | Ví dụ trong RSocket | Biện pháp chính |
+| Category | Examples in RSocket | Key Mitigations |
 |---|---|---|
-| Spoofing – giả mạo | Dùng token bị đánh cắp hoặc giả service identity | TLS, JWT/mTLS, xác thực SETUP và request |
-| Tampering – sửa đổi | Sửa data, metadata, tenant hoặc command | TLS, schema validation, authorization và kiểm tra tính toàn vẹn |
-| Repudiation – chối bỏ | Không chứng minh được ai đã gửi lệnh | Audit log có principal, route, Stream ID, request ID |
-| Information Disclosure – lộ dữ liệu | Đọc stream của tenant khác hoặc log lộ token | Authorization theo tài nguyên, tenant isolation, redaction |
-| Denial of Service – từ chối dịch vụ | Mở quá nhiều socket/stream, gửi payload lớn, làm chậm consumer | Quota, size limit, rate limit, timeout, backpressure và bounded queue |
-| Elevation of Privilege – nâng quyền | Route đã xác thực nhưng command trong channel vượt quyền | Kiểm tra quyền theo từng hành động và tài nguyên |
+| Spoofing | Using stolen tokens or spoofing service identity | TLS, JWT/mTLS, SETUP and per-request authentication |
+| Tampering | Modifying data, metadata, tenant, or commands | TLS, schema validation, authorization, and integrity checks |
+| Repudiation | Unable to prove who sent a command | Audit logs containing principal, route, Stream ID, request ID |
+| Information Disclosure | Reading another tenant's stream or leaking tokens in logs | Resource-level authorization, tenant isolation, redaction |
+| Denial of Service | Opening too many sockets/streams, sending large payloads, slowing down consumers | Quotas, size limits, rate limits, timeouts, backpressure, and bounded queues |
+| Elevation of Privilege | Authorized route but unauthorized command inside a channel | Per-action and per-resource permission checks |
 
-STRIDE là cách phân loại để không bỏ sót nhóm rủi ro; nó không thay thế việc phân tích luồng dữ liệu và kiểm thử theo kiến trúc thực tế.
+STRIDE is a classification method to avoid missing risk categories; it does not replace data flow analysis and testing against the actual architecture.
 
-## 6. Xác thực tại SETUP hay tại từng request?
+## 6. Authenticate at SETUP or Per Request?
 
-Spring Security hỗ trợ xác thực RSocket ở thời điểm SETUP, thời điểm request hoặc kết hợp cả hai.
+Spring Security supports RSocket authentication at SETUP time, at request time, or a combination of both.
 
-**Xác thực tại SETUP** phù hợp khi một kết nối gắn với một danh tính duy nhất, ví dụ một mobile app của một người dùng hoặc một service identity. Peer gửi credential trong SETUP; server xác thực rồi gắn danh tính với session.
+**Authentication at SETUP** fits when a connection is bound to a single identity, such as one user's mobile app or a service identity. The peer sends credentials in SETUP; the server authenticates them and associates the identity with the session.
 
-**Xác thực tại từng request** phù hợp khi một kết nối được chia sẻ cho nhiều người dùng. Ví dụ một backend gateway giữ một RSocket connection tới downstream service nhưng phục vụ nhiều người dùng cuối. Mỗi request cần mang credential hoặc context xác thực của người dùng tương ứng.
+**Per-request authentication** fits when a connection is shared across multiple users. For example, a backend gateway holds one RSocket connection to a downstream service while serving many end users. Each request must carry the corresponding user's credentials or authentication context.
 
-**Kết hợp hai tầng** phù hợp khi cần xác thực cả service mở kết nối và user tạo từng request. Credential ở SETUP có thể chứng minh gateway được phép kết nối; credential ở request xác định người dùng cuối và quyền nghiệp vụ.
+**Two-layer combination** fits when both the connecting service and the user originating each request need authentication. Credentials at SETUP can prove the gateway is allowed to connect; credentials at the request level identify the end user and business permissions.
 
-| Mô hình | Phù hợp khi | Rủi ro nếu dùng sai |
+| Model | Suitable When | Risk if Misused |
 |---|---|---|
-| Auth ở SETUP | Một connection gắn với một identity | Một user bị thu hồi quyền nhưng session cũ vẫn còn |
-| Auth ở request | Shared connection nhiều user | Quên credential ở một route hoặc một loại request |
-| Auth cả hai | Gateway identity và end-user identity khác nhau | Nhầm quyền của gateway với quyền của user |
+| Auth at SETUP | One connection binds to one identity | A user's permissions are revoked while the old session remains active |
+| Auth at request | Shared connection across multiple users | Missing credentials on a route or request type |
+| Auth at both | Gateway identity and end-user identity differ | Confusing gateway permissions with user permissions |
 
-Không nên chia sẻ một requester đã xác thực bằng token của người dùng A rồi dùng nó để phục vụ người dùng B mà không có cơ chế xác thực theo request. Điều đó có thể khiến mọi request bị gắn với cùng một principal.
+Do not share a requester authenticated with user A's token and use it to serve user B without per-request authentication. Doing so can cause all requests to be bound to the same principal.
 
-### Ví dụ gửi JWT trong SETUP
+### Example: Sending JWT in SETUP
 
 ~~~java
 MimeType authenticationMimeType =
@@ -148,9 +148,9 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("rsocket.internal", 7000);
 ~~~
 
-Đây là ví dụ cấu hình token cho một kết nối. Trong ứng dụng thực tế, token phải lấy từ nguồn quản lý credential an toàn, có thời hạn và không được ghi vào log.
+This is an example of configuring a token for a connection. In a real application, the token must come from a secure credential management source, have an expiration time, and never be written to logs.
 
-### Ví dụ gửi JWT theo request
+### Example: Sending JWT Per Request
 
 ~~~java
 Mono<OrderView> findOrder(
@@ -170,11 +170,11 @@ Mono<OrderView> findOrder(
 }
 ~~~
 
-Ví dụ dùng composite metadata mặc định của Spring RSocketRequester để gửi routing metadata và authentication metadata trong cùng request. Hai peer cần cấu hình Spring Security và codec tương thích.
+This example uses the default composite metadata of Spring `RSocketRequester` to send routing metadata and authentication metadata in the same request. Both peers must configure compatible Spring Security and codecs.
 
-## 7. Phân quyền theo route chưa đủ cho channel
+## 7. Route-Based Authorization Is Not Enough for Channels
 
-Spring Security có thể áp dụng rule theo SETUP, route và request metadata. Ví dụ:
+Spring Security can apply rules based on SETUP, route, and request metadata. For example:
 
 ~~~java
 @Configuration
@@ -201,21 +201,21 @@ public class RSocketSecurityConfiguration {
 }
 ~~~
 
-Ví dụ trên thể hiện:
+The example above specifies:
 
-- SETUP cần authority SETUP.
-- Route orders.find cần scope đọc đơn hàng.
-- Route orders.commands cần scope ghi lệnh.
-- Request có route khác vẫn phải được xác thực.
-- JWT được xác thực qua ReactiveJwtDecoder đã cấu hình trong ứng dụng.
+- SETUP requires the `SETUP` authority.
+- The `orders.find` route requires the order-read scope.
+- The `orders.commands` route requires the command-write scope.
+- Requests to other routes still must be authenticated.
+- JWTs are validated via the `ReactiveJwtDecoder` configured in the application.
 
-Các authority trong ví dụ phải khớp với cách ứng dụng ánh xạ claim JWT thành GrantedAuthority. Spring Security mặc định ánh xạ scope thành authority có tiền tố SCOPE_; nếu dùng hasRole("SETUP"), token hoặc JwtAuthenticationConverter cần cung cấp ROLE_SETUP tương ứng.
+The authorities in the example must match how the application maps JWT claims to `GrantedAuthority`. Spring Security maps scopes to authorities prefixed with `SCOPE_` by default; if using `hasRole("SETUP")`, the token or `JwtAuthenticationConverter` must provide the corresponding `ROLE_SETUP`.
 
-Spring Boot có thể tự đăng ký security interceptor khi có các dependency RSocket Security phù hợp. Nếu tự cấu hình RSocket server, cần bảo đảm SecuritySocketAcceptorInterceptor thực sự được gắn vào SocketAcceptor của server.
+Spring Boot can auto-register the security interceptor when the appropriate RSocket Security dependencies are present. If configuring the RSocket server manually, ensure `SecuritySocketAcceptorInterceptor` is actually attached to the server's `SocketAcceptor`.
 
-**Điểm cần đặc biệt chú ý với request-channel:** rule route được đánh giá trên request mở interaction, tức message mang metadata route. Các payload tiếp theo trong channel không lặp lại route metadata. Tài liệu Spring Security phân biệt request đầu tiên với các payload bổ sung của exchange. Vì vậy, không thể coi route authorization là kiểm tra quyền cho mọi command bên trong channel.
+**Special note for request-channel:** route rules are evaluated on the request that opens the interaction, i.e., the message carrying route metadata. Subsequent payloads in the channel do not repeat the route metadata. Spring Security documentation distinguishes the initial request from additional exchange payloads. Therefore, route authorization cannot be treated as a permission check for every command inside a channel.
 
-Hãy kiểm tra quyền theo từng phần tử command trong handler hoặc domain service:
+Check permissions on each command element inside the handler or domain service:
 
 ~~~java
 @MessageMapping("orders.commands")
@@ -236,239 +236,238 @@ public Flux<CommandResult> commands(
 }
 ~~~
 
-Trong ví dụ, mỗi command được kiểm tra principal và quyền trên tài nguyên trước khi thực thi. Nếu nghiệp vụ cho phép bỏ qua một command bị từ chối và tiếp tục stream, có thể chuyển lỗi thành một CommandResult thất bại; nếu không, phát lỗi để kết thúc channel. Chính sách phải rõ ràng để tránh tiếp tục thực thi những command sau một lỗi bảo mật.
+In this example, each command checks the principal and resource permissions before execution. If business rules allow skipping a denied command and continuing the stream, the error can be converted into a failed `CommandResult`; otherwise, emit an error to terminate the channel. The policy must be explicit to avoid continuing to execute commands after a security error.
 
-Với một channel, danh tính được xác định ở request mở stream. Nếu nhiều người dùng cùng sử dụng một kết nối, mỗi channel nên gắn với một identity rõ ràng. Không gom command của nhiều người dùng vào cùng channel rồi dựa vào metadata của frame mở đầu để xác định quyền cho tất cả.
+For a channel, the identity is established on the stream-opening request. If multiple users share one connection, each channel should be bound to a clear identity. Do not mix commands from multiple users into the same channel and rely on the opening frame's metadata to determine permissions for all of them.
 
-## 8. Token hết hạn, logout và thu hồi quyền
+## 8. Token Expiration, Logout, and Permission Revocation
 
-Kết nối dài hạn có thể tồn tại lâu hơn access token hoặc phiên đăng nhập. Một token hợp lệ khi SETUP không có nghĩa nó sẽ luôn hợp lệ trong suốt đời socket.
+A long-lived connection can outlive an access token or login session. A token valid at SETUP does not mean it will remain valid throughout the socket's lifetime.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- Access token hết hạn trong khi request-stream vẫn phát dữ liệu.
-- Người dùng logout nhưng subscription vẫn mở.
-- Role bị thu hồi trong lúc channel đang nhận command.
-- Tenant bị khóa nhưng client vẫn giữ connection.
-- Service identity bị rotate hoặc chứng thư bị thu hồi.
+- The access token expires while a request-stream is still emitting data.
+- The user logs out while a subscription remains open.
+- A role is revoked while a channel is actively receiving commands.
+- A tenant is suspended while the client retains its connection.
+- A service identity is rotated or a certificate is revoked.
 
-Thiết kế cần có chính sách rõ ràng:
+The design needs clear policies:
 
-1. Xác định token hết hạn thì request mới bị từ chối hay session bị đóng.
-2. Theo dõi logout và sự kiện thu hồi credential.
-3. Revalidate identity/authorization theo chu kỳ hoặc trước thao tác nhạy cảm.
-4. Hủy stream và subscription đang phát dữ liệu mà principal không còn quyền.
-5. Đóng connection khi identity bị thu hồi hoặc session hết hạn theo chính sách.
-6. Cấp token mới và thiết lập lại session khi cần.
+1. Define whether an expired token rejects new requests or closes the session.
+2. Track logout and credential revocation events.
+3. Revalidate identity/authorization periodically or before sensitive operations.
+4. Cancel streams and subscriptions emitting data that the principal is no longer allowed to view.
+5. Close the connection when the identity is revoked or the session expires per policy.
+6. Issue a new token and re-establish the session when needed.
 
-Không nên giả định Spring Security tự động kiểm tra lại JWT ở mọi phần tử của một Flux đã mở. Việc xác thực token diễn ra theo điểm tích hợp security; nếu cần thu hồi ngay, phải có cơ chế phát hiện và dừng các stream đang hoạt động.
+Do not assume Spring Security automatically re-validates the JWT on every element of an already open `Flux`. Token validation occurs at security integration points; if immediate revocation is required, there must be a mechanism to detect it and stop active streams.
 
-## 9. TLS, mTLS và bảo vệ transport
+## 9. TLS, mTLS, and Transport Protection
 
-RSocket qua TCP cần TLS khi đi qua mạng không tin cậy. Nếu dùng WebSocket, dùng WSS để bảo vệ HTTP handshake và dữ liệu WebSocket sau đó.
+RSocket over TCP requires TLS when traversing untrusted networks. If using WebSocket, use WSS to protect the HTTP handshake and subsequent WebSocket data.
 
-TLS bảo vệ tính bí mật và toàn vẹn dữ liệu trên từng chặng TLS. Nó không thay thế authentication ở tầng ứng dụng và không quyết định user có quyền gọi route nào.
+TLS protects data confidentiality and integrity on each TLS hop. It does not replace application-layer authentication and does not determine which routes a user is authorized to call.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Xác minh certificate của server ở client; không tắt hostname verification.
-- Dùng mTLS khi cần xác thực service ở cả hai đầu.
-- Quản lý vòng đời certificate, rotation và revocation.
-- Nếu TLS kết thúc ở proxy/load balancer, bảo vệ cả chặng proxy đến RSocket server.
-- Không gửi credential qua TCP hoặc WebSocket không mã hóa trong môi trường production.
-- Giới hạn cipher/protocol theo chính sách TLS của tổ chức.
+- Verify the server certificate on the client; do not disable hostname verification.
+- Use mTLS when service authentication is required at both ends.
+- Manage certificate lifecycle, rotation, and revocation.
+- If TLS terminates at a proxy/load balancer, protect the hop from the proxy to the RSocket server as well.
+- Never send credentials over unencrypted TCP or WebSocket in production environments.
+- Restrict ciphers/protocols according to the organization's TLS policy.
 
-mTLS phù hợp để xác định service identity giữa các workload. JWT hoặc cơ chế authentication RSocket vẫn có thể cần thiết để xác định user, scope và quyền nghiệp vụ bên trong service.
+mTLS is suitable for establishing service identity between workloads. JWT or RSocket authentication mechanisms may still be required to identify users, scopes, and business permissions inside the service.
 
-## 10. Rủi ro riêng khi dùng WebSocket từ trình duyệt
+## 10. Specific Risks When Using WebSocket from Browsers
 
-Khi RSocket chạy trên WebSocket, handshake ban đầu đi qua HTTP. Nếu browser tự động gửi cookie phiên, trang web độc hại có thể tìm cách mở kết nối WebSocket đến server bằng phiên đã đăng nhập của nạn nhân. Đây là nhóm rủi ro Cross-Site WebSocket Hijacking (CSWSH).
+When RSocket runs over WebSocket, the initial handshake goes over HTTP. If the browser automatically sends session cookies, a malicious web page can attempt to open a WebSocket connection to the server using the victim's logged-in session. This is the Cross-Site WebSocket Hijacking (CSWSH) risk category.
 
-Biện pháp cần có:
+Required mitigations:
 
-- Chỉ cho phép Origin nằm trong allowlist cụ thể.
-- Không dùng wildcard hoặc kiểm tra substring lỏng lẻo.
-- Kết hợp SameSite cookie và CSRF protection theo mô hình xác thực.
-- Xác thực peer trước khi gửi dữ liệu được bảo vệ.
-- Đóng connection khi logout hoặc session hết hạn.
-- Không đưa token vào URL query string vì URL có thể xuất hiện trong access log.
-- Không ghi token hoặc cookie vào log handshake.
+- Only allow `Origin` values in a specific allowlist.
+- Do not use wildcards or loose substring checks.
+- Combine `SameSite` cookies and CSRF protection according to the authentication model.
+- Authenticate the peer before sending protected data.
+- Close the connection upon logout or session expiration.
+- Do not put tokens in URL query strings because URLs can appear in access logs.
+- Do not log tokens or cookies in handshake logs.
 
-Origin validation áp dụng cho WebSocket browser handshake; nó không thay thế RSocket authentication và không áp dụng theo cùng cách cho TCP transport thuần. Với TCP service-to-service, cần dựa vào TLS/mTLS và cơ chế identity tương ứng.
+Origin validation applies to the WebSocket browser handshake; it does not replace RSocket authentication and does not apply in the same way to pure TCP transport. For service-to-service TCP, rely on TLS/mTLS and corresponding identity mechanisms.
 
-## 11. Input validation và deserialization
+## 11. Input Validation and Deserialization
 
-Mọi data và metadata từ peer đều là input không tin cậy, kể cả khi peer đã xác thực. Một client hợp lệ vẫn có thể bị xâm nhập hoặc gửi dữ liệu lỗi.
+All data and metadata from a peer are untrusted input, even when the peer is authenticated. A legitimate client can still be compromised or send malformed data.
 
-Các rủi ro:
+Risks include:
 
-- Payload chứa field ngoài schema hoặc kiểu dữ liệu không mong đợi.
-- JSON quá sâu, collection quá lớn hoặc chuỗi cực dài.
-- MIME type lạ khiến decoder xử lý sai hoặc thất bại.
-- Dữ liệu chứa SQL injection, command injection hoặc biểu thức nguy hiểm.
-- Byte payload được diễn giải nhầm thành loại file hoặc binary format khác.
-- Metadata chứa tenant ID hoặc role giả mạo.
+- Payloads containing out-of-schema fields or unexpected data types.
+- Deeply nested JSON, oversized collections, or extremely long strings.
+- Unexpected MIME types causing decoders to misbehave or fail.
+- Data containing SQL injection, command injection, or dangerous expressions.
+- Byte payloads misinterpreted as a different file type or binary format.
+- Metadata containing spoofed tenant IDs or roles.
 
-Biện pháp:
+Mitigations:
 
-- Chỉ đăng ký codec cần thiết và tránh Java native serialization cho dữ liệu không tin cậy.
-- Validate DTO bằng Bean Validation và kiểm tra domain.
-- Giới hạn kích thước payload và metadata trước khi decode sâu.
-- Giới hạn số phần tử trong collection, độ sâu cấu trúc và độ dài chuỗi.
-- Kiểm tra enum, ID, range và trạng thái nghiệp vụ bằng allowlist.
-- Dùng prepared statement hoặc API an toàn cho truy vấn database.
-- Với binary upload, xác minh loại nội dung bằng chữ ký file và quét nếu nghiệp vụ yêu cầu.
-- Chuẩn hóa lỗi để không trả stack trace hoặc thông tin nội bộ.
+- Register only necessary codecs and avoid Java native serialization for untrusted data.
+- Validate DTOs with Bean Validation and domain checks.
+- Limit payload and metadata sizes before deep decoding.
+- Limit the number of collection elements, nesting depth, and string lengths.
+- Validate enums, IDs, ranges, and business states using allowlists.
+- Use prepared statements or safe APIs for database queries.
+- For binary uploads, verify content type via file signatures and scan if required by business rules.
+- Standardize errors so stack traces or internal details are never returned.
 
-Validation ở client chỉ giúp phát hiện lỗi sớm; server luôn phải validate lại.
+Client-side validation only helps catch errors early; the server must always revalidate.
 
-## 12. DoS và cạn tài nguyên trên kết nối dài hạn
+## 12. DoS and Resource Exhaustion on Long-Lived Connections
 
-Một attacker không cần gửi payload độc hại để gây gián đoạn. Chỉ cần mở nhiều kết nối, tạo nhiều stream hoặc khiến consumer xử lý chậm cũng có thể làm cạn tài nguyên.
+An attacker does not need to send malicious payloads to cause disruption. Simply opening many connections, creating many streams, or causing slow consumption can exhaust resources.
 
-| Bề mặt | Hành vi lạm dụng | Kiểm soát |
+| Surface | Abusive Behavior | Controls |
 |---|---|---|
-| Connection | Mở nhiều socket hoặc giữ socket idle | Connection quota theo IP/principal, handshake timeout, idle policy |
-| Stream | Mở nhiều request-stream/channel | Giới hạn active stream theo connection và principal |
-| Payload | Gửi frame/data/metadata lớn | Max frame size, payload size và metadata size |
-| Producer | Phát nhanh hơn consumer | Demand, bounded buffer, giới hạn concurrency |
-| Consumer | Không đọc hoặc xử lý rất chậm | Timeout, cancellation, slow-consumer policy |
-| CPU | Gửi JSON sâu, deserialize tốn kém | Giới hạn độ sâu, kích thước và rate |
-| Downstream | Mở quá nhiều truy vấn/command | Bulkhead, connection pool limit, concurrency cap |
+| Connection | Opening many sockets or holding idle sockets | Connection quotas per IP/principal, handshake timeout, idle policy |
+| Stream | Opening many request-streams/channels | Active stream limits per connection and principal |
+| Payload | Sending large frames/data/metadata | Max frame size, payload size, and metadata size |
+| Producer | Emitting faster than the consumer | Demand, bounded buffers, concurrency limits |
+| Consumer | Not reading or processing very slowly | Timeouts, cancellation, slow-consumer policy |
+| CPU | Sending deep JSON, expensive deserialization | Depth, size, and rate limits |
+| Downstream | Opening too many queries/commands | Bulkheads, connection pool limits, concurrency caps |
 
-Backpressure giúp producer không phát vượt demand đã cấp. Nhưng demand đếm số message, không đếm byte; một payload đơn lẻ vẫn có thể rất lớn. Một client độc hại cũng có thể yêu cầu lượng demand rất lớn. Vì vậy backpressure không thay thế rate limit, payload size limit hay resource quota.
+Backpressure prevents a producer from emitting beyond the granted demand. However, demand counts messages, not bytes; a single payload can still be huge. A malicious client can also request a huge demand. Therefore, backpressure does not replace rate limits, payload size limits, or resource quotas.
 
-Dùng bounded queue và giới hạn concurrency cho các operator như flatMap. Tránh buffer không giới hạn trong pipeline realtime. Khi vượt ngưỡng, từ chối request hoặc hủy stream theo chính sách đã định thay vì để bộ nhớ tăng vô hạn.
+Use bounded queues and cap concurrency for operators like `flatMap`. Avoid unbounded buffers in realtime pipelines. When thresholds are exceeded, reject requests or cancel streams per defined policy rather than letting memory grow without bound.
 
-## 13. Cancellation, timeout và vòng đời subscription
+## 13. Cancellation, Timeouts, and Subscription Lifecycle
 
-Client có thể hủy stream khi đóng màn hình hoặc không còn cần dữ liệu. Server phải phản ứng với cancellation để dừng database cursor, listener, timer và tác vụ downstream.
+Clients can cancel streams when closing a screen or when data is no longer needed. The server must react to cancellation to stop database cursors, listeners, timers, and downstream tasks.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Timeout áp dụng cho lúc thiết lập connection, từng request hay toàn bộ stream?
-- Stream không phát dữ liệu trong bao lâu thì bị đóng?
-- Cancellation có dừng công việc downstream hay chỉ ngừng gửi response?
-- Nếu channel bị hủy giữa lúc thực hiện command, giao dịch nghiệp vụ có được rollback không?
-- Ai dọn buffer và subscription khi transport đóng?
+- Do timeouts apply to connection setup, individual requests, or the entire stream?
+- How long can a stream go without emitting data before being closed?
+- Does cancellation stop downstream work or merely stop sending responses?
+- If a channel is cancelled mid-command, is the business transaction rolled back?
+- Who cleans up buffers and subscriptions when the transport closes?
 
-Cancellation ở giao thức không đồng nghĩa nghiệp vụ đã rollback. Một command có thể đã được commit trước khi client hủy hoặc mất kết nối. Các thao tác ghi cần idempotency key và trạng thái kết quả có thể truy vấn lại.
+Protocol-level cancellation does not mean business rollback has occurred. A command may already have been committed before the client cancelled or lost connection. Write operations need idempotency keys and queryable result states.
 
-Dùng timeout phù hợp cho từng dependency, idle stream và toàn bộ phiên. Không nhầm KEEPALIVE với authorization hoặc session expiry: keepalive giúp phát hiện peer không còn phản hồi, nhưng không xác định người dùng còn quyền truy cập hay không.
+Use appropriate timeouts for each dependency, idle stream, and overall session. Do not confuse `KEEPALIVE` with authorization or session expiry: keepalive detects an unresponsive peer, but does not determine whether the user still has access rights.
 
-## 14. Resume, reconnect và phát lại dữ liệu
+## 14. Resume, Reconnect, and Data Replay
 
-Nếu ứng dụng bật RSocket Resumption, hai peer có thể tiếp tục một session sau gián đoạn khi trạng thái phục hồi còn hiệu lực. Điều này hữu ích cho realtime nhưng tạo thêm câu hỏi về trạng thái và replay.
+If the application enables RSocket Resumption, peers can resume a session after an interruption while the recovery state remains valid. This is useful for realtime systems but introduces additional questions around state and replay.
 
-Cần xác định:
+Must be defined:
 
-- Resume state được giữ ở đâu và trong bao lâu.
-- Session có được gắn với đúng principal/tenant ban đầu không.
-- Khi token hết hạn hoặc bị thu hồi, resume có bị từ chối không.
-- Stream đang chạy được khôi phục từ vị trí nào.
-- Ứng dụng xử lý thế nào nếu một event hoặc command được gửi lại.
-- Cursor/sequence có được kiểm tra để tránh bỏ sót hoặc xử lý trùng không.
+- Where resume state is stored and for how long.
+- Whether the session remains bound to the exact original principal/tenant.
+- Whether resume is rejected when a token expires or is revoked.
+- From which position an active stream is restored.
+- How the application handles an event or command being re-sent.
+- Whether cursors/sequences are checked to prevent gaps or duplicate processing.
 
-Không dựa vào transport resume để bảo đảm nghiệp vụ exactly-once. Dùng event ID, idempotency key, sequence number hoặc cursor bền vững ở tầng ứng dụng. Khi identity không còn hợp lệ, phải đóng hoặc từ chối resume theo chính sách, không tiếp tục phiên cũ chỉ vì transport có thể khôi phục.
+Do not rely on transport resume to guarantee business-level exactly-once semantics. Use event IDs, idempotency keys, sequence numbers, or durable cursors at the application layer. When an identity is no longer valid, close or reject resume per policy; do not continue an old session merely because the transport can recover.
 
-## 15. Bảo vệ dữ liệu outbound và request ngược
+## 15. Protecting Outbound Data and Reverse Requests
 
-Với RSocket, server có thể gửi request tới client hoặc downstream peer trên kết nối hiện có. Điều đó có nghĩa:
+With RSocket, the server can send requests to a client or downstream peer over an existing connection. This means:
 
-- Client cần xác thực request ngược từ server theo trust policy.
-- Server cần giới hạn route mà peer được phép gọi ngược.
-- Response stream chỉ được chứa bản ghi thuộc phạm vi quyền của subscriber.
-- Không phát dữ liệu của tenant khác chỉ vì subscription ban đầu hợp lệ.
-- Service downstream phải được xác thực, không tin mọi peer nội bộ.
-- Mỗi hướng cần có timeout, concurrency và quota riêng.
+- The client must authenticate reverse requests from the server per trust policy.
+- The server should restrict which routes a peer is allowed to invoke in reverse.
+- Response streams must only contain records within the subscriber's permission scope.
+- Do not emit another tenant's data merely because the initial subscription was valid.
+- Downstream services must be authenticated; do not trust every internal peer.
+- Each direction needs its own timeouts, concurrency limits, and quotas.
 
-Nếu một client được quyền subscribe telemetry của thiết bị A, server phải kiểm tra thiết bị A thuộc tenant mà principal được phép truy cập. Không lấy deviceId từ payload rồi phát dữ liệu mà bỏ qua kiểm tra ownership.
+If a client is authorized to subscribe to telemetry for device A, the server must verify device A belongs to a tenant the principal is allowed to access. Do not take `deviceId` from the payload and stream data while skipping ownership checks.
 
-## 16. Logging, audit và phát hiện bất thường
+## 16. Logging, Auditing, and Anomaly Detection
 
-Log HTTP handshake đơn thuần không đủ để điều tra một phiên RSocket kéo dài. Cần ghi nhận cả vòng đời connection và hoạt động message, nhưng không lưu toàn bộ payload nhạy cảm.
+Plain HTTP handshake logs are insufficient to investigate a long-lived RSocket session. Both connection lifecycle and message activity must be recorded, without storing full sensitive payloads.
 
-Trường nên ghi:
+Fields to log:
 
 - Connection/session ID.
-- Principal hoặc service identity đã xác thực.
-- Route, interaction model và Stream ID.
-- Thời điểm mở, đóng, reconnect, resume và cancellation.
-- Quyết định authentication/authorization và lý do từ chối ở dạng mã.
-- Kích thước payload/metadata, số message và thời gian xử lý.
-- Rate limit, quota, timeout, protocol error và downstream failure.
-- Correlation ID hoặc trace ID do hệ thống tạo/đã xác thực.
+- Authenticated principal or service identity.
+- Route, interaction model, and Stream ID.
+- Timestamps for open, close, reconnect, resume, and cancellation.
+- Authentication/authorization decisions and denial reasons as safe codes.
+- Payload/metadata sizes, message counts, and processing duration.
+- Rate limits, quotas, timeouts, protocol errors, and downstream failures.
+- System-generated/validated correlation ID or trace ID.
 
-Không ghi access token, password, cookie, session secret hoặc nội dung message chứa dữ liệu nhạy cảm. Trace ID do client gửi chỉ nên dùng để tương quan sau khi validate; không dùng nó làm bằng chứng danh tính.
+Do not log access tokens, passwords, cookies, session secrets, or message contents with sensitive data. Client-sent trace IDs should only be used for correlation after validation; never use them as proof of identity.
 
-Metric và alert nên bao gồm số connection đang mở, active stream theo principal, số lần auth thất bại, route bị từ chối, payload size distribution, queue depth, direct memory, số cancellation và reconnect/resume thất bại.
+Metrics and alerts should include open connections, active streams per principal, authentication failures, denied routes, payload size distribution, queue depth, direct memory, cancellation counts, and failed reconnect/resume attempts.
 
-## 17. Kiểm thử mô hình đe dọa
+## 17. Testing the Threat Model
 
-Kiểm thử cần bao gồm tình huống bình thường và các nhánh lỗi trong vòng đời kết nối.
+Testing must cover both normal scenarios and failure branches across the connection lifecycle.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| SETUP không có credential | Kết nối bị từ chối nếu policy yêu cầu xác thực |
-| JWT hết hạn | Request mới bị từ chối; stream/session cũ được xử lý theo chính sách expiry |
-| User logout | Các stream liên quan bị hủy hoặc connection bị đóng |
-| Token của user A dùng cho request của user B | Không thể truy cập tài nguyên của B |
-| Route không có scope | Authorization từ chối request |
-| Channel gửi command trái quyền ở phần tử thứ hai | Command trái quyền không được thực thi |
-| Tenant ID giả trong metadata | Server dùng identity đã xác thực và từ chối tenant không thuộc quyền |
-| WebSocket từ Origin lạ | Handshake bị từ chối |
-| Nhiều connection/stream vượt quota | Server từ chối hoặc đóng theo giới hạn |
-| Payload hoặc metadata quá lớn | Bị từ chối trước khi tiêu tốn tài nguyên quá mức |
-| Consumer chậm | Queue vẫn hữu hạn; producer bị điều tiết hoặc stream bị timeout |
-| Hủy channel khi command đang chạy | Tài nguyên được cleanup; trạng thái nghiệp vụ được xác định rõ |
-| Resume sau khi token bị thu hồi | Session không được tiếp tục bằng identity đã bị thu hồi |
-| Client gửi event trùng sau reconnect | Idempotency/dedup ngăn tác dụng phụ lặp |
+| SETUP without credentials | Connection rejected if policy requires authentication |
+| Expired JWT | New requests rejected; existing streams/sessions handled per expiry policy |
+| User logout | Associated streams cancelled or connection closed |
+| User A's token used for User B's request | Cannot access B's resources |
+| Route without required scope | Authorization denies request |
+| Channel sends unauthorized command on second element | Unauthorized command is not executed |
+| Spoofed Tenant ID in metadata | Server uses authenticated identity and denies unauthorized tenant |
+| WebSocket from unknown Origin | Handshake rejected |
+| Connections/streams exceed quota | Server rejects or closes per limits |
+| Oversized payload or metadata | Rejected before consuming excessive resources |
+| Slow consumer | Queue remains bounded; producer throttled or stream timed out |
+| Cancel channel while command is running | Resources cleaned up; business state clearly defined |
+| Resume after token revocation | Session cannot resume with revoked identity |
+| Client sends duplicate events after reconnect | Idempotency/dedup prevents duplicate side effects |
 
-Nên có integration test qua TCP và WebSocket thật, kiểm thử Spring Security interceptor, domain authorization cho từng command và kiểm thử tải với nhiều stream đồng thời. Security test không chỉ kiểm tra route mở được hay không; phải xác minh dữ liệu outbound cũng bị giới hạn theo principal.
+Have integration tests over real TCP and WebSocket, testing the Spring Security interceptor, per-command domain authorization, and load tests with many concurrent streams. Security tests must not only check whether a route opens; they must verify that outbound data is also scoped to the principal.
 
-## 18. Quy trình threat modeling cho một route mới
+## 18. Threat Modeling Process for a New Route
 
-Khi thêm route hoặc channel mới, nhóm phát triển có thể dùng quy trình sau:
+When adding a new route or channel, the development team can use the following process:
 
-1. **Mô tả dữ liệu:** route nhận data gì, metadata nào, response chứa dữ liệu gì.
-2. **Xác định principal:** ai mở connection, ai gửi request và ai nhận response.
-3. **Xác định trust boundary:** transport, proxy, server, downstream và tenant boundary.
-4. **Liệt kê hành động:** route chỉ đọc, ghi, subscribe hay điều khiển thiết bị.
-5. **Đặt rule authorization:** scope ở route, quyền trên tài nguyên và kiểm tra từng command trong channel.
-6. **Đặt giới hạn:** payload bytes, metadata bytes, active stream, rate, concurrency và timeout.
-7. **Xử lý vòng đời:** token expiry, logout, cancellation, reconnect, resume và shutdown.
-8. **Định nghĩa audit:** correlation, principal, route, Stream ID, quyết định và mã lỗi.
-9. **Viết abuse case:** giả mạo, vượt tenant, flood, replay, injection và slow consumer.
-10. **Kiểm thử trước phát hành:** cả success path, negative path và tải đồng thời.
+1. **Describe data:** what data the route accepts, which metadata it uses, and what data the response contains.
+2. **Identify principals:** who opens the connection, who sends the request, and who receives the response.
+3. **Identify trust boundaries:** transport, proxy, server, downstream, and tenant boundaries.
+4. **List actions:** whether the route only reads, writes, subscribes, or controls devices.
+5. **Define authorization rules:** route scopes, resource permissions, and per-command checks inside channels.
+6. **Set limits:** payload bytes, metadata bytes, active streams, rate, concurrency, and timeouts.
+7. **Handle lifecycle:** token expiry, logout, cancellation, reconnect, resume, and shutdown.
+8. **Define auditing:** correlation, principal, route, Stream ID, decision, and error codes.
+9. **Write abuse cases:** spoofing, cross-tenant access, flooding, replay, injection, and slow consumers.
+10. **Test before release:** success paths, negative paths, and concurrent load.
 
-Không nên xem checklist là thủ tục giấy tờ. Mỗi quyết định cần gắn với route, code path hoặc cấu hình cụ thể để có thể kiểm tra lại.
+Do not treat the checklist as paperwork. Each decision should map to a specific route, code path, or configuration so it can be audited later.
 
-## 19. Checklist bảo mật cho kết nối RSocket dài hạn
+## 19. Security Checklist for Long-Lived RSocket Connections
 
-- Dùng TLS cho TCP hoặc WSS cho WebSocket trên mạng không tin cậy.
-- Xác thực peer ở SETUP, request hoặc cả hai theo mô hình identity.
-- Không dùng một principal của người dùng cho connection chia sẻ nhiều user.
-- Đặt authorization theo route và quyền trên tài nguyên.
-- Kiểm tra từng command trong request-channel.
-- Kiểm tra dữ liệu outbound theo tenant và quyền subscriber.
-- Revalidate khi token hết hạn, logout hoặc quyền bị thu hồi.
-- Đóng connection và hủy stream khi identity không còn hợp lệ.
-- Validate Origin khi dùng WebSocket từ browser.
-- Giới hạn connection, stream, payload, metadata, rate và concurrency.
-- Dùng bounded buffer và xử lý slow consumer.
-- Có idempotency/cursor cho reconnect và resume.
-- Không log token, credential hoặc payload nhạy cảm.
-- Có audit/metric cho auth, authorization, cancellation và reconnect.
-- Kiểm thử các nhánh bị từ chối và tải cao.
+- Use TLS for TCP or WSS for WebSocket over untrusted networks.
+- Authenticate peers at SETUP, per request, or both depending on the identity model.
+- Do not use a single user principal on a connection shared by multiple users.
+- Enforce route-level authorization and resource-level permissions.
+- Validate every command inside `request-channel`.
+- Filter outbound data by tenant and subscriber permissions.
+- Revalidate upon token expiration, logout, or permission revocation.
+- Close connections and cancel streams when identities become invalid.
+- Validate `Origin` when using WebSocket from browsers.
+- Cap connections, streams, payloads, metadata, rates, and concurrency.
+- Use bounded buffers and handle slow consumers.
+- Enforce idempotency/cursors for reconnect and resume.
+- Never log tokens, credentials, or sensitive payloads.
+- Have auditing/metrics for auth, authorization, cancellation, and reconnects.
+- Test denial branches and high load.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Mô hình đe dọa của RSocket phải xét đến kết nối dài hạn, multiplex nhiều stream và dữ liệu hai chiều. Xác thực lúc SETUP có thể phù hợp với connection một người dùng; kết nối chia sẻ nhiều người dùng cần nhận diện từng request. Authorization theo route giúp bảo vệ lúc mở interaction, nhưng request-channel còn cần kiểm tra quyền trên từng command và dữ liệu được phát về.
+An RSocket threat model must account for long-lived connections, multiplexed streams, and bidirectional data. Authentication at SETUP may fit single-user connections; connections shared across multiple users require per-request identification. Route authorization protects interaction initiation, while `request-channel` also needs permission checks on every command and emitted data item.
 
-Bảo vệ hệ thống bằng nhiều lớp: TLS/mTLS, authentication, authorization, validation, quota, backpressure, timeout, cancellation cleanup, idempotency, audit và kiểm thử. Đặc biệt, cần có chính sách cho token expiry, logout, thu hồi quyền và resume để một session cũ không tiếp tục truy cập dữ liệu sau khi danh tính hoặc quyền đã thay đổi.
+Protect the system in layers: TLS/mTLS, authentication, authorization, validation, quotas, backpressure, timeouts, cancellation cleanup, idempotency, auditing, and testing. In particular, maintain explicit policies for token expiry, logout, permission revocation, and resume so an old session does not continue accessing data after identity or permissions have changed.
 
-Tài liệu tham khảo:
+References:
 - [Spring Security Reference – RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [Spring Framework Reference – RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [OWASP WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html)
-

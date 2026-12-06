@@ -1,20 +1,20 @@
-# Giữ câu lệnh dễ đọc và tránh phụ thuộc ngầm vào thứ tự cột
+# Keeping Statements Readable and Avoiding Implicit Column-Order Dependencies
 
-Trong MYBATIS, lập trình viên chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về đối tượng Java. Sự chủ động này giúp kiểm soát truy vấn, nhưng cũng đặt trách nhiệm giữ câu lệnh rõ ràng và ổn định lên Mapper. Một câu lệnh chạy đúng hôm nay vẫn có thể trở nên khó bảo trì nếu ý nghĩa của nó phụ thuộc vào thứ tự cột trong bảng, vị trí của các giá trị hoặc những quy tắc ánh xạ không được nhìn thấy tại nơi sử dụng.
+In MYBATIS, developers explicitly write SQL and declare how parameters and results map to Java objects. This control keeps queries transparent, yet also places responsibility on the Mapper to keep statements clear and stable. A statement that works today can become hard to maintain if its meaning depends on table column order, value positions, or mapping rules invisible at the point of use.
 
-Bài học thuộc chương **Câu lệnh CRUD**, tập trung vào cách viết `SELECT`, `INSERT`, `UPDATE`, `DELETE` dễ đọc trong MyBatis, đặt tên cột rõ ràng và thể hiện quan hệ giữa cột SQL với thuộc tính Java. Những nguyên tắc này cũng tạo nền tảng để dùng SQL động, giao dịch, batch và tích hợp Spring Boot mà vẫn giữ hợp đồng dữ liệu nhất quán.
+This lesson belongs to the **CRUD Statements** chapter and focuses on writing readable `SELECT`, `INSERT`, `UPDATE`, and `DELETE` statements in MyBatis, naming columns clearly, and expressing the relationship between SQL columns and Java properties. These principles also provide the basis for dynamic SQL, transactions, batching, and Spring Boot integration while keeping data contracts consistent.
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Objectives and Problem Statement
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thứ tự cột của bảng, thứ tự cột trong tập kết quả và thứ tự giá trị trong `INSERT`.
-- Viết danh sách cột tường minh để thể hiện dữ liệu cần đọc hoặc ghi.
-- Dùng alias và `resultMap` để làm rõ quan hệ giữa kết quả SQL và đối tượng Java.
-- Tách đúng phần SQL cần tái sử dụng mà không làm Mapper khó lần theo.
-- Nhận biết thay đổi schema có thể ảnh hưởng đến các câu lệnh hiện có.
+- Distinguish table column order, result-set column order, and value order in `INSERT`.
+- Write explicit column lists to express the data being read or written.
+- Use aliases and `resultMap` to clarify the relationship between SQL results and Java objects.
+- Extract reusable SQL fragments appropriately without making Mappers hard to trace.
+- Recognize how schema changes can affect existing statements.
 
-Xét một bảng lưu tài khoản:
+Consider an account table:
 
 ```sql
 CREATE TABLE user_account (
@@ -25,9 +25,9 @@ CREATE TABLE user_account (
 );
 ```
 
-Cú pháp cột tự sinh trong ví dụ là kiểu identity; khi dùng hệ quản trị khác, cần điều chỉnh DDL và cách lấy khóa sinh tự động tương ứng. Các nguyên tắc về danh sách cột vẫn giữ nguyên.
+The auto-generated column syntax in this example is identity-based; when using another database engine, adapt the DDL and corresponding generated-key retrieval. The principles for explicit column lists remain unchanged.
 
-Hai câu SQL sau đều ngắn nhưng che giấu thông tin quan trọng:
+Both SQL statements below are short, yet hide important details:
 
 ```sql
 SELECT * FROM user_account WHERE id = ?;
@@ -35,9 +35,9 @@ SELECT * FROM user_account WHERE id = ?;
 INSERT INTO user_account VALUES (?, ?, ?, ?);
 ```
 
-Với câu đầu, người đọc chưa biết ứng dụng thực sự cần những cột nào. Với câu sau, phải biết cấu trúc và thứ tự cột của bảng mới hiểu từng giá trị được ghi vào đâu; câu lệnh còn buộc người viết xử lý cả cột identity theo quy tắc của cơ sở dữ liệu.
+With the first, readers cannot tell which columns the application actually needs. With the second, you must know the table's structure and column order to understand where each value goes; the statement also forces writers to handle the identity column according to database rules.
 
-Viết rõ danh sách cột làm hợp đồng dữ liệu hiện ngay trong SQL:
+Writing explicit column lists puts the data contract right inside the SQL:
 
 ```sql
 SELECT
@@ -60,43 +60,43 @@ VALUES (
 );
 ```
 
-Độ dài tăng lên đổi lấy khả năng đọc, kiểm tra thay đổi và bảo trì khi schema tiến hóa.
+The extra length buys readability, change-review clarity, and resilience as schemas evolve.
 
-## 2. Có những loại thứ tự nào?
+## 2. What Kinds of Ordering Exist?
 
-Không nên gom mọi vấn đề về “thứ tự cột” thành một vấn đề duy nhất.
+Do not lump every "column order" issue into a single problem.
 
-| Vị trí | Điều thực sự quyết định ý nghĩa | Cách làm rõ |
+| Place | What Actually Determines Meaning | How to Make It Clear |
 | --- | --- | --- |
-| Cấu trúc bảng | Danh sách cột của bảng và quy tắc SQL của cơ sở dữ liệu | Không dựa vào danh sách ngầm của bảng trong `INSERT` |
-| Phép chiếu `SELECT` | Những biểu thức được chọn và tên/nhãn cột trả về | Liệt kê cột, đặt alias nhất quán |
-| `INSERT ... VALUES` | Vị trí từng giá trị tương ứng với vị trí cột đích | Viết cả danh sách cột và danh sách giá trị |
-| `INSERT ... SELECT` | Vị trí biểu thức nguồn tương ứng với cột đích | Viết rõ danh sách ở cả hai phía |
-| Ánh xạ kết quả sang Java | Quy tắc ánh xạ được cấu hình trong MyBatis | Dùng tên cột, alias hoặc `resultMap` rõ ràng |
-| Điều kiện và phép gán | Cột nào nhận tham số nào, điều kiện nào giới hạn dữ liệu | Dùng tên thuộc tính có nghĩa trong `#{...}` |
+| Table definition | Table's column list and database SQL rules | Do not rely on implicit table order in `INSERT` |
+| `SELECT` projection | Selected expressions and returned column names/labels | List columns explicitly; use consistent aliases |
+| `INSERT ... VALUES` | Position of each value matching target column position | Write both the column list and the value list |
+| `INSERT ... SELECT` | Position of source expressions matching target columns | Write explicit lists on both sides |
+| Mapping results to Java | Mapping rules configured in MyBatis | Use explicit column names, aliases, or `resultMap` |
+| Conditions and assignments | Which column receives which parameter; which condition scopes data | Use meaningful property names in `#{...}` |
 
-### 2.1. MyBatis không mặc định ghép thuộc tính theo vị trí khai báo trong lớp
+### 2.1. MyBatis Does Not Map Properties by Declaration Position in a Class by Default
 
-Với ánh xạ thuộc tính thông thường, MyBatis dựa vào tên cột hoặc nhãn cột cùng quy tắc ánh xạ để tìm thuộc tính Java phù hợp. Không có quy tắc chung rằng “cột thứ nhất gán vào field thứ nhất của lớp”.
+In standard property mapping, MyBatis uses column names or column labels together with mapping rules to locate matching Java properties. There is no general rule that "column one goes to field one in the class."
 
-Ví dụ, khi đã có `resultMap` khai báo `column="email"` và `property="email"`, chuyển `email` từ vị trí thứ hai sang vị trí thứ ba trong `SELECT` không tự làm nó biến thành thuộc tính khác. Các nhãn cột phải còn đúng và không gây nhập nhằng.
+For example, once a `resultMap` declares `column="email"` and `property="email"`, moving `email` from the second position to the third in `SELECT` does not turn it into a different property. Column labels must still stay accurate and unambiguous.
 
-Điều này không có nghĩa mọi đoạn mã đọc kết quả đều độc lập với vị trí. Mã JDBC tùy chỉnh đọc `getString(2)`, một số cách dựng đối tượng qua constructor hoặc cách xử lý kết quả tự viết có thể mang giả định theo thứ tự. Cần đọc đúng hợp đồng của cơ chế đang dùng, thay vì suy rộng từ một ví dụ ánh xạ thuộc tính.
+This does not mean every piece of result-reading code is position-independent. Custom JDBC code calling `getString(2)`, certain constructor-based instantiation modes, or custom result handlers may carry positional assumptions. Read the contract of the exact mechanism in use rather than overgeneralizing from a single property-mapping example.
 
-### 2.2. Thứ tự vẫn có ý nghĩa trong `INSERT`
+### 2.2. Ordering Still Matters in `INSERT`
 
-Trong câu lệnh:
+In the statement:
 
 ```sql
 INSERT INTO user_account (email, display_name, status)
 VALUES (?, ?, ?);
 ```
 
-giá trị thứ nhất thuộc về `email`, thứ hai thuộc về `display_name`, thứ ba thuộc về `status`. Viết danh sách cột không xóa bỏ quan hệ theo vị trí; nó làm quan hệ ấy trở nên cục bộ, nhìn thấy được và độc lập với thứ tự khai báo các cột trong bảng.
+the first value belongs to `email`, the second to `display_name`, and the third to `status`. Writing the column list does not eliminate positional matching; it makes that pairing local, visible, and independent of column declaration order in the table.
 
-## 3. Một Mapper nhỏ làm hợp đồng dữ liệu
+## 3. A Small Mapper as a Data Contract
 
-Giả sử ứng dụng có hai kiểu dữ liệu Java: đối tượng đọc tài khoản và lệnh tạo tài khoản.
+Suppose the application has two Java types: an account read model and an account-creation command.
 
 ```java
 package com.example.account;
@@ -175,7 +175,7 @@ public class CreateAccountCommand {
 }
 ```
 
-Mapper thể hiện từng thao tác bằng tên có ý nghĩa:
+The Mapper expresses each operation with meaningful names:
 
 ```java
 package com.example.account;
@@ -197,15 +197,15 @@ public interface UserAccountMapper {
 }
 ```
 
-`@Param` đặt tên rõ cho các đối số, đặc biệt khi một phương thức có nhiều tham số. XML có thể dùng `#{id}`, `#{email}` thay vì những tên như `param1`, `param2` khó hiểu khi xem riêng câu lệnh.
+`@Param` gives clear names to arguments, especially when a method has multiple parameters. XML can use `#{id}` and `#{email}` instead of names like `param1`, `param2` that are hard to decipher when reading a statement in isolation.
 
-Các phương thức ghi trả về số dòng bị tác động để lớp gọi có thông tin xử lý kết quả. Trong ví dụ, `insert` không có nhiệm vụ gán khóa sinh tự động vào đối tượng lệnh; việc lấy khóa cần được khai báo riêng nếu ứng dụng có nhu cầu đó.
+Write methods return the affected row count so callers have information to handle outcomes. In this example, `insert` is not responsible for assigning an auto-generated key back onto the command object; key retrieval must be declared separately if the application needs it.
 
-## 4. `SELECT`: chọn rõ dữ liệu và ánh xạ theo tên
+## 4. `SELECT`: Selecting Data Explicitly and Mapping by Name
 
-### 4.1. Ánh xạ tường minh bằng `resultMap`
+### 4.1. Explicit Mapping with `resultMap`
 
-Một Mapper XML đầy đủ cho phần đọc có thể viết như sau:
+A complete Mapper XML for reading can be written as:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -237,17 +237,17 @@ Một Mapper XML đầy đủ cho phần đọc có thể viết như sau:
 </mapper>
 ```
 
-Các điểm đáng chú ý:
+Notable points:
 
-- `namespace` khớp tên đầy đủ của Mapper interface; `id` của câu lệnh khớp tên phương thức.
-- `column` là tên hoặc nhãn cột trong kết quả SQL; `property` là thuộc tính Java.
-- Alias bảng `ua` giúp đọc câu lệnh và tránh nhập nhằng khi thêm join.
-- `autoMapping="false"` làm ví dụ này chỉ ánh xạ các thuộc tính đã khai báo trong `resultMap`.
-- `#{id}` là tham số liên kết; MyBatis tạo placeholder phù hợp và truyền giá trị qua JDBC.
+- `namespace` matches the Mapper interface's fully qualified name; statement `id` matches the method name.
+- `column` is the column name or label in the SQL result; `property` is the Java property.
+- Table alias `ua` improves readability and prevents ambiguity when adding joins.
+- `autoMapping="false"` makes this example map only the properties declared in `resultMap`.
+- `#{id}` is a bound parameter; MyBatis produces a suitable placeholder and passes the value over JDBC.
 
-Ở đây không cần bật quy tắc đổi `snake_case` thành `camelCase` để ánh xạ `display_name` sang `displayName`, vì quan hệ này đã được khai báo tường minh.
+Here there is no need to turn on `snake_case`-to-`camelCase` conversion to map `display_name` to `displayName`, because the relationship is declared explicitly.
 
-Có thể sắp xếp lại danh sách `SELECT` mà vẫn giữ đúng ánh xạ:
+You can reorder the `SELECT` list and preserve exact mapping:
 
 ```sql
 SELECT
@@ -259,11 +259,11 @@ FROM user_account ua
 WHERE ua.id = ?;
 ```
 
-Tuy vậy, nên duy trì một thứ tự dễ đọc và ổn định, chẳng hạn khóa chính trước, các trường mô tả sau. Mục tiêu là giảm phụ thuộc vào vị trí, đồng thời giúp người đọc đối chiếu nhanh giữa SQL và `resultMap`.
+Even so, keep a readable, consistent order, such as primary key first followed by descriptive fields. The goal is to eliminate positional dependency while letting readers quickly cross-check SQL against `resultMap`.
 
-### 4.2. Khi dùng alias với ánh xạ tự động
+### 4.2. When Using Aliases with Auto-Mapping
 
-Với một DTO đơn giản, có thể dùng alias để làm nhãn cột khớp tên thuộc tính:
+For a simple DTO, aliases can make column labels match property names:
 
 ```xml
 <select id="findById"
@@ -278,31 +278,31 @@ Với một DTO đơn giản, có thể dùng alias để làm nhãn cột khớ
 </select>
 ```
 
-Đây là **phương án thay thế** cho câu `findById` dùng `resultMap` phía trên; không khai báo hai statement cùng `id` trong một namespace. Cách này dùng cơ chế ánh xạ tự động và cách lấy nhãn cột của cấu hình MyBatis/JDBC. Cần giữ cấu hình và cách viết alias nhất quán trong dự án.
+This is an **alternative** to the `findById` statement using `resultMap` above; do not declare two statements with the same `id` in one namespace. This approach relies on auto-mapping and column-label handling in MyBatis/JDBC configuration. Keep configuration and alias conventions consistent across the project.
 
-Nếu tên thuộc tính khác tên cột, phép nối phức tạp hoặc kết quả có nhiều tầng đối tượng, `resultMap` thường giúp hợp đồng ánh xạ rõ hơn. Việc chọn một cách cho toàn dự án không quan trọng bằng việc người bảo trì nhìn vào Mapper là hiểu cơ chế đang dùng.
+If property names differ from column names, joins are complex, or results span multiple object levels, `resultMap` usually clarifies the mapping contract better. Choosing a single style project-wide matters less than ensuring maintainers looking at a Mapper immediately understand which mechanism is in play.
 
-### 4.3. Vì sao hạn chế `SELECT *` trong Mapper nghiệp vụ?
+### 4.3. Why Limit `SELECT *` in Business Mappers?
 
-`SELECT *` khiến tập kết quả bị ràng buộc vào toàn bộ cột hiện có của bảng. Khi thêm một cột, kết quả truy vấn thay đổi dù Mapper chưa được sửa. Khi join, nhiều bảng có thể cùng có `id`, `status`, `created_at`, tạo nhãn cột trùng nhau.
+`SELECT *` ties the result set to every current column in the table. Adding a column alters query output even when the Mapper has not changed. In joins, multiple tables may share `id`, `status`, and `created_at`, producing duplicate column labels.
 
-Danh sách tường minh đem lại các lợi ích:
+Explicit column lists provide these benefits:
 
-1. Thể hiện đúng dữ liệu mà use case cần.
-2. Tránh đọc những cột lớn như nội dung văn bản hoặc dữ liệu nhị phân khi không sử dụng.
-3. Giảm khả năng mang thêm dữ liệu nhạy cảm vào luồng xử lý chỉ vì schema có cột mới.
-4. Giúp so sánh thay đổi SQL trong code review.
-5. Cho phép đổi tên cột nguồn mà vẫn giữ alias phục vụ đối tượng đích khi điều đó phù hợp.
+1. Express the exact data the use case needs.
+2. Avoid reading large text or binary columns when unused.
+3. Reduce the chance of pulling sensitive columns into processing flows simply because a schema gained a new column.
+4. Make SQL changes easy to diff in code reviews.
+5. Allow renaming a source column while keeping an alias serving the target object where appropriate.
 
-Danh sách cột tường minh không tự bảo đảm truy vấn nhanh hoặc sử dụng index tốt. Kế hoạch thực thi còn phụ thuộc điều kiện lọc, join, index, thống kê và cơ sở dữ liệu. Lợi ích trực tiếp ở đây là hợp đồng dữ liệu rõ ràng và phạm vi dữ liệu có chủ đích.
+An explicit column list does not by itself guarantee fast queries or good index usage. Execution plans also depend on predicates, joins, indexes, statistics, and the database engine. The direct benefit here is a clear data contract and intentional data scope.
 
-`COUNT(*)` là biểu thức đếm dòng, không phải phép lấy mọi cột dữ liệu như `SELECT *`. Không thay `COUNT(*)` chỉ vì muốn tuân theo nguyên tắc liệt kê cột.
+`COUNT(*)` is a row-counting expression, not a projection of all columns like `SELECT *`. Do not replace `COUNT(*)` just to follow a column-listing rule.
 
-## 5. Join: alias rõ cho từng vai trò
+## 5. Joins: Explicit Aliases for Each Role
 
-Giả sử một đơn hàng cần hiển thị mã đơn, trạng thái đơn và tên người mua. Bảng `purchase_order` và `user_account` đều có cột `id`, `status`.
+Suppose an order needs to display order ID, order status, and buyer name. Both `purchase_order` and `user_account` have `id` and `status` columns.
 
-Cách viết sau gây khó đọc và có nhãn cột trùng:
+Writing this is hard to read and yields duplicate column labels:
 
 ```sql
 SELECT *
@@ -310,7 +310,7 @@ FROM purchase_order po
 JOIN user_account ua ON ua.id = po.buyer_id;
 ```
 
-Hãy đặt alias theo ý nghĩa của kết quả:
+Assign aliases reflecting result semantics:
 
 ```sql
 SELECT
@@ -324,7 +324,7 @@ JOIN user_account ua
 WHERE po.id = ?;
 ```
 
-Khai báo ánh xạ tương ứng cho một DTO phẳng:
+Corresponding mapping declaration for a flat DTO:
 
 ```xml
 <resultMap id="orderSummaryMap"
@@ -337,13 +337,13 @@ Khai báo ánh xạ tương ứng cho một DTO phẳng:
 </resultMap>
 ```
 
-DTO `OrderSummary` cần có các thuộc tính ghi được `orderId`, `orderStatus`, `buyerId`, `buyerDisplayName` với kiểu Java phù hợp. Với quan hệ lồng nhau, có thể mở rộng sang `association`, `collection` và tiền tố cột; nguyên tắc vẫn là mỗi vai trò có nhãn cột rõ ràng.
+The `OrderSummary` DTO needs writable properties `orderId`, `orderStatus`, `buyerId`, and `buyerDisplayName` with matching Java types. For nested relationships, you can extend to `association`, `collection`, and column prefixes; the principle remains giving each role a clear column label.
 
-Không giải quyết nhãn cột trùng bằng cách đổi thứ tự xuất hiện rồi hy vọng một nhãn được chọn. Thay đổi thứ tự không làm tên trở nên duy nhất, và hành vi truy cập nhãn trùng không phải hợp đồng nên dựa vào.
+Do not resolve duplicate column labels by reordering columns and hoping a particular label wins. Changing order does not make names unique, and duplicate-label lookup behavior is not a contract to rely on.
 
-## 6. `INSERT`: cột và giá trị phải đối chiếu được ngay
+## 6. `INSERT`: Columns and Values Must Be Immediately Comparable
 
-Thêm câu lệnh sau vào Mapper XML ở phần trước:
+Add this statement to the previous Mapper XML:
 
 ```xml
 <insert id="insert">
@@ -360,19 +360,19 @@ Thêm câu lệnh sau vào Mapper XML ở phần trước:
 </insert>
 ```
 
-Vì `insert` nhận một JavaBean không có lớp bọc `@Param`, các biểu thức như `#{email}` truy cập thuộc tính của đối tượng `CreateAccountCommand`.
+Because `insert` takes a JavaBean without a `@Param` wrapper, expressions like `#{email}` access properties on `CreateAccountCommand`.
 
-Khi đọc từ trên xuống, có thể đối chiếu trực tiếp:
+Reading top to bottom, you can pair them directly:
 
-| Cột đích | Thuộc tính Java cung cấp giá trị |
+| Target Column | Java Property Supplying Value |
 | --- | --- |
 | `email` | `email` |
 | `display_name` | `displayName` |
 | `status` | `status` |
 
-### 6.1. Danh sách tường minh không tự phát hiện giá trị đặt sai vị trí
+### 6.1. Explicit Lists Do Not Automatically Catch Swapped Values
 
-Câu lệnh dưới đây có đủ tên cột nhưng vẫn sai ý nghĩa:
+The statement below names every column yet still has wrong semantics:
 
 ```xml
 <insert id="insertWrongExample">
@@ -389,9 +389,9 @@ Câu lệnh dưới đây có đủ tên cột nhưng vẫn sai ý nghĩa:
 </insert>
 ```
 
-Nếu `email` và `display_name` cùng nhận chuỗi và không có ràng buộc chặn, cơ sở dữ liệu có thể chấp nhận dữ liệu bị hoán đổi. Vì vậy, danh sách cột rõ ràng cần đi kèm cách trình bày giúp đối chiếu và ví dụ dữ liệu đủ khác biệt để phát hiện nhầm lẫn.
+If `email` and `display_name` both accept strings and no constraint blocks it, the database may accept swapped data. Therefore, explicit column lists must pair with formatting that aids visual verification and distinct test values that expose mix-ups.
 
-Một dòng mẫu có ý nghĩa khi kiểm thử tích hợp là:
+A meaningful sample row for integration tests looks like:
 
 ```text
 email       = minh.nguyen@example.test
@@ -399,20 +399,20 @@ email       = minh.nguyen@example.test
 status      = ACTIVE
 ```
 
-Các giá trị khác nhau giúp nhìn thấy lỗi ghi nhầm trường; dùng cùng một chuỗi cho mọi trường sẽ che giấu loại lỗi này.
+Distinct values reveal swapped-field writes; using the same dummy string for every field hides this bug.
 
-### 6.2. Bỏ cột khác với truyền `NULL`
+### 6.2. Omitting a Column Differs from Passing `NULL`
 
-Giả sử sau này bảng có thêm:
+Suppose the table later gains:
 
 ```sql
 ALTER TABLE user_account
 ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL;
 ```
 
-Câu `INSERT` đã liệt kê `email`, `display_name`, `status` vẫn không nhắc tới `created_at`; cơ sở dữ liệu có thể áp dụng giá trị mặc định đã khai báo cho cột bị bỏ qua.
+An `INSERT` listing `email`, `display_name`, and `status` still omits `created_at`; the database can apply the declared default for the omitted column.
 
-Nếu sửa thành:
+If modified to:
 
 ```sql
 INSERT INTO user_account (
@@ -424,13 +424,13 @@ INSERT INTO user_account (
 VALUES (?, ?, ?, NULL);
 ```
 
-thì ứng dụng đang yêu cầu ghi `NULL` một cách tường minh. Trong schema trên, điều đó xung đột với `NOT NULL`; không nên kỳ vọng `DEFAULT` tự thay thế mọi giá trị `NULL` được truyền vào.
+the application is explicitly asking to write `NULL`. In the schema above, that conflicts with `NOT NULL`; do not expect `DEFAULT` to automatically replace an explicitly passed `NULL`.
 
-Nếu thêm cột `NOT NULL` mà không có giá trị mặc định phù hợp, việc liệt kê cột không miễn cho ứng dụng trách nhiệm cập nhật dữ liệu ghi. Danh sách tường minh giảm phụ thuộc vào vị trí, không loại bỏ mọi ảnh hưởng của thay đổi schema.
+If a required `NOT NULL` column without a suitable default is added, listing columns does not exempt the application from updating writes. Explicit column lists reduce positional coupling; they do not eliminate every impact of schema changes.
 
-### 6.3. `INSERT ... SELECT` cần danh sách ở cả hai phía
+### 6.3. `INSERT ... SELECT` Needs Lists on Both Sides
 
-Ví dụ lưu tài khoản đã ngừng hoạt động vào bảng lưu trữ:
+Example archiving inactive accounts into an archive table:
 
 ```sql
 INSERT INTO archived_account (
@@ -446,7 +446,7 @@ FROM user_account ua
 WHERE ua.status = 'INACTIVE';
 ```
 
-Cột đích và biểu thức nguồn ghép với nhau theo vị trí. Tránh:
+Target columns and source expressions pair by position. Avoid:
 
 ```sql
 INSERT INTO archived_account
@@ -455,11 +455,11 @@ FROM user_account
 WHERE status = 'INACTIVE';
 ```
 
-Hai bảng có thể khác thứ tự cột, khác số lượng cột hoặc có cột tự sinh riêng. Dù câu lệnh tình cờ chạy được ở một thời điểm, hợp đồng sao chép vẫn khó nhìn thấy.
+Two tables may differ in column order, column count, or auto-generated columns. Even if the statement happens to run at one point in time, the copy contract remains obscured.
 
-## 7. `UPDATE`: mỗi phép gán là một quan hệ có tên
+## 7. `UPDATE`: Every Assignment Is a Named Relationship
 
-Câu lệnh cập nhật hồ sơ nên thể hiện các trường được phép thay đổi:
+A profile update statement should show the fields allowed to change:
 
 ```xml
 <update id="updateProfile">
@@ -471,11 +471,11 @@ Câu lệnh cập nhật hồ sơ nên thể hiện các trường được phé
 </update>
 ```
 
-Ở đây mỗi phép gán thể hiện rõ cột đích và tham số nguồn. Cột `status` không thuộc thao tác đổi hồ sơ nên không xuất hiện trong `SET`.
+Here each assignment explicitly shows target column and source parameter. The `status` column does not belong to editing a profile, so it does not appear in `SET`.
 
-Không cần sắp xếp các phép gán theo đúng thứ tự khai báo cột trong bảng. Có thể nhóm chúng theo nghiệp vụ để người đọc hiểu thao tác. Tránh dựa vào thứ tự các phép gán để diễn tả một chuỗi tính toán, vì ngữ nghĩa khi một phép gán đọc giá trị của cột đang được cập nhật có thể khác giữa các hệ quản trị.
+Assignments do not need to match the table's column declaration order. They can be grouped by domain logic for readability. Avoid relying on assignment order to express chained computations, because semantics when one assignment reads a column being updated in the same statement can vary across engines.
 
-Với SQL động, vẫn giữ cách viết từng cặp tên rõ ràng:
+With dynamic SQL, continue writing clear named pairs:
 
 ```xml
 <update id="updateProfilePartial">
@@ -492,13 +492,13 @@ Với SQL động, vẫn giữ cách viết từng cặp tên rõ ràng:
 </update>
 ```
 
-Đây là một phương án mở rộng; nếu sử dụng cần bổ sung phương thức Mapper phù hợp. Trước khi gọi, lớp dịch vụ phải bảo đảm có ít nhất một trường cần cập nhật. Nếu cả hai đều `null`, `<set>` không tạo được một mệnh đề gán hợp lệ. Quy ước “`null` nghĩa là không cập nhật” cũng không biểu diễn được yêu cầu chủ động xóa giá trị về `NULL`; yêu cầu đó cần mô hình đầu vào rõ hơn.
+This is an extension option; if used, add the matching Mapper method. Before calling, the service layer must ensure at least one field requires updating. If both are `null`, `<set>` cannot produce a valid assignment clause. The convention "`null` means do not update" also cannot express an explicit request to clear a value to `NULL`; that requirement calls for a clearer input model.
 
-`<set>` hỗ trợ ghép dấu phẩy, nhưng không quyết định thay bạn ý nghĩa nghiệp vụ của từng trường.
+`<set>` helps manage commas, but it does not decide the business meaning of each field for you.
 
-## 8. `DELETE`: điều kiện rõ giúp đọc đúng phạm vi tác động
+## 8. `DELETE`: Clear Conditions Make Impact Scope Easy to Read
 
-`DELETE` không có danh sách cột trả về trong dạng thông thường, nhưng vẫn cần tránh tham số khó hiểu và điều kiện ngầm:
+`DELETE` has no returned column list in its normal form, yet still needs to avoid obscure parameters and implicit conditions:
 
 ```xml
 <delete id="deleteById">
@@ -507,15 +507,15 @@ Với SQL động, vẫn giữ cách viết từng cặp tên rõ ràng:
 </delete>
 ```
 
-Tên phương thức, tên statement và điều kiện thể hiện cùng một ý nghĩa: xóa tài khoản theo khóa chính. Khi thêm điều kiện nghiệp vụ, hãy viết rõ điều kiện đó trong SQL và đặt tên phương thức tương ứng nếu ý nghĩa thao tác thay đổi.
+Method name, statement name, and condition express the same meaning: delete account by primary key. When adding business conditions, write them explicitly in SQL and rename the method accordingly if the operation's meaning changes.
 
-Không tái sử dụng một điều kiện SQL động có thể biến mất hoàn toàn cho thao tác xóa mà không kiểm soát đầu vào. Một fragment thuận tiện cho tìm kiếm tùy chọn có thể không phù hợp cho lệnh ghi hoặc xóa.
+Do not reuse a dynamic SQL condition that can vanish completely on a delete operation without validating inputs. A fragment convenient for optional search filters may be unsafe for writes or deletes.
 
-Cả `UPDATE` và `DELETE` đều nên được lớp gọi xử lý số dòng tác động theo kỳ vọng. Với thao tác theo khóa chính, kết quả bằng `0` thường cần được phân biệt với cập nhật/xóa thành công tùy hợp đồng nghiệp vụ.
+For both `UPDATE` and `DELETE`, callers should inspect affected row counts against expectations. For primary-key operations, a result of `0` usually needs to be distinguished from a successful update/delete depending on the business contract.
 
-## 9. Tái sử dụng danh sách cột vừa đủ
+## 9. Reusing Column Lists Just Enough
 
-Khi nhiều truy vấn trả về cùng một hình dạng đối tượng, fragment `<sql>` giúp tránh lặp danh sách:
+When several queries return the exact same object shape, an `<sql>` fragment avoids repeating the list:
 
 ```xml
 <sql id="userAccountColumns">
@@ -533,21 +533,21 @@ Khi nhiều truy vấn trả về cùng một hình dạng đối tượng, frag
 </select>
 ```
 
-Đây là cách thay thế phần `SELECT` của statement `findById` trước đó. Fragment dùng alias `ua`, vì vậy mọi nơi include nó phải dùng alias bảng tương thích. Phụ thuộc này cần được đặt gần đoạn SQL liên quan và giữ nhất quán; đưa fragment sang câu lệnh có alias `u` sẽ không tự đổi nội dung thành `u.id`.
+This replaces the `SELECT` portion of the earlier `findById` statement. The fragment uses alias `ua`, so every site including it must use a compatible table alias. Keep that dependency close to the related SQL and consistent; including the fragment in a statement aliased `u` will not automatically rewrite it to `u.id`.
 
-Các nguyên tắc thực dụng:
+Practical guidelines:
 
-- Tái sử dụng danh sách khi các truy vấn thực sự có cùng hợp đồng kết quả.
-- Giữ tên fragment phản ánh đối tượng hoặc mục đích, chẳng hạn `userAccountColumns`.
-- Không buộc màn hình chỉ cần `id`, `display_name` đọc cả dữ liệu chi tiết vì muốn dùng chung một fragment.
-- Không dùng một fragment cột đọc để tự động quyết định các cột được phép ghi.
-- Tránh chia SQL thành quá nhiều mảnh khiến phải nhảy qua nhiều nơi mới hiểu một câu lệnh đơn giản.
+- Reuse column lists when queries truly share the same result contract.
+- Name fragments after the object or purpose, such as `userAccountColumns`.
+- Do not force a screen needing only `id` and `display_name` to read full details just to share one fragment.
+- Do not use a read-column fragment to automatically decide writable columns.
+- Avoid splitting SQL into so many tiny fragments that readers must jump across multiple places to understand a simple statement.
 
-Đặc biệt, không dùng `${columns}` với chuỗi tên cột đến trực tiếp từ yêu cầu người dùng. `${...}` chèn văn bản vào SQL, còn `#{...}` liên kết giá trị. `#{columnName}` không biến một tham số thành tên cột SQL. Nếu chức năng thực sự cần lựa chọn cột hoặc sắp xếp động, hãy ánh xạ lựa chọn hợp lệ sang các đoạn SQL đã định nghĩa và kiểm soát rõ ràng.
+In particular, never use `${columns}` with column-name strings coming directly from user requests. `${...}` injects raw text into SQL, whereas `#{...}` binds values. `#{columnName}` does not turn a parameter into an SQL column name. If a feature genuinely needs dynamic column choice or sorting, map valid options explicitly to controlled, predefined SQL fragments.
 
-## 10. Tránh số thứ tự trong các mệnh đề khác khi nó che giấu ý nghĩa
+## 10. Avoid Ordinal Numbers in Other Clauses When They Hide Meaning
 
-Một số cơ sở dữ liệu cho phép tham chiếu vị trí trong `ORDER BY`:
+Some databases allow positional references in `ORDER BY`:
 
 ```sql
 SELECT
@@ -557,9 +557,9 @@ FROM user_account
 ORDER BY 2;
 ```
 
-`2` ở đây phụ thuộc vào biểu thức thứ hai của danh sách `SELECT`. Nếu thêm `email` vào vị trí đó, ý nghĩa sắp xếp có thể thay đổi mà mệnh đề `ORDER BY` không được sửa.
+Here `2` depends on the second expression in the `SELECT` list. Adding `email` in that slot silently changes sort meaning without touching `ORDER BY`.
 
-Viết theo tên giúp đọc trực tiếp:
+Writing by name makes it self-explanatory:
 
 ```sql
 SELECT
@@ -571,21 +571,21 @@ ORDER BY
     ua.id;
 ```
 
-Cột `id` làm tiêu chí bổ sung khi nhiều tài khoản trùng tên. Điều này hữu ích khi cần kết quả có thứ tự xác định, chẳng hạn trước khi triển khai phân trang. Việc dùng alias hoặc biểu thức trong `ORDER BY`, `GROUP BY` cần tuân theo cú pháp của cơ sở dữ liệu đang dùng.
+The `id` column acts as a tiebreaker when accounts share names. This helps when deterministic ordering is needed, such as before adding pagination. Using aliases or expressions in `ORDER BY` and `GROUP BY` must follow the syntax of your database engine.
 
-Không suy luận rằng thứ tự các dòng trả về được bảo đảm chỉ vì lần chạy trước trông có vẻ theo khóa chính. Khi use case cần thứ tự, hãy viết `ORDER BY`.
+Do not infer that returned row order is guaranteed just because a previous run happened to appear ordered by primary key. When a use case needs order, write `ORDER BY`.
 
-## 11. Đọc thay đổi schema qua hợp đồng Mapper
+## 11. Reading Schema Changes Through the Mapper Contract
 
-Giả sử schema tiến hóa theo ba tình huống:
+Suppose a schema evolves in three ways:
 
-| Thay đổi | Mapper viết tường minh chịu ảnh hưởng thế nào? |
+| Change | How Are Explicitly Written Mappers Affected? |
 | --- | --- |
-| Thêm cột tùy chọn có mặc định | `SELECT` cũ giữ hình dạng; `INSERT` bỏ qua cột có thể dùng mặc định theo schema |
-| Đổi tên `display_name` thành `full_name` | Phải cập nhật cột nguồn trong SQL và ánh xạ hoặc alias liên quan |
-| Thêm cột bắt buộc không có mặc định phù hợp | Phải bổ sung dữ liệu ghi hoặc chiến lược migration; danh sách cột không giải quyết thay yêu cầu này |
+| Add optional column with default | Existing `SELECT`s keep their shape; `INSERT`s omitting the column can use the schema default |
+| Rename `display_name` to `full_name` | Must update source column in SQL and related mappings or aliases |
+| Add required column without suitable default | Must update writes or migration strategy; column lists do not bypass this requirement |
 
-Ví dụ giữ thuộc tính Java `displayName` trong khi cột nguồn đổi tên:
+Example keeping Java property `displayName` while the source column is renamed:
 
 ```sql
 SELECT
@@ -597,44 +597,44 @@ FROM user_account ua
 WHERE ua.id = ?;
 ```
 
-Với cơ chế ánh xạ đọc nhãn cột phù hợp, `resultMap` đang dùng `column="display_name"` có thể tiếp tục đọc nhãn đó. Đây là một lựa chọn giữ hợp đồng kết quả trong giai đoạn chuyển đổi; vẫn phải cập nhật các câu `INSERT`, `UPDATE`, migration và nơi tham chiếu cột nguồn.
+With an appropriate column-label mapping mechanism, a `resultMap` reading `column="display_name"` can continue reading that label. This is an option to preserve the result contract during a transition; `INSERT`, `UPDATE`, migrations, and other references to the source column still must be updated.
 
-Một alias có thể ổn định tên trong kết quả, nhưng không tạo ra cột vật lý mới và không làm câu lệnh ghi tự thích nghi.
+An alias can stabilize a name in query output, yet it does not create a physical column or adapt write statements automatically.
 
-## 12. Những lỗi dễ gặp
+## 12. Common Pitfalls
 
-### 12.1. Ghi đủ cột nhưng đặt sai giá trị
+### 12.1. Listing All Columns Yet Placing Values in Wrong Positions
 
 ```sql
 INSERT INTO user_account (email, display_name, status)
 VALUES (?, ?, ?);
 ```
 
-Câu này chỉ rõ cột, nhưng người viết Mapper vẫn phải gắn `#{email}`, `#{displayName}`, `#{status}` đúng vị trí. Trình bày từng cột và giá trị trên dòng riêng khi danh sách dài giúp phát hiện sai lệch.
+This lists columns explicitly, yet the Mapper author must still place `#{email}`, `#{displayName}`, and `#{status}` in matching positions. Formatting one column and value per line when lists are long helps spot mismatches.
 
-### 12.2. Dùng tên field Java làm cột SQL mà không có alias
+### 12.2. Using Java Field Names as SQL Columns Without Aliases
 
-`displayName` là thuộc tính Java; `display_name` là cột trong schema ví dụ. Cấu hình ánh xạ của MyBatis không đổi tên cột trong câu SQL gửi cho cơ sở dữ liệu. Trong `WHERE` và `SET`, cần viết đúng tên cột vật lý.
+`displayName` is a Java property; `display_name` is a column in the example schema. MyBatis mapping config does not rename columns inside SQL sent to the database. In `WHERE` and `SET`, write the actual physical column names.
 
-### 12.3. Alias khác với tên mà `resultMap` đang chờ
+### 12.3. Alias Differs from What `resultMap` Expects
 
-Nếu đổi phép chiếu thành `ua.display_name AS account_name` nhưng `resultMap` vẫn đọc `display_name`, hợp đồng đã thay đổi. Cần cập nhật hai phía nhất quán thay vì chỉ kiểm tra truy vấn có trả về dòng hay không.
+If you change the projection to `ua.display_name AS account_name` while `resultMap` still reads `display_name`, the contract changed. Update both sides consistently rather than checking only whether the query returns rows.
 
-### 12.4. Dùng `SELECT *` rồi trông chờ `resultMap` giải quyết mọi vấn đề
+### 12.4. Using `SELECT *` Expecting `resultMap` to Fix Everything
 
-`resultMap` giúp ánh xạ, nhưng không giảm số cột được cơ sở dữ liệu trả về. Nó cũng không tự làm các nhãn cột trùng trong phép join trở nên duy nhất. Hãy xử lý hình dạng kết quả ngay trong `SELECT`.
+`resultMap` handles mapping, yet does not reduce the columns returned by the database. Nor does it make duplicate column labels from joins unique. Shape the result cleanly inside `SELECT`.
 
-### 12.5. Tên ngắn làm mất ngữ nghĩa
+### 12.5. Short Names Obscuring Meaning
 
-Những tham số như `#{a}`, `#{b}`, `#{param1}` khiến người đọc phải đối chiếu thêm với chữ ký phương thức. Các tên `#{email}`, `#{displayName}`, `#{id}` giúp câu SQL tự giải thích được nhiều hơn.
+Parameters like `#{a}`, `#{b}`, and `#{param1}` force readers to cross-reference the method signature. Names like `#{email}`, `#{displayName}`, and `#{id}` make SQL much more self-documenting.
 
-### 12.6. Sắp xếp đẹp nhưng che giấu quan hệ
+### 12.6. Neat Formatting That Hides Relationships
 
-Không có một chuẩn định dạng duy nhất cho mọi dự án. Điều quan trọng là cột đích, giá trị nguồn, nhãn kết quả và thuộc tính Java có thể đối chiếu dễ dàng. Định dạng thống nhất nên phục vụ quan hệ này.
+There is no single formatting standard for all projects. What matters is that target columns, source values, result labels, and Java properties align effortlessly. Consistent formatting should serve that clarity.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Cho bảng sản phẩm:
+Given the product table:
 
 ```sql
 CREATE TABLE product (
@@ -646,7 +646,7 @@ CREATE TABLE product (
 );
 ```
 
-Một Mapper đang có hai câu lệnh:
+A Mapper currently has two statements:
 
 ```xml
 <select id="findById" resultType="com.example.product.Product">
@@ -661,15 +661,15 @@ Một Mapper đang có hai câu lệnh:
 </insert>
 ```
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết lại `SELECT` với danh sách cột rõ ràng.
-2. Khai báo `resultMap` ánh xạ `product_name` sang thuộc tính `name`.
-3. Viết lại `INSERT` với danh sách cột; để cơ sở dữ liệu tự sinh `id`.
-4. Thêm truy vấn chỉ phục vụ màn hình lựa chọn sản phẩm, cần `id`, `sku`, `name`; chọn một DTO phù hợp với hình dạng kết quả này.
-5. Giải thích điều gì thay đổi khi schema bổ sung `description` cho phép `NULL`.
+1. Rewrite `SELECT` with an explicit column list.
+2. Declare a `resultMap` mapping `product_name` to property `name`.
+3. Rewrite `INSERT` with an explicit column list; let the database auto-generate `id`.
+4. Add a query serving only a product-picker screen needing `id`, `sku`, and `name`; pick a DTO suited to this result shape.
+5. Explain what changes if the schema adds a nullable `description` column.
 
-Gợi ý cho phần ghi:
+Hint for the write statement:
 
 ```xml
 <insert id="insert">
@@ -688,14 +688,14 @@ Gợi ý cho phần ghi:
 </insert>
 ```
 
-Khi tự kiểm tra bằng kiểm thử tích hợp trong ứng dụng của bạn, hãy dùng `sku`, tên sản phẩm và trạng thái có giá trị khác biệt, đọc lại dữ liệu để xác nhận từng trường. Với giá tiền, chọn kiểu `BigDecimal` phù hợp ở Java và so sánh theo quy tắc số thập phân của bài kiểm thử. Một kiểm thử chỉ xác nhận số dòng thêm bằng `1` chưa phát hiện được việc ghi nhầm hai cột có kiểu tương thích.
+When verifying via integration tests in your app, use distinct values for `sku`, product name, and status, and read data back to assert every field. For price, pick an appropriate `BigDecimal` in Java and compare using decimal rules in your test. A test asserting only that inserted row count equals `1` cannot catch writing two compatible-typed columns in swapped positions.
 
-## 14. Ghi nhớ khi viết CRUD với MyBatis
+## 14. Takeaways When Writing CRUD with MyBatis
 
-Một Mapper dễ bảo trì thể hiện được ba quan hệ ngay tại nơi cần đọc:
+A maintainable Mapper reveals three relationships right where you read it:
 
-- **Đọc:** biểu thức SQL → nhãn cột kết quả → thuộc tính Java.
-- **Thêm:** cột đích → giá trị tham số ở vị trí tương ứng.
-- **Sửa/xóa:** thao tác được phép → điều kiện giới hạn dữ liệu.
+- **Read:** SQL expression → result column label → Java property.
+- **Create:** target column → parameter value at matching position.
+- **Update/Delete:** permitted operation → data-limiting conditions.
 
-Hãy liệt kê cột có chủ đích, đặt alias duy nhất khi có nhiều vai trò, dùng tên tham số rõ nghĩa và giữ ánh xạ nhất quán. Thứ tự vẫn hữu ích để trình bày, nhưng ý nghĩa của câu lệnh nên được thể hiện bằng tên và cấu trúc rõ ràng để người bảo trì không phải suy đoán từ vị trí.
+List columns intentionally, give distinct aliases to distinct roles, use meaningful parameter names, and keep mappings consistent. Ordering still helps presentation, yet a statement's meaning should be carried by clear names and structure so maintainers never have to guess from position.

@@ -1,51 +1,51 @@
-# Vai trò của payload đầu tiên trong khởi tạo kênh
+# Role of the first payload in channel initialization
 
-Trong RSocket, `request-channel` mở một tương tác hai chiều trên cùng một stream. Bên khởi tạo gửi frame `REQUEST_CHANNEL` kèm **payload đầu tiên**; payload này vừa mở kênh, vừa trở thành phần tử đầu tiên của luồng dữ liệu đi từ requester tới responder. Sau đó, requester có thể tiếp tục gửi các payload và responder có thể phát các payload phản hồi đồng thời.
+In RSocket, `request-channel` opens a bidirectional interaction on the same stream. The initiator sends a `REQUEST_CHANNEL` frame with the **first payload**; this payload both opens the channel and becomes the first element of the data stream going from the requester to the responder. Afterward, the requester can continue sending payloads and the responder can emit response payloads concurrently.
 
-Payload đầu tiên thường được ứng dụng dùng như một thông điệp mở kênh: khai báo phòng chat, mã phiên, loại luồng, bộ lọc hoặc tham số khởi tạo. Tuy nhiên, RSocket không áp đặt ý nghĩa nghiệp vụ cụ thể cho payload đó. Ý nghĩa của nó do route và hợp đồng ứng dụng định nghĩa. Vì vậy, thiết kế payload đầu tiên là bước quan trọng để responder biết cần mở và xử lý kênh như thế nào.
+The first payload is often used by applications as a channel-opening message: declaring a chat room, session ID, stream type, filter, or initialization parameters. However, RSocket does not impose a specific business meaning on that payload. Its meaning is defined by the route and the application contract. Therefore, designing the first payload is an important step so the responder knows how to open and handle the channel.
 
-## 1. Payload đầu tiên nằm ở đâu trong request-channel?
+## 1. Where does the first payload sit in request-channel?
 
-Một channel được khởi tạo theo trình tự:
+A channel is initialized in the following sequence:
 
-1. Requester chọn route và tạo payload đầu tiên.
-2. Requester gửi frame `REQUEST_CHANNEL` trên một stream ID mới. Frame chứa payload mở đầu và demand ban đầu dành cho các payload phản hồi từ responder.
-3. Responder nhận payload đầu tiên như phần tử đầu của luồng dữ liệu đầu vào.
-4. Responder xử lý thông điệp mở kênh, sau đó có thể nhận các payload tiếp theo và phát payload phản hồi trên cùng stream.
-5. Hai phía tiếp tục gửi dữ liệu theo nhu cầu cho tới khi một hoặc cả hai chiều hoàn tất, hoặc stream bị hủy/lỗi.
+1. The requester chooses a route and builds the first payload.
+2. The requester sends a `REQUEST_CHANNEL` frame on a new stream ID. The frame contains the opening payload and the initial demand for response payloads from the responder.
+3. The responder receives the first payload as the first element of the inbound data stream.
+4. The responder processes the channel-opening message, then can receive subsequent payloads and emit response payloads on the same stream.
+5. Both sides continue sending data according to demand until one or both directions complete, or the stream is cancelled/errored.
 
 ```mermaid
 sequenceDiagram
     participant R as Requester
     participant S as Responder
     R->>S: REQUEST_CHANNEL (stream 7)
-    Note over R,S: Payload đầu tiên: OPEN_CHANNEL
-    Note over R,S: requestN: demand ban đầu cho chiều phản hồi
-    S-->>R: PAYLOAD (kết quả khởi tạo)
+    Note over R,S: First payload: OPEN_CHANNEL
+    Note over R,S: requestN: initial demand for response direction
+    S-->>R: PAYLOAD (initialization result)
     R->>S: PAYLOAD (message 1)
     S-->>R: PAYLOAD (ack 1)
     R->>S: PAYLOAD (message 2)
     S-->>R: PAYLOAD (event 2)
-    Note over R,S: Hai chiều có thể tiếp tục đồng thời
-    R->>S: PAYLOAD + COMPLETE (đóng chiều gửi của requester)
-    S-->>R: PAYLOAD + COMPLETE (đóng chiều gửi của responder)
+    Note over R,S: Both directions can continue concurrently
+    R->>S: PAYLOAD + COMPLETE (closes requester's sending direction)
+    S-->>R: PAYLOAD + COMPLETE (closes responder's sending direction)
 ```
 
-`REQUEST_CHANNEL` khác với `REQUEST_RESPONSE`: request-response khởi tạo một yêu cầu và nhận tối đa một phản hồi, còn request-channel mở hai luồng payload gắn với cùng một tương tác. Payload đầu tiên của channel không phải một request-response riêng biệt và cũng không phải frame `SETUP` của kết nối.
+`REQUEST_CHANNEL` differs from `REQUEST_RESPONSE`: request-response initiates a single request and receives at most one response, whereas request-channel opens two payload streams bound to the same interaction. The channel's first payload is neither a separate request-response nor the connection's `SETUP` frame.
 
-## 2. Ý nghĩa của payload đầu tiên do ứng dụng quy định
+## 2. The meaning of the first payload is defined by the application
 
-Ở tầng giao thức, payload là cấu trúc gồm data và metadata tùy chọn. RSocket chỉ xác định cách vận chuyển payload trên stream; nó không quy định rằng payload đầu tiên phải là `OPEN`, `JOIN` hay một loại thông điệp cụ thể.
+At the protocol layer, a payload is a structure consisting of data and optional metadata. RSocket only defines how payloads are transported on a stream; it does not require the first payload to be `OPEN`, `JOIN`, or any specific message type.
 
-Ứng dụng thường dùng payload đầu tiên để truyền một hoặc nhiều thông tin sau:
+Applications commonly use the first payload to pass one or more of the following pieces of information:
 
-- **Loại channel:** chat, telemetry, đồng bộ trạng thái, điều khiển thiết bị hoặc luồng sự kiện.
-- **Định danh tài nguyên:** room ID, document ID, device ID hoặc session ID mà channel gắn vào.
-- **Tham số khởi tạo:** bộ lọc, cursor, phiên bản schema, ngôn ngữ hoặc tùy chọn xử lý.
-- **Ngữ cảnh nghiệp vụ:** người dùng đang yêu cầu tham gia, theo dõi hoặc cập nhật tài nguyên nào.
-- **Khả năng client:** định dạng sự kiện hoặc tính năng mà client hỗ trợ.
+- **Channel type:** chat, telemetry, state synchronization, device control, or event stream.
+- **Resource identifier:** room ID, document ID, device ID, or session ID to which the channel is bound.
+- **Initialization parameters:** filters, cursor, schema version, locale, or processing options.
+- **Business context:** which resource the user is requesting to join, monitor, or update.
+- **Client capabilities:** event formats or features supported by the client.
 
-Ví dụ, channel chat có thể bắt đầu bằng thông điệp:
+For example, a chat channel might start with the message:
 
 ```json
 {
@@ -56,42 +56,42 @@ Ví dụ, channel chat có thể bắt đầu bằng thông điệp:
 }
 ```
 
-Các payload tiếp theo có thể mang nội dung chat, heartbeat ở tầng ứng dụng hoặc lệnh rời phòng. Responder dùng thông điệp đầu để xác định tài nguyên và chuẩn bị luồng phản hồi phù hợp.
+Subsequent payloads can carry chat content, application-layer heartbeats, or a room-leave command. The responder uses the first message to identify the resource and prepare the appropriate response stream.
 
-Payload mở kênh nên nhỏ, có schema rõ ràng và có thể kiểm tra độc lập. Tránh đưa cả lịch sử dữ liệu lớn vào payload đầu tiên; hãy truyền cursor hoặc bộ lọc rồi để responder phát dữ liệu cần thiết qua chiều phản hồi.
+The channel-opening payload should be small, have a clear schema, and be independently validatable. Avoid putting an entire large data history into the first payload; pass a cursor or filter and let the responder emit the necessary data via the response direction.
 
-## 3. Payload đầu tiên và metadata định tuyến
+## 3. The first payload and routing metadata
 
-Payload đầu tiên có thể chứa data nghiệp vụ và metadata. Với Spring RSocket, route thường được gửi dưới dạng routing metadata để chọn handler. Route là thông tin định tuyến của tương tác; trường `type: OPEN` hoặc `roomId` trong data là nội dung mà handler dùng để khởi tạo channel.
+The first payload can contain business data and metadata. With Spring RSocket, the route is typically sent as routing metadata to select the handler. The route is the interaction's routing information; fields such as `type: OPEN` or `roomId` in the data are the content the handler uses to initialize the channel.
 
-Ví dụ:
+Example:
 
-| Thành phần | Giá trị ví dụ | Mục đích |
+| Component | Example value | Purpose |
 |---|---|---|
-| Route metadata | `chat.channel` | Chọn handler xử lý channel |
-| Data của payload đầu tiên | `type=OPEN`, `roomId=room-42` | Mở phòng chat cụ thể |
-| Metadata tùy chọn khác | trace ID, locale | Theo dõi hoặc cung cấp ngữ cảnh cho tương tác |
+| Route metadata | `chat.channel` | Select the handler that processes the channel |
+| First payload data | `type=OPEN`, `roomId=room-42` | Open a specific chat room |
+| Other optional metadata | trace ID, locale | Tracing or providing context for the interaction |
 
-Không nên nhầm route với nội dung payload đầu tiên. Route trả lời câu hỏi “gửi tương tác tới handler nào?”, còn payload trả lời câu hỏi “handler cần khởi tạo channel với dữ liệu gì?”. Metadata của payload đầu tiên cũng không tự động trở thành metadata của mọi payload tiếp theo; nếu một thông điệp về sau cần metadata riêng, requester phải gửi metadata cho thông điệp đó theo hợp đồng đã thiết kế.
+Do not confuse the route with the content of the first payload. The route answers the question "which handler should this interaction be sent to?", whereas the payload answers "with what data should the handler initialize the channel?". The metadata of the first payload also does not automatically become the metadata of every subsequent payload; if a later message needs its own metadata, the requester must send metadata for that message according to the designed contract.
 
-## 4. Payload đầu tiên quyết định hợp đồng của channel
+## 4. The first payload defines the channel's contract
 
-Vì payload đầu tiên là phần tử đầu tiên của luồng requester gửi, handler cần xử lý nó như một sự kiện trong luồng. Một quy ước thường dùng là phân biệt thông điệp mở kênh với các thông điệp nghiệp vụ tiếp theo:
+Because the first payload is the first element of the stream sent by the requester, the handler needs to treat it as an event in the stream. A common convention is to distinguish the channel-opening message from subsequent business messages:
 
-| Thứ tự | Loại thông điệp | Ví dụ | Cách responder xử lý |
+| Order | Message type | Example | How the responder handles it |
 |---|---|---|---|
-| Payload đầu tiên | `OPEN` | Chọn room, device hoặc document | Xác thực, kiểm tra quyền, đăng ký channel và chuẩn bị phản hồi |
-| Payload tiếp theo | `MESSAGE` | Nội dung chat hoặc lệnh cập nhật | Xử lý nghiệp vụ và phát kết quả/event |
-| Payload tiếp theo | `ACK` hoặc `PING` | Xác nhận hoặc heartbeat ứng dụng | Cập nhật trạng thái hoặc phản hồi theo giao thức ứng dụng |
-| Payload cuối | Thông điệp cuối kèm hoàn tất chiều gửi | `LEAVE` hoặc hoàn tất publisher | Giải phóng tài nguyên gắn với chiều gửi nếu phù hợp |
+| First payload | `OPEN` | Select room, device, or document | Authenticate, check permissions, register channel, and prepare responses |
+| Subsequent payload | `MESSAGE` | Chat content or update command | Process business logic and emit results/events |
+| Subsequent payload | `ACK` or `PING` | Acknowledgement or application heartbeat | Update state or respond per application protocol |
+| Final payload | Final message with sending direction completion | `LEAVE` or publisher completion | Release resources bound to the sending direction if appropriate |
 
-Không phải channel nào cũng cần một trường `type`. Với một luồng telemetry, payload đầu tiên có thể đơn giản là thông tin thiết bị và cấu hình lấy mẫu, các payload tiếp theo là mẫu đo. Điều quan trọng là hai phía phải thống nhất schema và quy tắc xử lý phần tử đầu tiên.
+Not every channel needs a `type` field. For a telemetry stream, the first payload might simply be device info and sampling configuration, and subsequent payloads are measurement samples. What matters is that both sides agree on the schema and the rules for handling the first element.
 
-Nếu payload đầu tiên thiếu trường bắt buộc hoặc không hợp lệ, responder nên phát lỗi và kết thúc channel sớm. Không nên âm thầm coi payload nghiệp vụ đầu tiên là thông điệp mở kênh, vì điều đó có thể khiến dữ liệu bị mất hoặc xử lý sai tài nguyên.
+If the first payload is missing required fields or is invalid, the responder should emit an error and terminate the channel early. Do not silently treat the first business payload as a channel-opening message, as doing so can cause data loss or processing against the wrong resource.
 
-## 5. Ví dụ Java với Spring RSocketRequester
+## 5. Java example with Spring RSocketRequester
 
-Giả sử client mở channel chat. Payload đầu tiên là `OPEN` để tham gia phòng; các payload tiếp theo là tin nhắn. Ví dụ mô hình dữ liệu:
+Suppose a client opens a chat channel. The first payload is `OPEN` to join a room; subsequent payloads are messages. Example data model:
 
 ```java
 public record ChatInput(
@@ -107,7 +107,7 @@ public record ChatOutput(
 ) {}
 ```
 
-Client cần đảm bảo thông điệp `OPEN` được gửi trước các tin nhắn tiếp theo. `Flux.concat` giữ đúng thứ tự này:
+The client needs to ensure the `OPEN` message is sent before subsequent messages. `Flux.concat` preserves this exact order:
 
 ```java
 Mono<ChatInput> open = Mono.just(
@@ -126,11 +126,11 @@ Flux<ChatOutput> inbound = requester
 inbound.subscribe(this::displayChatEvent, this::handleChannelError);
 ```
 
-Trong ví dụ này, khi channel được subscribe, phần tử đầu tiên của `outbound` trở thành payload mở đầu trong `REQUEST_CHANNEL`. `messageSource` chỉ được tiêu thụ sau khi publisher `open` phát phần tử đầu tiên và hoàn tất. Requester tiếp tục nhận các `ChatOutput` từ responder trên cùng channel.
+In this example, when the channel is subscribed, the first element of `outbound` becomes the opening payload in `REQUEST_CHANNEL`. `messageSource` is only consumed after the `open` publisher emits the first element and completes. The requester continues receiving `ChatOutput` items from the responder on the same channel.
 
-## 6. Xử lý payload đầu tiên ở responder
+## 6. Handling the first payload on the responder
 
-Spring cho phép handler `@MessageMapping` nhận một `Flux` đầu vào và trả về một `Flux` đầu ra cho request-channel. Vì payload mở kênh là phần tử đầu tiên của `Flux`, handler có thể kiểm tra nó trước khi xử lý các sự kiện còn lại.
+Spring allows a `@MessageMapping` handler to accept an input `Flux` and return an output `Flux` for request-channel. Because the channel-opening payload is the first element of the `Flux`, the handler can inspect it before processing the remaining events.
 
 ```java
 @Controller
@@ -150,7 +150,7 @@ public class ChatController {
 
             if (position == 0 && !"OPEN".equals(input.type())) {
                 return Mono.error(new IllegalArgumentException(
-                    "Payload đầu tiên phải có type OPEN"
+                    "First payload must have type OPEN"
                 ));
             }
 
@@ -164,86 +164,86 @@ public class ChatController {
 }
 ```
 
-`index()` đánh số các phần tử để handler nhận diện payload đầu tiên. `concatMap` giữ thứ tự xử lý và chờ xử lý từng phần tử trước khi chuyển sang phần tử tiếp theo. Cách này hữu ích khi các lệnh phụ thuộc thứ tự, ví dụ phải mở phòng trước khi ghi tin nhắn. Nếu các sự kiện độc lập và có thể xử lý song song, có thể cân nhắc `flatMap`, nhưng cần chấp nhận khả năng kết quả hoàn tất không theo thứ tự đầu vào.
+`index()` numbers the elements so the handler identifies the first payload. `concatMap` preserves processing order and waits for each element to finish processing before moving to the next. This approach is useful when commands depend on order, for example opening a room before writing messages. If events are independent and can be processed concurrently, `flatMap` may be considered, but you must accept the possibility that results complete out of input order.
 
-`ChatService.open` và `ChatService.handle` trong ví dụ đại diện cho các hàm nghiệp vụ trả về `Mono<ChatOutput>`. Trong ứng dụng thật, `open` nên kiểm tra room tồn tại, xác thực danh tính và quyền tham gia trước khi tạo subscription hoặc đăng ký tài nguyên cho channel.
+`ChatService.open` and `ChatService.handle` in the example represent business functions returning `Mono<ChatOutput>`. In a real application, `open` should check that the room exists, authenticate identity, and verify join permissions before creating subscriptions or registering resources for the channel.
 
-## 7. Payload đầu tiên và backpressure
+## 7. The first payload and backpressure
 
-Frame `REQUEST_CHANNEL` chứa một giá trị `requestN` ban đầu. Đây là số payload phản hồi mà requester sẵn sàng nhận từ responder ở chiều responder → requester. Nó không phải giới hạn số payload requester được gửi vào chiều requester → responder.
+The `REQUEST_CHANNEL` frame contains an initial `requestN` value. This is the number of response payloads the requester is ready to receive from the responder in the responder → requester direction. It is not a limit on the number of payloads the requester may send in the requester → responder direction.
 
-Hai chiều có thể được điều tiết độc lập:
+The two directions can be regulated independently:
 
-- Requester gửi `REQUEST_N` để tăng demand cho payload phản hồi từ responder.
-- Responder gửi `REQUEST_N` để cấp demand cho các payload tiếp theo từ requester.
-- Mỗi phía chỉ nên phát số payload phù hợp với demand mà peer đã cấp.
-- Reactive Streams và Reactor giúp truyền demand qua publisher/subscriber, nhưng ứng dụng vẫn phải tránh tạo hàng đợi không giới hạn ở các nguồn dữ liệu nóng.
+- The requester sends `REQUEST_N` to increase demand for response payloads from the responder.
+- The responder sends `REQUEST_N` to grant demand for subsequent payloads from the requester.
+- Each side should only emit a number of payloads consistent with the demand granted by its peer.
+- Reactive Streams and Reactor help propagate demand through publishers/subscribers, but the application must still avoid creating unbounded queues on hot data sources.
 
-Payload đầu tiên mở channel và đồng thời là một phần tử dữ liệu đầu vào; nó không phải một “vé” cho phép requester gửi vô hạn payload. Nếu responder chưa sẵn sàng nhận nhiều sự kiện, demand của chiều requester → responder sẽ điều tiết lượng dữ liệu được gửi tiếp. Tương tự, requester cần yêu cầu đủ demand để nhận phản hồi hoặc event từ responder.
+The first payload opens the channel and is simultaneously an input data element; it is not a "ticket" allowing the requester to send an unlimited number of payloads. If the responder is not yet ready to receive many events, demand in the requester → responder direction will regulate the amount of data sent next. Similarly, the requester needs to request sufficient demand to receive responses or events from the responder.
 
 ```mermaid
 flowchart TB
-    A[Requester] -->|REQUEST_CHANNEL + payload đầu tiên| B[Responder]
-    A -->|PAYLOAD tiếp theo theo demand| B
-    B -->|REQUEST_N: demand chiều vào| A
-    B -->|PAYLOAD phản hồi theo demand| A
-    A -->|REQUEST_N: demand chiều phản hồi| B
+    A[Requester] -->|REQUEST_CHANNEL + first payload| B[Responder]
+    A -->|Subsequent PAYLOADs per demand| B
+    B -->|REQUEST_N: inbound demand| A
+    B -->|Response PAYLOADs per demand| A
+    A -->|REQUEST_N: response demand| B
 ```
 
-Khi thiết kế channel, hãy quyết định rõ payload nào cần phản hồi, kích thước batch, giới hạn buffer và cách xử lý khi nguồn phát nhanh hơn consumer. Không nên chuyển một nguồn sự kiện vô hạn vào `Flux` rồi gom toàn bộ bằng `collectList()` chỉ để tạo payload đầu tiên hoặc chờ hoàn tất channel.
+When designing a channel, clearly decide which payloads need responses, batch sizes, buffer limits, and how to handle situations where the producer emits faster than the consumer. Do not convert an unbounded event source into a `Flux` and gather everything with `collectList()` just to build the first payload or wait for the channel to complete.
 
-## 8. Hoàn tất một chiều, hủy channel và xử lý lỗi
+## 8. One-way completion, channel cancellation, and error handling
 
-Hai chiều của request-channel có thể kết thúc độc lập. Ví dụ requester có thể ngừng gửi tin nhắn nhưng vẫn tiếp tục nhận event từ responder. Tương tự, responder có thể hoàn tất luồng phản hồi trong khi chiều gửi từ requester còn hoạt động, tùy hợp đồng tương tác và trạng thái stream.
+The two directions of request-channel can finish independently. For example, the requester can stop sending messages while continuing to receive events from the responder. Likewise, the responder can complete the response stream while the sending direction from the requester remains active, depending on the interaction contract and stream state.
 
-- **Hoàn tất chiều gửi:** publisher của một phía hoàn tất; phía đó không gửi thêm payload trên chiều của mình. Trong giao thức, trạng thái hoàn tất được biểu diễn bằng cờ `COMPLETE` trên frame payload thích hợp.
-- **Hủy tương tác:** requester hủy subscription hoặc stream; việc hủy được truyền để dừng luồng phản hồi và giải phóng công việc liên quan.
-- **Lỗi:** lỗi ở một phía có thể kết thúc tương tác; responder nên giải phóng tài nguyên như subscription, listener hoặc đăng ký phòng chat.
+- **Sending direction completion:** one side's publisher completes; that side sends no more payloads in its direction. In the protocol, the completed state is represented by the `COMPLETE` flag on the appropriate payload frame.
+- **Interaction cancellation:** the requester cancels the subscription or stream; cancellation is propagated to stop the response stream and release related work.
+- **Error:** an error on one side can terminate the interaction; the responder should release resources such as subscriptions, listeners, or chat room registrations.
 
-Không nên dùng `COMPLETE` như thể nó đồng nghĩa với `CANCEL`. Hoàn tất một chiều cho phép chiều còn lại tiếp tục nếu giao thức và ứng dụng vẫn duy trì channel; hủy stream dừng tương tác đang được tiêu thụ.
+Do not use `COMPLETE` as if it were synonymous with `CANCEL`. Completing one direction lets the other direction continue if the protocol and application still keep the channel alive; cancelling the stream stops the interaction being consumed.
 
-Với channel dài hạn, cần có chính sách timeout, phát hiện peer mất kết nối, cleanup và khả năng khôi phục trạng thái. Khi kết nối bị đóng đột ngột, không giả định rằng responder đã nhận được mọi payload mà requester đã tạo hoặc rằng mọi phản hồi đã được ứng dụng xử lý.
+For long-lived channels, you need timeout policies, peer-disconnect detection, cleanup, and state recovery capabilities. When a connection closes abruptly, do not assume the responder received every payload the requester generated or that every response was processed by the application.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Không định nghĩa cấu trúc payload đầu tiên | Responder không biết channel đại diện cho tài nguyên hay loại tương tác nào | Định nghĩa schema mở kênh, trường bắt buộc và phiên bản schema |
-| Gửi sự kiện nghiệp vụ trước thông điệp mở kênh | Handler có thể xử lý dữ liệu khi chưa xác định room/device/document | Dùng `Flux.concat` để gửi payload mở đầu trước |
-| Nhầm payload đầu tiên với `SETUP` | Gắn thông tin channel vào toàn bộ kết nối và sai vòng đời dữ liệu | Đặt thông tin channel trong `REQUEST_CHANNEL`; chỉ dùng `SETUP` cho ngữ cảnh kết nối |
-| Coi `requestN` trong frame mở đầu là số payload requester được gửi | Thiết kế backpressure sai chiều | Nhớ rằng requestN ban đầu cấp demand cho chiều phản hồi responder → requester |
-| Không kiểm tra quyền trên tài nguyên trong payload mở đầu | Người dùng có thể mở channel tới tài nguyên không được phép truy cập | Xác thực và phân quyền trước khi đăng ký luồng |
-| Dùng xử lý song song không kiểm soát thứ tự | Tin nhắn đến trước khi thao tác OPEN hoàn tất | Dùng `concatMap` hoặc đồng bộ hóa theo channel |
-| Không giới hạn buffer | Tăng bộ nhớ khi producer nhanh hơn consumer | Áp dụng demand, giới hạn queue và chiến lược overflow |
-| Tạo tác dụng phụ không idempotent khi reconnect | Tạo trùng phiên hoặc đăng ký trùng listener | Dùng channel ID/idempotency key và cleanup rõ ràng |
+| Not defining the structure of the first payload | Responder does not know which resource or interaction type the channel represents | Define the channel-opening schema, required fields, and schema version |
+| Sending business events before the channel-opening message | Handler may process data before room/device/document is identified | Use `Flux.concat` to send the opening payload first |
+| Confusing the first payload with `SETUP` | Binds channel information to the entire connection and uses the wrong data lifecycle | Put channel information in `REQUEST_CHANNEL`; use `SETUP` only for connection context |
+| Treating `requestN` in the opening frame as the number of payloads the requester can send | Backpressure designed for the wrong direction | Remember that initial requestN grants demand for the responder → requester response direction |
+| Not checking permissions on the resource in the opening payload | Users can open channels to unauthorized resources | Authenticate and authorize before registering the stream |
+| Using concurrent processing without controlling order | Messages arrive before the OPEN operation finishes | Use `concatMap` or synchronize per channel |
+| Leaving buffers unbounded | Memory growth when producer is faster than consumer | Apply demand, bound queues, and define overflow strategies |
+| Creating non-idempotent side effects on reconnect | Duplicate sessions or duplicate listener registrations | Use channel ID/idempotency key and explicit cleanup |
 
-## 10. Kiểm thử payload mở kênh
+## 10. Testing the channel-opening payload
 
-Một bài kiểm thử request-channel nên xác minh cả hai chiều và hợp đồng của payload đầu tiên:
+A request-channel test should verify both directions and the contract of the first payload:
 
-1. Gửi payload đầu tiên hợp lệ, xác minh responder mở đúng tài nguyên và phát phản hồi khởi tạo.
-2. Gửi payload đầu tiên sai loại hoặc thiếu trường bắt buộc, xác minh channel bị từ chối bằng lỗi phù hợp.
-3. Gửi nhiều payload tiếp theo, xác minh chúng được xử lý đúng thứ tự khi hợp đồng yêu cầu thứ tự.
-4. Xác minh responder có thể phát event trong lúc requester vẫn đang gửi dữ liệu.
-5. Kiểm tra demand/backpressure với consumer chậm và producer nhanh.
-6. Hoàn tất riêng chiều requester hoặc responder, xác minh chiều còn lại hoạt động theo hợp đồng.
-7. Hủy channel hoặc đóng kết nối, xác minh listener, subscription và tài nguyên được giải phóng.
-8. Mở lại channel sau reconnect, xác minh idempotency key ngăn tác dụng phụ trùng lặp.
+1. Send a valid first payload, verify the responder opens the right resource and emits the initialization response.
+2. Send a first payload with the wrong type or missing required fields, verify the channel is rejected with an appropriate error.
+3. Send multiple subsequent payloads, verify they are processed in the right order when the contract requires ordering.
+4. Verify the responder can emit events while the requester is still sending data.
+5. Test demand/backpressure with a slow consumer and a fast producer.
+6. Complete the requester or responder direction separately, verify the remaining direction behaves according to the contract.
+7. Cancel the channel or close the connection, verify listeners, subscriptions, and resources are released.
+8. Reopen the channel after reconnect, verify the idempotency key prevents duplicate side effects.
 
-## 11. Checklist thiết kế
+## 11. Design checklist
 
-- [ ] Payload đầu tiên có schema và ý nghĩa nghiệp vụ được định nghĩa rõ.
-- [ ] Responder kiểm tra payload đầu tiên trước khi xử lý các phần tử tiếp theo.
-- [ ] Route metadata chọn đúng handler; data payload chứa thông tin mở channel.
-- [ ] Client đảm bảo payload mở đầu được phát trước các payload tiếp theo.
-- [ ] Hai chiều có chính sách demand/backpressure và giới hạn buffer.
-- [ ] Quy tắc hoàn tất một chiều, hủy channel và xử lý lỗi đã được xác định.
-- [ ] Payload mở đầu được xác thực và phân quyền theo tài nguyên.
-- [ ] Reconnect không tạo đăng ký hoặc tác dụng phụ trùng lặp.
+- [ ] The first payload has a clearly defined schema and business meaning.
+- [ ] The responder validates the first payload before processing subsequent elements.
+- [ ] Route metadata selects the right handler; payload data contains channel-opening information.
+- [ ] The client ensures the opening payload is emitted before subsequent payloads.
+- [ ] Both directions have demand/backpressure policies and bounded buffers.
+- [ ] Rules for one-way completion, channel cancellation, and error handling are defined.
+- [ ] The opening payload is authenticated and authorized against the resource.
+- [ ] Reconnects do not create duplicate registrations or side effects.
 
-Payload đầu tiên là điểm nối giữa ý định của requester và cách responder khởi tạo channel. Nó mở stream, đồng thời là phần tử đầu tiên của luồng requester gửi. Khi hợp đồng payload mở đầu rõ ràng, route đúng, quyền truy cập được kiểm tra và demand được quản lý ở cả hai chiều, request-channel có thể hỗ trợ các luồng realtime hai chiều mà vẫn kiểm soát được thứ tự, tài nguyên và lỗi.
+The first payload is the bridge between the requester's intent and how the responder initializes the channel. It opens the stream while simultaneously serving as the first element of the requester's outbound stream. When the opening payload contract is clear, routing is accurate, access permissions are verified, and demand is managed in both directions, request-channel can support bidirectional realtime streams while keeping ordering, resources, and errors under control.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Request Channel](https://rsocket.io/about/protocol/)
 - [Spring Framework — RSocket Request-Channel](https://docs.spring.io/spring-framework/reference/rsocket.html)

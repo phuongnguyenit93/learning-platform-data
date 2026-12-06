@@ -1,145 +1,145 @@
-# Triển khai workload có PVC và kiểm chứng dữ liệu qua lần thay Pod
+# Deploying a Workload with a PVC and Verifying Data Across Pod Replacement
 
-## 1. Mục tiêu và kết quả cần chứng minh
+## 1. Objective and Required Proof
 
-Trong Kubernetes, **Pod là thực thể có vòng đời hữu hạn**: controller có thể tạo Pod mới khi Pod cũ bị xóa, lỗi hoặc thay đổi cấu hình. Dữ liệu ghi vào lớp filesystem có thể ghi của container (*container writable layer*) thường không tồn tại sau khi container được tạo lại. Vì vậy, workload cần dữ liệu bền vững phải ghi vào một nguồn lưu trữ có vòng đời phù hợp, chẳng hạn **PersistentVolume (PV) được sử dụng qua PersistentVolumeClaim (PVC)**.
+In Kubernetes, **Pods have finite lifecycles**: controllers create new Pods when old ones are deleted, fail, or undergo configuration updates. Data written to a container's writable filesystem layer (*container writable layer*) generally does not survive container recreation. Therefore, workloads requiring durable storage must write to a storage source with a suitable lifecycle, such as a **PersistentVolume (PV) consumed through a PersistentVolumeClaim (PVC)**.
 
-Bài thuộc chương **Thực hành tổng hợp** của mô-đun Kubernetes, kết nối kiến thức về Pod, StatefulSet, scheduling, storage, bảo mật, giám sát và desired state. Ta triển khai **một StatefulSet chỉ có một replica**, yêu cầu một PVC, ghi tệp dữ liệu thử nghiệm, xóa **chính Pod** rồi kiểm tra controller tạo Pod mới, tiếp tục dùng cùng PVC và đọc được dữ liệu ban đầu.
+This lab belongs to the **Hands-on Lab** chapter of the Kubernetes module, connecting Pods, StatefulSets, scheduling, storage, security, monitoring, and desired state. We deploy a **single-replica StatefulSet**, request a PVC, write a test data file, delete **only the Pod**, and verify that the controller creates a replacement Pod that reuses the same PVC and reads the original data.
 
-Điểm cần chứng minh không phải chỉ là `Pod Running` hay `PVC Bound`, mà là ba sự kiện riêng:
+What must be proven is not merely `Pod Running` or `PVC Bound`, but three distinct facts:
 
-1. **Pod được thay thế:** tên Pod có thể giữ nguyên nhưng `metadata.uid` thay đổi.
-2. **PVC không bị thay thế:** tên PVC, UID của PVC và PV liên kết vẫn như trước.
-3. **Dữ liệu còn nguyên:** nội dung tệp và checksum đọc từ Pod mới khớp giá trị đã lưu trước khi xóa Pod cũ.
+1. **The Pod was replaced:** the Pod name may remain identical, yet `metadata.uid` changes.
+2. **The PVC was not replaced:** the PVC name, PVC UID, and bound PV remain unchanged.
+3. **Data remained intact:** file contents and checksum read from the new Pod match the values recorded before deleting the old Pod.
 
-### Sau bài thực hành, bạn có thể
+### After This Lab, You Will Be Able To
 
-- Phân biệt vòng đời Pod/container với PVC/PV và lớp lưu trữ bên dưới.
-- Tạo StatefulSet với `volumeClaimTemplates` và dự đoán tên PVC của Pod thứ 0.
-- Kiểm tra StorageClass, AccessMode, `volumeBindingMode`, tình trạng `Bound`, Pod Events và CSI attach/mount.
-- Ghi dữ liệu giả vào volume, lấy bằng chứng checksum, thay Pod có kiểm soát và kiểm chứng dữ liệu.
-- Giải thích khác biệt giữa `ReadWriteOnce` và giới hạn thực tế của một replica.
-- Chẩn đoán PVC `Pending`, `FailedMount`, `Multi-Attach`, lỗi quyền tệp và dữ liệu biến mất vì ghi nhầm vị trí.
-- Dọn môi trường lab mà không vô tình xóa volume hoặc dữ liệu cần giữ.
+- Distinguish the Pod/container lifecycle from the PVC/PV lifecycle and underlying storage layer.
+- Create a StatefulSet with `volumeClaimTemplates` and predict the PVC name for ordinal 0.
+- Inspect StorageClass, AccessMode, `volumeBindingMode`, `Bound` status, Pod Events, and CSI attach/mount behavior.
+- Write dummy data to a volume, capture checksum evidence, replace a Pod safely, and verify data integrity.
+- Explain the distinction between `ReadWriteOnce` and single-replica operational boundaries.
+- Diagnose PVC `Pending`, `FailedMount`, `Multi-Attach`, file permission errors, and missing data caused by writing to the wrong path.
+- Clean up the lab environment without accidentally deleting volumes or needed data.
 
-> **Phạm vi:** Đây là thí nghiệm về **persistence qua Pod replacement**, không phải bài kiểm tra backup/restore, mất toàn bộ node, hỏng PV, bảo đảm dữ liệu khi storage backend gặp lỗi hoặc tính nhất quán giao dịch của database.
+> **Scope:** This is an experiment in **persistence across Pod replacement**, not a test of backup/restore, total node loss, PV corruption, storage backend failures, or database transactional consistency.
 
-## 2. Bản đồ kiến trúc thí nghiệm
+## 2. Lab Architecture Map
 
 ```mermaid
 flowchart TB
-  USER["Người học: kubectl<br/>context lab đã xác minh"] --> API["Kubernetes API Server"]
+  USER["Learner: kubectl<br/>verified lab context"] --> API["Kubernetes API Server"]
   API --> STS["StatefulSet pvc-probe<br/>replicas=1"]
   STS --> POD1["Pod pvc-probe-0<br/>UID=A"]
   STS --> CLAIM["PVC data-pvc-probe-0"]
   CLAIM --> PV["PersistentVolume<br/>provisioner / CSI backend"]
   POD1 -->|"mount /data"| CLAIM
-  POD1 -->|"ghi proof.txt"| PV
-  DELETE["Xóa riêng Pod cũ"] -.-> POD1
+  POD1 -->|"write proof.txt"| PV
+  DELETE["Delete only old Pod"] -.-> POD1
   DELETE --> STS
-  STS --> POD2["Pod pvc-probe-0<br/>UID=B, khác A"]
-  POD2 -->|"mount lại cùng PVC"| CLAIM
-  POD2 -->|"đọc proof.txt<br/>và so checksum"| PV
+  STS --> POD2["Pod pvc-probe-0<br/>UID=B, differs from A"]
+  POD2 -->|"remount same PVC"| CLAIM
+  POD2 -->|"read proof.txt<br/>and compare checksum"| PV
 ```
 
-StatefulSet là controller duy trì số replica mong muốn và danh tính ổn định của từng replica. Với tên `pvc-probe` và ordinal `0`, tên Pod dự kiến là `pvc-probe-0`. Khi `volumeClaimTemplates.metadata.name` là `data`, PVC tương ứng thường được đặt tên:
+A StatefulSet is a controller maintaining desired replica counts and stable identities for each replica. With name `pvc-probe` and ordinal `0`, the expected Pod name is `pvc-probe-0`. When `volumeClaimTemplates.metadata.name` is `data`, the corresponding PVC is normally named:
 
 ```text
 <volume-claim-template-name>-<statefulset-name>-<ordinal>
 data-pvc-probe-0
 ```
 
-Điều quan trọng: **Pod mới và Pod cũ có thể cùng tên nhưng không cùng UID**; PVC được quản lý như đối tượng độc lập và thông thường được giữ lại để sử dụng qua những lần thay Pod. Không suy rằng tên Pod giữ nguyên là cùng một tiến trình/container.
+Crucially: **the new Pod and old Pod share the same name but not the same UID**; the PVC is managed as an independent object and is normally retained across Pod replacements. Never assume an unchanged Pod name means the same underlying process or container instance.
 
-### 2.1. Vì sao dùng StatefulSet thay vì tạo Pod trần?
+### 2.1. Why Use a StatefulSet Instead of a Bare Pod?
 
-| Lựa chọn | Có controller thay Pod? | Tính ổn định danh tính lưu trữ | Phù hợp bài học? |
+| Option | Controller replaces Pod? | Storage identity stability | Suitable for this lesson? |
 | --- | --- | --- | --- |
-| Pod không có controller | Không tự tái tạo sau khi `kubectl delete pod` | Phải tự khai báo PVC khi tạo lại | Chưa thuận tiện cho kiểm chứng desired state |
-| Deployment + PVC có sẵn | Có | PVC giữ nguyên nếu tham chiếu đúng | Phù hợp với điều kiện tránh chạy đồng thời nhiều replica không tương thích |
-| **StatefulSet + volumeClaimTemplates** | **Có** | **Tên Pod ordinal và PVC ổn định** | **Chọn làm bài thực hành chính** |
-| Deployment + `emptyDir` | Có | Dữ liệu gắn với Pod, không bền qua Pod replacement | Dùng làm ví dụ đối chứng, không làm bài chính |
+| Bare Pod (no controller) | Not recreated after `kubectl delete pod` | Must manually reference PVC on recreation | Not convenient for demonstrating desired state |
+| Deployment + pre-existing PVC | Yes | PVC stays intact if referenced properly | Works if avoiding incompatible concurrent replicas |
+| **StatefulSet + volumeClaimTemplates** | **Yes** | **Stable ordinal Pod name and PVC** | **Chosen as the main lab** |
+| Deployment + `emptyDir` | Yes | Data tied to Pod; lost on Pod replacement | Useful as a control example, not the main lab |
 
-Workload trong lab chỉ chạy một replica để tránh tranh chấp khi dùng `ReadWriteOnce`. Trong production, StatefulSet một replica **không tự đáp ứng HA**: khi Pod bị thay, có thể có khoảng dừng phục vụ. Bài này chủ yếu kiểm tra **dữ liệu tồn tại**, không kiểm tra zero downtime.
+The lab workload runs a single replica to avoid contention when using `ReadWriteOnce`. In production, a single-replica StatefulSet **does not provide HA**: replacing the Pod introduces downtime. This lab tests **data durability**, not zero-downtime availability.
 
-## 3. Điều kiện tiên quyết và quy tắc an toàn
+## 3. Prerequisites and Safety Rules
 
-### 3.1. Chuẩn bị
+### 3.1. Preparation
 
-- Có một **cluster lab/staging** được phép tạo namespace, Service, StatefulSet, PVC và xóa Pod thử nghiệm. Không dùng cluster production.
-- Có `kubectl` và kubeconfig hợp lệ; biết chính xác context dành cho lab.
-- Cluster có ít nhất một Node `Ready` với container runtime và CNI hoạt động.
-- Có StorageClass hỗ trợ tạo PV động, thường qua CSI driver. Ví dụ sử dụng **default StorageClass**; nếu không có default phải chỉ định lớp lưu trữ hợp lệ.
-- Tài khoản có RBAC thích hợp. Có thể bị giới hạn bởi ResourceQuota, LimitRange, Pod Security Admission hoặc chính sách riêng của cluster.
-- Có khả năng pull image `busybox:1.36.1` hoặc đã có image tương đương trong registry lab.
-- Có vùng lưu trữ kiểm thử ít nhất 1 GiB khả dụng theo chính sách; dung lượng thực được cấp và chi phí phụ thuộc backend.
+- A **lab/staging cluster** where you are allowed to create namespaces, Services, StatefulSets, PVCs, and delete test Pods. Never use a production cluster.
+- Valid `kubectl` and kubeconfig; know the exact lab context.
+- At least one `Ready` Node with working container runtime and CNI.
+- A StorageClass supporting dynamic PV provisioning, typically via a CSI driver. Examples assume a **default StorageClass**; if none is set, specify a valid storage class explicitly.
+- Appropriate RBAC permissions. Behavior may be constrained by ResourceQuota, LimitRange, Pod Security Admission, or cluster policies.
+- Ability to pull `busybox:1.36.1` or an equivalent image available in the lab registry.
+- At least 1 GiB of test storage available per policy; actual provisioned capacity and cost depend on the backend.
 
-### 3.2. Đặt context trước mọi thao tác thay đổi
+### 3.2. Set Context Before Any State-Changing Operations
 
-Các ví dụ dùng **Bash/POSIX shell**. Hãy thay chuỗi `YOUR_LAB_CONTEXT` bằng tên context lab thực tế đã được phê duyệt; **không dùng context production**.
+Examples use **Bash/POSIX shell**. Replace `YOUR_LAB_CONTEXT` with your approved lab context; **never use a production context**.
 
 ```bash
-# Chỉ đọc: liệt kê các context.
+# Read-only: list contexts.
 kubectl config get-contexts
 
-# Thay bằng tên context của cluster lab.
+# Replace with your lab cluster context.
 KUBE_CONTEXT="YOUR_LAB_CONTEXT"
 
-# Chỉ đọc: xác minh chính xác endpoint và danh tính cluster.
+# Read-only: verify exact endpoint and cluster identity.
 kubectl --context "$KUBE_CONTEXT" cluster-info
 kubectl --context "$KUBE_CONTEXT" get nodes -o wide
 kubectl --context "$KUBE_CONTEXT" get storageclass
 kubectl --context "$KUBE_CONTEXT" get namespace pvc-lab-006
 ```
 
-Lệnh `get namespace` cuối có thể trả `NotFound` khi namespace chưa tồn tại; đây là trạng thái dự kiến cho lab mới. Nếu namespace **đã tồn tại**, kiểm tra quyền sở hữu và dữ liệu trước khi dùng; tốt nhất chọn tên namespace lab khác và đổi thống nhất mọi chỗ trong hướng dẫn, **không ghi đè tài nguyên của người khác**.
+The final `get namespace` command returns `NotFound` when the namespace does not exist yet; that is expected for a fresh lab. If the namespace **already exists**, verify ownership and existing data before proceeding; ideally pick a distinct lab namespace name and update all commands/manifests consistently **without overwriting others' resources**.
 
-### 3.3. Quy tắc dữ liệu
+### 3.3. Data Rules
 
-1. Chỉ ghi marker văn bản giả, không ghi mật khẩu, token, thông tin khách hàng hoặc dữ liệu production.
-2. Không chạy lệnh xóa PVC/PV khi chưa quyết định số phận dữ liệu và **reclaim policy**.
-3. Không cần SSH vào node hoặc dùng privileged debug container; ưu tiên lệnh `kubectl` và metadata.
-4. Không làm thử nghiệm bằng cách tắt node hoặc xóa volume từ cloud console.
-5. Không dùng `hostPath` làm vật thay thế PVC nếu muốn chứng minh khả năng lưu trữ qua Pod thay thế ở backend.
-6. Ghi bằng chứng Pod UID, PVC UID, PV name, checksum và timestamp UTC để phân biệt các lần chạy lab.
+1. Write only dummy text markers—never passwords, tokens, customer records, or production data.
+2. Never delete PVCs/PVs before deciding on data retention and checking the **reclaim policy**.
+3. Do not SSH into nodes or launch privileged debug containers; prefer `kubectl` and API metadata.
+4. Do not simulate failures by shutting down nodes or deleting volumes from a cloud console.
+5. Do not substitute `hostPath` for a PVC when aiming to prove backend persistence across Pod replacements.
+6. Record Pod UID, PVC UID, PV name, checksums, and UTC timestamps to distinguish lab runs.
 
-## 4. Kiểm tra StorageClass và các lựa chọn lưu trữ
+## 4. Inspecting StorageClasses and Storage Options
 
-Trước khi tạo PVC, xem StorageClass:
+Before creating a PVC, inspect StorageClasses:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" get storageclasses -o wide
 kubectl --context "$KUBE_CONTEXT" describe storageclass <storage-class-name>
 ```
 
-Trong đó `<storage-class-name>` là tên thực có từ lệnh trước, không phải chuỗi để gõ nguyên xi.
+Here `<storage-class-name>` is an actual name from the preceding output, not a literal string to copy.
 
-### 4.1. Những thuộc tính cần hiểu
+### 4.1. Properties to Understand
 
-| Thuộc tính | Ý nghĩa với bài lab |
+| Property | Significance for the lab |
 | --- | --- |
-| `provisioner` | Driver/cơ chế tạo volume từ StorageClass, ví dụ CSI provisioner |
-| `volumeBindingMode: Immediate` | PVC có thể được provision/bind ngay, trước khi scheduler chọn node |
-| `volumeBindingMode: WaitForFirstConsumer` | Provision/bind có thể đợi Pod đầu tiên để xem ràng buộc topology và scheduling |
-| `reclaimPolicy: Delete` | Xóa PVC có thể kéo theo xóa PV và dữ liệu backend theo policy/provisioner |
-| `reclaimPolicy: Retain` | PV được giữ lại sau khi giải phóng claim; cần quy trình xử lý lại thủ công |
-| `allowVolumeExpansion` | Có cho phép mở rộng PVC hay không; không cần thao tác trong lab này |
-| `parameters` | Giá trị đặc thù driver/provider, ví dụ tier hoặc zone |
+| `provisioner` | Driver/mechanism creating volumes for the StorageClass, e.g., a CSI provisioner |
+| `volumeBindingMode: Immediate` | PVC can be provisioned/bound immediately before the scheduler places a Pod |
+| `volumeBindingMode: WaitForFirstConsumer` | Provisioning/binding waits for the first consuming Pod to honor topology and scheduling constraints |
+| `reclaimPolicy: Delete` | Deleting the PVC can delete the PV and backend data per policy/provisioner |
+| `reclaimPolicy: Retain` | PV is kept after claim release; requires manual reclamation/cleanup workflow |
+| `allowVolumeExpansion` | Whether PVC resizing is allowed; not needed in this lab |
+| `parameters` | Driver/provider-specific settings such as tier or zone |
 
-**Đừng vội kết luận PVC `Pending` là lỗi** nếu StorageClass dùng `WaitForFirstConsumer` khi chưa có Pod sử dụng claim hoặc Pod chưa schedule được. Đối chiếu cả Pod Events, StorageClass, node topology và tình trạng provisioner.
+**Do not rush to treat a `Pending` PVC as an error** if the StorageClass uses `WaitForFirstConsumer` while no Pod references the claim or the Pod has not been scheduled yet. Cross-check Pod Events, StorageClass, node topology, and provisioner health.
 
-### 4.2. Access mode: điều `ReadWriteOnce` có và không bảo đảm
+### 4.2. Access Modes: What `ReadWriteOnce` Does and Does Not Guarantee
 
-- **`ReadWriteOnce` (RWO):** volume có thể được mount read-write bởi **một node tại một thời điểm** theo semantics của storage; không phải cam kết "toàn cluster chỉ một Pod được ghi". Nhiều Pod trên cùng node vẫn có thể có trường hợp truy cập được volume này.
-- **`ReadWriteMany` (RWX):** nhiều node có thể mount read-write nếu backend hỗ trợ; không mặc nhiên bảo đảm giao dịch ứng dụng nhất quán.
-- **`ReadOnlyMany` (ROX):** nhiều node có thể mount read-only.
-- **`ReadWriteOncePod` (RWOP):** giới hạn mount read-write cho **một Pod** trên volume khi hỗ trợ với CSI và phiên bản hệ thống phù hợp.
+- **`ReadWriteOnce` (RWO):** the volume can be mounted read-write by **one node at a time** per storage semantics; it is not a promise that "only one Pod cluster-wide can write." Multiple Pods on the same node may still access the volume.
+- **`ReadWriteMany` (RWX):** multiple nodes can mount read-write if the backend supports it; does not automatically guarantee application-level transactional consistency.
+- **`ReadOnlyMany` (ROX):** multiple nodes can mount read-only.
+- **`ReadWriteOncePod` (RWOP):** restricts read-write mounts to **a single Pod** on the volume when supported by CSI and Kubernetes versions.
 
-Lab dùng **RWO + StatefulSet một replica** để đơn giản. Không xem RWO như cơ chế khóa phân tán hay giải pháp chống hai tiến trình ghi đè file; ứng dụng dữ liệu thực cần concurrency control của chính nó.
+The lab uses **RWO + a single-replica StatefulSet** for simplicity. Do not treat RWO as a distributed lock or protection against concurrent file overwrites; real data-intensive apps need their own concurrency control.
 
-## 5. Tạo namespace dành riêng cho lab
+## 5. Creating a Dedicated Lab Namespace
 
-**Thao tác thay đổi cluster:** chỉ chạy sau khi xác minh `$KUBE_CONTEXT` là cluster lab và tên namespace chưa thuộc người khác.
+**Cluster-mutating step:** run only after confirming `$KUBE_CONTEXT` is a lab cluster and the namespace name does not belong to someone else.
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" create namespace pvc-lab-006
@@ -147,11 +147,11 @@ kubectl --context "$KUBE_CONTEXT" create namespace pvc-lab-006
 kubectl --context "$KUBE_CONTEXT" get namespace pvc-lab-006
 ```
 
-Khi namespace dùng Pod Security Admission hoặc ResourceQuota đặc thù, hỏi quản trị lab về policy và điều chỉnh **workload demo** theo chính sách; không nới lỏng RBAC hoặc tắt security policy của cluster để chạy bằng mọi giá.
+If the namespace enforces Pod Security Admission or a ResourceQuota, check policies with your lab admin and adapt the **demo workload** accordingly; do not relax RBAC or disable cluster security policies just to force it to run.
 
-## 6. Manifest hoàn chỉnh: headless Service và StatefulSet có PVC
+## 6. Complete Manifest: Headless Service and StatefulSet with PVC
 
-Lưu nội dung sau thành file **`pvc-lab.yaml` trên máy thao tác của bạn**. File này chứa Service và StatefulSet, được triển khai **chỉ vào namespace `pvc-lab-006`**.
+Save the content below to **`pvc-lab.yaml` on your workstation**. It contains a Service and a StatefulSet deployed **exclusively to namespace `pvc-lab-006`**.
 
 ```yaml
 apiVersion: v1
@@ -228,53 +228,53 @@ spec:
             storage: 1Gi
 ```
 
-### 6.1. Vì sao manifest này được thiết kế như vậy?
+### 6.1. Why Is This Manifest Designed This Way?
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `Service.clusterIP: None` | Tạo headless Service cho danh tính mạng của StatefulSet |
-| `serviceName` | Liên hệ StatefulSet với Service quản lý network identity |
-| `replicas: 1` | Một Pod ghi dữ liệu; không thử concurrency của nhiều writer |
-| `selector.matchLabels` | Khớp template labels để StatefulSet sở hữu Pod |
-| `volumeClaimTemplates[].metadata.name: data` | Mỗi ordinal có PVC riêng, ví dụ `data-pvc-probe-0` |
-| `requests.storage: 1Gi` | Yêu cầu 1 GiB từ StorageClass/provisioner theo khả năng backend |
-| `accessModes: [ReadWriteOnce]` | Yêu cầu volume sử dụng theo RWO |
-| `volumeMounts.mountPath: /data` | Tiến trình ghi vào volume thay vì lớp ghi container |
-| `runAsUser`/`fsGroup` | Chạy non-root và xin quyền filesystem cho nhóm 10001 khi được hỗ trợ |
-| `readOnlyRootFilesystem: true` | Hạn chế ghi ngoài những volume đã mount |
-| `args: ["sleep 3600000"]` | Giữ container kiểm chứng tồn tại để thao tác `kubectl exec` |
+| `Service.clusterIP: None` | Creates a headless Service providing network identity for the StatefulSet |
+| `serviceName` | Links the StatefulSet to the Service managing network identity |
+| `replicas: 1` | Single writer Pod; avoids multi-writer concurrency issues |
+| `selector.matchLabels` | Matches template labels so the StatefulSet owns its Pods |
+| `volumeClaimTemplates[].metadata.name: data` | Gives each ordinal a dedicated PVC, e.g., `data-pvc-probe-0` |
+| `requests.storage: 1Gi` | Requests 1 GiB from the StorageClass/provisioner as supported by the backend |
+| `accessModes: [ReadWriteOnce]` | Requests RWO volume semantics |
+| `volumeMounts.mountPath: /data` | Process writes to the volume rather than the container writable layer |
+| `runAsUser`/`fsGroup` | Runs non-root and requests filesystem group 10001 ownership where supported |
+| `readOnlyRootFilesystem: true` | Prevents writes outside mounted volumes |
+| `args: ["sleep 3600000"]` | Keeps the test container alive for `kubectl exec` commands |
 
-**Headless Service trong ví dụ không phục vụ HTTP.** Cổng 8080 chỉ là giá trị placeholder để khai báo Service; container BusyBox không mở HTTP listener. Bài này **không** chứng minh lưu lượng Service hoặc readiness nghiệp vụ. Với ứng dụng thật, cần endpoint, Service port và readiness probe đúng chức năng.
+**The headless Service in this example does not serve HTTP.** Port 8080 is just a placeholder to declare the Service; the BusyBox container opens no HTTP listener. This lab **does not** verify Service traffic or application readiness. Real apps need proper endpoints, Service ports, and functional readiness probes.
 
-**Image và tính tương thích:** `busybox:1.36.1` là image demo công khai; trong cluster chặn registry ngoài có thể cần thay bằng image nội bộ đã kiểm tra, cung cấp `sh`, `sleep`, `cat` và `sha256sum`. Với production nên ghim image digest theo chính sách supply chain. Một số storage backend không hỗ trợ xử lý `fsGroup` như mong muốn; nếu Pod bị từ chối quyền ghi, xem mục xử lý sự cố thay vì chạy root hoặc `chmod 777` ngay.
+**Image and compatibility:** `busybox:1.36.1` is a public demo image; in clusters blocking external registries, substitute an approved internal image providing `sh`, `sleep`, `cat`, and `sha256sum`. In production, pin image digests per supply-chain policy. Some storage backends do not handle `fsGroup` ownership changes as expected; if the Pod hits permission errors, consult the troubleshooting section rather than switching to root or `chmod 777`.
 
-### 6.2. Nếu không có default StorageClass
+### 6.2. If There Is No Default StorageClass
 
-Manifest trên **không ghi `storageClassName`**, vì vậy dựa vào việc cluster có default StorageClass phù hợp. Nếu không có default, chọn một StorageClass hiện hữu hỗ trợ RWO và thêm trường sau vào **`volumeClaimTemplates[].spec`**:
+The manifest above **omits `storageClassName`**, relying on a cluster default StorageClass. If no default exists, pick an existing RWO-capable StorageClass and add the field inside **`volumeClaimTemplates[].spec`**:
 
 ```yaml
-# Chèn bên trong volumeClaimTemplates[].spec, không phải top-level:
-storageClassName: "<TEN_STORAGECLASS_THUC_TE>"
+# Insert inside volumeClaimTemplates[].spec, not at top level:
+storageClassName: "<ACTUAL_STORAGECLASS_NAME>"
 ```
 
-Thay placeholder bằng tên StorageClass thực tế. Không tạo StorageClass mới hoặc chỉnh cluster-scoped resource chỉ để chạy lab khi chưa được quản trị hạ tầng cho phép. Nếu default StorageClass vừa được cài sau khi PVC tạo, có thể có hành vi gán default cho PVC chưa chỉ định class tùy cluster; hãy đọc đối tượng PVC thực tế, không suy đoán.
+Replace the placeholder with a real StorageClass name. Do not create new StorageClasses or edit cluster-scoped resources for a lab without infrastructure admin approval. If a default StorageClass was recently configured after PVC creation, behavior for unassigned PVCs varies by cluster; inspect the actual PVC object rather than guessing.
 
-## 7. Validate và triển khai StatefulSet
+## 7. Validating and Deploying the StatefulSet
 
-### 7.1. Kiểm tra manifest trước khi ghi
+### 7.1. Validate Manifest Before Writing
 
 ```bash
-# Đọc thông tin cluster đích:
+# Read target cluster info:
 kubectl --context "$KUBE_CONTEXT" get --raw='/version'
 
-# Kiểm tra manifest với API Server; không persist đối tượng.
+# Validate manifest against API Server without persisting objects.
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   apply --dry-run=server --validate=strict -f pvc-lab.yaml
 ```
 
-Server-side dry-run xác nhận manifest được API/admission của cluster lab chấp nhận vào thời điểm kiểm tra; nó **không** provision PVC thật hay xác nhận container chạy được. Nếu namespace chưa tạo, các object namespaced có thể bị từ chối; vì vậy ở bước 5 đã tạo namespace trước.
+Server-side dry-run confirms the manifest passes API/admission validation on the lab cluster at check time; it **does not** provision a real PVC or verify the container runs. If the namespace has not been created yet, namespaced objects may be rejected—which is why Step 5 created the namespace first.
 
-### 7.2. Áp dụng manifest trong lab
+### 7.2. Apply the Manifest in the Lab
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 apply -f pvc-lab.yaml
@@ -286,9 +286,9 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   rollout status statefulset/pvc-probe --timeout=300s
 ```
 
-Chờ StatefulSet sẵn sàng; thời gian provision có thể phụ thuộc StorageClass, zone và CSI. Nếu hết timeout, **đừng liên tục apply lại để chữa lỗi**. Thu bằng chứng theo mục 13.
+Wait for the StatefulSet to become ready; provisioning duration depends on StorageClass, zone, and CSI driver. If it times out, **do not repeatedly re-apply to fix it**. Collect evidence per Section 13.
 
-### 7.3. Kết quả mong đợi
+### 7.3. Expected Outcome
 
 ```text
 statefulset.apps/pvc-probe     1/1   (Ready)
@@ -297,11 +297,11 @@ persistentvolumeclaim/data-pvc-probe-0  Bound
 service/pvc-probe-headless    ClusterIP None
 ```
 
-Đây là ví dụ diễn giải, không phải output nguyên văn cố định của một phiên bản `kubectl`. Pod `Running/Ready` trong lab chủ yếu cho biết tiến trình `sleep` đang chạy; **chưa chứng minh** có thể ghi dữ liệu nếu chưa thử `/data`.
+This is an illustrative summary, not verbatim output fixed to a specific `kubectl` version. A `Running/Ready` Pod in this lab only confirms `sleep` is running; **it does not prove data can be written** until `/data` is tested.
 
-## 8. Ghi nhận bằng chứng trước khi thay Pod
+## 8. Recording Pre-Replacement Evidence
 
-### 8.1. Kiểm tra Pod, PVC và PV
+### 8.1. Inspect Pod, PVC, and PV
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -317,43 +317,43 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   describe pod pvc-probe-0
 ```
 
-Từ `describe pvc`, xác nhận trạng thái `Bound`, `StorageClass`, `Access Modes`, `Volume`, dung lượng được báo cáo, và Events. Ghi lại tên **PV** trong trường `spec.volumeName` của PVC; PV thường là resource cấp cluster, còn PVC nằm trong namespace.
+From `describe pvc`, verify `Bound` status, `StorageClass`, `Access Modes`, `Volume`, reported capacity, and Events. Record the **PV** name from `spec.volumeName` of the PVC; PVs are typically cluster-scoped resources, whereas PVCs are namespaced.
 
-### 8.2. Ghi UID cũ của Pod và UID của PVC
+### 8.2. Record the Old Pod UID and PVC UID
 
 ```bash
-# UID của Pod lần đầu:
+# First Pod UID:
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pod pvc-probe-0 \
   -o jsonpath='{.metadata.uid}{"\n"}'
 
-# UID của PVC và tên PV được bind:
+# PVC UID and bound PV name:
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pvc data-pvc-probe-0 \
   -o jsonpath='{.metadata.uid}{"\t"}{.spec.volumeName}{"\n"}'
 
-# Node đang chạy Pod; Pod mới có thể lên cùng node hoặc node khác:
+# Node running the Pod; the replacement Pod may land on the same or a different node:
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pod pvc-probe-0 \
   -o jsonpath='{.spec.nodeName}{"\n"}'
 ```
 
-**Ghi ba giá trị này vào biên bản** trước khi xóa Pod. Nếu người học chỉ ghi tên `pvc-probe-0`, sau khi thay Pod tên vẫn giống và khó chứng minh controller thực sự tạo một đối tượng Pod mới.
+**Record these three values in your log** before deleting the Pod. If you record only the name `pvc-probe-0`, the name remains identical after replacement, making it harder to prove the controller actually created a new Pod object.
 
-### 8.3. Giải thích "Bound" và "Mounted"
+### 8.3. Distinguishing "Bound" from "Mounted"
 
-- **PVC `Bound`:** claim đã liên kết với một PV theo cơ chế binder/provisioner.
-- **Pod `Running`:** container đã được runtime khởi chạy.
-- **Volume mount thực tế:** kubelet/CSI mount vào container đúng đường `/data`.
-- **Ứng dụng ghi đọc được:** phải kiểm tra bằng thao tác dữ liệu thật.
+- **PVC `Bound`:** the claim has been linked to a PV by the binder/provisioner.
+- **Pod `Running`:** the container runtime has started the container.
+- **Actual volume mount:** kubelet/CSI mounted the volume at `/data` inside the container.
+- **App read/write works:** must be verified with real data operations.
 
-Không dùng một trong bốn tín hiệu để thay thế ba tín hiệu còn lại. Một PVC `Bound` vẫn có thể `FailedMount`; một Pod `Running` có thể ghi vào nhầm `/tmp` thay vì PVC; và một volume mount thành công vẫn có thể không có quyền ghi.
+Never use one of these four signals as a substitute for the other three. A `Bound` PVC can still hit `FailedMount`; a `Running` Pod might accidentally write to `/tmp` instead of the PVC; and a mounted volume can still lack write permissions.
 
-## 9. Ghi dữ liệu giả và lưu checksum
+## 9. Writing Dummy Data and Capturing the Checksum
 
-Ở bước này ta tạo một tệp xác nhận **trên đường mount `/data`**. Chỉ ghi vào thư mục của bài lab.
+Here we create a verification file **on the `/data` mount path**. Write only into the lab's directory.
 
-### 9.1. Xác minh tiến trình và filesystem
+### 9.1. Verify Process Identity and Filesystem
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -366,29 +366,29 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   exec pvc-probe-0 -c writer -- ls -ld /data
 ```
 
-`df` và `ls` kiểm tra mount và metadata, nhưng vẫn chưa chứng minh một lần ghi thành công. Nếu image không có `df` hoặc `sha256sum`, dùng image lab phù hợp hoặc công cụ debug được phép; không thay image production chỉ để thêm tiện ích.
+`df` and `ls` check the mount and metadata, yet still do not prove a write succeeds. If the image lacks `df` or `sha256sum`, use an appropriate lab image or approved debug tool; do not alter production images just to add utilities.
 
-### 9.2. Ghi marker, flush và lấy checksum
+### 9.2. Write Marker, Flush, and Capture Checksum
 
 ```bash
-# Chỉ tác động vào volume thử nghiệm /data của Pod lab.
+# Affects only the /data test volume of the lab Pod.
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   exec pvc-probe-0 -c writer -- sh -c \
   'set -eu; umask 077; printf "pvc-lab-006:sample-001\n" > /data/proof.txt; sync; cat /data/proof.txt; sha256sum /data/proof.txt'
 ```
 
-Kết quả nội dung mong đợi:
+Expected output content:
 
 ```text
 pvc-lab-006:sample-001
-<SHA256_64_KY_TU_HEX>  /data/proof.txt
+<64_HEX_CHAR_SHA256>  /data/proof.txt
 ```
 
-`sync` cố gắng đẩy các thao tác ghi chờ xuống filesystem; **nó không chứng minh storage backend sẽ không bao giờ mất dữ liệu** khi gặp lỗi vật lý. Trong bài lab này, mục tiêu là bảo đảm tệp đã được ghi xong trước khi xóa Pod.
+`sync` attempts to flush pending writes to the filesystem; **it does not prove the storage backend can never lose data** under hardware failures. For this lab, the goal is ensuring the file is flushed before Pod deletion.
 
-Ghi lại checksum đầy đủ vào biên bản, cùng Pod UID, PVC UID, PV name và timestamp. Không cần đưa checksum vào ConfigMap/Secret vì dữ liệu hoàn toàn giả và không nhạy cảm; mục đích là so sánh.
+Record the full checksum in your verification log alongside Pod UID, PVC UID, PV name, and timestamp. There is no need to store the checksum in a ConfigMap/Secret since the data is purely dummy and non-sensitive; its sole purpose is comparison.
 
-### 9.3. Kiểm tra lại trước thay Pod
+### 9.3. Re-Verify Before Replacing the Pod
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -400,22 +400,22 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   cat /data/proof.txt
 ```
 
-Nếu file không tồn tại hoặc không ghi được, **dừng trước bước xóa Pod** và điều tra mount/quyền/storage. Không thể kết luận dữ liệu được bảo toàn nếu chưa từng ghi vào PVC thành công.
+If the file is missing or cannot be written, **stop before deleting the Pod** and investigate mount/permissions/storage. You cannot claim data survived if it was never successfully written to the PVC in the first place.
 
-## 10. Thay thế đúng một Pod để quan sát desired state
+## 10. Replacing Exactly One Pod to Observe Desired State
 
-Đây là bước **thay đổi cluster** và có thể làm Pod ngừng chạy. Chỉ thực hiện trong lab độc lập, không áp dụng cho database hoặc StatefulSet production chưa có phương án phục hồi.
+This is a **cluster-mutating step** that stops the Pod. Execute only in an isolated lab—never on a production database or StatefulSet without a recovery plan.
 
-### 10.1. Xóa Pod hiện tại, không xóa PVC hoặc StatefulSet
+### 10.1. Delete the Current Pod Without Deleting the PVC or StatefulSet
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   delete pod pvc-probe-0 --wait=true
 ```
 
-**Chỉ xóa Pod**; không chạy `kubectl delete statefulset`, `kubectl delete pvc` hoặc xóa namespace ở đây. StatefulSet vẫn có `spec.replicas: 1`, nên controller sẽ cố tạo lại Pod ordinal 0 để hội tụ về desired state.
+**Delete only the Pod**; do not run `kubectl delete statefulset`, `kubectl delete pvc`, or delete the namespace here. The StatefulSet still specifies `spec.replicas: 1`, so the controller recreates ordinal Pod 0 to converge back to desired state.
 
-### 10.2. Theo dõi Pod mới và trạng thái volume
+### 10.2. Monitor the New Pod and Volume Status
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -428,49 +428,49 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pod pvc-probe-0 -o wide
 ```
 
-Nếu `get pod pvc-probe-0` trả `NotFound` ngay sau khi xóa, controller có thể chưa tạo xong Pod mới. Kiểm tra lại sau khi thấy StatefulSet tạo Pod, không tạo Pod thủ công với cùng tên để "chữa". Nếu rollout không hoàn tất, xem Events và PVC/CSI.
+If `get pod pvc-probe-0` returns `NotFound` right after deletion, the controller may not have finished creating the new Pod yet. Re-check once the StatefulSet creates it; never manually create a Pod with the same name to "fix" it. If rollout fails to finish, inspect Events and PVC/CSI status.
 
-### 10.3. Tại sao có thể chờ một lúc?
+### 10.3. Why Might It Take a Moment?
 
-Pod mới có thể cần:
+The replacement Pod may need to:
 
-1. Được scheduler chọn Node phù hợp theo requests, node affinity và volume topology.
-2. Đợi CSI attach/detach khi volume được chuyển giữa các Node.
-3. Mount PV qua PVC và áp dụng quyền filesystem nếu driver/kubelet hỗ trợ.
-4. Pull image nếu chưa có trên Node, khởi động container và đạt điều kiện Ready.
+1. Be scheduled to a suitable Node per resource requests, node affinity, and volume topology.
+2. Wait for CSI detach/attach if the volume moves between Nodes.
+3. Mount the PV via the PVC and apply filesystem ownership if supported by driver/kubelet.
+4. Pull the image if absent on the Node, start the container, and reach Ready.
 
-Thời gian chờ phụ thuộc StorageClass, provider và phân bố Node. Trường hợp `ReadWriteOnce` có thể xuất hiện `Multi-Attach` nếu Pod cũ/Node cũ chưa giải phóng volume; **đừng cưỡng ép detach trong backend** khi chưa có quy trình quản trị storage.
+Wait time depends on StorageClass, provider, and Node placement. With `ReadWriteOnce`, `Multi-Attach` can appear if the old Pod/Node has not finished releasing the volume; **do not force-detach on the backend** without following storage admin runbooks.
 
-## 11. Kiểm chứng Pod đã đổi nhưng PVC và dữ liệu vẫn giữ
+## 11. Verifying the Pod Changed While PVC and Data Survived
 
-### 11.1. So UID của Pod và PVC
+### 11.1. Compare Pod UID and PVC UID
 
 ```bash
-# Pod UID MỚI (phải khác UID đã ghi ở bước 8).
+# NEW Pod UID (must differ from the UID recorded in Step 8).
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pod pvc-probe-0 \
   -o jsonpath='{.metadata.uid}{"\n"}'
 
-# PVC UID / PV name (phải trùng các giá trị trước khi thay Pod).
+# PVC UID / PV name (must match values before Pod replacement).
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pvc data-pvc-probe-0 \
   -o jsonpath='{.metadata.uid}{"\t"}{.spec.volumeName}{"\n"}'
 ```
 
-Đối chiếu:
+Compare:
 
-| Đại lượng | Trước xóa Pod | Sau thay Pod | Kết luận mong đợi |
+| Metric | Before Pod delete | After Pod replacement | Expected conclusion |
 | --- | --- | --- | --- |
-| Pod name | `pvc-probe-0` | `pvc-probe-0` | **Giống**: danh tính ordinal của StatefulSet |
-| Pod UID | `<uid-cu>` | `<uid-moi>` | **Khác**: Pod là đối tượng mới |
-| PVC name | `data-pvc-probe-0` | `data-pvc-probe-0` | **Giống** |
-| PVC UID | `<pvc-uid>` | `<pvc-uid>` | **Giống**: không tạo PVC mới |
-| PV name | `<pv-name>` | `<pv-name>` | **Giống** trong bài lab |
-| StorageClass | `<storageclass>` | `<storageclass>` | **Giống** |
+| Pod name | `pvc-probe-0` | `pvc-probe-0` | **Same**: StatefulSet ordinal identity |
+| Pod UID | `<old-uid>` | `<new-uid>` | **Different**: Pod is a new object |
+| PVC name | `data-pvc-probe-0` | `data-pvc-probe-0` | **Same** |
+| PVC UID | `<pvc-uid>` | `<pvc-uid>` | **Same**: no new PVC created |
+| PV name | `<pv-name>` | `<pv-name>` | **Same** in this lab |
+| StorageClass | `<storageclass>` | `<storageclass>` | **Same** |
 
-Một Pod cùng tên có thể được tái tạo nhiều lần; chính UID và thời gian tạo mới là bằng chứng phân biệt các đời Pod. Không dùng container restart count đơn lẻ để thay thế phép so sánh Pod UID.
+A Pod with the same name can be recreated many times; its UID and creation timestamp prove distinct Pod generations. Never substitute container restart count for Pod UID comparison.
 
-### 11.2. Đọc lại dữ liệu và checksum từ Pod mới
+### 11.2. Re-Read Data and Checksum from the New Pod
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -482,9 +482,9 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   sha256sum /data/proof.txt
 ```
 
-**Điều kiện PASS của bài:** Nội dung vẫn là `pvc-lab-006:sample-001` và checksum SHA-256 **khớp tuyệt đối** với kết quả trước khi xóa Pod. Nếu Pod đã Ready nhưng file không tồn tại hoặc checksum khác, bài test **FAIL** cho tới khi xác định được nguyên nhân.
+**Lab PASS condition:** Content remains `pvc-lab-006:sample-001` and the SHA-256 checksum **matches identically** with the pre-deletion output. If the Pod is Ready yet the file is missing or the checksum differs, the test **FAILS** until the root cause is identified.
 
-### 11.3. Xem trạng thái PV và Events sau thay Pod
+### 11.3. Inspect PV Status and Events After Replacement
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -497,35 +497,35 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   describe pod pvc-probe-0
 ```
 
-Từ Events có thể thấy scheduling, pull image, mount, start container hoặc warning. Event có thời hạn lưu trữ và có thể được gộp; không thấy một Event cũ không chứng minh sự kiện đó chưa từng xảy ra.
+Events show scheduling, image pulls, mounts, container starts, or warnings. Events have a retention TTL and may be aggregated; not seeing an old Event does not prove it never happened.
 
-## 12. Diễn giải chính xác kết quả và giới hạn kiểm chứng
+## 12. Interpreting Results Accurately and Verification Limits
 
-### 12.1. Chúng ta đã chứng minh được gì?
+### 12.1. What Have We Proven?
 
-Khi cả ba bằng chứng ở mục 11 đạt:
+When all three checks in Section 11 pass:
 
-- StatefulSet **reconcile được** Pod mong muốn sau khi Pod cũ bị xóa.
-- Pod mới sử dụng lại **cùng PVC** đã cấp phát trước đó.
-- Tệp nhỏ thử nghiệm đã ghi trên filesystem của PVC được **đọc lại nguyên vẹn** sau khi Pod được thay.
+- The StatefulSet **successfully reconciled** the desired Pod after the old Pod was deleted.
+- The new Pod reused the **same previously provisioned PVC**.
+- The small test file written to the PVC's filesystem was **read back intact** after Pod replacement.
 
-Đó là bằng chứng có giá trị về **persistence qua vòng đời Pod** trong cấu hình và thời điểm thử nghiệm.
+This is valid evidence of **persistence across a Pod lifecycle** under the tested configuration and timing.
 
-### 12.2. Chúng ta chưa chứng minh được gì?
+### 12.2. What Have We Not Proven?
 
-- **Không chứng minh mất Node:** Pod mới có thể được schedule trên cùng Node với Pod cũ.
-- **Không chứng minh mất AZ/region:** storage backend có thể cùng failure domain.
-- **Không chứng minh backup/restore:** nếu PVC/PV/backend bị xóa hoặc hỏng, dữ liệu có thể mất.
-- **Không chứng minh chống ghi đồng thời:** RWO và một replica không thay thế transaction lock/consistency.
-- **Không chứng minh throughput/latency:** một tệp nhỏ với SHA-256 không đo IOPS, p95 hay fsync latency thực tế.
-- **Không chứng minh ứng dụng Java/DB hoạt động:** container BusyBox chỉ chạy `sleep`, không có service nghiệp vụ.
-- **Không chứng minh automatic failover không downtime:** một replica sẽ ngừng phục vụ trong lúc Pod được thay nếu đây là ứng dụng thật.
+- **Does not prove Node failure survival:** the new Pod may have been scheduled onto the same Node as the old one.
+- **Does not prove AZ/region survival:** the storage backend may reside in a single failure domain.
+- **Does not prove backup/restore:** if the PVC/PV/backend is deleted or corrupted, data can be lost.
+- **Does not prove concurrent write safety:** RWO and one replica do not replace transactional locking/consistency.
+- **Does not prove throughput/latency:** one tiny file and SHA-256 do not measure real IOPS, p95, or fsync latency.
+- **Does not prove Java/DB apps work:** the BusyBox container only runs `sleep`, with no business service.
+- **Does not prove zero-downtime automatic failover:** a single replica experiences downtime during Pod replacement in a real app.
 
-**Mấu chốt:** đúng claim về kết quả test giúp tránh hiểu lầm rằng "PVC Bound + một lần đọc file" đủ bảo vệ dữ liệu production.
+**Key point:** making accurate claims from test results prevents the misconception that "PVC Bound + reading one file" is enough to protect production data.
 
-## 13. Xử lý sự cố: Pod `Pending` hoặc PVC không `Bound`
+## 13. Troubleshooting: Pod `Pending` or PVC Not `Bound`
 
-Thu bằng chứng trước khi thay đổi cấu hình:
+Gather evidence before altering configurations:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -541,31 +541,31 @@ kubectl --context "$KUBE_CONTEXT" get storageclasses -o wide
 kubectl --context "$KUBE_CONTEXT" get nodes -o wide
 ```
 
-| Triệu chứng | Khả năng nguyên nhân | Bước xác minh |
+| Symptom | Possible cause | Verification step |
 | --- | --- | --- |
-| PVC `Pending`, không có default StorageClass | Không có provisioner/class được chọn | `get storageclasses`, PVC spec và Events |
-| PVC `Pending` với `WaitForFirstConsumer` | Chờ Pod được schedule để quyết định topology | Pod Events, Node labels, volumeBindingMode |
-| Event `ProvisioningFailed` | CSI provisioner, quota, backend hoặc zone gặp lỗi | PVC Events, CSI controller logs/metrics được cấp quyền |
-| `FailedScheduling: Insufficient cpu/memory` | Pod request vượt allocatable còn lại | `describe pod/node` và Allocated resources |
-| `FailedScheduling` do taint/affinity | Node không thỏa constraint | Pod spec, tolerations, node labels/taints |
-| `ImagePullBackOff` | Image hoặc registry credential/network | Pod Events, image name/registry access |
-| `CreateContainerConfigError` | Config/Secret missing hoặc spec container lỗi | Pod Events và reference |
-| `FailedMount` | Volume attach/mount chưa xong hoặc backend lỗi | Pod Events, CSI daemon/controller, PVC/PV |
-| `Multi-Attach` | RWO volume còn attached nơi khác hoặc tranh chấp | Pod placement, VolumeAttachment/CSI logs nếu có quyền |
-| Pod `Running` nhưng ghi `/data` bị `Permission denied` | UID/GID/ACL/`fsGroup` hoặc mount read-only | `id`, `stat`, securityContext, volume mode |
-| `No space left on device` | PVC full, inode hoặc quota backend | `df -h`, `df -i`, metrics/quota chính xác |
+| PVC `Pending`, no default StorageClass | No provisioner/class selected | `get storageclasses`, PVC spec, and Events |
+| PVC `Pending` with `WaitForFirstConsumer` | Waiting for Pod scheduling to determine topology | Pod Events, Node labels, `volumeBindingMode` |
+| Event `ProvisioningFailed` | CSI provisioner, quota, backend, or zone error | PVC Events, authorized CSI controller logs/metrics |
+| `FailedScheduling: Insufficient cpu/memory` | Pod requests exceed remaining allocatable | `describe pod/node` and Allocated resources |
+| `FailedScheduling` due to taint/affinity | Nodes fail placement constraints | Pod spec, tolerations, node labels/taints |
+| `ImagePullBackOff` | Image or registry credentials/network | Pod Events, image name/registry access |
+| `CreateContainerConfigError` | Missing Config/Secret or invalid container spec | Pod Events and references |
+| `FailedMount` | Volume attach/mount incomplete or backend error | Pod Events, CSI daemon/controller, PVC/PV |
+| `Multi-Attach` | RWO volume still attached elsewhere or contended | Pod placement, VolumeAttachment/CSI logs if authorized |
+| Pod `Running` yet `/data` write gives `Permission denied` | UID/GID/ACL/`fsGroup` or read-only mount | `id`, `stat`, `securityContext`, volume mode |
+| `No space left on device` | PVC full, inodes exhausted, or backend quota | `df -h`, `df -i`, exact metrics/quotas |
 
-### 13.1. Trường hợp `WaitForFirstConsumer`
+### 13.1. The `WaitForFirstConsumer` Case
 
-Nếu StorageClass trì hoãn bind đến khi scheduler có Pod, việc thấy PVC `Pending` **ngay sau apply** có thể bình thường. Hãy xem Pod có được scheduler tìm Node hợp lệ không. Đừng tạo PV thủ công hoặc ép bind PVC chỉ vì chưa thấy `Bound` khi chưa có đủ bằng chứng.
+If the StorageClass delays binding until a Pod is scheduled, seeing PVC `Pending` **right after apply** can be normal. Check whether the scheduler can place the Pod on a valid Node. Never manually create a PV or force-bind a PVC without evidence.
 
-### 13.2. Trường hợp `FailedMount` hoặc `Multi-Attach`
+### 13.2. `FailedMount` or `Multi-Attach`
 
-Lưu các mốc thời gian khi Pod cũ terminate, Pod mới schedule và volume được mount. Với backend có thời gian detach/attach đáng kể, lặp lại `delete pod` liên tục có thể làm phức tạp trạng thái. Không dùng `kubectl delete pvc`, xóa `VolumeAttachment`, tắt node hay detach cưỡng bức từ cloud console như thao tác xử lý mặc định; cần runbook CSI/provider khi thực sự bị kẹt.
+Record timestamps when the old Pod terminated, the new Pod scheduled, and volume mount occurred. On backends with noticeable detach/attach latency, repeatedly running `delete pod` can complicate state. Never use `kubectl delete pvc`, delete `VolumeAttachment`, shut down nodes, or force-detach from a cloud console as default remediation; follow CSI/provider runbooks when genuinely stuck.
 
-### 13.3. Trường hợp lỗi quyền
+### 13.3. Permission Errors
 
-Lab chạy UID/GID 10001 và `fsGroup: 10001`. Một số driver hỗ trợ thay ownership/group khi mount; một số backend như NFS với `root_squash` hoặc chính sách ACL có thể không thực hiện như mong đợi.
+The lab runs as UID/GID 10001 with `fsGroup: 10001`. Some drivers support changing ownership/group on mount; other backends like NFS with `root_squash` or specific ACL policies may behave differently.
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -578,42 +578,42 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   exec pvc-probe-0 -c writer -- df -h /data
 ```
 
-So sánh quyền thư mục, mount options, UID/GID, CSI driver, và chỉ sửa theo phương án provisioning/permission được hỗ trợ. **Không chạy `chmod -R 777` hoặc `chown -R` trên volume đang chứa dữ liệu thật** để vượt qua lỗi lab.
+Compare directory permissions, mount options, UID/GID, and CSI driver behavior, adjusting only via supported provisioning/permission mechanisms. **Never run `chmod -R 777` or `chown -R` on volumes holding real data** to bypass a lab error.
 
-## 14. Nếu file biến mất sau thay Pod, điều tra thế nào?
+## 14. If the File Disappears After Replacement, How Do You Investigate?
 
-Giả sử Pod mới `Ready`, PVC `Bound`, nhưng `cat /data/proof.txt` báo `No such file or directory`. Đừng vội kết luận Kubernetes làm mất dữ liệu.
+Suppose the new Pod is `Ready`, the PVC is `Bound`, yet `cat /data/proof.txt` reports `No such file or directory`. Do not jump to blaming Kubernetes for losing data.
 
-### Quy trình điều tra theo bằng chứng
+### Evidence-Based Investigation Steps
 
-1. Xác nhận lệnh ghi trước đó trả exit code 0, file đọc được **trước** khi xóa Pod và checksum đã được lưu.
-2. Xác nhận ứng dụng đã ghi **`/data/proof.txt`** chứ không phải `/tmp/proof.txt` hoặc `/home/...` trên container writable layer.
-3. So sánh Pod UID trước/sau: có thật Pod được thay hay chỉ container restart?
-4. So sánh PVC UID và PV name trước/sau: có vô tình xóa/tạo lại claim, sửa name hoặc đổi template không?
-5. Kiểm tra `volumeMounts` trong Pod mới và claim trong `volumes`/`volumeClaimTemplates`: đường mount còn đúng không?
-6. Xem liệu có tác vụ trong init container, application startup hoặc script nào ghi đè file bằng nội dung mặc định mỗi lần Pod chạy không.
-7. Kiểm tra filesystem/backend, CSI Events và consistency của dữ liệu; có bị lỗi read-only, I/O hoặc quota không?
-8. Nếu có backend lỗi hoặc dữ liệu thật quan trọng, dừng thao tác thử nghiệm và theo quy trình điều tra/backup phục hồi; không tiếp tục tạo Pod mới cho đến khi hiểu nguyên nhân.
+1. Confirm the prior write returned exit code 0, the file was readable **before** Pod deletion, and the checksum was recorded.
+2. Confirm the app wrote to **`/data/proof.txt`** rather than `/tmp/proof.txt` or `/home/...` in the container writable layer.
+3. Compare Pod UIDs before/after: was the Pod truly replaced, or did only the container restart?
+4. Compare PVC UID and PV name before/after: was the claim accidentally deleted/recreated, renamed, or template modified?
+5. Inspect `volumeMounts` in the new Pod and claims in `volumes`/`volumeClaimTemplates`: is the mount path still correct?
+6. Check whether an init container, startup hook, or script overwrites the file with default content on every Pod start.
+7. Inspect filesystem/backend, CSI Events, and data consistency; check for read-only remounts, I/O errors, or quotas.
+8. If a backend fault exists or real important data is involved, halt testing and follow backup/recovery investigation procedures; do not keep recreating Pods until the cause is understood.
 
-**Một lỗi thiết kế thường gặp:** script startup luôn chạy `echo "default" > /data/proof.txt`. File tồn tại sau thay Pod nhưng checksum thay đổi vì **ứng dụng ghi đè**, không phải PVC không giữ dữ liệu.
+**A common design bug:** a startup script unconditionally runs `echo "default" > /data/proof.txt`. After Pod replacement the file exists, yet its checksum changed because **the application overwrote it**, not because the PVC failed to persist data.
 
-### 14.1. Phân biệt container restart với Pod replacement
+### 14.1. Container Restart vs. Pod Replacement
 
-| Sự kiện | Pod UID | PVC | Dữ liệu trên writable layer | Dữ liệu trên PVC |
+| Event | Pod UID | PVC | Data on writable layer | Data on PVC |
 | --- | --- | --- | --- | --- |
-| Container trong cùng Pod restart | Giữ nguyên | Thường giữ nguyên | Không nên phụ thuộc tính bền vững | Theo semantics volume và ứng dụng |
-| Pod bị controller tạo lại | **Thay đổi** | Giữ nguyên nếu reference/claim đúng | Thường mất theo container/Pod cũ | Có thể đọc lại nếu backend còn dữ liệu |
-| PVC bị xóa và cấp lại PV mới | Có thể bất kỳ | **UID thay đổi** | Không liên quan | Không được bảo đảm; có thể trống |
-| PV/backend bị mất | Có thể bất kỳ | Có thể vẫn `Bound` hoặc bị lỗi | Không liên quan | Có nguy cơ mất dữ liệu, cần backup/DR |
+| Container restarts in same Pod | Unchanged | Normally unchanged | Do not rely on durability | Per volume and app semantics |
+| Pod recreated by controller | **Changes** | Unchanged if refs/claim intact | Usually lost with old container/Pod | Readable if backend retains data |
+| PVC deleted and new PV provisioned | Any | **UID changes** | Unrelated | Not guaranteed; may be empty |
+| PV/backend lost | Any | May still show `Bound` or error | Unrelated | Risk of data loss; needs backup/DR |
 
-Bảng chỉ mô tả trường hợp điển hình. Tính bền của từng volume type, storage provider và cơ chế ghi dữ liệu cụ thể phải được xác minh.
+This table describes typical behavior. Exact durability depends on volume type, storage provider, and write mechanisms and must be verified.
 
-## 15. Mở rộng tư duy: Deployment có PVC khác StatefulSet thế nào?
+## 15. Extending the Mental Model: Deployment with PVC vs. StatefulSet
 
-Đôi khi một workload chỉ cần **một PVC được tạo sẵn** và không đòi network identity ổn định. Khi đó Deployment cũng có thể mount PVC:
+Sometimes a workload needs only **one pre-created PVC** without requiring stable network identities. A Deployment can also mount a PVC:
 
 ```yaml
-# Trích đoạn Deployment Pod template, không phải manifest hoàn chỉnh.
+# Excerpt of Deployment Pod template, not a complete manifest.
 spec:
   template:
     spec:
@@ -629,44 +629,44 @@ spec:
             claimName: existing-claim
 ```
 
-Deployment **không tự tạo PVC riêng cho mỗi replica** bằng `volumeClaimTemplates` như StatefulSet. Với một PVC `ReadWriteOnce` dùng chung, chiến lược rolling update của Deployment có thể tạo Pod cũ và mới cùng lúc; nếu chúng rơi trên các Node khác nhau, CSI có thể báo lỗi attach/multi-attach. Nếu cần một Pod duy nhất dùng RWO, có thể cần `strategy.type: Recreate`, nhưng thao tác này vẫn có downtime và phải kiểm tra vòng đời attach/detach.
+A Deployment **does not automatically provision per-replica PVCs** via `volumeClaimTemplates` like a StatefulSet. With a shared `ReadWriteOnce` PVC, a Deployment's rolling update can run old and new Pods concurrently; if placed on different Nodes, CSI may raise attach/multi-attach errors. If only one Pod may use an RWO volume at a time, `strategy.type: Recreate` may be needed, though it incurs downtime and still requires verifying attach/detach lifecycles.
 
-Với StatefulSet trong lab, claim `data-pvc-probe-0` được gắn với ordinal 0, giúp kiểm chứng danh tính storage rõ hơn. Với ứng dụng Java thực, chọn controller và chiến lược deployment dựa trên nhu cầu dữ liệu, concurrency, backup và khả năng chịu lỗi, **không chọn StatefulSet chỉ vì có PVC trong mọi trường hợp**.
+With StatefulSet in this lab, claim `data-pvc-probe-0` is tied to ordinal 0, making storage identity verification clear. For real Java applications, choose controllers and deployment strategies based on data needs, concurrency, backups, and fault tolerance—**do not blindly pick StatefulSet in every case just because a PVC is involved**.
 
-## 16. Dữ liệu bền vững không thay thế backup hoặc kiểm tra tính nhất quán
+## 16. Persistent Data Does Not Replace Backups or Consistency Checks
 
-PVC giúp tách vòng đời dữ liệu khỏi một Pod, nhưng **không phải bản sao lưu**:
+PVCs decouple data lifecycles from individual Pods, but **are not backups**:
 
-- Xóa PVC có thể kích hoạt `reclaimPolicy: Delete` và xóa volume backend.
-- Xóa dữ liệu nhầm trong ứng dụng vẫn xảy ra trên PVC và được nhìn thấy sau Pod restart.
-- Backend có thể hỏng, mất zone/region, hết dung lượng, sai quyền hoặc chậm I/O.
-- Filesystem snapshot khi database đang ghi không mặc nhiên là application-consistent.
-- Volume có thể `Bound` nhưng dữ liệu không đọc được nếu CSI hoặc backend lỗi.
+- Deleting a PVC can trigger `reclaimPolicy: Delete` and erase the backend volume.
+- Accidental deletion inside the app still mutates the PVC and remains visible after Pod restarts.
+- Backends can fail, suffer zone/region outages, run out of space, break permissions, or suffer slow I/O.
+- Filesystem snapshots taken while a database writes are not automatically application-consistent.
+- A volume may appear `Bound` yet fail reads if CSI or the backend is unhealthy.
 
-Với workload thực như PostgreSQL, Kafka, Redis có persistence hoặc một dịch vụ Java ghi tệp nghiệp vụ, cần thêm:
+For real workloads like PostgreSQL, Kafka, persistent Redis, or a Java service writing business files, you also need:
 
-1. Chính sách backup/snapshot được kiểm chứng bằng **thử restore**.
-2. Kiểm soát transaction, fsync/checkpoint, đồng thời ghi và thứ tự khởi động phù hợp.
-3. Monitoring capacity/inode, latency read/write, error rate, attach/mount Events.
-4. RPO/RTO và kịch bản mất node, mất volume, mất region theo yêu cầu.
-5. Kiểm thử dữ liệu sau rollout, drain và cập nhật CSI/StorageClass/cluster.
+1. Backup/snapshot policies verified through **restore drills**.
+2. Transaction controls, fsync/checkpointing, write concurrency control, and proper startup ordering.
+3. Monitoring of capacity/inodes, read/write latency, error rates, and attach/mount Events.
+4. RPO/RTO targets and node/volume/region loss drills as required.
+5. Post-rollout, post-drain, and post-CSI/StorageClass/cluster-upgrade data verification.
 
-**Tổng kết về phạm vi:** Lab này có thể PASS dù chưa có backup nào. Đó là kết quả đúng đối với mục tiêu Pod replacement, nhưng hoàn toàn không đủ để kết luận hệ thống bảo vệ dữ liệu production.
+**Scope summary:** This lab can PASS even with zero backups. That is valid for proving Pod replacement persistence, yet wholly insufficient for certifying production data protection.
 
-## 17. Quan sát và ghi lại timeline thay Pod
+## 17. Observing and Recording the Pod Replacement Timeline
 
-Một báo cáo vận hành tốt nên có timestamp UTC, Node, Pod UID và bằng chứng dữ liệu:
+A solid operations log includes UTC timestamps, Nodes, Pod UIDs, and data proof:
 
-| Mốc | Việc cần ghi |
+| Milestone | What to record |
 | --- | --- |
-| T0 — trước ghi | Cluster/context, namespace, StorageClass, PVC/PV identifiers |
-| T1 — ghi dữ liệu | Pod UID A, nội dung `proof.txt`, SHA-256 |
-| T2 — trước delete | PVC UID, PV name, Pod Ready, không có cảnh báo mount |
-| T3 — delete Pod | Lệnh và thời gian, chỉ đích `pvc-probe-0` |
-| T4 — Pod mới xuất hiện | Pod UID B, Node mới/cũ, mount/attach Events |
-| T5 — sau đọc | Nội dung và SHA-256 khớp T1; PVC UID/PV name giữ nguyên |
+| T0 — before write | Cluster/context, namespace, StorageClass, PVC/PV identifiers |
+| T1 — write data | Pod UID A, `proof.txt` content, SHA-256 |
+| T2 — before delete | PVC UID, PV name, Pod Ready, no mount warnings |
+| T3 — delete Pod | Command and timestamp, targeting only `pvc-probe-0` |
+| T4 — new Pod appears | Pod UID B, old/new Node, mount/attach Events |
+| T5 — after read | Content and SHA-256 match T1; PVC UID/PV name unchanged |
 
-Lệnh quan sát (chỉ đọc):
+Observation commands (read-only):
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -679,37 +679,37 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Đối với một cuộc diễn tập dài, nên có hệ thống lưu log/Event/metric tập trung vì Events có thời gian lưu và Pod cũ có thể đã bị garbage-collect. Đừng kỳ vọng `kubectl logs --previous` trên Pod mới sẽ cho biết log của Pod UID cũ: tùy runtime và vòng đời Pod, log container trước đó có thể không còn.
+For extended exercises, send logs/Events/metrics to centralized storage because Events expire and old Pods are garbage-collected. Do not expect `kubectl logs --previous` on the new Pod to show logs from the old Pod UID: depending on runtime and Pod lifecycle, prior container logs may no longer exist.
 
-## 18. Bài tập mở rộng có kiểm soát
+## 18. Controlled Extension Exercises
 
-Các bài mở rộng **chỉ dành cho cluster lab và tài nguyên được cấp riêng**, không bắt buộc để hoàn thành kết quả chính.
+Extension exercises are **strictly for lab clusters and dedicated resources** and are optional for achieving the main outcome.
 
-### Bài A — Chứng minh ghi nhầm sang `emptyDir` sẽ mất dữ liệu
+### Exercise A — Prove Writing to `emptyDir` Loses Data
 
-Tạo **workload thử nghiệm khác**, dùng `emptyDir` để ghi marker vào một đường dẫn riêng. Sau khi xóa **Pod** và controller tạo Pod mới, kiểm tra marker có còn không. Với `emptyDir`, dữ liệu gắn với vòng đời Pod; xóa Pod khiến dữ liệu cũ không được giữ lại cho Pod mới.
+Create a **separate test workload** using `emptyDir` to write a marker to a distinct path. After deleting the **Pod** and letting the controller create a new Pod, check if the marker persists. With `emptyDir`, data is tied to Pod lifecycle; deleting the Pod loses previous data for the new Pod.
 
-So sánh với `/data` trên PVC của bài chính. Không thay volume trên StatefulSet đang chứa dữ liệu để thực hiện đối chứng; dùng namespace hoặc workload lab riêng.
+Contrast with `/data` on the PVC in the main lab. Do not alter the volume on a StatefulSet holding test data for comparison; use a separate lab workload or namespace.
 
-### Bài B — Quan sát `WaitForFirstConsumer`
+### Exercise B — Observe `WaitForFirstConsumer`
 
-Nếu cluster có StorageClass sử dụng chế độ này, tạo một bài test độc lập với PVC/Pod mới và xem Event từ `Pending` đến `Bound` theo quyết định scheduling. Phân biệt **chờ topology hợp lệ** với **lỗi provisioner**. Không sửa StorageClass mặc định của cluster dùng chung.
+If your cluster offers a StorageClass using this mode, create an independent test with a new PVC/Pod and watch Events transition from `Pending` to `Bound` alongside scheduling decisions. Distinguish **valid topology wait** from **provisioner errors**. Never edit the default StorageClass of a shared cluster.
 
-### Bài C — Quan sát chuyển node
+### Exercise C — Observe Node Migration
 
-Chỉ khi có **ít nhất hai Node lab**, CSI hỗ trợ detach/attach và được phép bảo trì, có thể thử chuyển Pod sang Node khác bằng phương án scheduling/cordon phù hợp được runbook phê duyệt. Cần đủ capacity, xem taints, topology, PDB và thời gian attach.
+Only if you have **at least two lab Nodes**, a CSI driver supporting detach/attach, and maintenance permissions, try moving the Pod to another Node using an approved scheduling/cordon procedure per runbook. Ensure capacity, check taints, topology, PDBs, and attach time.
 
-Không tự tắt Node, cưỡng ép tháo volume hoặc xóa VolumeAttachment để tạo tình huống lỗi. Nếu Pod thay thế vẫn lên cùng Node, chỉ kết luận **persistence qua thay Pod**, không tự ghi PASS cho bài "di chuyển qua Node".
+Never shut down Nodes, force-detach volumes, or delete `VolumeAttachment` objects to induce failures. If the replacement Pod lands on the same Node, record **persistence across Pod replacement** only—do not claim PASS for "cross-Node migration."
 
-### Bài D — Ghi nhiều mẫu và checksum
+### Exercise D — Multiple Test Files and Checksums
 
-Thử ghi nhiều file test với số thứ tự rồi tính checksum trên từng file; sau thay Pod xác nhận đủ số lượng và checksum. Với database sandbox, có thể dùng transaction marker và truy vấn kiểm tra, nhưng phải dùng cơ chế database-consistent riêng. Không đánh giá độ bền của hệ thống giao dịch lớn chỉ qua một lệnh `sha256sum`.
+Write multiple numbered test files and compute checksums on each; after Pod replacement verify file counts and checksums. For a sandbox database, use transactional markers and verification queries via database-consistent mechanisms. Never evaluate transactional durability of a large database using only `sha256sum`.
 
-## 19. Dọn dẹp lab và bảo toàn dữ liệu
+## 19. Cleaning Up the Lab and Protecting Data
 
-**Cảnh báo quan trọng nhất:** xóa namespace có thể xóa PVC; khi StorageClass/PV dùng `reclaimPolicy: Delete`, thao tác đó có thể làm mất dữ liệu trên backend. Không chạy cleanup khi cần giữ dữ liệu để điều tra, đối chiếu hoặc làm bài sau.
+**Critical warning:** deleting a namespace deletes PVCs inside it; when the StorageClass/PV uses `reclaimPolicy: Delete`, that can destroy backend data. Do not run cleanup if you need to keep data for investigation, comparison, or later labs.
 
-### 19.1. Kiểm tra trước khi xóa
+### 19.1. Check Before Deleting
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
@@ -719,44 +719,44 @@ kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   get pvc data-pvc-probe-0 \
   -o jsonpath='{.spec.volumeName}{"\n"}'
 
-# Đọc PV mà claim đang liên kết, thay bằng tên thực tế:
+# Inspect the PV bound to the claim; replace with actual PV name:
 kubectl --context "$KUBE_CONTEXT" get pv <pv-name> \
   -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
 ```
 
-Nếu dữ liệu cần giữ, **dừng ở bước chỉ đọc**. Có thể giữ namespace/PVC, hoặc tạo backup/snapshot theo cơ chế được hỗ trợ; verify backup trước khi cleanup. Không giả định rằng StatefulSet/PVC retention policy của mọi cluster đều giống nhau.
+If data must be preserved, **stop at read-only inspection**. Keep the namespace/PVC, or take a verified backup/snapshot using a supported mechanism before cleaning up. Do not assume StatefulSet/PVC retention policies are identical across all clusters.
 
-### 19.2. Chỉ xóa khi đã chấp nhận mất toàn bộ dữ liệu giả
+### 19.2. Delete Only When Ready to Discard All Dummy Data
 
-Với lab riêng và dữ liệu không cần nữa, quy trình minh họa:
+For an isolated lab where dummy data is no longer needed, an illustrative cleanup flow:
 
 ```bash
-# Thao tác thay đổi cluster: bảo đảm chỉ nhắm vào lab.
+# Cluster-mutating operations: verify targeting only the lab.
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   delete statefulset pvc-probe
 
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   delete service pvc-probe-headless
 
-# CHỈ sau khi đã quyết định xóa volume/dữ liệu test:
+# ONLY after deciding to delete the test volume/data:
 kubectl --context "$KUBE_CONTEXT" -n pvc-lab-006 \
   delete pvc data-pvc-probe-0
 ```
 
-**Không dùng `kubectl delete namespace pvc-lab-006` làm lệnh dọn dẹp mặc định trước khi đánh giá PV/PVC**, vì nó cũng yêu cầu xóa các resource namespaced còn lại. Với StatefulSet, chính sách `persistentVolumeClaimRetentionPolicy` nếu được cấu hình khác mặc định có thể ảnh hưởng việc xóa PVC khi scale/delete; luôn xem spec thực tế trước khi xóa controller. Lệnh `delete pvc` có thể dẫn tới xóa PV và dữ liệu backend hoặc chuyển PV sang `Released` tùy reclaim policy và driver.
+**Do not use `kubectl delete namespace pvc-lab-006` as a blind default cleanup before evaluating PV/PVC retention**, since it also deletes all remaining namespaced resources. With StatefulSet, if `persistentVolumeClaimRetentionPolicy` is set differently from default, scaling or deleting the controller can affect PVC deletion; always inspect the actual spec before deleting the controller. Running `delete pvc` may delete the PV and backend data or transition the PV to `Released` depending on reclaim policy and driver.
 
-Sau khi chắc chắn đã dọn tài nguyên namespaced và storage, mới xem xét xóa namespace lab theo quy trình của môi trường. Không chạy lệnh cleanup trên production để thử rằng "nó chỉ xóa Pod".
+After confirming namespaced and storage resources are cleanly handled, consider deleting the lab namespace per environment procedures. Never run cleanup commands on production to test that "it only deletes the Pod."
 
-## 20. Biên bản kiểm chứng mẫu
+## 20. Sample Verification Report
 
 ```text
 LAB_ID: K8S-PVC-POD-REPLACE-006
-Owner: <nguoi-thuc-hien>
-Cluster context: <context-lab-da-xac-minh>
+Owner: <operator>
+Cluster context: <verified-lab-context>
 Namespace: pvc-lab-006
 Controller: StatefulSet pvc-probe, replicas=1
 Pod name: pvc-probe-0
-StorageClass: <ten-class>
+StorageClass: <class-name>
 AccessMode: ReadWriteOnce
 PVC name: data-pvc-probe-0
 PVC UID before/after: <uid> / <uid>
@@ -785,28 +785,28 @@ LIMITATIONS: <storage-class-specific-or-test-gaps>
 NEXT_ACTION: <cleanup-or-further-investigation>
 ```
 
-**Lưu ý:** Biên bản không cần chứa credential hoặc đường dẫn secret. Có thể ghi image digest và phiên bản CSI/cluster nếu bài tập đòi truy vết kỹ hơn.
+**Note:** The report does not need credentials or secret paths. Include image digests and CSI/cluster versions if the exercise requires stricter traceability.
 
-## 21. Checklist tự đánh giá
+## 21. Self-Assessment Checklist
 
-| Câu hỏi | Bằng chứng PASS |
+| Question | PASS evidence |
 | --- | --- |
-| Đang ở đúng cluster lab? | `KUBE_CONTEXT` và endpoint đã kiểm tra |
-| Namespace chỉ dành cho bài học? | `pvc-lab-006` không chứa workload của người khác |
-| StorageClass/provisioner phù hợp? | Default hoặc class được chỉ định có hỗ trợ RWO |
-| Pod và PVC đã được tạo? | StatefulSet `1/1`, Pod chạy, PVC `Bound` |
-| Đường `/data` thực sự mount PVC? | `volumeMounts`, `df` và PVC/PV references |
-| Ghi file trước khi xóa Pod thành công? | `cat` và `sha256sum` trước delete |
-| Chỉ xóa Pod, không xóa claim? | Lệnh delete nhắm `pod/pvc-probe-0` |
-| Pod mới thực sự được tạo? | Pod UID mới khác UID cũ |
-| Cùng PVC được tái sử dụng? | PVC UID và PV name trước/sau trùng |
-| Nội dung và checksum còn nguyên? | `proof.txt` và SHA-256 khớp |
-| Có kiểm tra warnings/Events? | `describe pod/pvc` và Events |
-| Hiểu kết quả không chứng minh DR/backup? | Ghi giới hạn của bài trong báo cáo |
-| Cleanup có đánh giá reclaim policy? | Không xóa PVC/PV/namespace vô ý |
+| On the right lab cluster? | `KUBE_CONTEXT` and endpoint verified |
+| Namespace strictly for this lab? | `pvc-lab-006` holds no one else's workloads |
+| StorageClass/provisioner suitable? | Default or specified class supports RWO |
+| Pod and PVC created? | StatefulSet `1/1`, Pod running, PVC `Bound` |
+| `/data` genuinely mounts the PVC? | `volumeMounts`, `df`, and PVC/PV references |
+| File written before Pod deletion succeeded? | `cat` and `sha256sum` prior to delete |
+| Deleted only the Pod, not the claim? | Delete command targeted `pod/pvc-probe-0` |
+| Replacement Pod actually created? | New Pod UID differs from old UID |
+| Same PVC reused? | PVC UID and PV name match before/after |
+| Content and checksum intact? | `proof.txt` and SHA-256 match |
+| Checked warnings/Events? | `describe pod/pvc` and Events |
+| Understand results do not prove DR/backup? | Lab limitations noted in report |
+| Cleanup evaluated reclaim policy? | Avoided accidental PVC/PV/namespace deletion |
 
-## 22. Tổng kết
+## 22. Summary
 
-Trong Kubernetes, controller duy trì **trạng thái mong muốn của workload**, còn PVC/PV cung cấp một vòng đời lưu trữ **có thể độc lập với vòng đời Pod**. Với StatefulSet một replica, khi xóa riêng Pod `pvc-probe-0`, controller tạo lại Pod có **UID mới** nhưng vẫn sử dụng PVC `data-pvc-probe-0`. Bài thực hành chỉ đạt khi **PVC/PV identity không đổi và nội dung cùng checksum dữ liệu trên `/data` vẫn đọc được**.
+In Kubernetes, controllers maintain **workload desired state**, whereas PVC/PV provides a storage lifecycle **that can exist independently of the Pod lifecycle**. With a single-replica StatefulSet, deleting `pvc-probe-0` prompts the controller to recreate the Pod with a **new UID** while still binding to `data-pvc-probe-0`. The lab passes only when **PVC/PV identities remain unchanged and both the content and checksum on `/data` remain readable**.
 
-Kết quả minh họa cách triển khai và khắc phục sự cố workload có dữ liệu trên cluster: xác minh StorageClass, CSI, quyền truy cập, scheduling, Events và tính bền qua lần thay Pod. Trong môi trường thật, cần bổ sung replica/availability phù hợp, giám sát storage và chiến lược backup/restore, vì **PVC persistence không đồng nghĩa bảo vệ khỏi mất volume hoặc hỏng dữ liệu**.
+These results demonstrate how to deploy and troubleshoot stateful workloads on a cluster: verifying StorageClass, CSI, permissions, scheduling, Events, and persistence across Pod replacement. In real environments, add appropriate replicas/availability, storage monitoring, and backup/restore strategies, because **PVC persistence does not protect against volume loss or data corruption**.

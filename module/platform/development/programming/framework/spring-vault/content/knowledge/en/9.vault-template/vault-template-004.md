@@ -1,30 +1,30 @@
-# Liệt kê khóa bằng `list()` và xử lý kết quả trong Spring Vault
+# Listing Keys with `list()` and Handling Results in Spring Vault
 
-Khi ứng dụng Java cần hiển thị các khóa có trong một thư mục secret, kiểm tra cấu trúc cấu hình hoặc khám phá các nhánh con của HashiCorp Vault, `VaultTemplate.list(path)` là thao tác phù hợp. Phương thức này trả về **tên khóa/nhánh**, không trả về giá trị secret. Điểm quan trọng nhất là **đường dẫn liệt kê tùy vào loại KV engine**: KV v1 liệt kê trực tiếp dưới mount, còn KV v2 liệt kê qua nhánh `metadata`.
+When a Java application needs to display keys inside a secret directory, inspect configuration structure, or explore subpaths in HashiCorp Vault, `VaultTemplate.list(path)` is the right operation. This method returns **key/branch names**, not secret values. Most importantly, **the listing path depends on the KV engine type**: KV v1 lists directly under the mount, whereas KV v2 lists through the `metadata` branch.
 
-Bài học nằm trong chương **VaultTemplate** của module **SPRING_VAULT**, hướng dẫn Java truy cập HashiCorp Vault bằng `VaultTemplate`, xác thực theo workload và policy phân quyền, thực hành KV secrets, token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Trong phạm vi này, chúng ta tập trung vào **liệt kê khóa bằng `list()`, diễn giải kết quả và bảo vệ thông tin cấu trúc secret**. Các thao tác đọc/ghi/xóa hoặc quản lý token được nhắc đến khi cần phân biệt quyền và tác dụng của `list()`.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module, which covers accessing HashiCorp Vault from Java with `VaultTemplate`, workload authentication and authorization policies, KV secrets, tokens/leases, Transit encryption, PKI, error handling, monitoring, and integration testing. Within this scope, we focus on **listing keys with `list()`, interpreting the results, and protecting secret structure information**. Read/write/delete operations and token management are mentioned when distinguishing the permissions and effects of `list()`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích `VaultTemplate.list(String path)`, cơ chế liệt kê của Vault API và giá trị `List<String>` nhận được.
-2. Chọn đúng đường dẫn cho KV v1 và KV v2, bao gồm phân biệt nhánh `metadata` với `data`.
-3. Xử lý danh sách rỗng, phần tử có dấu `/` ở cuối và danh sách các cấp thư mục.
-4. Xây dựng service trả về kết quả có cấu trúc, kiểm soát path đầu vào và không suy diễn quyền đọc từ quyền liệt kê.
-5. Cấp quyền `list` tối thiểu, xử lý lỗi 403/404, quan sát và kiểm thử tích hợp.
+1. Explain `VaultTemplate.list(String path)`, Vault's listing API mechanism, and the returned `List<String>`.
+2. Choose the right path for KV v1 and KV v2, including distinguishing the `metadata` branch from `data`.
+3. Handle empty lists, elements ending with `/`, and directory hierarchies.
+4. Build a service that returns structured results, validates input paths, and does not infer read permissions from listing permissions.
+5. Grant minimal `list` permissions, handle 403/404 errors, monitor, and run integration tests.
 
-## 1. `VaultTemplate.list()` trả về gì?
+## 1. What Does `VaultTemplate.list()` Return?
 
-`VaultTemplate` triển khai `VaultOperations`. API thường dùng có dạng:
+`VaultTemplate` implements `VaultOperations`. The commonly used API looks like this:
 
 ```java
 List<String> keys = vaultTemplate.list("secret/metadata/app");
 ```
 
-Ở đây `"secret/metadata/app"` là **đường dẫn API tương đối** sau `/v1/`, không phải URL đầy đủ và không chứa phần `/v1/` trong tham số. Phương thức gọi API **liệt kê của Vault** trên đường dẫn đã chỉ định. Về HTTP, Vault hỗ trợ ngữ nghĩa `LIST /v1/secret/metadata/app` hoặc biến thể tương đương `GET /v1/secret/metadata/app?list=true`; cách client chuyển yêu cầu sang HTTP phụ thuộc phiên bản/implementation. Điểm bất biến là endpoint phải hỗ trợ thao tác **list**.
+Here `"secret/metadata/app"` is the **relative API path** after `/v1/`, not a full URL and without `/v1/` in the parameter. The method invokes Vault's **list API** on the specified path. Over HTTP, Vault supports `LIST /v1/secret/metadata/app` semantics or the equivalent `GET /v1/secret/metadata/app?list=true` variant; how the client translates the request to HTTP depends on the library version/implementation. The invariant is that the endpoint must support the **list** operation.
 
-Vault thường trả JSON rút gọn như sau:
+Vault typically returns simplified JSON like this:
 
 ```json
 {
@@ -34,100 +34,100 @@ Vault thường trả JSON rút gọn như sau:
 }
 ```
 
-Spring Vault bóc tách trường `data.keys` của phản hồi liệt kê để trả về danh sách các chuỗi. Vì vậy bạn sử dụng trực tiếp `List<String>`, **không truy cập `VaultResponse.getData()`** như khi gọi `read()`. Chuỗi `services/` biểu diễn **nhánh con có thể liệt kê tiếp**, trong khi `cache` và `db` là các tên khóa ở cấp hiện tại.
+Spring Vault extracts the `data.keys` field from the list response and returns a list of strings. Therefore you work directly with `List<String>` and **do not access `VaultResponse.getData()`** as you would with `read()`. The string `services/` represents **a sub-branch that can be listed further**, while `cache` and `db` are key names at the current level.
 
-Các đặc tính cần ghi nhớ:
+Characteristics to remember:
 
-- Kết quả là **các tên con trực tiếp** dưới prefix đã yêu cầu; `list()` **không tự đệ quy** qua mọi cấp.
-- Một phần tử kết thúc bằng `/` thường chỉ **nhánh thư mục/prefix**. Không nên loại bỏ dấu `/` trước khi phân loại.
-- **Tên khóa không phải giá trị secret.** Liệt kê `db` không tự cấp quyền đọc `username` hay `password` ở key đó.
-- Không mặc định thứ tự trả về có ý nghĩa; có thể sắp xếp ở tầng Java để giao diện ổn định.
-- Không nên dùng `list()` như cách kiểm tra giá trị secret hay đánh giá secret còn hiệu lực; đó là các nhiệm vụ khác.
+- The result contains **direct child names** under the requested prefix; `list()` **does not automatically recurse** through all levels.
+- An item ending in `/` typically indicates a **directory/prefix branch**. Do not strip the trailing `/` before classifying it.
+- **Key names are not secret values.** Listing `db` does not automatically grant permission to read `username` or `password` at that key.
+- Do not assume the returned order is meaningful; sort at the Java layer for a stable UI.
+- Do not use `list()` as a way to inspect secret values or check whether a secret is still valid; those are separate tasks.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> B["VaultTemplate.list(path)"]
+    A["Java Application"] --> B["VaultTemplate.list(path)"]
     B --> C["Vault LIST API"]
-    C --> D["Policy: capability list"]
+    C --> D["Policy: list capability"]
     D --> E["KV engine"]
     E --> F["data.keys"]
     F --> G["List<String>"]
-    G --> H["Phân biệt key và nhánh /"]
+    G --> H["Distinguish keys and / branches"]
 ```
 
-## 2. Đường dẫn của KV v1 và KV v2
+## 2. KV v1 vs. KV v2 Paths
 
-Giả sử hai mount **riêng biệt** đã được cấu hình trên Vault thử nghiệm:
+Suppose two **separate** mounts have been configured on a test Vault instance:
 
-- `legacy` sử dụng KV **v1**.
-- `secret` sử dụng KV **v2**.
+- `legacy` uses KV **v1**.
+- `secret` uses KV **v2**.
 
-Cả hai đều có key logic `app/db`, `app/cache` và `app/services/api`. Thao tác liệt kê danh sách dưới `app` được thực hiện khác nhau:
+Both have logical keys `app/db`, `app/cache`, and `app/services/api`. Listing keys under `app` works differently:
 
-| Nội dung | KV v1 (`legacy`) | KV v2 (`secret`) |
+| Aspect | KV v1 (`legacy`) | KV v2 (`secret`) |
 |---|---|---|
 | Mount | `legacy` | `secret` |
-| Prefix logic cần liệt kê | `app` | `app` |
+| Logical prefix to list | `app` | `app` |
 | `vaultTemplate.list(...)` | `list("legacy/app")` | `list("secret/metadata/app")` |
-| Endpoint Vault tương ứng | `LIST /v1/legacy/app` | `LIST /v1/secret/metadata/app` |
-| Trường trả về | `data.keys` | `data.keys` |
-| Policy cho liệt kê | `list` trên `legacy/app` | `list` trên `secret/metadata/app` |
-| Đường dẫn đọc giá trị của `app/db` | `legacy/app/db` | `secret/data/app/db` |
+| Corresponding Vault endpoint | `LIST /v1/legacy/app` | `LIST /v1/secret/metadata/app` |
+| Returned field | `data.keys` | `data.keys` |
+| Policy for listing | `list` on `legacy/app` | `list` on `secret/metadata/app` |
+| Path to read value of `app/db` | `legacy/app/db` | `secret/data/app/db` |
 
-### Ví dụ KV v1
+### KV v1 Example
 
 ```java
 List<String> children = vaultTemplate.list("legacy/app");
 ```
 
-Với các key vừa nêu, kết quả có thể là:
+With the keys mentioned above, the result may be:
 
 ```text
 ["cache", "db", "services/"]
 ```
 
-Trong KV v1, đường dẫn liệt kê tương ứng trực tiếp với prefix secret. Để đi sâu vào nhánh con:
+In KV v1, the listing path corresponds directly to the secret prefix. To step into a sub-branch:
 
 ```java
 List<String> serviceKeys = vaultTemplate.list("legacy/app/services");
-// Ví dụ: ["api"]
+// Example: ["api"]
 ```
 
-### Ví dụ KV v2
+### KV v2 Example
 
 ```java
 List<String> children = vaultTemplate.list("secret/metadata/app");
 ```
 
-Kết quả `List<String>` có hình dạng tương tự KV v1 nhưng path API dùng **`metadata`**:
+The `List<String>` result has a similar shape to KV v1, but the API path uses **`metadata`**:
 
 ```text
 ["cache", "db", "services/"]
 ```
 
-Nếu cần liệt kê nhánh `services/`:
+If you need to list the `services/` branch:
 
 ```java
 List<String> serviceKeys =
         vaultTemplate.list("secret/metadata/app/services");
-// Ví dụ: ["api"]
+// Example: ["api"]
 ```
 
-**Dễ nhầm:** `secret/data/app/db` là đường dẫn **đọc, ghi và xóa mềm phiên bản hiện hành** của KV v2. Liệt kê tên key phải dùng `secret/metadata/app`. Truy vấn `list("secret/data/app")` không tương đương với liệt kê KV v2.
+**Easy mistake:** `secret/data/app/db` is the KV v2 path for **reading, writing, and soft-deleting the current version**. Listing key names must use `secret/metadata/app`. Calling `list("secret/data/app")` is not equivalent to KV v2 listing.
 
-Dùng CLI Vault cũng cần phân biệt **key logic** và **API path**. Ví dụ:
+When using the Vault CLI, also distinguish **logical keys** from **API paths**. For example:
 
 ```bash
-# CLI nhận mount và prefix logic, không yêu cầu tự thêm /metadata/.
+# The CLI takes the mount and logical prefix, without requiring manual /metadata/.
 vault kv list -mount=legacy app/
 vault kv list -mount=secret app/
 ```
 
-CLI có thể tự định tuyến theo phiên bản KV mount; `VaultTemplate.list()` nhận đường dẫn API mà người lập trình đã cung cấp.
+The CLI can route automatically according to the KV mount version; `VaultTemplate.list()` uses whatever API path the developer supplies.
 
-## 3. Diễn giải danh sách con và dấu `/`
+## 3. Interpreting Child Entries and the Trailing `/`
 
-Vault dùng prefix path để tổ chức key. Giả sử có các key logic:
+Vault uses prefix paths to organize keys. Suppose we have these logical keys:
 
 ```text
 app/
@@ -138,27 +138,27 @@ app/
     └── worker
 ```
 
-Thao tác liệt kê `app` thường trả về ba phần tử `cache`, `db` và `services/`. Chỉ khi gọi `list()` lần nữa vào `app/services` mới nhìn thấy `api` và `worker`.
+Listing `app` typically returns three entries: `cache`, `db`, and `services/`. Only when calling `list()` again on `app/services` do `api` and `worker` become visible.
 
-| Giá trị trả về | Ý nghĩa | Xử lý đề xuất |
+| Returned Value | Meaning | Recommended Handling |
 |---|---|---|
-| `db` | Tên key tại prefix hiện tại | Hiển thị như khóa; chỉ đọc nội dung nếu có quyền `read` riêng |
-| `cache` | Tên key tại prefix hiện tại | Hiển thị như khóa, không tự suy đoán kiểu dữ liệu |
-| `services/` | Prefix có khóa con | Hiển thị như thư mục; có thể gọi `list()` sâu hơn khi người dùng yêu cầu |
-| `[]` hoặc kết quả không có khóa | Không có tên con được trả về | Hiển thị trạng thái trống; phân biệt với exception |
-| Lỗi 403 | Không có quyền liệt kê | Hiển thị lỗi quyền; không coi là thư mục trống |
+| `db` | Key name at current prefix | Display as a key; only read contents if separate `read` permission exists |
+| `cache` | Key name at current prefix | Display as a key without assuming its data schema |
+| `services/` | Prefix containing child keys | Display as a directory; call `list()` deeper on user request |
+| `[]` or result with no keys | No child names returned | Display empty state; distinguish from exceptions |
+| Error 403 | No permission to list | Show permission error; do not treat as an empty directory |
 
-**Lưu ý về tên:** Một namespace có thể có cả key tại một prefix và những key bên dưới prefix đó. Không dùng phép cắt dấu `/` để gộp mọi phần tử về cùng một tên nếu điều đó khiến ứng dụng đánh mất sự khác biệt giữa **khóa** và **nhánh**.
+**Naming note:** A namespace can contain both a key at a prefix and keys beneath that prefix. Do not trim `/` to collapse all entries into identical names if doing so causes the application to lose the distinction between a **key** and a **branch**.
 
-### Danh sách và quyền đọc độc lập
+### Listing and Reading Are Independent Permissions
 
-Ứng dụng có thể thấy tên `app/db` qua `list` mà **không có** quyền `read` nội dung của key đó. Ngược lại, workload chỉ có quyền `read` trên `secret/data/app/db` vẫn có thể đọc secret cụ thể nếu biết path, nhưng **không tự động** được phép liệt kê các key khác dưới `app`. Thiết kế giao diện cần phân biệt “nhìn thấy tên” với “có thể mở giá trị”.
+An application may see the name `app/db` via `list` without **having** `read` permission on that key's content. Conversely, a workload with only `read` permission on `secret/data/app/db` can still read that specific secret if it knows the path, yet **cannot automatically** list other keys under `app`. UI design should distinguish "can see the name" from "can open the value".
 
-Việc KV v2 xóa mềm phiên bản hiện hành qua `DELETE secret/data/app/db` cũng **không đồng nghĩa metadata của key đã biến mất**. Key có thể vẫn xuất hiện trong danh sách metadata sau xóa mềm hoặc destroy một số version, bởi metadata còn tồn tại. Do đó, không dùng riêng `list()` để khẳng định secret có nội dung hiện hành có thể đọc được. Khi xóa toàn bộ metadata của key, hành vi hiển thị trong danh sách mới thay đổi theo trạng thái lưu trữ của KV engine.
+Soft-deleting the latest version in KV v2 via `DELETE secret/data/app/db` also **does not mean the key's metadata has disappeared**. The key may still appear in metadata listings after soft-deleting or destroying some versions because the metadata remains. Therefore, do not use `list()` alone to claim that a secret has readable current content. Only when the key's entire metadata is deleted does listing behavior change according to the KV engine's storage state.
 
-## 4. Viết Java service xử lý kết quả `list()`
+## 4. Writing a Java Service to Process `list()` Results
 
-Ví dụ dưới đây dùng **Java 17+**, Spring và bean `VaultTemplate` đã được cấu hình. Service trả một danh sách DTO có cờ phân biệt thư mục, giữ nguyên tên gốc và sắp xếp để bên gọi dễ hiển thị. Ví dụ xử lý kết quả `null`/**rỗng** một cách an toàn; hành vi cụ thể khi prefix không tồn tại có thể khác nhau tùy endpoint và phiên bản thư viện.
+The example below uses **Java 17+**, Spring, and a configured `VaultTemplate` bean. The service returns a list of DTOs with a directory flag, preserves original names, and sorts them for consistent rendering. It handles `null`/**empty** results safely; exact behavior when a prefix does not exist can vary by endpoint and library version.
 
 ```java
 import java.util.Comparator;
@@ -181,24 +181,24 @@ public class SecretKeyBrowser {
         this.vaultTemplate = vaultTemplate;
     }
 
-    // Liệt kê con trực tiếp của prefix app trong KV v1.
+    // List direct children of the app prefix in KV v1.
     public List<Entry> listLegacyApp() {
         return listEntries("legacy/app");
     }
 
-    // Liệt kê con trực tiếp của prefix app trong KV v2.
+    // List direct children of the app prefix in KV v2.
     public List<Entry> listSecretApp() {
         return listEntries("secret/metadata/app");
     }
 
-    // prefix nằm trong vùng tenants/<tenantId> đã xác thực.
+    // Prefix stays within an authenticated tenants/<tenantId> area.
     public List<Entry> listTenant(String tenantId) {
         if (tenantId == null || !SAFE_TENANT.matcher(tenantId).matches()) {
-            throw new IllegalArgumentException("tenantId không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenantId");
         }
 
-        // tenantId phải tiếp tục được kiểm tra quyền nghiệp vụ
-        // đối với caller trước khi gọi method này.
+        // tenantId must also be checked for business authorization
+        // against the caller before invoking this method.
         return listEntries("secret/metadata/tenants/" + tenantId);
     }
 
@@ -216,12 +216,12 @@ public class SecretKeyBrowser {
                 .toList();
     }
 
-    // Giữ nguyên dấu "/" trong tên nhánh để caller có đủ ngữ cảnh.
+    // Preserve "/" in branch names so callers retain full context.
     public record Entry(String name, boolean directory) {}
 }
 ```
 
-Ví dụ `listSecretApp()` có thể trả về (biểu diễn JSON của DTO):
+For example, `listSecretApp()` might return (shown as JSON representation of the DTO):
 
 ```json
 [
@@ -231,23 +231,23 @@ Ví dụ `listSecretApp()` có thể trả về (biểu diễn JSON của DTO):
 ]
 ```
 
-Các lựa chọn thiết kế trong ví dụ:
+Design choices in this example:
 
-1. **Null-safe:** `null` hoặc danh sách rỗng trở thành `List.of()` để tránh `NullPointerException` trong UI. Tuy nhiên **exception về quyền/kết nối vẫn được truyền ra** để tầng ứng dụng xử lý đúng.
-2. **Giữ metadata phân loại:** `directory` được xác định bằng `endsWith("/")`; vẫn lưu tên gốc nên không mất thông tin dấu phân cách.
-3. **Sắp xếp chủ động:** `sorted(...)` bảo đảm thứ tự hiển thị ổn định; không phụ thuộc thứ tự bên Vault.
-4. **Kiểm soát path:** `tenantId` chỉ được chứa tập ký tự giới hạn; không cho input tự thay mount hay thêm `/`, `..`. Điều này chưa thay thế kiểm tra **caller có thuộc tenant hay không** và policy ở Vault.
-5. **Không đọc secret:** Service chỉ liệt kê tên. Trường `directory=false` không bao hàm rằng workload có quyền hoặc khả năng đọc nội dung; muốn đọc phải thực hiện bước riêng trên path `data` của KV v2.
+1. **Null-safe:** `null` or empty lists become `List.of()` to prevent `NullPointerException` in the UI. However, **permission/connection exceptions are still propagated** so upper layers handle them properly.
+2. **Preserve classification metadata:** `directory` is determined via `endsWith("/")`; the original name is retained so delimiter information is never lost.
+3. **Explicit sorting:** `sorted(...)` guarantees stable display order without relying on Vault's ordering.
+4. **Path control:** `tenantId` is restricted to a safe character set; inputs cannot switch mounts or inject `/` or `..`. This does not replace checking **whether the caller belongs to the tenant** and Vault-side policies.
+5. **No secret reading:** The service only lists names. `directory=false` does not imply the workload has permission or ability to read the content; reading requires a separate step on the KV v2 `data` path.
 
-### Tự duyệt sâu nhiều cấp: chỉ khi thực sự cần
+### Multi-Level Traversal: Only When Truly Needed
 
-`VaultTemplate.list()` **không đệ quy**. Nếu giao diện cần duyệt `app/services/`, lấy phần tử `services/` rồi gọi tiếp `list("secret/metadata/app/services")`, với policy phù hợp. Không gọi liệt kê đệ quy không giới hạn để “quét” toàn bộ Vault.
+`VaultTemplate.list()` **is not recursive**. If a UI needs to browse `app/services/`, take the `services/` entry and call `list("secret/metadata/app/services")` with an appropriate policy. Do not run unbounded recursive listings to "scan" all of Vault.
 
-Nếu phải duyệt nhiều cấp, hãy thiết kế giới hạn độ sâu, số lượng request, tốc độ, thời gian tối đa và khả năng dừng. Nên kiểm tra path hợp lệ cho mỗi nhánh, sử dụng kết quả như danh sách tên thay vì tự động đọc tất cả secret và tránh tăng quyền để đi sâu vào những subtree không cần thiết. Trong hệ thống nhiều tenant, quyền duyệt và giới hạn phạm vi cần được áp dụng tại cả tầng Java lẫn Vault ACL.
+If multi-level traversal is necessary, enforce depth limits, request budgets, rate limits, timeouts, and cancellation support. Validate paths for every branch, treat results strictly as a list of names rather than automatically reading every secret, and avoid escalating permissions to dive into unnecessary subtrees. In multi-tenant systems, browsing authorization and scope boundaries must be enforced in both Java and Vault ACLs.
 
-## 5. Phân quyền `list` cho KV v1 và KV v2
+## 5. Granting `list` Permissions for KV v1 and KV v2
 
-Vault cho phép hoặc từ chối thao tác liệt kê dựa trên **capability `list`** của token ở path tương ứng. Ví dụ policy tối thiểu để liệt kê **một cấp** dưới `app` của KV v2:
+Vault allows or denies listing based on the token's **`list` capability** on the corresponding path. Example minimal policy to list **one level** under `app` in KV v2:
 
 ```hcl
 path "secret/metadata/app" {
@@ -255,7 +255,7 @@ path "secret/metadata/app" {
 }
 ```
 
-Để liệt kê một cấp dưới `app` của KV v1:
+To list one level under `app` in KV v1:
 
 ```hcl
 path "legacy/app" {
@@ -263,7 +263,7 @@ path "legacy/app" {
 }
 ```
 
-Nếu workload được phép mở các nhánh con dưới `app`, phải bổ sung policy trên các **path listing thực sự cần thiết**, ví dụ:
+If the workload is allowed to open sub-branches under `app`, you must add policies on the **actual listing paths needed**, for example:
 
 ```hcl
 path "secret/metadata/app/services" {
@@ -271,53 +271,53 @@ path "secret/metadata/app/services" {
 }
 ```
 
-Đối với môi trường mà thư viện/đường dẫn canonical có dấu `/` ở cuối, kiểm tra lại path được Vault audit ghi nhận và quy tắc match policy thực tế. Không giả định quyền `list` tại một prefix sẽ tự bao phủ mọi prefix con; cũng không cấp wildcard rộng chỉ để xử lý lỗi 403.
+In environments where the library or canonical path includes a trailing `/`, verify the exact path recorded in Vault audit logs and actual policy-matching rules. Do not assume `list` on one prefix automatically covers all sub-prefixes; also do not grant broad wildcards just to work around 403 errors.
 
-Quyền `read` để lấy nội dung KV v2 là capability độc lập:
+`read` permission to retrieve KV v2 contents is an independent capability:
 
 ```hcl
-# Chỉ cần bổ sung nếu workload thực sự phải đọc secret này.
+# Add only if the workload truly needs to read this secret.
 path "secret/data/app/db" {
   capabilities = ["read"]
 }
 ```
 
-**Bảo vệ tên secret:** Vault không có cơ chế lọc các khóa trả về trong một lần liệt kê dựa trên quyền đọc của từng key. Một danh sách có thể chứa tên mà workload **không được phép đọc nội dung**. Vì vậy, bản thân capability `list` có thể làm lộ cấu trúc, tên ứng dụng, môi trường, tenant hoặc mục đích của secret. Không đặt giá trị nhạy cảm vào tên đường dẫn; phân tách mount/prefix theo phạm vi phù hợp và hạn chế danh tính được liệt kê.
+**Protecting secret names:** Vault has no mechanism to filter keys returned in a listing based on per-key read permissions. A listing may contain names whose values the workload is **not permitted to read**. Thus, the `list` capability itself can reveal structure, application names, environments, tenants, or secret purposes. Never put sensitive values into path names; separate mounts/prefixes by appropriate scope and restrict which identities may list.
 
-Token và policy nên được gắn với **workload identity** (như Kubernetes Auth/AppRole) và quản lý theo vòng đời riêng. Hết hạn token không có nghĩa các tên/key KV bị xóa; token/lease và dữ liệu KV là các cơ chế độc lập.
+Tokens and policies should be bound to a **workload identity** (such as Kubernetes Auth/AppRole) and managed with their own lifecycle. Token expiration does not mean KV key names are deleted; token/lease lifecycles and KV data are independent mechanisms.
 
-## 6. Phân loại kết quả trống và lỗi
+## 6. Classifying Empty Results and Errors
 
-Một lời gọi `list()` có thể thành công và trả tên, trả danh sách rỗng, hoặc gặp lỗi từ Vault/HTTP. Tùy endpoint và phiên bản client, prefix không tồn tại có thể được Vault phản hồi bằng 404 và được thư viện chuyển thành `null`/danh sách rỗng hoặc exception. **Đừng coi tất cả kết quả không có tên là thư mục chắc chắn tồn tại và rỗng.**
+A `list()` call may succeed and return names, return an empty list, or fail with a Vault/HTTP error. Depending on the endpoint and client version, a non-existent prefix may cause Vault to return 404, which the library translates to `null`/empty list or an exception. **Do not treat every empty result as proof that a directory exists and is empty.**
 
-| Tình huống | Quan sát thường gặp | Cách xử lý |
+| Situation | Common Observation | How to Handle |
 |---|---|---|
-| Prefix có khóa con | `List<String>` có phần tử | Chuẩn hóa hiển thị, giữ phân biệt `directory` |
-| Prefix không có khóa được trả về | `null` hoặc `[]`, phụ thuộc API/client | Hiển thị trạng thái không có mục; nếu nghiệp vụ cần phân biệt “không tồn tại”, phải kiểm chứng thêm |
-| Sai path KV v2 (dùng `data` thay vì `metadata`) | Danh sách rỗng hoặc lỗi endpoint | Kiểm tra mount và API listing chính xác |
-| Thiếu capability `list` | Thường là HTTP 403, exception phân quyền | Không chuyển lỗi 403 thành “không có key” |
-| Token thiếu/hết hạn | Lỗi authentication/permission | Kiểm tra phương thức xác thực và vòng đời session |
-| Lỗi TLS, mạng, timeout hoặc Vault 5xx | Exception kết nối/lỗi dịch vụ | Áp dụng timeout, backoff và retry có giới hạn cho lỗi tạm thời |
-| Có tên key nhưng đọc key thất bại | `list` và `read` có quyền/path riêng; hoặc version không khả dụng | Phân loại lỗi đọc độc lập, không xóa tên khỏi danh sách theo suy đoán |
+| Prefix has child keys | `List<String>` contains items | Normalize display while preserving `directory` distinction |
+| Prefix returns no keys | `null` or `[]`, depending on API/client | Show no-items state; if business logic needs to distinguish "does not exist", verify further |
+| Wrong KV v2 path (used `data` instead of `metadata`) | Empty list or endpoint error | Verify mount and correct listing API |
+| Missing `list` capability | Typically HTTP 403, authorization exception | Do not turn 403 errors into "no keys" |
+| Missing/expired token | Authentication/permission error | Check authentication method and session lifecycle |
+| TLS error, network, timeout, or Vault 5xx | Connection/service exception | Apply timeouts, backoff, and bounded retries for transient errors |
+| Key name visible, but reading key fails | `list` and `read` have separate permissions/paths; or version unavailable | Classify read error independently without guessing to hide the name |
 
-Phân lớp API phía Java nên trả về trạng thái khác nhau cho “không có mục”, “không đủ quyền” và “dịch vụ tạm thời không khả dụng”. Ví dụ `SecretKeyBrowser` ở trên cố ý chỉ xử lý danh sách `null`/rỗng; việc chuyển exception thành mã lỗi nghiệp vụ thuộc tầng trên để không che mất nguyên nhân.
+Java service layers should return distinct statuses for "no items", "insufficient permissions", and "service temporarily unavailable". The `SecretKeyBrowser` example above intentionally handles only `null`/empty lists; translating exceptions into business error codes belongs to higher layers so root causes are not obscured.
 
-### Giám sát và tránh lộ thông tin
+### Monitoring Without Leaking Information
 
-Có thể ghi metric theo tác vụ như `vault.kv.list`, kết quả thành công/thất bại, thời gian thực hiện và loại lỗi. Hạn chế ghi tên các key hoặc full path vào log ứng dụng, đặc biệt khi đường dẫn chứa tenant, môi trường hoặc thông tin khách hàng. Không log token, response body chứa dữ liệu khác từ các thao tác Vault, hay secret values. Vault audit log cũng cần được bảo vệ theo chính sách nội bộ.
+You can record task metrics such as `vault.kv.list`, success/failure outcome, latency, and error category. Avoid logging key names or full paths in application logs, especially when paths contain tenant names, environments, or customer details. Never log tokens, response bodies from other Vault operations, or secret values. Vault audit logs must also be protected according to internal policy.
 
-Liệt kê nhiều prefix trong vòng lặp có thể tạo tải đáng kể lên Vault; áp dụng giới hạn truy vấn, cache ngắn hạn nếu nghiệp vụ cho phép và biện pháp chống truy vấn lặp liên tục. Vì trạng thái secret có thể thay đổi giữa hai lần gọi, coi kết quả `list()` là **ảnh chụp tại thời điểm truy vấn**, không phải bản kê có tính nhất quán giao dịch với những lần đọc/ghi kế tiếp.
+Listing many prefixes in a loop can generate significant load on Vault; apply query limits, short-lived caching if business rules permit, and protection against continuous polling. Since secret state can change between two calls, treat `list()` results as **a point-in-time snapshot**, not a transactionally consistent manifest across subsequent reads/writes.
 
-## 7. Thực hành trên Vault thử nghiệm
+## 7. Hands-On Practice on a Test Vault
 
-Các lệnh sau dùng **Vault thử nghiệm cô lập**, dữ liệu hoàn toàn giả. Mount `secret` có thể đã tồn tại, ví dụ trong Vault dev server; khi đó bỏ lệnh tạo mount trùng.
+The commands below use an **isolated test Vault** with completely dummy data. The `secret` mount may already exist, such as in a Vault dev server; if so, skip the duplicate mount creation command.
 
 ```bash
-# Chỉ chạy lệnh enable khi hai mount chưa tồn tại.
+# Run enable only if the two mounts do not already exist.
 vault secrets enable -path=legacy -version=1 kv
 vault secrets enable -path=secret -version=2 kv
 
-# Tạo các key để quan sát cả key trực tiếp và nhánh con.
+# Create keys to observe both direct keys and sub-branches.
 vault kv put -mount=legacy app/db username=demo_user password=demo-only
 vault kv put -mount=legacy app/cache type=redis
 vault kv put -mount=legacy app/services/api enabled=true
@@ -327,13 +327,13 @@ vault kv put -mount=secret app/cache type=redis
 vault kv put -mount=secret app/services/api enabled=true
 vault kv put -mount=secret app/services/worker enabled=true
 
-# CLI liệt kê prefix logic, không cần thêm /metadata/.
+# CLI lists the logical prefix without needing /metadata/.
 vault kv list -mount=legacy app/
 vault kv list -mount=secret app/
 vault kv list -mount=secret app/services/
 ```
 
-Sau đó trong ứng dụng Java đã cấu hình VaultTemplate:
+Then in the Java application configured with `VaultTemplate`:
 
 ```java
 List<String> v1Names = vaultTemplate.list("legacy/app");
@@ -341,47 +341,47 @@ List<String> v2Names = vaultTemplate.list("secret/metadata/app");
 List<String> nested = vaultTemplate.list("secret/metadata/app/services");
 ```
 
-Kiểm tra rằng hai danh sách đầu đều chứa các tên như `db`, `cache` và `services/`, nhưng chỉ danh sách `nested` mới có `api` và `worker` với mount KV v2. Không phụ thuộc thứ tự phần tử. Nếu dùng token chỉ có quyền `list`, lệnh CLI đọc/ghi thử nghiệm phải chạy bằng identity quản trị test khác; không nâng quyền production token chỉ để setup dữ liệu.
+Verify that the first two lists both contain names like `db`, `cache`, and `services/`, while only the `nested` list contains `api` and `worker` for the KV v2 mount. Do not rely on element order. If using a `list`-only token, run test read/write CLI commands under a separate test admin identity; never elevate a production token just to set up test data.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| KV v1 có key trực tiếp và nhánh | `list("legacy/app")` trả tên trực tiếp và tên nhánh có `/` |
-| KV v2 có key trực tiếp và nhánh | `list("secret/metadata/app")` trả tên đúng, không cần `data` trong path |
-| Gọi `list("secret/metadata/app/services")` | Trả các key con `api` và `worker`; không tự duyệt sâu hơn |
-| Không có khóa dưới prefix thử nghiệm | Tầng Java xử lý `null`/`[]` an toàn, không `NullPointerException` |
-| Token chỉ có quyền `read` trên `secret/data/app/db` | Không được tự động liệt kê `secret/metadata/app` |
-| Token có quyền `list` nhưng không có `read` | Có thể thấy tên, nhưng không được đọc secret value |
-| Xóa mềm latest version của `app/db` trong KV v2 | Tên có thể vẫn xuất hiện vì metadata của key còn tồn tại |
-| Tenant ID chứa `../` hoặc `/` | Validation loại bỏ trước khi gọi Vault |
-| Vault timeout/403 | Exception được phân loại, không biến thành danh sách trống |
-| Giám sát/log | Không chứa token, secret values hoặc tên path nhạy cảm |
+| KV v1 has direct keys and branches | `list("legacy/app")` returns direct key names and branch names with `/` |
+| KV v2 has direct keys and branches | `list("secret/metadata/app")` returns correct names without `data` in path |
+| Call `list("secret/metadata/app/services")` | Returns child keys `api` and `worker`; does not auto-recurse deeper |
+| No keys under test prefix | Java layer handles `null`/`[]` safely without `NullPointerException` |
+| Token only has `read` on `secret/data/app/db` | Cannot automatically list `secret/metadata/app` |
+| Token has `list` but no `read` | Can see names, but cannot read secret values |
+| Soft-delete latest version of `app/db` in KV v2 | Name may still appear because key metadata still exists |
+| Tenant ID contains `../` or `/` | Validation rejects input before calling Vault |
+| Vault timeout/403 | Exception is classified rather than turned into an empty list |
+| Monitoring/logs | Contains no tokens, secret values, or sensitive path names |
 
-Trong unit test, mock `VaultTemplate.list(path)` để thử các trường hợp trả `null`, `[]`, phần tử `services/` và thứ tự không xác định. Kiểm thử tích hợp cần Vault test thật hoặc container cô lập để xác minh **đúng endpoint metadata, policy `list`, trạng thái 404 và tác động của xóa mềm KV v2**. Mock không thể chứng minh quyền ACL trên server được cấu hình đúng.
+In unit tests, mock `VaultTemplate.list(path)` to test `null`, `[]`, `services/` entries, and arbitrary ordering. Integration tests require a real test Vault or isolated container to verify **the exact metadata endpoint, `list` policy, 404 behavior, and KV v2 soft-delete effects**. Mocks cannot prove that server-side ACLs are configured properly.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Pitfalls
 
-**Liệt kê KV v2 qua `data`.** API `secret/data/...` phục vụ đọc/ghi/xóa mềm secret version; muốn lấy tên khóa cần `secret/metadata/...`.
+**Listing KV v2 via `data`.** The `secret/data/...` API serves reading/writing/soft-deleting secret versions; retrieving key names requires `secret/metadata/...`.
 
-**Lẫn key logic với API path.** Lệnh `vault kv list -mount=secret app/` do CLI định tuyến. Gọi `vaultTemplate.list("secret/metadata/app")` cần ghi rõ path API phù hợp.
+**Confusing logical keys with API paths.** `vault kv list -mount=secret app/` is routed by the CLI. Calling `vaultTemplate.list("secret/metadata/app")` requires spelling out the proper API path.
 
-**Coi `services/` là một key chứa giá trị.** Hậu tố `/` là dấu hiệu prefix có con. Gọi `list()` thêm một lần ở prefix đó để khám phá tên con khi có quyền.
+**Treating `services/` as a key holding values.** The trailing `/` indicates a prefix with children. Call `list()` again on that prefix to discover child names when permitted.
 
-**Coi quyền `list` là quyền `read`.** Danh sách chỉ chứa tên; đọc giá trị cần policy `read` trên path phù hợp, và không có chuyện kết quả `list` tự lọc theo quyền đọc từng key.
+**Treating `list` permission as `read` permission.** Listings contain only names; reading values requires a `read` policy on the proper path, and `list` results are never filtered by per-key read permissions.
 
-**Coi tên có trong danh sách là secret còn đọc được.** Với KV v2, metadata và version có vòng đời riêng. Xóa mềm phiên bản hiện hành không nhất thiết làm tên key biến mất.
+**Assuming a name in the listing is a readable secret.** In KV v2, metadata and versions have separate lifecycles. Soft-deleting the current version does not necessarily make the key name disappear.
 
-**Coi mọi lỗi là danh sách rỗng.** 403, lỗi xác thực hoặc lỗi hạ tầng không được biến thành “không có key”; xử lý riêng để tránh che giấu sự cố.
+**Turning every error into an empty list.** 403, authentication errors, or infrastructure failures must not become "no keys"; handle them distinctly to avoid hiding issues.
 
-**Duyệt đệ quy không giới hạn.** `list()` chỉ trả một cấp; tự gọi nhiều lần có thể làm lộ cấu trúc và gây tải. Chỉ duyệt nhánh cần thiết, giới hạn ngân sách truy vấn và áp dụng ACL tương ứng.
+**Unbounded recursive traversal.** `list()` returns one level; calling it repeatedly can expose structure and create heavy load. Traverse only needed branches, cap query budgets, and enforce matching ACLs.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao `vaultTemplate.list("secret/data/app")` không phải đường dẫn đúng để liệt kê key trong mount KV v2 `secret`?
-2. Kết quả `["db", "services/"]` khác gì với danh sách hai key thông thường? Làm sao xem các tên con bên dưới `services`?
-3. Token chỉ có capability `read` trên `secret/data/app/db` có tự động liệt kê được `secret/metadata/app` không? Vì sao?
-4. Sau khi xóa mềm latest version của `app/db` ở KV v2, tại sao tên `db` vẫn có thể nằm trong danh sách?
-5. Vì sao cần phân biệt kết quả rỗng với HTTP 403, và nên giám sát thao tác `list` thế nào để không lộ thông tin nhạy cảm?
+1. Why is `vaultTemplate.list("secret/data/app")` not the correct path to list keys in the KV v2 mount `secret`?
+2. How does the result `["db", "services/"]` differ from a list of two regular keys? How do you view child names under `services`?
+3. Can a token with only `read` capability on `secret/data/app/db` automatically list `secret/metadata/app`? Why or why not?
+4. After soft-deleting the latest version of `app/db` in KV v2, why can the name `db` still appear in the listing?
+5. Why must empty results be distinguished from HTTP 403, and how should `list` operations be monitored without leaking sensitive information?
 
-**Gợi ý đối chiếu:** `VaultTemplate.list()` trả tên khóa/nhánh dưới một prefix; KV v2 dùng đường dẫn `metadata`, KV v1 dùng prefix trực tiếp; hậu tố `/` biểu thị nhánh con; `list` là quyền độc lập với `read`; metadata có thể còn tồn tại sau xóa mềm; lỗi quyền và lỗi dịch vụ không phải danh sách rỗng. Các quy tắc này giúp xây dựng công cụ duyệt secret an toàn trên nền Spring Vault.
+**Reference Hints:** `VaultTemplate.list()` returns key/branch names under a prefix; KV v2 uses the `metadata` path, KV v1 uses the prefix directly; trailing `/` indicates a sub-branch; `list` is independent of `read`; metadata can remain after soft deletion; permission and service errors are not empty lists. These rules help build secure secret-browsing tools on top of Spring Vault.

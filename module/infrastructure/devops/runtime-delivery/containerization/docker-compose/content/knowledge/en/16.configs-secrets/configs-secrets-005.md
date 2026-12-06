@@ -1,39 +1,39 @@
-# Configs và secrets
+# Configs and Secrets
 
-## Kiểm tra đường dẫn đích, quyền truy cập và hỗ trợ UID hoặc GID thực tế
+## Verifying Target Paths, Access Permissions, and Actual UID or GID Support
 
-Trong Docker Compose, ứng dụng có thể nhận tệp cấu hình qua **configs** và dữ liệu nhạy cảm qua **secrets**. Cả hai thường được trình bày như những tệp xuất hiện ở đường dẫn xác định bên trong container. Tuy nhiên, việc khai báo một **target**, hoặc thêm **uid**, **gid**, **mode** trong Compose YAML **không tự chứng minh** rằng tiến trình ứng dụng có thể mở được tệp đó với đúng quyền bạn dự định.
+In Docker Compose, applications can receive configuration files via **configs** and sensitive data via **secrets**. Both are typically presented as files appearing at defined paths inside a container. However, declaring a **target**, or adding **uid**, **gid**, and **mode** in Compose YAML, **does not automatically prove** that the application process can open that file with the exact permissions you intended.
 
-Một lỗi điển hình: container chạy với user không phải root, tệp secret đã được mount tại **/run/secrets/api_token**, Compose không báo lỗi cấu hình, nhưng ứng dụng nhận **Permission denied**. Một lỗi khác: Docker mount tệp thành công tại **/etc/myapp/settings.ini** trong khi ứng dụng lại cố đọc **/etc/myapp/config.ini**, dẫn đến **No such file or directory**. Hai lỗi này không thể giải quyết bằng cách đổi cổng mạng hay restart container thật nhiều lần; cần kiểm tra **đúng đường dẫn**, **quyền đọc thực tế** và **UID/GID của tiến trình**.
+A classic failure: a container runs as a non-root user, the secret file is mounted at **/run/secrets/api_token**, Compose reports no configuration error, yet the application receives **Permission denied**. Another failure: Docker mounts the file successfully at **/etc/myapp/settings.ini** while the application tries to read **/etc/myapp/config.ini**, resulting in **No such file or directory**. Neither failure can be solved by changing network ports or restarting the container repeatedly; you must inspect the **exact path**, **actual read permissions**, and **process UID/GID**.
 
-Bài học thuộc chương **Configs và secrets** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu chung của module là khai báo và vận hành stack nhiều container có thể tái tạo bằng service, network, volume, biến môi trường, healthcheck và phụ thuộc; đồng thời xử lý dữ liệu bền vững, secrets và sự cố vận hành. Trong phạm vi bài này, ta tập trung vào **cách tệp đến được container và tiến trình có thật sự đọc được tệp hay không**, nhất là khi Docker Compose local dùng tệp nguồn từ host.
+This lesson belongs to the **Configs and secrets** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module's overall goal is to declare and operate reproducible multi-container stacks using services, networks, volumes, environment variables, healthchecks, and dependencies, while handling persistent data, secrets, and runtime issues. Within this lesson, we focus on **how files reach the container and whether the process can actually read them**, especially when local Docker Compose uses host source files.
 
-### 1. Kết quả học tập
+### 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **source**, **target**, tên resource và đường dẫn tệp thực trên host/container.
-2. Đọc và viết đúng cú pháp ngắn/dài cho **configs** và **secrets**.
-3. Dự đoán đường dẫn mặc định: secrets thường ở **/run/secrets/<tên-secret>**; configs trên Linux mặc định ở **/<tên-config>**, trừ khi khai báo target riêng.
-4. Hiểu **UID**, **GID**, **mode** và điều kiện filesystem cho phép tiến trình đọc tệp.
-5. Phân biệt **khả năng mô tả trong Compose Specification** với **mức hỗ trợ thực tế của Docker Compose local**, đặc biệt với resource lấy từ tệp host.
-6. Kiểm tra **effective UID/GID**, owner, mode, sự tồn tại và **khả năng mở tệp thật** từ bên trong container mà không tiết lộ secret.
-7. Gỡ lỗi missing file, permission denied, target sai, quyền thư mục và quyền host không tương thích.
-8. Chọn giải pháp quyền an toàn, không vội chạy toàn bộ service bằng root hoặc biến secret thành tệp world-readable.
+1. Distinguish **source**, **target**, resource name, and actual file paths on the host/container.
+2. Read and write short/long syntax accurately for **configs** and **secrets**.
+3. Predict default paths: secrets typically sit at **/run/secrets/<secret-name>**; configs on Linux default to **/<config-name>**, unless a custom target is declared.
+4. Understand **UID**, **GID**, **mode**, and the filesystem conditions that allow a process to read a file.
+5. Distinguish **what can be described in the Compose Specification** from **actual support in local Docker Compose**, especially for resources backed by host files.
+6. Inspect **effective UID/GID**, owner, mode, existence, and **actual ability to open the file** from inside the container without disclosing secrets.
+7. Troubleshoot missing files, permission denied, wrong targets, directory permissions, and incompatible host permissions.
+8. Choose safe permission solutions instead of rushing to run every service as root or making secrets world-readable.
 
-### 2. Ba lớp cấu hình cần phân biệt
+### 2. Three Configuration Layers to Distinguish
 
 ~~~mermaid
 flowchart LR
-    File["Tệp nguồn trên host<br/>./secrets/api_token.txt"] --> Resource["Resource Compose<br/>secrets.api_token"]
-    Resource --> Mount["Đường dẫn target<br/>/run/secrets/api_token"]
-    Mount --> Process{"Tiến trình với UID/GID<br/>có quyền đọc không?"}
-    Process -->|"Có"| Ready["Ứng dụng sử dụng secret"]
-    Process -->|"Không"| Denied["Permission denied"]
-    App["Ứng dụng tìm đường dẫn khác"] --> Missing["No such file or directory"]
+    File["Source file on host<br/>./secrets/api_token.txt"] --> Resource["Compose resource<br/>secrets.api_token"]
+    Resource --> Mount["Target path<br/>/run/secrets/api_token"]
+    Mount --> Process{"Does process UID/GID<br/>have read permission?"}
+    Process -->|"Yes"| Ready["Application uses secret"]
+    Process -->|"No"| Denied["Permission denied"]
+    App["App looks at another path"] --> Missing["No such file or directory"]
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 services:
@@ -48,33 +48,33 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-Ở đây:
+Here:
 
-- **./secrets/api_token.txt** là **file nguồn trên host**, đường dẫn tương đối được giải quyết theo tệp Compose trong cấu hình thông thường.
-- **api_token** dưới top-level **secrets** là **tên resource logic** mà service tham chiếu.
-- **source: api_token** liên kết service tới resource được khai báo.
-- **target: /run/secrets/api_token** là **đường dẫn đích trong filesystem container**.
-- **Tiến trình ứng dụng** phải mở chính đường dẫn **/run/secrets/api_token**; nó không tự tìm thấy file host ở **./secrets/api_token.txt**.
+- **./secrets/api_token.txt** is the **host source file**; relative paths are resolved relative to the Compose file in standard configurations.
+- **api_token** under top-level **secrets** is the **logical resource name** referenced by the service.
+- **source: api_token** links the service to the declared resource.
+- **target: /run/secrets/api_token** is the **destination path in the container filesystem**.
+- **The application process** must open **/run/secrets/api_token** directly; it will not automatically find the host file at **./secrets/api_token.txt**.
 
-**Target đúng nhưng không đọc được** và **target khác đường dẫn ứng dụng mong đợi** là hai kiểu lỗi khác nhau. Phải kiểm tra riêng.
+**Right target yet unreadable** and **target differing from the path the app expects** are two different error classes. Check them separately.
 
-### 3. So sánh configs, secrets, env_file và volume
+### 3. Comparing Configs, Secrets, env_file, and Volumes
 
-| Cơ chế | Mục đích | Cách ứng dụng nhận dữ liệu | Lưu ý vận hành |
+| Mechanism | Purpose | How App Receives Data | Operational Notes |
 |---|---|---|---|
-| **configs** | Tệp cấu hình **không nhạy cảm**, ví dụ cấu hình proxy hoặc thông số tính năng | Tệp được mount ở **target** | Kiểm tra đường dẫn, quyền đọc và cách cập nhật khi nguồn thay đổi |
-| **secrets** | Cấp dữ liệu **nhạy cảm** tới service được cấp quyền | Tệp tại **target**, thường **/run/secrets/...** | Không log nội dung; nguồn file local vẫn cần bảo vệ |
-| **env_file** | Nạp biến môi trường runtime cho service | Các biến có trong môi trường tiến trình | Không tự trở thành file secret; có thể bị lộ qua inspect/log |
-| **environment** | Khai báo biến môi trường trực tiếp hoặc qua nội suy | Môi trường tiến trình | Không phù hợp để in hoặc lưu secret trong YAML |
-| **volumes / bind mounts** | Lưu dữ liệu bền vững hoặc mount tệp/thư mục | Filesystem tại điểm mount | Quyền owner/mode, dữ liệu và lifecycle cần quản lý riêng |
+| **configs** | **Non-sensitive** config files, e.g., proxy settings or feature flags | File mounted at **target** | Verify path, read permissions, and how updates apply when source changes |
+| **secrets** | Delivers **sensitive** data to granted services | File at **target**, typically **/run/secrets/...** | Never log contents; local source files still need protection |
+| **env_file** | Loads runtime environment variables for a service | Variables in the process environment | Does not automatically become a secret file; can leak via inspect/logs |
+| **environment** | Declares environment variables directly or via interpolation | Process environment | Unsuitable for printing or storing secrets in YAML |
+| **volumes / bind mounts** | Persists data or mounts files/directories | Filesystem at mount point | Ownership/mode, data, and lifecycle require separate management |
 
-**Configs không phải secrets.** Một tệp chứa hostname, timeout, route public có thể phù hợp với configs. Mật khẩu, token, private key nên đi qua cơ chế secrets phù hợp với môi trường và chính sách tổ chức.
+**Configs are not secrets.** A file holding hostnames, timeouts, and public routes may suit configs. Passwords, tokens, and private keys should go through secrets mechanisms matching your environment and organizational policy.
 
-**Secrets trong Docker Compose local không đồng nghĩa có kho mật mã tập trung.** Khi khai báo **file: ./secrets/api_token.txt**, dữ liệu vẫn tồn tại dưới dạng tệp nguồn trên host và được mount vào container theo triển khai Compose. Người có quyền đọc file nguồn hoặc quyền kiểm soát Docker Engine có thể có đường tiếp cận dữ liệu. Vẫn cần phân quyền host, backup an toàn, không commit secret, audit và quy trình rotation.
+**Secrets in local Docker Compose do not mean a centralized cryptographic vault.** When declaring **file: ./secrets/api_token.txt**, the data still exists as a source file on the host and is mounted into the container per Compose's implementation. Anyone with read access to the source file or control over the Docker Engine can have a path to access the data. Host permissions, secure backups, avoiding secret commits, auditing, and rotation workflows remain necessary.
 
-### 4. Cú pháp ngắn và đường dẫn mặc định
+### 4. Short Syntax and Default Paths
 
-#### 4.1. Secrets: đường dẫn mặc định
+#### 4.1. Secrets: Default Path
 
 ~~~yaml
 services:
@@ -88,22 +88,22 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-Trên container Linux thông dụng, service sẽ được cấp tệp tại:
+On standard Linux containers, the service receives the file at:
 
 ~~~text
 /run/secrets/api_token
 ~~~
 
-Tên file đích lấy theo **tên secret resource** khi dùng cú pháp ngắn. Ứng dụng có thể nhận đường dẫn qua biến môi trường chỉ chứa **path**:
+The destination filename comes from the **secret resource name** when using short syntax. The application can receive the path via an environment variable holding only the **path**:
 
 ~~~yaml
 environment:
   API_TOKEN_FILE: /run/secrets/api_token
 ~~~
 
-Ứng dụng phải chủ động **đọc nội dung tệp tại path đó**. Docker Compose không tự chuyển secret thành một biến môi trường có nội dung token.
+The application must actively **read the file contents at that path**. Docker Compose does not automatically convert a secret into an environment variable containing the token.
 
-#### 4.2. Configs: đường dẫn mặc định khác secrets
+#### 4.2. Configs: Default Path Differs from Secrets
 
 ~~~yaml
 services:
@@ -117,17 +117,17 @@ configs:
     file: ./config/app.ini
 ~~~
 
-Với container Linux, dạng ngắn của configs mặc định dùng đường dẫn như:
+With Linux containers, short syntax for configs defaults to a path such as:
 
 ~~~text
 /app_settings
 ~~~
 
-**Không nhầm thành /run/secrets/app_settings.** Đường dẫn mặc định của configs khác secrets. Vì đường dẫn **/<tên-config>** thường không phải vị trí mà ứng dụng mong đợi, nên với configs, việc khai báo target tường minh thường giúp tài liệu và triển khai rõ ràng hơn.
+**Do not mistake this for /run/secrets/app_settings.** The default path for configs differs from secrets. Because **/<config-name>** is rarely where an application expects its config, declaring an explicit target for configs makes documentation and deployment clearer.
 
-Trong môi trường container Windows, vị trí mount mặc định có quy ước khác. Ví dụ và lab dưới đây dùng **Linux containers**.
+In Windows container environments, default mount locations follow different conventions. The examples and lab below use **Linux containers**.
 
-#### 4.3. Cú pháp dài: target và metadata quyền
+#### 4.3. Long Syntax: Target and Permission Metadata
 
 ~~~yaml
 services:
@@ -155,78 +155,78 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-| Trường | Ý nghĩa theo mô hình cấu hình | Điều cần xác nhận |
+| Field | Meaning in Configuration Model | What Needs Verification |
 |---|---|---|
-| **source** | Tên resource dưới top-level **configs** hoặc **secrets** | Resource tồn tại, tên đúng |
-| **target** | Đường dẫn mount đích trong container | Ứng dụng mở đúng path, thư mục cha phù hợp |
-| **uid** | UID chủ sở hữu mong muốn của tệp được cấp vào container | Có được runtime/nguồn resource hỗ trợ và thực sự áp dụng không? |
-| **gid** | GID chủ sở hữu nhóm mong muốn | Nhóm của tiến trình có quyền đọc không? |
-| **mode** | Bit quyền tệp được mô tả bằng dạng số bát phân, ví dụ **0440** | Mode thực tế sau mount là gì? Có bị giới hạn bởi cách mount không? |
+| **source** | Resource name under top-level **configs** or **secrets** | Resource exists, exact name |
+| **target** | Destination mount path inside container | App opens exact path, parent directory appropriate |
+| **uid** | Desired owner UID of the granted file inside container | Is it supported and actually applied by the runtime/resource source? |
+| **gid** | Desired group owner GID | Does the process's group have read permission? |
+| **mode** | File permission bits expressed in octal, e.g., **0440** | What is the actual mode after mount? Is it constrained by mount behavior? |
 
-**Quan trọng:** Việc YAML có thể biểu diễn **uid**, **gid**, **mode** không đồng nghĩa Docker Compose local sẽ tự đổi ownership/mode của **file-backed configs/secrets**. Trên đường triển khai local dùng bind mount từ file host, các thuộc tính này **không được triển khai đầy đủ như một cơ chế remap UID/GID hoặc chmod file nguồn**. Hãy đo owner/mode thực tế trong container và thử mở file bằng user ứng dụng. Không dựa vào giá trị đã viết trong YAML làm bằng chứng duy nhất.
+**Important:** The fact that YAML can express **uid**, **gid**, and **mode** does not mean local Docker Compose will change ownership or mode on **file-backed configs/secrets**. On local deployments using bind mounts from host files, these attributes **are not fully implemented as a mechanism to remap UID/GID or chmod source files**. Measure the actual owner/mode inside the container and attempt to open the file as the application user. Never rely on the values written in YAML as sole proof.
 
-**mode: 0440** mang nghĩa mong muốn “owner và group được đọc; không có quyền ghi”. Các bit ghi của secret không phải một cam kết writable được Compose thực hiện; secret phải được xử lý như dữ liệu chỉ đọc. Với mount bind, quyền và thuộc tính thực tế còn chịu ảnh hưởng file nguồn, driver, host OS và cơ chế chia sẻ filesystem.
+**mode: 0440** expresses the intent "owner and group may read; no write access." Write bits on a secret are not a writable guarantee enforced by Compose; secrets must be treated as read-only data. With bind mounts, actual permissions and attributes are also affected by the source file, driver, host OS, and filesystem sharing mechanism.
 
-### 5. UID, GID, mode và khả năng đọc một tệp
+### 5. UID, GID, Mode, and File Readability
 
-Trên hệ thống Linux:
+On Linux systems:
 
-- **UID (User ID):** mã số nhận diện user sở hữu tệp và user mà tiến trình chạy dưới.
-- **GID (Group ID):** mã số group; tiến trình có thể có primary group và supplementary groups.
-- **Mode:** các bit read/write/execute dành cho owner, group và others; hiển thị ví dụ **0644**, **0600**, **0440**.
-- **Directory traversal:** để mở tệp tại một đường dẫn, tiến trình phải đi qua các thư mục cha có quyền truy cập cần thiết. Tệp có bit read nhưng không thể traverse thư mục cha vẫn có thể không mở được.
-- **ACL, user namespace và filesystem backend:** có thể tạo hành vi khác so với chỉ kiểm tra ba nhóm bit UNIX truyền thống.
+- **UID (User ID):** numeric ID identifying the file's owner and the user a process runs under.
+- **GID (Group ID):** numeric group ID; a process can have a primary group and supplementary groups.
+- **Mode:** read/write/execute bits for owner, group, and others; displayed e.g. as **0644**, **0600**, **0440**.
+- **Directory traversal:** to open a file at a path, the process must traverse parent directories with required access permissions. A file with read bits but untraversable parent directories can still fail to open.
+- **ACLs, user namespaces, and filesystem backends:** can produce behavior different from checking only the three traditional UNIX permission bit groups.
 
-Ví dụ mode (đối với tệp thông thường):
+Example modes (for regular files):
 
-| Mode | Owner | Group | Others | Phù hợp tình huống |
+| Mode | Owner | Group | Others | Suitable Scenario |
 |---|---|---|---|---|
-| **0644** | Đọc/ghi | Đọc | Đọc | Tệp config không nhạy cảm, trong môi trường được kiểm soát |
-| **0600** | Đọc/ghi | Không | Không | Secret riêng cho đúng owner |
-| **0640** | Đọc/ghi | Đọc | Không | Secret cho một nhóm được cấp phép rõ ràng |
-| **0440** | Đọc | Đọc | Không | Dự kiến cho tệp chỉ đọc bởi owner/group |
-| **0400** | Đọc | Không | Không | Dự kiến cho tệp chỉ owner được đọc |
+| **0644** | Read/write | Read | Read | Non-sensitive config file in a controlled environment |
+| **0600** | Read/write | None | None | Secret dedicated to the exact owner |
+| **0640** | Read/write | Read | None | Secret for an explicitly authorized group |
+| **0440** | Read | Read | None | Intended for files read-only by owner/group |
+| **0400** | Read | None | None | Intended for files read-only by owner |
 
-Ví dụ **0640** không bảo đảm user ứng dụng đọc được nếu nó **không phải owner** và **không thuộc group sở hữu**. Trong Linux containers, khai báo:
+For example, **0640** does not guarantee the application user can read the file if it is **neither the owner** nor **a member of the owning group**. In Linux containers, declaring:
 
 ~~~yaml
 user: "10001:10001"
 ~~~
 
-thường khiến tiến trình chính chạy với effective UID/GID tương ứng. Nhưng nếu mount secret source file có **owner UID khác 10001 và mode 0600**, tiến trình non-root có thể bị **EACCES / Permission denied**. Thêm **uid: "10001"** vào YAML không đủ để đổi owner của tệp file-backed trong một triển khai local không hỗ trợ remapping.
+typically makes the main process run with those effective UID/GID values. Yet if the mounted secret source file has **an owner UID other than 10001 and mode 0600**, the non-root process can hit **EACCES / Permission denied**. Adding **uid: "10001"** in YAML is not enough to change a file-backed file's owner in a local deployment that does not support remapping.
 
-Ngược lại, một container chạy root có thể đọc nhiều tệp mà tiến trình non-root không đọc được. **Kiểm thử bằng root rồi kết luận ứng dụng non-root sẽ đọc được là một sai lầm**. Với rootless Docker, user namespace và các quyền host phức tạp, ngay cả cách quan sát quyền của root cũng cần được kiểm tra thực tế.
+Conversely, a container running as root can read many files that a non-root process cannot. **Testing as root and concluding a non-root app will be able to read is a mistake.** With rootless Docker, user namespaces, and complex host permissions, even how root observes permissions must be verified in practice.
 
-### 6. Phân biệt lỗi target với lỗi permissions
+### 6. Distinguishing Target Errors from Permission Errors
 
-Cách kiểm tra nên chia hai bước độc lập:
+Verification should be split into two independent steps:
 
-1. **Tệp có nằm ở đúng đường dẫn ứng dụng mong đợi không?** Kiểm tra path, sự tồn tại và loại đối tượng (file hay directory).
-2. **User ứng dụng có thực sự mở đọc được tệp đó không?** Thử mở file với effective UID/GID của tiến trình thực.
+1. **Is the file at the exact path the application expects?** Check path, existence, and object type (file vs. directory).
+2. **Can the application user actually open and read the file?** Try opening the file using the real process's effective UID/GID.
 
-| Kết quả | Nguyên nhân thường gặp | Hướng tiếp theo |
+| Result | Common Cause | Next Step |
 |---|---|---|
-| **FileNotFoundError / ENOENT** | Target khác đường dẫn ứng dụng, resource không được gán cho service, container chưa được cập nhật | Đối chiếu **source/target**, biến path và cấu hình service |
-| **PermissionError / EACCES** | Owner/mode/ACL/namespace, hoặc thiếu quyền traverse thư mục cha | Kiểm tra UID/GID thực, mode file/dir, nguồn file-backed và policy host |
-| **IsADirectoryError** | Đích đang là directory thay vì file, hoặc nguồn mount không đúng loại | Kiểm tra file nguồn, path target và cấu hình mount |
-| **Đọc được nhưng nội dung sai** | Mount nhầm file, tệp cũ, secret chưa rotate hoặc ứng dụng cache giá trị | Xác nhận tên nguồn, phiên bản cấu hình và quy trình cập nhật |
-| **Root đọc được, appuser không** | Cấu hình quyền không khớp user runtime | Sửa quyền/ownership ở nguồn hoặc quy trình cấp quyền được hỗ trợ |
-| **YAML hợp lệ nhưng ứng dụng vẫn lỗi** | Compose chỉ kiểm tra cấu trúc; runtime path/permissions là câu chuyện khác | Dùng probe từ container, log ứng dụng và kiểm tra dữ liệu nguồn |
+| **FileNotFoundError / ENOENT** | Target differs from app path, resource not assigned to service, container not updated | Match **source/target**, path variables, and service config |
+| **PermissionError / EACCES** | Owner/mode/ACL/namespace, or missing parent directory traversal permission | Check actual UID/GID, file/dir modes, file-backed source, and host policy |
+| **IsADirectoryError** | Destination is a directory instead of a file, or mount source is the wrong type | Check source file, target path, and mount configuration |
+| **Readable yet wrong contents** | Wrong file mounted, stale file, unrotated secret, or cached value in app | Verify source name, config version, and update workflow |
+| **Root can read, appuser cannot** | Permissions do not match runtime user | Fix permissions/ownership at source or use a supported grant mechanism |
+| **YAML valid yet app still fails** | Compose validates structure only; runtime paths/permissions are separate | Use an in-container probe, app logs, and check source data |
 
-**Đặc biệt:** **docker compose config --quiet** kiểm tra cấu hình hiệu lực, **không chứng minh tiến trình đã mở được secret**. Tương tự, một healthcheck chỉ thử cổng HTTP có thể thành công trong khi một endpoint cần đọc secret vẫn lỗi.
+**In particular:** **docker compose config --quiet** validates the effective configuration, **not whether the process can open the secret**. Likewise, a healthcheck probing only an HTTP port may pass while an endpoint needing the secret still fails.
 
-### 7. Bài lab: kiểm tra file target và quyền bằng root/non-root
+### 7. Lab: Inspecting Target Paths and Permissions as Root vs. Non-Root
 
-Ta dựng một lab tự chứa với hai service **root_probe** và **app_probe**. Cả hai được build từ cùng Dockerfile Python và nhận **cùng hai resource**:
+We will build a self-contained lab with two services, **root_probe** and **app_probe**. Both are built from the same Python Dockerfile and receive **the same two resources**:
 
-- **Config**: tệp **config/app.ini** được mount vào **/etc/lesson/app.ini**.
-- **Secret**: tệp **secrets/service_token.txt** được mount vào **/run/secrets/service_token**.
+- **Config**: file **config/app.ini** mounted at **/etc/lesson/app.ini**.
+- **Secret**: file **secrets/service_token.txt** mounted at **/run/secrets/service_token**.
 
-Điểm khác biệt là **root_probe chạy UID 0**, còn **app_probe chạy UID/GID 10001**. Cả hai in metadata filesystem và kết quả thử mở đọc, **không in nội dung secret**. Nhờ vậy, bạn thấy trực tiếp metadata đã khai báo có thật sự tạo ra quyền tương ứng trên Docker Engine đang dùng hay không.
+The difference is that **root_probe runs as UID 0**, while **app_probe runs as UID/GID 10001**. Both print filesystem metadata and file-open test results **without printing the secret content**. That lets you directly observe whether declared metadata actually creates matching permissions on your Docker Engine.
 
-#### 7.1. Chuẩn bị môi trường và thư mục
+#### 7.1. Prepare the Environment and Directory
 
-Cần Docker Engine và Docker Compose plugin v2 đang chạy, có thể tải image **python:3.12-slim**, terminal và trình soạn thảo. Lab dùng **Linux containers**, không publish cổng và không cần network giữa các service.
+You need a running Docker Engine and Docker Compose v2 plugin, ability to pull **python:3.12-slim**, a terminal, and an editor. The lab uses **Linux containers**, publishes no ports, and needs no inter-service network.
 
 ~~~bash
 docker version
@@ -234,7 +234,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục:
+Create the directory:
 
 ~~~text
 compose-permission-lab/
@@ -249,9 +249,9 @@ compose-permission-lab/
     └── probe.py
 ~~~
 
-Tất cả lệnh **docker compose** tiếp theo được gọi từ **compose-permission-lab**, nơi chứa **compose.yaml**.
+All subsequent **docker compose** commands are run from **compose-permission-lab**, where **compose.yaml** lives.
 
-Tạo **config/app.ini**:
+Create **config/app.ini**:
 
 ~~~ini
 [app]
@@ -260,22 +260,22 @@ mode = local
 log_level = info
 ~~~
 
-Tạo **secrets/service_token.txt** (chỉ dùng giá trị minh họa, không phải token thật):
+Create **secrets/service_token.txt** (illustrative value only, not a real token):
 
 ~~~text
 lab-only-token-not-for-production
 ~~~
 
-Tạo **.gitignore**:
+Create **.gitignore**:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-**Tệp secret không được đưa vào Git.** Có **.gitignore** chưa đủ bảo vệ nếu tệp đã từng được commit; cần xem lịch sử repository và quy trình rotate credential nếu có rò rỉ. Tệp config trong lab không nhạy cảm, có thể được quản lý bằng version control tùy chính sách dự án.
+**Secret files must not be put into Git.** Having **.gitignore** is insufficient if a file was ever committed earlier; inspect repo history and follow credential rotation if a leak occurred. The lab config file is non-sensitive and may be tracked in version control per project policy.
 
-Trên Linux/WSL với filesystem hỗ trợ quyền POSIX, để tạo tình huống dễ quan sát:
+On Linux/WSL with a filesystem supporting POSIX permissions, set up an easily observable case:
 
 ~~~bash
 chmod 0644 ./config/app.ini
@@ -283,11 +283,11 @@ chmod 0600 ./secrets/service_token.txt
 ls -l ./config/app.ini ./secrets/service_token.txt
 ~~~
 
-**Không chạy chmod 0777 hoặc chmod 0644 cho secret chỉ để “sửa nhanh” Permission denied.** Các lệnh chmod trên là dành cho **hai tệp lab** đã tạo. Trên Windows với Docker Desktop, cách biểu diễn permission/owner của file được chia sẻ vào Linux container có thể khác POSIX host; nếu kết quả không giống Linux native, vẫn dùng bước đo metadata/khả năng mở file để đưa ra kết luận trên runtime của bạn.
+**Never run chmod 0777 or chmod 0644 on a secret just to "quickly fix" Permission denied.** Those chmod commands above apply only to the **two created lab files**. On Windows with Docker Desktop, permission/owner representation of files shared into Linux containers can differ from a native Linux host; if results differ from native Linux, still rely on metadata/open-file measurements to draw conclusions for your runtime.
 
-#### 7.2. Viết chương trình kiểm tra mà không tiết lộ nội dung
+#### 7.2. Write a Non-Disclosing Inspection Program
 
-Tạo **probe/probe.py**:
+Create **probe/probe.py**:
 
 ~~~python
 import json
@@ -334,7 +334,7 @@ def inspect_file(label: str, path: Path) -> None:
     except OSError as exc:
         result["open_error"] = type(exc).__name__
 
-    # Không in nội dung config hoặc secret.
+    # Do not print config or secret contents.
     print(json.dumps(result), flush=True)
 
 
@@ -358,24 +358,24 @@ if __name__ == "__main__":
             time.sleep(60)
 ~~~
 
-Đoạn chương trình:
+Program behavior:
 
-- Dùng **os.geteuid**, **os.getegid**, **os.getgroups** để nhận diện quyền của tiến trình.
-- Dùng **path.stat()** để quan sát owner UID/GID và mode mà container thực sự nhìn thấy.
-- Dùng **path.open("rb")** đọc **một byte** để kiểm chứng quyền truy cập thực, nhưng **không đưa byte đó vào log**.
-- Ghi rõ **FileNotFoundError**, **PermissionError** hoặc lỗi filesystem khác dưới tên exception.
-- Giữ container chạy nếu không có **--once** để ta có thể dùng **docker compose exec**; lệnh **--once** in kết quả một lần rồi thoát.
+- Uses **os.geteuid**, **os.getegid**, and **os.getgroups** to identify process privileges.
+- Uses **path.stat()** to observe the owner UID/GID and mode actually seen by the container.
+- Uses **path.open("rb")** to read **one byte** to verify real access, **never logging that byte**.
+- Reports **FileNotFoundError**, **PermissionError**, or other filesystem errors by exception name.
+- Keeps the container alive unless **--once** is passed so we can run **docker compose exec**; **--once** prints once and exits.
 
-**Đừng thay phép thử bằng cách log toàn bộ tệp secret hoặc in mọi biến môi trường.** Trong vận hành thực, dữ liệu nhạy cảm có thể đi vào log aggregation, issue và hệ thống quan sát.
+**Never replace this check by logging the entire secret file or printing all environment variables.** In real operations, sensitive data can flow into log aggregation, issues, and observability systems.
 
-Tạo **probe/Dockerfile**:
+Create **probe/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
 
 WORKDIR /opt/probe
 
-# Tạo sẵn thư mục cha của config target.
+# Pre-create parent directory for the config target.
 RUN mkdir -p /etc/lesson
 
 COPY probe.py /opt/probe/probe.py
@@ -383,11 +383,11 @@ COPY probe.py /opt/probe/probe.py
 CMD ["python", "-u", "/opt/probe/probe.py"]
 ~~~
 
-Chúng ta tạo **/etc/lesson** trước khi mount để đường dẫn đích của config rõ ràng. Không cố **RUN chown /run/secrets/service_token** trong Dockerfile: tệp secret chỉ được mount **khi container chạy**, nên thao tác build image không thể đổi owner của tệp được cấp ở runtime.
+We create **/etc/lesson** before mounting so the config destination path is clear. Do not try **RUN chown /run/secrets/service_token** in the Dockerfile: the secret file is mounted **only at container runtime**, so image build steps cannot change ownership of a runtime-granted file.
 
-#### 7.3. Khai báo Compose
+#### 7.3. Compose Declaration
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 name: compose-permission-lab
@@ -436,13 +436,13 @@ secrets:
     file: ./secrets/service_token.txt
 ~~~
 
-Chỉ có hai tệp nguồn dưới **config/** và **secrets/**; service root và non-root đều nhận chúng tại cùng **target** trong namespace filesystem riêng của container.
+There are only two source files under **config/** and **secrets/**; both the root and non-root services receive them at the same **target** inside each container's own filesystem namespace.
 
-**Tại sao khai báo uid/gid/mode = 10001/10001/0440?** Để kiểm chứng chênh lệch giữa **giá trị mong muốn trong YAML** với **owner/mode thực tế**. Trong Docker Compose local, file-backed configs/secrets có thể được triển khai bằng bind mounts và **không áp dụng UID/GID/mode theo kỳ vọng của long syntax**. Đây là **thí nghiệm để quan sát**, không phải ví dụ cam kết non-root chắc chắn đọc được secret sau khi thêm ba trường đó.
+**Why specify uid/gid/mode = 10001/10001/0440?** To test the gap between **desired values in YAML** and **actual owner/mode**. In local Docker Compose, file-backed configs/secrets may be implemented via bind mounts and **do not apply UID/GID/mode as expected from long syntax**. This is an **experiment to observe**, not an example guaranteeing non-root can read the secret just by adding those three fields.
 
-**Tại sao cả hai service cùng dùng một resource?** Để so sánh có kiểm soát: vị trí target giống nhau, nhưng effective UID/GID của tiến trình khác nhau. Kết quả có thể thay đổi theo Docker Engine, Docker Desktop, userns/rootless và quyền thực của file nguồn. Hãy tin **phép thử runtime**, không đoán từ YAML.
+**Why do both services use the same resources?** For a controlled comparison: target locations match, while effective process UID/GID differ. Results can vary across Docker Engine, Docker Desktop, userns/rootless, and actual source file permissions. Trust **runtime tests**, not guesses from YAML.
 
-#### 7.4. Chạy và đọc kết quả
+#### 7.4. Run and Read Results
 
 ~~~bash
 docker compose config --quiet
@@ -452,16 +452,16 @@ docker compose ps -a
 docker compose logs --tail=30 root_probe app_probe
 ~~~
 
-Kỳ vọng **config --quiet** không báo lỗi và **config --services** liệt kê **root_probe**, **app_probe**. Hai container in metadata và trạng thái đọc file rồi tiếp tục sống bằng vòng **sleep**.
+Expect **config --quiet** to succeed and **config --services** to list **root_probe** and **app_probe**. Both containers print metadata and file-read status, then stay alive in the **sleep** loop.
 
-Kiểm chứng trực tiếp:
+Verify directly:
 
 ~~~bash
 docker compose exec -T root_probe python /opt/probe/probe.py --once
 docker compose exec -T app_probe python /opt/probe/probe.py --once
 ~~~
 
-Ví dụ **dạng đầu ra** minh họa (không phải giá trị UID/mode cố định trên mọi môi trường):
+Illustrative **example output shape** (not fixed UID/mode values across every environment):
 
 ~~~json
 {
@@ -478,71 +478,71 @@ Ví dụ **dạng đầu ra** minh họa (không phải giá trị UID/mode cố
 }
 ~~~
 
-Kết quả cụ thể phụ thuộc file nguồn và cách mount của Docker Engine. Nếu người tạo file có owner UID **10001**, hoặc host filesystem cung cấp permission theo cách khác, app_probe có thể đọc được. **Việc đọc được cũng không chứng minh Compose đã áp dụng uid/gid khai báo**; hãy so owner/mode trước và sau, kiểm tra hành vi thực tế của backend đang dùng.
+Exact results depend on the source file and how your Docker Engine mounts it. If the file creator had UID **10001**, or the host filesystem provides permissions differently, app_probe may be able to read it. **Being readable alone also does not prove Compose applied your declared uid/gid**; compare owner/mode before and after to verify your backend's actual behavior.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. Cả hai service có thấy **/etc/lesson/app.ini** và **/run/secrets/service_token** không?
-2. **effective_uid** của root_probe và app_probe khác nhau đúng như **user** đã khai báo không?
-3. **owner_uid**, **owner_gid**, **mode** của tệp mount có bằng **10001, 10001, 0440** như mong muốn không?
-4. App_probe có **open()** được cả config lẫn secret không? Nếu không, tên lỗi là gì?
-5. Root_probe có đọc được file mà app_probe không đọc được không? Nếu có, vì sao không thể dùng kết quả từ root_probe để kết luận app_probe sẽ hoạt động?
+1. Do both services see **/etc/lesson/app.ini** and **/run/secrets/service_token**?
+2. Does **effective_uid** of root_probe and app_probe differ as declared in **user**?
+3. Are **owner_uid**, **owner_gid**, and **mode** of the mounted files equal to **10001, 10001, 0440** as desired?
+4. Can app_probe **open()** both the config and the secret? If not, what is the error name?
+5. Can root_probe read a file that app_probe cannot? If so, why can't you use root_probe's result to conclude app_probe will work?
 
-### 8. Hỗ trợ UID/GID/mode trong thực tế: điều gì có thể và không thể dựa vào?
+### 8. Real-World Support for UID/GID/Mode: What You Can and Cannot Rely On
 
-Đây là trọng tâm của bài học. **Compose Specification** cho phép mô tả **uid**, **gid** và **mode** trong cú pháp dài. Nhưng triển khai phụ thuộc vào loại resource và backend thực tế:
+This is the core of the lesson. The **Compose Specification** lets you describe **uid**, **gid**, and **mode** in long syntax. Yet actual behavior depends on the resource type and backend:
 
-| Ngữ cảnh | Cách hiểu phù hợp | Cần kiểm chứng |
+| Context | Accurate Understanding | Needs Verification |
 |---|---|---|
-| **Docker Compose local + config từ file:** **configs.app_config.file** | Compose có thể mount tệp từ host; các yêu cầu UID/GID/mode không được áp dụng đầy đủ như metadata của một config độc lập | Owner/mode trong container và thử đọc bằng user thực |
-| **Docker Compose local + secret từ file:** **secrets.service_token.file** | File-backed secret thường dựa trên bind mount; không giả định **uid/gid/mode** được remap/chmod theo YAML | Tệp nguồn, mount, effective UID/GID, quyền đọc |
-| **Resource do hệ thống hỗ trợ cấp quyền riêng quản lý** | Một runtime/orchestrator có thể hỗ trợ ownership/mode theo cách khác | Tài liệu backend/phiên bản và phép thử runtime |
-| **File source trên Windows/macOS qua Docker Desktop** | Quy tắc chia sẻ file/permission có thể khác Linux native | Kết quả stat/open trong Linux container, không suy chỉ từ host UI |
-| **Rootless Docker hoặc userns-remap** | UID bên trong container có thể ánh xạ khác UID trên host | Owner/mapping, quyền mở file và filesystem backend |
+| **Local Docker Compose + file config:** **configs.app_config.file** | Compose may mount host files; UID/GID/mode requests are not fully enforced as metadata of a standalone config | In-container owner/mode and read test as actual user |
+| **Local Docker Compose + file secret:** **secrets.service_token.file** | File-backed secrets typically rely on bind mounts; do not assume **uid/gid/mode** are remapped/chmodded per YAML | Source file, mount, effective UID/GID, read access |
+| **Resources managed by a system supporting per-grant permissions** | A runtime/orchestrator may handle ownership/mode differently | Backend/version docs and runtime testing |
+| **File source on Windows/macOS via Docker Desktop** | File-sharing/permission rules can differ from native Linux | stat/open results inside the Linux container, not guesses from host UI |
+| **Rootless Docker or userns-remap** | In-container UIDs may map to different host UIDs | Owner/mapping, open permissions, and filesystem backend |
 
-**Không được suy:** “Tôi thêm **uid: "10001"**, vậy secret chắc chắn trở thành owner 10001.” Với file-backed secret trong local Compose, đây không phải bảo đảm đáng tin.
+**Never assume:** "I added **uid: "10001"**, so the secret is definitely owned by 10001." With file-backed secrets in local Compose, that is not a reliable guarantee.
 
-**Không được suy:** “Tôi thêm **mode: 0440**, vậy mọi người thuộc group 10001 đều đọc được.” Nếu GID thực tế khác hoặc quyền được host/backend xử lý khác, ứng dụng vẫn có thể gặp **Permission denied**.
+**Never assume:** "I added **mode: 0440**, so anyone in group 10001 can read it." If the actual GID differs or the host/backend handles permissions differently, the app can still get **Permission denied**.
 
-**Không được suy:** “docker compose config --quiet thành công, vậy UID/GID và mode đã được enforce.” Lệnh đó kiểm tra cấu hình, không thay thế kiểm tra filesystem khi container chạy.
+**Never assume:** "docker compose config --quiet succeeded, so UID/GID and mode are enforced." That command validates configuration, not runtime filesystem checks.
 
-**Không được suy:** “Root có thể đọc, vậy non-root cũng có thể đọc.” Quyền phải được thử bằng chính tài khoản mà ứng dụng vận hành.
+**Never assume:** "Root can read it, so non-root can too." Permissions must be tested under the exact account running the application.
 
-Trong cả trường hợp secret và config, việc read-only mount giúp hạn chế ghi qua mount, nhưng **read-only không đồng nghĩa readable**. Một file có thể chỉ đọc ở mức mount nhưng vẫn không có quyền **read** cho UID của ứng dụng.
+For both secrets and configs, read-only mounts restrict writes through the mount, yet **read-only does not mean readable**. A file can be read-only at the mount level while still lacking **read** permission for the application's UID.
 
-### 9. Cách xử lý Permission denied mà không làm yếu bảo mật
+### 9. Resolving Permission Denied Without Weakening Security
 
-Nếu **app_probe** hoặc service thật báo **Permission denied**, hãy chọn giải pháp theo loại dữ liệu và nền tảng:
+If **app_probe** or a real service reports **Permission denied**, pick a solution suited to the data type and platform:
 
-**Bước A — kiểm tra đúng file, đúng service.** Xác nhận **source** trỏ đúng resource; **target** đúng path app đọc; service đã được cấp resource. Nếu nguồn nằm trên host, kiểm tra file nguồn và quyền truy cập thực.
+**Step A — check right file, right service.** Confirm **source** points to the right resource; **target** matches the path the app reads; the service was granted the resource. If the source is on the host, check the source file and real access permissions.
 
-**Bước B — xác nhận user runtime.** Xem **user:** dưới service, Dockerfile **USER**, lệnh entrypoint có tự chuyển user hay không, supplementary groups và kết quả **os.geteuid/getegid** trong tiến trình.
+**Step B — verify the runtime user.** Inspect **user:** under the service, Dockerfile **USER**, whether the entrypoint switches users on its own, supplementary groups, and **os.geteuid/getegid** inside the process.
 
-**Bước C — đo thay vì đoán.** Dùng **stat**, **open()** hoặc phép thử có kiểm soát. Một phép thử chạy dưới root thường chỉ dùng để phân biệt lỗi target với lỗi quyền, **không phải giải pháp vận hành lâu dài**.
+**Step C — measure instead of guessing.** Use **stat**, **open()**, or a controlled check. Testing as root is typically only for distinguishing target errors from permission errors, **not a long-term operational fix**.
 
-**Bước D — cấp quyền tối thiểu theo cơ chế thực sự được hỗ trợ.** Trên Linux native, nếu nguồn file và group thuộc phạm vi bạn quản lý, có thể tổ chức quyền đọc theo một **UID/GID được đối chiếu thực tế**; tệp secret vẫn nên giữ mức đọc tối thiểu, chẳng hạn owner-only hoặc nhóm được phép. Nếu runtime hỗ trợ native secret ownership, có thể dùng tính năng đó. Với môi trường phức tạp, cân nhắc một bước init được kiểm soát để đọc secret từ mount và đặt vào vùng lưu trữ tạm có owner/mode phù hợp trước khi hạ quyền tiến trình — nhưng phải thiết kế tránh đưa secret vào image layer, log, biến môi trường hoặc vùng lưu trữ không mong muốn.
+**Step D — grant least privilege via mechanisms actually supported.** On native Linux, if the source file and group are within your management scope, organize read access around an **actually verified UID/GID**; secret files should still remain minimally readable, such as owner-only or an authorized group. If your runtime supports native secret ownership, use that feature. In complex environments, consider a controlled init step reading the secret from its mount and placing it in temporary storage with proper owner/mode before dropping process privileges — designed carefully to avoid leaking secrets into image layers, logs, environment variables, or unintended storage.
 
-**Bước E — kiểm chứng end-to-end.** Sau khi thay đổi, recreate service nếu cần để áp dụng cấu hình mount mới, thử đọc file với đúng user và chạy chức năng ứng dụng thực sự cần secret.
+**Step E — verify end-to-end.** After changes, recreate the service if needed to apply updated mount configs, test reading the file as the right user, and exercise the application feature that actually uses the secret.
 
-**Những cách không nên làm để “cho nhanh”:**
+**Shortcuts you should never take "to make it fast":**
 
-- **chmod 777 secrets/service_token.txt** hoặc đặt secret public readable.
-- Đổi toàn bộ application container thành **root** mà không đánh giá đặc quyền.
-- **COPY secret vào Dockerfile** hoặc lưu token trong **build.args** để tránh lỗi mount.
-- In nguyên secret bằng **cat**, **docker compose logs** hay HTTP endpoint để xem nó có tồn tại hay không.
-- Dựa vào UID/GID khai báo trong Compose YAML mà không kiểm chứng runtime.
+- **chmod 777 secrets/service_token.txt** or making secrets publicly readable.
+- Changing the whole application container to **root** without evaluating privilege risks.
+- **COPYing the secret into Dockerfile** or putting tokens in **build.args** to dodge mount errors.
+- Printing the raw secret via **cat**, **docker compose logs**, or an HTTP endpoint to verify it exists.
+- Relying on UID/GID declared in Compose YAML without runtime verification.
 
-Nếu tệp nguồn đã bị lưu vào Git hoặc log, chỉ sửa chmod không làm token an toàn trở lại. Cần xử lý rò rỉ/rotation theo quy trình.
+If the source file was ever stored in Git or logs, fixing chmod will not make the token safe again. Handle exposure/rotation according to incident procedures.
 
-### 10. Kiểm chứng target path sai bằng một thay đổi có kiểm soát
+### 10. Verifying a Wrong Target Path Through a Controlled Change
 
-Trong bài lab, **probe.py** tìm config ở:
+In the lab, **probe.py** looks for the config at:
 
 ~~~python
 Path("/etc/lesson/app.ini")
 ~~~
 
-Giả sử bạn thay **target của app_probe** trong Compose:
+Suppose you change **app_probe's target** in Compose:
 
 ~~~yaml
 configs:
@@ -553,7 +553,7 @@ configs:
     mode: 0440
 ~~~
 
-nhưng **không sửa probe.py**. Sau khi áp dụng:
+without **changing probe.py**. After applying:
 
 ~~~bash
 docker compose config --quiet
@@ -561,22 +561,22 @@ docker compose up -d --force-recreate app_probe
 docker compose exec -T app_probe python /opt/probe/probe.py --once
 ~~~
 
-Kỳ vọng chương trình báo không tìm thấy **/etc/lesson/app.ini**. Tuy nhiên resource config thực tế đã được mount dưới tên **/etc/lesson/settings.ini**. Đây là **lỗi lệch target và đường dẫn ứng dụng**, không phải thiếu quyền đọc của tệp đúng.
+Expect the program to report **/etc/lesson/app.ini** not found. Yet the config resource was actually mounted as **/etc/lesson/settings.ini**. This is a **target vs. application path mismatch**, not missing read permission on the right file.
 
-Có hai phương án sửa:
+There are two fixes:
 
-1. Khôi phục **target: /etc/lesson/app.ini** để phù hợp mã hiện tại; hoặc
-2. Sửa ứng dụng dùng **/etc/lesson/settings.ini**, build lại image, rồi cập nhật container.
+1. Restore **target: /etc/lesson/app.ini** to match the current code; or
+2. Update the application to use **/etc/lesson/settings.ini**, rebuild the image, and update the container.
 
-Chọn phương án phù hợp quy ước runtime. Không thêm **chmod** để chữa **FileNotFoundError** khi ứng dụng đang mở sai đường dẫn.
+Pick the option matching your runtime conventions. Never add **chmod** to fix **FileNotFoundError** when the application is opening the wrong path.
 
-Tương tự với secrets, nếu thay target thành **/run/secrets/token_v2** trong khi ứng dụng vẫn mở **/run/secrets/service_token**, hệ thống có thể vẫn khởi động nhưng chức năng cần token sẽ lỗi. Vì vậy nên truyền **đường dẫn token** thành cấu hình rõ ràng, chẳng hạn **SERVICE_TOKEN_FILE=/run/secrets/service_token**, và kiểm tra tệp đúng path khi chạy.
+Similarly for secrets, if you change target to **/run/secrets/token_v2** while the app still opens **/run/secrets/service_token**, the system may start up while features needing the token fail. Always pass the **token path** as explicit configuration, such as **SERVICE_TOKEN_FILE=/run/secrets/service_token**, and check the file at that exact path at runtime.
 
-**Sau thí nghiệm, trả Compose về target ban đầu** và chạy **docker compose up -d app_probe** để tiếp tục với cấu hình nhất quán.
+**After the experiment, restore Compose to the original target** and run **docker compose up -d app_probe** to continue with a consistent configuration.
 
-### 11. Thay source file, cập nhật runtime và vòng đời
+### 11. Changing Source Files, Runtime Updates, and Lifecycles
 
-Source của file-backed config/secret nằm trên host:
+Sources for file-backed configs/secrets live on the host:
 
 ~~~yaml
 configs:
@@ -588,22 +588,22 @@ secrets:
     file: ./secrets/service_token.txt
 ~~~
 
-Nếu nội dung file nguồn đổi, việc container đang mở mount có nhìn thấy thay đổi hay không phụ thuộc vào cơ chế mount, cách thay file và cách ứng dụng đọc dữ liệu. Một số ứng dụng **chỉ đọc config/secret lúc startup**, nên dù bytes của file đã thay đổi, tiến trình vẫn dùng bản đã nạp trước đó. Ngoài ra, cách thay file bằng đổi tên atomically và các backend chia sẻ file có thể ảnh hưởng inode/mount.
+If the source file content changes, whether a container with an active mount sees the change depends on the mount mechanism, how the file was replaced, and how the application reads data. Some applications **read configs/secrets only at startup**, so even if file bytes changed, the process keeps using the previously loaded version. Also, atomic-rename replacements and file-sharing backends can affect inode/mount visibility.
 
-**Quy trình an toàn khi cập nhật**:
+**Safe update workflow**:
 
-1. Tạo/rotate giá trị mới ở nguồn secret đã được bảo vệ.
-2. Kiểm tra quyền file, vị trí source và kế hoạch phân phối.
-3. Áp dụng lại cấu hình Compose hoặc recreate service theo cơ chế mà runtime yêu cầu.
-4. Kiểm tra **target**, owner/mode và khả năng mở file bằng user của ứng dụng.
-5. Kiểm tra hành vi ứng dụng thực tế đã dùng giá trị mới, không chỉ thấy tệp tồn tại.
-6. Thu hồi token cũ theo quy trình sau khi xác nhận chuyển đổi.
+1. Generate/rotate the new value in a protected secret source.
+2. Verify file permissions, source path, and distribution plan.
+3. Reapply Compose config or recreate the service as required by the runtime.
+4. Check **target**, owner/mode, and readability as the application user.
+5. Verify actual application behavior uses the new value, not merely that the file exists.
+6. Revoke the old token per policy once cutover is confirmed.
 
-**docker compose restart** chỉ restart container hiện tại; nó không phải một cơ chế bảo đảm mount mới hoặc áp dụng thay đổi Compose YAML. Với thay đổi target/resource, **docker compose up -d** để Compose xét recreate là lựa chọn thích hợp hơn. Khi cần chắc chắn tạo container mới trong lab có thể dùng **--force-recreate**, nhưng tránh áp dụng máy móc trên hệ thống đang có traffic hoặc dữ liệu trạng thái.
+**docker compose restart** only restarts the existing container; it is not a mechanism guaranteeing fresh mounts or applying Compose YAML changes. For target/resource changes, **docker compose up -d** so Compose evaluates recreation is more appropriate. When you need to guarantee a fresh container in a lab, **--force-recreate** can be used, though avoid applying it blindly on systems serving traffic or holding state.
 
-### 12. Đọc metadata và quyền mà không để lộ secret
+### 12. Reading Metadata and Permissions Without Exposing Secrets
 
-Một số lệnh kiểm chứng có thể hữu ích, tùy image container có tool tương ứng hay không:
+Useful verification commands, depending on whether the container image includes the corresponding tools:
 
 ~~~bash
 docker compose ps -a
@@ -612,25 +612,25 @@ docker compose exec -T app_probe id
 docker compose exec -T app_probe ls -l /etc/lesson/app.ini /run/secrets/service_token
 ~~~
 
-Lệnh **ls -l** hiển thị metadata, nhưng **không phải phép thử mở tệp thật**. Lab cung cấp Python để kiểm tra chính xác hơn:
+**ls -l** shows metadata, yet **is not an actual file-open test**. The lab provides Python to check more accurately:
 
 ~~~bash
 docker compose exec -T app_probe python /opt/probe/probe.py --once
 ~~~
 
-Nếu muốn kiểm tra riêng sự tồn tại mà không chạm tới nội dung:
+To check existence alone without touching contents:
 
 ~~~bash
 docker compose exec -T app_probe python -c "from pathlib import Path; p=Path('/run/secrets/service_token'); print(p.exists(), p.is_file())"
 ~~~
 
-Kết quả **exists=True** vẫn chưa chứng minh đọc được. Nếu cần kiểm chứng đọc, dùng chương trình đã bắt **PermissionError**, đọc một byte và **không log byte đó**.
+**exists=True** still does not prove readability. To verify readability, use a program that catches **PermissionError**, reads one byte, and **does not log that byte**.
 
-Đừng dùng **docker compose config** để đăng nội dung cấu hình lên issue không kiểm tra trước: YAML có thể chứa đường dẫn source, các biến nội suy, mật khẩu vô tình đặt trong environment hoặc thông tin tổ chức nhạy cảm. Ngay cả output metadata cũng cần review theo chính sách bảo mật.
+Never paste **docker compose config** output into issues without reviewing it first: YAML can include source paths, interpolated variables, passwords accidentally placed in environment, or sensitive organizational details. Even metadata output needs review under security policy.
 
-### 13. Tình huống thực tế: service non-root cần secret tại path cố định
+### 13. Real-World Scenario: Non-Root Service Needing a Secret at a Fixed Path
 
-Giả sử một HTTP API chạy theo nguyên tắc least privilege:
+Suppose an HTTP API runs under least privilege:
 
 ~~~yaml
 services:
@@ -651,35 +651,23 @@ secrets:
     file: ./secrets/orders_token.txt
 ~~~
 
-Đây là **ví dụ cú pháp**, không phải một stack tự chạy: cần thay **image** bằng artifact thực, có tệp secret được cấp, và ứng dụng phải biết đọc **API_TOKEN_FILE**. **Điểm cần kiểm tra trước khi dùng production**:
+This is a **syntax example**, not a self-running stack: you must substitute a real artifact for **image**, provision the secret file, and ensure the app reads **API_TOKEN_FILE**. **Checks needed before production use**:
 
-- Container thực tế có chạy dưới UID/GID **10001** không, hay entrypoint hạ quyền/đổi group?
-- Có tồn tại file **/run/secrets/orders_token** hay không?
-- Owner/mode runtime có đúng không, hay đang phản ánh host file?
-- Effective user **10001** có thật sự mở được file không?
-- Ứng dụng mở tệp ở startup hay đọc lại khi token thay đổi?
-- Nếu token không thể đọc được, healthcheck có phát hiện đúng chức năng phụ thuộc token không?
-- File nguồn có được bảo vệ, sao lưu/rotate và loại khỏi Git/log không?
+- Does the container actually run as UID/GID **10001**, or does the entrypoint drop/change groups?
+- Does **/run/secrets/orders_token** exist?
+- Are runtime owner/mode as expected, or do they reflect the host file?
+- Can effective user **10001** actually open the file?
+- Does the app open the file at startup or re-read it when the token changes?
+- If the token is unreadable, does the healthcheck accurately detect failure of the token-dependent capability?
+- Is the source file protected, backed up/rotated, and excluded from Git/logs?
 
-Không có câu trả lời cho các câu hỏi đó chỉ nhờ ba dòng **uid/gid/mode**. Với các file-backed resource của Compose local, **sự hỗ trợ thực tế cần được xác minh trên chính môi trường triển khai**.
+None of those questions are answered merely by the three **uid/gid/mode** lines. With local Compose file-backed resources, **actual support must be verified on the target deployment environment itself**.
 
-### 14. Config target, secret target và đường dẫn trên máy host
+### 14. Config Targets, Secret Targets, and Host Paths
 
-Cần tránh bốn nhầm lẫn phổ biến:
+Avoid four common confusions:
 
-**Nhầm lẫn 1 — dùng đường dẫn host trong mã ứng dụng.**
-
-~~~yaml
-secrets:
-  orders_token:
-    file: ./secrets/orders_token.txt
-~~~
-
-Đường dẫn **./secrets/orders_token.txt** là phía **host**. Ứng dụng trong container không mặc nhiên thấy tệp ở path này. Nó thấy tệp ở **target** mà Compose cấp, ví dụ **/run/secrets/orders_token**.
-
-**Nhầm lẫn 2 — cho rằng configs cũng nằm ở /run/secrets.** Nếu dùng short syntax config, Linux mặc định có thể là **/<tên-config>**. Chọn **target: /etc/myapp/app.ini** nếu ứng dụng cần đường dẫn đó.
-
-**Nhầm lẫn 3 — khai báo resource top-level nhưng chưa cấp cho service.** Chỉ viết:
+**Confusion 1 — using the host path inside application code.**
 
 ~~~yaml
 secrets:
@@ -687,7 +675,19 @@ secrets:
     file: ./secrets/orders_token.txt
 ~~~
 
-mà thiếu:
+**./secrets/orders_token.txt** is on the **host**. The application inside the container does not automatically see the file at that path. It sees the file at the **target** granted by Compose, e.g., **/run/secrets/orders_token**.
+
+**Confusion 2 — assuming configs also live under /run/secrets.** With config short syntax, Linux defaults may be **/<config-name>**. Choose **target: /etc/myapp/app.ini** if the application expects that path.
+
+**Confusion 3 — declaring a top-level resource without granting it to the service.** Writing only:
+
+~~~yaml
+secrets:
+  orders_token:
+    file: ./secrets/orders_token.txt
+~~~
+
+without:
 
 ~~~yaml
 services:
@@ -697,64 +697,64 @@ services:
       - orders_token
 ~~~
 
-thì service **api** không được cấp secret chỉ vì resource tồn tại ở top-level.
+does not grant the secret to **api** merely because the resource exists at the top level.
 
-**Nhầm lẫn 4 — tạo sẵn file trong image rồi nghĩ nó không bị che khuất.** Khi mount config/secret vào một target tương ứng với file đã có trong image, nội dung mount sẽ được nhìn thấy tại target trong lúc container chạy và có thể che khuất file được đóng gói ở đó. Vì vậy hãy chọn đường dẫn có chủ đích, không mount chồng lên vị trí hệ thống/người dùng không kiểm soát.
+**Confusion 4 — pre-creating a file in the image and assuming it will not be shadowed.** When mounting a config/secret to a target matching a file already in the image, the mounted content is visible at that target at runtime and can shadow the packaged file. Choose intentional paths and avoid mounting over uncontrolled system or user locations.
 
-### 15. Gỡ lỗi thường gặp theo triệu chứng
+### 15. Common Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý đúng |
+| Symptom | Possible Cause | Right Fix |
 |---|---|---|
-| **No such file or directory** khi app đọc secret | Sai target, sai path app, service chưa được cấp secret | Đối chiếu **source**, **target**, path trong app, tên service và config hiệu lực |
-| **Permission denied** với app non-root | UID/GID/mode thực tế không cho phép mở file | Đo **geteuid/getegid/stat/open**; sửa quyền nguồn hoặc cơ chế cấp secret có hỗ trợ |
-| **Đã viết uid/gid=10001 nhưng file vẫn owner khác** | File-backed mount của Compose local không remap UID/GID như mong đợi | Không dựa vào YAML; kiểm tra backend và chọn giải pháp cấp quyền được hỗ trợ |
-| **Đặt mode 0440 nhưng mode thực tế khác** | Quyền phản ánh source file/backend; metadata cấu hình không được enforce như nghĩ | Quan sát file thực, không sửa bằng chmod 777 |
-| **Root mở được, non-root lỗi** | Quyền chưa cấp cho user ứng dụng | Dùng đúng user để thử; áp dụng least privilege |
-| **docker compose config --quiet chạy thành công nhưng app lỗi** | Validate schema không đo filesystem và quyền runtime | Inspect mount/path và chạy probe trong container |
-| **Secret được mount nhưng ứng dụng vẫn dùng token cũ** | Ứng dụng cache lúc startup hoặc mount chưa được cập nhật theo cách mong muốn | Lập quy trình rotate/recreate/reload và kiểm chứng hành vi ứng dụng |
-| **Source config không tìm thấy trên host** | Đường dẫn **file:** sai hoặc tệp chưa tồn tại/thiếu quyền | Kiểm tra file nguồn theo vị trí Compose, quyền host và tên tệp |
-| **Tệp xuất hiện thành thư mục** | Sai nguồn/đích mount hoặc đang trỏ thư mục thay vì file | Kiểm tra loại đối tượng nguồn và target trước khi chạy |
-| **File đọc được trên Linux nhưng khác trên Docker Desktop** | Quy tắc file sharing, UID mapping hoặc permissions khác | Kiểm tra runtime thực tế; không áp dụng giả định POSIX một cách máy móc |
-| **Container start nhưng endpoint cần secret trả lỗi** | Startup/healthcheck không kiểm tra đường đi cần secret | Thiết kế probe đúng chức năng và kiểm soát không lộ dữ liệu |
-| **Secret bị lộ trong CI log** | In nội dung file, output env hoặc debug quá chi tiết | Ngừng log giá trị, revoke/rotate token, kiểm soát log/artifact |
-| **config/secret target không thể mount** | Target path va chạm, thiếu quyền, image/read-only rootfs hoặc nền tảng mount giới hạn | Xem lỗi tạo container và cấu hình filesystem trong image; thử path thích hợp |
+| **No such file or directory** when app reads secret | Wrong target, wrong app path, service not granted secret | Check **source**, **target**, app path, service name, and effective config |
+| **Permission denied** for non-root app | Effective UID/GID/mode disallows opening file | Measure **geteuid/getegid/stat/open**; fix source permissions or use a supported secret grant mechanism |
+| **Wrote uid/gid=10001 yet file still has different owner** | Local Compose file-backed mounts do not remap UID/GID as expected | Do not rely on YAML; inspect backend and pick a supported permission solution |
+| **Set mode 0440 yet actual mode differs** | Permissions reflect source file/backend; config metadata not enforced as assumed | Inspect actual file; never fix with chmod 777 |
+| **Root can open, non-root fails** | Permissions not granted to app user | Test with the exact user; apply least privilege |
+| **docker compose config --quiet succeeds yet app fails** | Schema validation does not test runtime filesystem or permissions | Inspect mounts/paths and run an in-container probe |
+| **Secret mounted yet app still uses old token** | App caches at startup or mount did not update as expected | Define rotation/recreate/reload workflow and verify app behavior |
+| **Source config not found on host** | Wrong **file:** path or file missing/lacks permission | Check source file relative to Compose location, host permissions, and filename |
+| **File appears as a directory** | Wrong mount source/target or pointing to a directory instead of a file | Check source object type and target before running |
+| **Readable on Linux yet differs on Docker Desktop** | Different file-sharing, UID mapping, or permission rules | Verify on actual runtime; do not apply POSIX assumptions blindly |
+| **Container starts yet secret-dependent endpoint fails** | Startup/healthcheck does not exercise the secret-dependent path | Design functional probes while preventing data leaks |
+| **Secret exposed in CI logs** | Printing file contents, env output, or overly verbose debug logs | Stop logging values, revoke/rotate token, control logs/artifacts |
+| **config/secret target cannot be mounted** | Target path conflict, missing permissions, read-only rootfs in image, or platform mount restriction | Check container creation error and image filesystem layout; pick a suitable path |
 
-**Trình tự xử lý nên dùng:**
+**Recommended troubleshooting sequence:**
 
-1. Xác định **service**, **resource** và **target path**.
-2. Chạy **docker compose config --quiet**; kiểm tra resource đã được khai báo ở cả top-level và service.
-3. Kiểm tra container có chạy không bằng **docker compose ps -a** và log startup.
-4. Dưới đúng user runtime, đo **UID/GID**, **stat** target và **thử mở đọc**.
-5. Nếu thiếu file, sửa **target/source**; nếu không có quyền, sửa **cơ chế cấp quyền**; nếu file đúng và đọc được nhưng app sai, xem logic ứng dụng/rotation.
-6. Kiểm tra lại sau khi Compose áp dụng thay đổi và ghi nhận cách kiểm chứng không tiết lộ secret.
+1. Identify the **service**, **resource**, and **target path**.
+2. Run **docker compose config --quiet**; verify that the resource is declared both at the top level and under the service.
+3. Check whether the container is running with **docker compose ps -a** and inspect startup logs.
+4. Under the exact runtime user, measure **UID/GID**, **stat** the target, and **attempt to open it for reading**.
+5. If the file is missing, fix **target/source**; if permission is denied, fix the **permission-granting mechanism**; if the file is correct and readable yet the app fails, inspect application logic/rotation.
+6. Re-verify after Compose applies the changes and record the verification method without disclosing the secret.
 
-### 16. Các khác biệt nền tảng cần lưu ý
+### 16. Platform Differences to Keep in Mind
 
-**Linux Docker Engine thông thường:** các file-backed configs/secrets của local Compose có thể phản ánh ownership/permissions của file trên host hoặc cách bind mount được triển khai. Thay đổi UID/GID trong YAML không nên được xem là đã thay đổi quyền thực.
+**Standard Linux Docker Engine:** file-backed configs/secrets in local Compose may reflect the host file's ownership/permissions or how bind mounts are implemented. Changing UID/GID in YAML should not be assumed to have changed actual permissions.
 
-**Rootless Docker / userns-remap:** UID/GID trong container có thể ánh xạ sang UID/GID khác trên host. Owner hiển thị bên trong container và khả năng mở file chịu ảnh hưởng namespace và quyền host. Không tự **chown** tệp nguồn production theo số UID container khi chưa hiểu mapping.
+**Rootless Docker / userns-remap:** UID/GID inside the container may map to different UID/GID values on the host. The owner displayed inside the container and the ability to open the file are affected by namespaces and host permissions. Do not blindly **chown** production source files to the container UID number without understanding the mapping.
 
-**Docker Desktop trên Windows/macOS:** tệp host có thể được chia sẻ vào Linux VM qua backend filesystem khác, nên kết quả stat/mode không nhất thiết giống chmod trên host. Thực hiện lab rồi kiểm chứng runtime thay vì hứa hẹn một owner/mode cố định trên mọi máy.
+**Docker Desktop on Windows/macOS:** host files may be shared into the Linux VM through a different filesystem backend, so stat/mode results do not necessarily match chmod on the host. Run the lab and verify at runtime instead of promising a fixed owner/mode across every machine.
 
-**Runtime/orchestrator khác Docker Compose local:** việc cấp configs/secrets do service manager thực hiện có thể hỗ trợ uid/gid/mode khác. Nếu môi trường deploy không giống local Compose, đọc tài liệu đúng backend và chạy một phép thử tương đương trong môi trường triển khai thật.
+**Runtimes/orchestrators other than local Docker Compose:** config/secret provisioning handled by a service manager may support uid/gid/mode differently. If the deployment environment differs from local Compose, read the documentation for that exact backend and run an equivalent test in the actual deployment environment.
 
-**Tệp nguồn là tệp local:** secret file vẫn có vòng đời host file, không tự được mã hóa ở rest hay xoay vòng. Có quyền quản trị Docker Engine thường là một đặc quyền mạnh; giới hạn quyền truy cập Engine và host là phần quan trọng của mô hình bảo mật.
+**Local source files:** secret files still follow a host file lifecycle and are not automatically encrypted at rest or rotated. Having administrative access to Docker Engine is typically a strong privilege; restricting access to the Engine and host is an important part of the security model.
 
-### 17. Dữ liệu bền vững, mạng và healthcheck liên quan thế nào?
+### 17. How Do Persistent Data, Networking, and Healthchecks Relate?
 
-Mặc dù bài học nói về tệp cấu hình và secret, một stack thực tế có thể gồm PostgreSQL, Redis, API và reverse proxy:
+Although this lesson focuses on configuration files and secrets, a real stack may include PostgreSQL, Redis, an API, and a reverse proxy:
 
-- **Config** của reverse proxy có thể quyết định upstream hostname/port. Target sai khiến Nginx không load config; sửa DNS hoặc publish cổng không giải quyết được việc Nginx đọc nhầm file.
-- **Secret** của API chứa DB password. Nếu file mount đúng nhưng UID của API không có quyền mở, API có thể start mà endpoint truy cập DB lỗi; **depends_on: condition: service_healthy** cho DB không sửa được permission của API.
-- **Volume** của database bảo toàn dữ liệu qua recreate nhưng không chứa secret manager hoặc backup đáng tin theo mặc định. Không chạy **docker compose down -v** để sửa **Permission denied** của secret.
-- **Healthcheck** nên đo chức năng phù hợp với mục đích. Một check chỉ gọi **/health** của HTTP server có thể không phát hiện lỗi đọc token ở một endpoint khác; cần bổ sung integration test hoặc readiness check phù hợp mà không lộ dữ liệu bí mật.
-- **Mạng** và alias xác định cách service kết nối; không thay thế kiểm tra target path và quyền filesystem.
+- A reverse proxy **config** can determine the upstream hostname/port. A wrong target prevents Nginx from loading its config; fixing DNS or publishing ports will not solve Nginx reading the wrong file.
+- An API **secret** holds the DB password. If the file is mounted at the right path yet the API's UID lacks permission to open it, the API may start while DB-accessing endpoints fail; **depends_on: condition: service_healthy** for the DB will not fix the API's permissions.
+- A database **volume** preserves data across container recreates, yet does not include a secret manager or reliable backup by default. Never run **docker compose down -v** to fix a secret **Permission denied** error.
+- A **healthcheck** should measure functionality suited to its purpose. A check that only calls **/health** on the HTTP server may miss a token-reading failure on another endpoint; add appropriate integration tests or readiness checks without leaking secret data.
+- **Networks** and aliases determine how services connect; they do not replace checking target paths and filesystem permissions.
 
-Để stack có thể tái tạo, cần quản lý **schema Compose**, **đường dẫn nguồn hợp lệ trên máy**, **phiên bản image**, **UID/GID runtime** và **quy trình cấp secrets** như các phần của cùng một hợp đồng triển khai.
+For a stack to be reproducible, manage the **Compose schema**, **valid source paths on the host**, **image versions**, **runtime UID/GID**, and **secret provisioning workflow** as parts of the same deployment contract.
 
-### 18. Bài tập thực hành
+### 18. Practice Exercises
 
-**Bài A — Dự đoán target mặc định.** Với container Linux, nếu một service khai báo:
+**Exercise A — Predict default targets.** For a Linux container, if a service declares:
 
 ~~~yaml
 configs:
@@ -763,46 +763,46 @@ secrets:
   - api_token
 ~~~
 
-hãy cho biết đường dẫn mặc định của hai resource. Đáp án định hướng: config thường ở **/app_settings**, secret thường ở **/run/secrets/api_token**. Không nên nhầm hai prefix và nên khai báo target tường minh khi ứng dụng cần path ổn định.
+state the default paths of both resources. Suggested answer: the config is typically at **/app_settings**, and the secret is typically at **/run/secrets/api_token**. Do not confuse the two prefixes, and declare an explicit target when the application requires a stable path.
 
-**Bài B — Giải thích tại sao uid/gid trong YAML chưa đủ.** Lab khai báo **uid/gid: "10001"** và **mode: 0440** cho secret nhưng **app_probe** không đọc được. Nêu ít nhất ba giả thuyết cần kiểm tra: owner/mode thật của file-backed bind mount, UID/GID thực của tiến trình, supplementary groups, quyền host/namespace hoặc đường dẫn target. Chỉ ra phép thử phù hợp bằng **os.stat** và **open()**.
+**Exercise B — Explain why uid/gid in YAML is not enough.** The lab declares **uid/gid: "10001"** and **mode: 0440** for the secret, yet **app_probe** cannot read it. List at least three hypotheses to check: actual owner/mode of the file-backed bind mount, actual process UID/GID, supplementary groups, host/namespace permissions, or target path. Identify the appropriate check using **os.stat** and **open()**.
 
-**Bài C — Phân biệt target sai với permission sai.** Sửa target config thành **/etc/lesson/settings.ini** nhưng giữ probe mở **/etc/lesson/app.ini**. Dự đoán loại lỗi; so sánh với trường hợp đúng target nhưng appuser bị từ chối đọc file. Đáp án: trường hợp đầu là **FileNotFoundError** tại path ứng dụng; trường hợp sau là **PermissionError** khi mở đúng path.
+**Exercise C — Distinguish a wrong target from wrong permissions.** Change the config target to **/etc/lesson/settings.ini** while keeping the probe opening **/etc/lesson/app.ini**. Predict the error type; compare it with the case where the target is right yet appuser is denied read access. Answer: the first case raises **FileNotFoundError** at the application path; the second raises **PermissionError** when opening the right path.
 
-**Bài D — Viết cấu hình cho ứng dụng.** Một service cần config không nhạy cảm tại **/etc/orders/app.ini** và token tại **/run/secrets/orders_token**. Hãy viết top-level resources, long syntax service và biến **ORDERS_TOKEN_FILE** chứa path. Trình bày vì sao vẫn phải kiểm chứng quyền đọc của user ứng dụng.
+**Exercise D — Write configuration for an application.** A service needs a non-sensitive config at **/etc/orders/app.ini** and a token at **/run/secrets/orders_token**. Write the top-level resources, service long syntax, and an **ORDERS_TOKEN_FILE** variable holding the path. Explain why you still must verify read permissions for the application user.
 
-**Bài E — Phê bình cách sửa lỗi nguy hiểm.** Khi non-root không đọc được secret, đồng đội đề xuất **chmod 777** cho file nguồn rồi commit file vào Git. Hãy nêu hậu quả, cách phát hiện rò rỉ và phương án thay thế có quyền tối thiểu.
+**Exercise E — Critique a dangerous workaround.** When a non-root user cannot read a secret, a teammate suggests running **chmod 777** on the source file and committing the file to Git. State the consequences, how to detect leaks, and a least-privilege alternative.
 
-**Bài F — Kiểm tra ứng dụng thật.** Giả sử probe đọc file thành công nhưng endpoint thực tế vẫn báo authentication failed. Hãy liệt kê những khả năng ngoài filesystem: file chứa credential không đúng, newline/ký tự định dạng, database đã rotate password, ứng dụng đọc nhầm key, token hết hạn, ứng dụng chỉ nạp khi startup. Không in token để kiểm tra.
+**Exercise F — Verify the real application.** Suppose the probe reads the file successfully, yet the actual endpoint still reports authentication failed. List non-filesystem possibilities: the file holds the wrong credential, newlines or formatting characters, the database rotated its password, the app reads the wrong key, the token expired, or the app loads it only at startup. Do not print the token to check.
 
-**Bài G — Sự khác nhau giữa local và CI.** Cùng Compose file chạy được trên máy Linux của một thành viên nhưng thất bại trên Docker Desktop. Hãy nêu vì sao không nên kết luận chỉ từ YAML, đề xuất bộ kiểm tra runtime UID/GID/mode và mô tả cách ghi nhận kết quả theo nền tảng.
+**Exercise G — Differences between local and CI.** The same Compose file works on one teammate's Linux machine yet fails on Docker Desktop. Explain why you should not draw conclusions from YAML alone, propose a runtime UID/GID/mode verification suite, and describe how to record results per platform.
 
-**Bài H — Gắn với healthcheck.** Một API có healthcheck chỉ đo TCP 8000, trong khi chức năng chính cần đọc tệp **/run/secrets/api_token**. Vì sao API có thể healthy nhưng vẫn không chạy đúng nghiệp vụ? Đề xuất một integration test an toàn để xác nhận tác vụ sử dụng token mà không ghi secret vào log.
+**Exercise H — Tying into healthchecks.** An API has a healthcheck that only checks TCP 8000, while its core functionality must read **/run/secrets/api_token**. Why can the API report healthy yet still fail its business logic? Propose a safe integration test to confirm the token-using task without writing the secret to logs.
 
-### 19. Checklist trước khi đưa stack vào sử dụng
+### 19. Pre-Deployment Stack Checklist
 
-- [ ] Tôi phân biệt được source file trên host với target path trong container.
-- [ ] Tôi biết configs và secrets có đường dẫn mặc định khác nhau trên Linux.
-- [ ] Tôi khai báo resource ở top-level **và** cấp cho đúng service.
-- [ ] Tôi không dùng config thường để lưu token/password nhạy cảm.
-- [ ] Tôi không đưa secret vào Dockerfile, Git, build args hoặc log.
-- [ ] Tôi đã kiểm tra target là file đúng nơi ứng dụng đọc.
-- [ ] Tôi biết effective UID/GID của tiến trình ứng dụng và các group bổ sung.
-- [ ] Tôi đã quan sát owner UID/GID/mode thực tế của file mount trong container.
-- [ ] Tôi hiểu file-backed configs/secrets trong Compose local không bảo đảm uid/gid/mode theo YAML.
-- [ ] Tôi đã thử **open()** bằng user ứng dụng, không chỉ thử bằng root hoặc chạy **config --quiet**.
-- [ ] Tôi đã đánh giá quyền host, user namespace hoặc Docker Desktop khi kết quả khác kỳ vọng.
-- [ ] Tôi không dùng world-readable permissions hoặc root cho toàn service như giải pháp mặc định.
-- [ ] Tôi biết việc sửa source/target hoặc rotate secret có thể cần reload/recreate ứng dụng.
-- [ ] Tôi đã xác nhận healthcheck/integration test đo đúng đường chức năng cần secret.
-- [ ] Tôi không xóa volume chứa dữ liệu chỉ để khắc phục lỗi secret/config.
+- [ ] I can distinguish host source files from container target paths.
+- [ ] I know configs and secrets have different default paths on Linux.
+- [ ] I declare resources at the top level **and** grant them to the right service.
+- [ ] I do not use regular configs to store sensitive tokens/passwords.
+- [ ] I do not put secrets into Dockerfiles, Git, build args, or logs.
+- [ ] I have verified that the target is a file at the exact path the application reads.
+- [ ] I know the application process's effective UID/GID and supplementary groups.
+- [ ] I have observed the actual owner UID/GID/mode of the mounted file inside the container.
+- [ ] I understand that file-backed configs/secrets in local Compose do not guarantee YAML-specified uid/gid/mode.
+- [ ] I have tested **open()** as the application user, not only as root or by running **config --quiet**.
+- [ ] I have evaluated host permissions, user namespaces, or Docker Desktop behavior when results differ from expectations.
+- [ ] I do not use world-readable permissions or run the entire service as root as a default workaround.
+- [ ] I know that changing source/target or rotating a secret may require reloading/recreating the application.
+- [ ] I have confirmed that healthchecks/integration tests exercise the functional path needing the secret.
+- [ ] I do not delete data volumes solely to troubleshoot secret/config errors.
 
-Kết thúc lab, nếu không còn dùng hai container kiểm tra:
+At the end of the lab, if you no longer need the two probe containers:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này chỉ dọn container/network của project lab theo cấu hình; **không xóa hai tệp nguồn** trong thư mục **config/** và **secrets/**. Bạn phải quản lý việc giữ hoặc xóa các tệp nguồn theo chính sách bảo mật của dự án. Lab không sử dụng named volume; trong stack thật, **không thêm down -v** chỉ để dọn cấu hình vì có thể mất dữ liệu bền vững.
+This command cleans up only the lab project's containers and networks as configured; it **does not delete the two source files** in **config/** and **secrets/**. You must manage keeping or deleting those source files according to your project's security policy. The lab uses no named volumes; in real stacks, **do not add down -v** just to clear configurations, as you risk losing persistent data.
 
-**Kết quả mong đợi:** Bạn có thể xác minh chính xác configs/secrets được mount **vào đâu**, tiến trình có **quyền đọc thật hay không** và liệu **uid/gid/mode** trong YAML có được môi trường triển khai hỗ trợ như mong đợi. Thay vì suy luận từ cấu hình, bạn dùng bằng chứng từ đường dẫn, metadata, effective UID/GID và phép thử mở tệp an toàn để xử lý sự cố, bảo vệ secret và xây dựng stack Compose có thể tái tạo.
+**Expected outcome:** You can verify exactly **where** configs/secrets are mounted, whether processes have **real read permissions**, and whether **uid/gid/mode** in YAML are supported as expected by your deployment environment. Instead of inferring from configuration, you use evidence from paths, metadata, effective UID/GID, and safe file-open tests to troubleshoot issues, protect secrets, and build reproducible Compose stacks.

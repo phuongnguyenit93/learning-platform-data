@@ -1,50 +1,50 @@
-# Giới hạn dữ liệu nhạy cảm trong log và nhãn đo lường
+# Limiting Sensitive Data in Logs and Metric Labels
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao log, metrics, traces và cảnh báo là **bản sao dữ liệu cần bảo vệ**, không phải vùng ngoại lệ của chính sách an toàn dữ liệu.
-- Phân loại thông tin được phép ghi trong observability của Java persistence: mã thao tác, trạng thái, SQLSTATE đã chuẩn hóa, duration; phân biệt với mật khẩu, token, PII, query bind values và định danh cá nhân.
-- Thiết kế **log theo allowlist**, không log `request.toString()`, SQL có tham số, raw exception hay cấu hình kết nối chứa bí mật.
-- Thiết kế **metric labels có cardinality thấp**, dự trù số chuỗi thời gian, loại bỏ các tag động như `userId`, `orderId`, email và raw URL.
-- Áp dụng ví dụ Java SLF4J/MDC và Micrometer cho tầng repository, connection pool và transaction với policy không chứa dữ liệu nhạy cảm.
-- Nhận diện những tầng tự động thu SQL, URL, headers, exception message; kiểm tra cơ chế lọc ở application, instrumentation, collector và nơi lưu.
-- Lập bài kiểm thử và runbook xử lý khi dữ liệu nhạy cảm đã đi vào hệ thống quan sát.
+- Explain why logs, metrics, traces, and alerts are **data copies requiring protection**, not exemptions from data security policy.
+- Classify what may be recorded in Java persistence observability—operation codes, statuses, normalized SQLSTATEs, and durations—versus passwords, tokens, PII, query bind values, and personal identifiers.
+- Design **allowlist-based logs**, avoiding `request.toString()`, parameterized SQL values, raw exceptions, or connection configs containing secrets.
+- Design **low-cardinality metric labels**, estimate time-series counts, and eliminate dynamic tags like `userId`, `orderId`, emails, and raw URLs.
+- Apply Java SLF4J/MDC and Micrometer patterns for repositories, connection pools, and transactions with a zero-sensitive-data policy.
+- Spot layers that automatically capture SQL, URLs, headers, and exception messages; verify filtering across the application, instrumentation, collector, and storage layers.
+- Build tests and incident runbooks for when sensitive data enters observability systems.
 
-## 1. Quan sát được hệ thống không đồng nghĩa thu thập mọi dữ liệu
+## 1. System Observability Does Not Mean Capturing All Data
 
-Một dịch vụ Java dùng PostgreSQL gặp lỗi tạo đơn. Để điều tra, kỹ sư cần biết:
+A Java service backed by PostgreSQL hits an order-creation failure. To investigate, engineers need to know:
 
-- `create_order` đang lỗi ở giai đoạn nào: mượn connection, thực thi SQL, chờ khóa hay commit?
-- Lỗi là `unique_conflict`, `deadlock`, `connection_unavailable` hay `timeout`?
-- Bao nhiêu request bị ảnh hưởng, ở thời gian nào và dưới mức tải nào?
-- Có bản ghi đang `PENDING`, transaction chưa rõ kết quả hay connection pool đang đầy không?
+- Which phase failed in `create_order`: borrowing a connection, executing SQL, waiting on a lock, or committing?
+- Was the error `unique_conflict`, `deadlock`, `connection_unavailable`, or `timeout`?
+- How many requests were affected, when did it occur, and under what load?
+- Are records stuck in `PENDING`, are transactions left with unknown outcomes, or is the connection pool full?
 
-Không nhất thiết cần biết **email khách hàng, token đăng nhập, số tài khoản, mật khẩu DB, nội dung SQL parameter hoặc toàn bộ payload đơn hàng**. Những giá trị đó thường không làm câu hỏi vận hành dễ trả lời hơn, nhưng lại tạo rủi ro lộ thông tin.
+They rarely need **customer email addresses, login tokens, bank account numbers, DB passwords, SQL bind parameter values, or full order payloads**. Those values seldom make operational questions easier to answer, yet they introduce serious data-exposure risks.
 
-Xét cách ghi:
+Consider this logging pattern:
 
 ```java
-// KHÔNG AN TOÀN: dữ liệu đầu vào/ngoại lệ có thể chứa PII và secret.
+// UNSAFE: inputs and exception details may contain PII and secrets.
 log.error("Order failed. request={}", request, exception);
 ```
 
-Một `record` Java mặc định có `toString()` hiển thị các thành phần; logger có thể in stack trace và exception cause chứa SQL, tên bảng hoặc giá trị ràng buộc gây lỗi. Log này có thể được sao chép từ stdout của container vào collector, index tìm kiếm, APM, dashboard, ticket, email cảnh báo và backup.
+A default Java `record` prints all fields in `toString()`, and loggers print stack traces and exception causes that may contain SQL, table names, or offending constraint values. Those logs can flow from container stdout into collectors, search indexes, APMs, dashboards, tickets, alert emails, and backups.
 
-**Mục tiêu đúng:** giữ **khả năng chẩn đoán với dữ liệu tối thiểu**. Đó là điểm giao nhau giữa an toàn dữ liệu và vận hành của module `DATA_PERSISTENCE_FUNDAMENTALS`: persistence cần theo dõi truy vấn, chỉ mục, transaction, isolation, kết nối, hiệu năng và phục hồi, nhưng telemetry không được biến thành một kho dữ liệu khách hàng thứ hai.
+**The right goal:** preserve **diagnostic power with minimal data**. That is where data security meets operations in `DATA_PERSISTENCE_FUNDAMENTALS`: persistence requires tracking queries, indexes, transactions, isolation, connections, performance, and recovery, without turning telemetry into a second customer database.
 
-### 1.1. Ba dạng tín hiệu có tính chất khác nhau
+### 1.1. Three Signal Types Have Different Properties
 
-| Tín hiệu | Đơn vị cơ bản | Thế mạnh | Rủi ro thường gặp |
+| Signal | Basic unit | Strengths | Common risks |
 | --- | --- | --- | --- |
-| **Logs** | Event có timestamp, level, field | Giải thích một sự kiện/lỗi cụ thể | In toàn bộ request, exception, SQL, token, PII |
-| **Metrics** | Giá trị số theo tên và nhãn, tổng hợp theo thời gian | Theo dõi tần suất, latency, saturation, SLO | Nhãn chứa ID cá nhân, bùng nổ chuỗi thời gian, dashboard lộ tenant |
-| **Traces** | Chuỗi spans gắn một request/workflow | Tìm điểm chờ trong nhiều tầng | Span attributes chứa raw URL, SQL statement, DB args, exception message |
+| **Logs** | Timestamped event with level and fields | Explains a specific event or error | Printing full requests, exceptions, SQL, tokens, PII |
+| **Metrics** | Numeric values with names and labels aggregated over time | Tracks rates, latency, saturation, SLOs | Labels holding personal IDs, series explosion, tenant-leaking dashboards |
+| **Traces** | Span tree tied to a request/workflow | Finds wait bottlenecks across layers | Span attributes containing raw URLs, SQL text, DB args, exception messages |
 
-Không hoán đổi các dạng tín hiệu: dùng `request_id` để tìm một lỗi cụ thể trong log/traces **không** có nghĩa nên gắn mỗi `request_id` thành một metric label. Một nhãn đo là một phần của **khóa tập hợp thời gian**; một giá trị khác nhau cho từng request sẽ tạo nhiều chuỗi.
+Do not conflate these signal types: using `request_id` to look up a failure in logs/traces does **not** mean attaching `request_id` as a metric label. A metric label is part of the **time-series aggregation key**; a value unique to each request creates an unbounded number of series.
 
-### 1.2. Đường đi của telemetry
+### 1.2. The Telemetry Data Path
 
 ```mermaid
 flowchart LR
@@ -63,55 +63,55 @@ flowchart LR
     STORE --> UI[Dashboard / alert / export / backup]
 ```
 
-Nếu chỉ sửa một câu `log.info` ở tầng Java, dữ liệu vẫn có thể bị ghi bởi JDBC proxy, Hibernate bind logger, PostgreSQL statement logger hoặc exporter của trace. **Chính sách phải được kiểm tra trên cả đường đi**, với từng nơi tạo bản sao.
+Fixing a single `log.info` in Java still leaves data exposed if JDBC proxies, Hibernate bind loggers, PostgreSQL statement logs, or trace exporters emit it. **Verify policy across the entire pipeline**, at every stage that creates a copy.
 
-## 2. Phân loại dữ liệu cho observability
+## 2. Data Classification for Observability
 
-Chính sách tối thiểu nên xác định **loại dữ liệu**, **mục đích quan sát** và **nơi được phép nhận**. Quy định pháp lý/hợp đồng cụ thể phụ thuộc tổ chức và không thể thay bằng một bảng kỹ thuật chung.
+A baseline policy should define **data classes**, **observational purpose**, and **permitted destinations**. Exact legal or contractual rules depend on your organization and cannot be replaced by a generic technical table.
 
-| Dữ liệu | Ví dụ | Log ứng dụng thông thường | Metric label | Trace attribute |
+| Data category | Examples | Standard app logs | Metric labels | Trace attributes |
 | --- | --- | --- | --- | --- |
-| **Credential/secret** | Password, API key, Bearer token, cookie, private key, OTP | **Không ghi** | **Không ghi** | **Không ghi** |
-| **Thông tin cá nhân** | Email, số điện thoại, địa chỉ, ngày sinh, định danh | Mặc định không ghi raw | Không ghi | Mặc định không ghi raw |
-| **Dữ liệu nhạy cảm nghiệp vụ** | Số dư, số thẻ, giá hợp đồng, hồ sơ khách hàng | Không ghi payload | Không ghi giá trị/ID nhạy cảm | Không ghi payload |
-| **Dữ liệu truy vấn** | Raw SQL bind parameters, transaction body, JDBC URL có credential | Không ghi nguyên | Không ghi | Chỉ fingerprint/operation được phép |
-| **Thông tin nội bộ** | Host DB, schema, tên bảng riêng, shard, địa chỉ mạng | Theo quyền và mục đích | Chỉ nhãn được phê duyệt, cardinality thấp | Theo chính sách nội bộ |
-| **Mã thao tác cố định** | `order_read`, `order_create` | Thường được phép | Được phép | Được phép |
-| **Mã lỗi chuẩn hóa** | `DB_UNAVAILABLE`, `UNIQUE_CONFLICT` | Thường được phép | Được phép khi tập giá trị có giới hạn | Được phép |
-| **Thời lượng, trạng thái** | `elapsed_ms`, `outcome=timeout`, `rows=50` | Theo nhu cầu | Được phép | Được phép |
-| **ID liên kết sự kiện** | `request_id` ngẫu nhiên | Có thể cho phép trong log truy cập có quyền | **Không gắn mỗi request một label** | Có thể dùng trace ID/ID được phép |
+| **Credentials / secrets** | Passwords, API keys, Bearer tokens, cookies, private keys, OTPs | **Do not log** | **Do not record** | **Do not record** |
+| **Personal data (PII)** | Emails, phone numbers, addresses, birthdates, government IDs | Do not log raw by default | Do not record | Do not record raw by default |
+| **Sensitive business data** | Balances, card numbers, contract prices, customer profiles | Do not log payloads | Do not record sensitive values/IDs | Do not record payloads |
+| **Query details** | Raw SQL bind parameters, transaction bodies, JDBC URLs with credentials | Do not log verbatim | Do not record | Approved fingerprints/operations only |
+| **Internal metadata** | DB hosts, schemas, internal table names, shards, network addresses | Role- and purpose-restricted | Approved low-cardinality labels only | Per internal policy |
+| **Fixed operation codes** | `order_read`, `order_create` | Usually allowed | Allowed | Allowed |
+| **Normalized error codes** | `DB_UNAVAILABLE`, `UNIQUE_CONFLICT` | Usually allowed | Allowed when bounded | Allowed |
+| **Durations, statuses** | `elapsed_ms`, `outcome=timeout`, `rows=50` | As needed | Allowed | Allowed |
+| **Correlation IDs** | Server-generated random `request_id` | Allowed in access-controlled logs | **Never one label per request** | Trace ID / approved IDs |
 
-Một `tenant_id` hoặc `customer_id` vẫn có thể là thông tin có thể liên kết tới một tổ chức/cá nhân. Nếu cần đối soát cụ thể, dùng kho audit có quyền riêng hoặc log được phân quyền; không tự mặc định những ID đó an toàn cho mọi dashboard.
+Even a `tenant_id` or `customer_id` can link actions to a specific organization or individual. When specific reconciliation is needed, use a dedicated access-controlled audit store or restricted logs—never assume those IDs are safe on broad dashboards.
 
-### 2.1. Bốn quy tắc ra quyết định
+### 2.1. Four Decision Rules
 
-1. **Không tạo trường nếu không thật sự cần:** giữ mã sự kiện và lỗi có cấu trúc, không dump object để “sau này có thể dùng”.
-2. **Chỉ tạo field nằm trong allowlist:** tránh một hàm nhận tự do `Map<String, Object>` từ request rồi chuyển hết vào log.
-3. **Chọn nơi lưu phù hợp:** tổng hợp và cảnh báo bằng metrics; điều tra sự kiện bằng log/trace có quyền; kiểm toán nghiệp vụ bằng hệ thống audit riêng.
-4. **Quy định thời hạn lưu, quyền và kênh xuất:** dữ liệu an toàn trong log nội bộ chưa chắc được phép copy sang dashboard công khai hoặc SaaS bên thứ ba.
+1. **Omit fields you do not truly need:** stick to structured event and error codes instead of dumping objects "just in case".
+2. **Emit only allowlisted fields:** avoid helpers that accept an arbitrary `Map<String, Object>` from a request and serialize everything into logs.
+3. **Use the right store for each job:** aggregate and alert in metrics; investigate events in access-controlled logs/traces; record business audits in a dedicated audit system.
+4. **Govern retention, access, and export channels:** data safe inside internal restricted logs may still be forbidden in public dashboards or third-party SaaS tools.
 
-## 3. Structured logging: thiết kế trường trước khi ghi
+## 3. Structured Logging: Design Fields Before Logging
 
-Thay vì chuỗi khó kiểm soát:
+Instead of free-form interpolation:
 
 ```java
-// SAI: raw payload và SQL parameter được đưa vào một message.
+// WRONG: raw payloads and SQL parameters embedded in a log message.
 log.debug("customer={} sql={} params={}", customer, sql, parameters);
 ```
 
-hãy định nghĩa một **schema log có trường hữu hạn và rõ ngữ nghĩa**:
+define a **log schema with bounded, explicit fields**:
 
-| Field | Kiểu/giá trị ví dụ | Quy tắc |
+| Field | Example type / value | Rule |
 | --- | --- | --- |
-| `event` | `persistence_operation_finished` | Danh sách event cố định |
-| `operation` | `read_customer_status` | Enum, không ghép ID người dùng |
-| `outcome` | `success` / `conflict` / `timeout` / `failure` | Enum hữu hạn |
-| `error_code` | `SERIALIZATION_FAILURE` / `DB_UNAVAILABLE` | Mã đã chuẩn hóa, không raw message |
-| `duration_ms` | `124` | Số đo từ đồng hồ monotonic |
-| `request_id` | UUID do server sinh | Chỉ cho log được phân quyền, không đưa vào metric label |
-| `pool` | `orders_read` | Mã cấu hình được phê duyệt, không JDBC URL |
+| `event` | `persistence_operation_finished` | Fixed event vocabulary |
+| `operation` | `read_customer_status` | Enum, never concatenated with user IDs |
+| `outcome` | `success` / `conflict` / `timeout` / `failure` | Finite enum |
+| `error_code` | `SERIALIZATION_FAILURE` / `DB_UNAVAILABLE` | Normalized code, no raw messages |
+| `duration_ms` | `124` | Measured from a monotonic clock |
+| `request_id` | Server-generated UUID | Restricted logs only; never a metric label |
+| `pool` | `orders_read` | Approved logical name, never a JDBC URL |
 
-### 3.1. Ví dụ Java với SLF4J
+### 3.1. Java Example with SLF4J
 
 ```java
 import org.slf4j.Logger;
@@ -139,7 +139,7 @@ public final class PersistenceEventLog {
             UUID requestId) {
         long elapsedMs = Math.max(0L, elapsedNanos) / 1_000_000L;
 
-        // operation/outcome là enum; requestId do hệ thống tự sinh.
+        // operation/outcome are enums; requestId is system-generated.
         LOG.info(
                 "event=persistence_finished operation={} outcome={} "
                 + "duration_ms={} request_id={}",
@@ -150,22 +150,22 @@ public final class PersistenceEventLog {
 }
 ```
 
-Ví dụ **không nhận** email, SQL, token, request body hoặc exception; đây là biện pháp phòng lỗi từ **API thiết kế sẵn**. Trong triển khai thật, `requestId` phải do middleware đáng tin tạo ra hoặc xác minh; không chấp nhận nguyên một header không kiểm tra từ client rồi ghi vào log. Nếu tổ chức hạn chế lưu ID truy vết, bỏ trường đó hoặc dùng mã gián tiếp được cấp phép.
+This API **cannot accept** emails, SQL, tokens, request bodies, or raw exceptions—preventing leaks **by API design**. In real deployments, `requestId` must be generated or validated by trusted middleware; never log an unvalidated client header directly. If organizational rules restrict correlation IDs, omit the field or use an approved opaque identifier.
 
-### 3.2. Placeholder `{}` không tự lọc bí mật
+### 3.2. `{}` Placeholders Do Not Filter Secrets
 
-SLF4J hỗ trợ parameterized logging, nhưng câu:
+SLF4J parameterized logging improves formatting, yet:
 
 ```java
-// SAI: placeholder không tự xóa raw dữ liệu.
+// WRONG: placeholders do not scrub raw sensitive values.
 log.info("Authorization={}", authorizationHeader);
 ```
 
-vẫn ghi giá trị header. Một encoder JSON cũng không tự tạo ra chính sách bảo mật; nó chỉ giúp giữ cấu trúc và escaping. Cần **chặn dữ liệu ở chỗ gọi log**, đồng thời áp bộ lọc phòng vệ ở encoder/collector theo nhu cầu.
+still logs the raw header value. Nor does a JSON encoder create a security policy; it only preserves structure and escaping. **Block sensitive values at the log call site**, adding encoder/collector filters as defense in depth.
 
-### 3.3. MDC: chỉ chứa thông tin thật sự được phép
+### 3.3. MDC: Store Only Strictly Permitted Context
 
-`MDC` tiện để mọi log trong một request có cùng `request_id` hoặc `trace_id`:
+`MDC` conveniently attaches `request_id` or `trace_id` to every log in a request:
 
 ```java
 import java.util.UUID;
@@ -180,38 +180,38 @@ public void handleRequest() {
 }
 ```
 
-**Không đặt** `Authorization`, `Cookie`, email, user object, tài khoản ngân hàng hoặc raw payload vào MDC. Với thread pool phải luôn dọn context sau request; với asynchronous/reactive code cần cơ chế truyền context do framework hỗ trợ, không mặc định `ThreadLocal` đi qua mọi thread.
+**Never put** `Authorization`, `Cookie`, emails, user objects, bank accounts, or raw payloads into `MDC`. On thread pools, always clear context after each request; in asynchronous or reactive code, use framework-supported context propagation rather than assuming `ThreadLocal` crosses threads automatically.
 
-### 3.4. Error code thay vì raw exception message
+### 3.4. Error Codes Instead of Raw Exception Messages
 
-`SQLException.getMessage()` có thể chứa thông tin ràng buộc, bảng, query, giá trị trùng và host. Để điều tra, nên phân loại **SQLSTATE**/loại sự cố thành danh sách mã ngắn:
+`SQLException.getMessage()` may expose constraint names, tables, queries, duplicate values, and hostnames. Map **SQLSTATE**/failure classes to short internal codes:
 
-| SQLSTATE PostgreSQL | Phân loại nội bộ minh họa |
+| PostgreSQL SQLSTATE | Illustrative internal code |
 | --- | --- |
 | `23505` | `UNIQUE_CONFLICT` |
 | `23503` | `REFERENCE_CONFLICT` |
 | `40001` | `SERIALIZATION_FAILURE` |
 | `40P01` | `DEADLOCK` |
-| Nhóm `08xxx` | `CONNECTION_FAILURE` |
-| Trường hợp khác | `DB_FAILURE` |
+| Class `08xxx` | `CONNECTION_FAILURE` |
+| Other | `DB_FAILURE` |
 
-Không coi `23505` đồng nghĩa “email đã tồn tại” cho mọi bảng: đó là lỗi unique tổng quát. Mã lỗi công khai cũng phải tránh tiết lộ một định danh có tồn tại hay không. Khi cần stack trace, dùng kênh chẩn đoán hạn chế quyền và đã kiểm thử việc sanitize exception/cause, thay vì truyền raw exception đến mọi collector hoặc client.
+Do not assume `23505` always means "email already exists" across every table: it is a generic unique constraint violation. Public error codes should also avoid confirming whether an identifier exists. When stack traces are required, route them to restricted-access diagnostic channels with tested cause/message sanitization rather than broad collectors or clients.
 
-## 4. SQL, kết nối và lỗi: những nguồn log tự động dễ bỏ sót
+## 4. SQL, Connections, and Errors: Easy-to-Miss Automatic Log Sources
 
-Ứng dụng Java có thể tuân thủ schema log nhưng vẫn rò rỉ dữ liệu ở **một thư viện được bật debug** hoặc tại database. Cần kiểm kê ít nhất:
+Java code may follow a strict log schema yet leak data via **debug-enabled libraries** or the database itself. Audit at least:
 
-| Nguồn | Nội dung có thể xuất hiện | Biện pháp |
+| Source | What may appear | Mitigation |
 | --- | --- | --- |
-| **Spring/web access logging** | Request URL, query string, headers, body | Chuẩn hóa route, chặn header nhạy cảm, không log body mặc định |
-| **Hibernate ORM** | SQL, tên bảng/cột, giá trị bind parameter | Không bật bind-value TRACE trên dữ liệu thật; kiểm thử category theo version |
-| **JDBC proxy / datasource instrumentation** | SQL kèm tham số, thời gian, exception | Chỉ giữ operation/query fingerprint và duration đã phê duyệt |
-| **Connection pool / startup** | JDBC URL, username, credential hoặc properties | Không dump properties/DataSource, che secret ngay từ cấu hình |
-| **PostgreSQL statement/error logging** | Statement, một số tham số và chi tiết lỗi | Rà cấu hình logging, retention, quyền truy cập và nội dung thực |
-| **`pg_stat_activity` / `pg_stat_statements`** | Query text hoặc fingerprint và metadata | Ưu tiên query ID/chỉ số, hạn chế trích xuất raw SQL |
-| **Trace collector / APM agent** | `db.statement`, `url.full`, headers, exception message | Thu theo allowlist và kiểm tra mọi auto-instrumentation |
+| **Spring / web access logging** | Request URLs, query strings, headers, bodies | Normalize routes, block sensitive headers, disable body logging by default |
+| **Hibernate ORM** | SQL, table/column names, bind parameter values | Never enable bind-value `TRACE` on real data; verify category names per version |
+| **JDBC proxy / datasource instrumentation** | Parameterized SQL, durations, exceptions | Emit only approved operation/query fingerprints and durations |
+| **Connection pool / startup** | JDBC URLs, usernames, credentials, properties | Never dump properties/`DataSource`; mask secrets from configuration |
+| **PostgreSQL statement / error logging** | Statements, bind values, error details | Audit logging settings, retention, access permissions, and actual log output |
+| **`pg_stat_activity` / `pg_stat_statements`** | Query text or normalized queries and stats | Prefer `queryid`/metrics; restrict raw SQL extraction |
+| **Trace collector / APM agent** | `db.statement`, `url.full`, headers, exception messages | Enforce allowlists and test every auto-instrumentation plugin |
 
-### 4.1. `PreparedStatement` giúp bảo vệ cấu trúc SQL, không phải log
+### 4.1. `PreparedStatement` Protects SQL Structure, Not Logs
 
 ```java
 import java.sql.Connection;
@@ -239,15 +239,15 @@ public boolean isActiveCustomer(
 }
 ```
 
-Đoạn code dùng parameter binding, giảm SQL injection, và chỉ chọn một cột cần dùng. Nhưng nếu Hibernate, JDBC proxy hoặc PostgreSQL bật logging tham số thì `tenantId`/`customerId` vẫn có thể xuất hiện trong telemetry. **Không suy ra “không rò log” chỉ từ việc có dấu `?` trong SQL.**
+This code binds parameters, prevents SQL injection, and selects only the needed column. Still, if Hibernate, a JDBC proxy, or PostgreSQL logs bind parameters, `tenantId` and `customerId` can appear in telemetry. **Never infer "log-safe" solely from `?` placeholders in SQL.**
 
-Ngoài ra, tên bảng/cột động **không bind bằng tham số**; hãy map đầu vào sort/filter vào danh sách identifier cho phép. Không ghi một chuỗi SQL được nối từ user input để phục vụ debug.
+Also remember dynamic table/column names **cannot be bound as parameters**; map sort/filter inputs through an allowlist of permitted identifiers. Never log an SQL string concatenated from user input for debugging.
 
-### 4.2. Rà cấu hình PostgreSQL đúng phiên bản
+### 4.2. Audit PostgreSQL Settings for Your Exact Version
 
-Các điểm quan sát thường được cấu hình qua `log_statement`, `log_min_duration_statement`, `log_min_error_statement` và các thiết lập liên quan tới ghi bind parameters. Những tham số như `log_parameter_max_length` hoặc `log_parameter_max_length_on_error` có thể dùng trong phiên bản hỗ trợ; phải xác minh **ngữ nghĩa và hiệu lực trên PostgreSQL đang chạy**. Một cấu hình không ghi tham số ở một kênh không có nghĩa thông tin không xuất hiện trong kênh khác hoặc exception.
+Database logging is controlled by settings such as `log_statement`, `log_min_duration_statement`, `log_min_error_statement`, and parameter-logging options. Parameters like `log_parameter_max_length` or `log_parameter_max_length_on_error` exist in supported versions; verify their **exact semantics and behavior on your running PostgreSQL version**. Disabling parameters in one log setting does not guarantee they won't appear in another channel or error detail.
 
-Để tìm transaction bị chặn mà không tải cột `query`:
+Inspecting blocked transactions without pulling the `query` column:
 
 ```sql
 SELECT
@@ -263,38 +263,38 @@ WHERE datname = current_database()
 ORDER BY xact_start NULLS LAST;
 ```
 
-Các trường trên vẫn là **thông tin nội bộ**, cần giới hạn quyền. Với `pg_stat_statements` đã được bật, có thể tổng hợp theo `queryid` và timing/calls thay vì tải nguyên `query` để đưa vào dashboard. Tên view/cột/quyền và tính năng của PostgreSQL thay đổi theo phiên bản; không yêu cầu tự bật extension hoặc logger ở production chỉ để làm bài học.
+Even these columns remain **internal metadata** requiring restricted access. With `pg_stat_statements` enabled, aggregate by `queryid` and timing/calls rather than exporting raw `query` text into general dashboards. View names, columns, privileges, and features differ across PostgreSQL versions; never enable extensions or verbose loggers on production just for exercises.
 
-### 4.3. Không log secret của `DataSource`
+### 4.3. Never Log `DataSource` Secrets
 
-Những biểu thức nên tránh:
+Avoid expressions like:
 
 ```java
-// Cả ba mẫu dưới đều có thể phát tán bí mật hoặc metadata nội bộ.
+// All three patterns can leak secrets or internal metadata.
 log.info("datasource={}", dataSource);
 log.debug("database properties={}", configurationProperties);
 log.error("Cannot connect to jdbcUrl={}", jdbcUrlWithCredentials);
 ```
 
-Thay bằng một **mã cấu hình được phê duyệt**, chẳng hạn `db_target=orders_primary`, loại lỗi chuẩn hóa và thời điểm. Secret nên được cấp qua secret manager hoặc cơ chế cấu hình an toàn, có rotation/revocation; không đặt password trực tiếp trong source hoặc ticket.
+Log an **approved target identifier** instead, such as `db_target=orders_primary`, normalized error category, and timestamp. Supply secrets via a secret manager or secure config mechanism supporting rotation and revocation—never hardcode passwords in source files or tickets.
 
-### 4.4. Mã lỗi API và log vận hành là hai hợp đồng riêng
+### 4.4. API Error Contracts and Operational Logs Are Separate
 
-Khi database lỗi, client có thể nhận:
+On a database failure, clients might receive:
 
 ```json
 {
   "code": "PERSISTENCE_UNAVAILABLE",
-  "message": "Không thể hoàn tất yêu cầu lúc này.",
+  "message": "Unable to complete the request right now.",
   "requestId": "f0c59521-8987-419f-826a-6be5acacdd84"
 }
 ```
 
-Không trả `SQLException.getMessage()`, stack trace, SQL, tên database, host hoặc raw constraint value. Log nội bộ giữ `requestId`, loại thao tác, duration và `error_code` đã phân loại. Với thao tác ghi bị timeout đúng lúc `COMMIT`, kết quả có thể **không rõ**; phải dùng idempotency key và đường tra cứu trạng thái, không tự retry ghi lần nữa chỉ vì không nhận được response.
+Never return `SQLException.getMessage()`, stack traces, SQL, database names, hostnames, or raw constraint values. Internal logs record `requestId`, operation type, duration, and classified `error_code`. When a write times out right at `COMMIT`, the outcome may be **unknown**; use idempotency keys and status reconciliation rather than blindly retrying writes just because no response arrived.
 
-## 5. Metric labels: số lượng giá trị là một ràng buộc tài nguyên và an toàn
+## 5. Metric Labels: Value Count Is a Resource and Security Constraint
 
-Trong hệ thống đo lường dạng time series, **một tổ hợp tên metric và tập label values khác nhau** thường tạo một chuỗi thời gian riêng. Cách làm tưởng vô hại:
+In time-series monitoring, **each distinct combination of metric name and label values** generally creates its own time series. A seemingly harmless metric:
 
 ```text
 persistence_query_duration_seconds{
@@ -303,57 +303,57 @@ persistence_query_duration_seconds{
   sql="SELECT ... WHERE email='...'"} ...
 ```
 
-có thể vừa lộ dữ liệu, vừa làm nổ số series được tạo mỗi ngày. Sự cố không nhất thiết xảy ra ở Java heap; Prometheus/remote-write/backend metrics cũng phải lưu index, sample và label combinations.
+both exposes data and triggers explosive daily series creation. Failures do not just hit Java heap; Prometheus, remote-write pipelines, and metric backends must index, sample, and store all label combinations.
 
-### 5.1. Cardinality tăng theo tích Descartes
+### 5.1. Cardinality Multiplies via Cartesian Product
 
-Ví dụ một histogram duration được gắn các nhãn:
+Suppose a duration histogram carries these labels:
 
-| Label | Số giá trị dự kiến |
+| Label | Expected distinct values |
 | --- | ---: |
 | `operation` | 8 |
 | `outcome` | 5 |
 | `shard_group` | 4 |
 | `environment` | 2 |
 
-Trần lý thuyết là `8 × 5 × 4 × 2 = 320` **tổ hợp nhãn** cho một tên metric (giả sử mọi tổ hợp xuất hiện). Nếu thêm `user_id` có 100.000 giá trị, trần thành **32.000.000 tổ hợp**. Với histogram cổ điển xuất thêm nhiều chuỗi theo bucket (`le`), `_sum` và `_count`, số series thực tế còn lớn hơn; số lượng phụ thuộc cách export và backend.
+The theoretical ceiling is `8 × 5 × 4 × 2 = 320` **label combinations** for one metric name (if all combinations occur). Adding `user_id` with 100,000 values jumps the ceiling to **32,000,000 combinations**. Classic histograms also multiply series across buckets (`le`), `_sum`, and `_count`, yielding far more series depending on exporter and backend.
 
-**Không phải mọi tổ hợp đều xuất hiện**, nên đây là ước tính **ngân sách thiết kế**, không phải số series đo được. Cardinality thực phải theo dõi từ backend và metric registry, đặc biệt khi deployment, label mới và traffic thay đổi.
+**Not every combination occurs in practice**, so treat this as a **design budget**, not the exact observed series count. Monitor real cardinality in the backend and metric registry, especially across deployments, new labels, and traffic shifts.
 
-### 5.2. Nhãn nào được phép?
+### 5.2. Which Labels Are Safe?
 
-| Nhãn | Nên dùng? | Cách an toàn hơn |
+| Label | Recommended? | Safer alternative |
 | --- | --- | --- |
-| `operation=read_order` | Có | Enum cố định |
-| `outcome=success / timeout` | Có | Tập trạng thái chuẩn hóa |
-| `db_pool=orders_read` | Có điều kiện | Tên pool cấu hình đã giới hạn |
-| `sqlstate_class=23` | Có điều kiện | Phân nhóm hữu hạn; không dùng raw message |
-| `shard=shard-001...` | Phụ thuộc quy mô và quyền | Nhóm shard hoặc label đã giới hạn, tính ngân sách trước |
-| `tenant_id` | Thường không | Tổng hợp theo loại tenant, tier hoặc nhóm đã được phê duyệt |
-| `user_id`, `order_id`, `request_id` | Không | Log/trace có quyền qua request ID; không gắn metric |
-| `email`, `phone`, `token` | **Không** | Không đưa thông tin này vào telemetry |
-| `url=/orders/1234` | Không | Route template `/orders/{id}` |
-| `sql=SELECT ... params` | Không | Operation enum hoặc query fingerprint được phê duyệt |
-| `exception.message` | Không | Exception category/error code hữu hạn |
+| `operation=read_order` | Yes | Fixed enum |
+| `outcome=success / timeout` | Yes | Standardized status set |
+| `db_pool=orders_read` | Conditionally | Bounded configured pool name |
+| `sqlstate_class=23` | Conditionally | Finite error grouping; no raw messages |
+| `shard=shard-001...` | Depends on scale and access | Shard groups or bounded labels budgeted upfront |
+| `tenant_id` | Usually no | Aggregate by tenant tier/type or approved cohort |
+| `user_id`, `order_id`, `request_id` | No | Look up in access-controlled logs/traces via request ID; omit from metrics |
+| `email`, `phone`, `token` | **Never** | Exclude from all telemetry |
+| `url=/orders/1234` | No | Framework route template `/orders/{id}` |
+| `sql=SELECT ... params` | No | Operation enum or approved query fingerprint |
+| `exception.message` | No | Finite exception category / error code |
 
-Nhãn như `tenant_tier=enterprise` tuy có cardinality thấp vẫn có thể nhạy cảm nếu dashboard được chia sẻ không đúng đối tượng. **Cardinality thấp không tự đồng nghĩa dữ liệu được phép công bố**; cần cả hai bước kiểm tra: **mức nhạy cảm** và **số lượng giá trị**.
+Even a low-cardinality label like `tenant_tier=enterprise` can be sensitive if dashboards are shared broadly. **Low cardinality alone does not make data publishable**; evaluate both **sensitivity** and **value count**.
 
-### 5.3. Đặt ngân sách cardinality cụ thể
+### 5.3. Setting a Concrete Cardinality Budget
 
-Một quy trình thiết kế metric:
+Metric design steps:
 
-1. Xác định câu hỏi cần trả lời, ví dụ “p95 của truy vấn tạo đơn trên mỗi môi trường là bao nhiêu?”.
-2. Chọn nhãn tối thiểu để phân nhóm cho câu hỏi ấy.
-3. Dự tính số tổ hợp trong hiện tại và sau 12 tháng, tính cả histogram buckets và số instance/pool.
-4. Đặt **ngưỡng cảnh báo** khi series mới tăng đột biến hoặc label values vượt số đã dự kiến.
-5. Review mọi nhãn mới trong PR và kiểm tra runtime instrumentation của thư viện.
-6. Nếu cần điều tra một request cụ thể, **chuyển sang log/trace bằng ID có quyền**, không thêm nhãn duy nhất cho mỗi request.
+1. Define the operational question, e.g., "What is the p95 latency of order creation per environment?"
+2. Pick the minimal labels required for that grouping.
+3. Calculate combinations today and 12 months ahead, including histogram buckets and instance/pool counts.
+4. Configure **alerts** for sudden new-series spikes or label counts exceeding budgets.
+5. Review every new label in PRs and inspect runtime library auto-instrumentation.
+6. When debugging one specific request, **pivot to access-controlled logs/traces using an ID**, rather than adding per-request labels to metrics.
 
-Không dùng `hash(userId)` rồi gắn vào metric để “giữ riêng tư”: mỗi người vẫn có một giá trị riêng, cardinality vẫn cao, và hash cố định có thể cho phép liên kết các hành động.
+Never hash `userId` (`hash(userId)`) as a metric label to "anonymize" it: every user still produces a distinct series, cardinality remains unbounded, and static hashes still allow behavioral correlation.
 
-## 6. Java Micrometer: dùng enum và giới hạn nhãn từ chỗ tạo metric
+## 6. Java Micrometer: Enforce Enums and Label Bounds at Creation
 
-Micrometer có thể tạo `Counter`, `Timer` và histogram với nhãn. Mẫu đúng nên khiến code nghiệp vụ **không dễ truyền giá trị người dùng làm tag**.
+Micrometer builds `Counter`, `Timer`, and histograms with tags. Good API design prevents business code from easily passing arbitrary user values as tags:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -386,7 +386,7 @@ public final class PersistenceMetrics {
             throw new IllegalArgumentException("Invalid duration");
         }
 
-        // Tên và nhãn đều cố định hoặc lấy từ enum hữu hạn.
+        // Names and labels are fixed or derived from finite enums.
         Timer.builder("persistence.operation.duration")
                 .description("Time spent in a persistence use case")
                 .tag("operation",
@@ -401,79 +401,79 @@ public final class PersistenceMetrics {
 }
 ```
 
-**Điểm đúng của thiết kế:** API chỉ nhận `DbOperation` và `DbOutcome`, không có chuỗi `email`, `userId` hoặc `sqlParams`. Có 3 × 4 = **tối đa 12 tổ hợp tag** theo hai enum này (trước khi tính nhãn chung/resource labels và buckets). Lưu ý `maximumExpectedValue` và histogram configuration phải phù hợp workload; đây chỉ là cấu hình minh họa, không bảo đảm bucket phù hợp mọi SLO.
+**Why this works:** the API accepts only `DbOperation` and `DbOutcome`, with no parameters for `email`, `userId`, or `sqlParams`. The two enums allow at most `3 × 4 = 12` tag combinations (before global/resource labels and histogram buckets). Tune `maximumExpectedValue` and histogram settings to your workload; these values are illustrative and do not fit every SLO automatically.
 
-### 6.1. Không tạo enum động từ user input
+### 6.1. Never Build Dynamic Tags from User Input
 
-Mẫu sau nguy hiểm:
+Dangerous patterns:
 
 ```java
-// SAI: mỗi ID có thể tạo một chuỗi thời gian và tiết lộ dữ liệu.
+// WRONG: each ID creates a time series and leaks data.
 Timer.builder("persistence.operation.duration")
         .tag("customerId", customerId.toString())
         .register(registry);
 
-// SAI: message ngoại lệ có thể chứa URL, SQL, token hoặc giá trị.
+// WRONG: exception messages may contain URLs, SQL, tokens, or values.
 registry.counter(
         "persistence.errors", "reason", error.getMessage());
 ```
 
-Hãy dùng mã lỗi phân loại hữu hạn: `reason=connection_failure`, `reason=deadlock`, `reason=constraint_conflict`, `reason=other`. Nếu loại lỗi quá chi tiết và nở theo tên bảng, schema, mã người dùng hoặc SQL literal, nó vẫn phá ngân sách và chính sách riêng tư.
+Use finite error codes instead: `reason=connection_failure`, `reason=deadlock`, `reason=constraint_conflict`, `reason=other`. If error categories proliferate by table name, schema, user code, or SQL literal, they still blow budgets and leak data.
 
-### 6.2. Meter filter chỉ là lớp dự phòng
+### 6.2. Meter Filters Are Only a Fallback
 
-Micrometer có `MeterFilter` để áp policy về tên, tag hoặc số meter được đăng ký. Có thể cân nhắc `maximumAllowableTags(...)` và cấu hình chặn metric không được phép. Tuy nhiên:
+Micrometer `MeterFilter` can enforce rules on meter names, tags, or total registrations, such as `maximumAllowableTags(...)` or denying unapproved meters. However:
 
-- Nếu chuỗi nhạy cảm đã được tạo và truyền vào instrumentation **trước khi filter chạy**, nó có thể xuất hiện tại debugger hoặc nguồn quan sát khác.
-- Một giới hạn tag có thể khiến những series mới **bị từ chối**, gây mất dữ liệu vận hành khi đã chạm ngưỡng.
-- Cardinality không chỉ nằm trong một `MeterRegistry`; nhãn instance, pod, node và pipeline exporter làm tổng series tăng thêm.
-- Không dùng filter để thay thế review nhãn ngay trong code và auto-instrumentation.
+- If a sensitive string is constructed and passed to instrumentation **before the filter runs**, it may still appear in debuggers or other hooks.
+- Tag limits cause new series to be **dropped**, blinding monitoring right when thresholds are hit.
+- Cardinality spans beyond a single `MeterRegistry` once instance, pod, node, and exporter labels multiply series.
+- Never use filters as an excuse to skip reviewing tags in code and auto-instrumentation.
 
-Nếu metric bị từ chối do vượt ngân sách, cần alert và sửa nguồn tạo tag, không âm thầm coi hệ thống vẫn được đo đầy đủ.
+If meters get dropped due to limits, fire an alert and fix the offending tag source rather than assuming monitoring remains complete.
 
-### 6.3. Đo pool và transaction mà không cần PII
+### 6.3. Measuring Pools and Transactions Without PII
 
-Chỉ số hữu ích của tầng Java/persistence:
+Useful Java/persistence metrics:
 
-- Connection pool: active, idle, pending, acquisition duration, usage duration, timeout;
-- SQL/use case duration histogram theo `operation` đã chuẩn hóa;
-- Error counters theo `outcome` hoặc `sqlstate_class` đã giới hạn;
-- Transaction duration, commit/rollback count, lock wait và retry count;
-- PostgreSQL: throughput, WAL, CPU/I/O, deadlocks, replica lag và backlog;
-- Outbox/inbox: số sự kiện chờ, thời gian chờ, số retry, số event dedup.
+- Connection pool: active, idle, pending, acquisition duration, usage duration, timeouts.
+- SQL/use-case duration histograms grouped by normalized `operation`.
+- Error counters by bounded `outcome` or `sqlstate_class`.
+- Transaction duration, commit/rollback counts, lock waits, and retry counts.
+- PostgreSQL: throughput, WAL, CPU/I/O, deadlocks, replica lag, and backlogs.
+- Outbox/inbox: pending events, queue age, retries, and deduplicated events.
 
-Những nhóm này giúp phát hiện pool cạn, query chậm, lock contention và lỗi kết nối **mà không cần** gắn raw SQL parameter hay khách hàng nào vào nhãn metric. Phân tích sâu một trường hợp dùng request/trace ID tại kho có quyền, theo quy trình kiểm soát truy cập.
+These signals detect exhausted pools, slow queries, lock contention, and connectivity failures **without ever** embedding raw SQL parameters or customer identifiers in metric labels. Deep-dive a single request via request/trace IDs in access-controlled stores.
 
-## 7. URL, headers, trace attributes và exemplars
+## 7. URLs, Headers, Trace Attributes, and Exemplars
 
-### 7.1. Đường dẫn URL cần được chuẩn hóa
+### 7.1. Normalize URL Paths
 
-Một HTTP endpoint có dạng `GET /orders/{id}` có thể được gọi với:
+An HTTP endpoint `GET /orders/{id}` receives calls like:
 
 ```text
 /orders/7ee0cd4c-fbf4-413e-87cc-3eeefb8538a7
 /orders/4e178956-782d-4a3e-ab22-6e4f4c57eed2
 ```
 
-Gắn đường dẫn **thật** vào metric label `uri` sẽ tạo nhiều giá trị khác nhau và có thể lộ order ID. Nên dùng route **template** `/orders/{id}` do framework xác định. Với route không match hoặc path tùy ý, chọn nhãn chuẩn hóa như `UNKNOWN`/`NOT_FOUND` thay vì dùng raw path làm fallback.
+Putting the **raw** path in a `uri` metric label explodes series counts and leaks order IDs. Use framework-resolved route **templates** (`/orders/{id}`). For unmatched routes or arbitrary paths, emit bounded fallback labels like `UNKNOWN`/`NOT_FOUND` rather than raw paths.
 
-Đặc biệt tránh đưa **query string** vào label, log hoặc span name nếu chứa token, email hay tham số nhạy cảm. Một URL như `/reset-password?token=...` có thể bị lưu ở reverse proxy, access log, browser history hoặc tracing trước khi vào Spring controller. Không thể sửa một metric phía Java rồi kết luận mọi tầng đều sạch.
+Especially avoid putting **query strings** into labels, logs, or span names if they carry tokens, emails, or sensitive params. A URL like `/reset-password?token=...` can hit reverse proxies, access logs, browser histories, and edge traces before reaching Spring controllers. Cleaning only one Java metric never makes the whole stack clean.
 
-### 7.2. HTTP headers nhạy cảm
+### 7.2. Sensitive HTTP Headers
 
-Các header phải được chặn hoặc kiểm soát theo chính sách:
+Headers to block or restrict per policy:
 
-- `Authorization`, `Proxy-Authorization`;
-- `Cookie`, `Set-Cookie`;
-- Trường tự định nghĩa có API key, OTP, session token;
-- Header chứa PII hoặc nội dung cá nhân;
-- Header `Referer` có URL mang token hoặc query string nhạy cảm.
+- `Authorization`, `Proxy-Authorization`
+- `Cookie`, `Set-Cookie`
+- Custom headers carrying API keys, OTPs, or session tokens
+- Headers carrying PII or personal payloads
+- `Referer` headers whose URLs contain tokens or sensitive query strings
 
-Ngay cả khi log mức `DEBUG` hữu ích cho troubleshoot, **không log toàn bộ headers một cách mặc định**. Nếu cần kiểm tra routing, có thể ghi phương thức, route template, HTTP status, user-agent family được chuẩn hóa hoặc một mã request server sinh — không cần credential.
+Even when `DEBUG` logs help troubleshooting, **never log all headers by default**. For routing diagnostics, log HTTP method, route template, status, normalized user-agent family, or a server-generated request ID—never credentials.
 
-### 7.3. Tracing: quan sát request mà không sao chép payload
+### 7.3. Traces: Follow Requests Without Copying Payloads
 
-Trace hữu ích để tìm thời gian trong chuỗi:
+Traces clarify timing chains:
 
 ```text
 HTTP POST /orders            220 ms
@@ -483,112 +483,112 @@ HTTP POST /orders            220 ms
     transaction.commit        29 ms
 ```
 
-Span name và attributes nên dùng **tên operation cố định**. Các giá trị `db.statement`, `db.query.text`, `url.full`, `http.request.header.*` hoặc `exception.message` (tên thuộc tính thực tế phụ thuộc phiên bản instrumentation) có thể chứa dữ liệu nhạy cảm nếu thu không kiểm soát. Không sao chép nguyên tên attribute từ ví dụ để giả định chúng đang tồn tại trong hệ thống; hãy kiểm tra **bản telemetry xuất thực tế**.
+Span names and attributes should use **fixed operation names**. Attributes such as `db.statement`, `db.query.text`, `url.full`, `http.request.header.*`, or `exception.message` (exact names vary by instrumentation version) can leak sensitive data if captured unrestrictedly. Never assume example attribute names match your stack—inspect **actual exported telemetry payloads**.
 
-Nên lưu `db.system=postgresql`, thao tác, duration, status và error code có giới hạn; nếu cần nhận diện query, dùng **fingerprint/query ID đã phê duyệt**. Một query fingerprint vẫn có thể tiết lộ cấu trúc schema hoặc workload, nên quyền truy cập trace cần theo chính sách nội bộ.
+Keep `db.system=postgresql`, operation name, duration, status, and bounded error codes; when query identification is required, use an **approved fingerprint or query ID**. Even query fingerprints can reveal schema structure or business workload, so govern trace access internally.
 
-### 7.4. Baggage và exemplar không phải cách lách ngân sách
+### 7.4. Baggage and Exemplars Are Not Budget Loopholes
 
-Trong distributed tracing, **baggage** là context có thể được truyền qua các boundary dịch vụ và đôi khi qua network headers. Không đặt token, email, số tài khoản hoặc dữ liệu nhạy cảm vào baggage: nó dễ lan tới nhiều service ngoài phạm vi ban đầu.
+In distributed tracing, **baggage** propagates across service boundaries and sometimes network headers. Never place tokens, emails, account numbers, or sensitive data into baggage, as it spreads across services beyond the original trust zone.
 
-Một **exemplar** có thể liên kết một mẫu metric với trace ID để người vận hành nhảy từ histogram sang trace cụ thể. Đây có thể là cách tốt để **giữ metric labels có cardinality thấp** mà vẫn tìm request đại diện. Nhưng trace liên kết vẫn có quyền riêng và không được chứa payload nhạy cảm; exemplar không tự giải quyết phân quyền hoặc bảo mật.
+An **exemplar** links a metric observation to a `trace_id` so operators can jump from a histogram spike to a concrete trace. This cleanly **keeps metric labels low-cardinality** while preserving deep drill-down. However, linked traces still require separate access controls and must remain payload-free; exemplars do not bypass authorization or security.
 
-### 7.5. Sampling chỉ giảm số bản sao, không loại nguy cơ
+### 7.5. Sampling Reduces Volume, Not Risk
 
-Nếu trace sampling 1%, vẫn có thể thu một bearer token hoặc một email thật trong trace được giữ. Sampling không thể thay thế redaction/data minimization. Với incident hiếm, sampling còn có thể **bỏ qua trường hợp cần phân tích**, nên kết hợp metrics tổng hợp và log/event được định nghĩa đúng, không bật “capture toàn bộ payload” để bù thiếu thông tin.
+Even with 1% trace sampling, a kept trace can still capture a real bearer token or customer email. Sampling cannot replace redaction or data minimization. For rare incidents, sampling can also **miss the event entirely**—pair broad-coverage aggregate metrics with well-defined event logs rather than turning on "capture all payloads" to compensate.
 
-## 8. Thiết kế pipeline telemetry an toàn
+## 8. Designing a Safe Telemetry Pipeline
 
-Một pipeline có nhiều vị trí để kiểm soát:
+Multiple layers participate in control:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java: allowlist event / metric tags] --> B[SDK / Encoder: escaping, bounded fields]
-    B --> C[Collector: filter / redact dự phòng]
-    C --> D[Backend metrics / logs / traces]
-    D --> E[Dashboard / Alert / Export]
-    E --> F[Ticket, ChatOps, Archive, Backup]
+    A[Java application: allowlisted events / metric tags] --> B[SDK / Encoder: escaping, bounded fields]
+    B --> C[Collector: fallback filtering / redaction]
+    C --> D[Metrics / logs / traces backends]
+    D --> E[Dashboards / Alerts / Exports]
+    E --> F[Tickets, ChatOps, Archives, Backups]
     G[JDBC / PostgreSQL logs] --> C
 ```
 
-**Nguyên tắc ưu tiên:** tránh tạo raw secret tại ứng dụng/driver **trước**, dùng encoder và collector để kiểm tra bổ sung **sau**. Nếu dữ liệu đã được gửi tới một endpoint ingestion hoặc debug log trước collector, một processor phía sau có redact cũng không thể xóa những bản sao trước đó.
+**Priority principle:** prevent emitting raw secrets at the application/driver **first**, using encoders and collectors as secondary validation **afterward**. Once data reaches a debug log or ingestion endpoint before the collector, downstream redaction cannot erase earlier copies.
 
-### 8.1. Kiểm kê nơi phát sinh dữ liệu
+### 8.1. Inventory Where Data Originates
 
-Với mỗi service Java, lập một bảng inventory:
+For each Java service, maintain an inventory:
 
-| Thành phần | Câu hỏi kiểm tra |
+| Component | Audit questions |
 | --- | --- |
-| Application logger | Message templates và arguments có raw DTO, request, SQL, exception không? |
-| ORM/JDBC | Có bật bind logging, result-value logging hoặc proxy debug không? |
-| HTTP server/gateway | Access log có path thật, query string, header, body không? |
-| PostgreSQL | Statement/error logging có đưa tham số/literal vào file log không? |
-| Agent/SDK | Auto-instrumentation capture những span attributes nào? |
-| Collector | Có lưu raw events, retry queue, dead letter hoặc debug logs trước redaction không? |
-| Backend | Ai được query log, xem trace, xem metric labels và bulk export? |
-| Notification | Alert có đính kèm raw log, SQL, URL hoặc payload vào chat/email không? |
-| Archive/backup | Dữ liệu được giữ ở những nơi nào, theo thời hạn nào và xóa ra sao? |
+| Application logger | Do message templates or arguments receive raw DTOs, requests, SQL, or exceptions? |
+| ORM / JDBC | Are bind-value logging, result-value logging, or proxy debug logs enabled? |
+| HTTP server / gateway | Do access logs capture raw paths, query strings, headers, or bodies? |
+| PostgreSQL | Do statement/error logs write parameters or literals to disk? |
+| Agent / SDK | Which span attributes does auto-instrumentation capture? |
+| Collector | Do retry queues, dead-letter stores, raw buffers, or debug logs store events pre-redaction? |
+| Backend | Who can query logs, view traces, read metric labels, and run bulk exports? |
+| Notifications | Do alerts paste raw logs, SQL, URLs, or payloads into chat or email? |
+| Archives / backups | Where are copies stored, for how long, and how are they purged? |
 
-Một nơi thường bị bỏ sót: **lỗi trong chính collector/exporter**. Khi ingestion thất bại, bộ phận này có thể log toàn bộ telemetry payload để debug, vô tình tạo một bản sao nhạy cảm ở kênh phụ. Cần thử failure path, không chỉ successful delivery.
+A commonly missed leak: **failures inside the collector/exporter itself**. When ingestion fails, exporters sometimes log the entire failed telemetry batch for debugging, creating a sensitive copy on a side channel. Test failure paths, not just happy-path delivery.
 
-### 8.2. Xử lý log injection và control characters
+### 8.2. Defending Against Log Injection and Control Characters
 
-Giá trị do client kiểm soát có thể chứa newline, ký tự điều khiển, chuỗi trông giống log level/timestamp hoặc JSON khó parse. Nếu buộc phải log một giá trị từ bên ngoài đã được phép, cần **escape**, giới hạn độ dài và chuẩn hóa theo mục đích; structured logging có encoder đúng thường giúp phân biệt field với message. Nhưng tránh đưa raw input vào log vẫn là lớp bảo vệ mạnh nhất.
+Client-controlled inputs can include newlines, control characters, fake log levels/timestamps, or malformed JSON. Whenever logging an approved external string is unavoidable, **escape**, truncate, and normalize it; structured JSON encoders properly separate fields from messages. Still, keeping raw user input out of logs remains the strongest defense.
 
-Không dùng một regex duy nhất để che tất cả bí mật. Regex có thể bỏ sót chuỗi đã URL-encode, JSON nested, base64 hoặc token định dạng mới, đồng thời xóa nhầm dữ liệu hợp lệ. Lọc tại collector là **defense in depth**, không phải lý do log toàn bộ request rồi hy vọng lọc được.
+Never rely on a single regex to scrub all secrets. Regexes miss URL-encoded strings, nested JSON, base64 blobs, or new token formats, while accidentally corrupting valid data. Collector filtering is **defense in depth**, not license to log entire requests assuming redaction will catch everything.
 
-### 8.3. Quyền, phạm vi và thời gian lưu
+### 8.3. Access Scope, Permissions, and Retention
 
-Tách quyền cho các nhu cầu:
+Separate access by role and need:
 
-- **Dashboard tổng hợp:** developer/on-call xem SLO, error rate, pool saturation, không cần PII.
-- **Logs chi tiết:** chỉ nhóm được ủy quyền xem ID truy vết và thông tin vận hành, có audit truy cập.
-- **Audit nghiệp vụ:** kho riêng với schema, quyền và retention phù hợp, không lấy debug log làm ledger.
-- **Traces và export:** ngăn truy cập rộng tới span có metadata nội bộ; kiểm soát kết nối bên thứ ba và phân quyền bulk export.
+- **Aggregate dashboards:** developers/on-call inspect SLOs, error rates, and pool saturation without needing PII.
+- **Detailed logs:** only authorized teams inspect correlation IDs and operational events, with access auditing.
+- **Business audits:** dedicated system with appropriate schemas, controls, and retention—never repurpose debug logs as a ledger.
+- **Traces and exports:** restrict wide access to spans containing internal metadata; govern third-party integrations and bulk exports.
 
-Một báo cáo nhiều giờ theo `tenant_tier` có thể là dữ liệu tổng hợp được phép, nhưng báo cáo theo từng `tenant_id` có thể tiết lộ quan hệ khách hàng. **Quyền truy cập** vẫn cần ngay cả khi metric labels đã có cardinality thấp.
+A multi-hour chart grouped by `tenant_tier` may be safe aggregate data, whereas per-`tenant_id` charts can expose customer activity. **Access control remains necessary** even when metric labels have low cardinality.
 
-### 8.4. Lưu trữ và retention không chỉ có một nơi
+### 8.4. Storage and Retention Span Multiple Locations
 
-Không chỉ tính thời gian lưu ở index chính. Kiểm tra:
+Do not check retention only on the primary search index. Account for:
 
-- Buffer của agent và collector;
-- Message queue/retry queue hoặc dead-letter store;
-- Raw object/archive của backend;
-- Snapshot, backup, data lake, notebook và file export;
-- Alert payload trong chat/email/ticket;
-- Bản tải về máy cá nhân của người có quyền.
+- Agent and collector buffers.
+- Message queues, retry queues, and dead-letter stores.
+- Backend raw object stores and cold archives.
+- Snapshots, backups, data lakes, notebooks, and CSV/JSON exports.
+- Alert payloads stored in chat, email, and ticketing systems.
+- Local downloads on authorized operators' machines.
 
-Khi hết retention, chính sách cần xác định dữ liệu ở những nơi này được xử lý thế nào. Với credential bị lộ, **xóa log không thay cho revoke/rotate**; secret có thể đã được đọc hoặc sao chép trước khi xóa.
+Retention policies must define how data expires across every copy. When a credential leaks, **deleting logs does not replace revoking/rotating it**; the secret may already have been read or copied before deletion.
 
-## 9. Thiết kế cảnh báo và SLO mà không phụ thuộc ID người dùng
+## 9. Designing Alerts and SLOs Without User IDs
 
-Một dashboard persistence tốt trả lời:
+An effective persistence dashboard answers:
 
-- Latency p95/p99 của `read_order`, `create_order` có tăng không?
-- `connection.acquire` chậm do Hikari pending tăng, hay SQL server execution chậm?
-- Error rate thuộc `timeout`, `deadlock`, `serialization_failure` hay `unavailable`?
-- WAL/commit, lock wait, replica lag và outbox backlog có tăng không?
-- Sau một sự cố, số workflow `PENDING` quá hạn có giảm không?
+- Are `read_order` and `create_order` p95/p99 latencies rising?
+- Is `connection.acquire` slow due to rising Hikari pending, or is server-side SQL execution slow?
+- Are errors `timeout`, `deadlock`, `serialization_failure`, or `unavailable`?
+- Are WAL/commits, lock waits, replica lag, and outbox backlogs climbing?
+- Following an incident, are overdue `PENDING` workflows draining down?
 
-Những câu hỏi này dùng **operation và outcome tổng hợp**, không cần gắn `orderId` hoặc `customerEmail` vào metrics.
+All of these rely on **aggregated operations and outcomes**, requiring neither `orderId` nor `customerEmail` in metric dimensions.
 
-### 9.1. Ví dụ bộ metric an toàn
+### 9.1. Example Safe Metric Set
 
-| Tên metric minh họa | Kiểu | Nhãn đề xuất | Cần chú ý |
+| Illustrative metric name | Type | Recommended labels | Notes |
 | --- | --- | --- | --- |
-| `persistence.operation.duration` | Timer/histogram | `operation`, `outcome` | Enum cố định, bucket phù hợp SLO |
-| `persistence.errors` | Counter | `operation`, `error_class` | Không raw exception message |
-| `db.connection.acquire` | Timer | `pool` được phê duyệt | Không JDBC URL/user DB |
-| `db.transactions` | Counter | `operation`, `result` | Phân biệt commit/rollback và nghiệp vụ |
-| `outbox.pending` | Gauge | `service`, `event_family` | Không event ID |
-| `recovery.reconciliation.mismatch` | Gauge/counter | `check_type` | Không record ID hoặc số tiền cá nhân |
+| `persistence.operation.duration` | Timer / histogram | `operation`, `outcome` | Fixed enums, buckets aligned to SLO |
+| `persistence.errors` | Counter | `operation`, `error_class` | No raw exception messages |
+| `db.connection.acquire` | Timer | Approved `pool` | No JDBC URL or DB username |
+| `db.transactions` | Counter | `operation`, `result` | Separate commit/rollback from business outcome |
+| `outbox.pending` | Gauge | `service`, `event_family` | No event IDs |
+| `recovery.reconciliation.mismatch` | Gauge / counter | `check_type` | No record IDs or personal amounts |
 
-Tên metric trong bảng **chỉ là ví dụ thiết kế**. Micrometer, HikariCP và exporter có thể đặt tên hoặc đổi đơn vị khác nhau; phải kiểm tra metric thực tế đang xuất và tránh tạo metric tùy ý trùng tên nhưng khác ý nghĩa.
+Metric names in this table are **design examples only**. Micrometer, HikariCP, and exporters apply differing naming and unit conventions; verify actual exported series and never create conflicting custom names.
 
-### 9.2. Ví dụ PromQL không cần định danh cá nhân
+### 9.2. PromQL Examples Without Personal Identifiers
 
-Nếu backend Prometheus đã nhận **classic histogram** với nhãn `operation`, `outcome` và tên `persistence_operation_duration_seconds_bucket`, có thể tính p95:
+If Prometheus receives a **classic histogram** with `operation`, `outcome`, and `persistence_operation_duration_seconds_bucket`, compute p95 via:
 
 ```promql
 histogram_quantile(
@@ -599,9 +599,9 @@ histogram_quantile(
 )
 ```
 
-Đây là ví dụ có điều kiện: tên, bucket, unit và labels thực tế phụ thuộc cách cấu hình Micrometer/Prometheus; một hệ dùng native histogram sẽ có cách truy vấn khác. Không mặc định mọi lần đăng ký `Timer` đã xuất đúng histogram nếu môi trường không có cấu hình phù hợp.
+This example is conditional: actual names, buckets, units, and labels depend on Micrometer/Prometheus configuration, and native histograms use different queries. Never assume registering a `Timer` emits histogram buckets unless configured.
 
-Muốn theo dõi error rate, dùng **counter lỗi và counter tổng** với nhãn hữu hạn, đảm bảo đếm đúng outcome:
+To monitor error ratio, use **error and total counters** with bounded labels ensuring all outcomes are counted:
 
 ```promql
 sum(rate(persistence_operation_count{outcome="failure"}[5m]))
@@ -609,32 +609,32 @@ sum(rate(persistence_operation_count{outcome="failure"}[5m]))
 clamp_min(sum(rate(persistence_operation_count[5m])), 1)
 ```
 
-Ví dụ giả định có counter `persistence_operation_count` riêng với outcome như đã định nghĩa và denominator không bỏ sót các loại kết quả khác. Nếu registry chỉ có `Timer` và exporter tạo `_count` với tên khác, cần chỉnh query theo metric thực tế. Không copy một truy vấn placeholder rồi coi dashboard đang đo đúng.
+This assumes a dedicated `persistence_operation_count` counter capturing all defined outcomes in the denominator. If your registry exports only a `Timer` producing a `_count` series under another name, adjust the query to match real exported metrics rather than pasting placeholder names blindly.
 
-### 9.3. Khi metric không đủ điều tra một request
+### 9.3. When Metrics Cannot Debug a Single Request
 
-Đó là thiết kế bình thường. Khi p99 tăng:
+That is expected by design. When p99 spikes:
 
-1. Dashboard xác định `operation=read_order` và `outcome=timeout` ở cửa sổ ảnh hưởng.
-2. Từ trace exemplar hoặc log search có quyền, chọn một `request_id`/trace ID đại diện.
-3. Tìm span `connection.acquire` và `db.select_order`, chờ khóa hoặc retry.
-4. Đối chiếu với `pg_stat_activity`, `pg_stat_statements` theo query ID và timeline.
-5. Nếu cần khảo sát dữ liệu khách hàng thực, dùng quy trình truy cập hạn chế/được phê duyệt thay vì thêm PII vào mọi log/metric.
+1. Dashboards isolate `operation=read_order` and `outcome=timeout` in the affected window.
+2. From a metric exemplar or restricted log search, pick a representative `request_id` or trace ID.
+3. Inspect `connection.acquire`, `db.select_order`, lock waits, or retries in the trace.
+4. Correlate with `pg_stat_activity` and `pg_stat_statements` by `queryid` and timestamp.
+5. If customer record inspection is genuinely needed, follow an authorized, audited access workflow rather than stuffing PII into every log or metric.
 
-Thiết kế này giữ **metrics ít nhãn và dễ tổng hợp**, đồng thời vẫn cho phép điều tra sâu trong một phạm vi kiểm soát.
+This keeps **metrics low-cardinality and fast to aggregate**, while supporting deep single-request triage inside controlled channels.
 
-## 10. Kiểm thử chống rò rỉ và chống tăng cardinality
+## 10. Testing Against Leaks and Cardinality Growth
 
-Kiểm thử phải chứng minh cả hai điều:
+Tests must prove two properties:
 
-1. Dữ liệu nhạy cảm **không xuất hiện** trong những kênh quan sát không được phép.
-2. Một thay đổi về input **không tạo chuỗi metric mới vô hạn** do tag động.
+1. Sensitive data **never appears** in prohibited observability channels.
+2. Varying inputs **never create unbounded metric series** from dynamic tags.
 
-Chỉ đọc code logging mà không xem **output thực tế** của encoder, exporter và collector là chưa đủ. Đặc biệt, đường lỗi của JDBC/ORM có thể khác hoàn toàn đường thành công.
+Reading logging code without inspecting **actual output** from encoders, exporters, and collectors is insufficient. JDBC/ORM error paths often behave very differently from happy paths.
 
-### 10.1. Dùng canary tổng hợp, tuyệt đối không dùng secret thật
+### 10.1. Use Synthetic Canaries, Never Real Secrets
 
-Tạo dữ liệu giả dễ nhận biết:
+Define unmistakable mock values:
 
 ```text
 email = canary_user_123@example.invalid
@@ -643,20 +643,20 @@ tenant = synthetic-tenant-A
 order = synthetic-order-991
 ```
 
-Trong môi trường test, gọi:
+In tests, exercise:
 
-- HTTP request thành công có dữ liệu khách hàng giả;
-- Request vi phạm validation;
-- `INSERT` tạo unique violation trên dữ liệu giả;
-- JDBC connection timeout và mất response trong lúc giao dịch thử;
-- Query có bind parameter giả với các mức logger dự kiến;
-- Auto-instrumentation tạo spans/metrics khi request thất bại.
+- Successful HTTP requests with mock customer payloads.
+- Requests failing validation.
+- `INSERT` triggering a unique violation on mock data.
+- JDBC connection timeouts and lost responses during test transactions.
+- Queries with mock bind parameters under expected logger levels.
+- Auto-instrumentation generating spans/metrics on failed requests.
 
-Thu từ **từng lớp**: application logs, web/proxy logs, ORM/JDBC logs, PostgreSQL statement/error logs, span payload, collector debug/retry queue và metric labels. Assert canary **không xuất hiện ở kênh bị cấm**. Với đường cần audit có quyền, phải kiểm tra đúng mục đích và quyền, không coi mọi dữ liệu định danh là có thể lưu tùy tiện.
+Capture outputs from **every layer**: app logs, web/proxy logs, ORM/JDBC logs, PostgreSQL statement/error logs, span payloads, collector debug/retry queues, and metric labels. Assert the canary **never appears in prohibited channels**. Where authorized audits intentionally store identifiers, verify proper purpose and access controls rather than allowing unrestricted logging.
 
-### 10.2. Test Java: log allowlist
+### 10.2. Java Test: Log Allowlist
 
-Ví dụ JUnit 5 + Logback bắt event của một logger, dùng token giả:
+JUnit 5 + Logback example inspecting logger events using a synthetic token:
 
 ```java
 import ch.qos.logback.classic.Logger;
@@ -702,13 +702,13 @@ class PersistenceEventLogTest {
 }
 ```
 
-**Giới hạn:** Test này chỉ kiểm tra formatted message của một logger trong một đường thực thi; không chứng minh encoder JSON, MDC, exception stack, collector hoặc các logger ORM đã an toàn. Kết quả `assertFalse` về token không được truyền vào hàm chỉ là ví dụ regression nhỏ, **không đủ** làm bằng chứng end-to-end. Test tích hợp phải thực sự đưa canary qua request/repository và kiểm tra output toàn pipeline.
+**Limitation:** this tests only formatted messages of one logger on one path; it does not verify JSON encoders, MDC, exception stacks, collectors, or ORM loggers. Asserting `assertFalse` on a token never passed into the method is merely a tiny regression check, **not** end-to-end proof. Integration tests must pass real canary inputs through controllers and repositories and inspect outputs across the whole pipeline.
 
-Nếu sử dụng SLF4J backend khác Logback, cần adapter test tương ứng. Trong test song song, việc gắn `ListAppender` lên một logger dùng chung có thể bị ảnh hưởng bởi các luồng khác; nên cô lập logger, request và runtime.
+If using an SLF4J backend other than Logback, adapt the appender test accordingly. In parallel test suites, attaching `ListAppender` to a shared logger can capture cross-thread noise; isolate loggers, requests, and runtimes.
 
-### 10.3. Test Micrometer: số tổ hợp tag không tăng theo số khách hàng
+### 10.3. Micrometer Test: Tag Combinations Do Not Scale with Customers
 
-Với `PersistenceMetrics` ở phần trước, dùng registry trong bộ nhớ để kiểm tra nhãn:
+Using `PersistenceMetrics` above with an in-memory registry to verify tags:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -746,39 +746,39 @@ class PersistenceMetricsTest {
 }
 ```
 
-Ví dụ dùng Java hỗ trợ `Stream.toList()` và Micrometer API tương ứng. `SimpleMeterRegistry` cho phép quan sát meter IDs trong test nhưng **không mô phỏng toàn bộ chi phí histogram của Prometheus/remote write**, cũng không kiểm tra nhãn được exporter tự thêm. Một test thực tế cần quan sát HTTP scrape payload hoặc exporter khi có nhiều instance/pod, xem cả buckets/`le` và resource labels.
+This uses Java supporting `Stream.toList()` and matching Micrometer APIs. `SimpleMeterRegistry` inspects meter IDs in unit tests, yet **does not simulate Prometheus/remote-write histogram overhead** or exporter-injected labels. Real verification should inspect HTTP scrape payloads or exporter output with multiple instances/pods, including buckets/`le` and resource labels.
 
-### 10.4. Test cho log nhạy cảm trong lỗi SQL
+### 10.4. Testing Sensitive Leaks on SQL Errors
 
-Tạo unique constraint conflict bằng email giả trên PostgreSQL thử nghiệm rồi kiểm tra:
+Trigger a unique constraint conflict with a mock email on test PostgreSQL and verify:
 
-1. HTTP response không chứa email giả, tên bảng, constraint detail hoặc stack trace.
-2. Application log chỉ chứa `operation`, `outcome`, `error_code` và request ID được phép.
-3. Hibernate/JDBC logging không xuất bind value.
-4. Database error/statement log theo cấu hình tương đương production không xuất giá trị ngoài chính sách.
-5. Traces và metrics không chứa email ở attributes/tags.
-6. Collector không ghi lại raw event khi exporter lỗi.
+1. HTTP response omits the mock email, table name, constraint details, and stack trace.
+2. Application log contains only `operation`, `outcome`, `error_code`, and permitted request ID.
+3. Hibernate/JDBC logging emits no bind values.
+4. PostgreSQL error/statement logs under production-equivalent settings emit nothing beyond policy.
+5. Traces and metrics omit the email from attributes and tags.
+6. Collectors do not dump raw events when exporters fail.
 
-Nếu test phát hiện email xuất hiện ở **database error log** trong môi trường được phép chẩn đoán, cần đánh giá chính sách thật: có kênh hoàn toàn cấm PII hay kênh hạn chế quyền được phép lưu một phần? Không xóa thông tin quan trọng từ một bản kiểm toán đã được ủy quyền chỉ để tất cả test `contains(email)` đều xanh; tiêu chí phải nhất quán với chính sách phân loại và mục đích.
+If the test finds the mock email inside a **database error log** in an authorized diagnostic environment, check actual policy: is PII strictly banned everywhere, or are restricted-access channels allowed partial details? Never strip vital audit details from an authorized audit log merely to make every `contains(email)` assertion pass; align tests with explicit classification and purpose rules.
 
-### 10.5. Kiểm soát thay đổi thư viện và agent
+### 10.5. Controlling Library and Agent Upgrades
 
-Một bản nâng cấp Spring Boot, Hibernate, JDBC driver, Micrometer, OpenTelemetry agent hoặc collector có thể:
+Upgrading Spring Boot, Hibernate, JDBC drivers, Micrometer, OpenTelemetry agents, or collectors can:
 
-- Đổi tên metric, thêm label/attribute mặc định;
-- Bắt đầu capture SQL statement hoặc headers trong chế độ debug;
-- Đổi cách format exception stack;
-- Phát raw data ở đường error mới;
-- Khiến một dashboard/alert hiện tại mất số liệu.
+- Rename metrics or add new default labels/attributes.
+- Start capturing SQL statements or headers in debug paths.
+- Change exception stack formatting.
+- Emit raw data on a new error code path.
+- Break existing dashboards or alerts.
 
-Vì vậy, pipeline CI/CD và pre-production cần thử **telemetry schema, cardinality và canary** khi nâng thư viện, không chỉ test functional API. Khi metric được đổi tên, phải điều chỉnh dashboard và alert trước rollout để không mất khả năng quan sát đúng lúc hệ thống có sự cố.
+Include **telemetry schema, cardinality, and canary checks** in CI/CD and pre-production when upgrading libraries, not just functional API tests. When metric names change, update dashboards and alerts before rollout so visibility never vanishes mid-incident.
 
-## 11. Tình huống thực tế: metric label chứa `customer_id`
+## 11. Real-World Scenario: Metric Label Containing `customer_id`
 
-Một ứng dụng Java báo cáo mọi lỗi của tầng persistence bằng:
+A Java app reports persistence failures using:
 
 ```java
-// ANTI-PATTERN: một chuỗi cho mỗi khách hàng có lỗi.
+// ANTI-PATTERN: one time series per failing customer.
 registry.counter(
         "persistence.failure",
         "operation", "update_customer",
@@ -787,146 +787,146 @@ registry.counter(
         .increment();
 ```
 
-Sau một đợt lưu lượng lớn:
+During a traffic surge:
 
-- Các khách hàng khác nhau tạo hàng trăm nghìn giá trị `customer_id`.
-- `error.getMessage()` có thể thay đổi theo SQL, user input, connection và constraint; bản thân message có thể chứa PII.
-- Time-series backend phải giữ nhiều chuỗi ít mẫu, tăng memory/index/ingestion cost.
-- Dashboard cho nhiều người xem có thể cho phép suy ra khách hàng nào vừa lỗi.
-- Cardinality cao làm query SLO chậm hoặc telemetry bị từ chối, gây **mù giám sát** đúng lúc cần điều tra.
+- Distinct customers generate hundreds of thousands of `customer_id` values.
+- `error.getMessage()` varies by SQL, user input, connection, and constraint, leaking PII.
+- The TSDB retains huge numbers of sparse series, spiking memory, index, and ingestion cost.
+- Shared dashboards allow viewers to see which customers are failing.
+- High cardinality slows SLO queries or triggers ingestion rejections, causing **monitoring blindness** right when triage is urgent.
 
-### 11.1. Thiết kế lại
+### 11.1. Redesigned Version
 
 ```java
-// ĐÚNG HƯỚNG: chỉ giữ enum vận hành có phạm vi hữu hạn.
+// RIGHT DIRECTION: keep only finite operational enums.
 registry.counter(
         "persistence.failure",
         "operation", "update_customer",
         "error_class", "conflict")
         .increment();
 
-// Một request cụ thể được truy vết tại kho log có quyền.
+// Trace specific requests in access-controlled logs.
 log.warn("event=customer_update_failed request_id={} "
         + "operation=update_customer error_code=CONFLICT", requestId);
 ```
 
-Khi cần biết khách hàng nào bị ảnh hưởng để hỗ trợ, dùng **quy trình truy vấn nghiệp vụ/audit có quyền** hoặc tham chiếu request ID, thay vì lưu bản đồ khách hàng toàn hệ thống trong metric labels. Tài nguyên nhiều khi được phục hồi bằng việc giảm cardinality **và** xử lý số chuỗi cũ còn lưu ở backend theo retention/clean-up được quản lý; sửa code không làm dữ liệu cũ biến mất ngay.
+When support needs to see which customer was affected, use **authorized business/audit lookup workflows** keyed by request ID instead of indexing every customer in metric labels. Backend resource pressure recovers only after reducing cardinality **and** waiting for old series to expire or be cleaned up per retention; fixing code does not delete historical series instantly.
 
-### 11.2. Bảng so sánh trước và sau
+### 11.2. Before vs. After Comparison
 
-| Tiêu chí | Trước | Sau |
+| Criterion | Before | After |
 | --- | --- | --- |
-| Điều tra sự cố từng request | Tìm bằng customer ID trong metric | Tìm bằng request/trace ID có quyền, liên kết với nghiệp vụ khi được phép |
-| Tổng hợp error rate | Nhiều chuỗi rời rạc | Một số chuỗi theo `operation` và `error_class` |
-| Nguy cơ PII | Cao vì customer ID và message | Thấp hơn nhờ data minimization |
-| Chi phí telemetry | Có thể tăng theo số khách hàng | Có trần label do enum quy định |
-| Bằng chứng về tính đúng | Cần kiểm tra lỗi thực tế | Vẫn cần test logic, timeout, số transaction thất bại |
+| Debugging a single request | Look up `customer_id` in metrics | Look up `request_id`/`trace_id` in restricted logs, linked to business records when authorized |
+| Aggregating error rate | Fragmented across thousands of series | Cleanly grouped by `operation` and `error_class` |
+| PII risk | High due to customer IDs and raw messages | Reduced via data minimization |
+| Telemetry cost | Scales unboundedly with customers | Bounded by enum definitions |
+| Correctness proof | Still needed checking real errors | Still requires logic, timeout, and failed-transaction tests |
 
-**Không được kết luận “nhãn có ít giá trị nên an toàn tuyệt đối”.** Một label cố định `environment=production` vẫn có thể là metadata nội bộ; quyền đọc/retention phải áp dụng như với telemetry khác.
+**Never conclude "low-cardinality labels are automatically harmless".** Even a fixed label like `environment=production` is internal metadata; enforce access controls and retention consistently across all telemetry.
 
-## 12. Khi dữ liệu nhạy cảm đã bị ghi: vận hành sự cố
+## 12. Incident Response When Sensitive Data Has Already Been Logged
 
-Giả sử một access token xuất hiện trong application log và được gửi sang APM. Quy trình cần xử lý **nguồn phát tán lẫn các bản sao đã tồn tại**:
+Suppose an access token appears in application logs and flows into the APM. Remediation must address **both the emitting source and all existing copies**:
 
-1. **Phân loại và cô lập:** xác định loại dữ liệu, mức ảnh hưởng, kênh xuất và thời điểm; không copy raw token vào chat/ticket để báo sự cố.
-2. **Dừng thu thập tiếp:** sửa code hoặc tắt logger/agent feature gây lỗi, chặn đường xuất dữ liệu không được phép.
-3. **Thu hồi/luân chuyển secret:** token/key/password bị lộ cần revoke/rotate theo chính sách; chỉ xóa log là không đủ.
-4. **Điều tra quyền truy cập:** xác định ai có thể xem index/trace/export và có dấu hiệu truy cập trái phép hay không.
-5. **Khoanh vùng bản sao:** stdout, collector buffer, TSDB, log archive, trace backend, alert, ticket, backup, exported files.
-6. **Xử lý dữ liệu đã lưu:** phối hợp security/operations/legal theo quy trình, bảo toàn bằng chứng cần thiết và áp deletion/redaction/retention phù hợp.
-7. **Xác nhận không tái diễn:** bổ sung regression test có canary, rà logger/driver/agent, kiểm tra output thực tế sau rollout.
-8. **Thông báo và hậu kiểm:** đánh giá nghĩa vụ thông báo theo quy định/hợp đồng áp dụng và cập nhật runbook/owner.
+1. **Triage and contain:** identify data type, severity, affected channels, and time window; never paste the raw token into chat or incident tickets.
+2. **Stop further emission:** fix code or disable the offending logger/agent setting, blocking unauthorized exports.
+3. **Revoke/rotate secrets:** exposed tokens, keys, and passwords must be revoked/rotated per policy—deleting logs alone is never enough.
+4. **Audit access:** determine who could query indexes/traces/exports and check for unauthorized viewing or exfiltration.
+5. **Map all copies:** stdout, collector buffers, TSDBs, log archives, trace backends, alerts, tickets, backups, and exports.
+6. **Remediate stored copies:** coordinate security, operations, and legal teams to preserve required forensic evidence and execute approved deletion, redaction, or retention shortening.
+7. **Verify non-recurrence:** add canary regression tests, audit loggers/drivers/agents, and inspect live output after rollout.
+8. **Notify and review:** evaluate regulatory or contractual notification duties and update runbooks and owners.
 
-Một số dữ liệu cá nhân không thể “xoay vòng” như password; cần xem xét quyền người dùng, thời gian lưu và tác động lâu dài. Với ID/pseudonym, dù giá trị đã hash/HMAC, vẫn có thể liên kết hoạt động qua thời gian và thuộc phạm vi bảo vệ.
+Personal data cannot simply be "rotated" like a password; evaluate user rights, retention limits, and long-term impact. Even hashed or HMAC'd IDs/pseudonyms can link activity over time and remain protected data.
 
-### 12.1. Thay đổi telemetry cần có đường phục hồi
+### 12.1. Preserving Visibility While Tightening Telemetry
 
-Nếu giảm log sau sự cố nhưng làm mất toàn bộ khả năng chẩn đoán:
+If tightening logs after an incident threatens to blind debugging:
 
-- Duy trì counters/histograms theo `operation`/`outcome`;
-- Duy trì các loại lỗi `SQLSTATE` đã chuẩn hóa, không raw message;
-- Duy trì `request_id`/trace ID trong kênh cho phép;
-- Đo pool pending, acquire duration, transaction age, lock wait, WAL/replica lag;
-- Chỉ mở thêm thông tin đặc thù trong thời hạn ngắn, có quyền và dữ liệu giả lập khi có thể.
+- Keep counters/histograms by `operation` and `outcome`.
+- Keep normalized `SQLSTATE` error classes without raw messages.
+- Keep `request_id`/trace IDs in authorized channels.
+- Track pool pending, acquire duration, transaction age, lock waits, and WAL/replica lag.
+- Enable extra targeted diagnostics only temporarily, under approval, using synthetic test inputs whenever possible.
 
-An toàn telemetry không đồng nghĩa **tắt mọi tín hiệu**. Mục tiêu là loại dữ liệu không cần thiết khỏi nơi quan sát, để tín hiệu còn lại vẫn đủ giúp người trực sự cố quyết định đúng.
+Telemetry safety does not mean **turning off all signals**. The goal is removing unnecessary sensitive data so remaining signals still drive accurate incident decisions.
 
-## 13. Bài tập tình huống và câu hỏi tự kiểm tra
+## 13. Case Studies and Self-Check Questions
 
-**Câu 1 — Log một DTO.** Một endpoint nhận `CreateCustomerRequest(email, phone, password)`, dùng Java `record`. Khi validation lỗi, controller gọi `log.info("invalid {}", request)`. Hãy chỉ ra các dữ liệu có thể bị lộ, và thay bằng event log nào để vẫn theo dõi được lỗi?
+**Question 1 — Logging a DTO.** An endpoint receives `CreateCustomerRequest(email, phone, password)` as a Java `record`. On validation error, the controller calls `log.info("invalid {}", request)`. What data leaks, and what event log should replace it?
 
-**Câu 2 — Parameterized SQL.** Lập trình viên khẳng định dùng `PreparedStatement` nên không cần quan tâm cấu hình Hibernate bind logging. Nhận định này đúng không? Vì sao?
+**Question 2 — Parameterized SQL.** A developer claims that using `PreparedStatement` eliminates any need to check Hibernate bind logging settings. Is that right? Why or why not?
 
-**Câu 3 — Cardinality.** Một metric có 12 operation, 6 outcome, 3 region. Hãy tính số tổ hợp nhãn tối đa giả định mọi tổ hợp xuất hiện. Nếu thêm 20.000 `user_id`, trần tổ hợp thay đổi thế nào? Điều gì xảy ra nếu histogram có 15 bucket?
+**Question 3 — Cardinality.** A metric has 12 operations, 6 outcomes, and 3 regions. Compute the maximum label combinations assuming all appear. If you add 20,000 `user_id` values, what is the new ceiling? What happens with a 15-bucket histogram?
 
-**Câu 4 — Tên route.** API có route `/orders/{id}` nhưng hệ thống đưa raw path `/orders/12345` làm metric label. Hãy mô tả vấn đề và cách sửa.
+**Question 4 — Route Names.** An API defines `/orders/{id}` but emits raw paths like `/orders/12345` as a metric label. Describe the issue and fix.
 
-**Câu 5 — Error message làm tag.** Một bộ đếm dùng `tag("exception", error.getMessage())`. Nó gây những rủi ro gì ngoài việc tên label quá dài?
+**Question 5 — Error Messages as Tags.** A counter uses `tag("exception", error.getMessage())`. Besides long tag values, what risks does this create?
 
-**Câu 6 — Debug Hibernate.** Nhóm on-call bật toàn bộ ORM/JDBC TRACE trên production trong 24 giờ để tìm query chậm. Hãy đề xuất cách giảm phạm vi và các metric/truy vấn quan sát thay thế.
+**Question 6 — Hibernate Debug.** An on-call team turns on full ORM/JDBC `TRACE` logging in production for 24 hours to hunt slow queries. Propose narrower alternatives and safe observational metrics/queries.
 
-**Câu 7 — `request_id`.** Vì sao có thể dùng một request ID ngẫu nhiên trong log phân quyền nhưng không nên dùng request ID làm label trên mọi histogram?
+**Question 7 — `request_id`.** Why is a random request ID fine in access-controlled logs, yet a bad choice as a label on every histogram?
 
-**Câu 8 — HMAC thay email.** Nhóm kỹ thuật tạo `HMAC(email)` rồi làm metric label để “ẩn danh và đo từng người”. Điều này có giải quyết cardinality và rủi ro riêng tư không?
+**Question 8 — HMAC Instead of Email.** Engineers compute `HMAC(email)` and attach it as a metric label to "anonymize and track per-user metrics". Does this solve cardinality and privacy risks?
 
-**Câu 9 — Collector redaction.** Collector xóa token trước khi gửi tới backend, nhưng một proxy đã ghi raw `Authorization` và exporter bật debug log payload khi lỗi. Có thể kết luận an toàn chưa?
+**Question 9 — Collector Redaction.** The collector strips tokens before writing to the backend, yet a proxy already logged raw `Authorization` headers and the exporter dumps full payloads on error. Is the pipeline safe?
 
-**Câu 10 — SQLSTATE 23505.** Một transaction tạo người dùng trả `23505`, controller ghi nguyên `SQLException.getMessage()` vào log và trả “Email đã tồn tại”. Hai rủi ro cần kiểm soát là gì?
+**Question 10 — SQLSTATE `23505`.** A user-creation transaction returns `23505`, and the controller logs raw `SQLException.getMessage()` while returning "Email already exists". What two risks must be addressed?
 
-**Câu 11 — Trace baggage.** Để nối các bước saga, developer đặt `customerEmail` và `apiKey` vào baggage để mọi service nhận. Hãy chỉ ra vấn đề và đề xuất thuộc tính thay thế.
+**Question 11 — Trace Baggage.** To correlate saga steps, a developer puts `customerEmail` and `apiKey` in baggage across services. What is wrong, and what should replace it?
 
-**Câu 12 — Metrics bị từ chối.** Sau khi thêm `maximumAllowableTags`, registry bắt đầu từ chối nhiều series và dashboard mất dữ liệu. Có phải hệ thống đã tự được bảo vệ hoàn toàn? Cần làm gì?
+**Question 12 — Rejected Metrics.** After setting `maximumAllowableTags`, the registry drops series and dashboards lose data. Is the system safely protected now? What must you do?
 
-**Câu 13 — Rò secret trong log.** Một API token xuất hiện trong trace store 12 giờ trước. Code đã sửa, dashboard không còn hiện token. Những bước ứng cứu nào vẫn cần?
+**Question 13 — Secret Leak in Logs.** An API token appeared in the trace store 12 hours ago. The code is patched and dashboards no longer show the token. What response steps remain mandatory?
 
-**Câu 14 — Dashboard nhiều tenant.** Một biểu đồ có label `tenant_id` cho từng khách hàng doanh nghiệp. Cardinality chưa cao nhưng dashboard được chia sẻ cho toàn công ty. Vấn đề còn lại là gì?
+**Question 14 — Multi-Tenant Dashboard.** A chart has a `tenant_id` label for enterprise customers. Cardinality is low, yet the dashboard is shared company-wide. What risk remains?
 
-**Câu 15 — Test thiếu tầng.** Unit test xác nhận log của service không có email giả. Trên môi trường thật, PostgreSQL vẫn ghi parameter của query lỗi vào statement log. Làm sao cải tiến test?
+**Question 15 — Missing Test Layer.** Unit tests confirm service logs exclude mock emails. In live environments, PostgreSQL still logs query parameters of failed statements into statement logs. How should tests improve?
 
-**Câu 16 — Quan sát khi pool cạn.** HikariCP pending tăng mạnh, nhưng chính sách bảo mật không cho phép log raw SQL bind. Những tín hiệu nào vẫn đủ để tìm nguyên nhân?
+**Question 16 — Debugging Pool Exhaustion.** HikariCP `pending` spikes, while security policy bans logging raw SQL bind values. Which signals still suffice to pinpoint root cause?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. `record.toString()` thường chứa cả email, số điện thoại và password. Dùng `event=customer_validation_failed`, `operation=create_customer`, `error_code=VALIDATION_FAILED`, thời gian và `request_id` hợp lệ; tránh đưa DTO/raw validation value vào log.
-2. **Không đúng.** Bind parameter bảo vệ cấu trúc SQL khỏi injection trong ngữ cảnh phù hợp, nhưng logger ORM/driver/database có thể ghi **giá trị**. Phải rà cấu hình, quyền và output thực tế.
-3. `12 × 6 × 3 = 216` tổ hợp; thêm `20.000 user_id` cho trần `4.320.000` tổ hợp. Nếu là classic histogram 15 bucket, mỗi tổ hợp có thêm series bucket và `_count`/`_sum` tùy exporter; số series có thể rất lớn. Đây là trần thiết kế, không phải số series thực tế nếu ít tổ hợp xuất hiện.
-4. Mỗi ID tạo giá trị label mới, có thể tiết lộ danh tính đơn và gây cardinality cao. Dùng `/orders/{id}` do router chuẩn hóa; khi không match dùng nhãn hữu hạn, không raw path.
-5. Message có thể chứa SQL literal/PII/host, khác nhau ở mỗi request, gây bùng series, lộ thông tin và khó tổng hợp. Map thành enum/code được phê duyệt.
-6. Không bật bind TRACE rộng trên dữ liệu thật; ưu tiên thời gian SQL, Hikari acquire/usage, `pg_stat_activity` không lấy raw query, `pg_stat_statements` theo `queryid`, `EXPLAIN` trên dữ liệu thử, trace spans không payload và debug ngắn hạn có phê duyệt.
-7. Request ID có độ phân biệt cao để tra một sự kiện trong **kho log có quyền**, còn metric dùng để tổng hợp theo nhóm. Gắn ID riêng mỗi request vào metric phá khả năng tổng hợp và tăng chi phí.
-8. **Không.** HMAC có thể giảm rủi ro đoán input nếu khóa bí mật nhưng vẫn cho liên kết theo người và vẫn có mỗi người một label, không giảm cardinality. Có thể là dữ liệu phải bảo vệ.
-9. **Chưa.** Proxy/SDK đã tạo bản sao trước bước redaction. Cần lọc ở nguồn, rà debug paths, collector buffers, retention và quyền export.
-10. Raw SQLException có thể chứa dữ liệu cá nhân trong message; phản hồi “email đã tồn tại” có thể tạo **user enumeration** tùy use case. Dùng error mapping và thông báo được phép, log mã lỗi thay vì raw message.
-11. Baggage có thể đi qua nhiều service/network headers, lan rộng secret/PII. Chỉ truyền opaque operation/trace ID, thông tin nghiệp vụ đã được phê duyệt và không chứa credential.
-12. **Không.** Filter có thể ngăn tạo thêm series trong một registry nhưng không xử lý rò dữ liệu ở điểm khác và làm mất số đo. Cần alert, sửa code/auto-instrumentation gây cardinality, kiểm tra exporter và dashboard.
-13. Revoke/rotate token, khoanh vùng mọi bản sao, đánh giá ai đã xem/export, chặn nguồn phát, xử lý archive/backup theo quy trình, thêm test và đánh giá nghĩa vụ thông báo.
-14. **Lộ quan hệ khách hàng/tenant** và quyền truy cập không phù hợp vẫn là rủi ro, dù cardinality thấp. Cần mục đích, giới hạn quyền và nhóm nhãn được phê duyệt.
-15. Tích hợp với PostgreSQL/driver/logger cấu hình tương tự production, tạo lỗi bằng **dữ liệu giả có canary**, thu các output database/JDBC/collector và assert theo chính sách của từng kênh.
-16. Đo pool active/idle/pending, acquire/usage duration, transaction age, SQL duration đã chuẩn hóa, lock wait, `pg_blocking_pids`, JDBC error code, CPU/I/O, retry và trace ID. Không nhất thiết cần raw email hay tham số.
+1. `record.toString()` prints email, phone, and password. Emit `event=customer_validation_failed`, `operation=create_customer`, `error_code=VALIDATION_FAILED`, duration, and a validated `request_id`—never raw DTOs or validation values.
+2. **Incorrect.** Bind parameters protect SQL structure against injection, yet ORM/driver/DB loggers can still emit **values**. Audit configs, privileges, and actual outputs.
+3. `12 × 6 × 3 = 216` combinations; adding `20,000 user_id`s raises the ceiling to `4,320,000`. With a 15-bucket classic histogram, each combination spawns bucket series plus `_count`/`_sum` depending on exporter—multiplying series drastically. This is a design ceiling; actual counts depend on observed combinations.
+4. Each ID spawns a new label value, exposing order IDs and exploding cardinality. Use router-normalized `/orders/{id}` and a bounded fallback for unmatched routes.
+5. Messages can leak SQL literals, PII, or hostnames, vary per request, explode series, and prevent clean aggregation. Map to approved enums/codes.
+6. Never enable broad bind `TRACE` on live data; use SQL timings, Hikari acquire/usage, `pg_stat_activity` without raw queries, `pg_stat_statements` by `queryid`, `EXPLAIN` on test data, payload-free trace spans, and approved short-lived diagnostics.
+7. Request IDs have high uniqueness to trace single events in **restricted logs**, whereas metrics aggregate across groups. Putting per-request IDs on metrics breaks aggregation and explodes cost.
+8. **No.** HMAC hides raw input only if the key remains secret, yet still allows tracking individuals across time and still gives every person a separate label—doing nothing for cardinality and keeping data in scope for protection.
+9. **No.** Proxies and SDKs already wrote copies before redaction. Filter at the source and audit debug paths, collector buffers, retention, and export access.
+10. Raw `SQLException` messages can leak personal data; returning "email already exists" can enable **user enumeration** depending on the use case. Map errors cleanly, return approved messages, and log internal error codes.
+11. Baggage travels across services and network headers, spreading secrets and PII widely. Propagate only opaque operation/trace IDs and approved non-credential business metadata.
+12. **No.** Filters cap series in one registry without stopping leaks elsewhere and silently break visibility. Alert on dropped meters, fix the offending code or auto-instrumentation, and verify exporters and dashboards.
+13. Revoke/rotate the token, inventory all copies, audit who viewed/exported it, confirm source remediation, handle archives/backups per policy, add canary tests, and assess notification obligations.
+14. **Exposing customer/tenant relationships** and improper access control remain risks despite low cardinality. Enforce clear purpose, RBAC, and approved label grouping.
+15. Run integration tests against PostgreSQL, drivers, and loggers matching production settings, trigger failures using **synthetic canary data**, inspect DB/JDBC/collector outputs, and assert compliance on every channel.
+16. Measure pool active/idle/pending, acquire/usage durations, transaction age, normalized SQL duration, lock waits, `pg_blocking_pids`, JDBC error codes, CPU/I/O, retries, and trace IDs—none of which require raw emails or bind values.
 
-## 14. Checklist trước khi triển khai logging và metrics cho persistence
+## 14. Pre-Deployment Checklist for Persistence Logging and Metrics
 
-- [ ] Liệt kê các loại secret, PII, dữ liệu nghiệp vụ nhạy cảm và metadata nội bộ của service.
-- [ ] Quy định mục đích của **log, metric, trace và audit**; không dùng một kênh để thay mọi nhu cầu.
-- [ ] Log theo **allowlist**: event/operation/outcome/error code/duration; không dump request, entity hay response.
-- [ ] Không ghi password, token, cookie, OTP, số thẻ, raw body, JDBC URL chứa bí mật hoặc SQL bind values.
-- [ ] Không truyền raw `Throwable` tới logger truy cập rộng khi chưa có policy bảo vệ cause/stack.
-- [ ] Dùng `PreparedStatement` cho SQL values và chỉ đọc cột cần thiết; kiểm tra cả ORM/JDBC proxy/database logging.
-- [ ] Không dùng `tenant_id`, `user_id`, `order_id`, email, token, raw URL hoặc exception message làm metric label.
-- [ ] Dùng route template, mã query/operation và outcome enum; có fallback hữu hạn khi route không nhận diện được.
-- [ ] Tính ngân sách cardinality (kể cả histogram buckets và resource labels) trước khi tạo nhãn mới.
-- [ ] Có alert khi series/tag values tăng đột biến hoặc backend từ chối metric.
-- [ ] Mọi metric/timer có đơn vị, scope, outcome và bucket/SLO được xác định rõ.
-- [ ] Không lấy trung bình p95 từ nhiều instance; dùng histogram/tập phân phối phù hợp nếu cần tổng hợp.
-- [ ] Tracing chỉ thu attributes đã phê duyệt; không đặt PII/secret vào baggage, exemplar hoặc span name.
-- [ ] Kiểm tra HTTP/access logs, reverse proxy, ORM bind logging, PostgreSQL statement/error logs và APM auto-instrumentation.
-- [ ] Collector redaction chỉ là **lớp bổ sung**; không phát dữ liệu nhạy cảm ngay ở application/driver.
-- [ ] Có cơ chế escaping, giới hạn độ dài và chống log injection cho chuỗi được phép ghi.
-- [ ] Kiểm soát RBAC, mã hóa, retention, backup, archive, export và cảnh báo gửi chat/email.
-- [ ] Không dùng request ID do client gửi mà chưa xác minh; dọn MDC/context sau request và qua async boundary.
-- [ ] Test bằng **canary tổng hợp** trên đường success, validation, conflict, timeout, SQL lỗi và exporter lỗi.
-- [ ] Test số lượng/tag của meter, scrape/export payload và metric labels do thư viện tự thêm.
-- [ ] Có runbook revoke/rotate bí mật và xử lý log/trace/archive đã chứa dữ liệu nhạy cảm.
-- [ ] Sau mỗi nâng cấp framework/agent, xác nhận telemetry schema và quyền không thay đổi ngoài dự kiến.
+- [ ] Catalog secrets, PII, sensitive business fields, and internal metadata for the service.
+- [ ] Define separate purposes for **logs, metrics, traces, and audits**; never overload one channel for all needs.
+- [ ] Log via **allowlists**: event/operation/outcome/error code/duration; never dump requests, entities, or responses.
+- [ ] Never log passwords, tokens, cookies, OTPs, card numbers, raw bodies, JDBC URLs with secrets, or SQL bind values.
+- [ ] Never pass raw `Throwable`s to broad-access loggers without sanitizing causes and stack traces.
+- [ ] Use `PreparedStatement` for SQL values and select only needed columns; audit ORM, JDBC proxy, and database logging too.
+- [ ] Never use `tenant_id`, `user_id`, `order_id`, emails, tokens, raw URLs, or exception messages as metric labels.
+- [ ] Use route templates, operation/query codes, and outcome enums, with a bounded fallback for unrecognized routes.
+- [ ] Calculate cardinality budgets (including histogram buckets and resource labels) before introducing any new label.
+- [ ] Alert when series/tag counts spike unexpectedly or registries/backends reject metrics.
+- [ ] Define units, scopes, outcomes, and SLO buckets clearly for every metric and timer.
+- [ ] Never average per-instance p95s; use mergeable histograms or proper distributions for multi-instance aggregation.
+- [ ] Limit trace attributes to approved fields; keep PII/secrets out of baggage, exemplars, and span names.
+- [ ] Audit HTTP/access logs, reverse proxies, ORM bind logging, PostgreSQL statement/error logs, and APM auto-instrumentation.
+- [ ] Treat collector redaction as a **secondary layer**; avoid emitting sensitive data from the application/driver in the first place.
+- [ ] Escape, bound length, and guard against log injection on any permitted external strings.
+- [ ] Enforce RBAC, encryption, retention, backups, archives, exports, and chat/email alert payloads.
+- [ ] Never trust unverified client-supplied request IDs; clear MDC/context after requests and across async boundaries.
+- [ ] Test with **synthetic canaries** across success, validation, conflict, timeout, SQL error, and exporter-failure paths.
+- [ ] Verify meter counts/tags, scrape/export payloads, and library-added metric labels in tests.
+- [ ] Maintain a runbook for secret revocation/rotation and cleaning leaked data from logs, traces, and archives.
+- [ ] After framework or agent upgrades, verify telemetry schemas and access controls did not drift unexpectedly.
 
-**Ghi nhớ:** Để vận hành persistence an toàn, cần quan sát được **thao tác nào chậm, tài nguyên nào đang chờ, transaction nào thất bại và lỗi nào lặp lại** — không cần thu thập định danh khách hàng hoặc bí mật truy cập ở mọi bước. **Log dùng trường cho phép; metric labels có tập giá trị hữu hạn; trace hạn chế attributes; collector là lớp phòng vệ; quyền và retention bao trùm mọi bản sao.** Chỉ cần một đường debug SQL, một label chứa ID hoặc một exporter ghi raw payload cũng có thể làm sai toàn bộ chính sách observability.
+**Key Takeaway:** Safe persistence operations require seeing **which operations are slow, which resources are waiting, which transactions fail, and which errors recur**—without recording customer identities or access secrets at every step. **Allowlist logs, bound metric label values, restrict trace attributes, treat collectors as defense in depth, and govern access and retention across every copy.** A single SQL debug flag, dynamic ID label, or raw-payload exporter error can undermine your entire observability security posture.

@@ -1,99 +1,99 @@
-# Liệt kê consumer group, đọc offset và tính lag
+# Listing Consumer Groups, Reading Offsets, and Calculating Lag
 
-Kafka Admin API cho phép một ứng dụng quản trị liệt kê consumer group, xem trạng thái thành viên, đọc committed offset và lấy offset đầu/cuối của từng partition. Từ các dữ liệu này, ứng dụng có thể tính consumer lag, phát hiện group không còn hoạt động, partition chưa có committed offset và tình huống consumer đã tụt sau log start do retention.
+The Kafka Admin API lets an administrative application list consumer groups, inspect member states, read committed offsets, and fetch the start/end offsets of each partition. From this data, the application can calculate consumer lag and detect inactive groups, partitions without committed offsets, and cases where a consumer has fallen behind the log start due to retention.
 
-Bài này xây dựng một công cụ Java dùng Kafka AdminClient để liệt kê group, mô tả member/assignment, đọc offset đã commit, lấy log start offset, log end offset và Last Stable Offset (LSO), sau đó tính lag theo từng topic-partition. Công cụ cũng giải thích giới hạn của phép đo: Admin API đọc committed offset chứ không đọc được vị trí hiện tại trong bộ nhớ của consumer, và lag theo offset không phải lúc nào cũng bằng số record thực tế còn chờ xử lý.
+This lesson builds a Java tool using Kafka `AdminClient` to list groups, describe members and assignments, read committed offsets, fetch the log start offset, log end offset, and Last Stable Offset (LSO), and compute lag per topic-partition. It also explains the measurement limitations: the Admin API reads committed offsets rather than a consumer's current in-memory position, and offset-based lag does not always equal the actual number of records waiting to be processed.
 
-## 1. Consumer group và Admin API
+## 1. Consumer groups and the Admin API
 
-Consumer group là tập consumer cùng dùng một group ID để chia sẻ việc đọc topic. Kafka phân phối partition cho các member trong group. Mỗi partition có committed offset riêng cho group; offset này là vị trí tiếp theo mà group sẽ đọc khi khôi phục.
+A consumer group is a set of consumers sharing a group ID to split reading from topics. Kafka distributes partitions among members in the group. Each partition has a separate committed offset for the group; this offset is the next position the group will read upon recovery.
 
-Admin API cung cấp các thao tác chính:
+The Admin API provides key operations:
 
-| API | Dữ liệu trả về | Mục đích |
+| API | Returned data | Purpose |
 |---|---|---|
-| listConsumerGroups() | Danh sách group và một số metadata cơ bản | Liệt kê group trong cluster |
-| describeConsumerGroups(groupIds) | State, coordinator, assignor và members | Xem group đang stable, rebalance hay empty |
-| listConsumerGroupOffsets(groupId) | Map topic-partition sang OffsetAndMetadata | Đọc committed offset |
-| listOffsets(partitions, options) | Offset theo OffsetSpec | Lấy earliest, latest hoặc timestamp offset |
-| describeTopics(topicNames) | Partition, leader và replica metadata | Đối chiếu topology của topic |
+| `listConsumerGroups()` | List of groups and basic metadata | List groups in the cluster |
+| `describeConsumerGroups(groupIds)` | State, coordinator, assignor, and members | Inspect whether a group is stable, rebalancing, or empty |
+| `listConsumerGroupOffsets(groupId)` | Map of topic-partition to `OffsetAndMetadata` | Read committed offsets |
+| `listOffsets(partitions, options)` | Offsets per `OffsetSpec` | Fetch earliest, latest, or timestamp offsets |
+| `describeTopics(topicNames)` | Partition, leader, and replica metadata | Cross-check topic topology |
 
-AdminClient là client quản trị độc lập với KafkaConsumer. Nó không tham gia group, không nhận partition và không làm thay đổi committed offset khi chỉ gọi các API đọc.
+`AdminClient` is an administrative client independent of `KafkaConsumer`. It does not join the group, receive partition assignments, or alter committed offsets when calling read-only APIs.
 
-## 2. Phân biệt committed offset, consumer position và log end offset
+## 2. Distinguishing committed offset, consumer position, and log end offset
 
-Ba loại offset thường bị nhầm lẫn:
+Three types of offsets are frequently confused:
 
-| Khái niệm | Ý nghĩa | Ai biết/đọc được? |
+| Concept | Meaning | Who knows/can read it? |
 |---|---|---|
-| Committed offset | Vị trí kế tiếp group đã xác nhận để khôi phục sau restart | Admin API đọc được từ group coordinator |
-| Consumer position | Vị trí kế tiếp consumer instance sẽ đọc trong phiên hiện tại; có thể đã poll nhưng chưa commit | KafkaConsumer.position() đọc được trong chính consumer instance |
-| Log end offset (LEO) | Vị trí kế tiếp được append vào partition log | Admin API listOffsets(latest) đọc được |
+| Committed offset | Next position confirmed by the group for recovery after restart | Readable by the Admin API from the group coordinator |
+| Consumer position | Next position a consumer instance will read in the current session; may have been polled but not committed | Readable via `KafkaConsumer.position()` inside that consumer instance |
+| Log end offset (LEO) | Next position to be appended to the partition log | Readable via Admin API `listOffsets(latest)` |
 
-Admin API không thể đọc consumer position trong bộ nhớ của một instance khác. Vì vậy phép tính bằng committed offset phản ánh khoảng cách từ offset đã xác nhận đến cuối log, không nhất thiết là số record consumer chưa hề poll hoặc chưa xử lý.
+The Admin API cannot read the in-memory consumer position of another instance. Therefore, calculations using committed offsets reflect the distance from the confirmed offset to the end of the log, which is not necessarily the number of records the consumer has never polled or processed.
 
-Ví dụ:
+Example:
 
-| Thành phần | Offset |
+| Component | Offset |
 |---|---:|
-| Consumer đã poll và xử lý đến | 120 |
+| Consumer has polled and processed up to | 120 |
 | Consumer position | 121 |
 | Committed offset | 110 |
 | Log end offset | 150 |
 
-Committed-offset lag là 150 - 110 = 40. Tuy nhiên, consumer đã xử lý đến offset 120; 10 offset chênh lệch là công việc đã làm nhưng chưa commit. Nếu ứng dụng commit theo batch, lag nhìn từ Admin API có thể cao hơn backlog thực tế đang chờ xử lý.
+Committed-offset lag is `150 - 110 = 40`. However, the consumer has already processed up to offset 120; the 10-offset difference is work already done but not yet committed. If the application commits in batches, lag seen from the Admin API can appear higher than the actual pending backlog.
 
-## 3. Công thức tính consumer lag
+## 3. Consumer lag formula
 
-Với một topic-partition:
+For a topic-partition:
 
 ~~~text
-committedOffset = offset đã commit của consumer group
-logEndOffset    = OffsetSpec.latest() với READ_UNCOMMITTED
+committedOffset = committed offset of the consumer group
+logEndOffset    = OffsetSpec.latest() with READ_UNCOMMITTED
 consumerLag     = logEndOffset - committedOffset
 ~~~
 
-Ví dụ committed offset là 120 và log end offset là 175:
+For example, if the committed offset is 120 and the log end offset is 175:
 
 ~~~text
 consumerLag = 175 - 120 = 55 offsets
 ~~~
 
-Giá trị này là khoảng cách offset, không đảm bảo có đúng 55 record còn tồn tại. Topic compacted hoặc topic có record bị xóa theo retention có thể có khoảng trống offset. Nếu cần đếm record thực sự còn đọc được, phải scan dữ liệu hoặc dùng metric/telemetry phù hợp; không thể suy ra số record chính xác chỉ từ phép trừ offset.
+This value is an offset distance; it does not guarantee that exactly 55 records still exist. Compacted topics or topics with records deleted by retention can have offset gaps. If you need to count the actual readable records remaining, you must scan the data or use appropriate metrics/telemetry; you cannot deduce the exact record count from offset subtraction alone.
 
-### 3.1. Log start, LEO và LSO
+### 3.1. Log start, LEO, and LSO
 
-Ngoài committed offset, nên đọc thêm ba mốc:
+In addition to committed offsets, read three more markers:
 
-| Mốc | Cách lấy | Ý nghĩa |
+| Marker | How to fetch | Meaning |
 |---|---|---|
-| Log start offset | OffsetSpec.earliest() | Offset sớm nhất còn giữ trong partition |
-| Log end offset (LEO) | OffsetSpec.latest() với READ_UNCOMMITTED | Ranh giới cuối log, bao gồm dữ liệu transactional chưa hoàn tất |
-| Last Stable Offset (LSO) | OffsetSpec.latest() với READ_COMMITTED | Ranh giới an toàn cho consumer read_committed; không đi qua transaction đang mở |
+| Log start offset | `OffsetSpec.earliest()` | Earliest offset still retained in the partition |
+| Log end offset (LEO) | `OffsetSpec.latest()` with `READ_UNCOMMITTED` | End boundary of the log, including uncommitted transactional data |
+| Last Stable Offset (LSO) | `OffsetSpec.latest()` with `READ_COMMITTED` | Safe boundary for `read_committed` consumers; does not advance past open transactions |
 
-Từ đó có hai cách quan sát:
+This gives two ways to observe lag:
 
 ~~~text
-logEndLag    = LEO - committedOffset
+logEndLag        = LEO - committedOffset
 readCommittedLag = LSO - committedOffset
 ~~~
 
-LEO lag cho thấy khoảng cách tới cuối log. LSO lag gần hơn với lượng dữ liệu mà consumer read_committed có thể đọc tại thời điểm đo. Nếu có transaction đang mở, LSO có thể thấp hơn LEO; phần chênh lệch là vùng chưa ổn định mà read_committed chưa thể đi qua.
+LEO lag shows the distance to the end of the log. LSO lag is closer to the amount of data a `read_committed` consumer can read at measurement time. When an open transaction exists, LSO can be lower than LEO; the gap is the unstable region that `read_committed` cannot cross yet.
 
-Nếu committed offset nhỏ hơn log start offset, consumer đã tụt sau dữ liệu bị retention xóa. Nếu committed offset lớn hơn LEO, cần điều tra log truncation, offset reset thủ công hoặc trạng thái bất thường; không tự động ép lag về 0 để che vấn đề.
+If the committed offset is less than the log start offset, the consumer has fallen behind data already removed by retention. If the committed offset is greater than LEO, investigate log truncation, manual offset resets, or abnormal state; do not force negative lag to 0 to hide the issue.
 
-## 4. Chuẩn bị Java và Maven
+## 4. Preparing Java and Maven
 
-Yêu cầu:
+Requirements:
 
-| Thành phần | Phiên bản gợi ý |
+| Component | Recommended version |
 |---|---|
-| JDK | 17 trở lên |
-| Maven | 3.8 trở lên |
-| Kafka client | 3.9.1 trong ví dụ |
-| Kafka cluster | Broker có listener truy cập được từ máy chạy công cụ |
+| JDK | 17 or higher |
+| Maven | 3.8 or higher |
+| Kafka client | 3.9.1 in examples |
+| Kafka cluster | Broker with a listener reachable from the machine running the tool |
 
-Tạo project Maven và thêm dependency:
+Create a Maven project and add the dependency:
 
 ~~~xml
 <dependency>
@@ -103,11 +103,11 @@ Tạo project Maven và thêm dependency:
 </dependency>
 ~~~
 
-Chọn Kafka client tương thích với cluster và dependency management của dự án. Các ví dụ sử dụng API Kafka client hiện đại; nếu dự án đang dùng client cũ, kiểm tra chữ ký API theo đúng phiên bản trước khi áp dụng.
+Choose a Kafka client compatible with your cluster and project dependency management. The examples use modern Kafka client APIs; if your project uses an older client, check the API signatures for your exact version before applying.
 
-## 5. Cấu hình AdminClient
+## 5. Configuring AdminClient
 
-AdminClient cần bootstrap server và cấu hình bảo mật tương tự producer/consumer. Đưa endpoint và thông tin xác thực ra ngoài source code.
+`AdminClient` requires bootstrap servers and security settings similar to producers and consumers. Keep endpoints and credentials outside source code.
 
 ~~~java
 Properties properties = new Properties();
@@ -120,11 +120,11 @@ properties.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "30000");
 properties.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "30000");
 ~~~
 
-Với cluster bảo mật, cấu hình thêm SASL/SSL, truststore hoặc credential từ secret manager. Không commit password, JAAS config hay private key vào Git và không ghi toàn bộ Properties ra log.
+For secured clusters, also configure SASL/SSL, truststores, or credentials from a secret manager. Do not commit passwords, JAAS configs, or private keys to Git, and do not dump full `Properties` to logs.
 
-## 6. Liệt kê tất cả consumer group
+## 6. Listing all consumer groups
 
-API listConsumerGroups() trả về danh sách ConsumerGroupListing. Kết quả có thể chứa group đang hoạt động và group không có member nhưng vẫn còn committed offset.
+The `listConsumerGroups()` API returns a collection of `ConsumerGroupListing` objects. Results may include active groups as well as groups with no members that still retain committed offsets.
 
 ~~~java
 try (Admin admin = Admin.create(properties)) {
@@ -139,13 +139,13 @@ try (Admin admin = Admin.create(properties)) {
 }
 ~~~
 
-Phương thức all() trả KafkaFuture; get(timeout) chờ kết quả với giới hạn thời gian. Trong ứng dụng quản trị, nên đặt timeout rõ ràng và xử lý TimeoutException, ExecutionException, InterruptedException.
+`all()` returns a `KafkaFuture`; `get(timeout)` waits for the result with a time bound. In administrative applications, specify explicit timeouts and handle `TimeoutException`, `ExecutionException`, and `InterruptedException`.
 
-Không đồng nhất “không có member đang chạy” với “group không tồn tại”. Một group state EMPTY vẫn có thể còn committed offset và consumer lag cần theo dõi.
+Do not equate "no running members" with "group does not exist." A group in `EMPTY` state can still have committed offsets and consumer lag that need monitoring.
 
-## 7. Xem state và member assignment
+## 7. Viewing state and member assignments
 
-Sau khi có group ID, gọi describeConsumerGroups:
+Once you have a group ID, call `describeConsumerGroups`:
 
 ~~~java
 Map<String, ConsumerGroupDescription> descriptions =
@@ -169,24 +169,24 @@ for (MemberDescription member : description.members()) {
 }
 ~~~
 
-Thông tin member cho biết consumer nào đang tham gia và partition nào được giao. Nó không cung cấp consumer position hay số record đang nằm trong worker queue của ứng dụng.
+Member info shows which consumers are participating and which partitions are assigned to them. It does not provide consumer positions or the number of records queued in application worker queues.
 
-Một số trạng thái thường gặp:
+Common states include:
 
-| State | Ý nghĩa tổng quát |
+| State | General meaning |
 |---|---|
-| STABLE | Group đã hoàn tất phân phối partition |
-| PREPARING_REBALANCE | Group đang chuẩn bị rebalance |
-| COMPLETING_REBALANCE | Group đang hoàn tất assignment |
-| EMPTY | Không có member hoạt động; committed offset vẫn có thể còn |
-| DEAD | Group đã bị xóa hoặc không còn tồn tại trong coordinator |
-| UNKNOWN | Client không xác định được state |
+| `STABLE` | Group has completed partition distribution |
+| `PREPARING_REBALANCE` | Group is preparing to rebalance |
+| `COMPLETING_REBALANCE` | Group is finalizing assignments |
+| `EMPTY` | No active members; committed offsets may still exist |
+| `DEAD` | Group has been deleted or no longer exists in the coordinator |
+| `UNKNOWN` | Client could not determine the state |
 
-Tên state và tập trạng thái có thể mở rộng theo phiên bản Kafka và group protocol. Khi group đang rebalance, assignment và offset có thể thay đổi trong lúc công cụ đang đọc; nên đo lại sau khi group ổn định.
+State names and sets of states can expand across Kafka versions and group protocols. While a group is rebalancing, assignments and offsets may change while the tool is reading; re-sample after the group stabilizes.
 
-## 8. Đọc committed offset bằng Admin API
+## 8. Reading committed offsets via the Admin API
 
-API listConsumerGroupOffsets(groupId) trả về map topic-partition và OffsetAndMetadata:
+`listConsumerGroupOffsets(groupId)` returns a map of topic-partitions to `OffsetAndMetadata`:
 
 ~~~java
 Map<TopicPartition, OffsetAndMetadata> committed =
@@ -205,13 +205,13 @@ for (Map.Entry<TopicPartition, OffsetAndMetadata> entry : committed.entrySet()) 
 }
 ~~~
 
-OffsetAndMetadata.offset() là vị trí kế tiếp cần đọc. Ví dụ consumer đã xử lý record offset 99 và commit thành công thì committed offset thường là 100.
+`OffsetAndMetadata.offset()` is the next position to read. For example, if a consumer has processed record offset 99 and committed successfully, the committed offset is typically 100.
 
-Map có thể rỗng nếu group chưa commit offset cho partition nào. Không được mặc định offset 0 trong trường hợp này; consumer có thể áp dụng auto.offset.reset là earliest, latest hoặc none. Admin API không thể suy ra chính sách reset của consumer chỉ từ committed offset.
+The map may be empty if the group has not committed offsets for any partition. Do not default to offset 0 in this case; the consumer may apply `auto.offset.reset` as `earliest`, `latest`, or `none`. The Admin API cannot deduce a consumer's reset policy from committed offsets alone.
 
-## 9. Lấy log end offset bằng listOffsets
+## 9. Fetching log end offsets with listOffsets
 
-Để tính lag, cần lấy latest offset của các partition. Kafka Admin API hỗ trợ gửi nhiều partition trong một request:
+To compute lag, fetch the latest offsets of the partitions. The Kafka Admin API supports querying multiple partitions in a single request:
 
 ~~~java
 Set<TopicPartition> partitions = committed.keySet();
@@ -231,7 +231,7 @@ for (Map.Entry<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> entry
 }
 ~~~
 
-Mặc định listOffsets dùng READ_UNCOMMITTED. Để tính rõ LEO và LSO, truyền ListOffsetsOptions với isolation level tương ứng. Với Kafka client hiện đại:
+By default, `listOffsets` uses `READ_UNCOMMITTED`. To distinguish LEO and LSO, pass `ListOffsetsOptions` with the corresponding isolation level. With modern Kafka clients:
 
 ~~~java
 ListOffsetsOptions uncommittedOptions = new ListOffsetsOptions()
@@ -241,18 +241,18 @@ ListOffsetsOptions committedOptions = new ListOffsetsOptions()
         .isolationLevel(IsolationLevel.READ_COMMITTED);
 ~~~
 
-READ_UNCOMMITTED lấy latest theo cuối log; READ_COMMITTED lấy latest theo Last Stable Offset. Hai mốc có thể bằng nhau khi không có transaction đang mở.
+`READ_UNCOMMITTED` retrieves latest at the end of the log; `READ_COMMITTED` retrieves latest at the Last Stable Offset. Both markers can be equal when no transactions are open.
 
-## 10. Chương trình Java hoàn chỉnh tính lag
+## 10. Complete Java program to calculate lag
 
-Ví dụ sau thực hiện các bước:
+The following example performs these steps:
 
-1. Liệt kê group.
-2. Describe từng group để lấy state và partition assignment.
-3. Đọc committed offset.
-4. Hợp nhất partition đang được assign với partition đã có committed offset.
-5. Lấy log start, LEO và LSO.
-6. Tính lag theo từng partition và in trạng thái bất thường.
+1. List groups.
+2. Describe each group to obtain its state and partition assignments.
+3. Read committed offsets.
+4. Merge currently assigned partitions with partitions that have committed offsets.
+5. Fetch log start, LEO, and LSO.
+6. Compute lag per partition and print abnormal statuses.
 
 ~~~java
 package com.example.kafkaadmin;
@@ -427,11 +427,11 @@ public final class ConsumerGroupLagReporter {
 }
 ~~~
 
-Chương trình gộp assignment hiện tại và committed offsets để không bỏ qua partition vừa được assign nhưng chưa có commit. Nếu group đang EMPTY, không có assignment nhưng vẫn có committed offsets, chương trình vẫn tính lag cho các partition đã lưu offset. Nếu group chưa từng commit và cũng không có member, Admin API không có đủ thông tin để biết topic-partition nào group dự định đọc.
+The program merges current assignments and committed offsets so it does not miss partitions that were just assigned but have not been committed yet. If a group is `EMPTY`, with no assignments but still holding committed offsets, the program still computes lag for partitions with stored offsets. If a group has never committed and has no members, the Admin API lacks enough information to know which topic-partitions the group intends to read.
 
-## 11. Đọc kết quả và xử lý trường hợp đặc biệt
+## 11. Reading results and handling edge cases
 
-Ví dụ output:
+Example output:
 
 ~~~text
 === GROUP order-service ===
@@ -441,52 +441,52 @@ topic=orders partition=0 committed=120 logStart=0 LSO=175 LEO=175 LEO_lag=55 LSO
 topic=orders partition=1 committed=80 logStart=0 LSO=100 LEO=100 LEO_lag=20 LSO_lag=20 status=OK
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Group đang STABLE và có một member.
-- Partition 0 có khoảng cách 55 offsets từ committed offset đến LEO.
-- Partition 1 có khoảng cách 20 offsets.
-- LSO bằng LEO nên tại thời điểm đo không có vùng transactional đang mở làm giảm ranh giới read_committed.
+- The group is `STABLE` and has one member.
+- Partition 0 has a gap of 55 offsets from committed offset to LEO.
+- Partition 1 has a gap of 20 offsets.
+- LSO equals LEO, so at measurement time there is no open transactional region lowering the `read_committed` boundary.
 
-Nếu LSO nhỏ hơn LEO, hãy kiểm tra transaction đang mở hoặc transaction coordinator chậm. Consumer read_committed chỉ tiến đến LSO; consumer read_uncommitted có thể tiến gần LEO hơn.
+If LSO is less than LEO, check for open transactions or a slow transaction coordinator. `read_committed` consumers only advance up to LSO; `read_uncommitted` consumers can advance closer to LEO.
 
-Nếu LSO lag âm trong khi LEO lag vẫn dương, committed offset có thể đã vượt LSO. Điều này có thể xảy ra khi group dùng consumer read_uncommitted và đã commit qua vùng transaction chưa ổn định. Đây không tự động là lỗi offset; Admin API không cho biết isolation.level cấu hình trong từng consumer instance. Hãy đối chiếu cấu hình ứng dụng trước khi diễn giải LSO lag. Nếu group được xác nhận dùng read_committed, lấy mẫu lại sau khi transaction hoàn tất và kiểm tra committed offset.
+If LSO lag is negative while LEO lag remains positive, the committed offset may have moved past LSO. This can happen when a group uses `read_uncommitted` consumers and committed across an unstable transactional region. This is not automatically an offset error; the Admin API does not reveal the `isolation.level` configured in each consumer instance. Cross-check application configuration before interpreting LSO lag. If the group is confirmed to use `read_committed`, re-sample after transactions complete and inspect the committed offset.
 
-### 11.1. Group không có committed offset
+### 11.1. Group with no committed offset
 
-Khi status là NO_COMMITTED_OFFSET, không tính lag bằng cách tự gán committed=0. Consumer có thể bắt đầu từ earliest hoặc latest theo auto.offset.reset; nếu là none, consumer có thể báo lỗi khi không tìm thấy offset hợp lệ.
+When status is `NO_COMMITTED_OFFSET`, do not calculate lag by assuming `committed=0`. The consumer may start from `earliest` or `latest` per `auto.offset.reset`; if set to `none`, the consumer may fail when no valid offset is found.
 
-Chương trình in earliestBacklogOffsetDistance = LEO - logStart để biểu thị khoảng cách offset có thể đọc từ đầu log. Đây không phải consumer lag của group vì chưa biết offset khởi đầu thực tế.
+The program prints `earliestBacklogOffsetDistance = LEO - logStart` to express the readable offset span from the beginning of the log. This is not the group's consumer lag because the actual starting offset is unknown.
 
-### 11.2. Committed offset nằm trước log start
+### 11.2. Committed offset behind log start
 
-Nếu committed offset nhỏ hơn log start, dữ liệu trước đó đã bị retention xóa hoặc log đã bị thay đổi. Consumer khi khởi động lại có thể gặp OffsetOutOfRangeException; cách xử lý phụ thuộc auto.offset.reset.
+If the committed offset is smaller than log start, earlier data has been removed by retention or the log was modified. Upon restart, the consumer may encounter `OffsetOutOfRangeException`; handling depends on `auto.offset.reset`.
 
-Không tự động reset offset về earliest/latest trong công cụ báo cáo. Hãy cảnh báo, xác định yêu cầu nghiệp vụ và để quy trình vận hành quyết định có reset hay không.
+Do not automatically reset offsets to `earliest`/`latest` inside a reporting tool. Emit an alert, determine business requirements, and let operational procedures decide whether to reset.
 
-### 11.3. Committed offset lớn hơn log end
+### 11.3. Committed offset ahead of log end
 
-Đây là trạng thái cần điều tra. Nguyên nhân có thể là log truncation, thay đổi dữ liệu topic, reset offset hoặc snapshot được lấy trong lúc metadata thay đổi. Không ép giá trị lag âm về 0; giữ lại committed, LEO và status để điều tra.
+This is a condition requiring investigation. Causes may include log truncation, topic data changes, offset resets, or a snapshot taken while metadata changed. Do not clamp negative lag to 0; preserve `committed`, `LEO`, and `status` for investigation.
 
-### 11.4. Group EMPTY nhưng còn offset
+### 11.4. EMPTY group with remaining offsets
 
-Khi toàn bộ consumer dừng, group có thể ở trạng thái EMPTY nhưng committed offsets vẫn được giữ trong Kafka. Lag vẫn tính được bằng LEO trừ committed offset. Đây là cách phát hiện backlog của một service hiện không có instance chạy.
+When all consumers stop, a group can enter `EMPTY` state while committed offsets remain stored in Kafka. Lag is still calculated as LEO minus committed offset. This is how you detect a growing backlog for a service that currently has no running instances.
 
-## 12. Offset lag khác số record chưa xử lý
+## 12. Offset lag vs. unprocessed record count
 
-Phép tính LEO - committed offset là offset distance. Nó có thể khác số record mà consumer thực sự sẽ nhận vì:
+The calculation `LEO - committed offset` is an offset distance. It can differ from the number of records a consumer will actually receive because:
 
-- Topic compacted có thể xóa các phiên bản key cũ nhưng giữ khoảng trống offset.
-- Retention có thể xóa segment cũ.
-- Control record của transaction cũng chiếm offset trong log.
-- Consumer có thể đã poll/xử lý record nhưng chưa commit.
-- Consumer read_committed bị giới hạn bởi LSO, không phải LEO.
+- Compacted topics can remove older key versions while leaving offset gaps.
+- Retention can delete older segments.
+- Transaction control records also occupy offsets in the log.
+- Consumers may have polled/processed records without committing yet.
+- `read_committed` consumers are bounded by LSO, not LEO.
 
-Do đó, dashboard nên ghi rõ metric là committed offset lag hoặc offset distance. Nếu muốn hiển thị số record có thể đọc, cần xác định isolation level, log start và chính sách topic; với topic compacted, scan thực tế vẫn là cách đo chính xác hơn.
+Therefore, dashboards should explicitly label the metric as committed offset lag or offset distance. If you want to display readable record counts, account for isolation level, log start, and topic policy; for compacted topics, scanning the data remains more accurate.
 
-## 13. Lọc group theo topic hoặc trạng thái
+## 13. Filtering groups by topic or state
 
-Sau khi đọc danh sách group, có thể lọc theo state hoặc assignment:
+After reading the group list, you can filter by state or assignment:
 
 ~~~java
 import org.apache.kafka.common.ConsumerGroupState;
@@ -509,7 +509,7 @@ for (ConsumerGroupListing listing : groups) {
 }
 ~~~
 
-Để lọc group đang đọc một topic cụ thể, kiểm tra assignment của từng member:
+To filter groups actively reading a specific topic, inspect each member's assignment:
 
 ~~~java
 boolean consumesOrders = description.members().stream()
@@ -517,13 +517,13 @@ boolean consumesOrders = description.members().stream()
         .anyMatch(partition -> partition.topic().equals("orders"));
 ~~~
 
-Group EMPTY không có assignment hiện tại, vì vậy nếu cần tìm group lịch sử từng đọc topic nào, phải dựa vào committed offset map chứ không thể chỉ xem member assignment.
+An `EMPTY` group has no current assignment, so if you need to find groups that historically read a topic, rely on the committed offset map rather than looking only at member assignments.
 
-## 14. Đối chiếu bằng Kafka CLI
+## 14. Cross-checking with Kafka CLI
 
-Admin API nên được kiểm tra chéo với Kafka command-line tools trong lab:
+The Admin API should be cross-checked against Kafka command-line tools in the lab:
 
-Liệt kê group:
+List groups:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -531,7 +531,7 @@ kafka-consumer-groups.sh \
   --list
 ~~~
 
-Xem chi tiết một group:
+View details of a group:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -540,132 +540,132 @@ kafka-consumer-groups.sh \
   --group order-service
 ~~~
 
-Kết quả CLI thường hiển thị topic, partition, current offset, log end offset và lag. Đối chiếu các cột này với committed, LEO và LEO_lag mà chương trình Java tính được.
+CLI output typically displays topic, partition, current offset, log end offset, and lag. Compare these columns against `committed`, `LEO`, and `LEO_lag` computed by the Java program.
 
-CLI cũng không biến committed offset thành consumer position thực tế. Khi ứng dụng commit theo batch hoặc xử lý bất đồng bộ, lag CLI vẫn có thể bao gồm record đã được poll nhưng chưa commit.
+The CLI also does not turn committed offsets into actual consumer positions. When applications commit in batches or process asynchronously, CLI lag can still include records already polled but uncommitted.
 
-## 15. Bảo mật và quyền ACL
+## 15. Security and ACL permissions
 
-AdminClient phải được cấp quyền đọc metadata group và topic. Tùy cấu hình authorization và phiên bản Kafka, principal thường cần:
+`AdminClient` must be granted permissions to read group and topic metadata. Depending on authorization configuration and Kafka version, the principal typically needs:
 
-- DESCRIBE trên resource CLUSTER để liệt kê consumer group.
-- DESCRIBE trên resource GROUP để mô tả group và đọc group offsets.
-- DESCRIBE trên resource TOPIC cho các topic-partition cần lấy offset.
-- Quyền phù hợp để truy cập cluster metadata và broker listener.
+- `DESCRIBE` on resource `CLUSTER` to list consumer groups.
+- `DESCRIBE` on resource `GROUP` to describe groups and read group offsets.
+- `DESCRIBE` on resource `TOPIC` for topic-partitions whose offsets are queried.
+- Appropriate permissions to access cluster metadata and broker listeners.
 
-Nếu nhận GroupAuthorizationException hoặc TopicAuthorizationException, kiểm tra principal, ACL và resource pattern. Không cấp quyền ALTER hoặc DELETE nếu ứng dụng chỉ cần báo cáo.
+If you receive `GroupAuthorizationException` or `TopicAuthorizationException`, check the principal, ACLs, and resource patterns. Do not grant `ALTER` or `DELETE` if the application only needs reporting.
 
-Ví dụ SASL_SSL cần cấu hình security.protocol, sasl.mechanism, sasl.jaas.config và truststore theo cluster. Secret phải được inject từ secret manager hoặc môi trường triển khai, không đặt trong source code.
+For `SASL_SSL`, configure `security.protocol`, `sasl.mechanism`, `sasl.jaas.config`, and truststore per cluster. Inject secrets from a secret manager or deployment environment rather than placing them in source code.
 
-## 16. Snapshot không nguyên tử và cách lấy số liệu ổn định
+## 16. Non-atomic snapshots and obtaining stable metrics
 
-Việc liệt kê group, describe group, đọc committed offsets và listOffsets là các Admin API request riêng. Cluster có thể thay đổi giữa các request:
+Listing groups, describing groups, reading committed offsets, and `listOffsets` are separate Admin API requests. The cluster can change between requests:
 
-- Member mới tham gia hoặc rời group.
-- Rebalance thay đổi assignment.
-- Consumer commit offset mới.
-- Producer append thêm record.
-- Retention hoặc topic metadata thay đổi.
+- New members join or leave the group.
+- A rebalance updates assignments.
+- Consumers commit new offsets.
+- Producers append more records.
+- Retention or topic metadata changes.
 
-Vì vậy, một lượt báo cáo không phải snapshot nguyên tử của toàn cluster. Khi cần số liệu ổn định:
+Consequently, a single reporting pass is not an atomic snapshot of the entire cluster. When you need stable figures:
 
-1. Đọc group state và chỉ đánh dấu snapshot ổn định khi group là STABLE.
-2. Đọc committed offsets và LEO/LSO.
-3. Đọc lại group state hoặc offset để phát hiện thay đổi trong lúc đo.
-4. Nếu group đang rebalance hoặc số liệu thay đổi mạnh, lấy mẫu lại sau một khoảng ngắn.
-5. Gắn timestamp của lần lấy mẫu vào metric và log.
+1. Read group state and mark a snapshot stable only when the group is `STABLE`.
+2. Read committed offsets and LEO/LSO.
+3. Re-read group state or offsets to detect changes during measurement.
+4. If the group is rebalancing or numbers shift sharply, re-sample after a brief pause.
+5. Attach the sampling timestamp to metrics and logs.
 
-Không khóa consumer group chỉ để lấy số liệu. Công cụ monitoring nên đọc không gây gián đoạn hoạt động của ứng dụng.
+Do not lock consumer groups just to gather metrics. Monitoring tools should read without disrupting application operation.
 
-## 17. Tối ưu khi cluster có nhiều group
+## 17. Optimizing for clusters with many groups
 
-Khi số lượng group và partition lớn:
+When the number of groups and partitions is large:
 
-- Liệt kê group một lần rồi xử lý theo batch hợp lý.
-- Gọi listConsumerGroupOffsets một lần cho mỗi group, không gọi lặp cho từng partition.
-- Gộp nhiều partition trong một listOffsets request.
-- Giới hạn số group xử lý đồng thời để tránh tạo quá nhiều request.
-- Đặt timeout cho mỗi API và ghi rõ group nào thất bại.
-- Cache metadata ngắn hạn nếu dashboard refresh liên tục, nhưng phải ghi timestamp để người xem biết độ mới.
-- Không gọi describeConfigs hoặc scan toàn bộ record nếu chỉ cần committed lag.
+- List groups once and process in reasonable batches.
+- Call `listConsumerGroupOffsets` once per group rather than per partition.
+- Batch multiple partitions into a single `listOffsets` request.
+- Limit concurrent group processing to avoid generating excessive requests.
+- Set timeouts on every API call and record clearly which group failed.
+- Cache metadata briefly if dashboards refresh continuously, but include timestamps so viewers know data freshness.
+- Avoid calling `describeConfigs` or scanning records if you only need committed lag.
 
-Nếu cần báo cáo liên tục, có thể chạy định kỳ và xuất metric theo group/topic/partition. Chọn label có kiểm soát; group ID và topic có cardinality cao có thể làm tăng chi phí hệ thống metrics.
+For continuous reporting, run periodically and export metrics per group/topic/partition. Choose labels carefully; high-cardinality group IDs and topics can increase metric system cost.
 
-## 18. Metrics nên xuất ra dashboard
+## 18. Metrics to export to dashboards
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| consumer_group_state | Trạng thái group như STABLE, EMPTY hoặc đang rebalance |
-| consumer_group_members | Số member hiện tại |
-| consumer_group_partition_count | Số partition được assign |
-| committed_offset | Offset đã commit theo group/topic/partition |
-| log_start_offset | Offset sớm nhất còn giữ |
-| log_end_offset | LEO theo READ_UNCOMMITTED |
-| last_stable_offset | LSO theo READ_COMMITTED |
-| consumer_group_lag_offsets | LEO trừ committed offset |
-| consumer_group_stable_lag_offsets | LSO trừ committed offset |
-| offset_out_of_range | Committed offset nằm trước log start hoặc sau log end |
-| admin_api_request_latency | Thời gian các Admin API request hoàn tất |
-| admin_api_error_count | Timeout, authorization và lỗi broker |
+| `consumer_group_state` | Group state such as `STABLE`, `EMPTY`, or rebalancing |
+| `consumer_group_members` | Current member count |
+| `consumer_group_partition_count` | Number of assigned partitions |
+| `committed_offset` | Committed offset per group/topic/partition |
+| `log_start_offset` | Earliest retained offset |
+| `log_end_offset` | LEO under `READ_UNCOMMITTED` |
+| `last_stable_offset` | LSO under `READ_COMMITTED` |
+| `consumer_group_lag_offsets` | LEO minus committed offset |
+| `consumer_group_stable_lag_offsets` | LSO minus committed offset |
+| `offset_out_of_range` | Committed offset before log start or after log end |
+| `admin_api_request_latency` | Completion time of Admin API requests |
+| `admin_api_error_count` | Timeouts, authorization errors, and broker errors |
 
-Đặt cảnh báo theo cả giá trị lag và thời gian lag kéo dài. Ví dụ một group có lag 10.000 offsets nhưng đang giảm nhanh có thể ít nghiêm trọng hơn group có lag 500 offsets nhưng tăng liên tục trong nhiều giờ. Kết hợp lag với throughput, processing latency và thời điểm commit cuối cùng để xác định tình trạng thực.
+Alert on both lag magnitude and lag duration. For example, a group with 10,000 offsets of lag that is draining rapidly may be less severe than a group with 500 offsets of lag growing steadily for hours. Combine lag with throughput, processing latency, and last commit timestamp to assess true health.
 
-## 19. Lỗi thường gặp
+## 19. Common issues
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| listConsumerGroups trả rỗng | Cluster không có group hoặc principal không đủ quyền | Kiểm tra bootstrap server, ACL và group thực tế |
-| describe group thất bại sau khi list | Group vừa bị xóa hoặc coordinator thay đổi | Retry có backoff và ghi nhận group đã biến mất |
-| Không có committed offset | Group chưa commit lần nào hoặc partition mới được assign | Hiển thị NO_COMMITTED_OFFSET, kiểm tra auto.offset.reset |
-| Lag âm | Committed offset lớn hơn LEO hoặc snapshot không đồng nhất | Giữ nguyên số liệu, lấy mẫu lại và điều tra truncation/reset |
-| Lag rất lớn sau retention | Committed offset nằm trước log start | Cảnh báo dữ liệu đã hết retention và kiểm tra reset policy |
-| LEO lag cao nhưng LSO lag thấp | Có transaction đang mở | Kiểm tra transaction duration, producer và transaction coordinator |
-| Lag không giảm dù member STABLE | Consumer xử lý chậm, lỗi liên tục hoặc commit quá thưa | Xem processing latency, retry/DLT và commit interval |
-| CLI và Admin API lệch nhẹ | Hai công cụ lấy mẫu ở thời điểm khác nhau | Lấy snapshot gần nhau và so sánh cùng isolation level |
-| Timeout khi đọc offsets nhiều partition | Request lớn, broker chậm hoặc network lỗi | Chia batch partition, tăng timeout có giới hạn và theo dõi broker |
+| `listConsumerGroups` returns empty | Cluster has no groups or principal lacks permission | Check bootstrap servers, ACLs, and actual groups |
+| Describing group fails after listing | Group was just deleted or coordinator changed | Retry with backoff and record that the group disappeared |
+| No committed offset | Group has never committed or partition was newly assigned | Display `NO_COMMITTED_OFFSET`, check `auto.offset.reset` |
+| Negative lag | Committed offset greater than LEO or inconsistent snapshot | Preserve values, re-sample, and investigate truncation/reset |
+| Huge lag after retention | Committed offset fell behind log start | Alert on retention expiration and check reset policy |
+| High LEO lag but low LSO lag | Open transaction exists | Check transaction duration, producer, and transaction coordinator |
+| Lag does not drop despite `STABLE` members | Slow consumer processing, continuous errors, or infrequent commits | Inspect processing latency, retry/DLT, and commit interval |
+| Slight mismatch between CLI and Admin API | Two tools sampled at different times | Sample closely together and compare using the same isolation level |
+| Timeout reading offsets across many partitions | Large request, slow broker, or network error | Batch partitions, set bounded higher timeouts, and monitor brokers |
 
-## 20. Lab: xây dựng báo cáo consumer group lag
+## 20. Lab: building a consumer group lag report
 
-Thực hiện các bước:
+Perform the following steps:
 
-1. Tạo topic orders với ba partition.
-2. Khởi động consumer group order-service và đọc một số record.
-3. Commit offset theo batch để quan sát committed offset khác consumer position.
-4. Chạy ConsumerGroupLagReporter; ghi lại group state, member, assignment và lag từng partition.
-5. Dừng toàn bộ consumer; xác nhận group chuyển sang EMPTY nhưng committed offsets vẫn tồn tại và lag tiếp tục được tính.
-6. Gửi thêm record khi consumer đã dừng; quan sát LEO tăng trong khi committed offset giữ nguyên.
-7. Bật một transaction producer và để transaction mở trong lab; so sánh LEO với LSO và hai loại lag.
-8. Tạo group mới chưa có committed offset; xác nhận công cụ hiển thị NO_COMMITTED_OFFSET.
-9. Dùng retention ngắn trong topic lab để tạo tình huống committed offset nằm trước log start; quan sát cảnh báo.
-10. Đối chiếu kết quả Java với kafka-consumer-groups.sh --describe.
+1. Create topic `orders` with three partitions.
+2. Start consumer group `order-service` and read several records.
+3. Commit offsets in batches to observe how committed offsets differ from consumer position.
+4. Run `ConsumerGroupLagReporter`; record group state, members, assignments, and per-partition lag.
+5. Stop all consumers; confirm the group transitions to `EMPTY` while committed offsets persist and lag continues to be computed.
+6. Produce additional records while consumers are stopped; observe LEO increasing while committed offsets remain unchanged.
+7. Start a transactional producer and leave a transaction open in the lab; compare LEO against LSO and the two lag figures.
+8. Create a new group with no committed offsets; confirm the tool reports `NO_COMMITTED_OFFSET`.
+9. Use a short retention in a lab topic to reproduce a committed offset behind log start; observe the alert.
+10. Cross-check Java output with `kafka-consumer-groups.sh --describe`.
 
-Không thử retention hoặc reset offset trên topic production. Các thao tác này chỉ dành cho topic lab có dữ liệu có thể tạo lại.
+Do not test short retention or offset resets on production topics. These actions are only for lab topics whose data can be regenerated.
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion criteria
 
-- Dùng AdminClient.listConsumerGroups để liệt kê group.
-- Dùng describeConsumerGroups để đọc state, member và assignment.
-- Dùng listConsumerGroupOffsets để lấy committed offset theo partition.
-- Dùng listOffsets để lấy log start, LEO và LSO.
-- Tính được LEO lag và phân biệt với LSO lag.
-- Giải thích committed offset khác consumer position.
-- Xử lý group EMPTY, partition chưa có committed offset và offset out-of-range.
-- Hiểu offset distance không nhất thiết bằng số record còn tồn tại.
-- Biết quyền ACL và giới hạn snapshot của Admin API.
-- Đối chiếu được kết quả với Kafka CLI.
+- List groups using `AdminClient.listConsumerGroups`.
+- Read state, members, and assignments using `describeConsumerGroups`.
+- Fetch per-partition committed offsets using `listConsumerGroupOffsets`.
+- Fetch log start, LEO, and LSO using `listOffsets`.
+- Compute LEO lag and distinguish it from LSO lag.
+- Explain how committed offsets differ from consumer position.
+- Handle `EMPTY` groups, partitions without committed offsets, and out-of-range offsets.
+- Understand why offset distance does not necessarily equal remaining record count.
+- Know ACL requirements and snapshot limitations of the Admin API.
+- Cross-check results with the Kafka CLI.
 
-## 22. Ghi nhớ
+## 22. Key takeaways
 
-| API/khái niệm | Vai trò |
+| API / concept | Role |
 |---|---|
-| listConsumerGroups | Liệt kê group |
-| describeConsumerGroups | Đọc state và member assignment |
-| listConsumerGroupOffsets | Đọc committed offset |
-| listOffsets(earliest) | Lấy log start offset |
-| listOffsets(latest, READ_UNCOMMITTED) | Lấy LEO |
-| listOffsets(latest, READ_COMMITTED) | Lấy LSO |
-| LEO - committed | Committed-offset lag theo offset distance |
-| LSO - committed | Khoảng cách đến ranh giới read_committed |
-| Consumer position | Vị trí trong client, Admin API không đọc trực tiếp được |
+| `listConsumerGroups` | List groups |
+| `describeConsumerGroups` | Read state and member assignments |
+| `listConsumerGroupOffsets` | Read committed offsets |
+| `listOffsets(earliest)` | Fetch log start offset |
+| `listOffsets(latest, READ_UNCOMMITTED)` | Fetch LEO |
+| `listOffsets(latest, READ_COMMITTED)` | Fetch LSO |
+| `LEO - committed` | Committed-offset lag in offset distance |
+| `LSO - committed` | Distance to the `read_committed` boundary |
+| Consumer position | Client-side position, not directly readable by the Admin API |
 
-Admin API giúp xây dựng công cụ quan sát consumer group mà không cần tham gia group hoặc thay đổi offset. Hãy đọc committed offset, log start, LEO và LSO theo từng partition; phân biệt offset distance với số record thực tế, và xem group state cùng thời điểm lấy mẫu trước khi kết luận service đang bị lag.
+The Admin API enables building consumer group observability tools without joining groups or modifying offsets. Read committed offsets, log start, LEO, and LSO per partition; distinguish offset distance from actual record count; and inspect group state together with sampling timestamps before concluding a service is lagging.

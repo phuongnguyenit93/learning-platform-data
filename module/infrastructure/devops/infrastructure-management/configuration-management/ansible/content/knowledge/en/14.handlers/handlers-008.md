@@ -1,33 +1,33 @@
-# Đánh giá force_handlers và ảnh hưởng khi play gặp lỗi
+# Evaluating force_handlers and Impact When a Play Encounters Failures
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Ansible, handler thường dùng để reload hoặc restart dịch vụ sau khi một task thay đổi cấu hình. Cơ chế này tránh khởi động lại dịch vụ khi file không đổi. Tuy nhiên, handler mặc định chỉ chạy ở thời điểm flush thích hợp (thường cuối play), và một host đã rơi vào trạng thái failed có thể không chạy những handler đang chờ. Điều này tạo ra tình huống: file cấu hình đã thay đổi nhưng dịch vụ vẫn chạy với cấu hình cũ.
+In Ansible, handlers are commonly used to reload or restart services after a task updates configuration. This avoids restarting a service when files have not changed. However, handlers normally execute only at an appropriate flush point (usually the end of the play), and a host that has entered a failed state may skip pending handlers. This creates a situation where the configuration file has changed on disk, yet the service keeps running with the old configuration.
 
-Tùy chọn **`force_handlers`** thay đổi cách Ansible xử lý hàng đợi handler khi task trên host gặp lỗi. Khi bật, Ansible cố gắng chạy các handler đã được notify ngay cả khi host đã bị đánh dấu failed do một task khác. Đây là công cụ hữu ích khi cần hoàn tất reload/restart sau một thay đổi thành công; đồng thời nó có thể khiến hệ thống tiếp tục thực hiện hành động dù play vừa phát hiện sự cố.
+The **`force_handlers`** option changes how Ansible processes the handler queue when a task on a host fails. When enabled, Ansible attempts to run notified handlers even if the host has been marked failed due to another task. This is helpful when a reload/restart must complete after a successful change; at the same time, it can cause the system to continue performing actions even though the play just encountered a failure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vòng đời handler: notify, queue, chạy một lần theo host và thời điểm flush.
-- Phân biệt hành vi mặc định với `force_handlers: true`, cấu hình mặc định và tùy chọn CLI.
-- Xác định trường hợp handler vẫn không thể chạy, đặc biệt khi host unreachable hoặc chính handler thất bại.
-- Phân tích ảnh hưởng của `ignore_errors`, `rescue`, `any_errors_fatal`, `max_fail_percentage`, `serial` và `meta: flush_handlers`.
-- Thiết kế playbook có validate, handler, health check và phương án khôi phục.
+- Describe the handler lifecycle: notify, queue, single execution per host, and flush timing.
+- Distinguish default behavior from `force_handlers: true`, default configuration settings, and CLI flags.
+- Identify cases where handlers still cannot run, especially when a host is unreachable or the handler itself fails.
+- Analyze the effects of `ignore_errors`, `rescue`, `any_errors_fatal`, `max_fail_percentage`, `serial`, and `meta: flush_handlers`.
+- Design playbooks with validation, handlers, health checks, and recovery plans.
 
-## 1. Handler hoạt động như thế nào?
+## 1. How do handlers work?
 
-Handler là một task đặc biệt được kích hoạt bằng từ khóa `notify`. Nó không chạy chỉ vì xuất hiện trong phần handlers; nó được đưa vào hàng đợi khi một task báo trạng thái **changed** và notify tên handler tương ứng.
+A handler is a special task triggered via the `notify` keyword. It does not run simply because it appears in the handlers section; it is queued when a task reports **changed** and notifies the corresponding handler name.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Cập nhật cấu hình ứng dụng
+- name: Update application configuration
   hosts: app
   become: true
 
   tasks:
-    - name: Đưa cấu hình mới lên máy
+    - name: Deploy new configuration to host
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/example/app.conf
@@ -43,148 +43,148 @@ Ví dụ:
         state: reloaded
 ```
 
-Luồng xử lý:
+Execution flow:
 
 ```text
-Task template chạy trên host
+Template task runs on host
         |
-        | File thực sự thay đổi?
+        | Did file actually change?
         +----------------------+
-        | Có                  | Không
+        | Yes                  | No
         v                     v
-notify handler          không notify
+notify handler          do not notify
         |
         v
-handler vào hàng đợi theo host
+handler queued per host
         |
-        | tới thời điểm flush
+        | reach flush point
         v
-Ansible chạy handler đã được notify
+Ansible runs notified handler
 ```
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- Handler chỉ được notify khi task báo **changed**. Nếu template có nội dung giống file đích và module trả `ok`, nó không được notify từ lần chạy đó.
-- Handler được gom theo host. Cùng một handler được notify nhiều lần trong play thường chỉ chạy một lần ở lần flush tương ứng.
-- Handler chạy theo thứ tự khai báo trong phần handlers, không theo thứ tự task notify chúng.
-- Handler thường chạy cuối play; có thể gọi hàng đợi hiện tại bằng `ansible.builtin.meta: flush_handlers`.
-- Với `listen`, nhiều handler có thể lắng nghe chung một topic; chúng vẫn tuân theo cơ chế hàng đợi và thứ tự handler.
+- A handler is notified only when the task reports **changed**. If the template matches the destination file and the module returns `ok`, it is not notified from that run.
+- Handlers are grouped per host. Notifying the same handler multiple times in a play normally runs it once during the corresponding flush.
+- Handlers execute in declaration order inside the handlers section, not in the order tasks notified them.
+- Handlers typically run at the end of the play; the current queue can be triggered early with `ansible.builtin.meta: flush_handlers`.
+- With `listen`, multiple handlers can subscribe to one topic; they still follow the queue mechanism and handler ordering.
 
-Handler tránh reload dư thừa, nhưng tạo khoảng thời gian giữa lúc file được thay thế và lúc dịch vụ nhận cấu hình mới. Nếu một task khác thất bại trong khoảng thời gian này, cần hiểu hành vi mặc định và `force_handlers`.
+Handlers avoid redundant reloads, but introduce a window between when a file is replaced and when the service loads the new configuration. If another task fails during this window, you must understand both default behavior and `force_handlers`.
 
-## 2. Hành vi mặc định khi một host gặp lỗi
+## 2. Default behavior when a host encounters a failure
 
-Mặc định, nếu một task thất bại và lỗi không được xử lý, host thường chuyển sang trạng thái failed. Các handler đang chờ trên host đó thường bị bỏ qua. Các host khác vẫn có thể tiếp tục tùy chiến lược và chính sách dừng lỗi.
+By default, if a task fails and the error is unhandled, the host transitions to a failed state. Pending handlers on that host are usually skipped. Other hosts may continue depending on the strategy and error-stop policy.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Quan sát handler bị bỏ qua khi host failed
+- name: Observe handler skipped when host fails
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Thay đổi file cấu hình giả lập
+    - name: Modify simulated configuration file
       ansible.builtin.copy:
         content: "mode=updated\n"
         dest: /tmp/handler-lab.conf
         mode: "0600"
       notify: Restart lab service
 
-    - name: Mô phỏng lỗi sau notification
+    - name: Simulate failure after notification
       ansible.builtin.command: /usr/bin/false
 
   handlers:
     - name: Restart lab service
       ansible.builtin.debug:
-        msg: "Handler được gọi để mô phỏng reload"
+        msg: "Handler called to simulate reload"
 ```
 
-Giải thích:
+Explanation:
 
-1. Nếu `copy` thực sự tạo hoặc thay đổi file, handler được notify.
-2. Task `command: /usr/bin/false` trả mã thoát khác 0, khiến host failed nếu lỗi không được xử lý.
-3. Khi tới thời điểm chạy handler, handler đang chờ trên host failed bị bỏ qua theo hành vi mặc định.
-4. Trong thực tế, file có thể đã thay đổi nhưng service chưa reload, làm trạng thái file và runtime không nhất quán.
+1. If `copy` actually creates or modifies the file, the handler is notified.
+2. The `command: /usr/bin/false` task returns a non-zero exit code, marking the host failed if the error is unhandled.
+3. When handler execution time arrives, pending handlers on the failed host are skipped under default behavior.
+4. In practice, the file may already have changed while the service has not reloaded, leaving file state and runtime inconsistent.
 
-Không chạy ví dụ cố tình thất bại này trên host sản xuất. Có thể chuyển play sang localhost, kết nối local và dùng file lab để quan sát an toàn.
+Do not run this intentional-failure example on production hosts. You can switch the play to localhost with a local connection and a lab file to observe safely.
 
-## 3. Bật force_handlers
+## 3. Enabling force_handlers
 
-Có ba cách cấu hình phổ biến.
+There are three common configuration methods.
 
-### Cấp play
+### Play level
 
 ```yaml
 ---
-- name: Buộc xử lý handler đã notify trong play này
+- name: Force execution of notified handlers in this play
   hosts: app
   force_handlers: true
   gather_facts: false
 
   tasks:
-    - name: Thay đổi file cấu hình
+    - name: Modify configuration file
       ansible.builtin.copy:
         content: "mode=updated\n"
         dest: /tmp/handler-lab.conf
         mode: "0600"
       notify: Restart lab service
 
-    - name: Mô phỏng lỗi sau notification
+    - name: Simulate failure after notification
       ansible.builtin.command: /usr/bin/false
 
   handlers:
     - name: Restart lab service
       ansible.builtin.debug:
-        msg: "Handler được thực hiện dù host đã failed"
+        msg: "Handler executed even though host failed"
 ```
 
-`force_handlers: true` áp dụng cho play này. Khi Ansible tới thời điểm flush, nó cố chạy các handler đã notify dù host đã failed do một task khác.
+`force_handlers: true` applies to this play. When Ansible reaches the flush point, it attempts to run notified handlers even if the host failed due to another task.
 
-### Cấu hình mặc định trong ansible.cfg
+### Default setting in ansible.cfg
 
 ```ini
 [defaults]
 force_handlers = True
 ```
 
-Cấu hình này có phạm vi rộng hơn: các play dùng file cấu hình đó có thể chịu tác động. Chỉ bật toàn cục nếu nhóm đã hiểu hậu quả và muốn chính sách nhất quán.
+This setting has a broader scope: plays using that configuration file will be affected. Enable it globally only if the team understands the consequences and wants a uniform policy.
 
-### Tùy chọn dòng lệnh
+### Command-line option
 
-Có thể bật trong một lượt chạy:
+It can be enabled for a single run:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --force-handlers
 ```
 
-Tùy chọn CLI hữu ích khi thử một playbook mà không sửa file cấu hình. Khi vận hành, hãy ghi nhận force handler được bật từ play, cấu hình hay dòng lệnh; đừng phụ thuộc cấu hình trên máy cá nhân mà pipeline CI không có.
+The CLI flag is useful when testing a playbook without editing configuration files. In operations, document whether `force_handlers` is enabled via play, config file, or CLI; do not rely on a personal workstation config that your CI pipeline lacks.
 
-### So sánh hành vi
+### Behavior comparison
 
-| Tình huống | Mặc định | Khi `force_handlers` bật |
+| Scenario | Default | With `force_handlers` enabled |
 | --- | --- | --- |
-| Task đã notify, không có task lỗi | Handler chạy ở thời điểm flush | Hành vi tương tự |
-| Task đã notify, task sau trên cùng host thất bại | Handler có thể bị bỏ qua | Ansible cố chạy handler đã notify |
-| Task không notify vì không changed | Không có handler trong hàng đợi | Vẫn không có handler để ép chạy |
-| Host unreachable | Không thể chạy handler | Vẫn không thể chạy handler trên host unreachable |
-| Chính handler thất bại | Handler báo lỗi | Vẫn là lỗi; force không làm handler thành công |
-| Task thay đổi cấu hình thất bại trước khi ghi | Không có notification thành công | Không có handler để ép chạy |
+| Task notified, no task failed | Handler runs at flush point | Similar behavior |
+| Task notified, later task on same host fails | Handler may be skipped | Ansible attempts to run notified handler |
+| Task did not notify because unchanged | No handler in queue | Still no handler to force |
+| Host unreachable | Cannot run handler | Still cannot run handler on unreachable host |
+| Handler itself fails | Handler reports error | Still an error; force does not make a failing handler succeed |
+| Configuration task failed before writing | No successful notification | No handler to force |
 
-**Force không có nghĩa là bỏ qua mọi lỗi.** Nó tác động tới việc có bỏ qua handler đã notify vì host failed hay không. Nó không sửa lỗi kết nối, không tạo notification chưa từng tồn tại và không làm một handler lỗi trở nên thành công.
+**Force does not mean ignoring all errors.** It affects whether notified handlers are skipped due to a failed host. It does not fix connectivity errors, create notifications that never occurred, or turn a failing handler into a success.
 
-## 4. Các ngoại lệ quan trọng
+## 4. Important exceptions
 
-### Host unreachable
+### Unreachable hosts
 
-Khi connection plugin không thể liên lạc với host, Ansible không có đường thực thi task trên host đó. `force_handlers` không biến một host mất kết nối thành host có thể chạy lệnh. Dù handler đã được notify trước đó, Ansible cũng không thể thực thi handler khi host vẫn unreachable.
+When the connection plugin cannot reach a host, Ansible has no path to execute tasks on that host. `force_handlers` cannot turn a disconnected host into one capable of running commands. Even if a handler was notified earlier, Ansible cannot execute the handler while the host remains unreachable.
 
-Ví dụ, file đã được cập nhật nhưng ngay sau đó SSH mất kết nối. Handler restart không thể chạy từ controller. Cần khôi phục kết nối, xác minh trạng thái máy và thiết kế bước chạy lại/khôi phục phù hợp. Không báo rằng force đã bảo đảm reload.
+For example, a file was updated and immediately afterward SSH dropped. The restart handler cannot run from the controller. You must restore connectivity, verify machine state, and design an appropriate re-run/recovery step. Never claim that forcing guaranteed a reload.
 
-### Handler thất bại
+### Handler failure
 
-Nếu handler được chạy nhưng lệnh reload/restart trả lỗi, host vẫn có trạng thái lỗi và Ansible báo handler task thất bại. `force_handlers` không bỏ qua lỗi trong chính handler.
+If a handler runs and the reload/restart command returns an error, the host remains in a failed state and Ansible reports the handler task as failed. `force_handlers` does not ignore errors within the handler itself.
 
 ```yaml
 handlers:
@@ -194,65 +194,65 @@ handlers:
       state: reloaded
 ```
 
-Nếu service không tồn tại, cấu hình không hợp lệ hoặc quyền nâng cấp không đủ, handler thất bại như task thông thường. Hãy chẩn đoán nguyên nhân và thực hiện quy trình khôi phục. Không thêm `ignore_errors: true` cho handler chỉ để play recap trông thành công.
+If the service does not exist, configuration is invalid, or privilege escalation is insufficient, the handler fails like a regular task. Diagnose the root cause and follow recovery procedures. Do not add `ignore_errors: true` to a handler just to make the play recap look green.
 
-## 5. Thực hành localhost: so sánh mặc định và force_handlers
+## 5. Localhost practice: comparing default and force_handlers
 
-Bài lab sử dụng file trong thư mục project và handler `debug`; không cần SSH hoặc restart dịch vụ thật. Tạo `handler-default.yml`:
+This lab uses a file inside the project directory and a `debug` handler; no SSH or real service restarts are needed. Create `handler-default.yml`:
 
 ```yaml
 ---
-- name: Mô phỏng handler mặc định khi host thất bại
+- name: Simulate default handler behavior on host failure
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
   force_handlers: false
 
   tasks:
-    - name: Tạo hoặc cập nhật file lab
+    - name: Create or update lab file
       ansible.builtin.copy:
         content: "version=2\n"
         dest: "{{ playbook_dir }}/handler-lab.conf"
         mode: "0600"
       notify: Report handler execution
 
-    - name: Mô phỏng lỗi sau notification
+    - name: Simulate failure after notification
       ansible.builtin.command: /usr/bin/false
 
   handlers:
     - name: Report handler execution
       ansible.builtin.debug:
-        msg: "Handler đã chạy"
+        msg: "Handler executed"
 ```
 
-Tạo `handler-force.yml` với cùng nội dung nhưng đặt `force_handlers: true`:
+Create `handler-force.yml` with the same content but set `force_handlers: true`:
 
 ```yaml
 ---
-- name: Mô phỏng handler khi force_handlers được bật
+- name: Simulate handler behavior when force_handlers is enabled
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
   force_handlers: true
 
   tasks:
-    - name: Tạo hoặc cập nhật file lab
+    - name: Create or update lab file
       ansible.builtin.copy:
         content: "version=2\n"
         dest: "{{ playbook_dir }}/handler-lab.conf"
         mode: "0600"
       notify: Report handler execution
 
-    - name: Mô phỏng lỗi sau notification
+    - name: Simulate failure after notification
       ansible.builtin.command: /usr/bin/false
 
   handlers:
     - name: Report handler execution
       ansible.builtin.debug:
-        msg: "Handler đã chạy nhờ force_handlers"
+        msg: "Handler executed thanks to force_handlers"
 ```
 
-Chạy từng file trên hệ Linux/macOS/WSL có `/usr/bin/false`:
+Run each file on Linux/macOS/WSL with `/usr/bin/false`:
 
 ```bash
 ansible-playbook handler-default.yml --syntax-check
@@ -262,113 +262,113 @@ ansible-playbook handler-force.yml --syntax-check
 ansible-playbook handler-force.yml
 ```
 
-Kết quả dự kiến khi file lab thực sự được tạo/cập nhật:
+Expected results when the lab file is actually created/updated:
 
-- Với `handler-default.yml`, task copy báo changed, notify handler; task `false` làm host failed; handler thường bị bỏ qua.
-- Với `handler-force.yml`, task copy báo changed và notify handler; task `false` vẫn làm host failed, nhưng handler debug được gọi khi flush hàng đợi.
-- Cả hai lượt chạy vẫn có thể kết thúc failed do task mô phỏng lỗi. Handler chạy không xóa lỗi trước đó và không biến play thành thành công.
+- With `handler-default.yml`, the `copy` task reports `changed` and notifies the handler; the `false` task fails the host; the handler is skipped.
+- With `handler-force.yml`, the `copy` task reports `changed` and notifies the handler; the `false` task still fails the host, but the `debug` handler is called when flushing the queue.
+- Both runs still end as failed due to the simulated failure task. Running the handler does not erase the prior failure or turn the play into a success.
 
-**Lưu ý khi chạy lại:** nếu file đã chứa đúng `version=2`, copy có thể trả `ok` thay vì `changed`, do đó không notify handler. Hãy xóa file lab trước lần chạy thử mới hoặc đổi version để đảm bảo notification phát sinh.
+**Note on re-running:** if the file already contains `version=2`, `copy` may return `ok` instead of `changed`, thereby not notifying the handler. Delete the lab file before a new test run or change the version to ensure a notification occurs.
 
-Nếu hệ điều hành không có `/usr/bin/false`, thay bằng lệnh trả mã thoát khác 0 phù hợp. Chỉ dùng dữ liệu lab, không thay lệnh mô phỏng bằng thao tác phá hủy hay gây lỗi trên host thật.
+If the OS lacks `/usr/bin/false`, replace it with a suitable command returning a non-zero exit code. Use lab data only; never replace the simulation command with destructive or error-inducing operations on real hosts.
 
-## 6. Ảnh hưởng của ignore_errors, rescue và failed state
+## 6. Effects of ignore_errors, rescue, and failed state
 
-Không phải mọi task báo lỗi đều dẫn tới trạng thái host failed theo cùng cách. Cách xử lý lỗi quyết định Ansible có tiếp tục và handler được chạy như thế nào.
+Not every failing task leads to a failed host state in the same way. Error handling determines whether Ansible continues and how handlers execute.
 
 ### ignore_errors
 
-Với `ignore_errors: true`, task thất bại được bỏ qua; host không bị loại khỏi luồng chạy chỉ vì lỗi đó. Các handler đã notify có thể vẫn chạy theo hành vi bình thường.
+With `ignore_errors: true`, a failed task is ignored; the host is not dropped from execution solely because of that error. Notified handlers can still run according to normal behavior.
 
 ```yaml
-- name: Lỗi được bỏ qua có chủ đích trong lab
+- name: Intentionally ignored error in lab
   ansible.builtin.command: /usr/bin/false
   ignore_errors: true
 ```
 
-Đây không phải cách xử lý phù hợp cho lỗi triển khai quan trọng. Chỉ dùng khi lỗi đã được dự kiến và có bước kiểm tra tiếp theo. Bỏ qua lỗi validate hoặc reload có thể để hệ thống ở trạng thái không nhất quán.
+This is not an appropriate way to handle critical deployment failures. Use it only when an error is expected and followed by checks. Ignoring validation or reload errors can leave the system in an inconsistent state.
 
 ### block/rescue
 
-Nếu task trong `block` thất bại và phần `rescue` chạy thành công, Ansible coi lỗi đã được xử lý để tiếp tục luồng play. Điều này khác với ép handler chạy trên host vẫn failed.
+If a task inside `block` fails and the `rescue` section succeeds, Ansible treats the error as handled so play execution continues. This differs from forcing handlers to run on a host that remains failed.
 
 ```yaml
-- name: Thay đổi cấu hình có nhánh xử lý lỗi
+- name: Configuration change with error-handling branch
   block:
-    - name: Kiểm tra cấu hình trước
+    - name: Validate configuration first
       ansible.builtin.command: /usr/local/bin/check-app-config
       changed_when: false
 
-    - name: Công việc tiếp theo
+    - name: Subsequent work
       ansible.builtin.debug:
-        msg: "Candidate đã qua kiểm tra"
+        msg: "Candidate passed validation"
   rescue:
-    - name: Ghi nhận lỗi để điều tra
+    - name: Record error for investigation
       ansible.builtin.debug:
-        msg: "Kiểm tra thất bại, cần dừng và khôi phục"
+        msg: "Check failed, need to stop and restore"
 ```
 
-Ví dụ chỉ minh họa cấu trúc; task debug không tự khôi phục file. Trong triển khai thật, rescue cần hành động cụ thể đã kiểm thử và không được che giấu trạng thái nguy hiểm.
+This example only illustrates structure; a `debug` task does not restore files. In real deployments, `rescue` needs concrete, tested actions and must not mask dangerous states.
 
-Nếu handler đã được notify trước block và rescue khôi phục cấu hình cũ, hãy đánh giá có nên reload cấu hình cũ hay không. Handler đang chờ có thể nạp cấu hình mới không mong muốn nếu không được thiết kế lại. Force handlers không thay thế trình tự rollback.
+If a handler was notified before a block and `rescue` restores the old configuration, evaluate whether the old configuration should be reloaded. Pending handlers might load unintended new configuration if not redesigned. `force_handlers` is no substitute for a rollback sequence.
 
-## 7. Thời điểm chạy handler và meta: flush_handlers
+## 7. Handler execution timing and meta: flush_handlers
 
-Handler thường chạy ở cuối play. Nếu cần reload dịch vụ ngay sau một nhóm task, có thể gọi:
+Handlers typically run at the end of the play. If you need a service reloaded right after a group of tasks, call:
 
 ```yaml
-- name: Chạy ngay các handler đã notify
+- name: Run notified handlers immediately
   ansible.builtin.meta: flush_handlers
 ```
 
-Ví dụ:
+Example:
 
 ```yaml
 tasks:
-  - name: Đưa file cấu hình lên máy
+  - name: Deploy configuration file to host
     ansible.builtin.template:
       src: templates/app.conf.j2
       dest: /etc/example/app.conf
     notify: Reload example app
 
-  - name: Flush handler đang chờ
+  - name: Flush pending handlers
     ansible.builtin.meta: flush_handlers
 
-  - name: Kiểm tra dịch vụ sau reload
+  - name: Check service after reload
     ansible.builtin.service_facts:
 ```
 
-Khi `flush_handlers` được gọi, các handler đang chờ ở thời điểm đó chạy. Handler được notify sau lần flush sẽ chờ tới lần flush tiếp theo hoặc cuối play.
+When `flush_handlers` is called, handlers pending at that moment execute. Handlers notified after the flush wait until the next flush or the end of the play.
 
-`flush_handlers` không tự bật `force_handlers`. Nếu host đã failed trước khi flush, quy tắc handler mặc định vẫn cần được xem xét. Nếu cần force, hãy cấu hình ở play hoặc lượt chạy phù hợp.
+`flush_handlers` does not automatically enable `force_handlers`. If a host already failed before the flush, default handler rules still apply. If forcing is needed, configure it on the play or run appropriately.
 
-Thứ tự là một phần của thiết kế. Nếu task sau reload có thể làm play fail, flush trước task đó giúp áp dụng cấu hình sớm hơn. Nhưng nếu health check sau reload thất bại, play vẫn báo lỗi; handler không tự hoàn tác reload.
+Order is part of the design. If a post-reload task could fail the play, flushing before that task ensures the configuration is applied earlier. However, if a post-reload health check fails, the play still reports an error; the handler does not undo the reload.
 
-## 8. Ảnh hưởng với serial, any_errors_fatal và max_fail_percentage
+## 8. Interaction with serial, any_errors_fatal, and max_fail_percentage
 
-Trong play nhiều host, `force_handlers` áp dụng cho handler đã notify trên những host tương ứng. Các chiến lược điều phối lỗi quyết định play còn tiếp tục tới đâu.
+In multi-host plays, `force_handlers` applies to notified handlers on the respective hosts. Failure orchestration strategies determine how far the play continues.
 
 ### serial
 
-`serial` chia danh sách host thành từng batch. Ví dụ `serial: 2` với cụm 10 host sẽ xử lý từng nhóm 2 host. Handler được xử lý ở cuối batch theo luồng thực thi của play trước khi chuyển batch tiếp theo.
+`serial` splits the host list into batches. For example, `serial: 2` on a 10-host cluster processes groups of 2 hosts at a time. Handlers are processed at the end of each batch in play execution order before moving to the next batch.
 
 ```yaml
 ---
-- name: Triển khai theo từng lô
+- name: Batched deployment
   hosts: web
   serial: 2
   force_handlers: true
   become: true
 
   tasks:
-    - name: Cập nhật cấu hình
+    - name: Update configuration
       ansible.builtin.template:
         src: templates/web.conf.j2
         dest: /etc/example/web.conf
         validate: "/usr/local/bin/check-web-config %s"
       notify: Reload web
 
-    - name: Kiểm tra bước tiền triển khai
+    - name: Check pre-deployment prerequisites
       ansible.builtin.command: /usr/local/bin/check-deployment-prerequisites
       changed_when: false
 
@@ -379,36 +379,36 @@ Trong play nhiều host, `force_handlers` áp dụng cho handler đã notify tr�
         state: reloaded
 ```
 
-Nếu host trong batch fail sau khi đã notify, force có thể cố chạy handler trên host đó nếu host vẫn truy cập được. Các host khác/batch sau chịu ảnh hưởng của chiến lược và chính sách dừng lỗi. Không suy rằng một lỗi luôn dừng ngay toàn bộ inventory: mặc định Ansible thường tiếp tục trên host còn lại trừ khi có cấu hình khác.
+If a host in a batch fails after notifying, forcing can attempt to run handlers on that host if it remains reachable. Other hosts and later batches are governed by the execution strategy and stop-on-error policy. Do not assume one error always stops the entire inventory immediately: by default, Ansible generally continues on remaining hosts unless configured otherwise.
 
 ### any_errors_fatal
 
-`any_errors_fatal: true` khiến lỗi chưa được xử lý trên một host có thể dừng play cho tất cả host đang thực hiện sau khi hoàn tất task gây lỗi trong batch/chiến lược tương ứng.
+`any_errors_fatal: true` causes an unhandled error on one host to stop the play for all active hosts after the failing task finishes within the corresponding batch/strategy.
 
-Nó kiểm soát phạm vi dừng play, không thay thế `force_handlers`. Khi phối hợp cả hai, cần hiểu Ansible vẫn có thể chạy handler đã notify trên host có thể truy cập theo force policy, trong khi các host khác không tiếp tục task sau đó.
+It controls play-stopping scope, not `force_handlers`. When combining both, understand that Ansible can still run already-notified handlers on reachable hosts under the force policy, while other hosts do not proceed to subsequent tasks.
 
 ### max_fail_percentage
 
-`max_fail_percentage` đặt ngưỡng phần trăm host thất bại trong một batch trước khi Ansible dừng play. Giá trị tính theo batch và chiến lược thực thi; phải kiểm thử với số host thực tế. Nó không tự quyết định handler nào chạy.
+`max_fail_percentage` sets a percentage threshold of failed hosts in a batch before Ansible aborts the play. The calculation depends on batch size and execution strategy; test it against real host counts. It does not determine which handlers run.
 
-### Bảng phân biệt
+### Comparison table
 
-| Cơ chế | Kiểm soát điều gì? | Không làm gì? |
+| Mechanism | What does it control? | What does it NOT do? |
 | --- | --- | --- |
-| `force_handlers` | Có cố chạy handler đã notify khi host failed không | Không khôi phục host unreachable; không bỏ qua lỗi handler |
-| `serial` | Chia host thành từng batch | Không rollback batch trước |
-| `any_errors_fatal` | Dừng play trên diện rộng khi có lỗi chưa xử lý | Không tự chọn handler cần chạy |
-| `max_fail_percentage` | Ngưỡng host lỗi trước khi dừng theo batch | Không giới hạn worker và không thay thế health check |
-| `--forks` | Mức song song worker | Không xác định batch rollout |
-| `throttle` | Giới hạn số host đồng thời của một task | Không thay thế handler hoặc rollback |
+| `force_handlers` | Whether to try running notified handlers when a host fails | Does not recover unreachable hosts; does not ignore handler errors |
+| `serial` | Splits hosts into batches | Does not roll back previous batches |
+| `any_errors_fatal` | Stops play broadly on unhandled errors | Does not decide which handlers run |
+| `max_fail_percentage` | Failure threshold before aborting a batch | Does not limit workers and does not replace health checks |
+| `--forks` | Worker parallelism | Does not define rollout batches |
+| `throttle` | Limits concurrent hosts for a single task | Does not replace handlers or rollback |
 
-## 9. Dùng listen và nhiều handler
+## 9. Using listen and multiple handlers
 
-Một task có thể notify theo topic `listen`:
+A task can notify by `listen` topic:
 
 ```yaml
 tasks:
-  - name: Triển khai file cấu hình
+  - name: Deploy configuration file
     ansible.builtin.template:
       src: templates/app.conf.j2
       dest: /etc/example/app.conf
@@ -428,36 +428,36 @@ handlers:
     listen: Apply application configuration
 ```
 
-Một notification tới topic có thể xếp cả hai handler vào hàng đợi trên host. Nếu host sau đó failed và force được bật, Ansible cố chạy các handler đã notify theo quy tắc handler. Có thể có nhiều hành động reload/restart dù task khác vừa lỗi.
+A single topic notification can queue both handlers on the host. If the host later fails and forcing is enabled, Ansible attempts to run the notified handlers per handler rules. Multiple reload/restart actions can happen even though another task just failed.
 
-Không tạo topic quá rộng nếu các dịch vụ có dependency hoặc thứ tự khởi động khác nhau. Chỉ notify handler thật sự cần thiết. Nếu một handler thất bại, các handler tiếp theo và play có thể chịu ảnh hưởng; không giả định force sẽ chạy hết mọi tác vụ bất kể handler trước lỗi.
+Avoid creating overly broad topics if services have dependencies or differing startup orders. Notify only handlers that are genuinely needed. If one handler fails, subsequent handlers and the play can be affected; do not assume forcing runs every single task regardless of an earlier handler failing.
 
-## 10. Thiết kế playbook an toàn khi bật force_handlers
+## 10. Safe playbook design when force_handlers is enabled
 
-Bật force handler hữu ích khi reload là bước bắt buộc để runtime khớp file mới. Nhưng nếu play gặp lỗi liên quan an toàn hoặc dữ liệu, ép reload có thể làm hệ thống nạp cấu hình không mong muốn.
+Enabling `force_handlers` is useful when reload is required to align runtime with updated files. However, if a play fails due to safety or data checks, forcing a reload can cause the system to load unwanted configuration.
 
-Nguyên tắc:
+Principles:
 
-- **Validate trước thay thế:** dùng `template.validate` hoặc công cụ kiểm tra dịch vụ để từ chối file sai.
-- **Notify đúng sự kiện:** chỉ notify khi task thực sự thay đổi cấu hình.
-- **Health check sau reload:** service active chưa bảo đảm ứng dụng khỏe.
-- **Backup và rollback:** backup file cũ, xây dựng và thử nghiệm bước phục hồi; handler không phải rollback.
-- **Giới hạn rollout:** dùng `serial` và canary trước khi mở rộng toàn cụm.
-- **Phân loại lỗi:** lỗi telemetry khác lỗi validate hoặc kiểm tra an toàn; cân nhắc có nên force sau mỗi loại lỗi.
-- **Bảo vệ secret:** không để token/mật khẩu xuất hiện trong output handler hoặc log.
+- **Validate before replacing:** use `template.validate` or a service check tool to reject invalid files.
+- **Notify on true events:** notify only when a task actually changes configuration.
+- **Health check after reload:** an active service does not guarantee a healthy application.
+- **Back up and roll back:** back up old files, build and test recovery steps; handlers are not rollback.
+- **Limit rollout:** use `serial` and canaries before expanding fleet-wide.
+- **Classify errors:** telemetry errors differ from validation or safety check errors; evaluate whether to force after each error category.
+- **Protect secrets:** never expose tokens/passwords in handler output or logs.
 
-Khung ví dụ:
+Example skeleton:
 
 ```yaml
 ---
-- name: Triển khai cấu hình web có kiểm soát
+- name: Controlled web configuration deployment
   hosts: web
   serial: 1
   force_handlers: true
   become: true
 
   tasks:
-    - name: Cập nhật cấu hình đã validate
+    - name: Update validated configuration
       ansible.builtin.template:
         src: templates/web.conf.j2
         dest: /etc/example/web.conf
@@ -468,10 +468,10 @@ Khung ví dụ:
         validate: "/usr/local/bin/check-web-config %s"
       notify: Reload web
 
-    - name: Flush handler trước health check
+    - name: Flush handler before health check
       ansible.builtin.meta: flush_handlers
 
-    - name: Kiểm tra web endpoint
+    - name: Check web endpoint
       ansible.builtin.uri:
         url: http://127.0.0.1/health
         status_code: 200
@@ -487,60 +487,60 @@ Khung ví dụ:
         state: reloaded
 ```
 
-Đây là khung minh họa; thay validator, service và endpoint theo hệ thống. Nếu health check thất bại sau handler, host vẫn failed nhưng reload đã diễn ra. Cần dừng rollout, xem log/backup và chạy quy trình rollback có kiểm soát.
+This is an illustrative skeleton; substitute your system's validator, service, and endpoint. If the health check fails after the handler, the host still fails even though the reload ran. Stop the rollout, inspect logs/backups, and execute a controlled rollback procedure.
 
-## 11. Chẩn đoán sự cố thường gặp
+## 11. Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| File đã đổi nhưng service chưa reload | Host failed sau notification, force chưa bật | Xem task template có changed, notification và trạng thái host |
-| Bật force nhưng handler không chạy | Host unreachable hoặc chưa có notification | Kiểm tra kết nối và result task notify |
-| Handler chạy dù task khác thất bại | Force bật trong play/config/CLI | Xem cấu hình thực tế; đánh giá handler có an toàn sau lỗi đó không |
-| Play vẫn failed dù handler chạy | Lỗi task trước vẫn được ghi nhận | Đọc play recap và lỗi đầu tiên |
-| Handler báo FAILED | Lệnh reload/service/quyền/validator sai | Chẩn đoán riêng handler, service log và cấu hình |
-| Nhiều handler chạy cho một notification | Nhiều handler listen chung topic | Kiểm tra danh sách handler và thứ tự khai báo |
-| Handler chạy sớm | Có `meta: flush_handlers` | Tìm vị trí flush và notifications trước đó |
-| Host unreachable không thể force | Không có kết nối để thực thi lệnh | Khôi phục mạng/SSH rồi xác minh lại |
-| Handler không được gọi khi file không đổi | Module trả ok thay vì changed | Đây là idempotence bình thường; kiểm tra nội dung file |
-| Batch tiếp tục/dừng ngoài dự kiến | `serial`, `any_errors_fatal`, `max_fail_percentage` | Kiểm tra số host/batch và chính sách dừng |
-| Rescue thành công nhưng mong force chạy | Lỗi đã được xử lý, trạng thái host khác giả định | Xem flow block/rescue và notification |
-| Force reload cấu hình sau lỗi không liên quan | Handler đã notify trước lỗi khác | Phân loại lỗi, validate, cân nhắc rollback và thời điểm flush |
+| File changed but service did not reload | Host failed after notification, force not enabled | Check if template reported `changed`, notifications, and host state |
+| Force enabled yet handler did not run | Host unreachable or no notification occurred | Check connectivity and notifying task result |
+| Handler ran despite another task failing | Force enabled via play/config/CLI | Check effective config; evaluate whether handler is safe after that error |
+| Play still failed even though handler ran | Earlier task failure is still recorded | Read play recap and the first failure |
+| Handler reported FAILED | Bad reload/service/permissions/validator command | Diagnose handler specifically, service logs, and configuration |
+| Multiple handlers ran for one notification | Multiple handlers subscribe to the same topic | Inspect handler list and declaration order |
+| Handler ran early | `meta: flush_handlers` is present | Locate flush points and preceding notifications |
+| Unreachable host cannot be forced | No connection to execute commands | Restore network/SSH then re-verify |
+| Handler not invoked when file did not change | Module returned `ok` instead of `changed` | Normal idempotence; verify file content |
+| Batch continued/stopped unexpectedly | `serial`, `any_errors_fatal`, `max_fail_percentage` | Check host/batch counts and stop policies |
+| Rescue succeeded but expected force to run | Error was handled; host state differs from assumption | Inspect `block`/`rescue` flow and notifications |
+| Forced reload of config after unrelated failure | Handler was notified before the other failure | Classify errors, validate, consider rollback and flush timing |
 
-Chuỗi chẩn đoán:
+Diagnostic sequence:
 
 ```text
-1. Task thay đổi có báo changed không?
-2. Task đó có notify đúng tên/topic handler không?
-3. Handler có nằm trong hàng đợi của host đó không?
-4. Host failed hoặc unreachable trước thời điểm flush chưa?
-5. force_handlers có được bật trong play/config/CLI không?
-6. Handler có được thực thi và bản thân nó có failed không?
-7. Service và endpoint có khỏe sau reload không?
+1. Did the modifying task report changed?
+2. Did that task notify the exact handler name/topic?
+3. Was the handler queued on that host?
+4. Did the host become failed or unreachable before flush time?
+5. Is force_handlers enabled in play/config/CLI?
+6. Did the handler execute and did it itself fail?
+7. Are the service and endpoint healthy after reload?
 ```
 
-Không kết luận handler không chạy do force sai trước khi kiểm tra notification và kết nối. Nếu handler chạy nhưng ứng dụng không khỏe, lỗi có thể ở cấu hình runtime hoặc dependency chứ không phải cơ chế handler.
+Do not conclude a handler failed to run due to broken forcing before checking notifications and connectivity. If the handler ran yet the application is unhealthy, the fault may lie in runtime configuration or dependencies rather than the handler mechanism.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-check practice exercises
 
-Thực hiện trong localhost/lab, không restart service thật:
+Run in localhost/lab without restarting real services:
 
-1. Chạy `handler-default.yml` và `handler-force.yml`. Ghi nhận task changed, task failed, handler có được gọi hay không và vì sao play vẫn failed.
-2. Xóa `handler-lab.conf` trước mỗi lần chạy để task copy tạo notification. Sau đó chạy lại khi file không đổi và giải thích vì sao handler không được notify.
-3. Tắt `force_handlers: true`, bật tùy chọn `--force-handlers` trên CLI. So sánh hành vi.
-4. Thay task mô phỏng lỗi bằng task có `ignore_errors: true`; giải thích trạng thái host và hàng đợi handler.
-5. Tạo play có `block/rescue` sau task notify. So sánh lỗi được rescue thành công và lỗi chưa được xử lý.
-6. Đặt `meta: flush_handlers` ngay sau task notify, rồi đặt task lỗi sau đó. So sánh với handler chạy ở cuối play.
-7. Tạo hai handler cùng `listen` một topic, bật force, rồi thêm task lỗi. Liệt kê các hành động có thể xảy ra và rủi ro khi handler thất bại.
-8. Giải thích vì sao host unreachable không thể được force handler chạy và cần làm gì khi host quay lại.
-9. Với cụm web 6 máy, so sánh `serial: 1` và `serial: 3` khi kết hợp force, any_errors_fatal và health check; nêu điều kiện dừng rollout.
-10. Thiết kế playbook thực tế có template validation, backup, notify reload, flush, health check và rollback.
+1. Run `handler-default.yml` and `handler-force.yml`. Note the `changed` task, the `failed` task, whether the handler ran, and why the play still failed.
+2. Delete `handler-lab.conf` before each run so `copy` creates a notification. Then re-run when the file is unchanged and explain why the handler is not notified.
+3. Disable `force_handlers: true` and enable `--force-handlers` on the CLI. Compare behavior.
+4. Replace the simulated failure task with a task using `ignore_errors: true`; explain the host state and handler queue.
+5. Create a play with `block/rescue` after a notifying task. Compare a successfully rescued error against an unhandled error.
+6. Place `meta: flush_handlers` immediately after the notifying task, and then place a failing task afterward. Compare with running handlers at the end of the play.
+7. Create two handlers listening to the same topic via `listen`, enable force, and add a failing task. List possible actions and risks when a handler fails.
+8. Explain why an unreachable host cannot have forced handlers executed and what to do when the host returns.
+9. For a 6-machine web cluster, compare `serial: 1` and `serial: 3` when combined with force, `any_errors_fatal`, and health checks; state rollout stop conditions.
+10. Design a real-world playbook with template validation, backup, notify reload, flush, health check, and rollback.
 
-**Tiêu chí hoàn thành:** bạn dự đoán được handler nào chạy sau mỗi loại lỗi, giải thích giới hạn của force_handlers, phân biệt lỗi task với lỗi handler/unreachable và thiết kế được quy trình có kiểm tra cấu hình, giới hạn rollout cùng phương án phục hồi.
+**Completion criteria:** You can predict which handlers run after each failure type, explain the limits of `force_handlers`, distinguish task errors from handler/unreachable errors, and design a workflow with configuration validation, rollout limits, and recovery procedures.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Handlers](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_handlers.html): notification, hàng đợi handler, listen, flush và force_handlers.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): failed/unreachable, ignore_errors, rescue và any_errors_fatal.
-- [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): serial, forks và throttle.
-- [Ansible — ansible.builtin.meta](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/meta_module.html): flush_handlers và điều khiển play.
-- [Ansible — ansible-playbook CLI](https://docs.ansible.com/ansible/latest/cli/ansible-playbook.html): tùy chọn --force-handlers và điều khiển lượt chạy.
+- [Ansible — Handlers](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_handlers.html): notifications, handler queue, `listen`, flush, and `force_handlers`.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): failed/unreachable, `ignore_errors`, `rescue`, and `any_errors_fatal`.
+- [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `serial`, `forks`, and `throttle`.
+- [Ansible — ansible.builtin.meta](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/meta_module.html): `flush_handlers` and play control.
+- [Ansible — ansible-playbook CLI](https://docs.ansible.com/ansible/latest/cli/ansible-playbook.html): `--force-handlers` flag and execution control.

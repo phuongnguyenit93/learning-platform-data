@@ -1,8 +1,8 @@
-# Chiến lược sinh định danh ảnh hưởng thế nào đến gom INSERT trong Hibernate
+# How Identifier Generation Strategies Affect INSERT Batching in Hibernate
 
-## 1. Bài toán: lưu nhiều entity nhưng tốc độ rất khác nhau
+## 1. The problem: saving many entities yet vastly different speeds
 
-Giả sử một hệ thống nhập hàng nhận 10.000 sản phẩm và cần ghi vào cơ sở dữ liệu. Code có thể trông rất đơn giản:
+Suppose an inventory import system receives 10,000 products and needs to write them to the database. The code may look very simple:
 
 ```java
 for (Product product : incomingProducts) {
@@ -10,42 +10,42 @@ for (Product product : incomingProducts) {
 }
 ```
 
-Nhưng thời gian thực thi không chỉ phụ thuộc số entity. Nó còn phụ thuộc vào **cách Hibernate tạo khóa chính (identifier)**, thời điểm cần biết giá trị ID, khả năng gom các INSERT ở tầng JDBC, thứ tự SQL và số lần trao đổi với database.
+However, execution time does not depend solely on entity count. It also depends on **how Hibernate generates primary keys (identifiers)**, when the ID value must be known, the ability to group INSERTs at the JDBC layer, SQL ordering, and the number of database round trips.
 
-Hai entity có cùng cột nghiệp vụ, cùng số bản ghi, cùng transaction và cùng cấu hình `hibernate.jdbc.batch_size` có thể cho hiệu năng rất khác nếu một entity dùng `GenerationType.IDENTITY` còn entity kia dùng `GenerationType.SEQUENCE` với cấp phát ID theo nhóm.
+Two entities with the same business columns, the same record count, the same transaction, and the same `hibernate.jdbc.batch_size` configuration can exhibit vastly different performance if one uses `GenerationType.IDENTITY` while the other uses `GenerationType.SEQUENCE` with pooled ID allocation.
 
-**Trọng tâm của bài:** lựa chọn chiến lược sinh định danh có thể khiến Hibernate phải gửi từng INSERT riêng lẻ, hoặc cho phép Hibernate biết ID trước, trì hoãn INSERT tới flush và gom các lệnh cùng kiểu thành JDBC batches.
+**Core focus of this lesson:** choosing an identifier generation strategy can force Hibernate to send individual INSERTs one by one, or allow Hibernate to know IDs upfront, defer INSERTs until flush, and group statements of the same type into JDBC batches.
 
-### 1.1. Phân biệt ba khái niệm
+### 1.1. Distinguishing three concepts
 
-**Sinh định danh** (*identifier generation*) là cách entity có giá trị primary key, ví dụ từ identity column, database sequence, table generator, UUID hoặc do ứng dụng gán.
+**Identifier generation** is how an entity acquires its primary key value, such as from an identity column, database sequence, table generator, UUID, or application assignment.
 
-**Gom INSERT ở JDBC** (*JDBC insert batching*) là việc Hibernate đưa nhiều thao tác SQL có cấu trúc tương thích vào một nhóm gọi `PreparedStatement.addBatch()` rồi `executeBatch()`. Mục đích thường là giảm overhead và số lần trao đổi với database.
+**JDBC insert batching** is Hibernate placing multiple SQL operations with compatible structure into a group of `PreparedStatement.addBatch()` calls followed by `executeBatch()`. The goal is typically to reduce overhead and database round trips.
 
-**Bulk insert dạng set-based** là cách database thực hiện một lệnh SQL cho nhiều dòng, ví dụ `INSERT INTO ... SELECT ...` hoặc một câu `INSERT ... VALUES (...), (...), ...`. Nó không đồng nghĩa với JDBC batching. JDBC driver có thể tối ưu/rewrite batch thành dạng nhiều VALUES tùy cấu hình, nhưng ứng dụng không nên mặc định điều đó xảy ra.
+**Set-based bulk insert** is when the database executes a single SQL command for many rows, such as `INSERT INTO ... SELECT ...` or a single `INSERT ... VALUES (...), (...), ...`. It is not synonymous with JDBC batching. A JDBC driver may optimize/rewrite a batch into multi-VALUES form depending on configuration, but the application should not assume that happens automatically.
 
-Một cách ghi nhớ:
+A rule of thumb to remember:
 
 ```text
-Chiến lược ID
+ID Strategy
        |
        v
-ID có biết trước INSERT không?
+Is the ID known before INSERT?
        |
-       +-- Không, ID chỉ có sau INSERT -> có thể cần INSERT ngay
-       |                                -> khó gom JDBC INSERT
+       +-- No, ID only exists after INSERT -> may need immediate INSERT
+       |                                   -> hard to batch JDBC INSERTs
        |
-       +-- Có -> Hibernate có thể chờ flush
-                 -> gom INSERT cùng SQL thành batches
+       +-- Yes -> Hibernate can wait until flush
+                  -> group INSERTs with same SQL into batches
 ```
 
-Đây là sơ đồ khái niệm. Quyết định thực tế còn phụ thuộc Hibernate version, generator, dialect, flush mode, relationship graph và JDBC driver.
+This is a conceptual diagram. Actual decisions also depend on Hibernate version, generator, dialect, flush mode, relationship graph, and JDBC driver.
 
-## 2. JDBC batching hoạt động ra sao?
+## 2. How does JDBC batching work?
 
-### 2.1. Không phải cứ có 100 INSERT là Hibernate gọi database 100 lượt
+### 2.1. 100 INSERTs does not automatically mean Hibernate calls the database 100 times
 
-Nếu JDBC batching được bật, Hibernate có thể chuẩn bị một statement INSERT rồi lần lượt đưa nhiều bộ tham số vào batch:
+If JDBC batching is enabled, Hibernate can prepare one INSERT statement and sequentially add multiple parameter sets to the batch:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -62,9 +62,9 @@ for (ProductData item : items) {
 ps.executeBatch();
 ```
 
-Đây là JDBC minh họa, không phải cách viết repository khi Hibernate đã quản lý persistence. Ý nghĩa là SQL text có thể giống nhau, còn giá trị bind khác nhau.
+This is illustrative JDBC, not how you write a repository when Hibernate manages persistence. The point is that the SQL text can stay the same while the bind values vary.
 
-Trong Hibernate, cách thông thường là:
+In Hibernate, the typical way is:
 
 ```java
 for (Product product : products) {
@@ -72,23 +72,23 @@ for (Product product : products) {
 }
 ```
 
-Khi flush, Hibernate tổ chức các database operations theo action queue rồi có thể sử dụng JDBC batching nếu cấu hình và mapping cho phép.
+At flush time, Hibernate organizes database operations through an action queue and can use JDBC batching if configuration and mappings permit.
 
-### 2.2. Cấu hình cơ bản
+### 2.2. Basic configuration
 
-Ví dụ cấu hình Hibernate:
+Example Hibernate configuration:
 
 ```properties
 hibernate.jdbc.batch_size=50
 hibernate.order_inserts=true
 ```
 
-- `hibernate.jdbc.batch_size=50`: cho phép Hibernate gom tối đa khoảng 50 thao tác JDBC tương thích trong một batch; đây không phải cam kết mọi batch đều đủ 50.
-- `hibernate.order_inserts=true`: cho phép Hibernate sắp xếp INSERT để tăng khả năng gom các statement cùng kiểu, trong phạm vi các ràng buộc về thứ tự và quan hệ.
-- Không cấu hình batch size hợp lệ lớn hơn 0 thì không thể kỳ vọng cơ chế JDBC batching thông thường tự hoạt động.
-- Với một số môi trường, thuộc tính được truyền dưới dạng `jakarta.persistence.jdbc.*` hay Hibernate properties trong `persistence.xml`; tên batch size vẫn là thuộc tính Hibernate.
+- `hibernate.jdbc.batch_size=50`: allows Hibernate to group up to about 50 compatible JDBC operations in one batch; this is not a guarantee that every batch reaches 50.
+- `hibernate.order_inserts=true`: allows Hibernate to sort INSERTs to increase grouping of statements of the same type, within ordering and relationship constraints.
+- Without configuring a valid batch size greater than 0, standard JDBC batching cannot be expected to activate automatically.
+- In some environments, properties are passed as `jakarta.persistence.jdbc.*` or Hibernate properties in `persistence.xml`; the batch size property name remains a Hibernate property.
 
-Ví dụ `persistence.xml`:
+Example `persistence.xml`:
 
 ```xml
 <properties>
@@ -97,11 +97,11 @@ Ví dụ `persistence.xml`:
 </properties>
 ```
 
-Batch size cần chọn theo workload, driver, database, giới hạn statement và memory; 50 chỉ là giá trị ví dụ.
+Batch size should be chosen based on workload, driver, database, statement limits, and memory; 50 is just an example value.
 
-### 2.3. Batch cần các statement tương thích
+### 2.3. Batching requires compatible statements
 
-Hibernate thường gom các thao tác có cùng SQL statement shape. Nếu queue luân phiên nhiều entity type:
+Hibernate usually groups operations sharing the same SQL statement shape. If the queue alternates across multiple entity types:
 
 ```text
 INSERT Product
@@ -111,7 +111,7 @@ INSERT Category
 INSERT Product
 ```
 
-khả năng gom có thể thấp hơn thứ tự:
+grouping potential can be lower than the order:
 
 ```text
 INSERT Product
@@ -121,17 +121,17 @@ INSERT Category
 INSERT Category
 ```
 
-`hibernate.order_inserts` có thể cải thiện điều này, nhưng không thể tự “vá” mọi generator IDENTITY hay mọi dependency FK.
+`hibernate.order_inserts` can improve this, but cannot "patch around" an IDENTITY generator or all FK dependencies.
 
-### 2.4. Một batch có thể vẫn hiện nhiều dòng INSERT trong log
+### 2.4. A batch may still show multiple INSERT lines in logs
 
-Khi bật `hibernate.show_sql`, người học có thể nhìn thấy hàng trăm dòng INSERT và kết luận không có batching. Kết luận này **chưa đủ cơ sở**: log SQL cho biết statement được thực thi/chuẩn bị, nhưng không nhất thiết hiện rõ mỗi lệnh `addBatch` và `executeBatch`. Muốn xác nhận batching cần đo JDBC execution/batch hoặc log cấp driver/datasource phù hợp.
+When `hibernate.show_sql` is enabled, learners often see hundreds of INSERT lines and conclude batching is off. That conclusion is **insufficiently grounded**: SQL logs show statements being prepared/executed, not necessarily each `addBatch` and `executeBatch` call. To confirm batching, measure JDBC executions/batches or use appropriate driver/datasource-level logging.
 
-## 3. Vì sao Hibernate cần biết ID?
+## 3. Why does Hibernate need to know the ID?
 
-Hibernate nhận dạng một entity managed thông qua entity type và identifier. Trong persistence context, ID cần được xác định để quản lý identity map, liên kết FK, cascade, flush ordering và trạng thái entity.
+Hibernate identifies a managed entity by its entity type and identifier. Within the persistence context, the ID must be determined to manage the identity map, FK links, cascades, flush ordering, and entity state.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -142,15 +142,15 @@ line.assignOrder(order);
 entityManager.persist(line);
 ```
 
-Nếu khóa chính `order.id` chỉ xuất hiện khi database thực hiện INSERT, Hibernate có thể phải INSERT order để lấy ID trước khi ghi các line chứa FK. Nếu ID đã được tạo trước (sequence preallocation, UUID hoặc assigned ID), Hibernate có thể xếp nhiều INSERT vào action queue rồi flush theo thứ tự phù hợp.
+If the primary key `order.id` only appears when the database executes the INSERT, Hibernate may need to INSERT order to obtain the ID before writing lines containing the FK. If the ID is already generated upfront (sequence preallocation, UUID, or assigned ID), Hibernate can queue many INSERTs in the action queue and flush them in an appropriate order.
 
-Điều này giải thích tại sao **thời điểm có identifier** thường ảnh hưởng trực tiếp tới thời điểm SQL INSERT phải được gửi.
+This explains why **when the identifier becomes available** directly affects when SQL INSERTs must be sent.
 
-## 4. GenerationType.IDENTITY: tiện nhưng thường phá vỡ JDBC INSERT batching
+## 4. GenerationType.IDENTITY: convenient yet often breaks JDBC INSERT batching
 
-### 4.1. Cơ chế của IDENTITY
+### 4.1. How IDENTITY works
 
-`IDENTITY` sử dụng cơ chế database sinh khóa ngay khi INSERT vào hàng, ví dụ identity column hoặc auto-increment.
+`IDENTITY` uses a database mechanism that generates the key upon row INSERT, such as an identity column or auto-increment.
 
 Entity:
 
@@ -177,7 +177,7 @@ public class PurchaseOrder {
 }
 ```
 
-DDL minh họa trên PostgreSQL:
+Illustrative DDL on PostgreSQL:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -186,9 +186,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Với IDENTITY, Hibernate không biết ID chính xác cho tới khi database xử lý INSERT. Provider thường phải gửi INSERT sớm và nhận generated key thông qua JDBC hoặc cơ chế SQL của dialect.
+With IDENTITY, Hibernate does not know the exact ID until the database processes the INSERT. The provider usually must send the INSERT early and retrieve the generated key via JDBC or a dialect-specific SQL mechanism.
 
-### 4.2. Hành vi minh họa
+### 4.2. Illustrative behavior
 
 ```java
 for (int i = 0; i < 100; i++) {
@@ -198,62 +198,62 @@ for (int i = 0; i < 100; i++) {
 }
 ```
 
-Dù đã bật:
+Even with:
 
 ```properties
 hibernate.jdbc.batch_size=50
 ```
 
-Hibernate trong cấu hình IDENTITY thông thường **không thể gom các INSERT sinh IDENTITY thành JDBC batch như các ID được biết trước**. Hướng dẫn Hibernate mô tả tình huống identifier generator kiểu IDENTITY khiến insert batching bị vô hiệu hóa cho các entity đó.
+Hibernate in a typical IDENTITY setup **cannot group IDENTITY-generated INSERTs into JDBC batches the way it does with pre-known IDs**. The Hibernate guide explicitly describes how IDENTITY-style identifier generators disable insert batching for those entities.
 
-SQL có thể trông như:
+The SQL may look like:
 
 ```sql
 INSERT INTO purchase_orders (code) VALUES (?);
--- Nhận generated id cho entity thứ nhất.
+-- Receive generated id for the first entity.
 
 INSERT INTO purchase_orders (code) VALUES (?);
--- Nhận generated id cho entity thứ hai.
+-- Receive generated id for the second entity.
 
 INSERT INTO purchase_orders (code) VALUES (?);
--- Tiếp tục...
+-- Continue...
 ```
 
-Số INSERT vẫn là 100 và mỗi ID cần được nhận sau INSERT tương ứng. Không nên lấy batch size=50 rồi mặc định nghĩ Hibernate sẽ thực hiện hai JDBC batches.
+There are still 100 INSERTs, and each ID must be retrieved after its corresponding INSERT. Do not set batch size=50 and assume Hibernate will perform two JDBC batches.
 
-### 4.3. “Gửi INSERT sớm” không có nghĩa mọi persist luôn INSERT ngay
+### 4.3. "Sending INSERT early" does not mean every persist always INSERTs immediately
 
-Thời điểm SQL cụ thể có thể phụ thuộc trạng thái transaction, flush mode và Hibernate version. Một số tình huống có thể trì hoãn thao tác identity tới flush. Điều quan trọng hơn là **cơ chế phải thu ID sinh từ INSERT** thường ngăn Hibernate gom IDENTITY INSERT theo đường JDBC batching thông thường.
+Exact SQL timing can depend on transaction state, flush mode, and Hibernate version. Some cases may defer identity operations until flush. More importantly, **having to retrieve the generated ID from the INSERT** usually prevents Hibernate from grouping IDENTITY INSERTs via standard JDBC batching.
 
-Đây là khuyến nghị về cơ chế Hibernate phổ biến, không phải tuyên bố mọi provider hoặc phiên bản sau này đều không thể hỗ trợ bất kỳ kỹ thuật insert-returning/batch nào.
+This is guidance on common Hibernate mechanics, not a claim that no provider or future version could ever support any insert-returning/batching technique.
 
-### 4.4. AUTO_INCREMENT/IDENTITY phù hợp khi nào?
+### 4.4. When is AUTO_INCREMENT/IDENTITY suitable?
 
-IDENTITY vẫn có ưu điểm:
+IDENTITY still has advantages:
 
-- Schema dễ hiểu trên nhiều database.
-- Database trực tiếp cấp khóa, không phải quản lý sequence object riêng ở những hệ thống không hỗ trợ sequence.
-- Hợp với luồng ghi ít bản ghi mỗi transaction.
-- Không cần cấu hình allocation pool và phối hợp sequence increment.
+- Simple schema understood across many databases.
+- The database assigns keys directly, avoiding managing separate sequence objects on systems without sequence support.
+- Fits write flows with few records per transaction.
+- No need to configure allocation pools or coordinate sequence increments.
 
-Nếu ứng dụng chỉ tạo một đơn hàng mỗi lần, chi phí thiếu batching có thể không đáng kể. Nếu import hàng trăm nghìn dòng, IDENTITY có thể là yếu tố giới hạn thông lượng.
+If an application creates only one order at a time, the cost of lacking batching may be negligible. If importing hundreds of thousands of rows, IDENTITY can become a throughput bottleneck.
 
-### 4.5. order_inserts không sửa được hạn chế IDENTITY
+### 4.5. order_inserts does not fix the IDENTITY limitation
 
-Bật:
+Enabling:
 
 ```properties
 hibernate.order_inserts=true
 hibernate.jdbc.batch_size=50
 ```
 
-có thể giúp gom INSERT của entity khác có ID biết trước; nó **không khiến IDENTITY được sinh trước khi INSERT**. Vì thế không thể xem `order_inserts` là giải pháp thay thế cho generator phù hợp.
+can help group INSERTs of other entities with pre-known IDs; it **does not cause IDENTITY to be generated before INSERT**. Thus `order_inserts` cannot be treated as a workaround for choosing an appropriate generator.
 
-## 5. GenerationType.SEQUENCE: biết ID trước khi INSERT
+## 5. GenerationType.SEQUENCE: knowing the ID before INSERT
 
-### 5.1. Cơ chế cơ bản
+### 5.1. Basic mechanism
 
-Database sequence là đối tượng cấp số độc lập với việc INSERT row. Hibernate có thể gọi sequence để lấy ID **trước khi** ghi entity.
+A database sequence is a number-generating object independent of row INSERTs. Hibernate can query the sequence to obtain IDs **before** writing entities.
 
 ```java
 @Entity
@@ -284,7 +284,7 @@ public class PurchaseOrder {
 }
 ```
 
-DDL PostgreSQL mang tính minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE SEQUENCE purchase_order_seq
@@ -297,60 +297,60 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-**Lưu ý quan trọng:** ví dụ DDL trên minh họa cơ chế cấp phát nhóm với optimizer thích hợp. Cấu hình sequence increment, allocation size và optimizer phải tương thích với nhau. Không nên copy câu `INCREMENT BY 50` vào mọi database mà bỏ qua Hibernate schema generation/validation và generator configuration của dự án.
+**Important note:** the DDL example above illustrates pooled allocation with a matching optimizer. Sequence increment, allocation size, and optimizer configuration must be mutually compatible. Do not copy `INCREMENT BY 50` into every database while ignoring your project's Hibernate schema generation/validation and generator configuration.
 
-### 5.2. Dòng chảy xử lý
+### 5.2. Processing flow
 
 ```text
-Hibernate cần ID cho PurchaseOrder
+Hibernate needs an ID for PurchaseOrder
             |
             v
-Lấy hoặc cấp phát ID từ database sequence
+Fetch or allocate ID from database sequence
             |
             v
-Đã biết ID trong Java trước INSERT
+ID already known in Java before INSERT
             |
             v
-persist(entity) -> đặt INSERT vào action queue
+persist(entity) -> place INSERT into action queue
             |
             v
-flush -> sắp xếp/gom INSERT theo batch
+flush -> order/group INSERTs into batches
             |
             v
-Database nhận các INSERT có ID đã bind
+Database receives INSERTs with bound IDs
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
--- Có thể có truy vấn lấy giá trị sequence.
+-- May issue a query to fetch sequence value.
 SELECT nextval('purchase_order_seq');
 
--- INSERT có ID sẵn dưới dạng bind parameter.
+-- INSERTs already have IDs as bind parameters.
 INSERT INTO purchase_orders (id, code) VALUES (?, ?);
 INSERT INTO purchase_orders (id, code) VALUES (?, ?);
 INSERT INTO purchase_orders (id, code) VALUES (?, ?);
 ```
 
-Hibernate có cơ hội gom các INSERT vì không cần đợi database trả lại ID từ từng INSERT.
+Hibernate has the opportunity to group INSERTs because it does not need to wait for the database to return an ID from each INSERT.
 
-### 5.3. SEQUENCE cho phép batching, nhưng không bảo đảm batching
+### 5.3. SEQUENCE enables batching, but does not guarantee it
 
-Dùng SEQUENCE giải quyết một rào cản lớn: ID có thể được xác định trước INSERT. Tuy nhiên batching vẫn cần:
+Using SEQUENCE solves one major barrier: the ID can be determined before INSERT. However, batching still requires:
 
-- `hibernate.jdbc.batch_size` được bật.
-- Nhiều INSERT tương thích xuất hiện trong một khoảng flush.
-- Driver/dialect và Hibernate batching được hỗ trợ.
-- Không có generator/SQL đặc thù khác đòi thực thi từng row.
-- Thứ tự entity/association cho phép nhóm statement hợp lý.
+- `hibernate.jdbc.batch_size` enabled.
+- Multiple compatible INSERTs occurring within a flush interval.
+- Driver/dialect and Hibernate batching support.
+- No other special generator/SQL requiring per-row execution.
+- Entity/association ordering allowing sensible statement grouping.
 
-Nói chính xác là: **SEQUENCE thường tạo điều kiện thuận lợi cho JDBC INSERT batching**, không phải SEQUENCE tự động làm mọi insert thành một batch.
+Accurately stated: **SEQUENCE generally creates favorable conditions for JDBC INSERT batching**, not that SEQUENCE automatically turns every insert into a batch.
 
-## 6. Sequence allocationSize: giảm chi phí lấy ID, không chỉ gom INSERT
+## 6. Sequence allocationSize: reducing ID-fetching cost, not just grouping INSERTs
 
 ### 6.1. allocationSize=1
 
-Ví dụ:
+Example:
 
 ```java
 @SequenceGenerator(
@@ -360,21 +360,21 @@ Ví dụ:
 )
 ```
 
-Với cách cấp phát không gom ID, Hibernate thường phải truy vấn database sequence cho mỗi ID:
+Without pooled ID allocation, Hibernate generally has to query the database sequence for every ID:
 
 ```text
-Lấy ID 1 từ sequence
-Lấy ID 2 từ sequence
-Lấy ID 3 từ sequence
+Fetch ID 1 from sequence
+Fetch ID 2 from sequence
+Fetch ID 3 from sequence
 ...
-Sau đó INSERT có thể vẫn được JDBC batch
+Then INSERTs can still be JDBC batched
 ```
 
-Vì ID được biết trước INSERT, **allocationSize=1 không tự vô hiệu hóa JDBC INSERT batching**. Nhưng nó thêm nhiều lần lấy ID từ database, có thể làm throughput kém dù phần INSERT đã được batch.
+Because the ID is known before INSERT, **`allocationSize=1` does not itself disable JDBC INSERT batching**. However, it adds many database round trips for IDs, which can hurt throughput even when the INSERT portion is batched.
 
-### 6.2. allocationSize lớn hơn 1
+### 6.2. allocationSize greater than 1
 
-Ví dụ:
+Example:
 
 ```java
 @SequenceGenerator(
@@ -384,43 +384,43 @@ Ví dụ:
 )
 ```
 
-Hibernate có thể dùng **pooled optimizer** để lấy một phần giá trị từ sequence, rồi cấp phát nhiều ID trong JVM từ pool. Trong một cấu hình được phối hợp đúng, 100 entity có thể cần khoảng hai lần cấp phát block thay vì 100 lần `nextval`.
+Hibernate can use a **pooled optimizer** to fetch a range of values from the sequence and allocate multiple IDs in the JVM from the pool. In a properly coordinated setup, 100 entities might need roughly two block allocations instead of 100 `nextval` calls.
 
-Đây là **minh họa định tính**: số lần gọi sequence chính xác phụ thuộc optimizer (`pooled`, `pooled-lo`...), giá trị sequence ban đầu, trạng thái pool, phiên bản Hibernate và số instance ứng dụng.
+This is a **qualitative illustration**: the exact number of sequence calls depends on the optimizer (`pooled`, `pooled-lo`, etc.), initial sequence value, pool state, Hibernate version, and number of application instances.
 
-### 6.3. Hai lớp batching độc lập
+### 6.3. Two independent batching layers
 
-Giả sử có 100 order:
+Suppose there are 100 orders:
 
-- Batch size JDBC: 25.
+- JDBC batch size: 25.
 - Sequence allocation size: 50.
-- Entity insert SQL tương thích.
-- Không có association đặc biệt cắt batch.
+- Compatible entity insert SQL.
+- No special association breaking the batch.
 
-Đường thực thi khái niệm:
+Conceptual execution path:
 
 ```text
-100 entity
+100 entities
   |
-  +-- Lấy ID:
-  |      dùng pooled sequence, ~2 lần cấp phát block
+  +-- Obtain IDs:
+  |      using pooled sequence, ~2 block allocations
   |
   +-- INSERT:
-         ~4 JDBC batches, mỗi batch tối đa 25 rows
+         ~4 JDBC batches, up to 25 rows each
 ```
 
-**Đừng đồng nhất allocationSize với jdbc.batch_size**:
+**Do not equate allocationSize with jdbc.batch_size**:
 
-- `allocationSize` điều khiển **cấp phát ID**.
-- `hibernate.jdbc.batch_size` điều khiển **gom thao tác JDBC**.
+- `allocationSize` controls **ID allocation**.
+- `hibernate.jdbc.batch_size` controls **grouping JDBC operations**.
 
-Có thể cấu hình `allocationSize=50` nhưng `jdbc.batch_size=0`: ít lần lấy ID nhưng INSERT không được batch. Ngược lại, `allocationSize=1` và `jdbc.batch_size=50`: INSERT có thể được batch, nhưng mỗi entity vẫn cần lấy ID riêng.
+You can have `allocationSize=50` and `jdbc.batch_size=0`: few ID fetches, yet INSERTs are not batched. Conversely, `allocationSize=1` and `jdbc.batch_size=50`: INSERTs can be batched, yet every entity still fetches its ID separately.
 
-### 6.4. Pooled optimizer và sequence increment
+### 6.4. Pooled optimizer and sequence increment
 
-Các optimizer như pooled hoặc pooled-lo giữ các nhóm ID trong JVM. Để tránh cấp trùng ID, trình sinh ID của Hibernate và database sequence phải thống nhất cách nhảy giá trị.
+Optimizers like pooled or pooled-lo keep blocks of IDs in the JVM. To prevent duplicate ID allocation, Hibernate's ID generator and the database sequence must agree on the step size.
 
-Một mapping:
+A mapping:
 
 ```java
 @SequenceGenerator(
@@ -430,23 +430,21 @@ Một mapping:
 )
 ```
 
-không nên được ghép tùy tiện với sequence đã tồn tại có `INCREMENT BY 1` rồi giả định mọi chiến lược đều an toàn. Hibernate có cơ chế kiểm tra mismatch trong nhiều cấu hình; schema validation có thể báo lỗi, hoặc generator cần được cấu hình phù hợp.
+must not be paired carelessly with an existing sequence having `INCREMENT BY 1` assuming every strategy is safe. Hibernate has mismatch checks in many configurations; schema validation may throw an error, or the generator must be configured appropriately.
 
-Khi quản lý database bằng Flyway/Liquibase, hãy đồng bộ DDL sequence, allocationSize và optimizer. Khi có nhiều application instances, chúng phải sử dụng chiến lược tương thích để mỗi instance có vùng ID không trùng nhau.
+When managing the database with Flyway/Liquibase, keep sequence DDL, allocationSize, and optimizer synchronized. With multiple application instances, they must use compatible strategies so each instance receives non-overlapping ID ranges.
 
-### 6.5. Gaps là bình thường
+### 6.5. Gaps are normal
 
-Khi JVM cấp trước block 50 ID nhưng chỉ dùng 13 rồi crash, các ID còn lại trong block có thể bị bỏ. Sequence database nói chung cũng có thể tạo gaps do rollback hoặc caching. **Primary key không phải dãy số liên tục để hiển thị cho khách hàng**.
+If a JVM pre-allocates a block of 50 IDs, uses only 13, and crashes, the remaining IDs in that block may be skipped. Database sequences in general can also leave gaps due to rollbacks or caching. **Primary keys are not contiguous numbers to display to customers**.
 
-Nếu nghiệp vụ yêu cầu số chứng từ không bỏ số, hãy thiết kế một cơ chế numbering riêng theo yêu cầu pháp lý/nghiệp vụ; không lạm dụng primary key generator để bảo đảm tính liên tục.
+If business logic requires gapless document numbers, design a separate numbering mechanism meeting legal/business rules; do not abuse the primary key generator to guarantee continuity.
 
+## 7. GenerationType.TABLE: can pre-allocate IDs, yet often causes contention
 
+When database sequences are unavailable, Jakarta Persistence supports table generators: using a table to store ID allocation values.
 
-## 7. GenerationType.TABLE: có thể cấp ID trước nhưng thường gây thêm contention
-
-Khi không có database sequence, Jakarta Persistence hỗ trợ table generator: dùng một bảng để lưu giá trị cấp ID.
-
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -471,39 +469,39 @@ public class PurchaseOrder {
 }
 ```
 
-Bảng generator có thể chứa:
+The generator table might contain:
 
 | generator_name | next_value |
 |---|---:|
 | purchase_order | 1501 |
 | invoice | 801 |
 
-Hibernate cần đọc/cập nhật giá trị cấp ID trong bảng này theo một cơ chế đồng bộ/locking phù hợp. Với nhiều thread hoặc nhiều node cùng xin ID, bảng generator có thể trở thành điểm tranh chấp.
+Hibernate must read/update the allocation value in this table using an appropriate synchronization/locking mechanism. With multiple threads or multiple nodes requesting IDs, the generator table can become a point of contention.
 
-### 7.1. TABLE có làm JDBC INSERT batching được không?
+### 7.1. Can TABLE do JDBC INSERT batching?
 
-Có thể: vì Hibernate thường xác định ID thông qua bảng generator trước khi INSERT entity. Do đó các INSERT nghiệp vụ **có thể** được gom JDBC batch.
+Yes, potentially: because Hibernate usually determines IDs via the generator table before inserting the entity. Hence business INSERTs **can** be grouped into JDBC batches.
 
-Tuy nhiên, tổng thông lượng còn bị ảnh hưởng bởi việc lấy ID:
+However, overall throughput is affected by ID acquisition:
 
-- SELECT/UPDATE hoặc thao tác khóa trên generator table.
+- SELECT/UPDATE or lock operations on the generator table.
 - Transaction/lock contention.
-- Số lần cấp phát block.
-- Tải hệ thống khi nhiều instance đồng thời.
+- Frequency of block allocations.
+- System load with concurrent instances.
 
-`allocationSize` lớn có thể giảm số lần chạm bảng generator, nhưng không xóa hoàn toàn contention. Nếu database có native sequence, sequence thường là lựa chọn tốt hơn cho workload ghi lớn.
+A large `allocationSize` reduces hits to the generator table, but does not eliminate contention entirely. If the database has native sequences, sequences are usually a better choice for write-heavy workloads.
 
-### 7.2. TABLE không giống bảng nghiệp vụ
+### 7.2. TABLE is not a business table
 
-`id_generators` chỉ quản lý giá trị cấp phát ID, không phải bảng order. Việc batch INSERT vào `purchase_orders` không biến các thao tác cập nhật generator table thành một batch giống nhau.
+`id_generators` only manages ID allocation values, not the order table. Batching INSERTs into `purchase_orders` does not turn generator-table update operations into the same batch.
 
-## 8. UUID hoặc ID do ứng dụng tạo: biết định danh trước INSERT
+## 8. UUID or application-generated IDs: identifiers known before INSERT
 
-### 8.1. UUID được sinh trước khi ghi
+### 8.1. UUID generated prior to writing
 
-Jakarta Persistence 3.1 đưa ra `GenerationType.UUID`; Hibernate cũng có công cụ riêng như `@UuidGenerator` tùy phiên bản.
+Jakarta Persistence 3.1 introduced `GenerationType.UUID`; Hibernate also has its own tools such as `@UuidGenerator` depending on version.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -518,11 +516,11 @@ public class Product {
 }
 ```
 
-Trong cách sinh UUID ở ứng dụng phổ biến, ID có thể xác định trước INSERT, nên Hibernate có thể gom JDBC INSERT nếu các điều kiện batching khác được thỏa.
+In common application-side UUID generation, the ID is known before INSERT, so Hibernate can group JDBC INSERTs if other batching conditions are satisfied.
 
-**Không suy luận rằng bất kỳ cột UUID nào cũng mặc nhiên batch được.** Nếu UUID thật sự chỉ được tạo trong database tại thời điểm INSERT thông qua default function và Hibernate cần đọc lại generated key, cơ chế có thể giống một dạng ID phát sinh sau INSERT. Phải xem generator thực tế.
+**Do not infer that every UUID column batches by default.** If the UUID is actually generated in the database at INSERT time via a default function and Hibernate must read back the generated key, the mechanism can resemble a post-INSERT generated ID. Check the actual generator.
 
-### 8.2. Assigned ID: ứng dụng tự gán ID
+### 8.2. Assigned ID: application assigns the ID directly
 
 ```java
 @Entity
@@ -547,26 +545,26 @@ WarehouseItem item = new WarehouseItem("WH-00001", "SKU-123");
 entityManager.persist(item);
 ```
 
-Nếu ID đã được cung cấp, Hibernate không cần gửi INSERT để nhận khóa. Batching có thể hoạt động theo cấu hình.
+Since the ID is already supplied, Hibernate does not need to issue an INSERT to receive a key. Batching can work as configured.
 
-Tuy vậy, assigned ID có trách nhiệm khác:
+However, assigned IDs carry other responsibilities:
 
-- Ứng dụng phải bảo đảm tính duy nhất và xử lý collision.
-- Thứ tự ID và thiết kế index ảnh hưởng B-tree locality/fragmentation.
-- ID nghiệp vụ có thể đổi hoặc chứa dữ liệu nhạy cảm; không nên gán làm PK chỉ vì muốn batch.
-- Khi dùng repository API có cơ chế `merge`/`saveOrUpdate` để xác định entity tồn tại, có thể phát sinh SELECT không cần thiết; khi tạo mới rõ ràng, `persist` thường diễn đạt đúng ý nghĩa.
+- The application must guarantee uniqueness and handle collisions.
+- ID ordering and index design affect B-tree locality/fragmentation.
+- Business IDs can change or contain sensitive data; do not make them PKs purely for batching.
+- When using repository APIs with `merge`/`saveOrUpdate` mechanics to detect entity existence, unnecessary SELECTs may occur; when explicitly creating new entities, `persist` usually expresses the intent properly.
 
-### 8.3. UUID ngẫu nhiên và hiệu năng index
+### 8.3. Random UUIDs and index performance
 
-UUID v4 ngẫu nhiên có thể tăng chi phí ghi index so với số nguyên tăng dần trong một số schema/index. UUID có tính thuận tiện khi tạo ở nhiều node độc lập nhưng có overhead lưu trữ và locality tùy database/type.
+Random UUID v4 values can increase index write overhead compared to monotonically increasing integers in some schemas/indexes. UUIDs are convenient when generated across independent nodes, yet come with storage and locality trade-offs depending on database/type.
 
-Cần xem mục tiêu tổng thể: **thêm khả năng JDBC batch không tự đảm bảo UUID nhanh hơn sequence pooled**. Nếu dùng UUID cho distributed IDs, hãy so sánh kích thước index, throughput INSERT, backup, replication và cách lưu UUID của database.
+Look at the overall goal: **adding JDBC batching capability does not guarantee UUIDs are faster than a pooled sequence**. If using UUIDs for distributed IDs, compare index size, INSERT throughput, backups, replication, and how the database stores UUIDs.
 
-## 9. GenerationType.AUTO không phải lời hứa batching
+## 9. GenerationType.AUTO is not a promise of batching
 
-`GenerationType.AUTO` để persistence provider lựa chọn chiến lược phù hợp. Với Hibernate, lựa chọn phụ thuộc loại identifier Java, dialect, generator mapping và phiên bản.
+`GenerationType.AUTO` lets the persistence provider choose a suitable strategy. With Hibernate, the choice depends on the Java identifier type, dialect, generator mapping, and version.
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -574,47 +572,47 @@ Ví dụ:
 private Long id;
 ```
 
-Không được kết luận chắc chắn AUTO sẽ luôn dùng IDENTITY, hoặc luôn dùng SEQUENCE, hoặc sẽ batch được trên mọi database. Để tối ưu insert throughput, hãy **xác nhận generator được chọn** thông qua mapping, metadata và SQL log.
+You cannot conclude for certain that AUTO will always use IDENTITY, or always use SEQUENCE, or batch across all databases. To optimize insert throughput, **confirm which generator is selected** via mapping, metadata, and SQL logs.
 
-Nếu cần kiểm soát rõ, cấu hình tường minh `SEQUENCE` trên database hỗ trợ sequence, cùng allocation size phù hợp. Không thay đổi AUTO sang SEQUENCE một cách mù quáng khi hệ thống đã có data/schema production; cần migration có kế hoạch.
+If explicit control is needed, explicitly configure `SEQUENCE` on sequence-capable databases with a suitable allocation size. Do not blindly change AUTO to SEQUENCE when production data/schema already exists; plan a proper migration.
 
-## 10. So sánh các chiến lược
+## 10. Comparing the strategies
 
-| Chiến lược ID | ID có trước INSERT? | Khả năng JDBC INSERT batching trong Hibernate | Điểm đánh đổi |
+| ID Strategy | ID available before INSERT? | Hibernate JDBC INSERT batching potential | Trade-offs |
 |---|---|---|---|
-| `IDENTITY` | Thường không, cần INSERT để biết key | **Thường không** cho entity dùng identity generator | Đơn giản, nhưng hạn chế gom ghi |
-| `SEQUENCE`, allocationSize=1 | Có, thường lấy sequence từng ID | **Có thể** | Thêm nhiều lượt lấy sequence |
-| `SEQUENCE`, allocationSize lớn/pooled | Có, cấp phát theo block | **Có thể**, thường thuận lợi | Cần đồng bộ increment/optimizer; có gaps |
-| `TABLE` generator | Có, từ bảng cấp ID | **Có thể** | Lock/contestion ở generator table |
-| UUID tạo tại ứng dụng | Có | **Có thể** | Kích thước ID/index, tính cục bộ của key |
-| Assigned ID | Có | **Có thể** | Ứng dụng chịu trách nhiệm cấp ID |
-| `AUTO` | Tùy generator thực tế | **Tùy** | Phụ thuộc provider/dialect/version |
+| `IDENTITY` | Usually no, needs INSERT to learn key | **Usually no** for entities using identity generator | Simple, but restricts write grouping |
+| `SEQUENCE`, allocationSize=1 | Yes, usually fetches sequence per ID | **Possible** | Adds many sequence round trips |
+| `SEQUENCE`, large/pooled allocationSize | Yes, block allocation | **Possible**, usually favorable | Requires aligned increment/optimizer; has gaps |
+| `TABLE` generator | Yes, from ID table | **Possible** | Lock/contention on generator table |
+| Application-generated UUID | Yes | **Possible** | ID/index size, key locality |
+| Assigned ID | Yes | **Possible** | Application responsible for assigning IDs |
+| `AUTO` | Depends on actual generator | **Depends** | Dependent on provider/dialect/version |
 
-Bảng trên nói về cơ chế **JDBC INSERT batching với entity đang persist**, không phải tốc độ chung của từng loại PK trong mọi database.
+The table above describes **JDBC INSERT batching for the entity being persisted**, not the general speed of each PK type across all databases.
 
-## 11. Ví dụ định lượng: 100 INSERT, batch size 25
+## 11. Quantitative example: 100 INSERTs, batch size 25
 
-Giả sử có đúng 100 entity mới, một loại INSERT, một transaction, không có extra statements do cascade hoặc lifecycle. Đây là mô hình minh họa để thấy sự khác biệt, **không phải cam kết số database round-trips**.
+Assume exactly 100 new entities, one INSERT type, one transaction, and no extra statements from cascades or lifecycle callbacks. This is an illustrative model to highlight differences, **not a guarantee of database round-trip counts**.
 
-| Mapping | Lấy ID trước INSERT | Thực hiện INSERT | Batch execution có thể quan sát |
+| Mapping | Pre-INSERT ID fetches | INSERT executions | Observable batch executions |
 |---|---|---|---|
-| IDENTITY | ID nhận sau từng INSERT | 100 INSERT | Thường 100 thao tác insert không gom thành batch |
-| SEQUENCE không pooled | Gần 100 lần xin sequence | 100 INSERT | Có thể khoảng 4 JDBC batches × 25 |
-| SEQUENCE pooled, allocationSize=50 | Khoảng 2 lần cấp phát block trong điều kiện đơn giản | 100 INSERT | Có thể khoảng 4 JDBC batches × 25 |
-| Assigned ID hoặc UUID sinh trước | Không cần xin ID từ database cho từng row | 100 INSERT | Có thể khoảng 4 JDBC batches × 25 |
+| IDENTITY | ID received after each INSERT | 100 INSERTs | Typically 100 unbatched insert operations |
+| Non-pooled SEQUENCE | ~100 sequence requests | 100 INSERTs | Possibly ~4 JDBC batches × 25 |
+| Pooled SEQUENCE, allocationSize=50 | ~2 block allocations in simple conditions | 100 INSERTs | Possibly ~4 JDBC batches × 25 |
+| Assigned ID or pre-generated UUID | No DB ID fetch per row | 100 INSERTs | Possibly ~4 JDBC batches × 25 |
 
-**Điểm cần đọc đúng:**
+**Points to read carefully:**
 
-- Tất cả vẫn tạo **100 rows**; JDBC batching không làm giảm số row phải INSERT.
-- “4 batches” là 4 lần gửi nhóm JDBC theo cấu hình lý tưởng, không có nghĩa database chắc chắn nhận đúng bốn network packets.
-- Driver có thể rewrite SQL batch hoặc giao tiếp với server theo cách riêng.
-- Hibernate có thể cắt batch khi statement shape thay đổi, entity khác xen vào, hoặc flush boundaries thay đổi.
-- Số lần cấp phát block của pooled sequence phụ thuộc pool/optimizer; không đưa con số 2 thành bất biến.
-- Database và driver có thể có instrumentation khác nhau về prepared statements, execution calls và network round-trips.
+- All still create **100 rows**; JDBC batching does not reduce the number of rows inserted.
+- "4 batches" means 4 JDBC batch dispatches under ideal settings, not that the database necessarily receives exactly four network packets.
+- Drivers can rewrite SQL batches or communicate with the server in their own way.
+- Hibernate can split batches when statement shapes change, other entities interleave, or flush boundaries shift.
+- Block allocation counts for a pooled sequence depend on pool/optimizer; do not treat the number 2 as invariant.
+- Databases and drivers can differ in instrumentation for prepared statements, execution calls, and network round trips.
 
-## 12. Cấu hình Hibernate để thực sự có JDBC batching
+## 12. Configuring Hibernate so JDBC batching actually occurs
 
-Trong một persistence unit đơn giản:
+In a simple persistence unit:
 
 ```xml
 <persistence-unit name="inventoryPU" transaction-type="RESOURCE_LOCAL">
@@ -628,40 +626,38 @@ Trong một persistence unit đơn giản:
 </persistence-unit>
 ```
 
-Ví dụ XML chỉ làm nổi bật batching properties; một persistence unit thực tế cần datasource/JDBC connectivity, entity discovery hoặc class registration, dialect/schema management và các cấu hình khác tùy môi trường.
+The XML example highlights only batching properties; a real persistence unit needs datasource/JDBC connectivity, entity discovery or class registration, dialect/schema management, and other environment-specific settings.
 
-### 12.1. batch_size bao nhiêu là tốt?
+### 12.1. What batch_size is good?
 
-Một số thường được dùng thử nghiệm là 20, 30, 50, 100, nhưng **không có một batch size tối ưu chung**:
+Common numbers used for testing are 20, 30, 50, 100, yet **there is no single universal optimal batch size**:
 
-- Batch nhỏ: ít memory hơn, nhiều lần gửi nhóm hơn.
-- Batch lớn: có thể giảm overhead nhưng tăng memory, parameter handling và thời gian giữ tài nguyên.
-- Row lớn/BLOB có thể khiến batch quá lớn kém hiệu quả.
-- Driver/database có giới hạn và các tối ưu riêng.
-- Một transaction có nhiều loại entity có thể tạo batch nhỏ hơn cấu hình.
+- Small batches: less memory, more group dispatches.
+- Large batches: can reduce overhead, yet increase memory, parameter handling, and resource hold times.
+- Wide rows/BLOBs can make very large batches inefficient.
+- Drivers/databases have their own limits and optimizations.
+- A transaction with many entity types can produce smaller batches than configured.
 
-Chọn giá trị qua benchmark có dữ liệu giống production.
+Choose the value through benchmarks using production-like data.
 
 ### 12.2. Session-level batch size
 
-Trong Hibernate 6, `Session` có thể có API như `setJdbcBatchSize(int)` để điều chỉnh batch size trên một session cụ thể, nếu phiên bản đang dùng hỗ trợ.
+In Hibernate 6, `Session` may provide APIs like `setJdbcBatchSize(int)` to adjust batch size on a specific session, if supported by your version.
 
 ```java
 Session session = entityManager.unwrap(Session.class);
 session.setJdbcBatchSize(50);
 ```
 
-Đây là API Hibernate-specific, không phải API chuẩn `EntityManager`. Chỉ sử dụng khi kiến trúc và version tương ứng; không cần nếu cấu hình batch size toàn cục đã phù hợp.
+This is a Hibernate-specific API, not a standard `EntityManager` API. Use it only when your architecture and version fit; unnecessary if the global batch size configuration already suffices.
 
-### 12.3. order_inserts và dependency FK
+### 12.3. order_inserts and FK dependencies
 
-Bật `hibernate.order_inserts=true` có thể nhóm các INSERT theo entity type/PK để làm batch dài hơn. Tuy nhiên Hibernate vẫn phải bảo toàn thứ tự cần thiết do FK, cascade hoặc ràng buộc khác. Không giả định SQL sẽ được sắp xếp đúng theo thứ tự Java `persist`.
+Enabling `hibernate.order_inserts=true` can group INSERTs by entity type/PK to create longer batches. However, Hibernate must still preserve ordering required by FKs, cascades, or other constraints. Do not assume SQL will align strictly with Java `persist` order.
 
-Nếu muốn đảm bảo một thứ tự nghiệp vụ cho số chứng từ hoặc audit, không dựa vào thứ tự action queue hay thứ tự generated ID thay cho transaction/business sequence.
+If you need a guaranteed business sequence for document numbers or auditing, do not rely on action queue order or generated ID order instead of a transaction/business sequence.
 
-
-
-## 13. Mẫu nhập hàng loạt với SEQUENCE pooled
+## 13. Bulk import pattern with pooled SEQUENCE
 
 ### 13.1. Entity
 
@@ -704,11 +700,11 @@ public class InventoryItem {
 }
 ```
 
-Nếu quản lý DDL thủ công, hãy tạo `inventory_item_id_seq` với increment/optimizer tương thích với cấu hình Hibernate. Tên sequence, dialect và schema có thể khác khi chạy trên H2, PostgreSQL, Oracle hoặc database khác.
+If managing DDL manually, create `inventory_item_id_seq` with an increment/optimizer compatible with Hibernate's configuration. Sequence names, dialects, and schemas may differ when running on H2, PostgreSQL, Oracle, or other databases.
 
-### 13.2. Transaction và flush/clear theo cửa sổ
+### 13.2. Transaction and windowed flush/clear
 
-Ví dụ Java SE dùng resource-local transaction:
+Java SE example using a resource-local transaction:
 
 ```java
 public void importItems(
@@ -752,7 +748,7 @@ public void importItems(
 }
 ```
 
-DTO input:
+Input DTO:
 
 ```java
 public record ItemInput(
@@ -761,32 +757,32 @@ public record ItemInput(
 ) {}
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `hibernate.jdbc.batch_size=50` có thể gom INSERT thành các nhóm tối đa 50.
-- `flushWindow=250` giới hạn số entity managed tích lũy trước khi flush/clear.
-- Cứ 250 item, Hibernate flush các INSERT chưa thực thi rồi clear persistence context.
-- Mọi INSERT vẫn nằm trong một transaction bao trùm cho tới `commit`.
-- `em.flush()` sau vòng lặp xử lý số item cuối cùng không chia hết cho 250.
-- `em.clear()` làm các entity trước đó thành detached; không tiếp tục thao tác trên chúng như entity managed nếu không chủ động reattach.
+- `hibernate.jdbc.batch_size=50` can group INSERTs into batches of up to 50.
+- `flushWindow=250` caps how many managed entities accumulate before flush/clear.
+- Every 250 items, Hibernate flushes pending INSERTs and clears the persistence context.
+- All INSERTs remain in one overarching transaction until `commit`.
+- `em.flush()` after the loop handles the final items not divisible by 250.
+- `em.clear()` turns previous entities into detached entities; do not continue operating on them as managed entities without explicitly reattaching.
 
-**flushWindow và batch_size là hai tham số khác nhau.** Đặt flushWindow=250 không có nghĩa Hibernate gom một JDBC batch 250. Khi batch_size=50, cửa sổ 250 item có thể chia thành nhiều JDBC batches nhỏ hơn.
+**flushWindow and batch_size are two different parameters.** Setting flushWindow=250 does not mean Hibernate forms a single 250-item JDBC batch. With batch_size=50, a 250-item window can be split into multiple smaller JDBC batches.
 
-### 13.3. Tại sao cần clear định kỳ?
+### 13.3. Why clear periodically?
 
-Persistence context giữ các entity managed và snapshot để hỗ trợ dirty checking, cascade và identity map. Nếu persist 500.000 entity trong một transaction mà không clear, memory có thể tăng rất lớn ngay cả khi JDBC batching đang hoạt động.
+The persistence context retains managed entities and snapshots to support dirty checking, cascades, and the identity map. Persisting 500,000 entities in one transaction without clearing can grow memory drastically even while JDBC batching is active.
 
-`flush()` đẩy những thay đổi tới database; `clear()` giải phóng việc quản lý entity state trong context. Khi dùng parent-child association, cần cẩn trọng: clear parent sớm có thể làm các entity mới tham chiếu detached parent; chiến lược flush/clear phải phù hợp vòng đời object graph.
+`flush()` pushes changes to the database; `clear()` releases entity state management in the context. When using parent-child associations, be careful: clearing a parent too early can leave new entities referencing a detached parent; the flush/clear strategy must fit the object graph lifecycle.
 
-### 13.4. Flush không phải commit
+### 13.4. Flush is not commit
 
-`em.flush()` yêu cầu Hibernate đồng bộ SQL với database trong transaction; nó **không** tự commit. Nếu transaction rollback, các INSERT đã flush thường cũng rollback theo quy tắc transaction và database.
+`em.flush()` instructs Hibernate to synchronize SQL with the database within the transaction; it **does not** commit automatically. If the transaction rolls back, flushed INSERTs usually roll back as well per transaction and database rules.
 
-Nếu mục tiêu là chia commit thành nhiều transaction nhỏ để giảm transaction log/locks, đó là thiết kế khác, có đánh đổi về atomicity và partial failure. Không nhầm `flush/clear` với chia transaction.
+If the goal is to split commits into smaller transactions to reduce transaction logs/locks, that is a different design, with trade-offs regarding atomicity and partial failure. Do not confuse `flush/clear` with splitting transactions.
 
-### 13.5. Không nên kỳ vọng IDENTITY hưởng lợi như SEQUENCE
+### 13.5. Do not expect IDENTITY to benefit like SEQUENCE
 
-Đổi entity trên sang:
+Changing the entity above to:
 
 ```java
 @Id
@@ -794,13 +790,13 @@ Nếu mục tiêu là chia commit thành nhiều transaction nhỏ để giảm 
 private Long id;
 ```
 
-rồi giữ nguyên import loop, batch size, flush/clear vẫn **không loại bỏ nhu cầu nhận ID sau mỗi INSERT** của IDENTITY. Việc flush theo cửa sổ có thể giúp memory/lifecycle, nhưng không tự khôi phục JDBC INSERT batching cho identity generator.
+and keeping the same import loop, batch size, and flush/clear still **does not eliminate IDENTITY's need to receive the ID after every INSERT**. Windowed flushing can help memory/lifecycle, but does not restore JDBC INSERT batching for an identity generator.
 
-## 14. Parent-child, cascade và thứ tự INSERT
+## 14. Parent-child, cascades, and INSERT order
 
-### 14.1. Cha IDENTITY, con SEQUENCE
+### 14.1. IDENTITY parent, SEQUENCE child
 
-Ví dụ PurchaseOrder có nhiều OrderLine:
+Example: PurchaseOrder has many OrderLines:
 
 ```java
 @Entity
@@ -836,17 +832,17 @@ class OrderLine {
 }
 ```
 
-Khi persist order và cascade lines, Hibernate thường phải biết `purchase_order.id` để bind FK cho các line. Nếu order dùng IDENTITY, nó có thể phải INSERT parent sớm; các INSERT của line dùng SEQUENCE vẫn **có khả năng** được batch nếu action queue có đủ statement cùng loại.
+When persisting an order and cascading to lines, Hibernate generally needs `purchase_order.id` to bind the FK on the lines. Because order uses IDENTITY, Hibernate may have to INSERT the parent early; line INSERTs using SEQUENCE still **have the potential** to be batched if the action queue has enough statements of the same type.
 
-Điều này cho thấy batching phụ thuộc **từng entity mapping và quan hệ**, không chỉ một annotation trên aggregate root.
+This shows batching depends on **each entity mapping and relationship**, not just a single annotation on the aggregate root.
 
-### 14.2. Cả cha và con SEQUENCE
+### 14.2. Both parent and child SEQUENCE
 
-Nếu cả hai đều được cấp ID trước INSERT, Hibernate có thể xếp action insert cho nhiều parent và child rồi thực hiện theo thứ tự FK an toàn. Bật `order_inserts` có thể cải thiện gom theo loại entity, nhưng mức độ còn phụ thuộc thứ tự và constraint.
+If both obtain IDs prior to INSERT, Hibernate can queue insert actions for multiple parents and children and execute them in a safe FK order. Enabling `order_inserts` can improve grouping by entity type, though the extent still depends on order and constraints.
 
-Không được suy luận rằng hai entity có ID trước là có thể INSERT child trước parent trong mọi database. FK vẫn phải được bảo đảm.
+Do not deduce that having pre-known IDs for both entities allows inserting children before parents in every database. FKs must still be satisfied.
 
-### 14.3. Quan hệ hai chiều: nhớ owning side
+### 14.3. Bidirectional relationships: remember the owning side
 
 ```java
 public void addLine(OrderLine line) {
@@ -855,30 +851,30 @@ public void addLine(OrderLine line) {
 }
 ```
 
-Bên `@ManyToOne` thường chứa FK và là owning side. Chỉ thêm vào inverse collection nhưng không đặt FK đúng có thể dẫn tới INSERT thiếu FK hoặc UPDATE bổ sung. Batching không sửa lỗi mapping quan hệ.
+The `@ManyToOne` side usually holds the FK and is the owning side. Adding only to the inverse collection without setting the FK properly can cause INSERTs missing the FK or extra UPDATEs. Batching does not fix relationship mapping errors.
 
-### 14.4. Cascades có thể xen kẽ nhiều statement shape
+### 14.4. Cascades can interleave multiple statement shapes
 
-Một vòng lặp `persist(order)` có thể thêm Order, OrderLine, Shipment, AuditRecord... vào action queue. Mỗi entity có generator riêng, bảng riêng, constraints riêng. Một entity dùng IDENTITY ở giữa graph có thể buộc thực thi một phần SQL sớm hơn, tạo thêm ranh giới batch.
+A loop of `persist(order)` can add Order, OrderLine, Shipment, AuditRecord, etc., into the action queue. Each entity has its own generator, table, and constraints. One entity using IDENTITY in the middle of the graph can force part of the SQL to execute early, creating extra batch boundaries.
 
-Tối ưu nên bắt đầu từ đo các statement thực tế của use case, không chỉ nhìn batch size trong cấu hình.
+Optimization should start from measuring the actual statements of the use case, not just looking at the batch size in config.
 
-## 15. Các tình huống làm batch bị phân mảnh
+## 15. Scenarios that fragment batches
 
-### 15.1. INSERT vào bảng khác nhau
+### 15.1. INSERTing into different tables
 
-Hai statement:
+Two statements:
 
 ```sql
 INSERT INTO products (id, sku) VALUES (?, ?);
 INSERT INTO categories (id, name) VALUES (?, ?);
 ```
 
-không thể gom vào cùng một JDBC PreparedStatement batch vì SQL text khác nhau.
+cannot be grouped into the same JDBC PreparedStatement batch because their SQL texts differ.
 
 ### 15.2. Dynamic insert
 
-Nếu dùng `@DynamicInsert`, Hibernate có thể sinh SQL chỉ chứa các cột cần ghi với từng entity. Khi các entity có những tổ hợp cột null/giá trị khác nhau, SQL text có thể khác nhau, chia thành nhiều nhóm batch.
+If `@DynamicInsert` is used, Hibernate may generate SQL containing only the columns needing writes for each entity. When entities have varying combinations of null/populated columns, SQL texts differ, splitting into multiple batch groups.
 
 ```java
 @DynamicInsert
@@ -888,38 +884,38 @@ class Product {
 }
 ```
 
-Không tự bật `@DynamicInsert` vì nghĩ nó luôn giúp insert nhanh hơn. Nó có thể giảm số cột ghi nhưng làm số statement shape tăng, giảm hiệu quả batching. Cần benchmark theo dữ liệu thật.
+Do not automatically enable `@DynamicInsert` thinking it always makes inserts faster. It can reduce columns written yet increase statement shape count, hurting batch efficiency. Benchmark with real data.
 
-### 15.3. Secondary tables và entity inheritance
+### 15.3. Secondary tables and entity inheritance
 
-Một entity mapping `@SecondaryTable` hoặc inheritance strategy có thể cần nhiều statement INSERT cho một logical entity. Các statement đó thuộc các bảng khác nhau và có thể có dependency. Batching có thể hoạt động từng nhóm tương thích nhưng không gộp mọi SQL thành một batch.
+An entity mapping `@SecondaryTable` or an inheritance strategy may require multiple INSERT statements for a single logical entity. Those statements target different tables and may have dependencies. Batching can work within compatible groups, but cannot merge all SQL into one batch.
 
-### 15.4. Flush giữa vòng lặp
+### 15.4. Flushing inside the loop
 
 ```java
 for (Product p : products) {
     em.persist(p);
-    em.flush(); // Mỗi lần flush có thể cắt cơ hội gom nhiều INSERT.
+    em.flush(); // Each flush can cut off the chance to group multiple INSERTs.
 }
 ```
 
-Nếu mỗi flush chỉ có một INSERT cùng loại, batch size=50 vẫn không giúp tạo batch lớn. Hãy flush theo cửa sổ đủ lớn nếu memory và domain cho phép.
+If every flush has only a single INSERT of that type, batch size=50 will not produce large batches. Flush in sufficiently large windows when memory and domain rules permit.
 
-### 15.5. Query giữa các thao tác persist
+### 15.5. Queries between persist operations
 
-Trong FlushMode.AUTO, một query có thể khiến Hibernate flush trước khi chạy để bảo đảm consistency theo query spaces/semantics. Nếu vòng lặp persist thỉnh thoảng chạy query, batch có thể được thực thi sớm.
+In FlushMode.AUTO, a query can cause Hibernate to flush before running to ensure consistency per query spaces/semantics. If a persist loop occasionally runs queries, batches can execute prematurely.
 
-Đừng thay flush mode bừa bãi để “né” SQL; flush mode là quyết định về tính đúng đắn của dữ liệu được query trong transaction.
+Do not recklessly change flush mode to "dodge" SQL; flush mode is a decision about the correctness of data queried within the transaction.
 
-### 15.6. Constraint, trigger và generated columns
+### 15.6. Constraints, triggers, and generated columns
 
-Unique constraints, FK, triggers, generated columns hoặc insert-returning requirements có thể làm hiệu năng ghi khác nhau. Một batch thất bại có thể báo exception ở thời điểm `executeBatch`/flush/commit; vị trí row lỗi không phải lúc nào cũng rõ như INSERT từng row. Cần thiết kế transaction retry/idempotency và xử lý exception phù hợp.
+Unique constraints, FKs, triggers, generated columns, or insert-returning requirements can make write performance vary. A failing batch may report an exception at `executeBatch`/flush/commit time; the failing row index is not always as clear as per-row INSERTs. Design transaction retries/idempotency and proper exception handling.
 
-## 16. Xác minh Hibernate có batch thật hay không
+## 16. Verifying whether Hibernate is truly batching
 
-### 16.1. SQL log chỉ là dấu hiệu
+### 16.1. SQL logs are only an indicator
 
-Có thể bật trong môi trường phát triển:
+You can enable in development:
 
 ```properties
 hibernate.show_sql=true
@@ -927,13 +923,13 @@ hibernate.format_sql=true
 hibernate.generate_statistics=true
 ```
 
-Hoặc dùng logging backend cho các category Hibernate SQL/bind. Không bật log bind chứa PII/secrets trong production một cách vô điều kiện.
+Or use your logging backend for Hibernate SQL/bind categories. Do not unconditionally enable bind logs containing PII/secrets in production.
 
-SQL log cho biết SQL nào xuất hiện; **nó không đủ để khẳng định mỗi nhóm JDBC batch đã thực thi như thế nào**.
+SQL logs show which SQL appeared; **they are not enough to confirm how each JDBC batch executed**.
 
 ### 16.2. Hibernate Statistics
 
-Ví dụ:
+Example:
 
 ```java
 SessionFactory sessionFactory =
@@ -943,7 +939,7 @@ Statistics stats = sessionFactory.getStatistics();
 stats.setStatisticsEnabled(true);
 stats.clear();
 
-// Chạy use case nhập dữ liệu cần đo.
+// Run the import use case to measure.
 
 long insertedEntities = stats.getEntityInsertCount();
 long preparedStatements = stats.getPrepareStatementCount();
@@ -952,84 +948,82 @@ System.out.println("entities inserted = " + insertedEntities);
 System.out.println("prepared statements = " + preparedStatements);
 ```
 
-`getEntityInsertCount()` cho thấy số entity được insert, không phải số JDBC batches. `getPrepareStatementCount()` là số prepared statements, cũng **không tự bằng số network round-trips hoặc executeBatch calls**. Với Hibernate version tương ứng, session metrics log có thể có thống kê thời gian/số batch thực thi; dùng datasource proxy/JDBC instrumentation để đếm `addBatch`/`executeBatch` khi cần chứng cứ chắc chắn.
+`getEntityInsertCount()` shows the number of inserted entities, not the number of JDBC batches. `getPrepareStatementCount()` is the number of prepared statements, which also **does not automatically equal network round-trips or executeBatch calls**. Depending on Hibernate version, session metrics logs may show batch execution time/count stats; use a datasource proxy/JDBC instrumentation to count `addBatch`/`executeBatch` when solid evidence is needed.
 
-Statistics cấp SessionFactory có thể bị nhiễu nếu request/test khác chạy song song; cô lập workload khi đo.
+SessionFactory-scoped statistics can be skewed if other requests/tests run concurrently; isolate the workload when measuring.
 
-### 16.3. Đo đúng thứ cần đo
+### 16.3. Measuring the right things
 
-Một benchmark tốt nên ghi:
+A good benchmark should record:
 
-- Số entity mới và kích thước từng row.
-- Generator strategy và allocationSize.
-- Cấu hình `jdbc.batch_size`, `order_inserts`.
-- Số sequence calls, INSERT statements, JDBC batch executions.
-- Tổng thời gian transaction và throughput rows/s.
-- Database CPU/IO, locks, WAL/redo log, connection pool.
-- Batch sizes thực tế và số batch bị cắt do statement changes.
-- Memory/GC và kích thước persistence context.
+- Number of new entities and row size.
+- Generator strategy and allocationSize.
+- `jdbc.batch_size` and `order_inserts` configuration.
+- Number of sequence calls, INSERT statements, and JDBC batch executions.
+- Total transaction time and throughput in rows/s.
+- Database CPU/IO, locks, WAL/redo logs, connection pool.
+- Actual batch sizes and how many batches were cut short by statement changes.
+- Memory/GC and persistence context size.
 
-Chạy ít nhất hai cấu hình trên cùng máy/dataset, warm-up và reset dữ liệu phù hợp. Không so thời gian của 1.000 IDENTITY records trên database remote với 1.000 SEQUENCE records trên database embedded rồi kết luận do ID strategy.
+Run at least two configurations on the same machine/dataset, with warm-up and proper data resets. Do not compare 1,000 IDENTITY records on a remote database against 1,000 SEQUENCE records on an embedded database and conclude the difference is due to ID strategy.
 
-### 16.4. Kiểm tra SQL của sequence
+### 16.4. Inspecting sequence SQL
 
-Với PostgreSQL, có thể thấy dạng:
+On PostgreSQL, you may see:
 
 ```sql
 select nextval('inventory_item_id_seq');
 ```
 
-Nếu dùng non-pooled sequence, lệnh này có thể xuất hiện gần mỗi entity; với pooled optimizer, số lần gọi có thể ít hơn rõ rệt. SQL chính xác phụ thuộc dialect và Hibernate.
+With a non-pooled sequence, this may appear nearly once per entity; with a pooled optimizer, call counts can drop significantly. Exact SQL depends on dialect and Hibernate.
 
-### 16.5. Test riêng từng mapping
+### 16.5. Testing each mapping separately
 
-Một integration test có thể tạo 200 entity ở mỗi strategy trong một transaction, flush, rồi dùng datasource proxy đếm:
+An integration test can create 200 entities under each strategy in a transaction, flush, and use a datasource proxy to count:
 
-1. INSERT statements được bind.
-2. Số `executeBatch` và batch sizes.
-3. Số lần truy cập sequence.
-4. Thời gian thực hiện và memory.
-5. Số rows cuối cùng trong database.
+1. Bound INSERT statements.
+2. `executeBatch` count and batch sizes.
+3. Sequence access count.
+4. Execution time and memory.
+5. Final row count in the database.
 
-Khi test có cache hoặc nhiều thread, cần cô lập số liệu. Với IDENTITY, kỳ vọng thường là không thấy JDBC INSERT batching giống trường hợp SEQUENCE; nếu provider/driver có cơ chế đặc biệt, ghi nhận đó là đặc điểm của stack hiện tại.
+When tests involve caches or multiple threads, isolate measurements. With IDENTITY, expect not to see the same JDBC INSERT batching as SEQUENCE; if the provider/driver has a special mechanism, document it as a property of the current stack.
 
+## 17. Constraints when migrating from IDENTITY to SEQUENCE
 
+Changing a generator is not just editing an annotation.
 
-## 17. Các giới hạn khi chuyển từ IDENTITY sang SEQUENCE
+### 17.1. The database must support sequences
 
-Đổi generator không chỉ là sửa annotation.
+Not every database supports sequences in the same way. If the dialect/database lacks support, `GenerationType.SEQUENCE` may not be usable as expected. `TABLE` or assigned IDs may be alternatives, each with its own trade-offs.
 
-### 17.1. Database phải hỗ trợ sequence
+### 17.2. Synchronizing the sequence with existing data
 
-Không phải database nào cũng hỗ trợ sequence theo cùng cách. Nếu dialect/database không hỗ trợ, `GenerationType.SEQUENCE` có thể không khả dụng theo kỳ vọng. `TABLE` hoặc assigned IDs có thể là lựa chọn khác, nhưng cần so trade-offs.
+Suppose a table's highest ID is 5,000. When switching to a sequence, ensure the next ID does not collide with already-used values. In PostgreSQL, adjusting the sequence can be based on `setval(...)`, though the exact script depends on sequence name, increment, optimizer, and active writes.
 
-### 17.2. Đồng bộ sequence với dữ liệu hiện có
+Do not run a migration assuming the sequence starts at 1 on a database already containing data.
 
-Giả sử bảng có ID lớn nhất là 5.000. Khi chuyển sang sequence, phải bảo đảm ID tiếp theo không trùng các giá trị đã dùng. Với PostgreSQL, thao tác điều chỉnh sequence có thể dựa trên `setval(...)`, nhưng script chính xác phụ thuộc tên sequence, increment, optimizer và dữ liệu đang ghi.
+### 17.3. Synchronizing allocationSize and DDL
 
-Không thực hiện migration theo giả định sequence bắt đầu từ 1 trên database đã có dữ liệu.
+If a mapping uses `allocationSize=50`, the DB sequence and optimizer must match. Systems running old/new node versions concurrently during rollout need a safe rollout plan; two incompatible generators can allocate duplicate IDs or cause schema validation failures.
 
-### 17.3. Đồng bộ allocationSize và DDL
+### 17.4. Do not treat primary keys as business sequence numbers
 
-Nếu mapping dùng `allocationSize=50`, DB sequence và optimizer phải phối hợp đúng. Hệ thống có nhiều node chạy phiên bản cũ/mới song song cần kế hoạch rollout an toàn; hai generator không tương thích có thể cấp ID trùng hoặc tạo lỗi xác thực schema.
+Pooled sequences can skip numbers, and IDs allocated before INSERT do not reflect transaction commit order. If regulated or business-ordered document numbers are required, design a dedicated field and proper numbering workflow.
 
-### 17.4. Không xem primary key là số thứ tự nghiệp vụ
+### 17.5. Impact on replication, triggers, and other applications
 
-Sequence pooled có thể nhảy số, và ID được cấp trước INSERT không phản ánh thứ tự commit của transaction. Nếu cần số chứng từ theo quy định hoặc thứ tự nghiệp vụ, hãy thiết kế một trường riêng và quy trình cấp số đúng yêu cầu.
+If other applications insert directly into the table via identity/defaults/triggers, ensure they coordinate with the sequence strategy. A system with both Hibernate and ETL scripts needs a consistent ID source; do not let clients assign IDs inside a range that could overlap the sequence.
 
-### 17.5. Tác động lên replication, trigger và ứng dụng khác
+### 17.6. Is switching always necessary?
 
-Nếu ứng dụng khác viết trực tiếp vào bảng bằng identity/default/trigger, cần đảm bảo chúng phối hợp cùng sequence strategy. Một hệ thống có cả Hibernate và ETL scripts cần một nguồn cấp ID nhất quán; không để client tự gán trong vùng có thể trùng với sequence.
+No. For applications mostly writing 1–3 entities per transaction, IDENTITY may be simple and meet SLAs. Only change generators when a significant bottleneck is measured, a migration plan exists, and total impact has been assessed.
 
-### 17.6. Có nhất thiết đổi không?
+## 18. Bulk HQL, StatelessSession, and JDBC batching are three different problems
 
-Không. Với ứng dụng chủ yếu ghi 1–3 entity mỗi transaction, IDENTITY có thể đơn giản và đáp ứng SLA. Chỉ thay generator khi đo được bottleneck đáng kể, có kế hoạch migration và đã xét tác động tổng thể.
+### 18.1. INSERT ... SELECT in HQL
 
-## 18. Bulk HQL, StatelessSession và JDBC batching là ba bài toán khác nhau
-
-### 18.1. INSERT ... SELECT trong HQL
-
-Hibernate hỗ trợ một số dạng HQL insert-select:
+Hibernate supports certain forms of HQL insert-select:
 
 ```hql
 insert into ArchivedOrder (id, code)
@@ -1038,45 +1032,45 @@ from PurchaseOrder o
 where o.archived = true
 ```
 
-Đây là thao tác set-based ở database, khác vòng lặp `em.persist(entity)` với JDBC batching. Nó có ràng buộc về entity target, identifier generation và cú pháp HQL theo Hibernate version; không phải phép thay thế tổng quát cho mọi import từ CSV/API.
+This is a database set-based operation, unlike an `em.persist(entity)` loop with JDBC batching. It has constraints on target entities, identifier generation, and HQL syntax per Hibernate version; it is not a general replacement for CSV/API imports.
 
-Nếu cần copy dữ liệu giữa bảng, set-based SQL có thể phù hợp. Nếu cần thực thi domain events, entity callbacks hoặc kiểm tra từng object, phải xem lại semantics của bulk operation.
+If copying data between tables, set-based SQL may fit. If domain events, entity callbacks, or per-object validation must run, review bulk operation semantics carefully.
 
 ### 18.2. StatelessSession
 
-Hibernate có `StatelessSession` cho các thao tác dữ liệu không cần persistence context thông thường. Nó có trade-offs: không có cùng dirty checking/cascades/event behavior như stateful Session, và hành vi batching phụ thuộc phiên bản/API.
+Hibernate has `StatelessSession` for data operations not needing a standard persistence context. It carries trade-offs: it lacks the same dirty checking/cascades/event behavior as a stateful Session, and batching behavior varies by version/API.
 
-**Không mặc định cho rằng dùng StatelessSession sẽ bỏ qua giới hạn IDENTITY hoặc tự batch mọi SQL.** Chọn nó sau khi xác nhận semantics, generator và JDBC operations trong stack hiện tại.
+**Do not assume StatelessSession bypasses IDENTITY limits or automatically batches all SQL.** Choose it after verifying semantics, generators, and JDBC behavior in your stack.
 
-### 18.3. Native JDBC/driver-specific bulk loader
+### 18.3. Native JDBC/driver-specific bulk loaders
 
-Với ETL khối lượng rất lớn, một database loader như PostgreSQL COPY hoặc driver bulk protocol có thể vượt throughput ORM persist loop. Đổi lại, bạn có thể bỏ qua entity lifecycle, cascades, validation và một số cơ chế ORM.
+For massive ETL, a database loader like PostgreSQL COPY or a driver bulk protocol can outperform an ORM persist loop. In return, you may bypass entity lifecycles, cascades, validation, and certain ORM mechanisms.
 
-Lựa chọn phải dựa trên yêu cầu transaction, validation, audit, data integrity và throughput. Không đánh đồng “bulk loader nhanh hơn” với “Hibernate nên luôn bị bỏ qua”.
+The choice must rest on transaction requirements, validation, auditing, data integrity, and throughput. Do not equate "bulk loader is faster" with "Hibernate should always be bypassed".
 
-## 19. Trường hợp lỗi và cách khắc phục
+## 19. Failure cases and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Việc cần làm |
+| Symptom | Possible cause | Action to take |
 |---|---|---|
-| Đã đặt `batch_size=50` nhưng mỗi INSERT vẫn riêng | Entity dùng IDENTITY generator | Kiểm tra mapping và generated-key path; cân nhắc SEQUENCE/assigned nếu phù hợp |
-| SEQUENCE nhưng insert chậm | Lấy ID từ sequence từng bản ghi | Xem allocationSize/optimizer và sequence calls |
-| Bật pooled allocation nhưng startup lỗi validation sequence | DB increment không khớp mapping/optimizer | Đồng bộ migration DDL và mapping |
-| Generator cấp ID trùng khi nhiều node | Các client dùng generator/sequence không tương thích | Đồng bộ chiến lược cấp ID trên toàn hệ thống |
-| Batch size lớn nhưng batch thực tế nhỏ | SQL shape khác nhau, xen entity, flush giữa vòng | Xem order_inserts, dynamic insert, flush windows |
-| Bật order_inserts nhưng IDENTITY không batch | ID vẫn chỉ có sau INSERT | Đổi chiến lược khi có cơ sở hiệu năng |
-| TABLE generator chậm khi nhiều node | Lock/contention tại generator table | Cân nhắc database sequence pooled |
-| Query count nhiều dù INSERT đã batch | Mỗi SEQUENCE ID cần một SELECT riêng | Dùng pooled allocation nếu hợp lệ |
-| Memory tăng khi nhập nhiều entity | Persistence context giữ quá nhiều entity | Flush/clear theo cửa sổ phù hợp |
-| Đã flush nhưng transaction rollback | Flush không phải commit | Kiểm tra transaction boundaries và retry |
-| Batch lỗi khó xác định row | Driver trả BatchUpdateException khi executeBatch | Log ID nghiệp vụ, chunking và cơ chế retry |
-| UUID batch nhưng index ghi kém | Random key locality/size | Benchmark UUID strategy và index layout |
-| Giao diện hiển thị ID bị nhảy số | Sequence pooled/rollback/cache tạo gaps | Tách business number khỏi PK |
-| AUTO cho hiệu năng khác giữa databases | Provider/dialect chọn generator khác | Cấu hình tường minh hoặc xác nhận mapping thực tế |
-| SQL log vẫn hiện N dòng INSERT | Log statements không phản ánh trực tiếp executeBatch | Dùng JDBC proxy/statistics phù hợp |
+| Set `batch_size=50` yet each INSERT is still individual | Entity uses IDENTITY generator | Check mapping and generated-key path; consider SEQUENCE/assigned if suitable |
+| SEQUENCE yet inserts are slow | Fetching sequence ID per record | Check allocationSize/optimizer and sequence calls |
+| Enabled pooled allocation yet startup fails sequence validation | DB increment mismatches mapping/optimizer | Align DDL migration and mapping |
+| Generator produces duplicate IDs across nodes | Clients use incompatible generators/sequences | Unify ID allocation strategy across the system |
+| Large batch size yet actual batches are small | Varying SQL shapes, interleaved entities, mid-loop flushes | Inspect order_inserts, dynamic insert, flush windows |
+| Enabled order_inserts yet IDENTITY doesn't batch | ID still available only after INSERT | Change strategy when performance justifies |
+| TABLE generator slow across multiple nodes | Lock/contention on generator table | Consider pooled database sequence |
+| High query count even though INSERTs batch | Each SEQUENCE ID needs a separate SELECT | Use pooled allocation if valid |
+| Memory grows when importing many entities | Persistence context retains too many entities | Flush/clear in appropriate windows |
+| Flushed yet transaction rolled back | Flush is not commit | Check transaction boundaries and retries |
+| Batch failure hard to pinpoint row | Driver throws BatchUpdateException at executeBatch | Log business IDs, chunking, and retry mechanism |
+| UUID batches yet index writes degrade | Random key locality/size | Benchmark UUID strategy and index layout |
+| UI displays skipped IDs | Pooled sequence/rollback/cache creates gaps | Separate business number from PK |
+| AUTO yields different performance across DBs | Provider/dialect picks different generators | Configure explicitly or verify actual mapping |
+| SQL log still shows N INSERT lines | Statement logs don't directly show executeBatch | Use JDBC proxy/statistics appropriately |
 
-## 20. Phương pháp chọn chiến lược cho một hệ thống
+## 20. Approach to choosing a strategy for a system
 
-Nếu database có sequence và workload cần ghi nhiều entity mới trong mỗi transaction, **SEQUENCE kết hợp pooled allocation** thường là điểm xuất phát tốt để benchmark:
+If the database supports sequences and the workload writes many new entities per transaction, **SEQUENCE combined with pooled allocation** is usually a good baseline to benchmark:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -1097,102 +1091,102 @@ hibernate.order_inserts=true
 private Long id;
 ```
 
-Cần bảo đảm DDL sequence/optimizer tương thích, vòng lặp persist có transaction và flush/clear được quản lý. Không chọn sequence chỉ vì muốn tránh gaps; primary key gaps là hiện tượng bình thường.
+Ensure sequence DDL/optimizer compatibility, wrap the persist loop in a transaction, and manage flush/clear. Do not avoid sequences just to prevent gaps; primary key gaps are normal.
 
-Nếu không có sequence, hãy so assigned ID, UUID generator hoặc TABLE với chi phí và ràng buộc riêng. Nếu throughput ghi thấp hoặc migration quá rủi ro, giữ IDENTITY cũng có thể đúng.
+If sequences are unavailable, compare assigned IDs, UUID generators, or TABLE with their respective costs and constraints. If write throughput is low or migration is too risky, keeping IDENTITY can also be the right choice.
 
-Quyết định dựa trên **workload đo được**, không dựa vào câu “IDENTITY luôn xấu, SEQUENCE luôn tốt”.
+Base decisions on **measured workloads**, not on the slogan "IDENTITY is always bad, SEQUENCE is always good".
 
-## 21. Bài tập thực hành
+## 21. Practical exercises
 
-**Bài 1 — IDENTITY.** Tạo entity có `@GeneratedValue(IDENTITY)`; bật batch size 25, persist 100 bản ghi trong một transaction. Dùng JDBC proxy hoặc session metrics quan sát batch executions thay vì chỉ đếm dòng SQL log.
+**Exercise 1 — IDENTITY.** Create an entity with `@GeneratedValue(IDENTITY)`; enable batch size 25 and persist 100 records in one transaction. Use a JDBC proxy or session metrics to observe batch executions rather than just counting SQL log lines.
 
-**Bài 2 — SEQUENCE không pooling.** Đổi sang `SEQUENCE` với `allocationSize=1` trên database hỗ trợ; lặp lại bài test. Đếm thêm số sequence calls.
+**Exercise 2 — Non-pooled SEQUENCE.** Switch to `SEQUENCE` with `allocationSize=1` on a supported database; repeat the test. Also count sequence calls.
 
-**Bài 3 — SEQUENCE pooled.** Đổi `allocationSize=50`, đồng bộ DDL sequence increment/optimizer. Persist 100–1.000 entity. Đo số lần lấy block ID và số JDBC batch executions.
+**Exercise 3 — Pooled SEQUENCE.** Change `allocationSize=50` and align DDL sequence increment/optimizer. Persist 100–1,000 entities. Measure ID block fetches and JDBC batch executions.
 
-**Bài 4 — order_inserts.** Persist xen kẽ Product và Category có ID biết trước. So số batch khi bật/tắt `hibernate.order_inserts`; quan sát SQL shape.
+**Exercise 4 — order_inserts.** Persist Product and Category interleaved with pre-known IDs. Compare batch counts with `hibernate.order_inserts` on vs off; inspect SQL shapes.
 
-**Bài 5 — flush window.** So flush mỗi row, flush mỗi 25 row và flush mỗi 250 row trong một transaction. Quan sát batching, memory và tổng thời gian.
+**Exercise 5 — flush window.** Compare flushing every row, every 25 rows, and every 250 rows in one transaction. Observe batching, memory, and total time.
 
-**Bài 6 — IDENTITY trong graph.** Tạo Order IDENTITY và OrderLine SEQUENCE, persist theo cascade; xem khi nào parent phải INSERT và có gom child INSERT được không.
+**Exercise 6 — IDENTITY in a graph.** Create an IDENTITY Order and SEQUENCE OrderLines, persisting via cascade; observe when the parent must INSERT and whether child INSERTs can still group.
 
-**Bài 7 — TABLE generator.** Tạo generator table với allocationSize 1 và 50, chạy nhiều thread; quan sát lock contention và compare với sequence nếu database hỗ trợ.
+**Exercise 7 — TABLE generator.** Create a generator table with allocationSize 1 and 50 across multiple threads; observe lock contention and compare with sequence if supported.
 
-**Bài 8 — UUID.** Dùng `GenerationType.UUID` rồi benchmark với numeric pooled sequence. So insert batching, kích thước PK/index và performance.
+**Exercise 8 — UUID.** Use `GenerationType.UUID` and benchmark against a numeric pooled sequence. Compare insert batching, PK/index size, and performance.
 
-**Bài 9 — AUTO.** Dùng `GenerationType.AUTO` trên hai dialect thử nghiệm; quan sát Hibernate chọn generator nào, không tự đoán.
+**Exercise 9 — AUTO.** Use `GenerationType.AUTO` on two test dialects; observe which generator Hibernate picks rather than guessing.
 
-**Bài 10 — Migration.** Lập kế hoạch chuyển một bảng đã có 5.000 rows từ IDENTITY sang SEQUENCE: đồng bộ sequence position, allocationSize, trigger/default, nhiều node và rollback plan.
+**Exercise 10 — Migration.** Plan migrating a table with 5,000 existing rows from IDENTITY to SEQUENCE: align sequence position, allocationSize, triggers/defaults, multiple nodes, and rollback plan.
 
-**Bài 11 — Batch failure.** Tạo một row vi phạm unique constraint trong batch; quan sát thời điểm exception và cách rollback/retry đảm bảo không nhân đôi dữ liệu.
+**Exercise 11 — Batch failure.** Make one row violate a unique constraint in a batch; observe when the exception occurs and how rollback/retry avoids duplicating data.
 
-**Bài 12 — Bulk load alternative.** So JDBC batching với một lệnh set-based insert hoặc bulk loader của database trong môi trường thử nghiệm; ghi rõ những lifecycle ORM bị bỏ qua.
+**Exercise 12 — Bulk load alternative.** Compare JDBC batching against a set-based insert or database bulk loader in a test environment; note which ORM lifecycles are bypassed.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**1. Vì sao IDENTITY thường không batch INSERT trong Hibernate?**
+**1. Why doesn't IDENTITY usually batch INSERTs in Hibernate?**
 
-Vì ID chỉ có sau khi INSERT; Hibernate thường phải gửi statement và nhận generated key trước khi tiếp tục quản lý entity.
+Because the ID is available only after INSERT; Hibernate usually must send the statement and receive the generated key before continuing to manage the entity.
 
-**2. SEQUENCE khác IDENTITY ở điểm quyết định nào?**
+**2. What is the decisive difference between SEQUENCE and IDENTITY?**
 
-Sequence có thể cấp ID trước khi INSERT, giúp Hibernate trì hoãn/gom INSERT.
+A sequence can allocate IDs before INSERT, allowing Hibernate to defer/group INSERTs.
 
-**3. `allocationSize=1` có tự tắt JDBC batching không?**
+**3. Does `allocationSize=1` automatically disable JDBC batching?**
 
-Không. INSERT vẫn có thể batch, nhưng mỗi ID có thể cần một lượt lấy sequence riêng.
+No. INSERTs can still batch, though each ID may require its own sequence fetch.
 
-**4. `allocationSize=50` và `hibernate.jdbc.batch_size=50` có cùng ý nghĩa không?**
+**4. Do `allocationSize=50` and `hibernate.jdbc.batch_size=50` mean the same thing?**
 
-Không. Một cái cấp phát ID theo block; cái kia gom các thao tác JDBC.
+No. One allocates IDs in blocks; the other groups JDBC operations.
 
-**5. Dùng TABLE generator có thể batch không?**
+**5. Can a TABLE generator batch?**
 
-Có thể vì ID được biết trước; nhưng generator table có thể tạo lock/contention.
+Yes, because the ID is known beforehand; however, the generator table can create locks/contention.
 
-**6. UUID tạo trong ứng dụng có thể batch INSERT không?**
+**6. Can application-generated UUIDs batch INSERTs?**
 
-Có thể, vì ID được biết trước; hiệu năng index lại là câu chuyện khác.
+Yes, because the ID is known beforehand; index performance is a separate concern.
 
-**7. Bật `order_inserts` có chữa hạn chế IDENTITY không?**
+**7. Does enabling `order_inserts` fix the IDENTITY limitation?**
 
-Không. Nó giúp nhóm statement tương thích chứ không sinh trước IDENTITY key.
+No. It helps group compatible statements rather than pre-generating IDENTITY keys.
 
-**8. SQL log có 100 INSERT có chứng minh không batching không?**
+**8. Does an SQL log with 100 INSERTs prove there is no batching?**
 
-Không. Cần quan sát JDBC batch executions hoặc driver instrumentation.
+No. You must observe JDBC batch executions or driver instrumentation.
 
-**9. Vì sao cần flush/clear định kỳ khi nhập hàng loạt?**
+**9. Why flush/clear periodically during bulk imports?**
 
-Để không giữ quá nhiều managed entities trong persistence context, đồng thời flush các lệnh thành nhóm có kiểm soát.
+To avoid keeping too many managed entities in the persistence context, while flushing commands in controlled groups.
 
-**10. Flush có đồng nghĩa commit không?**
+**10. Is flush synonymous with commit?**
 
-Không. Flush thực thi SQL trong transaction; commit mới hoàn tất transaction.
+No. Flush executes SQL within the transaction; commit completes the transaction.
 
-**11. Primary key sequence có bảo đảm liên tục và theo thứ tự commit không?**
+**11. Do sequence primary keys guarantee continuity and commit order?**
 
-Không. Pooled blocks, cache, rollback, concurrency có thể tạo gaps và thứ tự khác commit.
+No. Pooled blocks, caches, rollbacks, and concurrency can create gaps and ordering different from commit order.
 
-**12. Khi nào không nên chuyển IDENTITY sang SEQUENCE?**
+**12. When should you not switch IDENTITY to SEQUENCE?**
 
-Khi database không hỗ trợ, migration có rủi ro hoặc workload ghi nhỏ khiến lợi ích không đáng chi phí, trừ khi có nhu cầu khác.
+When the database lacks support, migration is risky, or write volume is low enough that benefits do not justify the cost, unless other requirements dictate it.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-- JDBC INSERT batching và chiến lược sinh ID liên quan nhau vì **thời điểm Hibernate biết identifier** quyết định khả năng trì hoãn INSERT.
-- `IDENTITY` thông thường buộc Hibernate lấy ID sau INSERT và **ngăn gom INSERT bằng JDBC batching thông thường cho entity đó**.
-- `SEQUENCE` có thể cấp ID trước INSERT, cho phép batching; `allocationSize` và pooled optimizer giảm riêng chi phí lấy ID.
-- `allocationSize=1` không tự vô hiệu hóa INSERT batching nhưng có thể tạo nhiều sequence round-trips.
-- `TABLE` và assigned/UUID ID có thể cho phép batching, song có những rủi ro riêng như contention, collision hoặc index locality.
-- `AUTO` phụ thuộc generator mà Hibernate chọn; không suy luận batching chỉ từ chữ AUTO.
-- Bật `hibernate.jdbc.batch_size` và cân nhắc `hibernate.order_inserts`, nhưng batching vẫn phụ thuộc SQL shape, flush boundaries, mapping quan hệ và driver.
-- Flush/clear theo cửa sổ giúp kiểm soát persistence context, không phải commit và không tự khắc phục IDENTITY.
-- SQL log hiển thị nhiều INSERT không đủ để kết luận batching; dùng JDBC instrumentation/Statistics và benchmark có kiểm soát.
-- Chọn generator theo đặc tính database, migration safety, tính duy nhất, concurrency, throughput và yêu cầu nghiệp vụ; không chỉ nhìn một con số batch size.
+- JDBC INSERT batching and ID generation strategies are connected because **when Hibernate knows the identifier** dictates whether INSERTs can be deferred.
+- `IDENTITY` normally forces Hibernate to retrieve the ID after INSERT and **prevents grouping INSERTs via standard JDBC batching for that entity**.
+- `SEQUENCE` can supply IDs before INSERT, enabling batching; `allocationSize` and pooled optimizers independently reduce ID-fetching cost.
+- `allocationSize=1` does not disable INSERT batching, but can cause many sequence round-trips.
+- `TABLE` and assigned/UUID IDs can allow batching, yet carry their own risks such as contention, collisions, or index locality.
+- `AUTO` depends on the generator Hibernate selects; never infer batching merely from the word AUTO.
+- Enable `hibernate.jdbc.batch_size` and consider `hibernate.order_inserts`, yet remember batching still depends on SQL shape, flush boundaries, relationship mappings, and the driver.
+- Windowed flush/clear controls the persistence context, is not commit, and does not fix IDENTITY.
+- SQL logs showing multiple INSERTs are not enough to judge batching; use JDBC instrumentation/Statistics and controlled benchmarks.
+- Choose a generator based on database traits, migration safety, uniqueness, concurrency, throughput, and business requirements—not just a single batch size figure.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — JDBC batching](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#batch)
 - [Hibernate ORM 6.6 User Guide — Identifiers](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#identifiers)
@@ -1201,4 +1195,3 @@ Khi database không hỗ trợ, migration có rủi ro hoặc workload ghi nhỏ
 - [Hibernate ORM 6.6 JavaDoc — Optimizer](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/id/enhanced/Optimizer.html)
 - [Jakarta Persistence 3.1 Specification — Identifier generation](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [PostgreSQL Documentation — Sequence manipulation](https://www.postgresql.org/docs/current/functions-sequence.html)
-

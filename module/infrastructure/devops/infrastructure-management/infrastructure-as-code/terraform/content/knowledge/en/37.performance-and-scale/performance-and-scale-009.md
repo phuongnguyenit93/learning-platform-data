@@ -1,162 +1,162 @@
-# Đánh giá chi phí bảo trì khi tăng số module, workspace và pipeline
+# Evaluating maintenance costs as modules, workspaces, and pipelines scale
 
-Khi hệ thống Terraform phát triển, số module, workspace và pipeline thường tăng cùng lúc. Mỗi thành phần mới tạo thêm cấu hình cần nâng cấp, kiểm thử, phân quyền, quan sát và hỗ trợ. Chi phí không chỉ đến từ số lượng thành phần; nó còn đến từ các quan hệ giữa chúng: một module được nhiều workspace tiêu thụ, nhiều pipeline cùng quản lý một state, hoặc một thay đổi provider phải được xác minh qua nhiều môi trường.
+As a Terraform platform grows, the number of modules, workspaces, and pipelines usually increases together. Every new component adds configuration to upgrade, test, secure, monitor, and support. Cost does not come solely from component count; it also stems from relationships between them—a module consumed by many workspaces, multiple pipelines touching one state, or a provider change requiring verification across numerous environments.
 
-Đánh giá khả năng mở rộng vì vậy cần xem cả chi phí trực tiếp và chi phí phối hợp. Mục tiêu không phải giữ số module hay workspace ở mức thấp nhất, mà là tổ chức chúng theo ownership, lifecycle và ranh giới thay đổi để mỗi phần có thể được bảo trì với effort dự đoán được.
+Evaluating scalability therefore requires accounting for both direct maintenance cost and coordination overhead. The goal is not minimizing module or workspace count at all costs, but structuring them around ownership, lifecycle, and change boundaries so each piece remains maintainable with predictable effort.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt module, workspace và pipeline trong mô hình vận hành Terraform.
-- Nhận diện các nguồn chi phí bảo trì trực tiếp và chi phí phát sinh từ quan hệ giữa các thành phần.
-- Ước lượng effort theo số lượng, tần suất thay đổi, mức độ phụ thuộc và số môi trường.
-- Đánh giá module reuse, versioning, compatibility và chi phí nâng cấp consumer.
-- Đánh giá workspace sprawl, state ownership, permissions và drift.
-- Đánh giá pipeline duplication, CI templates, runner, secrets và approval workflows.
-- Xây dựng chỉ số theo dõi maintenance burden và operational reliability.
-- Chọn thời điểm tách hoặc gộp module, workspace và pipeline.
-- Lập kế hoạch mở rộng theo ownership, lifecycle và blast radius.
-- So sánh chi phí vận hành với lợi ích của isolation, reuse và automation.
+- Distinguish modules, workspaces, and pipelines within a Terraform operating model.
+- Identify sources of direct maintenance cost and overhead arising from inter-component relationships.
+- Estimate effort by component count, change frequency, dependency coupling, and environment count.
+- Assess module reuse, versioning, compatibility, and consumer upgrade costs.
+- Assess workspace sprawl, state ownership, permissions, and drift.
+- Assess pipeline duplication, CI templates, runners, secrets, and approval workflows.
+- Define metrics to track maintenance burden and operational reliability.
+- Decide when to split or consolidate modules, workspaces, and pipelines.
+- Plan scaling around ownership, lifecycles, and blast radius.
+- Weigh operational overhead against the benefits of isolation, reuse, and automation.
 
-## 2. Ba thành phần có chi phí khác nhau
+## 2. Three components with distinct costs
 
-### 2.1. Module
+### 2.1. Modules
 
-Module là đơn vị đóng gói cấu hình Terraform. Một module có thể chứa resources, child modules, variables và outputs. Module reusable thường được nhiều root modules hoặc workspace tiêu thụ.
+A module encapsulates Terraform configuration and may contain resources, child modules, variables, and outputs. Reusable modules are typically consumed across multiple root modules or workspaces.
 
-Chi phí bảo trì module gồm:
+Module maintenance costs include:
 
-- Thiết kế input/output contract và giữ tương thích ngược.
-- Nâng cấp provider constraints và module dependencies.
-- Kiểm thử plan, validation, examples và integration behavior.
-- Quản lý version, release notes và migration guidance.
-- Xử lý bug được phát hiện ở nhiều consumer.
-- Theo dõi consumer đang dùng phiên bản nào.
+- Designing input/output contracts and maintaining backward compatibility.
+- Upgrading provider constraints and nested module dependencies.
+- Testing plans, validations, examples, and integration behavior.
+- Managing versions, release notes, and migration guides.
+- Fixing bugs reported across multiple consumers.
+- Tracking which version each consumer runs.
 
-Một module dùng chung có thể giảm duplication, nhưng mỗi lần thay đổi contract có thể tạo công việc cho nhiều consumer.
+Shared modules reduce code duplication, yet every contract change can trigger work across many consumers.
 
-### 2.2. Workspace
+### 2.2. Workspaces
 
-Workspace đại diện cho một state và phạm vi triển khai cụ thể trong backend hoặc nền tảng quản lý. Workspace thường gắn với environment, service, region hoặc một đơn vị ownership.
+A workspace represents a specific state and deployment scope in a backend or management platform. Workspaces usually map to an environment, service, region, or ownership unit.
 
-Chi phí bảo trì workspace gồm:
+Workspace maintenance costs include:
 
-- Quản lý state, locking, backup và recovery.
-- Cấu hình variables, variable sets, credentials và provider identity.
-- Phân quyền team, approval và policy.
-- Theo dõi drift, run history và failed runs.
-- Nâng cấp Terraform/provider versions.
-- Quản lý lifecycle, decommission và state retention.
+- Managing state, locking, backups, and recovery.
+- Configuring variables, variable sets, credentials, and provider identities.
+- Managing team permissions, approvals, and policies.
+- Monitoring drift, run history, and failed runs.
+- Upgrading Terraform/provider versions.
+- Managing lifecycle, decommissioning, and state retention.
 
-Workspace tạo isolation và audit boundary, nhưng mỗi workspace cũng cần được cấu hình, quan sát và quản trị.
+Workspaces provide isolation and audit boundaries, yet each workspace demands ongoing configuration, monitoring, and governance.
 
-### 2.3. Pipeline
+### 2.3. Pipelines
 
-Pipeline tự động hóa các bước format, validate, test, plan, review, apply và thông báo kết quả. Pipeline có thể được định nghĩa riêng cho từng root module hoặc tái sử dụng từ template.
+Pipelines automate formatting, validation, testing, planning, review, apply, and notifications. Pipelines may be defined individually per root module or reused from templates.
 
-Chi phí bảo trì pipeline gồm:
+Pipeline maintenance costs include:
 
-- Duy trì workflow definitions, reusable actions và templates.
-- Cập nhật runner image, Terraform CLI và provider cache.
-- Quản lý credentials, OIDC trust, secrets và permissions.
-- Duy trì artifact retention, logs và plan approval.
-- Xử lý flaky jobs, timeout, concurrency và API throttling.
-- Đồng bộ quy trình giữa các repository và nhóm.
+- Maintaining workflow definitions, reusable actions, and templates.
+- Updating runner images, Terraform CLI, and provider caches.
+- Managing credentials, OIDC trust, secrets, and permissions.
+- Maintaining artifact retention, logs, and plan approvals.
+- Fixing flaky jobs, timeouts, concurrency, and API throttling.
+- Keeping workflows consistent across repositories and teams.
 
-Pipeline riêng tăng khả năng tùy biến nhưng có thể nhân bản logic. Template dùng chung giảm duplication nhưng cần versioning và compatibility.
+Per-repo pipelines allow customization at the cost of duplicating logic. Shared templates cut duplication but require versioning and compatibility management.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison table
 
-| Thành phần | Đơn vị cần bảo trì | Chi phí chính | Rủi ro khi tăng nhanh |
+| Component | Maintained unit | Primary costs | Risk when scaling rapidly |
 |---|---|---|---|
-| Module | Contract và release | Tests, versioning, consumer upgrades | Breaking changes lan rộng |
-| Workspace | State và deployment boundary | Variables, permissions, drift, lifecycle | Workspace sprawl và state ownership mơ hồ |
-| Pipeline | Automation workflow | Runner, secrets, templates, artifacts | Workflow duplication và CI drift |
+| Module | Contract and releases | Tests, versioning, consumer upgrades | Widespread breaking changes |
+| Workspace | State and deployment boundary | Variables, permissions, drift, lifecycle | Workspace sprawl and ambiguous state ownership |
+| Pipeline | Automation workflow | Runners, secrets, templates, artifacts | Workflow duplication and CI drift |
 
-## 3. Nguồn chi phí bảo trì
+## 3. Sources of maintenance cost
 
-### 3.1. Chi phí nền tảng
+### 3.1. Baseline cost
 
-Mỗi thành phần cần một mức effort cố định để thiết lập và duy trì: owner, documentation, access, monitoring, naming, lifecycle và incident response.
+Every component carries fixed setup and upkeep effort: owner, documentation, access control, monitoring, naming, lifecycle, and incident response.
 
-Ví dụ, một workspace mới có thể cần backend/state setup, team access, provider identity, variable configuration, policy assignment, notification và runbook.
+For example, provisioning a new workspace can require backend/state setup, team access, provider identity, variable config, policy assignment, notifications, and runbooks.
 
-### 3.2. Chi phí thay đổi
+### 3.2. Change cost
 
-Khi Terraform CLI, provider, module contract hoặc cloud API thay đổi, cần đánh giá những thành phần bị ảnh hưởng. Một thay đổi provider có thể yêu cầu update lock file, test plan và rollout qua nhiều workspace.
+Whenever Terraform CLI, providers, module contracts, or cloud APIs change, impacted components must be evaluated. One provider upgrade may require updating lock files, testing plans, and rolling out across many workspaces.
 
-Chi phí thay đổi tăng theo số consumer và mức khác biệt giữa các môi trường.
+Change cost grows with consumer count and divergence across environments.
 
-### 3.3. Chi phí phối hợp
+### 3.3. Coordination cost
 
-Chi phí phối hợp xuất hiện khi nhiều nhóm cùng sở hữu hoặc tiêu thụ một thành phần:
+Coordination overhead arises when multiple teams own or consume shared components:
 
-- Xác định ai được merge và release module.
-- Xác định workspace nào cần nâng cấp trước.
-- Phê duyệt apply ở môi trường production.
-- Điều phối migration giữa các root states.
-- Xử lý pipeline dùng chung bị lỗi.
-- Thông báo breaking change và theo dõi adoption.
+- Deciding who approves and releases modules.
+- Sequencing which workspaces upgrade first.
+- Approving production applies.
+- Coordinating migrations across root states.
+- Troubleshooting broken shared pipelines.
+- Communicating breaking changes and tracking adoption.
 
-Đây là phần dễ bị bỏ sót nếu chỉ đếm số file HCL hoặc số workflow.
+This cost is easily overlooked if teams only count HCL files or workflow definitions.
 
-### 3.4. Chi phí lỗi và khắc phục
+### 3.4. Failure and recovery cost
 
-Mỗi thành phần mới có thể tạo thêm failure mode: invalid input, provider incompatibility, permission error, state lock, drift, API throttling, failed approval hoặc artifact expiry.
+Every added component introduces potential failure modes: invalid inputs, provider incompatibilities, permission errors, state locks, drift, API throttling, failed approvals, or expired artifacts.
 
-Chi phí thực tế cần tính cả thời gian phát hiện, chẩn đoán, khôi phục và ngăn lỗi tái diễn.
+True cost must include time spent detecting, diagnosing, recovering, and preventing recurrences.
 
-### 3.5. Chi phí không đồng đều
+### 3.5. Uneven costs
 
-Không phải module, workspace hay pipeline nào cũng tốn công như nhau. Một module ổn định, ít consumer có thể gần như không cần hỗ trợ hàng tháng. Một module nền tảng được hàng chục workspace sử dụng có thể cần review và compatibility work thường xuyên.
+Not all modules, workspaces, or pipelines cost the same to maintain. A stable module with few consumers may need virtually zero monthly attention. A core foundation module used by dozens of workspaces may require continual reviews and compatibility engineering.
 
-Vì vậy, dùng trọng số theo mức độ quan trọng, tần suất thay đổi, số consumer và yêu cầu SLA thay vì giả định mọi thành phần có cùng chi phí.
+Weight estimates by criticality, change rate, consumer count, and SLA requirements rather than assuming uniform cost per item.
 
-## 4. Chi phí tương tác giữa module, workspace và pipeline
+## 4. Interaction costs across modules, workspaces, and pipelines
 
 ### 4.1. Module × workspace
 
-Nếu một module được dùng trong nhiều workspace, một release mới có thể cần:
+When a module serves many workspaces, a new release may require:
 
-- Kiểm tra input/output compatibility.
-- Tạo plan ở từng workspace consumer.
-- Xác minh provider version và cloud permissions.
-- Rollout theo thứ tự dev, staging rồi production.
-- Theo dõi workspace chưa nâng cấp.
+- Verifying input/output compatibility.
+- Generating plans across every consumer workspace.
+- Checking provider versions and cloud permissions.
+- Staged rollouts across dev, staging, and production.
+- Tracking lagging workspaces still on older versions.
 
-Module reuse tiết kiệm công viết lại cấu hình nhưng tăng công quản lý compatibility và adoption.
+Module reuse saves writing duplicate HCL while adding compatibility and adoption overhead.
 
 ### 4.2. Workspace × pipeline
 
-Nếu mỗi workspace có một pipeline riêng, số workflow có thể tăng gần bằng số workspace. Khi thay đổi reusable pipeline template, cần biết workspace nào đang dùng template version cũ, job nào có custom override và quyền apply nào khác nhau.
+If every workspace maintains a dedicated pipeline, workflow count scales roughly 1:1 with workspace count. Updating a reusable pipeline template requires knowing which workspaces pin older template versions, which jobs carry custom overrides, and how apply permissions differ.
 
-Nhiều pipeline cùng chạy có thể cạnh tranh API quota hoặc cùng truy cập shared resources. CI concurrency groups và state locking giải quyết các phạm vi khác nhau, nên cần phối hợp.
+Multiple pipelines running concurrently can also contend for API quotas or shared resources. CI concurrency groups and state locking protect different boundaries and must be coordinated.
 
 ### 4.3. Module × pipeline
 
-Pipeline cần hiểu cách module được kiểm thử và phát hành. Module reusable có thể cần pipeline publish riêng, trong khi root module consumer có pipeline plan/apply.
+Pipelines must accommodate how modules are tested and published. Reusable modules often need publishing pipelines, while consuming root modules run plan/apply pipelines.
 
-Nếu mọi module tự định nghĩa workflow khác nhau, nâng cấp runner hoặc security policy trở nên tốn công. Nếu mọi module buộc dùng một template quá cứng, ngoại lệ của module đặc thù lại khó vận hành.
+If every module defines bespoke workflows, upgrading runners or security policies becomes tedious. Conversely, forcing every module into a rigid single template can make legitimate exceptions hard to operate.
 
-### 4.4. Ba chiều cùng lúc
+### 4.4. All three dimensions together
 
-Ví dụ một module networking được dùng bởi 12 workspaces và có 12 pipeline riêng. Một thay đổi output có thể yêu cầu:
+Suppose a networking module is consumed by 12 workspaces with 12 separate pipelines. A single output change may entail:
 
-1. Cập nhật module và test contract.
-2. Publish module version.
-3. Tạo plan cho 12 consumer workspaces.
-4. Review tác động riêng theo từng environment.
-5. Điều phối approval và apply theo thứ tự.
-6. Cập nhật 12 pipeline nếu workflow interface cũng thay đổi.
+1. Updating the module and running contract tests.
+2. Publishing a new module version.
+3. Generating plans across 12 consumer workspaces.
+4. Reviewing environment-specific impacts individually.
+5. Coordinating approvals and sequenced applies.
+6. Updating 12 pipelines if workflow interfaces also changed.
 
-Maintenance burden đến từ toàn bộ chuỗi này, không chỉ từ việc sửa một file module.
+Maintenance burden comes from this entire chain, not just editing one module file.
 
-## 5. Mô hình ước lượng maintenance effort
+## 5. Effort estimation model
 
-### 5.1. Phân rã theo nhóm công việc
+### 5.1. Breakdown by work category
 
-Có thể ước lượng effort theo tháng hoặc quý:
+Effort can be estimated monthly or quarterly:
 
 ```text
 Maintenance effort =
@@ -168,73 +168,73 @@ Maintenance effort =
   + planned upgrades and migrations
 ```
 
-Đây là mô hình phân rã để lập kế hoạch, không phải công thức dự báo chính xác. Ghi effort thực tế trong một vài chu kỳ rồi hiệu chỉnh giả định.
+This is a planning decomposition, not a precise predictive formula. Track actual effort over a few cycles to calibrate assumptions.
 
-### 5.2. Công thức định hướng
+### 5.2. Guiding formula
 
-Có thể biểu diễn các yếu tố chính như sau:
+Key terms can be expressed as:
 
 \[
 E = N_m C_m + N_w C_w + N_p C_p + I_{mw}C_{mw} + I_{wp}C_{wp} + I_{mp}C_{mp} + E_i
 \]
 
-Trong đó:
+Where:
 
-- \(N_m, N_w, N_p\): số module, workspace và pipeline.
-- \(C_m, C_w, C_p\): effort nền trung bình cho mỗi thành phần.
-- \(I_{mw}, I_{wp}, I_{mp}\): số quan hệ module-workspace, workspace-pipeline và module-pipeline cần quản lý.
-- \(C_{mw}, C_{wp}, C_{mp}\): effort trung bình cho mỗi quan hệ.
-- \(E_i\): effort cho incident, recovery, upgrade và công việc chung chưa tính ở các nhóm trên.
+- \(N_m, N_w, N_p\): counts of modules, workspaces, and pipelines.
+- \(C_m, C_w, C_p\): average baseline effort per component.
+- \(I_{mw}, I_{wp}, I_{mp}\): counts of module-workspace, workspace-pipeline, and module-pipeline relationships managed.
+- \(C_{mw}, C_{wp}, C_{mp}\): average coordination effort per relationship.
+- \(E_i\): effort for incidents, recovery, upgrades, and shared work outside the above categories.
 
-Giá trị của các hệ số phải lấy từ dữ liệu vận hành của tổ chức. Công thức giúp nhận diện chi phí tương tác; không nên dùng số đếm đơn thuần để khẳng định effort sẽ tăng tuyến tính.
+Coefficients must come from your organization's historical operational data. The formula highlights interaction costs; never assume effort scales purely linearly with component counts alone.
 
-### 5.3. Ví dụ ước lượng
+### 5.3. Sample estimate
 
-Giả sử một nhóm quản lý 8 modules, 20 workspaces và 16 pipelines. Một quý có các công việc:
+Suppose a team maintains 8 modules, 20 workspaces, and 16 pipelines. One quarter involves:
 
-| Công việc | Effort giả định |
+| Task | Hypothetical effort |
 |---|---:|
-| Module releases và compatibility tests | 24 giờ |
-| Workspace access, variables và drift review | 30 giờ |
-| Pipeline templates, runner và secrets | 20 giờ |
-| Điều phối nâng cấp giữa consumer/workspace | 18 giờ |
-| Incident và recovery | 12 giờ |
-| Tổng | 104 giờ/quý |
+| Module releases and compatibility tests | 24 hours |
+| Workspace access, variables, and drift reviews | 30 hours |
+| Pipeline templates, runners, and secrets | 20 hours |
+| Coordinating upgrades across consumers/workspaces | 18 hours |
+| Incidents and recovery | 12 hours |
+| Total | 104 hours/quarter |
 
-Các số giờ chỉ minh họa cách gom effort. Khi áp dụng, dùng time logs hoặc ticket estimates thực tế, tách planned work khỏi unplanned incidents.
+Hour figures only illustrate grouping. In practice, rely on real time logs or ticket tracking, separating planned work from unplanned incidents.
 
-### 5.4. Tính chi phí cơ hội
+### 5.4. Accounting for opportunity cost
 
-Maintenance effort có thể lấy thời gian của platform engineers khỏi công việc tạo giá trị khác như cải thiện module, security controls hoặc self-service onboarding.
+Maintenance work consumes platform engineering hours that could otherwise go into improving modules, strengthening security controls, or building self-service onboarding.
 
-Nếu effort vận hành tăng nhanh hơn khả năng của team, thời gian chờ review, thời gian xử lý incident và lead time triển khai sẽ tăng dù hệ thống vẫn chạy.
+If operational burden grows faster than team capacity, review wait times, incident resolution times, and deployment lead times rise even while systems stay up.
 
-## 6. Đánh giá chi phí module khi tăng số lượng
+## 6. Evaluating module cost as counts grow
 
-### 6.1. Module reusable cần contract rõ
+### 6.1. Reusable modules need explicit contracts
 
-Module càng được tái sử dụng rộng, contract càng quan trọng:
+The more widely a module is reused, the more critical its contract becomes:
 
-- Inputs có type, validation và defaults hợp lý.
-- Outputs có tên ổn định và chỉ công bố metadata cần thiết.
-- Provider requirements và version constraints rõ ràng.
-- README/examples mô tả use cases và limitations.
-- Tests bao phủ default behavior và edge cases.
-- Migration guide nêu thay đổi breaking.
+- Inputs define types, validation rules, and sensible defaults.
+- Outputs use stable names and expose only needed metadata.
+- Provider requirements and version constraints are explicit.
+- README/examples document use cases and limitations.
+- Tests cover default behavior and edge cases.
+- Migration guides call out breaking changes.
 
-Contract tốt giảm số lần consumer cần hỏi tác giả và giảm lỗi do cách dùng không thống nhất.
+Clear contracts cut down support questions and misuse errors across consumers.
 
-### 6.2. Chi phí versioning
+### 6.2. Versioning overhead
 
-Module versioning tạo khả năng nâng cấp có kiểm soát nhưng cần quy tắc:
+Module versioning enables controlled upgrades but demands discipline:
 
-- Dùng semantic versioning hoặc quy ước version rõ ràng.
-- Không thay đổi behavior phá vỡ tương thích trong patch release.
-- Nêu rõ breaking changes và migration steps.
-- Có thời gian hỗ trợ version cũ.
-- Theo dõi consumer đang dùng version nào.
+- Follow semantic versioning or clear versioning conventions.
+- Never slip breaking behavior changes into patch releases.
+- Document breaking changes and migration steps clearly.
+- Define support windows for older versions.
+- Track which versions consumers currently pin.
 
-Ví dụ consumer pin một module version:
+Example consumer pinning a module version:
 
 ```hcl
 module "network" {
@@ -246,99 +246,99 @@ module "network" {
 }
 ```
 
-Pin version giúp plan tái lập. Nó cũng có nghĩa consumer không tự nhận bug fixes hoặc security updates cho tới khi nâng cấp.
+Pinning keeps plans reproducible. It also means consumers do not automatically receive bug fixes or security patches until they upgrade.
 
-### 6.3. Ma trận compatibility
+### 6.3. Compatibility matrix
 
-Khi module có nhiều consumers, cần biết:
+When modules serve many consumers, track:
 
-| Thành phần | Câu hỏi review |
+| Dimension | Review question |
 |---|---|
-| Terraform CLI | Consumer có dùng version được module hỗ trợ? |
-| Provider | Provider constraints có giao nhau và lock file hợp lệ? |
-| Module inputs | Consumer có truyền đủ input mới? |
-| Module outputs | Consumer có phụ thuộc output bị đổi tên/kiểu? |
-| Cloud service | Resource behavior có khác theo region/account? |
-| Tests | Có fixture đại diện cho các consumer quan trọng? |
+| Terraform CLI | Do consumers run versions supported by the module? |
+| Providers | Do provider constraints overlap cleanly and do lock files validate? |
+| Module inputs | Are consumers supplying newly required inputs? |
+| Module outputs | Do consumers rely on renamed or retyped outputs? |
+| Cloud services | Does resource behavior vary across regions or accounts? |
+| Tests | Do test fixtures cover critical consumer variants? |
 
-Không cần test mọi tổ hợp nếu có thể phân nhóm consumers theo cùng contract. Nhưng phải có coverage cho các biến thể thực sự khác.
+You do not need to test every permutation if consumers cluster around shared contracts. However, ensure test coverage spans genuinely distinct variants.
 
-### 6.4. Tránh module fragmentation
+### 6.4. Avoiding module fragmentation
 
-Tạo module cho mọi resource nhỏ có thể làm tăng số version, documentation và dependency edges mà không tạo thêm reuse có ý nghĩa.
+Wrapping every tiny resource in its own module inflates version counts, documentation, and dependency edges without delivering meaningful reuse.
 
-Module hóa khi có ít nhất một lý do rõ: logic lặp lại, lifecycle chung, security boundary, ownership riêng hoặc contract cần kiểm soát. Giữ resource đơn giản trong root module nếu abstraction không giảm độ phức tạp.
+Create a module when at least one clear justification exists: repeated logic, shared lifecycle, security boundary, distinct ownership, or a controlled contract. Keep simple resources directly in the root module if abstraction adds no clarity.
 
-## 7. Đánh giá chi phí workspace khi tăng số lượng
+## 7. Evaluating workspace cost as counts grow
 
-### 7.1. Workspace là một đơn vị vận hành
+### 7.1. A workspace is an operational unit
 
-Mỗi workspace có thể cần:
+Each workspace typically requires:
 
-- State backend và locking.
-- Variables, variable sets và secrets.
-- Provider identity và access permissions.
-- Execution mode, agent pool hoặc runner.
-- Policy assignments và approval rules.
-- Notifications, run history và drift monitoring.
-- Backup, recovery và decommission procedure.
+- State backend and locking.
+- Variables, variable sets, and secrets.
+- Provider identities and access permissions.
+- Execution mode, agent pools, or runners.
+- Policy assignments and approval rules.
+- Notifications, run history, and drift monitoring.
+- Backup, recovery, and decommissioning workflows.
 
-Vì vậy, tạo workspace mới cần checklist onboarding và owner, không chỉ tạo một tên workspace.
+Creating a new workspace therefore needs an onboarding checklist and assigned owner, not merely a workspace name.
 
-### 7.2. Khi nào nên tách workspace?
+### 7.2. When to split workspaces
 
-Tách workspace khi có ranh giới khác biệt rõ về:
+Split workspaces when clear boundaries diverge around:
 
-- Lifecycle hoặc lịch deploy.
-- Owner/team và quyền apply.
-- Environment hoặc cloud account.
-- State size và blast radius.
-- Provider identity, compliance hoặc data residency.
-- Khả năng cần destroy/restore độc lập.
+- Lifecycle or deployment cadence.
+- Owner/team and apply privileges.
+- Environment or cloud account.
+- State size and blast radius.
+- Provider identity, compliance, or data residency.
+- Independent destroy/restore needs.
 
-### 7.3. Khi nào không nên tách?
+### 7.3. When not to split
 
-Không tạo workspace riêng chỉ vì mỗi resource có một tên khác. Nếu resource luôn thay đổi cùng nhau, cùng owner, cùng approval và cùng lifecycle, tách chúng có thể làm tăng cross-workspace dependencies và run coordination.
+Do not create separate workspaces just because resources have different names. When resources always change together under the same owner, approvals, and lifecycle, splitting them multiplies cross-workspace dependencies and run coordination.
 
 ### 7.4. Workspace sprawl
 
-Dấu hiệu workspace sprawl:
+Signs of workspace sprawl:
 
-- Workspace không có owner hoặc không rõ mục đích.
-- Nhiều workspace gần như giống nhau nhưng variables khác nhỏ.
-- Workspace cũ vẫn giữ state và credentials dù môi trường đã ngừng.
-- Không biết workspace nào đang dùng module/provider version nào.
-- Drift hoặc failed runs không được xử lý.
-- Pipeline hoặc policy settings khác nhau mà không có lý do.
+- Workspaces with no owner or unclear purpose.
+- Near-identical workspaces differing only in minor variables.
+- Retired environments leaving behind active state and credentials.
+- No visibility into which module/provider versions each workspace runs.
+- Unresolved drift or ignored failed runs.
+- Divergent pipeline or policy settings with no documented reason.
 
-Định kỳ inventory workspace, xác định owner, trạng thái active/retired và ngày review.
+Audit workspaces regularly to confirm owners, active/retired status, and review dates.
 
-### 7.5. Chi phí state và permissions
+### 7.5. State and permission costs
 
-Thêm workspace tạo thêm state cần bảo vệ, backup và retention. Quyền đọc state có thể lộ thông tin nhạy cảm; quyền apply có thể thay đổi hạ tầng.
+More workspaces mean more states to secure, back up, and retain. State read permissions can expose sensitive values; apply permissions can alter live infrastructure.
 
-Không sao chép cùng một token admin vào mọi workspace. Ưu tiên identity riêng hoặc role có scope theo environment/service.
+Never copy a single admin token across every workspace. Prefer scoped identities or roles per environment and service.
 
-## 8. Đánh giá chi phí pipeline khi tăng số lượng
+## 8. Evaluating pipeline cost as counts grow
 
 ### 8.1. Pipeline duplication
 
-Nếu mỗi repository copy một workflow file, các thay đổi như cập nhật Terraform CLI, runner image, OIDC permissions hoặc artifact retention phải được lặp lại nhiều lần.
+When each repository copies its own workflow file, updating Terraform CLI, runner images, OIDC permissions, or artifact retention must be repeated everywhere.
 
-Độ lệch giữa pipelines làm một số repository có validation mới, số khác vẫn dùng quy trình cũ.
+Pipeline drift leaves some repositories running current validations while others run outdated processes.
 
-### 8.2. Reusable workflows và templates
+### 8.2. Reusable workflows and templates
 
-Template dùng chung có thể chuẩn hóa:
+Shared templates can standardize:
 
 - Terraform init/validate/plan/apply stages.
-- Provider cache và dependency lock file.
-- OIDC authentication và secret handling.
-- Plan artifact protection và approval.
-- Policy checks, notifications và concurrency groups.
-- Logging, retry và failure reporting.
+- Provider caches and lock file enforcement.
+- OIDC authentication and secret handling.
+- Plan artifact protection and approvals.
+- Policy checks, notifications, and concurrency groups.
+- Logging, retries, and failure reporting.
 
-Ví dụ workflow consumer gọi reusable workflow theo chuẩn tổ chức:
+Example consumer workflow calling a standardized reusable workflow:
 
 ```yaml
 jobs:
@@ -350,35 +350,35 @@ jobs:
       parallelism: 5
 ```
 
-Đây là ví dụ cấu trúc GitHub Actions; repository, inputs và permissions cần được định nghĩa trong reusable workflow thực tế.
+This illustrates GitHub Actions syntax; repository paths, inputs, and permissions must be defined in the actual reusable workflow.
 
-### 8.3. Template cũng có chi phí
+### 8.3. Templates carry maintenance costs too
 
-Reusable workflow cần:
+Reusable workflows require:
 
-- Owner và release process.
-- Version pinning và changelog.
-- Backward compatibility cho consumers.
-- Test trên các repository/runner variations.
-- Quy trình nâng cấp version và deprecation.
+- Owners and release processes.
+- Version pinning and changelogs.
+- Backward compatibility for consumers.
+- Testing across repository and runner variations.
+- Version upgrade and deprecation processes.
 
-Template dùng chung giảm chi phí duplication nhưng tạo một dependency trung tâm. Nếu template có breaking change, nhiều pipelines có thể bị ảnh hưởng cùng lúc.
+Shared templates eliminate duplication while introducing a central dependency. A breaking template change can disrupt many pipelines simultaneously.
 
-### 8.4. Không ép mọi pipeline giống hệt
+### 8.4. Do not force identical pipelines everywhere
 
-Chuẩn hóa phần chung như authentication, artifact handling, policy và audit. Cho phép extension có kiểm soát cho workload đặc thù như Kubernetes, database migration hoặc network teardown.
+Standardize core mechanics—authentication, artifact handling, policy enforcement, and auditing. Allow controlled extension points for specialized workloads like Kubernetes, database migrations, or network teardowns.
 
-Phân biệt customization cần thiết với copy-paste không có owner.
+Distinguish necessary customization from unowned copy-pasting.
 
-## 9. Tác động của số lượng quan hệ
+## 9. Impact of relationship counts
 
-### 9.1. Đếm edges thay vì chỉ đếm nodes
+### 9.1. Count edges, not just nodes
 
-Một module được dùng bởi một workspace có ít quan hệ cần điều phối. Cùng module đó được dùng bởi 40 workspaces có thể cần 40 lần plan/approval/adoption tùy workflow.
+A module used by one workspace involves minimal coordination. That exact module consumed by 40 workspaces can require 40 plan/approval/adoption cycles depending on workflows.
 
-Tương tự, một pipeline template được dùng bởi nhiều repository tạo thêm consumer edges cần version compatibility.
+Likewise, a pipeline template used across many repositories adds consumer edges requiring version compatibility.
 
-### 9.2. Mô hình quan hệ
+### 9.2. Relationship diagram
 
 ```text
 Reusable module A ----+---- Workspace dev ---- Pipeline dev
@@ -388,217 +388,217 @@ Reusable module A ----+---- Workspace dev ---- Pipeline dev
 Reusable module B -------- Workspace shared -- Pipeline shared
 ```
 
-Thay đổi ở module A có thể tác động nhiều workspace và pipeline. Nếu không biết các quan hệ này, estimate effort sẽ thấp hơn thực tế.
+Changes to module A ripple across multiple workspaces and pipelines. Ignoring these edges leads to underestimating maintenance effort.
 
 ### 9.3. Dependency fan-out
 
-Fan-out là số consumer phụ thuộc vào một thành phần. Thành phần có fan-out cao cần:
+Fan-out measures how many consumers depend on a component. High fan-out components require:
 
-- Compatibility tests tốt hơn.
-- Release notes và migration guidance rõ hơn.
-- Canary rollout hoặc staged adoption.
-- Deprecation window.
-- Observability về version adoption.
+- Stronger compatibility tests.
+- Clearer release notes and migration guidance.
+- Canary rollouts or staged adoption.
+- Deprecation windows.
+- Version adoption visibility.
 
-Không nhất thiết tránh fan-out cao; cần nhận diện và quản lý nó.
+High fan-out is not inherently bad; it simply requires explicit management.
 
 ### 9.4. Dependency fan-in
 
-Fan-in là số thành phần upstream mà một workspace hoặc pipeline cần phối hợp. Fan-in cao có thể làm run phụ thuộc vào nhiều version, output contract, credentials hoặc hệ thống ngoài.
+Fan-in measures how many upstream components a workspace or pipeline coordinates. High fan-in ties runs to numerous versions, output contracts, credentials, and external systems.
 
-Giảm fan-in bằng cách công bố contract ổn định và chỉ truyền metadata cần thiết.
+Reduce fan-in by publishing stable contracts and passing only necessary metadata.
 
-## 10. Chỉ số theo dõi maintenance burden
+## 10. Metrics to track maintenance burden
 
-Không dùng một metric duy nhất. Kết hợp chỉ số về effort, reliability, change và governance.
+Avoid relying on a single metric. Combine effort, reliability, change, and governance indicators.
 
-| Chỉ số | Cách đo | Dấu hiệu cần xem xét |
+| Metric | How to measure | Warning sign |
 |---|---|---|
-| Module adoption | Số consumer theo module version | Consumer cũ tồn tại lâu |
-| Upgrade lag | Thời gian từ release đến adoption | Security/bug fixes chậm tới môi trường |
-| Workspace ownership coverage | Tỷ lệ workspace có owner và purpose | Workspace mồ côi |
-| Drift resolution time | Thời gian từ phát hiện đến xử lý drift | State/configuration không đáng tin cậy |
-| Pipeline duplication | Số workflow có logic tương tự nhưng khác nhau | Chi phí nâng cấp lặp |
-| Pipeline failure rate | Failed runs trên tổng runs | CI không ổn định hoặc dependency lỗi |
-| Change lead time | Từ pull request đến apply hoàn tất | Approval/coordination bottleneck |
-| Change failure rate | Tỷ lệ thay đổi gây rollback/incident | Release process hoặc testing yếu |
-| Toil hours | Giờ thao tác lặp lại mỗi chu kỳ | Cơ hội automation |
-| Mean time to recover | Thời gian phục hồi run/state/resource | Runbook và ownership chưa đủ |
+| Module adoption | Consumer count per module version | Legacy versions lingering long-term |
+| Upgrade lag | Time from release to adoption | Security/bug fixes slow to reach environments |
+| Workspace ownership coverage | Percentage of workspaces with owner and purpose | Orphaned workspaces |
+| Drift resolution time | Time from drift detection to remediation | Untrusted state or configuration |
+| Pipeline duplication | Count of similar-yet-divergent workflow files | Repeated upgrade work |
+| Pipeline failure rate | Failed runs over total runs | Unstable CI or broken dependencies |
+| Change lead time | Pull request open to apply completion | Approval or coordination bottlenecks |
+| Change failure rate | Percentage of changes causing rollbacks/incidents | Weak release process or testing |
+| Toil hours | Repetitive operational hours per cycle | Candidates for automation |
+| Mean time to recover | Time to restore failed runs, state, or resources | Missing runbooks or unclear ownership |
 
-### 10.1. Đo theo xu hướng
+### 10.1. Measure trends over time
 
-So sánh theo tháng/quý và theo nhóm service. Một workspace có nhiều failed runs chưa chắc là vấn đề nếu đang được dùng để thử nghiệm; cần phân loại environment và mức độ quan trọng.
+Compare metrics month-over-month or quarter-over-quarter, segmented by service tier. High failure rates in a sandbox workspace mean something very different from production failures; weight by environment criticality.
 
-### 10.2. Gắn metric với owner
+### 10.2. Pair metrics with owners
 
-Mỗi chỉ số cần có owner chịu trách nhiệm và hành động khi vượt ngưỡng. Dashboard không có owner hoặc không dẫn đến quyết định sẽ chỉ tạo thêm chi phí quan sát.
+Every metric needs an owner empowered to act when thresholds breach. Dashboards without owners or decisions merely add observability overhead.
 
-## 11. Tối ưu cấu trúc để giảm chi phí
+## 11. Structural optimizations to cut maintenance cost
 
-### 11.1. Module theo capability và lifecycle
+### 11.1. Scope modules by capability and lifecycle
 
-Nhóm resources vào module khi chúng có cùng purpose, owner, lifecycle hoặc security contract. Tránh module quá lớn bao gồm network, database, cluster và application chỉ vì chúng cùng thuộc một sản phẩm.
+Group resources into modules when they share purpose, ownership, lifecycle, or security contracts. Avoid giant catch-all modules bundling networking, databases, clusters, and apps merely because they serve one product.
 
-### 11.2. Workspace theo ownership và blast radius
+### 11.2. Scope workspaces by ownership and blast radius
 
-Tạo workspace boundary theo team, environment, account, compliance hoặc lifecycle. Giữ resource cần thay đổi cùng nhau trong một state khi dependency và ownership phù hợp.
+Align workspace boundaries to teams, environments, accounts, compliance zones, or lifecycles. Keep resources that must change together in a single state when dependencies and ownership align.
 
-### 11.3. Pipeline theo reusable stages
+### 11.3. Build pipelines from reusable stages
 
-Tạo template dùng chung cho authentication, init, validation, plan artifact, approval và apply. Cho phép truyền inputs có schema và version rõ ràng.
+Centralize authentication, init, validation, plan artifacts, approvals, and applies in shared templates. Expose typed, versioned inputs.
 
-### 11.4. Registry và version constraints
+### 11.4. Govern registries and version constraints
 
-Dùng private module registry hoặc Git source có version/commit pinning. Tránh branch trôi nổi cho production consumer nếu cần reproducibility.
+Use private module registries or pinned Git commits/versions. Avoid floating branches in production if reproducibility is required.
 
-### 11.5. Inventory và catalog
+### 11.5. Maintain an inventory and catalog
 
-Duy trì catalog cho:
+Track:
 
-- Module owner, version, source và supported Terraform/provider range.
-- Workspace name, project, environment, owner và backend.
-- Pipeline template version, repository và permissions.
-- Consumer relationships và dependency contracts.
-- Lifecycle status và ngày review.
+- Module owner, version, source, and supported Terraform/provider ranges.
+- Workspace name, project, environment, owner, and backend.
+- Pipeline template version, repository, and permissions.
+- Consumer relationships and dependency contracts.
+- Lifecycle status and last review date.
 
-Catalog giúp biết thành phần nào cần nâng cấp khi có security advisory hoặc provider deprecation.
+A catalog reveals exactly what needs upgrading when security advisories or provider deprecations land.
 
-## 12. Ví dụ đánh giá trước và sau khi mở rộng
+## 12. Before-and-after scaling example
 
-### 12.1. Trạng thái ban đầu
+### 12.1. Initial state
 
-Một nhóm platform quản lý 3 modules, 4 workspaces và 4 pipelines. Mỗi module có owner; pipeline dùng chung một template; workspace có naming và permission convention thống nhất.
+A platform team manages 3 modules, 4 workspaces, and 4 pipelines. Every module has an owner; pipelines share one template; workspaces follow unified naming and access conventions.
 
-Maintenance burden chủ yếu là nâng cấp provider, xử lý drift và review plan.
+Maintenance consists mostly of provider upgrades, drift handling, and plan reviews.
 
-### 12.2. Sau khi mở rộng
+### 12.2. After growth
 
-Nhóm phát triển lên 18 modules, 30 workspaces và 30 pipelines. Các nhóm sản phẩm copy workflow riêng; một module network có nhiều consumers; một số workspace không có owner rõ.
+The system expands to 18 modules, 30 workspaces, and 30 pipelines. Product teams copy custom workflows; one networking module gains numerous consumers; several workspaces lack clear owners.
 
-Chi phí tăng do:
+Costs climb because:
 
-- Nhiều module cần release notes, tests và compatibility tracking.
-- Provider upgrade phải được xác minh qua nhiều workspace.
-- Workflow copies phải được sửa lặp lại.
-- Team access và variables cần audit ở nhiều nơi.
-- Cross-workspace dependencies làm rollout cần điều phối.
-- Workspace cũ tạo state, secrets và monitoring overhead.
+- More modules require release notes, tests, and compatibility tracking.
+- Provider upgrades must be validated across many workspaces.
+- Copied workflows require repetitive fixes.
+- Team permissions and variables require auditing across dozens of places.
+- Cross-workspace dependencies require coordinated rollouts.
+- Stale workspaces leave behind state, secrets, and monitoring overhead.
 
-### 12.3. Kế hoạch giảm chi phí
+### 12.3. Cost-reduction plan
 
-1. Inventory module/workspace/pipeline và gán owner.
-2. Xác định module có fan-out cao và thêm compatibility tests.
-3. Gom workflow chung vào reusable template có version.
-4. Retire workspace không còn consumer sau khi xác minh state/resource lifecycle.
-5. Chuẩn hóa provider/CLI upgrade cadence.
-6. Tạo dashboard adoption, drift, failed runs và toil.
-7. Rollout thay đổi theo dev, staging và production.
+1. Inventory all modules, workspaces, and pipelines and assign owners.
+2. Identify high fan-out modules and add compatibility test suites.
+3. Consolidate duplicated workflows into versioned reusable templates.
+4. Decommission workspaces with no remaining consumers after verifying state/resource lifecycles.
+5. Standardize provider/CLI upgrade cadences.
+6. Build dashboards tracking adoption, drift, failed runs, and toil.
+7. Roll out changes progressively across dev, staging, and production.
 
-### 12.4. Đo lại
+### 12.4. Re-measuring
 
-So sánh effort trước/sau theo cùng chu kỳ:
+Compare effort across identical cycles:
 
-- Giờ nâng cấp pipeline.
-- Giờ xử lý module consumer migration.
-- Số workspace không có owner.
-- Failed runs và recovery time.
-- Thời gian từ module release đến production adoption.
+- Hours spent updating pipelines.
+- Hours spent migrating module consumers.
+- Count of unowned workspaces.
+- Failed runs and recovery times.
+- Time from module release to production adoption.
 
-Không đánh giá thành công chỉ bằng số workflow hoặc số module giảm. Cần kiểm tra lead time, reliability và blast radius có còn phù hợp.
+Do not declare victory merely because workflow or module counts dropped. Confirm lead times, reliability, and blast radius remain healthy.
 
-## 13. Quyết định tách hay gộp
+## 13. Deciding whether to split or consolidate
 
-| Tình huống | Hướng cân nhắc | Lý do |
+| Situation | Option to consider | Rationale |
 |---|---|---|
-| Resources có cùng lifecycle và owner | Giữ cùng root/workspace | Giảm orchestration không cần thiết |
-| Team và approval khác nhau | Tách workspace/state | Quyền và blast radius rõ hơn |
-| Logic lặp lại ổn định ở nhiều consumers | Tạo reusable module | Giảm duplication và chuẩn hóa contract |
-| Module chỉ bọc một resource không thêm value | Giữ cấu hình đơn giản | Tránh abstraction overhead |
-| Pipelines có cùng stages/security model | Dùng reusable workflow | Giảm copy-paste và drift |
-| Pipeline có deployment semantics khác nhau | Extension có kiểm soát | Giữ phần chung, hỗ trợ nhu cầu riêng |
-| Workspace không còn resource/owner | Decommission có kiểm soát | Giảm state, secrets và monitoring overhead |
+| Resources share lifecycle and owner | Keep in same root/workspace | Avoids unnecessary orchestration |
+| Teams and approvals differ | Split workspaces/states | Clarifies permissions and blast radius |
+| Stable logic repeats across consumers | Extract reusable module | Cuts duplication and standardizes contracts |
+| Module wraps a single resource with no added value | Keep flat in root | Avoids abstraction overhead |
+| Pipelines share stages and security model | Adopt reusable workflow | Eliminates copy-pasting and drift |
+| Pipeline has distinct deployment semantics | Controlled template extension | Retains shared base while supporting unique needs |
+| Workspace has no active resources or owner | Controlled decommission | Eliminates stale state, secrets, and monitoring cost |
 
-Trước khi gộp workspace hoặc state, đánh giá state migration, resource address mapping, permissions, backend locking và rollback. Trước khi tách, xác định output contracts, dependency ordering và pipeline orchestration.
+Before merging workspaces or states, plan state migrations, resource address mappings, permissions, backend locking, and rollback steps. Before splitting, define output contracts, dependency ordering, and pipeline orchestration.
 
-## 14. Quản trị thay đổi khi quy mô tăng
+## 14. Change governance at scale
 
 ### 14.1. Upgrade calendar
 
-Lập lịch nâng cấp Terraform CLI, providers, module versions và reusable workflows. Có cửa sổ thử nghiệm, rollout theo nhóm và deadline xử lý security fixes.
+Schedule regular upgrades for Terraform CLI, providers, module versions, and reusable workflows. Allocate testing windows, rollout waves, and security patch SLAs.
 
 ### 14.2. Compatibility policy
 
-Định nghĩa phiên bản được hỗ trợ, thời gian deprecation và điều kiện bắt buộc nâng cấp. Không để mỗi workspace tự chọn version mà không có inventory.
+Define supported versions, deprecation timelines, and mandatory upgrade triggers. Never let every workspace pick versions ad hoc without central inventory.
 
 ### 14.3. Release channels
 
-Có thể dùng:
+Consider maintaining:
 
-- Canary consumers để thử module/provider release mới.
-- Stable channel cho production workspaces.
-- Emergency patch channel cho security fixes.
+- Canary consumers to validate new module/provider releases.
+- A stable channel for production workspaces.
+- An emergency patch channel for security fixes.
 
-Release channel cần tiêu chí promote/rollback và owner rõ ràng.
+Every release channel needs promotion/rollback criteria and clear ownership.
 
 ### 14.4. Exception management
 
-Workspace hoặc pipeline có thể cần exception do provider/API limitation. Exception cần:
+Some workspaces or pipelines require exceptions due to provider or API constraints. Every exception needs:
 
-- Lý do và owner.
-- Scope cụ thể.
-- Ngày hết hạn hoặc review date.
-- Biện pháp bù trừ.
-- Kế hoạch đưa về chuẩn.
+- Rationale and owner.
+- Explicit scope.
+- Expiration or review date.
+- Compensating controls.
+- A plan to return to standard.
 
-Exception không có ngày review sẽ dễ trở thành cấu hình riêng vĩnh viễn.
+Exceptions lacking review dates quickly become permanent bespoke snowflakes.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm số module mà bỏ qua consumers | Ước lượng thiếu effort upgrade | Theo dõi fan-out và compatibility matrix |
-| Tạo workspace cho mọi resource | Nhiều state và dependency coordination | Tách theo owner/lifecycle/blast radius |
-| Copy pipeline cho từng repo | Workflow drift và sửa lặp | Reusable templates có version |
-| Dùng template trung tâm không có compatibility | Một thay đổi làm nhiều pipeline hỏng | Canary, version pin và migration window |
-| Không gán owner workspace/module | Incident và upgrade không có người xử lý | Ownership catalog và review định kỳ |
-| Không inventory module versions | Consumer cũ không được nâng cấp | Version adoption dashboard |
-| Tách state chỉ để tăng tốc | Tăng output contracts và orchestration | Tách theo lifecycle và quyền thực tế |
-| Gộp mọi thứ vào một state | Blast radius và review scope quá lớn | Chia theo ownership và lifecycle |
-| Không đo toil | Chi phí tăng nhưng không thấy nguyên nhân | Time tracking và operational metrics |
-| Giữ workspace retired | State, secret và monitoring overhead | Decommission có kiểm tra và audit |
+| Counting modules while ignoring consumers | Underestimates upgrade effort | Track fan-out and compatibility matrices |
+| Creating a workspace per resource | Multiplies states and dependency orchestration | Split by owner, lifecycle, and blast radius |
+| Copying pipelines per repository | Workflow drift and repetitive fixes | Use versioned reusable templates |
+| Using central templates without compatibility checks | One update breaks many pipelines | Use canaries, version pins, and migration windows |
+| Leaving workspaces/modules unowned | No one handles incidents or upgrades | Maintain ownership catalogs and regular reviews |
+| Skipping module version inventory | Legacy consumers stay unpatched | Track version adoption on a dashboard |
+| Splitting state solely for speed | Multiplies output contracts and orchestration | Split along real lifecycles and permissions |
+| Putting everything into one state | Huge blast radius and massive reviews | Partition by ownership and lifecycle |
+| Not tracking toil | Costs rise invisibly | Track operational hours and metrics |
+| Keeping retired workspaces around | Ongoing state, secret, and monitoring overhead | Decommission with verification and auditing |
 
-## 16. Checklist đánh giá trước khi mở rộng
+## 16. Pre-scaling review checklist
 
-- [ ] Mỗi module có owner, purpose, source và version policy.
-- [ ] Inputs/outputs có contract, validation và compatibility tests.
-- [ ] Biết module nào có fan-out cao và consumer nào đang dùng version cũ.
-- [ ] Mỗi workspace có owner, environment, project và lifecycle status.
-- [ ] Backend/state, locking, backup và recovery được chuẩn hóa.
-- [ ] Variables, secrets và provider identity có scope tối thiểu.
-- [ ] Workspace permissions và approvals có convention thống nhất.
-- [ ] Mỗi pipeline có owner và template version.
-- [ ] Logic CI chung được tái sử dụng, ngoại lệ có lý do.
-- [ ] Runner, Terraform CLI, provider cache và lock files có kế hoạch nâng cấp.
-- [ ] Pipeline concurrency phù hợp với state và API quota.
-- [ ] Có metric cho drift, failed runs, upgrade lag, lead time và toil.
-- [ ] Cross-component dependencies được ghi trong catalog.
-- [ ] Có quy trình retire module, workspace và pipeline.
-- [ ] Có rollout/canary và rollback cho thay đổi dùng chung.
-- [ ] Effort estimate được đối chiếu với dữ liệu thực tế theo quý.
+- [ ] Every module has an owner, purpose, source, and version policy.
+- [ ] Inputs/outputs define contracts, validation, and compatibility tests.
+- [ ] High fan-out modules and lagging consumer versions are visible.
+- [ ] Every workspace has an owner, environment, project, and lifecycle status.
+- [ ] Backend/state, locking, backups, and recovery are standardized.
+- [ ] Variables, secrets, and provider identities follow least privilege.
+- [ ] Workspace permissions and approvals follow consistent conventions.
+- [ ] Every pipeline has an owner and template version.
+- [ ] Shared CI logic is reused, with exceptions documented.
+- [ ] Upgrade plans exist for runners, Terraform CLI, provider caches, and lock files.
+- [ ] Pipeline concurrency aligns with state and API quotas.
+- [ ] Metrics track drift, failed runs, upgrade lag, lead time, and toil.
+- [ ] Cross-component dependencies are recorded in a catalog.
+- [ ] Decommissioning workflows exist for modules, workspaces, and pipelines.
+- [ ] Canary rollouts and rollbacks cover shared changes.
+- [ ] Effort estimates are reconciled quarterly against actual data.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-assessment questions
 
-1. Module, workspace và pipeline tạo ra các loại chi phí bảo trì nào?
-2. Vì sao số lượng thành phần không phản ánh đầy đủ maintenance burden?
-3. Module reuse giảm duplication nhưng làm tăng loại chi phí nào?
-4. Những điều kiện nào biện minh cho việc tách workspace?
-5. Workspace sprawl có những dấu hiệu nào?
-6. Reusable workflow giảm duplication và tạo dependency mới ra sao?
-7. Fan-out và fan-in ảnh hưởng upgrade coordination như thế nào?
-8. Những metric nào giúp phát hiện maintenance burden tăng?
-9. Vì sao cần inventory version adoption và ownership?
-10. Khi nào nên giữ resource trong root module thay vì tạo module riêng?
-11. Trước khi gộp hoặc tách state cần kiểm tra điều gì?
-12. Làm thế nào đánh giá lợi ích của mở rộng so với effort vận hành?
+1. What distinct maintenance costs do modules, workspaces, and pipelines introduce?
+2. Why does raw component count fail to capture full maintenance burden?
+3. Module reuse cuts duplication, yet what costs does it increase?
+4. Which conditions justify splitting a workspace?
+5. What are the warning signs of workspace sprawl?
+6. How do reusable workflows reduce duplication while creating new dependencies?
+7. How do fan-out and fan-in affect upgrade coordination?
+8. Which metrics reveal rising maintenance burden?
+9. Why is inventorying version adoption and ownership necessary?
+10. When should resources stay in the root module instead of moving into a dedicated module?
+11. What must be verified before merging or splitting states?
+12. How do you weigh scaling benefits against operational effort?
 
-Người học sẵn sàng đánh giá khả năng mở rộng Terraform khi có thể ước lượng effort theo module, workspace, pipeline và các quan hệ giữa chúng; dùng metric thực tế để tìm bottleneck; và tổ chức reuse, isolation cùng automation theo ownership và lifecycle.
+Learners are ready to evaluate Terraform scalability when they can estimate effort across modules, workspaces, pipelines, and their interactions; use real metrics to spot bottlenecks; and align reuse, isolation, and automation with ownership and lifecycles.

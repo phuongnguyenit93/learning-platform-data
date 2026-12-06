@@ -1,164 +1,164 @@
-# Phạm vi sử dụng, giới hạn và kiến thức cần có trước khi thực hành RSocket
+# Scope of Use, Limitations, and Prerequisites Before Practicing RSocket
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích RSocket giải quyết nhu cầu giao tiếp nào trong ứng dụng Java.
-- Chọn đúng kiểu tương tác: request-response, fire-and-forget, request-stream hoặc request-channel.
-- Nhận biết khi nào nên dùng TCP, khi nào cần WebSocket.
-- Đánh giá các giới hạn về độ tin cậy, bảo mật, vận hành và khả năng tương thích.
-- Xác định kiến thức cần chuẩn bị trước khi xây dựng client và server bằng Java hoặc Spring Boot.
+- Explain what communication needs RSocket solves in Java applications.
+- Choose the right interaction model: request-response, fire-and-forget, request-stream, or request-channel.
+- Recognize when to use TCP and when WebSocket is needed.
+- Evaluate limitations around reliability, security, operations, and compatibility.
+- Identify the prerequisites to prepare before building clients and servers with Java or Spring Boot.
 
-## RSocket nằm ở đâu trong kiến trúc ứng dụng?
+## Where Does RSocket Sit in Application Architecture?
 
-RSocket là một giao thức ứng dụng dành cho giao tiếp bất đồng bộ và reactive giữa hai đầu kết nối. Nó hỗ trợ trao đổi dữ liệu theo nhiều kiểu tương tác, cho phép một kết nối mang nhiều luồng logic đồng thời và có cơ chế điều tiết lượng dữ liệu mà bên nhận yêu cầu.
+RSocket is an application protocol for asynchronous and reactive communication between two connected endpoints. It supports exchanging data across multiple interaction models, allows one connection to carry multiple concurrent logical streams, and provides a mechanism to regulate how much data the receiver requests.
 
-Trong phạm vi module này, ta tập trung vào RSocket qua **TCP** và **WebSocket**, cùng cách triển khai client/server bằng Java và Spring Boot. RSocket thường phù hợp khi hai thành phần cần trao đổi dữ liệu liên tục, cần gửi và nhận trong cùng một phiên giao tiếp, hoặc cần truyền một luồng dữ liệu có thể điều tiết theo khả năng xử lý của bên nhận.
+Within this module, we focus on RSocket over **TCP** and **WebSocket**, along with how to implement clients and servers using Java and Spring Boot. RSocket is typically suitable when two components need to exchange data continuously, need to send and receive within the same communication session, or need to transmit a data stream that can be regulated according to the receiver's processing capacity.
 
-Ví dụ, một dịch vụ giá thị trường có thể trả lời yêu cầu lấy giá hiện tại, sau đó phát liên tục các thay đổi giá. Một ứng dụng cộng tác có thể vừa gửi thao tác của người dùng vừa nhận cập nhật từ máy chủ. Các tình huống này có thể được mô hình hóa tự nhiên bằng các kiểu tương tác của RSocket.
+For example, a market-pricing service can answer a request for the current price and then continuously emit price changes. A collaborative application can both send user actions and receive updates from the server. These scenarios can be modeled naturally using RSocket's interaction models.
 
-RSocket không phải là một message broker, cũng không tự định nghĩa nghiệp vụ, cấu trúc dữ liệu hay chính sách lưu trữ của ứng dụng. Nó cung cấp cách giao tiếp giữa các peer; ứng dụng vẫn phải thiết kế hợp đồng dữ liệu, xác thực, xử lý lỗi và độ tin cậy phù hợp.
+RSocket is not a message broker, nor does it define your application's business logic, data structures, or storage policies. It provides communication between peers; the application must still design data contracts, authentication, error handling, and appropriate reliability.
 
-## Bốn kiểu tương tác cần phân biệt
+## Four Interaction Models to Distinguish
 
-RSocket định nghĩa bốn kiểu tương tác chính. Việc chọn đúng kiểu giúp API thể hiện rõ luồng dữ liệu và kỳ vọng của hai phía.
+RSocket defines four core interaction models. Choosing the right model helps the API clearly express data flow and expectations on both sides.
 
-| Kiểu tương tác | Dữ liệu đi qua kết nối | Khi phù hợp |
+| Interaction Model | Data Flowing Over Connection | When Suitable |
 |---|---|---|
-| Request-response | Một yêu cầu, một phản hồi | Tra cứu thông tin, tính toán hoặc gọi một thao tác cần kết quả |
-| Fire-and-forget | Một yêu cầu, không có phản hồi ở cấp tương tác | Gửi tín hiệu hoặc lệnh mà bên gửi không cần chờ kết quả |
-| Request-stream | Một yêu cầu, nhiều phản hồi | Theo dõi giá, trạng thái, log hoặc dữ liệu cập nhật liên tục |
-| Request-channel | Một luồng yêu cầu và một luồng phản hồi | Trao đổi hai chiều liên tục, chẳng hạn phiên cộng tác hoặc điều khiển realtime |
+| Request-response | One request, one response | Looking up information, computing, or invoking an operation needing a result |
+| Fire-and-forget | One request, no interaction-level response | Sending a signal or command where the sender does not need to wait for a result |
+| Request-stream | One request, multiple responses | Monitoring prices, statuses, logs, or continuously updating data |
+| Request-channel | A stream of requests and a stream of responses | Continuous bidirectional exchange, such as collaborative sessions or real-time control |
 
-Các kiểu này không đồng nghĩa với bốn giao thức truyền tải khác nhau. Chúng là các mẫu tương tác chạy trên một kết nối RSocket.
+These models do not represent four different transport protocols. They are interaction patterns running over an RSocket connection.
 
 ### Request-response
 
-Client gửi một payload và nhận tối đa một payload phản hồi. Đây là kiểu dễ bắt đầu nhất và thường phù hợp với thao tác có kết quả xác định.
+The client sends one payload and receives at most one response payload. This is the easiest model to start with and generally fits operations with a deterministic single result.
 
 ### Fire-and-forget
 
-Client gửi payload mà không chờ phản hồi từ ứng dụng phía server. Vì không có phản hồi nghiệp vụ, client không thể dựa vào kiểu tương tác này để biết chắc thao tác đã được xử lý thành công. Nếu cần xác nhận, mã giao dịch hoặc khả năng thử lại an toàn, hãy thiết kế thêm cơ chế ở tầng ứng dụng.
+The client sends a payload without waiting for a response from the server-side application. Because there is no business response, the client cannot rely on this interaction model to be certain the operation was processed successfully. If you need confirmation, a transaction ID, or safe retries, design additional mechanisms at the application layer.
 
 ### Request-stream
 
-Client gửi một yêu cầu ban đầu và nhận nhiều phần tử phản hồi theo thời gian. Luồng có thể kết thúc, phát sinh lỗi hoặc bị hủy. Đây là lựa chọn phù hợp cho dữ liệu liên tục mà client đăng ký theo một điều kiện, ví dụ giá của một mã chứng khoán.
+The client sends an initial request and receives multiple response elements over time. The stream can complete, produce an error, or be canceled. This is an appropriate choice for continuous data that the client subscribes to with a filter or condition—for example, the price of a stock ticker.
 
 ### Request-channel
 
-Hai phía có thể đồng thời gửi các phần tử trong luồng của mình. Kiểu này phù hợp với một phiên giao tiếp tương tác hai chiều. Vì cả hai phía đều có thể phát dữ liệu, thiết kế cần quy định rõ ý nghĩa từng thông điệp, thứ tự xử lý và cách kết thúc phiên.
+Both sides can simultaneously send elements in their respective streams. This model fits a bidirectional interactive communication session. Because both sides can emit data, the design must clearly specify message meanings, processing order, and how the session terminates.
 
-## Kết nối, transport và luồng logic
+## Connections, Transports, and Logical Streams
 
-Một phiên RSocket bắt đầu bằng việc thiết lập kết nối và trao đổi thông tin khởi tạo. Sau đó, hai peer có thể mở nhiều luồng logic trên cùng một kết nối vật lý. Mỗi luồng có định danh riêng để các yêu cầu, payload, lỗi và tín hiệu hủy được ghép đúng với hoạt động tương ứng.
+An RSocket session begins by establishing a connection and exchanging initialization information. Thereafter, the two peers can open multiple logical streams over the same physical connection. Each stream has its own identifier so requests, payloads, errors, and cancellation signals are matched accurately to the corresponding activity.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ```mermaid
 flowchart LR
-    C[Java client] -->|TCP hoặc WebSocket| T[Kết nối RSocket]
+    C[Java client] -->|TCP or WebSocket| T[RSocket connection]
     T --> S[RSocket server]
     C -.->|Request-response / Stream / Channel| S
     S -.->|Payload / Error / Complete| C
 ```
 
-**TCP** thường phù hợp cho giao tiếp trực tiếp giữa các dịch vụ hoặc ứng dụng Java khi hai đầu có thể mở kết nối TCP. TCP cung cấp luồng byte có thứ tự; RSocket bổ sung cấu trúc frame và ngữ nghĩa tương tác ở tầng ứng dụng.
+**TCP** is usually suitable for direct communication between Java services or applications when both ends can open a TCP connection. TCP provides an ordered byte stream; RSocket adds frame structure and application-layer interaction semantics.
 
-**WebSocket** phù hợp khi cần tích hợp với môi trường web hoặc hạ tầng đã hỗ trợ WebSocket. Trình duyệt web không mở kết nối TCP tùy ý từ JavaScript, vì vậy WebSocket là lựa chọn thường dùng để trình duyệt giao tiếp với RSocket server. Khi triển khai qua WebSocket, cần kiểm tra cấu hình proxy, cân bằng tải, Origin và chính sách bảo mật của môi trường.
+**WebSocket** fits when integrating with web environments or infrastructure that already supports WebSocket. Web browsers cannot open arbitrary TCP connections from JavaScript, so WebSocket is the typical choice for browsers to communicate with an RSocket server. When deploying over WebSocket, verify proxy settings, load balancers, Origin rules, and environment security policies.
 
-RSocket tách giao thức tương tác khỏi transport, nhưng khả năng sử dụng từng transport phụ thuộc vào thư viện và cấu hình triển khai. Trong các bài thực hành của module, hãy kiểm tra transport mà phiên bản thư viện đang dùng hỗ trợ thay vì giả định mọi môi trường đều có cùng khả năng.
+RSocket separates the interaction protocol from the transport, but support for each transport depends on the library and deployment configuration. In the module's hands-on exercises, check which transports your library version supports rather than assuming every environment has identical capabilities.
 
-## Phạm vi sử dụng phù hợp
+## Appropriate Scope of Use
 
-RSocket đáng cân nhắc khi hệ thống có một hoặc nhiều nhu cầu sau:
+RSocket is worth considering when a system has one or more of the following needs:
 
-- **Trao đổi realtime hai chiều:** client vừa gửi thao tác vừa nhận sự kiện cập nhật trong cùng một phiên.
-- **Phát dữ liệu liên tục:** server cung cấp luồng dữ liệu cho một hoặc nhiều client, chẳng hạn telemetry, trạng thái thiết bị hoặc giá thị trường.
-- **Giao tiếp service-to-service có nhiều kiểu tương tác:** một kết nối cần hỗ trợ cả yêu cầu đơn lẻ và luồng dữ liệu.
-- **Điều tiết luồng:** bên nhận cần kiểm soát số phần tử được phát tiếp để tránh bị quá tải.
-- **Tích hợp ứng dụng web:** client chạy trong trình duyệt cần giao tiếp qua WebSocket với backend.
+- **Bidirectional real-time exchange:** the client both sends actions and receives update events in the same session.
+- **Continuous data emission:** the server provides a data stream to one or more clients, such as telemetry, device statuses, or market prices.
+- **Service-to-service communication with multiple interaction models:** one connection needs to support both single requests and data streams.
+- **Flow regulation:** the receiver needs to control how many more elements are emitted to avoid overload.
+- **Web application integration:** a client running in the browser needs to communicate with the backend over WebSocket.
 
-| Nhu cầu | Hướng lựa chọn ban đầu | Lý do |
+| Need | Initial Direction of Choice | Reason |
 |---|---|---|
-| CRUD đơn giản, ít tương tác realtime | REST/HTTP thường dễ triển khai | Công cụ, cache, gateway và khả năng quan sát đã phổ biến |
-| Một yêu cầu cần một kết quả | RSocket request-response hoặc HTTP | Chọn theo kiến trúc và nhu cầu kết nối lâu dài |
-| Server phát dữ liệu liên tục cho client | RSocket request-stream hoặc WebSocket thuần | RSocket có mô hình stream và demand rõ ràng |
-| Hai phía cùng gửi dữ liệu theo thời gian | RSocket request-channel | Mô hình tương tác hai chiều được định nghĩa sẵn |
-| Hàng đợi bền vững, xử lý khi consumer offline | Message broker như Kafka hoặc RabbitMQ | Cần lưu trữ, phân phối và tiêu thụ độc lập với phiên kết nối |
-| Phát sự kiện tới số lượng lớn consumer độc lập | Message broker hoặc nền tảng event streaming | Cần khả năng phân phối, lưu giữ và mở rộng theo consumer |
+| Simple CRUD, minimal real-time interaction | REST/HTTP is usually easier to implement | Tooling, caching, gateways, and observability are already widespread |
+| One request needing one result | RSocket request-response or HTTP | Choose based on architecture and need for long-lived connections |
+| Server emitting continuous data to client | RSocket request-stream or raw WebSocket | RSocket has explicit stream and demand models |
+| Both sides sending data over time | RSocket request-channel | Built-in defined bidirectional interaction model |
+| Durable queues, processing while consumer is offline | Message broker like Kafka or RabbitMQ | Requires persistence, distribution, and consumption independent of connection sessions |
+| Broadcasting events to a large number of independent consumers | Message broker or event streaming platform | Requires fan-out, retention, and scaling by consumer |
 
-Bảng trên là định hướng, không phải quy tắc tuyệt đối. Một hệ thống có thể dùng REST cho API công khai, RSocket cho luồng realtime nội bộ và message broker cho sự kiện cần lưu trữ hoặc xử lý nền.
+The table above serves as guidance, not an absolute rule. A system can use REST for public APIs, RSocket for internal real-time flows, and a message broker for events needing persistence or background processing.
 
-## Những giới hạn cần tính đến
+## Limitations to Take Into Account
 
-### RSocket không tự tạo ra độ tin cậy nghiệp vụ
+### RSocket Does Not Automatically Create Business Reliability
 
-Fire-and-forget không có phản hồi xác nhận xử lý. Ngay cả với request-response, việc client nhận lỗi hoặc mất kết nối không luôn cho biết server đã thực hiện nghiệp vụ đến bước nào. Thử lại một yêu cầu có thể tạo tác dụng phụ trùng lặp.
+Fire-and-forget has no processing acknowledgment response. Even with request-response, receiving an error or losing a connection does not always tell the client how far the server progressed with the business logic. Retrying a request can create duplicate side effects.
 
-Với thao tác quan trọng, hãy thiết kế mã định danh yêu cầu, tính idempotent, lưu trạng thái xử lý và quy tắc retry ở tầng nghiệp vụ. Nếu cần lưu thông điệp để consumer nhận lại sau khi offline, hãy dùng cơ chế lưu trữ hoặc message broker phù hợp.
+For critical operations, design request identifiers, idempotency, processing-state persistence, and retry rules at the business layer. If messages must be stored for consumers to retrieve after being offline, use an appropriate storage mechanism or message broker.
 
-### Backpressure cần được hỗ trợ xuyên suốt
+### Backpressure Must Be Supported End-to-End
 
-RSocket có cơ chế demand để bên nhận yêu cầu số phần tử muốn nhận tiếp trong các luồng phù hợp. Cơ chế này giúp điều tiết luồng dữ liệu, nhưng không tự làm cho mọi đoạn mã trong ứng dụng trở nên không chặn.
+RSocket has a demand mechanism so the receiver can request how many more elements it wants on applicable streams. This regulates data flow, but does not automatically make every piece of application code non-blocking.
 
-Nếu handler gọi truy vấn blocking, chờ I/O đồng bộ hoặc giữ tài nguyên quá lâu, luồng xử lý vẫn có thể bị nghẽn. Cần hiểu cách thư viện reactive lập lịch công việc, cách giới hạn tài nguyên và cách xử lý khi consumer chậm.
+If a handler invokes blocking queries, waits on synchronous I/O, or holds resources too long, the processing pipeline can still stall. Understand how the reactive library schedules work, how to bound resources, and how to handle slow consumers.
 
-### Kết nối lâu dài có chi phí vận hành
+### Long-Lived Connections Carry Operational Costs
 
-Một kết nối tồn tại lâu cần được quản lý vòng đời: timeout, keepalive, heartbeat, đóng kết nối, reconnect và giải phóng tài nguyên. Khi triển khai nhiều instance, cần tính đến số lượng kết nối đồng thời, phân phối kết nối qua load balancer và quá trình drain khi deploy.
+A long-lived connection requires lifecycle management: timeouts, keepalive, heartbeats, connection closing, reconnection, and resource cleanup. When deploying multiple instances, account for concurrent connection counts, load-balancer connection distribution, and draining during deployments.
 
-RSocket có cơ chế resumption trong giao thức, nhưng khả năng tiếp tục phiên sau khi mất kết nối không tự bật trong mọi ứng dụng. Cần kiểm tra hỗ trợ của implementation, cấu hình resume và cách lưu trạng thái frame. Resumption cũng không thay thế việc lưu trạng thái nghiệp vụ bền vững.
+RSocket includes a resumption mechanism in the protocol, though resuming a session after disconnect is not enabled automatically in every application. Check implementation support, resume configuration, and how frame state is stored. Resumption also does not replace durable business state persistence.
 
-### Multiplexing không loại bỏ giới hạn của transport
+### Multiplexing Does Not Eliminate Transport Limits
 
-Nhiều stream logic có thể chia sẻ một kết nối. Điều này giảm nhu cầu mở nhiều kết nối riêng, nhưng các stream vẫn chia sẻ tài nguyên kết nối. Với TCP, mất gói có thể làm chậm việc chuyển dữ liệu trên toàn bộ luồng byte có thứ tự, ảnh hưởng đến các stream cùng kết nối.
+Many logical streams can share one connection. This reduces the need to open separate connections, yet streams still share connection resources. With TCP, packet loss can delay delivery across the entire ordered byte stream, affecting streams on the same connection.
 
-Cần theo dõi tải, kích thước payload, độ trễ, số stream đồng thời và giới hạn kết nối. Không nên xem multiplexing là bảo đảm rằng mọi stream luôn độc lập về hiệu năng.
+Monitor load, payload sizes, latency, concurrent stream counts, and connection limits. Do not treat multiplexing as a guarantee that all streams are always performance-isolated.
 
-### Bảo mật phải được thiết kế ở nhiều lớp
+### Security Must Be Designed in Multiple Layers
 
-RSocket không tự động xác thực danh tính người gọi hoặc cấp quyền cho từng thao tác nghiệp vụ. Ứng dụng cần xác định cách xác thực, phân quyền theo route hoặc dữ liệu, quản lý thông tin xác thực và ghi nhận hoạt động.
+RSocket does not automatically authenticate caller identities or grant permissions for individual business operations. Applications must determine how to authenticate, authorize by route or data, manage credentials, and audit activity.
 
-Khi dữ liệu đi qua mạng không tin cậy, hãy cấu hình TLS cho TCP hoặc WSS cho WebSocket theo hạ tầng triển khai. Với WebSocket, cần kiểm tra Origin, proxy và chính sách kết nối từ trình duyệt. Không đưa token hoặc dữ liệu nhạy cảm vào metadata hay log nếu chưa có biện pháp bảo vệ phù hợp.
+When data traverses untrusted networks, configure TLS for TCP or WSS for WebSocket according to deployment infrastructure. With WebSocket, check Origin policies, proxies, and browser connection policies. Do not put tokens or sensitive data into metadata or logs without appropriate protection.
 
-### Hệ sinh thái và khả năng tương thích cần được kiểm tra
+### Ecosystem and Compatibility Must Be Checked
 
-Không phải mọi API gateway, proxy, công cụ giám sát hay thư viện client đều hiểu RSocket. WebSocket có thể được hỗ trợ rộng hơn trong hạ tầng web, nhưng vẫn cần cấu hình timeout, giới hạn frame và nâng cấp kết nối đúng cách.
+Not every API gateway, proxy, monitoring tool, or client library understands RSocket. WebSocket may be more broadly supported in web infrastructure, yet still requires properly configuring timeouts, frame limits, and connection upgrades.
 
-Ngoài ra, RSocket không thay thế việc thiết kế schema và quản lý phiên bản payload. Hai phía vẫn phải thống nhất cách serialize, MIME type, metadata, cách xử lý field mới và khả năng tương thích khi triển khai độc lập.
+Additionally, RSocket does not replace schema design and payload versioning. Both sides must still agree on serialization, MIME types, metadata, handling of new fields, and compatibility during independent deployments.
 
-## Kiến thức cần có trước khi thực hành
+## Prerequisites Before Practicing
 
-Bạn không cần thành thạo toàn bộ các chủ đề dưới đây trước khi bắt đầu. Tuy nhiên, hiểu các nền tảng cốt lõi sẽ giúp bạn đọc code, phân tích lỗi và tránh nhầm lẫn giữa giao thức với framework.
+You do not need to master every topic below before starting. However, understanding the core fundamentals will help you read code, analyze errors, and avoid confusing the protocol with the framework.
 
-| Kiến thức | Mức cần chuẩn bị | Vì sao cần |
+| Knowledge Area | Preparation Level Needed | Why It Is Needed |
 |---|---|---|
-| Java cơ bản | Biết class, interface, generic, exception, lambda và cách tổ chức ứng dụng | Đọc và viết client/server Java |
-| Spring Boot cơ bản | Biết cấu hình ứng dụng, dependency injection, bean và controller | Tích hợp RSocket server và client trong ứng dụng |
-| Reactive Streams và Reactor | Hiểu Publisher, Subscriber, Subscription, demand; phân biệt Mono và Flux | Nắm luồng dữ liệu, backpressure, cancellation và lỗi bất đồng bộ |
-| Mạng máy tính | Hiểu địa chỉ, port, TCP, kết nối và timeout | Chẩn đoán lỗi kết nối và chọn transport |
-| HTTP và WebSocket | Hiểu handshake, kết nối WebSocket, Origin và proxy ở mức cơ bản | Tích hợp client web và triển khai qua hạ tầng web |
-| Serialization | Biết DTO, JSON và khái niệm MIME type | Đảm bảo hai phía giải mã payload thống nhất |
-| Kiểm thử và quan sát | Biết log, test tích hợp và đọc stack trace | Kiểm tra giao tiếp, lỗi và vòng đời kết nối |
+| Basic Java | Familiarity with classes, interfaces, generics, exceptions, lambdas, and app structure | Reading and writing Java clients/servers |
+| Basic Spring Boot | Familiarity with app config, dependency injection, beans, and controllers | Integrating RSocket server and client in applications |
+| Reactive Streams and Reactor | Understanding `Publisher`, `Subscriber`, `Subscription`, demand; distinguishing `Mono` and `Flux` | Grasping data streams, backpressure, cancellation, and async errors |
+| Computer Networking | Understanding addresses, ports, TCP, connections, and timeouts | Diagnosing connection errors and choosing transports |
+| HTTP and WebSocket | Basic understanding of handshakes, WebSocket connections, Origin, and proxies | Integrating web clients and deploying over web infrastructure |
+| Serialization | Familiarity with DTOs, JSON, and MIME type concepts | Ensuring both sides decode payloads consistently |
+| Testing and Observability | Familiarity with logs, integration tests, and reading stack traces | Verifying communication, errors, and connection lifecycles |
 
-### Những khái niệm reactive cần nắm
+### Reactive Concepts to Grasp
 
-Trong hệ sinh thái Reactor thường gặp ở Spring:
+In the Reactor ecosystem commonly seen with Spring:
 
-- `Mono<T>` biểu diễn một kết quả bất đồng bộ có tối đa một phần tử.
-- `Flux<T>` biểu diễn một luồng bất đồng bộ có thể phát nhiều phần tử.
-- `Publisher` là nguồn phát dữ liệu; `Subscriber` nhận dữ liệu.
-- `Subscription` cho phép subscriber yêu cầu thêm dữ liệu hoặc hủy đăng ký.
-- Backpressure là cách subscriber điều tiết lượng dữ liệu muốn nhận.
+- `Mono<T>` represents an asynchronous result with at most one element.
+- `Flux<T>` represents an asynchronous stream that can emit multiple elements.
+- `Publisher` is the data source; `Subscriber` receives the data.
+- `Subscription` allows the subscriber to request more data or cancel the subscription.
+- Backpressure is how the subscriber regulates the amount of data it wants to receive.
 
-Không nên chỉ học thuộc `Mono` và `Flux`. Hãy hiểu lúc nào dữ liệu được phát, lỗi đi theo luồng như thế nào, thao tác nào có thể block và điều gì xảy ra khi subscriber hủy subscription.
+Do not merely memorize `Mono` and `Flux`. Understand when data is emitted, how errors travel down the stream, which operations can block, and what happens when the subscriber cancels a subscription.
 
-## Ví dụ định hướng: một request-response bằng Spring
+## Guiding Example: A Request-Response in Spring
 
-Ví dụ tối giản dưới đây minh họa cách một route RSocket được ánh xạ vào handler. Đoạn mã giả định dự án đã có dependency RSocket phù hợp và một `RSocketRequester` được cấu hình sẵn.
+The minimal example below illustrates how an RSocket route maps to a handler. The snippet assumes the project already has the appropriate RSocket dependencies and a pre-configured `RSocketRequester`.
 
-Phía server:
+Server side:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -174,13 +174,13 @@ class GreetingController {
     @MessageMapping("greetings")
     Mono<GreetingResponse> greet(GreetingRequest request) {
         return Mono.just(
-            new GreetingResponse("Xin chào " + request.name())
+            new GreetingResponse("Hello " + request.name())
         );
     }
 }
 ```
 
-Phía client:
+Client side:
 
 ```java
 Mono<GreetingResponse> response = requester
@@ -189,32 +189,31 @@ Mono<GreetingResponse> response = requester
     .retrieveMono(GreetingResponse.class);
 ```
 
-Route `greetings` là địa chỉ logic để client chọn handler. Payload được serialize và deserialize theo cấu hình codec của hai phía. Giá trị trả về là `Mono`, thể hiện một phản hồi bất đồng bộ.
+The route `greetings` is the logical address for the client to select the handler. The payload is serialized and deserialized according to both sides' codec configuration. The return value is `Mono`, representing a single asynchronous response.
 
-Khi chuyển sang request-stream, handler có thể trả về `Flux<T>` và client nhận bằng `retrieveFlux(...)`. Với request-channel, cả hai phía cần làm việc với các luồng dữ liệu. Các bài tiếp theo sẽ đi sâu vào từng kiểu tương tác, metadata, điều tiết luồng, bảo mật và phục hồi kết nối.
+When moving to request-stream, the handler can return `Flux<T>` and the client receives with `retrieveFlux(...)`. For request-channel, both sides work with data streams. Subsequent lessons will dive deeper into each interaction model, metadata, flow control, security, and connection recovery.
 
-## Cách quyết định có nên dùng RSocket
+## How to Decide Whether to Use RSocket
 
-Trước khi chọn RSocket cho một tính năng, hãy trả lời các câu hỏi sau:
+Before choosing RSocket for a feature, answer the following questions:
 
-1. Hai phía có cần giao tiếp realtime hoặc trao đổi dữ liệu liên tục không?
-2. Dữ liệu chỉ đi một chiều, cần một phản hồi, hay cần hai luồng đồng thời?
-3. Bên nhận có cần điều tiết tốc độ phát dữ liệu không?
-4. Client là ứng dụng Java hay trình duyệt? Môi trường mạng hỗ trợ TCP hay WebSocket?
-5. Khi kết nối mất, nghiệp vụ cần bỏ qua, thử lại, tiếp tục phiên hay phát lại từ dữ liệu đã lưu?
-6. Hệ thống sẽ xác thực, phân quyền, giới hạn tài nguyên và quan sát từng route/stream như thế nào?
+1. Do both sides need real-time communication or continuous data exchange?
+2. Does data only flow one way, require a single response, or require two simultaneous streams?
+3. Does the receiver need to regulate the data emission rate?
+4. Is the client a Java application or a browser? Does the network environment support TCP or WebSocket?
+5. When a connection drops, does the business logic need to ignore it, retry, resume the session, or replay from stored data?
+6. How will the system authenticate, authorize, limit resources, and observe each route/stream?
 
-Nếu câu trả lời cho thấy cần luồng realtime, tương tác hai chiều hoặc backpressure, RSocket là một lựa chọn đáng thử nghiệm. Nếu yêu cầu chính là lưu trữ thông điệp bền vững, phân phối cho consumer độc lập hoặc xử lý khi bên nhận offline, hãy bổ sung một message broker hoặc cơ chế lưu trữ chuyên dụng.
+If the answers indicate a need for real-time streams, bidirectional interactions, or backpressure, RSocket is worth trying. If the primary requirement is durable message persistence, fan-out to independent consumers, or handling offline receivers, add a message broker or dedicated storage mechanism.
 
-## Chuẩn bị cho các bài thực hành
+## Preparing for the Hands-On Exercises
 
-Trước khi bắt đầu code, hãy bảo đảm bạn có thể:
+Before writing code, make sure you can:
 
-- Chạy một ứng dụng Spring Boot và thêm dependency theo phiên bản dự án.
-- Phân biệt `Mono` với `Flux`, đọc được một pipeline Reactor đơn giản.
-- Chạy client và server trên môi trường local, xác định host và port.
-- Giải thích payload được serialize như thế nào và route nào sẽ xử lý payload đó.
-- Đọc log khi kết nối thất bại, khi handler phát lỗi và khi stream bị hủy.
+- Run a Spring Boot application and add dependencies matching your project version.
+- Distinguish `Mono` from `Flux`, and read a simple Reactor pipeline.
+- Run client and server in a local environment, identifying host and port.
+- Explain how payloads are serialized and which route will handle a given payload.
+- Read logs when connections fail, when handlers emit errors, and when streams are canceled.
 
-Khi đã có nền tảng này, bạn có thể lần lượt thực hành thiết lập kết nối, request-response, fire-and-forget, request-stream và request-channel; sau đó mở rộng sang metadata, flow control, bảo mật, resumption, kiểm thử và vận hành realtime.
-
+Once you have this foundation, you can practice connection setup, request-response, fire-and-forget, request-stream, and request-channel step by step; then expand to metadata, flow control, security, resumption, testing, and real-time operations.

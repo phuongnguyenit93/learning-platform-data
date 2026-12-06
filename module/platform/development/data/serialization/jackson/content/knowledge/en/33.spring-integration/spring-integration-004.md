@@ -1,18 +1,18 @@
-# Tách DTO nhận vào và DTO trả ra theo hợp đồng API
+# Separating Request DTOs and Response DTOs by API Contract
 
-Trong ứng dụng Spring dùng Jackson, một endpoint thường nhận JSON từ client, chuyển JSON thành Java object, gọi service xử lý nghiệp vụ rồi trả JSON response. Một lỗi thiết kế phổ biến là dùng cùng một class cho cả request, response và entity lưu trong database. Cách này ban đầu có vẻ tiện vì giảm số class và code mapping, nhưng khiến hợp đồng API bị gắn chặt với cấu trúc nội bộ: thêm field database có thể vô tình làm lộ dữ liệu, thay đổi validation đầu vào có thể ảnh hưởng response, và client có thể gửi những property mà server không muốn cho phép cập nhật.
+In a Spring application using Jackson, an endpoint typically receives JSON from a client, converts the JSON into a Java object, invokes a service to execute business logic, and returns a JSON response. A common design mistake is using the same class for the request, the response, and the database entity. This may look convenient initially because it reduces the number of classes and mapping code, yet it tightly couples the API contract to internal structure: adding a database field can accidentally leak data, changing input validation can affect responses, and clients can send properties the server never intended to allow updating.
 
-Giải pháp là tách các mô hình theo vai trò:
+The solution is to separate models by role:
 
-- **Request DTO** mô tả dữ liệu client được phép gửi vào một use case cụ thể.
-- **Response DTO** mô tả dữ liệu server cam kết trả về cho client.
-- **Domain model/entity** mô tả trạng thái và hành vi bên trong ứng dụng hoặc persistence model.
+- **Request DTO** describes the data a client is permitted to send into a specific use case.
+- **Response DTO** describes the data the server commits to returning to the client.
+- **Domain model/entity** describes internal application state and behavior or the persistence model.
 
-Jackson đảm nhiệm việc bind request JSON vào request DTO và serialize response DTO thành JSON. Spring điều phối vòng đời HTTP, validation và exception handling. Service/domain layer quyết định nghiệp vụ. Việc mapping giữa các mô hình làm rõ ranh giới và giúp mỗi hợp đồng thay đổi độc lập.
+Jackson handles binding request JSON into request DTOs and serializing response DTOs into JSON. Spring coordinates the HTTP lifecycle, validation, and exception handling. The service/domain layer owns business rules. Mapping between these models establishes clear boundaries and allows each contract to evolve independently.
 
-## 1. Vì sao không dùng một class cho mọi chiều?
+## 1. Why Not Use One Class for All Directions?
 
-Giả sử hệ thống có entity người dùng:
+Suppose the system has a user entity:
 
 ```java
 @Entity
@@ -28,11 +28,11 @@ public class User {
     private Instant createdAt;
     private Instant lastLoginAt;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Nếu controller nhận trực tiếp `User`:
+If the controller accepts `User` directly:
 
 ```java
 @PostMapping("/users")
@@ -41,11 +41,11 @@ public User create(@RequestBody User user) {
 }
 ```
 
-client có thể gửi các field như `id`, `admin`, `passwordHash` hoặc `createdAt`. Nếu Jackson bind được các property này và code lưu object trực tiếp, ứng dụng có thể cho phép client điều khiển những giá trị chỉ server mới được quyền đặt. Đây là rủi ro mass assignment/over-posting.
+clients can send fields such as `id`, `admin`, `passwordHash`, or `createdAt`. If Jackson binds these properties and the code saves the object directly, the application may allow clients to control values only the server should set. This is a mass assignment / over-posting risk.
 
-Nếu serialize entity trực tiếp, Jackson có thể đưa `passwordHash`, thông tin đăng nhập hoặc field nội bộ vào response. Với JPA, entity còn có thể chứa lazy proxy, quan hệ hai chiều gây vòng tham chiếu, collection lớn hoặc dữ liệu không thuộc API contract.
+If the entity is serialized directly, Jackson may expose `passwordHash`, login metadata, or internal fields in the response. With JPA, the entity may also contain lazy proxies, bidirectional relationships causing circular references, large collections, or data outside the API contract.
 
-Tách DTO giúp controller chỉ nhận và trả các field được định nghĩa cho use case:
+Separating DTOs restricts the controller to accepting and returning only fields defined for the use case:
 
 ```java
 public record CreateUserRequest(
@@ -62,31 +62,31 @@ public record UserResponse(
 ) {}
 ```
 
-Entity vẫn giữ `passwordHash` và `admin`, nhưng chúng không xuất hiện trong request/response DTO.
+The entity still holds `passwordHash` and `admin`, but they do not appear in the request or response DTOs.
 
-## 2. Ba mô hình có ba trách nhiệm khác nhau
+## 2. Three Models Have Three Different Responsibilities
 
-| Mô hình | Ai tạo/cung cấp? | Mục đích | Có nên phụ thuộc Jackson? |
+| Model | Who Creates/Provides It? | Purpose | Should It Depend on Jackson? |
 |---|---|---|---|
-| Request DTO | Client gửi, Jackson bind | Diễn đạt input của endpoint/use case | Có thể có annotation Jackson và validation |
-| Response DTO | Application tạo, Jackson serialize | Công bố dữ liệu cho client | Có thể có annotation Jackson để kiểm soát output |
-| Domain model/entity | Service/domain/repository | Biểu diễn trạng thái, invariant và persistence | Nên độc lập với chi tiết HTTP/JSON khi có thể |
+| Request DTO | Sent by client, bound by Jackson | Express input for an endpoint/use case | May have Jackson and validation annotations |
+| Response DTO | Created by application, serialized by Jackson | Publish data to the client | May have Jackson annotations to control output |
+| Domain model/entity | Service/domain/repository | Represent state, invariants, and persistence | Should stay independent of HTTP/JSON details when possible |
 
-Không nhất thiết mỗi use case phải có một class riêng cho mọi loại dữ liệu. Nhưng request và response chỉ nên dùng chung khi hợp đồng, validation, lifecycle và ý nghĩa của chúng thực sự giống nhau. Đừng tái sử dụng class chỉ vì tên field hiện tại trùng nhau.
+Every use case does not necessarily need its own separate class for every data type. However, request and response should only share a class when their contract, validation, lifecycle, and semantics are genuinely identical. Do not reuse a class merely because its current field names happen to match.
 
-Ví dụ một user có thể có các DTO khác nhau:
+For instance, a user domain can have distinct DTOs:
 
-- `CreateUserRequest`: username, email, password.
-- `UpdateUserProfileRequest`: displayName, phoneNumber.
-- `ChangePasswordRequest`: currentPassword, newPassword.
-- `UserResponse`: id, username, displayName, createdAt.
-- `AdminUserResponse`: thêm role/status cho client quản trị có quyền.
+- `CreateUserRequest`: `username`, `email`, `password`.
+- `UpdateUserProfileRequest`: `displayName`, `phoneNumber`.
+- `ChangePasswordRequest`: `currentPassword`, `newPassword`.
+- `UserResponse`: `id`, `username`, `displayName`, `createdAt`.
+- `AdminUserResponse`: adds role/status for authorized admin clients.
 
-Mỗi use case có input và output khác nhau. Điều đó thể hiện quyền và ý nghĩa nghiệp vụ ngay trong kiểu Java.
+Each use case has different inputs and outputs. That expresses permissions and business meaning directly in Java types.
 
-## 3. Request DTO chỉ chứa field được phép nhận
+## 3. Request DTOs Contain Only Permitted Input Fields
 
-Một request DTO nên mô tả chính xác input của endpoint. Ví dụ:
+A request DTO should describe the endpoint's input precisely. For example:
 
 ```java
 public record CreateUserRequest(
@@ -105,9 +105,9 @@ public record CreateUserRequest(
 ) {}
 ```
 
-Client không có property `id`, `admin`, `passwordHash` hay `createdAt` trong hợp đồng request. Jackson chỉ bind vào các component mà DTO công bố.
+Clients have no `id`, `admin`, `passwordHash`, or `createdAt` properties in the request contract. Jackson binds only to components exposed by the DTO.
 
-Nếu dùng class truyền thống thay vì record:
+If using a traditional class instead of a record:
 
 ```java
 public class CreateUserRequest {
@@ -127,17 +127,17 @@ public class CreateUserRequest {
     public CreateUserRequest() {
     }
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Jackson có thể bind record trên các version hỗ trợ record constructor và có thể bind Java bean qua constructor mặc định/setter hoặc creator. Hãy dùng cấu hình và version Jackson tương thích với baseline Java của dự án.
+Jackson can bind records on versions supporting record constructors and can bind JavaBeans via default constructors/setters or creators. Use a Jackson version and configuration compatible with your project's Java baseline.
 
-### 3.1. Không dùng request DTO làm entity
+### 3.1. Do not use a request DTO as an entity
 
-Request DTO thường có dữ liệu dạng raw từ client, ví dụ password plaintext hoặc mã quốc gia dạng string. Entity có thể cần `passwordHash`, enum domain, quan hệ object và metadata do server quản lý.
+Request DTOs typically carry raw client data, such as a plaintext password or string country code. Entities may require `passwordHash`, domain enums, object relationships, and server-managed metadata.
 
-Mapping service chuyển từ request sang domain:
+The mapping service converts from request to domain:
 
 ```java
 public User createUser(CreateUserRequest request) {
@@ -151,11 +151,11 @@ public User createUser(CreateUserRequest request) {
 }
 ```
 
-Server tự quyết định `admin`, hash password và timestamp. Client không được điều khiển các field đó qua JSON request.
+The server decides `admin`, password hashing, and timestamps. Clients cannot control those fields through the JSON request.
 
-## 4. Response DTO chỉ chứa field được phép công bố
+## 4. Response DTOs Contain Only Publishable Fields
 
-Response DTO mô tả output của API. Ví dụ:
+A response DTO describes the API's output. For example:
 
 ```java
 public record UserResponse(
@@ -166,7 +166,7 @@ public record UserResponse(
 ) {}
 ```
 
-Mapping từ entity:
+Mapping from the entity:
 
 ```java
 private UserResponse toResponse(User user) {
@@ -179,11 +179,11 @@ private UserResponse toResponse(User user) {
 }
 ```
 
-Response không có password hash, flag nội bộ, token reset hoặc quan hệ persistence. Dù entity có thêm field trong tương lai, JSON response không tự thay đổi nếu DTO không được cập nhật.
+The response has no password hash, internal flags, reset tokens, or persistence relationships. Even if fields are added to the entity in the future, the JSON response will not change automatically unless the DTO is updated.
 
-### 4.1. Dùng response khác nhau theo quyền hoặc use case
+### 4.1. Use different responses by permission or use case
 
-Một endpoint profile công khai có thể trả:
+A public profile endpoint might return:
 
 ```java
 public record PublicUserResponse(
@@ -193,7 +193,7 @@ public record PublicUserResponse(
 ) {}
 ```
 
-Một endpoint quản trị có thể trả:
+An administrative endpoint might return:
 
 ```java
 public record AdminUserResponse(
@@ -206,15 +206,15 @@ public record AdminUserResponse(
 ) {}
 ```
 
-Không nên dùng một `UserResponse` rất lớn rồi tùy từng endpoint ẩn/hiện field bằng nhiều điều kiện. Các DTO chuyên biệt làm rõ contract và giúp kiểm soát dữ liệu theo quyền dễ hơn.
+Avoid using one huge `UserResponse` and hiding/showing fields conditionally per endpoint. Dedicated DTOs clarify contracts and make permission-based data control easier.
 
-## 5. Jackson trong Spring request/response lifecycle
+## 5. Jackson in the Spring Request/Response Lifecycle
 
-Trong Spring MVC, `@RequestBody` yêu cầu một `HttpMessageConverter` đọc body. Với JSON, converter thường dùng Jackson `ObjectMapper` để deserialize request DTO.
+In Spring MVC, `@RequestBody` asks an `HttpMessageConverter` to read the body. For JSON, the converter typically uses Jackson's `ObjectMapper` to deserialize the request DTO.
 
-Response object được trả từ controller sẽ được serialize qua converter tương ứng.
+The response object returned by the controller is serialized through the corresponding converter.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -240,7 +240,7 @@ public class UserController {
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 HTTP JSON request
@@ -270,17 +270,17 @@ Jackson HttpMessageConverter
 HTTP JSON response
 ```
 
-Jackson chịu trách nhiệm serialization/deserialization; Spring kết nối mapper với HTTP và kích hoạt validation; service/domain chịu trách nhiệm nghiệp vụ.
+Jackson handles serialization/deserialization; Spring wires the mapper to HTTP and triggers validation; the service/domain handles business rules.
 
-### 5.1. Không để controller trả entity trực tiếp
+### 5.1. Do not let controllers return entities directly
 
-Ngay cả khi entity hiện tại serialize thành JSON mong muốn, việc đó tạo coupling giữa persistence model và public API. Thêm lazy relation, đổi field name hoặc thêm metadata có thể thay đổi output ngoài ý muốn.
+Even if an entity currently serializes to the desired JSON, doing so couples the persistence model to the public API. Adding a lazy relation, renaming a field, or adding metadata can alter output unexpectedly.
 
-Hãy map entity thành response DTO trước khi trả. Nếu cần projection hiệu quả từ database, có thể truy vấn thẳng projection/DTO thay vì tải toàn bộ entity rồi map.
+Map entities to response DTOs before returning. If you need efficient projections from the database, query directly into a projection/DTO instead of loading the entire entity and mapping it.
 
-## 6. Bean Validation đặt ở request boundary
+## 6. Placing Bean Validation at the Request Boundary
 
-Request DTO là nơi phù hợp để kiểm tra input có hình thức hợp lệ:
+A request DTO is the right place to check that input is structurally valid:
 
 ```java
 public record RegisterRequest(
@@ -298,7 +298,7 @@ public record RegisterRequest(
 ) {}
 ```
 
-Controller dùng `@Valid`:
+The controller uses `@Valid`:
 
 ```java
 @PostMapping("/register")
@@ -307,27 +307,27 @@ public UserResponse register(@Valid @RequestBody RegisterRequest request) {
 }
 ```
 
-Nếu constraint không đạt, Spring MVC thường ném `MethodArgumentNotValidException` (tùy phiên bản và cách khai báo method validation). Có thể xử lý bằng `@RestControllerAdvice` để trả lỗi nhất quán.
+If constraints fail, Spring MVC typically throws `MethodArgumentNotValidException` (depending on version and method-validation declarations). You can handle it with `@RestControllerAdvice` to return consistent errors.
 
-Không nên dùng response DTO để validate request chỉ vì field trùng nhau. Response có thể chứa field read-only do server tạo, còn request có các constraint riêng như password bắt buộc hoặc xác nhận password.
+Do not use a response DTO to validate requests simply because fields overlap. Responses may have server-generated read-only fields, while requests have specific constraints such as required passwords or password confirmation.
 
-### 6.1. Validation hình thức và validation nghiệp vụ
+### 6.1. Structural validation vs. business validation
 
-Bean Validation phù hợp với các điều kiện như:
+Bean Validation is suited for rules such as:
 
-- Không null, không blank.
-- Độ dài, pattern và định dạng.
-- Số dương hoặc nằm trong range.
-- Nested object và collection hợp lệ.
-- Quan hệ giữa nhiều field.
+- Not null, not blank.
+- Length, patterns, and formats.
+- Positive numbers or within-range values.
+- Valid nested objects and collections.
+- Cross-field relationships.
 
-Các kiểm tra như username đã tồn tại, user có quyền thay đổi role, tài khoản đang hoạt động hay số dư đủ thường cần repository hoặc trạng thái runtime. Chúng nên được xử lý ở service/domain layer, không chỉ dựa vào annotation trên DTO.
+Checks such as whether a username already exists, whether a user has permission to change a role, whether an account is active, or whether a balance is sufficient usually require repositories or runtime state. They should be handled in the service/domain layer rather than relying solely on DTO annotations.
 
-## 7. Không dùng @JsonIgnore để che lỗi thiết kế DTO
+## 7. Do Not Use @JsonIgnore to Mask DTO Design Flaws
 
-Jackson có annotation như `@JsonIgnore`, `@JsonProperty(access = READ_ONLY)` hoặc `WRITE_ONLY` để điều khiển property khi serialize/deserialze. Chúng hữu ích cho các trường hợp cần thiết, nhưng không thay thế việc tách request và response model.
+Jackson has annotations like `@JsonIgnore`, `@JsonProperty(access = READ_ONLY)`, or `WRITE_ONLY` to control properties during serialization/deserialization. They are useful where needed, but they do not replace separating request and response models.
 
-Ví dụ:
+Example:
 
 ```java
 public class UserPayload {
@@ -338,21 +338,21 @@ public class UserPayload {
 }
 ```
 
-`WRITE_ONLY` có thể cho phép đọc password từ input nhưng không serialize nó ra output. Tuy nhiên, nếu cùng class còn có `admin`, `id` hoặc field khác có semantics khác nhau theo use case, một DTO duy nhất sẽ ngày càng khó quản lý.
+`WRITE_ONLY` allows reading `password` from input without serializing it to output. However, if the same class also has `admin`, `id`, or other fields whose semantics vary by use case, a single DTO becomes increasingly difficult to manage.
 
-Một request `CreateUserRequest` có password và một response `UserResponse` không có password thường rõ ràng hơn một class có nhiều annotation access mode.
+A `CreateUserRequest` with `password` and a `UserResponse` without `password` are usually much clearer than one class stuffed with access-mode annotations.
 
-### 7.1. @JsonIgnoreProperties(ignoreUnknown = true) không phải allowlist input
+### 7.1. @JsonIgnoreProperties(ignoreUnknown = true) is not an input allowlist
 
-Annotation này bỏ qua property lạ khi deserialize. Nó không tự bảo đảm client chỉ gửi field hợp lệ. Nếu endpoint cần phát hiện payload gửi thêm field, giữ unknown-property failure hoặc dùng schema/validation phù hợp.
+This annotation ignores unknown properties during deserialization. It does not guarantee the client sent only valid fields. If an endpoint needs to catch payloads sending extra fields, keep unknown-property failure enabled or use an appropriate schema/validation mechanism.
 
-Đối với security-sensitive input, tránh cấu hình lenient toàn cục khiến field gõ sai hoặc field không được phép bị bỏ qua âm thầm.
+For security-sensitive inputs, avoid global lenient configuration that silently ignores typos or unauthorized fields.
 
-## 8. Tránh mass assignment và over-posting
+## 8. Avoiding Mass Assignment and Over-Posting
 
-Mass assignment xảy ra khi dữ liệu client được bind trực tiếp vào object có nhiều field nhạy cảm hơn contract endpoint.
+Mass assignment occurs when client data is bound directly into an object containing more sensitive fields than the endpoint contract permits.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @PatchMapping("/{id}")
@@ -362,7 +362,7 @@ public User update(@PathVariable Long id, @RequestBody User user) {
 }
 ```
 
-Client có thể gửi:
+A client can send:
 
 ```json
 {
@@ -373,9 +373,9 @@ Client có thể gửi:
 }
 ```
 
-Tùy cách bind và merge, các field nội bộ có thể bị thay đổi ngoài ý muốn.
+Depending on how binding and merging work, internal fields can be overwritten unexpectedly.
 
-Tách request:
+Separate request DTO:
 
 ```java
 public record UpdateUserProfileRequest(
@@ -384,7 +384,7 @@ public record UpdateUserProfileRequest(
 ) {}
 ```
 
-Service chỉ cập nhật field được phép:
+The service updates only permitted fields:
 
 ```java
 public User updateProfile(Long id, UpdateUserProfileRequest request) {
@@ -398,11 +398,11 @@ public User updateProfile(Long id, UpdateUserProfileRequest request) {
 }
 ```
 
-Không dùng reflection copier hoặc mapper tự động một cách mù quáng để copy mọi property từ request sang entity. Mapping nên là allowlist: chỉ những field use case cho phép mới được gán.
+Never blindly use reflection copiers or auto-mappers to copy all properties from a request into an entity. Input mapping should be an allowlist: only fields permitted by the use case are assigned.
 
-## 9. Tách DTO theo use case thay vì CRUD entity chung
+## 9. Separating DTOs by Use Case Instead of Generic CRUD Entities
 
-Một entity `Product` có thể phục vụ nhiều endpoint nhưng mỗi endpoint có input khác nhau:
+A single `Product` entity may serve multiple endpoints, each with different inputs:
 
 ```java
 public record CreateProductRequest(
@@ -422,7 +422,7 @@ public record ChangeProductPriceRequest(
 ) {}
 ```
 
-Response có thể khác:
+Responses may also differ:
 
 ```java
 public record ProductSummaryResponse(
@@ -443,11 +443,11 @@ public record ProductDetailsResponse(
 ) {}
 ```
 
-Các DTO này không trùng hoàn toàn với entity và cũng không cần trùng nhau. Chúng mô tả đúng use case và response contract.
+These DTOs do not match the entity one-for-one, nor do they need to match each other. They accurately describe each use case and response contract.
 
-## 10. Mapping thủ công giữa DTO và domain
+## 10. Manual Mapping Between DTOs and Domain
 
-Mapping thủ công thường là lựa chọn tốt khi số field ít hoặc nghiệp vụ cần kiểm soát từng phép gán:
+Manual mapping is often a strong choice when field counts are small or business logic needs control over each assignment:
 
 ```java
 private Product toNewProduct(CreateProductRequest request) {
@@ -469,20 +469,20 @@ private ProductSummaryResponse toSummary(Product product) {
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Nhìn thấy rõ field nào được phép copy.
-- Dễ thêm logic chuyển đổi, default và normalization.
-- Không cần framework mapping bổ sung.
-- Compiler giúp phát hiện constructor argument thay đổi với record.
+- Clearly shows which fields are allowed to be copied.
+- Easy to add conversion logic, defaults, and normalization.
+- Requires no additional mapping framework.
+- The compiler catches constructor argument changes on records.
 
-Nhược điểm là code mapping có thể lặp lại khi DTO lớn và nhiều endpoint.
+The drawback is repetitive mapping code when DTOs are large and endpoints are numerous.
 
-### 10.1. Mapping không nên chứa nghiệp vụ phức tạp trong controller
+### 10.1. Mapping should not embed complex business logic inside controllers
 
-Controller nên điều phối HTTP, còn mapping có thể nằm trong assembler/mapper component hoặc service tùy quy mô. Không biến controller thành nơi chứa mọi quy tắc chuyển đổi và cập nhật domain.
+Controllers should coordinate HTTP, while mapping can live in an assembler/mapper component or service depending on scale. Do not turn controllers into a dumping ground for every conversion rule and domain update.
 
-Ví dụ component:
+Example component:
 
 ```java
 @Component
@@ -498,11 +498,11 @@ public class UserApiMapper {
 }
 ```
 
-Mapper component chỉ chuyển representation; kiểm tra quyền và invariant vẫn thuộc service/domain.
+The mapper component only converts representations; permission checks and invariants still belong in the service/domain.
 
-## 11. Dùng MapStruct hoặc mapping framework khi cần
+## 11. Using MapStruct or a Mapping Framework When Needed
 
-Khi có nhiều DTO và mapping lớn, MapStruct có thể sinh code mapping lúc compile:
+When there are many DTOs and extensive mappings, MapStruct can generate mapping code at compile time:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -511,9 +511,9 @@ public interface UserApiMapper {
 }
 ```
 
-MapStruct giúp giảm code lặp và phát hiện một số mapping không hoàn chỉnh ở compile time. Tuy nhiên, không nên dùng cấu hình tự động copy mọi field từ request vào entity nhạy cảm.
+MapStruct reduces boilerplate and catches some incomplete mappings at compile time. However, never configure it to automatically copy every field from a request into a sensitive entity.
 
-Với create/update request, có thể khai báo mapping tường minh:
+For create/update requests, declare mappings explicitly:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -526,11 +526,11 @@ public interface UserCommandMapper {
 }
 ```
 
-Sau mapping, service vẫn phải hash password, đặt metadata server-side và kiểm tra quyền. Nếu MapStruct không thể biểu diễn một quy tắc nghiệp vụ, viết logic rõ trong service thay vì ép framework làm thay.
+After mapping, the service must still hash the password, set server-side metadata, and check permissions. If MapStruct cannot express a business rule cleanly, write explicit logic in the service instead of forcing the framework to handle it.
 
-## 12. DTO và Jackson naming/format annotations
+## 12. DTOs and Jackson Naming/Format Annotations
 
-DTO là API boundary nên có thể dùng annotation Jackson để ổn định tên property JSON:
+DTOs sit at the API boundary, so they can use Jackson annotations to stabilize JSON property names:
 
 ```java
 public record CreateUserRequest(
@@ -554,11 +554,11 @@ JSON:
 }
 ```
 
-`@JsonProperty` giúp tên wire format không phụ thuộc tên Java property. Có thể dùng naming strategy toàn mapper như snake case, nhưng cần bảo đảm mọi endpoint theo cùng contract. Nếu API có tên field đặc biệt, annotation rõ ràng có thể dễ đọc hơn.
+`@JsonProperty` keeps wire-format names independent of Java property names. You can also use a mapper-wide naming strategy like snake_case, provided every endpoint follows the same contract. If an API uses special field names, explicit annotations can be easier to read.
 
-### 12.1. @JsonAlias cho tên cũ khi deserialize
+### 12.1. @JsonAlias for legacy names during deserialization
 
-Khi API cần hỗ trợ tên cũ trong giai đoạn migration:
+When an API needs to support legacy names during migration:
 
 ```java
 public record SearchRequest(
@@ -567,11 +567,11 @@ public record SearchRequest(
 ) {}
 ```
 
-`@JsonAlias` chấp nhận alias khi deserialize. Khi serialize, tên property chính vẫn được sử dụng theo metadata của Jackson. Đây là công cụ chuyển đổi compatibility; không nên giữ alias vô thời hạn nếu contract đã có versioning rõ.
+`@JsonAlias` accepts aliases during deserialization. During serialization, the primary property name is still used according to Jackson's metadata. This is a compatibility transition tool; do not keep aliases indefinitely once the contract is cleanly versioned.
 
 ### 12.2. @JsonProperty.Access
 
-Jackson có thể đặt access mode:
+Jackson can specify an access mode:
 
 ```java
 public class TokenResponse {
@@ -583,11 +583,11 @@ public class TokenResponse {
 }
 ```
 
-`READ_ONLY`/`WRITE_ONLY` có ý nghĩa theo hướng đọc/ghi của Jackson. Hãy cẩn thận vì “read” trong API annotation có thể gây nhầm với góc nhìn của server; hiểu đúng là deserialize input hay serialize output theo định nghĩa Jackson. Với request/response tách riêng, thường ít cần dựa vào access mode để phân biệt hai contract.
+`READ_ONLY`/`WRITE_ONLY` follow Jackson's read/write direction. Be careful because "read" in API annotations can be confused with the server's perspective; understand accurately whether it means deserializing input or serializing output per Jackson's definition. With separate request and response DTOs, you rarely need access modes to distinguish the two contracts.
 
-## 13. Date/time và kiểu dữ liệu trong DTO
+## 13. Date/Time and Data Types in DTOs
 
-Request/response nên định nghĩa format thời gian rõ ràng. Ví dụ:
+Requests and responses should define time formats clearly. For example:
 
 ```java
 public record CreateEventRequest(
@@ -596,59 +596,59 @@ public record CreateEventRequest(
 ) {}
 ```
 
-Với Jackson Java Time module, `Instant` thường được serialize/deserialize theo cấu hình của `JavaTimeModule` và các feature liên quan. API nên thống nhất ISO-8601 UTC hoặc một representation đã được công bố.
+With Jackson's Java Time module, `Instant` is typically serialized/deserialized according to `JavaTimeModule` and related features. APIs should standardize on ISO-8601 UTC or a documented representation.
 
-Nếu dùng `LocalDate`, `LocalDateTime`, `OffsetDateTime` hoặc `Instant`, cần phân biệt ý nghĩa:
+When using `LocalDate`, `LocalDateTime`, `OffsetDateTime`, or `Instant`, distinguish their semantics:
 
-- `LocalDate`: ngày lịch không có timezone.
-- `LocalDateTime`: ngày/giờ địa phương không chứa offset.
-- `OffsetDateTime`: ngày/giờ có offset.
-- `Instant`: thời điểm tuyệt đối trên timeline UTC.
+- `LocalDate`: calendar date without timezone.
+- `LocalDateTime`: local date/time without offset.
+- `OffsetDateTime`: date/time with an offset.
+- `Instant`: an absolute point on the UTC timeline.
 
-Không dùng `LocalDateTime` cho timestamp toàn cầu nếu không có quy tắc timezone. Request DTO nên chọn kiểu phản ánh contract, không chỉ kiểu tiện cho entity.
+Do not use `LocalDateTime` for global timestamps without a timezone rule. Request DTOs should choose types reflecting the contract, not merely whatever happens to be convenient for the entity.
 
-## 14. PATCH và sự khác nhau giữa absent, null, empty
+## 14. PATCH and the Difference Between Absent, Null, and Empty
 
-Tách request DTO đặc biệt quan trọng với PATCH. Trong một update request, ba trạng thái có thể khác nhau:
+Separating request DTOs is especially important for PATCH. In an update request, three states can have distinct meanings:
 
-- Field **absent**: client không yêu cầu thay đổi field.
-- Field có giá trị **null**: client yêu cầu xóa/clear giá trị nếu contract cho phép.
-- Field có giá trị **empty**: client đặt chuỗi rỗng hoặc collection rỗng.
+- Field **absent**: client did not request changing the field.
+- Field with **null**: client requested clearing/deleting the value if the contract permits.
+- Field with **empty**: client set an empty string or empty collection.
 
-DTO Java thông thường:
+A standard Java DTO:
 
 ```java
 public record UpdateProfileRequest(String displayName) {}
 ```
 
-có thể không phân biệt được absent với JSON `null`: cả hai có thể tạo `displayName == null`. Nếu API cần phân biệt, cần representation có presence information.
+cannot distinguish absent from JSON `null`: both can produce `displayName == null`. If the API needs to tell them apart, use a representation carrying presence information.
 
-Một cách là dùng wrapper kiểu `JsonNullable<T>` (thư viện bên ngoài) hoặc một class field wrapper tự định nghĩa. Ý tưởng:
+One approach is a wrapper like `JsonNullable<T>` (external library) or a custom field wrapper class. The idea:
 
 ```java
 public record PatchField<T>(boolean present, T value) {}
 ```
 
-Deserializer/DTO binder cần ghi nhận key có xuất hiện hay không. Khi đó:
+The deserializer/DTO binder needs to record whether the key appeared. Then:
 
-| JSON | Trạng thái mong muốn |
+| JSON | Desired State |
 |---|---|
 | `{}` | `present=false` |
 | `{"displayName":null}` | `present=true`, `value=null` |
 | `{"displayName":""}` | `present=true`, `value=""` |
 | `{"displayName":"An"}` | `present=true`, `value="An"` |
 
-Không nên tự triển khai presence wrapper nếu project đã có chuẩn JSON Merge Patch/JSON Patch hoặc thư viện wrapper tương thích. Quan trọng là contract phải xác định rõ semantics và test từng trường hợp.
+Do not invent your own presence wrapper if the project already follows JSON Merge Patch / JSON Patch standards or uses a compatible wrapper library. What matters is defining the contract semantics clearly and testing every case.
 
-### 14.1. JSON Merge Patch và JSON Patch
+### 14.1. JSON Merge Patch and JSON Patch
 
-JSON Merge Patch (RFC 7396) dùng object patch, trong đó null thường mang nghĩa xóa member; JSON Patch (RFC 6902) mô tả thao tác như add, remove, replace theo path. Hai chuẩn có semantics khác nhau.
+JSON Merge Patch (RFC 7396) uses an object patch where `null` typically means deleting a member; JSON Patch (RFC 6902) describes operations such as `add`, `remove`, and `replace` by path. The two standards have different semantics.
 
-Nếu endpoint dùng `application/merge-patch+json` hoặc `application/json-patch+json`, hãy dùng parser/representation phù hợp với media type và test null/absent theo chuẩn. Không giả định một DTO PATCH thông thường tự có semantics của các chuẩn này.
+If an endpoint uses `application/merge-patch+json` or `application/json-patch+json`, use a parser/representation suited to that media type and test `null`/absent according to the standard. Do not assume an ordinary PATCH DTO automatically exhibits those standards' semantics.
 
-## 15. Collection và nested DTO
+## 15. Collections and Nested DTOs
 
-Request/response có thể chứa object lồng nhau và collection:
+Requests and responses can contain nested objects and collections:
 
 ```java
 public record AddressRequest(
@@ -664,9 +664,9 @@ public record CreateCustomerRequest(
 ) {}
 ```
 
-`@Valid` kích hoạt cascade validation vào address. Container element constraints kiểm tra từng tag. Jackson bind nested JSON thành nested DTO tương ứng.
+`@Valid` triggers cascade validation into `address`. Container element constraints validate each tag. Jackson binds nested JSON into the corresponding nested DTOs.
 
-Response có thể dùng một kiểu lồng nhau khác:
+Responses can use a different nested type:
 
 ```java
 public record AddressResponse(
@@ -683,11 +683,11 @@ public record CustomerResponse(
 ) {}
 ```
 
-Request có `countryCode`, response có thể trả `countryName`. Không cần dùng chung `AddressDto` nếu chiều vào và ra có ý nghĩa khác nhau.
+The request carries `countryCode`, while the response might return `countryName`. There is no need to share `AddressDto` when input and output have different meanings.
 
-## 16. Response projection và hiệu năng truy vấn
+## 16. Response Projections and Query Performance
 
-Tách response DTO không bắt buộc phải tải toàn bộ entity. Với danh sách lớn hoặc query read-heavy, có thể dùng projection:
+Separating response DTOs does not force loading full entities. For large lists or read-heavy queries, you can use projections:
 
 ```java
 public interface UserSummaryProjection {
@@ -697,7 +697,7 @@ public interface UserSummaryProjection {
 }
 ```
 
-Repository có thể trả projection, rồi mapping thành response DTO. Hoặc JPQL constructor projection:
+The repository can return the projection, which is then mapped to the response DTO. Or use a JPQL constructor projection:
 
 ```java
 @Query("""
@@ -710,27 +710,27 @@ Repository có thể trả projection, rồi mapping thành response DTO. Hoặc
 Optional<UserResponse> findResponseById(Long id);
 ```
 
-Ví dụ query phụ thuộc constructor/type của response DTO và persistence provider. Giữ DTO ở package API/application phù hợp; tránh để persistence layer phụ thuộc public web contract nếu kiến trúc yêu cầu tách lớp chặt.
+This query example depends on the response DTO's constructor/type and the persistence provider. Keep DTOs in an appropriate API/application package; avoid letting the persistence layer depend on public web contracts if architecture requires strict layering.
 
-Projection giúp chỉ đọc field cần thiết, tránh lazy loading và giảm allocation. Tuy nhiên, tối ưu query cần dựa trên đo đạc; DTO separation trước hết là quyết định về contract và an toàn dữ liệu.
+Projections read only needed fields, avoid lazy loading, and reduce allocations. Still, query optimization should be based on measurement; DTO separation is primarily a decision about contracts and data safety.
 
-## 17. Không serialize JPA entity trực tiếp
+## 17. Do Not Serialize JPA Entities Directly
 
-Serialize entity có thể gây ra một số vấn đề:
+Serializing entities directly can cause several issues:
 
-- **LazyInitializationException:** Jackson truy cập lazy relation sau khi persistence context đã đóng.
-- **N+1 queries:** serialize collection relation có thể kích hoạt nhiều query.
-- **Infinite recursion:** quan hệ hai chiều `User -> Orders -> User` tạo vòng tham chiếu.
-- **Data exposure:** field nội bộ hoặc relation nhạy cảm bị xuất ra JSON.
-- **Contract instability:** đổi entity mapping làm thay đổi API response.
+- **LazyInitializationException:** Jackson accesses lazy relations after the persistence context has closed.
+- **N+1 queries:** serializing collection relations can trigger many extra queries.
+- **Infinite recursion:** bidirectional relations `User -> Orders -> User` create reference cycles.
+- **Data exposure:** internal fields or sensitive relations get written out to JSON.
+- **Contract instability:** changing entity mappings alters the API response.
 
-Có thể thấy `@JsonManagedReference`, `@JsonBackReference`, `@JsonIdentityInfo` hoặc `@JsonIgnore` được dùng để xử lý một số vấn đề khi serialize entity. Nhưng các annotation đó không giải quyết coupling và field exposure tổng thể.
+You may see `@JsonManagedReference`, `@JsonBackReference`, `@JsonIdentityInfo`, or `@JsonIgnore` used to mitigate some issues when serializing entities. However, those annotations do not solve overall coupling and field exposure.
 
-Tạo response DTO trong transaction/service hoặc dùng projection là cách kiểm soát output tốt hơn. Chỉ lấy dữ liệu cần thiết và không để Jackson đi duyệt toàn bộ object graph persistence.
+Building response DTOs inside a transaction/service or using projections is a better way to control output. Fetch only the needed data and prevent Jackson from walking the entire persistence object graph.
 
-## 18. Tổ chức package cho request/response DTO
+## 18. Package Organization for Request/Response DTOs
 
-Một cách tổ chức đơn giản:
+A simple organization:
 
 ```text
 com.example.users
@@ -755,9 +755,9 @@ com.example.users
     UserRepository.java
 ```
 
-Với ứng dụng nhỏ, có thể không cần nhiều package con. Điều quan trọng là người đọc nhận ra class nào thuộc HTTP contract, class nào thuộc domain/persistence.
+In small applications, you may not need many subpackages. What matters is that readers can tell which classes belong to the HTTP contract and which belong to domain/persistence.
 
-Nếu domain layer không nên phụ thuộc API module, request DTO có thể được chuyển thành application command:
+If the domain layer should not depend on the API module, request DTOs can be translated into application commands:
 
 ```java
 public record CreateUserCommand(
@@ -767,35 +767,35 @@ public record CreateUserCommand(
 ) {}
 ```
 
-Controller chuyển request DTO thành command; application service xử lý command và trả domain result; API mapper tạo response DTO. Đây là một bước tách lớp sâu hơn, hữu ích khi use case phức tạp hoặc có nhiều transport (HTTP, message, CLI).
+The controller converts the request DTO into a command; the application service processes the command and returns a domain result; the API mapper constructs the response DTO. This provides deeper decoupling, useful when use cases are complex or multiple transports exist (HTTP, messaging, CLI).
 
-## 19. Versioning và evolution của API DTO
+## 19. Versioning and Evolution of API DTOs
 
-Request/response DTO là public contract nên thay đổi cần được xem xét tương thích.
+Request/response DTOs are public contracts, so changes must be evaluated for compatibility.
 
-### 19.1. Thêm field response
+### 19.1. Adding response fields
 
-Thêm field optional vào response thường tương thích với client bỏ qua unknown properties, nhưng không phải client nào cũng làm vậy. Một số client/generated model có thể strict. Kiểm tra consumer thực tế trước khi phát hành.
+Adding an optional response field is usually compatible with clients that ignore unknown properties, though not every client does so. Some clients or generated models may be strict. Check actual consumers before releasing.
 
-### 19.2. Thêm field request
+### 19.2. Adding request fields
 
-Thêm request field bắt buộc có thể phá client cũ. Field mới thường nên optional/default trong giai đoạn chuyển tiếp hoặc được version hóa.
+Adding a required request field can break older clients. New fields should usually be optional/defaulted during a transition period or properly versioned.
 
-### 19.3. Đổi tên field
+### 19.3. Renaming fields
 
-Có thể chấp nhận alias cũ bằng `@JsonAlias` trong giai đoạn migration, nhưng response cần một tên canonical. Không serialize đồng thời cả tên cũ và mới trừ khi contract yêu cầu rõ.
+Old aliases can be accepted with `@JsonAlias` during migration, while responses should emit one canonical name. Never serialize both the old and new names simultaneously unless explicitly required by the contract.
 
-### 19.4. Xóa hoặc đổi semantics
+### 19.4. Removing or changing semantics
 
-Xóa field, đổi unit, thay enum token hoặc đổi null semantics có thể phá client dù JSON vẫn parse được. Versioning cần xét semantics, không chỉ tên property.
+Removing a field, changing units, changing enum tokens, or altering null semantics can break clients even if JSON still parses. Versioning must consider semantics, not just property names.
 
-### 19.5. Version endpoint hoặc media type
+### 19.5. Versioning endpoints or media types
 
-Tùy hệ thống, có thể version qua URL (`/v1/users`), header, media type hoặc schema registry. Chọn một chính sách nhất quán, có thời gian deprecation và contract test cho consumer cũ.
+Depending on the system, you can version via URL (`/v1/users`), headers, media types, or a schema registry. Choose a consistent policy, include a deprecation window, and maintain contract tests for older consumers.
 
-## 20. Chuẩn hóa lỗi request và response lỗi riêng
+## 20. Standardizing Request Errors and Dedicated Error Responses
 
-Request DTO validation có thể thất bại trước khi service chạy. Response lỗi nên có contract riêng, ví dụ:
+Request DTO validation can fail before the service runs. Error responses should have their own contract, for example:
 
 ```java
 public record ApiErrorResponse(
@@ -841,15 +841,15 @@ public class ApiExceptionHandler {
 }
 ```
 
-Đây là ví dụ cho Spring MVC; exception có thể khác khi dùng method validation, Spring version khác hoặc custom converter. Không trả rejected value nhạy cảm như password/token trong lỗi. Nên có error code ổn định để client xử lý và message có thể localize.
+This is a Spring MVC example; exceptions may differ when using method validation, different Spring versions, or custom converters. Never return sensitive rejected values such as passwords or tokens in errors. Use stable error codes for client handling and localizable messages.
 
-## 21. Kiểm thử request/response contract
+## 21. Testing Request/Response Contracts
 
-Tách DTO giúp test contract rõ ràng. Nên có các lớp test:
+Separating DTOs makes contract testing clear. You should have the following test layers:
 
-### 21.1. Jackson serialization/deserialization test
+### 21.1. Jackson serialization/deserialization tests
 
-Kiểm tra JSON field names và format:
+Verify JSON field names and formats:
 
 ```java
 class UserApiJsonTest {
@@ -893,9 +893,9 @@ class UserApiJsonTest {
 }
 ```
 
-Test response DTO trực tiếp để xác nhận contract output. Với security-sensitive field, có thể test cả controller response để bảo đảm entity không bị trả nhầm.
+Test response DTOs directly to confirm the output contract. For security-sensitive fields, also test the controller response to ensure entities are not returned by mistake.
 
-### 21.2. Bean Validation test
+### 21.2. Bean Validation tests
 
 ```java
 class CreateUserRequestValidationTest {
@@ -920,11 +920,11 @@ class CreateUserRequestValidationTest {
 }
 ```
 
-Trong test thực tế, đóng `ValidatorFactory` khi phù hợp với lifecycle test hoặc dùng validator được Spring inject. Không tạo factory mới cho từng request production.
+In real tests, close the `ValidatorFactory` appropriately for the test lifecycle or use a Spring-injected validator. Never create a new factory per production request.
 
-### 21.3. Spring MVC integration test
+### 21.3. Spring MVC integration tests
 
-`MockMvc` có thể kiểm tra JSON request được bind, validation được gọi và response đúng contract:
+`MockMvc` can verify that JSON requests are bound, validation is invoked, and responses match the contract:
 
 ```java
 @WebMvcTest(UserController.class)
@@ -951,51 +951,51 @@ class UserControllerTest {
 }
 ```
 
-Tùy Spring Boot version, `@MockBean` có thể được thay thế bằng API mock bean mới hơn. Ví dụ chỉ minh họa cách test endpoint; hãy dùng annotation tương ứng baseline dự án.
+Depending on the Spring Boot version, `@MockBean` may be replaced by a newer mock-bean API. This example only illustrates endpoint testing; use the annotation matching your project's baseline.
 
-### 21.4. Test field không được phép
+### 21.4. Testing disallowed fields
 
-Nếu contract yêu cầu reject unknown property, test request chứa field `admin` hoặc `passwordHash` và xác nhận server từ chối. Nếu mapper được cấu hình ignore unknown, hãy bảo đảm DTO không bind các field nhạy cảm và service không copy chúng từ một Map tùy ý.
+If the contract requires rejecting unknown properties, test requests containing fields like `admin` or `passwordHash` and verify the server rejects them. If the mapper is configured to ignore unknown properties, verify that the DTO does not bind sensitive fields and the service does not copy them from an arbitrary `Map`.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-**Dùng entity JPA làm request body.** Client có thể điều khiển field nội bộ, quan hệ hoặc trạng thái mà use case không cho phép. Tạo request DTO theo use case.
+**Using a JPA entity as the request body.** Clients can manipulate internal fields, relationships, or state not permitted by the use case. Create request DTOs per use case.
 
-**Trả entity trực tiếp từ controller.** Có nguy cơ lộ field, lazy loading, N+1 query và vòng tham chiếu. Map sang response DTO.
+**Returning an entity directly from a controller.** Risks exposing fields, lazy loading, N+1 queries, and circular references. Map to a response DTO.
 
-**Dùng một DTO cho create, update và response.** Các chiều có required/default/read-only field khác nhau. Tách model theo contract.
+**Using one DTO for create, update, and response.** Each direction has different required, default, and read-only fields. Separate models by contract.
 
-**Chỉ dựa vào `@JsonIgnore` để bảo vệ field.** Annotation có thể bị thay đổi hoặc cấu hình khác làm thay đổi behavior; DTO riêng tạo allowlist rõ ràng hơn.
+**Relying solely on `@JsonIgnore` to protect fields.** Annotations can be changed or overridden by configuration; separate DTOs establish a clearer allowlist.
 
-**Copy tất cả property request sang entity bằng reflection mapper.** Đây là đường mass assignment. Mapping input nên là allowlist và phải có kiểm soát quyền.
+**Copying all request properties to an entity with a reflection mapper.** That opens a path to mass assignment. Input mapping should be an allowlist and enforce permission checks.
 
-**Đặt validation chỉ ở service sau khi đã ghi dữ liệu.** Request DTO nên được validate ở boundary trước khi use case chạy; invariant domain vẫn cần được bảo vệ trong domain/service.
+**Placing validation only in the service after writing data.** Request DTOs should be validated at the boundary before the use case runs; domain invariants must still be protected in the domain/service.
 
-**Để response DTO chứa object entity lồng nhau.** Việc đó lại kéo persistence model vào API. Tạo nested response DTO/projection.
+**Letting response DTOs contain nested entity objects.** That pulls the persistence model right back into the API. Create nested response DTOs/projections.
 
-**Không phân biệt absent với null trong PATCH.** DTO thông thường có thể làm mất presence. Chọn JSON Patch/Merge Patch hoặc wrapper có presence information.
+**Failing to distinguish absent from null in PATCH.** Plain DTOs can lose presence information. Choose JSON Patch / Merge Patch or a wrapper carrying presence information.
 
-**Đổi tên property mà không version/migrate client.** Dùng alias tạm thời, contract tests và kế hoạch deprecation.
+**Renaming properties without versioning or client migration.** Use temporary aliases, contract tests, and a deprecation plan.
 
-**Dùng một response khổng lồ cho mọi quyền.** Tách response theo audience/use case để tránh field nhạy cảm xuất hiện ngoài ý muốn.
+**Using one giant response for every permission level.** Separate responses by audience/use case to prevent sensitive fields from appearing unintentionally.
 
-**Chỉ test mapper, không test HTTP endpoint.** Spring converter, validation và exception handler là một phần của API contract. Có integration test cho controller.
+**Testing only the mapper without testing the HTTP endpoint.** Spring converters, validation, and exception handlers are part of the API contract. Include integration tests for controllers.
 
-## 23. Quy trình thiết kế DTO cho một endpoint
+## 23. Workflow for Designing DTOs for an Endpoint
 
-1. Xác định use case và dữ liệu client được phép gửi.
-2. Tạo request DTO chỉ chứa các field input cần thiết.
-3. Đặt Bean Validation constraint cho null, blank, length, format và range.
-4. Xác định semantics của absent, null, empty và default; đặc biệt với PATCH.
-5. Để Jackson bind JSON vào request DTO qua Spring `@RequestBody`.
-6. Dùng `@Valid` để kiểm tra request trước khi gọi service.
-7. Chuyển request DTO thành command/domain input bằng mapping allowlist.
-8. Để service/domain kiểm tra quyền, invariant và trạng thái runtime.
-9. Tạo response DTO chỉ chứa field được phép công bố.
-10. Serialize response DTO qua Jackson; tránh trả entity trực tiếp.
-11. Version hóa tên field, enum, date/time và null semantics như một API contract.
-12. Test Jackson binding, response JSON, validation, unknown fields và controller HTTP behavior.
+1. Identify the use case and the data clients are allowed to send.
+2. Create a request DTO containing only the necessary input fields.
+3. Add Bean Validation constraints for null, blank, length, format, and range.
+4. Define semantics for absent, null, empty, and defaults—especially for PATCH.
+5. Let Jackson bind JSON into the request DTO via Spring `@RequestBody`.
+6. Use `@Valid` to validate the request before invoking the service.
+7. Convert the request DTO into a command/domain input via allowlist mapping.
+8. Let the service/domain check permissions, invariants, and runtime state.
+9. Create a response DTO containing only publishable fields.
+10. Serialize the response DTO through Jackson; avoid returning entities directly.
+11. Version field names, enums, date/time formats, and null semantics as an API contract.
+12. Test Jackson binding, response JSON, validation, unknown fields, and controller HTTP behavior.
 
-## Kết luận
+## Conclusion
 
-Tách DTO nhận vào và DTO trả ra giúp API contract độc lập với domain entity và persistence model. Request DTO là allowlist dữ liệu client được phép gửi, nơi đặt validation cho input; service chuyển request thành command/domain state và tự quyết định các field do server quản lý. Response DTO chỉ công bố dữ liệu mà endpoint cam kết trả về, tránh lộ password hash, flag nội bộ, lazy relation hoặc chi tiết database. Jackson bind request và serialize response qua Spring message converter; mapping thủ công hoặc MapStruct nối DTO với domain. Với PATCH, cần giữ presence information nếu absent, null và empty có ý nghĩa khác nhau. Kiểm thử cả mapper lẫn controller để bảo đảm JSON thực tế đúng contract, an toàn và có thể tiến hóa độc lập.
+Separating request DTOs and response DTOs keeps the API contract independent of domain entities and persistence models. A request DTO acts as an allowlist of client-permitted inputs and hosts input validation; the service converts the request into a command/domain state and controls server-managed fields. A response DTO publishes only what the endpoint commits to returning, avoiding exposure of password hashes, internal flags, lazy relations, or database details. Jackson binds requests and serializes responses through Spring message converters; manual mapping or MapStruct connects DTOs with the domain. For PATCH, preserve presence information when absent, null, and empty carry distinct meanings. Test both the mapper and the controller so actual JSON conforms to the contract, stays secure, and can evolve independently.

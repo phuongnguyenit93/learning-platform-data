@@ -1,131 +1,131 @@
-# Quản lý mật khẩu, secret và luân phiên thông tin xác thực
+# Managing Passwords, Secrets, and Credential Rotation
 
-## 1. Vì sao credential rotation quan trọng trong RabbitMQ?
+## 1. Why Is Credential Rotation Important in RabbitMQ?
 
-Trong hệ thống RabbitMQ, ứng dụng Java/Spring AMQP thường sử dụng `username` và `password` để mở kết nối AMQP với broker. Nếu mật khẩu bị đưa lên Git, lộ trong log CI/CD hoặc được chia sẻ giữa quá nhiều dịch vụ, người có thông tin đăng nhập có thể truy cập các exchange, queue và vhost mà tài khoản được phép sử dụng. Đổi một chuỗi mật khẩu trong file `application.yml` không đủ để giải quyết rủi ro: broker, secret store, các instance đang chạy, kết nối lâu dài và kế hoạch thu hồi credential cũ đều phải được phối hợp.
+In RabbitMQ systems, Java/Spring AMQP applications commonly use a `username` and `password` to open AMQP connections to the broker. If a password is committed to Git, leaked in CI/CD logs, or shared across too many services, anyone holding those credentials can access every exchange, queue, and vhost permitted to that account. Merely editing a password string in `application.yml` is not enough to eliminate the risk: the broker, secret store, running instances, long-lived connections, and old-credential revocation plan must all be coordinated.
 
-Ví dụ: `Order Service` publish sự kiện vào exchange `orders.events.x`, còn `Inventory Service` consume `orders.created.q`. Hai service có quyền khác nhau. Nếu cùng dùng tài khoản `guest` hoặc một tài khoản administrator chung, một sự cố ở Inventory Service có thể làm lộ quyền publish/quản trị không cần thiết. Khi cần thay mật khẩu, nhiều process có thể tiếp tục dùng kết nối cũ, khiến việc xác định lúc nào credential thật sự được thu hồi trở nên khó khăn.
+For example, `Order Service` publishes events to exchange `orders.events.x`, while `Inventory Service` consumes `orders.created.q`. The two services need different permissions. If both used `guest` or a shared administrator account, a compromise in Inventory Service would expose unnecessary publish and administrative privileges. When rotating passwords, multiple processes may keep old connections open, making it difficult to tell when the old credential is truly revoked.
 
-Bài thuộc chương **Bảo mật** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Phạm vi của module bao gồm messaging bất đồng bộ, exchange, queue, binding, routing, Java Client/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm. Quản lý credential là nền tảng để các cơ chế đó được vận hành **với quyền tối thiểu và khả năng thay đổi an toàn**.
+This lesson belongs to the **Security** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module covers asynchronous messaging, exchanges, queues, bindings, routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations. Credential management underpins running those mechanisms **with least privilege and safe rotation**.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt AMQP user password, secret store, TLS private key, Erlang cookie và thông tin xác thực của dịch vụ ngoài.
-2. Thiết kế tài khoản và vhost theo nguyên tắc **least privilege**; không dùng user quản trị cho publisher/consumer.
-3. Bảo vệ secret trong Git, môi trường triển khai, CI/CD, Docker, Kubernetes và logs.
-4. Thực hiện quy trình **luân phiên không gián đoạn theo hai tài khoản** (*dual-credential/dual-principal rotation*) cho ứng dụng Spring AMQP.
-5. Kiểm tra cả kết nối mới và kết nối cũ trước khi thu hồi user cũ; hiểu ảnh hưởng tới message chưa ACK và publisher confirms.
-6. Xây dựng lịch rotation, quy trình ứng phó lộ credential và tiêu chí hoàn thành có thể kiểm chứng.
+1. Distinguish AMQP user passwords, secret stores, TLS private keys, Erlang cookies, and external service credentials.
+2. Design accounts and vhosts around **least privilege**, avoiding administrative users for publishers/consumers.
+3. Protect secrets in Git, deployment environments, CI/CD, Docker, Kubernetes, and logs.
+4. Execute a **zero-downtime dual-account rotation** (*dual-principal rotation*) for Spring AMQP applications.
+5. Verify both new and old connections before revoking the old user; understand impacts on unacked messages and publisher confirms.
+6. Establish a rotation schedule, leak-response playbook, and verifiable completion criteria.
 
-## 2. Phân biệt các loại credential
+## 2. Distinguishing Types of Credentials
 
-| Loại thông tin | Sử dụng ở đâu? | Cách quản lý phù hợp |
+| Credential Type | Where Used | Appropriate Management |
 | --- | --- | --- |
-| **AMQP username/password** | Java Client, `RabbitTemplate`, `@RabbitListener` khi kết nối broker bằng cơ chế username/password. | Tài khoản riêng theo service/role/vhost, secret manager, rotation theo kế hoạch. |
-| **RabbitMQ Management API credential** | HTTP API/UI trên plugin Management. | Tài khoản có tag và quyền phù hợp; không tự động dùng chung với ứng dụng. |
-| **Erlang cookie** | Xác thực Erlang distribution giữa RabbitMQ nodes và công cụ CLI phù hợp. | Secret hạ tầng cluster, rotation theo playbook riêng; **không** phải AMQP password. |
-| **TLS server private key** | RabbitMQ TLS listener. | File/key store được bảo vệ, thay chứng chỉ và private key theo quy trình certificate. |
-| **Client certificate/private key** | mTLS khi có yêu cầu xác thực bằng chứng chỉ. | Secret riêng và vòng đời certificate; không chỉ đổi AMQP password. |
-| **LDAP/OAuth/OIDC credential/token** | Authentication backend tích hợp hoặc identity provider. | Rotation theo identity provider và loại token/secret; không coi `rabbitmqctl change_password` là đủ. |
-| **Password hash trong definitions/internal store** | Lưu xác thực phía broker theo cơ chế hỗ trợ. | Không phải plaintext password nhưng vẫn là dữ liệu nhạy cảm; tránh phát tán/đưa vào Git công khai. |
+| **AMQP username/password** | Java Client, `RabbitTemplate`, `@RabbitListener` connecting via username/password | Dedicated account per service/role/vhost, secret manager, planned rotation |
+| **RabbitMQ Management API credential** | HTTP API/UI on the Management plugin | Account with appropriate tags and rights; not blindly shared with apps |
+| **Erlang cookie** | Erlang distribution auth between RabbitMQ nodes and CLI tools | Cluster infrastructure secret with its own playbook; **not** an AMQP password |
+| **TLS server private key** | RabbitMQ TLS listener | Protected file/key store, rotated per certificate lifecycle |
+| **Client certificate/private key** | mTLS when certificate authentication is required | Dedicated secret and cert lifecycle; never rotated merely by changing AMQP passwords |
+| **LDAP/OAuth/OIDC credential/token** | Integrated auth backends or identity provider | Rotated per IdP and token/secret type; `rabbitmqctl change_password` does not suffice |
+| **Password hash in definitions/internal store** | Broker-side auth storage in supported formats | Not plaintext, yet still sensitive data; keep out of public Git |
 
-Trong bài thực hành chính, ta giả định RabbitMQ sử dụng **internal authentication backend** cho AMQP username/password. Nếu hạ tầng dùng LDAP, OAuth2, mTLS hoặc backend khác, quy trình tạo/thu hồi identity phải tuân theo backend đó. Không tạo user nội bộ rồi mặc định nó sẽ được sử dụng nếu authentication chain của broker đang dựa vào hệ thống bên ngoài.
+In the primary lab, we assume RabbitMQ uses the **internal authentication backend** for AMQP usernames/passwords. If your infrastructure uses LDAP, OAuth2, mTLS, or another backend, identity creation and revocation must follow that backend. Never create an internal user and assume it will take effect if the broker's auth chain delegates elsewhere.
 
-### Mô hình ai chịu trách nhiệm secret?
+### Who Owns Which Secret Responsibility?
 
 ```mermaid
 flowchart LR
-    SEC[Secret manager / CI secret store] -->|Cấp secret theo version| DEP[Deployment controller]
-    DEP -->|Inject secret v2| APP[Java / Spring AMQP process]
+    SEC[Secret manager / CI secret store] -->|Issues versioned secret| DEP[Deployment controller]
+    DEP -->|Injects secret v2| APP[Java / Spring AMQP process]
     APP -->|AMQP TLS + authentication| BROKER[(RabbitMQ broker)]
-    ADMIN[Broker administrator / IaC] -->|Provision user, vhost, permissions| BROKER
-    OBS[Monitoring / audit] -->|Xác minh kết nối & lỗi xác thực| BROKER
-    OBS -->|Quan sát rollout| APP
+    ADMIN[Broker administrator / IaC] -->|Provisions user, vhost, permissions| BROKER
+    OBS[Monitoring / audit] -->|Verifies connections & auth errors| BROKER
+    OBS -->|Monitors rollout| APP
 ```
 
-**Secret manager không thay thế RabbitMQ user database.** Secret manager lưu và phân phối giá trị; broker phải có user/back-end chấp nhận thông tin mới. Ngược lại, tạo password mới trên broker mà chưa cập nhật tất cả ứng dụng sẽ gây lỗi `ACCESS_REFUSED` hoặc mất kết nối khi client reconnect.
+**A secret manager does not replace the RabbitMQ user database.** The secret manager stores and distributes values; the broker must still have a user/backend accepting the new credential. Conversely, changing a password on the broker before updating all applications causes `ACCESS_REFUSED` or connection failures on client reconnect.
 
-## 3. Mô hình đe dọa và nguyên tắc phòng vệ
+## 3. Threat Model and Defense Principles
 
-Secret có thể lộ qua nhiều đường: commit vào source, file `.env` không được bảo vệ, build artifacts, CI job log, process arguments, container environment, Kubernetes manifests, bản sao database/definitions hoặc nội dung được gửi qua ticket. Chỉ dùng chuỗi mật khẩu dài không bảo vệ được những nơi lưu trữ yếu.
+Secrets can leak through many channels: commits in source control, unprotected `.env` files, build artifacts, CI job logs, process arguments, container environments, Kubernetes manifests, database/definitions backups, or pasted ticket messages. Long password strings alone cannot protect weak storage locations.
 
-| Rủi ro | Nguyên nhân điển hình | Biện pháp |
+| Risk | Typical Cause | Countermeasure |
 | --- | --- | --- |
-| Lộ secret trong Git | Đưa `spring.rabbitmq.password: actual-value` vào `application.yml`. | Tham chiếu secret, scanner, pre-commit policy và revoke/rotate nếu đã lộ. |
-| Lộ qua command history/process list | Gọi lệnh CLI kèm plaintext password trong argument. | Dùng cơ chế provisioning có bảo vệ secret qua kênh thích hợp; tránh password trong argv/log. |
-| Lộ qua CI/CD | In biến hoặc bật `set -x`/debug toàn bộ môi trường. | Mask logs, least-privilege secret access, không echo secret, audit và rotation. |
-| Lộ trong container/pod spec hoặc runtime | Environment chứa secret có thể bị công cụ debug/host đọc. | Hạn chế RBAC và quyền máy chủ; ưu tiên cơ chế secret volume/identity thích hợp khi khả thi. |
-| Dùng user chung | Mọi service truy cập cùng vhost/queue bằng admin. | Account riêng cho publisher/consumer và permission regex hẹp. |
-| Secret tồn tại quá lâu | Không có owner, lịch rotation hoặc quy trình thu hồi. | Inventory, expiry/rotation schedule, dual-principal rollout, audit. |
-| Mất kiểm soát khi revoke | Connection cũ vẫn mở và tiếp tục xử lý. | Kiểm tra connections theo username trên mọi node và đóng phiên cũ có kiểm soát. |
-| Truyền credential qua mạng không an toàn | Client dùng AMQP TCP không TLS qua vùng mạng thiếu tin cậy. | AMQP over TLS, xác minh CA/hostname và bảo vệ network. |
+| Secret leaked in Git | Writing `spring.rabbitmq.password: actual-value` in `application.yml` | Secret references, scanners, pre-commit hooks, and revoke/rotate on exposure |
+| Leak via command history/process list | Passing plaintext passwords in CLI arguments | Secure secret-provisioning channels; avoid passwords in argv/logs |
+| Leak via CI/CD | Echoing variables or enabling `set -x`/full env dumps | Mask logs, least-privilege secret access, no secret echo, audit & rotate |
+| Leak via container/pod spec or runtime | Environment variables readable by debug tools/host admins | Restrict RBAC and host access; prefer mounted secret volumes/workload identities where feasible |
+| Shared users | All services access shared vhosts/queues as admin | Dedicated publisher/consumer accounts with narrow regexes |
+| Long-lived stale secrets | No owner, rotation schedule, or revocation process | Inventory, expiry/rotation schedule, dual-principal rollout, audit |
+| Incomplete revocation | Old connections stay open and continue processing | Inspect connections by username across all nodes and close old sessions cleanly |
+| Unencrypted credential transit | Plaintext AMQP TCP over untrusted networks | AMQP over TLS, CA/hostname verification, network segmentation |
 
-### Quy tắc thiết kế
+### Design Rules
 
-- **Tài khoản theo service và vai trò:** ví dụ `svc_orders_publisher` và `svc_inventory_consumer`, không bắt buộc dùng một credential cho cả hai.
-- **Tách vhost theo môi trường/tenant:** credential của staging không có quyền vào production; permission là theo vhost và resource.
-- **Quyền tối thiểu:** publisher cần write vào exchange liên quan; consumer cần read từ queue; quyền configure chỉ cho thành phần thật sự sở hữu topology.
-- **Secret không ở source code:** không ghi plaintext trong `application.yml`, Java constants, unit tests hoặc committed `docker-compose.yml`.
-- **TLS và quyền mạng:** password tốt vẫn có nguy cơ bị quan sát khi truyền qua kênh thiếu bảo vệ; tăng giới hạn truy cập listener.
-- **Rotation có thể kiểm chứng:** không coi “secret store đã có v2” là hoàn tất khi tất cả kết nối vẫn dùng tài khoản cũ.
+- **Per-service and per-role accounts:** e.g., `svc_orders_publisher` and `svc_inventory_consumer`, never forcing both onto one credential.
+- **Vhosts split by environment/tenant:** staging credentials have zero rights in production; permissions are scoped per vhost and resource.
+- **Least privilege:** publishers get write on relevant exchanges; consumers get read on queues; configure belongs only to topology owners.
+- **No secrets in source code:** never store plaintext in `application.yml`, Java constants, unit tests, or committed `docker-compose.yml`.
+- **TLS and network controls:** even strong passwords can be intercepted on unprotected channels; restrict listener network access.
+- **Verifiable rotation:** never mark "secret store updated to v2" as done while active connections still use the old account.
 
-## 4. Tài khoản RabbitMQ và quyền truy cập
+## 4. RabbitMQ Accounts and Access Permissions
 
-RabbitMQ thường dùng mô hình **user + virtual host + permissions**. Một AMQP user được xác thực trước, sau đó broker đánh giá quyền `configure`, `write` và `read` đối với tài nguyên của vhost. User tags như `administrator`, `monitoring` có ý nghĩa trong các chức năng quản trị/Management; **không dùng tags làm thay thế resource permissions**.
+RabbitMQ follows a **user + virtual host + permissions** model. An AMQP user is authenticated first, and then the broker checks `configure`, `write`, and `read` permissions against vhost resources. User tags like `administrator` and `monitoring` govern Management features; **never substitute tags for resource permissions**.
 
-Ví dụ topology đã được nền tảng provision sẵn:
+Assume the platform pre-provisions this topology:
 
 - Vhost: `orders`.
 - Exchange: `orders.events.x`.
-- Queue tiêu thụ: `orders.created.q`.
-- Publisher chỉ gửi vào `orders.events.x`.
-- Consumer chỉ đọc từ `orders.created.q`.
+- Target queue: `orders.created.q`.
+- Publisher sends only to `orders.events.x`.
+- Consumer reads only from `orders.created.q`.
 
-| Vai trò | Configure | Write | Read |
+| Role | Configure | Write | Read |
 | --- | --- | --- | --- |
-| `svc_orders_pub_v2` | Không được tự tạo topology. | Exchange `orders.events.x`. | Không cần đọc queue. |
-| `svc_inventory_cons_v2` | Không được tự tạo topology. | Không cần publish. | Queue `orders.created.q`. |
-| IaC/topology owner | Chỉ tài nguyên được giao quản lý. | Theo nhu cầu triển khai. | Theo nhu cầu kiểm tra. |
+| `svc_orders_pub_v2` | Cannot self-create topology. | Exchange `orders.events.x`. | Cannot read queues. |
+| `svc_inventory_cons_v2` | Cannot self-create topology. | Cannot publish. | Queue `orders.created.q`. |
+| IaC/topology owner | Managed resources only. | As required for deployment. | As required for verification. |
 
-Để minh họa cách cấp quyền khi user đã được **provision bằng kênh quản trị an toàn**:
+Illustrating how permissions are granted after users are **provisioned over a secure admin channel**:
 
 ```bash
-# Vhost orders và các user đã tồn tại trước khi thực hiện.
-# Mẫu regex "a^" không khớp tên resource nào.
+# Vhost orders and both users already exist prior to running these.
+# Regex "a^" matches no resource name.
 rabbitmqctl set_permissions -p orders svc_orders_pub_v2 \
   'a^' '^orders\.events\.x$' 'a^'
 
 rabbitmqctl set_permissions -p orders svc_inventory_cons_v2 \
   'a^' 'a^' '^orders\.created\.q$'
 
-# Kiểm tra quyền của đúng user.
+# Verify permissions on the exact users.
 rabbitmqctl list_user_permissions svc_orders_pub_v2
 rabbitmqctl list_user_permissions svc_inventory_cons_v2
 ```
 
-Thứ tự các tham số sau username là **configure, write, read**; chúng là regex, không phải tên exchange/queue literal. Ví dụ dùng một biểu thức không khớp `a^` để minh họa “không cấp quyền” cho mục không cần thiết. Cần kiểm chứng quyền trên đúng broker version, vhost và kiểu exchange; đặc biệt quyền của **default exchange** và topic exchange có những quy tắc riêng. Các command trên **không tạo user hoặc vhost** và sẽ thất bại nếu hai đối tượng đó chưa được chuẩn bị.
+The three parameters after the username are **configure, write, read**; they are regexes, not literal exchange/queue names. This example uses an unmatchable expression `a^` to represent granting no permission in unused slots. Verify permissions against your exact broker version, vhost, and exchange types; **default exchange** and topic exchange permissions carry special rules. The commands above **do not create users or vhosts** and will fail if those do not exist yet.
 
-Với `RabbitTemplate`, permission write không tự cho phép ứng dụng khai báo queue/exchange. Nếu Spring Boot tự khởi tạo `RabbitAdmin` hoặc dùng `@RabbitListener(bindings=...)` để tạo topology, account thiếu `configure` có thể gặp lỗi. Đây là thiết kế có chủ đích trong production: ứng dụng dùng tài nguyên đã provision; phía triển khai/Infrastructure-as-Code sở hữu khai báo.
+With `RabbitTemplate`, `write` permission does not permit declaring queues/exchanges. If Spring Boot auto-instantiates `RabbitAdmin` or uses `@RabbitListener(bindings=...)` to create topology, an account lacking `configure` will fail. This is intentional in production: applications use pre-provisioned resources while deployment/IaC owns declarations.
 
-### Vì sao không dùng user `guest`?
+### Why Avoid the `guest` User?
 
-RabbitMQ có cơ chế giới hạn tài khoản `guest` mặc định vào kết nối loopback ở những cấu hình thông dụng. Không khắc phục lỗi đăng nhập từ xa bằng cách vô hiệu hóa giới hạn `guest` hoặc dùng admin credential cho tất cả service. Thay vào đó, hãy tạo service account riêng với quyền trong vhost phù hợp, xác thực và kết nối qua TLS khi cần.
+RabbitMQ restricts the default `guest` account to loopback connections in standard setups. Never work around remote login rejections by lifting the `guest` restriction or sharing admin credentials across services. Instead, create dedicated service accounts with vhost-scoped permissions, proper authentication, and TLS when required.
 
-## 5. Lưu và phân phối secret trong ứng dụng Spring Boot
+## 5. Storing and Distributing Secrets in Spring Boot Applications
 
-### 5.1. Không ghi password trực tiếp trong repository
+### 5.1. Never Write Passwords Directly in the Repository
 
-Ví dụ **không nên sử dụng**:
+**Anti-pattern — do not use:**
 
 ```yaml
-# ANTI-PATTERN: giá trị mật khẩu ở đây chỉ là chuỗi giả minh họa.
+# ANTI-PATTERN: password value here is a dummy illustrative string.
 spring:
   rabbitmq:
     username: svc_orders_pub_v2
     password: CHANGE_ME_PLAINTEXT
 ```
 
-Sửa thành tham chiếu tới cấu hình được inject từ môi trường hoặc một integration với secret store:
+Replace with references to environment-injected config or a secret-store integration:
 
 ```yaml
 spring:
@@ -137,9 +137,9 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Đoạn trên dùng **Spring property placeholders**, không phải cú pháp thay thế biến trong file `rabbitmq.conf`. Nó tránh viết credential thật vào Git nhưng **không tự làm secret an toàn**: môi trường chạy và quyền đọc biến vẫn phải được bảo vệ. Không thêm fallback `password: guest` hoặc một mật khẩu mặc định cho production; thiếu secret thì nên fail fast, không chạy với account dự phòng nguy hiểm.
+This uses **Spring property placeholders**, not variable substitution inside `rabbitmq.conf`. It keeps real credentials out of Git, yet **does not make the secret safe by itself**: the runtime environment and variable-read permissions must still be protected. Never add a fallback like `password: guest` or a default production password; if a secret is missing, fail fast rather than falling back to a dangerous account.
 
-Với Java Client thuần:
+With the plain Java Client:
 
 ```java
 import com.rabbitmq.client.ConnectionFactory;
@@ -150,13 +150,13 @@ factory.setVirtualHost(System.getenv().getOrDefault("RABBITMQ_VHOST", "orders"))
 factory.setUsername(requireEnv("RABBITMQ_USERNAME"));
 factory.setPassword(requireEnv("RABBITMQ_PASSWORD"));
 
-// requireEnv(...) là helper do ứng dụng tự định nghĩa: giá trị thiếu/rỗng -> fail fast.
-// Ở production cần TLS đúng chính sách, timeout và recovery settings phù hợp.
+// requireEnv(...) is an app-defined helper: missing/blank -> fail fast.
+// Production also requires policy-compliant TLS, timeouts, and recovery settings.
 ```
 
-Không in `factory`, connection URI chứa password hoặc nguyên nội dung environment ra logs. Nếu password có các ký tự đặc biệt và bạn nhúng vào AMQP URI, cần escape/encode đúng quy tắc URI; dùng property riêng như ví dụ giúp tránh sai cú pháp và rủi ro khi copy link.
+Never log `factory`, connection URIs containing passwords, or full environment dumps. If a password contains special characters and you embed it in an AMQP URI, URI-escape it properly; using separate properties as shown avoids syntax bugs and link-copy leaks.
 
-### 5.2. Docker Compose: inject từ môi trường được bảo vệ
+### 5.2. Docker Compose: Inject from a Protected Environment
 
 ```yaml
 services:
@@ -169,11 +169,11 @@ services:
       RABBITMQ_PASSWORD: ${ORDERS_AMQP_PASSWORD:?required}
 ```
 
-Compose đọc các giá trị từ môi trường triển khai; **không** commit file `.env` chứa secret thật. Biến môi trường vẫn có khả năng bị đọc bởi người có quyền với runtime/container, vì vậy cần kiểm soát Docker host, CI variables và quyền truy cập. Với hạ tầng production, cân nhắc secret manager, mounted secret files hoặc identity-based integration thay cho quản lý chuỗi plaintext thủ công.
+Compose reads values from the deployment environment; **never** commit `.env` files holding real secrets. Environment variables can still be inspected by anyone with container/runtime privileges, so lock down the Docker host, CI variables, and access controls. For production infrastructure, consider a secret manager, mounted secret files, or workload-identity integrations instead of manual plaintext strings.
 
-### 5.3. Kubernetes: tham chiếu một Secret đã được provision
+### 5.3. Kubernetes: Reference a Provisioned Secret
 
-Ví dụ phần container trong Deployment:
+Example container snippet in a Deployment:
 
 ```yaml
 containers:
@@ -192,362 +192,362 @@ containers:
             key: password
 ```
 
-Giả định Secret `orders-amqp-v2` đã được tạo qua pipeline hoặc External Secrets/CSI/secret manager được tổ chức quản lý. **Không đưa `stringData` chứa mật khẩu thật vào manifest Git.** Kubernetes Secret là một API object; trường `data` chỉ được base64-encode, **base64 không phải mã hóa bí mật**. Cần RBAC, encryption at rest theo chính sách, audit và giới hạn quyền người có thể đọc pod/secret.
+Assume Secret `orders-amqp-v2` was created via pipeline or External Secrets/CSI/an organization-managed secret manager. **Never commit `stringData` containing real passwords into Git manifests.** A Kubernetes Secret is an API object whose `data` field is merely base64-encoded—**base64 is not encryption**. Enforce RBAC, encryption at rest per policy, auditing, and restricted pod/secret read permissions.
 
-**Quan trọng khi rotation:** giá trị inject bằng `env` thông thường được lấy khi container khởi động; cập nhật Secret không tự thay đổi biến môi trường trong process Java đang chạy. Cần **rollout/restart có kiểm soát** hoặc một cơ chế refresh kết nối thực sự được ứng dụng hỗ trợ. Mount secret làm file có thể được cập nhật bởi platform nhưng việc file đổi **không đảm bảo** `CachingConnectionFactory` đang dùng tự lấy password mới và tạo connection mới.
+**Important during rotation:** values injected via `env` are normally read at container startup; updating the Secret does not change environment variables inside a running Java process. You need a **controlled rolling restart** or an explicit application-supported connection refresh mechanism. Mounted secret files may be updated by the platform, yet file updates **do not guarantee** an active `CachingConnectionFactory` picks up the new password and opens new connections.
 
-## 6. Vì sao không nên đổi password của cùng một user rồi hy vọng mọi thứ tự cập nhật?
+## 6. Why You Should Not Just Change One User's Password and Hope Everything Updates
 
-Một ứng dụng RabbitMQ thường giữ **AMQP connection lâu dài** và tạo các channel trên connection đó. Việc xác thực username/password thông thường diễn ra khi connection được thiết lập. Các client Java/Spring có thể tiếp tục dùng connection đã mở trong một khoảng thời gian, không gửi lại password ở mỗi message. Vì vậy:
+A RabbitMQ application typically holds **long-lived AMQP connections** and opens channels over them. Username/password authentication normally happens when the connection is established. Java/Spring clients can keep using an open connection indefinitely without re-sending passwords per message. Consequently:
 
-- Đổi password ở broker **không bảo đảm** mọi connection đang mở sẽ bị ngắt ngay hoặc được yêu cầu xác thực lại tức thì.
-- Ứng dụng đã được cập nhật secret mới **chưa chắc** dùng nó nếu `ConnectionFactory` đang giữ connection cũ hoặc process chưa reload cấu hình.
-- Một instance bị restart sau khi broker đã đổi password nhưng vẫn giữ secret cũ có thể **không kết nối lại được**.
-- Xóa tài khoản hoặc sửa permission cần được kiểm tra cùng với **danh sách kết nối đang tồn tại**; không chỉ kiểm tra rằng login mới bằng credential cũ bị từ chối.
+- Changing the password on the broker **does not guarantee** existing open connections drop or re-authenticate immediately.
+- An application whose secret store was updated **will not necessarily** use it if `ConnectionFactory` keeps the old connection or the process has not reloaded config.
+- An instance restarting after the broker's password changed—while still holding the old secret—will **fail to reconnect**.
+- Deleting an account or editing permissions must be verified against **the list of active connections**, not only by testing that new logins with the old credential fail.
 
-### Hai chiến lược rotation
+### Two Rotation Strategies
 
-| Chiến lược | Diễn giải | Ưu/nhược điểm |
+| Strategy | Explanation | Pros / Cons |
 | --- | --- | --- |
-| **Đổi password tại chỗ** | Giữ `svc_orders_pub`, thay giá trị password của user. | Ít account hơn nhưng khó có khoảng thời gian chấp nhận song song hai secret cho **kết nối mới**; nhiều instance có nguy cơ mất kết nối khi rollout lệch nhịp. |
-| **Tạo principal mới rồi chuyển dần** | `svc_orders_pub_v1` và `svc_orders_pub_v2` cùng tồn tại trong thời gian chuyển đổi có giới hạn. | Cho phép rolling deployment và kiểm tra rõ còn client nào dùng user cũ; phải quản lý quyền của hai account và thu hồi đúng hạn. |
+| **In-place password change** | Keep `svc_orders_pub`, overwrite its password | Fewer accounts, yet hard to support a dual-secret overlap window for **new connections**; instances risk disconnect failures during staggered rollouts |
+| **Create new principal and migrate gradually** | `svc_orders_pub_v1` and `svc_orders_pub_v2` coexist for a bounded transition window | Supports rolling deployments and clearly reveals which clients still use the old user; requires managing permissions for two accounts and revoking on schedule |
 
-Với RabbitMQ dùng internal username/password và hệ thống có nhiều replica, **dual-principal rotation** thường là cách dễ kiểm soát hơn. Đây là một ví dụ về kế hoạch giảm gián đoạn, **không phải yêu cầu phải tạo hàng chục user vĩnh viễn**. Khi v2 hoạt động ổn định, cần thu hồi v1.
+With RabbitMQ internal username/password auth across multiple replicas, **dual-principal rotation** is usually much easier to control. It is a transition plan for reducing downtime, **not a reason to keep dozens of permanent users**. Once v2 is stable, revoke v1.
 
-### Các tín hiệu khác nhau khi xác minh rotation
+### Different Verification Signals During Rotation
 
 ```mermaid
 flowchart TD
-    A[Secret mới được tạo] --> B[Broker nhận identity mới]
-    B --> C[Quyền vhost/exchange/queue đúng]
-    C --> D[Ứng dụng được deploy với credential mới]
-    D --> E[Connection mới xác thực bằng v2]
-    E --> F[Publish / consume / confirm / ACK thành công]
-    F --> G{Còn kết nối dùng v1?}
-    G -->|Có| H[Điều tra client cũ / rollout tiếp]
+    A[New secret created] --> B[Broker receives new identity]
+    B --> C[Vhost/exchange/queue permissions valid]
+    C --> D[App deployed with new credential]
+    D --> E[New connections authenticate as v2]
+    E --> F[Publish / consume / confirm / ACK succeed]
+    F --> G{Any connections still on v1?}
+    G -->|Yes| H[Track down legacy client / continue rollout]
     H --> G
-    G -->|Không| I[Thu hồi v1]
-    I --> J[Thử v1 không mở được connection mới]
-    J --> K[Giám sát sau rotation + ghi audit]
+    G -->|No| I[Revoke v1]
+    I --> J[Verify v1 cannot open new connections]
+    J --> K[Post-rotation monitoring + audit log]
 ```
 
-**Quan trọng:** “Đã cập nhật Secret” chỉ chứng minh giai đoạn A, chưa chứng minh B–K. “Đã đổi mật khẩu trong RabbitMQ” cũng không chứng minh application traffic đã chuyển sang identity mới.
+**Important:** "Secret updated" proves only stage A, not B–K. "Password changed in RabbitMQ" likewise does not prove application traffic has switched to the new identity.
 
-## 7. Quy trình chuẩn: luân phiên bằng hai service accounts
+## 7. Standard Procedure: Dual-Service-Account Rotation
 
-Giả sử publisher đang dùng `svc_orders_pub_v1` trong vhost `orders`. Mục tiêu là chuyển sang `svc_orders_pub_v2` mà không dừng đồng loạt các publisher và không tạo khoảng trống bảo mật không kiểm soát.
+Suppose the publisher currently uses `svc_orders_pub_v1` in vhost `orders`. The goal is migrating to `svc_orders_pub_v2` without halting all publishers simultaneously or leaving an uncontrolled security window.
 
-### Bước 0 — Lập inventory và giới hạn tác động
+### Step 0 — Inventory and Blast-Radius Assessment
 
-Trước khi thay đổi, ghi rõ:
+Before making changes, document:
 
-1. **Owner** của user/password, vhost và các service sử dụng; môi trường nào là production/staging/test?
-2. Authentication backend hiện tại có phải **internal RabbitMQ user** không?
-3. Có bao nhiêu instance/pod, connection pool, job nền, admin script, exporter hoặc tool vận hành dùng user cũ?
-4. Những resource nào user cũ được `configure/write/read`? Có service nào dùng chung một identity dù vai trò khác nhau?
-5. Tình trạng queue, số message ready/unacked, publisher confirms, DLQ, quorum/cluster health và connection count tại thời điểm bắt đầu.
-6. Chính sách rollback, cửa sổ overlap tối đa, người được phép revoke credential và tiêu chí “rotation hoàn tất”.
+1. **Owner** of the user/password, vhost, and consuming services; which environment is production/staging/test?
+2. Is the current authentication backend **internal RabbitMQ users**?
+3. How many instances/pods, connection pools, background jobs, admin scripts, exporters, or ops tools use the old user?
+4. Which resources does the old user have `configure/write/read` on? Do multiple services share one identity despite different roles?
+5. Queue state, ready/unacked message counts, publisher confirms, DLQs, quorum/cluster health, and baseline connection counts.
+6. Rollback policy, maximum overlap window, who is authorized to revoke credentials, and criteria for "rotation complete."
 
-Đặc biệt, nếu một user phục vụ cả publisher và consumer, việc sửa quyền bất ngờ có thể làm gián đoạn nhiều đường message. Nên **tách vai trò** trong cùng kế hoạch hoặc có migration riêng thay vì sao chép tất cả quyền rộng của tài khoản cũ sang v2.
+Specifically, if one user serves both publishers and consumers, altering permissions abruptly can disrupt multiple message flows. **Separate roles** as part of the plan or run a dedicated migration rather than copying overly broad legacy permissions onto v2.
 
-### Bước 1 — Tạo secret v2 an toàn và provision account v2
+### Step 1 — Generate Secret v2 Safely and Provision Account v2
 
-Tạo một secret ngẫu nhiên có entropy đủ cao bằng secret manager hoặc công cụ cấp phát đã được tổ chức phê duyệt. Không dùng timestamp, tên service, mật khẩu dùng lại giữa môi trường hoặc một chuỗi được hardcode trong pipeline. Lưu phiên bản và audit trail trong secret store.
+Generate a high-entropy random secret via an approved secret manager or provisioning tool. Never use timestamps, service names, passwords reused across environments, or strings hardcoded in pipelines. Record versions and audit trails in the secret store.
 
-Provision user `svc_orders_pub_v2` bằng RabbitMQ Management API/CLI/Infrastructure-as-Code trên kênh quản trị **được bảo vệ**. Khi sử dụng CLI, tránh truyền plaintext password trong argument có thể bị ghi vào shell history, job logs hoặc process list. Nếu cần API, dùng HTTPS, quyền tối thiểu và cơ chế cấp payload an toàn; đừng đưa token/password vào URL hoặc log request.
+Provision `svc_orders_pub_v2` via RabbitMQ Management API/CLI/IaC over a **secured** admin channel. When using the CLI, avoid passing plaintext passwords in arguments where they enter shell history, job logs, or process listings. If using the API, use HTTPS, least privilege, and secure payload delivery; never put tokens/passwords in URLs or request logs.
 
-Bài này không trình bày một lệnh `rabbitmqctl add_user <user> <password>` với password thật, vì sao chép nguyên lệnh vào terminal/CI là cách dễ làm lộ credential. Tài khoản v2 phải được tạo **trước** khi rollout ứng dụng mới.
+This lesson omits literal `rabbitmqctl add_user <user> <password>` commands with real passwords because copying them into terminals/CI is a common leak vector. Account v2 must be created **before** rolling out the updated application.
 
-Kiểm chứng user đã tồn tại:
+Verify the user exists:
 
 ```bash
-# Chạy với quyền quản trị trên broker/node đúng môi trường.
+# Run with admin rights on the target environment's broker/node.
 rabbitmqctl list_users
 rabbitmqctl list_user_permissions svc_orders_pub_v2
 ```
 
-`list_users` hiển thị danh tính và tags, không cần lộ password. **Không dùng tags administrator** cho service publisher nếu không thực sự cần API quản trị.
+`list_users` shows identities and tags without exposing passwords. **Never attach the `administrator` tag** to a service publisher unless it genuinely needs administrative API access.
 
-### Bước 2 — Cấp quyền hẹp cho account mới
+### Step 2 — Grant Narrow Permissions to the New Account
 
-Với ví dụ `orders` đã được provision, chỉ cho phép publish vào đúng exchange:
+Using the pre-provisioned `orders` example, allow publishing only to the target exchange:
 
 ```bash
-# User và vhost phải đã tồn tại. Không cấp configure/read không cần thiết.
+# User and vhost must already exist. Do not grant unnecessary configure/read.
 rabbitmqctl set_permissions -p orders svc_orders_pub_v2 \
   'a^' '^orders\.events\.x$' 'a^'
 
 rabbitmqctl list_user_permissions svc_orders_pub_v2
 ```
 
-Ứng dụng Spring AMQP dùng user này không nên tự khai báo queue/exchange ở production. Nếu service hiện tại phụ thuộc `RabbitAdmin` auto declaration, cần chuyển ownership topology sang IaC/admin trước hoặc cấp permission theo thiết kế rõ ràng; không vội cấp `configure = .*` cho v2 chỉ để tránh lỗi.
+A Spring AMQP app using this user should not self-declare queues/exchanges in production. If the service currently depends on `RabbitAdmin` auto-declaration, move topology ownership to IaC/admin first or grant explicit scoped permissions per design; never rush to grant `configure = .*` on v2 just to silence errors.
 
-Kiểm thử ở vhost test hoặc trong phạm vi vận hành được cấp quyền: v2 **publish đúng exchange** thành công, nhưng không thể truy cập tài nguyên ngoài phạm vi. Kiểm tra cả các trường hợp topic permissions/default exchange nếu topology dùng chúng.
+Test in a test vhost or approved scope: v2 can **publish to the right exchange**, yet cannot access out-of-scope resources. Check topic permissions/default exchange behavior too if your topology relies on them.
 
-### Bước 3 — Đưa v2 vào secret store và triển khai cuốn chiếu
+### Step 3 — Store v2 in the Secret Store and Perform a Rolling Rollout
 
-1. Lưu `username` và `password` v2 dưới version/secret reference dành riêng cho service.
-2. Cập nhật Deployment/CI configuration hoặc secret reference của **một nhóm canary** sang v2.
-3. Khởi động/recreate connection của canary để bảo đảm nó **thực sự login bằng v2**, không chỉ còn dùng connection cũ.
-4. Test publish vào exchange với một `eventId` riêng, quan sát publisher confirm hoặc xử lý downstream theo mục tiêu.
-5. Giám sát AMQP auth failures, connection reconnect churn, logs ứng dụng, `messages_ready`/`messages_unacknowledged`, DLQ và độ trễ.
-6. Nếu đạt, rollout dần sang các replica và job còn lại, tránh restart tất cả consumer/quorum-related workloads đồng thời khi không cần thiết.
+1. Save v2 `username` and `password` under a service-specific version/secret reference.
+2. Update the Deployment/CI config or secret reference for a **canary group** to v2.
+3. Start/recreate the canary's connections to confirm it **actually logs in as v2** rather than holding an old connection.
+4. Publish a test message with a unique `eventId`, observing publisher confirms or downstream processing as required.
+5. Monitor AMQP auth failures, connection reconnect churn, app logs, `messages_ready`/`messages_unacknowledged`, DLQs, and latency.
+6. If healthy, roll out gradually to remaining replicas and jobs, avoiding restarting all consumer/quorum workloads simultaneously unless necessary.
 
-**Spring AMQP nuance:** `CachingConnectionFactory` có thể giữ connection/channel cache. Nếu thay `RABBITMQ_PASSWORD` ở secret store nhưng không tạo lại connection hoặc ứng dụng không refresh cấu hình, process **vẫn có thể sử dụng thông tin đã nạp lúc startup**. Với Kubernetes `env` từ Secret, rolling restart của pod thường là cách rõ ràng nhất để thiết lập phiên mới bằng v2.
+**Spring AMQP nuance:** `CachingConnectionFactory` caches connections and channels. Updating `RABBITMQ_PASSWORD` in the secret store without recreating connections or refreshing app config leaves the process **using the credentials loaded at startup**. With Kubernetes `env` from Secrets, a rolling pod restart is usually the cleanest way to establish fresh v2 sessions.
 
-Giữa rollout, v1 và v2 có thể hoạt động đồng thời. Nếu cả hai là publisher, message vẫn được publish tới cùng exchange theo quyền tương ứng. Nếu cả hai là consumer trên **cùng queue**, chúng trở thành competing consumers; RabbitMQ không nhân bản từng delivery cho cả hai. Các handler phải idempotent, retry và redelivery được kiểm soát để rollout không tạo side effect trùng khi connection cũ bị ngắt.
+Mid-rollout, v1 and v2 operate concurrently. If both are publishers, messages publish to the same exchange per their permissions. If both are consumers on the **same queue**, they act as competing consumers; RabbitMQ does not broadcast every delivery to both. Handlers must be idempotent, with controlled retries and redelivery so closing old connections during rollout causes no duplicate side effects.
 
-### Bước 4 — Kiểm tra danh sách kết nối thực tế
+### Step 4 — Inspect Active Connections
 
-Trên **từng node** của cluster phục vụ workload, dùng lệnh chỉ đọc:
+On **every node** in the cluster serving the workload, run a read-only check:
 
 ```bash
-# Liệt kê tên connection, user đã xác thực, vhost và trạng thái.
+# List connection names, authenticated user, vhost, and state.
 rabbitmqctl list_connections name user vhost state
 ```
 
-Đối chiếu kết nối v1/v2 với replica, automation, job định kỳ và các service còn phụ thuộc. Một node không có kết nối v1 không chứng minh mọi node khác đã sạch. Kết nối v1 có thể tiếp tục tồn tại dù secret store đã cập nhật v2, vì AMQP connection là phiên dài hạn.
+Reconcile v1/v2 connections against replicas, automation, scheduled jobs, and dependent services. Zero v1 connections on one node does not prove every other node is clear. V1 connections can persist long after the secret store updates to v2 because AMQP connections are long-lived.
 
-Khi thấy v1 vẫn kết nối:
+If v1 connections remain:
 
-- Kiểm tra replica chưa rollout, background job ít được chạy, pod bị kẹt hoặc worker không thuộc deployment chính.
-- Không thu hồi account cũ một cách mù quáng khi chưa biết các message đang `unacked` hoặc các publish chưa nhận confirm.
-- Nếu cần đóng connection cũ, dùng cơ chế đóng phiên có chọn lọc và kế hoạch drain; sự kiện mất connection có thể gây **redelivery** và tình trạng publisher chưa biết chắc publish có thành công hay chưa.
-- Không dùng số lượng `0` từ một lần query duy nhất làm bằng chứng mãi mãi; tiếp tục quan sát một khoảng thời gian đủ bao phủ job định kỳ quan trọng.
+- Check un-rolled replicas, infrequently run background jobs, stuck pods, or workers outside the main deployment.
+- Never revoke the old account blindly before accounting for `unacked` messages or unconfirmed publishes.
+- If old connections must be closed, use selective session closure and drain procedures; abrupt disconnects cause **redeliveries** and ambiguous publish-confirm states.
+- Never treat a single `0` reading as permanent proof; continue observing across an interval covering critical scheduled jobs.
 
-### Bước 5 — Thu hồi v1
+### Step 5 — Revoke v1
 
-Khi tất cả client đã chuyển sang v2, không còn connection v1 cần thiết và owner xác nhận không còn tác vụ định kỳ phụ thuộc, thu hồi account cũ:
+Once all clients have switched to v2, no needed v1 connections remain, and the owner confirms no scheduled jobs still depend on it, revoke the old account:
 
 ```bash
-# Chỉ thao tác sau khi đã hoàn tất kiểm chứng và được phê duyệt.
-# Ví dụ cho vhost orders; lệnh tác động đến user thực trên broker.
+# Execute only after verification is complete and approved.
+# Example for vhost orders; modifies real broker users.
 rabbitmqctl clear_permissions -p orders svc_orders_pub_v1
 rabbitmqctl delete_user svc_orders_pub_v1
 ```
 
-Nếu account cũ có quyền ở nhiều vhost, xóa user có phạm vi rộng hơn một lần `clear_permissions -p orders`; phải rà soát đầy đủ trước khi thực hiện. Một số đường authentication và connection đã tồn tại có thể không bị chặn ngay theo cách bạn mong đợi chỉ từ thay đổi password/user/permission. **Xác minh các phiên cũ thực sự kết thúc**, và dùng phương án disconnect có kiểm soát nếu yêu cầu ứng phó bảo mật cần thu hồi ngay.
+If the old account held permissions on multiple vhosts, deleting the user has broader scope than a single `clear_permissions -p orders`; audit thoroughly before running. Some auth paths and active connections may not terminate in the exact way expected solely from editing passwords/users/permissions. **Verify old sessions actually ended**, and use controlled disconnection if incident response demands immediate cutoff.
 
-Sau đó thử một **kết nối mới** với v1 trong môi trường kiểm tra được ủy quyền: nó phải không được chấp nhận. Đừng thử bằng một `RabbitTemplate` đang giữ connection v1 cũ rồi kết luận credential vẫn hợp lệ.
+Next, attempt a **new connection** with v1 in an authorized test: it must be rejected. Never test using a `RabbitTemplate` still holding an old v1 connection and wrongly conclude the credential remains valid.
 
-### Bước 6 — Hoàn tất audit và giám sát sau thay đổi
+### Step 6 — Complete Audit and Post-Change Monitoring
 
-Ghi nhận thời điểm cấp v2, version secret, người phê duyệt, service đã rollout, các ca kiểm thử, thời điểm revoke v1 và tình trạng kết nối. Không ghi giá trị mật khẩu vào audit.
+Log the v2 issuance time, secret version, approver, rolled-out services, test cases, v1 revocation timestamp, and connection state. Never record password values in audits.
 
-Tiếp tục theo dõi:
+Continue watching:
 
-- `ACCESS_REFUSED` và các lỗi authentication/authorization mới.
-- Số connection theo user và vhost trên từng node.
-- Số reconnect/channel errors, tốc độ publish/consume, publisher confirms, consumer acknowledgements.
-- `messages_ready`, `messages_unacknowledged`, DLQ và retry rate.
-- Các job định kỳ hoặc tác vụ ít chạy có thể chỉ phát hiện lỗi sau khi account cũ bị thu hồi.
+- `ACCESS_REFUSED` and new authn/authz errors.
+- Connection counts per user and vhost on every node.
+- Reconnect/channel errors, publish/consume rates, publisher confirms, and consumer acknowledgements.
+- `messages_ready`, `messages_unacknowledged`, DLQ depth, and retry rates.
+- Periodic jobs or infrequent tasks that might only surface errors after the old account is revoked.
 
-Khi hoàn tất, cập nhật inventory để v2 là principal đang dùng và có **lịch rotation tiếp theo**. Không giữ v1 vô hạn “để dự phòng” nếu yêu cầu ban đầu là thu hồi credential đã cũ.
+Once complete, update the inventory so v2 is the active principal with a **next scheduled rotation date**. Never keep v1 indefinitely "just as a backup" if the objective was retiring an old credential.
 
-## 8. Rollback và ứng phó khi credential đã bị lộ
+## 8. Rollback and Compromised-Credential Response
 
-### 8.1. Rotation định kỳ: chuẩn bị rollback trước khi revoke
+### 8.1. Scheduled Rotation: Prepare Rollback Before Revocation
 
-Trong rotation chủ động chưa có bằng chứng rò rỉ, nếu canary v2 không kết nối được do permission, vhost hoặc TLS:
+During proactive rotation with no evidence of compromise, if canary v2 fails to connect due to permissions, vhost, or TLS:
 
-1. **Dừng rollout** sang các replica khác.
-2. Xác định lỗi qua logs, `ACCESS_REFUSED`, quyền vhost và connection state.
-3. Khi v1 còn được phép sử dụng, có thể chuyển canary về **secret v1 đã được giữ trong secret manager** và restart/recreate connection có kiểm soát.
-4. Không xóa v2 khi đang có process phụ thuộc; dừng hoặc chuyển chúng trước.
-5. Sửa cấu hình, thử lại v2, rồi mới tiếp tục rollout.
+1. **Halt rollout** to remaining replicas.
+2. Identify the failure from logs, `ACCESS_REFUSED`, vhost permissions, and connection state.
+3. While v1 remains valid and uncompromised, roll the canary back to **secret v1 retained in the secret manager** and restart/recreate connections cleanly.
+4. Do not delete v2 while processes still depend on it; stop or migrate them first.
+5. Fix the configuration, re-test v2, and only then resume rollout.
 
-Sau khi đã revoke v1, **không mặc định khôi phục tài khoản cũ** để rollback, đặc biệt nếu đang xử lý credential bị nghi xâm phạm. Có thể tạo v3 và chuyển tiếp, hoặc dùng playbook khôi phục đã được phê duyệt. Rollback cần xét cả secret store version, RabbitMQ user/permissions, deployment image và kết nối thực tế; chỉ đổi một phía sẽ tái tạo lỗi.
+Once v1 has been revoked, **do not blindly restore the old account** to roll back—especially during a suspected credential compromise. Issue v3 and migrate forward, or follow an approved recovery playbook. Rollbacks must align secret store versions, RabbitMQ users/permissions, deployment images, and live connections; changing only one side recreates failures.
 
-### 8.2. Incident: secret bị lộ hoặc nghi bị chiếm dụng
+### 8.2. Incident: Secret Leaked or Suspected Compromised
 
-Trong tình huống khẩn cấp, giữ hai credential hợp lệ trong thời gian dài có thể không chấp nhận được. Ưu tiên giảm khả năng bị lạm dụng, đồng thời thông báo ảnh hưởng tới ứng dụng:
+In an emergency, leaving two credentials valid for an extended window may be unacceptable. Prioritize stopping abuse while communicating application impact:
 
-1. Kích hoạt quy trình incident response; xác định account, vhost, quyền, phạm vi service, log và thời điểm nghi ngờ bị lộ.
-2. Giới hạn network hoặc permission liên quan nếu cần **ngay lập tức**; việc này có thể làm giảm availability và phải được cân nhắc theo mức độ rủi ro.
-3. Provision identity mới với secret an toàn, deploy nhanh theo nhóm ưu tiên, xác minh luồng publish/consume.
-4. Thu hồi hoặc vô hiệu hóa identity cũ, **xác minh/đóng các connection cũ** theo playbook. Chỉ đổi password có thể không loại bỏ connection hiện có.
-5. Thu thập audit, phân tích hoạt động bất thường và đánh giá message/queue/vhost nào có thể đã bị truy cập.
-6. Xóa secret khỏi những nơi đã rò rỉ khi thích hợp, nhưng **không coi việc xóa commit khỏi Git là đủ**: phải revoke/rotate và kiểm tra forks, artifacts, caches, logs, backup có chứa secret.
-7. Kiểm tra dịch vụ sau khi thu hồi, ghi lại root cause và cải tiến cách cấp/lưu credential.
+1. Trigger incident response; identify the account, vhost, permissions, affected services, logs, and suspected exposure time.
+2. Restrict network ingress or permissions **immediately** if needed, weighing availability impact against risk.
+3. Provision a new identity with a secure secret, fast-deploy prioritized services, and verify publish/consume flows.
+4. Revoke or disable the old identity and **verify/close old connections** per playbook. Changing the password alone may not drop existing connections.
+5. Preserve audit evidence, investigate abnormal activity, and assess which messages/queues/vhosts may have been accessed.
+6. Purge leaked secrets where applicable, yet **never treat deleting a Git commit as sufficient**: revoke/rotate and check forks, artifacts, caches, logs, and backups.
+7. Verify services post-revocation, document root cause, and harden secret provisioning/storage.
 
-**Ưu tiên bảo mật so với không gián đoạn** có thể thay đổi theo mức độ sự cố. Trong incident, việc buộc ngắt kết nối nghi bị chiếm dụng có thể tạo redelivery hoặc thất bại tạm thời, nhưng vẫn cần thiết để chặn lạm dụng. Phải có cơ chế phục hồi message an toàn.
+**The trade-off between security and zero downtime** shifts with incident severity. During an active compromise, forcibly dropping suspected connections may trigger redeliveries or transient failures, yet remains necessary to stop abuse. Ensure safe message recovery mechanisms are in place.
 
-## 9. Rotation tác động thế nào tới tính đúng đắn của messaging?
+## 9. How Does Rotation Impact Messaging Correctness?
 
-Credential rotation không chỉ là vấn đề đăng nhập. Khi restart consumer, đóng connection hoặc thay đổi permission, những delivery chưa ACK và những publish đang chờ confirm có thể đổi trạng thái.
+Credential rotation is not merely a login event. Restarting consumers, closing connections, or changing permissions can affect unacknowledged deliveries and publishes awaiting confirms.
 
-| Thời điểm gián đoạn | Khả năng xảy ra | Biện pháp ứng dụng |
+| Disruption Point | Possible Effect | Application Safeguard |
 | --- | --- | --- |
-| Consumer nhận message nhưng chưa ACK | Connection đóng làm broker có thể giao lại delivery chưa ack. | Handler **idempotent** theo `eventId`/khóa nghiệp vụ, có transaction phù hợp. |
-| Publisher đã gửi message nhưng chưa thấy confirm | Broker có thể đã nhận, nhưng ACK confirm bị mất khi connection đóng. | Giữ logical event ID, retry với backoff và outbox khi cần; downstream chống trùng. |
-| Container khởi động bằng secret cũ đã bị revoke | Lỗi xác thực khi mở AMQP connection; listener không chạy ổn định. | Rollout v2 có thứ tự, startup readiness và giám sát auth failures. |
-| Publisher v2 có user hợp lệ nhưng thiếu quyền write | Kết nối mở được nhưng publish không thành công hoặc channel bị đóng. | Kiểm tra **thao tác thật**, không chỉ login. |
-| Consumer v2 có user hợp lệ nhưng thiếu quyền read | Connection mở nhưng `basic.consume` bị từ chối. | Kiểm tra read permission trên queue và logs listener. |
-| Hai thế hệ consumer chạy cùng queue | Cùng tranh delivery; không broadcast một bản cho mỗi generation. | Capacity plan, idempotency, thứ tự xử lý và retry có giới hạn. |
-| Mất kết nối hàng loạt khi revoke | Reconnect storm, tăng tải broker/cluster, backlog. | Rolling rollout, backoff/jitter, điều chỉnh concurrency/prefetch theo thử tải. |
+| Consumer received message yet has not ACKed | Closing connection causes broker to redeliver unacked deliveries | Handler **idempotent** by `eventId`/business key within appropriate transactions |
+| Publisher sent message yet has not received confirm | Broker may have persisted it while confirm ACK was lost on disconnect | Keep logical event ID, retry with backoff/outbox as needed; downstream deduplicates |
+| Container starts with revoked old secret | Auth failure opening AMQP connection; listener stops running | Ordered v2 rollout, startup readiness checks, auth-failure monitoring |
+| Publisher v2 has valid user yet lacks `write` | Connection opens yet publish fails or channel closes | Test **actual operations**, not just login |
+| Consumer v2 has valid user yet lacks `read` | Connection opens yet `basic.consume` is denied | Verify queue read permission and listener logs |
+| Two consumer generations run on same queue | Competing consumers; each message goes to one, not broadcast to both | Capacity planning, idempotency, ordering expectations, bounded retries |
+| Mass disconnect during revocation | Reconnect storm, broker/cluster load spike, backlog | Rolling rollout, backoff/jitter, load-tested concurrency/prefetch |
 
-### Publisher confirms và consumer ACK không thay cho kiểm tra rotation
+### Publisher Confirms and Consumer ACKs Do Not Replace Rotation Verification
 
-Một publisher dùng v1 có thể đã nhận confirm ACK trước khi v2 được deploy; điều này **không chứng minh** ứng dụng đang dùng credential mới. Phải quan sát connection **theo username** và thực hiện test riêng từ client v2.
+A publisher running v1 may have received confirm ACKs right before v2 deployed; that **does not prove** the application uses the new credential. Observe connections **by username** and run a test specifically from a v2 client.
 
-Một consumer đã xử lý DB thành công nhưng chưa gửi ACK có thể nhận lại cùng event khi connection cũ bị đóng. Nếu đang thực hiện nghiệp vụ nhạy cảm như thanh toán hoặc giữ tồn kho, cần chống trùng bằng unique constraint/processed-event store trong transaction, không dựa vào “rotation chỉ xảy ra một lần”.
+A consumer that committed a DB update before sending its ACK can receive the same event again if its old connection drops. For sensitive operations like payments or inventory reservation, enforce deduplication via unique constraints or a processed-event store inside the transaction rather than assuming "rotation happens only once."
 
-Nếu giai đoạn phát event kế tiếp xảy ra cùng lúc với ACK inbound, vẫn có cửa sổ lỗi giữa publish và ack. **Transactional outbox** giúp giữ ý định publish bền vững; publisher confirms giúp biết broker xử lý lần gửi; nhưng chúng không tự tạo exactly-once side effect ở mọi service.
+If emitting a downstream event happens alongside an inbound ACK, a failure window remains between publish and ack. A **transactional outbox** preserves publish intent durably; publisher confirms confirm broker acceptance; neither automatically provides exactly-once side effects across services.
 
-## 10. Khác biệt giữa xoay mật khẩu AMQP, Erlang cookie và chứng chỉ TLS
+## 10. Differences Between Rotating AMQP Passwords, Erlang Cookies, and TLS Certificates
 
-### 10.1. Không dùng `rabbitmqctl change_password` để xoay Erlang cookie
+### 10.1. Do Not Use `rabbitmqctl change_password` to Rotate Erlang Cookies
 
-`RABBITMQ_ERLANG_COOKIE` và file cookie của Erlang distribution phục vụ giao tiếp Erlang node/CLI theo cấu hình. Đây là **secret khác** với password của RabbitMQ AMQP user. Việc đổi cookie không dùng `rabbitmqctl change_password` của user AMQP; nó liên quan đến cách các node/CLI xác thực với nhau và thường cần playbook cluster riêng.
+`RABBITMQ_ERLANG_COOKIE` and the Erlang distribution cookie file authenticate inter-node Erlang communication and CLI tools as configured. This is a **completely different secret** from an AMQP user's password. Rotating the cookie does not use AMQP `rabbitmqctl change_password`; it affects node-to-node/CLI trust and normally requires a dedicated cluster playbook.
 
-Trong cluster, nếu các node hoặc CLI dùng cookie khác nhau ngoài kế hoạch, hoạt động điều khiển/trao đổi giữa các node có thể bị gián đoạn. **Không đổi cookie từng node một cách tùy tiện** và không restart cả cluster đồng loạt để thử; phải đánh giá phiên bản, quorum, trạng thái dữ liệu và cách rollout được hỗ trợ.
+In a cluster, if nodes or CLI tools accidentally hold mismatched cookies, cluster control and inter-node communication can break. **Never change cookies node-by-node casually** or restart an entire cluster at once to experiment; evaluate version, quorum, data state, and supported rollout steps.
 
-### 10.2. Secret khởi tạo user trong Docker không phải cơ chế rotation
+### 10.2. Docker Bootstrap User Secrets Are Not a Rotation Mechanism
 
-Một số image/entrypoint RabbitMQ hỗ trợ biến như `RABBITMQ_DEFAULT_USER` và `RABBITMQ_DEFAULT_PASS` cho giai đoạn bootstrap trên node có state phù hợp. Với volume đã tồn tại, việc đổi các biến này **không nhất thiết cập nhật** password của user trong broker. Không coi việc sửa Docker Compose env và restart là đã rotate credential trong RabbitMQ.
+Some RabbitMQ images/entrypoints support variables like `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` for initial bootstrapping on a fresh state. When persistent volumes already exist, changing these variables **does not necessarily update** the broker's stored user password. Never assume editing Docker Compose env vars and restarting rotates RabbitMQ credentials.
 
-Phải xác minh tài khoản trên broker thực sự có trạng thái mới, kết nối mới bằng v2 thành công và v1 đã được thu hồi. Nếu hệ thống dùng definitions import/password hash, nguồn cấu hình và lifecycle của user cũng cần được quản lý, tránh tình huống bootstrapping lần sau ghi đè account không mong đợi.
+Always verify the account state on the broker, confirm fresh v2 logins succeed, and revoke v1. When using definitions import/password hashes, manage the config source and user lifecycle carefully so future bootstraps do not unexpectedly overwrite accounts.
 
-### 10.3. Nếu dùng LDAP/OAuth2/mTLS
+### 10.3. When Using LDAP/OAuth2/mTLS
 
-| Cơ chế xác thực | Ai là nguồn sự thật? | Hướng luân phiên |
+| Auth Mechanism | Source of Truth | Rotation Approach |
 | --- | --- | --- |
-| Internal user password | RabbitMQ internal authentication backend. | Tạo/đổi RabbitMQ user qua kênh quản trị bảo mật, rồi cập nhật client. |
-| LDAP/Active Directory | Identity provider/directory. | Chính sách password/account rotation ở LDAP/AD, kiểm tra mapping quyền trong RabbitMQ. |
-| OAuth 2.0/JWT | Identity provider và client/token lifecycle. | Rotate client secret/key/certificate hoặc token đúng quy trình IdP; kiểm tra token validity và audience/scope. |
-| TLS client certificate / mTLS | CA/PKI và trust configuration. | Phát hành cert mới, cập nhật trust nếu cần, rollout client, thu hồi cert cũ theo PKI. |
-| Erlang cookie | Erlang distribution của RabbitMQ nodes/CLI. | Playbook riêng cho cluster/server, không ghép với AMQP credential rotation. |
+| Internal user password | RabbitMQ internal authentication backend | Create/rotate RabbitMQ user via secure admin channel, then update clients |
+| LDAP/Active Directory | Identity provider/directory | Follow LDAP/AD password/account rotation policies; verify RabbitMQ permission mappings |
+| OAuth 2.0/JWT | Identity provider and client/token lifecycle | Rotate client secrets/keys/certificates or tokens per IdP; verify validity and audience/scopes |
+| TLS client certificate / mTLS | CA/PKI and trust configuration | Issue new cert, update trust if needed, roll out clients, revoke old cert per PKI |
+| Erlang cookie | RabbitMQ node/CLI Erlang distribution | Separate cluster/server playbook; never bundle with AMQP credential rotation |
 
-Không mặc định “thay user trong `rabbitmqctl`” sẽ có tác dụng nếu broker đang xác thực qua backend khác. Cần biết **thứ tự authentication backends và cơ chế authorization** thực tế, không chỉ nhìn thấy user trùng tên trong internal database.
+Never assume "changing a user in `rabbitmqctl`" has any effect if the broker authenticates against an external backend. Know the actual **order of authentication backends and authorization mechanism**, not merely whether a same-named user exists in the internal DB.
 
-## 11. Monitoring và tiêu chí nghiệm thu rotation
+## 11. Monitoring and Rotation Acceptance Criteria
 
-Để biết rotation thành công, đừng chỉ dùng số lượt deployment đã rollout. Hãy định nghĩa tiêu chí có thể đo:
+Do not measure rotation success solely by deployment rollout counts. Define measurable criteria:
 
-| Kiểm tra | Nguồn bằng chứng | Điều kiện đạt |
+| Check | Evidence Source | Pass Condition |
 | --- | --- | --- |
-| New identity có quyền đúng | `rabbitmqctl list_user_permissions` và phép thử từ client v2. | v2 được vào vhost đúng, thao tác allowed thành công, denied operation bị từ chối. |
-| Replica đã chuyển sang v2 | RabbitMQ connection listing + deployment inventory. | Không còn replica/job bắt buộc đang dùng v1. |
-| Luồng publisher không mất chức năng | Confirm callback/metrics, test message với `eventId` riêng. | Publish và định tuyến đúng với quyền v2. |
-| Consumer không gián đoạn kéo dài | Consumer metrics, queue ready/unacked, DLQ. | Backlog và lỗi trong ngưỡng đã chấp nhận; không có redelivery gây side effect trùng. |
-| Old credential đã bị thu hồi | Kiểm tra user/permission và **kết nối mới** bằng v1 trong quy trình test được phép. | Login cũ bị từ chối; không còn phiên v1 hoạt động trái phép. |
-| Bảo mật và audit | Secret manager audit, deployment changes, broker logs. | Không có plaintext trong Git/log, có timeline và owner rõ. |
-| Cluster đồng nhất | Danh sách connections theo username trên từng node. | Không có node bỏ sót tiến trình dùng v1. |
+| New identity holds exact permissions | `rabbitmqctl list_user_permissions` and tests from v2 client | v2 accesses exact vhost, allowed ops succeed, denied ops fail |
+| Replicas switched to v2 | RabbitMQ connection list + deployment inventory | Zero active required replicas/jobs remain on v1 |
+| Publisher flow intact | Confirm callbacks/metrics, test message with unique `eventId` | Publishes and routes cleanly under v2 permissions |
+| Consumer undisturbed beyond bounds | Consumer metrics, ready/unacked counts, DLQs | Backlog and errors within acceptable thresholds; no duplicate side effects on redelivery |
+| Old credential revoked | User/permission inspection and authorized **new connection** test using v1 | Old login rejected; no unauthorized active v1 sessions remain |
+| Security and audit | Secret manager audit, deployment diffs, broker logs | No plaintext in Git/logs; clear timeline and owner |
+| Cluster consistency | Per-username connection lists on every node | No node still hosting stray v1 processes |
 
-### Những gì cần ghi log
+### What Should Be Logged
 
-Nên ghi **tên account không nhạy cảm**, tên service, vhost, node, timestamp, connection ID hoặc trace ID, action/result và loại exception. Không ghi:
+Log **non-sensitive account names**, service name, vhost, node, timestamp, connection ID or trace ID, action/result, and exception type. Never log:
 
-- Password, token, Erlang cookie, private key, Authorization header.
-- AMQP URI chứa username/password.
-- Toàn bộ `Environment`, `ConfigProps` hoặc Kubernetes Secret object.
-- Payload nghiệp vụ nhạy cảm chỉ để chứng minh đã đổi credential.
+- Passwords, tokens, Erlang cookies, private keys, Authorization headers.
+- AMQP URIs containing usernames/passwords.
+- Full `Environment`, `ConfigProps`, or Kubernetes Secret objects.
+- Sensitive business payloads solely to prove a credential change.
 
-Khi dùng Spring Boot Actuator hoặc công cụ quan sát cấu hình, bảo vệ endpoint và xác nhận quy tắc **sanitization/redaction** đang hoạt động; không mặc định mọi phiên bản đều che toàn bộ custom secret keys.
+When using Spring Boot Actuator or config inspection tools, protect endpoints and confirm **sanitization/redaction** rules are active; never assume every version automatically masks custom secret keys.
 
-## 12. Ma trận kiểm thử trước và sau rotation
+## 12. Pre- and Post-Rotation Test Matrix
 
-Thực hiện các phép thử thay đổi user/permission hoặc cố ý ngắt kết nối trên vhost/broker **test cô lập**, không phá kết nối của dịch vụ production dùng chung.
+Run user/permission edits or forced-disconnect tests on an **isolated test vhost/broker**—never disrupt shared production service connections.
 
-| Case | Kịch bản | Điều kiện/đầu ra mong đợi |
+| Case | Scenario | Expected Condition / Output |
 | --- | --- | --- |
-| **T1 — Tạo v2** | Provision `svc_orders_pub_v2` và cấp quyền hẹp. | User tồn tại, có permission đúng trên vhost `orders`, không có admin tag không cần thiết. |
-| **T2 — Login mới bằng v2** | Mở connection AMQP/TLS từ client test dùng credential v2. | Connection mới xác thực thành công ở đúng broker/vhost. |
-| **T3 — Publish đúng quyền** | v2 gửi message có ID riêng tới `orders.events.x`. | Broker nhận publish, confirm/routing phù hợp với yêu cầu test. |
-| **T4 — Thao tác bị cấm** | v2 thử đọc queue không được cấp quyền trong môi trường test. | Broker từ chối read; kiểm tra không vô tình được cấp `.*`. |
-| **T5 — Rolling canary** | Chuyển một replica sang v2 trong khi các replica còn lại dùng v1. | Publish/consume tiếp tục; connection listing thể hiện cả v1/v2 đúng thời điểm. |
-| **T6 — All replicas** | Chuyển tất cả replica và background jobs sang v2. | Không còn kết nối v1 cần thiết trên bất kỳ node liên quan. |
-| **T7 — Chặn credential cũ** | Sau thu hồi v1, thử mở **connection mới** bằng v1 theo quy trình được phép. | Bị từ chối xác thực; đồng thời không còn phiên v1 hoạt động không mong muốn. |
-| **T8 — Restart/reconnect** | Restart một instance v2, quan sát client reconnect. | Client sử dụng v2 sau restart, không fallback về secret cũ. |
-| **T9 — In-flight deliveries** | Trong môi trường test, dừng consumer khi còn delivery chưa ACK. | Redelivery không tạo side effect trùng nhờ idempotency. |
-| **T10 — Confirm chưa rõ** | Ngắt publisher test khi publish đang chờ confirm. | Outcome được ghi là chưa xác định khi cần; retry giữ logical ID và không nhân đôi nghiệp vụ. |
-| **T11 — Fail auth/permission** | Tạo canary có sai vhost hoặc thiếu write/read. | Test fail với nguyên nhân rõ; rollback trước khi revoke v1. |
-| **T12 — Cluster coverage** | Đối chiếu connections/vhost/permission trên các node. | Không bỏ sót worker cũ hoặc một node load-balanced. |
+| **T1 — Create v2** | Provision `svc_orders_pub_v2` with narrow permissions | User exists with exact permissions on `orders` and no unneeded admin tags |
+| **T2 — New v2 login** | Open AMQP/TLS connection from test client using v2 | New connection authenticates cleanly on target broker/vhost |
+| **T3 — Permitted publish** | v2 sends message with unique ID to `orders.events.x` | Broker accepts publish with expected confirm/routing |
+| **T4 — Forbidden operation** | v2 attempts to read an unauthorized queue in test env | Broker denies read; confirms `.*` was not granted by mistake |
+| **T5 — Rolling canary** | Move one replica to v2 while others stay on v1 | Publish/consume continues; connection listing accurately shows both v1 and v2 |
+| **T6 — All replicas** | Migrate all replicas and background jobs to v2 | No required v1 connections remain on any node |
+| **T7 — Old credential blocked** | After revoking v1, open a **new connection** with v1 in an authorized test | Authentication fails; no unintended v1 sessions remain open |
+| **T8 — Restart/reconnect** | Restart a v2 instance and observe client reconnect | Client uses v2 after restart and never falls back to old secret |
+| **T9 — In-flight deliveries** | In test env, stop consumer with unacked deliveries | Redelivery creates no duplicate side effects thanks to idempotency |
+| **T10 — Uncertain confirm** | Interrupt test publisher while publish awaits confirm | Outcome handled as uncertain; retry keeps logical ID without business duplication |
+| **T11 — Auth/permission failure** | Run canary with wrong vhost or missing write/read | Fails with clear reason; rolls back before revoking v1 |
+| **T12 — Cluster coverage** | Cross-check connections/vhosts/permissions across nodes | No missed legacy workers or load-balanced nodes |
 
-Đừng dùng `Thread.sleep(5000)` rồi kết luận rotation thành công. Với RabbitMQ/Spring AMQP, kiểm thử nên **đợi điều kiện** (connection mới bằng v2, xử lý đúng `eventId`, không còn connection v1, confirm tương ứng) với timeout và diagnostic phù hợp. Một job định kỳ chạy mỗi 24 giờ cần inventory/checkpoint riêng, không thể suy luận từ một cửa sổ quan sát năm giây.
+Never use `Thread.sleep(5000)` and declare rotation done. In RabbitMQ/Spring AMQP, tests should **await concrete conditions** (fresh v2 connection, target `eventId` processed, zero v1 connections, matching confirms) with bounded timeouts and diagnostics. A daily scheduled job needs inventory/checkpoints rather than a five-second observation window.
 
-## 13. Những lỗi thường gặp và hướng khắc phục
+## 13. Common Failures and Remediation
 
-| Triệu chứng | Khả năng thường gặp | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| `ACCESS_REFUSED - Login was refused` sau rollout | Sai secret, user chưa provision, vhost/backend không khớp, client còn dùng v1. | Đối chiếu secret version với broker account, auth logs và vhost; không in password. |
-| Connection mở nhưng publish bị đóng channel | v2 thiếu quyền `write` trên exchange hoặc topic permissions. | Xem policy/regex và thao tác publish thực tế. |
-| Listener không consume được | v2 thiếu `read` trên queue, hoặc queue/vhost chưa tồn tại. | Kiểm tra quyền trên đúng queue, tên vhost và listener logs. |
-| Startup Spring báo không thể declare queue | Service thiếu `configure` nhưng `RabbitAdmin` đang khai báo topology. | Tách ownership; provision tài nguyên trước, không cấp admin bừa. |
-| Secret trong Kubernetes đã đổi nhưng app vẫn dùng v1 | `env` chỉ được inject lúc container start; connection cũ vẫn cache. | Rollout pods, tạo lại connection theo phương án an toàn, quan sát user thực tế. |
-| Đổi password cũ nhưng `list_connections` vẫn thấy v1 | Phiên AMQP lâu dài chưa được ngắt/chưa xác thực lại. | Drain/restart/disconnect có chọn lọc; xác minh trên mọi node. |
-| V1 đã xóa nhưng job đêm thất bại | Job định kỳ không có trong inventory rollout. | Sửa inventory, provisioning/secret reference và quy trình canary cho job ít chạy. |
-| Luồng message có bản sao sau rotation | Connection mất trước ACK/confirm, redelivery hoặc retry. | Idempotency, publisher confirms, outbox và kiểm thử fault injection. |
-| Dữ liệu bị mất khi đổi user | Publish và ACK inbound không được phối hợp bền vững; credential bị revoke quá sớm. | Thiết kế outbox/confirm, drain và theo dõi pending trước revoke. |
-| Cập nhật `RABBITMQ_DEFAULT_PASS` mà password không đổi | Đây là cơ chế bootstrap của image, không phải rotation đã có state. | Dùng user-management/provisioning đúng backend, rồi kiểm tra login mới. |
-| Mọi pod reconnect cùng lúc | Rolling update không giới hạn hoặc secret hết hạn đồng thời. | Canary, backoff/jitter và giới hạn số replica unavailable. |
-| Credentials vẫn lộ sau khi xóa file | Git history/fork, CI logs, container image hoặc backup còn lưu. | Revoke secret, rà nguồn lộ và dọn theo incident policy; không chỉ xóa working tree. |
-| CLI không thể quản trị user | Erlang cookie/node name/CLI permission sai, hoặc đang dùng auth backend ngoài. | Tách lỗi CLI/cluster khỏi lỗi AMQP user; kiểm tra đúng nguồn identity. |
+| `ACCESS_REFUSED - Login was refused` after rollout | Wrong secret, user not provisioned, vhost/backend mismatch, client still on v1 | Match secret version with broker account, auth logs, and vhost; never print passwords |
+| Connection opens yet publish closes channel | v2 lacks `write` on exchange or topic permissions | Inspect policies/regexes and actual publish target |
+| Listener does not consume | v2 lacks `read` on queue, or queue/vhost missing | Check permissions on exact queue, vhost name, and listener logs |
+| Spring startup fails declaring queue | Service lacks `configure` while `RabbitAdmin` declares topology | Separate ownership; pre-provision resources instead of granting admin |
+| Kubernetes Secret updated yet app still uses v1 | `env` injected only at container start; old connection cached | Rolling-restart pods, recreate connections safely, inspect actual user |
+| Old password changed yet `list_connections` still shows v1 | Long-lived AMQP session not closed or re-authenticated | Drain/restart/disconnect selectively; verify across every node |
+| v1 deleted yet nightly job fails | Periodic job omitted from rollout inventory | Fix inventory, secret reference, and canary checks for infrequent jobs |
+| Duplicate messages after rotation | Connection lost before ACK/confirm, triggering redelivery/retry | Idempotency, publisher confirms, outbox, and fault-injection testing |
+| Data lost during user swap | Inbound ACK and outbound publish uncoordinated; old credential revoked too early | Use outbox/confirms, drain, and monitor pending counts before revoking |
+| `RABBITMQ_DEFAULT_PASS` updated yet password unchanged | Bootstrap-only image feature, does not rotate existing state | Use proper backend user management, then test new logins |
+| All pods reconnect simultaneously | Unthrottled rolling update or simultaneous secret expiry | Canary, backoff/jitter, and max-unavailable limits |
+| Credentials still exposed after file deletion | Still in Git history/forks, CI logs, container images, or backups | Revoke secret, scrub/rotate per incident policy; deleting from working tree is not enough |
+| CLI cannot manage users | Wrong Erlang cookie/node name/CLI rights, or external auth backend | Separate CLI/cluster issues from AMQP user issues; check actual identity source |
 
-**Phân biệt lỗi xác thực và lỗi quyền:** AMQP connection có thể mở thành công bằng v2 nhưng channel vẫn bị đóng khi publish vào exchange mà user không có quyền. Vì vậy không xem phép thử “socket connect thành công” là đầy đủ. Cần thử **đúng thao tác mà service thực hiện**, bao gồm publisher confirms và consumer ACK khi có ý nghĩa.
+**Distinguishing authn vs. authz errors:** An AMQP connection can open cleanly as v2 and still have its channel closed when publishing to an unauthorized exchange. Therefore, never treat "socket connected" as sufficient proof. Test **the exact operations the service performs**, including publisher confirms and consumer ACKs where relevant.
 
-## 14. Thực hành: lập kế hoạch luân phiên cho Order Service
+## 14. Practice Lab: Planning Rotation for Order Service
 
-### Phần A — Baseline và phân quyền
+### Part A — Baseline and Permissions
 
-Trong broker test/vhost `orders`:
+In a test broker/vhost `orders`:
 
-1. Tạo exchange `orders.events.x` và queue `orders.created.q` bằng một admin/topology owner, cấu hình binding phù hợp.
-2. Provision service accounts v1 cho publisher và consumer; dùng secret giả dành riêng test.
-3. Xác minh publisher chỉ write vào exchange, consumer chỉ read từ queue và cả hai không cần tag administrator.
-4. Chạy ứng dụng Spring Boot local với secret inject từ môi trường; gửi một event `evt-baseline-001`, kiểm tra publish và consume.
+1. Create exchange `orders.events.x` and queue `orders.created.q` with an admin/topology owner and add the proper binding.
+2. Provision v1 service accounts for publisher and consumer using test-only dummy secrets.
+3. Verify publisher has only `write` on the exchange, consumer has only `read` on the queue, and neither has the `administrator` tag.
+4. Run local Spring Boot apps with environment-injected secrets; emit `evt-baseline-001` and verify publish and consume.
 
-**Không ghi mật khẩu thật vào Markdown, Git, log hoặc lệnh được lưu trong shell history.**
+**Never write real passwords into Markdown, Git, logs, or shell-history-recorded commands.**
 
-### Phần B — Tạo v2 và rollout có kiểm chứng
+### Part B — Create v2 and Verified Rollout
 
-1. Tạo hai account/secret v2 qua kênh provisioning an toàn.
-2. Cấp đúng quyền như thiết kế ở phần 4, không sao chép những quyền admin không cần thiết của v1.
-3. Khởi động một publisher v2, ghi nhận connection trên broker và phát event `evt-canary-001`.
-4. Mở một consumer v2 trên queue tương ứng; xác minh payload được xử lý và không có duplicate side effect khi v1/v2 cùng hoạt động.
-5. Chuyển các instance còn lại; xác minh không còn connection v1 cần thiết trên mỗi node.
-6. Thu hồi v1 trong test, thử **kết nối mới** bằng v1 thất bại và luồng v2 vẫn chạy.
+1. Create both v2 accounts/secrets over a secure provisioning channel.
+2. Grant the narrow permissions designed in Section 4 without copying unnecessary admin rights from v1.
+3. Start one v2 publisher, verify its connection on the broker, and emit `evt-canary-001`.
+4. Start one v2 consumer on the target queue; verify payload processing and absence of duplicate side effects while v1 and v2 coexist.
+5. Migrate remaining instances; verify no required v1 connections remain on any node.
+6. Revoke v1 in the test env, confirm **new connections** with v1 fail while v2 traffic continues smoothly.
 
-### Phần C — Thử lỗi và rollback
+### Part C — Fault Injection and Rollback
 
-1. Cố tình cấp sai quyền write cho **publisher v2 trong môi trường test**, quan sát authentication thành công nhưng publish bị từ chối.
-2. Chỉ khi v1 còn hợp lệ và không bị lộ, rollback canary về v1 theo kế hoạch; không ép tất cả replica restart cùng lúc.
-3. Khôi phục permission đúng, thử v2 lại rồi tiếp tục rollout.
-4. Trong broker test, dừng một consumer v1 khi có delivery chưa ACK và quan sát redelivery; đánh giá idempotency.
-5. Viết runbook nếu v1 thật sự bị lộ: cách chặn lạm dụng, thay secret, ngắt session cũ và đánh giá message bị tác động.
+1. Intentionally misconfigure write permissions on **publisher v2 in the test environment**; observe authentication succeeding while publishing is denied.
+2. Only while v1 remains valid and uncompromised, roll the canary back to v1 per plan without restarting all replicas simultaneously.
+3. Restore correct permissions, re-verify v2, and resume rollout.
+4. In the test broker, stop a v1 consumer with unacked deliveries and observe redelivery; verify idempotency.
+5. Draft an incident runbook for an actual v1 compromise: blocking abuse, rotating secrets, severing old sessions, and assessing impacted messages.
 
-Đầu ra bài thực hành là **bảng thời gian sự kiện** gồm phiên bản secret, số connection v1/v2, tiến độ rollout, event IDs test, lỗi xác thực/quyền và thời điểm revoke, không chứa chính giá trị credential.
+The lab deliverable is an **event timeline table** recording secret versions, v1/v2 connection counts, rollout progress, test event IDs, authn/authz errors, and revocation time—with zero credential values included.
 
-## 15. Checklist trước khi tuyên bố rotation hoàn thành
+## 15. Pre-Signoff Rotation Checklist
 
-- [ ] Xác định đúng auth backend, vhost, service owner và tất cả client sử dụng identity.
-- [ ] Tạo secret mạnh, duy nhất theo môi trường/service; không xuất hiện trong Git, logs, CLI args hoặc artifacts.
-- [ ] User mới đã được provision trên RabbitMQ hoặc identity provider đúng nguồn sự thật.
-- [ ] Quyền `configure/write/read` được giới hạn cho resource cần thiết; không cấp tag administrator thừa.
-- [ ] TLS, hostname verification và secret delivery path được kiểm tra.
-- [ ] Canary đã mở **connection mới bằng v2** và thử nghiệp vụ thật.
-- [ ] Mọi pod/instance, batch job và automation đã nhận secret v2 và tạo connection mới.
-- [ ] Không còn phiên v1 cần thiết trên các RabbitMQ nodes liên quan; nếu cần đã drain/terminate có kiểm soát.
-- [ ] V1 đã bị thu hồi và **kết nối mới** bằng v1 không còn được chấp nhận.
-- [ ] Publisher confirms, consumer ACK, queue backlog, DLQ, retry và idempotency đạt yêu cầu sau rollout.
-- [ ] Có rollback/incident plan, audit trail và lịch rotation kế tiếp; không để credential cũ tồn tại vô thời hạn.
+- [ ] Verified exact auth backend, vhost, service owner, and every client using the identity.
+- [ ] Created strong, unique per-environment/per-service secrets absent from Git, logs, CLI args, and artifacts.
+- [ ] New user provisioned in RabbitMQ or the authoritative identity provider.
+- [ ] `configure/write/read` permissions restricted to required resources; no unnecessary `administrator` tags.
+- [ ] TLS, hostname verification, and secret delivery paths verified.
+- [ ] Canary opened a **new v2 connection** and passed real business operations.
+- [ ] All pods/instances, batch jobs, and automation received secret v2 and opened fresh connections.
+- [ ] No needed v1 sessions remain on any relevant RabbitMQ node; stale ones drained/closed cleanly.
+- [ ] v1 revoked and **new connections** using v1 verified rejected.
+- [ ] Publisher confirms, consumer ACKs, queue backlog, DLQs, retries, and idempotency meet expectations post-rollout.
+- [ ] Rollback/incident plan, audit trail, and next rotation date documented; old credentials not left around indefinitely.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Evaluation Questions
 
-1. Vì sao cập nhật `RABBITMQ_PASSWORD` trong Kubernetes Secret chưa đủ chứng minh Spring Boot đang dùng mật khẩu mới?
-2. AMQP username/password và `RABBITMQ_ERLANG_COOKIE` khác nhau ở mục đích và quy trình rotation ra sao?
-3. Vì sao dual-principal rotation thường phù hợp hơn đổi password tại chỗ khi có nhiều replica và connection lâu dài?
-4. Tại sao nên có service account publisher/consumer riêng thay vì dùng một user administrator?
-5. Trong `rabbitmqctl set_permissions -p orders user configure write read`, mỗi regex áp dụng lên nhóm quyền nào?
-6. Một AMQP connection bằng v2 thành công có đủ chứng minh user đã publish được tới exchange chính không?
-7. Vì sao `rabbitmqctl list_connections` cần được kiểm tra trên **từng node** khi broker chạy cluster?
-8. Nếu đã đổi password nhưng connection dùng v1 vẫn đang mở, kết luận “user cũ đã mất toàn bộ khả năng hoạt động” có đúng không?
-9. Khi đóng kết nối consumer để rotation, message chưa ACK sẽ ra sao? Handler cần có đặc tính gì?
-10. Timeout khi publisher đợi confirm trong lúc restart có chứng minh broker chưa nhận message không?
-11. Khi mật khẩu bị đưa vào Git, vì sao chỉ xóa dòng mật khẩu khỏi commit mới không đủ xử lý incident?
-12. `RABBITMQ_DEFAULT_PASS` dùng trong image bootstrap có phải phương án rotate password cho node đã có dữ liệu không?
-13. Tại sao Kubernetes Secret `data` ở dạng base64 không đồng nghĩa với mã hóa bí mật?
-14. Nếu broker dùng LDAP hoặc OAuth2 backend, ai phải chịu trách nhiệm rotation identity?
-15. Trước khi thu hồi v1, cần những bằng chứng gì để giảm nguy cơ gián đoạn service và bỏ sót job định kỳ?
+1. Why is updating `RABBITMQ_PASSWORD` in a Kubernetes Secret insufficient proof that Spring Boot is using the new password?
+2. How do AMQP username/password and `RABBITMQ_ERLANG_COOKIE` differ in purpose and rotation procedure?
+3. Why is dual-principal rotation usually better than in-place password replacement with multiple replicas and long-lived connections?
+4. Why should publishers and consumers have separate service accounts instead of sharing an administrator user?
+5. In `rabbitmqctl set_permissions -p orders user configure write read`, which permission group does each regex govern?
+6. Does a successful AMQP connection as v2 prove the user can publish to the main exchange?
+7. Why must `rabbitmqctl list_connections` be checked on **every node** in a clustered broker?
+8. After changing a password while v1 connections remain open, is it accurate to conclude "the old user can no longer do anything"?
+9. When closing consumer connections during rotation, what happens to unacked messages, and what property must handlers have?
+10. Does a publisher confirm timeout during a restart prove the broker never received the message?
+11. When a password is pushed to Git, why is removing the password line in a new commit insufficient incident response?
+12. Is `RABBITMQ_DEFAULT_PASS` from image bootstrap a password-rotation mechanism for nodes with existing data?
+13. Why does base64-encoded `data` in a Kubernetes Secret not equal secret encryption?
+14. If the broker uses an LDAP or OAuth2 backend, where does identity rotation belong?
+15. Before revoking v1, what evidence reduces the risk of service outages and missed periodic jobs?
 
-**Tiêu chí hoàn thành:** người học bảo vệ được password/secret của RabbitMQ, phân quyền AMQP theo đúng service và vhost, lập được quy trình rotation an toàn từ v1 sang v2, xác minh connection/runtime trên mọi node, thu hồi credential cũ và giải thích được tác động đến publisher confirms, consumer acknowledgement, retry và khả năng xử lý trùng. Đồng thời, người học biết phân biệt AMQP password với TLS key/Erlang cookie và xử lý đúng tình huống credential bị lộ thay vì chỉ sửa một biến cấu hình.
+**Completion criteria:** learners can protect RabbitMQ passwords/secrets, scope AMQP permissions per service and vhost, plan safe v1-to-v2 rotations, verify runtime connections across all nodes, revoke old credentials, and explain impacts on publisher confirms, consumer acknowledgements, retries, and deduplication. They can also distinguish AMQP passwords from TLS keys/Erlang cookies and respond properly to credential leaks rather than just editing one config variable.

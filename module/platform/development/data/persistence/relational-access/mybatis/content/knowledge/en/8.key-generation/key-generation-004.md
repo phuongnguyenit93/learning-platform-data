@@ -1,12 +1,12 @@
-# Vai trò `keyColumn` khi driver và hệ quản trị yêu cầu
+# The Role of `keyColumn` When Drivers and DBMSs Require It
 
-Khi MyBatis nhận khóa do cơ sở dữ liệu sinh, có hai câu hỏi khác nhau: **cần lấy cột nào từ JDBC** và **cần gán giá trị ấy vào thuộc tính Java nào**. `keyColumn` giải quyết câu hỏi thứ nhất; `keyProperty` giải quyết câu hỏi thứ hai.
+When MyBatis retrieves a database-generated key, there are two separate questions: **which column to fetch from JDBC** and **which Java property to assign that value to**. `keyColumn` solves the first question; `keyProperty` solves the second.
 
-Bài này thuộc chương **Khóa sinh** của module **MYBATIS**. Trong cách phát triển chủ động viết SQL của MyBatis, việc nhận khóa cũng cần được khai báo chính xác như ánh xạ tham số và `resultMap`. Chúng ta sẽ tập trung vào vai trò của `keyColumn`, những khác biệt giữa JDBC driver và hệ quản trị, cách cấu hình Mapper, cùng cách kiểm tra hành vi trên cơ sở dữ liệu thực tế.
+This lesson belongs to the **Key Generation** chapter of the **MYBATIS** module. In MyBatis's SQL-explicit development style, key retrieval must be declared as accurately as parameter mapping and `resultMap`. We will focus on the role of `keyColumn`, differences across JDBC drivers and DBMSs, how to configure Mappers, and how to verify behavior on a real database.
 
-## 1. Vì sao đã có `keyProperty` mà vẫn cần `keyColumn`?
+## 1. Why Is `keyColumn` Still Needed When `keyProperty` Exists?
 
-Giả sử ứng dụng có đối tượng:
+Suppose the application has an object:
 
 ```java
 public class Customer {
@@ -31,7 +31,7 @@ public class Customer {
 }
 ```
 
-Mapper có cấu hình:
+The Mapper has the configuration:
 
 ```xml
 <insert id="insert"
@@ -42,11 +42,11 @@ Mapper có cấu hình:
 </insert>
 ```
 
-`keyProperty="id"` nói rằng MyBatis cần ghi khóa vào `customer.id`. Tuy nhiên, cấu hình ấy không tự bảo đảm rằng cột đầu tiên driver trả qua generated keys chính là cột `id` trong bảng.
+`keyProperty="id"` states that MyBatis should write the key into `customer.id`. However, that setting does not automatically guarantee that the first column returned by the driver through generated keys is the table's `id` column.
 
-Nếu driver trả một cột duy nhất chứa đúng khóa, cấu hình trên có thể hoạt động tốt. Nếu driver trả nhiều cột hoặc cần được chỉ rõ tên cột muốn lấy, chỉ có `keyProperty` có thể chưa đủ.
+If the driver returns a single column containing the exact key, the configuration above may work fine. If the driver returns multiple columns or needs the target column name specified explicitly, `keyProperty` alone may not be enough.
 
-Cấu hình rõ cả nguồn và đích:
+Explicitly configure both source and target:
 
 ```xml
 <insert id="insert"
@@ -58,31 +58,31 @@ Cấu hình rõ cả nguồn và đích:
 </insert>
 ```
 
-Không nên diễn giải câu này thành “MyBatis dùng `resultMap` tìm cột có tên `id`”. Với cơ chế generated keys, `keyColumn` tham gia yêu cầu lấy cột khóa tại tầng JDBC; việc gán các giá trị được trả còn phụ thuộc thứ tự cột trong kết quả generated keys.
+Do not interpret this as "MyBatis uses `resultMap` to look up a column named `id`." With the generated-keys mechanism, `keyColumn` participates in requesting the key column at the JDBC layer; assigning the returned values also depends on column order in the generated-keys result.
 
-## 2. Ba khái niệm phải tách rõ
+## 2. Three Concepts to Keep Separate
 
-| Cấu hình | Thuộc về phía nào? | Vai trò |
+| Configuration | Which Side Does It Belong To? | Role |
 | --- | --- | --- |
-| `useGeneratedKeys="true"` | Cơ chế thực thi MyBatis/JDBC | Yêu cầu lấy giá trị sinh sau lệnh ghi qua generated keys |
-| `keyColumn="customer_id"` | Cơ sở dữ liệu và JDBC | Xác định tên cột muốn driver trả về |
-| `keyProperty="id"` | Đối tượng Java | Xác định thuộc tính nhận giá trị |
+| `useGeneratedKeys="true"` | MyBatis/JDBC execution mechanism | Requests retrieving generated values after a write via generated keys |
+| `keyColumn="customer_id"` | Database and JDBC | Specifies the column name the driver should return |
+| `keyProperty="id"` | Java object | Specifies the property receiving the value |
 
-Một cách nhớ bằng luồng dữ liệu:
+A data-flow way to remember it:
 
 ```text
-Cột customer_id trong cơ sở dữ liệu
+Column customer_id in the database
                   |
                   | keyColumn="customer_id"
                   v
-ResultSet do JDBC getGeneratedKeys() trả về
+ResultSet returned by JDBC getGeneratedKeys()
                   |
-                  | gán giá trị vào keyProperty="id"
+                  | assigns value to keyProperty="id"
                   v
-Thuộc tính Customer.id trong Java
+Customer.id property in Java
 ```
 
-Tên cột và tên thuộc tính không cần giống nhau. Ví dụ:
+Column names and property names do not need to be identical. For example:
 
 ```text
 customer_id  ->  id
@@ -90,13 +90,13 @@ order_id     ->  orderId
 payment_no   ->  paymentNumber
 ```
 
-Nếu chúng khác nhau, hãy giữ nguyên sự khác biệt trong cấu hình. Đừng đổi tên cột thành tên Java chỉ vì dự án bật chuyển đổi underscore sang camel case.
+If they differ, keep the difference explicit in configuration. Do not rename columns to Java names merely because the project enables underscore-to-camel-case conversion.
 
-## 3. `keyColumn` tác động tới JDBC như thế nào?
+## 3. How Does `keyColumn` Affect JDBC?
 
-Với statement dùng `PreparedStatement`, có thể hình dung hai cách chuẩn bị câu lệnh sau. Đây là mã JDBC giải thích cơ chế, không phải mã cần thêm thủ công vào Mapper.
+For statements using `PreparedStatement`, consider two ways of preparing the statement. This is JDBC code illustrating the mechanism, not code to add manually to a Mapper.
 
-Khi không chỉ rõ cột:
+When no columns are specified:
 
 ```java
 PreparedStatement statement = connection.prepareStatement(
@@ -105,7 +105,7 @@ PreparedStatement statement = connection.prepareStatement(
 );
 ```
 
-Khi có danh sách cột cần lấy:
+When a list of columns to return is provided:
 
 ```java
 PreparedStatement statement = connection.prepareStatement(
@@ -114,25 +114,25 @@ PreparedStatement statement = connection.prepareStatement(
 );
 ```
 
-Sau khi thực thi, khóa được đọc qua:
+After execution, keys are read via:
 
 ```java
 ResultSet keys = statement.getGeneratedKeys();
 ```
 
-Với `useGeneratedKeys`, MyBatis tổ chức các bước này và gán giá trị về tham số Mapper. Khi có `keyColumn`, tên cột được dùng để yêu cầu generated keys phù hợp thay vì chỉ sử dụng yêu cầu chung `RETURN_GENERATED_KEYS`.
+With `useGeneratedKeys`, MyBatis orchestrates these steps and assigns values back onto the Mapper parameter. When `keyColumn` is set, the column name is used to request the appropriate generated keys instead of relying solely on the generic `RETURN_GENERATED_KEYS` request.
 
-Điều này dẫn tới ba hệ quả:
+This leads to three consequences:
 
-1. Driver phải hỗ trợ cơ chế yêu cầu và trả khóa tương ứng.
-2. Tên trong `keyColumn` phải phù hợp cách driver nhận diện cột của hệ quản trị đó.
-3. Chỉ thêm `keyColumn` không thể sửa mọi hạn chế của driver, cú pháp SQL hoặc trigger.
+1. The driver must support the corresponding request and key-return mechanism.
+2. The name in `keyColumn` must match how the driver identifies columns for that DBMS.
+3. Simply adding `keyColumn` cannot fix every driver limitation, SQL syntax restriction, or trigger behavior.
 
-Cách xử lý còn phụ thuộc loại statement được chọn. Các ví dụ trong bài dùng `PreparedStatement`, là loại mặc định thông thường của MyBatis. Không suy rộng nguyên xi đoạn JDBC trên cho mọi loại statement hay thủ tục lưu trữ.
+Handling also depends on the chosen statement type. Examples in this lesson use `PreparedStatement`, which is MyBatis's standard default. Do not extrapolate the JDBC snippet above verbatim to every statement type or stored procedure.
 
-## 4. Trường hợp điển hình: cột khóa không đứng đầu bảng
+## 4. Typical Case: The Key Column Is Not First in the Table
 
-Xét bảng có cột `email` được khai báo trước cột identity:
+Consider a table where the `email` column is declared before the identity column:
 
 ```sql
 CREATE TABLE customer (
@@ -142,30 +142,30 @@ CREATE TABLE customer (
 );
 ```
 
-Đây là ví dụ dùng cú pháp identity chuẩn được một số hệ quản trị hỗ trợ. Khi thực hành, hãy dùng cú pháp schema tương thích với cơ sở dữ liệu của dự án.
+This example uses standard identity syntax supported by some DBMSs. When practicing, use schema syntax compatible with your project's database.
 
-Câu SQL thêm khách hàng:
+The SQL to insert a customer:
 
 ```sql
 INSERT INTO customer (email, display_name)
 VALUES (?, ?);
 ```
 
-Có tổ hợp hệ quản trị và driver chỉ trả cột khóa. Có tổ hợp có thể trả nhiều cột của dòng mới chèn khi được yêu cầu generated keys theo cách chung. Với PostgreSQL, việc khai báo cột khóa đặc biệt đáng chú ý khi khóa không phải cột đầu tiên của bảng.
+Some DBMS and driver combinations return only the key column. Some combinations may return multiple columns of the newly inserted row when generated keys are requested generically. With PostgreSQL, declaring the key column is especially important when the key is not the table's first column.
 
-Nếu kết quả generated keys có dạng:
+If the generated-keys result looks like:
 
-| Vị trí | Tên cột | Giá trị minh họa |
+| Position | Column Name | Illustrative Value |
 | --- | --- | --- |
 | 1 | `email` | `linh@example.com` |
 | 2 | `id` | `42` |
-| 3 | `display_name` | `Nguyễn Linh` |
+| 3 | `display_name` | `Linh Nguyen` |
 
-thì chỉ khai báo `keyProperty="id"` không có nghĩa MyBatis sẽ tự tìm cột thứ hai theo tên thuộc tính. Việc gán theo vị trí có thể làm nó đọc cột đầu tiên để gán vào `Long id`, dẫn tới lỗi chuyển kiểu.
+then declaring `keyProperty="id"` alone does not mean MyBatis will automatically find the second column by property name. Positional assignment may cause it to read the first column into `Long id`, resulting in a type-conversion error.
 
-Nguy hiểm hơn, nếu cột đầu tiên cũng là một kiểu số phù hợp, việc gán có thể không ném lỗi nhưng mang một giá trị sai về mặt nghiệp vụ.
+Even more dangerously, if the first column also happens to be a compatible numeric type, assignment may succeed without throwing an error while carrying a business-invalid value.
 
-Cách cấu hình mong muốn:
+The desired configuration:
 
 ```xml
 <insert id="insert"
@@ -177,13 +177,13 @@ Cách cấu hình mong muốn:
 </insert>
 ```
 
-`keyColumn="id"` yêu cầu driver trả cột `id` cho thao tác nhận khóa. Không cần đổi thứ tự các cột trong bảng chỉ để phù hợp một giả định ngầm của ứng dụng.
+`keyColumn="id"` instructs the driver to return the `id` column for the key-retrieval operation. There is no need to reorder table columns merely to satisfy an implicit application assumption.
 
-## 5. Ví dụ hoàn chỉnh khi tên cột khác tên thuộc tính
+## 5. Complete Example When Column Name Differs from Property Name
 
-### 5.1. Schema và đối tượng Java
+### 5.1. Schema and Java Object
 
-Bảng minh họa:
+Illustrative table:
 
 ```sql
 CREATE TABLE customer_record (
@@ -193,7 +193,7 @@ CREATE TABLE customer_record (
 );
 ```
 
-Đối tượng Java dùng `id`, không dùng `customer_id`:
+The Java object uses `id`, not `customer_id`:
 
 ```java
 package com.example.customer;
@@ -237,7 +237,7 @@ public class Customer {
 }
 ```
 
-### 5.2. Mapper interface
+### 5.2. Mapper Interface
 
 ```java
 package com.example.customer;
@@ -282,19 +282,19 @@ public interface CustomerMapper {
 </mapper>
 ```
 
-Có hai ánh xạ cùng nhắc tới `customer_id` nhưng thực hiện hai công việc khác nhau:
+Two mappings both mention `customer_id` but perform two different tasks:
 
-- `<id column="customer_id" property="id"/>` dùng khi đọc hàng của truy vấn `findById`.
-- `keyColumn="customer_id"` và `keyProperty="id"` dùng khi nhận khóa sau `insert`.
+- `<id column="customer_id" property="id"/>` is used when reading rows from the `findById` query.
+- `keyColumn="customer_id"` and `keyProperty="id"` are used when retrieving the key after `insert`.
 
-`resultMap` của truy vấn không tự cấu hình phần nhận khóa cho statement ghi.
+A query's `resultMap` does not automatically configure key retrieval for a write statement.
 
-### 5.4. Gọi và đối chiếu dữ liệu
+### 5.4. Calling and Cross-Checking Data
 
 ```java
 Customer customer = new Customer(
     "linh@example.com",
-    "Nguyễn Linh"
+    "Linh Nguyen"
 );
 
 try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -303,13 +303,13 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 
         int rows = mapper.insert(customer);
         if (rows != 1 || customer.getId() == null) {
-            throw new IllegalStateException("Không nhận được khóa hợp lệ");
+            throw new IllegalStateException("Valid key was not received");
         }
 
         Customer loaded = mapper.findById(customer.getId());
         if (loaded == null
                 || !customer.getEmail().equals(loaded.getEmail())) {
-            throw new IllegalStateException("Khóa không trỏ tới đúng khách hàng");
+            throw new IllegalStateException("Key does not point to the right customer");
         }
 
         session.commit();
@@ -320,11 +320,11 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-Ví dụ giả định `SqlSessionFactory`, DataSource và Mapper đã được đăng ký. Việc truy vấn lại bằng ID giúp kiểm tra cả “có khóa” lẫn “khóa thuộc đúng dòng vừa chèn”. Chỉ kiểm tra `id != null` chưa đủ để phát hiện trường hợp một cột số khác bị gán nhầm.
+The example assumes `SqlSessionFactory`, DataSource, and the Mapper are registered. Re-querying by ID verifies both "a key exists" and "the key belongs to the newly inserted row." Checking `id != null` alone is insufficient to catch cases where another numeric column was accidentally assigned.
 
-## 6. `@Param` làm đổi `keyProperty`, không làm đổi tên cột
+## 6. `@Param` Changes `keyProperty`, Not Column Names
 
-Giả sử Mapper đặt tên tham số:
+Suppose the Mapper names the parameter:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -334,7 +334,7 @@ public interface CustomerMapper {
 }
 ```
 
-Cấu hình tương ứng:
+Corresponding configuration:
 
 ```xml
 <insert id="insertNamed"
@@ -346,26 +346,26 @@ Cấu hình tương ứng:
 </insert>
 ```
 
-Ở đây:
+Here:
 
 ```text
-customer.id       đường dẫn bên Java
-customer_id       tên cột bên cơ sở dữ liệu
+customer.id       path on the Java side
+customer_id       column name on the database side
 ```
 
-Không viết:
+Do not write:
 
 ```xml
 keyColumn="customer.customer_id"
 ```
 
-với ý định mô tả đường dẫn trong đối tượng Java. `customer` trong `@Param` không phải tên schema hoặc bảng tại tầng JDBC.
+intending to describe a path inside the Java object. `customer` in `@Param` is not a schema or table name at the JDBC layer.
 
-Tương tự, không viết `keyProperty="customer_id"` nếu POJO chỉ có thuộc tính `id`. Cách chuyển underscore sang camel case của truy vấn không tự sửa đích nhận khóa này.
+Similarly, do not write `keyProperty="customer_id"` if the POJO only has an `id` property. Query underscore-to-camel-case conversion does not automatically fix this key-receiving target.
 
-## 7. Annotation `@Options` có cùng ý nghĩa
+## 7. The `@Options` Annotation Has the Same Meaning
 
-Nếu sử dụng annotation thay XML:
+If using annotations instead of XML:
 
 ```java
 package com.example.customer;
@@ -388,28 +388,28 @@ public interface CustomerMapper {
 }
 ```
 
-Text block trong ví dụ yêu cầu Java có hỗ trợ cú pháp này; có thể thay bằng chuỗi thông thường khi cần.
+Text blocks in the example require a Java version supporting this syntax; replace with a regular string when needed.
 
-Tên cột vẫn là `customer_id`, bất kể SQL được đặt trong XML hay annotation. Không đăng ký cùng một statement hai lần bằng cả hai hình thức.
+The column name remains `customer_id`, regardless of whether SQL is placed in XML or annotations. Do not register the same statement twice using both forms.
 
-## 8. Driver và hệ quản trị có thể khác nhau ở đâu?
+## 8. Where Can Drivers and DBMSs Differ?
 
-`keyColumn` là lời yêu cầu thông qua JDBC. Cơ sở dữ liệu và driver quyết định mức hỗ trợ thực tế.
+`keyColumn` is a request sent through JDBC. The database and driver decide the actual level of support.
 
-| Điểm khác biệt | Ảnh hưởng có thể gặp |
+| Difference | Possible Impact |
 | --- | --- |
-| Mặc định trả một cột hay nhiều cột | Cấu hình chỉ có `keyProperty` có thể hoạt động ở một môi trường và sai ở môi trường khác |
-| Hỗ trợ yêu cầu generated keys theo tên cột | Driver có thể chấp nhận, hạn chế hoặc từ chối dạng chuẩn bị statement với danh sách tên cột |
-| Cách xử lý tên không đặt trong dấu nháy | Tên cột có thể được chuẩn hóa chữ hoa hoặc chữ thường |
-| Cột identity, sequence, default hoặc trigger | Không phải mọi giá trị được sinh đều được trả theo cùng cách |
-| Chèn nhiều dòng và batch | Số lượng, thứ tự khóa và khả năng trả đủ khóa có thể khác |
-| Upsert hoặc lệnh bỏ qua xung đột | Có thể không có dòng mới, hoặc kết quả khóa khác với `INSERT` đơn giản |
+| Returning one column vs. multiple columns by default | A configuration with `keyProperty` alone may work in one environment and fail in another |
+| Support for requesting generated keys by column name | A driver may accept, restrict, or reject preparing statements with a column-name array |
+| Handling of unquoted identifiers | Column names may be normalized to uppercase or lowercase |
+| Identity, sequence, default, or trigger columns | Not every generated value is returned the same way |
+| Multi-row inserts and batching | Key count, key order, and completeness of key return may differ |
+| Upsert or conflict-ignoring statements | No new row may be inserted, or key results may differ from a simple `INSERT` |
 
-Vì thế, câu hỏi đúng không chỉ là “hệ quản trị có hỗ trợ khóa tự tăng không?”, mà còn là:
+Therefore, the right question is not just "does the DBMS support auto-increment keys?", but also:
 
-> Với đúng SQL, schema, phiên bản driver và kiểu thực thi của ứng dụng, JDBC trả những cột nào và MyBatis gán chúng vào đâu?
+> Given the application's exact SQL, schema, driver version, and execution mode, which columns does JDBC return and where does MyBatis assign them?
 
-Có thể ghi nhận thông tin môi trường từ JDBC metadata trong công cụ chẩn đoán:
+You can record environment details from JDBC metadata in diagnostic tools:
 
 ```java
 DatabaseMetaData metadata = connection.getMetaData();
@@ -421,19 +421,19 @@ System.out.println(metadata.getDriverVersion());
 System.out.println(metadata.supportsGetGeneratedKeys());
 ```
 
-`supportsGetGeneratedKeys()` giúp biết driver khai báo hỗ trợ tổng quát hay không. Giá trị `true` không tự chứng minh mọi cú pháp SQL, danh sách cột hoặc chế độ batch đều được hỗ trợ đúng theo mong đợi. Vẫn cần kiểm tra ca sử dụng cụ thể.
+`supportsGetGeneratedKeys()` shows whether the driver declares general support. A `true` value does not by itself prove that every SQL syntax, column list, or batch mode works as expected. Specific use cases still need testing.
 
-### Tên cột, chữ hoa và dấu nháy
+### Column Names, Case Sensitivity, and Quotes
 
-Nếu schema dùng tên cột bình thường như `customer_id`, hãy bắt đầu bằng tên cột thật đó. Nếu schema dùng định danh có dấu nháy và phân biệt chữ hoa/thường, hãy giữ đúng tên và kiểm tra quy tắc driver.
+If the schema uses ordinary column names such as `customer_id`, start with that exact column name. If the schema uses quoted, case-sensitive identifiers, preserve the exact name and verify driver rules.
 
-Không coi `keyColumn` là một mảnh SQL tự do. Giá trị như `customer_id AS id`, `MAX(customer_id)` hoặc đường dẫn Java không phải cách khai báo tên cột nhận khóa thông thường.
+Do not treat `keyColumn` as a free-form SQL fragment. Values like `customer_id AS id`, `MAX(customer_id)`, or a Java path are not valid standard key-column declarations.
 
-Cũng không mặc định thêm tên bảng hay schema vào `keyColumn`. Phần này được gửi tới API JDBC nhận tên cột; cách dùng tên có định danh đầy đủ phải dựa trên hỗ trợ thực tế của driver.
+Also do not prepend a table or schema name to `keyColumn` by default. This value is passed to a JDBC API expecting column names; any use of qualified names depends on actual driver support.
 
-## 9. Nhận nhiều cột sinh: cần giữ đúng cặp và thứ tự
+## 9. Retrieving Multiple Generated Columns: Preserve Pairing and Order
 
-MyBatis cho phép khai báo nhiều thuộc tính và nhiều cột bằng danh sách phân cách dấu phẩy:
+MyBatis allows declaring multiple properties and multiple columns as comma-separated lists:
 
 ```xml
 <insert id="insertWithGeneratedValues"
@@ -445,29 +445,29 @@ MyBatis cho phép khai báo nhiều thuộc tính và nhiều cột bằng danh 
 </insert>
 ```
 
-Đây là ví dụ cấu hình, giả định:
+This is a configuration example assuming:
 
-- Schema có `customer_id` và `external_code` được sinh theo cơ chế phù hợp.
-- POJO có hai thuộc tính ghi được là `id` và `externalCode`.
-- Driver hỗ trợ trả cả hai cột theo yêu cầu.
-- Kết quả driver trả có thứ tự cột tương ứng với các thuộc tính cần gán.
+- The schema generates `customer_id` and `external_code` via appropriate mechanisms.
+- The POJO has two writable properties, `id` and `externalCode`.
+- The driver supports returning both columns as requested.
+- The result returned by the driver orders the columns to match the target properties.
 
-Cặp mong đợi:
+Expected pairing:
 
-| Vị trí | Cột được yêu cầu | Thuộc tính nhận |
+| Position | Requested Column | Receiving Property |
 | --- | --- | --- |
 | 1 | `customer_id` | `id` |
 | 2 | `external_code` | `externalCode` |
 
-Với bộ nhận khóa JDBC thông thường, MyBatis đọc các cột của generated keys theo vị trí để gán vào các `keyProperty`. Không nên giả định nó sẽ dùng tên từng thuộc tính để tự sắp xếp lại một tập cột bị đảo thứ tự.
+With the standard JDBC key retriever, MyBatis reads generated-keys columns positionally to assign into `keyProperty`. Do not assume it will use individual property names to reorder a scrambled column set.
 
-Nếu đảo `keyProperty` nhưng giữ `keyColumn`, bạn có thể nhận lỗi chuyển kiểu hoặc dữ liệu sai. Nếu cấu hình hai thuộc tính nhưng driver chỉ trả một cột, việc gán cũng không thể thực hiện đúng theo mong muốn.
+If you swap `keyProperty` while keeping `keyColumn`, you may get a type-conversion error or wrong data. If you configure two properties while the driver only returns one column, assignment cannot succeed as intended either.
 
-Chỉ khai báo những giá trị mà ứng dụng thực sự cần và driver đã được kiểm chứng hỗ trợ. Khi cần một đối tượng chứa nhiều giá trị mặc định hoặc dữ liệu do trigger cập nhật, truy vấn lại theo khóa hoặc dùng một cơ chế trả kết quả phù hợp với hệ quản trị có thể rõ ràng hơn.
+Only declare values the application genuinely needs and the driver is verified to support. When needing an object populated with many default or trigger-updated values, re-querying by key or using a DBMS-appropriate result-returning mechanism may be clearer.
 
-## 10. Nhiều dòng, batch và giới hạn của `keyColumn`
+## 10. Multi-Row Inserts, Batching, and the Limits of `keyColumn`
 
-### 10.1. Một câu `INSERT` nhiều dòng
+### 10.1. A Single Multi-Row `INSERT`
 
 ```java
 int insertMany(@Param("customers") List<Customer> customers);
@@ -486,19 +486,19 @@ int insertMany(@Param("customers") List<Customer> customers);
 </insert>
 ```
 
-`keyColumn` vẫn chỉ tên cột cần nhận. Nó không bảo đảm driver sẽ trả đủ một khóa cho mỗi phần tử trong danh sách, cũng không tự sửa thứ tự các hàng khóa.
+`keyColumn` still only specifies the column name to retrieve. It does not guarantee the driver will return one key for every element in the list, nor does it fix key-row ordering.
 
-Cần kiểm tra:
+You must verify:
 
-- Có khóa cho mọi dòng được thêm hay không.
-- Khóa thứ nhất gắn với khách hàng thứ nhất và tương tự cho các dòng sau hay không.
-- Cấu hình driver có thay đổi hành vi khi tối ưu các câu ghi nhiều dòng hay không.
+- Whether keys are present for all inserted rows.
+- Whether the first key maps to the first customer and likewise for subsequent rows.
+- Whether driver settings change behavior when optimizing multi-row writes.
 
-Danh sách rỗng cần được xử lý trước khi gọi statement để tránh SQL không có nhóm `VALUES`.
+Empty lists must be handled before calling the statement to avoid SQL with no `VALUES` groups.
 
 ### 10.2. `ExecutorType.BATCH`
 
-Khi dùng batch, các lời gọi Mapper có thể mới xếp statement vào hàng đợi. Chỉ sau khi batch thực thi, chẳng hạn tại `flushStatements()`, MyBatis mới có các kết quả do JDBC trả để xử lý khóa.
+When using batching, Mapper calls may only queue statements. Only after the batch executes—such as at `flushStatements()`—does MyBatis receive the JDBC results to process keys.
 
 ```java
 for (Customer customer : customers) {
@@ -509,39 +509,39 @@ session.flushStatements();
 
 for (Customer customer : customers) {
     if (customer.getId() == null) {
-        throw new IllegalStateException("Chưa nhận đủ khóa sau batch");
+        throw new IllegalStateException("Not all keys received after batch");
     }
 }
 ```
 
-Đoạn trên minh họa phần lõi của một phiên batch; vòng đời phiên, rollback và commit phải được quản lý đầy đủ bên ngoài.
+The snippet above illustrates the core of a batch session; session lifecycle, rollback, and commit must be fully managed around it.
 
-Thêm `keyColumn` không làm ID xuất hiện ngay sau mỗi lời gọi nếu statement chưa chạy. Nó cũng không biến giá trị trả về của phương thức Mapper trong batch thành số dòng thực tế tại thời điểm xếp hàng.
+Adding `keyColumn` does not make the ID appear immediately after each call if the statement has not run yet. Nor does it turn the Mapper method's return value in batch mode into the actual row count at queueing time.
 
-Không suy ra các khóa còn lại bằng cách lấy khóa đầu tiên cộng thêm chỉ số. Đó là giả định không được bảo đảm bởi việc khai báo `keyColumn`.
+Do not deduce the remaining keys by taking the first key and adding an index. That is an assumption not guaranteed by declaring `keyColumn`.
 
-## 11. Cách chẩn đoán khi nhận khóa sai hoặc không nhận được khóa
+## 11. Diagnosing Incorrect or Missing Keys
 
-### 11.1. Trước hết xác định lỗi ở nguồn hay ở đích
+### 11.1. First Determine Whether the Error Is at the Source or Target
 
-Nguồn là kết quả generated keys của JDBC. Đích là đối tượng và thuộc tính mà MyBatis phải cập nhật.
+The source is JDBC's generated-keys result. The target is the object and property MyBatis must update.
 
 ```text
-Không có khóa hoặc sai cột từ JDBC
-    -> kiểm tra SQL, schema, driver, keyColumn
+Missing key or wrong column from JDBC
+    -> check SQL, schema, driver, keyColumn
 
-Có đúng khóa nhưng không gán đúng đối tượng Java
-    -> kiểm tra keyProperty, @Param, kiểu thuộc tính, khả năng ghi
+Right key present but not assigned to the right Java object
+    -> check keyProperty, @Param, property type, writability
 
-Khóa chỉ xuất hiện muộn
-    -> kiểm tra batch và thời điểm flush
+Key only appears late
+    -> check batching and flush timing
 ```
 
-Ví dụ, lỗi chuyển chuỗi email thành `Long` sau `INSERT` có thể gợi ý rằng cột đầu tiên của generated keys không phải cột khóa mong muốn. Trong khi đó, lỗi không tìm thấy setter `customerId` thường dẫn tới việc kiểm tra tên thuộc tính Java trước.
+For example, an error converting an email string into `Long` after `INSERT` suggests the first column of generated keys is not the expected key column. Meanwhile, an error reporting a missing `customerId` setter usually points directly to checking Java property names first.
 
-### 11.2. Kiểm tra trực tiếp bằng JDBC khi cần cô lập vấn đề
+### 11.2. Direct JDBC Check When Isolating an Issue
 
-Nếu chưa rõ driver trả gì, có thể tạo một kiểm thử tích hợp nhỏ, dùng đúng DataSource và câu SQL của ứng dụng:
+If it is unclear what the driver returns, write a small integration test using the application's exact DataSource and SQL:
 
 ```java
 String sql = """
@@ -556,7 +556,7 @@ try (Connection connection = dataSource.getConnection()) {
         try (PreparedStatement statement = connection.prepareStatement(
                 sql, new String[] { "customer_id" })) {
             statement.setString(1, "jdbc-check@example.com");
-            statement.setString(2, "Kiểm tra JDBC");
+            statement.setString(2, "JDBC Check");
             statement.executeUpdate();
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -570,15 +570,15 @@ try (Connection connection = dataSource.getConnection()) {
                 }
 
                 if (!keys.next()) {
-                    throw new IllegalStateException("Driver không trả khóa");
+                    throw new IllegalStateException("Driver returned no keys");
                 }
 
                 long generatedId = keys.getLong(1);
                 if (keys.wasNull()) {
-                    throw new IllegalStateException("Khóa JDBC là NULL");
+                    throw new IllegalStateException("JDBC key is NULL");
                 }
 
-                System.out.println("Khóa JDBC: " + generatedId);
+                System.out.println("JDBC key: " + generatedId);
             }
         }
     } finally {
@@ -587,29 +587,29 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Ví dụ cần các lớp trong `java.sql` và một DataSource đã được cấu hình. Nó dùng rollback để giữ đây là phép thử hành vi, nhưng cơ chế sinh khóa của cơ sở dữ liệu vẫn có thể đã tiêu thụ một giá trị ID.
+The example requires classes from `java.sql` and a configured DataSource. It uses rollback to keep this a behavioral probe, though the database's key-generation mechanism may still consume an ID value.
 
-Có thể so sánh phép thử dùng danh sách tên cột với phép thử dùng `Statement.RETURN_GENERATED_KEYS`, bằng hai lần chạy độc lập và dữ liệu đầu vào phù hợp. Kết quả so sánh cho biết `keyColumn` có thay đổi tập cột được trả ở môi trường đó hay không.
+You can compare the column-name array probe against a probe using `Statement.RETURN_GENERATED_KEYS`, in two independent runs with appropriate input data. Comparing results reveals whether `keyColumn` alters the returned column set in that environment.
 
-Không đưa kiểm tra JDBC thủ công này vào luồng nghiệp vụ song song với Mapper. Mục đích của nó là cô lập hành vi driver trong quá trình chẩn đoán.
+Do not put this manual JDBC probe into business flows alongside the Mapper. Its purpose is isolating driver behavior during diagnosis.
 
-### 11.3. Bảng lỗi thường gặp
+### 11.3. Common Errors Table
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Chèn thành công nhưng ID là `null` | `useGeneratedKeys`, `keyProperty`, hỗ trợ driver, thời điểm flush |
-| Gán vào ID gây lỗi chuyển kiểu từ một cột khác | Tập cột generated keys, `keyColumn`, thứ tự cột |
-| Driver báo tên cột không hợp lệ | Tên cột thực, quy tắc định danh, hỗ trợ overload theo tên cột |
-| Một tham số có tên nhưng báo không xác định được nơi gán khóa | Tiền tố trong `keyProperty`, chẳng hạn `customer.id` |
-| Khóa có giá trị nhưng trỏ tới sai dòng | Thứ tự cột/hàng trả về, kiểu tham số, cấu hình nhiều cột hoặc batch |
-| Chỉ lỗi sau khi đổi driver hoặc hệ quản trị | Hành vi generated keys đã thay đổi; cần chạy lại kiểm thử tích hợp |
-| ID đã có nhưng truy vấn sau đó không thấy dòng | Giao dịch, rollback, nguồn đọc dữ liệu; không mặc định là lỗi `keyColumn` |
+| Insert succeeds but ID is `null` | `useGeneratedKeys`, `keyProperty`, driver support, flush timing |
+| Assigning ID causes type-conversion error from another column | Generated-keys column set, `keyColumn`, column order |
+| Driver reports invalid column name | Actual column name, identifier quoting rules, support for column-name overload |
+| Named parameter reports inability to locate key target | Prefix in `keyProperty`, such as `customer.id` |
+| Key has a value but points to the wrong row | Order of returned columns/rows, parameter types, multi-column or batch configuration |
+| Fails only after switching driver or DBMS | Generated-keys behavior changed; re-run integration tests |
+| ID exists but subsequent query finds no row | Transaction, rollback, data-reading source; do not assume a `keyColumn` bug |
 
-## 12. Giao dịch và Spring Boot không thay đổi tên cột khóa
+## 12. Transactions and Spring Boot Do Not Change Key Column Names
 
-Trong ứng dụng Spring Boot tích hợp MyBatis, cùng một cấu hình `keyColumn` vẫn được khai báo ở statement XML hoặc `@Options`. Việc Spring quản lý DataSource và giao dịch không tự suy ra tên cột khóa từ entity.
+In a Spring Boot application integrated with MyBatis, the same `keyColumn` configuration is still declared in the XML statement or `@Options`. Spring managing the DataSource and transactions does not infer the key column name from entities.
 
-Lớp service có thể đọc ID sau khi gọi Mapper trong chế độ thông thường:
+The service layer can read the ID after calling the Mapper in standard execution mode:
 
 ```java
 @Transactional
@@ -618,58 +618,58 @@ public Long createCustomer(String email, String displayName) {
     customerMapper.insert(customer);
 
     if (customer.getId() == null) {
-        throw new IllegalStateException("Không có ID sau INSERT");
+        throw new IllegalStateException("Missing ID after INSERT");
     }
     return customer.getId();
 }
 ```
 
-Ví dụ giả định service được Spring quản lý, phương thức được gọi qua cơ chế giao dịch của Spring và Mapper dùng đúng DataSource tham gia giao dịch.
+The example assumes the service is Spring-managed, the method is called through Spring's transaction mechanism, and the Mapper uses the DataSource participating in the transaction.
 
-Cần giữ hai ý riêng biệt:
+Keep two ideas separate:
 
-- `keyColumn` chọn cột để nhận giá trị sinh.
-- Giao dịch quyết định thay đổi dữ liệu có được commit hay bị rollback.
+- `keyColumn` selects the column to retrieve the generated value.
+- The transaction determines whether data changes commit or roll back.
 
-Rollback không tự xóa ID đã được gán trên đối tượng Java. Vì vậy, `id != null` không phải bằng chứng dữ liệu đã được commit.
+Rollback does not clear an ID already assigned onto the Java object. Thus, `id != null` is not proof that data was committed.
 
-Ngoài ra, cache truy vấn không tham gia chọn cột khóa cho `getGeneratedKeys()`. Thay đổi cấu hình cache không phải cách sửa một `keyColumn` sai. Nếu ứng dụng dùng kiểu khóa Java đặc biệt, `TypeHandler` có thể cần để chuyển giá trị, nhưng vẫn phải nhận đúng cột từ JDBC trước.
+Additionally, query caching plays no part in selecting the key column for `getGeneratedKeys()`. Changing cache configuration is not a fix for a wrong `keyColumn`. If the application uses a custom Java key type, a `TypeHandler` may be needed to convert the value, yet the right column must still be received from JDBC first.
 
-## 13. Khi `keyColumn` chưa phải giải pháp phù hợp
+## 13. When `keyColumn` Is Not the Right Solution
 
-Có những nhu cầu vượt khỏi mục đích chọn cột generated keys:
+Some needs go beyond selecting a generated-keys column:
 
-| Nhu cầu | Hướng xem xét |
+| Need | Approach to Consider |
 | --- | --- |
-| Lấy sequence trước khi ghi và dùng khóa ấy trong `INSERT` | Một chiến lược lấy khóa trước, chẳng hạn `selectKey` phù hợp hệ quản trị |
-| Nhận cả bản ghi với nhiều giá trị do trigger/default tạo | Truy vấn lại theo khóa hoặc ánh xạ kết quả của cú pháp trả dữ liệu phù hợp |
-| Driver không hỗ trợ generated keys cho câu SQL đang dùng | Cách lấy khóa khác được hệ quản trị và phiên bản MyBatis hỗ trợ |
-| ID do ứng dụng tạo trước | Truyền ID trong SQL; không yêu cầu cơ sở dữ liệu sinh lại nếu thiết kế không cần |
-| Lệnh upsert có thể chèn hoặc cập nhật | Xác định rõ kết quả của từng nhánh và kiểm thử cơ chế trả khóa riêng |
+| Fetching a sequence before writing and using that key in `INSERT` | A pre-insert key strategy, such as `selectKey` appropriate for the DBMS |
+| Receiving the entire record with multiple trigger/default-generated values | Re-query by key or map results from an appropriate returning-data syntax |
+| Driver does not support generated keys for the SQL used | Another key-retrieval method supported by the DBMS and MyBatis version |
+| Application pre-generates the ID | Pass the ID in SQL; do not ask the database to regenerate it if the design does not require it |
+| Upsert statement that may insert or update | Clarify the outcome of each branch and test the key-return mechanism separately |
 
-Không cấu hình đồng thời nhiều cơ chế rồi hy vọng MyBatis tự phối hợp theo ý định nghiệp vụ. Đặc biệt, đừng thêm `selectKey` như một cách dự phòng ngầm cho generated keys trên cùng statement.
+Do not configure multiple mechanisms simultaneously and hope MyBatis coordinates them according to business intent. In particular, do not add `selectKey` as an implicit fallback for generated keys on the same statement.
 
-Không dùng `SELECT MAX(customer_id)` để tìm khóa của dòng vừa chèn. Trong môi trường có nhiều kết nối, giá trị lớn nhất có thể thuộc một yêu cầu khác. Đây không phải cách thay thế an toàn cho driver chưa trả đúng khóa.
+Do not use `SELECT MAX(customer_id)` to find the key of the newly inserted row. In environments with multiple connections, the maximum value may belong to another request. This is not a safe substitute when a driver does not return keys properly.
 
-## 14. Kiểm thử giúp phát hiện phụ thuộc vào driver
+## 14. Tests Help Uncover Driver Dependencies
 
-Bộ kiểm thử cho chức năng nhận khóa nên dùng đúng hệ quản trị đích ở những ca quan trọng. Một cơ sở dữ liệu thay thế trong bộ nhớ có thể có hành vi trả khóa khác môi trường triển khai.
+A test suite for key retrieval should run against the actual target DBMS for critical cases. An in-memory substitute database may behave differently when returning keys than the deployment environment.
 
-Các xác nhận có ích:
+Useful assertions:
 
-1. Trước khi thêm, `customer.id` chưa có giá trị.
-2. Sau lệnh ghi đã thực thi, ID được gán đúng kiểu.
-3. Dùng ID ấy đọc lại được đúng email vừa chèn.
-4. Cột khóa không đứng đầu bảng vẫn được nhận đúng khi có `keyColumn`.
-5. Với `@Param`, ID được gán vào đúng đối tượng lồng bên trong tham số.
-6. Nếu dùng nhiều dòng hoặc batch, từng đối tượng nhận đúng khóa của mình.
+1. Before inserting, `customer.id` has no value.
+2. After the write statement executes, the ID is assigned with the right type.
+3. Using that ID reads back the exact email inserted.
+4. A key column that is not first in the table is still received accurately with `keyColumn`.
+5. With `@Param`, the ID is assigned to the right object nested inside the parameter.
+6. When using multi-row inserts or batching, each object receives its own key.
 
-Phần kiểm tra minh họa với JUnit:
+Illustrative JUnit test:
 
 ```java
 Customer customer = new Customer(
     "key-column-test@example.com",
-    "Kiểm thử keyColumn"
+    "keyColumn Test"
 );
 
 assertNull(customer.getId());
@@ -685,29 +685,29 @@ assertEquals(customer.getEmail(), persisted.getEmail());
 assertEquals(customer.getDisplayName(), persisted.getDisplayName());
 ```
 
-Đoạn này cần fixture cơ sở dữ liệu, Mapper đã đăng ký và vòng đời giao dịch của kiểm thử. Không cần khẳng định ID bằng `1` hoặc liên tiếp với lần thêm trước: tính liên tục của ID không phải điều `keyColumn` bảo đảm.
+This snippet requires database fixtures, a registered Mapper, and the test's transaction lifecycle. There is no need to assert the ID equals `1` or is sequential with the prior insert: ID contiguity is not something `keyColumn` guarantees.
 
-Khi nâng cấp driver, hãy giữ ca cột khóa không nằm đầu bảng và ca nhiều dòng nếu dự án sử dụng. Chúng có thể phát hiện những giả định mà một kiểm thử chỉ chèn vào bảng có ID ở cột đầu tiên sẽ bỏ sót.
+When upgrading drivers, retain the non-first key column case and multi-row case if your project uses them. They catch assumptions that a test inserting only into tables with ID as the first column would miss.
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-Dùng bảng `customer_record` với `email` được khai báo trước `customer_id`:
+Use the `customer_record` table with `email` declared before `customer_id`:
 
-1. Viết Mapper nhận khóa vào thuộc tính `Customer.id`.
-2. Khai báo rõ `keyColumn="customer_id"` và `keyProperty="id"`.
-3. Chèn một khách hàng rồi truy vấn lại theo ID để đối chiếu email.
-4. Đổi phương thức sang tham số `@Param("customer")`, giữ nguyên tên cột và sửa đường dẫn nhận khóa.
-5. Quan sát metadata của generated keys bằng một phép thử JDBC nếu cần hiểu driver trả gì.
-6. Nếu hệ quản trị cho phép, so sánh cấu hình có và không có `keyColumn`; mô tả kết quả thực tế thay vì giả định hai môi trường sẽ giống nhau.
+1. Write a Mapper that receives the key into `Customer.id`.
+2. Explicitly declare `keyColumn="customer_id"` and `keyProperty="id"`.
+3. Insert a customer, then re-query by ID to verify the email.
+4. Change the method to `@Param("customer")`, keep the column name unchanged, and update the key-receiving path.
+5. Inspect generated-keys metadata with a JDBC probe if needed to understand what the driver returns.
+6. If the DBMS allows, compare configurations with and without `keyColumn`; describe actual results instead of assuming two environments behave alike.
 
-Bạn đã hiểu nội dung khi giải thích được vì sao `keyProperty="customer.id"` có thể đúng nhưng `keyColumn="customer.id"` lại không mô tả cùng một thứ, và vì sao việc đặt khóa ở đầu bảng không nên trở thành một yêu cầu ngầm của Mapper.
+You understand the material when you can explain why `keyProperty="customer.id"` can be right while `keyColumn="customer.id"` does not describe the same thing, and why placing the key column first in a table should never become an implicit Mapper requirement.
 
-## 16. Các điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- `keyColumn` chỉ tên cột cơ sở dữ liệu cần yêu cầu qua generated keys; `keyProperty` chỉ đích nhận trong Java.
-- Khi driver trả nhiều cột hoặc cần chỉ rõ cột khóa, `keyColumn` giúp loại bỏ sự phụ thuộc vào lựa chọn mặc định.
-- Cột khóa không đứng đầu bảng là một tình huống cần chú ý, đặc biệt với hành vi generated keys của PostgreSQL.
-- Việc gán nhiều giá trị cần giữ đúng thứ tự giữa các cột được trả và các thuộc tính nhận.
-- `keyColumn` không bảo đảm driver hỗ trợ mọi kiểu lệnh, nhiều dòng hoặc batch.
-- Kiểm tra bằng cách dùng ID vừa nhận để đọc lại đúng bản ghi có giá trị hơn chỉ kiểm tra ID khác `null`.
-- Khóa đã được gán vẫn cần được xem trong ngữ cảnh giao dịch; nó không tự chứng minh commit thành công.
+- `keyColumn` specifies the database column name to request via generated keys; `keyProperty` specifies the Java target.
+- When a driver returns multiple columns or requires explicit key-column identification, `keyColumn` removes reliance on default selection.
+- A key column not positioned first in a table warrants attention, especially with PostgreSQL generated-keys behavior.
+- Assigning multiple values requires preserving the exact order between returned columns and target properties.
+- `keyColumn` does not guarantee driver support for all statement types, multi-row inserts, or batching.
+- Verifying by using the received ID to read back the exact record is more valuable than only asserting the ID is non-`null`.
+- An assigned key must still be viewed in transaction context; it does not by itself prove commit succeeded.

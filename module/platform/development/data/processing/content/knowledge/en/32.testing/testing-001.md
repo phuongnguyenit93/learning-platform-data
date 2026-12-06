@@ -1,53 +1,53 @@
-# Kiểm thử độc lập từng phép biến đổi thuần túy
+# Independent Testing of Pure Transformations
 
-> **Chương: Kiểm thử — module `DATA_PROCESSING`.** Một pipeline dữ liệu thường đi qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Trong Java, nhiều bước có thể viết bằng Collections và Stream API. Bài này hướng dẫn tách **từng phép biến đổi thuần túy** thành hàm có đầu vào, đầu ra và hợp đồng rõ ràng để kiểm thử trực tiếp, nhanh và có thể lặp lại. Cách làm dùng được cho logic nghiệp vụ trong batch, streaming lẫn xử lý phân tán; phần tương tác với nguồn, state, cửa sổ thời gian, backpressure và sink còn cần những lớp kiểm thử bổ sung.
+> **Chapter: Testing — `DATA_PROCESSING` module.** A data pipeline typically goes through normalization, filtering, transformation, grouping, joining, and aggregation. In Java, many steps can be written with Collections and the Stream API. This lesson guides you on separating **each pure transformation** into a function with clear inputs, outputs, and contracts so it can be tested directly, quickly, and repeatably. This approach applies to business logic in batch, streaming, and distributed processing; interactions with sources, state, time windows, backpressure, and sinks still require additional testing layers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện một phép biến đổi thuần túy và tách nó khỏi thao tác đọc/ghi dữ liệu, thời gian hệ thống và trạng thái dùng chung.
-2. Viết **hợp đồng kiểm thử** cho các bước normalize, filter, map, group/aggregate và join: đầu vào, đầu ra, quy tắc dữ liệu lỗi, tính bất biến và thứ tự.
-3. Viết unit test bằng **JUnit 5** cho từng hàm Java, bao gồm trường hợp chuẩn, biên, bất hợp lệ, rỗng và tràn số.
-4. Kiểm chứng các tính chất như tính xác định (*determinism*), không sửa đầu vào, tính lặp lại của chuẩn hóa (*idempotence*) và tính bất biến theo thứ tự khi bài toán cho phép.
-5. Phân biệt unit test của hàm thuần túy với integration test của pipeline có I/O, checkpoint, trạng thái và nơi ghi kết quả.
+1. Identify a pure transformation and separate it from data read/write operations, system time, and shared state.
+2. Write **test contracts** for normalize, filter, map, group/aggregate, and join steps: inputs, outputs, invalid-data rules, invariants, and ordering.
+3. Write unit tests using **JUnit 5** for each Java function, including standard, boundary, invalid, empty, and overflow cases.
+4. Verify properties such as *determinism*, input immutability, normalization *idempotence*, and order invariance when the problem allows it.
+5. Distinguish unit tests of pure functions from integration tests of pipelines with I/O, checkpoints, state, and output sinks.
 
-## 2. Vì sao phải kiểm thử riêng từng phép biến đổi?
+## 2. Why Must Each Transformation Be Tested Separately?
 
-Xét pipeline tính doanh thu đơn hàng đã thanh toán:
+Consider a pipeline that calculates the revenue of paid orders:
 
 ```mermaid
 flowchart LR
-    A[(File / queue / DB)] --> B[Đọc và giải mã]
-    B --> C[Chuẩn hóa]
-    C --> D[Lọc bản ghi]
-    D --> E[Ghép thông tin khách hàng]
-    E --> F[Gom nhóm và tổng hợp]
+    A[(File / queue / DB)] --> B[Read and decode]
+    B --> C[Normalize]
+    C --> D[Filter records]
+    D --> E[Join customer info]
+    E --> F[Group and aggregate]
     F --> G[(Sink)]
     classDef pure fill:#E8F4E9,stroke:#357B40,color:#173B21;
     class C,D,E,F pure;
 ```
 
-Trong sơ đồ, các bước giữa pipeline có thể thiết kế thành hàm thuần túy, còn đọc nguồn và ghi sink là các thao tác có tác dụng bên ngoài (*side effect*). Nếu một bài kiểm thử duy nhất đọc file thật, kết nối DB rồi so sánh doanh thu cuối cùng, khi sai kết quả rất khó biết lỗi nằm ở việc chuẩn hóa, lọc, join hay tổng hợp. Với các hàm nhỏ độc lập, ta xác định lỗi ngay tại quy tắc vi phạm.
+In the diagram, the middle pipeline steps can be designed as pure functions, whereas reading from the source and writing to the sink are operations with *side effects*. If a single test reads a real file, connects to a DB, and then compares the final revenue, when the result is wrong it is very hard to know whether the bug is in normalization, filtering, joining, or aggregation. With small, independent functions, we pinpoint the bug directly at the violated rule.
 
-**Hàm thuần túy** có hai tính chất cơ bản:
+A **pure function** has two fundamental properties:
 
-- Với cùng đầu vào và cùng quy tắc, hàm luôn cho cùng kết quả hoặc cùng ngoại lệ đã định nghĩa. Nó không phụ thuộc đồng hồ hiện tại, trạng thái biến toàn cục, biến môi trường, dữ liệu DB thay đổi hay nguồn ngẫu nhiên không được truyền vào.
-- Hàm không tạo thay đổi quan sát được ở bên ngoài: không ghi DB/file, không phát thông điệp, không sửa collection/đối tượng do người gọi sở hữu và không thay đổi state dùng chung.
+- Given the same inputs and the same rules, the function always produces the same result or the same defined exception. It does not depend on the current clock, global variable state, environment variables, changing DB data, or an unpassed random source.
+- The function creates no observable external changes: it does not write to a DB/file, does not emit messages, does not mutate collections/objects owned by the caller, and does not modify shared state.
 
 ```java
 final class TransformExamples {
-    // Thuần túy: giá trị được quyết định bởi tham số.
+    // Pure: the value is determined by its parameters.
     static long addCents(long a, long b) {
         return Math.addExact(a, b);
     }
 
-    // Không thuần túy: kết quả thay đổi theo đồng hồ máy.
+    // Impure: the result changes with the machine clock.
     static boolean isLate(java.time.Instant eventTime) {
         return eventTime.isBefore(java.time.Instant.now());
     }
 
-    // Tách dependency thành đối số; dễ test tại mốc thời gian cố định.
+    // Extract the dependency into an argument; easy to test at a fixed timestamp.
     static boolean isLate(java.time.Instant eventTime,
                           java.time.Instant deadline) {
         return eventTime.isBefore(deadline);
@@ -55,34 +55,34 @@ final class TransformExamples {
 }
 ```
 
-Không phải mọi phép biến đổi dùng Stream API tự động thuần túy. Ví dụ, `stream.peek(x -> externalList.add(x))` làm thay đổi collection bên ngoài; `map(x -> repository.findById(x.id()))` gọi I/O; `parallelStream()` với một `HashMap` chia sẻ chưa đồng bộ có thể làm kết quả không xác định. Ngược lại, một vòng `for` tạo collection mới, không sửa input và chỉ phụ thuộc đối số vẫn có thể thuần túy.
+Not every transformation using the Stream API is automatically pure. For example, `stream.peek(x -> externalList.add(x))` mutates an external collection; `map(x -> repository.findById(x.id()))` performs I/O; `parallelStream()` with an unsynchronized shared `HashMap` can make results non-deterministic. Conversely, a `for` loop that creates a new collection, does not mutate the input, and depends only on its arguments can still be pure.
 
-## 3. Xác định hợp đồng trước khi viết test
+## 3. Defining the Contract Before Writing Tests
 
-Hợp đồng biến một mô tả mơ hồ như “chuẩn hóa đơn hàng” thành các điều có thể chứng minh đúng hoặc sai:
+A contract turns a vague description like “normalize orders” into statements that can be proven true or false:
 
-| Bước | Ví dụ hợp đồng | Điều cần kiểm thử riêng |
+| Step | Contract Example | What Needs Separate Testing |
 | --- | --- | --- |
-| Chuẩn hóa (*normalize/map*) | `" acme " → "ACME"` với mã khách hàng không phân biệt chữ hoa/thường | `null`, chuỗi trống, Unicode, `Locale`, dữ liệu tiền, không sửa đối tượng gốc |
-| Lọc (*filter*) | Chỉ chọn đơn `PAID` có số tiền dương | Giá trị bằng 0, trạng thái chưa thanh toán, âm, giá trị tại ranh giới |
-| Gom nhóm (*group*) | Cùng khóa khách hàng có một nhóm | Khóa đã chuẩn hóa, nhóm rỗng, thứ tự đầu vào, số lượng nhóm |
-| Tổng hợp (*aggregate*) | Cộng số tiền theo từng khách hàng bằng đơn vị cent | Giá trị chính xác, tràn `long`, đảo thứ tự, dữ liệu trùng |
-| Join | Ghép đơn hàng với hồ sơ khách hàng theo khóa | Có khớp/không khớp, khóa trùng phía bảng tra cứu, `inner` hay `left` join |
-| Cửa sổ (*window*) | Xác định cửa sổ từ `eventTime`, timezone và độ dài được truyền vào | Sát biên, lệch múi giờ, thứ tự sự kiện, thời gian đến muộn |
+| Normalization (*normalize/map*) | `" acme " → "ACME"` for case-insensitive customer codes | `null`, blank strings, Unicode, `Locale`, monetary data, not mutating the original object |
+| Filtering (*filter*) | Select only `PAID` orders with a positive amount | Zero value, unpaid statuses, negative amounts, values at the boundary |
+| Grouping (*group*) | Same customer key forms one group | Normalized keys, empty groups, input ordering, group count |
+| Aggregation (*aggregate*) | Sum amounts per customer in cents | Exact values, `long` overflow, reversed ordering, duplicate data |
+| Join | Join orders with customer profiles by key | Match/no match, duplicate keys on lookup side, `inner` vs. `left` join |
+| Window (*window*) | Determine the window from passed-in `eventTime`, timezone, and duration | Near boundaries, timezone offsets, event ordering, late arrival time |
 
-Trước khi viết ví dụ, thống nhất các quy tắc nghiệp vụ sau:
+Before writing the example, agree on the following business rules:
 
-1. `eventId` **phân biệt** chữ hoa và thường; chỉ loại khoảng trắng đầu/cuối. Không tự ý viết hoa hoặc thay đổi định danh nguồn.
-2. `customerId` **không phân biệt** chữ hoa và thường theo hợp đồng minh họa; được `strip()` và viết hoa bằng `Locale.ROOT`.
-3. Tiền đầu vào là chuỗi thập phân **không âm**, không có dấu phân tách hàng nghìn, tối đa hai chữ số sau dấu chấm; chuyển sang `long` đơn vị **cent** mà không làm tròn ngầm.
-4. Bản ghi không hợp lệ được trả về `Optional.empty()`; đây là lựa chọn đơn giản cho bài học. Trong production thường cần kiểu kết quả có lý do lỗi và nhánh cách ly, không âm thầm đánh mất sự kiện.
-5. Chỉ trạng thái `PAID` với số tiền `> 0` tham gia tổng hợp. Hàm tổng hợp giả định input đã chuẩn hóa và **chưa** giải quyết chống trùng `eventId`.
+1. `eventId` is **case-sensitive**; only leading/trailing whitespace is stripped. Do not arbitrarily uppercase or alter source identifiers.
+2. `customerId` is **case-insensitive** per the illustrative contract; it is `strip()`ped and uppercased using `Locale.ROOT`.
+3. Input money is a **non-negative** decimal string with no thousands separators and at most two digits after the decimal point; converted to `long` in **cents** without implicit rounding.
+4. Invalid records return `Optional.empty()`; this is a simple choice for the lesson. In production, a result type with an error reason and a quarantine branch is usually needed instead of silently dropping events.
+5. Only status `PAID` with amount `> 0` participates in aggregation. The aggregation function assumes the input is already normalized and does **not** yet handle `eventId` deduplication.
 
-Định nghĩa rõ những điều này giúp test kiểm tra nghiệp vụ thay vì cố bám theo từng dòng code. Chẳng hạn, nếu `eventId = "a1"` và `"A1"` là hai ID khác nhau, unit test phải bảo vệ sự khác biệt đó.
+Defining these clearly helps tests verify business rules rather than clinging to every line of code. For instance, if `eventId = "a1"` and `"A1"` are two different IDs, unit tests must protect that distinction.
 
-## 4. Ví dụ code Java 17: các phép biến đổi độc lập
+## 4. Java 17 Code Example: Independent Transformations
 
-Tạo file `src/main/java/example/processing/OrderTransforms.java`. Các hàm không truy cập DB, đồng hồ, file hay state dùng chung. Đầu vào là record bất biến; hàm tổng hợp tạo map mới và trả về dạng không cho sửa đổi.
+Create `src/main/java/example/processing/OrderTransforms.java`. The functions do not access any DB, clock, file, or shared state. Inputs are immutable records; the aggregation function creates a new map and returns it as unmodifiable.
 
 ```java
 package example.processing;
@@ -108,12 +108,12 @@ public final class OrderTransforms {
 
     public record EnrichedOrder(Order order, String customerTier) {}
 
-    // Hợp đồng: customerId không phân biệt hoa/thường; null là chuỗi rỗng.
+    // Contract: customerId is case-insensitive; null becomes an empty string.
     public static String canonicalCustomerId(String raw) {
         return raw == null ? "" : raw.strip().toUpperCase(Locale.ROOT);
     }
 
-    // Biến dữ liệu thô thành dữ liệu đã chuẩn hóa, không sửa RawOrder.
+    // Converts raw data to normalized data without mutating RawOrder.
     public static Optional<Order> normalize(RawOrder raw) {
         Objects.requireNonNull(raw, "raw");
 
@@ -129,7 +129,7 @@ public final class OrderTransforms {
         }
 
         String amount = raw.amount().strip();
-        // Ví dụ chấp nhận 12, 12.3, 12.30; từ chối 12,30, -1 và 1e3.
+        // Example accepts 12, 12.3, 12.30; rejects 12,30, -1, and 1e3.
         if (!amount.matches("[0-9]+(?:\\.[0-9]{1,2})?")) {
             return Optional.empty();
         }
@@ -143,13 +143,13 @@ public final class OrderTransforms {
         }
     }
 
-    // Predicate thuần túy, test được mà không cần khởi động pipeline.
+    // Pure predicate, testable without starting the pipeline.
     public static boolean isPaidPositive(Order order) {
         Objects.requireNonNull(order, "order");
         return "PAID".equals(order.status()) && order.amountCents() > 0;
     }
 
-    // Inner join với bảng tra cứu đã truyền vào, không truy vấn DB.
+    // Inner join with a passed-in lookup table, without querying a DB.
     public static Optional<EnrichedOrder> innerJoinCustomer(
             Order order, Map<String, String> tierByCustomer) {
         Objects.requireNonNull(order, "order");
@@ -159,8 +159,8 @@ public final class OrderTransforms {
                 : Optional.of(new EnrichedOrder(order, tier));
     }
 
-    // Tổng hợp theo customerId; cần input đã normalize, không chứa null.
-    // Math.addExact giúp fail rõ ràng nếu tràn số nguyên.
+    // Aggregates by customerId; requires normalized input with no nulls.
+    // Math.addExact makes integer overflow fail explicitly.
     public static Map<String, Long> paidTotalByCustomer(List<Order> orders) {
         Objects.requireNonNull(orders, "orders");
         Map<String, Long> result = orders.stream()
@@ -175,13 +175,13 @@ public final class OrderTransforms {
 }
 ```
 
-Với Java, `record` cung cấp so sánh theo giá trị (`equals/hashCode`) phù hợp để kiểm tra DTO. `TreeMap` giúp thứ tự duyệt kết quả ổn định theo khóa; bản thân bài toán tổng hợp không yêu cầu input phải có thứ tự. Phần cộng dùng `Math.addExact` để **phát hiện tràn số** thay vì cho ra kết quả sai im lặng. Nếu muốn hỗ trợ miền giá trị lớn hơn `long`, cần đổi hợp đồng sang `BigInteger`/`BigDecimal` tương ứng.
+In Java, `record` provides value-based equality (`equals/hashCode`), suitable for checking DTOs. `TreeMap` keeps the result iteration order deterministic by key; the aggregation problem itself does not require the input to be ordered. The summation uses `Math.addExact` to **detect integer overflow** instead of silently producing a wrong result. If a range larger than `long` needs to be supported, the contract must be changed to `BigInteger`/`BigDecimal` accordingly.
 
-Đối với `innerJoinCustomer`, việc không tìm được khách hàng trả `Optional.empty()` là **quy tắc inner join**. Với left join, phải thiết kế kiểu đầu ra biểu diễn thiếu dữ liệu và viết test khác. `Map` đầu vào được cung cấp sẵn thay vì gọi repository trong hàm; việc nạp, kiểm tra trùng khóa và cập nhật bảng tra cứu được kiểm tra ở lớp khác.
+For `innerJoinCustomer`, returning `Optional.empty()` when a customer is not found is the **inner join rule**. For a left join, an output type representing missing data must be designed and different tests written. The input `Map` is supplied upfront rather than calling a repository inside the function; loading, checking duplicate keys, and updating the lookup table are tested in another layer.
 
-## 5. Viết unit test cho từng hàm với JUnit 5
+## 5. Writing Unit Tests for Each Function with JUnit 5
 
-Tạo `src/test/java/example/processing/OrderTransformsTest.java` và dùng JUnit Jupiter (`org.junit.jupiter.api`). Ví dụ sau kiểm tra giá trị mong đợi, tình huống lỗi, không thay đổi input và những tính chất cơ bản của phép tổng hợp.
+Create `src/test/java/example/processing/OrderTransformsTest.java` and use JUnit Jupiter (`org.junit.jupiter.api`). The following example tests expected values, error scenarios, input immutability, and fundamental properties of aggregation.
 
 ```java
 package example.processing;
@@ -221,8 +221,8 @@ class OrderTransformsTest {
         Optional<Order> expected = Optional.of(
                 new Order("e-01", "ACME", 1230L, "PAID"));
         assertEquals(expected, OrderTransforms.normalize(raw));
-        assertEquals(expected, OrderTransforms.normalize(raw)); // lặp lại
-        assertEquals(snapshot, raw);                            // không mutate
+        assertEquals(expected, OrderTransforms.normalize(raw)); // repeated
+        assertEquals(snapshot, raw);                            // no mutation
 
         assertEquals(Optional.of(new Order("A1", "ACME", 0L, "PAID")),
                 OrderTransforms.normalize(
@@ -304,57 +304,57 @@ class OrderTransformsTest {
 }
 ```
 
-Test kiểm tra **kết quả quan sát được** theo hợp đồng thay vì dùng reflection vào phương thức private hoặc ép code phải gọi một hàm phụ theo thứ tự cố định. Ví dụ, `groupingIsCorrectOrderIndependentAndDoesNotMutateInput()` kiểm tra ba thuộc tính có ích: tổng đúng, input không bị sửa, và đổi thứ tự bản ghi không đổi map kết quả.
+Tests verify **observable results** according to the contract rather than using reflection on private methods or forcing code to call helper functions in a fixed order. For example, `groupingIsCorrectOrderIndependentAndDoesNotMutateInput()` verifies three useful properties: the sum is right, the input is not mutated, and reversing record order does not change the result map.
 
-**Lưu ý về chống trùng:** Hàm `paidTotalByCustomer` cộng **mọi** bản ghi `PAID` được truyền vào. Nếu cùng `eventId` xuất hiện hai lần, hàm sẽ cộng hai lần. Đây không phải lỗi của unit test: nó phản ánh hợp đồng của hàm. Khi hệ thống yêu cầu idempotency, phải thêm một bước chống trùng có quy tắc xung đột rõ ràng, rồi kiểm thử bước ấy độc lập. Đừng viết assertion “tự bỏ qua trùng” khi code chưa thực hiện hành vi đó.
+**Note on deduplication:** The `paidTotalByCustomer` function sums **all** `PAID` records passed in. If the same `eventId` appears twice, the function adds it twice. This is not a bug in the unit test: it reflects the function's contract. When the system requires idempotency, a deduplication step with clear conflict rules must be added and tested independently. Do not write assertions expecting “automatic duplicate skipping” when the code does not implement that behavior.
 
-## 6. Chọn ca kiểm thử có khả năng tìm ra lỗi
+## 6. Choosing Test Cases Capable of Finding Bugs
 
-Mỗi phép biến đổi tối thiểu cần kiểm tra **trường hợp điển hình, biên và bất hợp lệ**. Có thể dùng bảng đặc tả này làm nguồn viết test:
+Each transformation should at minimum test **typical, boundary, and invalid cases**. This specification table can serve as a source for writing tests:
 
-| Phép biến đổi | Input | Kết quả dự kiến / yêu cầu |
+| Transformation | Input | Expected Result / Requirement |
 | --- | --- | --- |
-| Chuẩn hóa ID | `" acme "` | `"ACME"` |
-| Chuẩn hóa ID | `null`, `"  "` | Chuỗi rỗng theo hợp đồng ví dụ |
-| Chuẩn hóa ID | `"a1"` và `"A1"` ở **event ID** | Giữ khác nhau; không dùng rule customer ID cho event ID |
-| Parse tiền | `"0"`, `"0.00"`, `"12.3"` | `0`, `0`, `1230` cent |
-| Parse tiền | `"1.999"`, `"1,00"`, `"1e3"` | Từ chối; không làm tròn âm thầm |
-| Parse tiền | Vượt `Long.MAX_VALUE` cent | Từ chối/trả lỗi theo hợp đồng |
-| Lọc đơn | `PAID, amount=1` | Chọn |
-| Lọc đơn | `PAID, amount=0` hoặc `PENDING, amount=1` | Bỏ khỏi tập tổng hợp |
-| Group/tổng | Nhiều bản ghi cho một khách hàng | Một khóa; tổng đúng theo cent |
-| Group/tổng | Danh sách rỗng | Map rỗng, không `null` |
-| Join | Có khóa trong `tierByCustomer` | Kết quả chứa giá trị đúng của bảng tra |
-| Join | Không có khóa | `Optional.empty()` với inner join |
+| Normalize ID | `" acme "` | `"ACME"` |
+| Normalize ID | `null`, `"  "` | Empty string per example contract |
+| Normalize ID | `"a1"` and `"A1"` for **event ID** | Keep distinct; do not apply customer ID rule to event ID |
+| Parse money | `"0"`, `"0.00"`, `"12.3"` | `0`, `0`, `1230` cents |
+| Parse money | `"1.999"`, `"1,00"`, `"1e3"` | Reject; no silent rounding |
+| Parse money | Exceeds `Long.MAX_VALUE` cents | Reject/return error per contract |
+| Filter orders | `PAID, amount=1` | Selected |
+| Filter orders | `PAID, amount=0` or `PENDING, amount=1` | Excluded from aggregation set |
+| Group/sum | Multiple records for one customer | One key; exact sum in cents |
+| Group/sum | Empty list | Empty map, not `null` |
+| Join | Key exists in `tierByCustomer` | Result contains correct value from lookup table |
+| Join | Key missing | `Optional.empty()` for inner join |
 
-Một vài kỹ thuật tăng sức phát hiện lỗi:
+Several techniques that increase bug-detection power:
 
-- **Equivalence partitioning:** Chia dữ liệu theo các nhóm có hành vi giống nhau: hợp lệ / sai định dạng / vượt giới hạn; `PAID` / chưa thanh toán; có join / không join.
-- **Boundary value analysis:** Kiểm tra `0`, `1`, giá trị lớn nhất cho phép, số thập phân đúng hai chữ số và sai ba chữ số; với cửa sổ thử thời điểm ngay trước, đúng tại và ngay sau biên.
-- **Negative test:** Chủ động gửi `null`, chuỗi trắng, mã sai, số không phân tích được, overflow; xác nhận lỗi được xử lý theo hợp đồng, không chỉ dựa vào chương trình “không bị crash”.
-- **Small independent oracle:** Với vài bản ghi, tính tổng kỳ vọng bằng tay hoặc bằng cách độc lập rất đơn giản. Không lấy output của chính hàm đang kiểm thử làm expected.
-- **Có thông báo khi fail:** Đặt tên test theo hành vi như `normalizeRejectsInvalidRows...` và kèm input gây lỗi để người sửa dễ tái hiện.
+- **Equivalence partitioning:** Divide data into groups with similar behavior: valid / malformed / out of range; `PAID` / unpaid; join match / no match.
+- **Boundary value analysis:** Test `0`, `1`, maximum allowed value, decimals with exactly two digits vs. invalid three digits; for windows, test timestamps immediately before, right at, and immediately after the boundary.
+- **Negative testing:** Deliberately pass `null`, whitespace-only strings, invalid codes, unparseable numbers, and overflow; confirm errors are handled per the contract rather than relying only on the program “not crashing.”
+- **Small independent oracle:** With a few records, compute the expected sum by hand or with a very simple independent method. Do not use the output of the function under test itself as expected.
+- **Informative failure messages:** Name tests after behavior like `normalizeRejectsInvalidRows...` and include the failing input so developers can easily reproduce it.
 
-Chỉ so sánh tổng cuối là chưa đủ. Ví dụ, hai khách hàng bị gán nhầm khóa có thể vẫn giữ nguyên tổng toàn hệ thống; do đó phải kiểm tra **kết quả theo từng khóa**, số nhóm, số bản ghi hợp lệ và những bất biến liên quan.
+Comparing only the grand total is not enough. For example, two customers assigned to each other's keys could still preserve the system-wide total; therefore, you must verify **per-key results**, group counts, valid record counts, and relevant invariants.
 
-## 7. Kiểm thử tính chất, không chỉ ví dụ cố định
+## 7. Property-Based Testing, Not Just Fixed Examples
 
-Khi các phép biến đổi trở nên phức tạp, kiểm thử một số **tính chất tổng quát** sẽ bắt lỗi mà vài dòng fixture không thấy được. Những tính chất sau áp dụng khi hợp đồng của hàm cho phép:
+As transformations become complex, testing **general properties** catches bugs that a few fixture rows miss. The following properties apply when the function's contract permits them:
 
-| Tính chất | Phát biểu dễ kiểm thử | Giới hạn |
+| Property | Easily Testable Statement | Limitations |
 | --- | --- | --- |
-| Xác định | `f(x)` hai lần cho cùng kết quả | Không được ẩn dependency thời gian/DB/random |
-| Không sửa input | Input sau khi gọi tương đương trước khi gọi | Đảm bảo không để lọt collection/DTO có thể thay đổi |
-| Chuẩn hóa lặp lại | `normalizeKey(normalizeKey(x)) = normalizeKey(x)` | Chỉ cho phép nếu quy tắc chuẩn hóa thật sự idempotent |
-| Lọc lặp lại | `filter(P, filter(P, xs)) = filter(P, xs)` | Predicate không có side effect và không phụ thuộc trạng thái |
-| Tổng bất biến theo hoán vị | `aggregate(xs) = aggregate(permutation(xs))` | Phép tổng phải độc lập thứ tự; không áp dụng cho xử lý có thứ tự hoặc số thực không chính xác |
-| Tổng theo phân mảnh | `sum(xs ++ ys) = add(sum(xs), sum(ys))` | Cùng khóa và quy tắc, không overflow; merge phải đúng |
-| Rỗng là phần tử trung hòa | `sum([]) = 0`; `aggregate([]) = {}` | Bám sát hợp đồng từng phép toán |
+| Determinism | Calling `f(x)` twice produces the same result | Must not hide time/DB/random dependencies |
+| Input immutability | Input after the call is equivalent to before the call | Ensure no mutable collections/DTOs leak through |
+| Normalization idempotence | `normalizeKey(normalizeKey(x)) = normalizeKey(x)` | Allowed only if normalization rule is truly idempotent |
+| Filter idempotence | `filter(P, filter(P, xs)) = filter(P, xs)` | Predicate has no side effects and does not depend on state |
+| Permutation invariance of sums | `aggregate(xs) = aggregate(permutation(xs))` | Sum must be order-independent; not applicable to order-sensitive processing or inexact floating-point |
+| Partitioned summation | `sum(xs ++ ys) = add(sum(xs), sum(ys))` | Same keys and rules, no overflow; merge must be correct |
+| Empty as identity element | `sum([]) = 0`; `aggregate([]) = {}` | Follow the contract of each operation closely |
 
-Ví dụ kiểm tra tính chất mà không cần thư viện property-based:
+Example of testing a property without needing a property-based library:
 
 ```java
-// Bổ sung vào OrderTransformsTest, nơi đã import List và assertEquals.
+// Added to OrderTransformsTest, where List and assertEquals are already imported.
 @Test
 void totalCanBeComputedByMergingTwoPartitions() {
     List<OrderTransforms.Order> left = List.of(
@@ -372,23 +372,23 @@ void totalCanBeComputedByMergingTwoPartitions() {
 }
 ```
 
-Có thể mở rộng sang property-based testing với **jqwik** hoặc QuickTheories: sinh danh sách đơn hàng hợp lệ với seed tái tạo được, kiểm tra tổng không âm khi input không âm, phép cộng sau khi xáo trộn, tính idempotent của chuẩn hóa và kết quả khi phân vùng/ghép lại. Cần chọn bộ sinh phù hợp dữ liệu thật, đưa ra ví dụ nhỏ nhất khi fail (*shrinking*) và tránh phát biểu một tính chất không đúng với hợp đồng. Đặc biệt, phép cộng `double` có sai số và không kết hợp tuyệt đối; bài toán tiền nên dùng số nguyên theo cent hoặc `BigDecimal` theo quy tắc làm tròn đã thống nhất.
+This can be extended to property-based testing with **jqwik** or QuickTheories: generate lists of valid orders with a reproducible seed, check that sums are non-negative when inputs are non-negative, check summation after shuffling, check idempotence of normalization, and check results when partitioning/merging. Choose generators matching real data, produce the smallest failing example (*shrinking*), and avoid stating a property that does not match the contract. In particular, `double` addition has rounding errors and is not strictly associative; monetary problems should use integer cents or `BigDecimal` with an agreed rounding rule.
 
-### 7.1. Metamorphic testing khi khó tính expected đầy đủ
+### 7.1. Metamorphic Testing When Full Expected Output Is Hard to Compute
 
-Đối với dữ liệu nhiều khóa, thay đổi input theo cách đã biết tác động lên output:
+For multi-key data, modify the input in a way whose effect on the output is known:
 
-- Thêm một đơn `PENDING` hợp lệ: tổng doanh thu `PAID` **không thay đổi**.
-- Thêm đơn `PAID` 100 cent vào khách hàng `ACME`: tổng `ACME` **tăng đúng 100** nếu không overflow, nhóm khác giữ nguyên.
-- Hoán vị đơn hàng khi tổng hợp theo khóa: map tổng **không đổi**.
-- Thêm khách hàng không được tham chiếu vào bảng tra cứu: kết quả join hiện tại **không đổi**.
-- Thay `"acme"` bằng `" ACME "` ở `customerId`: kết quả sau chuẩn hóa **không đổi** theo hợp đồng đã chọn.
+- Add a valid `PENDING` order: total `PAID` revenue **does not change**.
+- Add a 100-cent `PAID` order to customer `ACME`: `ACME`'s total **increases by exactly 100** if there is no overflow, while other groups remain unchanged.
+- Permute orders when aggregating by key: the totals map **does not change**.
+- Add an unreferenced customer to the lookup table: current join results **do not change**.
+- Replace `"acme"` with `" ACME "` in `customerId`: the normalized result **does not change** under the chosen contract.
 
-Đây là cách tìm lỗi do chuẩn hóa sai, sai khóa group hoặc filter nhầm mà không phải viết hàng trăm bộ expected thủ công.
+This is a way to find bugs caused by wrong normalization, wrong group keys, or mistaken filters without writing hundreds of manual expected datasets.
 
-## 8. Dùng Stream API thế nào để mỗi bước vẫn có thể test độc lập?
+## 8. How to Use the Stream API So Each Step Remains Independently Testable
 
-Thay vì đặt toàn bộ logic vào một chuỗi lambda dài, hãy gọi những hàm có tên mô tả rõ mục đích:
+Instead of putting all logic into one long lambda chain, call functions with clear descriptive names:
 
 ```java
 List<OrderTransforms.RawOrder> input = List.of(
@@ -405,34 +405,34 @@ Map<String, Long> totals = OrderTransforms.paidTotalByCustomer(clean);
 // {ACME=1230, BETA=700}
 ```
 
-Đoạn ví dụ dùng `Optional` của `java.util.Optional` và `Map` của `java.util.Map` (các import tương ứng cần có ở vị trí sử dụng). `.toList()` có từ Java 16. Mỗi hàm có thể được test qua input tường minh; sau đó thêm **một vài integration test** để xác nhận thứ tự kết nối các hàm đúng. Việc `.flatMap(Optional::stream)` loại hàng lỗi là hành vi có chủ đích trong ví dụ; trong pipeline thật, hãy thu thập lý do từ chối, số lượng đầu vào/đầu ra và xử lý vùng cách ly theo yêu cầu nghiệp vụ.
+The snippet uses `Optional` from `java.util.Optional` and `Map` from `java.util.Map` (the corresponding imports are needed at the usage site). `.toList()` has been available since Java 16. Each function can be tested via explicit inputs; then add **a few integration tests** to confirm the order in which functions are wired together is correct. Dropping invalid rows via `.flatMap(Optional::stream)` is intentional in the example; in a real pipeline, collect rejection reasons, input/output counts, and handle quarantine according to business requirements.
 
-**Tách transformation khỏi orchestration:**
+**Separating transformation from orchestration:**
 
-- `normalize`, `isPaidPositive`, `innerJoinCustomer`, `paidTotalByCustomer`: unit test bằng dữ liệu nằm trong bộ nhớ, không cần fake DB, không cần mock `Stream` hoặc `List`.
-- Đọc/giải mã file, gọi DB, commit offset, cập nhật checkpoint, ghi sink: integration/contract test với dependency phù hợp. Các tác vụ này có side effect và không thể chứng minh đúng chỉ bằng unit test cho hàm thuần túy.
-- Trong ứng dụng streaming, tách phép tính theo sự kiện khỏi việc giữ state và quản lý watermark; kiểm tra các phép tính riêng trước, sau đó test logic chuyển trạng thái và recovery của runtime.
+- `normalize`, `isPaidPositive`, `innerJoinCustomer`, `paidTotalByCustomer`: unit test with in-memory data, without a fake DB and without mocking `Stream` or `List`.
+- Reading/decoding files, calling DBs, committing offsets, updating checkpoints, writing sinks: integration/contract tests with appropriate dependencies. These tasks have side effects and cannot be proven correct solely by unit tests of pure functions.
+- In streaming applications, separate per-event computations from state management and watermark handling; test computations separately first, then test state transitions and runtime recovery logic.
 
-## 9. Kiểm thử phép biến đổi có ngữ cảnh thời gian hoặc state
+## 9. Testing Transformations with Time or State Context
 
-Không phải cứ có cửa sổ thời gian, join hoặc state là không thể tách phần thuần túy. Điều quan trọng là **truyền ngữ cảnh cần thiết qua đối số**, tránh đọc từ nguồn có thể thay đổi ở bên trong hàm.
+Having time windows, joins, or state does not mean the pure part cannot be separated. The key is **passing the required context via arguments**, avoiding reading from mutable sources inside the function.
 
-### 9.1. Cửa sổ thời gian
+### 9.1. Time Windows
 
-Với cửa sổ cố định `[10:00, 10:05)` theo UTC, đặt một hàm nhận `eventTime` và mô tả cửa sổ, trả về `windowStart`. Bài unit test nên kiểm tra:
+For a fixed window `[10:00, 10:05)` in UTC, write a function taking `eventTime` and window specification, returning `windowStart`. Unit tests should check:
 
-| `eventTime` UTC | Cửa sổ 5 phút kỳ vọng |
+| `eventTime` UTC | Expected 5-Minute Window |
 | --- | --- |
 | `10:00:00.000` | `10:00` |
 | `10:04:59.999` | `10:00` |
 | `10:05:00.000` | `10:05` |
 | `09:59:59.999` | `09:55` |
 
-Thời gian đến muộn là tính chất của nguồn, watermark và chính sách vận hành; hàm đặt bản ghi vào cửa sổ chỉ biết **event time**. Muốn thử xử lý late event, có thể viết hàm thuần túy `isAcceptedLate(eventTime, watermark, allowedLateness)` và test tại biên, rồi kiểm tra việc cập nhật state/sink ở lớp cao hơn. Tránh gọi `Instant.now()` bên trong logic cần test; truyền `Instant` hoặc `Clock` cố định từ bên ngoài.
+Late arrival time is a property of the source, watermark, and operational policy; the function assigning a record to a window only knows **event time**. To test late-event handling, you can write a pure function `isAcceptedLate(eventTime, watermark, allowedLateness)` and test at the boundaries, then verify state/sink updates at a higher layer. Avoid calling `Instant.now()` inside testable logic; pass a fixed `Instant` or `Clock` from outside.
 
-### 9.2. State được xem như dữ liệu đầu vào/đầu ra
+### 9.2. Treating State as Input/Output Data
 
-Với một reducer, có thể định nghĩa:
+For a reducer, you can define:
 
 ```java
 final class TotalReducer {
@@ -443,48 +443,48 @@ final class TotalReducer {
     }
 }
 
-// Ý tưởng unit test:
+// Unit test idea:
 // accumulate(new RunningTotal(100), 250) == new RunningTotal(350)
-// oldState vẫn là RunningTotal(100)
+// oldState remains RunningTotal(100)
 ```
 
-Hàm trên thuần túy vì nhận state cũ và trả **state mới**. Việc lưu state xuống RocksDB, Redis, checkpoint hay phân vùng theo khóa thuộc lớp orchestration. Cần test thêm khả năng restore, replay, sự kiện trùng, checkpoint và giao dịch của sink; unit test reducer không thay thế các kiểm thử ấy.
+The function above is pure because it takes the old state and returns a **new state**. Persisting state to RocksDB, Redis, checkpoints, or partitioning by key belongs to the orchestration layer. You still need to test restore, replay, duplicate events, checkpoints, and sink transactions; reducer unit tests do not replace those tests.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Dấu hiệu | Vì sao gây vấn đề | Cách sửa |
+| Symptom | Why It Causes Problems | How to Fix |
 | --- | --- | --- |
-| Test chạy qua file/DB thật để kiểm tra hàm normalize | Phụ thuộc I/O, khó khoanh vùng lỗi | Gọi `normalize(raw)` trực tiếp bằng fixture trong bộ nhớ |
-| Hàm nhận `List` rồi `sort()` tại chỗ | Làm đổi input của caller | Copy ra danh sách mới hoặc dùng stream và trả kết quả mới |
-| `map()` gọi HTTP hoặc đọc đồng hồ | Kết quả phụ thuộc bên ngoài | Truyền dữ liệu/thời gian cần thiết vào hàm; tách adapter |
-| Test dùng output production làm expected | Lỗi ở implementation cũng có mặt ở oracle | Tính expected độc lập theo quy tắc nghiệp vụ |
-| Test kiểm tra số lần `map()` được gọi thay vì output | Bám chi tiết triển khai, dễ vỡ khi refactor | Kiểm tra giá trị, cardinality, invariant và ngoại lệ có hợp đồng |
-| Tiền dùng `double`, so sánh `==` | Sai số nhị phân; tổng có thể phụ thuộc thứ tự | `long` theo cent / `BigDecimal` và quy tắc làm tròn rõ ràng |
-| `parallelStream()` dùng accumulator chung không đồng bộ | Race condition, kết quả thất thường | Dùng collector đúng quy tắc, tránh side effect; test thêm concurrency nếu cần |
-| Chỉ test input bình thường | Không bắt được null, overflow, duplicate, empty, lỗi biên | Bổ sung lớp biên và ca dữ liệu hỏng |
-| Mặc định mọi phép toán đều đổi thứ tự được | Join, top-N, sort, dedup chọn “bản đầu tiên” có thể phụ thuộc thứ tự | Mô tả thứ tự hoặc tie-breaker thành một phần hợp đồng |
-| Test unit pass rồi kết luận pipeline exactly-once | Chưa kiểm tra source/state/sink, retry, checkpoint | Viết integration test và failure-injection test riêng |
+| Test runs through real files/DB to check normalize function | Depends on I/O, hard to isolate bugs | Call `normalize(raw)` directly with in-memory fixtures |
+| Function takes a `List` and calls `sort()` in place | Mutates caller's input | Copy to a new list or use a stream and return a new result |
+| `map()` makes HTTP calls or reads the clock | Result depends on external state | Pass needed data/time into the function; separate the adapter |
+| Test uses production output as expected | Bugs in implementation also appear in oracle | Compute expected independently from business rules |
+| Test asserts how many times `map()` was called instead of output | Tied to implementation details, fragile on refactoring | Verify values, cardinality, invariants, and contracted exceptions |
+| Money uses `double`, compared with `==` | Binary rounding error; sums may depend on order | `long` cents / `BigDecimal` and explicit rounding rules |
+| `parallelStream()` uses an unsynchronized shared accumulator | Race conditions, erratic results | Use proper collectors, avoid side effects; add concurrency tests if needed |
+| Testing only normal inputs | Fails to catch null, overflow, duplicate, empty, boundary bugs | Add boundary cases and malformed data cases |
+| Assuming every operation is order-independent | Join, top-N, sort, dedup picking “first record” can depend on order | Specify ordering or tie-breakers as part of the contract |
+| Concluding pipeline is exactly-once because unit tests pass | Has not tested source/state/sink, retries, checkpoints | Write separate integration and failure-injection tests |
 
-Với phép join, cần đặc biệt kiểm tra cardinality: nếu một mã khách hàng khớp **nhiều** bản ghi ở phía tra cứu, inner join trong mô hình quan hệ có thể nhân số dòng. Dùng `Map` đã ngầm áp đặt một giá trị trên mỗi khóa; phải xác định điều kiện duy nhất và cách xử lý xung đột **trước** khi dựng map. Với phép deduplicate, cần công bố rõ giữ bản ghi đầu tiên/cuối cùng hay chọn theo version/eventTime; tính bất biến theo hoán vị không còn đúng nếu “đầu tiên” là quy tắc nghiệp vụ.
+For joins, pay special attention to cardinality: if one customer code matches **multiple** records on the lookup side, an inner join in the relational model can multiply row counts. Using a `Map` implicitly enforces one value per key; uniqueness conditions and conflict handling must be defined **before** building the map. For deduplication, explicitly state whether to keep the first/last record or select by version/eventTime; permutation invariance no longer holds if “first” is the business rule.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Kiểm thử một phép chuẩn hóa.** Viết `canonicalSku(String)` theo hợp đồng: trim khoảng trắng, viết hoa bằng `Locale.ROOT`, từ chối chuỗi trống. Tạo test cho `" ab-12 "`, `null`, khoảng trắng, ký tự Unicode và idempotence. Nêu rõ sự khác nhau giữa *từ chối* và *trả chuỗi rỗng*.
+**Exercise 1 — Testing a normalization function.** Write `canonicalSku(String)` under the contract: trim whitespace, uppercase with `Locale.ROOT`, reject blank strings. Write tests for `" ab-12 "`, `null`, whitespace, Unicode characters, and idempotence. Explain the difference between *rejecting* and *returning an empty string*.
 
-**Bài 2 — Kiểm thử nhóm và tổng hợp.** Viết `totalByCustomer(List<Order>)` chỉ lấy đơn `PAID`; fixture có ít nhất hai khách hàng, bản ghi 0 cent, đơn `PENDING`, input rỗng và trường hợp overflow. Đổi thứ tự input để kiểm tra bất biến.
+**Exercise 2 — Testing grouping and aggregation.** Write `totalByCustomer(List<Order>)` taking only `PAID` orders; fixture must include at least two customers, a 0-cent record, a `PENDING` order, empty input, and an overflow case. Reverse input order to verify invariance.
 
-**Bài 3 — Kiểm thử inner join.** Viết hàm ghép đơn hàng với bảng khách hàng bất biến. Thử có khóa, không có khóa, bảng rỗng, `customerId` chưa chuẩn hóa và khóa có nhiều giá trị ở dữ liệu nguồn. Giải thích cách lưu lỗi khi dữ liệu khách hàng bị trùng.
+**Exercise 3 — Testing an inner join.** Write a function joining orders with an immutable customer table. Test key present, key missing, empty table, unnormalized `customerId`, and keys with multiple values in source data. Explain how to record errors when customer data is duplicated.
 
-**Bài 4 — Test phép biến đổi trong streaming.** Tách `assignWindow(eventTime, windowSize)` khỏi nơi đọc watermark. Dùng `Instant` cố định để test thời điểm đúng biên cửa sổ, trước biên 1 ms và sau biên 1 ms. Sau đó lập kế hoạch integration test cho checkpoint và sự kiện đến muộn.
+**Exercise 4 — Testing transformations in streaming.** Separate `assignWindow(eventTime, windowSize)` from where watermarks are read. Use fixed `Instant` values to test timestamps right at the window boundary, 1 ms before, and 1 ms after. Then plan an integration test for checkpoints and late events.
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Mỗi hàm transform có input/output, hợp đồng dữ liệu lỗi và quy tắc thứ tự rõ ràng.
-- [ ] Hàm được kiểm thử trực tiếp, không phụ thuộc file/DB/network/đồng hồ thật.
-- [ ] Unit test có expected độc lập, ít nhất một ca bình thường, rỗng, biên và bất hợp lệ thích hợp.
-- [ ] Test bảo đảm hàm không sửa input, có tính xác định và các invariant phù hợp.
-- [ ] Tổng hợp tiền tránh sai số, nêu rõ cách xử lý overflow, duplicate và khóa group.
-- [ ] Join định nghĩa cardinality và hành vi khi thiếu khóa; window định nghĩa rõ event time, biên và timezone.
-- [ ] Có test kết nối các bước của pipeline và test I/O/state/checkpoint/sink ở cấp tích hợp khi cần.
+- [ ] Each transform function has clear inputs/outputs, invalid-data contract, and ordering rules.
+- [ ] Functions are tested directly without depending on real files/DB/network/clock.
+- [ ] Unit tests have independent expected results, with at least one normal, empty, boundary, and appropriate invalid case.
+- [ ] Tests ensure functions do not mutate inputs, are deterministic, and preserve relevant invariants.
+- [ ] Monetary aggregation avoids rounding errors and explicitly specifies overflow, duplicate, and group key handling.
+- [ ] Joins define cardinality and behavior for missing keys; windows clearly define event time, boundaries, and timezone.
+- [ ] Tests exist for wiring pipeline steps together and integration tests cover I/O/state/checkpoint/sink where needed.
 
-**Ghi nhớ:** Kiểm thử độc lập từng phép biến đổi thuần túy giúp phát hiện sai quy tắc dữ liệu nhanh và chính xác. Giá trị lớn nhất đến từ **hợp đồng rõ, input nhỏ, expected đáng tin cậy và các bất biến có ý nghĩa nghiệp vụ**; sau khi các hàm riêng lẻ được kiểm chứng, tiếp tục kiểm thử chúng hoạt động đúng với nhau trong pipeline thực tế.
+**Takeaway:** Independent testing of pure transformations helps catch data rule violations quickly and accurately. The greatest value comes from **clear contracts, small inputs, trustworthy expected results, and business-meaningful invariants**; once individual functions are verified, continue testing how they work together in a real pipeline.

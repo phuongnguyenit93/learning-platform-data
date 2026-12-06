@@ -1,73 +1,73 @@
-# Lựa chọn kho mã ứng dụng và kho cấu hình triển khai theo trách nhiệm
+# Choosing Application Code and Deployment Configuration Repositories by Responsibility
 
-Một thay đổi logic nghiệp vụ, một lần tăng tài nguyên và một lần cho phép phiên bản mới vào production có thể do ba người khác nhau chịu trách nhiệm. Cấu trúc repository GitOps cần thể hiện được sự khác biệt đó. Chọn một hay nhiều repository chỉ có ý nghĩa khi ta biết ai được thay đổi nội dung nào, ai phê duyệt và hệ thống nào đọc nội dung ấy để triển khai.
+A business logic change, a resource increase, and an authorization to release a new version to production may be owned by three different people. A GitOps repository structure needs to reflect that distinction. Choosing one or multiple repositories only makes sense when we know who is allowed to change which content, who approves it, and which system reads that content to deploy.
 
-Trong Argo CD, Git chứa trạng thái mong muốn của tài nguyên Kubernetes. Repository chứa mã ứng dụng có thể là đầu vào cho quá trình build, nhưng không mặc nhiên là nơi quyết định trạng thái của production. Bài này hướng dẫn chọn ranh giới repository theo trách nhiệm, nối hai phía bằng artifact và lịch sử phát hành, rồi thực hành một luồng tách source khỏi cấu hình.
+In Argo CD, Git stores the desired state of Kubernetes resources. The repository containing application code can be an input to the build process, but it is not by default the place that determines production state. This lesson guides you through choosing repository boundaries by responsibility, connecting both sides through artifacts and release history, and practicing a workflow that separates source code from configuration.
 
-## 1. Ba loại dữ liệu cần phân biệt
+## 1. Three Types of Data to Distinguish
 
-| Loại | Trả lời câu hỏi nào? | Ví dụ | Hệ thống sử dụng chính |
+| Type | Which question does it answer? | Examples | Primary consuming system |
 | --- | --- | --- | --- |
-| Mã ứng dụng | Chương trình hoạt động như thế nào? | Source code, tests, Dockerfile | CI/build system |
-| Artifact phát hành | Chính xác sản phẩm nào đã được tạo? | Container image theo digest, Helm chart theo version | Registry, công cụ triển khai |
-| Cấu hình triển khai | Chạy artifact nào, ở đâu, với tham số nào? | Deployment, values, overlay, Application | Argo CD và Kubernetes |
+| Application code | How does the program work? | Source code, tests, Dockerfile | CI/build system |
+| Release artifact | Which exact product was produced? | Container image by digest, Helm chart by version | Registry, deployment tool |
+| Deployment configuration | Which artifact runs, where, and with what parameters? | Deployment, values, overlay, Application | Argo CD and Kubernetes |
 
-Một commit mã nguồn có thể chưa được build. Một image đã build có thể chưa được cho phép vào production. Một thay đổi timeout hay resource request có thể cần triển khai lại cấu hình nhưng không cần build image mới.
+A source commit might not have been built yet. A built image might not have been authorized for production yet. A timeout or resource request change might require redeploying configuration without building a new image.
 
-Luồng thường dùng:
+Common workflow:
 
 ```mermaid
 flowchart LR
-    S[Repository mã ứng dụng] --> T[CI kiểm thử và build]
-    T --> I[Registry chứa artifact]
-    T --> P[PR vào repository cấu hình]
+    S[Application source repository] --> T[CI tests and builds]
+    T --> I[Artifact registry]
+    T --> P[PR to configuration repository]
     I --> P
-    P --> R[Review và merge]
-    R --> A[Argo CD đọc desired state]
+    P --> R[Review and merge]
+    R --> A[Argo CD reads desired state]
     A --> K[Kubernetes cluster]
     I --> K
 ```
 
-Mũi tên từ registry tới cluster thể hiện nơi cluster lấy image. Argo CD không cần tải toàn bộ image rồi chuyển cho cluster. Với luồng này, CI tạo artifact và đề xuất thay đổi desired state; Argo CD đối soát tài nguyên từ cấu hình đã được chấp nhận. Xem [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
+The arrow from the registry to the cluster shows where the cluster pulls the image from. Argo CD does not need to download the entire image and transfer it to the cluster. With this workflow, CI creates the artifact and proposes a desired state change; Argo CD reconciles resources from the approved configuration. See [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
 
-## 2. Bắt đầu bằng trách nhiệm, rồi mới đặt tên repository
+## 2. Start with Responsibility, Then Name the Repositories
 
-### 2.1. Xác định chủ sở hữu cho từng quyết định
+### 2.1. Identify the Owner for Each Decision
 
-Một cách phân công tham khảo:
+A reference assignment model:
 
-| Nội dung thay đổi | Người đề xuất thường gặp | Người phê duyệt cần tham gia | Nơi lưu phù hợp |
+| Change content | Typical proposer | Required approver | Appropriate storage location |
 | --- | --- | --- | --- |
-| Logic, tests, dependency ứng dụng | Nhóm phát triển | Chủ sở hữu ứng dụng | Repository source |
-| Cách build và công bố image | Nhóm phát triển/nền tảng | Chủ sở hữu chuỗi build | Source hoặc repository build dùng chung |
-| Chọn image cho dev | CI hoặc nhóm phát triển | Theo chính sách dev | Cấu hình môi trường dev |
-| Chọn image cho production | Bot phát hành hoặc nhóm phát triển | Người có trách nhiệm phát hành | Cấu hình production |
-| Timeout, replicas, requests/limits | Nhóm ứng dụng/vận hành | Chủ sở hữu dịch vụ và môi trường | Cấu hình triển khai |
-| Destination, project, quyền deploy | Nhóm nền tảng | Chủ sở hữu nền tảng | Cấu hình điều khiển Argo CD được bảo vệ |
-| Cluster-wide policy, CRD, ingress controller | Nhóm nền tảng | Chủ sở hữu cluster | Repository nền tảng |
-| Giá trị bí mật | Hệ thống quản lý bí mật | Chủ sở hữu bí mật và truy cập | Kho bí mật, không phải plaintext Git |
+| Application logic, tests, dependencies | Development team | Application owner | Source repository |
+| How images are built and published | Development/platform team | Build pipeline owner | Source or shared build repository |
+| Image selection for dev | CI or development team | Per dev policy | Dev environment configuration |
+| Image selection for production | Release bot or development team | Release owner | Production configuration |
+| Timeout, replicas, requests/limits | Application/operations team | Service and environment owner | Deployment configuration |
+| Destination, project, deploy permissions | Platform team | Platform owner | Protected Argo CD control configuration |
+| Cluster-wide policy, CRD, ingress controller | Platform team | Cluster owner | Platform repository |
+| Secret values | Secret management system | Secret and access owner | Secret store, not plaintext Git |
 
-Đây là mô hình để thảo luận, không phải quy định rằng lập trình viên không được sửa manifest. Nhóm phát triển có thể sở hữu cả manifest của dịch vụ. Điểm cần tách rõ là **quyền đề xuất thay đổi ứng dụng** và **quyền cho phép thay đổi chạy trong một môi trường cụ thể**.
+This is a model for discussion, not a rule saying developers cannot edit manifests. The development team can own the service's manifests as well. What needs to be clearly separated is **permission to propose application changes** and **permission to authorize changes to run in a specific environment**.
 
-Với mỗi thư mục dự định tạo, hãy trả lời:
+For each directory you plan to create, answer:
 
-1. Ai phải review thay đổi ở đây?
-2. Thay đổi đã merge có thể tác động môi trường nào?
-3. Pipeline/controller nào có quyền ghi hoặc triển khai nó?
-4. Nếu người có quyền sửa nội dung này mắc lỗi, phạm vi ảnh hưởng là gì?
-5. Khi rollback, cần quay phần mã, artifact hay cấu hình nào?
+1. Who must review changes here?
+2. Which environments can a merged change affect?
+3. Which pipeline/controller has permission to write or deploy it?
+4. If someone with permission to edit this content makes a mistake, what is the blast radius?
+5. When rolling back, which code, artifact, or configuration needs to be reverted?
 
-Nếu hai nhóm nội dung có câu trả lời rất khác nhau, đó là tín hiệu nên có ranh giới quyền và review rõ hơn; một repository riêng là một lựa chọn để tạo ranh giới ấy.
+If two groups of content have very different answers, that is a signal that clearer permission and review boundaries are needed; a separate repository is one option to establish that boundary.
 
-### 2.2. Vì sao thường tách source và cấu hình?
+### 2.2. Why Are Source and Configuration Commonly Separated?
 
-Argo CD khuyến nghị tách repository cấu hình khỏi source để giảm việc build khi chỉ sửa manifest, làm lịch sử triển khai dễ đọc, hỗ trợ sản phẩm ghép từ nhiều nguồn và phân tách quyền truy cập. Tách nguồn còn giúp tránh một số vòng lặp CI do bot ghi manifest vào chính repository kích hoạt build. Xem [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#separating-config-vs-source-code-repositories).
+Argo CD recommends separating the configuration repository from source code to reduce unnecessary builds when only manifests are edited, keep deployment history readable, support products assembled from multiple sources, and separate access permissions. Separating source also helps avoid certain CI loops caused by bots writing manifests back into the same repository that triggers builds. See [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#separating-config-vs-source-code-repositories).
 
-Tách repository không tự động giải quyết toàn bộ các vấn đề đó. Nếu bot vẫn có quyền ghi thẳng vào production, hoặc cấu hình deploy gọi dependency từ một nhánh không được kiểm soát, ranh giới mới có thể chỉ tồn tại về tên gọi.
+Separating repositories does not automatically solve all of those issues. If a bot still has permission to write directly to production, or deployment configuration pulls dependencies from an uncontrolled branch, the new boundary may exist in name only.
 
-## 3. Các phương án và khi nào phù hợp
+## 3. Options and When Each Fits
 
-### 3.1. Chung repository, tách thư mục
+### 3.1. Shared Repository, Separate Directories
 
 ```text
 shop-api/
@@ -81,38 +81,38 @@ shop-api/
         └── prod/
 ```
 
-Phù hợp khi nhóm nhỏ, quyền phát triển và quyền phát hành tương đối thống nhất, ứng dụng đơn giản và cần thay source/manifest trong cùng một PR. Argo CD chỉ trỏ tới path deploy cụ thể.
+Suitable when the team is small, development and release permissions are relatively unified, the application is simple, and source/manifests need to change in the same PR. Argo CD points only to the specific deploy path.
 
-Đổi lại, phải thiết kế pipeline để việc cập nhật cấu hình không kích hoạt build không cần thiết, đồng thời bảo vệ thay đổi ảnh hưởng production. Một commit có cả code lẫn manifest chỉ làm thay đổi Git trở nên nguyên tử; build, publish và deploy vẫn là các bước có thể thành công hoặc thất bại độc lập.
+In return, pipelines must be designed so configuration updates do not trigger unnecessary builds, while protecting changes that affect production. A commit containing both code and manifests only makes the Git change atomic; build, publish, and deploy remain steps that can succeed or fail independently.
 
-Đừng để Argo CD quét root repository chứa tests, tài liệu và nhiều loại YAML. Chọn path đầu ra triển khai hẹp, có cấu trúc rõ ràng.
+Do not let Argo CD scan the repository root containing tests, documentation, and various YAML files. Choose a narrow, well-structured deployment output path.
 
-### 3.2. Source riêng, cấu hình theo nhóm hoặc sản phẩm
+### 3.2. Separate Source, Configuration by Team or Product
 
 ```text
-shop-api/                 # source của một dịch vụ
-payment-worker/           # source của dịch vụ khác
-commerce-deploy/          # desired state của sản phẩm commerce
+shop-api/                 # source of one service
+payment-worker/           # source of another service
+commerce-deploy/          # desired state of the commerce product
 ```
 
-Phù hợp khi một nhóm chịu trách nhiệm nhiều dịch vụ, muốn có một lịch sử cấu hình phát hành theo môi trường, trong khi mỗi dịch vụ có chu kỳ build riêng. CI của từng dịch vụ chỉ tạo đề xuất cập nhật phần cấu hình thuộc dịch vụ đó.
+Suitable when a team is responsible for multiple services and wants a single configuration release history across environments, while each service has its own build cycle. Each service's CI only proposes updates to the configuration portion belonging to that service.
 
-Đây là lựa chọn khởi đầu hợp lý cho nhiều đội: đủ rõ về trách nhiệm mà không tạo một repository cấu hình cho từng đối tượng nhỏ. Cần quản lý conflict, review và ảnh hưởng của base dùng chung vì một repository có thể chứa nhiều môi trường.
+This is a reasonable starting choice for many teams: clear enough on responsibility without creating a separate configuration repository for every small unit. You must manage conflicts, reviews, and the impact of shared bases because one repository may contain multiple environments.
 
-### 3.3. Cấu hình tách theo môi trường hoặc miền tin cậy
+### 3.3. Configuration Separated by Environment or Trust Domain
 
 ```text
 commerce-deploy-nonprod/
 commerce-deploy-prod/
 ```
 
-Phù hợp khi production phải có quyền đọc/ghi, credential, reviewer hoặc vòng phê duyệt khác hẳn non-production. CI thông thường có thể tạo PR vào nonprod, còn production dùng bot hoặc người có phạm vi quyền riêng.
+Suitable when production must have completely different read/write permissions, credentials, reviewers, or approval cycles from non-production. Standard CI can open PRs to nonprod, while production uses a bot or users with a separate permission scope.
 
-Chi phí là promotion qua nhiều repository, nhiều kết nối và khả năng cấu trúc diverge. Cần công cụ tạo PR và kiểm tra nhất quán; tránh copy cả cây thư mục rồi hy vọng mọi bản sao luôn giống nhau.
+The cost is promotion across multiple repositories, multiple connections, and the possibility of structural divergence. You need tooling to open PRs and check consistency; avoid copying entire directory trees and hoping all copies always stay identical.
 
-Tách mỗi môi trường thành repository riêng không bắt buộc cho mọi hệ thống. Chọn nó khi có yêu cầu sở hữu/quyền đủ cụ thể để bù chi phí vận hành.
+Separating each environment into its own repository is not mandatory for every system. Choose it when ownership/permission requirements are specific enough to justify the operational overhead.
 
-### 3.4. Một repository GitOps lớn cho toàn tổ chức
+### 3.4. One Large GitOps Repository for the Whole Organization
 
 ```text
 fleet-config/
@@ -123,39 +123,39 @@ fleet-config/
 └── clusters/
 ```
 
-Phù hợp khi nhiều đội chia sẻ mô hình quyền, công cụ kiểm tra và quy trình review đủ mạnh; thay đổi liên dịch vụ cần được nhìn thấy cùng nhau. Nó giúp tìm kiếm và chuẩn hóa, nhưng tăng lượng thay đổi, conflict và ảnh hưởng của lỗi ở thành phần dùng chung.
+Suitable when multiple teams share a permission model, validation tooling, and sufficiently strong review processes; cross-service changes need to be visible together. It helps with search and standardization, but increases change volume, conflicts, and the impact of mistakes in shared components.
 
-Thư mục của một team trong monorepo không tự tạo vùng cách ly quyền. Đặc biệt cần bảo vệ các file Application, ApplicationSet, AppProject và pipeline quản trị. Khi các nhóm không thể tin cậy lẫn nhau ở mức cần thiết, tách repository hoặc phạm vi quản lý có thể phù hợp hơn việc chỉ thêm thư mục.
+A team's directory in a monorepo does not automatically create a permission isolation zone. In particular, protect Application, ApplicationSet, AppProject files, and governance pipelines. When teams cannot trust one another to the required degree, separating repositories or management scopes may be more appropriate than merely adding folders.
 
-### 3.5. Hai trục lựa chọn độc lập
+### 3.5. Two Independent Decision Axes
 
-“Monorepo hay nhiều repo” và “source có chung repo với desired state không” là hai câu hỏi khác nhau.
+"Monorepo or multi-repo" and "whether source shares a repo with desired state" are two different questions.
 
-| Source | Cấu hình triển khai | Mô hình có thể dùng |
+| Source | Deployment configuration | Viable model |
 | --- | --- | --- |
-| Một source monorepo | Một config repo riêng | Nhiều dịch vụ build chung hệ thống, desired state được review riêng |
-| Nhiều source repo | Một config repo theo sản phẩm | Ghép các artifact đã build thành cấu hình sản phẩm |
-| Nhiều source repo | Nhiều config repo theo team | Quyền và chu kỳ phát hành phân tán |
-| Source và deploy chung | Một hoặc nhiều repo ứng dụng | Mỗi repo ứng dụng phải tự bảo vệ phần triển khai của nó |
+| One source monorepo | One separate config repo | Multiple services built in one system, desired state reviewed separately |
+| Multiple source repos | One config repo per product | Assemble built artifacts into product configuration |
+| Multiple source repos | Multiple config repos per team | Distributed permissions and release cycles |
+| Shared source and deploy | One or more app repos | Each app repo must independently protect its deployment section |
 
-Không có quy tắc “mỗi service phải có đúng hai repo”. Đơn vị tách nên đi theo quyền sở hữu, mức tin cậy và cách phối hợp phát hành.
+There is no rule that "every service must have exactly two repos." The unit of separation should follow ownership, trust level, and release coordination.
 
-## 4. Ranh giới quyền nằm ở đâu?
+## 4. Where Do Permission Boundaries Live?
 
-### 4.1. Path là lựa chọn nội dung, không phải toàn bộ cơ chế phân quyền
+### 4.1. Path Is Content Selection, Not the Entire Authorization Mechanism
 
-Application chọn `repoURL`, `targetRevision` và `path` để render tài nguyên. AppProject có thể hạn chế repository nguồn, destination và loại tài nguyên được triển khai. Danh sách `sourceRepos` kiểm soát URL repository, không phải một bảng ACL theo thư mục trong repository đó. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+An Application selects `repoURL`, `targetRevision`, and `path` to render resources. An AppProject can restrict source repositories, destinations, and deployable resource kinds. The `sourceRepos` list controls repository URLs, not a directory-level ACL inside that repository. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Vì vậy, câu “Application dev chỉ trỏ tới `overlays/dev`, nên người có quyền ghi repository chắc chắn không thể ảnh hưởng production” chưa đủ cơ sở. Còn phải xét quyền sửa file prod, base dùng chung, pipeline, Application và nguồn của Application cha.
+Therefore, the statement "The dev Application only points to `overlays/dev`, so someone with write access to the repository definitely cannot affect production" is not well-founded. You must also examine write permissions on prod files, shared bases, pipelines, Applications, and parent Application sources.
 
-Người không có quyền `sync` trong Argo CD vẫn có thể gián tiếp gây triển khai nếu họ được phép thay desired state mà một Application auto-sync đang theo dõi. Quyền Git và quyền Argo CD phải được xem cùng nhau.
+Someone without `sync` permission in Argo CD can still indirectly trigger a deployment if they are allowed to modify desired state watched by an auto-sync Application. Git permissions and Argo CD permissions must be evaluated together.
 
-### 4.2. Review bắt buộc cần cơ chế thực thi
+### 4.2. Mandatory Reviews Require Enforcement Mechanisms
 
-Nếu dùng GitHub, `CODEOWNERS` có thể chỉ định reviewer cho từng vùng. Ví dụ cho một repository cấu hình giả định:
+If using GitHub, `CODEOWNERS` can designate reviewers for each area. Example for a hypothetical configuration repository:
 
 ```text
-# Các team minh họa phải được thay bằng team có quyền hợp lệ.
+# Illustrative teams must be replaced with teams having valid permissions.
 *                                      @example/platform
 /apps/shop-api/                         @example/shop-team
 /apps/shop-api/overlays/prod/            @example/release-team
@@ -163,21 +163,21 @@ Nếu dùng GitHub, `CODEOWNERS` có thể chỉ định reviewer cho từng vù
 /.github/CODEOWNERS                     @example/platform
 ```
 
-Pattern cụ thể phía sau có thể ghi đè pattern phía trước. Đây là ví dụ điều hướng review, không phải cơ chế tự cấm ghi theo path. Nếu thay đổi base ảnh hưởng prod nhưng chỉ yêu cầu shop-team review, quy trình còn thiếu một lớp kiểm soát.
+More specific patterns later in the file can override earlier patterns. This is an example of review routing, not a mechanism that automatically blocks writes by path. If a change to base affects prod but only requires shop-team review, the process is still missing a control layer.
 
-Trên GitHub, muốn bắt buộc phê duyệt của code owner phải cấu hình yêu cầu review phù hợp và bảo vệ branch/ruleset; chỉ thêm file CODEOWNERS chưa làm mọi merge bị chặn. Bảo vệ cả file ownership và các đường bypass theo chính sách tổ chức. Xem [About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) và [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+On GitHub, requiring code owner approval must be paired with appropriate review requirements and branch protection/rulesets; simply adding a CODEOWNERS file does not automatically block merges. Protect both the ownership file and bypass paths according to organization policy. See [About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) and [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
-Với nhà cung cấp Git khác, dùng cơ chế tương đương đã kiểm tra trên hệ thống đó. Không giả định một file CODEOWNERS có cùng hành vi ở mọi nơi.
+With other Git providers, use the equivalent mechanism verified on that system. Do not assume a CODEOWNERS file behaves identically everywhere.
 
-### 4.3. Nguồn phụ cũng là một phần của ranh giới tin cậy
+### 4.3. Secondary Sources Are Also Part of the Trust Boundary
 
-Một overlay được phép có thể tham chiếu remote base hoặc chart dependency từ nguồn khác. Repository allow-list của Argo CD không phải danh sách tự động bao phủ mọi repository mà công cụ render có thể theo tới. Kiểm tra cả dependencies, credential và đường truy cập mạng cần thiết. Xem [Security: remote bases and Helm dependencies](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#remote-bases-and-helm-chart-dependencies).
+An allowed overlay can reference a remote base or chart dependency from another source. Argo CD's repository allow-list is not a list that automatically covers every repository a rendering tool might reach out to. Check dependencies, credentials, and required network access paths as well. See [Security: remote bases and Helm dependencies](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#remote-bases-and-helm-chart-dependencies).
 
-Tương tự, việc cho phép sửa AppProject hay một Application có quyền deploy vào namespace chứa Argo CD có thể mang ý nghĩa quản trị lớn. Nên giữ phần bootstrap và chính sách nền tảng trong luồng bảo vệ riêng, dù về mặt thư mục nó có thể nằm cùng một repository.
+Similarly, allowing edits to an AppProject or an Application permitted to deploy into the namespace hosting Argo CD carries significant administrative implications. Keep bootstrap and platform policies in a separately protected workflow, even if directory-wise they reside in the same repository.
 
-## 5. Một cấu trúc tham khảo theo nhóm sở hữu
+## 5. A Reference Structure by Ownership Group
 
-Repository mã ứng dụng:
+Application code repository:
 
 ```text
 shop-api/
@@ -185,10 +185,10 @@ shop-api/
 ├── tests/
 ├── Dockerfile
 ├── version.txt
-└── .ci/                  # quy trình kiểm thử/build của nền tảng đã chọn
+└── .ci/                  # test/build workflow of the chosen platform
 ```
 
-Repository cấu hình:
+Configuration repository:
 
 ```text
 commerce-deploy/
@@ -198,12 +198,12 @@ commerce-deploy/
 │       └── overlays/
 │           ├── dev/
 │           └── prod/
-├── bootstrap/            # Application và AppProject trong ví dụ lab
+├── bootstrap/            # Application and AppProject in the lab example
 └── .github/
     └── CODEOWNERS
 ```
 
-Repository nền tảng nếu có trách nhiệm riêng:
+Platform repository if it has separate responsibilities:
 
 ```text
 platform-config/
@@ -212,19 +212,19 @@ platform-config/
 └── policies/
 ```
 
-Các cây này là mẫu để lựa chọn. Không cần tạo file CI trống hoặc repository nền tảng riêng chỉ để giống sơ đồ. Với hệ thống thật, hãy chỉ ra chính xác ai sở hữu các file có thể tạo/sửa Application và ai sở hữu cấu hình workload.
+These trees are templates to choose from. Do not create empty CI files or a separate platform repository just to match the diagram. For a real system, specify exactly who owns the files that can create/edit Applications and who owns workload configuration.
 
-Phần dùng chung nên giảm lặp cấu trúc, nhưng cần làm rõ phạm vi ảnh hưởng. Đổi base có thể tác động mọi overlay theo cùng revision. Nếu muốn nâng dev trước prod, lựa chọn artifact theo môi trường phải nằm ở lớp cho phép hai nơi thay đổi độc lập, hoặc các Application phải theo các snapshot khác nhau có kiểm soát.
+Shared sections should reduce structural duplication, but their blast radius must be clear. Changing the base can affect every overlay following the same revision. If you want to upgrade dev before prod, per-environment artifact selection must live at a layer that allows the two places to change independently, or Applications must track different controlled snapshots.
 
-Một lỗi thiết kế phổ biến là đặt image version duy nhất trong base, để cả dev/prod theo nhánh chính, rồi mong rằng chỉ dev được nâng sau khi merge thay đổi image. GitOps sẽ làm đúng những gì nguồn đã mô tả: cả hai desired state cùng thay đổi.
+A common design mistake is placing a single image version in the base, having both dev and prod follow the main branch, and expecting only dev to upgrade after merging an image change. GitOps will do exactly what the source describes: both desired states change together.
 
-## 6. Giao kèo giữa CI và repository cấu hình
+## 6. Contract Between CI and the Configuration Repository
 
-### 6.1. Tạo artifact một lần, promotion cùng artifact
+### 6.1. Build Artifacts Once, Promote the Same Artifact
 
-CI nên công bố kết quả có thể nhận diện rõ: source commit, địa chỉ image, digest, kết quả kiểm thử và liên kết build. Với image, digest chỉ định nội dung cụ thể; tag có thể bị gán lại tùy chính sách registry. Xem [Container images của Kubernetes](https://kubernetes.io/docs/concepts/containers/images/).
+CI should publish clearly identifiable outputs: source commit, image address, digest, test results, and build link. For images, a digest identifies specific content; a tag can be reassigned depending on registry policy. See [Kubernetes Container Images](https://kubernetes.io/docs/concepts/containers/images/).
 
-Một đoạn Deployment của workload thật có thể dùng dạng:
+A Deployment snippet for a real workload might look like:
 
 ```yaml
 containers:
@@ -232,97 +232,97 @@ containers:
     image: registry.example.com/commerce/shop-api@sha256:REPLACE_WITH_VERIFIED_DIGEST
 ```
 
-Đây là mẫu biểu diễn, phải thay bằng digest thật của image đã công bố. Không chép placeholder vào cluster. Ghim digest cũng không tự chứng minh image đã được kiểm thử hoặc đáng tin; điều đó cần bằng chứng của chuỗi build/phê duyệt.
+This is an illustrative template; it must be replaced with the real digest of a published image. Do not copy placeholders into a cluster. Pinning a digest also does not by itself prove an image has been tested or is trustworthy; that requires evidence from the build/approval chain.
 
-Nếu muốn kiểm chứng “artifact đã qua dev được đưa sang prod”, dùng lại cùng digest. Build lại source commit cho production có thể tạo nội dung khác do dependency, base image hoặc môi trường build thay đổi.
+If you want to verify that "the artifact that passed dev is moved to prod," reuse the same digest. Rebuilding the source commit for production can produce different content due to changes in dependencies, base images, or the build environment.
 
-### 6.2. Thay đổi tự động nên có phạm vi hẹp
+### 6.2. Automated Changes Should Have a Narrow Scope
 
-Một giao kèo đề xuất:
+A proposed contract:
 
 ```text
-Đầu vào CI:
-  source repository + commit được kiểm thử
+CI Input:
+  source repository + tested commit
 
-Đầu ra build:
-  artifact reference bất biến + bằng chứng kiểm thử/build
+Build Output:
+  immutable artifact reference + test/build evidence
 
-Thay đổi CI đề xuất:
-  PR chỉ cập nhật artifact và metadata truy vết của ứng dụng/môi trường được phép
+Proposed CI Change:
+  PR updating only the artifact and traceability metadata of the allowed app/environment
 
-Điều kiện merge:
-  kiểm tra cấu hình + review đúng người + chính sách môi trường
+Merge Conditions:
+  configuration checks + proper reviewers + environment policy
 
-Sau merge:
-  Argo CD đọc desired state mới; sync theo chính sách của Application
+After Merge:
+  Argo CD reads new desired state; syncs according to the Application's policy
 ```
 
-Bot build không cần quyền quản trị cluster để thực hiện phần đề xuất này. Nếu hệ thống dùng auto-sync, CI không cần gọi API Argo CD chỉ để kích hoạt mỗi lần deploy. Nếu quy trình có bước sync thủ công/automation riêng, cấp quyền đúng thao tác và môi trường cần thiết.
+The build bot does not need cluster admin permissions to carry out this proposal step. If the system uses auto-sync, CI does not need to call the Argo CD API just to trigger every deployment. If the process has a separate manual/automated sync step, grant permissions only for the required operations and environments.
 
-Không cho mã từ PR không tin cậy sử dụng credential ghi production. Tách job kiểm thử PR khỏi job có quyền công bố artifact hoặc tạo đề xuất phát hành, theo cơ chế bảo vệ của nền tảng CI đang dùng.
+Do not allow code from untrusted PRs to use credentials that write to production. Separate PR testing jobs from jobs authorized to publish artifacts or open release proposals, following the security mechanisms of your CI platform.
 
-### 6.3. Tránh race và vòng lặp
+### 6.3. Avoiding Races and Loops
 
-Một bot cập nhật cấu hình cần xử lý các tình huống sau:
+A bot updating configuration needs to handle the following situations:
 
-- Branch đích đã có commit mới: rebase/merge và kiểm tra lại diff, không force-push đè thay đổi khác.
-- Hai build hoàn tất ngược thứ tự: không tự hạ phiên bản chỉ vì build cũ xong sau; áp dụng chính sách chọn release rõ ràng.
-- Đã có PR cùng artifact: cập nhật hoặc tái sử dụng đề xuất theo khóa nhận diện, tránh tạo hàng loạt PR trùng.
-- Thay đổi cấu hình kích hoạt pipeline: pipeline config nên kiểm tra/render, không mặc định build lại ứng dụng rồi lại ghi config.
-- Không có diff: kết thúc mà không tạo commit rỗng để kích hoạt một vòng mới.
+- The target branch has new commits: rebase/merge and recheck the diff; do not force-push over other changes.
+- Two builds finish out of order: do not automatically downgrade a version just because an older build finished later; apply an explicit release selection policy.
+- A PR with the same artifact already exists: update or reuse the proposal by identifier key to avoid opening multiple duplicate PRs.
+- Configuration changes trigger the pipeline: the config pipeline should validate/render, not by default rebuild the application and write config again.
+- No diff: exit without creating an empty commit that triggers a new loop.
 
-Path filter của CI giúp giảm công việc và vòng lặp, nhưng không phải cơ chế phân quyền nội dung repository. Cần kiểm tra chính sách ghi và merge một cách độc lập.
+CI path filters help reduce work and loops, but they are not an access control mechanism for repository content. Write and merge policies must be enforced independently.
 
-## 7. Lab: chứng minh source và desired state có vòng đời riêng
+## 7. Lab: Proving Source and Desired State Have Separate Lifecycles
 
-### 7.1. Mục tiêu và điều kiện
+### 7.1. Goal and Prerequisites
 
-Lab dùng hai repository và một ConfigMap làm hồ sơ phiên bản. Nó chứng minh repository nào được Argo CD theo dõi, cách promotion một thay đổi giữa hai môi trường và cách sửa cấu hình mà không cần thay source.
+The lab uses two repositories and a ConfigMap as a version record. It demonstrates which repository Argo CD watches, how a change is promoted between two environments, and how to modify configuration without changing source code.
 
-Lab không build image, không chạy Pod và không xác nhận một bản phát hành ứng dụng đã đạt chất lượng production. Các tên `dev`/`prod` bên dưới đều là **namespace thử nghiệm** trong một cluster lab. Trường `artifactRef` chứa mã hồ sơ giả lập `lab-record-v1`, không phải image reference để cluster tải.
+The lab does not build images, run Pods, or certify an application release as production-ready. The names `dev`/`prod` below are both **test namespaces** in a single lab cluster. The `artifactRef` field holds a mock record ID `lab-record-v1`, not an image reference for the cluster to pull.
 
-Cần chuẩn bị:
+Prerequisites:
 
-- Hai repository Git riêng đã tạo, có branch `main` và quy trình review phù hợp cho lab.
-- `shop-api`: repository source, URL minh họa `https://git.example.com/commerce/shop-api.git`.
-- `commerce-deploy`: repository cấu hình, URL minh họa `https://git.example.com/commerce/commerce-deploy.git`.
-- Argo CD cài trong namespace `argocd` của cluster lab.
-- Kubernetes context `gitops-lab` trỏ đúng cluster đó; Argo CD CLI context là `lab-control`.
-- Argo CD đọc được repository cấu hình; bài không yêu cầu Argo CD đọc repository source.
+- Two separate Git repositories created, with a `main` branch and appropriate review workflow for the lab.
+- `shop-api`: source repository, illustrative URL `https://git.example.com/commerce/shop-api.git`.
+- `commerce-deploy`: configuration repository, illustrative URL `https://git.example.com/commerce/commerce-deploy.git`.
+- Argo CD installed in the `argocd` namespace of the lab cluster.
+- Kubernetes context `gitops-lab` pointing to that cluster; Argo CD CLI context is `lab-control`.
+- Argo CD can read the configuration repository; the exercise does not require Argo CD to read the source repository.
 
-Thay URL/context minh họa bằng giá trị thật. Dùng tên tài nguyên chưa thuộc ứng dụng khác và không thực hành trên production.
+Replace illustrative URLs/contexts with real values. Use resource names that do not belong to other applications and do not practice on production.
 
-Các lệnh dùng PowerShell. `kubectl --context` chọn Kubernetes context; `argocd --argocd-context` chọn kết nối CLI Argo CD.
+Commands use PowerShell. `kubectl --context` selects the Kubernetes context; `argocd --argocd-context` selects the Argo CD CLI connection.
 
-### 7.2. Tạo một commit source làm mốc S1
+### 7.2. Create a Source Commit as Milestone S1
 
-Clone hai repository vào thư mục làm lab của bạn:
+Clone both repositories into your lab working directory:
 
 ```powershell
 git clone https://git.example.com/commerce/shop-api.git
 git clone https://git.example.com/commerce/commerce-deploy.git
 ```
 
-Trong source repository `shop-api`, tạo file `src/message.txt`:
+In the `shop-api` source repository, create `src/message.txt`:
 
 ```text
 hello from source version 1
 ```
 
-Commit, review và merge file này theo quy trình source repository. Nó là dữ liệu nguồn tối thiểu dùng làm mốc quan sát, không phải ứng dụng hoàn chỉnh.
+Commit, review, and merge this file following the source repository workflow. It is minimal source data used as an observation milestone, not a complete application.
 
-Lấy SHA của commit đã merge trên remote:
+Get the SHA of the merged commit on remote:
 
 ```powershell
 git -C shop-api fetch origin
 git -C shop-api rev-parse origin/main
 ```
 
-Gọi SHA đầy đủ này là `S1`. Nếu quy trình merge có squash/rebase, dùng SHA sau merge đã xác nhận; không lấy nhầm SHA tạm trên feature branch rồi mô tả nó là commit source đã phát hành.
+Call this full SHA `S1`. If the merge workflow uses squash/rebase, use the confirmed post-merge SHA; do not mistakenly copy a temporary SHA from a feature branch and describe it as the released source commit.
 
-### 7.3. Tạo desired state trong repository cấu hình
+### 7.3. Create Desired State in the Configuration Repository
 
-Trong `commerce-deploy`, tạo:
+In `commerce-deploy`, create:
 
 ```text
 apps/shop-api/
@@ -366,7 +366,7 @@ data:
   requestTimeout: "3s"
 ```
 
-Thay `sourceRepository` bằng URL thật và `sourceCommit` bằng SHA `S1`. Các trường này là dữ liệu truy vết; Argo CD không tự build, clone hay đồng bộ repository chỉ vì URL của nó xuất hiện trong ConfigMap.
+Replace `sourceRepository` with the real URL and `sourceCommit` with SHA `S1`. These fields are traceability metadata; Argo CD does not automatically build, clone, or sync a repository just because its URL appears in a ConfigMap.
 
 `apps/shop-api/overlays/dev/kustomization.yaml`:
 
@@ -414,20 +414,20 @@ data:
   requestTimeout: "10s"
 ```
 
-Không đặt namespace trong base/overlay ở lab này; namespace đích do Application chỉ định và sẽ được chuẩn bị riêng. Mỗi overlay render ra một ConfigMap. Argo CD hỗ trợ nhận diện Kustomize từ `kustomization.yaml`; xem [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Do not set a namespace in the base/overlays in this lab; the target namespace is specified by the Application and will be prepared separately. Each overlay renders a ConfigMap. Argo CD detects Kustomize from `kustomization.yaml`; see [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Ở thư mục `commerce-deploy`, xem đầu ra cục bộ:
+In the `commerce-deploy` directory, inspect the local output:
 
 ```powershell
 kubectl kustomize apps/shop-api/overlays/dev
 kubectl kustomize apps/shop-api/overlays/prod
 ```
 
-Kiểm tra đúng source SHA `S1`, `artifactRef=lab-record-v1`, environment khác nhau và timeout lần lượt `3s`/`10s`. Không còn `environment: unset`. Đây là render cục bộ, chưa triển khai lên cluster.
+Verify the exact source SHA `S1`, `artifactRef=lab-record-v1`, different environments, and timeouts `3s`/`10s` respectively. `environment: unset` should no longer appear. This is local rendering, not yet deployed to the cluster.
 
-### 7.4. Thêm cấu hình điều khiển được review riêng
+### 7.4. Add Separately Reviewed Control Configuration
 
-Tạo `bootstrap/repo-boundary-project.yaml`:
+Create `bootstrap/repo-boundary-project.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -450,9 +450,9 @@ spec:
       kind: ConfigMap
 ```
 
-`https://kubernetes.default.svc` chọn cluster chứa Argo CD trong lab này. Nếu dùng cluster từ xa, thay bằng địa chỉ đã đăng ký và kiểm tra quyền/kết nối tương ứng.
+`https://kubernetes.default.svc` selects the cluster hosting Argo CD in this lab. If using a remote cluster, replace it with the registered address and verify corresponding permissions/connectivity.
 
-Tạo `bootstrap/shop-api-dev.yaml`:
+Create `bootstrap/shop-api-dev.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -474,7 +474,7 @@ spec:
   syncPolicy: {}
 ```
 
-Tạo `bootstrap/shop-api-prod.yaml`:
+Create `bootstrap/shop-api-prod.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -496,33 +496,33 @@ spec:
   syncPolicy: {}
 ```
 
-Thay cả ba repository URL bằng URL cấu hình thật. Project chỉ cho phép ConfigMap ở hai namespace lab; Application không được dùng để triển khai Namespace hay tạo Application khác.
+Replace all three repository URLs with the real configuration repository URL. The project only permits ConfigMaps in the two lab namespaces; the Applications are not allowed to deploy Namespaces or create other Applications.
 
-Hai app theo branch cấu hình `main`, không theo branch source. `syncPolicy: {}` không bật automated sync, giúp quan sát diff trước mỗi lần đồng bộ. Theo dõi branch sẽ làm desired revision dịch chuyển khi branch có commit mới; ghim commit là lựa chọn khác khi cần cố định snapshot. Xem [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Both apps track the configuration `main` branch, not the source branch. `syncPolicy: {}` disables automated sync, allowing you to observe the diff before each synchronization. Tracking a branch causes the desired revision to move when the branch receives new commits; pinning a commit is another option when a fixed snapshot is needed. See [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Trong lab, file bootstrap được người vận hành review và apply riêng. Hai Application chỉ đọc overlay workload, không theo dõi `bootstrap/` và không quét root. Nếu hệ thống thật có Application cha quản lý bootstrap, phải bảo vệ chính nguồn của Application cha đó.
+In the lab, bootstrap files are reviewed and applied separately by the operator. The two Applications only read workload overlays; they do not track `bootstrap/` and do not scan the root. If a real system has a parent Application managing bootstrap, the source of that parent Application itself must be protected.
 
-Commit, review, merge và push đầy đủ cấu hình. Gọi SHA cấu hình đầu tiên này là `C1`. Không cần chèn SHA `C1` vào chính file đang tạo commit; dữ liệu `sourceCommit` trong ConfigMap đang ghi `S1`, thuộc repository source khác.
+Commit, review, merge, and push the complete configuration. Call this first configuration SHA `C1`. You do not need to insert SHA `C1` into the very file creating the commit; the `sourceCommit` data in the ConfigMap records `S1`, which belongs to the separate source repository.
 
-### 7.5. Bootstrap trên cluster lab
+### 7.5. Bootstrap on the Lab Cluster
 
-Xác nhận context trước khi tạo tài nguyên:
+Confirm the context before creating resources:
 
 ```powershell
 kubectl --context gitops-lab get namespaces
 kubectl --context gitops-lab -n argocd get applications.argoproj.io
 ```
 
-Kiểm tra các tên lab chưa thuộc bài khác rồi tạo namespace:
+Check that the lab names do not belong to another exercise, then create the namespaces:
 
 ```powershell
 kubectl --context gitops-lab create namespace repo-boundary-dev
 kubectl --context gitops-lab create namespace repo-boundary-prod
 ```
 
-Nếu namespace đã có, kiểm tra ownership và nội dung thay vì xóa để chạy lại lệnh mẫu. Project không cho phép Namespace nên không dùng Application trong bài để tạo chúng.
+If the namespaces already exist, verify ownership and contents instead of deleting them just to rerun sample commands. The project does not allow Namespaces, so do not use the exercise's Applications to create them.
 
-Từ thư mục `commerce-deploy`, áp dụng cấu hình bootstrap đã review:
+From the `commerce-deploy` directory, apply the reviewed bootstrap configuration:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f bootstrap/repo-boundary-project.yaml
@@ -530,9 +530,9 @@ kubectl --context gitops-lab -n argocd apply -f bootstrap/shop-api-dev.yaml
 kubectl --context gitops-lab -n argocd apply -f bootstrap/shop-api-prod.yaml
 ```
 
-Với hệ thống đã có GitOps bootstrap, dùng luồng của Application cha thay cho việc tạo hai nguồn cùng sở hữu tài nguyên. Credential đọc repository riêng tư được cấu hình theo nền tảng; không đưa token vào manifest ví dụ hoặc ConfigMap.
+For a system that already has GitOps bootstrap, use the parent Application's workflow instead of creating two sources owning the same resources. Private repository read credentials are configured via the platform's mechanism; do not place tokens into example manifests or ConfigMaps.
 
-Đọc Application live và xác nhận repository/path/destination đúng. Ví dụ dev:
+Read the live Applications and confirm repository/path/destination are correct. Dev example:
 
 ```powershell
 $devApp = kubectl --context gitops-lab -n argocd get application repo-boundary-shop-dev -o json | ConvertFrom-Json
@@ -546,18 +546,18 @@ $devApp = kubectl --context gitops-lab -n argocd get application repo-boundary-s
 }
 ```
 
-Lặp lại với prod. Không app nào được trỏ tới source repo hoặc đọc path `bootstrap/`.
+Repeat for prod. Neither app may point to the source repo or read the `bootstrap/` path.
 
-### 7.6. Sync cấu hình C1 và đọc kết quả
+### 7.6. Sync Configuration C1 and Read the Result
 
-Giữ branch cấu hình ổn định trong lúc quan sát lab, lấy SHA `C1` thực tế sau merge:
+Keep the configuration branch stable during lab observation, and retrieve the actual post-merge SHA `C1`:
 
 ```powershell
 git fetch origin
 git rev-parse origin/main
 ```
 
-Làm mới và xem diff:
+Refresh and view the diff:
 
 ```powershell
 argocd app get repo-boundary-shop-dev --refresh --argocd-context lab-control
@@ -566,9 +566,9 @@ argocd app get repo-boundary-shop-prod --refresh --argocd-context lab-control
 argocd app diff repo-boundary-shop-prod --argocd-context lab-control
 ```
 
-Với namespace mới, diff chỉ được tạo ConfigMap `shop-release-record` tại đúng namespace. Khi có diff, lệnh diff có thể trả exit code khác 0 để báo khác biệt; đọc thông báo để phân biệt với lỗi truy cập/render.
+With new namespaces, the diff should only create the `shop-release-record` ConfigMap in the respective namespace. When there is a diff, the diff command may return a non-zero exit code to indicate differences; read the message to distinguish that from access/render errors.
 
-Đặt biến bằng SHA `C1` thật đã kiểm tra rồi sync từng app:
+Set the variable to the verified real SHA `C1`, then sync each app:
 
 ```powershell
 $configC1 = 'REPLACE_WITH_CONFIG_COMMIT_C1'
@@ -578,46 +578,46 @@ argocd app sync repo-boundary-shop-prod --revision $configC1 --argocd-context la
 argocd app wait repo-boundary-shop-prod --sync --timeout 120 --argocd-context lab-control
 ```
 
-Dừng nếu biến còn placeholder hoặc nhánh đã thay đổi ngoài kế hoạch; đọc lại desired state và diff trước khi chọn revision được phép sync.
+Stop if the variable still contains a placeholder or the branch changed unexpectedly; re-read the desired state and diff before choosing the revision allowed to sync.
 
-Kiểm chứng live:
+Verify live:
 
 ```powershell
 kubectl --context gitops-lab -n repo-boundary-dev get configmap shop-release-record -o jsonpath='{.data}'
 kubectl --context gitops-lab -n repo-boundary-prod get configmap shop-release-record -o jsonpath='{.data}'
 ```
 
-Hai bản ghi phải cùng ghi `sourceCommit=S1` và `artifactRef=lab-record-v1`, nhưng environment/timeout theo từng overlay. Sau refresh, cả hai Application cần `Synced` với revision cấu hình được xử lý là `C1`.
+Both records must show `sourceCommit=S1` and `artifactRef=lab-record-v1`, while environment/timeout match their respective overlays. After refreshing, both Applications should be `Synced` with the processed configuration revision `C1`.
 
-Lưu ý ba giá trị khác nhau:
+Note the three distinct values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `Application.spec.source.targetRevision = main` | Reference cấu hình được theo dõi |
-| Revision resolve/observed `C1` | Commit repository cấu hình mà Argo CD so sánh/đồng bộ |
-| `ConfigMap.data.sourceCommit = S1` | Metadata ghi nhận commit mã ứng dụng trong hồ sơ lab |
+| `Application.spec.source.targetRevision = main` | Tracked configuration reference |
+| Resolved/observed revision `C1` | Configuration repository commit that Argo CD compares/syncs |
+| `ConfigMap.data.sourceCommit = S1` | Metadata recording the application source commit in the lab record |
 
-`S1` không tự trở thành revision của Application. Nhầm hai SHA này sẽ làm việc điều tra phát hành khó hơn, nhất là khi cấu hình thay đổi mà source không thay đổi.
+`S1` does not automatically become the Application's revision. Confusing these two SHAs makes release investigation harder, especially when configuration changes without source changing.
 
-## 8. Thực hành ba thay đổi có trách nhiệm khác nhau
+## 8. Practice Three Changes with Different Responsibilities
 
-### 8.1. Đổi source: không tự thay desired state cấu hình
+### 8.1. Change Source: Does Not Automatically Change Configuration Desired State
 
-Trong `shop-api`, đổi `src/message.txt` thành:
+In `shop-api`, update `src/message.txt` to:
 
 ```text
 hello from source version 2
 ```
 
-Review, merge, push và ghi lại commit source mới `S2`. Chưa sửa `commerce-deploy`.
+Review, merge, push, and record the new source commit `S2`. Do not modify `commerce-deploy` yet.
 
-Refresh hai Application rồi đọc lại hai ConfigMap. Kết quả phải vẫn là hồ sơ `S1`/`lab-record-v1`, vì Argo CD đang theo repository cấu hình. Việc một source commit mới tồn tại không phải bằng chứng phiên bản đó đã được cho phép chạy ở bất kỳ môi trường nào.
+Refresh both Applications and read both ConfigMaps again. The result must still show record `S1`/`lab-record-v1`, because Argo CD is tracking the configuration repository. The existence of a new source commit is not evidence that the version has been authorized to run in any environment.
 
-Trong hệ thống thật, CI sẽ kiểm thử/build từ `S2`, công bố artifact và cung cấp digest. Lab bỏ qua build, chỉ tạo mã hồ sơ giả lập `lab-record-v2` cho bước tiếp theo.
+In a real system, CI will test/build from `S2`, publish the artifact, and provide the digest. The lab skips the build and simply creates a mock record ID `lab-record-v2` for the next step.
 
-### 8.2. Đề xuất đưa hồ sơ S2 vào dev
+### 8.2. Propose Bringing Record S2 into Dev
 
-Trong `commerce-deploy`, sửa **chỉ** file `apps/shop-api/overlays/dev/environment-patch.yaml`:
+In `commerce-deploy`, edit **only** `apps/shop-api/overlays/dev/environment-patch.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -632,9 +632,9 @@ data:
   message: hello from source version 2
 ```
 
-Thay placeholder bằng SHA `S2`. Không đổi source metadata của base, vì prod vẫn kế thừa hồ sơ v1 từ đó. Một PR dev nên thể hiện rõ source commit mới, mã hồ sơ/artifact mới và đường dẫn duy nhất bị thay đổi.
+Replace the placeholder with SHA `S2`. Do not change the base's source metadata, because prod still inherits the v1 record from it. A dev PR should clearly show the new source commit, the new record/artifact ID, and the single modified path.
 
-Render cả dev và prod, rồi kiểm tra diff Git trước khi commit:
+Render both dev and prod, then inspect the Git diff before committing:
 
 ```powershell
 kubectl kustomize apps/shop-api/overlays/dev
@@ -642,22 +642,22 @@ kubectl kustomize apps/shop-api/overlays/prod
 git diff -- apps/shop-api
 ```
 
-Dev phải là `S2`/`lab-record-v2`; prod vẫn `S1`/`lab-record-v1`. Review, merge và push thay đổi cấu hình; gọi commit mới là `C2`.
+Dev must show `S2`/`lab-record-v2`; prod remains `S1`/`lab-record-v1`. Review, merge, and push the configuration change; call the new commit `C2`.
 
-Refresh/diff từng app. Dev cần có diff ba trường phiên bản trong ConfigMap. Prod không có diff tài nguyên nếu live state trước đó đúng. Vì hai app theo cùng repository và branch, **revision Git được quan sát của prod có thể chuyển sang C2 dù tài nguyên prod không đổi**. Đừng dùng một mình config SHA để kết luận artifact prod đã được nâng.
+Refresh/diff each app. Dev should show a diff on the three version fields in the ConfigMap. Prod has no resource diff if the prior live state was accurate. Because both apps track the same repository and branch, **prod's observed Git revision may advance to C2 even though prod's resources did not change**. Do not use the config SHA alone to conclude that the prod artifact was upgraded.
 
-Sync riêng dev với SHA `C2` thật theo cùng cách ở bước trước, rồi đọc hai ConfigMap:
+Sync only dev with the real SHA `C2` using the same method as the previous step, then read both ConfigMaps:
 
 ```text
 dev:  sourceCommit=S2, artifactRef=lab-record-v2, environment=dev, timeout=3s
 prod: sourceCommit=S1, artifactRef=lab-record-v1, environment=prod, timeout=10s
 ```
 
-Đây là bằng chứng promotion dev có phạm vi đúng. Hai app có thể cùng `Synced` và cùng resolve config commit `C2`, trong khi dữ liệu hồ sơ phát hành của chúng khác nhau.
+This is evidence of properly scoped dev promotion. Both apps can be `Synced` and resolve config commit `C2`, while their release record data differs.
 
-### 8.3. Promotion cùng hồ sơ vào prod
+### 8.3. Promote the Same Record to Prod
 
-Sau khi chấp nhận kết quả dev, tạo PR riêng sửa `apps/shop-api/overlays/prod/environment-patch.yaml`:
+After accepting the dev result, create a separate PR editing `apps/shop-api/overlays/prod/environment-patch.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -672,105 +672,105 @@ data:
   message: hello from source version 2
 ```
 
-Dùng lại đúng SHA `S2` và hồ sơ `lab-record-v2` đã qua dev. Không copy nguyên patch dev khiến prod bị `environment=dev` hoặc timeout `3s`.
+Reuse the exact same SHA `S2` and record `lab-record-v2` that passed dev. Do not copy the dev patch verbatim and cause prod to get `environment=dev` or a `3s` timeout.
 
-Review, merge, push thành commit `C3`, refresh/diff rồi sync prod với SHA cấu hình `C3` đã kiểm tra. Kết quả hai nơi cùng hồ sơ v2 nhưng cấu hình môi trường vẫn riêng. Với workload thật, dữ liệu phải ghi và triển khai đúng cùng digest đã được chấp nhận, không build lại một image khác ở bước promotion.
+Review, merge, push as commit `C3`, refresh/diff, and then sync prod with the verified configuration SHA `C3`. The result is both environments sharing record v2 while keeping separate environment configurations. For real workloads, the exact same digest that was approved must be recorded and deployed, without rebuilding a different image during the promotion step.
 
-### 8.4. Thay cấu hình vận hành mà không thay source
+### 8.4. Change Operational Configuration Without Changing Source
 
-Tạo PR chỉ đổi timeout của prod từ `10s` thành `15s` trong patch prod. Giữ nguyên `sourceCommit=S2` và `artifactRef=lab-record-v2`. Sau review/merge, config có commit mới `C4`; source không cần có commit mới và không cần build artifact mới chỉ để đổi dữ liệu này.
+Create a PR changing only prod's timeout from `10s` to `15s` in the prod patch. Keep `sourceCommit=S2` and `artifactRef=lab-record-v2` unchanged. After review/merge, config has a new commit `C4`; source does not need a new commit and no new artifact needs to be built just to change this data.
 
-Render, diff và sync prod. ConfigMap prod phải chỉ đổi timeout. Lab chỉ chứng minh dữ liệu Kubernetes thay đổi; với ứng dụng thật, cách chương trình đọc lại ConfigMap hoặc cần restart phải được thiết kế riêng.
+Render, diff, and sync prod. The prod ConfigMap must only change the timeout. The lab only demonstrates that Kubernetes data changes; for real applications, how the program reloads ConfigMaps or whether a restart is required must be designed separately.
 
-## 9. Hồ sơ truy vết và rollback
+## 9. Traceability Records and Rollback
 
-### 9.1. Ghi nhận cả source, artifact và cấu hình
+### 9.1. Record Source, Artifact, and Configuration Together
 
-Một bản ghi phát hành hữu ích có thể gồm:
+A useful release record may include:
 
-| Trường | Ví dụ ký hiệu | Tác dụng |
+| Field | Symbolic example | Purpose |
 | --- | --- | --- |
-| Source repository + commit | `shop-api` tại `S2` | Truy ngược mã đã build |
-| Artifact reference/digest | Digest image thực; lab dùng `lab-record-v2` | Nhận diện sản phẩm được chọn |
-| Build/test evidence | Liên kết CI tương ứng | Kiểm tra artifact có đi qua quy trình yêu cầu |
-| Config repository + commit | `commerce-deploy` tại `C3` | Tái dựng desired state phát hành |
-| Application + destination | App prod, namespace/cluster cụ thể | Xác định nơi triển khai |
-| Kết quả triển khai | Operation, observed revision và kiểm tra runtime | Phân biệt được chọn với đã chạy thành công |
+| Source repository + commit | `shop-api` at `S2` | Trace back to the built code |
+| Artifact reference/digest | Real image digest; lab uses `lab-record-v2` | Identify the selected product |
+| Build/test evidence | Corresponding CI link | Verify the artifact passed required checks |
+| Config repository + commit | `commerce-deploy` at `C3` | Reproduce release desired state |
+| Application + destination | Prod app, specific namespace/cluster | Identify where it was deployed |
+| Deployment result | Operation, observed revision, and runtime checks | Distinguish selected from successfully running |
 
-Trong Git thật, thay ký hiệu bằng định danh đầy đủ và URL review/build. Không cần nhúng toàn bộ hồ sơ vào annotations hoặc ConfigMap nếu tổ chức đã có hệ thống truy vết; điều cần giữ là khả năng nối các định danh một cách chính xác.
+In real Git, replace symbols with full identifiers and review/build URLs. You do not need to embed the entire record in annotations or ConfigMaps if the organization already has a traceability system; what must be preserved is the ability to link the identifiers accurately.
 
-### 9.2. Rollback đúng phần cần quay lại
+### 9.2. Roll Back Only What Needs to Be Reverted
 
-Nếu hồ sơ v2 cần quay về v1 nhưng timeout prod mới `15s` vẫn đúng, tạo thay đổi cấu hình trả ba trường phiên bản về `S1`, `lab-record-v1`, message v1; giữ timeout `15s`. Review đầu ra, merge commit cấu hình mới, rồi sync đúng app.
+If record v2 needs to roll back to v1 while prod's new `15s` timeout remains valid, create a configuration change returning the three version fields to `S1`, `lab-record-v1`, and v1 message; keep the `15s` timeout. Review the output, merge the new configuration commit, and sync the right app.
 
-Revert một commit Git là một công cụ tạo thay đổi, nhưng phạm vi revert phải được đọc lại. Nếu commit cũ đồng thời sửa image, timeout và policy, việc revert toàn bộ có thể hoàn tác cả phần bạn muốn giữ.
+Reverting a Git commit is one way to generate a change, but the scope of the revert must be re-read. If the old commit simultaneously modified image, timeout, and policy, reverting the entire commit may undo parts you wanted to keep.
 
-Không reset/force-push nhánh theo dõi chỉ để làm lịch sử trông như chưa từng phát hành. Lưu một thay đổi rollback có thể kiểm tra, và giữ artifact cũ còn truy xuất được trong thời gian cần thiết. Quay manifest về trước không tự hoàn tác migration database hoặc dữ liệu trên volume.
+Do not reset/force-push a tracked branch just to make history look as if a release never happened. Record an auditable rollback change, and keep older artifacts retrievable for as long as needed. Reverting manifests does not automatically undo database migrations or volume data.
 
-## 10. Khi manifest dùng chung nằm cạnh source thì sao?
+## 10. What If Shared Manifests Live Next to Source?
 
-Một nhóm có thể giữ Helm chart hoặc base Kustomize cạnh source để phát triển cùng ứng dụng, rồi xuất bản hoặc tham chiếu phiên bản đã kiểm soát từ repository cấu hình. Điều đó không mâu thuẫn với việc cấu hình production thuộc repository khác.
+A team may keep a Helm chart or Kustomize base next to source to develop alongside the application, then publish or reference a controlled version from the configuration repository. That does not conflict with production configuration belonging to a different repository.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Cấu trúc triển khai dùng lại:** Deployment template, chart schema, base manifest.
-- **Lựa chọn cho một môi trường:** Phiên bản template/chart, image digest, values/patches, destination và chính sách sync.
+- **Reusable deployment structure:** Deployment templates, chart schemas, base manifests.
+- **Per-environment choices:** Template/chart version, image digest, values/patches, destination, and sync policy.
 
-Ví dụ chart được công bố từ source repository, còn values theo môi trường nằm trong config repository. Argo CD hỗ trợ nhiều source cho một Application để dùng chart cùng values từ Git. Khi dùng `spec.sources`, trường `source` đơn bị bỏ qua; từng nguồn cần revision phù hợp. Xem [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+For example, the chart is published from the source repository, while per-environment values live in the config repository. Argo CD supports multiple sources for an Application to use a chart together with values from Git. When using `spec.sources`, the singular `source` field is ignored; each source needs an appropriate revision. See [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Không biến `sources` thành một cách gom mọi microservice/repository vào một Application khổng lồ. Ranh giới Application nên tiếp tục phản ánh cách quản lý vòng đời và destination. ApplicationSet có thể sinh nhiều Application khi cần quản lý một tập ứng dụng.
+Do not turn `sources` into a way of stuffing every microservice/repository into one giant Application. Application boundaries should continue to reflect lifecycle and destination management. ApplicationSet can generate multiple Applications when managing a set of apps.
 
-Nếu dùng remote base/chart dependency, kiểm soát revision của nguồn phụ và khả năng truy cập của Argo CD. Ghim một config commit nhưng để base theo `HEAD` chưa chắc tái tạo được đầu ra cũ.
+If using remote bases/chart dependencies, control the secondary source's revision and Argo CD's access to it. Pinning a config commit while leaving the base tracking `HEAD` does not guarantee reproducing past output.
 
-## 11. Bí mật và cấu hình nền tảng không nên bị lẫn vào source
+## 11. Secrets and Platform Configuration Should Not Be Mixed into Source
 
-Repository private không biến plaintext secret thành dữ liệu an toàn để commit. Người đọc Git, lịch sử, mirror hoặc log CI có thể tiếp cận nội dung đó. Không đặt kubeconfig, Git token, credential registry hay giá trị bí mật ứng dụng vào cây cấu hình mẫu.
+A private repository does not make plaintext secrets safe to commit. Git readers, history, mirrors, or CI logs can expose that content. Do not place kubeconfigs, Git tokens, registry credentials, or application secret values into sample configuration trees.
 
-Có thể lưu khai báo tham chiếu tới hệ thống quản lý bí mật được phê duyệt, hoặc nội dung mã hóa theo cơ chế có quản lý khóa phù hợp. Argo CD mô tả các phương án và khuyến nghị xử lý secret tại destination cluster để giảm việc Argo CD cần tiếp cận giá trị bí mật; xem [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/).
+You can store declarations referencing an approved secret management system, or encrypted content managed with proper key management. Argo CD describes available approaches and recommends handling secrets at the destination cluster to minimize Argo CD's need to access secret values; see [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/).
 
-Tương tự, credential đọc repo của Argo CD và credential ghi PR của CI là hai loại quyền khác nhau. Argo CD thường chỉ cần đọc nguồn cấu hình; bot build có thể chỉ cần tạo PR trong phạm vi được phép. Không dùng chung một token quản trị tổ chức để đơn giản hóa mọi bước.
+Similarly, Argo CD's repository read credentials and CI's PR write credentials are two different permission types. Argo CD typically only needs read access to the configuration source; the build bot may only need to create PRs within an allowed scope. Do not share a single organization admin token just to simplify every step.
 
-## 12. Cách ra quyết định cho hệ thống của bạn
+## 12. How to Decide for Your System
 
-Dùng bảng sau như câu hỏi quyết định, không phải công thức đếm repository:
+Use the following table as decision questions, not a repository-counting formula:
 
-| Nhu cầu thực tế | Ưu tiên thiết kế |
+| Practical need | Design preference |
 | --- | --- |
-| Một nhóm nhỏ sở hữu source và môi trường lab | Có thể dùng chung repo, tách path và trigger rõ ràng |
-| Nhiều source repo ghép thành một sản phẩm | Config repo theo sản phẩm giúp nhìn tổ hợp artifact |
-| Quyền production khác hẳn nonprod | Tăng ranh giới review/quyền; cân nhắc config repo prod riêng |
-| Nhiều team không cùng mức tin cậy | Tách phạm vi quản lý/repository theo miền tin cậy |
-| Nhiều dịch vụ cần thay đổi cấu hình cùng lúc | Config monorepo có thể hỗ trợ review chung, vẫn phải xét phạm vi deploy |
-| Nhiều service độc lập, rất ít thay đổi liên quan | Config theo team/service có thể giảm conflict và quyền dư thừa |
-| Nhiều nơi dùng chung một template | Phiên bản hóa template, giữ lựa chọn môi trường rõ ràng |
-| Chỉ vì số lượng folder tăng | Chưa đủ lý do tách; xem lại trách nhiệm và quyền trước |
+| Small team owning source and lab environments | Can share a repo with clear paths and triggers |
+| Multiple source repos assembled into one product | Product-level config repo makes the artifact combination visible |
+| Production permissions vastly different from nonprod | Strengthen review/permission boundaries; consider a separate prod config repo |
+| Multiple teams with different trust levels | Separate management scopes/repositories by trust domain |
+| Multiple services needing coordinated config changes | Config monorepo can support shared review, still must evaluate deploy scope |
+| Many independent services with few coupled changes | Per-team/service config can reduce conflicts and excessive permissions |
+| Multiple places sharing one template | Version the template, keep environment selections explicit |
+| Merely because folder count is growing | Not enough reason to split; revisit responsibilities and permissions first |
 
-Một quyết định nên ghi ngắn gọn: chọn mô hình nào, ai sở hữu source/config/bootstrap, bot nào có quyền gì, cách artifact đi từ dev sang prod, cách truy vết/rollback và điều kiện nào sẽ khiến cần tách thêm. Điều này hữu ích hơn việc chỉ lưu một cây thư mục đẹp.
+A decision should be documented concisely: which model is chosen, who owns source/config/bootstrap, which bots hold which permissions, how artifacts move from dev to prod, how traceability/rollback works, and what conditions will trigger further splitting. This is more useful than merely keeping a tidy directory tree.
 
-## 13. Lỗi thường gặp và dấu hiệu nhận biết
+## 13. Common Mistakes and Warning Signs
 
-| Sai sót | Dấu hiệu | Điều chỉnh |
+| Mistake | Symptom | Correction |
 | --- | --- | --- |
-| Argo CD trỏ nhầm source repo/path | Commit source làm app thay desired state ngoài ý muốn hoặc không render được | Trỏ đúng nguồn cấu hình và xác minh spec live |
-| Image của mọi môi trường nằm ở base theo cùng branch | PR dev làm prod cũng có diff image | Tách lựa chọn release ở overlay/values hoặc snapshot được quản lý |
-| CODEOWNERS chỉ là tài liệu | PR sửa prod vẫn merge mà thiếu review cần thiết | Bật chính sách review bắt buộc và kiểm soát bypass |
-| Bot CI có quyền ghi thẳng production | Build hoàn tất là desired state prod đổi ngay | Giảm quyền, dùng PR và phê duyệt theo môi trường |
-| Cấu hình được cập nhật trong source rồi kích hoạt build liên tục | Nhiều commit bot và build lặp không tạo giá trị mới | Tách workflow/repo, lọc trigger và xử lý không có diff |
-| Dùng tag mutable làm định danh phát hành duy nhất | Cùng YAML nhưng image tải về có thể khác | Chọn artifact bất biến và chính sách registry phù hợp |
-| Hai repo nhưng không có liên kết truy vết | Không xác định image thuộc source commit nào | Nối source SHA, artifact và config commit bằng bằng chứng build |
-| Promotion bằng build lại | Dev và prod dùng image nội dung khác dù cùng source SHA | Promotion đúng artifact đã kiểm tra |
-| Gộp bootstrap và workload trong path quét đệ quy | PR workload có thể sinh Application/AppProject ngoài dự kiến | Thu hẹp source.path, tách luồng sở hữu và quyền |
-| Chỉ sửa live Application để chữa sự cố | Cấu hình quay lại sau reconcile | Sửa đúng nguồn Git đang sở hữu Application/desired state |
+| Argo CD pointed at wrong source repo/path | Source commits unexpectedly change app desired state or fail to render | Point to the right config source and verify the live spec |
+| Image for all environments placed in base tracking same branch | Dev PR causes prod to also have an image diff | Separate release selection in overlays/values or managed snapshots |
+| CODEOWNERS treated as documentation only | PRs modifying prod still merge without required review | Enable mandatory review policies and control bypasses |
+| CI bot has direct write access to production | Build completion immediately changes prod desired state | Reduce permissions, use PRs and per-environment approvals |
+| Config updated inside source triggers continuous builds | Many bot commits and redundant builds creating no new value | Split workflows/repos, filter triggers, and handle no-diff exits |
+| Using mutable tags as the sole release identifier | Same YAML may pull a different image | Choose immutable artifacts and appropriate registry policies |
+| Two repos with no traceability link | Cannot determine which source commit an image belongs to | Link source SHA, artifact, and config commit via build evidence |
+| Promoting by rebuilding | Dev and prod run images with different contents despite same source SHA | Promote the exact tested artifact |
+| Mixing bootstrap and workloads under recursive scan | Workload PRs can unexpectedly spawn Applications/AppProjects | Narrow `source.path`, separate ownership flows and permissions |
+| Editing live Application directly to fix an incident | Configuration reverts after reconciliation | Fix the Git source that owns the Application/desired state |
 
-## 14. Tiêu chí hoàn thành và dọn lab
+## 14. Completion Criteria and Lab Cleanup
 
-Bạn hoàn thành bài khi giải thích được vì sao chọn ranh giới repository của mình và chỉ ra được bằng chứng lab:
+You complete the lesson when you can explain why you chose your repository boundaries and demonstrate the lab evidence:
 
-- Source `S2` tồn tại nhưng chưa sửa config thì hai môi trường vẫn ở hồ sơ `S1`.
-- PR dev chỉ làm dev chuyển hồ sơ, prod giữ nguyên dù resolve cùng config commit mới.
-- PR prod dùng lại hồ sơ/artifact đã được chấp nhận ở dev và giữ cấu hình prod riêng.
-- Thay timeout chỉ cần một thay đổi config, không cần một build source mới.
-- Có thể phân biệt source SHA, artifact reference và config SHA khi điều tra phát hành.
-- Quyền sửa source không mặc nhiên đồng nghĩa quyền thay desired state production.
+- Source `S2` exists without editing config, and both environments remain on record `S1`.
+- The dev PR switches only dev's record; prod remains unchanged even though it resolves the new config commit.
+- The prod PR reuses the record/artifact accepted in dev and retains separate prod configuration.
+- Changing the timeout requires only a config change, without a new source build.
+- You can distinguish source SHA, artifact reference, and config SHA during a release investigation.
+- Permission to edit source does not implicitly grant permission to change production desired state.
 
-Nếu dọn lab, kiểm tra luồng đang sở hữu Application trước để tránh bị tạo lại. Đọc finalizer và hành vi cascade của thao tác xóa, xác minh ConfigMap nào còn lại sau khi bỏ Application, rồi chỉ dọn đúng tài nguyên có ownership của bài. Không xóa credential repository dùng chung hoặc namespace có tài nguyên khác. Project chỉ được bỏ khi không còn Application sử dụng.
+If cleaning up the lab, check what owns the Applications first to avoid having them recreated. Check finalizers and the delete command's cascade behavior, verify which ConfigMaps remain after removing the Applications, and then clean up only the resources owned by this exercise. Do not delete shared repository credentials or namespaces containing other resources. The Project should only be removed once no Applications use it.

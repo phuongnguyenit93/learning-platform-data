@@ -1,75 +1,75 @@
-# Biểu diễn chiến lược bằng các giai đoạn có đầu vào và điều kiện chuyển rõ ràng
+# Representing Strategies as Stages with Clear Inputs and Transition Conditions
 
-## 1. Vì sao chiến lược triển khai cần được biểu diễn thành các giai đoạn?
+## 1. Why Should a Deployment Strategy Be Represented as Stages?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; đồng thời thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary in terms of downtime, resources, and risk level; they also practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-Một pipeline CI/CD không nên chỉ là danh sách lệnh chạy nối tiếp. Nó cần biểu diễn release như một quy trình có trạng thái, đầu vào, đầu ra và điều kiện chuyển tiếp. Mỗi giai đoạn phải trả lời được bốn câu hỏi:
+A CI/CD pipeline should not merely be a list of sequentially executed commands. It needs to represent a release as a stateful workflow with inputs, outputs, and transition conditions. Each stage must answer four questions:
 
-1. **Đầu vào là gì?** Artifact, source revision, cấu hình, môi trường, dữ liệu kiểm thử hoặc bằng chứng nào được sử dụng?
-2. **Giai đoạn thực hiện điều gì?** Build, test, scan, cập nhật desired state, deploy, chuyển traffic hay quan sát?
-3. **Đầu ra là gì?** Artifact bất biến, report, trạng thái rollout, revision cấu hình hay quyết định gate?
-4. **Điều kiện nào cho phép đi tiếp?** Điều kiện PASS, FAIL, WAIT, timeout và hành động khi không đạt là gì?
+1. **What are the inputs?** Which artifact, source revision, configuration, environment, test data, or evidence is used?
+2. **What does the stage do?** Build, test, scan, update desired state, deploy, shift traffic, or observe?
+3. **What are the outputs?** An immutable artifact, report, rollout status, configuration revision, or gate decision?
+4. **What conditions allow moving forward?** What are the PASS, FAIL, WAIT, timeout conditions, and actions when criteria are not met?
 
-Nếu không định nghĩa rõ, pipeline có thể deploy nhầm artifact, promote khi chưa đủ mẫu quan sát, chạy migration nhiều lần hoặc báo thành công trước khi hệ thống thực sự phục vụ traffic.
+Without clear definitions, a pipeline can deploy the wrong artifact, promote before gathering sufficient observation samples, run migrations multiple times, or report success before the system is actually serving traffic.
 
-**CI/CD** điều phối việc kiểm tra, tạo và phát hành artifact. **GitOps** quản lý trạng thái mong muốn của môi trường bằng version control và controller liên tục đối chiếu trạng thái thực tế với trạng thái được khai báo. Chúng có thể phối hợp trong cùng một quy trình: CI tạo artifact đã kiểm chứng, CD tạo yêu cầu promotion, GitOps controller reconcile desired state và các gate xác nhận rollout đã hoàn tất.
+**CI/CD** orchestrates the verification, creation, and release of artifacts. **GitOps** manages the desired state of an environment through version control and a controller that continuously reconciles the actual state against the declared state. They can work together within the same workflow: CI produces a verified artifact, CD creates a promotion request, the GitOps controller reconciles the desired state, and gates confirm that the rollout is complete.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô hình hóa release thành state machine hoặc directed acyclic graph (DAG).
-2. Định nghĩa input, action, output và exit criteria cho từng stage.
-3. Phân biệt CI, CD orchestration và GitOps reconciliation.
-4. Promote cùng một artifact digest qua nhiều môi trường.
-5. Biểu diễn Recreate, Rolling Update, Blue-Green và Canary thành các nhánh rollout có gate.
-6. Thiết kế trạng thái PASS, FAIL, WAIT, SKIP, pause và cancel.
-7. Xử lý retry, idempotency, concurrency và release supersession.
-8. Kết nối GitOps desired state, drift detection, reconciliation và rollback.
-9. Lưu release record có thể kiểm toán từ source commit tới runtime.
+1. Model a release as a state machine or a directed acyclic graph (DAG).
+2. Define inputs, actions, outputs, and exit criteria for each stage.
+3. Distinguish between CI, CD orchestration, and GitOps reconciliation.
+4. Promote the same artifact digest across multiple environments.
+5. Represent Recreate, Rolling Update, Blue-Green, and Canary as gated rollout branches.
+6. Design PASS, FAIL, WAIT, SKIP, pause, and cancel states.
+7. Handle retries, idempotency, concurrency, and release supersession.
+8. Connect GitOps desired state, drift detection, reconciliation, and rollback.
+9. Store an auditable release record from source commit to runtime.
 
-## 2. Stage contract: hợp đồng của một giai đoạn
+## 2. Stage Contract: The Contract of a Stage
 
-Một stage là một đơn vị công việc có ranh giới và kết quả xác định. Không nên coi một shell script dài hoặc một workflow job bất kỳ là stage hoàn chỉnh nếu không biết đầu vào và tiêu chí kết thúc.
+A stage is a unit of work with defined boundaries and outcomes. An arbitrary long shell script or workflow job should not be considered a complete stage if its inputs and exit criteria are unknown.
 
-### 2.1. Bốn phần của stage contract
+### 2.1. Four Parts of a Stage Contract
 
-| Phần | Nội dung cần định nghĩa | Ví dụ |
+| Part | Content to Define | Example |
 |---|---|---|
-| Input | Dữ liệu và phiên bản cần có trước khi chạy | Commit SHA, image digest, environment, test report |
-| Action | Công việc stage thực hiện | Build image, chạy contract test, cập nhật manifest |
-| Output | Kết quả có thể lưu và truyền cho stage sau | Image digest, report ID, Git commit, rollout ID |
-| Exit criteria | Điều kiện để stage kết thúc và chuyển trạng thái | Tất cả test bắt buộc PASS, target healthy, đủ sample |
+| Input | Data and versions required before running | Commit SHA, image digest, environment, test report |
+| Action | Work performed by the stage | Build image, run contract tests, update manifest |
+| Output | Results that can be stored and passed to subsequent stages | Image digest, report ID, Git commit, rollout ID |
+| Exit criteria | Conditions for the stage to finish and transition state | All required tests PASS, targets healthy, sufficient samples |
 
-Ngoài bốn phần chính, stage cần có owner, timeout, retry policy, quyền thực thi và bằng chứng audit.
+In addition to these four main parts, a stage needs an owner, timeout, retry policy, execution permissions, and audit evidence.
 
-### 2.2. Ví dụ hợp đồng stage build
+### 2.2. Example Build Stage Contract
 
-- **Input:** source commit đã được review, dependency lockfile, build configuration và toolchain version.
-- **Action:** build package/container theo quy trình đã định.
-- **Output:** image digest, build metadata, SBOM và provenance/attestation nếu policy yêu cầu.
-- **Exit criteria:** build thành công, artifact được lưu trong registry tin cậy và digest có thể truy xuất.
-- **Failure action:** đánh dấu stage FAILED, lưu log và không tạo yêu cầu promotion.
+- **Input:** reviewed source commit, dependency lockfile, build configuration, and toolchain version.
+- **Action:** build the package/container according to the defined procedure.
+- **Output:** image digest, build metadata, SBOM, and provenance/attestation if required by policy.
+- **Exit criteria:** build succeeds, artifact is stored in a trusted registry, and the digest is retrievable.
+- **Failure action:** mark the stage FAILED, retain logs, and do not create a promotion request.
 
-Stage sau phải nhận digest làm input. Nó không nên build lại source theo một tag khác rồi giả định artifact tương đương.
+The subsequent stage must receive the digest as input. It should not rebuild the source under a different tag and assume the artifact is equivalent.
 
-### 2.3. Stage không được phụ thuộc vào trạng thái ngầm
+### 2.3. Stages Must Not Depend on Implicit State
 
-Một stage đáng tin cậy không dựa vào:
+A reliable stage does not rely on:
 
-- Tag mutable đang trỏ tới image nào đó.
-- File tạm do một runner khác tạo nhưng không được lưu artifact.
-- Biến môi trường không được khai báo.
-- Một người nhớ phải bấm nút hoặc chạy lệnh thủ công.
-- Cluster đang ở trạng thái nào đó nhưng không có snapshot hoặc kiểm tra.
-- Thứ tự ngẫu nhiên của hai job chạy song song.
+- A mutable tag pointing to some image.
+- Temporary files created by another runner that are not persisted as artifacts.
+- Undeclared environment variables.
+- Someone remembering to click a button or run a manual command.
+- A cluster being in some assumed state without a snapshot or check.
+- Arbitrary ordering of two jobs running in parallel.
 
-Mọi dependency cần được khai báo và version hóa hoặc được kiểm tra ngay trước khi sử dụng.
+Every dependency must be declared and versioned or verified immediately before use.
 
-## 3. State machine và DAG trong CI/CD
+## 3. State Machines and DAGs in CI/CD
 
-### 3.1. State machine biểu diễn trạng thái release
+### 3.1. State Machine Representing Release States
 
-Một state machine xác định những trạng thái hợp lệ và sự kiện cho phép chuyển giữa chúng. Ví dụ:
+A state machine defines the valid states and the events that allow transitions between them. For example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -97,11 +97,11 @@ stateDiagram-v2
     Rejected --> [*]
 ~~~
 
-Tên trạng thái là ví dụ. Tổ chức có thể dùng tên khác, nhưng cần phân biệt rõ “đã yêu cầu deploy”, “controller đã nhận desired state”, “Pod đã Ready”, “traffic đã chuyển” và “release đã được xác nhận thành công”.
+State names are examples. Organizations may use different names, but must clearly distinguish between "deploy requested," "controller observed desired state," "Pod Ready," "traffic shifted," and "release verified successful."
 
-### 3.2. DAG biểu diễn dependency giữa các công việc
+### 3.2. DAG Representing Dependencies Between Tasks
 
-DAG mô tả những stage nào có thể chạy song song và stage nào phải chờ stage khác. Ví dụ, unit test và security scan có thể chạy song song sau khi source được kiểm tra. Integration test cần artifact build xong. Promotion cần tất cả gate bắt buộc đạt.
+A DAG describes which stages can run in parallel and which stages must wait for others. For example, unit tests and security scans can run in parallel after source validation. Integration tests require the artifact build to finish. Promotion requires all mandatory gates to pass.
 
 ~~~mermaid
 flowchart TD
@@ -124,277 +124,277 @@ flowchart TD
     M --> N["Release complete"]
 ~~~
 
-DAG giúp tối ưu thời gian bằng cách chạy độc lập song song. State machine giúp quản lý trạng thái và quyết định. Một pipeline thực tế thường kết hợp cả hai.
+A DAG helps optimize duration by running independent tasks in parallel. A state machine helps manage state and decisions. A real-world pipeline typically combines both.
 
-### 3.3. Không đồng nhất stage hoàn tất với release hoàn tất
+### 3.3. Do Not Equate Stage Completion with Release Completion
 
-Ví dụ:
+For example:
 
-- Job cập nhật GitOps repository thành công chỉ chứng minh commit đã được tạo.
-- GitOps controller sync thành công chỉ chứng minh desired state đã được áp dụng theo controller.
-- Deployment Available chỉ chứng minh điều kiện availability của Kubernetes Deployment đã đạt.
-- Canary analysis PASS chỉ chứng minh các metric trong cửa sổ đã định nghĩa đạt ngưỡng.
-- Release Completed cần cả phạm vi rollout, health và business gate sau deploy đạt.
+- A job that successfully updates the GitOps repository only proves that a commit was created.
+- A successful GitOps controller sync only proves that the desired state was applied according to the controller.
+- A Kubernetes Deployment reaching Available only proves that the Deployment's availability condition was met.
+- A Canary analysis PASS only proves that metrics within the defined window met thresholds.
+- Release Completed requires rollout scope, health, and post-deployment business gates all to pass.
 
-Mỗi trạng thái là một bằng chứng khác nhau. Pipeline cần chờ đúng trạng thái mà mục tiêu release yêu cầu.
+Each state represents different evidence. The pipeline must wait for the exact state required by the release objective.
 
-## 4. Định nghĩa input chung cho một release
+## 4. Defining Common Inputs for a Release
 
-Một release manifest hoặc release record cần chứa đủ thông tin để các stage sau không phải tự suy đoán.
+A release manifest or release record must contain enough information so that subsequent stages do not have to guess.
 
-### 4.1. Nhận dạng source và artifact
+### 4.1. Source and Artifact Identification
 
 - Service name.
-- Source repository và commit SHA.
+- Source repository and commit SHA.
 - Pull request/change reference.
 - Build ID.
 - Image/package name.
-- Image digest bất biến.
-- SBOM và provenance/attestation reference.
-- Test report và security scan reference.
-- Release version hoặc release ID.
+- Immutable image digest.
+- SBOM and provenance/attestation reference.
+- Test report and security scan reference.
+- Release version or release ID.
 
-Source commit xác định mã nguồn. Artifact digest xác định chính xác binary/container được phát hành. Hai định danh này cần được liên kết để chứng minh artifact được build từ source đã kiểm tra.
+The source commit identifies the source code. The artifact digest identifies the exact binary/container being released. These two identifiers must be linked to prove that the artifact was built from the verified source.
 
-### 4.2. Nhận dạng môi trường và rollout
+### 4.2. Environment and Rollout Identification
 
-- Environment đích: dev, integration, staging hoặc production.
-- Cluster, namespace, region hoặc account.
-- Desired-state repository và path.
-- Strategy: Recreate, Rolling Update, Blue-Green hoặc Canary.
-- Initial scope/replica/traffic percentage.
-- Stable release hoặc previous revision.
+- Target environment: dev, integration, staging, or production.
+- Cluster, namespace, region, or account.
+- Desired-state repository and path.
+- Strategy: Recreate, Rolling Update, Blue-Green, or Canary.
+- Initial scope/replicas/traffic percentage.
+- Stable release or previous revision.
 - Config/secret references.
-- Health check và observability query references.
-- Timeout, sample size và threshold policy.
+- Health check and observability query references.
+- Timeout, sample size, and threshold policy.
 - Rollback/forward-fix plan.
 
-Không lưu secret value trực tiếp trong release manifest. Chỉ tham chiếu secret manager hoặc Secret resource được bảo vệ.
+Do not store secret values directly in the release manifest. Reference only a secret manager or a protected Secret resource.
 
-### 4.3. Nhận dạng thay đổi dữ liệu
+### 4.3. Data Change Identification
 
-Nếu release có database, event hoặc session changes, khai báo:
+If the release includes database, event, or session changes, declare:
 
 - Migration IDs.
 - Schema compatibility result.
-- Backfill job/version nếu có.
+- Backfill job/version, if any.
 - Event/API contract version.
 - Session format compatibility.
 - Data integrity checks.
 - Rollback compatibility notes.
 
-Những trường này giúp stage promotion biết release có cần migration gate, consumer-first rollout hoặc giữ cửa sổ tương thích hay không.
+These fields help the promotion stage determine whether the release requires a migration gate, consumer-first rollout, or compatibility window.
 
-## 5. Pre-deployment stages: từ thay đổi tới artifact có thể phát hành
+## 5. Pre-Deployment Stages: From Change to Releasable Artifact
 
-### 5.1. Change validation
+### 5.1. Change Validation
 
 **Input:** source commit, pull request metadata, repository policy.
 
 **Action:**
 
-- Kiểm tra branch và commit policy.
-- Chạy lint, formatting check và static analysis.
-- Kiểm tra required review.
-- Xác nhận thay đổi có owner.
-- Phát hiện secret hoặc file ngoài phạm vi.
-- Phân loại thay đổi API, schema, config và infrastructure.
+- Verify branch and commit policies.
+- Run lint, formatting checks, and static analysis.
+- Verify required reviews.
+- Confirm the change has an owner.
+- Detect secrets or out-of-scope files.
+- Classify API, schema, config, and infrastructure changes.
 
-**Output:** validation report gắn với commit SHA.
+**Output:** validation report linked to the commit SHA.
 
-**Exit criteria:** mọi required check đạt và source revision được chấp nhận. Nếu fail, dừng trước build hoặc không cho artifact đi tiếp.
+**Exit criteria:** all required checks pass and the source revision is accepted. If it fails, stop before building or prevent the artifact from proceeding.
 
-### 5.2. Build immutable artifact
+### 5.2. Build Immutable Artifact
 
-**Input:** commit SHA, dependency lock, build toolchain và build parameters.
+**Input:** commit SHA, dependency lock, build toolchain, and build parameters.
 
 **Action:**
 
-- Build package hoặc container.
-- Gắn metadata source/build.
-- Tạo SBOM.
-- Tạo provenance/attestation nếu policy yêu cầu.
-- Push artifact vào registry.
-- Ghi lại digest.
+- Build the package or container.
+- Attach source/build metadata.
+- Generate an SBOM.
+- Generate provenance/attestation if required by policy.
+- Push the artifact to the registry.
+- Record the digest.
 
-**Output:** artifact digest và build evidence.
+**Output:** artifact digest and build evidence.
 
-**Exit criteria:** artifact tồn tại, digest đọc được và metadata liên kết đúng source revision.
+**Exit criteria:** the artifact exists, the digest is readable, and the metadata links accurately to the source revision.
 
-Không sử dụng tag như `latest` làm định danh duy nhất. Tag có thể thay đổi; digest xác định nội dung cụ thể.
+Do not use a tag like `latest` as the sole identifier. Tags can change; digests identify specific content.
 
-### 5.3. Test và verify artifact
+### 5.3. Test and Verify Artifact
 
 **Input:** artifact digest, test suite, test environment.
 
 **Action:**
 
-- Chạy unit, component, integration và contract tests.
-- Kiểm tra image/dependency vulnerability.
-- Kiểm tra chữ ký và provenance.
-- Validate Kubernetes manifests hoặc IaC.
-- Chạy performance/resilience test theo risk policy.
-- Test migration và mixed-version compatibility nếu có.
+- Run unit, component, integration, and contract tests.
+- Check image/dependency vulnerabilities.
+- Verify signatures and provenance.
+- Validate Kubernetes manifests or IaC.
+- Run performance/resilience tests per risk policy.
+- Test migrations and mixed-version compatibility if applicable.
 
-**Output:** test reports, scan reports và verification result.
+**Output:** test reports, scan reports, and verification result.
 
-**Exit criteria:** tất cả hard gate đạt; advisory findings được ghi nhận. Test phải gắn với digest được promote, không chỉ với source branch.
+**Exit criteria:** all hard gates pass; advisory findings are recorded. Tests must be tied to the promoted digest, not just the source branch.
 
-### 5.4. Staging promotion
+### 5.4. Staging Promotion
 
-**Input:** verified digest, staging config, deployment strategy và test evidence.
+**Input:** verified digest, staging config, deployment strategy, and test evidence.
 
 **Action:**
 
-- Cập nhật desired state staging.
-- Chờ GitOps reconcile hoặc CD deploy.
-- Chờ startup/readiness/backend registration.
-- Chạy smoke và end-to-end tests.
-- Quan sát health và resource.
-- Kiểm tra migration/data contract trong môi trường tương đương.
+- Update staging desired state.
+- Wait for GitOps reconciliation or CD deployment.
+- Wait for startup/readiness/backend registration.
+- Run smoke and end-to-end tests.
+- Observe health and resource usage.
+- Verify migration/data contracts in an equivalent environment.
 
-**Output:** staging release record và evidence.
+**Output:** staging release record and evidence.
 
-**Exit criteria:** staging gate đạt. Nếu cần sửa artifact, tạo build mới và chạy lại các gate cần thiết; không thay nội dung artifact đã được ký sau khi kiểm thử.
+**Exit criteria:** staging gates pass. If the artifact needs fixes, create a new build and re-run required gates; do not modify a signed artifact after testing.
 
-## 6. Promotion giữa các môi trường
+## 6. Promotion Across Environments
 
-Promotion là việc đưa cùng một artifact đã xác minh tới một môi trường hoặc phạm vi traffic tiếp theo.
+Promotion is the act of advancing the same verified artifact to the next environment or traffic scope.
 
-### 6.1. Build once, promote many
+### 6.1. Build Once, Promote Many
 
-Một nguyên tắc quan trọng là build artifact một lần rồi promote cùng digest qua các môi trường. Cấu hình environment có thể khác nhau, nhưng binary được phát hành cần giữ nguyên.
+A key principle is to build an artifact once and promote the same digest across environments. Environment configurations may differ, but the released binary must remain identical.
 
-Ví dụ:
+For example:
 
-| Môi trường | Artifact digest | Config | Kết quả |
+| Environment | Artifact Digest | Config | Result |
 |---|---|---|---|
 | Integration | sha256:abc... | integration values | PASS |
 | Staging | sha256:abc... | staging values | PASS |
 | Production | sha256:abc... | production references | Awaiting gate |
 
-Nếu staging và production dùng digest khác nhau, bằng chứng staging không còn trực tiếp chứng minh artifact production.
+If staging and production use different digests, staging evidence no longer directly proves the production artifact.
 
-### 6.2. Environment-specific configuration
+### 6.2. Environment-Specific Configuration
 
-Cấu hình có thể thay đổi theo môi trường:
+Configurations that can vary by environment:
 
-- Endpoint database/cache.
-- Secret reference.
-- Replica và resource limits.
+- Database/cache endpoints.
+- Secret references.
+- Replicas and resource limits.
 - Feature flags.
-- Ingress hostname.
-- Network policy.
+- Ingress hostnames.
+- Network policies.
 - Autoscaling.
-- Observability destination.
+- Observability destinations.
 
-Cấu hình cần validate theo schema và policy. Không nên tạo một image riêng chỉ vì endpoint database khác nhau; hãy inject config qua cơ chế được kiểm soát.
+Configurations must be validated against schemas and policies. Do not build a separate image just because database endpoints differ; inject configuration through controlled mechanisms.
 
-### 6.3. Promotion không có nghĩa là copy toàn bộ trạng thái
+### 6.3. Promotion Does Not Mean Copying All State
 
-Một số trạng thái không được copy nguyên xi từ staging sang production:
+Some state must not be copied verbatim from staging to production:
 
-- Secret và credential.
+- Secrets and credentials.
 - Database data.
-- Tenant configuration.
-- Traffic weight.
+- Tenant configurations.
+- Traffic weights.
 - IAM permissions.
 - Production-only feature flags.
 - External integration keys.
 
-Promotion truyền artifact, manifest version và bằng chứng; môi trường đích áp dụng cấu hình và quyền riêng của nó.
+Promotion carries the artifact, manifest version, and evidence; the target environment applies its own configuration and permissions.
 
-## 7. CI, CD orchestration và GitOps reconciliation
+## 7. CI, CD Orchestration, and GitOps Reconciliation
 
 ### 7.1. Continuous Integration
 
-CI phản hồi khi source thay đổi:
+CI responds when source changes:
 
 - Validate source.
 - Build artifact.
-- Chạy test.
-- Scan security/dependency.
-- Tạo metadata và evidence.
-- Xuất artifact bất biến.
+- Run tests.
+- Scan security/dependencies.
+- Generate metadata and evidence.
+- Publish immutable artifact.
 
-CI không nên tự ý sửa production desired state khi một commit chưa qua policy promotion.
+CI should not arbitrarily modify production desired state when a commit has not passed promotion policies.
 
 ### 7.2. Continuous Delivery/Deployment
 
-CD orchestration điều phối release:
+CD orchestration coordinates the release:
 
-- Chọn artifact đã verify.
-- Xác định environment và strategy.
-- Tạo promotion request.
-- Chờ approval nếu policy yêu cầu.
-- Cập nhật desired state hoặc gọi deploy controller.
-- Theo dõi rollout và quality gates.
-- Promote, pause hoặc abort.
+- Select the verified artifact.
+- Determine the environment and strategy.
+- Create a promotion request.
+- Wait for approval if required by policy.
+- Update desired state or invoke the deployment controller.
+- Monitor the rollout and quality gates.
+- Promote, pause, or abort.
 
-Continuous Delivery có thể dừng trước production để chờ approval. Continuous Deployment tự động promote khi tất cả policy gate đạt. Cách gọi có thể khác giữa tổ chức; điều quan trọng là xác định ai hoặc hệ thống nào có quyền cho phép thay đổi môi trường.
+Continuous Delivery may pause before production to wait for approval. Continuous Deployment automatically promotes when all policy gates pass. Terminology may vary across organizations; what matters is defining who or which system is authorized to approve environment changes.
 
-### 7.3. GitOps reconciliation
+### 7.3. GitOps Reconciliation
 
-Trong GitOps, repository lưu desired state. Controller trong cluster theo dõi revision và reconcile resource thực tế để hội tụ về desired state.
+In GitOps, a repository stores the desired state. A controller in the cluster watches revisions and reconciles actual resources to converge on the desired state.
 
-Luồng phổ biến:
+Typical flow:
 
-1. CI build và verify image digest.
-2. CD mở pull request cập nhật digest hoặc environment manifest.
-3. Reviewer hoặc policy gate phê duyệt thay đổi.
-4. Commit được merge vào desired-state repository.
-5. GitOps controller phát hiện revision mới.
-6. Controller sync resource theo policy.
-7. Kubernetes controllers tạo/thay Pod.
-8. Health và rollout gate kiểm tra trạng thái runtime.
-9. Release record ghi lại revision đã áp dụng.
+1. CI builds and verifies the image digest.
+2. CD opens a pull request updating the digest or environment manifest.
+3. Reviewers or policy gates approve the change.
+4. The commit is merged into the desired-state repository.
+5. The GitOps controller detects the new revision.
+6. The controller syncs resources according to policy.
+7. Kubernetes controllers create/replace Pods.
+8. Health and rollout gates check runtime state.
+9. The release record logs the applied revision.
 
-GitOps controller không thay thế health gate. Sync thành công không tự chứng minh traffic và nghiệp vụ ổn định.
+A GitOps controller does not replace health gates. A successful sync does not automatically prove traffic and business logic are stable.
 
-### 7.4. Tách source repository và desired-state repository
+### 7.4. Separating Source Repositories and Desired-State Repositories
 
-Có thể dùng:
+You can use:
 
-- Một repository chứa application source.
-- Một repository hoặc thư mục riêng chứa environment manifests.
-- Một artifact registry lưu image.
-- Một GitOps controller theo dõi desired state.
+- One repository containing application source.
+- A separate repository or directory containing environment manifests.
+- An artifact registry storing images.
+- A GitOps controller watching desired state.
 
-Tách riêng giúp kiểm soát quyền và review. Không bắt buộc phải có hai repository; một monorepo cũng có thể áp dụng GitOps nếu ownership, path và promotion policy rõ.
+Separation helps control permissions and reviews. Two repositories are not strictly mandatory; a monorepo can also apply GitOps if ownership, paths, and promotion policies are clear.
 
-### 7.5. Drift detection và self-healing
+### 7.5. Drift Detection and Self-Healing
 
-Drift xảy ra khi trạng thái cluster khác desired state đã lưu. Ví dụ, ai đó sửa replica count trực tiếp trong cluster nhưng Git vẫn khai báo giá trị cũ.
+Drift occurs when cluster state differs from the stored desired state. For example, someone edits the replica count directly in the cluster while Git still declares the old value.
 
-GitOps controller có thể:
+The GitOps controller can:
 
-- Phát hiện drift.
-- Cảnh báo.
-- Reconcile để khôi phục desired state.
-- Yêu cầu người vận hành cập nhật Git nếu thay đổi là chủ ý.
+- Detect drift.
+- Alert.
+- Reconcile to restore the desired state.
+- Require operators to update Git if the change was intentional.
 
-Nếu break-glass thay đổi trực tiếp cluster, cần ghi lại và đồng bộ vào desired-state repository theo quy trình. Nếu không, controller có thể ghi đè thay đổi đó.
+If a break-glass change is made directly to the cluster, it must be recorded and synced back to the desired-state repository per procedure. Otherwise, the controller may overwrite that change.
 
-## 8. Biểu diễn rollout strategy thành các stage có gate
+## 8. Representing Rollout Strategies as Gated Stages
 
-Một strategy có thể được mô hình hóa thành sub-workflow. Các stage chung như build, verify và release record vẫn dùng lại; chỉ phần deploy/traffic khác nhau.
+A strategy can be modeled as a sub-workflow. Common stages such as build, verify, and release recording are reused; only the deploy/traffic portions differ.
 
 ### 8.1. Recreate
 
-**Input:** verified digest, config revision, maintenance/downtime plan, capacity và compatibility evidence.
+**Input:** verified digest, config revision, maintenance/downtime plan, capacity, and compatibility evidence.
 
 **Stages:**
 
-1. Preflight: xác nhận artifact, config, migration và downtime.
-2. Stop old: dừng phiên bản cũ theo lịch.
-3. Deploy new: tạo instance mới.
-4. Startup/warm-up: chờ startup và readiness.
-5. Register: chờ endpoint/backend healthy.
-6. Smoke: kiểm tra request cơ bản.
-7. Open traffic: mở traffic production.
-8. Observe: theo dõi health và business metric.
+1. Preflight: confirm artifact, config, migration, and downtime.
+2. Stop old: stop the old version on schedule.
+3. Deploy new: create new instances.
+4. Startup/warm-up: wait for startup and readiness.
+5. Register: wait for endpoints/backends to become healthy.
+6. Smoke: verify basic requests.
+7. Open traffic: open production traffic.
+8. Observe: monitor health and business metrics.
 
-**Transition gate:** không mở traffic cho tới khi instance mới Ready, backend registered và smoke test đạt. Nếu fail, khôi phục instance/config cũ theo runbook.
+**Transition gate:** do not open traffic until new instances are Ready, backends are registered, and smoke tests pass. If it fails, restore old instances/config per the runbook.
 
 ### 8.2. Rolling Update
 
@@ -402,186 +402,186 @@ Một strategy có thể được mô hình hóa thành sub-workflow. Các stage
 
 **Stages:**
 
-1. Preflight: kiểm tra maxSurge/maxUnavailable và schema compatibility.
-2. Create batch: tạo Pod candidate.
-3. Warm-up: chờ startup/readiness.
-4. Endpoint update: xác nhận candidate đủ điều kiện nhận traffic.
-5. Observe batch: kiểm tra error/latency/resource.
-6. Retire old batch: drain Pod cũ.
-7. Repeat: tiếp tục batch kế tiếp.
-8. Verify: xác nhận toàn bộ replica chạy digest mới.
+1. Preflight: check maxSurge/maxUnavailable and schema compatibility.
+2. Create batch: create candidate Pods.
+3. Warm-up: wait for startup/readiness.
+4. Endpoint update: confirm candidates are eligible to receive traffic.
+5. Observe batch: check errors/latency/resources.
+6. Retire old batch: drain old Pods.
+7. Repeat: proceed to the next batch.
+8. Verify: confirm all replicas run the new digest.
 
-**Transition gate:** mỗi batch chỉ tiến khi Pod mới healthy, capacity đủ và metric trong ngưỡng. Khi fail, pause rollout; rollback về revision trước nếu tương thích.
+**Transition gate:** each batch advances only when new Pods are healthy, capacity is sufficient, and metrics are within thresholds. On failure, pause rollout; roll back to the previous revision if compatible.
 
 ### 8.3. Blue-Green
 
-**Input:** stable pool, candidate digest, route policy, extra capacity và data/session compatibility.
+**Input:** stable pool, candidate digest, route policy, extra capacity, and data/session compatibility.
 
 **Stages:**
 
-1. Deploy Green song song Blue.
-2. Warm-up và register Green.
-3. Run synthetic smoke trên Green.
-4. Chuyển một phần traffic thử nghiệm nếu policy cho phép.
-5. Verify health và business metric.
-6. Cutover route sang Green.
+1. Deploy Green alongside Blue.
+2. Warm up and register Green.
+3. Run synthetic smoke tests on Green.
+4. Shift a small portion of test traffic if allowed by policy.
+5. Verify health and business metrics.
+6. Cut over routes to Green.
 7. Observe stability window.
-8. Giữ Blue trong rollback window.
-9. Close release và dọn Blue theo retention policy.
+8. Keep Blue during the rollback window.
+9. Close release and clean up Blue per retention policy.
 
-**Transition gate:** không cutover khi Green chưa healthy hoặc chưa đủ capacity. Nếu lỗi sau cutover, route rollback về Blue nếu Blue còn healthy và tương thích với trạng thái dữ liệu hiện tại.
+**Transition gate:** do not cut over when Green is unhealthy or lacks capacity. If errors occur after cutover, route back to Blue if Blue is still healthy and compatible with current data state.
 
 ### 8.4. Canary
 
-**Input:** stable/candidate pools, cohort/weight policy, baseline, minimum sample và guardrails.
+**Input:** stable/candidate pools, cohort/weight policy, baseline, minimum sample, and guardrails.
 
 **Stages:**
 
 1. Deploy candidate.
-2. Warm-up và verify target health.
-3. Chạy synthetic test.
-4. Mở candidate cho cohort hoặc tỷ lệ nhỏ.
-5. Thu thập metric đủ sample.
+2. Warm up and verify target health.
+3. Run synthetic tests.
+4. Expose candidate to a small cohort or percentage.
+5. Collect metrics until sufficient samples are gathered.
 6. Canary analysis.
-7. Promote lên bước traffic tiếp theo hoặc pause/abort.
-8. Lặp tới 100% theo policy.
+7. Promote to the next traffic step or pause/abort.
+8. Repeat up to 100% per policy.
 9. Post-deployment stability check.
 
-**Transition gate:** mỗi bước cần đủ sample, thời gian và business/reliability guardrail. Nếu telemetry thiếu, kết quả là WAIT; nếu hard threshold vi phạm, abort hoặc đưa traffic về stable.
+**Transition gate:** each step requires sufficient samples, duration, and business/reliability guardrails. If telemetry is missing, the result is WAIT; if hard thresholds are violated, abort or return traffic to stable.
 
-### 8.5. Bảng so sánh stage và transition
+### 8.5. Stage and Transition Comparison Table
 
-| Strategy | Đơn vị tiến triển | Gate quan trọng | Hành động khi fail |
+| Strategy | Progression Unit | Critical Gate | Failure Action |
 |---|---|---|---|
-| Recreate | Toàn bộ instance/service | New instance Ready và smoke pass | Dựng lại instance cũ hoặc giữ traffic đóng |
-| Rolling Update | Từng batch Pod | Batch health, capacity và compatibility | Pause/undo rollout |
-| Blue-Green | Pool và route cutover | Green healthy, registered, synthetic pass | Route về Blue |
-| Canary | Cohort/traffic percentage | Sample size, metric và business guardrail | Weight về 0, pause hoặc abort |
+| Recreate | Entire instance/service | New instance Ready and smoke passes | Rebuild old instances or keep traffic closed |
+| Rolling Update | Pod batch by batch | Batch health, capacity, and compatibility | Pause/undo rollout |
+| Blue-Green | Pool and route cutover | Green healthy, registered, synthetic passes | Route back to Blue |
+| Canary | Cohort/traffic percentage | Sample size, metrics, and business guardrails | Weight to 0, pause, or abort |
 
-## 9. Transition conditions: viết điều kiện chuyển rõ ràng
+## 9. Transition Conditions: Writing Clear Transition Criteria
 
-Một stage chỉ được chuyển khi có đủ bằng chứng. Điều kiện nên cụ thể, có thể kiểm tra và không mơ hồ.
+A stage may only transition when sufficient evidence is present. Conditions should be specific, verifiable, and unambiguous.
 
-### 9.1. Ví dụ điều kiện chuyển
+### 9.1. Example Transition Conditions
 
-| Chuyển trạng thái | Điều kiện tối thiểu |
+| State Transition | Minimum Condition |
 |---|---|
-| Source accepted → Build | Review và required source checks đạt |
-| Build → Verify | Artifact digest tồn tại và gắn với commit |
-| Verify → Promotion request | Test, scan, provenance và policy đạt |
-| Promotion request → Reconcile | Approval và environment policy đạt |
-| Reconcile → Deploy observed | Controller đã áp dụng đúng desired-state revision |
-| Deploy → Candidate ready | Startup, warm-up, readiness và backend health đạt |
-| Candidate ready → Traffic | Smoke test và routing policy đúng |
-| Canary step → Next step | Minimum sample, window và guardrails đạt |
-| Traffic complete → Release complete | Stability, business và data checks đạt |
+| Source accepted → Build | Review and required source checks pass |
+| Build → Verify | Artifact digest exists and is linked to the commit |
+| Verify → Promotion request | Tests, scans, provenance, and policy pass |
+| Promotion request → Reconcile | Approvals and environment policies pass |
+| Reconcile → Deploy observed | Controller has applied the exact desired-state revision |
+| Deploy → Candidate ready | Startup, warm-up, readiness, and backend health pass |
+| Candidate ready → Traffic | Smoke tests and routing policy are correct |
+| Canary step → Next step | Minimum sample, window, and guardrails pass |
+| Traffic complete → Release complete | Stability, business, and data checks pass |
 
-### 9.2. Điều kiện phải có sample và time window
+### 9.2. Conditions Must Include Sample Size and Time Window
 
-Một điều kiện như “error rate nhỏ hơn 1%” chưa đủ. Cần xác định:
+A condition such as "error rate less than 1%" is insufficient. It is necessary to specify:
 
-- Error rate của route/version nào.
-- So với baseline nào.
-- Đo trong bao lâu.
-- Có bao nhiêu request tối thiểu.
-- Loại lỗi nào được tính.
-- Query telemetry có dữ liệu mới không.
-- Nếu traffic thấp thì làm gì.
+- Error rate of which route/version.
+- Compared against which baseline.
+- Measured over what duration.
+- Minimum number of requests required.
+- Which error types are counted.
+- Whether the telemetry query has fresh data.
+- What to do if traffic is low.
 
-Ví dụ: candidate chỉ được promote khi có ít nhất N request thuộc các route quan trọng trong cửa sổ T, error rate dưới threshold và p95 latency không vượt guardrail so với stable. N và T cần được service owner chọn dựa trên traffic và SLO.
+For example: a candidate is promoted only when there are at least N requests on critical routes within window T, error rate is below threshold, and p95 latency does not exceed guardrails compared to stable. N and T should be chosen by the service owner based on traffic and SLOs.
 
-### 9.3. WAIT phải là trạng thái thật
+### 9.3. WAIT Must Be a First-Class State
 
-WAIT dùng khi:
+WAIT is used when:
 
-- Canary chưa đủ sample.
-- Target đang được đăng ký với load balancer.
-- Warm-up chưa hoàn tất.
-- GitOps controller chưa reconcile.
-- Telemetry backend đang gián đoạn.
-- Migration hoặc backfill đang chạy.
+- Canary does not yet have enough samples.
+- Targets are still registering with the load balancer.
+- Warm-up is not yet complete.
+- The GitOps controller has not yet reconciled.
+- The telemetry backend is experiencing an interruption.
+- A migration or backfill is in progress.
 
-WAIT cần có timeout và owner. Hết timeout phải tạo quyết định rõ: tiếp tục chờ có kiểm soát, pause, fail hoặc yêu cầu người vận hành can thiệp. Không tự đổi WAIT thành PASS.
+WAIT requires a timeout and an owner. When the timeout expires, it must produce a clear decision: continue waiting under control, pause, fail, or require operator intervention. Never automatically turn WAIT into PASS.
 
-### 9.4. SKIP cần lý do
+### 9.4. SKIP Requires a Reason
 
-Có thể SKIP một gate khi không áp dụng theo metadata đã khai báo, ví dụ release không có database migration thì migration stage được đánh dấu not applicable. Cần lưu lý do và điều kiện khiến gate được skip.
+A gate may be SKIPPED when it does not apply based on declared metadata—for example, if a release has no database migration, the migration stage is marked not applicable. The reason and conditions causing the gate to be skipped must be recorded.
 
-Không SKIP vì stage thất bại, thiếu dữ liệu hoặc pipeline muốn hoàn tất nhanh.
+Do not SKIP because a stage failed, lacked data, or the pipeline wanted to finish faster.
 
-## 10. Idempotency, retry và concurrency
+## 10. Idempotency, Retries, and Concurrency
 
-### 10.1. Retry không được nhân đôi tác động
+### 10.1. Retries Must Not Duplicate Side Effects
 
-Pipeline có thể retry do runner mất kết nối hoặc timeout. Nếu stage đã thực hiện một phần, retry phải biết cách nhận diện trạng thái trước đó.
+A pipeline may retry due to runner disconnection or timeout. If a stage has partially executed, retries must know how to recognize the previous state.
 
-Ví dụ:
+For example:
 
-- Build có thể tạo artifact trùng; dùng build ID/digest để nhận diện.
-- GitOps PR có thể đã được tạo; kiểm tra branch/commit trước khi tạo lần nữa.
-- Migration cần ledger và lock để không chạy đồng thời hoặc áp dụng hai lần.
-- Traffic promotion cần ghi lại weight hiện tại và release ID.
-- Notification/audit event cần idempotency key.
+- Builds might create duplicate artifacts; use build ID/digest to identify them.
+- A GitOps PR may already have been created; check the branch/commit before creating another.
+- Migrations need a ledger and lock so they do not run concurrently or apply twice.
+- Traffic promotion needs to record the current weight and release ID.
+- Notification/audit events need an idempotency key.
 
-Một thao tác được gọi lại với cùng input không nên tạo ra trạng thái sai hoặc lặp side effect.
+An operation invoked again with the same inputs should not create an invalid state or duplicate side effects.
 
-### 10.2. Timeout không đồng nghĩa thao tác thất bại
+### 10.2. Timeouts Do Not Mean the Operation Failed
 
-Nếu API update route timeout, thao tác có thể đã được áp dụng nhưng response bị mất. Trước khi retry, phải đọc trạng thái thực tế và xác định operation ID hoặc revision.
+If an API route update times out, the operation may have been applied while the response was lost. Before retrying, read the actual state and identify the operation ID or revision.
 
-Tương tự, CD job có thể timeout trong lúc GitOps controller vẫn đang reconcile. Không nên tạo commit promotion thứ hai mà chưa kiểm tra desired state đã được cập nhật hay chưa.
+Similarly, a CD job may time out while the GitOps controller is still reconciling. Do not create a second promotion commit without checking whether the desired state has already been updated.
 
-### 10.3. Chống hai release tranh chấp cùng môi trường
+### 10.3. Preventing Two Releases from Contending for the Same Environment
 
-Hai pipeline có thể cùng promote một service vào production. Nếu chạy đồng thời:
+Two pipelines may simultaneously promote a service to production. If they run concurrently:
 
-- Release B có thể ghi đè desired state của release A.
-- Một pipeline có thể quan sát metric của candidate khác.
-- Rollback của A có thể vô tình đưa B về version cũ.
-- Migration hoặc route policy có thể chạy sai thứ tự.
+- Release B might overwrite release A's desired state.
+- One pipeline might observe metrics belonging to the other candidate.
+- A's rollback might accidentally revert B to an older version.
+- Migrations or route policies might execute out of order.
 
-Cần concurrency policy theo service/environment:
+A concurrency policy per service/environment is required:
 
-- Serialize promotion cho cùng service/environment.
-- Dùng release ID và desired-state revision.
-- Hủy hoặc supersede release cũ theo policy.
-- Dùng lock/lease có timeout khi cần.
-- Kiểm tra expected revision trước khi ghi.
-- Không để rollback của release cũ ghi đè release mới hơn.
+- Serialize promotions for the same service/environment.
+- Use release IDs and desired-state revisions.
+- Cancel or supersede older releases per policy.
+- Use locks/leases with timeouts when necessary.
+- Verify the expected revision before writing.
+- Prevent an older release's rollback from overwriting a newer release.
 
-### 10.4. Retry có giới hạn và backoff
+### 10.4. Bounded Retries and Backoff
 
-Retry nên có:
+Retries should have:
 
-- Số lần tối đa.
-- Exponential backoff và jitter.
-- Timeout riêng cho mỗi lần.
-- Phân loại lỗi retryable/non-retryable.
-- Alert khi retry exhaustion.
-- Evidence cho mọi lần thử.
+- A maximum attempt count.
+- Exponential backoff and jitter.
+- Per-attempt timeouts.
+- Classification of retryable vs. non-retryable errors.
+- Alerts on retry exhaustion.
+- Evidence for every attempt.
 
-Lỗi cấu hình, permission hoặc compatibility thường không tự hết khi retry. Retry liên tục chỉ tạo tải và làm khó điều tra.
+Configuration, permission, or compatibility errors generally do not resolve on retry. Retrying continuously only adds load and complicates investigation.
 
-## 11. GitOps promotion workflow
+## 11. GitOps Promotion Workflow
 
-### 11.1. Luồng promotion qua Git
+### 11.1. Promotion Flow via Git
 
-Một cách triển khai thường gặp:
+A common implementation:
 
-1. CI tạo artifact digest và evidence.
-2. CD tạo pull request trong desired-state repository để cập nhật image digest.
-3. PR bao gồm release ID, source commit, test references và thay đổi config.
-4. Policy kiểm tra environment, approval và compatibility.
-5. PR được merge.
-6. GitOps controller quan sát commit mới.
-7. Controller reconcile resource.
-8. Rollout controller tạo Pod và cập nhật trạng thái.
-9. CD/observer chờ health, traffic và business gate.
-10. Release record được đánh dấu hoàn tất.
+1. CI generates the artifact digest and evidence.
+2. CD creates a pull request in the desired-state repository to update the image digest.
+3. The PR includes release ID, source commit, test references, and config changes.
+4. Policies check environment, approvals, and compatibility.
+5. The PR is merged.
+6. The GitOps controller observes the new commit.
+7. The controller reconciles resources.
+8. The rollout controller creates Pods and updates status.
+9. CD/observer waits for health, traffic, and business gates.
+10. The release record is marked complete.
 
-Đây là GitOps pull model: cluster controller lấy desired state từ repository. Pipeline không nhất thiết cần quyền ghi trực tiếp vào Kubernetes API.
+This is the GitOps pull model: the cluster controller pulls desired state from the repository. The pipeline does not necessarily need direct write permissions to the Kubernetes API.
 
-### 11.2. Ví dụ desired-state manifest
+### 11.2. Example Desired-State Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -605,107 +605,107 @@ spec:
           image: registry.example.com/orders-api@sha256:APPROVED_DIGEST
 ~~~
 
-Manifest minh họa cách gắn release metadata và dùng image digest. Trong môi trường thực tế, cần bổ sung probes, resource limits, security context, ServiceAccount, config references, strategy và policy cần thiết.
+This manifest illustrates attaching release metadata and using an image digest. In a real environment, add probes, resource limits, security context, ServiceAccount, config references, strategy, and required policies.
 
-### 11.3. Reconciliation gate
+### 11.3. Reconciliation Gate
 
-CD không nên đánh dấu stage deploy thành công ngay khi PR được merge. Nó cần xác nhận:
+CD should not mark the deploy stage successful immediately upon PR merge. It must confirm:
 
-- GitOps controller đã quan sát đúng revision.
-- Sync/reconcile không lỗi.
-- Resource desired và live state hội tụ theo policy.
-- Deployment đã tiến triển.
-- Pod đúng digest đã Ready.
-- Endpoint/target registration đạt.
-- Smoke test và health gate đạt.
+- The GitOps controller has observed the exact revision.
+- Sync/reconciliation has no errors.
+- Desired and live resource states have converged per policy.
+- The Deployment has progressed.
+- Pods with the exact digest are Ready.
+- Endpoint/target registration has succeeded.
+- Smoke tests and health gates pass.
 
-Nếu controller báo degraded hoặc sync error, stage cần FAILED hoặc WAIT theo nguyên nhân, không được tự đánh dấu PASS.
+If the controller reports degraded or a sync error, the stage must be FAILED or WAIT depending on the cause, never automatically marked PASS.
 
-### 11.4. Drift và manual change
+### 11.4. Drift and Manual Changes
 
-Nếu có người thay đổi trực tiếp cluster, GitOps controller có thể phát hiện drift và tự sửa. Pipeline cần biết sự khác biệt giữa:
+If someone modifies the cluster directly, the GitOps controller can detect drift and self-correct. The pipeline needs to know the difference between:
 
-- Drift không được phép: cảnh báo và reconcile về desired state.
-- Break-glass: thay đổi khẩn cấp có owner, thời hạn và audit.
-- Desired change hợp lệ: phải được commit vào repository.
+- Unauthorized drift: alert and reconcile back to desired state.
+- Break-glass: emergency change with an owner, expiration, and audit.
+- Valid desired change: must be committed to the repository.
 
-Sau break-glass, cập nhật desired state để tránh controller đảo ngược thay đổi cần giữ.
+After break-glass, update the desired state to avoid the controller reverting changes that need to be kept.
 
-## 12. Quản lý config và secret trong pipeline
+## 12. Managing Configs and Secrets in the Pipeline
 
-Cấu hình cần được version hóa nhưng secret value không được đưa vào Git thông thường.
+Configurations need to be versioned, but secret values must not be placed in standard Git.
 
-Stage config validation có thể kiểm tra:
+A config validation stage can verify:
 
-- Schema và required keys.
-- Reference tới secret manager.
+- Schema and required keys.
+- References to the secret manager.
 - Environment-specific values.
 - Resource/replica bounds.
-- Feature flag default.
-- Route và health check.
-- Compatibility giữa config và image.
+- Feature flag defaults.
+- Routes and health checks.
+- Compatibility between config and image.
 
-Secret được tham chiếu qua external secret controller, sealed/encrypted secret mechanism hoặc Kubernetes Secret có quy trình bảo vệ phù hợp. Pipeline chỉ cần xác minh reference và quyền truy cập, không cần in secret ra log.
+Secrets are referenced via an external secret controller, sealed/encrypted secret mechanism, or Kubernetes Secret with proper protection procedures. The pipeline only needs to verify references and access permissions, without printing secrets to logs.
 
-Nếu config thay đổi, hãy xác định có cần restart Pod hay ứng dụng hỗ trợ reload. ConfigMap/Secret được cập nhật không đồng nghĩa mọi process đã nạp giá trị mới.
+If configs change, determine whether Pods need restarting or if the application supports reloading. An updated ConfigMap/Secret does not mean every process has loaded the new values.
 
-## 13. Rollback và roll-forward như các transition của release
+## 13. Rollback and Roll-Forward as Release Transitions
 
-Rollback là một nhánh trạng thái có chủ đích, không phải một lệnh bất kỳ được chạy sau khi pipeline fail.
+Rollback is an intentional state branch, not an arbitrary command run after a pipeline fails.
 
-### 13.1. Rollback transition
+### 13.1. Rollback Transition
 
-Một rollback stage cần:
+A rollback stage requires:
 
-- Release hiện tại và release ổn định trước.
-- Desired-state revision hoặc route policy mục tiêu.
+- Current release and previous stable release.
+- Target desired-state revision or route policy.
 - Compatibility evidence.
-- Capacity của backend đích.
+- Target backend capacity.
 - Data/event/session state.
-- Drain và connection plan.
-- Health/business verification sau quay lui.
+- Drain and connection plan.
+- Post-rollback health/business verification.
 
-Trong GitOps, rollback có thể là revert commit hoặc tạo commit mới trỏ về image digest trước. Controller sẽ reconcile desired state đó. Không xóa lịch sử hoặc sửa commit đã merge.
+In GitOps, a rollback can be a revert commit or a new commit pointing to the previous image digest. The controller will reconcile that desired state. Do not rewrite history or edit merged commits.
 
-### 13.2. Roll-forward transition
+### 13.2. Roll-Forward Transition
 
-Nếu schema/data đã thay đổi và binary cũ không tương thích, pipeline có thể chuyển sang fix-forward:
+If schemas/data have changed and the old binary is incompatible, the pipeline can transition to fix-forward:
 
-1. Giữ hoặc cô lập candidate.
-2. Tạo source change sửa lỗi.
-3. Build artifact mới.
-4. Chạy lại test, scan và compatibility gates.
-5. Promote artifact sửa lỗi.
+1. Hold or isolate the candidate.
+2. Create a source change fixing the bug.
+3. Build a new artifact.
+4. Re-run tests, scans, and compatibility gates.
+5. Promote the fixed artifact.
 6. Reconcile desired state.
-7. Xác nhận runtime và business gate.
+7. Verify runtime and business gates.
 
-Roll-forward là một release mới có traceability riêng, không phải sửa image đang chạy mà không có artifact.
+Roll-forward is a new release with its own traceability, not patching a running image without an artifact.
 
-### 13.3. Không tự động rollback mọi lỗi
+### 13.3. Do Not Automatically Roll Back Every Error
 
-Một số lỗi cần pause để điều tra thay vì rollback ngay:
+Some errors require pausing to investigate rather than immediate rollback:
 
-- Telemetry mất dữ liệu.
-- Canary chưa đủ sample.
-- Dependency ngoài đang incident.
-- Candidate chưa warm-up.
-- GitOps controller chưa reconcile.
-- Backend stable chưa đủ capacity.
+- Telemetry data loss.
+- Insufficient Canary samples.
+- External dependency experiencing an incident.
+- Candidate not yet warmed up.
+- GitOps controller has not yet reconciled.
+- Stable backend lacks capacity.
 
-Một số lỗi cần hard abort ngay:
+Some errors require an immediate hard abort:
 
-- Rò rỉ dữ liệu hoặc authorization failure.
-- Corruption hoặc sai lệch giao dịch nghiêm trọng.
-- Artifact provenance không hợp lệ.
-- Hard SLO/business guardrail vi phạm.
+- Data leak or authorization failure.
+- Severe corruption or transaction discrepancy.
+- Invalid artifact provenance.
+- Hard SLO/business guardrail violated.
 
-Policy cần phân biệt WAIT, pause, abort và rollback theo mức độ chắc chắn của bằng chứng.
+Policies must distinguish WAIT, pause, abort, and rollback based on the certainty of evidence.
 
-## 14. Quan sát và release evidence xuyên suốt stage
+## 14. Observability and Release Evidence Across Stages
 
-Mỗi stage cần phát ra bằng chứng có thể liên kết với release ID.
+Each stage must emit evidence that can be linked to the release ID.
 
-| Stage | Evidence cần lưu |
+| Stage | Evidence to Store |
 |---|---|
 | Source validation | Commit SHA, PR review, required check report |
 | Build | Build ID, toolchain, image digest, SBOM |
@@ -718,30 +718,30 @@ Mỗi stage cần phát ra bằng chứng có thể liên kết với release ID
 | Post-deploy | Stability window, business metrics, data reconciliation |
 | Rollback | Target revision, action, health result, incident reference |
 
-### 14.1. Log và metric cần có release context
+### 14.1. Logs and Metrics Need Release Context
 
-Gắn release ID, service, environment, artifact digest hoặc version vào log/trace/metric với cardinality hợp lý. Không dùng user ID, session ID hoặc token thô làm label metric.
+Attach release ID, service, environment, artifact digest, or version to logs/traces/metrics with reasonable cardinality. Do not use user IDs, session IDs, or raw tokens as metric labels.
 
-Cần theo dõi:
+Track:
 
-- Thời gian từng stage.
-- Tỷ lệ stage fail/retry.
-- Thời gian từ commit tới artifact.
-- Thời gian từ promotion tới serving.
+- Duration of each stage.
+- Stage failure/retry rate.
+- Time from commit to artifact.
+- Time from promotion to serving.
 - Reconciliation lag.
-- Time-to-ready và time-to-first-request.
-- Canary sample size và gate result.
-- Rollback frequency và recovery duration.
+- Time-to-ready and time-to-first-request.
+- Canary sample size and gate results.
+- Rollback frequency and recovery duration.
 
-### 14.2. Gate phải kiểm tra chất lượng telemetry
+### 14.2. Gates Must Verify Telemetry Quality
 
-Nếu Prometheus hoặc hệ thống telemetry mất kết nối, query rỗng không có nghĩa là error rate bằng 0. Stage phân tích cần kiểm tra dữ liệu có mới, đủ mẫu và đúng release không.
+If Prometheus or the telemetry system loses connectivity, an empty query does not mean a zero error rate. The analysis stage must verify whether the data is fresh, has sufficient samples, and belongs to the correct release.
 
-Thiếu bằng chứng quan trọng nên chuyển WAIT hoặc FAIL theo policy.
+Missing critical evidence should transition to WAIT or FAIL per policy.
 
-## 15. Ví dụ mô tả pipeline theo stage contract
+## 15. Example Pipeline Description Using Stage Contracts
 
-Một định nghĩa pipeline khái quát:
+A conceptual pipeline definition:
 
 ~~~yaml
 releasePipeline:
@@ -812,11 +812,11 @@ releasePipeline:
         fail: rollback-or-fix-forward
 ~~~
 
-Đây là schema minh họa, không phải định dạng YAML chuẩn của GitHub Actions, GitLab CI, Argo CD hay Flux. Trong pipeline thực tế, mỗi action cần implementation riêng, timeout, quyền, retry và cách lưu evidence.
+This is an illustrative schema, not a standard YAML format for GitHub Actions, GitLab CI, Argo CD, or Flux. In a real pipeline, each action needs its own implementation, timeout, permissions, retries, and evidence storage mechanism.
 
-### 15.1. Điều gì còn thiếu nếu chỉ có tên stage?
+### 15.1. What Is Missing If There Are Only Stage Names?
 
-Một pipeline không đủ rõ nếu chỉ có:
+A pipeline is not clear enough if it only has:
 
 ~~~text
 build
@@ -825,7 +825,7 @@ deploy
 monitor
 ~~~
 
-Cần bổ sung input, output và exit criteria, ví dụ:
+Inputs, outputs, and exit criteria must be added, for example:
 
 ~~~text
 deploy-candidate
@@ -850,107 +850,107 @@ deploy-candidate
     pauseAndCollectEvidence
 ~~~
 
-Nhờ vậy, người vận hành biết stage đang chờ điều gì, lỗi nằm ở đâu và có thể tiếp tục từ bước nào.
+As a result, operators know what the stage is waiting for, where the failure occurred, and from which step it can resume.
 
-## 16. Bài thực hành: mô hình hóa CI/CD và GitOps cho orders-api
+## 16. Hands-On Exercise: Modeling CI/CD and GitOps for orders-api
 
-### Mục tiêu
+### Objective
 
-Thiết kế một release pipeline cho orders-api theo Canary. Pipeline phải tạo artifact bất biến, promote qua staging và production, cập nhật GitOps desired state, chờ reconciliation và chỉ tăng traffic khi các gate đạt.
+Design a Canary release pipeline for orders-api. The pipeline must build an immutable artifact, promote through staging and production, update GitOps desired state, wait for reconciliation, and increase traffic only when gates pass.
 
-### Chuẩn bị
+### Preparation
 
-- Source repository có ứng dụng orders-api.
-- CI runner và artifact registry thử nghiệm.
-- Kubernetes cluster hoặc môi trường tương đương.
+- Source repository containing the orders-api application.
+- CI runner and test artifact registry.
+- Kubernetes cluster or equivalent environment.
 - GitOps desired-state repository.
-- GitOps controller như Argo CD, Flux hoặc giải pháp tương đương.
-- Stable và candidate Deployment/Service.
-- Dashboard metric phân biệt release.
-- Bộ test và synthetic checkout.
-- Release record mẫu.
+- GitOps controller such as Argo CD, Flux, or an equivalent solution.
+- Stable and candidate Deployments/Services.
+- Metrics dashboard distinguishing releases.
+- Test suite and synthetic checkout.
+- Sample release record.
 
-### Bước 1 — Định nghĩa release contract
+### Step 1 — Define the Release Contract
 
-Khai báo:
+Declare:
 
-- Service và source commit.
-- Build ID và image digest.
-- Strategy Canary.
-- Environment đích.
+- Service and source commit.
+- Build ID and image digest.
+- Canary strategy.
+- Target environment.
 - Desired-state path.
 - Stable release.
-- Traffic step và sample window.
+- Traffic steps and sample window.
 - Health/business guardrails.
-- Rollback revision và owner.
+- Rollback revision and owner.
 
-Đảm bảo secret chỉ là reference, không xuất hiện trong file.
+Ensure secrets are only references and do not appear in the file.
 
-### Bước 2 — Tạo CI stages
+### Step 2 — Create CI Stages
 
-1. Validate source và review.
-2. Chạy lint/unit test.
-3. Build image một lần.
-4. Ghi image digest.
-5. Tạo SBOM/provenance theo policy.
-6. Chạy image/dependency scan.
-7. Chạy integration và contract tests.
-8. Lưu report gắn với digest.
+1. Validate source and reviews.
+2. Run lint/unit tests.
+3. Build the image once.
+4. Record the image digest.
+5. Generate SBOM/provenance per policy.
+6. Run image/dependency scans.
+7. Run integration and contract tests.
+8. Store reports linked to the digest.
 
-Thử làm một test fail và xác nhận pipeline không tạo promotion request.
+Try making a test fail and confirm the pipeline does not create a promotion request.
 
-### Bước 3 — Promotion staging
+### Step 3 — Staging Promotion
 
-1. Cập nhật desired state staging bằng digest đã verify.
-2. Tạo PR hoặc commit.
-3. Merge theo policy.
-4. Chờ GitOps controller reconcile.
-5. Xác nhận Pod đang chạy đúng digest.
-6. Chờ readiness và target health.
-7. Chạy smoke/E2E test.
-8. Ghi staging evidence.
+1. Update staging desired state with the verified digest.
+2. Create a PR or commit.
+3. Merge per policy.
+4. Wait for GitOps controller reconciliation.
+5. Confirm Pods are running the exact digest.
+6. Wait for readiness and target health.
+7. Run smoke/E2E tests.
+8. Record staging evidence.
 
-Không build lại image cho staging.
+Do not rebuild the image for staging.
 
-### Bước 4 — Promotion production
+### Step 4 — Production Promotion
 
-1. Tạo promotion request cho đúng digest staging.
-2. Kiểm tra production config và secret references.
-3. Chờ approval nếu risk policy yêu cầu.
-4. Cập nhật desired state production.
-5. Chờ controller reconcile.
-6. Deploy candidate nhưng chưa mở traffic thật.
-7. Chạy synthetic test.
-8. Xác nhận candidate health.
+1. Create a promotion request for the exact staging digest.
+2. Verify production config and secret references.
+3. Wait for approval if required by risk policy.
+4. Update production desired state.
+5. Wait for controller reconciliation.
+6. Deploy candidate without opening live traffic yet.
+7. Run synthetic tests.
+8. Verify candidate health.
 
-### Bước 5 — Canary state transitions
+### Step 5 — Canary State Transitions
 
-Mô phỏng các trạng thái:
+Simulate these states:
 
-- Candidate Ready nhưng chưa có traffic: WAIT.
-- 1% traffic và chưa đủ sample: WAIT.
-- Đủ sample, guardrails đạt: PASS và promote 5%.
-- Error rate vượt hard threshold: FAIL và abort.
-- Telemetry mất dữ liệu: WAIT/FAIL theo policy.
-- Stable không đủ capacity: giữ ở bước hiện tại, không promote.
+- Candidate Ready but no traffic yet: WAIT.
+- 1% traffic and insufficient samples: WAIT.
+- Sufficient samples, guardrails pass: PASS and promote to 5%.
+- Error rate exceeds hard threshold: FAIL and abort.
+- Telemetry data loss: WAIT/FAIL per policy.
+- Stable lacks capacity: hold at current step, do not promote.
 
-Ghi rõ input, evidence và action của mỗi chuyển trạng thái.
+Clearly record the input, evidence, and action for each state transition.
 
-### Bước 6 — GitOps rollback
+### Step 6 — GitOps Rollback
 
-1. Sau khi candidate nhận traffic, mô phỏng lỗi.
+1. After candidate receives traffic, simulate an error.
 2. Pause promotion.
-3. Xác minh stable còn healthy và đủ capacity.
-4. Tạo desired-state commit trỏ về digest stable hoặc điều chỉnh route weight về stable.
-5. Chờ GitOps reconcile.
-6. Xác minh traffic và business metric.
-7. Lưu rollback evidence và incident reference.
+3. Verify stable is still healthy and has sufficient capacity.
+4. Create a desired-state commit pointing back to the stable digest or adjust route weights back to stable.
+5. Wait for GitOps reconciliation.
+6. Verify traffic and business metrics.
+7. Save rollback evidence and incident reference.
 
-Nếu schema hoặc event đã thay đổi, xác định liệu stable có tương thích không trước khi route rollback.
+If schemas or events changed, determine whether stable is compatible before routing back.
 
-### Bảng ghi stage contract
+### Stage Contract Recording Table
 
-| Stage | Input | Output | Exit criteria | Kết quả |
+| Stage | Input | Output | Exit Criteria | Result |
 |---|---|---|---|---|
 | Validate source |  |  |  |  |
 | Build artifact |  |  |  |  |
@@ -962,64 +962,63 @@ Nếu schema hoặc event đã thay đổi, xác định liệu stable có tươ
 | Post-deployment |  |  |  |  |
 | Rollback |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao build và deploy phải dùng artifact digest giống nhau?
-- CI khác CD orchestration và GitOps reconciliation ở đâu?
-- Vì sao PR merge chưa chứng minh release đang serving?
-- Làm thế nào phân biệt WAIT với FAIL?
-- Nếu GitOps controller sync nhưng Pod chưa Ready, stage nào đang chưa đạt?
-- Làm sao ngăn hai release đồng thời ghi đè desired state?
-- Retry một promotion request cần idempotency như thế nào?
-- Khi rollback, vì sao phải kiểm tra schema/event/session compatibility?
-- Khi nào pipeline nên pause thay vì tự động rollback?
-- Release record cần những bằng chứng nào để audit?
+- Why must build and deploy use the same artifact digest?
+- How do CI, CD orchestration, and GitOps reconciliation differ?
+- Why does merging a PR not prove the release is serving?
+- How do you distinguish WAIT from FAIL?
+- If the GitOps controller has synced but Pods are not Ready yet, which stage has not been met?
+- How do you prevent two concurrent releases from overwriting desired state?
+- What kind of idempotency is needed when retrying a promotion request?
+- When rolling back, why must schema/event/session compatibility be checked?
+- When should a pipeline pause rather than automatically roll back?
+- What evidence does a release record need for auditing?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có state machine hoặc DAG thể hiện các giai đoạn.
-- Mỗi stage có input, action, output và exit criteria.
-- CI tạo một artifact digest bất biến.
-- Cùng digest được promote qua staging và production.
-- GitOps controller reconcile desired state và được xác minh.
-- Canary có WAIT/PASS/FAIL và minimum sample.
-- Có concurrency/idempotency policy.
-- Có nhánh rollback hoặc roll-forward rõ ràng.
-- Release record liên kết source, artifact, environment, gates và evidence.
+- A state machine or DAG exists showing the stages.
+- Each stage has inputs, actions, outputs, and exit criteria.
+- CI builds a single immutable artifact digest.
+- The same digest is promoted through staging and production.
+- The GitOps controller reconciles desired state and is verified.
+- Canary has WAIT/PASS/FAIL and a minimum sample.
+- A concurrency/idempotency policy is in place.
+- A clear rollback or roll-forward branch exists.
+- The release record links source, artifact, environment, gates, and evidence.
 
-## 17. Checklist thiết kế pipeline theo stage contract
+## 17. Stage-Contract Pipeline Design Checklist
 
-- [ ] Release có ID duy nhất và liên kết source commit.
-- [ ] Artifact có digest bất biến.
-- [ ] Mỗi stage có input được khai báo.
-- [ ] Mỗi stage có action và quyền thực thi rõ.
-- [ ] Mỗi stage có output/evidence có thể truy xuất.
-- [ ] Exit criteria có threshold và timeout.
-- [ ] PASS, FAIL, WAIT và SKIP có semantics riêng.
-- [ ] WAIT không tự động thành PASS khi hết timeout.
-- [ ] DAG chỉ chạy song song các stage độc lập.
-- [ ] State machine có các transition hợp lệ và nhánh lỗi.
-- [ ] CI build/test/scan artifact một lần.
-- [ ] CD promotion cùng digest qua các environment.
-- [ ] Environment config được validate riêng.
-- [ ] GitOps desired state được review/version hóa.
-- [ ] Reconciliation được xác minh trước khi đánh dấu deploy hoàn tất.
-- [ ] Runtime readiness, backend registration và traffic có gate.
-- [ ] Recreate/Rolling/Blue-Green/Canary có sub-workflow phù hợp.
-- [ ] Canary có baseline, minimum sample và guardrail.
-- [ ] Retry có giới hạn, backoff và idempotency.
-- [ ] Promotion cùng service/environment được serialize hoặc có concurrency control.
-- [ ] Secret chỉ được tham chiếu qua cơ chế bảo vệ.
-- [ ] Drift và break-glass có audit/reconcile.
-- [ ] Rollback/roll-forward có compatibility check và evidence.
-- [ ] Post-deployment gate xác nhận business và data correctness.
-- [ ] Release record lưu đầy đủ quyết định và bằng chứng.
+- [ ] Release has a unique ID and is linked to the source commit.
+- [ ] Artifact has an immutable digest.
+- [ ] Each stage has declared inputs.
+- [ ] Each stage has clear actions and execution permissions.
+- [ ] Each stage has traceable outputs/evidence.
+- [ ] Exit criteria have thresholds and timeouts.
+- [ ] PASS, FAIL, WAIT, and SKIP have distinct semantics.
+- [ ] WAIT does not automatically become PASS when timeout expires.
+- [ ] DAG runs only independent stages in parallel.
+- [ ] State machine has valid transitions and failure branches.
+- [ ] CI builds/tests/scans the artifact once.
+- [ ] CD promotes the same digest across environments.
+- [ ] Environment configs are validated separately.
+- [ ] GitOps desired state is reviewed/versioned.
+- [ ] Reconciliation is verified before marking deployment complete.
+- [ ] Runtime readiness, backend registration, and traffic are gated.
+- [ ] Recreate/Rolling/Blue-Green/Canary have appropriate sub-workflows.
+- [ ] Canary has a baseline, minimum sample, and guardrails.
+- [ ] Retries have bounds, backoff, and idempotency.
+- [ ] Promotions for the same service/environment are serialized or have concurrency control.
+- [ ] Secrets are referenced only through protected mechanisms.
+- [ ] Drift and break-glass events have audit/reconciliation.
+- [ ] Rollback/roll-forward have compatibility checks and evidence.
+- [ ] Post-deployment gates confirm business and data correctness.
+- [ ] Release record stores all decisions and evidence.
 
-## 18. Tự đánh giá
+## 18. Self-Assessment
 
-Người học hoàn thành bài khi có thể biến một chiến lược triển khai thành quy trình có trạng thái và hợp đồng stage rõ ràng. Với mỗi giai đoạn, người học phải chỉ ra input nào được sử dụng, action nào diễn ra, output nào được tạo và điều kiện nào cho phép đi tiếp.
+Learners complete this lesson when they can turn a deployment strategy into a stateful workflow with clear stage contracts. For each stage, learners must identify which inputs are used, which actions occur, which outputs are produced, and which conditions allow moving forward.
 
-**Sai lầm cần tránh:** chỉ liệt kê tên các job mà không định nghĩa điều kiện chuyển; build lại artifact ở mỗi môi trường; coi merge PR hoặc GitOps sync là bằng chứng release đã phục vụ; promote Canary khi chưa đủ sample; retry thao tác không idempotent; cho phép hai release tranh chấp desired state; và rollback mà không kiểm tra dữ liệu.
+**Mistakes to avoid:** listing only job names without defining transition conditions; rebuilding artifacts in every environment; treating a PR merge or GitOps sync as proof the release is serving; promoting Canary without enough samples; retrying non-idempotent operations; allowing two releases to contend for desired state; and rolling back without checking data.
 
-Kết quả cuối cùng là một pipeline có thể giải thích, vận hành và kiểm toán: source được kiểm tra, artifact được tạo và xác minh, desired state được promote có kiểm soát, GitOps reconcile, rollout đi qua các gate phù hợp và release chỉ hoàn tất khi runtime cùng kết quả nghiệp vụ đã được xác nhận.
-
+The end result is a pipeline that is explainable, operable, and auditable: source is validated, artifacts are created and verified, desired state is promoted under control, GitOps reconciles, rollouts pass through appropriate gates, and a release completes only when runtime and business outcomes are confirmed.

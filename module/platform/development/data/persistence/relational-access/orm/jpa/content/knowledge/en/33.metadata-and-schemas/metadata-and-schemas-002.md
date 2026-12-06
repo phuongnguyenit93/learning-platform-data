@@ -1,56 +1,56 @@
-# Phân biệt entity, mapped superclass và embeddable trong siêu dữ liệu
+# Distinguishing Entity, Mapped Superclass, and Embeddable in Metadata
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Siêu dữ liệu và lược đồ
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Metadata and Schemas
 
-Khi thiết kế domain model bằng Jakarta Persistence (JPA), không phải lớp Java nào có các thuộc tính cần lưu xuống cơ sở dữ liệu cũng nên được đánh dấu `@Entity`. Một số lớp đại diện cho **đối tượng có định danh và vòng đời riêng**, một số chỉ cung cấp **ánh xạ kế thừa cho nhiều entity**, trong khi một số khác là **giá trị cấu thành một đối tượng lớn hơn**.
+When designing a domain model with Jakarta Persistence (JPA), not every Java class with attributes that need to be stored in the database should be annotated with `@Entity`. Some classes represent **objects with their own identity and lifecycle**, some only provide **inherited mappings for multiple entities**, while others are **values composing a larger object**.
 
-Ba loại thường gặp là:
+The three common types are:
 
-- `@Entity`: một kiểu thực thể có **persistent identity**. JPA có thể quản lý, tìm, cập nhật và xóa các đối tượng của kiểu này thông qua `EntityManager`.
-- `@MappedSuperclass`: lớp cha khai báo thuộc tính và mapping để các entity con kế thừa. Bản thân lớp cha **không phải entity** và không phải một JPQL query root độc lập.
-- `@Embeddable`: kiểu thành phần giá trị được nhúng vào entity hoặc một embeddable khác, hoặc xuất hiện như phần tử của `@ElementCollection`. Nó **không có identity/vòng đời entity độc lập**.
+- `@Entity`: an entity type with **persistent identity**. JPA can manage, find, update, and remove instances of this type through `EntityManager`.
+- `@MappedSuperclass`: a parent class declaring attributes and mappings for child entities to inherit. The parent class itself **is not an entity** and cannot be a standalone JPQL query root.
+- `@Embeddable`: a value component type embedded into an entity or another embeddable, or appearing as an element of `@ElementCollection`. It **has no independent entity identity or lifecycle**.
 
-Sự khác biệt này ảnh hưởng trực tiếp đến **siêu dữ liệu JPA metamodel**, **cách provider lập ánh xạ cột/bảng**, **JPQL/Criteria API**, **trạng thái managed/detached**, **quy tắc @Id/@Version**, **kế thừa**, **schema generation** và **thiết kế aggregate**.
+This distinction directly affects **JPA metamodel metadata**, **how the provider maps columns/tables**, **JPQL/Criteria API**, **managed/detached state**, **`@Id`/`@Version` rules**, **inheritance**, **schema generation**, and **aggregate design**.
 
-Một hiểu lầm cần loại bỏ ngay: “Có lớp Java” không đồng nghĩa “có bảng SQL riêng”. Entity có thể dùng cùng một bảng với entity khác trong một chiến lược kế thừa; mapped superclass không có bảng riêng chỉ vì được annotate; embeddable có thể được lưu trong bảng chủ sở hữu **hoặc** bảng collection khi được dùng với `@ElementCollection`.
+One misconception to eliminate immediately: "Having a Java class" does not equate to "having a separate SQL table." An entity may share a table with other entities under an inheritance strategy; a mapped superclass does not get its own table merely by being annotated; an embeddable can be stored in the owner's table **or** in a collection table when used with `@ElementCollection`.
 
-Bài này sử dụng `jakarta.persistence.*` của các phiên bản JPA hiện đại. Với dự án legacy dùng `javax.persistence.*`, đổi package theo đúng stack. Các SQL/DDL là **minh họa cấu trúc logic**: tên bảng/cột, cú pháp sinh khóa và cách xử lý types phụ thuộc mapping, naming strategy và dialect.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau bài học, bạn có thể:
-
-1. Giải thích đúng vai trò của `@Entity`, `@MappedSuperclass` và `@Embeddable`.
-2. Phân biệt **định danh entity** với **equality theo giá trị**.
-3. Biết vì sao entity cần identity và thường có `@Id` hoặc `@EmbeddedId`.
-4. Hiểu mapped superclass có thể chứa `@Id`, `@Version`, basic attributes, associations và callbacks để con kế thừa.
-5. Hiểu embeddable không có EntityManager lifecycle độc lập, không được dùng như JPQL entity root.
-6. Đọc một hierarchy Java và dự đoán entity nào có persistent metadata/table mapping.
-7. Phân biệt `@MappedSuperclass` với một **abstract entity có @Inheritance**.
-8. Biết khi nào chọn inheritance của entity thay vì mapping inheritance.
-9. Thiết kế `Address` kiểu `@Embeddable` cho billing/shipping addresses mà không tạo bảng Address riêng.
-10. Dùng `@Embedded`, `@AttributeOverride` và `@AttributeOverrides` để tránh trùng tên cột.
-11. Dùng `@AssociationOverride` để tùy chỉnh join column của association được kế thừa hoặc nhúng.
-12. Giải thích embeddable trong `@ElementCollection` và sự xuất hiện của collection table.
-13. Giải thích `@EmbeddedId`: một embeddable có thể chứa composite primary key nhưng vẫn không phải entity.
-14. Biết khi nào cần `@MapsId` với composite identifier.
-15. Phân biệt field access và property access theo vị trí `@Id`/`@Access`.
-16. Kiểm tra JPA metamodel qua `EntityManagerFactory.getMetamodel()`.
-17. Phân biệt `EntityType`, `MappedSuperclassType` và `EmbeddableType` trong metadata API.
-18. Tìm hiểu mapping inheritance, AttributeOverrides, default column naming và schema generation.
-19. Truy vấn các thuộc tính nhúng qua JPQL path expressions hoặc Criteria API.
-20. Nhận biết những lỗi thường gặp về duplicate columns, sai query root, missing ID và immutable value objects.
-21. Kiểm tra persistence bằng `persist`/`flush`/`clear`/`find` và SQL logs.
-22. Xây test phản ánh đúng lifecycle của entity và các giá trị nhúng.
-23. Phân biệt **JPA managed type** với **SQL table** và **lớp Java thuần**.
-24. Chọn cấu trúc ánh xạ dựa vào ranh giới trách nhiệm của domain, thay vì số lượng bảng muốn tạo.
+This lesson uses `jakarta.persistence.*` from modern JPA versions. For legacy projects using `javax.persistence.*`, adjust the package according to your stack. SQL/DDL examples are **illustrative of logical structure**: table/column names, key generation syntax, and type handling depend on mappings, naming strategies, and dialects.
 
 ---
 
-## 2. Sơ đồ phân biệt ba loại
+## 1. Learning objectives
+
+After this lesson, you will be able to:
+
+1. Accurately explain the roles of `@Entity`, `@MappedSuperclass`, and `@Embeddable`.
+2. Distinguish **entity identity** from **value equality**.
+3. Understand why an entity needs identity and typically has `@Id` or `@EmbeddedId`.
+4. Understand that a mapped superclass can contain `@Id`, `@Version`, basic attributes, associations, and callbacks for subclasses to inherit.
+5. Understand that an embeddable has no independent EntityManager lifecycle and cannot be used as a JPQL entity root.
+6. Read a Java hierarchy and predict which entities have persistent metadata/table mappings.
+7. Distinguish `@MappedSuperclass` from an **abstract entity with `@Inheritance`**.
+8. Know when to choose entity inheritance over mapping inheritance.
+9. Design an `@Embeddable` `Address` for billing/shipping addresses without creating a separate Address table.
+10. Use `@Embedded`, `@AttributeOverride`, and `@AttributeOverrides` to avoid duplicate column names.
+11. Use `@AssociationOverride` to customize join columns of inherited or embedded associations.
+12. Explain embeddables in `@ElementCollection` and the presence of a collection table.
+13. Explain `@EmbeddedId`: an embeddable can hold a composite primary key yet still not be an entity.
+14. Know when `@MapsId` is needed with a composite identifier.
+15. Distinguish field access and property access based on `@Id`/`@Access` placement.
+16. Inspect the JPA metamodel via `EntityManagerFactory.getMetamodel()`.
+17. Distinguish `EntityType`, `MappedSuperclassType`, and `EmbeddableType` in the metadata API.
+18. Understand mapping inheritance, AttributeOverrides, default column naming, and schema generation.
+19. Query embedded attributes via JPQL path expressions or Criteria API.
+20. Recognize common errors regarding duplicate columns, wrong query roots, missing IDs, and immutable value objects.
+21. Verify persistence using `persist`/`flush`/`clear`/`find` and SQL logs.
+22. Write tests that accurately reflect entity and embedded value lifecycles.
+23. Distinguish **JPA managed type** from **SQL table** and **plain Java class**.
+24. Choose mapping structures based on domain responsibility boundaries rather than the desired number of tables.
+
+---
+
+## 2. Diagram distinguishing the three types
 
 ```text
                      JAVA DOMAIN MODEL
@@ -61,21 +61,20 @@ Sau bài học, bạn có thể:
       @Entity      @MappedSuperclass     @Embeddable
           |                 |                 |
           |                 |                 |
-  Có identity riêng    Cung cấp mapping     Là thành phần giá trị
-  Có lifecycle JPA     cho entity con       thuộc owner
-  Query root hợp lệ    Không query root     Không query root
-  EntityManager CRUD   Không EM CRUD        Không EM CRUD
+  Has own identity    Provides mappings    Is a value component
+  Has JPA lifecycle   for child entities   belonging to owner
+  Valid query root    Not a query root     Not a query root
+  EntityManager CRUD  No EM CRUD           No EM CRUD
           |                 |                 |
           |                 +--------+        |
           |                          |        |
           v                          v        v
-  @Table / inheritance        Các cột/associations
-  strategy / @SecondaryTable  được map vào entity/
-                              bảng của entity con
-                              hoặc collection table
+  @Table / inheritance        Columns/associations
+  strategy / @SecondaryTable  mapped into child entity/
+                              table or collection table
 ```
 
-Một ví dụ dễ hình dung:
+An easy-to-visualize example:
 
 ```text
 AuditedRecord                  <-- @MappedSuperclass
@@ -93,7 +92,7 @@ AuditedRecord                  <-- @MappedSuperclass
                        +-- postalCode
                        +-- countryCode
 
-Bảng customers:
+Table customers:
   id
   version
   created_at
@@ -108,41 +107,41 @@ Bảng customers:
   shipping_country_code
 ```
 
-**Không có bảng `audited_record` và không bắt buộc có bảng `address` chỉ vì hai lớp ấy tồn tại trong Java.**
+**There is no `audited_record` table and no mandatory `address` table simply because those two classes exist in Java.**
 
 ---
 
-## 3. So sánh nhanh theo hợp đồng JPA
+## 3. Quick comparison according to the JPA contract
 
-| Tiêu chí | `@Entity` | `@MappedSuperclass` | `@Embeddable` |
+| Criterion | `@Entity` | `@MappedSuperclass` | `@Embeddable` |
 |---|---|---|---|
-| Thuộc nhóm managed types trong metamodel | Có | Có | Có |
-| Persistent identity độc lập | **Có** | **Không** | **Không** |
-| Có primary key của chính kiểu đó | Có, trong entity hierarchy | Có thể khai báo ID **được con kế thừa**, nhưng bản thân không có entity identity | Không theo nghĩa entity độc lập; có thể biểu diễn composite ID khi được dùng với `@EmbeddedId` |
-| `EntityManager.persist(instance)` trực tiếp | Có, khi hợp lệ | Không | Không |
-| `EntityManager.find(Type.class,id)` | Có | Không | Không |
-| JPQL `FROM Type t` | Có, dùng entity name | Không | Không |
-| Có bảng SQL riêng mặc định | Thường có mapping entity vào bảng, nhưng inheritance có thể dùng chung | Không tạo bảng riêng | Không tạo bảng riêng khi @Embedded; có thể được lưu ở collection table |
-| Có `@Table` dành riêng cho chính loại này | Có | Không dùng như entity table | Không dùng như entity table |
-| Có thể có basic fields | Có | Có | Có |
-| Có thể có association mappings | Có | Có, được kế thừa | Có trong trường hợp mapping phù hợp |
-| Có thể dùng `@Version` | Có | Có, để entity con kế thừa | Không dùng để tạo entity version độc lập |
-| Được subclass Java kế thừa | Có | Có | Có ở mức Java, nhưng mapping phải được kiểm soát |
-| Có thể là abstract class | Có | Có, thường gặp | Có thể theo Java nhưng instantiation/mapping phụ thuộc provider; tránh giả định portable |
-| Vai trò phổ biến | Customer, Invoice, Product | BaseEntity, AuditedRecord | Address, Money, Period, Coordinate |
-| Dữ liệu cập nhật theo | Entity lifecycle | Lifecycle của entity con | Entity owner/collection lifecycle |
+| Part of managed types in metamodel | Yes | Yes | Yes |
+| Independent persistent identity | **Yes** | **No** | **No** |
+| Has its own primary key of this type | Yes, within entity hierarchy | Can declare an ID **inherited by subclasses**, but has no entity identity itself | Not in the independent entity sense; can represent a composite ID when used with `@EmbeddedId` |
+| Direct `EntityManager.persist(instance)` | Yes, when valid | No | No |
+| `EntityManager.find(Type.class, id)` | Yes | No | No |
+| JPQL `FROM Type t` | Yes, using entity name | No | No |
+| Separate SQL table by default | Typically maps entity to table, though inheritance may share tables | Does not create its own table | Does not create its own table when `@Embedded`; may be stored in a collection table |
+| Has `@Table` dedicated to this type itself | Yes | Not used as an entity table | Not used as an entity table |
+| Can have basic fields | Yes | Yes | Yes |
+| Can have association mappings | Yes | Yes, inherited | Yes in appropriate mapping contexts |
+| Can use `@Version` | Yes | Yes, for child entities to inherit | Not used to create an independent entity version |
+| Inherited by Java subclasses | Yes | Yes | Possible in Java, though mappings must be controlled |
+| Can be an abstract class | Yes | Yes, common | Possible in Java, though instantiation/mapping depends on provider; avoid portable assumptions |
+| Common roles | Customer, Invoice, Product | BaseEntity, AuditedRecord | Address, Money, Period, Coordinate |
+| Data updated via | Entity lifecycle | Child entity lifecycle | Owning entity/collection lifecycle |
 
-Một cách nhận biết:
+A rule of thumb:
 
-- **Thứ cần tìm riêng theo ID, khóa, quản lý và tham chiếu** thường là entity.
-- **Phần Java dùng lại các mapping giữa nhiều entities nhưng không có tồn tại nghiệp vụ độc lập** thường là mapped superclass.
-- **Giá trị có ý nghĩa khi thuộc một owner và phù hợp với value semantics** thường là embeddable.
+- **Things that need to be looked up individually by ID, locked, managed, and referenced** are usually entities.
+- **Java parts reusing mappings across multiple entities without independent business existence** are usually mapped superclasses.
+- **Values meaningful only when belonging to an owner and suited to value semantics** are usually embeddables.
 
 ---
 
-## 4. Entity: kiểu có identity và vòng đời
+## 4. Entity: a type with identity and lifecycle
 
-`@Entity` đánh dấu một lớp Java là JPA entity.
+`@Entity` marks a Java class as a JPA entity.
 
 ```java
 package demo.domain;
@@ -169,7 +168,7 @@ public class Product {
     private String displayName;
 
     protected Product() {
-        // Dành cho JPA provider.
+        // For the JPA provider.
     }
 
     public Product(String sku, String displayName) {
@@ -187,13 +186,13 @@ public class Product {
 }
 ```
 
-### 4.1. `@Id` là điểm khác biệt quan trọng
+### 4.1. `@Id` is an important differentiator
 
-Entity có identity JPA, thường được khai báo bằng `@Id` hoặc `@EmbeddedId`. Primary key có thể khai báo trong chính entity hoặc **kế thừa từ mapped superclass/entity parent**.
+An entity has JPA identity, typically declared via `@Id` or `@EmbeddedId`. The primary key may be declared in the entity itself or **inherited from a mapped superclass/parent entity**.
 
-Không nhất thiết mọi entity phải viết lại `@Id` trong cùng source file: điều quan trọng là entity hierarchy có identity mapping hợp lệ.
+Every entity does not necessarily need to rewrite `@Id` in the same source file: what matters is that the entity hierarchy has a valid identity mapping.
 
-### 4.2. Entity có trạng thái managed
+### 4.2. Entities have managed state
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -210,7 +209,7 @@ try {
     Long generatedId = p.getId();
 
     Product same = em.find(Product.class, generatedId);
-    System.out.println(p == same); // cùng managed identity
+    System.out.println(p == same); // same managed identity
 
     tx.commit();
 } catch (RuntimeException error) {
@@ -223,28 +222,28 @@ try {
 }
 ```
 
-EntityManager theo dõi Product khi managed, quản lý identity, dirty checking, persist/remove/merge/refresh/lock tùy trạng thái.
+EntityManager tracks Product when managed, handling identity, dirty checking, and persist/remove/merge/refresh/lock depending on state.
 
-### 4.3. Entity không luôn ứng với đúng một bảng
+### 4.3. An entity does not always correspond to exactly one table
 
-Entity có thể dùng:
+An entity may use:
 
-- `@Table` chính.
-- `@SecondaryTable` cho một phần các cột.
-- `@Inheritance(SINGLE_TABLE)`: nhiều entity types chia sẻ một bảng.
-- `@Inheritance(JOINED)`: các bảng trong hierarchy được JOIN.
-- `@Inheritance(TABLE_PER_CLASS)`: mỗi concrete entity có bảng riêng theo strategy.
-- Join tables/collection tables cho các associations.
+- Primary `@Table`.
+- `@SecondaryTable` for a subset of columns.
+- `@Inheritance(SINGLE_TABLE)`: multiple entity types share one table.
+- `@Inheritance(JOINED)`: tables in the hierarchy are JOINed.
+- `@Inheritance(TABLE_PER_CLASS)`: each concrete entity has its own table according to the strategy.
+- Join tables/collection tables for associations.
 
-Vì vậy câu “entity = một bảng, luôn luôn” là một quy tắc giản lược dễ dẫn tới kết luận sai về metadata.
+Thus the rule "entity = one table, always" is an oversimplification that easily leads to wrong conclusions about metadata.
 
 ---
 
-## 5. Mapped superclass: tái sử dụng mapping, không tạo entity riêng
+## 5. Mapped superclass: reusing mappings without creating a separate entity
 
-`@MappedSuperclass` đánh dấu lớp có persistent mappings để **các entity con kế thừa**.
+`@MappedSuperclass` marks a class that holds persistent mappings for **child entities to inherit**.
 
-Ví dụ nhiều entities đều cần:
+For example, many entities need:
 
 ```text
 id
@@ -252,7 +251,7 @@ version
 createdAt
 ```
 
-Thay vì lặp các annotations `@Id`, `@Version` và `@Column`, ta khai báo một lần:
+Instead of repeating `@Id`, `@Version`, and `@Column` annotations, we declare them once:
 
 ```java
 package demo.domain;
@@ -287,7 +286,7 @@ public abstract class AuditedRecord {
     private Instant createdAt;
 
     protected AuditedRecord() {
-        // Entity subclasses kế thừa constructor mặc định.
+        // Entity subclasses inherit the default constructor.
     }
 
     protected void markCreated(Instant at) {
@@ -312,52 +311,52 @@ public abstract class AuditedRecord {
 }
 ```
 
-### 5.1. Metadata được kế thừa
+### 5.1. Metadata is inherited
 
-`Customer` extends `AuditedRecord` sẽ kế thừa ánh xạ ID, version và createdAt. DDL của bảng Customer sẽ có các cột tương ứng. Nhưng bảng `audited_record` **không** xuất hiện chỉ vì lớp cha được đánh dấu mapped superclass.
+`Customer` extending `AuditedRecord` inherits the mappings for ID, version, and createdAt. The DDL of the Customer table will contain the corresponding columns. However, an `audited_record` table does **not** appear just because the superclass is marked as a mapped superclass.
 
-### 5.2. Không thể query mapped superclass như entity
+### 5.2. Cannot query a mapped superclass as an entity
 
-Sai:
+Invalid:
 
 ```jpql
 SELECT a
 FROM AuditedRecord a
 ```
 
-Vì `AuditedRecord` không có entity name/query root theo JPA. Khi muốn query Customer, phải dùng:
+Because `AuditedRecord` has no entity name/query root in JPA. To query Customer, you must use:
 
 ```jpql
 SELECT c
 FROM Customer c
 ```
 
-hoặc một **entity root** thích hợp nếu hierarchy thật sự dùng entity inheritance.
+or an appropriate **entity root** if the hierarchy truly uses entity inheritance.
 
-### 5.3. Không `persist` bản thân mapped superclass
+### 5.3. Cannot `persist` the mapped superclass itself
 
-Sai về API semantics:
+Invalid by API semantics:
 
 ```java
 AuditedRecord base = ...;
 em.persist(base);
 ```
 
-Đối tượng thực tế cần là một entity concrete hợp lệ, chẳng hạn `Customer`. Mapped superclass không có bảng/lifecycle riêng để persist như một hàng độc lập.
+The actual object must be a valid concrete entity, such as `Customer`. A mapped superclass has no table/lifecycle of its own to persist as an independent row.
 
-### 5.4. Mapped superclass có bắt buộc là abstract không?
+### 5.4. Must a mapped superclass be abstract?
 
-Không bắt buộc ở Java; annotation có thể gắn lên một lớp không abstract. Tuy nhiên viết `abstract` thường diễn đạt ý định tốt hơn: không có domain instance độc lập của base class.
+Not required in Java; the annotation can be placed on a non-abstract class. However, declaring it `abstract` usually communicates intent better: there are no standalone domain instances of the base class.
 
-### 5.5. Mapping không chỉ là scalar columns
+### 5.5. Mappings are not limited to scalar columns
 
-Mapped superclass có thể khai báo basic properties, ID, version, associations và lifecycle callback methods theo các quy tắc mapping/inheritance tương ứng. Nó không chỉ là nơi chứa các getter/setter Java.
+A mapped superclass can declare basic properties, ID, version, associations, and lifecycle callback methods following the respective mapping/inheritance rules. It is not merely a place to hold Java getters/setters.
 
 ---
 
-## 6. Entity con kế thừa mapped superclass
+## 6. Child entity inheriting from a mapped superclass
 
-Dùng `Customer` để lưu thông tin khách hàng.
+Using `Customer` to store customer information.
 
 ```java
 package demo.domain;
@@ -456,17 +455,17 @@ public class Customer extends AuditedRecord {
 }
 ```
 
-Ở code này:
+In this code:
 
-- `Customer` là entity thật.
-- `AuditedRecord` là mapped superclass.
-- `Address` là embeddable được nhúng hai lần.
-- Cột `id`, `version` và `created_at` đến từ mapped superclass.
-- Các cột `billing_*`/`shipping_*` đến từ hai embedded fields, được override để không trùng tên.
+- `Customer` is a real entity.
+- `AuditedRecord` is a mapped superclass.
+- `Address` is an embeddable embedded twice.
+- Columns `id`, `version`, and `created_at` come from the mapped superclass.
+- Columns `billing_*`/`shipping_*` come from the two embedded fields, overridden so names do not collide.
 
-### 6.1. DDL hình thành như thế nào?
+### 6.1. How is the DDL formed?
 
-Ví dụ logical DDL:
+Illustrative logical DDL:
 
 ```sql
 CREATE TABLE customers (
@@ -485,13 +484,13 @@ CREATE TABLE customers (
 );
 ```
 
-Cú pháp sinh ID và kiểu timestamp thay đổi theo DBMS; schema thực tế còn phụ thuộc cách JPA provider map `Instant`, defaults và naming strategy. Ý chính là **không có bảng riêng cho AuditedRecord hoặc hai Address objects**.
+ID generation syntax and timestamp types vary by DBMS; the actual schema also depends on how the JPA provider maps `Instant`, defaults, and naming strategies. The main point is that **there is no separate table for AuditedRecord or the two Address objects**.
 
 ---
 
-## 7. Embeddable: kiểu giá trị được nhúng
+## 7. Embeddable: an embedded value type
 
-Một address trong nhiều domain là **value object**:
+An address in many domains is a **value object**:
 
 ```java
 package demo.domain;
@@ -566,22 +565,22 @@ public class Address {
 }
 ```
 
-### 7.1. Embeddable không có `@Id` riêng
+### 7.1. An embeddable has no separate `@Id`
 
-Hai Address có bốn fields giống nhau về giá trị thường được coi là cùng **giá trị** theo domain equality. Chúng không có primary key hoặc entity identity riêng để gọi `em.find(Address.class, 42L)`.
+Two Addresses with the same four field values are usually considered the same **value** under domain equality. They do not have a primary key or separate entity identity to call `em.find(Address.class, 42L)`.
 
-### 7.2. Không `persist` một embeddable trực tiếp
+### 7.2. Do not `persist` an embeddable directly
 
-Sai:
+Invalid:
 
 ```java
 Address address = new Address(
     "1 Main St", "Hanoi", "100000", "VN");
 
-em.persist(address); // không phải JPA entity
+em.persist(address); // not a JPA entity
 ```
 
-Đúng: đặt Address vào một entity, rồi persist owner.
+Valid: place Address inside an entity, then persist the owner.
 
 ```java
 Customer customer = new Customer(
@@ -594,23 +593,23 @@ Customer customer = new Customer(
 em.persist(customer);
 ```
 
-### 7.3. Embeddable là value object theo thiết kế domain
+### 7.3. An embeddable is a value object in domain design
 
-Java vẫn cho phép một embeddable có setters và mutable fields. Nhưng khi nó đại diện một giá trị như địa chỉ hoặc tiền, thiết kế hạn chế mutation thường giúp tránh hiệu ứng phụ giữa nhiều owners.
+Java still allows an embeddable to have setters and mutable fields. However, when it represents a value like an address or money, restricting mutation helps avoid side effects across multiple owners.
 
-Ví dụ hai fields `billingAddress` và `shippingAddress` có thể tham chiếu cùng Address object trong Java tại lúc tạo. Nếu Address mutable, sửa object qua một tham chiếu có thể vô tình đổi cả hai trong memory. Dùng value objects bất biến về public API hoặc tạo bản sao theo ownership policy giúp rõ ràng hơn.
+For example, the two fields `billingAddress` and `shippingAddress` may reference the same Address object in Java at creation time. If Address is mutable, modifying the object through one reference can accidentally change both in memory. Using value objects immutable in their public API or copying per ownership policy makes things clearer.
 
-### 7.4. Có dùng Java record cho embeddable được không?
+### 7.4. Can a Java record be used for an embeddable?
 
-Khả năng ánh xạ record, constructor binding và immutable embeddables phụ thuộc **phiên bản Jakarta Persistence/JPA provider**. Một số providers có extensions hỗ trợ record-like value objects, nhưng không nên giả định mọi JPA stack portable đều có thể thay một `@Embeddable class` bằng Java record mà không cấu hình bổ sung.
+Support for mapping records, constructor binding, and immutable embeddables depends on the **Jakarta Persistence version/JPA provider**. Some providers offer extensions supporting record-like value objects, but you should not assume every portable JPA stack can replace an `@Embeddable class` with a Java record without additional configuration.
 
-Để minh họa JPA truyền thống, class có constructor không tham số phù hợp vẫn là lựa chọn an toàn.
+For traditional JPA portability, a class with an appropriate no-arg constructor remains the safe choice.
 
 ---
 
-## 8. Vì sao nhúng hai Address dễ tạo duplicate columns?
+## 8. Why does embedding two Addresses easily cause duplicate columns?
 
-Nếu viết:
+If you write:
 
 ```java
 @Entity
@@ -627,13 +626,13 @@ public class Customer {
 }
 ```
 
-và cả hai Address có properties `street`, `city`, `postalCode`, `countryCode`, theo mapping mặc định provider có thể cố map hai occurrences vào **cùng tên cột** hoặc áp naming strategy khác nhau.
+and both Addresses have properties `street`, `city`, `postalCode`, `countryCode`, under default mapping the provider may try to map both occurrences to the **same column names** or apply different naming strategies.
 
-Một số providers hỗ trợ implicit component-path naming, nhưng không nên phụ thuộc vào convention chưa được xác nhận khi schema cần portable.
+Some providers support implicit component-path naming, but you should not rely on unconfirmed conventions when the schema needs to be portable.
 
-### 8.1. Giải pháp portable: @AttributeOverrides
+### 8.1. Portable solution: @AttributeOverrides
 
-Khai báo rõ từng cột cho mỗi occurrence:
+Explicitly declare each column for every occurrence:
 
 ```java
 @Embedded
@@ -654,21 +653,21 @@ Khai báo rõ từng cột cho mỗi occurrence:
 private Address billingAddress;
 ```
 
-và tương tự `shipping_*`. Các overrides xác định rõ schema bất kể tên cột mặc định của Address.
+and similarly `shipping_*`. The overrides clearly define the schema regardless of Address's default column names.
 
-### 8.2. @AttributeOverride thay cột, không tạo entity mới
+### 8.2. @AttributeOverride changes the column, not creating a new entity
 
-`@AttributeOverride` không biến Address thành entity, không tạo bảng Address và không tạo independent identity. Nó chỉ thay mapping của một attribute **tại vị trí sở hữu**.
+`@AttributeOverride` does not turn Address into an entity, does not create an Address table, and does not create independent identity. It only overrides an attribute's mapping **at the owning site**.
 
-### 8.3. Ghi chú về nullability/length
+### 8.3. Note on nullability/length
 
-Khi override bằng `@Column` mới, cần khai báo các column constraints cần thiết tại chỗ thay vì giả định mọi attribute của annotation cũ được giữ lại theo cách cộng dồn. Nếu billingAddress bắt buộc, quyết định cột nào `nullable=false` theo domain và DB schema.
+When overriding with a new `@Column`, declare the necessary column constraints in place instead of assuming every attribute of the original annotation is preserved cumulatively. If `billingAddress` is required, decide which columns are `nullable=false` based on domain and DB schema.
 
 ---
 
-## 9. Mapped superclass cũng cho phép override cột kế thừa
+## 9. Mapped superclasses also allow overriding inherited columns
 
-Giả sử một entity cần tên cột khác cho `createdAt`:
+Suppose an entity needs a different column name for `createdAt`:
 
 ```java
 @Entity
@@ -688,25 +687,25 @@ public class ArchivedDocument extends AuditedRecord {
 }
 ```
 
-Kết quả: mapped superclass vẫn khai báo persistent attribute `createdAt`, nhưng entity con dùng cột `registered_at` ở bảng của nó.
+Result: the mapped superclass still declares the persistent attribute `createdAt`, but the child entity uses column `registered_at` in its table.
 
-### 9.1. Không làm đổi mọi entity khác
+### 9.1. Does not alter all other entities
 
-Nếu `Customer` dùng `created_at`, còn `ArchivedDocument` dùng `registered_at`, hai entities có mapping riêng theo overrides. Không có “bảng cha” cần ALTER chỉ vì một con đổi tên cột.
+If `Customer` uses `created_at` while `ArchivedDocument` uses `registered_at`, the two entities have separate mappings per their overrides. There is no "parent table" to ALTER just because one subclass renamed the column.
 
-### 9.2. Attribute name là tên thuộc tính Java được map
+### 9.2. Attribute name is the mapped Java property name
 
-`name = "createdAt"` là **persistent attribute name**, không phải `"created_at"`. Việc nhầm property path Java với SQL column name là nguyên nhân lỗi mapping rất thường gặp.
+`name = "createdAt"` is the **persistent attribute name**, not `"created_at"`. Confusing a Java property path with a SQL column name is a very common mapping error.
 
-### 9.3. Kế thừa không nhất thiết là kế thừa bảng
+### 9.3. Inheritance does not necessarily mean table inheritance
 
-Mapped superclass mang mapping declarations xuống entity con, **không dùng JPA entity inheritance strategy** để tạo các bảng cha–con.
+A mapped superclass passes mapping declarations down to child entities, **without using a JPA entity inheritance strategy** to create parent–child tables.
 
 ---
 
-## 10. @MappedSuperclass khác một lớp Java cha thông thường
+## 10. @MappedSuperclass differs from a regular Java parent class
 
-Ba trường hợp:
+Three cases:
 
 ```java
 public abstract class AbstractJavaBase {
@@ -726,23 +725,23 @@ public class ConcreteEntity extends JpaMappedBase {
 }
 ```
 
-Nếu `note` nằm trong mapped superclass, nó thuộc metadata của ConcreteEntity theo mapping rules.
+If `note` is in a mapped superclass, it belongs to ConcreteEntity's metadata per mapping rules.
 
-Còn field `note` trong **Java superclass không thuộc managed hierarchy và không được đánh dấu mapped superclass/entity** thì không nên mặc định rằng provider sẽ persist nó như một persistent field chỉ vì Java inheritance. JPA mapping hierarchy có các quy tắc riêng.
+Whereas a `note` field in a **Java superclass outside the managed hierarchy and not annotated as mapped superclass/entity** should not be assumed to be persisted by the provider merely because of Java inheritance. JPA mapping hierarchies have their own rules.
 
-### 10.1. Java inheritance và persistence inheritance không đồng nhất
+### 10.1. Java inheritance and persistence inheritance are not identical
 
-Java chỉ nói lớp con kế thừa members/methods. JPA còn cần biết superclass thuộc nhóm managed nào để suy ra persistent attributes, table mapping và query semantics.
+Java only states that a subclass inherits members/methods. JPA also needs to know which managed group the superclass belongs to in order to derive persistent attributes, table mappings, and query semantics.
 
-### 10.2. Khi nào không cần mapped superclass?
+### 10.2. When is a mapped superclass not needed?
 
-Nếu chỉ cần tái sử dụng **logic thuần Java** mà không cần inherited persistence mapping, một plain abstract class hoặc composition có thể đủ. Đừng đánh dấu `@MappedSuperclass` lên mọi base class theo thói quen.
+If you only need to reuse **pure Java logic** without inherited persistence mappings, a plain abstract class or composition may suffice. Do not put `@MappedSuperclass` on every base class out of habit.
 
 ---
 
-## 11. Abstract entity và mapped superclass khác nhau
+## 11. Abstract entities and mapped superclasses differ
 
-Một entity cũng có thể là abstract:
+An entity can also be abstract:
 
 ```java
 @Entity
@@ -768,11 +767,11 @@ public class BankTransfer extends Payment {
 }
 ```
 
-### 11.1. Abstract entity vẫn là entity type
+### 11.1. An abstract entity is still an entity type
 
-`Payment` là một entity trong metamodel, dù Java không cho `new Payment()` trực tiếp.
+`Payment` is an entity in the metamodel, even though Java does not allow `new Payment()` directly.
 
-Có thể dùng entity polymorphism:
+Entity polymorphism can be used:
 
 ```jpql
 SELECT p
@@ -780,50 +779,50 @@ FROM Payment p
 ORDER BY p.id
 ```
 
-Truy vấn có thể trả instances của `CardPayment`, `BankTransfer` thuộc hierarchy theo semantics JPA.
+The query can return `CardPayment` and `BankTransfer` instances belonging to the hierarchy according to JPA semantics.
 
-### 11.2. Mapped superclass không là polymorphic query root
+### 11.2. A mapped superclass is not a polymorphic query root
 
-Nếu thay `@Entity` trên Payment bằng `@MappedSuperclass`:
+If `@Entity` on Payment is replaced with `@MappedSuperclass`:
 
 ```jpql
 SELECT p FROM Payment p
 ```
 
-không còn là JPQL entity root hợp lệ theo chuẩn. Mỗi entity con vẫn có thể được query riêng, nhưng không có một polymorphic entity type Payment chung trong JPA metamodel.
+is no longer a valid JPQL entity root according to the specification. Each child entity can still be queried individually, but there is no common polymorphic Payment entity type in the JPA metamodel.
 
-### 11.3. Tiêu chí quyết định
+### 11.3. Decision criteria
 
-Dùng **abstract entity** khi cần:
+Use an **abstract entity** when you need:
 
-- Polymorphic query trên kiểu cha.
-- Association target đến kiểu cha như một entity.
-- Một entity inheritance hierarchy rõ.
-- Identity/lifecycle metadata của kiểu cha.
+- Polymorphic queries on the parent type.
+- An association target pointing to the parent type as an entity.
+- A clear entity inheritance hierarchy.
+- Identity/lifecycle metadata on the parent type.
 
-Dùng **mapped superclass** khi chỉ cần:
+Use a **mapped superclass** when you only need:
 
-- Tái sử dụng ID/version/audit fields.
-- Tái sử dụng mapping annotation/behavior.
-- Không muốn entity name/table/hierarchy polymorphism cho lớp cha.
+- Reuse of ID/version/audit fields.
+- Reuse of mapping annotations/behavior.
+- No entity name/table/hierarchy polymorphism for the parent class.
 
-### 11.4. Mapped superclass không “rẻ hơn” mọi entity inheritance
+### 11.4. A mapped superclass is not "cheaper" than every entity inheritance
 
-Nó đơn giản về persistence polymorphism, nhưng nếu sau này cần repository/query liên kiểu con hoặc association đến lớp cha, lựa chọn mapped superclass có thể trở thành giới hạn. Quyết định theo domain use cases, không chỉ theo DDL ban đầu.
+It is simpler regarding persistence polymorphism, but if you later need cross-subtype repositories/queries or associations to the parent class, choosing a mapped superclass may become a limitation. Decide based on domain use cases, not solely on initial DDL.
 
 ---
 
-## 12. Entity inheritance strategies không áp dụng cho mapped superclass như entity root
+## 12. Entity inheritance strategies do not apply to mapped superclasses as an entity root
 
-Trong entity hierarchy, JPA hỗ trợ chiến lược:
+In an entity hierarchy, JPA supports these strategies:
 
-| Strategy | Cấu trúc logic | Ghi chú |
+| Strategy | Logical structure | Notes |
 |---|---|---|
-| `SINGLE_TABLE` | Nhiều entity subclasses cùng một bảng | Có discriminator, cột subclasses có thể nullable |
-| `JOINED` | Bảng của entity root và các bảng subclass, JOIN theo ID | Phù hợp kế thừa có common base entity |
-| `TABLE_PER_CLASS` | Concrete entities có bảng riêng theo strategy | Polymorphic queries thường phức tạp/cost hơn |
+| `SINGLE_TABLE` | Multiple entity subclasses in one table | Has a discriminator; subclass columns may be nullable |
+| `JOINED` | Root entity table and subclass tables, JOINed by ID | Suitable for inheritance with a common base entity |
+| `TABLE_PER_CLASS` | Concrete entities have separate tables per strategy | Polymorphic queries are often more complex/costly |
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -835,9 +834,9 @@ public abstract class Payment {
 }
 ```
 
-`@MappedSuperclass` **không phải** một entity root để áp cùng ý nghĩa polymorphic persistence hierarchy và discriminator.
+`@MappedSuperclass` **is not** an entity root to apply the same polymorphic persistence hierarchy semantics and discriminator.
 
-### 12.1. So sánh DDL
+### 12.1. DDL comparison
 
 ```text
 Mapped superclass:
@@ -853,9 +852,9 @@ Abstract entity + JOINED:
       +-- BankTransfer -> bank_transfers(id,bank_reference)
 ```
 
-### 12.2. Một entity có thể vừa kế thừa mapped superclass vừa là entity root
+### 12.2. An entity can both extend a mapped superclass and be an entity root
 
-Ví dụ:
+Example:
 
 ```text
 AuditedRecord                 @MappedSuperclass
@@ -867,15 +866,15 @@ Payment                       @Entity @Inheritance(...)
       +-- BankTransfer        @Entity
 ```
 
-Khi đó audit fields nằm trên mapping entity Payment theo inheritance strategy; mapped superclass vẫn không trở thành entity root độc lập.
+Then the audit fields reside on the Payment entity mapping according to the inheritance strategy; the mapped superclass still does not become a standalone entity root.
 
 ---
 
-## 13. Embeddable không phải entity association
+## 13. Embeddable is not an entity association
 
-Hai cách biểu diễn địa chỉ:
+Two ways to represent an address:
 
-### Cách A: Address là giá trị của Customer
+### Approach A: Address is a value of Customer
 
 ```java
 @Embeddable
@@ -891,9 +890,9 @@ public class Customer {
 }
 ```
 
-Địa chỉ không có identity riêng. Khi Customer thay shippingAddress, owner state được cập nhật theo mapping.
+The address has no independent identity. When Customer changes shippingAddress, the owner state is updated according to the mapping.
 
-### Cách B: Address là entity được quản lý độc lập
+### Approach B: Address is an independently managed entity
 
 ```java
 @Entity
@@ -912,27 +911,27 @@ public class Customer {
 }
 ```
 
-Một AddressRecord có thể được nhiều Customers tham chiếu, query/update/delete riêng theo identity.
+An AddressRecord can be referenced by multiple Customers and queried/updated/deleted individually by identity.
 
-### 13.1. Chọn theo identity và lifecycle
+### 13.1. Choosing by identity and lifecycle
 
-Nếu địa chỉ là snapshot value gắn với một Customer/Order và không có lifecycle riêng, embeddable thường phù hợp.
+If an address is a snapshot value attached to a Customer/Order with no separate lifecycle, an embeddable is usually appropriate.
 
-Nếu địa chỉ có ID riêng, workflow phê duyệt, nhiều đối tượng cùng tham chiếu và business muốn update một address chung, entity có thể hợp lý hơn.
+If an address has its own ID, approval workflow, multiple objects referencing it, and the business wants updating a shared address to affect references, an entity may make more sense.
 
-### 13.2. Vấn đề shared mutable state
+### 13.2. Shared mutable state issue
 
-Nếu một `@Embeddable Address` bị chia sẻ cùng Java instance giữa nhiều Customers và bị mutate, các owners có thể thay đổi không mong muốn. Thiết kế value semantics giúp tránh lỗi này.
+If an `@Embeddable Address` instance is shared in Java across multiple Customers and mutated, owners may change unexpectedly. Designing with value semantics helps avoid this bug.
 
-Nếu dùng một Address entity chung, việc cập nhật một row có thể cố ý làm thay đổi dữ liệu tham chiếu ở nhiều owners. Đây là semantics rất khác.
+If using a shared Address entity, updating one row can intentionally affect data referenced by multiple owners. These are very different semantics.
 
 ---
 
-## 14. Embeddable có thể chứa association
+## 14. Embeddables can contain associations
 
-Không nên nói “embeddable chỉ được chứa kiểu primitive/string”. Tùy quy tắc JPA mapping và use case, embeddable có thể chứa association như `@ManyToOne`.
+You should not say "an embeddable can only contain primitive/string types." Depending on JPA mapping rules and use cases, an embeddable can contain associations such as `@ManyToOne`.
 
-Ví dụ một contact point có vùng phân phối:
+Example of a contact point with a distribution region:
 
 ```java
 @Embeddable
@@ -947,25 +946,25 @@ public class ContactPoint {
 }
 ```
 
-Giả sử `Region` là entity có ID riêng.
+Suppose `Region` is an entity with its own ID.
 
-Khi ContactPoint được nhúng trong Customer, `phoneNumber` và **foreign key của association region** được ánh xạ vào location phù hợp của owner (hoặc collection table nếu dùng theo mapping hợp lệ).
+When ContactPoint is embedded in Customer, `phoneNumber` and the **foreign key of the region association** are mapped to the appropriate location of the owner (or collection table if used in a valid mapping).
 
-### 14.1. Association không biến embeddable thành entity
+### 14.1. An association does not turn an embeddable into an entity
 
-`ContactPoint` vẫn không có identity/entity lifecycle riêng. `Region` là entity được nó tham chiếu, và có identity riêng.
+`ContactPoint` still has no independent identity/entity lifecycle. `Region` is the entity it references, and has its own identity.
 
-### 14.2. Không phải mapping association nào cũng hợp lệ trong mọi ngữ cảnh
+### 14.2. Not every association mapping is valid in every context
 
-Cần xem embeddable được nhúng trực tiếp hay dùng trong `@ElementCollection`, owner là gì và provider/dialect hỗ trợ mapping tương ứng. Tránh giả định mọi loại relationship/cascade có cùng semantics ở tất cả embeddable contexts.
+Check whether the embeddable is directly embedded or used in `@ElementCollection`, what the owner is, and whether the provider/dialect supports that mapping. Avoid assuming every relationship/cascade kind has identical semantics in all embeddable contexts.
 
 ---
 
-## 15. @AssociationOverride khác @AttributeOverride
+## 15. @AssociationOverride differs from @AttributeOverride
 
-`@AttributeOverride` dành cho **basic/embedded attribute column mappings**. Khi cần đổi **join column** của association đã được khai báo trong embeddable hoặc mapped superclass, dùng `@AssociationOverride`.
+`@AttributeOverride` is for **basic/embedded attribute column mappings**. When you need to change the **join column** of an association already declared in an embeddable or mapped superclass, use `@AssociationOverride`.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -983,28 +982,28 @@ public class Customer {
 }
 ```
 
-Ở ví dụ này `ContactPoint.region` là association `@ManyToOne`.
+In this example, `ContactPoint.region` is a `@ManyToOne` association.
 
-### 15.1. Phân biệt bằng loại mapping
+### 15.1. Distinguishing by mapping kind
 
-| Điều cần override | Annotation |
+| What needs overriding | Annotation |
 |---|---|
-| Cột `Address.city` | `@AttributeOverride` |
-| Cột `AuditedRecord.createdAt` được kế thừa | `@AttributeOverride` |
-| Join column của `ContactPoint.region` | `@AssociationOverride` |
-| Join table của một association có mapping phù hợp | `@AssociationOverride` với mapping tương ứng |
+| Column `Address.city` | `@AttributeOverride` |
+| Inherited column `AuditedRecord.createdAt` | `@AttributeOverride` |
+| Join column of `ContactPoint.region` | `@AssociationOverride` |
+| Join table of an association with appropriate mapping | `@AssociationOverride` with corresponding mapping |
 
-### 15.2. Một association inherited từ mapped superclass
+### 15.2. An association inherited from a mapped superclass
 
-Nếu mapped superclass khai báo `@ManyToOne Department department`, entity con có thể override join column bằng `@AssociationOverride` trên class để phù hợp schema của chính nó.
+If a mapped superclass declares `@ManyToOne Department department`, a child entity can override the join column using `@AssociationOverride` on the class to fit its own schema.
 
-Không dùng `@AttributeOverride` để đổi FK của một association và mong provider tự suy.
+Do not use `@AttributeOverride` to change an association's FK and expect the provider to infer it.
 
 ---
 
-## 16. Embeddable lồng nhau
+## 16. Nested embeddables
 
-Có thể tạo một value object bên trong value object khác.
+You can place one value object inside another value object.
 
 ```java
 @Embeddable
@@ -1039,7 +1038,7 @@ public class LocationDetails {
 }
 ```
 
-Entity dùng:
+Entity usage:
 
 ```java
 @Entity
@@ -1053,13 +1052,13 @@ public class Warehouse {
 }
 ```
 
-### 16.1. Cột có thể được flatten vào bảng entity
+### 16.1. Columns can be flattened into the entity table
 
-Trong mapping embedded thông thường, các basic attributes như `locationDetails.address.city` và `locationDetails.coordinates.latitude` được ánh xạ vào bảng của Warehouse, trừ khi có mapping/collection context khác.
+In typical embedded mapping, basic attributes like `locationDetails.address.city` and `locationDetails.coordinates.latitude` are mapped to Warehouse's table, unless in a different mapping/collection context.
 
-### 16.2. Override đường dẫn lồng nhau
+### 16.2. Overriding nested paths
 
-Tại vị trí owner có thể override nested attribute bằng dotted path theo attribute names:
+At the owning site, you can override nested attributes using dotted paths of attribute names:
 
 ```java
 @Embedded
@@ -1069,17 +1068,17 @@ Tại vị trí owner có thể override nested attribute bằng dotted path the
 private LocationDetails locationDetails;
 ```
 
-Các names trong path là persistent attribute names, không phải SQL column names.
+The names in the path are persistent attribute names, not SQL column names.
 
-### 16.3. Không nhầm @Embedded với một JOIN
+### 16.3. Do not confuse @Embedded with a JOIN
 
-Lồng nhau trong Java không mặc nhiên tạo JOIN giữa các SQL tables. Embeddable thường mô tả các cột của location lưu trữ được ánh xạ, không phải foreign-key relationship đến một entity Address.
+Nesting in Java does not automatically create a JOIN between SQL tables. An embeddable usually describes mapped storage columns, not a foreign-key relationship to an Address entity.
 
 ---
 
-## 17. @ElementCollection: embeddable có thể nằm trong bảng riêng
+## 17. @ElementCollection: embeddables can reside in a separate table
 
-Một trường hợp khác:
+Another case:
 
 ```java
 @Entity
@@ -1112,9 +1111,9 @@ public class Customer {
 }
 ```
 
-Đây là một **ví dụ Customer giản lược độc lập** để minh họa element collection, không phải khai báo Customer thứ hai trong cùng package với ví dụ phần 6.
+This is a **standalone simplified Customer example** to illustrate element collection, not a second Customer declaration in the same package as Section 6.
 
-DDL có thể gồm:
+DDL may include:
 
 ```sql
 CREATE TABLE customers (
@@ -1131,33 +1130,33 @@ CREATE TABLE customer_saved_addresses (
 );
 ```
 
-### 17.1. Có bảng collection không làm Address thành entity
+### 17.1. Having a collection table does not make Address an entity
 
-`@ElementCollection` sử dụng collection table, nhưng mỗi Address value **không có entity identity riêng**. Không gọi:
+`@ElementCollection` uses a collection table, but each Address value **has no separate entity identity**. Do not call:
 
 ```java
 em.find(Address.class, 123L);
 ```
 
-để lấy từng Address element theo PK entity.
+to fetch individual Address elements by entity PK.
 
-### 17.2. Lifecycle vẫn thuộc owner
+### 17.2. Lifecycle still belongs to the owner
 
-Thêm/bớt Address khỏi collection của Customer làm provider đồng bộ collection state theo mapping. Điều này không tương đương `persist(address)`/`remove(address)` riêng như với entity association.
+Adding/removing an Address from Customer's collection causes the provider to synchronize collection state according to the mapping. This is not equivalent to separate `persist(address)`/`remove(address)` calls as with an entity association.
 
-### 17.3. Duplicates, equality và List order
+### 17.3. Duplicates, equality, and List order
 
-Nếu lưu `List<Address>` và thứ tự có ý nghĩa, có thể cần `@OrderColumn` theo mapping; nếu dùng `Set<Address>`, equality/hashCode của value object cần ổn định. Một collection table có thể cần khóa hoặc order column cụ thể tùy thiết kế. Đừng giả định mỗi element tự có một ID độc lập chỉ vì nằm ở một SQL row.
+If storing `List<Address>` and order matters, `@OrderColumn` may be needed per mapping; if using `Set<Address>`, value object equality/hashCode must be stable. A collection table may require a specific key or order column depending on design. Do not assume each element automatically has a standalone ID just because it sits in a SQL row.
 
-### 17.4. @ElementCollection thường được tải LAZY theo mapping default, nhưng cần kiểm tra
+### 17.4. @ElementCollection is typically LAZY by mapping default, but check
 
-JPA định nghĩa fetch mode với `@ElementCollection`; provider có thể tải theo chiến lược riêng. Không serialize trực tiếp collections trên detached entities mà không có fetch plan/DTO phù hợp.
+JPA defines the fetch mode for `@ElementCollection`; providers may load using their own strategies. Do not serialize collections on detached entities directly without an appropriate fetch plan/DTO.
 
 ---
 
-## 18. @EmbeddedId: embeddable chứa composite key
+## 18. @EmbeddedId: an embeddable holding a composite key
 
-Có một trường hợp embeddable **giữ giá trị định danh** nhưng vẫn không phải entity:
+There is a case where an embeddable **holds identifier values** yet is still not an entity:
 
 ```java
 package demo.domain;
@@ -1254,11 +1253,11 @@ public class ExchangeRate {
 }
 ```
 
-### 18.1. Ai là entity?
+### 18.1. Which one is the entity?
 
-`ExchangeRate` là entity có identity là `ExchangeRateId` composite value. `ExchangeRateId` là embeddable, không phải entity.
+`ExchangeRate` is the entity whose identity is the composite value `ExchangeRateId`. `ExchangeRateId` is an embeddable, not an entity.
 
-### 18.2. @EmbeddedId không tạo một bảng ID riêng
+### 18.2. @EmbeddedId does not create a separate ID table
 
 DDL:
 
@@ -1271,7 +1270,7 @@ CREATE TABLE exchange_rates (
 );
 ```
 
-### 18.3. Find theo embedded ID
+### 18.3. Finding by embedded ID
 
 ```java
 ExchangeRateId id =
@@ -1281,23 +1280,23 @@ ExchangeRate rate =
     em.find(ExchangeRate.class, id);
 ```
 
-EntityManager tìm **ExchangeRate** bằng key object, không tìm ExchangeRateId như một entity.
+EntityManager finds **ExchangeRate** using the key object, rather than finding ExchangeRateId as an entity.
 
-### 18.4. Composite ID phải có equality đúng
+### 18.4. Composite IDs must have proper equality
 
-Key classes cần equality/hashCode nhất quán với database identity. Fields của key nên ổn định sau khi entity được persist; không mutate ID object làm thay đổi identity trong persistence context.
+Key classes need `equals`/`hashCode` consistent with database identity. Key fields should remain stable after the entity is persisted; do not mutate the ID object in ways that alter identity inside the persistence context.
 
-### 18.5. @IdClass khác @EmbeddedId
+### 18.5. @IdClass differs from @EmbeddedId
 
-`@IdClass` khai báo key class song song với nhiều `@Id` fields/properties trên entity. `@EmbeddedId` khai báo **một embedded ID attribute**. Hai kiểu có khác biệt về JPQL path và code organization; không đồng nghĩa key class của `@IdClass` tự trở thành embeddable attribute của entity.
+`@IdClass` declares a key class alongside multiple `@Id` fields/properties on the entity. `@EmbeddedId` declares **one embedded ID attribute**. The two styles differ in JPQL paths and code organization; `@IdClass` does not mean its key class automatically becomes an embeddable attribute of the entity.
 
 ---
 
-## 19. @MapsId với embedded composite identifier
+## 19. @MapsId with an embedded composite identifier
 
-Trong một số mô hình, composite ID chứa foreign key đến entity owner.
+In some models, a composite ID contains a foreign key to an owning entity.
 
-Ví dụ OrderLine có composite key `(orderId,lineNumber)`:
+For example, OrderLine has composite key `(orderId, lineNumber)`:
 
 ```java
 @Embeddable
@@ -1308,7 +1307,7 @@ public class OrderLineId implements Serializable {
 
     protected OrderLineId() {}
 
-    // Constructor, equals và hashCode theo hai giá trị.
+    // Constructor, equals, and hashCode using both values.
 }
 
 @Entity
@@ -1327,30 +1326,30 @@ public class OrderLine {
 }
 ```
 
-Giả sử `PurchaseOrder` là entity có primary key Long.
+Suppose `PurchaseOrder` is an entity with a Long primary key.
 
-### 19.1. Vai trò @MapsId
+### 19.1. Role of @MapsId
 
-`@MapsId("orderId")` liên kết association `order` với phần `orderId` của embedded ID. Nó cho phép mapping composite key và relationship nhất quán.
+`@MapsId("orderId")` links the `order` association to the `orderId` portion of the embedded ID. It allows consistent mapping of composite keys and relationships.
 
-### 19.2. Embeddable key không trở thành entity
+### 19.2. The embeddable key does not become an entity
 
-`OrderLineId` vẫn là value object cho identity của `OrderLine`; association target `PurchaseOrder` là entity riêng.
+`OrderLineId` remains a value object for `OrderLine`'s identity; the association target `PurchaseOrder` is a separate entity.
 
-### 19.3. Lưu ý generator và identifier values
+### 19.3. Note on generators and identifier values
 
-Composite assigned IDs có lifecycle/validation riêng. Không áp `@GeneratedValue` đơn giản theo kiểu IDENTITY Long cho mọi phần của composite ID và mong cùng một mapping portable. Hãy chọn key strategy rõ và kiểm tra provider.
+Composite assigned IDs have their own lifecycle/validation. Do not naively apply `@GeneratedValue` with `IDENTITY` Long style to parts of a composite ID and expect uniform portable mapping. Choose a clear key strategy and test with your provider.
 
 ---
 
-## 20. Field access và property access quyết định metadata
+## 20. Field access and property access determine metadata
 
-JPA có hai chiến lược truy cập phổ biến:
+JPA has two common access strategies:
 
-- **Field access:** annotations mapping trên fields.
-- **Property access:** annotations trên getters JavaBeans.
+- **Field access:** mapping annotations on fields.
+- **Property access:** annotations on JavaBeans getters.
 
-Ví dụ field access:
+Field access example:
 
 ```java
 @Entity
@@ -1367,7 +1366,7 @@ public class Product {
 }
 ```
 
-Ví dụ property access:
+Property access example:
 
 ```java
 @Entity
@@ -1396,23 +1395,23 @@ public class Product {
 }
 ```
 
-### 20.1. Vị trí @Id thường xác định access strategy mặc định
+### 20.1. @Id placement usually determines the default access strategy
 
-Đặt `@Id` trên field dẫn đến field access theo hierarchy mapping rules. Đặt trên getter dẫn đến property access. Dùng `@Access(AccessType.FIELD)` hoặc `PROPERTY` khi cần minh bạch và đúng quy tắc override/access.
+Placing `@Id` on a field results in field access per hierarchy mapping rules. Placing it on a getter results in property access. Use `@Access(AccessType.FIELD)` or `PROPERTY` when clarity and explicit mixed-access override rules are needed.
 
-### 20.2. Mapped superclass cần thống nhất access
+### 20.2. Mapped superclasses must align access
 
-Nếu mapped superclass có `@Id` trên getter còn entity con đặt annotations trên fields mà không khai báo access policy hợp lệ, metadata có thể không như dự đoán. Cấu trúc JPA hierarchy cần tuân theo rules của mixed access.
+If a mapped superclass puts `@Id` on a getter while a child entity puts annotations on fields without declaring a valid access policy, metadata may behave unexpectedly. JPA hierarchies must follow mixed-access rules.
 
-### 20.3. Embeddable thừa hưởng context access theo mapping rules
+### 20.3. Embeddables inherit access context per mapping rules
 
-Trong trường hợp thông dụng, embeddable sử dụng access type phù hợp với owner/mapping context, trừ khi `@Access` được khai báo. Nếu annotation nằm trên wrong access path, một attribute có thể bị bỏ qua hoặc được map khác dự kiến.
+In typical cases, an embeddable uses an access type consistent with its owner/mapping context unless `@Access` is declared. If an annotation is on the wrong access path, an attribute may be ignored or mapped differently than expected.
 
-### 20.4. Dùng @Transient khi cần loại một attribute
+### 20.4. Use @Transient when excluding an attribute
 
-`@Transient` dùng để đánh dấu Java field/property không thuộc persistent state theo JPA mapping, khác với keyword Java `transient` theo serialization semantics.
+`@Transient` marks a Java field/property as excluded from persistent state under JPA mapping, differing from Java's `transient` keyword for serialization semantics.
 
-Một giá trị tính từ Address có thể không cần cột:
+A value computed from Address may not need a column:
 
 ```java
 @Transient
@@ -1421,13 +1420,13 @@ public String getFormattedAddress() {
 }
 ```
 
-Nếu entity đang dùng field access, việc thêm `@Transient` trên getter theo mixed access không được tùy tiện coi là tương đương đánh dấu field. Đặt annotation phù hợp với access strategy hoặc thiết kế getter không thuộc persistent property access.
+If the entity uses field access, adding `@Transient` on a getter under mixed access should not be casually assumed equivalent to annotating the field. Place annotations consistent with the access strategy or ensure getters are not treated as persistent property access.
 
 ---
 
-## 21. JPA metamodel là gì?
+## 21. What is the JPA metamodel?
 
-**Metamodel** là API siêu dữ liệu do `EntityManagerFactory` cung cấp, mô tả các managed types và persistent attributes mà JPA provider đã nhận diện.
+**Metamodel** is the metadata API provided by `EntityManagerFactory`, describing the managed types and persistent attributes recognized by the JPA provider.
 
 ```java
 EntityManagerFactory emf = ...;
@@ -1435,35 +1434,35 @@ EntityManagerFactory emf = ...;
 Metamodel metamodel = emf.getMetamodel();
 ```
 
-Các giao diện quan trọng trong package `jakarta.persistence.metamodel`:
+Key interfaces in package `jakarta.persistence.metamodel`:
 
-- `Metamodel`: điểm truy cập danh sách các managed types.
-- `ManagedType<X>`: kiểu được JPA quản lý ở tầng metadata.
-- `EntityType<X>`: metadata dành cho `@Entity`.
-- `MappedSuperclassType<X>`: metadata dành cho `@MappedSuperclass`.
-- `EmbeddableType<X>`: metadata dành cho `@Embeddable`.
-- `IdentifiableType<X>`: metadata cho kiểu có thể có identity mapping/hierarchy identity.
-- `Attribute<X,Y>`: một persistent attribute.
-- `SingularAttribute<X,Y>` và `PluralAttribute<X,C,E>`: phân biệt singular/plural persistent attributes.
-- `Type.PersistenceType`: phân loại metadata như ENTITY, MAPPED_SUPERCLASS, EMBEDDABLE, BASIC.
+- `Metamodel`: entry point to the list of managed types.
+- `ManagedType<X>`: a type managed by JPA at the metadata layer.
+- `EntityType<X>`: metadata for `@Entity`.
+- `MappedSuperclassType<X>`: metadata for `@MappedSuperclass`.
+- `EmbeddableType<X>`: metadata for `@Embeddable`.
+- `IdentifiableType<X>`: metadata for types that can have identity mapping/hierarchy identity.
+- `Attribute<X,Y>`: a persistent attribute.
+- `SingularAttribute<X,Y>` and `PluralAttribute<X,C,E>`: distinguish singular/plural persistent attributes.
+- `Type.PersistenceType`: metadata classification such as ENTITY, MAPPED_SUPERCLASS, EMBEDDABLE, BASIC.
 
-### 21.1. “Managed type” không đồng nghĩa “entity”
+### 21.1. "Managed type" is not synonymous with "entity"
 
-Cả ba loại đều có thể nằm trong `getManagedTypes()`, nhưng chỉ `EntityType` là entity type để truy vấn/persist trực tiếp.
+All three kinds can appear in `getManagedTypes()`, but only `EntityType` is an entity type that can be queried/persisted directly.
 
-### 21.2. MappedSuperclassType vẫn có metadata
+### 21.2. MappedSuperclassType still has metadata
 
-Vì fields được ánh xạ cho entity con, mapped superclass có managed metadata riêng, dù không có table/entity name/query root độc lập.
+Because its fields are mapped for child entities, a mapped superclass has its own managed metadata even though it has no standalone table/entity name/query root.
 
-### 21.3. EmbeddableType vẫn có metadata
+### 21.3. EmbeddableType still has metadata
 
-Provider cần biết các thuộc tính của Address/ExchangeRateId để flatten columns hoặc map composite ID, nên chúng xuất hiện trong metamodel dù không có `@Id` riêng theo kiểu entity.
+The provider needs to know the attributes of Address/ExchangeRateId to flatten columns or map composite IDs, so they appear in the metamodel even without an entity-style `@Id`.
 
 ---
 
-## 22. Đọc toàn bộ managed types bằng Metamodel API
+## 22. Reading all managed types via the Metamodel API
 
-Ví dụ:
+Example:
 
 ```java
 package demo.inspect;
@@ -1501,7 +1500,7 @@ public final class JpaMetadataInspector {
 }
 ```
 
-### 22.1. Kết quả minh họa
+### 22.1. Sample output
 
 ```text
 demo.domain.AuditedRecord => MAPPED_SUPERCLASS
@@ -1521,25 +1520,25 @@ demo.domain.Customer => ENTITY
   shippingAddress : Address [EMBEDDED]
 ```
 
-Thứ tự trả về của set trong `getManagedTypes()` và `getDeclaredAttributes()` không nên được coi là thứ tự trình bày ổn định; nếu test snapshot metadata, hãy sort theo tên.
+The iteration order of sets in `getManagedTypes()` and `getDeclaredAttributes()` should not be relied upon as a stable display order; if testing metadata snapshots, sort by name.
 
-### 22.2. getDeclaredAttributes khác getAttributes
+### 22.2. getDeclaredAttributes differs from getAttributes
 
-`getDeclaredAttributes()` chỉ chứa persistent attributes **được khai báo trên chính managed type** theo metadata.
+`getDeclaredAttributes()` contains only persistent attributes **declared on the managed type itself** according to metadata.
 
-`getAttributes()` bao gồm attributes đã được kế thừa từ managed supertype (theo hierarchy), khi đó Customer có thể thấy cả `id`, `version`, `createdAt`.
+`getAttributes()` includes attributes inherited from managed supertypes (per hierarchy), so Customer will show `id`, `version`, and `createdAt` as well.
 
-### 22.3. Attribute type không phải SQL type
+### 22.3. Attribute type is not the SQL type
 
-`attr.getJavaType() == String.class` không có nghĩa DB column luôn là VARCHAR(255); còn `@Column(length)`, converter, enum/LOB mapping và dialect.
+`attr.getJavaType() == String.class` does not mean the DB column is always `VARCHAR(255)`; there are also `@Column(length)`, converters, enum/LOB mappings, and dialects.
 
-Metamodel API mô tả JPA persistent model, không phải toàn bộ DDL/physical storage metadata.
+The Metamodel API describes the JPA persistent model, not complete DDL/physical storage metadata.
 
 ---
 
-## 23. Phân biệt EntityType, MappedSuperclassType, EmbeddableType
+## 23. Distinguishing EntityType, MappedSuperclassType, and EmbeddableType
 
-Đọc bằng API:
+Reading via the API:
 
 ```java
 import jakarta.persistence.metamodel.EmbeddableType;
@@ -1574,21 +1573,21 @@ System.out.println(
         == Type.PersistenceType.EMBEDDABLE);
 ```
 
-### 23.1. Dùng đúng lookup method
+### 23.1. Use the right lookup method
 
-`mm.entity(Customer.class)` hợp lệ khi Customer thuộc entity metadata.
+`mm.entity(Customer.class)` is valid when Customer belongs to entity metadata.
 
-`mm.embeddable(Address.class)` hợp lệ khi Address được nhận diện là embeddable.
+`mm.embeddable(Address.class)` is valid when Address is recognized as an embeddable.
 
-`mm.managedType(AuditedRecord.class)` truy xuất metadata cho mapped superclass.
+`mm.managedType(AuditedRecord.class)` retrieves metadata for a mapped superclass.
 
-Không gọi `mm.entity(AuditedRecord.class)` rồi mong nó hoạt động như entity: class đó không phải entity type.
+Do not call `mm.entity(AuditedRecord.class)` expecting it to behave like an entity: that class is not an entity type.
 
-### 23.2. Những loại được biết tới tùy persistence unit
+### 23.2. Known types depend on the persistence unit
 
-Nếu Address không được dùng trong mappings, không được đăng ký/scan hoặc provider không nhận diện, việc gọi `embeddable(Address.class)` có thể không tìm thấy metadata như mong đợi. Metadata đến từ **persistence unit đang được boot**, không phải mọi lớp có annotation trên classpath.
+If Address is unused in mappings, not registered/scanned, or unrecognized by the provider, calling `embeddable(Address.class)` may not find the expected metadata. Metadata comes from **the booted persistence unit**, not every annotated class on the classpath.
 
-### 23.3. Kiểm tra danh sách EntityType
+### 23.3. Inspecting the EntityType list
 
 ```java
 for (EntityType<?> entityType :
@@ -1601,9 +1600,9 @@ for (EntityType<?> entityType :
 }
 ```
 
-Danh sách này chỉ chứa entity types đã được JPA đăng ký, **không** chứa Address/AuditedRecord như entity.
+This list contains only entity types registered with JPA, **not** Address or AuditedRecord as entities.
 
-### 23.4. Kiểm tra danh sách EmbeddableType
+### 23.4. Inspecting the EmbeddableType list
 
 ```java
 for (EmbeddableType<?> embeddable :
@@ -1614,13 +1613,13 @@ for (EmbeddableType<?> embeddable :
 }
 ```
 
-`@MappedSuperclass` có thể được nhận diện qua `getManagedTypes()` và `getPersistenceType()`, không cần giả định có một phương thức `getMappedSuperclasses()` trên `Metamodel`.
+`@MappedSuperclass` can be identified via `getManagedTypes()` and `getPersistenceType()`; do not assume there is a `getMappedSuperclasses()` method on `Metamodel`.
 
 ---
 
-## 24. @Entity(name=...) khác @Table(name=...)
+## 24. @Entity(name=...) differs from @Table(name=...)
 
-Một lỗi rất phổ biến là nhầm **JPQL entity name** với tên SQL table.
+A very common mistake is confusing the **JPQL entity name** with the SQL table name.
 
 ```java
 @Entity(name = "Client")
@@ -1631,38 +1630,38 @@ public class Customer {
 }
 ```
 
-Khi đó:
+Then:
 
 ```jpql
 SELECT c
 FROM Client c
 ```
 
-là JPQL dùng entity name đã cấu hình. Còn SQL do provider phát thường truy cập bảng `customers`.
+is JPQL using the configured entity name. Meanwhile, the SQL issued by the provider typically accesses the `customers` table.
 
-### 24.1. @Entity(name) không đổi Java class name
+### 24.1. @Entity(name) does not change the Java class name
 
-Java class vẫn là `Customer`; metamodel `entityType.getJavaType()` trả Customer.class, trong khi `entityType.getName()` là "Client".
+The Java class remains `Customer`; metamodel `entityType.getJavaType()` returns `Customer.class`, while `entityType.getName()` is `"Client"`.
 
-### 24.2. @MappedSuperclass và @Embeddable không có JPQL entity name
+### 24.2. @MappedSuperclass and @Embeddable have no JPQL entity name
 
-Không thể làm:
+You cannot write:
 
 ```jpql
 SELECT a FROM Address a
 ```
 
-chỉ vì một property Address được nhúng vào Customer.
+merely because an Address property is embedded in Customer.
 
-### 24.3. Alias trong JPQL không phải table alias khai báo trực tiếp
+### 24.3. Aliases in JPQL are not directly declared table aliases
 
-`FROM Client c` dùng entity identification variable `c`; provider chịu trách nhiệm dịch sang SQL FROM/JOIN/aliases đúng mapping.
+`FROM Client c` uses an entity identification variable `c`; the provider is responsible for translating it into SQL FROM/JOIN/aliases per the mapping.
 
 ---
 
-## 25. JPQL truy vấn các trường của embeddable
+## 25. Querying embeddable fields in JPQL
 
-Dù Address không là JPQL root, có thể truy vấn **through an entity owner**.
+Although Address is not a JPQL root, it can be queried **through an owning entity**.
 
 ```jpql
 SELECT c
@@ -1671,13 +1670,13 @@ WHERE c.billingAddress.city = :city
 ORDER BY c.id
 ```
 
-Trong đó:
+Where:
 
-- `Customer` là entity name.
-- `billingAddress` là embedded attribute.
-- `city` là basic attribute của embeddable.
+- `Customer` is the entity name.
+- `billingAddress` is the embedded attribute.
+- `city` is a basic attribute of the embeddable.
 
-### 25.1. Truy vấn DTO projection
+### 25.1. DTO projection query
 
 ```jpql
 SELECT NEW demo.dto.CustomerCard(
@@ -1690,25 +1689,25 @@ WHERE c.shippingAddress.countryCode = :country
 ORDER BY c.displayName, c.id
 ```
 
-DTO constructor phải phù hợp types và parameter ordering.
+The DTO constructor must match the types and parameter ordering.
 
-### 25.2. Không JOIN một basic embedded field như entity association
+### 25.2. Do not JOIN a basic embedded field like an entity association
 
-Không giả định:
+Do not assume:
 
 ```jpql
 JOIN c.billingAddress a
 ```
 
-là một relational entity JOIN giống `JOIN c.orders`. Embedded value attributes thường được ánh xạ vào same storage row và truy cập bằng path expression; cú pháp/khả năng JOIN path đối với embedded attributes khác entity relationships, cần tuân thủ JPQL spec/provider. Thường chỉ cần `c.billingAddress.city`.
+is a relational entity JOIN like `JOIN c.orders`. Embedded value attributes are typically mapped into the same storage row and accessed by path expressions; JOIN path syntax/support for embedded attributes differs from entity relationships and must follow the JPQL spec/provider. Usually `c.billingAddress.city` is all you need.
 
-### 25.3. Embedded path ảnh hưởng SQL column
+### 25.3. Embedded paths affect SQL columns
 
-Với override, `c.billingAddress.city` được dịch sang cột `billing_city` trong bảng Customer, không phải cột `city` ở bảng Address riêng.
+With overrides, `c.billingAddress.city` translates to the `billing_city` column in the Customer table, not a `city` column in a separate Address table.
 
 ---
 
-## 26. Criteria API đi qua embedded attributes
+## 26. Navigating embedded attributes with Criteria API
 
 ```java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -1736,31 +1735,31 @@ List<Customer> result =
     em.createQuery(cq).getResultList();
 ```
 
-### 26.1. Root phải là entity
+### 26.1. Root must be an entity
 
-`cq.from(Customer.class)` hợp lệ vì Customer là entity.
+`cq.from(Customer.class)` is valid because Customer is an entity.
 
-Không dùng:
+Do not use:
 
 ```java
 cq.from(Address.class);
 ```
 
-để tạo root độc lập nếu Address chỉ là `@Embeddable`.
+to create a standalone root if Address is only `@Embeddable`.
 
-### 26.2. Nested path vẫn được typed
+### 26.2. Nested paths remain typed
 
-Với JPA static metamodel được generate, có thể dùng những attributes typed, ví dụ `Customer_.billingAddress`/`Address_.city` tùy toolchain. Điều này giảm lỗi typo khi refactor so với chuỗi `"billingAddress"`.
+With a generated JPA static metamodel, typed attributes such as `Customer_.billingAddress`/`Address_.city` can be used depending on the toolchain. This reduces typos during refactoring compared to string `"billingAddress"`.
 
-### 26.3. Association bên trong embeddable thì khác
+### 26.3. Associations inside an embeddable behave differently
 
-Nếu ContactPoint có `@ManyToOne Region`, việc điều hướng `contactPoint.region.name` cần dịch sang join theo relationship mapping. Đừng áp nguyên nhận định “mọi property của embeddable nằm cùng bảng” cho cả entity association.
+If ContactPoint has `@ManyToOne Region`, navigating `contactPoint.region.name` must translate into a join according to the relationship mapping. Do not apply the assumption "all embeddable properties sit in the same table" to entity associations.
 
 ---
 
-## 27. Một entity có thể có nhiều embedded values cùng loại
+## 27. An entity can have multiple embedded values of the same type
 
-Ví dụ hệ thống logistics:
+Example from a logistics system:
 
 ```text
 Shipment (@Entity)
@@ -1769,11 +1768,11 @@ Shipment (@Entity)
   returnAddress  (@Embedded Address)
 ```
 
-Đây là cùng **Java type** được dùng ba lần với ba vị trí ánh xạ khác nhau.
+This is the same **Java type** used three times at three different mapping sites.
 
-### 27.1. Đừng để column naming dựa vào tình cờ
+### 27.1. Do not leave column naming to chance
 
-Nên đặt:
+You should name them:
 
 ```text
 pickup_street / pickup_city / ...
@@ -1781,43 +1780,43 @@ dropoff_street / dropoff_city / ...
 return_street / return_city / ...
 ```
 
-bằng explicit overrides hoặc naming strategy được dự án cam kết.
+using explicit overrides or a project-committed naming strategy.
 
-### 27.2. Value object nên biểu diễn giá trị của từng thời điểm
+### 27.2. Value objects should represent point-in-time values
 
-Địa chỉ giao hàng thường cần snapshot ngay lúc đặt đơn. Nếu nhúng Address vào Order, khi Customer đổi địa chỉ mặc định, các Orders cũ không tự bị sửa — thường là điều mong muốn.
+A shipping address usually needs a snapshot at the time an order is placed. If Address is embedded in Order, when Customer changes their default address, old Orders are not automatically modified—which is usually desired.
 
-Ngược lại, nếu Orders tham chiếu một Address entity chung được update, lịch sử giao hàng có thể thay đổi theo record tham chiếu. Đó là quyết định domain rất quan trọng.
+Conversely, if Orders reference a shared Address entity that gets updated, shipping history can change along with the referenced record. That is a crucial domain decision.
 
 ---
 
-## 28. Nullability của embeddable và kiểm tra persisted state
+## 28. Nullability of embeddables and checking persisted state
 
-Một embedded object có thể là null, tùy mapping/constraints. Ví dụ:
+An embedded object can be null, depending on mapping/constraints. For example:
 
 ```java
 private Address shippingAddress;
 ```
 
-Khi null, các mapped columns tương ứng có thể là NULL. Khi đọc lại, việc provider tạo `Address` object trống hay trả null trong một số trường hợp “toàn bộ columns null” có các chi tiết implementation/mapping cần kiểm tra.
+When null, the corresponding mapped columns may be NULL. When reading back, whether the provider instantiates an empty `Address` object or returns null in some "all columns null" cases has implementation/mapping details that should be verified.
 
-### 28.1. Dùng DB constraints rõ ràng khi value bắt buộc
+### 28.1. Use explicit DB constraints when a value is required
 
-Nếu shipping address bắt buộc, có thể đặt `nullable=false` cho các columns quan trọng hoặc enforce domain validation/constraints phù hợp. Không nhầm `@Embedded` tự biến toàn bộ value object thành non-null database constraint.
+If shipping address is required, set `nullable=false` on key columns or enforce appropriate domain validation/constraints. Do not assume `@Embedded` automatically turns the entire value object into a non-null database constraint.
 
 ### 28.2. Partial null values
 
-Một Address có street nhưng thiếu city có thể là trạng thái không hợp lệ theo nghiệp vụ, dù DB cho phép một số columns NULL. Kiểm tra ở domain constructor và database schema nếu yêu cầu bảo vệ dữ liệu mọi write path.
+An Address with a street but no city may be an invalid business state, even if the DB allows some columns to be NULL. Validate in the domain constructor and database schema if all write paths must be protected.
 
-### 28.3. Đọc lại sau flush/clear
+### 28.3. Reloading after flush/clear
 
-Unit test Address constructor chỉ kiểm tra Java invariants; integration test cần `persist(customer)`, `flush()`, `clear()` rồi `find` để xác minh cột billing/shipping không bị hoán đổi hoặc collision.
+Unit testing the Address constructor only tests Java invariants; integration tests need `persist(customer)`, `flush()`, `clear()`, then `find` to verify billing/shipping columns are not swapped or colliding.
 
 ---
 
-## 29. Value equality khác entity identity
+## 29. Value equality differs from entity identity
 
-Hai Address:
+Two Addresses:
 
 ```java
 Address first = new Address(
@@ -1827,31 +1826,31 @@ Address second = new Address(
     "12 Lake Road", "Hanoi", "100000", "VN");
 ```
 
-Với `equals/hashCode` theo fields:
+With field-based `equals/hashCode`:
 
 ```java
 System.out.println(first.equals(second)); // true
 ```
 
-Hai Product entities có cùng displayName nhưng khác IDs **không** là cùng entity identity. Entity equality/hashCode cần cân nhắc primary key lifecycle/proxies/generated ID.
+Two Product entities with the same displayName but different IDs do **not** share the same entity identity. Entity equality/hashCode must account for primary key lifecycle/proxies/generated IDs.
 
-### 29.1. Embeddable equality theo value semantics
+### 29.1. Embeddable equality follows value semantics
 
-Với value object, equality theo các fields thường tự nhiên. Nếu Address immutable từ góc nhìn domain, equality ổn định.
+For value objects, field-based equality is usually natural. If Address is immutable from the domain's perspective, equality stays stable.
 
-### 29.2. EmbeddedId equality còn quan trọng hơn
+### 29.2. EmbeddedId equality is even more critical
 
-Composite ID class phải có `equals/hashCode` đúng với identity fields. Nếu ID object mutable trong một Map/Set hoặc sau khi được gắn với entity, khả năng lookup/identity có thể gặp lỗi.
+A composite ID class must have `equals/hashCode` matching its identity fields. If the ID object is mutable inside a Map/Set or after being attached to an entity, lookup/identity behavior can fail.
 
-### 29.3. Embeddable không tự tham gia identity map như entity
+### 29.3. Embeddables do not participate independently in the identity map like entities
 
-Persistence context quản lý Customer, chứ không tạo một independent identity entry cho mỗi Address embedded field theo kiểu `Address#ID`.
+The persistence context manages Customer, rather than creating an independent identity entry for each embedded Address field like `Address#ID`.
 
 ---
 
-## 30. Change tracking cho embeddable dựa vào owner
+## 30. Change tracking for embeddables relies on the owner
 
-Nếu Customer đang managed:
+If Customer is managed:
 
 ```java
 Customer customer = em.find(Customer.class, id);
@@ -1868,31 +1867,31 @@ customer.changeShippingAddress(
 em.flush();
 ```
 
-Provider phát SQL UPDATE trên bảng Customer theo mapping, nếu nhận diện thay đổi và transaction cho phép.
+The provider issues a SQL UPDATE on the Customer table per the mapping, if changes are detected and the transaction permits.
 
-### 30.1. Không cần em.persist(newAddress)
+### 30.1. No need for em.persist(newAddress)
 
-`Address` không là entity; đặt value mới lên managed Customer và flush là workflow phù hợp cho basic embedded mapping.
+`Address` is not an entity; setting the new value on the managed Customer and flushing is the proper workflow for basic embedded mapping.
 
-### 30.2. Không có cascading persist đến Address như một entity
+### 30.2. No cascading persist to Address as an entity
 
-`CascadeType.PERSIST` liên quan entity associations, không phải yêu cầu để lưu các cột của một `@Embedded Address`. Không cần đặt `cascade=ALL` lên embedded value chỉ để insert billing_city.
+`CascadeType.PERSIST` applies to entity associations, and is not required to save the columns of an `@Embedded Address`. Do not put `cascade=ALL` on an embedded value just to insert `billing_city`.
 
-### 30.3. Dirty checking sâu của mutable embeddable
+### 30.3. Deep dirty checking of mutable embeddables
 
-Provider có thể nhận diện thay đổi fields bên trong embeddable, nhưng bytecode enhancement, property access, immutability và equals/dirty-checking implementation có thể ảnh hưởng. Với value object, thay cả embedded value qua domain method thường dễ reasoning/test hơn sửa trực tiếp một field nested mutable.
+The provider can detect field changes inside an embeddable, though bytecode enhancement, property access, immutability, and equals/dirty-checking implementations can affect behavior. With value objects, replacing the whole embedded value via a domain method is usually easier to reason about and test than mutating a nested mutable field directly.
 
-### 30.4. Version của owner
+### 30.4. Owner's version
 
-Nếu Customer có `@Version` từ mapped superclass, khi UPDATE owner theo ORM, version thường được quản lý. Address không có version độc lập. Concurrency checks bảo vệ entity owner theo mapping, không bảo vệ một “Address entity” riêng.
+If Customer has `@Version` from a mapped superclass, when updating the owner via ORM, the version is typically managed. Address has no independent version. Concurrency checks protect the owning entity per mapping, not a separate "Address entity."
 
 ---
 
-## 31. Mapped superclass và lifecycle callbacks
+## 31. Mapped superclasses and lifecycle callbacks
 
-Mapped superclass không có lifecycle entity độc lập, nhưng **callback methods được kế thừa** có thể áp dụng cho entity con theo lifecycle rules.
+A mapped superclass has no independent entity lifecycle, but **inherited callback methods** can apply to child entities according to lifecycle rules.
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -1917,25 +1916,25 @@ public class InventoryItem extends TimestampedBase {
 }
 ```
 
-Khi InventoryItem có UPDATE thực tế qua entity lifecycle, callback kế thừa có thể gán updatedAt.
+When InventoryItem undergoes an actual UPDATE via the entity lifecycle, the inherited callback can set `updatedAt`.
 
-### 31.1. Không có callback “mapped superclass persisted”
+### 31.1. No "mapped superclass persisted" callback
 
-`@PreUpdate` thuộc lifecycle của **InventoryItem entity instance**, không phải một entity TimestampedBase riêng.
+`@PreUpdate` belongs to the lifecycle of the **InventoryItem entity instance**, not a separate TimestampedBase entity.
 
-### 31.2. Callback không chạy trên bulk JPQL update
+### 31.2. Callbacks do not run on bulk JPQL updates
 
-`UPDATE InventoryItem i SET ...` là bulk DML và không kích hoạt callback cho từng managed entity như dirty checking.
+`UPDATE InventoryItem i SET ...` is bulk DML and does not trigger per-managed-entity callbacks like dirty checking.
 
-### 31.3. Callback có thể ảnh hưởng testability
+### 31.3. Callbacks can affect testability
 
-`Instant.now()` gắn cứng làm test thời gian kém xác định. Nếu cần audit metadata nghiêm ngặt, cân nhắc service stamping với injected `Clock` hoặc auditing framework có DateTimeProvider. Bản chất mapped superclass không tự cung cấp dependency injection.
+Hardcoding `Instant.now()` makes time-based tests non-deterministic. If strict audit metadata is required, consider service-layer stamping with an injected `Clock` or an auditing framework with a `DateTimeProvider`. A mapped superclass by itself does not provide dependency injection.
 
 ---
 
-## 32. @Version và @Id trong mapped superclass
+## 32. @Version and @Id in a mapped superclass
 
-Một pattern:
+A pattern:
 
 ```java
 @MappedSuperclass
@@ -1952,7 +1951,7 @@ public abstract class BaseEntity {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 @Entity
@@ -1966,29 +1965,29 @@ public class Supplier extends BaseEntity {
 }
 ```
 
-### 32.1. ID có thể trùng giữa các entity types khác nhau
+### 32.1. IDs can collide across different entity types
 
-Customer ID 42 và Supplier ID 42 không phải cùng entity. Identity ở JPA bao gồm entity type/hierarchy context và primary key, không phải chỉ một số `42` trên toàn database.
+Customer ID 42 and Supplier ID 42 are not the same entity. Identity in JPA includes the entity type/hierarchy context and primary key, not just the number `42` across the whole database.
 
-### 32.2. Generation strategy cần phù hợp nhiều tables
+### 32.2. Generation strategy must fit multiple tables
 
-Nếu mọi entity con dùng IDENTITY trên bảng riêng, mỗi bảng có thể tự sinh IDs. Nếu dùng sequence generation, cấu hình sequence/generator cần rõ để tránh bất ngờ giữa database dialects/hierarchies.
+If every child entity uses IDENTITY on its own table, each table can generate its own IDs. If using sequence generation, sequence/generator configuration must be explicit to avoid surprises across database dialects/hierarchies.
 
-### 32.3. @Version của entity con
+### 32.3. @Version on child entities
 
-Version field khai báo trong mapped superclass được entity con kế thừa và quản lý. Không cần đặt @Version mới trùng lặp trong mỗi entity con; một entity hierarchy thường có một version attribute theo rules của JPA.
+A version field declared in a mapped superclass is inherited and managed by the child entity. You do not need to place a duplicate `@Version` on every child entity; an entity hierarchy normally has one version attribute under JPA rules.
 
-### 32.4. Không dùng @Version trong Address để mong khóa Address riêng
+### 32.4. Do not use @Version in Address hoping to lock Address separately
 
-Address embedded không có independent entity update/lifecycle. Concurrency quản lý ở Customer hoặc entity owner, không phải một version entry riêng cho Address.
+An embedded Address has no independent entity update/lifecycle. Concurrency is managed on Customer or the owning entity, not a separate version entry for Address.
 
 ---
 
-## 33. Chọn superclass hay composition?
+## 33. Choosing superclass or composition?
 
-Mapped superclass thường tiện khi nhiều entities có fields giống nhau. Nhưng inheritance không phải luôn là cách thiết kế domain tốt nhất.
+A mapped superclass is often convenient when multiple entities share identical fields. However, inheritance is not always the best domain design.
 
-### 33.1. Khi mapped superclass phù hợp
+### 33.1. When mapped superclass fits
 
 ```text
 BaseRecord
@@ -2002,9 +2001,9 @@ Product extends BaseRecord
 Invoice extends BaseRecord
 ```
 
-Các field này có mapping/semantics giống nhau trên nhiều entity types.
+These fields have identical mappings/semantics across multiple entity types.
 
-### 33.2. Khi embeddable composition phù hợp
+### 33.2. When embeddable composition fits
 
 ```text
 Customer
@@ -2014,9 +2013,9 @@ Supplier
   @Embedded ContactInfo contact
 ```
 
-ContactInfo là một khái niệm giá trị hoàn chỉnh (phone, email, preferred channel), không phải “is-a” relationship.
+ContactInfo is a cohesive value concept (phone, email, preferred channel), not an "is-a" relationship.
 
-### 33.3. Một thiết kế có thể kết hợp cả hai
+### 33.3. A design can combine both
 
 ```text
 @MappedSuperclass AuditedRecord
@@ -2027,17 +2026,17 @@ ContactInfo là một khái niệm giá trị hoàn chỉnh (phone, email, prefe
           +-- @Embedded ContactInfo
 ```
 
-**Inheritance** dùng để tái sử dụng common mapping; **composition** dùng để biểu diễn domain value concepts. Chúng không loại trừ nhau.
+**Inheritance** is for reusing common mappings; **composition** is for representing domain value concepts. They are not mutually exclusive.
 
-### 33.4. Dùng embeddable thay base class cho audit fields được không?
+### 33.4. Can an embeddable replace a base class for audit fields?
 
-Có thể mô hình `@Embedded AuditInfo` chứa createdAt/updatedAt/actor fields, nếu domain muốn nhóm metadata thành value object. Nhưng cần xử lý lifecycle callback/time stamping, column overrides và attribute access thích hợp. Không có công thức bắt buộc rằng audit fields luôn phải nằm trong mapped superclass.
+You can model `@Embedded AuditInfo` containing createdAt/updatedAt/actor fields if the domain wants to group metadata into a value object. However, you must handle lifecycle callbacks/timestamping, column overrides, and attribute access properly. There is no mandatory rule that audit fields must always live in a mapped superclass.
 
 ---
 
-## 34. Đặt tên cột qua @Embedded AuditInfo
+## 34. Column naming via @Embedded AuditInfo
 
-Ví dụ value grouping:
+Value grouping example:
 
 ```java
 @Embeddable
@@ -2059,32 +2058,32 @@ public class PurchaseOrder {
 }
 ```
 
-Cách này nhóm fields theo **composition** thay vì inheritance.
+This groups fields via **composition** rather than inheritance.
 
-### 34.1. Lợi ích
+### 34.1. Benefits
 
-Entity code thể hiện `order.getAudit().getUpdatedAt()`, nhóm các metadata liên quan. Một vài entities không có audit cũng không cần extends BaseEntity.
+Entity code expresses `order.getAudit().getUpdatedAt()`, grouping related metadata. Some entities without auditing also do not need to extend BaseEntity.
 
-### 34.2. Hạn chế
+### 34.2. Trade-offs
 
-- Query paths dài hơn: `o.audit.updatedAt`.
-- Metadata của `AuditInfo` là EMBEDDABLE, không phải superclass.
-- Audit lifecycle stamping không tự động chỉ vì @Embedded.
-- Nếu cần một `@Id` chung, vẫn phải khai báo ở entity hoặc mapped superclass.
+- Longer query paths: `o.audit.updatedAt`.
+- `AuditInfo`'s metadata is EMBEDDABLE, not a superclass.
+- Audit lifecycle stamping is not automatic just because of `@Embedded`.
+- If a common `@Id` is needed, it still must be declared on the entity or a mapped superclass.
 
-### 34.3. Khi đã có BaseEntity và embedded AuditInfo
+### 34.3. Having both BaseEntity and embedded AuditInfo
 
-Có thể dùng `BaseEntity` cho ID/version, `AuditInfo` cho timestamps/actors. Cách chia này có thể mang lại ranh giới trách nhiệm rõ nhưng cần tránh quá nhiều abstraction nhỏ vô nghĩa.
+You can use `BaseEntity` for ID/version and `AuditInfo` for timestamps/actors. This split can provide clear responsibility boundaries, though you should avoid excessive meaningless micro-abstractions.
 
 ---
 
-## 35. Liên hệ schema generation và database migration
+## 35. Relationship to schema generation and database migration
 
-JPA mapping metadata và physical database schema không tự đồng nhất mọi lúc.
+JPA mapping metadata and the physical database schema do not stay automatically aligned at all times.
 
 ### 35.1. Mapping model
 
-Provider đọc:
+The provider reads:
 
 ```text
 Customer @Entity
@@ -2092,7 +2091,7 @@ Customer @Entity
   embeds Address twice with overrides
 ```
 
-và lập metadata cột:
+and builds column metadata:
 
 ```text
 customers.id
@@ -2105,32 +2104,32 @@ customers.shipping_city
 
 ### 35.2. Schema generation
 
-Nếu bật schema generation, provider có thể tạo DDL tương ứng. Nhưng:
+If schema generation is enabled, the provider can create the corresponding DDL. However:
 
-- Tên cột mặc định phụ thuộc naming strategy.
-- Kiểu dữ liệu phụ thuộc dialect.
-- `@Column(length/nullable/unique)` ảnh hưởng metadata schema.
-- Constraints/indexes có thể cần khai báo riêng hoặc migration.
-- Inheritance strategy thay đổi cấu trúc tables.
-- Foreign keys và join tables phụ thuộc association mappings.
+- Default column names depend on naming strategies.
+- Data types depend on the dialect.
+- `@Column(length/nullable/unique)` affects schema metadata.
+- Constraints/indexes may require explicit declarations or migrations.
+- Inheritance strategies change table layouts.
+- Foreign keys and join tables depend on association mappings.
 
-### 35.3. Production nên quản lý migration có kiểm soát
+### 35.3. Production should manage migrations in a controlled manner
 
-Với hệ thống production, thường dùng migration tool như Flyway/Liquibase và giữ DDL nhất quán với JPA mappings. Không cho rằng đổi `@AttributeOverride` rồi deploy sẽ tự chuyển dữ liệu từ cột cũ sang cột mới an toàn.
+For production systems, tools like Flyway/Liquibase are typically used to keep DDL aligned with JPA mappings. Do not assume changing `@AttributeOverride` and deploying will safely move data from the old column to the new column.
 
 ### 35.4. Schema validation
 
-JPA provider có thể cung cấp validate/update/generation options, nhưng chúng không thay thế test migration data correctness. Metadata inspector giúp biết kiểu/attribute names; SQL schema checks xác minh physical table/column tồn tại.
+A JPA provider may offer validate/update/generation options, but they do not replace testing migration data correctness. The metadata inspector reveals attribute types/names; SQL schema checks verify physical tables/columns exist.
 
-### 35.5. @MappedSuperclass không tạo “bảng base record”
+### 35.5. @MappedSuperclass does not create a "base record table"
 
-Nếu cần một bảng chung chứa tất cả records với foreign keys về từng subtype, mapped superclass đơn thuần không thực hiện điều đó. Cần entity inheritance/association hoặc schema riêng.
+If you need a common table holding all records with foreign keys to each subtype, a plain mapped superclass does not accomplish that. You need entity inheritance/associations or a separate schema design.
 
 ---
 
-## 36. Ánh xạ association qua mapped superclass
+## 36. Mapping associations via a mapped superclass
 
-Một mapped superclass có thể khai báo:
+A mapped superclass can declare:
 
 ```java
 @MappedSuperclass
@@ -2148,9 +2147,9 @@ public abstract class DepartmentOwned {
 }
 ```
 
-Giả sử Department là entity.
+Suppose Department is an entity.
 
-Entity con:
+Child entity:
 
 ```java
 @Entity
@@ -2168,50 +2167,50 @@ public class Employee extends DepartmentOwned {
 }
 ```
 
-### 36.1. Association vẫn thuộc entity con
+### 36.1. The association still belongs to the child entity
 
-DepartmentOwned không có independent foreign-key row. Khi Employee được lưu, `home_department_id` nằm trên bảng Employee theo mapping.
+DepartmentOwned has no independent foreign-key row. When Employee is saved, `home_department_id` resides on the Employee table per the mapping.
 
-### 36.2. Dùng override khi schema mỗi entity khác nhau
+### 36.2. Use override when each entity's schema differs
 
-Một subclass khác có thể dùng `department_id` mặc định; Employee override thành `home_department_id`.
+Another subclass may use the default `department_id`; Employee overrides it to `home_department_id`.
 
-### 36.3. Không áp inheritance cascading như entity relationship
+### 36.3. Do not treat inheritance cascading like an entity relationship
 
-Java extends mapped superclass không là một `@ManyToOne`/`@OneToMany` association và không dùng `CascadeType` để “persist superclass”. Những fields inherited được persist như một phần entity child.
+Java extending a mapped superclass is not a `@ManyToOne`/`@OneToMany` association and does not use `CascadeType` to "persist the superclass." Inherited fields are persisted as part of the child entity.
 
 ---
 
-## 37. Khi nào cần @Entity chứ không phải @Embeddable?
+## 37. When do you need @Entity rather than @Embeddable?
 
-Một checklist domain:
+A domain checklist:
 
-| Câu hỏi | Gợi ý |
+| Question | Suggestion |
 |---|---|
-| Object có business identity ổn định không? | Có thể là entity |
-| Có cần tìm riêng qua ID không? | Entity |
-| Có lifecycle cập nhật/phê duyệt riêng không? | Entity |
-| Nhiều owners có cùng tham chiếu đến **một đối tượng chung** không? | Entity |
-| Thay đổi object chung phải tác động mọi owners không? | Entity có thể hợp lý |
-| Object chủ yếu là một tập giá trị không cần ID không? | Embeddable |
-| Muốn giữ snapshot tại thời điểm đặt hàng không? | Embeddable thường phù hợp |
-| Muốn query root `FROM Address` không? | Nếu có, cần entity |
-| Chỉ muốn tái sử dụng mapping giữa entities? | Mapped superclass |
-| Muốn polymorphic query root trên lớp cha? | Abstract entity |
+| Does the object have stable business identity? | Likely an entity |
+| Does it need to be looked up individually by ID? | Entity |
+| Does it have its own update/approval lifecycle? | Entity |
+| Do multiple owners reference **one shared object**? | Entity |
+| Should changing the shared object affect all owners? | Entity may make sense |
+| Is the object mainly a group of values needing no ID? | Embeddable |
+| Do you want to keep a snapshot at order placement time? | Embeddable usually fits |
+| Do you want a query root `FROM Address`? | If yes, an entity is needed |
+| Only want to reuse mappings across entities? | Mapped superclass |
+| Want a polymorphic query root on the parent class? | Abstract entity |
 
-### 37.1. Bẫy “mọi thứ có tên là Entity”
+### 37.1. The "everything named Entity" trap
 
-Domain code có thể đặt tên `MoneyEntity` nhưng nếu chỉ gồm amount và currency và không có identity, embeddable có thể đúng hơn. Ngược lại, một “Address” có thể là entity nếu nó có identity và independent lifecycle thật.
+Domain code might name something `MoneyEntity`, but if it only consists of amount and currency and has no identity, embeddable may be more accurate. Conversely, an "Address" could be an entity if it truly has identity and an independent lifecycle.
 
-### 37.2. Bẫy “ít bảng hơn là tốt”
+### 37.2. The "fewer tables is better" trap
 
-Đưa mọi khái niệm vào embedded columns có thể tạo bảng rất rộng và khó query độc lập. Tạo entity cho mọi trường nhỏ có thể dẫn đến quá nhiều JOIN, cascading và lifecycle complexity. Chọn theo nghiệp vụ, cardinality và access patterns.
+Putting every concept into embedded columns can produce very wide tables that are hard to query independently. Creating an entity for every small field can lead to excessive JOINs, cascading, and lifecycle complexity. Choose based on business needs, cardinality, and access patterns.
 
 ---
 
-## 38. Mối liên hệ với repository/DAO
+## 38. Relationship with repositories/DAOs
 
-Spring Data JPA repositories thường làm việc với **entity root**:
+Spring Data JPA repositories typically operate on an **entity root**:
 
 ```java
 public interface CustomerRepository
@@ -2219,13 +2218,13 @@ public interface CustomerRepository
 }
 ```
 
-Lớp `Customer` phải là entity được JPA managed; `Long` là ID type.
+Class `Customer` must be a JPA-managed entity; `Long` is the ID type.
 
-Không nên khai báo `JpaRepository<Address,Long>` khi Address chỉ là embeddable, vì Address không có independent primary key/entity metadata.
+Do not declare `JpaRepository<Address, Long>` when Address is only an embeddable, because Address has no independent primary key/entity metadata.
 
-### 38.1. Query theo embedded field trong repository
+### 38.1. Querying by embedded fields in a repository
 
-Có thể định nghĩa repository query:
+You can define a repository query:
 
 ```java
 @Query("""
@@ -2237,15 +2236,15 @@ Có thể định nghĩa repository query:
 List<Customer> findByBillingCity(String city);
 ```
 
-Đó là query trên Customer entity root, không cần repository riêng cho Address.
+This is a query on the Customer entity root, requiring no separate repository for Address.
 
-### 38.2. Repository cho abstract entity
+### 38.2. Repository for an abstract entity
 
-Với `@Entity abstract Payment` trong một inheritance hierarchy, một repository/query trên Payment có thể xử lý các subtype theo semantics JPA. Nếu Payment chỉ là `@MappedSuperclass`, không có polymorphic JPA entity root theo kiểu đó.
+With `@Entity abstract Payment` in an inheritance hierarchy, a repository/query on Payment can handle subtypes under JPA semantics. If Payment is only `@MappedSuperclass`, there is no polymorphic JPA entity root of that kind.
 
-### 38.3. CRUD của embedded value thông qua owner
+### 38.3. CRUD of an embedded value through its owner
 
-Đổi địa chỉ:
+Changing an address:
 
 ```text
 load managed Customer
@@ -2253,15 +2252,15 @@ change shippingAddress
 flush / commit
 ```
 
-không phải “save Address riêng rồi cập nhật foreign key” trừ khi Address được thiết kế là entity.
+not "save Address separately then update the foreign key" unless Address is designed as an entity.
 
 ---
 
-## 39. Static metamodel và compile-time type safety
+## 39. Static metamodel and compile-time type safety
 
-JPA còn có khái niệm **static metamodel classes**, thường được tạo bằng annotation processor khi build.
+JPA also has the concept of **static metamodel classes**, typically generated by an annotation processor at build time.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ```java
 @StaticMetamodel(Customer.class)
@@ -2277,38 +2276,38 @@ public abstract class Customer_ {
 }
 ```
 
-Generated code/thành phần thực tế phụ thuộc processor/provider và cách JPA superclass attributes được kế thừa trong static metamodel.
+Actual generated code/members depend on the processor/provider and how JPA superclass attributes are inherited in the static metamodel.
 
-### 39.1. Đường đi typed trong Criteria
+### 39.1. Typed paths in Criteria
 
-Thay:
+Replace:
 
 ```java
 root.get("billingAddress").get("city")
 ```
 
-bằng dạng tương ứng dùng generated static metamodel nếu có:
+with the corresponding generated static metamodel form if available:
 
 ```java
 root.get(Customer_.billingAddress)
     .get(Address_.city)
 ```
 
-Tên và types phải khớp generated metamodel; không thể dùng code này nếu build không sinh `Customer_`/`Address_`.
+Names and types must match the generated metamodel; you cannot use this code if the build does not generate `Customer_`/`Address_`.
 
-### 39.2. Mapped superclass cũng có metamodel type
+### 39.2. Mapped superclasses also have a metamodel type
 
-Một annotation processor có thể sinh metamodel đại diện cho AuditedRecord và inherited attributes, giúp Criteria truy xuất các fields inherited mà không cần literal strings. Điều này thể hiện mapped superclass được JPA biết tới trong metadata dù không phải entity root.
+An annotation processor can generate a metamodel representing AuditedRecord and its inherited attributes, enabling Criteria to access inherited fields without literal strings. This shows that a mapped superclass is known to JPA in metadata even though it is not an entity root.
 
-### 39.3. Không nhầm metamodel class với entity class
+### 39.3. Do not confuse a metamodel class with an entity class
 
-`Customer_` là metadata helper được sinh, không phải một entity để `persist` và không có table riêng.
+`Customer_` is a generated metadata helper, not an entity to `persist` and has no table of its own.
 
 ---
 
-## 40. Triển khai thí nghiệm JPA đầy đủ
+## 40. Implementing a complete JPA experiment
 
-Giả sử persistence unit đã đăng ký các classes tương ứng.
+Suppose the persistence unit has registered the corresponding classes.
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -2389,23 +2388,23 @@ public final class MappingExperiment {
 }
 ```
 
-### 40.1. Vì sao đọc bằng EntityManager mới?
+### 40.1. Why read with a new EntityManager?
 
-Sau `persist`, Customer đã managed trong context hiện tại. Đọc trong context mới giúp quan sát state được persist, không chỉ object identity trong L1.
+After `persist`, Customer is already managed in the current context. Reading in a fresh context lets you observe the persisted state rather than merely object identity in L1.
 
-### 40.2. L2 cache có thể ảnh hưởng số SQL SELECT
+### 40.2. L2 cache can affect the number of SQL SELECTs
 
-Nếu provider bật shared cache, `find` ở EntityManager mới có thể được phục vụ từ L2. Khi test cần xác minh **physical storage mapping**, có thể dùng SQL/native inspection, tắt/bypass shared cache hoặc thiết kế test phù hợp.
+If the provider has a shared cache enabled, `find` in a new EntityManager may be served from L2. When tests need to verify **physical storage mapping**, use SQL/native inspection, disable/bypass the shared cache, or design tests accordingly.
 
 ### 40.3. Transaction model
 
-Code dùng `RESOURCE_LOCAL` và `em.getTransaction()`. Trong Spring/JTA-managed transaction, cần dùng transaction manager/`@Transactional` thay vì copy nguyên flow transaction control trên container-managed EntityManager.
+The code uses `RESOURCE_LOCAL` and `em.getTransaction()`. In Spring/JTA-managed transactions, use the transaction manager/`@Transactional` instead of copying this exact transaction control flow onto a container-managed EntityManager.
 
 ---
 
-## 41. Kiểm chứng database schema trên target DBMS
+## 41. Verifying the database schema on the target DBMS
 
-Sau khi persist một Customer:
+After persisting a Customer:
 
 ```sql
 SELECT
@@ -2425,30 +2424,30 @@ FROM customers
 WHERE id = ?;
 ```
 
-Tùy SQL client, dùng bind parameter/placeholder tương ứng.
+Depending on your SQL client, use the corresponding bind parameter/placeholder.
 
-### 41.1. Điều cần quan sát
+### 41.1. What to observe
 
-- `id/version/created_at` nằm trong Customers table dù khai báo ở mapped superclass.
-- `billing_city` và `shipping_city` khác nhau.
-- Không cần bảng Address cho hai trường `@Embedded`.
-- Dữ liệu đọc lại qua JPA khớp SQL columns.
-- `@Version` thuộc owner entity.
-- Schema constraints phản ánh optionality cần thiết.
+- `id/version/created_at` reside in the `customers` table despite being declared in the mapped superclass.
+- `billing_city` and `shipping_city` are distinct.
+- No Address table is needed for the two `@Embedded` fields.
+- Data read back through JPA matches the SQL columns.
+- `@Version` belongs to the owning entity.
+- Schema constraints reflect required optionality.
 
-### 41.2. Không suy từ entity class name ra tên table chính xác
+### 41.2. Do not infer exact table names from the entity class name
 
-`@Table(name)` có thể được khai báo hoặc naming strategy có thể đổi tên. Không thể chỉ nhìn class `Customer` mà đoán chắc SQL có bảng `Customer` viết hoa.
+`@Table(name)` may be declared or a naming strategy may transform the name. You cannot look at class `Customer` alone and assume the SQL table is capitalized `Customer`.
 
-### 41.3. Kiểm tra metadata cùng DDL
+### 41.3. Checking metadata alongside DDL
 
-`getMetamodel()` cho biết JPA mapping types; SQL schema inspection cho biết physical tables. Hai nguồn bổ trợ nhau, không thay thế nhau.
+`getMetamodel()` tells you JPA mapping types; SQL schema inspection tells you physical tables. The two sources complement each other and do not replace one another.
 
 ---
 
-## 42. Kiểm thử thay đổi embedded value và optimistic version
+## 42. Testing embedded value updates and optimistic versioning
 
-Một test:
+A test:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2469,9 +2468,9 @@ try {
 
     long newVersion = customer.getVersion();
 
-    // Kiểm tra theo provider/ID/version semantics.
-    // Bảo đảm UPDATE owner và persistent version thay đổi
-    // nếu đây là một dirty update được ORM quản lý.
+    // Check according to provider/ID/version semantics.
+    // Ensure owner UPDATE and persistent version change
+    // if this is an ORM-managed dirty update.
 
     tx.commit();
 } catch (RuntimeException failure) {
@@ -2482,32 +2481,32 @@ try {
 }
 ```
 
-Đọc lại trong context mới để xác nhận:
+Reload in a new context to confirm:
 
 ```text
 shipping_city = "Hue"
-billing_city vẫn = "Hanoi"
-created_at không thay
-owner version tăng theo successful update
+billing_city still = "Hanoi"
+created_at unchanged
+owner version incremented on successful update
 ```
 
-### 42.1. Embeddable không có transaction riêng
+### 42.1. An embeddable has no separate transaction
 
-Thay Address value và commit là một phần transaction của Customer. Không có `tx.commitAddress()` độc lập trong JPA.
+Changing an Address value and committing is part of Customer's transaction. There is no standalone `tx.commitAddress()` in JPA.
 
-### 42.2. Value equality giúp nhận diện no-op
+### 42.2. Value equality helps detect no-ops
 
-Nếu new Address bằng current Address, domain có thể quyết định không gọi setter hoặc trả `false`. Tuy nhiên số UPDATE thực tế vẫn phụ thuộc mapping/dirty-checking provider và những fields khác được sửa trong transaction.
+If the new Address equals the current Address, the domain may decide not to call the setter or return `false`. However, the actual number of UPDATEs still depends on the mapping/dirty-checking provider and other fields modified in the transaction.
 
-### 42.3. Không dùng timestamp làm thay thế version
+### 42.3. Do not use timestamps as a substitute for version
 
-Một timestamp có thể trùng giữa concurrent changes; optimistic versioning là cơ chế concurrency riêng.
+Timestamps can collide between concurrent changes; optimistic versioning is a dedicated concurrency mechanism.
 
 ---
 
-## 43. Hành vi với null embeddable trong queries
+## 43. Behavior with null embeddables in queries
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT c
@@ -2515,11 +2514,11 @@ FROM Customer c
 WHERE c.shippingAddress.city = :city
 ```
 
-Nếu shippingAddress null, các columns có thể là NULL; query sẽ tuân theo SQL NULL semantics.
+If `shippingAddress` is null, its columns may be NULL; the query follows SQL NULL semantics.
 
-### 43.1. Không mong so sánh equals null hoạt động như Java
+### 43.1. Do not expect equals null to behave like Java
 
-`c.shippingAddress.city = NULL` không phải điều kiện SQL/JPA đúng để tìm null. Dùng `IS NULL` cho attribute phù hợp:
+`c.shippingAddress.city = NULL` is not the valid SQL/JPA condition to find nulls. Use `IS NULL` on the appropriate attribute:
 
 ```jpql
 SELECT c
@@ -2527,53 +2526,53 @@ FROM Customer c
 WHERE c.shippingAddress.city IS NULL
 ```
 
-### 43.2. Toàn bộ embedded object null không nhất thiết tương đương city null
+### 43.2. An entire null embedded object is not necessarily equivalent to a null city
 
-Nếu Address object có city null nhưng street non-null, city IS NULL vẫn true. Nếu nghiệp vụ cần phân biệt toàn bộ embedded value absent với một phần values null, schema/mapping/domain cần một indicator hoặc quy tắc rõ.
+If an Address object has a null city but a non-null street, `city IS NULL` is still true. If business logic needs to distinguish an absent whole embedded value from partially null values, the schema/mapping/domain needs an explicit indicator or rule.
 
 ### 43.3. Nullability constraints
 
-Các cột có `nullable=false` sẽ từ chối null ở DB, bất kể object graph Java được cấu tạo thế nào. Unit test JPA mapping nên có scenario intentionally invalid để xác minh constraint thực tế.
+Columns with `nullable=false` reject null at the DB level, regardless of how the Java object graph was constructed. JPA mapping tests should include intentionally invalid scenarios to verify actual constraints.
 
 ---
 
-## 44. Lỗi thường gặp và cách chẩn đoán
+## 44. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `em.persist(Address)` thất bại | Address là embeddable, không entity | Persist owner |
-| `FROM Address a` lỗi JPQL | Address không có entity name | Query Customer rồi đi qua path |
-| `FROM BaseRecord b` lỗi | BaseRecord là mapped superclass | Query entity con hoặc thiết kế abstract entity |
-| Duplicate column mapping | Embedded same type nhiều lần | AttributeOverrides/prefix naming |
-| SQL không có bảng AuditedRecord | Mapped superclass không tạo bảng | Đúng thiết kế, xem entity table |
-| SQL không có bảng Address | `@Embedded` flatten fields | Đúng, không tạo table riêng |
-| Có bảng cho Address values | `@ElementCollection` dùng collection table | Đúng, không là entity |
-| `@Id` ở base nhưng subclass startup lỗi | Access strategy/hierarchy mapping | Kiểm tra @MappedSuperclass và vị trí annotation |
-| Column created_at bị map sai | AttributeOverride sai tên Java field | Dùng persistent attribute name |
-| Association FK giữ tên cũ | Dùng AttributeOverride thay AssociationOverride | Override join column đúng loại |
-| EmbeddedId find không được | equals/hashCode/key values sai | Key class đúng semantics |
-| @EmbeddedId class không Serializable | Composite key contract chưa đủ | Implement Serializable và constructors |
-| Đổi embedded Address không thấy DB update | Entity detached hoặc dirty checking khác dự kiến | Load managed owner, flush/transaction |
-| Hai embedded fields đổi cùng nhau | Reuse mutable object instance | Immutable/copy semantics |
-| @Version không có trong subclass | Mapping hierarchy sai | Khai báo base mapped superclass đúng |
-| Query root abstract class không được | Abstract class là mapped superclass, không entity | @Entity inheritance nếu cần polymorphism |
-| Repository cho embeddable lỗi | Không có independent entity ID | Repository cho owner |
-| Metamodel không thấy Address | Chưa được dùng/scan/registered | Kiểm tra persistence unit |
-| DDL tên khác annotation | Naming strategy/dialect | Xem actual SQL/schema |
-| Override nullable/length không đúng | Quên khai báo constraints trên override | Kiểm soát @Column đầy đủ |
-| EntityManager mới vẫn không SELECT | L2 cache đang hit | Bypass/disable khi test physical DB |
-| JPQL path đến embedded lỗi | Sai persistent attribute name/access | Kiểm tra metamodel.getAttributes() |
-| MappedSuperclass không xuất hiện trong getEntities | Đúng vì không là EntityType | Xem getManagedTypes |
-| @Table đặt lên mapped superclass không như mong đợi | Mapped superclass không có table riêng | Đặt @Table ở entity con |
-| Record embeddable chạy ở provider này lỗi provider khác | Extension/phiên bản khác | Kiểm tra JPA portability |
-| @OneToMany child change không update parent | Child association không làm dirty basic parent | Touch aggregate root theo business |
-| Column trùng khi nested @Embedded | Override path chưa đủ | Dotted attribute override/metadata review |
+| `em.persist(Address)` fails | Address is an embeddable, not an entity | Persist the owner |
+| `FROM Address a` JPQL error | Address has no entity name | Query Customer and navigate path |
+| `FROM BaseRecord b` error | BaseRecord is a mapped superclass | Query child entity or design abstract entity |
+| Duplicate column mapping | Same type embedded multiple times | AttributeOverrides/prefix naming |
+| SQL has no AuditedRecord table | Mapped superclass does not create a table | Expected by design; inspect entity table |
+| SQL has no Address table | `@Embedded` flattens fields | Expected, no separate table created |
+| Table exists for Address values | `@ElementCollection` uses a collection table | Expected, still not an entity |
+| `@Id` on base but subclass startup fails | Access strategy/hierarchy mapping | Check `@MappedSuperclass` and annotation placement |
+| `created_at` column mapped wrong | AttributeOverride used wrong Java field name | Use persistent attribute name |
+| Association FK kept old name | Used AttributeOverride instead of AssociationOverride | Override join column with the proper kind |
+| EmbeddedId `find` fails | Wrong equals/hashCode/key values | Ensure key class has proper semantics |
+| `@EmbeddedId` class not Serializable | Incomplete composite key contract | Implement Serializable and constructors |
+| Changing embedded Address produces no DB update | Detached entity or unexpected dirty checking | Load managed owner, flush/transaction |
+| Two embedded fields change together | Reused mutable object instance | Immutable/copy semantics |
+| `@Version` missing in subclass | Wrong mapping hierarchy | Declare base mapped superclass properly |
+| Cannot use abstract class as query root | Abstract class is mapped superclass, not entity | Use `@Entity` inheritance if polymorphism is needed |
+| Repository for embeddable fails | No independent entity ID | Repository for owner |
+| Metamodel doesn't see Address | Not used/scanned/registered | Check persistence unit |
+| DDL names differ from annotations | Naming strategy/dialect | Inspect actual SQL/schema |
+| Overridden nullable/length wrong | Forgot to declare constraints on override | Specify full `@Column` explicitly |
+| New EntityManager still doesn't SELECT | L2 cache hit | Bypass/disable when testing physical DB |
+| JPQL path to embedded fails | Wrong persistent attribute name/access | Check `metamodel.getAttributes()` |
+| MappedSuperclass missing from `getEntities` | Expected because it's not an EntityType | Check `getManagedTypes` |
+| `@Table` on mapped superclass doesn't work as expected | Mapped superclass has no own table | Put `@Table` on child entity |
+| Record embeddable works on one provider, fails on another | Different extension/version | Check JPA portability |
+| `@OneToMany` child change doesn't update parent | Child association doesn't dirty parent basic fields | Touch aggregate root per business rules |
+| Column collision in nested `@Embedded` | Insufficient override path | Dotted attribute override/metadata review |
 
 ---
 
-## 45. Bài thực hành A — Nhận diện ba loại
+## 45. Practice A — Identifying the three types
 
-Cho các classes:
+Given the classes:
 
 ```text
 Product
@@ -2587,408 +2586,408 @@ Payment
 CardPayment
 ```
 
-1. Phân loại theo business identity/lifecycle/value/mapping reuse.
-2. Đánh dấu `@Entity` cho Product, Order, Customer theo giả định phù hợp.
-3. Đánh dấu `@MappedSuperclass` cho AuditedBase.
-4. Đánh dấu `@Embeddable` cho Address và Money.
-5. Dùng `@EmbeddedId` cho OrderLineId nếu model composite key phù hợp.
-6. Thiết kế Payment như abstract entity nếu cần polymorphic query.
-7. Giải thích vì sao không thể quyết định chỉ dựa trên tên class.
+1. Classify them by business identity/lifecycle/value/mapping reuse.
+2. Mark `@Entity` for Product, Order, and Customer under appropriate assumptions.
+3. Mark `@MappedSuperclass` for AuditedBase.
+4. Mark `@Embeddable` for Address and Money.
+5. Use `@EmbeddedId` for OrderLineId if a composite key model fits.
+6. Design Payment as an abstract entity if polymorphic queries are needed.
+7. Explain why classification cannot be decided solely from class names.
 
-## 46. Bài thực hành B — Mapped superclass chứa ID/version
+## 46. Practice B — Mapped superclass containing ID/version
 
-1. Tạo `AuditedRecord` có `@Id`, `@GeneratedValue`, `@Version`, `createdAt`.
-2. Tạo `Customer` và `Supplier` extends AuditedRecord.
-3. Đánh dấu cả hai là entities, có `@Table` riêng.
-4. Persist một Customer và một Supplier.
-5. Kiểm tra SQL tables chỉ có `customers` và `suppliers` cho hai entities.
-6. Xác nhận các cột id/version/createdAt nằm ở mỗi table.
-7. Thử `FROM AuditedRecord r` và ghi nhận vì sao không phải query root.
-8. Thử `FROM Customer c` và `FROM Supplier s`.
-9. Đọc JPA metamodel và phân biệt persistence types.
+1. Create `AuditedRecord` with `@Id`, `@GeneratedValue`, `@Version`, and `createdAt`.
+2. Create `Customer` and `Supplier` extending `AuditedRecord`.
+3. Mark both as entities, with separate `@Table` names.
+4. Persist a Customer and a Supplier.
+5. Verify SQL tables only contain `customers` and `suppliers` for the two entities.
+6. Confirm `id/version/createdAt` columns exist on each table.
+7. Try `FROM AuditedRecord r` and note why it is not a query root.
+8. Try `FROM Customer c` and `FROM Supplier s`.
+9. Read the JPA metamodel and distinguish persistence types.
 
-## 47. Bài thực hành C — Hai Address embedded
+## 47. Practice C — Two embedded Addresses
 
-1. Tạo Address embeddable có street/city/postalCode/countryCode.
-2. Thêm billingAddress và shippingAddress vào Customer.
-3. Đặt `@Embedded` lên cả hai.
-4. Kiểm tra DDL khi không có overrides.
-5. Thêm đầy đủ `@AttributeOverrides` với billing_* và shipping_*.
-6. Persist Customer có hai addresses khác nhau.
-7. Flush/clear, nạp lại Customer.
-8. Assert billingAddress và shippingAddress đúng.
-9. Kiểm tra trực tiếp các SQL columns.
-10. Thay shippingAddress và xác nhận billingAddress không đổi.
+1. Create an `Address` embeddable with `street/city/postalCode/countryCode`.
+2. Add `billingAddress` and `shippingAddress` to `Customer`.
+3. Place `@Embedded` on both.
+4. Inspect DDL without overrides.
+5. Add full `@AttributeOverrides` with `billing_*` and `shipping_*`.
+6. Persist a Customer with two different addresses.
+7. Flush/clear, reload Customer.
+8. Assert `billingAddress` and `shippingAddress` are accurate.
+9. Inspect the SQL columns directly.
+10. Change `shippingAddress` and verify `billingAddress` remains unchanged.
 
-## 48. Bài thực hành D — Entity Address thay embeddable
+## 48. Practice D — Entity Address instead of embeddable
 
-1. Định nghĩa AddressRecord `@Entity` có `@Id`.
-2. Customer liên kết AddressRecord bằng `@ManyToOne`.
-3. Persist hai Customers tham chiếu cùng AddressRecord.
-4. Update AddressRecord và commit.
-5. Quan sát dữ liệu chung của Customers khi đọc lại.
-6. So sánh với hai snapshot embedded Addresses.
-7. Thảo luận lifecycle/ownership/consistency.
-8. Chọn thiết kế phù hợp với địa chỉ giao hàng của đơn hàng đã chốt.
+1. Define an `AddressRecord` `@Entity` with `@Id`.
+2. Link Customer to `AddressRecord` via `@ManyToOne`.
+3. Persist two Customers referencing the same `AddressRecord`.
+4. Update `AddressRecord` and commit.
+5. Observe the shared data across Customers when reloaded.
+6. Compare with two snapshot embedded Addresses.
+7. Discuss lifecycle/ownership/consistency.
+8. Choose the design suited for the shipping address of a finalized order.
 
-## 49. Bài thực hành E — Abstract entity vs mapped superclass
+## 49. Practice E — Abstract entity vs mapped superclass
 
-1. Tạo Payment abstract `@Entity`.
-2. Thêm `@Inheritance(strategy=JOINED)`.
-3. Tạo CardPayment/BankTransfer.
-4. Persist hai subclasses.
-5. Truy vấn `FROM Payment p`.
-6. Ghi SQL JOINs/schema.
-7. Thử đổi Payment thành mapped superclass trong một mô hình riêng.
-8. Quan sát JPQL polymorphic root không còn tương đương.
-9. Giải thích sự khác biệt giữa Java inheritance và JPA entity inheritance.
+1. Create abstract `@Entity Payment`.
+2. Add `@Inheritance(strategy=JOINED)`.
+3. Create `CardPayment`/`BankTransfer`.
+4. Persist both subclasses.
+5. Query `FROM Payment p`.
+6. Record the SQL JOINs/schema.
+7. Try changing Payment to a mapped superclass in a separate model.
+8. Observe that the polymorphic JPQL root is no longer equivalent.
+9. Explain the difference between Java inheritance and JPA entity inheritance.
 
-## 50. Bài thực hành F — @ElementCollection
+## 50. Practice F — @ElementCollection
 
-1. Tạo Customer với `List<Address> savedAddresses`.
-2. Gắn `@ElementCollection` và `@CollectionTable`.
-3. Persist Customer có ba Address values.
-4. Kiểm tra bảng customer_saved_addresses.
-5. Đọc lại collection sau flush/clear.
-6. Thử thêm một Address, rồi xóa một Address.
-7. Quan sát SQL collection synchronization.
-8. Thử `em.persist(address)` trực tiếp và giải thích không hợp lệ.
-9. Thử `@OrderColumn` nếu thứ tự có ý nghĩa nghiệp vụ.
-10. So sánh collection table với entity relationship table.
+1. Create Customer with `List<Address> savedAddresses`.
+2. Attach `@ElementCollection` and `@CollectionTable`.
+3. Persist Customer with three Address values.
+4. Inspect table `customer_saved_addresses`.
+5. Reload the collection after flush/clear.
+6. Try adding an Address, then removing an Address.
+7. Observe SQL collection synchronization.
+8. Try `em.persist(address)` directly and explain why it is invalid.
+9. Try `@OrderColumn` if order has business significance.
+10. Compare a collection table with an entity relationship table.
 
-## 51. Bài thực hành G — @EmbeddedId
+## 51. Practice G — @EmbeddedId
 
-1. Tạo ExchangeRateId chứa baseCurrency và quoteCurrency.
+1. Create `ExchangeRateId` containing `baseCurrency` and `quoteCurrency`.
 2. Implement Serializable/equals/hashCode.
-3. Tạo ExchangeRate entity dùng `@EmbeddedId`.
+3. Create `ExchangeRate` entity using `@EmbeddedId`.
 4. Persist rate USD/VND.
-5. Find bằng ExchangeRateId mới có cùng values.
+5. Find using a new `ExchangeRateId` with the same values.
 6. Query `r.id.baseCurrency = :code`.
-7. Kiểm tra composite PK hai columns.
-8. Thử một key class thiếu equals/hashCode và giải thích rủi ro.
-9. So sánh với @IdClass.
-10. Thử mapping @MapsId trong OrderLine nếu phù hợp.
+7. Inspect the two-column composite PK.
+8. Try a key class lacking equals/hashCode and explain the risk.
+9. Compare with `@IdClass`.
+10. Try `@MapsId` mapping in `OrderLine` if appropriate.
 
-## 52. Bài thực hành H — Metamodel inspection
+## 52. Practice H — Metamodel inspection
 
-1. Boot EntityManagerFactory đã đăng ký các managed types.
-2. Gọi `getMetamodel().getEntities()`.
-3. Gọi `getMetamodel().getEmbeddables()`.
-4. Gọi `getMetamodel().getManagedTypes()`.
-5. In `getJavaType()` và `getPersistenceType()` cho từng type.
-6. So sánh EntityType/EmbeddableType/MappedSuperclassType.
-7. Gọi `getDeclaredAttributes()` và `getAttributes()` trên Customer.
-8. Xác nhận inherited `id`, `version`, `createdAt`.
-9. Kiểm tra `billingAddress` có persistent type EMBEDDED.
-10. Cố gọi `metamodel.entity(Address.class)` và giải thích sai loại type.
-11. Sort output theo tên để kết quả test deterministic.
+1. Boot EntityManagerFactory with the managed types registered.
+2. Call `getMetamodel().getEntities()`.
+3. Call `getMetamodel().getEmbeddables()`.
+4. Call `getMetamodel().getManagedTypes()`.
+5. Print `getJavaType()` and `getPersistenceType()` for each type.
+6. Compare EntityType/EmbeddableType/MappedSuperclassType.
+7. Call `getDeclaredAttributes()` and `getAttributes()` on Customer.
+8. Confirm inherited `id`, `version`, and `createdAt`.
+9. Verify `billingAddress` has persistent type EMBEDDED.
+10. Try calling `metamodel.entity(Address.class)` and explain the type mismatch.
+11. Sort output by name for deterministic test results.
 
-## 53. Bài thực hành I — JPQL và Criteria
+## 53. Practice I — JPQL and Criteria
 
-1. Tạo 10 Customers với các billing cities khác nhau.
-2. Viết JPQL `WHERE c.billingAddress.city = :city`.
-3. Viết Criteria `root.get("billingAddress").get("city")`.
-4. So sánh IDs kết quả.
-5. Đổi `@AttributeOverride` cho billing_city.
-6. Kiểm tra JPQL/Criteria vẫn dùng Java attribute names.
-7. Bật SQL logging và quan sát physical column name.
-8. Thử dùng Address làm query root và giải thích lỗi.
-9. Nếu có static metamodel, dùng Customer_/Address_ để thay string paths.
+1. Create 10 Customers with different billing cities.
+2. Write JPQL `WHERE c.billingAddress.city = :city`.
+3. Write Criteria `root.get("billingAddress").get("city")`.
+4. Compare resulting IDs.
+5. Change `@AttributeOverride` for `billing_city`.
+6. Verify JPQL/Criteria still use Java attribute names.
+7. Enable SQL logging and observe the physical column name.
+8. Try using Address as query root and explain the error.
+9. If static metamodel is available, replace string paths with `Customer_`/`Address_`.
 
-## 54. Bài thực hành J — Override association
+## 54. Practice J — Association override
 
-1. Tạo Region entity có ID.
-2. Tạo ContactPoint embeddable tham chiếu Region bằng @ManyToOne.
-3. Nhúng ContactPoint vào Customer.
-4. Dùng @AssociationOverride để đổi FK thành shipping_region_id.
-5. Persist Customer và Region.
-6. Xác minh FK column trong SQL.
-7. Thử @AttributeOverride trên region và giải thích vì sao không đúng loại.
-8. Kiểm tra JPA metamodel association attribute.
+1. Create a `Region` entity with an ID.
+2. Create a `ContactPoint` embeddable referencing `Region` via `@ManyToOne`.
+3. Embed `ContactPoint` into `Customer`.
+4. Use `@AssociationOverride` to change FK to `shipping_region_id`.
+5. Persist Customer and Region.
+6. Verify the FK column in SQL.
+7. Try `@AttributeOverride` on `region` and explain why it is the wrong kind.
+8. Inspect the JPA metamodel association attribute.
 
-## 55. Bài thực hành K — Access type và inheritance
+## 55. Practice K — Access type and inheritance
 
-1. Tạo mapped superclass đặt @Id trên field.
-2. Tạo entity con đặt @Column trên fields.
-3. Ghi metadata mapping bằng getAttributes.
-4. Viết một model thử khác dùng getter annotations.
-5. Dùng @Access khi cần mixed access có kiểm soát.
-6. Kiểm tra duplicated/missing attributes.
-7. Thử @Transient cho một calculated property.
-8. Giải thích vì sao placement annotations ảnh hưởng metadata.
-9. Chạy test provider bootstrap/schema validation.
+1. Create a mapped superclass with `@Id` on a field.
+2. Create a child entity with `@Column` on fields.
+3. Record mapping metadata using `getAttributes`.
+4. Write another experimental model using getter annotations.
+5. Use `@Access` when controlled mixed access is needed.
+6. Check for duplicated/missing attributes.
+7. Try `@Transient` for a calculated property.
+8. Explain why annotation placement affects metadata.
+9. Run provider bootstrap/schema validation tests.
 
-## 56. Bài thực hành L — Đổi embedded value và version
+## 56. Practice L — Changing embedded values and version
 
-1. Persist Customer với billing/shipping Addresses.
-2. Ghi owner version.
-3. Thay shippingAddress bằng Address mới.
+1. Persist Customer with billing/shipping Addresses.
+2. Record owner version.
+3. Replace `shippingAddress` with a new Address.
 4. Flush/commit.
-5. Nạp lại Customer ở context mới.
-6. Xác minh shipping fields thay đổi, billing fields không đổi.
-7. Xác minh version tăng theo ORM successful update.
-8. Thử concurrent update bằng hai EntityManagers.
-9. Kiểm tra conflict và persisted state sau rollback.
-10. Giải thích vì sao Address không có @Version độc lập.
+5. Reload Customer in a new context.
+6. Verify shipping fields changed and billing fields did not.
+7. Verify version incremented per successful ORM update.
+8. Try concurrent updates using two EntityManagers.
+9. Check the conflict and persisted state after rollback.
+10. Explain why Address has no standalone `@Version`.
 
 ---
 
-## 57. Checklist thiết kế trước khi triển khai
+## 57. Design checklist before implementation
 
-| Câu hỏi | Điều cần chốt |
+| Question | Decision to finalize |
 |---|---|
-| Lớp có business identity độc lập không? | Chọn entity khi cần |
-| Có cần `EntityManager.find` theo ID không? | Entity |
-| Có cần query root trên lớp này không? | Entity/abstract entity |
-| Chỉ cần kế thừa mapping? | Mapped superclass |
-| Có cần polymorphic query root của superclass? | Abstract entity, không phải mapped superclass |
-| Có thể dùng composition value object không? | Embeddable |
-| Value có nghĩa độc lập khỏi owner không? | Nếu có, cân nhắc entity |
-| Entity hierarchy có ID hợp lệ không? | @Id/@EmbeddedId |
-| Mapped superclass có ID/version chung không? | Inherited mapping đúng |
-| Có dùng inheritance strategy không? | Chỉ khi entity hierarchy cần |
-| Có nhúng một embeddable nhiều lần không? | AttributeOverrides rõ |
-| Embeddable có association không? | AssociationOverride cho FK |
-| Có nested embeddables không? | Dotted attribute paths |
-| Có collection các value objects không? | ElementCollection và CollectionTable |
-| Collection cần ổn định thứ tự không? | @OrderColumn hoặc design phù hợp |
-| Có composite key không? | EmbeddedId/IdClass + equality |
-| Có relationship là một phần ID không? | @MapsId khi thích hợp |
-| Access strategy có thống nhất không? | @Id placement/@Access |
-| Metamodel có nhận đúng types không? | getEntities/getEmbeddables/getManagedTypes |
-| Query dùng entity name hay table name? | JPQL dùng entity name |
-| Query embedded fields thế nào? | Path qua owner |
-| Mapping có tạo đúng cột không? | SQL logs/schema inspect |
-| Các columns nullable/length đúng không? | @Column/overrides/schema constraints |
-| Entity con có kế thừa callbacks không? | Theo lifecycle rules |
-| Có cần optimistic version không? | @Version ở entity/mapped superclass |
-| Có quản lý embedded value như entity không? | Không persist/merge trực tiếp |
-| Có proxy/lazy load liên quan association không? | Fetch plan riêng |
-| Có test flush/clear không? | Verify persisted state |
-| Có second-level cache khi test không? | Tránh nhầm SQL absence |
-| Có migration DDL production chưa? | Schema quản lý bằng migrations |
-| Có phụ thuộc provider-specific record mapping không? | Xác định portability |
-| Có yêu cầu history/snapshot values không? | Domain value semantics |
-| Có test concurrent updates không? | Owner version/locking |
+| Does the class have independent business identity? | Choose entity when needed |
+| Does it need `EntityManager.find` by ID? | Entity |
+| Does it need a query root on this class? | Entity/abstract entity |
+| Only need mapping inheritance? | Mapped superclass |
+| Need a polymorphic query root for the superclass? | Abstract entity, not mapped superclass |
+| Can value-object composition be used? | Embeddable |
+| Does the value have meaning independent of its owner? | If yes, consider entity |
+| Does the entity hierarchy have a valid ID? | `@Id`/`@EmbeddedId` |
+| Does the mapped superclass have shared ID/version? | Proper inherited mapping |
+| Using an inheritance strategy? | Only when entity hierarchy requires it |
+| Embedding the same embeddable multiple times? | Explicit `AttributeOverrides` |
+| Does the embeddable have an association? | `AssociationOverride` for FK |
+| Are there nested embeddables? | Dotted attribute paths |
+| Is there a collection of value objects? | `ElementCollection` and `CollectionTable` |
+| Does the collection need stable ordering? | `@OrderColumn` or appropriate design |
+| Is there a composite key? | `EmbeddedId`/`IdClass` + equality |
+| Is a relationship part of the ID? | `@MapsId` when appropriate |
+| Is the access strategy consistent? | `@Id` placement/`@Access` |
+| Does the metamodel recognize the right types? | `getEntities`/`getEmbeddables`/`getManagedTypes` |
+| Do queries use entity name or table name? | JPQL uses entity name |
+| How are embedded fields queried? | Path through owner |
+| Does the mapping create the right columns? | SQL logs/schema inspect |
+| Are column nullability/lengths right? | `@Column`/overrides/schema constraints |
+| Do child entities inherit callbacks? | Per lifecycle rules |
+| Is optimistic versioning needed? | `@Version` on entity/mapped superclass |
+| Are embedded values managed like entities? | Do not persist/merge directly |
+| Are proxies/lazy loading involved in associations? | Separate fetch plan |
+| Tested flush/clear? | Verify persisted state |
+| Is second-level cache active during tests? | Avoid mistaking cache hits for SQL absence |
+| Are production DDL migrations ready? | Schema managed via migrations |
+| Relying on provider-specific record mapping? | Verify portability |
+| Are history/snapshot values required? | Domain value semantics |
+| Tested concurrent updates? | Owner version/locking |
 
 ---
 
-## 58. Những hiểu lầm cần tránh
+## 58. Misconceptions to avoid
 
-### 58.1. “@MappedSuperclass là abstract entity”
+### 58.1. "@MappedSuperclass is an abstract entity"
 
-Sai. Mapped superclass không là entity type/query root. Abstract class mang `@Entity` vẫn là entity type có thể dùng trong polymorphic query.
+False. A mapped superclass is not an entity type/query root. An abstract class annotated with `@Entity` remains an entity type usable in polymorphic queries.
 
-### 58.2. “Mọi entity luôn có một bảng SQL riêng”
+### 58.2. "Every entity always has one dedicated SQL table"
 
-Sai. Entity inheritance có thể dùng chung bảng hoặc nhiều bảng; `@SecondaryTable` cũng làm một entity trải qua nhiều tables.
+False. Entity inheritance can share a table or span multiple tables; `@SecondaryTable` also spreads one entity across multiple tables.
 
-### 58.3. “@MappedSuperclass sẽ tạo bảng base”
+### 58.3. "@MappedSuperclass creates a base table"
 
-Sai. Mapping declarations được entity con kế thừa, không tạo entity table riêng cho lớp cha.
+False. Mapping declarations are inherited by child entities without creating a separate entity table for the parent class.
 
-### 58.4. “@Embeddable tạo bảng cùng tên Address”
+### 58.4. "@Embeddable creates a table named Address"
 
-Sai khi `@Embedded` thông thường. Nhưng element collection của embeddable có thể dùng một collection table — điều đó vẫn không tạo entity identity cho mỗi element.
+False for ordinary `@Embedded`. However, an element collection of embeddables can use a collection table—which still does not create entity identity per element.
 
-### 58.5. “Có @Column thì class phải là entity”
+### 58.5. "Having @Column means the class must be an entity"
 
-Không. @Column có thể nằm trong mapped superclass hoặc embeddable và được áp vào storage mapping của owner/entity con.
+No. `@Column` can appear in a mapped superclass or embeddable and applies to the storage mapping of the owner/child entity.
 
-### 58.6. “Mọi object có ID trong Java đều là JPA entity”
+### 58.6. "Every object with an ID in Java is a JPA entity"
 
-Không. JPA entity identity cần mapping hợp lệ. Embedded ID object chứa các key values nhưng không là entity.
+No. JPA entity identity requires a valid mapping. An embedded ID object holds key values but is not an entity.
 
-### 58.7. “@EmbeddedId làm ID class thành entity”
+### 58.7. "@EmbeddedId turns the ID class into an entity"
 
-Không. ID class là embeddable; entity dùng nó để định danh.
+No. The ID class is an embeddable; the entity uses it for identification.
 
-### 58.8. “Một embeddable không bao giờ được chứa association”
+### 58.8. "An embeddable can never contain an association"
 
-Quá mạnh. Embeddable có thể chứa association theo mapping rules; association target vẫn là entity riêng.
+Too strong. An embeddable can contain associations per mapping rules; the association target remains a separate entity.
 
-### 58.9. “@AttributeOverride dùng đổi mọi column kể cả FK”
+### 58.9. "@AttributeOverride overrides every column including FKs"
 
-Không. Đổi join column của association cần @AssociationOverride phù hợp.
+No. Changing an association's join column requires an appropriate `@AssociationOverride`.
 
-### 58.10. “Đổi @Embedded Address không cần transaction”
+### 58.10. "Modifying an @Embedded Address requires no transaction"
 
-Nếu owner managed cần đồng bộ thay đổi xuống DB, transaction và flush/commit rules vẫn áp dụng. Embeddable không có transaction riêng.
+If a managed owner needs changes synchronized to the DB, transaction and flush/commit rules still apply. Embeddables have no separate transactions.
 
-### 58.11. “Persist Address trước, sau đó persist Customer”
+### 58.11. "Persist Address first, then persist Customer"
 
-Address embeddable không được persist riêng. Gán value vào Customer rồi persist owner.
+An Address embeddable is not persisted separately. Assign the value to Customer and persist the owner.
 
-### 58.12. “Dùng CascadeType.ALL để lưu basic embedded columns”
+### 58.12. "Use CascadeType.ALL to save basic embedded columns"
 
-Không cần. Cascade semantics áp dụng entity relationships; embedded basic values được map như state của owner.
+Unnecessary. Cascade semantics apply to entity relationships; embedded basic values are mapped as state of the owner.
 
-### 58.13. “Customer và Supplier cùng extends BaseEntity thì phải chia sẻ ID domain”
+### 58.13. "Customer and Supplier extending BaseEntity share a domain ID space"
 
-Không. Chúng là các entity types khác nhau, identity không chỉ một Long value trên toàn application.
+No. They are different entity types; identity is not merely a Long value across the entire application.
 
-### 58.14. “Java extends đồng nghĩa JPA polymorphic query”
+### 58.14. "Java extends means JPA polymorphic query"
 
-Không. Chỉ có entity hierarchy phù hợp mới cho entity polymorphism/query root; mapped superclass không tạo query root.
+No. Only a proper entity hierarchy provides entity polymorphism/query roots; a mapped superclass creates no query root.
 
-### 58.15. “@Entity(name) là tên bảng SQL”
+### 58.15. "@Entity(name) is the SQL table name"
 
-Không. @Entity(name) đặt JPQL entity name; @Table(name) đặt primary table name.
+No. `@Entity(name)` sets the JPQL entity name; `@Table(name)` sets the primary table name.
 
-### 58.16. “Query Address bằng FROM Address vì nó có metadata”
+### 58.16. "Query Address via FROM Address because it has metadata"
 
-Không. Managed type không đồng nghĩa entity root. EmbeddableType có metadata nhưng không là EntityType.
+No. Managed type does not mean entity root. `EmbeddableType` has metadata but is not an `EntityType`.
 
-### 58.17. “EntityManagerFactory.getMetamodel().getEntities() trả tất cả managed classes”
+### 58.17. "EntityManagerFactory.getMetamodel().getEntities() returns all managed classes"
 
-Không. Chỉ entity types; getManagedTypes bao gồm mapped superclasses và embeddables được nhận diện.
+No. Only entity types; `getManagedTypes` includes recognized mapped superclasses and embeddables.
 
-### 58.18. “@Column trên field luôn được đọc dù JPA chọn property access”
+### 58.18. "@Column on a field is always read even when JPA chooses property access"
 
-Không bảo đảm. Mapping annotations phải tuân thủ access type/mixed access rules.
+Not guaranteed. Mapping annotations must obey access type/mixed access rules.
 
-### 58.19. “Hai Embedded cùng loại tự đặt cột khác tên portable”
+### 58.19. "Two @Embedded fields of the same type automatically name columns portably"
 
-Không nên dựa vào provider implicit naming. Dùng explicit overrides khi cần schema ổn định.
+Do not rely on provider implicit naming. Use explicit overrides when a stable schema is needed.
 
-### 58.20. “Một embeddable Java object là immutable theo JPA”
+### 58.20. "An embeddable Java object is immutable under JPA"
 
-Không. JPA không tự cấm field setters/mutation. Value immutability là quyết định thiết kế; provider support cho immutable classes/records có giới hạn phiên bản.
+No. JPA does not forbid field setters/mutation. Value immutability is a design choice; provider support for immutable classes/records has version limitations.
 
-### 58.21. “Embedded basic attributes luôn có một table không thể khác”
+### 58.21. "Embedded basic attributes always live in an unchangeable single table"
 
-Không. Trong `@ElementCollection` có collection table; bên cạnh đó embeddables có thể chứa associations.
+No. In `@ElementCollection` there is a collection table; moreover, embeddables can contain associations.
 
-### 58.22. “MappedSuperclass có EntityManager lifecycle riêng”
+### 58.22. "MappedSuperclass has its own EntityManager lifecycle"
 
-Không. Callback/mapping của nó được sử dụng theo entity con, không persist superclass instance như một entity.
+No. Its callbacks/mappings are used by child entities; you do not persist a superclass instance as an entity.
 
-### 58.23. “Thấy cột updated_at nghĩa @PreUpdate của mapped superclass chạy trên bulk UPDATE”
+### 58.23. "Seeing updated_at column means @PreUpdate on the mapped superclass runs on bulk UPDATE"
 
-Không. Bulk JPQL/native updates không kích hoạt per-entity lifecycle callbacks như dirty checking.
+No. Bulk JPQL/native updates do not trigger per-entity lifecycle callbacks like dirty checking.
 
-### 58.24. “Chỉ nhìn class annotation là đủ để xác minh schema”
+### 58.24. "Looking only at class annotations is enough to verify the schema"
 
-Không. Phải xem inherited mappings, overrides, provider naming strategy, SQL dialect và physical schema.
-
----
-
-## 59. Câu hỏi ôn tập
-
-1. Ba annotations `@Entity`, `@MappedSuperclass` và `@Embeddable` khác nhau ở điểm nào quan trọng nhất?
-2. Vì sao một managed type không nhất thiết là entity?
-3. JPA persistent identity là gì?
-4. Mapped superclass có tạo bảng riêng không?
-5. Embeddable dùng `@Embedded` thông thường có tạo bảng riêng không?
-6. Khi nào embeddable xuất hiện trong collection table?
-7. Lớp abstract có `@Entity` khác `@MappedSuperclass` thế nào?
-8. Có thể query polymorphic `FROM Payment` khi Payment là mapped superclass không?
-9. `@Inheritance(JOINED)` và mapped superclass giải quyết hai nhu cầu khác nhau nào?
-10. Tại sao một entity có thể dùng nhiều SQL tables?
-11. ID của Customer có thể khai báo trong mapped superclass không?
-12. `@Version` ở mapped superclass có áp dụng cho entity con không?
-13. Vì sao không persist mapped superclass instance trực tiếp?
-14. Vì sao không `em.find(Address.class,id)` với embeddable?
-15. Dấu hiệu nào cho biết Address nên là entity thay vì embeddable?
-16. Tại sao Address value có thể cần equals/hashCode?
-17. Hai Java instances Address bằng giá trị có nghĩa cùng entity không?
-18. Vì sao mutable embeddable shared instance có rủi ro?
-19. Cách dùng `@AttributeOverrides` cho billing/shipping là gì?
-20. Tham số `name` của `@AttributeOverride` là tên Java field hay SQL column?
-21. Khi nào dùng `@AssociationOverride`?
-22. @ManyToOne trong embeddable có biến embeddable thành entity không?
-23. Embeddable lồng nhau có override attribute path thế nào?
-24. `@ElementCollection` khác `@OneToMany` với entity như thế nào?
-25. Collection table có bảo đảm mỗi Address có entity ID riêng không?
-26. `@EmbeddedId` đại diện cho gì?
-27. Tại sao EmbeddedId class cần Serializable/equals/hashCode?
-28. EntityManager.find trên ExchangeRate nhận key object kiểu nào?
-29. `@IdClass` và `@EmbeddedId` khác nhau về mapping shape thế nào?
-30. `@MapsId` giúp giải quyết mapping nào?
-31. JPA field access/property access được xác định ra sao?
-32. Vì sao vị trí `@Id` ảnh hưởng thuộc tính persistent?
-33. Lúc nào nên dùng `@Access`?
-34. `@Transient` dùng vào mục đích gì?
-35. Tại sao metadata không đồng nghĩa physical SQL schema?
-36. `EntityType`/`MappedSuperclassType`/`EmbeddableType` khác nhau ở đâu?
-37. `getEntities()` và `getManagedTypes()` trả những nhóm nào?
-38. `getDeclaredAttributes()` và `getAttributes()` khác nhau ra sao?
-39. Có thể dùng `mm.entity(AuditedRecord.class)` không?
-40. Có thể dùng `mm.embeddable(Address.class)` khi Address được nhận diện không?
-41. `EntityType.getName()` tương ứng với annotation nào?
-42. Khi dùng `@Entity(name="Client")` và `@Table(name="customers")`, JPQL FROM dùng tên nào?
-43. Làm sao viết JPQL filter theo `billingAddress.city`?
-44. Criteria Root có thể là Address khi Address chỉ @Embeddable không?
-45. Typed static metamodel giúp tránh lỗi gì?
-46. Tại sao cần test persist/flush/clear/find?
-47. Khi dùng L2 cache, EntityManager mới có chắc phát SQL SELECT không?
-48. Vì sao @Embedded không cần CascadeType.PERSIST?
-49. Concurrency của embedded Address được quản lý qua entity nào?
-50. Đổi Address trên detached Customer có tự lưu xuống DB không?
-51. Khi nào mapped superclass callbacks có thể chạy?
-52. Vì sao bulk JPQL UPDATE không tương đương per-entity dirty checking callbacks?
-53. Tại sao schema migration cần được kiểm tra khi đổi AttributeOverrides?
-54. Trường hợp nào nên chọn composition thay inheritance?
-55. Vì sao lưu Address snapshot trong Order thường khác tham chiếu Address entity của Customer?
-56. Những lỗi nào dễ xuất hiện khi mapping same embeddable hai lần?
-57. SQL physical columns phụ thuộc yếu tố gì ngoài annotations?
-58. Khi nào parent abstract entity sẽ làm thay đổi mô hình queries?
-59. Metadata inspector giúp phát hiện loại sai sót nào?
-60. Tóm tắt một quy tắc chọn Entity/MappedSuperclass/Embeddable cho dự án của bạn.
+No. You must inspect inherited mappings, overrides, provider naming strategy, SQL dialect, and physical schema.
 
 ---
 
-## 60. Bảng ghi nhớ cuối bài
+## 59. Review questions
 
-| Cần làm | Cách JPA biểu diễn | Lưu ý |
+1. What is the most important difference among the three annotations `@Entity`, `@MappedSuperclass`, and `@Embeddable`?
+2. Why is a managed type not necessarily an entity?
+3. What is JPA persistent identity?
+4. Does a mapped superclass create a separate table?
+5. Does an embeddable used with ordinary `@Embedded` create a separate table?
+6. When does an embeddable appear in a collection table?
+7. How does an abstract class with `@Entity` differ from `@MappedSuperclass`?
+8. Can you perform a polymorphic query `FROM Payment` when Payment is a mapped superclass?
+9. What different needs do `@Inheritance(JOINED)` and mapped superclasses solve?
+10. Why can a single entity use multiple SQL tables?
+11. Can Customer's ID be declared in a mapped superclass?
+12. Does `@Version` on a mapped superclass apply to child entities?
+13. Why can't a mapped superclass instance be persisted directly?
+14. Why can't `em.find(Address.class, id)` be used for an embeddable?
+15. What signs indicate Address should be an entity rather than an embeddable?
+16. Why might an Address value need `equals/hashCode`?
+17. Do two Java Address instances equal by value mean the same entity?
+18. Why is a shared mutable embeddable instance risky?
+19. How are `@AttributeOverrides` used for billing/shipping?
+20. Is the `name` parameter of `@AttributeOverride` a Java field name or a SQL column name?
+21. When is `@AssociationOverride` used?
+22. Does a `@ManyToOne` inside an embeddable turn the embeddable into an entity?
+23. How do nested embeddables override attribute paths?
+24. How does `@ElementCollection` differ from `@OneToMany` with an entity?
+25. Does a collection table guarantee each Address has its own entity ID?
+26. What does `@EmbeddedId` represent?
+27. Why does an EmbeddedId class need Serializable/equals/hashCode?
+28. What type of key object does `EntityManager.find` on `ExchangeRate` accept?
+29. How do `@IdClass` and `@EmbeddedId` differ in mapping shape?
+30. What mapping does `@MapsId` help resolve?
+31. How is JPA field access/property access determined?
+32. Why does `@Id` placement affect persistent attributes?
+33. When should `@Access` be used?
+34. What is the purpose of `@Transient`?
+35. Why is metadata not synonymous with physical SQL schema?
+36. Where do `EntityType`/`MappedSuperclassType`/`EmbeddableType` differ?
+37. Which groups do `getEntities()` and `getManagedTypes()` return?
+38. How do `getDeclaredAttributes()` and `getAttributes()` differ?
+39. Can `mm.entity(AuditedRecord.class)` be used?
+40. Can `mm.embeddable(Address.class)` be used when Address is recognized?
+41. Which annotation does `EntityType.getName()` correspond to?
+42. When using `@Entity(name="Client")` and `@Table(name="customers")`, which name does JPQL FROM use?
+43. How do you write a JPQL filter by `billingAddress.city`?
+44. Can a Criteria Root be Address when Address is only `@Embeddable`?
+45. What errors does a typed static metamodel help prevent?
+46. Why should you test persist/flush/clear/find?
+47. When using an L2 cache, is a new EntityManager guaranteed to issue a SQL SELECT?
+48. Why does `@Embedded` not require `CascadeType.PERSIST`?
+49. Through which entity is concurrency of an embedded Address managed?
+50. Does changing Address on a detached Customer automatically save to the DB?
+51. When can mapped superclass callbacks run?
+52. Why is bulk JPQL UPDATE not equivalent to per-entity dirty checking callbacks?
+53. Why must schema migrations be checked when changing AttributeOverrides?
+54. When should composition be chosen over inheritance?
+55. Why is storing an Address snapshot in Order usually different from referencing Customer's Address entity?
+56. What errors tend to arise when mapping the same embeddable twice?
+57. What factors besides annotations determine SQL physical columns?
+58. When does an abstract parent entity change the query model?
+59. What kinds of mistakes does a metadata inspector help detect?
+60. Summarize a rule for choosing Entity/MappedSuperclass/Embeddable in your project.
+
+---
+
+## 60. End-of-lesson cheat sheet
+
+| Goal | JPA representation | Note |
 |---|---|---|
-| Object có ID và lifecycle riêng | `@Entity` | `@Id`/`@EmbeddedId` hợp lệ |
-| Tái sử dụng common mapping | `@MappedSuperclass` | Không có JPQL root/bảng riêng |
-| Đại diện một nhóm giá trị | `@Embeddable` | Không có EntityManager lifecycle độc lập |
-| Nhúng Address vào Customer | `@Embedded` | Cột thường ở bảng owner |
-| Nhúng Address hai lần | `@AttributeOverrides` | Tránh duplicate columns |
-| Đổi FK của embedded association | `@AssociationOverride` | Khác override basic columns |
-| Nhúng embeddable lồng nhau | `@Embedded` trong embeddable | Dotted property paths khi override |
-| Danh sách value objects | `@ElementCollection` | Collection table có thể xuất hiện |
-| Composite key là value object | `@EmbeddedId` | Key class equals/hashCode |
-| FK trong composite ID | `@MapsId` | Identity và relationship linked |
-| Polymorphic query theo base type | Abstract `@Entity` | Entity inheritance strategy |
-| Query entity con | JPQL `FROM Customer c` | Không `FROM AuditedRecord` |
-| Filter theo embedded city | `c.billingAddress.city` | Path qua owner |
-| Tiếp cận metadata | `emf.getMetamodel()` | ManagedType != EntityType |
-| Danh sách entities | `getEntities()` | Không gồm mapped superclass/embeddable |
-| Danh sách managed classes | `getManagedTypes()` | Có cả ba nhóm |
-| Chọn field/property mapping | @Id placement / `@Access` | Tuân thủ hierarchy rules |
-| Kiểm tra physical schema | SQL logs + DB inspection | Khác metamodel |
-| Test persist mapping | Persist / flush / clear / find | Chú ý L2 cache |
-| Quản lý cập nhật embedded state | Mutate owner rồi flush/commit | Không persist Address riêng |
-| Concurrency trên embedded values | Owner `@Version` | Value object không có version độc lập |
-| Dùng record/immutable embeddable | Kiểm tra provider/version | Không mặc nhiên portable |
+| Object with own ID and lifecycle | `@Entity` | Valid `@Id`/`@EmbeddedId` |
+| Reuse common mappings | `@MappedSuperclass` | No standalone JPQL root/table |
+| Represent a group of values | `@Embeddable` | No independent EntityManager lifecycle |
+| Embed Address in Customer | `@Embedded` | Columns usually in owner table |
+| Embed Address twice | `@AttributeOverrides` | Avoid duplicate columns |
+| Change FK of embedded association | `@AssociationOverride` | Different from overriding basic columns |
+| Embed nested embeddables | `@Embedded` inside embeddable | Dotted property paths for overrides |
+| List of value objects | `@ElementCollection` | Collection table may appear |
+| Composite key as value object | `@EmbeddedId` | Key class equals/hashCode |
+| FK inside composite ID | `@MapsId` | Linked identity and relationship |
+| Polymorphic query by base type | Abstract `@Entity` | Entity inheritance strategy |
+| Query child entity | JPQL `FROM Customer c` | Not `FROM AuditedRecord` |
+| Filter by embedded city | `c.billingAddress.city` | Path through owner |
+| Access metadata | `emf.getMetamodel()` | `ManagedType != EntityType` |
+| List entities | `getEntities()` | Excludes mapped superclass/embeddable |
+| List managed classes | `getManagedTypes()` | Includes all three groups |
+| Choose field/property mapping | `@Id` placement / `@Access` | Follow hierarchy rules |
+| Check physical schema | SQL logs + DB inspection | Different from metamodel |
+| Test persist mapping | Persist / flush / clear / find | Watch L2 cache |
+| Manage updating embedded state | Mutate owner then flush/commit | Do not persist Address separately |
+| Concurrency on embedded values | Owner `@Version` | Value object has no standalone version |
+| Use record/immutable embeddable | Check provider/version | Not automatically portable |
 
-### Sơ đồ kết luận
+### Concluding diagram
 
 ```text
-                    JAVA CLASS CẦN PERSIST
+                    JAVA CLASS TO PERSIST
                               |
                               v
-                  Có identity/lifecycle riêng?
+                  Has own identity/lifecycle?
                          /          \
-                       CÓ          KHÔNG
+                       YES           NO
                         |             |
                         v             v
-                    @Entity       Chỉ là mapped fields
-                        |         dùng chung cho các entity?
+                    @Entity       Only shared mapped
+                        |         fields across entities?
                         |             /          \
-                        |           CÓ           KHÔNG
+                        |           YES           NO
                         |           |              |
                         |           v              v
-                        |    @MappedSuperclass   Là value component?
+                        |    @MappedSuperclass   Is a value component?
                         |                          /        \
-                        |                        CÓ        KHÔNG
-                        |                        |          |
-                        |                        v          v
-                        |                   @Embeddable  Java helper/
-                        |                                nonpersistent
+                        |                        YES         NO
+                        |                        |            |
+                        |                        v            v
+                        |                   @Embeddable   Java helper/
+                        |                                 non-persistent
                         v
                 @Id / @EmbeddedId
                         |
@@ -3008,5 +3007,4 @@ Metamodel:
   ENTITY / MAPPED_SUPERCLASS / EMBEDDABLE
 ```
 
-**Nguyên tắc cuối bài:** `@Entity`, `@MappedSuperclass` và `@Embeddable` có thể cùng đóng góp persistent attributes vào mô hình Java, nhưng **chúng không có cùng identity, query semantics hoặc database mapping responsibility**. Entity là đối tượng JPA quản lý riêng; mapped superclass chia sẻ mapping cho entity subclasses mà không tạo entity root; embeddable biểu diễn value component được lưu qua owner. Khi thiết kế, hãy xác định **domain identity và lifecycle** trước, sau đó mới chọn annotations, overrides và inheritance strategy. Cuối cùng, xác minh bằng **JPA metamodel**, JPQL/Criteria, SQL schema và test persist/flush/reload — không chỉ dựa vào tên lớp hay cảm giác “một class tương ứng một bảng”.
-
+**Closing principle:** `@Entity`, `@MappedSuperclass`, and `@Embeddable` can all contribute persistent attributes to the Java model, but **they do not share the same identity, query semantics, or database mapping responsibility**. An entity is an independently managed JPA object; a mapped superclass shares mappings with entity subclasses without creating an entity root; an embeddable represents a value component stored via its owner. When designing, identify **domain identity and lifecycle** first, then choose annotations, overrides, and inheritance strategies. Finally, verify with the **JPA metamodel**, JPQL/Criteria, SQL schema, and persist/flush/reload tests—never relying solely on class names or the intuition that "one class corresponds to one table."

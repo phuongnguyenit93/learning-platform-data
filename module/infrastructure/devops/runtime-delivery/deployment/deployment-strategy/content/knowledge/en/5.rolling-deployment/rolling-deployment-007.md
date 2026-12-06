@@ -1,165 +1,165 @@
-# Theo dõi tiến độ, tạm dừng và tiếp tục triển khai từng lô
+# Tracking Progress, Pausing, and Resuming Batch Rollouts
 
-> **Chương:** Triển khai cuốn chiếu  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Rolling Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Đọc trạng thái Deployment và ReplicaSet để xác định rollout đang ở giai đoạn nào.
-2. Phân biệt Pod đã được tạo, Pod đã Ready và Pod đã Available.
-3. Hiểu cách maxSurge, maxUnavailable và minReadySeconds điều khiển nhịp Rolling Update.
-4. Dùng kubectl rollout status, pause, resume, history và undo đúng mục đích.
-5. Đặt checkpoint theo từng lô, theo dõi health và business metrics trước khi cho rollout tiếp tục.
-6. Nhận biết rollout bị chậm, bị kẹt hoặc đã vượt ngưỡng tiến độ; xử lý theo runbook mà không làm mất dấu phiên bản.
-7. Phân biệt tạm dừng rollout với dừng traffic, rollback hoặc dừng toàn bộ ứng dụng.
+1. Read Deployment and ReplicaSet status to identify which rollout stage is active.
+2. Distinguish between created Pods, Ready Pods, and Available Pods.
+3. Understand how `maxSurge`, `maxUnavailable`, and `minReadySeconds` govern Rolling Update pacing.
+4. Use `kubectl rollout status`, `pause`, `resume`, `history`, and `undo` for their intended purposes.
+5. Place per-batch checkpoints, monitoring health and business metrics before letting a rollout proceed.
+6. Recognize slow, stalled, or deadline-exceeded rollouts and respond per runbook without losing version tracking.
+7. Distinguish pausing a rollout from stopping traffic, rolling back, or stopping the entire application.
 
-## 1. Vì sao phải theo dõi rollout theo từng lô?
+## 1. Why Track Rollouts Batch by Batch?
 
-Rolling Update thay thế các Pod của phiên bản cũ bằng Pod của phiên bản mới theo từng phần. Mục tiêu là duy trì khả năng phục vụ trong khi thay đổi phiên bản. Tuy nhiên, việc Pod mới được tạo không có nghĩa là ứng dụng đã sẵn sàng; Pod Ready cũng chưa chứng minh nghiệp vụ đang hoạt động đúng dưới tải thật.
+Rolling Update replaces old-version Pods with new-version Pods incrementally. The goal is to preserve serving capability while changing versions. However, a newly created Pod does not mean the application is ready; a Ready Pod does not prove business logic works properly under real load either.
 
-Ví dụ, một Deployment có 8 replica. Khi phát hành, hệ thống có thể tạo thêm một số Pod mới, chờ chúng sẵn sàng, rồi giảm số Pod cũ và tiếp tục lô kế tiếp. Nếu Pod mới bị lỗi cấu hình, rollout có thể dừng tiến triển hoặc làm giảm capacity. Nếu tiếp tục tự động mà không quan sát, lỗi có thể lan đến nhiều replica trước khi nhóm vận hành nhận ra.
+For instance, a Deployment has 8 replicas. During a release, the system may create some new Pods, wait for them to become ready, scale down old Pods, and move to the next batch. If new Pods have a configuration bug, the rollout can stall or reduce capacity. If it continues automatically without observation, the bug can spread across many replicas before operations notices.
 
-Theo dõi theo lô giúp nhóm:
+Batch-by-batch tracking helps teams:
 
-- Biết phiên bản mới đã thay thế bao nhiêu replica.
-- Xác minh Pod mới khởi động, Ready và phục vụ request thực tế.
-- Theo dõi error rate, latency, saturation và chỉ số nghiệp vụ.
-- Giữ đủ capacity trong suốt quá trình.
-- Dừng tiến trình khi có tín hiệu bất thường để điều tra trước khi phạm vi ảnh hưởng tăng.
-- Tiếp tục sau khi đã xử lý nguyên nhân và có bằng chứng an toàn.
+- Know how many replicas the new version has replaced.
+- Verify new Pods start, turn Ready, and serve real requests.
+- Track error rates, latency, saturation, and business indicators.
+- Maintain sufficient capacity throughout the process.
+- Halt progression on abnormal signals to investigate before blast radius grows.
+- Resume after resolving root causes with evidence of safety.
 
-**Rolling Update không mặc định chờ người vận hành phê duyệt từng lô.** Deployment controller tự tiến triển theo policy. maxSurge và maxUnavailable giới hạn số Pod thay đổi đồng thời; pause/resume cho phép người vận hành kiểm soát thời điểm controller tiếp tục. Nếu cần một approval gate tự động sau mỗi bước traffic, có thể cần pipeline hoặc công cụ progressive delivery chuyên dụng.
+**Rolling Update does not wait for operator approval between batches by default.** The Deployment controller progresses automatically per policy. `maxSurge` and `maxUnavailable` bound concurrent Pod changes; `pause`/`resume` let operators control when the controller advances. If an automated approval gate is required after each traffic step, a pipeline or dedicated progressive delivery tool may be needed.
 
-## 2. Những thành phần tạo nên tiến độ rollout
+## 2. Components That Form Rollout Progress
 
-### 2.1. Deployment và ReplicaSet
+### 2.1. Deployment and ReplicaSet
 
-Một Deployment quản lý ReplicaSet; mỗi Pod template revision thường tương ứng với một ReplicaSet. Trong Rolling Update:
+A Deployment manages ReplicaSets; each Pod template revision typically maps to a ReplicaSet. In a Rolling Update:
 
-1. Deployment nhận Pod template mới.
-2. Controller tạo ReplicaSet cho revision mới.
-3. ReplicaSet mới tăng số Pod theo giới hạn rollout.
-4. Khi Pod mới đạt điều kiện sẵn sàng, ReplicaSet cũ giảm dần.
-5. Quá trình tiếp tục cho đến khi số replica mong muốn chạy revision mới và đạt điều kiện Available.
+1. The Deployment receives a new Pod template.
+2. The controller creates a ReplicaSet for the new revision.
+3. The new ReplicaSet scales up Pods within rollout limits.
+4. Once new Pods meet readiness conditions, the old ReplicaSet scales down gradually.
+5. Progression continues until desired replicas run the new revision and reach Available status.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-    A[Deployment: 8 replicas] --> B[ReplicaSet cũ: 8 Pod]
-    A --> C[ReplicaSet mới: bắt đầu 0 Pod]
-    C --> D[Tạo một lô Pod mới]
-    D --> E{Pod mới Ready và Available?}
-    E -->|Chưa| F[Giữ trạng thái / điều tra]
-    E -->|Có| G[Giảm một phần ReplicaSet cũ]
-    G --> H{Đã đủ 8 Pod phiên bản mới?}
-    H -->|Chưa| D
-    H -->|Rồi| I[Rollout hoàn tất]
+    A[Deployment: 8 replicas] --> B[Old ReplicaSet: 8 Pods]
+    A --> C[New ReplicaSet: starts at 0 Pods]
+    C --> D[Create a batch of new Pods]
+    D --> E{New Pods Ready and Available?}
+    E -->|Not yet| F[Hold state / investigate]
+    E -->|Yes| G[Scale down part of old ReplicaSet]
+    G --> H{8 new-version Pods reached?}
+    H -->|Not yet| D
+    H -->|Yes| I[Rollout complete]
 ```
 
-Đây là sơ đồ khái niệm; số Pod mỗi lần tăng/giảm phụ thuộc replica count, maxSurge, maxUnavailable, tình trạng cluster và thời gian readiness.
+This is a conceptual diagram; exact Pod increments/decrements depend on replica count, `maxSurge`, `maxUnavailable`, cluster state, and readiness timing.
 
-### 2.2. Các con số trong trạng thái Deployment
+### 2.2. Numbers in Deployment Status
 
-Khi xem Deployment, cần đọc nhiều trường cùng nhau:
+When inspecting a Deployment, read multiple fields together:
 
-| Trường | Ý nghĩa | Cách diễn giải |
+| Field | Meaning | Interpretation |
 |---|---|---|
-| metadata.generation | Phiên bản mong muốn của cấu hình resource | Tăng khi spec thay đổi |
-| status.observedGeneration | Generation controller đã quan sát | Nếu thấp hơn generation, trạng thái có thể chưa phản ánh spec mới nhất |
-| spec.replicas | Số replica mong muốn | Mốc để so sánh tổng thể |
-| status.replicas | Tổng Pod replica được quản lý qua các ReplicaSet | Có thể bao gồm cả Pod cũ và mới |
-| status.updatedReplicas | Số Pod thuộc ReplicaSet của Pod template mới nhất | Cho biết mức cập nhật, nhưng không đồng nghĩa tất cả đã Available |
-| status.readyReplicas | Số Pod đang Ready | Tín hiệu sẵn sàng tại thời điểm quan sát |
-| status.availableReplicas | Số Pod Ready liên tục ít nhất bằng minReadySeconds | Tín hiệu ổn định hơn để xét tiến độ |
-| status.unavailableReplicas | Số Pod chưa Available | Cần xem cùng desired replicas và trạng thái rollout |
+| `metadata.generation` | Desired version of the resource configuration | Increments when spec changes |
+| `status.observedGeneration` | Generation observed by controller | If lower than generation, status may not yet reflect the latest spec |
+| `spec.replicas` | Desired replica count | Baseline for overall comparison |
+| `status.replicas` | Total Pod replicas managed across ReplicaSets | Can include both old and new Pods |
+| `status.updatedReplicas` | Pods belonging to the newest Pod template's ReplicaSet | Shows update progress, but does not mean all are Available |
+| `status.readyReplicas` | Pods currently Ready | Point-in-time readiness signal |
+| `status.availableReplicas` | Pods continuously Ready for at least `minReadySeconds` | More stable signal for evaluating progress |
+| `status.unavailableReplicas` | Pods not yet Available | Read alongside desired replicas and rollout state |
 
-Không nên chỉ nhìn updatedReplicas. Ví dụ, updatedReplicas đã bằng số mong muốn nhưng availableReplicas thấp có thể cho thấy Pod mới đang khởi động, readiness fail hoặc chưa qua minReadySeconds.
+Never look only at `updatedReplicas`. For example, `updatedReplicas` equaling desired count while `availableReplicas` is low can indicate new Pods are still starting, failing readiness, or have not yet cleared `minReadySeconds`.
 
-### 2.3. Vòng đời Pod, Ready và Available khác nhau
+### 2.3. Pod Lifecycle, Ready, and Available Differ
 
-- **Được tạo/đã Scheduled:** Pod object đã được tạo và có thể đã được gán node; đây không phải các giá trị Pod phase và chưa chứng minh container chạy.
-- **Running:** container chính đã chạy, nhưng ứng dụng có thể vẫn chưa sẵn sàng nhận traffic.
-- **Ready:** các readiness condition của Pod đạt yêu cầu. Service thường dùng điều kiện này để chọn endpoint.
-- **Available:** Pod đã Ready liên tục trong khoảng minReadySeconds của Deployment.
+- **Created/Scheduled:** the Pod object exists and may be assigned to a node; these are not Pod phase values and do not prove containers are running.
+- **Running:** the main container has started, though the app may not be ready for traffic yet.
+- **Ready:** Pod readiness conditions pass. Services typically use this condition to select endpoints.
+- **Available:** Pod has stayed continuously Ready for the Deployment's `minReadySeconds`.
 
-Một Pod có thể ở phase Running nhưng Ready=False do không kết nối được database, thiếu config hoặc probe thất bại. Pod Ready cũng có thể trả kết quả nghiệp vụ sai; cần kiểm tra metrics và smoke test bên ngoài.
+A Pod can be in the `Running` phase with `Ready=False` due to database connection failure, missing config, or failing probes. Even a `Ready` Pod can return wrong business results; external metrics and smoke tests remain necessary.
 
-### 2.4. Điều kiện Progressing và Available
+### 2.4. Progressing and Available Conditions
 
-Deployment status có conditions giúp giải thích tiến độ:
+Deployment status includes conditions explaining progress:
 
-- Progressing=True với reason như NewReplicaSetCreated, FoundNewReplicaSet hoặc NewReplicaSetAvailable thể hiện controller đang ghi nhận tiến triển hoặc đã hoàn tất rollout.
-- Available=True cho biết Deployment có đủ số Pod Available theo điều kiện của nó.
-- Progressing=False với reason ProgressDeadlineExceeded cho biết Deployment không đạt tiến độ trong progressDeadlineSeconds.
+- `Progressing=True` with reasons like `NewReplicaSetCreated`, `FoundNewReplicaSet`, or `NewReplicaSetAvailable` indicates the controller is observing progress or has completed the rollout.
+- `Available=True` indicates the Deployment maintains sufficient Available Pods under its conditions.
+- `Progressing=False` with reason `ProgressDeadlineExceeded` indicates the Deployment made no progress within `progressDeadlineSeconds`.
 
-ProgressDeadlineExceeded là tín hiệu cần điều tra; Kubernetes không tự động rollback Deployment chỉ vì condition này. Nhóm vận hành cần quyết định pause, rollback hoặc forward fix theo runbook.
+`ProgressDeadlineExceeded` is an investigation signal; Kubernetes does not automatically roll back a Deployment simply because of this condition. Operations must decide to pause, roll back, or forward-fix per runbook.
 
-## 3. Điều khiển kích thước lô bằng RollingUpdate strategy
+## 3. Controlling Batch Size with RollingUpdate Strategy
 
 ### 3.1. maxSurge
 
-maxSurge xác định số Pod tối đa có thể vượt quá số replica mong muốn trong quá trình cập nhật. Giá trị có thể là số nguyên hoặc phần trăm.
+`maxSurge` defines the maximum number of Pods allowed above the desired replica count during an update. Values can be integers or percentages.
 
-Ví dụ với 8 replica:
+Example with 8 replicas:
 
-- maxSurge: 2: controller có thể tạo tối đa 2 Pod vượt trên desired replicas.
-- Trong giai đoạn chuyển đổi, tổng Pod có thể lên tới 10 nếu tài nguyên và các điều kiện khác cho phép.
+- `maxSurge: 2`: the controller can create up to 2 Pods above desired replicas.
+- During the transition, total Pods can reach 10 if resources and other constraints allow.
 
-Surge giúp tạo Pod mới trước khi loại Pod cũ, nhưng cần thêm CPU, memory, IP, quota, volume attach và capacity node.
+Surge enables creating new Pods before deleting old ones, but requires extra CPU, memory, IPs, quotas, volume attachments, and node capacity.
 
 ### 3.2. maxUnavailable
 
-maxUnavailable xác định số Pod tối đa có thể không Available trong quá trình cập nhật, so với số replica mong muốn.
+`maxUnavailable` defines the maximum number of Pods allowed to be unavailable during an update relative to desired replicas.
 
-Ví dụ với 8 replica:
+Example with 8 replicas:
 
-- maxUnavailable: 1: rollout có thể chấp nhận tối đa 1 Pod không Available theo giới hạn strategy.
-- maxUnavailable: 0: yêu cầu giữ số Pod Available theo mục tiêu trong quá trình thay thế; thường cần maxSurge lớn hơn 0 để có thể tạo Pod mới trước.
+- `maxUnavailable: 1`: the rollout can tolerate up to 1 unavailable Pod under strategy limits.
+- `maxUnavailable: 0`: requires keeping the target Available Pod count during replacement; usually requires `maxSurge` greater than 0 to create new Pods first.
 
-maxUnavailable không có nghĩa là hệ thống chắc chắn chỉ lỗi tối đa một request. Traffic, readiness, dependency, node failure và PodDisruptionBudget có thể ảnh hưởng đến kết quả thực tế.
+`maxUnavailable` does not guarantee at most one failing request. Traffic spikes, readiness issues, overloaded dependencies, node failures, and PodDisruptionBudgets can still affect real outcomes.
 
-### 3.3. Phần trăm và làm tròn
+### 3.3. Percentages and Rounding
 
-Kubernetes cho phép khai báo phần trăm:
+Kubernetes accepts percentages:
 
-- maxSurge phần trăm được làm tròn lên.
-- maxUnavailable phần trăm được làm tròn xuống.
-- Không thể đặt cả hai cùng bằng 0.
+- Percentage `maxSurge` rounds up.
+- Percentage `maxUnavailable` rounds down.
+- Both cannot be set to 0 simultaneously.
 
-Ví dụ với 3 replica và maxSurge: 25%, giá trị surge được làm tròn lên thành 1 Pod. Với maxUnavailable: 25%, giá trị unavailable được làm tròn xuống thành 0 Pod.
+Example with 3 replicas and `maxSurge: 25%`, surge rounds up to 1 Pod. With `maxUnavailable: 25%`, unavailable rounds down to 0 Pods.
 
-Với workload ít replica, phần trăm có thể tạo ra nhịp rollout khác dự kiến. Dùng số nguyên khi muốn kiểm soát rõ số Pod trong mỗi bước.
+For low-replica workloads, percentages can yield unexpected rollout steps. Use integers when exact per-step Pod counts must be tightly controlled.
 
 ### 3.4. minReadySeconds
 
-minReadySeconds là thời gian Pod mới phải ở trạng thái Ready liên tục trước khi được tính là Available. Nó giúp tránh coi một Pod vừa vượt readiness probe là ổn định ngay lập tức.
+`minReadySeconds` is how long a new Pod must remain continuously Ready before being counted as Available. It helps avoid treating a Pod that just passed its readiness probe as immediately stable.
 
-Ví dụ:
+Example:
 
-- Readiness probe thành công trong vài giây đầu.
-- Sau 30 giây tải tăng, ứng dụng bắt đầu lỗi hoặc mất kết nối dependency.
-- Nếu minReadySeconds đủ dài, rollout có thêm thời gian quan sát trạng thái trước khi tiếp tục giảm Pod cũ.
+- Readiness probe succeeds during the first few seconds.
+- After 30 seconds under rising load, the application starts throwing errors or loses a dependency connection.
+- With a long enough `minReadySeconds`, the rollout gets extra observation time before continuing to scale down old Pods.
 
-Giá trị này không thay thế metrics hay business check. Chọn thời gian dựa trên thời gian khởi động, đặc tính tải và độ trễ phát hiện lỗi.
+This value does not replace metrics or business checks. Pick a duration based on startup time, load characteristics, and error detection latency.
 
 ### 3.5. progressDeadlineSeconds
 
-progressDeadlineSeconds xác định thời gian Deployment chờ tiến triển trước khi báo ProgressDeadlineExceeded. Nó cần đủ lớn cho:
+`progressDeadlineSeconds` sets how long the Deployment waits for progress before reporting `ProgressDeadlineExceeded`. It must be large enough to cover:
 
-- Thời gian scheduler tìm node phù hợp.
-- Thời gian tải image và khởi động container.
-- Startup/readiness probe.
-- minReadySeconds.
-- Các bước cập nhật ReplicaSet và thời gian chờ dependency.
+- Scheduler time to find suitable nodes.
+- Image pull and container startup duration.
+- Startup/readiness probes.
+- `minReadySeconds`.
+- ReplicaSet scaling steps and dependency wait times.
 
-Đặt quá ngắn có thể tạo cảnh báo giả; đặt quá dài làm chậm phát hiện rollout bị kẹt. Giá trị này không tự động dừng mọi Pod hay rollback khi hết hạn.
+Setting it too short triggers false alarms; setting it too long delays detecting stalled rollouts. This field does not automatically stop all Pods or roll back upon expiration.
 
-## 4. Ví dụ cấu hình Rolling Update có kiểm soát
+## 4. Controlled Rolling Update Configuration Example
 
-Ví dụ Deployment với 8 replica:
+Example Deployment with 8 replicas:
 
 ```yaml
 apiVersion: apps/v1
@@ -217,37 +217,37 @@ spec:
               memory: 768Mi
 ```
 
-Giải thích:
+Explanation:
 
-- maxSurge: 2 cho phép tạo tối đa 2 Pod vượt số replica mong muốn trong rollout.
-- maxUnavailable: 1 cho phép tối đa 1 Pod không Available theo strategy.
-- minReadySeconds: 20 yêu cầu Pod mới giữ trạng thái Ready liên tục 20 giây trước khi được tính Available.
-- progressDeadlineSeconds: 600 cho controller tối đa 10 phút không có tiến triển trước khi đánh dấu deadline exceeded.
-- terminationGracePeriodSeconds: 45 cho ứng dụng thời gian xử lý shutdown; ứng dụng cần bắt SIGTERM và drain request đúng cách.
+- `maxSurge: 2` permits creating up to 2 Pods above desired replicas during rollout.
+- `maxUnavailable: 1` allows at most 1 Pod to be unavailable under strategy limits.
+- `minReadySeconds: 20` requires new Pods to stay continuously Ready for 20 seconds before counting as Available.
+- `progressDeadlineSeconds: 600` gives the controller up to 10 minutes without progress before marking deadline exceeded.
+- `terminationGracePeriodSeconds: 45` gives the application time for shutdown; the app must catch SIGTERM and drain requests properly.
 
-Đây là manifest minh họa. Cần xác nhận quota, node capacity, probe path, resource profile, thời gian shutdown và policy của cluster trước khi dùng.
+This is an illustrative manifest. Verify quotas, node capacity, probe paths, resource profiles, shutdown durations, and cluster policies before use.
 
-## 5. Theo dõi tiến độ bằng kubectl
+## 5. Tracking Progress with kubectl
 
-### 5.1. Theo dõi rollout tổng thể
+### 5.1. Tracking Overall Rollout
 
-Bắt đầu rollout bằng pipeline hoặc thao tác đã được phê duyệt, sau đó theo dõi:
+Start the rollout via an approved pipeline or operation, then watch it:
 
 ```bash
 kubectl rollout status deployment/catalog-api -n production --timeout=10m
 ```
 
-Lệnh chờ đến khi rollout hoàn tất hoặc hết timeout. Timeout của lệnh chỉ kết thúc việc chờ của client; nó không tự hủy rollout hoặc rollback Deployment.
+This command waits until the rollout finishes or times out. A command timeout only stops client waiting; it does not cancel the rollout or roll back the Deployment.
 
-Để xem trạng thái liên tục:
+To stream status continuously:
 
 ```bash
 kubectl get deployment catalog-api -n production -w
 ```
 
-Nhấn Ctrl+C chỉ dừng lệnh watch ở terminal; không dừng Deployment controller hay các Pod.
+Pressing `Ctrl+C` only stops the local terminal watch; it does not stop the Deployment controller or Pods.
 
-### 5.2. Kiểm tra ReplicaSet cũ và mới
+### 5.2. Inspecting Old and New ReplicaSets
 
 ```bash
 kubectl get rs -n production -l app=catalog-api
@@ -255,15 +255,15 @@ kubectl describe rs -n production -l app=catalog-api
 kubectl get pods -n production -l app=catalog-api -o wide
 ```
 
-Dùng label selector đúng với workload. Nếu label selector quá rộng, kết quả có thể gồm Pod của thành phần khác. So sánh:
+Use a label selector scoped accurately to the workload. Too broad a selector may include Pods from other components. Compare:
 
-- ReplicaSet nào có image/template mới?
-- Desired/current/ready replicas của từng ReplicaSet là bao nhiêu?
-- ReplicaSet cũ đã giảm bao nhiêu Pod?
-- Pod mới đang Pending, ContainerCreating, CrashLoopBackOff hay Ready?
-- Pod có bị phân tán lệch node hoặc thiếu tài nguyên không?
+- Which ReplicaSet holds the new image/template?
+- What are the desired/current/ready replicas of each ReplicaSet?
+- How many Pods has the old ReplicaSet scaled down?
+- Are new Pods Pending, ContainerCreating, CrashLoopBackOff, or Ready?
+- Are Pods skewed onto specific nodes or starved of resources?
 
-### 5.3. Đọc chi tiết Deployment
+### 5.3. Reading Detailed Deployment Info
 
 ```bash
 kubectl describe deployment catalog-api -n production
@@ -271,17 +271,17 @@ kubectl get deployment catalog-api -n production -o yaml
 kubectl get events -n production --sort-by=.lastTimestamp
 ```
 
-Trong output, chú ý:
+In the output, examine:
 
-- Conditions và reason.
-- Events về scaling ReplicaSet, failed scheduling, image pull, probe failure.
+- Conditions and reasons.
+- Events for ReplicaSet scaling, failed scheduling, image pulls, and probe failures.
 - Desired/updated/ready/available replicas.
-- observedGeneration và generation.
-- Selector, image, resource, probe và rollout strategy.
+- `observedGeneration` and `generation`.
+- Selector, image, resources, probes, and rollout strategy.
 
-Không chia sẻ nguyên output nếu có thể chứa dữ liệu nhạy cảm. Lọc hoặc che các trường cấu hình bí mật trước khi đưa vào ticket.
+Never share raw output if it may contain sensitive data. Filter or redact confidential fields before attaching output to tickets.
 
-### 5.4. Kiểm tra Pod mới
+### 5.4. Inspecting New Pods
 
 ```bash
 kubectl get pods -n production -l app=catalog-api
@@ -290,168 +290,168 @@ kubectl logs <pod-moi> -n production --since=10m
 kubectl logs <pod-moi> -n production --previous
 ```
 
-previous hữu ích khi container đã restart và cần xem log của lần chạy trước. Nếu Pod có nhiều container, chỉ định container phù hợp bằng -c.
+`--previous` is useful when a container has restarted and logs from the prior run are needed. If a Pod has multiple containers, specify the target container with `-c`.
 
-Tìm các dấu hiệu:
+Look for these signs:
 
-- ImagePullBackOff hoặc ErrImagePull: registry, image, digest hoặc quyền pull.
-- Pending: quota, node capacity, taint/toleration, affinity, PVC hoặc scheduler constraint.
-- CrashLoopBackOff: ứng dụng crash, config thiếu, dependency lỗi hoặc command sai.
-- Readiness probe failed: ứng dụng chưa sẵn sàng, endpoint sai hoặc dependency chưa khỏe.
-- OOMKilled: giới hạn memory hoặc mức tiêu thụ thực tế.
-- Restart tăng: ứng dụng hoặc liveness probe không ổn định.
+- `ImagePullBackOff` or `ErrImagePull`: registry, image, digest, or pull permissions.
+- `Pending`: quotas, node capacity, taints/tolerations, affinity, PVCs, or scheduler constraints.
+- `CrashLoopBackOff`: application crash, missing config, failing dependency, or wrong command.
+- `Readiness probe failed`: app not ready yet, wrong endpoint, or unhealthy dependency.
+- `OOMKilled`: memory limit or actual memory consumption.
+- Increasing restarts: unstable application or liveness probe.
 
-## 6. Theo dõi health và hành vi nghiệp vụ theo từng lô
+## 6. Monitoring Health and Business Behavior per Batch
 
-### 6.1. Pod health là một lớp quan sát
+### 6.1. Pod Health Is One Observation Layer
 
-Dùng ba probe đúng mục đích:
+Use all three probes for their intended purposes:
 
-- **Startup probe:** cho ứng dụng khởi động chậm đủ thời gian; tránh liveness/readiness kiểm tra quá sớm.
-- **Readiness probe:** quyết định Pod có nhận traffic qua Service hay không.
-- **Liveness probe:** phát hiện tiến trình bị kẹt cần restart.
+- **Startup probe:** gives slow-starting apps enough time; keeps liveness/readiness from checking prematurely.
+- **Readiness probe:** controls whether a Pod receives traffic via the Service.
+- **Liveness probe:** detects stuck processes needing a restart.
 
-Readiness nên phản ánh khả năng phục vụ request của ứng dụng. Nếu dependency ngoài gặp sự cố tạm thời, cân nhắc cách kiểm tra để tránh làm toàn bộ Pod đồng loạt NotReady khi bản thân process vẫn có thể xử lý một phần traffic.
+Readiness should reflect the application's ability to serve requests. If an external dependency suffers a transient glitch, evaluate probe design carefully to avoid marking every Pod NotReady simultaneously when processes can still serve partial traffic.
 
-### 6.2. Health check không thay thế business metrics
+### 6.2. Health Checks Do Not Replace Business Metrics
 
-Trong mỗi checkpoint, quan sát tối thiểu:
+At every checkpoint, observe at minimum:
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Group | Metrics | Question |
 |---|---|---|
-| Availability | Ready/Available replicas, endpoint count | Có đủ Pod phục vụ không? |
-| Error | HTTP 5xx, exception, failed request | Bản mới có tăng lỗi không? |
-| Latency | p50, p95, p99 | Request có chậm hơn baseline không? |
-| Saturation | CPU throttling, memory, OOM, connection pool | Tải có làm cạn tài nguyên không? |
-| Dependency | Database timeout, cache error, queue failure | Bản mới có tạo áp lực lên dependency không? |
-| Business | Đơn hàng, thanh toán, đăng nhập, job hoàn tất | Nghiệp vụ quan trọng có còn đúng không? |
-| Runtime | Restart, probe failure, scheduling events | Có dấu hiệu bất ổn ở Pod mới không? |
+| Availability | Ready/Available replicas, endpoint count | Are enough Pods serving? |
+| Error | HTTP 5xx, exceptions, failed requests | Is the new build increasing errors? |
+| Latency | p50, p95, p99 | Are requests slower than baseline? |
+| Saturation | CPU throttling, memory, OOM, connection pool | Is load exhausting resources? |
+| Dependency | Database timeouts, cache errors, queue failures | Is the new build pressuring dependencies? |
+| Business | Orders, checkouts, logins, completed jobs | Are critical business flows still accurate? |
+| Runtime | Restarts, probe failures, scheduling events | Any instability on new Pods? |
 
-So sánh theo version và theo cùng khung thời gian/tải. Tổng error rate của cả Service có thể che giấu lỗi chỉ xảy ra ở Pod mới.
+Compare per version across matching time/load windows. Service-wide aggregate error rates can hide failures affecting only new Pods.
 
-### 6.3. Đặt checkpoint cho từng lô
+### 6.3. Placing Checkpoints per Batch
 
-Một checkpoint hữu ích cần có:
+A useful checkpoint includes:
 
-1. **Mốc số lượng:** số Pod mới đã tạo, Ready và Available; số Pod cũ còn lại.
-2. **Mốc thời gian:** quan sát đủ lâu để phát hiện lỗi startup, tải và dependency.
-3. **Mốc health:** probe, restart, events và endpoint.
-4. **Mốc nghiệp vụ:** error rate, latency, throughput và business metrics trong giới hạn.
-5. **Quyết định:** CONTINUE, PAUSE, ROLLBACK hoặc FORWARD FIX; ghi người quyết định và bằng chứng.
+1. **Count milestone:** created, Ready, and Available new Pods; remaining old Pods.
+2. **Time milestone:** observe long enough to catch startup, load, and dependency issues.
+3. **Health milestone:** probes, restarts, events, and endpoints.
+4. **Business milestone:** error rates, latency, throughput, and business metrics within bounds.
+5. **Decision:** CONTINUE, PAUSE, ROLLBACK, or FORWARD FIX; record decision-maker and evidence.
 
-Không nhất thiết phải chờ toàn bộ workload dừng giữa từng nhóm Pod nếu policy đã cho phép rollout tự động. Khi cần gate thủ công, nhóm vận hành có thể pause controller tại một checkpoint rồi mới resume.
+You do not necessarily have to stop the entire workload between Pod groups if policy allows automatic rollout. When a manual gate is required, operators can pause the controller at a checkpoint before resuming.
 
-## 7. Tạm dừng rollout
+## 7. Pausing the Rollout
 
-### 7.1. Khi nào nên pause?
+### 7.1. When Should You Pause?
 
-Tạm dừng khi cần giữ nguyên trạng thái rollout để điều tra, ví dụ:
+Pause when you need to freeze rollout progression to investigate, such as:
 
-- Error rate hoặc latency tăng rõ rệt sau khi Pod mới nhận traffic.
-- Pod mới Ready nhưng business metrics xấu.
-- Có OOMKilled, restart hoặc probe failure lặp lại.
-- Database connection pool, queue backlog hoặc downstream service bị quá tải.
-- Một số Pod mới hoạt động tốt, một số Pod khác không ổn định.
-- Cần xác nhận schema, feature flag, network policy hoặc secret trước khi tiếp tục.
-- Nhóm trực cần thêm thời gian thu thập bằng chứng và thống nhất quyết định.
+- Error rate or latency climbs sharply after new Pods take traffic.
+- New Pods are Ready yet business metrics degrade.
+- Repeated OOMKilled events, restarts, or probe failures occur.
+- Database connection pools, queue backlogs, or downstream services saturate.
+- Some new Pods run fine while others are unstable.
+- Schema, feature flags, network policies, or secrets need verification before continuing.
+- On-call staff need time to gather evidence and align on a decision.
 
-Pause là biện pháp kiểm soát tiến độ. Nó không tự sửa lỗi, không đổi traffic về phiên bản cũ và không hoàn tác những request mà phiên bản mới đã xử lý.
+Pause is a progression control measure. It does not fix bugs automatically, revert traffic to the old version, or undo requests already processed by the new version.
 
-### 7.2. Lệnh pause
+### 7.2. Pause Command
 
 ```bash
 kubectl rollout pause deployment/catalog-api -n production
 ```
 
-Xác nhận resource đã ở trạng thái paused:
+Confirm the resource is paused:
 
 ```bash
 kubectl get deployment catalog-api -n production -o yaml
 kubectl describe deployment catalog-api -n production
 ```
 
-Tìm trường spec.paused: true trong Deployment. Tiếp tục theo dõi Pod, ReplicaSet, logs, events và metrics trong khi điều tra.
+Look for `spec.paused: true` in the Deployment. Keep monitoring Pods, ReplicaSets, logs, events, and metrics during the investigation.
 
-### 7.3. Pause thực sự làm gì?
+### 7.3. What Does Pause Actually Do?
 
-Khi Deployment bị pause:
+When a Deployment is paused:
 
-- Controller không tiếp tục thực hiện tiến trình rollout cho đến khi được resume.
-- Các Pod đang chạy tiếp tục chạy; request hiện tại vẫn có thể được xử lý.
-- Service và load balancer tiếp tục định tuyến theo endpoint Ready hiện có.
-- Pause không xóa Pod mới, không đưa traffic về Pod cũ và không tự khôi phục số replica.
-- Các thay đổi khác như scale replica có thể có hành vi riêng; không dùng pause như cơ chế đóng băng toàn bộ cluster.
-- Thay đổi Pod template trong lúc paused được gom lại; khi resume, controller xử lý template đã thay đổi như một rollout. Chỉ làm điều này khi chủ đích là thay đổi release candidate.
+- The controller stops advancing the rollout until resumed.
+- Running Pods continue running; in-flight requests continue executing.
+- Services and load balancers keep routing to existing Ready endpoints.
+- Pause does not delete new Pods, shift traffic back to old Pods, or restore replica counts.
+- Other actions like scaling replicas may behave separately; do not treat pause as a cluster-wide freeze.
+- Pod template edits made while paused are batched; upon resume, the controller rolls out the modified template as a rollout. Only do this when intentionally changing the release candidate.
 
-**Điểm cần nhớ:** pause Deployment không phải là pause traffic. Nếu cần ngăn request đến bản mới, phải dùng cơ chế traffic routing/Service/Ingress/service mesh phù hợp và có runbook riêng. Nếu cần rollback revision, Deployment đang paused phải được resume trước khi thực hiện rollback.
+**Remember:** pausing a Deployment is not pausing traffic. To stop requests from hitting the new version, use appropriate traffic routing/Service/Ingress/service mesh controls and follow a dedicated runbook. To roll back a revision, a paused Deployment must be resumed before executing rollback.
 
-### 7.4. Điều tra khi đang pause
+### 7.4. Investigating While Paused
 
-Thực hiện theo thứ tự:
+Follow a structured order:
 
-1. Xác định revision và image đang chạy; ghi lại thời điểm pause.
-2. Xem Deployment conditions, ReplicaSet và Pod events.
-3. Kiểm tra log container mới và log lần chạy trước.
-4. So sánh metrics theo version với stable/baseline.
-5. Kiểm tra dependency, database, queue, secret và network.
-6. Xác định lỗi có thể khắc phục bằng cấu hình, capacity hay cần quay lại code.
-7. Ghi lại tác động dữ liệu và request đã xử lý bởi Pod mới.
-8. Chọn CONTINUE, ROLLBACK hoặc FORWARD FIX.
+1. Record running revision and image; log the pause timestamp.
+2. Inspect Deployment conditions, ReplicaSets, and Pod events.
+3. Check new container logs and `--previous` logs.
+4. Compare per-version metrics against stable/baseline.
+5. Check dependencies, databases, queues, secrets, and networking.
+6. Determine whether the issue can be fixed via config/capacity or requires a code rollback.
+7. Document data impact and requests already processed by new Pods.
+8. Choose CONTINUE, ROLLBACK, or FORWARD FIX.
 
-Không chỉnh sửa Pod template một cách ngẫu hứng trong lúc paused. Thay image hoặc config có thể thay đổi nội dung revision sẽ được áp dụng khi resume, làm mất tính rõ ràng của release đang điều tra.
+Do not edit the Pod template ad hoc while paused. Changing images or configs alters the revision applied on resume, obscuring the release candidate under investigation.
 
-## 8. Tiếp tục rollout sau khi kiểm tra
+## 8. Resuming the Rollout After Verification
 
-### 8.1. Điều kiện trước khi resume
+### 8.1. Prerequisites Before Resuming
 
-Chỉ resume khi:
+Resume only when:
 
-- Nguyên nhân lỗi đã được xác định hoặc đã có bằng chứng đủ mạnh rằng lỗi không còn tái diễn.
-- Pod mới có readiness ổn định và không tăng restart.
-- Metrics theo version trở lại ngưỡng cho phép.
-- Dependency có đủ capacity và không có backlog/error bất thường.
-- Thay đổi cấu hình đã được review, ghi nhận và phê duyệt.
-- Có người theo dõi trong suốt giai đoạn rollout tiếp theo.
-- Rollback/forward-fix vẫn khả thi với trạng thái dữ liệu hiện tại.
+- The root cause is identified or strong evidence confirms the issue no longer recurs.
+- New Pods show stable readiness with no rising restarts.
+- Per-version metrics have returned within allowed bounds.
+- Dependencies have sufficient capacity with no abnormal backlog or errors.
+- Any config changes have been reviewed, documented, and approved.
+- An operator is actively watching the remainder of the rollout.
+- Rollback/forward-fix remains viable against current data state.
 
-Nếu chưa biết nguyên nhân, không nên resume chỉ vì Pod đã Ready trở lại trong vài giây.
+If the root cause is still unknown, do not resume merely because a Pod stayed Ready for a few seconds.
 
-### 8.2. Lệnh resume
+### 8.2. Resume Command
 
 ```bash
 kubectl rollout resume deployment/catalog-api -n production
 kubectl rollout status deployment/catalog-api -n production --timeout=10m
 ```
 
-Sau resume, theo dõi lại:
+After resuming, re-verify:
 
-- ReplicaSet mới có tiếp tục tăng desired/current replicas không?
-- ReplicaSet cũ có giảm dần theo policy không?
-- Updated/ready/available replicas có tiến tới desired replicas không?
-- Events có lỗi scheduling, probe hoặc quota mới không?
-- Metrics và business outcomes có giữ ổn định không?
+- Does the new ReplicaSet continue scaling up desired/current replicas?
+- Does the old ReplicaSet scale down per policy?
+- Do updated/ready/available replicas converge toward desired replicas?
+- Do events show any new scheduling, probe, or quota errors?
+- Do metrics and business outcomes stay stable?
 
-Resume chỉ cho phép controller tiếp tục xử lý. Nó không bảo đảm rollout sẽ hoàn tất; lỗi ban đầu có thể tái diễn.
+Resume simply allows the controller to proceed. It does not guarantee completion; the original issue may reoccur.
 
-### 8.3. Resume sau khi đã sửa Pod template
+### 8.3. Resuming After Editing the Pod Template
 
-Nếu trong lúc paused nhóm đã thay image hoặc Pod template, hãy coi nội dung sau chỉnh sửa là release candidate mới:
+If the team modified the image or Pod template while paused, treat the edited state as a new release candidate:
 
-1. Ghi lại thay đổi và lý do.
-2. Kiểm tra manifest/rendered diff.
-3. Xác nhận image digest và cấu hình.
-4. Kiểm tra compatibility với Pod cũ đang chạy.
-5. Resume và quan sát revision/ReplicaSet mới được tạo.
+1. Record changes and rationale.
+2. Inspect the manifest/rendered diff.
+3. Verify the image digest and configuration.
+4. Check compatibility with still-running old Pods.
+5. Resume and observe the newly created revision/ReplicaSet.
 
-Không nhầm việc resume một rollout với việc tiếp tục đúng image ban đầu nếu Pod template đã bị sửa trong thời gian pause.
+Never confuse resuming an original rollout with deploying a template edited during pause.
 
-## 9. Ví dụ thực hành: pause, điều tra và resume
+## 9. Practice Example: Pause, Investigate, and Resume
 
-### Bối cảnh
+### Scenario
 
-Deployment catalog-api có 8 replica. Bản v2 đã cập nhật 3 Pod. Một số metrics cho thấy p95 latency tăng từ 180 ms lên 620 ms; tỷ lệ HTTP 5xx tăng nhẹ. Pod mới vẫn Ready.
+Deployment `catalog-api` has 8 replicas. Version `v2` has updated 3 Pods. Metrics show p95 latency climbing from 180 ms to 620 ms and HTTP 5xx creeping up, while new Pods remain Ready.
 
-### Bước 1 — Ghi nhận trạng thái
+### Step 1 — Capture State
 
 ```bash
 kubectl get deployment catalog-api -n production
@@ -460,18 +460,18 @@ kubectl get pods -n production -l app=catalog-api -o wide
 kubectl rollout history deployment/catalog-api -n production
 ```
 
-Ghi lại số replica của ReplicaSet cũ và mới, image digest, số Pod Ready/Available, thời điểm và dashboard đang dùng.
+Record old and new ReplicaSet counts, image digests, Ready/Available Pod counts, timestamps, and active dashboards.
 
-### Bước 2 — Pause
+### Step 2 — Pause
 
 ```bash
 kubectl rollout pause deployment/catalog-api -n production
 kubectl get deployment catalog-api -n production -o yaml
 ```
 
-Xác nhận spec.paused: true. Pod hiện tại vẫn chạy và traffic có thể tiếp tục được gửi tới các endpoint Ready.
+Confirm `spec.paused: true`. Existing Pods continue running and traffic continues routing to Ready endpoints.
 
-### Bước 3 — Điều tra
+### Step 3 — Investigate
 
 ```bash
 kubectl describe deployment catalog-api -n production
@@ -479,26 +479,26 @@ kubectl get events -n production --sort-by=.lastTimestamp
 kubectl logs <pod-v2> -n production --since=15m
 ```
 
-Giả sử điều tra phát hiện v2 tạo thêm truy vấn database khiến connection pool gần chạm giới hạn. Nhóm kiểm tra query, pool metrics, DB saturation và ảnh hưởng của Pod cũ/mới.
+Suppose investigation reveals `v2` issues extra database queries pushing the connection pool near its limit. The team examines queries, pool metrics, DB saturation, and impact across old/new Pods.
 
-### Bước 4 — Chọn cách xử lý
+### Step 4 — Choose Remediation
 
-- Nếu chỉ số bất thường do tải tăng độc lập và đã có bằng chứng rõ, có thể tiếp tục khi dependency ổn định.
-- Nếu cần điều chỉnh pool hoặc query, review thay đổi, xác nhận không gây quá tải database và cập nhật release candidate có kiểm soát.
-- Nếu lỗi thuộc logic v2 và không thể khắc phục an toàn trong release, chọn rollback theo runbook.
+- If anomalies stemmed from an independent load spike with clear evidence, you may proceed once dependencies stabilize.
+- If pool or query tuning is needed, review the fix, verify it will not overload the database, and update the release candidate in a controlled way.
+- If the bug lies in `v2` logic and cannot be safely resolved within the release, roll back per runbook.
 
-Không tăng pool vô hạn để làm latency giảm; có thể khiến database bị quá tải nặng hơn.
+Do not increase pool sizes blindly to mask latency; doing so can overwhelm the database further.
 
-### Bước 5 — Resume hoặc rollback
+### Step 5 — Resume or Roll Back
 
-Khi đã xác nhận nguyên nhân được khắc phục và metrics ổn định:
+Once root cause is fixed and metrics stabilize:
 
 ```bash
 kubectl rollout resume deployment/catalog-api -n production
 kubectl rollout status deployment/catalog-api -n production --timeout=10m
 ```
 
-Nếu quyết định rollback thay vì tiếp tục, resume Deployment trước rồi thực hiện undo:
+If rolling back instead of continuing, resume the Deployment first and then execute undo:
 
 ```bash
 kubectl rollout resume deployment/catalog-api -n production
@@ -506,102 +506,102 @@ kubectl rollout undo deployment/catalog-api -n production
 kubectl rollout status deployment/catalog-api -n production --timeout=10m
 ```
 
-Lệnh undo khôi phục Pod template từ revision trước. Nó không đảo migration, transaction, email, thanh toán hay message mà bản v2 đã tạo. Phải đối soát dữ liệu và tác dụng phụ theo runbook nghiệp vụ.
+The `undo` command restores the Pod template from the previous revision. It does not revert migrations, transactions, emails, payments, or messages created by `v2`. Reconcile data and side effects per business runbooks.
 
-## 10. Rollout bị chậm hoặc không tiến triển
+## 10. Slow or Stalled Rollouts
 
-### 10.1. Phân loại triệu chứng
+### 10.1. Symptom Classification
 
-| Triệu chứng | Nguyên nhân có thể | Nơi kiểm tra đầu tiên |
+| Symptom | Possible cause | Where to check first |
 |---|---|---|
-| Pod mới Pending | Thiếu CPU/RAM, quota, node, taint, PVC | Pod events, node, quota |
-| ImagePullBackOff | Sai image/digest, registry auth, network | Pod events, image pull secret |
+| New Pod Pending | Insufficient CPU/RAM, quota, nodes, taints, PVCs | Pod events, nodes, quotas |
+| ImagePullBackOff | Wrong image/digest, registry auth, networking | Pod events, image pull secrets |
 | CrashLoopBackOff | App crash, config, dependency, command | Container logs, previous logs |
-| Readiness fail | Endpoint sai, dependency chưa sẵn sàng | Probe config, app logs, dependency |
-| Updated replicas tăng nhưng Available thấp | Startup lâu, readiness chập chờn, minReadySeconds | Pod conditions, Deployment status |
-| ReplicaSet mới không tăng | Deployment paused, selector/template issue, controller chưa quan sát spec | spec.paused, generation, conditions |
-| ReplicaSet cũ không giảm | Pod mới chưa Available, rollout limits, PDB hoặc điều kiện khác | Deployment/ReplicaSet status, events |
-| ProgressDeadlineExceeded | Không có tiến triển đủ lâu | Conditions, events, Pod status |
+| Readiness fail | Wrong endpoint, dependency not ready | Probe config, app logs, dependencies |
+| Updated replicas up but Available low | Slow startup, flapping readiness, `minReadySeconds` | Pod conditions, Deployment status |
+| New ReplicaSet not scaling up | Deployment paused, selector/template issue, controller has not observed spec | `spec.paused`, generation, conditions |
+| Old ReplicaSet not scaling down | New Pods not Available, rollout limits, PDB, or other constraints | Deployment/ReplicaSet status, events |
+| ProgressDeadlineExceeded | No progress for too long | Conditions, events, Pod status |
 
-Bảng này đưa ra hướng điều tra, không khẳng định một triệu chứng chỉ có một nguyên nhân.
+This table guides investigation; it does not imply a symptom has only one possible cause.
 
-### 10.2. ProgressDeadlineExceeded không phải rollback
+### 10.2. ProgressDeadlineExceeded Is Not a Rollback
 
-Khi vượt progressDeadlineSeconds, Deployment controller cập nhật condition để báo rollout không đạt tiến độ. Controller không tự động đưa image về revision cũ.
+When `progressDeadlineSeconds` expires, the Deployment controller updates conditions to report stalled progress. The controller does not automatically revert the image to an earlier revision.
 
-Runbook nên yêu cầu:
+Runbooks should require:
 
-1. Pause nếu cần giữ trạng thái rollout để điều tra.
-2. Xác định Pod/ReplicaSet đang chặn tiến độ.
-3. Đánh giá tác động lên traffic và dữ liệu.
-4. Chọn sửa lỗi rồi resume, rollback hoặc forward fix.
-5. Xác minh lại conditions và metrics sau hành động.
+1. Pausing if needed to freeze rollout state for investigation.
+2. Identifying the Pod/ReplicaSet blocking progress.
+3. Assessing traffic and data impact.
+4. Choosing fix-and-resume, rollback, or forward-fix.
+5. Re-verifying conditions and metrics afterward.
 
-### 10.3. PodDisruptionBudget và Rolling Update
+### 10.3. PodDisruptionBudget and Rolling Update
 
-PodDisruptionBudget (PDB) giới hạn gián đoạn tự nguyện thông qua eviction API, ví dụ khi drain node. PDB không thay thế maxUnavailable của Deployment và không phải cơ chế gate chính cho Rolling Update do Deployment controller trực tiếp điều khiển Pod replica.
+A PodDisruptionBudget (PDB) limits voluntary disruptions via the Eviction API, such as node drains. A PDB does not replace a Deployment's `maxUnavailable` and is not the primary gate for a Rolling Update directly scaling Pod replicas via the Deployment controller.
 
-Khi rollout chậm, vẫn cần kiểm tra PDB nếu có thao tác drain/eviction đồng thời, nhưng không kết luận mọi rollout bị kẹt là do PDB.
+When a rollout slows down, check PDBs if concurrent node drains or evictions are occurring, but do not assume every stalled rollout is caused by a PDB.
 
-### 10.4. Capacity và quota
+### 10.4. Capacity and Quotas
 
-Rolling Update có thể cần nhiều tài nguyên hơn cấu hình ổn định. Ví dụ 8 replica với maxSurge: 2 có thể cần sức chứa cho 10 Pod trong giai đoạn chuyển đổi.
+Rolling Update can demand more resources than steady state. For instance, 8 replicas with `maxSurge: 2` may need room for 10 Pods during transition.
 
-Nếu cluster không đủ capacity:
+If the cluster lacks capacity:
 
-- Pod mới Pending và rollout không tiến triển.
-- HPA có thể tăng replica khiến nhu cầu tài nguyên tăng thêm.
-- Node autoscaler cần thời gian hoặc không thể scale do quota cloud.
-- Storage attach, IP address hoặc topology constraint có thể trở thành nút thắt.
+- New Pods stay Pending and the rollout stalls.
+- HPA may scale up replicas, raising resource demand further.
+- Node autoscaler takes time or hits cloud quotas.
+- Storage attachment, IP addresses, or topology constraints can become bottlenecks.
 
-Giải pháp phải dựa trên số liệu: bổ sung capacity, giảm surge có kiểm soát, chọn cửa sổ phù hợp hoặc điều chỉnh rollout policy sau khi đánh giá downtime/risk. Không hạ maxUnavailable/tăng maxSurge tùy tiện khi chưa hiểu tác động.
+Remediation must be data-driven: add capacity, trim surge safely, pick a suitable window, or adjust rollout policy after weighing downtime/risk. Never blindly lower `maxUnavailable` or raise `maxSurge` without understanding impact.
 
-## 11. Khi nào tiếp tục, rollback hoặc forward fix?
+## 11. When to Continue, Roll Back, or Forward-Fix?
 
-| Quyết định | Khi phù hợp | Việc cần làm |
+| Decision | When appropriate | Required actions |
 |---|---|---|
-| **CONTINUE / RESUME** | Nguyên nhân đã được khắc phục hoặc tín hiệu xấu đã được giải thích bằng bằng chứng; health ổn định | Resume, quan sát lô kế tiếp, ghi checkpoint |
-| **ROLLBACK** | Bản mới gây lỗi nghiêm trọng, bản cũ tương thích dữ liệu hiện tại và có thể khôi phục traffic | Resume nếu Deployment paused, undo/deploy revision cũ, đối soát tác dụng phụ |
-| **FORWARD FIX** | Rollback không an toàn hoặc migration/data đã tiến đến trạng thái không đọc ngược được | Giữ rollout ở trạng thái kiểm soát, phát hành bản sửa tương thích, xác minh migration |
-| **HOLD / ESCALATE** | Chưa rõ nguyên nhân, thiếu metrics hoặc chưa biết tác động dữ liệu | Giữ pause, thu thập bằng chứng, gọi đúng owner và theo incident process |
+| **CONTINUE / RESUME** | Root cause fixed or anomaly explained with evidence; health stable | Resume, watch next batch, record checkpoint |
+| **ROLLBACK** | New version causes severe errors, old version compatible with current data, traffic recoverable | Resume if Deployment paused, undo/deploy old revision, reconcile side effects |
+| **FORWARD FIX** | Rollback unsafe or migration/data reached backward-incompatible state | Keep rollout controlled, ship compatible fix, verify migration |
+| **HOLD / ESCALATE** | Root cause unclear, missing telemetry, or unknown data impact | Keep paused, gather evidence, engage owners, follow incident process |
 
-### 11.1. Kiểm tra revision trước khi undo
+### 11.1. Inspecting Revisions Before Undo
 
 ```bash
 kubectl rollout history deployment/catalog-api -n production
 kubectl rollout history deployment/catalog-api -n production --revision=2
 ```
 
-Xác nhận revision cần quay lại đúng image/config mong muốn. revisionHistoryLimit ảnh hưởng số ReplicaSet cũ được giữ để rollback; nếu revision đã bị dọn, không thể dựa vào undo revision đó. Nên lưu release manifest/digest và biết cách deploy lại artifact cũ.
+Confirm the target revision carries the exact expected image/config. `revisionHistoryLimit` affects how many old ReplicaSets are retained for rollback; if a revision was pruned, you cannot rely on undoing to it. Store release manifests/digests and know how to redeploy old artifacts directly.
 
-### 11.2. Rollback ứng dụng và dữ liệu
+### 11.2. Application and Data Rollback
 
-Trước khi undo, trả lời:
+Before running undo, answer:
 
-- Bản mới đã ghi dữ liệu/schema nào?
-- Pod cũ có đọc được dữ liệu đó không?
-- Message mới có tương thích với consumer cũ không?
-- Có tác dụng phụ bên ngoài như email, thanh toán, webhook không?
-- Có cần đối soát, replay, compensation hoặc forward migration không?
-- Ai chịu trách nhiệm xác nhận nghiệp vụ đã trở lại bình thường?
+- What data/schemas did the new version write?
+- Can old Pods read that data?
+- Are new messages compatible with old consumers?
+- Were external side effects like emails, payments, or webhooks triggered?
+- Is reconciliation, replay, compensation, or forward migration needed?
+- Who is accountable for confirming business operations returned to normal?
 
-Rollback Pod template không đồng nghĩa rollback toàn bộ hệ thống. Với thay đổi schema, ưu tiên migration tương thích theo pha như expand, migrate, contract.
+Rolling back a Pod template is not equivalent to rolling back the entire system. For schema changes, prefer phased compatible migrations such as expand, migrate, contract.
 
-## 12. Tổ chức checkpoint và quyền quyết định
+## 12. Organizing Checkpoints and Decision Authority
 
-Một quy trình theo lô nên quy định trước:
+A batch-based workflow should predefine:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Release operator | Theo dõi rollout, ghi số Pod và thực hiện pause/resume theo runbook |
-| Service owner | Đánh giá lỗi ứng dụng, compatibility và business metrics |
-| Platform/SRE | Kiểm tra cluster capacity, scheduling, network và health |
-| Data owner | Xác nhận migration, backup, consistency và khả năng rollback dữ liệu |
-| Incident commander / approver | Quyết định tiếp tục, rollback hoặc giữ trạng thái khi rủi ro vượt ngưỡng |
+| Release operator | Monitors rollout, logs Pod counts, and runs pause/resume per runbook |
+| Service owner | Evaluates app bugs, compatibility, and business metrics |
+| Platform/SRE | Checks cluster capacity, scheduling, networking, and health |
+| Data owner | Verifies migrations, backups, consistency, and data rollback feasibility |
+| Incident commander / approver | Decides to proceed, roll back, or hold when risk exceeds threshold |
 
-Không phải hệ thống nào cũng cần năm vai trò riêng. Có thể một người đảm nhiệm nhiều vai trò, nhưng quyền quyết định và người chịu trách nhiệm phải rõ.
+Not every system needs five separate individuals. One person can wear multiple hats, provided decision rights and accountability remain clear.
 
-### 12.1. Mẫu checkpoint
+### 12.1. Checkpoint Template
 
 ```text
 Release:
@@ -609,15 +609,15 @@ Deployment:
 Namespace:
 Revision:
 Image digest:
-Thời điểm checkpoint:
-Người trực:
+Checkpoint timestamp:
+On-call operator:
 
-Replica mong muốn:
-ReplicaSet mới: desired / current / ready
-ReplicaSet cũ: desired / current / ready
-Pod Ready:
-Pod Available:
-Pod restart / probe failure:
+Desired replicas:
+New ReplicaSet: desired / current / ready
+Old ReplicaSet: desired / current / ready
+Pods Ready:
+Pods Available:
+Pod restarts / probe failures:
 
 HTTP error rate:
 Latency p95 / p99:
@@ -626,96 +626,95 @@ Dependency health:
 Business metrics:
 Queue / database signals:
 
-Sai khác hoặc bất thường:
-Tác động đã biết:
-Hành động: CONTINUE / PAUSE / ROLLBACK / FORWARD FIX
-Lý do và bằng chứng:
-Người phê duyệt:
-Thời điểm đánh giá lại:
+Deviations or anomalies:
+Known impact:
+Action: CONTINUE / PAUSE / ROLLBACK / FORWARD FIX
+Reason and evidence:
+Approver:
+Next review time:
 ```
 
-### 12.2. Mẫu tiêu chí cho phép qua lô tiếp theo
+### 12.2. Sample Criteria to Advance to the Next Batch
 
-Có thể định nghĩa trước các điều kiện:
+Predefined conditions might include:
 
-- Pod mới đã Ready và Available theo minReadySeconds.
-- Số replica Available không thấp hơn ngưỡng đã định.
-- Không có restart/probe failure tăng bất thường.
-- Error rate và latency không vượt SLO/ngưỡng so với baseline.
-- Dependency còn đủ capacity.
-- Business metrics không cho thấy lỗi dữ liệu hoặc tác dụng phụ.
-- Dashboard và alert vẫn hoạt động.
-- Người trực xác nhận có thể tiếp tục.
+- New Pods are Ready and Available per `minReadySeconds`.
+- Available replicas remain at or above the defined floor.
+- No abnormal rise in restarts or probe failures.
+- Error rate and latency stay within SLO/thresholds versus baseline.
+- Dependencies retain sufficient headroom.
+- Business metrics show no data errors or unwanted side effects.
+- Dashboards and alerts remain operational.
+- Operator confirms it is safe to proceed.
 
-Ngưỡng số cụ thể phải lấy từ SLO và đặc tính dịch vụ. Ví dụ “5xx dưới 1% trong 5 phút” chỉ là một mẫu có thể tham khảo, không phải ngưỡng áp dụng chung.
+Exact numeric thresholds must derive from the service's SLOs and profile. An example like "5xx under 1% for 5 minutes" is purely illustrative, not a universal standard.
 
-## 13. Khác biệt giữa Deployment Rolling Update và progressive delivery
+## 13. Differences Between Deployment Rolling Update and Progressive Delivery
 
-Rolling Update của Kubernetes Deployment điều khiển số Pod cũ/mới dựa trên replica và rollout strategy. Nó không tự cung cấp đầy đủ:
+Kubernetes Deployment RollingUpdate manages old/new Pod counts via replicas and rollout strategy. It does not natively provide:
 
-- Chia traffic theo tỷ lệ request chính xác.
-- Canary analysis theo business metrics.
-- Approval gate sau mỗi mức traffic.
-- Tự động rollback dựa trên metric tùy chỉnh.
-- Điều phối nhiều service hoặc database migration theo release.
+- Exact request-percentage traffic splitting.
+- Canary analysis driven by business metrics.
+- Automated approval gates after each traffic increment.
+- Automatic rollback based on custom metrics.
+- Coordinated orchestration across multiple services or database migrations per release.
 
-Nếu cần các khả năng này, có thể dùng pipeline có approval gate, service mesh/ingress traffic splitting hoặc công cụ progressive delivery như Argo Rollouts/Flagger. Cần đánh giá công cụ và cơ chế routing cụ thể của nền tảng đang dùng.
+When those capabilities are needed, use pipelines with approval gates, service mesh/Ingress traffic splitting, or progressive delivery controllers such as Argo Rollouts or Flagger. Evaluate the specific platform tooling and routing mechanisms in use.
 
-**Phân biệt quan trọng:**
+**Key distinctions:**
 
-- maxSurge/maxUnavailable: điều khiển số lượng Pod trong Rolling Update.
-- pause/resume: điều khiển thời điểm Deployment tiếp tục tiến trình.
-- Canary traffic weight: điều khiển tỷ lệ traffic đến phiên bản mới.
-- Rollback: khôi phục revision/route hoặc thực hiện quy trình phục hồi đã định nghĩa.
+- `maxSurge`/`maxUnavailable`: control Pod counts during a Rolling Update.
+- `pause`/`resume`: control when the Deployment advances progression.
+- Canary traffic weight: controls the share of traffic hitting the new version.
+- Rollback: restores a revision/route or executes a defined recovery procedure.
 
-Bốn thao tác này có liên quan nhưng không thay thế lẫn nhau.
+These four controls are related but not interchangeable.
 
-## 14. Lỗi vận hành thường gặp
+## 14. Common Operational Mistakes
 
-1. **Chỉ nhìn updatedReplicas.** Pod mới có thể đã tạo nhưng chưa Available; cần đọc cả Ready, Available, conditions và metrics.
-2. **Nhầm timeout của rollout status với hủy rollout.** Timeout chỉ kết thúc lệnh chờ; cần pause/rollback theo quyết định riêng.
-3. **Nhấn Ctrl+C ở lệnh watch và nghĩ rollout đã dừng.** Ctrl+C chỉ dừng client watch.
-4. **Pause để mong traffic quay về bản cũ.** Pod mới vẫn có thể nhận traffic nếu Ready; cần traffic routing hoặc rollback riêng.
-5. **Sửa Pod template trong lúc pause mà không ghi nhận revision.** Resume có thể triển khai nội dung template mới thay vì candidate ban đầu.
-6. **Resume khi chỉ thấy Pod Ready.** Cần health, business metrics, dependency và bằng chứng nguyên nhân đã được xử lý.
-7. **Cho rằng ProgressDeadlineExceeded tự rollback.** Đây là condition báo tiến độ; nhóm vận hành phải quyết định hành động.
-8. **Dùng PDB thay cho Deployment strategy.** PDB chủ yếu bảo vệ eviction tự nguyện; rollout cần maxSurge, maxUnavailable và readiness phù hợp.
-9. **Undo mà không kiểm tra dữ liệu.** Revision cũ có thể không đọc được schema/message đã được bản mới ghi.
-10. **Không ghi checkpoint.** Người tiếp quản không biết đã thay bao nhiêu Pod, revision nào đang chạy và tại sao rollout bị pause.
+1. **Looking only at `updatedReplicas`.** New Pods may be created yet not Available; read Ready, Available, conditions, and metrics too.
+2. **Confusing `rollout status` timeout with canceling a rollout.** Timeout only ends the watch command; pause/rollback requires a separate decision.
+3. **Pressing Ctrl+C on watch and thinking the rollout stopped.** Ctrl+C only stops the client watch.
+4. **Pausing and expecting traffic to return to the old version.** New Pods still take traffic if Ready; traffic routing or rollback is required separately.
+5. **Editing the Pod template while paused without tracking revisions.** Resuming can deploy the edited template rather than the original candidate.
+6. **Resuming just because Pods turned Ready.** Health, business metrics, dependencies, and proof the root cause is fixed are needed.
+7. **Assuming `ProgressDeadlineExceeded` rolls back automatically.** It is only a progress condition; operations must act.
+8. **Using PDB instead of Deployment strategy.** PDB primarily guards voluntary evictions; rollouts need proper `maxSurge`, `maxUnavailable`, and readiness.
+9. **Running undo without checking data.** Old revisions may fail to read schemas/messages written by the new version.
+10. **Skipping checkpoint logs.** The next responder will not know how many Pods shifted, which revision is running, or why it paused.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Deployment có 8 replica, maxSurge: 2, maxUnavailable: 1. Hai thông số này điều khiển điều gì?
+**Question 1.** A Deployment has 8 replicas, `maxSurge: 2`, `maxUnavailable: 1`. What do these two parameters control?
 
-*Gợi ý trả lời:* maxSurge cho phép tối đa 2 Pod vượt desired replicas; maxUnavailable cho phép tối đa 1 Pod không Available theo strategy trong lúc cập nhật. Chúng điều khiển nhịp thay Pod, không trực tiếp điều khiển tỷ lệ request.
+*Suggested answer:* `maxSurge` allows up to 2 Pods above desired replicas; `maxUnavailable` allows up to 1 Pod unavailable under strategy limits during updates. They govern Pod replacement cadence, not request ratios directly.
 
-**Câu 2.** updatedReplicas bằng 8 nhưng availableReplicas chỉ bằng 5. Có thể kết luận rollout hoàn tất không?
+**Question 2.** `updatedReplicas` equals 8 while `availableReplicas` is only 5. Can you conclude the rollout is finished?
 
-*Gợi ý trả lời:* Không. Tám Pod thuộc template mới đã được tạo/được tính là updated, nhưng chỉ năm Pod Available. Cần kiểm tra readiness, minReadySeconds, events và điều kiện Deployment.
+*Suggested answer:* No. Eight Pods from the new template exist/count as updated, yet only five are Available. Inspect readiness, `minReadySeconds`, events, and Deployment conditions.
 
-**Câu 3.** Chạy kubectl rollout status ... --timeout=5m hết thời gian. Rollout có tự dừng không?
+**Question 3.** Running `kubectl rollout status ... --timeout=5m` times out. Does the rollout stop automatically?
 
-*Gợi ý trả lời:* Không. Timeout kết thúc việc chờ của client. Deployment controller vẫn tiếp tục reconcile trừ khi có hành động kiểm soát riêng hoặc điều kiện khác.
+*Suggested answer:* No. Timeout only terminates client waiting. The Deployment controller continues reconciling unless explicit control actions or other conditions intervene.
 
-**Câu 4.** Sau khi kubectl rollout pause, traffic có tự động quay về Pod cũ không?
+**Question 4.** After `kubectl rollout pause`, does traffic automatically revert to old Pods?
 
-*Gợi ý trả lời:* Không. Pause giữ tiến trình rollout; Pod hiện tại vẫn chạy và Service vẫn chọn endpoint Ready. Muốn đổi traffic hoặc rollback cần thao tác riêng.
+*Suggested answer:* No. Pause freezes rollout progression; existing Pods stay running and the Service still selects Ready endpoints. Changing traffic or rolling back requires separate actions.
 
-**Câu 5.** Khi nào nên resume sau khi pause?
+**Question 5.** When should you resume after a pause?
 
-*Gợi ý trả lời:* Khi đã hiểu và xử lý nguyên nhân, Pod health ổn định, metrics nghiệp vụ và dependency đạt ngưỡng, cấu hình đã review và có người theo dõi lô tiếp theo.
+*Suggested answer:* When the root cause is understood and resolved, Pod health is stable, business metrics and dependencies meet thresholds, configurations are reviewed, and someone is monitoring the next batch.
 
-**Câu 6.** Deployment báo ProgressDeadlineExceeded. Kubernetes có tự undo revision không?
+**Question 6.** The Deployment reports `ProgressDeadlineExceeded`. Does Kubernetes undo the revision automatically?
 
-*Gợi ý trả lời:* Không. Condition báo rollout không đạt tiến độ trong thời gian quy định. Nhóm vận hành phải điều tra và chọn resume, rollback hoặc forward fix.
+*Suggested answer:* No. The condition reports that the rollout failed to progress within the configured time. Operations must investigate and choose resume, rollback, or forward-fix.
 
-**Câu 7.** Vì sao không nên sửa image tùy tiện trong lúc Deployment đang paused?
+**Question 7.** Why should you avoid editing the image casually while a Deployment is paused?
 
-*Gợi ý trả lời:* Thay đổi Pod template trong thời gian pause được gom vào cấu hình sẽ áp dụng khi resume. Điều đó có thể tạo revision mới và thay đổi release candidate đang được điều tra.
+*Suggested answer:* Changes to the Pod template while paused are batched into the configuration applied upon resume, which can create a new revision and alter the release candidate being investigated.
 
-## Kết luận
+## Conclusion
 
-Theo dõi Rolling Update cần kết hợp **trạng thái Deployment/ReplicaSet/Pod**, readiness và availability, events, logs, capacity cùng business metrics. maxSurge, maxUnavailable và minReadySeconds định hình nhịp rollout; checkpoint giúp người vận hành đánh giá từng lô theo bằng chứng.
+Tracking a Rolling Update requires combining **Deployment/ReplicaSet/Pod status**, readiness and availability, events, logs, capacity, and business metrics. `maxSurge`, `maxUnavailable`, and `minReadySeconds` shape rollout pacing; checkpoints enable evidence-based evaluation of each batch.
 
-Khi có bất thường, pause để giữ tiến trình ở trạng thái kiểm soát, điều tra nguyên nhân và đánh giá tác động. Chỉ resume khi điều kiện an toàn đã được xác nhận; nếu không, chọn rollback hoặc forward fix theo compatibility của ứng dụng và dữ liệu. Luôn nhớ rằng pause không đổi traffic, timeout không hủy rollout, và undo image không hoàn tác tác dụng phụ dữ liệu.
-
+When anomalies appear, pause to hold progression under control, investigate root causes, and evaluate blast radius. Resume only when safety conditions are verified; otherwise choose rollback or forward-fix based on application and data compatibility. Always remember: pause does not shift traffic, timeouts do not cancel rollouts, and undoing an image does not undo data side effects.

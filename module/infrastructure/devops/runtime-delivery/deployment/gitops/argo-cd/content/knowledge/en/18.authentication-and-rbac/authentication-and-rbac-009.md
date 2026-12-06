@@ -1,62 +1,62 @@
-# Kiểm tra policy hiệu lực và quyền mặc định của người đăng nhập
+# Auditing Effective Policies and Default Permissions of Logged-In Users
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Trong Argo CD, đăng nhập thành công chỉ chứng minh hệ thống nhận diện được một phiên. Để kết luận người đó được xem, đồng bộ hay sửa một Application, cần biết **đúng danh tính của phiên, đúng policy đang được nạp và đúng yêu cầu phân quyền**. Một đoạn CSV có vẻ chặt chẽ chưa đủ chứng minh quyền thực tế đã chặt chẽ.
+In Argo CD, a successful login only proves the system recognizes a session. To conclude whether someone can view, sync, or edit an Application, you must know **the exact identity of the session, the exact policy currently loaded, and the exact authorization request**. A CSV snippet that looks tight is not enough to prove actual permissions are tight.
 
-Giả sử nhóm nền tảng muốn thành viên mới chỉ nhìn thấy ứng dụng của nhóm mình. Quản trị viên thêm một dòng `deny` cho `team-b/private`, nhưng người đó vẫn mở được ứng dụng. Nguyên nhân có thể nằm ở `policy.default: role:readonly`: quyền đọc đã được cấp ở lớp mặc định trước khi policy riêng của tài khoản được xét. Một nguyên nhân khác là đang thử bằng phiên quản trị viên được lưu trong CLI.
+Suppose the platform team wants new members to see only their own team's applications. An administrator adds a `deny` line for `team-b/private`, yet the user can still open that application. The cause may lie in `policy.default: role:readonly`: read access was granted at the default layer before the account's individual policy was reached. Another possibility is testing with an administrator session cached in the CLI.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: phân phối ứng dụng Kubernetes theo GitOps, dùng Git làm trạng thái mong muốn và Argo CD đối soát với cluster. RBAC ở đây bảo vệ các yêu cầu gửi đến Argo CD. Nó cần được kiểm chứng cùng với AppProject và quyền của controller để kết luận một người có thể gây ra thay đổi nào trên Kubernetes.
+This lesson sits within DEVOPS_ARGO_CD: GitOps delivery for Kubernetes applications, using Git as desired state and Argo CD reconciling against clusters. RBAC here protects requests sent to Argo CD. It must be verified alongside AppProjects and controller permissions to conclude what changes a user can cause in Kubernetes.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định phiên đang gửi yêu cầu là tài khoản cục bộ, người dùng SSO hay token thuộc project.
-- Tìm đầy đủ nguồn policy, gồm quyền mặc định và các phần policy ghép.
-- Phân biệt kiểm tra cú pháp, mô phỏng một subject và kiểm tra quyền bằng phiên thực tế.
-- Xây dựng ca kiểm tra được phép, bị từ chối và tài khoản chưa có nhóm riêng.
-- Giải thích vì sao một kết quả `yes` chưa bảo đảm thao tác triển khai sẽ hoàn tất.
-- Lưu bằng chứng đủ để người khác tái hiện kết luận mà không cần chia sẻ token.
+- Determine whether the session sending requests is a local account, SSO user, or project token.
+- Locate all policy sources, including default permissions and merged policy segments.
+- Distinguish syntax validation, subject simulation, and real-session permission checks.
+- Build test cases for allowed operations, denied operations, and accounts without dedicated groups.
+- Explain why a `yes` result does not guarantee a deployment operation will finish.
+- Capture enough evidence for others to reproduce conclusions without sharing tokens.
 
-Các lệnh trong bài là ví dụ để người học chạy trên môi trường của mình; những bảng kết quả lab là **kỳ vọng cần kiểm chứng**, không phải báo cáo đã thực thi trên một cluster cụ thể.
+Commands in this lesson are examples to run in your own environment; lab result tables are **expectations to verify**, not execution reports from a specific cluster.
 
-## 1. “Policy hiệu lực” gồm những gì?
+## 1. What Does "Effective Policy" Consist Of?
 
-Có thể xem một quyết định phân quyền như câu hỏi:
+An authorization decision can be framed as:
 
-> Phiên này có được thực hiện action A trên resource R với object O, theo cấu hình đang hiệu lực tại thời điểm T hay không?
+> Is this session allowed to perform action A on resource R for object O, under the configuration effective at time T?
 
-Ví dụ:
+Example:
 
 ~~~text
-Danh tính: lab.member
+Identity:  lab.member
 Resource:  applications
 Action:    sync
 Object:    team-a/dev-demo
-Thời điểm: sau khi cấu hình RBAC mới đã được máy chủ nạp
+Time:      after the server has loaded the new RBAC configuration
 ~~~
 
-Không nên rút gọn câu hỏi thành “lab.member thuộc role nào?”. Một role có thể kế thừa role khác; mọi người đăng nhập còn có baseline từ `policy.default`; người dùng SSO có nhiều claim; AppProject có thể bổ sung role cho yêu cầu liên quan đến project.
+Do not reduce the question to "which role does `lab.member` belong to?". One role can inherit another; every logged-in user has a baseline from `policy.default`; SSO users carry multiple claims; AppProjects can add roles for project-related requests.
 
-Để điều tra có hệ thống, thu thập các nhóm đầu vào sau:
+To investigate systematically, collect these input groups:
 
-| Nhóm đầu vào | Cần biết điều gì? | Sai sót dễ gặp |
+| Input group | What to know | Common pitfalls |
 |---|---|---|
-| Phiên gọi API | Server, tài khoản, issuer, groups, phương thức đăng nhập | CLI còn dùng token quản trị viên |
-| Cấu hình RBAC toàn cục | `policy.default`, `policy.csv`, các phần `policy.*.csv`, `policy.matchMode`, `scopes` | Chỉ đọc một file CSV trong Git |
-| Policy project | Role, group và policy trong AppProject liên quan | Bỏ sót quyền cấp qua project |
-| Hình dạng yêu cầu | Resource, action, object chính xác | Nhầm tên app với tên object RBAC |
-| Phiên bản và cấu hình máy chủ | Hành vi RBAC của bản đang chạy, tham số liên quan | Dùng tài liệu bản mới để giải thích máy chủ cũ |
-| Lớp thực thi phía sau | AppProject, kết nối repository, cluster credential, admission | Gọi mọi lỗi triển khai là lỗi quyền người dùng |
+| API-calling session | Server, account, issuer, groups, login method | CLI still using an admin token |
+| Global RBAC config | `policy.default`, `policy.csv`, `policy.*.csv` segments, `policy.matchMode`, `scopes` | Reading only one CSV file in Git |
+| Project policy | Roles, groups, and policies inside relevant AppProjects | Missing project-granted permissions |
+| Request shape | Exact resource, action, object | Confusing app name with RBAC object name |
+| Server version and config | RBAC behavior of running release, relevant parameters | Using newer docs to explain an older server |
+| Downstream execution layer | AppProject, repository access, cluster credentials, admission | Calling every deployment failure a user permission error |
 
-Quy trình tốt bắt đầu từ một thao tác cụ thể rồi lần ngược nguồn cấp quyền. Không bắt đầu bằng việc thêm wildcard để “xem có hết lỗi không”, vì hành động đó làm thay đổi chính đối tượng đang cần đo.
+A sound workflow starts from one specific operation and traces permission sources backward. Do not start by adding wildcards to "see if the error goes away," because doing so alters the very thing you are trying to measure.
 
-## 2. Quyền mặc định là baseline của phiên
+## 2. Default Permissions Are the Session Baseline
 
-### 2.1. Ba khái niệm “default” cần tách biệt
+### 2.1. Three concepts of "default" to separate
 
-`policy.default` nằm trong `argocd-rbac-cm` và chỉ role được dùng làm baseline phân quyền. AppProject có tên `default` là một tài nguyên khác. Namespace mặc định của Kubernetes hoặc namespace cài Argo CD lại là chuyện khác nữa.
+`policy.default` lives in `argocd-rbac-cm` and names the role used as the authorization baseline. The AppProject named `default` is a different resource. Kubernetes' `default` namespace or Argo CD's installation namespace is yet another thing.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -72,15 +72,15 @@ data:
     g, lab.member, role:team-a-reader
 ~~~
 
-Trong ví dụ này, chuỗi `role:authenticated` không có ý nghĩa đặc biệt chỉ vì tên của nó. Tên role không tự sinh quyền. Nếu không có policy cấp quyền cho role đó, baseline không được cấp quyền nghiệp vụ từ những dòng `p` trong ví dụ; quyền xem ứng dụng nhóm A của `lab.member` đến từ role riêng.
+In this example, the string `role:authenticated` carries no special meaning from its name alone. Role names do not create permissions. Without policies granting permissions to that role, the baseline gets no business permissions from the `p` lines shown; `lab.member`'s ability to view team A apps comes from its dedicated role.
 
-Đừng suy luận rằng mỗi role phải mang tên `role:authenticated`, hoặc rằng đây là một built-in role. Đây là tên do người vận hành chọn để thể hiện ý định.
+Do not assume every role must be named `role:authenticated`, or that it is a built-in role. It is a name chosen by the operator to express intent.
 
-### 2.2. Vì sao thêm deny chưa thu hồi được quyền mặc định?
+### 2.2. Why adding `deny` fails to revoke default permissions
 
-Tài liệu Argo CD nêu rõ quyền được cấp qua default policy không thể bị chặn lại bằng `deny` cho người dùng. Vì vậy, khi muốn thu hẹp phạm vi cho người mới đăng nhập, cần thiết kế baseline phù hợp trước. Đặt baseline rộng rồi cố vá bằng nhiều dòng từ chối sẽ không đạt mục tiêu. [Tài liệu RBAC về quyền mặc định](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
+Argo CD documentation explicitly notes that permissions granted via the default policy cannot be blocked by a user-level `deny`. Therefore, when narrowing scope for newly logged-in users, design an appropriate baseline first. Setting a broad baseline and trying to patch it with many deny lines will not achieve the goal. [RBAC documentation on default policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
 
-Ví dụ cần điều tra:
+Case to investigate:
 
 ~~~yaml
 data:
@@ -89,30 +89,30 @@ data:
     p, new-user, applications, get, team-b/private, deny
 ~~~
 
-`role:readonly` là built-in role có các quyền đọc rộng. Không nên hiểu tên “readonly” là “chỉ đọc ứng dụng trong project của tôi”. Định nghĩa built-in upstream còn có các quyền đọc tài nguyên quản trị và logs; cần đối chiếu đúng tag phiên bản triển khai để biết tập quyền cụ thể. [Định nghĩa built-in policy của Argo CD](https://github.com/argoproj/argo-cd/blob/master/assets/builtin-policy.csv).
+`role:readonly` is a built-in role with broad read permissions. Do not interpret "readonly" as "read-only for apps in my own project." Upstream built-in definitions also include read access to administrative resources and logs; check the exact deployed version tag for its specific permission set. [Argo CD built-in policy definition](https://github.com/argoproj/argo-cd/blob/master/assets/builtin-policy.csv).
 
-Ở mức triển khai, hàm enforce thử default role trước và trả về thành công ngay khi default role cho phép. Đây là cơ sở để giải thích ví dụ trên. Phân tích này nói về **allow từ default role**; không nên mở rộng thành khẳng định mọi `deny` trong default role đều là một lệnh cấm toàn cục cho mọi đường cấp quyền. [Mã nguồn bộ thực thi RBAC](https://github.com/argoproj/argo-cd/blob/master/util/rbac/rbac.go).
+At the implementation level, the enforce function checks the default role first and returns success immediately if the default role allows it. That explains the example above. This analysis addresses **an allow from the default role**; do not overgeneralize it into claiming any `deny` in a default role acts as a global block overriding every other grant path. [RBAC enforcer source code](https://github.com/argoproj/argo-cd/blob/master/util/rbac/rbac.go).
 
-Bài học vận hành là đặt câu hỏi: “Một tài khoản vừa được tạo, chưa có role riêng, đang được làm gì?”. Tài khoản đó là phép thử rõ nhất cho baseline.
+The operational lesson is to ask: "What can a newly created account with no explicit roles do?". That account is the clearest test of your baseline.
 
-### 2.3. Anonymous làm thay đổi tập người hưởng baseline
+### 2.3. Anonymous access changes who receives the baseline
 
-Nếu `users.anonymous.enabled` được bật trong `argocd-cm`, cần đánh giá riêng quyền của người chưa đăng nhập. Một baseline đọc rộng có thể trở thành phạm vi dữ liệu truy cập được qua anonymous, thay vì chỉ dành cho nhân viên đã xác thực.
+If `users.anonymous.enabled` is turned on in `argocd-cm`, evaluate permissions for unauthenticated users separately. A broad read baseline can turn into data accessible anonymously rather than only to authenticated employees.
 
-Không lấy kết quả của một trình duyệt còn cookie đăng nhập để kết luận anonymous đã bị khóa. Hãy kiểm tra bằng phiên không có credential, đồng thời xác nhận cấu hình máy chủ và phản hồi thực tế. Nếu môi trường không cho phép anonymous thì không bật nó chỉ để thực hiện bài học.
+Do not use a browser holding a login cookie to conclude anonymous access is locked down. Test with a credential-free session while confirming server configuration and actual responses. If the environment does not allow anonymous access, do not enable it just to run this lesson.
 
-## 3. Xác định đúng người đang gửi yêu cầu
+## 3. Identifying Who Is Actually Sending Requests
 
-### 3.1. Tách phiên kiểm toán và phiên thử quyền
+### 3.1. Separate auditing sessions from permission-testing sessions
 
-Một người vận hành thường cần hai vai trò trong quá trình kiểm tra:
+An operator often needs two roles during verification:
 
-- Phiên kiểm toán có quyền đọc cấu hình và quan sát máy chủ.
-- Phiên thành viên có đúng danh tính cần đánh giá.
+- An audit session with permissions to read configs and inspect the server.
+- A member session holding the exact identity under evaluation.
 
-Không dùng kết quả của phiên kiểm toán thay cho thành viên. Không dùng `--core` để thử Argo CD API RBAC, vì chế độ đó làm việc trực tiếp với Kubernetes thay vì đi qua cùng đường phân quyền của API server.
+Do not substitute the audit session's results for the member's. Do not use `--core` to test Argo CD API RBAC, because that mode talks directly to Kubernetes instead of passing through the API server's authorization path.
 
-Các ví dụ phía dưới giả định đã có Argo CD context `member-lab` được đăng nhập bằng người dùng cần thử. Chọn một terminal hoặc tệp cấu hình CLI riêng cho phiên đó. Kiểm tra các cờ hay biến môi trường cung cấp token/server để tránh credential ngoài ý muốn ghi đè context.
+The examples below assume an Argo CD context `member-lab` is logged in as the user under test. Use a separate terminal or CLI config file for that session. Check flags or environment variables supplying tokens/servers so unintended credentials do not override the context.
 
 ~~~bash
 argocd account get-user-info --argocd-context member-lab -o yaml
@@ -120,65 +120,65 @@ argocd account get-user-info --argocd-context member-lab -o yaml
 argocd version --argocd-context member-lab
 ~~~
 
-Lệnh đầu lấy thông tin người dùng của phiên hiện tại. Khi ghi bằng chứng, lưu username, issuer và các nhóm cần thiết sau khi che dữ liệu cá nhân phù hợp; không lưu token. [Tham chiếu get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/).
+The first command fetches user info for the current session. When recording evidence, save username, issuer, and necessary groups after redacting sensitive personal data; do not save tokens. [get-user-info reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/).
 
-Một bản ghi hữu ích có thể ở dạng:
+A useful record looks like:
 
 ~~~text
 Argo CD endpoint: cd.lab.example
 Context: member-lab
 Authentication: SSO
-Username/subject đã kiểm tra: <đã đối chiếu>
+Verified username/subject: <verified>
 Relevant groups: academy:dev
-Client/server versions: <đã ghi nhận>
-Token value: không thu thập
+Client/server versions: <recorded>
+Token value: not collected
 ~~~
 
-Không tự thay subject bằng email chỉ vì email dễ đọc hơn. Việc map danh tính phụ thuộc cấu hình SSO, claim mà máy chủ nhận và policy của hệ thống.
+Do not swap subject for email just because email is easier to read. Identity mapping depends on SSO configuration, claims received by the server, and system policies.
 
-### 3.2. Groups phải đến được Argo CD và được chọn để phân quyền
+### 3.2. Groups must reach Argo CD and be selected for authorization
 
-Một nhóm có mặt trong cổng quản trị IdP chưa chứng minh nó đã có trong phiên Argo CD. Đường kiểm tra gồm: người dùng thuộc nhóm ở IdP, nhóm được đưa vào claim theo cấu hình SSO, máy chủ nhận được claim và `scopes` của RBAC chọn claim phù hợp.
+A group appearing in the IdP admin portal does not prove it is present in the Argo CD session. The verification chain includes: user belongs to group in IdP, group is included in claims per SSO config, server receives the claim, and RBAC `scopes` selects the appropriate claim.
 
-`scopes` trong `argocd-rbac-cm` là cấu hình chọn claim phục vụ RBAC, không tự buộc IdP phát thêm claim. Ví dụ giá trị `'[groups, email]'` cũng khiến email tham gia quá trình đối chiếu subject theo cấu hình đó. Khi mở rộng claim được dùng, cần đánh giá lại nguy cơ một chuỗi trùng tên vô tình nhận quyền.
+`scopes` in `argocd-rbac-cm` configures which claims are evaluated for RBAC; it does not force the IdP to emit extra claims. For example, `'[groups, email]'` also brings email into subject matching under that config. Whenever expanding used claims, re-evaluate the risk of a colliding string unintentionally receiving permissions.
 
-Nếu vừa thay đổi nhóm ở IdP, phải kiểm tra claim của phiên hiện tại và đăng nhập lại khi cần để lấy phiên mới. Không giả định token cũ tự phản ánh membership mới chỉ vì danh sách trong IdP đã đổi. [Hướng dẫn cấu hình SSO và claim](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/).
+If you just changed groups in the IdP, inspect the current session's claims and log in again when needed to obtain a fresh session. Do not assume old tokens automatically reflect new memberships just because the IdP list changed. [SSO and claims configuration guide](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/).
 
-### 3.3. Local account và nhóm SSO có thể trùng chuỗi
+### 3.3. Local accounts and SSO groups can share identical strings
 
-Ví dụ một local account tên `academy:dev` trùng tên nhóm SSO có thể làm việc đọc policy trở nên khó hiểu. Dòng:
+For example, a local account named `academy:dev` matching an SSO group name can make policy reading confusing. Line:
 
 ~~~csv
 g, academy:dev, role:team-a-reader
 ~~~
 
-cần được giải thích trong ngữ cảnh danh tính thật đang gọi API. Một phép mô phỏng chuỗi `academy:dev` không đủ chứng minh một JWT cụ thể sẽ đi qua cùng các bước.
+must be interpreted in the context of the real identity calling the API. Simulating string `academy:dev` is insufficient to prove a specific JWT will traverse the exact same steps.
 
-Trong thiết kế tên mới, nên tránh trùng lẫn giữa local account, nhóm SSO và tên role. Khi kiểm toán hệ thống đã tồn tại, ghi cả loại danh tính lẫn chuỗi định danh; đừng đổi tên vội trước khi tìm hết nơi đang sử dụng nó.
+In new naming designs, avoid collisions between local accounts, SSO groups, and role names. When auditing existing systems, record both identity type and identifier string; do not rush to rename before finding every place it is referenced.
 
-### 3.4. Đừng suy rộng deny qua mọi nhóm
+### 3.4. Do not overgeneralize `deny` across all groups
 
-Trong một phép đánh giá policy, dòng từ chối phù hợp có vai trò quan trọng và không phụ thuộc việc đứng trước hay sau dòng cho phép. Tuy nhiên, người dùng SSO có nhiều group không đơn giản tương đương một subject duy nhất chứa tất cả các dòng policy.
+Within a single policy evaluation, a matching deny line carries weight regardless of whether it appears before or after an allow line. However, an SSO user with multiple groups is not simply equivalent to a single subject owning all policy lines.
 
-Mã nguồn bộ xử lý claim upstream xét subject và các nhóm, có phần policy runtime của project. Vì thế, khi mục tiêu là chặn một thao tác cho người thuộc nhiều nhóm, cần kiểm tra **đúng phiên đa nhóm** trên phiên bản sử dụng. Không dùng kết quả `No` của một tên nhóm đơn lẻ để kết luận quyền tổng hợp của người dùng đó cũng bị từ chối. [Bộ phân quyền dựa trên claim và AppProject](https://github.com/argoproj/argo-cd/blob/master/server/rbacpolicy/rbacpolicy.go).
+Upstream claim-processing code evaluates the subject and groups alongside runtime project policies. Therefore, when the goal is blocking an operation for someone in multiple groups, test **the exact multi-group session** on your running version. Do not use a `No` result from a single group name to conclude that the user's combined permissions are also denied. [Claim- and AppProject-based authorizer](https://github.com/argoproj/argo-cd/blob/master/server/rbacpolicy/rbacpolicy.go).
 
-Một mẫu kiểm tra đáng giá là:
+A valuable test pattern is:
 
-| Phiên thử | Vai trò trong phép đo |
+| Test session | Measurement role |
 |---|---|
-| Người chưa có nhóm nghiệp vụ | Đo baseline |
-| Người chỉ có nhóm A | Đo đường cấp quyền A |
-| Người chỉ có nhóm B | Đo đường cấp quyền B |
-| Người đồng thời thuộc A và B | Đo sự tương tác của các đường cấp quyền |
-| Local account có tên gần giống nhóm | Phát hiện nhầm chuỗi hoặc nhầm phiên |
+| User without business groups | Measures baseline |
+| User with only group A | Measures grant path A |
+| User with only group B | Measures grant path B |
+| User belonging to both A and B | Measures interaction of grant paths |
+| Local account named similarly to group | Catches string or session mix-ups |
 
-Nếu cần bảo đảm một nhóm không nhận quyền sync production, thiết kế đường cấp quyền sao cho họ không nhận grant rộng từ nơi khác. Tính đúng không nên dựa duy nhất vào việc thêm một deny ở một nhóm rồi bỏ qua các nhóm còn lại.
+If you must ensure a group does not get production sync access, design grant paths so they do not receive broad grants elsewhere. Correctness should not depend solely on adding a deny to one group while ignoring remaining groups.
 
-## 4. Kiểm kê đầy đủ cấu hình đang hiệu lực
+## 4. Inventorying the Full Effective Configuration
 
-### 4.1. Đọc cấu hình live và so với nguồn quản lý
+### 4.1. Read live configuration and compare against owning source
 
-Với phiên Kubernetes có quyền kiểm toán phù hợp, đọc ConfigMap thực tế:
+With a Kubernetes session holding appropriate audit permissions, inspect live ConfigMaps:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get configmap argocd-rbac-cm -o yaml
@@ -188,103 +188,103 @@ kubectl --context platform-lab -n argocd get configmap argocd-cm -o yaml
 kubectl --context platform-lab -n argocd get appproject team-a -o yaml
 ~~~
 
-Các lệnh này phục vụ điều tra cấu hình, không phải phép thử quyền của `member-lab`. Kubeconfig `platform-lab` và Argo CD context `member-lab` thuộc hai hệ thống cấu hình khác nhau.
+These commands inspect configuration, not test `member-lab` permissions. Kubeconfig `platform-lab` and Argo CD context `member-lab` belong to two different configuration systems.
 
-Không cần đưa toàn bộ cấu hình SSO hoặc thông tin người dùng vào ticket công khai. Bản lưu phục vụ kiểm toán phải theo quy định bảo vệ dữ liệu của tổ chức.
+Do not paste full SSO configs or user info into public tickets. Audit archives must follow organizational data protection rules.
 
-So sánh bản live với Git hoặc với công cụ đang quản lý cài đặt. Nếu Argo CD tự quản lý ConfigMap của nó, một bản sửa tay có thể bị reconciliation ghi lại. Nếu có Helm, operator hay công cụ khác cùng quản lý, phải xác định đúng nơi khai báo trước khi đề xuất thay đổi.
+Compare live state with Git or whatever tool manages the installation. If Argo CD self-manages its ConfigMaps, manual edits may be reverted by reconciliation. If Helm, an operator, or another tool co-manages them, identify the owning declaration before proposing changes.
 
-### 4.2. Những trường phải kiểm tra
+### 4.2. Fields that must be inspected
 
-| Vị trí | Câu hỏi kiểm toán |
+| Location | Audit question |
 |---|---|
-| `argocd-rbac-cm.data.policy.default` | Tài khoản không có grant riêng hưởng quyền nào? |
-| `argocd-rbac-cm.data.policy.csv` | Có grant, deny và role binding nào? |
-| `argocd-rbac-cm.data.policy.<tên>.csv` | Có quyền được thêm từ một phần policy khác? |
-| `argocd-rbac-cm.data.policy.matchMode` | Mẫu đang được hiểu theo glob hay regex? |
-| `argocd-rbac-cm.data.scopes` | Claim nào được dùng ngoài subject? |
-| `argocd-cm.data.users.anonymous.enabled` | Người chưa đăng nhập có thuộc phạm vi cần thử không? |
-| `AppProject.spec.roles` | Có role và group cấp quyền cho project này không? |
-| Cấu hình theo phiên bản | Có cơ chế RBAC đặc biệt nào ảnh hưởng thao tác đang thử? |
+| `argocd-rbac-cm.data.policy.default` | Which permissions do accounts with no dedicated grants receive? |
+| `argocd-rbac-cm.data.policy.csv` | Which grants, denies, and role bindings exist? |
+| `argocd-rbac-cm.data.policy.<name>.csv` | Are permissions added from another policy segment? |
+| `argocd-rbac-cm.data.policy.matchMode` | Are patterns evaluated as glob or regex? |
+| `argocd-rbac-cm.data.scopes` | Which claims are evaluated besides subject? |
+| `argocd-cm.data.users.anonymous.enabled` | Are unauthenticated users within test scope? |
+| `AppProject.spec.roles` | Are there roles and groups granting access to this project? |
+| Version-specific settings | Does any special RBAC mechanism affect the operation under test? |
 
-ConfigMap YAML là đầu vào thuận tiện khi mô phỏng vì giữ được CSV cùng default role và match mode. Một file CSV thuần không mang theo toàn bộ các trường đó. [Ví dụ cấu trúc argocd-rbac-cm](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-rbac-cm-yaml/).
+ConfigMap YAML is a convenient simulation input because it preserves the CSV along with default role and match mode. A raw CSV file alone omits those fields. [Sample argocd-rbac-cm structure](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-rbac-cm-yaml/).
 
-Các phần policy có tên `policy.<tên>.csv` được ghép với `policy.csv`. Không được xem một phần là “ngoại lệ không hoạt động” chỉ vì nó không có trong file chính. Thứ tự key khi ghép không biến policy thành firewall xử lý dòng đầu khớp; đừng dùng đổi thứ tự dòng như một biện pháp thu hồi quyền.
+Policy segments named `policy.<name>.csv` are merged with `policy.csv`. Never treat a segment as an "inactive extra" just because it is outside the main key. Key merge order does not turn policies into a first-match firewall; do not rely on reordering lines as a revocation method.
 
-Khi chụp bằng chứng, lưu tên các key, nội dung policy liên quan, resourceVersion và revision nguồn khai báo. Nếu chỉ ghi “đã kiểm tra RBAC hôm nay”, người khác khó biết bạn đã kiểm tra trước hay sau lần cập nhật nào.
+When capturing evidence, record key names, relevant policy text, `resourceVersion`, and source revision. Simply writing "checked RBAC today" makes it hard for others to know whether you checked before or after a given update.
 
-### 4.3. Role trong AppProject cũng là nguồn cấp quyền
+### 4.3. AppProject roles are also a permission source
 
-Một AppProject có thể định nghĩa role với subject dạng `proj:<project>:<role>` và ánh xạ groups. Chính vì vậy, đọc mỗi `argocd-rbac-cm` chưa đủ giải thích quyền của người dùng trong project.
+An AppProject can define roles with subjects shaped `proj:<project>:<role>` and map groups. Consequently, reading only `argocd-rbac-cm` is not enough to explain a user's permissions within a project.
 
-Ngoài role, AppProject còn có các ràng buộc như nguồn repository và đích triển khai. Đây là một lớp kiểm soát khác với quyền của người gọi API. Một người có quyền sync Application vẫn có thể gặp lỗi do Application không được phép dùng source hoặc destination đó. [Hướng dẫn project và project roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Beyond roles, AppProjects enforce constraints such as repository sources and deployment destinations. That is a different control layer from the API caller's permissions. Someone with Application `sync` permission can still hit errors if the Application is disallowed from using that source or destination. [Projects and project roles guide](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Khi có global project hoặc cơ chế cấu hình project khác, kiểm tra tập cấu hình liên quan đến project mục tiêu theo phiên bản cài đặt. Tránh kết luận “không có grant” chỉ từ một đoạn YAML bị cắt ngắn trong giao diện.
+When global projects or other project config mechanisms exist, inspect all configs related to the target project for your installed version. Avoid concluding "no grants exist" from a truncated UI YAML view.
 
-## 5. Chuẩn hóa bộ resource, action và object
+## 5. Standardizing Resource, Action, and Object
 
-Một sai lầm phổ biến là thử đúng action nhưng sai object rồi gọi kết quả đó là quyền của ứng dụng.
+A common mistake is testing the right action on the wrong object and calling the result the application's permission.
 
-Với Application thông thường trong namespace điều khiển của Argo CD, object thường có dạng `<project>/<application>`. Ví dụ app `dev-demo` thuộc project `team-a` tương ứng `team-a/dev-demo`.
+For regular Applications in Argo CD's control plane namespace, the object typically takes `<project>/<application>`. For example, app `dev-demo` in project `team-a` corresponds to `team-a/dev-demo`.
 
-Khi sử dụng Applications in any namespace, định dạng có thêm namespace của **Application CR**, chẳng hạn `team-a/team-a-cd/dev-demo`. Namespace này không phải namespace mà workload được triển khai tới. Cần đối chiếu cách biểu diễn và tương thích của phiên bản đang chạy. [Tài liệu Application RBAC khi dùng nhiều namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/#application-rbac).
+When using Applications in any namespace, the format adds the **Application CR's namespace**, such as `team-a/team-a-cd/dev-demo`. This namespace is not the namespace where workloads deploy. Check representation and compatibility for your running version. [Application RBAC documentation for multiple namespaces](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/#application-rbac).
 
-Một số tuple cần tách khi xây dựng ma trận:
+Tuples to separate when building a matrix:
 
-| Ý định | Resource | Action | Object ví dụ |
+| Intent | Resource | Action | Sample object |
 |---|---|---|---|
-| Xem Application | `applications` | `get` | `team-a/dev-demo` |
-| Gửi yêu cầu sync | `applications` | `sync` | `team-a/dev-demo` |
-| Sửa cấu hình Application | `applications` | `update` | `team-a/dev-demo` |
-| Xóa Application | `applications` | `delete` | `team-a/dev-demo` |
-| Đọc logs qua Argo CD | `logs` | `get` | `team-a/dev-demo` |
-| Mở exec qua Argo CD | `exec` | `create` | `team-a/dev-demo` |
-| Xem project | `projects` | `get` | `team-a` |
+| View Application | `applications` | `get` | `team-a/dev-demo` |
+| Send sync request | `applications` | `sync` | `team-a/dev-demo` |
+| Edit Application config | `applications` | `update` | `team-a/dev-demo` |
+| Delete Application | `applications` | `delete` | `team-a/dev-demo` |
+| Read logs via Argo CD | `logs` | `get` | `team-a/dev-demo` |
+| Open exec via Argo CD | `exec` | `create` | `team-a/dev-demo` |
+| View project | `projects` | `get` | `team-a` |
 
-Không lấy quyền `get applications` làm bằng chứng rằng logs hoặc exec đã được phép. Ngược lại, nếu baseline built-in đang cấp thêm quyền khác, việc không thấy dòng logs trong policy riêng cũng chưa chứng minh logs bị chặn.
+Do not use `get applications` permission as proof that logs or exec are allowed. Conversely, if the built-in baseline grants extra permissions, the absence of a `logs` line in custom policy does not prove logs are blocked.
 
-Với repository và cluster, object có quy tắc riêng và có thể mang project scope. Đối với cluster, cần dùng server URL theo định dạng RBAC phù hợp, không tự thay bằng tên hiển thị của cluster. Khi chưa chắc định dạng, đối chiếu tài liệu đúng phiên bản và log từ chối đã được làm sạch thay vì thử wildcard toàn cục.
+Repositories and clusters have their own object rules and may carry project scoping. For clusters, use the server URL in the proper RBAC format rather than substituting the cluster display name. When unsure of format, consult version-matched docs and sanitized denial logs instead of testing global wildcards.
 
-Hai lưu ý khi viết mẫu:
+Two notes when writing patterns:
 
-- Ở chế độ glob, ký tự `/` không tạo ranh giới thư mục như nhiều người thường hình dung. Hãy thử cả tên nằm ngoài ý định, đặc biệt khi dùng `*`.
-- Các action liên quan managed resource, resource action hay rollback có hành vi phụ thuộc phiên bản và cấu hình. Một action bị CLI từ chối là không hợp lệ không tương đương với một quyết định RBAC `no`.
+- In glob mode, `/` does not create directory boundaries as many expect. Test names outside intended scope, especially when using `*`.
+- Actions related to managed resources, resource actions, or rollback have version- and config-dependent behavior. An action rejected by the CLI as invalid is not equivalent to an RBAC `no` decision.
 
-Để kiểm tra một ứng dụng cụ thể, dùng object cụ thể. Câu hỏi với object `*` là một phép khớp mẫu; nó không tự duyệt mọi Application hiện có rồi chứng minh người dùng được phép trên từng ứng dụng.
+To check a specific application, use the specific object. Querying object `*` is a pattern match; it does not iterate over all existing Applications and prove the user has access to each one.
 
-## 6. Ba mức kiểm tra bổ sung cho nhau
+## 6. Three Complementary Verification Levels
 
-### 6.1. Kiểm tra cú pháp: validate
+### 6.1. Syntax validation: `validate`
 
 ~~~bash
 argocd admin settings rbac validate --policy-file candidate-rbac.yaml
 ~~~
 
-Lệnh này kiểm tra policy đầu vào theo công cụ của CLI. Cấu hình hợp lệ về cú pháp vẫn có thể cấp quyền rộng hơn mong muốn, chọn nhầm subject hoặc thiếu policy project. Vì vậy, `validate` là điều kiện đầu tiên, không phải kết quả kiểm toán cuối cùng. [Tham chiếu rbac validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/).
+This checks the input policy syntax per the CLI tool. A syntactically valid config can still grant overly broad access, pick the wrong subject, or omit project policies. Thus `validate` is the first gate, not the final audit result. [rbac validate reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/).
 
-### 6.2. Mô phỏng một subject: admin settings rbac can
+### 6.2. Simulating a subject: `admin settings rbac can`
 
-Cú pháp đặt subject trước action:
+Syntax places subject before action:
 
 ~~~bash
 argocd admin settings rbac can lab.member get applications 'team-a/dev-demo' --policy-file candidate-rbac.yaml
 ~~~
 
-Đầu vào có thể là file CSV hoặc ConfigMap YAML. Khi cần default role và match mode, ưu tiên giữ cả ConfigMap thay vì chỉ copy `policy.csv`. Công cụ cũng hỗ trợ đọc ConfigMap từ Kubernetes namespace:
+Input can be a CSV file or ConfigMap YAML. When default role and match mode matter, prefer keeping the full ConfigMap rather than copying only `policy.csv`. The tool also supports reading the ConfigMap from a Kubernetes namespace:
 
 ~~~bash
 argocd admin settings rbac can lab.member get applications 'team-a/dev-demo' --namespace argocd --context platform-lab
 ~~~
 
-Ở lệnh thứ hai, `--context` là **Kubernetes context** dùng để đọc cấu hình; nó không đăng nhập thành `lab.member` trên Argo CD. Chọn đúng một nguồn đầu vào theo CLI đang sử dụng: file hoặc namespace. [Tham chiếu rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/).
+In the second command, `--context` is the **Kubernetes context** used to read the configuration; it does not log in as `lab.member` on Argo CD. Pick one input source matching your CLI usage: file or namespace. [rbac can reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/).
 
-Lệnh mô phỏng không tạo JWT của subject, không đi qua luồng đăng nhập SSO và không tự tái tạo toàn bộ role runtime của AppProject. Đặc biệt, `--as` hay `--as-group` thuộc lớp Kubernetes không phải cách giả lập các claim SSO cho Argo CD API.
+The simulation command does not mint a JWT for the subject, go through SSO login, or reconstruct all AppProject runtime roles. In particular, Kubernetes `--as` or `--as-group` flags do not simulate SSO claims for the Argo CD API.
 
-Khi tự động hóa, phân biệt `Yes`, `No` và lỗi công cụ. Trong triển khai CLI upstream được tham chiếu, mô phỏng cho phép trả exit code 0, từ chối trả 1; lỗi đầu vào cũng có thể kết thúc lỗi. Cần kiểm tra cả output và stderr, không coi mọi mã khác 0 là “policy đã chặn đúng”. [Mã nguồn công cụ mô phỏng RBAC](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/admin/settings_rbac.go).
+When automating, distinguish `Yes`, `No`, and tool errors. In the referenced upstream CLI implementation, simulation returns exit code 0 for allow and 1 for deny; invalid input errors can also exit non-zero. Inspect both stdout and stderr rather than treating every non-zero exit code as "the policy blocked properly." [RBAC simulator CLI source](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/admin/settings_rbac.go).
 
-### 6.3. Kiểm tra phiên thật: account can-i
+### 6.3. Testing a real session: `account can-i`
 
-Cú pháp này không có tham số subject ở đầu:
+This syntax takes no leading subject argument:
 
 ~~~bash
 argocd account can-i get applications 'team-a/dev-demo' --argocd-context member-lab
@@ -294,25 +294,25 @@ argocd account can-i sync applications 'team-a/dev-demo' --argocd-context member
 argocd account can-i get applications 'team-b/private' --argocd-context member-lab
 ~~~
 
-Nó hỏi API server bằng credential của phiên hiện tại. Đây là bước cần thiết để kiểm tra claim, policy máy chủ và đường xử lý phân quyền thật. [Tham chiếu account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+It queries the API server using the current session's credentials. This step is required to verify claims, server policy, and the live authorization path. [account can-i reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-Vẫn cần hiểu giới hạn: câu trả lời áp dụng cho tuple được hỏi, không chạy trọn thao tác sync, không chứng minh repository truy cập được và không bảo đảm admission của Kubernetes chấp nhận tài nguyên.
+Still understand its limits: the answer applies to the queried tuple; it does not execute a full sync, prove repository reachability, or guarantee Kubernetes admission accepts the resources.
 
-CLI `account can-i` in giá trị trả về từ API; một câu trả lời `no` hợp lệ không nhất thiết làm tiến trình CLI thất bại. Khi viết script, đọc nội dung trả về và xử lý lỗi API riêng, thay vì chỉ kiểm tra exit code như với lệnh mô phỏng. [Mã nguồn lệnh account can-i](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/account.go), [xử lý CanI phía máy chủ](https://github.com/argoproj/argo-cd/blob/master/server/account/account.go).
+CLI `account can-i` prints the value returned by the API; a valid `no` answer does not necessarily make the CLI process fail. When scripting, parse the output text and handle API errors separately rather than relying solely on exit codes as with the simulation command. [account can-i CLI source](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/account.go), [server-side CanI handler](https://github.com/argoproj/argo-cd/blob/master/server/account/account.go).
 
-## 7. Lab cục bộ: chứng minh ảnh hưởng của default role
+## 7. Local Lab: Demonstrating Default Role Impact
 
-### 7.1. Phạm vi và chuẩn bị
+### 7.1. Scope and preparation
 
-Phần này chỉ tạo file policy để mô phỏng. Không áp dụng hai ConfigMap ví dụ vào Argo CD đang phục vụ người dùng. Cần CLI phù hợp với môi trường; một số phiên bản CLI vẫn cần kubeconfig hợp lệ để khởi tạo lệnh dù policy được đọc từ file.
+This section only creates policy files for simulation. Do not apply the two sample ConfigMaps to a user-facing Argo CD instance. You need a CLI matching your environment; some CLI versions still require a valid kubeconfig to initialize commands even when reading policy from files.
 
-Dùng Bash cho các câu lệnh. Tạo file YAML bằng trình soạn thảo, kiểm tra `--help` của CLI khi dùng phiên bản khác. Không thêm `--default-role` tùy ý trong quá trình đo vì cờ đó có thể khiến kết quả khác cấu hình trong file.
+Use Bash for commands. Create YAML files with a text editor, checking `--help` when using a different CLI version. Do not pass `--default-role` arbitrarily during measurements because that flag can make results diverge from the file's config.
 
-Ta muốn `lab.member` xem ứng dụng nhóm A, sync ứng dụng dev, không sync production và không xem ứng dụng nhóm B. `new-user` đại diện người đăng nhập chưa có grant riêng.
+We want `lab.member` to view team A apps, sync dev apps, not sync production, and not view team B apps. `new-user` represents a logged-in user with no individual grants.
 
-### 7.2. Mẫu A: baseline đọc quá rộng
+### 7.2. Sample A: overly broad read baseline
 
-Lưu nội dung sau vào `baseline-wide.yaml`:
+Save the following to `baseline-wide.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -329,7 +329,7 @@ data:
     p, new-user, applications, get, team-b/private, deny
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 argocd admin settings rbac validate --policy-file baseline-wide.yaml
@@ -339,13 +339,13 @@ argocd admin settings rbac can new-user get applications 'team-b/private' --poli
 argocd admin settings rbac can lab.member get applications 'team-b/private' --policy-file baseline-wide.yaml
 ~~~
 
-Kỳ vọng của hai câu hỏi quyền là `Yes` vì built-in default role đã cấp quyền đọc ứng dụng. Dòng deny riêng của `new-user` không đạt mục tiêu chặn ứng dụng này. Nếu kết quả khác kỳ vọng, ghi phiên bản CLI, file thực tế và tham số rồi điều tra; không sửa đáp án bằng cách thay môi trường giữa chừng.
+Expect both permission queries to return `Yes` because the built-in default role already grants application read access. `new-user`'s individual deny line fails to block this application. If results differ from expectations, record CLI version, actual file, and parameters to investigate; do not change the answer by swapping environments mid-test.
 
-Một biến thể để hiểu rõ hơn: đổi tên tài khoản được hỏi thành một chuỗi chưa có trong CSV. Nếu vẫn được đọc, đó là dấu hiệu quyền đến từ baseline, không phải tài khoản đã được đăng ký trong các dòng grouping policy.
+A variant to sharpen understanding: change the queried username to a string absent from the CSV. If it can still read, that signals permissions come from the baseline rather than registered grouping policies.
 
-### 7.3. Mẫu B: baseline tối thiểu và quyền nghiệp vụ rõ ràng
+### 7.3. Sample B: minimal baseline and explicit business permissions
 
-Lưu thành `candidate-rbac.yaml`:
+Save as `candidate-rbac.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -370,17 +370,17 @@ data:
     p, new-user, applications, get, team-b/private, deny
 ~~~
 
-Baseline `role:authenticated` trong ví dụ cố ý chưa có dòng `p` cấp quyền. Đây là lựa chọn phục vụ phép đo, không phải đề nghị thay baseline cho mọi tổ chức. Nhóm sử dụng có thể cần một baseline khác; tập quyền đó phải được mô tả và thử riêng.
+Baseline `role:authenticated` in the example intentionally has no granting `p` lines. This choice serves measurement, not a recommendation to replace the baseline for every organization. Teams may require a different baseline; that permission set must be described and tested separately.
 
-Dòng deny của `new-user` được giữ lại để so sánh với mẫu A. Trong mẫu B, nếu không có nguồn grant khác thì tài khoản đó đã không được phép xem ứng dụng nhóm B ngay cả khi bỏ dòng deny này.
+`new-user`'s deny line is kept to contrast with Sample A. In Sample B, lacking other grant sources, that account would already be barred from viewing team B apps even without this deny line.
 
-Chạy validate trước:
+Run validate first:
 
 ~~~bash
 argocd admin settings rbac validate --policy-file candidate-rbac.yaml
 ~~~
 
-Sau đó dùng cùng một file cho toàn bộ phép mô phỏng:
+Then use the same file for all simulations:
 
 ~~~bash
 argocd admin settings rbac can new-user get applications 'team-b/private' --policy-file candidate-rbac.yaml
@@ -400,20 +400,20 @@ argocd admin settings rbac can lab.member update applications 'team-a/dev-demo' 
 argocd admin settings rbac can lab.member delete applications 'team-a/dev-demo' --policy-file candidate-rbac.yaml
 ~~~
 
-Ma trận kỳ vọng:
+Expected matrix:
 
-| Subject | Action | Object | Kỳ vọng | Ý nghĩa |
+| Subject | Action | Object | Expected | Meaning |
 |---|---|---|---|---|
-| `new-user` | get | `team-b/private` | No | Baseline không cấp đọc toàn cục |
-| `lab.member` | get | `team-a/dev-demo` | Yes | Nhận quyền reader qua role deployer |
-| `lab.member` | get | `team-a/prod-demo` | Yes | Được quan sát production |
-| `lab.member` | sync | `team-a/dev-demo` | Yes | Được gửi sync trong phạm vi dev của ví dụ |
-| `lab.member` | sync | `team-a/prod-demo` | No | Deny khớp production trong cùng đường role |
-| `lab.member` | get | `team-b/private` | No | Không có grant đọc ngoài nhóm A |
-| `lab.member` | update | `team-a/dev-demo` | No | Sync không tự cấp sửa Application |
-| `lab.member` | delete | `team-a/dev-demo` | No | Sync không tự cấp xóa Application |
+| `new-user` | `get` | `team-b/private` | No | Baseline does not grant global read |
+| `lab.member` | `get` | `team-a/dev-demo` | Yes | Receives reader permission via deployer role |
+| `lab.member` | `get` | `team-a/prod-demo` | Yes | Can observe production |
+| `lab.member` | `sync` | `team-a/dev-demo` | Yes | Allowed to sync within example dev scope |
+| `lab.member` | `sync` | `team-a/prod-demo` | No | Matching deny blocks production in same role path |
+| `lab.member` | `get` | `team-b/private` | No | No read grant outside team A |
+| `lab.member` | `update` | `team-a/dev-demo` | No | Sync does not grant Application editing |
+| `lab.member` | `delete` | `team-a/dev-demo` | No | Sync does not grant Application deletion |
 
-Bổ sung hai phép đo để tránh suy luận từ tên role:
+Add two checks to avoid inferring from role names:
 
 ~~~bash
 argocd admin settings rbac can lab.member get logs 'team-a/dev-demo' --policy-file candidate-rbac.yaml
@@ -421,11 +421,11 @@ argocd admin settings rbac can lab.member get logs 'team-a/dev-demo' --policy-fi
 argocd admin settings rbac can lab.member create exec 'team-a/dev-demo' --policy-file candidate-rbac.yaml
 ~~~
 
-Trong mẫu này, kỳ vọng đều `No`. Nếu cần logs trong sản phẩm thực tế, thêm grant có chủ đích rồi cập nhật cả ca cho phép và ca bị chặn.
+In this sample, both expectations are `No`. If logs are needed in a real product, add intentional grants and update both allow and deny cases.
 
-### 7.4. Bài tập phát hiện quyền từ phần policy khác
+### 7.4. Exercise discovering permissions from another policy segment
 
-Tạo một bản sao phục vụ mô phỏng, thêm một key bên cạnh `policy.csv`:
+Make a copy for simulation and add a key alongside `policy.csv`:
 
 ~~~yaml
   policy.90-legacy.csv: |
@@ -433,19 +433,19 @@ Tạo một bản sao phục vụ mô phỏng, thêm một key bên cạnh `poli
     g, lab.member, role:legacy-viewer
 ~~~
 
-Giữ đúng indentation bên trong `data`. Chạy validate và thử lại câu hỏi `lab.member get applications team-b/private` trên bản sao.
+Keep proper indentation inside `data`. Run validate and retry `lab.member get applications team-b/private` on the copy.
 
-Kỳ vọng chuyển thành `Yes` vì một nguồn grant khác đã được ghép vào. Đừng thêm phần policy này vào file candidate ban đầu rồi quên xóa: mục tiêu bài tập là thấy rằng việc chỉ đọc `policy.csv` có thể bỏ sót quyền.
+Expect it to flip to `Yes` because another grant source was merged in. Do not add this segment to the original candidate file and forget to remove it: the point of the exercise is seeing how reading only `policy.csv` can miss permissions.
 
-Thử tiếp bằng subject `academy:dev` sẽ giúp phân biệt câu hỏi “chuỗi nhóm này khớp role nào trong file?” với câu hỏi “JWT của người dùng SSO thực tế có nhóm đó và được máy chủ xét như thế nào?”. Kết luận thứ hai phải chuyển sang bước thử bằng phiên thật.
+Testing further with subject `academy:dev` separates the question "which role does this group string match in the file?" from "does a real SSO user's JWT hold that group and how does the server evaluate it?". The second conclusion requires moving to real-session checks.
 
-## 8. Kiểm chứng với người đăng nhập trên môi trường lab
+## 8. Verifying with Logged-In Users in a Lab Environment
 
-### 8.1. Điều kiện trước khi thử live
+### 8.1. Prerequisites before live testing
 
-Dùng một Argo CD lab riêng hoặc phạm vi thử đã được nhóm nền tảng chuẩn bị. Phải có cách phục hồi cấu hình và một phiên quản trị độc lập còn hoạt động. Việc giảm quyền mặc định có thể ảnh hưởng mọi tài khoản; không áp dụng cả file lab lên production chỉ để làm một phép đo.
+Use a dedicated lab Argo CD or a test scope prepared by the platform team. You must have a way to revert configurations and an independent working admin session. Tightening default permissions can affect all accounts; never apply a lab file straight to production just to take a measurement.
 
-Môi trường lab nên có sẵn ba Application không chứa dữ liệu thật:
+The lab environment should already have three Applications containing no real data:
 
 ~~~text
 team-a/dev-demo
@@ -453,24 +453,24 @@ team-a/prod-demo
 team-b/private
 ~~~
 
-Để thử cả grant từ project, cần ghi rõ AppProject nào có role nào. Để đo baseline, cần thêm một tài khoản hoặc người dùng SSO chưa có nhóm nghiệp vụ. Nếu người thử có nhiều nhóm quyền cao sẵn, kết quả không đại diện cho baseline.
+To test project grants as well, record which AppProject holds which roles. To measure baseline, add an account or SSO user without business groups. If the tester already holds multiple high-privilege groups, results do not represent the baseline.
 
-Cài đặt policy thông qua đúng nguồn cấu hình của lab, giữ nguyên những phần cần thiết khác của hệ thống. Không dùng `kubectl apply` một ConfigMap ví dụ tối giản để thay thế toàn bộ cấu hình đang được một công cụ khác quản lý.
+Deploy policies through the lab's proper configuration source, preserving other necessary system settings. Do not `kubectl apply` a minimal sample ConfigMap to replace an entire configuration managed by another tool.
 
-### 8.2. Trình tự đo
+### 8.2. Measurement sequence
 
-1. Ghi lại revision nguồn và bản live trước thay đổi; đo quyền hiện tại.
-2. Triển khai cấu hình candidate trong lab qua cơ chế quản lý đã chọn.
-3. Đọc lại cấu hình live; xác nhận máy chủ đã nhận cấu hình và không có lỗi nạp policy.
-4. Lấy thông tin phiên `member-lab`, đối chiếu subject/groups.
-5. Chạy lại cùng bộ `account can-i` bằng chính phiên đó.
-6. Dùng các thao tác API đọc không gây thay đổi để đối chiếu đường endpoint.
-7. Chỉ khi mục tiêu lab bao gồm thực thi sync mới dùng ứng dụng dùng một lần để thử thao tác ghi.
-8. Ghi kết quả, khôi phục cấu hình lab khi kết thúc và xác nhận trạng thái sau khôi phục.
+1. Record source revision and live state before changes; measure current permissions.
+2. Deploy the candidate config in the lab via the chosen management mechanism.
+3. Read back live config; verify the server picked up the config with no policy load errors.
+4. Fetch `member-lab` session info and verify subject/groups.
+5. Run the same `account can-i` suite using that session.
+6. Use non-mutating read API calls to verify endpoint paths.
+7. Only when lab goals include executing sync, use a disposable application to test write operations.
+8. Record results, restore lab config when finished, and confirm post-restore state.
 
-Khi đổi policy mà giữ nguyên claim, không mặc định phải restart toàn bộ Argo CD. Cần quan sát khả năng nạp cấu hình của bản cài đặt và thời điểm từng API server nhận thay đổi. Khi đổi group claim, một phiên đăng nhập mới lại là vấn đề khác; không dùng một biện pháp cho cả hai tình huống.
+When changing policies while claims remain unchanged, do not assume all of Argo CD must be restarted. Observe the installation's config reload capability and when each API server receives the change. When changing group claims, getting a fresh login session is a different issue; do not use one fix for both situations.
 
-Các câu hỏi mẫu:
+Sample queries:
 
 ~~~bash
 argocd account get-user-info --argocd-context member-lab -o yaml
@@ -488,11 +488,11 @@ argocd account can-i update applications 'team-a/dev-demo' --argocd-context memb
 argocd account can-i delete applications 'team-a/dev-demo' --argocd-context member-lab
 ~~~
 
-Với tài khoản đo baseline, dùng context riêng và lặp lại các câu hỏi đọc, sync, update, delete. Không giả lập baseline bằng cách lấy tài khoản quản trị rồi xóa tạm một nhóm trong sổ ghi chép.
+For the baseline measurement account, use a separate context and repeat read, sync, update, and delete queries. Do not simulate baseline by taking an admin account and mentally crossing out a group in a notebook.
 
-### 8.3. Đối chiếu một endpoint đọc thật
+### 8.3. Cross-checking a real read endpoint
 
-Với app nằm trong namespace điều khiển của Argo CD:
+For apps in Argo CD's control plane namespace:
 
 ~~~bash
 argocd app get dev-demo --argocd-context member-lab
@@ -500,128 +500,128 @@ argocd app get dev-demo --argocd-context member-lab
 argocd app get private --argocd-context member-lab
 ~~~
 
-Mục tiêu là kiểm tra rằng API đọc thực sự cho phép ứng dụng dự kiến và từ chối ứng dụng ngoài phạm vi. App phải tồn tại và được người kiểm toán xác nhận trước. Nếu tên trùng giữa nhiều namespace, chọn cách chỉ định namespace Application theo CLI của phiên bản đang dùng.
+The goal is verifying the read API actually permits the intended application and denies out-of-scope applications. Both apps must exist and be pre-verified by the auditor. If names collide across namespaces, specify the Application namespace per your CLI version.
 
-Một `not found` không tự chứng minh policy đã chặn đúng; có thể bạn đang hỏi sai endpoint hoặc sai tên. Một lỗi TLS, timeout hay token hết hạn cũng không phải bằng chứng deny.
+A `not found` does not by itself prove policy blocked properly; you may be querying the wrong endpoint or name. A TLS error, timeout, or expired token is also not proof of a deny.
 
-Không dùng `app sync --prune`, `app delete` hoặc hành động gây thay đổi dữ liệu chỉ để chứng minh quyền bị chặn. Đối với các action ghi, `can-i` là phép đo không gây thay đổi; khi cần chứng minh trọn endpoint, chuẩn bị ứng dụng dùng một lần và kiểm tra kết quả thực tế trong lab.
+Do not run `app sync --prune`, `app delete`, or data-mutating actions just to prove access is blocked. For write actions, `can-i` is the non-mutating measurement; when full endpoint proof is required, prepare a disposable application and inspect actual results in the lab.
 
-Ngay cả một sync được cho phép cũng có thể chạy hook hay prune theo cấu hình operation. Việc không có `applications delete` không đồng nghĩa mọi tác động xóa workload đã bị loại bỏ. Ma trận phân quyền phải đi kèm hiểu biết về hành vi thao tác được cấp.
+Even an allowed sync can run hooks or prune depending on operation config. Lacking `applications delete` does not mean all workload-deleting impacts are eliminated. Permission matrices must be paired with understanding the behavior of granted operations.
 
-## 9. Đọc đúng kết quả và phân loại lỗi
+## 9. Reading Results Accurately and Classifying Errors
 
-### 9.1. Không đồng nhất “không chạy được” với “không có quyền”
+### 9.1. Do not equate "failed to run" with "lacks permission"
 
-| Hiện tượng | Điều cần kiểm tra tiếp |
+| Symptom | What to inspect next |
 |---|---|
-| Không kết nối được server | Endpoint, DNS, TLS, proxy, mạng |
-| API báo chưa xác thực | Credential, thời hạn phiên, issuer, trạng thái account |
-| `can-i` trả `no` cho đúng tuple | Default role, grant/deny, subject/groups, role project |
-| `can-i` trả `yes` nhưng endpoint từ chối | Endpoint cần nhiều quyền, chuẩn hóa object, cấu hình phiên bản, dữ liệu đầu vào |
-| Endpoint nhận sync nhưng sync lỗi | Điều kiện AppProject, repo access, render, cluster credential, admission |
-| Chỉ UI không hiện nút | Cache giao diện, phiên, cách UI suy luận quyền; vẫn cần đối chiếu API |
-| Mô phỏng `Yes` nhưng phiên thật `no` | Claim, grouping policy, AppProject runtime, config live hoặc phiên khác |
-| Mô phỏng `No` nhưng phiên thật `yes` | Nguồn grant bị bỏ sót, default khác, phiên quyền cao, project role |
+| Cannot connect to server | Endpoint, DNS, TLS, proxy, network |
+| API reports unauthenticated | Credentials, session expiry, issuer, account status |
+| `can-i` returns `no` for exact tuple | Default role, grants/denies, subject/groups, project roles |
+| `can-i` returns `yes` but endpoint rejects | Endpoint needs multiple permissions, object normalization, version config, input data |
+| Endpoint accepts sync but sync fails | AppProject conditions, repo access, rendering, cluster credentials, admission |
+| Only UI hides a button | UI cache, session, how UI infers permissions; still cross-check API |
+| Simulation `Yes` but real session `no` | Claims, grouping policy, AppProject runtime, live config, or different session |
+| Simulation `No` but real session `yes` | Missed grant source, different default, privileged session, project role |
 
-Một kết luận có chất lượng phải nêu đúng lớp lỗi. Ví dụ: “API nhận yêu cầu sync; controller bị Kubernetes từ chối tạo Deployment” mô tả một vấn đề khác với “người dùng bị Argo CD từ chối gửi sync”.
+A quality conclusion must name the exact error layer. For example: "API accepted sync request; controller was denied by Kubernetes creating Deployment" describes a different problem from "user was denied by Argo CD submitting sync."
 
-### 9.2. Cây điều tra khi quyền rộng hơn dự kiến
+### 9.2. Investigation tree when permissions are broader than expected
 
-Bắt đầu từ việc xác nhận kết quả có tái hiện được bằng một yêu cầu mới hay không, rồi lần lượt:
+Start by confirming the result reproduces with a fresh request, then proceed step by step:
 
-1. Dùng `get-user-info` để chắc chắn đúng người, đúng endpoint.
-2. Thử tài khoản chưa có role riêng để đo baseline.
-3. Kiểm tra `policy.default` và định nghĩa role mà nó trỏ tới.
-4. Đọc toàn bộ key policy, không chỉ `policy.csv`.
-5. Theo chuỗi grouping policy và role kế thừa của subject.
-6. Đối chiếu tất cả group claim và `scopes` đang dùng.
-7. Đọc role của AppProject liên quan.
-8. Chuẩn hóa resource/action/object và kiểm tra match mode.
-9. Đối chiếu nguồn Git với bản live và tình trạng nạp policy.
-10. Nếu vẫn khác kỳ vọng, giữ một ca tái hiện tối thiểu kèm phiên bản để điều tra hành vi.
+1. Use `get-user-info` to confirm the right user and endpoint.
+2. Test an account without individual roles to measure the baseline.
+3. Inspect `policy.default` and the role definition it points to.
+4. Read all policy keys, not only `policy.csv`.
+5. Trace the subject's grouping policies and role inheritance chains.
+6. Verify all group claims and active `scopes`.
+7. Read roles in relevant AppProjects.
+8. Normalize resource/action/object and inspect match mode.
+9. Compare Git source against live state and policy reload status.
+10. If still unexpected, keep a minimal reproduction case with version details to investigate behavior.
 
-Không xóa bừa các role trong khi đang điều tra. Việc đó có thể làm mất dấu đường cấp quyền hoặc gián đoạn người dùng khác.
+Do not randomly delete roles mid-investigation. Doing so can erase the trail of grant paths or disrupt other users.
 
-### 9.3. Khi deny trong production không có tác dụng
+### 9.3. When `deny` in production has no effect
 
-Có ba câu hỏi khác nhau:
+There are three different questions:
 
-- Deny có khớp đúng tuple đang hỏi không?
-- Có default-role allow khiến yêu cầu được cấp trước không?
-- Người dùng có một đường cấp quyền khác qua subject, group hoặc project không?
+- Does the deny match the exact queried tuple?
+- Is a default-role allow letting the request pass earlier?
+- Does the user have another grant path via subject, group, or project?
 
-Chỉ câu hỏi đầu tiên mới có thể được giải quyết bằng việc chỉnh mẫu trong chính dòng deny. Nếu nguyên nhân là baseline, cần sửa baseline. Nếu nguyên nhân là một nhóm khác đang cấp rộng, cần điều chỉnh đường cấp quyền đó và thử lại bằng người có cùng tập nhóm.
+Only the first question can be solved by adjusting patterns in the deny line itself. If the cause is the baseline, fix the baseline. If the cause is another group granting broadly, adjust that grant path and re-test using someone with the exact same group set.
 
-Đừng coi việc di chuyển dòng deny xuống cuối file là biện pháp khắc phục. Trước khi thay đổi, mô tả kết quả mong muốn bằng ma trận cụ thể để có thể kiểm tra sau thay đổi.
+Do not treat moving the deny line to the bottom of the file as a fix. Before making changes, describe desired outcomes with a concrete matrix so you can verify after the change.
 
-## 10. Mẫu bằng chứng cho một lần kiểm tra
+## 10. Evidence Template for an Inspection
 
-Một báo cáo ngắn nhưng có thể tái hiện nên chứa:
+A short yet reproducible report should contain:
 
 ~~~text
-Mục tiêu:
-  Thành viên nhóm A xem được ứng dụng nhóm A.
-  Chỉ sync được ứng dụng dev theo policy lab.
-  Người chưa có nhóm nghiệp vụ không xem được ứng dụng nhóm B.
+Objective:
+  Team A members can view team A apps.
+  Can sync only dev apps per lab policy.
+  Users without business groups cannot view team B apps.
 
-Môi trường:
-  Endpoint Argo CD:
-  Namespace cài Argo CD:
+Environment:
+  Argo CD endpoint:
+  Argo CD installation namespace:
   Client version / server version:
-  Revision nguồn cấu hình:
-  ResourceVersion ConfigMap được đối chiếu:
-  AppProject liên quan:
+  Config source revision:
+  Inspected ConfigMap ResourceVersion:
+  Relevant AppProject:
 
-Danh tính:
-  Loại xác thực:
-  Subject/username đã đối chiếu:
-  Groups liên quan:
-  Thời điểm lấy thông tin phiên:
-  Không lưu token hoặc mật khẩu.
+Identity:
+  Authentication type:
+  Verified subject/username:
+  Relevant groups:
+  Timestamp of session info capture:
+  Do not store tokens or passwords.
 
-Phép đo:
+Measurements:
   Resource / action / object:
-  Nguồn policy mô phỏng:
-  Kết quả validate:
-  Kỳ vọng:
-  Kết quả mô phỏng:
-  Kết quả account can-i:
-  Kết quả endpoint nếu đã thử:
-  Lỗi mạng/xác thực/cấu hình nếu có:
+  Simulated policy source:
+  Validate result:
+  Expected:
+  Simulation result:
+  account can-i result:
+  Endpoint result if tested:
+  Network/auth/config errors if any:
 
-Kết luận:
-  Đường cấp quyền giải thích được kết quả:
-  Phạm vi chưa kiểm chứng:
-  Cấu hình lab sau khi kết thúc:
+Conclusion:
+  Grant path explaining result:
+  Uncovered scope:
+  Lab state after completion:
 ~~~
 
-Lưu cả ca thành công lẫn ca bị từ chối. Một bộ kiểm tra chỉ gồm thao tác được phép có thể bỏ sót wildcard cấp quyền cho project khác.
+Save both passing and denied cases. A test suite containing only allowed operations can miss a wildcard granting access to another project.
 
-Không cần kiểm tra mọi app bằng tay nếu policy có cấu trúc rõ, nhưng phải có mẫu đại diện cho các ranh giới: project khác, production, tên gần giống, namespace Application khác và người có nhiều nhóm. Khi đổi cấu trúc policy, cập nhật các ca ranh giới tương ứng.
+You do not need to test every app manually when policies are cleanly structured, but you must include representative boundary cases: another project, production, similar names, another Application namespace, and multi-group users. When changing policy structure, update corresponding boundary cases.
 
-Quyền là kết quả tại một thời điểm. Việc cấp thêm nhóm, thêm một phần policy, đổi project hoặc nâng cấp phiên bản có thể làm kết luận cũ hết hiệu lực. Bằng chứng cần gắn với revision và phiên bản để biết khi nào phải đo lại.
+Permissions are a point-in-time result. Adding groups, adding policy segments, changing projects, or upgrading versions can invalidate old conclusions. Evidence must be tied to revisions and versions so you know when re-measurement is required.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Một user không có dòng `g` riêng vẫn xem được mọi ứng dụng. Bạn kiểm tra trường nào trước? Vì sao?
-2. Vì sao thêm `deny` cho user có thể không thu hồi quyền từ `policy.default`?
-3. `role:readonly` có đồng nghĩa “chỉ xem ứng dụng trong project của mình” không? Bằng chứng nào cần xem?
-4. File CSV trong Git cho kết quả `No` nhưng API trả `yes`. Bạn cần bổ sung những đầu vào nào trước khi kết luận máy chủ sai?
-5. Vì sao `--context platform-lab` của công cụ mô phỏng khác `--argocd-context member-lab`?
-6. Một script chỉ kiểm tra exit code của `account can-i` có thể ghi sai kết quả deny như thế nào?
-7. Người thuộc hai nhóm có thể cần phép thử khác người chỉ thuộc một nhóm ra sao?
-8. Vì sao dùng `team-a/*` chưa đủ chứng minh người dùng chỉ có quyền trên một app cụ thể?
-9. Khi `can-i sync` trả `yes` nhưng Deployment không tạo được, cần phân biệt những lớp lỗi nào?
-10. Nếu policy được GitOps quản lý, sửa ConfigMap live để “test nhanh” có thể làm kết quả khó tái hiện như thế nào?
+1. A user with no individual `g` line can still view every application. Which field do you check first, and why?
+2. Why might adding a `deny` for a user fail to revoke permissions coming from `policy.default`?
+3. Does `role:readonly` mean "view only applications in my own project"? What evidence must you inspect?
+4. A CSV file in Git gives `No` yet the API returns `yes`. Which additional inputs must you collect before concluding the server is wrong?
+5. Why does the simulation tool's `--context platform-lab` differ from `--argocd-context member-lab`?
+6. How can a script checking only `account can-i` exit codes misreport a `deny` result?
+7. How might someone in two groups require different tests from someone in only one group?
+8. Why is testing `team-a/*` insufficient to prove a user only has access to one specific app?
+9. When `can-i sync` returns `yes` yet a Deployment cannot be created, which error layers must be distinguished?
+10. If policies are managed by GitOps, how can editing a live ConfigMap for a "quick test" make results hard to reproduce?
 
-Bài thực hành đạt mục tiêu khi người học chỉ ra được nguồn của từng quyền quan sát được, chứng minh cả giới hạn ngoài phạm vi và giải thích rõ phần nào mới là mô phỏng, phần nào đã được kiểm tra bằng phiên thực tế.
+The lab achieves its goal when learners can point out the source of each observed permission, prove out-of-scope boundaries, and clearly explain which parts were simulations versus verified with real sessions.
 
-## Tài liệu đối chiếu theo phiên bản
+## Version-Specific Reference Documentation
 
-Các đường dẫn `stable` phản ánh tài liệu ổn định tại thời điểm đọc, còn `master` là mã nguồn đang phát triển. Khi điều tra hệ thống thực tế, chọn tag hoặc commit đúng với bản server/CLI đang dùng, nhất là khi thấy khác biệt trong xử lý claim, namespace hay action mới.
+`stable` links reflect stable documentation at the time of reading, whereas `master` tracks active development code. When investigating real systems, select the tag or commit matching your server/CLI version, especially if you observe differences in claim handling, namespaces, or new actions.
 
-- [Cấu hình RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
-- [Mẫu ConfigMap RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-rbac-cm-yaml/)
-- [CLI validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/) và [CLI mô phỏng quyền](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/)
-- [Thông tin phiên hiện tại](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/) và [quyền của phiên hiện tại](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/)
-- [Project roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) và [Application trong nhiều namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)
+- [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
+- [Sample RBAC ConfigMap](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-rbac-cm-yaml/)
+- [CLI validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/) and [CLI permission simulator](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/)
+- [Current session info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/) and [current session permissions](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/)
+- [Project roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) and [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)

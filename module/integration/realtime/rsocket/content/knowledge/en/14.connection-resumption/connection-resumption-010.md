@@ -1,87 +1,87 @@
-# Xử lý nhiều phía kết nối lại đồng thời sau sự cố
+# Handling mass simultaneous reconnects after an outage
 
-Khi một máy chủ RSocket hoặc một tuyến mạng gặp sự cố, nhiều client có thể mất kết nối gần như cùng lúc. Nếu tất cả client lập tức kết nối lại theo cùng một lịch cố định, máy chủ vừa phục hồi sẽ phải xử lý một đợt lớn TCP handshake, TLS handshake, RSocket `SETUP` và xác thực trong thời gian rất ngắn. Tải tăng đột ngột này thường được gọi là **thundering herd** (đàn kết nối dồn dập). Máy chủ có thể quá tải lần nữa, khiến client tiếp tục retry và tạo thành vòng lặp sự cố.
+When an RSocket server or network path suffers an outage, many clients can lose connectivity almost simultaneously. If all clients immediately reconnect on the same fixed schedule, the newly recovered server will have to handle a massive surge of TCP handshakes, TLS handshakes, RSocket `SETUP` frames, and authentication in a very short window. This sudden load spike is commonly called a **thundering herd**. The server can overload again, causing clients to keep retrying and creating an outage loop.
 
-Với RSocket, giải pháp cần phối hợp cả client và server: phân tán thời điểm retry, giới hạn số lần và tốc độ thử lại, kiểm soát số kết nối mới được tiếp nhận, đồng thời xác định có thể **resume phiên cũ** hay phải tạo **kết nối/phiên mới**. Mục tiêu là đưa hệ thống trở lại trạng thái ổn định mà không làm một đợt reconnect trở thành sự cố thứ hai.
+With RSocket, the solution requires coordination between both client and server: staggering retry timestamps, bounding retry counts and rates, controlling how many new connections are accepted, and determining whether an **old session can be resumed** or a **new connection/session** must be created. The goal is to bring the system back to stability without letting a reconnect wave turn into a second outage.
 
-## 1. Vì sao nhiều client reconnect cùng lúc?
+## 1. Why do many clients reconnect at the same time?
 
-Một sự kiện dùng chung có thể tác động tới hàng nghìn client:
+A shared incident can impact thousands of clients:
 
-- Tiến trình server khởi động lại hoặc triển khai phiên bản mới.
-- Load balancer, gateway, NAT hoặc tuyến mạng bị gián đoạn.
-- Sự cố DNS khiến nhiều client không phân giải được endpoint.
-- Chứng chỉ TLS, dịch vụ xác thực hoặc một dịch vụ phụ thuộc gặp vấn đề.
-- Server bị quá tải và đóng nhiều kết nối trong một khoảng thời gian ngắn.
+- A server process restarts or deploys a new release.
+- A load balancer, gateway, NAT, or network link experiences an interruption.
+- A DNS issue prevents many clients from resolving the endpoint.
+- TLS certificates, an authentication service, or a dependent service hits a problem.
+- The server becomes overloaded and closes many connections over a short period.
 
-Nếu client dùng lịch retry giống nhau, chẳng hạn tất cả chờ đúng 1 giây rồi thử lại, các lần thử sẽ tiếp tục tập trung thành từng đợt. Khi server mở cổng trở lại, một lượng lớn client đồng thời thực hiện các thao tác tốn tài nguyên:
+If clients share the same retry schedule—such as all waiting exactly 1 second before trying again—attempts continue arriving in synchronized waves. When the server reopens its port, a flood of clients simultaneously perform resource-intensive work:
 
-1. Phân giải DNS và thiết lập socket TCP.
-2. Thương lượng TLS nếu dùng TLS/WebSocket Secure.
-3. Gửi RSocket `SETUP` hoặc yêu cầu resume.
-4. Xác thực, tải ngữ cảnh kết nối và đăng ký handler.
-5. Khôi phục subscription hoặc gửi lại dữ liệu ứng dụng đang chờ.
+1. Resolving DNS and establishing TCP sockets.
+2. Negotiating TLS when using TLS/WebSocket Secure.
+3. Sending RSocket `SETUP` or resume requests.
+4. Authenticating, loading connection context, and registering handlers.
+5. Restoring subscriptions or resending pending application data.
 
-Một server có thể đủ khả năng xử lý tải realtime bình thường nhưng không đủ năng lực xử lý tất cả công việc khởi tạo phiên trong cùng một giây. Vì vậy, reconnect cần được điều tiết như một luồng tải riêng.
+A server may easily handle normal realtime load yet lack the capacity to process every session's initialization within a single second. Reconnect traffic must therefore be throttled as its own distinct workload.
 
-## 2. Phân biệt reconnect transport và resume phiên RSocket
+## 2. Distinguishing transport reconnect from RSocket session resume
 
-Hai khái niệm này có liên quan nhưng không đồng nghĩa.
+These concepts are related but not synonymous.
 
-| Khái niệm | Việc xảy ra | Kết quả |
+| Concept | What happens | Result |
 |---|---|---|
-| Reconnect transport | Client mở lại TCP hoặc WebSocket sau khi đường truyền bị mất | Có một transport mới; chưa chắc phiên RSocket cũ được khôi phục |
-| Resume phiên | Hai peer dùng cơ chế RSocket Resumption để tiếp tục phiên đã được giữ trạng thái | Có thể khôi phục phiên và truyền lại các frame còn thiếu theo trạng thái giao thức |
-| Tạo phiên mới | Resume không được hỗ trợ, bị từ chối hoặc trạng thái phiên cũ đã hết hạn | Client gửi `SETUP` và ứng dụng phải khởi tạo lại ngữ cảnh cần thiết |
+| Transport reconnect | Client reopens TCP or WebSocket after the link drops | A new transport exists; the old RSocket session is not necessarily restored |
+| Session resume | Both peers use the RSocket Resumption mechanism to continue a retained session | Can restore the session and retransmit missing frames per protocol state |
+| Creating a new session | Resume is unsupported, rejected, or old session state expired | Client sends `SETUP` and the application must re-initialize needed context |
 
-RSocket Resumption là khả năng tùy chọn. Hai phía phải hỗ trợ và cấu hình phù hợp; server phải còn giữ trạng thái phiên và dữ liệu cần thiết để tiếp tục. Resume có thể thất bại nếu token không hợp lệ, trạng thái đã hết hạn hoặc server không còn dữ liệu phiên. Khi đó ứng dụng cần quyết định có tạo phiên mới hay báo lỗi cho người dùng.
+RSocket Resumption is an optional capability. Both sides must support and configure it properly; the server must still hold session state and the data needed to continue. Resume can fail if the token is invalid, state has expired, or the server no longer has session data. The application must then decide whether to open a new session or report an error to the user.
 
-Resume xử lý việc tiếp tục phiên ở tầng giao thức. Nó không tự bảo đảm rằng mọi tác vụ nghiệp vụ bên ngoài (ví dụ ghi cơ sở dữ liệu hoặc gửi email) được thực hiện đúng một lần. Các thao tác có side effect vẫn cần idempotency key, mã sự kiện hoặc cơ chế đối soát ở tầng ứng dụng.
+Resume handles continuing the session at the protocol layer. It does not automatically guarantee that external business work (such as database writes or sending emails) executes exactly once. Operations with side effects still need idempotency keys, event IDs, or application-layer reconciliation.
 
-Một đợt mất kết nối lớn có thể tạo ra hai nhóm tải: client cố resume phiên cũ và client phải tạo phiên mới. Cả hai nhóm đều cần backoff, giới hạn concurrency và admission control.
+A major outage can generate two groups of load: clients attempting to resume old sessions and clients forced to create new sessions. Both groups need backoff, concurrency limits, and admission control.
 
-## 3. Backoff lũy thừa để giảm tốc độ thử lại
+## 3. Exponential backoff to slow retry rates
 
-Thay vì retry theo khoảng cố định, client tăng dần thời gian chờ sau mỗi lần thất bại. Một công thức phổ biến là:
+Instead of retrying at fixed intervals, clients progressively increase the wait time after each failure. A common formula is:
 
 \[
   cap_n = \min(maxDelay, baseDelay \times 2^n)
 \]
 
-Trong đó:
+Where:
 
-- `baseDelay` là thời gian chờ ban đầu, ví dụ 500 ms.
-- `n` là số lần retry đã thực hiện.
-- `maxDelay` là thời gian chờ tối đa, ví dụ 30 giây.
+- `baseDelay` is the initial wait time, e.g. 500 ms.
+- `n` is the number of retries already performed.
+- `maxDelay` is the maximum wait time, e.g. 30 seconds.
 
-Ví dụ không có jitter, các client có thể cùng chờ 500 ms, 1 giây, 2 giây, 4 giây... Vì mọi client thường thất bại cùng thời điểm, chúng vẫn tiếp tục thử lại theo các đợt đồng bộ. Do đó, backoff cần đi kèm **jitter**.
+Without jitter, clients might all wait 500 ms, 1 second, 2 seconds, 4 seconds... Because all clients often failed at the same instant, they continue retrying in synchronized waves. Hence, backoff must be paired with **jitter**.
 
-## 4. Jitter: phân tán thời điểm reconnect
+## 4. Jitter: staggering reconnect attempts
 
-Jitter thêm một khoảng ngẫu nhiên vào thời gian chờ. Với *full jitter*, mỗi client chọn một thời điểm ngẫu nhiên trong khoảng từ 0 tới giới hạn backoff hiện tại:
+Jitter adds a random interval to the wait duration. With *full jitter*, each client picks a random wait time between 0 and the current backoff cap:
 
 \[
   delay_n \sim U(0, cap_n)
 \]
 
-Ví dụ `cap_n = 8 giây`, client có thể thử lại sau 0,4 giây, 2,7 giây hoặc 7,2 giây. Các client không còn dồn vào cùng một thời điểm.
+For example, with `cap_n = 8 seconds`, clients might retry after 0.4 seconds, 2.7 seconds, or 7.2 seconds. Clients no longer pile onto the exact same timestamp.
 
-| Lần retry | Giới hạn backoff minh họa | Khoảng full jitter |
+| Retry attempt | Illustrative backoff cap | Full jitter range |
 |---:|---:|---:|
 | 1 | 500 ms | 0–500 ms |
-| 2 | 1 giây | 0–1 giây |
-| 3 | 2 giây | 0–2 giây |
-| 4 | 4 giây | 0–4 giây |
-| 5 | 8 giây | 0–8 giây |
-| 6 trở đi | Tăng tới tối đa 30 giây | 0–30 giây |
+| 2 | 1 second | 0–1 second |
+| 3 | 2 seconds | 0–2 seconds |
+| 4 | 4 seconds | 0–4 seconds |
+| 5 | 8 seconds | 0–8 seconds |
+| 6 onward | Grows up to max 30 seconds | 0–30 seconds |
 
-Các giá trị chỉ là ví dụ để giải thích thuật toán. Hãy chọn base delay, max delay và số lần retry theo thời gian phục hồi thực tế, timeout và khả năng chịu tải của server. Với hệ thống có hàng chục nghìn client, jitter nên được áp dụng ngay từ lần retry đầu tiên.
+These values are examples to explain the algorithm. Choose base delay, max delay, and retry count according to real recovery times, timeouts, and server capacity. For systems with tens of thousands of clients, apply jitter starting from the very first retry.
 
-Một retry budget có thể giới hạn tổng số lần thử lại trong một cửa sổ thời gian hoặc trong vòng đời của một lần gián đoạn. Khi budget cạn, client chuyển sang trạng thái chờ dài hơn, báo trạng thái mất kết nối hoặc yêu cầu người dùng can thiệp tùy sản phẩm. Chỉ đặt lại budget sau khi kết nối đã ổn định trong một khoảng thời gian; nếu reset ngay khi TCP vừa mở được rồi lại rớt, client có thể lặp vô hạn các đợt retry ngắn.
+A retry budget can cap total retries within a time window or across the lifetime of an outage. Once the budget is spent, the client enters a longer wait state, reports disconnected status, or prompts user intervention depending on the product. Reset the budget only after the connection has stayed stable for a period; resetting immediately after TCP opens and instantly drops again can cause endless short retry loops.
 
-Nếu hạ tầng có cơ chế thông báo thời điểm nên thử lại, client có thể kết hợp gợi ý đó với jitter để tránh đồng bộ trở lại. Không nên giả định RSocket `ERROR` có sẵn một trường retry-after chuẩn cho mọi triển khai; hãy định nghĩa rõ kênh trao đổi gợi ý nếu hệ thống cần khả năng này.
+If infrastructure provides a hint for when to retry, the client can combine that hint with jitter to avoid re-synchronizing. Do not assume RSocket `ERROR` provides a standard `retry-after` field across all implementations; define an explicit channel for hints if the system needs this capability.
 
-Ví dụ diễn tiến sau khi server phục hồi:
+Example progression after server recovery:
 
 ```mermaid
 sequenceDiagram
@@ -89,21 +89,21 @@ sequenceDiagram
     participant A as Client A
     participant B as Client B
     participant C as Client C
-    Note over S: Server bắt đầu nhận kết nối
-    A->>A: Chờ jitter 0,3 giây
-    B->>B: Chờ jitter 1,4 giây
-    C->>C: Chờ jitter 3,1 giây
-    A->>S: TCP/WebSocket + SETUP hoặc RESUME
-    S-->>A: Chấp nhận
-    B->>S: TCP/WebSocket + SETUP hoặc RESUME
-    S-->>B: Chấp nhận
-    C->>S: TCP/WebSocket + SETUP hoặc RESUME
-    S-->>C: Chấp nhận
+    Note over S: Server begins accepting connections
+    A->>A: Wait jitter 0.3s
+    B->>B: Wait jitter 1.4s
+    C->>C: Wait jitter 3.1s
+    A->>S: TCP/WebSocket + SETUP or RESUME
+    S-->>A: Accept
+    B->>S: TCP/WebSocket + SETUP or RESUME
+    S-->>B: Accept
+    C->>S: TCP/WebSocket + SETUP or RESUME
+    S-->>C: Accept
 ```
 
-## 5. Ví dụ tạo retry policy có full jitter bằng Reactor
+## 5. Example of a retry policy with full jitter using Reactor
 
-Đoạn mã sau minh họa retry có giới hạn, exponential backoff và full jitter. `isTransientFailure` là hàm phân loại lỗi của ứng dụng; cần triển khai dựa trên loại lỗi thực tế.
+The following snippet illustrates bounded retries, exponential backoff, and full jitter. `isTransientFailure` is the application's error classifier function; implement it based on actual failure types.
 
 ```java
 import java.time.Duration;
@@ -132,7 +132,7 @@ Retry reconnectRetry() {
 }
 ```
 
-Áp dụng policy cho thao tác mở kết nối:
+Applying the policy to connection establishment:
 
 ```java
 Mono<RSocketRequester> connectWithRetry() {
@@ -141,22 +141,22 @@ Mono<RSocketRequester> connectWithRetry() {
 }
 ```
 
-`Mono.defer` tạo lại thao tác kết nối ở mỗi lần subscribe/retry. `connectOnce()` đại diện cho hàm mở kết nối và hoàn tất khi phiên đã được thiết lập theo contract của ứng dụng. Phần giám sát vòng đời cần gọi lại `connectWithRetry()` khi phát hiện kết nối hiện tại đã đóng; retry lúc khởi tạo không tự động thay thế một connection supervisor.
+`Mono.defer` recreates the connection operation on each subscribe/retry. `connectOnce()` represents the function that opens the connection and completes once the session is established per the application's contract. Lifecycle monitoring must invoke `connectWithRetry()` again whenever it detects the current connection closed; startup retry does not automatically replace a connection supervisor.
 
-Không retry mọi lỗi. Ví dụ, DNS tạm thời không phân giải được hoặc server từ chối do đang quá tải có thể là lỗi tạm thời; sai hostname, chứng chỉ không hợp lệ, MIME type không tương thích hoặc token bị thu hồi thường cần sửa cấu hình hoặc xác thực lại thay vì lặp vô hạn.
+Do not retry every error. For instance, temporary DNS resolution failures or server overload rejections can be transient; wrong hostnames, invalid certificates, incompatible MIME types, or revoked tokens usually require fixing configuration or re-authenticating rather than looping endlessly.
 
-## 6. Chỉ cho phép một reconnect loop cho mỗi client
+## 6. Allow only one reconnect loop per client
 
-Một client có thể có nhiều stream RSocket cùng dùng một kết nối. Khi kết nối bị đóng, nhiều callback của các stream có thể cùng phát hiện lỗi. Nếu mỗi callback tự tạo một requester mới, một client cũng có thể tự tạo ra một đợt reconnect song song.
+A client can have multiple RSocket streams sharing one connection. When the connection closes, callbacks across many streams can detect the error at once. If each callback creates its own requester, even a single client can trigger a parallel burst of reconnects.
 
-Hãy quản lý kết nối bằng một **connection supervisor** duy nhất cho mỗi endpoint logic:
+Manage connectivity through a single **connection supervisor** per logical endpoint:
 
-- Chỉ có một trạng thái kết nối hiện hành và một reconnect loop đang chạy.
-- Nhiều stream cùng quan sát một trạng thái kết nối, không tự mở socket riêng khi cùng gặp lỗi.
-- Khi kết nối mới sẵn sàng, supervisor công bố requester/session mới cho các thành phần cần dùng.
-- Nếu kết nối vừa tạo lại tiếp tục đóng trong lúc supervisor đang cập nhật trạng thái, supervisor phải ghi nhận sự kiện đó và chạy vòng reconnect tiếp theo.
+- Maintain a single active connection state and at most one running reconnect loop.
+- Multiple streams observe the single connection state rather than opening separate sockets on failure.
+- When the new connection is ready, the supervisor publishes the new requester/session to components that need it.
+- If the newly created connection closes again while the supervisor is updating state, the supervisor must capture that event and run the next reconnect cycle.
 
-Có thể dùng `AtomicBoolean` hoặc một actor/event loop để chống tạo nhiều vòng reconnect cùng lúc. Mã sau minh họa nguyên tắc single-flight; `connectWithRetry()` và xử lý lifecycle được cung cấp bởi lớp quản lý kết nối của ứng dụng:
+You can use an `AtomicBoolean` or an actor/event loop to prevent concurrent reconnect loops. The code below illustrates the single-flight principle; `connectWithRetry()` and lifecycle handling are provided by the application's connection management layer:
 
 ```java
 private final AtomicBoolean reconnecting = new AtomicBoolean(false);
@@ -177,129 +177,129 @@ void onConnectionClosed() {
 }
 ```
 
-Đây là phần lõi minh họa; triển khai production cần xử lý thêm race giữa sự kiện đóng kết nối và thời điểm gán requester mới, đóng tài nguyên cũ, hủy subscription khi ứng dụng shutdown và chuyển trạng thái cho các stream. Nếu cần nhiều lần reconnect liên tiếp, hãy để supervisor điều phối thay vì để từng request tự retry việc tạo kết nối.
+This is an illustrative core; a production implementation must also handle races between connection-close events and assigning the new requester, closing old resources, canceling subscriptions on shutdown, and transitioning stream states. If consecutive reconnects are needed, let the supervisor coordinate instead of letting individual requests retry connection establishment.
 
-## 7. Giới hạn tốc độ và số kết nối đồng thời
+## 7. Limiting rate and concurrent connections
 
-Jitter phân tán thời điểm thử lại nhưng không giới hạn tổng tải. Trong một khoảng thời gian dài, quá nhiều client vẫn có thể cùng tạo kết nối mới. Có thể kết hợp các cơ chế sau:
+Jitter spreads retry timing, yet does not cap total load. Over an extended window, too many clients may still attempt new connections together. You can combine the following mechanisms:
 
-| Cơ chế | Vị trí áp dụng | Mục đích |
+| Mechanism | Where applied | Purpose |
 |---|---|---|
-| Connection concurrency limit | Client hoặc gateway | Giới hạn số lần mở kết nối đang diễn ra đồng thời |
-| Token bucket/rate limit | Client fleet, gateway hoặc server | Giới hạn số lần thử kết nối trong một đơn vị thời gian |
-| Admission control | Server | Chỉ nhận kết nối mới khi còn tài nguyên |
-| Bounded queue | Server hoặc gateway | Xếp hàng trong giới hạn, tránh tích lũy vô hạn |
-| Load shedding | Server | Từ chối sớm khi quá tải để bảo vệ kết nối đang hoạt động |
-| Per-tenant quota | Gateway/server | Ngăn một tenant chiếm hết năng lực phục hồi |
+| Connection concurrency limit | Client or gateway | Bounds how many connection-open attempts run concurrently |
+| Token bucket / rate limit | Client fleet, gateway, or server | Caps connection attempts per unit of time |
+| Admission control | Server | Accepts new connections only when resources allow |
+| Bounded queue | Server or gateway | Queues within limits to avoid unbounded buildup |
+| Load shedding | Server | Rejects early under overload to protect active connections |
+| Per-tenant quota | Gateway/server | Prevents a single tenant from exhausting recovery capacity |
 
-Nếu có thể, client nên giới hạn số lần kết nối đồng thời trong cùng tiến trình. Ví dụ, một ứng dụng desktop có thể có hàng trăm thành phần cùng dùng RSocket nhưng chỉ cần một kết nối được multiplex cho nhiều stream. Tránh tạo một TCP/WebSocket connection mới cho từng request.
+Where possible, clients should limit concurrent connection attempts within the same process. For example, a desktop application might have hundreds of components using RSocket yet need only a single connection multiplexed across many streams. Avoid opening a new TCP/WebSocket connection per request.
 
-Ở phía server, giới hạn số kết nối đang thiết lập giúp tránh cạn file descriptor, bộ nhớ, CPU TLS hoặc tài nguyên xác thực. Queue phải có kích thước hữu hạn; khi quá giới hạn, server nên từ chối nhanh theo chính sách phù hợp thay vì giữ vô hạn các socket đang chờ.
+On the server side, bounding in-flight connection setups prevents exhausting file descriptors, memory, TLS CPU, or authentication resources. Queues must be finite; once exceeded, the server should fail fast per policy rather than holding unbounded waiting sockets.
 
-Retry budget ở cấp tiến trình hoặc fleet còn giúp kiểm soát tổng tải khi có nhiều client logic trong cùng ứng dụng. Ví dụ, mỗi client có giới hạn retry riêng nhưng gateway cũng áp dụng token bucket toàn cục; khi nhiều client cùng mất kết nối, tổng số lần thử vẫn bị chặn ở mức mà hạ tầng có thể phục vụ.
+Process-level or fleet-level retry budgets also help control aggregate load when one application runs many logical clients. For example, each client has its own retry limit while the gateway also enforces a global token bucket; when many clients disconnect together, total attempts remain capped at what the infrastructure can serve.
 
-## 8. Admission control và phục hồi phía server
+## 8. Server-side admission control and recovery
 
-Server cũng cần một quy trình phục hồi có kiểm soát:
+The server also needs a controlled recovery flow:
 
-1. Khởi động listener khi các thành phần thiết yếu đã sẵn sàng, ví dụ cấu hình, codec, authentication và dependency cần thiết.
-2. Đặt giới hạn cho số handshake/SETUP hoặc resume có thể xử lý đồng thời.
-3. Ưu tiên duy trì các kết nối đang hoạt động và công việc đang chạy; không để reconnect mới chiếm hết CPU hoặc connection pool.
-4. Khi quá tải, từ chối sớm theo chính sách. Client nhận biết lỗi tạm thời và quay lại theo backoff/jitter.
-5. Tăng dần năng lực tiếp nhận khi server ổn định, thay vì mở toàn bộ giới hạn ngay lập tức nếu hệ thống còn đang warm-up.
+1. Start listeners only after essential components are ready, such as configuration, codecs, authentication, and required dependencies.
+2. Cap how many handshakes/`SETUP` or resume requests can be processed concurrently.
+3. Prioritize keeping active connections and in-flight work healthy; do not let incoming reconnects starve CPU or connection pools.
+4. Under overload, reject early per policy. Clients recognize transient errors and back off with jitter.
+5. Ramp up accepted capacity gradually as the server stabilizes, rather than opening full limits immediately while still warming up.
 
-Với RSocket, lỗi từ chối thiết lập và lỗi từ chối tương tác có phạm vi khác nhau. Nếu không thể chấp nhận một phiên mới, server có thể từ chối setup theo quy tắc giao thức. Nếu kết nối đã sẵn sàng nhưng một request không thể được tiếp nhận, có thể từ chối request đó. Mã lỗi và hành vi cụ thể cần thống nhất với client; không giả định mọi lỗi đều có nghĩa là server đang quá tải.
+In RSocket, setup-rejection errors and interaction-rejection errors have different scopes. If it cannot accept a new session, the server can reject setup per protocol rules. If the connection is ready but a specific request cannot be accepted, that request can be rejected. Specific error codes and behaviors should be agreed upon with clients; never assume every error means server overload.
 
-Không nên dựa vào một hàng đợi vô hạn để “hấp thụ” reconnect. Queue lớn làm tăng độ trễ và bộ nhớ, khiến server có thể chết muộn hơn nhưng khó chẩn đoán hơn. Từ chối có kiểm soát cộng với retry có jitter thường giúp hệ thống phục hồi dự đoán được hơn.
+Do not rely on an unbounded queue to "absorb" reconnects. Large queues inflate latency and memory, causing the server to die later in harder-to-diagnose ways. Controlled rejection paired with jittered retries typically yields far more predictable recovery.
 
-## 9. Triển khai và bảo trì không tạo reconnect storm
+## 9. Deploying and maintaining without causing a reconnect storm
 
-Khi triển khai phiên bản mới hoặc bảo trì server, có thể chủ động làm giảm số client bị mất kết nối cùng lúc:
+During new releases or server maintenance, you can proactively reduce simultaneous client disconnects:
 
-- Đưa instance ra khỏi danh sách nhận kết nối mới trước khi dừng.
-- Chuyển readiness sang trạng thái không nhận session mới, trong khi vẫn cho phép các kết nối hiện tại hoàn tất trong thời gian drain.
-- Đặt thời gian drain hữu hạn và thông báo đóng kết nối theo chính sách của hệ thống.
-- Triển khai rolling hoặc theo từng nhóm nhỏ thay vì dừng toàn bộ instance cùng lúc.
-- Nếu cần client chuyển sang instance khác, phân tán thời điểm chuyển và tránh đồng loạt reset tất cả kết nối.
-- Sau khi instance mới sẵn sàng, tăng dần tỷ lệ nhận kết nối và theo dõi tải handshake/SETUP.
+- Remove the instance from new-connection rotation before stopping it.
+- Switch readiness to reject new sessions while allowing existing connections to finish within a drain window.
+- Set a finite drain period and send connection-close notices according to system policy.
+- Roll out deployments gradually or in small batches instead of stopping all instances at once.
+- When migrating clients to other instances, stagger transitions and avoid resetting all connections simultaneously.
+- Once new instances are ready, ramp up connection intake gradually and monitor handshake/`SETUP` load.
 
-Nếu trạng thái resume chỉ được lưu trong bộ nhớ cục bộ của một instance, load balancer cần giữ affinity hoặc hạ tầng phải có cách chia sẻ trạng thái phiên tương thích. Nếu request resume bị định tuyến tới instance không có trạng thái cần thiết, server có thể từ chối resume dù transport mới đã kết nối thành công. Đây là lý do cần thiết kế rõ nơi lưu session state và thời hạn giữ buffer.
+If resume state is held only in one instance's local memory, load balancers must preserve affinity or infrastructure must provide compatible session-state sharing. If a resume request is routed to an instance lacking the required state, the server may reject resume even though the new transport connected cleanly. This is why session-state placement and buffer retention must be explicitly designed.
 
-## 10. Quản lý token và xác thực khi reconnect
+## 10. Managing tokens and authentication during reconnects
 
-Nhiều client reconnect cùng lúc cũng có thể tạo tải đột biến lên dịch vụ cấp token hoặc xác thực. Nếu mọi client đều làm mới token ngay khi kết nối rớt, hệ thống xác thực có thể trở thành nút thắt mới.
+Mass simultaneous client reconnects can also create a traffic spike against token-issuing or authentication services. If every client refreshes its token the moment a connection drops, the auth system can become the new bottleneck.
 
-Một số biện pháp:
+Mitigations:
 
-- Dùng single-flight để nhiều request trong cùng client chia sẻ một lần refresh token.
-- Làm mới token trước khi hết hạn theo một khoảng thời gian có jitter, tránh mọi client refresh đúng cùng thời điểm.
-- Phân biệt lỗi xác thực tạm thời với token hết hạn, bị thu hồi hoặc sai audience.
-- Không retry liên tục với thông tin xác thực không hợp lệ.
-- Không ghi token vào log hoặc đưa token vào metric label.
-- Nếu server yêu cầu xác thực lại sau khi resume thất bại và phải tạo phiên mới, áp dụng cùng giới hạn tải cho bước xác thực.
+- Use single-flight so multiple requests in the same client share a single token refresh.
+- Proactively refresh tokens ahead of expiration with jitter so clients do not all refresh at once.
+- Distinguish transient authentication errors from expired, revoked, or wrong-audience tokens.
+- Do not retry continuously with invalid credentials.
+- Never write tokens to logs or put tokens into metric labels.
+- If the server requires re-authentication after resume fails and a new session must be created, apply the same load limits to the auth step.
 
-## 11. Dữ liệu đang truyền và khôi phục trạng thái ứng dụng
+## 11. In-flight data and recovering application state
 
-Một kết nối mới không tự khôi phục mọi trạng thái mà ứng dụng từng giữ trong bộ nhớ. Khi resume thành công, giao thức có thể tiếp tục phiên theo các vị trí frame đã trao đổi. Khi phải tạo phiên mới, ứng dụng cần khôi phục những trạng thái nghiệp vụ ở cấp ứng dụng, ví dụ:
+A new connection does not automatically restore every piece of state the application held in memory. When resume succeeds, the protocol can continue the session using exchanged frame positions. When a new session must be created, the application must recover business state at the application level, such as:
 
-- Đăng ký lại subscription và route cần thiết.
-- Gửi lại cursor/offset cuối cùng đã xử lý đối với luồng sự kiện.
-- Tải lại snapshot hoặc trạng thái hiện tại từ nguồn dữ liệu chuẩn.
-- Dùng event ID hoặc idempotency key để loại bỏ thông điệp trùng.
-- Đánh dấu những thao tác đang ở trạng thái chưa xác định để đối soát trước khi thực hiện lại.
+- Re-subscribing to needed subscriptions and routes.
+- Resending the last processed cursor/offset for event streams.
+- Reloading snapshots or current state from the authoritative data source.
+- Using event IDs or idempotency keys to discard duplicate messages.
+- Marking operations with unknown status for reconciliation before re-executing.
 
-Đặc biệt với thao tác ghi, timeout hoặc mất kết nối sau khi gửi request không chứng minh server chưa xử lý. Client có thể không nhận được phản hồi dù side effect đã hoàn tất. Gửi lại request mà không có idempotency có thể tạo giao dịch trùng.
+Especially for writes, a timeout or disconnect after sending a request does not prove the server never processed it. The client may miss the response even though the side effect completed. Resending without idempotency can create duplicate transactions.
 
-Với subscription realtime, nên xác định rõ semantics của cursor: cursor biểu diễn phần tử cuối đã nhận hay cuối đã xử lý bền vững. Nếu chỉ lưu phần tử đã nhận vào bộ nhớ rồi mất kết nối, ứng dụng có thể bỏ sót dữ liệu sau khi tạo phiên mới. Chỉ xác nhận offset sau khi ứng dụng đã xử lý và lưu trạng thái theo contract.
+For realtime subscriptions, define cursor semantics clearly: does the cursor represent the last received item or the last durably processed item? If received items are kept only in memory and the connection drops, the application can lose data after opening a new session. Commit offsets only after the application has processed and persisted state per contract.
 
-## 12. Quan sát sức khỏe của đợt reconnect
+## 12. Observing the health of a reconnect wave
 
-Không nên chỉ đo số kết nối hiện tại. Trong một sự cố reconnect, cần quan sát cả tốc độ thử lại, thời gian phục hồi và kết quả resume.
+Do not measure only current connection counts. During a reconnect incident, also monitor retry rate, recovery duration, and resume outcomes.
 
-| Chỉ số | Điều cần theo dõi |
+| Metric | What to watch |
 |---|---|
-| Reconnect attempts/sec | Số lần client/gateway thử kết nối trong mỗi giây |
-| Concurrent handshakes | Số TCP/TLS/WebSocket handshake đang diễn ra |
-| SETUP rate và latency | Tốc độ và thời gian xử lý RSocket setup |
-| Resume attempts/success/rejected | Số phiên resume và tỷ lệ thành công/từ chối |
-| Fresh session rate | Số phiên mới được tạo sau khi resume không thành công |
-| Connection admission rejects | Số kết nối bị từ chối do chính sách tiếp nhận |
-| Time to recover | Thời gian từ khi mất kết nối tới khi client hoạt động lại |
-| Retry delay distribution | Phân bố thời gian chờ giữa các lần thử lại |
-| Active streams và pending work | Tác động lên stream đang chạy và công việc chờ xử lý |
+| Reconnect attempts/sec | Connection attempts per second from clients/gateways |
+| Concurrent handshakes | In-flight TCP/TLS/WebSocket handshakes |
+| SETUP rate and latency | Rate and processing latency of RSocket setup |
+| Resume attempts/success/rejected | Resumed sessions and success/rejection rates |
+| Fresh session rate | New sessions created after resume could not succeed |
+| Connection admission rejects | Connections rejected by admission policies |
+| Time to recover | Duration from disconnect until the client is operational again |
+| Retry delay distribution | Distribution of wait times between retry attempts |
+| Active streams and pending work | Impact on running streams and queued work |
 
-Nên phân nhóm metric theo transport, vùng triển khai hoặc nhóm client. Tránh dùng user ID, session token hoặc connection ID làm label có cardinality cao. Dùng log có correlation ID hoặc trace sampling để điều tra từng phiên cụ thể.
+Group metrics by transport, deployment zone, or client group. Avoid high-cardinality labels like user IDs, session tokens, or connection IDs. Use correlated logs or sampled traces to investigate individual sessions.
 
-## 13. Kiểm thử tình huống nhiều client kết nối lại
+## 13. Testing mass client reconnect scenarios
 
-Một bài kiểm thử reconnect cần tạo ra sự cố có kiểm soát và đo tải phục hồi, không chỉ kiểm tra một client có kết nối lại được hay không.
+A reconnect test should inject a controlled outage and measure recovery load, rather than merely checking whether one client can reconnect.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. Ngắt đồng thời một tỷ lệ lớn client rồi khôi phục server.
-2. Ngắt mạng trong một khoảng ngắn và kiểm tra resume khi session state còn hiệu lực.
-3. Giữ kết nối mất lâu hơn thời hạn resume để kiểm tra fallback sang phiên mới.
-4. Tạo lỗi xác thực hoặc MIME type không tương thích để xác nhận client không retry vô hạn lỗi cấu hình.
-5. Giới hạn số kết nối server có thể tiếp nhận và quan sát admission control.
-6. Tạo tải xác thực/token refresh đồng thời để kiểm tra single-flight và jitter.
-7. Gửi thao tác ghi trước khi ngắt kết nối, sau đó xác nhận idempotency khi client retry.
+1. Disconnect a large percentage of clients simultaneously, then restore the server.
+2. Briefly cut the network and verify resume while session state remains valid.
+3. Keep the connection down past the resume window to verify fallback to a new session.
+4. Inject auth failures or incompatible MIME types to confirm clients do not retry config errors forever.
+5. Limit how many connections the server can accept and observe admission control.
+6. Generate concurrent auth/token-refresh load to verify single-flight and jitter.
+7. Issue write operations before disconnecting, then verify idempotency when clients retry.
 
-Đánh giá kết quả bằng thời gian phục hồi, tỷ lệ resume thành công, số kết nối mới mỗi giây, độ trễ setup, tỷ lệ từ chối, CPU/bộ nhớ và số tác vụ nghiệp vụ bị lặp hoặc thất lạc. Một thử nghiệm đạt yêu cầu khi hệ thống phục hồi trong giới hạn đặt ra mà không tạo ra đợt quá tải thứ hai.
+Evaluate outcomes using recovery time, resume success rate, new connections per second, setup latency, rejection rate, CPU/memory, and duplicated or lost business tasks. A test passes when the system recovers within defined limits without triggering a secondary overload.
 
-## 14. Checklist thiết kế reconnect an toàn
+## 14. Checklist for safe reconnect design
 
-- [ ] Có một connection supervisor cho mỗi endpoint logic; nhiều stream không tự tạo reconnect loop riêng.
-- [ ] Retry dùng exponential backoff có cap và jitter ngay từ lần đầu.
-- [ ] Có giới hạn số lần retry, retry budget hoặc thời gian tối đa thử lại.
-- [ ] Lỗi cấu hình, xác thực vĩnh viễn và lỗi protocol không bị retry liên tục.
-- [ ] Client giới hạn số lần mở kết nối đồng thời và tái sử dụng kết nối để multiplex stream.
-- [ ] Server có admission control, queue hữu hạn, rate limit và load shedding.
-- [ ] Có chính sách rõ ràng cho resume, resume bị từ chối và tạo phiên mới.
-- [ ] Session state và resume buffer có thời hạn, dung lượng và chiến lược định tuyến rõ ràng.
-- [ ] Có idempotency/cursor để khôi phục trạng thái nghiệp vụ và xử lý thông điệp gửi lại.
-- [ ] Token refresh và xác thực được điều tiết, không tạo thêm một đợt tải đồng bộ.
-- [ ] Triển khai rolling, drain và readiness tránh đóng toàn bộ kết nối cùng lúc.
-- [ ] Có metric cho retry rate, handshake, SETUP, resume, admission reject và thời gian phục hồi.
-- [ ] Đã kiểm thử sự cố đồng thời trên số lượng client gần với quy mô thực tế.
+- [ ] One connection supervisor exists per logical endpoint; multiple streams do not spawn independent reconnect loops.
+- [ ] Retries use capped exponential backoff and jitter from the very first attempt.
+- [ ] Retry counts, retry budgets, or maximum retry durations are bounded.
+- [ ] Configuration, permanent auth, and protocol errors are not retried continuously.
+- [ ] Clients limit concurrent connection attempts and reuse connections to multiplex streams.
+- [ ] Servers enforce admission control, bounded queues, rate limits, and load shedding.
+- [ ] Explicit policies exist for resume, rejected resume, and creating a new session.
+- [ ] Session state and resume buffers have clear retention durations, capacities, and routing strategies.
+- [ ] Idempotency/cursors exist to restore business state and handle resent messages.
+- [ ] Token refresh and authentication are throttled so they do not cause a secondary synchronized surge.
+- [ ] Rolling deploys, draining, and readiness avoid closing all connections simultaneously.
+- [ ] Metrics cover retry rate, handshakes, `SETUP`, resume, admission rejects, and recovery time.
+- [ ] Simultaneous outages have been tested at client counts near production scale.
 
-Phục hồi kết nối ở quy mô lớn là bài toán phối hợp hai phía. Client cần phân tán retry và tránh tạo nhiều vòng reconnect; server cần kiểm soát số phiên mới, bảo vệ tài nguyên và phục hồi từng bước. RSocket Resumption có thể giữ lại phiên cũ khi đủ điều kiện, còn khi phải tạo phiên mới thì ứng dụng cần tự khôi phục subscription, cursor và tính idempotent của nghiệp vụ.
+Large-scale connection recovery is a two-sided coordination problem. Clients must stagger retries and avoid spawning multiple reconnect loops; servers must throttle new sessions, protect resources, and recover incrementally. RSocket Resumption can preserve the old session when conditions permit, while whenever a new session is required, the application must restore subscriptions, cursors, and business idempotency itself.

@@ -1,104 +1,104 @@
-# Xác thực ở bước SETUP, từng yêu cầu hoặc kết hợp cả hai
+# Authenticating at SETUP, Per Request, or Both
 
-RSocket cho phép xác thực ở nhiều thời điểm trong vòng đời kết nối. Ứng dụng có thể xác thực một lần khi gửi frame `SETUP`, xác thực lại danh tính trên từng request, hoặc kết hợp cả hai để kiểm soát cả kết nối lẫn người dùng đang sử dụng kết nối đó.
+RSocket supports authentication at multiple points in the connection lifecycle. An application can authenticate once when sending the `SETUP` frame, re-authenticate the identity on every request, or combine both to control both the connection and the user operating over that connection.
 
-Lựa chọn phụ thuộc vào cách chia sẻ kết nối. Nếu một kết nối chỉ phục vụ một người dùng hoặc một thiết bị, xác thực ở `SETUP` thường phù hợp. Nếu một kết nối được nhiều người dùng chia sẻ, thông tin xác thực nên đi theo từng request. Với kiến trúc gateway hoặc service-to-service, có thể dùng credential ở `SETUP` để xác thực ứng dụng mở kết nối và credential riêng trên từng request để xác thực người dùng cuối.
+The choice depends on how connections are shared. If a connection serves only a single user or a single device, authenticating at `SETUP` is usually appropriate. If a connection is shared among multiple users, authentication information should travel with each request. In gateway or service-to-service architectures, credentials at `SETUP` can authenticate the application opening the connection while separate credentials on each request authenticate the end user.
 
-## 1. Phân biệt xác thực và phân quyền
+## 1. Distinguishing Authentication and Authorization
 
-Hai bước này giải quyết hai câu hỏi khác nhau:
+These two steps answer different questions:
 
-- **Authentication (xác thực):** peer là ai? Ví dụ user, thiết bị hoặc service nào đang kết nối/gửi request?
-- **Authorization (phân quyền):** danh tính đó được phép làm gì? Ví dụ có được gọi route `orders.create`, xem dữ liệu tenant hay điều khiển thiết bị hay không?
+- **Authentication:** who is the peer? For example, which user, device, or service is connecting/sending the request?
+- **Authorization:** what is that identity allowed to do? For example, can it invoke route `orders.create`, read tenant data, or control a device?
 
-Một JWT hợp lệ chỉ chứng minh token được phát hành bởi issuer đáng tin cậy và còn hiệu lực theo các điều kiện kiểm tra. Server vẫn phải áp dụng authorization rules và kiểm tra quyền truy cập tài nguyên cụ thể.
+A valid JWT only proves the token was issued by a trusted issuer and is still valid according to the verification conditions. The server must still apply authorization rules and check permissions on specific resources.
 
-RSocket là giao thức hai chiều và multiplex nhiều stream trên một kết nối. Một kết nối TCP hoặc WebSocket có thể mang request của nhiều người dùng nếu ứng dụng chủ động chia sẻ requester. Vì vậy không nên mặc định một kết nối luôn tương ứng với một user.
+RSocket is a bidirectional protocol that multiplexes multiple streams over one connection. A single TCP or WebSocket connection can carry requests for many users if the application actively shares the requester. Therefore, do not assume a connection always corresponds to a single user.
 
-## 2. Ba mô hình xác thực
+## 2. Three Authentication Models
 
-### 2.1. Xác thực ở SETUP
+### 2.1. Authentication at SETUP
 
-Client gửi credential trong metadata của frame `SETUP` khi mở kết nối. Server xác thực credential trước khi chấp nhận phiên; danh tính được xác thực gắn với ngữ cảnh kết nối và có thể được dùng cho các request tiếp theo.
+The client sends credentials in the metadata of the `SETUP` frame when opening the connection. The server authenticates the credentials before accepting the session; the authenticated identity is bound to the connection context and can be used for subsequent requests.
 
-Mô hình này phù hợp khi:
+This model fits when:
 
-- Một người dùng hoặc một thiết bị sở hữu riêng kết nối RSocket.
-- Kết nối có vòng đời gắn với phiên đăng nhập hoặc phiên thiết bị.
-- Các request trên kết nối đều thuộc cùng một danh tính.
-- Muốn từ chối ngay kết nối không có credential hợp lệ.
+- A single user or device owns its own RSocket connection.
+- The connection lifecycle is tied to a login session or device session.
+- Requests on the connection all belong to the same identity.
+- Connections without valid credentials should be rejected immediately.
 
-Ví dụ, ứng dụng mobile đăng nhập rồi mở một RSocket connection riêng. Các stream realtime trên kết nối đó đều hoạt động dưới danh tính của người dùng đã đăng nhập.
+For example, a mobile app logs in and opens a dedicated RSocket connection. Realtime streams on that connection all operate under the logged-in user's identity.
 
-Hạn chế: nếu một kết nối được nhiều user dùng chung, danh tính ở `SETUP` chỉ đại diện cho chủ thể mở kết nối. Không thể dùng nó để phân biệt từng user cuối nếu không có credential riêng theo request.
+Limitation: if a connection is shared by multiple users, the identity at `SETUP` only represents the entity opening the connection. It cannot be used to distinguish individual end users without separate per-request credentials.
 
-### 2.2. Xác thực trên từng request
+### 2.2. Per-Request Authentication
 
-Client gửi credential trong metadata của từng request. Server xác thực từng request độc lập, vì vậy nhiều người dùng có thể dùng chung một kết nối nhưng vẫn có danh tính và quyền khác nhau.
+The client sends credentials in the metadata of each request. The server authenticates each request independently, so multiple users can share a single connection while retaining distinct identities and permissions.
 
-Mô hình này phù hợp khi:
+This model fits when:
 
-- Một web application hoặc gateway duy trì một kết nối tới RSocket server cho nhiều người dùng.
-- Mỗi request có thể thuộc một user, tenant hoặc workload khác nhau.
-- Token có thể thay đổi trong khi kết nối vẫn được giữ nguyên.
-- Cần kiểm tra trạng thái credential ở mỗi lần gọi.
+- A web application or gateway maintains one connection to an RSocket server for many users.
+- Each request can belong to a different user, tenant, or workload.
+- Tokens can change while the connection stays open.
+- Credential state needs to be verified on every call.
 
-Chi phí xác thực có thể cao hơn vì server xử lý credential nhiều lần. Có thể tối ưu bằng cache hoặc cơ chế xác minh phù hợp, nhưng cache phải tôn trọng thời hạn token, thu hồi quyền và ranh giới giữa các user.
+Authentication overhead may be higher because the server processes credentials repeatedly. Caching or appropriate verification mechanisms can optimize this, but any cache must respect token expiration, permission revocation, and boundaries between users.
 
-Ở đây, “từng request” là từng interaction được khởi tạo bằng `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM` hoặc `REQUEST_CHANNEL`. Với stream hoặc channel, authentication metadata nằm ở request mở đầu interaction; các `PAYLOAD` tiếp theo trong cùng stream không phải request mới và không tự kích hoạt xác thực lại. Nếu mỗi message trong một channel cần danh tính riêng, hãy mang token hoặc chữ ký ở cấp message và tự xác minh trong logic ứng dụng.
+Here, "per request" means each interaction initiated by `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, or `REQUEST_CHANNEL`. For streams or channels, authentication metadata resides on the opening request of the interaction; subsequent `PAYLOAD` frames in the same stream are not new requests and do not automatically trigger re-authentication. If every message inside a channel requires its own identity, carry tokens or signatures at the message level and verify them in application logic.
 
-### 2.3. Kết hợp SETUP và từng request
+### 2.3. Combining SETUP and Per-Request
 
-Một gateway có thể mở kết nối bằng credential của chính ứng dụng, sau đó gửi credential của user cuối trong từng request:
+A gateway can open a connection using the application's own credentials, then send the end user's credentials in each request:
 
-- Credential ở `SETUP` chứng minh gateway hoặc service được phép mở kết nối.
-- Credential trên request xác định người dùng cuối đang thực hiện thao tác.
-- Authorization có thể yêu cầu cả quyền kết nối `ROLE_SETUP` lẫn quyền riêng của user như `ROLE_ORDER_READ`.
+- Credentials at `SETUP` prove the gateway or service is permitted to open the connection.
+- Credentials on the request identify the end user performing the operation.
+- Authorization can require both the connection permission `ROLE_SETUP` and user-specific permissions such as `ROLE_ORDER_READ`.
 
-Ví dụ, gateway có quyền kết nối tới RSocket server nhưng không có quyền tự ý đọc đơn hàng của mọi user. Mỗi request cần mang JWT của user và server kiểm tra quyền trên route tương ứng.
+For example, a gateway has permission to connect to the RSocket server but does not have permission to read every user's orders on its own. Each request must carry the user's JWT, and the server checks permissions on the corresponding route.
 
 ```text
 Gateway / RSocket client                 RSocket server
           |                                      |
           |---- SETUP + service credential ---->|
-          |                                      | xác thực service
+          |                                      | authenticate service
           |<----------- connection ready -------|
           |                                      |
           |---- REQUEST + user A JWT ----------->|
-          |                                      | xác thực user A
-          |                                      | kiểm tra quyền route
+          |                                      | authenticate user A
+          |                                      | check route permissions
           |<----------- response A --------------|
           |                                      |
           |---- REQUEST + user B JWT ----------->|
-          |                                      | xác thực user B
-          |                                      | kiểm tra quyền route
+          |                                      | authenticate user B
+          |                                      | check route permissions
           |<----------- response B --------------|
 ```
 
-Mô hình này tách rõ quyền mở kết nối khỏi quyền thực hiện nghiệp vụ. Credential ở `SETUP` không thay thế credential của từng user khi kết nối được chia sẻ.
+This model cleanly separates permission to open a connection from permission to execute business operations. Credentials at `SETUP` do not substitute for per-user credentials when a connection is shared.
 
-## 3. Credential được gửi qua metadata
+## 3. Credentials Sent via Metadata
 
-Spring Security RSocket hỗ trợ các authentication metadata extension. Cách hiện đại nên ưu tiên là Simple Authentication Metadata Extension hoặc Bearer Token Authentication Metadata Extension.
+Spring Security RSocket supports authentication metadata extensions. The modern preferred choices are the Simple Authentication Metadata Extension or Bearer Token Authentication Metadata Extension.
 
-Với JWT bearer token, Spring Security sử dụng `BearerPayloadExchangeConverter` để lấy token từ metadata và `ReactiveJwtDecoder` để xác minh chữ ký, issuer, thời hạn và các điều kiện JWT được cấu hình.
+For JWT bearer tokens, Spring Security uses `BearerPayloadExchangeConverter` to extract the token from metadata and `ReactiveJwtDecoder` to verify the signature, issuer, expiration, and configured JWT conditions.
 
-Ví dụ tạo MIME type authentication:
+Example creating the authentication MIME type:
 
 ```java
 MimeType authenticationMimeType = MimeTypeUtils.parseMimeType(
         WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION.getString());
 ```
 
-Với Simple Authentication, credential thường là username/password được mã hóa theo extension. Không tự đặt một MIME type tùy ý rồi giả định Spring Security sẽ hiểu nó. Client và server phải dùng cùng extension và encoder/decoder tương ứng.
+For Simple Authentication, credentials are usually a username/password encoded per the extension specification. Do not invent an arbitrary MIME type and expect Spring Security to understand it. Both client and server must use the same extension and matching encoders/decoders.
 
-Không gửi credential trong route, query string hoặc log. Khi truyền username/password hoặc bearer token, kết nối phải được bảo vệ bằng TLS; RSocket qua TCP hay WebSocket không tự động mã hóa dữ liệu ứng dụng nếu transport không bật TLS.
+Do not send credentials in routes, query strings, or logs. When transmitting usernames/passwords or bearer tokens, the connection must be protected with TLS; RSocket over TCP or WebSocket does not automatically encrypt application data if the transport does not enable TLS.
 
-## 4. Cấu hình Spring Security RSocket
+## 4. Configuring Spring Security RSocket
 
-Thêm dependency Spring Security RSocket và cấu hình `@EnableRSocketSecurity`. Với JWT, ứng dụng cần có `ReactiveJwtDecoder` để xác minh token.
+Add the Spring Security RSocket dependency and configure `@EnableRSocketSecurity`. For JWT, the application needs a `ReactiveJwtDecoder` to verify tokens.
 
-Ví dụ cấu hình authorization:
+Example authorization configuration:
 
 ```java
 @Configuration
@@ -127,16 +127,16 @@ public class RSocketSecurityConfiguration {
 }
 ```
 
-Các rule được xét theo thứ tự; rule đầu tiên khớp sẽ được áp dụng. Trong ví dụ:
+Rules are evaluated in order; the first matching rule applies. In the example:
 
-- `setup().hasRole("SETUP")`: chỉ principal có authority `ROLE_SETUP` mới được thiết lập kết nối.
-- `route("admin.*").hasRole("ADMIN")`: các route admin yêu cầu `ROLE_ADMIN`.
-- `anyRequest().authenticated()`: các request còn lại có metadata yêu cầu danh tính đã xác thực.
-- `anyExchange().permitAll()`: các exchange không khớp các rule trước được cho phép; nếu ứng dụng không có exchange công khai, hãy thay bằng chính sách chặt hơn.
+- `setup().hasRole("SETUP")`: only a principal with the `ROLE_SETUP` authority may establish a connection.
+- `route("admin.*").hasRole("ADMIN")`: admin routes require `ROLE_ADMIN`.
+- `anyRequest().authenticated()`: remaining requests with metadata require an authenticated identity.
+- `anyExchange().permitAll()`: exchanges not matching previous rules are allowed; if the application has no public exchanges, replace this with a stricter policy.
 
-`jwt()` bật xử lý bearer token cho payload exchange. Token có thể được gửi ở `SETUP`, trên request hoặc cả hai, tùy mô hình mà ứng dụng lựa chọn. Nếu dùng Simple Authentication thay cho JWT, cấu hình `.simpleAuthentication(Customizer.withDefaults())` và cung cấp `ReactiveUserDetailsService` hoặc cơ chế xác thực phù hợp.
+`jwt()` enables bearer token handling for payload exchanges. Tokens can be sent at `SETUP`, on requests, or both, depending on the chosen application model. If using Simple Authentication instead of JWT, configure `.simpleAuthentication(Customizer.withDefaults())` and provide a `ReactiveUserDetailsService` or suitable authentication mechanism.
 
-Có thể thu hẹp policy theo từng mô hình. Với một user riêng trên mỗi kết nối, xác thực tại `SETUP` rồi dùng danh tính kết nối cho các request:
+Policies can be narrowed per model. For a single dedicated user per connection, authenticate at `SETUP` and use the connection identity for requests:
 
 ```java
 .authorizePayload(authorize -> authorize
@@ -146,7 +146,7 @@ Có thể thu hẹp policy theo từng mô hình. Với một user riêng trên 
 .jwt(Customizer.withDefaults());
 ```
 
-Với kết nối chia sẻ, cho phép mở transport session nhưng yêu cầu credential trên từng request:
+For shared connections, allow opening the transport session while requiring credentials on every request:
 
 ```java
 .authorizePayload(authorize -> authorize
@@ -156,9 +156,9 @@ Với kết nối chia sẻ, cho phép mở transport session nhưng yêu cầu 
 .jwt(Customizer.withDefaults());
 ```
 
-Với mô hình kết hợp, dùng `setup().hasRole("SETUP")` và `anyRequest().authenticated()` như cấu hình đầy đủ ở trên. Các đoạn trích này là phần cấu hình DSL bên trong bean `PayloadSocketAcceptorInterceptor`; chúng cần được ghép vào `RSocketSecurity` và có authentication mechanism tương ứng. Nếu có route công khai hoặc exchange không mang metadata, hãy thêm rule cụ thể cho chúng thay vì nới lỏng fallback toàn cục.
+For the combined model, use `setup().hasRole("SETUP")` and `anyRequest().authenticated()` as shown in the full configuration above. These snippets are DSL configuration inside the `PayloadSocketAcceptorInterceptor` bean; they must be wired into `RSocketSecurity` with a matching authentication mechanism. If there are public routes or exchanges without metadata, add explicit rules for them rather than relaxing the global fallback.
 
-Spring Boot tự đăng ký `SecuritySocketAcceptorInterceptor` khi có các dependency cần thiết. Nếu tự cấu hình RSocket server ngoài auto-configuration, cần gắn interceptor vào socket acceptor:
+Spring Boot automatically registers `SecuritySocketAcceptorInterceptor` when the required dependencies are present. If configuring the RSocket server outside auto-configuration, attach the interceptor to the socket acceptor:
 
 ```java
 @Bean
@@ -169,11 +169,11 @@ RSocketServerCustomizer springSecurityRSocketSecurity(
 }
 ```
 
-Nếu interceptor không được gắn vào server, việc khai báo `@EnableRSocketSecurity` và bean policy chưa đủ để bảo vệ traffic thực tế.
+If the interceptor is not attached to the server, declaring `@EnableRSocketSecurity` and the policy bean is not enough to protect live traffic.
 
-## 5. Gửi credential ở SETUP
+## 5. Sending Credentials at SETUP
 
-Với mô hình một user hoặc một thiết bị trên mỗi kết nối, client gửi token khi tạo requester:
+In the single-user or single-device-per-connection model, the client sends the token when building the requester:
 
 ```java
 MimeType authMimeType = MimeTypeUtils.parseMimeType(
@@ -186,15 +186,15 @@ Mono<RSocketRequester> requester = RSocketRequester.builder()
         .connectTcp("rsocket.example.com", 7000);
 ```
 
-`setupMetadata(...)` thêm authentication metadata vào frame `SETUP`. Server xác thực credential trong quá trình thiết lập phiên. Nếu credential không hợp lệ hoặc không có quyền thiết lập, kết nối bị từ chối.
+`setupMetadata(...)` adds authentication metadata to the `SETUP` frame. The server validates credentials during session establishment. If credentials are invalid or lack setup permission, the connection is rejected.
 
-Khi kết nối chỉ thuộc một user, các request sau đó có thể sử dụng danh tính đã được xác thực trong ngữ cảnh kết nối. Tuy nhiên, vẫn phải áp dụng authorization cho từng route; xác thực thành công không có nghĩa user được phép gọi mọi chức năng.
+When a connection belongs to a single user, subsequent requests can use the authenticated identity in the connection context. However, per-route authorization must still be applied; successful authentication does not mean the user is allowed to invoke every feature.
 
-Với WebSocket, cách thêm setup metadata tương tự; chỉ khác phương thức mở transport. Không đưa token vào URL WebSocket vì URL có thể xuất hiện trong access log, proxy log hoặc lịch sử trình duyệt.
+For WebSocket, adding setup metadata is similar; only the transport opening method differs. Never place tokens in the WebSocket URL because URLs can appear in access logs, proxy logs, or browser history.
 
-## 6. Gửi credential trên từng request
+## 6. Sending Credentials Per Request
 
-Với kết nối được chia sẻ, client gắn token của user vào từng request:
+For shared connections, the client attaches the user's token to each request:
 
 ```java
 public Mono<OrderView> findOrder(
@@ -213,13 +213,13 @@ public Mono<OrderView> findOrder(
 }
 ```
 
-Server xác thực token gắn với request đó. Request của user A và user B có thể đi qua cùng một TCP/WebSocket connection nhưng được xử lý với hai `Authentication` khác nhau.
+The server validates the token attached to that request. Requests from user A and user B can travel over the same TCP/WebSocket connection yet be processed with two distinct `Authentication` objects.
 
-Không lưu user token của request trước vào biến mutable gắn với requester dùng chung. Nếu làm vậy, hai request đồng thời có thể ghi đè danh tính của nhau và gây lỗi phân tách quyền. Hãy gắn credential vào từng request immutable và để Spring Security tạo security context theo payload exchange.
+Do not store the previous request's user token in a mutable field attached to a shared requester. Doing so lets concurrent requests overwrite each other's identities and breaks privilege separation. Attach credentials immutably to each request and let Spring Security create a security context per payload exchange.
 
-## 7. Kết hợp credential ở SETUP và từng request
+## 7. Combining Credentials at SETUP and Per Request
 
-Ví dụ gateway dùng service token khi mở kết nối và user token cho từng request:
+Example of a gateway using a service token when opening the connection and a user token for each request:
 
 ```java
 MimeType authMimeType = MimeTypeUtils.parseMimeType(
@@ -230,7 +230,7 @@ Mono<RSocketRequester> sharedRequester = RSocketRequester.builder()
         .connectTcp("rsocket.example.com", 7000);
 ```
 
-Khi xử lý từng user request:
+When handling each user request:
 
 ```java
 Mono<OrderView> response = sharedRequester.flatMap(requester ->
@@ -240,13 +240,13 @@ Mono<OrderView> response = sharedRequester.flatMap(requester ->
                 .retrieveMono(OrderView.class));
 ```
 
-Phía server có thể yêu cầu `ROLE_SETUP` ở bước kết nối và yêu cầu user đã xác thực cho mỗi request. Service token cần có authority dành riêng cho setup; user token mang các authority nghiệp vụ. Không cấp `ROLE_SETUP` cho user cuối chỉ để họ có thể sử dụng một kết nối do gateway quản lý.
+The server can require `ROLE_SETUP` at connection time and require an authenticated user for each request. The service token should carry authorities reserved for setup; the user token carries business authorities. Do not grant `ROLE_SETUP` to end users merely so they can use a gateway-managed connection.
 
-Trong ví dụ này, cả hai credential dùng JWT bearer để cùng một cấu hình `.jwt(...)` xác minh. Nếu dùng hai cơ chế xác thực khác nhau, cần cấu hình các converter/interceptor tương ứng và kiểm tra thứ tự interceptor; không giả định mọi authentication metadata có thể được xử lý đồng thời mà không cấu hình.
+In this example, both credentials use JWT bearer tokens so the same `.jwt(...)` configuration verifies them. If using two different authentication mechanisms, configure the corresponding converters/interceptors and verify interceptor ordering; do not assume every authentication metadata format can be processed simultaneously without configuration.
 
-## 8. Simple Authentication với username/password
+## 8. Simple Authentication with Username/Password
 
-Spring Security hỗ trợ Simple Authentication Metadata Extension. Phía gửi có thể thêm `SimpleAuthenticationEncoder` vào `RSocketStrategies`:
+Spring Security supports the Simple Authentication Metadata Extension. The sender can add `SimpleAuthenticationEncoder` to `RSocketStrategies`:
 
 ```java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -254,7 +254,7 @@ RSocketStrategies strategies = RSocketStrategies.builder()
         .build();
 ```
 
-Sau đó gửi username/password trong `SETUP`:
+Then send username/password in `SETUP`:
 
 ```java
 MimeType authMimeType = MimeTypeUtils.parseMimeType(
@@ -269,7 +269,7 @@ Mono<RSocketRequester> requester = RSocketRequester.builder()
         .connectTcp("rsocket.example.com", 7000);
 ```
 
-Phía server cấu hình:
+Server-side configuration:
 
 ```java
 @Bean
@@ -284,13 +284,13 @@ PayloadSocketAcceptorInterceptor rsocketInterceptor(RSocketSecurity rsocket) {
 }
 ```
 
-Simple Authentication phù hợp với một số hệ thống username/password hoặc thiết bị. Với hệ thống phân tán có identity provider và token ngắn hạn, JWT bearer thường thuận tiện hơn. Basic Authentication Metadata Extension cũ đã được thay bằng Simple Authentication và chỉ nên giữ để tương thích hệ thống cũ; không bắt đầu thiết kế mới dựa trên API Basic đã deprecated.
+Simple Authentication fits certain username/password or device systems. For distributed systems with an identity provider and short-lived tokens, JWT bearer tokens are generally more convenient. The older Basic Authentication Metadata Extension has been replaced by Simple Authentication and should only be kept for legacy compatibility; do not start new designs based on deprecated Basic APIs.
 
-## 9. Authorization theo SETUP và route
+## 9. Authorization by SETUP and Route
 
-Authentication tạo ra principal và authorities. `authorizePayload` quyết định principal đó được làm gì.
+Authentication produces a principal and authorities. `authorizePayload` decides what that principal can do.
 
-Ví dụ chính sách route:
+Example route policy:
 
 ```java
 rsocket.authorizePayload(authorize -> authorize
@@ -302,97 +302,97 @@ rsocket.authorizePayload(authorize -> authorize
         .anyExchange().denyAll());
 ```
 
-Các rule được đánh giá theo thứ tự. Đặt rule cụ thể trước rule tổng quát để tránh `orders.*` bắt request trước khi tới rule `orders.create`. Cần thống nhất cách chuyển claim trong JWT thành authority; ví dụ claim `scope` có thể được ánh xạ thành authority có tiền tố `SCOPE_`, trong khi `hasRole("ADMIN")` mặc định kiểm tra `ROLE_ADMIN`.
+Rules are evaluated in order. Place specific rules before general rules so `orders.*` does not match requests before reaching `orders.create`. Align how JWT claims convert into authorities; for example, a `scope` claim may map to `SCOPE_`-prefixed authorities, whereas `hasRole("ADMIN")` checks `ROLE_ADMIN` by default.
 
-Route authorization chưa đủ để bảo vệ tài nguyên theo tenant hoặc owner. Ví dụ hai user đều có `ORDER_READ`, nhưng user A không được đọc đơn hàng của user B. Service cần lấy principal đã xác thực và kiểm tra quyền trên `orderId` thực tế.
+Route authorization is insufficient for protecting resources by tenant or owner. For example, two users may both have `ORDER_READ`, yet user A must not read user B's orders. The service must retrieve the authenticated principal and verify permissions on the actual `orderId`.
 
-## 10. Chọn mô hình nào?
+## 10. Which Model Should You Choose?
 
-| Tiêu chí | SETUP | Từng request | Kết hợp |
+| Criterion | SETUP | Per Request | Combined |
 | --- | --- | --- | --- |
-| Phạm vi danh tính | Toàn kết nối | Từng request | Service/connection và user/request |
-| Một kết nối phục vụ nhiều user | Không phù hợp nếu chỉ có setup identity | Phù hợp | Phù hợp |
-| Chi phí xác thực | Thấp hơn sau khi kết nối mở | Xác thực mỗi request | Cả kết nối và request |
-| Thay đổi user giữa các request | Không tự nhiên | Có | Có |
-| Kiểm soát service mở kết nối | Có | Không trực tiếp | Có |
-| Ví dụ | Mobile app, thiết bị riêng | Gateway đa người dùng | Gateway gọi service nội bộ |
+| Identity scope | Entire connection | Single request | Service/connection and user/request |
+| Single connection serving multiple users | Unsuitable if only setup identity exists | Suitable | Suitable |
+| Authentication cost | Lower after connection opens | Authenticated per request | Both connection and request |
+| Changing user between requests | Not natural | Yes | Yes |
+| Controlling which services can connect | Yes | Not directly | Yes |
+| Examples | Mobile app, dedicated device | Multi-user gateway | Gateway calling internal services |
 
-Một số câu hỏi giúp quyết định:
+Questions to guide the decision:
 
-1. Một kết nối có thể được dùng bởi nhiều người dùng cuối không?
-2. Danh tính có thể thay đổi trong khi kết nối vẫn mở không?
-3. Server có cần xác minh danh tính của service/gateway trước khi chấp nhận kết nối không?
-4. Khi token hết hạn hoặc bị thu hồi, hệ thống cần ngắt kết nối hay chỉ từ chối request tiếp theo?
-5. Có yêu cầu audit để biết chính xác user nào thực hiện từng thao tác không?
+1. Can a single connection be used by multiple end users?
+2. Can the identity change while the connection stays open?
+3. Does the server need to verify the service/gateway identity before accepting the connection?
+4. When a token expires or is revoked, should the system drop the connection or only reject subsequent requests?
+5. Is auditing required to know the exact user who executed each operation?
 
-Nếu câu trả lời cho câu đầu là có, không dựa riêng vào danh tính ở `SETUP`. Nếu cần giới hạn cả service mở kết nối lẫn user thao tác, chọn mô hình kết hợp.
+If the answer to the first question is yes, do not rely solely on the identity at `SETUP`. If you need to constrain both the service opening the connection and the user executing requests, choose the combined model.
 
-## 11. Token hết hạn, thu hồi và vòng đời kết nối
+## 11. Token Expiration, Revocation, and Connection Lifecycle
 
-Xác thực ở `SETUP` diễn ra một lần khi mở kết nối. Việc token hết hạn sau đó không tự động có nghĩa Spring Security sẽ xác thực lại credential setup trên từng request. Nếu chính sách yêu cầu token setup hết hạn phải chấm dứt phiên, ứng dụng cần quản lý thời hạn session, đóng kết nối hoặc buộc client reconnect bằng credential mới.
+Authentication at `SETUP` happens once when opening the connection. Subsequent token expiration does not automatically mean Spring Security will re-authenticate setup credentials on every request. If policy requires an expired setup token to terminate the session, the application must manage session lifetime, close the connection, or force the client to reconnect with fresh credentials.
 
-Với xác thực từng request, JWT được kiểm tra khi request mang token được xử lý. Token hết hạn sẽ khiến request đó thất bại, trong khi các stream khác trên cùng connection có thể tiếp tục nếu chính sách và trạng thái kết nối cho phép.
+With per-request authentication, the JWT is validated when the request carrying the token is processed. An expired token fails that request, while other streams on the same connection can continue if policy and connection state permit.
 
-Khi dùng mô hình kết hợp:
+When using the combined model:
 
-- Theo dõi thời hạn service credential ở `SETUP` và vòng đời kết nối.
-- Kiểm tra user token ở từng request.
-- Khi service credential bị thu hồi, đóng hoặc thay thế kết nối theo chính sách.
-- Khi user token hết hạn, chỉ làm mới credential của user đó; không cần thay danh tính service nếu kết nối vẫn hợp lệ.
-- Khi logout, thu hồi session hoặc thay đổi quyền, áp dụng chính sách revoke rõ ràng thay vì giả định mọi connection context tự cập nhật.
+- Track the lifetime of service credentials at `SETUP` and the connection lifecycle.
+- Validate user tokens on every request.
+- When service credentials are revoked, close or replace the connection per policy.
+- When a user token expires, refresh only that user's credentials; there is no need to rotate the service identity if the connection remains valid.
+- Upon logout, session revocation, or permission changes, enforce explicit revocation policies instead of assuming all connection contexts update automatically.
 
-Đối với JWT offline validation, việc thu hồi token trước `exp` có thể không được nhận biết ngay nếu không có denylist, introspection hoặc cơ chế kiểm tra bổ sung. Cần cân nhắc thời hạn token ngắn, cache có giới hạn và chiến lược đóng session.
+For offline JWT validation, revocation before `exp` may not be noticed immediately without a denylist, introspection, or additional checks. Consider short token lifetimes, bounded caches, and session termination strategies.
 
-## 12. Bảo vệ credential trên transport và trong log
+## 12. Protecting Credentials on the Transport and in Logs
 
-Metadata authentication là dữ liệu truyền qua kết nối. Hãy bật TLS cho TCP hoặc WSS cho WebSocket khi credential đi qua mạng không hoàn toàn tin cậy.
+Authentication metadata is data transmitted over the connection. Enable TLS for TCP or WSS for WebSocket when credentials traverse networks that are not fully trusted.
 
-- Không ghi bearer token, username/password hoặc raw authentication metadata vào log.
-- Không đưa token vào route, URL hoặc query parameter.
-- Không chia sẻ một mutable token holder giữa nhiều user request đồng thời.
-- Giới hạn kích thước metadata và từ chối credential có định dạng bất thường.
-- Dùng issuer, audience, signature algorithm và thời hạn JWT được cấu hình rõ ràng.
-- Xác minh quyền trên tài nguyên ở server; không tin role hoặc tenant ID do client tự khai trong data.
-- Không dùng TLS thay cho authentication/authorization; TLS bảo vệ kênh truyền, còn Spring Security xác định danh tính và quyền.
+- Never write bearer tokens, usernames/passwords, or raw authentication metadata to logs.
+- Never place tokens in routes, URLs, or query parameters.
+- Never share a mutable token holder across concurrent user requests.
+- Limit metadata size and reject malformed credentials.
+- Use explicitly configured JWT issuers, audiences, signature algorithms, and lifetimes.
+- Verify resource permissions on the server; never trust roles or tenant IDs self-asserted by the client in data.
+- Never use TLS as a substitute for authentication/authorization; TLS protects the transport channel, while Spring Security determines identity and permissions.
 
-## 13. Kiểm thử xác thực ở SETUP và từng request
+## 13. Testing Authentication at SETUP and Per Request
 
-Kiểm thử cần bao gồm cả credential hợp lệ, không hợp lệ và ranh giới giữa các user trên một kết nối chia sẻ.
+Tests should cover valid credentials, invalid credentials, and boundaries between users on a shared connection.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| SETUP token hợp lệ có `ROLE_SETUP` | Kết nối được chấp nhận |
-| SETUP token không hợp lệ | Kết nối bị từ chối |
-| Thiếu SETUP credential khi policy yêu cầu | Không thiết lập được phiên |
-| Request JWT hợp lệ | Request được xác thực và tiếp tục authorization |
-| Request token hết hạn hoặc sai chữ ký | Stream/request tương ứng bị từ chối |
-| User A và B dùng chung requester | Mỗi request được xác thực theo token riêng, không lẫn principal |
-| User thiếu authority route | Request bị từ chối dù token hợp lệ |
-| User có role nhưng không sở hữu tài nguyên | Service từ chối ở bước kiểm tra quyền tài nguyên |
-| SETUP service credential hợp lệ, user credential sai | Kết nối vẫn mở theo policy; request sai bị từ chối |
-| Token bị thu hồi hoặc logout | Hành vi đóng kết nối/từ chối request đúng chính sách đã chọn |
+| Valid SETUP token with `ROLE_SETUP` | Connection accepted |
+| Invalid SETUP token | Connection rejected |
+| Missing SETUP credentials when required by policy | Session cannot be established |
+| Valid request JWT | Request authenticated and proceeds to authorization |
+| Expired or invalidly signed request token | Corresponding stream/request rejected |
+| Users A and B share a requester | Each request authenticated by its own token, no principal mix-up |
+| User lacks route authority | Request rejected even though token is valid |
+| User has role but does not own resource | Service rejects at resource permission check |
+| Valid SETUP service credentials, invalid user credentials | Connection stays open per policy; invalid request rejected |
+| Token revoked or logged out | Connection closure / request rejection matches chosen policy |
 
-Ví dụ kiểm thử tích hợp nên tạo một requester dùng chung, gửi hai request với hai JWT khác nhau và xác nhận response/authorization đúng user. Sau đó gửi token không hợp lệ và kiểm tra chỉ request tương ứng bị từ chối, không làm lẫn security context của request khác.
+An integration test should create a shared requester, send two requests with two different JWTs, and confirm each response/authorization matches the right user. Then send an invalid token and verify only that request is rejected without corrupting the security context of other requests.
 
-Với test SETUP, thử kết nối bằng token có và không có authority `ROLE_SETUP`. Với test kết hợp, service token chỉ có quyền setup, còn user token có quyền nghiệp vụ. Xác minh user không thể mở connection mới chỉ bằng token người dùng nếu policy yêu cầu `ROLE_SETUP`.
+For SETUP tests, test connecting with tokens that have and lack the `ROLE_SETUP` authority. For combined tests, the service token only holds setup permission while the user token holds business permissions. Verify that an end user cannot open a new connection using only a user token if policy requires `ROLE_SETUP`.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Xác định một connection dành riêng cho một user hay được nhiều user chia sẻ.
-- [ ] Chọn authentication ở SETUP, từng request hoặc kết hợp theo mô hình chia sẻ kết nối.
-- [ ] Dùng authentication metadata extension được Spring Security hỗ trợ.
-- [ ] Cấu hình `@EnableRSocketSecurity`, `PayloadSocketAcceptorInterceptor` và JWT decoder hoặc Simple Authentication phù hợp.
-- [ ] Đảm bảo interceptor được gắn vào RSocket server; kiểm tra auto-configuration của Spring Boot.
-- [ ] Viết authorization rules cho SETUP, route và request còn lại theo thứ tự cụ thể trước, tổng quát sau.
-- [ ] Nếu kết hợp, tách authority của service mở kết nối và user thực hiện request.
-- [ ] Không chia sẻ mutable authentication state giữa các request đồng thời.
-- [ ] Định nghĩa cách xử lý token hết hạn, logout, revoke và reconnect.
-- [ ] Bật TLS/WSS và không log credential.
-- [ ] Kiểm thử SETUP rejection, request rejection, nhiều user trên một connection và quyền tài nguyên.
+- [ ] Determine whether a connection is dedicated to one user or shared by multiple users.
+- [ ] Choose SETUP, per-request, or combined authentication based on the connection sharing model.
+- [ ] Use authentication metadata extensions supported by Spring Security.
+- [ ] Configure `@EnableRSocketSecurity`, `PayloadSocketAcceptorInterceptor`, and the appropriate JWT decoder or Simple Authentication.
+- [ ] Ensure the interceptor is attached to the RSocket server; verify Spring Boot auto-configuration.
+- [ ] Write authorization rules for SETUP, routes, and remaining requests ordered from specific to general.
+- [ ] If combined, separate authorities for the connecting service and the requesting user.
+- [ ] Do not share mutable authentication state across concurrent requests.
+- [ ] Define handling for token expiration, logout, revocation, and reconnect.
+- [ ] Enable TLS/WSS and do not log credentials.
+- [ ] Test SETUP rejection, request rejection, multiple users on one connection, and resource permissions.
 
-Xác thực ở `SETUP` phù hợp với kết nối có một danh tính ổn định. Xác thực từng request phù hợp với kết nối multiplex dùng chung cho nhiều người. Kết hợp cả hai giúp kiểm soát cả service mở kết nối và user cuối thực hiện thao tác. Hãy lựa chọn theo ranh giới danh tính thực tế, sau đó áp dụng authorization cho từng route và tài nguyên để bảo vệ đầy đủ ứng dụng RSocket.
+Authentication at `SETUP` fits connections with a single stable identity. Per-request authentication fits multiplexed connections shared by multiple users. Combining both controls both the service opening the connection and the end user performing operations. Choose based on real identity boundaries, then apply route and resource authorization to fully protect the RSocket application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [Spring Security — `RSocketSecurity`](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/rsocket/RSocketSecurity.html)

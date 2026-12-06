@@ -1,28 +1,28 @@
-# Quản lý một đối tượng hạ tầng bằng một địa chỉ sở hữu rõ ràng
+# Managing an infrastructure object under one clear owning address
 
-Terraform cần biết resource address nào trong cấu hình chịu trách nhiệm quản lý từng đối tượng hạ tầng. State lưu mối liên hệ giữa địa chỉ đó và định danh của đối tượng thật trên nền tảng. Khi một đối tượng bị gắn với nhiều địa chỉ hoặc nhiều state độc lập, các cấu hình có thể cùng cố gắng cập nhật, thay thế hoặc xóa nó.
+Terraform needs to know which resource address in configuration is responsible for managing each infrastructure object. State stores the relationship between that address and the identifier of the real-world object on the platform. When one object is attached to multiple addresses or multiple independent states, configurations can simultaneously try to update, replace, or delete it.
 
-Vì vậy, mỗi đối tượng được Terraform quản lý cần có một địa chỉ sở hữu duy nhất trong một state được xác định rõ. Các module hoặc stack khác có thể sử dụng thông tin của đối tượng qua output, data source hoặc một giao diện chia sẻ phù hợp. Khi cần đổi địa chỉ hoặc chuyển quyền sở hữu, hãy di chuyển binding trong state theo quy trình có kiểm soát để Terraform tiếp tục nhận ra đúng đối tượng.
+Therefore, each Terraform-managed object must have a single owning address within one clearly defined state. Other modules or stacks can consume information about the object via outputs, data sources, or an appropriate shared interface. When an address needs to change or ownership needs to transfer, move the binding in state following a controlled procedure so Terraform continues recognizing the exact object.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích quan hệ giữa resource block, resource address, state binding và định danh đối tượng trên nền tảng.
-- Đọc địa chỉ resource ở root module, child module, `count` và `for_each`.
-- Xác định một state và một địa chỉ sở hữu có thẩm quyền cho mỗi đối tượng.
-- Phân biệt đổi địa chỉ Terraform với đổi hoặc tạo lại đối tượng hạ tầng.
-- Di chuyển địa chỉ trong cùng state bằng `moved` block hoặc `terraform state mv`.
-- Import một đối tượng có sẵn vào đúng resource address.
-- Dùng `terraform state rm` khi ngừng quản lý hoặc bàn giao quyền sở hữu.
-- Lập kế hoạch chuyển đối tượng giữa hai state mà không để hai stack cùng quản lý.
-- Kiểm tra state, lock và plan trước khi thay đổi binding.
+- Explain the relationship between a resource block, resource address, state binding, and platform object identifier.
+- Read resource addresses in root modules, child modules, `count`, and `for_each`.
+- Identify a single authoritative owning state and address for each object.
+- Distinguish changing a Terraform address from changing or recreating an infrastructure object.
+- Move addresses within the same state using a `moved` block or `terraform state mv`.
+- Import an existing object into the right resource address.
+- Use `terraform state rm` when stopping management or handing over ownership.
+- Plan moving an object between two states without letting two stacks manage it simultaneously.
+- Verify state, locks, and plans before modifying bindings.
 
-## 2. Mô hình sở hữu trong Terraform
+## 2. Ownership model in Terraform
 
-### 2.1. Resource block mô tả ý định quản lý
+### 2.1. Resource blocks describe management intent
 
-Resource block khai báo loại đối tượng và cấu hình mong muốn. Ví dụ:
+A resource block declares the object type and desired configuration. For example:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -35,26 +35,26 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-`aws_s3_bucket` là loại resource do provider cung cấp; `artifacts` là tên định danh trong module hiện tại. Tên này không phải tên bucket trên AWS và cũng không phải ID từ xa. Nó tạo nên một phần của resource address mà Terraform dùng để tìm binding trong state.
+`aws_s3_bucket` is the resource type provided by the provider; `artifacts` is the identifier name within the current module. This name is neither the bucket name in AWS nor the remote ID. It forms part of the resource address that Terraform uses to look up the binding in state.
 
-### 2.2. Resource address xác định vị trí sở hữu
+### 2.2. Resource addresses identify ownership location
 
-Resource address là địa chỉ duy nhất của một resource instance trong một cấu hình/state. Một số dạng thường gặp:
+A resource address is the unique address of a resource instance within a configuration/state. Common forms include:
 
-| Trường hợp | Resource address |
+| Case | Resource address |
 |---|---|
-| Resource ở root module | `aws_vpc.main` |
-| Resource có `count` | `aws_instance.worker[0]` |
-| Resource có `for_each` | `aws_instance.worker["api"]` |
-| Resource trong child module | `module.network.aws_subnet.private` |
-| Module có `for_each` và resource bên trong | `module.application["prod"].aws_instance.app` |
-| Resource có `for_each` trong child module | `module.network.aws_subnet.private["zone-a"]` |
+| Resource in root module | `aws_vpc.main` |
+| Resource with `count` | `aws_instance.worker[0]` |
+| Resource with `for_each` | `aws_instance.worker["api"]` |
+| Resource in child module | `module.network.aws_subnet.private` |
+| Module with `for_each` and inner resource | `module.application["prod"].aws_instance.app` |
+| Resource with `for_each` in child module | `module.network.aws_subnet.private["zone-a"]` |
 
-Địa chỉ đầy đủ gồm đường dẫn module, loại resource, tên resource và khóa instance nếu có. Khi chạy `terraform state list`, Terraform hiển thị những địa chỉ đang có binding trong state hiện tại.
+The full address includes the module path, resource type, resource name, and instance key if applicable. When running `terraform state list`, Terraform displays the addresses that currently have bindings in the selected state.
 
-### 2.3. State binding nối địa chỉ với đối tượng thật
+### 2.3. State bindings connect addresses to real-world objects
 
-State lưu thông tin để Terraform biết resource address nào tương ứng với đối tượng nào trên nền tảng. Ví dụ đơn giản:
+State stores information so Terraform knows which resource address corresponds to which object on the platform. Simple example:
 
 ```text
 Resource address: aws_s3_bucket.artifacts
@@ -62,15 +62,15 @@ Remote object ID:  platform-build-artifacts
 Provider:         registry.terraform.io/hashicorp/aws
 ```
 
-Địa chỉ Terraform là tên nội bộ trong cấu hình; remote ID là định danh do provider/nền tảng sử dụng. Hai giá trị này có vai trò khác nhau. Đổi tên resource block không tự đổi tên bucket từ xa; đổi tên bucket từ xa cũng không tự cập nhật resource address.
+The Terraform address is an internal name in configuration; the remote ID is the identifier used by the provider/platform. These two values serve different roles. Renaming a resource block does not automatically rename the remote bucket; renaming the remote bucket does not automatically update the resource address.
 
-Khi plan, Terraform so sánh cấu hình với binding trong state và trạng thái đọc từ provider. Nếu binding bị mất hoặc sai địa chỉ, Terraform có thể tưởng đối tượng chưa được quản lý và đề xuất tạo mới.
+During plan, Terraform compares configuration against the binding in state and status read from the provider. If the binding is lost or at the wrong address, Terraform may assume the object is unmanaged and propose creating a new one.
 
-### 2.4. Quy tắc một đối tượng, một chủ sở hữu
+### 2.4. The one-object, one-owner rule
 
-Với một đối tượng API được Terraform quản lý, cần duy trì một binding sở hữu có thẩm quyền: một resource address trong một state xác định. Tránh import cùng một đối tượng vào nhiều địa chỉ hoặc nhiều state độc lập.
+For an API object managed by Terraform, maintain one authoritative owning binding: one resource address in one designated state. Avoid importing the same object into multiple addresses or multiple independent states.
 
-Ví dụ rủi ro:
+Risk example:
 
 ```text
 State platform-network:
@@ -80,15 +80,15 @@ State application-prod:
   aws_vpc.shared -> vpc-0123456789abcdef0
 ```
 
-Hai state đều cho rằng mình quản lý cùng một VPC. Một stack có thể thay đổi CIDR hoặc tags; stack kia có thể đọc trạng thái cũ và đề xuất cập nhật ngược lại. Một lệnh destroy ở bất kỳ stack nào cũng có thể xóa VPC mà stack còn lại đang sử dụng.
+Both states believe they manage the same VPC. One stack may change the CIDR or tags; the other stack may read stale state and propose updating them back. A destroy command in either stack can also delete the VPC that the other stack depends on.
 
-Nguyên tắc này áp dụng cho cùng một đối tượng được provider quản lý. Một số provider có resource riêng để quản lý các phần hoặc liên kết độc lập của một hệ thống; trong trường hợp đó, tuân thủ mô hình ownership mà tài liệu provider quy định và tránh để hai resource cùng ghi đè một tập thuộc tính.
+This principle applies to the same object managed by a provider. Some providers have separate resources to manage independent parts or associations of a system; in such cases, follow the ownership model specified by the provider documentation and avoid having two resources overwrite the same set of attributes.
 
-## 3. Phân biệt sở hữu với tham chiếu
+## 3. Distinguishing ownership from referencing
 
-### 3.1. Resource quản lý vòng đời
+### 3.1. Resources manage lifecycle
 
-Khi stack chịu trách nhiệm tạo, cập nhật và xóa đối tượng, khai báo resource:
+When a stack is responsible for creating, updating, and deleting an object, declare a resource:
 
 ```hcl
 resource "aws_vpc" "shared" {
@@ -101,16 +101,16 @@ resource "aws_vpc" "shared" {
 }
 ```
 
-State của stack này giữ binding `aws_vpc.shared` với VPC thật. Những cấu hình khác không nên khai báo resource để quản lý lại cùng VPC.
+This stack's state holds the binding `aws_vpc.shared` to the real VPC. Other configurations should not declare a resource to re-manage that same VPC.
 
-### 3.2. Data source chỉ đọc thông tin
+### 3.2. Data sources only read information
 
-Stack ứng dụng có thể đọc VPC do stack nền tảng quản lý:
+An application stack can read the VPC managed by the platform stack:
 
 ```hcl
 variable "shared_vpc_id" {
   type        = string
-  description = "ID của VPC do platform stack quản lý"
+  description = "ID of the VPC managed by the platform stack"
 }
 
 data "aws_vpc" "shared" {
@@ -124,11 +124,11 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Stack ứng dụng sở hữu security group của nó, còn VPC vẫn thuộc quyền quản lý của platform stack. Data source không tạo binding lifecycle cho VPC và không xóa VPC khi data block bị bỏ khỏi cấu hình.
+The application stack owns its security group, while the VPC remains under the platform stack's management. A data source does not create a lifecycle binding for the VPC and does not delete the VPC when the data block is removed from configuration.
 
-### 3.3. Chia sẻ dữ liệu qua output
+### 3.3. Sharing data via outputs
 
-Nếu một root module gọi child module trong cùng cấu hình, sử dụng output của module thay vì truy cập resource nội bộ:
+If a root module calls child modules within the same configuration, use module outputs rather than reaching into internal resources:
 
 ```hcl
 module "network" {
@@ -141,13 +141,13 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Với các stack độc lập, có thể chia sẻ ID qua output đã công bố, remote state hoặc data source. Remote state có thể chứa nhiều dữ liệu nhạy cảm hơn các output mà bên tiêu thụ cần; cấp quyền đọc tối thiểu và cân nhắc một registry hoặc hệ thống cấu hình chuyên dụng nếu chỉ cần vài thuộc tính công khai.
+Across independent stacks, IDs can be shared via published outputs, remote state, or data sources. Remote state may contain more sensitive data than the outputs a consumer needs; grant least-privilege read access and consider a dedicated registry or configuration system if only a few public attributes are required.
 
-## 4. Kiểm tra địa chỉ sở hữu hiện tại
+## 4. Checking current owning addresses
 
-Trước khi đổi cấu hình hoặc state, xác định backend, workspace và địa chỉ đang sở hữu đối tượng.
+Before changing configuration or state, identify the backend, workspace, and address currently owning the object.
 
-### 4.1. Xác nhận đúng state
+### 4.1. Confirming the right state
 
 ```bash
 terraform workspace show
@@ -155,42 +155,42 @@ terraform workspace list
 terraform state list
 ```
 
-State được xác định bởi backend và workspace đang sử dụng. Cùng một resource address trong hai workspace khác nhau là hai binding độc lập. Đừng giả định `aws_vpc.shared` ở workspace `dev` và `aws_vpc.shared` ở workspace `prod` là cùng một đối tượng hoặc cùng quyền sở hữu.
+State is determined by the backend and workspace in use. The same resource address in two different workspaces represents two independent bindings. Do not assume `aws_vpc.shared` in workspace `dev` and `aws_vpc.shared` in workspace `prod` are the same object or share ownership.
 
-Trước khi chạy lệnh state, xác nhận:
+Before running state commands, confirm:
 
-- Đúng thư mục root module.
-- Đúng backend và workspace.
-- Đúng tài khoản, project/subscription và region của provider.
-- Đúng state mà nhóm đã xác định là nơi quản lý đối tượng.
-- Không có một thao tác apply khác đang chạy trên cùng state.
+- The right root module directory.
+- The right backend and workspace.
+- The right provider account, project/subscription, and region.
+- The right state designated by the team to manage the object.
+- No other apply operation is running on the same state.
 
-### 4.2. Liệt kê và xem một binding
+### 4.2. Listing and inspecting a binding
 
 ```bash
 terraform state list
 terraform state show aws_vpc.shared
 ```
 
-`state list` hiển thị địa chỉ đang được state theo dõi. `state show` hiển thị thuộc tính của một instance, bao gồm ID từ xa và một số giá trị cấu hình hoặc computed. Kết quả có thể chứa thông tin nhạy cảm; không đưa nguyên output vào log hoặc ticket công khai.
+`state list` displays addresses currently tracked by state. `state show` displays attributes of a single instance, including the remote ID and configured or computed values. Results may contain sensitive information; do not put raw output into public logs or tickets.
 
-### 4.3. Đối chiếu với cấu hình và nền tảng
+### 4.3. Reconciling with configuration and platform
 
-Với mỗi đối tượng cần xác minh, đối chiếu ba phía:
+For each object needing verification, cross-check three sides:
 
-1. Resource address trong file `.tf`.
-2. Binding và remote ID trong state.
-3. Đối tượng thật được truy vấn trên nền tảng bằng đúng account/project và region.
+1. Resource address in `.tf` files.
+2. Binding and remote ID in state.
+3. Real-world object queried on the platform using the exact account/project and region.
 
-Nếu ba phía không khớp, dừng trước khi apply. Xác định xem địa chỉ bị đổi, binding bị mất, đối tượng bị thay thế ngoài Terraform hay đang có state khác quản lý.
+If the three sides do not match, stop before applying. Determine whether the address changed, the binding was lost, the object was replaced outside Terraform, or another state is managing it.
 
-## 5. Đổi địa chỉ mà vẫn giữ nguyên đối tượng
+## 5. Changing an address while keeping the same object
 
-Đổi tên resource hoặc chuyển resource vào module là refactor cấu hình. Nếu đối tượng từ xa vẫn là cùng một đối tượng và chỉ địa chỉ Terraform thay đổi, cần di chuyển binding để Terraform không hiểu nhầm rằng một resource bị xóa và resource khác được tạo.
+Renaming a resource or moving a resource into a module is a configuration refactor. If the remote object remains the same object and only the Terraform address changes, move the binding so Terraform does not mistakenly think one resource was deleted and another created.
 
-### 5.1. Dùng `moved` block
+### 5.1. Using a `moved` block
 
-Từ Terraform 1.1, có thể khai báo `moved` block để mô tả địa chỉ cũ và mới. Ví dụ đổi tên resource trong cùng root module:
+Starting in Terraform 1.1, a `moved` block can be declared to describe the old and new addresses. Example of renaming a resource within the same root module:
 
 ```hcl
 moved {
@@ -204,19 +204,19 @@ resource "aws_instance" "application" {
 }
 ```
 
-Khi plan, Terraform nhận biết binding cũ cần được chuyển sang địa chỉ mới. Mục tiêu là giữ nguyên đối tượng thật, không tạo hoặc xóa instance chỉ vì tên resource trong HCL được đổi.
+During plan, Terraform recognizes that the old binding needs to move to the new address. The goal is to preserve the real-world object without creating or deleting the instance just because the resource name in HCL changed.
 
-`moved` block cũng có thể mô tả một số refactor từ root module vào child module hoặc thay đổi địa chỉ instance. Địa chỉ `from` phải là địa chỉ cũ hợp lệ trong state; địa chỉ `to` phải khớp cấu hình mới.
+`moved` blocks can also describe certain refactors from a root module into a child module or instance address changes. The `from` address must be a valid old address in state; the `to` address must match the new configuration.
 
-### 5.2. Giữ `moved` block trong module đã phát hành
+### 5.2. Retaining `moved` blocks in published modules
 
-Với module dùng chung, nên giữ lại `moved` block trong một giai đoạn tương thích để người dùng nâng cấp từ địa chỉ cũ. Khi Terraform chạy plan với state cũ, block hướng dẫn di chuyển binding.
+For shared modules, retain `moved` blocks through a compatibility period so users can upgrade from old addresses. When Terraform runs plan against an old state, the block guides moving the binding.
 
-Không xóa block di chuyển quá sớm nếu còn người dùng có thể nâng cấp trực tiếp từ phiên bản trước. Nếu loại bỏ, người dùng bỏ qua phiên bản trung gian có thể không còn được hướng dẫn di chuyển địa chỉ.
+Do not remove move blocks too early if users might still upgrade directly from a prior version. If removed, users skipping an intermediate version will no longer have guidance for moving the address.
 
-### 5.3. Dùng `terraform state mv`
+### 5.3. Using `terraform state mv`
 
-Khi cần thao tác trực tiếp trên state thay vì đưa migration vào cấu hình, có thể dùng `terraform state mv`:
+When needing to operate directly on state instead of putting migrations into configuration, you can use `terraform state mv`:
 
 ```bash
 terraform state mv \
@@ -224,26 +224,26 @@ terraform state mv \
   aws_instance.application
 ```
 
-Lệnh này chuyển binding từ địa chỉ cũ sang địa chỉ mới trong state đang chọn. Nó không đổi ID hoặc tạo lại instance trên nền tảng.
+This command moves the binding from the old address to the new address in the selected state. It does not change the ID or recreate the instance on the platform.
 
-`state mv` là thao tác ghi state. Trước khi chạy, cần backup state an toàn, xác nhận backend/workspace và dừng các thao tác đồng thời. Sau khi di chuyển, chạy `terraform plan` để xác nhận địa chỉ mới được nhận diện và không có create/destroy ngoài dự kiến.
+`state mv` is a state-writing operation. Before running it, take a secure backup of state, confirm the backend/workspace, and halt concurrent operations. After moving, run `terraform plan` to confirm the new address is recognized and there are no unexpected creates/destroys.
 
-### 5.4. Khi nào dùng moved block và khi nào dùng state mv?
+### 5.4. When to use a moved block vs. state mv?
 
-| Cách làm | Phù hợp khi | Đặc điểm |
+| Approach | Suitable when | Characteristics |
 |---|---|---|
-| `moved` block | Refactor được quản lý qua Git hoặc module phát hành | Migration có thể review, chia sẻ và tái sử dụng khi nâng phiên bản |
-| `terraform state mv` | Cần thao tác state trực tiếp trong một lần chuyển đổi có kiểm soát | Thay đổi binding ngay trong state được chọn |
+| `moved` block | Refactors managed via Git or published modules | Migration can be reviewed, shared, and reused across version upgrades |
+| `terraform state mv` | Needing direct state manipulation in a controlled one-time cutover | Changes binding immediately in the selected state |
 
-Không chạy cả hai một cách tùy tiện cho cùng một lần di chuyển. Chọn một cơ chế, tạo plan sau thay đổi và xác nhận Terraform nhận đúng địa chỉ.
+Do not arbitrarily run both for the same move. Pick one mechanism, generate a plan after the change, and confirm Terraform recognizes the right address.
 
-## 6. Import một đối tượng hiện có vào địa chỉ sở hữu
+## 6. Importing an existing object into an owning address
 
-Khi đối tượng đã tồn tại nhưng chưa được state quản lý, import gắn đối tượng đó vào một resource address. Import không tạo đối tượng mới; nó ghi nhận binding để Terraform có thể quản lý từ thời điểm đó.
+When an object already exists but is not yet managed by state, import attaches that object to a resource address. Import does not create a new object; it records a binding so Terraform can manage it from that point onward.
 
-### 6.1. Khai báo resource trước khi import
+### 6.1. Declaring the resource before importing
 
-Ví dụ một bucket đã được tạo thủ công và cần chuyển quyền quản lý cho root module:
+For example, a manually created bucket needs ownership transferred to the root module:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -256,11 +256,11 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Resource block cần mô tả đúng đối tượng hiện tại và trạng thái mong muốn. Nếu cấu hình khác thực tế, plan sau import có thể đề xuất cập nhật hoặc replacement. Không apply cho đến khi các khác biệt đã được hiểu.
+The resource block must accurately describe the existing object and desired state. If configuration differs from reality, the post-import plan may propose updates or replacements. Do not apply until differences are understood.
 
-### 6.2. Dùng import block
+### 6.2. Using an import block
 
-Từ Terraform 1.5, có thể mô tả import trong cấu hình:
+Starting in Terraform 1.5, imports can be described in configuration:
 
 ```hcl
 import {
@@ -269,117 +269,117 @@ import {
 }
 ```
 
-Chạy `terraform plan` để xem Terraform sẽ import đối tượng nào và có thay đổi nào đi kèm. Khi plan đúng, apply theo quy trình phê duyệt của nhóm. Sau khi import thành công, có thể giữ hoặc loại bỏ import block theo chính sách repository; resource block vẫn cần được giữ để quản lý đối tượng.
+Run `terraform plan` to see which object Terraform will import and any accompanying changes. Once the plan is right, apply following the team's approval workflow. After import succeeds, you may keep or remove the import block per repository policy; the resource block must still remain to manage the object.
 
-### 6.3. Dùng lệnh `terraform import`
+### 6.3. Using the `terraform import` command
 
-Có thể import bằng CLI:
+You can import via the CLI:
 
 ```bash
 terraform import aws_s3_bucket.artifacts platform-build-artifacts
 ```
 
-Định dạng ID phụ thuộc từng resource/provider; luôn kiểm tra tài liệu import của resource cụ thể. Lệnh CLI ghi binding vào state nhưng không tự sinh đầy đủ resource configuration. Sau import, viết hoặc điều chỉnh HCL để phản ánh trạng thái mong muốn rồi chạy plan.
+The ID format depends on each resource/provider; always check the import documentation for the specific resource. The CLI command writes the binding to state but does not automatically generate the full resource configuration. After importing, write or adjust HCL to reflect the desired state and run plan.
 
-### 6.4. Chỉ import vào một địa chỉ
+### 6.4. Import into one address only
 
-Trước khi import, tìm xem đối tượng đã được quản lý trong state nào khác chưa. Nếu một state khác đang là chủ sở hữu, không import trực tiếp vào state mới vì sẽ tạo hai binding độc lập cho cùng đối tượng.
+Before importing, check whether the object is already managed in another state. If another state is the owner, do not import directly into the new state, as that creates two independent bindings for the same object.
 
-Nếu cần chuyển quyền sở hữu, thực hiện quy trình bàn giao giữa hai state ở phần tiếp theo. Nếu chỉ cần đọc ID hoặc thuộc tính, dùng data source thay vì import.
+If ownership needs to be transferred, follow the two-state handover procedure in the next section. If you only need to read IDs or attributes, use a data source instead of importing.
 
-## 7. Ngừng quản lý mà không xóa đối tượng
+## 7. Stopping management without deleting the object
 
-`terraform state rm` loại bỏ binding khỏi state nhưng không gọi provider để xóa đối tượng từ xa:
+`terraform state rm` removes a binding from state without calling the provider to delete the remote object:
 
 ```bash
 terraform state rm aws_s3_bucket.artifacts
 ```
 
-Đây là thao tác “ngừng theo dõi” trong state hiện tại, không phải destroy. Nếu resource block vẫn còn trong cấu hình, lần plan tiếp theo có thể đề xuất tạo một đối tượng mới tại địa chỉ đó vì state không còn binding.
+This is an "untrack" operation in the current state, not a destroy. If the resource block remains in configuration, the next plan may propose creating a new object at that address because state no longer has a binding.
 
-### 7.1. Khi nào dùng state rm?
+### 7.1. When to use state rm?
 
-Các trường hợp có thể cần:
+Possible use cases:
 
-- Bàn giao đối tượng sang một state khác.
-- Đối tượng sẽ được quản lý bằng công cụ khác và Terraform cần ngừng theo dõi.
-- Binding sai cần được loại bỏ trước khi import lại đúng đối tượng.
-- Một đối tượng được tách khỏi phạm vi quản lý của root module hiện tại.
+- Handing over an object to another state.
+- The object will be managed by another tool and Terraform needs to stop tracking it.
+- An incorrect binding needs to be removed before re-importing the right object.
+- An object is split out of the current root module's management scope.
 
-Không dùng `state rm` để sửa plan khó hiểu khi chưa xác định nguyên nhân. Xóa binding không sửa cấu hình, không sửa hạ tầng và có thể làm Terraform đề xuất tạo mới ở lần plan kế tiếp.
+Do not use `state rm` to fix a confusing plan before identifying the root cause. Removing a binding fixes neither configuration nor infrastructure, and may cause Terraform to propose creating a new resource in the next plan.
 
-### 7.2. Phân biệt các thao tác
+### 7.2. Distinguishing the operations
 
-| Thao tác | Binding trong state | Đối tượng thật trên nền tảng |
+| Operation | Binding in state | Real-world object on platform |
 |---|---|---|
-| `terraform state mv` | Chuyển sang địa chỉ mới | Giữ nguyên |
-| `moved` block | Hướng dẫn Terraform chuyển địa chỉ khi xử lý plan | Giữ nguyên |
-| `terraform import` | Tạo binding tại địa chỉ đích | Giữ nguyên |
-| `terraform state rm` | Xóa binding khỏi state hiện tại | Giữ nguyên |
-| `terraform destroy` hoặc apply plan destroy | Xóa binding sau khi destroy thành công | Bị yêu cầu xóa theo provider |
+| `terraform state mv` | Moves to new address | Unchanged |
+| `moved` block | Instructs Terraform to move address when processing plan | Unchanged |
+| `terraform import` | Creates binding at target address | Unchanged |
+| `terraform state rm` | Removes binding from current state | Unchanged |
+| `terraform destroy` or applying a destroy plan | Removes binding after destroy succeeds | Requested to be deleted via provider |
 
-Đọc đúng tác động của lệnh trước khi chạy. Đặc biệt, `state rm` và `destroy` có mục tiêu khác nhau dù đều có thể khiến resource không còn xuất hiện trong state.
+Read the exact impact of a command before running it. In particular, `state rm` and `destroy` have different goals even though both can cause a resource to disappear from state.
 
-## 8. Chuyển quyền sở hữu giữa hai state
+## 8. Transferring ownership between two states
 
-Chuyển đối tượng từ state nguồn sang state đích là thao tác nhạy cảm vì locking thường chỉ bảo vệ từng state riêng lẻ. Hai backend khác nhau không tự phối hợp một transaction duy nhất.
+Moving an object from a source state to a destination state is a sensitive operation because locking typically protects each state individually. Two different backends do not automatically coordinate a single transaction.
 
-### 8.1. Chuẩn bị trước khi bàn giao
+### 8.1. Preparing before handover
 
-Trước khi thay đổi, xác định:
+Before making changes, identify:
 
-- State nguồn: backend, workspace và resource address hiện tại.
-- State đích: backend, workspace và resource address mới.
-- Remote object ID và provider/account/region sở hữu đối tượng.
-- Resource configuration ở state đích phải khớp đối tượng hiện có.
-- Ai được phép thực hiện thao tác và khoảng thời gian đóng băng apply.
-- Backup state nguồn và đích được lưu an toàn ở đâu.
-- Kế hoạch khôi phục nếu import hoặc xác minh thất bại.
+- Source state: current backend, workspace, and resource address.
+- Destination state: new backend, workspace, and resource address.
+- Remote object ID and owning provider/account/region.
+- Resource configuration in the destination state must match the existing object.
+- Who is authorized to perform the operation and the apply freeze window.
+- Where source and destination state backups are securely stored.
+- Recovery plan if import or verification fails.
 
-Không chuyển một đối tượng nếu chưa thống nhất rõ bên nhận quyền quản lý và trách nhiệm vận hành sau bàn giao.
+Do not move an object until the receiving party's management authority and post-handover operational responsibilities are clearly agreed upon.
 
-### 8.2. Quy trình bàn giao có kiểm soát
+### 8.2. Controlled handover procedure
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. Thông báo cửa sổ bàn giao và tạm dừng mọi plan/apply có thể thay đổi hai state.
-2. Xác nhận đối tượng đúng ID và đúng địa chỉ trong state nguồn bằng `terraform state show`.
-3. Backup state nguồn và state đích theo cơ chế backend; bảo vệ backup như dữ liệu nhạy cảm.
-4. Xóa resource block tương ứng khỏi cấu hình nguồn để stack nguồn không còn yêu cầu quản lý đối tượng.
-5. Dùng `terraform state rm` trên state nguồn để bỏ binding mà không xóa đối tượng thật.
-6. Trong cấu hình đích, khai báo resource block phản ánh đối tượng hiện có.
-7. Import đối tượng vào đúng địa chỉ của state đích bằng import block hoặc `terraform import`.
-8. Chạy plan ở state đích và kiểm tra không có thao tác tạo bản sao, replacement hoặc cập nhật ngoài ý muốn.
-9. Chạy plan ở state nguồn và xác nhận đối tượng không còn bị đề xuất destroy hoặc tạo lại.
-10. Xác nhận ownership, output và tài liệu bàn giao; sau đó mới mở lại quy trình apply.
+1. Announce the handover window and pause all plans/applies that could modify either state.
+2. Confirm the exact object ID and address in the source state with `terraform state show`.
+3. Back up both source and destination states via backend mechanisms; protect backups as sensitive data.
+4. Remove the corresponding resource block from the source configuration so the source stack no longer demands managing the object.
+5. Use `terraform state rm` on the source state to remove the binding without deleting the real-world object.
+6. In the destination configuration, declare a resource block reflecting the existing object.
+7. Import the object into the exact address in the destination state using an import block or `terraform import`.
+8. Run plan in the destination state and verify there are no unintended duplicate creations, replacements, or updates.
+9. Run plan in the source state and confirm the object is no longer proposed for destruction or recreation.
+10. Confirm ownership, outputs, and handover documentation; only then re-enable apply workflows.
 
-Trong khoảng giữa bước bỏ binding nguồn và import vào state đích, đối tượng thật vẫn tồn tại nhưng không có state nào quản lý. Vì vậy phải đóng băng thao tác thay đổi ở cả hai stack trong toàn bộ cửa sổ. Không import đích trước rồi mới xóa nguồn vì cách đó tạo giai đoạn hai state cùng sở hữu.
+Between removing the source binding and importing into the destination state, the real-world object still exists without any state managing it. Therefore, freeze change operations on both stacks throughout the entire window. Do not import into the destination first and remove from the source afterward, as that creates a period where two states claim ownership simultaneously.
 
-### 8.3. Locking không thay thế phối hợp giữa hai state
+### 8.3. Locking does not replace coordination between two states
 
-Backend có hỗ trợ locking sẽ ngăn nhiều tiến trình ghi cùng một state đồng thời. Tuy nhiên, lock của state nguồn không tự khóa state đích. Cần một quy trình điều phối để bảo đảm không có job khác chạy giữa các bước bàn giao.
+A backend supporting locking prevents multiple processes from writing to the same state concurrently. However, a lock on the source state does not automatically lock the destination state. A coordination process is required to ensure no other job runs between handover steps.
 
-Không dùng `-lock=false` để vượt qua lock trong lúc chuyển ownership. Nếu lock có vẻ bị treo, xác minh tiến trình và hướng dẫn backend trước khi xử lý; không xóa lock chỉ vì lệnh đang chờ.
+Do not use `-lock=false` to bypass locks during ownership transfers. If a lock appears hung, check running processes and backend guidance before acting; do not delete a lock simply because a command is waiting.
 
-### 8.4. Xác minh sau bàn giao
+### 8.4. Post-handover verification
 
-Sau khi hoàn tất:
+After completion:
 
-- `terraform state list` ở nguồn không còn địa chỉ cũ.
-- `terraform state list` ở đích có địa chỉ mới.
-- `terraform state show` ở đích hiển thị đúng remote ID.
-- Plan ở đích không đề xuất tạo mới hoặc thay thế ngoài dự kiến.
-- Plan ở nguồn không còn đề xuất destroy hoặc tái tạo đối tượng đã bàn giao.
-- Các stack tiêu thụ dùng output hoặc data source từ giao diện mới.
-- Tài liệu ownership ghi rõ state, workspace, resource address và nhóm chịu trách nhiệm.
+- `terraform state list` in source no longer contains the old address.
+- `terraform state list` in destination contains the new address.
+- `terraform state show` in destination displays the exact remote ID.
+- Plan in destination does not propose unexpected creations or replacements.
+- Plan in source no longer proposes destroying or recreating the handed-over object.
+- Consuming stacks use outputs or data sources from the new interface.
+- Ownership documentation clearly records the state, workspace, resource address, and responsible team.
 
-Nếu import đích thất bại sau khi đã bỏ binding nguồn, giữ nguyên trạng thái đóng băng. Xác minh đích chưa có binding, sau đó khôi phục quyền sở hữu bằng cách import lại vào state nguồn hoặc thực hiện kế hoạch phục hồi đã được phê duyệt. Không phục hồi bằng cách ghi đè state JSON thủ công.
+If the destination import fails after removing the source binding, maintain the freeze. Verify the destination has no binding, then restore ownership by re-importing into the source state or executing an approved recovery plan. Do not recover by manually overwriting state JSON.
 
-## 9. Giữ resource address ổn định
+## 9. Keeping resource addresses stable
 
-### 9.1. Dùng key ổn định với for_each
+### 9.1. Using stable keys with for_each
 
-`for_each` tạo địa chỉ instance dựa trên key. Key nên phản ánh định danh ổn định của đối tượng, không phải vị trí tạm thời trong một danh sách:
+`for_each` creates instance addresses based on keys. Keys should reflect the stable identity of an object, not a temporary position in a list:
 
 ```hcl
 variable "services" {
@@ -401,11 +401,11 @@ resource "aws_instance" "service" {
 }
 ```
 
-Với key `api`, địa chỉ là `aws_instance.service["api"]`. Thêm key `worker` tạo thêm instance mới mà không làm đổi địa chỉ `api`. Nếu đổi key `api` thành `backend`, Terraform có thể xem đó là địa chỉ cũ bị xóa và địa chỉ mới được tạo.
+With key `api`, the address is `aws_instance.service["api"]`. Adding key `worker` creates a new instance without changing the `api` address. If key `api` is renamed to `backend`, Terraform may treat it as the old address being deleted and the new address being created.
 
-### 9.2. Dùng moved block khi đổi key chỉ là refactor
+### 9.2. Using moved blocks when a key rename is purely a refactor
 
-Nếu key đổi tên nhưng vẫn là cùng một đối tượng, có thể mô tả việc di chuyển địa chỉ:
+If a key is renamed while referring to the exact same object, you can describe the address move:
 
 ```hcl
 moved {
@@ -414,87 +414,87 @@ moved {
 }
 ```
 
-Chỉ dùng khi hai địa chỉ đại diện cho cùng một đối tượng cần giữ nguyên. Nếu key mới thực sự là một service khác, hãy để Terraform tạo và hủy theo plan mong muốn.
+Use only when both addresses represent the same object to be preserved. If the new key truly represents a different service, let Terraform create and destroy according to the desired plan.
 
-### 9.3. Hạn chế phụ thuộc vào chỉ số count
+### 9.3. Avoiding reliance on count indices
 
-`count` tạo địa chỉ theo chỉ số `[0]`, `[1]`, `[2]`. Nếu danh sách đầu vào thay đổi thứ tự hoặc xóa phần tử ở giữa, cùng một chỉ số có thể đại diện cho dữ liệu khác. Điều này có thể gây thay đổi thuộc tính hoặc replacement ngoài dự kiến.
+`count` creates addresses by index `[0]`, `[1]`, `[2]`. If an input list changes order or has an element removed from the middle, the same index can represent different data. This can cause unexpected attribute updates or replacements.
 
-Với các đối tượng có định danh tự nhiên, map cùng `for_each` thường giúp địa chỉ dễ hiểu và ổn định hơn. Nếu vẫn dùng `count`, bảo đảm thứ tự danh sách được kiểm soát và hiểu tác động của việc thêm, xóa hoặc sắp xếp lại phần tử.
+For objects with natural identifiers, a map with `for_each` generally yields clearer and more stable addresses. If still using `count`, ensure list ordering is controlled and understand the impact of adding, removing, or reordering elements.
 
-## 10. Bảo vệ và vận hành state
+## 10. Protecting and operating state
 
-State chứa mapping, thuộc tính resource và có thể cả dữ liệu nhạy cảm. Các thao tác state phải được xem như thao tác trên dữ liệu vận hành quan trọng.
+State contains mappings, resource attributes, and potentially sensitive data. State operations must be treated as operations on critical operational data.
 
-Thực hành nên áp dụng:
+Practices to apply:
 
-- Dùng remote backend có quyền truy cập hạn chế và mã hóa khi lưu trữ.
-- Bật locking nếu backend hỗ trợ.
-- Backup state trước các thao tác `state mv`, `state rm` hoặc chuyển ownership.
-- Không commit state, plan hoặc backup state vào repository.
-- Không chỉnh sửa state JSON trực tiếp bằng editor.
-- Không chia sẻ output `state show` hoặc `state pull` nếu chưa loại bỏ dữ liệu nhạy cảm.
-- Chỉ cấp quyền đọc/ghi state cho danh tính cần thiết.
-- Ghi nhận backend, workspace, địa chỉ và người chịu trách nhiệm trong tài liệu vận hành.
+- Use a remote backend with restricted access and encryption at rest.
+- Enable locking if supported by the backend.
+- Back up state before `state mv`, `state rm`, or ownership transfers.
+- Do not commit state, plans, or state backups to repositories.
+- Do not edit state JSON directly with an editor.
+- Do not share `state show` or `state pull` output without removing sensitive data.
+- Grant state read/write permissions only to necessary identities.
+- Document the backend, workspace, address, and responsible owner in operational docs.
 
-Có thể xem state bằng `terraform state list` và `terraform state show`. `terraform state pull` xuất state hiện tại ra stdout; nếu redirect ra file để backup, file đó phải được bảo vệ như bản sao đầy đủ của state.
+You can inspect state with `terraform state list` and `terraform state show`. `terraform state pull` outputs the current state to stdout; if redirected to a file for backup, that file must be protected as a complete copy of state.
 
-Không dùng `terraform force-unlock` trừ khi đã xác minh chắc chắn lock thuộc một thao tác đã kết thúc bất thường và làm theo quy trình của backend. Mở khóa nhầm khi một tiến trình vẫn đang ghi có thể làm hỏng state.
+Do not use `terraform force-unlock` unless you have verified for certain that the lock belongs to an abnormally terminated operation and followed backend procedures. Unlocking mistakenly while a process is still writing can corrupt state.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Import cùng một remote ID vào hai state | Hai stack cùng cập nhật hoặc xóa một đối tượng | Chọn một state sở hữu, các stack khác dùng data source/output |
-| Đổi tên resource block mà không di chuyển binding | Plan có thể đề xuất destroy/create | Dùng `moved` block hoặc `terraform state mv` |
-| Nhầm resource address với remote ID | Import hoặc truy vấn sai đối tượng | Đối chiếu địa chỉ Terraform và ID do provider cấp |
-| Dùng state rm để xóa tài nguyên | Đối tượng thật vẫn còn, nhưng Terraform ngừng theo dõi | Dùng destroy nếu mục tiêu là xóa; dùng state rm chỉ khi muốn bỏ binding |
-| Xóa resource block nhưng không bàn giao state | Plan có thể đề xuất destroy đối tượng | Lập kế hoạch chuyển ownership trước khi bỏ cấu hình |
-| Thay key for_each không có moved mapping | Địa chỉ instance thay đổi và có thể tạo/xóa | Giữ key ổn định hoặc mô tả địa chỉ cũ/mới |
-| Import vào state đích khi nguồn vẫn quản lý | Hai state cùng có binding | Đóng băng apply và thực hiện bàn giao tuần tự |
-| Chạy state command ở sai workspace | Binding của môi trường khác bị thay đổi | Xác nhận backend và workspace trước lệnh |
-| Bỏ qua backup và locking | Tăng nguy cơ mất hoặc ghi đè state | Backup, locking và phối hợp thao tác |
+| Importing the same remote ID into two states | Two stacks update or delete the same object concurrently | Pick one owning state; other stacks use data sources/outputs |
+| Renaming a resource block without moving the binding | Plan may propose destroy/create | Use a `moved` block or `terraform state mv` |
+| Confusing resource address with remote ID | Importing or querying the wrong object | Cross-check Terraform address and provider-assigned ID |
+| Using state rm to delete a resource | Real object remains while Terraform stops tracking it | Use destroy if goal is deletion; use state rm only to drop binding |
+| Deleting a resource block without handing over state | Plan may propose destroying the object | Plan ownership transfer before removing configuration |
+| Changing a for_each key without a moved mapping | Instance address changes and may create/destroy | Keep keys stable or declare old/new address mapping |
+| Importing into destination state while source still manages it | Two states hold bindings simultaneously | Freeze applies and perform sequential handover |
+| Running state commands in the wrong workspace | Bindings of another environment are modified | Confirm backend and workspace before commands |
+| Skipping backups and locking | Increases risk of losing or overwriting state | Back up, lock, and coordinate operations |
 
-## 12. Quy trình chuẩn trước khi thay đổi ownership
+## 12. Standard workflow before changing ownership
 
-1. Xác định đối tượng thật bằng provider ID và account/region.
-2. Xác định state, workspace và resource address đang sở hữu.
-3. Xác định mục tiêu: refactor địa chỉ, import lần đầu, ngừng theo dõi hay bàn giao state.
-4. Chọn đúng thao tác: `moved`, `state mv`, import hoặc `state rm`.
-5. Backup state và dừng các job có thể ghi state liên quan.
-6. Thực hiện thay đổi cấu hình/state theo trình tự đã review.
-7. Chạy `terraform state list` và `terraform state show` để xác minh binding.
-8. Chạy plan đầy đủ ở state liên quan và đọc mọi hành động.
-9. Xác nhận một chủ sở hữu duy nhất và cập nhật tài liệu vận hành.
-10. Mở lại apply sau khi bên nhận và bên bàn giao cùng xác nhận.
+1. Identify the real-world object by provider ID and account/region.
+2. Identify the owning state, workspace, and resource address.
+3. Clarify the goal: address refactor, initial import, stop tracking, or state handover.
+4. Select the right operation: `moved`, `state mv`, import, or `state rm`.
+5. Back up state and pause jobs that may write to related states.
+6. Execute configuration/state changes in the reviewed sequence.
+7. Run `terraform state list` and `terraform state show` to verify the binding.
+8. Run full plans on related states and read all actions.
+9. Confirm a single unique owner and update operational documentation.
+10. Re-enable apply after both the receiving and handing-over parties confirm.
 
-## 13. Checklist review
+## 13. Review checklist
 
-- [ ] Đã xác nhận đúng backend, workspace và tài khoản/region.
-- [ ] Đã xác định resource address hiện tại và remote object ID.
-- [ ] Đối tượng chỉ có một state sở hữu có thẩm quyền.
-- [ ] Các stack khác chỉ tham chiếu qua output, data source hoặc giao diện chia sẻ.
-- [ ] Đã phân biệt refactor address với thay đổi đối tượng từ xa.
-- [ ] Đã chọn `moved`, `state mv`, import hoặc `state rm` đúng mục tiêu.
-- [ ] `for_each` sử dụng key ổn định và có kế hoạch khi đổi key.
-- [ ] Đã backup state và xác nhận locking trước thao tác ghi.
-- [ ] Nếu chuyển giữa hai state, đã đóng băng apply ở cả hai stack.
-- [ ] Đã xác minh địa chỉ nguồn/đích và remote ID sau thao tác.
-- [ ] Plan ở tất cả state liên quan không có create/destroy ngoài dự kiến.
-- [ ] State, backup và log được bảo vệ như dữ liệu nhạy cảm.
-- [ ] Ownership mới được ghi nhận trong tài liệu vận hành.
+- [ ] Confirmed the right backend, workspace, and account/region.
+- [ ] Identified current resource address and remote object ID.
+- [ ] Object has only one authoritative owning state.
+- [ ] Other stacks only reference via outputs, data sources, or shared interfaces.
+- [ ] Distinguished address refactoring from changing the remote object.
+- [ ] Chose `moved`, `state mv`, import, or `state rm` matching the goal.
+- [ ] `for_each` uses stable keys and has a plan when keys change.
+- [ ] Backed up state and confirmed locking before write operations.
+- [ ] If moving between two states, froze applies on both stacks.
+- [ ] Verified source/destination addresses and remote ID after the operation.
+- [ ] Plans on all related states show no unexpected creates/destroys.
+- [ ] State, backups, and logs are protected as sensitive data.
+- [ ] New ownership is recorded in operational documentation.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-1. Resource address và remote object ID khác nhau như thế nào?
-2. State binding cho Terraform biết điều gì?
-3. Vì sao một đối tượng không nên được import vào hai state độc lập?
-4. Khi đổi tên resource block nhưng giữ nguyên đối tượng thật, nên dùng `moved` block hay `state mv` trong trường hợp nào?
-5. Import block và `terraform import` có tạo đối tượng mới trên nền tảng không?
-6. `terraform state rm` khác `terraform destroy` như thế nào?
-7. Vì sao chuyển ownership giữa hai backend cần đóng băng apply ở cả hai bên?
-8. Key của `for_each` ảnh hưởng resource address và state binding ra sao?
-9. Các stack khác nên sử dụng đối tượng do platform stack quản lý bằng cách nào?
-10. Cần xác minh điều gì sau khi hoàn tất một lần bàn giao state?
+1. How do a resource address and a remote object ID differ?
+2. What does a state binding tell Terraform?
+3. Why should an object not be imported into two independent states?
+4. When renaming a resource block while keeping the real object intact, when should you use a `moved` block versus `state mv`?
+5. Do import blocks and `terraform import` create new objects on the platform?
+6. How does `terraform state rm` differ from `terraform destroy`?
+7. Why does transferring ownership between two backends require freezing applies on both sides?
+8. How do `for_each` keys affect resource addresses and state bindings?
+9. How should other stacks consume objects managed by the platform stack?
+10. What must be verified after completing a state handover?
 
-Người học sẵn sàng quản lý ownership khi có thể xác định chính xác state và địa chỉ đang sở hữu một đối tượng, thực hiện refactor hoặc import mà không tạo bản sao, và bàn giao giữa các stack theo một quy trình có backup, locking và xác minh plan.
+Learners are ready to manage ownership when they can accurately identify the state and address owning an object, execute refactors or imports without creating duplicates, and hand over between stacks following a workflow with backups, locking, and plan verification.

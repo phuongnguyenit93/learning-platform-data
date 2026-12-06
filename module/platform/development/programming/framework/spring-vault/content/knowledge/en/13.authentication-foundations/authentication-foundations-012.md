@@ -1,120 +1,120 @@
-# Thiết kế hành vi khi không lấy được thông tin xác thực ban đầu
+# Designing Behavior When Initial Authentication Credentials Are Unavailable
 
-Trong **SPRING_VAULT**, ứng dụng Java thường dùng `VaultTemplate` để truy cập HashiCorp Vault, nhưng client cần có **danh tính ban đầu** trước khi Vault có thể cấp token và cho phép đọc KV secrets, gọi Transit encryption hoặc yêu cầu chứng chỉ PKI. Danh tính đó có thể là JWT của Kubernetes ServiceAccount, cặp AppRole `role_id`/`secret_id`, chứng cứ danh tính từ cloud IAM hoặc token được cấp sẵn. Một file chưa được mount, biến môi trường bị thiếu hay identity bị từ chối có thể làm hệ thống thất bại ngay ở bước đầu tiên.
+In **SPRING_VAULT**, Java applications commonly use `VaultTemplate` to access HashiCorp Vault, yet the client must first hold an **initial identity** before Vault can issue a token and allow reading KV secrets, calling Transit encryption, or requesting PKI certificates. That identity may be a Kubernetes ServiceAccount JWT, an AppRole `role_id`/`secret_id` pair, cloud IAM identity proof, or a pre-supplied token. An unmounted file, missing environment variable, or rejected identity can cause the system to fail at the very first step.
 
-Bài **Nền tảng xác thực** này tập trung vào câu hỏi vận hành: **ứng dụng phải phản ứng như thế nào khi không lấy được thông tin xác thực ban đầu?** Câu trả lời cần xét vai trò của Vault đối với tính đúng đắn của dịch vụ, phân biệt lỗi tạm thời với lỗi cấu hình, giới hạn thời gian chờ, trạng thái readiness và bảo mật thông tin xác thực. Vòng đời token/lease, Vault policy, logging và kiểm thử tích hợp đều liên quan, nhưng không thay thế quyết định về hành vi khi bootstrap authentication thất bại.
+This **Authentication Foundations** lesson focuses on an operational question: **how must the application behave when it cannot obtain its initial authentication credentials?** The answer must weigh Vault's role in service correctness, separate transient failures from configuration errors, bound wait times, manage readiness state, and keep credential details secure. Token/lease lifecycles, Vault policies, logging, and integration testing all relate to this, yet none replaces an explicit design for what happens when bootstrap authentication fails.
 
-## 1. Xác định chính xác bước thất bại
+## 1. Pinpointing the Exact Failing Stage
 
-Không nên gọi mọi lỗi truy cập Vault là “không lấy được credential”. Có ít nhất bốn giai đoạn:
+Do not label every Vault access failure as "could not get credentials". There are at least four distinct stages:
 
 ```mermaid
 flowchart LR
-    A[Workload khởi động] --> B[Lấy credential ban đầu]
-    B -->|Có| C[Login đến Vault auth method]
-    C -->|Thành công| D[Nhận Vault token và tạo session]
-    D --> E[KV / Transit / PKI theo policy]
-    B -->|Thiếu hoặc không đọc được| F[Bootstrap credential failure]
-    C -->|Auth bị từ chối hoặc Vault lỗi| G[Login failure]
+    A[Workload starts] --> B[Acquire initial credential]
+    B -->|Present| C[Log in to Vault auth method]
+    C -->|Succeeded| D[Receive Vault token and create session]
+    D --> E[KV / Transit / PKI per policy]
+    B -->|Missing or unreadable| F[Bootstrap credential failure]
+    C -->|Auth rejected or Vault error| G[Login failure]
     E -->|403, 404, lease expired...| H[Operation/authorization failure]
 ```
 
-| Giai đoạn | Ví dụ | Hành động điều tra đúng |
+| Stage | Example | Proper investigation action |
 | --- | --- | --- |
-| **Lấy credential ban đầu** | Không đọc được projected ServiceAccount JWT; chưa có AppRole `secret_id`; máy không có cloud identity | Kiểm tra nguồn cấp identity, mount, quyền file, cấu hình workload hoặc cơ chế phân phối credential |
-| **Login** | Có JWT nhưng sai audience/role; Vault auth mount sai; endpoint Vault tạm không truy cập được | Kiểm tra cấu hình auth method, `role`, endpoint, TLS và khả năng Vault phản hồi |
-| **Nhận/dùng Vault token** | Token bị revoke, hết TTL hoặc không thể renew/re-login | Kiểm tra `SessionManager`, TTL, loại token và khả năng lấy identity mới |
-| **Thao tác theo policy** | Login thành công nhưng `403` khi đọc KV v2 hoặc gọi Transit; path `404` | Kiểm tra capabilities và API path; không gán nhầm thành thiếu initial credential |
+| **Acquire initial credential** | Cannot read projected ServiceAccount JWT; missing AppRole `secret_id`; host lacks cloud identity | Inspect identity issuer, mounts, file permissions, workload config, or credential delivery mechanism |
+| **Login** | JWT present but wrong audience/role; wrong Vault auth mount; Vault endpoint temporarily unreachable | Check auth method config, `role`, endpoint, TLS, and Vault reachability |
+| **Receive/use Vault token** | Token revoked, TTL expired, or unable to renew/re-login | Check `SessionManager`, TTL, token type, and ability to fetch fresh identity |
+| **Policy-governed operation** | Login succeeds, yet `403` on reading KV v2 or calling Transit; `404` path | Check capabilities and API path; do not misdiagnose as missing initial credentials |
 
-**Credential ban đầu không đồng nghĩa Vault token.** Với Kubernetes/AppRole/IAM, client dùng credential ban đầu để login rồi Vault mới phát token theo role và policy. Nếu cấu hình token tĩnh (`TokenAuthentication`), chính token được cung cấp có thể là thông tin xác thực đầu vào; lúc đó không có bước login tương đương. `VaultTemplate` là client thao tác Vault, còn `ClientAuthentication` và `SessionManager` quyết định cách xác thực và sử dụng token. Tạo thành công bean `VaultTemplate` **không đảm bảo** đã lấy được JWT, login thành công hay được cấp quyền đọc secret.
+**Initial credentials are not the Vault token itself.** With Kubernetes/AppRole/IAM, the client uses the initial credential to log in so Vault can issue a token per role and policy. With static token configuration (`TokenAuthentication`), the supplied token itself may be the input credential, with no equivalent login step. `VaultTemplate` is the Vault client, whereas `ClientAuthentication` and `SessionManager` govern how authentication and token usage occur. Successfully instantiating a `VaultTemplate` bean **does not guarantee** that a JWT was read, login succeeded, or secret-reading permissions were granted.
 
-## 2. Các nguồn thông tin xác thực ban đầu và lỗi đặc thù
+## 2. Initial Credential Sources and Method-Specific Failures
 
-| Phương thức | Thông tin cần lấy lúc bootstrap | Lỗi điển hình | Cách ứng xử |
+| Method | Information needed at bootstrap | Typical failures | Recommended handling |
 | --- | --- | --- | --- |
-| **Kubernetes auth** | ServiceAccount JWT từ file được mount/projection; role và auth mount tương ứng | File không tồn tại, rỗng, không đọc được; JWT sai audience hoặc đã hết hạn | Không ghi JWT vào log; kiểm tra cấu hình Pod/projection; thử lại có giới hạn khi mount hoặc API tạm chưa sẵn sàng |
-| **AppRole** | `role_id`, `secret_id` hoặc secret ID được phân phối bằng response wrapping | Chưa được cấp, bị thu hồi, đã hết số lượt dùng hoặc wrapping token hết TTL | Dừng nếu provisioning sai; yêu cầu cấp lại qua kênh đã được phê duyệt; không hardcode `secret_id` trong mã nguồn |
-| **Cloud IAM auth** | Identity/runtime credentials hoặc yêu cầu ký danh tính do cloud SDK cung cấp | Metadata/identity endpoint tạm lỗi, workload chưa gán role hoặc thiếu quyền ký | Retry lỗi hạ tầng ngắn hạn; coi role binding sai là cấu hình cần sửa |
-| **Token cung cấp sẵn** | Vault token được inject an toàn qua runtime | Biến môi trường trống, file secret chưa mount, token hết hạn | Không thay bằng token dev/root; cần nguồn cấp hoặc rotation hợp lệ |
-| **TLS client certificate** (nếu dùng cert auth) | Certificate, private key và trust chain | File key/cert thiếu, quyền đọc sai, cert hết hạn | Không tắt TLS verification; khắc phục provisioning và rotation |
+| **Kubernetes auth** | ServiceAccount JWT from mounted/projected file; matching role and auth mount | File missing, empty, or unreadable; JWT wrong audience or expired | Never log the JWT; check Pod/projection config; bounded retry if mount or API is briefly not ready |
+| **AppRole** | `role_id`, `secret_id`, or secret ID delivered via response wrapping | Not provisioned yet, revoked, exhausted uses, or wrapping token expired | Stop if provisioning is broken; request re-issuance via approved channel; never hardcode `secret_id` in source |
+| **Cloud IAM auth** | Runtime identity/credentials or signed identity request supplied by cloud SDK | Metadata/identity endpoint transient errors, workload lacks assigned role or signing rights | Retry short-lived infrastructure errors; treat bad role bindings as config fixes |
+| **Pre-supplied token** | Vault token securely injected at runtime | Empty env var, unmounted secret file, expired token | Never substitute a dev/root token; requires valid provisioning or rotation |
+| **TLS client certificate** (if using cert auth) | Certificate, private key, and trust chain | Missing key/cert file, wrong read permissions, expired cert | Never disable TLS verification; fix provisioning and rotation |
 
-Các phương thức có cách lấy credential và hạn sử dụng khác nhau. Với projected ServiceAccount JWT, runtime có thể thay nội dung file khi token được rotate; cách đọc/caching JWT cần phù hợp với phiên bản Spring Vault và cách cấu hình supplier. Không sao chép JWT một lần rồi mặc định dùng mãi. Với AppRole, không nên tự động tạo `secret_id` bằng đặc quyền quản trị từ chính ứng dụng đang thiếu credential; cách đó tạo vòng phụ thuộc và mở rộng quyền không cần thiết.
+Methods differ in how credentials are obtained and how long they last. With projected ServiceAccount JWTs, the runtime may overwrite the file when rotating the token; JWT reading/caching must fit your Spring Vault version and supplier configuration. Never copy the JWT once and assume it works forever. With AppRole, never let an application lacking credentials automatically mint its own `secret_id` using administrative privileges—that creates a circular dependency and grants unnecessary privileges.
 
-## 3. Định nghĩa chính sách trước khi viết retry
+## 3. Define Policy Before Writing Retry Logic
 
-Quyết định quan trọng đầu tiên là: **dịch vụ có thể thực hiện tác vụ nào một cách đúng đắn và an toàn khi Vault chưa xác thực được?**
+The first critical decision is: **which tasks can the service still perform correctly and safely when Vault authentication has not succeeded?**
 
-| Loại dependency | Ví dụ | Chính sách phù hợp |
+| Dependency class | Example | Suitable policy |
 | --- | --- | --- |
-| **Bắt buộc để khởi chạy** | Spring Cloud Vault cần lấy cấu hình/secret trước khi tạo bean database; service không có khóa hoặc credential cần thiết | **Fail fast**: báo rõ lý do và để startup thất bại; deployment sửa cấu hình hay khởi động lại theo cơ chế có kiểm soát |
-| **Bắt buộc để phục vụ request** | API chỉ hoạt động khi đọc được secret, mã hóa Transit hoặc truy cập PKI | Có thể tạo process nhưng **readiness phải là NOT_READY** cho đến khi auth và dependency cần thiết thành công; request phụ thuộc phải trả lỗi có kiểm soát |
-| **Chỉ bắt buộc cho một tính năng** | Tác vụ phát hành chứng chỉ phụ, trong khi các endpoint công khai không cần Vault | Cho phép **degraded mode có giới hạn**: tắt riêng tính năng phụ thuộc Vault, thể hiện trạng thái và phục hồi khi xác thực lại được |
-| **Tác vụ nền được phép trì hoãn** | Batch xử lý dữ liệu cần Transit nhưng chưa tới cửa sổ thực thi | Trì hoãn tác vụ, giữ queue/offset an toàn và retry có giới hạn; không xác nhận hoàn thành khi chưa thực hiện |
+| **Mandatory to start** | Spring Cloud Vault needs config/secrets before creating database beans; service lacks required keys or credentials | **Fail fast**: report the reason clearly and fail startup; let deployment fix config or restart under controlled policy |
+| **Mandatory to serve requests** | API only works when it can read secrets, encrypt with Transit, or call PKI | Process may start, yet **readiness must be NOT_READY** until auth and required dependencies succeed; dependent requests must fail cleanly |
+| **Mandatory for one feature only** | Auxiliary certificate-issuing task while public endpoints need no Vault access | Allow **bounded degraded mode**: disable only the Vault-dependent feature, surface status, and recover once auth succeeds |
+| **Deferrable background work** | Batch data processing needing Transit before its execution window closes | Defer work, preserve queue/offset safely, and retry with limits; never acknowledge completion without executing |
 
-**Fail closed** là nguyên tắc bảo mật: không vì Vault unavailable mà bỏ bước kiểm tra quyền, dùng plaintext thay cho Transit, tạo khóa mã hóa tạm, đọc một bản secret không rõ nguồn gốc hoặc chuyển sang token root. Degraded mode hợp lệ khi tính năng còn hoạt động **không cần** Vault và có thiết kế độc lập được phê duyệt từ trước. Một fallback dùng cached secret chỉ được xét khi đã có chính sách rõ về nguồn gốc, mã hóa tại chỗ, giới hạn thời gian, rotation, quyền truy cập và hậu quả khi secret hết hiệu lực; cache không thể thay token bị revoke hay “gia hạn” lease bằng cách giữ giá trị cũ.
+**Fail closed** is the security baseline: never skip authorization checks, use plaintext instead of Transit, generate ad-hoc encryption keys, fall back to an untrusted secret, or switch to a root token just because Vault is unavailable. Degraded mode is valid only when remaining features work **without** Vault under a pre-approved independent design. Cached-secret fallback may be considered only with an explicit policy covering origin, encryption at rest, time limits, rotation, access control, and expiration consequences; caching cannot salvage a revoked token or "extend" a lease by clinging to stale values.
 
-Ở nhiều ứng dụng, lỗi thiếu credential do **cấu hình cố định** (sai tên biến, sai đường dẫn, thiếu ServiceAccount, role không được gán) sẽ không tự hết khi retry. Ngược lại, một volume mount chậm, network timeout hoặc Vault tạm unavailable có thể tự phục hồi. Không có một chính sách retry duy nhất phù hợp cho mọi lỗi.
+In many applications, credential failures caused by **static misconfiguration** (wrong variable name, wrong path, missing ServiceAccount, unassigned role) will never self-heal through retries. By contrast, a slow volume mount, network timeout, or transient Vault outage can recover. No single retry policy fits every error.
 
-## 4. Thiết kế trạng thái: ứng dụng không được báo READY quá sớm
+## 4. State Design: Never Report READY Too Early
 
-Đề xuất trạng thái nội bộ, có thể ánh xạ tới health/readiness:
+Recommended internal states, mappable to health and readiness probes:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CHECKING: Bắt đầu
-    CHECKING --> READY: Credential có sẵn và auth hợp lệ
-    CHECKING --> WAITING: Lỗi được đánh giá là tạm thời
-    CHECKING --> FATAL: Thiếu cấu hình hoặc lỗi không phục hồi
-    WAITING --> CHECKING: Tới lịch retry trong deadline
-    WAITING --> NOT_READY: Hết ngân sách retry, chọn chờ phục hồi
-    WAITING --> FATAL: Hết ngân sách retry, chọn fail-fast
-    READY --> NOT_READY: Mất khả năng auth/renew cần thiết
-    NOT_READY --> CHECKING: Tái kiểm tra theo lịch/sự kiện
-    FATAL --> [*]: Startup thất bại hoặc yêu cầu vận hành
+    [*] --> CHECKING: Start
+    CHECKING --> READY: Credential present and auth valid
+    CHECKING --> WAITING: Error classified as transient
+    CHECKING --> FATAL: Missing config or unrecoverable error
+    WAITING --> CHECKING: Retry scheduled within deadline
+    WAITING --> NOT_READY: Retry budget exhausted, waiting for recovery
+    WAITING --> FATAL: Retry budget exhausted, fail-fast policy
+    READY --> NOT_READY: Required auth or renewal capability lost
+    NOT_READY --> CHECKING: Re-check on schedule or event
+    FATAL --> [*]: Startup fails or operator intervention required
 ```
 
-- `CHECKING`: kiểm tra tính sẵn sàng của identity và kết quả login/operation tối thiểu cần thiết.
-- `WAITING`: lỗi có thể phục hồi, retry theo ngân sách thời gian và số lần đã cấu hình; không cấp lưu lượng phụ thuộc Vault.
-- `READY`: **chỉ** sau khi các điều kiện thực sự cần để phục vụ được xác nhận; có credential trên đĩa chưa đủ để chứng minh login/policy.
-- `NOT_READY`: process có thể chạy để tự phục hồi, nhưng không nhận request yêu cầu Vault; vẫn có thể thực hiện chức năng độc lập nếu được thiết kế.
-- `FATAL`: thiếu cấu hình, thiếu quyền cố định hoặc startup budget đã hết theo chính sách fail-fast; trả lỗi startup rõ ràng cho platform.
+- `CHECKING`: verifies identity readiness and the minimal login/operation needed.
+- `WAITING`: recoverable error; retries within configured time and attempt budgets without accepting Vault-dependent traffic.
+- `READY`: **only** after conditions genuinely needed to serve requests are confirmed; merely seeing a credential file on disk does not prove login or policies work.
+- `NOT_READY`: process may stay alive to recover, yet accepts no Vault-requiring traffic; may still run independent features if designed to do so.
+- `FATAL`: missing config, permanent permission error, or exhausted startup budget under fail-fast policy; reports a clear startup failure to the platform.
 
-### Startup, readiness và liveness
+### Startup, Readiness, and Liveness
 
-Ba kiểm tra này phục vụ mục đích khác nhau:
+These three checks serve distinct purposes:
 
-1. **Startup gate** quyết định ứng dụng có được hoàn tất khởi tạo hay không. Trong Spring Boot có thể dùng `ApplicationRunner` để xác minh auth trước khi Boot phát tín hiệu ready; tuy nhiên nó diễn ra **sau** giai đoạn dựng context.
-2. **Readiness** cho load balancer/orchestrator biết instance đã có thể phục vụ hay chưa. Một health indicator riêng cho Vault dependency có thể được đưa vào readiness group của Spring Boot Actuator; nên đọc trạng thái đã kiểm tra/cache, tránh mỗi probe lại tạo login mới.
-3. **Liveness** trả lời process có còn hoạt động về mặt nội bộ không. Không gắn liveness trực tiếp vào một lần gọi Vault; Vault tạm mất kết nối có thể làm toàn bộ Pod bị restart theo vòng lặp.
+1. **Startup gate** decides whether the application is allowed to complete initialization. In Spring Boot, an `ApplicationRunner` can verify authentication before Boot signals readiness; note that this runs **after** context construction.
+2. **Readiness** tells the load balancer/orchestrator whether the instance can serve traffic. A dedicated health indicator for Vault dependencies can join Spring Boot Actuator's readiness group; it should read cached/coordinated state rather than triggering a fresh login on every probe.
+3. **Liveness** answers whether the process is internally alive. Never tie liveness directly to a live Vault call; a brief Vault network blip could trap every Pod in a crash-restart loop.
 
-Ví dụ tình huống: Pod đã chạy, JWT được mount sau vài giây. Nếu chính sách cho phép chờ, process chuyển `CHECKING → WAITING → READY` sau khi login thành công. Nếu file không bao giờ tồn tại do manifest cấu hình sai, cần phát hiện và nêu rõ nguyên nhân, không quay vòng retry vô hạn trong khi vẫn báo ready.
+Example scenario: a Pod starts and the JWT mounts after a couple of seconds. If policy permits waiting, the process transitions `CHECKING -> WAITING -> READY` after login succeeds. If the file never appears due to a broken manifest, detect and report the cause clearly instead of looping retries forever while claiming ready.
 
-Trong Spring Cloud Vault dùng để nạp **property sources/config import**, thông tin xác thực có thể phải sẵn sàng **trước khi** `ApplicationContext` tạo các business bean. Khi đó lỗi bootstrap phải được xử lý ở cơ chế cấu hình của Spring Cloud Vault và deployment; một `ApplicationRunner` không thể “cứu” quá trình dựng context đã thất bại. Tùy phiên bản và cách import, hãy kiểm tra các tùy chọn như `spring.cloud.vault.fail-fast` và chính sách retry được hỗ trợ thay vì tự giả định runner chạy trước cấu hình Vault.
+When Spring Cloud Vault loads **property sources/config imports**, credentials may need to be ready **before** the `ApplicationContext` builds business beans. Bootstrap failures must then be handled in Spring Cloud Vault's configuration layer and deployment setup; an `ApplicationRunner` cannot "rescue" a failed context initialization. Depending on your version and import style, inspect supported options such as `spring.cloud.vault.fail-fast` and supported retry settings instead of assuming a runner executes before Vault config loading.
 
-## 5. Phân loại lỗi trước khi quyết định retry
+## 5. Classify Errors Before Deciding to Retry
 
-| Biểu hiện | Nhận định ban đầu | Chính sách gợi ý |
+| Symptom | Initial assessment | Recommended policy |
 | --- | --- | --- |
-| Biến môi trường bắt buộc rỗng hoặc file path cấu hình không có giá trị | Sai cấu hình | **Fatal**; in tên trường cấu hình thiếu, không in nội dung credential |
-| Path credential đúng nhưng file chưa xuất hiện ngay khi Pod khởi chạy | Có thể là race tạm thời; cũng có thể sai manifest | Chờ ngắn có deadline; hết hạn thì NOT_READY hoặc fatal theo chính sách |
-| `AccessDeniedException` khi mở file private key/JWT | Quyền file/mount sai | Thường fatal; không retry liên tục nếu chưa có tác nhân sửa quyền |
-| JWT/AppRole bị Vault từ chối (`400`/`403` ở auth endpoint, tùy auth method) | Role, audience, TTL, mount hoặc binding sai | Không đổi auth method hay nâng quyền; chỉ thử lại khi có cơ chế cấp/rotate identity mới |
-| DNS, connection refused, timeout, `429`, Vault `5xx` hoặc standby chuyển leader | Lỗi hệ thống tạm thời có thể phục hồi | Backoff + jitter, deadline và metrics; chỉ retry các thao tác phù hợp |
-| TLS trust chain/hostname verification không hợp lệ | Sai CA, hostname hoặc cert | Fatal đến khi sửa; không vô hiệu hóa TLS verification |
-| Login thành công nhưng API nghiệp vụ trả `403` | Thiếu Vault policy cho capability/path | Lỗi phân quyền; sửa policy/role, không coi là thiếu credential đầu vào |
-| Token hết TTL khi ứng dụng đang chạy | Lỗi vòng đời session hoặc mất khả năng re-login | Dùng đúng `SessionManager` để re-login/renew; nếu thất bại chuyển trạng thái không sẵn sàng theo mức độ phụ thuộc |
+| Required env var empty or credential file path unconfigured | Misconfiguration | **Fatal**; print missing config key name, never credential contents |
+| Credential path configured correctly, yet file hasn't appeared at Pod start | Possibly transient race; possibly broken manifest | Brief wait with deadline; on timeout transition to NOT_READY or fatal per policy |
+| `AccessDeniedException` opening private key/JWT file | Wrong file/mount permissions | Typically fatal; do not hammer retries until permissions are fixed |
+| JWT/AppRole rejected by Vault (`400`/`403` on auth endpoint, depending on method) | Wrong role, audience, TTL, mount, or bindings | Never switch auth methods or escalate rights; retry only when identity/rotation supplies new proof |
+| DNS, connection refused, timeout, `429`, Vault `5xx`, or standby leader election | Recoverable transient system error | Backoff + jitter, deadline, and metrics; retry only appropriate operations |
+| Invalid TLS trust chain or hostname verification failure | Wrong CA, hostname, or certificate | Fatal until fixed; never disable TLS verification |
+| Login succeeds, yet business API gets `403` | Missing Vault policy for capability/path | Authorization error; fix policy/role, do not treat as missing initial credential |
+| Token hits TTL while application is running | Session lifecycle failure or lost re-login capability | Use `SessionManager` properly to re-login/renew; on failure transition to unavailable per dependency level |
 
-Mã HTTP chỉ là một tín hiệu; phải xét endpoint (`auth` hay `secret engine`), phương thức xác thực và loại exception thực tế. Không nên tự động retry mọi `403`: nếu policy thiếu cố định, retry làm tăng tải và che giấu lỗi cấu hình. Ngược lại, JWT vừa được rotate hoặc quyền vừa được sửa có thể khiến lần login **mới** thành công; điều kiện cho thử lại phải dựa trên bằng chứng thay đổi identity/cấu hình.
+HTTP status codes are only one signal; inspect the endpoint (`auth` vs. `secrets engine`), auth method, and actual exception type. Never automatically retry every `403`: if a policy is permanently missing, retries add load and hide configuration bugs. Conversely, if a JWT was just rotated or permissions were just updated, a **new** login may succeed; base retry decisions on evidence that identity or configuration can change.
 
-### Ngân sách retry và thời gian chờ
+### Retry Budgets and Timeouts
 
-Xác định cụ thể: `connectTimeout`, `readTimeout`, số lần tối đa, tổng deadline, lịch backoff và cách xử lý khi ngân sách cạn. Một chiến lược thường dùng cho lỗi tạm thời là **exponential backoff có jitter**: `delay = min(maxDelay, baseDelay × 2^attempt)` rồi thêm nhiễu ngẫu nhiên có giới hạn để tránh nhiều Pod cùng login vào Vault. Ví dụ base 250 ms, trần 5 s, tổng ngân sách startup 20 s; đây là giá trị minh họa, cần điều chỉnh theo hạ tầng và yêu cầu sản phẩm.
+Define concretely: `connectTimeout`, `readTimeout`, maximum attempts, overall deadline, backoff schedule, and what happens when the budget runs out. A standard strategy for transient errors is **exponential backoff with jitter**: `delay = min(maxDelay, baseDelay * 2^attempt)` plus bounded random jitter so many Pods do not stampede Vault together. For instance, base 250 ms, cap 5 s, total startup budget 20 s—these are illustrative values to tune to your infrastructure and SLAs.
 
-Không giữ request thread hoặc bean constructor chờ credential vô thời hạn. Đối với retry nền, dùng scheduler được quản lý bởi Spring và dừng nó khi context đóng. Nếu thư viện `SessionManager`/Spring Cloud Vault đã có retry hoặc token lifecycle, cần dùng **một owner** cho việc login/refresh; hai scheduler độc lập có thể gây trùng login, xung đột rotation và khó đoán trạng thái.
+Never block request threads or bean constructors indefinitely waiting for credentials. For background retries, use a Spring-managed scheduler and stop it when the context closes. If `SessionManager`/Spring Cloud Vault already manages retries or token lifecycles, keep **one owner** for login/refresh; two independent schedulers can cause duplicate logins, rotation races, and unpredictable state.
 
-## 6. Một cách triển khai fail-fast bằng Spring Boot và Spring Vault
+## 6. A Fail-Fast Implementation with Spring Boot and Spring Vault
 
-Trong trường hợp **Spring Vault core** được cấu hình cho workload login (ví dụ Kubernetes/AppRole) và startup bắt buộc có session, có thể tạo gate thử lấy token **qua `SessionManager` đang dùng chung**. Điều này buộc quá trình xác thực diễn ra trước khi ứng dụng báo ready theo luồng startup Boot thông thường. Không tạo một `ClientAuthentication` mới chỉ để login kiểm thử vì như vậy có thể phát sinh token không được session hiện tại quản lý.
+When **Spring Vault core** is configured for workload login (such as Kubernetes/AppRole) and startup requires an active session, you can add a gate that acquires a token **through the shared `SessionManager`**. This forces authentication to occur before Boot marks startup complete. Never construct a separate `ClientAuthentication` just for a startup test, as that could mint a token outside the active session's management.
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -136,11 +136,11 @@ public class VaultBootstrapPolicyConfig {
     ApplicationRunner requireVaultSession(SessionManager sessions) {
         return (ApplicationArguments args) -> {
             try {
-                // Dùng đúng session manager của VaultTemplate đang được cấu hình.
+                // Use the exact session manager configured for VaultTemplate.
                 sessions.getSessionToken();
             } catch (RuntimeException exception) {
                 throw new IllegalStateException(
-                    "VAULT_BOOTSTRAP_AUTH_UNAVAILABLE: không lấy được phiên Vault khi khởi động",
+                    "VAULT_BOOTSTRAP_AUTH_UNAVAILABLE: failed to acquire Vault session at startup",
                     exception
                 );
             }
@@ -149,7 +149,7 @@ public class VaultBootstrapPolicyConfig {
 }
 ```
 
-Ví dụ cấu hình bật gate:
+Example configuration enabling the gate:
 
 ```yaml
 app:
@@ -157,13 +157,13 @@ app:
     require-login-at-startup: true
 ```
 
-**Giới hạn của ví dụ:** `getSessionToken()` thực hiện hoặc kích hoạt cơ chế lấy token tùy `SessionManager` đã cấu hình; với token tĩnh, hàm có thể trả token đã cung cấp mà **chưa kiểm chứng token còn hợp lệ hoặc có policy cần thiết**. Để kiểm tra khả năng phục vụ thực sự, thêm một **operation tối thiểu, read-only được cấp quyền rõ ràng** theo nghiệp vụ (chẳng hạn đọc cấu hình bắt buộc qua KV v2). Cần phân biệt lỗi login với lỗi path/policy của operation đó; tuyệt đối không dùng thao tác cấp certificate hay ghi KV làm health check.
+**Limitations of this example:** `getSessionToken()` executes or triggers token acquisition depending on the configured `SessionManager`; with a static token, it may return the supplied token **without yet verifying that the token is still valid or holds required policies**. To verify real readiness to serve traffic, add a **minimal, read-only, explicitly authorized operation** aligned with business needs (such as reading required config from KV v2). Distinguish login errors from path/policy errors on that operation; never use certificate issuance or KV writes as a health check.
 
-Code trên thể hiện **fail-fast một lần**, không triển khai retry. Nếu policy cần retry trong giới hạn, cấu hình nó ở lớp authentication/client được hỗ trợ hoặc triển khai một coordinator riêng có deadline và trạng thái, tránh `Thread.sleep` vô hạn trong `ApplicationRunner`. Nếu credential bắt buộc đã được Spring Cloud Vault sử dụng trong giai đoạn `Environment`/config import, phải xử lý fail-fast/retry tại **giai đoạn đó**; runner không thay thế cơ chế bootstrap.
+The snippet above implements **single-shot fail-fast**, not retries. If policy demands bounded retries, configure them in the supported authentication/client layer or build a dedicated coordinator with a deadline and explicit state rather than sleeping infinitely inside `ApplicationRunner`. When required credentials are already consumed by Spring Cloud Vault during `Environment`/config import, enforce fail-fast/retries at **that stage**; a runner does not replace the bootstrap mechanism.
 
-### Kiểm tra nguồn credential Kubernetes trước khi login
+### Inspecting the Kubernetes Credential Source Before Login
 
-Trong kịch bản Kubernetes auth, có thể kiểm tra riêng rằng đường dẫn JWT được mount đúng trước khi yêu cầu `SessionManager` login. Kiểm tra file chỉ giúp chẩn đoán, **không chứng minh JWT hợp lệ**:
+In a Kubernetes auth scenario, you can separately check that the JWT file is mounted properly before asking `SessionManager` to log in. Checking the file aids diagnostics, though it **does not prove the JWT is valid**:
 
 ```java
 import java.io.IOException;
@@ -192,11 +192,11 @@ public final class ProjectedJwtPreflight {
 }
 ```
 
-Chỉ gọi preflight này khi **Kubernetes auth thực sự được chọn**; AppRole hoặc IAM không cần file JWT. Đường dẫn phải đến từ cấu hình workload, không mặc định mọi Pod đều mount token. Preflight không đọc hay ghi JWT vào log; bước login thực tế vẫn do Spring Vault thực hiện và xác nhận audience, role, validity. Không lưu cache kết quả “file đã tồn tại” như một bảo đảm token về sau vẫn dùng được.
+Invoke this preflight only when **Kubernetes auth is actually selected**; AppRole or IAM does not need a JWT file. The path must come from workload configuration rather than assuming every Pod mounts a token. The preflight neither reads nor logs the JWT; actual login is still executed by Spring Vault and validates audience, role, and token validity. Never cache a "file existed" check as a guarantee that the token will remain usable later.
 
-## 7. Nếu chọn chờ phục hồi: readiness và fail-safe runtime
+## 7. If Choosing to Wait for Recovery: Readiness and Fail-Safe Runtime
 
-Ứng dụng có thể giữ process sống khi Vault chưa có credential, nhưng cần một trạng thái riêng và một cơ chế cập nhật. Luồng tổng quát:
+An application can keep its process alive when Vault credentials are not ready yet, provided it tracks explicit state and updates it safely. General flow:
 
 ```text
 onStartup:
@@ -224,7 +224,7 @@ onShutdown:
     cancel scheduler, reject new work, close owned resources
 ```
 
-Đây là **pseudocode điều phối**, không phải API tự động của Spring Vault. Với Spring Boot Actuator, có thể đưa custom health contributor `vaultAuth` vào readiness group, ví dụ tùy cấu hình dự án:
+This is **coordination pseudocode**, not a built-in Spring Vault API. With Spring Boot Actuator, you can add a custom `vaultAuth` health contributor to the readiness group, depending on your project setup:
 
 ```yaml
 management:
@@ -237,24 +237,24 @@ management:
           include: readinessState,vaultAuth
 ```
 
-Cấu hình trên chỉ có ý nghĩa khi ứng dụng **thực sự đăng ký** health contributor `vaultAuth` trả `DOWN` lúc dependency bắt buộc chưa sẵn sàng và `UP` sau khi được xác nhận. Không bật YAML rồi cho rằng Spring tự tạo indicator hoặc tự kiểm tra Vault login. Health contributor nên đọc trạng thái đã được coordinator cập nhật; tần suất retry phải độc lập với tần suất Kubernetes probe để tránh bão đăng nhập.
+This configuration works only when the application **actually registers** a `vaultAuth` health contributor returning `DOWN` while mandatory dependencies are unready and `UP` once verified. Never enable YAML and assume Spring automatically creates the indicator or probes Vault login. The health contributor should read state updated by the coordinator, and retry frequency must stay independent of Kubernetes probe intervals to avoid login storms.
 
-Với workload chỉ cần Vault cho một số tính năng, readiness của **toàn instance** có thể vẫn `UP` nếu các endpoint được phép hoạt động độc lập. Khi đó controller/job riêng phụ thuộc Vault phải kiểm tra cờ khả dụng và trả lỗi phù hợp, ví dụ `503 Service Unavailable` cho API tạm không thể xử lý. Không biến “đang chờ auth” thành response thành công rỗng, bỏ mã hóa hoặc cung cấp dữ liệu chưa kiểm chứng.
+For workloads needing Vault only for certain features, **instance-wide** readiness can stay `UP` if remaining endpoints operate independently. In that case, Vault-dependent controllers or jobs must check the availability flag and return an appropriate error, such as `503 Service Unavailable` for APIs temporarily unable to run. Never turn "waiting for auth" into empty success responses, skipped encryption, or unverified data.
 
-## 8. Sự cố khi đang chạy và khi shutdown
+## 8. Runtime and Shutdown Failures
 
-Sau khi login lần đầu thành công, **initial credential** vẫn có thể được cần lại để Vault `SessionManager` lấy token mới khi token hiện tại hết hạn. Việc đổi JWT/secret ID ở runtime có thể làm phiên cũ hết khả năng re-login. Không gắn “đã xác thực thành công một lần” thành trạng thái READY vĩnh viễn.
+Even after the first login succeeds, the **initial credential** may still be needed again so Spring Vault's `SessionManager` can acquire a new token when the current one expires. Changing JWTs or secret IDs at runtime can break re-login for an old session. Never equate "authenticated successfully once" with permanent READY status.
 
-- **Token TTL:** theo dõi việc gia hạn hoặc login lại theo `SessionManager`; token không được renew có thể hết hạn dù bean `VaultTemplate` còn sống.
-- **Lease TTL:** credential database, PKI certificate và các leased secrets có vòng đời riêng. Có token hợp lệ không bảo đảm lease cũ còn hiệu lực; dùng cơ chế quản lý lease (`SecretLeaseContainer` khi phù hợp) và cập nhật consumer khi secret rotate.
-- **KV/Transit/PKI:** quyền thực hiện operation phụ thuộc Vault policy và auth identity; không “fallback” sang static secrets hay local encryption key khi Vault unavailable nếu chưa có hợp đồng bảo mật độc lập.
-- **Shutdown:** hủy các retry jobs, task chờ và HTTP resources do ứng dụng sở hữu. `@PreDestroy`/`SmartLifecycle` có thể hỗ trợ graceful shutdown nhưng không được đảm bảo khi process bị kill cưỡng bức; Vault TTL và server-side policy vẫn cần đúng.
+- **Token TTL:** monitor renewals or re-logins via `SessionManager`; a non-renewable token can expire even while the `VaultTemplate` bean stays alive.
+- **Lease TTL:** database credentials, PKI certificates, and leased secrets follow separate lifecycles. Having a valid token does not guarantee old leases remain active; use lease management (`SecretLeaseContainer` where applicable) and update consumers when secrets rotate.
+- **KV/Transit/PKI:** operational permissions depend on Vault policies and auth identity; never "fall back" to static secrets or local encryption keys when Vault is unavailable unless covered by an independent security contract.
+- **Shutdown:** cancel retry jobs, pending tasks, and app-owned HTTP resources. `@PreDestroy`/`SmartLifecycle` help with graceful shutdown, yet cannot be guaranteed under forced process kills; Vault TTLs and server-side policies must still protect access.
 
-Với Kubernetes rollout, readiness bị `DOWN` có thể ngăn Pod mới nhận lưu lượng, nhưng cần kiểm tra `startupProbe`, `readinessProbe`, `terminationGracePeriodSeconds`, thời gian retry và replica strategy để tránh một cấu hình lỗi đưa toàn bộ hệ thống vào vòng restart không cần thiết.
+During Kubernetes rollouts, readiness flipping `DOWN` prevents new Pods from taking traffic, yet verify `startupProbe`, `readinessProbe`, `terminationGracePeriodSeconds`, retry durations, and replica strategies so one misconfiguration does not force the whole deployment into needless restart loops.
 
-## 9. Logging, metrics và alert khi bootstrap thất bại
+## 9. Logging, Metrics, and Alerts on Bootstrap Failure
 
-Không ghi JWT, Vault token, `secret_id`, private key, giá trị KV, toàn bộ auth response hoặc `X-Vault-Token` vào log. Cũng phải xem xét các exception chain và chế độ debug HTTP client: một số payload của authentication có thể chứa dữ liệu nhạy cảm. Thông điệp lỗi nên cho biết **loại lỗi và thành phần**, ví dụ:
+Never log JWTs, Vault tokens, `secret_id`, private keys, KV values, full auth responses, or `X-Vault-Token`. Also inspect exception chains and HTTP client debug modes, since authentication payloads can contain sensitive material. Error messages should report **the error category and component**, for example:
 
 ```text
 event=VAULT_BOOTSTRAP_AUTH_UNAVAILABLE
@@ -265,42 +265,42 @@ retryable=false
 readiness=NOT_READY
 ```
 
-Những trường trên minh họa **log có cấu trúc**, không phải output mặc định của Spring Vault. Đừng log giá trị token hay nội dung file. Nên đo thời gian từ start đến auth ready, số lần login thất bại theo nhóm nguyên nhân, số lần retry, timeout, thay đổi trạng thái readiness và lỗi renew/lease. Alert nên phân biệt **misconfiguration kéo dài** với **Vault network outage**; tránh cardinality cao bằng cách không dùng JWT, Secret ID, path secret cá nhân hay message exception nguyên văn làm metric label.
+These fields illustrate **structured logging**, not Spring Vault's default output. Never log token values or file contents. Measure time from startup to auth-ready, login failure counts by cause category, retry counts, timeouts, readiness transitions, and renewal/lease errors. Alerts should distinguish **persistent misconfiguration** from **Vault network outages**; avoid high metric cardinality by never using JWTs, Secret IDs, individual secret paths, or verbatim exception messages as metric labels.
 
-Cách đưa lỗi ra ngoài cũng phải có mức độ: thông báo vận hành chỉ cần mã lỗi, pha lỗi, auth method, tên cấu hình bị thiếu (không phải giá trị); người dùng API nhận `503` và request correlation ID nếu tính năng bắt buộc đang unavailable. Không để client nhận stack trace hoặc chi tiết policy nội bộ.
+External error reporting must also be disciplined: operational alerts need only the error code, phase, auth method, and missing config key name (not its value); API callers receive `503` and a request correlation ID when a required feature is unavailable. Never expose stack traces or internal policy details to clients.
 
-## 10. Kịch bản kiểm thử bắt buộc
+## 10. Mandatory Test Scenarios
 
-| Kịch bản | Cách tạo trong môi trường test cô lập | Điều phải xác nhận |
+| Scenario | How to reproduce in an isolated test environment | What must be verified |
 | --- | --- | --- |
-| Thiếu credential | Bỏ mount JWT hoặc xóa test `secret_id` | Startup thất bại hoặc readiness `DOWN` theo chính sách; không có API Vault-dependent thành công giả |
-| Credential không đọc được | Đặt quyền file không cho process test đọc | Phân loại lỗi nguồn credential; không ghi nội dung credential |
-| Sai role/audience/AppRole | Dùng test identity hợp lệ về mặt định dạng nhưng không khớp auth role | Login bị từ chối, không tự nâng quyền hoặc đổi sang auth method khác |
-| Vault tạm unavailable | Dùng Vault test/Testcontainers hoặc proxy test ngắt kết nối ngắn | Retry/backoff đúng ngân sách; readiness chính xác; tự hồi phục nếu policy cho phép |
-| TLS sai | Gắn CA/hostname không tin cậy | Từ chối kết nối và báo lỗi rõ ràng; không tắt TLS verification |
-| Vault token hết hạn hoặc revoke | Cấp token TTL ngắn và revoke bằng test fixture | Session re-login/renew theo cấu hình; request bị từ chối có kiểm soát khi không phục hồi |
-| Login được nhưng thiếu policy | Chỉ cấp auth role, bỏ capability read cho KV/Transit/PKI | Nhận diện authorization failure; không nhầm với thiếu initial credential |
-| Shutdown trong lúc retry | Dừng Spring context khi retry job đang chờ | Scheduler và kết nối do ứng dụng sở hữu dừng; không còn login request mới sau shutdown |
-| Khôi phục nguồn identity | Mount/cấp lại credential theo cơ chế test rồi cho scheduler chạy | Từ `NOT_READY` sang `READY` sau **login thành công**, không chỉ sau khi file xuất hiện |
+| Missing credential | Omit JWT mount or delete test `secret_id` | Startup fails or readiness goes `DOWN` per policy; no fake Vault-dependent API success |
+| Unreadable credential | Set file permissions denying read access to the test process | Classified as credential-source error; credential contents are not logged |
+| Wrong role/audience/AppRole | Use a syntactically valid test identity not matching the auth role | Login is rejected; does not escalate privileges or switch auth methods |
+| Temporary Vault unavailability | Use test Vault/Testcontainers or a test proxy dropping connections briefly | Bounded retry/backoff; accurate readiness; recovers automatically if policy permits |
+| Invalid TLS | Attach an untrusted CA or mismatched hostname | Connection fails with clear error; TLS verification is never disabled |
+| Vault token expired or revoked | Issue a short-TTL token and revoke via test fixture | Session re-logins/renews per config; requests are cleanly rejected if unrecoverable |
+| Login succeeds, missing policy | Grant auth role only; omit read capability on KV/Transit/PKI | Detected as authorization failure; not confused with missing initial credentials |
+| Shutdown during retries | Stop Spring context while retry job is waiting | App-owned schedulers and connections stop; no new login requests after shutdown |
+| Identity source restored | Mount/re-provision credential per test setup and let scheduler run | Transitions `NOT_READY -> READY` only after **successful login**, not merely when the file appears |
 
-Unit test nên kiểm chứng bảng quyết định **loại lỗi → retry/fatal/degraded** và các chuyển trạng thái, không cần gọi Vault thật. Integration test dùng Vault cô lập với policy test tối thiểu để xác minh login và trạng thái có ảnh hưởng đến client thật. Không dùng root token hay secret production trong kiểm thử; nếu Vault dev mode cấp root token để thiết lập fixture, chỉ dùng nó trong khâu dựng môi trường test và tạo token/role giới hạn riêng cho ứng dụng đang được kiểm thử.
+Unit tests should verify the **error category -> retry/fatal/degraded** decision table and state transitions without calling live Vault. Integration tests use an isolated Vault with minimal test policies to verify login and readiness effects on the real client. Never use root tokens or production secrets in tests; if Vault dev mode provides a root token for fixture setup, restrict it to test-environment provisioning and mint narrowly scoped tokens/roles for the application under test.
 
-## 11. Ví dụ quyết định kiến trúc cho hai dịch vụ
+## 11. Architecture Decisions for Two Example Services
 
-**Ví dụ A — Payment service cần Transit để mã hóa dữ liệu bắt buộc.** Pod sử dụng Kubernetes ServiceAccount JWT để login Vault. JWT không được mount vì `serviceAccountName` cấu hình sai. Hệ thống ghi mã `VAULT_BOOTSTRAP_AUTH_UNAVAILABLE`, chọn fail-fast hoặc readiness `DOWN`, dừng xử lý thanh toán cho đến khi sửa cấu hình. Không lưu dữ liệu thẻ dạng plaintext và không phát sinh local key thay cho Transit. Khi mount JWT hợp lệ, quá trình login, kiểm tra policy Transit và readiness mới có thể thành công.
+**Example A — Payment service requiring Transit for mandatory data encryption.** The Pod uses a Kubernetes ServiceAccount JWT to log in to Vault. The JWT is not mounted because `serviceAccountName` was misconfigured. The system logs `VAULT_BOOTSTRAP_AUTH_UNAVAILABLE`, applies fail-fast or `DOWN` readiness, and halts payment processing until configuration is fixed. Card data is never stored in plaintext and no local key is generated in place of Transit. Once a valid JWT is mounted, login, Transit policy checks, and readiness can succeed.
 
-**Ví dụ B — Reporting service chỉ cần Vault cho tác vụ gửi chứng chỉ PKI định kỳ.** Chức năng báo cáo đọc dữ liệu công khai chạy độc lập với PKI; tác vụ PKI được tách khỏi đường phục vụ request. Khi AppRole `secret_id` chưa được cấp, toàn instance vẫn có thể phục vụ phần báo cáo độc lập, nhưng tác vụ chứng chỉ bị hoãn, có cảnh báo và tuyệt đối không được đánh dấu hoàn tất. Sau khi provisioning được khôi phục, cơ chế auth lấy được Vault token mới, tác vụ được thực hiện qua policy giới hạn và ghi nhận trạng thái chính xác.
+**Example B — Reporting service needing Vault only for periodic PKI certificate dispatch.** Public-data reporting operates independently of PKI; the PKI task is decoupled from the request-serving path. When the AppRole `secret_id` has not been provisioned yet, the instance can still serve independent reports, while the certificate task is deferred with an alert and never marked complete. Once provisioning recovers, auth acquires a new Vault token, the task executes under its narrow policy, and accurate status is recorded.
 
-## 12. Checklist thiết kế
+## 12. Design Checklist
 
-Trước khi đưa Spring Vault vào production, nhóm triển khai phải trả lời được:
+Before shipping Spring Vault to production, the delivery team must be able to answer:
 
-1. Workload lấy **credential đầu tiên** ở đâu, ai cấp/rotate/revoke và lúc nào credential đó có sẵn?
-2. Nếu credential vắng mặt, ứng dụng cần **fail-fast**, **NOT_READY + retry** hay **degraded có giới hạn**? Quyết định dựa vào chức năng cụ thể nào?
-3. Lỗi nào được retry, giới hạn thời gian/số lần là bao nhiêu, ai sở hữu retry và ai chuyển trạng thái readiness?
-4. Lúc nào ứng dụng chứng minh được Vault **đã login thành công** và có policy cho thao tác bắt buộc, thay vì chỉ thấy file token tồn tại?
-5. Khi token/lease hết TTL, login lại thất bại hoặc Vault tạm mất kết nối, hệ thống có chuyển trạng thái và ngừng tác vụ nhạy cảm đúng cách không?
-6. Khi startup không thành công, log/metrics có đủ để sửa cấu hình **mà không làm lộ credential** không?
-7. Khi dừng bình thường hoặc bị kill, cơ chế retry và resources có được xử lý theo ownership, còn tính an toàn vẫn dựa trên TTL/policy phía Vault không?
+1. Where does the workload get its **first credential**, who issues/rotates/revokes it, and when does it become available?
+2. If that credential is absent, should the app **fail fast**, go **`NOT_READY` + retry**, or enter **bounded degraded mode**? Which specific features dictate that choice?
+3. Which errors are retried, what are the time/attempt budgets, who owns retries, and who updates readiness state?
+4. When does the app prove Vault **logged in successfully** and holds policies for mandatory operations, rather than merely seeing a token file exist?
+5. When tokens/leases expire, re-login fails, or Vault temporarily disconnects, does the system transition state and halt sensitive operations properly?
+6. When startup fails, are logs and metrics sufficient to fix configuration **without exposing credentials**?
+7. On normal shutdown or forced kill, are retry tasks and resources cleaned up according to ownership, while safety still rests on Vault-side TTLs and policies?
 
-Thiết kế tốt không dựa vào giả định “Vault sẽ luôn sẵn sàng trước ứng dụng” hay “cứ retry là sẽ khỏi”. **Nguồn danh tính ban đầu, yêu cầu bảo mật của từng chức năng, giới hạn phục hồi và trạng thái readiness** phải được thể hiện thành quyết định cụ thể. Nhờ đó, ứng dụng Java dùng Spring Vault có thể thất bại rõ ràng khi cấu hình sai, tự hồi phục trước gián đoạn ngắn và vẫn giữ chính sách phân quyền khi truy cập KV, Transit hoặc PKI.
+A sound design never assumes "Vault will always be ready before the app" or "retrying enough will fix anything". **Initial identity sources, per-feature security requirements, recovery budgets, and readiness states** must be turned into explicit decisions. That allows Java applications using Spring Vault to fail clearly on misconfiguration, recover cleanly from brief outages, and enforce authorization policies whenever accessing KV, Transit, or PKI.

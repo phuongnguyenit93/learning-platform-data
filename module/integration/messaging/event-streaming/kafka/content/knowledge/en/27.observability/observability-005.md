@@ -1,18 +1,18 @@
-# Độ trễ nhân bản, tình trạng controller quorum và metadata
+# Replication Lag, Controller Quorum Health, and Metadata
 
-Kafka có hai luồng nhân bản quan trọng cần quan sát riêng. **Data replication** sao chép record của topic từ partition leader sang follower replica. **Metadata replication trong KRaft** sao chép metadata log giữa các controller voter để duy trì trạng thái cluster như broker registration, topic, partition, ACL và cấu hình. Sau khi metadata được commit trong quorum, từng broker còn phải áp dụng metadata mới vào trạng thái cục bộ.
+Kafka has two critical replication paths that must be observed separately. **Data replication** copies topic records from a partition leader to follower replicas. **Metadata replication in KRaft** copies the metadata log across controller voters to maintain cluster state such as broker registrations, topics, partitions, ACLs, and configurations. After metadata commits in the quorum, each broker must also load and apply the new metadata to its local state.
 
-Một cluster có thể có data replica lag dù controller quorum khỏe; cũng có thể controller quorum vẫn có majority nhưng một broker áp dụng metadata chậm. Nếu gộp mọi dấu hiệu thành một chỉ số “Kafka lag”, đội vận hành dễ chẩn đoán nhầm. Bài viết này trình bày cách đo lag của partition, kiểm tra ISR và high watermark, giám sát KRaft voter quorum, theo dõi metadata apply trên broker và xây dựng cảnh báo/runbook theo từng lớp.
+A cluster can have data replica lag even when the controller quorum is healthy; conversely, the controller quorum can retain majority while one broker applies metadata slowly. Combining all signs into a single "Kafka lag" indicator easily misleads operations teams. This article explains how to measure partition lag, inspect ISR and high watermarks, monitor the KRaft voter quorum, track broker metadata application, and build layered alerts and runbooks.
 
-## 1. Ba lớp cần quan sát
+## 1. Three Layers to Observe
 
-Khi theo dõi replication và metadata, hãy tách ba lớp:
+When monitoring replication and metadata, separate three layers:
 
-| Lớp | Dữ liệu được nhân bản/áp dụng | Câu hỏi chính | Công cụ quan sát |
+| Layer | Data Replicated / Applied | Key Question | Observation Tools |
 |---|---|---|---|
-| Data-plane replication | Record của từng topic-partition | Follower có theo kịp leader và ISR có đủ replica không? | `kafka-topics --describe`, broker JMX, replica fetcher metrics |
-| KRaft controller quorum | Metadata log giữa các controller voter | Có leader và majority để commit metadata không? Voter nào đang lag? | `kafka-metadata-quorum describe`, Raft JMX metrics, controller logs |
-| Broker metadata application | Metadata đã commit được broker tải và áp dụng tới đâu | Broker có nhìn thấy cấu hình/topic/broker state mới nhất không? | Metadata loader/controller metrics, broker logs, Admin API |
+| Data-plane replication | Records of each topic-partition | Are followers keeping up with the leader and does ISR have enough replicas? | `kafka-topics --describe`, broker JMX, replica fetcher metrics |
+| KRaft controller quorum | Metadata log across controller voters | Is there a leader and majority to commit metadata? Which voter is lagging? | `kafka-metadata-quorum describe`, Raft JMX metrics, controller logs |
+| Broker metadata application | How far committed metadata has been loaded and applied by each broker | Does the broker see the latest configs/topics/broker state? | Metadata loader/controller metrics, broker logs, Admin API |
 
 ```mermaid
 flowchart TD
@@ -25,25 +25,25 @@ flowchart TD
     G -->|Record replication| I[Partition follower 2]
 ```
 
-Controller quorum và data replica đều dùng replication, nhưng chúng có log, protocol, trạng thái và failure mode riêng. Không dùng `UnderReplicatedPartitions` để kết luận controller quorum đang lag; cũng không dùng `HighWatermark` của metadata quorum để đánh giá follower của một topic.
+Controller quorum and data replicas both use replication, yet they have distinct logs, protocols, states, and failure modes. Do not use `UnderReplicatedPartitions` to conclude the controller quorum is lagging; likewise, do not use the metadata quorum's `HighWatermark` to evaluate a topic's followers.
 
-## 2. Data replication: leader, follower, LEO, HW và ISR
+## 2. Data Replication: Leader, Follower, LEO, HW, and ISR
 
-Mỗi topic-partition có một replica leader và các follower replica. Producer gửi record tới leader; follower fetch record từ leader để duy trì bản sao.
+Each topic-partition has one leader replica and follower replicas. Producers send records to the leader; followers fetch records from the leader to maintain copies.
 
-Các thuật ngữ quan trọng:
+Key terms:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Leader | Replica đang nhận produce request và phục vụ đọc theo cơ chế Kafka |
-| Follower | Replica fetch dữ liệu từ leader |
-| LEO (Log End Offset) | Offset kế tiếp tại cuối log cục bộ của replica; LEO phản ánh log đã ghi tới đâu |
-| HW (High Watermark) | Ranh giới record đã được replicate đủ theo ISR và được xem là committed đối với consumer theo semantics thông thường |
-| ISR (In-Sync Replicas) | Tập replica được xem là đang đồng bộ với leader |
-| Under-replicated partition | Partition có số replica trong ISR nhỏ hơn replication factor |
-| Offline partition | Partition hiện không có leader khả dụng |
+| Leader | Replica receiving produce requests and serving reads per Kafka mechanics |
+| Follower | Replica fetching data from the leader |
+| LEO (Log End Offset) | Next offset at the end of a replica's local log; LEO shows how far the log has been written |
+| HW (High Watermark) | Boundary of records replicated sufficiently across the ISR and considered committed for consumers under standard semantics |
+| ISR (In-Sync Replicas) | Set of replicas considered synchronized with the leader |
+| Under-replicated partition | Partition where the number of replicas in the ISR is less than the replication factor |
+| Offline partition | Partition currently without an available leader |
 
-Ví dụ topic `orders.events` có replication factor 3:
+Example topic `orders.events` with replication factor 3:
 
 ```text
 Partition 0
@@ -53,42 +53,42 @@ Partition 0
   broker-3 LEO=1198
 ```
 
-Replica broker-3 đang thấp hơn leader 2 offset nhưng vẫn có thể còn trong ISR tùy thời điểm và ngưỡng lag. Nếu broker-3 bị loại khỏi ISR, ISR chỉ còn hai replica; partition trở thành under-replicated vì replication factor là ba.
+Replica `broker-3` is 2 offsets behind the leader yet may still remain in the ISR depending on timing and lag thresholds. If `broker-3` is removed from the ISR, the ISR drops to two replicas; the partition becomes under-replicated because the replication factor is three.
 
-### LEO không phải HW
+### LEO Is Not HW
 
-Leader có thể đã ghi record tới LEO 1200 trong khi HW vẫn ở 1198 vì follower chưa replicate đủ. Consumer không đọc vượt qua giới hạn commit tương ứng. Với `read_committed`, giới hạn còn chịu ảnh hưởng của Last Stable Offset (LSO) khi có transaction đang mở.
+The leader may have written records up to LEO 1200 while HW remains at 1198 because followers have not replicated enough yet. Consumers cannot read past the corresponding commit boundary. With `read_committed`, the readable boundary is also constrained by the Last Stable Offset (LSO) when open transactions exist.
 
-Không dùng LEO của leader làm bằng chứng mọi record đã được replicate an toàn. Cần theo dõi HW, ISR và cấu hình producer `acks`/`min.insync.replicas` cùng nhau.
+Do not use the leader's LEO as proof that all records are safely replicated. Observe HW, ISR, and producer `acks`/`min.insync.replicas` settings together.
 
-## 3. Đo follower lag
+## 3. Measuring Follower Lag
 
-Một cách hiểu đơn giản về lag theo offset là:
+A simple way to understand offset lag is:
 
 \[
 \text{FollowerLag} = \text{LeaderLEO} - \text{FollowerLEO}
 \]
 
-Giá trị này biểu diễn số offset follower còn thiếu so với leader tại thời điểm đo. Nó không trực tiếp cho biết số byte hoặc số giây bị trễ. Nếu tốc độ produce tăng nhanh, cùng 1.000 offset lag có thể tương đương vài giây ở tải cao hoặc hàng giờ ở tải thấp.
+This value represents how many offsets the follower trails behind the leader at measurement time. It does not directly tell you the byte count or time delay. If produce rate spikes, the same 1,000-offset lag could represent a few seconds under heavy load or hours under light load.
 
-Nên kết hợp:
+Combine:
 
-- Offset lag: follower còn thiếu bao nhiêu offset.
-- Thời gian kể từ lần fetch/catch-up gần nhất.
-- Tốc độ produce và replica fetch.
-- ISR membership và ISR shrink/expand rate.
-- Disk/network/request latency trên broker leader và follower.
+- Offset lag: how many offsets the follower is missing.
+- Time since last fetch/catch-up.
+- Produce rate and replica fetch rate.
+- ISR membership and ISR shrink/expand rates.
+- Disk/network/request latency on leader and follower brokers.
 
-Một follower có offset lag tăng liên tục cho thấy replication không theo kịp tốc độ ghi. Lag giảm dần cho thấy follower đang bắt kịp. Lag bằng 0 trong một lần scrape không đảm bảo replica sẽ tiếp tục khỏe nếu network hoặc disk sắp nghẽn.
+Continuously increasing follower offset lag shows replication is not keeping up with writes. Decreasing lag shows the follower is catching up. Zero lag in a single scrape does not guarantee replicas will stay healthy if disk or network saturation is imminent.
 
-## 4. ISR và ý nghĩa của `min.insync.replicas`
+## 4. ISR and the Meaning of `min.insync.replicas`
 
-ISR là tập replica Kafka đang xem là đủ đồng bộ để tham gia cam kết ghi. Follower bị chậm hoặc không fetch trong thời gian cho phép có thể bị loại khỏi ISR; khi bắt kịp, nó có thể được thêm lại.
+ISR is the set of replicas Kafka currently considers sufficiently in sync to participate in write commits. A slow follower or one that fails to fetch within the allowed window can be removed from the ISR; once caught up, it can be re-added.
 
-Hai cấu hình ảnh hưởng khả năng ghi:
+Two configurations affect writability:
 
 ```properties
-# Ví dụ topic có replication factor 3
+# Example topic with replication factor 3
 min.insync.replicas=2
 ```
 
@@ -98,68 +98,68 @@ Producer:
 acks=all
 ```
 
-Với `acks=all`, leader chỉ trả thành công khi record được replicate tới toàn bộ replica hiện nằm trong ISR theo semantics của Kafka. `min.insync.replicas=2` yêu cầu ISR có ít nhất hai replica để chấp nhận ghi. Nếu ISR giảm còn một, produce request với `acks=all` sẽ thất bại thay vì chấp nhận ghi với mức bảo vệ thấp hơn.
+With `acks=all`, the leader returns success only after the record is replicated to all replicas currently in the ISR per Kafka semantics. `min.insync.replicas=2` requires at least two replicas in the ISR to accept writes. If the ISR shrinks to one, produce requests with `acks=all` fail rather than accepting writes with lower protection.
 
-`min.insync.replicas` không bắt buộc ISR phải bằng replication factor. Với replication factor 3 và min ISR 2, ghi vẫn có thể thành công khi một follower tạm thời ngoài ISR. Đây là đánh đổi giữa availability và durability.
+`min.insync.replicas` does not require the ISR to equal the replication factor. With replication factor 3 and min ISR 2, writes can still succeed when one follower is temporarily out of the ISR. This is a trade-off between availability and durability.
 
-Không nhầm `acks=all` với việc chờ mọi replica đã cấu hình trong replication factor. Nó áp dụng với tập ISR hiện tại; min ISR đặt ngưỡng tối thiểu cho tập đó.
+Do not confuse `acks=all` with waiting for every replica configured in the replication factor. It applies to the current ISR; min ISR sets the minimum threshold for that set.
 
-## 5. Vì sao data replica bị lag?
+## 5. Why Do Data Replicas Lag?
 
-Nguyên nhân thường nằm ở đường produce/fetch, tài nguyên broker hoặc mạng:
+Causes usually reside in the produce/fetch path, broker resources, or network:
 
-| Nhóm nguyên nhân | Dấu hiệu | Hướng điều tra |
+| Cause Group | Signs | Investigation Direction |
 |---|---|---|
-| Network | Replica fetch rate giảm, request timeout, retransmit hoặc latency cao | Kiểm tra packet loss, bandwidth, NIC, routing và firewall |
-| Disk I/O | Log append/fetch chậm, disk await/queue tăng | Kiểm tra throughput, IOPS, disk latency, filesystem và dung lượng |
-| Broker CPU/GC | Request handler chậm, GC pause, CPU bão hòa | Kiểm tra JVM, heap, GC, CPU và request queue |
-| Produce burst | Bytes in tăng đột biến, follower lag tăng theo tải | So sánh produce rate với replica fetch rate; kiểm tra batching/compression |
-| Partition skew | Một số leader/follower có tải cao bất thường | Kiểm tra partition distribution, key skew và leader placement |
-| Broker down/restart | ISR shrink, replica offline, recovery fetch | Kiểm tra process, disk, broker logs và thời gian phục hồi |
-| Reassignment/throttling | Replication bị giới hạn trong lúc di chuyển replica | Kiểm tra reassignment plan và replication throttle |
-| Quá nhiều partition | Metadata/request overhead, disk file và thread overhead tăng | Kiểm tra partition count, controller/broker capacity và topic design |
+| Network | Replica fetch rate drops, request timeouts, retransmissions, or high latency | Check packet loss, bandwidth, NIC, routing, and firewall |
+| Disk I/O | Slow log append/fetch, rising disk await/queue | Check throughput, IOPS, disk latency, filesystem, and free space |
+| Broker CPU/GC | Slow request handlers, GC pauses, saturated CPU | Check JVM, heap, GC, CPU, and request queues |
+| Produce burst | Bytes in spike, follower lag grows with load | Compare produce rate with replica fetch rate; check batching/compression |
+| Partition skew | Certain leaders/followers carry abnormally high load | Check partition distribution, key skew, and leader placement |
+| Broker down/restart | ISR shrink, offline replicas, recovery fetches | Check process, disk, broker logs, and recovery duration |
+| Reassignment/throttling | Replication capped during replica moves | Check reassignment plan and replication throttle |
+| Too many partitions | Rising metadata/request overhead, open files, and thread overhead | Check partition count, controller/broker capacity, and topic design |
 
-Khi lag tăng, không vội tăng `replica.fetch.max.bytes` hoặc các batch limit. Trước hết xác định nút nghẽn là network, disk, CPU, broker request queue hay produce burst; thay đổi sai tham số có thể làm memory pressure tăng.
+When lag grows, do not immediately raise `replica.fetch.max.bytes` or batch limits. First identify whether the bottleneck is network, disk, CPU, broker request queues, or produce bursts; changing the wrong parameter can increase memory pressure.
 
-## 6. JMX metrics cho data replication
+## 6. JMX Metrics for Data Replication
 
-Các metric dưới đây thường được expose qua broker JMX. Tên object/label có thể khác nhẹ theo Kafka version và cách exporter chuẩn hóa metric; cần đối chiếu metric catalog của release đang chạy.
+The metrics below are typically exposed via broker JMX. Exact object/label names may differ slightly by Kafka version and exporter normalization; cross-check the metric catalog of the running release.
 
-| Metric | Mục đích | Cách đọc |
+| Metric | Purpose | How to Read |
 |---|---|---|
-| `kafka.server:type=ReplicaManager,name=UnderReplicatedPartitions` | Số partition under-replicated mà broker theo dõi | Giá trị lớn hơn 0 kéo dài cần điều tra |
-| `kafka.server:type=ReplicaManager,name=IsrShrinksPerSec` | Tốc độ ISR bị thu hẹp | Spike cho thấy replica liên tục rời ISR |
-| `kafka.server:type=ReplicaManager,name=IsrExpandsPerSec` | Tốc độ ISR mở rộng | Tăng sau sự cố cho thấy replica bắt kịp và quay lại ISR |
-| `kafka.server:type=ReplicaFetcherManager,name=MaxLag,clientId=Replica` | Lag lớn nhất của replica fetcher theo follower fetcher | Theo dõi xu hướng và broker nguồn |
-| `kafka.server:type=ReplicaFetcherManager,name=MinFetchRate,clientId=Replica` | Fetch rate thấp nhất trong các fetcher | Giá trị thấp kéo dài có thể chỉ ra follower không fetch được |
-| `kafka.server:type=BrokerTopicMetrics,name=BytesInPerSec` | Throughput ghi vào broker | Đặt cạnh replication fetch throughput để tìm mất cân bằng |
-| `kafka.server:type=BrokerTopicMetrics,name=BytesOutPerSec` | Throughput gửi ra broker | Giúp phát hiện áp lực network |
+| `kafka.server:type=ReplicaManager,name=UnderReplicatedPartitions` | Number of under-replicated partitions tracked by the broker | Sustained values greater than 0 require investigation |
+| `kafka.server:type=ReplicaManager,name=IsrShrinksPerSec` | Rate of ISR shrinking | Spikes indicate replicas repeatedly leaving ISR |
+| `kafka.server:type=ReplicaManager,name=IsrExpandsPerSec` | Rate of ISR expanding | Rise after an incident shows replicas catching up and rejoining ISR |
+| `kafka.server:type=ReplicaFetcherManager,name=MaxLag,clientId=Replica` | Maximum replica fetcher lag across follower fetchers | Watch trend and source broker |
+| `kafka.server:type=ReplicaFetcherManager,name=MinFetchRate,clientId=Replica` | Lowest fetch rate among fetchers | Sustained low values may indicate followers cannot fetch |
+| `kafka.server:type=BrokerTopicMetrics,name=BytesInPerSec` | Broker write throughput | Compare against replication fetch throughput to spot imbalance |
+| `kafka.server:type=BrokerTopicMetrics,name=BytesOutPerSec` | Broker egress throughput | Helps detect network pressure |
 
-`UnderReplicatedPartitions` là metric broker-level. Khi tổng hợp cluster, cần hiểu metric được report theo broker và tránh cộng trùng một partition nếu cách export/version làm nhiều broker báo cùng trạng thái. Có thể dùng max hoặc phép tổng hợp đã xác minh với dashboard/metric semantics cụ thể.
+`UnderReplicatedPartitions` is a broker-level metric. When aggregating cluster-wide, understand that it is reported per broker and avoid double-counting a partition if the export/version causes multiple brokers to report the same state. Use `max` or an aggregation verified against the specific dashboard/metric semantics.
 
-### ISR shrink/expand cần đọc theo xu hướng
+### ISR Shrink/Expand Must Be Read as a Trend
 
-Một lần ISR shrink trong lúc broker restart có kế hoạch không nhất thiết là sự cố. ISR shrink liên tục trên cùng partition hoặc nhiều partition thường cho thấy follower không theo kịp. ISR expand sau đó cho thấy replica đã bắt kịp, nhưng cần xác minh lag không tái diễn.
+A single ISR shrink during a planned broker restart is not necessarily an incident. Continuous ISR shrinks on the same partition or across many partitions usually show followers cannot keep up. Subsequent ISR expands show replicas caught up, but verify lag does not recur.
 
-## 7. Kiểm tra replica bằng Kafka CLI
+## 7. Checking Replicas with Kafka CLI
 
-Xem leader, replica và ISR của topic:
+View topic leaders, replicas, and ISR:
 
 ```bash
 kafka-topics.sh --bootstrap-server broker-1:9092 \
   --describe --topic orders.events
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Topic: orders.events  Partition: 0  Leader: 1  Replicas: 1,2,3  Isr: 1,2
 Topic: orders.events  Partition: 1  Leader: 2  Replicas: 2,3,1  Isr: 2,3,1
 ```
 
-Partition 0 có replication factor 3 nhưng ISR chỉ có broker 1 và 2, nên đang under-replicated. Partition 1 có đủ ba replica trong ISR.
+Partition 0 has replication factor 3, yet its ISR only contains brokers 1 and 2, so it is under-replicated. Partition 1 has all three replicas in the ISR.
 
-Kiểm tra replica log directory và offset lag:
+Check replica log directories and offset lag:
 
 ```bash
 kafka-log-dirs.sh --bootstrap-server broker-1:9092 \
@@ -167,88 +167,88 @@ kafka-log-dirs.sh --bootstrap-server broker-1:9092 \
   --topic-list orders.events
 ```
 
-Kết quả có thể cung cấp thông tin replica, log directory, size và offset lag tùy version. Lệnh này giúp xác định replica nằm trên broker/disk nào; nó không thay thế kiểm tra ISR và controller quorum.
+Output may provide replica, log directory, size, and offset lag information depending on version. This command helps locate which broker/disk holds a replica; it does not replace checking ISR and the controller quorum.
 
-Nếu đang chạy partition reassignment, kiểm tra tiến độ với file reassignment đã dùng:
+If a partition reassignment is running, check progress using the reassignment JSON file in use:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server broker-1:9092 \
   --verify --reassignment-json-file reassignment.json
 ```
 
-Chỉ dùng `--verify` với đúng file kế hoạch đang chạy. Không tạo reassignment mới để “sửa lag” trước khi hiểu nguyên nhân và trạng thái reassignment hiện tại.
+Use `--verify` only with the exact plan file currently executing. Do not start a new reassignment to "fix lag" before understanding the root cause and current reassignment state.
 
-## 8. KRaft controller quorum là gì?
+## 8. What Is the KRaft Controller Quorum?
 
-Trong KRaft, metadata cluster được lưu trong metadata log và replicate bằng Raft giữa các controller voter. Một controller giữ vai trò leader; các voter còn lại replicate log và tham gia bầu leader/commit metadata.
+In KRaft, cluster metadata is stored in the metadata log and replicated via Raft across controller voters. One controller serves as leader; the remaining voters replicate the log and participate in leader elections and metadata commits.
 
-Metadata log chứa thông tin như:
+The metadata log holds information such as:
 
-- Broker đăng ký, broker fencing và trạng thái broker.
-- Topic, partition và replica assignment.
-- Thay đổi cấu hình topic/broker được quản lý qua metadata.
-- ACL và principal/security metadata do cluster quản lý.
-- Thay đổi liên quan controller quorum và cluster metadata.
+- Broker registrations, broker fencing, and broker states.
+- Topics, partitions, and replica assignments.
+- Metadata-managed topic/broker configuration changes.
+- Cluster-managed ACLs and principal/security metadata.
+- Controller quorum and cluster metadata changes.
 
-Controller quorum cần majority của voter để tiếp tục commit metadata. Với N voter, majority là:
+The controller quorum requires a majority of voters to continue committing metadata. With N voters, majority is:
 
 \[
 \text{Majority} = \left\lfloor\frac{N}{2}\right\rfloor + 1
 \]
 
-| Số controller voter | Majority cần có | Số voter có thể mất mà vẫn còn majority |
+| Controller Voters | Required Majority | Voters That Can Be Lost While Keeping Majority |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Observer không bỏ phiếu và không được tính vào majority. Không cộng observer vào số voter để tính khả năng chịu lỗi.
+Observers do not vote and do not count toward majority. Never add observers to voter counts when calculating fault tolerance.
 
-## 9. Controller quorum lag khác data replica lag
+## 9. Controller Quorum Lag vs. Data Replica Lag
 
-Data replica lag đo khoảng cách log của một topic-partition giữa leader và follower. Controller quorum lag đo khoảng cách metadata log giữa controller voter và leader của quorum.
+Data replica lag measures the log distance of a topic-partition between leader and follower. Controller quorum lag measures the metadata log distance between a controller voter and the quorum leader.
 
-| Đặc điểm | Data replication | Controller quorum replication |
+| Aspect | Data Replication | Controller Quorum Replication |
 |---|---|---|
-| Log | Log của topic-partition | KRaft metadata log |
+| Log | Topic-partition log | KRaft metadata log |
 | Leader | Partition leader | Controller quorum leader |
-| Follower | Partition replica follower | Controller voter follower/observer |
-| Commit boundary | Partition HW/LSO theo semantics | Metadata quorum high watermark |
-| Số lượng | Nhiều partition độc lập | Một metadata quorum cho cluster |
-| Công cụ chính | `kafka-topics --describe`, ReplicaManager metrics | `kafka-metadata-quorum describe`, Raft metrics |
-| Tác động khi lag | Giảm durability/availability của partition, tăng produce/fetch latency | Chậm hoặc mất khả năng commit thay đổi metadata; election có thể bị ảnh hưởng |
+| Follower | Partition follower replica | Controller voter follower/observer |
+| Commit boundary | Partition HW/LSO per semantics | Metadata quorum high watermark |
+| Count | Many independent partitions | One metadata quorum per cluster |
+| Primary tools | `kafka-topics --describe`, ReplicaManager metrics | `kafka-metadata-quorum describe`, Raft metrics |
+| Impact when lagging | Reduced partition durability/availability, higher produce/fetch latency | Delayed or halted metadata commits; elections may be affected |
 
-Một topic có thể under-replicated trong khi metadata quorum vẫn khỏe. Ngược lại, mọi partition data có thể đủ ISR nhưng controller quorum đang mất majority, khiến thay đổi metadata không thể commit.
+A topic can be under-replicated while the metadata quorum is healthy. Conversely, all data partitions may have full ISRs while the controller quorum has lost majority, preventing metadata changes from committing.
 
-## 10. High watermark và lag của metadata quorum
+## 10. Metadata Quorum High Watermark and Lag
 
-Mỗi controller voter có log end offset cục bộ. Controller leader replicate metadata records tới follower; metadata high watermark là ranh giới đã được quorum xác nhận commit.
+Each controller voter maintains a local log end offset. The controller leader replicates metadata records to followers; the metadata high watermark is the boundary confirmed committed by the quorum.
 
-Các trường thường thấy trong lệnh `describe --status`:
+Common fields in `describe --status`:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `LeaderId` | Node ID của controller leader hiện tại |
-| `LeaderEpoch` | Epoch của leader, thay đổi qua các lần bầu leader |
-| `HighWatermark` | Offset metadata log đã commit trong quorum |
-| `MaxFollowerLag` | Lag lớn nhất giữa follower và leader theo offset |
-| `MaxFollowerLagTimeMs` | Thời gian follower lag lớn nhất theo phép đo của quorum |
-| `CurrentVoters` | Danh sách controller voter hiện tại |
-| `CurrentObservers` | Danh sách observer hiện tại |
+| `LeaderId` | Node ID of the current controller leader |
+| `LeaderEpoch` | Leader epoch, incremented across leader elections |
+| `HighWatermark` | Committed metadata log offset in the quorum |
+| `MaxFollowerLag` | Largest offset lag between followers and the leader |
+| `MaxFollowerLagTimeMs` | Largest follower lag time as measured by the quorum |
+| `CurrentVoters` | List of current controller voters |
+| `CurrentObservers` | List of current observers |
 
-`HighWatermark` của metadata log không phải high watermark của topic `orders.events`. Nó phản ánh metadata records đã được commit trong quorum.
+The metadata log `HighWatermark` is not the high watermark of topic `orders.events`. It reflects metadata records committed within the quorum.
 
-Nếu follower lag tăng nhưng leader vẫn có majority và commit được metadata, cluster có thể vẫn hoạt động nhưng khả năng chịu thêm lỗi giảm. Nếu mất majority, controller không thể commit metadata mới; các thao tác quản trị như tạo topic, thay partition assignment hoặc cập nhật ACL có thể thất bại/chờ.
+If follower lag grows while the leader still holds majority and commits metadata, the cluster may continue operating, though additional fault-tolerance headroom decreases. If majority is lost, the controller cannot commit new metadata; administrative actions such as creating topics, altering partition assignments, or updating ACLs may fail or hang.
 
-## 11. Kiểm tra quorum bằng `kafka-metadata-quorum.sh`
+## 11. Inspecting Quorum with `kafka-metadata-quorum.sh`
 
-Xem trạng thái quorum:
+View quorum status:
 
 ```bash
 kafka-metadata-quorum.sh --bootstrap-server broker-1:9092 describe --status
 ```
 
-Ví dụ kết quả minh họa:
+Illustrative output:
 
 ```text
 ClusterId:              MkU3OEVBNTcwNTJENDM2Qk
@@ -261,121 +261,121 @@ CurrentVoters:          [100, 101, 102]
 CurrentObservers:       []
 ```
 
-Xem replication status của từng voter:
+View replication status per voter:
 
 ```bash
 kafka-metadata-quorum.sh --bootstrap-server broker-1:9092 describe --replication
 ```
 
-Lệnh replication cung cấp log end offset, lag, thời điểm fetch gần nhất và thời điểm voter bắt kịp gần nhất theo phiên bản. Nó giúp xác định node nào đang tụt lại phía sau leader.
+The replication command reports log end offset, lag, last fetch timestamp, and last caught-up timestamp depending on version. It helps identify which node is falling behind the leader.
 
-Nếu cluster listener yêu cầu TLS/SASL, truyền client properties qua tùy chọn `--command-config` được hỗ trợ bởi script/version đang chạy. Dùng endpoint broker có thể truy cập được và xác minh node ID trong output với inventory cluster.
+If cluster listeners require TLS/SASL, pass client properties via the `--command-config` option supported by your script/version. Use a reachable broker endpoint and cross-check node IDs in the output against cluster inventory.
 
-### Đọc output theo thứ tự
+### Reading Output in Order
 
-1. `LeaderId` có hợp lệ và ổn định không?
-2. `CurrentVoters` có đủ số voter dự kiến không?
-3. Có majority voter đang hoạt động không?
-4. `HighWatermark` có tiếp tục tiến lên khi có metadata change không?
-5. `MaxFollowerLag` và `MaxFollowerLagTimeMs` có tăng liên tục không?
-6. Trong `describe --replication`, voter nào có fetch timestamp cũ hoặc log end offset đứng yên?
+1. Is `LeaderId` valid and stable?
+2. Does `CurrentVoters` match the expected number of voters?
+3. Is a majority of voters active?
+4. Does `HighWatermark` keep advancing when metadata changes occur?
+5. Are `MaxFollowerLag` and `MaxFollowerLagTimeMs` climbing continuously?
+6. In `describe --replication`, which voter shows a stale fetch timestamp or stalled log end offset?
 
-Một lần lag bằng 0 không đủ chứng minh quorum ổn định. Theo dõi nhiều lần scrape và trong lúc có metadata change để thấy xu hướng.
+A single zero-lag reading does not prove quorum stability. Observe across multiple scrapes and during metadata changes to spot trends.
 
-## 12. Controller voter và observer
+## 12. Controller Voters and Observers
 
-Voter tham gia bầu leader và majority commit. Observer nhận metadata log nhưng không bỏ phiếu. Observer có thể hữu ích trong một số mô hình mở rộng/di chuyển, nhưng không tăng majority và không thay thế voter bị lỗi.
+Voters participate in leader elections and majority commits. Observers receive the metadata log without voting. Observers can be helpful in certain scaling or migration topologies, but they do not increase majority and cannot substitute for failed voters.
 
-Trong cluster ba voter:
+In a three-voter cluster:
 
-- Một voter down: còn hai voter, vẫn có majority.
-- Hai voter down: chỉ còn một voter, mất majority; metadata commit bị dừng.
-- Thêm hai observer không khôi phục majority nếu hai voter đã down.
+- One voter down: two voters remain, majority holds.
+- Two voters down: only one voter remains, majority is lost; metadata commits halt.
+- Adding two observers does not restore majority if two voters are down.
 
-Không thay đổi membership quorum bằng cách tự sửa danh sách voter hoặc xóa thư mục metadata của controller. Dùng quy trình quản lý quorum được hỗ trợ bởi Kafka version, đảm bảo majority hiện tại và xác minh trạng thái sau từng bước.
+Do not alter quorum membership by manually editing voter lists or deleting controller metadata directories. Follow the quorum management procedure supported by your Kafka version, ensure current majority exists, and verify state after each step.
 
-## 13. Controller election và các dấu hiệu bất ổn
+## 13. Controller Elections and Signs of Instability
 
-Controller leader có thể thay đổi khi leader hiện tại dừng, mất kết nối hoặc bị quorum xem là không còn khả dụng. Một election đơn lẻ trong lúc bảo trì có kế hoạch không nhất thiết là sự cố; election lặp lại liên tục có thể chỉ ra:
+The controller leader can change when the current leader stops, disconnects, or is deemed unavailable by the quorum. A single election during planned maintenance is not necessarily an incident; repeated elections can indicate:
 
-- Network partition hoặc packet loss giữa controller nodes.
-- Controller JVM pause/GC hoặc CPU bão hòa.
-- Disk metadata log chậm hoặc đầy.
-- Heartbeat/replication timeout không phù hợp với độ trễ thực tế.
-- Một voter liên tục restart hoặc bị fencing.
-- Clock skew hoặc hạ tầng mạng không ổn định.
+- Network partitions or packet loss between controller nodes.
+- Controller JVM pauses/GC or CPU saturation.
+- Slow or full metadata log disk.
+- Heartbeat/replication timeouts mismatched to actual network latency.
+- A voter repeatedly restarting or being fenced.
+- Clock skew or unstable network infrastructure.
 
-Các chỉ số nên theo dõi gồm election latency, commit latency, số lần leader change, current leader/epoch, voter count, follower lag và controller request latency.
+Indicators to track include election latency, commit latency, leader change count, current leader/epoch, voter count, follower lag, and controller request latency.
 
-Nếu leader election xảy ra thường xuyên, đừng chỉ tăng timeout. Trước tiên kiểm tra network, disk, CPU, GC và controller logs để xác định nguyên nhân.
+If leader elections occur frequently, do not merely raise timeouts. First inspect network, disk, CPU, GC, and controller logs to find the root cause.
 
-## 14. JMX metrics cho KRaft quorum
+## 14. JMX Metrics for KRaft Quorum
 
-Kafka expose các metric Raft qua JMX domain/nhóm `raft-metrics` (tên object/metric format phụ thuộc version và exporter). Các metric thường gặp:
+Kafka exposes Raft metrics under the `raft-metrics` JMX domain/group (exact object/metric format depends on version and exporter). Common metrics:
 
-| Metric | Ý nghĩa | Dấu hiệu cần chú ý |
+| Metric | Meaning | Signs to Watch |
 |---|---|---|
-| `current-leader` | Node ID leader hiện tại | `-1`/không có leader hoặc thay đổi liên tục |
-| `current-epoch` | Epoch Raft hiện tại | Tăng khi có bầu leader mới; tăng liên tục là dấu hiệu churn |
-| `high-watermark` | Metadata log commit offset | Đứng yên khi có metadata writes cần kiểm tra |
-| `log-end-offset` | Log end offset cục bộ của node | Chênh với leader cho biết follower lag |
-| `commit-latency-avg` | Độ trễ commit trung bình | Tăng kéo dài cho thấy quorum/disk/network chậm |
-| `commit-latency-max` | Độ trễ commit lớn nhất | Spike lớn có thể làm admin operation chậm |
-| `election-latency-avg` | Độ trễ bầu leader trung bình | Tăng hoặc có election lặp lại cần điều tra |
-| `election-latency-max` | Độ trễ bầu leader lớn nhất | Spike có thể kéo dài thời gian không có leader |
-| `number-of-voters` | Số voter mà node nhận biết | So sánh với quorum membership dự kiến |
-| `number-of-observers` | Số observer mà node nhận biết | Không cộng vào majority |
+| `current-leader` | Current leader node ID | `-1`/no leader or changing continuously |
+| `current-epoch` | Current Raft epoch | Increments on new leader elections; continuous increases indicate churn |
+| `high-watermark` | Metadata log commit offset | Stalling during metadata writes requires investigation |
+| `log-end-offset` | Node's local log end offset | Divergence from leader indicates follower lag |
+| `commit-latency-avg` | Average commit latency | Sustained increase indicates slow quorum/disk/network |
+| `commit-latency-max` | Max commit latency | Large spikes can slow admin operations |
+| `election-latency-avg` | Average leader election latency | Increases or repeated elections require investigation |
+| `election-latency-max` | Max leader election latency | Spikes can prolong leaderless periods |
+| `number-of-voters` | Voter count observed by the node | Compare against expected quorum membership |
+| `number-of-observers` | Observer count observed by the node | Do not add into majority |
 
-Tên metric có thể dùng camelCase, kebab-case hoặc JMX attribute khác khi qua exporter. Một số metric chỉ có ở version mới. Dùng JMX MBean thực tế của Kafka release và dashboard đã kiểm thử thay vì copy nguyên tên từ cluster khác.
+Metric names may appear in camelCase, kebab-case, or different JMX attributes through exporters. Some metrics exist only in newer versions. Use actual JMX MBeans from your Kafka release and tested dashboards instead of copying names verbatim from another cluster.
 
-### Controller metrics bổ sung
+### Additional Controller Metrics
 
-Có thể quan sát các metric controller như `ActiveControllerCount`, `FencedBrokerCount`, `TimedOutBrokerHeartbeatCount`, `MetadataErrorCount`, `GlobalTopicCount` và `GlobalPartitionCount` nếu version hỗ trợ. `ActiveControllerCount` cần được diễn giải theo broker/node: trong cluster khỏe chỉ nên có một active controller leader. Scrape thiếu node có thể làm phép tổng hợp sai, vì vậy phải kiểm tra coverage trước khi alert.
+You can also monitor controller metrics such as `ActiveControllerCount`, `FencedBrokerCount`, `TimedOutBrokerHeartbeatCount`, `MetadataErrorCount`, `GlobalTopicCount`, and `GlobalPartitionCount` if supported by your version. `ActiveControllerCount` must be interpreted per broker/node: in a healthy cluster there should be one active controller leader. Missing node scrapes can skew aggregations, so verify coverage before alerting.
 
-## 15. Broker đã áp dụng metadata mới chưa?
+## 15. Have Brokers Applied the New Metadata?
 
-Controller quorum commit metadata không đồng nghĩa mọi broker đã áp dụng metadata đó ngay lập tức. Broker nhận metadata delta/snapshot và cập nhật metadata image cục bộ. Nếu một broker xử lý metadata chậm, broker có thể phản ứng chậm với topic mới, partition mới, ACL hoặc thay đổi cấu hình dù quorum đã commit thành công.
+A controller quorum committing metadata does not mean every broker has applied that metadata immediately. Brokers receive metadata deltas/snapshots and update their local metadata image. If a broker processes metadata slowly, it may respond slowly to new topics, new partitions, ACLs, or configuration changes even after the quorum has committed successfully.
 
-Ví dụ:
+For example:
 
-1. Admin tạo topic `orders.archive`.
-2. Controller quorum commit metadata record.
-3. Broker A nhận và áp dụng metadata mới.
-4. Broker B đang GC pause hoặc tải cao, áp dụng metadata chậm.
-5. Request tới broker B có thể thấy metadata cũ trong một khoảng thời gian hoặc bị trì hoãn.
+1. Admin creates topic `orders.archive`.
+2. Controller quorum commits the metadata record.
+3. Broker A receives and applies the new metadata.
+4. Broker B experiences a GC pause or heavy load and applies metadata slowly.
+5. Requests hitting Broker B may see stale metadata briefly or experience delays.
 
-Đây là **metadata apply lag**, khác với controller voter replication lag.
+This is **metadata apply lag**, distinct from controller voter replication lag.
 
-### Theo dõi metadata loader
+### Monitoring the Metadata Loader
 
-Tùy Kafka version, broker expose metric liên quan MetadataLoader/metadata image như:
+Depending on Kafka version, brokers expose metrics related to MetadataLoader/metadata image such as:
 
 - Last applied metadata record offset/timestamp.
 - Metadata load/apply latency.
 - Metadata load error count.
-- Metadata image age hoặc thời gian kể từ lần áp dụng gần nhất.
+- Metadata image age or time since last application.
 
-Tên JMX MBean cụ thể thay đổi giữa release. Khi triển khai dashboard, xác minh metric trên broker thực tế và so sánh last applied offset/timestamp với metadata quorum high watermark/commit progress. Nếu broker liên tục tụt sau trong khi controller quorum đã commit, kiểm tra broker log, GC, CPU, network và metadata load errors.
+Specific JMX MBean names vary across releases. When building dashboards, verify metrics on live brokers and compare last applied offset/timestamp against metadata quorum high watermark/commit progress. If a broker continually lags behind while the controller quorum commits normally, inspect broker logs, GC, CPU, network, and metadata load errors.
 
-Không truy cập hoặc chỉnh sửa trực tiếp metadata image nội bộ để “đẩy” broker bắt kịp. Dùng broker restart/recovery theo runbook chính thức nếu đã xác định metadata loader bị kẹt và hiểu ảnh hưởng tới partition leadership.
+Do not directly access or modify internal metadata images to "push" a broker to catch up. Use official broker restart/recovery runbooks once you confirm the metadata loader is stuck and understand the impact on partition leadership.
 
-## 16. Metadata log và snapshot
+## 16. Metadata Log and Snapshots
 
-KRaft lưu metadata trong metadata log; controller tạo snapshot để rút ngắn thời gian khôi phục thay vì phải replay toàn bộ log từ đầu. Snapshot là điểm khôi phục metadata, không phải bản backup thay thế cho quorum hoặc quy trình backup cluster.
+KRaft stores metadata in the metadata log; controllers generate snapshots to shorten recovery time instead of replaying the entire log from the beginning. Snapshots are metadata recovery checkpoints, not a backup substitute for a quorum or cluster backup strategy.
 
-Các nguyên tắc:
+Principles:
 
-- Giữ controller storage bền vững và đủ dung lượng.
-- Theo dõi disk usage, log segment/snapshot activity và startup/recovery time.
-- Không xóa thư mục metadata hoặc file snapshot để xử lý lỗi thông thường.
-- Không dùng `kafka-storage.sh format` trên controller đang có metadata nếu không có quy trình recovery/cluster bootstrap được phê duyệt.
-- Khi thay controller, tuân thủ quy trình membership và metadata directory ID của version đang chạy.
+- Keep controller storage durable with ample capacity.
+- Monitor disk usage, log segment/snapshot activity, and startup/recovery times.
+- Never delete metadata directories or snapshot files to resolve routine errors.
+- Never run `kafka-storage.sh format` on a controller holding existing metadata without an approved recovery/cluster bootstrap procedure.
+- When replacing a controller, follow the membership and metadata directory ID procedure of the running version.
 
-Metadata log là dữ liệu điều khiển của cluster. Mất metadata có thể làm cluster không khôi phục được trạng thái broker/topic/partition/ACL chính xác. Bảo vệ storage và quy trình vận hành controller quan trọng tương đương bảo vệ dữ liệu topic.
+The metadata log is the cluster's control-plane data. Losing metadata can prevent the cluster from restoring accurate broker/topic/partition/ACL state. Protecting controller storage and operational procedures is as critical as protecting topic data.
 
-## 17. Quan sát metadata change và Admin API
+## 17. Observing Metadata Changes and the Admin API
 
-Các thao tác như create topic, tăng partition, alter configs, thay ACL hoặc thay đổi broker registration tạo metadata change. Có thể dùng AdminClient để kiểm tra trạng thái tài nguyên sau thao tác:
+Operations such as creating topics, increasing partitions, altering configs, changing ACLs, or changing broker registrations produce metadata changes. You can use `AdminClient` to verify resource state afterward:
 
 ```java
 try (Admin admin = Admin.create(adminProperties)) {
@@ -393,176 +393,176 @@ try (Admin admin = Admin.create(adminProperties)) {
 }
 ```
 
-Admin API xác minh broker đang trả metadata cho client. Nó không thay thế `kafka-metadata-quorum describe`, vì Admin API không cung cấp đầy đủ voter replication lag/high watermark của metadata log.
+The Admin API confirms brokers are serving metadata to clients. It does not replace `kafka-metadata-quorum describe`, because the Admin API does not expose full voter replication lag/high watermark of the metadata log.
 
-Khi một Admin API timeout, không vội gửi lặp lại thao tác không idempotent hoặc thao tác có tác động rộng. Kiểm tra resource đã được tạo/thay đổi chưa, kiểm tra quorum health và sau đó mới quyết định retry.
+When an Admin API call times out, do not immediately retry non-idempotent or wide-impact operations. Check whether the resource was already created/changed, verify quorum health, and then decide whether to retry.
 
-## 18. Kết hợp dashboard data-plane và control-plane
+## 18. Combining Data-Plane and Control-Plane Dashboards
 
-Một dashboard hữu ích nên có ba nhóm panel:
+A useful dashboard should include three panel groups:
 
-### Data-plane panel
+### Data-Plane Panels
 
-- Under-replicated partitions theo broker và cluster.
+- Under-replicated partitions by broker and cluster.
 - Offline partitions.
 - ISR shrink/expand rate.
 - Replica fetcher max lag/fetch rate.
 - Bytes in/out, produce/fetch request latency.
-- Disk latency, disk utilization và network throughput.
+- Disk latency, disk utilization, and network throughput.
 
-### Controller quorum panel
+### Controller Quorum Panels
 
-- Current leader và leader epoch.
-- Current voters/observers và số voter reachable.
-- Metadata high watermark và log end offset theo voter.
+- Current leader and leader epoch.
+- Current voters/observers and reachable voter count.
+- Metadata high watermark and log end offset per voter.
 - Max follower lag/lag time.
-- Commit latency và election latency.
-- Controller CPU, heap/GC, disk và network.
+- Commit latency and election latency.
+- Controller CPU, heap/GC, disk, and network.
 
-### Broker metadata panel
+### Broker Metadata Panels
 
-- Last applied metadata offset/timestamp trên từng broker.
-- Metadata load/apply latency và error count.
+- Last applied metadata offset/timestamp on each broker.
+- Metadata load/apply latency and error count.
 - Broker registration/fencing state.
-- Admin API latency/failure cho create topic, alter config và ACL.
-- Broker logs có metadata load error hoặc stale metadata warning.
+- Admin API latency/failures for topic creation, config changes, and ACLs.
+- Broker logs showing metadata load errors or stale metadata warnings.
 
-Tách dashboard theo cluster, broker/node ID, topic và partition. Không tạo label có cardinality quá cao như offset, record key hoặc request ID. Với metric partition-level, có thể dùng dashboard drill-down thay vì đưa toàn bộ partition vào một biểu đồ tổng hợp.
+Break dashboards down by cluster, broker/node ID, topic, and partition. Avoid high-cardinality labels like offset, record key, or request ID. For partition-level metrics, use drill-down dashboards rather than putting every partition onto a single aggregate chart.
 
-## 19. Thiết kế alert có ý nghĩa
+## 19. Designing Meaningful Alerts
 
-Alert nên dựa trên tác động và thời gian kéo dài, không chỉ một giá trị đơn lẻ.
+Alerts should be based on impact and persistence, not isolated samples.
 
-| Alert | Điều kiện tham khảo | Mức độ |
+| Alert | Reference Condition | Severity |
 |---|---|---|
-| Offline partition | `OfflinePartitionsCount > 0` kéo dài hoặc xuất hiện bất ngờ | Critical |
-| Under-replicated partition | `UnderReplicatedPartitions > 0` liên tục qua nhiều chu kỳ scrape | Warning/Critical theo số lượng và thời gian |
-| ISR shrink burst | ISR shrink rate tăng đột biến trên nhiều partition | Warning |
-| ISR dưới min ISR | Partition có ISR thấp hơn `min.insync.replicas` và produce bị lỗi | Critical cho workload ghi quan trọng |
-| Controller leader missing | Không có leader quorum | Critical |
-| Quorum mất majority | Voter reachable nhỏ hơn majority | Critical |
-| Controller follower lag | Lag/lag time tăng liên tục và follower không bắt kịp | Warning; Critical nếu giảm dự phòng majority |
-| Election churn | Leader epoch/election rate tăng bất thường | Warning/Critical tùy thời gian mất leader |
-| Metadata commit latency | Commit latency vượt SLO trong nhiều phút | Warning |
-| Broker metadata apply lag | Last applied offset/timestamp tụt xa commit progress | Warning/Critical nếu broker phục vụ request sai/chậm |
-| Metadata load errors | Error count tăng hoặc broker không áp dụng metadata mới | Critical khi ảnh hưởng broker |
+| Offline partition | `OfflinePartitionsCount > 0` sustained or unexpected | Critical |
+| Under-replicated partition | `UnderReplicatedPartitions > 0` continuously across multiple scrape cycles | Warning/Critical depending on count and duration |
+| ISR shrink burst | ISR shrink rate spikes across multiple partitions | Warning |
+| ISR below min ISR | Partition ISR below `min.insync.replicas` and produces fail | Critical for important write workloads |
+| Controller leader missing | No quorum leader | Critical |
+| Quorum lost majority | Reachable voters below majority | Critical |
+| Controller follower lag | Lag/lag time climbs continuously and follower fails to catch up | Warning; Critical if threatening majority margin |
+| Election churn | Leader epoch/election rate rises abnormally | Warning/Critical depending on leaderless duration |
+| Metadata commit latency | Commit latency breaches SLO for several minutes | Warning |
+| Broker metadata apply lag | Last applied offset/timestamp trails far behind commit progress | Warning/Critical if broker serves stale/slow requests |
+| Metadata load errors | Error count rises or broker fails to apply new metadata | Critical when affecting broker |
 
-Các ngưỡng cụ thể cần lấy từ baseline của cluster. Ví dụ, under-replicated partition trong vài giây khi rolling restart có thể chấp nhận được; kéo dài nhiều phút ngoài maintenance window cần cảnh báo. Với controller quorum, mất majority cần alert ngay vì metadata writes sẽ bị ảnh hưởng.
+Specific thresholds should come from cluster baselines. For instance, under-replicated partitions for a few seconds during a rolling restart may be acceptable; lasting several minutes outside a maintenance window warrants an alert. For the controller quorum, losing majority requires immediate alerting because metadata writes are impacted.
 
-### Tránh alert giả
+### Avoiding False Alerts
 
-- Gắn maintenance window khi rolling restart hoặc reassignment có kế hoạch.
-- Kiểm tra coverage của JMX exporter trước khi coi metric thiếu là 0.
-- Dùng `for` duration cho lag transient nhưng không trì hoãn alert mất quorum.
-- Alert theo số lượng và tỷ lệ partition bị ảnh hưởng, không chỉ một cluster-wide sum.
-- Tách alert data-plane và control-plane để đúng đội xử lý.
+- Attach maintenance windows during planned rolling restarts or reassignments.
+- Check JMX exporter coverage before treating missing metrics as 0.
+- Use `for` durations for transient lag, but never delay quorum-loss alerts.
+- Alert on affected partition count and percentage, not solely a cluster-wide sum.
+- Separate data-plane and control-plane alerts so the right team responds.
 
-## 20. Runbook: data replica lag tăng
+## 20. Runbook: Rising Data Replica Lag
 
-Khi `UnderReplicatedPartitions` hoặc follower lag tăng:
+When `UnderReplicatedPartitions` or follower lag rises:
 
-1. Xác định topic/partition/leader/follower bị ảnh hưởng bằng `kafka-topics --describe`.
-2. Xem ISR shrink/expand và replica fetcher lag trên broker liên quan.
-3. Kiểm tra broker follower có sống, disk còn đủ dung lượng và log directory có lỗi không.
-4. So sánh produce bytes/sec với follower fetch throughput.
-5. Kiểm tra network giữa leader và follower, packet loss và request latency.
-6. Kiểm tra disk I/O, CPU, GC và request handler queue trên cả hai broker.
-7. Nếu có reassignment, kiểm tra throttle và tiến độ bằng `--verify`.
-8. Xác định ISR còn đáp ứng `min.insync.replicas` không; theo dõi produce errors.
-9. Khắc phục nút nghẽn rồi quan sát ISR expand và lag giảm.
-10. Chỉ thay đổi replication throttle/partition assignment sau khi có kế hoạch và đo tác động.
+1. Identify affected topics/partitions/leaders/followers via `kafka-topics --describe`.
+2. Inspect ISR shrink/expand and replica fetcher lag on the relevant brokers.
+3. Check whether the follower broker is alive, disk has free space, and log directories have no errors.
+4. Compare produce bytes/sec with follower fetch throughput.
+5. Check network between leader and follower, packet loss, and request latency.
+6. Check disk I/O, CPU, GC, and request handler queues on both brokers.
+7. If a reassignment is running, check throttles and progress with `--verify`.
+8. Determine whether ISR still meets `min.insync.replicas`; watch produce errors.
+9. Fix the bottleneck, then observe ISR expanding and lag dropping.
+10. Change replication throttles or partition assignments only with a plan and impact measurement.
 
-Không xóa replica log hoặc giảm replication factor chỉ để làm metric under-replicated biến mất. Cần giữ bản sao dữ liệu theo durability requirement.
+Never delete replica logs or lower replication factor merely to make under-replicated metrics vanish. Preserve data copies per durability requirements.
 
-## 21. Runbook: controller quorum lag hoặc mất majority
+## 21. Runbook: Controller Quorum Lag or Majority Loss
 
-Khi `describe --status` cho thấy follower lag tăng, leader thay đổi liên tục hoặc không có majority:
+When `describe --status` shows rising follower lag, frequent leader changes, or loss of majority:
 
-1. Chạy `kafka-metadata-quorum.sh describe --status` từ broker/controller có thể truy cập.
-2. Chạy `describe --replication` để xác định voter nào đang lag, không fetch hoặc unreachable.
-3. So sánh `CurrentVoters` với quorum membership dự kiến; không tính observer vào majority.
-4. Kiểm tra controller process, node ID, metadata directory, disk space và controller logs.
-5. Kiểm tra network latency/packet loss giữa tất cả controller voter.
-6. Kiểm tra CPU, JVM GC pause, disk fsync latency và clock synchronization.
-7. Nếu còn majority, ưu tiên khôi phục voter follower bị lỗi từng node và xác minh nó bắt kịp.
-8. Nếu mất majority, dừng thay đổi cấu hình hoặc format storage; thu thập trạng thái và làm theo quy trình disaster recovery chính thức cho đúng Kafka version.
-9. Sau khi quorum ổn định, xác minh leader/epoch/high watermark và thử một metadata operation an toàn trong môi trường/quy trình cho phép.
-10. Kiểm tra broker metadata apply lag để bảo đảm broker đã nhận metadata mới.
+1. Run `kafka-metadata-quorum.sh describe --status` from a reachable broker/controller.
+2. Run `describe --replication` to identify which voter is lagging, not fetching, or unreachable.
+3. Compare `CurrentVoters` against expected quorum membership; do not count observers toward majority.
+4. Check controller processes, node IDs, metadata directories, disk space, and controller logs.
+5. Check network latency/packet loss among all controller voters.
+6. Check CPU, JVM GC pauses, disk fsync latency, and clock synchronization.
+7. If majority holds, prioritize recovering failed follower voters one node at a time and verify catch-up.
+8. If majority is lost, halt config changes or storage formatting; gather state and follow official disaster recovery procedures for your exact Kafka version.
+9. Once quorum stabilizes, verify leader/epoch/high watermark and test a safe metadata operation within permitted procedures/environments.
+10. Check broker metadata apply lag to ensure brokers have received new metadata.
 
-**Không restart đồng thời toàn bộ controller.** Không xóa `__cluster_metadata` hoặc metadata directory, không format lại controller storage và không tự thêm/bớt voter bằng cách chỉnh file cấu hình tùy tiện khi quorum đang gặp sự cố. Những hành động này có thể làm mất khả năng phục hồi metadata.
+**Never restart all controllers simultaneously.** Do not delete `__cluster_metadata` or metadata directories, do not reformat controller storage, and do not arbitrarily add/remove voters by editing config files during a quorum incident. Such actions can destroy metadata recoverability.
 
-## 22. Runbook: quorum khỏe nhưng broker metadata stale
+## 22. Runbook: Healthy Quorum but Stale Broker Metadata
 
-Nếu controller quorum có majority, high watermark tiến bình thường nhưng một broker không thấy topic/ACL/config mới:
+If the controller quorum has majority and high watermark advances normally, yet a broker does not see a new topic/ACL/config:
 
-1. So sánh metadata apply offset/timestamp giữa broker đó và quorum commit progress.
-2. Kiểm tra broker log về metadata loader, metadata image update hoặc load error.
-3. Kiểm tra CPU, GC pause, disk và network của broker.
-4. Xác minh broker registration/fencing state và kết nối tới controller.
-5. Kiểm tra Admin API request có được route tới broker stale hay không.
-6. Khắc phục nguyên nhân và theo dõi metadata apply progress bắt kịp.
-7. Nếu cần restart broker, thực hiện theo rolling procedure và xác minh partition leadership/ISR trước-sau.
+1. Compare metadata apply offset/timestamp between that broker and quorum commit progress.
+2. Check broker logs for metadata loader, metadata image update, or load errors.
+3. Check the broker's CPU, GC pauses, disk, and network.
+4. Verify broker registration/fencing state and connectivity to the controller.
+5. Check whether Admin API requests are being routed to the stale broker.
+6. Fix the root cause and watch metadata apply progress catch up.
+7. If a broker restart is needed, execute a rolling procedure and verify partition leadership/ISR before and after.
 
-Đừng thay đổi controller quorum khi chỉ một broker áp dụng metadata chậm; xử lý đúng lớp broker metadata loader.
+Do not modify the controller quorum when only one broker applies metadata slowly; treat the broker metadata loader layer directly.
 
-## 23. Lỗi thường gặp khi đọc số liệu
+## 23. Common Mistakes When Reading Metrics
 
-| Nhận định sai | Thực tế cần kiểm tra |
+| Misconception | Reality to Verify |
 |---|---|
-| `UnderReplicatedPartitions=0` nghĩa là controller khỏe | Chỉ phản ánh data partition replication; phải kiểm tra KRaft quorum riêng |
-| Metadata `HighWatermark` bằng 0 nghĩa là cluster mất dữ liệu | Cần xem cluster mới khởi tạo, metric scrape và log offset thực tế; không kết luận từ một sample |
-| Follower lag 1000 offset luôn nghiêm trọng | Cần quy đổi theo produce rate, thời gian lag, ISR và workload SLA |
-| Có 3 controller process là có majority | Phải xác định chúng là voter hiện tại, reachable và thuộc cùng quorum |
-| Có observer thay được voter | Observer không bỏ phiếu và không tính vào majority |
-| Controller quorum leader khỏe nghĩa mọi broker có metadata mới | Broker metadata application có thể vẫn bị lag |
-| Một ISR shrink luôn là data loss | Replica có thể được loại khỏi ISR để bảo vệ consistency; cần xem HW, min ISR và replica recovery |
-| `acks=all` chờ mọi replica trong replication factor | `acks=all` chờ các replica hiện nằm trong ISR; `min.insync.replicas` đặt ngưỡng tối thiểu |
-| Restart toàn bộ controller là cách đồng bộ metadata | Có thể làm mất majority và làm cluster không commit được metadata |
+| `UnderReplicatedPartitions=0` means controllers are healthy | Reflects only data partition replication; check KRaft quorum separately |
+| Metadata `HighWatermark=0` means the cluster lost data | Check newly initialized cluster, metric scrape, and actual log offsets; do not conclude from one sample |
+| Follower lag of 1,000 offsets is always severe | Convert using produce rate, lag duration, ISR, and workload SLA |
+| Having 3 controller processes means majority exists | Verify they are current voters, reachable, and part of the same quorum |
+| Observers can substitute for voters | Observers do not vote and do not count toward majority |
+| A healthy controller quorum leader means all brokers have new metadata | Broker metadata application can still lag |
+| An ISR shrink always means data loss | Replicas can be removed from ISR to protect consistency; inspect HW, min ISR, and replica recovery |
+| `acks=all` waits for every replica in the replication factor | `acks=all` waits for replicas currently in the ISR; `min.insync.replicas` sets the minimum threshold |
+| Restarting all controllers synchronizes metadata | Can break majority and halt metadata commits |
 
-## 24. Checklist production
+## 24. Production Checklist
 
 **Data replication:**
 
-- Replication factor và `min.insync.replicas` phù hợp yêu cầu durability.
-- Producer quan trọng dùng `acks=all` khi cần xác nhận theo ISR.
-- Theo dõi UnderReplicatedPartitions, OfflinePartitionsCount, ISR shrink/expand.
-- Theo dõi follower lag/fetch rate, produce/fetch latency và network/disk.
-- Kiểm tra leader/replica distribution và partition skew.
-- Có runbook reassignment/throttle và recovery replica.
+- Replication factor and `min.insync.replicas` match durability requirements.
+- Critical producers use `acks=all` when ISR acknowledgment is required.
+- Monitor `UnderReplicatedPartitions`, `OfflinePartitionsCount`, and ISR shrink/expand.
+- Monitor follower lag/fetch rate, produce/fetch latency, and network/disk.
+- Inspect leader/replica distribution and partition skew.
+- Maintain reassignment/throttling and replica recovery runbooks.
 
 **KRaft controller quorum:**
 
-- Có số voter và majority phù hợp failure domain.
-- Theo dõi leader ID/epoch, current voters/observers, metadata high watermark và follower lag.
-- Theo dõi commit/election latency và controller process health.
-- Controller storage bền vững, đủ dung lượng và có backup/recovery procedure phù hợp.
-- Không tính observer vào majority.
-- Không format/xóa metadata directory khi xử lý sự cố thông thường.
+- Voter count and majority match failure domains.
+- Monitor leader ID/epoch, current voters/observers, metadata high watermark, and follower lag.
+- Monitor commit/election latency and controller process health.
+- Keep controller storage durable, adequately sized, and backed by proper backup/recovery procedures.
+- Do not count observers toward majority.
+- Never format/delete metadata directories during routine troubleshooting.
 
 **Broker metadata application:**
 
-- Theo dõi last applied metadata offset/timestamp và load errors nếu version expose.
-- So sánh tiến độ broker với metadata quorum commit progress.
-- Theo dõi GC, CPU, disk, network và broker registration/fencing.
-- Kiểm tra Admin API và broker log khi metadata mới không xuất hiện đồng đều.
+- Track last applied metadata offset/timestamp and load errors if exposed by version.
+- Compare broker progress against metadata quorum commit progress.
+- Monitor GC, CPU, disk, network, and broker registration/fencing.
+- Check Admin API and broker logs when new metadata does not appear uniformly.
 
-**Alert và vận hành:**
+**Alerting and operations:**
 
-- Tách alert data-plane, controller quorum và metadata apply.
-- Đặt ngưỡng theo baseline/SLO và thời gian kéo dài.
-- Loại trừ maintenance window có kế hoạch.
-- Kiểm thử runbook mất follower, mất một voter, leader election và broker metadata lag trong staging.
-- Ghi lại cluster ID, node ID, version và output CLI khi điều tra.
+- Separate data-plane, controller quorum, and metadata apply alerts.
+- Set thresholds based on baselines/SLOs and sustained duration.
+- Exclude planned maintenance windows.
+- Test runbooks for follower loss, single voter loss, leader election, and broker metadata lag in staging.
+- Record cluster ID, node ID, version, and CLI outputs during investigations.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-Data replication là quá trình follower sao chép record của topic-partition từ leader; theo dõi LEO, HW, ISR, under-replicated partition và replica fetcher lag. `acks=all` xác nhận theo ISR hiện tại; `min.insync.replicas` đặt ngưỡng ISR tối thiểu để chấp nhận ghi.
+Data replication is how followers copy topic-partition records from the leader; monitor LEO, HW, ISR, under-replicated partitions, and replica fetcher lag. `acks=all` acknowledges against the current ISR; `min.insync.replicas` sets the minimum ISR required to accept writes.
 
-Trong KRaft, controller voter replicate metadata log qua Raft. Majority voter cần thiết để commit metadata; observer không tính vào majority. Dùng `kafka-metadata-quorum.sh describe --status` và `describe --replication` để xem leader, epoch, high watermark và lag của từng voter. Controller quorum khỏe vẫn chưa đảm bảo mọi broker đã áp dụng metadata mới: theo dõi metadata loader/apply progress riêng.
+In KRaft, controller voters replicate the metadata log via Raft. A voter majority is required to commit metadata; observers do not count toward majority. Use `kafka-metadata-quorum.sh describe --status` and `describe --replication` to inspect leader, epoch, high watermark, and per-voter lag. A healthy controller quorum still does not guarantee every broker has applied new metadata: monitor metadata loader/apply progress separately.
 
-Khi điều tra, xác định lỗi nằm ở data replica, controller quorum hay broker metadata application trước khi hành động. Không restart đồng thời toàn bộ controller, không xóa metadata log/directory và không format storage để chữa lag. Dashboard và alert cần tách ba lớp, kết hợp CLI, JMX, log, disk/network metrics và runbook có kiểm soát.
+When investigating, determine whether the fault lies in data replicas, the controller quorum, or broker metadata application before acting. Never restart all controllers simultaneously, never delete metadata logs/directories, and never format storage to clear lag. Dashboards and alerts should separate these three layers, combining CLI, JMX, logs, disk/network metrics, and controlled runbooks.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka – Monitoring](https://kafka.apache.org/documentation/#monitoring)
 - [Apache Kafka – KRaft](https://kafka.apache.org/documentation/#kraft)

@@ -1,52 +1,52 @@
-# Integrator cùng cách đăng ký thành phần mở rộng
+# Integrator and How to Register Extension Components
 
-Hibernate ORM không chỉ ánh xạ các lớp Java sang bảng quan hệ. Nó còn cho phép các thư viện và ứng dụng **mở rộng hành vi ở thời điểm khởi tạo** thông qua hệ thống Service Provider Interface (SPI). Một SPI quan trọng là `org.hibernate.integrator.spi.Integrator`.
+Hibernate ORM does not merely map Java classes to relational tables. It also allows libraries and applications to **extend behavior at startup** through a Service Provider Interface (SPI) system. An important SPI is `org.hibernate.integrator.spi.Integrator`.
 
-`Integrator` giúp một module gắn các thành phần của mình vào quá trình tạo `SessionFactory`, đặc biệt là **đăng ký Hibernate event listeners**. Những listener đó có thể quan sát hoặc can thiệp vào các sự kiện liên quan đến load, persist, update, delete, flush và persistent collections. Đây là cách những integration module có thể tham gia runtime Hibernate mà không buộc mọi entity hoặc service phải gọi chúng trực tiếp.
+`Integrator` allows a module to hook its components into the `SessionFactory` creation process, especially **registering Hibernate event listeners**. Those listeners can observe or intervene in events related to loading, persisting, updating, deleting, flushing, and persistent collections. This is how integration modules can participate in Hibernate's runtime without forcing every entity or service to call them directly.
 
-Điểm cần phân biệt ngay từ đầu:
+A distinction to make right from the start:
 
-> **Integrator là bootstrap hook, không phải callback trên từng entity.** Khi Hibernate xây dựng một `SessionFactory`, nó gọi `integrate(...)` của các Integrator được phát hiện. Integrator đăng ký listener; sau đó Hibernate mới gọi listener khi event xảy ra.
+> **Integrator is a bootstrap hook, not a per-entity callback.** When Hibernate builds a `SessionFactory`, it invokes `integrate(...)` on discovered Integrators. The Integrator registers listeners; Hibernate then calls those listeners when events occur.
 
 ~~~text
-Java application / thư viện mở rộng
+Java application / extension library
                 |
                 v
 Hibernate bootstrap + Metadata
                 |
                 v
-Tạo SessionFactory
+Build SessionFactory
                 |
                 +── Integrator.integrate(...)
                 |        |
                 |        +── EventListenerRegistry
                 |                 |
-                |                 +── Đăng ký PostInsertEventListener
-                |                 +── Đăng ký PreUpdateEventListener
+                |                 +── Register PostInsertEventListener
+                |                 +── Register PreUpdateEventListener
                 |
                 v
-SessionFactory sẵn sàng
+SessionFactory ready
                 |
                 v
 Application persist/update/delete/load
                 |
                 v
-Hibernate event listener được gọi
+Hibernate event listener invoked
                 |
                 v
-Đóng SessionFactory
+Close SessionFactory
                 |
                 v
 Integrator.disintegrate(...) / cleanup
 ~~~
 
-Bài thuộc chương **Sự kiện và mở rộng** trong module *Data Persistence Relational Access ORM Hibernate*. Chúng ta sẽ xây một ví dụ hoàn chỉnh, so sánh các cách đăng ký qua **Java ServiceLoader**, **BootstrapServiceRegistryBuilder**, **JPA IntegratorProvider** và **Spring Boot HibernatePropertiesCustomizer**, sau đó giải thích listener ordering, duplicate registration, lifecycle, transaction, khả năng tương thích giữa phiên bản và cách chọn SPI thích hợp.
+This lesson belongs to the **Events and Extensions** chapter in the *Data Persistence Relational Access ORM Hibernate* module. We will build a complete example, compare registration approaches via **Java ServiceLoader**, **BootstrapServiceRegistryBuilder**, **JPA IntegratorProvider**, and **Spring Boot HibernatePropertiesCustomizer**, and then explain listener ordering, duplicate registration, lifecycle, transactions, cross-version compatibility, and how to choose the appropriate SPI.
 
-Các ví dụ hướng đến Hibernate ORM **6.6 và 7.2**, sử dụng `jakarta.persistence`. `Integrator` là Hibernate-specific API, không phải API Jakarta Persistence portable. Với Hibernate 5.x hoặc các major versions mới, cần kiểm tra Javadocs của đúng phiên bản.
+The examples target Hibernate ORM **6.6 and 7.2**, using `jakarta.persistence`. `Integrator` is a Hibernate-specific API, not a portable Jakarta Persistence API. For Hibernate 5.x or newer major versions, check the Javadocs for the exact version.
 
-## 1. Vì sao ứng dụng cần mở rộng Hibernate?
+## 1. Why Do Applications Need to Extend Hibernate?
 
-Một ứng dụng nhỏ có thể ghi log trong service:
+A small application can log inside a service:
 
 ~~~java
 @Transactional
@@ -60,53 +60,53 @@ public void createProduct(CreateProductCommand command) {
 }
 ~~~
 
-Nếu chỉ một service cần log, không nhất thiết dùng Integrator. Tuy nhiên, một thư viện auditing/metrics muốn quan sát nhiều entity ở nhiều nơi, hoặc một reusable module muốn tự tham gia Hibernate khi được thêm vào classpath. Khi đó lặp logic trong mọi service không phù hợp.
+If only one service needs logging, an Integrator is unnecessary. However, an auditing/metrics library may want to observe multiple entities across many places, or a reusable module may want to participate in Hibernate automatically when added to the classpath. Repeating logic in every service is unsuitable then.
 
-Một module mở rộng có thể:
+An extension module can:
 
-1. Viết listener theo một Hibernate event contract.
-2. Viết Integrator để đăng ký listener vào đúng EventType.
-3. Làm Hibernate phát hiện Integrator lúc bootstrap.
-4. Để Hibernate gọi listener cho các event tiếp theo.
-5. Dọn tài nguyên do module sở hữu khi factory đóng.
+1. Write a listener conforming to a Hibernate event contract.
+2. Write an Integrator to register the listener for the right `EventType`.
+3. Make Hibernate discover the Integrator at bootstrap.
+4. Let Hibernate invoke the listener for subsequent events.
+5. Clean up module-owned resources when the factory closes.
 
-Cơ chế này giảm coupling giữa domain code và một plugin kỹ thuật, nhưng cũng có rủi ro nếu listener thực hiện nhiều tác dụng phụ trong transaction.
+This mechanism reduces coupling between domain code and a technical plugin, though it carries risks if the listener performs heavy side effects inside a transaction.
 
-## 2. Phân biệt Integrator, event listener và entity callback
+## 2. Distinguishing Integrator, Event Listener, and Entity Callback
 
-| Thành phần | Thời điểm thực thi | Nhiệm vụ |
+| Component | Execution Timing | Responsibility |
 | --- | --- | --- |
-| `Integrator.integrate(...)` | Khi `SessionFactory` đang khởi tạo | Đăng ký/tham gia integration |
-| `PostInsertEventListener.onPostInsert(...)` | Khi Hibernate đã thực hiện entity INSERT trong flow tương ứng | Quan sát một insert event |
-| `PreUpdateEventListener.onPreUpdate(...)` | Trước thao tác update tương ứng | Quan sát hoặc veto theo contract |
-| JPA `@PostPersist` | Entity lifecycle theo Jakarta Persistence | Callback gắn entity/listener JPA |
-| `Integrator.disintegrate(...)` | Khi factory đóng, theo version contract | Cleanup tài nguyên của integration |
-| Spring `ApplicationEvent` listener | Khi application phát event Spring | Không mặc định liên quan Hibernate SPI |
+| `Integrator.integrate(...)` | While `SessionFactory` is initializing | Register/participate in integration |
+| `PostInsertEventListener.onPostInsert(...)` | When Hibernate has executed entity INSERT in the corresponding flow | Observe an insert event |
+| `PreUpdateEventListener.onPreUpdate(...)` | Before the corresponding update operation | Observe or veto per contract |
+| JPA `@PostPersist` | Entity lifecycle per Jakarta Persistence | Callback attached to JPA entity/listener |
+| `Integrator.disintegrate(...)` | When the factory closes, per version contract | Clean up integration resources |
+| Spring `ApplicationEvent` listener | When the application publishes a Spring event | Not inherently tied to Hibernate SPI |
 
-Một Integrator có thể được gọi **một lần khi tạo một SessionFactory**, trong khi listener được đăng ký từ đó có thể nhận hàng triệu events trong suốt vòng đời factory.
+An Integrator may be invoked **once when building a SessionFactory**, whereas a listener registered by it may receive millions of events over the factory's lifetime.
 
-Không viết nghiệp vụ per-entity bên trong `integrate(...)`. Trong thời điểm này, factory **chưa fully initialized**, và Javadocs Hibernate cảnh báo nó đang ở trạng thái dễ bị ảnh hưởng bởi các lời gọi không phù hợp.
+Do not write per-entity business logic inside `integrate(...)`. At this time, the factory is **not yet fully initialized**, and Hibernate Javadocs warn that it is in a fragile state susceptible to inappropriate calls.
 
-## 3. Những API/Hibernate SPI quan trọng
+## 3. Important Hibernate APIs/SPIs
 
-| Loại | Package | Vai trò |
+| Type | Package | Role |
 | --- | --- | --- |
-| `Integrator` | `org.hibernate.integrator.spi` | Lifecycle integration |
-| `Metadata` | `org.hibernate.boot` | Mô hình mapping được xây dựng khi bootstrap |
-| `BootstrapContext` | `org.hibernate.boot.spi` | Context/config/services bootstrap |
-| `SessionFactoryImplementor` | `org.hibernate.engine.spi` | Contract của factory ở tầng SPI |
-| `SessionFactoryServiceRegistry` | `org.hibernate.service.spi` | Registry gắn với factory |
-| `EventListenerRegistry` | `org.hibernate.event.service.spi` | Quản lý event listener groups |
-| `EventType` | `org.hibernate.event.spi` | Định danh từng event group |
-| `PostInsertEventListener` | `org.hibernate.event.spi` | Contract nhận post-insert event |
-| `IntegratorProvider` | `org.hibernate.jpa.boot.spi` | Cung cấp Integrators khi JPA bootstrap |
-| `BootstrapServiceRegistryBuilder` | `org.hibernate.boot.registry` | Tạo bootstrap registry với Integrator thủ công |
+| `Integrator` | `org.hibernate.integrator.spi` | Integration lifecycle |
+| `Metadata` | `org.hibernate.boot` | Mapping model built during bootstrap |
+| `BootstrapContext` | `org.hibernate.boot.spi` | Bootstrap context/config/services |
+| `SessionFactoryImplementor` | `org.hibernate.engine.spi` | Factory contract at the SPI layer |
+| `SessionFactoryServiceRegistry` | `org.hibernate.service.spi` | Registry bound to the factory |
+| `EventListenerRegistry` | `org.hibernate.event.service.spi` | Manages event listener groups |
+| `EventType` | `org.hibernate.event.spi` | Identifies each event group |
+| `PostInsertEventListener` | `org.hibernate.event.spi` | Contract to receive post-insert events |
+| `IntegratorProvider` | `org.hibernate.jpa.boot.spi` | Supplies Integrators during JPA bootstrap |
+| `BootstrapServiceRegistryBuilder` | `org.hibernate.boot.registry` | Builds bootstrap registry with manual Integrators |
 
-Phần lớn các class này thuộc SPI, không phải những API nên xuất hiện tràn lan trong service/repository nghiệp vụ.
+Most of these classes belong to the SPI, not APIs that should appear throughout business services/repositories.
 
-## 4. Contract `Integrator` trong Hibernate 6.6
+## 4. `Integrator` Contract in Hibernate 6.6
 
-Chữ ký chính:
+Main signature:
 
 ~~~java
 public interface Integrator {
@@ -115,7 +115,7 @@ public interface Integrator {
             Metadata metadata,
             BootstrapContext bootstrapContext,
             SessionFactoryImplementor sessionFactory) {
-        // Đăng ký integration.
+        // Register integration.
     }
 
     void disintegrate(
@@ -124,9 +124,9 @@ public interface Integrator {
 }
 ~~~
 
-Đây là bản giản lược để hiểu contract, không phải bản sao đầy đủ source Hibernate.
+This is a simplified version to understand the contract, not a full copy of Hibernate source.
 
-Trong Hibernate 6.6 còn một overload cũ:
+In Hibernate 6.6 there is also an older overload:
 
 ~~~java
 integrate(
@@ -136,17 +136,17 @@ integrate(
 )
 ~~~
 
-Overload này đã được đánh dấu **deprecated**; dùng signature có `BootstrapContext` trong code 6.x hiện đại.
+This overload has been marked **deprecated**; use the signature with `BootstrapContext` in modern 6.x code.
 
-Hibernate 7.2 vẫn có `integrate(Metadata, BootstrapContext, SessionFactoryImplementor)`, còn `disintegrate(...)` được khai báo default theo Javadocs 7.2. Để dễ nhận diện shutdown hook, ví dụ sẽ override cả hai.
+Hibernate 7.2 still has `integrate(Metadata, BootstrapContext, SessionFactoryImplementor)`, while `disintegrate(...)` is declared `default` according to 7.2 Javadocs. To make the shutdown hook easy to recognize, examples will override both.
 
-### `Metadata` dùng để làm gì?
+### What Is `Metadata` Used For?
 
-Nó chứa metadata mapping được Hibernate tổng hợp, chẳng hạn thông tin về các entities và collections. Đây không phải nơi chứa từng database row hoặc entity instances thuộc một transaction.
+It holds the mapping metadata compiled by Hibernate, such as information about entities and collections. It is not where individual database rows or entity instances belonging to a transaction live.
 
-### `BootstrapContext` dùng để làm gì?
+### What Is `BootstrapContext` Used For?
 
-Nó cung cấp những thành phần có mặt trong quá trình bootstrap. Hibernate 6.6 User Guide có ví dụ lấy registry:
+It provides components present during bootstrap. The Hibernate 6.6 User Guide shows retrieving the registry:
 
 ~~~java
 EventListenerRegistry registry =
@@ -154,7 +154,7 @@ EventListenerRegistry registry =
                     .getService(EventListenerRegistry.class);
 ~~~
 
-Một cách khác có thể dùng giữa các versions là lấy từ factory service registry:
+Another approach usable across versions is retrieving it from the factory service registry:
 
 ~~~java
 EventListenerRegistry registry =
@@ -162,18 +162,18 @@ EventListenerRegistry registry =
                   .getService(EventListenerRegistry.class);
 ~~~
 
-Trong Hibernate 7.x có convenience method:
+In Hibernate 7.x there is a convenience method:
 
 ~~~java
 EventListenerRegistry registry =
     sessionFactory.getEventListenerRegistry();
 ~~~
 
-Không mặc định `getEventListenerRegistry()` tồn tại trong Hibernate 6.x cũ; đây là điểm cần kiểm tra khi nâng cấp.
+Do not assume `getEventListenerRegistry()` exists in older Hibernate 6.x versions; this is something to check when upgrading.
 
-## 5. Vòng đời bootstrap: tại sao không mở Session trong Integrator?
+## 5. Bootstrap Lifecycle: Why Not Open a Session Inside Integrator?
 
-Một thứ tự khái niệm:
+A conceptual order:
 
 ~~~mermaid
 flowchart TD
@@ -189,7 +189,7 @@ flowchart TD
     J --> K["Integrator.disintegrate"]
 ~~~
 
-Tại thời điểm `integrate`, Hibernate đang ở giữa quá trình tạo SessionFactory. Không nên gọi:
+At the moment of `integrate`, Hibernate is midway through building the `SessionFactory`. Do not call:
 
 ~~~java
 @Override
@@ -198,19 +198,19 @@ public void integrate(
         BootstrapContext context,
         SessionFactoryImplementor factory) {
 
-    // Sai về thời điểm:
+    // Wrong timing:
     // factory.openSession().createQuery(...).getResultList();
     // factory.openSession().persist(...);
 }
 ~~~
 
-Làm vậy có thể đụng internal services chưa sẵn sàng hoặc gây reentrant bootstrap.
+Doing so can hit unready internal services or trigger reentrant bootstrap.
 
-Integrator nên **đăng ký listener và integration metadata**, không thực thi query hoặc giao dịch nghiệp vụ.
+An Integrator should **register listeners and integration metadata**, not execute queries or business transactions.
 
-## 6. Use case xuyên suốt: quan sát sự kiện INSERT Product
+## 6. Running Use Case: Observing `Product` INSERT Events
 
-Giả sử có entity:
+Suppose there is an entity:
 
 ~~~java
 package com.example.catalog.domain;
@@ -250,11 +250,11 @@ public class Product {
 }
 ~~~
 
-Mục tiêu: tạo **technical log** khi Hibernate hoàn thành thao tác SQL INSERT cho Product.
+Goal: produce a **technical log** when Hibernate completes the SQL INSERT operation for `Product`.
 
-Điều cần tránh: coi log này là một sự kiện business đã commit vĩnh viễn. Transaction vẫn có thể rollback sau INSERT.
+What to avoid: treating this log as a permanently committed business event. The transaction can still roll back after the INSERT.
 
-## 7. Tạo `PostInsertEventListener`
+## 7. Creating `PostInsertEventListener`
 
 Listener:
 
@@ -295,19 +295,19 @@ public final class ProductInsertListener
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `onPostInsert` xử lý một Hibernate event liên quan INSERT.
-- `event.getEntity()` cho phép kiểm tra entity type.
-- `event.getId()` là identifier trong event.
-- `requiresPostCommitHandling(...)` liên quan việc Hibernate có cần đăng ký after-transaction hook. Với listener ghi log tại INSERT, dùng `false`.
-- Việc implement method cuối tường minh giúp code rõ ràng trên các bản Hibernate có sự khác nhau giữa abstract/default methods.
+- `onPostInsert` handles a Hibernate event related to INSERT.
+- `event.getEntity()` allows checking the entity type.
+- `event.getId()` is the identifier in the event.
+- `requiresPostCommitHandling(...)` relates to whether Hibernate needs to register an after-transaction hook. For a listener logging at INSERT, use `false`.
+- Implementing the last method explicitly keeps the code clear across Hibernate versions that differ in abstract/default methods.
 
-**Log khi POST_INSERT không phải bằng chứng commit.**
+**Logging at `POST_INSERT` is not proof of commit.**
 
-## 8. Tạo `CatalogIntegrator`
+## 8. Creating `CatalogIntegrator`
 
-Integrator sẽ gắn listener vào event registry:
+The Integrator will attach the listener to the event registry:
 
 ~~~java
 package com.example.catalog.extension;
@@ -342,22 +342,22 @@ public final class CatalogIntegrator implements Integrator {
     public void disintegrate(
             SessionFactoryImplementor sessionFactory,
             SessionFactoryServiceRegistry serviceRegistry) {
-        // Không có integration-owned resource để đóng.
+        // No integration-owned resource to close.
     }
 }
 ~~~
 
-Code sử dụng `SessionFactoryImplementor.getServiceRegistry()` và `EventListenerRegistry` thay vì convenience method chỉ có trong một số versions.
+The code uses `SessionFactoryImplementor.getServiceRegistry()` and `EventListenerRegistry` instead of convenience methods present only in certain versions.
 
-`appendListeners(...)` thêm listener vào cuối event group. Nhưng Hibernate phải **biết Integrator này** lúc bootstrap thì method `integrate(...)` mới được gọi.
+`appendListeners(...)` appends the listener to the end of the event group. However, Hibernate must **know about this Integrator** at bootstrap for `integrate(...)` to be invoked.
 
-Sau đây là những cơ chế đăng ký.
+Below are the registration mechanisms.
 
-## 9. Cách 1 — Đăng ký tự động với Java `ServiceLoader`
+## 9. Option 1 — Automatic Registration with Java `ServiceLoader`
 
-Đây là cách Hibernate Javadocs khuyến nghị để một integration library có thể được phát hiện từ classpath.
+This is the approach recommended by Hibernate Javadocs so an integration library can be discovered from the classpath.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 src/main/java/
@@ -371,27 +371,27 @@ src/main/resources/
       org.hibernate.integrator.spi.Integrator
 ~~~
 
-Nội dung file:
+File content:
 
 ~~~text
 com.example.catalog.extension.CatalogIntegrator
 ~~~
 
-**Điều kiện:**
+**Conditions:**
 
-1. File tên chính xác `org.hibernate.integrator.spi.Integrator`, không có `.txt`.
-2. Resource nằm trong `META-INF/services` của runtime JAR/classpath.
-3. Nội dung là tên đầy đủ class provider, mỗi dòng một provider.
-4. Class là concrete, loadable và có no-argument constructor phù hợp ServiceLoader.
-5. Classpath có Hibernate version tương thích.
-6. Hibernate ClassLoaderService thấy resource và class.
-7. Không có lỗi packaging/shading làm mất service descriptor.
+1. File named exactly `org.hibernate.integrator.spi.Integrator`, with no `.txt` extension.
+2. Resource resides in `META-INF/services` on the runtime JAR/classpath.
+3. Content is the fully qualified provider class name, one provider per line.
+4. Class is concrete, loadable, and has a no-argument constructor suitable for `ServiceLoader`.
+5. Classpath has a compatible Hibernate version.
+6. Hibernate `ClassLoaderService` sees the resource and class.
+7. No packaging/shading errors dropping the service descriptor.
 
-Khi app khởi động và tạo SessionFactory, Hibernate phát hiện provider qua Java ServiceLoader và gọi `integrate(...)`.
+When the app starts and builds `SessionFactory`, Hibernate discovers the provider via Java `ServiceLoader` and invokes `integrate(...)`.
 
-### Vì sao chỉ viết class không đủ?
+### Why Is Writing the Class Alone Not Enough?
 
-Chỉ có:
+Merely having:
 
 ~~~java
 public class CatalogIntegrator implements Integrator {
@@ -399,9 +399,9 @@ public class CatalogIntegrator implements Integrator {
 }
 ~~~
 
-không tự khiến Hibernate quét tất cả class trong classpath để tìm Integrator. Cần descriptor hoặc một cơ chế đăng ký khác.
+does not cause Hibernate to scan every class on the classpath for Integrators. Either a descriptor or another registration mechanism is required.
 
-### Spring `@Component` cũng không tự đủ
+### Spring `@Component` Alone Is Also Insufficient
 
 ~~~java
 @Component
@@ -410,11 +410,11 @@ public class CatalogIntegrator implements Integrator {
 }
 ~~~
 
-Spring có thể tạo bean nhưng Hibernate không mặc định lấy tất cả bean implement Integrator từ ApplicationContext. ServiceLoader và Spring bean scanning là hai hệ discovery khác nhau.
+Spring may instantiate the bean, but Hibernate does not by default pull all beans implementing `Integrator` from the `ApplicationContext`. `ServiceLoader` and Spring bean scanning are two separate discovery systems.
 
-## 10. ServiceLoader trong library JAR và lỗi shading
+## 10. ServiceLoader in Library JARs and Shading Issues
 
-Một JAR reusable:
+A reusable JAR:
 
 ~~~text
 catalog-hibernate-extension.jar
@@ -423,23 +423,23 @@ catalog-hibernate-extension.jar
   META-INF/services/org.hibernate.integrator.spi.Integrator
 ~~~
 
-Khi ứng dụng thêm JAR, Integrator có thể được tự phát hiện nếu Hibernate classloader thấy nó.
+When an application adds the JAR, the Integrator can be auto-discovered if Hibernate's classloader sees it.
 
-Một vấn đề khi build executable/fat/uber JAR là **nhiều dependencies cùng có service descriptor cùng tên**. Nếu shading plugin ghi đè một resource bằng resource khác, provider entries của thư viện có thể mất.
+A problem when building executable/fat/uber JARs is **multiple dependencies having service descriptors with the same name**. If a shading plugin overwrites one resource with another, the library's provider entries can be lost.
 
-Kiểm tra:
+Check:
 
-- Final artifact chứa `META-INF/services/org.hibernate.integrator.spi.Integrator` không?
-- File có đúng FQCN?
-- Shading plugin có merge các ServiceLoader files không?
-- Có relocate package nhưng quên rewrite service descriptor không?
-- Có duplicate class/provider trên classpath không?
+- Does the final artifact contain `META-INF/services/org.hibernate.integrator.spi.Integrator`?
+- Does the file contain the right FQCN?
+- Does the shading plugin merge `ServiceLoader` files?
+- Did package relocation happen without rewriting the service descriptor?
+- Are there duplicate classes/providers on the classpath?
 
-Thư viện chạy tốt trong IDE chưa chắc ServiceLoader được đóng gói đúng trong fat JAR. Runtime integration test nên chạy trên artifact thật.
+A library working fine in an IDE does not guarantee `ServiceLoader` is packaged properly in a fat JAR. Runtime integration tests should run against the actual artifact.
 
-## 11. Cách 2 — `BootstrapServiceRegistryBuilder.applyIntegrator`
+## 11. Option 2 — `BootstrapServiceRegistryBuilder.applyIntegrator`
 
-Nếu ứng dụng **tự xây native SessionFactory**, có thể đăng ký Integrator instance trực tiếp:
+If the application **builds a native SessionFactory manually**, an Integrator instance can be registered directly:
 
 ~~~java
 import org.hibernate.SessionFactory;
@@ -466,37 +466,37 @@ try {
                  .buildMetadata()
                  .buildSessionFactory()) {
 
-        // Dùng SessionFactory với listener đã đăng ký.
+        // Use SessionFactory with the registered listener.
     }
 } finally {
     StandardServiceRegistryBuilder.destroy(standardRegistry);
 }
 ~~~
 
-Ví dụ giả định file `hibernate.cfg.xml` và database đã được cấu hình đầy đủ.
+The example assumes `hibernate.cfg.xml` and the database are fully configured.
 
-Dùng cách này khi:
+Use this approach when:
 
-- Tự bootstrap native Hibernate (không nhờ Spring).
-- Muốn truyền dependency cụ thể vào Integrator constructor.
-- Muốn bật/tắt extension ở test hoặc theo config runtime.
-- Muốn build factory với một set Integrators được chỉ định rõ.
+- Bootstrapping native Hibernate directly (without Spring).
+- Wanting to pass specific dependencies into the Integrator constructor.
+- Wanting to toggle extensions in tests or via runtime config.
+- Wanting to build a factory with an explicitly specified set of Integrators.
 
-### Chú ý tên method
+### Note on Method Name
 
-Hibernate 6.x/7.x sử dụng `applyIntegrator(Integrator)` trên `BootstrapServiceRegistryBuilder`. Tài liệu Hibernate cũ có thể đề cập `with(Integrator)`; cần dùng đúng API của target version.
+Hibernate 6.x/7.x uses `applyIntegrator(Integrator)` on `BootstrapServiceRegistryBuilder`. Older Hibernate docs may mention `with(Integrator)`; use the exact API of your target version.
 
-Phải đăng ký **trước khi build SessionFactory**. Khi factory đã hoạt động, thêm Integrator vào một builder khác không tác động ngược tới factory hiện tại.
+Registration must occur **before building SessionFactory**. Once a factory is active, adding an Integrator to another builder has no retroactive effect on the existing factory.
 
-## 12. Cách 3 — JPA `IntegratorProvider`
+## 12. Option 3 — JPA `IntegratorProvider`
 
-Khi ứng dụng dùng Hibernate như JPA provider, một property Hibernate cho phép cung cấp danh sách Integrators:
+When an application uses Hibernate as its JPA provider, a Hibernate property allows supplying a list of Integrators:
 
 ~~~text
 hibernate.integrator_provider
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -519,31 +519,31 @@ EntityManagerFactory emf =
     );
 
 try {
-    // Dùng EntityManager.
+    // Use EntityManager.
 } finally {
     emf.close();
 }
 ~~~
 
-`JpaSettings.INTEGRATOR_PROVIDER` là constant cho key `hibernate.integrator_provider` trên các Hibernate versions hỗ trợ. Provider contract trả `List<Integrator>`.
+`JpaSettings.INTEGRATOR_PROVIDER` is the constant for the `hibernate.integrator_provider` key on supported Hibernate versions. The provider contract returns `List<Integrator>`.
 
-**Đây là Hibernate-specific JPA bootstrap property**, không phải một key chuẩn Jakarta Persistence. Provider khác Hibernate không bắt buộc hiểu property này.
+**This is a Hibernate-specific JPA bootstrap property**, not a standard Jakarta Persistence key. Providers other than Hibernate are not required to understand this property.
 
-### Đừng nhầm text và instance
+### Do Not Confuse Text and Instance
 
-Một string trong `application.properties`:
+A string in `application.properties`:
 
 ~~~properties
 hibernate.integrator_provider=com.example.CatalogIntegrator
 ~~~
 
-không được bảo đảm tự chuyển thành `IntegratorProvider` object. Khi cần provider có constructor dependencies hoặc trả nhiều integrators, cung cấp object thông qua bootstrap properties/customizer.
+is not guaranteed to automatically convert into an `IntegratorProvider` object. When a provider needs constructor dependencies or returns multiple integrators, supply the object through bootstrap properties/customizers.
 
-## 13. Cách 4 — Spring Boot `HibernatePropertiesCustomizer`
+## 13. Option 4 — Spring Boot `HibernatePropertiesCustomizer`
 
-Spring Boot cung cấp hook để tùy biến Hibernate vendor properties trước khi auto-configured EntityManagerFactory được tạo.
+Spring Boot provides a hook to customize Hibernate vendor properties before the auto-configured `EntityManagerFactory` is created.
 
-Với **Spring Boot 3.x**:
+For **Spring Boot 3.x**:
 
 ~~~java
 package com.example.catalog.config;
@@ -569,21 +569,21 @@ public class CatalogHibernateConfiguration {
 }
 ~~~
 
-Từ **Spring Boot 4.x**, package của `HibernatePropertiesCustomizer` đã được chuyển theo modular auto-configuration:
+Starting with **Spring Boot 4.x**, the package for `HibernatePropertiesCustomizer` moved due to modular auto-configuration:
 
 ~~~java
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
 ~~~
 
-Không dùng nhầm import Boot 4 với dự án Boot 3. Cấu hình phiên bản dependency và Spring Boot BOM cần tương thích Hibernate ORM version.
+Do not mistakenly use the Boot 4 import in a Boot 3 project. Dependency versions and the Spring Boot BOM must be compatible with the Hibernate ORM version.
 
-Khi có nhiều EntityManagerFactory tùy biến, phải bảo đảm customizer được áp dụng cho đúng factory. Không tự động giả định mọi factory đều nhận cùng một IntegratorProvider.
+When there are multiple custom `EntityManagerFactory` beans, ensure the customizer applies to the right factory. Do not automatically assume every factory receives the same `IntegratorProvider`.
 
-## 14. Truyền dependency của Spring vào listener
+## 14. Passing Spring Dependencies into a Listener
 
-Một Integrator được tạo bởi ServiceLoader thường phải có no-arg constructor, vì vậy nó không tự nhận Spring constructor injection.
+An Integrator created by `ServiceLoader` typically needs a no-arg constructor, so it does not automatically receive Spring constructor injection.
 
-Nếu listener cần metrics service, có thể tạo Integrator bằng Java code và truyền dependency vào:
+If a listener needs a metrics service, the Integrator can be created in Java code and dependencies passed in:
 
 ~~~java
 public interface AuditSink {
@@ -665,21 +665,21 @@ HibernatePropertiesCustomizer auditIntegratorCustomizer(
 }
 ~~~
 
-Ở đây `AuditSink` cần thread-safe nếu listener được chia sẻ cho nhiều Sessions. Nếu nó gửi HTTP/message bên ngoài DB, còn phải xử lý vấn đề transaction rollback và exactly-once/durable delivery; xem các phần tiếp theo.
+Here `AuditSink` must be thread-safe if the listener is shared across multiple Sessions. If it sends HTTP/messages outside the DB, transaction rollback and exactly-once/durable delivery issues must also be handled; see later sections.
 
-### Vì sao tránh static ApplicationContextHolder?
+### Why Avoid a Static `ApplicationContextHolder`?
 
-Một Integrator gọi:
+An Integrator calling:
 
 ~~~java
 ApplicationContextHolder.getBean(AuditSink.class)
 ~~~
 
-ở bootstrap tạo coupling với Spring global state, tăng nguy cơ lỗi initialization order, làm khó test hoặc sử dụng plugin trong ứng dụng không chạy Spring. Constructor injection từ provider object thường rõ ràng hơn.
+during bootstrap creates coupling to Spring global state, increases initialization-order error risks, and makes testing or using the plugin in non-Spring apps difficult. Constructor injection from the provider object is usually much cleaner.
 
-## 15. Ba cách đăng ký trong `EventListenerRegistry`
+## 15. Three Registration Methods in `EventListenerRegistry`
 
-`EventListenerRegistry` quản lý các event groups theo `EventType`.
+`EventListenerRegistry` manages event groups by `EventType`.
 
 ~~~java
 EventListenerRegistry registry =
@@ -687,7 +687,7 @@ EventListenerRegistry registry =
            .getService(EventListenerRegistry.class);
 ~~~
 
-Các thao tác:
+Operations:
 
 ~~~java
 registry.appendListeners(
@@ -706,30 +706,30 @@ registry.setListeners(
 );
 ~~~
 
-Các class ngoài `ProductInsertListener` trong đoạn trên là **placeholder cho implementations theo đúng listener interface**. Ba câu là minh họa riêng biệt, không nên copy đồng thời.
+Classes other than `ProductInsertListener` in the snippet above are **placeholders for implementations conforming to the respective listener interfaces**. The three statements are separate illustrations and should not be copied simultaneously.
 
-| API | Tác động | Nên dùng khi |
+| API | Effect | When to Use |
 | --- | --- | --- |
-| `appendListeners(type, ...)` | Thêm cuối listener group | Quan sát/đăng ký thêm hành vi |
-| `prependListeners(type, ...)` | Thêm đầu listener group | Có lý do về thứ tự |
-| `setListeners(type, ...)` | Thay toàn bộ group | Cực kỳ hiếm; biết rõ default contract |
-| `addDuplicationStrategy(...)` | Xử lý listeners đăng ký trùng | Nhiều nguồn registration |
+| `appendListeners(type, ...)` | Appends to end of listener group | Observing/registering additional behavior |
+| `prependListeners(type, ...)` | Prepends to front of listener group | Specific ordering requirement |
+| `setListeners(type, ...)` | Replaces the entire group | Extremely rare; must know full default contract |
+| `addDuplicationStrategy(...)` | Handles duplicate listener registrations | Multiple registration sources |
 
-**Ưu tiên append/prepend thay vì setListeners** nếu chỉ thêm một listener. Thay listeners có sẵn có thể loại các default handlers cần thiết để Hibernate hoạt động.
+**Prefer `append`/`prepend` over `setListeners`** if only adding a listener. Replacing existing listeners can drop default handlers essential for Hibernate to function.
 
-## 16. Tại sao `setListeners` nguy hiểm?
+## 16. Why Is `setListeners` Dangerous?
 
-Hibernate default event listeners thực thi hoặc hỗ trợ nhiều logic cốt lõi:
+Hibernate default event listeners implement or support core logic:
 
-- Entity state transition.
-- Persist, merge, delete và cascade.
+- Entity state transitions.
+- Persist, merge, delete, and cascades.
 - Flush/action queue.
-- Loading và session bookkeeping.
+- Loading and session bookkeeping.
 - JPA callbacks.
-- Interceptor invocation đúng điểm.
-- Một số integration của Hibernate modules.
+- Interceptor invocation at the right points.
+- Integrations of certain Hibernate modules.
 
-Ví dụ không nên làm chỉ để log:
+Example of what not to do just for logging:
 
 ~~~java
 registry.setListeners(
@@ -738,9 +738,9 @@ registry.setListeners(
 );
 ~~~
 
-Nếu `MyLoggingPersistListener` không tái hiện hành vi mặc định, persist/cascade hoặc callback khác có thể hỏng.
+If `MyLoggingPersistListener` does not reproduce default behavior, persist/cascade or other callbacks can break.
 
-Thay bằng listener ở event thích hợp:
+Instead, use a listener on an appropriate event:
 
 ~~~java
 registry.appendListeners(
@@ -749,11 +749,11 @@ registry.appendListeners(
 );
 ~~~
 
-Dùng `setListeners` chỉ khi bạn đang **chủ động thay implementation gốc** và hiểu toàn bộ contract của Hibernate version tương ứng. Việc kế thừa/delegate default listener cũng phải được kiểm thử, không bảo đảm tự động tương đương về mọi side effect.
+Use `setListeners` only when **actively replacing the original implementation** and understanding the entire contract of the target Hibernate version. Even subclassing/delegating to a default listener must be tested and is not automatically guaranteed to preserve all side effects.
 
-## 17. Duplicate registration và duplication strategy
+## 17. Duplicate Registration and Duplication Strategy
 
-Có thể xảy ra:
+It can happen that:
 
 ~~~text
 META-INF/services
@@ -765,9 +765,9 @@ Spring IntegratorProvider
          -> ProductInsertListener
 ~~~
 
-Nếu hai integration paths cùng được dùng, một INSERT có thể kích hoạt listener hai lần hoặc gây lỗi duplicate registration tùy EventListenerRegistry strategy.
+If two integration paths are used together, a single INSERT may trigger the listener twice or cause a duplicate registration error depending on `EventListenerRegistry` strategy.
 
-Hibernate hỗ trợ thêm một `DuplicationStrategy`:
+Hibernate supports adding a `DuplicationStrategy`:
 
 ~~~java
 registry.addDuplicationStrategy(
@@ -775,11 +775,11 @@ registry.addDuplicationStrategy(
 );
 ~~~
 
-`CustomDuplicationStrategy` là implementation của `org.hibernate.event.service.spi.DuplicationStrategy`. Nó định nghĩa thế nào là listener trùng và chọn cách xử lý như báo lỗi, giữ bản gốc hoặc thay bản gốc theo contract.
+`CustomDuplicationStrategy` is an implementation of `org.hibernate.event.service.spi.DuplicationStrategy`. It defines what constitutes a duplicate listener and chooses how to handle it (error, keep original, or replace original per contract).
 
-Không phải mọi app cần custom strategy. Thường giải pháp đơn giản nhất là **đăng ký một Integrator theo đúng một đường**. Nếu plugin system cần nhiều đường, hãy có chính sách duplicate rõ ràng.
+Not every app needs a custom strategy. Usually the simplest solution is **registering an Integrator via exactly one path**. If a plugin system needs multiple paths, establish an explicit duplicate policy.
 
-### Không dùng static flag toàn JVM
+### Do Not Use a JVM-Wide Static Flag
 
 Anti-pattern:
 
@@ -795,13 +795,13 @@ public void integrate(...) {
 }
 ~~~
 
-Một JVM có thể có nhiều SessionFactories. Static flag có thể khiến factory thứ hai **không được đăng ký listener**; còn có race condition nếu nhiều factories bootstrap đồng thời.
+A single JVM can have multiple `SessionFactory` instances. A static flag can cause the second factory **not to have listeners registered**; there is also a race condition if multiple factories bootstrap concurrently.
 
-Listener registration thuộc phạm vi **factory/registry**, không phải một global boolean.
+Listener registration is scoped to the **factory/registry**, not a global boolean.
 
-## 18. Thứ tự listeners và module độc lập
+## 18. Listener Ordering and Independent Modules
 
-Nếu một event group có:
+If an event group has:
 
 ~~~text
 EventType.POST_INSERT
@@ -810,49 +810,49 @@ EventType.POST_INSERT
     AuditListener
 ~~~
 
-thứ tự thực thi có thể ảnh hưởng kết quả khi listeners phụ thuộc nhau. `appendListeners` thêm cuối, `prependListeners` thêm đầu.
+execution order can affect results when listeners depend on one another. `appendListeners` adds at the end, `prependListeners` adds at the front.
 
-Nhưng không được xây business rule dựa trên thứ tự discovery của **nhiều independent Integrators từ nhiều JAR** nếu không có contract bảo đảm.
+However, do not build business rules relying on the discovery order of **multiple independent Integrators from different JARs** without a guaranteed contract.
 
-Nếu AuditListener phải chạy trước MetricsListener, có thể:
+If `AuditListener` must run before `MetricsListener`, you can:
 
-- Đăng ký cả hai theo thứ tự tường minh từ một Integrator.
-- Tạo một composite listener điều phối.
-- Không đặt dependency quan trọng giữa hai plugins độc lập.
-- Test với version/classpath thực tế.
-- Không để hai listeners cùng thay entity state bất đồng.
+- Register both in explicit order from one Integrator.
+- Create a coordinating composite listener.
+- Avoid critical dependencies between two independent plugins.
+- Test against the actual version/classpath.
+- Avoid having two listeners mutate entity state inconsistently.
 
-Việc listener ở đầu hoặc cuối group còn ảnh hưởng nó quan sát trạng thái trước/sau default handler. Phải chọn EventType và thời điểm chính xác.
+Whether a listener sits at the front or end of a group also affects whether it observes state before or after the default handler. Choose the exact `EventType` and timing.
 
-## 19. Những EventType thường dùng
+## 19. Commonly Used `EventType`s
 
-| EventType | Ý nghĩa tổng quát |
+| `EventType` | General Meaning |
 | --- | --- |
-| `PERSIST` | Xử lý yêu cầu persist entity |
-| `MERGE` | Xử lý merge entity state |
-| `DELETE` | Xử lý yêu cầu delete |
-| `LOAD` | Xử lý entity load |
-| `PRE_INSERT` | Trước SQL INSERT |
-| `POST_INSERT` | Sau SQL INSERT |
-| `PRE_UPDATE` | Trước SQL UPDATE |
-| `POST_UPDATE` | Sau SQL UPDATE |
-| `PRE_DELETE` | Trước SQL DELETE |
-| `POST_DELETE` | Sau SQL DELETE |
-| `POST_LOAD` | Entity đã load |
+| `PERSIST` | Handles entity persist request |
+| `MERGE` | Handles merging entity state |
+| `DELETE` | Handles delete request |
+| `LOAD` | Handles entity load |
+| `PRE_INSERT` | Before SQL INSERT |
+| `POST_INSERT` | After SQL INSERT |
+| `PRE_UPDATE` | Before SQL UPDATE |
+| `POST_UPDATE` | After SQL UPDATE |
+| `PRE_DELETE` | Before SQL DELETE |
+| `POST_DELETE` | After SQL DELETE |
+| `POST_LOAD` | Entity loaded |
 | `FLUSH` | Flush processing |
 | `AUTO_FLUSH` | Auto-flush decision/processing |
-| `PRE_COLLECTION_UPDATE` | Trước collection update |
-| `POST_COLLECTION_UPDATE` | Sau collection update |
-| `POST_COLLECTION_RECREATE` | Sau collection create |
-| `POST_COLLECTION_REMOVE` | Sau collection remove |
+| `PRE_COLLECTION_UPDATE` | Before collection update |
+| `POST_COLLECTION_UPDATE` | After collection update |
+| `POST_COLLECTION_RECREATE` | After collection creation |
+| `POST_COLLECTION_REMOVE` | After collection removal |
 
-Không phải mọi Hibernate event tương ứng một public Session method. Một `persist` call có thể dẫn đến INSERT sau đó trong flush; cascade còn có thể tạo thêm operations.
+Not every Hibernate event corresponds one-to-one with a public `Session` method. A `persist` call may lead to an INSERT later at flush; cascading can also generate additional operations.
 
-Collection events có thể quan trọng khi muốn audit ManyToMany membership, vì thay đổi liên kết không nhất thiết gây entity `POST_UPDATE` trên mỗi phía.
+Collection events can be important when auditing `ManyToMany` membership, because link changes do not necessarily emit entity `POST_UPDATE` on either side.
 
-## 20. Veto semantics của `PreInsertEventListener`
+## 20. Veto Semantics of `PreInsertEventListener`
 
-Một ví dụ:
+An example:
 
 ~~~java
 import org.hibernate.event.spi.PreInsertEvent;
@@ -872,12 +872,12 @@ public final class ProductInsertGuard
             return true;  // veto
         }
 
-        return false;     // không veto
+        return false;     // do not veto
     }
 }
 ~~~
 
-Có thể đăng ký:
+Can be registered:
 
 ~~~java
 registry.prependListeners(
@@ -886,13 +886,13 @@ registry.prependListeners(
 );
 ~~~
 
-**`true` trong `onPreInsert` nghĩa là veto INSERT.** Không nhầm nó với boolean “validation passed”.
+**`true` in `onPreInsert` means veto the INSERT.** Do not confuse it with a boolean meaning "validation passed."
 
-Chú ý: Hibernate veto cơ chế cấp thấp không thay thế validation ở service/domain hoặc Jakarta Bean Validation. Nếu yêu cầu nghiệp vụ cần lỗi rõ cho người dùng, validation exception thường phù hợp hơn việc âm thầm veto một database operation.
+Note: Low-level Hibernate vetoing does not replace service/domain validation or Jakarta Bean Validation. If business logic requires a clear error for users, a validation exception is usually more appropriate than silently vetoing a database operation.
 
-## 21. POST_INSERT không phải sau commit
+## 21. `POST_INSERT` Is Not After Commit
 
-Luồng đơn giản:
+Simple flow:
 
 ~~~text
 transaction.begin()
@@ -906,13 +906,13 @@ flush() / SQL INSERT
     v
 POST_INSERT listener
     |
-    +── technical log hoặc metric
+    +── technical log or metric
     |
     v
-transaction.commit() hoặc rollback()
+transaction.commit() or rollback()
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Transaction tx = session.beginTransaction();
@@ -924,22 +924,22 @@ session.flush();
 tx.rollback();
 ~~~
 
-Listener có thể đã log rằng SQL INSERT được thực hiện, nhưng transaction rollback khiến row không tồn tại sau cùng. Với IDENTITY generator, một số INSERT có thể diễn ra sớm để lấy generated ID.
+The listener may have logged that the SQL INSERT executed, yet the transaction rollback means the row does not exist afterward. With an `IDENTITY` generator, some INSERTs may happen early to obtain the generated ID.
 
-**Không dùng callback POST_INSERT như một sự kiện nghiệp vụ “đã lưu thành công và commit”**. Đó là hai thời điểm khác nhau.
+**Do not use a `POST_INSERT` callback as a business event meaning "saved successfully and committed."** Those are two different moments.
 
-## 22. Post-commit listener và giới hạn delivery
+## 22. Post-Commit Listeners and Delivery Limits
 
-Hibernate cung cấp các post-commit event contracts như `PostCommitInsertEventListener` trên các phiên bản có hỗ trợ.
+Hibernate provides post-commit event contracts like `PostCommitInsertEventListener` on supported versions.
 
-Nhưng kể cả một callback chạy sau commit:
+Yet even for a callback running after commit:
 
-- Nếu process chết ngay sau DB commit nhưng trước callback, message có thể không được gửi.
-- Nếu gửi message xong mà client không nhận acknowledgment, retry có thể tạo duplicate.
-- Lỗi mạng hoặc broker outage có thể làm delivery thất bại.
-- Không tự có exactly-once cross-system guarantee.
+- If the process dies right after DB commit but before the callback, the message may never be sent.
+- If the message is sent and the client misses the acknowledgment, retrying can create duplicates.
+- Network errors or broker outages can cause delivery failure.
+- There is no automatic cross-system exactly-once guarantee.
 
-Với sự kiện cần bền vững, dùng **transactional outbox** hoặc một hệ thống transaction/CDC phù hợp:
+For durable events, use a **transactional outbox** or an appropriate transaction/CDC system:
 
 ~~~text
 Business transaction
@@ -958,14 +958,14 @@ Outbox relay/CDC
 Message broker
     |
     v
-Consumer idempotent
+Idempotent consumer
 ~~~
 
-Integrator có thể hỗ trợ instrumentation, nhưng không tự biến Hibernate POST_INSERT thành một hệ thống event bus bền vững.
+An Integrator can support instrumentation, but it does not automatically turn Hibernate `POST_INSERT` into a durable event bus.
 
-## 23. Listener concurrency và thread-safety
+## 23. Listener Concurrency and Thread-Safety
 
-Một listener gắn với factory có thể được gọi bởi nhiều Sessions/threads. Vì Hibernate Session không thread-safe, listener cũng không nên giữ Session/entity references dùng chéo request.
+A listener attached to a factory can be called by multiple Sessions/threads. Because Hibernate `Session` is not thread-safe, listeners must also avoid holding `Session`/entity references across requests.
 
 Anti-pattern:
 
@@ -986,7 +986,7 @@ public final class BadListener implements PostInsertEventListener {
 }
 ~~~
 
-Dùng `LongAdder` hoặc metrics backend thread-safe nếu cần đếm events:
+Use `LongAdder` or a thread-safe metrics backend if counting events:
 
 ~~~java
 private final LongAdder count = new LongAdder();
@@ -997,39 +997,39 @@ public void onPostInsert(PostInsertEvent event) {
 }
 ~~~
 
-Lưu ý bộ đếm này đếm **POST_INSERT events**, không nhất thiết đếm rows đã committed sau transaction rollback.
+Note that this counter counts **`POST_INSERT` events**, not necessarily committed rows after transaction rollbacks.
 
-Không lưu object `event.getEntity()` vào static list/global cache, vì có thể giữ object graph lớn và trộn dữ liệu giữa tenants/requests.
+Do not store `event.getEntity()` objects in a static list/global cache, as it can retain large object graphs and leak data across tenants/requests.
 
-## 24. Tránh thao tác reentrant trong Hibernate listener
+## 24. Avoiding Reentrant Operations in Hibernate Listeners
 
-Listener có thể chạy khi Hibernate đang flush action queue. Đừng tùy tiện:
+A listener may run while Hibernate is flushing the action queue. Do not arbitrarily do:
 
 ~~~java
 @Override
 public void onPostInsert(PostInsertEvent event) {
-    // Nguy cơ:
+    // Risk:
     // event.getSession().persist(new AuditRecord(...));
     // event.getSession().flush();
 }
 ~~~
 
-Những hành động trên có thể tạo:
+These actions can cause:
 
 - Reentrant flush.
 - Recursive event calls.
-- Action queue modification trong khi đang xử lý.
-- Cascade bất ngờ.
-- Session inconsistent state.
-- Transaction kéo dài hoặc deadlock.
+- Action queue modification while being iterated.
+- Unexpected cascades.
+- Inconsistent session state.
+- Prolonged transactions or deadlocks.
 
-Nếu cần audit entities, cân nhắc Hibernate Envers. Nếu muốn gửi domain events bền vững, cân nhắc service + outbox thay vì viết JDBC/network trong callback.
+If entity auditing is needed, consider Hibernate Envers. If durable domain events are needed, consider service + outbox rather than writing JDBC/network calls inside callbacks.
 
-Nếu thật sự phải mutate state trong pre-event contract, cần hiểu Hibernate state array/entity state synchronization, versioning và listeners chain theo đúng phiên bản.
+If state really must be mutated under a pre-event contract, you must understand Hibernate's state array/entity state synchronization, versioning, and listener chain for that exact version.
 
-## 25. Bulk mutation và native SQL có phát entity events không?
+## 25. Do Bulk Mutations and Native SQL Emit Entity Events?
 
-Một câu bulk HQL:
+A bulk HQL statement:
 
 ~~~java
 int updated = session.createMutationQuery(
@@ -1042,17 +1042,17 @@ int updated = session.createMutationQuery(
 .executeUpdate();
 ~~~
 
-không đi qua entity-by-entity dirty checking giống việc load Product, set field và flush. Vì vậy **không được mặc định `POST_UPDATE` listener chạy cho từng Product**.
+does not go through entity-by-entity dirty checking like loading `Product`, setting a field, and flushing. Thus **do not assume the `POST_UPDATE` listener runs for each `Product`**.
 
-Native SQL và JDBC trực tiếp cũng không tự kích hoạt Hibernate entity lifecycle callbacks tương ứng.
+Native SQL and direct JDBC likewise do not automatically trigger corresponding Hibernate entity lifecycle callbacks.
 
-Nếu yêu cầu nghiệp vụ là audit **mọi dữ liệu thay đổi ở database**, cần thêm hướng database audit trigger, CDC hoặc kiểm soát tất cả writers, không chỉ Hibernate listener.
+If the business requirement is to audit **all data changes in the database**, add database audit triggers, CDC, or control all writers, not just Hibernate listeners.
 
-Collection changes cũng có event types riêng, không nhất thiết phát entity update cho tất cả linked entities.
+Collection changes also have their own event types, and do not necessarily emit entity updates for all linked entities.
 
-## 26. Integrator và `@EntityListeners` của JPA
+## 26. Integrator vs. JPA `@EntityListeners`
 
-Nếu chỉ muốn thao tác đơn giản ở một entity:
+If only simple operations on an entity are needed:
 
 ~~~java
 @Entity
@@ -1077,59 +1077,59 @@ public class ProductLifecycleListener {
 }
 ~~~
 
-**JPA callbacks** có ưu điểm:
+**JPA callbacks** have advantages:
 
-- Portable giữa các JPA providers.
-- Dễ gắn với từng entity/hierarchy.
-- Không cần ServiceLoader hoặc Integrator.
-- Phù hợp normalization/validation đơn giản.
+- Portable across JPA providers.
+- Easy to attach to specific entities/hierarchies.
+- No `ServiceLoader` or `Integrator` needed.
+- Suitable for simple normalization/validation.
 
-**Hibernate Integrator/event listeners** phù hợp hơn khi:
+**Hibernate Integrator/event listeners** are more suitable when:
 
-- Muốn extension hoạt động ở cấp SessionFactory.
-- Viết reusable library tách khỏi entity annotations.
-- Cần Hibernate-specific event metadata.
-- Cần collection events, listener ordering hoặc registry access.
-- Muốn đăng ký cùng lúc nhiều event types.
+- An extension needs to operate at the `SessionFactory` level.
+- Writing a reusable library decoupled from entity annotations.
+- Hibernate-specific event metadata is needed.
+- Collection events, listener ordering, or registry access is needed.
+- Registering across multiple event types at once.
 
-Không dùng SPI cấp thấp chỉ vì có thể dùng; chọn abstraction đơn giản nhất đáp ứng use case.
+Do not use low-level SPI just because you can; choose the simplest abstraction that satisfies the use case.
 
-## 27. Integrator và `Interceptor`
+## 27. Integrator vs. `Interceptor`
 
-Hibernate `org.hibernate.Interceptor` cung cấp một bộ callbacks liên quan tới Session/entity events.
+Hibernate `org.hibernate.Interceptor` provides a set of callbacks related to Session/entity events.
 
-| Tiêu chí | `Integrator` | `Interceptor` | Hibernate event listener |
+| Criterion | `Integrator` | `Interceptor` | Hibernate Event Listener |
 | --- | --- | --- | --- |
-| Vai trò chính | Đăng ký integration khi bootstrap | Hook hoạt động Session/ORM | Xử lý event type cụ thể |
-| Thời điểm chính | SessionFactory construction | Runtime | Runtime |
-| Đăng ký plugin | Có | Không phải vai trò chính | Do plugin/registry đăng ký |
-| Dữ liệu event | Metadata/registry | Interceptor callback arguments | Event-specific objects |
-| Portable JPA | Không | Không | Không |
+| Primary role | Register integration at bootstrap | Hook Session/ORM activity | Handle a specific event type |
+| Primary timing | `SessionFactory` construction | Runtime | Runtime |
+| Plugin registration | Yes | Not its primary role | Registered by plugin/registry |
+| Event data | Metadata/registry | Interceptor callback arguments | Event-specific objects |
+| Portable JPA | No | No | No |
 
-Nếu đã có một Interceptor hook đáp ứng nhu cầu, có thể không cần Integrator. Nếu cần nhiều listener groups hoặc đóng gói một plugin tự đăng ký, Integrator là cơ chế phù hợp.
+If an `Interceptor` hook already meets the need, an `Integrator` may be unnecessary. If multiple listener groups or a self-registering plugin are needed, `Integrator` is the right mechanism.
 
-## 28. Integrator khác ServiceContributor và TypeContributor
+## 28. Integrator vs. `ServiceContributor` and `TypeContributor`
 
-Hibernate có nhiều extension points cho **các giai đoạn bootstrap khác nhau**:
+Hibernate has multiple extension points for **different bootstrap stages**:
 
-| Nhu cầu | Cơ chế nên cân nhắc |
+| Need | Mechanism to Consider |
 | --- | --- |
-| Đăng ký event listeners lúc factory khởi tạo | `Integrator` |
-| Thêm service vào registry | `ServiceContributor` / service initiator phù hợp |
-| Đăng ký custom Java/JDBC types | `TypeContributor` |
-| Đăng ký SQL/HQL functions | `FunctionContributor` |
-| Đóng góp mappings trước metadata completion | `AdditionalMappingContributor` hoặc boot mapping SPI |
-| Đăng ký short-name strategy | `StrategyRegistrationProvider` |
-| Xử lý callback entity theo JPA | `@EntityListeners` |
-| Giao tiếp cross-system sau commit | Transactional outbox/message relay |
+| Register event listeners at factory startup | `Integrator` |
+| Add a service to the registry | `ServiceContributor` / appropriate service initiator |
+| Register custom Java/JDBC types | `TypeContributor` |
+| Register SQL/HQL functions | `FunctionContributor` |
+| Contribute mappings before metadata completion | `AdditionalMappingContributor` or boot mapping SPI |
+| Register short-name strategy | `StrategyRegistrationProvider` |
+| Handle entity callbacks per JPA | `@EntityListeners` |
+| Cross-system communication after commit | Transactional outbox/message relay |
 
-**Integrator không phải hook để sửa tất cả metadata sau khi nó đã được compiled.** Nếu muốn metadata builder nhìn thấy một type/function/mapping, phải đăng ký ở giai đoạn sớm phù hợp.
+**`Integrator` is not a hook to alter all metadata after it has been compiled.** If the metadata builder needs to see a type/function/mapping, register it at the appropriate earlier stage.
 
-Đừng dùng `Integrator.integrate` để chạy DDL, thêm cột hoặc thay thế migration tool.
+Do not use `Integrator.integrate` to execute DDL, add columns, or replace a migration tool.
 
-## 29. Các registry trong Hibernate
+## 29. Registries in Hibernate
 
-Khái niệm:
+Conceptually:
 
 ~~~text
 BootstrapServiceRegistry
@@ -1147,25 +1147,25 @@ Metadata / mappings
           |
           v
 SessionFactoryServiceRegistry
-  - Services gắn SessionFactory
+  - Services attached to SessionFactory
   - EventListenerRegistry
           |
           v
 Runtime SessionFactory
 ~~~
 
-Đây là sơ đồ tổ chức khái niệm. Chi tiết service placement có thể khác theo Hibernate version.
+This is a conceptual organizational diagram. Specific service placement may differ by Hibernate version.
 
-Ý nghĩa kiến trúc:
+Architectural implications:
 
-- Một số services cần có **trước** metadata building.
-- Một số components chỉ có ý nghĩa khi SessionFactory được tạo.
-- Integrator được gọi khi factory đang khởi tạo, không phải ngay khi application JVM launch.
-- Runtime listeners được giữ bởi registry của factory, không phải bởi mỗi EntityManager độc lập.
+- Some services must exist **before** metadata building.
+- Some components only make sense once `SessionFactory` is created.
+- `Integrator` is called while the factory is initializing, not immediately when the application JVM launches.
+- Runtime listeners are held by the factory's registry, not by each `EntityManager` independently.
 
-## 30. `disintegrate` và cleanup
+## 30. `disintegrate` and Cleanup
 
-Nếu Integrator sở hữu tài nguyên riêng, dùng shutdown hook:
+If an Integrator owns its own resources, use the shutdown hook:
 
 ~~~java
 public final class MetricsIntegrator implements Integrator {
@@ -1201,15 +1201,15 @@ public final class MetricsIntegrator implements Integrator {
 }
 ~~~
 
-`MetricsCollector`/`MetricsInsertListener` là classes minh họa do ứng dụng định nghĩa.
+`MetricsCollector`/`MetricsInsertListener` are illustrative application-defined classes.
 
-**Ownership quan trọng:** nếu collector được inject từ Spring và dùng chung với nơi khác, Integrator không được tự đóng nó. Nếu một Integrator instance được chia sẻ giữa nhiều factories, một field `collector` duy nhất có thể gây nhầm lẫn lifecycle; nên thiết kế state theo factory hoặc tránh mutable state.
+**Ownership matters:** if the collector is injected from Spring and shared elsewhere, the Integrator must not close it on its own. If one Integrator instance is shared across multiple factories, a single `collector` field can confuse lifecycles; design per-factory state or avoid mutable state.
 
-Không lưu SessionFactory vào static map sống mãi nếu không có cơ chế cleanup.
+Do not retain `SessionFactory` in a static map forever without a cleanup mechanism.
 
-## 31. Tích hợp nhiều SessionFactory
+## 31. Integrating Multiple SessionFactories
 
-Một ứng dụng có thể có:
+An application can have:
 
 ~~~text
 Catalog SessionFactory
@@ -1221,20 +1221,20 @@ Reporting SessionFactory
   -> Registry B
 ~~~
 
-Mỗi factory cần listeners của chính nó. Một `registered` flag global có thể khiến factory thứ hai không được đăng ký.
+Each factory needs its own listeners. A global `registered` flag can prevent the second factory from being registered.
 
-Ngoài ra:
+Furthermore:
 
-- JPA `IntegratorProvider` có thể phải được áp dụng riêng cho từng factory.
-- Spring customizers không nhất thiết áp dụng cho factories tự tạo không đi qua auto-config.
-- Event listener instance có thể được gọi đồng thời ở nhiều threads.
-- Không mặc định shutdown factory A được phép đóng shared service do factory B đang dùng.
+- JPA `IntegratorProvider` may need to be applied separately to each factory.
+- Spring customizers do not necessarily apply to manually created factories outside auto-config.
+- Event listener instances can be invoked concurrently on multiple threads.
+- Do not assume shutting down factory A may close a shared service still used by factory B.
 
-Registration và cleanup phải gắn với **đúng lifecycle**.
+Registration and cleanup must be bound to the **exact lifecycle**.
 
-## 32. Bật/tắt extension theo cấu hình
+## 32. Toggling Extensions via Configuration
 
-Ví dụ Spring Boot 3.x, dùng một configuration object do app định nghĩa:
+Spring Boot 3.x example using an app-defined configuration object:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -1259,13 +1259,13 @@ public class HibernateExtensionConfiguration {
 }
 ~~~
 
-`ExtensionSettings` là type minh họa của ứng dụng. Việc chọn Integrator diễn ra **trước khi SessionFactory được xây**, không thể dùng cùng customizer để bật/tắt listener của factory đang hoạt động giữa requests.
+`ExtensionSettings` is an illustrative application type. Choosing Integrators happens **before `SessionFactory` is built**; you cannot use the same customizer to toggle a running factory's listeners between requests.
 
-Nếu cần runtime feature toggle, có thể để listener đọc feature flag thread-safe, nhưng phải xử lý consistency, performance và business semantics. Không tùy tiện chỉnh EventListenerRegistry sau bootstrap khi nhiều Sessions đang dùng nó.
+If a runtime feature toggle is needed, the listener can read a thread-safe feature flag, while handling consistency, performance, and business semantics. Do not mutate `EventListenerRegistry` after bootstrap while Sessions are using it.
 
-### Nhiều customizers cùng ghi một key
+### Multiple Customizers Writing the Same Key
 
-Nếu hai modules đều:
+If two modules both do:
 
 ~~~java
 properties.put(
@@ -1274,7 +1274,7 @@ properties.put(
 );
 ~~~
 
-Map value có thể bị ghi đè, không tự merge. Một ứng dụng phức tạp nên có một aggregator:
+the map value can be overwritten rather than merged automatically. A complex application should have an aggregator:
 
 ~~~java
 List<Integrator> integrators = List.of(
@@ -1288,22 +1288,22 @@ properties.put(
 );
 ~~~
 
-`MetricsIntegrator` là class minh họa. Cách này rõ ràng hơn hai beans cùng ghi property key và phụ thuộc order.
+`MetricsIntegrator` is an illustrative class. This is clearer than two beans writing the same property key and relying on ordering.
 
-## 33. Classloading và JPMS
+## 33. Classloading and JPMS
 
-ServiceLoader discovery phụ thuộc classloader visibility.
+`ServiceLoader` discovery depends on classloader visibility.
 
-Các môi trường có thể khác nhau:
+Environments can vary:
 
 - Java classpath.
 - Spring Boot executable JAR.
 - Application server modules.
 - OSGi.
 - Java Platform Module System.
-- Plugin classloaders riêng.
+- Custom plugin classloaders.
 
-Ở classpath truyền thống, descriptor `META-INF/services/...` là cách phổ biến. Với explicit Java modules, có thể cần khai báo `provides ... with ...` ở `module-info.java`:
+On the traditional classpath, the `META-INF/services/...` descriptor is common. With explicit Java modules, you may need `provides ... with ...` in `module-info.java`:
 
 ~~~java
 module com.example.catalog.extension {
@@ -1314,65 +1314,65 @@ module com.example.catalog.extension {
 }
 ~~~
 
-Tên module thực tế cần xác nhận theo Hibernate artifact/version. Đoạn này minh họa nguyên tắc `provides` của JPMS, không phải cấu hình JPMS universal cho mọi app.
+Exact module names must be confirmed against the Hibernate artifact/version. This snippet illustrates the JPMS `provides` principle, not a universal JPMS config for every app.
 
-Nếu gặp ServiceLoader không tìm thấy provider, kiểm tra module path/classpath, resource packaging, no-arg constructor, FQCN và provider visibility.
+If `ServiceLoader` fails to find a provider, check module path/classpath, resource packaging, no-arg constructor, FQCN, and provider visibility.
 
-## 34. Hibernate 5.x, 6.x và 7.x không có SPI hoàn toàn giống nhau
+## 34. Hibernate 5.x, 6.x, and 7.x Do Not Have Identical SPIs
 
-| Khía cạnh | Hibernate 5.x | Hibernate 6.6 | Hibernate 7.2 |
+| Aspect | Hibernate 5.x | Hibernate 6.6 | Hibernate 7.2 |
 | --- | --- | --- | --- |
-| Integrator lifecycle | Có | Có | Có |
-| Signature mới có `BootstrapContext` | Tùy minor/version | Có | Có |
-| Overload cũ nhận service registry | Phổ biến ở các bản cũ | Deprecated | Có thể thay đổi/loại bỏ |
-| `sessionFactory.getEventListenerRegistry()` | Không mặc định | Không phải method tương tự 7.x | Có |
-| `disintegrate` abstract/default | Tùy version | Abstract | Default |
-| ServiceLoader discovery | Có | Được khuyến nghị | Được khuyến nghị |
-| Registry/event SPI | Theo phiên bản | 6.x | 7.x |
+| Integrator lifecycle | Yes | Yes | Yes |
+| Newer signature with `BootstrapContext` | Depends on minor/version | Yes | Yes |
+| Old overload taking service registry | Common in older releases | Deprecated | May change/be removed |
+| `sessionFactory.getEventListenerRegistry()` | Not by default | Not an equivalent 7.x method | Yes |
+| `disintegrate` abstract/default | Depends on version | Abstract | Default |
+| `ServiceLoader` discovery | Yes | Recommended | Recommended |
+| Registry/event SPI | Version-specific | 6.x | 7.x |
 
-Không sao chép code Hibernate 5.x sang 7.x chỉ bằng cách đổi `javax.persistence` thành `jakarta.persistence`. Integrator, event contracts và bootstrap service registry cũng có thay đổi.
+Do not port Hibernate 5.x code to 7.x merely by changing `javax.persistence` to `jakarta.persistence`. `Integrator`, event contracts, and bootstrap service registries also changed.
 
-Một library extension nên công bố rõ Hibernate version range đã được kiểm thử.
+An extension library should explicitly state the tested Hibernate version range.
 
 ## 35. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `integrate` không chạy | Chưa đăng ký provider | Kiểm tra ServiceLoader, bootstrap builder hoặc IntegratorProvider |
-| `@Component` nhưng Hibernate không thấy | Spring bean scanning khác Hibernate SPI discovery | Cung cấp HibernatePropertiesCustomizer |
-| `ServiceConfigurationError` | FQCN sai, class không load được, thiếu ctor | Kiểm tra META-INF/services và classpath |
-| Chạy trong IDE, lỗi packaged JAR | Service descriptors bị mất khi shade | Merge/rewrite service files |
-| Code 5.x không compile ở 6.x | Signature deprecated/removed | Đối chiếu Javadocs |
-| `getEventListenerRegistry()` không có | Dùng convenience API ở version cũ | Lấy registry từ service registry |
-| Listener không gọi khi persist | Chưa flush, chọn sai EventType hoặc dùng bulk/native SQL | Kiểm tra lifecycle |
-| Một event bị log hai lần | Provider/Integrator đăng ký trùng | Một cơ chế chính hoặc duplication strategy |
-| Spring dependency null | ServiceLoader không có DI | Truyền dependency qua IntegratorProvider |
-| Persist/merge/cascade hỏng | `setListeners` xóa default handler | Chuyển append/prepend và kiểm thử |
-| Message đã gửi nhưng DB rollback | POST_INSERT không phải after-commit | Outbox/transaction-aware design |
-| POST_UPDATE không chạy cho bulk HQL | Bulk mutation bypass entity callbacks | Audit ở đường khác |
-| Listener gọi flush gây lỗi | Reentrant event handling | Tránh mutate/flush trong listener |
-| Lỗi chỉ ở factory thứ hai | Static registered flag | Registration theo mỗi factory |
-| Memory leak khi restart | Giữ SessionFactory/listener/classloader reference | Cleanup/disintegrate |
-| Nhiều thread cập nhật counter sai | Listener mutable state không thread-safe | Atomic/LongAdder hoặc metrics backend |
-| Query từ Integrator lỗi startup | Factory chưa initialized | Chỉ register ở integrate |
-| Listener gửi network quá chậm | Blocking I/O trong transaction event | Outbox/async relay |
+| `integrate` does not run | Provider not registered | Check `ServiceLoader`, bootstrap builder, or `IntegratorProvider` |
+| `@Component` present, but Hibernate does not see it | Spring bean scanning differs from Hibernate SPI discovery | Provide `HibernatePropertiesCustomizer` |
+| `ServiceConfigurationError` | Wrong FQCN, class unloadable, missing ctor | Check `META-INF/services` and classpath |
+| Works in IDE, fails in packaged JAR | Service descriptors lost during shading | Merge/rewrite service files |
+| 5.x code fails to compile on 6.x | Signature deprecated/removed | Check Javadocs |
+| `getEventListenerRegistry()` missing | Using convenience API on older version | Retrieve registry from service registry |
+| Listener not called on persist | Not flushed yet, wrong `EventType`, or bulk/native SQL | Check lifecycle |
+| Event logged twice | Duplicate Provider/Integrator registration | Single primary path or duplication strategy |
+| Spring dependency is null | `ServiceLoader` has no DI | Pass dependency via `IntegratorProvider` |
+| Persist/merge/cascade broken | `setListeners` wiped default handlers | Switch to append/prepend and test |
+| Message sent yet DB rolled back | `POST_INSERT` is not after-commit | Outbox/transaction-aware design |
+| `POST_UPDATE` not running for bulk HQL | Bulk mutation bypasses entity callbacks | Audit via another path |
+| Listener calling flush causes error | Reentrant event handling | Avoid mutating/flushing inside listeners |
+| Fails only on second factory | Static `registered` flag | Registration scoped per factory |
+| Memory leak on restart | Retaining `SessionFactory`/listener/classloader reference | Cleanup/`disintegrate` |
+| Multiple threads corrupt counter | Non-thread-safe mutable listener state | `Atomic`/`LongAdder` or metrics backend |
+| Query in Integrator fails startup | Factory not initialized yet | Only register inside `integrate` |
+| Listener network call too slow | Blocking I/O inside transaction event | Outbox/async relay |
 
-## 36. Quy trình chọn extension point
+## 36. Extension Point Selection Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Cần mở rộng Hibernate"] --> B{"Chỉ là business code của service?"}
-    B -- "Có" --> C["Dùng service/domain"]
-    B -- "Không" --> D{"JPA lifecycle callback đủ không?"}
-    D -- "Có" --> E["@PrePersist / @PostUpdate / EntityListeners"]
-    D -- "Không" --> F{"Cần type, function, mapping trước metadata?"}
-    F -- "Có" --> G["TypeContributor / FunctionContributor / mapping SPI"]
-    F -- "Không" --> H{"Cần custom service registry?"}
-    H -- "Có" --> I["ServiceContributor hoặc service initiator"]
-    H -- "Không" --> J{"Cần Hibernate event listener?"}
-    J -- "Có" --> K["Listener + Integrator"]
-    J -- "Không" --> L["Cân nhắc Interceptor/API khác"]
-    K --> M{"Cách bootstrap?"}
+    A["Need to extend Hibernate"] --> B{"Just service business code?"}
+    B -- "Yes" --> C["Use service/domain"]
+    B -- "No" --> D{"Are JPA lifecycle callbacks enough?"}
+    D -- "Yes" --> E["@PrePersist / @PostUpdate / EntityListeners"]
+    D -- "No" --> F{"Need type, function, mapping before metadata?"}
+    F -- "Yes" --> G["TypeContributor / FunctionContributor / mapping SPI"]
+    F -- "No" --> H{"Need custom service registry?"}
+    H -- "Yes" --> I["ServiceContributor or service initiator"]
+    H -- "No" --> J{"Need Hibernate event listener?"}
+    J -- "Yes" --> K["Listener + Integrator"]
+    J -- "No" --> L["Consider Interceptor/other API"]
+    K --> M{"Bootstrap method?"}
     M --> N["ServiceLoader"]
     M --> O["JPA IntegratorProvider / Spring"]
     M --> P["BootstrapServiceRegistryBuilder"]
@@ -1381,145 +1381,145 @@ flowchart TD
     P --> Q
 ~~~
 
-## 37. Bài tập tình huống
+## 37. Scenario Exercises
 
-**Bài 1.** `integrate(...)` được gọi với mỗi INSERT?
+**Exercise 1.** Is `integrate(...)` invoked on every INSERT?
 
-**Đáp án:** Không. Nó được gọi trong bootstrap của SessionFactory; listener `onPostInsert` mới được gọi theo insert events.
+**Answer:** No. It is invoked during `SessionFactory` bootstrap; the `onPostInsert` listener is what gets invoked on insert events.
 
-**Bài 2.** File nào để ServiceLoader thấy Integrator?
+**Exercise 2.** Which file lets `ServiceLoader` find the Integrator?
 
-**Đáp án:** `META-INF/services/org.hibernate.integrator.spi.Integrator` chứa FQCN của implementation.
+**Answer:** `META-INF/services/org.hibernate.integrator.spi.Integrator` containing the FQCN of the implementation.
 
-**Bài 3.** Chỉ có `@Component` trên CatalogIntegrator đã đủ chưa?
+**Exercise 3.** Is placing `@Component` on `CatalogIntegrator` alone enough?
 
-**Đáp án:** Chưa. Phải đăng ký với Hibernate, ví dụ qua ServiceLoader hoặc IntegratorProvider.
+**Answer:** No. It must be registered with Hibernate, e.g., via `ServiceLoader` or `IntegratorProvider`.
 
-**Bài 4.** Native Hibernate bootstrap dùng method nào?
+**Exercise 4.** Which method does native Hibernate bootstrap use?
 
-**Đáp án:** `BootstrapServiceRegistryBuilder.applyIntegrator(integrator)` trước khi build factory.
+**Answer:** `BootstrapServiceRegistryBuilder.applyIntegrator(integrator)` before building the factory.
 
-**Bài 5.** JPA bootstrap property để truyền danh sách Integrators?
+**Exercise 5.** What is the JPA bootstrap property for passing a list of Integrators?
 
-**Đáp án:** `hibernate.integrator_provider`, nhận `IntegratorProvider` phù hợp Hibernate version.
+**Answer:** `hibernate.integrator_provider`, taking an `IntegratorProvider` compatible with the Hibernate version.
 
-**Bài 6.** Spring Boot 3 dùng import customizer nào?
+**Exercise 6.** Which customizer import does Spring Boot 3 use?
 
-**Đáp án:** `org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer`. Với Boot 4, package chuyển sang `org.springframework.boot.hibernate.autoconfigure`.
+**Answer:** `org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer`. With Boot 4, the package moved to `org.springframework.boot.hibernate.autoconfigure`.
 
-**Bài 7.** Muốn thêm một listener log, chọn `appendListeners` hay `setListeners`?
+**Exercise 7.** To add a logging listener, choose `appendListeners` or `setListeners`?
 
-**Đáp án:** Thường `appendListeners`; `setListeners` có thể loại default listeners.
+**Answer:** Typically `appendListeners`; `setListeners` can drop default listeners.
 
-**Bài 8.** Cùng Integrator đăng ký cả ServiceLoader và Spring provider?
+**Exercise 8.** What happens if the same Integrator is registered via both `ServiceLoader` and a Spring provider?
 
-**Đáp án:** Có nguy cơ duplicate listener; chọn một đường chính hoặc policy duplication cụ thể.
+**Answer:** Risk of duplicate listeners; pick one primary path or an explicit duplication policy.
 
-**Bài 9.** POST_INSERT đã xảy ra nhưng rollback. Audit log có thể tồn tại không?
+**Exercise 9.** `POST_INSERT` ran, then rollback occurred. Could an audit log still exist?
 
-**Đáp án:** Có. Event xảy ra trước commit, nên log không chứng minh row được commit.
+**Answer:** Yes. The event occurs before commit, so the log does not prove the row committed.
 
-**Bài 10.** `PreInsertEventListener.onPreInsert` trả true nghĩa gì?
+**Exercise 10.** What does `PreInsertEventListener.onPreInsert` returning `true` mean?
 
-**Đáp án:** Veto insert, không phải validation pass.
+**Answer:** Veto the insert, not validation passed.
 
-**Bài 11.** Có nên gửi Kafka từ PostInsertEventListener nếu cần message durable?
+**Exercise 11.** Should Kafka messages be sent from `PostInsertEventListener` if durable delivery is needed?
 
-**Đáp án:** Không nên; dùng transactional outbox/relay và consumer idempotent.
+**Answer:** No; use a transactional outbox/relay and idempotent consumers.
 
-**Bài 12.** Bulk HQL update có phát POST_UPDATE từng entity?
+**Exercise 12.** Does a bulk HQL update emit `POST_UPDATE` per entity?
 
-**Đáp án:** Không mặc định. Bulk mutation bypass entity-by-entity lifecycle.
+**Answer:** Not by default. Bulk mutations bypass the entity-by-entity lifecycle.
 
-**Bài 13.** Static boolean `registered` có tốt khi app có nhiều factories?
+**Exercise 13.** Is a static boolean `registered` good when the app has multiple factories?
 
-**Đáp án:** Không, vì mỗi factory có registry riêng.
+**Answer:** No, because each factory has its own registry.
 
-**Bài 14.** Cần đăng ký custom SQL function trước metadata compilation, dùng Integrator?
+**Exercise 14.** If a custom SQL function must be registered before metadata compilation, use `Integrator`?
 
-**Đáp án:** Nên dùng `FunctionContributor` hoặc boot extension phù hợp, không chờ integrate.
+**Answer:** Use `FunctionContributor` or an appropriate boot extension instead of waiting for `integrate`.
 
-**Bài 15.** Trong `integrate` mở Session để query metadata ứng dụng có an toàn không?
+**Exercise 15.** Is it safe to open a `Session` inside `integrate` to query application metadata?
 
-**Đáp án:** Không; factory chưa fully initialized. Dùng boot metadata/registry và chỉ đăng ký components.
+**Answer:** No; the factory is not fully initialized yet. Use boot metadata/registries and only register components.
 
-**Bài 16.** Listener tăng shared `long count++` có an toàn không?
+**Exercise 16.** Is a listener incrementing a shared `long count++` safe?
 
-**Đáp án:** Không khi nhiều threads gọi; cần thread-safe counter và đặt tên metric đúng event semantics.
+**Answer:** Not when multiple threads invoke it; use a thread-safe counter and name the metric accurately for event semantics.
 
-**Bài 17.** Vì sao listener có thể làm Hibernate persist bị hỏng?
+**Exercise 17.** Why can a listener break Hibernate `persist`?
 
-**Đáp án:** Nếu `setListeners` thay default group, những handler core bị loại, khiến state transitions/cascades/callbacks thay đổi.
+**Answer:** If `setListeners` replaces the default group, core handlers are removed, altering state transitions/cascades/callbacks.
 
-**Bài 18.** Khi đóng factory, Integrator phải đóng một Spring singleton được inject không?
+**Exercise 18.** When closing a factory, should the Integrator close an injected Spring singleton?
 
-**Đáp án:** Không. Chỉ đóng resources do chính integration sở hữu; shared dependency do owner khác quản lý.
+**Answer:** No. Only close resources owned by the integration itself; shared dependencies are managed by their own owner.
 
-## 38. Checklist triển khai
+## 38. Implementation Checklist
 
-Trước khi viết:
+Before writing:
 
-- Xác định use case cần Hibernate SPI hay chỉ service/JPA callback.
-- Chọn đúng EventType và điểm thời gian (before SQL, after SQL, after commit).
-- Xác định entity/collection events và bulk/native SQL exclusions.
-- Kiểm tra tác dụng phụ của callback khi transaction rollback.
-- Tránh network I/O hoặc reentrant flush.
+- Determine whether the use case needs Hibernate SPI or just a service/JPA callback.
+- Choose the right `EventType` and point in time (before SQL, after SQL, after commit).
+- Identify entity/collection events and bulk/native SQL exclusions.
+- Check callback side effects on transaction rollback.
+- Avoid network I/O or reentrant flushing.
 
-Khi tạo listener:
+When creating the listener:
 
-- Triển khai đúng listener contract của Hibernate version.
-- Giữ listener thread-safe và ngắn gọn.
-- Không lưu managed entities/Session references toàn cục.
-- Tránh làm thay đổi business data khi chưa hiểu state array/action queue.
-- Không dùng callback như message broker thay thế.
+- Implement the exact listener contract for your Hibernate version.
+- Keep the listener thread-safe and concise.
+- Do not store managed entities/`Session` references globally.
+- Avoid mutating business data without understanding state arrays/action queues.
+- Do not use callbacks as a message broker replacement.
 
-Khi tạo Integrator:
+When creating the Integrator:
 
-- Dùng `integrate` signature phù hợp.
-- Không mở Session/query tại bootstrap.
-- Lấy EventListenerRegistry chính xác.
-- Ưu tiên `appendListeners`/`prependListeners`.
-- Xác định duplicate behavior.
-- Cleanup tài nguyên owned ở `disintegrate` khi cần.
+- Use the appropriate `integrate` signature.
+- Do not open a `Session`/query during bootstrap.
+- Obtain `EventListenerRegistry` properly.
+- Prefer `appendListeners`/`prependListeners`.
+- Define duplicate behavior.
+- Clean up owned resources in `disintegrate` when needed.
 
-Khi đăng ký:
+When registering:
 
-- Chọn một cách chính: ServiceLoader, native builder, JPA provider hoặc Spring customizer.
-- Kiểm tra descriptors và fat JAR resource merge.
-- Kiểm tra Spring Boot major package.
-- Nếu nhiều EntityManagerFactories, đặt provider cho đúng factory.
-- Không dùng static global guard sai scope.
+- Pick one primary mechanism: `ServiceLoader`, native builder, JPA provider, or Spring customizer.
+- Verify descriptors and fat JAR resource merging.
+- Verify the Spring Boot major package.
+- If multiple `EntityManagerFactory` beans exist, configure the provider for the right factory.
+- Do not use a static global guard with the wrong scope.
 
-Khi phát hành:
+When releasing:
 
-- Test Hibernate version được hỗ trợ và đường registration trong artifact thật.
-- Kiểm tra persist/merge/cascade default behavior còn hoạt động.
-- Kiểm tra duplicate registration và lifecycle nhiều factories.
-- Kiểm tra rollback, concurrency, external side effects.
-- Quan sát logs/metrics nhưng tránh lộ dữ liệu nhạy cảm.
+- Test against supported Hibernate versions and the registration path in the real artifact.
+- Verify default persist/merge/cascade behavior still works.
+- Verify duplicate registration and multi-factory lifecycle.
+- Test rollback, concurrency, and external side effects.
+- Observe logs/metrics while avoiding leaking sensitive data.
 
-## 39. Tổng kết
+## 39. Summary
 
-**`Integrator` là điểm tích hợp SPI khi Hibernate tạo `SessionFactory`.** Nó không phải entity callback và không phải nơi thực hiện nghiệp vụ trong transaction.
+**`Integrator` is the SPI integration point when Hibernate builds a `SessionFactory`.** It is not an entity callback and not a place to execute business logic inside a transaction.
 
-Những điều quan trọng:
+Key takeaways:
 
-1. `integrate(Metadata, BootstrapContext, SessionFactoryImplementor)` dùng để đăng ký integration, thường qua `EventListenerRegistry`.
-2. Hibernate 6.6 và 7.2 có khác biệt nhỏ ở API/overloads; phải kiểm tra đúng Javadocs.
-3. `appendListeners` thêm listener; `setListeners` thay group, có thể phá default persistence behavior.
-4. ServiceLoader discovery dựa vào `META-INF/services/org.hibernate.integrator.spi.Integrator`.
-5. Native bootstrap có `BootstrapServiceRegistryBuilder.applyIntegrator`.
-6. JPA Hibernate bootstrap có `hibernate.integrator_provider` và `IntegratorProvider`.
-7. Spring Boot có `HibernatePropertiesCustomizer`, với package khác nhau giữa Boot 3 và Boot 4.
-8. Một listener phải thread-safe và có lifecycle/transaction semantics rõ ràng.
-9. POST_INSERT không tương đương COMMIT, và bulk HQL/native SQL không đi qua mọi entity event hooks.
-10. Tránh duplicate registration, static global flags và side effects khó rollback.
-11. Nếu cần custom type/function/service/metadata, chọn extension SPI đúng giai đoạn thay vì dùng Integrator cho mọi thứ.
-12. Với notification bền vững, dùng outbox/relay phù hợp; Integrator không tự cung cấp delivery guarantee.
+1. `integrate(Metadata, BootstrapContext, SessionFactoryImplementor)` is used to register integrations, typically via `EventListenerRegistry`.
+2. Hibernate 6.6 and 7.2 have minor differences in APIs/overloads; check the exact Javadocs.
+3. `appendListeners` adds a listener; `setListeners` replaces the group and can break default persistence behavior.
+4. `ServiceLoader` discovery relies on `META-INF/services/org.hibernate.integrator.spi.Integrator`.
+5. Native bootstrap has `BootstrapServiceRegistryBuilder.applyIntegrator`.
+6. JPA Hibernate bootstrap has `hibernate.integrator_provider` and `IntegratorProvider`.
+7. Spring Boot has `HibernatePropertiesCustomizer`, with different packages between Boot 3 and Boot 4.
+8. A listener must be thread-safe and have clear lifecycle/transaction semantics.
+9. `POST_INSERT` does not equal `COMMIT`, and bulk HQL/native SQL do not go through all entity event hooks.
+10. Avoid duplicate registration, static global flags, and side effects that are hard to roll back.
+11. If custom types/functions/services/mappings are needed, choose the right stage's extension SPI instead of using `Integrator` for everything.
+12. For durable notifications, use an appropriate outbox/relay; `Integrator` does not provide delivery guarantees by itself.
 
-Một thiết kế tốt xác định rõ **cần mở rộng ở giai đoạn nào, event nào phải quan sát, ai sở hữu tài nguyên, và ứng dụng sẽ hoạt động ra sao khi transaction rollback hoặc nhiều SessionFactories cùng tồn tại**. Khi trả lời được những câu hỏi đó, Integrator cho phép đóng gói các extension Hibernate linh hoạt mà vẫn bảo toàn những cơ chế cốt lõi của ORM.
+A solid design clarifies **which stage needs extension, which events must be observed, who owns resources, and how the app behaves when transactions roll back or multiple `SessionFactory` instances coexist**. Once those questions are answered, `Integrator` allows packaging flexible Hibernate extensions while preserving core ORM mechanisms.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM 6.6 — Integrator Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/integrator/spi/Integrator.html)
 - [Hibernate ORM 7.2 — Integrator Javadocs](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/integrator/spi/Integrator.html)

@@ -1,158 +1,158 @@
-# Ngăn mã từ pull request không tin cậy tiếp cận bí mật production khi tích hợp Ansible vào CI/CD
+# Preventing Untrusted Pull Request Code from Accessing Production Secrets in Ansible CI/CD
 
-Khi đưa Ansible vào CI/CD, một pull request (PR) thường cần chạy `ansible-lint`, kiểm tra YAML, kiểm tra playbook, roles và collections trước khi người duyệt hợp nhất mã. Nhưng **nội dung trong PR chưa được duyệt phải được xem là dữ liệu hoặc mã không tin cậy**: người gửi có thể sửa playbook, Jinja2 template, lookup/filter plugin, dependency hoặc thậm chí các file cấu hình CI.
+When integrating Ansible into CI/CD, a pull request (PR) typically needs to run `ansible-lint`, YAML validation, and playbook, role, and collection checks before reviewers merge the code. However, **unapproved PR content must be treated as untrusted data or code**: a submitter can modify playbooks, Jinja2 templates, lookup/filter plugins, dependencies, or even CI configuration files.
 
-Nếu job kiểm tra PR đồng thời có quyền đọc mật khẩu Vault, khóa SSH production, token cloud hoặc truy cập mạng quản trị nội bộ, mã trong PR có thể khai thác quyền của job để **đọc hoặc sử dụng các bí mật ấy**. Đối với Ansible, rủi ro không chỉ đến từ lệnh `shell` hiển nhiên: plugin, lookup, task, collection, script cài dependency và các công cụ chạy trong pipeline cũng có thể thực thi mã.
+If the PR validation job also has access to Vault passwords, production SSH keys, cloud tokens, or internal management networks, code inside the PR can abuse the job's privileges to **exfiltrate or use those secrets**. With Ansible, risk does not come only from obvious `shell` tasks: plugins, lookups, tasks, collections, dependency installation scripts, and tools invoked in the pipeline can also execute code.
 
-Mục tiêu của bài là thiết kế một **ranh giới tin cậy rõ ràng**:
+The goal of this lesson is to establish a **clear trust boundary**:
 
-- **PR validation:** chạy trên môi trường cô lập, token tối thiểu, không có secret production và không có đường mạng cần thiết để quản trị production.
-- **Production deployment:** chỉ chạy từ nguồn đã được rà soát và hợp nhất theo chính sách, trên runner được tin cậy, sau các bước bảo vệ môi trường; chỉ lúc đó mới được cấp quyền và credential production.
+- **PR validation:** runs in an isolated environment with minimal tokens, no production secrets, and no network paths required to administer production.
+- **Production deployment:** runs strictly from reviewed and policy-merged sources, on trusted runners, behind environment protections; only then are production permissions and credentials granted.
 
-Bài thuộc chương **Tích hợp CI/CD** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Các nội dung về inventory, kết nối, playbook, module, Jinja2, roles, collections và Ansible Vault được vận dụng để tự động hóa cấu hình trên nhiều máy một cách nhất quán, kiểm tra thay đổi trước khi áp dụng và giữ an toàn cho bí mật vận hành.
+This lesson belongs to the **CI/CD Integration** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. Concepts covering inventories, connections, playbooks, modules, Jinja2, roles, collections, and Ansible Vault are applied to automate configuration consistently across hosts, preview changes before applying, and keep operational secrets secure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao nội dung PR phải được xem là nguồn **không tin cậy** cho đến khi vượt qua quy trình review và hợp nhất.
-2. Phân biệt **quyền chạy code**, **quyền đọc secret**, **quyền mạng tới production** và **quyền ghi repository** trong một CI job.
-3. Nhận biết các mẫu rủi ro khi dùng `pull_request_target`, `workflow_run`, workflow đặc quyền, runner dùng chung, cache và artifact từ PR.
-4. Thiết kế workflow kiểm tra Ansible cho PR mà **không cần** giải mã Vault production hoặc kết nối tới host production.
-5. Thiết kế workflow triển khai tách biệt, chạy từ nhánh đã bảo vệ và có điều kiện cấp quyền production.
-6. Áp dụng `permissions` tối thiểu, môi trường được bảo vệ, phân quyền runner, credential ngắn hạn và chính sách mã nguồn.
-7. Hiểu vì sao `no_log`, masking secret hoặc mã hóa Vault **không thể bảo vệ credential nếu kẻ tấn công có khả năng thực thi mã ngay trong job chứa secret**.
-8. Xây dựng checklist và bài kiểm thử nhằm phát hiện thay đổi CI/CD có thể vượt ranh giới tin cậy.
+1. Explain why PR contents must be treated as **untrusted** until they pass review and merge controls.
+2. Distinguish **code execution rights**, **secret read access**, **production network access**, and **repository write permissions** within a CI job.
+3. Recognize risky patterns involving `pull_request_target`, `workflow_run`, privileged workflows, shared runners, caches, and PR artifacts.
+4. Design a PR validation Ansible workflow that **does not** decrypt production Vault data or connect to production hosts.
+5. Design a separate deployment workflow triggered from a protected branch with gated production credential access.
+6. Apply least-privilege `permissions`, protected environments, runner isolation, short-lived credentials, and source code governance.
+7. Understand why `no_log`, secret masking, or Vault encryption **cannot protect credentials if an attacker can execute code inside the job holding the secret**.
+8. Build checklists and tests to detect CI/CD changes that could cross trust boundaries.
 
-## 2. Mô hình đe dọa: PR đến từ đâu?
+## 2. Threat Model: Where Do PRs Come From?
 
-Không phải mọi PR có mức tin cậy như nhau. Tuy nhiên, **quyền gửi PR không tương đương quyền triển khai production**.
+Not all PRs share the same origin. Nevertheless, **permission to open a PR does not equal permission to deploy to production**.
 
-| Nguồn thay đổi | Ví dụ | Mức tin cậy nên giả định ban đầu |
+| Change Source | Example | Initial Trust Level to Assume |
 |---|---|---|
-| PR từ fork bên ngoài | Người đóng góp sửa role, playbook hoặc workflow | Không tin cậy |
-| PR từ branch cùng repository | Thành viên có quyền push branch nhưng không có quyền production | Vẫn phải qua chính sách review/gate |
-| PR từ bot phụ thuộc | Bot nâng phiên bản action/collection/Python dependency | Phải kiểm tra nguồn gói, thay đổi workflow và supply chain |
-| PR từ người có quyền production | Nhân viên vận hành đề xuất cập nhật config | Nội dung PR vẫn cần review, kiểm thử và quy trình hợp nhất |
-| Commit trên nhánh release/main được bảo vệ | Mã đã qua chính sách review và required checks | Có thể được cấp quyền triển khai theo chính sách, **không mặc nhiên an toàn tuyệt đối** |
+| PR from an external fork | Contributor edits a role, playbook, or workflow | Untrusted |
+| PR from a branch in the same repository | Team member with branch push rights but no production rights | Still must pass review/gate policies |
+| PR from a dependency bot | Bot bumping action/collection/Python dependency versions | Must verify package sources, workflow diffs, and supply chain |
+| PR from someone with production access | Operator proposing a configuration update | PR contents still require review, testing, and merge governance |
+| Commit on a protected release/main branch | Code that passed review policies and required checks | Eligible for deployment permissions per policy, **not inherently guaranteed safe** |
 
-Đặc biệt, **PR từ branch cùng repository không nên tự động được gắn secret chỉ vì người gửi là thành viên đội**. Ở nhiều nền tảng CI, chính sách cấp secret cho PR nội bộ khác với PR từ fork. Hãy thiết kế workflow không yêu cầu production secret trong mọi job PR, bất kể nguồn gửi.
+In particular, **PRs from same-repository branches should not automatically receive secrets merely because the author is a team member**. On many CI platforms, secret policies differ between internal PRs and fork PRs. Design workflows so no PR job ever requires production secrets regardless of origin.
 
-### Tài sản cần bảo vệ
+### Assets to Protect
 
-- `ansible_password`, `ansible_become_password`, vault password và khóa SSH dùng kết nối host production.
-- Token cloud/IAM, kubeconfig, credential của network device, Windows WinRM, private registry, artifact storage.
-- Quyền OIDC có thể đổi lấy cloud credential dù bản thân token chưa có trong cấu hình dưới dạng secret cố định.
-- Access token của CI (ví dụ `GITHUB_TOKEN`) có quyền đọc/ghi repository, tạo release, thay workflow hoặc ghi artifacts.
-- **Đường mạng** từ runner đến máy production qua SSH, WinRM, NETCONF, API hoặc mạng quản trị; đôi khi chỉ có đường mạng đã đủ để gây tác động.
-- File cấu hình được mã hóa, log và artifact có thể chứa giá trị đã giải mã, inventory và thông tin topology nhạy cảm.
+- `ansible_password`, `ansible_become_password`, vault passwords, and SSH keys used to access production hosts.
+- Cloud/IAM tokens, kubeconfigs, network device credentials, Windows WinRM credentials, private registries, and artifact storage.
+- OIDC permissions exchangeable for cloud credentials, even when static tokens are absent from configuration.
+- CI access tokens (such as `GITHUB_TOKEN`) with repository read/write, release creation, workflow modification, or artifact write rights.
+- **Network paths** from runners to production hosts via SSH, WinRM, NETCONF, APIs, or management networks; sometimes network reachability alone suffices to cause impact.
+- Encrypted config files, logs, and artifacts that could contain decrypted values, inventories, and sensitive topology details.
 
-Một bí mật production có thể bị lợi dụng theo **hai cách**: lấy ra để dùng sau, hoặc sử dụng ngay trong một job có quyền kết nối production. Vì vậy, “không in mật khẩu ra log” là cần thiết nhưng chưa đủ.
+A production secret can be abused in **two ways**: exfiltrated for later use, or exercised immediately inside a job that has connectivity to production. Therefore, “not printing passwords to logs” is necessary but insufficient.
 
-## 3. Ranh giới tin cậy giữa PR CI và production CD
+## 3. Trust Boundary Between PR CI and Production CD
 
 ~~~mermaid
 flowchart LR
-    A["PR chưa duyệt<br/>playbook, plugins, requirements"] --> B["PR CI<br/>runner cô lập"]
-    B --> C["Lint / syntax / test<br/>không có prod secrets"]
+    A["Unreviewed PR<br/>playbooks, plugins, requirements"] --> B["PR CI<br/>isolated runner"]
+    B --> C["Lint / syntax / tests<br/>no prod secrets"]
     C --> D["Review + required checks<br/>protected branch"]
-    D --> E["Commit đã hợp nhất<br/>main/release"]
+    D --> E["Merged commit<br/>main/release"]
     E --> F["Deployment job<br/>protected environment"]
-    F --> G["Credential có giới hạn<br/>+ đường mạng prod"]
+    F --> G["Scoped credentials<br/>+ prod network path"]
     G --> H["Ansible apply<br/>production inventory"]
-    B -. "Bị chặn" .-> G
+    B -. "Blocked" .-> G
 ~~~
 
-**Bốn ranh giới độc lập** cần kiểm tra:
+**Four independent boundaries** to verify:
 
-| Ranh giới | PR CI được phép? | Production CD được phép? |
+| Boundary | Allowed in PR CI? | Allowed in Production CD? |
 |---|---|---|
-| Thực thi mã từ PR | Có, nhưng **chỉ trong môi trường cô lập** | Không lấy lại mã PR chưa duyệt để chạy với đặc quyền |
-| Đọc/giải mã secret production | Không | Có, sau khi đủ điều kiện bảo vệ |
-| Kết nối quản trị tới production | Không | Có, từ runner riêng được phép |
-| Ghi repository/release/artifact tin cậy | Tối thiểu hoặc không | Chỉ khi công việc thật sự yêu cầu |
+| Executing code from PR | Yes, **only inside an isolated environment** | Never re-pull unreviewed PR code into privileged runs |
+| Reading/decrypting production secrets | No | Yes, after satisfying protection conditions |
+| Administrative connections to production | No | Yes, from dedicated authorized runners |
+| Writing trusted repos/releases/artifacts | Minimal or none | Only when genuinely required by the job |
 
-Ngay cả khi PR CI chỉ có token đọc repository, việc cho job chạy trên **self-hosted runner có sẵn SSH key production hoặc đường mạng nội bộ** vẫn vi phạm ranh giới. Quyền kiểm soát phải xét **cả danh tính, secret, máy chạy và mạng**, không chỉ một biến môi trường.
+Even if PR CI holds only a read-only repository token, running the job on a **self-hosted runner that has production SSH keys or internal network access** violates the boundary. Access control must evaluate **identity, secrets, execution host, and network**, not just a single environment variable.
 
-## 4. Vì sao Ansible code từ PR có khả năng thực thi mã?
+## 4. Why Can Ansible Code in a PR Execute Arbitrary Code?
 
-Trong Ansible, nhiều tệp thường được coi là “cấu hình” nhưng khi chạy có thể khiến controller thực thi mã hoặc truy cập tài nguyên:
+In Ansible, many files commonly viewed as “configuration” can cause the controller to execute code or access resources when run:
 
-| Thành phần PR có thể sửa | Rủi ro nếu chạy với quyền production |
+| Component a PR Can Modify | Risk When Run with Production Privileges |
 |---|---|
-| Playbook/role tasks | Gọi `command`, `shell`, `script`, `uri` hoặc module khác để gửi dữ liệu ra ngoài hoặc sửa máy đích |
-| Jinja2 templates và lookup/filter | Lookup và filter có thể chạy trong quá trình render trên **control node**; plugin tùy chỉnh có thể chạy Python |
-| `library/`, `filter_plugins/`, `lookup_plugins/`, `action_plugins/` | Mã plugin do dự án cung cấp có thể được tải/thực thi bởi Ansible |
-| `ansible.cfg` | Có thể thay đổi đường dẫn plugin, callbacks, inventory hoặc cách Ansible vận hành |
-| Dynamic inventory / inventory plugins | Có thể chạy chương trình hoặc gọi endpoint trong quá trình lấy danh sách máy |
-| `requirements.yml`, `ci/requirements.txt` | Có thể thay nguồn hoặc phiên bản dependency, đưa mã bên ngoài vào quá trình cài |
-| Workflow YAML, script, Makefile | Có thể thay thứ tự bước, câu lệnh chạy hoặc cách xử lý credential |
-| Artifact, cache, report từ PR | Có thể chứa file độc hại được job đặc quyền dùng lại nếu không xác minh |
+| Playbook/role tasks | Invoking `command`, `shell`, `script`, `uri`, or other modules to exfiltrate data or alter targets |
+| Jinja2 templates and lookups/filters | Lookups and filters execute during rendering on the **control node**; custom plugins run Python |
+| `library/`, `filter_plugins/`, `lookup_plugins/`, `action_plugins/` | Project-supplied plugin code can be loaded and executed by Ansible |
+| `ansible.cfg` | Can alter plugin paths, callbacks, inventories, or how Ansible behaves |
+| Dynamic inventory / inventory plugins | Can execute programs or call endpoints while resolving host lists |
+| `requirements.yml`, `ci/requirements.txt` | Can swap dependency sources or versions, introducing external code during installation |
+| Workflow YAML, scripts, Makefiles | Can change step order, commands executed, or credential handling |
+| Artifacts, caches, reports from PRs | Can contain malicious files reused by privileged jobs if unverified |
 
-**Hệ quả:** `ansible-playbook --syntax-check`, `ansible-lint` và `ansible-playbook --check` là các bước kiểm tra hữu ích, nhưng **không phải sandbox bảo mật** cho mã PR. Tùy plugin, dependency và cấu hình, công cụ vẫn có thể tải hoặc thực thi mã ở controller. Check mode cũng không hứa rằng mọi module tuyệt đối không có side effect khi nội dung không tin cậy.
+**Implication:** `ansible-playbook --syntax-check`, `ansible-lint`, and `ansible-playbook --check` are useful validation steps, yet **they are not security sandboxes** for PR code. Depending on plugins, dependencies, and configuration, these tools can still load or execute code on the controller. Check mode also does not guarantee zero side effects across all modules when inputs are untrusted.
 
-Do đó, PR CI phải chạy trên runner **không có credential và không thể truy cập production**, kể cả khi mục đích công bố là “chỉ lint”.
+Therefore, PR CI must run on runners **with zero credentials and zero reachability to production**, even when the stated goal is “just linting.”
 
-## 5. Hai thiết kế CI/CD: sai và đúng
+## 5. Two CI/CD Designs: Flawed vs. Correct
 
-### Thiết kế sai: dùng một job cho cả PR test và deployment
+### Flawed Design: One Job for Both PR Testing and Deployment
 
 ~~~mermaid
 flowchart TD
-    A["PR từ fork hoặc branch nội bộ"] --> B["Runner có prod SSH/Vault secret"]
-    B --> C["Checkout nội dung PR"]
+    A["PR from fork or internal branch"] --> B["Runner with prod SSH/Vault secrets"]
+    B --> C["Checkout PR content"]
     C --> D["ansible-lint / syntax-check / playbook"]
-    D --> E["PR code có thể sử dụng quyền của runner"]
-    E --> F["Đọc secret hoặc thay đổi production"]
+    D --> E["PR code can use runner privileges"]
+    E --> F["Exfiltrate secrets or alter production"]
 ~~~
 
-Rủi ro xuất hiện **ngay khi mã PR được thực thi** trong môi trường có quyền production, không cần chờ đến lệnh deploy cuối cùng. Một điều kiện `if` chặn bước deploy chưa đủ nếu bước kiểm thử trước đó vẫn chạy mã PR trên runner đặc quyền.
+The risk arises **the moment PR code executes** inside an environment holding production privileges—without waiting for the final deploy command. An `if` condition blocking the deploy step is insufficient if earlier test steps execute PR code on the privileged runner.
 
-### Thiết kế đúng: hai loại workflow tách ranh giới
+### Correct Design: Two Workflow Types Separating the Boundary
 
 ~~~text
 PR event
   |
   +-- validate-pr.yml
-      - GitHub-hosted/isolated runner
-      - GITHUB_TOKEN chỉ đọc
-      - Không vault password, SSH key hay prod inventory secrets
-      - Không có quyền mạng quản trị production
-      - Lint/syntax/unit test trên dữ liệu giả
-      - Kết quả chỉ là tín hiệu cho review
+      - GitHub-hosted / isolated runner
+      - Read-only GITHUB_TOKEN
+      - No vault passwords, SSH keys, or prod inventory secrets
+      - No production management network access
+      - Lint/syntax/unit tests on dummy data
+      - Results act strictly as signals for review
 
-Protected main branch (push sau merge)
+Protected main branch (push after merge)
   |
   +-- deploy-prod.yml
-      - Protected environment, approval và branch restrictions
-      - Trusted deployment runner / identity, quyền tối thiểu
-      - Cấp credential production tại lúc chạy
-      - Chạy Ansible theo inventory và artifact đã duyệt
-      - Canary, postcondition, audit và rollback
+      - Protected environment, approvals, and branch restrictions
+      - Trusted deployment runner / identity, least privilege
+      - Production credentials provisioned at runtime
+      - Runs Ansible against approved inventory and artifacts
+      - Canary, postconditions, audit, and rollback
 ~~~
 
-Đây là mô hình ví dụ dùng **GitHub Actions**. Trên GitLab CI hoặc Jenkins, nguyên lý vẫn là phân tách **untrusted merge request/build agents** khỏi **protected deployment stage/agents/credentials**.
+This example uses **GitHub Actions**. In GitLab CI or Jenkins, the same principle separates **untrusted merge request/build agents** from **protected deployment stages/agents/credentials**.
 
-## 6. GitHub Actions: hiểu đúng các trigger liên quan PR
+## 6. GitHub Actions: Understanding PR-Related Triggers Properly
 
-| Trigger | Workflow thường lấy từ đâu? | Rủi ro với secret/quyền |
+| Trigger | Where Does the Workflow Usually Come From? | Secret / Permission Risks |
 |---|---|---|
-| `pull_request` | Workflow/code trong ngữ cảnh PR merge ref; chạy test nội dung PR | PR từ fork theo mặc định không được nhận repository secrets (ngoại trừ `GITHUB_TOKEN` bị hạn chế); **vẫn cần tránh gán secret cho PR nội bộ** |
-| `pull_request_target` | Workflow từ nhánh base/default, với ngữ cảnh có thể có quyền cao | **Rất nguy hiểm nếu checkout rồi chạy PR head/merge code** trong job có secret |
-| `workflow_run` | Workflow chạy sau một workflow khác; có thể là ngữ cảnh đặc quyền | **Nguy hiểm nếu tải artifact/cache/code chưa tin cậy từ PR và chạy nó** |
-| `push` trên nhánh được bảo vệ | Commit vừa được đẩy/hợp nhất vào nhánh được bảo vệ | Có thể dùng cho deployment nếu branch protection và workflow được kiểm soát |
-| `workflow_dispatch` | Workflow được chạy thủ công trên ref người dùng chọn được | Cần kiểm tra ref/permission; tránh cho job production checkout một branch chưa duyệt |
-| `issue_comment` | Trigger bởi bình luận; workflow có thể có quyền cao | Không coi văn bản lệnh/comment là quyền phê duyệt hoặc nguồn mã an toàn |
+| `pull_request` | Workflow/code in the PR merge ref context; tests PR content | Fork PRs do not receive repository secrets by default (except a restricted `GITHUB_TOKEN`); **still avoid granting secrets to internal PRs** |
+| `pull_request_target` | Workflow from the base/default branch, potentially with elevated privileges | **Very dangerous if checking out and executing PR head/merge code** in a job with secrets |
+| `workflow_run` | Workflow triggered after another workflow; can have elevated context | **Dangerous if downloading and executing untrusted PR artifacts/caches/code** |
+| `push` on protected branch | Commit just pushed/merged into a protected branch | Safe for deployment when branch protection and workflows are governed |
+| `workflow_dispatch` | Manually triggered workflow on a user-selectable ref | Must validate ref/permissions; prevent production jobs from checking out unreviewed branches |
+| `issue_comment` | Triggered by comments; workflow may hold elevated permissions | Never treat comment text as authorization or a safe code source |
 
-**Tình huống nguy hiểm nổi tiếng:** một workflow `pull_request_target` có quyền đọc secret và dùng `actions/checkout` với `ref` là SHA của PR, rồi chạy `make test`, `pip install`, `ansible-lint` hoặc `ansible-playbook` trên nội dung đã checkout. Người gửi PR có thể thay đổi chương trình mà bước tiếp theo thực thi.
+**Well-known danger pattern:** a `pull_request_target` workflow with secret access uses `actions/checkout` specifying the PR's `ref` SHA, then runs `make test`, `pip install`, `ansible-lint`, or `ansible-playbook` on the checked-out contents. The PR author controls the programs executed next.
 
-**Không phải `pull_request_target` tự nó luôn chạy mã PR.** Khi dùng đúng mặc định, workflow lấy mã từ nhánh base. Rủi ro trọng tâm là **đưa code/artifact PR vào một workflow có quyền cao rồi thực thi hoặc diễn giải như mã**. Quy tắc phòng vệ là: ưu tiên `pull_request` cho kiểm thử PR; chỉ dùng các trigger đặc quyền khi có nhu cầu đã được phân tích và không thực thi mã PR không tin cậy.
+**`pull_request_target` does not inherently run PR code by itself.** Under defaults, the workflow checks out the base branch. The core risk is **pulling PR code/artifacts into a privileged workflow and executing or interpreting them as code**. The defensive rule is: prefer `pull_request` for PR validation; use privileged triggers only for analyzed needs without executing untrusted PR code.
 
-GitHub có thể thay đổi/chặn một số kiểu checkout PR trong workflow đặc quyền theo chính sách Actions. Vì vậy, luôn đối chiếu tài liệu chính thức và chính sách tổ chức, không dựa vào việc một workflow nguy hiểm “đã từng chạy được”.
+GitHub may update or restrict certain PR checkout patterns in privileged workflows under Actions policies. Always consult official documentation and organizational policy rather than assuming a risky workflow is safe just because it “worked before.”
 
-## 7. Workflow 1: kiểm tra PR không có bí mật production
+## 7. Workflow 1: PR Validation Without Production Secrets
 
-Ví dụ tệp `.github/workflows/validate-pr.yml` được đưa vào repository và dùng cho thay đổi Ansible:
+Example `.github/workflows/validate-pr.yml` committed to the repository for Ansible changes:
 
 ~~~yaml
 name: Validate untrusted Ansible PR
@@ -161,7 +161,7 @@ on:
   pull_request:
     branches: [main]
 
-# Chỉ cấp quyền đọc; không cho workflow PR ghi repository
+# Grant read-only permissions; do not allow PR workflows to write to the repository
 permissions:
   contents: read
 
@@ -184,7 +184,7 @@ jobs:
           python3 -m venv .venv
           source .venv/bin/activate
 
-          # ci/requirements.txt phải mô tả toolchain được quản lý.
+          # ci/requirements.txt must describe a managed toolchain.
           python -m pip install -r ci/requirements.txt
           ansible-galaxy collection install -r requirements.yml
 
@@ -195,26 +195,26 @@ jobs:
             --syntax-check
 ~~~
 
-**Điều kiện của ví dụ:** repository chứa `ci/requirements.txt`, `requirements.yml`, `inventories/lab/hosts.yml` và `playbooks/site.yml`; đường dẫn cần điều chỉnh cho dự án. Trong thực tế, hãy ghim phiên bản toolchain/collections đã kiểm thử và **pin các third-party actions bằng full commit SHA** sau khi xác minh nguồn. `actions/checkout@v4` ở đây minh họa cách dùng action, không nhằm khẳng định đây là phiên bản mới nhất.
+**Example prerequisites:** the repository contains `ci/requirements.txt`, `requirements.yml`, `inventories/lab/hosts.yml`, and `playbooks/site.yml`; adapt paths to your project. In practice, pin tested toolchain/collection versions and **pin third-party actions by full commit SHA** after verifying provenance. `actions/checkout@v4` here illustrates usage, not a claim that it is the latest version.
 
-### Các thuộc tính an toàn cần được duy trì
+### Security Properties to Maintain
 
-1. `pull_request` dùng để nhận nội dung PR, **không yêu cầu môi trường production**.
-2. `permissions: contents: read` giảm quyền `GITHUB_TOKEN`; `persist-credentials: false` tránh lưu token vào Git config của workspace sau checkout.
-3. Runner của PR thuộc pool cô lập, không gắn vào mạng quản trị production và không có secret sẵn trên đĩa, Docker socket đặc quyền hoặc cloud instance metadata có quyền cao.
-4. **Không tham chiếu** `secrets.PROD_*`, SSH private key, vault password, production inventory đã giải mã hoặc OIDC role có quyền production trong workflow PR.
-5. `ansible-lint`/`--syntax-check` vẫn xử lý nội dung có thể không tin cậy. Chúng được chạy **chỉ vì môi trường đã bị hạn chế quyền**, không phải vì công cụ chắc chắn không thể thực thi mã.
-6. Không tải cache hoặc artifact từ PR để sử dụng lại trong job deployment có quyền cao khi chưa có cơ chế thẩm định và ranh giới tin cậy phù hợp.
+1. `pull_request` receives PR contents and **does not target the production environment**.
+2. `permissions: contents: read` restricts `GITHUB_TOKEN`; `persist-credentials: false` prevents leaving tokens in the workspace Git config after checkout.
+3. PR runners belong to an isolated pool, detached from production management networks and free of pre-seeded disk secrets, privileged Docker sockets, or high-privilege cloud instance metadata.
+4. **Never reference** `secrets.PROD_*`, SSH private keys, vault passwords, decrypted production inventories, or production-privileged OIDC roles in PR workflows.
+5. `ansible-lint`/`--syntax-check` still process potentially untrusted inputs. They are allowed to run **only because the environment is locked down**, not because the tools cannot execute code.
+6. Never download PR caches or artifacts into privileged deployment jobs without proper verification and trust boundaries.
 
-Ở pipeline PR, chỉ cần validate cấu trúc và logic không cần bí mật, dùng inventory giả/lab và các cấu hình đầu vào không nhạy cảm. Nếu playbook cần biến để parse, cung cấp **giá trị giả** tương thích schema hoặc tách test unit/role khỏi logic production. Không dùng Vault password production chỉ để “chạy được syntax check”.
+In the PR pipeline, validate structure and non-secret logic using dummy/lab inventories and non-sensitive inputs. If a playbook needs variables to parse, supply **dummy values** matching the schema or decouple unit/role tests from production logic. Never supply production Vault passwords just to “make syntax check work.”
 
-### Nếu PR yêu cầu test tích hợp thì sao?
+### What If a PR Needs Integration Testing?
 
-Dựng môi trường test **tách hoàn toàn** khỏi production: credential lab ngắn hạn, dữ liệu giả, service giả hoặc lab network không kết nối tới mạng quản trị. Trong trường hợp đó cũng cần xem xét rằng kẻ tạo PR có thể kiểm soát code và dùng credential lab; vì vậy phải chấp nhận được việc credential lab bị lộ, giới hạn quyền, thời gian sống và nguồn tài nguyên.
+Provision a **completely separated** test environment: short-lived lab credentials, dummy data, mock services, or a lab network isolated from management networks. Even then, account for the fact that the PR author controls the code using the lab credentials; therefore, tolerate potential lab credential compromise by bounding permissions, lifetimes, and resources.
 
-## 8. Workflow 2: triển khai từ nhánh tin cậy với môi trường production được bảo vệ
+## 8. Workflow 2: Deploying from a Trusted Branch with a Protected Production Environment
 
-Workflow deployment nên kích hoạt từ commit đã hợp nhất vào nhánh được bảo vệ, rồi truy cập credential production **chỉ trong job triển khai**. Ví dụ tệp `.github/workflows/deploy-prod.yml`:
+The deployment workflow should trigger from commits merged into a protected branch, accessing production credentials **only inside the deployment job**. Example `.github/workflows/deploy-prod.yml`:
 
 ~~~yaml
 name: Deploy Ansible to production
@@ -233,10 +233,10 @@ concurrency:
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
-    # Cấu hình Environment production trong Settings trước khi dùng.
+    # Configure the production Environment in Settings before use.
     environment: production
 
-    # Chỉ runner triển khai đã được kiểm soát có label này.
+    # Only controlled deployment runners carrying these labels.
     runs-on: [self-hosted, prod-deploy]
     timeout-minutes: 30
 
@@ -254,7 +254,7 @@ jobs:
           set -euo pipefail
           test -n "$PROD_VAULT_PASSWORD"
 
-          # Chỉ job này mới có credential. Không in plaintext vào log.
+          # Only this job holds credentials. Never print plaintext to logs.
           umask 077
           vault_file="$(mktemp)"
           trap 'rm -f "$vault_file"' EXIT
@@ -266,7 +266,7 @@ jobs:
             --syntax-check \
             --vault-password-file "$vault_file"
 
-          # Giai đoạn canary; mở rộng sau khi có health gate phù hợp.
+          # Canary stage; expand only after appropriate health gates.
           ansible-playbook \
             -i inventories/production/hosts.yml \
             playbooks/site.yml \
@@ -274,53 +274,53 @@ jobs:
             --limit prod_canary
 ~~~
 
-**Giả định bắt buộc của ví dụ:**
+**Mandatory assumptions of the example:**
 
-- Nhánh `main` đã có branch protection/ruleset: review bắt buộc, required CI checks, giới hạn ai được push, CODEOWNERS cho playbook, workflow và inventory nhạy cảm.
-- GitHub Environment tên `production` đã được thiết lập với deployment branch restrictions và cơ chế approval phù hợp với gói dịch vụ, chính sách tổ chức. Kiểm tra tính khả dụng của từng protection rule theo plan.
-- Secret `PROD_VAULT_PASSWORD` là **environment secret** của `production`; chỉ job đã qua gate môi trường mới được cấp.
-- Self-hosted runner nhãn `prod-deploy` là runner **dành riêng cho trusted deployment**, tốt nhất được tạo mới cho mỗi job và hủy sau job, không dùng để chạy PR. Nó có `ansible-core`, collections, SSH/WinRM access và các dependency đã kiểm soát.
-- `prod_canary` là group thật trong inventory production. Ví dụ chỉ triển khai canary, chưa tự triển khai toàn cụm; việc mở rộng cần healthcheck/gate và quy trình riêng.
-- Chỉ sử dụng tệp sau khi đã điều chỉnh đường dẫn, biến và chính sách an toàn; ví dụ **không phải một workflow có thể copy rồi deploy ngay tới production bất kỳ**.
+- Branch `main` has branch protection/rulesets: required reviews, required CI checks, push restrictions, and CODEOWNERS for playbooks, workflows, and sensitive inventories.
+- A GitHub Environment named `production` is configured with deployment branch restrictions and approvals matching your plan and organizational policy. Verify availability of each protection rule for your plan.
+- `PROD_VAULT_PASSWORD` is an **environment secret** scoped to `production`; only jobs passing environment gates receive it.
+- Self-hosted runners labeled `prod-deploy` are **dedicated to trusted deployments**, ideally ephemeral per job and destroyed afterward, never running PR jobs. They have controlled `ansible-core`, collections, SSH/WinRM access, and dependencies.
+- `prod_canary` is a real group in the production inventory. The example deploys only the canary and does not auto-expand fleet-wide; expansion requires health gates and separate procedures.
+- Use this file only after adapting paths, variables, and security policies; **it is not a turnkey workflow you can copy straight into any production environment**.
 
-### Cấp secret cho Ansible như thế nào?
+### How Should Secrets Be Supplied to Ansible?
 
-Đoạn ví dụ tạo tệp password Vault tạm thời bằng `mktemp` với `umask 077`; sau đó chuyển `--vault-password-file` vào Ansible và xóa file khi shell kết thúc. Điều này tránh ghi password trực tiếp trong command line hoặc file được commit.
+The example writes a temporary Vault password file via `mktemp` under `umask 077`, passes `--vault-password-file` to Ansible, and deletes the file on shell exit. This avoids passing passwords on the command line or committing files.
 
-Tuy nhiên, **password vẫn tồn tại trong môi trường job và trong tệp tạm** trong thời gian dùng. Quyền `0600` và xóa khi kết thúc chỉ là biện pháp giảm rủi ro. Nếu runner bị chiếm quyền, attacker vẫn có thể đọc credential khi job chạy. Với môi trường yêu cầu cao hơn:
+However, **the password still resides in the job environment and temporary file** during execution. `0600` permissions and exit cleanup are only risk-reduction measures. If the runner is compromised, an attacker can read the credential while the job runs. For stricter environments:
 
-- Ưu tiên secret manager và credential ngắn hạn được cấp cho **deployment identity** có phạm vi hẹp.
-- Với cloud hỗ trợ OIDC, trao đổi OIDC token để lấy credential ngắn hạn, khóa trust policy vào đúng repository/workflow/environment/nhánh theo khả năng của provider. Đừng cấp OIDC quyền production trong job PR.
-- Giới hạn time-to-live, người được xem logs, quyền tạo workflow, quyền truy cập runner và inventory.
-- Không để password Vault trong `ansible.cfg` hoặc log/artefact dùng chung giữa PR và deployment.
-- Bảo vệ cả dữ liệu **sau khi giải mã** bằng `no_log: true`, `diff: false` ở task nhạy cảm và quyền file tương ứng.
+- Prefer secret managers and short-lived credentials issued to a tightly scoped **deployment identity**.
+- On clouds supporting OIDC, exchange OIDC tokens for short-lived credentials, locking trust policies to the exact repository/workflow/environment/branch supported by the provider. Never grant production OIDC roles to PR jobs.
+- Limit TTLs, log viewers, workflow creation rights, runner access, and inventory access.
+- Never put Vault passwords in `ansible.cfg` or in logs/artifacts shared between PRs and deployments.
+- Protect **post-decryption** data as well with `no_log: true`, `diff: false` on sensitive tasks, and appropriate file permissions.
 
-**Kết luận về tính an toàn của workflow:** Mã từ PR **không trực tiếp chạy trong job này**. Nó chỉ có thể tới đây **sau khi được review và hợp nhất vào nhánh được bảo vệ**. Đây là nguyên tắc trust promotion, không phải bằng chứng rằng một bản merge đã hoàn toàn không còn lỗi hoặc mã độc; review và dependency verification vẫn phải làm tốt.
+**Safety assessment of the workflow:** PR code **never runs directly in this job**. It reaches this stage **only after review and merging into a protected branch**. This implements trust promotion—not proof that a merged commit is bug-free or malware-free; thorough code review and dependency verification remain essential.
 
-## 9. Chính sách nhánh và environment quan trọng không kém YAML
+## 9. Branch and Environment Policies Matter Just as Much as YAML
 
-Chỉ đặt `if: github.ref == 'refs/heads/main'` trong job chưa đủ. Một thay đổi workflow đã được merge sai, một người được phép push trực tiếp hoặc một token đặc quyền bị lộ vẫn có thể làm job chạy mã không mong muốn.
+Putting `if: github.ref == 'refs/heads/main'` inside a job is not enough. A poorly reviewed workflow merge, a user with direct push access, or a leaked privileged token can still execute unintended code.
 
-Để duy trì ranh giới tin cậy:
+To preserve the trust boundary:
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 |---|---|
-| **Branch protection / ruleset** | Giới hạn push trực tiếp, bắt buộc PR review và required checks |
-| **CODEOWNERS** | Buộc người phụ trách duyệt thay đổi `.github/workflows/`, `ansible.cfg`, `requirements.yml`, `inventories/production/`, roles và plugins |
-| **Environment production** | Chỉ cấp environment secrets sau khi job đáp ứng deployment protection rules |
-| **Required reviewers / prevent self-review** | Tránh một người tự phát hành thay đổi chưa được kiểm tra độc lập khi chức năng có sẵn |
-| **Deployment branch restrictions** | Chỉ nhánh/tag được duyệt có quyền deploy |
-| **Least-privilege `GITHUB_TOKEN`** | Giảm quyền ghi repository, release hoặc workflows không cần thiết |
-| **Runner riêng cho production** | Không mang credential/network tới job PR; giảm nguy cơ persistence từ untrusted code |
-| **Artifact provenance và digest** | Đảm bảo deploy đúng nội dung đã kiểm thử/được duyệt |
-| **Dependency pins** | Hạn chế tự chọn bản mới của action, collection và Python package vào lúc deploy |
-| **Audit + revoke/rotate** | Truy vết người duyệt, version, job và ứng phó nếu credential bị lộ |
+| **Branch protection / rulesets** | Restrict direct pushes, enforce PR reviews and required checks |
+| **CODEOWNERS** | Require designated owners to approve changes to `.github/workflows/`, `ansible.cfg`, `requirements.yml`, `inventories/production/`, roles, and plugins |
+| **Production Environment** | Release environment secrets only after the job satisfies deployment protection rules |
+| **Required reviewers / prevent self-review** | Prevent a single individual from shipping unreviewed changes where supported |
+| **Deployment branch restrictions** | Allow only approved branches/tags to deploy |
+| **Least-privilege `GITHUB_TOKEN`** | Reduce unneeded write rights to repos, releases, or workflows |
+| **Dedicated production runners** | Keep PR credentials/networks isolated; minimize persistence risk from untrusted code |
+| **Artifact provenance and digests** | Ensure deployments run the exact tested/approved content |
+| **Dependency pins** | Prevent pulling unvetted action, collection, and Python package versions at deploy time |
+| **Audit + revoke/rotate** | Trace approvers, versions, and jobs, and respond if credentials leak |
 
-**Lưu ý theo sản phẩm:** Tính khả dụng của required reviewers và các deployment protection rules khác nhau theo loại repo/plan. Đọc tài liệu GitHub của tổ chức trước khi coi việc viết `environment: production` là đã bật đầy đủ bảo vệ.
+**Product note:** Availability of required reviewers and deployment protection rules varies by repository visibility and plan. Check your organization's GitHub documentation before assuming `environment: production` enables full protections.
 
-### Review thay đổi trong chính hệ thống CI
+### Reviewing Changes to the CI System Itself
 
-Những file cần code review kỹ:
+Files requiring strict code review:
 
 ~~~text
 .github/workflows/*.yml
@@ -338,14 +338,14 @@ library/*
 playbooks/*.yml
 ~~~
 
-Một PR có thể không sửa workflow, nhưng thay `ansible.cfg` để tải một callback/plugin không mong muốn. Vì vậy reviewer cần đánh giá **đường thực thi thực tế** của playbook và dependency, không chỉ xem logic từ vài task có vẻ vô hại.
+A PR might leave workflows untouched while modifying `ansible.cfg` to load an unexpected callback or plugin. Reviewers must evaluate the **actual execution path** of playbooks and dependencies, not just seemingly harmless tasks.
 
-## 10. Bẫy `pull_request_target`: workflow đặc quyền checkout mã PR
+## 10. The `pull_request_target` Trap: Privileged Workflows Checking Out PR Code
 
-Ví dụ một mẫu **không an toàn, chỉ để nhận diện trong review**:
+An **unsafe pattern, shown strictly for recognition during reviews**:
 
 ~~~yaml
-# MẪU NGUY HIỂM - KHÔNG ĐƯA VÀO REPOSITORY THẬT
+# DANGEROUS PATTERN - DO NOT PUT IN A REAL REPOSITORY
 on:
   pull_request_target:
 
@@ -359,138 +359,138 @@ jobs:
       - run: make test
 ~~~
 
-Giả sử job có thể truy cập repository secrets hoặc `GITHUB_TOKEN` đặc quyền. Ở đây bước `checkout` lấy nội dung PR, còn `make test` chạy `Makefile` do người gửi PR kiểm soát. Thay `make test` bằng `ansible-playbook --syntax-check` hoặc `ansible-lint` **không biến môi trường đặc quyền thành an toàn**, vì công cụ có thể xử lý plugin/dependency do PR cung cấp.
+Suppose the job can access repository secrets or a privileged `GITHUB_TOKEN`. Here `checkout` fetches PR content, and `make test` executes a `Makefile` controlled by the PR author. Replacing `make test` with `ansible-playbook --syntax-check` or `ansible-lint` **does not make the privileged environment safe**, because the tools can process PR-supplied plugins or dependencies.
 
-**Cách giảm rủi ro:** dùng `pull_request` với quyền đọc cho CI kiểm thử. Nếu một workflow đặc quyền thực sự phải phản hồi PR (ví dụ gán nhãn), chỉ xử lý thông tin PR **như dữ liệu**, không checkout/chạy mã PR và không đưa giá trị từ PR trực tiếp vào các biểu thức shell chưa được escape.
+**Mitigation:** use read-only `pull_request` jobs for validation CI. If a privileged workflow genuinely must react to PRs (such as applying labels), treat PR metadata **strictly as data**, never check out or execute PR code, and never interpolate PR strings unescaped into shell expressions.
 
-### Script injection từ metadata của PR
+### Script Injection from PR Metadata
 
-Bên cạnh nội dung Git, các trường như **PR title, branch name, issue comment, file path** có thể chứa chuỗi do attacker tạo. Tránh chèn trực tiếp giá trị vào shell script:
+Beyond Git contents, fields like **PR title, branch name, issue comment, or file path** can contain attacker-crafted strings. Avoid interpolating them directly into shell scripts:
 
 ~~~yaml
-# RỦI RO: nội dung PR title được ghép vào cú pháp shell
+# RISK: PR title content is interpolated directly into shell syntax
 - run: echo "${{ github.event.pull_request.title }}"
 ~~~
 
-Thay vì vậy, nếu cần dùng chuỗi metadata, đưa vào biến môi trường và xử lý như dữ liệu; vẫn phải kiểm tra/escape khi truyền tiếp tới shell hoặc công cụ khác:
+Instead, pass metadata through environment variables and treat it as data, while still validating/escaping before forwarding to shells or other tools:
 
 ~~~yaml
-- name: Ghi nhận title như dữ liệu
+- name: Record title safely as data
   env:
     PR_TITLE: ${{ github.event.pull_request.title }}
   run: |
     printf '%s\n' "$PR_TITLE"
 ~~~
 
-Mục tiêu ở đây là **tránh biến dữ liệu do người dùng nhập thành cú pháp thực thi**. Dù đã escape, cũng không nên in trường dữ liệu nhạy cảm hoặc dài tùy ý lên log.
+The goal is **preventing user-supplied data from becoming executable syntax**. Even when escaped, avoid printing sensitive or arbitrarily long strings to logs.
 
-## 11. Bẫy `workflow_run`, artifacts và cache poisoning
+## 11. The `workflow_run`, Artifact, and Cache Poisoning Trap
 
-Một đội đôi khi xây hai workflow:
+Teams sometimes build two workflows:
 
-1. `pull_request`: build/test trên runner không có secret, tạo artifact.
-2. `workflow_run`: thấy workflow PR thành công, tải artifact và chạy script/Ansible với production secrets.
+1. `pull_request`: builds/tests on a secret-free runner and uploads an artifact.
+2. `workflow_run`: triggers when the PR workflow succeeds, downloads the artifact, and runs scripts/Ansible with production secrets.
 
-**Đây không tự động là một trust boundary an toàn.** Workflow thứ hai chạy trong ngữ cảnh khác và có thể có quyền cao hơn. Nếu nó tải artifact hoặc code do PR kiểm soát và **thực thi nội dung đó**, attacker vẫn có thể tác động tới production. Tương tự với việc job có quyền cao khôi phục cache chứa dependency/binary do PR ghi.
+**This is not automatically a safe trust boundary.** The second workflow runs in a different context with potentially higher privileges. If it downloads PR-controlled artifacts or code and **executes them**, an attacker can still compromise production. The same applies when a privileged job restores a cache holding PR-written dependencies or binaries.
 
 ~~~mermaid
 flowchart TD
-    A["PR không tin cậy"] --> B["CI không có secret"]
-    B --> C["Artifact/cache do PR tạo"]
+    A["Untrusted PR"] --> B["Secret-free CI"]
+    B --> C["PR-produced artifact/cache"]
     C --> D["Privileged workflow_run"]
-    D --> E["Giải nén và chạy artifact như mã"]
-    E --> F["Nguy cơ sử dụng prod credentials"]
+    D --> E["Unpack and run artifact as code"]
+    E --> F["Risk of prod credential misuse"]
 ~~~
 
-Để tách biệt đúng:
+To enforce proper separation:
 
-- **Không thực thi** shell script, plugin, binary, template có khả năng chạy mã, hoặc lệnh Ansible lấy trực tiếp từ artifact PR trong job có quyền production.
-- Dựng lại artifact cần triển khai **từ commit được bảo vệ sau merge**, trong môi trường tin cậy, rồi ghi nhận digest/provenance.
-- Nếu workflow đặc quyền chỉ cần đọc kết quả PR, giới hạn ở **dữ liệu được phân tích và validate chặt**: ví dụ mã trạng thái hoặc số liệu không có khả năng kích hoạt lệnh. Không coi tên file hay chuỗi từ artifact là tham số shell tin cậy.
-- Không chia cache có khả năng ghi bởi PR cho runner hoặc workflow đặc quyền; kiểm tra chính sách cache của GitHub Actions, và không bật quyền ghi cho low-trust job chỉ vì cần tăng tốc build.
-- Nếu phải tái dùng binary đã build, cần một quy trình promotion đáng tin cậy: kiểm tra đúng SHA nguồn, chữ ký/provenance, digest, nguồn build và trạng thái review, thay vì chỉ tin tên artifact hoặc việc một job PR trả màu xanh.
+- **Never execute** shell scripts, plugins, binaries, code-capable templates, or Ansible commands taken directly from PR artifacts in production-privileged jobs.
+- Rebuild deployable artifacts **from the protected post-merge commit** in a trusted environment, recording digests and provenance.
+- If a privileged workflow must inspect PR results, restrict it to **strictly parsed and validated data** such as status codes or metrics incapable of invoking commands. Never treat filenames or strings from artifacts as trusted shell arguments.
+- Never share PR-writable caches with privileged runners or workflows; review GitHub Actions cache scoping policies and avoid giving low-trust jobs cache-write access just for speed.
+- If prebuilt binaries must be promoted, enforce a trusted promotion pipeline verifying source SHA, signatures/provenance, digests, build origin, and review status—never trust artifact names or a green PR check alone.
 
-**Ví dụ suy nghĩ:** `ansible-lint` trả thành công không xác minh nội dung của một script do PR đẩy vào artifact. Nếu deployment job sau đó tải script ấy rồi gọi `bash`, người gửi PR có thể kiểm soát bước chạy có credential. Đây là vượt ranh giới tin cậy dù hai workflow đã tách thành hai tệp YAML.
+**Thought experiment:** `ansible-lint` passing does not inspect a script pushed into a PR artifact. If the deployment job later downloads that script and runs `bash`, the PR author controls a privileged execution step. That breaches the trust boundary even across two separate YAML files.
 
-## 12. Phân quyền runner: bí mật không chỉ nằm trong biến `secrets`
+## 12. Runner Isolation: Secrets Aren't Only in `secrets` Variables
 
-### GitHub-hosted runners cho PR
+### GitHub-Hosted Runners for PRs
 
-Runner do GitHub cấp thường là môi trường mới cho mỗi job. Đây là lựa chọn tiện để chạy mã PR không tin cậy **khi không cấp secret, token mạnh hoặc truy cập mạng production**. Tuy vậy, nó vẫn có thể kết nối Internet, gửi yêu cầu ra ngoài và tải dependency; vì vậy hạn chế `GITHUB_TOKEN`, cấm production credential và xét nguồn tải dependency.
+GitHub-hosted runners generally provide a fresh environment per job. They are convenient for running untrusted PR code **when no secrets, powerful tokens, or production network access are granted**. Still, they can reach the Internet, make outbound requests, and pull dependencies; restrict `GITHUB_TOKEN`, forbid production credentials, and scrutinize dependency sources.
 
-### Self-hosted runner cho production
+### Self-Hosted Runners for Production
 
-Self-hosted runner thường có đường tới hệ thống nội bộ mà GitHub-hosted runner không có. Runner này trở thành một phần của bề mặt tấn công production:
+Self-hosted runners often reach internal systems inaccessible from GitHub-hosted runners, making them part of the production attack surface:
 
-- Không đăng ký runner production để nhận job `pull_request` hoặc job chạy code từ fork.
-- Không cho runner production dùng chung workspace, home directory, cache, Docker daemon/socket, SSH agent hoặc credential với runner PR.
-- Ưu tiên **ephemeral runner** được tạo mới, xóa sau job; nếu runner tồn tại lâu, cần đánh giá thêm persistence, cleanup và cô lập.
-- Chỉ cho phép runner production kết nối những host/port cần thiết qua firewall/ACL, ví dụ SSH tới bastion hoặc WinRM tới nhóm Windows được quản lý.
-- Tránh IAM/role mặc định có quyền quá rộng từ metadata service của VM chạy runner.
-- Cập nhật runner, OS, Ansible và collections; ghi nhận phiên bản đúng của deployment run.
+- Never register production runners to accept `pull_request` jobs or fork code.
+- Never share workspaces, home directories, caches, Docker daemons/sockets, SSH agents, or credentials between production and PR runners.
+- Prefer **ephemeral runners** created fresh and destroyed after each job; long-lived runners require extra evaluation for persistence, cleanup, and isolation.
+- Allow production runners to reach only necessary hosts/ports via firewalls/ACLs (e.g., SSH to bastions or WinRM to managed Windows hosts).
+- Avoid overly broad default IAM roles attached to runner VM metadata services.
+- Keep runners, OSes, Ansible, and collections patched; record exact versions per deployment run.
 
-### “Không đặt secret ở environment variable” có đủ chưa?
+### Is “No Secrets in Environment Variables” Enough?
 
-Không. Nếu runner có `~/.ssh/id_rsa` production, `~/.aws/credentials`, Kubernetes service account token, file Vault password hoặc socket tới một process có quyền cao, mã PR có thể đọc hoặc dùng chúng **dù GitHub Actions không gán `secrets.PROD_PASSWORD`**.
+No. If a runner holds `~/.ssh/id_rsa` for production, `~/.aws/credentials`, a Kubernetes service account token, a Vault password file, or a socket to a privileged process, PR code can read or use them **even if GitHub Actions injects no `secrets.PROD_PASSWORD`**.
 
-Nguyên tắc an toàn là: job PR phải chạy trên tài nguyên tính toán mà **việc thực thi mã PR có chủ đích không đem lại đường truy cập bí mật hoặc quyền production**.
+The security principle is: PR jobs must run on compute where **deliberate PR code execution yields no path to production secrets or privileges**.
 
-## 13. Bảo vệ Ansible Vault và credential khi deploy
+## 13. Protecting Ansible Vault and Credentials During Deployment
 
-### Vault bảo vệ dữ liệu khi lưu, không bảo vệ mã có quyền giải mã
+### Vault Protects Data at Rest, Not Against Code Authorized to Decrypt
 
-Vault cho phép commit ciphertext vào Git. Ví dụ file `group_vars/production/vault.yml` chứa biến đã mã hóa. Tuy nhiên, nếu job PR nhận cùng Vault password production, **mã PR có thể gọi `ansible-vault view` hoặc sử dụng Ansible để lấy plaintext**.
+Vault lets you commit ciphertext to Git, such as `group_vars/production/vault.yml`. Yet if a PR job receives the production Vault password, **PR code can run `ansible-vault view` or invoke Ansible to extract plaintext**.
 
-Không có cấu hình `no_log`, callback masking hay `diff: false` nào có thể ngăn một attacker **có quyền chạy chương trình và có password** chủ động lấy bí mật hoặc sử dụng ngay quyền kết nối.
+No `no_log`, callback masking, or `diff: false` setting can stop an attacker **with code execution and the password** from exfiltrating secrets or immediately exercising connection rights.
 
-| Biện pháp | Bảo vệ được | Giới hạn |
+| Control | What It Protects | Limitation |
 |---|---|---|
-| **Ansible Vault** | Ciphertext khi lưu ở Git/disk | Không giữ plaintext mãi mã hóa trong khi chạy |
-| **`no_log: true`** | Che output task do Ansible quản lý | Không ngăn code tùy ý sử dụng secret trong job |
-| **`diff: false`** | Ngăn xuất diff của task | Không che stdout/app logs bên ngoài |
-| **GitHub secret masking** | Che các giá trị nhận diện được trong log | Không chặn attacker gửi dữ liệu qua mạng hoặc biến đổi secret |
-| **Environment approvals** | Trì hoãn/giới hạn thời điểm cấp environment secrets | Không bảo đảm nếu workflow sau approval chạy mã PR chưa duyệt |
-| **OIDC token ngắn hạn** | Giảm phụ thuộc credential dài hạn | Nếu cấp nhầm cho PR, attacker vẫn dùng quyền được cấp trong thời hạn token |
-| **Network isolation** | Chặn job không tin cậy kết nối thẳng tới production | Cần kết hợp với quyền/secret để bảo vệ hệ thống khác |
+| **Ansible Vault** | Ciphertext stored in Git/on disk | Cannot keep plaintext encrypted at runtime |
+| **`no_log: true`** | Masks Ansible-managed task output | Does not prevent arbitrary code in the job from using secrets |
+| **`diff: false`** | Suppresses task diff output | Does not mask stdout/external app logs |
+| **GitHub secret masking** | Redacts recognized strings in logs | Does not block network exfiltration or secret encoding/transforms |
+| **Environment approvals** | Delays/gates when environment secrets are released | Ineffective if post-approval workflows execute unreviewed PR code |
+| **Short-lived OIDC tokens** | Reduces reliance on long-lived credentials | If misissued to a PR, attackers still exercise granted rights until expiry |
+| **Network isolation** | Blocks untrusted jobs from reaching production directly | Must pair with secret/privilege controls to protect other systems |
 
-### Secret trong argument, log và diff
+### Secrets in Arguments, Logs, and Diffs
 
-Không truyền password qua đối số lệnh hoặc extra-vars literal:
+Never pass passwords via CLI arguments or literal extra-vars:
 
 ~~~bash
-# KHÔNG KHUYẾN NGHỊ: có thể lộ trong process list, history/log
+# NOT RECOMMENDED: exposed in process lists, shell history, and logs
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml \
   -e 'ansible_password=REAL_PASSWORD'
 ~~~
 
-Thay vào đó, cấp secret qua Vault/secret manager và giới hạn scope; đặt `no_log: true` và `diff: false` cho task nhạy cảm. `--check --diff` trên playbook chứa cấu hình bí mật có thể làm lộ nội dung trong output khi module hỗ trợ diff, vì vậy không in diff production tùy tiện lên log CI.
+Instead, supply secrets through Vault/secret managers with narrow scope; set `no_log: true` and `diff: false` on sensitive tasks. `--check --diff` on playbooks containing secret configurations can leak contents when modules support diffing, so avoid printing production diffs indiscriminately to CI logs.
 
-**Ansible Vault từ `ansible-core 2.22` có cơ chế đăng ký và che một số secret trong output do Ansible kiểm soát**, nhưng vẫn không thay đổi ranh giới: code có quyền giải mã có thể sử dụng plaintext. Không dựa vào cơ chế masking để cấp Vault password cho job PR.
+**Starting with `ansible-core 2.22`, Ansible Vault includes mechanisms to register and mask certain secrets in Ansible-controlled output**, yet this does not alter the trust boundary: code allowed to decrypt can access plaintext. Never rely on masking to justify passing Vault passwords to PR jobs.
 
-### OIDC: quyền ngắn hạn nhưng phải khóa vào danh tính đáng tin
+### OIDC: Short-Lived Permissions Must Lock to Trusted Identities
 
-Khi nền tảng cloud và CI hỗ trợ OIDC, job deployment có thể nhận token ngắn hạn thay vì lưu cloud access key lâu dài. Cần thiết lập **trust policy** ở cloud/secret manager để chỉ cho phép đúng repository, nhánh/workflow/environment được phê duyệt.
+When cloud and CI platforms support OIDC, deployment jobs can receive short-lived tokens instead of storing long-lived cloud keys. Configure **trust policies** in your cloud/secret manager allowing only approved repositories, branches/workflows/environments.
 
-Trên GitHub Actions, job muốn xin ID token thường cần `permissions: id-token: write` và bước đăng nhập của cloud provider. **Chỉ bật quyền đó cho job thực sự cần OIDC**, đồng thời ràng buộc policy phía cloud, không coi việc có quyền `id-token: write` là đủ an toàn.
+In GitHub Actions, jobs requesting ID tokens typically need `permissions: id-token: write` plus a cloud login step. **Grant that permission only to jobs requiring OIDC**, paired with strict cloud-side trust policies—never treat having `id-token: write` alone as sufficient security.
 
-Các claim và định dạng subject của OIDC có thể thay đổi theo loại repository và chính sách GitHub; kiểm tra [OIDC reference](https://docs.github.com/en/actions/reference/security/oidc) và các claim thực tế của tổ chức trước khi viết trust policy. Không sao chép một chuỗi `sub` mẫu từ tài liệu vào production khi chưa kiểm tra.
+OIDC claims and subject formats vary by repository settings and GitHub policies; verify the [OIDC reference](https://docs.github.com/en/actions/reference/security/oidc) and your organization's actual claims before writing trust policies. Never copy a sample `sub` string into production untested.
 
-## 14. Kiểm soát supply chain cho Ansible trong pipeline
+## 14. Supply Chain Controls for Ansible in Pipelines
 
-Mã PR có thể thay dependency để tải phiên bản khác của collection hoặc package Python. Ngay cả khi đã merge, workflow deployment cũng cần kiểm soát nguồn phụ thuộc:
+PR code can alter dependencies to pull malicious collection or Python package versions. Even after merge, deployment workflows must govern dependency sources:
 
-| Thành phần | Kiểm soát gợi ý |
+| Component | Recommended Control |
 |---|---|
-| `ansible-core` | Ghim phiên bản đã kiểm thử trong image/toolchain của deployment |
-| Collections | Ghim phiên bản trực tiếp trong `requirements.yml`, xem phụ thuộc gián tiếp và nguồn Galaxy/Automation Hub |
-| Roles bên ngoài | Ghim version/tag/commit phù hợp, rà soát nội dung được đưa vào |
-| Python packages | Dùng lockfile/hash hoặc image được duyệt thay vì tự chọn bản mới khi deploy |
-| GitHub Actions | Pin bên thứ ba bằng **full commit SHA**, quản lý quyền `GITHUB_TOKEN` |
-| Container/execution environment | Sử dụng digest bất biến; quét và xây lại có quy trình |
-| Artifacts | Ghi SHA-256/digest, xác minh provenance/chữ ký khi có, không tin artifact PR như artifact production |
-| Plugins | Review lookup/filter/callback/action plugin do repository hoặc collection cung cấp |
+| `ansible-core` | Pin tested versions inside deployment images/toolchains |
+| Collections | Pin exact versions in `requirements.yml`; audit transitive deps and Galaxy/Automation Hub sources |
+| External roles | Pin appropriate versions/tags/commits and audit imported contents |
+| Python packages | Use lockfiles/hashes or vetted images rather than resolving latest at deploy time |
+| GitHub Actions | Pin third-party actions by **full commit SHA**; constrain `GITHUB_TOKEN` permissions |
+| Containers / Execution Environments | Use immutable digests; scan and rebuild under controlled workflows |
+| Artifacts | Record SHA-256/digests, verify provenance/signatures where available; never trust PR artifacts as prod artifacts |
+| Plugins | Review lookup/filter/callback/action plugins supplied by repos or collections |
 
-Ví dụ `requirements.yml` ghim collection:
+Example pinned `requirements.yml`:
 
 ~~~yaml
 ---
@@ -501,186 +501,186 @@ collections:
     version: "==8.5.0"
 ~~~
 
-Các số phiên bản là **ví dụ để minh họa cú pháp**, không phải đề xuất phiên bản production hiện hành. Phải kiểm tra tương thích với phiên bản `ansible-core` và inventory/môi trường thực tế trước khi dùng.
+These version numbers are **syntax illustrations**, not current production recommendations. Verify compatibility against your `ansible-core` version and target environment before use.
 
-**Không dùng `ansible-galaxy collection install -r requirements.yml --upgrade` trong bước deploy production như cách cập nhật ngẫu nhiên.** Nếu cần nâng dependency, hãy cập nhật manifest có review, chạy test và đóng gói lại môi trường deployment đã xác minh.
+**Never run `ansible-galaxy collection install -r requirements.yml --upgrade` inside production deployment steps as an ad-hoc updater.** When upgrading dependencies, update reviewed manifests, run tests, and rebuild verified deployment environments.
 
-## 15. Đừng dùng approval như một giấy phép cho PR code
+## 15. Never Treat Approval as a Blank Check for PR Code
 
-Có ít nhất ba kiểu “approval” khác nhau:
+There are at least three distinct types of “approval”:
 
-1. **Approval chạy CI từ fork:** người duyệt cho phép job PR được chạy. Điều này chỉ nên mở quyền *tính toán bị giới hạn*, **không chuyển job thành môi trường có production secrets**.
-2. **PR code review + merge:** thay đổi được hợp nhất vào nhánh bảo vệ sau kiểm thử và review.
-3. **Deployment environment approval:** người được giao quyền cho phép một **job triển khai đã xác định** tiếp cận production.
+1. **Fork CI run approval:** a maintainer lets the PR job execute. This should unlock only *restricted compute*, **never turning the job into an environment holding production secrets**.
+2. **PR code review + merge:** changes enter a protected branch after checks and reviews.
+3. **Deployment environment approval:** authorized approvers let an **identified deployment job** access production.
 
-Một lỗi phổ biến là chỉ có bước 3 rồi chạy chính mã `pull_request.head.sha` sau khi reviewer bấm Approve. **Approval không biến mã chưa duyệt thành mã an toàn**, nếu workflow đặc quyền vẫn tải về nội dung do attacker gửi. Cần duy trì nguyên tắc deployment chạy từ **nguồn tin cậy được xác định và ghi nhận**, có review trên chính nội dung sẽ được thực thi.
+A common mistake is relying solely on step 3 while running `pull_request.head.sha` after approval. **Approval does not make unreviewed code safe** if a privileged workflow pulls attacker-controlled contents. Enforce deployments from **identified, recorded, and reviewed trusted sources**.
 
-### Ai có thể tự ý đổi workflow?
+### Who Can Modify the Workflow Itself?
 
-Nếu một người có thể sửa `.github/workflows/deploy-prod.yml` rồi merge không cần review, họ có thể làm thay đổi cách job nhận secret và lệnh thực thi. Vì vậy, bảo vệ thư mục workflow, script CI và cấu hình Ansible liên quan đến deploy là yêu cầu nền tảng, không chỉ bảo vệ file application.
+If someone can edit `.github/workflows/deploy-prod.yml` and merge without review, they can alter how secrets are received and executed. Protecting workflow directories, CI scripts, and deployment-related Ansible configs is therefore fundamental—not just protecting application files.
 
-## 16. Kiểm thử ranh giới an toàn mà không dùng secret thật
+## 16. Testing Security Boundaries Without Real Secrets
 
-Một bài kiểm tra tốt không cần thử “đánh cắp” credential. Có thể dùng **giá trị giả** và cơ chế kiểm tra quyền để xác minh job PR không được cấp production credential:
+Good boundary tests do not attempt to “steal” real credentials. Use **dummy values** and permission checks to verify PR jobs receive no production access:
 
-| Phép kiểm tra trong môi trường thử nghiệm | Kết quả mong muốn |
+| Test Case in Staging/Lab Environment | Expected Outcome |
 |---|---|
-| PR workflow không khai báo environment production | PR CI vẫn chạy lint/syntax bình thường |
-| PR workflow không tham chiếu `secrets.PROD_*` | Không có bước nào dùng biến production |
-| PR runner không có route đến IP quản trị production | Không thể SSH/WinRM/NETCONF vào production |
-| `GITHUB_TOKEN` có `contents: read` | Các thao tác yêu cầu quyền ghi repo bị từ chối |
-| PR chỉnh `ansible.cfg`/plugin tùy ý | Chỉ tác động trong runner cô lập, không có quyền production |
-| PR thay `requirements.yml` | CI chỉ tải dependency trong môi trường không có secret |
-| PR tạo artifact/script | Deployment workflow không thực thi artifact đó |
-| Merge vào main đã qua required reviews | Job deployment dùng commit đã hợp nhất và đúng release artifact |
-| Environment production chặn ref ngoài policy | Job ngoài nhánh/tag cho phép không nhận credential |
-| Runner production có đủ bảo vệ | Không có workspace/secret/cache còn sót từ PR |
+| PR workflow declares no production environment | PR CI still runs lint/syntax normally |
+| PR workflow references no `secrets.PROD_*` | No step accesses production variables |
+| PR runner has no route to production management IPs | Cannot SSH/WinRM/NETCONF into production |
+| `GITHUB_TOKEN` has `contents: read` | Repository write operations are rejected |
+| PR edits `ansible.cfg`/plugins arbitrarily | Affects only isolated runner; no production privileges |
+| PR alters `requirements.yml` | CI installs deps inside a secret-free environment |
+| PR produces an artifact/script | Deployment workflow never executes that artifact |
+| Merge to main passes required reviews | Deployment job uses merged commit and approved release artifact |
+| Production environment blocks disallowed refs | Jobs outside allowed branches/tags receive no credentials |
+| Production runner hygiene enforced | Zero leftover workspaces/secrets/caches from PRs |
 
-**Không thử bằng token production thật, không cho phép in credential ra log và không cố làm lộ secret để xem masking có hoạt động hay không.** Nếu cần xác minh masking/output, dùng một chuỗi giả trong môi trường cô lập rồi đối chiếu log.
+**Never test with real production tokens, allow printing credentials to logs, or intentionally leak secrets to test masking.** To verify masking or logging, use dummy strings inside isolated environments and inspect logs.
 
-### Kiểm tra cấu hình workflow
+### Workflow Audit Checklist
 
-Khi code review, nên kiểm tra:
+During code review, verify:
 
-- Event nào có thể kích hoạt job?
-- Workflow code được lấy từ nhánh nào?
-- Job checkout mã nào bằng `ref` nào?
-- Bước nào thực sự thực thi nội dung checkout hoặc artifact?
-- `permissions` của token là gì?
-- Secret hoặc OIDC role nào có mặt ở từng job?
-- Runner nào thực thi job, có đường mạng tới đâu?
-- Artifact/cache đến từ workflow/actor nào?
-- Ai được sửa workflow và ai được merge vào nhánh tin cậy?
-- Nếu job production thất bại hoặc kết nối Ansible bị ngắt, có phương án dừng rollout/rollback không?
+- Which events can trigger the job?
+- Which branch is the workflow definition loaded from?
+- Which `ref` does the job check out?
+- Which steps actually execute checked-out content or artifacts?
+- What are the token `permissions`?
+- Which secrets or OIDC roles are available to each job?
+- Which runner executes the job, and what networks can it reach?
+- Which workflow/actor produced any consumed artifacts or caches?
+- Who can edit workflows and who can merge into trusted branches?
+- If the production job fails or loses Ansible connectivity, is there a rollout halt/rollback plan?
 
-Không chỉ nhìn tên job “lint” hoặc “dry run” để kết luận nó không thể thực thi mã hoặc không cần bảo vệ.
+Never judge whether a job can execute code or needs protection solely from names like “lint” or “dry run.”
 
-## 17. Áp dụng nguyên lý cho GitLab CI và Jenkins
+## 17. Applying These Principles to GitLab CI and Jenkins
 
-GitHub Actions chỉ là một ví dụ. Trên nền tảng khác, vẫn phải có **ranh giới giữa merge request job và protected deployment job**.
+GitHub Actions is only one example. On other platforms, maintain the same **boundary between merge request jobs and protected deployment jobs**.
 
-| Nhu cầu | GitHub Actions | GitLab CI/CD | Jenkins |
+| Requirement | GitHub Actions | GitLab CI/CD | Jenkins |
 |---|---|---|---|
-| Kiểm thử code chưa duyệt | `pull_request` job không secrets | Merge request pipeline với runner/variables bị giới hạn | Multibranch/PR job trên agent cô lập |
-| Bảo vệ secret production | Environment secrets + rules | Protected variables/environments + approvals | Credentials store cấp riêng cho deploy job |
-| Chỉ triển khai nguồn đã duyệt | Protected branch + push workflow | Protected branch/tag và deployment rules | Trusted branch/release pipeline sau approval |
-| Tách runner/agent | PR runner và prod runner khác pool | Tags/runner protection và network segmentation | Labels/nodes riêng, không dùng workspace/credential chung |
-| Nâng quyền tạm thời | Environment gate/OIDC | Credentials theo environment / workload identity nếu có | Credential binding có phạm vi, identity ngắn hạn khi có |
-| Tránh artifact poisoning | Không chạy artifact PR trong workflow có quyền cao | Không dùng artifact của MR như code trusted | Không load script/plugin PR vào job có credentials |
+| Test unreviewed code | Secret-free `pull_request` jobs | Merge request pipelines with restricted runners/variables | Multibranch/PR jobs on isolated agents |
+| Protect production secrets | Environment secrets + rules | Protected variables/environments + approvals | Dedicated credential store bindings for deploy jobs |
+| Deploy approved sources only | Protected branches + push workflows | Protected branches/tags and deployment rules | Trusted branch/release pipelines after approval |
+| Separate runners/agents | Distinct PR and prod runner pools | Runner tags/protection and network segmentation | Dedicated labels/nodes; never share workspaces/credentials |
+| Short-lived / scoped access | Environment gates / OIDC | Environment-scoped credentials / workload identity where available | Scoped credential bindings, short-lived identities where available |
+| Prevent artifact poisoning | Never run PR artifacts in privileged workflows | Never treat MR artifacts as trusted code | Never load PR scripts/plugins into credentialed jobs |
 
-**Lưu ý:** Mô hình cấp protected variables cho merge request trên GitLab có ngoại lệ theo thiết lập dự án và trạng thái protected của source/target branches. Tương tự, plugin Jenkins có cách xử lý credential/PR riêng. Cần kiểm tra cấu hình thực tế; không suy luận từ tên “protected” rằng mọi MR không bao giờ nhận được secret.
+**Note:** GitLab's protected variable behavior on merge requests has exceptions depending on project settings and protected status of source/target branches. Likewise, Jenkins plugins handle PR credentials differently. Inspect your actual configuration rather than assuming “protected” means no MR can ever receive secrets.
 
-## 18. Các lỗi thiết kế phổ biến
+## 18. Common Design Mistakes
 
-| Thiết kế hoặc triệu chứng | Vì sao nguy hiểm? | Hướng xử lý |
+| Design or Symptom | Why It Is Dangerous | Remediation |
 |---|---|---|
-| PR chạy trên self-hosted runner có SSH key prod | PR code có thể dùng khóa sẵn trên máy | Dời PR sang runner cô lập; tách mạng và credential |
-| PR workflow cần Vault password để syntax-check | Secret cấp cho code chưa duyệt | Dùng biến giả, schema test, lab inventory |
-| `pull_request_target` checkout PR head rồi chạy test | Ngữ cảnh đặc quyền thực thi code attacker | Chuyển sang `pull_request` job không secret |
-| `workflow_run` tải script từ artifact PR rồi chạy | Vượt trust boundary qua artifact | Dùng mã đã merge, rebuild/verify từ nguồn tin cậy |
-| Repo-level secret prod dùng trong mọi job | Dễ bị cấp sai cho workflow không liên quan | Dùng environment secret/vault riêng và policy |
-| Runner PR và prod chia Docker socket/cache | Có thể làm lộ credential hoặc cấy mã cho job sau | Dùng runner ephemeral/pool riêng, cô lập cache/artifact |
-| Bật `id-token: write` cho tất cả workflow | PR có thể xin token và đổi sang quyền cloud nếu trust policy yếu | Chỉ job cần OIDC có quyền, khóa trust policy cloud |
-| Job prod nhận `workflow_dispatch` trên ref tùy ý | Có thể checkout branch chưa được review | Hạn chế source/ref và bảo vệ environment |
-| Masking log được coi là bảo vệ tuyệt đối | Kẻ tấn công có thể sử dụng hoặc truyền secret qua đường khác | Ngăn code không tin cậy có secret từ đầu |
-| Pin dependency không có review | Có thể tải plugin/action chứa mã độc hoặc thay đổi lúc deploy | Review manifest, pin commit/digest, kiểm tra nguồn |
-| Cấp quyền deploy cho mọi PR đã pass lint | Lint không chứng minh code đáng tin | Review, branch protection, protected deployment gates |
-| Deploy nhiều máy song song không có canary | Lỗi cấu hình lan rộng | Giới hạn scope, test và rollout theo đợt |
+| PR runs on self-hosted runner with prod SSH keys | PR code can use keys preinstalled on the host | Move PRs to isolated runners; separate networks and credentials |
+| PR workflow needs Vault password for syntax check | Grants secrets to unreviewed code | Use dummy vars, schema tests, and lab inventories |
+| `pull_request_target` checks out PR head and runs tests | Privileged context runs attacker code | Switch to secret-free `pull_request` jobs |
+| `workflow_run` downloads and runs PR artifact scripts | Crosses trust boundary via artifacts | Use merged code; rebuild/verify from trusted sources |
+| Repo-level prod secrets available to all jobs | Easily leaked to unrelated workflows | Use environment secrets/dedicated vaults with policies |
+| PR and prod runners share Docker socket/cache | Can leak credentials or poison subsequent jobs | Use ephemeral runners/separate pools, isolate caches/artifacts |
+| Enabling `id-token: write` across all workflows | PRs can request tokens and assume cloud roles if trust policy is weak | Grant only to OIDC jobs and tighten cloud trust policies |
+| Prod job accepts `workflow_dispatch` on arbitrary refs | Can check out unreviewed branches | Restrict refs/sources and protect environments |
+| Treating log masking as total protection | Attackers can use or exfiltrate secrets over other channels | Keep untrusted code away from secrets in the first place |
+| Unreviewed dependency pinning | Pulls malicious plugins/actions or drifts at deploy time | Review manifests, pin commits/digests, verify sources |
+| Granting deploy rights to any lint-passing PR | Lint does not establish code trustworthiness | Require reviews, branch protection, and deployment gates |
+| Deploying many hosts in parallel with no canary | Misconfiguration spreads fleet-wide | Limit scope, test, and roll out in batches |
 
-## 19. Quy trình vận hành đề xuất
+## 19. Recommended Operational Workflow
 
 ~~~mermaid
 flowchart TD
-    A["PR gửi lên"] --> B["PR CI không có prod secrets/network"]
-    B --> C["Lint, syntax, test dữ liệu giả"]
-    C --> D{"Đạt kiểm tra?"}
-    D -- Không --> A
-    D -- Có --> E["Review mã, workflows, dependencies"]
-    E --> F["Merge vào protected main"]
+    A["PR submitted"] --> B["PR CI without prod secrets/network"]
+    B --> C["Lint, syntax, dummy-data tests"]
+    C --> D{"Checks passed?"}
+    D -- No --> A
+    D -- Yes --> E["Review code, workflows, dependencies"]
+    E --> F["Merge into protected main"]
     F --> G["Trusted build + digest/provenance"]
     G --> H["Production environment gate"]
-    H --> I["Runner prod riêng; cấp credential ngắn hạn"]
+    H --> I["Dedicated prod runner; short-lived credentials"]
     I --> J["Ansible syntax/preflight, canary apply"]
-    J --> K{"Postcondition / health đạt?"}
-    K -- Không --> L["Dừng rollout; ứng phó và rollback"]
-    K -- Có --> M["Triển khai tiếp có kiểm soát"]
-    M --> N["Audit, monitor, revoke/rotate theo policy"]
+    J --> K{"Postconditions / health passed?"}
+    K -- No --> L["Halt rollout; respond and rollback"]
+    K -- Yes --> M["Continue controlled rollout"]
+    M --> N["Audit, monitor, revoke/rotate per policy"]
 ~~~
 
-Bốn điểm cần thống nhất trong team:
+Four questions the team must align on:
 
-1. **Ai được quyền đề xuất thay đổi?** Gần như mọi contributor có thể mở PR; đây là quyền thấp.
-2. **Ai được quyền phê duyệt mã sẽ chạy trên production?** Chủ sở hữu code, platform/DevOps và các reviewer theo policy.
-3. **Ai được quyền cấp danh tính production cho một job?** Deployment environment/secret manager và chính sách phát hành.
-4. **Job nào được thực sự kết nối và thay đổi production?** Chỉ trusted deployment job trên runner và network được xác định rõ.
+1. **Who can propose changes?** Nearly any contributor can open a PR; this is a low-trust privilege.
+2. **Who can approve code bound for production?** Code owners, platform/DevOps engineers, and designated reviewers per policy.
+3. **Who can grant a job a production identity?** Deployment environments/secret managers and issuance policies.
+4. **Which job can actually connect to and modify production?** Only trusted deployment jobs on clearly defined runners and networks.
 
-Sự nhất quán trên nhiều máy đến từ một artifact/commit đã duyệt, cùng bộ Ansible/collections đã kiểm soát, inventory đúng, preflight và kiểm tra kết quả. Một pipeline an toàn không chỉ ngăn lộ secret mà còn giúp mỗi thay đổi được ghi nhận, kiểm tra trước và khôi phục khi thất bại.
+Multi-host consistency comes from an approved artifact/commit, controlled Ansible/collection versions, accurate inventories, preflight checks, and outcome verification. A secure pipeline not only prevents secret leaks, but ensures every change is recorded, pre-validated, and recoverable upon failure.
 
-## 20. Bài thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Phân loại quyền của các job
+### Exercise 1 — Classifying Job Privileges
 
-Bạn có ba job:
+You have three jobs:
 
-- `lint-pr`: chạy `pull_request`, GitHub-hosted runner, `contents: read`, không secret.
-- `dry-run-pr`: chạy PR, có `PROD_VAULT_PASSWORD` và đường SSH tới production, chỉ dùng `ansible-playbook --check`.
-- `deploy-prod`: chạy sau merge trên protected `main`, environment `production` và prod runner riêng.
+- `lint-pr`: runs on `pull_request`, GitHub-hosted runner, `contents: read`, no secrets.
+- `dry-run-pr`: runs on PR, has `PROD_VAULT_PASSWORD` and SSH access to production, runs only `ansible-playbook --check`.
+- `deploy-prod`: runs after merge on protected `main`, `production` environment, and dedicated prod runner.
 
-Hãy cho biết job nào **vi phạm** ranh giới tin cậy và tại sao `--check` không làm job đó an toàn.
+Identify which job **violates** the trust boundary and explain why `--check` does not make it safe.
 
-### Bài 2 — Nhận diện workflow nguy hiểm
+### Exercise 2 — Identifying a Dangerous Workflow
 
-Trong workflow `pull_request_target`, một task checkout `github.event.pull_request.head.sha` và task tiếp chạy `ansible-lint .`. Hãy xác định mã được thực thi từ đâu, quyền job có thể có, và cách sửa thiết kế để PR vẫn được kiểm tra.
+In a `pull_request_target` workflow, one task checks out `github.event.pull_request.head.sha` and the next runs `ansible-lint .`. Determine where the executed code comes from, what privileges the job might hold, and how to redesign it so PRs are still checked safely.
 
-### Bài 3 — Review pull request thay đổi plugin
+### Exercise 3 — Reviewing a PR That Modifies Plugins
 
-Một contributor chỉ thêm tệp vào `filter_plugins/` và sửa `playbooks/site.yml` để sử dụng filter đó. CI PR chạy lint trên GitHub-hosted runner không secret. Deployment workflow chạy từ protected main sau merge. Hãy mô tả **hai lớp bảo vệ** còn cần thiết trước khi filter xuất hiện trong job production.
+A contributor only adds a file to `filter_plugins/` and updates `playbooks/site.yml` to use that filter. PR CI runs lint on a secret-free GitHub-hosted runner. The deployment workflow runs from protected `main` after merge. Describe **two remaining layers of protection** required before that filter executes in production.
 
-Gợi ý: review mã/plugin và dependency trước merge; deployment gate/trusted runner cùng quyền tối thiểu sau merge.
+Hint: code/plugin and dependency review before merge; deployment gates/trusted runners with least privilege after merge.
 
-### Bài 4 — Thiết kế môi trường test tích hợp
+### Exercise 4 — Designing an Integration Test Environment
 
-Bạn muốn chạy integration test cho role cấu hình Nginx từ PR. Hãy thiết kế inventory, secret và runner của môi trường test sao cho contributor có thể kiểm tra chức năng nhưng **không đọc được bí mật production** và không truy cập mạng production.
+You want to run integration tests for an Nginx configuration role from PRs. Design the inventory, secrets, and runner for the test environment so contributors can test functionality without **reading production secrets** or reaching production networks.
 
-### Bài 5 — Phân tích artifact poisoning
+### Exercise 5 — Analyzing Artifact Poisoning
 
-Workflow PR tạo artifact `deploy-bundle.tar.gz`. Workflow `workflow_run` tải artifact rồi giải nén, gọi `./install.sh` với credential production. Hãy giải thích đường tấn công và đề xuất cách promotion artifact đáng tin cậy sau merge.
+A PR workflow produces `deploy-bundle.tar.gz`. A `workflow_run` workflow downloads, extracts, and runs `./install.sh` with production credentials. Explain the attack path and propose a trustworthy post-merge artifact promotion design.
 
-### Bài 6 — Thiết kế rollback không làm lộ secret
+### Exercise 6 — Designing a Secret-Safe Rollback
 
-Một deployment từ main đã qua approval gặp lỗi ở host canary. Hãy xác định sự kiện dừng rollout, cách kiểm tra log an toàn, cách dùng artifact cũ đã xác minh và các bước thu hồi credential nếu log chứa dữ liệu nhạy cảm. Vì sao không nên bật `-vvvv` và `--diff` bừa bãi trên production?
+A deployment from `main` passes approval and fails on the canary host. Identify the rollout halt condition, safe log inspection methods, reuse of verified prior artifacts, and credential revocation steps if logs contain sensitive data. Why shouldn't `-vvvv` and `--diff` be enabled carelessly in production?
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao `ansible-lint` trên mã PR vẫn phải chạy trên runner cô lập?
-2. Repo secret khác environment secret ở điểm kiểm soát truy cập?
-3. Vì sao `pull_request_target` + checkout PR head + chạy lệnh là mẫu nguy hiểm?
-4. `workflow_run` có tự động làm artifact PR trở nên đáng tin không?
-5. `GITHUB_TOKEN` chỉ đọc đã đủ an toàn nếu runner có SSH key production chưa?
-6. Vault bảo vệ secret trong Git có ngăn người có vault password và quyền chạy lệnh giải mã không?
-7. Khi nào nên cấp `id-token: write` và cần điều kiện gì ở cloud?
-8. Vì sao deployment job nên lấy commit đã hợp nhất vào protected main?
-9. Cần bảo vệ thêm những file nào ngoài `.github/workflows/`?
-10. Khác biệt giữa approval chạy PR CI và approval cấp production credential là gì?
+1. Why must `ansible-lint` on PR code still run on an isolated runner?
+2. How does an environment secret differ from a repo secret in access control?
+3. Why is `pull_request_target` + checking out PR head + running commands a dangerous pattern?
+4. Does `workflow_run` automatically make PR artifacts trustworthy?
+5. Is a read-only `GITHUB_TOKEN` safe enough if the runner holds production SSH keys?
+6. Does Vault encryption in Git prevent someone with the vault password and command execution from decrypting secrets?
+7. When should `id-token: write` be granted, and what cloud-side conditions are required?
+8. Why should deployment jobs consume commits merged into protected `main`?
+9. Which files besides `.github/workflows/` require protection?
+10. What is the difference between approving a PR CI run and approving production credential issuance?
 
-**Gợi ý đáp án:** (1) lint có thể tải/đánh giá plugin/dependency; (2) environment secret chỉ đến job tham chiếu environment sau các protection rules áp dụng; (3) quyền cao chạy mã attacker; (4) không; (5) chưa, còn credential/mạng của runner; (6) không; (7) chỉ job trusted cần OIDC, có trust policy giới hạn repo/ref/environment; (8) vì commit đã qua quy trình review/merge; (9) inventory, ansible.cfg, requirements, scripts, plugins và roles; (10) một bước chỉ cho mã chưa duyệt chạy trong môi trường hạn chế, bước kia cho trusted deployment tiếp cận tài nguyên production.
+**Answer hints:** (1) lint can load/evaluate plugins and dependencies; (2) environment secrets are released only to jobs referencing the environment after protection rules pass; (3) high privileges run attacker-controlled code; (4) no; (5) no, runner credentials and network access remain exposed; (6) no; (7) only on trusted jobs needing OIDC, paired with cloud trust policies constraining repo/ref/environment; (8) because the commit passed review and merge governance; (9) inventories, `ansible.cfg`, requirements, scripts, plugins, and roles; (10) one merely lets unreviewed code run in a constrained sandbox, while the other grants trusted deployments access to production resources.
 
-## 21. Tóm tắt và nguyên tắc hành động
+## 21. Summary and Operational Principles
 
-**Không cấp quyền production cho mã PR chưa được tin cậy.** Điều này bao gồm secret, vault password, SSH key, cloud role, quyền ghi repository và **đường mạng từ runner tới production**.
+**Never grant production privileges to untrusted PR code.** This includes secrets, vault passwords, SSH keys, cloud roles, repository write rights, and **network paths from runners to production**.
 
-Một kiến trúc phù hợp thường có hai lớp pipeline: **PR validation không có đặc quyền**, và **deployment chỉ từ mã đã hợp nhất vào nhánh được bảo vệ** với environment gate, runner riêng, quyền tối thiểu, dependency được kiểm soát và kiểm tra kết quả trên canary. Đừng biến `pull_request_target`, `workflow_run`, artifact hoặc cache thành cầu nối để thực thi mã PR với quyền production.
+A sound architecture typically uses two pipeline tiers: **unprivileged PR validation**, and **deployments strictly from commits merged into protected branches** with environment gates, dedicated runners, least privilege, controlled dependencies, and canary verification. Never turn `pull_request_target`, `workflow_run`, artifacts, or caches into bridges that execute PR code with production rights.
 
-Ansible Vault bảo vệ ciphertext ở nơi lưu trữ; `no_log` và masking bảo vệ một phần output. Ranh giới bảo vệ quan trọng nhất vẫn là **mã nào được phép chạy trong ngữ cảnh chứa credential**. Thiết kế tốt bắt đầu bằng cách không đặt credential vào ngữ cảnh không đáng tin, thay vì hy vọng che được nó sau khi mã đã chạy.
+Ansible Vault protects ciphertext at rest; `no_log` and masking partially protect output. The most critical boundary remains **what code is permitted to run inside a credentialed context**. Good design starts by keeping credentials out of untrusted contexts rather than hoping to redact leaks after untrusted code executes.
 
-## Tài liệu chính thức tham khảo
+## Official References
 
-- [GitHub Actions — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use): cách xử lý code chưa tin cậy, giới hạn token, runners, dependency, cache và artifact.
-- [GitHub Actions — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): sự khác nhau giữa `pull_request` và `pull_request_target`, các mẫu checkout nguy hiểm và bảo vệ mặc định.
-- [GitHub Actions — Using secrets in workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): cách cấp secret, giới hạn cho fork PR, OIDC và masking.
-- [GitHub Actions — Managing environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments): environment secrets, protection rules, approval và giới hạn nhánh deployment.
-- [GitHub Actions — Compromised runners](https://docs.github.com/en/actions/concepts/security/compromised-runners): rủi ro khi job không tin cậy có quyền truy cập vào runner hoặc network.
-- [GitHub Actions — OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc): claims, subject format và điều kiện cấp cloud identity.
-- [Ansible — Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html): mã hóa data at rest và giới hạn khi dữ liệu được giải mã.
-- [Ansible — Check mode và diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): phạm vi mô phỏng và nguy cơ lộ secret trong diff.
-- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): khai báo `requirements.yml`, ghim phiên bản và kiểm soát phụ thuộc.
+- [GitHub Actions — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use): handling untrusted code, token restrictions, runners, dependencies, caches, and artifacts.
+- [GitHub Actions — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): differences between `pull_request` and `pull_request_target`, dangerous checkout patterns, and default protections.
+- [GitHub Actions — Using secrets in workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): supplying secrets, fork PR restrictions, OIDC, and masking.
+- [GitHub Actions — Managing environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments): environment secrets, protection rules, approvals, and deployment branch restrictions.
+- [GitHub Actions — Compromised runners](https://docs.github.com/en/actions/concepts/security/compromised-runners): risks when untrusted jobs access runners or networks.
+- [GitHub Actions — OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc): claims, subject format, and cloud identity issuance conditions.
+- [Ansible — Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html): encryption at rest and limitations once decrypted.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation scope and secret-leak risks in diffs.
+- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): declaring `requirements.yml`, pinning versions, and dependency control.

@@ -1,68 +1,68 @@
-# Kiểm thử nhiều yêu cầu đồng thời và vòng đời ApplicationContext
+# Testing Concurrent Requests and ApplicationContext Lifecycle
 
-## 1. Vì sao cần kiểm thử cả concurrency lẫn lifecycle?
+## 1. Why Test Both Concurrency and Lifecycle?
 
-Trong **Spring Vault**, ứng dụng Java giao tiếp với HashiCorp Vault qua `VaultTemplate` (giao diện `VaultOperations`), xác thực bằng danh tính workload và tuân theo Vault policy. Một dịch vụ thực tế có thể xử lý hàng trăm request cùng lúc, trong khi token đang được làm mới, dynamic secret có lease đang được renew/rotate, hoặc Spring Boot đang khởi động/đóng `ApplicationContext`.
+In **Spring Vault**, Java applications communicate with HashiCorp Vault through `VaultTemplate` (the `VaultOperations` interface), authenticating via workload identities and obeying Vault policies. A real service may handle hundreds of concurrent requests while tokens are refreshing, leased dynamic secrets are renewing/rotating, or Spring Boot is starting/closing its `ApplicationContext`.
 
-Kiểm thử một lời gọi `vaultOperations.read(...)` thành công **không đủ** trả lời các câu hỏi sau:
+Testing one passing `vaultOperations.read(...)` call **is not enough** to answer:
 
-- Nhiều thread dùng **cùng một** `VaultTemplate` có trả đúng secret, không trộn state của request/tenant?
-- Khi token hết hạn và nhiều thread đồng thời gọi Vault, session manager có thực hiện login/renew một cách kiểm soát?
-- Cache ứng dụng có chống **cache stampede** khi nhiều request chạm cùng secret vừa hết hạn?
-- Một context đã đóng có hủy scheduler/lease listeners, session token và tài nguyên do nó sở hữu hay không?
-- Spring TestContext có tái sử dụng context giữa hai test, khiến trạng thái singleton hoặc token của test trước ảnh hưởng test sau?
-- Khi đóng context giữa lúc các request còn chạy, hệ thống có ngừng nhận việc mới và kết thúc tác vụ đang chạy theo quy tắc rõ ràng không?
+- Do multiple threads sharing **one** `VaultTemplate` return the right secrets without mixing request/tenant state?
+- When a token expires and many threads call Vault concurrently, does the session manager execute login/renewal in a controlled way?
+- Does the application cache prevent **cache stampedes** when many requests hit an expired secret simultaneously?
+- Does a closed context cancel its owned schedulers/lease listeners, session tokens, and resources?
+- Does Spring TestContext reuse contexts between two tests, leaking a previous test's singleton state or token into the next?
+- When closing the context while requests are still running, does the system stop accepting new work and finish in-flight tasks under clear rules?
 
-Chủ đề **“Kiểm thử nhiều yêu cầu đồng thời và vòng đời ApplicationContext”** thuộc chương **Kiểm thử** kết hợp hai trục độc lập: tính đúng đắn khi **nhiều request đồng thời**, và tính đúng đắn theo **thứ tự khởi tạo → chạy → đóng**. Các ví dụ áp dụng cho KV v2, token/lease, Transit, PKI cùng các vấn đề xử lý lỗi và giám sát trong phạm vi Spring Vault.
+The topic **"Testing Concurrent Requests and ApplicationContext Lifecycle"** in the **Testing** chapter combines two orthogonal axes: correctness under **concurrent requests**, and correctness across **startup → running → shutdown**. Examples apply to KV v2, tokens/leases, Transit, PKI, error handling, and observability within Spring Vault.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Thiết kế ma trận concurrent/lifecycle test phân biệt unit test, integration test và stress test.
-2. Sử dụng `ExecutorService`, `CountDownLatch` và `Future.get(timeout, ...)` để tạo concurrency có kiểm soát.
-3. Dùng Testcontainers Vault để kiểm thử thật mà không cần Vault production.
-4. Kiểm tra đồng bộ cache, session/token refresh và những API không idempotent.
-5. Quan sát Spring `SmartLifecycle`, `DisposableBean`, `ContextClosedEvent`, `@DirtiesContext` và context cache.
-6. Phát hiện race condition, rò rỉ thread/lease/token, flakiness và bí mật vô tình đi vào log.
+1. Design a concurrency/lifecycle test matrix separating unit tests, integration tests, and stress tests.
+2. Use `ExecutorService`, `CountDownLatch`, and `Future.get(timeout, ...)` to create controlled concurrency.
+3. Use Testcontainers Vault for real testing without touching production Vault.
+4. Test cache synchronization, session/token refreshes, and non-idempotent APIs.
+5. Observe Spring `SmartLifecycle`, `DisposableBean`, `ContextClosedEvent`, `@DirtiesContext`, and context caching.
+6. Detect race conditions, thread/lease/token leaks, flakiness, and accidental secret logging.
 
-> **Ranh giới thực hành:** Tất cả token/secret trong ví dụ là giá trị thử nghiệm ở Vault dev container cô lập. Không thực hiện seal/unseal, tạo token root, revoke lease hoặc load test trên cluster Vault được chia sẻ với production.
+> **Practice boundary:** All tokens/secrets in examples are test values inside an isolated Vault dev container. Never perform seal/unseal, root token creation, lease revocation, or load testing against a Vault cluster shared with production.
 
-## 2. Nắm kiến trúc trước khi chạy nhiều thread
+## 2. Understand the Architecture Before Spawning Threads
 
 ~~~mermaid
 flowchart TD
     A[Spring ApplicationContext] --> B[VaultTemplate / VaultOperations]
     A --> C[SessionManager]
-    A --> D[SecretLeaseContainer nếu được khai báo]
+    A --> D[SecretLeaseContainer if declared]
     C --> E[ClientAuthentication / Workload Identity]
     D --> F[TaskScheduler + lease listeners]
     B --> C
     B --> G[HTTP Client + Connection Pool]
     B --> H[KV / Transit / PKI]
-    A --> I[Ứng dụng: cache, pool, readiness]
+    A --> I[Application: cache, pool, readiness]
     J[Concurrent request threads] --> B
     J --> I
 ~~~
 
-Theo tài liệu Spring Vault, `VaultTemplate` **thread-safe sau khi được cấu hình** và có thể được chia sẻ như một singleton. Điều đó **không tự bảo đảm** mọi thành phần bạn tự viết xung quanh đều thread-safe:
+Per Spring Vault documentation, `VaultTemplate` is **thread-safe once configured** and can be shared as a singleton. That **does not automatically guarantee** every component you write around it is thread-safe:
 
-| Thành phần | Điều có thể được bảo đảm | Điều vẫn phải kiểm thử |
+| Component | What Can Be Guaranteed | What Still Must Be Tested |
 | --- | --- | --- |
-| `VaultTemplate` đã cấu hình | Có thể dùng lại giữa nhiều thread | HTTP timeout, kết nối, context auth, kết quả từng request |
-| `LifecycleAwareSessionManager` | Đồng bộ các thread lấy token lúc cần login; quản lý renew theo token | Cấu hình thực, loại token, retry khi auth hỏng, shutdown |
-| `SecretLeaseContainer` | Quản lý lease/rotation, hỗ trợ lifecycle và đa luồng sau khi initialized | Listener, consumer đổi credentials, việc stop/destroy, tác động lên lease |
-| HTTP client/connection pool | Tùy implementation và cấu hình | Giới hạn pool, connection leak, timeout, TLS, đồng thời cao |
-| Cache `Map` hoặc holder tự viết | Không có bảo đảm nếu dùng collection không đồng bộ | Đọc/ghi atomic, hết TTL, tải lại cùng lúc, memory visibility |
-| Bean dùng `@RequestScope`/tenant context | Phụ thuộc phạm vi bean | Tránh chia sẻ token/path giữa tenant hoặc thread |
+| Configured `VaultTemplate` | Safe to share across multiple threads | HTTP timeouts, connections, auth context, per-request outcomes |
+| `LifecycleAwareSessionManager` | Synchronizes threads acquiring tokens on login; manages token renewals | Real configuration, token types, retries on auth failure, shutdown |
+| `SecretLeaseContainer` | Manages leases/rotation, supports lifecycle and multithreading post-init | Listeners, credential-swapping consumers, stop/destroy, lease effects |
+| HTTP client/connection pool | Depends on implementation and configuration | Pool limits, connection leaks, timeouts, TLS, high concurrency |
+| Custom `Map` cache or holder | Zero guarantees if using unsynchronized collections | Atomic reads/writes, TTL expiry, concurrent reload, memory visibility |
+| `@RequestScope`/tenant-context beans | Depends on bean scope | Avoiding token/path leakage across tenants or threads |
 
-Đừng biến một thread-safe client thành nhiều instance theo mỗi request chỉ để tránh lỗi tự viết. Làm vậy có thể tăng số kết nối, số token đăng nhập, scheduler và chi phí tài nguyên.
+Do not turn a thread-safe client into one instance per request just to avoid writing thread-safe code yourself. Doing so multiplies connections, login tokens, schedulers, and resource overhead.
 
-### 2.1. Hai loại race condition khác nhau
+### 2.1. Two distinct kinds of race conditions
 
-**Race ở phía client:** hai thread cùng thấy cache đã hết hạn rồi gọi Vault cùng lúc; một listener rotate credentials thay đổi pool trong khi request đang dùng; singleton mutable lưu `currentTenantPath` và bị thread khác ghi đè.
+**Client-side races:** two threads observe an expired cache simultaneously and both call Vault; a rotation listener swaps pools while a request uses one; a mutable singleton holds `currentTenantPath` and gets overwritten by another thread.
 
-**Race do vòng đời Vault:** token bị renew/revoke gần cùng thời điểm, lease expired, hoặc node leader thay đổi; request gửi đi chưa chắc đã được xử lý khi client timeout. Những lỗi này không sửa được chỉ bằng `synchronized` trên business service.
+**Vault-lifecycle races:** a token is renewed/revoked around the same instant, a lease expires, or a cluster leader changes; an in-flight request may or may not have been processed when the client times out. Such failures cannot be fixed solely by putting `synchronized` on a business service.
 
-### 2.2. Sơ đồ vòng đời cần kiểm thử
+### 2.2. Lifecycle flow to test
 
 ~~~mermaid
 sequenceDiagram
@@ -70,45 +70,45 @@ sequenceDiagram
     participant Session as SessionManager
     participant Lease as SecretLeaseContainer
     participant Vault as Vault test container
-    Spring->>Session: Khởi tạo bean/session config
+    Spring->>Session: Initialize bean/session config
     Spring->>Lease: afterPropertiesSet / start
-    Lease->>Vault: Lấy secret có lease nếu đã đăng ký
-    Note over Spring,Vault: Context hoạt động, nhiều request đồng thời
-    Spring->>Session: Lấy session token khi request cần
-    Session->>Vault: Login / renew theo auth strategy
+    Lease->>Vault: Fetch leased secrets if registered
+    Note over Spring,Vault: Context active, multiple concurrent requests
+    Spring->>Session: Acquire session token as requests need
+    Session->>Vault: Login / renew per auth strategy
     Spring->>Lease: Context close -> stop/destroy
-    Lease->>Vault: Dừng renew; destroy có thể revoke lease
-    Spring->>Session: destroy -> dừng refresh / revoke token khi áp dụng
+    Lease->>Vault: Stop renewing; destroy may revoke leases
+    Spring->>Session: destroy -> stop refresh / revoke token when applicable
 ~~~
 
-Sơ đồ thể hiện **trách nhiệm** chứ không phải cam kết thứ tự callback cố định giữa mọi bean. Thứ tự đóng thực tế phụ thuộc quan hệ dependency, `SmartLifecycle` phase, scheduler và cách khai báo bean.
+This diagram shows **responsibilities**, not a guaranteed fixed callback order across all beans. Actual shutdown ordering depends on bean dependencies, `SmartLifecycle` phases, schedulers, and bean declarations.
 
-## 3. Ma trận kiểm thử tối thiểu
+## 3. Minimum Test Matrix
 
-| Trục kiểm thử | Điều kiện | Assertion chính |
+| Test Axis | Condition | Primary Assertion |
 | --- | --- | --- |
-| KV đọc cùng lúc | 32–100 lời gọi vào cùng path | Tất cả đọc đúng, không lỗi đồng thời, không lộ token |
-| Nhiều tenant | Thread A đọc path A, B đọc path B theo quyền hợp lệ | Không trả nhầm dữ liệu giữa tenant |
-| Cache cold start | N request cùng chạm một cache key | Một lần load nếu contract yêu cầu single-flight |
-| Token login đồng thời | N thread gọi Vault khi session chưa có token | Số login có giới hạn theo SessionManager thực |
-| Token renew/fail | Token gần hết hạn, Vault trả auth lỗi tạm thời | Re-login/renew theo policy, không tạo vòng lặp |
-| KV write xung đột | Hai writer cùng sửa cùng key | CAS/versioning bảo đảm không ghi đè im lặng |
-| PKI/SecretID cấp phát | N yêu cầu thực sự có chủ đích | Mỗi kết quả có identity riêng; không retry mù khi timeout |
-| Lease listener | Renew/rotate/expire xảy ra gần lúc đọc | Consumer nhận snapshot hợp lệ, không dùng credential quá hạn |
-| Startup | Context vừa tạo, workload identity đúng | Bean sẵn sàng trước khi traffic; không login vô hạn |
-| Shutdown | Context close khi không có request | Scheduler/listeners dừng, tài nguyên sở hữu được giải phóng |
-| Shutdown khi đang có request | Request đang chờ I/O | Đóng graceful theo deadline; không deadlock |
-| TestContext cache | Hai test dùng cùng config | Hiểu được tái sử dụng context; không giả định khởi tạo hai lần |
-| Test isolation | Test có sửa singleton/Vault state | Dọn state, dùng context riêng khi thật sự cần |
-| Load/performance | Tăng concurrency tới mức dự kiến | p95/p99, timeout, pool saturation, số login và retry phù hợp |
+| Concurrent KV reads | 32–100 calls to same path | All read accurately, zero concurrency errors, no token leaks |
+| Multi-tenant | Thread A reads path A, B reads path B under valid permissions | Never cross-return data between tenants |
+| Cache cold start | N requests hit one cache key simultaneously | Single load if contract requires single-flight |
+| Concurrent token login | N threads call Vault when session has no token yet | Login count bounded per real SessionManager |
+| Token renew/fail | Token near expiry while Vault returns transient auth errors | Re-login/renew per policy; no infinite loops |
+| Conflicting KV writes | Two writers edit the same key concurrently | CAS/versioning prevents silent overwrites |
+| PKI/SecretID issuance | N intentional requests | Each result has distinct identity; no blind retries on timeout |
+| Lease listener | Renew/rotate/expire happens near read time | Consumer sees valid snapshot; never uses expired credentials |
+| Startup | Freshly created context, valid workload identity | Beans ready before traffic; no infinite login loops |
+| Shutdown | Context closes while idle | Schedulers/listeners stop; owned resources released |
+| Shutdown under load | Request awaiting I/O | Graceful close within deadline; no deadlocks |
+| TestContext cache | Two tests share identical config | Context reuse understood; never assume double initialization |
+| Test isolation | Tests mutate singletons/Vault state | State cleaned up; isolated context used when truly required |
+| Load/performance | Raise concurrency to target load | p95/p99, timeouts, pool saturation, login and retry counts acceptable |
 
-Tách **độ đúng** và **tải**: test 48 tác vụ đồng thời có thể tìm data race, nhưng không phải benchmark throughput. Load test còn cần môi trường riêng, warm-up, số lần chạy, ramp-up và giới hạn tài nguyên.
+Separate **correctness** from **load**: a 48-task concurrency test can find data races, yet is not a throughput benchmark. Load tests require dedicated environments, warm-ups, multiple iterations, ramp-ups, and resource bounds.
 
-## 4. Chuẩn bị môi trường integration test với Testcontainers Vault
+## 4. Setting Up Integration Tests with Testcontainers Vault
 
-Sử dụng **Testcontainers for Java** để chạy HashiCorp Vault dev mode trong Docker tại môi trường test. Docker cần hoạt động trong máy/CI. Dependency thường gồm JUnit Jupiter, Spring Vault, Spring Test hoặc Spring Boot Test, Testcontainers `testcontainers-vault` và `junit-jupiter`; các version nên được khóa bằng BOM của dự án thay vì copy một version bất kỳ từ bài.
+Use **Testcontainers for Java** to run HashiCorp Vault dev mode in Docker for test environments. Docker must be available locally and in CI. Dependencies typically include JUnit Jupiter, Spring Vault, Spring Test or Spring Boot Test, Testcontainers `testcontainers-vault`, and `junit-jupiter`; lock versions via your project BOM rather than copying arbitrary versions from examples.
 
-Ví dụ test container cấp một token root **chỉ dùng trong container test cô lập** và tạo KV v2 tại mount mặc định `secret/`:
+Example test container provisioning a root token **strictly inside an isolated test container** and writing KV v2 under default mount `secret/`:
 
 ~~~java
 import org.junit.jupiter.api.BeforeAll;
@@ -143,35 +143,35 @@ class VaultConcurrentReadIT {
     static void createClient() {
         URI baseUri = URI.create(VAULT.getHttpHostAddress());
 
-        // TokenAuthentication dùng token thử nghiệm cố định;
-        // không đo login/renew của workload thực.
+        // TokenAuthentication uses a fixed test token;
+        // does not measure real workload login/renewal.
         operations = new VaultTemplate(
                 VaultEndpoint.from(baseUri),
                 new TokenAuthentication(TOKEN));
     }
 
-    // Test chạy đồng thời được trình bày ở phần kế tiếp.
+    // Concurrent test method shown in the next section.
 }
 ~~~
 
-**Các điều kiện sử dụng ví dụ:**
+**Conditions for using this example:**
 
-- `VaultContainer` trong test dev mode có token dùng để setup. **Không dùng root token trong ứng dụng thật**; test xác thực/ACL cần tạo workload role/token riêng và kiểm tra `403`.
-- `hashicorp/vault:1.20` là một **tag minh họa**, nên khóa theo phiên bản Vault và Testcontainers mà CI hỗ trợ; không dùng tag `latest` cho test tái lập.
-- `VaultContainer.getHttpHostAddress()` thường là HTTP vì đây là dev container. **Production phải dùng HTTPS và CA tin cậy.** Không đưa HTTP test endpoint vào application configuration production.
-- Lệnh `kv put secret/race ...` chạy khi container khởi động để đặt dữ liệu. Với KV v2, API đọc của Java là `secret/data/race`; nếu mount KV không phải v2 thì phải điều chỉnh setup.
-- `VaultTemplate(endpoint, TokenAuthentication)` là cấu hình nhẹ để kiểm tra data operations; nó **không phải** test riêng cho `LifecycleAwareSessionManager`, token rotation hoặc AppRole/Kubernetes auth.
-- Với `@SpringBootTest`, có thể dùng `@DynamicPropertySource` hoặc `@ServiceConnection` theo Boot/version để truyền endpoint tới ứng dụng, nhưng cần biết ứng dụng dùng Spring Vault trực tiếp hay Spring Cloud Vault Config Data. Không thay endpoint bằng system property toàn cục giữa các test chạy song song.
+- `VaultContainer` in dev mode uses the token for setup. **Never use root tokens in real applications**; auth/ACL tests must create dedicated workload roles/tokens and verify `403`.
+- `hashicorp/vault:1.20` is an **illustrative tag**—pin a Vault and Testcontainers version supported in your CI; never use `latest` for reproducible tests.
+- `VaultContainer.getHttpHostAddress()` usually returns HTTP because it is a dev container. **Production must use HTTPS and trusted CAs.** Never put test HTTP endpoints into production application configuration.
+- `kv put secret/race ...` runs at container startup to seed data. For KV v2, the Java read path is `secret/data/race`; if the KV mount is not v2, adjust setup accordingly.
+- `VaultTemplate(endpoint, TokenAuthentication)` is a lightweight setup for testing data operations; it **is not** a dedicated test of `LifecycleAwareSessionManager`, token rotation, or AppRole/Kubernetes auth.
+- With `@SpringBootTest`, you can use `@DynamicPropertySource` or `@ServiceConnection` depending on Boot version to supply endpoints, accounting for whether the app uses Spring Vault directly or Spring Cloud Vault Config Data. Never mutate global system properties to swap endpoints between parallel tests.
 
-### 4.1. Isolation và cleanup
+### 4.1. Isolation and cleanup
 
-**Không dùng chung cùng một secret path để thực hiện test ghi và test đọc song song** nếu những test đó giả định dữ liệu bất biến. Nếu chạy JUnit parallel mode, hãy dùng path riêng cho từng test hoặc per-class container, hoặc dọn dữ liệu theo thứ tự có kiểm soát.
+**Never share the same secret path between concurrent write tests and read tests** if those tests assume immutable data. When running JUnit in parallel mode, use per-test paths, per-class containers, or strictly ordered cleanup.
 
-Testcontainers tự quản lý vòng đời container qua JUnit extension khi dùng `@Container`. Nếu tự `start()` thủ công, phải `stop()` trong `finally` hoặc `@AfterAll`. Tránh đẩy token test vào log hay artifact CI chỉ vì nó không phải production: thói quen logging có thể lan sang môi trường thật.
+Testcontainers manages container lifecycles via the JUnit extension when using `@Container`. If calling `start()` manually, ensure `stop()` runs in `finally` or `@AfterAll`. Never push test tokens into CI logs or artifacts just because they are non-production: lax logging habits bleed into real environments.
 
-## 5. Kiểm thử nhiều yêu cầu đồng thời trên cùng `VaultTemplate`
+## 5. Testing Concurrent Requests on One Shared `VaultTemplate`
 
-Thêm method test sau vào `VaultConcurrentReadIT` ở mục 4. Sử dụng **một** singleton `operations`, pool 12 worker, 48 tác vụ đọc KV v2, latch cho phép bắt đầu gần như cùng lúc và timeout cho từng `Future`.
+Add the following test method to `VaultConcurrentReadIT` from section 4. It uses **one** singleton `operations`, a pool of 12 workers, 48 KV v2 read tasks, a latch to start near-simultaneously, and a timeout on every `Future`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -187,7 +187,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.springframework.vault.support.VaultResponse;
 
-// Method trong class VaultConcurrentReadIT ở mục 4:
+// Method inside VaultConcurrentReadIT from section 4:
 @Test
 void readsFromSharedVaultTemplateAreConsistent() throws Exception {
 
@@ -230,21 +230,21 @@ void readsFromSharedVaultTemplateAreConsistent() throws Exception {
 }
 ~~~
 
-**Assertion mà test này thực sự chứng minh:** cùng một instance `VaultOperations` xử lý được nhiều lệnh đọc và tất cả nhận đúng giá trị tại path test; tác vụ kết thúc trong deadline. Test **không chứng minh** hiệu năng ở production, tính an toàn của cache tự viết hay số lần login khi token có TTL, vì đang dùng `TokenAuthentication` cố định.
+**What this test actually proves:** one `VaultOperations` instance handles concurrent reads and all receive the right value at the test path; tasks complete within deadlines. It **does not prove** production throughput, custom cache safety, or login counts for TTL-bounded tokens since it uses fixed `TokenAuthentication`.
 
-Các lưu ý về tính xác định:
+Notes on determinism:
 
-- Một `CountDownLatch(1)` làm các tác vụ đang có worker chờ chung; với 48 tác vụ và 12 worker, **không có nghĩa 48 request thực sự đồng thời**. Nếu cần đo đúng 48 in-flight requests, phải có 48 worker hoặc thiết kế nonblocking và xác nhận bằng server-side instrumentation.
-- Không chỉ đếm số task đã tạo rồi gọi đó là concurrency. Đo thời gian bắt đầu, số in-flight cao nhất và kết quả của từng task.
-- `Future.get(timeout, ...)` bảo vệ test khỏi đợi vô hạn ở tầng test, nhưng **không thay thế HTTP connect/read timeout** trên Spring Vault client. `shutdownNow()` không bảo đảm hủy ngay một I/O bị block.
-- Để giảm flakiness, chọn timeout rộng hơn mức mà container CI dự kiến và ghi lỗi theo dạng metadata; đừng log nguyên Vault response hay token khi assertion fail.
-- Nếu cần đo throughput, chạy benchmark riêng, có warm-up và ghi giới hạn pool/Vault CPU.
+- `CountDownLatch(1)` releases tasks waiting on workers; with 48 tasks and 12 workers, **it does not mean 48 requests are truly simultaneous**. To measure 48 true in-flight requests, use 48 workers or non-blocking design verified with server-side instrumentation.
+- Do not count submitted tasks and call it concurrency. Measure start times, peak in-flight concurrency, and per-task outcomes.
+- `Future.get(timeout, ...)` protects the test from hanging forever at the test layer, yet **does not replace HTTP connect/read timeouts** on the Spring Vault client. `shutdownNow()` does not guarantee immediately interrupting blocked I/O.
+- To reduce flakiness, choose timeouts wider than expected CI container latency and report failures via safe metadata; never log raw Vault responses or tokens on assertion failures.
+- To measure throughput, run a separate benchmark with warm-up and recorded pool/Vault CPU limits.
 
-## 6. Cache single-flight: thử race ở lớp ứng dụng, không đổ lỗi cho Vault
+## 6. Single-Flight Caching: Testing Application-Layer Races Without Blaming Vault
 
-Một vấn đề quen thuộc: nhiều request thấy cache hết hạn cùng lúc, tất cả tự gọi `vault.read(...)`. `VaultTemplate` vẫn thread-safe, nhưng việc **cache stampede** khiến Vault bị tăng tải và đẩy latency lên cao.
+A familiar issue: many requests see an expired cache simultaneously and all call `vault.read(...)`. `VaultTemplate` remains thread-safe, yet the resulting **cache stampede** spikes Vault load and latency.
 
-Giả sử một class chịu trách nhiệm tải giá trị một lần:
+Suppose a class is responsible for loading a value once:
 
 ~~~java
 import java.util.Objects;
@@ -277,9 +277,9 @@ public final class LoadOnce<T> {
 }
 ~~~
 
-Đây chỉ là ví dụ **load-once**, không có TTL/rotation. Dùng nó cho KV tĩnh trong bài test; **không** dùng vô hạn cho credentials có lease, certificate sắp hết hạn hoặc secret cần cập nhật.
+This is strictly a **load-once** example with no TTL/rotation. Use it for static KV in tests; **never** cache leased credentials, expiring certificates, or mutable secrets indefinitely.
 
-Test concurrent để kiểm tra single-flight:
+Concurrency test verifying single-flight loading:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -329,67 +329,67 @@ class LoadOnceConcurrencyTest {
 }
 ~~~
 
-**Vì sao cần `volatile`?** Một thread ghi value và thread khác đọc mà không đồng bộ đúng có thể gặp vấn đề *memory visibility*. Double-checked read với `volatile` và khóa giúp bảo đảm chỉ một load hợp lệ được công bố cho các thread khác.
+**Why is `volatile` needed?** One thread writing `value` and another reading without proper synchronization can hit *memory visibility* bugs. Double-checked locking with `volatile` and synchronization guarantees a single valid load is published safely to all threads.
 
-Nếu loader thất bại, `value` giữ `null`; lần tiếp theo có thể thử tải lại. Với secret thật, cần chính sách lỗi, timeout, jitter/backoff và cache TTL/refresh rõ ràng. Nếu secret bị rotate, phải công bố **snapshot mới atomically**, không sửa nhiều field riêng lẻ làm consumer nhìn một tập credential không nhất quán.
+If the loader fails, `value` remains `null`, allowing subsequent attempts to retry loading. With real secrets, define clear error policies, timeouts, jitter/backoff, and cache TTL/refresh rules. When secrets rotate, publish **the new snapshot atomically** rather than mutating individual fields and exposing mixed credentials to consumers.
 
-### 6.1. Kiểm thử invalidation và TTL
+### 6.1. Testing invalidation and TTL
 
-Với cache TTL, dùng `Clock.fixed(...)` hoặc fake `Clock` có thể điều khiển thay vì `Thread.sleep`. Các assertion quan trọng:
+For cache TTLs, use `Clock.fixed(...)` or a controllable fake `Clock` instead of `Thread.sleep`. Key assertions:
 
-1. Trước TTL: nhiều thread chỉ thấy snapshot hợp lệ, không tạo lượt đọc dư.
-2. Đúng thời điểm hết hạn: tối đa một lượt refresh trên mỗi key/JVM nếu contract là single-flight.
-3. Reload thất bại: cache có giữ bản cũ không? **Chỉ nếu policy stale-if-error cho phép**, không tự kéo dài hạn.
-4. Khi invalidate: request tiếp theo tải đúng version mới.
-5. Tenant A và B: key cache và quyền Vault không bị trộn; không dùng field mutable `currentTenant` trên singleton.
+1. Before TTL: concurrent threads see only the valid snapshot without redundant reads.
+2. At expiration: at most one refresh per key/JVM when the contract is single-flight.
+3. Refresh failure: does the cache retain the stale entry? **Only if a stale-if-error policy explicitly permits it**, never silently extending TTL.
+4. On invalidation: subsequent requests load the exact new version.
+5. Tenant A and B: cache keys and Vault permissions never mix; never store mutable `currentTenant` fields on singletons.
 
-## 7. SessionManager: đồng thời login, renew và re-auth
+## 7. SessionManager: Concurrent Login, Renewal, and Re-Auth
 
-Spring Vault dùng `SessionManager` để lấy token cho các lệnh Vault. `LifecycleAwareSessionManager` được thiết kế **thread-safe**, đồng bộ những thread cùng yêu cầu token khi session chưa có token và lên lịch renew khi token có TTL/renewability thích hợp. Nó cũng hỗ trợ hủy state và revoke một số loại token khi context đóng.
+Spring Vault uses `SessionManager` to supply tokens for Vault commands. `LifecycleAwareSessionManager` is designed to be **thread-safe**, synchronizing threads requesting tokens when no session token exists yet and scheduling renewals when tokens carry suitable TTL/renewability. It also handles cleanup and revokes eligible token types when the context closes.
 
-**Hai bài test khác nhau:**
+**Two different kinds of tests:**
 
-| Test | Dùng authentication gì? | Kỳ vọng |
+| Test | Authentication Used | Expectation |
 | --- | --- | --- |
-| Concurrent KV read với token cố định | `TokenAuthentication("test-token")` | HTTP/read đúng dưới tải; **không** chứng minh login/renew |
-| Concurrent first login | AppRole/Kubernetes auth thử nghiệm cấp `LoginToken` | N thread đồng thời không gây N login dư khi session manager cấu hình đúng |
-| Token renewal | LoginToken renewable TTL ngắn | Gia hạn gần expiry, hạn không tụt đến 0 khi vẫn có khả năng renew |
-| Token hết hạn/revoked | Token bị expire/revoke trong test | Reauthenticate theo strategy hoặc trả lỗi có kiểm soát |
-| Session shutdown | Context sở hữu session manager được đóng | Scheduler dừng; token được revoke nếu loại token và cấu hình cho phép |
+| Concurrent KV reads with fixed token | `TokenAuthentication("test-token")` | HTTP/reads stay accurate under load; **does not** prove login/renewal |
+| Concurrent initial login | Test AppRole/Kubernetes auth issuing `LoginToken` | N concurrent threads do not trigger N redundant logins when configured properly |
+| Token renewal | Short-TTL renewable `LoginToken` | Renews near expiry; lifetime does not drop to 0 while renewable |
+| Expired/revoked token | Token expired/revoked during test | Re-authenticates per strategy or returns controlled error |
+| Session shutdown | Context owning session manager closes | Scheduler stops; token revoked if token type and config permit |
 
-**Lưu ý loại token:** `TokenAuthentication` trả `VaultToken` chung, còn các phương thức login có thể trả `LoginToken`. Với session manager lifecycle, token được tạo bởi login và có điều kiện phù hợp có thể bị revoke khi session đóng. Không suy rằng **mọi** token tĩnh bị revoke; token của ứng dụng production phải tuân theo cơ chế xác thực thực tế.
+**Token type note:** `TokenAuthentication` returns a general `VaultToken`, whereas login methods can return `LoginToken`. Under session manager lifecycle management, eligible login-created tokens may be revoked on session shutdown. Do not assume **every** static token is revoked; production tokens must follow real authentication mechanisms.
 
-### 7.1. Thiết kế kiểm thử số lần login
+### 7.1. Designing a login-count test
 
-Để quan sát đúng concurrency của login:
+To observe login concurrency accurately:
 
-1. Cấu hình Vault dev/test với **AppRole test riêng**, SecretID ngắn hạn và policy chỉ cho phép KV test.
-2. Tạo một `LifecycleAwareSessionManager` **duy nhất**, cùng một `VaultTemplate` trong context test.
-3. Gắn một `ClientAuthentication` test wrapper tăng `AtomicInteger loginAttempts` khi `login()` được gọi và ủy quyền cho auth thật. Không log RoleID, SecretID hoặc token.
-4. Sử dụng latch để N worker cùng yêu cầu `getSessionToken()` hoặc đọc một secret khi context mới khởi tạo.
-5. Kiểm tra token hợp lệ và `loginAttempts` không tăng tỷ lệ thuận với N trong một đợt khởi tạo bình thường.
-6. Lặp lại với token sắp hết hạn; đợi điều kiện qua Awaitility có deadline thay vì `Thread.sleep` tùy ý.
-7. Đóng context và kiểm tra scheduler/worker không còn tạo renewal calls.
+1. Configure dev/test Vault with a **dedicated test AppRole**, short-lived SecretID, and policy restricted to test KV.
+2. Create **one** `LifecycleAwareSessionManager` and one `VaultTemplate` in the test context.
+3. Wrap `ClientAuthentication` with a test wrapper incrementing `AtomicInteger loginAttempts` on `login()` and delegating to real auth. Never log RoleID, SecretID, or tokens.
+4. Use a latch so N workers call `getSessionToken()` or read a secret simultaneously on a fresh context.
+5. Verify valid tokens are returned and `loginAttempts` does not scale linearly with N during normal initialization.
+6. Repeat with an expiring token; await conditions with Awaitility and deadlines instead of arbitrary `Thread.sleep`.
+7. Close the context and confirm schedulers/workers emit no further renewal calls.
 
-Không cứng hóa assertion “chính xác một login cho mọi tình huống” khi test mô phỏng logout, retry lỗi auth, token bị revoke hoặc client thực sự có nhiều session độc lập. Định nghĩa kỳ vọng theo số **session manager** đang được test, loại token và đường lỗi thực tế.
+Do not hardcode "exactly one login in all scenarios" when tests simulate logouts, auth error retries, revoked tokens, or multiple independent sessions. Set expectations based on the number of **session managers** under test, token types, and actual error paths.
 
-### 7.2. Lỗi đồng thời khi token rotate
+### 7.2. Concurrency races during token rotation
 
-Những thay đổi state sau đây cần có test:
+Verify these state transitions:
 
-- Token cũ đang dùng cho một số request trong khi token mới vừa được công bố.
-- Token hết hạn đúng lúc một loạt request bắt đầu.
-- Vault tạm sealed hoặc HA failover làm renew thất bại; ứng dụng không tạo hàng loạt vòng login không giới hạn.
-- Client cố đọc bằng token thiếu policy: nhận 403 và **không** retry liên tục với cùng credential.
-- Khi context đóng, renewal task không tiếp tục chạy và không phát sinh token ngoài chủ đích.
+- An old token is still in flight on some requests right as a new token is published.
+- A token expires right as a burst of requests arrives.
+- Vault temporarily seals or undergoes HA failover causing renewal failures; the app does not enter an unbounded login loop.
+- Client attempts a read with a token lacking policy: receives 403 and **does not** loop retrying with identical credentials.
+- When context closes, renewal tasks stop running and no unintended tokens are minted.
 
-Kiểm thử concurrency chỉ qua một token root dev mode sẽ bỏ qua hầu hết các tình huống này.
+Testing concurrency solely through a static dev-mode root token misses almost all of these cases.
 
-## 8. LeaseContainer và listener chạy trên thread khác
+## 8. LeaseContainer and Listeners Running on Different Threads
 
-Với dynamic credentials, Spring Vault có `SecretLeaseContainer`, hỗ trợ request secret có lease, renewal/rotation và phát các sự kiện qua `LeaseListener`/`LeaseErrorListener`. Listener có thể được gọi trên thread khởi động hoặc worker thread dùng cho refresh; vì thế consumer không được giả định callback luôn chạy trên request thread.
+For dynamic credentials, Spring Vault provides `SecretLeaseContainer`, handling leased secret requests, renewals/rotations, and event delivery via `LeaseListener`/`LeaseErrorListener`. Listeners may execute on the startup thread or a background refresh worker thread; consumers must never assume callbacks always run on request threads.
 
-Ví dụ thiết kế một holder atomically công bố snapshot:
+Example holder publishing snapshots atomically:
 
 ~~~java
 import java.time.Instant;
@@ -429,41 +429,41 @@ public final class DatabaseIdentityHolder {
 }
 ~~~
 
-**Không dùng holder này để thay toàn bộ cơ chế pool rotation.** Khi credentials đổi, phải tái cấu hình `DataSource`/connection pool (hoặc tái tạo pool) một cách đồng bộ; kết nối đã mở có thể vẫn dùng tài khoản cũ. TTL của snapshot và `expiresAt` chỉ là ví dụ để kiểm tra; thời điểm hết hạn thực cần dựa trên lease metadata và tình trạng revoke/renew.
+**Do not use this holder to replace full pool rotation mechanics.** When credentials change, reconfigure or rebuild the `DataSource`/connection pool cleanly; already-open connections may still use the old account. Snapshot TTL and `expiresAt` here are illustrative test checks; actual expiration must rely on lease metadata and revoke/renew status.
 
-### 8.1. Test callback đúng dữ liệu và đúng thread-safety
+### 8.1. Testing callback data integrity and thread-safety
 
-Trong test unit, dùng fake event publisher và hai thread: một thread gọi `install(newIdentity)` nhiều lần, thread kia gọi `requireCurrent(...)`. Kỳ vọng luôn thấy **một snapshot đầy đủ**; không bao giờ thấy username mới kết hợp password cũ.
+In unit tests, use a fake event publisher and two threads: one calling `install(newIdentity)` repeatedly, the other calling `requireCurrent(...)`. Expect to always observe **one coherent snapshot**—never a new username paired with an old password.
 
-Trong integration test với Vault/DB test:
+In integration tests with a test Vault/DB:
 
-1. Tạo secrets engine database và role test có TTL ngắn, giới hạn số kết nối.
-2. Đăng ký `RequestedSecret` vào container, lắng nghe created/renewed/expired/error events.
-3. Chờ event bằng `CountDownLatch`/Awaitility với deadline, **không ngủ vô hạn**.
-4. Xác minh consumer/pool đã cài credential phù hợp trước khi báo readiness.
-5. Đóng context và xác minh không còn lịch renew, listener không tiếp tục nhận event mới.
-6. Xem lease ở Vault theo audit/endpoint test; **không log** password hoặc lease token.
+1. Create a database secrets engine and test role with a short TTL and connection cap.
+2. Register `RequestedSecret` with the container and listen for created/renewed/expired/error events.
+3. Wait for events via `CountDownLatch`/Awaitility with deadlines, **never infinite waits**.
+4. Verify the consumer/pool installed valid credentials before reporting readiness.
+5. Close the context and verify no renewal schedules remain and listeners receive no new events.
+6. Check leases in Vault via audit/test endpoints; **never log** passwords or lease tokens.
 
-Phân biệt `stop()` và `destroy()`: theo API Spring Vault, `stop()` dừng renewal/rotation và event publishing nhưng **không tự expire active leases**; `destroy()` dừng và **có thể revoke những lease mà container đang quản lý**. Vì vậy đóng context có thể làm credential được cấp không dùng được nữa — phải bảo đảm lease không bị chia sẻ vô ý giữa các context đang chạy.
+Distinguish `stop()` from `destroy()`: per Spring Vault APIs, `stop()` halts renewal/rotation and event publishing without **automatically expiring active leases**; `destroy()` stops and **can revoke leases managed by the container**. Thus closing a context can invalidate issued credentials—ensure leases are never accidentally shared across running contexts.
 
-## 9. Vòng đời `ApplicationContext`: tạo, start, close
+## 9. `ApplicationContext` Lifecycle: Create, Start, Close
 
-Spring Vault hoạt động được không cần Spring context, nhưng khi `VaultTemplate`, `SessionManager` và `SecretLeaseContainer` được đăng ký thành **Spring-managed beans**, chúng có thể tham gia vòng đời IoC: khởi tạo, start, stop và destroy.
+Spring Vault can operate without a Spring context, yet when `VaultTemplate`, `SessionManager`, and `SecretLeaseContainer` are registered as **Spring-managed beans**, they participate in the IoC lifecycle: initialization, start, stop, and destruction.
 
-| Giai đoạn | Cơ chế Spring | Điều cần quan sát |
+| Phase | Spring Mechanism | What to Observe |
 | --- | --- | --- |
-| **Bean construction** | Constructor, `@Bean` factory | Cấu hình endpoint, TLS, auth, scheduler và secrets engine đúng |
-| **Initialization** | `@PostConstruct`, `InitializingBean.afterPropertiesSet()` | Không tạo lịch nền hai lần hoặc dùng bean chưa sẵn sàng |
-| **Start** | `Lifecycle`/`SmartLifecycle` | Lease container hoạt động khi context bắt đầu |
-| **Running** | Thread/request, scheduler, events | Mọi request và callback xử lý thread-safety |
-| **Context closing** | `ContextClosedEvent`, `SmartLifecycle.stop()` | Ngừng nhận việc mới, quản lý request in-flight |
-| **Bean destruction** | `@PreDestroy`, `DisposableBean.destroy()`/destroy method | Dừng schedulers, đóng HTTP resources, revoke khi policy cho phép |
+| **Bean construction** | Constructors, `@Bean` factories | Endpoints, TLS, auth, schedulers, and secrets engines configured accurately |
+| **Initialization** | `@PostConstruct`, `InitializingBean.afterPropertiesSet()` | No duplicate background schedules or premature bean usage |
+| **Start** | `Lifecycle`/`SmartLifecycle` | Lease container starts when context starts |
+| **Running** | Threads/requests, schedulers, events | All requests and callbacks are thread-safe |
+| **Context closing** | `ContextClosedEvent`, `SmartLifecycle.stop()` | Stop accepting new work; manage in-flight requests |
+| **Bean destruction** | `@PreDestroy`, `DisposableBean.destroy()`/destroy method | Stop schedulers, close HTTP resources, revoke when policy permits |
 
-**Đừng chủ động gọi `afterPropertiesSet()`, `start()`, `destroy()` của bean đã được Spring quản lý từ test thông thường** mà không xác định lifecycle: như vậy có thể start hai lần hoặc revoke lease/token trước khi context thực sự đóng.
+**Do not manually invoke `afterPropertiesSet()`, `start()`, or `destroy()` on Spring-managed beans in normal tests** without accounting for the container lifecycle: doing so can double-start or prematurely revoke leases/tokens before the context actually closes.
 
-### 9.1. Một lifecycle test độc lập, không cần Vault
+### 9.1. A standalone lifecycle test without Vault
 
-Ví dụ dùng bean implements `SmartLifecycle` để chứng minh start khi context refresh và stop khi context close. Việc tách khỏi Vault làm test ổn định, giúp kiểm chứng cơ chế Spring trước khi kiểm tra resource thật:
+Example using a `SmartLifecycle` bean to prove `start` on context refresh and `stop` on context close. Decoupling from Vault keeps the test deterministic, verifying Spring mechanics before testing real resources:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -531,13 +531,13 @@ class ContextLifecycleUnitTest {
 }
 ~~~
 
-`SmartLifecycle` mặc định hỗ trợ auto-start trong context phù hợp; ví dụ này không khai báo phase đặc biệt. Trong Spring Framework, `AnnotationConfigApplicationContext` refresh khi được tạo bằng constructor nhận config class, và `close()` từ try-with-resources kích hoạt lifecycle stop.
+`SmartLifecycle` auto-starts by default in matching contexts; this example declares no custom phase. In Spring Framework, `AnnotationConfigApplicationContext` refreshes when constructed with a config class, and `close()` via try-with-resources triggers lifecycle stop.
 
-**Giới hạn:** Test này chứng minh callback Spring với một bean giả, **không chứng minh** token Vault được revoke, lease được hủy hay HTTP connection pool được giải phóng. Cần integration test riêng cho các tài nguyên đó.
+**Limitation:** this test verifies Spring callbacks on a dummy bean, **not** that Vault tokens were revoked, leases cancelled, or HTTP connection pools released. Real integration tests are needed for those resources.
 
-### 9.2. Bean lifecycle thực của Spring Vault
+### 9.2. Real Spring Vault bean lifecycle
 
-Một mẫu quản lý lease hợp lý (chỉ bật khi môi trường test đã provision database secrets engine):
+A clean lease management configuration (enable only when the test environment has provisioned the database secrets engine):
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -565,41 +565,41 @@ class LeaseIntegrationConfiguration {
         SecretLeaseContainer container = new SecretLeaseContainer(
                 operations, vaultLeaseScheduler);
 
-        // Chỉ tồn tại nếu Vault test có database role đã cấu hình!
+        // Exists only if test Vault has the database role configured!
         container.requestRotatingSecret("database/creds/orders-test");
         return container;
     }
 }
 ~~~
 
-Nếu Spring quản lý bean, nó tự thực thi `InitializingBean`/`SmartLifecycle`/`DisposableBean` theo lifecycle, không cần test gọi thủ công. Khi context đóng, container có thể revoke lease của nó; nếu role/database test chưa tồn tại thì bean start sẽ báo lỗi, **không nên “sửa” bằng cách bỏ test cleanup**.
+When Spring manages the bean, it runs `InitializingBean`/`SmartLifecycle`/`DisposableBean` hooks automatically—no manual calls from tests needed. When the context closes, the container can revoke its leases; if the test role/database does not yet exist, bean startup will fail, and you should **never "fix" that by skipping test cleanup**.
 
-Dùng cấu hình này trong một test riêng với Vault và database fixture test. Không đặt nó vào bài concurrency KV cơ bản vì Testcontainers Vault dev mode không tự dựng database secrets engine/role.
+Use this configuration in a dedicated test with Vault and database test fixtures. Do not put it into basic KV concurrency tests because Testcontainers Vault dev mode does not automatically provision a database secrets engine/role.
 
-### 9.3. SessionManager cần được sở hữu bởi đúng context
+### 9.3. SessionManager must be owned by the right context
 
-Nếu ứng dụng tự tạo `LifecycleAwareSessionManager` bằng toán tử `new` bên ngoài Spring rồi truyền vào VaultTemplate, context có thể không biết để gọi `destroy()`. Ngược lại, khi đăng ký session manager làm bean độc lập, lifecycle có thể xử lý token renewal/revocation phù hợp.
+If an application constructs `LifecycleAwareSessionManager` via `new` outside Spring and passes it into `VaultTemplate`, the context may not know to call `destroy()`. Conversely, registering the session manager as a standalone bean allows lifecycle hooks to manage token renewal/revocation properly.
 
-Những assertion cần có:
+Assertions to include:
 
-- Một context mới dùng session manager của **chính nó** (không chia sẻ mutable manager toàn cục giữa test class hoặc tenant).
-- Context close hủy lịch renew/token theo loại token và cấu hình thực, không tiếp tục gọi Vault sau khi shutdown.
-- Nếu có `SecretLeaseContainer`, scheduler thuộc context được đóng/không tiếp tục tạo task.
-- Không tạo nhiều session manager chỉ vì nhiều thread hoặc nhiều bean cần `VaultOperations`.
+- Each fresh context uses **its own** session manager (never share a global mutable manager across test classes or tenants).
+- Context close cancels renewal schedules/tokens per token type and config, making no Vault calls post-shutdown.
+- If `SecretLeaseContainer` is present, its context-owned scheduler shuts down and schedules no further tasks.
+- Never instantiate multiple session managers just because multiple threads or beans inject `VaultOperations`.
 
-Đừng kỳ vọng một token do `TokenAuthentication` cấu hình tĩnh luôn bị revoke khi context close. Loại token và `ClientAuthentication` quyết định hành vi đó.
+Do not expect a static token from `TokenAuthentication` to always be revoked on context close. Token type and `ClientAuthentication` govern that behavior.
 
-## 10. Spring TestContext cache có thể làm hỏng giả định của test
+## 10. Spring TestContext Caching Can Break Test Assumptions
 
-Với `@SpringBootTest`, Spring TestContext **cache ApplicationContext** và tái sử dụng giữa các test có cấu hình tương đương. Điều đó tiết kiệm chi phí startup nhưng có hệ quả:
+With `@SpringBootTest`, Spring TestContext **caches `ApplicationContext` instances** and reuses them across tests with equivalent configuration. That saves startup cost but has consequences:
 
-- Hai method của cùng một test class thường cùng dùng một context.
-- Hai class có cấu hình context giống nhau **có thể** dùng chung instance bean; chúng không tự tạo session manager mới.
-- Context có thể đóng khi `@DirtiesContext` đánh dấu dirty, khi cache bị evict (LRU), hoặc lúc JVM shutdown.
-- Vì vậy `@AfterEach` **không phải** là lúc context tự động đóng; một test assert "destroy đã xảy ra sau method" thường sai.
-- Các thay đổi vào singleton/static state, fake scheduler, Vault path và token test có thể lọt sang test khác.
+- Methods in the same test class normally share one context.
+- Two classes with identical context configs **may** share the same bean instances; they do not automatically create fresh session managers.
+- Contexts close only when marked dirty via `@DirtiesContext`, evicted from cache (LRU), or at JVM shutdown.
+- Therefore, `@AfterEach` is **not** when the context automatically closes; tests asserting "destroy happened after method" are usually wrong.
+- Mutations to singletons/static state, fake schedulers, Vault paths, and test tokens can leak into subsequent tests.
 
-### 10.1. Dùng `@DirtiesContext` đúng lúc
+### 10.1. Using `@DirtiesContext` at the right time
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -613,56 +613,56 @@ class VaultSessionLifecycleIT {
 
     @Test
     void canUseVaultSessionWithinContext() {
-        // Thực hiện request/test với workload auth giả lập hoặc Vault test.
-        // Context sẽ bị loại khỏi cache/đóng SAU class test.
+        // Execute requests/tests with simulated workload auth or test Vault.
+        // Context will be evicted/closed AFTER this test class.
     }
 }
 ~~~
 
-`@DirtiesContext` đánh dấu context “dirty”, khiến framework đóng context đó và tạo mới khi test tiếp theo cần cùng cấu hình. **Đừng dùng đại trà** vì khởi động lại Vault-integrated contexts có thể chậm, tạo nhiều token/leases và khiến test suite thiếu ổn định.
+`@DirtiesContext` marks the context "dirty", forcing the framework to close it and create a fresh one for the next test needing that configuration. **Do not overuse it**, because restarting Vault-integrated contexts can be slow, mint extra tokens/leases, and destabilize test suites.
 
-Với test cần **chứng minh chính xác thứ tự close/destroy**, dùng `AnnotationConfigApplicationContext` trong `try-with-resources` như mục 9 hoặc tự kiểm soát context trong một integration test cô lập. Với Spring Boot context có nhiều bean, kiểm tra hiệu ứng bên ngoài (lease scheduler không tiếp tục, token không còn hợp lệ khi cần) thay vì chỉ so số callback của một mock.
+When a test must **prove exact close/destroy ordering**, use `AnnotationConfigApplicationContext` inside `try-with-resources` as in section 9 or manage the context explicitly in an isolated integration test. For full Spring Boot contexts with many beans, check external side effects (lease scheduler stopped, tokens invalidated when expected) rather than only counting callbacks on a mock.
 
-### 10.2. Context cache và Testcontainers lifecycle
+### 10.2. Context cache and Testcontainers lifecycle
 
-Một lỗi thường gặp:
+A classic failure:
 
-- Test class A tạo **static VaultContainer** rồi Spring context được cache.
-- Test class A kết thúc, container bị dừng theo lifecycle của JUnit.
-- Test class B tái dùng Spring context cũ nhưng endpoint Vault không còn chạy.
-- Kết quả là timeout/connection refused không liên quan race condition của `VaultTemplate`.
+- Test class A declares a **static `VaultContainer`** and Spring caches the context.
+- Test class A finishes, stopping the container per JUnit lifecycle.
+- Test class B reuses the old cached Spring context, whose Vault endpoint is now dead.
+- The result is timeouts/connection refused unrelated to `VaultTemplate` race conditions.
 
-Giải pháp: **căn chỉnh vòng đời container và vòng đời cached context**. Có thể dùng một container dành cho toàn test suite với quản lý startup/shutdown thống nhất, hoặc cấu hình context/test class tách biệt và `@DirtiesContext` khi endpoint thay đổi. Không đổi `spring.cloud.vault.uri` hoặc static connection properties sau khi context đã được tạo rồi cho rằng mọi bean sẽ tự cập nhật.
+Solution: **align container lifetimes with cached context lifetimes**. Use one suite-wide container with unified startup/shutdown, or separate context configs/test classes and apply `@DirtiesContext` when endpoints change. Never mutate `spring.cloud.vault.uri` or static connection properties after context creation expecting every bean to refresh automatically.
 
-## 11. Đóng context khi còn request đang chạy: xác định hợp đồng graceful shutdown
+## 11. Closing Context Under Active Requests: Defining the Graceful Shutdown Contract
 
-Đây là một tình huống nâng cao hơn việc đóng context không tải. Một request Java có thể đang chờ Vault HTTP response, trong khi Spring nhận tín hiệu shutdown.
+This is a step beyond closing an idle context. A Java request may be awaiting a Vault HTTP response when Spring receives a shutdown signal.
 
 ~~~text
-T0: Request A bắt đầu đọc KV qua VaultTemplate
-T1: Spring nhận shutdown, readiness ngừng nhận request mới
-T2: Request A còn đang chờ network
-T3: SecretLeaseContainer.stop()/session cleanup bắt đầu
-T4: Request A kết thúc hoặc timeout theo giới hạn
-T5: Bean destruction hoàn tất, process dừng
+T0: Request A begins reading KV via VaultTemplate
+T1: Spring receives shutdown; readiness stops accepting new requests
+T2: Request A is still awaiting network I/O
+T3: SecretLeaseContainer.stop() / session cleanup begins
+T4: Request A finishes or times out within limits
+T5: Bean destruction completes, process exits
 ~~~
 
-**Thứ tự T3/T4 là phần thiết kế của ứng dụng**, không có một cam kết phổ quát rằng mọi in-flight request luôn xong trước khi session manager bị destroy. Điều này phụ thuộc web server graceful shutdown, `SmartLifecycle` phase, dependency graph, HTTP client timeout và framework version.
+**The ordering of T3/T4 is part of application design**, with no universal guarantee that all in-flight requests always finish before session manager destruction. It depends on web server graceful shutdown, `SmartLifecycle` phases, dependency graphs, HTTP client timeouts, and framework versions.
 
-Kiểm thử cần xác định chính sách:
+Tests should verify the policy:
 
-1. Khi shutdown bắt đầu, readiness chuyển sang không nhận traffic mới.
-2. Request đang chạy hoặc **hoàn thành trong deadline**, hoặc thất bại có kiểm soát.
-3. Không còn tác vụ scheduled renew/rotate chạy sau khi resource được destroy.
-4. Không có double revoke/duplicate login do callback stop/destroy và retry handler chạy chồng nhau.
-5. Thread pool, connection pool và scheduler không còn giữ JVM sống vô hạn.
-6. Lỗi timeout/shutdown không đưa token, SecretID, database password vào log.
+1. Once shutdown starts, readiness stops accepting new traffic.
+2. In-flight requests either **finish within deadline** or fail cleanly.
+3. No scheduled renew/rotate tasks run after resources are destroyed.
+4. No double-revocations or duplicate logins occur from overlapping stop/destroy callbacks and retry handlers.
+5. Thread pools, connection pools, and schedulers do not keep the JVM alive indefinitely.
+6. Timeout/shutdown errors never log tokens, SecretIDs, or database passwords.
 
-**Không nên** gọi `context.close()` đồng thời trên nhiều thread trong test mà không có lý do đặc biệt, rồi kỳ vọng tất cả callback được gọi theo lịch trình cụ thể. Muốn chứng minh shutdown an toàn, sử dụng fake blocking resource có latch, mở context test riêng, bắt đầu task, phát signal close và kiểm tra deadline/cleanup.
+**Avoid** calling `context.close()` concurrently on multiple threads in tests without good reason and expecting deterministic callback ordering. To prove safe shutdown, use a fake blocking resource with latches, open a dedicated test context, launch tasks, signal close, and assert deadlines/cleanup.
 
-### 11.1. Test kỹ thuật điều phối với latch
+### 11.1. Coordinating tests with latches
 
-Một pattern:
+A pattern:
 
 ~~~java
 CountDownLatch entered = new CountDownLatch(1);
@@ -674,141 +674,141 @@ CountDownLatch release = new CountDownLatch(1);
 
 // Test:
 // 1. Start worker -> assertTrue(entered.await(2, SECONDS));
-// 2. Đóng context theo thread riêng với deadline.
-// 3. release.countDown() trong finally để không treo test.
-// 4. Chờ worker và context-close Future đều xong.
-// 5. Kiểm tra callbacks/events/threads không rò rỉ.
+// 2. Close context on a separate thread with a deadline.
+// 3. release.countDown() in finally so the test never hangs.
+// 4. Await both worker and context-close Futures.
+// 5. Verify no leaked callbacks/events/threads.
 ~~~
 
-Dùng **latch và timeout** thay vì `Thread.sleep(1000)` để tạo race window; một test chỉ thành công tình cờ do lịch thread của máy phát triển không đủ tin cậy. Nếu cố ý tạo crash/timeout của Vault, chỉ thực hiện trên container test, không ảnh hưởng dịch vụ thật.
+Use **latches and timeouts** instead of `Thread.sleep(1000)` to create race windows; a test that passes only by luck of thread scheduling on a dev laptop is unreliable. If intentionally triggering Vault crashes/timeouts, do so strictly against test containers without affecting real services.
 
-## 12. Bảo vệ tính nhất quán của thao tác Vault dưới concurrency
+## 12. Preserving Vault Operation Consistency Under Concurrency
 
-Không phải mọi lệnh Vault giống nhau về idempotency:
+Not all Vault commands share the same idempotency properties:
 
-| Loại thao tác | Khi nhiều thread gọi | Tiêu chí test |
+| Operation Type | Under Concurrent Threads | Test Criterion |
 | --- | --- | --- |
-| KV v2 **GET** | Các thread có thể đọc song song | Trả đúng value/version được mong đợi |
-| KV v2 **write** | Hai writer có thể tạo hai version, ghi đè không mong đợi | Dùng CAS để kiểm tra version và lỗi conflict |
-| Transit encrypt | Các lần encrypt thường tạo ciphertext khác nhau | Round-trip decrypt đúng; không assert ciphertext string bằng nhau |
-| Transit decrypt | Cùng ciphertext và context thường cho cùng plaintext | Không lẫn context/tenant; không log plaintext |
-| AppRole SecretID issue | Mỗi request có thể tạo SecretID mới | Đếm issuance, audit và cleanup, không retry mù |
-| PKI issue | Mỗi request có thể sinh key pair/chứng thư với serial khác | Certificate/key khớp từng request; không share private key giữa thread |
-| Database credentials dynamic | Mỗi issuance có thể tạo user/lease mới | Không nhân số issuance do retry/cache stampede |
-| Response wrapping unwrap | Token chỉ dùng một lần | Chỉ một consumer lấy payload; các consumer khác thất bại rõ |
+| KV v2 **GET** | Threads can read concurrently | Returns expected value/version |
+| KV v2 **write** | Two writers can create two versions and overwrite unexpectedly | Use CAS to check versions and conflict errors |
+| Transit encrypt | Repeated encryptions usually yield different ciphertext | Round-trip decrypt matches; never assert ciphertext strings equal |
+| Transit decrypt | Same ciphertext and context yield same plaintext | No cross-context/tenant mixing; never log plaintext |
+| AppRole SecretID issue | Each request may generate a new SecretID | Track issuance, audit, and cleanup; no blind retries |
+| PKI issue | Each request may generate a new key pair/cert with distinct serial | Cert/key matches each request; never share private keys across threads |
+| Dynamic database credentials | Each issuance may create a new user/lease | Do not multiply issuances via retries/cache stampede |
+| Response wrapping unwrap | Token is single-use | Exactly one consumer gets payload; others fail cleanly |
 
-**Ví dụ conflict KV v2:** hai thread cùng đọc version 7; cả hai gửi write yêu cầu CAS=7. Theo cơ chế CAS, chỉ một write có thể thành công, write còn lại bị từ chối vì version đã đổi. Đó là **điều mong đợi**, không phải lỗi thread-safety của Spring Vault. Với Spring Vault, có thể dùng API versioned KV phù hợp hoặc HTTP request mang tùy chọn CAS; điều cần assert là lỗi conflict được phân biệt với lỗi Vault sealed/auth.
+**KV v2 conflict example:** two threads both read version 7 and both submit writes with CAS=7. Under CAS rules, only one write can succeed while the other is rejected because the version changed. That is **expected behavior**, not a Spring Vault thread-safety bug. With Spring Vault, use the versioned KV API or HTTP requests with CAS options; assert conflict errors are distinguished from Vault sealed/auth errors.
 
-**Ví dụ Transit:** nếu dùng context cho key derivation, nhiều request không được chia sẻ mutable field `currentContext`; context phải là giá trị thuộc từng request. Với PKI, một lần issue trả private key của đúng certificate vừa cấp; không log hoặc giữ private key của request khác trong singleton.
+**Transit example:** when using `context` for key derivation, concurrent requests must never share a mutable `currentContext` field; context must travel per request. For PKI, an issue call returns the private key for that exact issued certificate; never log or store another request's private key in a singleton.
 
-## 13. Làm test ổn định: tránh flakiness và tài nguyên bị rò rỉ
+## 13. Keeping Tests Stable: Avoiding Flakiness and Resource Leaks
 
-### 13.1. Các anti-pattern thường gặp
+### 13.1. Common anti-patterns
 
-| Anti-pattern | Vấn đề | Thay bằng |
+| Anti-Pattern | Problem | Replace With |
 | --- | --- | --- |
-| `Thread.sleep(...)` để “đợi một chút” | CI chạy chậm/nhanh khác nhau | Latch, Awaitility, điều kiện có deadline |
-| Dùng `ConcurrentHashMap` nhưng lưu object mutable không thread-safe | Collection thread-safe không làm object bên trong an toàn | Immutable snapshots/atomic publication |
-| Tạo một `VaultTemplate` mới mỗi request | Pool/session/token tăng vô hạn | Reuse singleton đúng scope |
-| Test concurrency bằng một request/luồng | Không kích hoạt race | N task có start gate và in-flight instrumentation |
-| Dùng `Future.get()` không timeout | Test có thể treo vô hạn | `get(timeout, unit)` + HTTP timeout |
-| Dùng static/shared secret giữa test | Tests ảnh hưởng nhau | KV path/test namespace riêng |
-| Tắt `@DirtiesContext` dù đã làm hỏng singleton context | Test sau nhận state cũ | Isolate state, `@DirtiesContext` khi cần |
-| Gắn `@DirtiesContext` cho mọi method | Context churn và chậm, nhiều token/lease | Chỉ dùng khi thực sự đòi fresh context |
-| Test lease/renew bằng root token tĩnh | Không cover login/renew | Workload auth + LoginToken TTL ngắn |
-| Không dừng `ExecutorService` | Leaked threads, JVM không thoát | `shutdownNow()`/`awaitTermination()` trong finally |
-| Log raw `VaultResponse` khi assert fail | Lộ token/private key/test secrets | Assertion trên metadata và marker giả |
-| Retry mọi thao tác khi failover | Cấp nhiều credential/PKI cert | Retry theo idempotency và deadline |
+| `Thread.sleep(...)` to "wait a bit" | CI speeds vary unpredictably | Latches, Awaitility, deadline-bounded checks |
+| `ConcurrentHashMap` storing mutable non-thread-safe objects | Thread-safe map does not make values thread-safe | Immutable snapshots / atomic publication |
+| Creating a new `VaultTemplate` per request | Unbounded growth of pools/sessions/tokens | Reuse appropriately scoped singleton |
+| Testing concurrency with one request/thread | Never triggers races | N tasks with start gate and in-flight tracking |
+| Calling `Future.get()` without timeout | Test can hang forever | `get(timeout, unit)` + HTTP timeouts |
+| Static/shared secrets across tests | Tests interfere with each other | Isolated KV paths / test namespaces |
+| Disabling `@DirtiesContext` after corrupting singleton state | Later tests inherit stale state | Isolate state; use `@DirtiesContext` when needed |
+| Putting `@DirtiesContext` on every method | Context churn, slow runs, extra tokens/leases | Use only when a fresh context is truly required |
+| Testing leases/renewal with a static root token | Never covers login/renewal | Workload auth + short-TTL `LoginToken` |
+| Failing to stop `ExecutorService` | Leaked threads; JVM may not exit | `shutdownNow()`/`awaitTermination()` in `finally` |
+| Logging raw `VaultResponse` on assertion failures | Leaks tokens/private keys/test secrets | Assert on metadata and dummy markers |
+| Retrying every operation during failover | Allocates duplicate credentials/PKI certs | Retry strictly by idempotency and deadlines |
 
-### 13.2. Kiểm soát thời gian
+### 13.2. Controlling timeouts
 
-Đặt deadline ở cả **HTTP client** (connect/read timeout), **task** (`Future.get` hoặc Awaitility), và **test method** (JUnit `@Timeout`) nếu cần. Mỗi lớp có vai trò khác nhau:
+Set deadlines across the **HTTP client** (connect/read timeout), **tasks** (`Future.get` or Awaitility), and **test methods** (JUnit `@Timeout`) when appropriate. Each layer plays a different role:
 
-- HTTP timeout giúp request không chiếm connection lâu quá quy định.
-- Future timeout giúp test phát hiện blocking/chờ vô hạn.
-- `@Timeout` giúp test suite thoát khi logic điều phối gặp deadlock.
-- Sau timeout cần cleanup resource; chỉ hủy `Future` không chứng minh underlying I/O đã dừng.
+- HTTP timeouts keep requests from holding connections indefinitely.
+- Future timeouts catch blocking/infinite waits in tests.
+- `@Timeout` lets the test suite exit if coordination code deadlocks.
+- Clean up resources after timeouts; cancelling a `Future` alone does not prove underlying I/O stopped.
 
-Với bộ test stress, chạy lại ở các mức thread (1, 2, 8, 32), lặp nhiều lần và ghi số thất bại, latency p50/p95/p99, số login/lease operations. Nếu test thỉnh thoảng fail, thu **thread dump và telemetry đã che secret**; đừng tăng timeout vô hạn rồi coi như đã sửa race.
+For stress tests, run across varying thread counts (1, 2, 8, 32), repeat multiple times, and record failures, p50/p95/p99 latencies, and login/lease counts. If a test flakes occasionally, capture **thread dumps and redacted telemetry** rather than raising timeouts endlessly and calling the race fixed.
 
-### 13.3. Theo dõi resource leak
+### 13.3. Tracking resource leaks
 
-Các kiểm tra hữu ích sau mỗi test hoặc sau context close:
+Useful checks after each test or context close:
 
-- Không còn thread tên `vault-lease-test-...` hoặc scheduler tự tạo **thuộc context đã đóng**.
-- Không còn login/renew requests phát sinh sau khi đã destroy session manager.
-- Số HTTP connection đang mở trở về baseline sau khi graceful close và idle timeout phù hợp.
-- Listener không tiếp tục được gọi sau khi container stop/destroy.
-- Token/lease ở Vault được revoke theo **đúng cấu hình**, không vô tình revoke token tĩnh dùng chung hoặc credentials của context khác.
-- Không còn test container chiếm tài nguyên sau suite; log CI không có secret.
-- Context cache không giữ Spring beans trỏ tới container đã bị dừng.
+- Zero remaining `vault-lease-test-...` threads or custom schedulers **owned by the closed context**.
+- Zero login/renewal requests occurring after destroying the session manager.
+- Open HTTP connections return to baseline after graceful close and idle timeout.
+- Listeners stop receiving callbacks after container stop/destroy.
+- Vault tokens/leases are revoked per **exact configuration**, without accidentally revoking shared static tokens or another context's credentials.
+- No orphaned test containers holding resources post-suite; CI logs contain zero secrets.
+- Context cache retains no Spring beans pointing to stopped containers.
 
-Không assert “mọi thread của JVM phải biến mất”: JUnit, Spring và Testcontainers có thể có worker/global threads hợp lệ. Chỉ đếm thread/resource **do test/application tạo và sở hữu**.
+Do not assert "every thread in the JVM must vanish": JUnit, Spring, and Testcontainers maintain valid global/worker threads. Count only threads/resources **created and owned by the test/application**.
 
-## 14. Bảo mật và giám sát trong kiểm thử đồng thời
+## 14. Security and Observability in Concurrency Tests
 
-Test concurrency tạo nhiều logs và exceptions hơn bình thường. Những thông tin quan sát an toàn:
+Concurrency tests generate far more logs and exceptions than single-threaded tests. Safe observability signals:
 
-| Tín hiệu | Ý nghĩa | Tránh log |
+| Signal | Meaning | Avoid Logging |
 | --- | --- | --- |
-| `vault_request_duration_seconds{operation}` | Latency của KV/Transit/PKI | Plaintext, key, path tenant |
-| `vault_inflight_requests` | Số request đang chạy, đo mức concurrency thật | Token hoặc identity nội bộ |
-| `vault_auth_login_attempts_total` | Phát hiện login storm | Client token/SecretID |
-| `vault_token_renew_errors_total` | Auth/renew failure | Raw auth response |
-| `vault_lease_events_total{type}` | Created, renewed, expired, error | Lease ID/password |
-| `vault_context_close_duration_seconds` | Shutdown mất bao lâu | Raw exception/body |
-| `vault_cache_loads_total` | Kiểm tra cache stampede | Cache value/secret |
-| `vault_retry_attempts_total{operation}` | Retry storm ở failover | Raw HTTP body |
+| `vault_request_duration_seconds{operation}` | Latency of KV/Transit/PKI | Plaintext, keys, tenant paths |
+| `vault_inflight_requests` | Active concurrent requests, measuring real concurrency | Tokens or internal identities |
+| `vault_auth_login_attempts_total` | Detects login storms | Client tokens / SecretIDs |
+| `vault_token_renew_errors_total` | Auth/renewal failures | Raw auth responses |
+| `vault_lease_events_total{type}` | Created, renewed, expired, error | Lease IDs / passwords |
+| `vault_context_close_duration_seconds` | How long shutdown took | Raw exceptions/bodies |
+| `vault_cache_loads_total` | Detects cache stampedes | Cached values/secrets |
+| `vault_retry_attempts_total{operation}` | Retry storms during failover | Raw HTTP bodies |
 
-Các tag `operation`, `outcome` và `event_type` nên là enum/allowlist; không dùng token, username, SecretID, context Transit hoặc private key làm metric label. Spring Vault có thể phát auth/lease events trên background threads, nên việc ghi metrics và cập nhật state từ listener cũng cần thread-safe.
+Tags like `operation`, `outcome`, and `event_type` should come from enums/allowlists; never use tokens, usernames, SecretIDs, Transit contexts, or private keys as metric labels. Spring Vault can emit auth/lease events on background threads, so recording metrics and updating state inside listeners must also be thread-safe.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Hands-On Exercise
 
-### 15.1. Điều kiện trước khi bắt đầu
+### 15.1. Prerequisites
 
-Có Docker, JUnit Jupiter, Spring Vault, Testcontainers Vault và một ứng dụng Java test không trỏ production. Dùng fixture trong mục 4, sau đó tạo cấu hình workload-auth/role/database riêng khi chuyển sang test token/lease.
+Docker, JUnit Jupiter, Spring Vault, Testcontainers Vault, and a test Java application not pointing to production. Start with the fixture from section 4, then add isolated workload-auth/role/database configs when moving to token/lease tests.
 
-### 15.2. Các bước
+### 15.2. Steps
 
-1. Chạy `VaultConcurrentReadIT` ở mục 5 với 48 task; xác nhận mọi result đúng và pool kết thúc.
-2. Tăng pool từ 12 lên 24 thread, giữ tổng task 48; so latency và số request in-flight, không nhầm task count với concurrency thật.
-3. Thay cache không đồng bộ vào `LoadOnceConcurrencyTest` và quan sát số lần loader tăng; sửa lại double-check + volatile, chứng minh chỉ load một lần.
-4. Tạo secret KV v2 khác cho tenant B; chạy 2 luồng đồng thời theo danh tính/path đã xác thực và kiểm tra không có cross-tenant leak.
-5. Tạo AppRole test có LoginToken ngắn hạn; kiểm tra nhiều thread cùng vào `getSessionToken()` khi chưa có token, đếm số login.
-6. Mô phỏng token hết hạn hoặc Vault tạm không reachable; xác nhận retry bounded/không gọi login vô hạn.
-7. Chạy `ContextLifecycleUnitTest`; chứng minh `start()` rồi `stop()` đúng một lần khi close.
-8. Với fixture DB test, khởi chạy `SecretLeaseContainer`; quan sát created/renew/expire events với latch và dừng container bằng context close.
-9. Bật Spring TestContext caching cho hai class cùng cấu hình; quan sát bean được dùng lại. Thử `@DirtiesContext` để xác minh context mới và thời điểm destroy.
-10. Giả lập request blocked khi shutdown, kiểm tra graceful stop và timeout theo điều kiện đã định nghĩa.
-11. Mô phỏng hai writer KV v2 với CAS cùng version; xác minh chỉ một ghi được chấp nhận.
-12. Thu metrics in-flight, auth login count, pool saturation và leaked tasks; bảo đảm không có token/secret trong logs.
+1. Run `VaultConcurrentReadIT` from section 5 with 48 tasks; confirm all results match and the pool terminates cleanly.
+2. Increase pool size from 12 to 24 threads while keeping 48 total tasks; compare latency and peak in-flight requests without confusing task count with real concurrency.
+3. Swap an unsynchronized cache into `LoadOnceConcurrencyTest` and observe loader invocations climbing; fix with double-checked locking + `volatile` and prove it loads exactly once.
+4. Create another KV v2 secret for tenant B; run 2 concurrent flows under verified identities/paths and confirm zero cross-tenant leaks.
+5. Set up a test AppRole issuing a short-lived `LoginToken`; have multiple threads enter `getSessionToken()` concurrently before login and count login invocations.
+6. Simulate token expiry or temporary Vault unreachability; confirm retries are bounded with no infinite login loops.
+7. Run `ContextLifecycleUnitTest`; prove `start()` then `stop()` fire once each on close.
+8. With a test DB fixture, start `SecretLeaseContainer`; observe created/renew/expire events using latches and stop the container via context close.
+9. Enable Spring TestContext caching across two identically configured classes; observe bean reuse. Apply `@DirtiesContext` to verify fresh context creation and destruction timing.
+10. Simulate a blocked request during shutdown; verify graceful stop and deadlines per defined rules.
+11. Simulate two KV v2 writers using CAS on the same version; verify exactly one write is accepted.
+12. Collect metrics for in-flight requests, auth login counts, pool saturation, and leaked tasks; confirm zero tokens/secrets in logs.
 
-### 15.3. Checklist trước khi coi test hoàn thành
+### 15.3. Completion checklist
 
-- [ ] Test dùng Vault container/dev độc lập, không bao giờ chạm cluster production.
-- [ ] `VaultTemplate` được chia sẻ như một instance đã cấu hình, không dựng lại theo từng request.
-- [ ] Test thật sự tạo concurrency có kiểm soát bằng latch, đo in-flight và có timeout.
-- [ ] Mọi request nhận đúng dữ liệu; test tenant tránh trộn context/path/token.
-- [ ] Cache single-flight không tạo hàng loạt reads; TTL/refresh có kiểm thử riêng.
-- [ ] Login/renew được test bằng auth có vòng đời, không chỉ root token tĩnh.
-- [ ] Dynamic lease tests kiểm tra cập nhật consumer và lifecycle stop/destroy.
-- [ ] Bean lifecycle test xác nhận start/stop; integration test xác nhận token/lease cleanup thật.
-- [ ] `@DirtiesContext` chỉ dùng khi cần; TestContext cache và Vault container lifecycle được đồng bộ.
-- [ ] Shutdown có deadline và xử lý request in-flight rõ, không deadlock/leak.
-- [ ] PKI/SecretID/dynamic credential issue không bị retry mù trong stress test.
-- [ ] Assertions và logs chỉ dùng metadata; không rò rỉ private key, password, token, plaintext.
-- [ ] Test có cleanup `ExecutorService`, container, temporary paths và tài nguyên bên ngoài.
-- [ ] Số liệu p95/p99 và số login/lease/refresh được dùng để điều tra, không dùng mỗi test pass để suy ra đủ hiệu năng.
+- [ ] Tests use an independent Vault container/dev instance, never touching production clusters.
+- [ ] `VaultTemplate` is shared as one configured instance, never rebuilt per request.
+- [ ] Tests generate controlled concurrency via latches, measure in-flight work, and enforce timeouts.
+- [ ] All requests receive accurate data; tenant tests isolate contexts/paths/tokens.
+- [ ] Single-flight caching prevents read storms; TTL/refresh behavior has dedicated tests.
+- [ ] Login/renewal are tested via lifecycle-managed auth, not static root tokens alone.
+- [ ] Dynamic lease tests verify consumer updates and stop/destroy lifecycles.
+- [ ] Bean lifecycle tests confirm start/stop; integration tests confirm real token/lease cleanup.
+- [ ] `@DirtiesContext` is used only when needed; TestContext cache and Vault container lifecycles stay aligned.
+- [ ] Shutdown enforces deadlines and explicit in-flight handling with zero deadlocks/leaks.
+- [ ] PKI/SecretID/dynamic credential issuance is never blindly retried during stress tests.
+- [ ] Assertions and logs use metadata only; zero private keys, passwords, tokens, or plaintexts leaked.
+- [ ] Tests clean up `ExecutorService`, containers, temporary paths, and external resources.
+- [ ] p95/p99 latencies and login/lease/refresh counts are evaluated rather than inferring performance solely from green tests.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- Spring Vault, [Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html) — thread-safety và vòng đời beans/session manager.
-- Spring Vault, [Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html) — token renewal và `LifecycleAwareSessionManager`.
-- Spring Vault, [LifecycleAwareSessionManager Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html) — đồng bộ login, token renew và destroy.
-- Spring Vault, [SecretLeaseContainer Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — thread-safety, `start`, `stop`, `destroy` và lease listeners.
-- Spring Vault, [VaultTemplate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) — client constructors và `VaultOperations`.
-- Testcontainers for Java, [HashiCorp Vault Module](https://java.testcontainers.org/modules/vault/) — `VaultContainer`, init commands và HTTP API test.
-- Spring Framework, [TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html) — cache, context close và reuse.
-- Spring Framework, [`@DirtiesContext`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html) — invalidation và đóng context trong test.
-- Spring Framework, [Lifecycle and SmartLifecycle](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html) — callback khởi tạo và hủy bean.
-- HashiCorp Vault, [Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease) và [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) — hành vi lease và concurrency với version/CAS.
+- Spring Vault, [Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html) — thread-safety and bean/session manager lifecycles.
+- Spring Vault, [Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html) — token renewal and `LifecycleAwareSessionManager`.
+- Spring Vault, [LifecycleAwareSessionManager Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html) — login synchronization, token renewal, and destruction.
+- Spring Vault, [SecretLeaseContainer Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — thread-safety, `start`, `stop`, `destroy`, and lease listeners.
+- Spring Vault, [VaultTemplate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) — client constructors and `VaultOperations`.
+- Testcontainers for Java, [HashiCorp Vault Module](https://java.testcontainers.org/modules/vault/) — `VaultContainer`, init commands, and HTTP API testing.
+- Spring Framework, [TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html) — caching, context closing, and reuse.
+- Spring Framework, [`@DirtiesContext`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html) — context invalidation and closing in tests.
+- Spring Framework, [Lifecycle and SmartLifecycle](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html) — bean initialization and destruction callbacks.
+- HashiCorp Vault, [Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease) and [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) — lease behavior and concurrency with versions/CAS.

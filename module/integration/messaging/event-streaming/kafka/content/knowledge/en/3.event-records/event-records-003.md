@@ -1,76 +1,76 @@
-# Key ảnh hưởng đến phân vùng và thứ tự xử lý như thế nào
+# How keys affect partitioning and processing order
 
-## Vì sao record cần có key?
+## Why does a record need a key?
 
-Một Kafka record thường gồm key, value, timestamp và headers. Value chứa dữ liệu sự kiện; key cho Kafka biết record thuộc về thực thể hoặc nhóm logic nào. Key thường được dùng để chọn partition, nhờ đó các sự kiện liên quan có thể đi vào cùng một partition và được đọc theo thứ tự offset.
+A Kafka record typically consists of key, value, timestamp, and headers. The value contains the event data; the key tells Kafka which entity or logical group the record belongs to. The key is commonly used to select a partition so that related events go into the same partition and are read in offset order.
 
-Ví dụ, một đơn hàng có thể phát ra `OrderCreated`, `OrderPaid`, `OrderPacked` và `OrderShipped`. Nếu producer dùng `orderId` làm key cho tất cả sự kiện của đơn hàng đó, Kafka sẽ định tuyến chúng đến cùng partition khi cách phân vùng ổn định. Consumer khi đọc partition sẽ nhận các record theo thứ tự chúng được ghi vào log.
+For example, an order may emit `OrderCreated`, `OrderPaid`, `OrderPacked`, and `OrderShipped`. If the producer uses `orderId` as the key for all events of that order, Kafka routes them to the same partition as long as partitioning remains stable. When reading the partition, the consumer receives the records in the order they were written to the log.
 
-Đây là một quyết định thiết kế quan trọng trong hệ thống KAFKA. Key tác động đến phân bố tải, khả năng song song hóa, thứ tự nghiệp vụ và cả cách dữ liệu được compact. Một key được chọn tốt giúp consumer xử lý đúng phạm vi dữ liệu cần tuần tự; một key không phù hợp có thể tạo partition nóng hoặc khiến các sự kiện cần thứ tự bị phân tán.
+This is a critical design decision in a Kafka system. The key impacts load distribution, parallelism, business ordering, and how data is compacted. A well-chosen key enables consumers to process the exact scope of data that requires sequential execution; an unsuitable key can create a hot partition or scatter events that need ordering.
 
-## 1. Kafka chọn partition cho record như thế nào?
+## 1. How does Kafka choose a partition for a record?
 
-### 1.1 Luồng quyết định partition
+### 1.1 Partition decision flow
 
-Khi producer gửi record, partition được xác định theo thứ tự ưu tiên tổng quát sau:
+When a producer sends a record, the partition is determined in the following general priority order:
 
-1. Nếu producer chỉ định partition cụ thể trong `ProducerRecord`, partition đó được sử dụng.
-2. Nếu không chỉ định partition nhưng record có key, partitioner của producer chọn partition dựa trên key.
-3. Nếu key là `null`, partitioner mặc định phân phối record theo cơ chế dành cho record không có key. Các Kafka Java producer hiện đại thường dùng sticky partitioning để gom record vào một partition trong một khoảng gửi/batch trước khi chuyển sang partition khác.
-4. Nếu ứng dụng cấu hình partitioner tùy chỉnh, quy tắc chọn partition có thể khác.
+1. If the producer specifies an explicit partition in `ProducerRecord`, that partition is used.
+2. If no partition is specified but the record has a key, the producer's partitioner selects a partition based on the key.
+3. If the key is `null`, the default partitioner distributes the record using the strategy for keyless records. Modern Kafka Java producers typically use sticky partitioning to group records into one partition for a batching window before switching to another partition.
+4. If the application configures a custom partitioner, the partition selection rules may differ.
 
 ```mermaid
 flowchart TD
-    R[Producer tạo record] --> P{Đã chỉ định partition?}
-    P -->|Có| X[Giữ partition được chỉ định]
-    P -->|Không| K{Key có giá trị?}
-    K -->|Có| H[Partitioner tính partition từ key]
-    K -->|Không| N[Partitioner phân phối record không key]
-    X --> B[Broker ghi record vào partition]
+    R[Producer creates record] --> P{Partition specified?}
+    P -->|Yes| X[Keep specified partition]
+    P -->|No| K{Key has value?}
+    K -->|Yes| H[Partitioner computes partition from key]
+    K -->|No| N[Partitioner distributes keyless record]
+    X --> B[Broker writes record to partition]
     H --> B
     N --> B
 ```
 
-Điểm cần nhớ là key không phải tên partition. Key là dữ liệu đầu vào cho partitioner; partitioner mới quyết định record được ghi vào partition nào.
+The key point to remember is that the key is not a partition name. The key is input data for the partitioner; the partitioner decides which partition the record is written to.
 
-### 1.2 Key được băm để chọn partition
+### 1.2 Keys are hashed to select a partition
 
-Với Java producer và partitioner mặc định, key được serialize thành byte trước khi tính toán. Partitioner áp dụng hàm băm lên byte của key rồi ánh xạ kết quả vào số partition hiện có. Có thể hình dung đơn giản:
+With the Java producer and default partitioner, the key is serialized into bytes before calculation. The partitioner applies a hash function to the key bytes and maps the result to the available partition count. Conceptually, this can be visualized as:
 
 \[
 partition = positive(hash(serializedKey)) \bmod partitionCount
 \]
 
-Trong Kafka Java client, thuật toán mặc định cho key thường dùng Murmur2 trên byte đã serialize. Công thức trên mô tả ý tưởng; chi tiết cụ thể phụ thuộc phiên bản client, partitioner và cấu hình của ứng dụng.
+In the Kafka Java client, the default algorithm for keys typically uses Murmur2 on the serialized bytes. The formula above illustrates the concept; exact details depend on the client version, partitioner, and application configuration.
 
-Ví dụ topic `orders` có 6 partition, các record mang key `order-1001` được ánh xạ đến một partition xác định, chẳng hạn partition 4. Nếu key và cách serialize không đổi, các record tiếp theo có cùng key sẽ tiếp tục được đưa vào partition 4 khi số partition và partitioner vẫn giữ nguyên.
+For example, if topic `orders` has 6 partitions, records with key `order-1001` are mapped to a deterministic partition, such as partition 4. As long as the key and serialization remain unchanged, subsequent records with the same key will continue going to partition 4 while the partition count and partitioner stay the same.
 
-| Key của record | Partition minh họa | Ý nghĩa |
+| Record key | Illustrative partition | Meaning |
 |---|---:|---|
-| `order-1001` | 4 | Các sự kiện của đơn 1001 cùng luồng partition |
-| `order-1002` | 1 | Đơn 1002 có thể được xử lý song song với đơn 1001 |
-| `order-1003` | 5 | Đơn 1003 có thể được xử lý độc lập |
-| `order-1001` | 4 | Record tiếp theo của đơn 1001 tiếp tục vào partition 4 |
+| `order-1001` | 4 | Events of order 1001 share the same partition stream |
+| `order-1002` | 1 | Order 1002 can be processed in parallel with order 1001 |
+| `order-1003` | 5 | Order 1003 can be processed independently |
+| `order-1001` | 4 | Next record of order 1001 continues to partition 4 |
 
-Các số partition trong bảng chỉ là ví dụ để minh họa. Không nên tự tính hoặc hard-code partition từ tên key; hãy để producer và partitioner chịu trách nhiệm, trừ khi hệ thống có yêu cầu rõ ràng về custom partitioner.
+The partition numbers in the table are illustrative examples only. Do not manually compute or hard-code partitions from key names; let the producer and partitioner handle it unless the system explicitly requires a custom partitioner.
 
-### 1.3 Vì sao key `null` có hành vi khác?
+### 1.3 Why does a `null` key behave differently?
 
-Khi key là `null`, producer không có định danh để gom các record liên quan vào cùng partition. Partitioner mặc định của các Kafka Java client hiện đại thường dùng sticky partitioning: chọn một partition và gửi nhiều record vào đó để tận dụng batching, sau đó chuyển sang partition khác. Chi tiết hành vi có thể thay đổi theo phiên bản client và cấu hình.
+When the key is `null`, the producer has no identifier to group related records into the same partition. The default partitioner in modern Kafka Java clients typically uses sticky partitioning: picking one partition and sending multiple records to it to leverage batching, then switching to another partition. Exact behavior may vary by client version and configuration.
 
-Điều này giúp phân phối record không key mà vẫn tạo batch hiệu quả. Tuy nhiên, các record `null` key không có bảo đảm rằng chúng thuộc cùng một thực thể sẽ được đưa về cùng partition. Nếu nghiệp vụ cần thứ tự theo đơn hàng, tài khoản hoặc khách hàng, hãy cung cấp key tương ứng.
+This distributes keyless records while still forming batches efficiently. However, `null`-key records have no guarantee that records belonging to the same entity will land in the same partition. If the business logic requires ordering per order, account, or customer, provide the corresponding key.
 
-### 1.4 Key serializer phải ổn định
+### 1.4 The key serializer must be stable
 
-Partitioner làm việc trên byte đã serialize, không trực tiếp trên ý nghĩa của object trong Java. Vì vậy, hai object biểu diễn cùng một ID nhưng được serialize thành byte khác nhau có thể đi vào partition khác nhau.
+The partitioner operates on serialized bytes, not directly on the semantics of the Java object. Therefore, two objects representing the same ID that serialize to different byte sequences can end up in different partitions.
 
-Ví dụ, nếu `orderId` lúc được serialize bằng `StringSerializer`, lúc khác lại dùng JSON serializer với cấu trúc hoặc cách mã hóa khác, kết quả băm có thể thay đổi. Hãy thống nhất kiểu dữ liệu và serializer cho key giữa các producer. Với key phức hợp, cần một quy tắc serialize ổn định, có phiên bản và được chia sẻ giữa các dịch vụ.
+For example, if `orderId` is serialized with `StringSerializer` in one place and with a JSON serializer using a different structure or encoding in another, the hash result may differ. Standardize the data type and serializer for keys across producers. For composite keys, establish a stable, versioned serialization rule shared across services.
 
-## 2. Key tạo thứ tự trong partition như thế nào?
+## 2. How do keys create ordering within a partition?
 
-### 2.1 Kafka bảo đảm thứ tự ở phạm vi partition
+### 2.1 Kafka guarantees ordering at the partition scope
 
-Mỗi partition là một log có thứ tự. Record được ghi vào partition sẽ nhận offset; consumer đọc các record theo thứ tự offset của partition đó.
+Each partition is an ordered log. Records written to a partition receive offsets; consumers read records in the offset order of that partition.
 
 ```mermaid
 flowchart LR
@@ -83,67 +83,67 @@ flowchart LR
       B[Partition 1: offset 0, 1, 2]
       C[Partition 2: offset 0, 1, 2]
     end
-    A --> C0[Consumer đọc partition 0]
-    B --> C1[Consumer đọc partition 1]
-    C --> C2[Consumer đọc partition 2]
+    A --> C0[Consumer reads partition 0]
+    B --> C1[Consumer reads partition 1]
+    C --> C2[Consumer reads partition 2]
 ```
 
-Kafka không tạo một thứ tự tổng thể giữa các partition. Offset 8 của partition 0 và offset 8 của partition 2 là hai vị trí độc lập; không thể kết luận record nào xảy ra trước chỉ bằng cách so sánh hai offset đó.
+Kafka does not establish a global order across partitions. Offset 8 of partition 0 and offset 8 of partition 2 are two independent positions; you cannot determine which record happened first simply by comparing those two offsets.
 
-Nếu tất cả sự kiện của một đơn hàng cùng key và cùng được ghi vào một partition, consumer có thể đọc chuỗi sự kiện của đơn hàng theo thứ tự log. Đây là cơ sở để xử lý trạng thái đơn hàng, số dư tài khoản hoặc vòng đời của một thực thể.
+If all events for an order have the same key and are written to the same partition, a consumer can read the event sequence of that order in log order. This is the basis for processing order states, account balances, or an entity's lifecycle.
 
-### 2.2 Key bảo toàn thứ tự theo thực thể
+### 2.2 Keys preserve entity-level ordering
 
-Giả sử một đơn hàng có chuỗi sự kiện:
+Suppose an order has the following sequence of events:
 
-| Thứ tự nghiệp vụ dự kiến | Event | Key |
+| Expected business order | Event | Key |
 |---:|---|---|
 | 1 | `OrderCreated` | `order-1001` |
 | 2 | `OrderPaid` | `order-1001` |
 | 3 | `OrderPacked` | `order-1001` |
 | 4 | `OrderShipped` | `order-1001` |
 
-Vì key giống nhau, partitioner mặc định sẽ ánh xạ các record này về cùng partition nếu số partition, key serializer và partitioner không thay đổi. Consumer đọc partition theo offset và có thể cập nhật trạng thái đơn hàng lần lượt.
+Because the key is identical, the default partitioner maps these records to the same partition as long as partition count, key serializer, and partitioner do not change. A consumer reading the partition by offset can update the order state sequentially.
 
-Ngược lại, nếu producer dùng một UUID ngẫu nhiên mới cho mỗi event làm key, các sự kiện của cùng đơn hàng có thể rơi vào các partition khác nhau. Consumer không còn một luồng có thứ tự duy nhất cho đơn hàng đó. UUID vẫn có ích làm `eventId` để nhận diện sự kiện, nhưng không nhất thiết là key phù hợp cho phân vùng.
+Conversely, if a producer uses a new random UUID for every event as the key, events of the same order can fall into different partitions. The consumer no longer has a single ordered stream for that order. A UUID is still useful as an `eventId` to identify the event, but is not necessarily a suitable key for partitioning.
 
-### 2.3 Thứ tự được xác định khi record được ghi, không phải theo timestamp nghiệp vụ
+### 2.3 Order is determined when the record is written, not by business timestamp
 
-Thứ tự offset phản ánh thứ tự record được append vào partition. Nó không tự động sắp xếp theo `createdAt`, thời gian máy gửi hoặc thời điểm nghiệp vụ xảy ra.
+Offset order reflects the order in which records are appended to the partition. It does not automatically sort by `createdAt`, sender machine time, or when the business event occurred.
 
-Nếu hai producer cùng phát sự kiện cho một `orderId`, Kafka vẫn đưa chúng về cùng partition khi dùng cùng partitioner và key. Tuy nhiên, nếu hai producer gửi đồng thời, thứ tự trong log phụ thuộc thứ tự broker nhận và append các record. Kafka không thể tự suy ra quan hệ trước/sau của hai sự kiện chỉ từ timestamp nghiệp vụ.
+If two producers both emit events for the same `orderId`, Kafka still routes them to the same partition when using the same partitioner and key. However, if two producers send concurrently, the order in the log depends on the order in which the broker receives and appends the records. Kafka cannot infer the before/after relationship between two events solely from business timestamps.
 
-Khi thứ tự nhân quả quan trọng, ứng dụng cần điều phối việc phát sự kiện ở nguồn, ví dụ một producer tuần tự theo aggregate, dùng sequence/version tăng dần cho thực thể hoặc kiểm tra phiên bản trước khi cập nhật trạng thái. Không nên coi timestamp của máy khách là nguồn thứ tự tuyệt đối vì đồng hồ giữa các máy có thể lệch.
+When causal ordering matters, the application must coordinate event emission at the source, such as having a single sequential producer per aggregate, using an incrementing sequence/version for the entity, or checking the version before updating state. Do not treat client machine timestamps as an absolute source of order because clocks across machines can drift.
 
-## 3. Chọn key theo yêu cầu nghiệp vụ
+## 3. Choosing a key based on business requirements
 
-Key nên đại diện cho phạm vi mà hệ thống cần giữ thứ tự hoặc phân phối cùng nhau. Không có một key đúng cho mọi topic; hãy bắt đầu từ câu hỏi: những record nào không được xử lý vượt qua nhau?
+The key should represent the scope within which the system must maintain order or co-locate distribution. There is no single right key for every topic; start from the question: which records must not overtake one another?
 
-| Yêu cầu nghiệp vụ | Key thường phù hợp | Lý do và đánh đổi |
+| Business requirement | Typically suitable key | Rationale and trade-off |
 |---|---|---|
-| Giữ thứ tự vòng đời đơn hàng | `orderId` | Mọi event của một đơn hàng cùng partition; nhiều đơn hàng vẫn song song |
-| Giữ thứ tự cập nhật tài khoản | `accountId` | Các thay đổi số dư của một tài khoản có cùng luồng xử lý |
-| Tuần tự hóa sự kiện theo khách hàng | `customerId` | Các sự kiện cùng khách hàng được gom lại; khách hàng có lưu lượng lớn có thể tạo partition nóng |
-| Duy trì trạng thái thiết bị | `deviceId` | Event telemetry hoặc trạng thái của cùng thiết bị được định tuyến nhất quán |
-| Ghi dữ liệu độc lập, không cần thứ tự theo thực thể | Có thể dùng `null` hoặc key phân phối tải | Có thể tận dụng batching và song song; không có bảo đảm gom nhóm theo thực thể |
+| Preserve order lifecycle ordering | `orderId` | All events of one order share a partition; multiple orders remain parallel |
+| Preserve account update ordering | `accountId` | Balance changes for one account share the same processing stream |
+| Serialize events per customer | `customerId` | Events of the same customer are grouped; high-volume customers can create a hot partition |
+| Maintain device state | `deviceId` | Telemetry or state events of the same device are consistently routed |
+| Record independent data without entity ordering | Can use `null` or load-distributing key | Leverages batching and parallelism; no entity grouping guarantee |
 
-### 3.1 Chọn key có đủ tính phân biệt
+### 3.1 Choosing a key with sufficient cardinality
 
-Nếu mọi record đều dùng cùng một key như `all-orders`, tất cả record sẽ đi vào cùng partition. Topic có thể có hàng chục partition nhưng phần lớn tải vẫn dồn vào một partition. Đây là hiện tượng hot partition.
+If every record uses the same key such as `all-orders`, every record goes into the same partition. A topic might have dozens of partitions, yet most of the load concentrates on a single partition. This is the hot partition phenomenon.
 
-Ở chiều ngược lại, key ngẫu nhiên cho từng record phân tán tải tốt nhưng làm mất khả năng giữ thứ tự theo thực thể. Hãy chọn key có độ phân biệt phù hợp với số lượng thực thể và yêu cầu thứ tự. Một topic sự kiện đơn hàng thường dùng `orderId`; một topic ghi nhận trạng thái tài khoản thường dùng `accountId`.
+On the other extreme, a random key per record spreads load well but loses entity-level ordering. Choose a key with cardinality suited to the number of entities and ordering requirements. An order-event topic typically uses `orderId`; an account-state topic typically uses `accountId`.
 
-### 3.2 Cân bằng ordering và throughput
+### 3.2 Balancing ordering and throughput
 
-Trong một consumer group, một partition tại một thời điểm chỉ được gán cho một consumer trong group. Do đó, số partition giới hạn mức song song tối đa của group đối với topic đó. Nhưng tăng partition không làm một key đơn lẻ được xử lý song song mà vẫn giữ thứ tự; các record của key đó vẫn phải đi theo một luồng partition.
+Within a consumer group, a partition at any time is assigned to only one consumer in the group. Thus, the partition count limits the group's maximum parallelism for that topic. However, increasing partitions does not let a single key be processed in parallel while still preserving order; records of that key must still flow through one partition stream.
 
-Nếu một khách hàng hoặc tài khoản có lưu lượng vượt trội, key tương ứng có thể làm partition chứa key đó quá tải trong khi partition khác nhàn rỗi. Cần quan sát phân bố record/byte theo partition và consumer lag để phát hiện tình trạng này.
+If a particular customer or account has disproportionate traffic, its key can overload the partition holding that key while other partitions remain idle. Monitor per-partition record/byte rates and consumer lag to detect this condition.
 
-Có thể thêm thành phần shard vào key để chia một thực thể nóng thành nhiều luồng, ví dụ `customerId + shardId`. Tuy nhiên, cách này làm mất thứ tự tổng thể giữa các shard của cùng khách hàng. Chỉ áp dụng khi nghiệp vụ cho phép xử lý song song và có bước tổng hợp hoặc đồng bộ phù hợp.
+A shard component can be added to the key to split a hot entity across multiple streams, such as `customerId + shardId`. However, this breaks total ordering across shards of the same customer. Apply this only when business logic permits parallel processing and has an appropriate aggregation or synchronization step.
 
-### 3.3 Key phức hợp
+### 3.3 Composite keys
 
-Đôi khi phạm vi ordering được xác định bởi nhiều trường. Ví dụ, hệ thống cần thứ tự riêng cho từng sản phẩm trong từng kho. Key có thể là `warehouseId:productId`:
+Sometimes ordering scope is defined by multiple fields. For example, a system needs independent ordering per product within each warehouse. The key could be `warehouseId:productId`:
 
 ```text
 warehouse-01:product-100
@@ -151,13 +151,13 @@ warehouse-01:product-200
 warehouse-02:product-100
 ```
 
-Cần quy định delimiter, chuẩn hóa chữ hoa/thường, encoding và cách xử lý giá trị rỗng. Nếu các producer ghép key khác nhau cho cùng một thực thể logic, sự kiện sẽ bị phân tán. Với key nhạy cảm hoặc dài, hãy cân nhắc mã định danh ổn định, ngắn gọn thay vì đưa toàn bộ dữ liệu nghiệp vụ vào key.
+You must standardize the delimiter, case normalization, encoding, and empty-value handling. If producers construct keys differently for the same logical entity, events will be scattered. For sensitive or lengthy keys, consider a stable, compact identifier rather than placing full business data in the key.
 
-## 4. Ví dụ Java và Spring Kafka
+## 4. Java and Spring Kafka examples
 
-### 4.1 Gửi record với key là orderId
+### 4.1 Sending records with `orderId` as the key
 
-Với Spring Kafka, overload `send(topic, key, value)` cho phép truyền key tường minh:
+With Spring Kafka, the `send(topic, key, value)` overload lets you pass the key explicitly:
 
 ```java
 public record OrderEvent(
@@ -182,11 +182,11 @@ public class OrderEventPublisher {
 }
 ```
 
-Producer gửi `OrderCreated`, `OrderPaid` và `OrderShipped` của cùng một đơn hàng với cùng `orderId`. Producer cần cấu hình key serializer nhất quán, ví dụ `StringSerializer` nếu key là chuỗi.
+The producer sends `OrderCreated`, `OrderPaid`, and `OrderShipped` for the same order with the same `orderId`. The producer must configure a consistent key serializer, such as `StringSerializer` if the key is a string.
 
-### 4.2 Đọc key và record ở consumer
+### 4.2 Reading key and record on the consumer
 
-Consumer có thể nhận `ConsumerRecord` để truy cập key, partition và offset:
+A consumer can accept `ConsumerRecord` to access key, partition, and offset:
 
 ```java
 @KafkaListener(topics = "orders", groupId = "order-projection")
@@ -196,15 +196,15 @@ public void consume(ConsumerRecord<String, OrderEvent> record) {
     long offset = record.offset();
     OrderEvent event = record.value();
 
-    // Cập nhật projection cho orderId theo thứ tự record của partition.
+    // Update the projection for orderId in partition record order.
 }
 ```
 
-Trong ví dụ, `record.key()` là key producer gửi; `record.partition()` và `record.offset()` giúp quan sát vị trí của record trong log. Nếu consumer xử lý bất đồng bộ bằng cách đẩy record sang nhiều thread rồi hoàn tất tùy ý, side effect có thể xảy ra sai thứ tự dù Kafka đã giao record theo offset. Khi cần tuần tự, hãy xử lý tuần tự trong partition hoặc thiết kế cơ chế tuần tự hóa ở tầng ứng dụng.
+In this example, `record.key()` is the key sent by the producer; `record.partition()` and `record.offset()` show the record's position in the log. If the consumer processes asynchronously by offloading records to multiple threads that finish arbitrarily, side effects can occur out of order even though Kafka delivered records in offset order. When sequentiality is needed, process sequentially per partition or design application-level serialization.
 
-### 4.3 Gửi partition tường minh
+### 4.3 Sending to an explicit partition
 
-Kafka API cho phép producer chỉ định partition trực tiếp:
+The Kafka API allows a producer to specify a partition directly:
 
 ```java
 ProducerRecord<String, OrderEvent> record =
@@ -213,89 +213,89 @@ ProducerRecord<String, OrderEvent> record =
 kafkaTemplate.send(record);
 ```
 
-Cách này bỏ qua việc partitioner tự chọn partition cho record. Nó có thể hữu ích trong một số pipeline đặc biệt, nhưng gắn cứng partition trong code làm ứng dụng phụ thuộc vào topology của topic. Nếu số partition thay đổi hoặc các producer dùng quy tắc khác nhau, cùng một key có thể bị ghi vào nhiều partition và mất ordering theo key. Chỉ định partition tường minh cần một quy ước chung và kế hoạch vận hành rõ ràng.
+This bypasses automatic partition selection by the partitioner for the record. It can be useful in specialized pipelines, but hard-coding partitions in code couples the application to the topic topology. If the partition count changes or producers use different rules, the same key can be written to multiple partitions and lose key-based ordering. Explicit partition assignment requires a shared convention and a clear operational plan.
 
-## 5. Những thay đổi có thể làm key đi sang partition khác
+## 5. Changes that can send a key to a different partition
 
-### 5.1 Tăng số partition
+### 5.1 Increasing the partition count
 
-Với partitioner dựa trên phép băm và modulo số partition, thay đổi `partitionCount` có thể làm một key được ánh xạ sang partition khác. Record cũ vẫn nằm trong partition cũ; record mới có thể nằm ở partition mới. Khi đó, hai phần của cùng một chuỗi sự kiện có thể được consumer xử lý độc lập, không còn một thứ tự chung được Kafka bảo đảm.
+With a partitioner based on hashing modulo partition count, changing `partitionCount` can map a key to a different partition. Old records stay in the old partition; new records may land in a new partition. When that happens, two parts of the same event sequence can be processed independently by consumers, breaking the single Kafka-guaranteed order.
 
-Ví dụ, topic ban đầu có 4 partition. Sau khi tăng lên 8, kết quả modulo có thể đổi với một số key. Không phải mọi key đều chắc chắn đổi partition, nhưng ứng dụng phải coi việc thay đổi số partition là thay đổi có thể ảnh hưởng ordering.
+For example, a topic initially has 4 partitions. After increasing to 8, the modulo result can change for some keys. Not every key is guaranteed to change partitions, but applications must treat partition count changes as changes capable of affecting ordering.
 
-Nếu thứ tự theo key là yêu cầu nghiêm ngặt, hãy lập kế hoạch mở rộng trước: tạo topic mới với topology đã tính toán, chuyển producer/consumer theo một mốc nghiệp vụ, drain hoặc đối soát dữ liệu cũ, rồi chuyển hoàn toàn sang topic mới. Một custom partitioner dùng mapping ổn định có thể là lựa chọn trong hệ thống chuyên biệt, nhưng cần được kiểm thử và triển khai nhất quán trên mọi producer.
+If key-based ordering is a strict requirement, plan scaling ahead of time: create a new topic with the target topology, switch producers/consumers at a business milestone, drain or reconcile old data, and then cut over completely to the new topic. A custom partitioner using stable mapping can be an option in specialized systems, but must be tested and deployed consistently across all producers.
 
-### 5.2 Thay key hoặc key serializer
+### 5.2 Changing the key or key serializer
 
-Đổi từ `orderId` sang `customerId` thay đổi phạm vi ordering. Đổi serializer hoặc cách chuẩn hóa key cũng có thể thay đổi byte đầu vào của hàm băm. Các producer cần thống nhất quy tắc key trong suốt vòng đời của topic.
+Switching from `orderId` to `customerId` changes the ordering scope. Changing the serializer or key normalization can also alter the input bytes to the hash function. Producers must standardize key rules throughout the topic's lifecycle.
 
-Nếu cần đổi key, hãy xem đó là thay đổi hợp đồng dữ liệu. Có thể tạo topic mới, dual-publish có kiểm soát trong thời gian chuyển đổi, hoặc xây dựng một luồng chuyển tiếp có đối soát. Tránh để các phiên bản producer khác nhau âm thầm dùng hai kiểu key cho cùng một sự kiện.
+If a key change is necessary, treat it as a data contract change. You can create a new topic, perform controlled dual-publishing during migration, or build a forwarding pipeline with reconciliation. Avoid letting different producer versions silently use two key formats for the same event.
 
-### 5.3 Thay partitioner
+### 5.3 Changing the partitioner
 
-Partitioner tùy chỉnh có thể phân phối theo vùng, tenant, loại sự kiện hoặc quy tắc nghiệp vụ. Nhưng tất cả producer ghi cùng topic phải dùng cùng thuật toán, cùng dữ liệu đầu vào và cùng phiên bản quy tắc. Nếu không, cùng một key có thể bị gửi đến các partition khác nhau.
+A custom partitioner can distribute by region, tenant, event type, or business rules. However, all producers writing to the same topic must use the same algorithm, the same input data, and the same rule version. Otherwise, the same key can be sent to different partitions.
 
-## 6. Các giới hạn cần hiểu khi nói về ordering
+## 6. Limitations to understand regarding ordering
 
-### 6.1 Kafka không sắp xếp toàn topic
+### 6.1 Kafka does not sort an entire topic
 
-Một topic nhiều partition không có thứ tự toàn cục. Nếu một nghiệp vụ cần tất cả record được xử lý theo đúng một chuỗi duy nhất, có thể phải dùng một partition hoặc một cơ chế tuần tự hóa ở tầng ứng dụng. Một partition giúp đơn giản hóa ordering nhưng giới hạn song song và thông lượng.
+A multi-partition topic has no global order. If a business process requires every record to be processed in a single strict sequence, you may need a single partition or an application-level serialization mechanism. A single partition simplifies ordering but limits parallelism and throughput.
 
-### 6.2 Cùng partition không tự giải quyết mọi race condition
+### 6.2 Same partition alone does not solve all race conditions
 
-Key đưa record vào cùng partition; nó không tự bảo đảm các thao tác ở database, HTTP API hoặc hệ thống ngoài hoàn tất đúng thứ tự. Consumer có thể đọc record theo offset nhưng xử lý bất đồng bộ, gọi dịch vụ ngoài với độ trễ khác nhau hoặc commit offset không phù hợp.
+The key puts records into the same partition; it does not automatically guarantee that operations in databases, HTTP APIs, or external systems complete in order. Consumers might read records in offset order yet process asynchronously, call external services with varying latencies, or commit offsets improperly.
 
-Để bảo toàn trạng thái nghiệp vụ, consumer có thể dùng sequence/version của aggregate, kiểm tra phiên bản hiện tại trước khi cập nhật, hoặc ghi inbox/event ID để chống xử lý trùng. Với xử lý song song, cần thiết kế hàng đợi nội bộ theo partition hoặc theo key để các thao tác của cùng thực thể vẫn tuần tự.
+To preserve business state, consumers can use an aggregate's sequence/version, check the current version before updating, or record an inbox/event ID to prevent duplicate processing. With parallel processing, design internal queues per partition or per key so operations for the same entity remain sequential.
 
-### 6.3 Retry và dead-letter có thể làm thay đổi thứ tự quan sát
+### 6.3 Retries and dead-letter topics can alter observed order
 
-Khi record lỗi được retry sau một khoảng thời gian hoặc chuyển sang retry topic, các record sau trong partition có thể tiếp tục được xử lý tùy cấu hình error handler. Khi record lỗi được phát lại sau, consumer có thể quan sát side effect theo thứ tự khác với thứ tự offset ban đầu.
+When a failing record is retried after a delay or routed to a retry topic, subsequent records in the partition may continue being processed depending on the error handler configuration. When the failed record is replayed later, consumers may observe side effects in a different order from the original offset order.
 
-Nếu thứ tự nghiệp vụ nghiêm ngặt, hãy quyết định rõ có dừng partition khi gặp lỗi hay cho phép bỏ qua tạm thời và xử lý bù. Với Spring Kafka, cần xem xét `DefaultErrorHandler`, backoff, dead-letter topic và cơ chế retry topic theo đúng phiên bản đang sử dụng. Không nên bật retry độc lập với yêu cầu ordering.
+If business ordering is strict, decide explicitly whether to pause the partition on error or allow temporary skipping with compensating handling. With Spring Kafka, review `DefaultErrorHandler`, backoff, dead-letter topics, and retry topic mechanisms according to the exact version in use. Do not enable retries independently of ordering requirements.
 
-### 6.4 Producer retry và thứ tự gửi
+### 6.4 Producer retries and send ordering
 
-Khi producer gửi nhiều request đồng thời và gặp lỗi có retry, cấu hình producer ảnh hưởng đến thứ tự append. Idempotent producer giúp xử lý retry an toàn hơn và duy trì thứ tự trong các điều kiện cấu hình được hỗ trợ. Hãy dùng cấu hình idempotence phù hợp với phiên bản Kafka client và tránh tự tắt các ràng buộc cần thiết như `max.in.flight.requests.per.connection` khi cần ordering.
+When a producer sends multiple concurrent requests and encounters retriable errors, producer configuration affects append order. An idempotent producer handles retries more safely and maintains order under supported configuration conditions. Use an idempotence configuration suitable for your Kafka client version and avoid disabling necessary constraints such as `max.in.flight.requests.per.connection` when ordering is required.
 
-Ngay cả khi idempotence được bật, nó không xác định thứ tự nghiệp vụ giữa hai producer độc lập cùng phát event cho một key. Nguồn dữ liệu vẫn cần xác định ai có quyền phát phiên bản tiếp theo của thực thể.
+Even with idempotence enabled, it does not determine business order between two independent producers emitting events for the same key. The data source must still establish who has the authority to emit the next version of the entity.
 
-## 7. Key còn được dùng cho log compaction
+## 7. Keys are also used for log compaction
 
-Ngoài phân vùng, key còn có ý nghĩa trong log compaction. Với topic bật `cleanup.policy=compact`, Kafka dùng key để nhận diện các record thuộc cùng một thực thể logic và giữ lại giá trị mới nhất theo key trong quá trình compact. Record có key nhưng value `null` có thể đóng vai trò tombstone để biểu thị việc xóa key.
+Beyond partitioning, the key also plays a role in log compaction. For a topic with `cleanup.policy=compact` enabled, Kafka uses the key to identify records belonging to the same logical entity and retains the latest value per key during compaction. A record with a key and a `null` value can act as a tombstone indicating deletion of the key.
 
-Ví dụ, topic `customer-state` có thể dùng `customerId` làm key. Mỗi record cập nhật trạng thái mới nhất của khách hàng đó. Một consumer dựng cache trạng thái có thể đọc log và nhận được giá trị mới nhất theo từng key sau khi compaction diễn ra.
+For example, a `customer-state` topic can use `customerId` as the key. Each record updates the latest state of that customer. A consumer building a state cache can read the log and obtain the latest value for each key after compaction takes place.
 
-Compaction không đồng nghĩa mọi bản ghi cũ biến mất ngay lập tức; quá trình dọn dẹp diễn ra nền và phụ thuộc cấu hình. Nếu topic cần lưu toàn bộ lịch sử event, hãy chọn retention phù hợp và không dựa vào compaction như kho lưu trữ lịch sử đầy đủ.
+Compaction does not mean old records vanish immediately; cleanup runs in the background and depends on configuration. If a topic must retain full event history, choose an appropriate retention policy and do not rely on compaction as a complete historical archive.
 
-## 8. Cách kiểm tra thiết kế key trong thực tế
+## 8. How to verify key design in practice
 
-Trước khi đưa topic vào production, hãy kiểm tra các điểm sau:
+Before taking a topic to production, verify the following points:
 
-1. **Phạm vi ordering:** Xác định chính xác entity nào cần xử lý tuần tự: đơn hàng, tài khoản, khách hàng, thiết bị hay một nhóm khác.
-2. **Key ổn định:** Mọi event của cùng entity có dùng cùng key và cùng quy tắc serialize hay không?
-3. **Phân bố tải:** Số lượng key, tần suất mỗi key và kích thước payload có làm một số partition quá tải hay không?
-4. **Partition count:** Số partition có đáp ứng mức song song mong muốn mà không phá vỡ kế hoạch ordering khi mở rộng hay không?
-5. **Producer đồng thời:** Có nhiều producer cùng phát cho một key không? Nếu có, nguồn nào xác định thứ tự nghiệp vụ?
-6. **Consumer:** Consumer có xử lý tuần tự trong partition hay chuyển record sang xử lý bất đồng bộ có thể đảo thứ tự?
-7. **Retry:** Chính sách retry, backoff và dead-letter có giữ được hoặc chủ động nới lỏng ordering như yêu cầu không?
-8. **Thay đổi hợp đồng:** Nếu đổi key, serializer, partitioner hoặc số partition, kế hoạch chuyển đổi và đối soát là gì?
+1. **Ordering scope:** Identify exactly which entity requires sequential processing: order, account, customer, device, or another grouping.
+2. **Stable key:** Do all events for the same entity use the same key and the same serialization rule?
+3. **Load distribution:** Will key cardinality, per-key frequency, and payload size overload certain partitions?
+4. **Partition count:** Does the partition count support desired parallelism without breaking the ordering plan when scaling?
+5. **Concurrent producers:** Do multiple producers emit for the same key? If so, which source establishes business order?
+6. **Consumer:** Does the consumer process sequentially within a partition or hand off records to asynchronous processing that could reorder them?
+7. **Retry:** Do retry, backoff, and dead-letter policies preserve or intentionally relax ordering as required?
+8. **Contract changes:** If changing key, serializer, partitioner, or partition count, what is the migration and reconciliation plan?
 
-Trong vận hành, nên theo dõi record/byte in rate theo partition, consumer lag theo partition, thời gian xử lý và tỷ lệ lỗi. Tổng lag của topic có thể che giấu một partition nóng; số liệu chi tiết theo partition giúp xác định key hoặc nhóm key gây lệch tải.
+In operations, monitor per-partition record/byte-in rates, per-partition consumer lag, processing time, and error rates. Total topic lag can hide a hot partition; per-partition metrics help pinpoint the key or key group causing skew.
 
-## 9. Những lỗi thiết kế key thường gặp
+## 9. Common key design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Dùng UUID mới cho mỗi event làm key | Event cùng entity bị phân tán, khó giữ thứ tự | Dùng entity ID làm key; giữ UUID riêng trong payload làm event ID |
-| Dùng một key cố định cho mọi record | Một partition nhận gần như toàn bộ tải | Chọn key có độ phân biệt theo entity |
-| Dùng `null` key dù cần thứ tự theo entity | Không có định tuyến ổn định theo entity | Cung cấp key nghiệp vụ rõ ràng |
-| Mỗi producer serialize key khác nhau | Cùng entity có thể vào partition khác nhau | Chuẩn hóa kiểu key và serializer |
-| Tăng partition mà không đánh giá mapping | Một key có thể chuyển partition và mất thứ tự xuyên thời điểm thay đổi | Lập kế hoạch migration hoặc giữ topology ổn định |
-| Xử lý consumer bất đồng bộ không kiểm soát | Side effect có thể hoàn tất sai thứ tự | Tuần tự hóa theo partition/key hoặc kiểm tra sequence |
-| Retry record lỗi mà không xét thứ tự | Record sau có thể hoàn tất trước record lỗi | Chọn chính sách dừng, retry hoặc bù theo yêu cầu nghiệp vụ |
+| Using a new UUID per event as the key | Events of the same entity get scattered, making ordering hard to maintain | Use entity ID as the key; keep UUID separately in the payload as event ID |
+| Using a single fixed key for all records | One partition absorbs nearly all load | Choose a key with entity-level cardinality |
+| Using `null` key when entity ordering is needed | No stable routing by entity | Provide a clear business key |
+| Different producers serialize the key differently | Same entity may land in different partitions | Standardize key type and serializer |
+| Increasing partitions without evaluating mapping | A key may shift partitions and lose ordering across the change boundary | Plan migration or keep topology stable |
+| Uncontrolled asynchronous consumer processing | Side effects may complete out of order | Serialize per partition/key or check sequence |
+| Retrying failed records without considering ordering | Later records may complete before failed records | Choose pause, retry, or compensation policy per business requirements |
 
-## Kết luận
+## Conclusion
 
-Key là tín hiệu để Kafka gom các record liên quan vào partition. Với partitioner mặc định, key được serialize rồi băm để chọn partition; cùng key thường tiếp tục vào cùng partition khi key serializer, partitioner và số partition không đổi. Vì Kafka bảo đảm thứ tự trong từng partition, lựa chọn key phù hợp giúp giữ thứ tự cho một thực thể như đơn hàng hoặc tài khoản, đồng thời cho phép các thực thể khác nhau được xử lý song song.
+The key is the signal Kafka uses to group related records into a partition. With the default partitioner, the key is serialized and hashed to select a partition; the same key continues landing in the same partition as long as the key serializer, partitioner, and partition count remain unchanged. Because Kafka guarantees order within each partition, choosing an appropriate key preserves ordering for an entity such as an order or account while allowing different entities to be processed in parallel.
 
-Khi thiết kế topic KAFKA, hãy chọn key theo phạm vi ordering của nghiệp vụ, kiểm tra độ phân biệt và nguy cơ hot partition, thống nhất serializer giữa producer, và đánh giá kỹ tác động của việc tăng partition hoặc đổi partitioner. Sau đó kiểm tra cả consumer, retry và side effect bên ngoài: Kafka có thể giao record theo thứ tự offset, nhưng ứng dụng phải bảo toàn thứ tự đó trong toàn bộ quá trình xử lý.
+When designing a Kafka topic, select the key based on business ordering scope, evaluate cardinality and hot partition risk, standardize serializers across producers, and carefully assess the impact of increasing partitions or changing the partitioner. Then check the consumer, retries, and external side effects as well: Kafka can deliver records in offset order, but the application must preserve that order across the entire processing pipeline.

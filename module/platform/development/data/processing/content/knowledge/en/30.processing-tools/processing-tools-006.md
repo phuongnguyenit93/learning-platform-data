@@ -1,55 +1,55 @@
-# Vai trò Reactor hoặc RxJava trong luồng bất đồng bộ
+# Role of Reactor or RxJava in Asynchronous Streams
 
-> **Chương:** Công cụ xử lý  
+> **Chapter:** Processing Tools  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Hiểu vì sao Reactor và RxJava hữu ích khi xây luồng xử lý dữ liệu bất đồng bộ trong Java; phân biệt `Publisher`, `Subscriber`, `Subscription`, demand/backpressure, cold/hot source, Scheduler và các toán tử nối chuỗi. Người học lựa chọn đúng giữa `Flux`/`Mono` của Reactor và `Flowable`/`Observable` của RxJava, kiểm soát concurrency, thứ tự, lỗi, retry và tài nguyên, rồi liên hệ đến batch, streaming, checkpoint và xử lý phân tán.
+> **Objective:** Understand why Reactor and RxJava are useful for building asynchronous data processing streams in Java; distinguish `Publisher`, `Subscriber`, `Subscription`, demand/backpressure, cold/hot sources, Schedulers, and chained operators. Learners choose properly between Reactor's `Flux`/`Mono` and RxJava's `Flowable`/`Observable`, control concurrency, ordering, errors, retries, and resources, and connect these to batch, streaming, checkpoints, and distributed processing.
 
-Một hệ thống nhận thông điệp thanh toán, kiểm tra schema, bổ sung dữ liệu sản phẩm, lọc, nhóm, tính tổng và ghi kết quả. Trong phiên bản tuần tự, mỗi bước hoàn thành rồi mới đến bước tiếp theo. Khi cần gọi API hoặc database với độ trễ không đoán trước, chờ tuần tự có thể lãng phí thời gian. Tuy nhiên, đơn giản tạo nhiều threads rồi gửi yêu cầu đồng thời dễ dẫn tới tăng hàng đợi không giới hạn, ghi lặp khi retry, kết quả đến sai thứ tự và lỗi không được quan sát.
+A system receives payment messages, validates schemas, enriches product data, filters, groups, sums, and writes results. In a sequential version, each step finishes before the next starts. When calling APIs or databases with unpredictable latency, waiting sequentially wastes time. However, naively spawning many threads to fire concurrent requests causes unbounded queues, duplicate writes on retry, out-of-order results, and unobserved failures.
 
-**Reactor** và **RxJava** là hai thư viện lập trình phản ứng (*reactive programming*) giúp mô tả **dòng dữ liệu có thể đến bất đồng bộ** bằng các toán tử khai báo: chuyển đổi, lọc, ghép, giới hạn số tác vụ đồng thời, xử lý lỗi, hủy subscription và kết hợp những nguồn có thời gian hoàn thành khác nhau. Chúng hỗ trợ điều phối luồng **trong ứng dụng Java**, nhưng **không tự thay thế** broker, database, state store, checkpoint hay giao thức công bố kết quả của pipeline DATA_PROCESSING.
+**Reactor** and **RxJava** are two *reactive programming* libraries that express **data streams arriving asynchronously** using declarative operators: transforming, filtering, combining, capping concurrent tasks, handling errors, cancelling subscriptions, and merging sources with varying completion times. They coordinate streams **inside a Java application**, yet **do not replace** brokers, databases, state stores, checkpoints, or output publication protocols in a DATA_PROCESSING pipeline.
 
-Bài học sử dụng các khái niệm có tính nền tảng, không phụ thuộc một bản phát hành library cụ thể. Ví dụ chính dùng Java 17 và Reactor Core; phần so sánh giới thiệu RxJava 3. Với dự án thực tế, chọn phiên bản dependency tương thích theo BOM/build của dự án thay vì sao chép ngẫu nhiên một số phiên bản.
+This lesson uses foundational concepts independent of any single library release. Primary examples use Java 17 and Reactor Core; comparison sections cover RxJava 3. In real projects, select compatible dependency versions from your project BOM/build rather than copying random version numbers.
 
-## 1. Vấn đề nào cần một luồng bất đồng bộ?
+## 1. What Problem Needs an Asynchronous Stream?
 
-Giả sử một lô có 1.000 payment events. Đối với mỗi event, service cần tra thông tin catalog qua network, kiểm tra trạng thái và ghi một kết quả phân tích.
+Suppose a batch has 1,000 payment events. For each event, a service must look up catalog info over the network, check status, and write an analytical result.
 
 ~~~text
-Nguồn -> Parse -> Validate -> Catalog lookup -> Normalize -> Aggregate -> Sink
-                          network latency
+Source -> Parse -> Validate -> Catalog lookup -> Normalize -> Aggregate -> Sink
+                            network latency
 ~~~
 
-Với cách gọi tuần tự, mỗi lookup phải xong trước khi lookup kế tiếp bắt đầu. Có thể dùng concurrency để che độ trễ I/O, nhưng cần **giới hạn số việc đang xử lý** và **ngăn producer nhanh làm nghẽn consumer chậm**.
+With sequential calls, each lookup must finish before the next starts. Concurrency can hide I/O latency, provided we **bound in-flight work** and **prevent a fast producer from overwhelming a slow consumer**.
 
-### 1.1. Ba khái niệm cần tách biệt
+### 1.1. Three Concepts to Keep Separate
 
-| Khái niệm | Nghĩa | Không đồng nghĩa với |
+| Concept | Meaning | Does Not Automatically Imply |
 | --- | --- | --- |
-| **Asynchronous** | Gửi công việc và nhận kết quả về sau, không nhất thiết chờ trực tiếp | Tự động có nhiều CPU cores |
-| **Non-blocking** | Luồng thực thi không phải ngồi chờ I/O theo lối blocking | Mọi đoạn code đều tự động non-blocking |
-| **Concurrent** | Nhiều việc có thể tiến hành xen kẽ hoặc đồng thời | Có thứ tự hoàn tất giống thứ tự nguồn |
+| **Asynchronous** | Submit work and receive results later without necessarily blocking to wait | Having multiple CPU cores |
+| **Non-blocking** | Execution thread does not sit idle waiting on blocking I/O | Every line of code is automatically non-blocking |
+| **Concurrent** | Multiple tasks make progress interleaved or simultaneously | Completion order matches source order |
 
-Một pipeline `flatMap` cho nhiều HTTP requests đồng thời vẫn có thể trả response theo thứ tự hoàn tất; muốn bảo toàn thứ tự đầu ra phải có chủ ý dùng `concatMap`, `flatMapSequential` hay một cơ chế reordering. Nếu gọi một API blocking trong callback trên event-loop mà không chuyển Scheduler phù hợp, việc sử dụng Reactor **không biến lời gọi đó thành non-blocking**.
+A `flatMap` pipeline issuing concurrent HTTP requests can emit responses in completion order; preserving input order requires intentional use of `concatMap`, `flatMapSequential`, or explicit reordering. Calling a blocking API inside an event-loop callback without switching to an appropriate Scheduler means using Reactor **does not make that call non-blocking**.
 
-### 1.2. Khi reactive hữu ích
+### 1.2. When Reactive Helps
 
-- Kết hợp nhiều nguồn bất đồng bộ: message broker adapter, HTTP/gRPC client, non-blocking database driver.
-- Giữ pipeline dưới dạng **dòng sự kiện**, không phải một vòng lặp callback lồng nhau khó đọc.
-- Truyền backpressure/demand khi các thành phần tuân thủ giao thức.
-- Giới hạn concurrency và buffering ở các ranh giới I/O.
-- Mô tả timeout, retry và cách chuyển lỗi sang một nhánh có quyết định.
-- Quản lý cancel/cleanup khi consumer dừng hoặc request bị hủy.
-- Xử lý theo từng phần tử thay vì bắt buộc materialize toàn bộ dữ liệu đầu vào.
+- Combining multiple asynchronous sources: message broker adapters, HTTP/gRPC clients, non-blocking database drivers.
+- Expressing the pipeline as an **event stream** rather than deeply nested callback loops.
+- Propagating backpressure/demand across protocol-compliant components.
+- Bounding concurrency and buffering at I/O boundaries.
+- Declaring timeouts, retries, and explicit error-routing branches.
+- Managing cancellation/cleanup when consumers stop or requests abort.
+- Processing item by item rather than materializing entire inputs upfront.
 
-### 1.3. Khi không cần reactive
+### 1.3. When Reactive Is Unnecessary
 
-Nếu chỉ xử lý một danh sách nhỏ đã có trong RAM bằng chuẩn hóa, `filter`, `groupingBy` và `Collectors`, Java Collections/Stream API thường đơn giản và dễ kiểm chứng hơn. Nếu tác vụ chủ yếu là CPU-bound, thêm một scheduler hoặc non-blocking API không mặc nhiên làm nhanh hơn; có thể tăng context switching và overhead.
+When processing a small in-RAM list via normalization, `filter`, `groupingBy`, and `Collectors`, Java Collections/Stream API is simpler and easier to verify. When workloads are mostly CPU-bound, adding schedulers or non-blocking wrappers does not automatically speed them up; it may add context switching and overhead.
 
-**Chọn công cụ theo đặc tính tải và yêu cầu phục hồi**, không dựa vào tên thư viện.
+**Choose tools by workload profile and recovery requirements**, not by library buzzwords.
 
-## 2. Reactive Streams: Publisher, Subscriber, Subscription và demand
+## 2. Reactive Streams: Publisher, Subscriber, Subscription, and Demand
 
-Reactor và `Flowable` của RxJava 3 hỗ trợ mô hình Reactive Streams. Trọng tâm là một giao thức mà subscriber có thể **yêu cầu số phần tử tối đa sẵn sàng nhận**.
+Reactor and RxJava 3's `Flowable` implement the Reactive Streams model. At its core is a protocol where a subscriber **requests up to the maximum number of items it is ready to receive**.
 
 ~~~mermaid
 sequenceDiagram
@@ -64,47 +64,47 @@ sequenceDiagram
     P->>S: onComplete()
 ~~~
 
-### Các vai trò
+### The Roles
 
-- **Publisher:** Nguồn phát 0 đến nhiều phần tử theo subscription, có thể kết thúc hoặc lỗi.
-- **Subscriber:** Nhận `onSubscribe`, `onNext`, `onError`, `onComplete`.
-- **Subscription:** Liên kết một subscriber với một publisher; cung cấp `request(n)` và `cancel()`.
-- **Demand:** Số phần tử downstream đã yêu cầu nhưng chưa nhận; không phải kích thước hàng đợi cố định của mọi hệ.
-- **Backpressure:** Cơ chế để consumer không bị buộc nhận phần tử nhanh hơn mức yêu cầu khi producer/operator tuân thủ semantics.
+- **Publisher:** Source emitting 0 to many elements per subscription, potentially completing or failing.
+- **Subscriber:** Receives `onSubscribe`, `onNext`, `onError`, `onComplete`.
+- **Subscription:** Binds one subscriber to one publisher; provides `request(n)` and `cancel()`.
+- **Demand:** Count of items requested by downstream not yet delivered; not a fixed queue size across every system.
+- **Backpressure:** Mechanism preventing a consumer from being forced to accept items faster than requested when producer/operators honor semantics.
 
-Một subscriber có thể gọi `request(1)` rồi tiếp tục yêu cầu sau khi xử lý phần tử trước. Nhiều toán tử Reactor tự quản lý request và có thể **prefetch** số phần tử nhất định để tăng throughput; đừng kết luận tất cả publishers luôn phát đúng một phần tử theo từng lời gọi ứng dụng.
+A subscriber can call `request(1)` and request again after processing the prior item. Many Reactor operators manage requests internally and **prefetch** batches of items to boost throughput; never conclude all publishers emit strictly one item per application callback.
 
-### 2.1. Giao thức tín hiệu
+### 2.1. Signal Protocol
 
-Đối với một subscription:
+For any single subscription:
 
 ~~~text
 onSubscribe
   -> onNext* -> onComplete
-  HOẶC
+  OR
   -> onNext* -> onError
-  HOẶC
+  OR
   -> cancel
 ~~~
 
-Các tín hiệu kết thúc `onError` và `onComplete` là terminal: không có phần tử mới hợp lệ sau đó trên cùng subscription. Một lỗi không được hiểu như “một event hỏng để bỏ qua rồi tiếp tục” nếu chưa có operator xử lý lỗi chủ đích.
+Terminal signals `onError` and `onComplete` end the stream: no valid items follow on that same subscription. An error is not treated as "a bad event to skip and continue" unless an intentional error-handling operator is applied.
 
-### 2.2. Backpressure không phải durability
+### 2.2. Backpressure Is Not Durability
 
-Một subscriber yêu cầu 2 phần tử rồi nhận E01 và E02 **không chứng minh** đã ghi E01/E02 bền vững vào database. `request(n)` chỉ điều tiết dòng tín hiệu; source offset commit, retry queue, outbox và sink transaction là các trách nhiệm khác.
+A subscriber requesting 2 items and receiving E01 and E02 **does not prove** E01/E02 were durably committed to a database. `request(n)` only regulates signal flow; source offset commits, retry queues, outboxes, and sink transactions are separate responsibilities.
 
-### 2.3. Nguồn có thể không kiểm soát tốc độ
+### 2.3. Sources May Not Respect Rate Limits
 
-Một event callback hay giao diện ngoài có thể đẩy dữ liệu không theo demand. Khi adapter phải buffer, drop hoặc error, cần chọn một chính sách rõ ràng và đo lost events. Đừng suy rằng mọi nguồn “đã là Flux” đều truyền backpressure được tới producer ngoài hệ thống.
+An external event callback or interface can push data without honoring demand. When an adapter must buffer, drop, or error, pick an explicit policy and track lost events. Never assume every source "wrapped as a Flux" propagates backpressure back to an external producer.
 
-## 3. Reactor: Flux và Mono
+## 3. Reactor: Flux and Mono
 
-Reactor Core đưa ra hai kiểu quen thuộc:
+Reactor Core exposes two familiar types:
 
-| Kiểu | Số phần tử có thể phát | Ví dụ |
+| Type | Emitted Item Count | Example |
 | --- | --- | --- |
-| `Mono<T>` | Tối đa một giá trị, hoặc hoàn thành rỗng/lỗi | Một HTTP response, một DB lookup, commit result |
-| `Flux<T>` | Không, một hoặc nhiều giá trị | Events từ một batch, nhiều records, dòng kết quả |
+| `Mono<T>` | At most one value, or empty/error completion | One HTTP response, one DB lookup, a commit result |
+| `Flux<T>` | Zero, one, or many values | Events from a batch, multiple records, a result stream |
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -115,7 +115,7 @@ Flux<Integer> numbers = Flux.just(1, 2, 3, 4, 5);
 Flux<Integer> doubledEven = numbers
     .filter(n -> n % 2 == 0)
     .map(n -> n * 2);
-// Khi subscribe, phát 4 và 8.
+// On subscribe, emits 4 and 8.
 
 Mono<String> one = Mono.just("ready");
 Mono<String> empty = Mono.empty();
@@ -124,9 +124,9 @@ Mono<String> failure = Mono.error(
 );
 ~~~
 
-### 3.1. Lazy composition và subscription
+### 3.1. Lazy Composition and Subscription
 
-Định nghĩa một pipeline thường chưa thực hiện business work. Với một cold publisher, công việc bắt đầu khi có subscription:
+Defining a pipeline usually performs no business work yet. With a cold publisher, execution starts upon subscription:
 
 ~~~java
 Mono<String> lookup = Mono.fromSupplier(() -> {
@@ -134,42 +134,42 @@ Mono<String> lookup = Mono.fromSupplier(() -> {
     return "SKU-A";
 });
 
-// Phần lớn công việc trong supplier chưa chạy.
+// Work inside supplier has not executed yet.
 lookup.subscribe(value -> System.out.println(value));
 ~~~
 
-Nếu subscribe hai lần vào cold publisher, supplier có thể chạy hai lần. Điều này **quan trọng với side effects**: tự đặt lệnh charge card hoặc insert DB trong source rồi subscribe hai lần có thể nhân tác động nếu không có idempotency.
+Subscribing twice to a cold publisher can execute the supplier twice. This **matters for side effects**: placing a card charge or DB insert inside a source and subscribing twice can duplicate effects without idempotency.
 
-### 3.2. Cách đọc chuỗi operator
+### 3.2. Reading Operator Chains
 
 ~~~text
 source Flux
-  -> map:    chuẩn hóa từng phần tử
-  -> filter: chọn bản ghi hợp lệ cho nhánh
-  -> flatMap: gọi I/O bất đồng bộ, có thể trả sai thứ tự nguồn
-  -> collect: tạo snapshot kết quả hữu hạn
-  -> subscribe: kích hoạt luồng và nhận terminal signal
+  -> map:     normalize each element
+  -> filter:  select valid records for branch
+  -> flatMap: perform async I/O, may return out of source order
+  -> collect: build bounded snapshot result
+  -> subscribe: activate stream and receive terminal signal
 ~~~
 
-`map` áp một hàm đồng bộ, trả giá trị thường. `flatMap` dùng khi mỗi phần tử cần chuyển thành một Publisher khác, ví dụ `Mono<Response>` từ HTTP client. `collectList()` biến một Flux hữu hạn thành Mono<List<T>>, nên sẽ **đệm toàn bộ phần tử** và không phù hợp nếu dòng không có điểm kết thúc tự nhiên.
+`map` applies a synchronous function returning a plain value. `flatMap` applies when each element maps to another Publisher, e.g., `Mono<Response>` from an HTTP client. `collectList()` turns a bounded `Flux` into `Mono<List<T>>`, so it **buffers all elements** and is unsuitable for unbounded streams.
 
-### 3.3. Reactor không phải một broker
+### 3.3. Reactor Is Not a Broker
 
-`Flux` mô tả cách nhận và biến đổi tín hiệu trong một subscription; nó không tự có durable log, partition ownership, event replay policy hoặc checkpoint. Khi nhận từ Kafka, RabbitMQ hay CDC, các thành phần adapter/driver và thiết kế ứng dụng xác định cách ACK, retry, backpressure qua ranh giới ngoài và phục hồi.
+`Flux` describes receiving and transforming signals within a subscription; it has no durable log, partition ownership, event replay policy, or checkpoints. When consuming from Kafka, RabbitMQ, or CDC, adapters/drivers and application design govern ACKs, retries, external backpressure, and recovery.
 
-## 4. RxJava 3: Flowable, Observable, Single, Maybe và Completable
+## 4. RxJava 3: Flowable, Observable, Single, Maybe, and Completable
 
-RxJava 3 cũng cung cấp một tập kiểu reactive phong phú:
+RxJava 3 likewise offers a rich set of reactive types:
 
-| RxJava 3 | Ý nghĩa | Điểm cần lưu ý |
+| RxJava 3 | Meaning | Key Notes |
 | --- | --- | --- |
-| `Flowable<T>` | Nhiều phần tử, hỗ trợ Reactive Streams backpressure | Tốt khi cần demand giữa producer/consumer |
-| `Observable<T>` | Nhiều phần tử, **không** có Reactive Streams backpressure | Cần chính sách buffering/loss khác nếu producer quá nhanh |
-| `Single<T>` | Đúng một giá trị hoặc lỗi | Phù hợp một response bắt buộc |
-| `Maybe<T>` | Không hoặc một giá trị, hoặc lỗi | Phù hợp lookup có thể không tìm thấy |
-| `Completable` | Chỉ tín hiệu hoàn tất hoặc lỗi | Phù hợp thao tác không trả payload |
+| `Flowable<T>` | Many elements, supports Reactive Streams backpressure | Best when demand between producer/consumer is required |
+| `Observable<T>` | Many elements, **no** Reactive Streams backpressure | Needs another buffering/loss policy if producer outpaces consumer |
+| `Single<T>` | Exactly one value or error | Fits a required response |
+| `Maybe<T>` | Zero or one value, or error | Fits a lookup that may return empty |
+| `Completable` | Completion or error signal only | Fits operations returning no payload |
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.reactivex.rxjava3.core.Flowable;
@@ -184,35 +184,35 @@ Flowable<Integer> selected = values
 Single<Long> count = selected.count();
 ~~~
 
-`Flowable` và `Observable` **không phải hai tên cho cùng semantics**. Với một nguồn phát quá nhanh, Observable không có `Subscription.request(n)` theo Reactive Streams; muốn giới hạn, cần thiết kế operators/schedulers và buffer/loss/error policy phù hợp. Chọn `Flowable` khi demand/backpressure là một phần của hợp đồng.
+`Flowable` and `Observable` **are not two names for identical semantics**. Against a fast producer, `Observable` has no Reactive Streams `Subscription.request(n)`; bounding load requires explicit operators/schedulers and buffer/loss/error policies. Choose `Flowable` whenever demand/backpressure is part of the contract.
 
-### 4.1. Reactor và RxJava khác nhau ở đâu?
+### 4.1. Where Do Reactor and RxJava Differ?
 
-| Khía cạnh | Reactor | RxJava 3 |
+| Aspect | Reactor | RxJava 3 |
 | --- | --- | --- |
-| Kiểu 0..N hỗ trợ backpressure | `Flux` | `Flowable` |
-| Kiểu 0..1 | `Mono` | `Maybe` (0..1) hoặc `Single` (chính xác 1) |
-| Kiểu 0..N không backpressure | Không phải kiểu chuyên dụng chính | `Observable` |
-| Chuyển thread xử lý phía nguồn | `subscribeOn` | `subscribeOn` |
-| Chuyển context thực thi phía downstream | `publishOn` | `observeOn` |
-| I/O blocking adapter | `boundedElastic` thường thích hợp | `Schedulers.io()` là một lựa chọn, cần giới hạn thêm theo tải |
-| Hủy | `Disposable.dispose()`/Subscription cancel | `Disposable.dispose()` hoặc Subscription cancel |
-| Hệ sinh thái | Tích hợp mạnh với các thành phần Reactor-based | Dùng rộng trong các ứng dụng RxJava và nhiều loại streams |
+| 0..N with backpressure | `Flux` | `Flowable` |
+| 0..1 | `Mono` | `Maybe` (0..1) or `Single` (exactly 1) |
+| 0..N without backpressure | No primary dedicated type | `Observable` |
+| Schedule upstream source thread | `subscribeOn` | `subscribeOn` |
+| Switch downstream execution context | `publishOn` | `observeOn` |
+| Blocking I/O adapter | `boundedElastic` usually fits | `Schedulers.io()` is an option; bound concurrency further by load |
+| Cancellation | `Disposable.dispose()` / Subscription cancel | `Disposable.dispose()` or Subscription cancel |
+| Ecosystem | Tight integration with Reactor-based components | Widely used in RxJava apps and diverse streams |
 
-Không nên chuyển tên operator giữa hai thư viện mà không kiểm tra **đúng overload, typing, backpressure và error semantics**.
+Never translate operator names across libraries without checking **exact overloads, typing, backpressure, and error semantics**.
 
-## 5. Cấu trúc operator: map, flatMap, concatMap, flatMapSequential
+## 5. Operator Structure: map, flatMap, concatMap, flatMapSequential
 
-Khi mỗi event tạo ra một tác vụ bất đồng bộ, chọn operator quyết định **concurrency**, **thứ tự** và **bộ nhớ đệm**.
+When each event triggers an async task, operator choice governs **concurrency**, **ordering**, and **buffer memory**.
 
-Giả sử E01, E02, E03 đi vào một API có thời gian đáp ứng 80, 10, 30 ms.
+Suppose E01, E02, and E03 hit an API taking 80, 10, and 30 ms respectively.
 
-| Reactor operator | Concurrent? | Order của kết quả | Tình huống điển hình |
+| Reactor Operator | Concurrent? | Output Order | Typical Use Case |
 | --- | --- | --- | --- |
-| `map(fn)` | Không tự tạo async inner publisher | Theo order tín hiệu upstream | Biến đổi đồng bộ nhanh |
-| `flatMap(fn)` | Có thể subscribe nhiều inner publishers | Theo thứ tự phát của inner (có thể khác input) | Gọi I/O độc lập, không cần giữ order |
-| `concatMap(fn)` | Xử lý inner publishers tuần tự theo source order | Giữ encounter order | Bước cần trình tự nghiêm ngặt |
-| `flatMapSequential(fn, concurrency)` | Có thể bắt đầu nhiều inner publishers cùng lúc | Phát kết quả theo input order, có thể buffer | I/O song song nhưng đầu ra cần đúng thứ tự |
+| `map(fn)` | No async inner publisher | Matches upstream signal order | Fast synchronous transform |
+| `flatMap(fn)` | Subscribes to multiple inner publishers | Inner emission order (may differ from input) | Independent I/O, order unimportant |
+| `concatMap(fn)` | Processes inner publishers sequentially in source order | Preserves encounter order | Steps needing strict ordering |
+| `flatMapSequential(fn, concurrency)` | Starts multiple inner publishers concurrently | Emits in input order, may buffer | Parallel I/O requiring ordered output |
 
 ~~~java
 Flux<String> input = Flux.just("E01", "E02", "E03");
@@ -230,23 +230,23 @@ Flux<String> oneAtATime = input.concatMap(
 );
 ~~~
 
-Ở đây `lookupAsync` là một hàm trong hệ thống thực, trả `Mono<String>`; đoạn này minh họa operator và **không phải một chương trình độc lập**. Ví dụ tự chứa ở phần sau sẽ có source và kết quả cụ thể.
+Here `lookupAsync` is a real-system function returning `Mono<String>`; this snippet illustrates operators and **is not a standalone program**. A self-contained example with sources and outputs appears later.
 
-### 5.1. Giữ thứ tự có chi phí
+### 5.1. Preserving Order Has a Cost
 
-Nếu E01 rất chậm nhưng E02/E03 xong sớm, `flatMapSequential` có thể cần **giữ kết quả sau E01 trong buffer** để không phát ra sai thứ tự. Tăng concurrency không vô hạn cải thiện thông lượng; latency, bộ nhớ và cancellation phải được đánh giá.
+If E01 is very slow while E02/E03 finish quickly, `flatMapSequential` must **buffer post-E01 results** to emit in order. Raising concurrency does not raise throughput indefinitely; evaluate latency, memory, and cancellation.
 
-`concatMap` giảm concurrency của inner publishers, thường dễ giữ trạng thái tuần tự nhưng throughput thấp nếu I/O chậm. `flatMap` có thể nhanh hơn cho tác vụ độc lập nhưng downstream không được suy rằng event mới nhất luôn xuất hiện cuối cùng.
+`concatMap` lowers inner concurrency, simplifying sequential state at the cost of throughput on slow I/O. `flatMap` runs faster for independent work, but downstream must never assume the latest event arrives last.
 
-### 5.2. Async completion order khác event time và offset
+### 5.2. Async Completion Order Differs from Event Time and Offsets
 
-Ngay cả khi `flatMapSequential` bảo toàn encounter order của một Flux, nó không chứng minh input được sắp theo eventTime. Nếu source offsets không phản ánh eventTime tăng, giữ nguyên offset order không giải quyết late events hoặc time windows.
+Even though `flatMapSequential` preserves encounter order within a Flux, it does not guarantee inputs are ordered by `eventTime`. If source offsets do not reflect monotonically increasing event times, preserving offset order does not solve late events or time windows.
 
-## 6. Scheduler, blocking I/O và giới hạn tài nguyên
+## 6. Schedulers, Blocking I/O, and Resource Bounds
 
-Asynchronous không có nghĩa tự tạo thread mới cho mọi phần tử. Reactor và RxJava sử dụng Scheduler để quyết định nơi đăng ký và nơi chạy những đoạn công việc nhất định.
+Asynchronous does not mean spawning a new thread per element. Reactor and RxJava use Schedulers to control where subscriptions occur and where specific stages execute.
 
-### 6.1. Reactor: subscribeOn và publishOn
+### 6.1. Reactor: subscribeOn and publishOn
 
 ~~~java
 Mono<String> blockingLookup = Mono
@@ -258,15 +258,15 @@ Flux<String> transformed = Flux.just("A", "B")
     .map(String::toUpperCase);
 ~~~
 
-Đây là code mẫu tích hợp; `legacyClient` là dependency của ứng dụng thực.
+This is integration sample code; `legacyClient` is an application dependency.
 
-- `subscribeOn` ảnh hưởng việc subscription và upstream source work được lập lịch; không đơn giản là “chuyển mọi operator sau nó”.
-- `publishOn` chuyển execution context của tín hiệu downstream từ điểm gọi nó; có thể có buffer/prefetch.
-- `Schedulers.boundedElastic()` thích hợp để cô lập **blocking calls** khỏi event-loop trong Reactor; không biến bản thân blocking I/O thành non-blocking.
-- `Schedulers.parallel()` phù hợp cho đoạn CPU-bound ngắn, không nên dùng để giữ một thao tác blocking dài.
-- Đặt giới hạn `flatMap(..., concurrency)` hoặc bulkhead để bảo vệ downstream service và tài nguyên.
+- `subscribeOn` schedules subscription and upstream source work; it does not simply "switch every operator after it".
+- `publishOn` switches downstream signal execution context from that call onward; it may involve buffering/prefetching.
+- `Schedulers.boundedElastic()` isolates **blocking calls** away from event-loop threads in Reactor; it does not turn blocking I/O into non-blocking I/O.
+- `Schedulers.parallel()` fits short CPU-bound tasks; never hold long blocking operations on it.
+- Enforce `flatMap(..., concurrency)` or bulkheads to protect downstream services and resources.
 
-### 6.2. RxJava: subscribeOn và observeOn
+### 6.2. RxJava: subscribeOn and observeOn
 
 ~~~java
 Single<Product> product = Single
@@ -279,28 +279,28 @@ Flowable<String> processed = Flowable
     .map(String::toLowerCase);
 ~~~
 
-Đoạn trên giả sử các biến `Product`/`blockingCatalog` được ứng dụng khai báo. `Schedulers.io()` trong RxJava dành cho I/O nhưng không thể thay một hạn mức kết nối; số request, thread, queue và phía sink vẫn phải được giới hạn theo ngân sách.
+This assumes `Product` and `blockingCatalog` exist in the app. `Schedulers.io()` in RxJava targets I/O yet cannot replace connection limits; requests, threads, queues, and sink writes must still respect capacity budgets.
 
-### 6.3. Không dùng block() trong event-loop/server handler
+### 6.3. Never Call block() Inside an Event-Loop/Server Handler
 
 ~~~java
-// Anti-pattern nếu gọi trong reactive request handler:
+// Anti-pattern inside a reactive request handler:
 String result = httpClientCallMono.block();
 ~~~
 
-Một lời gọi `block()` có thể khóa thread đang phục vụ nhiều requests. Trong ứng dụng reactive, thường **trả Mono/Flux** cho framework để nó tiếp tục điều phối bất đồng bộ. `block()` chỉ hợp lý ở ranh giới **CLI/test/batch đồng bộ có kiểm soát**, với timeout và hiểu rõ thread đang dùng.
+Calling `block()` can stall a thread serving many requests. In reactive apps, normally **return the `Mono`/`Flux`** to the framework for async orchestration. `block()` belongs only at **controlled CLI/test/synchronous batch boundaries**, with timeouts and clear thread awareness.
 
-### 6.4. Scheduler không giải quyết backpressure hộ backend
+### 6.4. Schedulers Do Not Enforce Backend Backpressure
 
-Nếu API chỉ cho phép 20 requests đồng thời, nhưng `flatMap` tạo 10.000 tác vụ, việc có Scheduler không sửa chính sách tải. Cần giới hạn concurrency, connection pool, retry budget, timeout và queue; khi downstream overload phải **giảm yêu cầu hoặc chuyển sang xử lý lại bền vững**, không âm thầm drop payment.
+If an API handles only 20 concurrent requests while `flatMap` spawns 10,000 tasks, adding a Scheduler does not fix load policy. Bound concurrency, connection pools, retry budgets, timeouts, and queues; when downstream overloads, **throttle demand or hand off durably** rather than silently dropping payments.
 
-## 7. Cold, hot, share và replay: Mỗi subscription thực sự làm gì?
+## 7. Cold, Hot, Share, and Replay: What Does Each Subscription Actually Do?
 
-Một quyết định quan trọng của reactive pipeline là nguồn có **phát lại công việc khi subscribe mới** hay không.
+A key design choice in reactive pipelines is whether a source **replays work for each new subscriber**.
 
-### 7.1. Cold source
+### 7.1. Cold Sources
 
-Với `Flux.fromIterable(list)` hoặc `Mono.fromCallable(...)` chưa được chia sẻ, mỗi subscription thường bắt đầu quá trình từ đầu.
+With an unshared `Flux.fromIterable(list)` or `Mono.fromCallable(...)`, each subscription typically restarts from the beginning.
 
 ~~~java
 Flux<Integer> source = Flux.defer(() -> {
@@ -310,14 +310,14 @@ Flux<Integer> source = Flux.defer(() -> {
 
 source.subscribe(System.out::println);
 source.subscribe(System.out::println);
-// Hai subscriptions, mỗi lần nhận 1, 2, 3.
+// Two subscriptions, each receives 1, 2, 3.
 ~~~
 
-Nếu source chứa thao tác ghi payment hoặc một network request có side effect, subscribe hai lần có thể thực hiện lại. **Subscription không là idempotency key**.
+If the source executes a payment write or a network request with side effects, subscribing twice can repeat it. **A subscription is not an idempotency key**.
 
-### 7.2. Hot source
+### 7.2. Hot Sources
 
-Nguồn nóng có thể phát dữ liệu bất kể một subscriber cụ thể đã tham gia từ lúc nào. Subscriber đến muộn có thể không nhận những tín hiệu trước đó, tùy nguồn và replay/buffer policy.
+A hot source can emit regardless of when a specific subscriber joins. Late subscribers may miss prior signals depending on source replay/buffer policy.
 
 ~~~text
 Hot source: E01 -- E02 -- E03 -- E04 -- E05
@@ -326,18 +326,18 @@ Hot source: E01 -- E02 -- E03 -- E04 -- E05
 Possible view:            E03 -- E04 -- E05
 ~~~
 
-Không suy rằng `Flux` tự có khả năng đọc lại toàn bộ lịch sử. Broker có durable log/offset khác với một hot publisher chỉ lưu trạng thái trong RAM.
+Never assume `Flux` automatically retains full history. A broker with durable logs/offsets differs fundamentally from an in-RAM hot publisher.
 
-### 7.3. share, cache và replay
+### 7.3. share, cache, and replay
 
-- `share()` trong Reactor có thể dùng chung một upstream subscription cho nhiều subscribers đồng thời; không phải durable replay.
-- `cache()` có thể lưu/replay tín hiệu tùy cấu hình; phải xét **memory, TTL, terminal signals** và kích thước cache.
-- `Sinks` trong Reactor có nhiều biến thể theo khả năng buffer/replay/multicast; cần chọn đúng overload policy.
-- Các kiểu publish/refCount/replay trong RxJava cũng có semantics về kết nối và phát lại cho subscribers.
+- `share()` in Reactor shares one upstream subscription among concurrent subscribers; it is not durable replay.
+- `cache()` retains/replays signals per configuration; evaluate **memory, TTL, terminal signals**, and cache size.
+- `Sinks` in Reactor offer multicast/replay/unicast variants; pick explicit overflow policies.
+- RxJava's `publish`/`refCount`/`replay` also define connection and replay semantics for subscribers.
 
-**Không dùng cache vô hạn làm lời hứa “không mất dữ liệu”.** Với dữ liệu nghiệp vụ, cần nguồn lưu bền vững, replay policy và idempotent sink.
+**Never treat an unbounded cache as a "zero data loss" promise.** Business data requires durable storage, replay policies, and idempotent sinks.
 
-### 7.4. Hai subscribe không tạo fan-out nguyên tử
+### 7.4. Two Subscribes Do Not Create Atomic Fan-Out
 
 ~~~java
 Flux<Payment> source = loadPayments();
@@ -346,15 +346,15 @@ source.subscribe(this::writeLedger);
 source.subscribe(this::updateDashboard);
 ~~~
 
-Đây là code minh họa giả sử `Payment` và hai callbacks tồn tại. Với cold source, hai subscriptions có thể tải/đọc lại input độc lập. Với shared source, hai sinks vẫn có thể thành công/thất bại khác nhau.
+This illustrative snippet assumes `Payment` and both callbacks exist. On a cold source, two subscriptions can re-read/re-load inputs independently. Even on a shared source, two sinks can succeed or fail independently.
 
-Cần fan-out contract, retry/outbox/transaction hoặc release manifest nếu báo cáo nhiều đầu ra phải nhất quán. Hai `subscribe` không tự cung cấp atomic multi-sink publication.
+Use a fan-out contract, retry/outbox/transactions, or release manifests when multiple outputs must stay consistent. Two `subscribe` calls do not provide atomic multi-sink publication.
 
-## 8. Backpressure, prefetch và chính sách quá tải
+## 8. Backpressure, Prefetch, and Overload Policies
 
-Backpressure điều tiết demand giữa các thành phần tuân thủ giao thức, nhưng phải hiểu **ranh giới nơi nó còn hiệu lực**.
+Backpressure coordinates demand across protocol-compliant stages, yet you must know **the boundaries where it holds**.
 
-### 8.1. Request(n) trong subscriber
+### 8.1. Request(n) in a Subscriber
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -375,63 +375,63 @@ Flux.range(1, 5).subscribe(new BaseSubscriber<Integer>() {
 });
 ~~~
 
-Đoạn code yêu cầu một phần tử, xử lý callback, rồi yêu cầu tiếp. Nhưng in log không phải durable business commit; `request(1)` điều tiết tín hiệu trong reactive chain, không ACK giao dịch ngoài.
+This code requests one element, processes the callback, and requests the next. Printing a log is not a durable business commit; `request(1)` regulates reactive chain signals, not external transaction ACKs.
 
-### 8.2. Prefetch và buffering
+### 8.2. Prefetch and Buffering
 
-Một số operators (như `publishOn` và flattening operators) dùng **prefetch** và buffer để tăng throughput:
+Some operators (such as `publishOn` and flattening operators) use **prefetch** and buffers to boost throughput:
 
-- Downstream yêu cầu một phần tử không có nghĩa upstream chỉ đã fetch đúng một network message.
-- Buffer có thể chứa events chưa được ghi sink bền vững.
-- Hủy subscription không tự hoàn tác/ACK một message ở broker.
-- Khi cấu hình concurrency cần ước lượng cả payload size, prefetch, memory và connection pool.
+- Downstream requesting one item does not mean upstream fetched only one network message.
+- Buffers can hold events not yet durably written to a sink.
+- Cancelling a subscription does not automatically nack/ack a broker message.
+- When sizing concurrency, factor in payload size, prefetch, memory, and connection pools.
 
-### 8.3. Overflow policy phải có hợp đồng nghiệp vụ
+### 8.3. Overflow Policies Need a Business Contract
 
-| Chính sách | Điều xảy ra | Dùng khi |
+| Policy | What Happens | When to Use |
 | --- | --- | --- |
-| Cooperative demand | Producer theo khả năng của downstream | Nguồn/adapter thực sự truyền backpressure |
-| Buffer hữu hạn | Giữ bursts trong giới hạn RAM | Có giới hạn/overflow decision |
-| Drop | Bỏ một số signals | Chỉ data được phép mất, không phải payments chính |
-| Latest | Giữ state mới nhất, có thể bỏ bản giữa | UI update không cần mọi lịch sử |
-| Error | Phát failure khi quá tải | Có recovery/replay rõ |
-| Durable queue/handoff | Ghi việc chưa xử lý vào nơi bền vững | Dữ liệu có nghĩa vụ xử lý lại |
+| Cooperative demand | Producer matches downstream pace | Source/adapter genuinely propagates backpressure |
+| Bounded buffer | Absorbs bursts within RAM limits | Explicit cap and overflow decision exist |
+| Drop | Discards excess signals | Only droppable telemetry, never core payments |
+| Latest | Keeps latest state, drops intermediates | UI updates not needing every intermediate frame |
+| Error | Emits failure on overload | Explicit recovery/replay exists |
+| Durable queue/handoff | Persists backlog durably | Data carries mandatory reprocessing obligation |
 
-Không dùng `onBackpressureDrop` để bỏ payment events rồi vẫn khẳng định tổng tiền chính xác. Nếu policy cho phép lost updates (ví dụ refresh UI), mô tả rõ best-effort coverage.
+Never use `onBackpressureDrop` to discard payment events while still claiming accurate revenue totals. Where lost updates are allowed (e.g., UI refresh), document best-effort coverage clearly.
 
-### 8.4. Giới hạn concurrency phải xét độ trễ
+### 8.4. Concurrency Limits Must Account for Latency
 
-Một ước lượng thực dụng từ Little's Law:
+A practical estimate from Little's Law:
 
 \[
 L \approx \lambda W,
 \]
 
-với L là số requests đang trong hệ, \(\lambda\) throughput và W độ trễ trung bình. Nếu downstream trung bình 200 ms/request và mục tiêu 100 requests/s, concurrency trung bình khoảng 20 trong điều kiện lý tưởng. Cần thêm headroom theo p95/p99 và giới hạn upstream/sink; đây không phải “cấu hình mặc định 20”.
+where L is in-flight requests, \(\lambda\) is throughput, and W is average latency. If downstream averages 200 ms/request and the target is 100 requests/s, average concurrency is ~20 under ideal conditions. Add headroom for p95/p99 latency plus upstream/sink limits; this is not a "hardcoded 20 default".
 
-Nếu upstream đẩy 10.000 events/s còn sink chỉ làm được 500/s, buffer hữu hạn rồi cũng đầy; phải điều tiết intake, dùng durable handoff hoặc thay sức chứa. Scheduler không tạo ra capacity vô hạn.
+If upstream pushes 10,000 events/s while the sink handles 500/s, any bounded buffer will fill; throttle intake, use a durable handoff, or scale capacity. A Scheduler cannot create infinite capacity.
 
-### 8.5. Cancel khác hoàn tất tác động bên ngoài
+### 8.5. Cancellation Differs from Undoing External Effects
 
-`cancel()` hoặc `dispose()` báo không cần nhận thêm tín hiệu, nhưng một network request đã gửi có thể vẫn đang xử lý và external side effect có thể đã commit. Không coi canceled `Mono` nghĩa payment chắc chắn chưa được ghi. Dùng idempotency key và reconciliation theo trạng thái authoritative.
+`cancel()` or `dispose()` signals no more items are wanted, yet an in-flight network request may still complete and commit an external side effect. Never equate a cancelled `Mono` with "payment definitely did not commit". Use idempotency keys and reconciliation against authoritative state.
 
-## 9. Lỗi, timeout, retry và side effects
+## 9. Errors, Timeouts, Retries, and Side Effects
 
-Trong reactive flow, `onError` là tín hiệu **kết thúc subscription**, không phải một input row thông thường. Cần chọn rõ lỗi nào retry, lỗi nào quarantined và lỗi nào làm fail cả scope.
+In reactive flows, `onError` **terminates the subscription**, unlike an ordinary input row. Specify which errors retry, which quarantine, and which fail the whole scope.
 
-### 9.1. Phân loại lỗi
+### 9.1. Error Classification
 
-| Tình huống | Loại | Hướng xử lý |
+| Situation | Category | Handling Direction |
 | --- | --- | --- |
-| HTTP 503/timeout thoáng qua | Transient | Retry có giới hạn, backoff/jitter |
-| DB connection reset | Transient | Retry với idempotency |
-| Invalid payment schema | Data invalid | Reject/quarantine với eventId/reason |
-| Cùng eventId, amount khác | Identity conflict | Fail hoặc source correction policy |
-| Currency không thuộc report USD | Business routing | Route/filter có lý do |
-| Worker mất quyền partition | Coordination | Rebalance/fence stale writer |
-| Sink commit nhưng mất ACK | Unknown outcome | Reconcile hoặc idempotent retry |
+| HTTP 503 / transient timeout | Transient | Bounded retry with backoff/jitter |
+| DB connection reset | Transient | Retry with idempotency |
+| Invalid payment schema | Data invalid | Reject/quarantine with eventId/reason |
+| Same eventId, different amount | Identity conflict | Fail or apply source correction policy |
+| Currency outside USD report | Business routing | Route/filter with explicit reason |
+| Worker loses partition lease | Coordination | Rebalance / fence stale writer |
+| Sink commits but ACK lost | Unknown outcome | Reconcile or idempotent retry |
 
-### 9.2. onErrorResume là fallback có điều kiện
+### 9.2. onErrorResume Is a Conditional Fallback
 
 ~~~java
 Mono<Product> lookup = catalogClient.getProduct("SKU-A")
@@ -440,9 +440,9 @@ Mono<Product> lookup = catalogClient.getProduct("SKU-A")
         error -> fallbackCatalog.lookup("SKU-A"));
 ~~~
 
-`Product`, `catalogClient` và exception là dependencies của hệ thực, không phải toàn bộ ứng dụng mẫu. Dùng cache stale có thể phù hợp nếu hợp đồng cho phép và ghi referenceVersion. Không viết `onErrorResume(error -> Mono.empty())` chung cho mọi lỗi rồi âm thầm mất payment data.
+`Product`, `catalogClient`, and exceptions are real-system dependencies, not a complete sample app. Using a stale cache may fit if allowed by contract and tagged with `referenceVersion`. Never write a blanket `onErrorResume(error -> Mono.empty())` that silently swallows payment data.
 
-### 9.3. Retry cần budget và phân loại
+### 9.3. Retries Need Budgets and Classification
 
 ~~~java
 Mono<Product> lookup = catalogClient.getProduct("SKU-A")
@@ -453,33 +453,33 @@ Mono<Product> lookup = catalogClient.getProduct("SKU-A")
     );
 ~~~
 
-Trong Reactor, `Retry.backoff(2, ...)` cho tối đa **hai lần retry** sau lần subscribe ban đầu. Đừng retry data conflicts mà không thay source, vì sẽ lặp vô ích; retry network/DB phải có timeout, budget và overload protection.
+In Reactor, `Retry.backoff(2, ...)` allows at most **two retries** after the initial attempt. Never retry data conflicts without changing the source, as it loops futilely; network/DB retries need timeouts, budgets, and overload protection.
 
-### 9.4. Vị trí retry quyết định phạm vi phát lại
+### 9.4. Retry Placement Determines Replay Scope
 
 ~~~text
 source -> parse -> lookup -> sink -> retry (outer subscription)
 ~~~
 
-Nếu retry ngoài toàn bộ chain, nó có thể **resubscribe từ source** và xử lý lại mọi phần tử trước lỗi. Nếu retry chỉ nằm trong từng `Mono` lookup, nó chủ yếu phát lại phép lookup đó. Cần xác định nội dung nào đã ghi bền vững và có idempotent effects trước khi bố trí retry.
+Placing retry around the entire chain can **resubscribe from the source** and reprocess every item before the failure. Placing retry inside a single `Mono` lookup replays mainly that lookup. Know what already persisted durably and verify idempotent effects before placing retries.
 
-### 9.5. Timeout không chứng minh server chưa commit
+### 9.5. Timeouts Do Not Prove Server Rollback
 
-Một HTTP request có thể đã được server xử lý nhưng response bị mất. Gửi lại có nguy cơ nhân tác động. Với thanh toán, dùng operationId, idempotent API, authoritative status query và reconciliation; không thay thế bằng `retryWhen` đơn độc.
+An HTTP request may have committed on the server while the response was lost. Retrying risks doubling effects. For payments, rely on `operationId`, idempotent APIs, authoritative status queries, and reconciliation — never `retryWhen` alone.
 
-### 9.6. Quan sát terminal/cancel
+### 9.6. Observing Terminal/Cancel Signals
 
-`doOnError`, `doOnComplete` và `doFinally` hữu ích cho monitoring. `doFinally` nhận loại kết thúc như complete/error/cancel. Chỉ dùng hooks để quan sát hoặc cleanup không tạo business effect; mọi retry/subscription có thể kích hoạt hooks tương ứng.
+`doOnError`, `doOnComplete`, and `doFinally` help with monitoring. `doFinally` receives the termination type (complete/error/cancel). Use hooks strictly for observation or non-business cleanup; remember retries/resubscriptions re-trigger hooks.
 
-Tránh metric labels có eventId, customer data hoặc raw payload cardinality cao. Chọn reasonCode/outcome/source làm nhãn có giới hạn.
+Avoid high-cardinality metric labels like `eventId`, customer IDs, or raw payloads. Use bounded labels like `reasonCode`, `outcome`, and `source`.
 
-## 10. Fixture: Cùng một lô có replay, lọc và phép gọi bất đồng bộ
+## 10. Fixture: Same Batch with Replays, Filtering, and Async Calls
 
-Ta cần tính tổng các payment **PAID và LIVE**, theo (ngày, sản phẩm, USD). Snapshot đầu vào `S42` chứa **11 raw messages**, gồm **9 sự kiện logic** và **2 replay giống hệt**. Các bản replay có thể đến muộn hoặc xuất hiện ở những vị trí khác nhau. Ví dụ không có correction nghiệp vụ, vì vậy **cùng eventId nhưng payload khác là conflict**.
+We want to sum **PAID and LIVE** payments grouped by `(day, product, USD)`. Input snapshot `S42` contains **11 raw messages**, consisting of **9 logical events** and **2 exact replays**. Replays can arrive late or in different positions. No business corrections exist here, so **same eventId with different payload is a conflict**.
 
-### 10.1. Dữ liệu đầu vào
+### 10.1. Input Data
 
-| Raw row | eventId | Product | Status | Channel | Amount USD | Phân loại |
+| Raw Row | eventId | Product | Status | Channel | Amount USD | Classification |
 | ---: | --- | --- | --- | --- | ---: | --- |
 | 1 | E01 | A | PAID | LIVE | 100.00 | Unique, accepted |
 | 2 | E02 | A | PAID | LIVE | 40.00 | Unique, accepted |
@@ -490,21 +490,21 @@ Ta cần tính tổng các payment **PAID và LIVE**, theo (ngày, sản phẩm,
 | 7 | E07 | A | PAID | TEST | 60.00 | Unique, filtered |
 | 8 | E08 | B | PAID | LIVE | 15.00 | Unique, accepted |
 | 9 | E09 | C | PAID | LIVE | 5.00 | Unique, accepted |
-| 10 | E03 | B | PAID | LIVE | 50.00 | Replay E03 |
-| 11 | E05 | B | PAID | LIVE | 30.00 | Replay E05 |
+| 10 | E03 | B | PAID | LIVE | 50.00 | Replay of E03 |
+| 11 | E05 | B | PAID | LIVE | 30.00 | Replay of E05 |
 
-Raw count khác logical event count; không dùng `productId` để dedup payment vì nhiều payment cùng sản phẩm là hợp lệ.
+Raw count differs from logical event count; never use `productId` to deduplicate payments because multiple payments for the same product are valid.
 
-### 10.2. Dự kiến kết quả
+### 10.2. Expected Result
 
-| Nhóm ngày, sản phẩm, USD | Accepted count | Sum USD |
+| Group Day, Product, USD | Accepted Count | Sum USD |
 | --- | ---: | ---: |
 | 2026-11-28 / A | 2 | 140.00 |
 | 2026-11-28 / B | 3 | 95.00 |
 | 2026-11-28 / C | 2 | 25.00 |
-| **Tổng** | **7** | **260.00** |
+| **Total** | **7** | **260.00** |
 
-Bất biến:
+Invariants:
 
 \[
 N_{\mathrm{raw}}=11,\quad N_{\mathrm{unique}}=9,\quad
@@ -526,9 +526,9 @@ T_C=20+5=25.
 T_A+T_B+T_C=260.00\ \mathrm{USD}.
 \]
 
-Chỉ kết quả đúng **260,00 USD** mới được dùng làm báo cáo. Một lần tính lặp lại trên cùng snapshot không tạo 260 USD doanh thu mới.
+Only the exact **260.00 USD** result may be reported. Recomputing the same snapshot does not create 260 USD of new revenue.
 
-### 10.3. Mục tiêu của pipeline Reactor
+### 10.3. Goal of the Reactor Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -540,13 +540,13 @@ flowchart LR
     F --> G["Validate then publish by revision"]
 ~~~
 
-Trong ví dụ, `Mono.delay` mô phỏng hoàn thành bất đồng bộ; nó **không phải một HTTP client thực**. `flatMapSequential` chạy tối đa ba nhánh async đang hoạt động đồng thời và phát kết quả theo thứ tự nguồn đã chuẩn hóa; aggregation nhận serialized signals và chỉ dùng một state tạm.
+In the example, `Mono.delay` simulates async completion; it **is not a real HTTP client**. `flatMapSequential` runs at most three concurrent async inner branches while emitting in normalized source order; aggregation receives serialized signals into a single temporary state.
 
-**Tradeoff minh bạch:** Để phát hiện replay trên toàn snapshot, ví dụ dùng Map các eventIds nên giữ toàn bộ unique events trong RAM trước khi async transform. Đây là cách minh họa an toàn trên dữ liệu hữu hạn, **không phải thiết kế state tối ưu cho stream vô hạn**.
+**Explicit trade-off:** To detect replays across the whole snapshot, the example holds all unique events in a Map in RAM prior to async transformation. This safely illustrates bounded data, **not an optimal state design for unbounded streams**.
 
-## 11. Java 17 + Reactor Core: Pipeline có async, giới hạn concurrency và đối soát
+## 11. Java 17 + Reactor Core: Pipeline with Async, Bounded Concurrency, and Reconciliation
 
-Lưu mã dưới đây thành `ReactorAsyncProcessingDemo.java`. Dự án cần dependency `io.projectreactor:reactor-core` do build/BOM quản lý phiên bản tương thích. Phương thức `analyze` trả `Mono<Report>`, không tự subscribe hoặc block; `main` chỉ gọi `block(timeout)` ở ranh giới CLI để trình diễn kết quả. Không dùng thư viện ngoài Reactor Core và JDK 17.
+Save the code below as `ReactorAsyncProcessingDemo.java`. The project needs `io.projectreactor:reactor-core` managed by build/BOM for compatible versions. `analyze` returns `Mono<Report>` without subscribing or blocking; `main` calls `block(timeout)` solely at the CLI boundary to display results. Uses only Reactor Core and JDK 17.
 
 ~~~java
 import java.math.BigDecimal;
@@ -614,7 +614,7 @@ public class ReactorAsyncProcessingDemo {
         }
     }
 
-    // Snapshot state được tạo mới theo subscription.
+    // Snapshot state is created fresh per subscription.
     static final class Snapshot {
         private long raw;
         private final Map<String, Payment> unique =
@@ -635,7 +635,7 @@ public class ReactorAsyncProcessingDemo {
         }
     }
 
-    // Chỉ nhận events đã unique và được chọn.
+    // Receives only unique and accepted events.
     static final class Aggregate {
         private long accepted;
         private final SortedMap<GroupKey, Stats> groups =
@@ -733,21 +733,21 @@ public class ReactorAsyncProcessingDemo {
 
     static Mono<Report> analyze(List<Payment> source) {
         return Flux.fromIterable(source)
-            // 1. Ghi nhận full input scope, phát hiện
-            // replay và conflict trước khi aggregate.
+            // 1. Capture full input scope, detect
+            // replays and conflicts before aggregating.
             .collect(
                 Snapshot::new,
                 Snapshot::accept
             )
 
-            // 2. Chuyển sang Flux các events unique.
+            // 2. Emit Flux of unique events.
             .flatMap(snapshot ->
                 Flux.fromIterable(snapshot.unique.values())
                     .filter(Payment::accepted)
 
-                    // 3. Mô phỏng async I/O không blocking.
-                    // Tối đa 3 inner Monos đồng thời.
-                    // Phát downstream theo encounter order.
+                    // 3. Simulate non-blocking async I/O.
+                    // At most 3 concurrent inner Monos.
+                    // Emit downstream in encounter order.
                     .flatMapSequential(
                         event -> Mono
                             .delay(Duration.ofMillis(5))
@@ -755,14 +755,14 @@ public class ReactorAsyncProcessingDemo {
                         3
                     )
 
-                    // 4. Dòng được serialize qua
-                    // một subscriber/aggregate state.
+                    // 4. Serialized through one
+                    // subscriber/aggregate state.
                     .collect(
                         Aggregate::new,
                         Aggregate::accept
                     )
 
-                    // 5. Trả report bất biến.
+                    // 5. Return immutable report.
                     .map(aggregate -> aggregate.finish(
                         snapshot.raw,
                         snapshot.unique.size()
@@ -806,15 +806,15 @@ public class ReactorAsyncProcessingDemo {
     public static void main(String[] args) {
         List<Payment> source = fixture();
 
-        // Chỉ block ở CLI/test boundary;
-        // trong reactive service trả Mono<Report>.
+        // Block only at CLI/test boundary;
+        // reactive services return Mono<Report>.
         Report result = Objects.requireNonNull(
             analyze(source).block(Duration.ofSeconds(10))
         );
         verify(result);
 
-        // Một subscription khác trên cùng List bất biến
-        // cho report tương đương, không có effect ở sink.
+        // Another subscription on the same immutable List
+        // yields an identical report with no sink effects.
         Report rerun = Objects.requireNonNull(
             analyze(source).block(Duration.ofSeconds(10))
         );
@@ -883,7 +883,7 @@ public class ReactorAsyncProcessingDemo {
 }
 ~~~
 
-### 11.1. Kết quả dự kiến
+### 11.1. Expected Output
 
 ~~~text
 raw=11 unique=9 replay=2
@@ -898,42 +898,42 @@ conflictRejected=true
 immutableReport=true
 ~~~
 
-### 11.2. Giải thích luồng thực thi
+### 11.2. Execution Flow Explained
 
-1. `Flux.fromIterable(source)` tạo publisher từ một List bất biến, không phải một broker.
-2. `collect(Snapshot::new, Snapshot::accept)` có **state mới theo subscription**, đếm mọi raw message, strict dedup theo eventId.
-3. `flatMap` phía ngoài biến `Mono<Snapshot>` thành `Mono<Report>` thông qua một `Flux` và `collect`; không phải tự subscribe thủ công.
-4. `filter(Payment::accepted)` chỉ giữ PAID/LIVE trên unique events.
-5. `flatMapSequential(..., 3)` khởi động tối đa ba simulated async tasks đồng thời nhưng trả events theo encounter order.
-6. `collect(Aggregate::new, Aggregate::accept)` tính sum/count khi downstream nhận serialized `onNext`.
-7. `map(...finish...)` tạo immutable Report có per-group metrics và raw/unique/replay/filtered.
-8. `block(timeout)` chỉ ở CLI; server reactive nên trả `Mono<Report>` cho framework.
+1. `Flux.fromIterable(source)` creates a publisher from an immutable List, not a broker.
+2. `collect(Snapshot::new, Snapshot::accept)` allocates **fresh state per subscription**, counting all raw messages and enforcing strict dedup by `eventId`.
+3. Outer `flatMap` turns `Mono<Snapshot>` into `Mono<Report>` via a `Flux` and `collect`; no manual inner subscribe.
+4. `filter(Payment::accepted)` keeps only PAID/LIVE among unique events.
+5. `flatMapSequential(..., 3)` starts up to three concurrent simulated async tasks while emitting in encounter order.
+6. `collect(Aggregate::new, Aggregate::accept)` computes sum/count as downstream receives serialized `onNext` signals.
+7. `map(...finish...)` returns an immutable `Report` carrying per-group metrics and raw/unique/replay/filtered counts.
+8. `block(timeout)` lives only in CLI `main`; reactive servers return `Mono<Report>` to the framework.
 
-### 11.3. Vì sao ví dụ không dùng distinct(eventId)?
+### 11.3. Why Doesn't the Example Use distinct(eventId)?
 
 ~~~java
-// Ngắn nhưng không kiểm tra conflict cùng eventId:
+// Short, yet skips conflict checking for same eventId:
 Flux<Payment> maybeWrong = Flux.fromIterable(source)
     .distinct(Payment::eventId);
 ~~~
 
-`distinct` có thể giữ một bản đầu và bỏ những bản cùng khóa phía sau mà **không kiểm tra canonical payload**. Với payments, cùng E03 nhưng amount 50/51 là xung đột cần phát hiện. Bên cạnh đó, distinct theo eventId có thể giữ state tăng cùng số IDs nếu nguồn không hữu hạn; không dùng mặc định cho event streams vô hạn.
+`distinct` keeps the first item and silently drops later items with the same key **without validating canonical payload**. For payments, seeing E03 with 50 vs. 51 is a conflict that must be caught. Additionally, `distinct` by `eventId` retains unbounded state proportional to key count on infinite streams; never use it blindly on unbounded event streams.
 
-### 11.4. Mã không khẳng định đúng một lần ở external sink
+### 11.4. The Code Does Not Claim Exactly-Once at External Sinks
 
-Mỗi lần subscribe lại `analyze` trên cùng List đều trả 260.00, nhưng nếu downstream làm `UPDATE report_total = report_total + 260` mỗi lần subscribe, tổng sẽ bị nhân. Công bố report cần output key/revision và idempotent replace/transaction, **không append một snapshot như thanh toán mới**.
+Every re-subscription to `analyze` on the same List returns 260.00, yet if downstream runs `UPDATE report_total = report_total + 260` on every subscription, the total multiplies. Publishing reports requires output keys/revisions and idempotent replace/transactions, **never appending a snapshot as a new payment**.
 
-### 11.5. Rủi ro bộ nhớ và ngữ nghĩa latency
+### 11.5. Memory Risks and Latency Semantics
 
-`collect(Snapshot::new, ...)` giữ mọi unique events trước khi chạy async processing, và `collect(Aggregate...)` chỉ hoàn tất khi chuỗi hữu hạn kết thúc. Với input streaming không giới hạn, `analyze` có thể không hoàn tất và Map unique tăng vô hạn. Production nên dùng keyed dedup state theo replay horizon, window/partition boundaries, streaming sinks và checkpoints thay vì giữ toàn bộ lịch sử trên heap.
+`collect(Snapshot::new, ...)` holds all unique events before running async steps, and `collect(Aggregate...)` finishes only when the finite stream ends. On unbounded streaming inputs, `analyze` never completes and the unique Map grows without bound. Production systems use keyed dedup state bounded by replay horizons, window/partition boundaries, streaming sinks, and checkpoints instead of holding full history on heap.
 
-## 12. RxJava 3: Thiết kế tương đương và những điểm cần chọn rõ
+## 12. RxJava 3: Equivalent Design and Key Choices
 
-Nếu dự án đang dùng RxJava, không cần chuyển toàn bộ sang Reactor chỉ vì cùng một vấn đề xử lý bất đồng bộ. Quan trọng là chọn **kiểu stream đúng demand** và kết hợp operators với contract nhất quán.
+If a project already uses RxJava, there is no need to rewrite everything to Reactor for the same async problem. What matters is picking the **right demand-aware stream type** and combining operators with consistent contracts.
 
-### 12.1. Flowable với công việc async trả Single
+### 12.1. Flowable with Async Work Returning Single
 
-Ví dụ tự chứa sau chỉ dùng RxJava 3 và JDK. Nó mô phỏng một lần lookup bất đồng bộ bằng timer, giữ thứ tự nhờ `concatMapSingle`, không gọi API blocking:
+The self-contained example below uses only RxJava 3 and JDK. It simulates an async lookup via a timer, preserving order with `concatMapSingle` and avoiding blocking APIs:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -960,18 +960,18 @@ public class RxJavaFlowableDemo {
 }
 ~~~
 
-`TestSubscriber` là công cụ test trong RxJava để quan sát kết quả; đây không phải persistence sink. Với RxJava project thực tế cần dependency `io.reactivex.rxjava3:rxjava`. Ví dụ in ra `rxjavaFlowable=PASS` khi tất cả assertions thành công.
+`TestSubscriber` is an RxJava test utility to observe emissions, not a persistence sink. Real RxJava projects require `io.reactivex.rxjava3:rxjava`. The example prints `rxjavaFlowable=PASS` when all assertions pass.
 
-### 12.2. Nếu cần concurrency
+### 12.2. When Concurrency Is Needed
 
-- `concatMapSingle` xử lý theo chuỗi và giữ thứ tự, phù hợp khi mỗi tác vụ phụ thuộc kết quả trước.
-- `flatMapSingle` có thể thực thi nhiều inner Singles, kết quả theo completion order; cần giới hạn concurrent work bằng overload/chính sách thích hợp.
-- `Flowable` có Reactive Streams demand, nhưng inner calls đã tạo ra vẫn cần xét I/O capacity, buffer và cancellation.
-- `Observable` không hỗ trợ Reactive Streams backpressure; chuyển sang `Flowable` cần chọn chiến lược buffer/drop/error nếu nguồn đẩy nhanh.
+- `concatMapSingle` processes sequentially preserving order, ideal when each step depends on the prior outcome.
+- `flatMapSingle` executes multiple inner Singles concurrently, emitting in completion order; cap concurrent work with appropriate overloads/policies.
+- `Flowable` supports Reactive Streams demand, yet already-launched inner calls still require I/O capacity, buffer, and cancellation bounds.
+- `Observable` lacks Reactive Streams backpressure; converting to `Flowable` requires explicit buffer/drop/error policies if sources emit fast.
 
-Không suy rằng `flatMapSingle` mặc định giữ input order, hoặc cứ dùng Flowable thì toàn bộ external API tự chậm lại theo demand.
+Never assume `flatMapSingle` preserves input order by default, or that using `Flowable` automatically slows every external API to match demand.
 
-### 12.3. subscribeOn và observeOn
+### 12.3. subscribeOn and observeOn
 
 ~~~java
 Flowable<String> pipeline = Flowable
@@ -981,32 +981,32 @@ Flowable<String> pipeline = Flowable
     .map(String::toLowerCase);
 ~~~
 
-Đoạn minh họa cần import `io.reactivex.rxjava3.schedulers.Schedulers`. `subscribeOn` lập lịch phần upstream subscription, `observeOn` chuyển execution context của downstream signals. Threading và order cần được kiểm chứng theo cả operators xung quanh, không đồng nhất với Java `CompletableFuture` hoặc ExecutorService.
+This snippet requires importing `io.reactivex.rxjava3.schedulers.Schedulers`. `subscribeOn` schedules upstream subscription, while `observeOn` switches execution context for downstream signals. Threading and ordering must be verified across surrounding operators, distinct from Java `CompletableFuture` or `ExecutorService`.
 
-### 12.4. Interoperability không đồng nghĩa tương thích mọi semantics
+### 12.4. Interoperability Does Not Imply Identical Semantics
 
-Reactor `Flux` và RxJava `Flowable` có thể tương tác qua `org.reactivestreams.Publisher` trong trường hợp phù hợp, nhưng chuyển đổi kiểu vẫn cần xét error/cancellation/demand. `Observable` không phải Publisher có backpressure theo chuẩn; chuyển đổi qua bridge có thể yêu cầu explicit overflow policy.
+Reactor `Flux` and RxJava `Flowable` interoperate via `org.reactivestreams.Publisher` when suitable, though type conversions still require checking error, cancellation, and demand behavior. `Observable` is not a backpressured Publisher; bridging it requires an explicit overflow policy.
 
-Không xây một chuỗi chuyển thư viện qua lại chỉ để gọi một operator khác tên nếu không có lý do kỹ thuật. Khi kết nối, chọn một ranh giới rõ, test latency, error propagation, cancel, retry và bất biến dữ liệu.
+Never chain cross-library conversions just to invoke a differently named operator without technical justification. When bridging, pick a clean boundary and test latency, error propagation, cancellation, retries, and data invariants.
 
-### 12.5. Chọn Reactor hay RxJava?
+### 12.5. Choosing Reactor or RxJava?
 
-| Tiêu chí | Reactor | RxJava 3 |
+| Criterion | Reactor | RxJava 3 |
 | --- | --- | --- |
-| Codebase hiện tại | Phù hợp nếu đang dùng Reactor-centric APIs | Phù hợp nếu đang dùng RxJava APIs |
-| 0..N có backpressure | Flux | Flowable |
+| Existing codebase | Fits if already using Reactor-centric APIs | Fits if already using RxJava APIs |
+| 0..N with backpressure | Flux | Flowable |
 | 0..1 / exactly 1 | Mono 0..1 | Maybe 0..1, Single exactly 1 |
-| Non-backpressured 0..N | Không phải type chuyên biệt chính | Observable |
-| I/O blocking legacy | Mono.fromCallable + boundedElastic | Single.fromCallable + I/O scheduler có giới hạn |
-| Debug/testing | Reactor Test/StepVerifier | TestSubscriber/TestObserver |
-| Sản phẩm hệ sinh thái | Thường xuất hiện trong Reactor-based frameworks | Thường dùng trong các ứng dụng dựa trên RxJava |
-| Lựa chọn cốt lõi | Data contract, thread model, vận hành | Data contract, thread model, vận hành |
+| Non-backpressured 0..N | No primary dedicated type | Observable |
+| Legacy blocking I/O | Mono.fromCallable + boundedElastic | Single.fromCallable + bounded I/O scheduler |
+| Debug/testing | Reactor Test / StepVerifier | TestSubscriber / TestObserver |
+| Ecosystem presence | Common in Reactor-based frameworks | Common in RxJava-based applications |
+| Core choice | Data contract, threading model, operations | Data contract, threading model, operations |
 
-**Không có thư viện nào tự tạo event-time semantics, durable broker offsets hay exactly-once external effect**. Chọn theo dự án và đặc tính workload thay vì một khẳng định chung rằng cái này luôn “nhanh hơn”.
+**Neither library natively creates event-time semantics, durable broker offsets, or exactly-once external effects.** Choose based on project ecosystem and workload traits rather than sweeping claims that one is always "faster".
 
-## 13. Batch: Bất đồng bộ để che I/O, không để bỏ qua completeness
+## 13. Batch: Asynchrony Hides I/O Latency, Not Completeness Obligations
 
-Trong batch, dữ liệu thường có **tập nguồn hữu hạn**: một file snapshot, một range offsets hoặc một tập records chốt theo cutoff. Reactive operators có thể giúp gọi lookup dịch vụ đồng thời cho nhiều records mà không giữ mỗi worker thread chờ I/O.
+In batch jobs, data usually comes from a **bounded source**: a snapshot file, an offset range, or records up to a cutoff. Reactive operators help fire concurrent lookup calls across records without blocking a thread per call.
 
 ~~~mermaid
 flowchart TD
@@ -1020,88 +1020,88 @@ flowchart TD
     G -- "No" --> I["Keep previous active result"]
 ~~~
 
-### 13.1. Các ranh giới cần kiểm soát
+### 13.1. Boundaries to Control
 
-1. Pin inputSnapshotId, schema, ruleVersion, referenceVersion và source cutoff.
-2. Validate record identity, currency/units và eventTime trước khi chọn group.
-3. Giới hạn `flatMap` concurrency theo downstream service thay vì số records đầu vào.
-4. Đối soát bản ghi được fetch, parse, filtered, unique, accepted, quarantined và retried.
-5. Không commit chunk chỉ vì `Mono` lookup đã emit; sink/write side effects và tiến độ cần durable decision.
-6. Khi có một record không hợp lệ, chọn strict fail hoặc side output theo hợp đồng; không chỉ dùng `onErrorContinue` như giải pháp chung vì semantics và phạm vi hỗ trợ theo operator phức tạp.
-7. Chỉ publish FULL report sau khi các required chunks và side decisions hoàn tất, có checksum/manifest.
+1. Pin `inputSnapshotId`, schema, `ruleVersion`, `referenceVersion`, and source cutoff.
+2. Validate record identity, currency/units, and `eventTime` before grouping.
+3. Bound `flatMap` concurrency to downstream capacity rather than input record count.
+4. Reconcile fetched, parsed, filtered, unique, accepted, quarantined, and retried counts.
+5. Never commit a chunk simply because a lookup `Mono` emitted; sink writes and progress need durable decisions.
+6. On invalid records, choose strict failure or side outputs per contract; never use `onErrorContinue` as a catch-all because operator support and semantics vary sharply.
+7. Publish a FULL report only after all required chunks and side decisions finish, backed by checksums/manifests.
 
-### 13.2. Thời gian hoàn thành không phải thứ tự nguồn
+### 13.2. Completion Time Is Not Source Order
 
-Có thể E03 tra catalog nhanh hơn E02. Nếu output cần thứ tự theo source offset, dùng `flatMapSequential` hoặc một lần sắp với comparator đầy đủ sau khi collect. Nếu chỉ tính sum/count độc lập, giữ order có thể không cần; nhưng thay đổi thứ tự không được ảnh hưởng dedup, source progress hoặc business version selection.
+E03 might finish catalog lookup faster than E02. If output needs source offset ordering, use `flatMapSequential` or sort with a complete comparator after collecting. If only independent sums/counts matter, ordering may be unnecessary; however, completion reordering must never corrupt deduplication, source progress, or business version selection.
 
-### 13.3. Nếu lookup bị lỗi giữa batch
+### 13.3. When a Lookup Fails Mid-Batch
 
-Giả sử 100 chunks, chunk 30 lỗi HTTP timeout. Không đánh dấu batch COMPLETED chỉ vì chunks 31..100 đã xong. Có thể retry chunk 30, hoặc đưa vào durable quarantine nếu policy cho phép partial, nhưng phải ghi **coverage/quality label** của output và không công bố như FULL khi contract đòi đủ dữ liệu.
+Suppose chunk 30 of 100 hits an HTTP timeout. Never mark the batch COMPLETED just because chunks 31..100 finished. Retry chunk 30, or route to durable quarantine if partial outputs are allowed by policy, recording an explicit **coverage/quality label** and refusing to publish as FULL when the contract requires complete data.
 
-### 13.4. Không dùng collectList cho stream vô hạn
+### 13.4. Never Use collectList on Unbounded Streams
 
-`collectList()` phù hợp để tạo kết quả cuối của một batch **hữu hạn**. Nếu publisher không kết thúc, Mono<List<T>> có thể không emit kết quả, trong khi bộ nhớ tăng theo số phần tử. Với batch lớn nên dùng keyed aggregate, windowed batch, bounded chunks, spill hoặc state store.
+`collectList()` fits producing the final result of a **bounded** batch. If a publisher never completes, `Mono<List<T>>` never emits while memory grows per element. For huge batches, use keyed aggregation, windowed batches, bounded chunks, spilling, or state stores.
 
-### 13.5. Retry và source snapshots
+### 13.5. Retries and Source Snapshots
 
-Nếu retry ngoài cùng khiến source bị resubscribe, nguồn file có thể đã đổi. Pin snapshot checksum hoặc source range; nếu snapshot khác, phải tạo một run/revision mới thay vì tiếp tục với cursor cũ mà không kiểm chứng.
+If an outer retry resubscribes to the source, an underlying file may have changed. Pin snapshot checksums or source ranges; if the snapshot changed, start a new run/revision rather than blindly continuing with a stale cursor.
 
-## 14. Streaming: Window, late data, dedup xuyên thời gian và publication
+## 14. Streaming: Windows, Late Data, Cross-Time Dedup, and Publication
 
-Một nguồn liên tục từ broker hoặc CDC không có lúc kết thúc tự nhiên. Reactor/RxJava có thể biến đổi từng tín hiệu, nhưng muốn kết quả theo event time thì cần kiến trúc state/window rõ.
+A continuous source from a broker or CDC has no natural end. Reactor/RxJava can transform individual signals, yet event-time results require explicit state and window architecture.
 
-### 14.1. Event-time window không giống bufferTimeout
+### 14.1. Event-Time Windows Are Not bufferTimeout
 
-Một operator gom phần tử theo **processing time/đếm** thường dựa trên thời điểm hệ xử lý; nó không tự hiểu eventTime từ payload:
+An operator batching items by **processing time/count** uses system processing clocks; it does not read `eventTime` from payloads:
 
 ~~~java
 Flux<List<Payment>> chunks = source
     .bufferTimeout(100, Duration.ofSeconds(1));
 ~~~
 
-Nếu source là `Flux<Payment>` và record `Payment` ở đây chỉ là tên model minh họa của ứng dụng, pipeline sẽ gom nhiều nhất 100 phần tử hoặc theo khoảng thời gian của operator, **không phải tự động chia sự kiện theo cửa sổ eventTime [09:00,09:05)**.
+If `source` is `Flux<Payment>` where `Payment` is an illustrative app model, the pipeline groups up to 100 items or operator time intervals — **not event-time windows like [09:00,09:05)**.
 
-Nếu một event có eventTime 09:03 tới lúc processingTime 09:07, nó cần policy late event và watermark, không được mặc nhiên gộp theo giây hiện tại.
+If an event with `eventTime` 09:03 arrives at `processingTime` 09:07, it needs late-event and watermark policies rather than getting bucketed into the current wall-clock second.
 
-### 14.2. Tách các loại thời gian
+### 14.2. Separating Types of Time
 
-| Loại thời gian | Nguồn | Dùng cho |
+| Time Type | Origin | Used For |
 | --- | --- | --- |
-| Event time | Timestamp trong sự kiện theo business contract | Window/join/as-of logic |
-| Processing time | Đồng hồ khi hệ xử lý event | Timer, latency, timeout |
-| Ingestion time | Thời điểm event được ghi nhận vào transport | Diagnostics, ordering approximation |
-| Source offset/sequence | Vị trí hoặc phiên bản do nguồn cấp | Replay/checkpoint, đôi khi source ordering |
+| Event time | Timestamp inside event per business contract | Window/join/as-of logic |
+| Processing time | Wall clock when system processes event | Timers, latency, timeouts |
+| Ingestion time | When transport received event | Diagnostics, rough ordering |
+| Source offset/sequence | Position or version assigned by source | Replay/checkpoints, sometimes source ordering |
 
-Một eventTime cũ ở offset mới vẫn hợp lệ theo nhiều workflows. `flatMapSequential` chỉ giữ **encounter order**, không tự biến offset order thành event-time order.
+An older `eventTime` at a newer offset is normal in many workflows. `flatMapSequential` preserves **encounter order**, never turning offset order into event-time order.
 
-### 14.3. Dedup xuyên micro-batches
+### 14.3. Deduplicating Across Micro-Batches
 
 ~~~text
 Micro-batch 1: E01, E02, E03 -> accepted
 Micro-batch 2: E03 replay, E04 -> accepted/pending
 ~~~
 
-Nếu mỗi batch chỉ dùng một `distinct(Event::id)` rồi tính tổng, E03 xuất hiện **một lần ở mỗi batch** và vẫn bị double count khi cộng các reports. Cần dedup state xuyên batches, source identity ổn định hoặc sink áp effect idempotently.
+If each micro-batch only uses local `distinct(Event::id)` and sums, E03 appears **once per batch** and double-counts when reports merge. Deduplication state must span batches, use stable source identity, or rely on idempotent sink effects.
 
-### 14.4. Kết quả cửa sổ có thể thay đổi
+### 14.4. Window Results Can Revise
 
-Một window có thể xuất provisional sum 100.00 rồi sau khi late event được chấp nhận thành 120.00. Đầu ra cần:
+A window might emit provisional sum 100.00 and later update to 120.00 upon accepting a late event. Outputs need:
 
-- Window key: start/end, timezone, group key và currency.
-- Rule/algorithmVersion, input/reference snapshot hoặc cutoff.
+- Window key: start/end, time zone, group key, and currency.
+- Rule/algorithmVersion, input/reference snapshots or cutoffs.
 - Revision, changelog/upsert/retraction/replace semantics.
-- Allowed lateness, finality/correction policy.
-- Idempotent output write theo (windowKey,revision/operationId).
+- Allowed lateness, finality/correction policies.
+- Idempotent output writes keyed by `(windowKey,revision/operationId)`.
 
-Không append cả 100.00 lẫn 120.00 rồi tổng 220.00 như hai khoản thanh toán. Reactor/RxJava chỉ giúp nối biến đổi/async state access; correctness do hợp đồng output quyết định.
+Never append both 100.00 and 120.00 and sum 220.00 as two separate payments. Reactor/RxJava merely wire transformations and async state access; correctness rests on the output contract.
 
-### 14.5. Hot sources và người tiêu thụ chậm
+### 14.5. Hot Sources and Slow Consumers
 
-Nếu broker hoặc hot source vượt tốc độ sink, cần backpressure qua adapter nếu hỗ trợ, durable queue/handoff, bounded buffering và phản hồi overload. Nếu nhánh alert/drop được phép mất dữ liệu còn nhánh ledger không được, hãy **tách rõ hai hợp đồng**, không dùng cùng một `onBackpressureDrop` ở upstream làm mất payment fact cho cả hai.
+When brokers or hot sources outpace sinks, apply adapter backpressure where supported, durable queues/handoffs, bounded buffering, and overload feedback. If an alerting branch can drop items while a ledger branch cannot, **separate the two contracts** rather than placing `onBackpressureDrop` upstream where it loses payment facts for both.
 
-## 15. Xử lý phân tán: Một Publisher không tạo global ordering hay state bền vững
+## 15. Distributed Processing: One Publisher Does Not Create Global Order or Durable State
 
-Trong hệ nhiều workers, dữ liệu có thể được phân theo topic partition, tenantId, productId hoặc eventId. Reactive operators chạy trên mỗi worker, nhưng vẫn cần điều phối ownership.
+Across multiple workers, data may be partitioned by topic partition, `tenantId`, `productId`, or `eventId`. Reactive operators run locally per worker, yet ownership still requires coordination.
 
 ~~~mermaid
 flowchart TD
@@ -1115,60 +1115,60 @@ flowchart TD
     SH --> PUB["Validate -> atomic publication"]
 ~~~
 
-### 15.1. Không có offset toàn cục từ subscribe order
+### 15.1. Subscribe Order Does Not Create Global Offsets
 
-Các offsets chỉ có thứ tự trong partition của chúng. Subscription của worker P0 có thể emit offset 110 trước worker P1 emit offset 108; hai offsets không có một thứ tự business toàn cục nếu thuộc partitions khác nhau.
+Offsets are ordered only within their partition. Worker P0's subscription may emit offset 110 before worker P1 emits offset 108; offsets across different partitions share no global business order.
 
-Dùng `flatMapSequential` trong một worker không đủ tạo total ordering giữa các nodes. Nếu báo cáo cần order toàn cục, cần sequencer, comparator sau khi chốt snapshot hoặc thiết kế key/window theo semantics đủ chặt.
+`flatMapSequential` inside one worker does not establish total ordering across nodes. If a report requires global ordering, use sequencers, comparators over frozen snapshots, or keys/windows with strict semantics.
 
-### 15.2. Fencing chống worker cũ
+### 15.2. Fencing Against Stale Workers
 
-Khi worker A mất lease nhưng vẫn đang xử lý request, worker B có thể nhận quyền xử lý partition và publish output mới. A có thể gửi late write sau B. Dùng epoch/fencing token và conditional sink write, không dựa vào việc A đã `dispose()` subscription.
+When worker A loses its lease while still processing a request, worker B may acquire partition ownership and publish newer outputs. Worker A might send a late write after B. Enforce epochs/fencing tokens and conditional sink writes rather than trusting that A called `dispose()`.
 
-### 15.3. Task attempt khác logical contribution
+### 15.3. Task Attempts Differ from Logical Contributions
 
-Một task xử lý shard có thể chạy lại do timeout. Hai attempts cùng tạo partial report 100.00 không phải 200.00 business data. Cần stable logical taskKey, run/revision, checksum và coordinator chỉ chấp nhận một output hợp lệ cho mỗi logical task; nếu các shards vẫn chồng eventId, phải global dedup trước sum.
+A shard task may retry on timeout. Two attempts both producing partial report 100.00 do not represent 200.00 of business data. Track stable logical `taskKey`, run/revision, and checksums so coordinators accept one valid output per logical task; if shards can overlap on `eventId`, globally deduplicate before summing.
 
-### 15.4. Backpressure tại mỗi ranh giới
+### 15.4. Backpressure at Every Boundary
 
-Ranh giới web client, database driver, network shuffle, file sink và broker adapter có tài nguyên khác nhau. Backpressure có thể dừng ở một adapter; nếu downstream service không hỗ trợ demand, cần bulkhead/circuit breaker, bounded queue hoặc durable handoff.
+Web clients, database drivers, network shuffles, file sinks, and broker adapters each manage separate resources. Backpressure can terminate at an adapter; if a downstream service ignores demand, deploy bulkheads/circuit breakers, bounded queues, or durable handoffs.
 
-Không có một `Flux` duy nhất “truyền ngược” yêu cầu tới mọi API ngoài hệ một cách thần kỳ. Kiểm tra thực tế từng adapter có dùng demand, buffering hay drop.
+No single `Flux` magically propagates demand backward across every external API. Verify whether each adapter honors demand, buffers, or drops.
 
-### 15.5. Streaming state và event-time processing phân tán
+### 15.5. Distributed Streaming State and Event-Time Processing
 
-Nếu một window phân tán cần join hai streams và allowed lateness, cần state theo key, watermark coordination, checkpoint/restore, recovery và output revision. Reactor/RxJava không cung cấp trọn một distributed streaming engine chỉ từ `groupBy`; nhóm theo key trong một `Flux` không thay thế state bền vững, time windows và hot-key handling của hệ phân tán.
+When distributed windows need two-stream joins and allowed lateness, you need keyed state, watermark coordination, checkpoint/restore, recovery, and output revisions. Reactor/RxJava do not deliver a full distributed streaming engine via `groupBy`; grouping within one `Flux` does not replace durable state, time windows, and hot-key handling in distributed systems.
 
-## 16. Ranh giới lỗi và phục hồi: Đừng nhầm onComplete với đã ghi bền vững
+## 16. Failure and Recovery Boundaries: Never Confuse onComplete with Durable Writes
 
-Reactive chain có thể phát `onComplete` trong khi một số trách nhiệm bên ngoài chưa được xác nhận, nếu code thiết kế sai. Phân biệt:
+A poorly designed reactive chain can emit `onComplete` before external obligations are confirmed. Distinguish six stages:
 
-1. **Đã fetch:** Nguồn đã đưa message tới ứng dụng.
-2. **Đã validate:** Schema, business identity và dữ liệu hợp lệ hoặc có quyết định loại.
-3. **Đã transform:** Kết quả được tính trong RAM.
-4. **Đã ghi sink:** External system xác nhận một effect hoặc output revision.
-5. **Đã checkpoint/ACK:** Tiến độ nguồn và state tương ứng được công bố an toàn.
-6. **Đã publish report:** Consumer có thể đọc một revision đầy đủ.
+1. **Fetched:** Source delivered the message to the app.
+2. **Validated:** Schema, business identity, and fields passed or received a rejection decision.
+3. **Transformed:** Result computed in RAM.
+4. **Written to sink:** External system confirmed an effect or output revision.
+5. **Checkpointed/ACKed:** Source progress and state safely persisted.
+6. **Report published:** Consumers can read a complete revision.
 
-Chỉ một `Flux.subscribe` thành công **không đại diện** sáu trạng thái này.
+A successful `Flux.subscribe` alone **does not represent** all six states.
 
-### 16.1. Ma trận failure points
+### 16.1. Failure Point Matrix
 
-| Thời điểm lỗi | Trạng thái có thể còn | Phục hồi phù hợp |
+| Failure Timing | Remaining State | Appropriate Recovery |
 | --- | --- | --- |
-| Trước subscription | Không có business work | Subscribe theo run plan |
-| Đang parse event | Một record invalid | Quarantine/fail có reason và source ID |
-| Sau async lookup, trước sink | Output chỉ trong RAM | Rerun từ safe source position |
-| Sink commit, response/ACK mất | Outcome không chắc chắn | Query/reconcile hoặc idempotent retry |
-| Sau sink, trước source checkpoint | Message có thể redeliver | Stable eventId/operationId ngăn double effect |
-| Sau source ACK, state chưa durable | Nguy cơ mất event | Thiết kế atomic/handoff/checkpoint phù hợp |
-| Downstream quá tải | Buffer/queue tăng | Bounded concurrency/backpressure/durable handoff |
-| Worker mất lease | Worker cũ vẫn có inflight work | Fencing ở sink và source coordinator |
-| Timeout trên payment API | Server có thể đã commit | Không “retry là chắc chắn an toàn” |
-| Window đã final, late event tới | Cần correction hoặc late policy | Revision/tombstone/retraction, lineage |
-| Report đã publish, cache chậm | Consumer có thể stale | Monitor convergence, pin revision per query |
+| Before subscription | No business work done | Subscribe per run plan |
+| Parsing event | Invalid record | Quarantine/fail with reason and source ID |
+| After async lookup, before sink | Output only in RAM | Rerun from safe source position |
+| Sink committed, ACK/response lost | Unknown outcome | Query/reconcile or idempotent retry |
+| After sink, before source checkpoint | Message may redeliver | Stable eventId/operationId prevents double effect |
+| After source ACK, state not durable | Risk of losing event | Design atomic/handoff/checkpoint alignment |
+| Downstream overloaded | Buffers/queues grow | Bounded concurrency/backpressure/durable handoff |
+| Worker loses lease | Old worker still has in-flight work | Fencing at sink and source coordinator |
+| Payment API timeout | Server may have committed | Never assume "retry is always safe" |
+| Window finalized, late event arrives | Needs correction or late policy | Revision/tombstone/retraction, lineage |
+| Report published, cache lags | Consumers may read stale state | Monitor convergence, pin revision per query |
 
-### 16.2. Safe next offset theo partition
+### 16.2. Safe Next Offset per Partition
 
 ~~~text
 P0:
@@ -1180,13 +1180,13 @@ P0:
 safeNextOffset(P0) = 102
 ~~~
 
-Dù một `flatMap` hoàn thành offset 103 trước offset 102, cursor không được nhảy qua 102 khi chưa có quyết định hoặc durable handoff. Concurrency có thể khiến kết quả hoàn thành sai thứ tự; cần **contiguous frontier** cho từng partition.
+Even if `flatMap` finishes offset 103 before offset 102, never advance the cursor past 102 without a durable decision or handoff. Concurrency allows out-of-order completion; maintain a **contiguous frontier** per partition.
 
-Nếu offset 102 đã được chuyển trách nhiệm sang durable retry queue theo transaction/handoff thích hợp, source có thể tiến theo contract, nhưng không được gọi business effect ở 102 là thành công nếu chưa có bằng chứng.
+If offset 102 has been durably handed off to a retry queue under proper transactions, the source cursor may advance per contract, though 102's business effect still cannot be marked succeeded without proof.
 
-### 16.3. Retry ngoài chain có thể replay cả nguồn
+### 16.3. Outer Retries Can Replay the Entire Source
 
-Ví dụ:
+Example:
 
 ~~~java
 source
@@ -1194,24 +1194,24 @@ source
     .retryWhen(Retry.backoff(2, Duration.ofMillis(200)));
 ~~~
 
-`source` và `writeSink` ở đây là các thành phần ứng dụng minh họa. Khi sink lỗi, retry operator phía ngoài có thể resubscribe toàn chuỗi, nên những events đã commit trước lỗi có thể được gửi lại. Nếu `writeSink` ghi dạng `total = total + event.amount` mà không kiểm tra eventId, tổng sẽ bị nhân.
+`source` and `writeSink` are illustrative components. On sink failure, an outer retry resubscribes the whole chain, re-sending events already committed prior to the error. If `writeSink` applies `total = total + event.amount` without checking `eventId`, totals inflate.
 
-Thiết kế tốt hơn cho dữ liệu tài chính thường dùng:
+Sounder designs for financial data typically use:
 
-- Event identity và source sequence ổn định.
-- Inbox/dedup state hoặc unique constraint tại sink.
-- Transactional outbox/conditional update tùy hệ.
-- Bounded retries chỉ cho transient errors.
-- Dead-letter/quarantine với reason và manual correction policy cho data conflicts.
-- Monitoring unknown outcomes và reconciliation.
+- Stable event identity and source sequence.
+- Inbox/dedup state or unique constraints at the sink.
+- Transactional outbox/conditional updates where applicable.
+- Bounded retries reserved for transient errors.
+- Dead-letter/quarantine with reasons and manual correction policies for data conflicts.
+- Monitoring unknown outcomes and reconciliation.
 
-### 16.4. Cẩn thận với onErrorContinue
+### 16.4. Beware of onErrorContinue
 
-`onErrorContinue` trong Reactor có phạm vi hỗ trợ phụ thuộc operators; nó không phải một cơ chế quarantine tổng quát, dễ tạo hành vi không ngờ và mất dữ liệu nếu dùng để che mọi exception.
+In Reactor, `onErrorContinue` has operator-dependent support; it is not a general quarantine mechanism and easily causes surprising behavior and data loss if used to mask exceptions.
 
-Nếu muốn mỗi event lỗi không làm hỏng toàn bộ pipeline, nên biến một bước thành một `Publisher<ResultOrError>` hoặc dùng `onErrorResume` **ngay ở inner publisher tương ứng**, ghi rõ event identity và bảo đảm side output được lưu bền vững trước khi ACK nguồn.
+To keep one bad event from failing the whole pipeline, wrap steps in `Publisher<ResultOrError>` or place `onErrorResume` **directly on the inner publisher**, recording event identity and durably persisting side outputs before ACKing the source.
 
-Ví dụ về mặt ý tưởng:
+Conceptual example:
 
 ~~~java
 Flux<Decision> decisions = events.flatMap(event ->
@@ -1226,59 +1226,59 @@ Flux<Decision> decisions = events.flatMap(event ->
 );
 ~~~
 
-Các kiểu `Decision`, `DataValidationException` và hàm `process` là model/logic của ứng dụng. **Lưu thành công một Decision trong RAM không đủ** để coi source progress đã commit.
+`Decision`, `DataValidationException`, and `process` are application models/logic. **Keeping a `Decision` in RAM is insufficient** to treat source progress as committed.
 
-### 16.5. Không tạo business side effects trong doOnNext
+### 16.5. Never Trigger Business Side Effects in doOnNext
 
 ~~~java
-// Anti-pattern khi có replay/retry:
+// Anti-pattern under replays/retries:
 pipeline.doOnNext(event -> paymentGateway.charge(event));
 ~~~
 
-`doOnNext` phù hợp cho quan sát ở một số trường hợp, nhưng không tự có exactly-once commit; callback có thể được gọi lại khi resubscribe/retry. Business side effect phải có một integration boundary với operationId, timeout, idempotency và reconciliation.
+`doOnNext` suits observation in certain cases, but provides no exactly-once commit; callbacks re-fire on resubscribe/retry. Business side effects require an integration boundary with `operationId`, timeouts, idempotency, and reconciliation.
 
-## 17. Quan sát, capacity planning và vận hành reactive pipeline
+## 17. Observability, Capacity Planning, and Operating Reactive Pipelines
 
-Khi reactive pipeline gặp nghẽn, một chỉ số CPU thấp không chứng minh hệ đang ổn: có thể nhiều requests đang chờ network, retry lặp lại hoặc queue giữ dữ liệu trong RAM.
+When a reactive pipeline stalls, low CPU usage does not prove health: requests may be waiting on network I/O, looping in retries, or piling up in RAM queues.
 
-### 17.1. Metrics đề xuất
+### 17.1. Recommended Metrics
 
-| Metric | Ý nghĩa | Gợi ý sử dụng |
+| Metric | Meaning | Usage Notes |
 | --- | --- | --- |
-| source_messages_received_total | Số deliveries nhận được | Khác unique events |
-| unique_events_total | Logical eventIds đã dedup | Theo scope/replay horizon |
-| duplicate_replay_total | Messages trùng cùng payload | Theo nguồn và period |
-| conflicting_event_id_total | Cùng ID, canonical payload khác | Alert data integrity |
-| events_accepted_total | Events thỏa business filter | So với sink effects |
-| events_filtered_total{reason} | PENDING/TEST/unsupported | Có reason hữu hạn |
-| inflight_async_requests | Số requests đang chạy | So với concurrency budget |
-| downstream_request_latency | Độ trễ client/API | p50/p95/p99, timeout |
-| subscriber_cancel_total | Số cancellation | Không tự coi là thất bại nghiệp vụ |
-| reactive_terminal_error_total{type} | Error signals theo loại | Phân biệt transient/data |
-| retry_attempts_total | Số retries | Không bằng events mới |
-| retry_exhausted_total | Hết retry budget | Có xử lý tiếp |
-| backpressure_buffer_items/bytes | Sức chứa đang sử dụng | Phát hiện memory pressure |
-| overflow_drop_total | Messages bị drop nếu policy cho phép | Cảnh báo tài chính nếu khác 0 |
-| event_loop_blocking_duration | Blocking ở thread nhạy cảm | Tìm legacy I/O sai Scheduler |
-| scheduler_queue_depth | Hàng đợi công việc | Theo giới hạn của Scheduler |
-| broker_partition_lag | Tiến độ nguồn so với latest | Per partition, không chỉ tổng |
-| source_safe_next_offset | Cursor an toàn của partition | Không dùng last fetched |
-| checkpoint_success/failure | Trạng thái durable state | Phân biệt với collect completion |
-| output_revision_active | Revision đang được phục vụ | Audit/rollback |
-| consumer_convergence_lag | Độ trễ downstream thấy revision mới | Khi đo được |
+| `source_messages_received_total` | Deliveries received | Differs from unique events |
+| `unique_events_total` | Deduplicated logical eventIds | Scoped by replay horizon |
+| `duplicate_replay_total` | Duplicate messages with matching payload | By source and period |
+| `conflicting_event_id_total` | Same ID, differing canonical payload | Alert on data integrity |
+| `events_accepted_total` | Events passing business filters | Reconcile against sink effects |
+| `events_filtered_total{reason}` | PENDING/TEST/unsupported | Use bounded reason labels |
+| `inflight_async_requests` | Currently active requests | Compare against concurrency budget |
+| `downstream_request_latency` | Client/API latency | p50/p95/p99, timeouts |
+| `subscriber_cancel_total` | Cancellation count | Do not treat blindly as business failure |
+| `reactive_terminal_error_total{type}` | Error signals by class | Separate transient vs. data errors |
+| `retry_attempts_total` | Retry attempts | Do not count as new events |
+| `retry_exhausted_total` | Exhausted retry budgets | Requires follow-up handling |
+| `backpressure_buffer_items/bytes` | Buffer occupancy | Detect memory pressure |
+| `overflow_drop_total` | Dropped messages if policy permits | Financial alert if non-zero |
+| `event_loop_blocking_duration` | Blocking on sensitive threads | Catch legacy I/O on wrong Scheduler |
+| `scheduler_queue_depth` | Queued tasks | Compare against Scheduler limits |
+| `broker_partition_lag` | Source lag behind latest | Track per partition, not total only |
+| `source_safe_next_offset` | Safe partition cursor | Never use last fetched |
+| `checkpoint_success/failure` | Durable state status | Distinguish from collect completion |
+| `output_revision_active` | Currently served revision | Audit/rollback |
+| `consumer_convergence_lag` | Delay until downstream sees new revision | Measure where observable |
 
-Không gắn userId/eventId/paymentId làm metric labels nếu cardinality lớn hoặc chứa dữ liệu nhạy cảm. Có thể lưu correlationId trong trace/log có kiểm soát và masking.
+Never put `userId`, `eventId`, or `paymentId` into high-cardinality or sensitive metric labels. Keep `correlationId` inside controlled, masked traces/logs.
 
-### 17.2. Trace context không là business identity
+### 17.2. Trace Context Is Not Business Identity
 
-Reactor có `Context` để truyền metadata theo subscription mà không cần dùng `ThreadLocal` như trong code blocking truyền thống. Một traceId giúp liên kết logs, nhưng:
+Reactor provides `Context` to propagate metadata along a subscription without relying on `ThreadLocal` as in blocking code. A `traceId` links logs, yet:
 
-- TraceId có thể đổi khi retry hoặc request đi qua hệ khác.
-- TraceId không phải logical payment eventId, cũng không phải idempotency key.
-- Propagation qua các thư viện/bridge cần instrumentation phù hợp.
-- Không lưu secrets/PII không cần thiết trong context hoặc logs.
+- `traceId` can change across retries or external boundaries.
+- `traceId` is neither a logical payment `eventId` nor an idempotency key.
+- Propagation across libraries/bridges requires instrumentation.
+- Never store secrets/PII unnecessarily in context or logs.
 
-Một ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Mono<String> trace = Mono.deferContextual(ctx ->
@@ -1287,46 +1287,46 @@ Mono<String> trace = Mono.deferContextual(ctx ->
     context.put("traceId", "trace-demo-42"));
 ~~~
 
-Đây là context trong một subscription; không chứng minh broker hay database tự giữ trace metadata.
+This lives inside a single subscription; it does not mean brokers or databases persist trace metadata automatically.
 
-### 17.3. Alert theo nguyên nhân thay vì chỉ “onError tăng”
+### 17.3. Alert by Root Cause Instead of Just "onError Spiked"
 
-Một pipeline có thể lỗi do:
+A pipeline can fail due to:
 
 - Upstream source unavailable.
-- Downstream overload, nhiều timeouts.
-- Data conflict cùng eventId.
-- Memory pressure do buffer quá lớn.
-- Retry storm sau một outage.
-- Lease/fencing conflict do rebalance.
-- Late event vượt SLA, cần correction.
+- Downstream overload causing timeouts.
+- Data conflicts on the same `eventId`.
+- Memory pressure from oversized buffers.
+- Retry storms following an outage.
+- Lease/fencing conflicts during rebalances.
+- Late events breaching SLAs and requiring correction.
 
-Các tình huống cần runbook khác nhau. Retry data conflict không giúp; drop payment để giải phóng buffer cũng không được nếu contract yêu cầu không mất dữ liệu.
+Each case requires a distinct runbook. Retrying a data conflict helps nothing; dropping payments to free buffers violates zero-loss contracts.
 
-### 17.4. Khi nào phải giảm concurrency?
+### 17.4. When Must Concurrency Be Lowered?
 
-Các tín hiệu: p95 latency tăng mạnh, retry rate tăng, queue/scheduler backlog, connection pool exhausted, GC spike hoặc sink rate limit. Giảm `flatMap` concurrency, dùng bulkhead/circuit breaker và bảo đảm source có thể chậm lại hoặc dữ liệu được ghi vào durable queue.
+Signals include surging p95 latency, rising retry rates, queue/scheduler backlogs, exhausted connection pools, GC spikes, or sink rate limiting. Lower `flatMap` concurrency, apply bulkheads/circuit breakers, and ensure sources slow down or spill into durable queues.
 
-### 17.5. Benchmark công bằng
+### 17.5. Fair Benchmarking
 
-So sánh synchronous, `CompletableFuture`, Reactor/RxJava bằng cùng fixture, cùng concurrency budget, cùng simulated I/O distribution, cùng output correctness. Ghi:
+Compare synchronous code, `CompletableFuture`, and Reactor/RxJava using the exact same fixture, concurrency budget, simulated I/O latency distribution, and output correctness checks. Record:
 
-1. Throughput ổn định.
+1. Sustained throughput.
 2. p50/p95/p99 end-to-end latency.
-3. CPU, heap/GC và số threads.
-4. Buffer occupancy và số messages dropped.
-5. Recovery time khi downstream lỗi.
-6. Tính nhất quán khi retry, cancel và resubscribe.
+3. CPU, heap/GC, and thread counts.
+4. Buffer occupancy and dropped messages.
+5. Recovery time when downstream fails.
+6. Consistency across retries, cancellations, and resubscriptions.
 
-**Đừng chọn phiên bản “nhanh nhất” nếu nó bỏ qua error decisions hoặc tính thiếu payment**.
+**Never pick the "fastest" implementation if it skips error decisions or undercounts payments**.
 
-## 18. Kiểm thử reactive flow: Giá trị, timing, thứ tự và lỗi
+## 18. Testing Reactive Flows: Values, Timing, Ordering, and Errors
 
-Một pipeline trả đúng 260.00 USD trên lần chạy đầu vẫn có thể sai khi source được resubscribe, inner tasks trả kết quả sai thứ tự, producer quá tải hoặc client hủy giữa chừng. Cần kiểm tra cả **business data** và **Reactive Streams signals**.
+A pipeline returning 260.00 USD on a clean run can still fail when sources resubscribe, inner tasks finish out of order, producers overwhelm buffers, or clients cancel mid-flight. Verify both **business data** and **Reactive Streams signals**.
 
 ### 18.1. Reactor StepVerifier
 
-`reactor-test` cung cấp `StepVerifier` để kiểm tra các tín hiệu. Với chương trình `ReactorAsyncProcessingDemo` ở phần 11, một test cùng package có thể viết:
+`reactor-test` provides `StepVerifier` to assert signals. For `ReactorAsyncProcessingDemo` in section 11, a same-package test can be written as:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -1341,11 +1341,11 @@ StepVerifier
     .verifyComplete();
 ~~~
 
-Bộ test phải khai báo dependency `reactor-test` tương thích Reactor Core. `verifyComplete()` xác nhận luồng có một Report đạt assertions và hoàn tất, không phát error. Logging bằng `subscribe(System.out::println)` không thể thay thế một assertion có verdict rõ.
+The test suite must declare a compatible `reactor-test` dependency. `verifyComplete()` confirms the flow emitted a valid `Report` and completed cleanly without errors. Logging with `subscribe(System.out::println)` cannot replace explicit assertions with pass/fail verdicts.
 
-### 18.2. Kiểm thử timer bằng virtual time
+### 18.2. Testing Timers with Virtual Time
 
-Không để test timeout/retry/backoff ngủ vài phút chỉ để mô phỏng đồng hồ:
+Never sleep tests for minutes to test timeouts/retries/backoffs:
 
 ~~~java
 import java.time.Duration;
@@ -1361,11 +1361,11 @@ StepVerifier.withVirtualTime(
     .verifyComplete();
 ~~~
 
-Publisher được tạo bên trong Supplier để operator dùng virtual Scheduler phù hợp. Virtual time kiểm tra **timer semantics**, không tự mô phỏng network, database commit, lease hay durability.
+Creating the Publisher inside the Supplier ensures operators attach to the virtual Scheduler. Virtual time verifies **timer semantics**; it does not simulate network failures, database commits, leases, or durability.
 
-### 18.3. Bất biến bộ dữ liệu mẫu
+### 18.3. Sample Dataset Invariants
 
-Với source 11 messages:
+With 11 input messages:
 
 \[
 N_{\mathrm{raw}}=11,\quad N_{\mathrm{unique}}=9,\quad
@@ -1386,235 +1386,228 @@ T_A+T_B+T_C=140.00+95.00+25.00
 =260.00\ \mathrm{USD}.
 \]
 
-Không chỉ so grand total: nếu nhóm A tăng sai 10 và B giảm sai 10, tổng có thể vẫn là 260. Phải so **group keys, count, sum, currency và từng logical event ID**.
+Never check only the grand total: if group A adds +10 erroneously and B loses -10, the grand total stays 260. Assert **group keys, counts, sums, currencies, and every logical event ID**.
 
-### 18.4. Ma trận kiểm thử
+### 18.4. Test Matrix
 
-| Test case | Input/tình huống | Kết quả đúng |
+| Test Case | Input / Scenario | Expected Outcome |
 | --- | --- | --- |
-| Empty source | `Flux.empty()` | Zero Report theo contract |
-| Một event | E01 | Một unique, accepted=1 |
-| Hai payments cùng product | E01/E02 | Cả hai contributions được cộng |
-| Exact replay | E03 được giao hai lần | Một unique, một replay |
-| Conflict eventId | E03 50.00/51.00 | Reject, không first-wins |
-| Cùng ID khác status | E03 PAID/PENDING | Conflict/version policy |
-| PENDING | E04 | Filter theo status, không poison |
-| TEST channel | E07 | Filter, không cộng vào LIVE report |
-| Amount 10.005 | Scale 2 UNNECESSARY | Invalid, không làm tròn ngầm |
-| Canonical eventId khác case | e03/E03 | Dedup theo contract |
-| Cold source hai subscriptions | Cùng Publisher | Có thể thực thi upstream hai lần |
-| Hot source subscriber muộn | E01 đã được phát | Replay policy rõ |
-| Cache không giới hạn | Source rất dài | Memory pressure được phát hiện |
-| flatMap | Ba async tasks độ trễ khác | Completion order có thể đảo |
-| flatMapSequential | Ba async tasks | Output theo source order |
-| concatMap | Ba async tasks | Inner subscriptions theo trình tự |
-| Concurrency limit=3 | Nhiều events | Giới hạn inner tasks |
-| Reactor publishOn | Đổi execution context | Không block event-loop |
-| RxJava observeOn | Đổi downstream Scheduler | Signal order phù hợp contract |
-| Flowable demand | Subscriber request(1) | Không vượt demand chuẩn |
-| Observable fast producer | Không backpressure | Overflow/queue policy rõ |
-| Buffer overflow | Sink chậm | Không silently drop payment |
-| cancel | Đang có inflight I/O | Cleanup và idempotency |
-| Timeout sau sink commit | Response mất | Không charge/gửi lại effect thứ hai |
-| Retry outer chain | Resubscribe source | Sink idempotent |
-| Retry data conflict | Same ID khác payload | Không retry vô ích |
-| Broad onErrorResume | Swallow errors | Test phát hiện mất dữ liệu |
-| onErrorContinue | Invalid event | Không coi là quarantine mặc định |
-| Micro-batch replay | E03 lặp ở batch sau | Dedup xuyên batch |
-| bufferTimeout | Theo processing time | Không gọi event-time window |
-| Late event | EventTime cũ ở offset mới | Correction/side output |
-| Two partitions | P0/P1 offsets khác scope | Không tạo global cursor giả |
-| Offset 102 chưa durable | P0/103 đã xong | Safe frontier vẫn 102 |
-| Stale worker | Lease hết hạn vẫn ghi | Fencing sink |
-| Retry same logical task | Hai attempts một partial | Một logical effect |
-| Publish report lần hai | Cùng scope/revision | Không append 260 USD |
-| Publisher error | Unhandled exception | Terminal onError |
-| Publisher completion | Hết finite source | Terminal onComplete |
+| Empty source | `Flux.empty()` | Zero Report per contract |
+| Single event | E01 | One unique, accepted=1 |
+| Two payments, same product | E01/E02 | Both contributions summed |
+| Exact replay | E03 delivered twice | One unique, one replay |
+| Conflicting eventId | E03 50.00/51.00 | Rejected, never first-wins |
+| Same ID, different status | E03 PAID/PENDING | Conflict/version policy |
+| PENDING | E04 | Filtered by status, does not poison |
+| TEST channel | E07 | Filtered, excluded from LIVE report |
+| Amount 10.005 | Scale 2 UNNECESSARY | Invalid, never silently rounded |
+| Canonical eventId case variance | e03/E03 | Deduplicated per contract |
+| Cold source, two subscriptions | Same Publisher | Upstream may execute twice |
+| Hot source, late subscriber | E01 already emitted | Explicit replay policy |
+| Unbounded cache | Very long source | Memory pressure detected |
+| flatMap | Three async tasks, varying delays | Completion order may flip |
+| flatMapSequential | Three async tasks | Output matches source order |
+| concatMap | Three async tasks | Inner subscriptions run sequentially |
+| Concurrency limit=3 | Many events | Caps active inner tasks |
+| Reactor publishOn | Switch execution context | Never blocks event loop |
+| RxJava observeOn | Switch downstream Scheduler | Signal order obeys contract |
+| Flowable demand | Subscriber `request(1)` | Respects demand cap |
+| Observable fast producer | No backpressure | Explicit overflow/queue policy |
+| Buffer overflow | Slow sink | Never silently drops payments |
+| cancel | In-flight I/O active | Cleanup and idempotency hold |
+| Timeout after sink commit | Response lost | Never charges/applies effect twice |
+| Outer chain retry | Resubscribes source | Idempotent sink |
+| Retry data conflict | Same ID, different payload | Does not retry futilely |
+| Broad onErrorResume | Swallows errors | Test catches data loss |
+| onErrorContinue | Invalid event | Not treated as default quarantine |
+| Micro-batch replay | E03 repeated in later batch | Cross-batch deduplication |
+| bufferTimeout | Processing time based | Never labeled an event-time window |
+| Late event | Old eventTime at newer offset | Correction/side output |
+| Two partitions | P0/P1 offsets in separate scopes | Never invents fake global cursor |
+| Offset 102 not durable | P0/103 finished | Safe frontier stays 102 |
+| Stale worker | Expired lease still writes | Fenced at sink |
+| Retry same logical task | Two attempts, one partial | One logical effect |
+| Second report publish | Same scope/revision | Never appends another 260 USD |
+| Publisher error | Unhandled exception | Terminal `onError` |
+| Publisher completion | End of finite source | Terminal `onComplete` |
 
-### 18.5. Randomized và fault-injection tests
+### 18.5. Randomized and Fault-Injection Tests
 
-Tạo nhiều snapshots với seed ổn định, cố tình thêm replay, data conflict, latency khác nhau, hủy subscription, retry/timeout và thay concurrency 1→2→3→8. So baseline report theo **business identity**, không theo completion order của threads.
+Generate multiple snapshots with fixed seeds, deliberately injecting replays, data conflicts, varying latencies, cancellations, retries/timeouts, and changing concurrency `1→2→3→8`. Compare against baseline reports by **business identity**, never thread completion order.
 
-Thực hiện lỗi ở các ranh giới:
+Inject faults at boundaries:
 
-1. Sau fetch, trước validate.
-2. Sau validate, trước async request.
-3. Sau async response, trước sink.
-4. Sau sink commit, trước source ACK.
-5. Khi retry một Mono inner khác với retry toàn chain.
-6. Khi consumer rebalance trong lúc có inflight events.
-7. Khi buffer đầy và upstream chưa chậm lại.
-8. Khi event-time window đã final nhưng event trễ đến.
-9. Khi one shard còn pending và các shards sau đã hoàn tất.
-10. Khi output revision đã commit nhưng notification/cache chưa hội tụ.
+1. After fetch, before validation.
+2. After validation, before async request.
+3. After async response, before sink.
+4. After sink commit, before source ACK.
+5. Retrying an inner `Mono` vs. retrying the whole chain.
+6. Consumer rebalance during in-flight events.
+7. Buffer full while upstream has not slowed.
+8. Event-time window finalized while late event arrives.
+9. One shard pending while later shards finish.
+10. Output revision committed while notification/cache has not converged yet.
 
-**PASS** đòi đúng dữ liệu theo cùng input snapshot/ruleVersion, không có duplicate business effects, có progress an toàn và đúng policy quá tải. Một test chỉ chứng minh các `onNext` đúng vẫn chưa đủ cho recovery end-to-end.
+**PASS** requires accurate data for identical input snapshot/ruleVersion, zero duplicate business effects, safe progress, and adherence to overload policies. Tests verifying `onNext` values alone do not prove end-to-end recovery.
 
-## 19. Bài thực hành: Từ Flux cơ bản tới pipeline phục hồi được
+## 19. Practice Exercises: From Basic Flux to Recoverable Pipelines
 
-### Bài 1 — Reactive source và lazy execution
+### Exercise 1 — Reactive Source and Lazy Execution
 
-Tạo `Flux.just(1,2,3,4,5)` rồi dùng `filter`/`map` chọn số chẵn và nhân đôi. Thêm logging trong `Flux.defer` để thấy thời điểm subscription.
+Create `Flux.just(1,2,3,4,5)` and use `filter`/`map` to select even numbers and double them. Add logging inside `Flux.defer` to observe subscription timing.
 
-**Đạt khi:** Kết quả [4,8]; hiểu phần lớn công việc của cold publisher bắt đầu khi subscribe, không phải khi khai báo biến.
+**Pass criteria:** Output `[4,8]`; understand that cold publisher work starts on subscribe rather than variable declaration.
 
-### Bài 2 — Mono, Flux và các kiểu RxJava
+### Exercise 2 — Mono, Flux, and RxJava Types
 
-Thiết kế API trả một product lookup, một tập order lines và một tác vụ không cần result. So sánh `Mono`/`Flux` với `Single`/`Maybe`/`Flowable`/`Completable`.
+Design APIs returning a single product lookup, a stream of order lines, and a no-result command. Compare `Mono`/`Flux` against `Single`/`Maybe`/`Flowable`/`Completable`.
 
-**Đạt khi:** Phân biệt 0..1, đúng 1, 0..N, complete-only và khi nào cần backpressure.
+**Pass criteria:** Distinguish 0..1, exactly 1, 0..N, complete-only, and when backpressure is needed.
 
-### Bài 3 — Giữ thứ tự trong async map
+### Exercise 3 — Preserving Order in Async Maps
 
-Tạo E01/E02/E03 với độ trễ lần lượt 80/10/30 ms. So kết quả của `flatMap`, `flatMapSequential` và `concatMap`.
+Create E01/E02/E03 with latencies 80/10/30 ms. Compare outputs from `flatMap`, `flatMapSequential`, and `concatMap`.
 
-**Đạt khi:** Biết operator nào có thể đảo completion order, cái nào trả theo encounter order và tradeoff latency/buffering.
+**Pass criteria:** Identify which operator can reorder completions, which emits in encounter order, and latency/buffering trade-offs.
 
-### Bài 4 — Adapter cho blocking I/O
+### Exercise 4 — Adapter for Blocking I/O
 
-Một legacy lookup dùng `Thread.sleep(100)`. Bọc bằng `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`, giới hạn concurrency rồi so với gọi thẳng trên event-loop.
+A legacy lookup calls `Thread.sleep(100)`. Wrap it with `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`, bound concurrency, and compare against calling directly on an event loop.
 
-**Đạt khi:** Không blocking event-loop và không tạo hàng nghìn concurrent requests không giới hạn.
+**Pass criteria:** Never blocks event-loop threads and never spawns thousands of unbounded concurrent requests.
 
-### Bài 5 — Chạy Java 17 Reactor fixture
+### Exercise 5 — Run the Java 17 Reactor Fixture
 
-Chạy `ReactorAsyncProcessingDemo` trên 11 thông điệp. Kiểm chứng raw=11, unique=9, replay=2, accepted=7, filtered=2.
+Run `ReactorAsyncProcessingDemo` over the 11 messages. Verify `raw=11, unique=9, replay=2, accepted=7, filtered=2`.
 
-**Đạt khi:** Tổng A=140, B=95, C=25, grandTotal=260.00 USD và report không sửa được sau khi hoàn tất.
+**Pass criteria:** Group totals `A=140, B=95, C=25`, `grandTotal=260.00 USD`, and the report is immutable after completion.
 
-### Bài 6 — Phát hiện xung đột ID
+### Exercise 6 — Detecting ID Conflicts
 
-Thêm E03 có amount=51.00. Thử `distinct(Payment::eventId)` rồi so với strict dedup dùng canonical payload.
+Add E03 with `amount=51.00`. Compare `distinct(Payment::eventId)` against strict deduplication comparing canonical payloads.
 
-**Đạt khi:** Giải thích vì sao distinct có thể che lỗi dữ liệu, còn strict pipeline phải ném lỗi hoặc theo correction policy.
+**Pass criteria:** Explain why `distinct` can mask data corruption, whereas a strict pipeline must throw or follow a correction policy.
 
-### Bài 7 — Cold, hot và chia sẻ nguồn
+### Exercise 7 — Cold, Hot, and Shared Sources
 
-Subscribe hai lần vào `Flux.defer` có counter log, rồi chuyển sang một shared/hot source và nghiên cứu người nghe đến muộn.
+Subscribe twice to a `Flux.defer` with a counter log, then switch to a shared/hot source and examine late subscribers.
 
-**Đạt khi:** Biết số lần upstream có thể được thực thi và không coi cache hot là durable event log.
+**Pass criteria:** Track how many times upstream executes and never treat an in-memory hot cache as a durable event log.
 
-### Bài 8 — Điều tiết demand
+### Exercise 8 — Throttling Demand
 
-Dùng `BaseSubscriber` yêu cầu từng phần tử từ `Flux.range(1,10)`, sau đó mô phỏng downstream chậm hơn upstream.
+Use `BaseSubscriber` requesting items one by one from `Flux.range(1,10)`, then simulate a downstream slower than upstream.
 
-**Đạt khi:** Chọn bounded buffer/backpressure/durable queue hợp lý, không drop payments chỉ để tránh đầy RAM.
+**Pass criteria:** Choose bounded buffer/backpressure/durable queue appropriately; never drop payments just to avoid filling RAM.
 
-### Bài 9 — RxJava 3 Flowable
+### Exercise 9 — RxJava 3 Flowable
 
-Chạy `RxJavaFlowableDemo`, thay `concatMapSingle` bằng một operator cho concurrency nếu thích hợp, kiểm tra output và behavior.
+Run `RxJavaFlowableDemo`, swap `concatMapSingle` for a concurrent operator where appropriate, and inspect output and behavior.
 
-**Đạt khi:** Hiểu Flowable hỗ trợ demand, Observable không; không mặc định async completion order là source order.
+**Pass criteria:** Understand `Flowable` supports demand while `Observable` does not; never assume async completion order matches source order.
 
-### Bài 10 — Timeout và retry
+### Exercise 10 — Timeouts and Retries
 
-Một HTTP lookup trả 503 hai lần rồi thành công. Dùng retry có budget và virtual time để kiểm tra backoff.
+An HTTP lookup returns 503 twice before succeeding. Use budgeted retries and virtual time to test backoff.
 
-**Đạt khi:** Không retry data conflict, không retry vô hạn và biết timeout có thể đi kèm unknown commit outcome.
+**Pass criteria:** Never retry data conflicts, never retry infinitely, and recognize timeouts can hide unknown commit outcomes.
 
-### Bài 11 — Retry sau khi sink đã commit
+### Exercise 11 — Retrying After Sink Commit
 
-Sink ghi event E01 thành công nhưng response bị mất, khiến source retry. Thiết kế idempotent upsert theo `eventId`/`operationId` và reconciliation.
+The sink persists E01 successfully while the response drops, triggering source retry. Design idempotent upserts by `eventId`/`operationId` and reconciliation.
 
-**Đạt khi:** E01 chỉ tạo một business effect dù source delivery là hai.
+**Pass criteria:** E01 produces exactly one business effect despite two source deliveries.
 
-### Bài 12 — Lỗi riêng từng event
+### Exercise 12 — Per-Event Failures
 
-Một event thiếu productId. Tạo kiểu `Decision` gồm ACCEPTED/INVALID/RETRY_DEFERRED; ghi side output bền vững trước khi ACK nguồn.
+An event lacks `productId`. Define a `Decision` type (`ACCEPTED`/`INVALID`/`RETRY_DEFERRED`); persist side outputs durably before ACKing the source.
 
-**Đạt khi:** Không dùng `onErrorContinue` chung để giấu lỗi; biết khi nào strict batch phải fail toàn bộ.
+**Pass criteria:** Never use global `onErrorContinue` to hide errors; know when strict batches must fail entirely.
 
-### Bài 13 — Event-time vs processing-time
+### Exercise 13 — Event Time vs. Processing Time
 
-Một micro-batch nhận eventTime=09:03 ở processingTime=09:07. So `bufferTimeout` với event-time window [09:00,09:05), đề xuất late policy.
+A micro-batch receives `eventTime=09:03` at `processingTime=09:07`. Contrast `bufferTimeout` with an event-time window `[09:00,09:05)` and propose a late-event policy.
 
-**Đạt khi:** Phân biệt thời gian, biết watermark/allowed lateness và output revision/correction.
+**Pass criteria:** Distinguish time axes, watermarks/allowed lateness, and output revisions/corrections.
 
-### Bài 14 — Hai partitions và progress
+### Exercise 14 — Two Partitions and Progress
 
-P0 có offset102 chưa bền vững nhưng offset103 hoàn tất; P1 đã xử lý đến 110. Thiết kế hai cursors và xử lý reorder từ `flatMap`.
+P0 has unpersisted offset 102 while offset 103 completed; P1 reached 110. Design per-partition cursors and handle `flatMap` reordering.
 
-**Đạt khi:** SafeNextOffset(P0)=102 cho đến khi có durable decision/handoff; không lấy max completion offset toàn topic.
+**Pass criteria:** `SafeNextOffset(P0)=102` until a durable decision/handoff exists; never take max completed offset across a topic.
 
-### Bài 15 — Phục hồi worker cũ
+### Exercise 15 — Stale Worker Recovery
 
-Worker A epoch7 mất lease, B epoch8 nhận task, A tiếp tục gửi late sink write. Thiết kế source coordinator, fencing và stable logical task identity.
+Worker A (`epoch 7`) loses its lease, B (`epoch 8`) takes the task, and A sends a late sink write. Design source coordinator, fencing, and stable logical task identity.
 
-**Đạt khi:** Không chấp nhận effect của A sau revoke, không nhân partial report khi task được retry.
+**Pass criteria:** Reject A's effects after revocation and never double-count partial reports on task retry.
 
-### Bài 16 — So sánh công cụ
+### Exercise 16 — Tool Comparison
 
-Xét ba yêu cầu: (a) CSV nhỏ trong RAM; (b) 10.000 HTTP lookups có I/O latency; (c) broker streaming có window/late events/checkpoint. So Java Collections/Stream, `CompletableFuture`, Reactor/RxJava và một distributed processing engine.
+Evaluate three cases: (a) small CSV in RAM; (b) 10,000 I/O-bound HTTP lookups; (c) broker streaming needing windows/late events/checkpoints. Compare Java Collections/Stream, `CompletableFuture`, Reactor/RxJava, and a distributed processing engine.
 
-**Đạt khi:** Chọn dựa vào state, I/O, backpressure, durable progress và vận hành; không nhầm Reactor/RxJava là full stream engine.
+**Pass criteria:** Choose based on state, I/O, backpressure, durable progress, and operations; never mistake Reactor/RxJava for a full stream engine.
 
-### Bài 17 — Benchmark cùng quality gate
+### Exercise 17 — Benchmarking with a Quality Gate
 
-Chạy fixture lớn bằng concurrency 1,2,4,8; đo throughput, p95/p99 latency, memory, queue length, retries và correct group totals.
+Run a large fixture at concurrency 1, 2, 4, 8; measure throughput, p95/p99 latency, memory, queue depth, retries, and accurate group totals.
 
-**Đạt khi:** Không kết luận “nhanh” khi đã mất events, double count hoặc che conflicts.
+**Pass criteria:** Never declare a variant "fast" if it drops events, double-counts, or hides conflicts.
 
-## 20. Checklist ứng dụng Reactor hoặc RxJava vào DATA_PROCESSING
+## 20. Checklist for Applying Reactor or RxJava to DATA_PROCESSING
 
-- [ ] Xác định nhu cầu thật: async I/O, reactive composition, batch hay distributed streaming state.
-- [ ] Không đổi Collections/Stream API đơn giản thành reactive pipeline không cần thiết.
-- [ ] Phân biệt asynchronous, non-blocking, concurrency và CPU parallelism.
-- [ ] Reactor `Flux` là 0..N; `Mono` là 0..1.
-- [ ] RxJava `Flowable` có backpressure; `Observable` không có Reactive Streams demand.
-- [ ] Chọn `Single`, `Maybe` và `Completable` theo cardinality và terminal semantics.
-- [ ] Hiểu Publisher, Subscriber, Subscription, `request(n)`, `cancel()`.
-- [ ] Không xem demand/backpressure là source ACK hay durable checkpoint.
-- [ ] Phân biệt cold/hot publisher, subscriptions mới, share, cache và replay.
-- [ ] Không subscribe lại một luồng có side effect mà thiếu idempotency.
-- [ ] Không dùng cache trong RAM thay nguồn lưu trữ bền vững.
-- [ ] Dùng `map` cho synchronous transformation, `flatMap` cho inner Publisher async.
-- [ ] Nếu source order quan trọng, dùng `concatMap` hoặc `flatMapSequential` với giới hạn phù hợp.
-- [ ] Không suy completion order là event time hay offset order.
-- [ ] Giới hạn concurrency theo API connection pool, rate limit và tài nguyên sink.
-- [ ] Ước lượng prefetch, buffer bytes, queue depth và payload size.
-- [ ] Không gọi blocking I/O trên event-loop, dùng Scheduler/driver phù hợp.
-- [ ] Không dùng `block()` trong reactive server handler; chỉ ở boundary có chủ ý.
-- [ ] Chọn overflow policy theo ý nghĩa dữ liệu; không drop payment facts bắt buộc xử lý.
-- [ ] Khi buffer đầy, có backpressure/cooperative intake hoặc durable handoff.
-- [ ] Retry/backoff có budget, timeout và classification transient errors.
-- [ ] Không retry identity conflict khi chưa có correction/version policy.
-- [ ] Timeout không chứng minh server chưa commit external effect.
-- [ ] Dùng operationId/idempotency key và reconciliation khi sink ACK bị mất.
-- [ ] Hiểu retry toàn chain có thể resubscribe từ source và phát lại events đã xử lý.
-- [ ] Không dùng `onErrorResume` quá rộng để nuốt business errors.
-- [ ] Không coi `onErrorContinue` là nơi cách ly mọi lỗi dữ liệu.
-- [ ] Không ghi charge/payment/commit ACK trong `doOnNext` hoặc `doFinally`.
-- [ ] Ghi trace/metrics ở mức an toàn, không tạo side effect ngoài ý muốn.
-- [ ] Không dùng productId thay eventId để dedup thanh toán.
-- [ ] Cùng eventId khác canonical payload phải conflict hoặc correction có version.
-- [ ] Không dùng `distinct(eventId)` khi contract yêu cầu kiểm tra payload conflict.
-- [ ] Đối soát raw, unique, replay, accepted, filtered và invalid riêng.
-- [ ] Với số tiền, dùng BigDecimal/minor units, không cộng khác currency.
-- [ ] Kiểm tra từng group count/sum, output keyset và grandTotal.
-- [ ] Không dùng `collectList()/collectMap()` không giới hạn trên stream vô hạn.
-- [ ] Chọn keyed/windowed state và retention phù hợp replay horizon.
-- [ ] Phân biệt processing-time buffer và event-time window.
-- [ ] Late events có allowed lateness, watermark, correction/side output policy.
-- [ ] Dedup state phải tồn tại xuyên micro-batches nếu source có thể replay.
-- [ ] Với nhiều partitions, giữ source cursor riêng; không dùng max completed offset.
-- [ ] Không ACK vượt một khoảng chưa có durable decision hoặc handoff an toàn.
-- [ ] Có checkpoint/state restoration tương ứng source progress.
-- [ ] Có stable logical taskKey và fencing/epoch chống stale worker.
-- [ ] Cần output revision/idempotent replace cho báo cáo tính lại.
-- [ ] Không publish FULL report khi required shards còn thiếu hoặc chưa validate.
-- [ ] Theo dõi inflight requests, latency, buffer, retry, terminal errors và lag.
-- [ ] Không đưa eventId, token, PII vào metric labels cardinality cao.
-- [ ] Test cancel, resubscribe, completion reorder, retry và unknown outcome.
-- [ ] Dùng StepVerifier/virtual time hoặc RxJava TestSubscriber để test signals/timing.
-- [ ] Fault injection ở ranh giới fetch, async I/O, sink commit, ACK, checkpoint và publish.
-- [ ] Benchmark cùng quality gate và concurrency budget, không chỉ đo thời gian.
-- [ ] Nhận diện khi cần distributed processing engine thay vì chỉ Reactor/RxJava.
+- [ ] Identify the real requirement: async I/O, reactive composition, batch, or distributed streaming state.
+- [ ] Avoid converting simple Collections/Stream API logic into reactive pipelines needlessly.
+- [ ] Distinguish asynchronous, non-blocking, concurrency, and CPU parallelism.
+- [ ] Reactor `Flux` is 0..N; `Mono` is 0..1.
+- [ ] RxJava `Flowable` supports backpressure; `Observable` lacks Reactive Streams demand.
+- [ ] Pick `Single`, `Maybe`, and `Completable` by cardinality and terminal semantics.
+- [ ] Understand `Publisher`, `Subscriber`, `Subscription`, `request(n)`, and `cancel()`.
+- [ ] Never equate demand/backpressure with source ACKs or durable checkpoints.
+- [ ] Distinguish cold/hot publishers, fresh subscriptions, `share`, `cache`, and `replay`.
+- [ ] Never resubscribe to a side-effecting stream without idempotency.
+- [ ] Never substitute an in-RAM cache for durable storage.
+- [ ] Use `map` for synchronous transforms and `flatMap` for async inner Publishers.
+- [ ] When source order matters, use `concatMap` or bounded `flatMapSequential`.
+- [ ] Never infer event time or offset order from completion order.
+- [ ] Cap concurrency according to API connection pools, rate limits, and sink capacity.
+- [ ] Budget prefetch, buffer bytes, queue depth, and payload size.
+- [ ] Never call blocking I/O on event-loop threads; use appropriate Schedulers/drivers.
+- [ ] Never call `block()` in reactive server handlers; use it only at intentional boundaries.
+- [ ] Choose overflow policies by data criticality; never drop mandatory payment facts.
+- [ ] When buffers fill, enforce backpressure/cooperative intake or durable handoffs.
+- [ ] Retry/backoff requires budgets, timeouts, and transient-error classification.
+- [ ] Never retry identity conflicts without an explicit correction/version policy.
+- [ ] Timeouts do not prove external servers failed to commit.
+- [ ] Use `operationId`/idempotency keys and reconciliation when sink ACKs drop.
+- [ ] Recognize outer chain retries can resubscribe the source and replay processed events.
+- [ ] Never use broad `onErrorResume` to swallow business failures.
+- [ ] Never treat `onErrorContinue` as general data-error quarantine.
+- [ ] Never execute charges/payments/commit ACKs inside `doOnNext` or `doFinally`.
+- [ ] Emit traces/metrics safely without unintended side effects.
+- [ ] Never use `productId` in place of `eventId` to deduplicate payments.
+- [ ] Same `eventId` with differing canonical payload must conflict or follow versioned correction.
+- [ ] Never use `distinct(eventId)` when contracts require payload conflict detection.
+- [ ] Reconcile raw, unique, replay, accepted, filtered, and invalid counts separately.
+- [ ] Use `BigDecimal`/minor units for money; never sum across currencies.
+- [ ] Verify per-group count/sum, output keysets, and `grandTotal`.
+- [ ] Never use unbounded `collectList()/collectMap()` on infinite streams.
+- [ ] Match keyed/windowed state and retention to the replay horizon.
+- [ ] Distinguish processing-time buffers from event-time windows.
+- [ ] Late events need allowed lateness, watermarks, and correction/side-output policies.
+- [ ] Deduplication state must span micro-batches if sources can replay.
+- [ ] Across partitions, track per-partition cursors; never take max completed offset.
+- [ ] Never ACK past offsets lacking durable decisions or safe handoffs.
+- [ ] Keep checkpoints/state restoration aligned with source progress.
+- [ ] Enforce stable logical `taskKey` and fencing/epochs against stale workers.
+- [ ] Use output revisions/idempotent replacement for recomputed reports.
+- [ ] Never publish a FULL report while required shards remain missing or unvalidated.
+- [ ] Monitor in-flight requests, latency, buffers, retries, terminal errors, and lag.
+- [ ] Never put `eventId`, tokens, or PII into high-cardinality metric labels.
+- [ ] Test cancellation, resubscription, completion reordering, retries, and unknown outcomes.
+- [ ] Use `StepVerifier`/virtual time or RxJava `TestSubscriber` to assert signals/timing.
+- [ ] Inject faults at fetch, async I/O, sink commit, ACK, checkpoint, and publish boundaries.
+- [ ] Benchmark with quality gates and concurrency budgets, not raw elapsed time alone.
+- [ ] Recognize when a distributed processing engine is needed instead of Reactor/RxJava alone.
 
-**Điểm cốt lõi:** Reactor và RxJava giúp Java xử lý **dòng dữ liệu bất đồng bộ** bằng composition, scheduling, error/cancel handling và demand/backpressure theo loại Publisher. Chúng rất hữu ích khi kết nối các bước chuẩn hóa, lọc, join/enrichment và tổng hợp với nhiều I/O không thể chờ tuần tự. Tuy nhiên, pipeline DATA_PROCESSING đáng tin cậy vẫn cần **event identity, dedup, giới hạn tải, event-time semantics, checkpoint, idempotent sink, fencing và đối soát**. Phải phân biệt “reactive operator chạy thành công” với “business effect đã được xử lý và công bố an toàn sau retry, replay và sự cố”.
-
-
-
-
-
-
-
+**Core takeaway:** Reactor and RxJava help Java process **asynchronous data streams** through operator composition, scheduling, error/cancellation handling, and publisher-specific demand/backpressure. They excel at wiring normalization, filtering, enrichment joins, and aggregation when multiple I/O steps cannot wait sequentially. Yet reliable DATA_PROCESSING pipelines still depend on **event identity, deduplication, load bounds, event-time semantics, checkpoints, idempotent sinks, fencing, and reconciliation**. Always separate "reactive operator succeeded" from "business effect safely persisted and published across retries, replays, and outages".

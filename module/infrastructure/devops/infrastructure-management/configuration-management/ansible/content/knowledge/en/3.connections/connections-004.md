@@ -1,89 +1,89 @@
-# Kiểm tra kết nối bằng `ansible.builtin.ping` và phân biệt với ICMP
+# Testing Connectivity with `ansible.builtin.ping` and Distinguishing It from ICMP
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học trong chương **Kết nối**, bạn sẽ:
+After this lesson in the **Connections** chapter, you will be able to:
 
-1. Giải thích vì sao `ansible.builtin.ping` là phép thử khả năng thực thi module Ansible trên máy đích, khác với lệnh `ping` dùng giao thức ICMP.
-2. Dùng câu lệnh ad hoc để kiểm tra `localhost`, một host và một nhóm host trong inventory.
-3. Đọc được kết quả `SUCCESS`, `UNREACHABLE`, `FAILED`, `"ping": "pong"` và `"changed": false`.
-4. Xác định lỗi thuộc lớp mạng, SSH, xác thực, Python trên managed node hay cấu hình inventory và khắc phục theo thứ tự.
-5. Chọn đúng phép thử cho Linux/Unix, Windows và thiết bị mạng; biết giới hạn của `ansible.builtin.ping` trước khi chạy playbook lên nhiều máy.
+1. Explain why `ansible.builtin.ping` tests Ansible's ability to execute modules on a target machine, unlike the `ping` command that uses the ICMP protocol.
+2. Use ad hoc commands to test `localhost`, a single host, and a group of hosts in an inventory.
+3. Interpret `SUCCESS`, `UNREACHABLE`, `FAILED`, `"ping": "pong"`, and `"changed": false` results.
+4. Identify whether a failure lies in the network layer, SSH, authentication, Python on the managed node, or inventory configuration, and troubleshoot in order.
+5. Choose the right test for Linux/Unix, Windows, and network devices, and understand the limits of `ansible.builtin.ping` before running playbooks across many machines.
 
-Trong tự động hóa cấu hình hạ tầng bằng Ansible, bước kiểm tra kết nối giúp xác nhận inventory, tài khoản, phương thức kết nối và khả năng chạy module trước khi áp dụng cấu hình, roles hoặc collections lên hàng loạt máy.
+In infrastructure configuration automation with Ansible, the connectivity check confirms the inventory, accounts, connection method, and ability to run modules before applying configurations, roles, or collections across fleets of machines.
 
-## 2. Hai chữ “ping” nhưng hai phép thử khác nhau
+## 2. Two Uses of "ping", Two Different Tests
 
-Trên terminal, `ping 192.0.2.10` thường là tiện ích gửi **ICMP Echo Request** rồi chờ **ICMP Echo Reply**. Nó giúp kiểm tra một kiểu khả năng truyền thông mạng IP và có thể cung cấp độ trễ, tỷ lệ mất gói; nó **không đăng nhập** hệ thống đích.
+In a terminal, `ping 192.0.2.10` is normally a utility that sends **ICMP Echo Requests** and waits for **ICMP Echo Replies**. It checks one form of IP network reachability and can report latency and packet loss; it does **not log into** the target system.
 
-Ngược lại, `ansible.builtin.ping` là một module có sẵn trong **`ansible-core`**. Module này được gọi bằng lệnh Ansible, dùng kết nối mà inventory cấu hình (thường là SSH với Linux/Unix), đăng nhập, thực thi code Python trên managed node và trả kết quả `pong` khi thành công. Tài liệu Ansible nêu rõ đây **không phải ICMP ping** và yêu cầu Python có thể sử dụng trên máy đích.
+By contrast, `ansible.builtin.ping` is a built-in module in **`ansible-core`**. This module is invoked via an Ansible command, uses the connection configured by the inventory (typically SSH for Linux/Unix), logs in, executes Python code on the managed node, and returns `pong` on success. Ansible documentation explicitly states this is **not an ICMP ping** and requires usable Python on the target machine.
 
-| Tiêu chí | Lệnh hệ điều hành `ping` (ICMP) | Module `ansible.builtin.ping` |
+| Criterion | OS `ping` Command (ICMP) | `ansible.builtin.ping` Module |
 | --- | --- | --- |
-| Thực hiện từ đâu? | Máy chạy tiện ích `ping` | Ansible control node |
-| Kiểu giao tiếp | ICMP Echo Request/Reply | Kết nối Ansible, thường qua SSH đến máy Linux/Unix |
-| Cần tài khoản/SSH key? | Không | Có khi kết nối đích sử dụng xác thực SSH |
-| Cần Python trên managed node? | Không | **Có** đối với module `ansible.builtin.ping` |
-| Kết quả điển hình | Số gói, RTT, mất gói | `"ping": "pong"`, `"changed": false` |
-| Chứng minh được điều gì? | Đường ICMP từ nguồn đến đích phản hồi | Ansible truy cập được và thực thi được module Python ở đích |
-| **Không chứng minh được** | SSH, tài khoản và Python khả dụng | ICMP được bật, ứng dụng khỏe, mọi quyền thao tác đều đủ |
+| Executed from where? | Machine running the `ping` utility | Ansible control node |
+| Communication type | ICMP Echo Request/Reply | Ansible connection, typically over SSH to Linux/Unix machines |
+| Requires account/SSH key? | No | Yes, when the target connection uses SSH authentication |
+| Requires Python on managed node? | No | **Yes** for the `ansible.builtin.ping` module |
+| Typical output | Packet counts, RTT, packet loss | `"ping": "pong"`, `"changed": false` |
+| What does it prove? | ICMP path from source to target responds | Ansible can connect and execute a Python module on the target |
+| **What it does NOT prove** | SSH, account, and Python availability | ICMP is enabled, application is healthy, all task permissions are sufficient |
 
-> **Điểm cốt lõi:** `pong` nghĩa là phép thử *end-to-end* của Ansible đã hoàn tất với cấu hình kết nối hiện tại. Nó **không phải** gói ICMP Echo Reply, không đo RTT mạng theo cùng cách, và không bảo đảm máy đã sẵn sàng cho mọi tác vụ cấu hình.
+> **Key point:** `pong` means Ansible's *end-to-end* test succeeded with the current connection settings. It is **not** an ICMP Echo Reply packet, does not measure network RTT in the same way, and does not guarantee the machine is ready for every configuration task.
 
-### Hai đường xử lý dưới dạng sơ đồ
+### Two Execution Paths as a Diagram
 
 ```mermaid
 flowchart TD
-    subgraph I["Kiểm tra ICMP"]
-        A["Tiện ích ping trên máy nguồn"] --> B["ICMP Echo Request tới IP đích"]
-        B --> C{"Đích có gửi Echo Reply?"}
-        C -->|Có| D["Nhận RTT / số gói phản hồi"]
-        C -->|Không| E["Timeout hoặc lỗi ICMP"]
+    subgraph I["ICMP Check"]
+        A["ping utility on source machine"] --> B["ICMP Echo Request to target IP"]
+        B --> C{"Does target send Echo Reply?"}
+        C -->|Yes| D["Receive RTT / reply packet count"]
+        C -->|No| E["Timeout or ICMP error"]
     end
-    subgraph N["Kiểm tra bằng Ansible"]
-        F["ansible -m ansible.builtin.ping"] --> G["Đọc inventory và connection settings"]
-        G --> H["Kết nối / xác thực, ví dụ SSH"]
-        H --> J["Thực thi module Python trên managed node"]
-        J --> K["Trả dữ liệu JSON: ping = pong"]
+    subgraph N["Ansible Check"]
+        F["ansible -m ansible.builtin.ping"] --> G["Read inventory and connection settings"]
+        G --> H["Connect / authenticate, e.g., SSH"]
+        H --> J["Execute Python module on managed node"]
+        J --> K["Return JSON data: ping = pong"]
     end
 ```
 
-Vì hai phép thử đi qua các cơ chế khác nhau, một máy có thể **ICMP thành công nhưng Ansible thất bại**, hoặc **ICMP bị chặn nhưng Ansible vẫn thành công**.
+Because the two tests traverse different mechanisms, a machine can have **ICMP succeed while Ansible fails**, or **ICMP blocked while Ansible succeeds**.
 
-## 3. Điều kiện trước khi chạy `ansible.builtin.ping`
+## 3. Prerequisites Before Running `ansible.builtin.ping`
 
-Đối với một managed node Linux/Unix truy cập qua SSH, hãy kiểm tra các thành phần sau:
+For a Linux/Unix managed node accessed via SSH, verify the following components:
 
-| Lớp | Điều kiện | Cách xác minh |
+| Layer | Requirement | How to Verify |
 | --- | --- | --- |
-| Control node | Đã cài Ansible với phiên bản Python phù hợp | `ansible --version` |
-| Inventory | Host/group được khai báo, địa chỉ và connection variables đúng | `ansible-inventory -i inventory.ini --graph` |
-| Đường kết nối | Control node đi được tới cổng SSH của máy đích | Kiểm tra DNS/IP, routing, firewall, SSH port; thử `ssh` |
-| Xác thực | Có người dùng hợp lệ và khóa SSH/credential được cấp quyền | Đăng nhập `ssh -i ... user@host` |
-| Runtime trên đích | Python phù hợp có thể được chạy từ tài khoản kết nối | `python3 --version` trên đích hoặc `raw` |
-| Thực thi module | Ansible chạy được module, nhận được dữ liệu trả về | `ansible ... -m ansible.builtin.ping` |
+| Control node | Ansible installed with a compatible Python version | `ansible --version` |
+| Inventory | Hosts/groups declared, addresses and connection variables accurate | `ansible-inventory -i inventory.ini --graph` |
+| Connection path | Control node can reach the target machine's SSH port | Check DNS/IP, routing, firewall, SSH port; test `ssh` |
+| Authentication | Valid user and authorized SSH key/credentials | Log in with `ssh -i ... user@host` |
+| Runtime on target | Compatible Python executable by the connection account | `python3 --version` on target or `raw` |
+| Module execution | Ansible can run the module and receive return data | `ansible ... -m ansible.builtin.ping` |
 
-**Control node** là nơi chạy lệnh `ansible`. **Managed node** là nơi module được thực thi. Phiên bản Python của control node và Python trên managed node có thể khác nhau; cả hai cần đáp ứng yêu cầu của phiên bản `ansible-core` đang sử dụng.
+The **control node** is where the `ansible` command runs. The **managed node** is where the module executes. The Python version on the control node and on the managed node can differ; both must meet the requirements of the `ansible-core` version in use.
 
-Không nên cố sửa kết nối bằng cách tắt kiểm tra SSH host key. Nếu gặp lỗi host key, xác minh fingerprint qua kênh đáng tin cậy rồi điều chỉnh `known_hosts` đúng quy trình.
+Do not try to fix connections by disabling SSH host key checking. If you encounter a host key error, verify the fingerprint over a trusted channel and update `known_hosts` properly.
 
-## 4. Bắt đầu với phép thử an toàn trên `localhost`
+## 4. Starting with a Safe Test on `localhost`
 
-Đây là bài thực hành tối thiểu không cần máy SSH bên ngoài. Chạy trong shell của Linux/macOS hoặc môi trường control node đã chuẩn bị:
+This is a minimal exercise requiring no external SSH machines. Run it in a Linux/macOS shell or a prepared control node environment:
 
 ```bash
 ansible --version
 ansible localhost -i 'localhost,' -c local -m ansible.builtin.ping
 ```
 
-Trong lệnh trên:
+In this command:
 
-- `localhost` là host được nhắm tới.
-- `-i 'localhost,'` khai báo inventory một host ngay trên dòng lệnh; **dấu phẩy cuối** giúp Ansible hiểu đây là danh sách host chứ không phải tên file.
-- `-c local` ép Ansible sử dụng kết nối local thay cho SSH.
-- `-m ansible.builtin.ping` chỉ định module theo **Fully Qualified Collection Name (FQCN)**; dạng ngắn `-m ping` cũng thường chạy được, nhưng dùng tên đầy đủ giúp tránh nhầm module từ các collection khác.
+- `localhost` is the targeted host.
+- `-i 'localhost,'` declares a single-host inventory inline on the command line; the **trailing comma** tells Ansible this is a host list rather than a filename.
+- `-c local` forces Ansible to use the local connection instead of SSH.
+- `-m ansible.builtin.ping` specifies the module by its **Fully Qualified Collection Name (FQCN)**; the short form `-m ping` usually works as well, but using the full name avoids confusion with modules from other collections.
 
-Ví dụ đầu ra (chi tiết interpreter có thể khác):
+Example output (interpreter details may vary):
 
 ```text
 localhost | SUCCESS => {
@@ -95,22 +95,22 @@ localhost | SUCCESS => {
 }
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- `SUCCESS`: module đã chạy và Ansible nhận kết quả thành công.
-- `"ping": "pong"`: giá trị do module trả về theo mặc định.
-- `"changed": false`: phép thử không tạo thay đổi cấu hình.
-- `discovered_interpreter_python`: Python được Ansible phát hiện ở đích; có thể khác trên máy thực tế và có thể không xuất hiện nếu interpreter đã được cấu hình tường minh.
+- `SUCCESS`: the module ran and Ansible received a successful result.
+- `"ping": "pong"`: the default return value from the module.
+- `"changed": false`: the test made no configuration changes.
+- `discovered_interpreter_python`: the Python discovered by Ansible on the target; this may differ on real machines and may not appear if the interpreter is explicitly configured.
 
-Phép thử `localhost` xác minh Ansible và Python tại **chính control node** có thể chạy module local. Nó **không xác minh SSH**, định tuyến hay trạng thái của bất kỳ máy từ xa nào.
+The `localhost` test verifies that Ansible and Python on the **control node itself** can run a local module. It **does not verify SSH**, routing, or the state of any remote machine.
 
-## 5. Thực hành với inventory và máy Linux từ xa
+## 5. Practicing with an Inventory and Remote Linux Machines
 
-Giả định: bạn đã có hai VM Linux thử nghiệm, SSH server đang chạy, tài khoản `deploy` được phép đăng nhập bằng SSH key. Các địa chỉ `192.0.2.10` và `192.0.2.11` dưới đây thuộc dải **ví dụ dành cho tài liệu**; hãy thay bằng địa chỉ thực tế trong phòng lab.
+Assumption: you have two test Linux VMs, the SSH server is running, and the `deploy` account is authorized to log in with an SSH key. The addresses `192.0.2.10` and `192.0.2.11` below belong to the **documentation example** range; replace them with actual addresses in your lab.
 
-### Bước 1. Khai báo inventory
+### Step 1. Declare the Inventory
 
-Tạo file `inventory.ini` trong thư mục bài tập với nội dung:
+Create `inventory.ini` in your exercise directory with the contents:
 
 ```ini
 [linux]
@@ -118,47 +118,47 @@ app01 ansible_host=192.0.2.10 ansible_user=deploy
 app02 ansible_host=192.0.2.11 ansible_user=deploy
 ```
 
-`linux` là tên nhóm; `app01` và `app02` là tên logic trong Ansible; `ansible_host` là địa chỉ kết nối; `ansible_user` là tài khoản trên máy đích. SSH mặc định dùng cổng 22; khi dùng cổng khác, khai báo `ansible_port` cho host tương ứng.
+`linux` is the group name; `app01` and `app02` are logical names in Ansible; `ansible_host` is the connection address; `ansible_user` is the account on the target machine. SSH defaults to port 22; when using another port, declare `ansible_port` for the corresponding host.
 
-Kiểm tra inventory **trước khi mở kết nối**:
+Verify the inventory **before opening connections**:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
 ansible-inventory -i inventory.ini --host app01
 ```
 
-Dòng `--graph` cho biết các host có nằm đúng nhóm hay không. Lệnh `--host` giúp xem biến của host nhưng có thể hiển thị dữ liệu nhạy cảm nếu đã khai báo credentials; chỉ dùng trong môi trường kiểm soát.
+The `--graph` output shows whether hosts are in the expected groups. The `--host` command inspects a host's variables, though it may display sensitive data if credentials are declared; use it only in controlled environments.
 
-### Bước 2. Xác minh SSH độc lập
+### Step 2. Verify SSH Independently
 
-Từ control node, kiểm tra kết nối với một host:
+From the control node, test connecting to one host:
 
 ```bash
 ssh -i ~/.ssh/id_ed25519 deploy@192.0.2.10
 ```
 
-Chọn đúng key thực tế của môi trường. Khi đăng nhập lần đầu, xác minh fingerprint của SSH host key trước khi tin cậy. Sau khi vào máy đích, có thể kiểm tra:
+Select the actual key for your environment. On first login, verify the SSH host key fingerprint before trusting it. Once on the target machine, you can check:
 
 ```bash
 python3 --version
 exit
 ```
 
-Nếu `ssh` không đăng nhập được, hãy giải quyết mạng, địa chỉ, tài khoản hoặc key trước khi nghi ngờ module Ansible. Kiểm tra cổng SSH đúng với inventory; chỉ có ICMP phản hồi chưa đủ.
+If `ssh` cannot log in, resolve networking, addressing, accounts, or keys before suspecting Ansible modules. Check that the SSH port matches the inventory; an ICMP reply alone is not enough.
 
-### Bước 3. Gọi module trên một host và cả nhóm
+### Step 3. Invoke the Module on One Host and on the Group
 
 ```bash
-# Kiểm tra một host qua SSH
+# Test a single host over SSH
 ansible -i inventory.ini app01 -m ansible.builtin.ping \
   --private-key ~/.ssh/id_ed25519
 
-# Kiểm tra cả nhóm linux
+# Test the entire linux group
 ansible -i inventory.ini linux -m ansible.builtin.ping \
   --private-key ~/.ssh/id_ed25519
 ```
 
-Đầu ra ví dụ của một host thành công:
+Example output for a successful host:
 
 ```text
 app01 | SUCCESS => {
@@ -167,20 +167,20 @@ app01 | SUCCESS => {
 }
 ```
 
-Nếu cấu hình SSH đã lưu đúng trong `~/.ssh/config` hoặc dùng `ssh-agent`, có thể không cần `--private-key`. Bạn cũng có thể dùng `-u deploy` để chọn người dùng nếu inventory chưa khai báo. Không để mật khẩu thuần văn bản trong inventory hoặc trực tiếp trong lịch sử shell; dùng SSH key, Ansible Vault hay hệ quản lý credentials phù hợp.
+If SSH settings are already configured in `~/.ssh/config` or `ssh-agent` is in use, `--private-key` may not be needed. You can also use `-u deploy` to specify the user if not declared in the inventory. Do not store plaintext passwords in inventories or directly in shell history; use SSH keys, Ansible Vault, or an appropriate credential management system.
 
-Muốn thử dữ liệu trả về thay cho mặc định `pong`, module có tham số `data`:
+To test a custom return value instead of the default `pong`, the module accepts the `data` parameter:
 
 ```bash
 ansible -i inventory.ini app01 -m ansible.builtin.ping \
   -a 'data=hello'
 ```
 
-Lúc này kết quả mong đợi là `"ping": "hello"`. Đây vẫn là phép thử thực thi module, không phải gói ICMP. **Không dùng** giá trị `data=crash` trong bài kiểm tra bình thường: tài liệu module định nghĩa giá trị này để cố ý phát sinh ngoại lệ.
+The expected output is now `"ping": "hello"`. This is still a module execution test, not an ICMP packet. **Do not use** `data=crash` in normal checks: the module documentation defines that value to intentionally raise an exception.
 
-### Bước 4. Quan sát kết quả khi một nhóm có nhiều máy
+### Step 4. Observing Results Across a Multi-Host Group
 
-Một lượt chạy có thể trả về:
+A run may return:
 
 ```text
 app01 | SUCCESS => {
@@ -194,132 +194,132 @@ app02 | UNREACHABLE! => {
 }
 ```
 
-Đây là ví dụ mô phỏng; lỗi thực tế có thông điệp và các trường khác. Trong trường hợp này, **app01 đạt phép thử**, còn **app02 chưa đạt**. Không được lấy việc một máy thành công để kết luận cả nhóm sẵn sàng chạy playbook.
+This is a simulated example; real errors include additional message details and fields. In this case, **app01 passed the test**, while **app02 did not**. Never infer from one succeeding machine that the entire group is ready to run playbooks.
 
-Để giới hạn bài thử cho một host trong lần chạy tập trung vào nhóm, dùng host pattern trực tiếp hoặc tùy chọn `--limit`:
+To restrict a test to one host during a group-targeted run, use a direct host pattern or the `--limit` option:
 
 ```bash
 ansible -i inventory.ini linux --limit app01 -m ansible.builtin.ping
 ```
 
-**Lưu ý:** lệnh kiểm tra chỉ giúp xác định những host đã chạy được module. Nó không xác minh tính đúng đắn của playbook, role, quyền `become`, Vault secrets, trạng thái dịch vụ hay khả năng truy cập database/API mà playbook cần.
+**Note:** this check only verifies which hosts can execute the module. It does not validate playbook correctness, roles, `become` permissions, Vault secrets, service status, or access to databases/APIs that the playbook requires.
 
-## 6. Tại sao ICMP và Ansible cho kết quả khác nhau?
+## 6. Why Do ICMP and Ansible Produce Different Results?
 
-Giả sử từ control node tới `app01`, bạn chạy cả:
+Suppose from the control node to `app01`, you run both:
 
 ```bash
-# Trên Linux/macOS, gửi 3 ICMP Echo Requests
+# On Linux/macOS, send 3 ICMP Echo Requests
 ping -c 3 192.0.2.10
 
-# Chạy module Ansible qua SSH
+# Run the Ansible module over SSH
 ansible -i inventory.ini app01 -m ansible.builtin.ping
 ```
 
-| ICMP | `ansible.builtin.ping` | Cách hiểu hợp lý |
+| ICMP | `ansible.builtin.ping` | Reasonable Interpretation |
 | --- | --- | --- |
-| **Thành công** | **SUCCESS / pong** | ICMP có phản hồi và Ansible chạy được module; vẫn chưa xác minh dịch vụ/role |
-| **Thành công** | **UNREACHABLE** | ICMP đi được nhưng SSH có thể bị chặn, sai cổng, sai key/tài khoản hoặc host key chưa hợp lệ |
-| **Thành công** | **FAILED** | SSH có thể đã thông nhưng môi trường chạy module lỗi, chẳng hạn Python không có hoặc không phù hợp |
-| **Timeout** | **SUCCESS / pong** | ICMP có thể bị chặn nhưng SSH và việc chạy module vẫn hoạt động |
-| **Timeout** | **UNREACHABLE/FAILED** | Cần kiểm tra theo từng lớp; chưa đủ dữ kiện để quy ngay cho “mạng hỏng” |
+| **Success** | **SUCCESS / pong** | ICMP responds and Ansible can run modules; services/roles are still unverified |
+| **Success** | **UNREACHABLE** | ICMP works, but SSH may be blocked, wrong port, wrong key/account, or untrusted host key |
+| **Success** | **FAILED** | SSH likely succeeded, but the module runtime failed—e.g., Python is missing or incompatible |
+| **Timeout** | **SUCCESS / pong** | ICMP may be blocked while SSH and module execution still work |
+| **Timeout** | **UNREACHABLE/FAILED** | Must inspect layer by layer; insufficient evidence to immediately blame "network down" |
 
-Trạng thái `FAILED` và `UNREACHABLE` phụ thuộc nguyên nhân, connection plugin và phiên bản Ansible. Dùng **thông điệp lỗi cụ thể** để chẩn đoán; bảng chỉ nêu tình huống điển hình.
+`FAILED` and `UNREACHABLE` states depend on the root cause, connection plugin, and Ansible version. Use the **specific error message** to diagnose; the table only lists typical cases.
 
-Ví dụ máy chủ có firewall từ chối ICMP Echo nhưng cho phép TCP/22. `ping -c 3` sẽ không nhận reply, còn Ansible vẫn có thể xác thực bằng SSH và trả `pong`. Ngược lại, máy có thể trả ICMP nhưng cổng SSH bị chặn hoặc người dùng không có key; Ansible sẽ thất bại.
+For instance, a server may have a firewall dropping ICMP Echo while allowing TCP/22. `ping -c 3` receives no replies, while Ansible can still authenticate via SSH and return `pong`. Conversely, a machine may answer ICMP while SSH is blocked or the user lacks a key; Ansible will fail.
 
-Nếu muốn đo mất gói và RTT, dùng công cụ mạng phù hợp như tiện ích ICMP `ping`, `traceroute` hoặc các công cụ giám sát thích hợp. Thời gian chạy `ansible.builtin.ping` gồm cả chi phí thiết lập kết nối, xác thực và thực thi module nên **không thay thế** số đo ICMP RTT.
+If you need to measure packet loss and RTT, use appropriate networking tools such as the ICMP `ping` utility, `traceroute`, or proper monitoring tools. The runtime of `ansible.builtin.ping` includes connection setup, authentication, and module execution overhead, so it **does not replace** ICMP RTT measurements.
 
-## 7. Chẩn đoán theo lớp thay vì thử lại ngẫu nhiên
+## 7. Diagnosing Layer by Layer Instead of Guessing
 
-Khi nhận `UNREACHABLE` hoặc `FAILED`, đi từ inventory tới transport rồi mới tới runtime trên máy đích:
+When receiving `UNREACHABLE` or `FAILED`, work from inventory to transport and then to the target runtime:
 
 ```mermaid
 flowchart TD
-    A["ansible.builtin.ping không trả pong"] --> B{"Host có trong inventory?"}
-    B -->|Không| C["Sửa -i, group/host pattern, ansible_host"]
-    B -->|Có| D{"DNS/IP, TCP/SSH và xác thực hoạt động?"}
-    D -->|Không| E["Kiểm tra routing, port, firewall, user, key, host key"]
-    D -->|Có| F{"Python usable trên managed node?"}
-    F -->|Không| G["Kiểm tra bằng raw, cài/chọn Python phù hợp"]
-    F -->|Có| H["Đọc lỗi module và chạy -vvv có kiểm soát"]
-    H --> I["Sửa interpreter / permissions / plugin, rồi thử lại"]
+    A["ansible.builtin.ping does not return pong"] --> B{"Is host in inventory?"}
+    B -->|No| C["Fix -i, group/host pattern, ansible_host"]
+    B -->|Yes| D{"Do DNS/IP, TCP/SSH, and auth work?"}
+    D -->|No| E["Check routing, port, firewall, user, key, host key"]
+    D -->|Yes| F{"Is Python usable on managed node?"}
+    F -->|No| G["Check with raw, install/select suitable Python"]
+    F -->|Yes| H["Read module error and run -vvv carefully"]
+    H --> I["Fix interpreter / permissions / plugin, then retry"]
     C --> A
     E --> A
     G --> A
     I --> A
 ```
 
-### Các lỗi phổ biến và hướng giải quyết
+### Common Errors and Remedies
 
-| Lỗi/thông điệp tiêu biểu | Tầng cần điều tra | Hành động có ích |
+| Typical Error / Message | Layer to Investigate | Useful Action |
 | --- | --- | --- |
-| `Could not match supplied host pattern` | Inventory/host pattern | Chạy `ansible-inventory --graph`, kiểm tra đúng tên nhóm và `-i` |
-| `Name or service not known` | DNS/địa chỉ | Kiểm tra hostname, `ansible_host`, DNS, VPN và route |
-| `Connection timed out`, `No route to host` | Network/SSH port | Kiểm tra máy chạy, cổng SSH, firewall, security group và đường kết nối |
-| `Connection refused` | SSH service/cổng | Kiểm tra `sshd` đang chạy, cổng khai báo và chính sách mạng |
-| `Permission denied (publickey)` | Xác thực SSH | Kiểm tra `ansible_user`, authorized_keys, quyền file key và SSH agent |
-| `Host key verification failed` | Kiểm tra danh tính SSH | Xác minh fingerprint với quản trị viên rồi cập nhật `known_hosts` chính xác |
-| `/usr/bin/python: not found` hoặc lỗi interpreter | Python của managed node | Dùng `raw` để kiểm tra Python, cài nếu thiếu hoặc khai báo `ansible_python_interpreter` chính xác |
-| `MODULE FAILURE` hoặc JSON parse error | Thực thi module/remote shell | Xem lỗi đầy đủ; kiểm tra Python, shell profile in thông báo rác, quyền thư mục tạm và dependencies |
+| `Could not match supplied host pattern` | Inventory / host pattern | Run `ansible-inventory --graph`, verify group names and `-i` |
+| `Name or service not known` | DNS / address | Check hostname, `ansible_host`, DNS, VPN, and routing |
+| `Connection timed out`, `No route to host` | Network / SSH port | Check whether host is running, SSH port, firewall, security group, and network path |
+| `Connection refused` | SSH service / port | Check `sshd` is running, configured port, and network policies |
+| `Permission denied (publickey)` | SSH authentication | Check `ansible_user`, `authorized_keys`, key file permissions, and SSH agent |
+| `Host key verification failed` | SSH identity verification | Verify fingerprint with an administrator and update `known_hosts` properly |
+| `/usr/bin/python: not found` or interpreter error | Managed node Python | Use `raw` to check Python, install if missing or set `ansible_python_interpreter` accurately |
+| `MODULE FAILURE` or JSON parse error | Module execution / remote shell | Inspect full error; check Python, shell profile printing noisy output, temp dir permissions, and dependencies |
 
-**Ví dụ kiểm tra theo từng bước:**
+**Step-by-step diagnostic example:**
 
 ```bash
-# Xác minh host và biến inventory
+# Verify host and inventory variables
 ansible-inventory -i inventory.ini --host app01
 
-# Thử SSH trực tiếp
+# Test direct SSH
 ssh -i ~/.ssh/id_ed25519 deploy@192.0.2.10
 
-# Khi cần, xem trace Ansible để khoanh vùng kết nối/module
+# When needed, inspect Ansible trace to isolate connection/module issues
 ansible -i inventory.ini app01 -m ansible.builtin.ping -vvv
 ```
 
-`-vvv` hiển thị thông tin gỡ lỗi chi tiết (câu lệnh kết nối, đường dẫn module, lỗi interpreter). Khi lưu/chia sẻ log, cần che dữ liệu nhạy cảm, địa chỉ nội bộ và mọi credential. Tránh tăng verbose mặc định trong log production.
+`-vvv` prints detailed debugging output (connection command, module paths, interpreter errors). When saving or sharing logs, redact sensitive data, internal addresses, and all credentials. Avoid enabling high verbosity by default in production logs.
 
-### Máy Linux chưa có Python thì sao?
+### What If a Linux Machine Has No Python Yet?
 
-`ansible.builtin.ping` cần Python trên managed node. Các image Linux cực gọn hoặc máy vừa bootstrap có thể chưa có `python3`, dù SSH đã đăng nhập thành công. Module **`ansible.builtin.raw`** là ngoại lệ hữu ích: chạy câu lệnh qua shell kết nối và **không cần Python phía đích**.
+`ansible.builtin.ping` requires Python on the managed node. Minimal Linux images or freshly bootstrapped hosts may not have `python3` installed yet, even when SSH login succeeds. The **`ansible.builtin.raw`** module is a helpful exception: it executes commands directly over the connection shell and **does not require Python on the target**.
 
 ```bash
-# Kiểm tra Python từ xa mà không cần chạy module Python
+# Check Python remotely without running a Python module
 ansible -i inventory.ini app01 -m ansible.builtin.raw \
   -a 'command -v python3'
 
-# Sau khi đã xác nhận python3 tồn tại tại /usr/bin/python3:
+# After confirming python3 exists at /usr/bin/python3:
 ansible -i inventory.ini app01 -m ansible.builtin.ping \
   -e 'ansible_python_interpreter=/usr/bin/python3'
 ```
 
-Nếu không tìm thấy Python, cài bằng công cụ quản lý hệ thống và quyền đã được phép trong môi trường lab, rồi chạy lại. Không tự động giả định mọi Linux đều dùng đường dẫn `/usr/bin/python3`; xác định từ máy thực và chọn interpreter đáp ứng ma trận hỗ trợ của phiên bản Ansible.
+If Python is not found, install it using the system management tool and authorized privileges in your lab environment, then re-run. Do not assume all Linux systems use `/usr/bin/python3`; check on the real machine and pick an interpreter matching your Ansible version's support matrix.
 
-Module `raw` hữu ích cho bootstrap, nhưng không có đầy đủ khả năng/idempotency mà các module Ansible có cấu trúc cung cấp. Khi Python đã sẵn sàng, trở lại dùng module phù hợp thay cho các lệnh shell tùy ý.
+The `raw` module is useful for bootstrapping, but it lacks the structured behavior and idempotency provided by standard Ansible modules. Once Python is ready, switch back to proper modules instead of arbitrary shell commands.
 
-## 8. Đích là Windows hoặc thiết bị mạng thì dùng gì?
+## 8. What to Use for Windows or Network Devices
 
-Module `ansible.builtin.ping` hướng tới các managed node POSIX có Python. Đừng áp dụng máy móc cùng một module cho mọi loại máy.
+The `ansible.builtin.ping` module targets POSIX managed nodes with Python. Do not mechanically apply the same module to every type of machine.
 
-| Loại managed node | Phép thử Ansible phù hợp | Điểm cần phân biệt |
+| Managed Node Type | Appropriate Ansible Test | Key Distinction |
 | --- | --- | --- |
-| Linux/Unix có Python | `ansible.builtin.ping` | Kiểm tra kết nối và khả năng chạy module Python |
-| Windows qua WinRM/PSRP hoặc connection phù hợp | `ansible.windows.win_ping` | Kiểm tra kết nối quản lý và thực thi module Windows; **không gửi ICMP** |
-| Thiết bị mạng (switch/router) | Module/connection plugin tương ứng với nền tảng; `ansible.netcommon.net_ping` khi cần thử ICMP **từ chính thiết bị mạng tới một đích** | `net_ping` không phải bản thay thế trực tiếp cho `builtin.ping` để kiểm tra runtime Python trên router |
-| Control node tự kiểm tra | `ansible.builtin.ping` với `-c local` | Chỉ kiểm tra môi trường local |
+| Linux/Unix with Python | `ansible.builtin.ping` | Tests connectivity and Python module execution |
+| Windows via WinRM/PSRP or suitable connection | `ansible.windows.win_ping` | Tests management connectivity and Windows module execution; **does not send ICMP** |
+| Network device (switch/router) | Platform-appropriate module/connection plugin; `ansible.netcommon.net_ping` when testing ICMP **from the network device itself to a target** | `net_ping` is not a drop-in replacement for `builtin.ping` to check Python runtime on a router |
+| Control node self-test | `ansible.builtin.ping` with `-c local` | Tests only the local environment |
 
-Với Windows, có thể cài collection cần thiết nếu chưa có:
+For Windows, install the required collection if not yet present:
 
 ```bash
 ansible-galaxy collection list ansible.windows
 ansible-galaxy collection install ansible.windows
 
-# Ví dụ chỉ chạy khi inventory đã khai báo kết nối Windows hợp lệ
+# Example run only when the inventory defines a valid Windows connection
 ansible -i inventory.ini windows -m ansible.windows.win_ping
 ```
 
-Lệnh `ansible.windows.win_ping` cần Windows inventory, WinRM/PSRP (hoặc connection plugin phù hợp), quyền truy cập và điều kiện runtime đúng. **Không** tự suy rằng nhóm `windows` trong file inventory mẫu Linux ở trên đã tồn tại; đây là lệnh minh họa cho inventory Windows được cấu hình riêng.
+`ansible.windows.win_ping` requires a Windows inventory, WinRM/PSRP (or an appropriate connection plugin), access permissions, and proper runtime conditions. Do **not** assume the `windows` group exists in the Linux sample inventory above; this command illustrates a separately configured Windows inventory.
 
-Với một network device có khả năng ping tới máy đích, `ansible.netcommon.net_ping` dùng `dest` để ra lệnh kiểm tra khả năng reachability **từ thiết bị mạng**, ví dụ theo tài liệu:
+For a network device capable of pinging a target machine, `ansible.netcommon.net_ping` uses `dest` to test reachability **from the network device**, for example per the documentation:
 
 ```yaml
 - name: Check reachability from a supported network device
@@ -327,13 +327,13 @@ Với một network device có khả năng ping tới máy đích, `ansible.netc
     dest: 192.0.2.20
 ```
 
-Module này cần collection `ansible.netcommon`, nền tảng `ansible_network_os` tương thích và connection plugin được hỗ trợ. Nó phục vụ mục đích kiểm tra đường mạng từ thiết bị, khác với kiểm tra Python/SSH của `ansible.builtin.ping`.
+This module requires the `ansible.netcommon` collection, a compatible `ansible_network_os` platform, and a supported connection plugin. It checks network reachability from the device, unlike `ansible.builtin.ping` which checks Python/SSH.
 
-## 9. Dùng `wait_for_connection` khi máy vừa được cấp phát
+## 9. Using `wait_for_connection` When Machines Are Newly Provisioned
 
-`ansible.builtin.ping` là **phép thử một lần** lý tưởng trước khi chạy tác vụ. Trong pipeline provision VM rồi cấu hình, máy mới có thể cần thời gian khởi động mạng và SSH. Dùng `ansible.builtin.wait_for_connection` để tự thử lại đến một thời hạn nhất định trước khi chạy các task tiếp theo.
+`ansible.builtin.ping` is an ideal **one-shot test** before running tasks. In pipelines that provision a VM and then configure it, a newly booted machine may need time for networking and SSH to come up. Use `ansible.builtin.wait_for_connection` to automatically retry until a timeout before executing subsequent tasks.
 
-Ví dụ một playbook thử trên nhóm `linux` đã có trong inventory:
+Example playbook running on the `linux` group already in the inventory:
 
 ```yaml
 ---
@@ -351,60 +351,60 @@ Ví dụ một playbook thử trên nhóm `linux` đã có trong inventory:
       ansible.builtin.setup:
 ```
 
-Ở đây `gather_facts: false` tránh thu thập facts trước khi kết nối sẵn sàng. Module `wait_for_connection` kiểm tra kết nối theo cấu hình Ansible và thử thực thi kiểu `ping`/`win_ping` tương ứng; nó phù hợp với máy Linux hoặc Windows có connection phù hợp, không phải cơ chế chờ ICMP đơn thuần.
+Here, `gather_facts: false` prevents gathering facts before the connection is ready. `wait_for_connection` checks the connection per Ansible settings and runs an equivalent `ping`/`win_ping` test; it suits Linux or Windows hosts with proper connections, and is not a plain ICMP wait mechanism.
 
-Nếu máy thiếu Python hoặc thông tin đăng nhập sai, tăng thời gian chờ sẽ **không tự sửa lỗi**. Phải bảo đảm điều kiện runtime và credentials trước khi cho phép playbook cấu hình hàng loạt.
+If a machine lacks Python or has invalid credentials, increasing the timeout will **not fix the failure**. Ensure runtime conditions and credentials are in place before letting playbooks configure fleets.
 
-## 10. Bài tập thực hành và tự đánh giá
+## 10. Hands-on Exercises and Self-Assessment
 
-### Bài A: xác minh môi trường local
+### Exercise A: Verify the Local Environment
 
-Chạy:
+Run:
 
 ```bash
 ansible localhost -i 'localhost,' -c local -m ansible.builtin.ping
 ```
 
-Ghi lại dòng `SUCCESS`, giá trị `ping`, trường `changed` và interpreter được phát hiện (nếu có). Giải thích vì sao kết quả này không chứng minh SSH tới một VM khác đã thông.
+Note the `SUCCESS` line, the `ping` value, the `changed` field, and the discovered interpreter (if shown). Explain why this result does not prove SSH to another VM works.
 
-**Kỳ vọng:** `SUCCESS`, `"ping": "pong"`, `"changed": false`. Lệnh chạy local nên không kiểm tra kết nối SSH bên ngoài.
+**Expected:** `SUCCESS`, `"ping": "pong"`, `"changed": false`. The command runs locally and does not test any external SSH connection.
 
-### Bài B: một host ICMP thành công nhưng Ansible `UNREACHABLE`
+### Exercise B: Host Answers ICMP, but Ansible Reports `UNREACHABLE`
 
-Tại control node, tiện ích `ping` nhận Echo Reply từ máy lab. Lệnh `ansible ... -m ansible.builtin.ping` lại in `Permission denied (publickey)`.
+On the control node, the `ping` utility receives Echo Replies from the lab machine. However, `ansible ... -m ansible.builtin.ping` prints `Permission denied (publickey)`.
 
-**Câu hỏi:** Có thể kết luận mạng lỗi không? Cần kiểm tra gì?
+**Question:** Can you conclude the network is broken? What should you inspect?
 
-**Gợi ý đáp án:** ICMP đã đi được; lỗi nằm ở xác thực SSH hoặc tài khoản/khóa đang chọn. Kiểm tra `ansible_user`, key được SSH agent nạp, cấu hình `authorized_keys` và đăng nhập SSH độc lập; không cần thay đổi cấu hình ICMP.
+**Answer hint:** ICMP is already working; the issue lies in SSH authentication or the chosen account/key. Inspect `ansible_user`, keys loaded in SSH agent, `authorized_keys`, and standalone SSH login; no ICMP configuration changes are needed.
 
-### Bài C: ICMP timeout nhưng module vẫn trả `pong`
+### Exercise C: ICMP Times Out, but the Module Still Returns `pong`
 
-**Câu hỏi:** Có nghịch lý không? Bạn nên dùng kết quả nào để quyết định có thể tiếp tục test playbook trên máy lab?
+**Question:** Is this a contradiction? Which result should you rely on to decide whether to proceed with testing playbooks on the lab machine?
 
-**Gợi ý đáp án:** Không. ICMP có thể bị firewall chặn trong khi SSH vẫn được cho phép. Với mục tiêu chạy Ansible module, `pong` là bằng chứng hữu ích hơn; vẫn cần kiểm tra quyền, dependencies và những điều kiện riêng của playbook.
+**Answer hint:** No. ICMP may be blocked by a firewall while SSH is still permitted. For running Ansible modules, `pong` is more useful evidence; you must still verify permissions, dependencies, and playbook-specific requirements.
 
-### Bài D: SSH thành công, module báo lỗi Python
+### Exercise D: SSH Succeeds, Module Reports a Python Error
 
-**Câu hỏi:** Vì sao `ssh deploy@host` thành công nhưng `ansible.builtin.ping` vẫn thất bại? Cách điều tra an toàn?
+**Question:** Why can `ssh deploy@host` succeed while `ansible.builtin.ping` still fails? What is a safe way to investigate?
 
-**Gợi ý đáp án:** SSH chỉ xác nhận truy cập shell; module cần Python usable ở máy đích. Dùng `ansible.builtin.raw` để kiểm tra `command -v python3`, kiểm tra phiên bản, rồi cài/chọn `ansible_python_interpreter` tương thích nếu cần; thử lại `ping`.
+**Answer hint:** SSH only confirms shell access; the module requires usable Python on the target machine. Use `ansible.builtin.raw` to run `command -v python3`, verify the version, then install or set a compatible `ansible_python_interpreter` if needed; retest `ping`.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Phân biệt được **ICMP Echo** với **kết nối Ansible + module Python**.
-- [ ] Chạy thành công phép thử `localhost` và giải thích được mọi trường quan trọng trong output.
-- [ ] Xác minh được host/group trong inventory và thử một Linux host thật khi có môi trường lab.
-- [ ] Biết đọc `UNREACHABLE` và `FAILED` theo **thông điệp lỗi cụ thể**, không dựa một mình vào ICMP.
-- [ ] Biết chọn `win_ping` cho Windows, hiểu `net_ping` thực hiện ping từ network device, và dùng `wait_for_connection` khi cần chờ host sẵn sàng.
+- [ ] Can distinguish **ICMP Echo** from **Ansible connection + Python module**.
+- [ ] Successfully ran the `localhost` test and can explain every key field in the output.
+- [ ] Verified hosts/groups in an inventory and tested a real Linux host when a lab environment is available.
+- [ ] Know how to interpret `UNREACHABLE` and `FAILED` from the **specific error message**, rather than relying solely on ICMP.
+- [ ] Know to choose `win_ping` for Windows, understand `net_ping` pings from a network device, and use `wait_for_connection` when waiting for a host to become ready.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-1. [`ansible.builtin.ping` — Try to connect, verify Python, return pong](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ping_module.html): cách hoạt động, tham số `data`, `pong`, yêu cầu Python.
-2. [Ansible — Getting started: Building an inventory](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_inventory.html): inventory, `ansible-inventory`, ad hoc ping và ví dụ output.
-3. [Ansible — Connection methods and details](https://docs.ansible.com/projects/ansible/latest/user_guide/connection_details.html): user, SSH keys, host key checking và phương thức kết nối.
-4. [`ansible.builtin.raw`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/raw_module.html): chẩn đoán/chuẩn bị máy chưa có Python.
-5. [`ansible.builtin.wait_for_connection`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): đợi host trở nên khả dụng.
-6. [`ansible.windows.win_ping`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_ping_module.html): kiểm tra kết nối quản lý máy Windows.
-7. [`ansible.netcommon.net_ping`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/netcommon/net_ping_module.html): dùng ping từ thiết bị mạng tới địa chỉ đích.
+1. [`ansible.builtin.ping` — Try to connect, verify Python, return pong](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ping_module.html): how it works, `data` parameter, `pong`, Python requirements.
+2. [Ansible — Getting started: Building an inventory](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_inventory.html): inventory, `ansible-inventory`, ad hoc ping, and output examples.
+3. [Ansible — Connection methods and details](https://docs.ansible.com/projects/ansible/latest/user_guide/connection_details.html): users, SSH keys, host key checking, and connection methods.
+4. [`ansible.builtin.raw`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/raw_module.html): diagnosing/preparing machines without Python.
+5. [`ansible.builtin.wait_for_connection`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): waiting for a host to become usable.
+6. [`ansible.windows.win_ping`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_ping_module.html): testing management connectivity to Windows hosts.
+7. [`ansible.netcommon.net_ping`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/netcommon/net_ping_module.html): pinging a target address from a network device.
 
-**Ghi nhớ để vận hành nhiều máy nhất quán:** `ansible.builtin.ping` xác nhận một bước nền tảng: Ansible có thể kết nối và chạy module trên một managed node tại thời điểm kiểm tra. Trước khi triển khai playbook, hãy kết hợp kết quả này với inventory chính xác, quyền thực thi, dependencies và các kiểm tra phù hợp với tác vụ thực tế.
+**Takeaway for consistent multi-host operations:** `ansible.builtin.ping` confirms one foundational step: Ansible can connect and run a module on a managed node at the time of testing. Before deploying playbooks, combine this result with an accurate inventory, execution permissions, dependencies, and checks tailored to the real workload.

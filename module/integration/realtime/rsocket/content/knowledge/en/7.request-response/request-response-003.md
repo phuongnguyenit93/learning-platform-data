@@ -1,26 +1,26 @@
-# Biểu diễn phản hồi có dữ liệu, hoàn thành rỗng và thất bại
+# Representing Responses with Data, Empty Completion, and Failure
 
-Request-response là interaction model của RSocket dành cho thao tác gửi một request và nhận tối đa một kết quả. Trong Java, Reactor thường biểu diễn kết quả đó bằng **Mono<T>**. Một Mono có thể phát một giá trị rồi hoàn tất, hoàn tất mà không phát giá trị, hoặc kết thúc bằng lỗi. Ba trạng thái này mang ý nghĩa khác nhau đối với client và cần được thiết kế rõ ràng ở cả server lẫn client.
+Request-response is RSocket's interaction model for sending one request and receiving at most one result. In Java, Reactor typically represents that result with **Mono<T>**. A `Mono` can emit one value and complete, complete without emitting a value, or terminate with an error. These three states carry different meanings for the client and must be clearly designed on both the server and client sides.
 
-Ví dụ, khi tìm đơn hàng, server có thể trả về đơn hàng tìm thấy, cho biết không có đơn hàng phù hợp, hoặc báo lỗi khi request không hợp lệ hay dịch vụ lưu trữ gặp sự cố. Cách chọn giữa một phản hồi có dữ liệu, một completion rỗng và một lỗi ảnh hưởng đến cách client hiển thị kết quả, retry, ghi log và xử lý nghiệp vụ.
+For example, when looking up an order, the server might return the found order, indicate that no matching order exists, or report an error when the request is invalid or the storage service fails. How you choose between a response with data, an empty completion, and an error affects how the client displays results, retries, logs, and handles business logic.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả ba trạng thái kết thúc của **Mono** trong một request-response.
-- Triển khai handler Spring RSocket trả về kết quả có dữ liệu, rỗng hoặc lỗi.
-- Phân biệt trường hợp không tìm thấy dữ liệu với lỗi kỹ thuật và lỗi nghiệp vụ.
-- Xử lý empty completion và error signal ở phía client.
-- Chọn thời điểm dùng response DTO có kiểu kết quả rõ ràng thay vì dùng lỗi cho mọi trường hợp.
-- Áp dụng timeout, retry có điều kiện và cancellation mà không làm sai ngữ nghĩa request.
-- Kiểm thử từng trạng thái bằng Reactor Test và StepVerifier.
+- Describe the three terminal states of **Mono** in a request-response interaction.
+- Implement Spring RSocket handlers returning data, empty, or error results.
+- Distinguish missing-data cases from technical errors and business errors.
+- Handle empty completion and error signals on the client side.
+- Choose when to use a response DTO with explicit result types instead of using errors for every case.
+- Apply timeouts, conditional retries, and cancellation without breaking request semantics.
+- Test each state using Reactor Test and `StepVerifier`.
 
-## 1. Request-response và Mono
+## 1. Request-response and Mono
 
-Request-response gồm một request từ requester và một kết quả từ responder. Nó phù hợp với các thao tác như đọc hồ sơ, kiểm tra trạng thái đơn hàng, tính phí hoặc xác nhận một lệnh.
+Request-response consists of one request from the requester and one result from the responder. It suits operations such as reading a profile, checking order status, calculating fees, or confirming a command.
 
-Trong Spring RSocket, handler thường trả về **Mono<T>**:
+In Spring RSocket, handlers typically return **Mono<T>**:
 
 ~~~java
 @Controller
@@ -39,7 +39,7 @@ public class OrderController {
 }
 ~~~
 
-Phía client dùng **RSocketRequester** để gửi request và giải mã response thành kiểu mong muốn:
+On the client side, **RSocketRequester** sends the request and decodes the response into the expected type:
 
 ~~~java
 Mono<OrderView> response = requester
@@ -48,23 +48,23 @@ Mono<OrderView> response = requester
         .retrieveMono(OrderView.class);
 ~~~
 
-**retrieveMono(OrderView.class)** trả về một Mono. Client cần xử lý cả ba khả năng: có OrderView, không có giá trị nhưng hoàn tất, hoặc kết thúc bằng lỗi. Không nên giả định rằng mọi request thành công đều nhất thiết phát ra một object.
+**retrieveMono(OrderView.class)** returns a `Mono`. The client needs to handle all three possibilities: receiving an `OrderView`, completing with no value, or terminating with an error. You should not assume every successful request necessarily emits an object.
 
-### 1.1. Ba trạng thái của Mono
+### 1.1. The three states of Mono
 
-| Trạng thái | Tín hiệu Reactor | Ý nghĩa ở tầng ứng dụng |
+| State | Reactor signal | Application-layer meaning |
 |---|---|---|
-| Có dữ liệu | **onNext(value)** rồi **onComplete()** | Server trả về một kết quả |
-| Hoàn thành rỗng | **onComplete()** mà không có **onNext** | Request hoàn tất thành công nhưng không có giá trị |
-| Thất bại | **onError(error)** | Request không hoàn tất thành công; client nhận lỗi |
+| With data | **onNext(value)** then **onComplete()** | The server returned a result |
+| Empty completion | **onComplete()** without **onNext** | The request completed successfully, but there is no value |
+| Failure | **onError(error)** | The request did not complete successfully; the client receives an error |
 
-Một Mono chỉ phát tối đa một giá trị. Sau **onComplete** hoặc **onError**, publisher đã kết thúc và không phát thêm tín hiệu. **onError** là tín hiệu terminal; nếu muốn phục hồi, phải chuyển sang một publisher khác bằng operator như **onErrorResume** hoặc thực hiện retry.
+A `Mono` emits at most one value. After **onComplete** or **onError**, the publisher has terminated and emits no further signals. **onError** is a terminal signal; to recover, you must switch to another publisher using an operator like **onErrorResume** or perform a retry.
 
-Ở ranh giới RSocket, runtime chuyển kết quả reactive thành tín hiệu của interaction. Một response có dữ liệu được gửi dưới dạng payload hoàn tất; một kết quả rỗng được quan sát ở client như completion mà không có giá trị ứng dụng; lỗi được truyền qua đường lỗi của interaction. Cách biểu diễn byte cụ thể của payload rỗng phụ thuộc vào adapter và codec, vì vậy code ứng dụng nên dựa trên semantics của Mono thay vì giả định có một object rỗng.
+At the RSocket boundary, the runtime translates reactive signals into interaction signals. A response with data is sent as a completed payload; an empty result is observed on the client as completion without an application value; an error is transmitted through the interaction's error path. The exact byte representation of an empty payload depends on the adapter and codec, so application code should rely on `Mono` semantics rather than assuming an empty object exists.
 
-## 2. Phản hồi thành công có dữ liệu
+## 2. Successful response with data
 
-Khi tìm thấy dữ liệu, service phát một giá trị. **Mono.just** phù hợp khi giá trị đã có sẵn:
+When data is found, the service emits a value. **Mono.just** is suitable when the value is already available:
 
 ~~~java
 public Mono<OrderView> findCached(String orderId) {
@@ -78,7 +78,7 @@ public Mono<OrderView> findCached(String orderId) {
 }
 ~~~
 
-Với thao tác bất đồng bộ, repository hoặc service thường trả về Mono:
+For asynchronous operations, a repository or service typically returns a `Mono`:
 
 ~~~java
 public Mono<OrderView> findById(String orderId) {
@@ -91,7 +91,7 @@ public Mono<OrderView> findById(String orderId) {
 }
 ~~~
 
-Nếu repository tìm thấy đơn hàng, **map** chuyển entity thành DTO và Mono phát đúng một OrderView. Khi client nhận giá trị, có thể tiếp tục xử lý bằng **map**, **flatMap** hoặc **doOnNext**:
+If the repository finds the order, **map** transforms the entity into a DTO and `Mono` emits exactly one `OrderView`. When the client receives the value, it can continue processing with **map**, **flatMap**, or **doOnNext**:
 
 ~~~java
 Mono<OrderView> response = requester.route("orders.find")
@@ -103,24 +103,24 @@ Mono<OrderView> response = requester.route("orders.find")
         ));
 ~~~
 
-**doOnNext** chỉ chạy khi Mono phát giá trị. Nó không chạy khi response hoàn tất rỗng. Nếu cần quan sát mọi kết thúc, kể cả rỗng và lỗi, hãy chọn các hook phù hợp như **doOnSuccess**, **doOnError** và **doFinally**, đồng thời hiểu rằng tham số của **doOnSuccess** có thể là null khi Mono hoàn tất rỗng.
+**doOnNext** only runs when `Mono` emits a value. It does not run when the response completes empty. If you need to observe every termination, including empty and error cases, choose appropriate hooks such as **doOnSuccess**, **doOnError**, and **doFinally**, and understand that the argument to **doOnSuccess** can be `null` when the `Mono` completes empty.
 
-### 2.1. Không dùng null làm response
+### 2.1. Do not use null as a response
 
-Reactive Streams không cho phép phát null như một phần tử. Đoạn code sau là sai:
+Reactive Streams does not allow emitting `null` as an element. The following code is invalid:
 
 ~~~java
-// Không hợp lệ: Mono.just không chấp nhận null.
+// Invalid: Mono.just does not accept null.
 return Mono.just(null);
 ~~~
 
-Nếu không có giá trị, dùng **Mono.empty()**. Nếu có một giá trị hợp lệ, dùng **Mono.just(value)** hoặc publisher bất đồng bộ tương ứng. **Mono.fromCallable** cũng hoàn tất rỗng khi callable trả về null, nhưng nên tránh trả null nếu có thể biểu diễn trạng thái rõ ràng hơn.
+If there is no value, use **Mono.empty()**. If there is a valid value, use **Mono.just(value)** or the corresponding asynchronous publisher. **Mono.fromCallable** also completes empty when the callable returns `null`, though returning `null` should be avoided if the state can be expressed more explicitly.
 
-## 3. Hoàn thành rỗng: request thành công nhưng không có giá trị
+## 3. Empty completion: request succeeds with no value
 
-**Mono.empty()** phát **onComplete** mà không phát **onNext**. Đây không phải lỗi. Nó diễn đạt rằng thao tác đã kết thúc bình thường nhưng không có kết quả để trả về.
+**Mono.empty()** emits **onComplete** without emitting **onNext**. This is not an error. It expresses that the operation ended normally but has no result to return.
 
-Ví dụ, repository không tìm thấy đơn hàng:
+For example, when the repository does not find an order:
 
 ~~~java
 public Mono<OrderView> findById(String orderId) {
@@ -129,9 +129,9 @@ public Mono<OrderView> findById(String orderId) {
 }
 ~~~
 
-Nếu repository trả về **Mono.empty()**, handler cũng hoàn tất rỗng. Điều này có thể phù hợp khi “không có bản ghi” là kết quả bình thường của truy vấn.
+If the repository returns **Mono.empty()**, the handler also completes empty. This can be appropriate when "no record found" is a normal outcome of the query.
 
-Một thao tác không cần giá trị trả về cũng có thể dùng **Mono<Void>**:
+An operation that needs no return value can also use **Mono<Void>**:
 
 ~~~java
 public Mono<Void> recordAuditEvent(AuditEvent event) {
@@ -139,11 +139,11 @@ public Mono<Void> recordAuditEvent(AuditEvent event) {
 }
 ~~~
 
-**then()** bỏ giá trị của publisher nguồn và chỉ giữ tín hiệu hoàn tất hoặc lỗi. Khi dùng **Mono<Void>** cho request-response, client thường chỉ quan tâm request hoàn tất thành công hay thất bại, không mong nhận một DTO.
+**then()** discards the value from the source publisher and keeps only the completion or error signal. When using **Mono<Void>** for request-response, the client usually only cares whether the request completed successfully or failed, without expecting a DTO.
 
-### 3.1. Xử lý empty response ở client
+### 3.1. Handling empty responses on the client
 
-Client có thể chuyển empty completion thành một kết quả mặc định bằng **defaultIfEmpty**:
+The client can convert an empty completion into a default result using **defaultIfEmpty**:
 
 ~~~java
 Mono<String> orderIdResult = requester.route("orders.find")
@@ -153,7 +153,7 @@ Mono<String> orderIdResult = requester.route("orders.find")
         .defaultIfEmpty("NOT_FOUND");
 ~~~
 
-Hoặc dùng **switchIfEmpty** khi muốn chạy một publisher thay thế:
+Or use **switchIfEmpty** when wanting to run an alternative publisher:
 
 ~~~java
 Mono<OrderView> order = requester.route("orders.find")
@@ -165,9 +165,9 @@ Mono<OrderView> order = requester.route("orders.find")
         }));
 ~~~
 
-**defaultIfEmpty** phát ra giá trị thay thế. **switchIfEmpty** đăng ký publisher thay thế nếu nguồn hoàn tất rỗng. Dùng **defer** khi việc tạo publisher thay thế có side effect hoặc cần trì hoãn cho đến lúc thực sự cần.
+**defaultIfEmpty** emits a fallback value. **switchIfEmpty** subscribes to an alternative publisher if the source completes empty. Use **defer** when creating the alternative publisher has side effects or should be deferred until actually needed.
 
-Nếu client muốn biến trường hợp rỗng thành lỗi ở tầng ứng dụng, có thể làm rõ điều đó:
+If the client wants to turn the empty case into an application-layer error, it can make that explicit:
 
 ~~~java
 Mono<OrderView> requiredOrder = requester.route("orders.find")
@@ -178,13 +178,13 @@ Mono<OrderView> requiredOrder = requester.route("orders.find")
         ));
 ~~~
 
-Trong ví dụ này, remote interaction đã hoàn tất rỗng; chính client chủ động diễn giải trạng thái đó thành **OrderNotFoundException**. Đây là quyết định của client, không có nghĩa server đã gửi một error response.
+In this example, the remote interaction completed empty; the client itself proactively interprets that state as **OrderNotFoundException**. This is a client-side decision and does not mean the server sent an error response.
 
-### 3.2. Khi nào nên dùng empty và khi nào nên trả DTO?
+### 3.2. When to use empty vs. returning a DTO?
 
-Empty completion gọn khi caller chỉ cần biết có hay không có kết quả. Tuy nhiên, nó không mang theo lý do hoặc dữ liệu bổ sung. Nếu client cần phân biệt nhiều kết quả nghiệp vụ, hãy trả một response có kiểu rõ ràng.
+Empty completion is concise when the caller only needs to know whether a result exists or not. However, it carries no reason or supplementary data. If the client needs to distinguish between multiple business outcomes, return a response with an explicit type.
 
-Ví dụ, một truy vấn có thể trả về **Found** hoặc **NotFound**:
+For example, a query can return **Found** or **NotFound**:
 
 ~~~java
 public sealed interface OrderLookupResult {
@@ -193,7 +193,7 @@ public sealed interface OrderLookupResult {
 }
 ~~~
 
-Service chuyển kết quả repository thành một trong hai kiểu:
+The service converts the repository result into one of the two types:
 
 ~~~java
 public Mono<OrderLookupResult> lookup(String orderId) {
@@ -205,19 +205,19 @@ public Mono<OrderLookupResult> lookup(String orderId) {
 }
 ~~~
 
-Trong thiết kế này, cả hai kết quả đều là response thành công có dữ liệu. Client có thể hiển thị trạng thái “không tìm thấy” mà không phải đi qua nhánh xử lý exception. Cách này hữu ích khi “không tìm thấy” là một kết quả nghiệp vụ được dự kiến trước.
+In this design, both outcomes are successful responses with data. The client can display the "not found" state without going through an exception-handling branch. This is helpful when "not found" is an expected business outcome.
 
-| Cách biểu diễn | Nên dùng khi |
+| Representation | Use when |
 |---|---|
-| **Mono.empty()** | Không có kết quả là bình thường và caller không cần thêm thông tin |
-| DTO **Found** / **NotFound** | Caller cần phân biệt nhiều kết quả nghiệp vụ hoặc cần dữ liệu mô tả kết quả |
-| **Mono.error(...)** | Request không thể hoàn tất do lỗi xác thực, dữ liệu đầu vào, trạng thái hệ thống hoặc điều kiện bất thường theo hợp đồng API |
+| **Mono.empty()** | Having no result is normal and the caller needs no additional information |
+| **Found** / **NotFound** DTO | The caller needs to distinguish multiple business outcomes or needs data describing the outcome |
+| **Mono.error(...)** | The request cannot complete due to authentication errors, invalid input, system state, or abnormal conditions per the API contract |
 
-Không có quy tắc rằng mọi trường hợp “not found” đều phải là empty hoặc đều phải là error. Hãy chọn theo hợp đồng API và áp dụng nhất quán cho mọi client.
+There is no universal rule that every "not found" case must be empty or must be an error. Choose based on the API contract and apply it consistently across all clients.
 
-## 4. Thất bại: error signal và lỗi của RSocket
+## 4. Failure: error signals and RSocket errors
 
-Khi thao tác không thể hoàn tất, publisher phát **onError**. Tạo lỗi trong Reactor bằng **Mono.error**:
+When an operation cannot complete, the publisher emits **onError**. Create an error in Reactor using **Mono.error**:
 
 ~~~java
 public Mono<OrderView> findRequired(String orderId) {
@@ -229,29 +229,29 @@ public Mono<OrderView> findRequired(String orderId) {
 }
 ~~~
 
-Ở đây, service chọn hợp đồng rằng không tìm thấy đơn hàng là lỗi. Khi handler trả Mono lỗi, RSocket runtime chuyển lỗi thành kết quả thất bại của interaction. Client quan sát một error signal trong Mono nhận được.
+Here, the service chooses the contract that a missing order is an error. When the handler returns an errored `Mono`, the RSocket runtime translates the error into a failed outcome for the interaction. The client observes an error signal in the received `Mono`.
 
-Không nên dựa vào giả định rằng object exception tùy chỉnh ở server sẽ được tái tạo nguyên vẹn ở client. Qua ranh giới mạng, runtime có thể chỉ truyền mã lỗi và thông tin mô tả. Nếu client cần một cấu trúc lỗi ổn định, hãy định nghĩa error contract rõ ràng hoặc dùng response DTO cho các kết quả nghiệp vụ dự kiến.
+Do not rely on assuming that a custom exception object on the server will be reconstructed identically on the client. Across the network boundary, the runtime may only transmit an error code and descriptive information. If the client needs a stable error structure, define a clear error contract or use response DTOs for expected business outcomes.
 
-### 4.1. Phân loại lỗi
+### 4.1. Error classification
 
-Một API request-response nên phân biệt các nhóm lỗi:
+A request-response API should distinguish between error categories:
 
-| Nhóm | Ví dụ | Hành vi client thường phù hợp |
+| Category | Example | Typical appropriate client behavior |
 |---|---|---|
-| Validation | Thiếu order ID, định dạng sai | Hiển thị lỗi đầu vào; không retry |
-| Authentication | Token không hợp lệ hoặc hết hạn | Yêu cầu đăng nhập lại hoặc làm mới credential |
-| Authorization | Người dùng không có quyền xem đơn | Hiển thị từ chối truy cập; không retry tự động |
-| Domain conflict | Đơn đã bị hủy hoặc trạng thái không cho phép thao tác | Hiển thị xung đột hoặc yêu cầu bước nghiệp vụ khác |
-| Not found | Bản ghi không tồn tại | Empty, response DTO hoặc lỗi theo hợp đồng |
-| Transient infrastructure | Database tạm thời không khả dụng | Có thể retry có giới hạn nếu thao tác an toàn |
-| Timeout | Không có phản hồi trong thời hạn | Có thể thử lại nếu request idempotent và còn deadline |
+| Validation | Missing order ID, invalid format | Display input error; do not retry |
+| Authentication | Invalid or expired token | Prompt re-login or refresh credentials |
+| Authorization | User lacks permission to view the order | Display access denied; do not auto-retry |
+| Domain conflict | Order already cancelled or state forbids operation | Display conflict or require another business step |
+| Not found | Record does not exist | Empty, response DTO, or error per contract |
+| Transient infrastructure | Database temporarily unavailable | May perform bounded retry if operation is safe |
+| Timeout | No response within time limit | May retry if request is idempotent and deadline remains |
 
-Các lỗi dự kiến trong nghiệp vụ thường dễ xử lý hơn khi biểu diễn thành response DTO. Error signal nên dành cho trường hợp request không thể hoàn tất theo hợp đồng hoặc cần đi vào nhánh xử lý lỗi của caller.
+Expected business failures are often easier to handle when represented as response DTOs. Error signals should be reserved for cases where the request cannot complete under the contract or needs to enter the caller's error-handling path.
 
-### 4.2. Chuyển đổi và phục hồi lỗi trong Reactor
+### 4.2. Transforming and recovering from errors in Reactor
 
-**onErrorMap** chuyển một lỗi thành lỗi khác mà vẫn giữ trạng thái thất bại:
+**onErrorMap** transforms one error into another while preserving the failure state:
 
 ~~~java
 public Mono<OrderView> find(String orderId) {
@@ -266,7 +266,7 @@ public Mono<OrderView> find(String orderId) {
 }
 ~~~
 
-**onErrorResume** thay publisher lỗi bằng một publisher khác:
+**onErrorResume** replaces an errored publisher with another publisher:
 
 ~~~java
 public Mono<PriceQuote> quote(String productId) {
@@ -278,37 +278,37 @@ public Mono<PriceQuote> quote(String productId) {
 }
 ~~~
 
-Fallback chỉ nên áp dụng cho nhóm lỗi đã xác định và khi dữ liệu thay thế có thể chấp nhận được. Không dùng fallback để che lỗi xác thực, lỗi phân quyền hoặc lỗi dữ liệu có thể làm sai kết quả.
+Fallbacks should only be applied to identified error categories and when substitute data is acceptable. Do not use fallbacks to mask authentication errors, authorization errors, or data errors that could produce incorrect results.
 
-**onErrorReturn** thay lỗi bằng một giá trị cố định. Nó phù hợp với trường hợp fallback thật sự có ý nghĩa, nhưng dễ làm mất thông tin nguyên nhân nếu áp dụng quá rộng:
+**onErrorReturn** replaces an error with a fixed value. It fits cases where a fallback truly makes sense, but can easily lose root-cause information if applied too broadly:
 
 ~~~java
 Mono<Integer> stock = inventoryClient.available("SKU-100")
         .onErrorReturn(0);
 ~~~
 
-Ví dụ trên chỉ đúng nếu nghiệp vụ chấp nhận coi lỗi hệ thống như số lượng bằng không. Trong nhiều hệ thống tồn kho, cách đó có thể gây hiểu nhầm giữa “hết hàng” và “không thể kiểm tra tồn kho”.
+The example above is only valid if the business accepts treating a system error as zero quantity. In many inventory systems, that can cause confusion between "out of stock" and "unable to check inventory".
 
-**onErrorComplete** biến lỗi thành completion rỗng. Chỉ dùng khi hợp đồng cho phép bỏ qua lỗi và caller không cần biết thao tác đã thất bại:
+**onErrorComplete** turns an error into an empty completion. Use it only when the contract allows ignoring the error and the caller does not need to know the operation failed:
 
 ~~~java
 Mono<Void> optionalAudit = auditClient.write(event)
         .onErrorComplete(AuditUnavailableException.class);
 ~~~
 
-Nếu ghi audit là yêu cầu bắt buộc, không được nuốt lỗi theo cách này.
+If writing audit logs is a mandatory requirement, never swallow the error this way.
 
-### 4.3. Tránh xử lý lỗi quá rộng
+### 4.3. Avoid overly broad error handling
 
-Đoạn code sau có thể che giấu mọi lỗi:
+The following code can hide every kind of error:
 
 ~~~java
-// Không nên dùng như chính sách mặc định.
+// Should not be used as a default policy.
 return orderService.findById(orderId)
         .onErrorResume(ex -> Mono.empty());
 ~~~
 
-Sau khi chuyển mọi lỗi thành empty, client không thể phân biệt “không có đơn hàng” với “database đang lỗi”, “request bị từ chối” hoặc “lỗi lập trình”. Hãy lọc đúng loại lỗi:
+After converting all errors to empty, the client cannot distinguish "no order exists" from "database is failing", "request was rejected", or "programming bug". Filter by the exact error type:
 
 ~~~java
 return orderService.findById(orderId)
@@ -318,11 +318,11 @@ return orderService.findById(orderId)
         );
 ~~~
 
-Ngay cả khi lọc đúng kiểu exception, cần kiểm tra rằng empty completion là kết quả hợp lệ theo hợp đồng của thao tác.
+Even when filtering by the exact exception type, verify that empty completion is a valid outcome under the operation's contract.
 
-## 5. Xử lý kết quả ở phía client
+## 5. Handling results on the client side
 
-Client nên gom logic xử lý dữ liệu, completion rỗng và lỗi vào cùng một pipeline để không bỏ sót nhánh kết thúc:
+The client should combine data handling, empty completion, and error handling into the same pipeline so no terminal branch is missed:
 
 ~~~java
 Mono<OrderView> lookup = requester.route("orders.find")
@@ -340,9 +340,9 @@ Mono<OrderScreenState> screenState = lookup
         );
 ~~~
 
-**map** xử lý response có dữ liệu. **defaultIfEmpty** xử lý completion rỗng. **onErrorResume** xử lý timeout đã chọn. Những lỗi khác vẫn được truyền tiếp, giúp caller hoặc tầng cao hơn quyết định cách xử lý.
+**map** handles responses with data. **defaultIfEmpty** handles empty completion. **onErrorResume** handles the selected timeout. Other errors continue propagating, allowing the caller or a higher layer to decide how to handle them.
 
-Ví dụ này giả định ứng dụng có kiểu trạng thái giao diện:
+This example assumes the application has a UI state type:
 
 ~~~java
 public sealed interface OrderScreenState {
@@ -352,9 +352,9 @@ public sealed interface OrderScreenState {
 }
 ~~~
 
-### 5.1. Timeout và cancellation
+### 5.1. Timeout and cancellation
 
-Client có thể đặt timeout cho request:
+The client can set a timeout for the request:
 
 ~~~java
 Mono<OrderView> response = requester.route("orders.find")
@@ -363,11 +363,11 @@ Mono<OrderView> response = requester.route("orders.find")
         .timeout(Duration.ofSeconds(2));
 ~~~
 
-Nếu hết thời gian mà chưa có kết quả, **timeout** phát lỗi **TimeoutException** và hủy subscription nguồn. RSocket có thể truyền cancellation đến responder nếu interaction vẫn còn hoạt động. Tuy nhiên, cancellation không đảm bảo một side effect đã bắt đầu ở server được rollback. Với lệnh ghi dữ liệu, service vẫn cần transaction, idempotency và quy tắc xử lý trạng thái nhất quán.
+If time expires without a result, **timeout** emits a **TimeoutException** and cancels the source subscription. RSocket can propagate the cancellation to the responder if the interaction is still active. However, cancellation does not guarantee that a side effect already started on the server is rolled back. For write commands, the service still needs transactions, idempotency, and consistent state-handling rules.
 
-### 5.2. Retry có điều kiện
+### 5.2. Conditional retry
 
-Không retry mọi lỗi. Validation, authentication và authorization thường không thể được sửa bằng cách gửi lại cùng request. Với lỗi tạm thời, có thể retry có giới hạn:
+Do not retry every error. Validation, authentication, and authorization failures usually cannot be fixed by resending the same request. For transient errors, bounded retries can be used:
 
 ~~~java
 Mono<OrderView> response = requester.route("orders.find")
@@ -379,15 +379,15 @@ Mono<OrderView> response = requester.route("orders.find")
         );
 ~~~
 
-**isTransientFailure** phải phân loại lỗi theo hợp đồng của ứng dụng. Backoff giảm áp lực lên dịch vụ đang gặp sự cố. Nếu request có side effect, chỉ retry khi thao tác idempotent hoặc có idempotency key được server thực thi đúng cách.
+**isTransientFailure** must classify errors according to the application's contract. Backoff reduces pressure on a struggling service. If the request has side effects, only retry when the operation is idempotent or has an idempotency key properly enforced by the server.
 
-## 6. Thiết kế response contract rõ ràng
+## 6. Designing a clear response contract
 
-Một response contract tốt giúp client hiểu chính xác kết quả mà không phải đoán từ việc Mono có phát giá trị hay không.
+A good response contract helps the client understand the exact outcome without guessing from whether the `Mono` emitted a value or not.
 
-### 6.1. Response envelope cho nhiều kết quả nghiệp vụ
+### 6.1. Response envelope for multiple business outcomes
 
-Khi cần trả nhiều trạng thái nghiệp vụ, có thể dùng một envelope:
+When needing to return multiple business statuses, an envelope can be used:
 
 ~~~java
 public record ApiResult<T>(
@@ -407,7 +407,7 @@ public record ApiResult<T>(
 }
 ~~~
 
-Ví dụ handler trả kết quả:
+Example handler returning the result:
 
 ~~~java
 public Mono<ApiResult<OrderView>> find(String orderId) {
@@ -416,28 +416,28 @@ public Mono<ApiResult<OrderView>> find(String orderId) {
             .map(ApiResult::success)
             .defaultIfEmpty(ApiResult.failure(
                     "ORDER_NOT_FOUND",
-                    "Không tìm thấy đơn hàng"
+                    "Order not found"
             ));
 }
 ~~~
 
-Envelope là một response có dữ liệu trong cả hai trường hợp. Dùng cách này khi caller cần một schema thống nhất và nhiều mã kết quả nghiệp vụ. Không nên trả **status=FAILURE** trong payload cho mọi lỗi hệ thống; lỗi hạ tầng và lỗi protocol vẫn cần được thể hiện bằng error signal để hệ thống có thể quan sát và xử lý đúng.
+The envelope is a response with data in both cases. Use this approach when the caller needs a uniform schema and multiple business result codes. Do not return **status=FAILURE** inside the payload for every system error; infrastructure errors and protocol errors still need to be expressed via error signals so the system can observe and handle them properly.
 
-### 6.2. Giữ error contract ổn định
+### 6.2. Keeping the error contract stable
 
-Nếu dùng error signal cho các trường hợp như validation hoặc authorization, hãy chuẩn hóa:
+If using error signals for cases like validation or authorization, standardize:
 
-- Mã lỗi ổn định, không phụ thuộc nội dung exception nội bộ.
-- Thông điệp dành cho client, không chứa stack trace hoặc dữ liệu nhạy cảm.
-- Quy tắc ánh xạ lỗi nội bộ sang lỗi giao thức.
-- Chính sách log và trace ID để đội vận hành tìm nguyên nhân.
-- Quy tắc retry cho từng nhóm lỗi.
+- Stable error codes that do not depend on internal exception text.
+- Client-facing messages without stack traces or sensitive data.
+- Rules for mapping internal errors to protocol errors.
+- Logging policies and trace IDs for the operations team to find root causes.
+- Retry rules for each error category.
 
-RSocket có các mã lỗi ở cấp protocol, nhưng chi tiết ánh xạ exception phụ thuộc runtime và framework. Client nên dựa trên error contract mà ứng dụng công bố thay vì phụ thuộc vào tên class exception riêng của server.
+RSocket has protocol-level error codes, but exception mapping details depend on the runtime and framework. Clients should rely on the error contract published by the application rather than depending on server-specific exception class names.
 
-## 7. Kiểm thử ba trạng thái với StepVerifier
+## 7. Testing the three states with StepVerifier
 
-**StepVerifier** của Reactor Test cho phép xác nhận thứ tự tín hiệu mà không cần gọi **block()**:
+Reactor Test's **StepVerifier** lets you assert signal ordering without calling **block()**:
 
 ~~~java
 @Test
@@ -452,7 +452,7 @@ void emitsOrderWhenFound() {
 }
 ~~~
 
-Kiểm thử completion rỗng:
+Testing empty completion:
 
 ~~~java
 @Test
@@ -462,7 +462,7 @@ void completesEmptyWhenOrderDoesNotExist() {
 }
 ~~~
 
-**verifyComplete()** xác nhận publisher hoàn tất bình thường và không phát giá trị ngoài những tín hiệu đã khai báo. Nếu service phải chuyển not found thành lỗi, kiểm thử rõ error type:
+**verifyComplete()** asserts that the publisher completes normally and emits no values beyond the declared signals. If the service is expected to turn not-found into an error, explicitly test the error type:
 
 ~~~java
 @Test
@@ -473,7 +473,7 @@ void reportsNotFoundWhenRequiredOrderIsMissing() {
 }
 ~~~
 
-Kiểm thử fallback:
+Testing fallback:
 
 ~~~java
 @Test
@@ -484,34 +484,34 @@ void usesCachedQuoteWhenProviderIsUnavailable() {
 }
 ~~~
 
-Ngoài kiểm thử service, integration test RSocket nên kiểm tra cả đường đi qua requester và responder: response được decode đúng kiểu, empty completion không bị biến thành lỗi ngoài ý muốn, và error từ server được client quan sát như một error signal. Điều này đặc biệt quan trọng khi thay đổi codec, phiên bản RSocket hoặc cấu hình Spring.
+Beyond service tests, RSocket integration tests should verify the full path through requester and responder: responses are decoded into the right type, empty completions are not unexpectedly turned into errors, and server errors are observed by the client as error signals. This is especially important when changing codecs, RSocket versions, or Spring configurations.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng **Mono.just(null)** | Phát sinh lỗi vì Reactive Streams không chấp nhận null | Dùng **Mono.empty()** hoặc một DTO hợp lệ |
-| Coi empty completion là lỗi | Client tạo exception không cần thiết | Xác định empty có phải kết quả nghiệp vụ bình thường không |
-| Coi mọi lỗi là empty | Che giấu lỗi hạ tầng và lỗi bảo mật | Chỉ phục hồi nhóm lỗi đã xác định |
-| Dùng error cho mọi trường hợp not found | Caller phải xử lý exception cho một kết quả dự kiến | Cân nhắc empty hoặc response DTO |
-| Dùng empty khi cần nhiều trạng thái nghiệp vụ | Mất lý do hoặc thông tin mô tả | Trả response có kiểu **Found**/**NotFound** |
-| Retry lệnh ghi không có idempotency | Có thể tạo side effect trùng lặp | Dùng idempotency key và giới hạn retry |
-| Chỉ log **doOnNext** | Bỏ sót empty và error | Theo dõi completion và lỗi bằng hook phù hợp |
-| Cho rằng timeout đồng nghĩa server rollback | Side effect có thể vẫn hoàn tất ở server | Thiết kế cancellation, transaction và idempotency |
+| Using **Mono.just(null)** | Throws an error because Reactive Streams rejects `null` | Use **Mono.empty()** or a valid DTO |
+| Treating empty completion as an error | Client creates unnecessary exceptions | Determine whether empty is a normal business outcome |
+| Treating every error as empty | Hides infrastructure and security failures | Recover only from explicitly identified error categories |
+| Using errors for every not-found case | Caller must handle exceptions for an expected outcome | Consider empty or a response DTO |
+| Using empty when multiple business states are needed | Loses reason or descriptive info | Return a typed **Found**/**NotFound** response |
+| Retrying write commands without idempotency | Can create duplicate side effects | Use an idempotency key and limit retries |
+| Logging only in **doOnNext** | Misses empty and error cases | Monitor completion and errors with appropriate hooks |
+| Assuming timeout means server rollback | Side effects may still complete on the server | Design cancellation, transactions, and idempotency |
 
-## 9. Quy trình chọn cách biểu diễn response
+## 9. Process for choosing response representation
 
-Khi thiết kế một route request-response, hãy lần lượt xác định:
+When designing a request-response route, determine in order:
 
-1. **Có một giá trị domain cần trả về không?** Nếu có, trả **Mono<T>** phát một giá trị.
-2. **Không có giá trị có phải kết quả bình thường không?** Nếu có và caller không cần thêm thông tin, dùng **Mono.empty()**.
-3. **Caller cần phân biệt nhiều kết quả nghiệp vụ?** Trả response DTO hoặc sealed result type.
-4. **Request không thể hoàn tất do lỗi?** Phát error signal với error contract rõ ràng.
-5. **Client cần fallback hoặc retry?** Chỉ áp dụng cho nhóm lỗi và điều kiện đã xác định.
-6. **Request có side effect?** Định nghĩa idempotency và cancellation trước khi bật retry.
+1. **Is there a domain value to return?** If yes, return a **Mono<T>** emitting one value.
+2. **Is having no value a normal outcome?** If yes and the caller needs no extra info, use **Mono.empty()**.
+3. **Does the caller need to distinguish multiple business outcomes?** Return a response DTO or sealed result type.
+4. **Cannot complete the request due to an error?** Emit an error signal with a clear error contract.
+5. **Does the client need fallback or retry?** Apply only to identified error categories and conditions.
+6. **Does the request have side effects?** Define idempotency and cancellation before enabling retries.
 
-Quy trình này giúp server và client có cùng cách hiểu về thành công, không có kết quả và thất bại.
+This process ensures server and client share the same understanding of success, no result, and failure.
 
-## 10. Tổng kết
+## 10. Summary
 
-Trong Spring RSocket, request-response thường được biểu diễn bằng **Mono<T>** với ba trạng thái: phát một giá trị rồi hoàn tất, hoàn tất rỗng, hoặc kết thúc bằng lỗi. Giá trị phù hợp khi có kết quả cần trả về; empty phù hợp khi không có giá trị và đó là kết quả được chấp nhận; error dành cho request không thể hoàn tất theo hợp đồng. Nếu caller cần phân biệt nhiều trạng thái nghiệp vụ, một response DTO có kiểu rõ ràng thường dễ dùng hơn việc biến mọi trường hợp thành exception. Client cần xử lý đủ ba nhánh, đặt timeout hợp lý, retry có điều kiện và kiểm thử tín hiệu bằng StepVerifier.
+In Spring RSocket, request-response is typically represented by **Mono<T>** with three states: emitting one value and completing, completing empty, or terminating with an error. A value fits when there is a result to return; empty fits when there is no value and that is an acceptable outcome; error is for requests that cannot complete under the contract. If the caller needs to distinguish multiple business states, an explicitly typed response DTO is often easier to use than turning every case into an exception. The client must handle all three branches, set reasonable timeouts, retry conditionally, and verify signals using `StepVerifier`.

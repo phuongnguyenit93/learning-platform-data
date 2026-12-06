@@ -1,47 +1,47 @@
-# Xác thực HTTP, proxy và cấu hình thông tin truy cập
+# HTTP Authentication, Proxies, and Credential Configuration
 
-## 1. Bài toán của một SOAP client đi qua mạng doanh nghiệp
+## 1. The Challenge of a SOAP Client Traversing an Enterprise Network
 
-Một SOAP client dùng **Spring Web Services (Spring-WS)** có thể gửi XML hoàn toàn đúng XSD/WSDL nhưng vẫn không kết nối được dịch vụ. Nguyên nhân thường nằm **ngoài SOAP Body**: máy chủ yêu cầu HTTP Basic/Bearer authentication, lưu lượng phải qua proxy của doanh nghiệp, proxy lại yêu cầu tài khoản khác, hoặc HTTPS/mTLS không tin cậy chứng chỉ.
+A SOAP client using **Spring Web Services (Spring-WS)** can emit XML that conforms completely to XSD/WSDL and still fail to reach the service. The cause often sits **outside the SOAP Body**: the server requires HTTP Basic/Bearer authentication, traffic must pass through a corporate proxy, the proxy demands its own credentials, or HTTPS/mTLS rejects an untrusted certificate.
 
-Ví dụ ứng dụng quản lý vận đơn gọi SOAP service của một đối tác qua một HTTP proxy:
+Consider a shipment management application calling a partner SOAP service through an HTTP proxy:
 
-- Endpoint dịch vụ: `https://soap.example.invalid/ws/shipments`.
-- Proxy trung gian: `proxy.example.invalid:3128`.
-- Tài khoản HTTP của **dịch vụ đích**: `service-user` và secret riêng.
-- Tài khoản của **proxy**: `proxy-user` và secret khác.
-- Nếu có mTLS, ứng dụng còn cần client certificate/private key riêng.
-- Nếu có WS-Security, SOAP Header có thể còn chứa token hoặc chữ ký XML.
+- Service endpoint: `https://soap.example.invalid/ws/shipments`.
+- Intermediate proxy: `proxy.example.invalid:3128`.
+- **Target service** HTTP account: `service-user` and its own secret.
+- **Proxy** account: `proxy-user` and a separate secret.
+- If mTLS applies, the app also needs its own client certificate/private key.
+- If WS-Security applies, the SOAP Header may carry tokens or XML Signatures as well.
 
-Đây là **nhiều ranh giới xác thực khác nhau**. Chỉ cấu hình JAXB marshaller hoặc `SoapActionCallback` không giải quyết được HTTP 401, HTTP 407, proxy tunneling, certificate trust hay timeout.
+These are **multiple distinct authentication boundaries**. Configuring only a JAXB marshaller or `SoapActionCallback` will never resolve HTTP 401, HTTP 407, proxy tunneling, certificate trust, or timeouts.
 
-Bài nằm trong chương **HTTP và kết nối** của module **SPRING_WEB_SERVICES**. Bối cảnh của module là phát triển dịch vụ SOAP **contract-first**, thiết kế XSD/WSDL, JAXB/OXM, endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích trong tích hợp doanh nghiệp.
+This lesson sits in the **HTTP and Connections** chapter of the **SPRING_WEB_SERVICES** module. The module's context is **contract-first** SOAP development—XSD/WSDL design, JAXB/OXM, endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing in enterprise integrations.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt HTTP origin authentication, proxy authentication, HTTPS/TLS, mTLS và WS-Security.
-2. Chọn `WebServiceMessageSender` phù hợp cho HTTP authentication/proxy trong Spring-WS.
-3. Cấu hình Apache HttpClient 5 với **credential scopes riêng** cho origin và proxy.
-4. Cấu hình Java `HttpClient`, `ProxySelector` và `Authenticator` với phạm vi trách nhiệm rõ.
-5. Quản lý endpoint URI, account, password/token, proxy, trust/key material qua cấu hình an toàn.
-6. Chẩn đoán HTTP 401, 403, 407, TLS failure, timeout, redirect và SOAP Fault mà không trộn chúng.
-7. Hiểu connection pooling, timeout, credential rotation, idempotency và giới hạn retry.
-8. Kiểm thử đường truyền thực qua proxy, TLS/mTLS, SOAP client và hệ thống đối tác.
+1. Distinguish HTTP origin authentication, proxy authentication, HTTPS/TLS, mTLS, and WS-Security.
+2. Choose an appropriate `WebServiceMessageSender` for HTTP authentication/proxies in Spring-WS.
+3. Configure Apache HttpClient 5 with **separate credential scopes** for origin and proxy.
+4. Configure Java `HttpClient`, `ProxySelector`, and `Authenticator` with clear responsibility boundaries.
+5. Manage endpoint URIs, accounts, passwords/tokens, proxies, and trust/key material securely.
+6. Diagnose HTTP 401, 403, 407, TLS failures, timeouts, redirects, and SOAP Faults without conflating them.
+7. Understand connection pooling, timeouts, credential rotation, idempotency, and retry limits.
+8. Test the real network path through proxies, TLS/mTLS, SOAP clients, and partner systems.
 
-## 2. Bốn lớp xác thực phải phân biệt
+## 2. Four Authentication Layers You Must Distinguish
 
-| Lớp | Chứng minh điều gì? | Nơi truyền thông tin | Điểm từ chối điển hình |
+| Layer | What it proves | Where credentials travel | Typical rejection point |
 | --- | --- | --- | --- |
-| **Origin HTTP authentication** | HTTP caller được origin/gateway chấp nhận | HTTP `Authorization`, challenge `WWW-Authenticate` | HTTP 401 hoặc 403 |
-| **HTTP proxy authentication** | HTTP client được phép sử dụng proxy | HTTP `Proxy-Authorization`, challenge `Proxy-Authenticate` | HTTP 407 |
-| **TLS/mTLS** | Kênh được bảo vệ; chứng chỉ máy chủ và đôi khi máy khách được kiểm tra | TLS handshake, không nằm trong SOAP Envelope | Handshake/hostname/trust failure |
-| **SOAP WS-Security** | SOAP message/token/chữ ký/timestamp đạt policy | `soap:Header/wsse:Security` | SOAP security Fault hoặc từ chối theo stack |
+| **Origin HTTP authentication** | HTTP caller is accepted by origin/gateway | HTTP `Authorization`, `WWW-Authenticate` challenge | HTTP 401 or 403 |
+| **HTTP proxy authentication** | HTTP client is permitted to use the proxy | HTTP `Proxy-Authorization`, `Proxy-Authenticate` challenge | HTTP 407 |
+| **TLS/mTLS** | Channel encrypted; server and sometimes client certificates verified | TLS handshake, outside SOAP Envelope | Handshake/hostname/trust failure |
+| **SOAP WS-Security** | SOAP message/token/signature/timestamp satisfies policy | `soap:Header/wsse:Security` | SOAP security Fault or stack rejection |
 
-Còn **application authorization** trả lời câu hỏi khác: sau khi đã xác thực caller, họ có được truy cập `shipmentId` hoặc `accountId` cụ thể không? Server phải kiểm quyền theo policy, không coi việc client đi qua proxy hoặc được mTLS xác thực là có quyền với mọi dữ liệu.
+Meanwhile, **application authorization** answers a different question: after authenticating the caller, is that caller allowed to access a specific `shipmentId` or `accountId`? The server must enforce policy checks rather than assuming passing a proxy or mTLS grants access to all data.
 
-### 2.1. HTTP header và SOAP header không giống nhau
+### 2.1. HTTP Headers and SOAP Headers Are Not the Same
 
 ```http
 POST /ws/shipments HTTP/1.1
@@ -51,23 +51,23 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:shipment:v1/GetShipmentStatus"
 ```
 
-Trong SOAP Envelope có thể còn:
+Inside the SOAP Envelope there may also be:
 
 ```xml
 <soapenv:Header
     xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
     xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
   <wsse:Security>
-    <!-- Token, signature, timestamp theo policy đã thỏa thuận -->
+    <!-- Token, signature, timestamp per agreed policy -->
   </wsse:Security>
 </soapenv:Header>
 ```
 
-`Authorization` và `Proxy-Authorization` thuộc HTTP transport; `wsse:Security` thuộc SOAP message. Spring-WS `@SoapHeader` phía server không tự đọc HTTP `Authorization`; `WebServiceTemplate` không tự lấy SOAP UsernameToken thay cho HTTP Basic.
+`Authorization` and `Proxy-Authorization` belong to HTTP transport; `wsse:Security` belongs to the SOAP message. Server-side `@SoapHeader` in Spring-WS does not automatically read HTTP `Authorization`, and `WebServiceTemplate` does not automatically substitute a SOAP `UsernameToken` for HTTP Basic.
 
-> Các chuỗi trong ví dụ là ký hiệu minh họa; **không** đưa mật khẩu/token thật vào source code, log hoặc tài liệu.
+> Strings in examples are illustrative placeholders; **never** place real passwords or tokens into source code, logs, or documentation.
 
-## 3. Luồng HTTP/SOAP khi sử dụng một proxy có xác thực
+## 3. HTTP/SOAP Flow Through an Authenticated Proxy
 
 ```mermaid
 sequenceDiagram
@@ -75,39 +75,39 @@ sequenceDiagram
     participant P as HTTP proxy
     participant S as SOAP service
     C->>P: CONNECT soap.example.invalid:443
-    P-->>C: 407 Proxy Authentication Required (nếu cần)
+    P-->>C: 407 Proxy Authentication Required (if needed)
     C->>P: CONNECT + Proxy-Authorization
     P-->>C: 200 Connection Established
-    C->>S: TLS handshake qua tunnel
-    S-->>C: Server certificate (+ mTLS challenge nếu có)
-    C->>S: POST SOAP + Authorization (bên trong TLS)
+    C->>S: TLS handshake through tunnel
+    S-->>C: Server certificate (+ mTLS challenge if enabled)
+    C->>S: POST SOAP + Authorization (inside TLS)
     S-->>C: HTTP response + SOAP Body/Fault
 ```
 
-Sơ đồ minh họa proxy hỗ trợ **HTTP CONNECT tunnel** tới HTTPS origin. Không phải mọi proxy có cùng trình tự: có thể preemptive auth, authentication schemes khác, TLS-intercepting proxy, HTTP/2 hoặc chính sách gateway riêng. Kiểm thử proxy đang dùng là bắt buộc.
+This diagram illustrates a proxy supporting an **HTTP CONNECT tunnel** to an HTTPS origin. Not every proxy follows the exact same sequence: preemptive auth, other auth schemes, TLS-intercepting proxies, HTTP/2, or custom gateway rules may apply. Testing against your real proxy is mandatory.
 
-Điểm quan trọng:
+Key points:
 
-- **Proxy account** dùng ở chặng kết nối proxy.
-- **Service account** dùng khi gọi dịch vụ đích.
-- Với CONNECT tunnel bảo vệ đúng bằng TLS đến origin, nội dung HTTP `Authorization` của origin nằm trong kết nối TLS bên trong tunnel.
-- Nếu doanh nghiệp sử dụng proxy giải mã/kiểm TLS, mô hình trust và điểm nhìn thấy dữ liệu thay đổi; cần đánh giá chính sách bảo mật và certificate chain.
-- Không gửi một credential provider phạm vi toàn cục cho bất kỳ máy chủ nào client được điều hướng tới.
+- The **proxy account** applies to the proxy hop.
+- The **service account** applies when calling the target service.
+- With a CONNECT tunnel properly protected by TLS to the origin, the origin's HTTP `Authorization` header travels encrypted inside the tunnel.
+- If the enterprise deploys a TLS-decrypting/inspecting proxy, the trust model and visibility boundaries change; evaluate security policy and certificate chains accordingly.
+- Never install a global-scope credential provider sending credentials to any arbitrary server the client happens to contact.
 
-### 3.1. Không nhúng password vào endpoint URL
+### 3.1. Never Embed Passwords in Endpoint URLs
 
-Tránh:
+Avoid:
 
 ```text
 https://service-user:real-password@soap.example.invalid/ws
 http://proxy-user:real-password@proxy.example.invalid:3128
 ```
 
-Thông tin userinfo trên URI có thể lọt vào cấu hình, trace, exception hoặc log, không được mọi HTTP client hỗ trợ nhất quán và làm việc rotate secret khó khăn. Hãy tách endpoint/host/port và secret trong cấu hình có quyền truy cập hạn chế.
+Userinfo embedded in URIs leaks into configs, traces, exceptions, and logs, lacks consistent support across HTTP clients, and complicates secret rotation. Separate endpoint/host/port configuration from access-controlled secrets.
 
-## 4. WebServiceTemplate không trực tiếp sở hữu HTTP credential policy
+## 4. `WebServiceTemplate` Does Not Directly Own HTTP Credential Policy
 
-`WebServiceTemplate` là API client trung tâm của Spring-WS:
+`WebServiceTemplate` is Spring-WS's central client API:
 
 ```java
 Object response =
@@ -117,15 +117,15 @@ Object response =
             "urn:example:shipment:v1/GetShipmentStatus"));
 ```
 
-Trong đó:
+Here:
 
-- `Marshaller/Unmarshaller` chuyển JAXB objects sang/về XML.
-- `SoapActionCallback` đặt action theo SOAP binding.
-- **`WebServiceMessageSender`** quản lý kết nối transport, ví dụ HTTP.
-- HTTP implementation bên dưới quyết định Basic/other HTTP auth, proxy routing, pool, TLS và timeout.
-- Spring-WS client interceptors có thể xử lý SOAP message/WS-Security, khác với proxy/HTTP authentication.
+- `Marshaller/Unmarshaller` converts JAXB objects to/from XML.
+- `SoapActionCallback` sets the action per SOAP binding.
+- **`WebServiceMessageSender`** manages transport connections, e.g. HTTP.
+- The underlying HTTP implementation handles Basic/other HTTP auth, proxy routing, pooling, TLS, and timeouts.
+- Spring-WS client interceptors process SOAP messages/WS-Security, distinct from proxy/HTTP authentication.
 
-`WebServiceTemplate` cho phép thiết lập một sender:
+`WebServiceTemplate` accepts one sender:
 
 ```java
 template.setMessageSender(messageSender);
@@ -133,40 +133,40 @@ template.setDefaultUri(
     "https://soap.example.invalid/ws/shipments");
 ```
 
-Hoặc thiết lập nhiều senders khi có nhiều transport URI schemes; sender được chọn theo khả năng hỗ trợ URI. **Không** nên dựa vào mặc định khi có proxy/auth phức tạp: cấu hình tường minh và kiểm thử kết nối.
+Or multiple senders when supporting multiple transport URI schemes; a sender is selected by URI capability. **Never** rely on defaults when complex proxies/auth are involved: configure explicitly and test connectivity.
 
-### 4.1. Các lựa chọn HTTP message sender
+### 4.1. HTTP Message Sender Options
 
-| Sender | Nền HTTP | Phù hợp khi | Điểm cần lưu ý |
+| Sender | HTTP foundation | Appropriate when | Things to watch |
 | --- | --- | --- | --- |
-| `HttpUrlConnectionMessageSender` | `HttpURLConnection` của JDK | Kịch bản HTTP cơ bản, ít tùy chỉnh | Không có các tiện ích authentication/pooling nâng cao như Apache client |
-| `JdkHttpClientMessageSender` | Java `HttpClient`, có từ Spring-WS 4.0 | Muốn JDK client với `ProxySelector`/`Authenticator` và cấu hình JDK | Một số scheme/proxy tunnel behavior phụ thuộc JDK/system properties |
-| `HttpComponents5MessageSender` | Apache HttpClient 5 | HTTP auth, pooling, timeout bằng setter thuận tiện | Cần dependency Apache 5; đừng nhầm class Apache 4 |
-| `SimpleHttpComponents5MessageSender` | Apache HttpClient 5 custom/factory | Cần proxy/auth scopes, redirect policy, nhiều customizations | Từ Spring-WS 4.1; nên dùng factory/default SOAP-header handling phù hợp |
-| `HttpComponentsMessageSender` | Apache HttpClient 4 (legacy) | Chỉ khi project cũ đang dùng API này | `org.apache.http.*` khác hoàn toàn `org.apache.hc.*` |
+| `HttpUrlConnectionMessageSender` | JDK `HttpURLConnection` | Basic HTTP scenarios, minimal customization | Lacks advanced auth/pooling utilities of Apache clients |
+| `JdkHttpClientMessageSender` | Java `HttpClient`, available since Spring-WS 4.0 | Want JDK client with `ProxySelector`/`Authenticator` and JDK config | Some schemes/proxy tunnel behaviors depend on JDK/system properties |
+| `HttpComponents5MessageSender` | Apache HttpClient 5 | Convenient setters for HTTP auth, pooling, and timeouts | Requires Apache 5 dependencies; do not confuse with Apache 4 classes |
+| `SimpleHttpComponents5MessageSender` | Custom/factory Apache HttpClient 5 | Need explicit proxy/auth scopes, redirect policies, deep customization | From Spring-WS 4.1; pair with factory/default SOAP-header handling |
+| `HttpComponentsMessageSender` | Apache HttpClient 4 (legacy) | Only when maintaining legacy projects on that API | `org.apache.http.*` differs completely from `org.apache.hc.*` |
 
-Spring-WS 4.1 giới thiệu `SimpleHttpComponents5MessageSender` cho trường hợp cung cấp Apache HttpClient 5 đã cấu hình; constructor/`setHttpClient` của `HttpComponents5MessageSender` bị đánh dấu deprecated ở 4.1.0. **Không trộn ví dụ HttpClient 4, 5 hoặc JDK trong một cấu hình.**
+Spring-WS 4.1 introduced `SimpleHttpComponents5MessageSender` for supplying a preconfigured Apache HttpClient 5; the `HttpClient` constructor/`setHttpClient` on `HttpComponents5MessageSender` were deprecated in 4.1.0. **Never mix HttpClient 4, 5, and JDK examples in one configuration.**
 
-## 5. Nguồn cấu hình: URL, origin, proxy và secrets
+## 5. Configuration Sources: URLs, Origins, Proxies, and Secrets
 
-Nên định nghĩa các khái niệm riêng:
+Separate these concepts clearly:
 
-| Thuộc tính | Ví dụ/ý nghĩa | Mức nhạy cảm |
+| Property | Example / meaning | Sensitivity |
 | --- | --- | --- |
-| Endpoint URI | `https://soap.example.invalid/ws/shipments` | Thường là cấu hình, đôi khi nội bộ |
-| Origin hostname/port | `soap.example.invalid:443` | Dùng cho routing và credential scope |
-| Origin auth type | Basic, Bearer, mTLS, WS-Security profile | Metadata policy |
-| Origin username | `service-user` | Hạn chế log |
-| Origin password/token | Secret manager hoặc runtime injection | **Secret** |
-| Proxy enabled/host/port | `proxy.example.invalid:3128` | Hạ tầng |
-| Proxy username | `proxy-user` | Hạn chế log |
-| Proxy password | Secret riêng | **Secret** |
-| Truststore/CA | CA tin cậy máy chủ/proxy | Bảo vệ integrity |
-| Client keystore/private key | Dùng cho mTLS | **Rất nhạy cảm** |
-| Timeout, pool size | Theo SLA/môi trường | Cấu hình vận hành |
-| Bypass proxy destinations | Hostname/route allowlist | Chính sách mạng |
+| Endpoint URI | `https://soap.example.invalid/ws/shipments` | Config, sometimes internal |
+| Origin hostname/port | `soap.example.invalid:443` | Used for routing and credential scope |
+| Origin auth type | Basic, Bearer, mTLS, WS-Security profile | Policy metadata |
+| Origin username | `service-user` | Restrict logging |
+| Origin password/token | Secret manager or runtime injection | **Secret** |
+| Proxy enabled/host/port | `proxy.example.invalid:3128` | Infrastructure |
+| Proxy username | `proxy-user` | Restrict logging |
+| Proxy password | Separate secret | **Secret** |
+| Truststore/CA | CAs trusted for server/proxy | Protect integrity |
+| Client keystore/private key | Used for mTLS | **Highly sensitive** |
+| Timeouts, pool size | Per SLA/environment | Operational config |
+| Proxy bypass destinations | Hostname/route allowlist | Network policy |
 
-### 5.1. Cấu hình tách secret (chỉ là schema ví dụ)
+### 5.1. Separating Secrets from Config (Illustrative Schema Only)
 
 ```yaml
 partner:
@@ -183,49 +183,49 @@ partner:
     max-connections: 40
 ```
 
-YAML trên **không chứa username/password/token**. Những giá trị nhạy cảm nên đến từ secret manager, vault, workload identity, biến môi trường được quản trị đúng hoặc cơ chế runtime injection có kiểm soát. Không commit một file `application-prod.yml` chứa mật khẩu thật.
+The YAML above **contains no usernames, passwords, or tokens**. Sensitive values must come from a secret manager, vault, workload identity, properly governed environment variables, or controlled runtime injection. Never commit an `application-prod.yml` containing real passwords.
 
-### 5.2. Cấu hình không phải bằng chứng xác thực thành công
+### 5.2. Configuration Alone Does Not Prove Authentication Works
 
-Dù `endpoint-uri`, `proxy.host` và `secretRef` có mặt, vẫn cần xác minh:
+Even with `endpoint-uri`, `proxy.host`, and `secretRef` present, verify:
 
-1. Secret có hiện hành và thuộc môi trường đúng không?
-2. Tài khoản có quyền truy cập endpoint/WSDL operation không?
-3. Proxy có cho CONNECT tới cổng 443 của origin không?
-4. Client trust CA nào, hostname có khớp cert không?
-5. Origin HTTP auth có trùng với WS-Security không?
-6. Có redirect sang host khác có thể làm lộ Authorization không?
+1. Is the secret current and for the right environment?
+2. Does the account have permission for the endpoint and WSDL operation?
+3. Does the proxy allow `CONNECT` to origin port 443?
+4. Which CAs does the client trust, and does the hostname match the cert?
+5. Does origin HTTP auth overlap or coexist with WS-Security?
+6. Could any redirect to another host leak `Authorization`?
 
-Nếu câu trả lời phụ thuộc policy của đối tác, phải làm rõ bằng tài liệu tích hợp và integration test chứ không tự suy.
+Whenever answers depend on partner policy, confirm via integration docs and integration tests rather than guessing.
 
-## 6. HTTP Basic Authentication: cơ chế và giới hạn
+## 6. HTTP Basic Authentication: Mechanism and Limits
 
-HTTP Basic dùng giá trị `Authorization: Basic <base64(username:password)>`. **Base64 là encoding, không phải encryption**; Basic phải dùng qua HTTPS với certificate validation đúng.
+HTTP Basic sends `Authorization: Basic <base64(username:password)>`. **Base64 is encoding, not encryption**; Basic must travel over HTTPS with strict certificate validation.
 
-Một trao đổi challenge minh họa:
+Illustrative challenge exchange:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="shipment-service"
 ```
 
-Client được cấu hình credential hợp lệ có thể phản hồi theo cơ chế HTTP authentication của client library. Việc client gửi Authorization ngay request đầu (preemptive) hay sau challenge tùy policy/implementation.
+A client configured with valid credentials responds per the client library's HTTP auth mechanism. Whether `Authorization` is sent on the first request (preemptive) or after a challenge depends on policy and implementation.
 
-### 6.1. Phân biệt 401 và 403
+### 6.1. Distinguishing 401 and 403
 
-- **401 Unauthorized**: HTTP request thiếu hoặc không được chấp nhận bởi authentication scheme; response thường có `WWW-Authenticate`.
-- **403 Forbidden**: server nhận request nhưng từ chối cấp quyền thực hiện. Có thể đến từ gateway, policy, origin hoặc authorization.
-- Không suy ra từ 401/403 rằng SOAP payload đã vào endpoint hoặc rằng một business transaction chắc chắn chưa diễn ra.
+- **401 Unauthorized**: the HTTP request lacked valid credentials for the authentication scheme; responses usually carry `WWW-Authenticate`.
+- **403 Forbidden**: the server understood the request but refused authorization. May originate from a gateway, policy engine, origin, or application authorization.
+- Never infer from 401/403 that the SOAP payload reached the endpoint or that a business transaction definitely did not run.
 
-Đừng đưa nguyên giá trị `Authorization` vào các công cụ logging để “debug 401”.
+Never dump raw `Authorization` header values into logging tools to "debug a 401."
 
-### 6.2. Basic không tự mô tả SOAP user
+### 6.2. Basic Does Not Automatically Represent the SOAP User
 
-Một server có thể yêu cầu Basic ở gateway và WS-Security UsernameToken/chữ ký trong SOAP Header. Hai ràng buộc này không thay thế nhau; cần đáp ứng **cả hai** nếu security policy quy định như vậy.
+A server may require Basic at the gateway plus WS-Security `UsernameToken`/signature inside the SOAP Header. Neither replaces the other; satisfy **both** when required by security policy.
 
-## 7. Cấu hình Basic đơn giản với HttpComponents5MessageSender
+## 7. Simple Basic Configuration with `HttpComponents5MessageSender`
 
-Với Spring-WS 4.0.5+/4.1 và Apache HttpClient 5, sender có API `setCredentials(...)` và `setAuthScope(...)`:
+On Spring-WS 4.0.5+/4.1 and Apache HttpClient 5, the sender provides `setCredentials(...)` and `setAuthScope(...)`:
 
 ```java
 import java.time.Duration;
@@ -262,32 +262,32 @@ public final class OriginHttpSenderFactory {
 }
 ```
 
-**Giới hạn của ví dụ:** chỉ cấu hình **origin Basic credentials**; chưa có proxy, mTLS hoặc token refresh. Nếu credentials provider chọn scheme tự động, việc dùng username/password không buộc dịch vụ chỉ được trao đổi bằng Basic; scheme thực tế đến từ server challenge và HTTP client configuration. Test đúng scheme/policy.
+**Limitations of this example:** it configures only **origin Basic credentials**, with no proxy, mTLS, or token refresh. When a credentials provider selects schemes automatically, supplying username/password does not restrict the exchange exclusively to Basic; the actual scheme depends on the server challenge and HTTP client config. Test the exact scheme and policy.
 
-Không dùng phạm vi credentials mặc định quá rộng khi caller có thể truy cập nhiều origins. `new AuthScope(origin)` giới hạn scope theo host/scheme/port, giúp tránh dùng lại service password cho proxy hoặc một host không liên quan.
+Never use an overly broad default credential scope when callers reach multiple origins. `new AuthScope(origin)` binds credentials to scheme/host/port, preventing service passwords from leaking to a proxy or unrelated host.
 
-### 7.1. Sự khác biệt Apache HttpClient 4 và 5
+### 7.1. Differences Between Apache HttpClient 4 and 5
 
-| Thành phần | Apache HttpClient 4 | Apache HttpClient 5 |
+| Feature | Apache HttpClient 4 | Apache HttpClient 5 |
 | --- | --- | --- |
 | Packages | `org.apache.http.*` | `org.apache.hc.client5.*`, `org.apache.hc.core5.*` |
-| Sender Spring-WS | `HttpComponentsMessageSender` | `HttpComponents5MessageSender` |
-| Username/password credentials | API khác, thường password string | `UsernamePasswordCredentials(username, char[])` |
-| Timeout setters | Thường `int` milliseconds | `Duration` trong API Spring-WS 4.1 |
-| Preconfigured client (4.1) | API cũ | Ưu tiên `SimpleHttpComponents5MessageSender` |
+| Spring-WS sender | `HttpComponentsMessageSender` | `HttpComponents5MessageSender` |
+| Username/password credentials | Different API, often string password | `UsernamePasswordCredentials(username, char[])` |
+| Timeout setters | Often `int` milliseconds | `Duration` in Spring-WS 4.1 APIs |
+| Preconfigured client (4.1) | Legacy API | Prefer `SimpleHttpComponents5MessageSender` |
 
-Một bài hướng dẫn tìm trên mạng dùng `org.apache.http.auth.UsernamePasswordCredentials` sẽ không thể copy thẳng vào `HttpComponents5MessageSender`. Kiểm project dependency thực trước khi chọn ví dụ.
+Online guides referencing `org.apache.http.auth.UsernamePasswordCredentials` cannot be copied directly into `HttpComponents5MessageSender`. Check your project's resolved dependencies before picking examples.
 
-## 8. Cấu hình proxy và credentials riêng cho origin/proxy
+## 8. Configuring a Proxy and Separate Credentials for Origin and Proxy
 
-Khi phải qua proxy có xác thực, **một bộ credential duy nhất không đủ**. Ta cần hai `AuthScope`:
+When traversing an authenticated proxy, **a single credential set is not enough**. You need two `AuthScope` entries:
 
-- Service credentials được gắn với `https://soap.example.invalid:443`.
-- Proxy credentials được gắn với `http://proxy.example.invalid:3128`.
+- Service credentials scoped to `https://soap.example.invalid:443`.
+- Proxy credentials scoped to `http://proxy.example.invalid:3128`.
 
-Spring-WS 4.1 hỗ trợ `HttpComponents5ClientFactory.withDefaults()` và `SimpleHttpComponents5MessageSender`. Factory giúp quản lý custom Apache client và cấu hình mặc định cần thiết cho SOAP POST.
+Spring-WS 4.1 supports `HttpComponents5ClientFactory.withDefaults()` and `SimpleHttpComponents5MessageSender`. The factory manages the custom Apache client and applies defaults needed for SOAP POSTs.
 
-### 8.1. Ví dụ Apache HttpClient 5 qua authenticated proxy
+### 8.1. Apache HttpClient 5 Through an Authenticated Proxy
 
 ```java
 import java.time.Duration;
@@ -350,43 +350,43 @@ public final class ProxiedSoapClientFactory {
 }
 ```
 
-`PartnerAccessSecrets` là interface/adapter **do ứng dụng định nghĩa**, ví dụ cung cấp `originUsername()`, `originPassword()`, `proxyUsername()`, `proxyPassword()` từ một secret provider; các password methods trả `char[]`. Đây là code hướng dẫn cho HTTP transport; khi gọi `marshalSendAndReceive` còn cần JAXB marshaller/unmarshaller và SOAPAction callback.
+`PartnerAccessSecrets` is an **application-defined** interface/adapter supplying `originUsername()`, `originPassword()`, `proxyUsername()`, and `proxyPassword()` from a secret provider, with password methods returning `char[]`. This code focuses on HTTP transport; calling `marshalSendAndReceive` also requires a JAXB marshaller/unmarshaller and `SOAPAction` callback.
 
-**Các điều kiện phải xác minh:**
+**Conditions that must be verified:**
 
-1. `origin` thực sự khớp host/port/scheme của endpoint URI. Nếu URI thay đổi theo môi trường, tạo scope từ cấu hình tương ứng, không giữ literal `soap.example.invalid` của bài học.
-2. `proxy` thực sự là proxy được phép theo chính sách mạng.
-3. Username/password của origin và proxy **không dùng chung** chỉ để “dễ vận hành”.
-4. Mọi secret được nạp từ nguồn quản trị; không log `provider` hoặc `secrets`.
-5. HTTPS và truststore có hiệu lực; Basic không được gửi qua đường plaintext tới origin.
-6. Test thực tế một request qua proxy, vì HTTP auth handshake/CONNECT phụ thuộc HTTP client và proxy triển khai.
-7. `builder.disableRedirectHandling()` minh họa chính sách **không tự theo redirect** đối với SOAP POST để tránh sai endpoint và credential leakage. Nếu contract bắt buộc redirect, phải có allowlist/method semantics và test riêng.
+1. `origin` genuinely matches the endpoint URI's scheme/host/port. If URIs vary across environments, derive the scope from environment config instead of keeping the lesson's `soap.example.invalid` literal.
+2. `proxy` is actually an authorized proxy per network policy.
+3. Origin and proxy usernames/passwords are **never shared** merely for "operational convenience."
+4. All secrets load from managed stores; never log `provider` or `secrets`.
+5. HTTPS and truststores are enforced; Basic credentials must never cross plaintext to the origin.
+6. Test a real request through the proxy, as HTTP auth handshakes and `CONNECT` depend on both HTTP client and proxy implementations.
+7. `builder.disableRedirectHandling()` illustrates a policy of **not auto-following redirects** on SOAP POSTs to prevent hitting wrong endpoints or leaking credentials. If a contract requires redirects, enforce an allowlist, preserve method semantics, and test specifically.
 
-### 8.2. Vì sao dùng `withDefaults()`?
+### 8.2. Why Use `withDefaults()`?
 
-Spring-WS cung cấp `HttpComponents5ClientFactory.withDefaults()` với interceptor xử lý một số HTTP transport headers do SOAP message tạo, ví dụ xử lý `Content-Length`/`Transfer-Encoding` để Apache client tính đúng entity headers.
+Spring-WS ships `HttpComponents5ClientFactory.withDefaults()` with an interceptor handling HTTP transport headers created by SOAP messages—such as stripping `Content-Length`/`Transfer-Encoding` so Apache can compute entity headers cleanly.
 
-Khi tự dựng Apache `HttpClient` bằng tay rồi đưa vào `SimpleHttpComponents5MessageSender`, bạn cần hiểu ai chịu trách nhiệm với những headers này. Không tự đặt hoặc giữ hai giá trị `Content-Length` mâu thuẫn; test SOAP POST thật với body có kích thước khác nhau.
+When building an Apache `HttpClient` manually and passing it to `SimpleHttpComponents5MessageSender`, understand who owns those headers. Never manually set or leave conflicting `Content-Length` values; test real SOAP POSTs with varying body sizes.
 
-### 8.3. Bảo mật của proxy authentication
+### 8.3. Security of Proxy Authentication
 
-Proxy credentials chỉ được gửi tới **proxy được chỉ định** và theo authentication scheme mà proxy yêu cầu. Đừng gắn `Proxy-Authorization` tĩnh cho mọi HTTP request, và đừng cho credential provider có scope `ANY` nếu có thể giới hạn theo proxy host/port.
+Proxy credentials must go only to the **designated proxy** using the scheme the proxy demands. Never attach a static `Proxy-Authorization` header to every HTTP request, and never give a credentials provider an `ANY` scope when you can pin it to proxy host/port.
 
-Với proxy qua HTTP, một số metadata của CONNECT và auth exchange có thể không được bảo vệ bởi TLS ở chặng client–proxy; nếu dùng Basic cho proxy, cần đánh giá chính sách đường truyền nội bộ hoặc sử dụng HTTPS proxy nếu stack và hạ tầng hỗ trợ. Việc origin dùng HTTPS **không tự bảo vệ password gửi tới proxy** trước khi tunnel được thiết lập.
+With a plain-HTTP proxy, `CONNECT` metadata and proxy auth exchanges are not encrypted by TLS on the client–proxy leg; if Basic is used for the proxy, evaluate internal network security or use an HTTPS proxy if your stack and infrastructure support it. Having HTTPS to the origin **does not protect passwords sent to the proxy** before the tunnel opens.
 
-## 9. Bật hoặc tắt proxy theo môi trường
+## 9. Enabling or Disabling Proxies per Environment
 
-Không phải môi trường nào cũng có proxy:
+Not every environment uses a proxy:
 
-- Laptop dev có thể gọi trực tiếp sandbox.
-- CI có proxy outbound bắt buộc.
-- Production trong private network có egress gateway nhưng không cho direct internet.
-- Một số hosts nội bộ phải đi trực tiếp (bypass/no-proxy).
-- Khu vực disaster recovery có proxy hoặc host khác.
+- A developer laptop may call sandbox directly.
+- CI requires an outbound proxy.
+- Production inside a private network uses an egress gateway with no direct Internet access.
+- Certain internal hosts must go direct (`bypass`/`no-proxy`).
+- Disaster-recovery regions may use different proxies or hosts.
 
-Đừng trộn mọi nhánh vào một biến `http.proxyHost` toàn cục nếu ứng dụng đồng thời gọi nhiều dịch vụ khác nhau với policy khác nhau.
+Never lump everything into one global `http.proxyHost` property if the application calls multiple services under differing policies concurrently.
 
-### 9.1. Tách factory theo route
+### 9.1. Isolating Factories by Route
 
 ```text
 PartnerEndpointPolicy
@@ -407,19 +407,19 @@ WebServiceMessageSender per destination/policy
 WebServiceTemplate per partner integration
 ```
 
-Với nhiều đối tác, có thể tạo mỗi template/sender theo một security/route profile rõ ràng. **Không** cập nhật `setCredentials(...)` hoặc `setDefaultUri(...)` trên một shared template đang xử lý request đồng thời để thay đổi tài khoản theo từng tenant; cách đó dễ race hoặc gửi sai secrets.
+For multiple partners, create one template/sender per explicit security/route profile. **Never** mutate `setCredentials(...)` or `setDefaultUri(...)` on a shared template serving concurrent requests to switch tenant accounts; that invites race conditions and credential leaks.
 
-### 9.2. Bypass proxy phải có test
+### 9.2. Proxy Bypass Must Be Tested
 
-Một `NO_PROXY` hoặc system property có thể được một HTTP stack tôn trọng nhưng stack khác bỏ qua. Nếu dùng Apache client đã `setProxy(proxy)` rõ, các biến môi trường của hệ điều hành không nhất thiết override cấu hình ấy.
+A `NO_PROXY` variable or system property honored by one HTTP stack may be ignored by another. When an Apache client explicitly calls `setProxy(proxy)`, OS environment variables do not necessarily override it.
 
-Hãy có test quan sát thực tế request đi qua proxy hay trực tiếp. Cấu hình bypass thiếu kiểm soát có thể làm phá egress policy hoặc cho phép truy cập host ngoài allowlist.
+Write tests observing whether traffic genuinely traverses the proxy or goes direct. Uncontrolled bypass rules can violate egress policy or allow calls outside the host allowlist.
 
-## 10. JdkHttpClientMessageSender và ProxySelector
+## 10. `JdkHttpClientMessageSender` and `ProxySelector`
 
-Nếu dự án chọn JDK `HttpClient`, Spring-WS 4.x có `JdkHttpClientMessageSender`. Java API cho phép cấu hình proxy và authenticator.
+If a project selects JDK `HttpClient`, Spring-WS 4.x provides `JdkHttpClientMessageSender`. Java's API supports proxy and authenticator configuration.
 
-Ví dụ **proxy route** cơ bản:
+Basic **unauthenticated proxy route** example:
 
 ```java
 import java.net.InetSocketAddress;
@@ -454,80 +454,80 @@ public final class JdkSoapTransportFactory {
 }
 ```
 
-Đây là **ví dụ proxy không yêu cầu credentials**; không tự suy ra Basic/Bearer từ JDK `HttpClient`. Điểm cần hiểu là `HttpClient` quyết định proxy selector, redirect, TLS session và các API auth mà JDK hỗ trợ; Spring-WS đặt SOAP message lên transport đó.
+This is an **unauthenticated proxy example**; do not infer Basic/Bearer handling automatically from JDK `HttpClient`. The key point is that `HttpClient` controls the proxy selector, redirects, TLS session, and JDK-supported auth APIs; Spring-WS simply places SOAP messages on top of that transport.
 
-### 10.1. Khi proxy cần authentication
+### 10.1. When the Proxy Requires Authentication
 
-Có thể cấu hình `HttpClient.Builder.authenticator(Authenticator)`. Một Authenticator có thể phân biệt:
+You can configure `HttpClient.Builder.authenticator(Authenticator)`. An `Authenticator` distinguishes:
 
-- `RequestorType.PROXY`: xác thực proxy.
-- `RequestorType.SERVER`: xác thực origin.
+- `RequestorType.PROXY`: proxy authentication.
+- `RequestorType.SERVER`: origin authentication.
 
-Khi viết custom authenticator, kiểm **requestor type, host, port và scheme**, tránh trả origin password cho một proxy hoặc một máy chủ không được chấp thuận. Không dùng một `PasswordAuthentication` mặc định cho mọi request host.
+When writing a custom authenticator, verify **requestor type, host, port, and scheme** so you never hand an origin password to a proxy or an unapproved host. Never return a default `PasswordAuthentication` for every requesting host.
 
-**Cảnh báo quan trọng:** JDK HTTP client và `HttpURLConnection` có những hạn chế/chính sách khác nhau đối với Basic proxy authentication cho HTTPS CONNECT; ví dụ JDK có thể chặn Basic tunneling bởi default-disabled auth schemes. Không chỉnh các system properties bảo vệ này một cách mù quáng chỉ để “qua được proxy”; nếu corporate proxy yêu cầu scheme đặc biệt, hãy chọn sender/client đáp ứng policy và kiểm thử.
+**Important warning:** JDK `HttpClient` and `HttpURLConnection` enforce specific restrictions on Basic proxy authentication for HTTPS `CONNECT`; for instance, the JDK disables Basic tunneling schemes by default (`jdk.http.auth.tunneling.disabledSchemes`). Never blindly weaken those protective system properties just to "get through the proxy"; if a corporate proxy requires a restricted scheme, pick a compliant sender/client and test under security policy.
 
-### 10.2. Chọn JDK hay Apache?
+### 10.2. JDK or Apache?
 
-- Chọn JDK khi policy proxy/auth tương thích các tính năng JDK và không cần Apache-specific customization.
-- Chọn Apache HttpClient 5 khi cần scope rõ cho nhiều credentials, advanced proxy handling, pool, route customization và quan sát chi tiết.
-- Không kết luận Apache “bảo mật hơn” chỉ từ tên thư viện: cấu hình TLS, credentials, redirects và certificate trust quyết định độ an toàn.
+- Choose JDK when proxy/auth policies fit JDK features and Apache-specific customizations are unneeded.
+- Choose Apache HttpClient 5 when you need explicit multi-credential scoping, advanced proxy handling, pooling, route customization, and detailed observability.
+- Never claim Apache is "more secure" by library name alone: TLS, credential scoping, redirects, and certificate trust determine security.
 
-## 11. HTTP 401 và 407: cùng chữ “authentication” nhưng hai nơi khác nhau
+## 11. HTTP 401 and 407: Same Word "Authentication," Two Different Places
 
-### 11.1. 401: origin/gateway yêu cầu xác thực
+### 11.1. 401: Origin or Gateway Requests Authentication
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="shipment-service"
 ```
 
-Hướng kiểm:
+Checklist:
 
-1. Có gọi đúng endpoint URI, host, scheme và port không?
-2. Có dùng đúng service account và auth mechanism không?
-3. Credential scope có match origin được gọi không?
-4. Server cần Basic, Digest, Bearer, mTLS hay WS-Security?
-5. Có gateway đứng trước origin trả 401 thay cho SOAP endpoint không?
-6. Credential có hết hạn/đã bị rotate không?
-7. Client/proxy có follow redirect đến host khác làm thay auth context không?
+1. Are you calling the right endpoint URI, host, scheme, and port?
+2. Are you using the right service account and auth mechanism?
+3. Does the credential scope match the called origin?
+4. Does the server expect Basic, Digest, Bearer, mTLS, or WS-Security?
+5. Is an upstream gateway returning 401 before the SOAP endpoint?
+6. Did the credential expire or rotate?
+7. Did the client/proxy follow a redirect to another host, dropping auth context?
 
-### 11.2. 407: proxy yêu cầu xác thực
+### 11.2. 407: Proxy Requests Authentication
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
 Proxy-Authenticate: Basic realm="corporate-egress"
 ```
 
-Hướng kiểm:
+Checklist:
 
-1. Client có thực sự đi qua proxy đó không?
-2. Proxy hostname/port có đúng theo môi trường không?
-3. `BasicCredentialsProvider` có scope theo proxy, **không** origin không?
-4. Proxy auth scheme có được HTTP stack hỗ trợ không?
-5. Có cần VPN, domain, Kerberos/NTLM hoặc allowlist riêng không?
-6. Proxy có cho CONNECT đến đích và cổng 443 không?
-7. HTTPS tunnel có được thiết lập sau khi proxy auth thành công không?
+1. Is the client actually routing through that proxy?
+2. Are proxy hostname and port right for the environment?
+3. Is `BasicCredentialsProvider` scoped to the proxy, **not** the origin?
+4. Is the proxy's auth scheme supported by your HTTP stack?
+5. Are VPN, domain, Kerberos/NTLM, or explicit allowlists required?
+6. Does the proxy permit `CONNECT` to the target host and port 443?
+7. Does the HTTPS tunnel establish cleanly after proxy auth succeeds?
 
-### 11.3. 403 không phải mặc định là SOAP Fault
+### 11.3. 403 Is Not Automatically a SOAP Fault
 
-HTTP 403 có thể đến từ proxy, WAF, API gateway, origin hoặc security middleware. Nó không chứng minh `@Endpoint` đã chạy. Ngược lại, application authorization denial có thể được biểu diễn trong một SOAP Fault **nếu request đã đi đến SOAP stack** và policy cho phép.
+HTTP 403 may come from a proxy, WAF, API gateway, origin, or security middleware. It does not prove `@Endpoint` ever ran. Conversely, application authorization denial can appear inside a SOAP Fault **once the request reaches the SOAP stack** and policy permits.
 
-Không gán tất cả 401/403/407 thành `SoapFaultClientException`; cần phân loại theo transport và đọc response content nếu có.
+Never classify every 401/403/407 as `SoapFaultClientException`; classify at the transport layer and inspect response content safely.
 
-## 12. Bearer token: khi nào khác HTTP Basic?
+## 12. Bearer Tokens: How Do They Differ from HTTP Basic?
 
-Một số SOAP endpoints dùng OAuth 2.0 access token hoặc token có thời hạn trong HTTP:
+Some SOAP endpoints use OAuth 2.0 access tokens or short-lived HTTP tokens:
 
 ```http
 Authorization: Bearer <redacted-access-token>
 ```
 
-Đây là **HTTP bearer authentication**, khác với `wsse:Security` trong SOAP Header. Bearer token thường có hạn sử dụng; client adapter phải tính đến refresh, caching, scope/audience và token rotation.
+This is **HTTP bearer authentication**, distinct from `wsse:Security` in the SOAP Header. Bearer tokens expire; the client adapter must handle refresh, caching, scope/audience, and token rotation.
 
-### 12.1. Không đưa token vào SOAPAction hoặc Body
+### 12.1. Never Put Tokens in `SOAPAction` or Body
 
-Không dùng:
+Do not use:
 
 ```xml
 <sh:GetShipmentStatusRequest>
@@ -535,56 +535,56 @@ Không dùng:
 </sh:GetShipmentStatusRequest>
 ```
 
-trừ khi contract **thực sự** thiết kế một field như vậy (và được đánh giá bảo mật). Token được gửi trong HTTP Authorization **không** tự trở thành `@SoapHeader` hoặc JAXB field.
+unless the contract **explicitly** defines such a field (and it has passed security review). A token sent in HTTP `Authorization` does **not** automatically populate a `@SoapHeader` or JAXB field.
 
-### 12.2. Cấu hình Bearer đúng tầng
+### 12.2. Configuring Bearer Tokens at the Right Layer
 
-Có thể sử dụng HTTP client request interceptor/hook hỗ trợ thêm `Authorization` **cho origin đã cho phép** ngay trước khi gửi; token supplier lấy token hiện hành từ một provider thread-safe. Với Apache HttpClient 5, builder có request interceptors, nhưng cần kiểm target route khi có proxy/redirect. Không dùng một interceptor toàn cục gắn Bearer vào mọi request bất kể destination.
+Use an HTTP client request interceptor/hook that attaches `Authorization` **only for an approved origin** right before sending, pulling the current token from a thread-safe provider. In Apache HttpClient 5, builders support request interceptors, though you must check the target route when proxies or redirects are involved. Never install a global interceptor attaching Bearer tokens to every outbound request regardless of destination.
 
-Các điều kiện an toàn:
+Safety rules:
 
-- Chỉ gửi token tới HTTPS hosts trong allowlist.
-- Không log token, không đưa vào query parameter hoặc exception.
-- Refresh dựa trên expiry, dùng đồng bộ hợp lý khi nhiều threads cùng refresh.
-- Không retry vô hạn khi nhận 401; chỉ refresh một cách có giới hạn theo policy.
-- Không đưa token sang proxy bằng `Proxy-Authorization` nếu đó là origin token.
-- Kiểm audience/scope đối tác yêu cầu, không hoán đổi token giữa môi trường production và sandbox.
+- Send tokens only to HTTPS hosts on the allowlist.
+- Never log tokens or place them in query parameters or exception messages.
+- Refresh based on expiry with proper synchronization when multiple threads refresh concurrently.
+- Never retry 401 infinitely; cap refreshes per policy.
+- Never send an origin token to a proxy via `Proxy-Authorization`.
+- Verify partner-required audience/scopes; never swap tokens between production and sandbox.
 
-### 12.3. Preemptive authentication
+### 12.3. Preemptive Authentication
 
-Basic/Digest có thể dựa vào challenge; một số gateway yêu cầu auth ngay request đầu. Preemptive Basic gửi header không đợi 401 và phải được cấu hình giới hạn theo origin; có nguy cơ lộ credential nếu đi nhầm host. Với SOAP POST có side effect, một cơ chế HTTP auth challenge có thể dẫn đến HTTP client gửi lại request; quy trình idempotency và xử lý side effect vẫn phải được thiết kế.
+Basic/Digest can use challenge-response; some gateways require auth on the first request. Preemptive Basic sends the header without waiting for 401 and must be strictly scoped to the origin to avoid leaking credentials to the wrong host. For side-effecting SOAP POSTs, an HTTP auth challenge can cause the HTTP client to re-send the request; idempotency and side-effect handling still matter.
 
-Không dùng `Authorization` thủ công trên toàn bộ `WebServiceTemplate` làm workaround cho mọi scheme khi HTTP client có cơ chế auth riêng và scoped credentials.
+Never manually inject a global `Authorization` header across `WebServiceTemplate` as a blanket workaround when the HTTP client offers proper auth mechanisms and scoped credentials.
 
-## 13. HTTP Digest, NTLM, Kerberos và proxy doanh nghiệp
+## 13. HTTP Digest, NTLM, Kerberos, and Enterprise Proxies
 
-Không phải mọi môi trường chỉ dùng Basic:
+Not every environment uses Basic alone:
 
-| Cơ chế | Khi gặp | Điều cần kiểm tra |
+| Mechanism | When encountered | What to verify |
 | --- | --- | --- |
-| Digest | Một số SOAP services cũ | Server challenge, nonce/realm, hỗ trợ thực tế của HTTP client |
-| NTLM | Môi trường doanh nghiệp cũ | Domain/workstation và version client, chính sách bảo mật |
-| Kerberos/SPNEGO/Negotiate | Doanh nghiệp tích hợp SSO | Ticket, service principal, DNS/time sync, client configuration |
-| Bearer/OAuth 2.0 | API gateway hiện đại trước SOAP | Access token source, expiry, scopes/audience |
-| mTLS | Xác thực workload/máy khách | Client certificate/private key, trust, rotation |
-| WS-Security | SOAP policy yêu cầu ký/mã hóa/token | WSS4J, X.509 XML Signature, timestamp/replay |
+| Digest | Some legacy SOAP services | Server challenge, nonce/realm, actual HTTP client support |
+| NTLM | Legacy enterprise networks | Domain/workstation, client version, security policy |
+| Kerberos/SPNEGO/Negotiate | Enterprise SSO integrations | Tickets, service principals, DNS/clock sync, client config |
+| Bearer/OAuth 2.0 | Modern API gateways in front of SOAP | Access token issuer, expiry, scopes/audience |
+| mTLS | Workload/client authentication | Client certificate/private key, trust, rotation |
+| WS-Security | SOAP policy requiring signing/encryption/tokens | WSS4J, X.509 XML Signature, timestamp/replay |
 
-Một `UsernamePasswordCredentials` **không tự bật NTLM/Kerberos**. Cấu hình auth scheme cụ thể phụ thuộc Apache/JDK client, challenge và phiên bản thư viện. Với NTLM legacy, Spring-WS có những ví dụ custom Apache HttpClient; cần kiểm tra hỗ trợ security và yêu cầu migration thay vì sao chép mã không tương thích.
+`UsernamePasswordCredentials` **does not automatically enable NTLM or Kerberos**. Auth scheme configuration depends on Apache/JDK client details, challenges, and library versions. For legacy NTLM, Spring-WS docs note custom Apache HttpClient setups; verify security approval and migration needs instead of copying incompatible code.
 
-Không dùng Digest như lý do để bỏ TLS hoặc hostname verification. Với SOAP có dữ liệu nhạy cảm, bảo vệ kênh và payload theo policy vẫn cần độc lập với HTTP scheme.
+Never use Digest as an excuse to skip TLS or hostname verification. For sensitive SOAP payloads, channel protection and message protection remain independent of the HTTP auth scheme.
 
-## 14. HTTPS, truststore và mutual TLS
+## 14. HTTPS, Truststores, and Mutual TLS
 
-HTTP authentication xử lý danh tính ở tầng HTTP. **TLS** bảo vệ kênh và xác thực server certificate; **mTLS** bổ sung client certificate để server xác thực client khi TLS handshake.
+HTTP authentication handles identity at the HTTP layer. **TLS** protects the channel and verifies the server certificate; **mTLS** adds a client certificate so the server authenticates the client during the TLS handshake.
 
-### 14.1. Phân biệt truststore và keystore
+### 14.1. Distinguishing Truststores and Keystores
 
-- **Truststore**: danh sách CA/certificate client tin để kiểm chứng server/proxy TLS endpoint (tùy topology).
-- **Keystore**: client certificate/private key dùng để chứng minh danh tính của client cho server trong mTLS.
-- **HTTP username/password**: secret khác, gửi qua HTTP auth, không phải nội dung trong keystore.
-- **WS-Security signing key**: có thể liên quan PKI nhưng được dùng để ký **SOAP XML**, không tự đồng nhất với TLS client key.
+- **Truststore**: CAs/certificates the client trusts to verify server or proxy TLS endpoints (depending on topology).
+- **Keystore**: client certificate/private key proving the client's identity to the server in mTLS.
+- **HTTP username/password**: separate secrets sent via HTTP auth, not stored inside the keystore.
+- **WS-Security signing key**: may involve PKI, yet signs **SOAP XML**—not automatically identical to the TLS client key.
 
-### 14.2. Mẫu tạo SSLContext của JDK
+### 14.2. JDK `SSLContext` Creation Pattern
 
 ```java
 import java.security.KeyStore;
@@ -620,136 +620,136 @@ public final class ClientTlsContexts {
 }
 ```
 
-`clientIdentity` và `trustedCAs` là `KeyStore` đã được tải **từ nguồn đáng tin và được bảo vệ**; code này chỉ tạo `SSLContext`, chưa cấu hình vào HTTP sender. Với JDK `HttpClient.Builder.sslContext(context)` có thể gắn vào client ở mục 10. Với Apache HttpClient 5, cần cấu hình TLS strategy/connection manager của đúng phiên bản.
+`clientIdentity` and `trustedCAs` are `KeyStore` instances loaded **from trusted, protected sources**; this code only creates `SSLContext` and does not yet wire it into an HTTP sender. For JDK, attach via `HttpClient.Builder.sslContext(context)` as in section 10. For Apache HttpClient 5, configure the TLS strategy/connection manager appropriate for your version.
 
-### 14.3. Không “trust all” để chạy được
+### 14.3. Never "Trust All" Just to Make It Run
 
-Các anti-pattern nguy hiểm:
+Dangerous anti-patterns:
 
-- `TrustManager` luôn chấp nhận mọi certificate.
-- Tắt hostname verification.
-- Bỏ kiểm chain hoặc tin certificate tự ký bất kỳ.
-- Gắn private key/certificate vào Git repository.
-- Đưa key password qua query parameter hoặc log.
-- Dùng cùng một identity certificate cho mọi đối tác/tenant không được policy cho phép.
+- A `TrustManager` accepting every certificate.
+- Disabling hostname verification.
+- Skipping chain checks or trusting arbitrary self-signed certificates.
+- Committing private keys or certificates into Git repositories.
+- Passing key passwords in query parameters or logs.
+- Sharing one identity certificate across all partners/tenants against policy.
 
-Nếu kết nối HTTPS thất bại do certificate, phải sửa trust chain, hostname/SAN, certificate rotation hoặc policy môi trường. Không tắt bảo vệ chỉ vì SOAP XML hợp lệ.
+If HTTPS fails due to certificates, fix the trust chain, hostname/SAN, certificate rotation, or environment policy. Never disable protection merely because the SOAP XML is valid.
 
-## 15. Proxy CONNECT và certificate trong môi trường có TLS inspection
+## 15. Proxy `CONNECT` and Certificates Under TLS Inspection
 
-Một HTTPS request qua HTTP proxy thường đi theo `CONNECT`. Có ba trường hợp đáng chú ý:
+An HTTPS request through an HTTP proxy normally uses `CONNECT`. Three notable cases:
 
-1. **Transparent CONNECT tunnel**: client thiết lập TLS với origin và kiểm origin certificate.
-2. **TLS-inspecting proxy** được doanh nghiệp cho phép: proxy kết thúc một TLS session và tạo session khác tới origin; client thấy chain do proxy cung cấp, cần chính sách trust riêng.
-3. **Proxy không hỗ trợ CONNECT/đích bị chặn**: có thể nhận 403/407/502 ở chặng proxy mà không có SOAP Fault.
+1. **Transparent CONNECT tunnel**: the client establishes TLS directly with the origin and verifies the origin certificate.
+2. **Approved corporate TLS-inspecting proxy**: the proxy terminates one TLS session and opens another to the origin; the client sees a chain issued by the proxy, requiring an approved trust policy.
+3. **Proxy blocks CONNECT/target**: returns 403/407/502 at the proxy hop with no SOAP Fault.
 
-Nếu cần WS-Security XML signature, việc proxy sửa SOAP message sau khi ký có thể làm verification thất bại. Đừng giả định TLS inspection luôn giữ nguyên byte-level SOAP representation.
+When WS-Security XML signatures are required, a proxy altering the SOAP message after signing will break signature verification. Never assume TLS inspection preserves byte-identical SOAP payloads.
 
-**Chứng chỉ không được tin** không đồng nghĩa **sai SOAP Fault**. Handshake có thể chưa đi đến application. Dùng logging TLS an toàn và proxy/server audit khi chẩn đoán.
+An **untrusted certificate** is not a **SOAP Fault**. The handshake may fail before ever reaching the application. Use safe TLS logging and proxy/server audit logs when diagnosing.
 
-## 16. Timeout: connect, pool lease, read và request không giống nhau
+## 16. Timeouts: Connect, Pool Lease, Read, and Request Are Not the Same
 
-| Timeout | Ý nghĩa | Triệu chứng khi cấu hình quá thấp |
+| Timeout | Meaning | Symptom when set too low |
 | --- | --- | --- |
-| DNS/route (không phải luôn có một setter riêng) | Tìm địa chỉ, chọn route và kết nối mạng | Chờ lâu hoặc lỗi host |
-| **Connection timeout** | Thời gian thiết lập TCP/route/connection theo client | Không kết nối được hoặc proxy chậm |
-| **Pool acquisition/lease timeout** | Chờ một connection có sẵn trong pool | Tải cao gây timeout dù server khỏe |
-| **Read/response timeout** | Chờ dữ liệu/response sau khi gửi theo HTTP client | Server xử lý lâu hoặc mạng chậm |
-| **Overall request deadline** | Giới hạn toàn bộ lời gọi theo policy | Cần phối hợp nhiều timeouts và cancellation |
+| DNS/route (not always a single setter) | Address lookup, routing, and network path | Long waits or host errors |
+| **Connection timeout** | Time to establish TCP/route/connection per client | Fails to connect or trips on slow proxy |
+| **Pool acquisition/lease timeout** | Waiting for an available pooled connection | High traffic times out despite healthy server |
+| **Read/response timeout** | Waiting for data/response after sending per HTTP client | Slow server processing or slow network |
+| **Overall request deadline** | Total cap across the entire call per policy | Requires coordinating multiple timeouts and cancellation |
 
-`HttpComponents5MessageSender` có `setConnectionTimeout(Duration)` và `setReadTimeout(Duration)`. `JdkHttpClientMessageSender` có `setConnectionTimeout(Duration)` và `setRequestTimeout(Duration)`; ý nghĩa không nhất thiết trùng hoàn toàn. Khi dùng Apache client custom, pool lease/connection request timeout có thể cần cấu hình trong underlying HttpClient/request config.
+`HttpComponents5MessageSender` exposes `setConnectionTimeout(Duration)` and `setReadTimeout(Duration)`. `JdkHttpClientMessageSender` exposes `setConnectionTimeout(Duration)` and `setRequestTimeout(Duration)`; exact semantics do not necessarily match one-to-one. With a custom Apache client, pool lease/`connectionRequestTimeout` must be configured in the underlying `HttpClient`/`RequestConfig`.
 
-### 16.1. Ví dụ timeout profile
+### 16.1. Timeout Profile Example
 
 ```text
 Connect timeout = 5s
 Read/response timeout = 20s
 Business operation SLA = 12s
-Retry policy = 0 hoặc có giới hạn theo operation
+Retry policy = 0 or bounded per operation
 ```
 
-Các con số là **minh họa**, không phải chuẩn chung. Nếu SLA nghiệp vụ 12 giây nhưng client chờ read timeout 20 giây rồi còn retry 3 lần, tổng thời gian có thể vượt SLA. Hãy tính deadline end-to-end bao gồm DNS, proxy CONNECT, TLS handshake, SOAP serialization, server processing và retry/backoff.
+These numbers are **illustrative**, not a universal standard. If the business SLA is 12 seconds while the client waits on a 20-second read timeout and retries 3 times, total time breaches the SLA. Budget end-to-end across DNS, proxy `CONNECT`, TLS handshake, SOAP serialization, server processing, and retries/backoff.
 
-### 16.2. Read timeout không kết luận server chưa xử lý
+### 16.2. Read Timeout Does Not Mean the Server Did Not Process
 
-Nếu `CreateShipment` đã ghi database rồi response bị mất, client nhận read timeout. Đây là trạng thái **unknown outcome**, phải tra cứu theo request ID hoặc retry cùng idempotency key theo hợp đồng. Không phát sinh request ID mới cho mỗi lần retry POST.
+If `CreateShipment` commits to the database and the response drops, the client sees a read timeout. This is an **unknown outcome**; query status by request ID or retry with the same idempotency key per contract. Never mint a fresh request ID on every POST retry.
 
-## 17. Connection pooling, keep-alive và lifecycle
+## 17. Connection Pooling, Keep-Alive, and Lifecycle
 
-Apache HttpClient 5 có connection pooling; `HttpComponents5MessageSender` cung cấp `setMaxTotalConnections(int)` và các cấu hình pool khác. Nhưng pool không mặc nhiên giúp hiệu năng nếu bạn đặt quá nhỏ, không release connection hoặc server/proxy thường đóng idle connections.
+Apache HttpClient 5 provides connection pooling; `HttpComponents5MessageSender` offers `setMaxTotalConnections(int)` and related pool settings. Yet pooling does not help performance if sized too small, if connections leak, or if servers/proxies drop idle connections aggressively.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
 - Active / idle / pending connections.
-- Pool exhaustion và thời gian chờ lease.
-- TCP resets khi tái sử dụng kết nối đã bị proxy/server đóng.
-- TLS handshake frequency, timeouts và reconnects.
-- Latency p50/p95/p99 riêng theo origin, proxy và operation.
-- HTTP status 401/403/407/429/5xx (không log Authorization).
-- Số lần retry và lỗi SOAP Fault/transport.
+- Pool exhaustion and lease wait times.
+- TCP resets when reusing connections closed by proxies/servers.
+- TLS handshake frequency, timeouts, and reconnects.
+- Latency p50/p95/p99 split by origin, proxy, and operation.
+- HTTP statuses 401/403/407/429/5xx (never logging `Authorization`).
+- Retry counts and SOAP Fault/transport error counts.
 
-### 17.1. Lifecycle của HTTP client
+### 17.1. HTTP Client Lifecycle
 
-Tạo và chia sẻ sender/template theo policy cho nhiều requests thường tốt hơn tạo một HTTP client mới mỗi SOAP call. Nhưng tài nguyên pool/threads phải được đóng khi application shutdown; hãy dùng cơ chế bean lifecycle/`DisposableBean` phù hợp của sender/client.
+Creating and sharing a sender/template per policy across requests is far better than creating a new HTTP client per SOAP call. Still, pool/thread resources must close on application shutdown; use the sender/client's `DisposableBean`/bean lifecycle hooks properly.
 
-Không đóng shared `CloseableHttpClient` ngay sau một request rồi tiếp tục dùng `WebServiceTemplate`. Ngược lại, không để client/pool không được quản lý lifecycle khi redeploy.
+Never close a shared `CloseableHttpClient` right after one request while continuing to use `WebServiceTemplate`. Equally, never leave clients/pools unmanaged across redeploys.
 
-### 17.2. Concurrent use không đồng nghĩa được đổi cấu hình tùy ý
+### 17.2. Concurrent Use Does Not Mean Mutating Configuration at Will
 
-Một `WebServiceTemplate`/HTTP client cấu hình cố định có thể phục vụ nhiều request, nhưng **mutate sender.credentials hoặc template.defaultUri trong lúc chạy** không phải cách an toàn để đổi tenant. Nên tách beans per partner/credential profile hoặc dùng token provider per request có scope được kiểm chứng và thread-safe.
+A statically configured `WebServiceTemplate`/HTTP client can serve concurrent requests, yet **mutating `sender.credentials` or `template.defaultUri` at runtime** is never a safe way to switch tenants. Isolate beans per partner/credential profile or use a verified, thread-safe per-request token provider scoped properly.
 
-## 18. Credential rotation và quản trị secret
+## 18. Credential Rotation and Secret Management
 
-Một hệ thống doanh nghiệp có thể phải rotate:
+An enterprise integration may need to rotate:
 
-- Basic password của service account.
-- Proxy password hoặc account.
+- Service account Basic passwords.
+- Proxy passwords or accounts.
 - Bearer access/refresh tokens.
-- mTLS client certificate/private key.
-- CA/truststore khi đối tác thay chain.
-- WS-Security signing certificate/alias.
+- mTLS client certificates/private keys.
+- CAs/truststores when partners change chains.
+- WS-Security signing certificates/aliases.
 
-### 18.1. Quy trình rotation
+### 18.1. Rotation Procedure
 
-1. Đối tác/corporate IT công bố cửa sổ thay đổi và policy hỗ trợ song song credential cũ/mới.
-2. Secret manager phát hành version mới, có access control/audit.
-3. Ứng dụng cập nhật sender/credential provider đúng cách hoặc recreate client pool nếu bắt buộc.
-4. Chạy readiness/smoke test với endpoint phù hợp mà không phát sinh giao dịch ngoài ý muốn.
-5. Theo dõi HTTP 401/407, TLS failures, WS-Security Fault và error rate.
-6. Thu hồi secret cũ, xác minh không còn clients sử dụng.
-7. Giữ rollback có kiểm soát trong thời gian chuyển tiếp; không lưu plaintext password ở logs/artifacts.
+1. Partner or corporate IT announces the rotation window and dual-credential overlap policy.
+2. Secret manager publishes the new version with access control and auditing.
+3. Application refreshes sender/credential providers cleanly or recreates client pools if required.
+4. Run readiness/smoke tests against an appropriate endpoint without generating unintended transactions.
+5. Watch HTTP 401/407, TLS failures, WS-Security Faults, and error rates.
+6. Revoke the old secret once confirmed unused by any clients.
+7. Maintain a controlled rollback path during transition; never emit plaintext passwords in logs or artifacts.
 
-### 18.2. Một lần đổi secret không bảo đảm mọi connection thay ngay
+### 18.2. Updating a Secret Once Does Not Instantly Update Active Connections
 
-Nếu underlying client dùng credential cache, keep-alive hoặc session reuse, việc secret manager trả secret mới **không chắc** tự cập nhật tất cả connection pools/senders đã khởi tạo. Cần hiểu client lifecycle và rotate bằng cách cập nhật provider an toàn hoặc tạo client mới rồi dừng client cũ có kiểm soát.
+If an underlying client caches credentials, keeps connections alive, or reuses TLS sessions, the secret manager returning a new secret **may not** automatically update already-initialized connection pools/senders. Understand client lifecycle and rotate via a safe dynamic provider or by spinning up a new client and draining the old one cleanly.
 
-Với Bearer token, provider nên tránh “thundering herd” khi hàng trăm requests cùng thấy token hết hạn; dùng đồng bộ refresh/expiry skew và không retry vô hạn.
+For Bearer tokens, guard against a "thundering herd" when hundreds of requests see an expired token at once; synchronize refreshes, apply expiry skew, and never retry infinitely.
 
-### 18.3. Đừng đặt cả origin và proxy password trong một biến
+### 18.3. Never Store Origin and Proxy Passwords in One Variable
 
-`SOAP_PASSWORD` và `PROXY_PASSWORD` là hai mục đích khác nhau. Việc dùng chung một secret tăng blast radius khi bị lộ và khiến audit/revocation khó hơn.
+`SOAP_PASSWORD` and `PROXY_PASSWORD` serve two separate boundaries. Sharing one secret widens the blast radius on compromise and complicates auditing and revocation.
 
-## 19. Redirects, DNS và phòng tránh rò rỉ credentials
+## 19. Redirects, DNS, and Preventing Credential Leakage
 
-SOAP POST thường được gửi đến một endpoint cụ thể đã công bố trong WSDL. Nếu HTTP client tự động follow HTTP 301/302/307/308 tới một host khác, các nguy cơ gồm:
+A SOAP POST normally targets one fixed endpoint published in the WSDL. If an HTTP client automatically follows HTTP 301/302/307/308 to another host, risks include:
 
-- Đổi method/body không tương thích với SOAP operation.
-- Gửi Authorization hoặc Bearer token tới host không mong đợi.
-- Đi qua proxy/bypass route khác.
-- Đổi hostname làm TLS certificate check thất bại.
-- Trùng side effects nếu request bị gửi lại.
+- Method/body conversion incompatible with the SOAP operation.
+- Sending `Authorization` or Bearer tokens to an unexpected host.
+- Crossing into a different proxy/bypass route.
+- Hostname changes breaking TLS certificate verification.
+- Duplicate side effects if the request is replayed.
 
-**Khuyến nghị:** không tự follow cross-origin redirect đối với SOAP POST trừ khi contract/gateway policy định nghĩa và có allowlist + tests. Ví dụ Apache builder ở mục 8 đã minh họa `disableRedirectHandling()`.
+**Recommendation:** never auto-follow cross-origin redirects on SOAP POSTs unless contract/gateway policies explicitly require it with an allowlist and tests. The Apache builder in section 8 demonstrated `disableRedirectHandling()`.
 
-### 19.1. DNS cũng thuộc trust boundary
+### 19.1. DNS Is Also Inside the Trust Boundary
 
-Nếu service URI có thể do input người dùng quyết định, code có thể bị biến thành SSRF client gọi intranet hoặc metadata endpoint. Hãy giới hạn destinations bằng cấu hình do người quản trị kiểm soát, allowlist scheme/host/port, và kiểm routing thực (DNS rebinding/proxy behavior) theo threat model.
+If service URIs can be influenced by user input, attackers can turn the app into an SSRF client hitting intranet or cloud metadata endpoints. Restrict destinations via admin-controlled configuration, allowlist scheme/host/port, and validate real routing (DNS rebinding/proxy behavior) against your threat model.
 
-`WebServiceTemplate.sendAndReceive(uri, ...)` không nên nhận URL tùy ý từ SOAP payload hoặc HTTP request mà không có validation và destination policy.
+`WebServiceTemplate.sendAndReceive(uri, ...)` must never accept arbitrary URIs from a SOAP payload or HTTP request without validation and destination policy enforcement.
 
-## 20. SOAP Fault không phải lỗi HTTP authentication
+## 20. A SOAP Fault Is Not an HTTP Authentication Error
 
-Một SOAP 1.1 Fault trả về có dạng:
+A returned SOAP 1.1 Fault looks like:
 
 ```xml
 <soapenv:Envelope
@@ -763,39 +763,39 @@ Một SOAP 1.1 Fault trả về có dạng:
 </soapenv:Envelope>
 ```
 
-Đây là **SOAP protocol/application error**. HTTP 401 hoặc 407 có thể chỉ mang HTML/text hoặc empty body từ gateway/proxy. TLS handshake failure thậm chí không có HTTP response. Không cố parse chúng như SOAP Fault.
+This is a **SOAP protocol/application error**. HTTP 401 or 407 may carry only HTML/text or an empty body from a gateway/proxy. A TLS handshake failure has no HTTP response at all. Never try to parse them as SOAP Faults.
 
-### 20.1. Client exception taxonomy
+### 20.1. Client Exception Taxonomy
 
-| Nhận được | Phân loại | Hướng xử lý |
+| Received | Classification | Remediation direction |
 | --- | --- | --- |
-| SOAP Fault `Client/Sender` | SOAP contract/business/security tùy detail | Đọc Fault code/reason/detail theo WSDL |
-| SOAP Fault `Server/Receiver` | SOAP xử lý lỗi phía server | Xem retry policy và idempotency |
-| HTTP 401 | Origin/gateway authentication | Kiểm service credentials, challenge/realm, scope |
-| HTTP 403 | Origin/gateway/proxy policy | Kiểm authorization, allowlist và nguồn trả lỗi |
-| HTTP 407 | Proxy authentication | Kiểm proxy credentials và route |
-| TLS handshake error | Transport/certificate | Kiểm truststore, hostname, mTLS |
-| Connect/read timeout | Transport/unknown outcome | Backoff, status query/idempotency cho command |
-| HTTP 429/503 | Rate limit/availability | Retry có giới hạn theo SLA/policy; không mặc định safe |
+| SOAP Fault `Client/Sender` | SOAP contract/business/security depending on detail | Inspect Fault code/reason/detail per WSDL |
+| SOAP Fault `Server/Receiver` | Server-side SOAP processing failure | Check retry policy and idempotency |
+| HTTP 401 | Origin/gateway authentication | Check service credentials, challenge/realm, scope |
+| HTTP 403 | Origin/gateway/proxy policy | Check authorization, allowlist, and responding hop |
+| HTTP 407 | Proxy authentication | Check proxy credentials and route |
+| TLS handshake error | Transport/certificate | Check truststore, hostname, mTLS |
+| Connect/read timeout | Transport/unknown outcome | Backoff, status query/idempotency for commands |
+| HTTP 429/503 | Rate limit/availability | Bounded retries per SLA/policy; never assume safe by default |
 
-Spring-WS `WebServiceTemplate` có Fault resolver cho SOAP messages và transport exceptions cho lỗi HTTP/I/O; exception cụ thể phụ thuộc sender. Đừng viết một `catch (Exception e) { return null; }` khiến mọi lỗi trở thành “không có dữ liệu”.
+Spring-WS `WebServiceTemplate` uses a Fault resolver for SOAP messages and transport exceptions for HTTP/I/O errors; exact exceptions depend on the sender. Never write `catch (Exception e) { return null; }` turning every failure into "no data."
 
-## 21. Phân biệt xác thực client SOAP và authorization server
+## 21. Distinguishing SOAP Client Authentication from Server Authorization
 
-Client gửi HTTP credentials chỉ chứng minh một khía cạnh identity ở gateway. Server có thể vẫn cần:
+A client sending HTTP credentials proves only one layer of identity at the gateway. The server may still enforce:
 
-- Schema validation với XSD.
-- Routing theo payload QName và SOAPAction/binding policy.
+- Schema validation against XSD.
+- Routing by payload QName and `SOAPAction`/binding policy.
 - WS-Security signature/timestamp/token verification.
-- Authorization trên `accountId`/`shipmentId` của caller.
-- Business policy và state transitions.
-- Idempotency, transaction và SOAP Fault mapping.
+- Authorization on the caller's `accountId`/`shipmentId`.
+- Business policies and state transitions.
+- Idempotency, transactions, and SOAP Fault mapping.
 
-Trong môi trường nhiều tenants, **không lấy accountId trong SOAP Body hoặc custom Header TenantCode làm danh tính đã xác thực**. HTTP authentication provider, TLS certificate identity hoặc WS-Security principal phải được ánh xạ vào security context đáng tin theo policy, rồi authorization quyết định quyền cụ thể.
+In multi-tenant environments, **never treat an `accountId` in the SOAP Body or a custom `TenantCode` header as authenticated identity**. Map HTTP auth providers, TLS certificate identities, or WS-Security principals into a trusted security context per policy, then let authorization decide permissions.
 
-## 22. Logging và quan sát không làm lộ bí mật
+## 22. Logging and Observability Without Leaking Secrets
 
-Log minh họa:
+Illustrative log entry:
 
 ```text
 partner=shipment-provider
@@ -807,18 +807,18 @@ correlationId=CORR-1042
 durationMs=153
 ```
 
-Những thứ **không được log mặc định**:
+What must **never be logged by default**:
 
 - `Authorization`, `Proxy-Authorization`, bearer/refresh tokens.
-- Basic password và HTTP challenge credential data.
-- Full SOAP Header chứa WS-Security UsernameToken hoặc signature.
-- Private key, keystore passwords, secret-manager values.
-- Full SOAP Body chứa thông tin khách hàng.
-- Credential provider `toString()` hoặc debug dump của HTTP request.
+- Basic passwords and HTTP challenge credential data.
+- Full SOAP Headers carrying WS-Security `UsernameToken` or signatures.
+- Private keys, keystore passwords, secret-manager values.
+- Full SOAP Bodies containing customer data.
+- Credential provider `toString()` or raw HTTP request debug dumps.
 
-### 22.1. Metrics cần phân biệt lỗi
+### 22.1. Metrics That Separate Failure Modes
 
-Các metrics ví dụ:
+Example metrics:
 
 ```text
 soap_client_requests_total{partner="shipment",operation="GetStatus"}
@@ -830,265 +830,265 @@ soap_client_timeouts_total{partner="shipment",stage="read"}
 soap_connection_pool_pending{partner="shipment"}
 ```
 
-Đây là **tên metric thiết kế**, không phải metric mặc định của Spring-WS. Không gắn password, request ID hay high-cardinality shipment ID vào metric labels.
+These are **custom-designed metric names**, not built-in Spring-WS defaults. Never place passwords, request IDs, or high-cardinality shipment IDs into metric labels.
 
-Để điều tra 401/407, có thể bật HTTP wire logs trong môi trường kiểm soát thời gian ngắn **chỉ sau khi bảo đảm secrets/headers/body nhạy cảm được redaction**. Tắt lại và xóa bản ghi theo chính sách lưu trữ.
+To troubleshoot 401/407, you may enable HTTP wire logs briefly in a controlled environment **only after guaranteeing redaction of secrets, auth headers, and sensitive bodies**. Disable promptly and purge logs per retention policy.
 
-## 23. Kiểm thử: mock SOAP chưa đủ để chứng minh HTTP auth
+## 23. Testing: SOAP Mocks Are Not Enough to Prove HTTP Auth
 
-Spring-WS có `MockWebServiceServer` để kiểm tra payload, SOAPAction và SOAP response trong `WebServiceTemplate`. Nhưng mock này **không tạo một HTTP CONNECT proxy thực**, không xác thực mTLS và không bảo đảm Apache/JDK credential challenges thực tế.
+Spring-WS provides `MockWebServiceServer` to verify payloads, `SOAPAction`, and SOAP responses in `WebServiceTemplate`. Yet this mock **never opens a real HTTP CONNECT proxy**, never validates mTLS, and never exercises real Apache/JDK credential challenges.
 
-### 23.1. Ma trận test theo tầng
+### 23.1. Layered Test Matrix
 
-| Test | Tool/cách làm | Bằng chứng cần có |
+| Test | Tool / setup | Required evidence |
 | --- | --- | --- |
-| SOAP XML/WSDL | `MockWebServiceServer`, XML-aware matcher | Body đúng QName và SOAPAction |
-| Basic origin 401→authenticated | Embedded HTTP server/gateway sandbox | Credential scope đúng, nhận SOAP response |
-| Origin wrong credentials | Embedded origin | 401 được phân loại, không gọi business endpoint |
-| Proxy 407→authenticated | Local authenticated proxy test fixture | Proxy credential dùng đúng; không lộ origin password |
-| Proxy bypass | Route-observing test proxy | Bypass host thật sự đi direct theo policy |
-| HTTPS CONNECT | Local/provisioned proxy + TLS origin | Tunnel và TLS hostname/chain chính xác |
-| mTLS handshake | TLS test server yêu cầu client certificate | Cấp cert hợp lệ thành công, cert sai bị chặn |
-| WS-Security signature | SOAP integration test | Chữ ký/timestamp/token đúng policy |
-| HTTP 403 gateway | Gateway fixture | Không cố parse HTML response thành SOAP Fault |
-| HTTP 307 redirect | Test redirect đến host khác | Không gửi origin creds sang host không tin |
-| Timeout sau commit | Controlled server + DB fixture | Client không tạo duplicate khi retry |
-| Token rotation | Fake token issuer/secret provider | Làm mới token đúng thời điểm, không spam/đổi sai audience |
-| Connection pooling | Load test có đo pool | Không starvation/leak, giới hạn concurrency |
-| .NET/ESB interoperability | Client/partner sandbox thực | HTTP auth, WSDL, SOAPAction, Fault, security tương thích |
+| SOAP XML/WSDL | `MockWebServiceServer`, XML-aware matchers | Body matches QName and `SOAPAction` |
+| Basic origin 401→authenticated | Embedded HTTP server/gateway sandbox | Scope matches; SOAP response received |
+| Origin wrong credentials | Embedded origin | Classified as 401; business endpoint never invoked |
+| Proxy 407→authenticated | Local authenticated proxy test fixture | Proxy credentials used right; origin password not leaked |
+| Proxy bypass | Route-observing test proxy | Bypassed hosts truly go direct per policy |
+| HTTPS CONNECT | Local/provisioned proxy + TLS origin | Tunnel and TLS hostname/chain verified |
+| mTLS handshake | TLS test server demanding client cert | Valid cert succeeds; bad cert rejected |
+| WS-Security signature | SOAP integration test | Signature/timestamp/token meet policy |
+| HTTP 403 gateway | Gateway fixture | HTML response never parsed as SOAP Fault |
+| HTTP 307 redirect | Test redirect to another host | Origin credentials never sent to untrusted host |
+| Timeout after commit | Controlled server + DB fixture | Client creates no duplicates on retry |
+| Token rotation | Fake token issuer/secret provider | Refreshes on time without spam or wrong audience |
+| Connection pooling | Load test monitoring pool | No starvation/leaks; concurrency bounded |
+| .NET/ESB interoperability | Live client/partner sandbox | HTTP auth, WSDL, `SOAPAction`, Faults, security compatible |
 
-### 23.2. Thử có proxy và không proxy
+### 23.2. Testing With and Without a Proxy
 
-Khi chạy bài thực hành, dựng một **proxy giả lập được phép trong môi trường test**; không cần sử dụng proxy doanh nghiệp thật hoặc yêu cầu cung cấp credentials production.
+When running hands-on exercises, stand up an **authorized local test proxy**; never use live corporate proxies or production credentials.
 
-Các ca cần thử:
+Cases to test:
 
-1. Proxy host/port đúng, credential đúng, origin credential đúng: SOAP response hợp lệ.
-2. Proxy credential sai, origin credential đúng: 407, chưa nhận SOAP response.
-3. Proxy đúng, origin credential sai: 401 từ origin/gateway.
-4. Proxy từ chối CONNECT: lỗi transport, kiểm status/source.
-5. Endpoint URI host khác scope credentials: client không tự dùng origin password sai host.
-6. HTTP redirect sang host ngoài allowlist: không gửi credentials, báo lỗi rõ.
-7. TLS certificate không trust: handshake fail, không tắt certificate validation.
-8. HTTP 200 có SOAP Fault hoặc SOAP response state `REJECTED`: phân loại ở tầng SOAP/nghiệp vụ, không coi là authentication issue.
+1. Valid proxy host/port, valid proxy creds, valid origin creds: valid SOAP response.
+2. Wrong proxy creds, valid origin creds: 407, no SOAP response.
+3. Valid proxy creds, wrong origin creds: 401 from origin/gateway.
+4. Proxy rejects `CONNECT`: transport error, inspect status/source.
+5. Endpoint URI host differs from credential scope: client never sends origin password to wrong host.
+6. HTTP redirect to host outside allowlist: no credentials sent, clear error raised.
+7. Untrusted TLS certificate: handshake fails, certificate validation never disabled.
+8. HTTP 200 carrying a SOAP Fault or `REJECTED` SOAP status: classified at SOAP/business layer, not as an auth error.
 
-### 23.3. Test cấu hình chứ không chỉ test method
+### 23.3. Test Configuration, Not Just Method Calls
 
-Một unit test tạo `WebServiceTemplate` đúng object nhưng chưa gửi request **không chứng minh**:
+A unit test constructing a `WebServiceTemplate` without sending a request **does not prove**:
 
-- `BasicCredentialsProvider` chọn đúng scope khi có challenge.
-- Proxy thực nhận `Proxy-Authorization` chứ không phải origin.
-- HTTP client không gửi Bearer tới redirect host.
-- mTLS certificate đúng alias được dùng.
-- HTTP 401/407 được phân loại đúng exceptions.
+- `BasicCredentialsProvider` picks the right scope on challenge.
+- The proxy—not the origin—receives `Proxy-Authorization`.
+- The HTTP client refuses to send Bearer tokens to redirect targets.
+- The right mTLS certificate alias is chosen.
+- HTTP 401/407 map to the right exception categories.
 
-Cần một test harness có thể quan sát HTTP headers **đã được làm sạch trước khi lưu** hoặc kiểm bằng assertions không in secret. So sánh mọi giá trị nhạy cảm chỉ trong bộ nhớ test và xóa fixtures theo quy định.
+Use a test harness that captures HTTP headers **sanitized before storage** or asserts in memory without printing secrets. Clear sensitive test fixtures afterward per policy.
 
-## 24. Những tình huống chẩn đoán thường gặp
+## 24. Common Troubleshooting Scenarios
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to inspect |
 | --- | --- | --- |
-| HTTP 401 dù username/password đúng | Scope không match host, wrong realm/auth scheme, password rotate | Kiểm challenge và origin scope |
-| HTTP 407 | Proxy credential không đúng hoặc chưa được cấu hình | Kiểm CONNECT, `Proxy-Authenticate` và proxy scope |
-| HTTPS qua proxy nhưng báo 403 | Proxy chặn CONNECT/destination policy | Kiểm allowlist origin/port và proxy audit |
-| SSLHandshakeException | CA chain, SAN/hostname, key/cert mTLS, TLS policy | Kiểm certificate chain và trust/key config |
-| SocketTimeoutException | Server chậm, proxy, read timeout | Đo kết nối/TLS/response stages |
-| Pool timeout dù server khỏe | Pool hết connection hoặc leak | Metrics active/leased/pending |
-| SOAP `MustUnderstand` Fault | Header bắt buộc không được xử lý | Kiểm SOAP header/policy, không sửa HTTP password |
-| SOAP `Client/Sender` Fault | XML/QName/XSD hoặc SOAP input sai | Kiểm WSDL/XSD/Fault detail |
-| `Proxy-Authorization` bị origin nhìn thấy | Header gắn sai tầng/route | Bỏ manual header injection, dùng HTTP proxy auth API |
-| Token xuất hiện trong log | HTTP wire debug hoặc exception dump | Redact, revoke/rotate nếu bị lộ |
-| Hoạt động direct nhưng fail qua proxy | CONNECT, proxy auth, TLS inspection, header policy | Test riêng từng chặng |
-| Chỉ fail sau thời gian idle | Stale pooled connection, proxy keep-alive | Connection eviction/TTL và retry phù hợp |
-| Chỉ fail trên CI | Proxy env/NO_PROXY, truststore, DNS, secret injection | So sánh effective config không lộ secrets |
+| HTTP 401 despite valid username/password | Scope mismatch, wrong realm/auth scheme, rotated password | Inspect challenge and origin scope |
+| HTTP 407 | Wrong or missing proxy credentials | Inspect `CONNECT`, `Proxy-Authenticate`, and proxy scope |
+| HTTPS via proxy returns 403 | Proxy blocks `CONNECT`/destination policy | Check origin/port allowlist and proxy audit logs |
+| `SSLHandshakeException` | CA chain, SAN/hostname, mTLS key/cert, TLS policy | Inspect certificate chain and trust/key config |
+| `SocketTimeoutException` | Slow server, proxy stall, read timeout | Measure connect/TLS/response phases |
+| Pool timeout while server is healthy | Pool exhausted or connection leak | Check active/leased/pending metrics |
+| SOAP `MustUnderstand` Fault | Required SOAP header unhandled | Inspect SOAP headers/policy, not HTTP passwords |
+| SOAP `Client/Sender` Fault | Bad XML/QName/XSD or SOAP input | Inspect WSDL/XSD/Fault detail |
+| `Proxy-Authorization` reaches origin | Header injected at wrong layer/route | Remove manual header injection; use HTTP proxy auth APIs |
+| Token appears in logs | HTTP wire debug or exception dump | Redact, revoke, and rotate if exposed |
+| Works direct, fails via proxy | `CONNECT`, proxy auth, TLS inspection, header policy | Test each hop independently |
+| Fails only after idle period | Stale pooled connection, proxy keep-alive | Connection eviction/TTL and safe retries |
+| Fails only on CI | Proxy env/`NO_PROXY`, truststore, DNS, secret injection | Compare effective config without exposing secrets |
 
-### 24.1. Khi nào cần liên hệ đối tác hoặc bộ phận hạ tầng?
+### 24.1. When to Escalate to the Partner or Infrastructure Team?
 
-Nếu đã xác minh cấu hình và test nhưng vẫn có 401/407/TLS issues, cần bằng chứng an toàn:
+Once configuration and local tests are verified yet 401/407/TLS errors persist, gather safe evidence:
 
-- Timestamp và correlation ID.
-- Endpoint hostname/port, proxy hostname/port, route.
-- HTTP status và các authentication scheme names đã quan sát.
-- Certificate issuer, subject/SAN, validity dates và fingerprint công khai theo policy.
-- Tên error category, không phải password/token.
-- Environment, Spring-WS/HTTP client version và test case tái hiện.
+- Timestamps and correlation IDs.
+- Endpoint hostname/port, proxy hostname/port, and route.
+- Observed HTTP status codes and authentication scheme names.
+- Public certificate issuer, subject/SAN, validity dates, and fingerprint per policy.
+- Error category names—never passwords or tokens.
+- Environment, Spring-WS/HTTP client versions, and a reproducible test case.
 
-Không gửi raw Authorization headers, private key hoặc token để “nhờ kiểm giúp”.
+Never send raw `Authorization` headers, private keys, or tokens when asking for troubleshooting help.
 
-## 25. Lựa chọn thiết kế theo mức độ phức tạp
+## 25. Choosing a Design by Complexity
 
 ```mermaid
 flowchart TD
-    A[SOAP client cần HTTP] --> B{Có auth/proxy/pooling phức tạp?}
-    B -->|Không| C[Sender cơ bản hoặc JDK]
-    B -->|Có| D{Cần custom Apache routing + scopes?}
-    D -->|Không| E[JdkHttpClientMessageSender nếu policy hỗ trợ]
-    D -->|Có| F[HttpComponents5ClientFactory + SimpleHttpComponents5MessageSender]
+    A[SOAP client needs HTTP] --> B{Complex auth/proxy/pooling?}
+    B -->|No| C[Basic or JDK sender]
+    B -->|Yes| D{Need custom Apache routing + scopes?}
+    D -->|No| E[JdkHttpClientMessageSender if policy fits]
+    D -->|Yes| F[HttpComponents5ClientFactory + SimpleHttpComponents5MessageSender]
     C --> G[HTTPS + contract tests]
     E --> G
     F --> G
-    G --> H[Auth 401/407, TLS, Fault và timeout integration tests]
+    G --> H[Auth 401/407, TLS, Fault, and timeout integration tests]
     H --> I[Metrics, rotation, retry/idempotency]
 ```
 
-Đừng chọn một message sender chỉ vì nó có “timeout” và bỏ qua nhu cầu tách proxy password/origin password. Ngược lại, đừng tự dựng proxy/connection manager cực kỳ phức tạp khi một `JdkHttpClientMessageSender` đơn giản đã đáp ứng chính sách và được test đủ.
+Never pick a message sender solely because it exposes a "timeout" setter while ignoring separate proxy/origin passwords. Equally, do not build an overly intricate proxy/connection manager if a straightforward `JdkHttpClientMessageSender` satisfies policy and passes full tests.
 
-## 26. Các anti-pattern cần tránh
+## 26. Anti-Patterns to Avoid
 
-### 26.1. Coi `@SoapHeader` là nơi gửi HTTP Basic
+### 26.1. Treating `@SoapHeader` as the Place for HTTP Basic
 
-Sai tầng: `@SoapHeader` xử lý SOAP Header, còn `Authorization` thuộc HTTP transport.
+Wrong layer: `@SoapHeader` handles SOAP Headers, whereas `Authorization` belongs to HTTP transport.
 
-**Sửa:** cấu hình HTTP client/message sender.
+**Fix:** configure the HTTP client/message sender.
 
-### 26.2. Dùng một credential có scope toàn cầu
+### 26.2. Using a Global-Scope Credential
 
-Service password có thể bị gửi cho proxy hoặc origin khác nếu auth caching/redirect/routing không kiểm soát.
+A service password can leak to a proxy or another origin if auth caching, redirects, or routing are left unchecked.
 
-**Sửa:** scope theo scheme/host/port, tách proxy/origin và tắt redirect không được phê duyệt.
+**Fix:** scope by scheme/host/port, isolate proxy vs. origin, and disable unapproved redirects.
 
-### 26.3. Giấu password trong URI
+### 26.3. Hiding Passwords in the URI
 
-URI/log có thể làm lộ secret; còn phải đối mặt với parsing, encoding và không tương thích client.
+URIs and logs expose the secret, alongside parsing, encoding, and client-compatibility pitfalls.
 
-**Sửa:** secret manager + credentials provider.
+**Fix:** secret manager + credentials provider.
 
-### 26.4. Tắt TLS verification để vượt lỗi certificate
+### 26.4. Disabling TLS Verification to Bypass Certificate Errors
 
-Có thể chấp nhận server giả và lộ HTTP Basic/Bearer hoặc SOAP payload.
+Accepts spoofed servers and leaks HTTP Basic/Bearer credentials or SOAP payloads.
 
-**Sửa:** sửa truststore, keystore, hostname và certificate rotation.
+**Fix:** fix truststores, keystores, hostnames, and certificate rotation.
 
-### 26.5. Coi 407 là lỗi SOAP nghiệp vụ
+### 26.5. Treating 407 as a Business SOAP Error
 
-Request có thể chưa tới origin, không có SOAP Envelope phản hồi.
+The request likely never reached the origin and has no SOAP Envelope in the response.
 
-**Sửa:** chẩn đoán proxy authentication ở transport layer.
+**Fix:** diagnose proxy authentication at the transport layer.
 
-### 26.6. Bật auto-retry POST không có idempotency
+### 26.6. Enabling Auto-Retry on POST Without Idempotency
 
-Có thể tạo shipment/thanh toán trùng khi response bị mất sau commit.
+Creates duplicate shipments or payments when a response drops after server commit.
 
-**Sửa:** idempotency key, status query, retry policy theo operation.
+**Fix:** idempotency keys, status queries, and per-operation retry policies.
 
-### 26.7. Thay đổi credentials trên shared template theo từng tenant
+### 26.7. Mutating Credentials on a Shared Template per Tenant
 
-Requests song song có thể dùng sai account hoặc gửi thông tin truy cập của tenant này tới origin của tenant khác.
+Concurrent requests can use the wrong account or send Tenant A's credentials to Tenant B's origin.
 
-**Sửa:** tách sender/template theo credential profile hoặc dùng request-scoped auth context có kiểm chứng an toàn.
+**Fix:** isolate senders/templates per credential profile or use a thoroughly verified thread-safe request-scoped auth context.
 
-### 26.8. Bật wire logging chứa Authorization/Proxy-Authorization
+### 26.8. Enabling Wire Logging That Captures `Authorization`/`Proxy-Authorization`
 
-Credential xuất hiện trong log aggregator, ticket hoặc artifact CI.
+Credentials land in log aggregators, support tickets, or CI artifacts.
 
-**Sửa:** redaction, giới hạn quyền truy cập và thời gian bật debug.
+**Fix:** redact headers, restrict access, and time-box debug logging.
 
-### 26.9. Nghĩ rằng dùng HTTPS đồng nghĩa có mTLS
+### 26.9. Assuming HTTPS Means mTLS
 
-HTTPS bình thường xác thực server certificate. mTLS chỉ xảy ra khi server yêu cầu và client gửi certificate hợp lệ theo TLS handshake.
+Standard HTTPS verifies the server certificate. mTLS occurs only when the server demands a client certificate and the client presents a valid one during the TLS handshake.
 
-**Sửa:** test TLS server yêu cầu client certificate, kiểm key alias và trust chain.
+**Fix:** test against a TLS server requiring client certificates; verify key aliases and trust chains.
 
-### 26.10. Cấu hình SOAP Security rồi bỏ HTTP authentication
+### 26.10. Configuring SOAP Security and Neglecting HTTP Authentication
 
-Một đối tác có thể yêu cầu cả Basic ở gateway và chữ ký WS-Security trong SOAP message.
+A partner can require both Basic at the gateway and WS-Security signatures inside the SOAP message.
 
-**Sửa:** đọc đầy đủ WSDL/policy, cấu hình từng tầng và test từng lỗi.
+**Fix:** read the full WSDL/policy, configure each layer, and test each failure mode.
 
-## 27. Quy trình triển khai đề xuất
+## 27. Recommended Implementation Workflow
 
-1. **Đọc hợp đồng tích hợp**: WSDL/XSD, SOAP 1.1/1.2 binding, SOAPAction, endpoint URI và security policy.
-2. **Khảo sát đường truyền**: direct hay proxy, CONNECT, hostname/port allowlist, TLS inspection, DNS/routing.
-3. **Xác định auth cho từng tầng**: origin Basic/Bearer/NTLM/Kerberos, proxy auth, TLS/mTLS và WS-Security.
-4. **Phân quyền bí mật**: origin credentials, proxy credentials, private keys và truststore được tách và quản lý qua secret provider.
-5. **Chọn message sender**: JDK hoặc Apache HttpClient 5 theo khả năng và version Spring-WS.
-6. **Cấu hình scopes**: chỉ định origin và proxy rõ, kiểm redirect và bypass.
-7. **Cấu hình TLS**: xác minh hostname, server chain, client certificate và rotation policy.
-8. **Cấu hình timeouts/pool**: tính theo SLA và khả năng xử lý của origin/proxy.
-9. **Cấu hình WebServiceTemplate**: default URI, sender, JAXB/OXM, SOAPAction, client interceptors.
-10. **Viết contract tests**: request/response QName, Fault, WSDL/XSD và XML security.
-11. **Viết HTTP integration tests**: 401/403/407, CONNECT, proxy bypass, TLS/mTLS, redirect và token rotation.
-12. **Thiết kế lỗi/retry**: phân biệt transport, SOAP Fault, business rejection và unknown outcome; idempotency cho commands.
-13. **Triển khai/quan sát**: metrics theo partner/proxy, alerts, logs an toàn và playbook sự cố.
-14. **Kiểm thử tương thích với đối tác thật**: Java/JAXB, .NET/ESB, security schemes và certificate renewal.
+1. **Read the integration contract**: WSDL/XSD, SOAP 1.1/1.2 binding, `SOAPAction`, endpoint URI, and security policy.
+2. **Survey the network path**: direct vs. proxy, `CONNECT`, hostname/port allowlists, TLS inspection, DNS/routing.
+3. **Map auth per layer**: origin Basic/Bearer/NTLM/Kerberos, proxy auth, TLS/mTLS, and WS-Security.
+4. **Separate secrets**: isolate origin credentials, proxy credentials, private keys, and truststores via a secret provider.
+5. **Select the message sender**: JDK or Apache HttpClient 5 based on requirements and Spring-WS version.
+6. **Configure scopes**: define origin and proxy explicitly; govern redirects and bypass rules.
+7. **Configure TLS**: enforce hostname verification, server chains, client certificates, and rotation policies.
+8. **Configure timeouts/pools**: size to SLAs and origin/proxy capacity.
+9. **Configure `WebServiceTemplate`**: default URI, sender, JAXB/OXM, `SOAPAction`, client interceptors.
+10. **Write contract tests**: request/response QNames, Faults, WSDL/XSD, and XML security.
+11. **Write HTTP integration tests**: 401/403/407, `CONNECT`, proxy bypass, TLS/mTLS, redirects, and token rotation.
+12. **Design error/retry handling**: separate transport, SOAP Faults, business rejections, and unknown outcomes; enforce idempotency on commands.
+13. **Deploy and observe**: per-partner/proxy metrics, alerts, safe logs, and incident runbooks.
+14. **Run partner interoperability tests**: Java/JAXB, .NET/ESB, security schemes, and certificate renewal.
 
-## 28. Bài tập thực hành
+## 28. Hands-On Exercises
 
-### Bài tập 1 — Xác định tầng authentication
+### Exercise 1 — Identify Authentication Layers
 
-Cho một SOAP request có HTTP Basic, mTLS certificate và WS-Security signature. Phân loại các giá trị nằm ở HTTP, TLS hay SOAP. Giải thích tại sao vượt qua một tầng không thay thế authorization trên `shipmentId`.
+Given a SOAP request with HTTP Basic, an mTLS certificate, and a WS-Security signature, classify what lives at HTTP, TLS, and SOAP. Explain why passing one layer does not replace authorization on `shipmentId`.
 
-### Bài tập 2 — Chạy Basic với scoped credentials
+### Exercise 2 — Running Basic with Scoped Credentials
 
-Dùng `HttpComponents5MessageSender` gửi request đến HTTPS test origin có Basic challenge. Cấu hình `new AuthScope(origin)` và `UsernamePasswordCredentials`. Thử đúng/sai mật khẩu, đúng/sai origin host, xác minh client không gửi service password sang host khác.
+Use `HttpComponents5MessageSender` to call an HTTPS test origin issuing a Basic challenge. Configure `new AuthScope(origin)` and `UsernamePasswordCredentials`. Test valid/invalid passwords and matching/non-matching origin hosts, verifying the client never sends the service password to another host.
 
-### Bài tập 3 — Thêm authenticated proxy
+### Exercise 3 — Adding an Authenticated Proxy
 
-Dựng local HTTP CONNECT proxy test có Basic authentication. Dùng `HttpComponents5ClientFactory.withDefaults()` và hai `AuthScope` như mục 8. Thử các trường hợp proxy credential sai và origin credential sai, chứng minh một trường hợp tạo 407, trường hợp kia tạo 401.
+Stand up a local HTTP `CONNECT` test proxy requiring Basic authentication. Use `HttpComponents5ClientFactory.withDefaults()` and two `AuthScope` entries as in section 8. Test bad proxy credentials vs. bad origin credentials, proving one produces 407 and the other produces 401.
 
-### Bài tập 4 — JdkHttpClientMessageSender và ProxySelector
+### Exercise 4 — `JdkHttpClientMessageSender` and `ProxySelector`
 
-Cấu hình JDK `HttpClient` đi qua proxy không cần auth, với `ProxySelector`, connection timeout và disable redirects. Sau đó thêm test proxy yêu cầu authentication; quan sát hạn chế JDK tunnel auth scheme và đánh giá có nên chuyển sang Apache HttpClient 5 không.
+Configure JDK `HttpClient` through an unauthenticated proxy with `ProxySelector`, a connect timeout, and redirects disabled. Next, add a test for an authenticated proxy; observe JDK tunnel auth scheme restrictions and evaluate whether to adopt Apache HttpClient 5.
 
-### Bài tập 5 — mTLS và certificate rotation
+### Exercise 5 — mTLS and Certificate Rotation
 
-Dựng HTTPS test server yêu cầu client certificate. Tạo truststore và keystore riêng cho test, dùng `SSLContext` trong `JdkHttpClientMessageSender`. Thử cert đúng, hết hạn và chain không được trust; không tắt hostname verification.
+Start an HTTPS test server requiring client certificates. Create dedicated test truststores and keystores, wiring `SSLContext` into `JdkHttpClientMessageSender`. Test valid, expired, and untrusted-chain certs without disabling hostname verification.
 
-### Bài tập 6 — Bearer token và redirects
+### Exercise 6 — Bearer Tokens and Redirects
 
-Thiết kế token provider có expiry/refresh. Gắn token vào HTTP Authorization cho đúng origin, từ chối redirect sang host khác, và thử nhiều threads cùng gặp token hết hạn. Không ghi token vào logs hoặc metrics.
+Build a token provider with expiry and refresh. Attach the token in HTTP `Authorization` for the approved origin only, reject redirects to other hosts, and simulate concurrent threads hitting token expiration together. Keep tokens out of logs and metrics.
 
-### Bài tập 7 — Retry sau timeout
+### Exercise 7 — Retrying After Timeout
 
-Dựng operation `CreateShipment(requestId)` với server commit xong rồi đóng kết nối trước response. Client thấy timeout nhưng không tạo request ID mới; truy vấn theo idempotency key hoặc retry đúng policy để không tạo shipment trùng.
+Build a `CreateShipment(requestId)` operation where the server commits and closes the socket before replying. When the client times out, ensure it does not generate a new request ID; query status by idempotency key or retry per policy without creating duplicate shipments.
 
-### Bài tập 8 — Vận hành
+### Exercise 8 — Operations Runbook
 
-Viết runbook cho HTTP 401, 407, TLS handshake failure, SOAP `MustUnderstand` Fault và read timeout. Mỗi loại cần xác định owner (đối tác/proxy/PKI/dev), dữ liệu chẩn đoán an toàn và hành động phục hồi.
+Write a runbook for HTTP 401, 407, TLS handshake failures, SOAP `MustUnderstand` Faults, and read timeouts. Identify the owner for each (partner/proxy/PKI/dev), safe diagnostic artifacts, and recovery actions.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-Release Checklist
 
-- [ ] Endpoint URI, WSDL/XSD, SOAPAction và SOAP version được lấy từ contract đã công bố.
-- [ ] Có sơ đồ đường đi direct/proxy/CONNECT/mTLS theo môi trường.
-- [ ] Origin authentication và proxy authentication dùng **hai bộ credentials riêng**.
-- [ ] Credential scopes giới hạn đúng scheme/host/port; không dùng `ANY` vô ý.
-- [ ] Không có password/token trong URI, source code, plain configuration hoặc log.
-- [ ] Chỉ gửi Basic/Bearer tới HTTPS origin được tin; không tắt TLS hostname verification.
-- [ ] Nếu proxy auth dùng Basic, đã đánh giá bảo vệ đường truyền tới proxy.
-- [ ] Sender phù hợp version Spring-WS/JDK/Apache HttpClient, không trộn Apache 4/5.
-- [ ] `HttpComponents5ClientFactory.withDefaults()` hoặc tương đương xử lý SOAP/HTTP headers nhất quán.
-- [ ] Proxy routing/bypass và HTTP redirect policy được kiểm thử end-to-end.
-- [ ] TLS truststore/keystore, mTLS client certificate và certificate rotation được quản lý rõ.
-- [ ] WS-Security signature/token/timestamp được xử lý ở SOAP security stack, không nhầm HTTP Basic.
-- [ ] Connection/read/pool acquisition timeouts và SLA được cân bằng.
-- [ ] HTTP 401, 403, 407, TLS errors, SOAP Fault và business rejection được phân loại riêng.
-- [ ] Retry không tạo tác dụng phụ trùng; commands có idempotency/status query.
-- [ ] Credentials và token được rotate mà không mutating shared sender thiếu đồng bộ.
-- [ ] Không ghi Authorization/Proxy-Authorization/WS-Security token vào wire logs.
-- [ ] Có integration tests với authenticated origin và authenticated proxy thật hoặc harness.
-- [ ] Có test TLS/mTLS, certificate chain, redirects, proxy denial và connection pool.
-- [ ] Có test Java/JAXB và client stack đối tác nếu hợp đồng yêu cầu.
-- [ ] Có metrics, alerts, runbook và owner của proxy/secrets/certificate.
+- [ ] Endpoint URI, WSDL/XSD, `SOAPAction`, and SOAP version verified against the published contract.
+- [ ] Direct/proxy/`CONNECT`/mTLS network topology documented per environment.
+- [ ] Origin authentication and proxy authentication use **two distinct credential sets**.
+- [ ] Credential scopes pinned to scheme/host/port; `ANY` never used carelessly.
+- [ ] No passwords or tokens in URIs, source code, plain config files, or logs.
+- [ ] Basic/Bearer sent only to trusted HTTPS origins; TLS hostname verification intact.
+- [ ] If proxy auth uses Basic, client–proxy leg security evaluated.
+- [ ] Sender matches Spring-WS/JDK/Apache HttpClient versions without mixing Apache 4/5.
+- [ ] `HttpComponents5ClientFactory.withDefaults()` or equivalent handles SOAP/HTTP headers cleanly.
+- [ ] Proxy routing/bypass and HTTP redirect policies tested end-to-end.
+- [ ] TLS truststores/keystores, mTLS client certs, and rotation managed explicitly.
+- [ ] WS-Security signatures/tokens/timestamps handled at the SOAP security stack, distinct from HTTP Basic.
+- [ ] Connect/read/pool acquisition timeouts balanced against SLAs.
+- [ ] HTTP 401, 403, 407, TLS errors, SOAP Faults, and business rejections classified separately.
+- [ ] Retries never create duplicate side effects; commands support idempotency/status lookup.
+- [ ] Credentials and tokens rotate without unsynchronized mutation of shared senders.
+- [ ] No `Authorization`/`Proxy-Authorization`/WS-Security tokens written to wire logs.
+- [ ] Integration tests run against real or harnessed authenticated origin and proxy.
+- [ ] Tests cover TLS/mTLS, certificate chains, redirects, proxy denial, and connection pooling.
+- [ ] Java/JAXB and partner stack interoperability tested where required by contract.
+- [ ] Metrics, alerts, runbooks, and owners assigned for proxies, secrets, and certificates.
 
-## 30. Tài liệu đối chiếu
+## 30. Reference Documentation
 
-- [Spring Web Services 4.1 — Reference, Using Spring-WS on the Client](https://docs.spring.io/spring-ws/docs/4.1.4-SNAPSHOT/reference/html/): `WebServiceTemplate`, message senders và cấu hình client.
-- [Spring-WS 4.1 — HttpComponents5MessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5MessageSender.html): `setCredentials`, `setAuthScope`, timeout và pool.
-- [Spring-WS 4.1 — HttpComponents5ClientFactory API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.html): `withDefaults`, custom builder, credentials và HTTP client configuration.
-- [Spring-WS 4.1 — SimpleHttpComponents5MessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/SimpleHttpComponents5MessageSender.html): nhận preconfigured Apache HttpClient 5 hoặc client factory.
-- [Spring-WS 4.1 — JdkHttpClientMessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/JdkHttpClientMessageSender.html): Java `HttpClient`, connect/request timeout.
-- [Apache HttpClient 5 — AuthScope API](https://hc.apache.org/httpcomponents-client-5.6.x/current/httpclient5/apidocs/org/apache/hc/client5/http/auth/AuthScope.html): giới hạn thông tin xác thực theo host/scheme/port.
-- [IETF RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Authorization`, `Proxy-Authorization`, status 401/403/407 và authentication challenges.
-- [IETF RFC 7617 — Basic HTTP Authentication](https://www.rfc-editor.org/rfc/rfc7617): định dạng Basic và giới hạn bảo mật.
-- [IETF RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token trong HTTP.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu trữ, kiểm soát quyền và rotation secrets.
+- [Spring Web Services 4.1 — Reference, Using Spring-WS on the Client](https://docs.spring.io/spring-ws/docs/4.1.4-SNAPSHOT/reference/html/): `WebServiceTemplate`, message senders, and client configuration.
+- [Spring-WS 4.1 — HttpComponents5MessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5MessageSender.html): `setCredentials`, `setAuthScope`, timeouts, and pooling.
+- [Spring-WS 4.1 — HttpComponents5ClientFactory API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.html): `withDefaults`, custom builders, credentials, and HTTP client configuration.
+- [Spring-WS 4.1 — SimpleHttpComponents5MessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/SimpleHttpComponents5MessageSender.html): accepting preconfigured Apache HttpClient 5 or client factories.
+- [Spring-WS 4.1 — JdkHttpClientMessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/JdkHttpClientMessageSender.html): Java `HttpClient`, connect/request timeouts.
+- [Apache HttpClient 5 — AuthScope API](https://hc.apache.org/httpcomponents-client-5.6.x/current/httpclient5/apidocs/org/apache/hc/client5/http/auth/AuthScope.html): scoping credentials by host/scheme/port.
+- [IETF RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Authorization`, `Proxy-Authorization`, 401/403/407 statuses, and authentication challenges.
+- [IETF RFC 7617 — Basic HTTP Authentication](https://www.rfc-editor.org/rfc/rfc7617): Basic format and security limitations.
+- [IETF RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer tokens in HTTP.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): storing, access-controlling, and rotating secrets.
 
-Hãy đối chiếu **phiên bản chính xác** của Spring-WS, Spring Framework, JDK, Apache HttpClient và cấu hình proxy đang chạy. Các ví dụ dùng Java 17+ và Spring-WS 4.1-style APIs để minh họa; chúng không có nghĩa mọi môi trường đều hỗ trợ giống nhau hoặc không cần kiểm thử security policy thực.
+Verify against your **exact running versions** of Spring-WS, Spring Framework, JDK, Apache HttpClient, and proxy config. Examples use Java 17+ and Spring-WS 4.1-style APIs for illustration; they do not imply every environment behaves identically or skips real security-policy testing.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Xác thực HTTP và proxy của Spring-WS client thuộc tầng transport, không thuộc JAXB hay SOAP Body.** `WebServiceTemplate` gửi SOAP message qua một `WebServiceMessageSender`; chính HTTP client bên dưới chịu trách nhiệm với `Authorization`, `Proxy-Authorization`, routing, CONNECT, timeout, TLS/mTLS và connection pooling.
+**HTTP and proxy authentication in a Spring-WS client belong to the transport layer, not JAXB or the SOAP Body.** `WebServiceTemplate` sends SOAP messages through a `WebServiceMessageSender`; the underlying HTTP client manages `Authorization`, `Proxy-Authorization`, routing, `CONNECT`, timeouts, TLS/mTLS, and connection pooling.
 
-Để tích hợp doanh nghiệp ổn định, cần **tách credentials của origin và proxy, giới hạn phạm vi sử dụng theo host/port/scheme, quản lý secrets an toàn, giữ TLS verification và kiểm thử đường truyền thực**. HTTP 401/407 không phải SOAP Fault; TLS handshake error có thể xảy ra trước SOAP; timeout không chứng minh nghiệp vụ chưa commit. Khi hợp đồng còn yêu cầu WS-Security, chữ ký/timestamp/certificate ở SOAP Header phải được xử lý riêng và kiểm thử cùng XSD/WSDL, client JAXB và security policy.
+For resilient enterprise integrations, **separate origin and proxy credentials, scope them by host/port/scheme, manage secrets safely, enforce TLS verification, and test the real transport path**. HTTP 401/407 is not a SOAP Fault; TLS handshake failures occur before SOAP; timeouts never prove business logic did not commit. When the contract also demands WS-Security, signatures, timestamps, and certificates in the SOAP Header must be handled separately and tested alongside XSD/WSDL, JAXB clients, and security policies.
 
-Một cấu hình tốt không chỉ “gọi được SOAP service” mà còn **không gửi nhầm bí mật, không bỏ qua proxy policy, phân loại lỗi đúng, quay vòng credential được và không tạo giao dịch trùng khi retry**.
+A sound configuration does more than "call the SOAP service"—it **never leaks secrets, honors proxy policies, classifies failures cleanly, supports credential rotation, and avoids duplicate transactions on retry**.

@@ -1,16 +1,16 @@
-# Giới hạn thời gian và phạm vi truy vấn do người dùng điều khiển trong JPA
+# Limiting Execution Time and Scope of User-Controlled Queries in JPA
 
-Trong ứng dụng sử dụng **Jakarta Persistence (JPA)**, người dùng có thể điều khiển truy vấn thông qua ô tìm kiếm, các bộ lọc, lựa chọn sắp xếp, trang kết quả, báo cáo và chức năng xuất dữ liệu. Đây là nhu cầu hợp lệ, nhưng nếu ứng dụng chuyển mọi lựa chọn đầu vào thành một truy vấn tùy ý mà không kiểm soát, một yêu cầu duy nhất có thể đọc quá nhiều dữ liệu, thực hiện phép JOIN tốn kém, giữ database connection quá lâu hoặc truy xuất dữ liệu ngoài phạm vi quyền hạn.
+In an application using **Jakarta Persistence (JPA)**, users can control queries through search boxes, filters, sorting choices, result pages, reports, and export functionality. This is a legitimate need, but if the application turns every input choice into an arbitrary query without control, a single request can read too much data, perform expensive JOINs, hold a database connection for too long, or retrieve data outside the permitted scope.
 
-Ví dụ endpoint:
+For example, an endpoint:
 
 ~~~text
 GET /api/products?sort=price&page=0&size=1000000
 ~~~
 
-nếu service đưa trực tiếp giá trị `size` vào `setMaxResults()` mà không giới hạn, ứng dụng có thể materialize số lượng entity rất lớn, tạo áp lực heap, kết nối database và serialization. Một endpoint khác cho phép truyền tùy ý `entity`, `field` hoặc cấu trúc JOIN còn có thể tạo truy vấn quá phức tạp hoặc lộ dữ liệu không được phép.
+if the service passes the `size` value directly into `setMaxResults()` without a bound, the application can materialize a huge number of entities, creating pressure on heap, database connections, and serialization. Another endpoint that allows passing arbitrary `entity`, `field`, or JOIN structures can even create overly complex queries or leak unauthorized data.
 
-Ngay cả khi có:
+Even with:
 
 ~~~java
 query.setHint(
@@ -19,78 +19,78 @@ query.setHint(
 );
 ~~~
 
-thì **timeout không phải ranh giới bảo mật đầy đủ**: provider/driver có thể không áp dụng đúng như kỳ vọng; database vẫn có thể phải làm nhiều công việc trước khi timeout; dữ liệu trả về vẫn có thể vượt quyền nếu thiếu tenant/ACL predicates. Tương tự, một `setMaxResults(50)` chỉ giới hạn **số dòng kết quả**, không bảo đảm database chỉ đọc hoặc sắp xếp 50 dòng.
+a **timeout is not a complete security boundary**: the provider/driver may not apply it as expected; the database may still do a lot of work before timing out; and returned data can still exceed authorization if tenant/ACL predicates are missing. Similarly, a `setMaxResults(50)` only limits the **number of result rows**, not guaranteeing that the database only reads or sorts 50 rows.
 
-Để giới hạn truy vấn do người dùng điều khiển, cần thiết kế đồng thời:
+To limit user-controlled queries, you must design simultaneously:
 
-1. **Giới hạn phạm vi dữ liệu**: tenant, owner, organization, role, trạng thái và quyền truy cập.
-2. **Giới hạn cấu trúc truy vấn**: fields/operators/joins/sort keys từ allowlist, không nhận JPQL/SQL tùy ý.
-3. **Giới hạn kích thước**: page size, tổng số pages/offset hoặc cursor, số rows có thể export, độ dài filter.
-4. **Giới hạn thời gian**: query/statement/lock/transaction/API timeout theo tầng phù hợp.
-5. **Giới hạn tài nguyên đồng thời**: rate limit, concurrency caps, connection pool, job quotas và circuit breakers.
-6. **Quan sát và kiểm thử**: query plans, index usage, latency, timeout/cancellation, dữ liệu vượt tenant và tình huống tải xấu.
+1. **Data scope limits**: tenant, owner, organization, role, status, and access permissions.
+2. **Query structure limits**: fields/operators/joins/sort keys from an allowlist; do not accept arbitrary JPQL/SQL.
+3. **Size limits**: page size, total pages/offset or cursor, exportable row count, filter length.
+4. **Time limits**: query/statement/lock/transaction/API timeouts at appropriate layers.
+5. **Concurrent resource limits**: rate limits, concurrency caps, connection pools, job quotas, and circuit breakers.
+6. **Observability and testing**: query plans, index usage, latency, timeout/cancellation, cross-tenant data, and bad load scenarios.
 
-Mục tiêu là xây dựng API vẫn hữu ích cho người dùng nhưng **không trao cho client khả năng kiểm soát không giới hạn chi phí hoặc phạm vi dữ liệu của database**.
+The goal is to build an API that remains useful for users while **not giving clients unlimited control over database cost or data scope**.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Phân biệt dữ liệu người dùng được phép quyết định với điều kiện server **bắt buộc** áp dụng.
-- Thiết kế search/filter/sort API dựa trên allowlist và typed parameter binding.
-- Sử dụng `setMaxResults()`, pagination, keyset cursor và DTO projection hợp lý.
-- Nhận diện những yêu cầu tốn kém như OFFSET lớn, dẫn đầu wildcard, OR quá sâu và JOIN nhiều collections.
-- Hiểu ý nghĩa và giới hạn của `jakarta.persistence.query.timeout`.
-- Phân biệt query timeout với lock timeout, transaction timeout, JDBC/network timeout và HTTP deadline.
-- Chọn transaction/read-only semantics, không giữ locks và connections qua công việc không cần thiết.
-- Tạo export/report workflow có quotas, checkpoint, cancellation và quyền truy cập.
-- Thiết kế monitoring và integration tests cho cả correctness lẫn resource limits.
+- Distinguish data that users are allowed to choose from conditions that the server **must** enforce.
+- Design search/filter/sort APIs based on allowlists and typed parameter binding.
+- Use `setMaxResults()`, pagination, keyset cursors, and DTO projections appropriately.
+- Identify expensive requests such as deep OFFSET, leading wildcards, overly deep OR trees, and joining multiple collections.
+- Understand the meaning and limits of `jakarta.persistence.query.timeout`.
+- Distinguish query timeout from lock timeout, transaction timeout, JDBC/network timeout, and HTTP deadline.
+- Choose transaction/read-only semantics without holding locks and connections across unnecessary work.
+- Build export/report workflows with quotas, checkpoints, cancellation, and access permissions.
+- Design monitoring and integration tests for both correctness and resource limits.
 
-## 2. Vì sao đây là chủ đề bảo mật dữ liệu?
+## 2. Why Is This a Data Security Topic?
 
-Một ứng dụng có thể không bị SQL injection nhưng vẫn bị **resource exhaustion**.
+An application may be free of SQL injection and still suffer from **resource exhaustion**.
 
-Các tình huống:
+Scenarios:
 
 ~~~text
 Request A:
   size = 1_000_000
-  -> tạo rất nhiều entity/DTO
-  -> heap và GC tăng
+  -> creates huge number of entities/DTOs
+  -> heap and GC spike
 
 Request B:
   sort = unindexedTextField
-  -> DB sort dataset lớn
-  -> CPU/temp disk cao
+  -> DB sorts a large dataset
+  -> high CPU/temp disk usage
 
 Request C:
   freeText = "%a%"
-  -> full table/index scan tùy DB
+  -> full table/index scan depending on DB
 
 Request D:
-  tự chọn tenantId = tenant khác
-  -> rò rỉ dữ liệu xuyên tenant
+  freely passes tenantId = another tenant
+  -> cross-tenant data leak
 
 Request E:
-  export tất cả rows rồi gọi lặp nhiều lần
-  -> chiếm pool connections và bandwidth
+  exports all rows and calls repeatedly
+  -> exhausts pool connections and bandwidth
 ~~~
 
-Những vấn đề này có thể gây **denial of service (DoS)**, cạn tài nguyên và vi phạm confidentiality. Chúng không chỉ là câu chuyện query tuning.
+These issues can cause **denial of service (DoS)**, resource exhaustion, and confidentiality violations. They are not merely query tuning concerns.
 
-### Phân biệt ba loại rủi ro
+### Distinguishing Three Types of Risk
 
-| Nhóm | Ví dụ | Lớp phòng vệ |
+| Category | Example | Defense Layer |
 | --- | --- | --- |
-| Truy cập quá phạm vi | Xem đơn hàng của tenant khác | Authorization, tenant predicates, RLS khi phù hợp |
-| Truy vấn quá phức tạp | Nested OR/JOIN/sort khó | Query-shape allowlist, complexity budget |
-| Truy vấn quá tốn tài nguyên | Page lớn, quét bảng, timeout | Row/byte/time/concurrency limits |
+| Out-of-scope access | Viewing another tenant's orders | Authorization, tenant predicates, RLS where appropriate |
+| Overly complex queries | Hard nested OR/JOIN/sort | Query-shape allowlist, complexity budget |
+| Resource-heavy queries | Large pages, table scans, timeouts | Row/byte/time/concurrency limits |
 
-Một hệ thống an toàn phải giải quyết **cả ba**, không chỉ sanitize strings.
+A secure system must address **all three**, not just sanitize strings.
 
-## 3. Luồng dữ liệu đáng tin và không đáng tin
+## 3. Trusted and Untrusted Data Flows
 
 ~~~text
 Client request (untrusted)
@@ -126,50 +126,50 @@ Database:
 Response: bounded, authorized DTOs
 ~~~
 
-**Client được phép chọn một số tiêu chí trong khuôn khổ server đặt ra; client không được tự định nghĩa ranh giới an toàn.**
+**Clients may choose certain criteria within the framework defined by the server; clients must not define security boundaries themselves.**
 
-Ví dụ tenantId nên được lấy từ principal/session đã xác thực, không tin vào `request.getParameter("tenantId")` để xác lập quyền.
+For example, `tenantId` should come from the authenticated principal/session rather than trusting `request.getParameter("tenantId")` to establish authorization.
 
-## 4. Phân biệt các giới hạn: phạm vi, kích thước và thời gian
+## 4. Distinguishing Limits: Scope, Size, and Time
 
-| Loại giới hạn | Câu hỏi | Ví dụ |
+| Limit Type | Question | Example |
 | --- | --- | --- |
-| Authorization scope | Ai được xem rows nào? | `tenant_id = currentTenant` |
-| Query shape | Client được lọc/sort theo gì? | Chỉ sku, category, createdAt |
-| Page size | Trả tối đa bao nhiêu rows? | 50 hoặc 100 |
-| Scan/window bound | Được nhìn sâu đến đâu? | Cursor, max offset |
-| Query cost | Bao nhiêu joins/filters? | Tối đa 5 filters, 1 join |
-| Query execution timeout | Statement chạy bao lâu? | Ví dụ 2 giây |
-| Lock timeout | Chờ lock trong bao lâu? | Ví dụ 250 ms |
-| Transaction timeout | Unit of work kéo dài bao lâu? | Ví dụ 5 giây |
-| Request deadline | API hoàn tất trong bao lâu? | Ví dụ 3 giây |
-| Concurrency budget | Bao nhiêu truy vấn nặng đồng thời? | 4 search exports |
+| Authorization scope | Who can see which rows? | `tenant_id = currentTenant` |
+| Query shape | What can the client filter/sort by? | Only sku, category, createdAt |
+| Page size | How many rows at most to return? | 50 or 100 |
+| Scan/window bound | How deep can they look? | Cursor, max offset |
+| Query cost | How many joins/filters? | Max 5 filters, 1 join |
+| Query execution timeout | How long can a statement run? | E.g. 2 seconds |
+| Lock timeout | How long to wait for a lock? | E.g. 250 ms |
+| Transaction timeout | How long can a unit of work last? | E.g. 5 seconds |
+| Request deadline | How soon must the API complete? | E.g. 3 seconds |
+| Concurrency budget | How many heavy queries simultaneously? | 4 search exports |
 
-Các ngưỡng trên chỉ là **số minh họa**. Một ứng dụng khác có SLA, DB capacity và workload khác; cần thử tải và chọn giá trị phù hợp.
+The thresholds above are **illustrative numbers only**. Different applications have different SLAs, DB capacities, and workloads; load testing is needed to choose appropriate values.
 
-## 5. Không cho client gửi trực tiếp JPQL/SQL
+## 5. Do Not Let Clients Send Raw JPQL/SQL Directly
 
-Một thiết kế nguy hiểm:
+A dangerous design:
 
 ~~~java
 String jpql = request.getParameter("jpql");
 return em.createQuery(jpql).getResultList();
 ~~~
 
-Client có thể tác động trực tiếp vào query structure, entity paths, joins hoặc những điều kiện quan trọng.
+Clients can directly affect query structure, entity paths, joins, or critical conditions.
 
-Tương tự:
+Similarly:
 
 ~~~java
 String sort = request.getParameter("sort");
 String jpql = "SELECT p FROM Product p ORDER BY p." + sort;
 ~~~
 
-nếu không có allowlist, user input đang điều khiển **cấu trúc JPQL**.
+without an allowlist, user input is controlling the **JPQL structure**.
 
-### Cách đúng
+### The Right Way
 
-Định nghĩa một API contract hạn chế:
+Define a restricted API contract:
 
 ~~~text
 Allowed filters:
@@ -188,11 +188,11 @@ Forbidden:
   arbitrary SQL functions
 ~~~
 
-Service chuyển những tên API hợp lệ thành typed Criteria expressions hoặc những query templates đã được review.
+The service translates those valid API names into typed Criteria expressions or reviewed query templates.
 
-## 6. Parameter binding chống injection giá trị, không hạn chế workload
+## 6. Parameter Binding Prevents Value Injection, Not Workload Abuse
 
-Sai:
+Wrong:
 
 ~~~java
 String jpql =
@@ -200,7 +200,7 @@ String jpql =
     sku + "'";
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 List<Product> result = em.createQuery(
@@ -210,22 +210,22 @@ List<Product> result = em.createQuery(
     .getResultList();
 ~~~
 
-Binding giúp xử lý **giá trị** an toàn và đúng kiểu, nhưng không giải quyết:
+Binding handles **values** safely with proper types, but it does not solve:
 
-- User có quyền xem Product hay không.
-- Số lượng rows có thể được trả.
-- Query có JOIN quá nhiều bảng không.
-- Giá trị `sku` có quá dài không.
-- Có index phù hợp không.
-- Request có chiếm 30 giây DB time không.
+- Whether the user has permission to view Product.
+- How many rows can be returned.
+- Whether the query JOINs too many tables.
+- Whether the `sku` value is overly long.
+- Whether a suitable index exists.
+- Whether the request consumes 30 seconds of DB time.
 
-### Identifiers không thể bind như values
+### Identifiers Cannot Be Bound Like Values
 
-Một field name hoặc ORDER BY direction không nên được đưa vào JPQL bằng phép nối chuỗi tùy ý. Hãy map từ **enum/allowlist** sang Criteria attributes.
+A field name or `ORDER BY` direction must not be injected into JPQL via arbitrary string concatenation. Map from an **enum/allowlist** to Criteria attributes.
 
-## 7. Allowlist field/operator thay vì blacklist
+## 7. Allowlist Fields/Operators Instead of Blacklisting
 
-Ví dụ danh sách cho phép:
+Example allowlist:
 
 ~~~java
 enum ProductFilter {
@@ -240,21 +240,21 @@ enum SortField {
 }
 ~~~
 
-Không chấp nhận:
+Do not accept:
 
 ~~~text
 field=product.supplier.secretPricing.discountRules...
 ~~~
 
-chỉ vì đường dẫn ấy có thể được JPA resolve. Entity mapping là **metadata kỹ thuật**, không phải public API authorization contract.
+simply because that path can be resolved by JPA. Entity mapping is **technical metadata**, not a public API authorization contract.
 
-### Tại sao blacklist kém an toàn?
+### Why Are Blacklists Less Safe?
 
-Khi model có thêm field nhạy cảm hoặc association mới, blacklist có thể quên bổ sung. Với allowlist, feature mới không tự trở thành queryable cho client cho đến khi được review.
+When a model gains a sensitive field or a new association, a blacklist can easily forget to add it. With an allowlist, new features do not automatically become queryable by clients until reviewed.
 
-## 8. Ràng buộc filter complexity
+## 8. Constrain Filter Complexity
 
-Một request DSL có thể cho phép:
+A request DSL might allow:
 
 ~~~json
 {
@@ -265,7 +265,7 @@ Một request DSL có thể cho phép:
 }
 ~~~
 
-Nhưng không nên nhận một cây điều kiện lồng nhau không giới hạn:
+But it should not accept an unbounded nested condition tree:
 
 ~~~text
 OR
@@ -276,42 +276,42 @@ OR
           ...
 ~~~
 
-Các limit có thể bao gồm:
+Limits can include:
 
-- Tối đa 5 filter nodes.
-- Tối đa 1 hoặc 2 levels nesting.
-- Tối đa 20 values trong `IN`.
-- Tối đa 1 JOIN đã được review.
-- Chỉ hỗ trợ operators được định nghĩa cho từng field.
-- Không cho user tự chèn subquery/function expression.
+- Maximum 5 filter nodes.
+- Maximum 1 or 2 nesting levels.
+- Maximum 20 values in `IN`.
+- Maximum 1 reviewed JOIN.
+- Only operators defined per field.
+- Disallow user-supplied subquery/function expressions.
 
-Đây là **ví dụ policy**, cần điều chỉnh theo nghiệp vụ. Mục đích là không để client cấu trúc query có độ phức tạp lớn tùy ý.
+These are **policy examples** that should be adjusted to business needs. The purpose is to prevent clients from constructing queries of arbitrary complexity.
 
-## 9. Không nhận arbitrarily nested association paths
+## 9. Do Not Accept Arbitrarily Nested Association Paths
 
-Một filter:
+A filter:
 
 ~~~text
 employee.department.company.region.country.name
 ~~~
 
-có thể kéo theo nhiều JOINs, access path khó dự đoán và phạm vi dữ liệu ngoài API contract.
+can pull in many JOINs, unpredictable access paths, and data scope outside the API contract.
 
-Thay vì nhận full path, đưa ra tên public:
+Instead of accepting full paths, expose public names:
 
 ~~~text
 departmentCode = "ENG"
 ~~~
 
-và server ánh xạ nó vào **một query đã được review**.
+and let the server map it to **a reviewed query**.
 
-### Giới hạn JOIN depth
+### Limit JOIN Depth
 
-Nếu thực sự cung cấp query builder cho internal admins, cần max join depth, max association expansions, collection restrictions và permission checks. Không mặc định mọi attribute trong JPA Metamodel là “được phép tìm kiếm”.
+If a query builder genuinely must be provided to internal admins, enforce max join depth, max association expansions, collection restrictions, and permission checks. Do not assume every attribute in the JPA Metamodel is "allowed to be searched".
 
-## 10. Bắt buộc tenant/owner predicate
+## 10. Enforce Mandatory Tenant/Owner Predicates
 
-Ví dụ multi-tenant:
+Multi-tenant example:
 
 ~~~java
 Long tenantId = currentPrincipal.tenantId();
@@ -325,28 +325,28 @@ TypedQuery<Product> q = em.createQuery(
 q.setParameter("tenantId", tenantId);
 ~~~
 
-**Tenant ID phải đến từ danh tính đã xác thực hoặc server-trusted authorization context.** Không nhận một tenantId tùy ý từ client để xác lập phạm vi truy cập.
+**The Tenant ID must come from the authenticated identity or server-trusted authorization context.** Do not accept an arbitrary `tenantId` from the client to establish access scope.
 
-### Còn quyền theo từng record?
+### What About Record-Level Permissions?
 
-Tenant scope có thể chưa đủ. Một user trong cùng tenant chỉ được xem Products thuộc location/department nào đó. Predicate có thể cần thêm `ownerId`, ACL join, resource policy hoặc DB row-level security phù hợp.
+Tenant scope may not be enough. A user in the same tenant might only be allowed to view Products belonging to a certain location/department. Predicates may need to add `ownerId`, ACL joins, resource policies, or appropriate DB row-level security.
 
-### Không chỉ dùng filter ở controller
+### Do Not Rely Only on Controller Filtering
 
-Nếu một repository path bỏ qua tenant predicate, có thể lộ dữ liệu. Đưa security scope vào reusable query specifications/service policy hoặc DB-level RLS defense-in-depth, kết hợp integration tests.
+If a repository path omits the tenant predicate, data can leak. Put security scope into reusable query specifications/service policies or DB-level RLS defense-in-depth, combined with integration tests.
 
-## 11. Bảo đảm nhóm điều kiện AND/OR đúng
+## 11. Ensure Proper AND/OR Grouping
 
-Một lỗi logic nghiêm trọng:
+A critical logic bug:
 
 ~~~text
 tenantId = currentTenant AND name LIKE 'A%'
 OR categoryId = 10
 ~~~
 
-Nếu không có ngoặc, `OR categoryId = 10` có thể trả rows thuộc tenant khác.
+Without parentheses, `OR categoryId = 10` can return rows belonging to other tenants.
 
-### Ý định đúng
+### Correct Intent
 
 ~~~text
 tenantId = currentTenant
@@ -356,7 +356,7 @@ AND (
 )
 ~~~
 
-Với Criteria API:
+With Criteria API:
 
 ~~~java
 Predicate tenant =
@@ -376,9 +376,9 @@ cq.where(
 );
 ~~~
 
-Code là ví dụ cấu trúc predicate; cần xử lý optional filters và null params theo contract. **Không cho client OR ra khỏi server-enforced tenant scope.**
+The code illustrates predicate structure; optional filters and null params must be handled per contract. **Never allow a client to OR out of the server-enforced tenant scope.**
 
-## 12. Layered authorization thay vì một bộ lọc duy nhất
+## 12. Layered Authorization Instead of a Single Filter
 
 ~~~text
 API authentication
@@ -390,23 +390,23 @@ Service permission check
 Mandatory tenant/owner predicates
      |
      v
-Database permissions / RLS (nếu áp dụng)
+Database permissions / RLS (if applicable)
 ~~~
 
-Mỗi tầng giải quyết một phần:
+Each layer addresses one part:
 
-- Auth xác định danh tính.
-- Service kiểm tra hành động `product:read` hoặc `product:export`.
-- Query bắt buộc scope rows.
-- DB permissions/RLS có thể giảm hậu quả khi code thiếu WHERE.
+- Auth determines identity.
+- Service checks actions like `product:read` or `product:export`.
+- Query enforces row scope.
+- DB permissions/RLS can reduce blast radius if code misses a `WHERE` clause.
 
-### Cẩn trọng RLS
+### Caution with RLS
 
-RLS có semantics DB-specific và phải được thiết lập đúng session/connection/transaction context, đặc biệt với connection pools. Không kết luận chỉ bật RLS là mọi SQL/native query tự an toàn nếu session tenant context đặt sai.
+RLS has DB-specific semantics and must be set in the proper session/connection/transaction context, especially with connection pools. Do not assume that merely enabling RLS makes all SQL/native queries automatically safe if the session tenant context is misconfigured.
 
-## 13. Query result size: setMaxResults()
+## 13. Query Result Size: setMaxResults()
 
-JPA cung cấp:
+JPA provides:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -416,29 +416,29 @@ TypedQuery<Product> query = em.createQuery(
 query.setMaxResults(50);
 ~~~
 
-Thông thường chỉ lấy tối đa 50 **root results** theo query semantics.
+Typically this retrieves at most 50 **root results** according to query semantics.
 
-### Nhưng đừng nhầm với work bound
+### But Do Not Confuse This with a Work Bound
 
-Để trả 50 results theo:
+To return 50 results ordered by:
 
 ~~~sql
 ORDER BY unindexed_column
 ~~~
 
-database có thể vẫn phải đọc/sắp xếp một tập rất lớn trước khi lấy 50 rows. LIMIT nhỏ **không bảo đảm query CPU, disk IO, sort memory hoặc scan cost nhỏ**.
+the database may still have to read/sort a very large set before taking 50 rows. A small `LIMIT` **does not guarantee small query CPU, disk I/O, sort memory, or scan cost**.
 
-### Cần thêm
+### Also Needed
 
-- Index phù hợp filters/sorts.
-- Giới hạn allowed sort keys.
-- Giới hạn filter complexity.
-- Statement timeout và concurrency budget.
+- Appropriate indexes for filters/sorts.
+- Restricted allowed sort keys.
+- Bounded filter complexity.
+- Statement timeout and concurrency budget.
 - Query plan monitoring.
 
-## 14. Page size phải được validate tại server
+## 14. Page Size Must Be Validated Server-Side
 
-Không tin vào:
+Do not trust:
 
 ~~~java
 int requestedSize =
@@ -447,7 +447,7 @@ int requestedSize =
 query.setMaxResults(requestedSize);
 ~~~
 
-Vì client có thể gửi:
+Because a client can send:
 
 ~~~text
 size=1000000000
@@ -456,7 +456,7 @@ size=-1
 size=2147483647
 ~~~
 
-Thiết kế API:
+API design:
 
 ~~~java
 static final int DEFAULT_PAGE_SIZE = 30;
@@ -469,7 +469,7 @@ static int validatePageSize(Integer requested) {
 
     if (requested < 1 || requested > MAX_PAGE_SIZE) {
         throw new BadRequestException(
-            "size phải trong khoảng 1..100"
+            "size must be in range 1..100"
         );
     }
 
@@ -477,34 +477,34 @@ static int validatePageSize(Integer requested) {
 }
 ~~~
 
-`BadRequestException` là exception application-defined tương ứng HTTP 400 trong ví dụ.
+`BadRequestException` is an application-defined exception corresponding to HTTP 400 in the example.
 
-### Reject hay clamp?
+### Reject or Clamp?
 
-Có thể chọn reject để client thấy rõ lỗi contract; clamp giúp một số UX nhưng dễ che những request bất thường. Quan trọng là **server luôn áp hard maximum**, không truyền nguyên giá trị do client đề xuất.
+You can choose to reject so the client clearly sees the contract violation; clamping helps certain UX flows but easily masks abnormal requests. What matters is that **the server always enforces a hard maximum** and never passes through the client-proposed value as-is.
 
-## 15. Phân trang với OFFSET
+## 15. Pagination with OFFSET
 
-Ví dụ:
+Example:
 
 ~~~java
 query.setFirstResult(pageNumber * pageSize);
 query.setMaxResults(pageSize);
 ~~~
 
-Rủi ro:
+Risks:
 
-- `pageNumber * pageSize` có thể overflow với int.
-- OFFSET lớn có thể buộc DB bỏ qua nhiều rows.
-- Khi dữ liệu insert/delete đồng thời, OFFSET dễ duplicate/skip.
-- `Page 1000000` có thể tạo truy vấn rất tốn dù result nhỏ.
+- `pageNumber * pageSize` can overflow an `int`.
+- Large `OFFSET` can force the DB to skip many rows.
+- Under concurrent inserts/deletes, `OFFSET` easily duplicates or skips rows.
+- `Page 1000000` can produce a very expensive query even for a small result.
 
-### Validate bằng long trước khi cast
+### Validate Using `long` Before Casting
 
 ~~~java
 static int validatedOffset(int page, int size) {
     if (page < 0) {
-        throw new BadRequestException("page âm");
+        throw new BadRequestException("negative page");
     }
 
     long offset = (long) page * size;
@@ -512,7 +512,7 @@ static int validatedOffset(int page, int size) {
 
     if (offset > maxOffset) {
         throw new BadRequestException(
-            "Vượt cửa sổ trang cho phép"
+            "Allowed page window exceeded"
         );
     }
 
@@ -520,11 +520,11 @@ static int validatedOffset(int page, int size) {
 }
 ~~~
 
-Ngưỡng 10.000 chỉ minh họa. Với dataset lớn, **cursor/keyset** có thể là lựa chọn phù hợp hơn deep OFFSET.
+The threshold 10,000 is illustrative only. For large datasets, **cursor/keyset pagination** may be a better choice than deep `OFFSET`.
 
-## 16. Keyset pagination theo khóa ổn định
+## 16. Keyset Pagination on a Stable Key
 
-Nếu Product có ID Long và hỗ trợ index/order:
+If Product has a `Long` ID with index/order support:
 
 ~~~java
 TypedQuery<Product> q = em.createQuery(
@@ -539,37 +539,37 @@ q.setParameter("afterId", afterId);
 q.setMaxResults(size + 1);
 ~~~
 
-`size + 1` cho biết có thể còn trang tiếp theo:
+`size + 1` indicates whether a next page may exist:
 
 ~~~text
 requested size = 30
 fetched rows = 31
 return 30
 hasNext = true
-nextCursor = id của row thứ 30
+nextCursor = id of the 30th row
 ~~~
 
-### Giới hạn
+### Limitations
 
-Keyset không tự giải quyết scan cost nếu filter kém hoặc index không phù hợp. Nó cũng không tự tạo một consistent snapshot xuyên nhiều requests. Nếu data thay đổi, cần xét cut-off/snapshot/version semantics.
+Keyset does not automatically solve scan cost if filters are poor or indexes do not match. Nor does it automatically create a consistent snapshot across multiple requests. If data changes, you need to consider cut-off/snapshot/version semantics.
 
-## 17. Sort ổn định để không skip/duplicate rows
+## 17. Stable Sorting to Avoid Skipping/Duplicating Rows
 
-Sắp theo `createdAt` có thể có nhiều rows cùng timestamp. Nếu chỉ:
+Sorting by `createdAt` can have multiple rows with the same timestamp. If you only write:
 
 ~~~sql
 ORDER BY created_at
 ~~~
 
-thì thứ tự giữa những rows đồng giá trị không ổn định.
+the order among rows with equal values is unstable.
 
-Thường cần:
+Usually you need:
 
 ~~~sql
 ORDER BY created_at, id
 ~~~
 
-Cursor chứa cả `createdAt` và `id`, với điều kiện keyset tương ứng:
+The cursor holds both `createdAt` and `id`, with the corresponding keyset condition:
 
 ~~~text
 createdAt > cursor.createdAt
@@ -579,41 +579,41 @@ OR (
 )
 ~~~
 
-Nếu sort descending/mixed directions, predicate cursor phải được điều chỉnh đúng comparator và NULL ordering. Không lấy cursor chỉ có id để áp vào một thứ tự không phải id.
+When sorting descending or with mixed directions, the cursor predicate must be adjusted with the appropriate comparator and `NULL` ordering. Do not take an ID-only cursor and apply it to a non-ID sort order.
 
-## 18. Cursor không được xem là giấy phép truy cập
+## 18. A Cursor Must Not Be Treated as an Access Permit
 
-Một client có thể tự thay:
+A client can alter:
 
 ~~~text
 cursor=afterId:500000
 ~~~
 
-Nếu server có tenant/ACL predicates ở mọi page, giá trị afterId tùy ý chỉ thay điểm bắt đầu, **không được làm thay phạm vi quyền**.
+If the server applies tenant/ACL predicates on every page, an arbitrary `afterId` only shifts the starting point and **cannot alter the authorization scope**.
 
-### Khi cần opaque/signed cursor
+### When Opaque/Signed Cursors Are Needed
 
-Cursor có thể chứa:
+A cursor can hold:
 
-- Last sort values và unique tiebreaker.
+- Last sort values and unique tiebreaker.
 - Filter hash/query version.
 - Tenant/user context.
 - Expiration.
-- HMAC signature hoặc encryption khi cần giữ kín.
+- HMAC signature or encryption when confidentiality is needed.
 
-Đừng dùng ký số cursor thay cho authorization. **Mọi truy vấn trang tiếp theo vẫn phải tái áp tenant/ACL predicates**, bất kể cursor được ký hợp lệ.
+Do not use a signed cursor in place of authorization. **Every subsequent page query must still re-apply tenant/ACL predicates**, regardless of whether the cursor signature is valid.
 
-## 19. Phạm vi thời gian của dữ liệu
+## 19. Data Time Range Limits
 
-Một endpoint báo cáo:
+A reporting endpoint:
 
 ~~~text
 GET /orders?from=2020-01-01&to=2026-12-31
 ~~~
 
-có thể quét nhiều năm dữ liệu.
+could scan many years of data.
 
-Thiết kế policy:
+Policy design:
 
 ~~~text
 Maximum window: 31 days
@@ -623,20 +623,20 @@ to <= now + allowedFutureWindow
 No unlimited "all history" for regular search
 ~~~
 
-Các ngưỡng là ví dụ; báo cáo lịch sử dài có thể đi qua export job đã authorize/quotas thay vì HTTP search đồng bộ.
+The thresholds are examples; long historical reports can go through an authorized/quota-controlled export job rather than synchronous HTTP search.
 
-### Dùng khoảng half-open
+### Use Half-Open Intervals
 
 ~~~text
 createdAt >= fromInclusive
 createdAt < toExclusive
 ~~~
 
-Giảm nhập nhằng khi xử lý millisecond/nanosecond precision và date boundaries.
+Reduces ambiguity when handling millisecond/nanosecond precision and date boundaries.
 
-## 20. Giới hạn text search và LIKE
+## 20. Limiting Text Search and LIKE
 
-Một endpoint cho tìm kiếm tùy ý:
+An endpoint allowing arbitrary search:
 
 ~~~text
 q=a
@@ -644,23 +644,23 @@ q=%a%
 q=_____ 
 ~~~
 
-có thể match rất nhiều rows hoặc tạo scan tốn kém.
+can match many rows or trigger expensive scans.
 
-Policy mẫu:
+Sample policy:
 
-- Trim/normalize input theo contract.
-- Giới hạn độ dài, ví dụ từ 2 đến 64 ký tự.
-- Chỉ cho prefix search trên indexed SKU khi phù hợp.
-- Không cho tùy ý regex/leading wildcard.
-- Escape ký tự LIKE wildcard nếu user cần tìm literal.
+- Trim/normalize input per contract.
+- Limit length, e.g., 2 to 64 characters.
+- Only allow prefix search on indexed SKU where appropriate.
+- Disallow arbitrary regex/leading wildcards.
+- Escape `LIKE` wildcard characters if the user needs literal matching.
 
-### Parameter binding không tự escape LIKE wildcard
+### Parameter Binding Does Not Automatically Escape LIKE Wildcards
 
-`%` và `_` vẫn là wildcard có ý nghĩa trong SQL LIKE dù được bind parameter. Nếu semantics là prefix literal, cần escape đúng theo dialect/JPA query.
+`%` and `_` remain meaningful wildcards in SQL `LIKE` even when bound as parameters. If the semantics are literal prefix, escape properly according to the dialect/JPA query.
 
-## 21. CriteriaBuilder.like với ký tự escape
+## 21. CriteriaBuilder.like with an Escape Character
 
-Ví dụ helper cho LIKE literal prefix:
+Example helper for a `LIKE` literal prefix:
 
 ~~~java
 static String escapeLikeLiteral(String value) {
@@ -671,7 +671,7 @@ static String escapeLikeLiteral(String value) {
 }
 ~~~
 
-Dùng:
+Usage:
 
 ~~~java
 String pattern =
@@ -684,31 +684,31 @@ Predicate bySku = cb.like(
 );
 ~~~
 
-Đây là ví dụ Java sử dụng backslash làm escape character và Criteria API overload hỗ trợ `char escapeChar`. Cần kiểm tra SQL/driver/collation trên DBMS thực, đặc biệt khi áp dụng case-insensitive matching hoặc vendor functions.
+This is a Java example using backslash as the escape character and the Criteria API overload supporting `char escapeChar`. Verify SQL/driver/collation behavior on the real DBMS, especially when applying case-insensitive matching or vendor functions.
 
-**Quan trọng:** escaping LIKE và parameter binding bảo vệ cú pháp/semantics, nhưng **không tự tạo index** hoặc hạn chế số rows sẽ match.
+**Important:** escaping `LIKE` and binding parameters protect syntax/semantics, but **do not automatically create an index** or limit how many rows match.
 
-## 22. Tránh mở full text search bằng LIKE không giới hạn
+## 22. Avoid Exposing Unbounded Full-Text Search via LIKE
 
-Các mẫu:
+Patterns like:
 
 ~~~sql
 WHERE description LIKE '%word%'
 ~~~
 
-thường khó tận dụng B-tree index như equality hoặc left-anchored prefix search (tùy DB collation/index strategy).
+typically struggle to use a B-tree index the way equality or a left-anchored prefix search does (depending on DB collation/index strategy).
 
-Khi cần tìm trong mô tả dài:
+When searching inside long descriptions is required:
 
-- Xem full-text index/search engine theo quy mô.
-- Hạn chế query length/terms.
-- Cấm hoặc giới hạn regex backtracking có chi phí lớn.
-- Áp pagination và server-enforced authorization filter.
+- Consider a full-text index/search engine appropriate to scale.
+- Restrict query length/terms.
+- Forbid or bound expensive backtracking regexes.
+- Apply pagination and server-enforced authorization filters.
 - Benchmark worst-case queries.
 
-Không dùng một text box làm cổng cho mọi biểu thức SQL do người dùng nghĩ ra.
+Do not turn a single text box into a gateway for arbitrary user-invented SQL expressions.
 
-## 23. Giới hạn số giá trị IN
+## 23. Limit the Number of Values in IN
 
 Input:
 
@@ -716,29 +716,29 @@ Input:
 GET /products?ids=1,2,3,...100000
 ~~~
 
-có thể tạo quá nhiều parameters, plan compilation overhead hoặc vượt giới hạn của DB/driver.
+can generate too many parameters, plan compilation overhead, or exceed DB/driver limits.
 
-Policy ví dụ:
+Example policy:
 
 ~~~java
 if (ids.isEmpty() || ids.size() > 100) {
     throw new BadRequestException(
-        "ids phải có 1..100 giá trị");
+        "ids must have 1..100 values");
 }
 ~~~
 
-Kiểm tra thêm:
+Also check:
 
-- IDs có đúng kiểu không.
-- Duplicates có được loại bỏ không.
-- User có quyền với từng ID không.
-- Có nên dùng batch endpoint hoặc temp table được quản lý riêng không.
+- Whether IDs have the right type.
+- Whether duplicates are removed.
+- Whether the user has permission for each ID.
+- Whether a batch endpoint or separately managed temp table should be used.
 
-**IN limit là giới hạn query shape**, không thay việc kiểm tra ownership/tenant của các records.
+**An `IN` limit is a query-shape bound**, not a substitute for checking ownership/tenant on the records.
 
-## 24. Giới hạn JOIN, GROUP BY và aggregation
+## 24. Limit JOIN, GROUP BY, and Aggregation
 
-Các truy vấn do người dùng cấu hình có thể có:
+User-configurable queries might contain:
 
 ~~~text
 group by category, brand, day, region, ...
@@ -747,38 +747,38 @@ join products -> orders -> lines -> customers ...
 sort aggregate descending
 ~~~
 
-Đối với API thông thường:
+For standard APIs:
 
-- Chỉ cung cấp một số báo cáo đã định nghĩa.
-- Giới hạn group dimensions.
-- Dùng summary/materialized views hoặc pre-aggregation cho báo cáo nặng.
-- Không cho arbitrary cross joins, recursive paths hoặc distinct toàn tập.
-- Cân nhắc run report dưới background queue thay vì HTTP request.
+- Provide only a predefined set of reports.
+- Limit group dimensions.
+- Use summary/materialized views or pre-aggregation for heavy reports.
+- Disallow arbitrary cross joins, recursive paths, or full-dataset distincts.
+- Consider running reports on a background queue rather than in an HTTP request.
 
-Một `setMaxResults(50)` trên GROUP BY query vẫn có thể yêu cầu DB tổng hợp rất nhiều rows **trước khi trả 50 groups**.
+A `setMaxResults(50)` on a `GROUP BY` query can still require the DB to aggregate many rows **before returning 50 groups**.
 
-## 25. COUNT queries cũng có chi phí
+## 25. COUNT Queries Also Have Cost
 
-Để trả:
+To return:
 
 ~~~text
 totalElements = 2_346_000
 totalPages = 23_460
 ~~~
 
-service có thể chạy một `COUNT(*)` trên filtered dataset.
+the service may execute a `COUNT(*)` over the filtered dataset.
 
-Với filters/joins phức tạp, count có thể đắt ngang hoặc hơn query lấy một page.
+With complex filters/joins, counting can be as expensive as or more expensive than fetching one page.
 
-### Khi nào không cần total count?
+### When Is Total Count Unnecessary?
 
-Một UI chỉ cần Next có thể dùng `size+1` result và trả `hasNext`. Trong Spring Data, `Slice` là một abstraction có thể hữu ích khi không cần total count; còn `Page` thường cần tính tổng trong những tình huống nhất định.
+A UI that only needs Next can use `size+1` results and return `hasNext`. In Spring Data, `Slice` is an abstraction that can be useful when total count is unnecessary, whereas `Page` often needs to compute the total in certain situations.
 
-**Không mặc định mọi request phải có exact total count.** Nếu nghiệp vụ cần, phải đưa count vào query budget và đo riêng.
+**Do not assume every request must include an exact total count.** If the business requires it, include the count in the query budget and measure it separately.
 
-## 26. Một truy vấn bị giới hạn rows vẫn có thể nạp graph lớn
+## 26. A Row-Limited Query Can Still Load a Large Graph
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> orders = em.createQuery(
@@ -789,17 +789,17 @@ List<Order> orders = em.createQuery(
     .getResultList();
 ~~~
 
-Với to-many fetch join và pagination, một số providers có thể cần pagination in-memory hoặc có semantics/performance constraints khác; result có thể kéo theo rất nhiều OrderLine instances.
+With a to-many fetch join and pagination, some providers may need in-memory pagination or have different semantics/performance constraints; the result can pull in a huge number of `OrderLine` instances.
 
-### Hướng thiết kế
+### Design Approach
 
-1. Query page các Order IDs có tenant filter và stable order.
-2. Fetch dữ liệu cần cho đúng IDs trong query thứ hai.
-3. Hoặc dùng DTO projection/aggregation không materialize toàn graph.
+1. Query a page of Order IDs with a tenant filter and stable order.
+2. Fetch the needed data for those exact IDs in a second query.
+3. Or use a DTO projection/aggregation without materializing the full graph.
 
-Đo SQL và heap, không tin rằng `setMaxResults(50)` có nghĩa “chỉ tối đa 50 Java objects”.
+Measure SQL and heap; do not assume `setMaxResults(50)` means "at most 50 Java objects".
 
-## 27. Ưu tiên DTO/scalar projection cho read-only endpoints
+## 27. Prefer DTO/Scalar Projections for Read-Only Endpoints
 
 Entity result:
 
@@ -823,13 +823,13 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ~~~
 
-DTO giảm nguy cơ để JSON serializer đi qua LAZY associations của managed entity và có thể giảm memory/dirty tracking overhead.
+DTOs reduce the risk of a JSON serializer traversing LAZY associations of a managed entity and can reduce memory/dirty-tracking overhead.
 
-**DTO không thay authorization**: SQL project ít fields nhưng vẫn có thể đọc sai tenant nếu WHERE thiếu.
+**DTOs do not replace authorization**: SQL projecting fewer fields can still read the wrong tenant if `WHERE` is missing.
 
-## 28. Không trả entity graph trực tiếp ra API
+## 28. Do Not Return Entity Graphs Directly from the API
 
-Nếu JSON serializer truy cập:
+If a JSON serializer accesses:
 
 ~~~text
 Product
@@ -839,21 +839,21 @@ Product
  -> ...
 ~~~
 
-thì có thể gây N+1, cycles, dữ liệu nhạy cảm và response size lớn dù query ban đầu giới hạn 50 Products.
+it can cause N+1 queries, cycles, sensitive data exposure, and large response sizes even if the initial query was limited to 50 Products.
 
-### Hướng phù hợp
+### Appropriate Approach
 
-- Dùng response DTO.
-- Giới hạn fields/relations public.
-- Chọn fetch plan explicit.
-- Tránh Open EntityManager in View như một giải pháp thay domain/API design.
-- Áp response byte budget nếu hệ thống có khả năng.
+- Use response DTOs.
+- Restrict exposed fields/relations.
+- Choose explicit fetch plans.
+- Avoid Open EntityManager in View as a substitute for domain/API design.
+- Apply a response byte budget if supported by the system.
 
-**Giới hạn rows tại repository không đủ nếu response serialization tự truy cập thêm associations không kiểm soát.**
+**Limiting rows at the repository is insufficient if response serialization accesses additional uncontrolled associations.**
 
-## 29. Giới hạn thời gian: cần phân biệt nhiều tầng
+## 29. Time Limits: Distinguish Multiple Layers
 
-Một request có thể mất thời gian ở:
+A request can spend time at:
 
 ~~~text
 HTTP ingress/rate-limit
@@ -876,11 +876,11 @@ HTTP ingress/rate-limit
 HTTP response
 ~~~
 
-Một **query timeout** thường chỉ kiểm soát một phần thời gian SQL/JPA operation, không tự giới hạn thời gian chờ connection pool, toàn bộ Java processing hoặc response streaming.
+A **query timeout** typically controls only part of SQL/JPA operation time and does not automatically limit connection pool wait time, total Java processing, or response streaming.
 
-## 30. JPA query timeout hint
+## 30. JPA Query Timeout Hint
 
-JPA định nghĩa standard hint:
+JPA defines the standard hint:
 
 ~~~java
 TypedQuery<ProductRow> query = em.createQuery(
@@ -895,66 +895,66 @@ query.setMaxResults(50);
 query.setHint(
     "jakarta.persistence.query.timeout",
     2000
-); // 2.000 milliseconds
+); // 2,000 milliseconds
 ~~~
 
-Ý nghĩa: **yêu cầu/hint** về thời gian tối đa cho query execution, tính bằng **milliseconds** theo Jakarta Persistence hint convention.
+Meaning: a **request/hint** for the maximum query execution time, expressed in **milliseconds** according to the Jakarta Persistence hint convention.
 
-### Quan trọng: provider có thể không hỗ trợ
+### Important: The Provider Might Not Support It
 
-Các standard query hints về timeout không phải bảo đảm **hard deadline** luôn được thực thi chính xác cho mọi provider/driver/DBMS. Một provider có thể bỏ qua hint không hỗ trợ hoặc ánh xạ nó sang cơ chế gần nhất.
+Standard timeout query hints do not guarantee a **hard deadline** strictly enforced across every provider/driver/DBMS. A provider may ignore an unsupported hint or map it to the closest available mechanism.
 
-Không kết luận truy vấn chắc chắn bị dừng ở đúng 2.000 ms nếu chưa kiểm chứng end-to-end.
+Do not conclude a query will definitely stop at exactly 2,000 ms without verifying end-to-end.
 
-## 31. Cách kiểm tra query timeout có hiệu lực
+## 31. How to Verify That Query Timeout Takes Effect
 
-Trong integration environment:
+In an integration environment:
 
-1. Cấu hình provider và database giống môi trường chạy thật.
-2. Đặt query timeout nhỏ có chủ đích.
-3. Chạy một test query chắc chắn chậm bằng fixture/test helper phù hợp DB.
-4. Quan sát actual elapsed time, exception và DB session state.
-5. Xác nhận JDBC/DB statement thực sự bị hủy hoặc giới hạn.
-6. Kiểm tra transaction rollback/cancellation aftermath.
-7. Lặp lại với driver/provider version đang triển khai.
+1. Configure the provider and database identically to production.
+2. Intentionally set a small query timeout.
+3. Run a guaranteed-slow test query using an appropriate DB-specific fixture/test helper.
+4. Observe actual elapsed time, exceptions, and DB session state.
+5. Confirm that the JDBC/DB statement was actually canceled or bounded.
+6. Check transaction rollback/cancellation aftermath.
+7. Repeat with the deployed driver/provider version.
 
-### Không dùng sleep hoặc heavy query trên production để thử
+### Do Not Use Sleep or Heavy Queries in Production to Test
 
-Timeout tests có thể tiêu tốn CPU/lock resources. Dùng test database cô lập, có giới hạn thời gian và số sessions.
+Timeout tests can consume CPU/lock resources. Use an isolated test database with time and session limits.
 
-### Không dựa vào query.getHints() làm bằng chứng đủ
+### Do Not Rely on `query.getHints()` as Sufficient Proof
 
-Việc API chấp nhận hoặc trả lại hint trong metadata **không chứng minh** database đã thực thi deadline như ý định.
+The API accepting or returning a hint in metadata **does not prove** the database enforced the deadline as intended.
 
-## 32. Query timeout khác JDBC Statement timeout
+## 32. Query Timeout Differs from JDBC Statement Timeout
 
-JDBC có:
+JDBC has:
 
 ~~~java
 Statement statement = connection.createStatement();
-statement.setQueryTimeout(2); // Đơn vị seconds.
+statement.setQueryTimeout(2); // Units in seconds.
 ~~~
 
-Trong khi JPA standard hint:
+While the JPA standard hint uses:
 
 ~~~java
 query.setHint(
     "jakarta.persistence.query.timeout",
     2000
-); // Đơn vị milliseconds.
+); // Units in milliseconds.
 ~~~
 
-### Vì sao dễ nhầm?
+### Why Is This Easily Confused?
 
-Hai API dùng đơn vị khác nhau. Provider có thể ánh xạ JPA timeout sang JDBC mechanisms nhưng conversion/granularity phụ thuộc implementation.
+The two APIs use different units. Providers may map the JPA timeout to JDBC mechanisms, but conversion/granularity depends on the implementation.
 
-### Không điều khiển JDBC Statement tùy ý bên dưới JPA
+### Do Not Manipulate Underlying JDBC Statements Arbitrarily Beneath JPA
 
-Nếu JPA provider tự tạo PreparedStatement, application không nên trộn raw JDBC Statement lifecycle để ép timeout cho một Query object khác trừ khi có integration được hỗ trợ rõ.
+If the JPA provider creates `PreparedStatement`s itself, the application should not mix raw JDBC `Statement` lifecycles to force timeouts on another `Query` object unless there is explicitly supported integration.
 
-## 33. Query timeout khác lock timeout
+## 33. Query Timeout Differs from Lock Timeout
 
-JPA có hint:
+JPA has the hint:
 
 ~~~java
 query.setHint(
@@ -963,9 +963,9 @@ query.setHint(
 );
 ~~~
 
-Hint này liên quan **chờ để lấy pessimistic lock** trên những operation thích hợp, không phải giới hạn toàn bộ SELECT/UPDATE runtime.
+This hint relates to **waiting to acquire a pessimistic lock** on appropriate operations, not bounding total `SELECT`/`UPDATE` runtime.
 
-### Ví dụ lock
+### Lock Example
 
 ~~~java
 Product p = em.find(
@@ -979,15 +979,15 @@ Product p = em.find(
 );
 ~~~
 
-Trong JPA, lock timeout là một provider/DB-supported hint; hiệu lực, precision và fallback khác nhau. Nên thử trên DB thật.
+In JPA, lock timeout is a provider/DB-supported hint; effectiveness, precision, and fallbacks vary. Test on a real DB.
 
-### Có transaction vẫn có thể timeout
+### Timeouts Can Still Happen Inside a Transaction
 
-Nếu database lock contention lớn, operation có thể ném `LockTimeoutException` hoặc `PessimisticLockException` tùy phạm vi transaction failure. Không lẫn với `TransactionRequiredException` do thiếu transaction ngay từ đầu.
+Under heavy database lock contention, the operation may throw `LockTimeoutException` or `PessimisticLockException` depending on transaction failure scope. Do not confuse this with `TransactionRequiredException` caused by missing a transaction in the first place.
 
-## 34. Transaction timeout khác query timeout
+## 34. Transaction Timeout Differs from Query Timeout
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Transactional(
@@ -999,75 +999,75 @@ public ProductPage search(...) {
 }
 ~~~
 
-`timeout = 5` thường được diễn giải theo **seconds** trong Spring transaction annotation. Nó mô tả timeout cho transaction mới được tạo bởi transaction interceptor/manager phù hợp.
+`timeout = 5` is typically interpreted in **seconds** in the Spring transaction annotation. It describes the timeout for a new transaction created by the appropriate transaction interceptor/manager.
 
-### Các hạn chế
+### Limitations
 
-- Method phải được Spring transaction interceptor thực sự xử lý.
-- Một method tham gia transaction đã có thường không tự đặt lại deadline của outer transaction.
-- Manager/provider/driver quyết định cách deadline được áp dụng tới SQL.
-- Transaction timeout không tự áp hard timeout cho toàn bộ HTTP request/serialization.
+- The method must actually be processed by the Spring transaction interceptor.
+- A method joining an existing transaction usually does not reset the outer transaction's deadline.
+- The manager/provider/driver determines how the deadline is applied to SQL.
+- Transaction timeout does not automatically impose a hard timeout on the entire HTTP request/serialization.
 
-**Không dùng @Transactional(timeout=5) như bằng chứng mọi truy vấn chắc chắn chấm dứt sau 5 giây.**
+**Do not use `@Transactional(timeout=5)` as proof that every query will definitely terminate after 5 seconds.**
 
-## 35. Query, transaction, lock và HTTP deadlines: bảng phân biệt
+## 35. Query, Transaction, Lock, and HTTP Deadlines: Comparison Table
 
-| Mechanism | Thường áp dụng cho | Không tự bảo đảm |
+| Mechanism | Typically Applies To | Does Not Automatically Guarantee |
 | --- | --- | --- |
 | JPA `jakarta.persistence.query.timeout` | SQL query execution hint | Hard API/request deadline |
 | JPA `jakarta.persistence.lock.timeout` | Lock acquisition/wait hint | Total query execution bound |
 | JDBC `Statement.setQueryTimeout` | Statement execution | Connection pool wait/serialization |
-| Spring `@Transactional(timeout=...)` | Transaction policy | Hủy mọi threads/calls đúng mốc |
-| DB statement timeout | Statement ở database | Total web request deadline |
-| Connection acquisition timeout | Chờ connection pool | SQL execution duration |
-| HTTP gateway timeout | Request/response lifecycle | DB statement tự ngừng |
-| Background job timeout | Job processing budget | Queries tự rollback nếu không tích hợp |
+| Spring `@Transactional(timeout=...)` | Transaction policy | Canceling all threads/calls at the exact mark |
+| DB statement timeout | Statement at database | Total web request deadline |
+| Connection acquisition timeout | Waiting for connection pool | SQL execution duration |
+| HTTP gateway timeout | Request/response lifecycle | DB statement stops automatically |
+| Background job timeout | Job processing budget | Automatic query rollback without integration |
 
-Timeout là **nhiều vòng bảo vệ khác nhau**. Cần định nghĩa deadline tổng cùng các budgets con, không nghĩ một số config duy nhất bảo vệ toàn hệ thống.
+Timeouts are **multiple distinct rings of protection**. Define an overall deadline along with sub-budgets rather than thinking a single config value protects the entire system.
 
-## 36. Query bị timeout không có nghĩa DB ngừng tức thì
+## 36. A Timed-Out Query Does Not Mean the DB Stopped Immediately
 
-Tùy provider/driver/database:
+Depending on provider/driver/database:
 
-- Lệnh cancel có thể được gửi bất đồng bộ.
-- Database có thể chỉ nhận cancel ở một điểm kiểm tra.
-- Network/socket có thể đã lỗi, để session state chưa rõ.
-- Transaction có thể bị đánh dấu rollback-only hoặc thất bại theo semantics DB.
-- Resource cleanup vẫn cần diễn ra.
+- The cancel command may be sent asynchronously.
+- The database may only check cancellation at a checkpoint.
+- The network/socket may already have failed, leaving session state unknown.
+- The transaction may be marked rollback-only or fail per DB semantics.
+- Resource cleanup still needs to occur.
 
-### Hướng xử lý
+### How to Handle
 
-1. Không dùng lại transaction đã thất bại một cách mù quáng.
-2. Để transaction manager rollback/close resources theo contract.
-3. Trả lỗi có kiểm soát, tránh lộ SQL/schema nội bộ.
-4. Ghi metric nguyên nhân/cancellation outcome.
-5. Chỉ retry với transaction mới nếu operation được thiết kế idempotent và lỗi có tính transient.
+1. Do not blindly reuse a failed transaction.
+2. Let the transaction manager roll back/close resources per contract.
+3. Return a controlled error without exposing internal SQL/schema.
+4. Record metrics on the cause/cancellation outcome.
+5. Retry only in a new transaction if the operation is designed to be idempotent and the error is transient.
 
-**Một exception timeout không đồng nghĩa dữ liệu đã hoặc chưa commit theo mọi khả năng**. Với write transaction, phải xử lý trạng thái outcome không rõ đúng cách.
+**A timeout exception does not guarantee whether data did or did not commit across all scenarios.** For write transactions, unknown commit outcomes must be handled properly.
 
-## 37. Database-level statement timeout: vòng bảo vệ tiếp theo
+## 37. Database-Level Statement Timeout: Next Ring of Defense
 
-Ngoài JPA hints, DBMS thường cung cấp các cơ chế workload control, ví dụ giới hạn thời gian statement/session/role ở một số database.
+Beyond JPA hints, DBMSs often provide workload control mechanisms, such as limiting statement/session/role duration in some databases.
 
-### Lợi ích
+### Benefits
 
-- Không phụ thuộc hoàn toàn vào một query hint của application.
-- Có thể áp toàn bộ SQL từ một app database role.
-- Giúp ngăn một query chạy vô hạn khi provider không cancel như mong đợi.
+- Does not depend solely on an application query hint.
+- Can apply to all SQL from an app database role.
+- Helps prevent runaway queries when the provider fails to cancel as expected.
 
-### Những rủi ro cấu hình
+### Configuration Risks
 
-- Timeout quá thấp làm hỏng migration/maintenance queries.
-- Session-scoped setting có thể rò rỉ qua pooled connections nếu không reset.
-- Transaction-scoped setting có semantics DB-specific.
-- Application role và maintenance role có nhu cầu khác nhau.
-- Statement timeout không giới hạn số rows/network bytes của response.
+- Too low a timeout breaks migration/maintenance queries.
+- Session-scoped settings can leak across pooled connections if not reset.
+- Transaction-scoped settings have DB-specific semantics.
+- Application roles and maintenance roles have different needs.
+- Statement timeout does not limit response row counts/network bytes.
 
-Cần phối hợp DBA/platform team để thiết lập theo **DBMS/version thực tế**, không dùng một câu lệnh SQL giả định portable cho mọi database.
+Coordinate with the DBA/platform team to configure based on the **actual DBMS/version**, rather than assuming a single SQL command is portable across all databases.
 
-## 38. Timeout budget ví dụ cho HTTP search
+## 38. Example Timeout Budget for HTTP Search
 
-Giả sử SLA một search endpoint:
+Suppose a search endpoint SLA is:
 
 ~~~text
 HTTP overall budget:       3,000 ms
@@ -1078,37 +1078,37 @@ App mapping/serialization:   500 ms
 Safety margin:               650 ms
 ~~~
 
-Các con số chỉ minh họa. Tổng budgets con có thể chồng nhau và không nhất thiết là phép cộng tuyến tính do cơ chế thực thi thực tế.
+These numbers are illustrative only. Sub-budgets may overlap and are not necessarily strictly additive due to actual execution mechanics.
 
-### Không để từng tầng đặt deadline lớn hơn phần thời gian còn lại
+### Do Not Let Any Layer Set a Deadline Larger Than Remaining Time
 
-Nếu request đã tiêu tốn 2.5 giây trong queue, khởi động một query cho phép 10 giây không phù hợp SLA 3 giây. Thiết kế nâng cao cần propagate **remaining deadline** qua tầng ứng dụng và chọn timeouts phù hợp, đồng thời có database guardrails riêng.
+If a request has already spent 2.5 seconds in a queue, starting a query allowed 10 seconds does not fit a 3-second SLA. Advanced designs propagate **remaining deadline** across application tiers and pick appropriate timeouts, alongside separate database guardrails.
 
-## 39. Timeouts không thay thế concurrency limits
+## 39. Timeouts Do Not Replace Concurrency Limits
 
-Giả sử một query chỉ chạy tối đa 2 giây, nhưng 1.000 người cùng gửi request nặng:
+Suppose a query runs at most 2 seconds, yet 1,000 users send heavy requests simultaneously:
 
 ~~~text
-1.000 queries × tối đa 2 giây
--> connection pool/CPU/IO vẫn có thể bị quá tải
+1,000 queries × up to 2 seconds
+-> connection pool/CPU/IO can still be overwhelmed
 ~~~
 
-Cần thêm:
+You also need:
 
-- Rate limits theo user/tenant/API key.
+- Rate limits per user/tenant/API key.
 - In-flight concurrency caps.
-- Request queue có bound/backpressure.
-- Separate quotas cho exports/reports.
-- Maximum page size và byte budget.
-- Fair scheduling cho multi-tenant workloads.
+- Bounded request queues with backpressure.
+- Separate quotas for exports/reports.
+- Maximum page size and byte budgets.
+- Fair scheduling for multi-tenant workloads.
 
-### Không cho một tenant monopolize toàn pool
+### Do Not Let One Tenant Monopolize the Entire Pool
 
-Một tenant có thể phát nhiều truy vấn nặng và ảnh hưởng tenant khác. Quotas theo tenant hoặc workload class giúp bảo vệ tính sẵn sàng chung.
+One tenant can issue many heavy queries and degrade other tenants. Per-tenant or workload-class quotas help protect shared availability.
 
-## 40. Timeout và read-only transaction
+## 40. Timeouts and Read-Only Transactions
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Transactional(
@@ -1121,35 +1121,35 @@ public ProductPage search(
 }
 ~~~
 
-Read-only hint có thể giúp transaction manager/provider tối ưu certain reads nhưng:
+A read-only hint can help the transaction manager/provider optimize certain reads, but it:
 
-- Không thay tenant/ACL predicates.
-- Không cấm mọi write tuyệt đối theo mọi DB/provider.
-- Không tự giới hạn page size.
-- Không bảo đảm statement timeout được DB enforce.
-- Không tạo index hoặc sửa query plan.
+- Does not replace tenant/ACL predicates.
+- Does not strictly forbid every write across all DBs/providers.
+- Does not automatically bound page size.
+- Does not guarantee a DB-enforced statement timeout.
+- Does not create indexes or fix query plans.
 
-**Read-only, timeout và authorization là ba trách nhiệm khác nhau.**
+**Read-only, timeout, and authorization are three separate responsibilities.**
 
-## 41. Thời gian transaction dài nguy hiểm với locking
+## 41. Long Transaction Durations Are Dangerous with Locking
 
-Một search endpoint thuần đọc có thể không cần pessimistic locking. Nếu thêm:
+A read-only search endpoint typically does not need pessimistic locking. Adding:
 
 ~~~java
 query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-thì có thể giữ locks và gây tranh chấp với writers. Lock mode khác NONE có transaction requirements và concurrency implications.
+can hold locks and cause contention with writers. Any lock mode other than `NONE` carries transaction requirements and concurrency implications.
 
-### Khi nào phải lock?
+### When Must You Lock?
 
-Với use case “đọc rồi giữ chỗ kho”, lock có thể là một phần của atomic operation và phải nằm trong transaction phù hợp. Với public search/reporting, thường không nên dùng pessimistic lock chỉ để “an toàn hơn”.
+For a "read then reserve inventory" use case, locking can be part of an atomic operation and must sit inside an appropriate transaction. For public search/reporting, pessimistic locking should generally not be used just "to be safer".
 
-**Đừng biến một endpoint tìm kiếm thành transaction giữ khóa lâu.**
+**Do not turn a search endpoint into a long-running lock-holding transaction.**
 
-## 42. Ví dụ domain cho một search API có giới hạn
+## 42. Domain Example for a Bounded Search API
 
-Giả sử có entity:
+Suppose we have the entity:
 
 ~~~java
 @Entity
@@ -1183,9 +1183,9 @@ public class Product {
 }
 ~~~
 
-`Category` là entity có ID tương ứng, không cần materialize toàn bộ quan hệ khi search chỉ trả vài trường Product.
+`Category` is an entity with a corresponding ID; there is no need to materialize the entire relationship when search only returns a few Product fields.
 
-API cho phép:
+Allowed API:
 
 ~~~text
 skuPrefix: optional String 2..32
@@ -1196,9 +1196,9 @@ Response fields:
   id, sku, name, price
 ~~~
 
-Không cung cấp arbitrary SQL, entity name, field path, tùy ý JOIN hoặc public tenantId parameter.
+Do not expose arbitrary SQL, entity names, field paths, arbitrary JOINs, or a public `tenantId` parameter.
 
-## 43. Request/response DTO
+## 43. Request/Response DTOs
 
 ~~~java
 public record ProductSearchRequest(
@@ -1220,11 +1220,11 @@ public record ProductPage(
 ) {}
 ~~~
 
-Trong ví dụ, cursor đi theo ID ascending. `nextAfterId == null` có nghĩa tại thời điểm query chưa phát hiện page kế tiếp.
+In the example, the cursor advances by ascending ID. `nextAfterId == null` means no next page was detected at the time of the query.
 
-Một API production có thể dùng opaque, signed cursor với filter hash/tenant/expiry, nhưng kể cả có chữ ký thì query vẫn phải tái áp authorization cho mọi request.
+A production API can use an opaque, signed cursor with filter hash/tenant/expiry, yet even with a signature, the query must still re-apply authorization on every request.
 
-## 44. AuthorizationService lấy tenant đáng tin
+## 44. AuthorizationService Resolves a Trusted Tenant
 
 ~~~java
 public interface AuthorizationService {
@@ -1233,13 +1233,13 @@ public interface AuthorizationService {
 }
 ~~~
 
-Implementation lấy tenant từ security principal/session do server tin cậy và từ chối request thiếu permission. **Không lấy tenantId do client tự gửi** để đặt phạm vi query.
+The implementation retrieves the tenant from a server-trusted security principal/session and rejects requests lacking permission. **Never take a client-supplied `tenantId`** to scope the query.
 
-Nếu cần admin cross-tenant export, phải có permission và audit riêng.
+If cross-tenant admin export is needed, it requires dedicated permission and auditing.
 
-## 45. Criteria API: scope, cursor, page size và timeout
+## 45. Criteria API: Scope, Cursor, Page Size, and Timeout
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 @Service
@@ -1264,13 +1264,13 @@ public class ProductSearchService {
         if (request.pageSize() < 1
                 || request.pageSize() > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException(
-                "pageSize phải trong khoảng 1..100");
+                "pageSize must be in range 1..100");
         }
 
         if (request.afterId() != null
                 && request.afterId() < 0) {
             throw new IllegalArgumentException(
-                "afterId không hợp lệ");
+                "Invalid afterId");
         }
 
         Long tenantId =
@@ -1308,7 +1308,7 @@ public class ProductSearchService {
             if (prefix.length() < 2
                     || prefix.length() > 32) {
                 throw new IllegalArgumentException(
-                    "skuPrefix phải dài 2..32 ký tự");
+                    "skuPrefix must be 2..32 characters long");
             }
 
             predicates.add(
@@ -1376,30 +1376,30 @@ public class ProductSearchService {
 }
 ~~~
 
-Code minh họa sử dụng các imports từ Jakarta Persistence Criteria, Spring Transaction/Service, Java collections và entity/DTO đã định nghĩa. Controller phải parse/validate input theo HTTP contract, rồi gọi managed service qua Spring proxy.
+The code illustrates using imports from Jakarta Persistence Criteria, Spring Transaction/Service, Java collections, and the defined entity/DTOs. The controller must parse/validate input per the HTTP contract, then invoke the managed service through the Spring proxy.
 
-### Những lớp phòng vệ có trong ví dụ
+### Defenses Present in the Example
 
-- Tenant ID đến từ authorization service.
-- `active` là server-defined predicate.
-- User chỉ chọn optional prefix và cursor trong phạm vi xác định.
-- Prefix được validate/escape; query dùng Criteria.
-- Query lấy tối đa `pageSize + 1` DTOs.
-- Order theo ID ổn định.
-- JPA query-timeout hint được gắn với một transaction read-only.
+- Tenant ID comes from the authorization service.
+- `active` is a server-defined predicate.
+- The user only chooses an optional prefix and cursor within defined bounds.
+- The prefix is validated/escaped; the query uses Criteria.
+- The query fetches at most `pageSize + 1` DTOs.
+- Ordering is stable by ID.
+- The JPA query-timeout hint is paired with a read-only transaction.
 
-### Những điều ví dụ chưa tự bảo đảm
+### Things the Example Does Not Guarantee on Its Own
 
-- Database index/query plan tốt.
-- Provider và JDBC driver thực thi timeout chính xác.
-- Permission chi tiết theo từng Product ngoài tenant.
-- Signed cursor, cross-request snapshot consistency.
-- Response byte budget và rate/concurrency limit.
-- Monitoring và exception translation.
+- Good database index/query plan.
+- Provider and JDBC driver enforcing the timeout accurately.
+- Fine-grained per-Product permissions beyond tenant.
+- Signed cursors or cross-request snapshot consistency.
+- Response byte budgets and rate/concurrency limits.
+- Monitoring and exception translation.
 
-Đó là lý do phải kết hợp mã repository với API/database-level controls.
+That is why repository code must be combined with API/database-level controls.
 
-## 46. Sort động: map enum thay vì nối chuỗi JPQL
+## 46. Dynamic Sorting: Map an Enum Instead of Concatenating JPQL
 
 ~~~java
 public enum ProductSort {
@@ -1408,7 +1408,7 @@ public enum ProductSort {
 }
 ~~~
 
-Với Criteria:
+With Criteria:
 
 ~~~java
 Path<?> path = switch (sort) {
@@ -1422,41 +1422,41 @@ cq.orderBy(
 );
 ~~~
 
-Client được chọn từ enum allowlist, không gửi arbitrary field path. Khi sort theo `sku, id`, cursor phải chứa cả sku và id:
+The client selects from an allowlisted enum rather than sending arbitrary field paths. When sorting by `sku, id`, the cursor must contain both `sku` and `id`:
 
 ~~~text
 sku > cursorSku
 OR (sku = cursorSku AND id > cursorId)
 ~~~
 
-Nếu sort theo createdAt/descending, dùng comparator/predicate phù hợp. **Không dùng afterId đơn lẻ với một sort order không dựa vào id.**
+If sorting by `createdAt`/descending, use the appropriate comparator/predicate. **Never use `afterId` alone with a sort order that is not based on `id`.**
 
-## 47. Sort/filters cần index phù hợp
+## 47. Sorts/Filters Require Matching Indexes
 
-Với tenant-scoped search, một composite index có thể gồm các cột tenant, active và sort key, nhưng thứ tự index tốt nhất phụ thuộc selectivity, query predicates và database engine.
+For tenant-scoped search, a composite index might include tenant, active, and sort key columns, though optimal column order depends on selectivity, query predicates, and the database engine.
 
-Hãy dùng EXPLAIN hoặc EXPLAIN ANALYZE trên dataset representative để quan sát:
+Use `EXPLAIN` or `EXPLAIN ANALYZE` on a representative dataset to observe:
 
 - Rows scanned/returned.
-- Full scans và sorts.
+- Full scans and sorts.
 - Temporary tables/disk spills.
 - Index usage.
 - Lock waits.
 - Estimated versus actual rows.
 
-`LIMIT 50` và statement timeout là giới hạn bổ sung; chúng không thay việc thiết kế query/index tốt.
+`LIMIT 50` and statement timeouts are supplementary bounds; they do not replace good query/index design.
 
-## 48. Không cho client chọn fetch graph tùy ý
+## 48. Do Not Let Clients Choose Arbitrary Fetch Graphs
 
-Endpoint:
+An endpoint:
 
 ~~~text
 GET /orders?include=lines,customer,payments,events,logs
 ~~~
 
-có thể vô tình materialize một graph lớn, thậm chí lộ fields nhạy cảm.
+can unintentionally materialize a massive graph or even expose sensitive fields.
 
-Chỉ hỗ trợ những response shapes được review:
+Support only reviewed response shapes:
 
 ~~~text
 OrderListItem
@@ -1464,11 +1464,11 @@ OrderDetails
 OrderFinancialSummary (permission required)
 ~~~
 
-Mỗi shape có DTO, query/fetch plan, authorization và row/byte budgets riêng. Một API có dynamic include thì phải giới hạn association depth, collection fan-out và combinations.
+Each shape has its own DTO, query/fetch plan, authorization, and row/byte budgets. An API supporting dynamic includes must restrict association depth, collection fan-out, and combinations.
 
-## 49. GraphQL và query DSL cũng cần complexity budget
+## 49. GraphQL and Query DSLs Also Need a Complexity Budget
 
-Nếu ứng dụng cho một DSL/filter tree:
+If the application exposes a DSL/filter tree:
 
 ~~~text
 deep nesting
@@ -1478,7 +1478,7 @@ expensive aggregate/regex operators
 unbounded OR branches
 ~~~
 
-thì cần:
+then enforce:
 
 - Maximum query depth.
 - Maximum filter nodes.
@@ -1488,45 +1488,45 @@ thì cần:
 - Result size/deadline budgets.
 - Rate/concurrency limits.
 
-JPA Metamodel có thể giúp xác nhận field tồn tại, **không chứng minh field được phép public query**.
+The JPA Metamodel can confirm a field exists, **not prove that the field is allowed for public querying**.
 
-## 50. Row limit và response byte limit
+## 50. Row Limits and Response Byte Limits
 
-`setMaxResults(100)` vẫn có thể trả rất nhiều bytes nếu mỗi row chứa CLOB, large JSON, base64 hoặc nested collections.
+`setMaxResults(100)` can still return huge byte counts if each row contains a CLOB, large JSON, base64 data, or nested collections.
 
-Ngoài row maximum, cân nhắc:
+In addition to a row maximum, consider:
 
-- Projection chỉ những cột cần dùng.
-- Không include BLOB/CLOB ở list endpoints.
-- Max response bytes.
-- Tách file/media download endpoint với authorization.
-- Streaming với backpressure.
+- Projecting only needed columns.
+- Excluding BLOBs/CLOBs on list endpoints.
+- Maximum response bytes.
+- Separating file/media download endpoints with authorization.
+- Streaming with backpressure.
 
-**Số rows và số bytes là hai đơn vị chi phí khác nhau.**
+**Row count and byte count are two distinct cost units.**
 
-## 51. Pagination liên tiếp cũng có thể gây tải
+## 51. Continuous Pagination Can Still Cause Load
 
-Một bot có thể gọi page size 50 nhưng duyệt 100.000 pages liên tục. Giới hạn mỗi page vẫn không đủ.
+A bot can request page size 50 yet iterate through 100,000 pages continuously. Limiting each page is still insufficient.
 
-Có thể đặt:
+You can set:
 
 - Max cursor lifetime.
 - Per-user search request quota.
 - Per-tenant query budget.
-- Maximum accessible window cho synchronous API.
-- Export workflow riêng khi cần toàn bộ dataset.
+- Maximum accessible window for synchronous APIs.
+- Separate export workflows when the full dataset is needed.
 
-Cursor được ký hoặc mã hóa chỉ bảo vệ một phần integrity/confidentiality của cursor, không thay authorization, query complexity hoặc rate limiting.
+A signed or encrypted cursor only partially protects cursor integrity/confidentiality; it does not replace authorization, query complexity limits, or rate limiting.
 
-## 52. Xuất dữ liệu lớn nên có workflow riêng
+## 52. Large Data Exports Should Have a Dedicated Workflow
 
-Thay vì:
+Instead of:
 
 ~~~text
 GET /api/orders/export?all=true
 ~~~
 
-giữ một HTTP request và DB connection rất lâu, dùng:
+which holds an HTTP request and DB connection for a very long time, use:
 
 ~~~text
 POST /exports
@@ -1549,13 +1549,13 @@ GET /exports/{jobId}/download
   -> authorize again, limited retention
 ~~~
 
-### Background không đồng nghĩa không giới hạn
+### Background Does Not Mean Unbounded
 
-Job vẫn cần max rows, bytes, runtime, concurrent workers, queue length, cancellation và cleanup. Không biến synchronous DoS thành **unbounded job queue**.
+Jobs still need max rows, bytes, runtime, concurrent workers, queue length, cancellation, and cleanup. Do not turn a synchronous DoS into an **unbounded job queue**.
 
-## 53. Admission control theo user và tenant
+## 53. Admission Control per User and Tenant
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~text
 Regular search:
@@ -1571,15 +1571,15 @@ Export:
   max bytes: 500 MiB/job
 ~~~
 
-Các con số không phải tiêu chuẩn bắt buộc; cần đánh giá theo SLA/capacity và đối tượng người dùng. Dùng distributed quota storage/admission control khi ứng dụng chạy trên nhiều instances, không chỉ một in-memory HashMap trên từng node.
+These numbers are not mandatory standards; evaluate them based on SLA/capacity and user base. Use distributed quota storage/admission control when running across multiple instances rather than a per-node in-memory `HashMap`.
 
-### Đảm bảo công bằng
+### Ensuring Fairness
 
-Quota per-user giúp tránh một tài khoản lạm dụng; quota per-tenant giúp tránh một tổ chức tiêu thụ toàn bộ pool/database capacity của những tổ chức khác.
+Per-user quotas prevent a single account from abusing the system; per-tenant quotas prevent one organization from consuming the entire pool/database capacity of other organizations.
 
-## 54. Backpressure và bounded work queues
+## 54. Backpressure and Bounded Work Queues
 
-Queue không giới hạn không bảo vệ được hệ thống khi reports/exports đến quá nhanh.
+An unbounded queue fails to protect the system when reports/exports arrive too quickly.
 
 ~~~text
 Incoming requests
@@ -1600,35 +1600,35 @@ Limited workers
 Bounded queries
 ~~~
 
-Giới hạn:
+Bound:
 
-- Số jobs được đợi.
-- Số jobs chạy cùng lúc.
-- Thời gian tồn tại trong queue.
-- Thời gian runtime mỗi job.
-- Retries và idempotency.
-- Số rows/bytes được xuất.
+- Number of queued jobs.
+- Number of concurrently running jobs.
+- Time spent waiting in the queue.
+- Runtime per job.
+- Retries and idempotency.
+- Rows/bytes exported.
 
-Nếu worker bị hủy, phải release resource và không để DB statement/cursor tiếp tục chiếm capacity ngoài ý muốn.
+If a worker is canceled, release resources and avoid leaving DB statements/cursors consuming capacity unexpectedly.
 
-## 55. Connection pool là tài nguyên chung
+## 55. The Connection Pool Is a Shared Resource
 
-Một query nặng có thể chiếm JDBC connection. Nhiều queries chạy đồng thời sẽ làm requests khác phải chờ connection, thậm chí timeout ở pool.
+A heavy query can occupy a JDBC connection. Many concurrent queries will force other requests to wait for connections, or even time out at the pool.
 
-### Theo dõi
+### Monitor
 
-- Pool active, idle và pending acquisition.
+- Pool active, idle, and pending acquisition counts.
 - Connection acquisition latency.
 - DB query duration.
 - Transaction duration.
 - Lock waits, blocking sessions.
-- Canceled statements và session cleanup.
+- Canceled statements and session cleanup.
 
-Một HTTP timeout không có nghĩa database tự dừng query ngay lập tức. Cần liên kết cancellation semantics và pool/resource lifecycle với DB-specific safeguards.
+An HTTP timeout does not mean the database stops the query immediately. Tie cancellation semantics and pool/resource lifecycles to DB-specific safeguards.
 
-## 56. Không giữ transaction qua external call dài
+## 56. Do Not Hold a Transaction Across Long External Calls
 
-Ví dụ:
+Example:
 
 ~~~text
 BEGIN TRANSACTION
@@ -1638,11 +1638,11 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Transaction có thể giữ connection, locks hoặc snapshot resources quá lâu.
+The transaction may hold connections, locks, or snapshot resources for far too long.
 
-### Hướng tốt hơn
+### Better Approach
 
-Phân tách report state transitions:
+Separate report state transitions:
 
 ~~~text
 TX1: create ExportJob(PENDING), commit
@@ -1654,15 +1654,15 @@ Background worker:
 TX2: mark ExportJob(COMPLETE), commit
 ~~~
 
-Nếu nghiệp vụ cần snapshot nhất quán xuyên chunks, phải thiết kế isolation/cut-off/export snapshot strategy rõ ràng. Chia transaction cơ học mà không xét consistency là sai.
+If the business requires a consistent snapshot across chunks, design an explicit isolation/cut-off/export snapshot strategy. Mechanically splitting transactions without considering consistency is wrong.
 
-## 57. Xử lý QueryTimeoutException
+## 57. Handling QueryTimeoutException
 
-JPA có thể ném `QueryTimeoutException` khi query timeout theo semantics mà transaction không bị đánh dấu rollback toàn bộ, hoặc provider có thể bọc một lỗi khác.
+JPA may throw `QueryTimeoutException` on query timeout with semantics where the transaction is not marked globally for rollback, or the provider may wrap a different exception.
 
-### Đừng nhầm timeout với kết quả rỗng
+### Do Not Confuse Timeout with Empty Results
 
-Sai:
+Wrong:
 
 ~~~java
 try {
@@ -1672,19 +1672,19 @@ try {
 }
 ~~~
 
-Một query bị timeout **không có nghĩa database không chứa rows**. Trả empty list có thể làm client tưởng tìm kiếm thành công nhưng không có dữ liệu.
+A timed-out query **does not mean the database has no matching rows**. Returning an empty list can mislead the client into thinking the search succeeded with zero results.
 
-### Cách đúng
+### The Right Way
 
-- Phân loại exception và cause chain.
-- Để transaction owner rollback/cleanup theo trạng thái thật.
-- Trả lỗi tường minh và có kiểm soát.
-- Ghi timeout metric không lộ SQL/bind values nhạy cảm.
-- Retry chỉ khi transient và có budget.
+- Classify the exception and cause chain.
+- Let the transaction owner roll back/clean up according to actual state.
+- Return an explicit, controlled error.
+- Record timeout metrics without exposing sensitive SQL/bind values.
+- Retry only when transient and within budget.
 
-## 58. LockTimeoutException và PessimisticLockException
+## 58. LockTimeoutException and PessimisticLockException
 
-Nếu endpoint cố lấy pessimistic lock:
+If an endpoint attempts to acquire a pessimistic lock:
 
 ~~~java
 em.find(
@@ -1694,89 +1694,89 @@ em.find(
 );
 ~~~
 
-có thể gặp:
+you may encounter:
 
-| Exception | Hướng xử lý |
+| Exception | Handling Direction |
 | --- | --- |
-| `LockTimeoutException` | Lock wait timeout theo operation/DB semantics |
-| `PessimisticLockException` | Lock acquisition failed, transaction effects cần xét |
-| `TransactionRequiredException` | Operation yêu cầu transaction nhưng không có |
+| `LockTimeoutException` | Lock wait timeout per operation/DB semantics |
+| `PessimisticLockException` | Lock acquisition failed; transaction effects must be checked |
+| `TransactionRequiredException` | Operation requires a transaction, but none is active |
 
-Đừng gọi tất cả chúng là “query quá chậm”. Có transaction nhưng không lấy được lock là bài toán concurrency khác thiếu transaction hoặc full-table scan.
+Do not lump them all together as "query too slow". Having a transaction but failing to acquire a lock is a different concurrency problem from missing a transaction or doing a full-table scan.
 
-## 59. Timeout và trạng thái transaction
+## 59. Timeouts and Transaction State
 
-Sau cancellation:
+After cancellation:
 
-- Database có thể đã hủy statement.
-- Transaction có thể rollback-only hoặc cần rollback, tùy provider/DB.
-- Connection/session có thể cần cleanup.
-- Với một write request, trạng thái commit có thể không rõ khi mất kết nối.
+- The database may have canceled the statement.
+- The transaction may be rollback-only or require rollback, depending on provider/DB.
+- The connection/session may need cleanup.
+- For a write request, the commit outcome may be unknown if the connection drops.
 
-### Không tiếp tục trên transaction lỗi
+### Do Not Continue on a Failed Transaction
 
-Không bắt exception rồi chạy queries khác trên cùng persistence context/transaction nếu provider/database đã đánh dấu invalid/rollback-only.
+Do not catch an exception and run further queries on the same persistence context/transaction if the provider/database has marked it invalid/rollback-only.
 
-### Với write operation có retry
+### For Retried Write Operations
 
-Chỉ retry bằng **transaction mới** với idempotency key và kiểm tra outcome nếu commit state mơ hồ. Không tạo duplicate orders/payments chỉ vì client thấy timeout.
+Retry only in a **new transaction** using an idempotency key, and verify the outcome when commit state is ambiguous. Never create duplicate orders/payments just because the client saw a timeout.
 
-## 60. Mapping errors sang HTTP response
+## 60. Mapping Errors to HTTP Responses
 
-Một API có thể có chính sách:
+An API may adopt a policy such as:
 
-| Điều kiện | HTTP status thường phù hợp |
+| Condition | Typically Appropriate HTTP Status |
 | --- | --- |
-| Input sai, size quá lớn, filter không hỗ trợ | 400 |
-| Chưa xác thực | 401 |
-| Có xác thực nhưng không có quyền | 403 |
+| Invalid input, oversized request, unsupported filter | 400 |
+| Unauthenticated | 401 |
+| Authenticated but unauthorized | 403 |
 | Rate limit/tenant quota exceeded | 429 |
-| DB/dependency tạm thời không khả dụng | 503 |
+| DB/dependency temporarily unavailable | 503 |
 | Gateway timeout | 504 |
-| Lỗi server không dự kiến | 500 |
+| Unexpected server error | 500 |
 
-Đây là **gợi ý API design**, không phải mapping JPA exception → HTTP status bắt buộc. Lựa chọn thực tế tùy request pipeline và lỗi xảy ra ở tầng nào.
+These are **API design suggestions**, not mandatory JPA exception → HTTP status mappings. Actual choices depend on the request pipeline and which layer failed.
 
-### Error payload
+### Error Payload
 
-Nên có:
+Should contain:
 
 ~~~json
 {
   "code": "SEARCH_LIMIT_EXCEEDED",
-  "message": "Kích thước trang tối đa là 100.",
+  "message": "Maximum page size is 100.",
   "requestId": "trace-id"
 }
 ~~~
 
-Không trả raw SQL, stack trace, schema names, tenant IDs không thuộc quyền hoặc database connection details cho client.
+Never return raw SQL, stack traces, schema names, unauthorized tenant IDs, or database connection details to the client.
 
-## 61. Retry storm sau timeout
+## 61. Retry Storms After Timeouts
 
-Một chuỗi:
+A loop:
 
 ~~~text
 Query timeout
-  -> Client retry immediately
+  -> Client retries immediately
   -> Query timeout
-  -> Client retry immediately
+  -> Client retries immediately
   -> ...
 ~~~
 
-có thể khiến database càng quá tải.
+can overload the database even further.
 
-### Chính sách nên có
+### Recommended Policy
 
-- Không retry lỗi input không hợp lệ hoặc quota exceeded.
-- Retry có giới hạn cho transient failures.
-- Backoff và jitter.
-- Retry-After khi phù hợp.
-- Global retry budget.
-- Caching hoặc degradation strategies cho dữ liệu ít thay đổi.
+- Never retry invalid-input or quota-exceeded errors.
+- Limit retries to transient failures.
+- Use backoff and jitter.
+- Send `Retry-After` when appropriate.
+- Enforce a global retry budget.
+- Use caching or degradation strategies for infrequently changing data.
 
-Retries cũng tiêu thụ quota; không để nhiều clients nhân số truy vấn từ một endpoint bình thường thành hàng triệu statements.
+Retries also consume quota; do not let many clients multiply queries from a normal endpoint into millions of statements.
 
-## 62. Theo dõi query fingerprints thay vì dữ liệu nhạy cảm
+## 62. Track Query Fingerprints Instead of Sensitive Data
 
 Log:
 
@@ -1784,7 +1784,7 @@ Log:
 traceId
 operation=product.search
 queryTemplateId=product_search_v1
-tenantHash/tenantInternalId theo policy
+tenantHash/tenantInternalId per policy
 pageSize
 numberOfFilters
 rowsReturned
@@ -1793,65 +1793,65 @@ timeoutCategory
 status
 ~~~
 
-Không log toàn bộ search text, emails, personal identifiers, raw bind values hoặc SQL chứa secrets nếu không có quyền/chính sách bảo vệ tương ứng.
+Do not log full search text, emails, personal identifiers, raw bind values, or SQL containing secrets unless authorized with appropriate protections.
 
-### Tại sao dùng query fingerprints?
+### Why Use Query Fingerprints?
 
-Cho phép thống kê truy vấn dạng nào làm DB chậm mà không cần lưu toàn bộ input của người dùng.
+Allows tracking which query shapes slow down the DB without storing full user input.
 
-### Metrics riêng cho export
+### Dedicated Metrics for Exports
 
-Thêm jobs active/queued, rows written, bytes, retries, checkpoint age, cancellation count và maximum runtime.
+Add active/queued jobs, rows written, bytes, retries, checkpoint age, cancellation count, and maximum runtime.
 
-## 63. Chỉ số giám sát quan trọng
+## 63. Key Monitoring Metrics
 
-| Metric | Tín hiệu |
+| Metric | Signal |
 | --- | --- |
-| Search latency p95/p99 | Tail latency cao |
+| Search latency p95/p99 | High tail latency |
 | JDBC execution time | Database/query cost |
-| Timeouts per query template | Queries vượt budget |
-| Rows scanned/returned ratio | Filters/indexes không hiệu quả |
-| Response size bytes | Không chỉ đếm rows |
+| Timeouts per query template | Queries exceeding budget |
+| Rows scanned/returned ratio | Ineffective filters/indexes |
+| Response size bytes | Not just row counts |
 | Active DB connections | Pool saturation |
 | Connection acquire wait | Backpressure |
 | Lock waits | Transaction contention |
-| Requests rejected by policy | Client gửi quá hạn mức |
+| Requests rejected by policy | Clients exceeding limits |
 | Per-tenant queries/second | Fairness |
 | Export queued/running | Heavy workload |
 | DB CPU/temp IO | Sort/hash/aggregation cost |
 | JVM heap/GC | Entity/DTO materialization pressure |
 
-Nên phân loại theo endpoint và query template, không cần nhúng user input trực tiếp vào metric label có high cardinality.
+Group by endpoint and query template; avoid embedding user input directly into high-cardinality metric labels.
 
-## 64. Query plan regression khi đổi mapping hoặc index
+## 64. Query Plan Regression When Mappings or Indexes Change
 
-Một query từng nhanh có thể chậm sau:
+A query that used to be fast can slow down after:
 
-- Thêm JOIN FETCH/association vào mapping.
-- Tăng dữ liệu nhanh.
-- Thay index/schema.
-- Thay database statistics.
-- Thay predicate từ equality sang leading wildcard.
-- Bật dynamic sorting trên cột mới.
+- Adding `JOIN FETCH`/associations to a mapping.
+- Rapid data growth.
+- Index/schema changes.
+- Database statistics changes.
+- Changing predicates from equality to leading wildcards.
+- Enabling dynamic sorting on a new column.
 
-### Cách phòng ngừa
+### Prevention
 
-Giữ một bộ slow-query/query-plan benchmarks trong staging với data representative và workload distributions.
+Maintain a suite of slow-query/query-plan benchmarks in staging with representative data and workload distributions.
 
-Kết hợp:
+Combine:
 
-- EXPLAIN plans.
+- `EXPLAIN` plans.
 - Query latency budgets.
 - Connection/lock metrics.
-- Load tests dưới concurrency tương đương.
+- Load tests under equivalent concurrency.
 
-Timeout threshold chỉ cắt hậu quả; **tối ưu query plan** xử lý một phần nguyên nhân.
+Timeout thresholds only cut off symptoms; **query plan optimization** addresses part of the root cause.
 
-## 65. Phân biệt quyền list và quyền export
+## 65. Distinguish List Permissions from Export Permissions
 
-Một user được phép xem 30 Products mỗi page **không mặc nhiên có quyền tải toàn bộ catalog**.
+A user allowed to view 30 Products per page **does not implicitly have permission to download the entire catalog**.
 
-Policy có thể tách:
+Policies can separate:
 
 ~~~text
 product:read
@@ -1860,7 +1860,7 @@ product:export
 product:report:financial
 ~~~
 
-Mỗi operation có:
+Each operation has its own:
 
 - Authorized scope.
 - Allowed filters/sorts.
@@ -1868,23 +1868,23 @@ Mỗi operation có:
 - Audit policy.
 - Response field visibility.
 
-Không dựa trên việc client gửi `isAdmin=true` để bỏ page limit.
+Never bypass page limits just because a client sends `isAdmin=true`.
 
-## 66. Export phải kiểm tra quyền lại khi tải file
+## 66. Exports Must Re-Check Permissions at File Download
 
-Ngay cả khi tạo job đã authorize, khi download cần xác nhận:
+Even when job creation was authorized, at download time verify:
 
-- Người tải là job owner hoặc có permission tương đương.
-- Job thuộc tenant phù hợp.
-- File chưa hết hạn/đã bị thu hồi.
-- Link đã ký có TTL phù hợp nếu dùng pre-signed URL.
-- Data retention và audit rules.
+- The downloader is the job owner or holds equivalent permission.
+- The job belongs to the appropriate tenant.
+- The file has not expired/been revoked.
+- Signed links have an appropriate TTL if using pre-signed URLs.
+- Data retention and audit rules.
 
-Không đặt file với URL đoán được rồi cho tải không cần xác thực. Giới hạn truy vấn không chỉ kết thúc lúc query DB xong; **đầu ra dữ liệu** cũng cần bảo vệ.
+Do not place files at guessable URLs and allow unauthenticated downloads. Limiting queries does not end when the DB query finishes; **data output** must also be protected.
 
-## 67. RLS và pooled connections
+## 67. RLS and Pooled Connections
 
-Nếu dùng database row-level security (RLS) dựa trên session/transaction variables, phải đặt trusted tenant context đúng scope:
+If using database row-level security (RLS) based on session/transaction variables, set the trusted tenant context in the proper scope:
 
 ~~~text
 Acquire connection
@@ -1894,13 +1894,13 @@ Acquire connection
   -> return connection to pool
 ~~~
 
-Nếu quên reset session context, connection tái sử dụng có thể mang tenant setting cũ, gây lỗi confidentiality.
+If you forget to reset session context, reused connections can carry an old tenant setting, causing confidentiality failures.
 
-Đây là DB/provider-specific integration cần integration tests trên connection pool thật. Không assume JPA tenant predicate tự sửa một lỗi session RLS.
+This is a DB/provider-specific integration requiring integration tests on a real connection pool. Never assume a JPA tenant predicate automatically fixes an RLS session bug.
 
-## 68. Lỗi bảo mật khi ghép OR không đúng
+## 68. Security Bugs from Improper OR Grouping
 
-Giả sử intent:
+Suppose the intent is:
 
 ~~~text
 tenant_id = currentTenant
@@ -1910,7 +1910,7 @@ AND (
 )
 ~~~
 
-Một implementation sai:
+A buggy implementation:
 
 ~~~text
 tenant_id = currentTenant
@@ -1918,11 +1918,11 @@ AND sku LIKE 'BK%'
 OR category_id = 10
 ~~~
 
-có thể trả Product của tenant khác nếu điều kiện category đúng.
+can return another tenant's Product if the category condition matches.
 
-### Integration test bắt buộc
+### Mandatory Integration Test
 
-Tạo fixture:
+Create a fixture:
 
 ~~~text
 Tenant A:
@@ -1932,11 +1932,11 @@ Tenant B:
   Product B1 (category 10)
 ~~~
 
-Gọi search dưới danh tính Tenant A với cả hai filters/OR, khẳng định **không bao giờ thấy B1**.
+Invoke search as Tenant A with both filters/OR, asserting that **B1 is never returned**.
 
-Đây là ví dụ cho thấy authorization predicate phải được đặt **ngoài mọi user-controlled OR**.
+This demonstrates why authorization predicates must be placed **outside every user-controlled OR**.
 
-## 69. Integration test: page size không vượt max
+## 69. Integration Test: Page Size Must Not Exceed Max
 
 Test controller/service:
 
@@ -1953,11 +1953,11 @@ void pageSizeMustBeBounded() {
 }
 ~~~
 
-Một test HTTP nên kiểm tra response status/error code đúng policy, không chỉ Java exception.
+An HTTP test should verify the response status/error code per policy, not merely a Java exception.
 
-### Boundary values
+### Boundary Values
 
-Thử:
+Test:
 
 ~~~text
 size = -1
@@ -1968,9 +1968,9 @@ size = 101
 size = Integer.MAX_VALUE
 ~~~
 
-Không chỉ thử một giá trị bất thường.
+Do not test only one invalid value.
 
-## 70. Integration test: cross-tenant access
+## 70. Integration Test: Cross-Tenant Access
 
 Fixture:
 
@@ -1984,21 +1984,21 @@ Tenant B:
   Product B2
 ~~~
 
-Chạy search với principal Tenant A rồi kiểm tra mọi ProductRow thuộc A theo fixture expectations.
+Run search with Tenant A principal and verify all `ProductRow`s belong to A per fixture expectations.
 
-Các test bổ sung:
+Additional tests:
 
-- Client sửa cursor/afterId.
-- Client gửi field/tenant ID ngoài contract.
-- Client thay OR filters để cố bypass.
-- Pagination page 2 không lộ tenant B.
-- Export/job download cross tenant bị từ chối.
+- Client modifies cursor/`afterId`.
+- Client sends fields/tenant IDs outside the contract.
+- Client alters OR filters to attempt a bypass.
+- Pagination page 2 does not leak tenant B.
+- Cross-tenant export/job download is rejected.
 
-Không chỉ test `WHERE tenantId` ở một repository method; cần test toàn đường API, nhất là dynamic filters.
+Do not test `WHERE tenantId` only on a single repository method; test the full API path, especially dynamic filters.
 
-## 71. Integration test: LIKE escaping
+## 71. Integration Test: LIKE Escaping
 
-Tạo Products:
+Create Products:
 
 ~~~text
 SKU: BK-100
@@ -2006,9 +2006,9 @@ SKU: BK%REAL
 SKU: BK_REAL
 ~~~
 
-Nếu người dùng tìm literal prefix `BK%`, chỉ những SKU chứa ký tự percent đúng nghĩa mới match theo policy, không biến percent thành wildcard có thể match mọi BK prefix.
+If the user searches for literal prefix `BK%`, only SKUs containing a literal percent character should match per policy, without turning percent into a wildcard matching every `BK` prefix.
 
-Các case:
+Cases:
 
 - `%`.
 - `_`.
@@ -2017,49 +2017,49 @@ Các case:
 - Case-folding/collation.
 - Blank/too-long prefix.
 
-Kiểm thử trên DBMS thật vì SQL LIKE escaping/collation có khác biệt giữa dialects.
+Test on the real DBMS because SQL `LIKE` escaping/collation differs across dialects.
 
-## 72. Integration test: query timeout
+## 72. Integration Test: Query Timeout
 
-Một test database cô lập:
+In an isolated test database:
 
-1. Tạo/chọn slow query fixture có thời gian xử lý biết trước.
-2. Đặt `jakarta.persistence.query.timeout` ở mức thấp.
-3. Đo elapsed time thực.
-4. Ghi exception class/cause.
-5. Kiểm tra statement cancellation outcome.
-6. Xác nhận connection/transaction cleanup.
-7. Sau đó chạy query đơn giản để xác nhận pool/DB còn hoạt động.
+1. Create/pick a slow-query fixture with known processing duration.
+2. Set `jakarta.persistence.query.timeout` to a low value.
+3. Measure actual elapsed time.
+4. Record the exception class/cause.
+5. Check statement cancellation outcome.
+6. Verify connection/transaction cleanup.
+7. Afterward, run a simple query to confirm the pool/DB remains healthy.
 
-### Điều không nên làm
+### What Not to Do
 
-Không tự gửi expensive cross joins hoặc cố ý giữ locks trên production để test timeout.
+Do not send expensive cross joins or intentionally hold locks in production to test timeouts.
 
-**Provider support là điều phải đo**, không thể chỉ assert `getHints()` trả 2000.
+**Provider support must be measured**, not merely asserting `getHints()` returns 2000.
 
-## 73. Integration test: lock timeout khác statement timeout
+## 73. Integration Test: Lock Timeout Differs from Statement Timeout
 
-Dùng hai transactions thật:
+Use two real transactions:
 
 ~~~text
 TX1:
   lock Product #10
-  giữ lock một thời gian ngắn có kiểm soát
+  hold the lock briefly in a controlled manner
 
 TX2:
-  cố lock Product #10 với lock timeout
-  quan sát lỗi và thời gian chờ
+  attempt to lock Product #10 with lock timeout
+  observe exception and wait duration
 ~~~
 
-Kiểm tra loại exception/transaction effects theo provider/database. Không lẫn kết quả với statement execution timeout hoặc missing transaction.
+Verify exception type/transaction effects per provider/database. Do not confuse the outcome with statement execution timeout or a missing transaction.
 
 ### Cleanup
 
-Trong finally, rollback hoặc commit đúng owner; release connections, tránh để test gây lock hanging làm các tests sau fail.
+In `finally`, roll back or commit via the proper owner and release connections so a hanging lock does not break subsequent tests.
 
-## 74. Integration test: deep OFFSET và query plan
+## 74. Integration Test: Deep OFFSET and Query Plan
 
-Tạo dataset đủ lớn (trong test environment) và so sánh:
+Create a sufficiently large dataset (in a test environment) and compare:
 
 ~~~text
 OFFSET 0 + LIMIT 50
@@ -2067,18 +2067,18 @@ OFFSET 100000 + LIMIT 50
 KEYSET id > lastId + LIMIT 50
 ~~~
 
-Đo:
+Measure:
 
 - SQL elapsed time.
 - Rows scanned.
 - Sort work.
 - Index usage.
 
-Không suy keyset luôn nhanh hơn: nếu filters/sort/index không phù hợp, nó cũng có thể chậm. Query policy vẫn phải có timeouts và result bounds.
+Do not assume keyset is always faster: if filters/sorts/indexes do not match, it can still be slow. Query policies still require timeouts and result bounds.
 
-## 75. Integration test: nhiều concurrent expensive requests
+## 75. Integration Test: Multiple Concurrent Expensive Requests
 
-Giả lập nhiều users/tenants cùng gửi:
+Simulate multiple users/tenants simultaneously sending:
 
 ~~~text
 100 concurrent search requests
@@ -2086,41 +2086,41 @@ each pageSize <= 100
 some filters expensive
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Rate limit/admission control có hoạt động không.
-- Pool có giữ một phần capacity cho requests khác không.
-- p95 latency và timeout rate.
-- Không có unbounded queue.
-- Rejected requests trả 429/response phù hợp.
-- Không lộ dữ liệu giữa tenants.
+- Whether rate limiting/admission control triggers.
+- Whether the pool retains some capacity for other requests.
+- p95 latency and timeout rate.
+- No unbounded queues exist.
+- Rejected requests return 429/appropriate responses.
+- No data leaks across tenants.
 
-Đây là kiểm thử availability, bổ sung cho correctness tests.
+This is availability testing complementing correctness tests.
 
-## 76. Sơ đồ chẩn đoán truy vấn chậm
+## 76. Slow-Query Diagnostic Flowchart
 
 ~~~text
-Request search chậm
+Search request is slow
          |
          v
-Input có vượt contract?
+Does input violate contract?
     /           \
-  Có             Không
-  |                |
-  v                v
-Reject 400    Authorized scope đúng?
+  Yes            No
+   |              |
+   v              v
+Reject 400    Authorized scope correct?
                        |
                        v
-              Query shape/index tốt?
+              Good query shape/index?
                   /          \
-                Không        Có
+                 No          Yes
                  |            |
                  v            v
-              Optimize    DB locks/pool?
-              query plan   /        \
-                         Có          Không
-                         |             |
-                         v             v
+             Optimize     DB locks/pool?
+             query plan    /        \
+                         Yes         No
+                          |           |
+                          v           v
                      Fix locking  Measure DB/serialization
                                       |
                                       v
@@ -2128,119 +2128,119 @@ Reject 400    Authorized scope đúng?
                             row/byte limits/concurrency
 ~~~
 
-**Đừng chỉ tăng query timeout** khi database đang slow vì missing index hoặc query shape không phù hợp. Tăng timeout có thể khiến connections bị giữ lâu hơn và làm sự cố availability nghiêm trọng hơn.
+**Do not simply raise the query timeout** when the database is slow due to a missing index or poor query shape. Increasing the timeout can hold connections even longer and worsen availability incidents.
 
-## 77. Bảng đối chiếu các biện pháp
+## 77. Safeguard Comparison Matrix
 
-| Biện pháp | Ngăn vấn đề gì? | Không giải quyết |
+| Measure | What Does It Prevent? | What Does It Not Solve? |
 | --- | --- | --- |
-| Parameter binding | Injection qua values | Arbitrary query shape, large scan |
-| Field/operator allowlist | Unreviewed query expressions | Tenant leaks nếu WHERE thiếu |
-| Mandatory tenant predicate | Cross-tenant rows | Query quá chậm |
+| Parameter binding | Value-based injection | Arbitrary query shape, large scans |
+| Field/operator allowlist | Unreviewed query expressions | Tenant leaks if `WHERE` is missing |
+| Mandatory tenant predicate | Cross-tenant rows | Overly slow queries |
 | ACL/ownership checks | Record-level access | Request concurrency overload |
-| `setMaxResults()` | Số root results | Sort/scan cost, graph size |
-| Max offset | Deep OFFSET abuse | Expensive first page |
-| Keyset cursor | Deep paging efficiency khi index phù hợp | Authorization, snapshot |
+| `setMaxResults()` | Number of root results | Sort/scan cost, graph size |
+| Max offset | Deep `OFFSET` abuse | Expensive first page |
+| Keyset cursor | Deep paging efficiency with proper index | Authorization, snapshot consistency |
 | Filter length/complexity limits | Oversized filter trees | DB lock contention |
 | DTO projection | Materialization/serializer graph | SQL scan/aggregation cost |
-| Query timeout hint | Một lớp thời gian SQL | Hard deadline tuyệt đối |
-| DB statement timeout | Server-side statement runtime | Whole HTTP response bytes |
+| Query timeout hint | One SQL timing layer | Absolute hard deadline |
+| DB statement timeout | Server-side statement runtime | Total HTTP response bytes |
 | Lock timeout | Lock wait | Full query execution |
 | Transaction timeout | Transaction lifetime policy | Query shape authorization |
-| Rate/concurrency caps | Multi-request resource exhaustion | Individual slow query root cause |
-| Export job quota | Heavy workload scheduling | Data authorization nếu thiếu |
+| Rate/concurrency caps | Multi-request resource exhaustion | Root cause of an individual slow query |
+| Export job quota | Heavy workload scheduling | Data authorization if missing |
 | RLS | Defense-in-depth row filtering | Bad context setup/pool leaks |
-| Observability | Phát hiện bottlenecks | Tự sửa dữ liệu/query |
+| Observability | Bottleneck detection | Fixing data/queries automatically |
 
-## 78. Bài tập thực hành
+## 78. Practical Exercises
 
-### Bài 1 — Phạm vi và quyền
+### Exercise 1 — Scope and Authorization
 
-Một client gửi `tenantId=42` trên search endpoint. Có nên dùng giá trị này trực tiếp làm điều kiện xác lập quyền xem dữ liệu không?
+A client sends `tenantId=42` on a search endpoint. Should this value be used directly to establish data-viewing authorization?
 
-**Gợi ý:** Không. Tenant scope phải đến từ trusted identity hoặc authorization logic; một admin chọn tenant vẫn cần quyền được kiểm tra.
+**Hint:** No. Tenant scope must come from a trusted identity or authorization logic; even an admin choosing a tenant still requires a permission check.
 
-### Bài 2 — Query shape
+### Exercise 2 — Query Shape
 
-Vì sao không nên nhận một chuỗi JPQL tùy ý từ URL rồi gọi `em.createQuery(jpql)`?
+Why should you not accept an arbitrary JPQL string from a URL and call `em.createQuery(jpql)`?
 
-**Gợi ý:** Client điều khiển entity paths, joins, predicates và query complexity; nguy cơ injection, DoS và truy cập quá phạm vi.
+**Hint:** The client controls entity paths, joins, predicates, and query complexity; risks include injection, DoS, and out-of-scope access.
 
-### Bài 3 — Parameter binding
+### Exercise 3 — Parameter Binding
 
-`setParameter("sku", value)` giải quyết nhóm rủi ro gì, và không giải quyết nhóm gì?
+Which risk category does `setParameter("sku", value)` solve, and which does it not?
 
-**Gợi ý:** Bảo vệ giá trị và typing; không tự hạn chế row count, field selection, tenant authorization hoặc query cost.
+**Hint:** Protects values and typing; does not inherently limit row count, field selection, tenant authorization, or query cost.
 
-### Bài 4 — ORDER BY
+### Exercise 4 — ORDER BY
 
-User gửi `sort=secretSupplierContract`. Field này tồn tại trong entity nhưng không thuộc public API allowlist. Có nên chấp nhận?
+A user sends `sort=secretSupplierContract`. This field exists on the entity but is not in the public API allowlist. Should it be accepted?
 
-**Gợi ý:** Không. JPA-mapped attribute không đồng nghĩa client được quyền truy vấn nó.
+**Hint:** No. A JPA-mapped attribute does not mean the client is authorized to query it.
 
-### Bài 5 — Page size
+### Exercise 5 — Page Size
 
-Thiết kế kiểm tra cho `pageSize` chỉ trong khoảng 1..100. Kiểm tra các giá trị -1, 0, 1, 100 và 101.
+Design validation for `pageSize` strictly in the range `1..100`. Test the values -1, 0, 1, 100, and 101.
 
-**Gợi ý:** Reject hoặc clamp theo policy, nhưng tuyệt đối không thực hiện với size tùy ý vượt hard maximum.
+**Hint:** Reject or clamp according to policy, but never execute with an arbitrary size exceeding the hard maximum.
 
-### Bài 6 — LIMIT
+### Exercise 6 — LIMIT
 
-Tại sao `setMaxResults(50)` không bảo đảm database chỉ đọc 50 rows?
+Why does `setMaxResults(50)` not guarantee the database reads only 50 rows?
 
-**Gợi ý:** ORDER BY, WHERE, GROUP BY, JOIN và aggregations có thể cần xét tập lớn trước LIMIT.
+**Hint:** `ORDER BY`, `WHERE`, `GROUP BY`, `JOIN`, and aggregations may have to process a large set before `LIMIT`.
 
-### Bài 7 — OFFSET
+### Exercise 7 — OFFSET
 
-Vì sao `setFirstResult(page * size)` cần kiểm tra integer overflow?
+Why must `setFirstResult(page * size)` check for integer overflow?
 
-**Gợi ý:** Phép nhân int có thể overflow; hãy dùng long và max offset policy trước khi cast.
+**Hint:** `int` multiplication can overflow; use `long` and a max-offset policy before casting.
 
-### Bài 8 — Deep pagination
+### Exercise 8 — Deep Pagination
 
-Một client gửi page=500000 và size=50. Hãy nêu hai cách bảo vệ.
+A client sends `page=500000` and `size=50`. Name two ways to protect against this.
 
-**Gợi ý:** Max offset/page window, keyset pagination hoặc export workflow riêng.
+**Hint:** Max offset/page window, keyset pagination, or a dedicated export workflow.
 
-### Bài 9 — Cursor
+### Exercise 9 — Cursor
 
-Một cursor hợp lệ được ký bởi server có tự chứng minh user được phép truy cập Product nào cũng được không?
+Does a valid cursor signed by the server automatically prove the user is permitted to access any Product?
 
-**Gợi ý:** Không. Authorization/tenant predicates phải áp dụng lại cho mỗi page.
+**Hint:** No. Authorization/tenant predicates must be re-applied on every page.
 
-### Bài 10 — Stable ordering
+### Exercise 10 — Stable Ordering
 
-Nếu sort theo `createdAt` và nhiều rows có cùng timestamp, cursor cần thêm gì?
+If sorting by `createdAt` and many rows share the same timestamp, what must the cursor also include?
 
-**Gợi ý:** Unique tiebreaker như id và predicate lexicographic phù hợp.
+**Hint:** A unique tiebreaker such as `id` and a suitable lexicographic predicate.
 
-### Bài 11 — Cursor filter changes
+### Exercise 11 — Cursor Filter Changes
 
-User đổi filter giữa hai requests nhưng dùng lại cursor của truy vấn cũ. Nên xử lý gì?
+A user changes filters between two requests while reusing the cursor from the previous query. How should this be handled?
 
-**Gợi ý:** Bind cursor với filter hash/query version hoặc reject cursor không phù hợp.
+**Hint:** Bind the cursor to a filter hash/query version or reject mismatched cursors.
 
-### Bài 12 — LIKE wildcard
+### Exercise 12 — LIKE Wildcard
 
-Nếu user tìm literal `BK%`, có nên đưa thẳng vào LIKE prefix mà không escape không?
+If a user searches for the literal `BK%`, should it go directly into a `LIKE` prefix without escaping?
 
-**Gợi ý:** Không, nếu semantics là literal prefix; `%` là wildcard.
+**Hint:** No, if the semantics are a literal prefix; `%` is a wildcard.
 
-### Bài 13 — Leading wildcard
+### Exercise 13 — Leading Wildcard
 
-Tại sao mẫu `LIKE '%abc%'` thường có thể tốn hơn `LIKE 'abc%'`?
+Why can `LIKE '%abc%'` often be more expensive than `LIKE 'abc%'`?
 
-**Gợi ý:** Cách sử dụng B-tree indexes thông thường khác nhau; xác minh bằng EXPLAIN trên DBMS thật.
+**Hint:** Standard B-tree index usage differs; verify with `EXPLAIN` on the real DBMS.
 
-### Bài 14 — IN clause
+### Exercise 14 — IN Clause
 
-User gửi 200.000 IDs trong một request. Cần giới hạn gì?
+A user sends 200,000 IDs in one request. What limits are needed?
 
-**Gợi ý:** Max elements/bytes; cân nhắc batch endpoints và vẫn kiểm tra quyền trên từng ID.
+**Hint:** Max elements/bytes; consider batch endpoints and still check permissions on each ID.
 
-### Bài 15 — AND/OR
+### Exercise 15 — AND/OR
 
-So sánh hai điều kiện:
+Compare the two conditions:
 
 ~~~text
 tenant = A AND name = X OR category = Y
@@ -2248,232 +2248,229 @@ tenant = A AND name = X OR category = Y
 tenant = A AND (name = X OR category = Y)
 ~~~
 
-Vì sao điều kiện đầu có thể leak dữ liệu?
+Why can the first condition leak data?
 
-**Gợi ý:** Precedence khiến nhánh OR không còn bị giới hạn bởi tenant.
+**Hint:** Precedence leaves the `OR` branch no longer constrained by the tenant.
 
-### Bài 16 — Time window
+### Exercise 16 — Time Window
 
-Endpoint chỉ cho phép dữ liệu 31 ngày gần nhất, nhưng client yêu cầu 6 năm. Nên làm gì?
+An endpoint only allows the last 31 days of data, yet the client requests 6 years. What should happen?
 
-**Gợi ý:** Trả validation error hoặc chuyển sang báo cáo/export được cấp quyền và quota riêng.
+**Hint:** Return a validation error or route to a separately authorized and quota-controlled report/export.
 
-### Bài 17 — GROUP BY
+### Exercise 17 — GROUP BY
 
-Tại sao result chỉ có 10 groups vẫn có thể là query rất đắt?
+Why can a result with only 10 groups still be a very expensive query?
 
-**Gợi ý:** DB có thể phải scan/aggregate rất nhiều rows trước khi trả groups.
+**Hint:** The DB may have to scan/aggregate huge numbers of rows before returning those groups.
 
-### Bài 18 — COUNT
+### Exercise 18 — COUNT
 
-UI chỉ cần nút Next. Có nhất thiết phải chạy exact COUNT trên mọi search không?
+A UI only needs a Next button. Must every search run an exact `COUNT`?
 
-**Gợi ý:** Không; có thể dùng size+1/Slice/hasNext nếu API contract cho phép.
+**Hint:** No; `size+1`/`Slice`/`hasNext` can be used if the API contract allows it.
 
-### Bài 19 — Fetch graph
+### Exercise 19 — Fetch Graph
 
-Vì sao `setMaxResults(50)` trên query JOIN FETCH Order.lines không bảo đảm chỉ 50 managed Java objects?
+Why does `setMaxResults(50)` on a `JOIN FETCH Order.lines` query not guarantee only 50 managed Java objects?
 
-**Gợi ý:** Mỗi Order có thể có rất nhiều OrderLines; provider có thể còn có pagination caveats.
+**Hint:** Each Order can have many OrderLines; providers may also have pagination caveats.
 
-### Bài 20 — DTO projection
+### Exercise 20 — DTO Projection
 
-Vì sao trả DTO có thể giảm áp lực L1 và serialization khi chỉ cần id, sku, price?
+Why can returning DTOs reduce L1 cache and serialization pressure when only `id`, `sku`, and `price` are needed?
 
-**Gợi ý:** Tránh tạo/traverse graph managed entity không cần thiết.
+**Hint:** Avoids creating/traversing unnecessary managed entity graphs.
 
-### Bài 21 — Query timeout
+### Exercise 21 — Query Timeout
 
-Standard JPA hint nào đặt query execution timeout, đơn vị thường là gì?
+Which standard JPA hint sets the query execution timeout, and what is its typical unit?
 
-**Gợi ý:** `jakarta.persistence.query.timeout`, milliseconds.
+**Hint:** `jakarta.persistence.query.timeout`, milliseconds.
 
-### Bài 22 — JDBC timeout
+### Exercise 22 — JDBC Timeout
 
-`Statement.setQueryTimeout(2)` và JPA query timeout 2000 mang đơn vị giống nhau không?
+Do `Statement.setQueryTimeout(2)` and JPA query timeout `2000` use the same unit?
 
-**Gợi ý:** Không; JDBC dùng seconds, JPA hint dùng milliseconds.
+**Hint:** No; JDBC uses seconds, while the JPA hint uses milliseconds.
 
-### Bài 23 — Provider support
+### Exercise 23 — Provider Support
 
-`query.getHints()` trả lại timeout 2000. Có chứng minh DB đã hủy mọi query đúng 2 giây không?
+`query.getHints()` returns timeout `2000`. Does that prove the DB cancels every query at exactly 2 seconds?
 
-**Gợi ý:** Chưa; cần integration test với provider/driver/DBMS thực.
+**Hint:** Not yet; integration testing with the actual provider/driver/DBMS is required.
 
-### Bài 24 — Lock timeout
+### Exercise 24 — Lock Timeout
 
-`jakarta.persistence.lock.timeout` và `jakarta.persistence.query.timeout` có cùng mục đích không?
+Do `jakarta.persistence.lock.timeout` and `jakarta.persistence.query.timeout` serve the same purpose?
 
-**Gợi ý:** Không; lock acquisition vs query execution.
+**Hint:** No; lock acquisition vs. query execution.
 
-### Bài 25 — Spring transaction
+### Exercise 25 — Spring Transaction
 
-`@Transactional(timeout=5)` có nhất thiết đặt lại deadline của outer transaction khi method tham gia existing transaction không?
+Does `@Transactional(timeout=5)` necessarily reset the outer transaction's deadline when a method joins an existing transaction?
 
-**Gợi ý:** Không; transaction owner/propagation/manager quyết định.
+**Hint:** No; the transaction owner/propagation/manager governs that.
 
-### Bài 26 — HTTP timeout
+### Exercise 26 — HTTP Timeout
 
-Gateway trả 504 có chứng minh database statement tự dừng ngay không?
+Does a gateway returning 504 prove the database statement stopped immediately?
 
-**Gợi ý:** Không; cancellation và SQL timeout cần integration riêng.
+**Hint:** No; cancellation and SQL timeouts require separate integration.
 
-### Bài 27 — Transaction after timeout
+### Exercise 27 — Transaction After Timeout
 
-Provider báo timeout trong một transaction ghi. Có nên tiếp tục flush và commit bất chấp không?
+The provider reports a timeout during a write transaction. Should you proceed to flush and commit anyway?
 
-**Gợi ý:** Không; kiểm tra rollback/transaction state, cleanup và outcome.
+**Hint:** No; inspect rollback/transaction state, clean up, and check outcome.
 
-### Bài 28 — Rate limit
+### Exercise 28 — Rate Limit
 
-Một query giới hạn 2 giây nhưng 1000 users gửi cùng lúc. Tại sao vẫn có DoS?
+A query is capped at 2 seconds, yet 1,000 users send requests simultaneously. Why can DoS still occur?
 
-**Gợi ý:** CPU, connection pool và concurrency budget có giới hạn.
+**Hint:** CPU, connection pool, and concurrency budgets are finite.
 
-### Bài 29 — Per-tenant quota
+### Exercise 29 — Per-Tenant Quota
 
-Vì sao rate limit per-user chưa đủ trong multi-tenant SaaS?
+Why is a per-user rate limit insufficient in multi-tenant SaaS?
 
-**Gợi ý:** Một tenant có thể có hàng trăm users, cùng tiêu tốn tài nguyên của tenants khác.
+**Hint:** A single tenant can have hundreds of users collectively exhausting resources needed by other tenants.
 
-### Bài 30 — Export
+### Exercise 30 — Export
 
-Vì sao export hàng triệu rows không nên luôn chạy trên HTTP GET đồng bộ?
+Why should exporting millions of rows not always run on a synchronous HTTP `GET`?
 
-**Gợi ý:** Connection/HTTP deadline, heap và cancellation; background job có quota/checkpoint/cleanup sẽ phù hợp hơn trong nhiều workload.
+**Hint:** Connection/HTTP deadlines, heap, and cancellation; background jobs with quotas/checkpoints/cleanup fit better for many workloads.
 
-### Bài 31 — Download permission
+### Exercise 31 — Download Permission
 
-Tạo export job đã authorize rồi thì download link có cần kiểm tra quyền nữa không?
+If creating an export job was already authorized, must the download link still check permissions?
 
-**Gợi ý:** Cần owner/tenant permission, TTL, retention và audit phù hợp.
+**Hint:** Yes, it needs owner/tenant permission, TTL, retention, and appropriate auditing.
 
-### Bài 32 — Retrying
+### Exercise 32 — Retrying
 
-Một search timeout liên tục do missing index. Client retry ngay 10 lần có giải quyết được không?
+A search repeatedly times out due to a missing index. Will immediately retrying 10 times from the client solve it?
 
-**Gợi ý:** Không; nguy cơ retry storm, cần query/index fix hoặc admission control.
+**Hint:** No; risk of a retry storm—fix the query/index or apply admission control.
 
-### Bài 33 — RLS
+### Exercise 33 — RLS
 
-Một pooled DB connection mang tenant session variable từ request cũ. Rủi ro gì?
+A pooled DB connection retains a tenant session variable from an older request. What is the risk?
 
-**Gợi ý:** Truy cập nhầm tenant; phải quản lý/reset context đúng scope.
+**Hint:** Accessing the wrong tenant; session context must be managed/reset in the proper scope.
 
-### Bài 34 — Query monitoring
+### Exercise 34 — Query Monitoring
 
-Kể ít nhất sáu metrics để phát hiện search bị lạm dụng.
+Name at least six metrics for detecting search abuse.
 
-**Gợi ý:** p99 latency, timeouts, rows scanned/returned, bytes, active connections, pool wait, per-tenant QPS, export queue.
+**Hint:** p99 latency, timeouts, rows scanned/returned, bytes, active connections, pool wait, per-tenant QPS, export queue.
 
-### Bài 35 — Query plan
+### Exercise 35 — Query Plan
 
-Khi một search dù LIMIT 50 vẫn chạy 12 giây, nên kiểm tra gì trước khi chỉ tăng timeout?
+When a search takes 12 seconds despite `LIMIT 50`, what should you check before simply raising the timeout?
 
-**Gợi ý:** EXPLAIN, index/selectivity, sort, JOIN, count query, lock waits, database load.
+**Hint:** `EXPLAIN`, index/selectivity, sorts, JOINs, count queries, lock waits, and database load.
 
-### Bài 36 — Complexity
+### Exercise 36 — Complexity
 
-Một internal query builder cho phép 1000 OR nodes và nested associations vô hạn. Hãy đề xuất hard limits.
+An internal query builder allows 1,000 `OR` nodes and infinite nested associations. Propose hard limits.
 
-**Gợi ý:** Max nodes, depth, joins, IN elements, execution deadline, result rows và concurrency.
+**Hint:** Max nodes, depth, joins, `IN` elements, execution deadline, result rows, and concurrency.
 
-### Bài 37 — Error handling
+### Exercise 37 — Error Handling
 
-Vì sao không nên catch mọi `PersistenceException` và trả danh sách rỗng?
+Why should you not catch every `PersistenceException` and return an empty list?
 
-**Gợi ý:** Timeout, DB failure hoặc permission error không tương đương không tìm thấy kết quả.
+**Hint:** Timeouts, DB failures, or permission errors do not mean zero matching results.
 
-### Bài 38 — Security test
+### Exercise 38 — Security Test
 
-Tạo fixture của hai tenants để kiểm tra một OR condition không làm bỏ tenant filter.
+Design a two-tenant fixture to test that an `OR` condition does not bypass the tenant filter.
 
-**Gợi ý:** Tenant B có Product match nhánh OR thứ hai; search dưới Tenant A không được trả Product ấy.
+**Hint:** Tenant B has a Product matching the second `OR` branch; searching as Tenant A must never return that Product.
 
-### Bài 39 — Performance test
+### Exercise 39 — Performance Test
 
-Thử OFFSET sâu và keyset cùng dataset/index, những metrics nào giúp so sánh?
+Compare deep `OFFSET` and keyset on the same dataset/index; which metrics help evaluate them?
 
-**Gợi ý:** Rows scanned, query latency, sorts, EXPLAIN plan, memory, timeout rate.
+**Hint:** Rows scanned, query latency, sorts, `EXPLAIN` plan, memory, and timeout rate.
 
-### Bài 40 — Thiết kế tổng hợp
+### Exercise 40 — Comprehensive Design
 
-Thiết kế một API tìm kiếm Orders cho nhiều tenants với filters theo date/status/customer, tối đa 100 rows/page, export một năm dữ liệu cho admin và deadline 3 giây. Mô tả input policy, authorization, pagination, timeout layers, quotas, audit, integration tests và cleanup.
+Design a multi-tenant Orders search API with date/status/customer filters, max 100 rows/page, one-year data export for admins, and a 3-second deadline. Describe input policy, authorization, pagination, timeout layers, quotas, auditing, integration tests, and cleanup.
 
-**Gợi ý:** Trusted tenant/ACL, allowlisted filters/sorts, half-open time window, indexed keyset, DTO/Slice, JPA/DB guardrails, export queue và per-tenant quota.
+**Hint:** Trusted tenant/ACL, allowlisted filters/sorts, half-open time window, indexed keyset, DTO/Slice, JPA/DB guardrails, export queue, and per-tenant quotas.
 
-## 79. Checklist áp dụng cho một endpoint mới
+## 79. Checklist for a New Endpoint
 
-Trước khi đưa một search endpoint ra production, trả lời:
+Before shipping a search endpoint to production, answer:
 
-- Người gọi được xác thực và có action permission nào?
-- Tenant/owner/ACL scope có được **server bắt buộc áp dụng** ở mọi query path không?
-- Query field/operator/sort allowlist đã được review chưa?
-- Input size, IN length, OR nesting, JOIN depth và time window có giới hạn không?
-- Page size, max offset hoặc cursor contract có hard bound không?
-- Ordering có unique tiebreaker không?
-- Có dữ liệu nhạy cảm/large fields bị vô tình fetch/serialize không?
-- DTO projection có thể dùng thay managed entity không?
-- Có count/aggregation query ẩn làm chi phí tăng không?
-- Database có index/plan phù hợp query shape cho phép không?
-- Query timeout, lock timeout và transaction timeout khác nhau có được cấu hình/thử nghiệm không?
-- DB statement timeout có hoạt động với provider/driver hiện tại không?
-- Rate/concurrency limits và bounded queue đã có chưa?
-- Background export có quotas, ownership và lifecycle/cancellation không?
-- Timeout/error có được báo chính xác mà không lộ SQL/secrets không?
-- Có metrics và integration/load tests cho worst-case query không?
+- How is the caller authenticated, and which action permission do they hold?
+- Is tenant/owner/ACL scope **server-enforced** across every query path?
+- Have query field/operator/sort allowlists been reviewed?
+- Are input size, `IN` length, `OR` nesting, `JOIN` depth, and time windows bounded?
+- Do page size, max offset, or cursor contracts have hard bounds?
+- Does ordering include a unique tiebreaker?
+- Could sensitive or large fields be unintentionally fetched/serialized?
+- Can DTO projections be used instead of managed entities?
+- Are hidden count/aggregation queries inflating cost?
+- Does the database have indexes/plans matching the allowed query shapes?
+- Are query timeout, lock timeout, and transaction timeout separately configured/tested?
+- Does DB statement timeout actually work with the current provider/driver?
+- Are rate/concurrency limits and bounded queues in place?
+- Do background exports have quotas, ownership checks, and lifecycle/cancellation handling?
+- Are timeouts/errors reported accurately without leaking SQL/secrets?
+- Are metrics and worst-case query integration/load tests present?
 
-Checklist này phục vụ **thiết kế endpoint**; không thay việc đánh giá định kỳ theo dữ liệu, hành vi người dùng và môi trường triển khai thực tế.
+This checklist supports **endpoint design**; it does not replace periodic evaluation against actual data, user behavior, and deployment environments.
 
-## 80. Bảng ghi nhớ nhanh
+## 80. Quick Reference Table
 
-| Chủ đề | Nguyên tắc |
+| Topic | Principle |
 | --- | --- |
-| Người dùng chọn filter | Chỉ những fields/operators cho phép |
-| User-provided SQL/JPQL | Không thực thi tùy ý |
-| Parameter binding | Bảo vệ values, không thay query budget |
-| Tenant scope | Lấy từ trusted identity |
-| ACL/owner scope | Bắt buộc trong query theo quyền |
-| AND/OR | Server predicate phải bao phủ mọi nhánh |
-| Page size | Hard maximum tại server |
-| `setMaxResults()` | Giới hạn results, không giới hạn scan/sort |
-| OFFSET sâu | Max offset hoặc keyset |
-| Keyset | Cần stable sort, unique tiebreaker |
-| Cursor | Có thể ký/expire; không thay authorization |
-| LIKE | Parameter binding không escape wildcard literal |
+| User-selected filters | Only allowlisted fields/operators |
+| User-provided SQL/JPQL | Never execute arbitrarily |
+| Parameter binding | Protects values; does not replace query budgets |
+| Tenant scope | Derived from trusted identity |
+| ACL/owner scope | Enforced in queries per permission |
+| AND/OR | Server predicate must wrap every branch |
+| Page size | Hard maximum on the server |
+| `setMaxResults()` | Bounds returned results, not scan/sort work |
+| Deep `OFFSET` | Max offset or keyset |
+| Keyset | Requires stable sort and unique tiebreaker |
+| Cursor | Can be signed/expired; never replaces authorization |
+| LIKE | Parameter binding does not escape literal wildcards |
 | IN | Max elements/parameters |
 | JOIN/OR depth | Bounded query shape |
 | Date range | Max window, half-open bounds |
-| GROUP BY/COUNT | Có thể scan nhiều rows trước LIMIT |
-| Entity graph | Có thể tải thêm rất nhiều associations |
-| DTO projection | Tránh managed graph không cần thiết |
+| GROUP BY/COUNT | Can scan many rows before `LIMIT` |
+| Entity graph | Can load many extra associations |
+| DTO projection | Avoids unnecessary managed graphs |
 | Query timeout hint | `jakarta.persistence.query.timeout`, milliseconds |
 | Lock timeout hint | `jakarta.persistence.lock.timeout`, milliseconds |
 | JDBC Statement timeout | `setQueryTimeout(seconds)` |
 | Transaction timeout | Transaction-level deadline/policy |
-| HTTP timeout | Không tự cancel database SQL |
-| Provider timeout support | Phải xác minh thực tế |
-| DB statement timeout | Một lớp bảo vệ bổ sung |
-| Cancellation | Có thể best-effort, cần cleanup |
-| Timeout exception | Không có nghĩa result rỗng |
-| Rate limit | Ngăn lạm dụng nhiều requests |
-| Concurrency cap | Bảo vệ pool/DB capacity |
-| Heavy export | Job có quota/checkpoint/cancel |
-| RLS | Defense-in-depth, đúng session context |
-| Audit | Ghi operation metrics, không lộ secrets |
-| Retry | Chỉ transient failures, có budget |
-| Query plan | EXPLAIN trên data representative |
-| Business goal | Authorized, bounded và available |
+| HTTP timeout | Does not automatically cancel database SQL |
+| Provider timeout support | Must be verified in practice |
+| DB statement timeout | Additional layer of protection |
+| Cancellation | May be best-effort; requires cleanup |
+| Timeout exception | Does not mean an empty result |
+| Rate limit | Prevents multi-request abuse |
+| Concurrency cap | Protects pool/DB capacity |
+| Heavy export | Job with quota/checkpoint/cancel |
+| RLS | Defense-in-depth with proper session context |
+| Audit | Log operation metrics; never leak secrets |
+| Retry | Only transient failures, with a budget |
+| Query plan | `EXPLAIN` on representative data |
+| Business goal | Authorized, bounded, and available |
 
-## Kết luận
+## Conclusion
 
-**Giới hạn thời gian và phạm vi truy vấn do người dùng điều khiển là bài toán kết hợp bảo mật, thiết kế API và quản trị tài nguyên database.** Một endpoint an toàn không thực thi JPQL/SQL tùy ý từ client, không lấy tenant/ACL scope từ các tham số chưa xác thực, và không để người dùng chọn không giới hạn fields, joins, operators, sorting, page size hoặc thời gian dữ liệu.
+**Limiting the execution time and scope of user-controlled queries combines security, API design, and database resource governance.** A safe endpoint never executes arbitrary JPQL/SQL from the client, never takes tenant/ACL scope from unverified parameters, and never allows users unbounded choices of fields, joins, operators, sorting, page sizes, or data time ranges.
 
-Trong JPA, `setMaxResults()`, Criteria API, parameter binding, DTO projection và `jakarta.persistence.query.timeout` là những công cụ hữu ích, nhưng **mỗi công cụ giải quyết một phần khác nhau**. `setMaxResults(50)` không bảo đảm database chỉ xử lý 50 rows; Criteria API không tự kiểm tra authorization; parameter binding không giới hạn query cost; query timeout hint không phải hard deadline tuyệt đối hoặc biện pháp chống DoS duy nhất. Lock timeout, transaction timeout, DB statement timeout và HTTP deadline có phạm vi riêng và cần được thiết kế nhất quán.
+In JPA, `setMaxResults()`, the Criteria API, parameter binding, DTO projections, and `jakarta.persistence.query.timeout` are useful tools, yet **each solves a different piece**. `setMaxResults(50)` does not guarantee the database processes only 50 rows; the Criteria API does not check authorization by itself; parameter binding does not bound query cost; and a query timeout hint is neither an absolute hard deadline nor the sole DoS defense. Lock timeouts, transaction timeouts, DB statement timeouts, and HTTP deadlines each have distinct scopes and must be designed cohesively.
 
-Đối với dữ liệu lớn, nên ưu tiên **pagination theo khóa ổn định, DTO projection và truy vấn có index**, giới hạn filter complexity và giữ các báo cáo nặng trong một export job có quota, checkpoint, cancellation và audit. Quotas theo user/tenant và connection-pool admission controls bảo vệ tính sẵn sàng khi nhiều người truy vấn đồng thời. Mọi trang kết quả và file export phải tái áp quyền truy cập đúng cách, kể cả khi cursor đã được ký.
+For large datasets, prefer **stable keyset pagination, DTO projections, and indexed queries**, cap filter complexity, and isolate heavy reports inside export jobs equipped with quotas, checkpoints, cancellation, and auditing. Per-user/tenant quotas and connection-pool admission controls protect availability under concurrent querying. Every result page and exported file must properly re-apply access permissions, even when cursors are signed.
 
-Phương pháp triển khai bền vững là **quy định một query policy rõ ràng tại server, bắt buộc authorization trước và trong query, áp row/time/concurrency budgets ở nhiều tầng, đo bằng query plans và production-like tests, rồi xử lý timeout/cleanup không gây sai dữ liệu**. Một truy vấn tốt không chỉ trả kết quả đúng, mà còn **chỉ trả những dữ liệu được phép, trong phạm vi chi phí mà hệ thống có thể chịu đựng một cách công bằng**.
-
-
-
+A sustainable implementation approach is to **define a clear server-side query policy, enforce authorization before and inside every query, apply row/time/concurrency budgets across layers, verify with query plans and production-like tests, and handle timeouts/cleanup without corrupting data**. A good query not only returns the right results, but also **returns only authorized data within a cost the system can sustain fairly**.

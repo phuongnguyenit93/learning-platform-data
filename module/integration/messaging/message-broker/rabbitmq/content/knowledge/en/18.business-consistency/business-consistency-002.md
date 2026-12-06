@@ -1,21 +1,21 @@
-# Chọn khóa chống trùng từ `messageId` hoặc định danh nghiệp vụ
+# Choosing a Deduplication Key from `messageId` or Business Identifiers
 
-RabbitMQ có thể **giao lại** một message khi consumer chết trước khi ACK, khi connection mất hoặc khi ứng dụng publish lại vì không nhận được publisher confirm đúng hạn. Vì thế, ngay cả một hệ thống dùng durable queue, publisher confirms, manual consumer acknowledgements và quorum queue vẫn cần chuẩn bị cho **duplicate delivery** và đôi khi **duplicate publish**. Nếu consumer tạo hóa đơn, ghi nhận thanh toán, trừ tồn kho hoặc gửi thông báo mỗi lần nhận message, một nghiệp vụ có thể bị thực hiện nhiều lần.
+RabbitMQ can **redeliver** a message when a consumer crashes before ACKing, when a connection drops, or when an application republishes because it did not receive a publisher confirm in time. Therefore, even a system using durable queues, publisher confirms, manual consumer acknowledgements, and quorum queues must prepare for **duplicate deliveries** and sometimes **duplicate publishes**. If a consumer creates an invoice, records a payment, deducts inventory, or sends a notification every time it receives a message, a single business operation may be executed multiple times.
 
-Cơ chế chống trùng (deduplication) và xử lý lặp an toàn (idempotent processing) thường bắt đầu bằng câu hỏi: **“Đâu là định danh thể hiện cùng một công việc cần được thực hiện đúng một lần về mặt nghiệp vụ?”** Có hai ứng viên quen thuộc:
+Deduplication and idempotent processing usually begin with the question: **"Which identifier represents the same unit of work that must be executed exactly once from a business standpoint?"** There are two familiar candidates:
 
-- **`messageId`**: thuộc tính `BasicProperties.messageId` của AMQP 0-9-1 do **publisher cung cấp**, có thể ổn định giữa các lần phát lại *nếu publisher chủ động giữ nguyên*.
-- **Định danh nghiệp vụ**: `eventId`, `commandId`, `paymentRequestId`, `orderId + operation`, `invoiceId`, hoặc một **idempotency key được cấp khi yêu cầu được tiếp nhận**.
+- **`messageId`**: the AMQP 0-9-1 `BasicProperties.messageId` property **supplied by the publisher**, which can remain stable across replays *if the publisher actively preserves it*.
+- **Business identifier**: `eventId`, `commandId`, `paymentRequestId`, `orderId + operation`, `invoiceId`, or an **idempotency key issued when the request was accepted**.
 
-Hai khóa này có thể trùng giá trị nhưng **không mặc nhiên có cùng ngữ nghĩa**. Chọn sai có thể khiến consumer **xử lý trùng side effect** hoặc ngược lại **bỏ qua một nghiệp vụ hợp lệ** vì tưởng nó là duplicate.
+These two keys may share the same value, yet they **do not inherently share the same semantics**. Choosing the wrong one can cause the consumer to **apply duplicate side effects** or conversely **skip a legitimate business operation** by mistaking it for a duplicate.
 
-Bài thuộc chương **Nhất quán nghiệp vụ** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, tập trung phát triển ứng dụng RabbitMQ qua exchange, queue, binding, routing và Java/Spring AMQP; đặt việc chọn khóa trong mối liên hệ với publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải và vận hành cụm.
+This article belongs to the **Business Consistency** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, focusing on building RabbitMQ applications via exchanges, queues, bindings, routing, and Java/Spring AMQP; framing key selection in relation to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, and cluster operations.
 
-> **Thông điệp cốt lõi:** `messageId` chỉ hữu ích khi **publisher kiểm soát và duy trì nó ổn định**. Định danh nghiệp vụ chỉ hữu ích khi **thực sự biểu diễn một thao tác duy nhất**, không đơn giản là ID của đối tượng. Để đúng đắn dưới đồng thời và crash, cần **khóa duy nhất có scope rõ ràng + ràng buộc bền vững/transaction + chính sách ACK và side effect**; kiểm tra một tập ID trong RAM không đủ.
+> **Core takeaway:** `messageId` is only useful when **the publisher controls and keeps it stable**. A business identifier is only useful when it **truly represents a single unique operation**, not merely an entity ID. To be correct under concurrency and crashes, you need **a clearly scoped unique key + durable constraints/transactions + ACK and side-effect policies**; checking an in-memory ID set is not enough.
 
-## 1. “Nhận đúng một lần” không phải lời hứa của RabbitMQ
+## 1. "Delivered Exactly Once" Is Not a RabbitMQ Guarantee
 
-Một ví dụ với hai delivery của cùng event:
+An example with two deliveries of the same event:
 
 ```mermaid
 sequenceDiagram
@@ -28,43 +28,43 @@ sequenceDiagram
     MQ-->>P: publisher confirm ACK
     MQ-->>A: basic.deliver m-42 (tag=21)
     A->>DB: COMMIT invoice=INV-42
-    Note over A,MQ: A chết trước consumer ACK
+    Note over A,MQ: A crashes before consumer ACK
     MQ-->>B: Redelivery m-42 (tag=8)
-    B->>DB: Dedup / kiểm invoice operation
-    DB-->>B: Đã xử lý, không tạo thêm
+    B->>DB: Dedup / check invoice operation
+    DB-->>B: Already processed, do not create another
     B->>MQ: basic.ack(tag=8)
 ```
 
-Trong ví dụ, broker làm đúng: khi A chưa ACK mà connection mất, message có thể được giao lại. B không thể suy từ delivery tag để biết tác vụ đã hoàn thành: **delivery tag chỉ có ý nghĩa trên consuming channel tương ứng**; `21` trên channel A và `8` trên channel B không phải ID nghiệp vụ.
+In this example, the broker behaves correctly: when A has not ACKed and the connection drops, the message can be redelivered. B cannot infer from the delivery tag whether the work completed: **the delivery tag is meaningful only on the corresponding consuming channel**; `21` on channel A and `8` on channel B are not business IDs.
 
-### 1.1. Những nguồn duplicate phổ biến
+### 1.1. Common Sources of Duplicates
 
-| Nguồn lặp | Ví dụ | Vì sao một event xuất hiện nhiều lần? |
+| Duplicate Source | Example | Why Does an Event Appear Multiple Times? |
 | --- | --- | --- |
-| Consumer ACK thất lạc | DB commit thành công, consumer chết trước ACK | Broker redeliver message cũ |
-| Connection/channel bị ngắt | Handler đang xử lý, connection mất | Broker không biết outcome nghiệp vụ |
-| Publisher confirm thất lạc | Broker đã nhận message nhưng publisher timeout | Publisher retry một lần publish mới |
-| Outbox relay crash | Broker confirm rồi relay chết trước ghi DB `SENT` | Outbox replay cùng event |
-| Retry từ DLQ | Operator re-drive event sau khi sửa lỗi | Một sự kiện cũ được publish lại |
-| HTTP client retry | Client gửi lại POST do timeout | Hai lệnh khác message, cùng yêu cầu |
-| Batch import/reconciliation | Reprocess dữ liệu lịch sử | Event đã xử lý xuất hiện lại |
-| Nhiều producer cùng phát sự kiện | Hai service cùng suy ra “gửi hóa đơn cho order A” | Hai event IDs có thể khác nhưng side effect trùng |
+| Lost consumer ACK | DB commit succeeds, consumer crashes before ACK | Broker redelivers the old message |
+| Dropped connection/channel | Handler is processing, connection drops | Broker does not know the business outcome |
+| Lost publisher confirm | Broker received message, but publisher timed out | Publisher retries a new publish |
+| Outbox relay crash | Broker confirmed, then relay crashed before writing DB `SENT` | Outbox replays the same event |
+| Retry from DLQ | Operator re-drives event after fixing a bug | An old event is republished |
+| HTTP client retry | Client resends POST due to timeout | Two commands, different messages, same request |
+| Batch import/reconciliation | Reprocessing historical data | Already-processed events reappear |
+| Multiple producers emitting events | Two services both infer "send invoice for order A" | Two event IDs may differ, yet side effect duplicates |
 
-Không phải tất cả dòng trong bảng đều là **cùng một AMQP message**. Nhóm cuối có thể là **trùng nghiệp vụ dù message IDs khác nhau**.
+Not every row in this table is **the same AMQP message**. The last group can represent **business duplicates even when message IDs differ**.
 
-### 1.2. Ba câu hỏi kiểm tra tính đúng
+### 1.2. Three Questions to Verify Correctness
 
-1. **Delivery nào đã được nhận?** Kiểm envelope/channel/routing và broker redelivery.
-2. **Business request nào đã được chấp nhận?** Kiểm `eventId`, `commandId`, idempotency key hoặc `orderId + business operation`.
-3. **Side effect nào đã xảy ra?** Kiểm database, hóa đơn, thanh toán, email hoặc downstream ledger.
+1. **Which delivery was received?** Inspect envelope/channel/routing and broker redelivery.
+2. **Which business request was accepted?** Inspect `eventId`, `commandId`, idempotency key, or `orderId + business operation`.
+3. **Which side effect occurred?** Inspect the database, invoice, payment, email, or downstream ledger.
 
-Ba câu trả lời này liên quan nhau nhưng **không phải một**. Có thể nhận hai deliveries và chỉ một business effect; cũng có thể nhận hai messageId khác nhau nhưng vẫn chỉ được phép tạo một hóa đơn cho cùng kỳ thanh toán.
+These three answers are related, but **not identical**. You may receive two deliveries and apply only one business effect; you may also receive two different `messageId`s yet still be allowed to create only one invoice for the same billing period.
 
-## 2. Hiểu chính xác `messageId` của RabbitMQ
+## 2. Understanding RabbitMQ's `messageId` Accurately
 
-Trong AMQP 0-9-1, `messageId` là một **message property do publisher đặt**. RabbitMQ **không tự cấp một ID toàn cục ổn định cho mọi message** khi publisher bỏ trống thuộc tính này.
+In AMQP 0-9-1, `messageId` is a **message property set by the publisher**. RabbitMQ **does not automatically assign a globally stable ID to every message** when the publisher leaves this property empty.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -85,61 +85,61 @@ channel.basicPublish(
         jsonBody.getBytes(StandardCharsets.UTF_8));
 ```
 
-Ở đây `channel`, `jsonBody` được ứng dụng tạo; code chỉ minh họa **cách publisher gán messageId**. Chỉ đặt `messageId` **không** làm RabbitMQ tự động dedupe message đã có cùng property ấy: broker vẫn có thể lưu và deliver **hai bản sao** nếu publisher publish hai lần.
+Here `channel` and `jsonBody` are created by the application; the code only illustrates **how the publisher sets `messageId`**. Simply setting `messageId` **does not** make RabbitMQ automatically deduplicate messages carrying the same property: the broker can still store and deliver **two copies** if the publisher publishes twice.
 
-### 2.1. `messageId` không đồng nghĩa với các ID khác
+### 2.1. `messageId` Is Not Synonymous with Other IDs
 
-| Trường | Ai cấp? | Phạm vi/ý nghĩa | Có nên dùng làm dedup key? |
+| Field | Who Assigns It? | Scope / Meaning | Should It Be Used as a Dedup Key? |
 | --- | --- | --- | --- |
-| `BasicProperties.messageId` | Publisher | Định danh message theo hợp đồng publisher | **Có điều kiện**: ổn định và duy nhất trong scope |
-| `deliveryTag` | Broker theo channel | Số thứ tự ACK/NACK trên channel nhận | **Không**: thay theo delivery/channel |
-| `consumerTag` | Client/broker khi subscribe | Đăng ký consumer | **Không**: một consumer xử lý nhiều messages |
-| `correlationId` | Publisher/requester | Liên hệ request/response/tracing | Không mặc nhiên: một correlation có thể bao nhiều events |
-| Routing key | Publisher/queue DLX | Chọn queue theo exchange binding | **Không**: rất nhiều messages cùng key |
-| `redelivered` | Broker | Cờ delivery có thể từng giao trước | **Không**: không phải định danh/số lần |
-| Publisher sequence number | Publishing channel | Correlate publisher confirms | **Không**: theo channel/session, thay khi reconnect |
-| `x-death.count` | Broker khi dead-letter | Lịch sử dead-letter theo semantics queue/reason | **Không**: không phải ID/số lần business |
-| `eventId` trong payload | Hệ thống phát sự kiện | ID của một domain event | Thường **phù hợp** nếu contract đúng |
-| `paymentRequestId`/`commandId` | API/domain | Một yêu cầu/thao tác nghiệp vụ | Phù hợp cho **same-operation dedup** |
-| `orderId` | Domain | Đối tượng đơn hàng, có nhiều sự kiện | **Không dùng một mình** nếu nhiều sự kiện hợp lệ |
+| `BasicProperties.messageId` | Publisher | Message identifier per publisher contract | **Conditional**: stable and unique within scope |
+| `deliveryTag` | Broker per channel | ACK/NACK sequence number on receiving channel | **No**: changes across deliveries/channels |
+| `consumerTag` | Client/broker on subscribe | Consumer subscription | **No**: one consumer handles many messages |
+| `correlationId` | Publisher/requester | Links request/response/tracing | Not by default: one correlation can span many events |
+| Routing key | Publisher/DLX queue | Selects queue via exchange binding | **No**: many messages share the same key |
+| `redelivered` | Broker | Flag indicating delivery may have been attempted before | **No**: neither an identifier nor an attempt count |
+| Publisher sequence number | Publishing channel | Correlates publisher confirms | **No**: scoped to channel/session, changes on reconnect |
+| `x-death.count` | Broker on dead-letter | Dead-letter history per queue/reason semantics | **No**: not a business ID or business count |
+| `eventId` in payload | Event-emitting system | ID of a domain event | Usually **suitable** if contract is sound |
+| `paymentRequestId`/`commandId` | API/domain | A business request/operation | Suitable for **same-operation dedup** |
+| `orderId` | Domain | Order entity, which has multiple events | **Do not use alone** if multiple events are valid |
 
-**Không suy luận:** nếu `messageId` là UUID thì nó tự động an toàn. Độ ngẫu nhiên/unique của UUID chỉ giải quyết **va chạm giữa message IDs**, không giải quyết việc **publisher tạo UUID mới cho cùng một nghiệp vụ lúc retry**.
+**Do not assume:** that if `messageId` is a UUID, it is automatically safe. UUID randomness/uniqueness only solves **collisions between message IDs**; it does not solve **a publisher generating a new UUID for the same business work on retry**.
 
-### 2.2. Điều kiện để dùng `messageId` đáng tin cậy
+### 2.2. Conditions for Using `messageId` Reliably
 
-Nên dùng `messageId` cho **transport/event deduplication** khi cùng lúc thỏa:
+Use `messageId` for **transport/event deduplication** when all of the following hold simultaneously:
 
-1. Mọi publisher tuân thủ hợp đồng **bắt buộc có `messageId`**.
-2. ID **duy nhất** trong domain, tenant/producer/stream hoặc phạm vi được quy định.
-3. **Retry, redelivery, outbox replay và manual re-drive** vẫn giữ **cùng ID cho cùng một logical event**.
-4. Một event **mới hợp lệ** sẽ nhận **ID mới** (không reuse bừa bãi).
-5. Consumer xác định **scope** dedup rõ: thường theo `(consumerGroup, messageId)` hoặc `(tenantId, consumerGroup, messageId)`.
-6. Consumer ghi nhận đã xử lý **trong một nguồn bền vững và ràng buộc atomic**, không chỉ `HashSet` trong process.
+1. Every publisher adheres to a contract **requiring `messageId`**.
+2. The ID is **unique** within the domain, tenant/producer/stream, or defined scope.
+3. **Retries, redeliveries, outbox replays, and manual re-drives** preserve **the same ID for the same logical event**.
+4. A **genuinely new event** receives a **new ID** (no indiscriminate reuse).
+5. The consumer defines a clear dedup **scope**: usually `(consumerGroup, messageId)` or `(tenantId, consumerGroup, messageId)`.
+6. The consumer records processed status **in a durable store with atomic constraints**, not merely an in-process `HashSet`.
 
-Nếu publisher **mỗi lần thử lại lại gọi `UUID.randomUUID()`**, điều kiện 3 thất bại dù từng ID riêng biệt rất tốt.
+If the publisher **calls `UUID.randomUUID()` on every retry**, condition 3 fails no matter how good each individual ID is.
 
-### 2.3. Ba cách đặt `messageId` khác nhau
+### 2.3. Three Different Ways of Setting `messageId`
 
 ```text
-Đúng khi muốn dedupe cùng event:
-  Publish lần 1:  messageId=evt-42
+Correct when deduplicating the same event:
+  Publish #1:     messageId=evt-42
   Timeout → retry: messageId=evt-42
 
-Sai nếu cần dedupe nhưng thay ID:
-  Publish lần 1:  messageId=uuid-A
+Wrong when dedupe is needed but ID changes:
+  Publish #1:     messageId=uuid-A
   Timeout → retry: messageId=uuid-B
 
-Sai nếu gộp mọi event của cùng order:
+Wrong when grouping all events of the same order:
   order.created: messageId=order-42
   order.paid:    messageId=order-42
   order.shipped: messageId=order-42
 ```
 
-Trường hợp cuối sẽ khiến consumer dedup bằng `messageId` **bỏ nhầm các cập nhật hợp lệ** nếu dùng chung scope.
+The last case will cause a consumer deduplicating by `messageId` to **erroneously skip valid updates** if they share the same scope.
 
-## 3. “Định danh nghiệp vụ” có nhiều cấp độ khác nhau
+## 3. "Business Identifier" Has Multiple Granularity Levels
 
-Định danh nghiệp vụ không nhất thiết là `orderId`. Một domain entity thường có **nhiều thao tác hợp lệ**.
+A business identifier is not necessarily `orderId`. A domain entity typically has **multiple valid operations**.
 
 ```text
 orderId = order-42
@@ -149,24 +149,24 @@ orderId = order-42
   └── RefundOrder(refundRequestId=refund-9)
 ```
 
-Nếu chỉ lưu `processed_orders(orderId)` thì sau `CreateOrder` mọi bước tiếp theo đều có nguy cơ bị bỏ qua. Khóa đúng phụ thuộc **cái gì được phép thực hiện tối đa một lần**.
+If you only store `processed_orders(orderId)`, then after `CreateOrder` all subsequent steps risk being skipped. The right key depends on **what is allowed to happen at most once**.
 
-### 3.1. Phân biệt identity của entity, event và operation
+### 3.1. Distinguishing Entity, Event, and Operation Identity
 
-| Khóa | Định danh gì? | Ví dụ | Ý nghĩa chống trùng |
+| Key | What Does It Identify? | Example | Deduplication Meaning |
 | --- | --- | --- | --- |
-| `orderId` | Một entity | `order-42` | Không đủ cho mọi transitions |
-| `eventId` | Một sự kiện đã xảy ra | `evt-42-paid` | Dedupe phát lại **cùng event** |
-| `commandId` | Một lệnh được yêu cầu | `cmd-capture-7` | Dedupe retry cùng command |
-| `paymentRequestId` | Một yêu cầu thanh toán | `pay-7` | Dedupe **cùng giao dịch thu tiền** |
-| `invoiceId` | Một hóa đơn duy nhất | `INV-2026-0042` | Invariant “không tạo cùng invoice hai lần” |
-| `(orderId, invoiceType, period)` | Một business operation trong scope | `(order-42, FINAL, 2026-11)` | Có thể chống hai event IDs cùng ra một hóa đơn |
-| `(aggregateId, version)` | Một phiên bản thay đổi của entity | `(order-42, 3)` | Chống áp dụng lại phiên bản, đồng thời kiểm thứ tự |
-| `customerId` | Một khách hàng | `customer-7` | Thường quá rộng; một khách có nhiều transactions |
+| `orderId` | An entity | `order-42` | Insufficient for all transitions |
+| `eventId` | An event that occurred | `evt-42-paid` | Deduplicates replays of **the same event** |
+| `commandId` | A requested command | `cmd-capture-7` | Deduplicates retries of the same command |
+| `paymentRequestId` | A payment request | `pay-7` | Deduplicates **the same charge transaction** |
+| `invoiceId` | A single invoice | `INV-2026-0042` | Invariant "never create the same invoice twice" |
+| `(orderId, invoiceType, period)` | A business operation within scope | `(order-42, FINAL, 2026-11)` | Prevents two event IDs from creating one invoice |
+| `(aggregateId, version)` | A state-change version of an entity | `(order-42, 3)` | Prevents reapplying a version while checking order |
+| `customerId` | A customer | `customer-7` | Usually too broad; one customer has many transactions |
 
-### 3.2. Một messageId mới vẫn có thể là duplicate nghiệp vụ
+### 3.2. A New `messageId` Can Still Be a Business Duplicate
 
-Giả sử một HTTP client gửi `POST /payments` rồi timeout. Client thử lại với **request ID khác**, hai lần tạo hai domain events:
+Suppose an HTTP client sends `POST /payments` and times out. The client retries with a **different request ID**, and both calls emit two domain events:
 
 ```text
 First request:
@@ -180,79 +180,79 @@ Repeated request:
   paymentRequestId = pay-42
 ```
 
-Dedup theo `messageId` hoặc `eventId` **không phát hiện hai yêu cầu đang muốn cùng thực hiện `pay-42`**. Đối với side effect thanh toán, `paymentRequestId` hoặc một **idempotency key của yêu cầu thanh toán** mới biểu diễn đúng nghĩa “chỉ một lần capture”. Cần kèm kiểm tra payload amount/currency/order để tránh cùng khóa nhưng nội dung mâu thuẫn.
+Deduplicating by `messageId` or `eventId` **does not detect that both requests are trying to execute the same `pay-42`**. For payment side effects, `paymentRequestId` or a **payment request idempotency key** accurately expresses "capture only once". This must be accompanied by verifying amount/currency/order in the payload to prevent reusing the same key with conflicting data.
 
-### 3.3. Cùng `orderId` không có nghĩa cùng một payment
+### 3.3. Same `orderId` Does Not Mean Same Payment
 
-Đơn hàng có thể hỗ trợ nhiều khoản thu hợp lệ (cọc, thanh toán nốt, thanh toán từng kỳ, nhiều lần capture theo hợp đồng). Nếu dùng **mỗi `orderId` làm khóa chống trùng thanh toán**, có thể bỏ nhầm nghiệp vụ thật. Khi domain cho phép nhiều payments, scope phải phân biệt **payment request/attempt thuộc business model**, chứ không đơn giản `orderId`.
+An order may legitimately support multiple payments (deposit, balance payment, installment payments, multiple captures per contract). Using **`orderId` alone as the payment dedup key** can mistakenly drop real business operations. When the domain allows multiple payments, the scope must distinguish **the payment request/attempt defined by the business model**, rather than simply `orderId`.
 
-**Quy tắc chọn:** ưu tiên **ID của thao tác cần “at-most-once business effect”**, không phải ID chung của đối tượng tham gia thao tác.
+**Selection rule:** prefer the **ID of the operation requiring an "at-most-once business effect"**, not the generic ID of an entity participating in the operation.
 
-## 4. Hai lớp chống trùng nên được phân biệt
+## 4. Two Layers of Deduplication Should Be Distinguished
 
 ```mermaid
 flowchart TB
     MQ["RabbitMQ delivery"] --> K1{"Transport/event dedup<br/>consumerGroup + eventId/messageId"}
-    K1 -->|"Đã xử lý cùng event"| ACK["ACK, không apply lại"]
-    K1 -->|"Event mới với ID hợp lệ"| K2{"Business uniqueness<br/>paymentRequestId/invoiceKey"}
-    K2 -->|"Operation đã hoàn thành"| REUSE["Đọc kết quả cũ<br/>không tạo side effect"]
-    K2 -->|"Operation mới hợp lệ"| TX["Transaction + invariant<br/>commit effect + markers"]
+    K1 -->|"Same event already processed"| ACK["ACK, do not reapply"]
+    K1 -->|"New event with valid ID"| K2{"Business uniqueness<br/>paymentRequestId/invoiceKey"}
+    K2 -->|"Operation already completed"| REUSE["Read old result<br/>no new side effect"]
+    K2 -->|"New valid operation"| TX["Transaction + invariant<br/>commit effect + markers"]
     REUSE --> ACK
     TX --> ACK
 ```
 
-**Lớp A — Message/event dedup:** cùng logical event được broker giao lại, publisher replay hoặc operator re-drive, thường nhận ra bằng `eventId` ổn định; `messageId` có thể ánh xạ trực tiếp từ event ID.
+**Layer A — Message/event dedup:** the same logical event redelivered by the broker, replayed by the publisher, or re-driven by an operator, usually recognized via a stable `eventId`; `messageId` can map directly from the event ID.
 
-**Lớp B — Business operation idempotency:** hai logical events **khác ID** nhưng đều đề nghị cùng một thao tác (ví dụ capture cùng paymentRequestId). Tầng này cần **unique business key/constraints**, không chỉ so message property.
+**Layer B — Business operation idempotency:** two logical events with **different IDs** that both propose the same operation (e.g., capturing the same `paymentRequestId`). This layer requires **unique business keys/constraints**, not just comparing message properties.
 
-| Trường hợp | Event key giống? | Operation key giống? | Kết quả |
+| Case | Same Event Key? | Same Operation Key? | Result |
 | --- | --- | --- | --- |
-| RabbitMQ redelivery | Có nếu ID ổn định | Có | Chống ở cả hai lớp |
-| Publisher timeout rồi replay cùng outbox event | Có | Có | Event dedup thường đủ cho event này |
-| Hai HTTP requests trùng ý định, mỗi request tạo event khác | Không | Có | **Business dedup** bắt buộc |
-| Cùng order được trả tiền rồi giao hàng | Không | **Khác** | Cả hai phải được xử lý |
-| Một invoice draft được sửa thành invoice final | Có thể khác | Tùy quy tắc invoice | Cần business contract cụ thể |
-| Hai consumers Billing và Audit xử lý cùng event | Có | **Khác side effect/consumer group** | Mỗi group được xử lý một lần |
+| RabbitMQ redelivery | Yes if ID is stable | Yes | Guarded at both layers |
+| Publisher timeout then replay same outbox event | Yes | Yes | Event dedup usually suffices for this event |
+| Two duplicate-intent HTTP requests, each emitting a different event | No | Yes | **Business dedup** required |
+| Same order paid then shipped | No | **Different** | Both must be processed |
+| Draft invoice edited into final invoice | May differ | Depends on invoice rules | Needs explicit business contract |
+| Billing and Audit consumers process same event | Yes | **Different side effect/consumer group** | Each group processes once |
 
-Không nên bỏ một trong hai lớp nếu hệ thống có cả **transport retries** và **duplicate business requests**. Dedupe theo eventId tránh replay event; business constraints tránh nhiều event cùng tạo một kết quả nghiệp vụ không được phép trùng.
+Do not omit either layer if the system has both **transport retries** and **duplicate business requests**. Deduplicating by `eventId` avoids event replays; business constraints prevent multiple events from producing a non-repeatable business outcome.
 
-## 5. Ma trận quyết định chọn khóa
+## 5. Key Selection Decision Matrix
 
-Trước khi code, trả lời: *“Khi nào hai deliveries phải được xem là cùng một tác vụ?”*
+Before coding, answer: *"When must two deliveries be treated as the same unit of work?"*
 
-| Bài toán | Khóa chính nên cân nhắc | Khóa phụ/invariant | Sai lầm thường gặp |
+| Problem | Primary Key to Consider | Secondary Key / Invariant | Common Mistake |
 | --- | --- | --- | --- |
-| Event `OrderPaid` replay qua RabbitMQ | `(consumerGroup, eventId)` hoặc stable `messageId` | `(orderId, version)` cho state transition | Dùng `deliveryTag` |
-| REST create order được client retry | `(tenantId, requestId/idempotencyKey)` | Validate request fingerprint, unique order reference | Tạo ID mới khi timeout |
-| Capture thanh toán | `(merchantId, paymentRequestId)` | Unique gateway idempotency + amount/currency | Dùng mỗi `orderId` |
-| Phát hành invoice cho một kỳ | `(tenantId, orderId, invoiceType, billingPeriod)` | Unique invoice business constraint | Dedupe bằng event ID nhưng hai event khác nhau |
-| Gửi welcome email “tối đa một lần cho campaign” | `(customerId, campaignId, templateVersion?)` | Unique send record theo contract | Dùng mỗi `customerId` |
-| Cập nhật projection theo version | `(projectionName, aggregateId, version)` | Conditional update `currentVersion=N-1` | Chỉ có messageId, vẫn apply version 9 trước 8 |
-| Tính analytics theo sự kiện | `(consumerGroup, eventId)` | Counter update cùng transaction | RAM cache dedup rồi process |
-| Gửi notification được phép nhiều lần | `(notificationRequestId)` | Xác định mỗi gửi lại là mới hay retry | Chặn mọi notification cho cùng user |
-| Refund có thể thực hiện một phần nhiều lần | `(merchantId, refundRequestId)` | Unique operation; amount/account validation | Dùng cả `paymentId` làm khóa duy nhất |
-| Multi-tenant cùng messageId | `(tenantId, consumerGroup, eventId)` | Tenant isolation + unique constraints | Dedupe toàn hệ thống bằng một chuỗi không có namespace |
+| `OrderPaid` event replayed via RabbitMQ | `(consumerGroup, eventId)` or stable `messageId` | `(orderId, version)` for state transition | Using `deliveryTag` |
+| REST create order retried by client | `(tenantId, requestId/idempotencyKey)` | Validate request fingerprint, unique order reference | Generating new ID on timeout |
+| Capture payment | `(merchantId, paymentRequestId)` | Unique gateway idempotency + amount/currency | Using `orderId` alone |
+| Issue invoice for a billing period | `(tenantId, orderId, invoiceType, billingPeriod)` | Unique invoice business constraint | Dedup by event ID when two different events arrive |
+| Send welcome email "at most once per campaign" | `(customerId, campaignId, templateVersion?)` | Unique send record per contract | Using `customerId` alone |
+| Update projection by version | `(projectionName, aggregateId, version)` | Conditional update `currentVersion=N-1` | Having only messageId, still applying version 9 before 8 |
+| Compute event-based analytics | `(consumerGroup, eventId)` | Counter update in same transaction | RAM cache dedup then process |
+| Notifications allowed multiple times | `(notificationRequestId)` | Determine whether each resend is new or a retry | Blocking all notifications for the same user |
+| Partial refunds allowed multiple times | `(merchantId, refundRequestId)` | Unique operation; amount/account validation | Using `paymentId` alone as unique key |
+| Multi-tenant with overlapping messageIds | `(tenantId, consumerGroup, eventId)` | Tenant isolation + unique constraints | System-wide dedup with an un-namespaced string |
 
-Các gợi ý là **mẫu thiết kế**, không phải một công thức cố định. Đặc biệt, dấu `?` ở `templateVersion?` có nghĩa chỉ thêm version nếu **business contract cho phép coi gửi cùng campaign bằng template mới là một công việc mới**. Thêm một chiều tùy tiện có thể vô hiệu hóa dedupe mong muốn.
+These suggestions are **design patterns**, not a rigid formula. Specifically, the `?` in `templateVersion?` means only include version if **the business contract allows treating sending the same campaign with a new template as a new unit of work**. Arbitrarily adding a dimension can defeat the intended deduplication.
 
-### Checklist chọn key
+### Key Selection Checklist
 
-1. **Identity:** key có phản ánh đúng một logical event hay một business operation?
-2. **Stability:** tất cả retry/redrive/reconnect giữ cùng key không?
-3. **Uniqueness:** hai thao tác hợp lệ khác nhau có bị dùng nhầm cùng key không?
-4. **Scope:** tenant, merchant, consumer group, handler/effect, source system có cần tham gia không?
-5. **Lifetime:** cần nhớ key bao lâu so với lịch sử replay/settlement?
-6. **Atomicity:** có unique constraint và transaction bảo đảm dưới concurrency không?
-7. **Conflict:** cùng key nhưng payload khác thì làm gì?
-8. **Downstream:** side effect ngoài DB có dùng cùng idempotency key hay phải reconcile?
+1. **Identity:** does the key accurately reflect a single logical event or a single business operation?
+2. **Stability:** do all retries, redrives, and reconnects keep the same key?
+3. **Uniqueness:** could two distinct valid operations accidentally share the same key?
+4. **Scope:** do tenant, merchant, consumer group, handler/effect, or source system need to participate?
+5. **Lifetime:** how long must the key be remembered relative to replay/settlement history?
+6. **Atomicity:** are unique constraints and transactions enforced under concurrency?
+7. **Conflict:** what happens on the same key with a different payload?
+8. **Downstream:** do off-DB side effects use the same idempotency key or require reconciliation?
 
-Nếu câu trả lời của một mục chưa rõ, chưa nên chọn `messageId` chỉ vì nó có sẵn trong API client.
+If any item's answer is unclear, do not choose `messageId` merely because it is readily available in the client API.
 
-## 6. Namespace, scope và định dạng khóa chống trùng
+## 6. Namespace, Scope, and Dedupe Key Formatting
 
-Một giá trị ID đơn lẻ thường không đủ để thể hiện **ai** đang xử lý và **ý nghĩa** của ID. Ví dụ các producer khác nhau có thể phát `messageId="42"`; Billing và Audit đều được phép xử lý event `evt-7` một lần, nhưng chúng thực hiện **hai side effects độc lập**.
+A single ID value is often not enough to express **who** is processing and **what** the ID means. For instance, different producers may emit `messageId="42"`; Billing and Audit are both allowed to process event `evt-7` once, yet they perform **two independent side effects**.
 
-### 6.1. Chọn scope theo consumer effect
+### 6.1. Scope by Consumer Effect
 
 ```text
 incoming:
@@ -263,44 +263,44 @@ incoming:
 Effective event-dedup key:
   (tenant-blue, billing-invoice-projection, evt-007)
 
-Một consumer khác:
+Another consumer:
   (tenant-blue, audit-log-projection, evt-007)
 ```
 
-Nếu dùng **chung một bảng `processed_messages` với unique(`eventId`) toàn hệ thống**, Billing ghi nhận xong có thể khiến Audit bỏ qua cùng event, dù Audit chưa hoàn tất nhiệm vụ của mình.
+If **a single shared `processed_messages` table with system-wide `unique(eventId)`** is used, Billing recording completion can cause Audit to skip the same event, even though Audit has not completed its job.
 
-### 6.2. Các cách scope hợp lệ
+### 6.2. Valid Scoping Strategies
 
-| Scope | Nên dùng khi | Cần cảnh giác |
+| Scope | When to Use | Watch Out For |
 | --- | --- | --- |
-| `(consumerGroup, eventId)` | `eventId` duy nhất toàn hệ thống và group được quản lý rõ | Tên consumer group thay đổi sau deploy |
-| `(tenantId, consumerGroup, eventId)` | Event IDs có thể lặp giữa tenants; phải tách dữ liệu | Tenant phải được xác thực, không tin raw header |
-| `(sourceSystem, consumerGroup, eventId)` | Nhiều upstream tự cấp ID với namespace riêng | Thay đổi `sourceSystem` lúc retry làm mất dedup |
-| `(effectName, operationId)` | Một event có nhiều side effects độc lập | Mỗi effect cần một marker riêng hoặc transaction bảo đảm chung |
-| `(aggregateId, version, projectionName)` | Event sourcing/projection theo chuỗi version | Thiếu version hoặc publisher cấp version không nhất quán |
-| `(merchantId, paymentRequestId)` | Capture/refund theo business request | Cần xác minh merchant, amount, currency, operation type |
+| `(consumerGroup, eventId)` | `eventId` is globally unique and groups are well-managed | Consumer group name changing across deploys |
+| `(tenantId, consumerGroup, eventId)` | Event IDs may repeat across tenants; data must be isolated | Tenant must be authenticated; never trust raw headers |
+| `(sourceSystem, consumerGroup, eventId)` | Multiple upstreams issue IDs in their own namespaces | Changing `sourceSystem` on retry breaks dedup |
+| `(effectName, operationId)` | One event produces multiple independent side effects | Each effect needs its own marker or joint atomic transaction |
+| `(aggregateId, version, projectionName)` | Event sourcing/projection by version sequence | Missing version or inconsistent version assignment by publisher |
+| `(merchantId, paymentRequestId)` | Capture/refund per business request | Must verify merchant, amount, currency, operation type |
 
-**Tên của scope là một phần của dữ liệu:** nếu phiên bản service đổi tên từ `billing-v1` sang `billing-v2`, mà bảng dedup dùng group name làm key, cùng event có thể được xử lý lại. Nếu muốn **migration/replay để rebuild projection**, có thể chủ ý dùng **scope mới**; nếu không muốn thực hiện lại side effect thật, giữ effect identity ổn định xuyên versions.
+**The scope name is part of the data:** if a service version renames `billing-v1` to `billing-v2` and the dedup table uses the group name in its key, the same event may be reprocessed. If you want a **migration/replay to rebuild a projection**, you may intentionally use a **new scope**; if you do not want to re-execute real side effects, keep the effect identity stable across versions.
 
-### 6.3. Nên lưu tuple, không phải ghép string tùy tiện
+### 6.3. Store Tuples, Not Arbitrary String Concatenations
 
-Không nên tạo khóa:
+Avoid building keys like:
 
 ```text
 tenant + "|" + consumerGroup + "|" + eventId
 ```
 
-... mà không escape/canonicalization, vì `a|b`, `c` và `a`, `b|c` có thể tạo ambiguity khi các thành phần không được kiểm soát. Tốt hơn, lưu thành **các cột riêng** với unique index composite; hoặc serialize bằng định dạng có độ dài/escaping chuẩn, được version hóa.
+...without escaping/canonicalization, because `a|b`, `c` and `a`, `b|c` create ambiguity when components are uncontrolled. Better yet, store **separate columns** with a composite unique index; or serialize with a standard length-prefixed/escaped, versioned format.
 
-Tương tự, cần thống nhất **chữ hoa/chữ thường, Unicode normalization, null, whitespace, timezone, số thập phân** nếu business key được dựng từ các trường text. `Invoice-01` và `invoice-01` có nên coi là cùng hóa đơn không phải vấn đề RabbitMQ, mà là hợp đồng domain.
+Likewise, standardize **casing, Unicode normalization, nulls, whitespace, timezones, and decimal formatting** if a business key is built from text fields. Whether `Invoice-01` and `invoice-01` count as the same invoice is a domain contract question, not a RabbitMQ question.
 
-### 6.4. `tenantId` phải được xác thực
+### 6.4. `tenantId` Must Be Authenticated
 
-Nếu dùng `tenantId` từ header không đáng tin, một publisher có thể gắn ID tenant khác để gây va chạm hoặc vượt qua dedup boundary. Đường vào nên xác thực sender/vhost/principal và kiểm tra `tenantId` thuộc quyền gửi. **Namespace không thay thế authorization**.
+If `tenantId` comes from an untrusted header, a publisher could supply another tenant's ID to cause collisions or cross dedup boundaries. Ingress should authenticate the sender/vhost/principal and verify that `tenantId` is authorized. **Namespacing does not replace authorization.**
 
-## 7. Giữ ID ổn định từ API, transactional outbox tới RabbitMQ
+## 7. Keeping IDs Stable from API and Transactional Outbox to RabbitMQ
 
-Một trong những cách phòng lỗi hiệu quả nhất là tạo **logical event ID đúng một lần** khi ghi outbox cùng transaction nghiệp vụ, rồi **sử dụng lại chính ID ấy** trong mọi publisher attempt.
+One of the most effective ways to prevent errors is generating the **logical event ID exactly once** when writing the outbox in the same business transaction, then **reusing that exact ID** on every publisher attempt.
 
 ```mermaid
 flowchart LR
@@ -314,9 +314,9 @@ flowchart LR
     C --> K["Unique (consumerGroup,eventId)"]
 ```
 
-### 7.1. Phân biệt `requestId` và `eventId`
+### 7.1. Distinguishing `requestId` and `eventId`
 
-Một request `PayOrder(req-42)` có thể phát sinh nhiều domain events:
+One `PayOrder(req-42)` request can produce multiple domain events:
 
 ```text
 Request idempotency key: req-42
@@ -325,16 +325,16 @@ Request idempotency key: req-42
   └── evt-102: ReceiptRequested
 ```
 
-Trong trường hợp này, **không dùng `req-42` làm `messageId` cho cả ba events** nếu consumer dedup theo `messageId` trong cùng scope. Có thể:
+In this case, **do not use `req-42` as the `messageId` for all three events** if consumers deduplicate by `messageId` in the same scope. Instead:
 
-- `requestId=req-42` dùng ở API layer để dedupe **yêu cầu**.
-- Mỗi event có `eventId` riêng (`evt-100/101/102`) và `messageId=eventId`.
-- `correlationId=req-42` hoặc header `causationId` giúp liên kết chuỗi sự kiện.
-- Business operation key `paymentRequestId=pay-7` kiểm soát việc thu tiền **một lần theo request**.
+- `requestId=req-42` is used at the API layer to deduplicate the **request**.
+- Each event has its own `eventId` (`evt-100/101/102`) and `messageId=eventId`.
+- `correlationId=req-42` or a `causationId` header links the event chain.
+- Business operation key `paymentRequestId=pay-7` controls charging **once per request**.
 
-Các khóa cùng tồn tại, không có khóa nào thay thế mọi khóa khác.
+These keys coexist; none replaces all the others.
 
-### 7.2. Ví dụ bảng outbox
+### 7.2. Example Outbox Table
 
 ```sql
 CREATE TABLE outbox_events (
@@ -350,9 +350,9 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Lần đầu nghiệp vụ commit, tạo `event_id` cùng row outbox trong **cùng DB transaction**. Relay chỉ **đọc `event_id` đã lưu**; không cấp UUID mới khi `basicPublish` timeout, channel reconnect hay Pod restart.
+On the first business commit, create `event_id` along with the outbox row in the **same DB transaction**. The relay only **reads the persisted `event_id`**; it never generates a new UUID on `basicPublish` timeout, channel reconnect, or Pod restart.
 
-### 7.3. Java publisher dùng ID outbox
+### 7.3. Java Publisher Using the Outbox ID
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -386,27 +386,27 @@ final class OutboxPublisher {
 }
 ```
 
-Code này minh họa **bất biến `messageId=outbox.eventId`**, chưa có publisher confirms, mandatory returns correlation, connection recovery, backpressure hay cập nhật trạng thái outbox. Trong production phải bổ sung những thành phần đó trước khi đánh dấu outbox `BROKER_CONFIRMED`.
+This code illustrates the **`messageId=outbox.eventId` invariant**, without publisher confirms, mandatory returns correlation, connection recovery, backpressure, or updating outbox status. Production must add those components before marking the outbox `BROKER_CONFIRMED`.
 
-### 7.4. Khi publish bị timeout
+### 7.4. When a Publish Times Out
 
 ```text
 Outbox eventId=evt-42  [PENDING]
         |
-        +-- Attempt A: publish(evt-42) → timeout trước confirm
+        +-- Attempt A: publish(evt-42) → timeout before confirm
         |
         +-- Attempt B: publish(evt-42) → confirm ACK
         |
-        +-- Có thể broker đã nhận cả A và B
+        +-- Broker may have received both A and B
         |
-        +-- Consumer thấy evt-42 hai lần; dedup chỉ commit effect một lần
+        +-- Consumer sees evt-42 twice; dedup commits effect once
 ```
 
-**Publisher confirm ACK không chứng minh consumer đã thực hiện nghiệp vụ**, và timeout cũng không chứng minh broker **chưa nhận**. Đây là lý do outbox sử dụng ID ổn định và consumer phải idempotent.
+**Publisher confirm ACK does not prove the consumer executed the business logic**, and a timeout does not prove the broker **did not receive it**. This is why the outbox uses a stable ID and the consumer must be idempotent.
 
-## 8. Tại sao cache hoặc `Set` trong RAM không đủ
+## 8. Why an In-Memory Cache or `Set` Is Not Enough
 
-Một cách viết đơn giản thường thấy:
+A commonly seen naive approach:
 
 ```java
 Set<String> processed = ConcurrentHashMap.newKeySet();
@@ -418,27 +418,27 @@ void onMessage(String messageId, byte[] body) {
 }
 ```
 
-Mẫu này **không an toàn cho business consistency**:
+This pattern is **unsafe for business consistency**:
 
-1. Pod restart làm mất `processed`.
-2. Hai replicas có **hai Sets khác nhau**, cùng xử lý ID nếu message xuất hiện trên nhiều queues hoặc được publish lại.
-3. `processed.add` có thể thành công **trước** khi `applyBusinessEffect` thất bại, khiến event bị bỏ nhầm khi retry.
-4. Set không có giới hạn sẽ tăng RAM; nếu eviction thì ID cũ có thể được xử lý lại.
-5. Set không tạo giao dịch với database, payment gateway hoặc source acknowledgement.
+1. Pod restarts lose `processed`.
+2. Two replicas have **two separate Sets**, both processing the ID if messages arrive across queues or are republished.
+3. `processed.add` can succeed **before** `applyBusinessEffect` fails, causing retries to wrongly skip the event.
+4. An unbounded Set grows RAM; eviction lets old IDs be reprocessed.
+5. The Set does not form a transaction with the database, payment gateway, or source acknowledgement.
 
-Kể cả dùng **Redis `SETNX`**, nếu đánh dấu processed trước khi effect commit, crash giữa hai bước có thể gây **lost work**. Nếu đánh dấu sau khi effect commit, hai workers vẫn có thể cùng tạo effect trước khi marker xuất hiện. Cần một **transaction với effect cùng kho dữ liệu**, hoặc workflow có state/lease/idempotency/reconciliation khi effect ở bên ngoài.
+Even with **Redis `SETNX`**, marking processed before the effect commits means a crash between steps causes **lost work**. Marking after the effect commits means two workers can both execute the effect before the marker appears. You need a **transaction with the effect in the same data store**, or a workflow with state/lease/idempotency/reconciliation when the effect is external.
 
-### Cache vẫn có ích khi nào?
+### When Is a Cache Still Useful?
 
-Cache có thể **giảm số lần truy vấn DB** để lọc một phần duplicates đã xử lý, nhưng không nên là **nguồn sự thật** cho xử lý tiền, tồn kho hay kết quả không được phép nhân đôi. Khi cache báo miss, vẫn cần cơ chế bền vững và atomic ở phía sau. Khi cache báo hit, có thể cần xác minh marker bền vững tùy mức độ tin cậy của cache.
+A cache can **reduce DB queries** by filtering out some already-processed duplicates, but it should not be the **source of truth** for money, inventory, or outcomes that must never be duplicated. On a cache miss, a durable atomic mechanism behind it is still required. On a cache hit, you may still need to verify the durable marker depending on cache trustworthiness.
 
-## 9. Database uniqueness: bảo vệ dưới concurrency và crash
+## 9. Database Uniqueness: Protecting Under Concurrency and Crash
 
-Giải pháp thường hiệu quả nhất cho consumer có side effect trong **cùng database** là tạo **unique constraint** trên dedup key, thực hiện claim và business update trong **cùng DB transaction**, rồi ACK delivery **sau commit**.
+Often the most effective solution for consumers with side effects in **the same database** is creating a **unique constraint** on the dedup key, claiming and updating business state in **the same DB transaction**, and ACKing the delivery **after commit**.
 
-### 9.1. Thiết kế bảng cho event dedup
+### 9.1. Table Design for Event Deduplication
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -450,7 +450,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Với consumer Billing:
+For the Billing consumer:
 
 ```text
 tenant_id      = tenant-blue
@@ -458,9 +458,9 @@ consumer_group = billing-invoice
 event_id       = evt-42
 ```
 
-Nếu cả hai pods cùng cố xử lý một event, **unique index và transaction của DB** là nơi quyết định chỉ một transaction có thể ghi marker mới. Không dựa vào `if (!exists) insert` gồm hai câu SQL không có transaction/locking vì có race giữa **check** và **insert**.
+If two pods both try to process one event, the **DB unique index and transaction** decide which single transaction inserts the new marker. Do not rely on `if (!exists) insert` as two separate SQL statements without locking/transactions, because of the race between **check** and **insert**.
 
-### 9.2. Transaction “marker + effect”
+### 9.2. The "Marker + Effect" Transaction
 
 ```sql
 BEGIN;
@@ -472,22 +472,22 @@ VALUES (:tenant_id, 'billing-invoice', :event_id)
 ON CONFLICT (tenant_id, consumer_group, event_id)
 DO NOTHING;
 
--- Chỉ nếu INSERT affected_rows = 1:
+-- Only if INSERT affected_rows = 1:
 --   validate business constraints;
---   create/update invoice trong CÙNG transaction.
--- Nếu INSERT affected_rows = 0:
---   event đã được một transaction commit trước đó xử lý;
---   không thực hiện effect lại.
+--   create/update invoice in the SAME transaction.
+-- If INSERT affected_rows = 0:
+--   event was already handled by a previously committed transaction;
+--   do not execute the effect again.
 
 COMMIT;
--- Chỉ ACK RabbitMQ delivery sau commit thành công.
+-- Only ACK RabbitMQ delivery after a successful commit.
 ```
 
-**Tính đúng đắn phụ thuộc business effect nằm trong cùng transaction**. Nếu ghi marker xong commit rồi mới tạo invoice, crash có thể khiến retry bị bỏ qua dù invoice chưa có. Nếu transaction rollback (validation lỗi, DB timeout trước commit), marker **không tồn tại**, nên event có thể được xử lý lại theo retry policy.
+**Correctness depends on the business effect being inside the same transaction.** If the marker is committed first and the invoice created afterward, a crash can cause retries to be skipped even though the invoice does not exist. If the transaction rolls back (validation error, DB timeout before commit), the marker **does not exist**, so the event can be reprocessed per retry policy.
 
-### 9.3. Hai event khác ID, cùng business effect
+### 9.3. Two Events with Different IDs, Same Business Effect
 
-Thêm **business constraint** vào bảng invoice:
+Add a **business constraint** to the `invoices` table:
 
 ```sql
 CREATE TABLE invoices (
@@ -502,62 +502,62 @@ CREATE TABLE invoices (
 );
 ```
 
-Giả sử `evt-a` và `evt-b` cùng yêu cầu hóa đơn `(tenant-blue,order-42,FINAL,2026-11)`:
+Suppose `evt-a` and `evt-b` both request an invoice for `(tenant-blue,order-42,FINAL,2026-11)`:
 
-- **Event dedup** cho phép cả `evt-a` và `evt-b` đi qua vì chúng có IDs khác.
-- **Unique business constraint** ngăn tạo hai hóa đơn cùng business key.
-- Consumer cần kiểm **amount/currency/schema/operation identity**: nếu hai event cùng key nhưng nội dung mâu thuẫn thì không được im lặng coi một trong hai là duplicate vô hại.
-- Nếu effect đã tồn tại với cùng payload/contract, có thể ghi nhận event mới là **already applied** theo transaction và ACK nó mà không tạo invoice thứ hai.
+- **Event dedup** lets both `evt-a` and `evt-b` pass because their IDs differ.
+- **Unique business constraint** prevents creating two invoices with the same business key.
+- The consumer must check **amount/currency/schema/operation identity**: if two events share the key with conflicting content, never silently treat one as a harmless duplicate.
+- If the effect already exists with matching payload/contract, the new event can be recorded as **already applied** transactionally and ACKed without creating a second invoice.
 
-Đó là khác biệt giữa **nhận trùng event** và **nhận trùng ý định nghiệp vụ**.
+That is the difference between **receiving a duplicate event** and **receiving a duplicate business intent**.
 
-## 10. Atomic insert, transaction isolation và trường hợp tranh chấp
+## 10. Atomic Insert, Transaction Isolation, and Contention Cases
 
-### 10.1. Vì sao không dùng “select rồi insert” thiếu khóa?
+### 10.1. Why Not "Select Then Insert" Without Locking?
 
 ```text
-Worker A: SELECT eventId=evt-42 → chưa có
-Worker B: SELECT eventId=evt-42 → chưa có
-Worker A: tạo invoice
-Worker B: tạo invoice
+Worker A: SELECT eventId=evt-42 → not found
+Worker B: SELECT eventId=evt-42 → not found
+Worker A: create invoice
+Worker B: create invoice
 Worker A: INSERT marker
 Worker B: INSERT marker → unique conflict
 ```
 
-Nếu invoice đã được tạo ở một hệ thống ngoài DB hoặc đã commit độc lập, unique conflict **đến quá muộn** để đảo tác động của B. Cần **atomic claim trước effect với transaction**, hoặc external idempotency với cùng operation ID.
+If the invoice was already created in an external system or committed independently, the unique conflict **arrives too late** to undo B's side effect. You need an **atomic claim before the effect within a transaction**, or external idempotency with the same operation ID.
 
-### 10.2. `ON CONFLICT DO NOTHING` không tự tạo business invariant
+### 10.2. `ON CONFLICT DO NOTHING` Does Not Create Business Invariants by Itself
 
-Một insert `processed_events` thành công chỉ xác định **quyền xử lý một event**. Nếu handler cho phép `amount=-1000`, áp dụng version 9 trước version 8 hoặc ghi lùi order state, event vẫn có thể **được xử lý chính xác một lần nhưng sai nghiệp vụ**. Bắt buộc kết hợp:
+A successful `processed_events` insert only establishes **the right to process an event**. If the handler allows `amount=-1000`, applies version 9 before version 8, or regresses order state, the event can still be **processed exactly once yet wrongly**. You must combine:
 
-- Business validation và authorization.
-- Unique business key/constraints phù hợp.
-- Conditional version transition nếu cần ordering.
-- Transaction với tất cả thay đổi trong cùng database.
-- ACK sau commit hoặc durable handoff.
+- Business validation and authorization.
+- Appropriate unique business keys/constraints.
+- Conditional version transitions if ordering is needed.
+- A transaction covering all changes in the same database.
+- ACK after commit or durable handoff.
 
-### 10.3. Isolation level và concurrent duplicate
+### 10.3. Isolation Levels and Concurrent Duplicates
 
-Trong PostgreSQL, unique index là rào chắn concurrency quan trọng. Hai transactions `INSERT ... ON CONFLICT` cùng key có thể phải **chờ transaction còn dang dở** rồi một transaction mới biết có conflict khi transaction kia commit/rollback. Đừng đọc `0 affected rows` rồi kết luận **hệ thống đã hoàn thành business effect** nếu logic của bạn sử dụng marker ở trạng thái `PROCESSING` đã commit trước effect. Với mẫu **marker + effect cùng transaction**, một marker committed chỉ xuất hiện sau khi effect cùng transaction đã commit.
+In PostgreSQL, a unique index is an important concurrency barrier. Two `INSERT ... ON CONFLICT` transactions on the same key may have to **wait on the in-flight transaction** before one learns of the conflict when the other commits or rolls back. Do not read `0 affected rows` and conclude **the system completed the business effect** if your design commits a `PROCESSING` marker before the effect. With the **marker + effect in the same transaction** pattern, a committed marker only appears after the effect in that transaction has committed.
 
-Nếu workflow phải giữ state `PENDING/PROCESSING` qua nhiều transactions (vì external API), cần **state machine, lease, fencing, recovery và reconciliation**; không thể áp dụng nguyên xi quy tắc “row exists = success”.
+If a workflow must persist `PENDING/PROCESSING` across multiple transactions (for external APIs), it requires a **state machine, lease, fencing, recovery, and reconciliation**; the simple "row exists = success" rule cannot be applied verbatim.
 
-### 10.4. Việc một event xuất hiện lại không phải lỗi cần báo động
+### 10.4. An Event Reappearing Is Not an Error Requiring Panic
 
-Nhận duplicate là **tình huống bình thường có thể xảy ra** dưới at-least-once delivery. Nếu dedup chính xác và effect đã commit:
+Receiving duplicates is **normal expected behavior** under at-least-once delivery. If dedup is accurate and the effect already committed:
 
-1. Không thực hiện effect lần hai.
-2. ACK delivery mới trên **đúng consuming channel**.
-3. Tăng metric `duplicate_skipped`, ghi log event ID có kiểm soát.
-4. Không throw exception/requeue vô hạn cho một duplicate hợp lệ.
+1. Do not execute the effect a second time.
+2. ACK the new delivery on **the right consuming channel**.
+3. Increment `duplicate_skipped`, log the event ID in a controlled manner.
+4. Do not throw an exception or infinitely requeue a valid duplicate.
 
-Nhưng nếu duplicate mang **payload khác cùng ID**, hoặc marker báo `PROCESSING` chưa có kết quả, đó là trường hợp **conflict/in-flight**, không được tự ACK như một completed duplicate.
+However, if a duplicate carries a **different payload with the same ID**, or a marker reports `PROCESSING` without a result, that is a **conflict/in-flight** case and must not be automatically ACKed as a completed duplicate.
 
-## 11. Java client: lấy `messageId`, kiểm hợp đồng rồi ACK đúng thời điểm
+## 11. Java Client: Reading `messageId`, Checking the Contract, and ACKing at the Right Time
 
-RabbitMQ Java client cho phép đọc `messageId` từ `Delivery.getProperties()`. Ví dụ sau diễn đạt **quy trình nhận**: chỉ một consumer/channel sở hữu ACK; phần xử lý đồng bộ có một transaction database thông qua interface tự định nghĩa.
+The RabbitMQ Java client reads `messageId` from `Delivery.getProperties()`. The following example expresses the **receive flow**: a single consumer/channel owns the ACK; synchronous processing runs a single database transaction via a custom-defined interface.
 
-### 11.1. Luồng consumer
+### 11.1. Consumer Flow
 
 ```mermaid
 sequenceDiagram
@@ -580,9 +580,9 @@ sequenceDiagram
     C->>MQ: basic.ack(tag=17, multiple=false)
 ```
 
-Nếu transaction lỗi, consumer **không ACK thành công**; nhánh lỗi phải phân loại permanent/transient, đưa sang retry/DLQ hoặc durable hold theo chính sách. Không sử dụng `basicNack(..., requeue=true)` vô hạn như một cơ chế sửa lỗi.
+If the transaction fails, the consumer **does not ACK as success**; the error branch must classify permanent/transient errors and route to retry/DLQ or durable hold per policy. Never use infinite `basicNack(..., requeue=true)` as a fix mechanism.
 
-### 11.2. Ví dụ Java RabbitMQ callback
+### 11.2. RabbitMQ Java Callback Example
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -613,7 +613,7 @@ public final class IdempotentConsumer {
                             "Missing stable messageId");
                 }
 
-                // Parser phải xác minh schema, tenant, eventId, operation.
+                // Parser must verify schema, tenant, eventId, operation.
                 OrderPaidEvent event =
                         OrderPaidEvent.parse(body, StandardCharsets.UTF_8);
 
@@ -628,16 +628,16 @@ public final class IdempotentConsumer {
                         event.eventId(),
                         event);
 
-                // applyOnce chỉ return sau DB commit; DUPLICATE cũng ACK.
+                // applyOnce returns only after DB commit; DUPLICATE also ACKs.
                 System.out.println("eventId=" + event.eventId()
                         + " result=" + result);
                 channel.basicAck(tag, false);
             } catch (InvalidEventException permanent) {
-                // Source queue phải có DLX/DLRK phù hợp để đi quarantine.
+                // Source queue must have appropriate DLX/DLRK for quarantine.
                 channel.basicReject(tag, false);
             } catch (Exception transientOrUnknown) {
-                // LAB: không ACK bừa. Production cần retry scheduler,
-                // bounded backoff/attempt budget và lưu trạng thái bền vững.
+                // LAB: do not blindly ACK. Production needs retry scheduler,
+                // bounded backoff/attempt budget, and durable state storage.
                 channel.basicNack(tag, false, false);
             }
         };
@@ -652,33 +652,33 @@ public final class IdempotentConsumer {
 }
 ```
 
-**Các kiểu tự định nghĩa:** `OrderEventProcessor`, `OrderPaidEvent`, `ProcessingResult`, `InvalidEventException`. Chúng là phần hợp đồng minh họa, chưa phải thư viện RabbitMQ có sẵn. `OrderPaidEvent.parse` cũng phải xử lý JSON/charset/size/schema/tenant validation an toàn.
+**Custom-defined types:** `OrderEventProcessor`, `OrderPaidEvent`, `ProcessingResult`, `InvalidEventException`. They are part of the illustrative contract, not built-in RabbitMQ library types. `OrderPaidEvent.parse` must also safely handle JSON/charset/size/schema/tenant validation.
 
-**Không sao chép nguyên xi sang production:**
+**Do not copy verbatim to production:**
 
-- `catch (Exception)` gộp mọi lỗi thành reject-to-DLX, có thể gửi cả lỗi DB tạm thời vào DLQ. Cần **classifier + retry budget + reconciliation**.
-- Nếu DLX/DLRK/binding của source không đúng, `basicReject(..., false)` có thể làm message không được giữ ở DLQ theo độ tin cậy của đường dead-letter hiện hành.
-- `messageId` do publisher đặt; nếu contract không yêu cầu `messageId=eventId` thì phải đọc identity từ nguồn đã được xác thực thay vì tự suy đoán.
-- `Channel` không được chia tùy tiện giữa nhiều threads; ACK trên **channel nhận delivery**. Khi channel mất, delivery tag cũ không dùng được trên channel mới.
-- `basicQos(10)` giới hạn outstanding deliveries, **không** bảo đảm business serialization hoặc đúng thứ tự commit. Handler đồng bộ ở ví dụ làm đơn giản hóa.
-- Với dữ liệu nhạy cảm, không log toàn bộ body; chỉ log IDs, trạng thái và lỗi đã phân loại.
+- `catch (Exception)` lumps all errors into reject-to-DLX, which can send transient DB errors to the DLQ. You need a **classifier + retry budget + reconciliation**.
+- If the source's DLX/DLRK/binding is misconfigured, `basicReject(..., false)` may not retain the message in the DLQ depending on current dead-lettering reliability.
+- `messageId` is set by the publisher; if the contract does not require `messageId=eventId`, read identity from an authenticated source rather than guessing.
+- `Channel` must not be shared carelessly across threads; ACK on the **channel that received the delivery**. When a channel is lost, old delivery tags cannot be used on a new channel.
+- `basicQos(10)` limits outstanding deliveries; it **does not** guarantee business serialization or commit order. The synchronous handler in the example simplifies this.
+- With sensitive data, do not log the entire body; log only IDs, statuses, and classified errors.
 
-### 11.3. Khi `messageId` thiếu phải làm sao?
+### 11.3. What If `messageId` Is Missing?
 
-Không nên tạo UUID mới ngay trong consumer rồi gọi đó là ID chống trùng: khi broker redeliver, một UUID khác sẽ được tạo, biến duplicate thành event mới. Các lựa chọn:
+Do not generate a new UUID inside the consumer and call it a dedup ID: when the broker redelivers, a different UUID will be generated, turning duplicates into new events. Options:
 
-1. **Hợp đồng bắt buộc ID:** reject/quarantine message thiếu `messageId` hoặc `eventId`, thông báo upstream sửa publisher.
-2. **Business key có hợp đồng rõ:** lấy `paymentRequestId` hoặc `invoiceKey` đã được xác minh từ payload, chống trùng nghiệp vụ.
-3. **Legacy integration:** một adapter ở ingress **gắn ID ổn định có khả năng replay** và lưu mapping ở nguồn bền vững.
-4. **Fingerprint có phạm vi rõ:** chỉ cân nhắc nếu domain xác nhận hai payload có cùng canonical form **thật sự là cùng logical event**; không dùng hash body tùy tiện làm default.
+1. **Mandatory ID contract:** reject/quarantine messages missing `messageId` or `eventId`, and notify upstream to fix the publisher.
+2. **Explicitly contracted business key:** extract a verified `paymentRequestId` or `invoiceKey` from the payload to perform business deduplication.
+3. **Legacy integration:** an ingress adapter **assigns a replay-capable stable ID** and persists the mapping in a durable store.
+4. **Clearly scoped fingerprint:** only consider if the domain confirms two payloads with the same canonical form **truly represent the same logical event**; never use an arbitrary body hash as the default.
 
-Hash body có thể nhầm hai message hợp lệ trùng nội dung nhưng là hai thao tác riêng biệt; cũng có thể cho hai bản sao cùng ý định thành **hash khác** vì timestamp, thứ tự JSON fields hoặc metadata.
+Body hashes can confuse two distinct valid operations with identical payloads; conversely, they can give two copies of the same intent **different hashes** due to timestamps, JSON field ordering, or metadata.
 
-## 12. Spring AMQP: transaction + marker trong service khác listener
+## 12. Spring AMQP: Transaction + Marker in a Service Separate from the Listener
 
-Trong Spring Boot/Spring AMQP, `@RabbitListener` là cổng nhận delivery. Logic dedup nên nằm trong một **service transaction độc lập**, để có thể unit/integration test và bảo đảm Spring AOP `@Transactional` hoạt động đúng trên lời gọi qua bean.
+In Spring Boot/Spring AMQP, `@RabbitListener` is the delivery entry point. Dedup logic should live in a **separate transactional service** so it can be unit/integration tested and so Spring AOP `@Transactional` works properly across bean invocations.
 
-### 12.1. Service idempotent với PostgreSQL/JdbcTemplate
+### 12.1. Idempotent Service with PostgreSQL/JdbcTemplate
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -716,8 +716,8 @@ public class InvoiceApplyService {
             return ApplyResult.EVENT_ALREADY_PROCESSED;
         }
 
-        // Định danh invoice áp dụng cho cả hai logical event IDs
-        // cùng yêu cầu tạo FINAL invoice của một order trong một kỳ.
+        // Invoice identity applies even when two logical event IDs
+        // both request creating the FINAL invoice of one order in one period.
         UUID invoiceId = UUID.randomUUID();
         int invoiceInserted = jdbc.update(
                 """
@@ -740,8 +740,8 @@ public class InvoiceApplyService {
             return ApplyResult.APPLIED;
         }
 
-        // Business key đã có; PHẢI kiểm hợp đồng business result
-        // (amount/currency/schema) trước khi xem là duplicate vô hại.
+        // Business key exists; MUST verify business result contract
+        // (amount/currency/schema) before treating as harmless duplicate.
         Integer matches = jdbc.queryForObject(
                 """
                 SELECT COUNT(*) FROM invoices
@@ -768,13 +768,13 @@ public class InvoiceApplyService {
 }
 ```
 
-**Giả định:** PostgreSQL, hai bảng `processed_events` và `invoices` đã được khai báo theo mục 9, `OrderPaidEvent` là DTO có `orderId`, `billingPeriod`, `amountCents`, `currency`. Đây là ví dụ tập trung vào **dedup trong cùng database**; nó chưa có service validation đầy đủ, ledger, hoàn tiền, transaction isolation tùy domain hoặc audit trường hợp conflict.
+**Assumptions:** PostgreSQL, the two tables `processed_events` and `invoices` are declared per Section 9, and `OrderPaidEvent` is a DTO with `orderId`, `billingPeriod`, `amountCents`, `currency`. This example focuses on **dedup within the same database**; it omits full service validation, ledger, refunds, domain-specific transaction isolation, or conflict auditing.
 
-Điểm quan trọng: khi `InvoiceApplyService.applyOnce` trả về, transaction đã commit thành công (nếu không có ngoại lệ và transaction manager hoạt động đúng). Nếu `INSERT invoice` hoặc `SELECT` lỗi, transaction rollback, **marker insert cũng rollback**, nên lần giao sau có thể thử lại.
+Key point: when `InvoiceApplyService.applyOnce` returns, the transaction has committed successfully (assuming no exceptions and a properly working transaction manager). If `INSERT invoice` or `SELECT` fails, the transaction rolls back, and **the marker insert also rolls back**, allowing the next delivery to retry.
 
-**Chính sách conflict:** code ném exception khi cùng business key nhưng amount/currency không khớp. Production cần phân loại thành **PERMANENT_CONFLICT**, lưu case ở **error store/quarantine** và alert, tránh requeue vô hạn. Không xem `COUNT(*)=1` là đủ để phân biệt mọi revision hợp lệ nếu domain cho phép sửa hóa đơn; phải cập nhật contract theo nghiệp vụ thật.
+**Conflict policy:** the code throws an exception on the same business key with mismatched amount/currency. Production must classify this as **PERMANENT_CONFLICT**, persist the case in an **error store/quarantine**, and alert, avoiding infinite requeue. Do not treat `COUNT(*)=1` as sufficient to distinguish all valid revisions if the domain permits editing invoices; update the contract to match actual business rules.
 
-### 12.2. Spring listener đọc cả message property và payload
+### 12.2. Spring Listener Reading Both Message Property and Payload
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -794,7 +794,7 @@ public class BillingInvoiceListener {
         String messageId =
                 message.getMessageProperties().getMessageId();
 
-        // Parser/schema/tenant resolver do ứng dụng triển khai.
+        // Parser/schema/tenant resolver implemented by application.
         OrderPaidEvent event =
                 OrderPaidEvent.fromJson(message.getBody());
 
@@ -806,26 +806,26 @@ public class BillingInvoiceListener {
 
         ApplyResult result = service.applyOnce(
                 event.tenantId(), event.eventId(), event);
-        // Không gọi basicAck ở đây với Spring AUTO:
-        // container ACK khi listener return thành công.
+        // Do not call basicAck here with Spring AUTO:
+        // container ACKs when listener returns normally.
     }
 }
 ```
 
-`OrderPaidEvent.fromJson`, `InvalidEventException` và các class domain là **mẫu cần triển khai**, không phải API Spring AMQP tự cung cấp. `event.tenantId()` phải được xác minh theo principal/source chứ không tin tùy tiện body.
+`OrderPaidEvent.fromJson`, `InvalidEventException`, and domain classes are **templates to implement**, not built-in Spring AMQP APIs. `event.tenantId()` must be verified against the principal/source rather than blindly trusted from the body.
 
-### 12.3. Phân biệt Spring AUTO và AMQP autoAck
+### 12.3. Distinguishing Spring AUTO and AMQP autoAck
 
-Với Spring `AcknowledgeMode.AUTO`, listener container thường ACK sau khi method **trả về thành công**. Điều này khác hẳn `autoAck=true` của AMQP (broker xem delivery được nhận không chờ ứng dụng ACK). Khi listener ném lỗi:
+With Spring `AcknowledgeMode.AUTO`, the listener container typically ACKs after the method **returns normally**. This differs completely from AMQP `autoAck=true` (where the broker considers the delivery settled without waiting for an application ACK). When a listener throws an error:
 
-- Error handler và retry advice quyết định reject/requeue theo cấu hình.
-- Với permanent identity/schema conflict, dùng `AmqpRejectAndDontRequeueException`/custom recoverer theo policy, **đưa tới quarantine đã provision**.
-- Với transient DB failure, dùng retry hữu hạn/backoff, không biến lỗi thành **ACK thành công**.
-- Nếu listener trả về ngay rồi xử lý async fire-and-forget, container có thể ACK **trước DB commit**, làm hỏng logic bảo toàn message. Dùng async acknowledgement contract phù hợp hoặc xử lý đồng bộ cho ví dụ cơ bản.
+- The error handler and retry advice decide reject/requeue per configuration.
+- For permanent identity/schema conflicts, use `AmqpRejectAndDontRequeueException` or a custom recoverer per policy, **routing to a provisioned quarantine**.
+- For transient DB failures, use bounded retries/backoff, never turning an error into a **success ACK**.
+- If a listener returns immediately and processes async fire-and-forget, the container may ACK **before DB commit**, breaking message preservation. Use an appropriate async acknowledgement contract or process synchronously in basic scenarios.
 
-### 12.4. Tại sao `@Transactional` trên listener chưa đủ?
+### 12.4. Why Isn't `@Transactional` on the Listener Enough?
 
-`@Transactional` chỉ quản lý những tài nguyên được transaction manager hỗ trợ. Một handler vừa cập nhật PostgreSQL vừa gọi external payment API và ACK RabbitMQ không tự trở thành một distributed atomic transaction. Mẫu an toàn hơn là:
+`@Transactional` only manages resources supported by the transaction manager. A handler that updates PostgreSQL, calls an external payment API, and ACKs RabbitMQ does not automatically form a distributed atomic transaction. A safer pattern is:
 
 ```text
 RabbitMQ message
@@ -833,20 +833,20 @@ RabbitMQ message
 DB transaction:
     - processed_events marker
     - business state update
-    - outbox intent cho external side effect
+    - outbox intent for external side effect
     ↓
 COMMIT
     ↓
 Consumer ACK
     ↓
-Outbox relay → external API với stable idempotency key
+Outbox relay → external API with stable idempotency key
 ```
 
-Đừng gọi payment gateway rồi ghi `processed_events` sau đó mà giả định transaction PostgreSQL sẽ rollback được charge ở gateway nếu DB commit lỗi.
+Never call a payment gateway and write `processed_events` afterward while assuming a PostgreSQL transaction can roll back the gateway charge if the DB commit fails.
 
-## 13. Hai message với ID khác nhau: business uniqueness là hàng rào cuối
+## 13. Two Messages with Different IDs: Business Uniqueness Is the Final Barrier
 
-Một ví dụ thường gặp ở hệ thống xuất hóa đơn:
+A common example in invoicing systems:
 
 ```json
 {
@@ -861,7 +861,7 @@ Một ví dụ thường gặp ở hệ thống xuất hóa đơn:
 }
 ```
 
-Message tiếp theo:
+Next message:
 
 ```json
 {
@@ -876,20 +876,20 @@ Message tiếp theo:
 }
 ```
 
-Khi hai messages vào `billing.work`:
+When both messages arrive in `billing.work`:
 
-| Lớp | `evt-A` | `evt-B` | Kết quả |
+| Layer | `evt-A` | `evt-B` | Result |
 | --- | --- | --- | --- |
-| Event dedup `(group,eventId)` | Chưa có → xử lý | Khác ID → cũng chưa có | Cả hai được xem là event mới |
-| Unique invoice business key | Chưa có → insert | Đã có → không insert | **Chỉ một invoice** |
-| Payload consistency | Amount/currency đúng | Cùng amount/currency | Có thể coi business already applied |
-| ACK | Sau commit | Sau xác nhận invariant trong transaction | Không vòng retry vô hạn |
+| Event dedup `(group,eventId)` | Absent → process | Different ID → also absent | Both treated as new events |
+| Unique invoice business key | Absent → insert | Present → do not insert | **Only one invoice** |
+| Payload consistency | Correct amount/currency | Same amount/currency | Can treat as business already applied |
+| ACK | After commit | After verifying invariant in transaction | No infinite retry loop |
 
-Nếu `evt-B` thay `amountCents=999999`, kết quả khác: **cùng business operation key nhưng nội dung mâu thuẫn**. Không tự bỏ qua vì “ID trùng”, và cũng không tự tạo invoice mới. Cần **conflict/quarantine, audit và quyết định nghiệp vụ**.
+If `evt-B` changes `amountCents=999999`, the outcome differs: **same business operation key, conflicting content**. Do not skip it as "same ID", and do not create a new invoice. This requires **conflict/quarantine, auditing, and a business decision**.
 
-## 14. Key contract nên được ghi vào schema/sự kiện
+## 14. Key Contracts Should Be Explicit in the Schema/Event
 
-Một hợp đồng event rõ ràng:
+A clear event contract:
 
 ```json
 {
@@ -913,21 +913,21 @@ Một hợp đồng event rõ ràng:
 }
 ```
 
-### Contract khuyến nghị
+### Recommended Contract
 
-- `eventId`: duy nhất theo scope định nghĩa; **không đổi khi replay cùng domain event**.
-- `BasicProperties.messageId=eventId`: quy ước nhất quán nếu consumer dùng `messageId` để event dedup.
-- `aggregateId/aggregateVersion`: phục vụ sequencing/projection; **không dùng aggregateId một mình** làm event dedup.
-- `paymentRequestId`: khóa cho **payment operation** nếu nghiệp vụ yêu cầu một capture cho request đó.
-- `correlationId/causationId`: để trace quan hệ giữa các bước; **không mặc định là dedup key**.
-- `schemaVersion`: giúp parser hiểu định dạng; thay schemaVersion **không tự biến một business event thành event mới**.
-- `source`/`tenantId`: namespace nếu cần; xác minh authorization từ nguồn thực.
+- `eventId`: unique within the defined scope; **unchanged when replaying the same domain event**.
+- `BasicProperties.messageId=eventId`: consistent convention if consumers use `messageId` for event dedup.
+- `aggregateId/aggregateVersion`: serves sequencing/projections; **do not use `aggregateId` alone** for event dedup.
+- `paymentRequestId`: key for the **payment operation** if business rules require one capture per request.
+- `correlationId/causationId`: traces relationships between steps; **not a dedup key by default**.
+- `schemaVersion`: helps parsers understand the format; bumping `schemaVersion` **does not turn an existing business event into a new event**.
+- `source`/`tenantId`: namespace if needed; verify authorization from the true source.
 
-**Schema evolution:** nếu event cũ được replay sau nâng cấp schema, nên giữ `eventId` ban đầu. Nếu mục tiêu là **rebuild projection** từ events cũ, sử dụng `projectionVersion/rebuildScope` riêng để cho phép tính toán lại, thay vì đổi ID domain event bất chấp downstream side effects.
+**Schema evolution:** if an old event is replayed after a schema upgrade, keep the original `eventId`. If the goal is **rebuilding a projection** from old events, use a separate `projectionVersion/rebuildScope` to permit recomputation rather than changing domain event IDs regardless of downstream side effects.
 
-## 15. External side effect: thanh toán, email và HTTP không cùng transaction với DB
+## 15. External Side Effects: Payments, Emails, and HTTP Do Not Share a DB Transaction
 
-Nếu consumer cập nhật database **và** gọi một hệ thống ngoài, chỉ dùng `processed_events` chưa chắc đủ để tránh side effect lặp. Một trong những cửa sổ lỗi khó nhất:
+If a consumer updates a database **and** calls an external system, `processed_events` alone may not suffice to prevent repeated side effects. One of the hardest failure windows:
 
 ```mermaid
 sequenceDiagram
@@ -938,68 +938,68 @@ sequenceDiagram
     MQ-->>C: Deliver evt-42
     C->>PG: Capture payment pay-7
     PG-->>C: HTTP 200 CAPTURED
-    Note over C: Process crash trước DB commit/ACK
+    Note over C: Process crashes before DB commit/ACK
     MQ-->>C: Redelivery evt-42
-    C->>DB: Chưa có processed marker
-    Note over C: Nếu gọi capture ID mới, có nguy cơ trừ tiền lần hai
+    C->>DB: No processed marker yet
+    Note over C: Calling capture with a new ID risks charging twice
 ```
 
-Ngay cả khi messageId giống nhau, **không có marker DB** vì transaction chưa commit. Nếu API gateway không hỗ trợ idempotency hoặc truy vấn trạng thái, hệ thống không thể suy một cách chắc chắn chỉ từ RabbitMQ rằng lần capture đầu đã xảy ra hay chưa.
+Even with the same `messageId`, **there is no DB marker** because the transaction never committed. If the gateway API does not support idempotency or status queries, the system cannot reliably deduce from RabbitMQ alone whether the first capture occurred.
 
-### 15.1. Giữ ổn định external idempotency key
+### 15.1. Keep the External Idempotency Key Stable
 
-Nếu gateway hỗ trợ idempotency theo một key, ứng dụng nên dùng **business operation ID** ổn định:
+If the gateway supports an idempotency key, the application should use a stable **business operation ID**:
 
 ```text
 paymentRequestId = pay-7
 external idempotency key = merchant-12:CAPTURE:pay-7
 
-RabbitMQ lần 1:
+RabbitMQ attempt 1:
   messageId=evt-A
   paymentRequestId=pay-7
 
-RabbitMQ lần 2 / re-drive:
-  messageId=evt-A hoặc evt-B
+RabbitMQ attempt 2 / re-drive:
+  messageId=evt-A or evt-B
   paymentRequestId=pay-7
 
-Gateway requests đều dùng CÙNG external idempotency key.
+All gateway requests use the SAME external idempotency key.
 ```
 
-Key `merchant-12:CAPTURE:pay-7` là minh họa; cần đảm bảo giới hạn độ dài/charset, thời gian lưu idempotency và semantics response của gateway thực tế. **Không phải API nào cũng giữ idempotency key vĩnh viễn**: nếu provider hết thời hạn cache, một retry muộn vẫn có thể tạo charge mới, nên ứng dụng cần reconciliation/ledger.
+The key `merchant-12:CAPTURE:pay-7` is illustrative; ensure compliance with the actual gateway's length/charset limits, idempotency retention period, and response semantics. **Not every API retains idempotency keys forever**: if the provider cache expires, a late retry can still create a new charge, so the application needs reconciliation/ledgers.
 
-### 15.2. Workflow kết hợp state store và external API
+### 15.2. Workflow Combining State Store and External API
 
 ```mermaid
 flowchart TD
     D["RabbitMQ delivery"] --> L["Claim operationId<br/>durable state + lease"]
     L --> S{"Operation status?"}
-    S -->|COMPLETED| A["ACK delivery, không gọi lại"]
-    S -->|PROCESSING bởi worker khác| H["Defer/hold có giới hạn<br/>không tự ACK bừa"]
+    S -->|COMPLETED| A["ACK delivery, do not call again"]
+    S -->|PROCESSING by another worker| H["Bounded defer/hold<br/>do not blindly ACK"]
     S -->|NEW/RETRYABLE| E["Call external API<br/>stable idempotency key"]
     E --> R{"External response"}
     R -->|Success| COM["Commit COMPLETED + result"]
     COM --> A
     R -->|Timeout/unknown| U["Persist UNKNOWN<br/>query status/reconcile"]
-    U --> A2["ACK chỉ sau durable handoff"]
+    U --> A2["ACK only after durable handoff"]
     R -->|Permanent conflict| F["Persist FAILED_FINAL<br/>quarantine"]
     F --> A2
 ```
 
-**Điểm dừng quan trọng:** khi external side effect ở trạng thái `UNKNOWN`, không coi HTTP timeout là chắc chắn thất bại; đừng tạo một idempotency key khác để “thử mới”. Nếu external API không hỗ trợ khóa chống trùng, chỉ có thể xây các quy trình nghiệp vụ giảm rủi ro/đối soát/compensation, không hứa exactly-once tuyệt đối.
+**Critical checkpoint:** when an external side effect is in `UNKNOWN` state, do not assume an HTTP timeout means definite failure; do not generate a new idempotency key to "try fresh". If the external API does not support dedup keys, you can only build risk-mitigation/reconciliation/compensation workflows, not promise absolute exactly-once.
 
-### 15.3. API hỗ trợ idempotency thường cần cả payload consistency
+### 15.3. Idempotent APIs Usually Also Require Payload Consistency
 
-Một payment request có cùng idempotency key nhưng lần sau thay `amount=125000` thành `amount=500000` **không** được tự động xem là cùng tác vụ hợp lệ. Nên lưu **request fingerprint và expected result** cho business operation. Khi một key được dùng lại với payload khác, trả lỗi conflict và alert thay vì thực hiện yêu cầu mới.
+A payment request with the same idempotency key that later changes `amount=125000` to `amount=500000` **must not** be automatically treated as the same valid operation. Store the **request fingerprint and expected result** for the business operation. When a key is reused with a different payload, return a conflict error and alert rather than executing the new request.
 
-### 15.4. Email và webhook cũng có business uniqueness
+### 15.4. Emails and Webhooks Also Have Business Uniqueness
 
-Một message `CustomerRegistered` có thể được gửi lại. Nếu yêu cầu “chỉ gửi một welcome email trong campaign X”, ID nghiệp vụ phù hợp là **`(customerId, campaignId, messagePurpose)`**, không nhất thiết `eventId`. Nhưng nếu cùng customer được phép nhận **nhiều thông báo hợp lệ**, sử dụng `customerId` đơn lẻ sẽ làm mất những lần gửi sau.
+A `CustomerRegistered` message can be redelivered. If the requirement is "send at most one welcome email in campaign X", the right business ID is **`(customerId, campaignId, messagePurpose)`**, not necessarily `eventId`. Conversely, if the same customer is allowed to receive **multiple legitimate notifications**, using `customerId` alone drops subsequent sends.
 
-Với email provider không có idempotent send API, lưu **send intent** và theo dõi provider message/status; khi timeout sau lệnh send, chuyển sang reconciliation hoặc chấp nhận một chiến lược at-least-once có thể gửi trùng theo thỏa thuận nghiệp vụ. Không dùng `messageId` để tuyên bố chắc chắn không thể gửi email hai lần.
+With an email provider lacking an idempotent send API, persist the **send intent** and track the provider message/status; upon timeout after sending, move to reconciliation or accept an at-least-once strategy that may send duplicates per business agreement. Never use `messageId` to claim emails cannot possibly be sent twice.
 
-## 16. In-progress marker, lease và fencing: khi effect không thể nằm cùng transaction
+## 16. In-Progress Markers, Leases, and Fencing: When Effects Cannot Share a Transaction
 
-Mẫu **marker + effect trong một DB transaction** của mục 9 rất mạnh, nhưng một lần gọi external API có thể kéo dài nhiều giây hoặc timeout không rõ. Không nên giữ PostgreSQL transaction mở qua toàn bộ network call. Khi phải chia nhiều transactions, lưu trạng thái rõ:
+The **marker + effect in one DB transaction** pattern from Section 9 is strong, but an external API call may take seconds or time out ambiguously. Never hold a PostgreSQL transaction open across a network call. When splitting across transactions, persist explicit states:
 
 ```text
 NEW → PROCESSING → COMPLETED
@@ -1008,7 +1008,7 @@ NEW → PROCESSING → COMPLETED
            └────→ FAILED_FINAL
 ```
 
-### 16.1. Bảng operation idempotency
+### 16.1. Operation Idempotency Table
 
 ```sql
 CREATE TABLE business_operations (
@@ -1026,39 +1026,39 @@ CREATE TABLE business_operations (
 );
 ```
 
-Ở đây `payload_digest` chỉ hỗ trợ **phát hiện cùng key nhưng payload khác**, không phải nguồn chính tạo ID. Digest phải tính trên **canonical business fields**, dùng thuật toán và phiên bản canonicalization được kiểm soát; nếu dữ liệu có bí mật dễ đoán, cân nhắc HMAC hoặc lưu các trường đã mã hóa thay vì công bố hash ra ngoài.
+Here `payload_digest` only helps **detect same key with different payload**, not serve as the primary ID source. The digest must be computed over **canonical business fields** using a controlled algorithm and canonicalization version; if the data contains guessable secrets, consider HMAC or storing encrypted fields instead of exposing raw hashes.
 
-### 16.2. Phân biệt ba trạng thái marker
+### 16.2. Distinguishing Three Marker States
 
-| Marker state | Ý nghĩa | Consumer nhận lại cùng operation ID nên làm gì? |
+| Marker State | Meaning | What Should a Consumer Receiving the Same Operation ID Do? |
 | --- | --- | --- |
-| `COMPLETED` | Kết quả nghiệp vụ đã được commit/đối soát | Không thực hiện side effect lại, trả/ghi nhận kết quả cũ |
-| `PROCESSING` (lease còn hiệu lực) | Có worker đang giữ quyền xử lý | Không tự chạy song song; defer/đợi có giới hạn |
-| `PROCESSING` (lease hết) | Owner có thể chết hoặc bị treo | Claim thế hệ mới có fencing; đối soát effect cũ trước retry |
-| `UNKNOWN` | Side effect có thể đã thực hiện | Truy vấn downstream/idempotency status, không gửi lại mù |
-| `FAILED_FINAL` | Đã có kết luận không tự retry | Quarantine/manual review theo policy |
-| `RETRY_READY` | Đã xác định được phép thử lại | Claim trong budget, dùng cùng business operation ID |
+| `COMPLETED` | Business outcome committed/reconciled | Do not re-execute side effect; return/record prior result |
+| `PROCESSING` (lease valid) | Another worker currently holds processing rights | Do not run in parallel; defer/wait with bounds |
+| `PROCESSING` (lease expired) | Owner may have died or stalled | Claim new generation with fencing; reconcile prior effect before retrying |
+| `UNKNOWN` | Side effect may already have occurred | Query downstream/idempotency status; do not blindly resend |
+| `FAILED_FINAL` | Concluded not to auto-retry | Quarantine/manual review per policy |
+| `RETRY_READY` | Confirmed eligible for retry | Claim within budget, using the same business operation ID |
 
-**Không bao giờ coi `PROCESSING` committed marker là “đã xử lý xong”**. Nếu ACK mọi duplicate khi thấy row tồn tại, công việc đang dở có thể bị mất khi worker owner thực tế đã chết.
+**Never treat a committed `PROCESSING` marker as "already finished".** If every duplicate is ACKed simply because a row exists, in-flight work can be lost when the owning worker actually died.
 
-### 16.3. Lease và fencing generation
+### 16.3. Lease and Fencing Generation
 
 ```text
 Operation pay-7:
   Generation=12, owner=worker-A
   Lease timeout
 
-Worker B claim:
+Worker B claims:
   Generation=13, owner=worker-B
 
-Worker A tỉnh dậy, thử ghi result với generation=12
+Worker A wakes up, tries to write result with generation=12
   UPDATE ... WHERE generation=12 → 0 rows
-  Không được ghi đè trạng thái của worker B
+  Cannot overwrite worker B's state
 ```
 
-Fencing bảo vệ **state store**, nhưng **không tự ngăn một request HTTP cũ đang chạy** tiếp tục tác động lên gateway. Vì thế vẫn cần stable gateway idempotency key/reconciliation. Lease quá ngắn có thể tạo overlap; lease quá dài khiến recovery chậm. Chọn theo timeout/heartbeat thực tế và theo dõi expired leases.
+Fencing protects the **state store**, but **does not automatically stop an already in-flight HTTP request** from affecting the gateway. Hence a stable gateway idempotency key/reconciliation is still needed. A lease too short causes overlaps; a lease too long slows recovery. Size it based on real timeouts/heartbeats and monitor expired leases.
 
-### 16.4. Outbox và inbox phối hợp
+### 16.4. Combining Outbox and Inbox
 
 ```mermaid
 flowchart LR
@@ -1070,24 +1070,24 @@ flowchart LR
     API --> REC["Business result<br/>COMPLETED / UNKNOWN"]
 ```
 
-Consumer chỉ ACK RabbitMQ sau khi **DB transaction lưu inbox/intent** thành công. Outbox worker sau đó thực hiện external side effect có idempotency. Cách tách này giảm phụ thuộc vào broker delivery lifecycle, nhưng tạo yêu cầu vận hành **outbox/inbox backlog, retention, leases và deadline**.
+The consumer only ACKs RabbitMQ after the **DB transaction storing inbox/intent** succeeds. The outbox worker then executes the external side effect with idempotency. This decoupling reduces reliance on the broker delivery lifecycle, while introducing operational duties for **outbox/inbox backlogs, retention, leases, and deadlines**.
 
-## 17. Ordering và version: `messageId` không đủ bảo vệ trạng thái
+## 17. Ordering and Versions: `messageId` Is Insufficient to Protect State
 
-Cho dù event IDs được dedupe hoàn hảo, hai event hợp lệ khác ID vẫn có thể đến **sai thứ tự**:
+Even if event IDs are deduplicated perfectly, two valid events with different IDs can arrive **out of order**:
 
 ```text
 Order-42:
   evt-8  version=8  PAID
   evt-9  version=9  SHIPPED
 
-RabbitMQ deliver evt-9 trước evt-8.
+RabbitMQ delivers evt-9 before evt-8.
 ```
 
-Nếu consumer chỉ kiểm `processed_events(eventId)`, cả hai là mới, và `SHIPPED` có thể commit trước `PAID`. Cần thêm **aggregate version/sequence**:
+If the consumer only checks `processed_events(eventId)`, both are new, and `SHIPPED` can commit before `PAID`. You must add **aggregate version/sequence**:
 
 ```sql
--- Ví dụ cập nhật projection đúng phiên bản:
+-- Example version-guarded projection update:
 UPDATE order_projection
 SET status = :next_status,
     aggregate_version = :incoming_version
@@ -1096,35 +1096,35 @@ WHERE tenant_id = :tenant_id
   AND aggregate_version = :incoming_version - 1;
 ```
 
-Kết quả affected rows:
+Affected rows result:
 
-- `1`: có thể áp dụng transition nếu business rules hợp lệ.
-- `0`: cần phân biệt **duplicate/cũ**, **version gap**, **missing aggregate** hoặc **concurrent update conflict**; không tự ACK rồi bỏ event không có nguồn khôi phục.
+- `1`: transition can be applied if business rules are valid.
+- `0`: must distinguish **duplicate/stale**, **version gap**, **missing aggregate**, or **concurrent update conflict**; do not ACK and drop an event without a recovery source.
 
-### 17.1. Khi gặp version gap
+### 17.1. When Encountering a Version Gap
 
-Nếu version 9 đến trước 8 và consumer giữ 9 **unacked** với prefetch=1 trong khi 8 nằm phía sau cùng queue, có thể tạo **vòng chờ**. Thay vì chờ vô hạn:
+If version 9 arrives before 8 and the consumer holds 9 **unacked** with `prefetch=1` while 8 sits behind it in the same queue, a **deadlock** can occur. Instead of waiting indefinitely:
 
-1. Lưu event 9 vào **durable inbox/hold store theo `(aggregateId, version)`**.
-2. ACK delivery 9 **chỉ sau inbox commit**.
-3. Tiếp tục nhận version 8, áp dụng nó nếu hợp lệ.
-4. Sau đó lấy event 9 từ inbox để áp dụng.
-5. Nếu quá thời gian mà không có version 8, điều tra source/outbox và reconciliate.
+1. Persist event 9 in a **durable inbox/hold store keyed by `(aggregateId, version)`**.
+2. ACK delivery 9 **only after the inbox commit**.
+3. Continue consuming version 8 and apply it if valid.
+4. Then pull event 9 from the inbox and apply it.
+5. If version 8 does not arrive within a timeout, investigate the source/outbox and reconcile.
 
-### 17.2. Khi replay projection
+### 17.2. When Replaying Projections
 
-Một projection mới có thể cần **đọc lại toàn bộ sự kiện cũ để tính lại trạng thái**; đó không phải “duplicate delivery cần bỏ hết”. Có thể dùng:
+A new projection may need to **re-read all historical events to recompute state**; that is not a "duplicate delivery to discard". You can use:
 
 ```text
 Original effect scope: orders-projection-v1
 Rebuild effect scope:  orders-projection-v2-rebuild
 ```
 
-Trong scope rebuild, việc áp lại cùng eventId là **có chủ đích** cho projection mới. Nhưng **không tái chạy external payment/send-email** theo scope rebuild: chúng là side effects không cần replay. Tách **pure projections** khỏi **irreversible side effects** và định nghĩa scope của từng consumer effect rõ ràng.
+Within the rebuild scope, reapplying the same `eventId` is **intentional** for the new projection. However, **never re-run external payments/emails** under a rebuild scope: those are non-replayable side effects. Separate **pure projections** from **irreversible side effects** and define each consumer effect's scope explicitly.
 
-## 18. Fanout nhiều queue: mỗi consumer group có quyền xử lý cùng event
+## 18. Multi-Queue Fanout: Each Consumer Group Has the Right to Process the Same Event
 
-RabbitMQ exchange `orders.events` có thể route `OrderPaid(evt-42)` tới nhiều queues:
+RabbitMQ exchange `orders.events` can route `OrderPaid(evt-42)` to multiple queues:
 
 ```mermaid
 flowchart TB
@@ -1136,70 +1136,70 @@ flowchart TB
     NQ --> N["Notification effect<br/>scope=notification"]
 ```
 
-Đây **không phải duplicate cần triệt tiêu giữa các queues**. Billing, Audit và Notification có **ba nghĩa vụ xử lý độc lập**. Nếu dùng một global unique marker chỉ trên `eventId=evt-42`, consumer đầu tiên commit có thể khiến hai consumer khác **bỏ công việc hợp lệ**.
+These are **not duplicates to suppress across queues**. Billing, Audit, and Notification have **three independent processing obligations**. If a global unique marker on `eventId=evt-42` alone is used, whichever consumer commits first can cause the other two to **drop valid work**.
 
-| Queue / consumer effect | Dedup key hợp lệ | Business key bổ sung |
+| Queue / Consumer Effect | Valid Dedup Key | Additional Business Key |
 | --- | --- | --- |
 | `billing.jobs` | `(tenant, billing, evt-42)` | `(tenant, paymentRequestId)` |
-| `audit.jobs` | `(tenant, audit, evt-42)` | `(tenant, auditEventId)` theo contract |
+| `audit.jobs` | `(tenant, audit, evt-42)` | `(tenant, auditEventId)` per contract |
 | `notification.jobs` | `(tenant, notification, evt-42)` | `(customerId, campaignId, purpose)` |
 
-Nếu một event phải gửi **hai loại notification** độc lập trong cùng consumer group, cần tách effect scope hoặc atomic transaction của cả hai effects; không đánh dấu chung `processed(evt-42)` thành công trước khi cả hai nghĩa vụ được ghi bền vững.
+If one event must send **two independent notification types** within the same consumer group, separate the effect scopes or place both effects in an atomic transaction; never mark the whole `processed(evt-42)` as succeeded before both obligations are durably persisted.
 
-### Re-drive từ DLQ cũng có thể tạo bản sao ở các nhóm khác
+### Re-Driving from DLQ Can Also Produce Copies in Other Groups
 
-Giả sử chỉ Audit thất bại, operator publish lại `evt-42` vào **exchange gốc**. Broker có thể route lại tới **Billing và Notification** dù hai nhóm đã thành công. Mỗi group phải có dedup độc lập; tốt hơn, **route retry có phạm vi đúng consumer group** khi nghiệp vụ yêu cầu chỉ replay Audit.
+Suppose only Audit failed, and an operator republishes `evt-42` to the **original exchange**. The broker can route it again to **Billing and Notification** even though those two groups already succeeded. Each group must have independent dedup; better yet, **route retries scoped specifically to the target consumer group** when the business only wants to replay Audit.
 
-## 19. Retention: nhớ khóa chống trùng trong bao lâu?
+## 19. Retention: How Long Should Deduplication Keys Be Remembered?
 
-Một thiết kế dedupe thường hoạt động tốt khi mới triển khai, nhưng sau vài tháng đội vận hành đặt job **xóa toàn bộ `processed_events` cũ hơn 7 ngày** để giảm dung lượng. Nếu một DLQ được re-drive sau 30 ngày, cùng event có thể được xử lý lại vì marker đã bị xóa.
+A dedup design often works well at launch, until months later the ops team schedules a job to **delete all `processed_events` older than 7 days** to save space. If a DLQ is re-driven after 30 days, the same event can be reprocessed because its marker was deleted.
 
-### 19.1. Các mốc thời gian cần cộng vào bài toán
+### 19.1. Timelines to Include in the Equation
 
 ```text
-T0               Event phát lần đầu
-T0 + 1h          Consumer đã apply, ghi processed marker
-T0 + 7d          Job dọn marker cũ
-T0 + 30d         Operator re-drive event từ DLQ
-                  -> Marker không còn, duplicate có thể apply lại
+T0               Event emitted for the first time
+T0 + 1h          Consumer applied it, wrote processed marker
+T0 + 7d          Cleanup job deletes old markers
+T0 + 30d         Operator re-drives event from DLQ
+                  -> Marker gone, duplicate can be reapplied
 ```
 
-**Idempotency retention phải tương thích cửa sổ replay**, không chỉ thời gian message bình thường nằm trong queue. Những nguồn replay gồm:
+**Idempotency retention must match the replay window**, not merely how long a message normally sits in a queue. Replay sources include:
 
-- Consumer redelivery sau failover/restart.
-- Publisher outbox giữ pending lâu vì broker resource alarm.
-- DLQ/quarantine chờ operator triage hàng ngày/hàng tuần.
-- Batch reprocessing, khôi phục backup, rebuild projections.
-- Client retry theo hợp đồng API.
-- Các side effects tài chính có vòng đời kiểm tra/settlement dài.
+- Consumer redeliveries after failover/restart.
+- Publisher outbox holding pending items during a broker resource alarm.
+- DLQ/quarantine awaiting daily/weekly operator triage.
+- Batch reprocessing, backup restores, projection rebuilds.
+- Client retries per API contract.
+- Financial side effects with long verification/settlement lifecycles.
 
-### 19.2. Phân biệt marker và business constraint
+### 19.2. Distinguishing Markers and Business Constraints
 
-| Bằng chứng | Retention điển hình theo contract | Khi bị xóa |
+| Evidence | Typical Retention per Contract | When Deleted |
 | --- | --- | --- |
-| `processed_events(eventId)` | Tối thiểu đủ cho replay window/SLAs | Event cũ có thể được xem như mới |
-| `invoices` với unique invoice business key | Theo vòng đời hồ sơ nghiệp vụ | Không còn chứng cứ invoice đã tạo |
-| `business_operations(paymentRequestId)` | Theo thời hạn idempotency/settlement | Payment operation cũ có thể chạy lại |
-| API idempotency response cache | Theo retry window công bố cho clients | Client retry quá hạn có thể thành request mới |
-| DLQ/quarantine record | Theo triage và compliance rules | Mất khả năng phục hồi sự kiện lỗi |
-| Outbox event | Cho tới publish confirmed/replay audit theo chính sách | Có thể mất nguồn để phát lại |
+| `processed_events(eventId)` | At least long enough for replay windows/SLAs | Old events may be treated as new |
+| `invoices` with unique invoice business key | Business record lifecycle | No proof remains that invoice was created |
+| `business_operations(paymentRequestId)` | Idempotency/settlement window | Old payment operation may re-run |
+| API idempotency response cache | Published client retry window | Expired client retries may become new requests |
+| DLQ/quarantine record | Triage and compliance rules | Lose ability to recover failed events |
+| Outbox event | Until publish confirmed/replay audit per policy | May lose source for republishing |
 
-**Business unique constraint có thể bền hơn marker ngắn hạn.** Ví dụ dù xóa `processed_events` sau 90 ngày, unique invoice key vẫn có thể chặn tạo hóa đơn trùng. Nhưng không vì vậy mà xóa hết markers khi còn những side effects khác **không có constraint tương đương**.
+**Business unique constraints can outlive short-term markers.** For instance, even if `processed_events` is purged after 90 days, a unique invoice key can still block duplicate invoice creation. Still, do not wipe out markers while other side effects lack **equivalent constraints**.
 
-### 19.3. Chiến lược lưu trữ có giới hạn
+### 19.3. Bounded Storage Strategies
 
-- Dùng **partitioning theo thời gian/scope**, archive marker phù hợp thay vì giữ một bảng nóng vô hạn.
-- Với side effect không thể lặp như thanh toán, lưu **business operation/result** lâu theo quy định domain.
-- Nếu muốn xóa markers, xác định **max supported replay age** và chặn/manual review sự kiện quá cũ chưa thể đối soát.
-- Giữ **schema version, event type/source/scope** đủ để hiểu key của dữ liệu lịch sử.
-- Đảm bảo retention của **outbox/inbox/DLQ** không xung đột bất ngờ.
-- Việc xóa/anonymize theo quyền riêng tư vẫn phải tuân thủ chính sách dữ liệu; có thể dùng reference/tombstone không chứa raw PII khi được phép.
+- Use **time/scope partitioning** and archive markers properly instead of keeping one unbounded hot table.
+- For non-repeatable side effects like payments, retain **business operations/results** long-term per domain regulations.
+- If markers must be deleted, define a **max supported replay age** and block/manually review events too old to reconcile.
+- Keep **schema version, event type/source/scope** sufficient to interpret historical keys.
+- Ensure **outbox/inbox/DLQ** retentions do not conflict unexpectedly.
+- Privacy deletions/anonymization must still comply with data policies; references/tombstones without raw PII can be used where permitted.
 
-**Không có thời hạn lưu chung cho mọi hệ thống.** Mỗi consumer effect cần một hợp đồng replay/retention cụ thể, đủ để chứng minh nguyên tắc chống trùng.
+**There is no universal retention period for every system.** Each consumer effect needs an explicit replay/retention contract adequate to uphold deduplication.
 
-## 20. “Cùng khóa, khác payload” là conflict, không phải duplicate vô hại
+## 20. "Same Key, Different Payload" Is a Conflict, Not a Harmless Duplicate
 
-Nếu một client gửi:
+Suppose a client sends:
 
 ```json
 {
@@ -1210,7 +1210,7 @@ Nếu một client gửi:
 }
 ```
 
-Sau đó gửi lại:
+And later resends:
 
 ```json
 {
@@ -1221,107 +1221,107 @@ Sau đó gửi lại:
 }
 ```
 
-Cùng `idempotencyKey` nhưng số tiền khác nhau. Nếu code đơn giản “key đã có → trả success”, người dùng có thể tưởng yêu cầu `150000` đã được thu trong khi chỉ có giao dịch `125000`. Nếu code “key mới/đổi số tiền → chạy tiếp” thì vi phạm ý nghĩa idempotency key.
+Same `idempotencyKey`, different amount. If the code simply says "key exists → return success", the user may think `150000` was charged when only `125000` occurred. If the code says "key is new/amount changed → proceed", it violates the meaning of an idempotency key.
 
-### 20.1. Phân loại ba trường hợp
+### 20.1. Classifying Three Cases
 
-| Key | Payload theo business contract | Xử lý |
+| Key | Payload per Business Contract | Handling |
 | --- | --- | --- |
-| **Chưa tồn tại** | Hợp lệ | Claim operation, thực hiện mới |
-| **Đã tồn tại** | Tương đương về ý nghĩa nghiệp vụ | Trả kết quả cũ/ACK duplicate sau xác minh trạng thái |
-| **Đã tồn tại** | Không tương đương / conflict | Báo lỗi `IDEMPOTENCY_KEY_CONFLICT`, không thực hiện side effect mới |
+| **Does not exist** | Valid | Claim operation, execute fresh |
+| **Already exists** | Semantically equivalent | Return prior result / ACK duplicate after verifying state |
+| **Already exists** | Non-equivalent / conflict | Raise `IDEMPOTENCY_KEY_CONFLICT`, do not execute new side effect |
 
-**Không dùng equality của raw JSON bytes** nếu các trường không quan trọng như `requestedAt`, order field hay whitespace có thể đổi mà vẫn là cùng yêu cầu. Ngược lại, không bỏ qua field quan trọng như `amount`, `currency`, `payee`, `invoiceType`. Nên định nghĩa canonicalization **có version** và kiểm logic tương đương theo domain.
+**Do not use raw JSON byte equality** if non-essential fields like `requestedAt`, field order, or whitespace can change while representing the same request. Conversely, never ignore critical fields like `amount`, `currency`, `payee`, `invoiceType`. Define **versioned canonicalization** and check domain equivalence.
 
-### 20.2. Chuẩn hóa khóa trước khi lưu
+### 20.2. Normalizing Keys Before Storage
 
-Một số quy tắc cần quyết định:
+Rules to decide:
 
-- `pay-42` và `PAY-42`: **cùng hay khác**?
-- `2026-11-01T00:00:00Z` và `2026-11-01T07:00:00+07:00`: có cùng một thời điểm không?
-- `1250.00` và `1250`: cùng số tiền không? Nên dùng **integer minor units** khi nghiệp vụ cho phép.
-- Unicode normalization trong external references.
-- `null`/missing/empty string có cùng nghĩa không?
-- `invoicePeriod` theo timezone nào? Có dùng khoảng [start,end) chuẩn không?
+- Are `pay-42` and `PAY-42` **the same or different**?
+- Are `2026-11-01T00:00:00Z` and `2026-11-01T07:00:00+07:00` the same instant?
+- Are `1250.00` and `1250` the same amount? Prefer **integer minor units** where the business allows.
+- Unicode normalization in external references.
+- Do `null`/missing/empty string mean the same thing?
+- Which timezone governs `invoicePeriod`? Is a standard `[start,end)` interval used?
 
-Không dùng `String.trim().toLowerCase()` cho mọi trường bất chấp semantics; ví dụ một số provider IDs hoặc token có phân biệt chữ hoa/thường.
+Do not blindly apply `String.trim().toLowerCase()` to every field regardless of semantics; some provider IDs or tokens are case-sensitive.
 
-### 20.3. Hash payload không giải quyết business identity
+### 20.3. Payload Hashing Does Not Solve Business Identity
 
-Một số hệ thống lấy `SHA-256(body)` làm dedup key. Cách này có rủi ro:
+Some systems take `SHA-256(body)` as the dedup key. This carries risks:
 
-1. Hai yêu cầu **hợp lệ độc lập** có body giống hệt sẽ bị coi duplicate.
-2. Cùng một yêu cầu có thêm timestamp/tracing field sẽ tạo hash khác.
-3. Canonical JSON sai có thể làm kết quả không ổn định giữa languages.
-4. Hash không có **scope/effect identity**, có thể gộp nhầm các consumers.
-5. Công khai hash của dữ liệu dễ đoán có thể làm lộ thông tin qua dictionary attacks.
+1. Two **independently valid requests** with identical bodies get treated as duplicates.
+2. Adding a timestamp/tracing field to the same request yields a different hash.
+3. Inconsistent canonical JSON produces unstable hashes across languages.
+4. Hashes lack **scope/effect identity**, risking merging across consumers.
+5. Exposing hashes of guessable data can leak information via dictionary attacks.
 
-Dùng hash/fingerprint để **kiểm conflict cho một business idempotency key đã có**, không thay thế việc chọn logical operation ID.
+Use hashes/fingerprints to **check for conflicts on an already-chosen business idempotency key**, not to replace selecting a logical operation ID.
 
-## 21. DLX, retries, quorum queue và độ tin cậy của dedup
+## 21. DLX, Retries, Quorum Queues, and Dedupe Reliability
 
-Dedup phải chịu được các cơ chế RabbitMQ mà người phát triển dùng để làm hệ thống tin cậy hơn:
+Dedup must withstand the very RabbitMQ mechanisms developers use to make systems more reliable:
 
-### 21.1. Consumer manual ACK và redelivery
+### 21.1. Consumer Manual ACK and Redelivery
 
-`basicAck(tag,false)` xác nhận **delivery** trên channel, không xác nhận business state. Quy trình đúng cho effect cùng database:
+`basicAck(tag,false)` settles a **delivery** on the channel, not business state. The right flow for effects in the same database:
 
 ```text
 Receive → validate → DB transaction (marker + business effect)
         → COMMIT OK → consumer basicAck
 ```
 
-Nếu DB commit thành công nhưng ACK thất lạc, RabbitMQ có thể redeliver; unique marker giúp xử lý lại an toàn. Nếu ACK được gửi trước DB commit rồi process crash, broker có thể coi delivery đã xong và **không redeliver**, dù business effect chưa thực hiện.
+If DB commit succeeds and the ACK is lost, RabbitMQ can redeliver; the unique marker keeps reprocessing safe. If the ACK is sent before DB commit and the process crashes, the broker may consider the delivery finished and **not redeliver**, even though the business effect never occurred.
 
-### 21.2. Publisher confirms và outbox replay
+### 21.2. Publisher Confirms and Outbox Replay
 
-Publisher ACK xác nhận broker tiếp nhận publish theo semantics, không phải consumer completed. Nếu ACK publisher thất lạc, relay retry có thể làm cùng `eventId` xuất hiện **nhiều message copies**; dedup theo stable event ID sẽ lọc ở ứng dụng.
+Publisher ACK confirms the broker accepted the publish per its semantics, not that the consumer completed. If a publisher ACK is lost, relay retries can cause the same `eventId` to appear in **multiple message copies**; deduplicating by a stable event ID filters them in the application.
 
-### 21.3. Dead-letter, TTL retry và manual re-drive
+### 21.3. Dead-Lettering, TTL Retries, and Manual Re-Drive
 
-RabbitMQ có thể thêm `x-death` khi message bị dead-letter, và TTL retry queue có thể đưa message trở lại source sau một khoảng chờ. Đừng thay business `eventId` khi đưa qua retry lane, **trừ khi thật sự tạo một business event mới theo contract**.
+RabbitMQ can add `x-death` when a message is dead-lettered, and a TTL retry queue can route messages back to the source after a delay. Do not alter the business `eventId` across the retry lane, **unless genuinely creating a new business event per contract**.
 
-Đối với DLQ:
+For DLQs:
 
-- Source queue có DLX/DLRK/binding đúng là điều kiện để message đến DLQ.
-- DLQ phải có owner, retention và re-drive policy.
-- Re-drive **giữ cùng logical event ID** cho replay của cùng event.
-- Nếu thực chất là **compensating command** mới, tạo `commandId` mới, ghi `causationId` tới event cũ và bảo vệ business effect bằng key riêng.
+- Source queues need valid DLX/DLRK/bindings for messages to reach the DLQ.
+- DLQs must have an owner, retention, and re-drive policy.
+- Re-drive **preserves the same logical event ID** when replaying the same event.
+- If it is actually a new **compensating command**, create a new `commandId`, set `causationId` to the old event, and guard the business effect with its own key.
 
-### 21.4. Quorum queue không tự dedupe theo `messageId`
+### 21.4. Quorum Queues Do Not Auto-Dedupe by `messageId`
 
-Quorum queue giúp quản lý replicated queue availability/durability theo semantics của nó; nó **không biến `BasicProperties.messageId` thành một unique key tự kiểm cho toàn broker**. Quorum `delivery-limit` chặn một số vòng redelivery, nhưng không biết invoice đã được tạo hay gateway đã capture payment. Business dedup vẫn phải nằm ở application/domain state.
+Quorum queues manage replicated queue availability/durability per their semantics; they **do not turn `BasicProperties.messageId` into a broker-wide unique dedup key**. Quorum `delivery-limit` caps redelivery loops, yet does not know whether an invoice was created or a gateway captured payment. Business dedup must remain in application/domain state.
 
-### 21.5. SAC không thay business idempotency
+### 21.5. SAC Does Not Replace Business Idempotency
 
-Single Active Consumer giới hạn **một consumer registration active mỗi queue** nhưng một active consumer vẫn có thể xử lý nhiều deliveries song song (`prefetch>1` + async tasks). Nếu crash sau commit trước ACK, standby có thể nhận redelivery. Vẫn cần unique key/transaction/idempotency.
+Single Active Consumer limits **one active consumer registration per queue**, yet an active consumer can still process multiple deliveries concurrently (`prefetch>1` + async tasks). If it crashes after commit before ACK, the standby can receive redeliveries. Unique keys, transactions, and idempotency are still needed.
 
-**Không có một switch RabbitMQ nào thay thế tất cả:** `durable`, `persistent`, `publisher confirms`, `consumer ACK`, `quorum`, `SAC`, `DLX` đều giải quyết **những lớp vấn đề khác nhau**. Chống trùng đúng cần **business identity + durable state + atomic effect**.
+**No single RabbitMQ switch replaces everything:** `durable`, `persistent`, `publisher confirms`, `consumer ACK`, `quorum`, `SAC`, and `DLX` each solve **different layers of problems**. Proper deduplication requires **business identity + durable state + atomic effects**.
 
-## 22. Monitoring: phải đo duplicate ở đúng lớp
+## 22. Monitoring: Measure Duplicates at the Right Layer
 
-Một hệ thống có **duplicate deliveries** nhiều nhưng **zero duplicate business effects** có thể hoạt động đúng theo thiết kế at-least-once. Ngược lại, một hệ thống không có flag `redelivered=true` vẫn có thể thực hiện **hai payment requests cùng ý định** vì publisher đã tạo hai messageIds mới.
+A system with many **duplicate deliveries** yet **zero duplicate business effects** may be operating completely correctly under an at-least-once design. Conversely, a system with zero `redelivered=true` flags can still execute **two identical-intent payment requests** because the publisher generated two new `messageId`s.
 
-### 22.1. Các chỉ số nên theo dõi
+### 22.1. Metrics to Track
 
-| Nhóm | Metric/biến quan sát | Diễn giải |
+| Group | Metric / Observable | Interpretation |
 | --- | --- | --- |
-| Broker delivery | Delivery rate, redelivery rate, ready/unacked | Có replay hoặc crash/ACK loss không? |
-| Producer/outbox | Outbox retry count, publisher confirm timeout | Vì sao producer có thể publish duplicate? |
-| Event dedup | `event_duplicate_skipped_total` | Cùng event ID được nhận nhiều lần ở một scope |
-| Business dedup | `business_operation_already_applied_total` | Hai event IDs khác nhau cùng yêu cầu một operation |
-| Identity quality | `message_id_missing_total`, `event_id_mismatch_total` | Publisher không tuân hợp đồng identity |
-| Conflict | `idempotency_conflict_total` | Cùng operation key, payload/result không khớp |
-| Transaction | Unique constraint conflict/retry count, commit latency | DB có race/lock contention không? |
-| Processing state | `operation_inflight`, `operation_unknown`, stale leases | Có công việc bị treo hoặc kết quả chưa rõ? |
-| Retention | Oldest processed marker, upcoming cleanup, replay age | Đang xóa marker trước replay window không? |
-| External effects | Gateway idempotency hit/status reconciliation | Tác vụ bên ngoài có bị gọi lại không? |
-| Business invariant | Double invoice/charge detected, version conflict | Có vi phạm **kết quả nghiệp vụ** không? |
-| DLQ | DLQ ready/age/re-drive rate | Event cũ có thể quay về sau retention không? |
+| Broker delivery | Delivery rate, redelivery rate, ready/unacked | Are replays or crash/ACK losses occurring? |
+| Producer/outbox | Outbox retry count, publisher confirm timeouts | Why might the producer be publishing duplicates? |
+| Event dedup | `event_duplicate_skipped_total` | Same event ID received multiple times in a scope |
+| Business dedup | `business_operation_already_applied_total` | Different event IDs requesting the same operation |
+| Identity quality | `message_id_missing_total`, `event_id_mismatch_total` | Publisher violating identity contract |
+| Conflict | `idempotency_conflict_total` | Same operation key, mismatched payload/result |
+| Transaction | Unique constraint conflict/retry count, commit latency | Is the DB experiencing races/lock contention? |
+| Processing state | `operation_inflight`, `operation_unknown`, stale leases | Is work stalled or outcomes unknown? |
+| Retention | Oldest processed marker, upcoming cleanup, replay age | Are markers being deleted before the replay window? |
+| External effects | Gateway idempotency hit/status reconciliation | Are external calls being re-invoked? |
+| Business invariant | Double invoice/charge detected, version conflict | Are **business outcomes** being violated? |
+| DLQ | DLQ ready/age/re-drive rate | Could old events return past retention? |
 
-Tên metrics trong bảng là **khái niệm thiết kế**, không phải RabbitMQ tự xuất tất cả. Application phải instrument các quyết định dedup và state transitions.
+The metric names in the table are **design concepts**, not all automatically exported by RabbitMQ. The application must instrument dedup decisions and state transitions.
 
-### 22.2. Tên metric minh họa ở ứng dụng
+### 22.2. Illustrative Application Metric Names
 
 ```text
 message_identity_missing_total{producer,consumer_group}
@@ -1336,9 +1336,9 @@ processed_marker_retention_age_seconds{consumer_group}
 dlq_redrive_replayed_total{consumer_group}
 ```
 
-Không dùng `messageId`, `eventId`, `customerId`, `orderId` làm **Prometheus labels có cardinality không giới hạn**. Giữ các ID đó trong structured logs/traces có kiểm soát truy cập và retention phù hợp. Metric theo producer/consumer group/effect type nên có tập nhãn hữu hạn.
+Never use `messageId`, `eventId`, `customerId`, or `orderId` as **unbounded-cardinality Prometheus labels**. Keep those IDs in structured logs/traces with appropriate access controls and retention. Metrics per producer/consumer group/effect type should have bounded label sets.
 
-### 22.3. Log minh họa cho hai lớp chống trùng
+### 22.3. Illustrative Logs for Two Layers of Deduplication
 
 ```text
 INFO event-received messageId=evt-42 eventId=evt-42
@@ -1356,86 +1356,86 @@ INFO invoice-already-applied invoiceKey=order-42:FINAL:2026-11
      eventId=evt-99 reason=same-business-operation
 ```
 
-Log là **minh họa do ứng dụng tự ghi**, không phải RabbitMQ tự log tất cả business events. Nếu có dữ liệu nhạy cảm, dùng reference/safe IDs hoặc masking theo chuẩn doanh nghiệp.
+Logs are **illustrative and application-emitted**; RabbitMQ does not log all business events by itself. If sensitive data is present, use safe references/IDs or enterprise-standard masking.
 
-### 22.4. Alert nên phân biệt benign duplicates với bất thường
+### 22.4. Alerts Should Distinguish Benign Duplicates from Anomalies
 
-Đôi lúc số `event_dedup_skipped_total` tăng sau rolling deployment là hệ quả có thể đoán được của consumer crash sau commit, và không nhất thiết nghĩa mất dữ liệu. Nhưng cần điều tra nếu:
+Occasionally, a rise in `event_dedup_skipped_total` after a rolling deployment is a predictable result of consumer crashes after commit and does not necessarily mean data loss. However, investigate if:
 
-- `idempotency_conflict_total` tăng: **cùng key nhưng payload khác**.
-- `message_id_missing_total` tăng đột biến sau release producer.
-- Event replay age vượt thời gian retention marker.
-- `business_duplicate_effect_detected_total > 0` đối với effect nghiêm trọng.
-- Số operations `UNKNOWN` tăng và không được đối soát trong SLA.
-- Duplicate publisher attempts tăng do broker blocked/confirm timeout.
-- DLQ re-drive làm nhiều consumer groups xử lý lại.
+- `idempotency_conflict_total` spikes: **same key, different payload**.
+- `message_id_missing_total` jumps after a producer release.
+- Event replay age exceeds marker retention.
+- `business_duplicate_effect_detected_total > 0` for critical effects.
+- `UNKNOWN` operations accumulate and are not reconciled within SLA.
+- Duplicate publisher attempts rise due to blocked broker / confirm timeouts.
+- DLQ re-drives cause multiple consumer groups to reprocess.
 
-**Giá trị success cuối cùng:** không chỉ “dedup hit rate cao”, mà là **mỗi business operation có kết quả hợp lệ và có thể đối soát**, kể cả dưới duplicate/retry/crash.
+**Ultimate measure of success:** not just a "high dedup hit rate", but that **every business operation produces a valid, reconcilable outcome**, even under duplicates, retries, and crashes.
 
-## 23. Runbook: phát hiện tạo hóa đơn trùng dù đã có `messageId`
+## 23. Runbook: Duplicate Invoice Detected Despite `messageId`
 
-Khi người vận hành báo `order-42` có hai hóa đơn, cần tìm xem đây là **duplicate message**, **duplicate operation** hay **business contract cho phép nhiều hóa đơn**.
+When an operator reports that `order-42` has two invoices, determine whether this is a **duplicate message**, a **duplicate operation**, or a **business contract allowing multiple invoices**.
 
-### Bước 1 — Chọn nguồn sự thật của business effect
+### Step 1 — Select the Business-Effect Source of Truth
 
-Thu thập:
+Collect:
 
-- Hai `invoiceId`, `tenantId`, `orderId`, `invoiceType`, `billingPeriod`, amount/currency.
-- Event IDs và `BasicProperties.messageId` từ structured logs nếu có.
+- Both `invoiceId`s, `tenantId`, `orderId`, `invoiceType`, `billingPeriod`, amount/currency.
+- Event IDs and `BasicProperties.messageId` from structured logs if available.
 - `paymentRequestId`/`commandId`, correlation/causation IDs.
-- Source system, consumer group, deployments và thời điểm DB commit.
-- Có một unique invoice key trong DB chưa? Nếu có, scope/columns đúng không?
+- Source system, consumer group, deployments, and DB commit timestamps.
+- Does a unique invoice key exist in the DB? If so, are the scope/columns right?
 
-Không chỉ xem RabbitMQ Management queue depth vì nó **không cho biết đã tạo bao nhiêu invoices**.
+Do not look solely at RabbitMQ Management queue depth, because it **does not show how many invoices were created**.
 
-### Bước 2 — Đối chiếu các ID theo hai trục
+### Step 2 — Reconcile IDs Along Both Axes
 
-| Phát hiện | Khả năng nguyên nhân | Hướng khắc phục |
+| Finding | Likely Cause | Remediation |
 | --- | --- | --- |
-| Cùng `messageId`, cùng `eventId`, hai invoices | Marker không atomic với effect, scope sai hoặc retention mất | Transaction + unique constraint + audit |
-| Khác `messageId`, cùng `eventId`, hai invoices | Producer không gắn property ổn định, consumer chỉ tin messageId | Dedupe theo stable eventId + contract |
-| Khác `messageId`, khác `eventId`, cùng payment request | Business dedup thiếu | Unique operation ID + downstream idempotency |
-| Cùng `orderId`, invoiceType/period khác | Có thể hai nghiệp vụ hợp lệ | Kiểm domain contract, không xóa nhầm |
-| Cùng key, amount khác | Conflict, không phải benign duplicate | Quarantine/reconciliation |
-| Billing và Audit cùng eventId | Hai consumer effects khác nhau | Scope marker theo consumerGroup |
-| DLQ re-drive message cũ sau cleanup | Marker retention quá ngắn | Sửa retention, business constraint |
-| External gateway charge hai lần nhưng DB marker một | Gateway call nằm ngoài transaction | External idempotency key/status reconciliation |
+| Same `messageId`, same `eventId`, two invoices | Marker not atomic with effect, wrong scope, or retention lost | Transaction + unique constraint + audit |
+| Different `messageId`, same `eventId`, two invoices | Producer did not attach stable property; consumer trusted `messageId` only | Dedupe by stable `eventId` + contract |
+| Different `messageId`, different `eventId`, same payment request | Missing business dedup | Unique operation ID + downstream idempotency |
+| Same `orderId`, different invoiceType/period | Possibly two legitimate operations | Check domain contract; do not delete by mistake |
+| Same key, different amount | Conflict, not a benign duplicate | Quarantine/reconciliation |
+| Billing and Audit same `eventId` | Two different consumer effects | Scope marker by `consumerGroup` |
+| DLQ re-drive of old message after cleanup | Marker retention too short | Fix retention, business constraint |
+| External gateway charged twice while DB marker has one | Gateway call outside transaction | External idempotency key/status reconciliation |
 
-### Bước 3 — Kiểm luồng ACK và retry
+### Step 3 — Check ACK and Retry Flow
 
-1. Consumer ACK **trước hay sau** DB commit?
-2. Publisher confirm bị timeout rồi outbox relay có tạo `messageId` mới không?
-3. Spring listener có `@Async void` hoặc fire-and-forget dẫn tới ACK sớm không?
-4. DLX/retry queue/re-drive có giữ `eventId` cũ không?
-5. Có nhiều replicas kiểm `exists` rồi insert rời transaction không?
-6. Có `Redis SETNX`/cache marker được đánh dấu trước effect không?
-7. Có lỗi `406 unknown delivery tag`, channel reconnect, stale consumer làm lặp không?
-8. Có source-of-truth để đối soát kết quả external API khi timeout không?
+1. Did consumer ACK **before or after** DB commit?
+2. Did publisher confirm time out and did the outbox relay generate a new `messageId`?
+3. Does the Spring listener use `@Async void` or fire-and-forget causing early ACK?
+4. Do DLX/retry queue/re-drive preserve the old `eventId`?
+5. Are multiple replicas checking `exists` then inserting outside a transaction?
+6. Is a `Redis SETNX`/cache marker being set before the effect?
+7. Are `406 unknown delivery tag` errors, channel reconnects, or stale consumers causing repeats?
+8. Is there a source of truth to reconcile external API outcomes on timeout?
 
-### Bước 4 — Kiểm constraints và schema
+### Step 4 — Inspect Constraints and Schema
 
-Với PostgreSQL, dùng các truy vấn **đọc-only** thích hợp trong môi trường được cấp quyền, ví dụ:
+For PostgreSQL, use appropriate **read-only** queries in an authorized environment, e.g.:
 
 ```sql
--- Kiểm các invoice theo business key.
+-- Check invoices by business key.
 SELECT tenant_id, order_id, invoice_type, billing_period,
        COUNT(*) AS invoice_count
 FROM invoices
 GROUP BY tenant_id, order_id, invoice_type, billing_period
 HAVING COUNT(*) > 1;
 
--- Kiểm marker của đúng scope/event khi cần.
+-- Check marker for the right scope/event if needed.
 SELECT tenant_id, consumer_group, event_id, processed_at
 FROM processed_events
 WHERE event_id = :event_id;
 ```
 
-Đây là queries theo **schema ví dụ** của bài, không phải bảng RabbitMQ. Khi hệ thống đã có dữ liệu trùng, **không tạo unique constraint bằng một script phá dữ liệu**; cần phân loại invoice nào là hợp lệ, audit, bù trừ theo chính sách kế toán và migration có kiểm soát.
+These queries follow the **article's example schema**, not RabbitMQ internal tables. When a system already has duplicate data, **do not add a unique constraint via a data-destroying script**; classify which invoice is valid, audit, and compensate per accounting policy with a controlled migration.
 
-### Bước 5 — Kiểm topology nếu đã re-drive hoặc có nhiều consumer groups
+### Step 5 — Check Topology If Re-Driven or Multiple Consumer Groups Exist
 
 ```bash
-# Read-only examples, chỉnh vhost theo hạ tầng:
+# Read-only examples, adjust vhost per infrastructure:
 rabbitmqctl list_queues -p /orders \
   name type consumers messages_ready messages_unacknowledged
 rabbitmqctl list_bindings -p /orders \
@@ -1443,281 +1443,281 @@ rabbitmqctl list_bindings -p /orders \
 rabbitmqctl list_policies -p /orders
 ```
 
-Dấu `\` là cú pháp nối dòng POSIX shell; trên PowerShell đặt mỗi lệnh một dòng. Dùng Management UI/HTTP API đọc metadata để xác minh DLX/queues/bindings; **không purge/delete queue** để chứng minh bài toán chống trùng.
+`\` is POSIX shell line-continuation syntax; in PowerShell put each command on one line. Use Management UI/HTTP API to read metadata and verify DLX/queues/bindings; **never purge/delete queues** to test deduplication.
 
-### Bước 6 — Khống chế sự cố và phục hồi
+### Step 6 — Contain the Incident and Recover
 
-Nếu phát hiện side effect trùng:
+If duplicate side effects are detected:
 
-1. **Giảm/tạm dừng nguồn tạo side effect** đang sai nhưng giữ event/outbox/inbox bền vững.
-2. Chặn những business operations cùng key chưa rõ kết quả; chuyển sang `UNKNOWN`/manual review.
-3. Sửa **identity contract hoặc unique constraints** và test trước khi mở lại.
-4. Kiểm migration idempotency keys/payload digest/retention.
-5. Đối soát/compensate các invoice/payment trùng theo quy trình nghiệp vụ được phê duyệt.
-6. Re-drive có scope chính xác, không phát lại event qua mọi consumer groups một cách tùy tiện.
-7. Xác nhận business invariants, completion và audit.
+1. **Throttle/pause the faulty side-effect source** while keeping events/outbox/inbox durable.
+2. Block in-progress business operations sharing unclear keys; move to `UNKNOWN`/manual review.
+3. Fix the **identity contract or unique constraints** and test before reopening.
+4. Check migrations of idempotency keys/payload digests/retention.
+5. Reconcile/compensate duplicate invoices/payments per approved business process.
+6. Re-drive with an exact scope, rather than broadcasting events across all consumer groups indiscriminately.
+7. Verify business invariants, completion, and audit trails.
 
-Không tự động **refund, xóa hóa đơn hoặc purge data** chỉ vì một duplicate alert; đây là các hành động có hậu quả nghiệp vụ cần quyết định của owner.
+Never automatically **refund, delete invoices, or purge data** solely upon a duplicate alert; these actions have business consequences requiring owner approval.
 
-## 24. Ma trận sự cố: khóa nào bảo vệ được điều gì?
+## 24. Incident Matrix: Which Key Protects Against What?
 
-| Tình huống | Khóa phù hợp | Cần thêm gì? |
+| Situation | Appropriate Key | What Else Is Needed? |
 | --- | --- | --- |
-| Consumer redelivery cùng messageId | Stable `(group,messageId)` hoặc `(group,eventId)` | Atomic processed marker |
-| Publisher timeout rồi retry với ID khác | Business event ID ổn định/đọc từ outbox | Sửa publisher identity, không randomize mỗi attempt |
-| HTTP create order retry với request ID cũ | `(tenant,requestId)` | Payload conflict validation, response replay |
-| Hai domain events tạo cùng final invoice | `(tenant,order,invoiceType,period)` | Unique constraint ở invoice table |
-| Payment capture có nhiều request retries | `(merchant,paymentRequestId)` | Gateway idempotency, status reconciliation |
-| Một order có nhiều payments hợp lệ | `paymentRequestId`, không chỉ orderId | Domain contract cho nhiều operations |
-| Billing và Audit cùng event | `(consumerGroup,eventId)` | Separate scopes/effects |
+| Consumer redelivery same `messageId` | Stable `(group,messageId)` or `(group,eventId)` | Atomic processed marker |
+| Publisher timeout then retry with different ID | Stable business event ID/read from outbox | Fix publisher identity, do not randomize per attempt |
+| HTTP create order retry with old request ID | `(tenant,requestId)` | Payload conflict validation, response replay |
+| Two domain events creating same final invoice | `(tenant,order,invoiceType,period)` | Unique constraint on invoice table |
+| Payment capture with multiple request retries | `(merchant,paymentRequestId)` | Gateway idempotency, status reconciliation |
+| One order with multiple valid payments | `paymentRequestId`, not `orderId` alone | Domain contract for multiple operations |
+| Billing and Audit on same event | `(consumerGroup,eventId)` | Separate scopes/effects |
 | Same ID, different payload | Operation key + canonical fingerprint | Conflict policy/quarantine |
-| Event thiếu messageId | Payload eventId đã xác thực hoặc quarantine | Không tạo UUID mỗi delivery |
-| DLQ re-drive sau 30 ngày | Stable eventId + business unique key | Retention/replay contract |
-| Quorum consumer failover | Stable eventId | Dedup transaction sau redelivery |
-| Version 9 đến trước 8 | `(aggregateId,version)` + eventId | Conditional transition/durable gap inbox |
-| External API timeout sau charge | Payment operation key | Reconcile, không retry mù |
-| Worker A lease hết, B xử lý lại | Operation ID + claim generation | Fencing/lease/idempotency |
-| Projection rebuild | `(projectionScope,eventId)` | Rebuild scope riêng, không re-run external effects |
-| Same `messageId` ở hai tenants | `(tenant,consumerGroup,messageId)` | Tenant authorization |
-| Cùng body gửi hai lần hợp lệ | Distinct logical operation IDs | Không dùng hash body làm key mặc định |
-| Source message có nhiều side effects | `(effectType,eventId)` hoặc atomic joint transaction | Không mark toàn event done khi effect còn pending |
+| Event missing `messageId` | Validated payload `eventId` or quarantine | Never generate a UUID per delivery |
+| DLQ re-drive after 30 days | Stable `eventId` + business unique key | Retention/replay contract |
+| Quorum consumer failover | Stable `eventId` | Dedup transaction after redelivery |
+| Version 9 arrives before 8 | `(aggregateId,version)` + `eventId` | Conditional transition/durable gap inbox |
+| External API timeout after charge | Payment operation key | Reconcile, do not blind-retry |
+| Worker A lease expires, B reprocesses | Operation ID + claim generation | Fencing/lease/idempotency |
+| Projection rebuild | `(projectionScope,eventId)` | Separate rebuild scope, do not re-run external effects |
+| Same `messageId` in two tenants | `(tenant,consumerGroup,messageId)` | Tenant authorization |
+| Same body sent twice legitimately | Distinct logical operation IDs | Never use body hash as default key |
+| Source message has multiple side effects | `(effectType,eventId)` or atomic joint transaction | Never mark whole event done while an effect is pending |
 
-## 25. Bảo mật và phân quyền của khóa idempotency
+## 25. Security and Authorization of Idempotency Keys
 
-Idempotency key thường xuất hiện trong API headers, RabbitMQ properties và database. Nó có thể trở thành một **vùng tấn công** nếu người gửi được quyền tùy ý chọn key và kết quả được trả từ cache mà không xác thực scope.
+Idempotency keys commonly appear in API headers, RabbitMQ properties, and databases. They can become an **attack surface** if senders can arbitrarily pick keys and results are served from cache without validating scope.
 
-### 25.1. Những nguyên tắc cần áp dụng
+### 25.1. Principles to Apply
 
-1. **Xác thực publisher/tenant** trước khi chọn namespace. Một sender tenant A không được dùng event ID của tenant B để nhận kết quả hoặc chặn công việc của B.
-2. **Không dùng idempotency key làm access token**. Key là định danh thao tác, không chứng minh người gọi có quyền đối với tài nguyên đó.
-3. Trước khi trả **kết quả đã xử lý cũ**, vẫn kiểm tra authorization, tenant isolation và payload consistency.
-4. Giới hạn độ dài/charset của IDs để tránh DB index abuse, log injection, oversized properties và high-cardinality metrics.
-5. Đặt quotas cho số unique requests/keys mà một tenant có thể tạo.
-6. Không log payload nhạy cảm; hash/fingerprint cũng cần chính sách dữ liệu và bảo mật nếu nó tiết lộ thông tin dễ đoán.
-7. Mã hóa/retention/backup bảng `processed_events`, `business_operations` theo phân loại dữ liệu.
-8. Tách quyền `configure` queue/policy khỏi quyền business consumer `read` và publisher `write`.
-9. Không dùng replay/re-drive như con đường né kiểm soát authorization hoặc business invariants.
+1. **Authenticate publisher/tenant** before selecting the namespace. A sender in tenant A must never use tenant B's event ID to retrieve results or block B's work.
+2. **Never use an idempotency key as an access token**. The key identifies an operation; it does not prove the caller has permission on that resource.
+3. Before returning a **cached prior processed result**, still check authorization, tenant isolation, and payload consistency.
+4. Bound key length/charset to prevent DB index abuse, log injection, oversized properties, and high-cardinality metrics.
+5. Set quotas on how many unique requests/keys a tenant can create.
+6. Do not log sensitive payloads; hashes/fingerprints also need data security policies if they expose guessable values.
+7. Encrypt/retain/back up `processed_events` and `business_operations` tables per data classification.
+8. Separate queue/policy `configure` privileges from business consumer `read` and publisher `write` permissions.
+9. Never use replay/re-drive as a path to bypass authorization or business invariants.
 
-### 25.2. Một key do client gửi không phải sự thật bất biến
+### 25.2. A Client-Supplied Key Is Not an Immutable Truth
 
-Với public API, client có thể dùng lại cùng key nhưng đổi payload; server phải phát hiện conflict. Với internal publisher, có thể tin cậy hơn nếu được xác thực, nhưng vẫn cần **schema validation và unique constraints** để chịu được bug/rollout sai.
+For public APIs, a client may reuse the same key while altering the payload; the server must detect the conflict. For internal publishers, they can be more trusted if authenticated, yet still require **schema validation and unique constraints** to survive bugs or bad rollouts.
 
-**Không đặt sự an toàn của hệ thống thanh toán chỉ vào lời hứa “producer sẽ không bao giờ tạo ID trùng”**. Các rào chắn bên dưới cần có kiểm soát độc lập.
+**Do not stake payment system safety solely on the promise "the producer will never generate duplicate IDs".** Underlying barriers need independent enforcement.
 
-## 26. Bài thực hành: chứng minh dedup đúng dưới những tình huống lỗi
+## 26. Hands-On Lab: Proving Correct Deduplication Under Failure Scenarios
 
-**Môi trường:** RabbitMQ development/test hoặc container độc lập, vhost `dedup-lab`, database test và dữ liệu giả. Không xử lý thanh toán thật, không xóa queue production, không cố ý làm mất quorum trên cluster đang phục vụ. Các bài tập yêu cầu **kiểm tra database/side effects**, không chỉ đếm message đã ACK.
+**Environment:** development/test RabbitMQ or standalone container, `dedup-lab` vhost, test database, and synthetic data. Never process real payments, delete production queues, or deliberately break quorum on a live cluster. Exercises require **checking the database/side effects**, not merely counting ACKed messages.
 
-### Bài 1 — `messageId` ổn định khi publisher retry
+### Exercise 1 — Stable `messageId` Across Publisher Retries
 
-1. Tạo outbox event `eventId=evt-lab-1`, body và type cố định.
-2. Publish vào durable queue test với `messageId=evt-lab-1`.
-3. Giả lập publisher không nhận confirm rồi **publish lại cùng eventId**.
-4. Cho consumer nhận cả hai copies; ghi marker `(billing,evt-lab-1)` trong DB.
-5. Kiểm event được apply đúng một lần, bản sao nhận lần hai được ACK sau khi tìm marker.
+1. Create outbox event `eventId=evt-lab-1`, with fixed body and type.
+2. Publish to a durable test queue with `messageId=evt-lab-1`.
+3. Simulate the publisher missing the confirm, then **republish the same eventId**.
+4. Have the consumer receive both copies; write marker `(billing,evt-lab-1)` in the DB.
+5. Verify the event is applied once and the second copy is ACKed after finding the marker.
 
-**PASS:** `messageId` giữ nguyên qua publish attempts, business effect count = 1, broker có thể deliver 2 lần.
+**PASS:** `messageId` stays constant across publish attempts, business effect count = 1, broker may deliver twice.
 
-### Bài 2 — Publisher retry tạo UUID mới gây duplicate event
+### Exercise 2 — Publisher Retry Generating New UUID Causes Duplicate Event
 
-1. Publish cùng logical event hai lần nhưng dùng `messageId=uuid-A` và `uuid-B`.
-2. Chạy consumer chỉ dedup bằng messageId, quan sát **hai bản ghi processed markers**.
-3. Đặt một business unique constraint trên invoice operation key.
-4. Chạy lại và xác minh invoice count = 1 dù hai event IDs khác nhau.
-5. Sửa publisher dùng **eventId từ outbox** thay vì UUID tại mỗi publish attempt.
+1. Publish the same logical event twice, using `messageId=uuid-A` and `uuid-B`.
+2. Run a consumer that only dedupes by `messageId`; observe **two processed marker rows**.
+3. Add a business unique constraint on the invoice operation key.
+4. Re-run and verify invoice count = 1 despite two different event IDs.
+5. Fix the publisher to use **eventId from the outbox** instead of generating a UUID on every publish attempt.
 
-**PASS:** nêu được hạn chế của message ID và vai trò bảo vệ của business uniqueness.
+**PASS:** demonstrates the limitation of `messageId` and the protective role of business uniqueness.
 
-### Bài 3 — Dùng `orderId` một mình làm key làm mất nghiệp vụ hợp lệ
+### Exercise 3 — Using `orderId` Alone as Key Drops Legitimate Work
 
-1. Tạo các events `OrderCreated`, `OrderPaid`, `OrderShipped` với cùng `orderId=order-42`.
-2. Consumer test sử dụng dedup key `orderId` đơn lẻ, quan sát hai events cuối bị skip sai.
-3. Thay bằng `(consumerGroup,eventId)` để chống replay và `(orderId,version)` cho state transition.
-4. Kiểm database chuyển lần lượt CREATED → PAID → SHIPPED đúng contract.
+1. Create events `OrderCreated`, `OrderPaid`, `OrderShipped` all with `orderId=order-42`.
+2. Test consumer uses `orderId` alone as dedup key; observe the last two events wrongly skipped.
+3. Replace with `(consumerGroup,eventId)` to prevent replays and `(orderId,version)` for state transitions.
+4. Verify the database transitions sequentially CREATED → PAID → SHIPPED per contract.
 
-**PASS:** ba events hợp lệ đều được xử lý, replay một event không tạo effect thứ hai.
+**PASS:** all three valid events are processed; replaying one event creates no second effect.
 
-### Bài 4 — Hai consumer groups cùng nhận một event
+### Exercise 4 — Two Consumer Groups Receiving the Same Event
 
-1. Bind `billing.jobs` và `audit.jobs` với `order.paid` trong exchange test.
-2. Publish một event `evt-lab-4`.
-3. Dùng **global unique(eventId)**, quan sát consumer group chạy sau có thể bị skip sai.
-4. Sửa marker key thành `(consumerGroup,eventId)` và chạy lại.
-5. Kiểm Billing tạo invoice **một lần**, Audit lưu audit record **một lần**.
+1. Bind `billing.jobs` and `audit.jobs` to `order.paid` in a test exchange.
+2. Publish one event `evt-lab-4`.
+3. Using **global `unique(eventId)`**, observe the second group can be wrongly skipped.
+4. Fix the marker key to `(consumerGroup,eventId)` and re-run.
+5. Verify Billing creates an invoice **once** and Audit writes an audit record **once**.
 
-**PASS:** cùng eventId có hai **side effects đúng chủ đích ở hai scopes**, không gây cross-group suppression.
+**PASS:** the same `eventId` produces two **intended side effects in two scopes**, without cross-group suppression.
 
-### Bài 5 — Concurrent duplicates với PostgreSQL unique constraint
+### Exercise 5 — Concurrent Duplicates with PostgreSQL Unique Constraint
 
-1. Tạo hai workers cùng nhận cùng event ID (hai publish copies trong lab).
-2. Dùng barrier để hai transactions cùng chuẩn bị insert marker một lúc.
-3. Thực hiện `INSERT ... ON CONFLICT DO NOTHING` và business update **trong một transaction**.
-4. Quan sát một transaction insert marker; transaction kia chờ/nhận conflict theo DB semantics.
-5. Kiểm invoice count = 1, marker count = 1, cả hai deliveries cuối được ACK hợp lệ.
+1. Start two workers receiving the same event ID (two published copies in the lab).
+2. Use a barrier so both transactions prepare to insert the marker simultaneously.
+3. Execute `INSERT ... ON CONFLICT DO NOTHING` and the business update **in one transaction**.
+4. Observe one transaction inserts the marker; the other waits/receives a conflict per DB semantics.
+5. Verify invoice count = 1, marker count = 1, and both deliveries are properly ACKed.
 
-**PASS:** tính đúng không phụ thuộc thread scheduling hoặc check-in-memory.
+**PASS:** correctness does not depend on thread scheduling or in-memory checks.
 
-### Bài 6 — Crash giữa marker và business effect
+### Exercise 6 — Crash Between Marker and Business Effect
 
-1. Tạo handler test viết marker rồi cố tình throw exception **trước khi invoice insert** nhưng **trong cùng transaction**.
-2. Kiểm transaction rollback cả marker.
-3. Cho broker redeliver event.
-4. Lần này handler hoàn tất marker + effect rồi commit.
-5. Kiểm invoice count = 1 và marker được ghi đúng.
+1. Create a test handler that writes the marker and intentionally throws an exception **before the invoice insert** yet **within the same transaction**.
+2. Verify the transaction rolls back the marker as well.
+3. Let the broker redeliver the event.
+4. This time the handler completes marker + effect and commits.
+5. Verify invoice count = 1 and the marker is recorded properly.
 
-**PASS:** không có trạng thái marker `COMPLETED` nhưng business effect chưa tồn tại do commit rời nhau.
+**PASS:** no `COMPLETED` marker state exists without the business effect due to split commits.
 
-### Bài 7 — Crash sau commit, trước consumer ACK
+### Exercise 7 — Crash After Commit, Before Consumer ACK
 
-1. Consumer nhận `evt-lab-7`, commit processed marker + business effect.
-2. Đóng connection consumer test **trước khi ACK delivery**.
-3. Để RabbitMQ redeliver trên connection/channel mới.
-4. Handler kiểm marker, không tạo invoice thứ hai; ACK với **delivery tag mới**.
-5. Kiểm duplicate-skipped metric tăng, invoice count giữ nguyên.
+1. Consumer receives `evt-lab-7` and commits the processed marker + business effect.
+2. Close the test consumer's connection **before ACKing the delivery**.
+3. Let RabbitMQ redeliver on a new connection/channel.
+4. Handler inspects the marker, skips creating a second invoice, and ACKs with the **new delivery tag**.
+5. Verify `duplicate-skipped` metric increments and invoice count stays unchanged.
 
-**PASS:** xử lý đúng at-least-once redelivery mà không nhân side effect.
+**PASS:** handles at-least-once redelivery cleanly without multiplying side effects.
 
-### Bài 8 — Hai event IDs khác nhau, một invoice business key
+### Exercise 8 — Two Different Event IDs, One Invoice Business Key
 
-1. Gửi `evt-A`, `evt-B` khác ID nhưng cùng `(tenant,orderId,invoiceType,period)`.
-2. Đặt cùng amount/currency; kiểm chỉ một invoice được tạo.
-3. Thay amount của `evt-B` bằng giá trị khác.
-4. Kiểm phát hiện `IDEMPOTENCY_KEY_CONFLICT`, không tạo invoice mới.
-5. Ghi quarantine case có owner thay vì requeue vô hạn.
+1. Send `evt-A` and `evt-B` with different IDs but the same `(tenant,orderId,invoiceType,period)`.
+2. Use the same amount/currency; verify only one invoice is created.
+3. Change `evt-B`'s amount to a different value.
+4. Verify `IDEMPOTENCY_KEY_CONFLICT` is detected and no new invoice is created.
+5. Record a quarantine case with an owner rather than requeuing infinitely.
 
-**PASS:** phân biệt **business already applied** với **payload conflict**.
+**PASS:** distinguishes **business already applied** from **payload conflict**.
 
-### Bài 9 — Message thiếu `messageId`
+### Exercise 9 — Message Missing `messageId`
 
-1. Publish một message không có `BasicProperties.messageId`.
-2. Kiểm consumer không tự gọi UUID random rồi coi đó là stable ID.
-3. Với policy bắt buộc ID, chuyển message vào queue quarantine test.
-4. Thử adapter legacy với stable `eventId` nằm trong payload và mapping durable được xác minh.
-5. Redeliver/replay, kiểm cùng logical event vẫn nhận diện đúng.
+1. Publish a message without `BasicProperties.messageId`.
+2. Verify the consumer does not generate a random UUID and treat it as a stable ID.
+3. Under a mandatory-ID policy, route the message to a test quarantine queue.
+4. Test a legacy adapter using a stable `eventId` in the payload with a verified durable mapping.
+5. Redeliver/replay and verify the same logical event is still recognized properly.
 
-**PASS:** không có “ID mới trên mỗi delivery”; dữ liệu thiếu identity được báo rõ cho producer.
+**PASS:** no "new ID per delivery"; missing identity is clearly reported to the producer.
 
-### Bài 10 — Same key, different payload
+### Exercise 10 — Same Key, Different Payload
 
-1. Tạo operation `paymentRequestId=pay-42`, amount=125000, currency=USD.
-2. Client gửi lại cùng operation ID với amount=150000.
-3. Kiểm policy trả conflict, không thực hiện payment mới/không báo thành công giả.
-4. Gửi lại cùng key với payload tương đương nhưng thứ tự JSON fields khác.
-5. Kiểm canonicalization nhận diện là cùng request khi domain cho phép.
+1. Create operation `paymentRequestId=pay-42`, amount=125000, currency=USD.
+2. Client resends the same operation ID with amount=150000.
+3. Verify policy returns conflict, neither executing a new payment nor reporting false success.
+4. Resend the same key with an equivalent payload but different JSON field order.
+5. Verify canonicalization recognizes it as the same request when allowed by the domain.
 
-**PASS:** khóa chống trùng luôn đi cùng kiểm tra nội dung/hợp đồng.
+**PASS:** deduplication keys are always paired with content/contract checks.
 
-### Bài 11 — External payment timeout sau thành công
+### Exercise 11 — External Payment Timeout After Success
 
-1. Mock gateway “capture thành công, nhưng HTTP response bị mất”.
-2. Consumer đánh dấu `UNKNOWN`, giữ `paymentRequestId` ổn định.
-3. Simulate message redelivery và publisher replay.
-4. Không tạo capture request ID mới; gọi status API hoặc retry bằng **cùng idempotency key** theo hợp đồng mock gateway.
-5. Đối soát `CAPTURED`, ghi `COMPLETED` và kiểm chỉ có một charge.
+1. Mock gateway "capture succeeds, but HTTP response is dropped".
+2. Consumer marks `UNKNOWN`, keeping `paymentRequestId` stable.
+3. Simulate message redelivery and publisher replay.
+4. Do not generate a new capture request ID; call the status API or retry with the **same idempotency key** per mock gateway contract.
+5. Reconcile `CAPTURED`, record `COMPLETED`, and verify only one charge occurred.
 
-**PASS:** trạng thái `UNKNOWN` không bị coi là failed hay duplicate completed trước khi có bằng chứng.
+**PASS:** `UNKNOWN` state is not treated as failed or duplicate-completed before evidence exists.
 
-### Bài 12 — Cleanup marker trước khi DLQ re-drive
+### Exercise 12 — Marker Cleanup Before DLQ Re-Drive
 
-1. Tạo marker `evt-lab-12` đã xử lý; đưa một bản sao vào DLQ test.
-2. Giả lập chạy cleanup marker theo retention **ngắn hơn tuổi DLQ**.
-3. Re-drive event; chứng minh event dedup không còn marker.
-4. Kiểm business unique constraint còn giữ effect count = 1 nếu effect hỗ trợ.
-5. Sửa retention theo replay window hoặc chặn/manual review events quá cũ.
+1. Create processed marker `evt-lab-12`; place a copy in the test DLQ.
+2. Simulate running marker cleanup with retention **shorter than the DLQ age**.
+3. Re-drive the event; demonstrate event dedup no longer has the marker.
+4. Verify the business unique constraint still keeps effect count = 1 if supported by the effect.
+5. Align retention with the replay window or block/manually review overly old events.
 
-**PASS:** nêu được mối quan hệ retention–replay và tránh side effects không thể phục hồi.
+**PASS:** explains the retention–replay relationship and prevents unrecoverable side effects.
 
-### Bài 13 — Replay vào consumer projection mới
+### Exercise 13 — Replay into a New Consumer Projection
 
-1. Một event `evt-lab-13` đã được Billing và projection-v1 xử lý.
-2. Tạo projection-v2 mới cần rebuild từ history.
-3. Chọn scope `projection-v2`, cho phép event cũ cập nhật projection-v2.
-4. Giữ Billing scope/operation key **không cho gọi lại gateway**.
-5. Kiểm projection-v2 đúng và external side effects count không tăng.
+1. An event `evt-lab-13` was already processed by Billing and `projection-v1`.
+2. Create a new `projection-v2` requiring historical rebuild.
+3. Choose scope `projection-v2`, allowing old events to update `projection-v2`.
+4. Keep the Billing scope/operation key **preventing re-calling the gateway**.
+5. Verify `projection-v2` is accurate and external side-effect count did not increase.
 
-**PASS:** việc rebuild có chủ đích không bị nhầm với duplicate ở một effect đã hoàn thành.
+**PASS:** intentional rebuilds are not confused with duplicates on an already-completed effect.
 
-### Bài 14 — Lease hết hạn và stale worker
+### Exercise 14 — Lease Expiration and Stale Worker
 
-1. Worker A claim `pay-42` với `generation=7`, trạng thái `PROCESSING`.
-2. Cho lease A hết hạn có kiểm soát rồi worker B claim `generation=8`.
-3. Worker A cố commit kết quả bằng generation cũ; DB từ chối update.
-4. Worker B reconcile external status trước khi thực hiện request khác.
-5. Kiểm operation cuối `COMPLETED` một lần theo idempotency key.
+1. Worker A claims `pay-42` with `generation=7`, status `PROCESSING`.
+2. Let A's lease expire in a controlled manner, then worker B claims `generation=8`.
+3. Worker A tries to commit a result using the old generation; DB rejects the update.
+4. Worker B reconciles external status before issuing any further request.
+5. Verify final operation is `COMPLETED` once per idempotency key.
 
-**PASS:** fencing bảo vệ state DB; hệ thống không coi fencing là đủ để chặn side effect bên ngoài.
+**PASS:** fencing protects DB state; the system does not assume fencing alone stops external side effects.
 
-### Bài 15 — Re-drive qua exchange gốc tới nhiều queues
+### Exercise 15 — Re-Drive via Original Exchange to Multiple Queues
 
-1. Publish `evt-lab-15` vào exchange fanout/topic: Billing và Audit cùng nhận.
-2. Billing thành công, Audit thất bại và vào DLQ.
-3. Re-drive event qua exchange gốc trong lab, quan sát cả hai groups có thể nhận lại.
-4. Với per-group dedup, Billing skip bản sao, Audit có thể xử lý sau khi sửa lỗi.
-5. So sánh với đường re-drive **chỉ tới Audit queue** đã thiết kế.
+1. Publish `evt-lab-15` to a fanout/topic exchange: both Billing and Audit receive it.
+2. Billing succeeds; Audit fails and enters the DLQ.
+3. Re-drive the event via the original exchange in the lab; observe both groups may receive it again.
+4. With per-group dedup, Billing skips the copy while Audit can process after the fix.
+5. Compare with a designed **Audit-queue-only** re-drive path.
 
-**PASS:** scope đúng và idempotency ngăn side effects lặp ở những nhóm đã thành công.
+**PASS:** proper scoping and idempotency prevent repeated side effects in already-succeeded groups.
 
-### Bài 16 — Ordering version không được thay bằng eventId
+### Exercise 16 — Version Ordering Cannot Be Replaced by `eventId`
 
-1. Tạo trạng thái projection `order-42 version=7`.
-2. Publish `evt-v9` rồi `evt-v8`, IDs hoàn toàn khác nhau.
-3. Chỉ dùng event dedup, chứng minh nguy cơ apply version 9 trước 8.
-4. Bổ sung conditional update `currentVersion=incomingVersion-1`.
-5. Lưu version 9 trong durable inbox, ACK sau commit inbox; apply 8 rồi 9.
+1. Create projection state `order-42 version=7`.
+2. Publish `evt-v9` then `evt-v8`, with completely different IDs.
+3. Using event dedup alone, demonstrate the risk of applying version 9 before 8.
+4. Add conditional update `currentVersion=incomingVersion-1`.
+5. Store version 9 in a durable inbox, ACK after inbox commit, and apply 8 then 9.
 
-**PASS:** dedup và ordered-state consistency được kiểm chứng **độc lập**.
+**PASS:** dedup and ordered-state consistency are verified **independently**.
 
-### Ma trận nghiệm thu tổng hợp
+### Consolidated Acceptance Matrix
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Message ID stability | Publisher retries/replay giữ cùng logical event ID |
-| Event dedup | Một effect cho hai deliveries cùng eventId |
-| Business dedup | Hai event IDs cùng operation không tạo effect hai lần |
-| Multi-consumer scope | Billing và Audit cùng có thể hoàn tất event |
-| Concurrency | Unique constraint/transaction thắng race |
-| ACK placement | Commit trước ACK; redelivery sau commit an toàn |
-| Identity validation | Missing/mismatching IDs không được bỏ qua |
-| Payload conflict | Same key different payload không được báo success giả |
-| External API | Timeout được reconcile, dùng stable provider idempotency key |
-| Retention | Re-drive ngoài window không nhân side effect |
-| Ordering | Version gate độc lập với event dedup |
-| Recovery | Lease/fencing và restart/replay có khả năng khôi phục |
-| Observability | Đo event duplicate và business duplicate riêng |
+| Message ID stability | Publisher retries/replays keep the same logical event ID |
+| Event dedup | One effect for two deliveries of the same `eventId` |
+| Business dedup | Two event IDs for the same operation do not create two effects |
+| Multi-consumer scope | Billing and Audit can both complete the event |
+| Concurrency | Unique constraint/transaction wins the race |
+| ACK placement | Commit before ACK; redelivery after commit is safe |
+| Identity validation | Missing/mismatching IDs are not ignored |
+| Payload conflict | Same key different payload does not report false success |
+| External API | Timeouts are reconciled using a stable provider idempotency key |
+| Retention | Re-drives within/beyond windows do not multiply side effects |
+| Ordering | Version gate independent of event dedup |
+| Recovery | Lease/fencing and restart/replay recover cleanly |
+| Observability | Measures event duplicates and business duplicates separately |
 
-## 27. Case study: “đã chống trùng bằng messageId” nhưng vẫn thu tiền hai lần
+## 27. Case Study: "Already Deduplicated by `messageId`" Yet Charged Twice
 
-Một hệ thống Checkout gửi lệnh thanh toán lên RabbitMQ. Đội phát triển chọn `BasicProperties.messageId=UUID.randomUUID()` mỗi khi publisher gọi `basicPublish` và consumer dùng bảng `processed_messages(messageId)` làm bộ lọc. Họ cho rằng như vậy là đủ chống trùng vì mỗi message có UUID riêng.
+A Checkout system sends payment commands to RabbitMQ. The team sets `BasicProperties.messageId=UUID.randomUUID()` every time the publisher calls `basicPublish`, and the consumer uses a `processed_messages(messageId)` table as its filter. They assume this prevents duplicates because each message has a unique UUID.
 
-### 27.1. Timeline sự cố
+### 27.1. Incident Timeline
 
 ```text
-10:00:00.000  User bấm PayOrder(order-42, paymentRequestId=pay-777)
-10:00:00.050  Checkout tạo messageId=msg-A, publish PaymentCaptureRequested.
-10:00:00.070  RabbitMQ tiếp nhận message; publisher confirm bị mất do mạng.
-10:00:00.500  Checkout timeout, retry bằng UUID mới: messageId=msg-B.
-10:00:00.520  RabbitMQ tiếp nhận message thứ hai.
-10:00:01.000  Consumer #1 xử lý msg-A: processed_messages chưa có msg-A.
-10:00:01.200  Consumer #2 xử lý msg-B: processed_messages chưa có msg-B.
-10:00:01.400  Hai consumer gọi gateway với request IDs khác nhau.
-10:00:02.000  Gateway thực hiện 2 captures cho cùng paymentRequestId.
-10:00:02.100  Mỗi consumer ghi marker riêng rồi ACK.
+10:00:00.000  User clicks PayOrder(order-42, paymentRequestId=pay-777)
+10:00:00.050  Checkout creates messageId=msg-A, publishes PaymentCaptureRequested.
+10:00:00.070  RabbitMQ accepts message; publisher confirm is lost on the network.
+10:00:00.500  Checkout times out, retries with new UUID: messageId=msg-B.
+10:00:00.520  RabbitMQ accepts the second message.
+10:00:01.000  Consumer #1 processes msg-A: processed_messages lacks msg-A.
+10:00:01.200  Consumer #2 processes msg-B: processed_messages lacks msg-B.
+10:00:01.400  Both consumers call the gateway with different request IDs.
+10:00:02.000  Gateway executes 2 captures for the same paymentRequestId.
+10:00:02.100  Each consumer writes its own marker and ACKs.
 ```
 
-Tất cả các thao tác trong timeline là **mô phỏng**. RabbitMQ không có lỗi khi tiếp nhận hai messages có IDs khác nhau. `processed_messages(messageId)` cũng làm đúng điều được yêu cầu: `msg-A` khác `msg-B`. **Sai nằm ở định nghĩa danh tính của cùng một nghiệp vụ thanh toán** và trình tự effect/marker.
+All actions in the timeline are **simulated**. RabbitMQ did nothing wrong accepting two messages with different IDs. `processed_messages(messageId)` also did exactly what was asked: `msg-A` differs from `msg-B`. **The mistake lies in defining the identity of the same payment operation** and the order of effect vs. marker.
 
-### 27.2. Bảng đánh giá
+### 27.2. Assessment Table
 
-| Thiết kế ban đầu | Vấn đề |
+| Initial Design | Problem |
 | --- | --- |
-| Cấp `messageId` mới ở mỗi lần `basicPublish` | Retry cùng event tạo message ID mới |
-| Chỉ dedup theo `messageId` | Không phát hiện nhiều events cùng payment operation |
-| Không có `(merchantId,paymentRequestId)` unique business key | Hai workers cùng quyết định thực hiện payment |
-| Gateway requests dùng idempotency keys khác nhau | Gateway có thể coi là hai giao dịch hợp lệ |
-| Marker ghi sau external side effect | Crash/timeout giữa effect và marker làm lặp |
-| Chỉ đo broker redelivery flag | Duplicate publish không nhất thiết có `redelivered=true` |
+| Assigning a new `messageId` on every `basicPublish` | Retrying the same event creates a new message ID |
+| Deduplicating only by `messageId` | Fails to detect multiple events for the same payment operation |
+| No `(merchantId,paymentRequestId)` unique business key | Two workers concurrently decide to execute payment |
+| Gateway requests use different idempotency keys | Gateway treats them as two valid transactions |
+| Marker written after external side effect | Crash/timeout between effect and marker causes repeats |
+| Only measuring broker redelivery flag | Duplicate publishes do not necessarily have `redelivered=true` |
 
-### 27.3. Thiết kế sửa
+### 27.3. Fixed Design
 
 ```mermaid
 flowchart TB
@@ -1732,166 +1732,166 @@ flowchart TB
     EXT --> RESULT["COMPLETED / UNKNOWN + reconcile"]
 ```
 
-Các thay đổi:
+Changes:
 
-1. **API layer:** nhận `paymentRequestId`/idempotency key từ yêu cầu, kiểm authorization và các trường tiền tệ; cùng key nhưng amount/currency khác trả conflict.
-2. **Producer/outbox:** tạo `eventId=evt-777` một lần trong transaction, mọi publisher attempt giữ `messageId=evt-777`.
-3. **Consumer event dedup:** marker `(consumerGroup=payment-capture,eventId=evt-777)` để chịu broker redelivery/replay.
-4. **Business operation:** unique key `(merchantId,CAPTURE,paymentRequestId)` để chặn hai event IDs cùng yêu cầu capture.
-5. **Gateway:** dùng **cùng external idempotency key** trong mọi lần gọi lại theo hợp đồng provider.
-6. **Timeout:** nếu gateway outcome chưa rõ, vào `UNKNOWN` và đối soát, không cấp một request ID mới rồi capture tiếp.
-7. **ACK:** chỉ sau transaction hoặc durable handoff an toàn; callback publisher confirm không quyết định business completion.
-8. **Monitoring:** đo event duplicates, business duplicates, idempotency conflicts, unknown operations và actual gateway captures.
+1. **API layer:** accept `paymentRequestId`/idempotency key from the request, check authorization and monetary fields; same key with different amount/currency returns conflict.
+2. **Producer/outbox:** generate `eventId=evt-777` once in the transaction; all publisher attempts keep `messageId=evt-777`.
+3. **Consumer event dedup:** marker `(consumerGroup=payment-capture,eventId=evt-777)` to tolerate broker redeliveries/replays.
+4. **Business operation:** unique key `(merchantId,CAPTURE,paymentRequestId)` to prevent two event IDs from requesting the same capture.
+5. **Gateway:** use the **same external idempotency key** across all retries per provider contract.
+6. **Timeout:** if gateway outcome is unclear, enter `UNKNOWN` and reconcile rather than issuing a new request ID and capturing again.
+7. **ACK:** only after safe transaction or durable handoff; publisher confirm callback does not decide business completion.
+8. **Monitoring:** measure event duplicates, business duplicates, idempotency conflicts, unknown operations, and actual gateway captures.
 
-### 27.4. Điều phải kiểm chứng sau sửa
+### 27.4. What to Verify After Fixing
 
-- Publish hai lần **cùng eventId**: chỉ một payment side effect.
-- Publish hai event IDs **khác nhau nhưng cùng `pay-777`**: vẫn chỉ một payment side effect.
-- Retry cùng `pay-777` nhưng amount khác: conflict, **không charge**.
-- Crash sau gateway success trước DB commit: gọi lại bằng key cũ/reconcile, không charge thêm.
-- Consumer ACK mất: redelivery được dedupe; mọi group có marker riêng.
-- Re-drive sau thời gian dài: business operation record/gateway contract vẫn bảo vệ effect.
+- Publish twice with the **same `eventId`**: only one payment side effect.
+- Publish two **different event IDs with the same `pay-777`**: still only one payment side effect.
+- Retry same `pay-777` with different amount: conflict, **no charge**.
+- Crash after gateway success before DB commit: call again with old key/reconcile, no extra charge.
+- Consumer ACK lost: redelivery deduplicated; each group has its own marker.
+- Re-drive after a long time: business operation record/gateway contract still protects the effect.
 
-**Bài học:** để chống trùng thanh toán, `messageId` ổn định là hữu ích nhưng **không phải khóa nghiệp vụ cuối cùng**. **Định danh yêu cầu thanh toán** và khả năng lưu/đối soát kết quả mới quyết định có tạo hai lần thu tiền hay không.
+**Lesson:** to prevent duplicate payments, a stable `messageId` helps, yet it is **not the ultimate business key**. The **payment request identifier** and the ability to store/reconcile results determine whether two charges occur.
 
-## 28. Những lỗi thiết kế thường gặp và cách sửa
+## 28. Common Design Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Phương án |
+| Mistake | Consequence | Solution |
 | --- | --- | --- |
-| Coi `messageId` là broker-generated unique ID | Message có thể thiếu hoặc publisher đặt trùng | Hợp đồng producer cấp ID và validate |
-| Tạo UUID mới mỗi publish retry | Cùng event thành hai IDs | ID nằm ở outbox/logical event, tái sử dụng |
-| Dùng `deliveryTag` để chống trùng | Tag đổi theo channel/delivery | Stable event ID |
-| Dùng `redelivered` để quyết định duplicate | Không thấy hai publish attempts khác nhau | Durable event/business dedup |
-| Chỉ dùng `orderId` | Bỏ các transitions hợp lệ | Event ID hoặc operation ID có scope |
-| Chỉ dùng `eventId` cho thanh toán | Hai events khác ID vẫn có thể cùng capture | `paymentRequestId`/business constraint |
-| Global unique(eventId) cho mọi queues | Consumer group khác bị skip | Scope `(consumerGroup,eventId)` |
-| Quên tenant/source namespace | Va chạm hoặc lộ thông tin liên tenant | Composite key + authorization |
-| `if (!exists) insert` rời transaction | Hai workers cùng vượt qua check | Unique constraint + atomic transaction |
-| Marker commit trước business effect | Crash làm event bị bỏ nhầm | Marker và effect cùng transaction |
-| Marker chỉ ghi sau external API | Crash sau API tạo duplicate | Stable external key + operation state/reconcile |
-| Redis/Set trong RAM là nguồn duy nhất | Restart/replicas làm mất trạng thái | Durable DB/inbox/idempotency store |
-| Thấy row `PROCESSING` liền ACK duplicate | Có thể effect chưa hoàn tất | Lease/fencing/status policy |
-| Same key different payload trả success | Trả kết quả sai và che conflict | Canonical fingerprint + conflict handling |
-| Dùng hash body làm key mặc định | Gộp nhầm requests hợp lệ; hash đổi do metadata | Logical operation ID |
-| ACK trước DB commit | Broker không redeliver dù effect chưa xong | ACK sau commit/handoff |
-| Quorum/SAC được coi là exactly-once | Duplicate effects vẫn có thể xuất hiện | Business idempotency |
-| DLQ re-drive đổi eventId tùy tiện | Mất dấu logical event | Giữ eventId khi replay cùng event |
-| Quên DLQ retry route nhiều groups | Nhóm đã thành công nhận lại event | Per-group dedup + scoped replay |
-| Xóa markers sau 7 ngày, replay sau 30 ngày | Old duplicate thành event mới | Retention/replay window, business constraint |
-| Tự động retry external payment timeout | Có thể double charge | `UNKNOWN` + provider reconciliation |
-| Không kiểm ordering | Event đúng một lần nhưng sai version | Conditional update + durable gap inbox |
-| Đặt ID/Payload vào metric labels | High cardinality và rò thông tin | Labels hữu hạn, structured logs bảo vệ |
-| Dùng idempotency key như access token | Lộ kết quả liên tenant | Xác thực quyền, tách key khỏi auth |
+| Treating `messageId` as a broker-generated unique ID | Messages can lack it or publishers can duplicate it | Producer contract to assign and validate ID |
+| Generating a new UUID on each publish retry | Same event becomes two IDs | ID lives in outbox/logical event and is reused |
+| Using `deliveryTag` for deduplication | Tag changes per channel/delivery | Stable event ID |
+| Using `redelivered` to detect duplicates | Misses two distinct publish attempts | Durable event/business dedup |
+| Using `orderId` alone | Skips valid transitions | Scoped event ID or operation ID |
+| Using only `eventId` for payments | Two events with different IDs can still capture twice | `paymentRequestId`/business constraint |
+| Global `unique(eventId)` across all queues | Other consumer groups get skipped | Scope `(consumerGroup,eventId)` |
+| Forgetting tenant/source namespace | Collisions or cross-tenant leaks | Composite key + authorization |
+| `if (!exists) insert` outside transaction | Two workers both pass the check | Unique constraint + atomic transaction |
+| Committing marker before business effect | Crash causes event to be wrongly skipped | Marker and effect in same transaction |
+| Writing marker only after external API | Crash after API causes duplicates | Stable external key + operation state/reconcile |
+| RAM-only Redis/Set as sole truth | Restarts/replicas lose state | Durable DB/inbox/idempotency store |
+| Seeing `PROCESSING` row and ACKing as duplicate | Effect may not have finished | Lease/fencing/status policy |
+| Same key, different payload returns success | Returns wrong result and hides conflict | Canonical fingerprint + conflict handling |
+| Using body hash as default key | Merges valid distinct requests; metadata changes hash | Logical operation ID |
+| ACKing before DB commit | Broker will not redeliver even if effect incomplete | ACK after commit/handoff |
+| Treating Quorum/SAC as exactly-once | Duplicate effects can still occur | Business idempotency |
+| Changing `eventId` arbitrarily on DLQ re-drive | Loses logical event trail | Keep `eventId` when replaying the same event |
+| Forgetting DLQ retry routing across multiple groups | Already-succeeded groups receive event again | Per-group dedup + scoped replay |
+| Deleting markers after 7 days, replaying after 30 days | Old duplicate becomes a new event | Retention/replay window, business constraints |
+| Auto-retrying external payment timeouts | Risks double charging | `UNKNOWN` + provider reconciliation |
+| Ignoring ordering | Event applied once yet at wrong version | Conditional update + durable gap inbox |
+| Putting IDs/payloads into metric labels | High cardinality and data leakage | Bounded labels, protected structured logs |
+| Using idempotency key as an access token | Cross-tenant result exposure | Verify permissions, separate key from auth |
 
-## 29. Câu hỏi ôn tập
+## 29. Review Questions
 
-1. `BasicProperties.messageId` được ai cấp? RabbitMQ có tự cấp một global unique ID nếu publisher không truyền không?
-2. Vì sao `deliveryTag` không dùng làm dedup key xuyên consumer reconnect/failover?
-3. Publisher retry sau confirm timeout phải giữ giá trị `messageId` nào để chống trùng cùng logical event?
-4. Nếu mỗi publish retry tạo UUID mới, hệ thống dedup theo messageId sẽ gặp lỗi gì?
-5. `eventId` khác `orderId` như thế nào? Vì sao không dùng `orderId` một mình cho mọi events?
-6. Sự khác nhau giữa **event/message dedup** và **business-operation idempotency** là gì?
-7. Hai events `evt-A` và `evt-B` khác ID cùng yêu cầu invoice `(order-42,FINAL,2026-11)`. Cần bảo vệ bằng ràng buộc nào?
-8. Nếu một order được phép có nhiều payment requests, khóa nghiệp vụ có nên chỉ là `orderId` không?
-9. Vì sao Billing và Audit không nên dùng một global unique(eventId) nếu chúng thực hiện hai tác vụ riêng?
-10. Khi nào nên dùng `(tenantId,consumerGroup,eventId)` thay vì `(consumerGroup,eventId)`?
-11. Tại sao `if (!exists) insert` không đủ chống concurrency?
-12. Mẫu `INSERT processed_events ... ON CONFLICT DO NOTHING` bảo vệ điều gì?
-13. Vì sao marker và invoice update phải nằm trong cùng transaction?
-14. Nếu DB commit thành công nhưng RabbitMQ consumer ACK thất lạc, chuyện gì xảy ra và xử lý ra sao?
-15. Nếu consumer ACK **trước** DB commit và process crash, RabbitMQ có chắc chắn redeliver không?
-16. Cùng paymentRequestId nhưng amount/currency khác phải được coi là benign duplicate hay conflict?
-17. Vì sao lấy SHA-256 của raw JSON làm dedup key có thể sai?
-18. `correlationId`, `consumerTag`, `x-death.count` có phải business operation keys mặc định không?
-19. Vì sao external payment capture không thể rollback bằng `@Transactional` PostgreSQL?
-20. Timeout gateway sau capture thành công nên chuyển về trạng thái nào trước khi quyết định retry?
-21. External idempotency key phải ổn định trong phạm vi nào và tại sao cần biết thời gian retention của provider?
-22. `PROCESSING` marker khác `COMPLETED` marker như thế nào khi một event được nhận lại?
-23. Fencing generation ngăn lỗi nào? Nó có tự ngăn external API tạo duplicate không?
-24. Một event được replay để rebuild projection-v2, có nên reuse dedup scope của projection-v1 không?
-25. Vì sao business unique constraint có thể vẫn bảo vệ được effect sau khi một event marker hết retention?
-26. DLQ re-drive sau 30 ngày trong khi processed markers chỉ lưu 7 ngày gây nguy cơ gì?
-27. SAC/Quorum queue có tự dedupe theo `messageId` ở broker không?
-28. Một message version 9 đến trước version 8; eventId dedup có đảm bảo đúng thứ tự nghiệp vụ không?
-29. Những metrics nào phân biệt broker redelivery với hai logical events trùng business request?
-30. Trong incident “double invoice”, tại sao cần đối chiếu invoice business keys trước khi kiểm broker delivery tags?
+1. Who sets `BasicProperties.messageId`? Does RabbitMQ automatically assign a globally unique ID if the publisher omits it?
+2. Why cannot `deliveryTag` be used as a dedup key across consumer reconnects/failovers?
+3. What `messageId` value must a publisher retry preserve after a confirm timeout to deduplicate the same logical event?
+4. If every publish retry generates a new UUID, what fails in a `messageId`-based dedup system?
+5. How does `eventId` differ from `orderId`? Why not use `orderId` alone for all events?
+6. What is the difference between **event/message dedup** and **business-operation idempotency**?
+7. Two events `evt-A` and `evt-B` with different IDs both request invoice `(order-42,FINAL,2026-11)`. Which constraint is needed for protection?
+8. If an order is allowed multiple payment requests, should the business key be `orderId` alone?
+9. Why shouldn't Billing and Audit share a single global `unique(eventId)` if they perform two separate tasks?
+10. When should `(tenantId,consumerGroup,eventId)` be used instead of `(consumerGroup,eventId)`?
+11. Why is `if (!exists) insert` insufficient under concurrency?
+12. What does the `INSERT processed_events ... ON CONFLICT DO NOTHING` pattern protect?
+13. Why must the marker and invoice update be in the same transaction?
+14. If DB commit succeeds but the RabbitMQ consumer ACK is lost, what happens and how is it handled?
+15. If a consumer ACKs **before** DB commit and the process crashes, is RabbitMQ guaranteed to redeliver?
+16. Same `paymentRequestId` with different amount/currency: benign duplicate or conflict?
+17. Why can taking SHA-256 of raw JSON as a dedup key fail?
+18. Are `correlationId`, `consumerTag`, and `x-death.count` default business operation keys?
+19. Why can't an external payment capture be rolled back by PostgreSQL `@Transactional`?
+20. After a gateway timeout on a successful capture, which state should be entered before deciding to retry?
+21. Within what scope must an external idempotency key stay stable, and why do you need to know the provider's retention window?
+22. How does a `PROCESSING` marker differ from a `COMPLETED` marker when an event is redelivered?
+23. Which error does fencing generation prevent? Does it automatically prevent an external API from creating duplicates?
+24. When an event is replayed to rebuild `projection-v2`, should it reuse `projection-v1`'s dedup scope?
+25. Why can a business unique constraint still protect an effect after an event marker expires?
+26. What risk arises from a DLQ re-drive after 30 days when processed markers are kept for only 7 days?
+27. Do SAC or Quorum queues automatically deduplicate by `messageId` at the broker?
+28. A message with version 9 arrives before version 8; does `eventId` dedup ensure proper business order?
+29. Which metrics distinguish broker redeliveries from two logical events duplicating a business request?
+30. In a "double invoice" incident, why should invoice business keys be checked before checking broker delivery tags?
 
-**Gợi ý ngắn:** (1) Publisher cấp, không tự có global ID; (2) tag thuộc channel; (3) cùng event ID từ outbox; (4) duplicate lọt qua; (5) event khác entity; (6) cùng event khác cùng operation; (7) unique invoice business key; (8) không, dùng payment request/operation; (9) hai effects độc lập; (10) khi tenant scopes khác nhau; (11) check–insert race; (12) atomic event claim; (13) rollback cùng nhau; (14) redelivery, skip bằng marker; (15) không; (16) conflict; (17) body giống chưa chắc cùng operation, byte changes; (18) không; (19) gateway ngoài DB; (20) UNKNOWN/reconcile; (21) theo business request và provider contract; (22) chưa xong khác đã commit; (23) chặn stale DB writer, không đủ với gateway; (24) cần scope rebuild riêng; (25) invariant bền hơn marker; (26) replay tạo effect lại; (27) không; (28) không, cần version gate; (29) event dedup và business dedup + operation state; (30) vì side effect có thể trùng dù delivery hợp lệ.
+**Brief answers:** (1) Set by publisher, no automatic global ID; (2) tag is channel-scoped; (3) same event ID from outbox; (4) duplicates slip through; (5) event vs. entity; (6) same event vs. same operation; (7) unique invoice business key; (8) no, use payment request/operation; (9) two independent effects; (10) when tenant scopes differ; (11) check–insert race; (12) atomic event claim; (13) roll back together; (14) redelivery, skipped via marker; (15) no; (16) conflict; (17) same body doesn't guarantee same operation, bytes vary; (18) no; (19) gateway is outside DB; (20) UNKNOWN/reconcile; (21) per business request and provider contract; (22) unfinished differs from committed; (23) blocks stale DB writer, insufficient for gateway; (24) needs separate rebuild scope; (25) invariant outlives marker; (26) replay re-applies effect; (27) no; (28) no, needs version gate; (29) event dedup and business dedup + operation state; (30) because side effects can duplicate even with valid deliveries.
 
-## 30. Checklist triển khai production
+## 30. Production Deployment Checklist
 
-| Câu hỏi kiểm tra | Tiêu chí nghiệm thu |
+| Check Question | Acceptance Criterion |
 | --- | --- |
-| Đã ghi rõ một logical event là gì? | Có ID/scope/version trong schema và tài liệu |
-| `messageId` do producer gán có bắt buộc không? | Có contract và kiểm tra missing/invalid IDs |
-| Publisher retry có giữ nguyên `messageId` không? | Có, lấy từ outbox event record |
-| `messageId` có tương ứng `eventId` không? | Có mapping/quy tắc rõ, consumer validate |
-| Có phân biệt `eventId`, `commandId`, `orderId` và `paymentRequestId`? | Có, không gộp sai các nghĩa |
-| Khóa chống trùng có phản ánh đúng **operation**? | Có, tránh dùng entity ID một mình |
-| Có scope tenant/source/consumerGroup/effectName phù hợp? | Có unique key composite rõ ràng |
-| Có business unique constraints ở nơi ghi effect? | Có, tránh hai event IDs cùng tạo một invoice/charge |
-| Có kiểm same key/different payload conflict? | Có, không trả success giả |
-| Có quy tắc normalization và canonical fingerprint? | Có version và domain semantics |
-| Consumer dùng durable marker thay vì RAM-only Set? | Có DB/inbox/idempotency store phù hợp |
-| Marker và business update trong cùng DB transaction? | Có, rollback đồng bộ khi lỗi |
-| Race hai workers trên cùng key được kiểm thử? | Có atomic insert/unique constraints |
-| ACK RabbitMQ sau transaction commit? | Có, duplicate redelivery được ACK an toàn |
-| Spring `AUTO`/Java manual ACK được hiểu đúng? | Có, không double ACK/ACK quá sớm |
-| Có xử lý mất publisher confirm/ACK? | Có stable IDs + idempotency |
-| Có phân biệt `PROCESSING`, `COMPLETED`, `UNKNOWN`? | Có, không xem row exists là done |
-| Có lease/generation/fencing khi external effect? | Có recovery không ghi đè state |
-| External API có idempotency key ổn định? | Có hoặc reconciliation/compensation policy |
-| Có đo provider idempotency retention? | Có, không retry muộn bằng key hết hiệu lực |
-| Có xử lý business conflict/unknown có owner? | Có terminal case/quarantine/alert |
-| Outbox/inbox và retry store có quota/capacity? | Có, không tích lũy vô hạn |
-| Retention marker tương thích DLQ/replay window? | Có, đã test replay message cũ |
-| Có tránh replay external side effects khi rebuild? | Có scope projection riêng |
-| Có version/order check ngoài event dedup? | Có nếu nghiệp vụ yêu cầu thứ tự |
-| DLQ re-drive có giữ ID của cùng logical event? | Có, không tự randomize |
-| Re-drive vào exchange gốc có ảnh hưởng queues khác? | Có phân tích và per-group dedup |
-| Có metrics event duplicate và business duplicate riêng? | Có, alert conflict và double effect |
-| Có runbook và bài test crash trước/sau commit? | Có, kiểm database result |
-| Có RBAC/TLS/tenant authorization? | Có, idempotency key không làm auth token |
-| Có retention, privacy, audit và backup dữ liệu dedup? | Có owner và lịch bảo trì |
-| Có tài liệu “không bảo đảm exactly-once AMQP”? | Có giới hạn và cơ chế business consistency |
+| Is it documented what constitutes a logical event? | ID/scope/version defined in schema and docs |
+| Is producer-assigned `messageId` mandatory? | Contract exists and missing/invalid IDs are checked |
+| Do publisher retries preserve `messageId`? | Yes, read from outbox event record |
+| Does `messageId` correspond to `eventId`? | Clear mapping/rule, validated by consumer |
+| Are `eventId`, `commandId`, `orderId`, and `paymentRequestId` distinguished? | Yes, no conflated meanings |
+| Does the dedup key accurately reflect the **operation**? | Yes, avoids entity ID alone |
+| Is there appropriate tenant/source/consumerGroup/effectName scoping? | Clear composite unique key |
+| Are there business unique constraints where effects are written? | Yes, prevents two event IDs creating one invoice/charge |
+| Are same-key/different-payload conflicts checked? | Yes, no false success returned |
+| Are there normalization and canonical fingerprint rules? | Versioned with domain semantics |
+| Does the consumer use a durable marker instead of a RAM-only Set? | Appropriate DB/inbox/idempotency store |
+| Are marker and business update in the same DB transaction? | Yes, synchronized rollback on failure |
+| Has the race of two workers on the same key been tested? | Atomic insert/unique constraints verified |
+| Is RabbitMQ ACKed after transaction commit? | Yes, duplicate redeliveries safely ACKed |
+| Are Spring `AUTO` / Java manual ACK properly understood? | Yes, no double ACK or premature ACK |
+| Are lost publisher confirms/ACKs handled? | Stable IDs + idempotency |
+| Are `PROCESSING`, `COMPLETED`, `UNKNOWN` distinguished? | Yes, row existence is not treated as done |
+| Are lease/generation/fencing used for external effects? | Recovery does not overwrite state |
+| Does the external API use a stable idempotency key? | Yes, or reconciliation/compensation policy |
+| Is provider idempotency retention measured? | Yes, no late retries with expired keys |
+| Do business conflicts/unknowns have an owner? | Terminal case/quarantine/alerts |
+| Do outbox/inbox and retry stores have quotas/capacity? | Yes, no unbounded growth |
+| Is marker retention compatible with DLQ/replay windows? | Yes, tested replaying old messages |
+| Are external side effects avoided during projection rebuilds? | Separate projection scope |
+| Are version/order checks in place beyond event dedup? | Yes if business requires ordering |
+| Does DLQ re-drive preserve the logical event ID? | Yes, not arbitrarily randomized |
+| Has re-driving to the original exchange been analyzed for other queues? | Analyzed with per-group dedup |
+| Are event-duplicate and business-duplicate metrics separated? | Yes, alerts on conflicts and double effects |
+| Are runbooks and before/after-commit crash tests in place? | Yes, DB results verified |
+| Are RBAC/TLS/tenant authorization enforced? | Yes, idempotency keys are not auth tokens |
+| Are retention, privacy, auditing, and backups defined for dedup data? | Owner and maintenance schedule exist |
+| Is "no AMQP exactly-once guarantee" documented? | Boundaries and business consistency mechanisms documented |
 
-### Quy tắc review nhanh một pull request consumer
+### Quick Review Rules for a Consumer Pull Request
 
-Khi review một handler mới, hỏi theo thứ tự:
+When reviewing a new handler, ask in order:
 
-1. **Khóa này định danh event hay business operation?**
-2. **Nếu publisher retry với UUID mới, hiệu ứng còn được bảo vệ không?**
-3. **Nếu consumer crash ngay sau DB commit nhưng trước ACK, hiệu ứng có lặp không?**
-4. **Nếu hai Pod nhận cùng event ở cùng thời điểm, constraint nào ngăn xử lý trùng?**
-5. **Nếu cùng key với payload khác, code có phát hiện conflict không?**
-6. **Nếu có external API và timeout, code dựa vào gì để quyết định retry?**
-7. **Nếu DLQ re-drive sau khi marker hết retention, còn business invariant nào bảo vệ không?**
+1. **Does this key identify an event or a business operation?**
+2. **If the publisher retries with a new UUID, is the effect still protected?**
+3. **If the consumer crashes right after DB commit but before ACK, does the effect repeat?**
+4. **If two Pods receive the same event simultaneously, which constraint prevents duplicate processing?**
+5. **If the same key arrives with a different payload, does the code detect the conflict?**
+6. **If an external API times out, what does the code rely on to decide retry?**
+7. **If the DLQ is re-driven after markers expire, does any business invariant still protect it?**
 
-Nếu không trả lời được, chưa thể kết luận hệ thống có idempotency đáng tin.
+If any question lacks a clear answer, the system cannot yet be considered reliably idempotent.
 
-## 31. Tổng kết
+## 31. Summary
 
-Trong RabbitMQ, `BasicProperties.messageId` là **thuộc tính do publisher cung cấp**, không phải một khóa chống trùng broker tự thực thi. Nó là lựa chọn tốt cho **event/message dedup** khi ID được cấp **một lần cho logical event**, duy nhất trong scope đã định và **giữ nguyên qua outbox retry, connection failure, redelivery và DLQ re-drive**. Không được dùng `deliveryTag`, `consumerTag`, `redelivered`, `x-death.count` hoặc routing key làm ID chống trùng.
+In RabbitMQ, `BasicProperties.messageId` is a **publisher-supplied property**, not a broker-enforced deduplication key. It is a good choice for **event/message dedup** when assigned **once per logical event**, unique within its defined scope, and **kept unchanged across outbox retries, connection failures, redeliveries, and DLQ re-drives**. Never use `deliveryTag`, `consumerTag`, `redelivered`, `x-death.count`, or routing keys as deduplication IDs.
 
-Đối với **tính đúng đắn nghiệp vụ**, phải chọn khóa biểu diễn **chính tác vụ không được thực hiện trùng**: `paymentRequestId`, `commandId`, unique invoice key hoặc `(aggregateId, version)` tùy contract. `orderId` đơn lẻ thường quá rộng vì một đơn hàng có nhiều thao tác hợp lệ; ngược lại hai eventIds khác nhau vẫn có thể cố thực hiện **cùng một payment/invoice operation**.
+For **business correctness**, choose a key representing **the exact operation that must not run twice**: `paymentRequestId`, `commandId`, unique invoice key, or `(aggregateId, version)` per contract. `orderId` alone is usually too broad because one order has multiple legitimate operations; conversely, two different `eventId`s can still attempt **the same payment/invoice operation**.
 
-Thiết kế đáng tin cậy thường có **hai lớp kiểm soát bổ sung cho nhau**: event dedup theo `(tenant, consumerGroup, eventId)` và **business uniqueness theo operation key**. Marker và business update phải dùng **unique constraints/transaction atomic** khi nằm cùng database, với **ACK sau commit**. Khi side effect nằm ngoài DB, thêm **operation state, stable external idempotency key, durable outbox/inbox, lease/fencing và reconciliation cho trạng thái `UNKNOWN`**. Duy trì retention tương thích replay window và phân biệt duplicate hợp lệ với same-key payload conflict.
+A reliable design typically employs **two complementary control layers**: event dedup on `(tenant, consumerGroup, eventId)` and **business uniqueness on the operation key**. Markers and business updates must use **unique constraints/atomic transactions** when co-located in the same database, with **ACK after commit**. When side effects lie outside the DB, add **operation state, stable external idempotency keys, durable outbox/inbox, leases/fencing, and reconciliation for `UNKNOWN` states**. Maintain retention compatible with the replay window and distinguish valid duplicates from same-key payload conflicts.
 
-**Thước đo thành công không phải số message được ACK, mà là số business effects đúng hợp đồng:** mỗi thao tác quan trọng chỉ xảy ra số lần được cho phép, các event khác nhau vẫn được xử lý đúng, và hệ thống có khả năng kiểm chứng khi crash, retry, concurrent consumers hoặc replay lịch sử.
+**The measure of success is not the count of ACKed messages, but the count of contract-compliant business effects:** each critical operation occurs only as many times as permitted, distinct events are still processed properly, and the system remains verifiable under crashes, retries, concurrent consumers, and historical replays.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ranh giới publisher confirms và consumer ACK, redelivery.
-- [RabbitMQ – Reliability Guide](https://www.rabbitmq.com/docs/reliability): lost confirms, recovery và duplicate deliveries.
-- [RabbitMQ – Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `BasicProperties`, `basicPublish`, `basicConsume`, delivery tags và confirms.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): boundaries between publisher confirms and consumer ACKs, redeliveries.
+- [RabbitMQ – Reliability Guide](https://www.rabbitmq.com/docs/reliability): lost confirms, recovery, and duplicate deliveries.
+- [RabbitMQ – Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `BasicProperties`, `basicPublish`, `basicConsume`, delivery tags, and confirms.
 - [RabbitMQ – Queues](https://www.rabbitmq.com/docs/queues): queue lifecycle, routing, durability.
-- [RabbitMQ – Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange/binding và nhiều queue cùng nhận sự kiện.
-- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter route, retry/re-drive và `x-death`.
-- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replicated queues, delivery limit và delivery semantics.
-- [RabbitMQ – Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): unacknowledged deliveries và concurrency.
-- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publishing message, headers/properties và correlated confirms.
-- [Spring AMQP – Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers và acknowledgement modes.
+- [RabbitMQ – Exchanges](https://www.rabbitmq.com/docs/exchanges): exchanges/bindings and multiple queues receiving events.
+- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, retries/re-drives, and `x-death`.
+- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replicated queues, delivery limits, and delivery semantics.
+- [RabbitMQ – Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): unacknowledged deliveries and concurrency.
+- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publishing messages, headers/properties, and correlated confirms.
+- [Spring AMQP – Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers and acknowledgement modes.
 - [Spring AMQP – Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): handling/requeue/recovery.
-- [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries và `@Transactional`.
+- [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries and `@Transactional`.
 - [PostgreSQL – INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): atomic unique conflict handling.
-- [PostgreSQL – Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): unique constraints và primary keys.
+- [PostgreSQL – Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): unique constraints and primary keys.

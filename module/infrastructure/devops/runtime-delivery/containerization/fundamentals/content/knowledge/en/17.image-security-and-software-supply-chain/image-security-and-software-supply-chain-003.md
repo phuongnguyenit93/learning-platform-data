@@ -1,70 +1,70 @@
-# Giảm công cụ, package và tài khoản không cần thiết trong runtime image
+# Minimizing Unnecessary Tools, Packages, and Accounts in Runtime Images
 
-Trong chương **An toàn image và nền tảng chuỗi cung ứng phần mềm**, một runtime image gọn và có ít thành phần không cần thiết giúp giảm bề mặt tấn công, đơn giản hóa việc cập nhật và làm rõ những gì thực sự được phép xuất hiện trong môi trường chạy ứng dụng. Mục tiêu không chỉ là giảm kích thước image mà còn là giữ lại đúng runtime, thư viện, file hệ thống và danh tính người dùng cần thiết để ứng dụng hoạt động.
+In the **Image Security and Software Supply Chain Fundamentals** chapter, a lean runtime image with minimal unnecessary components reduces the attack surface, simplifies patching, and clarifies what is actually permitted inside the application's execution environment. The goal is not merely shrinking image size, but retaining the exact runtime, libraries, system files, and user identities required for the application to operate.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, image là đơn vị đóng gói ứng dụng cùng các phụ thuộc để container có thể chạy nhất quán. Một image chứa compiler, package manager, shell, công cụ debug, tài khoản không dùng đến hoặc package phục vụ build sẽ mang theo các file và khả năng mà tiến trình runtime không cần. Mỗi thành phần bổ sung đều có thể tạo thêm điểm cần vá, cấu hình và kiểm soát. Vì vậy, cần tách môi trường build khỏi runtime, kiểm kê phụ thuộc thực tế và xác minh ứng dụng vẫn hoạt động sau khi loại bỏ thành phần thừa.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, images are the packaging unit for an application and its dependencies so containers run consistently. An image containing compilers, package managers, shells, debugging tools, unused accounts, or build-only packages carries files and capabilities the runtime process does not need. Every extra component adds another item to patch, configure, and govern. Therefore, separate build and runtime environments, inventory actual dependencies, and verify the application still functions after removing extraneous components.
 
-## 1. Vì sao cần tối giản runtime image?
+## 1. Why Minimize Runtime Images?
 
-Một runtime image thường chỉ cần:
+A runtime image typically needs only:
 
-- Binary hoặc artifact của ứng dụng.
-- Runtime cần thiết như JRE, Node.js, Python hoặc thư viện hệ thống tương ứng.
-- Các thư viện native mà ứng dụng thực sự liên kết.
-- CA certificates, timezone data hoặc locale nếu ứng dụng cần.
-- File cấu hình mặc định không chứa secret.
-- Các thư mục runtime cần thiết.
-- Danh tính user/group để chạy tiến trình.
-- Một số tiện ích tối thiểu nếu chức năng vận hành thực sự phụ thuộc vào chúng.
+- The application binary or artifact.
+- Required runtime such as JRE, Node.js, Python, or corresponding system libraries.
+- Native libraries that the application actually links against.
+- CA certificates, timezone data, or locales if needed by the application.
+- Default configuration files free of secrets.
+- Required runtime directories.
+- A user/group identity to run the process.
+- Minimal utilities if operational functionality genuinely depends on them.
 
-Những thành phần thường không cần trong runtime:
+Components usually unnecessary at runtime:
 
-- Compiler, build tool và source code.
-- Package manager chỉ dùng để cài dependency.
-- Header file và development library.
-- Git, curl, wget, netcat, debugger hoặc trình soạn thảo.
-- Shell tương tác nếu ứng dụng không cần chạy script.
-- Cache của package manager và cache build.
-- Tài khoản người dùng phục vụ build hoặc đăng nhập.
-- Daemon, service và cron job không thuộc kiến trúc ứng dụng.
+- Compilers, build tools, and source code.
+- Package managers used only to install dependencies.
+- Header files and development libraries.
+- `git`, `curl`, `wget`, `netcat`, debuggers, or text editors.
+- Interactive shells if the application does not need to run scripts.
+- Package manager caches and build caches.
+- User accounts intended for building or interactive login.
+- Daemons, services, and cron jobs outside the application architecture.
 
-### 1.1. Giảm bề mặt tấn công
+### 1.1. Reducing the Attack Surface
 
-Một package bổ sung có thể mang theo executable, thư viện, cấu hình mặc định và dependency riêng. Nếu package có lỗ hổng, image có thêm thành phần cần đánh giá và cập nhật. Một shell hoặc công cụ truyền file cũng có thể tạo thêm phương tiện để thực hiện thao tác sau khi container bị xâm nhập.
+An extra package can bring executables, libraries, default configs, and its own dependencies. If a package has a vulnerability, the image gains another item to evaluate and patch. A shell or file-transfer utility can also provide post-exploitation tools if a container is compromised.
 
-Giảm số package và công cụ giúp:
+Reducing packages and tools helps:
 
-- Ít thành phần cần theo dõi CVE hơn.
-- Giảm số binary có thể bị lạm dụng.
-- Hạn chế khả năng tương tác và di chuyển trong container sau khi xâm nhập.
-- Dễ tạo SBOM và xác định nguồn gốc dependency.
-- Giảm dung lượng tải, lưu trữ và thời gian triển khai.
-- Giảm số file cấu hình và tài khoản cần kiểm soát.
+- Leave fewer components to monitor for CVEs.
+- Reduce the number of binaries available for abuse.
+- Limit interactive execution and lateral movement inside a compromised container.
+- Simplify SBOM generation and dependency provenance tracking.
+- Reduce download size, storage footprint, and deployment time.
+- Reduce the number of configuration files and accounts requiring oversight.
 
-Image nhỏ không tự động an toàn. Một image rất nhỏ nhưng chứa binary lỗi thời, cấu hình yếu hoặc ứng dụng có lỗ hổng vẫn có rủi ro. Tối giản cần đi cùng cập nhật, kiểm tra dependency, quyền tối thiểu và cấu hình runtime an toàn.
+A small image is not automatically secure. A tiny image with outdated binaries, weak configuration, or a vulnerable application still carries risk. Minimization must go hand-in-hand with patching, dependency checks, least privilege, and secure runtime configuration.
 
-### 1.2. Phân biệt thành phần cần cho build và thành phần cần cho runtime
+### 1.2. Distinguishing Build-Time vs. Runtime Components
 
-Compiler, test runner và package manager thường cần trong quá trình tạo artifact. Runtime chỉ cần artifact cuối cùng cùng những phụ thuộc để thực thi nó.
+Compilers, test runners, and package managers are normally needed when producing artifacts. Runtime needs only the final artifact and the dependencies required to execute it.
 
-Ví dụ ứng dụng Java:
+Java application example:
 
-| Thành phần | Build stage | Runtime stage |
+| Component | Build Stage | Runtime Stage |
 |---|---|---|
-| Maven hoặc Gradle | Cần để build | Thường không cần |
-| JDK và compiler | Cần để compile | Có thể chỉ cần JRE |
-| Source code | Cần | Thường không cần |
-| JAR đã đóng gói | Đầu ra | Cần |
-| CA certificates | Tùy build | Cần nếu gọi HTTPS hoặc xác thực TLS |
-| Debugger và editor | Có thể hữu ích | Thường không cần |
+| Maven or Gradle | Needed to build | Usually not needed |
+| JDK and compiler | Needed to compile | Usually only JRE needed |
+| Source code | Needed | Usually not needed |
+| Packaged JAR | Output | Needed |
+| CA certificates | Depends on build | Needed if making HTTPS calls or TLS validation |
+| Debugger and editor | May be helpful | Usually not needed |
 
-Tương tự, ứng dụng Node.js có thể cần devDependencies để build frontend hoặc transpile TypeScript, nhưng runtime chỉ cần production dependencies và artifact đã biên dịch.
+Similarly, a Node.js application may need `devDependencies` to build a frontend or transpile TypeScript, while runtime needs only production dependencies and compiled artifacts.
 
-## 2. Tách build stage và runtime stage bằng multi-stage build
+## 2. Separating Build and Runtime Stages with Multi-Stage Builds
 
-Multi-stage build cho phép dùng một image đầy đủ công cụ để build, sau đó copy đúng artifact cần thiết sang image runtime khác.
+Multi-stage builds allow using a tool-rich image to build, then copying only the necessary artifacts into a separate runtime image.
 
-Ví dụ Java với Maven:
+Java with Maven example:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -98,84 +98,84 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Build stage có Maven, JDK, source và công cụ build. Runtime stage chỉ nhận JRE, CA certificates, tài khoản ứng dụng, thư mục dữ liệu và JAR cuối cùng.
+The build stage holds Maven, JDK, source, and build tools. The runtime stage receives only the JRE, CA certificates, application account, data directory, and final JAR.
 
-Những điểm cần chú ý:
+Key points to watch:
 
-- Mỗi chỉ thị FROM mở một stage mới; cấu hình USER của build stage không tự động chuyển sang runtime stage.
-- Chỉ copy artifact cần chạy, không copy toàn bộ workspace build.
-- Không đưa Maven cache, source code, test report hoặc credential build sang runtime nếu không có yêu cầu.
-- Tạo user và chuẩn bị quyền trong runtime stage.
-- Dùng COPY --chown để artifact có ownership phù hợp.
-- Chọn base image runtime tương thích với artifact và thư viện native.
+- Each `FROM` instruction starts a new stage; the build stage's `USER` setting does not automatically carry over to the runtime stage.
+- Copy only runnable artifacts, not the entire build workspace.
+- Do not copy Maven caches, source code, test reports, or build credentials into runtime unless required.
+- Create users and prepare permissions inside the runtime stage.
+- Use `COPY --chown` so artifacts have proper ownership.
+- Pick a runtime base image compatible with the artifact and native libraries.
 
-### 2.1. Không dùng cùng một stage chỉ để tiết kiệm Dockerfile
+### 2.1. Do Not Reuse a Single Stage Just to Shorten the Dockerfile
 
-Nếu build và runtime dùng chung một stage, mọi package đã cài trong stage đó thường tiếp tục tồn tại trong image cuối. Xóa file ở một layer sau không loại bỏ dữ liệu khỏi layer trước; dữ liệu vẫn có thể nằm trong lịch sử layer và làm image lớn.
+If build and runtime share one stage, every package installed in that stage often persists in the final image. Deleting files in a later layer does not remove data from earlier layers; the data can remain in layer history and bloat the image.
 
-Multi-stage build giải quyết vấn đề bằng cách chỉ đưa file được chọn từ build stage sang runtime stage. Đây thường là cách rõ ràng hơn so với cài compiler rồi cố xóa compiler trong cùng image.
+Multi-stage builds solve this by selectively transferring chosen files from the build stage to the runtime stage. This is usually cleaner than installing a compiler and attempting to uninstall it in the same image.
 
-### 2.2. Chọn artifact cần copy
+### 2.2. Choosing Artifacts to Copy
 
-Artifact runtime có thể gồm nhiều file hơn một binary:
+Runtime artifacts can consist of more than a single binary:
 
-- JAR hoặc file thực thi.
-- Shared library cần lúc chạy.
-- File cấu hình mặc định.
-- Static asset hoặc template.
-- Certificate hoặc trust store nếu base image không cung cấp.
-- Timezone database hoặc locale data nếu ứng dụng cần.
-- File migration hoặc script khởi tạo được gọi lúc runtime.
+- JAR or executable file.
+- Shared libraries needed at runtime.
+- Default configuration files.
+- Static assets or templates.
+- Certificates or trust stores if not provided by the base image.
+- Timezone databases or locale data if required by the application.
+- Migration files or startup scripts invoked at runtime.
 
-Không copy mù toàn bộ thư mục build. Hãy xác định file nào thực sự được tiến trình sử dụng và giữ lại đúng tập đó.
+Do not blindly copy the entire build directory. Identify which files the process actually uses and keep only that exact set.
 
-## 3. Chọn base image phù hợp
+## 3. Selecting an Appropriate Base Image
 
-Base image ảnh hưởng tới số package, libc, thư viện hệ thống, user mặc định, package manager và khả năng debug.
+The base image affects package count, `libc`, system libraries, default user, package manager, and debuggability.
 
-Một số nhóm thường gặp:
+Common categories:
 
-| Nhóm base image | Đặc điểm | Khi phù hợp |
+| Base Image Category | Characteristics | When Suitable |
 |---|---|---|
-| Full distribution image | Nhiều package và tiện ích, dễ thao tác | Build, debug hoặc ứng dụng cần nhiều thành phần hệ điều hành |
-| Slim/minimal distribution | Lược bỏ nhiều package không thiết yếu nhưng vẫn giữ môi trường distro quen thuộc | Runtime cần khả năng tương thích và cập nhật package |
-| Alpine | Nhỏ, dùng musl libc và package manager apk | Ứng dụng tương thích musl hoặc đã được kiểm thử kỹ |
-| Distroless | Chỉ chứa runtime và dependency cần thiết, thường không có shell/package manager | Ứng dụng đã đóng gói đầy đủ và quy trình debug dùng công cụ bên ngoài |
-| Scratch | Filesystem image ban đầu rỗng | Binary tĩnh hoặc workload đã chuẩn bị toàn bộ runtime file cần thiết |
+| Full distribution image | Many packages and utilities, easy to operate | Building, debugging, or apps needing many OS components |
+| Slim/minimal distribution | Strips many non-essential packages while keeping familiar distro environment | Runtimes needing compatibility and package updates |
+| Alpine | Small, uses `musl` libc and `apk` package manager | Apps compatible with `musl` or thoroughly tested on it |
+| Distroless | Contains only required runtime and dependencies, usually no shell/package manager | Self-contained apps where debugging uses external tools |
+| Scratch | Initially empty filesystem image | Static binaries or workloads supplying all necessary runtime files |
 
-### 3.1. Slim không đồng nghĩa không có công cụ
+### 3.1. Slim Does Not Mean Tool-Free
 
-Một tag slim thường loại bớt package so với image đầy đủ, nhưng có thể vẫn có shell, package manager và các tiện ích hệ thống. Cần kiểm tra nội dung image cụ thể thay vì dựa vào tên tag.
+A `slim` tag usually trims packages compared to a full image, yet it may still contain a shell, package manager, and system utilities. Inspect the actual image contents instead of relying on the tag name.
 
-Slim image hữu ích khi muốn giữ khả năng tương thích với distro nhưng giảm bớt package khuyến nghị, tài liệu, locale hoặc công cụ không cần thiết.
+Slim images are useful when you want to preserve distro compatibility while trimming recommended packages, documentation, locales, or unused tools.
 
-### 3.2. Cân nhắc Alpine và musl libc
+### 3.2. Considerations for Alpine and musl libc
 
-Alpine thường có kích thước nhỏ, nhưng sử dụng musl libc thay vì glibc như nhiều distro khác. Binary native được build cho glibc có thể không chạy trực tiếp trên Alpine hoặc cần compatibility layer.
+Alpine is generally small, but it uses `musl` libc instead of `glibc` used by many other distros. Native binaries built for `glibc` may not run directly on Alpine or may need compatibility layers.
 
-Cần kiểm tra:
+Verify:
 
-- Native dependency của ứng dụng.
-- Extension của Python hoặc Node.js.
-- Thư viện mã hóa, database driver và thư viện xử lý ảnh.
-- DNS resolver và hành vi thư viện hệ thống.
-- Hiệu năng và tương thích trong môi trường thực tế.
+- Native application dependencies.
+- Python or Node.js extensions.
+- Cryptographic libraries, database drivers, and image-processing libraries.
+- DNS resolver and system library behavior.
+- Performance and compatibility in realistic environments.
 
-Không chọn Alpine chỉ vì image nhỏ hơn. Hãy build và chạy test trên đúng base image dự kiến triển khai.
+Do not select Alpine solely because the image is smaller. Build and run tests on the exact target base image intended for deployment.
 
-### 3.3. Distroless và scratch
+### 3.3. Distroless and Scratch
 
-Distroless image loại bỏ phần lớn tiện ích quản trị thông thường, package manager và shell. Image thường chỉ chứa runtime cần thiết cùng các thư viện và file hệ thống được lựa chọn. Điều này giảm công cụ có thể bị sử dụng sau khi xâm nhập, nhưng cũng làm thao tác debug trực tiếp khó hơn.
+Distroless images remove most standard administrative utilities, package managers, and shells. Images typically contain only the required runtime plus curated libraries and system files. This reduces tools available post-compromise, though it makes direct interactive debugging harder.
 
-Scratch là image rỗng. Nó phù hợp với binary tĩnh hoặc ứng dụng đã mang theo toàn bộ phụ thuộc cần thiết. Một binary có dynamic linking không thể chạy trong scratch nếu thiếu dynamic loader và shared library tương ứng.
+Scratch is an empty image. It fits static binaries or applications bringing all required dependencies. A dynamically linked binary cannot run in `scratch` without the corresponding dynamic loader and shared libraries.
 
-Trước khi dùng distroless hoặc scratch, xác minh ứng dụng cần CA bundle, timezone, passwd entry, thư mục temp, thư viện native và file hệ thống nào.
+Before using distroless or scratch, verify whether the application requires a CA bundle, timezone data, `passwd` entries, a temp directory, native libraries, or specific system files.
 
-## 4. Loại bỏ package build khỏi runtime
+## 4. Eliminating Build Packages from Runtime
 
-Một cách tối ưu là chỉ cài runtime dependency trong stage cuối. Không cần cài rồi gỡ compiler nếu compiler chưa từng được đưa vào runtime stage.
+An effective practice is installing only runtime dependencies in the final stage. There is no need to install and uninstall compilers if compilers never enter the runtime stage.
 
-Ví dụ dùng Debian/Ubuntu runtime:
+Debian/Ubuntu runtime example:
 
 ~~~dockerfile
 FROM ubuntu:24.04 AS runtime
@@ -189,13 +189,13 @@ COPY --from=build /out/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ~~~
 
-Tùy ứng dụng, có thể cần thêm thư viện runtime cụ thể. Hãy kiểm tra dependency của binary và test trên image cuối.
+Depending on the application, specific runtime libraries may be needed. Check binary dependencies and test on the final image.
 
-### 4.1. --no-install-recommends
+### 4.1. `--no-install-recommends`
 
-Trên Debian/Ubuntu, apt có thể cài các package được đề xuất ngoài dependency bắt buộc. Tùy chọn --no-install-recommends giúp tránh cài các package khuyến nghị không cần cho runtime.
+On Debian/Ubuntu, `apt` can install recommended packages in addition to strict dependencies. The `--no-install-recommends` flag prevents installing recommended packages unnecessary for runtime.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN apt-get update \
@@ -205,13 +205,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Trong ví dụ, libpq5 là thư viện runtime PostgreSQL client nếu ứng dụng thực sự cần nó. Không copy nguyên danh sách package ví dụ sang ứng dụng khác mà không kiểm tra dependency.
+In this example, `libpq5` is the PostgreSQL client runtime library if the app genuinely needs it. Never blindly copy an example package list into another app without checking its dependencies.
 
-### 4.2. Xóa apt lists trong cùng layer
+### 4.2. Cleaning apt Lists in the Same Layer
 
-Nếu tạo một RUN để apt-get update và cài package, rồi tạo RUN khác để xóa /var/lib/apt/lists, dữ liệu index vẫn tồn tại trong layer trước. Docker image được xây từ các layer bất biến; xóa ở layer sau không làm layer trước nhỏ lại.
+If one `RUN` updates `apt-get` and installs packages, and a separate `RUN` deletes `/var/lib/apt/lists`, the index data still remains in the earlier layer. Docker images are composed of immutable layers; deleting in a later layer does not shrink prior layers.
 
-Đặt cập nhật, cài đặt và xóa package index trong cùng một RUN:
+Put updating, installing, and cleaning package indexes into the same `RUN`:
 
 ~~~dockerfile
 RUN apt-get update \
@@ -219,23 +219,23 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Không xóa các file cần thiết của hệ thống chỉ để giảm vài megabyte. Chỉ dọn cache và index có thể tái tạo.
+Do not delete essential system files just to save a few megabytes. Clean only regenerable caches and indexes.
 
-### 4.3. Không tùy tiện gỡ package manager khỏi distro
+### 4.3. Do Not Arbitrarily Uninstall the Distro Package Manager
 
-Cố gỡ apt, dpkg hoặc các package hệ thống nền khỏi image slim có thể làm hỏng dependency hoặc khiến quá trình vá lỗi sau này khó quản lý. Nếu mục tiêu là runtime không có package manager, hãy cân nhắc base image distroless phù hợp hoặc một runtime image được thiết kế sẵn cho mục đích đó.
+Attempting to purge `apt`, `dpkg`, or core system packages from a slim image can break dependencies or complicate future patching. If the goal is a runtime without a package manager, consider an appropriate distroless base image or a purpose-built runtime image.
 
-Việc package manager còn tồn tại không nhất thiết đồng nghĩa ứng dụng có thể dùng nó để nâng quyền. Quyền thực tế còn phụ thuộc user, filesystem, capability và cấu hình runtime. Tuy nhiên, bỏ công cụ không cần vẫn giúp giảm bề mặt tấn công.
+Having a package manager present does not automatically mean an application can use it to escalate privileges. Effective permissions depend on user, filesystem, capabilities, and runtime configuration. Nonetheless, removing unused tools helps reduce the attack surface.
 
-## 5. Dùng package manager đúng cách trong Alpine
+## 5. Using the Package Manager Properly in Alpine
 
-Alpine dùng apk. Tùy chọn --no-cache giúp không lưu index cache của repository trong image:
+Alpine uses `apk`. The `--no-cache` option avoids storing repository index caches inside the image:
 
 ~~~dockerfile
 RUN apk add --no-cache ca-certificates
 ~~~
 
-Nếu cần package chỉ phục vụ build, hãy cài nó trong build stage:
+If packages are needed only for building, install them in the build stage:
 
 ~~~dockerfile
 FROM alpine:3.20 AS build
@@ -251,138 +251,138 @@ COPY --from=build /src/bin/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ~~~
 
-Trong ví dụ, build-base chỉ xuất hiện trong stage build. Runtime stage không kế thừa các package đó vì bắt đầu từ FROM mới.
+In this example, `build-base` appears only in the `build` stage. The runtime stage does not inherit those packages because it starts from a fresh `FROM`.
 
-### 5.1. Virtual package cho dependency build trong một stage
+### 5.1. Virtual Packages for Single-Stage Build Dependencies
 
-Nếu không dùng multi-stage, Alpine hỗ trợ tạo virtual package để gom các dependency cài tạm và gỡ chúng sau khi build. Tuy nhiên, khi gỡ package cần bảo đảm không xóa thư viện mà binary runtime vẫn cần.
+If not using multi-stage builds, Alpine supports virtual packages to group temporary build dependencies and remove them after building. However, when uninstalling, ensure you do not delete libraries still required by the runtime binary.
 
-Multi-stage thường giúp thể hiện rõ ranh giới build/runtime hơn. Virtual package phù hợp trong một số Dockerfile đơn giản, nhưng cần kiểm tra dependency sau khi gỡ.
+Multi-stage builds generally express the build/runtime boundary more cleanly. Virtual packages suit some simple Dockerfiles, provided dependencies are verified after removal.
 
-## 6. Xác định runtime dependency thật sự cần
+## 6. Identifying Truly Required Runtime Dependencies
 
-Không nên xóa package chỉ dựa trên tên hoặc suy đoán. Ứng dụng có thể phụ thuộc gián tiếp vào shared library, certificate, timezone, locale hoặc công cụ hệ thống.
+Never delete packages solely by guessing or name. Applications may indirectly rely on shared libraries, certificates, timezones, locales, or system tools.
 
-### 6.1. Shared library
+### 6.1. Shared Libraries
 
-Với binary Linux liên kết động, có thể dùng ldd trong môi trường build hoặc debug tương thích để xem shared library được yêu cầu:
+For dynamically linked Linux binaries, you can use `ldd` in a compatible build or debug environment to view required shared libraries:
 
 ~~~bash
 ldd /out/app
 ~~~
 
-Không chạy ldd một cách tùy tiện trên binary không tin cậy; trong một số trường hợp, ldd có thể dẫn tới việc thực thi loader hoặc thành phần của binary. Với artifact không tin cậy, ưu tiên công cụ phân tích ELF tĩnh phù hợp.
+Never run `ldd` carelessly on untrusted binaries; in certain cases, `ldd` can lead to executing the binary's loader or components. For untrusted artifacts, prefer an appropriate static ELF analysis tool.
 
-Các thư viện xuất hiện trong kết quả phải có mặt trong runtime image. Cần kiểm tra đúng kiến trúc CPU và libc của base image.
+Libraries listed in the output must exist in the runtime image. Verify matching CPU architecture and base image `libc`.
 
-### 6.2. Java dependency
+### 6.2. Java Dependencies
 
-Với Java, có thể dùng công cụ như jdeps để phân tích module hoặc dependency class ở mức phù hợp. Tuy nhiên, phân tích tĩnh không luôn phát hiện class được nạp động, JNI, driver hoặc provider được lựa chọn lúc runtime.
+For Java, tools like `jdeps` can analyze modules or class dependencies at an appropriate level. However, static analysis does not always detect dynamically loaded classes, JNI, drivers, or runtime-selected providers.
 
-JRE có thể đủ cho ứng dụng đã đóng gói; một số workload cần JDK vì sử dụng công cụ hoặc API cụ thể. Hãy kiểm tra chức năng thực tế trước khi thay JDK bằng JRE.
+A JRE may suffice for packaged applications; some workloads require a JDK for specific tools or APIs. Verify actual functionality before swapping a JDK for a JRE.
 
-### 6.3. Node.js và native addon
+### 6.3. Node.js and Native Addons
 
-Ứng dụng Node.js có thể cần native addon được biên dịch theo ABI và libc của runtime. Nếu build addon trên glibc rồi chạy trên Alpine/musl, module có thể không nạp được.
+Node.js apps may require native addons compiled against the runtime's ABI and `libc`. If an addon is built on `glibc` and run on Alpine/`musl`, the module may fail to load.
 
-Cài production dependency bằng quy trình phù hợp:
+Install production dependencies using the appropriate workflow:
 
 ~~~bash
 npm ci --omit=dev
 ~~~
 
-Nếu cần build TypeScript hoặc frontend asset, thực hiện trong build stage và chỉ copy artifact cùng production dependencies sang runtime. Không xóa devDependencies nếu chúng thực sự được ứng dụng gọi trong lúc chạy.
+If TypeScript compilation or frontend asset bundling is needed, perform it in the build stage and copy only artifacts and production dependencies to runtime. Do not strip `devDependencies` if the application actually invokes them at runtime.
 
-### 6.4. Python dependency
+### 6.4. Python Dependencies
 
-Python runtime có thể cần shared library hệ thống cho package có native extension. Một wheel được build trong môi trường khác có thể không tương thích với runtime image. Hãy dùng cùng họ distro/libc hoặc quy trình build wheel tương thích và kiểm tra import trong image cuối.
+Python runtimes may need system shared libraries for packages with native extensions. A wheel built in another environment may be incompatible with the runtime image. Use the same distro/`libc` family or a compatible wheel-building workflow, and test imports in the final image.
 
-Không giữ compiler và header package trong runtime chỉ vì chúng được dùng để build một Python package. Build wheel ở stage riêng rồi cài wheel cùng runtime dependency vào stage cuối.
+Do not keep compilers and header packages in runtime just because they were used to build a Python package. Build wheels in a separate stage, then install those wheels along with runtime dependencies in the final stage.
 
-## 7. Những thành phần hệ thống không nên xóa mù quáng
+## 7. System Components You Should Not Delete Blindly
 
-Tối giản không có nghĩa xóa mọi file ngoài binary ứng dụng. Một số file nhỏ nhưng cần cho hành vi đúng và an toàn.
+Minimization does not mean deleting every file other than the application binary. Some small files are essential for correct and secure behavior.
 
-| Thành phần | Vì sao có thể cần |
+| Component | Why It May Be Needed |
 |---|---|
-| CA certificates | Xác minh chứng thư TLS khi gọi HTTPS hoặc kết nối dịch vụ |
-| Timezone database | Chuyển đổi thời gian theo múi giờ nếu ứng dụng cần |
-| Locale/ICU data | Xử lý ngôn ngữ, collation, định dạng hoặc Unicode theo runtime |
-| DNS/NSS configuration | Phân giải hostname và tra cứu danh tính hệ thống |
-| /etc/passwd và /etc/group | Một số thư viện tra cứu UID/GID hoặc tên user |
-| Dynamic loader và shared library | Khởi chạy binary liên kết động |
-| /tmp hoặc thư mục temp | Runtime có thể cần file tạm |
-| CA trust store riêng | Kết nối tới hệ thống dùng CA nội bộ |
-| Font và fontconfig | Ứng dụng render PDF, ảnh hoặc nội dung cần font |
-| tzdata | Ứng dụng cần dữ liệu múi giờ thay vì chỉ UTC |
+| CA certificates | Verifying TLS certificates when making HTTPS calls or connecting to services |
+| Timezone database | Converting times across timezones if needed by the application |
+| Locale/ICU data | Language handling, collation, formatting, or Unicode behavior per runtime |
+| DNS/NSS configuration | Hostname resolution and system identity lookups |
+| `/etc/passwd` and `/etc/group` | Some libraries look up UID/GID or usernames |
+| Dynamic loader and shared libraries | Launching dynamically linked binaries |
+| `/tmp` or temp directory | Runtimes may require temporary files |
+| Private CA trust store | Connecting to systems using internal CAs |
+| Fonts and fontconfig | Apps rendering PDFs, images, or content requiring fonts |
+| `tzdata` | Apps needing timezone data rather than only UTC |
 
-Không phải mọi ứng dụng đều cần toàn bộ các thành phần này. Kiểm tra dependency và hành vi thực tế trước khi bỏ chúng.
+Not every application needs all of these components. Check actual dependencies and behavior before removing them.
 
-### 7.1. CA certificates
+### 7.1. CA Certificates
 
-Nếu ứng dụng gọi HTTPS, client TLS thường cần trust store để xác minh chứng thư server. Một image quá tối giản không có CA bundle có thể khiến kết nối TLS thất bại dù DNS và network hoạt động.
+If an application calls HTTPS, the TLS client usually needs a trust store to verify server certificates. An overly minimal image missing a CA bundle can cause TLS connections to fail even when DNS and networking work.
 
-Nếu doanh nghiệp dùng private CA, hãy thêm certificate tin cậy theo quy trình quản lý phù hợp. Không tắt xác minh TLS để khắc phục lỗi thiếu CA.
+If an organization uses a private CA, add the trusted certificate through a managed process. Never disable TLS verification to work around a missing CA error.
 
-### 7.2. Timezone và locale
+### 7.2. Timezone and Locale
 
-Một ứng dụng chỉ làm việc với UTC có thể không cần toàn bộ timezone database. Nhưng ứng dụng xử lý thời gian theo vùng hoặc hiển thị giờ địa phương có thể cần tzdata.
+An application operating strictly in UTC might not need the full timezone database. However, apps processing regional times or displaying local times may require `tzdata`.
 
-Tương tự, loại bỏ locale/ICU data có thể làm thay đổi sort, format ngày tháng hoặc xử lý Unicode. Hãy test các chức năng liên quan trước khi bỏ package.
+Similarly, removing locale/ICU data can alter sorting, date formatting, or Unicode handling. Test affected features before dropping packages.
 
-### 7.3. User database
+### 7.3. User Database
 
-Một image có thể chạy bằng UID số mà không có tên user trong /etc/passwd. Kernel vẫn có thể áp dụng UID đó, nhưng thư viện hoặc ứng dụng gọi getpwuid/getpwnam có thể không tìm thấy thông tin.
+An image can run under a numeric UID without a username in `/etc/passwd`. The kernel enforces that UID, yet libraries or apps calling `getpwuid`/`getpwnam` may fail to find information.
 
-Nếu ứng dụng cần tra cứu user, giữ entry tương ứng hoặc tạo tài khoản tối thiểu. Không xóa toàn bộ /etc/passwd chỉ để giảm file.
+If the application needs user lookups, keep corresponding entries or create a minimal account. Do not delete `/etc/passwd` completely just to save a file.
 
-## 8. Giảm công cụ tương tác và công cụ debug
+## 8. Reducing Interactive and Debugging Tools
 
-Các công cụ như shell, curl, wget, nc, ping, ps, top, vi và debugger có thể hữu ích khi điều tra sự cố, nhưng không nhất thiết phải nằm trong runtime image.
+Tools such as shells, `curl`, `wget`, `nc`, `ping`, `ps`, `top`, `vi`, and debuggers help during incident investigation, yet do not inherently belong in runtime images.
 
-Một runtime image không có shell có thể giảm khả năng thực hiện lệnh tùy ý sau khi một tiến trình bị khai thác. Nó cũng khiến người vận hành không thể mặc định dùng docker exec -it container sh.
+A shell-less runtime image reduces the ability to execute arbitrary commands after a process is exploited. It also prevents operators from relying on `docker exec -it container sh` by default.
 
-### 8.1. Không cài curl chỉ để health check nếu không cần
+### 8.1. Do Not Install curl Solely for Health Checks Unless Needed
 
-Một số Dockerfile cài curl để HEALTHCHECK gọi endpoint HTTP. Nếu image cuối chỉ cần curl cho một phép kiểm tra đơn giản, package đó trở thành runtime dependency bổ sung.
+Some Dockerfiles install `curl` so `HEALTHCHECK` can call an HTTP endpoint. If the final image only needs `curl` for a simple check, that package becomes an extra runtime dependency.
 
-Có thể cân nhắc:
+Consider alternatives:
 
-- Health endpoint được kiểm tra bởi orchestrator từ bên ngoài container.
-- Một healthcheck executable nhỏ được build riêng.
-- Cơ chế kiểm tra nội bộ của ứng dụng nếu phù hợp.
-- Giữ curl nếu nó thực sự cần và rủi ro/chi phí đã được chấp nhận.
+- Health endpoints checked externally by the orchestrator.
+- A small, separately built healthcheck executable.
+- An internal application check mechanism if appropriate.
+- Keeping `curl` if genuinely needed and its risk/cost is accepted.
 
-Không viết health check chỉ kiểm tra process còn tồn tại rồi xem đó là bằng chứng ứng dụng sẵn sàng phục vụ. Readiness nên phản ánh khả năng nhận công việc theo yêu cầu của workload.
+Never write a health check that merely checks if the process exists and treat it as proof the app is ready to serve. Readiness should reflect actual ability to handle workload requests.
 
-### 8.2. Debug bằng công cụ bên ngoài
+### 8.2. Debugging with External Tools
 
-Nếu runtime image không có shell hoặc công cụ mạng, có thể dùng:
+If a runtime image lacks a shell or network utilities, you can use:
 
-- Container debug tạm thời gắn vào cùng network.
-- Ephemeral container hoặc công cụ debug của nền tảng điều phối.
-- Host metrics, log và tracing.
-- Image debug riêng được build từ cùng source nhưng chứa công cụ bổ sung.
-- Công cụ inspect và runtime metadata từ host.
+- A temporary debug container attached to the same network.
+- Ephemeral containers or orchestration platform debug utilities.
+- Host metrics, logs, and tracing.
+- A dedicated debug image built from the same source containing extra tools.
+- Inspect commands and runtime metadata from the host.
 
-Container debug cần được cấp quyền và network phù hợp, đồng thời được dọn sau khi điều tra. Không cần thêm debugger vào mọi production image chỉ để phòng khi có sự cố.
+Debug containers must be granted appropriate permissions and network access, and cleaned up after investigation. There is no need to bundle debuggers into every production image just in case an incident occurs.
 
-### 8.3. Tách image runtime và image debug
+### 8.3. Separating Runtime and Debug Images
 
-Có thể duy trì hai mục tiêu build:
+You can maintain two build targets:
 
-- Runtime image nhỏ, ít công cụ và chạy non-root.
-- Debug image có shell, curl hoặc công cụ phân tích cần thiết cho môi trường kiểm thử.
+- A lean runtime image with minimal tools running non-root.
+- A debug image with shell, `curl`, or analysis tools for testing environments.
 
-Cả hai nên dùng cùng artifact ứng dụng và cùng phiên bản runtime cốt lõi để debug phản ánh đúng hành vi production. Không đưa debug image ra production thay cho runtime image mà không có đánh giá.
+Both should use the same application artifact and core runtime version so debugging reflects production behavior. Never push a debug image to production in place of a runtime image without an evaluation.
 
-## 9. Giảm tài khoản và nhóm không cần thiết
+## 9. Reducing Unnecessary Accounts and Groups
 
-Tài khoản trong image có thể gồm root, user ứng dụng, tài khoản hệ thống của package và tài khoản phục vụ daemon. Một runtime image chạy một tiến trình ứng dụng thường chỉ cần danh tính tối thiểu cho tiến trình đó.
+Accounts in an image may include `root`, an application user, package system accounts, and daemon accounts. A runtime image running one application process usually needs only one minimal identity for that process.
 
-### 9.1. Tạo user hệ thống riêng
+### 9.1. Creating a Dedicated System User
 
-Ví dụ trên Debian/Ubuntu:
+Debian/Ubuntu example:
 
 ~~~dockerfile
 RUN groupadd --system --gid 10001 app \
@@ -395,14 +395,14 @@ RUN groupadd --system --gid 10001 app \
        app
 ~~~
 
-Ví dụ trên Alpine:
+Alpine example:
 
 ~~~dockerfile
 RUN addgroup -S -g 10001 app \
     && adduser -S -D -H -u 10001 -G app app
 ~~~
 
-Sau đó chuẩn bị ownership và đặt USER:
+Then prepare ownership and set `USER`:
 
 ~~~dockerfile
 RUN install -d -o 10001 -g 10001 /app /var/lib/app
@@ -411,40 +411,40 @@ COPY --chown=10001:10001 app.jar /app/app.jar
 USER 10001:10001
 ~~~
 
-Tài khoản ứng dụng không cần mật khẩu đăng nhập và thường không cần home directory nếu ứng dụng không sử dụng. Nếu runtime cần HOME, hãy tạo thư mục và cấp quyền phù hợp thay vì đặt một đường dẫn không tồn tại.
+Application accounts do not need login passwords and typically do not need home directories if unused. If the runtime requires `HOME`, create the directory and assign proper permissions rather than pointing to a nonexistent path.
 
-### 9.2. Không xóa tài khoản hệ thống một cách máy móc
+### 9.2. Do Not Blindly Delete System Accounts
 
-Một số package cần user/group riêng để sở hữu file hoặc chạy service. Nếu xóa tài khoản hệ thống mà package vẫn phụ thuộc, ứng dụng hoặc tiện ích có thể hoạt động sai.
+Some packages rely on dedicated users/groups to own files or run services. Deleting system accounts that packages depend on can break applications or utilities.
 
-Không xóa root entry chỉ để tuyên bố image không có root. Mục tiêu là tiến trình ứng dụng chạy bằng non-root và các tài khoản không cần thiết được loại bỏ có kiểm soát. Hãy xác định package nào tạo account, account nào còn được sử dụng và có thể bỏ package gốc hay không.
+Do not delete the `root` entry merely to claim an image has no root. The goal is running the application process as non-root and removing unnecessary accounts in a controlled manner. Identify which package created an account, whether it is still used, and whether the underlying package can be removed.
 
-### 9.3. Không cần shell đăng nhập cho service account
+### 9.3. Service Accounts Do Not Need Login Shells
 
-Một user chạy ứng dụng thường không cần đăng nhập tương tác. Có thể dùng shell nologin hoặc không cấp home theo khả năng của distro.
+An application user typically does not need interactive login. Use a `nologin` shell and omit home directories as supported by the distro.
 
-Tuy nhiên, một số entrypoint hoặc ứng dụng có thể giả định có shell hoặc HOME. Kiểm tra startup script và thư viện trước khi bỏ account entry hoặc shell.
+However, some entrypoints or applications may assume a shell or `HOME` exists. Test startup scripts and libraries before removing account entries or shells.
 
-### 9.4. UID/GID và ownership
+### 9.4. UID/GID and Ownership
 
-Kernel kiểm tra quyền file dựa trên ID số. Nếu volume hoặc bind mount được tạo bởi host với UID/GID khác, user ứng dụng có thể không ghi được.
+The kernel checks file permissions using numeric IDs. If a volume or bind mount is created by the host with a different UID/GID, the application user may not be able to write to it.
 
-Hãy xác định:
+Verify:
 
-- UID/GID runtime.
-- Owner/group của thư mục cần ghi.
-- Quyền mode và ACL.
-- Supplementary group cần thiết.
-- Hành vi user namespace hoặc rootless runtime.
-- Cơ chế của Docker Desktop hoặc storage driver.
+- Runtime UID/GID.
+- Owner/group of writable directories.
+- Mode bits and ACLs.
+- Required supplementary groups.
+- User namespace or rootless runtime behavior.
+- Docker Desktop or storage driver mechanics.
 
-Không dùng chmod 777 để làm mọi tài khoản truy cập được. Chọn owner, group và mode tối thiểu theo workload.
+Never use `chmod 777` to let every account access files. Assign the minimal owner, group, and mode required by the workload.
 
-## 10. Giảm nội dung trong image bằng cách quản lý layer
+## 10. Reducing Image Contents Through Layer Management
 
-Image Docker gồm nhiều layer bất biến. Mỗi RUN, COPY hoặc ADD có thể tạo layer mới. Xóa file trong layer sau không loại bỏ dữ liệu đã ghi trong layer trước.
+Docker images consist of immutable layers. Each `RUN`, `COPY`, or `ADD` can create a new layer. Deleting files in a later layer does not eliminate data written in an earlier layer.
 
-Ví dụ không hiệu quả:
+Ineffective example:
 
 ~~~dockerfile
 FROM ubuntu:24.04
@@ -455,7 +455,7 @@ RUN apt-get clean
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Các layer trước vẫn có thể giữ dữ liệu được tạo trước khi xóa. Nên gộp thao tác cài đặt và dọn cache:
+Earlier layers still retain data created before deletion. Combine installation and cache cleanup:
 
 ~~~dockerfile
 FROM ubuntu:24.04
@@ -465,11 +465,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Cách tốt hơn nữa là dùng multi-stage build để các package build không bao giờ xuất hiện trong runtime stage.
+An even better approach is using multi-stage builds so build packages never appear in the runtime stage at all.
 
-### 10.1. Giảm build context
+### 10.1. Shrinking the Build Context
 
-Dùng .dockerignore để loại file không cần gửi vào build context:
+Use `.dockerignore` to exclude files that should not be sent into the build context:
 
 ~~~text
 .git
@@ -485,19 +485,19 @@ secrets/
 tmp/
 ~~~
 
-Danh sách này là ví dụ và phải điều chỉnh theo project. Không loại artifact mà Dockerfile cần copy. Đặc biệt, không đưa secret vào build context rồi kỳ vọng sẽ xóa nó ở một layer sau.
+This list is an example and must be tailored to the project. Do not exclude artifacts the Dockerfile needs to copy. In particular, never let secrets enter the build context expecting to delete them in a later layer.
 
-### 10.2. Không copy cache và file phát triển
+### 10.2. Never Copy Caches and Development Files
 
-Các thư mục như .git, node_modules của host, test report, editor setting và cache build thường không cần trong runtime image. Chỉ copy file đã build hoặc production dependency từ stage phù hợp.
+Directories such as `.git`, host `node_modules`, test reports, editor settings, and build caches usually do not belong in runtime images. Copy only built files or production dependencies from the appropriate stage.
 
-### 10.3. Layer cache và tính tái lập
+### 10.3. Layer Caching and Reproducibility
 
-Sắp xếp Dockerfile để dependency được cài từ manifest trước, sau đó mới copy source thường giúp tận dụng build cache. Tuy nhiên, không vì cache mà giữ cache build trong runtime image. Build cache thuộc quá trình build; runtime chỉ cần artifact.
+Ordering a Dockerfile so dependencies are installed from manifests before copying source code usually improves build cache reuse. However, do not retain build caches inside the runtime image for the sake of caching. Build caches belong to the build phase; runtime needs only artifacts.
 
-## 11. Ví dụ runtime image tối giản cho Node.js
+## 11. Minimal Runtime Image Example for Node.js
 
-Giả sử ứng dụng Node.js đã build thành thư mục dist và chỉ cần production dependencies.
+Suppose a Node.js application builds into a `dist` directory and requires only production dependencies.
 
 ~~~dockerfile
 FROM node:22-bookworm AS build
@@ -529,15 +529,15 @@ EXPOSE 3000
 CMD ["node", "dist/server.js"]
 ~~~
 
-Ví dụ giả định npm prune --omit=dev tạo node_modules chỉ chứa production dependency và các native addon tương thích với runtime stage. Vì build và runtime cùng họ Debian/glibc, khả năng tương thích native addon thường dễ quản lý hơn việc build trên glibc rồi chạy trên Alpine/musl.
+This example assumes `npm prune --omit=dev` produces `node_modules` containing only production dependencies and native addons compatible with the runtime stage. Because build and runtime share the Debian/`glibc` family, native addon compatibility is typically easier to manage than building on `glibc` and running on Alpine/`musl`.
 
-Cần xác minh ứng dụng không cần file ngoài dist, package.json và node_modules. Một số framework cần template, migration, static asset hoặc metadata khác; hãy copy chúng một cách tường minh.
+Verify the application does not need files outside `dist`, `package.json`, and `node_modules`. Some frameworks require templates, migrations, static assets, or other metadata; copy them explicitly.
 
-## 12. Ví dụ runtime image cho binary Go
+## 12. Runtime Image Example for a Go Binary
 
-Ứng dụng Go có thể tạo binary tĩnh nếu build và dependency cho phép. Khi đó, runtime image có thể dùng scratch hoặc distroless.
+A Go application can produce a static binary if the build and dependencies permit. When it does, the runtime image can use `scratch` or distroless.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM golang:1.24 AS build
@@ -559,114 +559,114 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ~~~
 
-Ví dụ này giả định binary không cần CGO và target kiến trúc là amd64. Nếu dùng CGO, cần runtime libc và shared library tương thích. Nếu ứng dụng phân giải user hoặc cần timezone data, có thể cần copy thêm file tương ứng hoặc dùng distroless base phù hợp.
+This example assumes the binary does not need CGO and targets `amd64`. If CGO is enabled, compatible runtime `libc` and shared libraries are needed. If the app resolves users or requires timezone data, you may need to copy additional files or use an appropriate distroless base.
 
-Việc strip symbol bằng ldflags có thể giảm kích thước nhưng làm debug khó hơn. Giữ symbol/debug information trong artifact riêng nếu quy trình vận hành cần.
+Stripping symbols with `ldflags` reduces size but makes debugging harder. Retain symbols/debug information in a separate artifact if operational workflows need them.
 
-## 13. Không bỏ sót dependency vận hành
+## 13. Do Not Omit Operational Dependencies
 
-Một runtime image nhỏ vẫn phải hỗ trợ chức năng mà ứng dụng cam kết cung cấp.
+A small runtime image must still support the functionality the application promises to deliver.
 
-Trước khi bỏ package, hãy kiểm tra:
+Before dropping packages, check:
 
-- Ứng dụng có gọi HTTPS hoặc mTLS không?
-- Có cần DNS resolver, NSS hoặc file hosts không?
-- Có chuyển đổi timezone hoặc locale không?
-- Có render PDF, ảnh hoặc font không?
-- Có gọi executable bên ngoài như ffmpeg, ImageMagick hoặc git không?
-- Có dùng database driver native hoặc extension không?
-- Có tạo file tạm hoặc ghi vào thư mục runtime không?
-- Có cần healthcheck executable không?
-- Có cần user database để tra cứu UID/GID không?
-- Có cần CA nội bộ hoặc trust store tùy chỉnh không?
+- Does the app make HTTPS or mTLS calls?
+- Does it need a DNS resolver, NSS, or hosts file?
+- Does it perform timezone or locale conversions?
+- Does it render PDFs, images, or fonts?
+- Does it invoke external executables like `ffmpeg`, ImageMagick, or `git`?
+- Does it use native database drivers or extensions?
+- Does it create temporary files or write to a runtime directory?
+- Does it need a healthcheck executable?
+- Does it need a user database for UID/GID lookups?
+- Does it need an internal CA or custom trust store?
 
-Nếu ứng dụng gọi một chương trình bên ngoài bằng subprocess, chương trình đó là runtime dependency dù không được khai báo trong package manifest của ngôn ngữ.
+If the application calls an external program via a subprocess, that program is a runtime dependency even though it is not declared in the language's package manifest.
 
-### 13.1. Không cài tiện ích chỉ để xử lý lỗi cấu hình
+### 13.1. Do Not Install Utilities Just to Mask Configuration Errors
 
-Ví dụ lỗi TLS do thiếu CA bundle nên được xử lý bằng cách cung cấp trust store phù hợp, không phải tắt xác minh chứng thư. Lỗi DNS nên được điều tra ở resolver và network; cài thêm curl không tự giải quyết nguyên nhân. Lỗi permission nên được xử lý bằng UID/GID và ownership, không phải cài sudo.
+For example, TLS errors caused by a missing CA bundle must be fixed by providing the proper trust store, not by disabling certificate verification. DNS errors must be investigated in the resolver and network; installing `curl` does not fix the root cause. Permission errors must be resolved via UID/GID and ownership, not by installing `sudo`.
 
-### 13.2. Giữ công cụ vận hành khi có yêu cầu rõ ràng
+### 13.2. Keep Operational Tools When Clearly Required
 
-Một số image cần executable nhỏ để thực hiện migration, gửi signal, kiểm tra trạng thái hoặc quản lý tiến trình con. Nếu đó là chức năng bắt buộc, hãy giữ đúng công cụ và ghi nhận lý do trong Dockerfile hoặc tài liệu build.
+Some images require a small executable to run migrations, send signals, check status, or manage child processes. If that is a mandatory function, keep the exact tool and document the reason in the Dockerfile or build docs.
 
-Nguyên tắc là loại bỏ thành phần không có mục đích runtime rõ ràng, không phải loại bỏ mọi tiện ích bằng mọi giá.
+The principle is removing components with no clear runtime purpose, not stripping every utility at all costs.
 
-## 14. Kiểm tra runtime image sau khi tối giản
+## 14. Inspecting the Runtime Image After Minimization
 
-Sau khi thay base image hoặc loại package, hãy kiểm tra image cuối cùng chứ không chỉ kiểm tra Dockerfile.
+After changing a base image or removing packages, inspect the final image—not just the Dockerfile.
 
-### 14.1. Kiểm tra cấu hình image
+### 14.1. Inspect Image Configuration
 
 ~~~bash
 docker image inspect example/app:1.0
 ~~~
 
-Có thể kiểm tra user mặc định:
+Check the default user:
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' example/app:1.0
 ~~~
 
-Kiểm tra entrypoint và command để biết runtime có gọi shell hoặc script không cần thiết hay không:
+Check entrypoint and command to see whether runtime invokes an unnecessary shell or script:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' example/app:1.0
 ~~~
 
-### 14.2. Kiểm tra layer và kích thước
+### 14.2. Inspect Layers and Size
 
 ~~~bash
 docker image ls example/app:1.0
 docker history example/app:1.0
 ~~~
 
-docker history giúp xem các layer và lệnh tạo layer. Kích thước image là một chỉ số hữu ích nhưng không đại diện đầy đủ cho attack surface. Cần xem package inventory và file thực tế.
+`docker history` shows layers and the commands that created them. Image size is a useful indicator, yet does not fully represent attack surface. Inspect the actual package inventory and files.
 
-### 14.3. Kiểm tra package inventory
+### 14.3. Inspect Package Inventory
 
-Tùy distro, có thể truy vấn package list trong image bằng công cụ có sẵn:
+Depending on the distro, query the package list inside the image using native tools:
 
 ~~~bash
 dpkg-query -W
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 apk info
 ~~~
 
-Nếu runtime image không có package manager, có thể tạo SBOM trong pipeline bằng công cụ phân tích image từ bên ngoài. Không cần thêm package manager vào production image chỉ để phục vụ kiểm kê.
+If the runtime image has no package manager, generate an SBOM in the pipeline using an external image analysis tool. Never add a package manager to a production image solely for inventory purposes.
 
-### 14.4. Kiểm tra executable không cần thiết
+### 14.4. Check for Unnecessary Executables
 
-Dùng công cụ phân tích filesystem hoặc layer từ môi trường build để tìm các binary như compiler, package manager, shell, debugger và network utility. Không cần giữ công cụ kiểm kê trong image cuối.
+Use filesystem or layer analysis tools from the build environment to find binaries such as compilers, package managers, shells, debuggers, and network utilities. Do not keep inventory tools inside the final image.
 
-Nếu dùng distroless, việc không có shell là hành vi dự kiến. Xác minh bằng image metadata và công cụ phân tích bên ngoài thay vì cố chạy sh trong container.
+When using distroless, having no shell is expected behavior. Verify using image metadata and external analysis tools instead of trying to run `sh` in the container.
 
-## 15. Kiểm thử chức năng sau khi loại bỏ thành phần
+## 15. Functional Testing After Component Removal
 
-Một image nhỏ nhưng không khởi động được không phải kết quả tốt. Cần test các luồng chính trong chính image cuối.
+A tiny image that fails to start is not a good outcome. Test core flows in the final image itself.
 
-Các kiểm tra cần có:
+Required checks:
 
-1. Container khởi động và tiến trình chính chạy.
-2. User hiệu lực là non-root theo thiết kế.
-3. Ứng dụng đọc được cấu hình và secret qua cơ chế đã chọn.
-4. Ứng dụng ghi được vào đúng data/cache/temp directory.
-5. TLS và DNS hoạt động.
-6. Database, cache hoặc dịch vụ ngoài có thể kết nối.
-7. Health check và readiness hoạt động.
-8. Signal shutdown và graceful termination hoạt động.
-9. File migration, template hoặc static asset cần thiết có mặt.
-10. Runtime không phụ thuộc shell hoặc tool đã bị loại bỏ.
+1. Container starts and the main process runs.
+2. Effective user is non-root as designed.
+3. Application reads configurations and secrets via the chosen mechanism.
+4. Application writes properly to designated data/cache/temp directories.
+5. TLS and DNS function properly.
+6. Databases, caches, or external services are reachable.
+7. Health checks and readiness work.
+8. Shutdown signals and graceful termination work.
+9. Required migration files, templates, or static assets are present.
+10. Runtime does not depend on removed shells or tools.
 
-Không chỉ chạy một lệnh version rồi kết luận image hoạt động. Hãy chạy integration test hoặc smoke test với các dependency và cấu hình gần môi trường triển khai.
+Do not just run a `--version` command and declare the image functional. Run integration or smoke tests with dependencies and settings close to deployment conditions.
 
-### 15.1. Test trong image cuối
+### 15.1. Testing the Final Image
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -676,102 +676,102 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Nếu ứng dụng cần thêm mount ghi, khai báo đúng đường dẫn. Bài test cần phản ánh cấu hình runtime thực tế, gồm UID/GID, volume, network và giới hạn tài nguyên.
+If the app needs additional writable mounts, declare the exact paths. Tests should reflect real runtime configurations, including UID/GID, volumes, networks, and resource limits.
 
-### 15.2. Dùng debug image khi cần
+### 15.2. Use Debug Images When Needed
 
-Nếu runtime image không có shell, dùng image debug cùng phiên bản ứng dụng hoặc container debug bên ngoài để kiểm tra network và filesystem. Không thay production image bằng một image có nhiều công cụ chỉ để tiện thao tác mà không đánh giá rủi ro.
+If the runtime image has no shell, use a debug image of the same application version or an external debug container to inspect networking and filesystems. Do not replace a production image with a tool-heavy image purely for convenience without evaluating the risk.
 
-## 16. Quản lý cập nhật và lỗ hổng của package
+## 16. Managing Updates and Package Vulnerabilities
 
-Tối giản image giúp giảm số package, nhưng các package còn lại vẫn cần được cập nhật.
+Minimizing an image lowers package count, yet remaining packages still need updates.
 
-Một quy trình phù hợp:
+A sound workflow:
 
-- Chọn base image được duy trì và có lịch phát hành security update.
-- Ghim phiên bản hoặc digest để build có thể tái lập.
-- Theo dõi bản cập nhật của base image và runtime.
-- Rebuild image khi có bản vá bảo mật.
-- Tạo SBOM cho image được phát hành.
-- Quét OS package và application dependency.
-- Xem xét mức độ khai thác, khả năng ảnh hưởng và đường đi thực tế của lỗ hổng.
-- Ký image và xác minh nguồn gốc theo quy trình supply chain của tổ chức.
-- Lưu lại phiên bản base image, source revision và build metadata.
+- Select a maintained base image with a regular security update schedule.
+- Pin versions or digests for reproducible builds.
+- Track base image and runtime updates.
+- Rebuild images when security patches arrive.
+- Generate an SBOM for released images.
+- Scan OS packages and application dependencies.
+- Assess exploitability, actual impact, and real execution paths of vulnerabilities.
+- Sign images and verify provenance per the organization's supply chain workflow.
+- Record base image version, source revision, and build metadata.
 
-Không ghim một digest rồi bỏ quên cập nhật. Pinning giúp xác định chính xác đầu vào của build; quy trình rebuild có kiểm soát giúp tiếp nhận bản vá mới.
+Do not pin a digest and forget updates. Pinning identifies exact build inputs; controlled rebuild workflows bring in new patches.
 
-### 16.1. Không chỉ đếm số CVE
+### 16.1. Do Not Just Count CVEs
 
-Một image có ít CVE hơn không nhất thiết an toàn hơn trong mọi trường hợp. Cần đánh giá:
+An image with fewer CVEs is not necessarily safer in every scenario. Evaluate:
 
-- Package có thực sự được nạp hoặc sử dụng không.
-- Lỗ hổng có thể bị kích hoạt từ đường truy cập của ứng dụng không.
-- Có bản vá hoặc cách giảm thiểu phù hợp không.
-- Package có nằm trong runtime image cuối hay chỉ trong build stage.
-- Scanner có nhận diện chính xác distro và package version không.
+- Is the package actually loaded or used?
+- Can the vulnerability be triggered through an application entry path?
+- Is there an available patch or suitable mitigation?
+- Is the package in the final runtime image or only in the build stage?
+- Did the scanner accurately detect the distro and package version?
 
-Không bỏ package cần thiết chỉ để giảm số cảnh báo. Ưu tiên bản vá, base image được duy trì và loại bỏ dependency không cần thiết.
+Do not remove needed packages solely to reduce alert counts. Prioritize patches, maintained base images, and removing unused dependencies.
 
-### 16.2. Build stage cũng cần được bảo vệ
+### 16.2. Build Stages Also Need Protection
 
-Multi-stage giúp không đưa compiler và toolchain vào runtime, nhưng build stage vẫn xử lý source, dependency và có thể cả credential. Pipeline phải bảo vệ build secret, pin dependency phù hợp, kiểm soát network và tạo artifact từ nguồn đáng tin cậy.
+Multi-stage builds keep compilers and toolchains out of runtime, yet the build stage still handles source code, dependencies, and potentially credentials. Pipelines must protect build secrets, pin dependencies appropriately, control network access, and produce artifacts from trusted sources.
 
-Không dùng lệnh COPY để đưa file secret vào image rồi xóa ở layer sau. Dùng cơ chế build secret của BuildKit khi bước build cần credential, và không để credential xuất hiện trong output hoặc cache không được bảo vệ.
+Never use `COPY` to bring a secret file into an image and delete it in a later layer. Use BuildKit build secrets when a build step needs credentials, and prevent credentials from appearing in outputs or unprotected caches.
 
-## 17. Các lỗi thường gặp khi tối giản image
+## 17. Common Pitfalls When Minimizing Images
 
-**Xóa package nhưng ứng dụng không khởi động.** Có thể thiếu shared library, dynamic loader hoặc runtime dependency. Phân tích binary và log trong môi trường debug.
+**Removing packages breaks application startup.** Shared libraries, the dynamic loader, or runtime dependencies may be missing. Analyze the binary and logs in a debug environment.
 
-**Dùng scratch cho binary liên kết động.** Binary cần loader hoặc shared library không có trong scratch. Dùng base image có runtime phù hợp hoặc build binary tĩnh nếu có thể.
+**Using scratch for dynamically linked binaries.** The binary needs a loader or shared libraries missing from `scratch`. Use a base image with an appropriate runtime or build a static binary if possible.
 
-**Dùng Alpine nhưng native addon không tương thích.** Kiểm tra musl/glibc và build dependency trong môi trường tương thích.
+**Using Alpine with incompatible native addons.** Check `musl`/`glibc` and build dependencies in a compatible environment.
 
-**Xóa CA certificates.** HTTPS hoặc mTLS thất bại khi xác minh chứng thư. Giữ trust store cần thiết.
+**Removing CA certificates.** HTTPS or mTLS fails certificate verification. Keep the necessary trust store.
 
-**Xóa tzdata hoặc locale.** Chức năng ngày giờ, định dạng hoặc xử lý ngôn ngữ thay đổi. Xác định nhu cầu của ứng dụng trước.
+**Removing tzdata or locales.** Date/time functions, formatting, or language handling changes. Verify application needs first.
 
-**Xóa /etc/passwd.** Một số thư viện không tra cứu được UID hoặc tên user. Giữ account entry tối thiểu nếu ứng dụng cần.
+**Removing `/etc/passwd`.** Some libraries fail to look up UIDs or usernames. Retain minimal account entries if needed by the app.
 
-**Dùng non-root nhưng thư mục dữ liệu thuộc root.** Ứng dụng không ghi được. Cấp ownership hoặc group phù hợp.
+**Running non-root while data directories belong to root.** The application cannot write. Grant proper ownership or group permissions.
 
-**Cài curl để health check rồi quên lý do.** Cân nhắc health probe bên ngoài hoặc executable nhỏ phù hợp; giữ curl nếu thật sự cần.
+**Installing curl for health checks and forgetting why.** Consider external health probes or an appropriate tiny executable; keep `curl` if truly needed.
 
-**Gỡ package manager bằng tay.** Có thể làm hỏng dependency hoặc quy trình cập nhật. Dùng base image được thiết kế tối giản.
+**Manually removing the package manager.** This can break dependencies or update paths. Choose a base image designed to be minimal.
 
-**Xóa cache trong layer khác.** Dữ liệu vẫn tồn tại trong layer trước. Gộp cài đặt và cleanup trong cùng RUN hoặc dùng multi-stage.
+**Deleting caches in another layer.** Data persists in the prior layer. Combine installation and cleanup in the same `RUN` or use multi-stage builds.
 
-**Chỉ đo kích thước image.** Image nhỏ vẫn có thể chứa package lỗi thời hoặc ứng dụng dễ bị khai thác. Kiểm tra SBOM, package inventory và cấu hình runtime.
+**Measuring only image size.** Small images can still hold outdated packages or exploitable applications. Check SBOMs, package inventories, and runtime configuration.
 
-**Không test image cuối.** Build thành công không chứng minh TLS, DNS, volume, health check hoặc graceful shutdown hoạt động.
+**Skipping final image tests.** A successful build does not prove TLS, DNS, volumes, health checks, or graceful shutdown work.
 
-## 18. Quy trình tối giản runtime image
+## 18. Workflow for Minimizing a Runtime Image
 
-Khi harden một image hiện có, thực hiện theo trình tự:
+When hardening an existing image, proceed in order:
 
-1. Xác định tiến trình, entrypoint và các chức năng runtime.
-2. Lập danh sách binary, thư viện, package và file hệ thống ứng dụng thực sự cần.
-3. Phân loại dependency thành build-only, test-only và runtime.
-4. Tách build stage khỏi runtime stage bằng multi-stage build.
-5. Chọn base image nhỏ nhất vẫn tương thích và được duy trì.
-6. Chỉ cài runtime package bắt buộc, tránh package khuyến nghị không cần.
-7. Dọn package index và cache trong cùng layer nếu dùng package manager.
-8. Copy artifact và file runtime cần thiết một cách tường minh.
-9. Tạo user/group tối thiểu và cấp quyền cho đúng thư mục ghi.
-10. Bỏ compiler, package manager, shell và công cụ debug nếu runtime không cần.
-11. Giữ CA, timezone, locale, DNS và thư viện hệ thống khi ứng dụng phụ thuộc.
-12. Tạo SBOM và quét image cuối cùng.
-13. Chạy smoke test, integration test và kiểm tra user hiệu lực.
-14. Kiểm tra TLS, DNS, storage, health, signal và shutdown.
-15. Ghi nhận base image, digest, package inventory và lý do giữ các dependency đặc biệt.
-16. Thiết lập quy trình rebuild để tiếp nhận security update.
+1. Identify processes, entrypoints, and runtime capabilities.
+2. List binaries, libraries, packages, and system files the application genuinely needs.
+3. Classify dependencies into build-only, test-only, and runtime.
+4. Separate the build stage from the runtime stage using multi-stage builds.
+5. Choose the smallest base image that remains compatible and maintained.
+6. Install only mandatory runtime packages, avoiding unnecessary recommended packages.
+7. Clean package indexes and caches in the same layer if using a package manager.
+8. Explicitly copy artifacts and required runtime files.
+9. Create a minimal user/group and grant write permissions only to necessary directories.
+10. Omit compilers, package managers, shells, and debug tools if unused at runtime.
+11. Keep CA certificates, timezone, locale, DNS, and system libraries when depended upon.
+12. Generate an SBOM and scan the final image.
+13. Run smoke tests, integration tests, and verify the effective user.
+14. Test TLS, DNS, storage, health checks, signals, and shutdown.
+15. Document base image, digest, package inventory, and rationale for keeping special dependencies.
+16. Establish a rebuild workflow to absorb security updates.
 
-Thực hiện từng thay đổi có kiểm soát để dễ xác định package hoặc file nào gây lỗi khi test. Sau khi xác nhận, cập nhật Dockerfile và pipeline để lần build tiếp theo tạo lại image tối giản theo cách tái lập.
+Make changes incrementally so you can easily pinpoint which package or file caused a test failure. Once verified, update the Dockerfile and pipeline so future builds reproducibly generate the minimal image.
 
-## 19. Bài thực hành: so sánh build image và runtime image
+## 19. Lab: Comparing Build Image and Runtime Image
 
-Bài thực hành minh họa cách tách build tool khỏi runtime. Ví dụ dùng một ứng dụng Go đơn giản; cần Docker Engine và Go source có entrypoint tại cmd/server.
+This lab demonstrates separating build tools from runtime. The example uses a simple Go application; you need Docker Engine and Go source code with an entrypoint at `cmd/server`.
 
-### 19.1. Dockerfile nhiều stage
+### 19.1. Multi-Stage Dockerfile
 
 ~~~dockerfile
 FROM golang:1.24 AS build
@@ -792,15 +792,15 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ~~~
 
-Build stage có Go compiler và module tooling. Runtime stage chỉ có binary cùng filesystem tối thiểu của distroless static. Ví dụ giả định binary tĩnh, không cần CA bundle bổ sung, timezone database hoặc file ngoài binary. Nếu ứng dụng gọi HTTPS, có thể cần chọn distroless base có CA certificates hoặc copy trust store phù hợp.
+The build stage contains the Go compiler and module tooling. The runtime stage has only the binary and minimal distroless static filesystem. The example assumes a static binary needing no extra CA bundle, timezone database, or external files. If the app makes HTTPS calls, choose a distroless base containing CA certificates or copy the appropriate trust store.
 
-### 19.2. Build image
+### 19.2. Build the Image
 
 ~~~bash
 docker build -t minimal-app:1.0 .
 ~~~
 
-### 19.3. Kiểm tra user và metadata
+### 19.3. Verify User and Metadata
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' minimal-app:1.0
@@ -809,44 +809,44 @@ docker image ls minimal-app:1.0
 docker history minimal-app:1.0
 ~~~
 
-Runtime image cần có user non-root và entrypoint trỏ tới binary. Không kỳ vọng có shell hoặc package manager trong distroless.
+The runtime image must have a non-root user and an entrypoint pointing to the binary. Do not expect a shell or package manager inside distroless.
 
-### 19.4. Chạy smoke test
+### 19.4. Run a Smoke Test
 
 ~~~bash
 docker run --rm minimal-app:1.0
 ~~~
 
-Nếu ứng dụng cần cấu hình hoặc dependency ngoài, truyền cấu hình phù hợp và chạy test chức năng. Dùng công cụ debug bên ngoài nếu cần quan sát network hoặc filesystem.
+If the app needs configuration or external dependencies, supply proper config and run functional tests. Use external debugging tools if inspecting networks or filesystems.
 
-### 19.5. Tạo SBOM và quét image
+### 19.5. Generate an SBOM and Scan the Image
 
-Trong pipeline, dùng công cụ SBOM và scanner từ môi trường build hoặc CI để phân tích image cuối. Lưu kết quả gắn với digest image được phát hành. Không thêm scanner vào runtime image chỉ để tự quét chính nó khi khởi động.
+In the pipeline, run SBOM and scanner tools from the build or CI environment to analyze the final image. Store results bound to the published image digest. Never add a scanner inside the runtime image solely to self-scan on startup.
 
-## 20. Checklist runtime image tối giản
+## 20. Minimal Runtime Image Checklist
 
-- [ ] Build stage và runtime stage đã được tách khi có thể.
-- [ ] Runtime chỉ chứa artifact và dependency thực sự cần.
-- [ ] Compiler, source, test tool và build cache không nằm trong runtime.
-- [ ] Base image được duy trì, tương thích và có phiên bản/digest được kiểm soát.
-- [ ] Đã đánh giá khác biệt glibc/musl nếu dùng Alpine.
-- [ ] Không cài package khuyến nghị không cần thiết.
-- [ ] Package index và cache được dọn trong cùng layer nếu phù hợp.
-- [ ] Không xóa package manager hoặc file hệ thống bằng cách tùy tiện.
-- [ ] Shell, curl, wget, debugger và editor chỉ được giữ khi có mục đích runtime rõ ràng.
-- [ ] User/group không cần thiết được loại bỏ có kiểm soát.
-- [ ] Ứng dụng chạy bằng non-root UID/GID.
-- [ ] Chỉ thư mục runtime cần thiết được cấp quyền ghi.
-- [ ] CA certificates, DNS, timezone, locale và native library được giữ theo nhu cầu ứng dụng.
-- [ ] Health check không tạo dependency công cụ không cần thiết.
-- [ ] Debug được thực hiện bằng image hoặc container công cụ riêng khi phù hợp.
-- [ ] SBOM và kết quả quét được tạo cho image cuối.
-- [ ] Image được rebuild định kỳ để nhận security update.
-- [ ] Đã kiểm thử startup, TLS, DNS, volume, health, signal và shutdown.
-- [ ] Không có secret trong layer, build context hoặc cache không được bảo vệ.
+- [ ] Build stage and runtime stage are separated where possible.
+- [ ] Runtime contains only genuinely required artifacts and dependencies.
+- [ ] Compilers, source code, test tools, and build caches are absent from runtime.
+- [ ] Base image is maintained, compatible, and has controlled version/digest.
+- [ ] `glibc`/`musl` differences evaluated if using Alpine.
+- [ ] Unnecessary recommended packages are not installed.
+- [ ] Package indexes and caches cleaned in the same layer if applicable.
+- [ ] Package managers or system files are not removed haphazardly.
+- [ ] Shells, `curl`, `wget`, debuggers, and editors kept only with clear runtime justification.
+- [ ] Unnecessary users/groups removed in a controlled manner.
+- [ ] Application runs under a non-root UID/GID.
+- [ ] Write permissions granted only to required runtime directories.
+- [ ] CA certificates, DNS, timezone, locale, and native libraries retained per app needs.
+- [ ] Health checks do not introduce unnecessary tool dependencies.
+- [ ] Debugging performed via separate debug images or tool containers where appropriate.
+- [ ] SBOM and scan results generated for the final image.
+- [ ] Images rebuilt periodically to absorb security updates.
+- [ ] Startup, TLS, DNS, volumes, health, signals, and shutdown tested.
+- [ ] No secrets in layers, build context, or unprotected caches.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Giảm công cụ, package và tài khoản không cần thiết trong runtime image giúp giới hạn thành phần mà tiến trình có thể tương tác và giảm công việc cập nhật, kiểm kê. Cách hiệu quả là tách build stage khỏi runtime stage, chọn base image tương thích, chỉ copy artifact cần thiết, giữ đúng thư viện hệ thống và tạo user/group riêng cho ứng dụng. Các công cụ debug, compiler, package manager và cache build nên ở môi trường build hoặc debug riêng nếu runtime không cần chúng.
+Reducing unnecessary tools, packages, and accounts in runtime images limits the components a process can interact with and cuts down patching and inventory overhead. Effective approaches include separating build and runtime stages, choosing a compatible base image, copying only needed artifacts, keeping essential system libraries, and creating a dedicated user/group for the application. Debug tools, compilers, package managers, and build caches belong in separate build or debug environments when runtime does not require them.
 
-Tối giản phải dựa trên dependency thực tế. Loại bỏ CA certificates, timezone data, DNS configuration, user database hoặc shared library có thể làm ứng dụng hỏng hoặc giảm khả năng xác minh TLS. Sau khi thay đổi, hãy kiểm tra image cuối, tạo SBOM, quét package, chạy smoke/integration test và xác minh quyền runtime. Một runtime image tốt là image có ít thành phần cần thiết, được cập nhật và có thể chạy đầy đủ chức năng với quyền tối thiểu.
+Minimization must be grounded in actual dependencies. Stripping CA certificates, timezone data, DNS configuration, user databases, or shared libraries can break the app or weaken TLS verification. After making changes, inspect the final image, generate an SBOM, scan packages, run smoke/integration tests, and verify runtime permissions. A good runtime image is one with minimal required components, kept up to date, and capable of running full functionality with least privilege.

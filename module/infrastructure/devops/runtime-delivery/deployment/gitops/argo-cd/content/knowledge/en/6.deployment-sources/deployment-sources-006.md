@@ -1,34 +1,34 @@
-# Sinh tài nguyên từ thư mục YAML và điều khiển phạm vi đệ quy
+# Generating Resources from a YAML Directory and Controlling Recursion Scope
 
-Directory source là cách Argo CD đọc các manifest Kubernetes đã được khai báo trực tiếp trong Git. Bạn chọn repository, revision và thư mục; Argo CD chọn các file phù hợp, đọc tài nguyên rồi dùng tập tài nguyên đó để đối chiếu với cluster.
+Directory source is how Argo CD reads Kubernetes manifests declared directly in Git. You choose the repository, revision, and directory; Argo CD selects matching files, reads the resources, and uses that resource set to reconcile against the cluster.
 
-Điểm cần kiểm soát không chỉ là YAML đúng cú pháp, mà còn là **đúng tập file thuộc một ứng dụng**. Bật đệ quy ở thư mục quá rộng có thể đưa cả tài nguyên thử nghiệm hoặc môi trường khác vào Application. Bài này hướng dẫn `recurse`, `include`, `exclude` và một lab kiểm chứng tập tài nguyên trước khi sync.
+What needs control is not only syntactically valid YAML, but also **the exact set of files belonging to an application**. Enabling recursion on an overly broad directory can pull test resources or other environments into the Application. This lesson covers `recurse`, `include`, `exclude`, and a lab to verify the resource set before syncing.
 
-## 1. Directory source xử lý đầu vào thế nào?
+## 1. How Does a Directory Source Process Inputs?
 
-Với manifest thuần, mỗi file đã mô tả tài nguyên Kubernetes, ví dụ ConfigMap, Deployment hoặc Service. Directory source không tự điền biến Helm, không tự chạy overlay Kustomize và không tự thay chuỗi `${ENVIRONMENT}` bằng cấu hình máy bạn.
+With plain manifests, each file already describes Kubernetes resources such as a ConfigMap, Deployment, or Service. A directory source does not automatically fill Helm variables, does not run Kustomize overlays, and does not substitute `${ENVIRONMENT}` strings with your local machine settings.
 
-Luồng cần hình dung:
+Conceptual flow:
 
 ```text
 Repository + revision
         -> source.path
-        -> duyệt file theo recurse
-        -> lọc file theo đuôi và include/exclude
-        -> đọc manifest
-        -> tập tài nguyên mong muốn
-        -> diff/sync với cluster đích
+        -> traverse files per recurse
+        -> filter files by extension and include/exclude
+        -> read manifests
+        -> desired resource set
+        -> diff/sync with target cluster
 ```
 
-Một file có thể chứa nhiều tài liệu YAML ngăn bằng `---`, nên số file không nhất thiết bằng số tài nguyên. Tài nguyên được nhận diện theo loại API, kind, namespace và tên, không theo tên file. Đổi tên file mà giữ nguyên định danh object không đồng nghĩa tạo một resource tên mới.
+A single file can contain multiple YAML documents separated by `---`, so file count does not necessarily equal resource count. Resources are identified by API group/version, kind, namespace, and name, not by filename. Renaming a file while keeping object identity intact does not create a resource with a new name.
 
-Argo CD có thể tự phát hiện Helm khi thư mục có `Chart.yaml`, Kustomize khi có file kustomization, hoặc dùng directory nếu không có cấu hình/công cụ khác được chọn. Khi khai báo `source.directory` tường minh, bạn đang chọn cách xử lý directory, không phải yêu cầu phát hiện riêng từng thư mục con rồi tự build mỗi chart/overlay. [Tool Detection](https://argo-cd.readthedocs.io/en/stable/user-guide/tool_detection/)
+Argo CD can auto-detect Helm when a directory contains `Chart.yaml`, Kustomize when it contains a kustomization file, or use directory when no other config/tool is selected. When declaring `source.directory` explicitly, you are choosing directory processing—not asking it to inspect subdirectories individually and automatically build each chart/overlay. [Tool Detection](https://argo-cd.readthedocs.io/en/stable/user-guide/tool_detection/)
 
-Nếu nguồn thực tế là chart hoặc overlay, chọn bộ render đúng. Đừng cố sửa một lỗi Helm template bằng cách bật `directory.recurse` để tìm nhiều YAML hơn.
+If the actual source is a chart or overlay, pick the right renderer. Do not try to fix a Helm template error by turning on `directory.recurse` to search for more YAML.
 
-## 2. Chọn `path` hẹp trước khi nghĩ tới đệ quy
+## 2. Choose a Narrow `path` Before Thinking About Recursion
 
-Ví dụ cấu trúc repository lab:
+Example lab repository layout:
 
 ```text
 gitops-demo/
@@ -46,15 +46,15 @@ gitops-demo/
             └── README.md
 ```
 
-Application sẽ chọn `path: apps/directory-demo`. File Application nằm ngoài thư mục nguồn để nó không vô tình trở thành resource con khi quét directory.
+The Application will select `path: apps/directory-demo`. The Application file sits outside the source directory so it does not accidentally become a child resource when scanning the directory.
 
-Không chọn `path: .` ở gốc repository chỉ vì cần tìm mọi manifest. Nếu gốc chứa `apps/dev`, `apps/prod`, manifests nền tảng và Application của nhiều nhóm, một lần bật recurse có thể thay đổi lớn phạm vi quản lý.
+Do not pick `path: .` at the repository root just to find all manifests. If the root contains `apps/dev`, `apps/prod`, platform manifests, and Applications from many teams, flipping recurse on can drastically alter the management scope.
 
-Đường dẫn source tính từ gốc Git repository tại revision đã chọn, không phải đường dẫn trên laptop. Chỉ nội dung đã commit và push tới ref mà Argo CD đọc mới có tác dụng. Khi file có trên máy nhưng chưa có trên remote, đổi cờ recursion không giúp Argo CD thấy file đó.
+The source path is relative to the root of the Git repository at the selected revision, not a path on your laptop. Only content committed and pushed to the ref Argo CD reads takes effect. When a file exists locally but is not yet on the remote, toggling recursion flags will not make Argo CD see that file.
 
-## 3. Chuẩn bị các manifest của lab
+## 3. Preparing the Lab Manifests
 
-Lab dùng bốn file tài nguyên: ba file dự định triển khai cùng nhau và một ConfigMap ví dụ cần loại ra. Namespace workload `gitops-demo` đã được cấp sẵn. Các manifest dưới đây không khai báo namespace để Application bổ sung namespace đích cho tài nguyên namespaced.
+The lab uses four resource files: three intended to be deployed together and one example ConfigMap to exclude. The workload namespace `gitops-demo` is already provisioned. The manifests below omit `namespace` so the Application injects the destination namespace for namespaced resources.
 
 ### 3.1. `apps/directory-demo/configmap.yaml`
 
@@ -117,7 +117,7 @@ spec:
             name: directory-demo-page
 ```
 
-Image tag ở đây chỉ minh họa một workload cho lab. Trước khi sync thật, thay bằng image/tag hoặc digest được môi trường của bạn chấp nhận. Việc đọc manifest trong bài không tự kiểm chứng khả năng kéo image hay chạy container.
+The image tag here only illustrates a workload for the lab. Before an actual sync, replace it with an image/tag or digest accepted by your environment. Reading manifests in this lesson does not verify image pulling or container startup.
 
 ### 3.4. `apps/directory-demo/examples/demo-configmap.yaml`
 
@@ -130,13 +130,13 @@ data:
   purpose: "Example only; exclude this resource from the application"
 ```
 
-File này là manifest hợp lệ, vì vậy không có lý do gì để Argo CD biết nó chỉ là ví dụ nếu bạn không giới hạn phạm vi. Nội dung trong `data.purpose` không phải một chỉ dẫn tự động bỏ qua.
+This file is a valid manifest, so there is no reason for Argo CD to know it is only an example unless you constrain the scope. The text in `data.purpose` is not an automatic skip directive.
 
-`docs/README.md` chỉ chứa ghi chú cho con người. Không cần đưa file cấu hình CI hoặc Helm values vào thư mục deploy chỉ để minh họa: file đuôi YAML không tự trở thành manifest Kubernetes đúng.
+`docs/README.md` only holds human notes. Do not put CI config files or Helm values into the deploy directory just for illustration: a file with a YAML extension does not automatically become a valid Kubernetes manifest.
 
-## 4. Mặc định chỉ đọc cấp đầu của source path
+## 4. By Default Only the Top Level of the Source Path Is Read
 
-Sau khi commit/push các file, tạo Application manual. Giả định Argo CD cài tại `argocd`, repository đọc được, project `default` cho phép nguồn/đích và cluster tại chỗ quản lý namespace lab.
+After committing and pushing the files, create a manual Application. Assume Argo CD is installed in `argocd`, the repository is readable, project `default` allows the source/destination, and the local cluster manages the lab namespace.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -157,13 +157,13 @@ spec:
     namespace: gitops-demo
 ```
 
-Thay URL `your-org` bằng repository của bạn. `recurse: false` được ghi tường minh để thấy ý định; đây cũng là hành vi mặc định khi không bật recurse. Với thư mục của lab, chỉ hai file cấp đầu `configmap.yaml` và `service.yaml` được chọn. Deployment trong `workloads/` chưa nằm trong tập nguồn.
+Replace `your-org` in the URL with your repository. `recurse: false` is written explicitly to show intent; this is also the default behavior when recursion is not enabled. With the lab directory, only the two top-level files `configmap.yaml` and `service.yaml` are selected. The Deployment in `workloads/` is not yet in the source set.
 
-Directory source nhận các định dạng manifest được hỗ trợ, trong đó `.yaml`, `.yml`, `.json` là các dạng dùng cho manifest thuần. Bài này chỉ dùng YAML. Mặc định chỉ xét file ngay dưới `source.path`; bật recurse mới mở duyệt xuống các thư mục con. [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
+Directory sources accept supported manifest formats, among which `.yaml`, `.yml`, and `.json` are used for plain manifests. This lesson uses YAML only. By default, only files directly under `source.path` are considered; enabling recurse traverses into subdirectories. [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
 
-Nếu sync ngay ở bước này, nguồn chỉ có ConfigMap và Service, chưa có Deployment của lab. Vì vậy **chưa sync**: trước hết kiểm tra phạm vi bằng manifest render.
+If you synced right now, the source would contain only the ConfigMap and Service, without the lab's Deployment. Therefore **do not sync yet**: first inspect the scope via rendered manifests.
 
-Trên context cluster cài Argo CD, lưu file Application thành `applications/directory-lab.yaml`, kiểm tra và apply:
+On the cluster context where Argo CD is installed, save the Application file as `applications/directory-lab.yaml`, validate, and apply:
 
 ```bash
 kubectl config current-context
@@ -173,38 +173,38 @@ argocd app get directory-lab --app-namespace argocd --refresh
 argocd app manifests directory-lab --app-namespace argocd
 ```
 
-Kubernetes dry-run ở đây kiểm tra object Application, chưa chạy toàn bộ luồng render Git. `app manifests` mới giúp bạn xem đầu ra nguồn mà Argo CD tạo. Trong các bước lab, giữ cùng commit Git để thay đổi số resource phản ánh thay đổi cấu hình directory, không bị trộn với commit mới ngoài ý định. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
+Kubernetes dry-run here validates the Application object, without running the full Git render flow. `app manifests` shows you the source output Argo CD generated. Across the lab steps, keep the same Git commit so changes in resource count reflect directory configuration changes without mixing in unintended new commits. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
 
-## 5. Bật `recurse` mở rộng phạm vi duyệt
+## 5. Enabling `recurse` Expands the Traversal Scope
 
-Thay phần directory thành:
+Change the directory section to:
 
 ```yaml
 directory:
   recurse: true
 ```
 
-Lưu qua nguồn đang quản lý Application rồi đọc lại manifest. Với các file lab, kết quả mong đợi là bốn tài nguyên: ConfigMap trang, Service, Deployment và ConfigMap ví dụ. README không được chọn theo bộ lọc đuôi manifest mặc định.
+Save via the source managing the Application and re-read manifests. With the lab files, the expected output is four resources: the page ConfigMap, Service, Deployment, and example ConfigMap. README is not picked up under the default manifest extension filter.
 
-Điều cần học là Deployment đã được tìm thấy **đồng thời** với tài nguyên ví dụ không muốn quản lý. Recurse chỉ diễn đạt “đi xuống thư mục con”, không hiểu thư mục nào là production, thư mục nào là examples hoặc ai chịu trách nhiệm với chúng.
+The key takeaway is that the Deployment was found **alongside** the unwanted example resource. Recurse simply means “descend into subdirectories”; it does not know which directory is production, which is examples, or who owns them.
 
-Không có một số cấp đệ quy cụ thể trong boolean `recurse`. Nếu cần chỉ một nhánh hoặc một tập file, hãy thu hẹp `path` hoặc thêm các pattern rõ ràng; đừng giả định tên `workloads` tự được ưu tiên hơn `examples`.
+There is no specific recursion depth number in the boolean `recurse`. If you need only one branch or file set, narrow `path` or add explicit patterns; do not assume a name like `workloads` automatically takes priority over `examples`.
 
-Trong mô hình lab quản lý trực tiếp, CLI tương đương có thể là:
+In a directly managed lab model, the CLI equivalent can be:
 
 ```bash
 argocd app set directory-lab --app-namespace argocd --directory-recurse
 ```
 
-Để tắt, dùng `--directory-recurse=false`. Nếu Application do Git hoặc ApplicationSet quản lý, sửa file/template nguồn thay vì để CLI và controller ghi đè nhau. [argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/)
+To turn it off, use `--directory-recurse=false`. If the Application is managed by Git or an ApplicationSet, edit the source file/template instead of letting CLI and controller overwrite each other. [argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/)
 
-## 6. Dùng `include` và `exclude` để chọn tập file
+## 6. Using `include` and `exclude` to Select the File Set
 
-### 6.1. Pattern tính tương đối với source path
+### 6.1. Patterns Are Relative to the Source Path
 
-Với `path: apps/directory-demo`, Deployment có đường dẫn tương đối là `workloads/deployment.yaml`. Khi viết filter, bắt đầu từ vị trí đó, không thêm lại prefix `apps/directory-demo/`.
+With `path: apps/directory-demo`, the Deployment has the relative path `workloads/deployment.yaml`. When writing filters, start from that location; do not prepend the `apps/directory-demo/` prefix again.
 
-Một cách tường minh cho lab:
+An explicit configuration for the lab:
 
 ```yaml
 directory:
@@ -212,13 +212,13 @@ directory:
   include: '{configmap.yaml,service.yaml,workloads/*.yaml}'
 ```
 
-Đây là một chuỗi glob với nhiều lựa chọn trong `{...}`, không phải YAML list. Nó chọn hai file cấp đầu và YAML dưới nhánh workloads, không chọn ConfigMap trong examples.
+This is a single glob string with multiple choices inside `{...}`, not a YAML list. It selects the two top-level files and YAML under the workloads branch, without selecting the ConfigMap in examples.
 
-Pattern không tự bật recursion. Nếu vẫn để `recurse: false`, một pattern có `workloads/*.yaml` không khiến Argo CD tự đi vào workloads. Cần cả quyền duyệt phạm vi và điều kiện chọn file phù hợp.
+Patterns do not automatically enable recursion. If `recurse: false` remains, a pattern with `workloads/*.yaml` will not make Argo CD automatically descend into workloads. You need both traversal scope and matching file selection criteria.
 
-### 6.2. Loại nhánh không thuộc ứng dụng
+### 6.2. Excluding Non-Application Branches
 
-Một cấu hình khác, phù hợp với cây lab hiện tại:
+Another configuration fitting the current lab tree:
 
 ```yaml
 directory:
@@ -227,11 +227,11 @@ directory:
   exclude: 'examples/*'
 ```
 
-`include` rỗng không giới hạn thêm bằng include; `exclude` loại file khớp. Nếu một file khớp cả hai, nó bị loại. Các pattern của directory dùng cú pháp glob của Argo CD, không phải regex hay Git pathspec; wildcard có thể khớp qua dấu phân cách thư mục. Vì vậy không suy ra `*.yaml` chỉ chọn cấp đầu theo cách shell của bạn có thể xử lý.
+An empty `include` imposes no additional include filter; `exclude` drops matching files. If a file matches both, it is excluded. Directory patterns use Argo CD's glob syntax, not regex or Git pathspec; wildcards can match across directory separators. Therefore, do not assume `*.yaml` only matches the top level the way your shell might expand it.
 
-Thứ tự lọc và đường dẫn tương đối được thể hiện trong mã nguồn repo-server; lấy tập manifest render làm bằng chứng cho phiên bản đang vận hành. [Directory file selection trong repo-server](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/reposerver/repository/repository.go)
+Filter order and relative paths are reflected in the repo-server source code; use rendered manifest output as evidence for the version in operation. [Directory file selection in repo-server](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/reposerver/repository/repository.go)
 
-Nếu cần nhiều exclude, có thể viết:
+If multiple excludes are needed, you can write:
 
 ```yaml
 directory:
@@ -240,54 +240,54 @@ directory:
   exclude: '{examples/*,scratch/*}'
 ```
 
-Ví dụ này không có nghĩa `scratch` đã tồn tại trong lab; nó minh họa nhiều nhánh được loại. Khi thêm thư mục mới, xem lại liệu nó sẽ tự được nhận vào tập nguồn theo pattern hiện tại hay không.
+This example does not imply `scratch` already exists in the lab; it illustrates excluding multiple branches. When adding new directories, check whether they will automatically be picked up into the source set under current patterns.
 
-### 6.3. Luôn quote pattern trong CLI
+### 6.3. Always Quote Patterns in the CLI
 
-Với Application lab được quản lý trực tiếp:
+For a directly managed lab Application:
 
 ```bash
 argocd app set directory-lab --app-namespace argocd --directory-recurse --directory-include '*.yaml' --directory-exclude 'examples/*'
 ```
 
-Quote giữ pattern để Argo CD xử lý, tránh shell mở rộng thành các tên file trên máy chạy CLI. Các cờ directory còn có trong lệnh tạo Application; nếu dùng UI, chọn Directory và cấu hình các trường tương ứng, sau đó đọc lại YAML đã lưu. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
+Quoting preserves the pattern for Argo CD to process, preventing the shell from expanding it into filenames on the machine running the CLI. Directory flags are also available in the Application creation command; if using the UI, select Directory and configure the corresponding fields, then read back the saved YAML. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
 
-Không chạy đồng thời nhiều cách quản lý cho một Application nếu chưa xác định nguồn nào là cấu hình chính thức.
+Do not mix multiple management methods on one Application at the same time unless you have established which source is authoritative.
 
-## 7. Bảng dự đoán kết quả của lab
+## 7. Lab Result Prediction Table
 
-Mỗi file tài nguyên lab chứa đúng một object, nên có thể dự đoán như sau:
+Each lab resource file contains exactly one object, so you can predict outcomes as follows:
 
-| Directory config | ConfigMap trang | Service | Deployment | ConfigMap ví dụ |
+| Directory config | Page ConfigMap | Service | Deployment | Example ConfigMap |
 | --- | --- | --- | --- | --- |
-| `recurse: false`, không filter thêm | Có | Có | Không | Không |
-| `recurse: true`, không filter thêm | Có | Có | Có | Có |
-| `recurse: true`, include ba vị trí đã chọn | Có | Có | Có | Không |
-| `recurse: true`, include YAML, exclude `examples/*` | Có | Có | Có | Không |
-| `recurse: false`, include ba vị trí đã chọn | Có | Có | Không | Không |
-| Cấu hình ba resource nhưng exclude thêm `workloads/*` | Có | Có | Không | Không |
+| `recurse: false`, no extra filters | Yes | Yes | No | No |
+| `recurse: true`, no extra filters | Yes | Yes | Yes | Yes |
+| `recurse: true`, include three chosen paths | Yes | Yes | Yes | No |
+| `recurse: true`, include YAML, exclude `examples/*` | Yes | Yes | Yes | No |
+| `recurse: false`, include three chosen paths | Yes | Yes | No | No |
+| Three-resource config plus exclude `workloads/*` | Yes | Yes | No | No |
 
-Trước mỗi lần lưu thay đổi, tự dự đoán tập tài nguyên, rồi so với `argocd app manifests`. Đếm theo kind/name thay vì chỉ số dòng hoặc tên file. Với manifest nhiều document hoặc danh sách tài nguyên, cần kiểm tra từng object trong đầu ra.
+Before saving each change, predict the resource set yourself, then compare with `argocd app manifests`. Count by kind/name rather than just line count or filename. For multi-document manifests or resource lists, inspect each object in the output.
 
-Ở trạng thái cuối của bài, bạn cần có đúng ba resource dự định: `ConfigMap/directory-demo-page`, `Service/directory-demo`, `Deployment/directory-demo`. Không có `ConfigMap/directory-demo-example`.
+In the final state of the lesson, you should have exactly three intended resources: `ConfigMap/directory-demo-page`, `Service/directory-demo`, `Deployment/directory-demo`. Without `ConfigMap/directory-demo-example`.
 
-## 8. Những cách bỏ file cần hiểu đúng
+## 8. Ways of Ignoring Files That Must Be Understood Correctly
 
-### 8.1. `.gitignore` không thay bộ lọc directory
+### 8.1. `.gitignore` Does Not Replace Directory Filters
 
-Gitignore giúp Git bỏ qua những file chưa được theo dõi theo quy tắc của Git. Nó không tự gỡ file đã được commit khỏi lịch sử/commit và không phải lời khai báo rằng Argo CD phải bỏ một manifest đã có trong nguồn. Nếu file đã được theo dõi, thêm tên nó vào `.gitignore` chưa khiến nó biến mất khỏi ref remote. [gitignore documentation](https://git-scm.com/docs/gitignore)
+Gitignore makes Git ignore untracked files per Git's rules. It does not automatically remove already-committed files from history/commits and is not a directive telling Argo CD to skip a manifest already present in the source. If a file is already tracked, adding its name to `.gitignore` does not remove it from the remote ref. [gitignore documentation](https://git-scm.com/docs/gitignore)
 
-Để loại file khỏi tập nguồn, dùng cấu trúc repository, source path hoặc include/exclude đã được kiểm chứng. Nếu cần gỡ file khỏi Git, đó là thay đổi nội dung nguồn phải review cùng tác động tới tài nguyên.
+To exclude files from the source set, use repository structure, source path, or verified include/exclude filters. If a file needs to be removed from Git, that is a source content change whose impact on resources must be reviewed.
 
-### 8.2. Đuôi file tùy chỉnh cần hỗ trợ tương ứng
+### 8.2. Custom File Extensions Require Corresponding Support
 
-Không đổi đuôi một manifest sang `.yaml.example` rồi cho rằng nó vẫn được đọc tự động. Bộ lọc đuôi mặc định sẽ bỏ nhiều đuôi không chuẩn trước khi pattern include có cơ hội chọn.
+Do not rename a manifest to `.yaml.example` and expect it to be read automatically. The default extension filter drops non-standard extensions before include patterns even have a chance to select them.
 
-Tài liệu hiện hành có `directory.disableExtensionFilter` để xử lý đuôi tùy chỉnh ở phiên bản hỗ trợ. Nếu bật, phải tự giới hạn include/exclude đủ rõ; nó không phải cờ nên bật để “đọc được tất cả”. Lab dùng `.yaml` chuẩn và không cần tùy chọn này. Khi dùng một trường mới, kiểm tra CRD/server/CLI của bản đang cài thay vì chỉ nhìn tài liệu stable mới nhất.
+Current documentation describes `directory.disableExtensionFilter` for handling custom extensions in supported versions. If enabled, you must restrict include/exclude explicitly enough; it is not a flag to enable just to “read everything”. The lab uses standard `.yaml` and does not need this option. When using a new field, check the CRD/server/CLI of your installed version rather than looking solely at the latest stable docs.
 
-### 8.3. Chỉ dẫn bỏ render theo file
+### 8.3. Per-File Skip Rendering Directive
 
-Argo CD còn có chỉ dẫn comment ở phiên bản hỗ trợ:
+Argo CD also has a comment directive in supported versions:
 
 ```yaml
 # +argocd:skip-file-rendering
@@ -297,23 +297,23 @@ metadata:
   name: example-not-for-deploy
 ```
 
-Đây là cơ chế bỏ xử lý **file**, không chỉ một document trong file nhiều YAML documents. Nếu dùng, kiểm tra lại đầu ra render và giữ lý do bỏ trong quy trình nguồn. Lab ưu tiên exclude theo nhánh để người review nhìn được phạm vi từ Application.
+This is a mechanism to skip processing a **file**, not just one document inside a multi-document YAML file. If used, recheck render output and document the skip reason in the source workflow. The lab prefers branch-based exclusion so reviewers can see the scope from the Application.
 
-Không nhầm với một annotation hook Skip ở resource: bỏ file khỏi nguồn và có resource được diễn giải theo hành vi sync là hai thời điểm khác nhau.
+Do not confuse this with a `Skip` hook annotation on a resource: skipping a file from the source and having a resource interpreted by sync behavior occur at two different stages.
 
-## 9. Thay phạm vi nguồn có thể thay tài nguyên cần prune
+## 9. Changing Source Scope Can Change Which Resources Need Pruning
 
-Một file bị exclude hoặc nằm ngoài phạm vi recurse/path sẽ không còn đóng góp object vào desired state. Nếu resource đó đã được Application quản lý và triển khai trước đó, nó có thể xuất hiện như tài nguyên cần prune. Bỏ khỏi bộ lọc không đồng nghĩa “giữ resource nhưng thôi theo dõi nó một cách an toàn”.
+A file that is excluded or falls outside `recurse`/`path` scope will no longer contribute objects to the desired state. If that resource was previously managed and deployed by the Application, it may appear as a resource needing to be pruned. Removing it from a filter does not mean “safely keep the resource and stop tracking it”.
 
-Prune khi sync có thể xóa resource không còn trong nguồn. Nếu automated sync có prune được bật, một thay đổi filter có thể dẫn tới xóa tự động theo policy; nếu chưa prune, resource cũ có thể còn live và ứng dụng vẫn có khác biệt. Hãy review diff và policy trước khi thu hẹp tập nguồn. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Pruning during sync can delete resources no longer present in the source. If automated sync with prune is enabled, a filter change can trigger automatic deletion per policy; if not pruned, the old resource may remain live and the application will still show a difference. Review the diff and policy before narrowing the source set. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-Ví dụ bạn đã sync Deployment của lab, rồi đổi `recurse` về false: Deployment nằm trong thư mục con không còn ở desired set. Đó là thay đổi có ý nghĩa vận hành, dù file deployment trong Git chưa bị xóa một ký tự nào.
+For example, if you had synced the lab Deployment and then set `recurse` back to false, the Deployment in the subdirectory is no longer in the desired set. That is an operationally significant change, even though not a single character of the deployment file in Git was deleted.
 
-Trong lab đang chỉ render, bạn có thể so các tập nguồn mà chưa tạo/xóa workload. Với ứng dụng thật, phải đánh giá cả trạng thái live, ownership, tài nguyên có dữ liệu và các lựa chọn sync trước khi thay.
+In a render-only lab, you can compare source sets without creating or deleting workloads. For real applications, evaluate live state, ownership, stateful/data resources, and sync options before changing scope.
 
-## 10. Kiểm chứng cấu hình cuối trước khi triển khai
+## 10. Verifying the Final Configuration Before Deployment
 
-Chọn một cấu hình cuối, chẳng hạn:
+Choose a final configuration, for example:
 
 ```yaml
 directory:
@@ -321,7 +321,7 @@ directory:
   include: '{configmap.yaml,service.yaml,workloads/*.yaml}'
 ```
 
-Lưu ở nguồn quản lý Application, xác nhận revision Git của workload và đọc lại:
+Save it in the Application's authoritative source, confirm the workload's Git revision, and re-read:
 
 ```bash
 argocd app get directory-lab --app-namespace argocd --refresh
@@ -329,33 +329,33 @@ argocd app manifests directory-lab --app-namespace argocd
 argocd app diff directory-lab --app-namespace argocd
 ```
 
-Diff so trạng thái target và live, giúp bạn thấy tài nguyên thêm, đổi hoặc có thể bị gỡ. Một mã thoát khác 0 của lệnh diff có thể biểu diễn có khác biệt, nên đọc nội dung/message trước khi kết luận là render thất bại. [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/)
+Diff compares target and live states, helping you spot added, changed, or potentially removed resources. A non-zero exit code from `diff` can indicate differences exist, so read the output/message before concluding rendering failed. [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/)
 
-Ghi lại bằng chứng:
+Record evidence:
 
-- Repository, commit/ref đã kiểm chứng và `source.path`.
-- Giá trị recurse, include và exclude thực tế trên Application.
-- Tập kind/namespace/name mong đợi và tập đầu ra Argo CD.
-- Những tài nguyên thêm hoặc có thể cần prune so với live.
-- Policy hiện tại và kết luận liệu có sẵn sàng sync hay còn lỗi.
+- Repository, verified commit/ref, and `source.path`.
+- Actual `recurse`, `include`, and `exclude` values on the Application.
+- Expected kind/namespace/name set and Argo CD output set.
+- Resources added or potentially needing prune relative to live.
+- Current policy and conclusion on whether it is ready to sync or still has errors.
 
-Nếu tiếp tục sync lab, chỉ thực hiện sau khi đã xác nhận đúng ba resource, đúng cluster/namespace và các manifest phù hợp với môi trường. Sau sync còn cần kiểm tra operation, workload và khả năng phục vụ; render đúng phạm vi chỉ là một phần của kiểm chứng triển khai.
+If proceeding to sync the lab, do so only after confirming the exact three resources, right cluster/namespace, and environment-appropriate manifests. After syncing, check the operation, workload, and service availability; rendering the right scope is only one part of deployment verification.
 
-Đặt tiền tố file như `00-configmap.yaml` có thể giúp con người đọc repository, nhưng không phải cách khai báo phụ thuộc hay thứ tự sync. Khi cần điều phối theo giai đoạn, dùng cơ chế phases/waves phù hợp thay vì trông đợi thứ tự duyệt file hoặc cây thư mục. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
+Prefixing filenames like `00-configmap.yaml` can help humans read the repository, but is not a way to declare dependencies or sync ordering. When staged orchestration is needed, use appropriate phases/waves instead of relying on file traversal order or directory layout. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
 
-## 11. Khoanh vùng lỗi theo biểu hiện
+## 11. Isolating Errors by Symptom
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Direction to check |
 | --- | --- |
-| Không có Deployment trong đầu ra | Nó có nằm trong thư mục con khi recurse còn false không? |
-| Bật recurse nhưng vẫn thiếu file | Include/exclude, đuôi file, path tương đối, skip directive và commit remote |
-| Render thêm resource ví dụ | Phạm vi path quá rộng hoặc thiếu exclude/include rõ ràng |
-| Pattern không khớp | Dùng regex/Git pathspec nhầm, thêm prefix source.path hoặc shell đã mở rộng glob |
-| Một file khớp include nhưng không xuất hiện | Kiểm tra nó có khớp exclude và có thực sự được duyệt không |
-| Lỗi khi quét file YAML | Cú pháp, cấu trúc manifest, YAML không phục vụ Kubernetes hoặc file chưa được lọc |
-| Lỗi Helm/Kustomize trong directory | Chọn bộ render phù hợp và xem lại phạm vi thư mục |
-| Có file trên laptop nhưng Argo CD chưa thấy | Commit/push, ref đang đọc, path và refresh |
-| Resource live trở thành cần prune | Filter/path/recurse mới có loại resource từng quản lý không? |
-| Cấu hình đổi rồi quay về | Application đang được Git/ApplicationSet hoặc công cụ khác quản lý |
+| Deployment missing from output | Is it inside a subdirectory while `recurse` is still false? |
+| Enabled recurse yet file still missing | Include/exclude, file extension, relative path, skip directive, and remote commit |
+| Extra example resources rendered | Path scope too broad or missing explicit exclude/include |
+| Pattern does not match | Mistakenly used regex/Git pathspec, added `source.path` prefix, or shell expanded glob |
+| File matches include yet does not appear | Check whether it matches exclude and is actually traversed |
+| Error scanning YAML files | Syntax, manifest structure, non-Kubernetes YAML, or unfiltered files |
+| Helm/Kustomize errors inside directory | Pick the right renderer and review directory scope |
+| File exists on laptop but Argo CD misses it | Commit/push, tracked ref, path, and refresh |
+| Live resource becomes pending prune | Did the new filter/path/recurse drop a previously managed resource? |
+| Configuration changed then reverted | Application is managed by Git/ApplicationSet or another tool |
 
-Bạn nên giải thích được vì sao cùng một cây Git có thể tạo tập 2, 3 hoặc 4 tài nguyên khi cấu hình directory thay đổi, và vì sao thu hẹp filter có thể dẫn tới xóa tài nguyên đã triển khai. Khi chọn phạm vi nhỏ, dự đoán được tập file và kiểm chứng manifest thực tế, bạn có thể dùng directory source một cách rõ ràng và kiểm soát được tác động của đệ quy.
+You should be able to explain why the same Git tree can yield a set of 2, 3, or 4 resources when directory settings change, and why narrowing a filter can lead to deleting already-deployed resources. By choosing a narrow scope, predicting the file set, and verifying actual manifests, you can use directory sources clearly and keep recursion impacts under control.

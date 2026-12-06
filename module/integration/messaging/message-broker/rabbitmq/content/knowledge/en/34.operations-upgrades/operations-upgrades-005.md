@@ -1,72 +1,72 @@
-# Quản lý dung lượng đĩa và xử lý tồn đọng trước khi đầy
+# Managing Disk Space and Handling Backlogs Before Filling Up
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong hệ thống nhắn tin bất đồng bộ, **RabbitMQ là một điểm đệm quan trọng chứ không phải kho lưu trữ không giới hạn**. Một consumer thanh toán chậm, API downstream lỗi liên tục, retry không có backoff hoặc một queue không còn consumer có thể làm backlog tăng hàng giờ. Khi volume gần hết, RabbitMQ phát **disk alarm** và chặn các kết nối publisher để bảo vệ node. Nếu không xử lý từ trước, lỗi của một queue có thể trở thành sự cố của cả cụm.
+In asynchronous messaging systems, **RabbitMQ is a critical buffer, not an unlimited storage warehouse**. A slow payment consumer, a continuously failing downstream API, unthrottled retries without backoff, or a queue with zero consumers can cause backlogs to grow for hours. When the volume nearly fills, RabbitMQ triggers a **disk alarm** and blocks publisher connections to protect the node. If left unaddressed, one queue's failure can become a cluster-wide outage.
 
-Bài thuộc chương **Vận hành và nâng cấp**, trong module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**: xây dựng messaging bất đồng bộ với exchange, queue, binding, routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và vận hành cluster.
+This lesson belongs to the **Operations and Upgrades** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**: building asynchronous messaging with exchanges, queues, bindings, routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích RabbitMQ sử dụng ổ đĩa ở đâu: message bodies, metadata, classic queue, quorum queue Raft/WAL, segments, logs và DLQ.
-2. Hiểu chính xác `disk_free_limit`, cách kiểm tra disk alarm, tác động **cluster-wide** đến publisher và sự khác biệt với memory alarm.
-3. Theo dõi **disk free, threshold, usage, tốc độ tiêu thụ, bytes/message và dự báo time-to-alarm**, thay vì chỉ nhìn % volume đã dùng.
-4. Phân biệt Ready, Unacknowledged và Total; tránh kết luận ACK message sẽ lập tức giảm dung lượng file trên disk.
-5. Ước lượng headroom từ ingress/ACK rates, message size distribution, replication và độ trễ reclaim.
-6. Ưu tiên can thiệp an toàn: **giảm đầu vào, sửa consumer, hạn chế retry nóng, tăng storage có kiểm soát**, và khôi phục backlog mà không purge bừa.
-7. Đặt policy `max-length-bytes`, `overflow`, `message-ttl` và DLX theo thỏa thuận mất dữ liệu; biết những giới hạn không được bảo đảm.
-8. Tích hợp Java Client/Spring Boot producer backpressure, publisher confirms, durable outbox, consumer idempotency và observability.
-9. Thực hành tình huống gần đầy đĩa, consumer downtime, DLQ tăng, node disk alarm và quorum compaction trong lab.
-10. Thiết kế dashboard, alert, runbook/rollback và kế hoạch mở rộng dung lượng cho production.
+1. Explain where RabbitMQ uses disk space: message bodies, metadata, classic queues, quorum queue Raft/WAL, segments, logs, and DLQs.
+2. Accurately understand `disk_free_limit`, how to check disk alarms, **cluster-wide** publisher impact, and differences from memory alarms.
+3. Monitor **free disk, thresholds, usage, drain rates, bytes/message, and time-to-alarm forecasts**, instead of looking only at % volume used.
+4. Distinguish Ready, Unacknowledged, and Total; avoid assuming ACKing messages immediately shrinks file usage on disk.
+5. Estimate headroom from ingress/ACK rates, message size distributions, replication, and reclaim lag.
+6. Prioritize safe interventions: **throttle ingress, fix consumers, curb hot retries, expand storage safely**, and recover backlogs without blind purging.
+7. Set `max-length-bytes`, `overflow`, `message-ttl`, and DLX policies per agreed data-loss terms; know which limits are not hard guarantees.
+8. Integrate Java Client/Spring Boot producer backpressure, publisher confirms, durable outboxes, consumer idempotency, and observability.
+9. Practice near-full disk, consumer downtime, growing DLQ, node disk alarm, and quorum compaction scenarios in a lab.
+10. Design dashboards, alerts, runbooks/rollbacks, and capacity expansion plans for production.
 
-> **An toàn:** không hạ `disk_free_limit` xuống cực thấp, không xóa files trong RabbitMQ data directory, không purge/delete queue hoặc PVC production để “giải phóng nhanh”. Các lệnh thay đổi hạn mức và tạo tải trong bài chỉ dùng trên **broker/cluster lab riêng** hoặc theo change approval đã được kiểm chứng. Các số liệu minh họa phải đo lại theo bản RabbitMQ, loại queue, storage backend và traffic thực tế.
+> **Safety:** never lower `disk_free_limit` to extremely low values, delete files inside the RabbitMQ data directory, or purge/delete production queues or PVCs for a "quick cleanup". Commands altering limits or generating load in this lesson are for **dedicated lab brokers/clusters only** or under verified change approval. Illustrative figures must be re-measured against your actual RabbitMQ version, queue type, storage backend, and traffic.
 
-## 1. RabbitMQ dùng dung lượng đĩa ở những đâu?
+## 1. Where does RabbitMQ consume disk space?
 
 ```mermaid
 flowchart LR
     PUB["Publisher<br/>Java / Spring"] --> X{{"Exchange / Routing"}}
     X --> Q1[("orders.billing.q<br/>Quorum")]
     X --> Q2[("orders.audit.q<br/>Classic")]
-    Q1 --> C1["Billing consumer<br/>ACK sau commit"]
+    Q1 --> C1["Billing consumer<br/>ACK after commit"]
     Q2 --> C2["Audit consumer"]
     Q1 -->|"NACK / TTL / delivery limit"| DLX{{"Dead-letter exchange"}}
     DLX --> DLQ[("orders.dead.q")]
     Q1 -.-> R1["Leader + follower replicas<br/>Raft WAL / segment files"]
     Q2 -.-> S1["Message store / queue metadata"]
-    DLQ -.-> S2["Thêm lưu trữ cho DLQ"]
+    DLQ -.-> S2["Additional storage for DLQ"]
 ```
 
-Tài nguyên không chỉ gồm **bytes body của message đang Ready**. RabbitMQ dùng disk cho:
+Disk usage is not merely **body bytes of Ready messages**. RabbitMQ uses disk for:
 
-| Thành phần | Lý do tăng dung lượng | Có tự giảm ngay khi ACK không? |
+| Component | Reason disk grows | Shrinks immediately upon ACK? |
 | --- | --- | --- |
-| Classic queue | Messages persisted/paged, queue state, indexes | Không nhất thiết: store/segments/GC có vòng đời riêng |
-| Quorum queue | Raft write-ahead log (WAL), replicated segment files, snapshots và bookkeeping | Không: ACK tạo thay đổi state nhưng **compaction/reclaim diễn ra sau** |
-| Dead-letter queues | Message lỗi/expired/over-limit chuyển sang queue khác | Queue nguồn giảm nhưng tổng footprint cluster có thể **chưa giảm** |
-| Delayed retries | Messages giữ trong nguồn/delay queue hoặc cơ chế delayed delivery | Có thể giữ bytes nhiều phút/giờ trước lần xử lý tiếp |
-| RabbitMQ metadata | Definitions, users, vhosts, policies, queue membership | Dung lượng không tỷ lệ 1:1 với message body |
-| RabbitMQ logs, crash dumps, plugins | Log rotation chưa thiết lập, debug/trace quá nhiều | Xóa message không giải quyết log growth |
-| Other processes trên cùng filesystem | Backup snapshot, temp files, sidecar/container, container logs | Không thuộc RabbitMQ queue metrics nhưng ảnh hưởng `df` |
+| Classic queue | Persisted/paged messages, queue state, indexes | Not necessarily: store/segments/GC have their own lifecycle |
+| Quorum queue | Raft write-ahead log (WAL), replicated segment files, snapshots, bookkeeping | No: ACK appends state changes while **compaction/reclaim happens later** |
+| Dead-letter queues | Errored/expired/over-limit messages moved to another queue | Source queue shrinks yet total cluster footprint may **not shrink** |
+| Delayed retries | Messages held in source/delay queues or delayed delivery mechanisms | Can hold bytes for minutes/hours before next attempt |
+| RabbitMQ metadata | Definitions, users, vhosts, policies, queue membership | Size does not scale 1:1 with message bodies |
+| RabbitMQ logs, crash dumps, plugins | Missing log rotation, excessive debug/tracing | Deleting messages does not fix log growth |
+| Other processes on same filesystem | Backup snapshots, temp files, sidecars/containers, container logs | Absent from RabbitMQ queue metrics yet impacts `df` |
 
-**Hai phép đo khác nhau:**
+**Two distinct measurements:**
 
-- `message_bytes_ready` hay `message_bytes` mô tả **message body bytes** được thống kê theo queue; không bao gồm đầy đủ replication/log/metadata/filesystem overhead.
-- `disk_space_available`/`df` phản ánh **free bytes của filesystem chứa RabbitMQ data directory**; đây là nguồn quyết định disk alarm, không phải tổng `message_bytes` của các queue.
+- `message_bytes_ready` or `message_bytes` reports **message body bytes** tracked per queue; it excludes full replication/log/metadata/filesystem overhead.
+- `disk_space_available`/`df` reflects **free bytes on the filesystem hosting the RabbitMQ data directory**; this governs disk alarms, not the sum of queue `message_bytes`.
 
-Nếu một exchange fanout route **một event vào ba queues**, ba queue có thể lưu ba bản queue-specific; với quorum queue nhiều members, còn có **replication theo các node**. Do đó đếm unique business eventIds rồi nhân mỗi payload một lần sẽ **đánh giá thấp** storage.
+If a fanout exchange routes **one event to three queues**, three queues may store three queue-specific copies; with multi-member quorum queues, **per-node replication** multiplies further. Counting unique business eventIds and multiplying once per payload **underestimates** storage.
 
-### Dữ liệu persistent và transient
+### Persistent and transient data
 
-Durable queue/persistent message có thể cần disk để đảm bảo độ bền. Tuy nhiên **transient messages không bảo đảm luôn chỉ nằm ở RAM**: broker có thể page chúng ra disk khi memory pressure. Vì vậy “mọi message đều transient” **không** có nghĩa RabbitMQ không thể hết disk.
+Durable queues/persistent messages require disk for durability. However, **transient messages are not guaranteed to stay solely in RAM**: the broker can page them to disk under memory pressure. Hence "all messages are transient" **does not** mean RabbitMQ cannot run out of disk.
 
-### Một node bị đầy có thể tác động toàn cluster
+### One full node can affect the entire cluster
 
-RabbitMQ cluster có nhiều queue leader, follower và một số node có volume nhỏ/chậm hơn. Khi **một node** chạm disk alarm, publisher connections trên các node trong cluster có thể bị chặn, không chỉ publisher đang gửi vào queue do node đó làm leader. Vì thế capacity planning phải làm **theo từng node và theo failure domain**, không lấy free bytes trung bình của ba nodes để kết luận an toàn.
+A RabbitMQ cluster hosts multiple queue leaders, followers, and potentially nodes with smaller/slower volumes. When **one node** hits a disk alarm, publisher connections across nodes in the cluster can be blocked—not only publishers sending to queues led by that node. Thus capacity planning must be done **per node and per failure domain**, rather than averaging free bytes across three nodes to assume safety.
 
-## 2. Disk alarm: cơ chế bảo vệ và giới hạn thực sự
+## 2. Disk alarms: protection mechanism and real limitations
 
-RabbitMQ theo dõi dung lượng trống ở filesystem chứa **database/data directory**. Khi free bytes **thấp hơn** ngưỡng `disk_free_limit`, broker kích hoạt disk alarm nhằm tránh hết chỗ ghi, rồi tạm **block các publishing connections**. Ở cluster, resource alarms được truyền để publishers trên toàn cluster chịu backpressure.
+RabbitMQ monitors free space on the filesystem containing the **database/data directory**. When free bytes drop **below** `disk_free_limit`, the broker raises a disk alarm to avoid running out of write space and temporarily **blocks publishing connections**. In a cluster, resource alarms propagate so publishers cluster-wide experience backpressure.
 
 ```mermaid
 sequenceDiagram
@@ -79,133 +79,133 @@ sequenceDiagram
     OS-->>R: Free bytes < disk_free_limit
     R->>CL: Cluster-wide disk alarm
     CL-->>P: connection.blocked / TCP backpressure
-    Note over P: Không gửi vô hạn vào RAM<br/>UNKNOWN nếu confirm timeout
-    R-->>C: Consumer delivery vẫn tiếp tục
-    C->>R: ACK sau business commit
-    Note over R: Reclaim disk có thể trễ
-    OS-->>R: Free bytes vượt ngưỡng an toàn
-    R->>CL: Alarm được clear
+    Note over P: Do not buffer infinitely in RAM<br/>UNKNOWN if confirm times out
+    R-->>C: Consumer deliveries continue
+    C->>R: ACK after business commit
+    Note over R: Disk reclaim may lag
+    OS-->>R: Free bytes exceed safe threshold
+    R->>CL: Alarm cleared
     CL-->>P: connection.unblocked
 ```
 
-### 2.1. Ngưỡng mặc định không phù hợp để dùng nguyên cho production
+### 2.1. Default thresholds are unsuitable for production as-is
 
-RabbitMQ có mặc định **50 MB** free disk cho `disk_free_limit.absolute`. Đây chỉ là giá trị mặc định lịch sử; trên hệ thống quorum queue, payload lớn và storage ghi nhanh, 50 MB không đủ thời gian phản ứng. Kiểm tra sizing theo **dung lượng RAM và tốc độ đốt disk**, khả năng reclaim, replication, storage latency và khối lượng công việc.
+RabbitMQ defaults to **50 MB** free disk for `disk_free_limit.absolute`. That is purely a historical default; with quorum queues, large payloads, and fast storage writes, 50 MB provides almost no reaction time. Size the limit based on **RAM capacity and disk burn rate**, reclaim behavior, replication, storage latency, and workload.
 
-Ví dụ cấu hình `rabbitmq.conf`:
+Example `rabbitmq.conf` configuration:
 
 ```ini
-# Ví dụ lab/thiết kế, KHÔNG phải ngưỡng chuẩn cho mọi workload.
+# Lab/design example, NOT a universal threshold for every workload.
 disk_free_limit.absolute = 5GB
 
-# Bật disk monitor mặc định; kiểm tra giá trị tại runtime.
+# Disk monitor is enabled by default; check effective value at runtime.
 ```
 
-**Ngưỡng tuyệt đối** (`disk_free_limit.absolute`) dễ hiểu hơn **ngưỡng tương đối** (`disk_free_limit.relative`). Nếu cả hai vô tình được cấu hình, giá trị `absolute` được ưu tiên. Giá trị `relative` được tính theo **RAM**, không phải “phần trăm dung lượng disk” — đừng đặt `0.1` rồi hiểu là báo khi còn 10% disk.
+An **absolute limit** (`disk_free_limit.absolute`) is clearer than a **relative limit** (`disk_free_limit.relative`). If both are accidentally configured, `absolute` takes precedence. The `relative` value is calculated relative to **RAM**, not "percentage of disk capacity"—never set `0.1` thinking it alerts at 10% disk remaining.
 
-Trên một node riêng, có thể đổi ngưỡng động:
+On a specific node, you can change the limit dynamically:
 
 ```bash
-# Chỉ dùng với thay đổi đã được đánh giá; tác dụng đến node hiện tại.
+# Use only for evaluated changes; applies to the target node.
 rabbitmqctl set_disk_free_limit 5GB
 ```
 
-Thay đổi CLI runtime **không tự tồn tại sau restart**; để bền vững phải thay `rabbitmq.conf`/Helm values/`RabbitmqCluster` CR tương ứng ở nguồn quản lý cấu hình. Không “sửa sự cố” bằng cách hạ ngưỡng xuống dưới mức free thực tế để broker tiếp tục publish vào ổ sắp đầy.
+Runtime CLI changes **do not persist across restarts**; to make them permanent, update `rabbitmq.conf`/Helm values/`RabbitmqCluster` CR in your configuration source. Never "fix an incident" by lowering the limit below actual free space just to let the broker keep publishing to a nearly full disk.
 
-### 2.2. Khi có alarm, publisher và consumer phản ứng khác nhau
+### 2.2. Publishers and consumers react differently under an alarm
 
-| Loại connection/operation | Khi disk alarm kích hoạt |
+| Connection/operation type | When disk alarm is active |
 | --- | --- |
-| Connection có publish | Có thể ở trạng thái `blocked`/`blocking`; RabbitMQ ngừng đọc dữ liệu publish, khiến client treo, timeout hoặc lỗi |
-| Connection chỉ consume | Thường tiếp tục nhận delivery/ACK, giúp backlog được xử lý |
-| Producer confirm | Outstanding confirms có thể đến muộn hoặc UNKNOWN do network/block; không tự hiểu timeout là message chưa được lưu |
-| Retry loop | Có thể càng tạo áp lực khi reconnect/retry nóng, làm đầy outbox/client queue |
-| Quorum queue | Có thể còn chi phí append/compaction/replication, không thể đảm bảo freed bytes ngay sau ACK |
-| Monitoring | RabbitMQ có thể vẫn phục vụ metrics/API nhưng khả năng publish đã bị giới hạn |
+| Publishing connection | Enters `blocked`/`blocking` state; RabbitMQ stops reading publish frames, causing clients to hang, time out, or error |
+| Consume-only connection | Generally continues receiving deliveries and processing ACKs, helping drain backlogs |
+| Producer confirms | Outstanding confirms may arrive late or become UNKNOWN due to network/blocking; never assume timeout means unpersisted |
+| Retry loops | Can amplify pressure via rapid reconnect/retries, filling outboxes/client queues |
+| Quorum queues | Still incur append/compaction/replication work; freed bytes are not guaranteed immediately after ACK |
+| Monitoring | RabbitMQ may keep serving metrics/APIs while publishing is restricted |
 
-**Khuyến nghị tách producer-only và consumer-only connections** khi có thể: logic chặn dựa trên connection có publish, nên dùng chung connection cho cả publish+consume có thể gây hiệu ứng lan sang client consumer.
+**Separating producer-only and consumer-only connections is recommended** whenever possible: blocking acts on connections that publish, so sharing one connection for both publish and consume can stall consumer flows too.
 
-### 2.3. Disk alarm khác memory alarm và flow control
+### 2.3. Disk alarm vs. memory alarm and flow control
 
-| Hiện tượng | Trigger | Hệ quả | Xử lý ưu tiên |
+| Phenomenon | Trigger | Consequence | Priority response |
 | --- | --- | --- | --- |
-| **Disk alarm** | Free disk dưới `disk_free_limit` | Chặn publishers để giữ disk | Kiểm tra filesystem, burn rate, storage/backlog |
-| **Memory alarm** | Broker memory vượt watermark | Chặn publishers để tránh OOM | Kiểm tra memory pressure, in-flight/prefetch, queues |
-| **Transient flow control** | Producer gửi nhanh hơn broker xử lý | Publisher bị throttle tạm thời | Điều chỉnh producer rate, network/storage throughput |
-| **Queue max-length/overflow** | Một queue đạt giới hạn count/bytes | Drop/head hoặc reject publishes theo policy | Thiết kế overflow để tránh mất nghiệp vụ |
+| **Disk alarm** | Free disk below `disk_free_limit` | Blocks publishers to preserve disk | Check filesystem, burn rate, storage/backlog |
+| **Memory alarm** | Broker memory exceeds watermark | Blocks publishers to prevent OOM | Check memory pressure, in-flight/prefetch, queues |
+| **Transient flow control** | Producer sends faster than broker processes | Publisher temporarily throttled | Tune producer rate, network/storage throughput |
+| **Queue max-length/overflow** | Queue hits count/bytes cap | Drops head or rejects publishes per policy | Design overflow to prevent business loss |
 
-Một node có thể gặp **nhiều dạng áp lực cùng lúc**. Nếu publisher dừng, luôn kiểm tra **disk và memory alarms, broker flow/blocked state, quorum health**, thay vì chỉ thay prefetch.
+A node can experience **multiple pressures simultaneously**. Whenever publishers stall, inspect **both disk and memory alarms, broker flow/blocked states, and quorum health**, rather than tweaking prefetch alone.
 
-### 2.4. Disk alarm không bảo đảm tránh 100% sự cố đầy ổ
+### 2.4. Disk alarms do not 100% prevent running out of disk
 
-Disk được RabbitMQ kiểm tra định kỳ (thông thường khoảng 10 giây khi còn nhiều free; tần suất tăng khi tiến gần ngưỡng). Nếu message/page-out hoặc một process khác ghi rất nhanh, filesystem vẫn có thể đầy **giữa hai lần kiểm tra**. Hơn nữa disk alarm không thể biến một volume thiếu IOPS thành nhanh hơn.
+RabbitMQ polls disk space periodically (typically around 10 seconds when plenty of space is free, accelerating as free space nears the threshold). If messages/page-outs or another process writes rapidly, the filesystem can still fill **between two checks**. Moreover, a disk alarm cannot make an IOPS-starved volume faster.
 
-Vì vậy đặt **alert sớm hơn disk alarm**, có free-space safety reserve, đồng thời đo **time-to-threshold** và storage latency.
+Therefore, set **alerts earlier than the disk alarm**, keep a free-space safety reserve, and measure **time-to-threshold** and storage latency.
 
-## 3. Đọc đúng số liệu: queue backlog không phải disk usage
+## 3. Reading metrics accurately: queue backlog is not disk usage
 
 ### 3.1. Ready, Unacked, Total
 
-| Metric RabbitMQ | Định nghĩa | Liên quan dung lượng |
+| RabbitMQ metric | Definition | Storage relationship |
 | --- | --- | --- |
-| `messages_ready` | Message đang chờ giao cho consumer | Backlog đợi xử lý, thường làm storage tăng nếu ingress vượt drain |
-| `messages_unacknowledged` | Message đã giao nhưng consumer chưa ACK | Vẫn có thể được broker giữ và đếm vào Total |
-| `messages` | **Ready + Unacknowledged** | Gauge số message còn thuộc queue, không phải cumulative publish count |
-| `message_bytes_ready` | Tổng **body bytes** của ready messages | Ước lượng size backlog, **không phải disk consumed** |
-| `message_bytes_unacknowledged` | Body bytes của unacked deliveries | Có thể góp phần giữ dữ liệu on-disk |
-| `message_bytes` | Body bytes tổng của queue | Không gồm mọi metadata/overhead/replikas |
-| `consumers` | Consumer subscriptions hiện tại | Phân biệt queue không consumer và consumer chậm |
+| `messages_ready` | Messages waiting for consumer delivery | Pending backlog; drives disk growth if ingress exceeds drain |
+| `messages_unacknowledged` | Messages delivered yet unACKed by consumers | Still retained by broker and counted in Total |
+| `messages` | **Ready + Unacknowledged** | Gauge of messages currently in queue, not cumulative publish count |
+| `message_bytes_ready` | Total **body bytes** of ready messages | Backlog size estimate, **not disk consumed** |
+| `message_bytes_unacknowledged` | Body bytes of unacked deliveries | Can contribute to retained on-disk data |
+| `message_bytes` | Total body bytes in queue | Excludes metadata/overhead/replicas |
+| `consumers` | Current consumer subscriptions | Distinguishes consumerless queues from slow consumers |
 
-**Ví dụ:** queue A có Ready=0, Unacked=10.000, Total=10.000. Nếu prefetch cao nhưng handler chờ DB, bạn vẫn có 10.000 delivery chưa ACK dù dashboard Ready trông “rất đẹp”. Với quorum queue, disk segments có thể còn giữ nhiều bytes cho tới khi quá trình reclaim hoàn tất.
+**Example:** queue A has Ready=0, Unacked=10,000, Total=10,000. With high prefetch and handlers waiting on a DB, you still hold 10,000 unACKed deliveries even though the Ready graph looks "clean". On quorum queues, disk segments may also hold many bytes until reclaim completes.
 
-### 3.2. Bộ lệnh chỉ đọc, chạy trên node có quyền phù hợp
+### 3.2. Read-only command set, run on an authorized node
 
 ```bash
-# Xem alarms hiện tại; khi cluster gặp sự cố,
-# chạy trên các node liên quan.
+# Check current alarms; during cluster incidents,
+# run on the relevant nodes.
 rabbitmq-diagnostics alarms
 rabbitmq-diagnostics status
 
-# Danh sách queue theo vhost /, gồm số message và body bytes.
+# List queues in vhost /, including message counts and body bytes.
 rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged messages \
   message_bytes_ready message_bytes_unacknowledged message_bytes \
   consumers
 
-# Có cluster nhiều vhosts: xác định đúng vhost trước khi query.
+# Multi-vhost clusters: verify the exact vhost before querying.
 rabbitmqctl list_vhosts
 
-# Các publishing connections có thể vào state blocked/flow.
+# Publishing connections may enter blocked/flow states.
 rabbitmqctl list_connections name state
 ```
 
-Các lệnh này dùng **RabbitMQ CLI** với Erlang cookie/OS permissions thích hợp, không mặc định chạy được từ một remote machine. Không đọc/ghi dữ liệu của các vhosts khác khi chưa có quyền. `list_queues` trả **snapshot**, không phải transaction đồng bộ với `df`.
+These commands use the **RabbitMQ CLI** with proper Erlang cookie/OS permissions and do not run from remote machines by default. Do not read/write data in unauthorized vhosts. `list_queues` returns a **snapshot**, not a transaction synchronized with `df`.
 
-### 3.3. Filesystem: kiểm tra đúng mount
+### 3.3. Filesystem: check the exact mount
 
-Trên host Linux hoặc bên trong container RabbitMQ **chỉ với lệnh đọc**:
+On a Linux host or inside a RabbitMQ container, **read-only commands only**:
 
 ```bash
-# Kiểm tra đường dẫn data directory của node tại runtime.
+# Check the node's runtime data directory path.
 rabbitmq-diagnostics status
 
-# Chỉ khi xác nhận /var/lib/rabbitmq thực sự nằm trên volume data:
+# Only after confirming /var/lib/rabbitmq actually sits on the data volume:
 df -h /var/lib/rabbitmq
 df -i /var/lib/rabbitmq
 ```
 
-`df -h` cho dung lượng trống theo filesystem; `df -i` giúp phát hiện **thiếu inode** dù còn byte free. Không mặc định mọi RabbitMQ đều lưu data dưới `/var/lib/rabbitmq`: Docker/Kubernetes tùy image có mount/data directory khác, cần đối chiếu cấu hình. Nếu log riêng filesystem, hãy monitor cả log volume.
+`df -h` shows free capacity per filesystem; `df -i` catches **inode exhaustion** even when free bytes remain. Never assume every RabbitMQ instance stores data under `/var/lib/rabbitmq`: Docker/Kubernetes setups vary by image and mount configuration. If logs live on a separate filesystem, monitor the log volume too.
 
-**Cảnh báo:** `du -sh /var/lib/rabbitmq` hoặc scan recursive trên volume rất lớn có thể tạo thêm I/O khi hệ thống đang nghẽn; chỉ thực hiện có kiểm soát, ưu tiên exporter/OS disk metrics hiện có. Tuyệt đối không `rm -rf` thư mục/quorum segment để “dọn” vì có thể phá Raft/metadata.
+**Warning:** `du -sh /var/lib/rabbitmq` or recursive scans on huge volumes add heavy I/O when the system is already congested; run sparingly and prefer existing OS/exporter disk metrics. Never `rm -rf` quorum directories/segments to "free space", as this corrupts Raft/metadata.
 
-### 3.4. Trong Kubernetes và RabbitMQ Operator
+### 3.4. In Kubernetes and the RabbitMQ Operator
 
 ```bash
-# Thay <ns>/<pod> bằng namespace và RabbitMQ Pod lab thực tế.
+# Replace <ns>/<pod> with actual lab namespace and RabbitMQ Pod.
 kubectl -n messaging get pods,pvc -o wide
 kubectl -n messaging describe pvc orders-rmq-server-0
 
-# Nếu PVC name khác, lấy tên thực bằng get pvc.
+# If PVC name differs, check exact name via get pvc.
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics alarms
 
@@ -213,15 +213,15 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   df -h /var/lib/rabbitmq
 ```
 
-**Lưu ý:** `orders-rmq-server-0` và PVC name ở đây là **ví dụ**, PVC thực tế có thể có prefix theo volumeClaimTemplate. Không suy từ `PVC 100Gi Bound` rằng filesystem trong Pod đã được resize, hoặc volume còn 100Gi free. Cần xem `df` **trong đúng node Pod** và CSI/storage backend.
+**Note:** `orders-rmq-server-0` and PVC names here are **examples**; actual PVC names often include a `volumeClaimTemplate` prefix. Do not infer from `PVC 100Gi Bound` that the filesystem inside the Pod finished resizing or still has 100Gi free. Check `df` **inside the exact Pod** and inspect the CSI/storage backend.
 
-## 4. Dự toán tăng backlog và thời gian còn trước disk alarm
+## 4. Forecasting backlog growth and time remaining before disk alarm
 
-Quản lý dung lượng hiệu quả là dự báo **trước** khi alarm bắn. Hãy tách ước lượng **message body backlog** và quan sát **filesystem burn rate** thực.
+Effective capacity management forecasts **before** alarms fire. Separate **message body backlog** estimation from observed **filesystem burn rate**.
 
-### 4.1. Mô hình queue backlog
+### 4.1. Queue backlog model
 
-Trong khoảng không có TTL/drop/requeue bất thường:
+During periods without abnormal TTL/drop/requeue behavior:
 
 \[
 r_{\text{net, msg/s}} \approx
@@ -234,32 +234,32 @@ r_{\text{net, msg/s}}\times
 \overline{\text{payload bytes}}
 \]
 
-Nếu queue nhận 120 messages/s, hoàn tất và ACK 90 messages/s:
+If a queue receives 120 messages/s and completes/ACKs 90 messages/s:
 
 \[
 r_{\text{net}}=120-90=30\ \text{messages/s}
 \]
 
-Với body trung bình **32 KiB**:
+With an average body of **32 KiB**:
 
 \[
 30\times32768=983\,040\ \text{B/s}
 \approx 0.94\ \text{MiB/s}
-\approx 3.30\ \text{GiB/giờ}
+\approx 3.30\ \text{GiB/hour}
 \]
 
-Đây là **tốc độ tăng body bytes backlog ở queue nguồn**, **không phải** tốc độ giảm disk free của mỗi node: độ bền, Raft replication, log files, compaction, acknowledgements và các queue khác làm kết quả khác. Nếu queue có ba quorum members nằm trên ba nodes, mỗi member thường giữ dữ liệu replication của queue; **không** lấy tổng khả dụng của ba nodes rồi giả định một queue có thể sử dụng toàn bộ mà không có member nào đầy trước.
+This is the **body-byte backlog growth rate on the source queue**, **not** the rate free disk drops per node: durability, Raft replication, log files, compaction, acknowledgements, and other queues alter the actual disk delta. If a queue has three quorum members across three nodes, each member typically retains replicated queue data; **never** sum free space across three nodes assuming a queue can consume the total without one member filling first.
 
-### 4.2. Disk headroom thay vì % full
+### 4.2. Disk headroom instead of % full
 
-Gọi:
+Let:
 
-- \(F\): filesystem free bytes **hiện tại** trên một node.
-- \(L\): `disk_free_limit` của node.
-- \(R\): extra reserve cho biến động, delayed reclaim, resize/runbook và workload khác.
-- \(g\): **tốc độ giảm free disk** (bytes/s) quan sát thực, \(g>0\) nếu disk đang bị tiêu thụ.
+- \(F\): **current** filesystem free bytes on a node.
+- \(L\): `disk_free_limit` of that node.
+- \(R\): extra reserve for bursts, delayed reclaim, resize/runbook execution, and co-located workloads.
+- \(g\): observed net **free-disk burn rate** (bytes/s), with \(g>0\) when disk is being consumed.
 
-Ước lượng bảo thủ:
+Conservative estimate:
 
 \[
 H_{\text{safe}}=\max(0,\;F-L-R)
@@ -271,7 +271,7 @@ T_{\text{to-safety}} \approx
 \quad(g>0)
 \]
 
-Ví dụ **minh họa**:
+**Illustrative** example:
 
 ```text
 Node 2:
@@ -283,61 +283,61 @@ Node 2:
   Estimated time to safety edge =  6 hours
 ```
 
-**Giải thích:** “6 giờ” là thời gian chạm **mức dự phòng an toàn**, không phải thời gian sẽ crash. Nếu \(g\le0\), không chia cho 0 để kết luận “vô hạn an toàn”; còn backlog, retention, disk write bursts và traffic mới. Nếu disk có thể đầy đột ngột do dump hoặc queue leader relocation, cần alert bổ sung.
+**Explanation:** "6 hours" is the time to hit the **safety reserve boundary**, not time to crash. If \(g\le0\), do not divide by zero to conclude "infinite safety"; backlog, retention, burst disk writes, and new traffic still matter. Add secondary alerts for sudden jumps from dumps or queue leader relocations.
 
-### 4.3. Vì sao phải tính theo từng node?
+### 4.3. Why calculate per node?
 
-Giả sử 3 nodes có free lần lượt 45 GiB, 12 GiB, 30 GiB, ngưỡng L=5 GiB mỗi node. Lấy trung bình 29 GiB bỏ qua node còn 12 GiB. Nếu node 2 chứa phần lớn quorum queue members và disk giảm 2 GiB/h, nó có thể chạm limit sớm hơn cả cluster nhiều giờ.
+Suppose 3 nodes have 45 GiB, 12 GiB, and 30 GiB free respectively, with L=5 GiB per node. Averaging 29 GiB hides the node with 12 GiB left. If node 2 hosts most quorum queue members and burns 2 GiB/h, it can hit the limit hours before the cluster average suggests.
 
-**Kết luận vận hành:** cảnh báo theo **node có safety headroom nhỏ nhất**, theo AZ/PVC; dùng cluster totals cho overview nhưng không thay thế per-node budget.
+**Operational conclusion:** alert on the **node with the smallest safety headroom**, per AZ/PVC; use cluster totals for high-level overviews, never in place of per-node budgets.
 
-### 4.4. Không dùng average message size làm chuẩn duy nhất
+### 4.4. Do not rely on average message size alone
 
-Body 1 KiB và 20 MiB không thể coi như nhau. Dùng cả:
+1 KiB and 20 MiB bodies behave very differently. Track all of:
 
-- Body size distribution **p50/p95/p99**, maximum per message.
-- Ingress rate peak theo cửa sổ 1m/5m/1h, không chỉ trung bình ngày.
-- Số queue copies và quorum member distribution.
-- Phần trăm persistent messages, DLQ/TTL/retention.
-- Disk reclaim delay và IOPS utilization.
-- Seasonal burst, backfill, consumer downtime giả định và recovery window.
+- Body size distribution **p50/p95/p99**, plus per-message maximum.
+- Peak ingress rates over 1m/5m/1h windows, not just daily averages.
+- Queue copy counts and quorum member distribution.
+- Share of persistent messages, DLQ/TTL/retention.
+- Disk reclaim delay and IOPS utilization.
+- Seasonal bursts, backfills, hypothetical consumer downtime, and recovery windows.
 
-Đặt **headroom đủ cho ca xấu hợp lý**, thay vì chỉ đủ cho traffic đang đo trong 5 phút yên ắng.
+Size **headroom for reasonable worst cases**, not merely quiet 5-minute baseline traffic.
 
-## 5. Prometheus/Grafana: phát hiện trước khi hết chỗ ghi
+## 5. Prometheus/Grafana: detect before running out of write space
 
-RabbitMQ Management UI hữu ích để điều tra nhanh nhưng không nên là nguồn lưu time series dài hạn. Plugin `rabbitmq_prometheus` cung cấp endpoint cho Prometheus; Grafana dựng biểu đồ và alert theo từng node/queue.
+The RabbitMQ Management UI helps quick triage yet should not serve as long-term time-series storage. The `rabbitmq_prometheus` plugin exposes Prometheus endpoints; Grafana plots and alerts per node/queue.
 
-### 5.1. Thu thập đúng metric families
+### 5.1. Scrape the right metric families
 
 ```bash
-# Trên từng RabbitMQ node cần giám sát:
+# On each RabbitMQ node to monitor:
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Mặc định endpoint HTTP thường ở port 15692.
+# Default HTTP endpoint is typically on port 15692.
 curl 'http://localhost:15692/metrics/detailed?family=node_coarse_metrics&family=node_metrics'
 
-# Queue-level metrics: chỉ lấy family cần.
+# Queue-level metrics: fetch only required families.
 curl 'http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics'
 ```
 
-**Metric names trên endpoint detailed RabbitMQ 4.x:**
+**Metric names on the RabbitMQ 4.x detailed endpoint:**
 
-| Metric | Family | Dùng để |
+| Metric | Family | Used for |
 | --- | --- | --- |
-| `rabbitmq_detailed_disk_space_available_bytes` | `node_coarse_metrics` | Free disk của node theo RabbitMQ |
-| `rabbitmq_detailed_disk_space_available_limit_bytes` | `node_metrics` | Ngưỡng RabbitMQ disk alarm của node |
-| `rabbitmq_detailed_queue_messages_ready` | `queue_coarse_metrics` | Backlog đợi delivery |
-| `rabbitmq_detailed_queue_messages_unacked` | `queue_coarse_metrics` | Delivery in-flight chưa ACK |
+| `rabbitmq_detailed_disk_space_available_bytes` | `node_coarse_metrics` | Node free disk as seen by RabbitMQ |
+| `rabbitmq_detailed_disk_space_available_limit_bytes` | `node_metrics` | Node RabbitMQ disk alarm threshold |
+| `rabbitmq_detailed_queue_messages_ready` | `queue_coarse_metrics` | Backlog awaiting delivery |
+| `rabbitmq_detailed_queue_messages_unacked` | `queue_coarse_metrics` | In-flight unACKed deliveries |
 | `rabbitmq_detailed_queue_messages` | `queue_coarse_metrics` | Ready + Unacked |
-| `rabbitmq_detailed_queue_messages_acked_total` | `queue_delivery_metrics` | Counter acknowledgements |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | `queue_delivery_metrics` | Counter redeliveries |
+| `rabbitmq_detailed_queue_messages_acked_total` | `queue_delivery_metrics` | Acknowledgements counter |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | `queue_delivery_metrics` | Redeliveries counter |
 
-**Lưu ý:** không nhầm `messages_unacknowledged` của CLI/API với `messages_unacked` của Prometheus detailed exporter. Không suy disk free từ `queue_messages` vì đó là số **message**, không phải bytes.
+**Note:** do not confuse CLI/API `messages_unacknowledged` with the detailed Prometheus exporter's `messages_unacked`. Never infer free disk from `queue_messages`, as that counts **messages**, not bytes.
 
-### 5.2. Scrape từng broker node, không scrape qua load balancer ngẫu nhiên
+### 5.2. Scrape every broker node, never through a random load balancer
 
-Ví dụ Prometheus `scrape_configs` cho lab cluster ba node:
+Example Prometheus `scrape_configs` for a three-node lab cluster:
 
 ```yaml
 scrape_configs:
@@ -373,13 +373,13 @@ scrape_configs:
           environment: lab
 ```
 
-Các targets là **DNS ví dụ** trong mạng monitoring, không phải địa chỉ broker thật. Node details phải scrape từng node để phát hiện node yếu nhất; một load balancer có thể chỉ trả metric của node ngẫu nhiên. Với queue metrics, kiểm chứng nhãn `instance`/`node` và queue leader placement để tránh **đếm trùng logical queue** khi tổng hợp nhiều nodes. Nếu dùng Kubernetes, dịch vụ discovery phải đảm bảo mọi RabbitMQ Pods là targets riêng biệt.
+Targets are **illustrative DNS names** in the monitoring network, not real broker addresses. Node details must scrape every node to spot the weakest one; a load balancer may return metrics from a random node. For queue metrics, verify `instance`/`node` labels and queue leader placement to avoid **double-counting logical queues** when aggregating across nodes. On Kubernetes, service discovery must ensure every RabbitMQ Pod is a distinct target.
 
-**Cardinality:** đừng bật `/metrics/per-object` toàn hệ thống chỉ để theo dõi vài queues. Dùng `/metrics/detailed` với family và `vhost/queue` filters theo nhu cầu, và đánh giá scrape duration.
+**Cardinality:** never enable `/metrics/per-object` cluster-wide just to watch a few queues. Use `/metrics/detailed` with targeted families and `vhost/queue` filters, and monitor scrape duration.
 
-### 5.3. PromQL đo free disk và safety headroom
+### 5.3. PromQL for free disk and safety headroom
 
-Query free bytes của từng node:
+Query free bytes per node:
 
 ```promql
 rabbitmq_detailed_disk_space_available_bytes{
@@ -387,7 +387,7 @@ rabbitmq_detailed_disk_space_available_bytes{
 }
 ```
 
-Ngưỡng disk alarm:
+Disk alarm limit:
 
 ```promql
 rabbitmq_detailed_disk_space_available_limit_bytes{
@@ -395,7 +395,7 @@ rabbitmq_detailed_disk_space_available_limit_bytes{
 }
 ```
 
-**Khoảng cách tới ngưỡng** (free bytes trừ limit) theo node:
+**Margin above limit** (free bytes minus limit) per node:
 
 ```promql
 rabbitmq_detailed_disk_space_available_bytes{
@@ -407,11 +407,11 @@ rabbitmq_detailed_disk_space_available_limit_bytes{
 }
 ```
 
-Đoạn trên giả định mỗi `instance` có một series cho mỗi metric. Nếu exporter thêm nhãn làm xuất hiện nhiều series per instance, kiểm tra cardinality/vector matching trước khi dùng; không `sum` các replicas khi điều kiện cần bảo vệ là **per-node free disk**.
+This assumes each `instance` has one series per metric. If exporter labels produce multiple series per instance, verify cardinality/vector matching before use; never `sum` replicas when protecting **per-node free disk**.
 
-### 5.4. Alert trước khi chạm disk alarm
+### 5.4. Alert before hitting the disk alarm
 
-Ví dụ alert về headroom chỉ còn ít hơn **4 GiB trên ngưỡng alarm**. Giá trị phải thay bằng số dự trữ từ `g`, RTO và storage resize time thực tế.
+Example alert when headroom falls below **4 GiB above the alarm limit**. Replace with reserves derived from actual `g`, RTO, and storage resize times.
 
 ```yaml
 groups:
@@ -434,8 +434,8 @@ groups:
           severity: warning
           team: platform
         annotations:
-          summary: "RabbitMQ disk headroom trước alarm thấp"
-          description: "Node {{ $labels.instance }}: kiểm tra burn rate, PVC và queue backlog"
+          summary: "RabbitMQ disk headroom before alarm is low"
+          description: "Node {{ $labels.instance }}: check burn rate, PVC, and queue backlog"
 
       - alert: RabbitMQDiskAtOrBelowAlarmLimit
         expr: |
@@ -451,18 +451,18 @@ groups:
           severity: critical
           team: platform
         annotations:
-          summary: "RabbitMQ free disk đã tới ngưỡng bảo vệ"
-          description: "Node {{ $labels.instance }}: ứng dụng publisher có thể bị blocked"
+          summary: "RabbitMQ free disk reached protection threshold"
+          description: "Node {{ $labels.instance }}: publishers may be blocked"
 ```
 
-**Quan trọng:** snippet là nội dung cho **Prometheus rule file**, không phải cấu hình RabbitMQ. Prometheus cần tham chiếu `rule_files`, rule syntax và việc series thực sự tồn tại được kiểm tra trước rollout. Giá trị 4 GiB chỉ để học; production phải dự phòng đủ **thời gian phản ứng**, không chỉ % volume.
+**Important:** this snippet is a **Prometheus rule file**, not RabbitMQ configuration. Verify `rule_files` references, rule syntax, and series existence before rollout. 4 GiB is for learning only; production must reserve enough for **actual response time**, not merely a % of volume size.
 
-### 5.5. Dự báo time-to-alarm với PromQL
+### 5.5. Forecasting time-to-alarm with PromQL
 
-Phương pháp đơn giản với gauge disk free:
+Simple rate on the free-disk gauge:
 
 ```promql
-# Tốc độ disk free thay đổi (bytes/second):
+# Rate of free disk change (bytes/second):
 deriv(
   rabbitmq_detailed_disk_space_available_bytes{
     job="rabbitmq-node-details"
@@ -470,7 +470,7 @@ deriv(
 )
 ```
 
-Giá trị âm nghĩa free bytes đang giảm. Có thể dùng `predict_linear` trên gauge để phát cảnh báo nếu trong **một giờ tới** free bytes có khả năng xuống dưới một ngưỡng cụ thể (ví dụ 8 GiB):
+Negative values mean free bytes are dropping. `predict_linear` can alert if free bytes are projected to drop below a threshold (e.g., 8 GiB) within **the next hour**:
 
 ```promql
 predict_linear(
@@ -481,9 +481,9 @@ predict_linear(
 ) < 8 * 1024 * 1024 * 1024
 ```
 
-**Giới hạn:** `predict_linear` là ngoại suy tuyến tính từ một cửa sổ quan sát, có thể sai khi burst/backfill/compaction tạo các bước nhảy. Hãy xem song song disk free thực, worst-node headroom, queue growth và producer/consumer trends. Nếu bản thiết kế có nhiều ngưỡng `disk_free_limit` khác nhau theo node, so sánh prediction với ngưỡng **của node đó + reserve**, không dùng 8 GiB chung.
+**Limitations:** `predict_linear` linearly extrapolates from one window and can misfire when bursts/backfills/compaction create step changes. Inspect live free disk, worst-node headroom, queue growth, and producer/consumer trends alongside it. If nodes have differing `disk_free_limit` values, compare predictions against **each node's limit + reserve**, not a single 8 GiB constant.
 
-### 5.6. Dashboard tối thiểu
+### 5.6. Minimum dashboard
 
 ```text
 RabbitMQ / Disk & Backlog
@@ -496,63 +496,63 @@ Safety:          disk/memory alarms | connection blocked | DLQ | quorum health
 Business:        outbox oldest age | event processing p95/p99 | failed events
 ```
 
-**Không gắn eventId/messageId vào Prometheus labels**; cardinality sẽ tăng theo từng event. Dùng structured logs/tracing để đối soát sự kiện riêng lẻ, Prometheus để theo dõi health/rates.
+**Never put eventId/messageId into Prometheus labels**; cardinality will explode per event. Use structured logs/tracing to reconcile individual events and Prometheus for health/rates.
 
-## 6. Phân loại backlog trước khi chọn cách xử lý
+## 6. Classify the backlog before choosing a fix
 
-Một queue có Total=10.000 chưa cho biết cần “scale consumer” hay “sửa routing”. Đọc kết hợp nhiều tín hiệu:
+A queue with Total=10,000 does not tell you whether to "scale consumers" or "fix routing". Correlate multiple signals:
 
-| Ready | Unacked | Consumers | ACK rate | Giả thuyết |
+| Ready | Unacked | Consumers | ACK rate | Hypothesis |
 | --- | --- | --- | --- | --- |
-| Cao, tăng | 0 | 0 | 0 | Consumer chưa chạy/sai queue-vhost/ACL |
-| Cao, tăng | Gần `prefetch × active consumers` | >0 | Thấp | Consumer kẹt DB/API, saturate hoặc prefetch buffer nhiều |
-| Thấp | Cao | >0 | Thấp | Consumer giữ deliveries nhưng chậm/quên ACK |
-| Cao | Cao | >0 | Cao nhưng thấp hơn ingress | Capacity thiếu, backlog tăng bền vững |
-| Tăng rồi giảm | Giảm rồi tăng | Dao động | Rất bất ổn | Consumer reconnect/requeue/poison loops |
-| Gần 0 | Gần 0 | >0 | Gần 0 | Có thể khỏe, hoặc producer không route/publish được |
-| Total giảm | Bất kỳ | Bất kỳ | 0 | Có thể TTL, overflow, dead-letter, purge — **không chứng minh xử lý thành công** |
+| High, rising | 0 | 0 | 0 | Consumer not running / wrong queue-vhost/ACL |
+| High, rising | Near `prefetch × active consumers` | >0 | Low | Consumer stalled on DB/API, saturated, or excessive prefetch buffer |
+| Low | High | >0 | Low | Consumers hold deliveries slowly or forget to ACK |
+| High | High | >0 | High yet below ingress | Insufficient capacity; steady backlog growth |
+| Rising then falling | Falling then rising | Oscillating | Very unstable | Consumer reconnect/requeue/poison loops |
+| Near 0 | Near 0 | >0 | Near 0 | Either healthy/idle, or producers fail to route/publish |
+| Total dropping | Any | Any | 0 | Likely TTL, overflow, dead-letter, purge — **does not prove successful processing** |
 
-### 6.1. Đối chiếu enqueue và ACK rates
+### 6.1. Compare enqueue and ACK rates
 
-Nếu queue nhận 500 msg/s, consumer chỉ ACK 400 msg/s, mức tồn đọng sẽ tăng khoảng 100 msg/s nếu không có cơ chế drop/TTL/requeue làm sai lệch. Tuy nhiên:
+If a queue receives 500 msg/s and consumers ACK only 400 msg/s, backlog grows by ~100 msg/s absent drops/TTL/requeues. However:
 
-- Exchange publish rate **không** phải queue enqueue rate nếu một message route vào nhiều queues.
-- Consumer ACK rate có thể tính các **delivery trùng**, không đồng nghĩa business events unique đã thành công.
-- `Ready` có thể giảm do chuyển sang `Unacked` khi tăng prefetch mà **Total không giảm**.
-- DLQ có thể chuyển lưu trữ sang một queue khác, không giảm tổng disk sử dụng của cluster.
+- Exchange publish rate **does not equal** queue enqueue rate when messages fan out to multiple queues.
+- Consumer ACK rate can count **duplicate deliveries**, not unique successful business events.
+- `Ready` can drop by shifting into `Unacked` when prefetch increases while **Total stays flat**.
+- DLQs can move storage to another queue without reducing cluster-wide disk usage.
 
-Ưu tiên đo business `eventId` ở source outbox và downstream inbox để xác minh xử lý đủ, không chỉ queue depth.
+Prefer measuring business `eventId` in the source outbox and downstream inbox to verify complete processing, not queue depth alone.
 
-### 6.2. Nguồn tồn đọng phổ biến
+### 6.2. Common causes of backlogs
 
-1. **Downstream DB chậm:** connection pool exhausted, lock contention, query p99 tăng.
-2. **Consumer offline hoặc lỗi topology:** queue không có subscription, sai vhost/ACL.
-3. **Prefetch/concurrency sai:** consumer lấy quá nhiều delivery chưa ACK, hoặc quá ít parallelism.
-4. **Poison message/retry nóng:** requeue vòng lặp liên tục, ghi nhiều hơn xử lý.
-5. **Dead-letter không được theo dõi:** DLQ giữ message nhiều ngày, người trực không biết.
-6. **Traffic burst/backfill không throttle:** producer phát nhiều hơn capacity của queue/consumer.
-7. **Producer không có backpressure:** nạp vô hạn vào buffer dù RabbitMQ đã báo blocked.
-8. **Disk IOPS thấp:** RabbitMQ confirm/compaction chậm, queues chưa kịp reclaim.
-9. **Quorum replica lag hoặc failover:** Raft append/commit/segments kéo dài.
-10. **Quá nhiều queue copies:** fanout không cần thiết, events copy qua nhiều queues/DLQ.
+1. **Slow downstream DB:** exhausted connection pools, lock contention, rising query p99.
+2. **Offline consumers or topology errors:** queue lacks subscriptions, wrong vhost/ACL.
+3. **Misconfigured prefetch/concurrency:** consumers hoard unACKed deliveries or lack parallelism.
+4. **Poison messages/hot retries:** tight requeue loops writing faster than processing.
+5. **Unmonitored dead-letter queues:** DLQs accumulate messages for days unnoticed.
+6. **Unthrottled traffic bursts/backfills:** producers emit beyond queue/consumer capacity.
+7. **Producers lacking backpressure:** buffering endlessly even while RabbitMQ signals blocked.
+8. **Low disk IOPS:** RabbitMQ confirms/compaction slow down; queues fail to reclaim.
+9. **Quorum replica lag or failover:** Raft appends/commits/segments stretch out.
+10. **Too many queue copies:** unnecessary fanout duplicating events across many queues/DLQs.
 
-Mỗi nguyên nhân có cách xử lý khác nhau. Trước khi đổi policy hoặc tăng storage, phải tìm **top contributors** theo queue message bytes, tốc độ tăng và node membership, rồi xác minh lại ở filesystem.
+Each cause requires a different fix. Before changing policies or expanding storage, locate the **top contributors** by queue message bytes, growth rate, and node membership, then verify on the filesystem.
 
-## 7. Ngăn backlog phình thêm: producer throttling và backpressure
+## 7. Prevent further backlog growth: producer throttling and backpressure
 
-Khi disk đang giảm nhanh, phản ứng đầu tiên là **giảm tốc đầu vào**, không phải xóa message. Hãy chọn một hoặc nhiều cách:
+When disk drops fast, the first move is **slowing ingress**, not deleting messages. Choose one or more:
 
-1. Tạm dừng **backfill/bulk import** không quan trọng; giữ traffic online ưu tiên cao.
-2. Rate-limit producer hoặc dùng token bucket theo queue/service và downstream capacity thực.
-3. Giới hạn **outstanding publisher confirms** theo cả số messages lẫn bytes.
-4. Dùng **durable outbox** để giữ sự kiện chưa publish/UNKNOWN, không tích lũy vô hạn trong RAM.
-5. Khi broker gửi `connection.blocked`, producer báo unhealthy/degraded, pause dispatch và giảm rate; khi `unblocked`, ramp-up dần thay vì gửi toàn bộ spike.
-6. Phân loại retry: NACK, UNROUTABLE, CONFIRM TIMEOUT/UNKNOWN và errors không retry được.
-7. Nếu nghiệp vụ yêu cầu, thiết lập API-level backpressure (`429`/`503` có `Retry-After`) thay vì nhận thêm công việc vượt khả năng.
+1. Pause non-critical **backfills/bulk imports**; prioritize online real-time traffic.
+2. Rate-limit producers or apply token buckets per queue/service aligned with real downstream capacity.
+3. Cap **outstanding publisher confirms** by both message count and bytes.
+4. Use a **durable outbox** to hold unpublished/UNKNOWN events instead of accumulating unboundedly in RAM.
+5. When the broker sends `connection.blocked`, have producers report degraded/unhealthy, pause dispatch, and reduce rate; upon `unblocked`, ramp up gradually rather than dumping a spike.
+6. Categorize retries: NACK, UNROUTABLE, CONFIRM TIMEOUT/UNKNOWN, and non-retryable errors.
+7. Where business rules allow, apply API-level backpressure (`429`/`503` with `Retry-After`) instead of accepting work beyond capacity.
 
-### Tại sao publisher confirms và outbox vẫn cần thiết?
+### Why publisher confirms and outbox remain essential
 
-Khi connection blocked hoặc mất trong lúc `basic.publish`, producer không thể luôn biết broker đã nhận message hay chưa. Một timeout trước confirm thường là **UNKNOWN**, không phải chắc chắn failed. Giữ business `eventId` bất biến, có `attemptId` riêng cho lần gửi, và consumer idempotent để retry an toàn.
+When a connection blocks or drops during `basic.publish`, the producer cannot always tell whether the broker received the message. A pre-confirm timeout is **UNKNOWN**, not guaranteed failure. Keep an immutable business `eventId`, a distinct `attemptId` per send, and idempotent consumers so retries are safe.
 
 ```mermaid
 flowchart LR
@@ -566,146 +566,146 @@ flowchart LR
     D -->|"UNKNOWN/NACK"| RETRY["Backoff / reconcile<br/>same eventId"]
 ```
 
-**Không** để cùng một outbox dispatcher vừa giữ một transaction DB lâu vừa chờ broker unblocked không giới hạn; tách commit nghiệp vụ khỏi network dispatch, dùng bounded batch/window và circuit breaker có trạng thái.
+**Never** have one outbox dispatcher hold a long DB transaction while waiting indefinitely for a blocked broker; decouple business commits from network dispatch using bounded batches/windows and stateful circuit breakers.
 
-## 8. Tăng tốc drain backlog: chỉ khi downstream còn khả năng
+## 8. Accelerate backlog drain: only when downstream has headroom
 
-Sau khi giảm ingress, bạn cần làm **tốc độ message rời queue an toàn** lớn hơn tốc độ đến:
+After curbing ingress, make **safe message departure rate** exceed arrival rate:
 
 \[
 r_{\text{drain}}=
 r_{\text{business committed}}-r_{\text{new arrivals}}
 \]
 
-Nếu \(r_{\text{drain}}\le0\), backlog không thể về 0 chỉ nhờ chờ thêm. Nhưng tăng consumer vô hạn có thể làm database sập và kéo theo thêm retries/DLQ.
+If \(r_{\text{drain}}\le0\), waiting alone will never return the backlog to 0. However, scaling consumers blindly can crash the database and trigger even more retries/DLQ traffic.
 
-### 8.1. Thứ tự tối ưu consumer
+### 8.1. Consumer optimization order
 
-1. Kiểm tra consumer count, listener startup, network/ACL, queue leader.
-2. Đo handler p95/p99, DB pool, slow queries, external API timeouts và CPU.
-3. Sửa lỗi/poison message, giảm retry hot loops, đưa lỗi vào **retry có giới hạn và DLQ**.
-4. ACK **sau business transaction commit**; dùng inbox/eventId unique constraint.
-5. Tăng consumers/concurrency dần **nếu downstream có headroom**, đo ACK throughput và DB latency sau mỗi bước.
-6. Tuning prefetch dựa trên throughput/memory, không chỉ làm biểu đồ Ready giảm.
-7. Nếu phải bổ sung capacity, phân biệt **scale consumer replicas** với scale RabbitMQ nodes/IOPS/PVC.
+1. Verify consumer count, listener startup, network/ACL, and queue leader.
+2. Measure handler p95/p99, DB pools, slow queries, external API timeouts, and CPU.
+3. Fix bugs/poison messages, curb hot retry loops, and route errors to **bounded retries and DLQs**.
+4. ACK **after business transaction commit** using inbox/eventId unique constraints.
+5. Increase consumers/concurrency gradually **if downstream has headroom**, measuring ACK throughput and DB latency after each step.
+6. Tune prefetch for throughput/memory rather than merely dropping the Ready graph.
+7. When adding capacity, distinguish **scaling consumer replicas** from scaling RabbitMQ nodes/IOPS/PVCs.
 
-### 8.2. Cẩn trọng với auto-ack và thao tác “Get messages”
+### 8.2. Be careful with auto-ack and "Get messages"
 
-AMQP `autoAck=true` có thể làm queue depth giảm ngay khi message được delivery, **trước khi business commit**, dẫn đến mất xử lý nếu consumer crash. Trong Spring AMQP, `acknowledge-mode: auto` **khác** AMQP `autoAck=true`: container thường ACK sau khi listener return thành công. Nếu catch exception rồi return thành công, container có thể ACK sai.
+AMQP `autoAck=true` drops queue depth immediately upon delivery, **before business commit**, losing work if the consumer crashes. In Spring AMQP, `acknowledge-mode: auto` **differs** from AMQP `autoAck=true`: the container generally ACKs after the listener returns normally. Catching an exception and returning normally can still cause erroneous ACKs.
 
-Không dùng RabbitMQ Management UI “Get messages” với ACK/requeue không rõ để thử drain production; đây là hành động tiêu thụ thực tế có thể thay đổi delivery/ACK và lộ payload. Không dùng `rabbitmqctl purge_queue` để tạo đồ thị Ready về 0.
+Never use the RabbitMQ Management UI "Get messages" with unclear ACK/requeue settings to drain production; it is real consumption that alters delivery/ACK state and exposes payloads. Never run `rabbitmqctl purge_queue` just to zero out the Ready graph.
 
-### 8.3. Tại sao ACK nhiều không chắc disk giảm ngay?
+### 8.3. Why heavy ACKing does not guarantee immediate disk shrinkage
 
-Ngay cả khi Ready giảm từ 100.000 xuống 0 và Total cũng giảm, quorum queue có **Raft WAL/segments và compaction** ở nền. Disk free có thể:
+Even when Ready drops from 100,000 to 0 and Total also falls, quorum queues run **Raft WAL/segments and background compaction**. Free disk may:
 
-- Giảm chậm hơn trước nhưng chưa tăng ngay.
-- Tăng theo từng đợt khi các segment được compaction/unlinked.
-- Tạm giảm thêm trong lúc compaction copy/merge sparse segments.
-- Chưa tăng nếu DLX còn giữ message, queue copies khác còn backlog hoặc process khác đang ghi.
+- Drop slower than before without rising immediately.
+- Jump upward in steps as segments are compacted/unlinked.
+- Dip temporarily while compaction copies/merges sparse segments.
+- Stay flat if DLX holds copies, other queue copies have backlogs, or other processes write.
 
-Do đó **drain queue** và **reclaim disk** là hai đường cong khác nhau; phải theo dõi cả hai và giữ reserve cho compaction.
+Hence **queue drain** and **disk reclaim** are two separate curves; monitor both and keep reserves for compaction.
 
-## 9. Queue limits, overflow, TTL và DLX: chính sách có đánh đổi
+## 9. Queue limits, overflow, TTL, and DLX: policies with trade-offs
 
-RabbitMQ hỗ trợ policy để giới hạn số lượng/bytes Ready và thời gian giữ messages, nhưng **mỗi cơ chế có semantics mất dữ liệu khác nhau**. Đừng áp một policy chỉ vì muốn “không để queue đầy” mà không có thỏa thuận business/RPO/RTO.
+RabbitMQ supports policies capping Ready message counts/bytes and retention durations, yet **each mechanism carries different data-loss semantics**. Never apply a policy just to "keep the queue from filling up" without business/RPO/RTO sign-off.
 
-### 9.1. max-length và max-length-bytes
+### 9.1. max-length and max-length-bytes
 
-| Policy key | Mục tiêu | Điều không được hiểu sai |
+| Policy key | Goal | Misconception to avoid |
 | --- | --- | --- |
-| `max-length` | Giới hạn số lượng message trong phạm vi được queue type tính | Không phải tổng số broker đã từng publish |
-| `max-length-bytes` | Giới hạn tổng **body bytes** được queue type tính | Không bằng giới hạn chính xác lượng filesystem bytes |
-| `overflow` | Quy định làm gì khi chạm limit | Có thể **drop** hoặc **reject publish** |
-| `message-ttl` | Message expired khi quá thời gian | Có thể làm mất message nếu không có DLX phù hợp |
-| `dead-letter-exchange` | Route dead-lettered messages | Chỉ chuyển messages sang nơi khác, không tự xóa tổng disk |
+| `max-length` | Cap message count tracked by queue type | Not total messages ever published |
+| `max-length-bytes` | Cap total **body bytes** tracked by queue type | Not an exact cap on filesystem bytes consumed |
+| `overflow` | Defines behavior when hitting the limit | Can **drop** or **reject publish** |
+| `message-ttl` | Expires messages after duration | Can lose messages without an appropriate DLX |
+| `dead-letter-exchange` | Routes dead-lettered messages | Moves messages elsewhere; does not erase cluster disk usage |
 
-Quy tắc quan trọng:
+Key rules:
 
-- **Classic queues:** queue length limits chủ yếu tính messages ở trạng thái **Ready**, không tính Unacked.
-- **Quorum queues:** còn tính delayed messages (bao gồm delayed retries) và messages đang chờ **at-least-once dead-letter transfer**.
-- **Unacknowledged deliveries** không tính vào queue length limit theo cơ chế trên; một queue có Total lớn hơn max-length nếu nhiều deliveries đang in-flight.
-- Giới hạn `max-length-bytes` tính **message bodies**, không đủ bao quát Raft logs, file overhead và các bản sao.
-- Khi vừa thiết lập policy lên queue **đang có dữ liệu**, chính sách có thể lập tức làm đổi hành vi drop/reject; phải thử nghiệm với queue thực có dung lượng và quan sát trước rollout.
+- **Classic queues:** queue length limits count primarily **Ready** messages, excluding Unacked.
+- **Quorum queues:** also count delayed messages (including delayed retries) and messages awaiting **at-least-once dead-letter transfer**.
+- **Unacknowledged deliveries** do not count toward queue length limits under these rules; Total can exceed max-length when many deliveries are in-flight.
+- `max-length-bytes` counts **message bodies**, omitting Raft logs, file overhead, and replicas.
+- Applying a policy to a queue **already holding data** can immediately trigger drops/rejects; test on a realistically populated queue before rollout.
 
-### 9.2. Phân biệt overflow behaviours
+### 9.2. Distinguishing overflow behaviors
 
-| `overflow` | Hành vi khi đạt limit | Ưu/nhược |
+| `overflow` | Behavior at limit | Pros/cons |
 | --- | --- | --- |
-| `drop-head` (thường mặc định khi có max-length) | Loại messages cũ nhất khỏi queue nguồn; nếu có DLX phù hợp có thể dead-letter | Có nguy cơ mất events cũ nếu không có DLX; không phù hợp công việc thanh toán bắt buộc |
-| `reject-publish` | Reject các incoming publishes vượt limit, publisher confirm có thể nhận NACK | Bảo vệ dữ liệu cũ, chuyển pressure sang producer/outbox; phải xử lý NACK |
-| `reject-publish-dlx` | Reject incoming và dead-letter rejected publish | Có phiên bản/queue type support khác nhau; **quorum queues không hỗ trợ** cấu hình này |
+| `drop-head` (common default with max-length) | Evicts oldest messages from source queue; dead-letters if valid DLX exists | Risks losing older events without DLX; unsuitable for mandatory payment work |
+| `reject-publish` | Rejects incoming publishes over limit; publisher confirms may receive NACK | Protects older data, pushes backpressure to producer/outbox; requires handling NACKs |
+| `reject-publish-dlx` | Rejects incoming and dead-letters rejected publishes | Version/queue-type support varies; **quorum queues do not support** this setting |
 
-**Quorum queue với `reject-publish` không phải giới hạn tuyệt đối byte-by-byte**: broker có thể chấp nhận vượt nhẹ do in-flight publishes trước khi các publishing channels nhận được tín hiệu limit. Vì vậy policy không thay cho disk alarm/headroom.
+**Quorum queues with `reject-publish` are not strict byte-by-byte hard caps**: the broker can accept slight overruns from in-flight publishes before publishing channels observe the limit. Thus policies never replace disk alarms/headroom.
 
-### 9.3. Ví dụ policy lab với reject-publish
+### 9.3. Lab policy example with reject-publish
 
-Đối với queue có thể từ chối producer mới để giữ message cũ, ví dụ `orders.billing.q` ở vhost `/orders`:
+For a queue allowed to reject new producers to protect older messages, e.g., `orders.billing.q` in vhost `/orders`:
 
 ```bash
-# Đọc policies hiện tại trước, vì cùng một queue có thể chịu
-# policy DLX/TTL quan trọng; không ghi đè bừa trong production.
+# Read current policies first, since the queue may rely on critical
+# DLX/TTL policies; never overwrite blindly in production.
 rabbitmqctl list_policies -p /orders
 
-# LAB: cap 256 MiB body bytes của queue, chọn reject-publish.
+# LAB: cap queue body bytes at 256 MiB using reject-publish.
 rabbitmqctl set_policy -p /orders backlog-guard \
   '^orders\.billing\.q$' \
   '{"max-length-bytes":268435456,"overflow":"reject-publish"}' \
   --apply-to queues
 
-# Xác minh policy và queue bị ảnh hưởng.
+# Verify effective policy and target queue.
 rabbitmqctl list_policies -p /orders
 rabbitmqctl list_queues -p /orders \
   name type messages_ready message_bytes_ready policy
 ```
 
-**Không áp nguyên policy này cho production**:
+**Do not copy this policy blindly to production**:
 
-1. 256 MiB chỉ để diễn tập, không phải capacity rule chung.
-2. Nếu có policy khác áp lên cùng queue theo priority, phải xem **policy resolution** và operator policies. Không tự gỡ DLX/retry policy quan trọng.
-3. `reject-publish` có thể trả `basic.nack` cho publish vào queue đã đầy; producer phải có publisher confirms và **durable outbox**.
-4. Với publish route vào **nhiều queues**, một queue reject có thể làm publisher nhận NACK dù các queues khác đã nhận message. Retry cần idempotency tại từng consumer để tránh duplicate side effects.
-5. Không đánh đồng mức body bytes capped với storage trên PVC — có thể vẫn đầy do WAL/metadata.
+1. 256 MiB is for drills, not a universal capacity rule.
+2. If another policy targets the same queue by priority, review **policy resolution** and operator policies. Never strip critical DLX/retry policies.
+3. `reject-publish` can return `basic.nack` for publishes to full queues; producers need publisher confirms and a **durable outbox**.
+4. When a publish routes to **multiple queues**, one queue rejecting can return NACK to the publisher even though sibling queues accepted the message. Retries need per-consumer idempotency to avoid duplicate side effects.
+5. Never equate capped body bytes with PVC disk usage—WAL/metadata can still fill the volume.
 
-### 9.4. Khi nào dùng TTL?
+### 9.4. When to use TTL
 
-`message-ttl` hữu ích nếu business event có **deadline cứng** và việc xử lý muộn không còn giá trị; ví dụ session hints/notifications có thể cho phép expire. Với đơn hàng/thanh toán cần xử lý chắc chắn, TTL không thay cho remediation và auditing.
+`message-ttl` helps when business events have a **hard deadline** after which late processing has zero value, such as session hints or transient notifications. For orders/payments requiring guaranteed processing, TTL never replaces remediation and auditing.
 
 ```bash
-# LAB: thông báo hết giá trị sau 1 giờ, có DLX đã tồn tại.
-# Cần xác minh DLX exchange/bindings và retention DLQ trước.
+# LAB: notifications expire after 1 hour, with existing DLX verified.
+# Check DLX exchanges/bindings and DLQ retention first.
 rabbitmqctl set_policy -p /orders notifications-expiry \
   '^orders\.notifications\.q$' \
   '{"message-ttl":3600000,"dead-letter-exchange":"orders.dlx"}' \
   --apply-to queues
 ```
 
-Thời gian TTL theo milliseconds. Sau expiry, message có thể **dead-letter** nếu DLX hoạt động, hoặc **bị loại** nếu không có đường đích. Queue-level TTL (`expires`) lại là thời gian **xóa cả queue khi không dùng**, không phải TTL cho từng message; đừng trộn hai khái niệm.
+TTL is in milliseconds. Upon expiry, messages **dead-letter** if DLX is valid, or **get discarded** otherwise. Queue-level TTL (`expires`) is the idle duration after which **the whole queue is deleted**, not per-message TTL; never confuse the two.
 
-**Lưu ý:** TTL/expiry chưa đảm bảo filesystem free bytes nhảy lên ngay: message có thể phải đi qua queue khác, Raft log/segment còn chờ compaction hoặc message chưa đến lúc được loại theo semantics queue type/version.
+**Note:** TTL/expiry does not guarantee immediate filesystem free-byte jumps: messages may move to another queue, Raft logs/segments may await compaction, or removal may lag per queue-type/version semantics.
 
-### 9.5. DLQ là cơ chế cách ly lỗi, không phải bộ phận nén disk
+### 9.5. DLQs isolate failures; they do not compress disk
 
-Một dead-letter exchange thường gửi messages sang một hoặc nhiều DLQs. Khi nguồn `orders.billing.q` giảm 20 GiB message body rồi DLQ tăng tương ứng trên **cùng cluster**, tổng disk footprint có thể **không cải thiện**; thậm chí có thêm copy/metadata/replication.
+A dead-letter exchange typically routes messages into one or more DLQs. If source `orders.billing.q` drops 20 GiB of bodies while the DLQ grows correspondingly on **the same cluster**, total disk footprint **does not shrink** and may grow due to copies/metadata/replication.
 
-Thiết kế DLQ cần:
+DLQ design requires:
 
-- Owner/triage runbook; không tạo “kho rác” không ai xử lý.
-- Retention rõ, có approval nếu xóa message thất bại lâu ngày.
-- Alert trên DLQ Ready/bytes và **tuổi message lỗi lâu nhất**.
-- Tool replay có hạn mức, giữ `eventId`, backoff, quarantine bad schema.
-- Tách disk/cluster cho archive/quarantine có thể phù hợp nếu business và compliance cho phép; cần thiết kế transfer/confirm/retry rõ ràng.
-- Không replay toàn bộ DLQ vào queue đang có backlog khi broker gần disk alarm.
+- Owner/triage runbooks; never build an unmonitored "junkyard".
+- Clear retention and approval to delete aged failed messages.
+- Alerts on DLQ Ready/bytes and **oldest error message age**.
+- Rate-limited replay tools preserving `eventId`, backoff, and bad-schema quarantine.
+- Separate disks/clusters for archive/quarantine if business and compliance allow, with clear transfer/confirm/retry paths.
+- Never replay an entire DLQ into a backlogged queue while the broker nears disk alarm.
 
-### 9.6. Quorum queue at-least-once dead-lettering giữ dữ liệu nguồn lâu hơn
+### 9.6. Quorum queue at-least-once dead-lettering retains source data longer
 
-Với quorum queue, RabbitMQ có lựa chọn **at-least-once DLX transfer** để tăng độ an toàn khi gửi sang queue đích. Cơ chế này giữ message ở queue nguồn cho tới khi chuyển tiếp được xác nhận. Khi DLX destination không khả dụng hoặc đang đầy, message có thể **tiếp tục chiếm dung lượng ở nguồn**.
+For quorum queues, RabbitMQ offers **at-least-once DLX transfer** for safer forwarding to destination queues. It retains messages in the source queue until forwarding is confirmed. When the DLX destination is unavailable or full, messages **continue occupying space on the source**.
 
-Để dùng semantics này cần tổ hợp policy hỗ trợ, bao gồm `dead-letter-strategy=at-least-once`, `overflow=reject-publish` và `dead-letter-exchange`; kiểm tra tài liệu phiên bản và các điều kiện khác. Chuyển tùy tiện `overflow` về `drop-head` có thể **thay đổi bảo đảm dead-letter delivery**, làm mất dữ liệu trong giai đoạn xấu. Không điều chỉnh DLX strategy chỉ để giải phóng vài GiB.
+Enabling these semantics requires a supported policy combination including `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, and `dead-letter-exchange`; check version docs and preconditions. Switching `overflow` arbitrarily to `drop-head` can **alter dead-letter delivery guarantees**, losing data under stress. Never alter DLX strategy merely to reclaim a few GiB.
 
-## 10. Quorum queues: WAL, segment files, compaction và replica placement
+## 10. Quorum queues: WAL, segment files, compaction, and replica placement
 
-Quorum queues ghi nhận các operation (enqueue, ACK, delivery state...) vào **Raft write-ahead log** và segment files. Với queue ba members ở ba nodes, mỗi member có storage riêng. Độ trễ xác nhận/thu hồi dữ liệu chịu ảnh hưởng Raft replication, disk IOPS và trạng thái followers.
+Quorum queues record operations (enqueue, ACK, delivery state, etc.) in a **Raft write-ahead log** and segment files. With a three-member queue across three nodes, each member maintains its own storage. Confirm/reclaim latency depends on Raft replication, disk IOPS, and follower state.
 
 ```mermaid
 flowchart LR
@@ -716,78 +716,78 @@ flowchart LR
     C --> ACK["Consumer delivery + ACK"]
     ACK --> M["Log entries obsolete"]
     M --> S["Snapshot/compaction"]
-    S --> FREE["Filesystem space reclaimed<br/>không tức thì"]
+    S --> FREE["Filesystem space reclaimed<br/>not instantaneous"]
 ```
 
-### 10.1. WAL và segments chiếm disk khác queue body bytes
+### 10.1. WAL and segments occupy disk differently from queue body bytes
 
-Quorum queue trên cùng RabbitMQ node dùng shared WAL cho operations; WAL được ghi disk và chuyển thành per-queue-member segment files theo cơ chế nội bộ. Khi ACK, log entries có thể trở thành **obsolete** nhưng file segment không lập tức biến mất. WAL write, snapshot, compaction và fragmentation khiến disk free và `message_bytes` biến động khác nhau.
+Quorum queues on the same RabbitMQ node share a WAL for operations; WAL writes flush to disk and roll into per-queue-member segment files internally. Upon ACK, log entries become **obsolete**, yet segment files do not vanish instantly. WAL writes, snapshots, compaction, and fragmentation cause free disk and `message_bytes` to diverge.
 
-Đừng xóa `raft` log/segment files bằng tay; có thể mất quorum và corruption. Đừng đổi `raft.wal_max_size_bytes` chỉ vì thấy WAL lớn khi chưa hiểu RAM requirement, flush frequency và impact lên disk I/O.
+Never manually delete `raft` log/segment files; you risk losing quorum and corrupting state. Never tune `raft.wal_max_size_bytes` simply because the WAL looks large without understanding RAM requirements, flush frequency, and disk I/O impact.
 
-### 10.2. Chú ý cải tiến từ RabbitMQ 4.3
+### 10.2. Note improvements starting in RabbitMQ 4.3
 
-Theo tài liệu RabbitMQ hiện hành, từ **RabbitMQ 4.3**, quorum queues cải thiện log compaction (Ra v3) để thu hồi disk hiệu quả hơn khi:
+Per current RabbitMQ documentation, starting in **RabbitMQ 4.3**, quorum queues improve log compaction (Ra v3) to reclaim disk more efficiently when:
 
-- ACK không đúng thứ tự.
-- Có một số messages bị giữ lâu hoặc delayed retry.
-- Các consumers ACK với tốc độ khác nhau.
+- ACKs arrive out of order.
+- A few messages linger long-term or sit in delayed retry.
+- Consumers ACK at differing speeds.
 
-Trước cơ chế cải tiến, một số unacked messages nằm rải rác có thể giữ segments lâu hơn và khiến disk tăng nhiều. Từ 4.3, minor compaction xóa segments không còn live entries; major compaction gom các segments còn thưa live entries theo lịch nền. **Cải thiện không đồng nghĩa luôn thu hồi ngay sau ACK**.
+Previously, scattered unACKed messages could pin older segments much longer, inflating disk usage. Since 4.3, minor compaction removes segments with zero live entries while major compaction merges sparse segments in the background. **Improvement still does not mean instant reclaim upon ACK**.
 
-Nếu cụm chạy RabbitMQ 4.1/4.2, không mặc định có hành vi 4.3. Khi lên kế hoạch upgrade nhằm cải thiện compaction, làm đúng supported upgrade path, backup/replay plan và kiểm tra feature compatibility.
+If your cluster runs RabbitMQ 4.1/4.2, do not assume 4.3 compaction behavior. When upgrading for better compaction, follow the supported upgrade path, backup/replay plan, and feature compatibility checks.
 
-### 10.3. Khi disk chưa giảm sau khi queue đã drain
+### 10.3. When disk stays high after queues drain
 
-Đừng vội báo “RabbitMQ memory leak trên disk”. Kiểm tra:
+Do not immediately report a "RabbitMQ disk memory leak". Check:
 
-1. Queue đã giảm cả **Ready lẫn Unacked** hay mới chỉ Ready?
-2. Retry/DLQ còn giữ copies không, kể cả at-least-once DLX pending?
-3. Có queue quorum members khác trên cùng node vẫn tăng không?
-4. Các segment còn chờ compaction/snapshot, Raft follower lag không?
-5. Có process khác (logs, crash dumps, other queues, backups) chiếm filesystem không?
-6. Độ trễ disk/compaction đang bị IOPS bão hòa không?
-7. Có series version-specific metrics đáng tin cho Raft/WAL không?
+1. Did the queue drop both **Ready and Unacked**, or only Ready?
+2. Do retry/DLQs still hold copies, including at-least-once DLX pending transfers?
+3. Are other quorum queue members on the same node still growing?
+4. Are segments awaiting compaction/snapshotting, or are Raft followers lagging?
+5. Are external processes (logs, crash dumps, other queues, backups) consuming the filesystem?
+6. Is disk/compaction lagging due to IOPS saturation?
+7. Do version-specific Raft/WAL metrics show active progress?
 
-**Can thiệp an toàn:** dừng/rate-limit ingress mới, giảm traffic bulk, tăng node storage/IOPS theo kế hoạch, theo dõi compaction và sự phục hồi queue. Không restart hàng loạt RabbitMQ nodes, không xóa WAL files và không kill queue processes để “ép giải phóng”.
+**Safe interventions:** halt/rate-limit new ingress, reduce bulk traffic, expand node storage/IOPS per plan, and watch compaction and queue recovery. Never mass-restart RabbitMQ nodes, delete WAL files, or kill queue processes to "force release".
 
-### 10.4. Quorum majority quan trọng khi tăng/giảm capacity
+### 10.4. Quorum majority matters when scaling capacity up or down
 
-Nếu chỉ một node mất disk, RabbitMQ cluster có thể vẫn có hai node khỏe; nhưng disk alarm vẫn có thể block publishers cluster-wide. Xóa node có disk đầy ra khỏi cluster **không phải** biện pháp mặc định: một số quorum queues có thể mất majority nếu node đó là thành viên thiết yếu. Kiểm tra queue membership/leader, `rabbitmq-queues quorum_status` và network/storage trước mọi scale/drain.
+If one node loses disk space, the RabbitMQ cluster might still have two healthy nodes, yet a disk alarm can block publishers cluster-wide. Removing the disk-full node from the cluster **is not** a safe default: quorum queues could lose majority if that node is an essential member. Check queue membership/leaders, `rabbitmq-queues quorum_status`, and network/storage before any scale/drain.
 
-## 11. Mở rộng storage và capacity một cách an toàn
+## 11. Expanding storage and capacity safely
 
-Tăng dung lượng thường là biện pháp tạm thời cần thiết để mua thời gian, nhưng không thay thế khắc phục nguyên nhân backlog. Hai dạng capacity phải tách:
+Expanding storage is often a necessary temporary step to buy time, yet does not fix the root cause of a backlog. Separate two capacity dimensions:
 
-1. **Space capacity:** thêm bytes để tránh disk alarm.
-2. **Performance capacity:** nâng IOPS/throughput/latency của volume để ACK/compaction theo kịp.
+1. **Space capacity:** adding bytes to clear disk alarms.
+2. **Performance capacity:** increasing volume IOPS/throughput/latency so ACKs/compaction keep up.
 
-Một volume 1 TiB với IOPS quá thấp vẫn có thể làm publisher confirm p99 tăng và queue backlog lớn; ngược lại volume 100 GiB tốc độ cao vẫn có thể đầy sau một đợt backfill.
+A 1 TiB volume with low IOPS will still spike publisher confirm p99 and grow queue backlogs; conversely, a fast 100 GiB volume can still fill during an unthrottled backfill.
 
 ### 11.1. Bare metal / VM
 
-Checklist trước khi tăng disk:
+Checklist before expanding disk:
 
-- Xác định **filesystem thật** chứa RabbitMQ data directory; xem `rabbitmq-diagnostics status` và mount configuration.
-- Xác nhận storage backend có thể tăng volume online hay cần maintenance/restart.
-- Kiểm tra filesystem có hỗ trợ online resize và inode limits không.
-- Không đổi disk mount path hay copy `Mnesia/Raft` data sang chỗ khác khi broker đang chạy mà chưa có quy trình được xác minh.
-- Đảm bảo mỗi RabbitMQ node có **data directory riêng**; không chia sẻ một writable directory giữa hai nodes.
-- Sau resize, kiểm tra `df`, disk latency và trạng thái alarm từ mỗi node.
+- Identify the **actual filesystem** hosting the RabbitMQ data directory; inspect `rabbitmq-diagnostics status` and mount configs.
+- Verify whether the storage backend supports online expansion or needs maintenance/restarts.
+- Verify the filesystem supports online resizing and check inode limits.
+- Never alter disk mount paths or copy `Mnesia/Raft` data elsewhere while the broker runs without a verified procedure.
+- Ensure every RabbitMQ node has its **own data directory**; never share a writable directory across two nodes.
+- After resizing, verify `df`, disk latency, and alarm state on every node.
 
 ### 11.2. Kubernetes StatefulSet / RabbitMQ Cluster Operator
 
-Với RabbitMQ Pods có PVC, cần:
+For RabbitMQ Pods backed by PVCs:
 
-1. Xác định **PVC nào thuộc node nào** và StorageClass/CSI có `allowVolumeExpansion` hay không.
-2. Xem PVC size, filesystem size trong Pod và cloud volume capacity; ba giá trị có thể cập nhật **khác thời điểm**.
-3. Thực hiện thay đổi theo cơ chế Operator/StorageClass được hỗ trợ; một số trường PVC template hoặc StorageClass **không sửa trực tiếp in-place** được.
-4. Trong quá trình volume/filesystem resize, giữ node/quorum availability và PDB; một số CSI driver yêu cầu remount/restart Pod.
-5. Không xóa PVC để buộc claim mới nhận size lớn hơn; có thể làm **mất dữ liệu**.
-6. Sau resize, xác nhận `df -h` trong từng Pod và RabbitMQ disk alarm cleared, không chỉ `kubectl get pvc` báo size mới.
+1. Map **which PVC belongs to which node** and confirm the StorageClass/CSI has `allowVolumeExpansion`.
+2. Inspect PVC size, Pod filesystem size, and cloud volume capacity; these three values can update at **different times**.
+3. Apply changes via Operator/StorageClass-supported paths; some PVC templates or StorageClass fields **cannot be edited in place**.
+4. During volume/filesystem expansion, preserve node/quorum availability and PDBs; some CSI drivers require Pod remount/restart.
+5. Never delete a PVC to force a larger claim; that causes **data loss**.
+6. Post-resize, verify `df -h` inside every Pod and confirm RabbitMQ disk alarms clear—do not rely solely on `kubectl get pvc`.
 
 ```bash
-# Chỉ kiểm tra trong namespace lab, không tự thay PVC production.
+# Inspect in a lab namespace only; do not alter production PVCs casually.
 kubectl -n messaging get pvc -o wide
 kubectl -n messaging get statefulsets,pods -o wide
 kubectl -n messaging exec orders-rmq-server-0 -- \
@@ -796,55 +796,55 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics alarms
 ```
 
-### 11.3. Một storage node nhiều dữ liệu có thể thành điểm nghẽn
+### 11.3. A data-heavy node can become a bottleneck
 
-Ngay cả khi thêm một RabbitMQ node với PVC mới, **các quorum queues đang có có thể chưa tự chuyển hoặc thêm members** tới node mới. Capacity growth cần xem queue leadership/member placement và semantics auto-rebalance/quorum membership theo version; không suy rằng thêm node là disk load được chia đều lập tức.
+Even after adding a new RabbitMQ node with a fresh PVC, **existing quorum queues may not automatically move or add members** onto it. Capacity growth requires examining queue leadership/member placement and version-specific auto-rebalance/quorum membership semantics; never assume adding a node spreads disk load immediately.
 
-**Không scale down node có disk đầy rồi bỏ PVC** khi queue members chưa được di chuyển an toàn. Điều này có thể làm mất majority/leader và biến disk incident thành outage dữ liệu.
+**Never scale down a disk-full node and delete its PVC** before queue members are safely migrated. Doing so can destroy majority/leaders and turn a disk incident into a data outage.
 
-### 11.4. Đặt ngưỡng disk_free_limit sau khi resize
+### 11.4. Setting `disk_free_limit` after resizing
 
-Sau khi storage được mở rộng, vẫn cần ngưỡng disk alarm hợp lý cho **new peak write rate** và **recovery window**. Không đặt cố định `disk_free_limit=1GB` trên volume lớn chỉ vì “còn nhiều chỗ”. Nên ghi ngưỡng vào source-of-truth (GitOps, config, Helm/Operator) và giữ alarm thresholds sớm hơn ngưỡng broker.
+After expanding storage, maintain a sensible disk alarm threshold for the **new peak write rate** and **recovery window**. Do not hardcode `disk_free_limit=1GB` on a huge volume just because "there is plenty of space". Record the limit in your source of truth (GitOps, config, Helm/Operator) and keep early warning alerts ahead of the broker threshold.
 
-## 12. Runbook bốn mức: cảnh báo sớm, sát alarm, đang alarm, đầy disk
+## 12. Four-level runbook: early warning, pre-alarm, active alarm, full disk
 
-Runbook phải ưu tiên **không mất dữ liệu và khôi phục nhận message**. Ngưỡng theo thời gian dưới đây là **ví dụ**; mỗi hệ thống cần điều chỉnh theo RTO, khả năng resize storage, workload và độ trễ xác nhận của RabbitMQ.
+The runbook must prioritize **zero data loss and restoring message intake**. Time-based thresholds below are **examples**; tune each system to its RTO, storage resize speed, workload, and RabbitMQ detection latency.
 
-| Trạng thái | Tín hiệu minh họa | Mục tiêu |
+| State | Illustrative signal | Goal |
 | --- | --- | --- |
-| **Mức 0 — Healthy** | Headroom đủ vượt peak demand, queues drain đúng SLO | Theo dõi trend, capacity forecast |
-| **Mức 1 — Warning** | Dự báo chạm safety reserve trong 6 giờ, Ready tăng | Ngăn nguồn tăng tồn, điều tra root cause |
-| **Mức 2 — Critical/pre-alarm** | Dự báo chạm `disk_free_limit` trong 1–2 giờ hoặc còn rất ít safety headroom | Rate-limit/stop bulk ingress, tăng drain, chuẩn bị resize |
-| **Mức 3 — Disk alarm active** | `rabbitmq-diagnostics alarms` báo disk alarm; publishers blocked | Giữ consumer-only traffic, phục hồi disk headroom an toàn |
-| **Mức 4 — Filesystem full** | `df` gần/đúng 100%, node I/O lỗi, broker có thể crash | Incident commander, storage-level recovery, data safety |
+| **Level 0 — Healthy** | Headroom exceeds peak demand, queues drain within SLO | Track trends and capacity forecasts |
+| **Level 1 — Warning** | Projected to hit safety reserve in 6 hours, Ready rising | Curb backlog growth sources, investigate root cause |
+| **Level 2 — Critical/pre-alarm** | Projected to hit `disk_free_limit` in 1–2 hours or minimal headroom left | Rate-limit/stop bulk ingress, boost drain, prep resize |
+| **Level 3 — Disk alarm active** | `rabbitmq-diagnostics alarms` reports disk alarm; publishers blocked | Keep consumer-only traffic running, restore safe headroom |
+| **Level 4 — Filesystem full** | `df` at/near 100%, node I/O errors, broker may crash | Incident commander, storage-level recovery, data safety |
 
-### 12.1. Mức 1: nhận cảnh báo khi còn đủ thời gian
+### 12.1. Level 1: early alert with time to spare
 
-1. **Xác minh** node, đúng filesystem và ngưỡng `disk_free_limit`.
-2. Đo free bytes theo 5m/30m/24h, tính burn rate và time-to-safety.
-3. Đọc top queues theo `message_bytes_ready`/`messages_ready`, kiểm tra DLQ và quorum members nằm trên node đó.
-4. Kiểm tra consumer count/ACK rate, handler p95/p99, DB/API health và retry redelivery.
-5. Tạm dừng backfill không quan trọng, giảm producer ingest nếu tốc độ ACK thấp hơn enqueue.
-6. Đặt owner/escalation và yêu cầu storage resize nếu headroom không đủ cho recovery time.
-7. Theo dõi queue bytes **và** actual disk free để phân biệt backlog tăng với file/log khác tăng.
+1. **Verify** the exact node, filesystem, and `disk_free_limit`.
+2. Measure free bytes over 5m/30m/24h; calculate burn rate and time-to-safety.
+3. Inspect top queues by `message_bytes_ready`/`messages_ready`, plus DLQs and quorum members on that node.
+4. Check consumer count/ACK rate, handler p95/p99, DB/API health, and retry redeliveries.
+5. Pause non-essential backfills; throttle producer ingest if ACK rate lags enqueue rate.
+6. Assign an owner/escalation and request storage expansion if headroom cannot cover recovery time.
+7. Watch both queue bytes **and** actual free disk to separate backlog growth from non-message file/log growth.
 
-### 12.2. Mức 2: áp lực cao, sắp chạm alarm
+### 12.2. Level 2: high pressure, approaching alarm
 
-1. **Giữ outbox/source replay** và hạ tốc producer bằng rate limit/circuit breaker.
-2. Không tiếp tục import dữ liệu không cấp thiết; tách publish bulk khỏi realtime nếu có kiến trúc cho phép.
-3. Bảo đảm consumers còn chạy ở connections riêng và downstream capacity ổn định.
-4. Kiểm tra DLQ/poison retry loops để chặn lưu lượng vòng lặp đang ghi disk.
-5. Kiểm tra queue quorum status/leader/replicas trước khi đụng cluster pods/nodes.
-6. Chuẩn bị mở rộng volume/IOPS theo runbook; tránh rolling restart đồng thời.
-7. Theo dõi free disk mỗi phút và gửi tiến độ cùng dự báo trong incident channel.
+1. **Preserve outbox/replay sources** and throttle producers via rate limits/circuit breakers.
+2. Halt non-urgent imports; isolate bulk publishing from real-time flows where architecture allows.
+3. Keep consumers healthy on dedicated connections with stable downstream capacity.
+4. Check DLQ/poison retry loops to stop tight disk-writing loops.
+5. Verify queue quorum status/leaders/replicas before touching cluster pods/nodes.
+6. Prepare volume/IOPS expansion per runbook; avoid simultaneous rolling restarts.
+7. Monitor free disk every minute and post progress plus forecasts in the incident channel.
 
-### 12.3. Mức 3: disk alarm đã kích hoạt
+### 12.3. Level 3: disk alarm active
 
-Khi disk alarm active, publisher có thể timeout vì blocked TCP/connection. **Không** làm những việc sau: hạ `disk_free_limit` để unblock, tăng batch/in-flight buffer đến vô hạn, cắt publishers bằng shutdown không lưu outbox, hoặc xóa message/PVC.
+When a disk alarm is active, publishers may time out on blocked TCP/connections. **Never** do the following: lower `disk_free_limit` to unblock, expand batch/in-flight buffers infinitely, kill publishers without outbox persistence, or delete messages/PVCs.
 
-Hướng phục hồi an toàn:
+Safe recovery path:
 
-1. **Xác nhận alarm và nguồn áp lực:**
+1. **Confirm the alarm and pressure sources:**
 
    ```bash
    rabbitmq-diagnostics alarms
@@ -854,39 +854,39 @@ Hướng phục hồi an toàn:
      message_bytes_ready message_bytes_unacknowledged
    ```
 
-2. Pause upstream/backfill không cấp thiết, giữ event ở outbox/ingestion source. Nếu producers bị block, không tăng số threads/retries chỉ để vượt timeout.
-3. Cho **consumer-only connections** tiếp tục drain đúng nghiệp vụ; kiểm tra DB và DLQ. Đừng dùng auto-ack “xả” nếu message phải được xử lý.
-4. Nếu là storage thật sự thiếu, tăng volume theo cơ chế an toàn; nếu là disk ngoài RabbitMQ (logs) chiếm chỗ, dùng **log rotation/truncation đã được phê duyệt** cho files ngoài RabbitMQ data store. Không xóa Raft segments.
-5. Chờ broker nhận thấy free bytes **vượt ngưỡng**, xác minh alarm cleared và connection.unblocked. Broker có thể cần thời gian cập nhật free disk/compaction.
-6. Khi publisher trở lại, **ramp up chậm**, reconcile confirms/UNKNOWN attempts trong outbox. Không replay hàng triệu events cùng lúc.
-7. Xác minh Ready/Unacked/Total, DLQ, ACK rate, disk burn rate, quorum and business SLO.
+2. Pause non-urgent upstream/backfills, keeping events in the outbox/ingestion source. Do not increase threads/retries on blocked producers just to beat timeouts.
+3. Let **consumer-only connections** keep draining properly; monitor DB and DLQ. Never enable auto-ack to "flush" queues if messages require real processing.
+4. If storage truly ran short, expand the volume safely; if non-RabbitMQ files (logs) filled disk, use **approved log rotation/truncation** strictly on non-data-store files. Never delete Raft segments.
+5. Wait until the broker observes free bytes **above the limit**, verifying the alarm clears and `connection.unblocked` fires. The broker may take time to detect free space/complete compaction.
+6. When publishers resume, **ramp up slowly**, reconciling confirms/UNKNOWN attempts in the outbox. Never replay millions of events at once.
+7. Verify Ready/Unacked/Total, DLQ, ACK rate, disk burn rate, quorum, and business SLO.
 
-**Quan trọng:** log rotation cần xác định file nào là application logs và có thể rotate theo cơ chế hệ thống; trên volume gần full, copy+truncate hoặc compression có thể cần thêm space/IOPS, phải theo quy trình phù hợp. Không chạy tùy tiện `rm -rf` trên `/var/lib/rabbitmq`.
+**Important:** log rotation must verify which files are application logs eligible for system rotation; on nearly full volumes, copy+truncate or compression can consume extra space/IOPS, so follow proper procedures. Never run `rm -rf` arbitrarily inside `/var/lib/rabbitmq`.
 
-### 12.4. Mức 4: filesystem thực sự full
+### 12.4. Level 4: filesystem actually full
 
-Nếu free bytes đã bằng 0:
+When free bytes hit 0:
 
-- RabbitMQ có thể không ghi được metadata/log, restart thất bại hoặc gặp lỗi I/O.
-- Kế hoạch phải ưu tiên tạo **dung lượng trống thực** qua storage expansion hoặc xử lý file ngoài RabbitMQ đã xác minh.
-- Không reset database/`force_reset` hoặc xóa quorum segments để khởi động nhanh.
-- Không khởi động lại mọi cluster nodes; nếu quorum queue mất majority, phải xử lý theo runbook recovery chuyên biệt.
-- Thu thập logs/metrics/status **có giới hạn** để không tạo thêm nhiều ghi disk; incident commander quyết định thông tin tối thiểu.
-- Sau khi ổn định, đối soát publisher confirms, consumer idempotency và các queue/metadata bị ảnh hưởng.
+- RabbitMQ may fail to write metadata/logs, fail restarts, or hit I/O errors.
+- Prioritize creating **real free space** via storage expansion or cleaning verified external files.
+- Never reset the database/`force_reset` or delete quorum segments just to boot fast.
+- Never mass-restart all cluster nodes; if quorum queues lost majority, follow dedicated recovery runbooks.
+- Keep log/metric/status collection **minimal** to avoid writing more to disk; the incident commander decides minimal diagnostics.
+- Once stabilized, reconcile publisher confirms, consumer idempotency, and affected queues/metadata.
 
-### 12.5. Kết thúc sự cố chỉ khi đạt đủ ba điều kiện
+### 12.5. Close the incident only when all three conditions are met
 
-Một incident disk đầy chỉ được đóng khi:
+A full-disk incident closes only when:
 
-1. **Khả dụng:** disk alarm cleared, queue leader/quorum healthy, clients có publish confirms và consumers hoạt động.
-2. **Dung lượng:** disk free/headroom tăng hoặc tốc độ tiêu thụ đã ổn định, có capacity plan tránh tái phát.
-3. **Toàn vẹn nghiệp vụ:** outbox/inbox event IDs đối soát được; DLQ/errors được xử lý; không có event thiếu, hoặc đã có báo cáo mất dữ liệu/chấp nhận rủi ro rõ ràng.
+1. **Availability:** disk alarm cleared, queue leaders/quorum healthy, clients get publish confirms and consumers operate.
+2. **Capacity:** free disk/headroom increased or consumption stabilized, with a capacity plan preventing recurrence.
+3. **Business integrity:** outbox/inbox event IDs reconciled; DLQ/errors triaged; zero missing events, or an explicit data-loss/risk-acceptance report filed.
 
-## 13. Java Client: phản ứng connection.blocked mà không mất messages
+## 13. Java Client: reacting to `connection.blocked` without losing messages
 
-RabbitMQ AMQP extension có `connection.blocked` và `connection.unblocked` để thông báo các resource alarms. Java Client hỗ trợ `BlockedListener` gắn vào `Connection`. Code bên dưới minh họa **tín hiệu điều khiển publisher dispatch**, không tự giải quyết toàn bộ durable outbox.
+RabbitMQ AMQP extensions provide `connection.blocked` and `connection.unblocked` to signal resource alarms. Java Client supports `BlockedListener` attached to a `Connection`. The code below illustrates a **publisher dispatch control signal**, not a complete durable outbox implementation.
 
-### 13.1. Listener trạng thái blocked
+### 13.1. Blocked-state listener
 
 ```java
 package com.example.rabbitmq.capacity;
@@ -905,8 +905,8 @@ public final class PublisherBlockState {
             public void handleBlocked(String reason)
                     throws IOException {
                 blocked.set(true);
-                // Tăng metric/log CHỈ để quan sát,
-                // không ghi DB blocking trong callback.
+                // Increment metric/log ONLY for observability;
+                // never perform blocking DB writes inside callback.
                 System.err.println(
                         "RabbitMQ publishing blocked: " + reason);
             }
@@ -926,7 +926,7 @@ public final class PublisherBlockState {
 }
 ```
 
-### 13.2. Outbox dispatcher với giới hạn số publisher confirms đang chờ
+### 13.2. Outbox dispatcher with bounded outstanding publisher confirms
 
 ```java
 package com.example.rabbitmq.capacity;
@@ -963,7 +963,7 @@ public final class BoundedConfirmSender {
                 (tag, multiple) -> settle(tag, multiple, Result.NACK));
     }
 
-    // Chỉ MỘT publishing thread gọi tryPublish trên channel này.
+    // Only ONE publishing thread may call tryPublish on this channel.
     public boolean tryPublish(
             Channel channel,
             String exchange,
@@ -971,7 +971,7 @@ public final class BoundedConfirmSender {
             String eventId,
             String json) throws Exception {
 
-        // Phải có outbox bền vững; false = chưa thử gửi.
+        // Requires durable outbox; false = not attempted.
         if (!blockState.canDispatch()) {
             return false;
         }
@@ -991,12 +991,12 @@ public final class BoundedConfirmSender {
             channel.basicPublish(
                     exchange, key, true, props,
                     json.getBytes(StandardCharsets.UTF_8));
-            // true: ĐÃ THỬ publish; không phải confirmed/processed.
+            // true: publish ATTEMPTED; not yet confirmed/processed.
             return true;
         }
         catch (Exception ex) {
-            // Có thể broker đã nhận publish nhưng client chưa thấy:
-            // UNKNOWN, giữ event trong outbox để retry cùng eventId.
+            // Broker may have received publish unseen by client:
+            // UNKNOWN; keep event in outbox to retry with same eventId.
             if (pending.remove(seq) != null) {
                 completions.add(new Settlement(eventId, Result.UNKNOWN));
                 inFlight.release();
@@ -1026,55 +1026,55 @@ public final class BoundedConfirmSender {
         }
     }
 
-    // Gọi khi channel mất (qua shutdown listener bên ngoài).
+    // Invoke when channel closes (via external shutdown listener).
     public void channelClosed() {
         settle(Long.MAX_VALUE, true, Result.UNKNOWN);
-        // Channel MỚI phải dùng sender/mapping mới.
+        // A NEW channel must use a fresh sender/mapping.
     }
 
-    // Outbox settlement worker gọi method này ngoài I/O callback.
+    // Outbox settlement worker polls this outside I/O callbacks.
     public Settlement poll() {
         return completions.poll();
     }
 }
 ```
 
-Ví dụ giữ semaphore permit **tới khi** ACK/NACK/UNKNOWN settled; điều đó khác với release ngay sau `basicPublish`, vốn không giúp giới hạn outstanding confirms. Tuy nhiên đây vẫn chỉ là **core mechanism demo**:
+The example holds the semaphore permit **until** ACK/NACK/UNKNOWN settles; that differs from releasing right after `basicPublish`, which fails to bound outstanding confirms. Still, this is a **core mechanism demo** only:
 
-1. Kiểm tra `canDispatch` trước publish không đảm bảo broker vẫn unblocked khi frame được gửi; `basicPublish` vẫn có thể block trên network/socket.
-2. `ConcurrentLinkedQueue` của demo không bounded; production cần **bounded completion queue** hoặc durable result handoff và xử lý full queue mà không làm mất settlement.
-3. Với `mandatory=true` phải xử lý **`basic.return`** và correlate theo event/attempt: confirm ACK của một returned publish vẫn **không phải routed successfully**.
-4. Khi channel/connection đóng, gọi `channelClosed` và tạo **sender mapping/channel mới**. Nếu callback đến đua với shutdown, chỉ settle mỗi sequence một lần; code mẫu dùng conditional remove.
-5. Khi timeout confirm nhưng channel vẫn mở, phải có watchdog deadline/attempt tracking để settle các sequence stuck thành UNKNOWN. `channelClosed` chỉ xử lý một kiểu lỗi.
-6. Khi channel sequence thay đổi, không trộn các pending maps giữa channel cũ và mới. Một publishing thread sở hữu một channel.
-7. Bổ sung **byte in-flight budget** ngoài semaphore count vì một publish 1 MiB và 1 KiB có chi phí khác nhau.
-8. Dispatcher/settlement worker chịu trách nhiệm ghi trạng thái durable outbox, backoff, metrics; không làm blocking JDBC hoặc retry publish trực tiếp trong Java Client confirm callback.
+1. Checking `canDispatch` before publish does not guarantee the broker stays unblocked when the frame hits the socket; `basicPublish` can still block on network/socket writes.
+2. The demo's `ConcurrentLinkedQueue` is unbounded; production needs a **bounded completion queue** or durable result handoff handling full queues without dropping settlements.
+3. With `mandatory=true`, you must handle **`basic.return`** and correlate by event/attempt: a confirm ACK on a returned publish still **does not mean routed successfully**.
+4. When a channel/connection closes, call `channelClosed` and create a **fresh sender mapping/channel**. If callbacks race with shutdown, settle each sequence at most once; the sample uses conditional remove.
+5. When confirms time out while the channel remains open, add a watchdog deadline/attempt tracker to settle stuck sequences as UNKNOWN. `channelClosed` covers only one failure mode.
+6. Because channel sequence numbers reset, never mix pending maps across old and new channels. One publishing thread owns one channel.
+7. Add an **in-flight byte budget** alongside the semaphore count, since a 1 MiB publish and a 1 KiB publish carry different costs.
+8. The dispatcher/settlement worker handles writing durable outbox state, backoff, and metrics; never run blocking JDBC calls or retry publishes directly inside Java Client confirm callbacks.
 
-Chỉ đánh dấu outbox CONFIRMED khi **ACK và không bị mandatory return**; nếu kết quả chưa xác định thì giữ UNKNOWN/retry theo `eventId`. `BlockedListener` không tự mang lại at-least-once reliable publishing.
+Mark outbox CONFIRMED only upon **ACK with no mandatory return**; if unresolved, keep as UNKNOWN/retry under the same `eventId`. `BlockedListener` alone does not deliver at-least-once reliable publishing.
 
-### 13.3. Tránh block callback thread
+### 13.3. Avoid blocking callback threads
 
-`handleBlocked`/`handleUnblocked` nên chỉ cập nhật `AtomicBoolean`, counter hoặc nonblocking event queue. Không nên gọi JDBC, chờ locks, sleep dài hoặc publish AMQP trong callback. Khi blocked lâu, ứng dụng phải xử lý **đầu vào ở tầng business** (như API trả 429 hoặc lưu vào outbox) thay vì chờ vô hạn gây cạn servlet threads.
+`handleBlocked`/`handleUnblocked` should only update an `AtomicBoolean`, counter, or non-blocking event queue. Never call JDBC, wait on locks, sleep long, or publish AMQP inside callbacks. During prolonged blocks, handle **ingress at the business layer** (such as returning HTTP 429 or persisting to outbox) instead of blocking indefinitely and exhausting servlet threads.
 
-### 13.4. Vì sao client retry cần `eventId` bất biến?
+### 13.4. Why do client retries need an immutable `eventId`?
 
 ```text
 Event evt-901: outbox PENDING
-  attempt-1 -> RabbitMQ nhận, confirm lost -> UNKNOWN
-  attempt-2 -> RabbitMQ nhận, confirm ACK
+  attempt-1 -> RabbitMQ accepts, confirm lost -> UNKNOWN
+  attempt-2 -> RabbitMQ accepts, confirm ACK
 
-Consumer có thể nhận hai physical deliveries cùng evt-901.
-Chỉ unique key evt-901 trong inbox/transaction đảm bảo
-side effect nghiệp vụ không bị chạy hai lần.
+Consumer may receive two physical deliveries of evt-901.
+Only a unique key evt-901 in inbox/transaction guarantees
+the business side effect never runs twice.
 ```
 
-Đừng dùng delivery tag hay publisher seqNo thay thế eventId. Chúng có phạm vi channel/attempt và thay đổi sau reconnect.
+Never substitute delivery tags or publisher sequence numbers for `eventId`. They are channel/attempt-scoped and change after reconnects.
 
-## 14. Spring Boot / Spring AMQP: giữ consumer tiến triển và publisher có backpressure
+## 14. Spring Boot / Spring AMQP: keeping consumers progressing and publishers backpressured
 
-### 14.1. Cấu hình producer/consumer có kiểm soát
+### 14.1. Controlled producer/consumer configuration
 
-Với Spring Boot tích hợp RabbitMQ AMQP 0-9-1:
+For Spring Boot integrating RabbitMQ AMQP 0-9-1:
 
 ```yaml
 spring:
@@ -1095,11 +1095,11 @@ spring:
         max-concurrency: 4
 ```
 
-**Cấu hình này chỉ mang tính minh họa** cho lab có user/vhost/queue tồn tại. Khi bật TLS, phải cấu hình SSL/certificate verification theo bản Spring Boot đang dùng. `publisher-confirm-type: correlated` và `publisher-returns: true` cần callback/future handling ở ứng dụng, không tự lưu durable outbox.
+**This configuration is illustrative** for a lab with existing user/vhost/queue. When enabling TLS, configure SSL/certificate verification per your Spring Boot version. `publisher-confirm-type: correlated` and `publisher-returns: true` require application callback/future handling and do not automatically maintain a durable outbox.
 
-Ngưỡng prefetch/concurrency ở trên là **điểm bắt đầu để đo**, không phải mặc định production. Prefetch quá lớn làm Unacked tăng trong khi Ready giảm mà business throughput không cải thiện.
+Prefetch/concurrency values above are **measurement starting points**, not production defaults. Excessive prefetch inflates Unacked while dropping Ready without improving real business throughput.
 
-### 14.2. Gửi một publish attempt với CorrelationData
+### 14.2. Sending a publish attempt with CorrelationData
 
 ```java
 package com.example.orders;
@@ -1125,17 +1125,17 @@ public class OrderOutboxPublisher {
         rabbit.convertAndSend(
                 "orders.events", "order.created.v1",
                 json, correlation);
-        // ĐÃ thử gửi: không xóa outbox record ở đây.
+        // Attempted send: DO NOT delete the outbox record here.
         return correlation;
     }
 }
 ```
 
-Ở tầng ứng dụng cần thêm `ConfirmCallback` hoặc `CorrelationData.getFuture()` và `ReturnsCallback`; kết quả gồm **ACK, NACK, returned, UNKNOWN**. Không đánh dấu `CONFIRMED` nếu RabbitMQ báo basic.return (unroutable). Đừng xử lý DB blocking trong callback; đưa kết quả sang settlement worker durable.
+At the application layer, attach `ConfirmCallback` or `CorrelationData.getFuture()` and `ReturnsCallback`; outcomes include **ACK, NACK, returned, UNKNOWN**. Never mark `CONFIRMED` if RabbitMQ reports `basic.return` (unroutable). Do not run blocking DB writes inside callbacks; hand outcomes to a durable settlement worker.
 
-Khi disk alarm, Spring AMQP có thể báo blocked connection qua client/connection lifecycle, nhưng **publisher still needs backpressure**: hạn chế dispatch/concurrency, theo dõi pending confirms, giữ events ở outbox. Một callback/future timeout **không** chứng minh broker chưa nhận message.
+During disk alarms, Spring AMQP may report blocked connections via client/connection lifecycle hooks, yet **the publisher still needs backpressure**: cap dispatch/concurrency, track pending confirms, and hold events in the outbox. A callback/future timeout **does not** prove the broker never received the message.
 
-### 14.3. Consumer manual ACK sau business commit
+### 14.3. Consumer manual ACK after business commit
 
 ```java
 package com.example.billing;
@@ -1162,60 +1162,60 @@ public class BillingQueueListener {
         String eventId = message.getMessageProperties().getMessageId();
 
         try {
-            // processOnce: commit DB transaction/inbox theo eventId
-            // trước khi trả về; xử lý trùng phải idempotent.
+            // processOnce: commit DB transaction/inbox by eventId
+            // before returning; duplicate handling must be idempotent.
             service.processOnce(eventId, message.getBody());
         }
         catch (NonRetryableEventException invalid) {
-            // Chỉ an toàn nếu queue đã có DLX/quarantine.
+            // Safe only if the queue has a DLX/quarantine configured.
             channel.basicReject(tag, false);
             return;
         }
         catch (Exception transientError) {
-            // Không hot requeue trực tiếp.
-            // NACK false -> DLX đã cấu hình sang retry/DLQ.
+            // Do not hot-requeue directly.
+            // NACK false -> configured DLX routes to retry/DLQ.
             channel.basicNack(tag, false, false);
             return;
         }
 
-        // ACK nằm ngoài try xử lý nghiệp vụ: nếu IO lỗi trong ACK,
-        // đừng bắt rồi gửi NACK lần hai cho cùng delivery tag.
+        // ACK sits outside the business try block: if IO fails during ACK,
+        // do not catch and send a second NACK for the same delivery tag.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-Ví dụ cần hai thành phần do ứng dụng triển khai: `BillingService.processOnce(String eventId, byte[] body)` và `NonRetryableEventException`. Đây là skeleton lifecycle ACK, **không phải** bản production đầy đủ. Để tránh xử lý trùng, `processOnce` phải:
+The example requires two app-provided components: `BillingService.processOnce(String eventId, byte[] body)` and `NonRetryableEventException`. This is an ACK lifecycle skeleton, **not** production-complete code. To prevent duplicate processing, `processOnce` must:
 
-1. Kiểm tra `eventId` hợp lệ và schema/version body.
-2. Ghi **inbox/unique constraint** và side effect trong cùng transaction nếu có thể.
-3. Commit thành công rồi mới trả về; khi retry lại event ID cũ phải không tạo side effect thứ hai.
-4. Phân loại non-retryable và transient failures; dùng DLX/TTL retry topology có **giới hạn số attempts**, không requeue nóng.
-5. Có DLQ/owner/runbook. Nếu thiếu DLX, `basicReject` hoặc `basicNack(..., false, false)` có thể **làm mất message**, không phải retry an toàn.
+1. Validate `eventId` and payload schema/version.
+2. Insert **inbox/unique constraint** and side effect inside the same transaction whenever possible.
+3. Commit cleanly before returning; retries of an existing event ID must create no second side effect.
+4. Separate non-retryable and transient failures; use DLX/TTL retry topology with a **bounded attempt cap**, never hot requeues.
+5. Have a DLQ/owner/runbook. Without a DLX, `basicReject` or `basicNack(..., false, false)` can **discard the message**, rather than retrying safely.
 
-**Đặc biệt:** khi handler DB chậm, đừng tăng concurrency lên 100 chỉ để “xả queue”; có thể bão hòa DB pool, làm thất bại nhiều message hơn và chiếm thêm disk cho retries.
+**Especially:** when DB handlers slow down, do not crank concurrency to 100 just to "flush the queue"; that saturates DB pools, fails more messages, and consumes more disk for retries.
 
-Nếu `basicAck` thất bại do channel/connection lỗi sau DB commit, trạng thái delivery có thể **UNKNOWN**, broker có thể giao lại sau reconnect. Unique key/inbox theo `eventId` là điều kiện bắt buộc; không cố gửi thêm `basicNack` trên channel đang lỗi vì dễ xử lý sai delivery tag.
+If `basicAck` fails due to a channel/connection error post-DB commit, delivery state becomes **UNKNOWN** and the broker may redeliver after reconnect. Unique keys/inboxes on `eventId` are mandatory; never try sending a fallback `basicNack` on a broken channel, as that risks mis-acknowledging delivery tags.
 
-### 14.4. Application metrics bổ sung cho RabbitMQ disk metrics
+### 14.4. Application metrics complementing RabbitMQ disk metrics
 
-| App metric gợi ý | Ý nghĩa | Nhận xét |
+| Suggested app metric | Meaning | Notes |
 | --- | --- | --- |
-| `app_outbox_pending_total` | Event chưa được confirm/route | Gauge, không phải RabbitMQ builtin |
-| `app_outbox_oldest_pending_age_seconds` | Tuổi event còn trong source outbox | Dùng để đo lag trước producer |
-| `app_publisher_blocked` | Boolean 0/1 theo connection publish | Kết hợp broker disk/memory alarms |
-| `app_publisher_confirm_latency_seconds` | Histogram confirm p95/p99 | Phân biệt network/Raft/flow |
-| `app_consumer_processing_seconds` | Histogram handler p95/p99 | Tìm DB/API bottleneck |
-| `app_business_events_committed_total` | Counter nghiệp vụ commit thành công | Không bằng broker ACK total nếu có duplicate |
-| `app_retry_attempts_total` | Retry events theo reason | Label reason giới hạn, tránh cardinality |
+| `app_outbox_pending_total` | Events not yet confirmed/routed | Gauge, not built into RabbitMQ |
+| `app_outbox_oldest_pending_age_seconds` | Age of oldest event still in source outbox | Measures lag ahead of producer |
+| `app_publisher_blocked` | Boolean 0/1 per publishing connection | Correlate with broker disk/memory alarms |
+| `app_publisher_confirm_latency_seconds` | Confirm p95/p99 histogram | Separates network/Raft/flow delays |
+| `app_consumer_processing_seconds` | Handler p95/p99 histogram | Pinpoints DB/API bottlenecks |
+| `app_business_events_committed_total` | Counter of successful business commits | Differs from broker ACK total when duplicates exist |
+| `app_retry_attempts_total` | Retried events by reason | Bounded reason label to avoid cardinality issues |
 
-Các tên `app_*` là **đề xuất**, không tự có trong Spring Boot. Dùng Micrometer/Actuator `/actuator/prometheus` hoặc hệ thống metric tương đương; **không dùng eventId/orderId làm Prometheus labels**. Đo oldest pending age qua DB/outbox thay vì coi age của queue head là age business event trong mọi queue type.
+The `app_*` names are **suggestions**, not built into Spring Boot. Emit via Micrometer/Actuator `/actuator/prometheus` or equivalent; **never put eventId/orderId into Prometheus labels**. Measure oldest pending age via DB/outbox rather than assuming queue-head age reflects business event age across every queue type.
 
-## 15. Bài toán sizing đầy đủ: từ message backlog tới quyết định tăng storage
+## 15. Complete sizing scenario: from message backlog to storage expansion decision
 
-### Bối cảnh
+### Context
 
-Đơn hàng có hai queues, một `orders.billing.q` (quorum 3 members) và một `orders.audit.q`, cùng consume event nguồn. Hệ thống nhận một đợt traffic tăng đột ngột:
+Orders has two queues, `orders.billing.q` (3-member quorum) and `orders.audit.q`, consuming from the source event. The system sees a sudden traffic spike:
 
 ```text
 orders.billing.q:
@@ -1224,57 +1224,57 @@ orders.billing.q:
   avg body  =  32 KiB
   backlog growth  = 30 msg/s ≈ 3.30 GiB body/hour
 
-RabbitMQ node có free disk = 12 GiB
+RabbitMQ node free disk = 12 GiB
   disk_free_limit        = 4 GiB
   extra ops reserve     = 2 GiB
   safe headroom         = 6 GiB
 ```
 
-**Kết luận từ queue-side:** nếu tốc độ như vậy kéo dài 3 giờ, riêng body bytes còn chờ có thể tăng thêm gần **9,9 GiB ở mỗi queue member** (nếu membership/placement tương ứng). Nhưng bạn vẫn chưa có tốc độ giảm `df` thực vì WAL/compaction và các queues khác.
+**Queue-side conclusion:** if this rate lasts 3 hours, pending body bytes alone add nearly **9.9 GiB per queue member** (given matching placement). Yet you still do not know the actual `df` drop rate due to WAL/compaction and other queues.
 
-### Hai phương án so sánh
+### Comparing action choices
 
-| Hành động | Thông lượng / Headroom | Rủi ro |
+| Action | Throughput / Headroom | Risk |
 | --- | --- | --- |
-| A: chỉ tăng publisher batch size | Có thể gửi nhanh hơn trong lúc consumer vẫn chỉ xử lý 90/s | Backlog tăng nhanh hơn, alarm sớm hơn |
-| B: pause backfill 60 msg/s và sửa DB bottleneck để consumer đạt 110/s | Ingress còn 60/s, consumer có thể drain ~50/s | Cần xác minh DB headroom/transaction quality |
-| C: tăng PVC từ 100Gi lên 200Gi | Có thêm thời gian ứng phó nếu resize đúng | Không sửa consumer bottleneck, storage cost |
-| D: đặt `max-length-bytes` `drop-head` | Ready có thể giảm nhanh | Mất nghiệp vụ nếu không có DLX/approval |
-| E: `reject-publish` + durable outbox | Queue cap giúp giảm pressure, upstream chịu backlog | Outbox disk/DB cũng cần capacity monitoring |
-| F: chuyển message từ billing queue sang DLQ cùng cluster | Source Ready giảm | Tổng storage có thể chưa giảm, thậm chí tốn thêm replication |
+| A: increase publisher batch size only | Sends faster while consumer still handles only 90/s | Backlog grows faster; alarm hits sooner |
+| B: pause 60 msg/s backfill and fix DB bottleneck to reach 110/s | Ingress drops to 60/s, consumer drains ~50/s | Must confirm DB headroom/transaction quality |
+| C: expand PVC from 100Gi to 200Gi | Buys reaction time if resize works cleanly | Does not fix consumer bottleneck; storage cost |
+| D: set `max-length-bytes` `drop-head` | Ready drops quickly | Business data loss without DLX/approval |
+| E: `reject-publish` + durable outbox | Queue cap eases broker pressure; upstream buffers backlog | Outbox disk/DB also needs capacity monitoring |
+| F: move messages from billing queue to DLQ in same cluster | Source Ready drops | Total storage may stay flat or grow from replication |
 
-**Quyết định tốt** thường kết hợp B + C khi cần, cùng E nếu nghiệp vụ cho phép reject/throttle. Không dùng D hoặc F như “phương pháp dọn ổ” khi chưa có kế hoạch bảo toàn message.
+**A good decision** usually combines B + C when needed, plus E if the business allows rejecting/throttling. Never use D or F as a "disk-cleaning tool" without a message-preservation plan.
 
-### Tính thời gian drain sau khi đã sửa nguyên nhân
+### Calculating drain time after fixing the root cause
 
-Giả sử sau khắc phục consumer xử lý 160 msg/s, incoming ổn định 100 msg/s và Ready=36.000:
+Suppose post-remediation consumers process 160 msg/s, steady ingress is 100 msg/s, and Ready=36,000:
 
 \[
 T_{\text{drain}} \approx
 \frac{36\,000}{160-100}=
-600\text{ s}=10\text{ phút}
+600\text{ s}=10\text{ minutes}
 \]
 
-Con số là ước tính message-count, không phải bảo đảm disk free sẽ tăng hoàn toàn sau 10 phút. Requeue, duplicates, DLX, quorum log compaction và lưu lượng thực tế có thể làm sai khác; **đo lại** sau mỗi mốc.
+This is a message-count estimate, not a guarantee that free disk returns fully after 10 minutes. Requeues, duplicates, DLX, quorum log compaction, and real traffic shifts alter timing; **re-measure** at every milestone.
 
-### Lập kế hoạch theo failure scenarios
+### Planning around failure scenarios
 
-Ngoài steady-state, phải tính:
+Beyond steady state, model:
 
-- Một consumer group ngừng **60 phút** vào ngày peak.
-- Một AZ/node mất khiến quorum leaders đổi và disk pressure tập trung khác.
-- Một phiên backfill lớn chạy đồng thời with online traffic.
-- DLQ bùng lên do external API outage, messages không xử lý được.
-- Quorum compaction chậm hơn lịch do volume IOPS bão hòa.
-- PVC resize cần maintenance hoặc trễ do CSI/cloud quota.
+- One consumer group down for **60 minutes** on peak day.
+- One AZ/node lost, shifting quorum leaders and concentrating disk pressure.
+- A large backfill running concurrently with online traffic.
+- DLQ surging due to an external API outage leaving messages unprocessable.
+- Quorum compaction falling behind due to saturated volume IOPS.
+- PVC expansion requiring maintenance or delayed by CSI/cloud quotas.
 
-Không lấy một lần đo 15 phút yên ắng rồi suy toàn bộ năm.
+Never extrapolate an entire year from one quiet 15-minute measurement.
 
-## 16. Kiểm thử tính toán time-to-safety bằng Java/JUnit
+## 16. Unit-testing time-to-safety calculations with Java/JUnit
 
-Phần tính capacity forecast có thể kiểm thử **độc lập với RabbitMQ**. Khi triển khai thật, input `free`/`limit` lấy từ broker metrics, `reserve` từ capacity policy và `burn rate` từ Prometheus. Tránh code chia cho 0 hoặc hiển thị âm như một thời gian hợp lệ.
+Capacity forecast math can be tested **independently of RabbitMQ**. In real deployments, read `free`/`limit` from broker metrics, `reserve` from capacity policy, and `burn rate` from Prometheus. Guard against division by zero or showing negative numbers as valid durations.
 
-### 16.1. Hàm tính đơn giản
+### 16.1. Simple calculation helper
 
 ```java
 package com.example.rabbitmq.capacity;
@@ -1315,7 +1315,7 @@ public final class DiskForecast {
 }
 ```
 
-Input ở đây là **bytes/SI or binary units as long values**, không phải strings `12GB`. Với số lượng trong phạm vi long/volume thực tế, phép tính đủ để minh họa; nếu cần quy mô rất lớn hãy tránh overflow/sai đơn vị.
+Inputs here are **byte counts (SI or binary units) as long values**, not strings like `12GB`. Within practical long/volume scales this math suffices; for massive scales, guard against overflow and unit mismatches.
 
 ### 16.2. JUnit 5 tests
 
@@ -1353,137 +1353,137 @@ class DiskForecastTest {
 }
 ```
 
-**Không coi JUnit PASS là bằng chứng capacity plan đã đúng.** Phần khó là ước lượng `burnBytesPerSecond` theo burst/retention/reclaim và xác minh filesystem của **đúng node**. Khi disk free tăng/giảm bậc thang vì compaction, time-to-safety dự báo tuyến tính chỉ để kích hoạt điều tra, không thay cho SLO và incident response.
+**Never mistake JUnit PASS for proof that your capacity plan is sound.** The hard part is estimating `burnBytesPerSecond` under bursts/retention/reclaim and verifying the filesystem on the **exact target node**. When free disk steps up and down from compaction, linear time-to-safety forecasts only trigger investigations—they never replace SLOs and incident response.
 
-## 17. Bài thực hành: disk capacity và xử lý backlog an toàn
+## 17. Practice labs: disk capacity and safe backlog handling
 
-**Phạm vi phòng lab:** dùng RabbitMQ/VM/containers/Kubernetes namespace riêng với storage có thể khôi phục, dữ liệu giả, không có producers thật. Những bài làm phát alarm cần quyền thay đổi broker node **lab**, có monitoring, cấu hình gốc được ghi lại và rollback trước khi kết thúc. Không stress disk hệ thống dùng chung hoặc cluster production.
+**Lab scope:** use a dedicated RabbitMQ/VM/container/Kubernetes namespace with recoverable storage, synthetic data, and zero real producers. Exercises triggering alarms require admin rights on the **lab** broker node, active monitoring, recorded baseline configs, and rollback before finishing. Never stress disks on shared systems or production clusters.
 
-### Bài 1 — Đọc đủ bốn loại dung lượng
+### Lab 1 — Read all four capacity metrics
 
-Chạy `rabbitmq-diagnostics status`, `rabbitmq-diagnostics alarms`, `df -h` và `rabbitmqctl list_queues` trên RabbitMQ lab. Ghi lại:
+Run `rabbitmq-diagnostics status`, `rabbitmq-diagnostics alarms`, `df -h`, and `rabbitmqctl list_queues` on the lab RabbitMQ. Record:
 
-- Tổng/free filesystem bytes và inode usage.
-- `disk_free_limit` hiện tại và trạng thái disk alarm.
+- Total/free filesystem bytes and inode usage.
+- Current `disk_free_limit` and disk alarm status.
 - Queue Ready/Unacked/Total.
-- `message_bytes_ready` và `message_bytes_unacknowledged`.
+- `message_bytes_ready` and `message_bytes_unacknowledged`.
 
-**PASS:** giải thích vì sao tổng `message_bytes` các queue không nhất thiết bằng `df` disk used.
+**PASS:** explain why summing queue `message_bytes` does not necessarily equal `df` disk used.
 
-### Bài 2 — Giả lập backlog do consumer downtime
+### Lab 2 — Simulate backlog from consumer downtime
 
-Tạo queue test durable, publish 500 events có stable eventId và publisher confirms, chưa start consumer. Quan sát Ready/Total, bytes và disk free; start consumer manual ACK rồi đo throughput và lag.
+Create a durable test queue, publish 500 events with stable eventIds and publisher confirms without starting consumers. Observe Ready/Total, bytes, and free disk; start a manual-ACK consumer and measure throughput and lag.
 
-**PASS:** Ready tăng khi không consumer, giảm khi ACK; không kết luận disk free đã tăng ngay sau ACK.
+**PASS:** Ready grows without consumers and drops upon ACK; do not assume free disk jumps immediately after ACK.
 
-### Bài 3 — Nhận biết Unacked bị kẹt
+### Lab 3 — Identify stuck Unacked deliveries
 
-Dùng consumer `prefetch=50`, nhận 50 messages nhưng giữ chưa ACK; quan sát Unacked≈50, Ready giảm, Total gần như không đổi. Sau đó ACK lần lượt; kiểm tra ACK counter và body bytes.
+Use a consumer with `prefetch=50`, receive 50 messages without ACKing yet; observe Unacked≈50, Ready dropping, Total nearly unchanged. Then ACK incrementally; inspect ACK counters and body bytes.
 
-**PASS:** không nhầm Ready=0 với queue đã xử lý xong khi Unacked>0.
+**PASS:** never confuse Ready=0 with a finished queue when Unacked>0.
 
-### Bài 4 — Dự báo time-to-safety từ samples
+### Lab 4 — Forecast time-to-safety from samples
 
-Thu free disk 6 lần cách nhau 5 phút trên lab (không cần đẩy full disk). Tính `g` theo xu hướng, `H_safe` và thời gian tới safety reserve. Thay đổi ingress/consumer, đo lại và so sánh dự báo.
+Collect free disk 6 times at 5-minute intervals in the lab (no need to fill the disk). Compute trend `g`, `H_safe`, and time to safety reserve. Alter ingress/consumer rates, re-measure, and compare forecasts.
 
-**PASS:** nêu được đơn vị bytes/s vs MiB/s, giới hạn ngoại suy tuyến tính và dữ liệu cần bổ sung.
+**PASS:** explain bytes/s vs. MiB/s units, linear extrapolation limits, and additional needed signals.
 
-### Bài 5 — Cấu hình disk alarm bằng ngưỡng cao trên lab cô lập
+### Lab 5 — Trigger disk alarm safely via high threshold in an isolated lab
 
-Không viết đầy volume. Thay vào đó:
+Do not fill the volume. Instead:
 
-1. **Ghi lại chính xác `disk_free_limit` ban đầu** của node lab.
-2. Đo filesystem free thực, ví dụ dưới 100 GiB.
-3. Chỉ trên RabbitMQ **lab cô lập**, nâng ngưỡng lên **lớn hơn free hiện tại** để kích hoạt alarm:
+1. **Record the exact initial `disk_free_limit`** of the lab node.
+2. Check actual free filesystem space, e.g., under 100 GiB.
+3. Only on an **isolated lab** RabbitMQ, raise the limit **above current free space** to trigger the alarm:
 
    ```bash
-   # LAB ONLY. Dùng khi free disk lab thật sự < 100GB.
+   # LAB ONLY. Use only when actual lab free disk is < 100GB.
    rabbitmqctl set_disk_free_limit 100GB
    rabbitmq-diagnostics alarms
    rabbitmqctl list_connections name state
    ```
 
-4. Quan sát publisher `connection.blocked`, consumer-only connection tiếp tục nhận/ACK.
-5. **Khôi phục đúng giá trị ban đầu** (không cứng hóa `1GB` nếu ngưỡng gốc khác) bằng `rabbitmqctl set_disk_free_limit <original-value>`.
-6. Xác nhận alarm clear và `connection.unblocked`; kiểm tra không còn event UNKNOWN trong outbox.
+4. Observe publisher `connection.blocked`, while consumer-only connections continue receiving/ACKing.
+5. **Restore the exact original value** (do not hardcode `1GB` if the original differed) via `rabbitmqctl set_disk_free_limit <original-value>`.
+6. Verify the alarm clears and `connection.unblocked` arrives; verify zero unresolved UNKNOWN events remain in the outbox.
 
-**PASS:** làm broker bảo vệ disk mà không thực sự đầy volume; phân biệt runtime override với persistent config.
+**PASS:** induce broker disk protection without actually filling the volume; distinguish runtime overrides from persistent config.
 
-### Bài 6 — Disk alarm trên cluster ba nodes
+### Lab 6 — Disk alarm on a three-node cluster
 
-Trong **cluster lab ba node**, chỉ tăng disk threshold tại **một node** để kích hoạt cluster-wide resource alarm. Quan sát publishing connections tới nodes khác cũng có thể blocked. Sau đó reset ngưỡng chính xác, xác nhận mọi node cùng hết alarm.
+In a **three-node lab cluster**, raise the disk threshold on **only one node** to trigger a cluster-wide resource alarm. Observe that publishing connections to other nodes can also become blocked. Then restore the exact threshold and verify every node clears the alarm.
 
-**PASS:** giải thích vì sao disk capacity planning phải theo node yếu nhất, không dùng average free space cluster. Không chạy trên cluster dùng chung.
+**PASS:** explain why disk capacity planning must target the weakest node rather than cluster average free space. Never run on shared clusters.
 
-### Bài 7 — Producer Java nhận blocked/unblocked
+### Lab 7 — Java producer handling blocked/unblocked
 
-Gắn `PublisherBlockState` ở mục 13 vào producer lab. Dùng disk alarm giả lập ở bài 5. Kiểm tra metric blocked, dispatcher pause, outbox pending giữ bền, rồi ramp-up chậm sau unblocked.
+Attach `PublisherBlockState` from Section 13 to a lab producer. Use the simulated disk alarm from Lab 5. Verify the blocked metric, dispatcher pause, durable outbox retention, and gradual ramp-up after unblocking.
 
-**PASS:** publisher không retry nóng/cấp phát bộ nhớ vô hạn, không đánh dấu sent trước confirm.
+**PASS:** publisher avoids tight retry loops/unbounded memory allocation and never marks sent before confirm.
 
-### Bài 8 — Publisher confirms UNKNOWN
+### Lab 8 — Publisher confirms UNKNOWN
 
-Trong broker lab, publish với confirms và gián đoạn connection ngay sau một attempt. Đánh dấu attempt chưa settle là UNKNOWN, retry cùng business eventId từ outbox và kiểm tra consumer inbox unique constraint.
+On the lab broker, publish with confirms and sever the connection right after an attempt. Mark unsettled attempts UNKNOWN, retry with the same business eventId from the outbox, and check the consumer inbox unique constraint.
 
-**PASS:** có thể có duplicate deliveries nhưng **không có duplicate business side effect**.
+**PASS:** duplicate deliveries may occur, yet **zero duplicate business side effects** happen.
 
-### Bài 9 — So sánh overflow drop-head và reject-publish
+### Lab 9 — Compare `drop-head` and `reject-publish` overflow
 
-Tạo hai queues test độc lập với `max-length=10`; một queue dùng `drop-head`, queue còn lại dùng `reject-publish`. Publish quá hạn mức, đo Ready/returns/NACK/possible DLQ.
+Create two independent test queues with `max-length=10`; one using `drop-head`, the other `reject-publish`. Publish past the cap and measure Ready/returns/NACKs/possible DLQ.
 
-**PASS:** phân biệt được mất message cũ với từ chối message mới; giải thích vì sao policy không đủ bảo vệ disk khi nhiều Unacked hoặc quorum logs.
+**PASS:** distinguish dropping old messages from rejecting new ones; explain why policies alone cannot protect disk with high Unacked counts or quorum logs.
 
-### Bài 10 — TTL và DLX có làm giảm disk toàn cluster?
+### Lab 10 — Do TTL and DLX reduce cluster-wide disk usage?
 
-Trên lab, cấu hình queue test message TTL và DLX/queue đích, để messages expire khi không có consumer. Đo body bytes và actual filesystem free trước/sau.
+In the lab, configure a test queue with message TTL and DLX/target queue, letting messages expire with no consumer. Measure body bytes and actual filesystem free space before/after.
 
-**PASS:** thấy queue nguồn giảm nhưng queue đích tăng; không kết luận tổng storage giảm, lưu lại `x-death` reason và retention policy.
+**PASS:** observe the source queue shrinks while the destination grows; do not claim total storage dropped; inspect `x-death` reason and retention policy.
 
-### Bài 11 — Quorum queue compaction delay
+### Lab 11 — Quorum queue compaction delay
 
-Tạo quorum queue 3 members trong **cluster lab thực sự ba node**. Publish nhiều messages vừa đủ để có segments; ACK một phần, giữ một số messages unacked, sau đó ACK hết. Đo queue Total và `df` từng node theo thời gian.
+Create a 3-member quorum queue in a **true three-node lab cluster**. Publish enough messages to create segments; ACK partially, hold some unacked, then ACK all. Measure queue Total and `df` per node over time.
 
-**PASS:** hiểu disk reclaim có thể xảy ra trễ hoặc theo đợt, và phiên bản RabbitMQ 4.3+ có cải tiến compaction khác 4.1/4.2.
+**PASS:** observe that disk reclaim can lag or occur in steps, and RabbitMQ 4.3+ compaction improves over 4.1/4.2.
 
-### Bài 12 — DLQ tăng khi poison events
+### Lab 12 — DLQ growth on poison events
 
-Tạo Retry → DLQ topology lab có giới hạn attempts và backoff. Gửi một event invalid schema, để message chuyển tới DLQ. Đo DLQ bytes và oldest error age.
+Build a Retry → DLQ lab topology with bounded attempts and backoff. Send an invalid-schema event so it routes to DLQ. Measure DLQ bytes and oldest error age.
 
-**PASS:** consumer không requeue nóng, poison event được cách ly, nhưng team vẫn phải xử lý DLQ và capacity.
+**PASS:** consumer avoids hot requeues and poison events are quarantined, yet the team must still triage DLQ capacity.
 
-### Bài 13 — Scale consumer dưới giới hạn DB
+### Lab 13 — Scale consumers under DB limits
 
-Publish một backlog có kiểm soát, chạy một rồi hai rồi bốn consumers với prefetch cố định. Đo ACK rate, DB p95/p99 và disk free. Không tiếp tục scale nếu DB error rate tăng.
+Publish a controlled backlog and run one, two, then four consumers with fixed prefetch. Measure ACK rate, DB p95/p99, and free disk. Stop scaling if DB error rates rise.
 
-**PASS:** chọn cấu hình giúp **business success throughput** tăng mà downstream không quá tải, không chỉ nhìn Ready thấp.
+**PASS:** choose settings maximizing **business success throughput** without overloading downstream, not merely minimizing Ready.
 
-### Bài 14 — StorageClass/PVC expansion
+### Lab 14 — StorageClass/PVC expansion
 
-Trên Kubernetes cluster lab, tạo PVC có StorageClass hỗ trợ expansion; xác minh `allowVolumeExpansion` trước. Resize volume theo quy trình chính thức, so sánh requested size, PVC capacity, `df` trong Pod và RabbitMQ alarm.
+On a Kubernetes lab cluster, create a PVC using a StorageClass supporting expansion; verify `allowVolumeExpansion` first. Resize the volume per official procedure; compare requested size, PVC capacity, `df` inside the Pod, and RabbitMQ alarms.
 
-**PASS:** không xóa PVC, xác minh filesystem thực sự nhận size mới, ghi chép CSI constraints.
+**PASS:** do not delete the PVC; verify the filesystem inside the Pod actually reflects the new size and note CSI constraints.
 
-### Bài 15 — Alert free bytes và limit
+### Lab 15 — Alerting on free bytes and limits
 
-Bật `rabbitmq_prometheus`, scrape `node_coarse_metrics` và `node_metrics`; thêm alert `RabbitMQDiskSafetyMarginLow`. Dùng ngưỡng **phù hợp lab** để alert mà không làm disk thật đầy.
+Enable `rabbitmq_prometheus`, scrape `node_coarse_metrics` and `node_metrics`, and add the `RabbitMQDiskSafetyMarginLow` alert. Use a **lab-appropriate threshold** so it fires without filling the real disk.
 
-**PASS:** alert có nhãn node cụ thể và dừng khi headroom hồi phục, không cộng free disk của ba nodes.
+**PASS:** alert identifies the exact node label and resolves when headroom recovers, without summing free disk across three nodes.
 
-### Bài 16 — Ước lượng time-to-alarm sai vì compaction
+### Lab 16 — Linear time-to-alarm inaccuracies during compaction
 
-Tạo synthetic time series free disk giảm đều 30 phút rồi tăng bậc thang do compaction. Dùng `deriv()`/`predict_linear()`, so với actual metrics.
+Construct synthetic time series where free disk declines steadily for 30 minutes then jumps upward due to compaction. Run `deriv()`/`predict_linear()` and compare with actual metrics.
 
-**PASS:** giải thích vì sao cần burn-rate smoothing, reserve và thận trọng với dự báo tuyến tính.
+**PASS:** explain the need for burn-rate smoothing, reserves, and caution with linear projections.
 
-### Bài 17 — Chẩn đoán disk tăng do log thay vì queue
+### Lab 17 — Diagnosing disk growth from logs instead of queues
 
-Trên **container lab riêng**, tạo log file thử nghiệm ngoài RabbitMQ data directory hoặc mô phỏng log volume growth, rồi so `df` với queue message bytes. Thực hành log rotation cho file test, **không** đụng Raft files.
+On a **dedicated lab container**, create a test log file outside the RabbitMQ data directory or simulate log volume growth, then compare `df` against queue message bytes. Practice rotating the test file **without** touching Raft files.
 
-**PASS:** phân loại được storage growth không phải do RabbitMQ messages.
+**PASS:** isolate storage growth unrelated to RabbitMQ messages.
 
-### Bài 18 — Runbook sát alarm nhưng không mất dữ liệu
+### Lab 18 — Near-alarm runbook without data loss
 
-Cho tình huống:
+Given the scenario:
 
 ```text
 RabbitMQ node A:
@@ -1497,151 +1497,151 @@ RabbitMQ node A:
   Ingress        = 160/s
 ```
 
-**Yêu cầu:** tính safety headroom = 7 GiB và time-to-safety ≈ 3,5 giờ. Đề xuất thứ tự 5 hành động, chỉ rõ có cho phép reject publishes hay không, cách giữ events ở outbox và cần đo gì để xác minh backlog drain.
+**Task:** calculate safety headroom = 7 GiB and time-to-safety ≈ 3.5 hours. Propose a 5-step action order, specify whether rejecting publishes is permitted, how events stay safe in the outbox, and what metrics prove backlog drain.
 
-**PASS:** đưa ra phương án không purge/delete, ghi rõ điều kiện phát sinh data loss khi dùng TTL/drop-head.
+**PASS:** provide a plan with zero purge/delete, noting exact data-loss risks if TTL/drop-head were used.
 
-### Bài 19 — Recovery node bị mất majority
+### Lab 19 — Recovering a node without losing majority
 
-Trong RabbitMQ cluster lab dùng quorum queues, mô phỏng một node gặp alarm, sau đó kiểm tra `quorum_status` và queued publisher confirms. Không tắt hai node cùng lúc, không force-reset. Khôi phục storage headroom và quan sát leader/member catch-up.
+In a RabbitMQ lab cluster using quorum queues, simulate one node hitting an alarm, then inspect `quorum_status` and queued publisher confirms. Never stop two nodes simultaneously or force-reset. Restore storage headroom and watch leader/member catch-up.
 
-**PASS:** nhận diện resource alarm cluster-wide **khác** mất Raft majority; chọn recovery đúng nguyên nhân.
+**PASS:** recognize that a cluster-wide resource alarm **differs** from losing Raft majority; apply cause-appropriate recovery.
 
-### Bài 20 — Post-incident reconciliation
+### Lab 20 — Post-incident reconciliation
 
-Sau một đợt backlog/blocked giả lập, đối soát source outbox eventIds, publisher confirmations, downstream inbox/DB và DLQ. Tổng kết:
+After a simulated backlog/blocked incident, reconcile source outbox eventIds, publisher confirmations, downstream inbox/DB, and DLQ. Summarize:
 
-- Có bao nhiêu unique business events nguồn?
-- Bao nhiêu events confirmed và routed?
-- Bao nhiêu events UNKNOWN/retried?
-- Có duplicate physical deliveries không?
-- Bao nhiêu events đã commit đúng một lần ở downstream?
-- Disk free/time-to-safety có trở lại mức mong muốn không?
+- How many unique source business events occurred?
+- How many events were confirmed and routed?
+- How many events were UNKNOWN/retried?
+- Were there duplicate physical deliveries?
+- How many events committed exactly once downstream?
+- Did free disk/time-to-safety return to target?
 
-**PASS:** chứng minh data completeness theo eventId, không chỉ “queue Total = 0”.
+**PASS:** prove data completeness by eventId, not merely "queue Total = 0".
 
-## 18. Troubleshooting theo triệu chứng thực tế
+## 18. Troubleshooting by real symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên | Không nên làm |
+| Symptom | Possible cause | First check | Do NOT do |
 | --- | --- | --- | --- |
-| Producer timeout trên mọi nodes | Một node có disk/memory alarm, cluster-wide block | `rabbitmq-diagnostics alarms` từng node | Tăng retry/concurrency vô hạn |
-| Disk free giảm nhanh, queue Ready không tăng | Logs, Raft write amplification, DLQ, process khác | `df` đúng mount, queue body bytes, logs | Purge queue không liên quan |
-| Ready cao, Unacked≈0 | Không có consumer hoặc sai vhost/ACL | `list_queues consumers`, app logs | Tăng disk mãi không sửa listener |
-| Ready thấp, Unacked rất cao | Prefetch lớn, handler stuck, quên ACK | ACK rate, app thread/DB latency | Kết luận hết backlog từ Ready=0 |
-| Total về 0 mà disk vẫn cao | Quorum segments chờ compaction, files ngoài queue | Raft/IO metrics, `df`, DLQ bytes | Xóa WAL/segment thủ công |
-| DLQ tăng trong khi source giảm | Lỗi schema/TTL/NACK/overflow | DLQ routing, `x-death`, error owner | Replay toàn DLQ ngay |
-| Disk alarm không clear sau ACK | Reclaim delayed, new messages/logs, limit quá cao, filesystem khác | Actual free vs limit, node status | Hạ limit để ép unblock |
-| Queue max-length nhưng Total > limit | Unacked không tính, delayed/DLX semantics khác | Ready, Unacked, queue type | Coi queue length là disk hard cap |
-| Quorum queue vượt nhẹ reject-publish cap | Các publishes in-flight trước khi channel nhận limit | Confirms, channel/window count | Dựa vào cap như hard byte budget |
-| Pod/PVC báo đã resize nhưng free không tăng | Filesystem resize chưa xong, mount/path khác | `df` trong pod, CSI conditions | Xóa PVC để tạo lại |
-| Storage rảnh nhưng confirms chậm | Disk IOPS throttling, Raft lag, network | Disk latency, quorum status, RTT | Chỉ tăng volume size |
-| Một node gặp disk alarm, publishers mọi nodes blocked | Cluster-wide alarm propagation | Disk free & alarms theo node | Chuyển publisher sang node khác để “né” |
-| Consumer tắc nghẽn sau scale | Downstream DB/API quá tải | DB pool/p95, error rate | Tiếp tục scale vô hạn |
-| Monitoring `No data` | Exporter down, sai family/labels, node absent | Prometheus Targets, endpoint, CLI | Hiểu series thiếu là free=0/healthy |
-| DB side effects trùng sau reconnect | Confirm/consumer ACK lost, no idempotency | Outbox/inbox eventIds | Dùng delivery tag làm ID nghiệp vụ |
+| Producers time out across all nodes | One node has a disk/memory alarm blocking cluster-wide | `rabbitmq-diagnostics alarms` on each node | Increase retries/concurrency infinitely |
+| Free disk drops fast while queue Ready stays flat | Logs, Raft write amplification, DLQ, other processes | `df` on exact mount, queue body bytes, logs | Purge unrelated queues |
+| High Ready, Unacked≈0 | No consumers or wrong vhost/ACL | `list_queues consumers`, app logs | Keep growing disk without fixing listeners |
+| Low Ready, very high Unacked | Large prefetch, stuck handlers, missing ACKs | ACK rate, app threads/DB latency | Conclude backlog is gone from Ready=0 |
+| Total drops to 0 yet disk stays high | Quorum segments awaiting compaction, non-queue files | Raft/IO metrics, `df`, DLQ bytes | Manually delete WAL/segments |
+| DLQ grows while source shrinks | Schema errors/TTL/NACK/overflow | DLQ routing, `x-death`, error owner | Replay entire DLQ immediately |
+| Disk alarm stays active after ACKs | Delayed reclaim, new messages/logs, limit too high, different filesystem | Actual free vs. limit, node status | Lower limit to force unblock |
+| Queue has max-length yet Total > limit | Unacked excluded; delayed/DLX semantics differ | Ready, Unacked, queue type | Treat queue length as a hard disk cap |
+| Quorum queue slightly exceeds reject-publish cap | In-flight publishes before channel observes limit | Confirms, channel/window count | Rely on cap as exact byte budget |
+| Pod/PVC shows new size yet free disk stays flat | Filesystem resize incomplete, different mount/path | `df` inside pod, CSI conditions | Delete PVC to recreate |
+| Free storage exists yet confirms are slow | Disk IOPS throttling, Raft lag, network | Disk latency, quorum status, RTT | Only grow volume size |
+| One node hits disk alarm, publishers blocked everywhere | Cluster-wide alarm propagation | Per-node free disk & alarms | Point publishers at another node to "dodge" |
+| Consumers stall after scaling up | Downstream DB/API overloaded | DB pool/p95, error rates | Keep scaling endlessly |
+| Monitoring shows `No data` | Exporter down, wrong family/labels, absent node | Prometheus Targets, endpoint, CLI | Treat missing series as free=0/healthy |
+| Duplicate DB side effects after reconnect | Lost confirm/consumer ACK, missing idempotency | Outbox/inbox eventIds | Use delivery tags as business IDs |
 
-## 19. Checklist production: luôn có đủ dung lượng cho sự cố hợp lý
+## 19. Production checklist: always keep headroom for realistic incidents
 
-### Capacity và thiết kế lưu trữ
+### Capacity and storage design
 
-- [ ] Mỗi RabbitMQ node có disk/PVC riêng, filesystem có latency/IOPS đáp ứng workload; không chia sẻ writable data directory giữa nodes.
-- [ ] Có sizing theo **per-node**, queue member placement, quorum replicas và peak body size distribution.
-- [ ] Tính cả WAL/segments/snapshots, DLQ, retry queues, metadata, backup/logs và fragmentation, không chỉ queue body bytes.
-- [ ] Có disk free safety headroom đủ cho RTO, thời gian resize storage và background reclaim.
-- [ ] `disk_free_limit.absolute` được chọn bằng capacity analysis, không mặc nhiên dùng 50 MB.
-- [ ] Khi đổi dynamic limit, persistent config/GitOps được đồng bộ; biết runtime change mất sau restart.
-- [ ] Có kế hoạch volume/PVC expansion, CSI support, AZ constraints và kiểm tra filesystem resize.
-- [ ] Có disk free và inode alert, IOPS latency và PVC health theo từng RabbitMQ node.
-- [ ] Không dùng quorum replication thay thế backup/definitions/source replay.
+- [ ] Every RabbitMQ node has its own disk/PVC with IOPS/latency matching workload; never share writable data directories across nodes.
+- [ ] Capacity sized **per node**, considering queue member placement, quorum replicas, and peak body size distributions.
+- [ ] Accounted for WAL/segments/snapshots, DLQs, retry queues, metadata, backups/logs, and fragmentation—not only queue body bytes.
+- [ ] Free disk safety headroom covers RTO, storage expansion lead time, and background reclaim.
+- [ ] `disk_free_limit.absolute` chosen via capacity analysis, never left at the 50 MB default.
+- [ ] When updating limits dynamically, persistent config/GitOps stays synced; runtime changes vanish on restart.
+- [ ] Volume/PVC expansion plan verified for CSI support, AZ constraints, and in-Pod filesystem resizing.
+- [ ] Per-node alerts track free disk, inodes, IOPS latency, and PVC health.
+- [ ] Quorum replication is never substituted for backups/definitions/source replay.
 
-### Metrics và cảnh báo
+### Metrics and alerting
 
-- [ ] Prometheus scrape tất cả RabbitMQ nodes, không scrape qua random load balancer.
-- [ ] Có `disk_space_available_bytes` và `disk_space_available_limit_bytes` trên cùng node.
-- [ ] Có alert sớm hơn disk alarm theo safety reserve/time-to-safety, không chỉ % disk used.
-- [ ] Có alert disk alarm active / blocked publishers, tương quan với memory alarm và flow control.
-- [ ] Theo dõi queue Ready, Unacked, Total, bytes và consumers cùng ACK/redelivery rates.
-- [ ] Có business oldest pending age, outbox backlog, consumer processing p95/p99 và DLQ bytes.
-- [ ] Không gộp logical queue replicas làm một số sai, không dùng eventId làm Prometheus labels.
-- [ ] Khi series biến mất, phân biệt exporter down với queue bằng 0; có target inventory alert.
-- [ ] SLO/capacity thresholds được hiệu chỉnh từ workload thực, traffic burst và failure drill.
+- [ ] Prometheus scrapes all RabbitMQ nodes individually, not through a random load balancer.
+- [ ] `disk_space_available_bytes` and `disk_space_available_limit_bytes` collected on the exact same node.
+- [ ] Early warning alerts fire ahead of disk alarms via safety reserve/time-to-safety, not % disk used alone.
+- [ ] Alerts exist for active disk alarms / blocked publishers, correlated with memory alarms and flow control.
+- [ ] Track queue Ready, Unacked, Total, bytes, consumers, and ACK/redelivery rates.
+- [ ] Track business oldest pending age, outbox backlog, consumer processing p95/p99, and DLQ bytes.
+- [ ] Never sum logical queue replicas erroneously or put eventIds into Prometheus labels.
+- [ ] Distinguish missing series (exporter down) from zero values via target inventory alerts.
+- [ ] SLO/capacity thresholds calibrated from real workloads, traffic bursts, and failure drills.
 
-### Producer, consumer và giới hạn tải
+### Producers, consumers, and load limits
 
-- [ ] Producer bật publisher confirms/mandatory returns, phân biệt CONFIRMED, NACK, RETURNED và UNKNOWN.
-- [ ] Có durable outbox/source replay; không dồn messages vào RAM không giới hạn khi publisher blocked.
-- [ ] Có bounded in-flight count/bytes, rate limit theo business priority và backpressure.
-- [ ] Producer-only và consumer-only connections được tách khi có thể.
-- [ ] Callback `connection.blocked/unblocked` dùng để báo trạng thái, không thực hiện blocking database calls.
-- [ ] Retry từ UNKNOWN dùng eventId cũ và attemptId mới; consumer idempotent.
-- [ ] Consumer ACK sau DB commit, có timeout/metrics, không dùng AMQP auto-ack cho công việc quan trọng.
-- [ ] Consumer scaling phải xét DB/API headroom; prefetch không chỉ dùng để chuyển Ready sang Unacked.
-- [ ] Retry có backoff/attempt limit/DLQ và không tạo poison hot loop.
-- [ ] Có kế hoạch stop backfill/low-priority traffic trước khi alarm.
+- [ ] Producers enable publisher confirms/mandatory returns and separate CONFIRMED, NACK, RETURNED, and UNKNOWN.
+- [ ] Durable outbox/replay source prevents unbounded RAM buffering when publishers block.
+- [ ] Bounded in-flight counts/bytes, business-priority rate limits, and backpressure enabled.
+- [ ] Producer-only and consumer-only connections separated where possible.
+- [ ] `connection.blocked/unblocked` callbacks update state/metrics only without blocking DB calls.
+- [ ] UNKNOWN retries preserve original eventId with new attemptId; consumers are idempotent.
+- [ ] Consumers ACK after DB commit with timeout/metrics; never use AMQP auto-ack for critical work.
+- [ ] Consumer scaling accounts for DB/API headroom; prefetch is not abused just to shift Ready to Unacked.
+- [ ] Retries use backoff/attempt caps/DLQ without poison hot loops.
+- [ ] Plans exist to halt backfills/low-priority traffic ahead of alarms.
 
-### Queue policies và data safety
+### Queue policies and data safety
 
-- [ ] `max-length`/`max-length-bytes` được giải thích đúng: **không phải hard cap tổng PVC**.
-- [ ] Đã xác định rõ hiệu ứng `drop-head` so với `reject-publish`; nghiệp vụ có approval nếu drop.
-- [ ] Đã kiểm tra queue type classic/quorum và các semantics delayed/DLX/Unacked khi áp limit.
-- [ ] DLX/DLQ có owner, storage budget, retention, reprocess tooling và alert.
-- [ ] Không coi dead-letter tới queue khác cùng cluster là giải phóng storage thật.
-- [ ] Quorum at-least-once DLX được giám sát cả source pending và destination availability.
-- [ ] TTL chỉ áp cho messages có deadline nghiệp vụ hợp lệ, không dùng để âm thầm loại events bắt buộc.
-- [ ] Không purge/delete/reset queue, xóa WAL/segment hay xóa PVC để “chữa disk”.
-- [ ] Đã diễn tập node failure/quorum status trước khi scale/drain/rolling upgrade.
+- [ ] `max-length`/`max-length-bytes` understood properly: **not a hard cap on total PVC usage**.
+- [ ] Effects of `drop-head` vs. `reject-publish` verified, with business approval if drops are allowed.
+- [ ] Classic/quorum queue types and delayed/DLX/Unacked counting semantics checked before applying limits.
+- [ ] DLX/DLQs have owners, storage budgets, retention, replay tooling, and alerts.
+- [ ] Dead-lettering to another queue in the same cluster is never mistaken for freeing cluster storage.
+- [ ] Quorum at-least-once DLX monitored for both source pending backlog and destination availability.
+- [ ] TTL applied only to messages with valid business deadlines, never to silently discard mandatory events.
+- [ ] Never purge/delete/reset queues, delete WAL/segments, or delete PVCs to "fix disk".
+- [ ] Node failure/quorum status rehearsed prior to scaling, draining, or rolling upgrades.
 
-### Runbook và hậu kiểm
+### Runbooks and post-incident review
 
-- [ ] On-call biết cách kiểm tra `df` đúng mount, RabbitMQ alarms, queue bytes và producer states.
-- [ ] Có thứ tự giảm ingress → sửa consumers → mở rộng storage/IOPS → đo phục hồi.
-- [ ] Có riêng quy trình khi disk alarm và khi filesystem 100% full.
-- [ ] Có rollback plan cho policy/volume changes; không tự giảm `disk_free_limit` chỉ để unblock.
-- [ ] Có cơ chế lưu trữ/đối soát outbox/inbox event IDs sau timeout, redelivery, failover.
-- [ ] Kết thúc incident bằng xác minh **quorum, confirmed publishing, ACK throughput, headroom và business data completeness**.
-- [ ] Postmortem cập nhật burn-rate forecast, capacity plan, alert thresholds và runbooks.
+- [ ] On-call knows how to inspect `df` on the right mount, RabbitMQ alarms, queue bytes, and producer states.
+- [ ] Sequence followed: curb ingress → fix consumers → expand storage/IOPS → measure recovery.
+- [ ] Separate procedures exist for disk alarms vs. 100% full filesystems.
+- [ ] Rollback plans cover policy/volume changes; never lower `disk_free_limit` solely to unblock.
+- [ ] Outbox/inbox event IDs retained and reconciled after timeouts, redeliveries, and failovers.
+- [ ] Close incidents only after verifying **quorum, confirmed publishing, ACK throughput, headroom, and business data completeness**.
+- [ ] Postmortems update burn-rate forecasts, capacity plans, alert thresholds, and runbooks.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. RabbitMQ queue body bytes khác actual filesystem used bytes ở những điểm nào?
-2. Vì sao transient messages không đảm bảo RabbitMQ không bao giờ cần disk?
-3. Mặc định `disk_free_limit` của RabbitMQ là bao nhiêu? Vì sao không nên dùng nguyên cho workload production?
-4. Disk alarm trên một RabbitMQ node có thể ảnh hưởng publisher connections trên các node khác không?
-5. Vì sao connection chỉ consume thường tiếp tục nhận delivery khi có resource alarm?
-6. `connection.blocked` và `connection.unblocked` thông báo điều gì? Có tự đảm bảo publish exactly-once không?
-7. `disk_free_limit.relative` dựa trên RAM hay % dung lượng filesystem?
-8. Lệnh CLI nào dùng để xem alarms và trạng thái disk free/limit?
-9. Vì sao phải đo `df` trên đúng filesystem chứa RabbitMQ data directory?
-10. `messages_ready`, `messages_unacknowledged`, `messages` khác nhau thế nào?
-11. `message_bytes_ready` có được dùng làm con số disk size tuyệt đối của quorum queue không?
-12. Một queue Ready=0, Unacked=5.000 có thể vẫn chiếm dung lượng không? Tại sao?
-13. Nếu ingress=120 msg/s và removed=90 msg/s, backlog tăng bao nhiêu message mỗi giây?
-14. Với backlog growth 30 msg/s, body trung bình 32 KiB, body bytes tăng bao nhiêu GiB/giờ?
-15. Nếu F=12 GiB, L=4 GiB, R=2 GiB và g=1 GiB/giờ, còn bao lâu tới safety edge?
-16. Khi free disk đang tăng, có được tính time-to-alarm bằng chia cho tốc độ 0 hoặc âm rồi coi “vô hạn an toàn” không?
-17. Vì sao phải dự báo theo node có headroom nhỏ nhất thay vì free bytes trung bình cluster?
-18. Những dấu hiệu nào phân biệt “consumer offline” và “consumer chậm/ACK bị kẹt”?
-19. Tăng prefetch có thể khiến Ready giảm nhưng Total không đổi vì sao?
-20. Vì sao tăng số consumer không phải giải pháp nếu DB pool đã bão hòa?
-21. `max-length-bytes` tính phần body bytes nào? Có tính Unacked trong classic/quorum queue không?
-22. `drop-head` và `reject-publish` khác nhau ra sao khi queue đạt giới hạn?
-23. Với quorum queue, `reject-publish` có chặn chính xác từng byte vượt limit không?
-24. Một publish fanout tới hai queues, một queue reject. Producer có thể nhận NACK dù queue kia đã nhận event không?
-25. TTL và dead-lettering có thể làm queue nguồn giảm nhưng tổng disk không giảm như thế nào?
-26. Tại sao at-least-once dead-lettering của quorum queue có thể khiến source queue giữ messages lâu?
-27. Vì sao ACK trên quorum queue không đồng nghĩa free disk tăng ngay lập tức?
-28. RabbitMQ 4.3 cải thiện compaction trong tình huống unacked/out-of-order ACK như thế nào?
-29. Nếu Pod/PVC báo size mới nhưng disk alarm không clear, cần kiểm tra gì?
-30. Khi disk alarm đã active, hành động nào cần ưu tiên và hành động nào tuyệt đối tránh?
-31. Vì sao publisher confirm timeout là UNKNOWN, không phải chắc chắn chưa publish?
-32. Đâu là khác biệt giữa producer blocked và broker đã lost quorum?
-33. Tại sao một connection duy nhất cho cả publish và consume có thể làm khó cô lập resource alarms?
-34. Khi thử nghiệm disk alarm trên lab, có thể tăng **tạm** disk_free_limit thay vì viết đầy ổ không?
-35. Trong postmortem, vì sao không thể chỉ dựa vào Total=0 mà khẳng định hoàn tất mọi business events?
+1. How do RabbitMQ queue body bytes differ from actual filesystem bytes used?
+2. Why do transient messages not guarantee RabbitMQ will never need disk space?
+3. What is RabbitMQ's default `disk_free_limit`? Why shouldn't it be used unchanged for production workloads?
+4. Can a disk alarm on one RabbitMQ node affect publisher connections on other nodes?
+5. Why do consume-only connections typically continue receiving deliveries during resource alarms?
+6. What do `connection.blocked` and `connection.unblocked` signal? Do they automatically guarantee exactly-once publishing?
+7. Is `disk_free_limit.relative` based on RAM or % of filesystem capacity?
+8. Which CLI commands display active alarms and free disk/limit state?
+9. Why must `df` run on the exact filesystem hosting the RabbitMQ data directory?
+10. How do `messages_ready`, `messages_unacknowledged`, and `messages` differ?
+11. Can `message_bytes_ready` serve as the absolute disk footprint of a quorum queue?
+12. Can a queue with Ready=0 and Unacked=5,000 still occupy disk space? Why?
+13. If ingress=120 msg/s and removed=90 msg/s, how many messages per second does the backlog grow?
+14. With backlog growth of 30 msg/s and average body 32 KiB, how many GiB/hour do body bytes grow?
+15. If F=12 GiB, L=4 GiB, R=2 GiB, and g=1 GiB/hour, how long remains until the safety edge?
+16. When free disk is increasing, can you compute time-to-alarm by dividing by zero or negative burn rate and claim "infinite safety"?
+17. Why forecast using the node with the smallest headroom rather than cluster-average free bytes?
+18. What signals distinguish "consumer offline" from "slow consumer/stuck ACKs"?
+19. Why can raising prefetch make Ready drop while Total stays unchanged?
+20. Why is adding more consumers not the answer when the DB pool is already saturated?
+21. Which body bytes does `max-length-bytes` count? Does it include Unacked in classic/quorum queues?
+22. How do `drop-head` and `reject-publish` behave differently when a queue reaches its limit?
+23. For quorum queues, does `reject-publish` enforce an exact byte-level cutoff?
+24. A publish fans out to two queues and one rejects. Can the producer receive NACK even though the other queue accepted the event?
+25. How can TTL and dead-lettering shrink the source queue without reducing total cluster disk?
+26. Why can quorum queue at-least-once dead-lettering keep messages in the source queue longer?
+27. Why does ACKing on a quorum queue not immediately increase free disk?
+28. How did RabbitMQ 4.3 improve compaction under out-of-order ACKs and lingering unacked messages?
+29. If a Pod/PVC shows the expanded size yet the disk alarm stays active, what should you check?
+30. When a disk alarm is active, which actions take priority and which must be strictly avoided?
+31. Why is a publisher confirm timeout UNKNOWN rather than guaranteed un-published?
+32. What is the difference between blocked producers and a broker having lost quorum?
+33. Why can sharing one connection for both publish and consume complicate isolating resource alarms?
+34. When testing disk alarms in a lab, can you raise `disk_free_limit` **temporarily** instead of filling the disk?
+35. In postmortems, why is Total=0 insufficient to assert all business events completed?
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-Nguồn dưới đây là tài liệu chính thức về **disk, backlog, queue limits, alarms, metrics, publisher/consumer reliability và vận hành**. Đối chiếu **version RabbitMQ thực tế** vì quorum log compaction và một số queue policies đã thay đổi theo phiên bản.
+Sources below are official documentation on **disk, backlogs, queue limits, alarms, metrics, publisher/consumer reliability, and operations**. Cross-check your **actual RabbitMQ version**, as quorum log compaction and certain queue policies have changed across releases.
 
 - [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms)
 - [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms)

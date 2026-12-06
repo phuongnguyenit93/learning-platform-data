@@ -1,38 +1,38 @@
-# Khác biệt xử lý đường dẫn không tồn tại giữa --mount và -v
+# Differences in Handling Non-Existent Paths Between `--mount` and `-v`
 
-Giả sử một ứng dụng Docker đọc cấu hình từ thư mục `/srv/api/config` trên máy host. Người vận hành gõ nhầm `/srv/api/confg`, rồi dùng `-v` gắn vào container. Container có thể vẫn được tạo vì Docker **tự tạo một thư mục host rỗng** tại đường dẫn bị gõ sai. Ứng dụng sau đó báo thiếu cấu hình, tự tạo database mới hoặc ghi dữ liệu vào nơi không mong muốn.
+Suppose a Docker application reads its configuration from `/srv/api/config` on the host machine. An operator accidentally types `/srv/api/confg`, and uses `-v` to attach it to the container. The container may still be created because Docker **automatically creates an empty host directory** at the mistyped path. The application then reports missing configuration, initializes a new database, or writes data to an unintended location.
 
-Nếu thay bằng cú pháp **`--mount type=bind`** thông thường, Docker **báo lỗi khi đường dẫn nguồn bind không tồn tại**. Đây là khác biệt rất đáng quan tâm: một cách có thể che giấu typo bằng việc tạo thư mục; cách còn lại giúp phát hiện lỗi sớm.
+If you switch to the standard **`--mount type=bind`** syntax instead, Docker **fails with an error when the bind source path does not exist**. This difference is worth paying close attention to: one form can mask a typo by creating a directory, while the other helps catch errors early.
 
-Bài thuộc chương **Bind mount và tmpfs** của module Docker, gắn với kiến trúc Docker Engine, container, volume, Dockerfile, BuildKit, Compose và vận hành. Trọng tâm là phân biệt chính xác **bind source ở host** với **mount target trong container**, hiểu vì sao `--mount` và `-v` có hành vi khác nhau đối với path thiếu, thực hành được trên Engine Linux, tránh mất dấu dữ liệu khi triển khai và nhận biết các ngoại lệ dành cho named volume hoặc tmpfs.
+This lesson belongs to the **Bind Mounts and tmpfs** chapter of the Docker module, connecting with Docker Engine architecture, containers, volumes, Dockerfiles, BuildKit, Compose, and operations. The focus is on clearly distinguishing the **host bind source** from the **container mount target**, understanding why `--mount` and `-v` behave differently for missing paths, practicing on a Linux Engine, avoiding losing track of data during deployments, and recognizing the exceptions for named volumes and tmpfs.
 
-## 1. Quy tắc cốt lõi: phải xác định loại mount
+## 1. Core Rule: Identify the Mount Type First
 
-Với Docker CLI và cách dùng mặc định khi chạy Linux containers:
+With the Docker CLI and default behavior when running Linux containers:
 
-| Lệnh / cú pháp | Khi nguồn chưa tồn tại | Kết quả điển hình |
+| Command / syntax | When the source does not exist yet | Typical outcome |
 |---|---|---|
-| `--mount type=bind,source=/host/missing,target=/app/data` | Đường dẫn **host bind** thiếu | **Báo lỗi**; không tự tạo directory nguồn |
-| `-v /host/missing:/app/data` | Đường dẫn **host bind** thiếu | **Tự tạo directory** nguồn trên host, rồi thử gắn vào container |
-| `-v /host/missing:/app/data:ro` | Đường dẫn **host bind** thiếu | Vẫn có thể **tạo directory nguồn**; `ro` chỉ áp dụng cho mount |
-| `--mount type=volume,source=my-data,target=/data` | **Tên Docker volume** chưa có | Docker thường **tự tạo named volume** |
-| `-v my-data:/data` | **Tên Docker volume** chưa có | Docker thường **tự tạo named volume** |
-| `-v /data` | Chỉ có target, không có source đặt tên | Docker tạo một **anonymous volume** |
-| `--mount type=tmpfs,target=/scratch` | Không yêu cầu host source | Docker tạo **tmpfs tạm** tại target, không dùng quy tắc bind source |
+| `--mount type=bind,source=/host/missing,target=/app/data` | **Host bind** path is missing | **Fails with error**; does not auto-create the source directory |
+| `-v /host/missing:/app/data` | **Host bind** path is missing | **Auto-creates a source directory** on the host, then attempts to attach it to the container |
+| `-v /host/missing:/app/data:ro` | **Host bind** path is missing | Can still **create the source directory**; `ro` only applies to the mount |
+| `--mount type=volume,source=my-data,target=/data` | **Docker volume name** does not exist yet | Docker normally **auto-creates the named volume** |
+| `-v my-data:/data` | **Docker volume name** does not exist yet | Docker normally **auto-creates the named volume** |
+| `-v /data` | Target only, no named source | Docker creates an **anonymous volume** |
+| `--mount type=tmpfs,target=/scratch` | No host source required | Docker creates a **temporary tmpfs** at target; bind-source rules do not apply |
 
-Do đó:
+Therefore:
 
-- **Đúng:** `--mount type=bind` mặc định từ chối host path không tồn tại.
-- **Đúng:** `-v` với source là đường dẫn bind host có thể tự tạo **thư mục**, không phải một file trống.
-- **Sai:** “Mọi `--mount` đều báo lỗi khi source không tồn tại.” `type=volume` có hành vi tạo volume riêng.
-- **Sai:** “Mọi `-v` đều tạo thư mục host.” `-v my-data:/data` tạo Docker volume, còn `-v /data` tạo anonymous volume.
-- **Sai:** “Thêm `:ro` chắc chắn không làm thay đổi host.” `:ro` không bảo đảm Docker tránh tạo source host trước khi mount.
+- **True:** `--mount type=bind` rejects a non-existent host path by default.
+- **True:** `-v` with a host bind path as source can auto-create a **directory**, not an empty file.
+- **False:** "Every `--mount` fails when the source does not exist." `type=volume` has its own volume-creation behavior.
+- **False:** "Every `-v` creates a host directory." `-v my-data:/data` creates a Docker volume, and `-v /data` creates an anonymous volume.
+- **False:** "Adding `:ro` guarantees the host is never modified." `:ro` does not guarantee Docker avoids creating the host source before mounting.
 
-Những kết luận này xét **hành vi mặc định, không sử dụng các tùy chọn đặc biệt để chủ động tạo bind source**. Cách hỗ trợ tùy chọn có thể khác nhau theo Docker Engine, Docker CLI và Docker Compose; cần kiểm tra phiên bản thực tế trước khi dựa vào hành vi mở rộng.
+These conclusions examine **default behavior without special options that explicitly request creating the bind source**. Option support can vary across Docker Engine, Docker CLI, and Docker Compose; verify against your actual version before relying on extended behavior.
 
-## 2. Source và target: hai đường dẫn, hai vai trò
+## 2. Source and Target: Two Paths, Two Roles
 
-Một bind mount có hai đầu:
+A bind mount has two ends:
 
 ~~~bash
 docker run --rm \
@@ -40,37 +40,37 @@ docker run --rm \
   alpine:3.21 ls -la /etc/api
 ~~~
 
-- **`source=/srv/api/config`** là đường dẫn bên **filesystem mà Docker Engine nhìn thấy**. Trên Linux Docker Engine trực tiếp, thường là filesystem host. Trên Docker Desktop, có thể qua cơ chế ánh xạ host vào Linux VM/WSL. Với remote context, nó thuộc **remote Engine host**, không tự động thuộc laptop gọi Docker CLI.
-- **`target=/etc/api`** là nơi mount xuất hiện **bên trong container**. Docker có thể chuẩn bị mount point theo loại file/directory, nhưng yêu cầu về source host vẫn độc lập.
+- **`source=/srv/api/config`** is the path on the **filesystem seen by Docker Engine**. On a direct Linux Docker Engine, it is typically the host filesystem. On Docker Desktop, it may pass through host-to-Linux-VM/WSL mapping mechanisms. With a remote context, it belongs to the **remote Engine host**, not automatically to the laptop running the Docker CLI.
+- **`target=/etc/api`** is where the mount appears **inside the container**. Docker can prepare the mount point according to file/directory type, while the requirement on the host source remains independent.
 
 ~~~mermaid
 flowchart TD
-    CLI["docker run từ Docker CLI"] --> ENG["Docker Engine<br/>host hoặc VM/remote"]
+    CLI["docker run from Docker CLI"] --> ENG["Docker Engine<br/>host or VM/remote"]
     SRC["Host source<br/>/srv/api/config"] --> ENG
-    ENG --> CHECK{"Source của bind mount<br/>có tồn tại?"}
-    CHECK -->|"Có"| BIND["Gắn vào container<br/>target=/etc/api"]
-    CHECK -->|"Không, --mount type=bind"| ERR["Lỗi sớm:<br/>bind source path does not exist"]
-    CHECK -->|"Không, -v bind"| MKDIR["Tạo directory ở source host"]
+    ENG --> CHECK{"Does the bind mount<br/>source exist?"}
+    CHECK -->|"Yes"| BIND["Attach to container<br/>target=/etc/api"]
+    CHECK -->|"No, --mount type=bind"| ERR["Fail fast:<br/>bind source path does not exist"]
+    CHECK -->|"No, -v bind"| MKDIR["Create directory at host source"]
     MKDIR --> BIND
 ~~~
 
-**Thiếu source** khác **thiếu target**. Nếu target chưa có trong image, Docker có thể tạo mount point khi cấu hình hợp lệ. Nếu source là file nhưng target là thư mục đã tồn tại, hoặc ngược lại, có thể gặp lỗi kiểu `not a directory`. Không suy từ việc target được tạo rằng source host sẽ được tạo bằng `--mount`.
+**Missing source** differs from **missing target**. If the target does not exist in the image yet, Docker can create the mount point when the configuration is valid. If the source is a file while the target is an existing directory, or vice versa, you may get an error like `not a directory`. Do not infer from target creation that `--mount` will create the host source.
 
-### 2.1. Mount có thể che dữ liệu trong image
+### 2.1. Mounts Can Obscure Data in the Image
 
-Ví dụ Dockerfile đã đưa file `/etc/api/default.yml` vào image. Khi bạn gắn một thư mục host rỗng tại `/etc/api`, tiến trình container thấy **nội dung của mount**, khiến `default.yml` từ image bị che ở vị trí đó.
+For example, the Dockerfile already placed `/etc/api/default.yml` into the image. When you attach an empty host directory at `/etc/api`, the container process sees **the mount's contents**, hiding `default.yml` from the image at that location.
 
-Đó là lý do một lỗi gõ path có thể chuyển thành lỗi “ứng dụng không đọc được file dù Dockerfile đã COPY”. Trước khi rebuild image, phải xem **container thực sự được mount những gì**.
+That is why a path typo can turn into an error where "the application cannot read the file even though the Dockerfile ran COPY." Before rebuilding the image, inspect **what is actually mounted into the container**.
 
-### 2.2. Dockerfile không tạo host bind source
+### 2.2. A Dockerfile Does Not Create Host Bind Sources
 
-Một lệnh `RUN mkdir -p /etc/api` trong Dockerfile tạo **đường dẫn của image**, không tạo `/srv/api/config` trên máy host. Bind mount là cấu hình **lúc tạo container**, không phải thao tác copy thư mục host vào image.
+An instruction like `RUN mkdir -p /etc/api` in a Dockerfile creates a **path in the image**, not `/srv/api/config` on the host machine. A bind mount is a configuration applied **at container creation time**, not an operation that copies a host directory into the image.
 
-Cũng đừng nhầm với `RUN --mount=type=bind` trong BuildKit: cú pháp mount thuộc quá trình **build** có quy tắc input riêng, không phải đối tượng của bài này. Chúng ta đang xét `docker run --mount` và `docker run -v`.
+Also do not confuse this with `RUN --mount=type=bind` in BuildKit: mount syntax during the **build** process has its own input rules and is not the subject of this lesson. Here we examine `docker run --mount` and `docker run -v`.
 
-## 3. Cú pháp `--mount type=bind` và lỗi nguồn thiếu
+## 3. `--mount type=bind` Syntax and Missing-Source Errors
 
-Dạng tường minh:
+Explicit form:
 
 ~~~text
 docker run [DOCKER_OPTIONS] \
@@ -78,15 +78,15 @@ docker run [DOCKER_OPTIONS] \
   IMAGE [COMMAND] [ARG...]
 ~~~
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| `type=bind` | Chỉ rõ nguồn là một host file/directory | `type=bind` |
-| `source` hoặc `src` | Đường dẫn host nguồn | `source=/srv/api/config` |
-| `target` hoặc `dst` | Mount point trong container | `target=/etc/api` |
-| `readonly` hoặc `ro` | Gắn chỉ đọc trong container | `readonly` |
-| `bind-propagation` | Điều khiển cách mount lồng nhau lan truyền, dành cho trường hợp nâng cao | Chỉ dùng khi hiểu yêu cầu |
+| `type=bind` | Specifies the source is a host file/directory | `type=bind` |
+| `source` or `src` | Host source path | `source=/srv/api/config` |
+| `target` or `dst` | Mount point inside the container | `target=/etc/api` |
+| `readonly` or `ro` | Mount read-only inside the container | `readonly` |
+| `bind-propagation` | Controls how nested mounts propagate; for advanced cases | Use only when the requirement is understood |
 
-Nếu `/srv/api/config` không tồn tại:
+If `/srv/api/config` does not exist:
 
 ~~~bash
 docker run --rm \
@@ -94,26 +94,26 @@ docker run --rm \
   alpine:3.21 ls -la /etc/api
 ~~~
 
-Docker thường trả một lỗi gần như:
+Docker typically returns an error similar to:
 
 ~~~text
 invalid mount config for type "bind": bind source path does not exist: /srv/api/config
 ~~~
 
-Thông điệp chỉ là ví dụ; câu chữ cụ thể có thể thay đổi theo daemon/phiên bản. Quan trọng nhất là **container không được tạo theo cấu hình mount lỗi** và Docker không âm thầm tạo path nguồn ở hành vi mặc định.
+The exact wording is only an example; specific phrasing may vary by daemon/version. Most importantly, **no container is created with the broken mount configuration** and Docker does not silently create the source path under default behavior.
 
-### 3.1. Lợi ích fail-fast
+### 3.1. Fail-Fast Benefits
 
-Với các thư mục **phải tồn tại từ trước** như cấu hình ứng dụng, certificate, file dữ liệu được cấp phát hoặc database directory, lỗi sớm là một lớp bảo vệ vận hành:
+For directories that **must already exist**, such as application configuration, certificates, provisioned data files, or database directories, failing early is an operational safeguard:
 
-1. Phát hiện path bị gõ sai trước khi ứng dụng bắt đầu.
-2. Tránh tạo directory rỗng ở nơi không mong muốn.
-3. Tránh ứng dụng tạo một tập dữ liệu “mới” tại đường dẫn sai.
-4. Giúp hệ thống deployment báo lỗi rõ ràng để điều tra.
+1. Catches mistyped paths before the application starts.
+2. Avoids creating empty directories in unintended places.
+3. Prevents the application from creating a "new" dataset at the wrong path.
+4. Lets the deployment system surface clear errors for investigation.
 
-**Nhưng fail-fast chỉ kiểm tra path không tồn tại.** Nếu path sai đã có sẵn — chẳng hạn nó vừa được `-v` tạo ra hôm qua — `--mount` cũng có thể gắn vào path đó thành công. Vẫn cần kiểm tra **đúng source, đúng loại file và đúng nội dung**.
+**However, fail-fast only checks whether the path is absent.** If the wrong path already exists—for example, it was created yesterday by `-v`—`--mount` can still attach to that path successfully. You still need to verify the **right source, right file type, and right content**.
 
-### 3.2. Read-only không thay đổi yêu cầu tồn tại
+### 3.2. Read-Only Does Not Change the Existence Requirement
 
 ~~~bash
 docker run --rm \
@@ -121,25 +121,25 @@ docker run --rm \
   alpine:3.21 ls -la /etc/api
 ~~~
 
-Nếu source thiếu, lệnh này vẫn được kỳ vọng **thất bại**, không tự tạo source. `readonly` chỉ giới hạn quyền ghi qua mount sau khi mount được tạo hợp lệ.
+If the source is missing, this command is still expected to **fail**, not auto-create the source. `readonly` only restricts writes through the mount once the mount is validly created.
 
-## 4. Cú pháp `-v`: vì sao đường dẫn host thiếu thành directory?
+## 4. `-v` Syntax: Why Does a Missing Host Path Become a Directory?
 
-Dạng ngắn:
+Shorthand form:
 
 ~~~text
 docker run -v SOURCE:TARGET[:OPTIONS] IMAGE
 ~~~
 
-Khi `SOURCE` là **đường dẫn tuyệt đối trên host Linux**:
+When `SOURCE` is an **absolute path on a Linux host**:
 
 ~~~bash
 docker run --rm -v /srv/api/confg:/etc/api alpine:3.21 ls -la /etc/api
 ~~~
 
-Nếu `/srv/api/confg` chưa tồn tại, Docker có thể **tạo nó thành một directory** rồi mount vào `/etc/api`. Vì thế lệnh có thể không báo thiếu source, nhưng thư mục target trống và ứng dụng phát hiện không có cấu hình.
+If `/srv/api/confg` does not exist yet, Docker can **create it as a directory** and mount it at `/etc/api`. As a result, the command may not report a missing source, yet the target directory is empty and the application finds no configuration.
 
-### 4.1. Thêm `:ro` vẫn có thể tạo source
+### 4.1. Adding `:ro` Can Still Create the Source
 
 ~~~bash
 docker run --rm \
@@ -147,11 +147,11 @@ docker run --rm \
   alpine:3.21 ls -la /etc/api
 ~~~
 
-Dù mount được đánh dấu chỉ đọc, bước **tạo directory host source** vẫn có thể xảy ra trước khi Docker gắn mount. `:ro` ngăn ghi qua mount trong container, không phải chế độ “không tạo đường dẫn host”.
+Even though the mount is marked read-only, the step of **creating the host source directory** can still happen before Docker attaches the mount. `:ro` prevents writing through the mount from inside the container; it is not a "do not create host paths" mode.
 
-### 4.2. Nếu nguồn định là file nhưng bị gõ sai
+### 4.2. If the Source Was Meant to Be a File but Was Mistyped
 
-Giả sử đúng là file `/srv/api/config.yml` nhưng bạn dùng:
+Suppose the real file is `/srv/api/config.yml`, but you run:
 
 ~~~bash
 docker run --rm \
@@ -159,31 +159,31 @@ docker run --rm \
   alpine:3.21 cat /etc/api/config.yml
 ~~~
 
-Docker có thể tạo `/srv/api/confg.yml` thành **directory**, mặc dù tên kết thúc bằng `.yml`. Kết quả tiếp theo tùy trạng thái target:
+Docker can create `/srv/api/confg.yml` as a **directory**, even though the name ends in `.yml`. The subsequent outcome depends on the target's state:
 
-- Có thể thất bại vì cố mount một directory lên file có sẵn trong image.
-- Có thể tạo mount point directory rồi lệnh `cat` báo `Is a directory`.
-- Có thể khiến ứng dụng báo cấu hình không đọc được.
+- It may fail trying to mount a directory onto an existing file in the image.
+- It may create a directory mount point and then `cat` reports `Is a directory`.
+- It may cause the application to report an unreadable configuration.
 
-Nếu lệnh lỗi, **directory nguồn bị tạo nhầm có thể vẫn còn trên host**. Đuôi `.yml` không biến directory thành file. Luôn xác minh nguồn là regular file nếu ứng dụng yêu cầu file.
+If the command fails, **the mistakenly created source directory may remain on the host**. A `.yml` extension does not turn a directory into a file. Always verify the source is a regular file when the application expects a file.
 
-### 4.3. Vì sao không nên sử dụng path tương đối một cách mơ hồ?
+### 4.3. Why Relative Paths Should Not Be Used Ambiguously
 
-Với `docker run -v`, nên dùng **đường dẫn host tuyệt đối** khi muốn bind. Chuỗi:
+With `docker run -v`, use **absolute host paths** when you want a bind mount. The string:
 
 ~~~bash
 docker run --rm -v data:/app/data alpine:3.21 ls /app/data
 ~~~
 
-thường được hiểu là **named volume `data`**, không phải thư mục tương đối `./data` trên host. Tùy môi trường và cú pháp, path tương đối có thể bị từ chối hoặc được xử lý khác kỳ vọng. Không sao chép quy tắc xử lý `./data` của Compose sang Docker CLI mà không kiểm tra.
+is normally interpreted as a **named volume `data`**, not a relative `./data` directory on the host. Depending on environment and syntax, relative paths may be rejected or handled differently from expectations. Do not copy Compose's `./data` resolution rules to the Docker CLI without testing.
 
-## 5. Lab A — Chứng minh hai hành vi trên cùng source thiếu
+## 5. Lab A — Demonstrating Both Behaviors on the Same Missing Source
 
-Lab này dùng duy nhất một thư mục tạm do người học tạo và image Alpine. Không sử dụng dữ liệu production, không thay đổi daemon config và không cần Docker socket mount.
+This lab uses only a temporary directory created by the learner and the Alpine image. Do not use production data, do not change daemon configuration, and do not mount the Docker socket.
 
-**Yêu cầu:** Docker Engine chạy Linux containers, shell Bash/macOS/WSL có `mktemp`, image `alpine:3.21` có sẵn hoặc có thể pull. Nếu dùng Windows PowerShell trực tiếp, xem mục 7.
+**Requirements:** Docker Engine running Linux containers, a Bash/macOS/WSL shell with `mktemp`, and the `alpine:3.21` image available or pullable. If using Windows PowerShell directly, see section 7.
 
-### 5.1. Chuẩn bị source đúng và source cố ý thiếu
+### 5.1. Prepare an Existing Source and an Intentionally Missing Source
 
 ~~~bash
 LAB_ROOT="$(mktemp -d)"
@@ -198,9 +198,9 @@ test -f "$EXISTING/app.conf"
 test ! -e "$MISSING"
 ~~~
 
-Các biến này chỉ tồn tại trong phiên shell đang chạy. Ghi nhận đường dẫn hiển thị để tránh thao tác nhầm nơi khi dọn.
+These variables exist only in the current shell session. Note the displayed path so you do not operate on the wrong location during cleanup.
 
-### 5.2. Khi source có thật, hai cú pháp đều đọc được
+### 5.2. When the Source Exists, Both Syntaxes Read It
 
 ~~~bash
 docker run --rm \
@@ -212,13 +212,13 @@ docker run --rm \
   alpine:3.21 cat /config/app.conf
 ~~~
 
-Kết quả dự kiến từ mỗi lệnh:
+Expected output from each command:
 
 ~~~text
 setting=expected
 ~~~
 
-### 5.3. Khi source thiếu, `--mount` thất bại
+### 5.3. When the Source Is Missing, `--mount` Fails
 
 ~~~bash
 test ! -e "$MISSING"
@@ -231,17 +231,17 @@ printf 'Exit code from previous docker run: %s\n' "$?"
 test ! -e "$MISSING" && echo "host-source-still-missing"
 ~~~
 
-**Lệnh `docker run` được kỳ vọng trả exit code khác 0** và thông báo nguồn bind không tồn tại. Trên shell bật `set -e`, lệnh thất bại có thể làm script dừng; hãy chạy trong phiên tương tác hoặc xử lý exit code theo cách test phù hợp.
+**The `docker run` command is expected to return a non-zero exit code** and report that the bind source does not exist. In shells with `set -e` enabled, a failing command can terminate the script; run this in an interactive session or handle the exit code appropriately in tests.
 
-Kết quả cuối nên có:
+The final output should include:
 
 ~~~text
 host-source-still-missing
 ~~~
 
-Điều đó cho thấy `--mount type=bind` chưa tạo source.
+This shows `--mount type=bind` did not create the source.
 
-### 5.4. Khi source thiếu, `-v` tạo directory và file bên trong
+### 5.4. When the Source Is Missing, `-v` Creates the Directory and a File Inside
 
 ~~~bash
 test ! -e "$MISSING"
@@ -255,16 +255,16 @@ test -d "$MISSING" && echo "new-host-directory-created"
 cat "$MISSING/result.txt"
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 new-host-directory-created
 written-via-v
 ~~~
 
-Giải thích: `-v` đã tạo source host directory, rồi container ghi `result.txt` vào mount. Dù container bị xóa bằng `--rm`, file đó vẫn tồn tại **trên filesystem nguồn của host**.
+Explanation: `-v` created the host source directory, and then the container wrote `result.txt` into the mount. Even though the container was removed with `--rm`, that file still exists **on the host source filesystem**.
 
-### 5.5. Bây giờ `--mount` lại thành công với source sai ấy
+### 5.5. Now `--mount` Succeeds Using That Wrong Source
 
 ~~~bash
 docker run --rm \
@@ -272,11 +272,11 @@ docker run --rm \
   alpine:3.21 cat /config/result.txt
 ~~~
 
-Kết quả là `written-via-v`, vì source **đã tồn tại từ bước `-v` trước**. Đây là giới hạn của việc chỉ kiểm tra `-e`/tồn tại: đường dẫn sai có thể đã trở thành đường dẫn hợp lệ về mặt filesystem.
+The output is `written-via-v`, because the source **already exists from the earlier `-v` step**. This is the limitation of checking only `-e`/existence: a wrong path may already have become a valid filesystem path.
 
-### 5.6. Dọn dữ liệu lab có kiểm soát
+### 5.6. Controlled Lab Data Cleanup
 
-Kiểm tra lại **đúng thư mục tạm** trước khi dọn:
+Review **the exact temporary directory** before deleting:
 
 ~~~bash
 printf 'Review lab directory before deletion: %s\n' "$LAB_ROOT"
@@ -284,13 +284,13 @@ ls -la "$LAB_ROOT"
 ls -la "$MISSING"
 ~~~
 
-Sau khi xác nhận không có dữ liệu ngoài lab, xóa các file/thư mục thực hành bằng công cụ quản lý file phù hợp. Không dùng `rm -rf` với biến môi trường chưa được kiểm tra và không dọn bằng `docker system prune`: dữ liệu thực hành này nằm trên **host source**, không phải đối tượng image/volume do Docker tự quản lý.
+After confirming there is no non-lab data, delete the practice files/directories using the appropriate file management tool. Do not run `rm -rf` with unchecked environment variables and do not clean up with `docker system prune`: this lab data resides on the **host source**, not in Docker-managed image/volume objects.
 
-## 6. Lab B — Nguồn là file cấu hình nhưng Docker tạo directory
+## 6. Lab B — Source Intended as a Config File, Yet Docker Creates a Directory
 
-Lab này cố ý dùng một tên file sai, để chứng minh `-v` không tạo file trống.
+This lab intentionally uses a mistyped filename to prove `-v` does not create an empty file.
 
-### 6.1. Tạo một file thật và một source bị gõ thiếu chữ
+### 6.1. Create a Real File and a Mistyped Source
 
 ~~~bash
 FILE_LAB="$(mktemp -d)"
@@ -305,7 +305,7 @@ test -f "$RIGHT_FILE"
 test ! -e "$WRONG_FILE"
 ~~~
 
-### 6.2. Thử với `--mount type=bind`
+### 6.2. Try with `--mount type=bind`
 
 ~~~bash
 docker run --rm \
@@ -313,9 +313,9 @@ docker run --rm \
   alpine:3.21 cat /etc/lab.conf
 ~~~
 
-Lệnh **được kỳ vọng thất bại do bind source thiếu**. Không nên tạo `ap.conf` thành file hay directory.
+The command is **expected to fail due to a missing bind source**. It should not create `ap.conf` as either a file or a directory.
 
-### 6.3. Thử với `-v`
+### 6.3. Try with `-v`
 
 ~~~bash
 docker run --rm \
@@ -325,17 +325,17 @@ docker run --rm \
 test -d "$WRONG_FILE" && echo "mistyped-file-became-directory"
 ~~~
 
-Bước `docker run` có thể trả lỗi type mismatch hoặc thực thi `cat` rồi báo target là directory. Điểm cần quan sát là **source trên host `ap.conf` đã được tạo thành directory** trong hành vi mặc định.
+The `docker run` step may return a type mismatch error or run `cat` and report the target is a directory. The key observation is that **the host source `ap.conf` was created as a directory** under default behavior.
 
-Nếu gặp thông báo tương tự:
+If you encounter a message similar to:
 
 ~~~text
 Are you trying to mount a directory onto a file (or vice-versa)?
 ~~~
 
-hãy kiểm tra **loại thực tế của nguồn** thay vì chỉ sửa đường dẫn đích trong container hoặc thêm quyền `:ro`.
+check the **actual type of the source** rather than merely changing the container target path or adding `:ro`.
 
-### 6.4. Gắn file đúng
+### 6.4. Mount the Right File
 
 ~~~bash
 docker run --rm \
@@ -343,19 +343,19 @@ docker run --rm \
   alpine:3.21 cat /etc/lab.conf
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 mode=demo
 ~~~
 
-Trong thực tế, file nguồn có thể là certificate hoặc ứng dụng config chứa secrets. Khi đó **không in nội dung file nhạy cảm** ra log để thử mount. Hãy dùng một marker không nhạy cảm, test quyền đọc và validation thích hợp của ứng dụng.
+In practice, the source file may be a certificate or application config containing secrets. In that case, **do not print sensitive file contents** to logs to test a mount. Use a non-sensitive marker, test read permissions, and run proper application validation.
 
-## 7. PowerShell và Docker Desktop trên Windows
+## 7. PowerShell and Docker Desktop on Windows
 
-Trong PowerShell, dùng cú pháp riêng để tạo thư mục host và truyền đường dẫn Windows. Ví dụ này dùng **Docker Desktop Linux containers**, không áp dụng nguyên xi cho Windows containers hoặc remote Engine.
+In PowerShell, use dedicated syntax to create host directories and pass Windows paths. This example uses **Docker Desktop Linux containers** and does not apply directly to Windows containers or remote Engines.
 
-### 7.1. Tạo thư mục lab mới
+### 7.1. Create a New Lab Directory
 
 ~~~powershell
 $lab = Join-Path $PWD.Path "docker-bind-path-lab"
@@ -370,18 +370,18 @@ Test-Path -LiteralPath $existing -PathType Container
 Test-Path -LiteralPath $missing
 ~~~
 
-Nếu `$missing` đã tồn tại từ một lần chạy trước, **chọn tên mới** thay vì xóa thư mục có thể chứa dữ liệu.
+If `$missing` already exists from a previous run, **choose a new name** rather than deleting a directory that might contain data.
 
-### 7.2. Thử `--mount` với source thiếu
+### 7.2. Test `--mount` with a Missing Source
 
 ~~~powershell
 docker run --rm --mount "type=bind,source=$missing,target=/config" alpine:3.21 ls -la /config
 Test-Path -LiteralPath $missing
 ~~~
 
-Lệnh Docker được kỳ vọng thất bại; `Test-Path` vẫn là `False` khi Docker Engine/đường dẫn được hỗ trợ như ví dụ.
+The Docker command is expected to fail; `Test-Path` remains `False` when Docker Engine and paths are supported as in the example.
 
-### 7.3. Thử `-v` với source thiếu
+### 7.3. Test `-v` with a Missing Source
 
 ~~~powershell
 docker run --rm -v "$($missing):/config" alpine:3.21 sh -c 'echo created-on-host > /config/result.txt'
@@ -389,20 +389,20 @@ Test-Path -LiteralPath $missing -PathType Container
 Get-Content -LiteralPath (Join-Path $missing "result.txt")
 ~~~
 
-Cách dùng `$($missing)` giúp PowerShell tách biến khỏi dấu hai chấm trong cú pháp `-v`.
+Using `$($missing)` helps PowerShell separate the variable from the colon in `-v` syntax.
 
-**Giới hạn nền tảng:**
+**Platform constraints:**
 
-- Docker Desktop có cơ chế chuyển đổi đường dẫn host Windows sang đường dẫn được Linux Engine nhìn thấy. Thư mục không được chia sẻ hoặc permission không phù hợp có thể gây lỗi riêng.
-- Chế độ tích hợp WSL 2, mount đường dẫn Linux `/home/...` và thư mục `C:\...` không đồng nhất về hiệu năng và cách cấp quyền.
-- Docker context trỏ tới remote Engine **không tự chuyển file local Windows sang remote filesystem**. Khi đó các lệnh lab có thể không phù hợp.
-- Không sao chép nguyên phép kiểm tra `test -d` và cú pháp biến môi trường của Bash sang PowerShell.
+- Docker Desktop has a translation mechanism from Windows host paths to paths seen by the Linux Engine. Unshared directories or unsuitable permissions can cause distinct errors.
+- In WSL 2 integration mode, mounting Linux `/home/...` paths versus `C:\...` directories differs in performance and permission handling.
+- A Docker context pointing to a remote Engine **does not automatically transfer local Windows files to the remote filesystem**. In that case, these lab commands may not apply.
+- Do not copy Bash `test -d` checks and environment variable syntax verbatim into PowerShell.
 
-Trước khi dọn, xem giá trị `$lab` và kiểm tra thư mục. Không dùng `Remove-Item -Recurse -Force` trên path chưa xác nhận.
+Before cleaning up, inspect the value of `$lab` and check the directory. Do not run `Remove-Item -Recurse -Force` on an unverified path.
 
-## 8. Docker context: ai tạo directory trên máy nào?
+## 8. Docker Context: Who Creates the Directory on Which Machine?
 
-`docker run` hoạt động với **Docker Engine trong context hiện tại**:
+`docker run` operates against the **Docker Engine in the active context**:
 
 ~~~bash
 docker context show
@@ -410,7 +410,7 @@ docker context ls
 docker info --format '{{.Name}}'
 ~~~
 
-Với remote context tên giả định `remote-host`:
+With a hypothetical remote context named `remote-host`:
 
 ~~~bash
 docker --context remote-host run --rm \
@@ -418,9 +418,9 @@ docker --context remote-host run --rm \
   alpine:3.21 ls /config
 ~~~
 
-`remote-host` phải được thay bằng context thật. Source `/srv/api/config` được kiểm tra tại **host của remote Docker Engine**, không phải laptop đang gọi CLI.
+`remote-host` must be replaced with an actual context. The source `/srv/api/config` is checked on the **remote Docker Engine host**, not the laptop running the CLI.
 
-Nếu dùng:
+If you run:
 
 ~~~bash
 docker --context remote-host run --rm \
@@ -428,17 +428,17 @@ docker --context remote-host run --rm \
   alpine:3.21 ls /config
 ~~~
 
-và đường dẫn sai chưa có ở remote host, Docker có thể tạo directory **trên remote host**. Người vận hành nhìn trong laptop rồi không thấy đường dẫn mới, dẫn đến chẩn đoán sai.
+and the wrong path does not yet exist on the remote host, Docker can create the directory **on the remote host**. The operator looks on their laptop, does not see a new path, and reaches a wrong diagnosis.
 
-### 8.1. Bind mount không phải cơ chế upload file
+### 8.1. A Bind Mount Is Not a File Upload Mechanism
 
-Khác với việc gửi build context trong `docker build`, bind mount không tự sao chép source file từ Docker CLI machine đến Docker daemon machine. Source phải có trên filesystem mà Engine có thể tiếp cận.
+Unlike sending a build context in `docker build`, a bind mount does not automatically copy source files from the Docker CLI machine to the Docker daemon machine. The source must exist on a filesystem reachable by the Engine.
 
-Để chạy image trên nhiều node và sử dụng cùng dữ liệu, cần storage được chia sẻ theo kiến trúc, volume driver tương thích, backup/migration hoặc dịch vụ dữ liệu riêng. Bind mount một host path bất kỳ không tạo ra shared storage giữa các node.
+To run an image across multiple nodes using the same data, you need architecturally shared storage, a compatible volume driver, backup/migration, or a dedicated data service. Bind-mounting an arbitrary host path does not create shared storage across nodes.
 
-## 9. Named volume: ngoại lệ quan trọng đối với `--mount`
+## 9. Named Volumes: An Important Exception to `--mount`
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -451,20 +451,20 @@ docker run --rm \
   alpine:3.21 cat /data/file.txt
 ~~~
 
-Đây là **named volume**, không phải bind source. Khi tên `bind-path-lesson-data` chưa tồn tại, Docker thường **tự tạo volume**, bất kể bạn dùng `--mount type=volume` hay `-v name:target`.
+This is a **named volume**, not a bind source. When `bind-path-lesson-data` does not exist yet, Docker usually **auto-creates the volume**, regardless of whether you use `--mount type=volume` or `-v name:target`.
 
-Vì vậy, tên volume bị gõ sai có thể tạo **volume mới rỗng** với **cả hai cú pháp**. Không nên dùng quy tắc fail-fast của bind source để tin rằng `--mount type=volume` sẽ ngăn typo volume name.
+Therefore, a mistyped volume name can create a **new empty volume** with **both syntaxes**. Do not apply the fail-fast rule of bind sources and assume `--mount type=volume` will catch a volume-name typo.
 
-### 9.1. Làm sao bảo đảm volume bắt buộc phải tồn tại?
+### 9.1. How to Ensure a Volume Must Already Exist
 
-Kiểm tra trước:
+Check beforehand:
 
 ~~~bash
 docker volume ls
 docker volume inspect bind-path-lesson-data
 ~~~
 
-Trong Docker Compose, nếu volume được quản lý riêng với dự án và bắt buộc phải có, có thể khai báo **external volume**, để Compose báo lỗi khi không tìm được:
+In Docker Compose, if a volume is managed separately from the project and must already exist, you can declare an **external volume** so Compose fails when it cannot find it:
 
 ~~~yaml
 services:
@@ -480,29 +480,29 @@ volumes:
     name: organization-existing-data
 ~~~
 
-Tên `organization-existing-data` chỉ là ví dụ, phải được cấp phát trước bởi quản trị viên. Nó không tự cung cấp dữ liệu giữa các Engine độc lập nếu đang dùng local volume driver.
+The name `organization-existing-data` is only an example and must be pre-provisioned by an administrator. It does not automatically share data across independent Engines if the local volume driver is used.
 
-### 9.2. Anonymous volume lại là kiểu khác
+### 9.2. Anonymous Volumes Are Another Type
 
 ~~~bash
 docker run --rm -v /data alpine:3.21 ls -la /data
 ~~~
 
-Ở đây `/data` là **target** và Docker tạo anonymous volume. Nó không phải bind mount host directory `/data`. Anonymous volume có thể khó gắn lại nếu không ghi nhận tên, và có quy tắc xóa riêng.
+Here `/data` is the **target** and Docker creates an anonymous volume. It is not a bind mount of the host directory `/data`. Anonymous volumes can be hard to reattach if you do not record their names, and they follow separate cleanup rules.
 
-### 9.3. Dọn volume đúng tên
+### 9.3. Clean Up Named Volumes Explicitly
 
-Sau khi xác nhận chỉ lab sử dụng volume trên:
+Once you confirm only the lab uses the volume above:
 
 ~~~bash
 docker volume rm bind-path-lesson-data
 ~~~
 
-Đừng chạy lệnh xóa trước khi kiểm tra volume có dữ liệu cần giữ hay không. Volume bền vững **không đồng nghĩa có backup**; cần quy trình backup/khôi phục nếu sử dụng cho dữ liệu thật.
+Do not run the removal command before checking whether the volume holds data you need to keep. Persistent volumes **do not equal backups**; you need backup/restore procedures for real data.
 
-## 10. Tmpfs: không tồn tại khái niệm host bind source
+## 10. Tmpfs: No Concept of a Host Bind Source
 
-Đối với tmpfs mount trên Linux:
+For a tmpfs mount on Linux:
 
 ~~~bash
 docker run --rm \
@@ -511,26 +511,26 @@ docker run --rm \
   sh -c 'echo temporary > /scratch/example.txt; cat /scratch/example.txt'
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 docker run --rm --tmpfs /scratch:rw,size=16m alpine:3.21 \
   sh -c 'echo temporary > /scratch/example.txt'
 ~~~
 
-Tmpfs có những đặc điểm:
+Tmpfs has these characteristics:
 
-- **Không có source là host path** cần tồn tại trước. Vì vậy sự khác biệt `--mount type=bind` vs `-v host-path:target` **không áp dụng**.
-- Dữ liệu tmpfs là dữ liệu **tạm**; không dùng làm nơi lưu database cần tồn tại qua việc dừng và thay container.
-- Tmpfs tiêu thụ tài nguyên bộ nhớ và có thể chịu ảnh hưởng của chính sách swap/kernel; không nên tuyên bố rằng nội dung chắc chắn không bao giờ được ghi ra đĩa ở mọi môi trường.
-- Tùy chọn `tmpfs-size` giới hạn kích thước mount, không nhất thiết cấp phát sẵn toàn bộ số byte đó.
-- `-v` **không phải cú pháp khai báo tmpfs**; dùng `--mount type=tmpfs` hoặc `--tmpfs` trên môi trường hỗ trợ.
+- **There is no host path source** that must exist beforehand. Hence the difference between `--mount type=bind` and `-v host-path:target` **does not apply**.
+- Tmpfs data is **temporary**; do not use it to store databases that must survive container stops and replacements.
+- Tmpfs consumes memory resources and can be affected by swap/kernel policies; do not claim its contents are guaranteed never to be written to disk in every environment.
+- `tmpfs-size` caps the mount size; it does not necessarily pre-allocate all of those bytes up front.
+- `-v` is **not the syntax for declaring tmpfs**; use `--mount type=tmpfs` or `--tmpfs` in supported environments.
 
-Đây là phần mở rộng để người học không suy ra quy tắc kiểm tra host source cho mọi loại mount.
+This section is included so learners do not extrapolate host-source existence rules to every mount type.
 
-## 11. Docker Compose: cú pháp ngắn và long syntax với `create_host_path`
+## 11. Docker Compose: Short Syntax and Long Syntax with `create_host_path`
 
-Compose hỗ trợ short syntax:
+Compose supports short syntax:
 
 ~~~yaml
 services:
@@ -541,11 +541,11 @@ services:
       - ./config:/config:ro
 ~~~
 
-Với local Docker Compose, `./config` là đường dẫn tương đối của cấu hình Compose theo quy tắc phân giải path của Compose. Short syntax được giữ để tương thích với cách dùng cũ, nên Compose **có thể tạo thư mục host nguồn nếu nó chưa tồn tại**, tương tự cách dễ gây bất ngờ khi dùng `-v`.
+With local Docker Compose, `./config` is a relative path in the Compose configuration resolved per Compose's path-resolution rules. Short syntax is kept for backward compatibility, so Compose **can create the host source directory if it does not exist yet**, similar to the surprising behavior of `-v`.
 
-### 11.1. Cấu hình từ chối tự tạo source
+### 11.1. Configuring Compose to Refuse Auto-Creating the Source
 
-Dùng long syntax:
+Use long syntax:
 
 ~~~yaml
 services:
@@ -561,25 +561,25 @@ services:
           create_host_path: false
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `type: bind`: source là host directory.
-- `source: ./config`: đường dẫn host theo quy tắc Compose; không phải tên volume.
-- `read_only: true`: hạn chế ghi qua mount.
-- **`bind.create_host_path: false`**: yêu cầu Compose **không tự tạo host source khi thiếu**, phù hợp với mong muốn fail-fast khi file/thư mục cấu hình bắt buộc tồn tại.
+- `type: bind`: the source is a host directory.
+- `source: ./config`: a host path per Compose rules, not a volume name.
+- `read_only: true`: restricts writes through the mount.
+- **`bind.create_host_path: false`**: instructs Compose **not to auto-create a missing host source**, matching fail-fast expectations when a configuration file or directory must already exist.
 
-Trường `bind.create_host_path` là tùy chọn **Compose**, không phải trường `--mount` của Docker CLI để sao chép nguyên xi. Kiểm tra phiên bản Compose hỗ trợ và kết quả cấu hình đã chuẩn hóa trước khi triển khai.
+The `bind.create_host_path` field is a **Compose** option, not a Docker CLI `--mount` field to copy verbatim. Verify Compose version support and the normalized configuration output before deploying.
 
-### 11.2. Lab Compose nhỏ
+### 11.2. Small Compose Lab
 
-Trong một thư mục lab **mới**, tạo `compose.yaml` như trên, chưa tạo `./config`. Chạy:
+In a **new** lab directory, create `compose.yaml` as above without creating `./config`. Run:
 
 ~~~bash
 docker compose config
 docker compose run --rm reader
 ~~~
 
-Lệnh run được kỳ vọng thất bại vì source chưa có. Sau đó tạo **đúng source**:
+The run command is expected to fail because the source does not exist yet. Then create the **exact source**:
 
 ~~~bash
 mkdir -p config
@@ -588,17 +588,17 @@ printf 'setting=ready\n' > config/app.conf
 docker compose run --rm reader
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 setting=ready
 ~~~
 
-Không dùng một Compose project đang vận hành để thử nghiệm này. Nếu context của Compose trỏ đến backend khác hoặc đường dẫn tương đối không được hỗ trợ, cần kiểm tra chính sách path cho môi trường cụ thể.
+Do not use an active Compose project for this experiment. If the Compose context points to another backend or relative paths are unsupported, check the path policy for that specific environment.
 
-### 11.3. Cùng Compose nhưng volume và tmpfs không có quy tắc ấy
+### 11.3. In the Same Compose File, Volumes and tmpfs Follow Different Rules
 
-Ví dụ phân biệt:
+Distinguishing example:
 
 ~~~yaml
 services:
@@ -624,15 +624,15 @@ volumes:
   app_data:
 ~~~
 
-- `app_data` là **named volume**, được Compose quản lý và có thể tự tạo.
-- `/scratch` là **tmpfs**, không cần host source.
-- `./config` là **bind source**, cần tồn tại trước theo cấu hình `create_host_path: false`.
+- `app_data` is a **named volume**, managed by Compose and capable of being auto-created.
+- `/scratch` is **tmpfs**, needing no host source.
+- `./config` is a **bind source**, required to exist beforehand due to `create_host_path: false`.
 
-Đừng áp dụng `bind.create_host_path` lên volume hoặc tmpfs: nó dành cho bind mount.
+Do not apply `bind.create_host_path` to volumes or tmpfs: it is specifically for bind mounts.
 
-## 12. Quy trình triển khai an toàn khi source phải có sẵn
+## 12. Safe Deployment Workflow When the Source Must Already Exist
 
-Dùng `--mount` fail-fast là tốt, nhưng **preflight đúng loại nguồn** còn tốt hơn. Trên Linux host, trong một script triển khai đã được quản lý:
+Using fail-fast `--mount` is good, but **preflight-checking the exact source type** is even better. On a Linux host, inside a managed deployment script:
 
 ~~~bash
 SOURCE_DIR="/srv/api/config"
@@ -648,9 +648,9 @@ if [ ! -f "$SOURCE_DIR/app.conf" ]; then
 fi
 ~~~
 
-Đây là **đoạn script**, không phải lệnh nên paste trực tiếp vào terminal cá nhân nếu `exit 1` có thể đóng shell. Kiểm tra `-d` cho directory, `-f` cho file. Với dữ liệu quan trọng, còn kiểm tra schema, marker file, quyền truy cập, filesystem mount, expected owner và cấu hình deployment.
+This is a **script snippet**, not a command to paste directly into an interactive terminal where `exit 1` could close your shell. Check `-d` for directories and `-f` for files. For critical data, also check schemas, marker files, access permissions, filesystem mounts, expected ownership, and deployment configuration.
 
-Trong PowerShell có thể dùng:
+In PowerShell you can use:
 
 ~~~powershell
 $sourceDir = "C:\deploy\api\config"
@@ -662,53 +662,53 @@ if (-not (Test-Path -LiteralPath (Join-Path $sourceDir "app.conf") -PathType Lea
 }
 ~~~
 
-**Nếu đã chọn sai Docker context**, kiểm tra source local chưa đủ; phải chạy preflight đúng phía Engine host hoặc dùng cơ chế provisioning của node.
+**If you selected the wrong Docker context**, checking local sources is not enough; preflight checks must run on the Engine host side or use the node's provisioning mechanism.
 
-### 12.1. Quyền của path tự tạo có thể gây lỗi tiếp theo
+### 12.1. Permissions on Auto-Created Paths Can Cause Follow-On Errors
 
-Trên Docker Engine Linux rootful, daemon có thể tạo directory bind source bằng quyền owner khác user đang phát triển. Sau đó container chạy bằng user không phải root có thể gặp `Permission denied` khi ghi.
+On a rootful Linux Docker Engine, the daemon may create a bind source directory owned by a different user than the developer. Later, a container running as a non-root user may hit `Permission denied` when writing.
 
-Đừng giải quyết mọi lỗi bằng `chmod -R 777` hoặc `--privileged`. Hãy:
+Do not fix every error with `chmod -R 777` or `--privileged`. Instead:
 
-1. Cấp phát source đúng địa điểm bằng quy trình quản trị.
-2. Đặt UID/GID, mode hoặc ACL phù hợp với user bên trong container.
-3. Giới hạn phạm vi mount chỉ tới thư mục/file cần thiết.
-4. Kiểm tra SELinux/AppArmor hoặc user namespaces nếu hệ thống đang sử dụng.
-5. Giữ quyền đọc/ghi ở mức tối thiểu theo yêu cầu.
+1. Provision the source at the right location through administrative workflows.
+2. Set UID/GID, modes, or ACLs appropriate for the user inside the container.
+3. Scope the mount strictly to the required directory/file.
+4. Check SELinux/AppArmor or user namespaces if enabled on the system.
+5. Keep read/write permissions at the minimum required level.
 
-### 12.2. Không xóa vội directory được tạo do typo
+### 12.2. Do Not Hastily Delete a Directory Created by a Typo
 
-Nếu `-v` từng tạo directory sai và ứng dụng đã ghi dữ liệu vào đó, cần:
+If `-v` previously created a wrong directory and the application wrote data into it:
 
-- Xác định container nào đã sử dụng path qua `docker inspect`.
-- Tạm ngừng ghi hoặc phối hợp với ứng dụng để có điểm dữ liệu nhất quán.
-- Backup directory nhầm trước khi di chuyển.
-- Đánh giá migration/merge theo định dạng ứng dụng hoặc database.
-- Chỉ xóa directory khi đã xác minh dữ liệu cần giữ và phương án rollback.
+- Identify which container used the path via `docker inspect`.
+- Pause writes or coordinate with the application for a consistent data point.
+- Back up the wrong directory before moving anything.
+- Evaluate migration/merging according to the application or database format.
+- Only delete the directory after confirming what data must be kept and having a rollback plan.
 
-Sửa lại path đúng **không tự hợp nhất dữ liệu** đã ghi ở path sai. Đây có thể là sự cố tính toàn vẹn dữ liệu, không chỉ là lỗi Docker CLI.
+Fixing the path **does not automatically merge data** already written to the wrong path. That can be a data integrity incident, not merely a Docker CLI error.
 
-## 13. Chẩn đoán khi mount bất ngờ thành thư mục rỗng
+## 13. Troubleshooting When a Mount Unexpectedly Becomes an Empty Directory
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 |---|---|---|
-| `--mount type=bind` báo `bind source path does not exist` | Source thiếu, nhầm Docker context, source thuộc remote Engine | Xác minh path trên đúng daemon host; cấp phát đúng directory/file |
-| `-v` mount thành công nhưng target rỗng | Path gõ sai được Docker tạo mới, hoặc đang gắn đúng một directory rỗng | Xem `.Mounts` rồi kiểm tra source và dữ liệu kỳ vọng |
-| File `app.yml` biến thành directory | `-v` tạo nguồn host thiếu thành directory | Kiểm tra loại path; sao lưu trước khi dọn, tạo file đúng |
-| Thêm `:ro` vẫn có directory mới | Read-only áp dụng cho mount, không ngăn tạo source | Dùng preflight và `--mount type=bind` |
-| `-v data:/data` không dùng thư mục host | `data` được Docker hiểu là named volume | `docker volume ls`/`inspect` và `.Mounts.Type` |
-| `--mount type=volume` tự tạo volume sai tên | Tên Docker volume chưa tồn tại và được tự tạo | Kiểm tra volume name, dùng external volume trong Compose nếu bắt buộc đã có |
-| `--mount` vẫn chạy với path typo | Directory typo đã tồn tại từ trước | Kiểm tra marker file, type, owner, expected content |
-| `not a directory` khi mount file | Nguồn/đích không cùng loại file/directory | Xác minh `-f`/`-d`, cấu trúc image target |
-| Config trong image bỗng mất | Mount directory rỗng che file ở target | So sánh chạy có/không có mount, kiểm tra `Source` |
-| Docker Desktop báo path không được chia sẻ | File sharing, path translation, WSL backend | Chọn path được hỗ trợ, kiểm tra context và quyền |
-| Remote Engine tạo folder không thấy trên laptop | `-v` tác động lên host của daemon từ xa | Kiểm tra source trên remote host |
-| Compose long syntax vẫn tạo path | Chưa dùng `bind.create_host_path: false` hoặc tool version khác | `docker compose config`, xác nhận tính năng hỗ trợ |
-| `Permission denied` sau khi source được tạo | Owner/mode/UID/GID/host policy không khớp | Điều chỉnh quyền có kiểm soát, không mở quyền toàn cục |
-| Dùng tmpfs nhưng dữ liệu mất sau khi dừng | Tmpfs không bền vững | Dùng volume hoặc storage bền vững nếu cần lưu dữ liệu |
-| Dữ liệu cũ không xuất hiện khi tạo container mới | Đổi source, volume, Engine hoặc Compose project | So sánh `Mounts` của container cũ/mới và đường dẫn thực |
+| `--mount type=bind` reports `bind source path does not exist` | Missing source, wrong Docker context, source on remote Engine | Verify path on the right daemon host; provision the right directory/file |
+| `-v` mounts successfully, but target is empty | Mistyped path was newly created by Docker, or mounting an actually empty directory | Inspect `.Mounts`, then verify source and expected data |
+| `app.yml` file turns into a directory | `-v` created a missing host source as a directory | Check path type; back up before cleanup, create the proper file |
+| Adding `:ro` still created a new directory | Read-only applies to the mount, not source preparation | Use preflight checks and `--mount type=bind` |
+| `-v data:/data` does not use a host directory | `data` is interpreted by Docker as a named volume | `docker volume ls`/`inspect` and `.Mounts.Type` |
+| `--mount type=volume` auto-creates a mistyped volume | Volume name did not exist and was auto-created | Verify volume name; use external volume in Compose if it must already exist |
+| `--mount` still runs with a mistyped path | The mistyped directory already existed earlier | Check marker files, type, owner, and expected content |
+| `not a directory` when mounting a file | Source/target mismatch between file and directory | Verify `-f`/`-d` and the image target layout |
+| Config baked into image suddenly disappears | Empty directory mount obscures file at target | Compare running with/without mount; inspect `Source` |
+| Docker Desktop reports path is not shared | File sharing, path translation, WSL backend | Pick a supported path; check context and permissions |
+| Remote Engine creates folder not visible on laptop | `-v` acted on the remote daemon's host | Check source on the remote host |
+| Compose long syntax still creates path | Missing `bind.create_host_path: false` or different tool version | Run `docker compose config`; verify feature support |
+| `Permission denied` after source creation | Owner/mode/UID/GID/host policy mismatch | Adjust permissions in a controlled way; do not open global permissions |
+| Using tmpfs, yet data vanishes after stopping | Tmpfs is ephemeral | Use a volume or persistent storage if data must be kept |
+| Old data missing when creating a new container | Changed source, volume, Engine, or Compose project | Compare `Mounts` of old/new containers and actual paths |
 
-### 13.1. Các lệnh quan sát không thay đổi dữ liệu
+### 13.1. Read-Only Observation Commands
 
 ~~~bash
 docker context show
@@ -718,62 +718,62 @@ docker volume ls
 docker inspect CONTAINER_NAME --format '{{json .Mounts}}'
 ~~~
 
-Thay `CONTAINER_NAME` bằng container có thật. Kết quả `.Mounts` của container có thể cho biết:
+Replace `CONTAINER_NAME` with an actual container. The `.Mounts` output of a container shows:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `Type` | `bind`, `volume`, `tmpfs` hoặc loại mount khác |
-| `Source` | Source thực mà Docker Engine đã sử dụng, nếu có |
-| `Destination` | Target bên trong container |
-| `RW` | Docker báo mount đang có quyền ghi hay chỉ đọc |
-| `Name` | Tên volume nếu là Docker-managed volume |
-| `Driver` | Volume driver, khi có |
+| `Type` | `bind`, `volume`, `tmpfs`, or another mount type |
+| `Source` | Actual source used by Docker Engine, if any |
+| `Destination` | Target inside the container |
+| `RW` | Whether Docker reports the mount as writable or read-only |
+| `Name` | Volume name if it is a Docker-managed volume |
+| `Driver` | Volume driver, if applicable |
 
-Lệnh `docker inspect` **không chứng minh** file ở source đúng nội dung mong muốn. Hãy đối chiếu thêm với đường dẫn đã cấp phát, quyền và các marker file cần thiết.
+`docker inspect` **does not prove** that files in the source have the right expected content. Cross-check against the provisioned path, permissions, and required marker files.
 
-### 13.2. Trình tự điều tra để tránh mất dữ liệu
+### 13.2. Investigation Sequence to Avoid Data Loss
 
-1. Xác định Docker context/Engine đang chạy.
-2. Xác định mount type: bind, volume hay tmpfs.
-3. Đọc source thực từ `docker inspect` và xác minh đường dẫn trên host Engine.
-4. Kiểm tra source **tồn tại, đúng loại file/directory, đúng nội dung**.
-5. Xác định target có che file từ image hay không.
-6. Kiểm tra permission, readonly, UID/GID, SELinux và file sharing khi cần.
-7. Nếu directory được tạo nhầm đã có dữ liệu, **backup/migration** trước khi chỉnh/xóa.
-8. Sửa cấu hình triển khai, tạo container mới, theo dõi log, healthcheck và đường dẫn lưu trữ thực.
+1. Identify the active Docker context/Engine.
+2. Identify the mount type: bind, volume, or tmpfs.
+3. Read the actual source from `docker inspect` and verify the path on the Engine host.
+4. Confirm the source **exists, is the right file/directory type, and holds the right content**.
+5. Determine whether the target obscures files from the image.
+6. Check permissions, readonly, UID/GID, SELinux, and file sharing as needed.
+7. If a mistakenly created directory already contains data, **back up/migrate** before modifying or deleting it.
+8. Fix the deployment configuration, recreate the container, and monitor logs, healthchecks, and actual storage paths.
 
-Không chạy `docker system prune -a --volumes` để sửa lỗi bind source: lệnh này có thể tác động nhiều image/volume dự án khác và không thay thế việc xác định path host.
+Do not run `docker system prune -a --volumes` to fix a bind source issue: that command can affect images/volumes of many other projects and does not replace checking the host path.
 
-## 14. Bài tập tổng hợp và tự đánh giá
+## 14. Comprehensive Exercise and Self-Assessment
 
-**Tình huống:** một API Java có file cấu hình ở `/srv/java-api/config/application.yml` trên host. Script deploy dùng `-v /srv/java-api/confg:/app/config:ro`, vô tình thiếu chữ `i`. Container tạo được nhưng ứng dụng không thấy cấu hình. Trong khi đó, một service Compose khác dùng `./uploads` để lưu file người dùng và không được phép tạo một thư mục rỗng khi triển khai sai path.
+**Scenario:** A Java API has a configuration file at `/srv/java-api/config/application.yml` on the host. The deploy script uses `-v /srv/java-api/confg:/app/config:ro`, accidentally omitting the letter `i`. The container starts, yet the application cannot find the configuration. Meanwhile, another Compose service uses `./uploads` to store user files and must never create an empty directory on a mistyped deployment path.
 
-Hãy thực hiện trong thư mục lab độc lập và trả lời:
+Carry out the steps in an independent lab directory and answer:
 
-| Bước | Minh chứng | Câu hỏi cần giải thích |
+| Step | Evidence | Question to explain |
 |---|---|---|
-| 1 | Phân tích `source` và `target` trong lệnh deploy | Path nào thuộc host Engine, path nào thuộc container? |
-| 2 | Dự đoán hậu quả khi dùng `-v` với `confg` còn thiếu | Vì sao Docker có thể tạo directory rỗng? |
-| 3 | Thay bằng `--mount type=bind` với path thiếu | Vì sao lệnh báo lỗi sớm? |
-| 4 | Chạy Lab A, đọc output các lần tạo container | Vì sao cùng một source thiếu cho hai kết quả khác nhau? |
-| 5 | Chạy Lab B với nguồn được kỳ vọng là file | `-v` tạo file hay directory khi source thiếu? |
-| 6 | Dùng `docker inspect ... .Mounts` | Cột `Source` và `Type` có đủ để biết mount đúng nội dung không? |
-| 7 | Phân biệt `type=volume`, `type=tmpfs` | Vì sao không áp dụng máy móc quy tắc bind source? |
-| 8 | Viết Compose `bind.create_host_path: false` | Làm sao bắt lỗi thư mục chưa được cấp phát? |
-| 9 | Kiểm tra quyền và file cấu hình | Tại sao source tồn tại vẫn có thể khiến ứng dụng lỗi? |
-| 10 | Thiết kế quy trình backup khi app đã ghi vào path sai | Tại sao không được xóa directory lạ ngay lập tức? |
+| 1 | Analyze `source` and `target` in the deploy command | Which path belongs to the Engine host, and which belongs to the container? |
+| 2 | Predict the consequence of using `-v` with missing `confg` | Why can Docker create an empty directory? |
+| 3 | Replace with `--mount type=bind` on the missing path | Why does the command fail early? |
+| 4 | Run Lab A and inspect outputs across container runs | Why did the same missing source yield two different outcomes? |
+| 5 | Run Lab B with a source expected to be a file | Does `-v` create a file or a directory when the source is missing? |
+| 6 | Use `docker inspect ... .Mounts` | Are `Source` and `Type` enough to know the mount has the right content? |
+| 7 | Distinguish `type=volume` and `type=tmpfs` | Why shouldn't bind-source rules be applied mechanically? |
+| 8 | Write Compose `bind.create_host_path: false` | How do you catch an unprovisioned directory? |
+| 9 | Check permissions and config files | Why can an existing source still cause an application error? |
+| 10 | Design a backup workflow when the app wrote to a wrong path | Why must an unfamiliar directory not be deleted immediately? |
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- **`--mount type=bind` với source host thiếu mặc định làm gì?** Báo lỗi, không tự tạo source.
-- **`-v /abs/missing:/data` với source host thiếu có thể làm gì?** Tạo **directory** tại nguồn rồi gắn vào container.
-- **`:ro` có ngăn việc tạo directory host bị thiếu không?** Không, vì nó hạn chế ghi qua mount chứ không thay đổi bước chuẩn bị source.
-- **Nếu source được kỳ vọng là file `.yml` nhưng thiếu thì sao?** Với `-v` nó có thể được tạo như directory và gây lỗi file/directory mismatch.
-- **`-v data:/data` có phải bind mount thư mục `./data` không?** Không; `data` thường là tên Docker volume.
-- **`--mount type=volume` với tên chưa có có báo lỗi như bind không?** Không; named volume có thể được tạo tự động.
-- **Tmpfs có kiểm tra source host tồn tại không?** Không vì tmpfs không có host bind source.
-- **Nếu path sai đã được `-v` tạo từ trước, đổi sang `--mount` có phát hiện không?** Không chắc; phải kiểm tra đúng source và nội dung.
-- **Đường dẫn bind với remote Engine thuộc máy nào?** Host của Docker Engine, không tự lấy từ máy gọi CLI.
-- **Cách Compose từ chối tự tạo bind host source là gì?** Long syntax `type: bind` với `bind.create_host_path: false` khi môi trường hỗ trợ.
+- **What does `--mount type=bind` do by default with a missing host source?** Fails with an error without auto-creating the source.
+- **What can `-v /abs/missing:/data` do with a missing host source?** Create a **directory** at the source and attach it to the container.
+- **Does `:ro` prevent creating a missing host directory?** No, because it restricts writing through the mount rather than changing source preparation.
+- **What happens if a source expected to be a `.yml` file is missing?** With `-v`, it may be created as a directory and cause a file/directory mismatch error.
+- **Is `-v data:/data` a bind mount of `./data`?** No; `data` is normally a Docker volume name.
+- **Does `--mount type=volume` with a non-existent name fail like bind?** No; named volumes can be auto-created.
+- **Does tmpfs check whether a host source exists?** No, because tmpfs has no host bind source.
+- **If a wrong path was already created earlier by `-v`, will switching to `--mount` catch it?** Not necessarily; you must verify the exact source and its contents.
+- **With a remote Engine, which machine does a bind path belong to?** The Docker Engine host, not automatically the machine calling the CLI.
+- **How does Compose refuse to auto-create a bind host source?** Long syntax `type: bind` with `bind.create_host_path: false` when supported by the environment.
 
-**Kết luận:** Với **bind mount**, `--mount type=bind` mặc định phát hiện **host source không tồn tại**, còn `-v` có thể âm thầm **tạo một directory mới**; với **named volume và tmpfs**, quy tắc khác. Hiểu đúng type/source/target, kết hợp preflight kiểm tra file, Compose long syntax và quan sát `docker inspect` sẽ giúp bạn tránh che mất cấu hình trong image, ghi dữ liệu nhầm vị trí và gây sự cố khó khôi phục khi vận hành Docker.
+**Conclusion:** For **bind mounts**, `--mount type=bind` catches a **non-existent host source** by default, whereas `-v` can silently **create a new directory**; for **named volumes and tmpfs**, different rules apply. Understanding type/source/target properly, combined with preflight file checks, Compose long syntax, and inspecting `docker inspect`, helps prevent obscuring image configs, writing data to the wrong location, and causing hard-to-recover Docker operational incidents.

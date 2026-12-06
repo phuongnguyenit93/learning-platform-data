@@ -1,12 +1,12 @@
-# Chuyển đổi thông điệp giữa các hợp đồng và phiên bản schema
+# Transforming Messages Between Contracts and Schema Versions
 
-> **Chương:** Mẫu tích hợp  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — học Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành Java producer/consumer, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm bài:** Thiết kế **message translator/upcaster** để tiếp nhận nhiều phiên bản hợp đồng (contract), kiểm tra nội dung, ánh xạ sang schema đích và chuyển tiếp an toàn qua ActiveMQ. Bài dùng ví dụ `OrderPaid` V1 → V2, **một transacted JMS Session** cho `receive → convert → send → commit`, đường cách ly cho input không hợp lệ, và kế hoạch nâng cấp không làm mất/trùng nghiệp vụ.
+> **Chapter:** Integration Patterns  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — learn Apache ActiveMQ Classic and Artemis for asynchronous communication using queues, topics, routing, and JMS; practice Java producers/consumers, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Lesson focus:** Designing a **message translator/upcaster** to ingest multiple contract versions, validate payloads, map to the target schema, and forward safely through ActiveMQ. The lesson uses `OrderPaid` V1 → V2 as an example, **a single transacted JMS Session** for `receive → convert → send → commit`, a quarantine path for invalid inputs, and an upgrade plan that avoids losing or duplicating business operations.
 
-## 1. Vấn đề thực tế: producer và consumer không nâng cấp cùng lúc
+## 1. Real-world problem: producers and consumers do not upgrade simultaneously
 
-Một hệ thống thanh toán đã phát sự kiện `OrderPaid` với cấu trúc V1:
+A payment system has been emitting `OrderPaid` events with the V1 structure:
 
 ```json
 {
@@ -17,7 +17,7 @@ Một hệ thống thanh toán đã phát sự kiện `OrderPaid` với cấu tr
 }
 ```
 
-Consumer V2 của dịch vụ giao hàng muốn nhận:
+The delivery service's V2 consumer expects:
 
 ```json
 {
@@ -30,48 +30,48 @@ Consumer V2 của dịch vụ giao hàng muốn nhận:
 }
 ```
 
-Đây là thay đổi **cấu trúc dữ liệu** và tên trường, không chỉ thêm trường tùy chọn. Khi nâng cấp từ từ:
+This is a **data structure** and field-name change, not just adding an optional field. During a gradual rollout:
 
-- Producer cũ còn gửi V1.
-- Producer mới có thể gửi V2.
-- Consumer mới chỉ muốn xử lý V2.
-- Broker phải tiếp tục chuyển message trong thời gian các phiên bản cùng tồn tại.
-- Message trong backlog/DLQ có thể được tạo **trước cả đợt nâng cấp**.
+- Old producers still send V1.
+- New producers can send V2.
+- New consumers only want to process V2.
+- The broker must keep delivering messages while both versions coexist.
+- Messages in the backlog/DLQ may have been created **before the upgrade even began**.
 
-Nếu consumer V2 đọc thẳng V1, một số lỗi có thể xảy ra: field `orderId` bị thiếu, giá trị tiền bị hiểu sai, sự kiện bị bỏ, rollback liên tục hoặc bản V1 đi vào DLQ. Đổi tên queue/topic đơn thuần **không sửa schema**.
+If a V2 consumer reads V1 directly, several failures can occur: `orderId` is missing, monetary amounts are misinterpreted, events are dropped, repeated rollbacks occur, or V1 messages land in the DLQ. Merely renaming a queue/topic **does not fix the schema**.
 
-**Mục tiêu:** xây dựng một cổng chuyển đổi ở ranh giới message:
+**Goal:** build a transformation gateway at the message boundary:
 
 ```mermaid
 flowchart LR
-    A["Producer V1<br/>OrderPaid/v1"] --> RAW["Queue raw<br/>lab.contract.raw"]
+    A["Producer V1<br/>OrderPaid/v1"] --> RAW["Raw queue<br/>lab.contract.raw"]
     B["Producer V2<br/>OrderPaid/v2"] --> RAW
     RAW --> T["Translator/Upcaster<br/>parse → validate → map"]
-    T -->|"V1 → V2 / V2 validate"| CANON["Queue canonical<br/>lab.contract.v2"]
-    T -->|"Contract không hợp lệ"| Q["Queue quarantine<br/>lab.contract.quarantine"]
-    CANON --> C["Consumer V2<br/>chỉ biết canonical contract"]
+    T -->|"V1 → V2 / V2 validate"| CANON["Canonical queue<br/>lab.contract.v2"]
+    T -->|"Invalid contract"| Q["Quarantine queue<br/>lab.contract.quarantine"]
+    CANON --> C["Consumer V2<br/>knows only canonical contract"]
 ```
 
-**Transformer không phải chức năng tự động của JMS.** JMS/ActiveMQ chuyển `Message` và lưu trữ/định tuyến theo destination; **quy tắc đổi `order_id` thành `orderId` hay `amount_minor` sang `payment.minorUnits` do ứng dụng (hoặc một plugin do bạn triển khai) định nghĩa**.
+**A transformer is not an automatic JMS feature.** JMS/ActiveMQ transfers `Message` objects and stores/routes by destination; **the rules converting `order_id` to `orderId` or `amount_minor` to `payment.minorUnits` are defined by your application (or a plugin you deploy)**.
 
-### 1.1. Kết quả mong đợi sau bài
+### 1.1. Expected outcomes after this lesson
 
-Bạn có thể:
+You will be able to:
 
-1. Định nghĩa contract có version và các bất biến **ngữ nghĩa**, không chỉ so sánh JSON fields.
-2. Chọn nơi đặt translator: producer, consumer adapter, service chuyên trách hoặc broker extension — kèm đánh đổi.
-3. Phân biệt **upcasting** V1 → V2, **downcasting** V2 → V1, canonicalization và message enrichment.
-4. Xử lý **phiên bản lạ**, field sai kiểu, thay đổi mất dữ liệu và payload thiếu thông tin.
-5. Viết một translator Java đọc `TextMessage`, bảo toàn `eventId`, tạo `JMSMessageID` mới, gửi đúng output destination.
-6. Dùng **cùng transacted JMS Session** để xác nhận input và publish output nguyên tử **trong một transaction domain**.
-7. Đưa message lỗi **hợp đồng** sang quarantine mà không tạo poison loop; rollback lỗi broker/transport để retry.
-8. Kiểm thử tương thích bằng golden fixtures, nâng cấp không đồng bộ và phát hiện schema drift qua metrics.
+1. Define versioned contracts and **semantic** invariants, not just compare JSON fields.
+2. Choose where to place the translator: producer, consumer adapter, dedicated service, or broker extension — along with the trade-offs.
+3. Distinguish **upcasting** V1 → V2, **downcasting** V2 → V1, canonicalization, and message enrichment.
+4. Handle **unknown versions**, mistyped fields, lossy changes, and payloads missing information.
+5. Write a Java translator that reads a `TextMessage`, preserves `eventId`, gets a new `JMSMessageID`, and sends to the right output destination.
+6. Use the **same transacted JMS Session** to acknowledge input and publish output atomically **within one transaction domain**.
+7. Route **contract-error** messages to quarantine without creating a poison loop; roll back broker/transport errors for retry.
+8. Test compatibility with golden fixtures, asynchronous upgrades, and detect schema drift via metrics.
 
-## 2. Contract là schema cộng với semantics
+## 2. A contract is schema plus semantics
 
-### 2.1. Envelope và payload phải tách trách nhiệm
+### 2.1. Envelope and payload must separate responsibilities
 
-Một message có hai lớp:
+A message has two layers:
 
 ```text
 JMS message
@@ -79,28 +79,28 @@ JMS message
 │                    JMSCorrelationID, JMSExpiration, JMSRedelivered...
 ├── Application properties (envelope metadata):
 │     eventType       = "OrderPaid"
-│     schemaVersion   = 1 hoặc 2 (Integer)
-│     eventId         = "evt-O-101" (ổn định theo logical event)
+│     schemaVersion   = 1 or 2 (Integer)
+│     eventId         = "evt-O-101" (stable per logical event)
 │     contentType     = "application/json"
-│     traceId         = "trace-..." (nếu có)
+│     traceId         = "trace-..." (if present)
 └── TextMessage body:
-      JSON payload theo schema tương ứng
+      JSON payload per the corresponding schema
 ```
 
-Trong bài, version đặt trong **application property** `schemaVersion` và kiểu event trong `eventType`. Đây là một **quy ước contract của ứng dụng**, không phải header JMS có sẵn do provider tự đặt.
+In this lesson, version is placed in the **application property** `schemaVersion` and the event type in `eventType`. This is an **application contract convention**, not a built-in JMS header set automatically by the provider.
 
-| Thành phần | Chủ sở hữu | Có thay đổi khi republish? | Dùng để làm gì? |
+| Component | Owner | Changes on republish? | Used for what? |
 |---|---|---|---|
-| `eventType` | Application | Giữ nguyên nếu vẫn là cùng semantic event | Dispatch đến converter phù hợp |
-| `schemaVersion` | Application | **Đổi 1 → 2** sau conversion | Chọn parser/validator |
-| `eventId` | Application | **Giữ nguyên** trong translation cùng logical event | Idempotency/correlation end-to-end |
-| `contentType` | Application | Giữ `application/json` nếu format không đổi | Chọn decoder |
-| `JMSCorrelationID` | Application/flow | Có thể copy nếu hợp đồng correlation yêu cầu | Request/reply hoặc theo dõi flow |
-| `JMSMessageID` | JMS provider | **Message mới có ID mới** khi gửi lại | Trace transport instance |
-| `JMSRedelivered`, `JMSXDeliveryCount` | JMS provider | **Không sao chép** | Trạng thái delivery của message hiện tại |
-| `JMSExpiration` / `JMSPriority` | JMS provider theo send options | Cần **xét chính sách thời gian/ưu tiên**, không copy thô | TTL và dispatch priority |
+| `eventType` | Application | Kept the same if still the same semantic event | Dispatch to the right converter |
+| `schemaVersion` | Application | **Changes 1 → 2** after conversion | Select parser/validator |
+| `eventId` | Application | **Preserved** during translation of the same logical event | End-to-end idempotency/correlation |
+| `contentType` | Application | Kept `application/json` if format unchanged | Select decoder |
+| `JMSCorrelationID` | Application/flow | Can be copied if the correlation contract requires | Request/reply or flow tracking |
+| `JMSMessageID` | JMS provider | **New message gets a new ID** when re-sent | Trace transport instance |
+| `JMSRedelivered`, `JMSXDeliveryCount` | JMS provider | **Do not copy** | Delivery state of the current message |
+| `JMSExpiration` / `JMSPriority` | JMS provider per send options | Must **apply time/priority policy**, not copy blindly | TTL and dispatch priority |
 
-Một ví dụ Java JMS (Classic 5.x/`javax.jms`):
+A Java JMS example (Classic 5.x/`javax.jms`):
 
 ```java
 TextMessage message = session.createTextMessage(jsonPayload);
@@ -111,75 +111,75 @@ message.setStringProperty("contentType", "application/json");
 producer.send(message);
 ```
 
-**Không dùng `JMSMessageID` làm khóa idempotency nghiệp vụ.** Translator tạo một JMS message mới để gửi sang destination V2; producer cũng có thể retry tạo message mới cho cùng logical event. Cả hai trường hợp làm JMS ID khác nhưng `eventId` vẫn phải đại diện cho cùng một sự kiện.
+**Do not use `JMSMessageID` as the business idempotency key.** The translator creates a new JMS message to send to the V2 destination; the producer can also retry by creating a new message for the same logical event. Both cases yield different JMS IDs while `eventId` must still represent the same event.
 
-### 2.2. Hợp đồng V1 → V2 có quy tắc cụ thể
+### 2.2. The V1 → V2 contract has concrete rules
 
-| V1 | V2 | Luật chuyển đổi | Rủi ro nếu map tùy tiện |
+| V1 | V2 | Conversion rule | Risk of arbitrary mapping |
 |---|---|---|---|
-| `order_id`: string | `orderId`: string | Giữ nguyên định danh; không trim/đổi case tùy ý | Tạo order ID khác |
-| `amount_minor`: integer | `payment.minorUnits`: integer | **Giữ nguyên đơn vị minor**, không đổi sang `double` | Mất precision hoặc sai số tiền |
-| `currency_code`: string | `payment.currency`: string | Giữ mã tiền, kiểm tra dạng chữ hoa 3 ký tự | Nhầm loại tiền |
-| `paid_at`: timestamp có offset | `occurredAt`: UTC instant | Parse có timezone/offset, chuẩn hóa về ISO-8601 UTC | Lệch múi giờ hoặc dịch ngày |
-| `eventId` property | `eventId` property | **Giữ nguyên logical key** | Gây duplicate side effect |
-| `schemaVersion=1` | `schemaVersion=2` | Chỉ tăng sau khi payload đã pass validation | Consumer đọc sai format |
+| `order_id`: string | `orderId`: string | Keep identifier unchanged; do not trim or change case arbitrarily | Produces a different order ID |
+| `amount_minor`: integer | `payment.minorUnits`: integer | **Preserve minor units**, do not convert to `double` | Precision loss or wrong monetary amount |
+| `currency_code`: string | `payment.currency`: string | Preserve currency code, validate 3 uppercase letters | Wrong currency |
+| `paid_at`: timestamp with offset | `occurredAt`: UTC instant | Parse with timezone/offset, normalize to ISO-8601 UTC | Timezone skew or date shift |
+| `eventId` property | `eventId` property | **Preserve logical key** | Causes duplicate side effects |
+| `schemaVersion=1` | `schemaVersion=2` | Increment only after payload passes validation | Consumer parses wrong format |
 
-Ví dụ amount `2599` là **minor units theo currency đó**, **không tự suy ra “25,99” cho mọi currency** (một số currency có zero/three minor digits). Đừng làm `amount / 100.0` trong translator để tạo số thực, và không bỏ đơn vị nếu consumer còn cần.
+For example, amount `2599` is **minor units in that currency**; **do not assume "25.99" for every currency** (some currencies have zero or three minor digits). Do not compute `amount / 100.0` in the translator to produce a floating-point number, and do not drop the currency unit if consumers still need it.
 
-Ví dụ timestamp đầu vào `"2026-11-17T15:30:00+07:00"` và UTC output `"2026-11-17T08:30:00Z"` mô tả **cùng một instant**, không phải đổi thời điểm nghiệp vụ.
+For example, input timestamp `"2026-11-17T15:30:00+07:00"` and UTC output `"2026-11-17T08:30:00Z"` describe **the exact same instant**, not a changed business timestamp.
 
-### 2.3. Luật bắt buộc: không tự chế dữ liệu thiếu
+### 2.3. Mandatory rule: never fabricate missing data
 
-Nếu V2 bổ sung `paymentMethodId` **bắt buộc** nhưng V1 hoàn toàn không lưu phương thức thanh toán, translator **không thể** tạo một ID đúng bằng cách chọn `"UNKNOWN"` rồi giả đó là dữ liệu thật.
+If V2 adds a **required** `paymentMethodId` that V1 never stored at all, the translator **cannot** manufacture a valid ID by picking `"UNKNOWN"` and pretending it is real data.
 
-Các lựa chọn phải được quyết định trong contract:
+The options must be decided in the contract:
 
-- Cho phép V2 field **optional/nullable**, consumer có đường xử lý rõ;
-- Truy vấn nguồn dữ liệu đáng tin cậy qua **enrichment** (có timeout/cache/concurrency, khác phép đổi cấu trúc thuần túy);
-- Chuyển input thiếu thông tin sang **quarantine** để xử lý;
-- Giữ V1 consumer cho đến khi hệ thống có đủ dữ liệu migrate;
-- Tạo contract V2 khác thể hiện rõ `unknownReason` nếu business chấp nhận.
+- Make the V2 field **optional/nullable**, with explicit consumer handling;
+- Query an authoritative source via **enrichment** (with timeouts/caching/concurrency limits, distinct from pure structural translation);
+- Route incomplete inputs to **quarantine** for handling;
+- Keep the V1 consumer until upstream systems can supply the data for migration;
+- Define a V2 contract that explicitly represents `unknownReason` if the business allows it.
 
-**Thêm field default bịa có thể cho JSON “hợp lệ” nhưng tạo message sai sự thật.** Đây thường nguy hiểm hơn lỗi parse được phát hiện sớm.
+**Adding a fabricated default field can produce "valid" JSON while creating a false message.** That is often more dangerous than a parse error caught early.
 
-## 3. Schema evolution: tương thích phải xét từ cả hai chiều
+## 3. Schema evolution: compatibility must be evaluated in both directions
 
-### 3.1. Ma trận thay đổi
+### 3.1. Change compatibility matrix
 
-| Thay đổi contract | Consumer cũ nhận message mới? | Consumer mới nhận message cũ? | Nhận xét |
+| Contract change | Old consumer reads new message? | New consumer reads old message? | Notes |
 |---|---|---|---|
-| Thêm field optional, consumer cũ bỏ qua field lạ | Thường **có** | Thường **có** nếu default cho field mới | Chỉ an toàn khi cấu hình parser và semantics cho phép |
-| Thêm field **required** | Tùy old consumer | **Không**, nếu old payload thiếu field | Cần version/adapter/default có căn cứ |
-| Đổi `order_id` → `orderId` | Thường **không** | Thường **không** | Breaking change |
-| Đổi `amount_minor` → decimal ở major unit | Có thể parse nhưng **sai nghĩa** | Có thể parse nhưng **sai nghĩa** | Breaking semantic; không chỉ schema shape |
-| Bỏ field mà consumer còn dùng | **Không** | Tùy | Breaking contract |
-| Mở enum thêm giá trị | Old parser có thể reject | New parser thường hiểu old | “Thêm enum” không luôn backward compatible |
-| Đổi timezone-naive sang UTC | Có thể parse nhưng sai giờ | Cần quy tắc migration | Dữ liệu lịch sử thiếu offset có thể không phục hồi chính xác |
-| Đổi `TextMessage` JSON sang `BytesMessage` Avro | Không | Không | Đổi **wire representation** và schema |
+| Add optional field, old consumer ignores unknown fields | Usually **yes** | Usually **yes** if default exists for new field | Safe only when parser settings and semantics allow |
+| Add **required** field | Depends on old consumer | **No**, if old payload lacks the field | Needs versioning/adapter/justified default |
+| Rename `order_id` → `orderId` | Usually **no** | Usually **no** | Breaking change |
+| Change `amount_minor` → major-unit decimal | May parse but **wrong meaning** | May parse but **wrong meaning** | Semantic break; not only schema shape |
+| Remove field still used by consumer | **No** | Depends | Breaking contract |
+| Add enum value | Old parser may reject | New parser usually reads old | "Adding an enum value" is not always backward compatible |
+| Switch timezone-naive to UTC | May parse with wrong time | Needs migration rules | Historical data without offsets may not recover accurately |
+| Switch `TextMessage` JSON to `BytesMessage` Avro | No | No | Changes both **wire representation** and schema |
 
-Ở đây:
+Here:
 
-- **Backward compatibility:** consumer mới có thể đọc các message được producer cũ tạo.
-- **Forward compatibility:** consumer cũ có thể đọc các message từ producer mới.
-- **Full compatibility:** cả hai chiều theo tập message/semantics được định nghĩa.
+- **Backward compatibility:** new consumers can read messages produced by old producers.
+- **Forward compatibility:** old consumers can read messages produced by new producers.
+- **Full compatibility:** both directions across the defined message set and semantics.
 
-Một parser “không ném exception” **chưa đủ** gọi là tương thích. Nếu consumer cũ âm thầm bỏ field có ý nghĩa mới rồi ghi trạng thái sai, tương thích cú pháp nhưng **không tương thích nghiệp vụ**.
+A parser "not throwing an exception" is **not enough** to claim compatibility. If an old consumer silently ignores a new meaningful field and writes wrong state, it is syntactically compatible but **business-incompatible**.
 
-### 3.2. Đặt `schemaVersion` ở đâu?
+### 3.2. Where should `schemaVersion` live?
 
-Ba chiến lược phổ biến:
+Three common strategies:
 
-1. **JMS property `schemaVersion`**: tốt cho routing/selector, không phải parse body mới biết version.
-2. **JSON envelope trong body**: portable qua HTTP/storage, ví dụ `{"type":"OrderPaid","schemaVersion":2,"data":{...}}`.
-3. **Schema ID/subject trong registry**: phù hợp hệ thống nhiều schema và serializer (Avro/Protobuf/JSON Schema); consumer tra schema ID và validate.
+1. **JMS property `schemaVersion`**: good for routing/selectors without parsing the body to learn the version.
+2. **JSON envelope in the body**: portable across HTTP/storage, e.g., `{"type":"OrderPaid","schemaVersion":2,"data":{...}}`.
+3. **Schema ID/subject in a registry**: fits systems with many schemas and serializers (Avro/Protobuf/JSON Schema); consumers look up schema ID and validate.
 
-Bài này dùng (1). Nếu ứng dụng còn đưa payload vào S3/REST mà không mang JMS properties, cần **lưu envelope kèm body** để version không bị mất trong quá trình đổi transport.
+This lesson uses (1). If applications also store payloads in S3/REST without JMS properties, **persist the envelope alongside the body** so version information is not lost across transport changes.
 
-**Đừng có hai version không đồng nhất.** Nếu vừa dùng property `schemaVersion=2` vừa có `"schemaVersion":1` trong JSON body, phải có quy tắc reject/log mismatch. Trong ví dụ, body chỉ chứa business data và version nằm ở envelope property.
+**Do not carry two conflicting versions.** If you have both property `schemaVersion=2` and `"schemaVersion":1` inside the JSON body, enforce a rule to reject/log mismatches. In our example, the body holds only business data and the version lives in the envelope property.
 
-### 3.3. Nên dùng một schema đích canonical
+### 3.3. Prefer a single canonical target schema
 
-Trong giai đoạn nâng cấp, dễ nảy sinh nhiều ma trận chuyển đổi:
+During upgrades, conversion matrices can quickly explode:
 
 ```text
 V1 → V2
@@ -190,7 +190,7 @@ V3 → V1
 V3 → V2
 ```
 
-Nếu có `N` phiên bản và chuyển mọi cặp trực tiếp, số mapper có thể tăng gần `N×(N−1)`. Thường ổn định hơn:
+With `N` versions and direct pairwise converters, mapper count approaches `N×(N−1)`. Usually more stable:
 
 ```text
   V1 ─┐
@@ -200,45 +200,45 @@ Nếu có `N` phiên bản và chuyển mọi cặp trực tiếp, số mapper c
   V3 ─┘
 ```
 
-Mỗi input version có một đường upcast đến canonical (hoặc chuỗi upcast V1→V2→V3 khi các hàm thuần nhỏ dễ kiểm thử). **Không mặc định downcast luôn khả thi**: chuyển ngược V3→V1 có thể mất field/độ chính xác/semantics.
+Each input version has an upcast path to canonical (or a chain V1→V2→V3 of small, pure, testable functions). **Do not assume downcasting is always possible**: converting backward V3→V1 can lose fields, precision, or semantics.
 
-Canonical **không** nên là “siêu schema” chứa vô hạn field của mọi service. Nó là contract có owner, lifecycle, schema tests và quy tắc tương thích công bố rõ.
+Canonical should **not** become a "mega-schema" containing unbounded fields from every service. It is a contract with an owner, lifecycle, schema tests, and published compatibility rules.
 
-## 4. Nên đặt Message Translator ở đâu?
+## 4. Where should the Message Translator live?
 
-| Vị trí | Luồng | Khi phù hợp | Rủi ro/chú ý |
+| Location | Flow | When suitable | Risks / notes |
 |---|---|---|---|
-| **Producer adapter** | Producer domain → V2 trước publish | Chủ động nâng cấp mọi producer cùng lúc hoặc có SDK thống nhất | Producer cũ còn tồn tại; backlog V1 không tự biến mất |
-| **Consumer adapter** | Mỗi consumer đọc V1/V2 rồi upcast trong process | Ít consumers, logic cần local, không muốn queue trung gian | Mỗi consumer có thể triển khai lệch luật |
-| **Dedicated translator service** | Queue raw → translator → queue V2 | Nhiều producer/consumer, muốn quản lý version tập trung | Thêm hop, queue, SLA, monitoring và quyền |
-| **Broker plugin/transformer** | Broker nhận/route và invoke extension | Tác vụ rất ổn định, muốn gần broker | Upgrade/deploy broker phụ thuộc custom code; lỗi plugin có thể ảnh hưởng broker |
-| **Gateway/connector** | Bridge hai protocol/broker với schema mapping | Migrate Classic↔Artemis, hoặc tích hợp hệ thống ngoài | Transaction scope/ack/retry qua hai broker **khác** cần thiết kế riêng |
+| **Producer adapter** | Producer domain → V2 before publish | All producers upgrade together or share a unified SDK | Legacy producers still exist; V1 backlog does not disappear automatically |
+| **Consumer adapter** | Each consumer reads V1/V2 and upcasts in-process | Few consumers, local logic, no extra queue desired | Consumers may drift in implementing rules |
+| **Dedicated translator service** | Raw queue → translator → V2 queue | Many producers/consumers, centralized version management | Adds a hop, queue, SLA, monitoring, and permissions |
+| **Broker plugin/transformer** | Broker receives/routes and invokes extension | Very stable task wanted close to broker | Broker upgrades/deploys depend on custom code; plugin bugs can affect the broker |
+| **Gateway/connector** | Bridges two protocols/brokers with schema mapping | Migrating Classic↔Artemis, or integrating external systems | Transaction scope/ACK/retry across two **separate** brokers need dedicated design |
 
-Ví dụ bài này chọn **dedicated translator trên cùng broker**, vì muốn quan sát rõ đường `raw→v2` và dễ kiểm thử với CLI. Không buộc ứng dụng production phải tách thêm service nếu logic rất ít và các consumer có thể tự upcast an toàn.
+This lesson chooses a **dedicated translator on the same broker** so the `raw→v2` path is clearly observable and easy to test via CLI. Production applications are not forced to add a separate service if logic is minimal and consumers can upcast safely themselves.
 
-### 4.1. Classic và Artemis không tự hiểu business JSON schema
+### 4.1. Classic and Artemis do not understand business JSON schemas automatically
 
-ActiveMQ Classic và Artemis cung cấp JMS destination, selector, transaction, routing, persistence, security, bridge, address rules... nhưng **không mặc định hiểu**:
+ActiveMQ Classic and Artemis provide JMS destinations, selectors, transactions, routing, persistence, security, bridges, address rules, etc., but **do not natively know** that:
 
-- `"amount_minor"` phải thành `"payment.minorUnits"`;
-- currency phải giữ semantic minor units;
-- `"paid_at"` phải normalize timestamp;
-- `"schemaVersion":99` cần bị cách ly.
+- `"amount_minor"` must become `"payment.minorUnits"`;
+- currency must preserve minor-unit semantics;
+- `"paid_at"` must be normalized as a timestamp;
+- `"schemaVersion":99` must be quarantined.
 
-Artemis có `Transformer` chạy trong broker (ví dụ trên **divert/core bridge**). Classic còn có `org.apache.activemq.MessageTransformer` dạng **client-side extension** gắn với `ActiveMQConnectionFactory`/connection/session/producer/consumer, bên cạnh các plugin broker khác. Đừng đánh đồng hai API này với một cơ chế broker transform chuẩn chung cho JMS. Nếu dùng extension, **logic chuyển schema vẫn do bạn triển khai, version, deploy, test và giám sát**; lỗi tùy biến ở tầng broker/client có thể ảnh hưởng rộng. Trong nhiều trường hợp **đặt business schema logic bên ngoài broker** giúp rollback và kiểm thử an toàn hơn.
+Artemis has a `Transformer` running inside the broker (e.g., on **diverts/core bridges**). Classic also has `org.apache.activemq.MessageTransformer` as a **client-side extension** attached to `ActiveMQConnectionFactory`/connection/session/producer/consumer, alongside broker plugins. Do not equate these two APIs with a universal standard JMS broker transform mechanism. If you use extensions, **your team still implements, versions, deploys, tests, and monitors the schema logic**; custom code bugs at the broker/client layer can have broad blast radius. In many cases, **keeping business schema logic outside the broker** makes rollbacks and testing safer.
 
-### 4.2. Queue, Topic và Virtual Topic khác về nơi chuyển đổi
+### 4.2. Queue, Topic, and Virtual Topic differ in where translation happens
 
-- **Raw queue → translator → canonical queue:** một message đầu vào được một translator consumer nhận; output canonical phục vụ competing consumers.
-- **Raw topic → nhiều subscriber:** nếu translator là non-durable subscriber và offline, có thể mất event mà producer đã publish. Cần durable subscription hoặc intermediate durable queue nếu muốn backlog.
-- **ActiveMQ Classic Virtual Topic:** producer gửi Topic `VirtualTopic.Orders`, translator có thể đọc **một queue nhóm riêng** như `Consumer.SchemaTranslator.VirtualTopic.Orders`. Các consumer group khác vẫn độc lập; chuyển đổi một group **không biến đổi payload trên các group còn lại**.
-- **Artemis:** multicast address và queue/subscription bindings khác Classic Virtual Topic. Không copy nguyên tên group Virtual Topic rồi cho rằng broker tự định tuyến tương đương nếu chưa cấu hình compatibility/migration.
+- **Raw queue → translator → canonical queue:** each input message goes to one translator consumer; canonical output serves competing consumers.
+- **Raw topic → multiple subscribers:** if the translator is a non-durable subscriber and offline, events published meanwhile can be lost. Use a durable subscription or an intermediate durable queue if backlog retention is needed.
+- **ActiveMQ Classic Virtual Topic:** producer sends to Topic `VirtualTopic.Orders`, and the translator can read from **a dedicated group queue** like `Consumer.SchemaTranslator.VirtualTopic.Orders`. Other consumer groups remain independent; translating for one group **does not alter payloads on the other groups**.
+- **Artemis:** multicast addresses and queue/subscription bindings differ from Classic Virtual Topics. Do not copy a Virtual Topic group name verbatim and assume the broker routes identically without configuring compatibility/migration.
 
-**Đừng nhầm message conversion với routing fan-out.** Converter thay contract; topic/queue quyết định consumer nào có bản message.
+**Do not confuse message conversion with routing fan-out.** Converters change contracts; topics/queues determine which consumers receive copies.
 
-## 5. Giao dịch nguyên tử: receive + convert + send trên cùng JMS Session
+## 5. Atomic exchange: receive + convert + send on the same JMS Session
 
-Với input ở `lab.contract.raw` và output ở `lab.contract.v2`, cùng **một broker JMS transaction domain**, ta muốn:
+With input on `lab.contract.raw` and output on `lab.contract.v2`, within **one broker JMS transaction domain**, we want:
 
 ```mermaid
 sequenceDiagram
@@ -247,35 +247,35 @@ sequenceDiagram
     participant O as Canonical V2 Queue
     participant Q as Quarantine Queue
     R->>T: receive() raw message
-    T->>T: đọc envelope → validate → normalize V2
-    alt Contract hợp lệ
-        T-->>O: producer.send(V2) trong transaction
-        T->>R: Session.commit() cùng transaction
-        Note over R,O: input ack và output send cùng commit
-    else Lỗi contract cố định
-        T-->>Q: send(original + reason) trong transaction
-        T->>R: Session.commit() cùng transaction
-        Note over R,Q: input ack và quarantine send cùng commit
-    else Lỗi broker/network/storage
-        T->>R: Session.rollback() / kết quả commit chưa rõ
-        Note over R,T: broker redelivery theo policy; cần idempotency
+    T->>T: read envelope → validate → normalize V2
+    alt Valid contract
+        T-->>O: producer.send(V2) in transaction
+        T->>R: Session.commit() same transaction
+        Note over R,O: input ack and output send commit together
+    else Permanent contract error
+        T-->>Q: send(original + reason) in transaction
+        T->>R: Session.commit() same transaction
+        Note over R,Q: input ack and quarantine send commit together
+    else Broker/network/storage error
+        T->>R: Session.rollback() / unknown commit outcome
+        Note over R,T: broker redelivery per policy; idempotency required
     end
 ```
 
-### 5.1. Bốn kết cục phải phân biệt
+### 5.1. Four outcomes that must be distinguished
 
-| Tình huống | Hành động | Input raw | Output |
+| Situation | Action | Raw input | Output |
 |---|---|---|---|
-| V1/V2 hợp lệ | `send(V2)` + `commit()` | Được ack | Có V2 sau commit |
-| Version lạ/payload sai schema nhưng **đã xác định là lỗi contract** | `send(quarantine)` + `commit()` | Được ack | Có bản cách ly, **không** có V2 |
-| Broker/connection/storage lỗi **trước commit** | `rollback()` hoặc để session kết thúc | Chưa ack, có thể redeliver | Send chưa commit bị hủy |
-| Connection lỗi **đúng lúc commit** | Outcome có thể chưa xác định từ phía client | Không thể đoán chỉ từ exception | Phải tra state, retry idempotent |
+| Valid V1/V2 | `send(V2)` + `commit()` | Acknowledged | Has V2 after commit |
+| Unknown version/malformed payload **confirmed as contract error** | `send(quarantine)` + `commit()` | Acknowledged | Has quarantined copy, **no** V2 |
+| Broker/connection/storage error **before commit** | `rollback()` or let session close | Unacknowledged, eligible for redelivery | Uncommitted send is canceled |
+| Connection fails **during commit** | Outcome may be unknown on client side | Cannot guess from exception alone | Must check state and retry idempotently |
 
-**Không được bắt mọi `Exception` rồi “đưa sang DLQ”**: JMS authorization/transport error là lỗi hạ tầng, không phải payload sai. Nếu đưa chính message tốt vào quarantine và commit input khi broker tạm thời lỗi, bạn đã vô tình **đổi lỗi tạm thời thành mất xử lý**.
+**Never catch every `Exception` and "send to DLQ":** JMS authorization/transport failures are infrastructure errors, not malformed payloads. If you send a valid message to quarantine and commit the input during a transient broker error, you **turn a temporary failure into lost processing**.
 
-### 5.2. Vì sao cần một Session cho cả consumer và producer?
+### 5.2. Why use one Session for both consumer and producer?
 
-Đúng:
+Correct:
 
 ```java
 Session session =
@@ -287,11 +287,11 @@ MessageProducer target = session.createProducer(canonicalQueue);
 Message message = source.receive(5000);
 if (message != null) {
     target.send(normalizedMessage);
-    session.commit(); // nhận+gửi trong cùng local transaction
+    session.commit(); // receive+send in the same local transaction
 }
 ```
 
-Sai nếu cần atomicity:
+Wrong if atomicity is required:
 
 ```java
 Session inputSession = connection.createSession(
@@ -299,28 +299,28 @@ Session inputSession = connection.createSession(
 Session outputSession = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 
-// outputSession.commit() có thể thành công...
-// process crash...
-// inputSession.commit() chưa kịp chạy → raw redeliver.
-// Hai local transactions KHÔNG tự nguyên tử chỉ vì cùng Connection.
+// outputSession.commit() may succeed...
+// process crashes...
+// inputSession.commit() never ran → raw redelivers.
+// Two local transactions are NOT automatically atomic just because they share a Connection.
 ```
 
-Nếu source và destination nằm ở **hai broker khác nhau**, một JMS local Session thông thường **không thể bao phủ cả hai broker**. Cần outbox/inbox, bridge với explicit delivery guarantees hoặc XA/JTA nếu topology thực sự hỗ trợ và được quản trị đúng; đừng giả định từ mẫu single-broker trong bài này.
+If source and destination reside on **two different brokers**, a standard local JMS Session **cannot span both brokers**. You need outbox/inbox, a bridge with explicit delivery guarantees, or XA/JTA if your topology genuinely supports and manages it; do not extrapolate from this lesson's single-broker pattern.
 
-### 5.3. Những thứ local JMS transaction không giải quyết
+### 5.3. What a local JMS transaction does not solve
 
-- Không đảm bảo message V2 **chỉ được xử lý nghiệp vụ đúng một lần**: downstream có thể redeliver.
-- Không commit SQL database hoặc HTTP response của hệ ngoài.
-- Không biến một event thiếu dữ liệu thành event có ngữ nghĩa đúng.
-- Không chống producer republish cùng logical event với JMSMessageID mới.
-- Không xóa thông tin nhạy cảm khỏi payload đã được gửi vào DLQ/log.
-- Không bảo đảm broker khác cùng tham gia transaction.
+- Does not guarantee V2 messages **are processed by business logic only once**: downstream can redeliver.
+- Does not commit a SQL database or an external system's HTTP response.
+- Does not turn an event missing data into a semantically valid event.
+- Does not stop producers from republishing the same logical event with a new `JMSMessageID`.
+- Does not strip sensitive data from payloads already sent to a DLQ/log.
+- Does not include another broker in the transaction.
 
-Vì thế `eventId`, idempotency, schema validation, version rollout và quarantine audit vẫn là thành phần bắt buộc của mẫu tích hợp.
+Therefore, `eventId`, idempotency, schema validation, version rollout, and quarantine auditing remain mandatory parts of the integration pattern.
 
-## 6. Định nghĩa schema V2 có thể kiểm thử
+## 6. Defining a testable V2 schema
 
-Dưới đây là **JSON Schema Draft 2020-12** để diễn tả contract đích. Đây là *schema document tham khảo* cho registry/test, **không phải file cần tạo trong repository hiện tại**.
+Below is **JSON Schema Draft 2020-12** describing the target contract. This is a *reference schema document* for a registry/tests, **not a file to create in the current repository**.
 
 ```json
 {
@@ -359,27 +359,27 @@ Dưới đây là **JSON Schema Draft 2020-12** để diễn tả contract đíc
 }
 ```
 
-**Chi tiết quan trọng của JSON Schema:**
+**Important JSON Schema details:**
 
-- `additionalProperties:false` ở root và nested payment khiến field không được định nghĩa **bị reject**. Điều này giúp bài lab phát hiện schema drift, nhưng trong hệ thống cần backward-compatible additive fields có thể phải chọn rule khác.
-- `type:integer` ngăn JSON number dạng floating-point đi vào tiền tệ theo một đường mapper không rõ.
-- `format:date-time` của JSON Schema **có thể chỉ mang ý nghĩa annotation**, tùy validator và việc bật format-assertion. Vì vậy code lab bên dưới vẫn parse `Instant` thực sự để kiểm tra timestamp.
-- `"$id"` ở trên là URI **minh họa**, không phải registry thật. Nếu dùng registry, đặt schema ID/subject/version theo chính sách triển khai.
-- Một schema “pass” chưa kiểm tra currency code là ISO 4217 có thật hoặc business amount được phép; đó thuộc **semantic validation**.
+- `additionalProperties:false` on root and nested payment causes undefined fields **to be rejected**. This helps the lab catch schema drift, though systems needing backward-compatible additive fields may choose a different rule.
+- `type:integer` prevents floating-point JSON numbers from slipping into monetary fields through a sloppy mapper.
+- JSON Schema's `format:date-time` **may be annotation-only**, depending on the validator and format-assertion settings. Thus, the lab code below explicitly parses `Instant` to validate timestamps.
+- The `"$id"` above is an **illustrative URI**, not a real registry. If using a registry, set schema ID/subject/version per deployment policy.
+- Passing schema validation does not verify that the currency code is a real ISO 4217 code or that the business amount is allowed; that belongs to **semantic validation**.
 
-## 7. Lab Java/JMS: chuyển OrderPaid V1/V2, cách ly bản lỗi
+## 7. Java/JMS lab: translating OrderPaid V1/V2, quarantining invalid messages
 
-### 7.1. Môi trường và phạm vi
+### 7.1. Environment and scope
 
-Lab dùng:
+The lab uses:
 
 - **JDK 17**, **Maven 3.9+**.
-- **Apache ActiveMQ Classic 5.19.12 client** (`javax.jms`, OpenWire). Có thể kết nối **ActiveMQ Classic broker** hoặc **Artemis bật OpenWire protocol**; broker/client khác cần test routing/quarantine policy.
-- Jackson `jackson-databind 2.19.2` để parse/build JSON theo kiểu integer/string, không ghép JSON tùy ý.
-- Ba **physical queues** trên một broker: `lab.contract.raw`, `lab.contract.v2`, `lab.contract.quarantine`.
-- Tài khoản có quyền send/consume/browse đúng ba queue; queue được pre-create hoặc broker auto-create theo policy.
+- **Apache ActiveMQ Classic 5.19.12 client** (`javax.jms`, OpenWire). Can connect to an **ActiveMQ Classic broker** or **Artemis with OpenWire enabled**; other brokers/clients need testing for routing/quarantine policies.
+- Jackson `jackson-databind 2.19.2` to parse/build JSON with explicit integer/string types, avoiding arbitrary string concatenation.
+- Three **physical queues** on one broker: `lab.contract.raw`, `lab.contract.v2`, `lab.contract.quarantine`.
+- An account with send/consume/browse permissions on just those three queues; queues pre-created or auto-created per broker policy.
 
-**Không dùng `ObjectMessage` Java serialization** để chuyển giữa nhiều schema/service phiên bản: ràng buộc Java classpath quá chặt, khó polyglot và có rủi ro deserialization. Lab dùng `TextMessage` JSON với kiểu rõ; dữ liệu nhạy cảm production cần chính sách mã hóa/redaction độc lập.
+**Do not use Java serialization `ObjectMessage`** across multiple schema/service versions: Java classpath coupling is too tight, polyglot integration is hard, and deserialization carries security risks. The lab uses JSON `TextMessage` with explicit types; sensitive production data needs independent encryption/redaction policies.
 
 ### 7.2. Maven `pom.xml`
 
@@ -429,22 +429,22 @@ Lab dùng:
 </project>
 ```
 
-`jackson-databind` mang theo `jackson-core`/`jackson-annotations` qua dependencies cùng dòng phiên bản. Trong production, quản lý version qua BOM/dependency management và theo dõi security advisories; version pin ở lab chỉ nhằm tính tái lập, không khẳng định là bản bảo mật tối ưu trong mọi thời điểm.
+`jackson-databind` pulls in `jackson-core`/`jackson-annotations` from the same version line. In production, manage versions via BOM/dependency management and track security advisories; version pins in the lab are for reproducibility only, not a claim of optimal security at all times.
 
 ### 7.3. Code `OrderPaidTranslatorLab.java`
 
-Tạo `src/main/java/demo/OrderPaidTranslatorLab.java` trong **project lab độc lập**. Chương trình hỗ trợ các lệnh:
+Create `src/main/java/demo/OrderPaidTranslatorLab.java` in a **standalone lab project**. The program supports these commands:
 
 ```text
-seed-v1 <id>             — gửi payload V1 hợp lệ vào raw
-seed-v2 <id>             — gửi payload V2 hợp lệ vào raw
-seed-bad <id>            — gửi V1 có amount_minor sai kiểu
-translate-one            — nhận một message, convert → V2 hoặc quarantine
-consume-v2               — kiểm tra một message ở canonical queue
-consume-quarantine       — kiểm tra một message bị cách ly
+seed-v1 <id>             — send valid V1 payload to raw
+seed-v2 <id>             — send valid V2 payload to raw
+seed-bad <id>            — send V1 with mistyped amount_minor
+translate-one            — receive one message, convert → V2 or quarantine
+consume-v2               — verify one message on the canonical queue
+consume-quarantine       — verify one quarantined message
 ```
 
-**Nguồn Java hoàn chỉnh** (các comment nhấn mạnh ranh giới transaction và contract):
+**Complete Java source** (comments highlight transaction and contract boundaries):
 
 ```java
 package demo;
@@ -559,7 +559,7 @@ public final class OrderPaidTranslatorLab {
         return id;
     }
 
-    // Producer mô phỏng cả hai phiên bản và một message lỗi.
+    // Producer simulates both versions and a malformed message.
     private static void seed(Connection connection, String id,
                              String kind) throws Exception {
         int version = kind.equals("v2") ? 2 : 1;
@@ -616,8 +616,8 @@ public final class OrderPaidTranslatorLab {
         }
     }
 
-    // Một message nguồn -> một message V2 HOẶC quarantine.
-    // Mọi receive/send dùng CÙNG transacted Session.
+    // One source message -> one V2 OR quarantine message.
+    // All receive/send operations use the SAME transacted Session.
     private static void translateOne(Connection connection)
             throws Exception {
         Session session = connection.createSession(
@@ -673,8 +673,8 @@ public final class OrderPaidTranslatorLab {
                         mapped.setJMSCorrelationID(correlationId);
                     }
 
-                    // Duy trì độ ưu tiên và thời hạn còn lại.
-                    // KHÔNG reset TTL về một giá trị đầy đủ mới.
+                    // Preserve priority and remaining expiration.
+                    // Do NOT reset TTL to a full new value.
                     sendPreservingDeadline(source, output, mapped);
 
                     session.commit();
@@ -684,14 +684,14 @@ public final class OrderPaidTranslatorLab {
                             + " inputMessageId="
                             + source.getJMSMessageID());
                 } catch (ContractViolation invalid) {
-                    // Chỉ lỗi CONTRACT có thể xác định mới đi
-                    // quarantine. JMS/network error sẽ rollback.
+                    // Only determinable CONTRACT violations go to
+                    // quarantine. JMS/network errors roll back.
                     String rawBody = source instanceof TextMessage text
                             ? text.getText()
                             : "<NON_TEXT_MESSAGE>";
 
-                    // Lab giữ raw body để điều tra. Production
-                    // phải redaction/encryption và retention.
+                    // Lab keeps raw body for inspection. Production
+                    // must apply redaction/encryption and retention.
                     TextMessage rejected =
                             session.createTextMessage(rawBody);
                     rejected.setStringProperty(
@@ -800,8 +800,8 @@ public final class OrderPaidTranslatorLab {
                 currencyCode(requiredString(payment, "currency"));
                 utcInstant(requiredString(parsed, "occurredAt"));
 
-                // V2 -> V2: validate, giữ nguyên nội dung
-                // ngữ nghĩa; reserialize có thể đổi whitespace.
+                // V2 -> V2: validate, preserve semantic content;
+                // reserialization may change whitespace.
                 target = (ObjectNode) parsed.deepCopy();
             } else {
                 throw new ContractViolation(
@@ -864,7 +864,7 @@ public final class OrderPaidTranslatorLab {
         if (!currency.matches("[A-Z]{3}")) {
             throw new ContractViolation("INVALID_CURRENCY_CODE");
         }
-        // Production: còn phải xác minh ISO 4217/business allowlist.
+        // Production: must also verify ISO 4217 / business allowlist.
         return currency;
     }
 
@@ -889,8 +889,8 @@ public final class OrderPaidTranslatorLab {
                 throw new ContractViolation("EXPIRED_BEFORE_TRANSLATION");
             }
         }
-        // Source priority vẫn do broker/provider cấp;
-        // không copy trực tiếp JMS headers của source.
+        // Source priority is still provided by broker/provider;
+        // do not copy source JMS headers directly.
         output.send(mapped, DeliveryMode.PERSISTENT,
                 source.getJMSPriority(), ttl);
     }
@@ -922,8 +922,8 @@ public final class OrderPaidTranslatorLab {
                 System.out.println("body=" + text.getText());
 
                 if (V2.equals(queueName)) {
-                    // Consumer V2 thực sự kiểm tra contract,
-                    // không ack một bản rỗng/sai schema.
+                    // V2 consumer genuinely validates the contract,
+                    // never ACKs an empty/malformed payload.
                     Envelope e = readEnvelope(received);
                     if (e.version() != 2) {
                         throw new IllegalStateException(
@@ -968,38 +968,38 @@ public final class OrderPaidTranslatorLab {
 }
 ```
 
-### 7.4. Những quyết định quan trọng trong mã
+### 7.4. Key decisions in the code
 
-**Chỉ sai hợp đồng mới quarantine.** `ContractViolation` được ném cho version lạ, body không phải JSON/text, kiểu tiền sai, field thiếu/thừa trong bộ rules nghiêm ngặt, timestamp không parse được. Lỗi gửi JMS, `JMSException`, mất kết nối, quyền truy cập hoặc lỗi ngoài ý muốn **không** được catch như contract violation: đường ngoài rollback để broker xử lý redelivery.
+**Only contract violations go to quarantine.** `ContractViolation` is thrown for unknown versions, non-JSON/non-text bodies, mistyped monetary fields, missing/extra fields under the strict rule set, and unparseable timestamps. JMS send failures, `JMSException`, disconnects, permission errors, or unexpected errors are **not** caught as contract violations: the outer path rolls back so the broker handles redelivery.
 
-**Hai nhánh đều dùng cùng Session.** Với message tốt, `commit()` chốt ack input + send output V2. Với message sai hợp đồng, `commit()` chốt ack input + send quarantine. Việc chuyển lỗi sang quarantine là **một kết quả có chủ đích**, không phải để broker tự động áp dụng poison-message DLQ.
+**Both branches share the same Session.** For valid messages, `commit()` commits input ACK + V2 send. For contract errors, `commit()` commits input ACK + quarantine send. Routing invalid payloads to quarantine is an **intentional outcome**, rather than letting the broker trigger poison-message DLQ automatically.
 
-**Một message gốc, một logical event.** `eventId` được copy sang V2; `originalJmsMessageId` lưu để trace. Không set thủ công `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount` hay `JMSTimestamp` trên message output.
+**One original message, one logical event.** `eventId` is copied to V2; `originalJmsMessageId` is stored for tracing. Do not manually set `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount`, or `JMSTimestamp` on the output message.
 
-**Không mặc định kéo dài TTL.** Nếu message nguồn có `JMSExpiration` dương, mã tính `ttl=JMSExpiration - now` khi gửi output. Như vậy hạn hợp lệ **xấp xỉ được bảo toàn**, thay vì tự đặt thêm 60 giây cho message vốn sắp hết hạn. Dù vậy, thời điểm gửi/commit và độ lệch clock có thể khiến output expire sớm; SLA cao cần **business `deadlineAt` độc lập** và kiểm tra tại consumer. Nếu nguồn `TTL=0`, ví dụ gửi output với TTL 0 theo contract minh họa.
+**Do not extend TTL by default.** If the source message has a positive `JMSExpiration`, the code computes `ttl=JMSExpiration - now` when sending the output. That **approximately preserves** the validity window instead of granting an extra 60 seconds to an almost-expired message. Even so, send/commit timing and clock skew can cause output to expire earlier; high-SLA systems need an **independent business `deadlineAt`** checked by the consumer. If source `TTL=0`, the example sends output with TTL 0 per the illustrative contract.
 
-**Không tự động bảo toàn `JMSReplyTo`, vendor-specific scheduling hay selector metadata.** Những trường này có thể trỏ tới destination/request khác hoặc mang ý nghĩa của message transport cũ. Chỉ copy fields đã được hợp đồng mới cho phép. Nếu cần request/reply, hãy định nghĩa mapping `JMSCorrelationID`/`JMSReplyTo` tường minh và kiểm tra broker ACL.
+**Do not blindly preserve `JMSReplyTo`, vendor-specific scheduling, or selector metadata.** Those fields may point to another destination/request or belong to the old transport message. Copy only fields permitted by the new contract. If request/reply is needed, define explicit `JMSCorrelationID`/`JMSReplyTo` mapping and verify broker ACLs.
 
-**Strict validation là quyết định của lab.** Hàm `requireExactKeys` cố ý reject field lạ để không âm thầm vứt data trong quá trình rename/nest. Với contract cho phép **field bổ sung tùy chọn**, có thể sửa validator theo schema policy, nhưng phải quyết định **giữ, bỏ hoặc chuyển** field và có golden tests.
+**Strict validation is a lab design choice.** `requireExactKeys` intentionally rejects unknown fields to prevent silently dropping data during rename/nesting. For contracts allowing **optional additive fields**, adjust the validator per schema policy, while deciding whether to **keep, drop, or transform** fields and backing that with golden tests.
 
-**Không gửi đồng thời V2 và quarantine cho một input.** Chính xác một nhánh được commit. Nếu thêm nhánh audit/outbox, phải thiết kế semantics và retention riêng.
+**Never send both V2 and quarantine for one input.** Exactly one branch is committed. If adding an audit/outbox branch, design separate semantics and retention.
 
-### 7.5. Cấu hình broker
+### 7.5. Broker configuration
 
-**ActiveMQ Classic:** với lab có quyền auto-create queue, có thể dùng tên queue như trong source trực tiếp. Trong production, broker authentication/authorization phải cho transformer:
+**ActiveMQ Classic:** in a lab with queue auto-creation enabled, the queue names in the source can be used directly. In production, broker authentication/authorization must grant the translator:
 
 - consume `lab.contract.raw`;
 - send `lab.contract.v2`;
 - send `lab.contract.quarantine`;
-- không cần quyền admin trên tất cả destination.
+- without needing admin permissions across all destinations.
 
-**Artemis qua OpenWire:** acceptor cần cho phép `OPENWIRE` (nếu chưa có), ví dụ một dòng trong `<acceptors>` hiện hữu:
+**Artemis over OpenWire:** the acceptor must allow `OPENWIRE` (if not already enabled), e.g., a line inside existing `<acceptors>`:
 
 ```xml
 <acceptor name="openwire">tcp://0.0.0.0:61616?protocols=OPENWIRE</acceptor>
 ```
 
-Không khai báo **hai acceptors trùng port 61616**; sửa acceptor hiện hữu hoặc chọn port khác. Trong `<addresses>` của `etc/broker.xml`, nếu tắt auto-create, khai báo ba address/queue kiểu anycast:
+Do not declare **two acceptors on the same port 61616**; update the existing acceptor or pick another port. Inside `<addresses>` of `etc/broker.xml`, if auto-create is disabled, declare three anycast addresses/queues:
 
 ```xml
 <address name="lab.contract.raw">
@@ -1021,9 +1021,9 @@ Không khai báo **hai acceptors trùng port 61616**; sửa acceptor hiện hữ
 </address>
 ```
 
-Đây chỉ là **fragment bên trong các phần tử tương ứng**, không phải file broker hoàn chỉnh. Nếu broker đã khai báo queue/address, hãy sử dụng khai báo hiện hữu, không copy trùng. Trong Artemis dùng **native Jakarta client** thì thay Maven dependency/source imports và ConnectionFactory; ví dụ bên dưới làm rõ.
+These are only **fragments inside the corresponding elements**, not a complete broker config file. If the broker already declares those queues/addresses, use the existing declarations without duplicating them. In Artemis using the **native Jakarta client**, update the Maven dependency/source imports and `ConnectionFactory`; the section below clarifies how.
 
-### 7.6. Chạy thí nghiệm
+### 7.6. Running the experiment
 
 Bash:
 
@@ -1049,7 +1049,7 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.OrderPaidTranslatorLab' '-Dexec.
 mvn -q compile exec:java '-Dexec.mainClass=demo.OrderPaidTranslatorLab' '-Dexec.args=seed-bad caseC'
 ```
 
-Dùng **một broker, ba queue lab rỗng, không có consumer khác**. Sau khi seed ba messages:
+Use **one broker, three empty lab queues, and no other consumers**. After seeding three messages:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.OrderPaidTranslatorLab' '-Dexec.args=translate-one'
@@ -1061,17 +1061,17 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.OrderPaidTranslatorLab' '-Dexec.
 mvn -q compile exec:java '-Dexec.mainClass=demo.OrderPaidTranslatorLab' '-Dexec.args=consume-quarantine'
 ```
 
-Kỳ vọng **về mặt logic**, nếu các queue ban đầu rỗng và thứ tự dispatch là thứ tự seed:
+**Logical** expectations if queues start empty and dispatch order matches seed order:
 
 | Source event | Translator result | Canonical queue | Quarantine queue |
 |---|---|---|---|
-| `evt-caseA`, V1 hợp lệ | `TRANSLATED ... v1 -> v2` | Có V2 với `orderId=O-caseA` | Không |
-| `evt-caseB`, V2 hợp lệ | `TRANSLATED ... v2 -> v2` | Có V2 giữ semantic payload | Không |
-| `evt-caseC`, V1 với `amount_minor="wrong-type"` | `QUARANTINED code=INVALID_INTEGER_amount_minor` | Không | Có source JSON + error metadata |
+| `evt-caseA`, valid V1 | `TRANSLATED ... v1 -> v2` | Has V2 with `orderId=O-caseA` | No |
+| `evt-caseB`, valid V2 | `TRANSLATED ... v2 -> v2` | Has V2 preserving semantic payload | No |
+| `evt-caseC`, V1 with `amount_minor="wrong-type"` | `QUARANTINED code=INVALID_INTEGER_amount_minor` | No | Has source JSON + error metadata |
 
-**Không bắt buộc thứ tự nhận tuyệt đối** nếu có priority, transaction, consumer khác hoặc cấu hình broker riêng. Điều cần chứng minh là **mapping và tổng trạng thái**, không phải một line log đúng một số thứ tự nào đó.
+**Strict receive ordering is not guaranteed** if priority, transactions, other consumers, or custom broker settings exist. What matters is proving the **mapping and overall state**, not a specific log sequence number.
 
-Đầu ra `consume-v2` cho `evt-caseA` có body dạng:
+The `consume-v2` output for `evt-caseA` has a body like:
 
 ```json
 {
@@ -1084,16 +1084,16 @@ Kỳ vọng **về mặt logic**, nếu các queue ban đầu rỗng và thứ t
 }
 ```
 
-Nếu `consume-quarantine` xuất hiện `INVALID_INTEGER_amount_minor`, đó là chủ đích test. Nếu queue raw còn message, hãy xem translator có `NO_RAW_MESSAGE` vì timeout, broker có worker khác hay redelivery delay; không tự quy lỗi payload nếu chưa xem log.
+If `consume-quarantine` shows `INVALID_INTEGER_amount_minor`, that is the intended test result. If the raw queue still has messages, check whether the translator returned `NO_RAW_MESSAGE` due to timeout, another worker on the broker, or redelivery delay; do not blame the payload before inspecting logs.
 
-**Lưu ý về quarantine:** Lab cố ý lưu **raw message body** để người học quan sát. Production phải bảo vệ dữ liệu cá nhân/tài chính bằng redaction/encryption, quyền đọc hạn chế, TTL/retention/size quota, audit reprocess và quy trình xóa; không được log raw body vô điều kiện.
+**Quarantine note:** the lab intentionally preserves the **raw message body** for learning visibility. Production must protect personal/financial data with redaction/encryption, restricted read permissions, TTL/retention/size quotas, reprocessing audits, and deletion procedures; never log raw bodies unconditionally.
 
-### 7.7. Phân biệt lỗi contract và lỗi xử lý downstream
+### 7.7. Separating contract errors from downstream processing errors
 
-Nếu input parse/validate thành V2 hợp lệ nhưng consumer canonical bị database timeout, **không đưa message đó sang quarantine schema**. Đây là lỗi handler/infra:
+If an input parses/validates into a valid V2 message but the canonical consumer hits a database timeout, **do not move that message to schema quarantine**. That is a handler/infra error:
 
 ```text
-raw → translator → canonical V2 (đã đúng contract)
+raw → translator → canonical V2 (already valid contract)
                                 |
                                 v
                        consumer V2 / DB timeout
@@ -1101,18 +1101,18 @@ raw → translator → canonical V2 (đã đúng contract)
                         rollback/retry → DLQ
 ```
 
-Quarantine ở translator là **schema/contract defect**; DLQ downstream là **delivery/processing defect**. Hai queue có thể cần runbook và owner khác nhau. Không gộp metric “schema mismatch” với “DB down”.
+Quarantine at the translator is for **schema/contract defects**; downstream DLQ is for **delivery/processing defects**. The two queues may need different runbooks and owners. Do not merge "schema mismatch" metrics with "DB down".
 
-## 8. Đổi client giữa Classic và Artemis mà không đổi quy tắc schema
+## 8. Swapping clients between Classic and Artemis without changing schema rules
 
-Mã lab dùng:
+The lab code uses:
 
 ```java
 org.apache.activemq.ActiveMQConnectionFactory
 javax.jms.*
 ```
 
-Với **Artemis native Jakarta JMS** (JMS 3.x), tọa độ/namespace khác:
+With **Artemis native Jakarta JMS** (JMS 3.x), coordinates and namespaces differ:
 
 ```xml
 <dependency>
@@ -1133,17 +1133,17 @@ ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory(
             "tcp://127.0.0.1:61616", "labuser", "password-from-secret");
 
-// Connection/Session/Queue/MessageProducer semantics tương ứng,
-// nhưng imports và ConnectionFactory khác Classic javax.jms.
+// Connection/Session/Queue/MessageProducer semantics are analogous,
+// but imports and ConnectionFactory differ from Classic javax.jms.
 ```
 
-**Không thể** giữ nguyên Java `javax.jms` imports rồi chỉ đổi dependency thành `artemis-jakarta-client`. Nếu muốn giữ `javax.jms` trên Artemis, sử dụng `artemis-jms-client` cùng phiên bản thay vì Jakarta artifact. Khi migrate broker phải chạy contract tests trên thực tế, vì provider-specific headers, expiry, selector, DLQ và destination auto-create khác nhau.
+**You cannot** keep Java `javax.jms` imports and merely swap the dependency to `artemis-jakarta-client`. If you want to stay on `javax.jms` with Artemis, use `artemis-jms-client` of the same version instead of the Jakarta artifact. When migrating brokers, run real contract tests because provider-specific headers, expiry, selectors, DLQs, and destination auto-create behave differently.
 
-**Business translator nên phụ thuộc schema, không phụ thuộc quá sâu vào provider.** Hàm `toCanonicalV2` có thể tách thành thư viện/domain module chỉ nhận JSON và version; lớp JMS adapter đảm nhiệm receive/send, transaction, retry, authentication và metrics. Điều này giúp test pure mapping mà không cần broker.
+**The business translator should depend on schemas, not deeply on the provider.** `toCanonicalV2` can be extracted into a library/domain module taking only JSON and version; the JMS adapter layer handles receive/send, transactions, retries, authentication, and metrics. This lets you unit-test pure mapping without a broker.
 
-## 9. Kiểm thử chuyển đổi: golden fixtures và property tests
+## 9. Testing transformations: golden fixtures and property tests
 
-### 9.1. Một golden fixture phải có cả input lẫn expected output
+### 9.1. A golden fixture must include both input and expected output
 
 ```json
 {
@@ -1166,36 +1166,36 @@ ActiveMQConnectionFactory factory =
 }
 ```
 
-Khi viết test Jackson, hãy so sánh **JSON trees/semantic values**, không so byte-by-byte vì whitespace hoặc thứ tự properties có thể khác. Nếu producer/consumer ký số payload ở mức bytes, cần thiết kế canonical serialization/signature riêng, không chỉ gọi ObjectMapper rồi mong có cùng bytes.
+When writing Jackson tests, compare **JSON trees/semantic values**, not byte-by-byte, because whitespace or property ordering can vary. If producer/consumer digitally sign payloads at the byte level, design dedicated canonical serialization/signing instead of calling `ObjectMapper` and expecting identical bytes.
 
-### 9.2. Các test phải có
+### 9.2. Required test cases
 
-| Nhóm test | Input | Kết quả đúng |
+| Test group | Input | Expected result |
 |---|---|---|
-| Happy path V1 | Đủ `order_id, amount_minor, currency_code, paid_at` | V2 đúng số tiền/instant |
-| V2 pass-through | Payload V2 hợp lệ | V2 vẫn hợp lệ, không tạo default mơ hồ |
-| Missing field | V1 thiếu `amount_minor` | Quarantine `MISSING_REQUIRED_FIELDS` |
-| Wrong type | `amount_minor="2599"` là String, không phải integer | Quarantine, không silent coercion |
-| Numeric overflow | `amount_minor` lớn hơn Java long | Quarantine, không wrap |
-| Negative/zero amount | `amount_minor<=0` | Quarantine theo contract OrderPaid lab |
-| Time without timezone | `paid_at="2026-11-17 15:30:00"` | Reject vì thiếu offset rõ |
-| Timezone normalization | `+07:00` sang UTC | Giữ cùng instant |
+| Happy path V1 | All of `order_id, amount_minor, currency_code, paid_at` | V2 with exact amount/instant |
+| V2 pass-through | Valid V2 payload | Still valid V2, no ambiguous defaults added |
+| Missing field | V1 missing `amount_minor` | Quarantine `MISSING_REQUIRED_FIELDS` |
+| Wrong type | `amount_minor="2599"` as String instead of integer | Quarantine, no silent coercion |
+| Numeric overflow | `amount_minor` larger than Java long | Quarantine, no wraparound |
+| Negative/zero amount | `amount_minor<=0` | Quarantine per lab OrderPaid contract |
+| Time without timezone | `paid_at="2026-11-17 15:30:00"` | Reject due to missing explicit offset |
+| Timezone normalization | `+07:00` to UTC | Preserves exact instant |
 | Unknown version | `schemaVersion=99` | Quarantine/unknown-version policy |
-| Unknown field | `surpriseField` ngoài schema | Reject theo strict policy lab |
-| Unknown event type | `eventType="OrderCancelled"` | Reject; không map như OrderPaid |
-| Duplicate event | Hai JMS messages cùng `eventId` | Consumer/inbox không chạy side effect hai lần |
-| JMS send fault | Broker từ chối output destination | **Rollback**, input redeliver; không quarantine |
-| Crash before commit | Receive+send nhưng không commit | Không có output đã commit, input có thể redeliver |
-| Crash during commit | Response bị mất | Outcome có thể chưa biết; verify broker state/idempotency |
-| TTL near expiry | Message còn rất ít TTL | Không tự gia hạn; observe expiry path |
-| Cross-broker migration | Raw broker A → canonical broker B | **Không** giả định cùng local JMS transaction |
+| Unknown field | `surpriseField` outside schema | Reject per strict lab policy |
+| Unknown event type | `eventType="OrderCancelled"` | Reject; do not map as OrderPaid |
+| Duplicate event | Two JMS messages with same `eventId` | Consumer/inbox does not run side effects twice |
+| JMS send fault | Broker rejects output destination | **Rollback**, input redelivered; not quarantined |
+| Crash before commit | Receive+send without commit | No committed output; input eligible for redelivery |
+| Crash during commit | Response lost | Outcome may be unknown; verify broker state/idempotency |
+| TTL near expiry | Message has very little TTL left | Do not auto-renew; observe expiry path |
+| Cross-broker migration | Raw broker A → canonical broker B | **Do not** assume a single local JMS transaction |
 
-### 9.3. Tách pure mapping khỏi JMS integration tests
+### 9.3. Separating pure mapping from JMS integration tests
 
-Một helper có thể test không cần broker:
+A helper can be tested without a broker:
 
 ```java
-// Pseudocode JUnit ở cùng package/test module:
+// JUnit pseudocode in the same package/test module:
 String out = OrderPaidTransformer.toCanonicalV2(1, rawV1);
 JsonNode actual = new ObjectMapper().readTree(out);
 
@@ -1206,283 +1206,283 @@ assertEquals("2026-11-17T08:30:00Z",
     actual.get("occurredAt").asText());
 ```
 
-Đoạn trên là **pseudocode** với `OrderPaidTransformer` được trích riêng từ `toCanonicalV2` của lab, không phải method public hiện có trong file Java trên. Để chạy test thật, tách hàm converter thành class/package-visible hoặc đưa test vào cùng top-level class, thêm JUnit 5 và assertions dependency. Không tuyên bố đã có test run chỉ từ fragment.
+The snippet above is **pseudocode** referencing an `OrderPaidTransformer` extracted from the lab's `toCanonicalV2`, not an existing public method in the Java file above. To run real tests, extract the converter into a package-visible/public class or place tests in the same top-level package, add JUnit 5 and assertion dependencies. Do not claim tests have run based solely on a snippet.
 
-Integration test với broker riêng còn cần chứng minh **raw được ack và canonical được gửi cùng transaction** cũng như **quarantine được commit atomically với ack của input**. Unit test mapping không thể xác nhận JMS transaction.
+Integration tests against a dedicated broker must also prove **raw is ACKed and canonical is sent in the same transaction**, as well as **quarantine is committed atomically with input ACK**. Mapping unit tests cannot verify JMS transactions.
 
-## 10. Lộ trình triển khai phiên bản mới không dừng hệ thống
+## 10. Zero-downtime rollout roadmap for new versions
 
-### 10.1. Bốn giai đoạn khuyến nghị
+### 10.1. Four recommended phases
 
-**Giai đoạn 1 — Inventory & contract freeze**
+**Phase 1 — Inventory & contract freeze**
 
-- Liệt kê **producer versions** và **consumer versions** đang tồn tại.
-- Ghi schema ID/version, owner, semantics và lịch sử changes; lưu golden samples có redaction.
-- Kiểm tra queue backlog, TTL, DLQ và **những message V1 đã tồn tại**.
-- Định nghĩa bất biến: `eventId` stable, amount minor units, currency, timestamp có offset, idempotency.
+- List all existing **producer versions** and **consumer versions**.
+- Document schema ID/version, owner, semantics, and change history; store redacted golden samples.
+- Inspect queue backlogs, TTLs, DLQs, and **existing V1 messages**.
+- Define invariants: stable `eventId`, minor currency units, currency code, offset-aware timestamps, idempotency.
 
-**Giai đoạn 2 — Deploy consumer mới trước, nhưng chưa bỏ tương thích**
+**Phase 2 — Deploy new consumers first, keeping compatibility**
 
-- Consumer V2 có thể đọc từ canonical queue hoặc có upcaster V1+V2 nội bộ.
-- Đảm bảo translator nhận V1/V2, output V2, unknown version đi quarantine.
-- Tạo metrics theo source version; test real broker và rollback.
-- Có rollback plan: old consumers giữ đủ lâu, không dual consume cùng business side effect nếu chưa có dedup.
+- V2 consumers read from the canonical queue or include an internal V1+V2 upcaster.
+- Ensure the translator accepts V1/V2, outputs V2, and quarantines unknown versions.
+- Add metrics by source version; test against a real broker and verify rollback.
+- Prepare a rollback plan: keep old consumers long enough, avoiding dual consumption with duplicate business side effects unless deduplication is in place.
 
-**Giai đoạn 3 — Dịch producer dần sang V2**
+**Phase 3 — Gradually migrate producers to V2**
 
-- Producer cũ còn V1 đi qua translator.
-- Producer mới gửi V2. Cả hai đều giữ eventId và business contract.
-- Quan sát `sourceSchemaVersion` phân phối từng ngày.
-- Nếu producer bắt đầu phát V3 bất ngờ, translator **không tự giả đó là V2**; đưa vào quarantine và cảnh báo owner.
+- Legacy V1 producers continue flowing through the translator.
+- New producers send V2. Both preserve `eventId` and the business contract.
+- Monitor `sourceSchemaVersion` distribution daily.
+- If a producer unexpectedly starts emitting V3, the translator **must not guess it as V2**; quarantine it and alert the owner.
 
-**Giai đoạn 4 — Drain V1 và bỏ adapter có kiểm soát**
+**Phase 4 — Drain V1 and retire the adapter safely**
 
-- Chỉ gỡ V1 converter khi **không còn** producer V1, backlog V1, DLQ V1 cần replay, message scheduled V1 hoặc kế hoạch disaster recovery có message V1.
-- Định nghĩa thời gian “sunset” công khai và test replay V1 trước khi xóa code.
-- Giữ backward-compatibility artifact/rollback path nếu môi trường có snapshot lâu ngày.
-- Không xóa queue raw cũ/đổi alias trước khi drain/reconcile message.
+- Remove the V1 converter only when **zero** V1 producers, V1 backlogs, V1 DLQs needing replay, scheduled V1 messages, or disaster recovery snapshots with V1 messages remain.
+- Publish a sunset schedule and test V1 replay before deleting code.
+- Keep backward-compatibility artifacts/rollback paths if environments retain long-lived snapshots.
+- Do not delete old raw queues or switch aliases before draining/reconciling messages.
 
-### 10.2. Dual-write/dual-consume không mặc định an toàn
+### 10.2. Dual-write/dual-consume is not safe by default
 
-Một phương án migrate vội:
+A rushed migration plan:
 
 ```text
-Producer gửi cùng logical event tới old queue và new queue.
-Old consumer chạy.
-New consumer chạy.
-→ Cùng orderId có thể bị tính tiền/giao hàng hai lần.
+Producer sends the same logical event to old queue and new queue.
+Old consumer runs.
+New consumer runs.
+→ The same orderId may be billed/shipped twice.
 ```
 
-Nếu buộc dual-publish, định nghĩa một trong các chiến lược:
+If forced to dual-publish, define one of these strategies:
 
-- Chỉ một consumer path được phép tạo side effect; path kia chạy **shadow validation**.
-- Cả hai có inbox/unique constraint dùng **cùng business key/occurrence**, không phải JMS ID.
-- Transactional outbox đảm bảo eventual publish với retry idempotent.
-- Có cutover flag/generation và đo mismatch trước khi bật đường mới.
+- Only one consumer path is allowed to create side effects; the other runs **shadow validation**.
+- Both have inbox/unique constraints keyed by **the same business key/occurrence**, not JMS ID.
+- A transactional outbox ensures eventual publishing with idempotent retries.
+- Use a cutover flag/generation and measure mismatches before enabling the new path.
 
-**Message versioning không đồng nghĩa bắt buộc dual-publish.** Một canonical queue sau translator thường dễ kiểm soát hơn trong đợt nâng cấp có nhiều producers chưa đồng nhất.
+**Message versioning does not require dual-publishing.** One canonical queue behind a translator is usually easier to control during an upgrade with heterogeneous producers.
 
-## 11. Quarantine, DLQ và các lỗi phải phân loại riêng
+## 11. Quarantine, DLQ, and errors that must be classified separately
 
-| Loại lỗi | Ví dụ | Xử lý phù hợp | Vì sao |
+| Error type | Example | Appropriate handling | Why |
 |---|---|---|---|
-| **Malformed JSON** | `"{bad"` | Quarantine, chỉ ack nguồn sau khi bản lỗi lưu thành công | Retry mãi không sửa JSON |
-| **Unsupported schema version** | V99 khi translator chỉ biết V1/V2 | Quarantine + alert producer team | Không đoán tương thích |
-| **Semantic violation** | Amount âm, timestamp không timezone | Quarantine hoặc điều tra upstream | Message parse được nhưng sai hợp đồng |
-| **Transient broker/storage failure** | Output queue tạm unavailable, broker restart | **Rollback/ retry**, không quarantine contract | Payload có thể hoàn toàn đúng |
-| **Destination authorization failure** | Transformer thiếu quyền send canonical | Fail/rollback + page ops | Đưa mọi message sang quarantine là che lỗi ACL |
-| **Translator programming bug** | NullPointerException ở mapper | Rollback, theo dõi retry/DLQ và fix code | Không tự gọi đó là lỗi dữ liệu |
-| **Downstream DB timeout** | V2 consumer xử lý SQL timeout | Consumer rollback, redelivery theo policy | Không liên quan schema translation |
-| **Late/expired message** | TTL đã gần hết trong raw queue | Theo deadline/expiry policy và reconcile | Không kéo dài nghĩa vụ quá hạn bằng cách reset TTL |
-| **Repeated business event** | Cùng `eventId` bị producer publish hai lần | Consumer/inbox dedup | Schema hợp lệ nhưng có thể duplicate |
+| **Malformed JSON** | `"{bad"` | Quarantine; ACK source only after invalid record is safely stored | Retrying forever will not fix broken JSON |
+| **Unsupported schema version** | V99 when translator only knows V1/V2 | Quarantine + alert producer team | Do not guess compatibility |
+| **Semantic violation** | Negative amount, timezone-less timestamp | Quarantine or investigate upstream | Message parses syntactically but violates contract |
+| **Transient broker/storage failure** | Output queue temporarily unavailable, broker restart | **Rollback/retry**, do not contract-quarantine | The payload itself may be completely valid |
+| **Destination authorization failure** | Translator lacks send permission on canonical | Fail/rollback + page ops | Moving all messages to quarantine hides an ACL outage |
+| **Translator programming bug** | `NullPointerException` in mapper | Rollback, monitor retry/DLQ, and fix code | Do not mislabel bugs as data errors |
+| **Downstream DB timeout** | V2 consumer hits SQL timeout | Consumer rollback, redelivery per policy | Unrelated to schema translation |
+| **Late/expired message** | TTL nearly exhausted in raw queue | Apply deadline/expiry policy and reconcile | Do not extend expired obligations by resetting TTL |
+| **Repeated business event** | Same `eventId` published twice by producer | Consumer/inbox dedup | Schema is valid, though delivery may be duplicated |
 
-**Quarantine** là destination nghiệp vụ dành cho **contract violations có thể phân loại**. **DLQ** là nơi broker có thể chuyển message sau nhiều lần delivery failure, tùy redelivery/dead-letter policy. Dù cả hai đều cần triage, **không nên trộn semantics** của chúng.
+**Quarantine** is a business destination for **classifiable contract violations**. **DLQ** is where the broker can move messages after repeated delivery failures, per redelivery/dead-letter policy. Even though both require triage, **do not mix their semantics**.
 
-### 11.1. Cần lưu gì trong quarantine?
+### 11.1. What should be stored in quarantine?
 
-Tối thiểu:
+At minimum:
 
 ```text
 errorCode
-eventId (nếu đọc được)
+eventId (if readable)
 originalJmsMessageId
 sourceDestination
-schemaVersion (nếu đọc được)
-eventType (nếu đọc được)
+schemaVersion (if readable)
+eventType (if readable)
 observedAt
 translatorVersion
 payload checksum
-payload reference hoặc raw payload theo chính sách privacy/retention
+payload reference or raw payload per privacy/retention policy
 ```
 
-Không log raw payment/customer payload tự do: quarantine thường chứa chính những message sai schema/khó dự đoán, có thể chứa PII không nằm trong danh sách fields chuẩn. Giới hạn kích thước message, quyền truy cập và thời gian lưu; nên có workflow người duyệt để replay.
+Do not freely log raw payment/customer payloads: quarantine specifically holds malformed/unpredictable messages that may contain PII outside standard fields. Cap message size, access permissions, and retention; establish an operator-approved replay workflow.
 
-### 11.2. Replay sau khi sửa converter
+### 11.2. Replaying after fixing the converter
 
-Một quy trình đúng:
+A sound procedure:
 
-1. Xác định nguồn lỗi và nâng version converter có golden test.
-2. Lấy payload gốc (hoặc reference an toàn) từ quarantine.
-3. Replay qua **raw queue** với **`eventId` cũ** và metadata schema phù hợp, không tự đổi business ID.
-4. Ghi `replayBatchId`/operator/reason ở audit storage (và property khi phù hợp).
-5. Kiểm tra **downstream idempotency** trước khi cho phép side effect.
-6. Chỉ xác nhận xóa/ack quarantine record theo runbook sau khi replay được lưu bền vững.
+1. Identify the root cause and upgrade the converter with a golden test.
+2. Fetch the original payload (or safe reference) from quarantine.
+3. Replay into the **raw queue** with the **old `eventId`** and proper schema metadata—never change the business ID.
+4. Record `replayBatchId`/operator/reason in audit storage (and properties when appropriate).
+5. Verify **downstream idempotency** before allowing side effects.
+6. Acknowledge/delete the quarantine record per runbook only after the replay is durably persisted.
 
-**Một lỗi nguy hiểm:** Nếu admin app đọc quarantine, gửi raw lại vào input broker khác, rồi ack quarantine theo hai local transactions riêng, crash ở giữa có thể mất/trùng bản replay. Dùng transaction cùng broker/session nếu có thể, hoặc outbox/idempotency cho cross-broker replay.
+**A dangerous mistake:** if an admin app reads quarantine, sends raw back to another input broker, and ACKs quarantine in two separate local transactions, a crash in between can lose or duplicate the replay. Use a single broker/session transaction where possible, or outbox/idempotency for cross-broker replay.
 
-## 12. Monitoring và ownership cho message translation
+## 12. Monitoring and ownership for message translation
 
-| Metric | Ý nghĩa | Ngưỡng/cảnh báo nên có |
+| Metric | Meaning | Recommended threshold / alert |
 |---|---|---|
-| `translator_input_total{version}` | Số message V1/V2 được nhận | Phát hiện producer cũ còn sống |
-| `translator_success_total{sourceVersion}` | Chuyển đổi thành công | Tỷ lệ success giảm sau deploy |
-| `translator_quarantine_total{errorCode}` | Contract violation | Cảnh báo ngay khi unknown-version tăng |
-| `translator_retry_total{reason}` | Lỗi broker/runtime dẫn tới rollback | Tách infra với data |
-| `translator_latency_ms` | Parse+map+send+commit | p95/p99 và SLO |
-| `raw_queue_oldest_age` | Backlog trước chuyển đổi | Chậm có thể làm TTL expire |
-| `v2_queue_oldest_age` | Downstream backlog | Consumer V2 có đang theo kịp không? |
-| `quarantine_queue_depth` | Bản lỗi chưa triage | Retention, ownership, DLQ growth |
-| `translation_duplicate_detected` | Trùng `eventId` sau input/replay | Producer retry hay outbox duplicate |
-| `schema_version_unknown_total` | Producer phát bản chưa được hỗ trợ | Enforce version rollout policy |
+| `translator_input_total{version}` | Count of V1/V2 messages received | Detect legacy producers still active |
+| `translator_success_total{sourceVersion}` | Successful translations | Success rate drop after deploy |
+| `translator_quarantine_total{errorCode}` | Contract violations | Alert immediately when unknown-version spikes |
+| `translator_retry_total{reason}` | Broker/runtime errors causing rollback | Separate infra from data issues |
+| `translator_latency_ms` | Parse+map+send+commit | p95/p99 and SLO |
+| `raw_queue_oldest_age` | Pre-translation backlog | Delays can cause TTL expiry |
+| `v2_queue_oldest_age` | Downstream backlog | Are V2 consumers keeping up? |
+| `quarantine_queue_depth` | Untriaged invalid records | Retention, ownership, DLQ growth |
+| `translation_duplicate_detected` | Duplicate `eventId` after input/replay | Producer retries or outbox duplicates |
+| `schema_version_unknown_total` | Producer emitted unsupported version | Enforce version rollout policy |
 
-Không đưa `eventId` hay `orderId` vào **metric labels** vì cardinality vô hạn; sử dụng trong structured logs/traces có redaction và retention, metric chỉ gắn `eventType`, `schemaVersion`, `errorCode` có tập giá trị giới hạn.
+Do not put `eventId` or `orderId` into **metric labels** due to unbounded cardinality; put them in structured logs/traces with redaction and retention, while metrics use bounded labels like `eventType`, `schemaVersion`, and `errorCode`.
 
-### 12.1. Phân quyền tối thiểu
+### 12.1. Least-privilege permissions
 
-- Producer raw: chỉ `send` raw, không `consume` quarantine.
-- Translator: `consume` raw, `send` canonical/quarantine, đọc cần thiết cho schema metadata.
-- Consumer V2: `consume` canonical, **không** đọc quarantine chứa raw payload.
-- Ops quarantine: nhóm riêng, quyền giới hạn, audit hoạt động replay.
-- Không cấp broker admin cho mọi ứng dụng; dùng TLS, secret management, network policy cho connector.
+- Raw producer: `send` raw only, no `consume` on quarantine.
+- Translator: `consume` raw, `send` canonical/quarantine, plus read access needed for schema metadata.
+- V2 consumer: `consume` canonical; **never** read quarantine containing raw payloads.
+- Quarantine ops: dedicated group, restricted permissions, audited replay operations.
+- Do not grant broker admin to all apps; use TLS, secret management, and network policies for connectors.
 
-Trong Classic/Artemis, cách khai báo roles/ACL khác nhau; đưa yêu cầu quyền vào sơ đồ trước khi triển khai, không coi một snippet `DestinationResolver` hay Java API là bảo mật.
+Classic and Artemis declare roles/ACLs differently; include permission requirements in architecture diagrams before deployment rather than treating a `DestinationResolver` or Java API snippet as security.
 
-## 13. Các bẫy chuyển schema khó thấy
+## 13. Subtle schema conversion pitfalls
 
-### 13.1. Không được dựa vào `getBody()`/ép kiểu sai loại JMS
+### 13.1. Do not rely on `getBody()` / casting the wrong JMS message type
 
-Một `TextMessage` có JSON string khác `BytesMessage` có bytes JSON. Nếu consumer code ép mọi `Message` thành `TextMessage`, có thể ném `ClassCastException` hoặc mất dữ liệu. Bài lab kiểm tra `instanceof TextMessage` rồi quarantine kiểu khác.
+A `TextMessage` holding a JSON string differs from a `BytesMessage` holding JSON bytes. If consumer code casts every `Message` to `TextMessage`, it can throw `ClassCastException` or lose data. The lab checks `instanceof TextMessage` and quarantines other types.
 
-Nếu cần hỗ trợ Avro/Protobuf, tạo **decoder được chọn theo `contentType`/schema ID**; không âm thầm parse bytes thành String với platform default charset. JSON text gửi qua `TextMessage` không cần tự giả định byte encoding trong ứng dụng.
+If supporting Avro/Protobuf, build a **decoder selected by `contentType`/schema ID**; never silently decode bytes to String using the platform default charset. JSON text sent via `TextMessage` does not require guessing byte encoding in the application.
 
-### 13.2. Map tiền qua `double`
+### 13.2. Mapping money through `double`
 
-**Sai:**
+**Wrong:**
 
 ```java
 double amount = json.get("amount_minor").asDouble() / 100.0;
 ```
 
-Lỗi: `double` không biểu diễn chính xác nhiều số thập phân, hơn nữa 100 không phải số minor units của mọi currency. **Đúng với contract trong bài:** giữ nguyên `long minorUnits`, kiểm tra range, currency code và quy tắc nghiệp vụ.
+Bug: `double` cannot represent many decimal fractions accurately, and 100 is not the minor-unit divisor for every currency. **Right for this lesson's contract:** preserve `long minorUnits`, validate range, currency code, and business rules.
 
-### 13.3. Tin rằng parser lenient đồng nghĩa compatible
+### 13.3. Believing a lenient parser means compatible
 
-Một consumer có thể bỏ qua field mới mà vẫn parse thành công, nhưng nếu field đó là `refundStatus="REVERSED"`, consumer cũ có thể tiếp tục fulfil đơn hàng sai. Compatibility check phải bao gồm **semantic invariants**, không chỉ thông báo “JSON deserialized successfully”.
+A consumer can ignore a new field and parse successfully, yet if that field is `refundStatus="REVERSED"`, an old consumer might go ahead and fulfill a canceled order. Compatibility checks must cover **semantic invariants**, not just "JSON deserialized successfully".
 
-### 13.4. Giữ `JMSMessageID` hoặc delivery count của message cũ
+### 13.4. Keeping the old message's `JMSMessageID` or delivery count
 
-Sau khi publish V2, message mới phải có `JMSMessageID` do provider cấp. `JMSRedelivered` của message mới thường là `false` vì nó là delivery mới, dù input raw đã từng redeliver 5 lần. Nếu cần forensic, đặt `originalJmsMessageId` **như application property**; không giả mạo header provider.
+After publishing V2, the new message must carry a provider-assigned `JMSMessageID`. The new message's `JMSRedelivered` is normally `false` because it is a new delivery, even if the raw input was redelivered 5 times. For forensics, attach `originalJmsMessageId` **as an application property**; do not spoof provider headers.
 
-### 13.5. Không thấy field mới trong topic không nhất thiết do converter
+### 13.5. Not seeing new fields on a topic is not necessarily a converter bug
 
-Với Topic, subscription có thể non-durable và offline khi event được publish; hoặc publisher đang gửi Topic còn consumer nghe Queue cùng name. Chẩn đoán cần phân biệt **schema conversion error** với **destination/routing/subscription error**.
+With a Topic, a subscription might be non-durable and offline when the event was published; or the publisher might send to a Topic while the consumer listens on a Queue with the same name. Diagnostics must distinguish **schema conversion errors** from **destination/routing/subscription errors**.
 
-### 13.6. Dùng converter để đổi tên broker destination rồi quên backlog cũ
+### 13.6. Using a converter to rename a broker destination and forgetting the old backlog
 
-Một logical alias từ `raw.v1` sang `raw.v2` không tự di chuyển 10.000 messages còn ở queue cũ. Cần quản lý drain/bridge/cutover và idempotency. Thay tên/topic không sửa message trong store.
+A logical alias from `raw.v1` to `raw.v2` does not automatically move 10,000 messages sitting in the old queue. Manage drain/bridge/cutover and idempotency explicitly. Renaming a queue/topic does not rewrite stored messages.
 
-### 13.7. Message hết hạn trong lúc chuyển đổi
+### 13.7. Message expires during translation
 
-Nếu nguồn có TTL ngắn nhưng translator backlog lâu, thời gian còn lại có thể gần 0. Copy nguyên TTL ban đầu từ producer sang V2 **vô tình gia hạn hạn nghiệp vụ**, trong khi message gốc đáng ra sắp expire. Dùng `JMSExpiration` hoặc explicit `deadlineAt` để đặt quyết định; nếu dữ liệu đã quá hạn, đưa vào expired path/reconciliation theo business contract, không chỉ gửi như event mới.
+If the source has a short TTL and the translator backlog is slow, remaining time may be near zero. Copying the producer's original TTL onto V2 **unintentionally extends the business window**, when the original message was about to expire. Use `JMSExpiration` or an explicit `deadlineAt` to decide; if data is already overdue, route to an expired/reconciliation path per business contract rather than re-emitting as a fresh event.
 
-### 13.8. Mapper có side effect không idempotent
+### 13.8. Mappers with non-idempotent side effects
 
-Nếu converter cần gọi service ngoài để làm giàu dữ liệu, crash sau enrichment nhưng trước JMS commit có thể gọi API ngoài **lại lần nữa**. “Same JMS transaction” không bao phủ HTTP/SQL bên ngoài. Dùng cache/idempotent enrichment, outbox hoặc **tách deterministic pure mapping khỏi enrichment**.
+If a converter must call an external service to enrich data, crashing after enrichment but before JMS commit can invoke that external API **a second time**. "Same JMS transaction" does not cover external HTTP/SQL calls. Use caching/idempotent enrichment, an outbox, or **separate deterministic pure mapping from enrichment**.
 
-## 14. Bài tập thực hành có đáp án
+## 14. Practice exercises with answers
 
-### Bài 1 — Thêm field bắt buộc
+### Exercise 1 — Adding a required field
 
-V3 bổ sung `paymentProviderTransactionId` bắt buộc, nhưng payload V1 không có. Translator nên tự gán `"unknown"` và công bố V3 như thành công?
+V3 adds a required `paymentProviderTransactionId`, which V1 payloads lack. Should the translator set `"unknown"` automatically and publish V3 as valid?
 
-**Đáp án:** Không, trừ khi contract chính thức định nghĩa `unknown` là giá trị hợp lệ có ngữ nghĩa rõ. Có thể làm field optional, enrichment từ nguồn xác thực, quarantine hoặc giữ phiên bản cũ.
+**Answer:** No, unless the contract formally defines `unknown` as a valid value with explicit semantics. Options include making the field optional, enriching from an authoritative source, quarantining, or keeping the older version.
 
-### Bài 2 — Chuyển currency
+### Exercise 2 — Currency conversion
 
-V1 có `amount_minor=1250` và `currency_code="JPY"`; code dùng `amount_minor/100` và cho V2 `majorUnits=12.5`. Sai ở đâu?
+V1 has `amount_minor=1250` and `currency_code="JPY"`; code computes `amount_minor/100` and outputs V2 `majorUnits=12.5`. What is wrong?
 
-**Đáp án:** `amount_minor` là đơn vị nhỏ nhất của currency; JPY thường không có minor decimals, nên phép chia 100 là **sai ngữ nghĩa**. Bài dùng `payment.minorUnits=1250` giữ nguyên số nguyên và currency, không chuyển thành float.
+**Answer:** `amount_minor` is in the currency's smallest unit; JPY normally has no minor decimals, so dividing by 100 is **semantically wrong**. The lesson uses `payment.minorUnits=1250`, preserving the integer and currency without converting to float.
 
-### Bài 3 — Producer cũ và mới gửi xen kẽ
+### Exercise 3 — Old and new producers sending interleaved
 
-Raw queue chứa V1/V2; consumer canonical chỉ biết V2. Nên cho consumer canonical tự kiểm tra V1, hay đặt translator trước?
+The raw queue contains V1/V2; the canonical consumer understands only V2. Should the canonical consumer check V1 itself, or put a translator in front?
 
-**Đáp án:** Cả hai có thể hợp lệ; nếu nhiều consumers và muốn một nơi quản lý version, đặt translator/upcaster trước canonical queue thường dễ kiểm thử và rollout hơn. Đảm bảo `schemaVersion`, idempotency và error path.
+**Answer:** Both can be valid; with multiple consumers and a desire for centralized version management, placing a translator/upcaster before the canonical queue is usually easier to test and roll out. Ensure `schemaVersion`, idempotency, and error paths.
 
-### Bài 4 — Input sai schema nhưng code bắt exception rồi rollback
+### Exercise 4 — Schema-invalid input caught and rolled back
 
-V1 gửi `amount_minor="abc"`. Handler rollback vô hạn, cuối cùng vào broker DLQ. Có lựa chọn nào tốt hơn?
+V1 sends `amount_minor="abc"`. The handler rolls back infinitely and eventually sends it to the broker DLQ. What is a better option?
 
-**Đáp án:** Phân loại rõ lỗi contract cố định và **quarantine nguyên payload + errorCode** trong cùng JMS local transaction với ack input; không retry lỗi không thể tự sửa. Lỗi broker/network vẫn rollback.
+**Answer:** Classify permanent contract violations clearly and **quarantine the raw payload + `errorCode`** in the same local JMS transaction as the input ACK; do not retry unfixable errors. Broker/network failures still roll back.
 
-### Bài 5 — Hai Session, hai commits
+### Exercise 5 — Two Sessions, two commits
 
-Translator nhận raw ở `Session A` và gửi V2 ở `Session B`, commit B trước rồi crash trước khi commit A. Có chuyện gì?
+The translator receives raw on `Session A` and sends V2 on `Session B`, committing B first and then crashing before committing A. What happens?
 
-**Đáp án:** V2 đã được gửi nhưng raw chưa ack, có thể redeliver làm phát V2 lần nữa. Dùng **cùng Session** cho cả receive/send nếu cùng broker transaction domain; vẫn cần idempotent downstream.
+**Answer:** V2 has been sent while raw is unacknowledged, so redelivery can emit V2 a second time. Use **the same Session** for both receive/send within one broker transaction domain; still enforce downstream idempotency.
 
-### Bài 6 — Schema header giả mạo
+### Exercise 6 — Spoofed schema header
 
-Producer gửi JSON V1 nhưng `schemaVersion=2`. Upcaster validate V2 và gặp field thiếu. Có nên “tự đoán” V1 theo `order_id`?
+A producer sends V1 JSON with `schemaVersion=2`. The upcaster validates V2 and finds missing fields. Should it "guess" V1 based on `order_id`?
 
-**Đáp án:** Không nên tự đoán version trong hệ thống có contract rõ, vì dẫn đến ambiguous mapping và che lỗi producer. Quarantine `INVALID_CONTRACT` hoặc trả về rule chính thức nếu có kế hoạch migration.
+**Answer:** Do not guess versions in a system with explicit contracts, as that causes ambiguous mapping and hides producer bugs. Quarantine as `INVALID_CONTRACT` or apply a formal rule only if part of an explicit migration plan.
 
-### Bài 7 — Chuyển đổi qua hai brokers
+### Exercise 7 — Translating across two brokers
 
-Raw ở ActiveMQ Classic, canonical ở Artemis, một JMS Session trên Classic có thể commit receive và send Artemis nguyên tử không?
+Raw is on ActiveMQ Classic and canonical is on Artemis. Can a single JMS Session on Classic commit the receive and the Artemis send atomically?
 
-**Đáp án:** Không. Hai broker có transaction managers riêng. Cần bridge/outbox/inbox với idempotency hoặc XA/JTA phù hợp; thiết kế và test failure windows rõ.
+**Answer:** No. The two brokers have separate transaction managers. You need a bridge/outbox/inbox with idempotency or proper XA/JTA; design and test failure windows explicitly.
 
-### Bài 8 — Giữ lại TTL
+### Exercise 8 — Preserving TTL
 
-Raw có `JMSExpiration` chỉ còn 1 giây, mapping mất 0,8 giây. Nếu output gửi TTL=60 giây thì có vấn đề gì?
+Raw has `JMSExpiration` with only 1 second remaining, and mapping takes 0.8 seconds. What goes wrong if output is sent with TTL=60 seconds?
 
-**Đáp án:** Đã gia hạn cửa sổ sống của message gần 60 giây không có sự đồng ý của business contract. Nên dùng remaining TTL hoặc `deadlineAt`; kiểm soát trường hợp quá hạn và reconcile.
+**Answer:** You extended the message's lifetime by nearly 60 seconds without business contract approval. Use remaining TTL or `deadlineAt`; handle overdue messages explicitly and reconcile.
 
-### Bài 9 — JSON Schema pass nhưng nghiệp vụ vẫn sai
+### Exercise 9 — JSON Schema passes but business rules fail
 
-Một V2 có `currency="XXX"` và `minorUnits=500`, schema chỉ kiểm tra regex 3 chữ hoa. Có chắc phù hợp payment contract?
+A V2 payload has `currency="XXX"` and `minorUnits=500`; the schema only checks a 3-uppercase-letter regex. Is it guaranteed valid for the payment contract?
 
-**Đáp án:** Không. Regex chỉ kiểm tra **hình dạng**, không chứng minh currency hợp lệ/được phép. Cần ISO 4217/business allowlist, cùng các invariants khác.
+**Answer:** No. A regex checks **shape**, not whether the currency is valid/permitted. You need an ISO 4217/business allowlist along with other invariants.
 
-### Bài 10 — Reprocess từ quarantine
+### Exercise 10 — Reprocessing from quarantine
 
-Sau fix converter, operator publish message lỗi lại vào raw. Nên tạo eventId mới để “không trùng” không?
+After fixing the converter, an operator republishes the failed message to raw. Should a new `eventId` be generated to "avoid duplicates"?
 
-**Đáp án:** Không: đó vẫn là **cùng logical event**, cần giữ eventId cũ để downstream deduplicate. Dùng `replayBatchId` riêng để audit lần replay.
+**Answer:** No: it is still the **same logical event**, so preserve the old `eventId` for downstream deduplication. Use a separate `replayBatchId` to audit the replay run.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance checklist
 
-- [ ] Tôi có tài liệu V1/V2 mô tả **mapping từng field và semantics**.
-- [ ] Tôi giữ amount trong minor units bằng integer/long, không dùng double tùy tiện.
-- [ ] Tôi kiểm tra timestamp có timezone và chuẩn hóa UTC đúng instant.
-- [ ] Tôi phân biệt `eventId` (logical event) với `JMSMessageID` (transport instance).
-- [ ] Tôi không copy `JMSRedelivered`, `JMSXDeliveryCount` hoặc vendor-specific scheduling property sang output.
-- [ ] Tôi chọn một vị trí chuyển đổi có owner và khả năng rollout/rollback rõ.
-- [ ] Tôi phân loại lỗi contract cố định và lỗi hạ tầng để quyết định quarantine/rollback.
-- [ ] Tôi dùng cùng transacted Session cho receive+publish khi source/target thuộc cùng broker.
-- [ ] Tôi biết giới hạn local transaction khi database và nhiều brokers cùng tham gia.
-- [ ] Tôi không tự reset TTL/deadline khi republish message.
-- [ ] Tôi có golden fixtures cho V1→V2 và test unknown version, invalid number/time, extra fields.
-- [ ] Tôi kiểm thử ack input + send output/quarantine bằng integration test với broker.
-- [ ] Tôi đo tỷ lệ source versions, số quarantine, backlog age và lỗi mapping.
-- [ ] Tôi có schema governance, lịch sunset V1 và kế hoạch xử lý backlog/DLQ V1.
-- [ ] Tôi có business idempotency/inbox cho downstream và quy trình replay có audit.
-- [ ] Tôi không để quarantine payload nhạy cảm lộ qua logs, dashboard hoặc tài khoản dùng chung.
+- [ ] I have V1/V2 documentation describing **field-by-field mapping and semantics**.
+- [ ] I keep amounts in minor units as integer/long, without arbitrary `double` conversion.
+- [ ] I validate timestamps have timezones and normalize to the exact UTC instant.
+- [ ] I distinguish `eventId` (logical event) from `JMSMessageID` (transport instance).
+- [ ] I do not copy `JMSRedelivered`, `JMSXDeliveryCount`, or vendor-specific scheduling properties to output.
+- [ ] I chose a translation location with a clear owner and rollout/rollback capability.
+- [ ] I separate permanent contract errors from infrastructure errors to decide between quarantine and rollback.
+- [ ] I use the same transacted Session for receive+publish when source and target share one broker.
+- [ ] I understand local transaction limits when databases and multiple brokers participate.
+- [ ] I do not silently reset TTL/deadlines when republishing messages.
+- [ ] I have golden fixtures for V1→V2 plus tests for unknown versions, invalid numbers/timestamps, and extra fields.
+- [ ] I test input ACK + output/quarantine send with broker integration tests.
+- [ ] I measure source version ratios, quarantine counts, backlog age, and mapping errors.
+- [ ] I have schema governance, a V1 sunset schedule, and a plan for V1 backlogs/DLQs.
+- [ ] I have downstream business idempotency/inbox and an audited replay procedure.
+- [ ] I do not expose sensitive quarantine payloads in logs, dashboards, or shared accounts.
 
-## 16. Tóm tắt quyết định kỹ thuật
+## 16. Summary of engineering decisions
 
-**Message transformation là một contract boundary có trạng thái giao nhận**, không chỉ một hàm rename JSON fields:
+**Message transformation is a stateful delivery contract boundary**, not just a JSON field-renaming function:
 
-1. **Xác định version và loại event** qua envelope metadata có quy ước; không đoán từ tên queue.
-2. **Validate trước khi map**; giữ nguyên money units, timestamp semantics và logical `eventId`.
-3. **Canonicalize** các phiên bản được hỗ trợ thành V2 để downstream không cần mang mã tương thích V1 quá lâu.
-4. **Cùng Session, cùng broker** cho `receive → send → commit`, kể cả khi đưa bản lỗi contract sang quarantine; tránh hai commits cục bộ không nguyên tử.
-5. **Không bao giờ biến lỗi hạ tầng thành lỗi dữ liệu**. Lỗi broker/connection cần rollback và retry; schema violation cần quarantine có giám sát.
-6. **Khôi phục nghiệp vụ dựa vào eventId/idempotency**; JMS message ID, redelivery count và TTL phải được hiểu đúng khi chuyển tiếp.
-7. **Triển khai theo phiên bản và hợp đồng**, không chỉ đổi tên queue hoặc đặt parser thành lenient.
+1. **Identify version and event type** from agreed envelope metadata; do not guess from queue names.
+2. **Validate before mapping**; preserve monetary units, timestamp semantics, and logical `eventId`.
+3. **Canonicalize** supported versions to V2 so downstream services do not carry V1 compatibility code indefinitely.
+4. **Same Session, same broker** for `receive → send → commit`, including routing contract errors to quarantine; avoid two non-atomic local commits.
+5. **Never turn infrastructure errors into data errors.** Broker/connection failures require rollback and retry; schema violations require monitored quarantine.
+6. **Business recovery relies on `eventId`/idempotency**; JMS message ID, redelivery count, and TTL must be handled properly during forwarding.
+7. **Roll out by version and contract**, not simply renaming queues or setting parsers to lenient.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Jakarta Messaging 3.1 — Message API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message) — JMS headers/properties, message body, expiration, correlation và provider-owned fields.
-- [Jakarta Messaging 3.1 — Session API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session) — local transaction, `commit`, `rollback`, phạm vi gửi/nhận.
-- [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — semantics của JMS message, transaction, delivery.
-- [Apache ActiveMQ Classic 5.19.12 Release](https://activemq.apache.org/components/classic/download/classic-05-19-12) — phiên bản Classic client dùng trong lab.
-- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — retry/DLQ khác quarantine contract.
+- [Jakarta Messaging 3.1 — Message API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message) — JMS headers/properties, message body, expiration, correlation, and provider-owned fields.
+- [Jakarta Messaging 3.1 — Session API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session) — local transactions, `commit`, `rollback`, send/receive scope.
+- [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — JMS message, transaction, and delivery semantics.
+- [Apache ActiveMQ Classic 5.19.12 Release](https://activemq.apache.org/components/classic/download/classic-05-19-12) — Classic client version used in the lab.
+- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling) — retry/DLQ vs. contract quarantine.
 - [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html) — anycast/multicast, physical queue topology.
-- [Apache ActiveMQ Artemis — Transformers](https://artemis.apache.org/components/artemis/documentation/latest/transformers) — broker-side transformer cho diverts/bridges.
-- [Apache ActiveMQ Classic — Message Transformation](https://activemq.apache.org/components/classic/documentation/message-transformation) — client MessageTransformer và nơi gắn extension.
-- [Apache ActiveMQ Artemis — Core Client](https://artemis.apache.org/components/artemis/documentation/latest/core.html) — Session local transactions và XA ở tầng Artemis Core.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) — mô tả schema/validation và vocabulary.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259) — JSON syntax và số/strings.
-- [Maven Central — jackson-databind 2.19.2](https://central.sonatype.com/artifact/com.fasterxml.jackson.core/jackson-databind/2.19.2) — dependency Jackson dùng trong lab.
+- [Apache ActiveMQ Artemis — Transformers](https://artemis.apache.org/components/artemis/documentation/latest/transformers) — broker-side transformers for diverts/bridges.
+- [Apache ActiveMQ Classic — Message Transformation](https://activemq.apache.org/components/classic/documentation/message-transformation) — client `MessageTransformer` and extension points.
+- [Apache ActiveMQ Artemis — Core Client](https://artemis.apache.org/components/artemis/documentation/latest/core.html) — Session local transactions and XA at the Artemis Core layer.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) — schema/validation description and vocabularies.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259) — JSON syntax, numbers, and strings.
+- [Maven Central — jackson-databind 2.19.2](https://central.sonatype.com/artifact/com.fasterxml.jackson.core/jackson-databind/2.19.2) — Jackson dependency used in the lab.

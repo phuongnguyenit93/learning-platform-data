@@ -1,214 +1,214 @@
-# Phân biệt rollback mã nguồn, migration ngược và khôi phục từ bản sao lưu
+# Distinguishing Code Rollback, Down Migration, and Backup Restore
 
-## 1. Vì sao cần phân biệt ba cách phục hồi?
+## 1. Why Must These Three Recovery Approaches Be Distinguished?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; đồng thời thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Khi một release có thay đổi database, đưa ứng dụng về phiên bản cũ không tự động đưa dữ liệu về trạng thái cũ.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; they also practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud. When a release includes database changes, reverting the application to an older version does not automatically revert data to its prior state.
 
-Ba hành động thường bị gọi chung là “rollback” nhưng có mục tiêu và hậu quả khác nhau:
+Three actions are commonly lumped together as "rollback," yet each has distinct goals and consequences:
 
-1. **Rollback mã nguồn (application rollback):** triển khai lại artifact ứng dụng trước đó.
-2. **Migration ngược (down migration):** chạy một thay đổi database được thiết kế để đảo ngược migration trước.
-3. **Khôi phục từ bản sao lưu (backup restore):** phục hồi database từ snapshot, backup hoặc một thời điểm được lưu giữ.
+1. **Code rollback (application rollback):** redeploying a previous application artifact.
+2. **Down migration (reverse migration):** running a database change designed to undo a prior migration.
+3. **Backup restore:** recovering the database from a snapshot, backup, or retained point in time.
 
-Chúng không thay thế lẫn nhau. Một binary cũ có thể chạy được với schema mới; down migration có thể làm mất dữ liệu mới; restore có thể đưa database về trước thời điểm release và làm mất giao dịch hợp lệ phát sinh sau đó.
+They do not substitute for one another. An old binary may run fine against a new schema; a down migration may destroy new data; a restore may revert the database before the release and lose valid transactions created afterward.
 
-Ví dụ: release V2 thêm cột `preferred_currency`, ứng dụng bắt đầu ghi dữ liệu vào cột mới. Sau đó phát hiện lỗi tính phí. Có thể rollback binary về V1 nếu V1 vẫn hoạt động với schema đã thêm cột. Chạy down migration xóa cột có thể làm mất dữ liệu currency đã ghi. Restore backup trước release có thể xóa cả đơn hàng và thanh toán hợp lệ phát sinh sau backup. Mỗi lựa chọn cần một đánh giá riêng.
+For example: release V2 adds column `preferred_currency`, and the application starts writing to the new column. Later, a billing bug is found. You can roll back the binary to V1 if V1 still works with the expanded schema. Running a down migration dropping the column may lose written currency data. Restoring a pre-release backup may wipe out valid orders and payments created after the backup. Each option requires its own assessment.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác nhau giữa rollback ứng dụng, down migration và backup restore.
-2. Xác định điều kiện để binary cũ tiếp tục chạy trên schema mới.
-3. Đánh giá một down migration có đảo ngược an toàn hay làm mất dữ liệu.
-4. Chọn giữa rollback, roll forward và restore theo loại sự cố.
-5. Thiết kế migration tương thích bằng expand–migrate–contract.
-6. Hiểu RPO, RTO và tác động của việc restore tới dữ liệu phát sinh sau điểm phục hồi.
-7. Kiểm tra tính nhất quán, độ đầy đủ và khả năng khôi phục của backup.
-8. Lập runbook phục hồi có kiểm soát cho ứng dụng và database trên Kubernetes hoặc cloud.
+1. Explain the differences between application rollback, down migration, and backup restore.
+2. Identify conditions allowing an old binary to run on a new schema.
+3. Evaluate whether a down migration reverses safely or causes data loss.
+4. Choose among rollback, roll forward, and restore based on incident type.
+5. Design compatible migrations using expand–migrate–contract.
+6. Understand RPO, RTO, and the impact of restoring on post-recovery-point data.
+7. Verify backup consistency, completeness, and recoverability.
+8. Build controlled recovery runbooks for applications and databases on Kubernetes or cloud.
 
-## 2. Ba khái niệm, ba phạm vi tác động
+## 2. Three Concepts, Three Blast Radii
 
-### 2.1. Rollback mã nguồn
+### 2.1. Code Rollback
 
-Rollback mã nguồn đưa ứng dụng về artifact đã phát hành trước đó, thường bằng cách triển khai lại image digest hoặc package đã lưu. Nó thay đổi code đang chạy, cấu hình ứng dụng hoặc traffic routing.
+Code rollback reverts the application to a previously released artifact, typically by redeploying a stored image digest or package. It alters running code, application config, or traffic routing.
 
-Rollback ứng dụng có thể phù hợp khi:
+Application rollback can be suitable when:
 
-- Bản mới gây lỗi logic hoặc hiệu năng.
-- Lỗi nằm trong code và phiên bản cũ vẫn tương thích với database hiện tại.
-- Schema chỉ được mở rộng theo cách cũ có thể bỏ qua.
-- Dữ liệu được ghi bởi bản mới vẫn có thể được bản cũ đọc và xử lý đúng.
-- Dependency và message contract vẫn tương thích.
+- The new release introduces a logic or performance bug.
+- The fault lies in code and the old version remains compatible with the current database.
+- The schema only expanded in ways old code ignores.
+- Data written by the new version can still be read and processed properly by the old version.
+- Dependencies and message contracts remain compatible.
 
-Rollback binary không tự hoàn tác:
+Binary rollback does NOT automatically undo:
 
-- Cột, bảng, index, constraint hoặc dữ liệu đã migration.
-- Event/message đã phát ra broker.
-- Side effect đã xảy ra ở hệ thống ngoài.
-- Cache hoặc session đã ghi theo định dạng mới.
-- Dữ liệu đã bị xóa hoặc chuyển đổi không thể đảo ngược.
+- Migrated columns, tables, indexes, constraints, or data.
+- Events/messages already emitted to brokers.
+- Side effects already executed in external systems.
+- Caches or sessions written in new formats.
+- Deleted or irreversibly transformed data.
 
-### 2.2. Migration ngược
+### 2.2. Down Migration
 
-Down migration là script hoặc thao tác database nhằm đảo ngược một migration trước đó. Ví dụ:
+A down migration is a database script or operation aimed at reversing a prior migration. For example:
 
-- Thêm cột thì down migration có thể xóa cột.
-- Tạo index thì down migration có thể drop index.
-- Thêm bảng thì down migration có thể drop bảng.
-- Chuyển dữ liệu từ cột cũ sang cột mới thì down migration có thể chuyển dữ liệu trở lại nếu thông tin vẫn đầy đủ.
+- Adding a column → down migration drops the column.
+- Creating an index → down migration drops the index.
+- Adding a table → down migration drops the table.
+- Moving data from an old column to a new column → down migration copies data back if complete info remains.
 
-Down migration chỉ an toàn khi có thể khôi phục cấu trúc và dữ liệu theo yêu cầu. Nhiều migration không có phép đảo ngược chính xác. Nếu đã gộp nhiều trường vào một field, xóa dữ liệu nguồn hoặc chuẩn hóa làm mất thông tin, không thể suy ra trạng thái ban đầu chỉ bằng một câu lệnh SQL.
+Down migrations are only safe when they can restore required structures and data. Many migrations have no exact inverse. Once multiple fields are merged into one, source data is deleted, or lossy normalization occurs, the original state cannot be reconstructed with a single SQL command.
 
-### 2.3. Backup restore
+### 2.3. Backup Restore
 
-Backup restore phục hồi database từ một bản backup hoặc từ backup kết hợp log giao dịch tới một thời điểm. Nó thay thế hoặc tạo lại trạng thái database theo điểm phục hồi đã chọn.
+Backup restore recovers a database from a backup or a backup plus transaction logs to a chosen point in time. It replaces or recreates database state as of the chosen recovery point.
 
-Restore phù hợp khi:
+Restore is appropriate when:
 
-- Database bị mất hoặc hỏng dữ liệu.
-- Có thao tác xóa/sửa nhầm trên diện rộng.
-- Migration gây hỏng dữ liệu và không thể sửa an toàn bằng roll forward.
-- Cần phục hồi một database hoặc môi trường sau sự cố nghiêm trọng.
+- The database suffers data loss or corruption.
+- A broad accidental deletion or bad update occurred.
+- A migration corrupted data and cannot be fixed safely via roll forward.
+- A database or environment must recover from a severe outage.
 
-Restore thường có phạm vi ảnh hưởng rộng. Nếu phục hồi đè lên database hiện tại, các ghi nhận hợp lệ sau điểm backup có thể biến mất. Trong nhiều hệ thống, an toàn hơn là restore sang một database/instance mới, kiểm tra rồi mới chuyển traffic hoặc connection string.
+Restores typically have a wide blast radius. Restoring over the live database can wipe out valid writes occurring after the backup timestamp. In many systems, it is safer to restore to a new database/instance, verify it, and then switch traffic or connection strings.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Tiêu chí | Rollback mã nguồn | Migration ngược | Backup restore |
+| Criterion | Code rollback | Down migration | Backup restore |
 |---|---|---|---|
-| Thay đổi chính | Artifact/code đang chạy | Schema và/hoặc dữ liệu | Toàn bộ trạng thái DB theo điểm phục hồi |
-| Có tự hoàn tác dữ liệu? | Không | Có thể, tùy script và tính đảo ngược | Phục hồi trạng thái cũ; dữ liệu sau điểm phục hồi có thể mất |
-| Tốc độ | Thường nhanh nếu artifact sẵn có | Phụ thuộc migration, lock và dung lượng dữ liệu | Phụ thuộc dung lượng, hạ tầng và log cần replay |
-| Downtime | Có thể thấp với rolling/blue-green | Có thể cần lock hoặc thời gian xử lý | Có thể dài nếu phải restore và cutover |
-| Rủi ro chính | Binary cũ không tương thích schema/data mới | Mất dữ liệu, lock, đảo ngược không đầy đủ | Mất giao dịch sau điểm phục hồi, sai lệch hệ thống liên quan |
-| Dùng khi | Lỗi nằm ở code và schema vẫn tương thích | Cần đảo ngược một thay đổi DB có thể đảo ngược | Database hỏng/mất dữ liệu cần phục hồi tới điểm tin cậy |
-| Bằng chứng cần có | Artifact cũ, compatibility test, health | Down script đã thử và dữ liệu có thể đảo | Backup hợp lệ, restore test, RPO/RTO và kế hoạch cutover |
+| Primary change | Running artifact/code | Schema and/or data | Entire DB state as of recovery point |
+| Automatically reverts data? | No | Possibly, depending on script and reversibility | Restores old state; post-point data may be lost |
+| Speed | Usually fast if artifact is available | Depends on migration, locks, and data size | Depends on data size, infra, and logs to replay |
+| Downtime | Can be low with rolling/blue-green | May require locks or processing time | Can be long for restore and cutover |
+| Main risk | Old binary incompatible with new schema/data | Data loss, locks, incomplete reversal | Loss of post-point transactions, cross-system drift |
+| Use when | Bug is in code and schema stays compatible | Need to reverse a reversible DB change | DB corrupted/lost needing recovery to a trusted point |
+| Required evidence | Old artifact, compatibility tests, health | Tested down script and reversible data | Valid backup, restore test, RPO/RTO, and cutover plan |
 
-Một incident có thể cần nhiều hành động phối hợp, nhưng phải xác định rõ thứ tự và phạm vi. Ví dụ, restore database rồi mới chạy binary cũ có thể hợp lý trong một số tình huống, nhưng chỉ khi binary và schema tại điểm restore tương thích.
+An incident may require multiple coordinated actions, yet order and scope must be clear. For instance, restoring a database and then running an old binary can make sense in certain scenarios, but only if the binary and schema at the restore point are compatible.
 
-## 3. Tại sao rollback code thường không đủ?
+## 3. Why Is Code Rollback Often Not Enough?
 
-### 3.1. Schema đã tiến về phía trước
+### 3.1. The Schema Has Moved Forward
 
-Giả sử schema V1 có bảng orders với cột amount. Migration V2 thêm currency và cột amount_minor. Ứng dụng V2 ghi cả hai cột. Nếu binary V1 chỉ đọc amount, có thể rollback code về V1 mà không cần down migration, miễn là:
+Suppose schema V1 has `orders` with column `amount`. Migration V2 adds `currency` and `amount_minor`. App V2 writes both columns. If binary V1 only reads `amount`, you can roll back code to V1 without a down migration, provided:
 
-- Cột amount vẫn tồn tại và được cập nhật chính xác.
-- Constraint mới không khiến thao tác của V1 thất bại.
-- Trigger hoặc default không thay đổi semantics.
-- V2 không xóa hoặc ngừng đồng bộ dữ liệu mà V1 cần.
-- Index/lock/permission mới không ảnh hưởng tới truy vấn cũ.
+- Column `amount` still exists and stays accurately updated.
+- New constraints do not reject V1 operations.
+- Triggers or defaults do not alter semantics.
+- V2 did not drop or stop syncing data V1 relies on.
+- New indexes/locks/permissions do not break old queries.
 
-Nếu V2 đã ngừng ghi amount và chỉ ghi amount_minor, binary V1 có thể đọc giá trị cũ đã lỗi thời hoặc null. Rollback binary sẽ đưa code cũ về nhưng không tái tạo dữ liệu mà code cũ cần.
+If V2 stopped writing `amount` and wrote only `amount_minor`, binary V1 may read stale or null values. Rolling back the binary brings back old code without recreating the data old code needs.
 
-### 3.2. Dữ liệu mới có thể không biểu diễn được bằng mô hình cũ
+### 3.2. New Data May Not Fit the Old Model
 
-Giả sử V2 hỗ trợ nhiều loại trạng thái đơn hàng hơn. V1 chỉ hiểu CREATED, PAID và CANCELLED. Nếu V2 ghi trạng thái DISPUTED, binary V1 có thể lỗi hoặc diễn giải sai.
+Suppose V2 adds new order statuses. V1 only understands `CREATED`, `PAID`, and `CANCELLED`. If V2 writes status `DISPUTED`, binary V1 may error or misinterpret it.
 
-Tương tự, V2 có thể lưu một loại dữ liệu mới mà schema cũ không có chỗ chứa. Down migration có thể buộc phải loại bỏ giá trị đó, nhưng điều này làm mất thông tin nghiệp vụ.
+Similarly, V2 may store new data types with nowhere to live in the old schema. A down migration might have to discard those values, losing business information.
 
-Trước khi rollback binary, cần kiểm tra dữ liệu đã được tạo bởi candidate, không chỉ kiểm tra cấu trúc schema.
+Before rolling back a binary, inspect data created by the candidate, not just schema structure.
 
-### 3.3. Side effect ngoài database
+### 3.3. Side Effects Outside the Database
 
-Một phiên bản mới có thể:
+A new version may:
 
-- Gửi email hoặc SMS.
-- Phát event lên broker.
-- Gửi yêu cầu tới payment provider.
-- Tạo file trên object storage.
-- Kích hoạt job hoặc workflow bên ngoài.
+- Send emails or SMS.
+- Publish events to a broker.
+- Issue requests to a payment provider.
+- Write files to object storage.
+- Trigger external jobs or workflows.
 
-Rollback binary không thu hồi được những side effect đã hoàn tất. Nếu V2 phát event sai rồi rollback, consumer vẫn có thể xử lý event đó sau này. Cần một hành động bù trừ (compensation), deduplication hoặc forward fix tùy nghiệp vụ.
+Rolling back a binary does not recall completed side effects. If V2 emitted bad events before rollback, consumers can still process them afterward. Compensation, deduplication, or forward fixes are required depending on business rules.
 
-### 3.4. Binary cũ và mới cùng tồn tại
+### 3.4. Old and New Binaries Coexist
 
-Trong Rolling Update, Blue-Green hoặc Canary, nhiều phiên bản có thể cùng chạy. Một Pod V1 có thể đọc dữ liệu do Pod V2 ghi. Vì vậy, compatibility cần được thiết kế cho cả giai đoạn mixed-version, không chỉ cho thời điểm sau deploy.
+In Rolling Update, Blue-Green, or Canary, multiple versions run together. A V1 Pod may read data written by a V2 Pod. Compatibility must therefore cover the mixed-version phase, not just steady state post-deploy.
 
-Một nguyên tắc thực tế là mở rộng schema trước, triển khai code tương thích, chuyển dữ liệu dần, rồi chỉ xóa cấu trúc cũ khi hết cửa sổ rollback.
+A practical rule is expanding schema first, deploying compatible code, migrating data gradually, and dropping old structures only after the rollback window ends.
 
-## 4. Expand–migrate–contract giúp giảm nhu cầu down migration
+## 4. Expand–Migrate–Contract Reduces the Need for Down Migrations
 
-Expand–migrate–contract là chiến lược thay đổi schema theo nhiều giai đoạn để phiên bản cũ và mới cùng hoạt động trong thời gian chuyển tiếp.
+Expand–migrate–contract is a multi-phase schema evolution strategy letting old and new versions operate concurrently during transition.
 
-### 4.1. Expand: mở rộng schema
+### 4.1. Expand: Widen the Schema
 
-Thêm cấu trúc mới mà không làm code cũ lỗi:
+Add new structures without breaking old code:
 
-- Thêm cột nullable hoặc có default phù hợp.
-- Tạo bảng mới.
-- Thêm index theo cách ít ảnh hưởng tới workload.
-- Giữ lại cột và constraint cũ trong thời gian chuyển tiếp.
+- Add nullable columns or columns with safe defaults.
+- Create new tables.
+- Add indexes with minimal workload impact.
+- Keep old columns and constraints intact during transition.
 
-Không thêm constraint bắt buộc ngay nếu dữ liệu cũ chưa được backfill. Không đổi tên hoặc drop cột đang được code cũ sử dụng.
+Do not enforce mandatory constraints before historical data is backfilled. Do not rename or drop columns still used by old code.
 
-### 4.2. Migrate: chuyển code và dữ liệu
+### 4.2. Migrate: Transition Code and Data
 
-Triển khai code có thể đọc/ghi cả dạng cũ và mới. Backfill dữ liệu theo batch, có checkpoint, giới hạn tốc độ và khả năng resume.
+Deploy code able to read/write both old and new forms. Backfill data in batches with checkpoints, rate limits, and resumability.
 
-Ví dụ chuyển từ `amount` sang `amount_minor`:
+Example migrating from `amount` to `amount_minor`:
 
-1. Thêm `amount_minor` nullable.
-2. Deploy code đọc `amount_minor` nếu có, nếu không thì đọc `amount`.
-3. Trong giai đoạn chuyển tiếp, ghi đồng thời cả hai field hoặc dùng một nguồn sự thật có đồng bộ rõ ràng.
-4. Backfill các record cũ theo batch.
-5. Đối chiếu số lượng record và tổng giá trị.
-6. Chuyển code đọc field mới làm nguồn chính.
-7. Theo dõi để xác nhận không còn truy vấn phụ thuộc field cũ.
+1. Add nullable `amount_minor`.
+2. Deploy code reading `amount_minor` if present, otherwise `amount`.
+3. During transition, write both fields concurrently or sync from one canonical source.
+4. Backfill old records in batches.
+5. Reconcile record counts and value totals.
+6. Switch code to read the new field as primary.
+7. Monitor to confirm no queries depend on the old field.
 
-Dual-write có thể tạo sai lệch nếu một lần ghi thành công ở cột này nhưng thất bại ở cột kia. Cần transaction, outbox, cơ chế đồng bộ hoặc reconciliation phù hợp; không coi dual-write là an toàn mặc định.
+Dual-writing can diverge if one column write succeeds and the other fails. Use transactions, outboxes, syncing, or reconciliation; never treat dual-write as safe by default.
 
-### 4.3. Contract: loại bỏ cấu trúc cũ
+### 4.3. Contract: Remove Old Structures
 
-Chỉ sau khi mọi ứng dụng, worker, báo cáo và job đã chuyển mới:
+Only once all apps, workers, reports, and jobs have transitioned:
 
-- Ngừng ghi field cũ.
-- Xác nhận không còn consumer đọc field cũ.
-- Chờ hết cửa sổ rollback và thời gian lưu trữ cần thiết.
-- Drop cột/bảng cũ trong một migration riêng.
+- Stop writing the old field.
+- Confirm no consumers read the old field.
+- Wait out the rollback window and required retention period.
+- Drop old columns/tables in a separate migration.
 
-Contract thường là bước khó đảo ngược nhất. Nên tách nó khỏi release chuyển đổi chính để có thời gian xác minh.
+Contract is usually the hardest step to reverse. Separate it from the main transition release to leave time for verification.
 
 ~~~mermaid
 flowchart TD
-    A["Schema V1: chỉ có amount"] --> B["Expand: thêm amount_minor"]
-    B --> C["Deploy code tương thích V1/V2"]
-    C --> D["Backfill và đối chiếu dữ liệu"]
-    D --> E["Chuyển đọc/ghi sang amount_minor"]
-    E --> F["Theo dõi hết cửa sổ rollback"]
-    F --> G["Contract: bỏ amount cũ"]
+    A["Schema V1: only amount"] --> B["Expand: add amount_minor"]
+    B --> C["Deploy V1/V2-compatible code"]
+    C --> D["Backfill and reconcile data"]
+    D --> E["Switch reads/writes to amount_minor"]
+    E --> F["Monitor until rollback window ends"]
+    F --> G["Contract: drop old amount"]
 ~~~
 
-### 4.4. Lợi ích và giới hạn
+### 4.4. Benefits and Limitations
 
-Chiến lược này thường cho phép rollback code mà không phải chạy down migration. Tuy nhiên, nó cần thời gian duy trì schema kép, code tương thích và telemetry tốt. Nếu dữ liệu mới không thể biểu diễn trong schema cũ, rollback vẫn có thể cần forward fix hoặc chuyển đổi dữ liệu.
+This strategy generally enables code rollback without running down migrations. However, it requires maintaining dual schemas, compatible code, and solid telemetry. If new data cannot fit into the old schema, rollback may still require forward fixes or data conversion.
 
-## 5. Khi nào nên rollback code?
+## 5. When Should Code Be Rolled Back?
 
-Rollback code là lựa chọn đầu tiên khi lỗi thuộc về ứng dụng và database vẫn ở trạng thái hợp lệ, tương thích với artifact trước.
+Code rollback is the first option when the fault lies in the application and the database remains valid and compatible with the previous artifact.
 
-Trước khi thực hiện, xác nhận:
+Before executing, confirm:
 
-- Artifact cũ có sẵn và xác định bằng digest bất biến.
-- Schema hiện tại vẫn hỗ trợ binary cũ.
-- Dữ liệu được ghi bởi phiên bản mới không làm binary cũ đọc sai.
-- Migration không tạo constraint hoặc trigger phá code cũ.
-- Consumer/producer và message schema vẫn tương thích.
-- Các side effect đã xảy ra được nhận diện và xử lý.
-- Phiên bản cũ còn đủ capacity và dependency hoạt động.
+- The old artifact is available and pinned by an immutable digest.
+- The current schema still supports the old binary.
+- Data written by the new version will not cause the old binary to misread.
+- Migrations created no constraints or triggers breaking old code.
+- Consumers/producers and message schemas remain compatible.
+- Already-occurred side effects are identified and handled.
+- The old version has sufficient capacity and working dependencies.
 
-### 5.1. Quy trình rollback ứng dụng
+### 5.1. Application Rollback Workflow
 
-1. Pause việc mở rộng rollout và ngừng phát hành thêm traffic tới candidate.
-2. Xác định release ID, image digest và thời điểm bắt đầu lỗi.
-3. Kiểm tra schema version hiện tại và migration đã chạy.
-4. Xác nhận binary cũ tương thích với schema/data hiện tại.
-5. Chuyển traffic về phiên bản ổn định hoặc deploy lại artifact cũ.
-6. Drain request/connection đang chạy trên phiên bản lỗi.
-7. Kiểm tra health, error rate, latency và nghiệp vụ.
-8. Theo dõi queue, background worker, event và side effect.
-9. Lưu log, trace và thông tin incident trước khi dọn candidate.
-10. Ghi quyết định và nguyên nhân.
+1. Pause rollout progression and stop sending new traffic to the candidate.
+2. Identify release ID, image digest, and fault start time.
+3. Check current schema version and executed migrations.
+4. Confirm the old binary is compatible with current schema/data.
+5. Shift traffic back to the stable version or redeploy the old artifact.
+6. Drain active requests/connections on the faulty version.
+7. Check health, error rates, latency, and business flows.
+8. Monitor queues, background workers, events, and side effects.
+9. Preserve logs, traces, and incident context before cleaning up candidate.
+10. Document decision and root cause.
 
-Ví dụ Kubernetes dùng image digest cũ:
+Kubernetes example pinning an old image digest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -223,226 +223,226 @@ spec:
           image: registry.example.com/orders-api@sha256:PREVIOUS_APPROVED_DIGEST
 ~~~
 
-Đây là ví dụ rút gọn. Khi rollback, phải dùng manifest hoặc release artifact đã được kiểm thử, không thay digest bằng tag mutable như latest. Với GitOps, cập nhật desired state về release trước theo quy trình của hệ thống và xác minh controller hội tụ.
+This is a minimal example. When rolling back, use tested manifests or release artifacts, never mutable tags like `latest`. With GitOps, revert desired state to the previous release per system process and verify controller convergence.
 
-### 5.2. Rollback code không có nghĩa migration chưa chạy
+### 5.2. Code Rollback Does Not Mean the Migration Never Ran
 
-Migration có thể đã chạy thành công trước khi Pod mới khởi động. Khi binary bị rollback, migration ledger vẫn ghi nhận migration đã áp dụng. Không chạy lại migration hoặc sửa ledger bằng tay để “đưa về trước” nếu chưa có kế hoạch.
+The migration may have succeeded before new Pods even started. When the binary rolls back, the migration ledger still marks the migration applied. Never rerun migrations or hand-edit the ledger to "rewind" without a plan.
 
-Cần giữ trạng thái migration có thể kiểm toán: version, checksum, thời điểm, execution ID và kết quả. Nếu cần sửa migration, tạo migration mới hoặc forward fix theo quy trình; không sửa nội dung migration đã chạy ở production.
+Keep migration state auditable: version, checksum, timestamps, execution ID, and result. If a migration needs fixing, create a new migration or forward fix per process; never modify already-applied production migration files.
 
-## 6. Khi nào nên chạy down migration?
+## 6. When Should a Down Migration Be Run?
 
-Down migration chỉ phù hợp khi thay đổi database có thể đảo ngược, đã được kiểm thử trên dữ liệu tương đương và không làm mất thông tin cần giữ.
+Down migrations are only appropriate when database changes are reversible, tested on equivalent data, and drop no information that must be kept.
 
-Ví dụ tương đối dễ đảo ngược:
+Relatively easy to reverse:
 
-- Tạo index rồi drop index.
-- Thêm một bảng mới chưa có dữ liệu quan trọng rồi drop bảng.
-- Thêm cột nullable chưa được ghi dữ liệu rồi drop cột.
-- Thêm một view có thể xóa và tạo lại.
+- Creating an index → dropping the index.
+- Adding a new empty table without critical data → dropping the table.
+- Adding a nullable column not yet populated → dropping the column.
+- Adding a view that can be dropped and recreated.
 
-Ví dụ khó hoặc không thể đảo ngược chính xác:
+Hard or impossible to reverse accurately:
 
-- Drop cột chứa dữ liệu.
-- Gộp nhiều cột thành một giá trị đã chuẩn hóa.
-- Làm tròn số tiền hoặc giảm độ chính xác.
-- Xóa record theo điều kiện.
-- Thay đổi semantics khiến không thể suy ra giá trị cũ.
-- Gửi side effect ra ngoài database.
-- Backfill dùng nguồn dữ liệu không còn lưu giữ.
+- Dropping a column containing data.
+- Merging multiple columns into one normalized value.
+- Rounding monetary amounts or reducing precision.
+- Conditionally deleting records.
+- Changing semantics such that original values cannot be inferred.
+- Triggering external side effects outside the database.
+- Backfilling from a source no longer retained.
 
-### 6.1. Down migration có thể gây mất dữ liệu
+### 6.1. Down Migrations Can Lose Data
 
-Giả sử migration thêm cột `discount_reason` và ứng dụng mới bắt đầu ghi lý do giảm giá. Down migration xóa cột này. Cấu trúc schema có thể quay về V1, nhưng mọi lý do giảm giá phát sinh sau migration đều mất.
+Suppose a migration adds `discount_reason` and the new app starts recording discount reasons. A down migration drops that column. The schema reverts to V1, yet every discount reason recorded after migration is lost.
 
-Trước khi chạy down migration, phải trả lời:
+Before running a down migration, answer:
 
-- Có dữ liệu mới được ghi vào field/table mới không?
-- Có thể chuyển dữ liệu đó sang nơi khác trước khi xóa không?
-- Có consumer hoặc báo cáo đang dùng dữ liệu không?
-- Có cần giữ dữ liệu phục vụ audit/compliance không?
-- Down migration có chạy trong transaction được không?
-- Có thể bị lock bảng hoặc timeout không?
-- Nếu down migration thất bại giữa chừng, cách khôi phục là gì?
+- Was new data written to the new field/table?
+- Can that data be copied elsewhere before deletion?
+- Do consumers or reports already rely on the data?
+- Must the data be retained for audit/compliance?
+- Can the down migration run inside a transaction?
+- Could it trigger table locks or timeouts?
+- If the down migration fails partway, how do we recover?
 
-### 6.2. Migration ngược không nhất thiết là inverse hoàn hảo
+### 6.2. Down Migrations Are Not Always Perfect Inverses
 
-Một hàm chuyển đổi có thể mất thông tin. Ví dụ chuyển timestamp có timezone sang timestamp không timezone rồi muốn khôi phục offset ban đầu; thông tin offset đã mất thì không thể dựng lại chính xác.
+A transformation function can be lossy. For example, converting a timezone-aware timestamp to a timezone-naive timestamp and then trying to restore the original offset: once offset info is discarded, it cannot be accurately rebuilt.
 
-Tương tự, chuyển dữ liệu từ nhiều cột sang một JSON object có thể làm mất kiểu hoặc constraint; khi chuyển ngược, không thể chắc chắn tái tạo mọi giá trị ban đầu.
+Likewise, packing multiple columns into a JSON object can lose types or constraints; unpacking back may fail to reproduce all original values cleanly.
 
-Đừng gọi một script là reversible chỉ vì nó có một file down. Phải xác định điều kiện dữ liệu khiến phép đảo ngược đúng.
+Do not label a script "reversible" simply because a down file exists. Define the exact data conditions under which reversal holds true.
 
-### 6.3. Quy trình chạy down migration
+### 6.3. Down Migration Workflow
 
-1. Dừng hoặc pause writer có thể tạo thêm dữ liệu mới.
-2. Xác định migration version, checksum và phụ thuộc.
-3. Đánh giá lượng dữ liệu bị ảnh hưởng và tính mất mát.
-4. Chụp backup hoặc snapshot phù hợp trước thao tác nếu rủi ro yêu cầu.
-5. Thử down migration trên bản sao dữ liệu gần production.
-6. Đo lock, thời gian chạy, WAL/log và tác động tải.
-7. Xác nhận ứng dụng đang chạy tương thích với schema sau down.
-8. Thực hiện trong cửa sổ được phê duyệt, có người theo dõi.
-9. Kiểm tra schema, row count, constraint và nghiệp vụ sau thao tác.
-10. Ghi migration ledger và kết quả.
+1. Stop or pause writers that could create additional new data.
+2. Identify migration version, checksum, and dependencies.
+3. Assess affected data volume and potential data loss.
+4. Take an appropriate backup or snapshot beforehand if risk warrants it.
+5. Test the down migration on a near-production data copy.
+6. Measure locks, runtime, WAL/logs, and load impact.
+7. Confirm the running app is compatible with the post-down schema.
+8. Execute within an approved window with active monitoring.
+9. Verify schema, row counts, constraints, and business logic afterward.
+10. Update the migration ledger and results.
 
-Nếu down migration không an toàn, chọn roll forward hoặc phục hồi có kiểm soát thay vì cố đảo ngược.
+If a down migration is unsafe, choose roll forward or controlled recovery instead of forcing reversal.
 
-## 7. Khi nào cần khôi phục từ backup?
+## 7. When Is Backup Restore Necessary?
 
-Backup restore là phương án phục hồi dữ liệu khi trạng thái hiện tại không còn đáng tin cậy. Nó có thể phục hồi toàn database hoặc một phần tùy công nghệ, nhưng thường không phải thao tác đầu tiên khi một release chỉ có lỗi code.
+Backup restore is a data recovery method when current state is no longer trustworthy. It can recover an entire database or portions depending on technology, yet is rarely the first move when a release merely has a code bug.
 
-### 7.1. Các loại backup
+### 7.1. Backup Types
 
-| Loại | Mô tả | Điểm cần lưu ý |
+| Type | Description | Considerations |
 |---|---|---|
-| Logical backup | Export schema và dữ liệu thành dump/SQL hoặc định dạng logic | Linh hoạt nhưng restore lớn có thể chậm |
-| Physical backup | Sao lưu file dữ liệu hoặc cấu trúc vật lý của DB | Thường phù hợp restore lớn; phụ thuộc engine/version |
-| Snapshot | Ảnh chụp volume/storage hoặc managed database | Cần hiểu tính nhất quán và cơ chế snapshot |
-| Incremental/differential | Chỉ lưu phần thay đổi kể từ một mốc | Restore cần chuỗi backup đúng |
-| Point-in-time recovery (PITR) | Phục hồi base backup rồi replay transaction log tới thời điểm chọn | Cần log liên tục và chọn đúng target time |
+| Logical backup | Exports schema and data as dumps/SQL or logical formats | Flexible, yet large restores can be slow |
+| Physical backup | Backs up data files or physical DB structures | Better for large restores; engine/version dependent |
+| Snapshot | Volume/storage or managed DB snapshot | Must understand consistency and snapshot mechanics |
+| Incremental/differential | Stores only changes since a baseline point | Restore requires an unbroken backup chain |
+| Point-in-time recovery (PITR) | Restores base backup then replays transaction logs to target time | Requires continuous logs and accurate target timestamp |
 
-Tên gọi và khả năng cụ thể phụ thuộc database engine và cloud provider. Không giả định snapshot volume bất kỳ luôn là backup database nhất quán; cần dùng cơ chế quiesce/checkpoint hoặc công cụ database-aware khi cần.
+Exact names and capabilities depend on database engine and cloud provider. Never assume arbitrary volume snapshots are automatically consistent DB backups; use quiesce/checkpoint mechanisms or database-aware tools when needed.
 
-### 7.2. RPO và RTO
+### 7.2. RPO and RTO
 
-Hai chỉ số giúp xác định mục tiêu phục hồi:
+Two metrics define recovery targets:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường diễn đạt bằng khoảng thời gian. Ví dụ RPO 5 phút nghĩa là mục tiêu phục hồi không mất quá 5 phút dữ liệu theo định nghĩa hệ thống.
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để khôi phục dịch vụ hoạt động trở lại.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss, usually expressed in time. E.g., a 5-minute RPO means recovery targets losing no more than 5 minutes of data per system definition.
+- **RTO (Recovery Time Objective):** maximum target time to restore service operation.
 
-RPO thấp thường cần backup/log liên tục hoặc replication phù hợp. RTO thấp đòi hỏi restore nhanh, automation, capacity dự phòng và quy trình đã diễn tập. Backup có tồn tại không đồng nghĩa đạt RPO/RTO.
+Low RPO typically requires continuous backups/log archiving or suitable replication. Low RTO requires fast restores, automation, spare capacity, and rehearsed procedures. Merely having backups does not mean RPO/RTO are met.
 
-### 7.3. Point-in-time recovery
+### 7.3. Point-in-Time Recovery
 
-PITR thường kết hợp base backup với transaction log (WAL, binlog hoặc cơ chế tương đương) để dựng database tới một thời điểm. Điều này hữu ích khi cần phục hồi tới ngay trước thao tác xóa nhầm hoặc migration gây hỏng dữ liệu.
+PITR combines a base backup with transaction logs (WAL, binlogs, or equivalent) to rebuild a database to a chosen timestamp. This helps when recovering to the moment right before an accidental deletion or corrupting migration.
 
-Cần xác định chính xác:
+Specify precisely:
 
-- Mốc thời gian và timezone.
-- Thời điểm sự cố thực sự bắt đầu.
-- Độ trễ của log replication/archiving.
-- Transaction nào đã commit trước/sau mốc.
-- Các dịch vụ khác có trạng thái liên quan cần phục hồi đồng bộ không.
+- Timestamp and timezone.
+- When the incident actually began.
+- Log replication/archiving lag.
+- Which transactions committed before/after the mark.
+- Whether other services hold linked state needing coordinated recovery.
 
-Nếu chọn thời điểm quá sớm, sẽ mất thêm giao dịch hợp lệ. Nếu chọn quá muộn, dữ liệu hỏng có thể đã nằm trong database phục hồi.
+Picking too early a time loses more valid transactions. Picking too late retains corrupted data in the recovered database.
 
-### 7.4. Restore có thể làm mất dữ liệu sau backup
+### 7.4. Restores Can Lose Data Created After Backup
 
-Giả sử backup hoàn tất lúc 10:00. Từ 10:00 đến 10:30, hệ thống nhận 2.000 đơn hàng hợp lệ. Một thao tác xóa nhầm lúc 10:31 làm hỏng dữ liệu. Nếu restore về backup 10:00, 2.000 đơn hàng có thể biến mất trừ khi có thể replay log hoặc tái tạo từ nguồn khác.
+Suppose a backup completes at 10:00. From 10:00 to 10:30, the system processes 2,000 valid orders. An accidental deletion at 10:31 corrupts data. Restoring to the 10:00 backup wipes out those 2,000 orders unless logs can be replayed or data reconstructed from elsewhere.
 
-PITR có thể giảm lượng dữ liệu mất bằng cách phục hồi tới 10:30:59, ngay trước thao tác lỗi, nhưng vẫn cần xác minh các transaction và side effect sau thời điểm đó.
+PITR reduces loss by recovering to 10:30:59, right before the bad operation, yet you must still verify transactions and side effects after that timestamp.
 
-Không được restore production chỉ vì một migration thất bại nếu chưa đánh giá các giao dịch hợp lệ đã phát sinh sau backup.
+Never restore production solely because a migration failed without assessing valid transactions created after the backup.
 
-## 8. Restore database an toàn và nhất quán
+## 8. Safe and Consistent Database Restoration
 
-### 8.1. Restore sang môi trường mới trước
+### 8.1. Restore to a New Environment First
 
-Khi có thể, hãy phục hồi sang instance/database mới:
+Whenever possible, restore to a separate instance/database:
 
-1. Chọn backup và target time.
-2. Restore sang instance tách biệt.
-3. Kiểm tra database engine/version, extensions, roles và permissions.
-4. Chạy integrity checks và đối chiếu dữ liệu.
-5. Kiểm tra schema migration ledger.
-6. Chạy smoke test và các truy vấn nghiệp vụ.
-7. Đánh giá transaction phát sinh sau target time.
-8. Lập kế hoạch cutover và giữ database hiện tại để điều tra.
-9. Chuyển ứng dụng sang endpoint mới theo kế hoạch.
-10. Theo dõi và chỉ dọn instance cũ sau khi xác nhận.
+1. Select backup and target time.
+2. Restore to an isolated instance.
+3. Verify database engine/version, extensions, roles, and permissions.
+4. Run integrity checks and reconcile data.
+5. Inspect schema migration ledger.
+6. Run smoke tests and business queries.
+7. Evaluate transactions occurring after the target time.
+8. Plan cutover while keeping the current database for investigation.
+9. Shift the application to the new endpoint per plan.
+10. Monitor and clean up the old instance only after confirmation.
 
-Restore sang môi trường mới giảm nguy cơ phá hủy trạng thái hiện tại và cho phép so sánh dữ liệu trước khi chuyển traffic.
+Restoring to a fresh environment prevents destroying current state and lets you diff data before flipping traffic.
 
-### 8.2. Nhất quán giữa database và hệ thống ngoài
+### 8.2. Consistency Between Database and External Systems
 
-Database có thể lưu một đơn hàng nhưng payment provider đã thu tiền; restore database về trước giao dịch có thể khiến trạng thái local không còn khớp với hệ thống thanh toán. Tương tự, event đã phát ra broker vẫn tồn tại dù database được phục hồi về trước khi phát event.
+A database may record an order while a payment provider already captured funds; restoring the database prior to the transaction leaves local state out of sync with the payment system. Similarly, events already published to a broker persist even if the database rewinds before event emission.
 
-Cần đối chiếu:
+Reconcile:
 
-- Database chính và read replica.
-- Event broker, queue và consumer offsets.
+- Primary database and read replicas.
+- Event brokers, queues, and consumer offsets.
 - Object storage/file uploads.
-- Payment, email, notification hoặc dịch vụ bên ngoài.
-- Cache, search index và read model.
-- Workflow/job scheduler.
-- Audit log và hệ thống đối soát.
+- Payment, email, notification, or external services.
+- Caches, search indexes, and read models.
+- Workflow/job schedulers.
+- Audit logs and reconciliation systems.
 
-Không thể giả định restore database tự phục hồi toàn bộ hệ thống phân tán. Có thể cần replay event, rebuild read model, reconciliation hoặc compensation.
+Never assume a database restore automatically heals an entire distributed system. Event replay, read-model rebuilds, reconciliation, or compensation may be needed.
 
-### 8.3. Kiểm tra backup trước khi cần
+### 8.3. Test Backups Before You Need Them
 
-Một backup chỉ có giá trị khi có thể restore. Hãy định kỳ:
+A backup is only valuable if it restores cleanly. Periodically:
 
-- Xác minh job backup thành công và file/manifest tồn tại.
-- Kiểm tra checksum hoặc tính toàn vẹn.
-- Xác nhận encryption key và quyền truy cập còn hiệu lực.
-- Thực hiện restore test vào môi trường cô lập.
-- Đo thời gian restore và so với RTO.
-- Kiểm tra dữ liệu phục hồi so với kỳ vọng.
-- Xác minh PITR log chain không bị đứt.
-- Lưu bằng chứng và người chịu trách nhiệm.
+- Verify backup jobs succeed and files/manifests exist.
+- Check checksums or integrity.
+- Confirm encryption keys and access permissions remain valid.
+- Perform restore tests into an isolated environment.
+- Measure restore time against RTO.
+- Verify recovered data against expectations.
+- Confirm PITR log chains have no gaps.
+- Document evidence and owners.
 
-Không đưa backup chưa được restore test vào kế hoạch phục hồi quan trọng.
+Never rely on an untested backup in a critical recovery plan.
 
-## 9. Ma trận chọn hành động phục hồi
+## 9. Recovery Action Selection Matrix
 
-| Tình huống | Hành động ưu tiên để đánh giá | Điều kiện |
+| Scenario | Preferred action to evaluate | Conditions |
 |---|---|---|
-| Code mới trả lỗi nhưng schema vẫn tương thích | Rollback mã nguồn | Binary cũ đọc/ghi được schema và dữ liệu hiện tại |
-| Query mới chậm hoặc logic sai, dữ liệu chưa hỏng | Rollback code hoặc forward fix | Xác định được code path; không cần đảo schema |
-| Migration thêm cột nullable, chưa có dữ liệu | Có thể down migration hoặc giữ schema và rollback code | Không có dependency và đã kiểm tra lock |
-| Migration đã ghi dữ liệu mới vào cột mới | Thường rollback code và giữ schema, hoặc forward fix | Binary cũ vẫn tương thích; không xóa dữ liệu mới |
-| Migration xóa/biến đổi dữ liệu sai | Đánh giá PITR/restore hoặc phục hồi dữ liệu chọn lọc | Có backup/log hợp lệ và kế hoạch xử lý giao dịch sau mốc |
-| Database bị corruption hoặc mất dữ liệu diện rộng | Restore/PITR | Đã chọn target time và đánh giá hệ thống ngoài |
-| Schema mới không tương thích binary cũ | Roll forward hoặc adapter | Không thể rollback binary an toàn |
-| Down migration có thể mất thông tin | Tránh down; forward fix hoặc restore có kiểm soát | Có kế hoạch bảo toàn dữ liệu |
-| Side effect ngoài DB đã xảy ra | Compensation/reconciliation | Binary rollback không thu hồi side effect |
+| New code returns errors, schema compatible | Code rollback | Old binary reads/writes current schema and data |
+| New queries slow or logic buggy, data uncorrupted | Code rollback or forward fix | Code path isolated; no schema reversal needed |
+| Migration added nullable column, zero data yet | Down migration or keep schema and roll back code | No dependencies and lock impact checked |
+| Migration already wrote new data to new column | Usually code rollback keeping schema, or forward fix | Old binary still compatible; do not delete new data |
+| Migration deleted/corrupted data | Evaluate PITR/restore or selective data recovery | Valid backups/logs and post-mark transaction plan exist |
+| Database corrupted or widespread data loss | Restore/PITR | Target time chosen and external systems assessed |
+| New schema incompatible with old binary | Roll forward or adapter | Binary cannot safely roll back |
+| Down migration risks information loss | Avoid down; forward fix or controlled restore | Plan preserves data |
+| External side effects already occurred | Compensation/reconciliation | Binary rollback cannot recall side effects |
 
-Đây là ma trận định hướng, không thay thế incident command. Trong sự cố thật, ưu tiên ngăn hư hại tiếp diễn, giữ bằng chứng và đánh giá phạm vi trước khi thực hiện thao tác phá hủy.
+This matrix is a guide, not a replacement for incident command. During real incidents, prioritize halting ongoing damage, preserving evidence, and scoping impact before destructive actions.
 
-## 10. Forward fix: sửa tiếp trên trạng thái hiện tại
+## 10. Forward Fix: Fixing Forward on Current State
 
-Forward fix là triển khai một bản code hoặc migration mới để sửa vấn đề trong khi giữ dữ liệu và schema hiện tại. Đây thường là lựa chọn an toàn hơn down migration khi thay đổi trước đã tạo ra dữ liệu hợp lệ hoặc không thể đảo ngược.
+Forward fix deploys new code or a new migration to resolve the issue while retaining current data and schema. It is often safer than down migrations once prior changes created valid data or cannot be inverted.
 
-Ví dụ:
+Examples:
 
-- Migration thêm cột mới thành công nhưng code ghi sai giá trị; sửa code và backfill lại.
-- Index mới làm query planner chọn đường chậm; điều chỉnh index hoặc query.
-- Candidate ghi dữ liệu theo schema mới; deploy consumer tương thích thay vì đưa binary cũ không hiểu dữ liệu.
-- Một migration backfill bị dừng giữa chừng; tiếp tục từ checkpoint sau khi kiểm tra tính idempotent.
+- Migration added a column cleanly, yet code wrote wrong values; patch code and re-backfill.
+- New index makes the query planner pick a slow plan; tune index or query.
+- Candidate wrote data in the new schema; deploy compatible consumers rather than reverting to an uncomprehending binary.
+- Backfill migration halted midway; resume from checkpoint after verifying idempotency.
 
-Forward fix cần:
+Forward fixes require:
 
-- Migration mới có version riêng.
-- Có checkpoint và khả năng resume.
-- Kiểm tra dữ liệu trước/sau.
-- Không sửa lịch sử migration đã áp dụng.
-- Có phương án dừng nếu phát hiện sai lệch.
-- Được thử trên bản sao dữ liệu tương đương.
+- A new migration with its own version.
+- Checkpoints and resumability.
+- Before/after data checks.
+- Leaving applied migration history intact.
+- Stop criteria if discrepancies appear.
+- Testing on an equivalent data copy.
 
-Forward fix không phải lúc nào cũng nhanh hơn rollback, nhưng thường tránh việc đảo ngược dữ liệu một cách thiếu thông tin.
+Forward fixes are not always faster than rollbacks, yet often avoid blind data reversals.
 
-## 11. Quản lý migration trong pipeline và Kubernetes
+## 11. Managing Migrations in Pipelines and Kubernetes
 
-### 11.1. Không chạy migration đồng thời từ mọi Pod
+### 11.1. Do Not Run Migrations Concurrently from Every Pod
 
-Nếu mỗi replica chạy migration khi khởi động, nhiều Pod có thể cùng cố áp dụng một migration. Điều này có thể gây race, lock contention hoặc thực thi lặp.
+If every replica runs migrations at startup, multiple Pods can try applying the same migration simultaneously. This can trigger races, lock contention, or duplicate execution.
 
-Một mô hình phổ biến là chạy migration như một bước riêng trong release pipeline hoặc Kubernetes Job:
+A common pattern runs migrations as a separate step in the release pipeline or via a Kubernetes Job:
 
-1. Build và kiểm thử artifact.
-2. Kiểm tra migration plan và compatibility.
-3. Chạy backup/snapshot nếu policy yêu cầu.
-4. Chạy một migration Job có quyền cần thiết.
-5. Xác minh migration ledger và schema.
-6. Deploy ứng dụng.
-7. Chạy health check và theo dõi.
+1. Build and test artifacts.
+2. Verify migration plan and compatibility.
+3. Take backup/snapshot if policy requires.
+4. Run one migration Job with required privileges.
+5. Verify migration ledger and schema.
+6. Deploy the application.
+7. Run health checks and monitor.
 
-Job cần có concurrency control, timeout, retry policy phù hợp và log. Migration nên idempotent hoặc có migration ledger đáng tin cậy để không áp dụng hai lần.
+The Job needs concurrency controls, timeouts, suitable retry policies, and logging. Migrations should be idempotent or backed by a reliable ledger to avoid double application.
 
-### 11.2. Ví dụ Kubernetes Job
+### 11.2. Kubernetes Job Example
 
 ~~~yaml
 apiVersion: batch/v1
@@ -469,137 +469,136 @@ spec:
                   key: url
 ~~~
 
-Ví dụ minh họa một Job chạy migration một lần. Trong production, cần kiểm soát quyền Secret, RBAC, network policy, log, audit và concurrency. Không nên đưa mật khẩu database trực tiếp vào manifest hoặc command line.
+Example illustrating a single-execution migration Job. In production, enforce Secret permissions, RBAC, network policies, logging, auditing, and concurrency controls. Never embed database passwords directly in manifests or command lines.
 
-### 11.3. Migration ledger
+### 11.3. Migration Ledger
 
-Một migration ledger thường lưu:
+A migration ledger typically stores:
 
 - Migration ID/version.
-- Checksum nội dung migration.
-- Thời điểm bắt đầu và kết thúc.
-- Trạng thái thành công/thất bại.
-- Execution ID hoặc release ID.
-- Người hoặc pipeline thực hiện.
-- Thời lượng và thông tin lỗi.
+- Migration content checksum.
+- Start and end timestamps.
+- Success/failure status.
+- Execution ID or release ID.
+- Actor or pipeline running it.
+- Duration and error details.
 
-Nếu migration đã chạy, không sửa file cũ rồi chạy lại với cùng version. Checksum mismatch cần được xử lý như một vấn đề kiểm soát thay đổi, không xóa ledger để ép pipeline chạy tiếp.
+Once a migration has run, never edit the old file and rerun under the same version. Treat checksum mismatches as change-control issues, not reasons to delete ledger rows to force the pipeline forward.
 
-### 11.4. Transactional và non-transactional DDL
+### 11.4. Transactional vs Non-Transactional DDL
 
-Một số database hỗ trợ chạy nhiều DDL trong transaction; một số thao tác hoặc engine không hỗ trợ đầy đủ. Có migration cần lock hoặc chạy ngoài transaction, chẳng hạn tạo index online/concurrently theo cú pháp riêng của engine.
+Some databases allow multiple DDLs inside transactions; certain operations or engines do not fully support this. Some migrations require locks or must run outside transactions, such as online/concurrent index creation per engine syntax.
 
-Trước khi phát hành, cần xác định:
+Before releasing, determine:
 
-- DDL có transactional không?
-- Nếu thất bại giữa chừng, trạng thái còn lại là gì?
-- Có lock bảng và ảnh hưởng request production không?
-- Có thể chạy online hoặc theo batch không?
-- Cần timeout và retry thế nào?
-- Cách xác minh object đã tạo đầy đủ?
+- Is the DDL transactional?
+- If it fails midway, what state remains?
+- Will it lock tables and impact production requests?
+- Can it run online or in batches?
+- What timeouts and retries are needed?
+- How do we verify objects created cleanly?
 
-Không giả định rollback transaction sẽ đảo mọi DDL trên mọi database engine.
+Never assume transaction rollback reverses every DDL across all database engines.
 
-## 12. Bài thực hành: chọn đúng cách phục hồi sau migration
+## 12. Lab: Choosing the Right Post-Migration Recovery
 
-### Mục tiêu
+### Objectives
 
-Mô phỏng một release thay đổi schema cho dịch vụ orders. Người học phải xử lý ba tình huống: lỗi code có schema tương thích, migration có dữ liệu mới và dữ liệu bị hỏng cần phục hồi. Mục tiêu là chọn đúng hành động và chứng minh dữ liệu không bị mất ngoài dự kiến.
+Simulate a schema-changing release for the `orders` service. Learners handle three scenarios: a code bug with compatible schema, a migration with new data, and corrupted data requiring recovery. The goal is choosing the right action and proving no unexpected data loss occurs.
 
-### Chuẩn bị
+### Preparation
 
-- Database thử nghiệm có schema V1 và dữ liệu mẫu.
-- Artifact ứng dụng V1 và V2 được xác định bằng digest.
-- Migration V2 có thêm cột mới.
+- Test database with schema V1 and sample data.
+- Application artifacts V1 and V2 pinned by digest.
+- Migration V2 adding a new column.
 - Migration ledger.
-- Backup/snapshot có thể restore vào instance mới.
-- Bộ dữ liệu giao dịch giả lập phát sinh sau backup.
-- Dashboard hoặc log theo dõi request, migration và database.
-- Runbook rollback code, down migration và restore.
+- Backup/snapshot restorable to a new instance.
+- Synthetic transaction dataset generated post-backup.
+- Dashboards or logs monitoring requests, migrations, and database.
+- Separate runbooks for code rollback, down migration, and restore.
 
-### Kịch bản A — Lỗi code, schema vẫn tương thích
+### Scenario A — Code Bug, Schema Still Compatible
 
-1. Tạo backup trước release.
-2. Chạy migration expand thêm cột nullable.
-3. Deploy ứng dụng V2 ghi cả cột cũ và mới.
-4. Tạo một số record mẫu.
-5. Mô phỏng lỗi code V2 nhưng dữ liệu vẫn hợp lệ.
-6. Kiểm tra binary V1 có đọc được schema và record hiện tại không.
-7. Rollback binary về V1, giữ schema mới.
-8. Xác minh request và dữ liệu hoạt động đúng.
+1. Create a pre-release backup.
+2. Run Expand migration adding a nullable column.
+3. Deploy V2 writing both old and new columns.
+4. Generate sample records.
+5. Simulate a V2 code bug while data stays valid.
+6. Confirm binary V1 reads the current schema and records.
+7. Roll back binary to V1, keeping the new schema.
+8. Verify requests and data function properly.
 
-Câu hỏi: Vì sao không cần chạy down migration trong kịch bản này?
+Question: Why is running a down migration unnecessary in this scenario?
 
-### Kịch bản B — Down migration có nguy cơ mất dữ liệu
+### Scenario B — Down Migration Risks Data Loss
 
-1. Tiếp tục ghi dữ liệu vào cột mới.
-2. Đánh giá down migration sẽ drop cột mới.
-3. Tính số record và giá trị dữ liệu sẽ mất.
-4. Thử migration ngược trên bản sao database.
-5. So sánh dữ liệu trước/sau và ghi nhận phần không thể khôi phục.
-6. Chọn giữ schema và forward fix nếu down migration làm mất thông tin.
-7. Ghi lại quyết định cùng bằng chứng.
+1. Continue writing data into the new column.
+2. Evaluate a down migration that drops the new column.
+3. Calculate record counts and data values that would be lost.
+4. Test the down migration on a database copy.
+5. Compare before/after data and record unrecoverable items.
+6. Choose to keep the schema and forward-fix if down migration loses info.
+7. Document the decision with evidence.
 
-Câu hỏi: Down migration có làm database trở về trạng thái nghiệp vụ ban đầu không?
+Question: Does a down migration return the database to its original business state?
 
-### Kịch bản C — Phải phục hồi từ backup/PITR
+### Scenario C — Backup/PITR Restore Required
 
-1. Tạo một backup hoặc điểm phục hồi đã biết.
-2. Phát sinh giao dịch giả lập sau thời điểm backup.
-3. Mô phỏng một thao tác xóa nhầm hoặc sửa dữ liệu diện rộng.
-4. Chọn target time trước thao tác gây lỗi.
-5. Restore sang instance mới.
-6. Đối chiếu record trước và sau target time.
-7. Xác định giao dịch hợp lệ phát sinh sau target time cần replay/reconcile.
-8. Kiểm tra consumer, queue, object storage và side effect liên quan.
-9. Chạy smoke test trên instance phục hồi.
-10. Thực hiện cutover giả lập và đo RTO.
+1. Create a known backup or recovery point.
+2. Generate synthetic transactions after the backup timestamp.
+3. Simulate an accidental mass deletion or corruption.
+4. Pick a target time right before the faulty action.
+5. Restore to a new instance.
+6. Diff records before and after the target time.
+7. Identify valid post-target-time transactions needing replay/reconciliation.
+8. Check related consumers, queues, object storage, and side effects.
+9. Run smoke tests on the recovered instance.
+10. Perform a simulated cutover and measure RTO.
 
-Câu hỏi: Restore từ backup lúc 10:00 có thể làm mất giao dịch nào phát sinh sau 10:00? PITR giảm phần mất dữ liệu ra sao?
+Question: Which transactions occurring after 10:00 could a restore from a 10:00 backup lose? How does PITR reduce data loss?
 
-### Bảng ghi kết quả
+### Result Recording Table
 
-| Tình huống | Hành động chọn | Schema hiện tại | Dữ liệu mới | Rủi ro chính | Bằng chứng xác minh |
+| Scenario | Chosen action | Current schema | New data | Main risk | Verification evidence |
 |---|---|---|---|---|---|
-| A: code lỗi |  |  |  |  |  |
+| A: code bug |  |  |  |  |  |
 | B: down migration |  |  |  |  |  |
-| C: dữ liệu hỏng |  |  |  |  |  |
+| C: corrupted data |  |  |  |  |  |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Phân biệt đúng ba hành động và phạm vi tác động.
-- Chứng minh binary cũ có hoặc không tương thích schema/data mới.
-- Đánh giá được down migration có làm mất dữ liệu hay không.
-- Restore được backup vào môi trường riêng và kiểm tra dữ liệu.
-- Xác định được giao dịch sau điểm phục hồi cần replay/reconcile.
-- Đo RPO/RTO trong bài lab và ghi lại kết quả.
-- Có runbook rollback code, down migration và restore riêng biệt.
+- Accurately distinguish the three actions and their blast radii.
+- Prove whether the old binary is compatible with new schema/data.
+- Assess whether down migrations cause data loss.
+- Restore backups into an isolated environment and validate data.
+- Identify post-recovery-point transactions needing replay/reconciliation.
+- Measure RPO/RTO in the lab and document results.
+- Maintain separate runbooks for code rollback, down migration, and restore.
 
-## 13. Checklist trước khi release có migration
+## 13. Pre-Release Checklist for Releases with Migrations
 
-- [ ] Migration có version, checksum, owner và mục tiêu rõ ràng.
-- [ ] Đã phân loại thay đổi additive hay destructive.
-- [ ] Binary cũ và mới tương thích trong giai đoạn mixed-version.
-- [ ] Expand–migrate–contract được chia thành các release phù hợp.
-- [ ] Backfill có batch, checkpoint, throttle và khả năng resume.
-- [ ] Dual-write có transaction/reconciliation phù hợp.
-- [ ] Migration lock và thời gian chạy đã được thử trên dữ liệu tương đương.
-- [ ] DDL transactional/non-transactional đã được xác định.
-- [ ] Migration Job có concurrency control và audit log.
-- [ ] Có kế hoạch rollback binary riêng với down migration.
-- [ ] Down migration đã được thử và xác định phần dữ liệu có thể mất.
-- [ ] Backup/PITR có thể đáp ứng RPO/RTO yêu cầu.
-- [ ] Backup đã được restore test gần đây.
-- [ ] Có kế hoạch xử lý giao dịch sau target time nếu restore.
-- [ ] Queue, event, cache, object storage và side effect đã được xem xét.
-- [ ] Có owner, runbook và điều kiện dừng cho từng phương án phục hồi.
-- [ ] Không sửa migration đã áp dụng hoặc xóa migration ledger để ép chạy lại.
+- [ ] Migration has clear version, checksum, owner, and goal.
+- [ ] Changes classified as additive or destructive.
+- [ ] Old and new binaries compatible during mixed-version phase.
+- [ ] Expand–migrate–contract split across appropriate releases.
+- [ ] Backfill has batching, checkpoints, throttling, and resumability.
+- [ ] Dual-writes have appropriate transactions/reconciliation.
+- [ ] Migration locks and runtime tested on equivalent data.
+- [ ] Transactional/non-transactional DDL behavior determined.
+- [ ] Migration Job has concurrency controls and audit logs.
+- [ ] Binary rollback plan separated from down migration.
+- [ ] Down migration tested and potential data loss quantified.
+- [ ] Backups/PITR meet required RPO/RTO.
+- [ ] Backups restore-tested recently.
+- [ ] Plan exists for post-target-time transactions if restoring.
+- [ ] Queues, events, caches, object storage, and side effects evaluated.
+- [ ] Owners, runbooks, and stop criteria defined for each recovery path.
+- [ ] Never edit applied migrations or delete ledger entries to force reruns.
 
-## 14. Tự đánh giá
+## 14. Self-Assessment
 
-Người học hoàn thành bài khi có thể nhìn vào một sự cố sau migration và xác định chính xác phần nào cần phục hồi: code, schema hay dữ liệu. Người học phải giải thích được vì sao rollback binary có thể giữ nguyên schema mới, vì sao down migration có thể làm mất dữ liệu và vì sao restore backup có thể làm mất các giao dịch hợp lệ phát sinh sau điểm phục hồi.
+Learners complete this lesson when they can examine a post-migration incident and pinpoint exactly what needs recovery: code, schema, or data. Learners must explain why binary rollback can preserve a new schema, why down migrations can lose data, and why backup restores can lose valid transactions created after the recovery point.
 
-**Sai lầm cần tránh:** gọi mọi thao tác phục hồi là rollback; đưa binary cũ lên mà chưa kiểm tra dữ liệu mới; chạy down migration chỉ để schema giống phiên bản cũ; restore production mà không đánh giá giao dịch sau backup; coi backup thành công là bằng chứng restore được; và sửa migration đã chạy thay vì tạo migration mới.
+**Pitfalls to avoid:** calling every recovery action "rollback"; deploying an old binary without checking new data; running down migrations just to make the schema look like the old version; restoring production without evaluating post-backup transactions; treating successful backup creation as proof of restorability; and editing applied migrations instead of creating new ones.
 
-Kết quả cuối cùng là một quyết định phục hồi có căn cứ, với phạm vi tác động, điều kiện tương thích, rủi ro mất dữ liệu, RPO/RTO và bước xác minh sau thao tác. Nhóm có thể lựa chọn rollback code, down migration, forward fix hoặc backup restore theo đúng trạng thái thực tế của ứng dụng và database.
-
+The end result is a grounded recovery decision detailing blast radius, compatibility conditions, data loss risk, RPO/RTO, and post-action verification. Teams can select code rollback, down migration, forward fix, or backup restore matching the true state of the application and database.

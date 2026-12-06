@@ -1,52 +1,52 @@
-# Tránh giữ kết nối trong khi chờ tác vụ ngoài không liên quan
+# Avoiding Holding Connections While Waiting on Unrelated External Tasks
 
-Một kết nối cơ sở dữ liệu là tài nguyên có giới hạn. Trong ứng dụng Java, việc lấy `Connection` từ pool rồi giữ nó trong lúc gọi HTTP, chờ dịch vụ thanh toán, gửi email hoặc xử lý tác vụ dài có thể làm nghẽn toàn bộ hệ thống ngay cả khi câu SQL chạy rất nhanh. Kết nối vẫn được tính là **đang được mượn** từ pool, còn nếu giao dịch đang mở, cơ sở dữ liệu có thể tiếp tục giữ khóa, snapshot và những tài nguyên khác.
+A database connection is a limited resource. In Java applications, obtaining a `Connection` from a pool and holding it while calling HTTP APIs, waiting on payment services, sending emails, or executing long tasks can bottleneck the entire system even when SQL queries run very fast. The connection still counts as **borrowed** from the pool, and if a transaction is open, the database may continue holding locks, snapshots, and other resources.
 
-Nguyên tắc thực hành là **chỉ mượn kết nối cho phần công việc thực sự cần cơ sở dữ liệu, rồi trả lại sớm nhất khi có thể**. Các thao tác bên ngoài nên được thực hiện ở ngoài phạm vi sở hữu kết nối và giao dịch khi nghiệp vụ cho phép. Tuy nhiên, tách một quy trình thành nhiều lần truy cập DB cũng tạo khoảng thời gian mà dữ liệu có thể thay đổi; cần kết hợp kiểm tra phiên bản, thao tác SQL có điều kiện hoặc cơ chế phối hợp đáng tin cậy.
+The practical rule is to **borrow a connection only for the work that actually needs the database, then return it as early as possible**. External operations should execute outside connection and transaction ownership scope whenever business requirements permit. However, splitting a workflow into multiple DB accesses also creates a window during which data can change; you must combine it with version checks, conditional SQL operations, or reliable coordination mechanisms.
 
-Trong chương **Kết nối và tài nguyên** của **DATA_PERSISTENCE_FUNDAMENTALS**, bài học này nối kiến thức về ranh giới persistence Java, giao dịch, đồng thời, xử lý lỗi kết nối và hiệu năng để trả lời ba câu hỏi: *khi nào thực sự cần giữ kết nối, làm sao trả nó đúng lúc, và làm sao duy trì tính đúng đắn khi có tác vụ bên ngoài?*
+In the **Connections and Resources** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, this lesson connects knowledge of Java persistence boundaries, transactions, concurrency, connection error handling, and performance to answer three questions: *when do we actually need to hold a connection, how do we return it on time, and how do we maintain correctness when external tasks are involved?*
 
-## 1. Một kết nối đang được mượn có chi phí gì?
+## 1. What Does a Borrowed Connection Cost?
 
-Phần lớn ứng dụng server Java sử dụng connection pool. Khi gọi `dataSource.getConnection()`, ứng dụng thường **mượn** một kết nối logic từ pool; khi gọi `close()` trên đối tượng này, nó thường được **trả về pool** theo cơ chế của nhà cung cấp, thay vì đóng ngay một socket vật lý. Điều quan trọng là thời gian kết nối ở trạng thái *borrowed/active*.
+Most Java server applications use a connection pool. Calling `dataSource.getConnection()` usually **borrows** a logical connection from the pool; calling `close()` on that object usually **returns it to the pool** per the provider's mechanism, rather than immediately closing a physical socket. What matters is how long the connection remains in the *borrowed/active* state.
 
-Giả sử pool có 10 kết nối. Nếu 10 yêu cầu cùng lấy connection, thực hiện một câu `SELECT` rồi giữ connection thêm vài giây để chờ API vận chuyển, những yêu cầu thứ 11 trở đi có thể phải chờ kết nối rảnh dù DB hầu như không làm gì.
+Suppose a pool has 10 connections. If 10 requests simultaneously acquire connections, run a quick `SELECT`, and then hold their connections for several seconds waiting on a shipping API, the 11th request onward may wait for an idle connection even though the DB is doing almost nothing.
 
 ```text
-Cách dễ gây nghẽn:
-  request ── [mượn connection ─ SQL ─ chờ HTTP ─ xử lý khác ─ trả connection]
-                              ^^^^^^^^^^^^
-                              giữ tài nguyên DB dù không dùng DB
+Bottleneck-prone approach:
+  request ── [borrow connection ─ SQL ─ wait HTTP ─ other processing ─ return connection]
+                                        ^^^^^^^^^^^^
+                                        holding DB resource without using DB
 
-Cách tổ chức có ranh giới rõ:
-  request ── [mượn ─ SQL ─ trả] ─ chờ HTTP ─ [mượn ─ SQL ─ trả]
-                         ^                      ^
-                  pool có thể phục vụ      kết nối chỉ được giữ
-                  request khác            khi thật sự cần DB
+Well-bounded organization:
+  request ── [borrow ─ SQL ─ return] ─ wait HTTP ─ [borrow ─ SQL ─ return]
+                              ^                        ^
+                       pool can serve            connection held only
+                       other requests            when DB is truly needed
 ```
 
-Nếu connection đang có transaction mở, tác hại có thể lớn hơn sự cạn pool:
+If the connection has an open transaction, the harm goes beyond pool exhaustion:
 
-- **Khóa giữ lâu hơn:** hàng đang bị khóa có thể chặn cập nhật từ các giao dịch khác và tăng nguy cơ deadlock.
-- **Snapshot tồn tại lâu:** với DB dùng MVCC, giao dịch kéo dài có thể ảnh hưởng đến cơ chế dọn phiên bản cũ; quy tắc chi tiết tùy hệ quản trị và mức cô lập.
-- **Giữ tài nguyên session:** cursor, prepared statement, temporary state và bộ nhớ phía DB có thể còn gắn với phiên kết nối.
-- **Độ trễ lan truyền:** người gọi chờ lấy connection; ứng dụng có thể tăng thread đang đợi, timeout hoặc retry, làm tải tăng thêm.
-- **Khó quan sát nguyên nhân:** log SQL có thể cho thấy câu lệnh chỉ mất vài mili giây, trong khi thời gian *connection checkout* kéo dài nhiều giây.
+- **Locks held longer:** locked rows can block updates from other transactions and increase deadlock risk.
+- **Long-lived snapshots:** on MVCC databases, prolonged transactions can interfere with cleaning up old row versions; exact rules depend on the DBMS and isolation level.
+- **Session resources held:** cursors, prepared statements, temporary state, and server-side memory may remain attached to the session.
+- **Cascading latency:** callers wait to acquire connections; the application can accumulate waiting threads, timeouts, or retries, amplifying load.
+- **Obscured root causes:** SQL logs may show statements taking only a few milliseconds, while *connection checkout* lasts many seconds.
 
-Không phải mọi connection được giữ đều đang có transaction. Một connection ở chế độ `autoCommit=true` có thể không giữ khóa transaction sau mỗi câu SQL, nhưng nó vẫn chiếm một slot trong pool cho đến khi được trả. Cần phân biệt **thời gian mượn connection**, **thời gian transaction mở** và **thời gian câu SQL thực thi**.
+Not every held connection has an open transaction. A connection in `autoCommit=true` mode may not hold transaction locks after each statement, yet it still occupies a pool slot until returned. Distinguish **connection borrow duration**, **open transaction duration**, and **SQL execution duration**.
 
-## 2. Dấu hiệu của một ranh giới sai
+## 2. Signs of a Wrong Boundary
 
-Ví dụ dưới đây minh họa **mẫu nên tránh**. Dù việc kiểm tra địa chỉ bằng API ngoài mất nhiều thời gian, connection đã được mượn trước và tiếp tục tồn tại trong lúc chờ mạng:
+The example below illustrates an **anti-pattern to avoid**. Even though verifying an address via an external API takes a long time, the connection was borrowed upfront and stays alive throughout the network wait:
 
 ```java
-// Minh họa anti-pattern: giữ connection trong lúc chờ HTTP.
+// Anti-pattern illustration: holding a connection while waiting on HTTP.
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
     Order order = loadOrder(connection, orderId);
 
-    // Có thể chờ DNS, TLS, timeout, retry hoặc dịch vụ đối tác.
+    // May wait on DNS, TLS, timeouts, retries, or partner service.
     AddressCheck check = addressClient.verify(order.address());
 
     updateAddressStatus(connection, orderId, check);
@@ -54,45 +54,45 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Tình huống còn bất lợi hơn nếu trước lời gọi mạng chương trình đã `SELECT ... FOR UPDATE` hoặc thực hiện `UPDATE`, vì khóa giao dịch có thể bị giữ suốt thời gian chờ. Nếu API ngoài không phản hồi, câu SQL của những giao dịch khác có thể bị chặn dù hệ thống DB vẫn khỏe.
+The situation is even worse if before the network call the program ran `SELECT ... FOR UPDATE` or an `UPDATE`, because transaction locks may be held during the entire wait. If the external API stops responding, SQL statements from other transactions can be blocked even though the DB system is healthy.
 
-Một mẫu tương tự dễ bị bỏ sót:
+A similar pattern easily missed:
 
 ```java
 @Transactional
 public void placeOrder(Command command) {
     orderRepository.save(command.toOrder());
-    paymentClient.charge(command.paymentDetails()); // I/O ngoài DB
+    paymentClient.charge(command.paymentDetails()); // non-DB I/O
     orderRepository.markPaid(command.orderId());
 }
 ```
 
-Với transaction manager thông dụng, giao dịch có thể được mở và connection được mượn trước hoặc tại lệnh DB đầu tiên. Sau `save`, transaction vẫn còn hiệu lực khi gọi cổng thanh toán. Bỏ `@Transactional` một cách máy móc cũng **không** giải quyết yêu cầu nhất quán giữa DB và khoản thanh toán đã thực hiện. Cần thiết kế quy trình nghiệp vụ rõ ràng: giữ transaction ngắn, xử lý side effect bằng idempotency, outbox hoặc một state machine phù hợp.
+With typical transaction managers, the transaction may open and a connection be borrowed before or at the first DB command. After `save`, the transaction remains active while calling the payment gateway. Blindly removing `@Transactional` **does not** solve consistency between the DB and the executed charge either. You must design the business workflow explicitly: keep transactions short, and handle side effects with idempotency, an outbox, or an appropriate state machine.
 
-## 3. Tách tác vụ đọc bên ngoài khỏi hai đoạn truy cập DB
+## 3. Decoupling an External Read from Two DB Access Segments
 
-Một trường hợp dễ tách là lấy **báo giá tham khảo từ dịch vụ vận chuyển**. Quy trình có thể:
+A straightforward case to split is fetching a **reference quote from a shipping service**. The workflow can:
 
-1. Mượn connection, đọc thông tin cần thiết và **phiên bản** của đơn, sau đó đóng các tài nguyên DB.
-2. Gọi dịch vụ báo giá **ngoài** thời gian mượn connection.
-3. Mượn connection mới, lưu báo giá **nếu đơn vẫn giữ phiên bản/trạng thái đã đọc**; trả connection ngay khi xong.
+1. Borrow a connection, read the needed info and the order's **version**, then close DB resources.
+2. Call the quoting service **outside** connection borrow time.
+3. Borrow a new connection, save the quote **if the order still holds the version/status previously read**; return the connection immediately when done.
 
 ```text
 DB:   [ SELECT order + version ]                      [ UPDATE ... WHERE version = ? ]
                  |                                                ^
                  v                                                |
-Pool:         trả kết nối                                   mượn kết nối mới
+Pool:       return connection                                borrow new connection
                  |                                                ^
-                 +-----> [ HTTP lấy báo giá vận chuyển ] ---------+
-                                       |
-                              Không chiếm slot DB
+                 +-----> [ HTTP fetch shipping quote ] -----------+
+                                      |
+                            Does not occupy DB slot
 ```
 
-Ở giữa bước 1 và bước 3, người dùng có thể sửa địa chỉ hoặc khối lượng kiện hàng. Nếu cứ ghi báo giá cũ mà không kiểm tra, hệ thống lưu kết quả không còn tương ứng với đơn hiện tại. **Optimistic concurrency control** qua cột `version` giúp phát hiện tình huống ấy.
+Between step 1 and step 3, the user might edit the address or package weight. Writing the stale quote blindly without checking would store a result no longer matching the current order. **Optimistic concurrency control** via a `version` column detects that scenario.
 
-### Ví dụ Java/JDBC hoàn chỉnh
+### Complete Java/JDBC Example
 
-Giả sử bảng PostgreSQL đã có đơn ở trạng thái `DRAFT` và mỗi lần cập nhật địa chỉ/khối lượng hoặc trường liên quan đều tăng `version`:
+Suppose a PostgreSQL table contains orders in `DRAFT` status, and every update to address/weight or related fields increments `version`:
 
 ```sql
 CREATE TABLE shipping_orders (
@@ -105,7 +105,7 @@ CREATE TABLE shipping_orders (
 );
 ```
 
-Trong ví dụ sau, endpoint báo giá là dịch vụ bên ngoài **chỉ tính giá và trả chuỗi số tiền thập phân trong body**, không tạo đơn vận chuyển hay thu tiền. Tên endpoint và cách gửi/nhận dữ liệu chỉ mang tính minh họa; trong ứng dụng thực, phải tuân thủ hợp đồng API, xác thực và kiểm tra nội dung phản hồi của nhà cung cấp.
+In the following example, the quoting endpoint is an external service that **only calculates a price and returns a decimal amount string in the body**, without creating a shipment or charging money. Endpoint names and request/response formats are illustrative; in real applications, follow the provider's API contract, authentication, and response validation rules.
 
 ```java
 import javax.sql.DataSource;
@@ -141,13 +141,13 @@ public final class ShippingQuoteService {
 
     public SaveOutcome refreshQuote(long orderId)
             throws SQLException, IOException, InterruptedException {
-        // Connection đầu tiên chỉ tồn tại trong lời gọi đọc.
+        // First connection exists only during the read call.
         OrderSnapshot snapshot = loadSnapshot(orderId);
 
-        // Không có JDBC Connection nào được giữ khi chờ HTTP.
+        // No JDBC Connection is held while waiting on HTTP.
         BigDecimal quote = fetchQuote(snapshot);
 
-        // Connection thứ hai chỉ dùng cho lệnh cập nhật có điều kiện.
+        // Second connection is used only for the conditional update.
         return saveIfUnchanged(snapshot, quote)
                 ? SaveOutcome.SAVED : SaveOutcome.STALE_ORDER;
     }
@@ -164,7 +164,7 @@ public final class ShippingQuoteService {
             try (ResultSet rows = ps.executeQuery()) {
                 if (!rows.next()) {
                     throw new IllegalArgumentException(
-                            "Không tìm thấy đơn DRAFT: " + orderId);
+                            "DRAFT order not found: " + orderId);
                 }
                 return new OrderSnapshot(
                         orderId,
@@ -177,7 +177,7 @@ public final class ShippingQuoteService {
 
     private BigDecimal fetchQuote(OrderSnapshot snapshot)
             throws IOException, InterruptedException {
-        // Định dạng payload ví dụ được thỏa thuận với API giả định.
+        // Example payload format agreed with hypothetical API.
         String body = snapshot.postalCode() + "\n" + snapshot.weightGrams();
         HttpRequest request = HttpRequest.newBuilder(quoteEndpoint)
                 .timeout(Duration.ofSeconds(3))
@@ -191,17 +191,17 @@ public final class ShippingQuoteService {
                         StandardCharsets.UTF_8));
         if (response.statusCode() != 200) {
             throw new IOException(
-                    "Dịch vụ báo giá trả HTTP " + response.statusCode());
+                    "Quote service returned HTTP " + response.statusCode());
         }
 
         try {
             BigDecimal amount = new BigDecimal(response.body().trim());
             if (amount.signum() < 0) {
-                throw new NumberFormatException("Số tiền âm");
+                throw new NumberFormatException("Negative amount");
             }
             return amount;
         } catch (NumberFormatException invalidAmount) {
-            throw new IOException("Phản hồi báo giá không hợp lệ", invalidAmount);
+            throw new IOException("Invalid quote response", invalidAmount);
         }
     }
 
@@ -225,50 +225,50 @@ public final class ShippingQuoteService {
 }
 ```
 
-Ví dụ dùng connection ở chế độ auto-commit mặc định của pool cho mỗi câu SQL độc lập. Mỗi lệnh là một transaction nhỏ; câu `UPDATE ... WHERE version = ?` thực hiện phép kiểm tra và ghi trong **cùng một câu SQL nguyên tử**. Nếu không còn khớp phiên bản, số hàng cập nhật bằng 0 và service trả `STALE_ORDER`; ứng dụng có thể báo người dùng tính lại báo giá. Nó không âm thầm lưu báo giá dựa trên địa chỉ cũ.
+The example uses the pool's default auto-commit mode for each independent SQL statement. Each statement is a tiny transaction; `UPDATE ... WHERE version = ?` performs the check and write within the **same atomic SQL statement**. If the version no longer matches, the updated row count is 0 and the service returns `STALE_ORDER`; the application can prompt the user to recalculate the quote. It never silently saves a quote based on an outdated address.
 
-**Điều kiện quan trọng:** mọi đường cập nhật trường ảnh hưởng đến báo giá phải tăng `version` hoặc có cơ chế nhận diện thay đổi tương đương. Nếu một luồng sửa `postal_code` nhưng quên tăng phiên bản, optimistic locking trong ví dụ không phát hiện được. Nếu thời hạn hiệu lực của báo giá có giới hạn, hệ thống còn cần lưu thời điểm hết hạn và kiểm tra lại khi chốt đơn.
+**Critical condition:** every update path modifying fields affecting the quote must increment `version` or use an equivalent change-detection mechanism. If a flow modifies `postal_code` but forgets to increment `version`, optimistic locking in this example will fail to detect it. If quotes have a limited validity period, the system also needs to store an expiration timestamp and re-verify it upon confirming the order.
 
-Sự tách biệt trên phù hợp với dịch vụ báo giá **không tạo side effect**. Nếu lời gọi bên ngoài thực sự thu tiền, đặt chỗ hoặc gửi thông báo, chỉ tách connection chưa đủ để bảo đảm tính nhất quán giữa hai hệ thống.
+This separation works well for quoting services **with no side effects**. If the external call actually charges funds, reserves inventory, or sends notifications, decoupling connections alone is not enough to guarantee cross-system consistency.
 
-## 4. Với tác vụ ngoài có side effect: dùng quy trình và outbox
+## 4. For External Tasks with Side Effects: Use Workflows and Outbox
 
-Giả sử sau khi xác nhận đơn hàng, ứng dụng cần phát sự kiện `ORDER_CONFIRMED` sang broker. Không nên giữ transaction DB mở trong lúc chờ broker xác nhận; đồng thời không thể tự bảo đảm hai thao tác "commit DB" và "publish broker" cùng thành công chỉ bằng một khối `try/catch`.
+Suppose after confirming an order, the application must emit an `ORDER_CONFIRMED` event to a broker. You should not hold a DB transaction open while waiting for broker acknowledgment; at the same time, you cannot guarantee both "DB commit" and "broker publish" succeed together with a mere `try/catch` block.
 
-Hai thứ tự ngây thơ đều có cửa sổ sai lệch:
+Both naive orderings have inconsistency windows:
 
 ```text
-Publish trước -> DB commit thất bại:
-    Bên nhận đã xử lý sự kiện về một đơn chưa được xác nhận.
+Publish first -> DB commit fails:
+    Consumer already processed an event for an unconfirmed order.
 
-DB commit trước -> Publish thất bại:
-    Đơn đã xác nhận nhưng sự kiện chưa đến bên nhận.
+DB commit first -> Publish fails:
+    Order is confirmed, yet the event never reached the consumer.
 ```
 
-**Transactional outbox** giải quyết vấn đề này bằng cách lưu thay đổi nghiệp vụ và một bản ghi cần phát đi **trong cùng transaction DB**. Một worker sau đó đọc outbox và gọi hệ thống ngoài khi **không giữ transaction DB của lần ghi nghiệp vụ**.
+**Transactional outbox** solves this by persisting the business change and an event record to be emitted **within the same DB transaction**. A worker later reads the outbox and calls the external system **without holding the business write's DB transaction**.
 
 ```text
-Request xác nhận đơn
+Order confirmation request
     |
     v
-[DB transaction ngắn]
+[Short DB transaction]
     UPDATE orders
     INSERT outbox(event_id, payload, status='PENDING')
     COMMIT
     |
     v
-Response: trạng thái đơn đã được commit
+Response: order status committed
 
-Outbox worker (lần chạy khác)
+Outbox worker (separate execution)
     |
-    +-- [transaction ngắn: claim sự kiện, ghi lease] -- trả connection
+    +-- [short transaction: claim event, record lease] -- return connection
     |
-    +-- Gọi broker / API ngoài -- không giữ connection
+    +-- Call broker / external API -- no connection held
     |
-    +-- [transaction ngắn: đánh dấu đã gửi] -- trả connection
+    +-- [short transaction: mark sent] -- return connection
 ```
 
-Ví dụ câu lệnh được thực hiện trong transaction của request:
+Example statements executed inside the request's transaction:
 
 ```sql
 BEGIN;
@@ -276,7 +276,7 @@ BEGIN;
 UPDATE orders
 SET status = 'CONFIRMED'
 WHERE order_id = 1001 AND status = 'DRAFT';
--- Tầng ứng dụng kiểm tra đã cập nhật đúng 1 hàng.
+-- Application layer verifies exactly 1 row was updated.
 
 INSERT INTO outbox (event_id, aggregate_id, event_type, status)
 VALUES ('event-1001-confirmed', 1001, 'ORDER_CONFIRMED', 'PENDING');
@@ -284,15 +284,15 @@ VALUES ('event-1001-confirmed', 1001, 'ORDER_CONFIRMED', 'PENDING');
 COMMIT;
 ```
 
-Ví dụ giả định bảng `outbox` có khóa duy nhất trên `event_id` và giao dịch này chỉ phát sự kiện nếu câu `UPDATE` thực sự chuyển trạng thái. Khi xử lý outbox, worker cần có cơ chế claim an toàn giữa nhiều worker (chẳng hạn cập nhật trạng thái có điều kiện và lease có hạn trong transaction ngắn), trả connection, gửi sự kiện, rồi mở transaction mới để ghi kết quả. Để xử lý worker chết giữa chừng cần khôi phục lease đã hết hạn và thử gửi lại có kiểm soát.
+The example assumes the `outbox` table has a unique key on `event_id` and this transaction emits the event only if the `UPDATE` actually transitioned the status. When processing the outbox, workers need a safe claiming mechanism across multiple workers (such as conditional status updates with bounded leases in a short transaction), return the connection, send the event, and then open a new transaction to record the outcome. To handle workers crashing mid-flight, recover expired leases and retry under controlled policies.
 
-Outbox thường đem lại **at-least-once delivery**: nếu broker đã nhận nhưng worker chết trước khi đánh dấu `SENT`, sự kiện có thể được gửi lần nữa. Bên nhận phải hỗ trợ **idempotency/deduplication** theo `event_id`. Không quảng cáo outbox đơn giản là "exactly once" xuyên mọi hệ thống.
+An outbox typically provides **at-least-once delivery**: if the broker received the message but the worker crashed before marking `SENT`, the event may be sent again. Consumers must support **idempotency/deduplication** by `event_id`. Do not advertise an outbox simply as "exactly once" across all systems.
 
-Một lời gọi ngoài cần kết quả ngay, như thu tiền qua cổng thanh toán, đòi hỏi thiết kế state machine rõ ràng (ví dụ `PENDING_PAYMENT → PAID/FAILED`), mã yêu cầu idempotency, bước đối soát và có thể bù trừ. Khi nhận lỗi mạng ngay sau khi gọi thanh toán, không thể suy ra bên đối tác chưa xử lý lệnh.
+An external call needing an immediate result, such as charging via a payment gateway, requires a clear state machine (e.g., `PENDING_PAYMENT → PAID/FAILED`), idempotency keys, reconciliation steps, and possibly compensation. When a network error occurs right after calling payment, you cannot infer the partner did not process the charge.
 
-## 5. Quản lý tài nguyên JDBC bằng phạm vi nhỏ nhất
+## 5. Managing JDBC Resources with the Smallest Scope
 
-Tối thiểu, mỗi đoạn truy cập DB nên quản lý đầy đủ `Connection`, `PreparedStatement` và `ResultSet`:
+At minimum, each DB access snippet should fully manage `Connection`, `PreparedStatement`, and `ResultSet`:
 
 ```java
 public CustomerDto findCustomer(DataSource dataSource, long id)
@@ -314,22 +314,22 @@ public CustomerDto findCustomer(DataSource dataSource, long id)
 }
 ```
 
-Ví dụ này giả định `CustomerDto` là một record/class bất biến đã được định nghĩa. Đoạn mã trả về **giá trị tách khỏi JDBC**, không trả lại `ResultSet` hoặc stream phụ thuộc connection còn mở. Khi thoát khối `try-with-resources`, tài nguyên được đóng ngay cả khi có ngoại lệ.
+This example assumes `CustomerDto` is a defined immutable record/class. The code returns a **value decoupled from JDBC**, never returning a `ResultSet` or a stream tied to an open connection. Upon exiting `try-with-resources`, resources close even if an exception occurs.
 
-Các điểm dễ bị bỏ sót:
+Points easily missed:
 
-- **Không truyền `Connection` ra luồng xử lý dài:** đừng đặt connection vào HTTP session, cache, singleton hay `CompletableFuture` rồi chờ tác vụ khác dùng nó sau này. JDBC connection thông thường không nên được chia sẻ tùy ý giữa nhiều thread.
-- **Tránh lazy loading ngoài transaction:** ORM có thể cần connection khi truy cập thuộc tính chưa được tải. Trả DTO/projection đã có đủ trường trước khi rời persistence boundary, hoặc thiết kế truy vấn phù hợp.
-- **Transaction dài cần `rollback` rõ ràng:** nếu đã gọi `setAutoCommit(false)`, sau lỗi phải rollback theo quyền sở hữu transaction trước khi trả connection. Không dựa vào pool để sửa một transaction đang lỗi thay cho ứng dụng.
-- **Không nhầm `close()` với commit:** khi dùng pool, `close()` thường trả connection; nó không phải thao tác xác nhận transaction. Chỉ commit khi tất cả bất biến nghiệp vụ trong giao dịch đã được bảo đảm.
-- **Tách timeout:** acquisition timeout của pool, JDBC statement/query timeout, lock timeout và HTTP connect/request timeout phục vụ các mục đích khác nhau. Timeout API ngoài không nên kéo theo việc giữ connection đang rảnh.
+- **Do not pass `Connection` to long-lived flows:** never store a connection in an HTTP session, cache, singleton, or `CompletableFuture` waiting for another task to use it later. Standard JDBC connections should not be shared arbitrarily across threads.
+- **Avoid lazy loading outside transactions:** ORMs may need a connection when accessing unloaded attributes. Return DTOs/projections with all required fields before leaving the persistence boundary, or design queries appropriately.
+- **Long transactions need explicit `rollback`:** if `setAutoCommit(false)` was called, errors must trigger rollback according to transaction ownership before returning the connection. Do not rely on the pool to fix a failed transaction for the application.
+- **Do not confuse `close()` with commit:** with pools, `close()` usually returns the connection; it is not a transaction confirmation operation. Commit only when all business invariants in the transaction are satisfied.
+- **Separate timeouts:** pool acquisition timeout, JDBC statement/query timeout, lock timeout, and HTTP connect/request timeout serve different purposes. External API timeouts must not keep idle connections held.
 
-## 6. Spring: phạm vi @Transactional phải bao quanh phần DB
+## 6. Spring: @Transactional Scope Must Wrap Only the DB Portion
 
-Một sai sót thường gặp là gắn `@Transactional` lên phương thức điều phối toàn bộ quy trình, khiến cả thời gian chờ API ngoài nằm trong phạm vi transaction:
+A common mistake is putting `@Transactional` on a method orchestrating an entire workflow, placing external API wait time inside the transaction scope:
 
 ```java
-// Ví dụ nên xem lại:
+// Example to reconsider:
 @Transactional
 public void handle(long orderId) {
     OrderSnapshot snapshot = repository.load(orderId);
@@ -338,9 +338,9 @@ public void handle(long orderId) {
 }
 ```
 
-Với Spring, thời điểm kết nối vật lý được lấy có thể phụ thuộc transaction manager, ORM và cấu hình. Nhưng ngay cả khi connection được lấy lười, sau câu DB đầu tiên transaction đã có thể chiếm tài nguyên trong lúc chờ `externalClient.fetch`. `readOnly=true` cũng không tự động bảo đảm trả connection ngay giữa phương thức.
+In Spring, when the physical connection is acquired can depend on the transaction manager, ORM, and configuration. Yet even when connections are acquired lazily, after the first DB statement the transaction can occupy resources while waiting on `externalClient.fetch`. `readOnly=true` does not automatically guarantee returning the connection mid-method either.
 
-Một cấu trúc rõ hơn là **orchestrator không mở transaction**, gọi hai service/repository boundary quản lý transaction riêng:
+A cleaner structure is a **non-transactional orchestrator** calling two service/repository boundaries that manage separate transactions:
 
 ```java
 @Service
@@ -356,7 +356,7 @@ public class QuoteOrchestrator {
 
     public SaveResult refresh(long orderId) {
         QuoteSnapshot snapshot = persistence.loadForQuote(orderId);
-        QuoteAmount amount = client.fetch(snapshot); // không có DB transaction
+        QuoteAmount amount = client.fetch(snapshot); // no DB transaction
         return persistence.saveIfVersionMatches(snapshot, amount);
     }
 }
@@ -364,118 +364,118 @@ public class QuoteOrchestrator {
 @Service
 public class QuotePersistence {
     @Transactional(readOnly = true)
-    public QuoteSnapshot loadForQuote(long orderId) { /* truy vấn DB */ }
+    public QuoteSnapshot loadForQuote(long orderId) { /* DB query */ }
 
     @Transactional
     public SaveResult saveIfVersionMatches(
             QuoteSnapshot snapshot, QuoteAmount amount) {
-        /* UPDATE có điều kiện theo version */
+        /* Conditional UPDATE by version */
     }
 }
 ```
 
-Đây là **minh họa cấu trúc**, với các kiểu `SaveResult`, `QuoteSnapshot`, `QuoteAmount`, `ExternalQuoteClient` do ứng dụng định nghĩa. Cần bảo đảm các phương thức `@Transactional` được gọi qua bean/proxy hoặc cơ chế transaction management đang dùng. Việc một phương thức gọi trực tiếp phương thức `@Transactional` khác trong **cùng đối tượng** có thể không kích hoạt interception theo cấu hình Spring AOP phổ biến. Nếu orchestrator đã tham gia transaction được mở ở tầng gọi, tách thành hai method như trên cũng chưa bảo đảm đoạn HTTP nằm ngoài transaction; phải kiểm soát ranh giới từ tầng trên.
+This is a **structural illustration**, with `SaveResult`, `QuoteSnapshot`, `QuoteAmount`, and `ExternalQuoteClient` defined by the application. Ensure `@Transactional` methods are invoked through the bean/proxy or active transaction management mechanism. One method directly calling another `@Transactional` method on **the same object** may bypass interception under common Spring AOP configurations. If the orchestrator is already participating in an outer transaction opened by its caller, splitting into two methods as above still does not keep the HTTP segment outside the transaction; control boundaries from the top down.
 
-Trong những hệ thống cần điều khiển phạm vi rõ ràng bằng code, có thể dùng `TransactionTemplate` để bọc đúng từng khối thao tác DB. Đối với xử lý bất đồng bộ, cần nắm rõ transaction context và thread đang sở hữu nó; không giả định transaction trên một thread tự truyền qua mọi callback.
+In systems needing explicit programmatic scope control, `TransactionTemplate` can wrap exact blocks of DB work. For asynchronous processing, clearly track transaction context and thread ownership; never assume a thread's transaction automatically propagates across all callbacks.
 
-## 7. Nếu dữ liệu thay đổi trong lúc chờ tác vụ ngoài?
+## 7. What If Data Changes While Waiting on an External Task?
 
-Việc trả connection trước khi gọi HTTP làm giảm contention nhưng tạo **khoảng trống thời gian** giữa đọc và ghi. Thiết kế cần xác định rõ điều kiện nào phải được xác minh lại.
+Returning the connection before an HTTP call reduces contention, yet creates a **time gap** between read and write. Design must clearly specify which conditions must be re-verified.
 
-| Tình huống | Nguy cơ | Cách bảo vệ |
+| Scenario | Risk | Protection |
 | --- | --- | --- |
-| Đọc địa chỉ rồi gọi báo giá; người dùng đổi địa chỉ | Báo giá tương ứng dữ liệu cũ | Cột `version` hoặc điều kiện so sánh trường quan trọng trong `UPDATE`; trả `STALE` và tính lại |
-| Đọc tồn kho rồi gọi dịch vụ gợi ý; người khác mua hết | Quyết định dựa trên tồn kho đã cũ | Trừ tồn kho bằng SQL có điều kiện trong transaction chốt đơn, kiểm tra số hàng cập nhật |
-| Đánh dấu đơn `PAID` rồi gửi email | Email thất bại sau khi DB đã commit | Outbox và retry có kiểm soát; consumer idempotent |
-| Gọi cổng thanh toán rồi connection mới ghi DB thất bại | Tiền đã thu nhưng DB chưa phản ánh | Idempotency key, trạng thái chờ và quy trình đối soát/bù trừ |
-| Nhận timeout từ API ngoài | Không rõ đối tác đã xử lý chưa | Truy vấn trạng thái theo request ID nếu API hỗ trợ; tránh retry mù thao tác không idempotent |
-| Câu DB sau HTTP báo timeout | Không rõ lệnh có commit hay chưa | Kiểm tra giao dịch/khóa nghiệp vụ trên DB trước khi lặp thao tác có tác dụng nghiệp vụ |
+| Read address then fetch quote; user edits address | Quote corresponds to stale data | `version` column or conditional checks on key fields in `UPDATE`; return `STALE` and recalculate |
+| Read stock then call recommendation service; someone else buys it all | Decision based on stale stock | Deduct stock via conditional SQL inside order-confirmation transaction, check updated row count |
+| Mark order `PAID` then send email | Email fails after DB committed | Outbox and controlled retries; idempotent consumer |
+| Call payment gateway then new DB connection write fails | Money charged yet DB does not reflect it | Idempotency key, pending status, and reconciliation/compensation workflow |
+| Receive timeout from external API | Unclear if partner processed request | Query status by request ID if API supports it; avoid blind retries of non-idempotent ops |
+| Post-HTTP DB statement times out | Unclear if command committed | Check transaction/business key on DB before repeating operations with business impact |
 
-Với những bất biến buộc phải được bảo vệ **trên nhiều hàng DB**, có thể cần transaction ngắn với khóa hoặc mức cô lập phù hợp vào thời điểm chốt quyết định. Cách giảm thời gian giữ kết nối không thay thế atomicity; nó buộc ta đặt đúng **mốc kiểm tra và mốc commit**.
+For invariants that must be protected **across multiple DB rows**, a short transaction with locks or appropriate isolation at decision-commit time may be needed. Reducing connection hold time does not replace atomicity; it forces us to place **verification and commit checkpoints** accurately.
 
-## 8. Quan sát pool và đo vấn đề thực tế
+## 8. Observing the Pool and Measuring Real Issues
 
-Đừng chỉ tìm SQL chậm. Khi thấy request chờ lâu, cần đo thời gian ở từng pha:
+Do not look solely for slow SQL. When requests wait long, measure duration across every phase:
 
 ```text
-HTTP request đến
+HTTP request arrives
    |
-   +-- Chờ mượn connection (pool acquire / pending)
-   +-- Thời gian chạy SQL
-   +-- Thời gian giữ connection sau SQL
-   +-- Thời gian gọi dịch vụ ngoài
-   +-- Thời gian commit / rollback
+   +-- Wait to borrow connection (pool acquire / pending)
+   +-- SQL execution time
+   +-- Connection hold time after SQL
+   +-- External service call time
+   +-- Commit / rollback time
    +-- HTTP response
 ```
 
-Những chỉ số hữu ích (tên metric tùy pool/framework):
+Useful metrics (metric names vary by pool/framework):
 
-| Chỉ số | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| Kết nối `active / idle / total` | Pool có đang thường xuyên cạn kết nối khả dụng không |
-| Thread/request `pending` đợi connection | Có hàng chờ ở tầng ứng dụng khi pool bận không |
-| `connection acquire time` | Mất bao lâu để mượn được kết nối |
-| `connection usage time` | Kết nối được giữ bao lâu từ lúc mượn đến lúc trả |
-| Transaction duration / idle-in-transaction | Có giao dịch mở nhưng không chạy SQL trong lúc chờ I/O khác không |
-| Lock wait, deadlock, query latency | Có tranh chấp tài nguyên DB thật hay chỉ đang chờ pool |
-| External HTTP p95/p99, timeout, retry | Thời gian chờ đối tác có trùng với thời gian connection bị giữ không |
+| `active / idle / total` connections | Is the pool frequently running out of available connections? |
+| `pending` threads/requests waiting for connection | Is an application-layer queue forming while the pool is busy? |
+| `connection acquire time` | How long does it take to borrow a connection? |
+| `connection usage time` | How long is a connection held from borrow to return? |
+| Transaction duration / idle-in-transaction | Are transactions open without executing SQL while waiting on other I/O? |
+| Lock waits, deadlocks, query latency | Is there genuine DB resource contention or just pool waiting? |
+| External HTTP p95/p99, timeouts, retries | Does partner wait time overlap with connection hold duration? |
 
-Ví dụ nhận diện: biểu đồ cho thấy `connection usage time` tăng lên vài giây cùng lúc với độ trễ API vận chuyển, trong khi phần lớn câu SQL chỉ mất vài mili giây. Đây là dấu hiệu cần kiểm tra phạm vi `Connection`/`@Transactional` trong code. **Tăng kích thước pool ngay** có thể chỉ dời điểm nghẽn sang DB và làm quá tải nhiều kết nối hơn.
+Diagnostic clue: a chart shows `connection usage time` spiking to several seconds alongside shipping API latency, while most SQL queries take only a few milliseconds. That signals inspecting `Connection`/`@Transactional` scopes in code. **Immediately enlarging the pool** may merely move the bottleneck to the DB and overload more connections.
 
-Cần phân biệt **pool exhaustion** với **connection leak**:
+Distinguish **pool exhaustion** from **connection leaks**:
 
-- *Giữ lâu nhưng cuối cùng trả:* mỗi request vẫn `close()`, nhưng phạm vi mượn quá rộng. Cần rút ngắn phần công việc bên trong `try` hoặc transaction.
-- *Leak thật:* có luồng lỗi không đóng connection hoặc giữ tham chiếu mãi. Cần sửa vòng đời tài nguyên, dùng `try-with-resources` và cấu hình leak detection có chọn lọc để hỗ trợ tìm đường đi.
+- *Held long but eventually returned:* every request still calls `close()`, yet borrow scope is too wide. Narrow the work inside `try` or the transaction.
+- *True leak:* an error path fails to close the connection or holds a reference forever. Fix resource lifecycles, use `try-with-resources`, and enable selective leak detection to pinpoint the path.
 
-Một connection bị mượn lâu còn có thể do câu SQL thật sự chậm, khóa đang chờ hoặc đọc result set theo kiểu streaming có chủ đích. Không nên tự động kết luận mọi checkout dài đều do chờ HTTP; hãy dùng trace và log để xác nhận.
+A long-borrowed connection can also result from genuinely slow SQL, waiting locks, or intentional streaming result-set reads. Do not automatically blame HTTP waits for every long checkout; confirm via traces and logs.
 
-## 9. Thực hành: tìm và sửa phạm vi giữ tài nguyên
+## 9. Practice: Finding and Fixing Resource Hold Scope
 
-### Bài tập 1: xác định sai lầm
+### Exercise 1: Identify the Mistake
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     Customer customer = loadCustomer(connection, customerId);
-    Thread.sleep(1500); // mô phỏng chờ việc không liên quan đến DB
+    Thread.sleep(1500); // simulates waiting on non-DB work
     sendMarketingMessage(customer);
 }
 ```
 
-**Câu hỏi:** kết nối được trả vào thời điểm nào? Nếu nhiều request làm vậy, pool gặp vấn đề gì?
+**Question:** When is the connection returned? If many requests do this, what happens to the pool?
 
-**Đáp án:** kết nối chỉ trả khi thoát khối `try`, sau cả thời gian chờ và gửi thông điệp. Các request khác có thể thiếu connection. Cần đóng DB resources ngay sau `loadCustomer`, sau đó mới thực hiện tác vụ ngoài. Nếu đang giữ transaction, phải hoàn tất hoặc rollback trước khi rời đoạn DB.
+**Answer:** The connection is only returned upon exiting the `try` block, after both the wait and sending the message. Other requests can starve for connections. Close DB resources right after `loadCustomer`, then execute the external task. If holding a transaction, finish or rollback before leaving the DB segment.
 
-### Bài tập 2: phát hiện dữ liệu cũ
+### Exercise 2: Detecting Stale Data
 
-Luồng A đọc `postal_code='700000', version=3` rồi trả connection. A đi gọi API báo giá. Trong lúc đó, luồng B đổi `postal_code='720000'` và tăng `version=4`. A quay lại với báo giá cho mã `700000`.
+Thread A reads `postal_code='700000', version=3` and returns the connection. A calls the quoting API. Meanwhile, thread B updates `postal_code='720000'` and increments `version=4`. A returns with a quote for `700000`.
 
-**Câu hỏi:** lệnh `UPDATE shipping_orders SET quote_amount = ? WHERE order_id = ?` có an toàn không? Nên sửa điều kiện nào?
+**Question:** Is `UPDATE shipping_orders SET quote_amount = ? WHERE order_id = ?` safe? How should the condition be fixed?
 
-**Đáp án:** không, vì báo giá đã cũ. Dùng `WHERE order_id=? AND status='DRAFT' AND version=3`; khi cập nhật 0 hàng, yêu cầu tính lại trên phiên bản mới. Quy tắc tăng version phải áp dụng thống nhất.
+**Answer:** No, because the quote is stale. Use `WHERE order_id=? AND status='DRAFT' AND version=3`; when 0 rows update, prompt recalculation on the new version. The version-increment rule must be applied consistently.
 
-### Bài tập 3: xử lý thông báo sau commit
+### Exercise 3: Handling Notifications After Commit
 
-Một ứng dụng cập nhật đơn sang `CONFIRMED` trong DB, rồi gọi broker; broker timeout. Lần retry tiếp theo có thể gửi hai lần.
+An application updates an order to `CONFIRMED` in the DB, then calls the broker; the broker times out. The next retry might send twice.
 
-**Câu hỏi:** làm sao không giữ connection khi gọi broker, nhưng vẫn bảo đảm cuối cùng có cơ hội phát thông báo?
+**Question:** How do we avoid holding a connection while calling the broker while still ensuring eventual delivery?
 
-**Đáp án:** ghi outbox event trong **cùng transaction DB** với thay đổi đơn; worker claim event trong transaction ngắn, trả connection rồi gửi; ghi trạng thái sau đó. Xử lý retry/lease và deduplication theo `event_id` vì giao hàng có thể lặp.
+**Answer:** Write an outbox event within the **same DB transaction** as the order update; a worker claims the event in a short transaction, returns the connection, sends it, and records status afterward. Handle retry/lease recovery and deduplication by `event_id` because delivery can repeat.
 
-### Bài tập 4: đọc metric
+### Exercise 4: Reading Metrics
 
-Pool có 8 kết nối. 8 request đang giữ connection trong lúc chờ HTTP khoảng 2 giây; SQL của mỗi request mất chưa tới 10 mili giây. Request mới báo timeout khi mượn connection.
+A pool has 8 connections. 8 requests hold connections while waiting ~2 seconds on HTTP; each request's SQL takes under 10 milliseconds. New requests report connection borrow timeouts.
 
-**Câu hỏi:** nên tìm phần code nào trước? Tăng pool có giải quyết tận gốc không?
+**Question:** Which code should be checked first? Will enlarging the pool fix the root cause?
 
-**Đáp án:** xem đoạn `try (Connection...)`, phạm vi `@Transactional` và lời gọi HTTP/callback đang diễn ra giữa hai mốc mượn–trả connection. Rút ngắn phạm vi sở hữu và đo lại; tăng pool riêng lẻ không sửa việc giữ connection khi không dùng.
+**Answer:** Inspect `try (Connection...)` blocks, `@Transactional` scopes, and HTTP calls/callbacks happening between borrow and return. Narrow ownership scope and re-measure; enlarging the pool alone does not fix holding connections while idle.
 
-### Checklist trước khi hoàn tất một luồng persistence Java
+### Checklist Before Completing a Java Persistence Flow
 
-- Mỗi lần `getConnection()` có phạm vi kết thúc rõ và luôn trả về pool qua `close()`/`try-with-resources` không?
-- Có giữ connection hoặc transaction trong lúc chờ HTTP, broker, file I/O, retry, sleep, người dùng hoặc tác vụ CPU dài không?
-- Mọi dữ liệu cần sau khi đóng connection đã được ánh xạ thành DTO độc lập, không phụ thuộc `ResultSet`/lazy session chưa?
-- Nếu tách lần đọc và lần ghi, có kiểm tra lại `version`, điều kiện trạng thái hoặc bất biến nghiệp vụ tại thời điểm commit không?
-- Nếu tác vụ ngoài có side effect, có idempotency, outbox hoặc quy trình đối soát phù hợp không?
-- Timeout cho pool, SQL, lock và external API đã được tách và đo riêng chưa? Có theo dõi active/pending/usage time của pool không?
+- Does every `getConnection()` have a clear ending scope and always return to the pool via `close()`/`try-with-resources`?
+- Are connections or transactions held while waiting on HTTP, brokers, file I/O, retries, sleep, users, or long CPU tasks?
+- Has all data needed after closing the connection been mapped to standalone DTOs independent of `ResultSet`/lazy sessions?
+- If read and write are split, are `version`, status conditions, or business invariants re-checked at commit time?
+- If external tasks have side effects, are idempotency, outbox, or appropriate reconciliation workflows in place?
+- Have pool, SQL, lock, and external API timeouts been separated and measured individually? Are pool active/pending/usage times monitored?
 
-**Kết luận:** Kết nối DB nên được mượn trong **thời gian thực sự cần thao tác dữ liệu**, rồi trả ngay để phục vụ yêu cầu khác. Với tác vụ ngoài không liên quan, tách thành các ranh giới DB ngắn giúp giảm cạn pool, thời gian giữ khóa và độ trễ lan truyền. Khi tách giao dịch, phải đồng thời bảo vệ tính đúng đắn bằng kiểm tra phiên bản, thao tác có điều kiện và cơ chế phối hợp phù hợp với side effect.
+**Conclusion:** A DB connection should be borrowed only for the **time actually needed for data operations**, then returned promptly to serve other requests. For unrelated external tasks, splitting into short DB boundaries reduces pool exhaustion, lock hold times, and cascading latency. When splitting transactions, simultaneously protect correctness with version checks, conditional operations, and proper side-effect coordination mechanisms.

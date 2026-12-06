@@ -1,26 +1,26 @@
-# Hoàn thành một chiều trong khi chiều còn lại tiếp tục
+# Completing one direction while the other continues
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Request-channel của RSocket cho phép hai peer trao đổi hai luồng payload đồng thời trên cùng một tương tác. Hai luồng này có vòng đời độc lập: một phía có thể ngừng gửi và báo hoàn tất, trong khi phía còn lại vẫn tiếp tục gửi dữ liệu.
+RSocket request-channel enables two peers to exchange two payload streams simultaneously within the same interaction. These two streams have independent lifecycles: one side can stop sending and signal completion while the other side continues sending data.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt luồng request từ requester đến responder với luồng response theo chiều ngược lại.
-- Giải thích ý nghĩa của việc hoàn tất riêng từng chiều trong request-channel.
-- Thiết kế client gửi một tập lệnh hữu hạn nhưng vẫn nhận sự kiện hoặc tiến độ tiếp tục phát.
-- Nhận biết khác biệt giữa complete, cancel và error.
-- Tránh vô tình kết thúc cả channel khi chỉ muốn dừng phát dữ liệu ở một chiều.
-- Kiểm thử vòng đời hai chiều và xử lý backpressure trong ứng dụng Spring Boot/Reactor.
+- Distinguish the request stream from requester to responder from the response stream in the opposite direction.
+- Explain the meaning of completing each direction separately in request-channel.
+- Design a client that sends a finite set of commands while continuing to receive emitted events or progress.
+- Recognize the differences between complete, cancel, and error.
+- Avoid accidentally terminating the entire channel when only wanting to stop emitting data in one direction.
+- Test the bidirectional lifecycle and handle backpressure in Spring Boot/Reactor applications.
 
-## Hai luồng độc lập trong một request-channel
+## Two independent streams in a request-channel
 
-Trong request-channel, requester mở một tương tác hai chiều:
+In request-channel, the requester opens a bidirectional interaction:
 
-- **Request direction:** requester gửi các payload đến responder.
-- **Response direction:** responder gửi các payload về requester.
+- **Request direction:** the requester sends payloads to the responder.
+- **Response direction:** the responder sends payloads back to the requester.
 
-Có thể hình dung hai luồng như hai đường dữ liệu riêng:
+You can think of the two streams as two separate data paths:
 
 ```mermaid
 flowchart LR
@@ -30,22 +30,22 @@ flowchart LR
     S -->|Response stream| C
 ```
 
-Hai luồng thuộc cùng một channel, nhưng việc hoàn tất một luồng không tự động hoàn tất luồng còn lại. Khi requester đã gửi hết dữ liệu, nó có thể báo hoàn tất chiều request. Responder vẫn có thể phát thêm kết quả, trạng thái hoặc sự kiện trên chiều response.
+The two streams belong to the same channel, yet completing one stream does not automatically complete the other. Once the requester has sent all its data, it can signal completion of the request direction. The responder can still emit additional results, statuses, or events on the response direction.
 
-Tương tự, responder có thể phát xong các phản hồi của mình và báo hoàn tất chiều response trong khi requester vẫn tiếp tục gửi payload. Điều này hữu ích khi server chỉ cần gửi một thông báo khởi tạo hoặc một tập kết quả hữu hạn, còn client vẫn tiếp tục gửi dữ liệu điều khiển hoặc telemetry.
+Similarly, the responder can finish emitting its responses and signal completion of the response direction while the requester continues sending payloads. This is useful when the server only needs to send an initialization notice or a finite set of results while the client continues sending control or telemetry data.
 
-| Hướng dữ liệu | Bên phát | Bên nhận | Khi hướng đó hoàn tất |
+| Data direction | Sender | Receiver | When that direction completes |
 |---|---|---|---|
-| Request | Requester | Responder | Requester không gửi thêm payload; responder vẫn có thể gửi response |
-| Response | Responder | Requester | Responder không gửi thêm payload; requester vẫn có thể gửi request |
+| Request | Requester | Responder | Requester sends no more payloads; responder can still send responses |
+| Response | Responder | Requester | Responder sends no more payloads; requester can still send requests |
 
-Channel kết thúc bình thường khi cả hai hướng đã hoàn tất. Nếu channel bị hủy, phát sinh lỗi kết thúc hoặc kết nối bị đóng, vòng đời có thể kết thúc trước khi cả hai phía hoàn tất theo cách thông thường.
+The channel ends normally when both directions have completed. If the channel is cancelled, raises a terminal error, or the connection is closed, the lifecycle can end before both sides complete in the normal way.
 
-## Ví dụ: client gửi xong lệnh nhưng vẫn nhận tiến độ
+## Example: client finishes sending commands yet keeps receiving progress
 
-Một tác vụ xử lý báo cáo là ví dụ dễ thấy. Client gửi danh sách lệnh cần chạy. Sau khi gửi xong danh sách, client không còn payload đầu vào nào nữa, nhưng server vẫn cần thời gian để xử lý và phát các sự kiện như `QUEUED`, `PROCESSING`, `SUCCEEDED` hoặc `FAILED`.
+A report-processing task is a clear example. The client sends a list of commands to run. After sending the list, the client has no more input payloads, yet the server still needs time to process and emit events such as `QUEUED`, `PROCESSING`, `SUCCEEDED`, or `FAILED`.
 
-Luồng thời gian:
+Timeline:
 
 ```mermaid
 sequenceDiagram
@@ -56,18 +56,18 @@ sequenceDiagram
     C->>S: Command 2
     S-->>C: Accepted 2
     C->>S: Request direction COMPLETE
-    Note over C,S: Client đã gửi hết lệnh
+    Note over C,S: Client has finished sending commands
     S-->>C: PROCESSING
     S-->>C: Progress 60%
     S-->>C: SUCCEEDED
     S-->>C: Response direction COMPLETE
 ```
 
-Điểm quan trọng là client đã hoàn tất publisher phát lệnh, nhưng vẫn giữ subscription nhận sự kiện. Việc publisher đầu vào phát `onComplete` không có nghĩa response Flux phải kết thúc ngay.
+The important point is that the client completed its command-emitting publisher, yet kept the subscription receiving events. The input publisher emitting `onComplete` does not mean the response Flux must end immediately.
 
-### Mô hình dữ liệu
+### Data model
 
-Ví dụ sử dụng các record đơn giản:
+The example uses simple records:
 
 ```java
 record JobCommand(
@@ -82,11 +82,11 @@ record JobEvent(
 ) {}
 ```
 
-Một command mô tả thao tác client muốn server thực hiện. Một event mô tả trạng thái hoặc tiến độ server gửi ngược lại.
+A command describes the operation the client wants the server to perform. An event describes the status or progress the server sends back.
 
-### Phía server với Spring Boot
+### Server side with Spring Boot
 
-Handler có thể xử lý toàn bộ command trước, sau đó tiếp tục phát các sự kiện trạng thái cho đến khi công việc đạt trạng thái cuối:
+The handler can process all commands first, then continue emitting status events until the job reaches a terminal state:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -114,19 +114,19 @@ class JobChannelController {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Spring cung cấp các payload request dưới dạng `Flux<JobCommand>`.
-2. `concatMap` xử lý lần lượt các command và phát xác nhận tương ứng.
-3. Khi publisher `commands` hoàn tất, phần `acknowledgements` cũng hoàn tất.
-4. `concatWith` chuyển sang publisher theo dõi trạng thái.
-5. `watchUntilTerminal()` tiếp tục phát event cho đến khi công việc kết thúc.
+1. Spring supplies the request payloads as `Flux<JobCommand>`.
+2. `concatMap` processes the commands one by one and emits corresponding acknowledgements.
+3. When the `commands` publisher completes, the `acknowledgements` portion also completes.
+4. `concatWith` switches to the status-watching publisher.
+5. `watchUntilTerminal()` continues emitting events until the job finishes.
 
-Do đó, chiều request có thể hoàn tất trước, còn chiều response vẫn phát các event tiếp theo. Phương thức `watchUntilTerminal()` ở đây đại diện cho một nguồn trạng thái độc lập; khi triển khai thực tế, nguồn này cần đọc được trạng thái hiện tại hoặc lịch sử đã lưu để không bỏ lỡ event phát sinh trước lúc bắt đầu theo dõi.
+Thus, the request direction can complete first while the response direction keeps emitting subsequent events. The `watchUntilTerminal()` method here represents an independent state source; in real implementations, this source must be able to read the current state or stored history so it does not miss events emitted before watching starts.
 
-### Phía client
+### Client side
 
-Client gửi một publisher hữu hạn:
+The client sends a finite publisher:
 
 ```java
 Flux<JobCommand> commands = Flux.just(
@@ -149,108 +149,108 @@ events.subscribe(
 );
 ```
 
-Khi subscription bắt đầu, RSocket requester gửi các command. `Flux.just(...)` phát hết ba phần tử rồi hoàn tất. Client vẫn nhận các event do server phát qua `events`. Callback hoàn tất của `events` chỉ chạy khi chiều response kết thúc.
+When the subscription starts, the RSocket requester sends the commands. `Flux.just(...)` emits all three elements and completes. The client continues receiving events emitted by the server through `events`. The completion callback of `events` only runs when the response direction ends.
 
-Trong ứng dụng thật, nên dùng cơ chế quản lý subscription phù hợp với vòng đời ứng dụng thay vì tạo subscription rời rạc trong mọi phương thức nghiệp vụ.
+In a real application, use a subscription management mechanism aligned with the application lifecycle instead of creating ad-hoc subscriptions inside every business method.
 
-## Trường hợp ngược lại: server gửi xong nhưng client tiếp tục gửi
+## The reverse case: server finishes sending while client continues sending
 
-Một channel cũng có thể kết thúc chiều response trước. Ví dụ client mở một phiên thiết bị và tiếp tục gửi telemetry trong vài phút. Server chỉ cần gửi một thông báo `SESSION_READY` hoặc một tập cấu hình ban đầu; sau đó server không còn dữ liệu phản hồi nào cần gửi trong channel đó.
+A channel can also finish the response direction first. For example, a client opens a device session and keeps sending telemetry for several minutes. The server only needs to send a single `SESSION_READY` message or an initial configuration set; afterward, the server has no more response data to send on that channel.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: Mở channel
+    C->>S: Open channel
     S-->>C: SESSION_READY
     S-->>C: Response direction COMPLETE
-    Note over C,S: Server đã gửi xong phản hồi
-    loop Trong thời gian phiên còn hoạt động
+    Note over C,S: Server has finished sending responses
+    loop While session remains active
         C->>S: Telemetry
         C->>S: Control command
     end
     C->>S: Request direction COMPLETE
 ```
 
-Khi xây dựng trường hợp này, handler phải tiếp tục tiêu thụ và xử lý publisher request sau khi publisher response hoàn tất. Việc response publisher hoàn tất không phải tín hiệu để bỏ đăng ký hoặc hủy luồng request. Cần kiểm tra cách adapter/framework quản lý subscription của inbound publisher và bảo đảm công việc xử lý request có vòng đời rõ ràng.
+When building this case, the handler must continue consuming and processing the request publisher after the response publisher completes. The response publisher completing is not a signal to unsubscribe from or cancel the request stream. Check how the adapter/framework manages the inbound publisher subscription and ensure the request-processing work has a clear lifecycle.
 
-Đừng dùng một thao tác hủy subscription response để mô phỏng việc server hoàn tất riêng chiều response. Hủy subscription ở phía requester có thể gửi tín hiệu CANCEL cho toàn bộ tương tác và khiến cả hai hướng dừng.
+Do not use a response subscription cancellation operation to simulate the server completing only the response direction. Cancelling the subscription on the requester side can send a CANCEL signal for the entire interaction and cause both directions to stop.
 
-## Complete, cancel và error khác nhau như thế nào?
+## How do complete, cancel, and error differ?
 
-Đây là điểm dễ gây lỗi khi viết ứng dụng reactive.
+This is a common pitfall when writing reactive applications.
 
-| Tín hiệu | Ý nghĩa | Ảnh hưởng đến channel |
+| Signal | Meaning | Impact on the channel |
 |---|---|---|
-| Complete một chiều | Bên phát xác nhận không còn payload nào ở hướng đó | Hướng ngược lại vẫn có thể tiếp tục |
-| Cancel | Requester không còn muốn tiếp tục tương tác | Channel bị hủy; peer cần dừng công việc liên quan và giải phóng tài nguyên |
-| Error | Tương tác gặp lỗi kết thúc | Channel kết thúc do lỗi; bên còn lại nhận tín hiệu lỗi theo giao thức |
-| Đóng kết nối | Transport không còn hoạt động | Các channel đang dùng kết nối bị ảnh hưởng |
+| One-way complete | Sender confirms there are no more payloads in that direction | Opposite direction can still continue |
+| Cancel | Requester no longer wants to continue the interaction | Channel is cancelled; peer must stop related work and release resources |
+| Error | Interaction encounters a terminal error | Channel ends due to error; other side receives error signal per protocol |
+| Connection close | Transport is no longer active | Channels using the connection are affected |
 
-Trong Reactor, hoàn tất publisher đầu vào thường được biểu diễn bằng `onComplete`. Với request-channel, đó là tín hiệu kết thúc chiều phát request. Nó khác với việc downstream gọi `cancel()`.
+In Reactor, completing the input publisher is typically expressed via `onComplete`. For request-channel, that is the signal ending the request-sending direction. It differs from downstream calling `cancel()`.
 
-Ví dụ:
+Examples:
 
-- `Flux.just(a, b, c)` phát ba command rồi complete: requester đã gửi xong request direction.
-- Người dùng đóng màn hình và ứng dụng dispose subscription nhận response: đây có thể là cancel toàn channel.
-- Server gặp lỗi không thể phục hồi khi xử lý channel: phát error và kết thúc tương tác.
+- `Flux.just(a, b, c)` emits three commands and completes: the requester has finished sending the request direction.
+- The user closes the screen and the application disposes the response-receiving subscription: this may cancel the entire channel.
+- The server encounters an unrecoverable error while processing the channel: emits an error and ends the interaction.
 
-Nếu cần dừng gửi lệnh nhưng vẫn muốn nhận kết quả, hãy làm cho publisher request hoàn tất bình thường. Đừng hủy subscription của publisher response để đạt mục đích đó.
+If you need to stop sending commands while still wanting to receive results, let the request publisher complete normally. Do not cancel the response publisher subscription to achieve that goal.
 
-## Backpressure vẫn hoạt động theo từng chiều
+## Backpressure still operates per direction
 
-Hai phía có thể phát dữ liệu với tốc độ khác nhau. Requester có thể gửi command nhanh, trong khi responder xử lý chậm. Ở chiều ngược lại, responder có thể phát event nhanh hơn khả năng tiêu thụ của requester.
+Both sides can emit data at different speeds. The requester may send commands quickly while the responder processes slowly. In the reverse direction, the responder may emit events faster than the requester can consume them.
 
-RSocket sử dụng cơ chế demand để điều tiết luồng. Với request-channel, cần quan sát cả hai chiều:
+RSocket uses a demand mechanism to regulate flow. With request-channel, both directions need observation:
 
-- Requester phải kiểm soát tốc độ phát command và khả năng xử lý của responder.
-- Responder phải kiểm soát tốc độ phát event và khả năng tiêu thụ của requester.
-- Khi một chiều đã complete, không còn payload mới ở chiều đó; demand và hoạt động của chiều còn lại vẫn cần được quản lý cho đến khi channel kết thúc.
+- The requester must respect command emission rate and responder processing capacity.
+- The responder must respect event emission rate and requester consumption capacity.
+- Once one direction has completed, there are no new payloads in that direction; demand and activity in the remaining direction still must be managed until the channel ends.
 
-Trong Reactor, các toán tử như `limitRate`, `onBackpressureBuffer` hoặc `onBackpressureDrop` có thể tham gia thiết kế luồng, nhưng mỗi toán tử có ngữ nghĩa và chi phí riêng. Đặc biệt, buffer không giới hạn có thể làm tăng bộ nhớ sử dụng nếu producer liên tục nhanh hơn consumer.
+In Reactor, operators such as `limitRate`, `onBackpressureBuffer`, or `onBackpressureDrop` can participate in stream design, yet each operator has its own semantics and cost. In particular, unbounded buffers can increase memory consumption if a producer is continuously faster than a consumer.
 
-Hãy đặt giới hạn rõ ràng cho queue, xác định cách xử lý khi quá tải và chọn chính sách phù hợp với dữ liệu. Command nghiệp vụ có thể cần từ chối hoặc lưu bền vững; telemetry có thể cho phép gộp hoặc bỏ một số mẫu tùy yêu cầu.
+Set clear queue limits, define overload behavior, and choose policies appropriate for the data. Business commands may require rejection or durable persistence; telemetry may allow coalescing or dropping some samples depending on requirements.
 
-## Lỗi thiết kế thường gặp
+## Common design mistakes
 
-### Nghĩ rằng một chiều complete thì channel đã đóng
+### Assuming one direction completing means the channel is closed
 
-Đây là nhầm lẫn cốt lõi. Request direction và response direction có thể kết thúc ở các thời điểm khác nhau. Chỉ dựa vào callback complete của publisher đầu vào để kết luận không còn event response là sai.
+This is the core misunderstanding. The request direction and response direction can end at different times. Relying solely on the input publisher's complete callback to conclude there are no more response events is wrong.
 
-### Dùng cancel để dừng một chiều
+### Using cancel to stop one direction
 
-Cancel thể hiện requester muốn kết thúc tương tác. Nếu chỉ muốn ngừng gửi payload request, hãy complete publisher request. Giữ subscription response để tiếp tục nhận dữ liệu.
+Cancel expresses that the requester wants to terminate the interaction. If you only want to stop sending request payloads, complete the request publisher. Keep the response subscription to continue receiving data.
 
-### Dùng publisher response phụ thuộc hoàn toàn vào publisher request
+### Using a response publisher that depends entirely on the request publisher
 
-Ví dụ `commands.map(...)` tạo response có số phần tử và vòng đời gắn trực tiếp với request. Cách này phù hợp khi mỗi command tạo đúng một phản hồi, nhưng không thể tự phát tiến độ sau khi request hoàn tất.
+For example, `commands.map(...)` produces responses whose element count and lifecycle are tied directly to the request. This works when each command produces exactly one response, but it cannot independently emit progress after the request finishes.
 
-Khi cần phát event sau khi nhận hết command, hãy nối với một nguồn trạng thái độc lập, như ví dụ `concatWith(jobService.watchUntilTerminal())`.
+When you need to emit events after receiving all commands, append an independent state source, as in the `concatWith(jobService.watchUntilTerminal())` example.
 
-### Bỏ lỡ event khi bắt đầu theo dõi muộn
+### Missing events when starting to watch late
 
-Nếu `watchUntilTerminal()` chỉ phát các sự kiện realtime và không lưu trạng thái, event có thể phát trước khi publisher được subscribe. Hãy lưu trạng thái hiện tại, dùng replay có giới hạn hoặc cung cấp lịch sử event với sequence number/cursor.
+If `watchUntilTerminal()` only emits realtime events without storing state, events may be emitted before the publisher is subscribed. Store current state, use bounded replay, or provide event history with sequence numbers/cursors.
 
-### Không giải phóng tài nguyên khi channel bị hủy
+### Failing to release resources when the channel is cancelled
 
-Khi requester cancel hoặc kết nối đóng, timer, subscription nội bộ, queue và tài nguyên liên quan cần được dọn dẹp. Dùng các hook vòng đời phù hợp như `doFinally` ở đúng publisher và đảm bảo việc cleanup có tính idempotent.
+When the requester cancels or the connection closes, timers, internal subscriptions, queues, and related resources must be cleaned up. Use appropriate lifecycle hooks such as `doFinally` on the right publisher and ensure cleanup is idempotent.
 
-## Kiểm thử vòng đời hai chiều
+## Testing the bidirectional lifecycle
 
-Một bài kiểm thử tốt cần xác nhận riêng thời điểm hoàn tất của từng hướng. Đừng chỉ kiểm tra nội dung event.
+A good test must independently verify the completion timing of each direction. Do not check only event contents.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-1. Request publisher phát một số command rồi complete; response publisher vẫn phát thêm event.
-2. Response publisher phát hữu hạn và complete; request publisher tiếp tục gửi dữ liệu theo thiết kế.
-3. Cả hai hướng complete bình thường và channel giải phóng tài nguyên.
-4. Requester cancel khi response chưa hoàn tất; server dừng công việc liên quan.
-5. Một phía phát error; phía còn lại nhận kết quả lỗi và không tiếp tục phát dữ liệu.
-6. Consumer chậm; backpressure hoặc chính sách buffer hoạt động đúng giới hạn.
+1. Request publisher emits several commands and completes; response publisher keeps emitting more events.
+2. Response publisher emits finitely and completes; request publisher continues sending data as designed.
+3. Both directions complete normally and the channel releases resources.
+4. Requester cancels before response completes; server stops related work.
+5. One side emits an error; the remaining side receives the error outcome and stops emitting data.
+6. Slow consumer; backpressure or buffer policies operate within limits.
 
-Có thể dùng `StepVerifier` để kiểm tra response Flux:
+`StepVerifier` can be used to verify the response Flux:
 
 ```java
 StepVerifier.create(events)
@@ -266,31 +266,30 @@ StepVerifier.create(events)
     .verifyComplete();
 ```
 
-Đoạn kiểm thử này xác nhận chuỗi response và việc response direction hoàn tất. Để xác nhận request direction đã complete sớm hơn, hãy thêm tín hiệu quan sát riêng vào publisher command, ví dụ `doOnComplete`, rồi đồng bộ hóa assertion trong test. Không suy luận thời điểm hoàn tất request chỉ từ việc response Flux kết thúc.
+This test verifies the response sequence and that the response direction completes. To verify that the request direction completed earlier, add a separate observation signal to the command publisher, such as `doOnComplete`, and synchronize assertions in the test. Do not infer the request completion timing solely from the response Flux ending.
 
-## Quan sát khi chạy thực tế
+## Runtime observability
 
-Khi điều tra một channel bị đóng sớm, hãy ghi nhận các mốc riêng:
+When investigating a prematurely closed channel, record separate milestones:
 
-- Thời điểm request publisher được subscribe, phát phần tử cuối và complete.
-- Thời điểm response publisher phát event cuối và complete.
-- Thời điểm có cancel, error hoặc connection close.
-- Số lượng payload mỗi chiều, độ trễ xử lý và queue đang chờ.
-- Mã channel/trace hoặc correlation ID để ghép log hai phía.
+- When the request publisher is subscribed, emits its last element, and completes.
+- When the response publisher emits its last event and completes.
+- When a cancel, error, or connection close occurs.
+- Payload counts per direction, processing latency, and queued items.
+- Channel/trace ID or correlation ID to correlate logs on both sides.
 
-Tên log nên thể hiện rõ hướng, chẳng hạn `request-direction-complete` và `response-direction-complete`. Một dòng log chung như `channel-complete` có thể gây hiểu nhầm nếu thực tế mới chỉ có một chiều kết thúc.
+Log names should clearly indicate direction, such as `request-direction-complete` and `response-direction-complete`. A generic log line like `channel-complete` can be misleading when in fact only one direction has ended.
 
-## Checklist thiết kế
+## Design checklist
 
-Trước khi triển khai một request-channel có vòng đời hai chiều khác nhau, hãy xác định:
+Before implementing a request-channel with different bidirectional lifecycles, determine:
 
-1. Bên nào phát dữ liệu ở mỗi hướng?
-2. Điều kiện nào làm request direction complete?
-3. Điều kiện nào làm response direction complete?
-4. Sau khi một hướng complete, hướng còn lại cần tiếp tục trong bao lâu?
-5. Ai chịu trách nhiệm cancel channel khi người dùng rời phiên hoặc công việc bị hủy?
-6. Event có được lưu hoặc replay nếu consumer kết nối lại không?
-7. Backpressure, queue limit và cleanup được xử lý như thế nào?
+1. Which party emits data in each direction?
+2. What condition causes the request direction to complete?
+3. What condition causes the response direction to complete?
+4. After one direction completes, how long does the remaining direction need to continue?
+5. Who is responsible for cancelling the channel when a user leaves a session or a job is aborted?
+6. Are events stored or replayed if the consumer reconnects?
+7. How are backpressure, queue limits, and cleanup handled?
 
-Hãy dùng request-channel khi hai phía thực sự cần trao đổi dữ liệu theo luồng. Việc hoàn tất độc lập từng chiều cho phép mô hình hóa tự nhiên những phiên mà một phía gửi xong trước, trong khi phía còn lại vẫn còn dữ liệu cần truyền.
-
+Use request-channel when both sides genuinely need to exchange streaming data. Independent completion per direction naturally models sessions where one side finishes sending first while the other side still has data to transmit.

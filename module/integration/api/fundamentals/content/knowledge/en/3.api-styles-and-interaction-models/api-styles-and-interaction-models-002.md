@@ -1,51 +1,51 @@
-# Mô hình request–response đồng bộ và sự phụ thuộc theo thời gian
+# Synchronous Request–Response Model and Temporal Coupling
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích một tương tác **request–response đồng bộ** diễn ra từ lúc client gửi yêu cầu đến khi nhận kết quả hoặc hết thời gian chờ.
-- Phân biệt **chờ kết quả nghiệp vụ**, **chờ phản hồi giao thức** và **chặn luồng thực thi**; nhận biết vì sao dùng `async/await` không tự biến một API thành giao tiếp bất đồng bộ.
-- Phân tích **phụ thuộc theo thời gian (temporal coupling)**: độ trễ, tính sẵn sàng và thời hạn của các thành phần liên quan đến nhau như thế nào.
-- Thiết kế thời hạn xử lý, timeout, retry, xử lý lỗi và khả năng giảm cấp dịch vụ cho một chuỗi lời gọi API.
-- Quyết định khi nào cần phản hồi đồng bộ và khi nào nên trả mã công việc để xử lý bất đồng bộ.
+- Explain how a **synchronous request–response** interaction unfolds from the moment the client sends a request until it receives a result or times out.
+- Distinguish **waiting for a business outcome**, **waiting for a protocol response**, and **blocking an execution thread**; recognize why using `async/await` does not automatically turn an API into asynchronous communication.
+- Analyze **temporal coupling**: how the latency, availability, and deadlines of participating components depend on one another.
+- Design processing deadlines, timeouts, retries, error handling, and service degradation for a chain of API calls.
+- Decide when an immediate synchronous response is needed and when to return a job ID for asynchronous processing.
 
-## 1. Mô hình request–response đồng bộ là gì?
+## 1. What Is the Synchronous Request–Response Model?
 
-Trong mô hình **request–response**, một bên đóng vai trò **client** gửi yêu cầu đến một bên đóng vai trò **server**; server xử lý và gửi phản hồi tương ứng. Yêu cầu thường mang thông tin cần xử lý, ví dụ phương thức HTTP, đường dẫn, header, body và dữ liệu xác thực. Phản hồi thường cho biết trạng thái, metadata và kết quả hoặc thông tin lỗi.
+In the **request–response** model, one party acting as the **client** sends a request to another party acting as the **server**; the server processes it and sends back a corresponding response. The request typically carries the information needed for processing—such as the HTTP method, path, headers, body, and authentication credentials. The response typically indicates status, metadata, and either the result or error details.
 
-Trong **tương tác đồng bộ về mặt nghiệp vụ**, bên gọi **cần biết kết quả của yêu cầu trước khi hoàn thành bước công việc hiện tại**. Ví dụ, khi khách nhấn “Áp dụng mã giảm giá”, giao diện chờ kết quả kiểm tra mã để hiển thị giá cuối cùng; khi khách xác nhận thanh toán, ứng dụng cần biết kết quả đã được xác minh trước khi hiển thị trạng thái thành công.
+In a **business-synchronous interaction**, the caller **needs to know the outcome of the request before completing the current step**. For example, when a customer clicks "Apply promo code," the UI waits for the validation result to display the final price; when a customer confirms payment, the application needs verification before showing a success screen.
 
-Một chu trình thông thường:
+A typical lifecycle:
 
-1. Client tạo request theo hợp đồng đã công bố.
-2. Request đi qua đường truyền và có thể qua load balancer, API gateway hoặc proxy.
-3. Server xác thực, kiểm tra dữ liệu, thực thi logic và có thể gọi các dịch vụ phía sau.
-4. Server trả response chứa kết quả, mã lỗi hoặc trạng thái phù hợp.
-5. Client giải mã response và quyết định bước tiếp theo.
+1. The client constructs a request according to the published contract.
+2. The request travels over the network and may pass through a load balancer, API gateway, or proxy.
+3. The server authenticates, validates input, executes business logic, and may call downstream services.
+4. The server returns a response containing the result, error code, or appropriate status.
+5. The client decodes the response and decides the next step.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
-    participant C as Ứng dụng client
-    participant A as API đơn hàng
-    participant I as Dịch vụ tồn kho
-    U->>C: Chọn sản phẩm và xác nhận
+    participant U as User
+    participant C as Client application
+    participant A as Order API
+    participant I as Inventory service
+    U->>C: Select product and confirm
     C->>A: POST /v1/orders
-    A->>I: Yêu cầu kiểm tra hoặc giữ hàng
-    I-->>A: Kết quả tồn kho
-    A-->>C: Phản hồi kết quả tạo đơn
-    C-->>U: Hiển thị kết quả
+    A->>I: Request stock check or reservation
+    I-->>A: Inventory result
+    A-->>C: Order creation response
+    C-->>U: Display result
 ```
 
-Trong ví dụ trên, client cần phản hồi từ API đơn hàng để kết thúc thao tác trên giao diện. API đơn hàng lại cần kết quả từ dịch vụ tồn kho; vì vậy thời gian người dùng chờ bao gồm cả thời gian xử lý của phụ thuộc phía sau.
+In the example above, the client needs the response from the Order API to finish the UI action. The Order API in turn needs the result from the inventory service; therefore, the user's wait time includes the processing time of downstream dependencies.
 
-**“Đồng bộ” không bắt buộc có nghĩa một thread bị khóa.** Một chương trình JavaScript dùng `await fetch(...)` có thể nhường event loop để xử lý công việc khác trong lúc chờ mạng. Tuy nhiên, về mặt hợp đồng nghiệp vụ, request hiện tại vẫn đang **đợi kết quả**. Tương tự, việc dùng HTTP không mặc nhiên nói lên toàn bộ quy trình xử lý là đồng bộ: server có thể trả `202 Accepted` sau khi nhận một công việc và xử lý kết quả về sau.
+**"Synchronous" does not necessarily mean a thread is blocked.** A JavaScript program using `await fetch(...)` can yield the event loop to handle other work while waiting on the network. However, at the business-contract level, the current request is still **waiting for the outcome**. Likewise, using HTTP does not automatically mean the entire workflow is synchronous: the server can return `202 Accepted` after accepting a job and produce the result later.
 
-### 1.1. Ví dụ hợp đồng HTTP
+### 1.1. HTTP Contract Example
 
-Một API tra cứu phí vận chuyển có thể nhận:
+A shipping-fee lookup API might accept:
 
 ```http
 GET /v1/shipping/quotes?weightKg=2&destination=HCM HTTP/1.1
@@ -54,7 +54,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Nếu tính được phí trong thời gian chấp nhận được:
+If the fee is calculated within an acceptable time:
 
 ```http
 HTTP/1.1 200 OK
@@ -64,7 +64,7 @@ X-Request-Id: req-7f3a
 {"feeVnd":30000,"currency":"VND"}
 ```
 
-Nếu đầu vào không hợp lệ, API có thể trả phản hồi lỗi có cấu trúc, ví dụ:
+If the input is invalid, the API can return a structured error response, for example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -74,136 +74,136 @@ Content-Type: application/problem+json
  "detail":"weightKg must be greater than 0"}
 ```
 
-Các endpoint và số liệu là minh họa. Trong API thực tế, cần quy định chặt chẽ kiểu dữ liệu, đơn vị, phạm vi giá trị, mã lỗi và ý nghĩa từng trạng thái. `400` biểu thị yêu cầu không hợp lệ trong ví dụ này; một API khác có thể chọn `422` cho lỗi kiểm tra ngữ nghĩa, miễn hợp đồng nhất quán.
+The endpoints and figures are illustrative. In a real API, data types, units, value ranges, error codes, and the meaning of each status must be strictly defined. `400` indicates an invalid request in this example; another API might choose `422` for semantic validation errors, as long as the contract is consistent.
 
-## 2. Sự phụ thuộc theo thời gian: khái niệm cốt lõi
+## 2. Temporal Coupling: Core Concept
 
-**Phụ thuộc theo thời gian (temporal coupling)** xảy ra khi một hoạt động chỉ tiến triển đúng yêu cầu nếu những bên liên quan **đang sẵn sàng và phản hồi trong một khoảng thời gian nhất định**. Trong request–response đồng bộ, client phải nhận đủ thông tin cần thiết trước deadline; một sự cố hoặc chậm trễ ở server có thể trực tiếp kéo dài hay làm thất bại thao tác của client.
+**Temporal coupling** occurs when an operation can only progress as required if all involved parties **are available and respond within a bounded time window**. In synchronous request–response, the client must receive the necessary information before its deadline; an outage or delay on the server directly prolongs or fails the client's operation.
 
-Hãy hình dung một thao tác **xác nhận đơn hàng** gồm API đơn hàng, dịch vụ tồn kho và dịch vụ tính giá. API đơn hàng nhận request khi hai dịch vụ phía sau đều có thể truy cập. Nếu giá trả về ngay nhưng tồn kho dừng phản hồi, API đơn hàng vẫn không thể xác nhận kết quả nếu hợp đồng yêu cầu đủ hai thông tin.
+Imagine an **order confirmation** operation involving an Order API, an inventory service, and a pricing service. The Order API receives a request when both downstream services are reachable. If pricing returns immediately but inventory stops responding, the Order API still cannot confirm the outcome if the contract requires both pieces of information.
 
 ```mermaid
 flowchart LR
-    C[Client] -->|Đợi kết quả| O[API đơn hàng]
-    O -->|Đợi tồn kho| I[Dịch vụ tồn kho]
-    O -->|Đợi giá| P[Dịch vụ tính giá]
-    I --> D1[(Dữ liệu kho)]
-    P --> D2[(Bảng giá)]
+    C[Client] -->|Waits for result| O[Order API]
+    O -->|Waits for inventory| I[Inventory service]
+    O -->|Waits for pricing| P[Pricing service]
+    I --> D1[(Inventory data)]
+    P --> D2[(Price table)]
 ```
 
-Cần phân biệt ba loại phụ thuộc:
+Three types of coupling should be distinguished:
 
-| Loại phụ thuộc | Câu hỏi | Ví dụ |
+| Coupling Type | Question | Example |
 | --- | --- | --- |
-| **Phụ thuộc chức năng** | Thành phần nào cung cấp dữ liệu hoặc hành vi cần thiết? | API đơn hàng cần dữ liệu tồn kho để quyết định có bán được không. |
-| **Phụ thuộc triển khai** | Thành phần nào phải được phát hành hoặc cấu hình cùng nhau? | Thay đổi giao diện thư viện cục bộ có thể cần build lại ứng dụng sử dụng. |
-| **Phụ thuộc theo thời gian** | Thành phần nào phải hoạt động và trả kết quả *ngay trong cửa sổ chờ hiện tại*? | Dịch vụ kho chậm 5 giây khiến request tạo đơn vượt deadline 2 giây. |
+| **Functional coupling** | Which component provides the required data or behavior? | The Order API needs inventory data to decide whether an item can be sold. |
+| **Deployment coupling** | Which components must be released or configured together? | Changing a local library interface may require rebuilding the consuming application. |
+| **Temporal coupling** | Which component must be up and return a result *within the current waiting window*? | A 5-second delay in the inventory service causes an order-creation request with a 2-second deadline to fail. |
 
-Tách dịch vụ giúp triển khai độc lập nhưng **không tự loại bỏ phụ thuộc theo thời gian** nếu request nghiệp vụ vẫn phải chờ dữ liệu của dịch vụ đó. Ngược lại, một hệ thống đơn khối có thể có phụ thuộc thời gian vào cơ sở dữ liệu hoặc dịch vụ thanh toán bên ngoài. Đây là đặc tính của **luồng xử lý**, không chỉ của kiến trúc microservices.
+Splitting services enables independent deployment but **does not eliminate temporal coupling** if the business request still must wait for data from that service. Conversely, a monolith can still have temporal coupling to a database or an external payment provider. This is a property of the **execution flow**, not exclusively of microservices architectures.
 
-### 2.1. Cộng dồn độ trễ qua chuỗi gọi
+### 2.1. Cumulative Latency Across a Call Chain
 
-Nếu lời gọi phải được thực hiện **tuần tự**, thời gian đầu cuối xấp xỉ tổng độ trễ của các bước cộng thêm overhead:
+If calls must execute **sequentially**, end-to-end duration is roughly the sum of each step's latency plus overhead:
 
 \[
 T_{\text{total}} \approx T_{\text{gateway}} + T_A + T_B + T_C + T_{\text{overhead}}
 \]
 
-Ví dụ, API đơn hàng cần gọi tính giá 250 ms, sau đó tra tồn kho 300 ms, rồi thanh toán 400 ms. Riêng ba bước tuần tự đã mất khoảng **950 ms**, chưa kể xác thực, xử lý ứng dụng và thời gian mạng khác.
+For example, the Order API calls pricing (250 ms), then inventory lookup (300 ms), then payment (400 ms). Those three sequential steps alone take around **950 ms**, before counting authentication, application processing, and other network hops.
 
-Nếu **tính giá** và **tra cứu khả dụng kho** độc lập, có thể chạy song song để giảm thời gian chờ:
+If **pricing** and **inventory availability lookup** are independent, they can run in parallel to reduce wait time:
 
 \[
 T_{\text{parallel}} \approx \max(T_{\text{pricing}},T_{\text{inventory}})
 \]
 
-Theo số minh họa, hai lời gọi 250 ms và 300 ms hoàn tất sau khoảng **300 ms**, so với **550 ms** nếu tuần tự. Nhưng xử lý song song không thay đổi điều kiện nghiệp vụ: nếu cả hai kết quả đều bắt buộc, vẫn phải xử lý trường hợp một bên thất bại. Không thực hiện thanh toán khi điều kiện xác nhận đơn chưa được thỏa mãn.
+Using the illustrative numbers, the 250 ms and 300 ms calls complete in roughly **300 ms**, compared to **550 ms** sequentially. However, parallel execution does not change business requirements: if both results are mandatory, you must still handle the case where one side fails. Do not execute payment if order confirmation preconditions are not satisfied.
 
-Đây là **ước lượng thời gian cho một lượt chạy**, không phải công thức suy ra percentile. Không thể cộng hoặc lấy max các giá trị p95 từng dịch vụ rồi coi kết quả là p95 chính xác của toàn bộ hệ thống; cần đo phân phối độ trễ đầu cuối.
+This is a **single-run duration estimate**, not a formula for deriving percentiles. You cannot add or take the max of individual services' p95 values and treat the result as the system's true p95; you must measure the end-to-end latency distribution.
 
-### 2.2. Phụ thuộc tính sẵn sàng
+### 2.2. Availability Coupling
 
-Nếu một request bắt buộc cả ba dịch vụ đều thành công, bất kỳ dịch vụ nào thất bại đều có thể làm request thất bại. Trong một mô hình đơn giản **giả định lỗi của các dịch vụ độc lập**:
+If a request requires all three services to succeed, a failure in any of them can fail the request. In a simplified model **assuming independent service failures**:
 
 \[
-P(\text{thành công toàn bộ}) = P(A)\times P(B)\times P(C)
+P(\text{overall success}) = P(A)\times P(B)\times P(C)
 \]
 
-Nếu mỗi dịch vụ thành công với xác suất 99,9% trong một request, xác suất cả ba cùng thành công xấp xỉ:
+If each service succeeds with 99.9% probability on a single request, the probability that all three succeed together is approximately:
 
 \[
 0{,}999^3 \approx 0{,}997003 = 99{,}7003\%
 \]
 
-Đây là ví dụ xác suất có điều kiện giả định, **không phải SLA thực tế**. Lỗi chia sẻ hạ tầng, dữ liệu và các cơ chế retry có thể tạo tương quan giữa những lần thất bại. Điểm cần nhớ: **một luồng đồng bộ yêu cầu nhiều phụ thuộc bắt buộc thường nhạy cảm hơn với sự cố của từng phụ thuộc**. Khi một kết quả chỉ mang tính bổ trợ, thiết kế fallback có thể cho phép hoàn thành chức năng chính.
+This is an illustrative conditional-probability example, **not a real-world SLA**. Shared infrastructure failures, data issues, and retry storms can correlate failures across services. The takeaway: **a synchronous flow with many mandatory dependencies is generally more sensitive to failures in any single dependency**. When a result is only supplementary, designing a fallback allows the core function to succeed.
 
-### 2.3. Chờ lâu còn tiêu tốn tài nguyên
+### 2.3. Long Waits Also Consume Resources
 
-Ngay cả khi ứng dụng dùng I/O bất đồng bộ và không giữ riêng một thread cho mỗi request, request đang chờ vẫn có thể chiếm kết nối, bộ nhớ, slot concurrency, transaction hoặc các quota khác. Khi lưu lượng tăng, độ trễ cao khiến số request đồng thời tăng; từ đó tăng nguy cơ hàng đợi dài và quá tải.
+Even when an application uses asynchronous I/O and does not dedicate a thread per request, a waiting request can still hold connections, memory, concurrency slots, transactions, or other quotas. As traffic grows, higher latency increases the number of concurrent in-flight requests, raising the risk of long queues and overload.
 
-Theo dạng gần đúng của **định luật Little** trong trạng thái ổn định:
+By the approximate form of **Little's Law** in steady state:
 
 \[
 L=\lambda W
 \]
 
-Trong đó `L` là số yêu cầu trung bình đang ở trong hệ thống, `λ` là tốc độ request trung bình và `W` là thời gian ở trong hệ thống. Với **100 request/giây** và **2 giây** thời gian xử lý trung bình, có thể có khoảng **200 request đang trong hệ thống**. Nếu độ trễ tăng lên **10 giây** trong khi tốc độ vào giữ nguyên, con số tăng lên khoảng **1.000**. Các con số chỉ minh họa cho điều kiện đo phù hợp; chúng cho thấy nguyên nhân một dịch vụ chậm có thể kéo theo nghẽn tài nguyên ở các dịch vụ chờ nó.
+Where `L` is the average number of requests in the system, `λ` is the average arrival rate, and `W` is the time spent in the system. At **100 requests/second** and **2 seconds** average processing time, there are roughly **200 requests in the system**. If latency rises to **10 seconds** at the same arrival rate, that number grows to around **1,000**. These figures merely illustrate steady-state conditions; they show why one slow service can trigger resource exhaustion in every service waiting on it.
 
-## 3. Deadline, timeout và các trạng thái không chắc chắn
+## 3. Deadlines, Timeouts, and Uncertain States
 
-### 3.1. Phân biệt timeout với deadline
+### 3.1. Distinguishing Timeout from Deadline
 
-- **Timeout**: giới hạn thời gian chờ cho một thao tác, ví dụ gọi tồn kho tối đa 300 ms.
-- **Deadline**: thời điểm muộn nhất mà toàn bộ công việc phải hoàn tất, ví dụ request của người dùng phải kết thúc trước mốc 1,2 giây sau khi bắt đầu.
-- **Time budget**: lượng thời gian còn lại để các bước phía sau sử dụng trước deadline.
+- **Timeout:** a wait limit for a single operation, e.g., at most 300 ms for calling inventory.
+- **Deadline:** the latest timestamp by which the entire task must finish, e.g., the user request must end within 1.2 seconds of starting.
+- **Time budget:** the remaining time available to downstream steps before the deadline.
 
-Một request có nhiều tầng nếu mỗi tầng đặt timeout độc lập là **3 giây** có thể kéo dài vượt xa **3 giây** khi các lời gọi diễn ra tuần tự. Vì vậy cần phân phối ngân sách thời gian từ đầu cuối và kiểm tra **thời gian còn lại**, thay vì khởi động một timeout đầy đủ tại mỗi chặng.
+In a multi-hop request, if each layer sets an independent **3-second** timeout, sequential calls can run well beyond **3 seconds**. Therefore, distribute a time budget end-to-end and check **remaining time**, rather than starting a fresh full timeout at every hop.
 
-Ví dụ ngân sách thiết kế cho một request có deadline **1.200 ms**:
+Example design budget for a request with a **1,200 ms** deadline:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative Budget |
 | --- | ---: |
-| Gateway, xác thực và định tuyến | 80 ms |
-| Xử lý nội bộ tại API đơn hàng | 100 ms |
-| Tính giá và kiểm tra kho, **song song** | max(250, 300) = 300 ms |
-| Thao tác thanh toán sau các bước bắt buộc | 400 ms |
-| Tạo và gửi phản hồi | 70 ms |
-| Dự phòng biến động | 100 ms |
-| **Tổng kế hoạch** | **1.050 ms** |
+| Gateway, authentication, and routing | 80 ms |
+| Internal processing in Order API | 100 ms |
+| Pricing and inventory check, **in parallel** | max(250, 300) = 300 ms |
+| Payment operation after mandatory steps | 400 ms |
+| Response construction and transmission | 70 ms |
+| Variance buffer | 100 ms |
+| **Planned total** | **1,050 ms** |
 
-Như vậy còn **150 ms** so với deadline 1.200 ms. Giá trị ở bảng là ngân sách giả định, chưa phản ánh biến động tải và phân phối tail latency. Ngân sách phải được kiểm chứng bằng quan sát thực tế, và một lời gọi không cần thiết không nên được cấp hết thời gian còn lại.
+That leaves **150 ms** against the 1,200 ms deadline. The table shows an illustrative budget, not actual load variance or tail-latency distributions. Budgets must be validated through production observation, and non-essential calls should never be granted the entire remaining budget.
 
-### 3.2. Không nhận được phản hồi khác với thất bại nghiệp vụ
+### 3.2. No Response Is Different from Business Failure
 
-Xét một request tạo đơn:
+Consider an order-creation request:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant O as API đơn hàng
-    participant D as Cơ sở dữ liệu
+    participant O as Order API
+    participant D as Database
     C->>O: POST /orders
-    O->>D: Ghi đơn hàng
-    D-->>O: Ghi thành công
-    Note over O,C: Kết nối đứt hoặc phản hồi đến quá muộn
-    O--xC: Response không đến client
-    Note over C: Client thấy timeout, chưa rõ đơn đã tạo
+    O->>D: Write order
+    D-->>O: Write succeeded
+    Note over O,C: Connection drops or response arrives too late
+    O--xC: Response does not reach client
+    Note over C: Client sees timeout, unsure if order was created
 ```
 
-Client có thể gặp timeout trong ít nhất ba hoàn cảnh: request chưa tới server; server nhận request nhưng chưa thực hiện xong; hoặc server **đã hoàn thành xử lý nhưng phản hồi thất lạc**. Chỉ từ tín hiệu timeout, client thường **không đủ thông tin** để khẳng định thao tác chưa xảy ra.
+A client can observe a timeout in at least three situations: the request never reached the server; the server received the request but has not finished; or the server **completed processing but the response was lost**. From a timeout signal alone, the client usually **lacks enough information** to conclude the operation did not happen.
 
-Điều này đặc biệt quan trọng với các thao tác có tác dụng phụ như tạo đơn, trừ tiền, giữ chỗ, gửi email hay trừ tồn kho. Gửi lại một request bất kỳ có thể tạo bản ghi hoặc giao dịch trùng.
+This is especially critical for operations with side effects such as creating an order, charging money, reserving inventory, sending email, or deducting stock. Blindly resending a request can create duplicate records or transactions.
 
-Một thiết kế an toàn hơn cho thao tác tạo đơn qua mạng thường kết hợp:
+A safer design for network order creation typically combines:
 
-1. **Idempotency key** do client tạo riêng cho một ý định nghiệp vụ, được gửi lại **cùng key và cùng payload** nếu phải thử lại.
-2. Server lưu liên hệ giữa key, thông tin yêu cầu và kết quả đã xử lý, theo phạm vi và thời hạn được công bố; **từ chối dùng lại một key với payload khác**.
-3. Endpoint **tra cứu trạng thái** bằng mã yêu cầu hoặc mã đơn khi client không biết kết quả sau timeout.
-4. Retry có giới hạn, dùng backoff và jitter, và chỉ được áp dụng khi hợp đồng cho phép.
+1. **Idempotency key** generated by the client for a single business intent, resent with the **same key and same payload** on retry.
+2. Server-side persistence linking the key, request details, and processed result within a published scope and TTL; **reject reuse of the same key with a different payload**.
+3. A **status-lookup** endpoint by request ID or order ID when the client does not know the outcome after a timeout.
+4. Bounded retries using backoff and jitter, applied only when permitted by the contract.
 
-Idempotency key **không tự được HTTP cung cấp**; đó là cơ chế hai phía phải chủ động thiết kế và thực thi đúng, bao gồm xử lý đồng thời, lưu kết quả và phạm vi key. `GET` thường được thiết kế an toàn theo ngữ nghĩa HTTP, trong khi `POST` có thể tạo tác dụng phụ; tuy nhiên vẫn cần đọc hợp đồng endpoint cụ thể trước khi retry.
+Idempotency keys are **not provided automatically by HTTP**; both sides must actively design and enforce them, including concurrency handling, result storage, and key scoping. `GET` is generally designed to be safe under HTTP semantics, whereas `POST` can cause side effects; even so, always check the specific endpoint contract before retrying.
 
-### 3.3. Ví dụ giới hạn thời gian chờ trong mã client
+### 3.3. Example of Wait-Time Bounding in Client Code
 
 ```ts
 type ShippingQuote = { feeVnd: number; currency: "VND" };
@@ -247,70 +247,70 @@ async function getShippingQuote(
 }
 ```
 
-Ví dụ dùng runtime Node.js có `fetch` và `AbortSignal.timeout`. `AbortSignal.timeout(timeoutMs)` giúp giới hạn chờ ở client; **không bảo đảm server dừng mọi xử lý** sau khi client hủy request. Đoạn mã minh họa timeout, kiểm tra HTTP và cấu trúc phản hồi; hệ thống thật cần xử lý các loại lỗi riêng, đo thời gian, retry theo hợp đồng và truyền deadline còn lại xuống các chặng khi cần. Token chỉ lấy từ cấu hình an toàn; không ghi token vào log.
+The example uses a Node.js runtime with `fetch` and `AbortSignal.timeout`. `AbortSignal.timeout(timeoutMs)` bounds client waiting; **it does not guarantee the server stops all work** once the client aborts the request. The snippet illustrates timeouts, HTTP status checks, and response-shape validation; a production system also needs distinct error handling, latency measurement, contract-compliant retries, and propagation of remaining deadlines to downstream hops when needed. Tokens must come only from secure configuration; never write tokens to logs.
 
-## 4. Cơ chế giảm rủi ro cho chuỗi phụ thuộc đồng bộ
+## 4. Mitigating Risks in Synchronous Dependency Chains
 
-### 4.1. Giới hạn độ trễ và truyền ngân sách
+### 4.1. Bounding Latency and Propagating Budgets
 
-Tại điểm vào, hệ thống xác định thời hạn chấp nhận được theo trải nghiệm người dùng hoặc SLA. Mỗi tầng chỉ được dùng một phần của ngân sách còn lại cho xử lý nội bộ và các phụ thuộc. Với luồng có nhiều hop, cần tránh để deadline của tầng sau vượt deadline của tầng trước.
+At the entry point, the system establishes an acceptable deadline based on user experience or SLA. Each tier may use only a portion of the remaining budget for internal work and dependencies. In multi-hop flows, avoid letting a downstream tier's deadline exceed the upstream tier's deadline.
 
-Các hệ thống có thể truyền **deadline** hoặc **remaining timeout** qua header/metadata theo hợp đồng. Khi dùng thời điểm tuyệt đối trên nhiều máy, cần cân nhắc sai lệch đồng hồ; khi dùng khoảng thời gian còn lại, phải trừ thời gian đã tiêu hao. Nên dự trù một khoảng để đóng request, ghi nhận trạng thái và gửi phản hồi.
+Systems can propagate a **deadline** or **remaining timeout** via contract headers/metadata. When using absolute timestamps across multiple machines, account for clock skew; when using remaining duration, subtract elapsed time. Reserve a small margin to close requests, persist state, and send responses.
 
-### 4.2. Retry có kiểm soát
+### 4.2. Controlled Retries
 
-Retry đôi khi giúp vượt qua lỗi tạm thời, nhưng **không phải mọi lỗi đều đáng thử lại**. Lỗi đầu vào do client gây ra thường không tự hết; lỗi quá tải có thể nghiêm trọng hơn nếu tất cả client đồng loạt retry. Lựa chọn retry phụ thuộc vào loại thao tác, khả năng chống trùng, mã lỗi, ngân sách còn lại và tải hệ thống.
+Retries sometimes overcome transient failures, but **not every error is worth retrying**. Client input errors do not fix themselves; overload errors can worsen if all clients retry at once. Whether to retry depends on operation type, duplicate protection, error code, remaining time budget, and system load.
 
-Ví dụ thực tế: một API gateway và hai dịch vụ phía sau cùng retry mỗi request **3 lần**. Trong trường hợp xấu, sự phối hợp thiếu kiểm soát có thể nhân số lần gọi tới phụ thuộc cuối lên **27 lần** cho một yêu cầu ban đầu. Con số `3 × 3 × 3` minh họa rủi ro **khuếch đại tải**; vì vậy nên quy định cấp nào có quyền retry, số lần tối đa và cách dừng khi hết deadline. Dùng **exponential backoff có jitter** và tôn trọng `Retry-After` khi được công bố phù hợp.
+Practical example: an API gateway and two downstream services each retry every request **3 times**. In the worst case, uncoordinated retries can multiply calls to the final dependency by **27×** for one original request. `3 × 3 × 3` illustrates **retry amplification**; therefore, define which tier is allowed to retry, the maximum attempt count, and how to stop when the deadline expires. Use **exponential backoff with jitter** and honor `Retry-After` when appropriately published.
 
-### 4.3. Giới hạn và cô lập tài nguyên
+### 4.3. Resource Limits and Isolation
 
-Các kỹ thuật thường dùng:
+Common techniques include:
 
-- **Concurrency limit / bulkhead:** giới hạn số request đang dùng một phụ thuộc, tránh để một kết nối chậm chiếm toàn bộ tài nguyên của hệ thống khác.
-- **Circuit breaker:** tạm thời ngừng gọi phụ thuộc đang lỗi liên tiếp và kiểm tra phục hồi theo chính sách, tránh liên tục dồn tải vào nơi không hoạt động.
-- **Rate limiting và backpressure:** giảm lượng công việc nhận vào hoặc báo bên gọi cần gửi chậm lại khi quá tải.
-- **Load shedding:** từ chối có kiểm soát những yêu cầu không thể phục vụ đúng hạn, thay vì để tất cả cùng chờ rồi timeout.
-- **Fallback có giới hạn:** trả dữ liệu cache hoặc bỏ trường bổ trợ khi nghiệp vụ cho phép; **không** giả định một thao tác thanh toán hoặc giữ hàng đã thành công chỉ để giữ tỷ lệ phản hồi tốt.
+- **Concurrency limit / bulkhead:** cap the number of concurrent requests using a dependency so one slow connection does not exhaust resources needed by other parts of the system.
+- **Circuit breaker:** temporarily stop calling a dependency that fails repeatedly and probe recovery per policy, avoiding hammering an unhealthy target.
+- **Rate limiting and backpressure:** limit accepted work or signal callers to slow down under overload.
+- **Load shedding:** reject requests that cannot be served on time in a controlled way, rather than letting everything queue up and time out.
+- **Bounded fallback:** return cached data or omit optional fields when business rules allow; **never** assume a payment or stock reservation succeeded just to keep response rates high.
 
-Đây là các cơ chế giảm ảnh hưởng sự cố, không xóa được phụ thuộc nghiệp vụ. Khi dịch vụ kho là nguồn xác nhận duy nhất cho việc giữ hàng, việc bỏ qua kho có thể gây bán vượt tồn và vi phạm hợp đồng đặt hàng.
+These mechanisms limit blast radius; they do not eliminate business dependencies. When the inventory service is the sole authority for stock reservation, skipping inventory can oversell stock and violate the ordering contract.
 
-### 4.4. Quan sát độ trễ từ đầu đến cuối
+### 4.4. End-to-End Latency Observability
 
-Chỉ đo thời gian xử lý của riêng một endpoint là chưa đủ. Cần theo dõi tối thiểu: số request, tỷ lệ thành công/lỗi, độ trễ đầu cuối, p50/p95/p99, timeout, retry, số kết nối/request đang chờ, độ dài hàng đợi và độ trễ từng phụ thuộc.
+Measuring processing time at a single endpoint is not enough. Track at minimum: request count, success/error rates, end-to-end latency, p50/p95/p99, timeouts, retries, active connections/in-flight requests, queue depth, and per-dependency latency.
 
-Sử dụng **request ID / correlation ID** hoặc **distributed tracing** để nối các chặng của một yêu cầu. Log cần thể hiện nguyên nhân và thời điểm lỗi nhưng không lộ mật khẩu, token hay dữ liệu cá nhân. Khi thấy tăng timeout ở API đơn hàng, trace có thể chỉ ra nguyên nhân thật là dịch vụ tồn kho hoặc pool kết nối đã bão hòa.
+Use a **request ID / correlation ID** or **distributed tracing** to connect hops of a single request. Logs should capture failure cause and timing without exposing passwords, tokens, or personal data. When timeouts spike on the Order API, a trace can reveal that the real bottleneck is the inventory service or an exhausted connection pool.
 
-## 5. Đọc kết quả HTTP đúng với trạng thái của tương tác
+## 5. Interpreting HTTP Results According to Interaction State
 
-| Phản hồi / hiện tượng | Cách hiểu ở góc độ request–response |
+| Response / Symptom | Interpretation in Request–Response |
 | --- | --- |
-| **200 OK**, **201 Created** | Request đã được xử lý thành công theo hợp đồng; `201` thường cho biết tài nguyên được tạo. |
-| **400 Bad Request**, **422 Unprocessable Content** | Client gửi đầu vào không hợp lệ hoặc không được chấp nhận theo quy tắc; cần sửa yêu cầu, không retry nguyên trạng vô hạn. |
-| **401 Unauthorized**, **403 Forbidden** | Cần kiểm tra xác thực hoặc quyền truy cập; timeout không giải quyết được lỗi quyền. |
-| **429 Too Many Requests** | Client vượt giới hạn lưu lượng; có thể dùng `Retry-After` khi được cung cấp và phù hợp. |
-| **503 Service Unavailable** | Dịch vụ tạm thời không thể đáp ứng, ví dụ quá tải hoặc bảo trì; có thể công bố `Retry-After`. |
-| **504 Gateway Timeout** | Gateway/proxy không nhận phản hồi kịp thời từ upstream. Không phải mọi timeout do client quan sát đều trở thành HTTP 504. |
-| **Client timeout / mất kết nối** | Client chưa nhận được kết quả đáng tin cậy; server có thể đã xử lý thành công. |
-| **202 Accepted** | Yêu cầu đã được chấp nhận để xử lý, **chưa khẳng định tác vụ nghiệp vụ hoàn tất**; phù hợp khi chuyển sang xử lý nền kèm cách theo dõi trạng thái. |
+| **200 OK**, **201 Created** | Request processed successfully under the contract; `201` typically indicates a resource was created. |
+| **400 Bad Request**, **422 Unprocessable Content** | Client sent invalid input or input rejected by business rules; fix the request rather than retrying unchanged indefinitely. |
+| **401 Unauthorized**, **403 Forbidden** | Check authentication or access permissions; waiting or timing out will not fix authorization failures. |
+| **429 Too Many Requests** | Client exceeded rate limits; honor `Retry-After` when provided and appropriate. |
+| **503 Service Unavailable** | Service is temporarily unable to respond (e.g., overload or maintenance); `Retry-After` may be advertised. |
+| **504 Gateway Timeout** | Gateway/proxy did not receive a timely response from upstream. Not every client-observed timeout becomes HTTP 504. |
+| **Client timeout / connection drop** | Client has not received a reliable outcome; the server may already have succeeded. |
+| **202 Accepted** | Request was accepted for processing, **not confirmation that the business task finished**; suitable for handoff to background processing with status tracking. |
 
-Với API đồng bộ, **hợp đồng lỗi** cần mô tả rõ mã trạng thái, mã lỗi nghiệp vụ, khả năng retry và trạng thái của các tác dụng phụ. Một response `500` đơn thuần không giúp client quyết định có nên tạo lại đơn hoặc thanh toán lần nữa hay không.
+For synchronous APIs, the **error contract** must clarify status codes, business error codes, retryability, and the state of side effects. A bare `500` response does not help the client decide whether it is safe to recreate an order or charge a payment again.
 
-## 6. Đồng bộ, bất đồng bộ và những cách kết hợp
+## 6. Synchronous, Asynchronous, and Hybrid Approaches
 
-Có ít nhất ba khía cạnh dễ bị gọi chung là “sync/async”:
+At least three distinct dimensions are often lumped together as "sync/async":
 
-| Khía cạnh | Đồng bộ | Bất đồng bộ |
+| Dimension | Synchronous | Asynchronous |
 | --- | --- | --- |
-| **Luồng lập trình** | Một thread có thể chờ chặn trong lúc gọi hàm hoặc I/O. | Dùng callback, event loop, future/Promise, coroutine để chờ mà không nhất thiết chặn thread. |
-| **Hợp đồng tương tác** | Bước nghiệp vụ hiện tại cần kết quả trước khi tiếp tục. | Bên gọi nhận xác nhận tiếp nhận rồi hoàn tất bước khác; kết quả chính có thể tới sau. |
-| **Phân phối kết quả** | Response của yêu cầu hiện tại chứa kết quả nghiệp vụ. | Qua polling, webhook, event, hàng đợi hoặc một lần gọi khác. |
+| **Execution flow** | A thread may block while waiting on a function call or I/O. | Uses callbacks, event loops, futures/Promises, or coroutines to wait without necessarily blocking a thread. |
+| **Interaction contract** | The current business step needs the result before continuing. | The caller receives an acceptance acknowledgment and proceeds with other work; the main outcome arrives later. |
+| **Result delivery** | The current request's response carries the business outcome. | Delivered via polling, webhook, event, queue, or a subsequent call. |
 
-Ví dụ, đoạn code `await fetch("/v1/shipping/quotes")` thuộc cách viết lập trình bất đồng bộ, nhưng **thao tác tra cứu phí vẫn là request–response cần kết quả ngay**. Ngược lại, `POST /v1/reports` có thể trả `202 Accepted` và `jobId`, sau đó client hỏi `GET /v1/reports/jobs/{jobId}`; kết quả báo cáo được xử lý ngoài vòng chờ ban đầu.
+For example, `await fetch("/v1/shipping/quotes")` uses asynchronous programming style, yet **the fee lookup itself is still a request–response call that needs the result immediately**. Conversely, `POST /v1/reports` may return `202 Accepted` and a `jobId`, after which the client queries `GET /v1/reports/jobs/{jobId}`; report generation occurs outside the initial wait.
 
-### 6.1. Khi không cần chờ toàn bộ tác vụ
+### 6.1. When Waiting for the Full Task Is Unnecessary
 
-Một yêu cầu xuất báo cáo mất vài phút khó phù hợp với request–response chờ kết quả trực tiếp. Có thể thiết kế:
+A report-export request taking several minutes rarely fits a request–response call waiting directly for the outcome. It can be designed as:
 
 ```http
 POST /v1/reports HTTP/1.1
@@ -329,7 +329,7 @@ Location: /v1/report-jobs/job-42
 {"jobId":"job-42","status":"queued"}
 ```
 
-Sau đó client kiểm tra trạng thái:
+The client then checks status:
 
 ```http
 GET /v1/report-jobs/job-42 HTTP/1.1
@@ -345,74 +345,74 @@ Content-Type: application/json
  "downloadUrl":"/v1/reports/report-42"}
 ```
 
-Mô hình này giảm thời gian phải giữ request ban đầu mở, nhưng tạo những trách nhiệm mới: lưu trạng thái job, kiểm soát truy cập vào kết quả, quy định thời hạn lưu trữ, xử lý công việc trùng, lỗi cuối cùng, retry worker và cách thông báo hoàn tất. `202` chỉ xác nhận chấp nhận xử lý, không phải chứng chỉ công việc đã hoàn tất thành công.
+This pattern reduces how long the initial request stays open, but introduces new responsibilities: persisting job state, controlling access to results, defining retention periods, deduplicating jobs, handling terminal failures, worker retries, and notifying completion. `202` only confirms acceptance for processing—it is not a guarantee that the job completed successfully.
 
-### 6.2. Chọn cách phản hồi theo yêu cầu nghiệp vụ
+### 6.2. Choosing Response Style Based on Business Needs
 
-| Nhu cầu | Mô hình thường phù hợp | Lý do |
+| Requirement | Commonly Suitable Model | Rationale |
 | --- | --- | --- |
-| Kiểm tra một mã giảm giá hoặc lấy báo giá trong vài trăm mili giây | Request–response đồng bộ | Người dùng cần kết quả ngay để ra quyết định tiếp theo. |
-| Kiểm tra quyền truy cập trước khi mở tài nguyên | Request–response đồng bộ | Bước sau chỉ được thực hiện nếu quyền được xác nhận. |
-| Xuất báo cáo hoặc xử lý tệp lớn mất vài phút | Nhận job và trả `202`, theo dõi bằng polling/webhook | Tránh giữ request mở rất lâu; quản lý kết quả ngoài vòng chờ. |
-| Gửi email sau khi đơn đã được xác nhận | Queue/event hoặc job nền | Email không nhất thiết phải chặn việc trả kết quả đặt hàng. |
-| Yêu cầu thanh toán qua nhà cung cấp có trạng thái chờ xác nhận | Phối hợp phản hồi ban đầu và đối soát trạng thái sau đó | Tránh khẳng định thành công khi kết quả chưa chắc chắn; xử lý callback/webhook và trạng thái trung gian. |
+| Validate a promo code or fetch a shipping quote in a few hundred milliseconds | Synchronous request–response | The user needs the result immediately to make the next decision. |
+| Check access permissions before opening a resource | Synchronous request–response | The subsequent step is only allowed if permission is verified. |
+| Export a report or process a large file taking minutes | Accept job and return `202`, track via polling/webhook | Avoids holding requests open for a long time; manages results out of band. |
+| Send email after an order is confirmed | Queue/event or background job | Email does not need to block returning the order-placement result. |
+| Initiate payment with a provider that has a pending confirmation state | Coordinate initial response with subsequent status reconciliation | Avoids claiming success while the outcome is uncertain; handle callbacks/webhooks and intermediate states. |
 
-**Không có một lựa chọn phù hợp cho mọi bước.** Một luồng tích hợp thường có tương tác đồng bộ ở những quyết định cần ngay, kết hợp tác vụ bất đồng bộ ở các việc tốn thời gian hoặc có thể hoàn thành về sau.
+**No single choice fits every step.** An integration flow typically combines synchronous interactions for immediate decisions with asynchronous tasks for long-running or deferrable work.
 
-## 7. Tình huống thiết kế: đặt hàng qua nhiều hệ thống
+## 7. Design Scenario: Placing an Order Across Multiple Systems
 
-Giả sử hệ thống thương mại điện tử phải kiểm tra giá, kiểm tra tình trạng kho và tạo yêu cầu thanh toán. Người dùng kỳ vọng nhìn thấy phản hồi sớm; tuy nhiên giao dịch thanh toán có thể mất lâu hoặc có trạng thái chờ xác nhận.
+Suppose an e-commerce system must check pricing, check inventory availability, and create a payment request. Users expect quick feedback; however, the payment transaction may take a while or enter a pending-confirmation state.
 
-**Phương án ban đầu:** API nhận `POST /checkout`, lần lượt gọi dịch vụ giá, kho, thanh toán và gửi email trước khi phản hồi. Khi dịch vụ email chậm 8 giây, khách hàng nhìn thấy checkout quay mãi mặc dù đơn đã được tạo. Client timeout có thể khiến họ bấm lại, dẫn đến xử lý trùng nếu server không chống trùng.
+**Initial approach:** The API receives `POST /checkout` and sequentially calls pricing, inventory, payment, and email before responding. When the email service stalls for 8 seconds, the customer watches a checkout spinner even though the order has already been created. A client timeout may prompt them to click again, leading to duplicate processing if the server does not prevent duplicates.
 
-**Phương án cải tiến theo nhu cầu nghiệp vụ:**
+**Improved approach aligned with business needs:**
 
-1. API tiếp nhận `POST /checkout` cùng định danh thao tác/idempotency key; xác thực và kiểm tra đầu vào.
-2. Tra cứu những thông tin độc lập như giá và khả dụng kho song song nếu nghiệp vụ cho phép, mỗi bước có budget rõ ràng.
-3. Giữ hàng và khởi tạo thanh toán theo quy tắc nhất quán, ghi trạng thái đơn có thể tra cứu được; không gọi thanh toán lại tùy tiện sau timeout.
-4. Nếu có xác nhận cuối cùng trong deadline, trả trạng thái thành công hoặc từ chối rõ ràng theo hợp đồng.
-5. Nếu kết quả chưa được xác nhận nhưng hệ thống đã tiếp nhận công việc, trả trạng thái trung gian đã được định nghĩa (chẳng hạn `202` và mã theo dõi) và cung cấp khả năng truy vấn hoặc nhận callback về sau.
-6. Chuyển việc gửi email thành tác vụ nền, có chính sách gửi lại và chống trùng theo ý định nghiệp vụ.
+1. The API accepts `POST /checkout` with an operation identifier/idempotency key; authenticates and validates input.
+2. Independent lookups such as pricing and stock availability run in parallel if business rules allow, each with a clear budget.
+3. Reserve inventory and initiate payment under consistency rules, persisting a queryable order state; do not arbitrarily re-invoke payment after a timeout.
+4. If final confirmation arrives within the deadline, return clear success or rejection per the contract.
+5. If the outcome is not yet confirmed but the system accepted the work, return a defined intermediate status (such as `202` with a tracking ID) and provide status lookup or callbacks later.
+6. Move email sending to a background task with retry and duplicate-prevention policies aligned with business intent.
 
-Thiết kế này cần quy định **mốc nào thật sự được coi là hoàn tất**: “đã nhận yêu cầu”, “đã giữ tồn”, “đã xác minh thanh toán” và “đơn đã xác nhận” không đồng nghĩa. Client phải hiển thị đúng trạng thái đã được server xác minh, kể cả khi mạng bị gián đoạn.
+This design must define **which milestone truly counts as complete**: "request received," "stock reserved," "payment verified," and "order confirmed" are not synonyms. The client must display only the state verified by the server, even across network interruptions.
 
-### 7.1. Phân tích sự cố timeout
+### 7.1. Timeout Failure Analysis
 
-Giả sử API cho phép xử lý tối đa 1,2 giây. Dịch vụ kho mất 300 ms, dịch vụ thanh toán mất 1,4 giây. Nếu kho hoàn tất trước khi gọi thanh toán, request không thể hoàn tất trong 1,2 giây chỉ bằng tăng thời gian chờ tại gateway; tăng timeout sẽ khiến người dùng đợi lâu hơn và có thể chiếm thêm tài nguyên.
+Suppose the API allows at most 1.2 seconds total. Inventory takes 300 ms and payment takes 1.4 seconds. If inventory finishes before payment starts, the request cannot finish within 1.2 seconds simply by raising the gateway timeout; raising timeouts makes users wait longer and can consume more resources.
 
-Các hướng cần cân nhắc là: rút ngắn đường xử lý cần thiết, thay đổi mức chờ hợp lý theo trải nghiệm, hoặc chuyển sang **xác nhận trạng thái về sau** nếu hành vi nghiệp vụ cho phép. Trước khi chuyển sang bất đồng bộ, hãy làm rõ hiệu lực của việc giữ hàng, cách hủy/hoàn tác và đối soát thanh toán. Không thể giải quyết tính nhất quán chỉ bằng việc trả `202`.
+Options to consider: shorten the critical path, adjust wait thresholds realistically for UX, or shift to **deferred status confirmation** if business behavior permits. Before switching to asynchronous processing, clarify reservation expiration, cancellation/compensation, and payment reconciliation. You cannot solve consistency merely by returning `202`.
 
-## 8. Bài tập vận dụng
+## 8. Practice Exercise
 
-**Bối cảnh:** Một endpoint cần nhận kết quả từ dịch vụ A, B và C mới tạo được bản tổng hợp. A mất 120 ms, B mất 280 ms, C mất 200 ms. Phần xử lý và giao tiếp khác mất 100 ms. Giả sử độ trễ ổn định trong lần chạy đang xét và ba lời gọi không phụ thuộc dữ liệu lẫn nhau.
+**Context:** An endpoint needs results from services A, B, and C to build an aggregate response. A takes 120 ms, B takes 280 ms, and C takes 200 ms. Other processing and communication take 100 ms. Assume latency is steady in this run and the three calls have no data dependencies on each other.
 
-1. Nếu gọi A, B, C **tuần tự**, thời gian dự kiến là bao nhiêu?
-2. Nếu gọi **song song**, thời gian dự kiến là bao nhiêu?
-3. Nếu B timeout nhưng bản tổng hợp bắt buộc đủ ba kết quả, API có thể trả `200 OK` với kết quả đầy đủ không?
-4. Nếu một request `POST` thanh toán timeout sau 1 giây, client nên xử lý thế nào?
-5. Nếu việc tạo báo cáo mất 3 phút, bạn chọn mô hình tương tác nào và sẽ công bố hợp đồng trạng thái ra sao?
+1. If A, B, and C are called **sequentially**, what is the expected duration?
+2. If called **in parallel**, what is the expected duration?
+3. If B times out but the aggregate strictly requires all three results, can the API return `200 OK` with a complete result?
+4. If a payment `POST` request times out after 1 second, how should the client handle it?
+5. If generating a report takes 3 minutes, which interaction model would you pick and what status contract would you publish?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Tuần tự: `120 + 280 + 200 + 100 = 700 ms`.
-2. Song song: `max(120, 280, 200) + 100 = 380 ms`, bỏ qua overhead điều phối bổ sung. Điều này chỉ đúng khi ba lời gọi đủ độc lập.
-3. **Không**, nếu hợp đồng yêu cầu cả ba dữ liệu và không có fallback được phép. Cần trả lỗi phù hợp hoặc thay đổi hợp đồng để hỗ trợ dữ liệu một phần với trạng thái rõ ràng.
-4. **Không suy ra thanh toán thất bại hoặc chưa diễn ra** từ timeout. Tra cứu trạng thái/đối soát với định danh nghiệp vụ; chỉ retry theo cơ chế idempotency và hợp đồng nhà cung cấp.
-5. Thường trả `202 Accepted` và `jobId`, cung cấp endpoint tra trạng thái `queued/running/completed/failed`, quy định cách lấy kết quả, quyền truy cập, lỗi cuối cùng và thời hạn lưu trạng thái.
+1. Sequential: `120 + 280 + 200 + 100 = 700 ms`.
+2. Parallel: `max(120, 280, 200) + 100 = 380 ms`, ignoring extra coordination overhead. This holds only when the three calls are truly independent.
+3. **No**, if the contract requires all three datasets and no fallback is allowed. Return an appropriate error or update the contract to support partial data with explicit status.
+4. **Do not infer that payment failed or did not occur** from a timeout. Query status/reconcile using a business identifier; only retry under an idempotency mechanism and the provider's contract.
+5. Typically return `202 Accepted` and a `jobId`, provide a status endpoint (`queued/running/completed/failed`), and specify how to fetch results, access control, terminal errors, and status retention duration.
 
-## 9. Checklist trước khi chọn request–response đồng bộ
+## 9. Pre-Selection Checklist for Synchronous Request–Response
 
-- Người gọi **có thật sự cần kết quả ngay** để thực hiện bước tiếp theo không?
-- Kết quả nào **bắt buộc**, kết quả nào có thể lấy về sau hoặc dùng fallback?
-- Đã đo độ trễ **đầu cuối** và từng phụ thuộc, kể cả p95/p99 khi tải tăng chưa?
-- Đã thiết kế **deadline**, ngân sách còn lại và timeout hợp lý cho từng chặng chưa?
-- Khi client timeout, có cách **xác minh tác dụng phụ đã xảy ra** hay không?
-- Nếu retry, thao tác có an toàn/idempotent và có giới hạn thử lại để tránh khuếch đại tải không?
-- Có cơ chế giới hạn tài nguyên, giảm cấp chức năng và phản hồi lỗi rõ ràng khi phụ thuộc chậm không?
-- Hợp đồng request/response đã mô tả dữ liệu, mã trạng thái, lỗi, bảo mật, quan sát và khả năng tương thích chưa?
+- Does the caller **genuinely need the result immediately** to perform the next step?
+- Which results are **mandatory**, and which can be fetched later or satisfied with a fallback?
+- Have you measured **end-to-end** and per-dependency latency, including p95/p99 under increased load?
+- Have **deadlines**, remaining budgets, and appropriate per-hop timeouts been designed?
+- When a client times out, is there a way to **verify whether side effects already occurred**?
+- If retrying, is the operation safe/idempotent, and are retries bounded to prevent load amplification?
+- Are resource limits, graceful degradation, and clear error responses in place when dependencies slow down?
+- Does the request/response contract specify data schemas, status codes, errors, security, observability, and compatibility?
 
-## Kết luận
+## Conclusion
 
-Mô hình request–response đồng bộ phù hợp khi một bước công việc **cần kết quả trong thời gian ngắn để tiếp tục**. Đổi lại, người gọi phụ thuộc vào việc server và những dịch vụ bắt buộc phía sau **sẵn sàng cùng lúc, xử lý đủ nhanh và trả về kết quả trong deadline**.
+The synchronous request–response model fits when a workflow step **needs an outcome quickly in order to proceed**. In return, the caller depends on the server and mandatory downstream dependencies **being available simultaneously, processing fast enough, and returning within the deadline**.
 
-Thiết kế API tích hợp tốt cần coi thời gian là một phần của hợp đồng: có timeout và deadline rõ ràng; tách lỗi giao tiếp khỏi kết quả nghiệp vụ; bảo đảm thao tác có tác dụng phụ không bị thực hiện trùng; và dùng tương tác bất đồng bộ khi quy trình có thể nhận kết quả về sau. Các quyết định này ảnh hưởng trực tiếp đến **độ tin cậy, hiệu năng, bảo mật và khả năng tương thích** của hệ thống.
+Good integration API design treats time as part of the contract: explicit timeouts and deadlines; separating communication errors from business outcomes; ensuring operations with side effects are not duplicated; and choosing asynchronous interaction when the workflow can receive results later. These decisions directly govern a system's **reliability, performance, security, and compatibility**.

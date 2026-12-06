@@ -1,59 +1,59 @@
-# Tìm kiếm, phân trang và chọn kết quả trong một view-state
+# Search, Pagination, and Result Selection in a Single view-state
 
-Một màn hình tra cứu khách sạn thường cần nhiều thao tác: người dùng nhập từ khóa và bộ lọc, xem danh sách kết quả, chuyển sang trang tiếp theo, quay lại trang trước rồi chọn một khách sạn để xem chi tiết. Nếu mỗi thao tác nhỏ đều chuyển sang một state khác, flow sẽ có rất nhiều state chỉ để cập nhật một vùng giao diện.
+A hotel lookup screen typically involves several interactions: the user enters a keyword and filters, views the result list, moves to the next page, goes back to the previous page, and then selects a hotel to inspect its details. If every minor interaction transitioned to a different state, the flow would proliferate states just to update one region of the UI.
 
-Spring Web Flow cho phép xử lý các thao tác này trong **cùng một view-state** bằng những transition không khai báo thuộc tính `to`. Các transition đó là **event handler**: nhận event, chạy action, rồi render lại view hiện tại hoặc một fragment của view. Kết hợp với `viewScope`, `on-render`, `DataModel` và fragment rendering, ta có thể xây dựng một màn hình tìm kiếm có phân trang và chọn kết quả mà không rời state cho tới khi người dùng thực sự chọn một mục để đi tiếp.
+Spring Web Flow lets you handle these interactions inside **a single view-state** using transitions without a `to` attribute. Those transitions act as **event handlers**: they receive an event, run an action, and re-render either the current view or a view fragment. Combined with `viewScope`, `on-render`, `DataModel`, and fragment rendering, you can build a paginated search screen with item selection without leaving the state until the user actually picks an item to advance.
 
-Bài thuộc chương **Thực hành tổng hợp** của module `SPRING_WEB_FLOW`. Ví dụ dùng màn hình tìm khách sạn để minh họa flow XML, model tìm kiếm, service phân trang, view JSF và biến thể Spring MVC/JSP. Bài cũng đề cập giới hạn binding, kiểm tra quyền khi chọn kết quả và cách kiểm thử các event trong cùng một state.
+This exercise belongs to the **Integrated Practice** chapter of the `SPRING_WEB_FLOW` module. The example uses a hotel search screen to illustrate flow XML, a search model, a paginated service, a JSF view, and a Spring MVC/JSP variant. It also covers binding restrictions, permission checks on selection, and testing events within the same state.
 
-## 1. Vì sao giữ tìm kiếm và phân trang trong một view-state?
+## 1. Why Keep Search and Pagination in One view-state?
 
-Một view-state là một bước giao diện: flow render view và chờ event từ người dùng. Trong state đó có thể khai báo nhiều transition:
+A view-state represents a UI step: the flow renders a view and waits for user events. Multiple transitions can be declared within that state:
 
-- `search`: áp dụng từ khóa/bộ lọc và trở về trang đầu.
-- `next`: chuyển sang trang kết quả tiếp theo.
-- `previous`: quay về trang trước.
-- `select`: chọn một dòng kết quả và chuyển sang state chi tiết.
-- `clear`: xóa điều kiện tìm kiếm và hiển thị lại danh sách ban đầu.
+- `search`: apply keyword/filters and return to the first page.
+- `next`: advance to the next page of results.
+- `previous`: go back to the previous page.
+- `select`: pick a result row and transition to the detail state.
+- `clear`: reset search criteria and display the initial list again.
 
-Các event `search`, `next`, `previous` và `clear` không cần rời state. Chúng cập nhật dữ liệu trong view rồi yêu cầu render lại. Event `select` là điểm chuyển tiếp thật sự: nó lấy mục người dùng chọn, kiểm tra quyền và đưa đối tượng đã xác minh vào flow scope trước khi sang state tiếp theo.
+Events `search`, `next`, `previous`, and `clear` do not need to leave the state. They update data in the view and trigger a re-render. The `select` event is the true transition point: it captures the user's choice, verifies permissions, and places the verified object into flow scope before moving to the next state.
 
 ~~~mermaid
 flowchart TD
-    A["searchResults view-state"] -->|"search"| B["Cập nhật điều kiện + về trang 1"]
+    A["searchResults view-state"] -->|"search"| B["Update criteria + reset to page 1"]
     B --> A
-    A -->|"next / previous"| C["Thay đổi page number"]
+    A -->|"next / previous"| C["Change page number"]
     C --> A
-    A -->|"clear"| D["Xóa filter + về trang 1"]
+    A -->|"clear"| D["Clear filters + reset to page 1"]
     D --> A
-    A -->|"select"| E["Kiểm tra mục được chọn"]
-    E -->|"Hợp lệ"| F["reviewSelected view-state"]
-    E -->|"Không hợp lệ"| A
+    A -->|"select"| E["Validate selected item"]
+    E -->|"Valid"| F["reviewSelected view-state"]
+    E -->|"Invalid"| A
 ~~~
 
-Điểm quan trọng là transition không có thuộc tính `to` **không tạo state mới**. Nó xử lý event rồi render lại view-state hiện tại. Khi event có yêu cầu cập nhật một phần giao diện, có thể dùng `<render fragments="..."/>` để chỉ render fragment của view.
+The key point is that a transition omitting `to` **does not enter a new state**. It handles the event and re-renders the current view-state. When an event only needs to refresh part of the UI, `<render fragments="..."/>` can render just that fragment of the view.
 
-## 2. Phân chia dữ liệu theo scope
+## 2. Partitioning Data by Scope
 
-Màn hình tìm kiếm có ba nhóm dữ liệu với vòng đời khác nhau:
+The search screen manages three groups of data with different lifecycles:
 
-| Dữ liệu | Ví dụ | Scope phù hợp | Lý do |
+| Data | Examples | Appropriate Scope | Reason |
 |---|---|---|---|
-| Điều kiện tìm kiếm và trang hiện tại | keyword, city, sort, page number | `viewScope` | Chỉ cần tồn tại trong suốt màn hình tìm kiếm |
-| Kết quả và metadata trang | danh sách khách sạn, tổng trang, hasNext | `viewScope` | Được tải lại trước mỗi lần render |
-| Khách sạn đã chọn | khách sạn người dùng muốn xem tiếp | `flowScope` | Cần tồn tại sau khi rời màn hình tìm kiếm |
+| Search criteria and current page | keyword, city, sort, page number | `viewScope` | Only needed while on the search screen |
+| Results and page metadata | hotel list, total pages, hasNext | `viewScope` | Reloaded before every render |
+| Selected hotel | hotel the user wants to inspect next | `flowScope` | Must survive after leaving the search screen |
 
-`viewScope` được tạo khi flow vào view-state và bị hủy khi flow rời state. Đây là nơi phù hợp cho `searchCriteria` và dữ liệu trang kết quả. `flowScope` tồn tại trong suốt flow execution; vì vậy đối tượng được chọn cần được đưa vào đó trước khi chuyển sang state chi tiết.
+`viewScope` is created when the flow enters the view-state and destroyed when the flow exits it. That makes it the right place for `searchCriteria` and page data. `flowScope` persists across the entire flow execution, so the selected item must be stored there before transitioning to the detail state.
 
-Không nên lưu toàn bộ kết quả tìm kiếm vào `conversationScope` nếu chỉ một view-state sử dụng. Với mặc định repository, các object lưu trong scope có thể cần khả năng serialize; ưu tiên DTO gọn thay vì entity JPA hoặc object chứa connection/resource.
+Avoid storing entire search results in `conversationScope` if only one view-state uses them. Under default repository settings, scoped objects may need to be serializable; prefer lightweight DTOs over JPA entities or objects holding connections/resources.
 
-## 3. Thiết kế model tìm kiếm và kết quả phân trang
+## 3. Designing the Search Model and Paginated Results
 
-Ví dụ dùng ba kiểu:
+The example uses three types:
 
-- `HotelSearchCriteria`: điều kiện tìm kiếm và số trang hiện tại.
-- `HotelSearchPage`: một trang kết quả, kèm thông tin có trang trước/trang sau.
-- `HotelSummary`: DTO gọn dùng để hiển thị trong bảng.
+- `HotelSearchCriteria`: search filters and current page number.
+- `HotelSearchPage`: a single page of results plus previous/next page indicators.
+- `HotelSummary`: a compact DTO for table display.
 
 ### 3.1. HotelSearchCriteria
 
@@ -115,7 +115,7 @@ public class HotelSearchCriteria {
 }
 ~~~
 
-`pageNumber` dùng chỉ số bắt đầu từ 0. Người dùng không cần gửi trực tiếp giá trị này qua form; các event `next` và `previous` gọi method trên server để thay đổi trang. Nhờ đó, client không thể tự đặt page size hoặc sort property tùy ý thông qua một hidden field.
+`pageNumber` uses a 0-based index. Users do not need to submit this value directly through the form; `next` and `previous` events invoke server-side methods to adjust the page. As a result, clients cannot arbitrarily set page size or sort properties via hidden fields.
 
 ### 3.2. HotelSearchPage
 
@@ -158,13 +158,13 @@ public class HotelSearchPage {
 }
 ~~~
 
-`totalPages` bằng 0 khi không có kết quả. Với trang đầu tiên, `hasPrevious()` là false; với trang cuối, `hasNext()` là false. Service cần chuẩn hóa page number nếu dữ liệu thay đổi giữa hai request, chẳng hạn khách sạn bị xóa khiến trang cuối không còn tồn tại.
+`totalPages` is 0 when there are no results. On the first page, `hasPrevious()` is false; on the last page, `hasNext()` is false. The service should clamp the page number if underlying data changes between requests—for instance, if deleted hotels cause the last page to disappear.
 
-`HotelSummary` chỉ nên chứa dữ liệu cần hiển thị như `id`, `name`, `city`, `rating` và giá tham khảo. Không cần giữ entity đầy đủ trong view scope nếu màn hình chỉ hiển thị một vài trường.
+`HotelSummary` should hold only display fields such as `id`, `name`, `city`, `rating`, and reference price. There is no reason to store full entities in view scope when the screen renders only a few fields.
 
-## 4. Service tìm kiếm và điều hướng trang
+## 4. Search Service and Page Navigation
 
-Flow không nên tự viết câu truy vấn hoặc tính phân trang trong expression. Một service nhận criteria, kiểm tra tham số và trả về `HotelSearchPage`:
+The flow should not write database queries or compute pagination inside XML expressions. A service accepts criteria, validates parameters, and returns a `HotelSearchPage`:
 
 ~~~java
 package com.example.hotel.search;
@@ -229,19 +229,19 @@ public class HotelSearchService {
 }
 ~~~
 
-Đoạn code minh họa service và repository contract; `HotelRepository.search(...)` cần trả một `HotelSearchPage` theo page number và page size. Nếu trang yêu cầu vượt quá trang cuối, service đưa criteria về trang hợp lệ rồi truy vấn lại. `PAGE_SIZE` là cấu hình phía server, không nhận trực tiếp từ request.
+This snippet illustrates the service and repository contract; `HotelRepository.search(...)` must return a `HotelSearchPage` for the requested page number and page size. If the requested page exceeds the last available page, the service resets criteria to a valid page and re-queries. `PAGE_SIZE` is server-configured rather than read directly from the request.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Chuẩn hóa keyword trước khi truy vấn.
-- Chỉ chấp nhận sort key trong allowlist.
-- Kiểm tra city/category theo phạm vi dữ liệu mà người dùng được phép xem.
-- Giới hạn page size để request không yêu cầu hàng nghìn kết quả.
-- Dùng DTO và truy vấn phân trang ở database thay vì tải toàn bộ dữ liệu rồi cắt list trong Java.
+- Normalize keywords before querying.
+- Accept sort keys only from an allowlist.
+- Filter cities/categories within the data scope the user is authorized to view.
+- Cap page size so requests cannot demand thousands of rows.
+- Use DTOs and database-level pagination rather than loading all rows and slicing a list in Java.
 
-### 4.1. Chọn khách sạn phải kiểm tra lại quyền truy cập
+### 4.1. Selecting a Hotel Must Re-Check Access Permissions
 
-Một dòng xuất hiện trong kết quả không có nghĩa client được quyền mở bất kỳ ID nào mà họ gửi lên. Service chọn mục cần xác minh ID tồn tại, người dùng có quyền xem và mục vẫn hợp lệ tại thời điểm chọn:
+A row appearing in results does not mean the client is authorized to open any ID it submits. The selection service must verify that the ID exists, the user is authorized to view it, and the item remains valid at selection time:
 
 ~~~java
 public HotelSummary findSelectableHotel(
@@ -259,11 +259,11 @@ public HotelSummary findSelectableHotel(
 }
 ~~~
 
-`currentPage.contains(...)` xác nhận ID thuộc trang đang hiển thị; `findVisibleHotel(...)` phải áp dụng điều kiện quyền truy cập ở server. Không dùng riêng `selectedRow` hoặc hidden field làm căn cứ authorization.
+`currentPage.contains(...)` confirms the ID belongs to the currently displayed page; `findVisibleHotel(...)` must enforce server-side access controls. Never rely on `selectedRow` or a hidden field alone as authorization proof.
 
-## 5. Khai báo một view-state xử lý tìm kiếm và phân trang
+## 5. Declaring a view-state That Handles Search and Pagination
 
-Flow XML dưới đây giữ `searchCriteria`, `page` và `results` trong cùng view-state:
+The flow XML below retains `searchCriteria`, `page`, and `results` within the same view-state:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -296,7 +296,7 @@ Flow XML dưới đây giữ `searchCriteria`, `page` và `results` trong cùng 
                 result-type="dataModel" />
         </on-render>
 
-        <!-- Các event handler dưới đây không rời searchResults. -->
+        <!-- Event handlers below do not leave searchResults. -->
         <transition on="search">
             <evaluate expression="searchCriteria.firstPage()" />
             <render fragments="searchForm:resultsPanel" />
@@ -332,103 +332,103 @@ Flow XML dưới đây giữ `searchCriteria`, `page` và `results` trong cùng 
 </flow>
 ~~~
 
-Có bốn điểm cần chú ý:
+Four points to note:
 
-1. `searchCriteria` được khai báo bằng `<var>` trong view-state nên thuộc view scope. Nó được tạo khi vào màn hình tìm kiếm và bị hủy khi flow rời màn hình đó.
-2. `<on-render>` chạy lúc hiển thị lần đầu và trước các lần render tiếp theo, kể cả partial render. Kết quả service được lưu vào `viewScope.page`; danh sách `page.items` được bọc thành `DataModel` để hỗ trợ chọn dòng trong JSF.
-3. Transition `search`, `next`, `previous` và `clear` **không có `to`**. Chúng chỉ cập nhật criteria, yêu cầu render fragment rồi giữ nguyên state `searchResults`.
-4. Transition `select` có `to="reviewSelected"`, vì người dùng đã chọn xong một khách sạn và muốn đi tới màn hình tiếp theo.
+1. `searchCriteria` is declared via `<var>` inside the view-state, so it lives in view scope. It is created on entering the search screen and destroyed upon leaving it.
+2. `<on-render>` executes on initial display and before every subsequent render, including partial renders. The service result is stored in `viewScope.page`; `page.items` is wrapped as a `DataModel` to support row selection in JSF.
+3. Transitions `search`, `next`, `previous`, and `clear` **have no `to` attribute**. They update criteria, request fragment rendering, and stay in `searchResults`.
+4. The `select` transition specifies `to="reviewSelected"`, because the user has chosen a hotel and intends to move to the next screen.
 
-Tên bean `hotelSearchService` và `hotelSelectionAction` phải được đăng ký trong Spring ApplicationContext. Nếu view dùng Spring MVC/JSP thay vì JSF, cách lấy dòng được chọn sẽ khác; phần sau trình bày biến thể dùng ID được binding.
+Beans `hotelSearchService` and `hotelSelectionAction` must be registered in the Spring `ApplicationContext`. If your view uses Spring MVC/JSP instead of JSF, how you capture the selected row differs; a later section shows the ID-binding variant.
 
-### 5.1. Vì sao dùng on-render để tải kết quả?
+### 5.1. Why Use on-render to Load Results?
 
-`on-render` gom logic chuẩn bị dữ liệu ngay trước khi view hiển thị. Nhờ vậy, cả lần vào màn hình đầu tiên, tìm kiếm mới và chuyển trang đều đi qua cùng một chỗ tải dữ liệu.
+`on-render` centralizes data preparation right before the view renders. Consequently, initial entry, new searches, and page turns all flow through the same loading point.
 
-Trình tự một event `next`:
+Sequence of a `next` event:
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant View as searchResults view
     participant Flow as Spring Web Flow
     participant Service as HotelSearchService
-    User->>View: Nhấn Next
+    User->>View: Click Next
     View->>Flow: Event next
     Flow->>Flow: searchCriteria.nextPage(page)
     Flow->>Service: on-render: search(criteria)
-    Service-->>Flow: HotelSearchPage mới
+    Service-->>Flow: New HotelSearchPage
     Flow->>View: Render resultsPanel
-    View-->>User: Trang kết quả tiếp theo
+    View-->>User: Next page of results
 ~~~
 
-Vì `on-render` chạy ở cả lần render toàn trang và fragment, service sẽ được gọi lại sau mỗi event yêu cầu render. Đây là hành vi mong muốn để dữ liệu phản ánh page number mới. Nếu truy vấn tốn kém, tối ưu truy vấn, cache có thời hạn hoặc chỉ render fragment cần thiết; không chuyển việc tải dữ liệu vào getter của DTO.
+Because `on-render` runs on both full and partial renders, the service is re-invoked after every event requesting a render. This is intentional so the view reflects the updated page number. If the query is expensive, optimize the query, use short-lived caching, or render only the needed fragment; never move data loading into DTO getters.
 
-## 6. Giao diện JSF: bảng kết quả và event
+## 6. JSF UI: Result Table and Events
 
-Ví dụ JSF dùng `DataModel` để hiển thị danh sách và cung cấp `selectedRow`:
+JSF example using `DataModel` to display the list and supply `selectedRow`:
 
 ~~~xhtml
 <h:form id="searchForm">
 
     <h:panelGrid columns="2">
-        <h:outputLabel for="keyword" value="Tên khách sạn" />
+        <h:outputLabel for="keyword" value="Hotel Name" />
         <h:inputText id="keyword"
                      value="#{searchCriteria.keyword}" />
 
-        <h:outputLabel for="city" value="Thành phố" />
+        <h:outputLabel for="city" value="City" />
         <h:inputText id="city"
                      value="#{searchCriteria.city}" />
 
-        <h:outputLabel for="sort" value="Sắp xếp" />
+        <h:outputLabel for="sort" value="Sort By" />
         <h:selectOneMenu id="sort"
                          value="#{searchCriteria.sort}">
-            <f:selectItem itemValue="name" itemLabel="Tên" />
-            <f:selectItem itemValue="rating" itemLabel="Đánh giá" />
-            <f:selectItem itemValue="price" itemLabel="Giá" />
+            <f:selectItem itemValue="name" itemLabel="Name" />
+            <f:selectItem itemValue="rating" itemLabel="Rating" />
+            <f:selectItem itemValue="price" itemLabel="Price" />
         </h:selectOneMenu>
     </h:panelGrid>
 
-    <h:commandButton value="Tìm kiếm" action="search">
+    <h:commandButton value="Search" action="search">
         <f:ajax execute="@form" render="resultsPanel" />
     </h:commandButton>
-    <h:commandButton value="Xóa bộ lọc" action="clear">
+    <h:commandButton value="Clear Filters" action="clear">
         <f:ajax execute="@form" render="resultsPanel" />
     </h:commandButton>
 
     <h:panelGroup id="resultsPanel" layout="block">
 
         <h:outputText
-            value="Trang #{page.pageNumber + 1} / #{page.totalPages}" />
+            value="Page #{page.pageNumber + 1} / #{page.totalPages}" />
 
         <h:dataTable value="#{results}" var="hotel">
             <h:column>
-                <f:facet name="header">Tên khách sạn</f:facet>
+                <f:facet name="header">Hotel Name</f:facet>
                 <h:outputText value="#{hotel.name}" />
             </h:column>
 
             <h:column>
-                <f:facet name="header">Thành phố</f:facet>
+                <f:facet name="header">City</f:facet>
                 <h:outputText value="#{hotel.city}" />
             </h:column>
 
             <h:column>
-                <f:facet name="header">Đánh giá</f:facet>
+                <f:facet name="header">Rating</f:facet>
                 <h:outputText value="#{hotel.rating}" />
             </h:column>
 
             <h:column>
-                <h:commandLink value="Chọn" action="select" />
+                <h:commandLink value="Select" action="select" />
             </h:column>
         </h:dataTable>
 
-        <h:commandLink value="Trang trước"
+        <h:commandLink value="Previous Page"
                        action="previous"
                        rendered="#{page.hasPrevious}">
             <f:ajax execute="@form" render="resultsPanel" />
         </h:commandLink>
 
-        <h:commandLink value="Trang sau"
+        <h:commandLink value="Next Page"
                        action="next"
                        rendered="#{page.hasNext}">
             <f:ajax execute="@form" render="resultsPanel" />
@@ -438,13 +438,13 @@ Ví dụ JSF dùng `DataModel` để hiển thị danh sách và cung cấp `sel
 </h:form>
 ~~~
 
-Các command button/link phát event theo action outcome tương ứng với ID transition trong view-state. Khi người dùng chọn một dòng trong `h:dataTable`, `DataModel` xác định `selectedRow` cho event `select`. Cấu hình fragment trong flow phải khớp client ID của vùng cần render; với form có ID `searchForm` và panel có ID `resultsPanel`, ví dụ dùng `searchForm:resultsPanel`.
+Command buttons/links fire events via action outcomes matching transition IDs in the view-state. When the user clicks a row in `h:dataTable`, `DataModel` populates `selectedRow` for the `select` event. Fragment names in the flow must match the target region's client ID; with form ID `searchForm` and panel ID `resultsPanel`, the example uses `searchForm:resultsPanel`.
 
-Nếu không dùng Ajax, có thể bỏ `<render fragments="..."/>` và để SWF render lại toàn bộ view. Nếu dùng Ajax, cấu hình JSF Ajax phù hợp để request chỉ cập nhật vùng kết quả; partial rendering không tự xuất hiện chỉ vì có tên fragment trong XML.
+If not using Ajax, omit `<render fragments="..."/>` and let SWF re-render the full view. When using Ajax, configure JSF Ajax properly so requests update only the result panel; partial rendering does not happen automatically merely by listing a fragment name in XML.
 
-## 7. Chọn dòng và đưa dữ liệu qua flow scope
+## 7. Selecting a Row and Passing Data into Flow Scope
 
-`DataModel.selectedRow` tiện cho JSF, nhưng không nên coi object đó là bằng chứng quyền truy cập. Trước khi rời màn hình tìm kiếm, action cần xác minh lựa chọn và tải DTO hợp lệ cho người dùng hiện tại.
+`DataModel.selectedRow` is convenient for JSF, but never treat that object as proof of access permission. Before leaving the search screen, the action must validate the selection and load an authorized DTO for the current user.
 
 ~~~java
 package com.example.hotel.search;
@@ -475,7 +475,7 @@ public class HotelSelectionAction {
             context.getMessageContext().addMessage(
                 new MessageBuilder()
                     .error()
-                    .defaultText("Hãy chọn một khách sạn hợp lệ.")
+                    .defaultText("Please select a valid hotel.")
                     .build()
             );
             return false;
@@ -490,7 +490,7 @@ public class HotelSelectionAction {
             context.getMessageContext().addMessage(
                 new MessageBuilder()
                     .error()
-                    .defaultText("Khách sạn không còn khả dụng.")
+                    .defaultText("Hotel is no longer available.")
                     .build()
             );
             return false;
@@ -502,13 +502,13 @@ public class HotelSelectionAction {
 }
 ~~~
 
-Transition action trả về `boolean`. Theo cơ chế transition action của Web Flow, `false` ngăn transition đi tới state đích; view hiện tại được render lại và có thể hiển thị message. Khi trả về `true`, object đã kiểm tra được lưu vào `flowScope.selectedItem` để state kế tiếp dùng.
+The transition action returns `boolean`. Per Web Flow's transition-action semantics, `false` aborts the transition to the target state; the current view re-renders and can display messages. When returning `true`, the verified object is stored in `flowScope.selectedItem` for the next state.
 
-Trong ví dụ, `HotelAccessService.findVisibleHotel(...)` phải thực hiện truy vấn có kiểm tra quyền ở server. `HotelSearchService` và `HotelAccessService` là hai hợp đồng service minh họa; có thể gộp nếu kiến trúc ứng dụng phù hợp, nhưng quy tắc quyền phải được thực thi tại server.
+Here, `HotelAccessService.findVisibleHotel(...)` must run a server-side query enforcing access controls. `HotelSearchService` and `HotelAccessService` are two illustrative service contracts; they can be merged if it fits your architecture, provided authorization rules are enforced on the server.
 
-### 7.1. Dữ liệu nào nên đưa sang flowScope?
+### 7.1. Which Data Should Move to flowScope?
 
-Nếu state tiếp theo cần dữ liệu mới nhất, hãy tải lại bằng service dựa trên ID và principal:
+If the next state needs fresh details, reload them via a service using the ID and principal:
 
 ~~~xml
 <view-state id="reviewSelected" view="hotels/selected">
@@ -521,13 +521,13 @@ Nếu state tiếp theo cần dữ liệu mới nhất, hãy tải lại bằng 
 </view-state>
 ~~~
 
-Không dùng object trong flow scope làm nguồn sự thật cho giá, tình trạng phòng hoặc quyền sở hữu nếu các giá trị đó có thể thay đổi sau khi người dùng tìm kiếm.
+Do not treat an object in flow scope as the source of truth for prices, room availability, or ownership if those values can change after the user runs a search.
 
-## 8. Biến thể Spring MVC/JSP: gửi selectedItemId
+## 8. Spring MVC/JSP Variant: Submitting selectedItemId
 
-`DataModel.selectedRow` là cách thuận tiện khi dùng JSF DataTable. Với Spring MVC/JSP, một cách phổ biến là hiển thị radio button cho từng kết quả và binding `selectedItemId` vào criteria.
+`DataModel.selectedRow` is convenient when using JSF `DataTable`. With Spring MVC/JSP, a common pattern renders a radio button per result and binds `selectedItemId` onto the criteria object.
 
-Binder cần cho phép property đó:
+The binder must allow that property:
 
 ~~~xml
 <binder>
@@ -538,7 +538,7 @@ Binder cần cho phép property đó:
 </binder>
 ~~~
 
-Trong JSP, form gửi event `select` cùng ID của dòng được chọn:
+In JSP, the form emits the `select` event along with the chosen row's ID:
 
 ~~~jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -551,7 +551,7 @@ Trong JSP, form gửi event `select` cùng ID của dòng được chọn:
     <form:input path="keyword" />
     <form:input path="city" />
 
-    <button type="submit" name="_eventId_search">Tìm kiếm</button>
+    <button type="submit" name="_eventId_search">Search</button>
 
     <div id="resultsPanel">
         <c:forEach items="${page.items}" var="hotel">
@@ -563,20 +563,20 @@ Trong JSP, form gửi event `select` cùng ID của dòng được chọn:
         </c:forEach>
 
         <c:if test="${page.hasPrevious}">
-            <button type="submit" name="_eventId_previous">Trang trước</button>
+            <button type="submit" name="_eventId_previous">Previous Page</button>
         </c:if>
         <c:if test="${page.hasNext}">
-            <button type="submit" name="_eventId_next">Trang sau</button>
+            <button type="submit" name="_eventId_next">Next Page</button>
         </c:if>
-        <button type="submit" name="_eventId_select">Chọn khách sạn</button>
+        <button type="submit" name="_eventId_select">Select Hotel</button>
         <form:errors path="selectedItemId" cssClass="error" />
     </div>
 </form:form>
 ~~~
 
-Trong JSP, EL đọc `flowExecutionUrl`, `page.items` và thuộc tính của từng `hotel`. Dùng `<c:out>` cho nội dung văn bản để escape HTML. Event được phát qua tên nút `_eventId_<eventId>`. Dữ liệu `selectedItemId` được binding vào model theo binder.
+In JSP, EL reads `flowExecutionUrl`, `page.items`, and each `hotel`'s properties. Use `<c:out>` for text output to escape HTML. Events are triggered via `_eventId_<eventId>` button names. `selectedItemId` is bound to the model via the binder.
 
-Transition `select` có thể gọi action kiểm tra ID thuộc trang hiện tại và người dùng có quyền xem, sau đó lưu DTO đã xác minh vào flow scope:
+The `select` transition can call an action checking that the ID belongs to the current page and the user has view access, then store the verified DTO in flow scope:
 
 ~~~xml
 <transition on="select" to="reviewSelected">
@@ -588,7 +588,7 @@ Transition `select` có thể gọi action kiểm tra ID thuộc trang hiện t�
 </transition>
 ~~~
 
-Method `selectById(...)` thực hiện cùng quy tắc kiểm tra như action JSF: xác minh ID có trong `page.items`, truy vấn lại quyền của người dùng và chỉ ghi `flowScope.selectedItem` khi hợp lệ. Ví dụ phần thân method:
+`selectById(...)` applies the same validation rules as the JSF action: verify the ID is inside `page.items`, re-query user access, and write `flowScope.selectedItem` only when valid. Example method body:
 
 ~~~java
 public boolean selectById(
@@ -601,7 +601,7 @@ public boolean selectById(
             || !currentPage.contains(hotelId) || currentUser == null) {
         context.getMessageContext().addMessage(
             new MessageBuilder().error()
-                .defaultText("Hãy chọn một khách sạn hợp lệ.").build());
+                .defaultText("Please select a valid hotel.").build());
         return false;
     }
 
@@ -610,7 +610,7 @@ public boolean selectById(
     if (selected == null) {
         context.getMessageContext().addMessage(
             new MessageBuilder().error()
-                .defaultText("Khách sạn không còn khả dụng.").build());
+                .defaultText("Hotel is no longer available.").build());
         return false;
     }
 
@@ -619,30 +619,30 @@ public boolean selectById(
 }
 ~~~
 
-Nếu method trả về `false`, transition không rời `searchResults`. Không dùng hidden field hoặc radio value như căn cứ duy nhất cho quyền truy cập; người dùng có thể sửa request để gửi ID khác.
+If the method returns `false`, the transition stays in `searchResults`. Never rely on a hidden field or radio value alone for authorization; users can modify the request to send a different ID.
 
-## 9. Phân trang an toàn và ổn định
+## 9. Safe and Stable Pagination
 
-Phân trang không chỉ là tăng hoặc giảm số trang. Cần xử lý các trường hợp dữ liệu thay đổi, người dùng gửi event bất thường và truy vấn quá lớn.
+Pagination is more than incrementing or decrementing a page number. You must handle changing data, unexpected events, and oversized queries.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| Đang ở trang đầu, nhận event `previous` | Giữ `pageNumber = 0` |
-| Đang ở trang cuối, nhận event `next` | Không tăng page number |
-| Bộ lọc thay đổi | Reset về trang đầu |
-| Không có kết quả | `items` rỗng, `totalPages = 0`, ẩn điều khiển trang |
-| Dữ liệu bị xóa giữa hai request | Clamp page về trang hợp lệ |
-| Client gửi sort key lạ | Dùng allowlist hoặc sort mặc định |
-| Client gửi page size quá lớn | Dùng page size do server kiểm soát |
-| Người dùng chọn ID ngoài trang | Từ chối hoặc tải lại theo chính sách quyền |
+| On first page, receives `previous` event | Keep `pageNumber = 0` |
+| On last page, receives `next` event | Do not increment page number |
+| Filters change | Reset to first page |
+| No results | Empty `items`, `totalPages = 0`, hide pagination controls |
+| Data deleted between two requests | Clamp page to a valid page |
+| Client submits unknown sort key | Enforce allowlist or default sort |
+| Client submits huge page size | Use server-controlled page size |
+| User submits ID outside current page | Reject or reload per permission policy |
 
-Nếu dùng offset pagination trên bảng rất lớn, các trang sâu có thể chậm vì database phải bỏ qua nhiều bản ghi. Khi đó cân nhắc keyset/cursor pagination, nhưng vẫn giữ cùng mô hình event trong view-state: `next` thay cursor, `previous` dùng cursor lịch sử đã lưu.
+If using offset pagination on very large tables, deep pages can grow slow as the database skips many rows. Consider keyset/cursor pagination while keeping the same in-state event model: `next` advances the cursor and `previous` uses stored cursor history.
 
-Một chi tiết khác là thứ tự kết quả phải ổn định. Nếu sort theo rating nhưng nhiều khách sạn cùng rating, thêm ID làm tie-breaker để chuyển trang không lặp hoặc bỏ sót bản ghi khi dữ liệu ít thay đổi.
+Another detail is deterministic ordering. If sorting by rating when multiple hotels share the same rating, add ID as a tie-breaker so paging neither duplicates nor skips records when data changes little.
 
-## 10. Tìm kiếm và phân trang bằng Ajax fragment
+## 10. Search and Pagination with Ajax Fragments
 
-Khi danh sách dài hoặc muốn giao diện phản hồi nhanh, chỉ render vùng kết quả thay vì tải lại toàn bộ view. Trong transition, `<render fragments="..."/>` yêu cầu SWF render các fragment đã chỉ định sau khi xử lý event.
+When lists are long or you want snappier UI updates, re-render only the results region instead of reloading the entire view. Inside a transition, `<render fragments="..."/>` instructs SWF to render the specified fragments after handling the event.
 
 ~~~xml
 <transition on="next">
@@ -651,44 +651,44 @@ Khi danh sách dài hoặc muốn giao diện phản hồi nhanh, chỉ render v
 </transition>
 ~~~
 
-Vùng `searchForm:resultsPanel` là component cần render lại trong view. ID chính xác phụ thuộc view technology và naming container; với JSF, thường cần client ID đầy đủ. Nếu dùng JSP/Ajax handler khác, cấu hình fragment theo cơ chế của view technology tương ứng.
+`searchForm:resultsPanel` is the target component to re-render in the view. Exact IDs depend on the view technology and naming containers; JSF typically requires the full client ID. With JSP or other Ajax handlers, configure fragments according to that view technology's conventions.
 
-Luồng Ajax:
+Ajax flow:
 
-1. Người dùng bấm Next.
-2. View gửi event `next`.
-3. Transition tăng page number nếu còn trang.
-4. `on-render` truy vấn trang mới và cập nhật `viewScope.page`/`viewScope.results`.
-5. SWF render fragment kết quả.
-6. Phần còn lại của trang giữ nguyên.
+1. User clicks Next.
+2. View sends event `next`.
+3. Transition increments the page number if more pages exist.
+4. `on-render` queries the new page and updates `viewScope.page`/`viewScope.results`.
+5. SWF renders the results fragment.
+6. The rest of the page stays intact.
 
-`on-render` được gọi trước render toàn view và partial render. Vì vậy action này phải an toàn khi chạy nhiều lần, không ghi dữ liệu nghiệp vụ hoặc gửi email. Nó chỉ nên tải dữ liệu cần hiển thị.
+`on-render` runs before both full-view and partial renders. Therefore, this action must be idempotent/safe to run repeatedly, without writing business data or sending emails. It should only load data needed for display.
 
-## 11. Kiểm thử các event trong cùng một view-state
+## 11. Testing Events Within a Single view-state
 
-Flow test cần xác minh không chỉ nội dung trang mà cả **state hiện tại** sau từng event. `search`, `next` và `previous` phải giữ state `searchResults`; `select` hợp lệ mới chuyển sang `reviewSelected`.
+Flow tests must verify not only page contents, but also **the current state** after every event. `search`, `next`, and `previous` must keep the state at `searchResults`; only a valid `select` transitions to `reviewSelected`.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Ca kiểm thử | Event | Kết quả mong đợi |
+| Test Case | Event | Expected Outcome |
 |---|---|---|
-| Vào màn hình lần đầu | Start flow | State `searchResults`, tải trang đầu |
-| Tìm theo từ khóa | `search` | Giữ `searchResults`, page number về 0 |
-| Tìm theo city | `search` | Kết quả chỉ chứa city phù hợp |
-| Chuyển trang | `next` | Giữ state, page number tăng khi `hasNext` |
-| Quay lại | `previous` | Giữ state, page number giảm nhưng không dưới 0 |
-| Bấm Next ở trang cuối | `next` | Không vượt trang cuối |
-| Xóa filter | `clear` | Criteria về mặc định, hiển thị trang đầu |
-| Chọn kết quả hợp lệ | `select` | Chuyển `reviewSelected`, flow scope có DTO đã xác minh |
-| Không chọn dòng | `select` | Ở lại `searchResults`, có message hướng dẫn |
-| ID bị sửa trong request | `select` | Service từ chối, không mở dữ liệu trái quyền |
-| Người dùng không có quyền | `select` | Ở lại state tìm kiếm hoặc hiển thị lỗi phù hợp |
-| Không có kết quả | `search` | Danh sách rỗng, không lỗi index |
-| Refresh view | GET execution URL | Kết quả được tải lại theo criteria trong view scope |
+| Initial screen load | Start flow | State `searchResults`, loads first page |
+| Search by keyword | `search` | Stays in `searchResults`, page number resets to 0 |
+| Search by city | `search` | Results include only matching city |
+| Next page | `next` | Stays in state, page number increments when `hasNext` |
+| Previous page | `previous` | Stays in state, page number decrements without going below 0 |
+| Click Next on last page | `next` | Does not advance past last page |
+| Clear filters | `clear` | Criteria reset to defaults, displays first page |
+| Select valid result | `select` | Moves to `reviewSelected`, flow scope holds verified DTO |
+| No row selected | `select` | Stays in `searchResults`, shows guidance message |
+| Tampered ID in request | `select` | Service rejects, no unauthorized data opened |
+| Unauthorized user | `select` | Stays in search state or shows proper error |
+| No results | `search` | Empty list, no index errors |
+| Refresh view | GET execution URL | Results reload using criteria in view scope |
 
-### 11.1. Ví dụ flow execution test
+### 11.1. Flow Execution Test Example
 
-Test support SWF 2.x có thể dùng `AbstractXmlFlowExecutionTests`, `MockExternalContext`, `startFlow(...)` và `resumeFlow(...)`. Ví dụ dưới đây giả định flow XML được nạp bởi test fixture và service tìm kiếm được thay bằng fake:
+SWF 2.x test support can use `AbstractXmlFlowExecutionTests`, `MockExternalContext`, `startFlow(...)`, and `resumeFlow(...)`. The example below assumes the test fixture loads the flow XML and replaces the search service with a fake:
 
 ~~~java
 public void testSearchAndPaginationStayInOneViewState() {
@@ -723,60 +723,60 @@ public void testSearchAndPaginationStayInOneViewState() {
 }
 ~~~
 
-Test minh họa các event handler giữ nguyên state. Trong test thật, fake service phải cung cấp ít nhất hai trang để `hasNext()` trả true; mỗi context mới đại diện một request mới. Tên helper và chữ ký test base cần khớp phiên bản Spring Web Flow/test support mà dự án sử dụng.
+This test demonstrates event handlers staying in the same state. In a real test, the fake service must provide at least two pages so `hasNext()` returns true; each new context represents a new request. Helper names and test base signatures must match your project's Spring Web Flow/test-support version.
 
-### 11.2. Kiểm thử selection riêng
+### 11.2. Testing Selection Separately
 
-Với JSF `DataModel`, kiểm tra action nhận đúng dòng được chọn và chuyển sang state chi tiết. Với JSP, gửi `selectedItemId` như request parameter rồi xác minh binder/action xử lý nó. Trong cả hai trường hợp, test service authorization riêng để bảo đảm ID ngoài phạm vi người dùng bị từ chối.
+With JSF `DataModel`, verify the action receives the selected row and transitions to the detail state. With JSP, pass `selectedItemId` as a request parameter and verify the binder/action handles it. In both cases, test service authorization separately to ensure IDs outside the user's scope are rejected.
 
-Không dùng test flow unit để kết luận Ajax fragment, JSF component tree, JSP render, URL execution và Spring Security filter chain đã hoạt động. Các phần đó cần MVC/view integration test tương ứng.
+Do not conclude from flow unit tests alone that Ajax fragments, JSF component trees, JSP rendering, execution URLs, and Spring Security filter chains work properly. Those layers require matching MVC/view integration tests.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Bấm Next nhưng không đổi trang | Method `nextPage()` không cập nhật criteria hoặc page hiện tại không có trang tiếp | Kiểm tra `hasNext` và page number |
-| Bấm Next làm chuyển sang state khác | Transition có `to` ngoài ý muốn | Bỏ `to` để dùng event handler |
-| Kết quả không cập nhật sau tìm kiếm | Không gọi lại service ở `on-render` hoặc fragment không được render | Kiểm tra lifecycle và fragment ID |
-| Search chạy hai lần | Gọi service cả trong transition và `on-render` | Để transition chỉ cập nhật criteria; tải dữ liệu ở `on-render` |
-| Chọn dòng trả về null | Kết quả không được bọc thành `DataModel` hoặc view không dùng đúng data model | Dùng `result-type="dataModel"` khi cần `selectedRow` |
-| JSP không binding được selected ID | Binder chưa cho phép property hoặc tên request không khớp | Thêm `selectedItemId` vào binder |
-| Chuyển trang làm mất filter | Criteria bị tạo lại ở mỗi request hoặc đặt sai scope | Giữ criteria trong view scope của state |
-| Quay lại màn hình tìm kiếm mất điều kiện | View scope đã bị hủy khi rời state | Dùng flow scope nếu cần giữ filter qua nhiều state |
-| Trang cuối không có kết quả | Dữ liệu thay đổi hoặc page number vượt giới hạn | Clamp page number ở service |
-| Bảng lặp hoặc bỏ sót dòng giữa các trang | Sort không có tie-breaker ổn định | Thêm khóa duy nhất vào thứ tự sắp xếp |
-| Có thể chọn ID ngoài danh sách | Tin request parameter/hidden field | Kiểm tra membership và quyền ở service |
-| Ajax tải lại toàn trang | Request không phải Ajax hoặc fragment ID không đúng | Kiểm tra Ajax handler và fragment naming |
-| `on-render` gây side effect lặp | Dùng render action để ghi dữ liệu | Chỉ tải dữ liệu trong `on-render`; ghi ở transition/action phù hợp |
+| Clicking Next does not change page | `nextPage()` didn't update criteria or current page has no next page | Check `hasNext` and page number |
+| Clicking Next jumps to another state | Transition mistakenly specifies `to` | Remove `to` to make it an event handler |
+| Results fail to refresh after search | Service not called in `on-render` or fragment failed to render | Check lifecycle and fragment ID |
+| Search runs twice | Service invoked in both transition and `on-render` | Let transition only update criteria; load data in `on-render` |
+| Row selection receives null | Results not wrapped in `DataModel` or view doesn't use it | Set `result-type="dataModel"` when using `selectedRow` |
+| JSP fails to bind selected ID | Binder omits property or request parameter name mismatches | Add `selectedItemId` to `<binder>` |
+| Turning pages loses filters | Criteria recreated per request or placed in wrong scope | Keep criteria in the state's view scope |
+| Returning to search screen loses filters | View scope destroyed upon leaving state | Use flow scope if filters must persist across states |
+| Last page shows empty results | Underlying data changed or page number out of range | Clamp page number in service |
+| Rows repeat or skip across pages | Sort lacks a stable tie-breaker | Add a unique key to sort order |
+| User can select an ID not in the list | Trusting request parameters/hidden fields | Validate membership and permissions in service |
+| Ajax reloads the whole page | Non-Ajax request or wrong fragment ID | Check Ajax handler and fragment naming |
+| `on-render` triggers repeated side effects | Render action writes data | Load display data only in `on-render`; write in appropriate transition/action |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Xây dựng màn hình tìm kiếm sản phẩm trong một view-state `searchProducts`:
+Build a product search screen inside a single `searchProducts` view-state:
 
-- Bộ lọc gồm keyword, danh mục và trạng thái còn hàng.
-- Kết quả hiển thị 10 sản phẩm mỗi trang.
-- Người dùng có thể tìm kiếm, sang trang tiếp theo, quay lại và chọn một sản phẩm.
-- Khi chọn, flow chuyển tới state `reviewProduct` với DTO sản phẩm đã được service kiểm tra quyền hiển thị.
+- Filters include keyword, category, and in-stock status.
+- Results display 10 products per page.
+- Users can search, advance to the next page, go back, and select a product.
+- Upon selection, the flow transitions to `reviewProduct` with a product DTO authorized by the service.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `ProductSearchCriteria` trong view scope.
-2. Tạo `ProductSearchPage` chứa danh sách, số trang và cờ `hasNext`/`hasPrevious`.
-3. Tải kết quả trong `on-render`.
-4. Khai báo binder allowlist cho đúng các trường filter; không bind page size.
-5. Tạo event handler không có `to` cho `search`, `next`, `previous` và `clear`.
-6. Dùng `<render fragments="..."/>` để cập nhật vùng kết quả khi chạy Ajax.
-7. Thực hiện event `select` để chuyển state; kiểm tra ID và quyền người dùng ở service.
-8. Viết flow test chứng minh search/pagination ở cùng state và selection đi sang state chi tiết.
-9. Kiểm thử list rỗng, trang cuối, sort không hợp lệ và ID bị giả mạo.
-10. Nếu dùng JSP thay cho JSF, triển khai `selectedItemId` binding và so sánh với `DataModel.selectedRow`.
+1. Create `ProductSearchCriteria` in view scope.
+2. Create `ProductSearchPage` holding items, page number, and `hasNext`/`hasPrevious` flags.
+3. Load results inside `on-render`.
+4. Declare a binder allowlist for only the filter fields; do not bind page size.
+5. Add transitions without `to` for `search`, `next`, `previous`, and `clear`.
+6. Use `<render fragments="..."/>` to update the results region during Ajax requests.
+7. Implement the `select` event to change state; verify the ID and user permissions in the service.
+8. Write flow tests proving search/pagination stay in the same state and selection advances to the detail state.
+9. Test empty lists, last page, invalid sort keys, and forged IDs.
+10. If using JSP instead of JSF, implement `selectedItemId` binding and compare it with `DataModel.selectedRow`.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao event handler không có `to` giữ nguyên view-state, `on-render` tải dữ liệu vào thời điểm nào, `viewScope` khác `flowScope` ra sao, fragment rendering cập nhật vùng nào, và tại sao selection phải được xác minh ở server. Khi nắm được các điểm này, một màn hình tìm kiếm có thể xử lý nhiều thao tác liên tiếp trong cùng view-state mà flow vẫn giữ cấu trúc rõ ràng.
+**Completion criteria:** learners can explain why a transition without `to` stays in the view-state, when `on-render` loads data, how `viewScope` differs from `flowScope`, which area fragment rendering updates, and why selection must be verified on the server. Once those concepts click, a search screen can handle many consecutive actions within a single view-state while keeping the flow structure clean.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Web Flow 2.5.1 Reference Guide — [Rendering Views](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html): view-state, view scope, on-render, binding, event handlers và fragment rendering.
-- Spring Web Flow 2.5.1 Reference Guide — [JSF Integration](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): DataModel, chọn dòng trong data table và các event tìm kiếm/phân trang.
-- Spring Web Flow 2.5.1 Reference Guide — [Testing Flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/testing.html): kiểm thử flow definition và flow execution.
+- Spring Web Flow 2.5.1 Reference Guide — [Rendering Views](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html): view-state, view scope, on-render, binding, event handlers, and fragment rendering.
+- Spring Web Flow 2.5.1 Reference Guide — [JSF Integration](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): `DataModel`, row selection in data tables, and search/pagination events.
+- Spring Web Flow 2.5.1 Reference Guide — [Testing Flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/testing.html): testing flow definitions and flow executions.
 
-*Ghi chú tương thích:* Cú pháp XML và test API trong ví dụ theo Spring Web Flow 2.5.x. `DataModel.selectedRow` là cách chọn dòng phù hợp với view technology hỗ trợ Web Flow DataModel (đặc biệt JSF); với Spring MVC/JSP, dùng binding ID hoặc cơ chế chọn dòng của view. Kiểm tra API, component ID của fragment và cấu hình Ajax theo phiên bản thực tế.
+*Compatibility note:* XML syntax and test APIs in these examples follow Spring Web Flow 2.5.x. `DataModel.selectedRow` suits view technologies supporting Web Flow `DataModel` (especially JSF); for Spring MVC/JSP, use ID binding or your view technology's row-selection mechanism. Verify APIs, fragment component IDs, and Ajax setup for your actual version.

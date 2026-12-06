@@ -1,40 +1,40 @@
-# Phân biệt từ chối xác thực với thiếu quyền theo policy trong Spring Vault
+# Distinguishing Authentication Denial from Policy Permission Gaps in Spring Vault
 
-## 1. Bài toán: cùng HTTP 403 nhưng hai nguyên nhân khác nhau
+## 1. The Problem: Same HTTP 403, Two Different Causes
 
-Một dịch vụ Java sử dụng **SPRING_VAULT** kết nối HashiCorp Vault qua `VaultTemplate` để đọc cấu hình KV v2, lấy dynamic secret, gọi Transit hoặc ký chứng thư PKI. Một ngày, lời gọi đọc KV thất bại:
+A Java service using **SPRING_VAULT** connects to HashiCorp Vault via `VaultTemplate` to read KV v2 configuration, obtain dynamic secrets, call Transit, or sign PKI certificates. One day, a KV read call fails:
 
 ```text
 HTTP 403: permission denied
 ```
 
-Có hai nhóm nguyên nhân cơ bản:
+There are two fundamental root cause groups:
 
-- **Từ chối xác thực (authentication, authn):** Vault chưa chấp nhận danh tính/credential của workload, hoặc token Vault gắn vào request đã hết hạn, bị thu hồi, không hợp lệ. Ví dụ JWT Kubernetes sai service account/namespace, AppRole `secret_id` không hợp lệ.
-- **Thiếu quyền (authorization, authz):** Vault chấp nhận token nhưng các **ACL policies** hiệu lực không cho phép operation trên **logical path** đang gọi. Ví dụ ứng dụng có quyền `read` trên `kv/data/orders/*` nhưng gọi `kv/data/payments/config`.
+- **Authentication denial (authn):** Vault does not accept the workload's identity/credentials, or the Vault token attached to the request has expired, been revoked, or is invalid. For example, a Kubernetes JWT has the wrong service account/namespace, or an AppRole `secret_id` is invalid.
+- **Authorization denial (authz):** Vault accepts the token, but the effective **ACL policies** do not allow the operation on the **logical path** being called. For example, the application has `read` permission on `kv/data/orders/*` but calls `kv/data/payments/config`.
 
-**Không thể dựa riêng vào HTTP 403 để khẳng định lỗi authn hay authz.** Vault có thể sử dụng 403 cho cả token không được chấp nhận và thiếu ACL. Login thất bại cũng có thể trả 400 hoặc lỗi khác tùy auth method/phiên bản. Muốn chẩn đoán phải xét **endpoint gây lỗi**, **giai đoạn trong luồng request**, **trạng thái token**, **đường dẫn thực** và **capability hiệu lực**.
+**You cannot rely solely on HTTP 403 to claim an authn or authz error.** Vault can return 403 for both an unaccepted token and missing ACLs. Failed logins can also return 400 or other errors depending on the auth method and version. To diagnose properly, inspect the **failing endpoint**, **stage in the request flow**, **token state**, **actual path**, and **effective capabilities**.
 
-Mục tiêu bài học thuộc chương **Lỗi và khả năng phục hồi**:
+Lesson objectives in the **Errors and Resilience** chapter:
 
-1. Hiểu cơ chế kiểm tra identity, token, policy của Vault.
-2. Phân biệt lỗi xảy ra khi login/renew token với lỗi ở secrets engine/System API.
-3. Kiểm tra bằng Vault CLI và `sys/capabilities-self` mà không làm lộ token/secret.
-4. Xử lý lỗi an toàn trong Spring Vault và biết khi nào retry hoặc fail closed.
-5. Thiết kế policy và integration test riêng cho hai nhóm lỗi.
+1. Understand how Vault evaluates identity, tokens, and policies.
+2. Distinguish failures during token login/renewal from failures at a secrets engine or System API.
+3. Inspect with Vault CLI and `sys/capabilities-self` without exposing tokens or secrets.
+4. Handle errors safely in Spring Vault and know when to retry or fail closed.
+5. Design separate policies and integration tests for both error categories.
 
-## 2. Hai cổng bảo vệ của HashiCorp Vault
+## 2. HashiCorp Vault's Two Security Gates
 
-### 2.1. Xác thực: Vault có chấp nhận danh tính không?
+### 2.1. Authentication: Does Vault Accept the Identity?
 
-| Cơ chế | Dữ liệu chứng minh danh tính | Những gì Vault kiểm tra | Thành công khi |
+| Mechanism | Identity Proof | What Vault Checks | Succeeds When |
 | --- | --- | --- | --- |
-| Kubernetes auth | Service account JWT và role | Role, chữ ký/issuer/audience khi áp dụng, service account/namespace được ràng buộc | Cấp token Vault theo role |
-| AppRole | `role_id` và thường là `secret_id` | Role hợp lệ, Secret ID còn hạn/còn lượt dùng, CIDR và giới hạn khác nếu cấu hình | Cấp token Vault theo role |
-| JWT/OIDC | JWT hoặc luồng OIDC | Issuer, audience, signature, claims/bound claims | Cấp token Vault và identity tương ứng |
-| Token auth | Token Vault đã được cấp | Token tồn tại, còn hiệu lực, chưa bị revoke và hợp lệ trong phạm vi request | Token có thể được đánh giá ACL |
+| Kubernetes auth | Service account JWT and role | Role, signature/issuer/audience when applicable, bound service account/namespace | Issues a Vault token for the role |
+| AppRole | `role_id` and usually `secret_id` | Valid role, Secret ID unexpired/has remaining uses, CIDR and other restrictions if configured | Issues a Vault token for the role |
+| JWT/OIDC | JWT or OIDC flow | Issuer, audience, signature, claims/bound claims | Issues a Vault token and corresponding identity |
+| Token auth | Previously issued Vault token | Token exists, is valid, is not revoked, and is valid within request scope | Token can proceed to ACL evaluation |
 
-Ví dụ request đăng nhập cho một workload Kubernetes:
+Example login request for a Kubernetes workload:
 
 ```http
 POST /v1/auth/kubernetes/login
@@ -46,20 +46,20 @@ Content-Type: application/json
 }
 ```
 
-Đây là request **minh họa**. Auth mount có thể được cấu hình với tên khác `kubernetes/`. Nếu role không chấp nhận service account/namespace của JWT, Vault từ chối login và **không phát hành token mới từ lần đăng nhập đó**. Tăng quyền `read` cho KV không giải quyết được ràng buộc của Kubernetes auth.
+This is an **illustrative** request. The auth mount may be configured under a name other than `kubernetes/`. If the role does not accept the JWT's service account/namespace, Vault rejects the login and **does not issue a new token from that login attempt**. Granting extra `read` permission on KV will not fix Kubernetes auth bindings.
 
-Không ghi JWT, AppRole Secret ID, token Vault hoặc nội dung request login đầy đủ vào log.
+Do not log the JWT, AppRole Secret ID, Vault token, or full login request body.
 
-### 2.2. Phân quyền: danh tính đã được nhận có thể làm gì?
+### 2.2. Authorization: What Can the Authenticated Identity Do?
 
-Một request nghiệp vụ có token hợp lệ:
+A business request carrying a valid token:
 
 ```http
 GET /v1/kv/data/orders/config
 X-Vault-Token: <VALID_WORKLOAD_TOKEN>
 ```
 
-Nếu KV v2 mount tại `kv/`, logical path mà Vault ACL kiểm tra là `kv/data/orders/config`. Policy HCL tối thiểu:
+If KV v2 is mounted at `kv/`, the logical path evaluated by Vault ACLs is `kv/data/orders/config`. Minimal HCL policy:
 
 ```hcl
 path "kv/data/orders/*" {
@@ -67,62 +67,62 @@ path "kv/data/orders/*" {
 }
 ```
 
-Policy này cho phép đọc nhánh orders tương ứng; nó **không** tự cho phép đọc payments, LIST metadata KV v2, ghi secrets hay quản trị `sys/*`. Token có thể login thành công nhưng vẫn nhận 403 nếu thiếu capability trên path đang gọi.
+This policy allows reading the corresponding orders branch; it does **not** automatically allow reading payments, LISTing KV v2 metadata, writing secrets, or administering `sys/*`. A token can log in successfully yet still receive 403 if it lacks the required capability on the target path.
 
-Một số endpoint quản trị hệ thống còn yêu cầu `sudo` ngoài capability thao tác. `sudo` là quyền bổ sung cho endpoint root-protected, không đồng nghĩa với root token và không tự cấp mọi quyền.
+Some system administration endpoints also require `sudo` in addition to the operation capability. `sudo` is an extra privilege for root-protected endpoints, is not equivalent to a root token, and does not implicitly grant all permissions.
 
-### 2.3. Luồng kiểm tra tổng quan
+### 2.3. Overall Verification Flow
 
 ```mermaid
 flowchart TD
-    A[Java cần gọi Vault] --> B{Có token Vault hợp lệ?}
-    B -->|Chưa| C[Login hoặc làm mới session theo workload]
-    C --> D{Xác thực được chấp nhận?}
-    D -->|Không| E[Lỗi AUTHN: role, JWT, Secret ID, token]
-    D -->|Có| F[Nhận Vault token và policies]
-    B -->|Có| G[Gửi request nghiệp vụ]
+    A[Java needs to call Vault] --> B{Has valid Vault token?}
+    B -->|No| C[Log in or refresh workload session]
+    C --> D{Authentication accepted?}
+    D -->|No| E[AUTHN error: role, JWT, Secret ID, token]
+    D -->|Yes| F[Receive Vault token and policies]
+    B -->|Yes| G[Send business request]
     F --> G
-    G --> H{Token được Vault chấp nhận?}
-    H -->|Không| I[Token không hợp lệ/hết hạn/revoked]
-    H -->|Có| J{ACL cho phép operation/path?}
-    J -->|Không| K[Lỗi AUTHZ: thiếu capability/policy]
-    J -->|Có| L[Engine xử lý request]
-    L --> M[Thành công hoặc lỗi nghiệp vụ/backend khác]
+    G --> H{Token accepted by Vault?}
+    H -->|No| I[Token invalid/expired/revoked]
+    H -->|Yes| J{ACL allows operation/path?}
+    J -->|No| K[AUTHZ error: missing capability/policy]
+    J -->|Yes| L[Engine processes request]
+    L --> M[Success or other business/backend error]
 ```
 
-Trong Spring Vault, session manager có thể login để lấy token **khi `VaultTemplate.read(...)` được gọi**. Vì vậy lỗi authn có thể lộ ra ngay tại dòng code đọc secret, dù bản thân lỗi nằm ở bước lấy token.
+In Spring Vault, the session manager may log in to acquire a token **when `VaultTemplate.read(...)` is called**. Consequently, an authn failure can surface at the secret-reading call site even though the failure occurred during token acquisition.
 
-## 3. Các dấu hiệu thực tế và giới hạn của mã HTTP
+## 3. Practical Symptoms and the Limits of HTTP Status Codes
 
-| Quan sát | Giả thuyết cần kiểm chứng | Kiểm tra tiếp |
+| Observation | Hypothesis to Verify | Next Check |
 | --- | --- | --- |
-| `auth/kubernetes/login` bị từ chối | JWT, role, service account, namespace hoặc audience không hợp lệ | Kiểm tra role và ràng buộc auth method |
-| `auth/approle/login` bị từ chối | Sai Role ID/Secret ID, TTL/uses/CIDR | Kiểm tra cấp phát và vòng đời Secret ID |
-| Đọc `kv/data/orders/config` trả 403 | Token invalid/expired **hoặc** thiếu `read` | Token lookup, capabilities-self trên path thực |
-| GET đọc KV thành công nhưng LIST thất bại | Thiếu `list` ở nhánh `metadata/` | Kiểm tra operation LIST và ACL KV v2 |
-| Gọi `sys/mounts` trả 403 | Thiếu ACL và có thể thiếu `sudo` | Capability trên endpoint hệ thống |
-| Transit/PKI POST trả 403 | Token hết hạn hoặc thiếu `update` | Token và path `transit/encrypt/:key` / `pki/sign/:role` |
-| Nhận 404 | Secret/mount/path/version sai hoặc route không tồn tại | Kiểm tra mount, KV v1/v2, endpoint |
-| Nhận 400 | Body/schema sai, hoặc thông tin login không được chấp nhận tùy backend | Giai đoạn/endpoint và lỗi đã lọc bí mật |
-| Lỗi TLS handshake, DNS, timeout | Không thiết lập kết nối tới Vault thành công | CA trust, hostname, proxy, network |
+| `auth/kubernetes/login` rejected | Invalid JWT, role, service account, namespace, or audience | Inspect role and auth method bindings |
+| `auth/approle/login` rejected | Wrong Role ID/Secret ID, TTL/uses/CIDR | Inspect Secret ID issuance and lifecycle |
+| Reading `kv/data/orders/config` returns 403 | Invalid/expired token **or** missing `read` | Token lookup, `capabilities-self` on the actual path |
+| KV GET succeeds but LIST fails | Missing `list` on the `metadata/` branch | Check LIST operation and KV v2 ACL |
+| Calling `sys/mounts` returns 403 | Missing ACL and possibly missing `sudo` | Capability on the system endpoint |
+| Transit/PKI POST returns 403 | Expired token or missing `update` | Token and path `transit/encrypt/:key` / `pki/sign/:role` |
+| Receive 404 | Wrong secret/mount/path/version or nonexistent route | Check mount, KV v1/v2, endpoint |
+| Receive 400 | Invalid body/schema, or rejected login info depending on backend | Stage/endpoint and secret-filtered error |
+| TLS handshake, DNS, timeout error | Failed to establish connection to Vault | CA trust, hostname, proxy, network |
 
-Đừng suy luận “403 luôn là policy thiếu quyền” hoặc “401 luôn là token sai”. Tài liệu và triển khai của từng auth method có thể khác nhau. Quan trọng nhất là phân biệt **request login** với **request có token tới endpoint được bảo vệ**.
+Do not infer that "403 is always a missing policy permission" or "401 is always a bad token". Documentation and behavior can vary across auth methods. The most important distinction is between a **login request** and a **token-authenticated request to a protected endpoint**.
 
-## 4. Nhận diện vị trí lỗi trong Spring Vault
+## 4. Pinpointing Failure Location in Spring Vault
 
-Luồng cơ bản:
+Basic flow:
 
-1. Ứng dụng cấu hình Vault endpoint, TLS, namespace và phương thức auth (Kubernetes auth, AppRole, JWT/OIDC hoặc token).
-2. Spring Vault nhận token thông qua `ClientAuthentication` và cơ chế quản lý phiên đăng nhập/token được cấu hình, nếu cần.
-3. `VaultTemplate` thực hiện GET/POST tới logical path của KV/Transit/PKI hoặc System API.
-4. Vault kiểm tra tính hợp lệ của token và ACL.
-5. Engine xử lý request và Spring Vault nhận response hoặc ném exception.
+1. The application configures the Vault endpoint, TLS, namespace, and auth method (Kubernetes auth, AppRole, JWT/OIDC, or token).
+2. Spring Vault obtains a token via `ClientAuthentication` and the configured session/token manager if needed.
+3. `VaultTemplate` executes GET/POST against the logical path of KV/Transit/PKI or System API.
+4. Vault validates token validity and ACLs.
+5. The engine processes the request and Spring Vault receives the response or throws an exception.
 
-Lỗi ở bước **2** thường liên quan login/session; lỗi ở bước **3–4** có thể liên quan token hiện tại, quyền trên path hoặc namespace. Exception Java xuất hiện tại lời gọi `VaultTemplate` chưa đủ để xác định giai đoạn gây lỗi; cần xem request nào thực sự bị từ chối.
+Errors at step **2** usually relate to login/session; errors at steps **3–4** may relate to the current token, path permissions, or namespace. The Java exception thrown at the `VaultTemplate` call is not enough to identify the failing stage; you must check which request was actually rejected.
 
-### 4.1. Ví dụ Java đọc một secret KV v2
+### 4.1. Java Example Reading a KV v2 Secret
 
-Giả sử môi trường đã cấu hình bean `VaultTemplate` và mount `kv/` là KV v2:
+Assume the environment has configured a `VaultTemplate` bean and mount `kv/` is KV v2:
 
 ```java
 import java.util.Map;
@@ -147,7 +147,7 @@ public class OrderConfigReader {
             throw new IllegalStateException("Missing orders configuration");
         }
 
-        // KV v2 chứa giá trị secret ở response.data.data.
+        // KV v2 holds the secret values in response.data.data.
         Object raw = response.getData().get("data");
         if (!(raw instanceof Map<?, ?> values)) {
             throw new IllegalStateException("Unexpected KV v2 response");
@@ -160,31 +160,31 @@ public class OrderConfigReader {
 }
 ```
 
-Đây là ví dụ đọc cấp thấp để minh họa **logical path thực tế**. Khi làm việc với KV v2 bình thường, nên cân nhắc API chuyên biệt `opsForKeyValue("kv", KeyValueBackend.KV_2)` để thư viện quản lý nhánh `data/`, metadata và phiên bản.
+This is a low-level read example to illustrate the **actual logical path**. When working with KV v2 normally, consider using the dedicated `opsForKeyValue("kv", KeyValueBackend.KV_2)` API so the library manages the `data/` prefix, metadata, and versions.
 
-Nếu dòng `vaultTemplate.read(PATH)` thất bại, có thể là lỗi login/token ở session manager hoặc ACL ở GET `kv/data/orders/config`. Không vội coi riêng `VaultTemplate` là nguyên nhân, cũng không bỏ qua cơ chế xác thực.
+If `vaultTemplate.read(PATH)` fails, it could be a login/token failure in the session manager or an ACL failure on `GET kv/data/orders/config`. Do not immediately blame `VaultTemplate` alone, nor overlook the authentication mechanism.
 
-### 4.2. Phân loại lỗi ở ranh giới ứng dụng
+### 4.2. Error Classification at the Application Boundary
 
-| Nhóm lỗi ứng dụng | Dấu hiệu đủ để điều tra | Cách xử lý |
+| Application Error Group | Evidence Sufficient for Investigation | Handling Approach |
 | --- | --- | --- |
-| `LOGIN_REJECTED` | Auth/login bị từ chối; không nhận token mới | Kiểm tra role, JWT/Secret ID, mount auth |
-| `TOKEN_INVALID_OR_EXPIRED` | Token đang dùng không được Vault chấp nhận | Refresh/relogin đúng cơ chế, có giới hạn |
-| `ACL_DENIED` | Token còn hợp lệ, capability trên logical path không cho phép request | Xem policy và role; không retry mù |
-| `RESOURCE_NOT_FOUND` | Path/mount hợp lệ nhưng dữ liệu không có | Xử lý vắng mặt theo nghiệp vụ |
-| `BAD_REQUEST_OR_CONFIG` | Schema/body/path/version không đúng | Sửa request, không tự nâng quyền |
-| `VAULT_UNAVAILABLE` | 429, lỗi 5xx hoặc kết nối/timeout tạm thời | Backoff và circuit breaker khi phù hợp |
+| `LOGIN_REJECTED` | Auth/login rejected; no new token received | Check role, JWT/Secret ID, auth mount |
+| `TOKEN_INVALID_OR_EXPIRED` | Current token is not accepted by Vault | Refresh/re-login via proper mechanism, bounded |
+| `ACL_DENIED` | Token is valid, capability on logical path does not permit request | Review policy and role; do not blindly retry |
+| `RESOURCE_NOT_FOUND` | Path/mount is valid but data does not exist | Handle absence per business rules |
+| `BAD_REQUEST_OR_CONFIG` | Schema/body/path/version is incorrect | Fix request; do not escalate permissions |
+| `VAULT_UNAVAILABLE` | 429, 5xx errors, or temporary connection/timeout issues | Backoff and circuit breaker when appropriate |
 
-Những tên như `LOGIN_REJECTED` là **nhãn nghiệp vụ gợi ý**, không phải tên exception chuẩn bắt buộc của Spring Vault. Cơ chế exception của Spring Vault/Spring Framework tùy phiên bản; hãy lấy status từ exception/response được hỗ trợ và kết hợp *endpoint/giai đoạn*. Không phân loại bằng một đoạn văn bản lỗi có thể thay đổi.
+Names like `LOGIN_REJECTED` are **suggested business labels**, not mandatory standard Spring Vault exception names. Spring Vault/Spring Framework exception types depend on the version; extract status from supported exceptions/responses and combine with *endpoint/stage*. Do not classify based on an error message string that may change.
 
-## 5. Bước một: kiểm tra xác thực theo workload
+## 5. Step One: Verify Workload Authentication
 
-### Kubernetes auth
+### Kubernetes Auth
 
-Xác minh lần lượt: auth mount, tên role, service account của pod, namespace Kubernetes, projected JWT, audience nếu cấu hình, thời gian token, kết nối Vault với Kubernetes API/reviewer token và các bound claims. Ví dụ role dưới đây chỉ mang tính minh họa trong Vault test đã có Kubernetes auth:
+Check in order: auth mount, role name, pod service account, Kubernetes namespace, projected JWT, audience if configured, token timing, Vault connectivity to the Kubernetes API/reviewer token, and bound claims. The role example below is solely illustrative in a test Vault with Kubernetes auth configured:
 
 ```bash
-# Người quản trị thao tác trên môi trường test đã cấu hình Kubernetes auth.
+# An administrator runs this in a test environment with Kubernetes auth configured.
 vault write auth/kubernetes/role/orders-service \
   bound_service_account_names=orders \
   bound_service_account_namespaces=apps \
@@ -192,56 +192,56 @@ vault write auth/kubernetes/role/orders-service \
   ttl=1h
 ```
 
-Pod chạy với service account `orders` tại namespace `apps` có thể đáp ứng ràng buộc này. Nhưng để đọc được `kv/data/orders/config`, token sau login còn phải có quyền `read` từ policy `orders-read`. Role đúng không đồng nghĩa policy đủ.
+A pod running with service account `orders` in namespace `apps` can satisfy this binding. However, to read `kv/data/orders/config`, the post-login token must also have `read` permission from policy `orders-read`. A valid role does not guarantee sufficient policy permissions.
 
-### AppRole auth
+### AppRole Auth
 
-Với AppRole, kiểm tra `role_id`, `secret_id`, nguồn cấp phát, TTL/số lần sử dụng của Secret ID, ràng buộc CIDR nếu có và auth mount của AppRole. Nếu Secret ID đã hết hạn hoặc bị thu hồi, thêm quyền cho KV không thể làm thông tin đăng nhập ấy trở nên hợp lệ.
+For AppRole, verify `role_id`, `secret_id`, issuer source, Secret ID TTL/usage count, CIDR restrictions if any, and the AppRole auth mount. If the Secret ID has expired or been revoked, adding KV permissions cannot make those credentials valid.
 
-### JWT/OIDC và token auth
+### JWT/OIDC and Token Auth
 
-Với JWT/OIDC, kiểm tra issuer, audience, thời hạn JWT và claims so với role. Với token auth, đối chiếu nguồn cung cấp token, TTL/renewability, phạm vi namespace và trạng thái revoke. Không in token/JWT đầy đủ ra log, terminal output hay chat để so sánh.
+For JWT/OIDC, verify issuer, audience, JWT expiration, and claims against the role. For token auth, verify token provenance, TTL/renewability, namespace scope, and revocation status. Never print full tokens/JWTs to logs, terminal output, or chat for comparison.
 
-**Nguyên tắc:** chỉ sau khi xác nhận Vault chấp nhận identity hoặc token, mới dùng các bước kiểm tra quyền ACL để giải thích request nghiệp vụ bị từ chối.
+**Principle:** only after confirming that Vault accepts the identity or token should you use ACL permission checks to explain a rejected business request.
 
-## 6. Bước hai: xác minh đúng token hiện hành
+## 6. Step Two: Verify the Exact Active Token
 
-Token được kiểm tra phải là **token thực sự gửi trong request gây lỗi**. Token trong máy của administrator có policy cao hơn token của ứng dụng; dùng token admin để chạy thử có thể che mất lỗi thực.
+The token being inspected must be **the token actually sent in the failing request**. A token on an administrator's workstation has broader policies than an application token; testing with an admin token can mask the real bug.
 
-Trong môi trường test, với Vault CLI đã đăng nhập bằng đúng danh tính cần kiểm tra:
+In a test environment, using Vault CLI logged in with the exact identity under investigation:
 
 ```bash
-# Kiểm tra TTL và metadata được phép xem của token hiện tại.
+# Check TTL and permitted metadata of the current token.
 vault token lookup -self
 
-# Kiểm tra quyền hiệu lực trên đúng logical path.
+# Check effective permissions on the exact logical paths.
 vault token capabilities -self kv/data/orders/config
 vault token capabilities -self kv/data/payments/config
 vault token capabilities -self kv/metadata/orders/
 ```
 
-Các trường thường có ích:
+Typically useful fields:
 
-| Trường | Cách diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `ttl` và thời điểm hết hạn | Token còn được Vault chấp nhận không? |
-| `renewable`, `period` nếu có | Có cơ chế renew hay phải reauthenticate? |
-| `policies`/`token_policies`/`identity_policies` | Những policy đang góp phần tạo quyền |
-| `entity_id` hoặc auth metadata khi có | Token có thuộc identity/role mong đợi không? |
-| Namespace | Token và endpoint có ở cùng phạm vi không? |
+| `ttl` and expiration timestamp | Is the token still accepted by Vault? |
+| `renewable`, `period` if present | Can it be renewed or must it re-authenticate? |
+| `policies`/`token_policies`/`identity_policies` | Policies contributing to effective permissions |
+| `entity_id` or auth metadata when present | Does the token belong to the expected identity/role? |
+| Namespace | Are the token and endpoint in the same scope? |
 
-Token lookup/capabilities-self có thể không dùng được nếu token hết hạn hoặc policy bị hạn chế. Khi đó, operator cần sử dụng quy trình chẩn đoán/audit phù hợp; không cấp thêm quyền rộng chỉ để tiện điều tra.
+Token lookup/`capabilities-self` may fail if the token has expired or policies are restrictive. In that case, operators must use appropriate diagnostic/audit workflows; do not grant broad permissions just for debugging convenience.
 
-### 6.1. Phân biệt hai kết quả
+### 6.1. Distinguishing Two Outcomes
 
-- **Token hợp lệ + capabilities trả `deny`:** dấu hiệu mạnh cho thấy **ACL không cho phép path**.
-- **Token lookup/capabilities-self cũng bị từ chối:** chưa chứng minh ACL của path nghiệp vụ sai. Có thể token không còn hợp lệ, request đến sai namespace hoặc quyền/endpoint kiểm tra bị hạn chế.
+- **Valid token + capabilities returns `deny`:** strong evidence that **ACL forbids the path**.
+- **Token lookup/`capabilities-self` is also denied:** does not yet prove the business path ACL is wrong. The token may no longer be valid, the request may be targeting the wrong namespace, or inspection permissions/endpoints may be restricted.
 
-Một token đã được phát hành với policy đúng từ trước cũng có thể hết hạn hoặc bị revoke. Khi đó lỗi xuất hiện sau thời gian ứng dụng chạy ổn định, dù code và policy path chưa đổi.
+A token previously issued with the right policy can also expire or be revoked. When that happens, errors appear after the application has been running smoothly for a while, even though neither code nor policy paths changed.
 
-## 7. Bước ba: xem capability trên đúng logical path
+## 7. Step Three: Inspect Capabilities on the Exact Logical Path
 
-Giả sử KV v2 có mount `kv/`. Policy cho dịch vụ orders chỉ đọc giá trị:
+Suppose KV v2 is mounted at `kv/`. A read-only policy for the orders service:
 
 ```hcl
 path "kv/data/orders/*" {
@@ -249,7 +249,7 @@ path "kv/data/orders/*" {
 }
 ```
 
-Muốn **liệt kê tên key** trong KV v2, cần capability ở nhánh metadata:
+To **list key names** in KV v2, you need a capability on the metadata branch:
 
 ```hcl
 path "kv/metadata/orders/*" {
@@ -257,18 +257,18 @@ path "kv/metadata/orders/*" {
 }
 ```
 
-| Thao tác | Logical path ví dụ | Capability thường cần |
+| Operation | Example Logical Path | Typical Required Capability |
 | --- | --- | --- |
-| GET secret KV v2 | `kv/data/orders/config` | `read` |
-| LIST tên key KV v2 | `kv/metadata/orders/` | `list` |
-| Ghi secret KV v2 | `kv/data/orders/config` | `create` hoặc `update` theo thao tác |
-| Mã hóa Transit | `transit/encrypt/orders-key` | `update` |
-| Ký CSR qua PKI | `pki/sign/orders-role` | `update` |
-| Đọc mount qua System API | `sys/mounts` | Quyền System API tương ứng, có thể cần `sudo` |
+| GET KV v2 secret | `kv/data/orders/config` | `read` |
+| LIST KV v2 key names | `kv/metadata/orders/` | `list` |
+| Write KV v2 secret | `kv/data/orders/config` | `create` or `update` depending on operation |
+| Transit encryption | `transit/encrypt/orders-key` | `update` |
+| Sign CSR via PKI | `pki/sign/orders-role` | `update` |
+| Read mounts via System API | `sys/mounts` | Corresponding System API permission, possibly requiring `sudo` |
 
-Không thêm `/v1/` vào policy HCL. Nếu KV mount thực sự tên `secret/`, policy cũng cần dùng `secret/data/...`. Với KV v1, API không có lớp `data/metadata` theo KV v2. Sai mount/version rất dễ bị nhầm với lỗi policy.
+Do not include `/v1/` in HCL policies. If the KV mount is actually named `secret/`, the policy must likewise use `secret/data/...`. For KV v1, the API does not have the KV v2 `data/metadata` split. Mount/version mismatches are easily mistaken for policy errors.
 
-### 7.1. Kiểm tra bằng sys/capabilities-self
+### 7.1. Checking via `sys/capabilities-self`
 
 ```http
 POST /v1/sys/capabilities-self
@@ -284,7 +284,7 @@ Content-Type: application/json
 }
 ```
 
-Phản hồi **minh họa**:
+**Illustrative** response:
 
 ```json
 {
@@ -296,25 +296,25 @@ Phản hồi **minh họa**:
 }
 ```
 
-Đây chỉ là ví dụ về **khả năng trả quyền hiệu lực theo path**; định dạng response phụ thuộc hình thức gọi API/phiên bản Vault. Nếu token hợp lệ, kết quả `deny` trên `kv/metadata/orders/` giải thích việc GET value thành công nhưng LIST key không được phép.
+This is only an example of **returning effective permissions per path**; the response format depends on the API invocation method and Vault version. If the token is valid, `deny` on `kv/metadata/orders/` explains why GET value succeeds while LIST keys is forbidden.
 
-Không gửi token thật vào hệ thống ghi nhận sự cố không được phê duyệt. Dùng quy trình kiểm tra của operator với danh tính thích hợp và audit log của Vault.
+Do not submit real tokens into unapproved incident tracking systems. Use operator verification workflows with an appropriate identity and Vault audit logs.
 
-## 8. Bước bốn: kiểm tra cấu hình client và endpoint
+## 8. Step Four: Verify Client and Endpoint Configuration
 
-| Thành phần | Các lỗi hay bị nhầm với ACL |
+| Component | Errors Commonly Mistaken for ACLs |
 | --- | --- |
-| `VAULT_ADDR`/endpoint | Nhầm Vault dev, staging và production |
-| TLS trust | CA/hostname không khớp; handshake fail trước khi xác thực |
-| Namespace Enterprise | Token hợp lệ ở namespace khác, hoặc policy không cùng phạm vi |
-| Auth mount | `auth/kubernetes` thực tế được mount tên khác |
-| Role | Pod/login chọn role không tương ứng workload |
-| KV mount | Dùng `kv/` trong code nhưng mount thực tên `secret/` |
-| KV version | Dùng path KV v1 cho KV v2 hoặc thiếu `data/metadata` |
-| Session manager | Token cache cũ, renew/relogin fail hoặc token tĩnh đã hết hạn |
-| Proxy/network | 403 do proxy/WAF khác với phản hồi ACL thật của Vault |
+| `VAULT_ADDR`/endpoint | Mixing up dev, staging, and production Vault |
+| TLS trust | CA/hostname mismatch; handshake fails before authentication |
+| Enterprise Namespace | Token valid in another namespace, or policy in a different scope |
+| Auth mount | `auth/kubernetes` is actually mounted under a different name |
+| Role | Pod/login selects a role that does not match the workload |
+| KV mount | Code uses `kv/` while the actual mount is named `secret/` |
+| KV version | Using KV v1 paths for KV v2 or omitting `data/metadata` |
+| Session manager | Stale cached token, renewal/re-login failure, or expired static token |
+| Proxy/network | 403 from a proxy/WAF differs from an actual Vault ACL response |
 
-**TLS thất bại không phải lỗi Vault ACL**; các bước kiểm tra token và policy chỉ có ý nghĩa sau khi client kết nối đúng server Vault qua TLS hợp lệ. Nếu response đến từ proxy, phải xác định nguồn phát status trước khi kết luận Vault từ chối.
+**TLS failure is not a Vault ACL error**; token and policy checks only make sense after the client connects to the right Vault server over valid TLS. If a response comes from a proxy, determine the status origin before concluding Vault denied the request.
 
 ```mermaid
 sequenceDiagram
@@ -324,52 +324,52 @@ sequenceDiagram
     participant Auth as Vault Auth
     participant Vault as Vault ACL
     participant KV as KV v2
-    Java->>Session: Cần token cho VaultTemplate.read()
-    alt Chưa có token hợp lệ
+    Java->>Session: Needs token for VaultTemplate.read()
+    alt No valid token yet
         Session->>Auth: auth/kubernetes/login
-        alt Login bị từ chối
-            Auth-->>Session: 400/403 tùy lỗi
-            Session-->>Java: Lỗi xác thực
-        else Login thành công
+        alt Login rejected
+            Auth-->>Session: 400/403 depending on error
+            Session-->>Java: Authentication error
+        else Login succeeds
             Auth-->>Session: Vault token + policies
         end
     end
-    Session-->>Java: Token hiện hành
+    Session-->>Java: Active token
     Java->>Vault: GET kv/data/orders/config
-    alt Token không hợp lệ hoặc hết hạn
-        Vault-->>Java: 403 / lỗi token
-    else Token hợp lệ nhưng thiếu read
+    alt Token invalid or expired
+        Vault-->>Java: 403 / token error
+    else Token valid but missing read
         Vault-->>Java: 403 permission denied
-    else Token có quyền read
-        Vault->>KV: Đọc secret
-        KV-->>Java: 200 hoặc 404 nếu secret không tồn tại
+    else Token has read permission
+        Vault->>KV: Read secret
+        KV-->>Java: 200 or 404 if secret does not exist
     end
 ```
 
-## 9. Retry, refresh session và fail closed
+## 9. Retry, Session Refresh, and Fail Closed
 
-**Không retry mọi HTTP 403 vô hạn.** Chọn phản ứng theo nguyên nhân:
+**Do not retry every HTTP 403 infinitely.** Choose the response according to the root cause:
 
-| Tình huống | Retry có ích? | Hành động |
+| Scenario | Is Retry Useful? | Action |
 | --- | --- | --- |
-| Role, JWT hoặc AppRole Secret ID sai | Không với cùng credential | Kiểm tra/cập nhật nguồn identity theo quy trình |
-| Token Vault hết hạn, auth method vẫn hoạt động | Có thể refresh/relogin giới hạn | Dùng session lifecycle, kiểm tra token mới |
-| Token bị revoke | Chỉ khi workflow cấp lại identity hợp lệ | Đừng hồi sinh token bị thu hồi theo đường vòng |
-| Token hợp lệ nhưng ACL `deny` | Không nếu policy không thay đổi | Fail closed; sửa policy/path qua quy trình kiểm soát |
-| Vault 429, 5xx hoặc timeout | Có thể, tùy endpoint | Exponential backoff, jitter, giới hạn số lần |
-| Secret không tồn tại (404) | Tùy nghiệp vụ | Không tự fallback sang secret không kiểm soát |
+| Wrong role, JWT, or AppRole Secret ID | No with the same credentials | Inspect/update the identity source via proper process |
+| Vault token expired, auth method still healthy | Bounded refresh/re-login is possible | Use session lifecycle, verify new token |
+| Token revoked | Only when workflow re-issues a valid identity | Do not resurrect a revoked token via workarounds |
+| Valid token but ACL `deny` | No unless policy changes | Fail closed; fix policy/path through controlled change process |
+| Vault 429, 5xx, or timeout | Possibly, depending on endpoint | Exponential backoff, jitter, bounded attempts |
+| Secret does not exist (404) | Depends on business logic | Do not fall back to an uncontrolled secret |
 
-Khi không đọc được secret vì thiếu quyền, không chuyển sang log/cache plaintext vô thời hạn, secret ở môi trường khác hoặc token root. Với cache hợp lệ, cần chính sách TTL, quyền truy cập, encryption at rest và cơ chế vô hiệu khi credential bị thu hồi.
+When a secret cannot be read due to missing permissions, never fall back to indefinite plaintext logs/caches, secrets from another environment, or a root token. For valid caches, enforce TTL policies, access controls, encryption at rest, and invalidation upon credential revocation.
 
-### 9.1. Retry phụ thuộc tác dụng phụ
+### 9.1. Side-Effect-Aware Retries
 
-Một số endpoint có thể tạo tài nguyên: GET dynamic database credential phát sinh lease, POST ký chứng thư PKI, tạo Transit data key hoặc rotate khóa. Nếu timeout xảy ra sau khi Vault xử lý thành công, gửi lại request mù có thể tạo **thêm tài nguyên mới**.
+Some endpoints create resources: GET dynamic database credentials creates a lease, POST signs PKI certificates, or Transit creates/rotates data keys. If a timeout occurs after Vault has already succeeded, blindly resending the request can create **additional resources**.
 
-Với endpoint có tác dụng phụ, đánh giá idempotency, timeout, request tracing và cleanup trước khi bật retry. Phân biệt xử lý **Vault tạm không sẵn sàng** với xử lý **ACL denial**. Circuit breaker và bulkhead có thể giúp hạn chế cascade failure, nhưng không sửa sai chính sách quyền.
+For endpoints with side effects, evaluate idempotency, timeouts, request tracing, and cleanup before enabling retries. Separate handling for **Vault temporary unavailability** from **ACL denial**. Circuit breakers and bulkheads can limit cascade failures, but cannot fix incorrect permission policies.
 
-## 10. Ghi log và giám sát an toàn
+## 10. Safe Logging and Monitoring
 
-Để chẩn đoán không làm lộ bí mật, log các trường đã được chuẩn hóa:
+To diagnose without leaking secrets, log normalized fields:
 
 ```json
 {
@@ -384,23 +384,23 @@ Với endpoint có tác dụng phụ, đánh giá idempotency, timeout, request 
 }
 ```
 
-`permission_denied_unconfirmed` cho biết chỉ mới thấy 403; chưa chứng minh đó là ACL. Sau khi kiểm tra token và capability, mới ghi nhận `ACL_DENIED` có cơ sở. Không log raw JWT, `X-Vault-Token`, Secret ID, KV values, database password, plaintext DEK, private key PKI hoặc toàn bộ response nhạy cảm.
+`permission_denied_unconfirmed` indicates only that a 403 was observed; ACL denial is not yet proven. Only after verifying the token and capabilities should you record a substantiated `ACL_DENIED`. Do not log raw JWTs, `X-Vault-Token`, Secret IDs, KV values, database passwords, plaintext DEKs, PKI private keys, or full sensitive responses.
 
-| Metric/cảnh báo | Ý nghĩa |
+| Metric/Alert | Meaning |
 | --- | --- |
-| Login failures theo auth method/role nhóm | Lỗi ràng buộc identity hoặc cấu hình auth |
-| 403 ở secrets endpoints | Cần phân loại token/session và ACL |
-| Token renewal/relogin failures | Nguy cơ mọi lời gọi Vault bị gián đoạn |
-| TTL token còn lại | Token sắp hết hạn, nguy cơ renewal loop |
-| 429/5xx/timeout và p95/p99 latency | Sự cố Vault/network cần resilience |
-| 403 sau thay đổi policy | Dấu hiệu lệch policy/role/path |
-| Audit events của sys/policies và auth roles | Theo dõi thay đổi quyền và cấu hình |
+| Login failures grouped by auth method/role | Identity binding error or auth configuration issue |
+| 403 on secrets endpoints | Needs classification between token/session and ACL |
+| Token renewal/re-login failures | Risk that all Vault calls will be disrupted |
+| Remaining token TTL | Token nearing expiration, risk of renewal loop |
+| 429/5xx/timeouts and p95/p99 latency | Vault/network incident requiring resilience controls |
+| 403 following a policy change | Sign of policy/role/path drift |
+| Audit events for `sys/policies` and auth roles | Track permission and configuration changes |
 
-Tránh đưa giá trị path chứa ID nhạy cảm hoặc role tùy ý của người dùng làm metric labels. Dùng endpoint group đã allowlist để tránh rò rỉ và bùng nổ cardinality.
+Avoid putting path values containing sensitive IDs or arbitrary user roles into metric labels. Use allowlisted endpoint groups to avoid leaks and cardinality explosions.
 
-## 11. Bài thực hành so sánh hai danh tính
+## 11. Exercise: Comparing Two Identities
 
-Giả sử test Vault đã bật KV v2 tại `kv/` và có secret `orders/config`. Operator tạo policy `orders-read`:
+Assume a test Vault has KV v2 enabled at `kv/` and contains secret `orders/config`. An operator creates policy `orders-read`:
 
 ```hcl
 path "kv/data/orders/*" {
@@ -408,21 +408,21 @@ path "kv/data/orders/*" {
 }
 ```
 
-Role Kubernetes `orders-service` gắn `orders-read`. Hai workload:
+Kubernetes role `orders-service` attaches `orders-read`. Two workloads:
 
-- **A**: service account `orders` trong namespace `apps`, khớp ràng buộc auth role.
-- **B**: service account khác không được role chấp nhận.
+- **A**: service account `orders` in namespace `apps`, matching the auth role binding.
+- **B**: another service account not permitted by the role.
 
-| Phép thử | Kết quả mong đợi | Nhóm lỗi |
+| Test | Expected Result | Error Group |
 | --- | --- | --- |
-| A login Kubernetes auth | Nhận Vault token hợp lệ | Xác thực thành công |
-| A GET `kv/data/orders/config` | Thành công nếu secret tồn tại | ACL đọc thành công |
-| A GET `kv/data/payments/config` | 403 nếu không có quyền | Phân quyền bị từ chối |
-| A LIST `kv/metadata/orders/` | Bị từ chối nếu chưa có `list` | Thiếu capability LIST |
-| B login role `orders-service` | Bị Vault từ chối | Xác thực bị từ chối |
-| A GET bằng token đã bị revoke | Bị Vault từ chối | Token/session không hợp lệ |
+| A logs in via Kubernetes auth | Receives a valid Vault token | Authentication succeeded |
+| A GET `kv/data/orders/config` | Succeeds if the secret exists | ACL read succeeded |
+| A GET `kv/data/payments/config` | 403 if lacking permission | Authorization denied |
+| A LIST `kv/metadata/orders/` | Denied if lacking `list` | Missing LIST capability |
+| B logs in to role `orders-service` | Rejected by Vault | Authentication denied |
+| A GET using a revoked token | Rejected by Vault | Invalid token/session |
 
-Để kiểm tra quyền của **A** trong môi trường test đã đăng nhập bằng đúng token A:
+To inspect **A**'s permissions in a test environment logged in with token A:
 
 ```bash
 vault token lookup -self
@@ -431,56 +431,56 @@ vault token capabilities -self kv/data/payments/config
 vault token capabilities -self kv/metadata/orders/
 ```
 
-Không dùng token administrator thay cho token A để kiểm thử; request bằng admin có thể thành công dù policy workload đang sai.
+Do not use an administrator token in place of token A for testing; admin requests can succeed even when the workload policy is misconfigured.
 
-## 12. Kiểm thử tích hợp và tình huống biên
+## 12. Integration Testing and Edge Cases
 
-Có thể dùng Vault test cô lập hoặc Testcontainers với auth method và mount riêng cho test. Các trường hợp nên kiểm tra:
+You can use an isolated test Vault or Testcontainers with dedicated auth methods and mounts for tests. Cases to verify:
 
-1. **Login hợp lệ:** service account/JWT hoặc AppRole đúng; token được cấp và có các policy mong đợi.
-2. **Login sai:** role, namespace, JWT, Secret ID không hợp lệ; không cấp token mới và không fallback token vượt quyền.
-3. **ACL read:** token hợp lệ đọc được `kv/data/orders/config` theo policy.
-4. **ACL deny:** cùng token đọc `kv/data/payments/config` bị từ chối; capability hiệu lực không có `read`.
-5. **LIST khác READ:** GET KV v2 được phép nhưng LIST metadata bị từ chối khi thiếu `list`.
-6. **Token hết hạn/revoked:** session được làm mới nếu có cơ chế hợp lệ, hoặc báo lỗi an toàn; không retry vô hạn.
-7. **Sai mount/version/namespace:** phân biệt lỗi đường dẫn và policy, không tự mở rộng quyền.
-8. **System API:** workload KV không thể tune mount; danh tính operator riêng có thể có quyền phù hợp gồm `sudo` khi cần.
-9. **Vault network failure:** mô phỏng timeout/429/5xx; retry có giới hạn và không xử lý thành lỗi ACL.
-10. **Log redaction:** không có token, JWT, Secret ID hoặc giá trị secret trong log/trace ở các luồng lỗi.
+1. **Valid login:** correct service account/JWT or AppRole; token is issued with expected policies.
+2. **Invalid login:** invalid role, namespace, JWT, or Secret ID; no new token issued and no fallback to an over-privileged token.
+3. **ACL read:** valid token reads `kv/data/orders/config` per policy.
+4. **ACL deny:** same token reading `kv/data/payments/config` is denied; effective capabilities do not include `read`.
+5. **LIST vs. READ:** KV v2 GET is allowed while metadata LIST is denied when `list` is missing.
+6. **Expired/revoked token:** session refreshes if a valid mechanism exists, or reports a safe error; no infinite retries.
+7. **Wrong mount/version/namespace:** distinguish path errors from policy errors without expanding permissions.
+8. **System API:** KV workload cannot tune mounts; a separate operator identity can hold appropriate permissions including `sudo` when needed.
+9. **Vault network failure:** simulate timeout/429/5xx; bounded retries and not treated as an ACL error.
+10. **Log redaction:** no tokens, JWTs, Secret IDs, or secret values appear in logs/traces along failure paths.
 
-Unit test mock `VaultTemplate` giúp kiểm tra mapping lỗi ở tầng Java. **Integration test với Vault thật** mới xác nhận hành vi auth role, path matching, token expiry và ACL.
+Unit tests mocking `VaultTemplate` help verify Java-layer error mapping. **Integration tests against a real Vault** are what confirm auth role behavior, path matching, token expiry, and ACLs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Pod đăng nhập thành công nhưng GET `kv/data/orders/config` trả 403. Có thể khẳng định role Kubernetes sai không?
+**Question 1:** A pod logs in successfully, but `GET kv/data/orders/config` returns 403. Can you conclude the Kubernetes role is wrong?
 
-**Đáp án:** Chưa. Login thành công; cần kiểm tra token tại thời điểm đọc, policy hiệu lực và `read` trên path KV v2.
+**Answer:** Not yet. Login succeeded; you need to check the token at read time, effective policies, and `read` on the KV v2 path.
 
-**Câu 2:** Service account không nằm trong danh sách được role Kubernetes cho phép. Thêm `read` cho policy KV có sửa được login không?
+**Question 2:** A service account is not in the list allowed by the Kubernetes role. Will adding `read` to the KV policy fix login?
 
-**Đáp án:** Không. Vault chưa chấp nhận danh tính để cấp token. Cần sửa ràng buộc/identity theo quy trình.
+**Answer:** No. Vault has not accepted the identity to issue a token. You must fix the binding/identity through the proper process.
 
-**Câu 3:** Workload đọc được secret nhưng không LIST được key trong cùng KV v2 mount. Có phải token đã hết hạn?
+**Question 3:** A workload can read a secret but cannot LIST keys in the same KV v2 mount. Has the token expired?
 
-**Đáp án:** Không nhất thiết. GET cần `read` trên `data/`; LIST cần `list` trên `metadata/`.
+**Answer:** Not necessarily. GET requires `read` on `data/`; LIST requires `list` on `metadata/`.
 
-**Câu 4:** Một request đang thành công nhiều giờ bỗng trả 403. Có nên cấp wildcard policy?
+**Question 4:** A request that succeeded for hours suddenly returns 403. Should you grant a wildcard policy?
 
-**Đáp án:** Không. Kiểm tra token TTL/revocation/renewal, thay đổi role, namespace và policy trước khi điều chỉnh quyền.
+**Answer:** No. Check token TTL/revocation/renewal, role changes, namespace, and policies before adjusting permissions.
 
-## 13. Quy trình xử lý sự cố ngắn gọn
+## 13. Concise Incident Response Workflow
 
-1. **Xác định request bị từ chối:** login, token renewal hay secrets/System API; ghi path nhóm và status đã được lọc.
-2. **Kiểm tra kết nối/TLS:** xác nhận request đến đúng Vault trước khi chẩn đoán ACL.
-3. **Kiểm tra identity/token:** auth mount, role, JWT/Secret ID, TTL, revocation, namespace và session manager.
-4. **Kiểm tra quyền hiệu lực:** dùng `vault token capabilities -self <logical-path>` với đúng danh tính; đối chiếu `read/list/update/sudo`.
-5. **Đối chiếu engine/path:** KV v1 hay v2, nhánh `data/metadata`, Transit/PKI role và System API.
-6. **Chọn cách khắc phục:** sửa thông tin xác thực khi login bị từ chối; sửa ACL đúng phạm vi nếu thiếu quyền; refresh session khi token hết hạn; retry có giới hạn khi Vault lỗi tạm thời.
-7. **Readback và giám sát:** kiểm tra request lại, log/audit đã được lọc và các tình huống từ chối vẫn hoạt động như thiết kế.
+1. **Identify the rejected request:** login, token renewal, or secrets/System API; log the path group and sanitized status.
+2. **Verify connectivity/TLS:** confirm the request reaches the right Vault before diagnosing ACLs.
+3. **Verify identity/token:** auth mount, role, JWT/Secret ID, TTL, revocation, namespace, and session manager.
+4. **Verify effective permissions:** run `vault token capabilities -self <logical-path>` with the exact identity; check `read/list/update/sudo`.
+5. **Verify engine/path:** KV v1 vs. v2, `data/metadata` branch, Transit/PKI role, and System API.
+6. **Choose remediation:** fix credentials when login is rejected; fix scoped ACLs when missing permission; refresh session on expired token; use bounded retries on transient Vault errors.
+7. **Readback and monitor:** verify the request again, confirm sanitized logs/audits, and ensure denial cases still behave as designed.
 
-**Ghi nhớ:** xác thực trả lời **“Vault có chấp nhận danh tính/token này không?”**; phân quyền trả lời **“token được chấp nhận có được thực hiện operation trên path này không?”**. Một HTTP 403 có thể xuất hiện trong cả hai trường hợp. Chẩn đoán theo đúng giai đoạn, token và ACL giúp ứng dụng Spring Vault phục hồi an toàn mà không phá vỡ nguyên tắc quyền tối thiểu.
+**Remember:** authentication answers **"Does Vault accept this identity/token?"**; authorization answers **"Is the accepted token allowed to perform this operation on this path?"**. HTTP 403 can appear in either case. Diagnosing by stage, token, and ACL lets a Spring Vault application recover safely without breaking least-privilege principles.
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — Authentication](https://developer.hashicorp.com/vault/docs/auth)
 - [HashiCorp Vault — ACL policies](https://developer.hashicorp.com/vault/docs/concepts/policies)

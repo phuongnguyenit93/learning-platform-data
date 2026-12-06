@@ -1,27 +1,27 @@
-# Truy cập dịch vụ trên host bằng cơ chế phù hợp với môi trường chạy
+# Accessing Host Services Using the Mechanism Appropriate for Your Runtime Environment
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt rõ **container truy cập dịch vụ chạy trên host** với **host truy cập dịch vụ chạy trong container**; giải thích tại sao hai hướng không dùng cùng một địa chỉ.
-- Giải thích ý nghĩa của `localhost`/`127.0.0.1` trong mạng container thông thường và biết khi nào phải dùng **tên service**, `host.docker.internal`, địa chỉ host có thể truy cập hoặc `network_mode: host`.
-- Chọn cách truy cập host phù hợp với Docker Desktop trên macOS/Windows, Docker Engine Linux, WSL 2, CI hoặc Docker daemon từ xa.
-- Dùng `extra_hosts` với giá trị `host-gateway` khi cần trên Linux, hiểu sự khác biệt giữa **phân giải tên**, **định tuyến**, **địa chỉ lắng nghe** và **tường lửa**.
-- Thực hành kiểm tra đường đi container → host và host → container bằng HTTP, `docker compose config`, `run`, `ps`, `port` và lệnh kiểm tra mạng.
-- Nhận diện các rủi ro bảo mật khi mở dịch vụ host ra mọi giao diện, chia sẻ network namespace hoặc phụ thuộc vào IP hardcode.
+- Clearly distinguish **a container accessing a service running on the host** from **the host accessing a service running in a container**, and explain why the two directions do not use the same address.
+- Explain what `localhost`/`127.0.0.1` means inside ordinary container networks and know when to use **service names**, `host.docker.internal`, a reachable host address, or `network_mode: host`.
+- Choose the host-access approach suited for Docker Desktop on macOS/Windows, native Linux Docker Engine, WSL 2, CI, or a remote Docker daemon.
+- Use `extra_hosts` with `host-gateway` when needed on Linux, understanding the difference between **name resolution**, **routing**, **listening addresses**, and **firewalls**.
+- Verify both container → host and host → container paths via HTTP, `docker compose config`, `run`, `ps`, `port`, and network inspection commands.
+- Identify security risks of binding host services to all interfaces, sharing network namespaces, or relying on hardcoded IPs.
 
-Bài thuộc chương **Mạng và phân giải tên** của module **DEVOPS_DOCKER_COMPOSE**. Module này hướng dẫn sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố lúc chạy. Kết nối tới một dịch vụ **không chạy trong Compose** — ví dụ database local, mock HTTP server, máy chủ debug hoặc proxy trên host — là nhu cầu phổ biến, nhưng cách kết nối phụ thuộc nền tảng và nơi Docker daemon thực sự chạy.
+This lesson belongs to the **Networking and Name Resolution** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches how to use Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; build reproducible development or integration testing stacks; and manage dependencies, secrets, persistent data, and runtime failures. Connecting to a service **not running in Compose**—such as a local database, mock HTTP server, debug server, or proxy on the host—is a common need, yet the connection method depends on the platform and where the Docker daemon actually runs.
 
-## 1. Câu hỏi đầu tiên: ai đang kết nối tới ai?
+## 1. First Question: Who Is Connecting to Whom?
 
-Hãy xác định **nguồn kết nối** và **đích kết nối** trước khi chọn địa chỉ.
+Identify the **connection source** and **connection destination** before choosing an address.
 
 ```text
-                     MÁY HOST / HỆ ĐIỀU HÀNH
+                     HOST MACHINE / OPERATING SYSTEM
            +----------------------------------------+
-           | Trình duyệt                 Mock API   |
-           | curl http://localhost:8080  :8765      |
+           | Browser                      Mock API  |
+           | curl http://localhost:8080   :8765     |
            |       |                        ^       |
            +-------|------------------------|-------+
                    |                        |
@@ -35,28 +35,28 @@ Hãy xác định **nguồn kết nối** và **đích kết nối** trước kh
            +----------------------------------------+
 ```
 
-Có **ba** trường hợp khác nhau:
+There are **three** distinct cases:
 
-| Hướng | Ví dụ | Cơ chế ưu tiên |
+| Direction | Example | Preferred mechanism |
 | --- | --- | --- |
-| **A. Host → container** | Mở Nginx trong container từ trình duyệt trên máy đang chạy Docker Desktop/Engine | Khai báo `ports: ["127.0.0.1:8080:80"]`; trên host truy cập `http://127.0.0.1:8080`. |
-| **B. Container → host** | Container gọi mock API đang chạy trên máy phát triển, cổng 8765 | Docker Desktop: `host.docker.internal:8765`; Linux Engine: tên được ánh xạ bằng `extra_hosts` và `host-gateway` hoặc địa chỉ host có thể kết nối. |
-| **C. Container → container** | API gọi PostgreSQL trong cùng network Compose | Dùng **tên service** và cổng nội bộ, ví dụ `db:5432`, không vòng qua host port. |
+| **A. Host → container** | Opening containerized Nginx from a browser on the machine running Docker Desktop/Engine | Declare `ports: ["127.0.0.1:8080:80"]`; on the host, access `http://127.0.0.1:8080`. |
+| **B. Container → host** | Container calling a mock API running on the dev machine at port 8765 | Docker Desktop: `host.docker.internal:8765`; Linux Engine: name mapped via `extra_hosts` and `host-gateway`, or a reachable host address. |
+| **C. Container → container** | API calling PostgreSQL on the same Compose network | Use the **service name** and internal port, e.g., `db:5432`, without detouring through host ports. |
 
-**Chọn hướng C khi cả hai thành phần đều chạy trong Compose.** Chọn hướng B khi dịch vụ đích thật sự là một tiến trình ở **ngoài container trên host**. Không đổi mọi kết nối sang `host.docker.internal` chỉ vì thấy `localhost` không hoạt động.
+**Choose direction C when both components run in Compose.** Choose direction B when the target service genuinely is a process **outside containers on the host**. Do not switch all connections to `host.docker.internal` merely because `localhost` did not work.
 
-Nguồn: [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) và [Publishing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/).
+Sources: [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) and [Publishing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/).
 
-## 2. `localhost` mang nghĩa khác nhau theo network namespace
+## 2. `localhost` Means Different Things Across Network Namespaces
 
-Trong một container bình thường được gắn vào bridge network Compose:
+Inside a standard container attached to a Compose bridge network:
 
-- `127.0.0.1` hoặc `localhost` là **loopback của chính container đó**.
-- `http://localhost:8765` từ container **không mặc nhiên** gọi được HTTP server trên máy host.
-- `localhost` của container `api` cũng **không** phải container `db`; nếu cùng network, ứng dụng gọi `db:5432`.
-- IP container có thể đổi sau khi recreate. Tên service thường ổn định trong phạm vi network mà các service cùng tham gia.
+- `127.0.0.1` or `localhost` is **that container's own loopback**.
+- `http://localhost:8765` from a container **does not automatically** call an HTTP server on the host machine.
+- `api`'s `localhost` is also **not** the `db` container; when sharing a network, the app calls `db:5432`.
+- Container IPs can change after recreation. Service names remain stable within the scope of networks the services join.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -70,13 +70,13 @@ services:
     image: postgres:16-alpine
 ```
 
-Mô hình trên chỉ minh họa **DNS giữa hai service**; `example/api` và cấu hình PostgreSQL chưa đủ để tự chạy. Compose mặc định tạo một network cho project, và hai container cùng network có thể nhận diện nhau bằng tên service.
+This model illustrates only **DNS between two services**; `example/api` and the PostgreSQL config are not runnable as-is. Compose creates a default network for the project, and two containers on the same network can recognize each other by service name.
 
-Lệnh kết nối đúng **từ trong API** là kết nối đến `db:5432`. Bạn không cần `ports: ["5432:5432"]` để hai container trao đổi trên cùng network. Nếu ứng dụng dùng `localhost:5432`, nó sẽ thử tìm PostgreSQL trong **chính container API**, không phải service `db`.
+The right target **from inside API** is `db:5432`. You do not need `ports: ["5432:5432"]` for two containers to communicate on the same network. If the app uses `localhost:5432`, it looks for PostgreSQL inside **the API container itself**, not the `db` service.
 
-### 2.1. `ports` không giải quyết mọi hướng kết nối
+### 2.1. `ports` Does Not Solve Every Connection Direction
 
-`ports` xuất bản cổng của **container ra phía host**:
+`ports` publishes a **container port to the host side**:
 
 ```yaml
 services:
@@ -86,42 +86,42 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Giải thích `127.0.0.1:8080:80`:
+Breaking down `127.0.0.1:8080:80`:
 
-- `127.0.0.1`: địa chỉ của **host** mà Docker bind cổng xuất bản.
-- `8080`: cổng host.
-- `80`: cổng mà Nginx lắng nghe trong container.
+- `127.0.0.1`: **host** address on which Docker binds the published port.
+- `8080`: host port.
+- `80`: port Nginx listens on inside the container.
 
-Với Docker daemon local và port đang rảnh, trình duyệt trên host dùng `http://127.0.0.1:8080`. Một container khác trên cùng network dùng `http://web:80`. **Không** dùng `web:8080` nếu `8080` chỉ là host port.
+With a local Docker daemon and port 8080 free, a browser on the host uses `http://127.0.0.1:8080`. Another container on the same network uses `http://web:80`. **Do not** use `web:8080` if `8080` is only the host port.
 
-Nếu bỏ phần IP như `"8080:80"`, Docker thường xuất bản cổng lên mọi giao diện của host, có thể làm ứng dụng truy cập được từ các máy khác tùy tường lửa và môi trường. Với môi trường học tập/local, bind `127.0.0.1` thường an toàn hơn.
+Omitting the IP, such as `"8080:80"`, normally publishes the port on all host interfaces, potentially exposing the app to other machines depending on firewalls and environment. In local/learning setups, binding `127.0.0.1` is generally safer.
 
-`expose: ["80"]` hoặc `EXPOSE 80` trong Dockerfile **không tương đương** xuất bản cổng ra host.
+`expose: ["80"]` or `EXPOSE 80` in a Dockerfile **is not equivalent** to publishing ports to the host.
 
-## 3. Cách chọn địa chỉ theo nền tảng
+## 3. Choosing the Right Address by Platform
 
-| Môi trường thực tế | Container gọi một dịch vụ nằm trên đâu? | Giải pháp bắt đầu | Điều cần kiểm tra |
+| Actual environment | Where is the container calling a service on? | Starting solution | What to verify |
 | --- | --- | --- | --- |
-| **Docker Desktop, Linux containers trên macOS** | Ứng dụng chạy trên macOS host | `host.docker.internal:<port>` | Host server có lắng nghe và cho phép kết nối từ Docker Desktop không? |
-| **Docker Desktop, Linux containers trên Windows** | Ứng dụng chạy trên Windows host | `host.docker.internal:<port>` | Firewall, quyền ứng dụng, backend WSL 2/Hyper-V, địa chỉ bind. |
-| **Bash trong WSL 2 nhưng dùng Docker Desktop integration** | Dịch vụ thực sự chạy trên **Windows host** | Thử `host.docker.internal:<port>` từ container | Docker Desktop là daemon đích? Dịch vụ Windows có cho kết nối không? |
-| **Bash trong WSL 2, dịch vụ chạy trong distro WSL** | Ứng dụng trong WSL distro cụ thể | Không giả định DNS tới Windows host trỏ được vào mọi distro | Kiểm tra topology WSL/network mode; cân nhắc đưa dịch vụ vào Compose. |
-| **Docker Engine native trên Linux** | Tiến trình chạy trên chính Linux host của daemon | Ánh xạ `host.docker.internal=host-gateway` qua `extra_hosts` | Host bind IP nào? Firewall cho phép traffic từ bridge? |
-| **Docker Engine rootless hoặc network tùy biến** | Dịch vụ trên host của daemon | Cơ chế gateway/DNS được môi trường hỗ trợ, xác minh thực nghiệm | Không dựa vào IP `172.17.0.1` hoặc khả năng host-gateway giống mặc định. |
-| **Remote Docker context / CI daemon từ xa** | Dịch vụ trên máy **chạy Docker daemon**, không phải laptop gọi CLI | DNS/IP của daemon host hoặc dịch vụ có thể truy cập từ daemon network | `host` có nghĩa ở máy nào? Firewall, VPN, port và route có đúng không? |
-| **Windows containers** | Dịch vụ trên Windows host hoặc mạng doanh nghiệp | Cơ chế networking dành cho Windows containers | Không sao chép máy móc ví dụ Linux/host network. |
+| **Docker Desktop, Linux containers on macOS** | App running on macOS host | `host.docker.internal:<port>` | Is the host server listening and allowing connections from Docker Desktop? |
+| **Docker Desktop, Linux containers on Windows** | App running on Windows host | `host.docker.internal:<port>` | Firewall, app permissions, WSL 2/Hyper-V backend, bind address. |
+| **Bash in WSL 2 using Docker Desktop integration** | Service actually running on **Windows host** | Try `host.docker.internal:<port>` from container | Is Docker Desktop the target daemon? Does the Windows service allow the connection? |
+| **Bash in WSL 2, service running in a WSL distro** | App inside a specific WSL distro | Do not assume Windows-host DNS reaches every distro | Inspect WSL topology/network mode; consider moving the service into Compose. |
+| **Native Docker Engine on Linux** | Process running on the daemon's Linux host | Map `host.docker.internal=host-gateway` via `extra_hosts` | Which IP does host bind? Does firewall allow bridge traffic? |
+| **Rootless Docker Engine or custom network** | Service on the daemon host | Environment-supported gateway/DNS mechanism, verified experimentally | Do not assume `172.17.0.1` or default `host-gateway` behavior. |
+| **Remote Docker context / remote CI daemon** | Service on the machine **running the Docker daemon**, not the CLI laptop | DNS/IP of daemon host or service reachable from daemon network | Which machine does "host" mean? Are firewall, VPN, port, and route right? |
+| **Windows containers** | Service on Windows host or corporate network | Networking mechanisms for Windows containers | Do not blindly copy Linux/host-network examples. |
 
-**Câu hỏi quyết định:** lệnh `docker context show` có thể đang trỏ tới local Docker Desktop, một Engine Linux trong VM hoặc máy chủ từ xa. **Máy chạy Docker CLI không luôn là máy chạy Docker daemon.** Do đó “host” trong cấu hình mạng cần được xác định theo topology thực tế, không chỉ theo nơi mở terminal.
+**Decisive check:** `docker context show` may point to local Docker Desktop, a Linux Engine inside a VM, or a remote server. **The machine running Docker CLI is not always the machine running Docker daemon.** Therefore, "host" in network configs must match the actual topology, not just where your terminal is open.
 
-Tài liệu Docker Desktop khuyến nghị `host.docker.internal` cho kết nối container → host trên Desktop; Docker Engine Linux có cơ chế `host-gateway` với `extra_hosts`. Các cơ chế này **không phải một tiêu chuẩn DNS chung cho mọi runtime container**.
+Docker Desktop documentation recommends `host.docker.internal` for container → host connections on Desktop; Linux Docker Engine provides `host-gateway` with `extra_hosts`. These mechanisms **are not a universal DNS standard across all container runtimes**.
 
-Nguồn: [Docker Desktop networking](https://docs.docker.com/desktop/features/networking/), [Docker Desktop FAQ](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/general/) và [Compose networking](https://docs.docker.com/compose/how-tos/networking/).
+Sources: [Docker Desktop networking](https://docs.docker.com/desktop/features/networking/), [Docker Desktop FAQ](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/general/), and [Compose networking](https://docs.docker.com/compose/how-tos/networking/).
 
-## 4. Docker Desktop: dùng `host.docker.internal`
+## 4. Docker Desktop: Using `host.docker.internal`
 
-Trên Docker Desktop cho Linux containers, tên DNS đặc biệt **`host.docker.internal`** được cung cấp để container có thể tìm địa chỉ nội bộ thích hợp của host, thay vì hardcode một IP có thể đổi khi đổi Wi-Fi, VPN hoặc khởi động lại Docker Desktop.
+On Docker Desktop for Linux containers, the special DNS name **`host.docker.internal`** is provided so containers can look up the host's appropriate internal address instead of hardcoding an IP that changes across Wi-Fi, VPN, or Docker Desktop restarts.
 
-Ví dụ ứng dụng API trong container phải gọi mock server ở host port 8765:
+Example of an API app in a container calling a mock server on host port 8765:
 
 ```yaml
 services:
@@ -131,34 +131,34 @@ services:
       MOCK_BASE_URL: "http://host.docker.internal:8765"
 ```
 
-Ứng dụng `example/api` là minh họa: tiến trình trong image phải **thực sự đọc** `MOCK_BASE_URL` và gọi HTTP theo thiết kế của nó. Chỉ đặt biến môi trường không tự phát sinh request, không tự mở mạng.
+`example/api` is illustrative: the process inside the image must **actually read** `MOCK_BASE_URL` and send HTTP requests per its implementation. Setting an environment variable alone neither generates requests nor opens networks.
 
-### 4.1. Vì sao không dùng IP của Docker bridge trên Desktop?
+### 4.1. Why Not Use the Docker Bridge IP on Desktop?
 
-Docker Desktop chạy Linux containers trong môi trường ảo hóa/mạng do Desktop quản lý. Địa chỉ gateway bridge trong VM **không nhất thiết là địa chỉ host macOS/Windows** mà bạn muốn truy cập. Hardcode `172.17.0.1` hoặc IP mạng private được thấy trong container thường thiếu tính di động, nhất là khi đổi version, VPN, WSL 2, network hoặc context.
+Docker Desktop runs Linux containers inside a Desktop-managed VM/network layer. The bridge gateway IP inside that VM **is not necessarily the macOS/Windows host address** you want to reach. Hardcoding `172.17.0.1` or private IPs observed inside containers lacks portability, especially across versions, VPNs, WSL 2, networks, or contexts.
 
-`host.docker.internal` được thiết kế cho tình huống phát triển này; nó khác `gateway.docker.internal` (tên đặc biệt liên quan gateway của VM trên Docker Desktop). Hai tên không nên dùng hoán đổi nếu mục tiêu là dịch vụ thực trên host.
+`host.docker.internal` is built for this development scenario; it differs from `gateway.docker.internal` (a special name related to the VM's gateway on Docker Desktop). The two names should not be used interchangeably when targeting a real service on the host.
 
-### 4.2. Có cần `extra_hosts` trên Desktop không?
+### 4.2. Is `extra_hosts` Needed on Desktop?
 
-Với Linux containers trên Docker Desktop được cấu hình bình thường, **không cần** `extra_hosts` để tạo tên `host.docker.internal`: Docker Desktop đã cung cấp tên này. Đừng thêm mapping IP cố định để “sửa” DNS vì có thể ghi đè cơ chế động.
+For Linux containers on a normally configured Docker Desktop, **`extra_hosts` is not needed** to create `host.docker.internal`: Docker Desktop already provides it. Do not add a static IP mapping to "fix" DNS because it can override the dynamic mechanism.
 
-Tài liệu Docker Compose cũng mô tả `host-gateway` và có thể dùng mapping nếu muốn một cấu hình gần giống giữa các môi trường, nhưng **không nên giả định điều đó cần thiết** trên Desktop. Hãy kiểm tra từ trong container trước khi thêm cấu hình.
+Docker Compose documentation also describes `host-gateway`, which can be mapped if you want closer configuration parity across environments, though **do not assume it is required** on Desktop. Test from inside a container before adding extra config.
 
-### 4.3. Dịch vụ host vẫn phải thực sự nhận kết nối
+### 4.3. The Host Service Still Must Actually Accept Connections
 
-Tên DNS phân giải được **không đồng nghĩa** HTTP server đã mở cổng. Kiểm tra:
+A resolving DNS name **does not mean** an HTTP server has an open reachable port. Check:
 
-1. Dịch vụ host có chạy và đúng port?
-2. Dịch vụ có bind vào địa chỉ cho kết nối từ Docker Desktop không?
-3. Host firewall, VPN, endpoint security hoặc proxy có chặn?
-4. Có yêu cầu TLS, hostname ảo, authentication hoặc proxy đặc biệt không?
+1. Is the host service running on the right port?
+2. Is it bound to an address accepting connections from Docker Desktop?
+3. Are host firewalls, VPNs, endpoint security tools, or proxies blocking it?
+4. Does it require TLS, virtual hostnames, authentication, or special proxy settings?
 
-Một dịch vụ chỉ bind vào `127.0.0.1` trên host có thể hoạt động qua cơ chế forwarding của một số thiết lập Docker Desktop, nhưng **không nên suy ra điều tương tự trên Linux Engine native**. Nếu thất bại, kiểm tra bind address, port và khả năng kết nối bằng HTTP/TCP thực, không chỉ DNS.
+A service bound only to `127.0.0.1` on the host may work through forwarding in certain Docker Desktop setups, yet **you should not infer the same behavior on native Linux Engine**. On failure, verify bind addresses, ports, and real HTTP/TCP connectivity, not DNS alone.
 
-## 5. Docker Engine Linux: `extra_hosts` với `host-gateway`
+## 5. Linux Docker Engine: `extra_hosts` with `host-gateway`
 
-Trên Docker Engine Linux native, tên `host.docker.internal` không phải lúc nào cũng được cung cấp tự động như Docker Desktop. Compose cho phép khai báo thêm tên host vào cấu hình container:
+On native Linux Docker Engine, `host.docker.internal` is not always provided automatically as on Docker Desktop. Compose lets you add host entries to container configuration:
 
 ```yaml
 services:
@@ -170,83 +170,83 @@ services:
       MOCK_BASE_URL: "http://host.docker.internal:8765"
 ```
 
-Ở đây:
+Here:
 
-- `extra_hosts` tạo mapping tên → IP trong hosts file của container, thường là `/etc/hosts` trên Linux.
-- `host-gateway` là một **giá trị đặc biệt do Docker Engine xử lý**, không phải chuỗi hostname thông thường. Với thiết lập Linux mặc định, nó trỏ đến IP host trên default bridge (hoặc IP gateway được daemon cấu hình).
-- `host.docker.internal` là nhãn bạn chọn cho ứng dụng; `extra_hosts` cho container biết IP đích ứng với nhãn đó.
-- Cách viết `host.docker.internal=host-gateway` là cú pháp ngắn được Compose hỗ trợ; các ví dụ cũ thường dùng dấu hai chấm `host.docker.internal:host-gateway`.
+- `extra_hosts` creates a name → IP mapping in the container's hosts file, typically `/etc/hosts` on Linux.
+- `host-gateway` is a **special value handled by Docker Engine**, not an ordinary hostname string. In default Linux setups, it points to the host IP on the default bridge (or the daemon-configured gateway IP).
+- `host.docker.internal` is the label you pick for the app; `extra_hosts` tells the container which destination IP corresponds to that label.
+- `host.docker.internal=host-gateway` is the shorthand syntax supported by Compose; older examples often use a colon: `host.docker.internal:host-gateway`.
 
-**Điều cơ bản:** mapping tên thành IP **chỉ giải quyết bước tìm địa chỉ**. Nó **không** mở port, không khởi động HTTP server, không thay firewall và không bảo đảm service host đang lắng nghe trên giao diện mà container có thể tới.
+**Fundamental rule:** mapping a name to an IP **only solves address lookup**. It **does not** open ports, start HTTP servers, alter firewalls, or guarantee the host service is listening on an interface reachable by containers.
 
-### 5.1. Tại sao host service chỉ bind `127.0.0.1` thường không truy cập được trên Linux bridge?
+### 5.1. Why Does a Host Service Bound to `127.0.0.1` Usually Fail on Linux Bridge?
 
-Giả sử trên Linux host, HTTP server chỉ nghe:
+Suppose an HTTP server on a Linux host listens only on:
 
 ```text
 127.0.0.1:8765
 ```
 
-Container trong bridge network gọi `host.docker.internal:8765`, tên được ánh xạ thành IP gateway của host **khác 127.0.0.1**. Gói tin đi đến IP gateway này, nhưng server **chỉ nghe tại loopback** nên có thể trả `connection refused` dù DNS/mapping hoàn toàn đúng.
+A container on a bridge network calls `host.docker.internal:8765`, which resolves to the host's gateway IP—**which is not `127.0.0.1`**. Packets arrive at that gateway IP, yet the server **listens only on loopback**, returning `connection refused` even though DNS/mapping is completely valid.
 
-Để thực sự nhận kết nối trên Linux Engine, có thể:
+To actually receive connections on Linux Engine, you can:
 
-- Cấu hình server **bind đúng địa chỉ host có thể được container truy cập**, ví dụ địa chỉ gateway bridge tương ứng; kết hợp rule firewall giới hạn nguồn từ mạng container.
-- Trong **lab ngắn và cách ly**, nếu không thể chọn gateway interface, bind tạm `0.0.0.0` nhưng phải hiểu điều này nghe **mọi giao diện IPv4** và có thể mở cho máy khác ngoài Docker; giới hạn bằng host firewall, không chạy với nội dung nhạy cảm, dừng ngay sau thử nghiệm.
-- Nếu chỉ muốn một service trên host giao tiếp riêng với một container tool trên Linux và chấp nhận hệ quả bảo mật, cân nhắc `network_mode: host` (phần 7).
+- Configure the server to **bind the specific host address reachable by containers**, such as the corresponding bridge gateway IP, combined with firewall rules restricting sources to the container network.
+- In a **short, isolated lab**, if selecting the gateway interface is not feasible, temporarily bind `0.0.0.0`—while understanding this listens on **all IPv4 interfaces** and can expose it to machines outside Docker; restrict via host firewall, never serve sensitive data, and stop immediately after testing.
+- If you only need a host service to talk to a single tool container on Linux and accept the security trade-offs, consider `network_mode: host` (Section 7).
 
-Đừng đổi host server sang `0.0.0.0` trong môi trường production chỉ để “cho container gọi được” mà chưa đánh giá exposure, TLS, authentication, firewall và phân đoạn mạng.
+Never switch a host server to `0.0.0.0` in production just "so containers can reach it" without evaluating exposure, TLS, authentication, firewalls, and network segmentation.
 
-### 5.2. Vì sao không nên hardcode `172.17.0.1`?
+### 5.2. Why Not Hardcode `172.17.0.1`?
 
-Một số hướng dẫn lấy `172.17.0.1` — IP phổ biến của `docker0` khi Docker Engine Linux dùng bridge mặc định. Nhưng:
+Some guides hardcode `172.17.0.1`—the common IP of `docker0` when Linux Docker Engine uses the default bridge. However:
 
-- Subnet gateway có thể được cấu hình lại; mạng user-defined thường có gateway khác.
-- Docker rootless, Desktop, VM và remote daemon có topology khác.
-- Docker context có thể trỏ sang daemon khác với host bạn đang nghĩ tới.
-- Network với `internal: true` có thể không có đường đi đến host qua gateway như mạng bình thường.
+- Gateway subnets may be reconfigured; user-defined networks normally have different gateways.
+- Rootless Docker, Desktop, VMs, and remote daemons have different topologies.
+- A Docker context might point to a different daemon than the host you have in mind.
+- A network with `internal: true` may have no route to the host via a gateway like normal networks.
 
-`host-gateway` giảm việc hardcode IP, nhưng vẫn **phải kiểm tra kết nối thực tế**. Khi một dịch vụ được đưa vào Compose, tên service như `db` thường là giải pháp dễ tái tạo hơn truy cập qua host gateway.
+`host-gateway` avoids hardcoding IPs, though **actual connectivity must still be tested**. Whenever a service can be placed inside Compose, using a service name like `db` is far more reproducible than reaching out via a host gateway.
 
-Nguồn: [Compose networking — Custom DNS with extra_hosts](https://docs.docker.com/compose/how-tos/networking/) và [extra_hosts trong Compose Specification](https://docs.docker.com/reference/compose-file/services/#extra_hosts).
+Sources: [Compose networking — Custom DNS with extra_hosts](https://docs.docker.com/compose/how-tos/networking/) and [extra_hosts in Compose Specification](https://docs.docker.com/reference/compose-file/services/#extra_hosts).
 
-## 6. WSL 2, CI và remote context: xác định đúng “host”
+## 6. WSL 2, CI, and Remote Contexts: Identifying the Right "Host"
 
-### 6.1. WSL 2 với Docker Desktop
+### 6.1. WSL 2 with Docker Desktop
 
-Trên Windows, người phát triển có thể mở Bash trong WSL 2 nhưng dùng Docker daemon của **Docker Desktop** thông qua tích hợp WSL. Khi đó:
+On Windows, developers may open Bash in WSL 2 while using **Docker Desktop's** Docker daemon through WSL integration. In that setup:
 
-- Container Linux thường dùng cơ chế DNS đặc biệt của Docker Desktop để tìm **Windows host**.
-- Một HTTP server **chạy trong một distro WSL khác** không tự động trở thành “dịch vụ của Windows host” có thể truy cập với cùng địa chỉ và port.
-- Network của WSL 2 phụ thuộc chế độ NAT/mirrored networking, Windows firewall, phiên bản WSL và chính sách máy.
-- Nếu chủ động chạy Docker Engine **bên trong chính WSL distro**, không qua Docker Desktop, đây có thể là trường hợp **Linux Engine** theo mục 5.
+- Linux containers typically use Docker Desktop's special DNS to locate the **Windows host**.
+- An HTTP server **running inside another WSL distro** does not automatically become a "Windows host service" reachable at the same address and port.
+- WSL 2 networking depends on NAT vs. mirrored networking mode, Windows Firewall, WSL version, and machine policies.
+- If you intentionally run Docker Engine **directly inside a WSL distro** without Docker Desktop, it behaves as the **Linux Engine** case in Section 5.
 
-Vì vậy đừng bắt đầu bằng cách sửa IP thủ công trong `/etc/hosts`. Trước tiên kiểm tra Docker context/daemon, dịch vụ nằm ở Windows hay WSL, sau đó test từ **bên trong container**. Nếu có thể, đưa mock service vào cùng Compose network và sử dụng tên service để loại bỏ phụ thuộc vào host.
+Therefore, do not start by manually editing IPs in `/etc/hosts`. First check your Docker context/daemon and whether the service lives on Windows or WSL, then test from **inside a container**. Whenever possible, put mock services into the same Compose network and use service names to eliminate host dependencies.
 
-### 6.2. Docker context từ xa
+### 6.2. Remote Docker Context
 
-Giả sử bạn chạy `docker compose` trên laptop nhưng `docker context show` đang dùng Engine trên server `ci-runner-02`.
+Suppose you run `docker compose` on a laptop while `docker context show` points to an Engine on server `ci-runner-02`.
 
-Trong trường hợp đó:
+In that situation:
 
-- `network_mode: host` (nếu hỗ trợ) chia sẻ mạng của **server chạy daemon**, không phải laptop.
-- Mapping `host-gateway` trỏ về host/gateway theo **daemon remote**.
-- `127.0.0.1` trong container bridge vẫn là **container**, không phải laptop.
-- Dịch vụ `http://localhost:8765` đang chạy trên laptop sẽ **không tự động** được expose cho remote container.
+- `network_mode: host` (if supported) shares the network of **the server running the daemon**, not the laptop.
+- `host-gateway` maps to the host/gateway of **the remote daemon**.
+- `127.0.0.1` inside a bridge container is still **that container**, not the laptop.
+- A service at `http://localhost:8765` running on your laptop will **not automatically** be exposed to remote containers.
 
-Để remote container gọi dịch vụ trên laptop, cần mạng có thể định tuyến đến laptop, VPN/SSH tunnel/proxy đã được phê duyệt hoặc chạy dịch vụ test trên chính runner/Compose project. Không mặc định laptop có IP công khai hoặc mở firewall để phục vụ CI.
+For remote containers to reach a service on your laptop, you need a routable network path to the laptop, an approved VPN/SSH tunnel/proxy, or to run the test service directly on the runner/Compose project. Never assume a laptop has a public IP or open firewall ports to serve CI.
 
-### 6.3. CI và integration test
+### 6.3. CI and Integration Tests
 
-Đối với CI:
+For CI:
 
-1. Nếu mock API/Redis/PostgreSQL có thể chạy như một **service Compose**, hãy khai báo nó trong YAML và gọi qua **tên service**. Cách này dễ tái tạo nhất.
-2. Nếu bắt buộc dùng dịch vụ chạy sẵn trên runner host, xác định host của **daemon thật** và cấu hình truy cập phù hợp; không lấy IP/mapping được lưu từ laptop developer.
-3. Tách giá trị endpoint theo môi trường bằng biến không bí mật, ví dụ `HOST_API_URL`; xác minh endpoint khi test.
-4. Dùng healthcheck/retry ở lớp ứng dụng nếu dịch vụ host cần thời gian khởi động. Compose `depends_on` không quản lý được một tiến trình ngoài project theo cùng cách với service Compose.
-5. Không để mock host server mở cổng không cần thiết trên runner chia sẻ.
+1. If a mock API/Redis/PostgreSQL can run as a **Compose service**, declare it in YAML and call it by **service name**. This is the most reproducible approach.
+2. If you must use a service pre-running on the runner host, identify the **actual daemon's** host and configure access properly; never reuse IPs or mappings copied from a developer's laptop.
+3. Parameterize endpoint values per environment with non-secret variables such as `HOST_API_URL` and validate endpoints during tests.
+4. Use application-level healthchecks/retries if a host service takes time to start. Compose `depends_on` cannot manage external non-project processes the same way it manages Compose services.
+5. Never leave mock host servers listening on unnecessary ports on shared runners.
 
-Ví dụ dịch vụ nhận endpoint qua biến:
+Example service receiving an endpoint via variable:
 
 ```yaml
 services:
@@ -256,11 +256,11 @@ services:
       HOST_API_URL: "${HOST_API_URL:-http://host.docker.internal:8765}"
 ```
 
-`example/worker` chỉ là image minh họa và không tự chạy được nếu không tồn tại. Việc cấp biến `HOST_API_URL` cũng chỉ có tác dụng nếu ứng dụng đọc và sử dụng nó.
+`example/worker` is illustrative and cannot run if it does not exist. Supplying `HOST_API_URL` also only works if the application reads and uses it.
 
-## 7. `network_mode: host` là ngoại lệ, không phải giải pháp mặc định
+## 7. `network_mode: host` Is an Exception, Not the Default Solution
 
-Một lựa chọn trên **Docker Engine Linux** là để container dùng networking của host:
+One option on **Linux Docker Engine** is letting a container use the host's networking:
 
 ```yaml
 services:
@@ -270,33 +270,33 @@ services:
     command: ["wget", "-T", "5", "-qO-", "http://127.0.0.1:8765/health.txt"]
 ```
 
-Trong chế độ host network của Linux Engine:
+In Linux Engine host network mode:
 
-- Container không có network namespace riêng; `127.0.0.1` có thể tham chiếu loopback của **Docker daemon host**.
-- **Không** sử dụng `ports` để ánh xạ; port publishing bị bỏ qua vì container dùng trực tiếp mạng host.
-- Tên DNS service của network Compose thông thường **không hoạt động theo cơ chế bridge** trong service sử dụng host mode.
-- Container có khả năng truy cập tài nguyên mạng của host rộng hơn; đây là thay đổi đáng kể về biên bảo mật.
-- Không kết hợp `network_mode: host` với `networks:` của cùng service, vì hai cấu hình mâu thuẫn.
+- The container has no separate network namespace; `127.0.0.1` can reference **the Docker daemon host's** loopback.
+- **Do not** use `ports` mappings; port publishing is ignored because the container uses host networking directly.
+- Standard Compose network service-name DNS **does not work like bridge mode** for a service using host mode.
+- The container gains broader access to host network resources; this significantly alters the security boundary.
+- Do not combine `network_mode: host` with `networks:` on the same service, as the two conflict.
 
-**Docker Desktop** có hỗ trợ host networking kể từ **4.34**, nhưng cần bật tính năng trong Settings; hỗ trợ trên Desktop có giới hạn ở lớp TCP/UDP và Linux containers, không đồng nhất mọi hành vi mạng cấp thấp với Linux Engine native. Không dùng host networking cho Windows containers theo hướng dẫn này.
+**Docker Desktop** supports host networking starting from **4.34**, when enabled in Settings; Desktop support is limited to TCP/UDP layers and Linux containers, and does not replicate every low-level native Linux Engine network behavior. Do not use host networking for Windows containers per this guide.
 
-**Khi nên cân nhắc:** công cụ kiểm tra mạng hệ thống, yêu cầu đặc biệt về port hoặc bài lab khép kín. Với ứng dụng đa service phát triển thông thường, bridge network + service DNS + cấu hình host endpoint tường minh dễ cô lập và quản lý hơn.
+**When to consider it:** system network diagnostic tools, special port requirements, or self-contained labs. For ordinary multi-service development apps, bridge networks + service DNS + explicit host endpoints are much easier to isolate and manage.
 
-Nguồn: [Host network driver](https://docs.docker.com/engine/network/drivers/host/).
+Source: [Host network driver](https://docs.docker.com/engine/network/drivers/host/).
 
-## 8. Bài thực hành: kiểm chứng container → host và host → container
+## 8. Hands-On Lab: Verifying Container → Host and Host → Container
 
-Bài lab này dùng **HTTP server cực nhỏ trên host** và một container Alpine để thử kết nối. Nó tránh mật khẩu, không cần database và có thể chạy trên Docker Desktop hoặc Linux Engine với hai cấu hình mạng khác nhau.
+This lab uses a **tiny HTTP server on the host** and an Alpine container to test connectivity. It avoids passwords, needs no database, and can run on Docker Desktop or Linux Engine using two network configurations.
 
-### 8.1. Điều kiện và lưu ý bảo mật
+### 8.1. Prerequisites and Security Notes
 
-Chuẩn bị Docker CLI có Compose plugin, Docker Engine/ Desktop hoạt động và có thể tải image `alpine:3.20` và `nginx:alpine`. Trên host cần Python 3 hoặc một HTTP server tương đương.
+Ensure Docker CLI with Compose plugin and Docker Engine/Desktop are active, and that you can pull `alpine:3.20` and `nginx:alpine`. On the host, Python 3 or an equivalent HTTP server is required.
 
-Dành riêng một thư mục chỉ chứa dữ liệu demo. **Không** chạy HTTP server từ thư mục home, thư mục dự án có `.env`/secret hay vùng chứa dữ liệu nội bộ: Python HTTP server phục vụ các file có trong thư mục được chọn.
+Use a dedicated directory containing only demo data. **Never** run the HTTP server from your home directory, a project directory with `.env`/secrets, or areas holding internal files: Python's HTTP server serves files from the chosen directory.
 
-Khi lab yêu cầu server bind `0.0.0.0`, đó là cấu hình minh họa để hỗ trợ Linux bridge, **không phải mặc định an toàn cho mọi máy**. Trên máy có mạng doanh nghiệp/LAN công cộng, ưu tiên bind **đúng IP host gateway** có thể truy cập từ container, chỉ mở firewall cho traffic test; nếu không kiểm soát được exposure, không chạy phần host HTTP server và chỉ làm bước kiểm tra tĩnh.
+When the lab asks the server to bind `0.0.0.0`, that is an illustrative setting to support Linux bridges—**not a safe default on every machine**. On corporate networks or public LANs, prefer binding **the exact host gateway IP** reachable from containers, allow only test traffic via firewall, or if exposure cannot be controlled, skip running the host HTTP server and perform only static checks.
 
-### 8.2. Tạo cấu trúc tệp thực hành
+### 8.2. Create the Lab File Structure
 
 ```text
 host-access-lab/
@@ -306,13 +306,13 @@ host-access-lab/
     └── health.txt
 ```
 
-Tệp `host-contents/health.txt` chỉ có một dòng:
+`host-contents/health.txt` has a single line:
 
 ```text
 host-service-ok
 ```
 
-Tệp `compose.yaml`:
+`compose.yaml`:
 
 ```yaml
 name: host-access-lab
@@ -340,7 +340,7 @@ networks:
   lab_net:
 ```
 
-Tệp `compose.linux.yaml` dành cho Linux Engine native:
+`compose.linux.yaml` for native Linux Engine:
 
 ```yaml
 services:
@@ -349,52 +349,52 @@ services:
       - "host.docker.internal=host-gateway"
 ```
 
-Dù khai báo một network cho cả `probe` và `web`, hai đường truy cập vẫn khác:
+Even though one network is declared for both `probe` and `web`, the two access paths remain distinct:
 
-- `probe` gọi **dịch vụ HTTP trên host** qua `host.docker.internal:8765`.
-- Trình duyệt/HTTP client **trên host** gọi `web` qua `127.0.0.1:8089`.
-- Nếu `probe` gọi `web`, nó nên dùng `http://web:80` qua `lab_net`.
+- `probe` calls **the HTTP service on the host** via `host.docker.internal:8765`.
+- A browser/HTTP client **on the host** calls `web` via `127.0.0.1:8089`.
+- If `probe` calls `web`, it should use `http://web:80` over `lab_net`.
 
-### 8.3. Khởi động HTTP server trên host
+### 8.3. Start the HTTP Server on the Host
 
-Mở terminal đầu tiên tại **thư mục `host-contents`**, nơi chỉ có `health.txt`:
+Open a first terminal inside **`host-contents`**, where only `health.txt` lives:
 
 ```bash
-# Linux/macOS/WSL khi Python 3 khả dụng:
+# Linux/macOS/WSL when Python 3 is available:
 python3 -m http.server 8765 --bind 0.0.0.0
 ```
 
-Trên Windows PowerShell, nếu Python được cài bằng Python Launcher:
+In Windows PowerShell, if Python is installed via the Python Launcher:
 
 ```powershell
 py -3 -m http.server 8765 --bind 0.0.0.0
 ```
 
-**Cảnh báo:** `0.0.0.0` nghe trên mọi interface IPv4 của host. Chỉ dùng trên mạng lab được bảo vệ; bảo đảm không có file nhạy cảm trong thư mục này, giới hạn bằng firewall, và dừng bằng Ctrl+C sau phép thử. Trên **Linux Engine**, có thể thay `0.0.0.0` bằng **IP host gateway cụ thể** nếu đã xác minh interface; đó là lựa chọn an toàn hơn khi cần giới hạn giao diện lắng nghe.
+**Warning:** `0.0.0.0` listens on every IPv4 interface on the host. Use only on protected lab networks; ensure no sensitive files exist in this directory, restrict via firewall, and stop with Ctrl+C after testing. On **Linux Engine**, you can replace `0.0.0.0` with **the specific host gateway IP** once the interface is verified; that is safer when restricting listening interfaces.
 
-Trong terminal thứ hai, xác minh HTTP server từ chính host:
+In a second terminal, verify the HTTP server from the host itself:
 
 ```bash
 curl http://127.0.0.1:8765/health.txt
 ```
 
-Trên PowerShell dùng `curl.exe` nếu muốn đảm bảo gọi đúng executable HTTP client, thay vì alias:
+In PowerShell, use `curl.exe` to ensure you invoke the real HTTP client executable instead of the alias:
 
 ```powershell
 curl.exe http://127.0.0.1:8765/health.txt
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 host-service-ok
 ```
 
-Nếu từ host còn chưa truy cập được, hãy xử lý HTTP server/port/firewall trước, chưa cần thay cấu hình Compose.
+If it is not even reachable from the host, resolve the HTTP server/port/firewall first before changing Compose configuration.
 
-### 8.4. Kiểm tra tĩnh bằng `docker compose config`
+### 8.4. Static Verification with `docker compose config`
 
-Chạy từ thư mục `host-access-lab`:
+Run from `host-access-lab`:
 
 ```bash
 docker compose version
@@ -403,38 +403,38 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Kỳ vọng có hai service `probe` và `web`.
+Expected services: `probe` and `web`.
 
-Với Linux Engine native:
+On native Linux Engine:
 
 ```bash
 docker compose -f compose.yaml -f compose.linux.yaml config --quiet
 docker compose -f compose.yaml -f compose.linux.yaml config
 ```
 
-Trong model sau merge của `probe`, hãy tìm `extra_hosts` gắn `host.docker.internal` với `host-gateway`. `config` chỉ xác minh **cấu hình được hiểu**, không chứng minh container thực sự truy cập host; phải thử runtime ở bước tiếp theo.
+In the merged model for `probe`, look for `extra_hosts` mapping `host.docker.internal` to `host-gateway`. `config` verifies only that **the configuration is understood**, not that containers can actually reach the host; runtime testing comes next.
 
-### 8.5. Docker Desktop: thử từ container về host
+### 8.5. Docker Desktop: Test from Container to Host
 
-Với Docker Desktop đang chạy Linux containers:
+With Docker Desktop running Linux containers:
 
 ```bash
 docker compose run --rm probe
 ```
 
-Kỳ vọng stdout có:
+Expected stdout:
 
 ```text
 host-service-ok
 ```
 
-Không cần `compose.linux.yaml` vì Docker Desktop thường có sẵn DNS cho `host.docker.internal`.
+`compose.linux.yaml` is not needed because Docker Desktop typically provides DNS for `host.docker.internal` out of the box.
 
-Nếu báo lỗi, giữ nguyên file gốc và kiểm tra lần lượt HTTP server, port 8765, DNS, firewall/proxy và Docker context. Không nên thêm IP `172.17.0.1` ngẫu nhiên vào YAML chỉ để thử.
+If it errors, keep the original files intact and inspect in order: HTTP server, port 8765, DNS, firewall/proxy, and Docker context. Do not add random `172.17.0.1` IPs into YAML just to test.
 
-### 8.6. Docker Engine Linux: thử với host-gateway
+### 8.6. Linux Docker Engine: Test with `host-gateway`
 
-Với Engine Linux native:
+On native Linux Engine:
 
 ```bash
 docker compose \
@@ -443,9 +443,9 @@ docker compose \
   run --rm probe
 ```
 
-Kỳ vọng cũng là `host-service-ok`. Nếu tên đã được ánh xạ nhưng HTTP vẫn lỗi, khả năng thường gặp là server chỉ bind `127.0.0.1`, firewall chặn traffic từ container network hoặc daemon chạy trong topology khác. Không kết luận DNS hỏng khi chỉ thấy `connection refused`.
+Expected output is also `host-service-ok`. If the name mapped properly yet HTTP still fails, common causes are the server binding only `127.0.0.1`, firewall blocking container network traffic, or the daemon running in a different topology. Do not conclude DNS is broken when seeing `connection refused`.
 
-Có thể xem mapping trong container Linux qua:
+You can inspect the mapping inside the Linux container via:
 
 ```bash
 docker compose \
@@ -454,11 +454,11 @@ docker compose \
   run --rm probe cat /etc/hosts
 ```
 
-Tìm dòng chứa `host.docker.internal`. **Lưu ý:** mục `extra_hosts` được viết vào `/etc/hosts`, không phải nhất thiết là bản ghi DNS truyền thống. Vì vậy một phép thử `nslookup` riêng lẻ có thể không phản ánh chính xác cơ chế ánh xạ này.
+Look for the line containing `host.docker.internal`. **Note:** `extra_hosts` entries are written to `/etc/hosts`, not necessarily as traditional DNS records. Therefore, running `nslookup` alone may not reflect this hosts-file mapping.
 
-### 8.7. Đảo chiều: host truy cập container Nginx
+### 8.7. Reverse Direction: Host Accessing Nginx Container
 
-Từ thư mục `host-access-lab`, chạy:
+From `host-access-lab`, run:
 
 ```bash
 docker compose up -d web
@@ -466,70 +466,70 @@ docker compose ps
 docker compose port web 80
 ```
 
-Trong terminal host:
+In the host terminal:
 
 ```bash
 curl http://127.0.0.1:8089/
 ```
 
-Kỳ vọng HTML của trang mặc định Nginx nếu image có thể chạy bình thường. Điều này chứng minh **host → container thông qua `ports`**, khác hoàn toàn kết nối `probe → host`.
+Expected: default Nginx HTML page if the image runs normally. This proves **host → container via `ports`**, which is completely distinct from `probe → host`.
 
-Thử thêm **container → container** khi `web` đang chạy:
+Also test **container → container** while `web` is running:
 
 ```bash
 docker compose run --rm probe wget -qO- http://web:80
 ```
 
-Kỳ vọng nhận được HTML từ Nginx qua tên service `web` trên `lab_net`. Trong trường hợp này không cần host port 8089 hoặc `host.docker.internal`. Nếu chạy lab trên Linux Engine với file `compose.linux.yaml`, có thể thêm cùng `-f compose.yaml -f compose.linux.yaml`, nhưng không cần thiết cho đường đi `probe → web`.
+Expected: Nginx HTML via service name `web` on `lab_net`. Here neither host port 8089 nor `host.docker.internal` is needed. If running on Linux Engine with `compose.linux.yaml`, you can pass `-f compose.yaml -f compose.linux.yaml`, though it is unnecessary for `probe → web`.
 
-### 8.8. Dọn tài nguyên
+### 8.8. Clean Up Resources
 
-Trong thư mục lab:
+In the lab directory:
 
 ```bash
 docker compose down
 ```
 
-Nếu trước đó dùng `docker compose -f compose.yaml -f compose.linux.yaml` cho một stack lâu dài, hãy dùng **cùng tập file và project name** khi dừng/dọn; bài này chạy `probe` dạng `run --rm` nên container thử sẽ tự xóa. Dừng Python HTTP server trên host bằng **Ctrl+C** trong terminal đầu tiên.
+If you previously used `docker compose -f compose.yaml -f compose.linux.yaml` for a long-running stack, pass **the exact same file set and project name** when stopping/cleaning up; here `probe` ran with `run --rm`, so its test container removed itself. Stop the Python HTTP server on the host with **Ctrl+C** in the first terminal.
 
-Lab không tạo named volume chứa dữ liệu lâu dài. Khi chuyển sang ứng dụng thật có PostgreSQL/Redis volume, không chạy `down -v` chỉ để giải quyết lỗi mạng.
+This lab creates no persistent named volumes. When working with real apps holding PostgreSQL/Redis volumes, never run `down -v` just to troubleshoot network errors.
 
-## 9. Phân tích lỗi theo từng lớp: DNS, route, cổng và ứng dụng
+## 9. Layer-by-Layer Error Analysis: DNS, Route, Port, and Application
 
-Không có một loại “lỗi kết nối host” duy nhất. Kiểm tra đúng lớp giúp tránh sửa sai cấu hình.
+There is no single "host connection error." Checking the right layer avoids wrong configuration edits.
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | How to check and resolve |
 | --- | --- | --- |
-| `bad address`, `Name or service not known` cho `host.docker.internal` | Tên chưa được cung cấp trên Linux Engine; dùng sai Docker daemon hoặc tên bị ghi đè. | Xem `docker context show`, `extra_hosts` trong `config` và `/etc/hosts` ở container Linux. |
-| `nslookup` không tìm thấy host nhưng `/etc/hosts` có mapping | `extra_hosts` không nhất thiết tạo bản ghi DNS; `nslookup` thường truy vấn DNS riêng. | Kiểm tra kết nối TCP/HTTP thực tế; dùng công cụ đọc hosts hoặc resolver phù hợp với image. |
-| DNS đúng nhưng `connection refused` | Không có tiến trình lắng nghe ở IP:port, server chỉ bind loopback hoặc port sai. | Kiểm tra host server đang chạy, bind address/port, và thử từ host trước. |
-| `connection timed out` | Firewall, route, VPN, bridge isolation hoặc remote daemon không có đường đi. | Kiểm tra route/topology, firewall trên daemon host, proxy và network của container. |
-| Từ host truy cập `localhost:8765` được nhưng container không được | Loopback của host khác loopback của container; trên Linux host server có thể chỉ bind `127.0.0.1`. | Dùng host alias/gateway phù hợp và lắng nghe ở interface có thể truy cập, hạn chế bằng firewall. |
-| Docker Desktop dùng `172.17.0.1` không truy cập được host | Địa chỉ thuộc VM/bridge chứ không phải host mong muốn. | Dùng `host.docker.internal` và xác minh HTTP từ container. |
-| Từ container gọi `localhost:8089` không đến Nginx | `8089` là cổng host, `localhost` là loopback container. | Nếu cùng Compose network, dùng `web:80`. |
-| Từ host gọi `web:80` không resolve | DNS tên service chỉ nằm trong network Compose của container. | Dùng host port được publish: `127.0.0.1:8089` trên host local. |
-| `docker compose port web 80` in địa chỉ/cổng khác | Project, file, host port hoặc mapping runtime khác dự kiến. | Xem `docker compose ps`, `config`, `-p`, `-f` và Docker context. |
-| Container không ra ngoài được khi network `internal: true` | Network bị cấu hình cô lập khỏi kết nối bên ngoài. | Xem `networks` thực tế; chỉ mở đường cần thiết theo chính sách, không loại bỏ isolation bừa bãi. |
-| WSL 2 gọi Windows server được nhưng không gọi dịch vụ trong distro WSL khác | Hai đích là hai namespace/topology khác nhau. | Xác định service chạy ở Windows hay WSL; test đường đi cụ thể, cân nhắc container hóa dependency. |
-| CI dùng remote Engine không gọi được mock API trên laptop | “Host” của Docker daemon là runner server, không phải laptop người viết. | Đưa mock vào Compose, runner host hoặc endpoint mạng được phê duyệt. |
-| `network_mode: host` kết nối được nhưng `ports` không hoạt động | Host networking bỏ qua port mapping. | Không kết hợp `ports` với host mode; đánh giá lại security và thiết kế network. |
-| HTTP trả 401/403/404 dù TCP kết nối thành công | Request đã tới service nhưng sai authentication, path hoặc host header. | Kiểm tra ứng dụng, URL, HTTPS, token và routing; không cần sửa DNS nếu TCP/HTTP đã tới đích. |
+| `bad address`, `Name or service not known` for `host.docker.internal` | Name not provided on Linux Engine; wrong Docker daemon; or name overridden. | Check `docker context show`, `extra_hosts` in `config`, and `/etc/hosts` inside Linux container. |
+| `nslookup` does not find host while `/etc/hosts` has mapping | `extra_hosts` does not necessarily create a DNS record; `nslookup` queries DNS directly. | Test actual TCP/HTTP connectivity; use a hosts-reading tool or resolver supported by the image. |
+| DNS succeeds yet `connection refused` | No process listening at IP:port, server bound only to loopback, or wrong port. | Verify host server is running, its bind address/port, and test from the host first. |
+| `connection timed out` | Firewall, route, VPN, bridge isolation, or remote daemon lacks a path. | Inspect routes/topology, firewall on daemon host, proxies, and container networks. |
+| Host reaches `localhost:8765` fine, yet container fails | Host loopback differs from container loopback; Linux host server may bind only `127.0.0.1`. | Use proper host alias/gateway and bind a reachable interface, restricted by firewall. |
+| Docker Desktop using `172.17.0.1` fails to reach host | Address belongs to VM/bridge, not the target host. | Use `host.docker.internal` and verify HTTP from container. |
+| Container calling `localhost:8089` fails to reach Nginx | `8089` is the host port; `localhost` is container loopback. | If on the same Compose network, use `web:80`. |
+| Host calling `web:80` fails to resolve | Service-name DNS exists only inside container Compose networks. | Use the published host port: `127.0.0.1:8089` on the local host. |
+| `docker compose port web 80` prints unexpected address/port | Different project, files, host port, or runtime mapping than expected. | Check `docker compose ps`, `config`, `-p`, `-f`, and Docker context. |
+| Container cannot reach outside when network is `internal: true` | Network is configured isolated from external connectivity. | Check actual `networks`; open only required paths per policy without discarding isolation carelessly. |
+| WSL 2 reaches Windows server yet fails for a service in another WSL distro | Those targets reside in different namespaces/topologies. | Identify whether the service runs on Windows or WSL; test specific path or containerize the dependency. |
+| CI using remote Engine cannot reach mock API on laptop | Docker daemon's "host" is the runner server, not the author's laptop. | Move mock into Compose, runner host, or an approved network endpoint. |
+| `network_mode: host` connects, yet `ports` does nothing | Host networking ignores port mappings. | Do not combine `ports` with host mode; re-evaluate security and network design. |
+| HTTP returns 401/403/404 despite TCP succeeding | Request reached the service, yet authentication, path, or Host header failed. | Check application, URL, HTTPS, tokens, and routing; no DNS fix needed once TCP/HTTP arrived. |
 
-### 9.1. Thứ tự chẩn đoán đề xuất
+### 9.1. Recommended Diagnostic Sequence
 
-1. **Xác định mục tiêu**: service chạy trên host nào, port nào, HTTP/TCP/UDP nào?
-2. **Xác định nguồn**: container nào, network Compose nào, Docker context/daemon nào?
-3. **Kiểm tra host service**: tiến trình chạy, bind đúng IP và port, đã test từ chính host.
-4. **Kiểm tra phân giải tên**: Desktop `host.docker.internal` hoặc Linux `extra_hosts`/`host-gateway`.
-5. **Kiểm tra kết nối end-to-end** từ container bằng HTTP/TCP, không chỉ ping hoặc nslookup.
-6. **Kiểm tra firewall/route/VPN/proxy/TLS**, đặc biệt trên WSL, Desktop hoặc remote daemon.
-7. **Kiểm tra log ứng dụng**: phân biệt lỗi mạng với authentication, healthcheck, dữ liệu hay logic nghiệp vụ.
+1. **Identify the target**: which host is the service running on, which port, and HTTP/TCP/UDP?
+2. **Identify the source**: which container, which Compose network, and which Docker context/daemon?
+3. **Check the host service**: process running, bound to right IP and port, tested from the host itself.
+4. **Check name resolution**: Desktop `host.docker.internal` or Linux `extra_hosts`/`host-gateway`.
+5. **Check end-to-end connectivity** from the container via HTTP/TCP, not just `ping` or `nslookup`.
+6. **Check firewall/routes/VPN/proxy/TLS**, especially on WSL, Desktop, or remote daemons.
+7. **Check application logs**: separate network errors from authentication, healthchecks, data, or business logic.
 
-Trong container tối giản, có thể không có `curl`, `ping`, `getent` hoặc `ip`. Đừng kết luận mạng hỏng chỉ vì lệnh chẩn đoán **không tồn tại**. Có thể dùng một debug container tạm trên cùng network có công cụ phù hợp, hoặc các applet `wget`/`cat` có sẵn như trong bài lab.
+Minimal containers may lack `curl`, `ping`, `getent`, or `ip`. Never conclude networking is broken simply because a diagnostic command **is missing**. You can run a temporary debug container on the same network with appropriate tools, or use built-in applets like `wget`/`cat` as in the lab.
 
-## 10. Thiết kế cho ứng dụng DevOps thực tế
+## 10. Designing for Real-World DevOps Applications
 
-Xét một dự án gồm API, PostgreSQL và một service nhận webhook test:
+Consider a project with an API, PostgreSQL, and a test webhook receiver service:
 
 ```yaml
 services:
@@ -571,93 +571,93 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Ví dụ này là **mô hình minh họa**, chưa đủ để chạy vì `example/api` giả định và file secret phải được cung cấp. Nó tách hai nhu cầu:
+This example is an **illustrative model**, not runnable as-is because `example/api` is hypothetical and the secret file must be supplied. It separates two needs:
 
-- `DB_HOST=db`: API nối tới **service PostgreSQL trong Compose** bằng tên `db`, không qua host.
-- `WEBHOOK_TARGET`: API có thể gọi **một dịch vụ host bên ngoài project** ở môi trường phát triển. Trên Linux Engine có thể cần thêm `extra_hosts`; với CI/production nên đặt một endpoint mạng rõ ràng hoặc container hóa mock service.
+- `DB_HOST=db`: `api` connects to the **PostgreSQL service inside Compose** using name `db`, without going through the host.
+- `WEBHOOK_TARGET`: `api` can call **a host service outside the project** in development. On Linux Engine, `extra_hosts` may be needed; in CI/production, set an explicit network endpoint or containerize the mock service.
 
-Cũng cần nhớ:
+Also remember:
 
-- Database cần lưu dữ liệu bền vững trong volume, không phụ thuộc host port được publish.
-- Mật khẩu DB là **runtime secret**, không đưa vào URL webhook hoặc log kết nối.
-- `depends_on.condition: service_healthy` hỗ trợ chờ database lúc khởi động, nhưng **không giám sát được dịch vụ webhook chạy ngoài Compose** và không thay logic retry.
-- Không bắt buộc phải công bố port PostgreSQL lên host nếu chỉ API trong cùng network dùng nó.
-- Không đặt `internal: true` cho network duy nhất của API nếu API bắt buộc kết nối tới host và chưa có thiết kế đường đi thay thế; việc cách ly cần đi cùng nhu cầu egress.
+- Databases need persistent data in volumes, independent of host-published ports.
+- DB passwords are **runtime secrets**; never put them in webhook URLs or connection logs.
+- `depends_on.condition: service_healthy` waits for the database at startup, yet **cannot monitor a webhook service running outside Compose** and does not replace retry logic.
+- You do not have to publish PostgreSQL's port to the host if only the API on the same network uses it.
+- Do not set `internal: true` on `api`'s only network if `api` must connect out to the host without an alternative path designed; isolation must match egress requirements.
 
-### 10.1. So sánh các chiến lược
+### 10.1. Comparing Strategies
 
-| Chiến lược | Ưu điểm | Hạn chế | Khuyến nghị |
+| Strategy | Advantages | Limitations | Recommendation |
 | --- | --- | --- | --- |
-| Dịch vụ phụ thuộc cũng chạy trong Compose | Service discovery ổn định, CI tái tạo tốt, không cần host port nội bộ. | Cần đóng gói/điều phối thêm service. | **Ưu tiên** cho dev và kiểm thử tích hợp nhiều service. |
-| `host.docker.internal` trên Docker Desktop | Dễ dùng cho mock/IDE/debug server trên host. | Phụ thuộc Desktop và tính sẵn sàng của host service. | Tốt cho local dev trên Desktop. |
-| `extra_hosts: host-gateway` trên Linux | Tránh hardcode gateway IP, minh bạch trong Compose. | Cần kiểm tra bind/firewall và daemon/network mode. | Tốt cho Linux dev/test khi dependency nằm trên daemon host. |
-| DNS/IP endpoint được quản lý bên ngoài | Có thể dùng qua nhiều Docker daemon và môi trường. | Cần routing/TLS/auth và quản lý DNS. | Phù hợp dịch vụ thực sự bên ngoài Compose. |
-| `network_mode: host` | Truy cập stack mạng host trực tiếp trong phạm vi hỗ trợ. | Giảm isolation, không có `ports`/DNS Compose bridge như bình thường, kém di động. | Ngoại lệ có đánh giá kỹ thuật và bảo mật. |
+| Run dependency inside Compose too | Stable service discovery, high CI reproducibility, no internal host ports needed. | Requires packaging/orchestrating an extra service. | **Preferred** for multi-service dev and integration testing. |
+| `host.docker.internal` on Docker Desktop | Easy for host mocks/IDEs/debug servers. | Depends on Desktop and host service readiness. | Good for local dev on Desktop. |
+| `extra_hosts: host-gateway` on Linux | Avoids hardcoding gateway IP; transparent in Compose. | Requires verifying bind/firewall and daemon/network mode. | Good for Linux dev/test when dependency runs on daemon host. |
+| Externally managed DNS/IP endpoint | Works across multiple Docker daemons and environments. | Needs routing/TLS/auth and DNS management. | Suitable for genuinely external non-Compose services. |
+| `network_mode: host` | Direct access to host network stack where supported. | Reduces isolation, disables normal Compose `ports`/bridge DNS, less portable. | Exception requiring technical and security review. |
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Check Exercises
 
-### Tình huống 1 — API container gọi server trên macOS host
+### Scenario 1 — API Container Calling a Server on a macOS Host
 
-Một nhà phát triển dùng Docker Desktop trên macOS. Mock server chạy ở cổng 9000 của máy. API trong Compose gọi `http://localhost:9000` và bị `connection refused`.
+A developer uses Docker Desktop on macOS. A mock server runs on port 9000 of the machine. The API in Compose calls `http://localhost:9000` and receives `connection refused`.
 
-**Hỏi:** Sửa endpoint thế nào? Có cần `ports` trong service API không?
+**Question:** How should the endpoint be fixed? Is `ports` needed on the `api` service?
 
-**Đáp án:** Trong API dùng `http://host.docker.internal:9000`, xác minh mock server đang lắng nghe và firewall cho phép. Không cần `ports` để API **đi ra** host; `ports` dùng cho hướng host **đi vào** container.
+**Answer:** In the API, use `http://host.docker.internal:9000`, verify the mock server is listening, and ensure firewalls allow it. `ports` is not needed for the API **to go out** to the host; `ports` is for host traffic **going into** containers.
 
-### Tình huống 2 — Linux có mapping nhưng vẫn lỗi
+### Scenario 2 — Linux Has Mapping Yet Still Fails
 
-Linux Engine đã có:
+Linux Engine already has:
 
 ```yaml
 extra_hosts:
   - "host.docker.internal=host-gateway"
 ```
 
-`/etc/hosts` của container chứa mapping đúng, nhưng gọi `http://host.docker.internal:9000` bị từ chối. Server host chỉ bind `127.0.0.1:9000`.
+The container's `/etc/hosts` contains the right mapping, yet calling `http://host.docker.internal:9000` is refused. The host server binds only `127.0.0.1:9000`.
 
-**Hỏi:** Lỗi DNS hay lắng nghe? Giải pháp an toàn là gì?
+**Question:** Is this a DNS error or a listening error? What is the safe solution?
 
-**Đáp án:** Mapping tên đã hoạt động; server chỉ nghe loopback, không nghe IP gateway mà container đang kết nối. Ưu tiên bind server vào **đúng interface host mà container tới được** và hạn chế bằng firewall/authentication. Nếu chỉ lab cách ly có thể dùng `0.0.0.0` tạm thời; không biến nó thành cấu hình production mặc định.
+**Answer:** Name mapping already works; the server listens only on loopback, not on the gateway IP the container connects to. Prefer binding the server to **the specific host interface reachable by containers** and restricting with firewall/authentication. Only in an isolated lab may `0.0.0.0` be used temporarily; never make it a default production config.
 
-### Tình huống 3 — Sai hướng kết nối
+### Scenario 3 — Wrong Connection Direction
 
-Có `web` là Nginx port container 80, publish host `127.0.0.1:8089:80`. Từ container `worker` trên cùng network, người học dùng `http://localhost:8089`.
+`web` is Nginx on container port 80, published on host `127.0.0.1:8089:80`. From container `worker` on the same network, a learner calls `http://localhost:8089`.
 
-**Hỏi:** Địa chỉ đúng là gì?
+**Question:** What is the correct address?
 
-**Đáp án:** Từ `worker` gọi `http://web:80` qua Compose service DNS. Còn trình duyệt trên host local gọi `http://127.0.0.1:8089`.
+**Answer:** From `worker`, call `http://web:80` via Compose service DNS. A browser on the local host calls `http://127.0.0.1:8089`.
 
-### Tình huống 4 — CI dùng remote daemon
+### Scenario 4 — CI Using a Remote Daemon
 
-Laptop chạy Docker CLI kết nối tới remote Linux Engine. Một mock server đang chạy trên laptop port 8765. CI container có mapping `host-gateway` nhưng không gọi được mock.
+A laptop runs Docker CLI connected to a remote Linux Engine. A mock server is running on the laptop at port 8765. The CI container has `host-gateway` mapped yet cannot reach the mock.
 
-**Hỏi:** Vì sao?
+**Question:** Why?
 
-**Đáp án:** `host-gateway` mô tả host/gateway của **remote Docker daemon**, không biến laptop thành host của container. Đưa mock lên remote runner, khai báo nó thành service Compose, hoặc dùng tuyến mạng/đường hầm đã được phê duyệt và kiểm thử.
+**Answer:** `host-gateway` describes the host/gateway of **the remote Docker daemon**, not turning the laptop into the container's host. Run the mock on the remote runner, declare it as a Compose service, or use an approved, tested network route/tunnel.
 
-### Tình huống 5 — Có nên dùng host network?
+### Scenario 5 — Should Host Network Be Used?
 
-Một service cần nói chuyện với PostgreSQL trong Compose nhưng nhóm định đổi `network_mode: host` để “khỏi phải cấu hình DNS”.
+A service needs to talk to PostgreSQL in Compose, and the team considers switching to `network_mode: host` to "avoid configuring DNS."
 
-**Đáp án:** Không nên. Đây là kết nối container → container; dùng tên service `db` trên bridge network là lựa chọn phù hợp. Host networking làm thay đổi cách ly mạng, không dùng `ports` theo cách cũ và không còn service discovery Compose bridge thông thường cho service sử dụng host mode.
+**Answer:** Do not do that. This is container → container communication; using service name `db` on a bridge network is the appropriate choice. Host networking alters network isolation, drops traditional `ports` mappings, and disables standard Compose bridge service discovery for the host-mode service.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi biết xác định **đúng hướng truy cập** trước khi chọn `localhost`, `ports`, tên service hoặc `host.docker.internal`.
-- Tôi dùng tên service cho kết nối container → container cùng network.
-- Tôi hiểu Desktop cung cấp `host.docker.internal`, còn Linux Engine có thể cần `extra_hosts` với `host-gateway`.
-- Tôi kiểm tra **bind address, port, firewall, route và Docker context**, không chỉ sự tồn tại của bản ghi DNS.
-- Tôi biết WSL 2, remote daemon và Windows containers không thể áp dụng nguyên xi mọi hướng dẫn cho Linux bridge.
-- Tôi phân biệt host networking với bridge networking, hiểu khi nào `ports` không còn tác dụng.
-- Tôi có thể xác minh bằng `docker compose config` và kết nối HTTP/TCP thực, rồi dọn đúng project mà không động đến volume dữ liệu thật.
+- I know how to identify **the exact access direction** before picking `localhost`, `ports`, service names, or `host.docker.internal`.
+- I use service names for container → container connections on the same network.
+- I understand Desktop provides `host.docker.internal`, while Linux Engine may require `extra_hosts` with `host-gateway`.
+- I check **bind addresses, ports, firewalls, routes, and Docker context**, not just the existence of DNS records.
+- I know WSL 2, remote daemons, and Windows containers cannot blindly follow every Linux bridge guide.
+- I distinguish host networking from bridge networking and understand when `ports` no longer applies.
+- I can verify with `docker compose config` and real HTTP/TCP probes, then tear down only the right project without touching real data volumes.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — network mặc định, service DNS, custom networks, `extra_hosts` và `host-gateway`.
-- [Docker Docs — Docker Desktop networking](https://docs.docker.com/desktop/features/networking/) — kiến trúc mạng, tên đặc biệt và lưu ý với host.
-- [Docker Docs — Docker Desktop FAQ: Connect from container to host](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/general/) — khuyến nghị `host.docker.internal`.
-- [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/) — host namespace, port mapping và giới hạn Desktop/Windows containers.
-- [Docker Docs — Publishing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/) — `HOST_IP:HOST_PORT:CONTAINER_PORT` và phạm vi exposure.
-- [Docker Docs — extra_hosts](https://docs.docker.com/reference/compose-file/services/#extra_hosts) — ánh xạ hostname cho container.
-- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/) — bridge isolation, default gateway và DNS của user-defined networks.
-- [Docker Docs — docker compose port](https://docs.docker.com/reference/cli/docker/compose/port/) và [config](https://docs.docker.com/reference/cli/docker/compose/config/) — xác minh mapping và cấu hình trước runtime.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — default networks, service DNS, custom networks, `extra_hosts`, and `host-gateway`.
+- [Docker Docs — Docker Desktop networking](https://docs.docker.com/desktop/features/networking/) — network architecture, special names, and host caveats.
+- [Docker Docs — Docker Desktop FAQ: Connect from container to host](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/general/) — recommending `host.docker.internal`.
+- [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/) — host namespace, port mappings, and Desktop/Windows container limits.
+- [Docker Docs — Publishing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/) — `HOST_IP:HOST_PORT:CONTAINER_PORT` and exposure scope.
+- [Docker Docs — extra_hosts](https://docs.docker.com/reference/compose-file/services/#extra_hosts) — hostname mappings for containers.
+- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/) — bridge isolation, default gateways, and user-defined network DNS.
+- [Docker Docs — docker compose port](https://docs.docker.com/reference/cli/docker/compose/port/) and [config](https://docs.docker.com/reference/cli/docker/compose/config/) — verifying mappings and configuration pre-runtime.

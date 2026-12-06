@@ -1,130 +1,130 @@
-# Tiêu chí bảo vệ dữ liệu khi Redis được dùng làm nguồn lưu trữ chính
+# Data Protection Criteria When Redis Serves as the Primary Data Store
 
-## 1. Redis là cache hay nguồn dữ liệu có thẩm quyền?
+## 1. Is Redis a Cache or an Authoritative Data Source?
 
-Redis là hệ lưu trữ key–value trong bộ nhớ với thao tác nhanh, nhiều cấu trúc dữ liệu và hỗ trợ persistence. Trong ứng dụng Java, Redis thường nằm trước MongoDB hoặc một nguồn bền khác để giảm độ trễ. Nhưng Redis cũng có thể được chọn làm **nguồn lưu trữ chính** (*authoritative store*) của giỏ hàng, phiên đăng nhập, hạn mức, trạng thái tác vụ hoặc một tập thông tin nghiệp vụ.
+Redis is an in-memory key–value store offering low-latency operations, rich data structures, and persistence support. In Java applications, Redis often sits in front of MongoDB or another durable store to cut latency. Yet Redis can also be chosen as the **primary data store** (*authoritative store*) for shopping carts, login sessions, quotas, task states, or a set of business records.
 
-Khác biệt quyết định nằm ở câu hỏi: **Nếu Redis mất toàn bộ dữ liệu ngay bây giờ, ta có thể tái tạo những key nào và bằng chứng nào được dùng để làm việc đó?**
+The decisive distinction lies in one question: **If Redis lost all data right now, which keys could we rebuild and what evidence would we use to do it?**
 
-- **Cache:** Redis giữ bản sao có thể tải lại từ MongoDB/Cassandra/nguồn khác. Mất key là cache miss, không nhất thiết mất dữ liệu nghiệp vụ.
-- **Projection:** Redis giữ trạng thái được dựng từ log sự kiện bền vững. Nếu log còn đầy đủ, có thể replay và rebuild.
-- **Primary store:** Redis sở hữu bản ghi chính. Nếu mất key và không có backup, ledger hay event gốc, dữ liệu có thể mất vĩnh viễn.
+- **Cache:** Redis holds a copy reloadable from MongoDB/Cassandra/another source. Losing a key is a cache miss, not necessarily lost business data.
+- **Projection:** Redis holds state built from a durable event log. If the log remains intact, it can replay and rebuild.
+- **Primary store:** Redis owns the canonical record. If keys disappear without backups, ledgers, or source events, data can be permanently lost.
 
-Ví dụ một dịch vụ Java:
+Example Java service:
 
 ```text
-Client thanh toán đơn hàng O-701
+Client pays for order O-701
 Java: SET order:O-701 "PAID"
 Redis primary: OK
-Java: trả HTTP 200
-Redis primary chết trước khi replica nhận ghi
-Replica được promote, key order:O-701 vẫn là "PENDING"
+Java: returns HTTP 200
+Redis primary crashes before replica receives the write
+Replica is promoted; key order:O-701 is still "PENDING"
 ```
 
-Với cache, một giá trị cũ có thể được refresh. Với trạng thái thanh toán có thẩm quyền, đây là **vi phạm nghiêm trọng hợp đồng nghiệp vụ**.
+For a cache, a stale value can refresh. For authoritative payment state, this is a **severe business contract violation**.
 
-Bài thuộc chương **Redis lưu trữ** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, nơi Java truy cập các mô hình NoSQL document, key–value, wide-column và graph bằng MongoDB, Redis, Cassandra và Neo4j. Trọng tâm hôm nay không phải cú pháp `SET/GET`, mà là **tiêu chí chứng minh Redis đủ an toàn khi không có một database khác làm nguồn sự thật**.
+This lesson belongs to the **Redis Storage** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, where Java accesses NoSQL document, key–value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j. Today's focus is not `SET/GET` syntax, but the **criteria proving Redis is safe enough when no other database acts as the source of truth**.
 
-Sau bài này, bạn có thể xác định yêu cầu độ bền, lựa chọn persistence/replication/eviction phù hợp, lập kế hoạch sao lưu và kiểm thử lỗi, thiết kế CAS/idempotency trong Java và nhận biết tình huống Redis không đáp ứng yêu cầu.
+After this lesson, you will be able to define durability requirements, choose matching persistence/replication/eviction settings, plan backups and failure testing, implement CAS/idempotency in Java, and recognize when Redis cannot meet requirements.
 
-## 2. Tiêu chí đầu tiên: viết rõ hợp đồng bảo vệ dữ liệu
+## 2. First Criterion: Write Down the Data Protection Contract
 
-Một câu như “Redis rất nhanh và có replica nên đủ an toàn” không phải tiêu chí kỹ thuật có thể kiểm thử. Với mỗi keyspace phải trả lời:
+A statement like "Redis is super fast and has replicas so it's safe enough" is not a testable engineering criterion. For each keyspace, answer:
 
-| Tiêu chí | Câu hỏi quyết định | Bằng chứng cần có |
+| Criterion | Decisive Question | Required Evidence |
 | --- | --- | --- |
-| Quyền sở hữu | Redis có phải nguồn cuối cùng? | Sơ đồ data ownership, cách rebuild |
-| Độ bền | Một write đã ACK được phép mất sau lỗi nào? | RPO, crash/failover tests |
-| Khả dụng | Khi primary hỏng có phục vụ tiếp được không? | RTO, failover drill |
-| Nhất quán | Primary mới có thể thiếu write đã xác nhận không? | Lịch sử operation ID/version |
-| Dung lượng | Key có bị evict để giải phóng memory không? | Policy, memory headroom, metrics |
-| Vòng đời | Key có bị TTL hoặc tác vụ xóa ngoài ý muốn không? | Retention contract, tests |
-| Đúng đắn | Hai client có thể cùng thực hiện một intent không? | CAS, idempotency, race tests |
-| Phục hồi | Có backup độc lập đọc được và diễn tập restore không? | Restore log, checksum, RPO/RTO thực |
-| Bảo mật | Ai có quyền đọc/ghi/xóa/restore? | TLS, ACL, network, audit |
-| Vận hành | Có cảnh báo và người chịu trách nhiệm không? | SLO, runbook, pager ownership |
+| Ownership | Is Redis the final source? | Data-ownership diagram, rebuild plan |
+| Durability | After which failures may an ACKed write be lost? | RPO, crash/failover tests |
+| Availability | When the primary fails, can service continue? | RTO, failover drills |
+| Consistency | Can a new primary lack confirmed writes? | Operation ID/version history |
+| Capacity | Can keys be evicted to free memory? | Policy, memory headroom, metrics |
+| Lifecycle | Can keys expire by TTL or unintended deletes? | Retention contract, tests |
+| Correctness | Can two clients execute the same intent twice? | CAS, idempotency, race tests |
+| Recoverability | Are there readable off-host backups and restore drills? | Restore logs, checksums, real RPO/RTO |
+| Security | Who can read/write/delete/restore? | TLS, ACL, network, audit |
+| Operations | Are alerts and on-call owners defined? | SLOs, runbooks, pager ownership |
 
-Một key `cache:product:*` có thể chịu eviction, còn key `ledger:payment:*` không thể chỉ dựa vào TTL hoặc backup hằng ngày nếu doanh nghiệp cấm mất một khoản thanh toán đã xác nhận.
+A `cache:product:*` key may tolerate eviction, whereas a `ledger:payment:*` key cannot rely solely on TTLs or daily backups if the business forbids losing a single confirmed payment.
 
-### 2.1. Đánh giá theo loại dữ liệu thay vì theo sản phẩm
+### 2.1. Evaluate by Data Type Rather Than Product Brand
 
-| Loại dữ liệu | Mức mất mát có thể chấp nhận | Gợi ý |
+| Data Type | Acceptable Loss | Suggestion |
 | --- | --- | --- |
-| Cache sản phẩm | Cao, nếu luôn rebuild được | Redis cache hợp lý |
-| Ranking tính lại được | Có thể chấp nhận trễ | Redis projection + log nguồn |
-| Giỏ hàng | Phụ thuộc cam kết sản phẩm | Redis authoritative chỉ khi RPO/RTO được phê duyệt |
-| Đếm lượt xem | Có thể chấp nhận sai số theo SLO | Redis có thể phù hợp |
-| Token chống replay | Mất trạng thái có tác động bảo mật | Phải thiết kế fail-closed và retention |
-| Số dư, thanh toán, ledger | Thường không chấp nhận mất write đã ACK | Cần cơ chế durability/transaction chứng minh được; thường cân nhắc nguồn bền khác |
+| Product cache | High, if always rebuildable | Redis cache fits well |
+| Recomputable rankings | Can tolerate lag | Redis projection + source log |
+| Shopping cart | Depends on product promise | Authoritative Redis only if RPO/RTO approved |
+| View counters | Can tolerate margin of error per SLO | Redis can fit |
+| Anti-replay tokens | Losing state impacts security | Design fail-closed and retention |
+| Balances, payments, ledgers | Usually cannot lose ACKed writes | Needs provable durability/transactions; often choose another durable store |
 
-**Redis không bị cấm làm nguồn chính.** Nhưng việc phê duyệt phải dựa trên rủi ro **cụ thể của từng nghiệp vụ**, không chỉ benchmark latency.
+**Redis is not forbidden as a primary store.** Yet approval must rest on **specific business risk**, not latency benchmarks alone.
 
-## 3. RPO, RTO và ý nghĩa thực sự của một lần ghi thành công
+## 3. RPO, RTO, and What a "Successful Write" Really Means
 
-**RPO (Recovery Point Objective)** mô tả lượng dữ liệu có thể mất khi phục hồi, thường quy ra khoảng thời gian hoặc tập các transaction/operation đã xác nhận. **RTO (Recovery Time Objective)** là mục tiêu thời gian khôi phục khả năng phục vụ.
+**RPO (Recovery Point Objective)** describes how much data may be lost upon recovery, typically expressed as time or a set of acknowledged transactions/operations. **RTO (Recovery Time Objective)** is the target time to restore service availability.
 
-Ví dụ:
+Example:
 
-> “Nếu mất một Redis node, dịch vụ giỏ hàng phải phục hồi trong cửa sổ vận hành đã thống nhất, và mức mất thay đổi không vượt phạm vi được chấp nhận theo thử nghiệm.”
+> "If one Redis node is lost, the cart service must recover within the agreed operational window, and mutation loss must stay within the tested acceptable bound."
 
-Đó là **mục tiêu**, chưa phải bằng chứng. Cần đo điều kiện phục hồi và các thao tác cụ thể bị mất.
+That is a **target**, not proof. You must measure real recovery conditions and which specific operations were lost.
 
-### 3.1. Nhiều mức ACK cần phân biệt
+### 3.1. Multiple Acknowledgment Layers to Distinguish
 
 ```text
-Java gửi SET
+Java sends SET
     |
     v
-Primary xử lý trong bộ nhớ
+Primary processes in memory
     |
-    +-- Trả OK cho client
+    +-- Returns OK to client
     |
-    +-- AOF ghi/đồng bộ theo cấu hình
+    +-- AOF logs/syncs per configuration
     |
-    +-- Replica nhận hoặc áp dụng thay đổi bất đồng bộ
+    +-- Replicas receive or apply change asynchronously
     |
-    +-- Backup độc lập được chụp ở thời điểm khác
+    +-- Independent backup taken on a separate schedule
 ```
 
-Các nhánh trên là những **lớp bảo vệ khác nhau**, không phải một tiến trình tuần tự bảo đảm tất cả phải xong rồi Redis mới trả OK.
+These branches are **separate protection layers**, not a sequential pipeline guaranteeing all complete before Redis returns `OK`.
 
-Một `SET` trả `OK` **không tự chứng minh**:
+A `SET` returning `OK` **does not automatically prove**:
 
-- Đã fsync xuống disk.
-- Mọi replica đã nhận.
-- Replica được promote sau này chắc chắn chứa key mới.
-- Backup đã chứa dữ liệu.
-- Dữ liệu sẽ không bị xóa bởi TTL, eviction hoặc lỗi vận hành.
+- It was fsynced to disk.
+- Every replica received it.
+- A later promoted replica definitely holds the new key.
+- Backups already contain it.
+- Data will not vanish due to TTL, eviction, or operator error.
 
-### 3.2. Các loại lỗi cần tách biệt
+### 3.2. Failure Modes to Separate
 
-- Redis process crash nhưng disk còn.
-- Host mất điện, kernel filesystem cache chưa flush.
-- Disk/volume hỏng hoặc bị xóa.
-- Primary chết trước replica bắt kịp.
-- Availability zone/region mất.
-- Người vận hành xóa nhầm `FLUSHDB` hoặc chạy deployment sai.
-- Ứng dụng ghi đè/xóa key do bug.
-- Key hết TTL hoặc bị eviction.
-- AOF/RDB/backup corrupt.
-- Restore snapshot cũ khiến dữ liệu xóa được tái sinh.
+- Redis process crashes while disk remains intact.
+- Host loses power while kernel filesystem caches remain unflushed.
+- Disk/volume corrupts or is deleted.
+- Primary dies before replicas catch up.
+- Availability zone or region outage.
+- Operator accidentally runs `FLUSHDB` or deploys faulty scripts.
+- Application bug overwrites or deletes keys.
+- Key expires by TTL or is evicted.
+- AOF/RDB/backup file corruption.
+- Restoring an older snapshot resurrects deleted records.
 
-Không có **một** cấu hình bảo vệ khỏi tất cả. Persistence, replication, backup, kiểm soát quyền và idempotency là những lớp bổ sung.
+No **single** setting guards against all of these. Persistence, replication, backups, access control, and idempotency are complementary layers.
 
-## 4. Redis persistence: ba lựa chọn căn bản
+## 4. Redis Persistence: Three Foundational Options
 
-Redis chủ yếu phục vụ dữ liệu từ RAM nhưng có cơ chế lưu trạng thái ra storage.
+Redis serves primarily from RAM while offering storage persistence mechanisms.
 
-| Cơ chế | Cách vận hành | Rủi ro khi làm nguồn |
+| Mechanism | How It Operates | Risk as Primary Source |
 | --- | --- | --- |
-| Không persistence | Trạng thái live ở bộ nhớ/các replica | Khi không còn bản hợp lệ thì không có dữ liệu để load |
-| **RDB snapshot** | Định kỳ ghi snapshot dataset | Các ghi sau snapshot gần nhất có thể mất |
-| **AOF** | Ghi log thao tác thay đổi theo cơ chế Redis | Mức dữ liệu có thể mất phụ thuộc fsync, storage, crash |
-| RDB + AOF | Kết hợp các cơ chế theo cấu hình | Vẫn cần backup độc lập và kiểm thử restore |
+| No persistence | Live state in memory/replicas | If no live copy remains, nothing loads |
+| **RDB snapshot** | Periodically writes dataset snapshots | Writes after latest snapshot can be lost |
+| **AOF** | Logs mutating commands per Redis mechanics | Potential loss depends on fsync, storage, crash |
+| RDB + AOF | Combines both per config | Still requires independent backups and restore tests |
 
-### 4.1. RDB không có nghĩa snapshot được chụp mỗi đúng N giây
+### 4.1. RDB Does Not Mean a Snapshot Is Taken Strictly Every N Seconds
 
-Ví dụ `redis.conf` mang tính minh họa:
+Illustrative `redis.conf`:
 
 ```conf
 save 900 1
@@ -132,73 +132,73 @@ save 300 10
 save 60 10000
 ```
 
-Các rule trên là điều kiện trigger snapshot dựa trên số thay đổi trong cửa sổ thời gian. **Không phải** cam kết rằng snapshot luôn hoàn tất đúng deadline: lỗi fork, disk đầy hoặc I/O quá tải có thể khiến snapshot không tạo được.
+These rules trigger snapshots based on change counts within time windows. They are **not** a promise snapshots always finish on schedule: fork errors, full disks, or I/O saturation can stop snapshots from completing.
 
-Nếu **chỉ bật RDB**, một crash trước snapshot tiếp theo có thể làm mất những lần ghi mới nhất sau snapshot trước đó.
+With **RDB only**, a crash before the next snapshot can discard all writes since the prior snapshot.
 
-### 4.2. AOF giúp thu hẹp khoảng mất dữ liệu nhưng có đánh đổi
+### 4.2. AOF Narrows the Data-Loss Window with Trade-Offs
 
 ```conf
 appendonly yes
 appendfsync everysec
 ```
 
-`appendfsync everysec` thường cân bằng throughput và độ bền, nhưng **không phải giới hạn mất tối đa chính xác một giây trong mọi lỗi**. Filesystem, kernel, storage controller, quá tải và cách crash đều ảnh hưởng hành vi thực tế.
+`appendfsync everysec` usually balances throughput and durability, yet **is not a hard cap of exactly one second lost across every failure**. Filesystems, kernels, storage controllers, overload, and crash type all affect real behavior.
 
 ```conf
 appendonly yes
 appendfsync always
 ```
 
-`appendfsync always` tăng tần suất yêu cầu đồng bộ dữ liệu xuống storage; có thể giảm cửa sổ mất dữ liệu của một số dạng crash với chi phí latency/throughput. Nó **không bảo vệ** khỏi mất cả disk/site, bug xóa key, failover sang replica chậm, backup không hợp lệ hoặc hardware báo sai về độ bền.
+`appendfsync always` increases storage sync frequency, potentially shrinking crash loss windows at the cost of higher latency/lower throughput. It **does not protect** against full disk/site loss, deletion bugs, failover to slow replicas, invalid backups, or lying storage hardware.
 
-`appendfsync no` để hệ điều hành quyết định flush theo chính sách của nó, nên phải đánh giá mức rủi ro rất cẩn thận trước khi dùng cho nguồn không tái tạo.
+`appendfsync no` leaves flushing to OS policy, requiring strict risk analysis before using it for non-reconstructible sources.
 
-### 4.3. Độ bền phải gắn với failure model
+### 4.3. Durability Claims Must Tie to a Failure Model
 
-Không viết “AOF on = dữ liệu không mất”. Hợp đồng tốt hơn:
+Never write "AOF on = zero data loss." A better contract:
 
-> “Khi Redis process khởi động lại trên storage còn nguyên, chúng tôi kiểm chứng có thể phục hồi các ghi đáp ứng mức persistence/ACK đã chọn; các tình huống disk mất, replica lag và lỗi thao tác được bảo vệ bằng các lớp khác.”
+> "When the Redis process restarts on intact storage, we verify recovery of writes matching our chosen persistence/ACK level; disk loss, replica lag, and operator errors are covered by separate layers."
 
-Mọi phát biểu phải có **kịch bản test và bằng chứng**, không chỉ file cấu hình.
+Every claim must have **test scenarios and evidence**, not merely config files.
 
-## 5. AOF rewrite, RDB fork và disk/memory headroom
+## 5. AOF Rewrite, RDB Fork, and Disk/Memory Headroom
 
-AOF có thể dài hơn nhiều so với dataset hiện tại do chứa lịch sử các lần thay đổi. Redis hỗ trợ **AOF rewrite**, tạo trạng thái log được tối ưu hóa. Redis ở những phiên bản mới có thể tổ chức AOF thành **nhiều file kèm manifest**.
+An AOF grows far larger than the live dataset because it records mutation history. Redis supports **AOF rewrite** to produce a compacted log state. Newer Redis versions can organize AOF as **multiple files with a manifest**.
 
-Hệ quả:
+Consequences:
 
-- Rewrite **không phải backup độc lập**.
-- Khi backup một bộ AOF nhiều file, cần quy trình **snapshot nhất quán**, không copy ngẫu nhiên một file riêng.
-- RDB save/AOF rewrite có thể dùng fork và copy-on-write (COW), làm tăng nhu cầu bộ nhớ tạm thời.
-- AOF append/fsync/rewrite có thể gây I/O contention và tail latency.
-- Disk full, permission sai hoặc storage lỗi có thể làm mất khả năng persistence trong khi Redis vẫn có một phần chức năng phục vụ.
-- Phải biết cách xử lý file hỏng theo phiên bản Redis; không xóa file persistence bị lỗi rồi coi là “đã sửa”.
+- Rewrite **is not an independent backup**.
+- Backing up a multi-part AOF requires a **consistent snapshot procedure**, never grabbing arbitrary individual files.
+- RDB saves/AOF rewrites can use `fork` and copy-on-write (CoW), spiking temporary memory demand.
+- AOF append/fsync/rewrite can trigger I/O contention and tail latency.
+- Full disks, bad permissions, or storage faults can break persistence while Redis keeps partially serving traffic.
+- Know how to inspect/repair corrupted files for your Redis version; never delete a damaged persistence file and treat it as "fixed."
 
-### 5.1. Capacity không chỉ là tổng bytes của key/value
+### 5.1. Capacity Is More Than Raw Key/Value Bytes
 
 ```text
-Memory cần dự trù
-  = payload + key/object/hash-table overhead
+Required Memory
+  = payloads + key/object/hash-table overhead
   + fragmentation + client/replication buffers
-  + growth headroom + fork/COW peaks
+  + growth headroom + fork/CoW peaks
 
-Disk cần dự trù
+Required Disk
   = RDB/AOF files + rewrite temporary space
   + snapshots/backups + log/storage headroom
 ```
 
-Không đặt `maxmemory` bằng đúng toàn bộ RAM vật lý của host rồi coi persistence không cần bộ nhớ. Redis Cluster còn có memory budget **theo từng shard**, không phải một pool không giới hạn dùng chung giữa các node.
+Never set `maxmemory` equal to 100% of host physical RAM assuming persistence needs zero memory. Redis Cluster also enforces memory budgets **per shard**, not as one boundless cluster-wide pool.
 
-### 5.2. Khi nào persistence lỗi trở thành sự cố nghiêm trọng?
+### 5.2. When Do Persistence Errors Become Critical Incidents?
 
-Nếu Redis là nguồn chính, AOF write/rewrite failure, RDB save failure liên tục hoặc không còn disk headroom phải được coi là **điều kiện không đáp ứng durability contract**, không chỉ một warning ít ưu tiên.
+If Redis is the primary store, AOF write/rewrite errors, repeated RDB save failures, or exhausted disk headroom must be treated as **durability contract violations**, not low-priority warnings.
 
-Cần metric, alert, playbook, và quy định có được tiếp tục nhận ghi trong lúc lớp persistence suy giảm hay không.
+Define metrics, alerts, playbooks, and whether writes must halt while persistence degrades.
 
-## 6. Replication bất đồng bộ và rủi ro mất ghi sau failover
+## 6. Asynchronous Replication and Post-Failover Write Loss
 
-Ở những deployment Redis phổ biến, primary chấp nhận ghi rồi replica nhận cập nhật **bất đồng bộ**.
+In common Redis deployments, the primary accepts writes and replicas receive updates **asynchronously**.
 
 ```mermaid
 sequenceDiagram
@@ -207,141 +207,141 @@ sequenceDiagram
     participant R as Redis replica
     App->>P: SET order:O-701 "PAID"
     P-->>App: OK
-    Note over P,R: Replica chưa chắc nhận write
-    P--xR: Primary lỗi
-    Note over R: Replica được promote có thể thiếu PAID
+    Note over P,R: Replica has not necessarily received write
+    P--xR: Primary fails
+    Note over R: Promoted replica may lack PAID
 ```
 
-**High availability** nghĩa là có thể tiếp tục phục vụ sau lỗi. **Durability của ghi đã ACK** nghĩa là nguồn mới giữ được các thay đổi được xác nhận. Hai mục tiêu không đồng nghĩa.
+**High availability** means continuing to serve after failures. **Durability of ACKed writes** means the new source retains confirmed updates. The two goals are not identical.
 
-### 6.1. Sentinel và Redis Cluster không mặc nhiên là consensus transaction
+### 6.1. Sentinel and Redis Cluster Are Not Default Consensus Transactions
 
-- **Sentinel:** giám sát, phát hiện primary lỗi và điều phối failover trong mô hình tương ứng. Replication vẫn có thể bất đồng bộ, có cửa sổ mất dữ liệu.
-- **Redis Cluster:** sharding qua hash slot và hỗ trợ failover từng shard; mỗi shard có failure domain/replica lag của nó.
-- **Managed service:** có thể cung cấp lớp backup/HA tốt hơn, nhưng mức durability phụ thuộc **gói dịch vụ, phiên bản, topology và SLA cụ thể**.
+- **Sentinel:** monitors, detects primary failure, and coordinates failover in that model. Replication can still be asynchronous, leaving a data-loss window.
+- **Redis Cluster:** shards via hash slots and fails over per shard; each shard has its own failure domain and replica lag.
+- **Managed services:** may offer stronger backup/HA tooling, yet real durability depends on **specific tier, version, topology, and SLA**.
 
-Không được suy ra “có ba replica” nghĩa là mọi `SET` đã được majority commit bền vững.
+Never assume "three replicas" means every `SET` is majority-committed durably.
 
-### 6.2. Thử nghiệm phải dựa trên operation đã ACK
+### 6.2. Drills Must Track ACKed Operations
 
-Một bài drill:
+A drill:
 
-1. Ghi chuỗi operation ID và version.
-2. Chỉ ghi nhận operation nào client **đã nhận ACK**.
-3. Làm lỗi primary tại nhiều thời điểm khác nhau.
-4. Đợi/promote replica theo cơ chế thật.
-5. Đối chiếu những operation đã ACK với trạng thái Redis mới.
-6. Đo mất ghi, thời gian ngừng phục vụ và số kết quả chưa xác minh.
+1. Write a sequence of operation IDs and versions.
+2. Record only operations where the client **received an ACK**.
+3. Inject primary failures at varying instants.
+4. Wait for/promote a replica via real mechanisms.
+5. Reconcile ACKed operations against the new Redis state.
+6. Measure lost writes, downtime, and unverified outcomes.
 
-Nếu một `PAID` đã ACK biến mất mà use case không cho phép, **deployment đó không đạt yêu cầu**, dù failover thành công trong vài giây.
+If an ACKed `PAID` vanishes when the use case forbids it, **that deployment fails requirements**, even if failover finished in seconds.
 
-## 7. `WAIT`, `WAITAOF` và replication guardrails
+## 7. `WAIT`, `WAITAOF`, and Replication Guardrails
 
-### 7.1. `WAIT` là chờ replica acknowledgment, không phải fsync
+### 7.1. `WAIT` Waits for Replica Acknowledgments, Not Fsync
 
 ```redis
 SET order:O-701 "PAID"
 WAIT 1 1000
 ```
 
-`WAIT 1 1000` chờ tối đa khoảng 1.000 ms cho ít nhất một replica xác nhận tiến độ replication của những write trước đó từ connection theo ngữ nghĩa Redis. Lệnh trả **số replica đã ACK**, không phải Boolean “dữ liệu chắc chắn tồn tại mãi”.
+`WAIT 1 1000` waits up to roughly 1,000 ms for at least one replica to confirm replication progress for prior writes on that connection per Redis semantics. It returns **the count of ACKing replicas**, not a boolean meaning "data lives forever."
 
-- Nếu kết quả thấp hơn số yêu cầu, **không** suy ra `SET` đã rollback.
-- Replica nhận write không đồng nghĩa đã fsync xuống disk.
-- `WAIT` không chuyển Redis thành một kho consensus/linearizable.
-- Cần bảo đảm thứ tự `SET` rồi `WAIT` ở **cùng client connection context** phù hợp; không ghép ngẫu nhiên hai connection rồi suy ra cùng bảo đảm.
-- Chờ thêm replica làm tăng latency.
+- If the count is lower than requested, **do not** infer `SET` rolled back.
+- A replica receiving a write does not mean it fsynced to disk.
+- `WAIT` does not turn Redis into a consensus/linearizable store.
+- Enforce `SET` then `WAIT` on **the same client connection context**; never mix two random connections assuming shared ordering.
+- Waiting for more replicas raises latency.
 
-### 7.2. `WAITAOF` khi phiên bản Redis hỗ trợ
+### 7.2. `WAITAOF` When Supported by Redis Version
 
-Ở phiên bản Redis có `WAITAOF`, client có thể yêu cầu chờ điều kiện liên quan AOF fsync tại local/replicas theo tham số hỗ trợ. Đây là tín hiệu bổ sung khác `WAIT`, **không tự là backup hay transaction toàn cluster**.
+On Redis versions providing `WAITAOF`, clients can request waiting on AOF fsync criteria locally and on replicas per supported parameters. This is an additional signal distinct from `WAIT`, **not an automatic backup or cluster-wide transaction**.
 
-Phải xác minh phiên bản, topology, chính sách AOF, cách driver/Lettuce gửi lệnh và timeout. Kết quả chờ không đạt **không chứng minh lần ghi trước chưa được áp dụng**.
+Verify server versions, topology, AOF settings, Lettuce driver behavior, and timeouts. Falling short of the requested target **does not prove the prior write was not applied**.
 
-### 7.3. Giới hạn ghi nếu replica không đủ khỏe
+### 7.3. Guarding Writes When Replicas Are Unhealthy
 
 ```conf
-# Guardrail minh họa, KHÔNG phải synchronous replication
+# Illustrative guardrail, NOT synchronous replication
 min-replicas-to-write 1
 min-replicas-max-lag 10
 ```
 
-Các tùy chọn trên có thể giới hạn ghi khi thiếu replica đủ gần theo tiêu chí quan sát của Redis. Chúng **không yêu cầu từng write phải đợi replica xác nhận trước khi primary trả ACK**. Vì vậy chỉ giúp giảm rủi ro, không tự chứng minh RPO=0.
+These options limit writes when too few replicas appear close enough per Redis's observations. They **do not wait for replica confirmation on each write before returning primary ACK**. Thus they reduce risk without proving RPO=0.
 
-## 8. Redis Cluster: multi-key transaction có giới hạn hash slot
+## 8. Redis Cluster: Multi-Key Transactions Have Hash-Slot Limits
 
-Một source-of-truth có thể cần đổi order và trừ stock trong cùng ý định:
+A source of truth might need to update an order and deduct stock for the same intent:
 
 ```text
 order:O-701
 inventory:P-101
 ```
 
-Trong Redis Cluster, hai key có thể thuộc **hai hash slot khác nhau**. Lua script hoặc transaction nhiều key không có ngữ nghĩa atomic trên mọi slot chỉ vì chúng cùng nằm trong một cluster.
+In Redis Cluster, two keys can belong to **two different hash slots**. Multi-key Lua scripts or transactions lack atomic semantics across slots merely by sharing a cluster.
 
-Hash tag có thể đặt các key cùng slot:
+Hash tags can place keys in the same slot:
 
 ```text
 {order:O-701}:state
 {order:O-701}:operations
 ```
 
-Điều này hữu ích để bảo vệ một aggregate và sổ kết quả thao tác cùng slot, nhưng cũng có chi phí:
+This helps protect an aggregate and its operation ledger in one slot, yet carries costs:
 
-- Một slot/shard có thể trở thành **hot spot** nếu gom quá nhiều aggregate.
-- Không tự bảo vệ bất biến giữa order và product stock nếu chúng thuộc các aggregate khác nhau.
-- Thay đổi mô hình key/shard sau này có thể cần migration.
-- Atomicity trên một shard không loại bỏ rủi ro mất ghi khi shard primary failover.
+- One slot/shard can become a **hot spot** if over-aggregated.
+- It does not automatically protect invariants between orders and product stock if they belong to separate aggregates.
+- Changing key/sharding models later can require migrations.
+- Single-shard atomicity does not remove write-loss risk on shard primary failover.
 
-Nếu một nghiệp vụ thật sự cần **transaction tức thời trên nhiều aggregate ở nhiều shard**, có thể cần đổi data model hoặc dùng kho với transaction phù hợp hơn.
+If business logic genuinely requires **immediate transactions across multiple aggregates on multiple shards**, redesign the data model or pick a store with fitting transaction support.
 
-## 9. Bảo vệ dữ liệu trước eviction khi RAM đầy
+## 9. Protecting Data from Eviction When RAM Fills
 
-Nếu Redis là nguồn chính cho dữ liệu không thể tái tạo, `maxmemory-policy` là một quyết định có tác động trực tiếp đến việc **Redis được phép xóa key nào**.
+When Redis is the primary store for non-reconstructible data, `maxmemory-policy` directly governs **which keys Redis is allowed to drop**.
 
-Ví dụ:
+Example:
 
 ```conf
 maxmemory 8gb
 maxmemory-policy noeviction
 ```
 
-`noeviction` làm các lệnh cần cấp phát thêm bộ nhớ có thể **bị từ chối khi đạt giới hạn** thay vì Redis chủ động chọn key để evict theo chính sách cache.
+`noeviction` causes commands needing extra memory to **be rejected at the ceiling** instead of Redis proactively evicting keys under cache policies.
 
-Điều này thường phù hợp hơn `allkeys-lru` cho dữ liệu nguồn, nhưng không có nghĩa mọi ghi sẽ thành công hoặc dữ liệu an toàn trước mọi dạng lỗi.
+This generally suits source data better than `allkeys-lru`, yet does not guarantee all writes succeed or data is safe across every fault.
 
-### 9.1. Chọn policy theo khả năng chịu mất dữ liệu
+### 9.1. Choose Policies by Data-Loss Tolerance
 
-| Policy | Hành vi khái quát | Phù hợp với nguồn không tái tạo? |
+| Policy | General Behavior | Suitable for Non-Reconstructible Source? |
 | --- | --- | --- |
-| `noeviction` | Từ chối một số write cần memory khi thiếu chỗ | Thường là hướng an toàn hơn |
-| `allkeys-lru` | Có thể evict key trong toàn bộ keyspace theo LRU xấp xỉ | Không nên chọn mặc định |
-| `allkeys-lfu` | Có thể evict key theo tần suất truy cập ước lượng | Không nên chọn mặc định |
-| `allkeys-random` | Có thể loại key ngẫu nhiên | Không phù hợp nếu key không được mất |
-| `volatile-lru`/`volatile-ttl` | Chọn trong tập key có expiry | Vẫn có thể mất key nguồn có TTL |
+| `noeviction` | Rejects memory-allocating writes when space runs out | Usually the safer direction |
+| `allkeys-lru` | Can evict keys across the entire keyspace via approximate LRU | Do not use by default |
+| `allkeys-lfu` | Can evict keys by estimated access frequency | Do not use by default |
+| `allkeys-random` | Can evict keys randomly | Unsuitable if keys must not vanish |
+| `volatile-lru`/`volatile-ttl` | Selects among keys with expirations | Can still lose source keys that carry TTLs |
 
-Redis còn các policy khác tùy phiên bản. **Một key chưa đến TTL vẫn có thể bị eviction** nếu nằm trong tập key eligible.
+Redis offers additional policies depending on version. **A key whose TTL has not yet expired can still be evicted** if eligible under the policy.
 
-### 9.2. `noeviction` không thay thế capacity planning
+### 9.2. `noeviction` Does Not Replace Capacity Planning
 
-Khi đạt memory limit, write có thể trả OOM/capacity error. Ứng dụng phải phân biệt lỗi này với:
+At the memory ceiling, writes can return OOM/capacity errors. Applications must distinguish these from:
 
-- `NOT_FOUND` khi đọc.
-- `CONFLICT` khi CAS version không thỏa.
-- Timeout/`UNKNOWN` khi không rõ write đã áp dụng.
-- Thành công được ACK.
+- `NOT_FOUND` on reads.
+- `CONFLICT` on failed CAS versions.
+- Timeout/`UNKNOWN` when write application is unclear.
+- ACKed success.
 
-Một nguồn chính **từ chối ghi rõ ràng** thường tốt hơn âm thầm xóa dữ liệu cũ, nhưng phải thiết kế hành vi degradation, backpressure, autoscale/migration và SLO.
+A primary source **explicitly rejecting writes** is normally better than silently dropping old records, though degradation behavior, backpressure, autoscaling/migration, and SLOs must be designed.
 
-### 9.3. Không trộn cache và authoritative data trong một policy
+### 9.3. Never Mix Cache and Authoritative Data Under One Policy
 
-Đặt `cache:product:*` và `order:*` cùng Redis instance với `allkeys-lru` nghĩa là cả hai nhóm có thể chịu eviction, dù chỉ nhóm cache tái tạo được. **Key prefix không cô lập memory policy**.
+Putting `cache:product:*` and `order:*` in one Redis instance with `allkeys-lru` exposes both to eviction even though only the cache can rebuild. **Key prefixes do not isolate memory policies.**
 
-Khi yêu cầu bảo vệ khác nhau, cân nhắc Redis instance/cluster riêng, hạn mức khác hoặc thay công nghệ cho dữ liệu nguồn.
+When protection requirements differ, use dedicated Redis instances/clusters, separate quotas, or another storage engine for source data.
 
-## 10. TTL, DEL và eviction là ba nguyên nhân khác nhau
+## 10. TTL, `DEL`, and Eviction Are Three Distinct Causes
 
-Redis hỗ trợ thời gian sống của key:
+Redis supports key lifetimes:
 
 ```redis
 SET session:S-701 "active" EX 600
@@ -349,21 +349,21 @@ TTL session:S-701
 DEL session:S-701
 ```
 
-Ba hành vi cần phân biệt:
+Three behaviors to distinguish:
 
-1. **Expiration:** key hết hiệu lực theo TTL, Redis có active/lazy expiration.
-2. **Explicit deletion:** client/operator chủ động gọi `DEL` hoặc `UNLINK`.
-3. **Eviction:** Redis tự loại key để giải phóng RAM theo maxmemory policy.
+1. **Expiration:** key hits its TTL deadline via active/lazy expiration.
+2. **Explicit deletion:** client/operator explicitly invokes `DEL` or `UNLINK`.
+3. **Eviction:** Redis drops keys to free RAM under `maxmemory` policy.
 
-Một `GET` trả nil hoặc `TTL` trả `-2` chỉ chứng minh key không tồn tại tại thời điểm đọc, **không biết nguyên nhân**.
+`GET` returning `nil` or `TTL` returning `-2` proves only that the key is absent at read time, **not why**.
 
-### 10.1. `noeviction` vẫn cho key TTL hết hạn
+### 10.1. `noeviction` Still Lets TTL Keys Expire
 
-`noeviction` không chặn expiration. Nếu một khóa nguồn được đặt TTL 24 giờ, nó vẫn có thể biến mất khi thời hạn đến, kể cả khi RAM còn rất nhiều.
+`noeviction` does not stop expiration. If a source key gets a 24-hour TTL, it can still disappear at 24 hours even with abundant free RAM.
 
-Đối với order/ledger không được phép mất sau 24 giờ, **không đặt TTL chỉ để tiết kiệm RAM**. Retention phải do chính sách nghiệp vụ quyết định.
+For orders/ledgers that must not vanish after 24 hours, **never attach TTLs just to save RAM**. Retention must come from business policy.
 
-### 10.2. `SET` không giữ TTL mặc định trong mọi trường hợp
+### 10.2. `SET` Does Not Preserve TTL by Default in Every Case
 
 ```redis
 SET session:S-701 "v1" EX 600
@@ -371,17 +371,17 @@ SET session:S-701 "v2"
 TTL session:S-701
 ```
 
-Lệnh `SET` thay giá trị thông thường có thể **bỏ expiry hiện có**, trừ khi dùng biến thể giữ TTL phù hợp như `KEEPTTL` trong phiên bản hỗ trợ. Ngược lại, liên tục gọi `SETEX` có thể **gia hạn** phiên mặc dù business muốn một deadline tuyệt đối.
+A plain value-replacing `SET` can **strip existing expiration** unless using a TTL-preserving variant like `KEEPTTL` in supporting versions. Conversely, repeatedly calling `SETEX` can **extend** sessions even when business rules require an absolute deadline.
 
-### 10.3. Hết hiệu lực logic khác xóa vật lý
+### 10.3. Logical Expiration Differs from Physical Erasure
 
-Dữ liệu hết TTL có thể không còn được lookup trả về, nhưng các bản RDB/AOF/backup và downstream projection có thể còn chứa thông tin đó. Đừng dùng TTL làm bằng chứng duy nhất rằng dữ liệu cá nhân đã bị xóa triệt để trên mọi hệ.
+Expired data stops appearing in lookups, yet RDB/AOF/backups and downstream projections may still retain it. Never rely on TTL alone as proof personal data was thoroughly purged everywhere.
 
-## 11. Bất biến dữ liệu: atomic command không phải transaction nghiệp vụ
+## 11. Data Invariants: Atomic Commands Are Not Business Transactions
 
-Redis có các lệnh đơn nguyên tử trong phạm vi instance xử lý, ví dụ `INCR`, `HINCRBY`. Nhưng nếu tồn kho bằng 0, `HINCRBY ... -1` vẫn có thể làm số âm nếu thiếu kiểm tra.
+Redis offers single-instance atomic commands like `INCR` and `HINCRBY`. Yet if stock is 0, `HINCRBY ... -1` can still drive it negative without checks.
 
-Anti-pattern Java:
+Java anti-pattern:
 
 ```java
 String raw = redis.get("stock:P-101");
@@ -389,13 +389,13 @@ long current = Long.parseLong(raw);
 redis.set("stock:P-101", Long.toString(current - 1));
 ```
 
-Hai client có thể cùng đọc 10 rồi cùng ghi 9, làm mất một lần trừ. `synchronized` trong một JVM không bảo vệ nhiều replica ứng dụng.
+Two clients can read 10 and both write 9, losing one deduction. `synchronized` inside one JVM does not protect across multiple application replicas.
 
-### 11.1. Lua kiểm tra và thay đổi trong một ranh giới atomic
+### 11.1. Lua Check-and-Mutate Within One Atomic Boundary
 
 ```lua
--- KEYS[1] = Redis Hash inventory
--- ARGV[1] = quantity cần trừ (số nguyên dương)
+-- KEYS[1] = inventory Redis Hash
+-- ARGV[1] = quantity to deduct (positive integer)
 
 local raw = redis.call('HGET', KEYS[1], 'available')
 if not raw then
@@ -418,9 +418,9 @@ redis.call('HINCRBY', KEYS[1], 'available', -qty)
 return 1      -- APPLIED
 ```
 
-Script minh họa; production phải kiểm tra miền số nguyên và precision của Lua/Redis, tránh dùng `tonumber` cho những số vượt miền chính xác. Script chạy nguyên tử đối với command khác tại instance phù hợp, nhưng **không phải giao dịch với rollback tùy ý** nếu script đã ghi rồi gặp runtime error.
+Illustrative script; production must validate integer ranges and Lua/Redis numeric precision, avoiding `tonumber` beyond exact-integer limits. The script runs atomically relative to other commands on the serving instance, yet **is not a transaction with arbitrary rollback** if a runtime error strikes after writes.
 
-### 11.2. Lettuce gọi Lua
+### 11.2. Calling Lua from Lettuce
 
 ```java
 import io.lettuce.core.ScriptOutputType;
@@ -449,15 +449,15 @@ static int reserve(
 }
 ```
 
-`RESERVE_SCRIPT` là chuỗi Lua được ứng dụng định nghĩa. Cần map các mã thành `APPLIED`/`NOT_FOUND`/`INSUFFICIENT`, tách khỏi transport/OOM/timeout.
+`RESERVE_SCRIPT` is the application-defined Lua string. Map return codes cleanly to `APPLIED`/`NOT_FOUND`/`INSUFFICIENT`, separate from transport/OOM/timeout errors.
 
-### 11.3. Script atomic không làm dữ liệu bền hơn
+### 11.3. Atomic Scripts Do Not Make Data More Durable
 
-Ngay cả khi script trừ stock đúng một lần trên primary, replica có thể chưa nhận write, AOF có thể chưa fsync, và failover có thể hồi phục stock cũ. **Correctness trong lúc lệnh chạy** khác **durability sau lệnh**.
+Even when a script deducts stock cleanly once on the primary, replicas may not have received the write, AOF may not have fsynced, and failover may restore the old stock value. **Correctness during execution** differs from **durability afterward**.
 
-## 12. `WATCH/MULTI/EXEC` và phạm vi transaction
+## 12. `WATCH/MULTI/EXEC` and Transaction Scope
 
-Redis hỗ trợ optimistic concurrency với `WATCH`, `MULTI`, `EXEC`:
+Redis supports optimistic concurrency with `WATCH`, `MULTI`, and `EXEC`:
 
 ```redis
 WATCH order:O-701
@@ -467,19 +467,19 @@ HSET order:O-701 version 8 status "PAID"
 EXEC
 ```
 
-Đây là phác họa trình tự; application phải so sánh version với giá trị mong đợi **sau HGET và trước MULTI** rồi mới queue update.
+This sketches the sequence; the application must compare `version` against expected values **after `HGET` and before `MULTI`** before queuing the update.
 
-- `WATCH` state gắn với connection; không chia một connection transaction giữa nhiều luồng để lệnh đan xen.
-- `EXEC` có thể abort khi key bị thay đổi; phải kiểm tra kết quả cụ thể.
-- Redis transaction queue không tự rollback mọi side effect khi một command trong queue gặp runtime error sau các command khác.
-- Redis Cluster đặt giới hạn multi-key theo hash slot.
-- `EXEC` timeout sau gửi vẫn có thể là **kết quả ghi chưa rõ** tại client.
+- `WATCH` state attaches to the connection; never share a transaction connection across concurrent threads that interleave commands.
+- `EXEC` can abort if watched keys mutate; inspect results explicitly.
+- Redis transaction queues do not automatically roll back prior side effects if a later queued command raises a runtime error.
+- Redis Cluster restricts multi-key transactions by hash slot.
+- `EXEC` timing out after sending can still leave an **uncertain write outcome** on the client.
 
-`WATCH/MULTI/EXEC` hoặc Lua không bao gồm MongoDB, Cassandra hoặc Neo4j vào một transaction chung.
+Neither `WATCH/MULTI/EXEC` nor Lua brings MongoDB, Cassandra, or Neo4j into a shared transaction.
 
-## 13. CAS và trường phiên bản để tránh lost update/ABA
+## 13. CAS and Version Fields to Prevent Lost Updates and ABA
 
-Ví dụ Redis Hash:
+Example Redis Hash:
 
 ```text
 HGETALL order:O-701
@@ -487,25 +487,25 @@ status   -> PENDING
 version  -> 7
 ```
 
-Hai client cùng đọc version 7. Một client muốn `PAID`, client còn lại muốn `CANCELLED`. Dùng `HSET status` không điều kiện thì thao tác sau có thể ghi đè thao tác trước.
+Two clients both read version 7. One wants `PAID`, the other `CANCELLED`. Unconditional `HSET status` lets the latter overwrite the former.
 
-Một CAS trên Hash cần:
+A CAS on a Hash needs:
 
 ```text
-Nếu current.version == expectedVersion:
+If current.version == expectedVersion:
     status = newStatus
     version = expectedVersion + 1
     return APPLIED
-Ngược lại:
+Else:
     return CONFLICT
 ```
 
-### 13.1. Ví dụ script CAS
+### 13.1. CAS Script Example
 
 ```lua
 -- KEYS[1] = order hash
--- ARGV[1] = expectedVersion dạng thập phân chuẩn
--- ARGV[2] = nextVersion do Java tính và kiểm tra overflow
+-- ARGV[1] = canonical decimal expectedVersion
+-- ARGV[2] = nextVersion computed and overflow-checked by Java
 -- ARGV[3] = newStatus
 
 local current = redis.call('HGET', KEYS[1], 'version')
@@ -525,35 +525,35 @@ redis.call(
 return 1
 ```
 
-Sử dụng **chuỗi version chuẩn** tránh convert sang Lua number có nguy cơ mất precision khi số rất lớn. Phải thống nhất format và bảo vệ overflow/version reset.
+Using **canonical version strings** avoids Lua floating-point precision loss on huge numbers. Standardize formatting and guard against overflow or version resets.
 
-### 13.2. ABA problem
+### 13.2. The ABA Problem
 
 ```text
 T0 status=ACTIVE, version=7
 T1 status=PAUSED, version=8
 T2 status=ACTIVE, version=9
-T3 Client cũ chỉ so sánh status==ACTIVE -> có thể nhầm
-T3 Client cũ so sánh version==7 -> CONFLICT
+T3 Stale client checking only status==ACTIVE -> fooled
+T3 Stale client checking version==7 -> CONFLICT
 ```
 
-Version đơn điệu nhận ra rằng trạng thái đã đổi rồi quay về như cũ. Nhưng nếu xóa rồi tạo lại cùng key và reset version, có thể tái xuất hiện ABA theo vòng đời. Cân nhắc generation ID/tombstone nếu nghiệp vụ phân biệt hai vòng đời.
+Monotonic versions detect that state changed and returned. Yet deleting and recreating the same key while resetting version reintroduces lifecycle ABA. Consider generation IDs/tombstones when business logic distinguishes lifecycles.
 
-## 14. Idempotency: một ý định phải có operation ID ổn định
+## 14. Idempotency: One Intent Must Carry a Stable Operation ID
 
-CAS bảo vệ trạng thái đồng thời, **không tự giải quyết** ACK bị mất sau một lần ghi thành công.
+CAS guards concurrent state transitions, yet **does not resolve** lost ACKs after a successful write.
 
 ```text
-Client gửi CAS expectedVersion=7
-Primary áp dụng, version thành 8
-ACK bị mất
-Client retry CAS expectedVersion=7
-Primary trả CONFLICT
+Client sends CAS expectedVersion=7
+Primary applies, version becomes 8
+ACK is lost
+Client retries CAS expectedVersion=7
+Primary returns CONFLICT
 ```
 
-Conflict lần hai không chứng minh lượt đầu thất bại; **lượt đầu của chính client có thể đã thành công**.
+The second conflict does not prove the first attempt failed; **the client's own first attempt may have succeeded**.
 
-Một command nên mang:
+Commands should carry:
 
 ```json
 {
@@ -564,76 +564,76 @@ Một command nên mang:
 }
 ```
 
-Nếu use case cần retry an toàn, lưu kết quả **theo operationId** cùng thay đổi trạng thái trong ranh giới nguyên tử mà Redis topology hỗ trợ. Một mô hình:
+When safe retries are needed, store outcomes **keyed by `operationId`** alongside the state transition within whatever atomic scope the Redis topology supports. One layout:
 
 ```text
 {order:O-701}:state        -> Hash(status, version, ...)
 {order:O-701}:operations   -> Map(opId -> payloadHash, outcome, version)
 ```
 
-Cả hai key có cùng hash tag để nằm trên một Redis Cluster slot khi dùng multi-key script. Workflow phải:
+Both keys share a hash tag so they reside on one Redis Cluster slot for multi-key scripts. Workflow:
 
-1. Kiểm tra operation ID đã có và payload có giống intent cũ không.
-2. Nếu đã xử lý, trả **kết quả cũ**, không áp dụng lại.
-3. Nếu chưa, kiểm tra version/trạng thái nghiệp vụ.
-4. Ghi thay đổi và kết quả trong cùng phạm vi atomic Redis.
-5. Giữ operation record đủ lâu cho retry/reconciliation window.
+1. Check if `operationId` exists and whether the payload matches the original intent.
+2. If already processed, return the **prior result** without reapplying.
+3. Otherwise verify version/business state.
+4. Persist both state change and outcome inside the same atomic Redis scope.
+5. Retain operation records long enough to cover retry/reconciliation windows.
 
-Cần hiểu **operation ledger cũng nằm trên Redis nên chịu chung rủi ro mất dữ liệu sau failover**. Nếu không thể mất bằng chứng một giao dịch đã ACK, có thể cần ledger bền độc lập hoặc kiến trúc khác.
+Remember **the operation ledger itself sits in Redis and shares failover data-loss risks**. If proof of an ACKed transaction can never be lost, an independent durable ledger or different architecture may be needed.
 
-### 14.1. Không giữ operation IDs vô hạn mà không dự trù memory
+### 14.1. Never Retain Operation IDs Forever Without Budgeting Memory
 
-Retention phải xét:
+Retention must weigh:
 
-- Cửa sổ HTTP/gateway/broker có thể retry.
-- Thời gian xử lý `UNKNOWN`/đối soát.
-- Đường restore backup/replay event.
-- Khả năng idempotency marker hết hạn trước khi request cũ được gửi lại.
-- Chi phí RAM/AOF/backup của ledger.
+- HTTP/gateway/broker retry windows.
+- Time needed to resolve `UNKNOWN` outcomes and reconcile.
+- Backup restore/event replay paths.
+- Risk of idempotency markers expiring before stale requests replay.
+- RAM/AOF/backup cost of the ledger.
 
-TTL cho ledger là quyết định **nghiệp vụ**, không chỉ cách tiết kiệm memory.
+Ledger TTL is a **business decision**, not purely memory cleanup.
 
-## 15. Lỗi và timeout: không đánh đồng UNKNOWN với FAILED
+## 15. Errors and Timeouts: Never Equate `UNKNOWN` with `FAILED`
 
 ```mermaid
 flowchart TD
-    A["Java gửi write"] --> B{"Có kết quả đáng tin?"}
-    B -->|ACK áp dụng| C["APPLIED"]
-    B -->|Điều kiện không thỏa| D["CONFLICT"]
-    B -->|Validate/authorization| E["REJECTED"]
-    B -->|Timeout sau có thể đã gửi| F["UNKNOWN"]
-    F --> G["Tra operation ledger, version, nguồn chứng cứ"]
-    G --> H{"Xác minh được?"}
-    H -->|Có| C
-    H -->|Chưa rõ| I["Giữ UNKNOWN và đối soát"]
+    A["Java sends write"] --> B{"Reliable result?"}
+    B -->|Applied ACK| C["APPLIED"]
+    B -->|Condition unmet| D["CONFLICT"]
+    B -->|Validation/authorization| E["REJECTED"]
+    B -->|Timeout after possible send| F["UNKNOWN"]
+    F --> G["Query operation ledger, version, evidence source"]
+    G --> H{"Verified?"}
+    H -->|Yes| C
+    H -->|Unclear| I["Keep UNKNOWN and reconcile"]
 ```
 
-Một lệnh có thể đã commit trên primary nhưng response bị mất. Khi đó:
+A command may commit on the primary before the reply drops. When that happens:
 
-- Không báo “chắc chắn chưa ghi”.
-- Không retry `INCR`/`DECR` hoặc reserve stock mù.
-- Không tạo `operationId` mới cho cùng intent.
-- Không lấy `GET` trả một giá trị giống mong đợi làm bằng chứng tuyệt đối rằng **chính request của mình** đã commit.
-- Dùng sổ operation và trạng thái phiên bản được bảo vệ phù hợp.
+- Never report "definitely did not write."
+- Never blindly retry `INCR`/`DECR` or stock reservations.
+- Never generate a fresh `operationId` for the same intent.
+- Never treat `GET` returning an expected-looking value as absolute proof **your own request** committed.
+- Use operation ledgers and properly protected versioned state.
 
-### 15.1. Java Lettuce cần có retry owner rõ
+### 15.1. Java Lettuce Needs Clear Retry Ownership
 
-Lettuce có reconnect/command handling ở transport layer; Spring Retry, Resilience4j hoặc gateway có thể thêm retry ở ngoài. Không để các tầng lặp toàn use case không kiểm soát.
+Lettuce handles transport reconnects/commands; Spring Retry, Resilience4j, or gateways may wrap outer retries. Never allow uncoordinated multi-layer retries of whole use cases.
 
-Cấu hình cần có:
+Configuration needs:
 
-- Deadline tổng.
-- Connect/command timeout hợp lý.
-- Số attempts/budget và backoff với jitter.
-- Giới hạn lệnh in-flight/bulkhead.
-- Phân biệt lỗi OOM, lỗi quyền, conflict, không tìm thấy và kết quả chưa rõ.
-- Operation ID cố định qua tất cả attempts.
+- Overall deadline.
+- Sensible connect/command timeouts.
+- Attempt budgets and backoff with jitter.
+- In-flight limits/bulkheads.
+- Clear distinction among OOM, permission errors, conflicts, missing keys, and unknown outcomes.
+- Fixed `operationId` across all attempts.
 
-**Reconnect không chứng minh command trước đó chưa chạy.**
+**Reconnecting does not prove the earlier command never ran.**
 
-## 16. Java/Lettuce: quản lý connection, timeout và ACK
+## 16. Java/Lettuce: Managing Connections, Timeouts, and ACKs
 
-Một adapter Java nên có lifecycle rõ: khởi tạo client một lần, quản lý connection theo phạm vi ứng dụng và ngắt kết nối khi shutdown. Không tạo client Redis mới cho mọi HTTP request.
+A Java adapter needs clear lifecycle management: initialize the client once, manage connections at application scope, and close on shutdown. Never instantiate new Redis clients per HTTP request.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -647,16 +647,16 @@ StatefulRedisConnection<String, String> connection =
 try {
     RedisCommands<String, String> commands = connection.sync();
     String status = commands.get("order:O-701");
-    // Xử lý theo contract nghiệp vụ.
+    // Process per business contract.
 } finally {
     connection.close();
     redisClient.shutdown();
 }
 ```
 
-Code minh họa lifecycle; production cần quản lý RedisClient/connection như Spring beans hoặc hạ tầng tương ứng, xác thực/TLS, giới hạn connection, command timeout, pooling khi cần và tránh blocking lệnh sync trên event loop.
+This illustrates lifecycle; production manages `RedisClient`/connections via Spring beans or equivalent infra, with auth/TLS, connection limits, command timeouts, pooling where needed, and avoiding blocking sync commands on event loops.
 
-### 16.1. Tạo key chỉ khi chưa có: dùng `SET NX`
+### 16.1. Create Key Only If Absent: Use `SET NX`
 
 ```java
 import io.lettuce.core.SetArgs;
@@ -668,22 +668,22 @@ String result = commands.set(
 );
 
 if ("OK".equals(result)) {
-    // Key chưa tồn tại tại thời điểm SET NX.
+    // Key did not exist at the moment of SET NX.
 } else {
-    // Condition NX không thỏa: cần xử lý ALREADY_EXISTS.
+    // NX condition failed: handle ALREADY_EXISTS.
 }
 ```
 
-`NX` cung cấp điều kiện atomic trên một key, tốt hơn quy trình `EXISTS` rồi `SET` riêng vì hai client có thể xen vào giữa.
+`NX` gives an atomic condition on one key, safer than separate `EXISTS` then `SET` where two clients can interleave.
 
-Nhưng:
+However:
 
-- Nếu key đã từng tồn tại rồi bị eviction/expiration, `NX` có thể tạo lại đối tượng sai vòng đời.
-- Nếu insert thành công mà ACK mất, retry `NX` trả không áp dụng, chưa xác minh ai tạo key.
-- Cần operation ID/unique business identity và retention nếu một intent không được xử lý hai lần.
-- `NX` không tự bảo đảm data đã fsync hoặc replicate.
+- If the key existed before and was evicted/expired, `NX` can recreate the entity with broken lifecycle state.
+- If the insert succeeds and ACK drops, retrying `NX` fails without proving who created the key.
+- You still need `operationId`/unique business identities and retention if an intent must run once.
+- `NX` does not automatically guarantee fsync or replication.
 
-### 16.2. ACK ở một command khác rollback của toàn workflow
+### 16.2. One Command ACK Differs from Full-Workflow Rollback
 
 ```text
 Java:
@@ -691,11 +691,11 @@ Java:
   SET ledger:req-701 APPLIED -> timeout
 ```
 
-Đây là hai thao tác Redis riêng; không có cam kết cả hai cùng hoàn tất, trừ khi thiết kế một script/transaction đúng phạm vi atomic. Không dùng code Java tuần tự làm bằng chứng transaction. Với nhiều key trong Redis Cluster, phải xét slot và giới hạn multi-key.
+These are two separate Redis operations; there is no guarantee both finish unless wrapped in an appropriately scoped atomic script/transaction. Never treat sequential Java lines as a transaction. For multiple keys in Redis Cluster, account for slots and multi-key constraints.
 
-### 16.3. Response khi write không được xác minh
+### 16.3. Responses When Writes Are Unverified
 
-Một API có thể sử dụng các trạng thái do domain định nghĩa:
+An API can expose domain-defined statuses:
 
 ```java
 public enum StoreOutcome {
@@ -714,189 +714,189 @@ public record StoreWriteResult(
 ) {}
 ```
 
-Nếu Redis trả OOM/permission error rõ và chưa áp dụng, map thành lỗi storage phù hợp; nếu request có thể đã đến server rồi timeout, giữ `UNKNOWN`. Không gán tất cả `RedisException` thành `NOT_FOUND`.
+If Redis explicitly returns OOM or permission errors without applying, map to an appropriate storage error; if the request may have reached the server before timing out, keep `UNKNOWN`. Never map every `RedisException` to `NOT_FOUND`.
 
-## 17. Redis Streams và outbox: sự kiện có thể vẫn mất cùng Redis
+## 17. Redis Streams and Outbox: Events Can Still Be Lost with Redis
 
-Redis Streams hỗ trợ lưu message, consumer groups, pending entries và ACK. Khi Redis là nguồn, có thể dùng Stream để lưu intent hoặc phát sự kiện thay đổi trạng thái, nhưng **Stream là dữ liệu Redis**.
+Redis Streams support message storage, consumer groups, pending entries, and ACKs. When Redis is the source, Streams can record intents or state-change events, yet **Streams are still Redis data**.
 
 ```text
 State: order:O-701 -> PAID
 Event stream: Product/OrderUpdated
-Consumer: cập nhật MongoDB/Neo4j/Cassandra projection
+Consumer: updates MongoDB/Neo4j/Cassandra projections
 ```
 
-Rủi ro:
+Risks:
 
-- Event và state có thể nằm trên các key/shard khác nhau.
-- Nếu một lệnh cập nhật state commit rồi `XADD` lỗi, event có thể mất.
-- Nếu consumer commit projection rồi crash trước `XACK`, message có thể được giao lại.
-- Khi Redis failover, cả state và stream đều phụ thuộc persistence/replication của Redis.
-- Trimming/TTL sai có thể loại event trước khi mọi consumer xử lý.
+- Events and state may live on different keys/shards.
+- If a state update commits and `XADD` fails, events can be lost.
+- If a consumer commits a projection and crashes before `XACK`, messages can redeliver.
+- On Redis failover, both state and stream depend on Redis persistence/replication.
+- Wrong trimming/TTLs can discard events before all consumers process them.
 
-### 17.1. Atomic state + event cần đúng phạm vi
+### 17.1. Atomic State + Event Requires Proper Scope
 
-Trong một instance hoặc cùng hash slot phù hợp, có thể thiết kế Lua/Function thực hiện **thay state và ghi event Redis** trong một phạm vi thực thi nguyên tử theo Redis. Tuy nhiên, rủi ro runtime error không rollback mọi lệnh đã chạy, và độ bền của cả hai vẫn theo persistence/failover.
+On a single instance or compatible hash slot, a Lua script/Function can **update state and append a Redis event** inside one Redis-atomic execution scope. Yet runtime errors still do not roll back prior writes, and durability for both follows persistence/failover.
 
-Nếu event chính là **bằng chứng không thể mất**, cần đánh giá liệu một ledger độc lập hoặc hệ event log có durability cao hơn có nên giữ bản gốc hay không.
+When events themselves are **proof that cannot be lost**, consider whether an independent ledger or higher-durability event log should hold the original record.
 
-### 17.2. Delivery semantics
+### 17.2. Delivery Semantics
 
-Consumer group không mặc định đảm bảo side effect **exactly once** ở MongoDB/Cassandra/Neo4j. Nên thiết kế:
+Consumer groups do not automatically ensure **exactly-once** side effects in MongoDB/Cassandra/Neo4j. Design:
 
-1. Message có `eventId` và `aggregateVersion` ổn định.
-2. Consumer áp dụng thay đổi có điều kiện/idempotency.
-3. Chỉ ACK sau khi kết quả xử lý bền vững theo contract.
-4. Xử lý pending/reclaim, retry, dead-letter và replay.
-5. Đo backlog, lag và trạng thái nguồn so với projection.
+1. Stable `eventId` and `aggregateVersion` on messages.
+2. Conditional/idempotent application by consumers.
+3. `XACK` only after results persist durably per contract.
+4. Pending/reclaim, retries, dead-lettering, and replay handling.
+5. Monitoring backlogs, lag, and source-vs-projection divergence.
 
-Không mở lại retry vô hạn khi consumer lỗi, vì có thể biến outage thành retry storm.
+Never configure unbounded retries on failing consumers, which turns outages into retry storms.
 
-## 18. Multi-store: không thể lấy Redis transaction bao mọi NoSQL
+## 18. Multi-Store: Redis Transactions Cannot Span Every NoSQL Engine
 
-Một ứng dụng Java có thể dùng:
+A Java application might use:
 
-- Redis làm nguồn của inventory reservation.
-- MongoDB làm nguồn của order.
-- Cassandra giữ activity history.
-- Neo4j giữ recommendation graph.
+- Redis as source for inventory reservations.
+- MongoDB as source for orders.
+- Cassandra for activity history.
+- Neo4j for recommendation graphs.
 
-Giả sử:
+Suppose:
 
 ```text
 1. Redis reserve stock -> APPLIED
 2. MongoDB create order -> TIMEOUT/UNKNOWN
-3. Neo4j update projection -> chưa chạy
-4. Cassandra append event -> chưa chạy
+3. Neo4j update projection -> not run yet
+4. Cassandra append event -> not run yet
 ```
 
-Không có một rollback nguyên tử xuyên bốn hệ chỉ vì chúng được gọi trong cùng Java method. Có hai hướng thiết kế:
+There is no atomic rollback across four stores simply because they sit inside one Java method. Two architectural paths:
 
-**Đổi ranh giới nguồn:** nếu đặt hàng và trừ tồn kho phải atomic ngay, lưu hai bất biến trong một kho/transaction phù hợp; Redis có thể làm cache/projection để phục vụ truy vấn nhanh.
+**Move the source boundary:** if order creation and stock deduction must be atomic immediately, store both invariants in one fitting datastore/transaction; let Redis serve as a fast cache/projection.
 
-**Workflow/saga:** nếu chấp nhận trạng thái trung gian, quản lý từng bước với operation ID, compensation, retry có giới hạn, event log bền và báo trạng thái `PENDING/COMPLETED/FAILED/UNKNOWN` minh bạch.
+**Workflow/saga:** if intermediate states are acceptable, coordinate steps with operation IDs, compensations, bounded retries, durable event logs, and transparent `PENDING/COMPLETED/FAILED/UNKNOWN` statuses.
 
-### 18.1. Outbox thật sự ở đâu?
+### 18.1. Where Does the Real Outbox Live?
 
-Nếu Redis giữ authoritative state nhưng outbox nằm ở MongoDB, ghi Redis rồi MongoDB không tự nguyên tử. Ngược lại, MongoDB transaction không bao được Redis state. Quyết định source of truth phải xác định **điểm commit** nào quyết định nghiệp vụ và **phải có bằng chứng** về ý định sự kiện sau commit.
+If Redis holds authoritative state while the outbox sits in MongoDB, writing Redis then MongoDB is not atomic. Conversely, a MongoDB transaction cannot encompass Redis state. Source-of-truth decisions must define **which commit point** decides business state and **guarantee durable evidence** of event intents after commit.
 
-Một thiết kế dễ vận hành hơn trong nhiều trường hợp là ghi source + outbox trong một MongoDB transaction, sau đó cập nhật Redis như projection. Nhưng điều này thay đổi vai trò của Redis; không gọi Redis primary nếu MongoDB mới là nơi có thể phục hồi trạng thái.
+A simpler operational model in many cases writes source + outbox inside one MongoDB transaction, then updates Redis as a projection. That changes Redis's role—never call Redis primary if MongoDB is actually what restores state.
 
-## 19. Backup khác replication, persistence và archive
+## 19. Backups Differ from Replication, Persistence, and Archives
 
-| Thành phần | Bảo vệ chính | Không tự giải quyết |
+| Component | Primary Protection | Does Not Automatically Solve |
 | --- | --- | --- |
-| Replica | Một số lỗi node/hạ tầng và HA | Lệnh xóa nhầm được replicate; lag |
-| AOF/RDB | Một số trường hợp restart/crash khi storage còn | Mất toàn disk/site, corruption, logic sai |
-| **Backup độc lập** | Phục hồi về một mốc lịch sử khi backup hợp lệ | Ghi mới sau backup, thời gian restore |
-| Event/ledger bền khác failure domain | Tái tạo những intent có chứng cứ | Đồng bộ/đối soát không tự động |
-| Audit log | Giải trình ai/điều gì làm thay đổi dữ liệu | Không nhất thiết có đủ payload để restore |
+| Replicas | Certain node/infra failures and HA | Replicated accidental deletes; lag |
+| AOF/RDB | Restarts/crashes while storage survives | Full disk/site loss, corruption, logic bugs |
+| **Independent backups** | Restores to a historical point when valid | Post-backup writes, restore duration |
+| Durable event/ledger in separate failure domain | Replays evidenced intents | Automatic sync/reconciliation |
+| Audit logs | Explains who/what changed data | May lack full payloads to restore state |
 
-Ba Redis replicas **không thay thế** backup có version và có thể khôi phục sau một thao tác `FLUSHDB` bị replicate sang tất cả node.
+Three Redis replicas **do not replace** versioned backups capable of restoring after a `FLUSHDB` replicates to all nodes.
 
-### 19.1. Quy trình backup tối thiểu
+### 19.1. Minimum Backup Procedure
 
-1. Liệt kê keyspace authoritative và state đi kèm (operation ledger, schema version, tombstone).
-2. Chọn snapshot/log backup theo RPO và retention; quản lý cấu trúc AOF theo phiên bản Redis.
-3. Bảo đảm tệp backup nhất quán, không copy thiếu manifest/segment AOF.
-4. Mã hóa backup, quản lý key/secret, hạn chế quyền tải/xóa.
-5. Giữ bản độc lập khác failure domain khi phù hợp yêu cầu.
-6. Lưu metadata thời điểm, checksum, Redis version, topology và quá trình tạo.
-7. Thử restore vào **môi trường cô lập**.
-8. Đối chiếu operation IDs, số key, version, aggregate invariants sau restore.
-9. Kiểm tra thời gian restore/replay và mở traffic thử theo playbook.
-10. Lập quy trình backup aging, rotation và chống xóa nhầm/ransomware theo chính sách.
+1. Inventory authoritative keyspaces and companion state (operation ledgers, schema versions, tombstones).
+2. Choose snapshot/log backup cadence matching RPO and retention; handle AOF layout per Redis version.
+3. Capture consistent backup sets—never omit manifests or AOF segments.
+4. Encrypt backups, manage keys/secrets, and restrict download/delete permissions.
+5. Keep isolated copies in separate failure domains where required.
+6. Record timestamps, checksums, Redis version, topology, and capture method metadata.
+7. Test restores in **an isolated environment**.
+8. Reconcile operation IDs, key counts, versions, and aggregate invariants post-restore.
+9. Measure restore/replay duration and verify staged traffic per playbook.
+10. Maintain aging, rotation, and anti-accidental-deletion/ransomware controls per policy.
 
-### 19.2. RPO không do backup frequency một mình quyết định
+### 19.2. Backup Frequency Alone Does Not Set RPO
 
-Nếu backup cách nhau 15 phút, có thể mất các ghi sau backup cuối trong kịch bản mất toàn bộ nguồn online, trừ khi có log/ledger khác để replay. Backup failure, consistency point và thời gian vận chuyển bản sao còn làm RPO thực tế khác lịch biểu.
+With 15-minute backups, losing the entire online cluster can drop writes since the last backup unless another log/ledger exists to replay. Failed backups, consistency points, and copy lag further widen actual RPO beyond cron schedules.
 
-**Không tuyên bố RPO chỉ dựa vào cron expression.** Phải diễn tập với operation đã ACK.
+**Never declare RPO solely from a cron expression.** Drill with real ACKed operations.
 
-## 20. Restore: phục hồi dịch vụ không đủ, phải phục hồi đúng dữ liệu
+## 20. Restore: Bringing Service Up Is Not Enough—Restore Correct Data
 
-Một runbook khôi phục Redis nguồn chính:
+A primary-store Redis recovery runbook:
 
 ```mermaid
 flowchart TD
-    I["Phát hiện lỗi"] --> S["Cô lập nguồn sai và ngăn ghi trùng"]
-    S --> A["Đánh giá replica, disk, AOF/RDB, backup"]
-    A --> C{"Còn nguồn phục hồi hợp lệ mới hơn?"}
-    C -->|Có| F["Failover/restore từ bản phù hợp"]
-    C -->|Không| B["Restore backup nhất quán"]
-    F --> V["Đối chiếu operation ID/version/invariant"]
-    B --> R["Replay ledger, event và tombstone"]
+    I["Incident detected"] --> S["Isolate broken source and stop duplicate writes"]
+    S --> A["Assess replicas, disks, AOF/RDB, backups"]
+    A --> C{"Valid newer recovery source exists?"}
+    C -->|Yes| F["Fail over/restore from fitting source"]
+    C -->|No| B["Restore consistent backup"]
+    F --> V["Reconcile operation IDs/versions/invariants"]
+    B --> R["Replay ledgers, events, and tombstones"]
     R --> V
-    V --> O["Mở lưu lượng ghi có kiểm soát"]
-    O --> M["Theo dõi RPO/RTO thực và backlog"]
+    V --> O["Reopen write traffic safely"]
+    O --> M["Monitor real RPO/RTO and backlogs"]
 ```
 
-Cần xác định:
+Clarify ahead of time:
 
-- Ai có quyền quyết định failover, chọn bản restore và mở lại writes?
-- Có nguy cơ hai nguồn đều chấp nhận ghi trong split-brain window không?
-- Những request nào đã ACK, request nào UNKNOWN?
-- Một replica có dữ liệu mới hơn backup có đáng tin không?
-- Có cần áp lại các delete/tombstone sau snapshot?
-- Cách chuyển Redis client Java đến primary mới và giới hạn retry khi mất kết nối?
-- Khi nào có thể thông báo hệ đã phục hồi đúng trạng thái nghiệp vụ?
+- Who holds authority to trigger failover, select restore points, and reopen writes?
+- Could split-brain windows accept writes on two nodes simultaneously?
+- Which requests were ACKed vs. `UNKNOWN`?
+- Is a replica holding newer data than a backup trustworthy?
+- Must post-snapshot deletes/tombstones be re-applied?
+- How do Java Redis clients switch to the new primary and bound reconnect retries?
+- When can the system be declared recovered with valid business state?
 
-### 20.1. Snapshot cũ có thể làm dữ liệu đã xóa xuất hiện lại
+### 20.1. Old Snapshots Can Resurrect Deleted Data
 
-Một tài khoản được xóa lúc 10:00; snapshot 09:30 được restore lúc 11:00. Bản cũ có thể chứa dữ liệu đã bị xóa.
+An account was deleted at 10:00; a 09:30 snapshot restores at 11:00. The old image still holds the deleted data.
 
-Với dữ liệu nhạy cảm, phải có sổ xóa/tombstone và chính sách replay/đối soát tương ứng. TTL hoặc `DEL` online không tự xóa tất cả bản backup; cũng không ngăn backup cũ hồi sinh dữ liệu sau restore.
+For sensitive data, maintain deletion logs/tombstones and replay/reconcile rules. Online TTLs or `DEL` do not scrub existing backups, nor prevent old backups from resurrecting erased data on restore.
 
-### 20.2. Không kiểm thử bằng cách ghi đè production
+### 20.2. Never Test by Overwriting Production
 
-Diễn tập restore nên chạy trên môi trường cô lập, không đánh tráo primary đang phục vụ. Ghi lại checksum, số lượng key, dữ liệu mẫu, operation IDs, version, business invariants, thời gian từng bước và khả năng đọc các file persistence.
+Run restore drills in isolated environments rather than swapping live primaries. Record checksums, key counts, sample records, operation IDs, versions, business invariants, per-step timings, and persistence file readability.
 
-## 21. Security: Redis nguồn chính cần bảo vệ như database nghiệp vụ
+## 21. Security: Primary-Store Redis Needs Database-Grade Protection
 
-Khi Redis chứa dữ liệu không tái tạo, một tài khoản bị lộ hoặc thao tác admin sai có thể gây mất dữ liệu nghiệp vụ, không chỉ mất cache.
+When Redis holds non-reconstructible data, a leaked credential or bad admin command destroys business data, not just cache.
 
-| Lớp bảo vệ | Biện pháp cần có |
+| Protection Layer | Required Measures |
 | --- | --- |
-| Mạng | Private network, firewall, segmentation, không mở Redis trực tiếp ra Internet |
-| Transport | TLS giữa app/Redis và những liên kết được yêu cầu theo deployment |
-| Danh tính | Redis ACL users theo ứng dụng, riêng admin/monitor/backup |
-| Ủy quyền | Key patterns và command categories theo nguyên tắc least privilege |
-| Secret | Secret manager, rotation, không log password/URI nhạy cảm |
-| Dữ liệu | Giới hạn PII, mã hóa backup, retention và deletion workflow |
-| Vận hành | Audit admin, change approval, cảnh báo lệnh nguy hiểm |
-| Ứng dụng | Validate key/tenant namespace, payload/schema/version, không mass assignment |
+| Network | Private networks, firewalls, segmentation; never expose Redis directly to the internet |
+| Transport | TLS between apps/Redis and required internal links per deployment |
+| Identity | Per-app Redis ACL users, separate admin/monitoring/backup accounts |
+| Authorization | Least-privilege key patterns and command categories |
+| Secrets | Secret managers, rotation, never log passwords/sensitive URIs |
+| Data | Minimize PII, encrypt backups, enforce retention and erasure workflows |
+| Operations | Admin audits, change approvals, alerts on dangerous commands |
+| Application | Validate key/tenant namespaces, payloads/schemas/versions, block mass assignment |
 
-### 21.1. Không cho business worker quyền xóa toàn Redis
+### 21.1. Never Grant Business Workers Global Flush Permissions
 
-Ứng dụng thường không cần các lệnh quản trị như `FLUSHALL`, `FLUSHDB`, `CONFIG` hoặc khả năng tùy ý sửa toàn bộ namespace. Dùng ACL phù hợp với phiên bản/configuration để giới hạn command và key pattern.
+Applications rarely need admin commands like `FLUSHALL`, `FLUSHDB`, `CONFIG`, or unrestricted access across all namespaces. Use ACLs fitting your version/configuration to restrict commands and key patterns.
 
-Một key prefix `tenant:A:*` **không tự là security boundary** nếu tất cả user đều có quyền mọi key. Phân quyền tenant phải được kiểm soát ở ứng dụng và hạ tầng tương ứng.
+A prefix `tenant:A:*` **is not a security boundary** if all accounts hold wildcard key permissions. Tenant authorization must be enforced in both the application and infrastructure.
 
-### 21.2. TLS và persistence của secret
+### 21.2. TLS and Secret Persistence
 
-Cấu hình TLS không làm dữ liệu trong RDB/AOF/backup tự được mã hóa. Phải kiểm soát riêng storage encryption, key management, file permission, backup access và thời hạn lưu.
+Enabling TLS does not automatically encrypt data inside RDB/AOF/backups. Manage storage encryption, key management, file permissions, backup access, and retention separately.
 
-Không đưa token, password, key dữ liệu cá nhân vào log/metrics cardinality cao khi ghi trace thất bại.
+Never put tokens, passwords, or PII keys into high-cardinality logs/metrics when recording failure traces.
 
-## 22. Observability: giám sát durability thay vì chỉ latency
+## 22. Observability: Monitor Durability, Not Just Latency
 
-Một Redis primary có thể trả `PING` thành công trong lúc AOF write lỗi hoặc replica lag rất xa. Healthcheck mạng **không chứng minh dữ liệu nguồn đang được bảo vệ**.
+A Redis primary can answer `PING` cleanly while AOF writes fail or replicas lag severely behind. Network healthchecks **do not prove source data is safe**.
 
-### 22.1. Các nhóm metric
+### 22.1. Metric Groups
 
-| Nhóm | Tín hiệu cần quan sát | Ý nghĩa |
+| Group | Signals to Watch | Meaning |
 | --- | --- | --- |
-| Persistence | RDB save status, AOF write/rewrite status, delayed fsync, disk errors | Khả năng khôi phục sau crash |
-| Memory | `used_memory`, RSS, fragmentation, `maxmemory`, peak growth | Nguy cơ OOM/eviction |
-| Eviction/expiration | `evicted_keys`, `expired_keys`, key TTL | Key biến mất sớm hoặc đúng policy |
-| Replication | Role, link status, offset/lag, replica sync | Có nguy cơ failover sang dữ liệu cũ không |
-| Availability | Connection errors, failover time, retry rate | Tác động đến ứng dụng |
-| Latency | P95/P99 command, event loop, slowlog, fsync/rewrite pauses | Đạt SLO hay không |
-| Correctness | Unknown writes, version gaps, duplicate operation IDs, conflicts | Bảo toàn bất biến nghiệp vụ |
-| Backup | Tuổi bản gần nhất, checksum, restore drill thành công | Có thể phục hồi khi mất cluster |
-| Security | ACL failures, lệnh admin, config drift | Có nguy cơ sửa/xóa trái phép |
+| Persistence | RDB save status, AOF write/rewrite status, delayed fsync, disk errors | Crash recoverability |
+| Memory | `used_memory`, RSS, fragmentation, `maxmemory`, peak growth | OOM/eviction exposure |
+| Eviction/expiration | `evicted_keys`, `expired_keys`, key TTLs | Keys vanishing early or by policy |
+| Replication | Role, link status, offset/lag, replica sync | Risk of failing over to stale data |
+| Availability | Connection errors, failover duration, retry rates | Application impact |
+| Latency | p95/p99 commands, event loop, slowlog, fsync/rewrite pauses | SLO compliance |
+| Correctness | Unknown writes, version gaps, duplicate operation IDs, conflicts | Business invariant health |
+| Backups | Latest backup age, checksums, restore drill status | Cluster-loss recoverability |
+| Security | ACL failures, admin commands, config drift | Unauthorized modification/deletion risk |
 
-Lệnh chẩn đoán:
+Inspection commands:
 
 ```redis
 INFO persistence
@@ -905,47 +905,47 @@ INFO replication
 INFO stats
 ```
 
-Tên field và khả năng giám sát có thể khác theo phiên bản Redis/managed service. Xây dashboard theo **phiên bản triển khai thực**, không chỉ copy tên metric từ bài viết.
+Exact field names and metrics vary by Redis version/managed service. Build dashboards against **your actual deployed version** rather than blindly copying field names from articles.
 
-### 22.2. Eviction ở nguồn nên được cảnh báo
+### 22.2. Alert on Evictions in Primary Stores
 
-Nếu cam kết dữ liệu authoritative không được mất do memory pressure, việc `evicted_keys` tăng trên instance đó có thể là tín hiệu vi phạm policy. Tuy nhiên chỉ số tổng không chứng minh key nào bị evict; cần cô lập workload để có diễn giải rõ ràng.
+When authoritative data must never vanish under memory pressure, rising `evicted_keys` on that instance indicates a policy violation. Because aggregate counters do not tell which key was evicted, isolate workloads for clear interpretation.
 
-### 22.3. Không dùng operation ID làm metric label
+### 22.3. Never Use Operation IDs as Metric Labels
 
-Operation IDs, key IDs, user IDs có cardinality lớn. Đưa vào trace/log an toàn có retention phù hợp; metric tổng hợp dùng loại thao tác, namespace, error category, shard và retry owner.
+Operation IDs, key IDs, and user IDs have huge cardinality. Put them in access-controlled traces/logs with proper retention; aggregate metrics by operation type, namespace, error category, shard, and retry owner.
 
-## 23. Capacity và hành vi khi không còn chỗ ghi
+## 23. Capacity and Behavior When Write Space Runs Out
 
-Giả sử có 4 triệu bản ghi, mỗi bản ghi trung bình 1.5 KiB tổng footprint key/value/metadata theo đo đạc:
+Suppose 4 million records average 1.5 KiB total measured key/value/metadata footprint each:
 
 \[
 4{,}000{,}000 \times 1.5\ \text{KiB} \approx 5.72\ \text{GiB}
 \]
 
-Đây chỉ là **mô hình đơn giản**, chưa bao gồm fragmentation, buffers, fork/COW peak và tăng trưởng theo thời gian. Không lấy con số này rồi đặt `maxmemory=6gb` cho máy chỉ có 6 GiB RAM.
+This is only a **simple model**, excluding fragmentation, buffers, fork/CoW peaks, and growth over time. Never take this number and set `maxmemory=6gb` on a host with only 6 GiB of RAM.
 
-### 23.1. Các tình huống cần mô phỏng
+### 23.1. Scenarios to Simulate
 
-- Đỉnh traffic và một hot key/slot.
-- Full synchronization khi một replica mới tham gia.
-- RDB snapshot/AOF rewrite dưới tải ghi lớn.
-- Disk I/O chậm hoặc gần đầy.
-- Client giữ nhiều pipeline/queued commands.
-- Sai policy khiến `noeviction` chuyển thành `allkeys-lru`.
-- Ghi không thành công do OOM và retry dồn dập.
+- Traffic peaks and a hot key/slot.
+- Full synchronization when a new replica joins.
+- RDB snapshot/AOF rewrite under heavy write load.
+- Slow or nearly full disks.
+- Clients holding large pipelines/queued commands.
+- Misconfiguration flipping `noeviction` to `allkeys-lru`.
+- Rejected writes from OOM causing cascading retries.
 
-### 23.2. Backpressure còn quan trọng hơn tăng retry
+### 23.2. Backpressure Matters More Than Adding Retries
 
-Nếu Redis không còn memory, retry ngay 100 lần không tạo thêm RAM. Cần giới hạn số lệnh, thời gian chờ, trả lỗi capacity có ý nghĩa, mở rộng theo kế hoạch và không báo thành công khi write đã bị từ chối.
+When Redis is out of memory, retrying 100 times creates zero RAM. Bound in-flight commands and timeouts, return clear capacity errors, scale proactively, and never report success when writes were rejected.
 
-Một hệ không chịu nổi việc từ chối ghi nên được thiết kế có queue/ledger bền hoặc đường ghi thay thế có bảo đảm, **không chọn eviction dữ liệu nguồn để giữ response 200**.
+Systems unable to tolerate write rejections need durable queues/ledgers or guaranteed alternate write paths—**never turn on source-data eviction just to keep returning 200s**.
 
-## 24. Schema và serialization là một phần của bảo vệ dữ liệu
+## 24. Schemas and Serialization Are Part of Data Protection
 
-Redis cho phép String, Hash, List, Set, Sorted Set, Stream và nhiều kiểu thao tác. Nhưng Redis không tự biết business field `amountMinor` có đơn vị nào hoặc `version` là token concurrency.
+Redis provides String, Hash, List, Set, Sorted Set, Stream, and rich commands. Yet Redis does not know what currency unit `amountMinor` uses or that `version` is a concurrency token.
 
-Ví dụ lưu một aggregate:
+Aggregate layout example:
 
 ```text
 Key: {order:O-701}:state
@@ -958,120 +958,120 @@ Redis Hash:
   updatedAtMs    -> 1795944600000
 ```
 
-Các quy tắc:
+Rules:
 
-- `schemaVersion` dùng cho migration, **khác** version CAS của aggregate.
-- `version` cần đơn điệu và không reset bừa khi xóa/tái tạo.
-- `amountMinor` có currency/scale rõ; không dùng double cho số tiền tài chính nếu đòi chính xác.
-- `updatedAtMs` có đơn vị rõ, nhưng không thay commit order/version.
-- Key có namespace và generation ID nếu cần chống ABA khi ID được tái sử dụng.
+- `schemaVersion` supports migrations, **distinct** from the aggregate's CAS `version`.
+- `version` must stay monotonic and never reset arbitrarily on delete/recreate.
+- `amountMinor` has explicit currency/scale; avoid doubles for exact financial figures.
+- `updatedAtMs` has explicit units, yet does not replace commit ordering/versions.
+- Keys need namespaces and generation IDs when guarding against ABA on ID reuse.
 
-### 24.1. Migration sau restore có thể phức tạp
+### 24.1. Post-Restore Migrations Can Be Tricky
 
-Sau restore snapshot cũ, app có thể thấy schemaVersion cũ hơn code mới. Cần:
+After restoring an older snapshot, apps may encounter an older `schemaVersion` than current code expects. You must:
 
-1. Đọc đúng phiên bản.
-2. Chạy converter/migration có thể kiểm thử.
-3. Không mặc định field thiếu là 0/null nếu sai nghiệp vụ.
-4. Giữ version/operation ID để chống ghi lùi từ sự kiện cũ.
-5. Kiểm tra tính tương thích Redis server, client Lettuce và backup format trước upgrade.
+1. Read the version accurately.
+2. Run testable converters/migrations.
+3. Never silently default missing fields to 0/null if invalid for business rules.
+4. Preserve versions/operation IDs to block stale-event regressions.
+5. Verify Redis server, Lettuce client, and backup format compatibility before upgrades.
 
-Không đưa data migration vào một lần restart mà không có rollback/recovery plan.
+Never bake unverified data migrations into a restart without rollback/recovery plans.
 
-## 25. Ma trận kiểm thử bắt buộc trên topology thật
+## 25. Mandatory Test Matrix on Real Topology
 
-| Test | Kết quả phải ghi nhận |
+| Test | Outcome to Record |
 | --- | --- |
-| Process Redis chết ngay sau ACK | Operation ID nào còn sau restart |
-| Host/power mất trước AOF fsync | RPO thực theo chính sách persistence |
-| Primary chết trước replica bắt kịp | Replica mới có giữ ghi đã ACK không |
-| Replica mất link khi client ghi | Guardrail và API error hoạt động thế nào |
-| `WAIT` timeout hoặc trả dưới ngưỡng | App có giữ UNKNOWN/đối soát không |
-| Disk đầy làm AOF write failure | Alert, hành vi ghi và runbook |
-| RDB/AOF rewrite dưới tải | Memory, latency, disk headroom |
-| `noeviction` + maxmemory | Write bị từ chối rõ, không báo success |
-| `allkeys-lru` bật sai | Key nguồn có bị evict không |
-| Key có TTL bị `SET` cập nhật | Deadline có bị xóa/reset không |
-| Hai client cùng CAS | Không cùng thắng một version |
-| `INCR` timeout sau commit | Không double-apply khi retry cùng intent |
-| Lua script lỗi sau một phần write | Đã hiểu giới hạn rollback và code validation |
-| Multi-key khác slot trong Cluster | Không giả định atomic cross-slot |
-| Transaction `EXEC` mất ACK | Có cách phân loại kết quả UNKNOWN |
-| Restore snapshot cũ | Replay/delete/tombstone và schema được đối soát |
-| Key nguồn bị admin xóa nhầm | Có backup độc lập phục hồi được |
-| Lệnh bị ACL chặn | User ứng dụng không có quyền quản trị |
-| Spring/Lettuce/gateway retry cùng lúc | Số attempts có bị nhân quá budget |
-| Nâng cấp Redis hoặc Java driver | Khả năng restore và compatibility không regress |
+| Redis process killed right after ACK | Which operation IDs survive restart |
+| Host/power loss before AOF fsync | Observed RPO per persistence policy |
+| Primary killed before replica catches up | Does new primary hold ACKed writes |
+| Replica link lost during client writes | How guardrails and API errors behave |
+| `WAIT` timeout or count below threshold | Does app retain `UNKNOWN`/reconcile |
+| Full disk causing AOF write failure | Alerts, write behavior, and runbook |
+| RDB/AOF rewrite under load | Memory, latency, disk headroom |
+| `noeviction` + `maxmemory` | Writes explicitly rejected, no false success |
+| `allkeys-lru` accidentally enabled | Are source keys evicted |
+| TTL key updated via plain `SET` | Is deadline dropped/reset |
+| Two clients race CAS | Both cannot win on one version |
+| `INCR` timeout after commit | No double-apply when retrying same intent |
+| Lua script errors after partial writes | Rollback limits understood and pre-validated |
+| Multi-key across Cluster slots | Never assumed atomic cross-slot |
+| Transaction `EXEC` lost ACK | Path classifies `UNKNOWN` outcome |
+| Restoring older snapshot | Replay/deletes/tombstones and schemas reconciled |
+| Admin accidentally deletes source key | Off-host backup recovers it |
+| Command blocked by ACL | App user lacks admin privileges |
+| Spring/Lettuce/gateway retries combined | Attempts do not multiply past budget |
+| Redis or Java driver upgrade | Restore compatibility and behavior do not regress |
 
-### 25.1. Test ghi đã commit nhưng response mất
+### 25.1. Testing Committed Writes with Lost Responses
 
 ```text
-1. Client gửi operationId=req-701
-2. Redis áp dụng thay đổi
-3. Mất ACK do fault injection
-4. Client nhận timeout
-5. Client tra operation ledger hoặc retry với cùng ID
-6. Hệ không tạo tác dụng nghiệp vụ thứ hai
+1. Client sends operationId=req-701
+2. Redis applies mutation
+3. Fault injection drops ACK
+4. Client observes timeout
+5. Client queries operation ledger or retries with same ID
+6. System produces zero duplicate business side effects
 ```
 
-Chỉ test `GET/SET` thành công ở môi trường bình thường không chứng minh được điều này. Nếu state/ledger cùng Redis có thể mất sau failover, test còn phải chứng minh hậu quả trong failure model đã cam kết.
+Testing normal `GET/SET` success proves none of this. If state and ledger share Redis and can drop on failover, tests must also quantify loss within the committed failure model.
 
-### 25.2. Test phải đo RPO/RTO thật
+### 25.2. Tests Must Measure Real RPO/RTO
 
-Trong mỗi kịch bản:
+In each scenario:
 
-- Số/tuổi operation đã ACK bị mất.
-- Thời gian failover hoặc restore.
-- Số request bị timeout, UNKNOWN hoặc ghi trùng.
-- Mức lệch giữa primary, replica, backup và projection.
-- Khả năng giữ business invariants sau phục hồi.
+- Count and age of lost ACKed operations.
+- Failover or restore duration.
+- Timeouts, `UNKNOWN` outcomes, and duplicate writes.
+- Drift among primary, replicas, backups, and projections.
+- Preservation of business invariants post-recovery.
 
-Một dashboard “Redis up” không thay thế kết quả đối chiếu.
+A green "Redis up" dashboard never replaces reconciliation results.
 
-## 26. Khi nào Redis phù hợp làm nguồn chính?
+## 26. When Does Redis Fit as a Primary Store?
 
-| Câu hỏi go/no-go | GO nếu… | Không đạt thì… |
+| Go / No-Go Question | GO If... | If Unmet... |
 | --- | --- | --- |
-| Dữ liệu được phép mất? | Business chấp nhận RPO cụ thể | Chọn nguồn có durability mạnh hơn |
-| Persistence? | AOF/RDB và storage được kiểm chứng | Chưa go-live |
-| Failover? | Đã kiểm thử ACK/data loss trong failure model | Đổi topology hoặc source |
-| Eviction? | Key nguồn không bị loại vì cache policy | Tách workload/đổi policy |
-| Capacity? | Có headroom, backpressure và forecast | Tăng tài nguyên/đổi mô hình |
-| Invariant? | Atomic command/CAS phù hợp ranh giới | Chọn transaction store |
-| Retry? | Operation ID và reconciliation hoạt động | Không auto-retry mutation |
-| Multi-key? | Các key atomic cùng slot hoặc có workflow | Đổi data model |
-| Backup? | Backup độc lập + restore drill thành công | Không go-live |
-| Security? | ACL/TLS/network/audit và secret hygiene | Chặn triển khai |
-| Vận hành? | Có on-call, cảnh báo, runbook, RPO/RTO report | Chưa đủ năng lực nguồn chính |
-| Compliance? | TTL/deletion/backup/restore được quản lý | Bổ sung kiểm soát |
+| Is data loss allowed? | Business accepts concrete RPO | Pick a more durable store |
+| Persistence? | AOF/RDB and storage verified | Do not go live |
+| Failover? | ACK/data loss measured in failure model | Change topology or source |
+| Eviction? | Source keys shielded from cache eviction | Separate workloads / change policy |
+| Capacity? | Headroom, backpressure, forecasts ready | Add capacity / change model |
+| Invariants? | Atomic commands/CAS match boundaries | Pick a transactional store |
+| Retries? | Operation IDs and reconciliation work | Disable auto-retry of mutations |
+| Multi-key? | Atomic keys share slot or use workflows | Change data model |
+| Backups? | Off-host backups + restore drills passed | Do not go live |
+| Security? | ACL/TLS/network/audit/secret hygiene | Block deployment |
+| Operations? | On-call, alerts, runbooks, RPO/RTO reports | Not ready as primary store |
+| Compliance? | TTL/erasure/backup/restore governed | Add controls |
 
-### 26.1. Ba mức quyết định
+### 26.1. Three Decision Levels
 
-**GO:** hợp đồng nghiệp vụ chấp nhận giới hạn Redis đã được đo, mọi control và restore được kiểm chứng.
+**GO:** business contract accepts measured Redis limits; all controls and restores are verified.
 
-**GO WITH GUARDRAILS:** Redis authoritative chỉ cho keyspace có tác động hạn chế, cùng backup/ledger/retention và các biện pháp giảm mất dữ liệu cụ thể.
+**GO WITH GUARDRAILS:** Redis is authoritative only for bounded-impact keyspaces, backed by backups/ledgers/retention and explicit loss controls.
 
-**NO-GO:** không được mất bất kỳ giao dịch đã xác nhận nào nhưng deployment không chứng minh được; cần transaction nguyên tử nhiều shard/hệ; key nguồn bị eviction; thiếu backup/restore/incident ownership.
+**NO-GO:** zero confirmed transactions may be lost yet deployment cannot prove it; requires atomic multi-shard/cross-system transactions; source keys face eviction; lacks backups/restores/incident ownership.
 
-### 26.2. Có thể chuyển Redis từ primary thành projection
+### 26.2. Moving Redis from Primary to Projection
 
-Nếu MongoDB hoặc một ledger khác có bảo đảm phù hợp làm nguồn, Redis có thể dùng cho low-latency projection/cache. Điều này đơn giản hóa rủi ro mất Redis, nhưng làm phát sinh vấn đề đồng bộ cache/event và lag cần quản lý.
+If MongoDB or a durable ledger holds canonical state with fitting guarantees, Redis can serve low-latency projections/caches. That greatly simplifies Redis-loss risks while introducing cache/event sync and lag to manage.
 
-Đừng vì Redis nhanh mà buộc nó sở hữu một bất biến cần durability/transaction nằm ngoài phạm vi công nghệ đã triển khai.
+Never force Redis to own an invariant requiring durability or transactions beyond your deployed tech's scope merely because Redis is fast.
 
-## 27. Đối chiếu Redis với MongoDB, Cassandra, Neo4j
+## 27. Comparing Redis Against MongoDB, Cassandra, and Neo4j
 
-| Yêu cầu | Redis | MongoDB | Cassandra | Neo4j |
+| Requirement | Redis | MongoDB | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Key/value latency thấp | Mạnh | Có thể dùng nhưng khác profile | Theo partition model | Không là mục tiêu chính |
-| Document phong phú và transaction nhiều document | Cần tự mô hình hóa, giới hạn slot | Hỗ trợ theo topology | CQL/data model khác | Không chuyên document |
-| Ghi phân tán dung lượng lớn | Giới hạn RAM/shard | Có sharding | Có wide-column model | Có mô hình graph |
-| Traversal quan hệ sâu | Không là ưu thế lõi | Khác mô hình | Khác mô hình | Phù hợp graph |
-| Durability/consistency | AOF/RDB/replication với đánh đổi | Concern/transaction theo cấu hình | Consistency levels/repair | ACID transaction/bookmarks theo cấu hình |
+| Low-latency key/value | Strong | Usable with different profile | Per partition model | Not primary focus |
+| Rich documents & multi-doc transactions | Manual modeling, slot limits | Supported per topology | Different CQL/data model | Not document-focused |
+| High-volume distributed writes | RAM/shard limits | Sharding support | Wide-column model | Graph model |
+| Deep relationship traversals | Not core strength | Different model | Different model | Built for graphs |
+| Durability / consistency | AOF/RDB/replication trade-offs | Configurable concerns/transactions | Tunable consistency/repair | Configurable ACID tx/bookmarks |
 
-Không có bảng nào thay thế **tài liệu phiên bản và thử nghiệm trên topology cụ thể**. Lựa chọn kho nguồn phụ thuộc giao dịch, dữ liệu, SLA và năng lực vận hành chứ không chỉ throughput.
+No summary table replaces **version docs and real topology benchmarks**. Choosing a canonical store hinges on transactions, data shape, SLAs, and ops maturity—not throughput alone.
 
-### 27.1. Một mô hình thay thế thường dễ kiểm toán hơn
+### 27.1. An Alternative Often Easier to Audit
 
 ```mermaid
 flowchart LR
@@ -1082,109 +1082,109 @@ flowchart LR
     OUT --> NEO[("Neo4j graph projection")]
 ```
 
-Ở mô hình này Redis có thể mất toàn bộ và được dựng lại từ nguồn, nhưng phải thiết kế outbox/replay, version/idempotency và freshness SLO. Nếu Redis tiếp tục là nguồn, hãy ghi nhận rõ nơi giữ **chứng cứ khôi phục** sau khi Redis biến mất.
+Here Redis can drop completely and rebuild from source, requiring outbox/replay, versions/idempotency, and freshness SLOs. If Redis remains the primary store, document explicitly where **recovery proof** lives if Redis vanishes.
 
-## 28. Bài tập tình huống
+## 28. Case Exercises
 
-### Bài tập A: `SET` OK nhưng mất đơn hàng sau failover
+### Exercise A: `SET` OK Yet Order Lost After Failover
 
-Redis primary xác nhận `order:O-701 = PAID`; replica mới sau failover vẫn là `PENDING`.
+Redis primary confirms `order:O-701 = PAID`; promoted replica after failover still holds `PENDING`.
 
-**Câu hỏi:** vì sao HA không đồng nghĩa durability? Cần thay đổi gì nếu không được mất một order đã ACK?
+**Question:** why does HA not equal durability? What must change if zero ACKed orders may be lost?
 
-**Gợi ý:** async replication có thể lag. Cần RPO=0 theo phạm vi xác định và chứng minh được bằng failure tests, chọn nguồn/ledger phù hợp, idempotent reconciliation. Thêm replica đơn thuần không chứng minh safety.
+**Hint:** async replication can lag. RPO=0 needs explicit scope verified via failure drills, a fitting source/ledger, and idempotent reconciliation. Merely adding replicas does not prove safety.
 
-### Bài tập B: bật `allkeys-lru` để tránh OOM
+### Exercise B: Enabling `allkeys-lru` to Avoid OOM
 
-Một cluster chứa giỏ hàng là nguồn duy nhất và đang gần đầy RAM. Operator đề nghị `allkeys-lru`.
+A cluster holds authoritative carts near RAM capacity. An operator suggests `allkeys-lru`.
 
-**Câu hỏi:** điều gì có thể xảy ra trước thời điểm TTL hết? Có giải pháp nào giữ đúng hợp đồng hơn?
+**Question:** what can happen before TTL expires? What approach keeps the contract intact?
 
-**Gợi ý:** key giỏ hàng có thể bị eviction sớm; nếu không tái tạo được thì mất dữ liệu. Tách workload, `noeviction` có backpressure, capacity plan và source phù hợp hơn.
+**Hint:** carts can be evicted early; if non-rebuildable, data is lost. Separate workloads, use `noeviction` with backpressure, capacity-plan, or pick a more fitting source.
 
-### Bài tập C: RDB + AOF có đồng nghĩa RPO 0?
+### Exercise C: Does RDB + AOF Equal RPO 0?
 
-Một đội bật `appendonly yes`, `appendfsync everysec` và RDB định kỳ, sau đó hứa không bao giờ mất một ACK.
+A team enables `appendonly yes`, `appendfsync everysec`, and periodic RDB, then promises zero lost ACKs ever.
 
-**Yêu cầu:** nêu ba failure modes và bài test chứng minh.
+**Task:** name three failure modes and tests to demonstrate them.
 
-**Gợi ý:** crash trước fsync, mất disk/site, failover sang replica chậm, operator xóa nhầm. Cần crash/failover drills và backup/restore tests, không chỉ kiểm tra config.
+**Hint:** crash before fsync, disk/site loss, failover to lagging replica, accidental operator deletion. Crash/failover drills and backup/restore tests are needed, not just config checks.
 
-### Bài tập D: `WAIT 1 1000` trả 0
+### Exercise D: `WAIT 1 1000` Returns 0
 
-Client dùng cùng connection gửi `SET` rồi `WAIT`. Kết quả là 0.
+A client sends `SET` then `WAIT` on the same connection. Result is 0.
 
-**Câu hỏi:** `SET` có bị rollback không? Hợp đồng API nên nói thế nào?
+**Question:** was `SET` rolled back? What should the API contract state?
 
-**Gợi ý:** kết quả không đạt acknowledgment replica đã yêu cầu, nhưng write có thể đã áp dụng primary. Không báo chắc chắn “chưa ghi”; đối soát hoặc trả tình trạng chưa xác minh phù hợp.
+**Hint:** required replica acknowledgment was missed, yet the write may have applied on primary. Never report "definitely not written"; reconcile or return an unverified status.
 
-### Bài tập E: retry counter sau mất ACK
+### Exercise E: Retrying a Counter After Lost ACK
 
-Một intent tăng số lượng booking bằng `INCR` bị timeout sau khi gửi và Spring retry lần nữa.
+An intent incrementing booking count via `INCR` times out after send and Spring retries.
 
-**Câu hỏi:** vì sao có thể tăng hai lần? Thiết kế idempotency.
+**Question:** why can it double-increment? Design idempotency.
 
-**Gợi ý:** dùng operation ID cố định và kết quả lưu nguyên tử với mutation (hoặc ledger bền thích hợp), tra lại trạng thái của cùng intent; không tạo ID mới cho retry.
+**Hint:** use a fixed `operationId` and store outcome atomically with the mutation (or in a durable ledger), looking up that same intent's status; never generate a new ID on retry.
 
-### Bài tập F: đổi order và stock trên hai slot
+### Exercise F: Updating Order and Stock in Two Slots
 
-Order ở `order:O-701`, inventory ở `inventory:P-101` trên hai hash slot khác nhau.
+Order sits in `order:O-701`, inventory in `inventory:P-101` across different hash slots.
 
-**Câu hỏi:** Lua có thể đảm bảo atomic multi-key xuyên slot không? Nếu không, làm gì?
+**Question:** can Lua ensure cross-slot multi-key atomicity? If not, what then?
 
-**Gợi ý:** không mặc định; thiết kế aggregate cùng slot khi phù hợp hoặc đổi ranh giới transaction/workflow, cân nhắc hot shard và nguồn bền có transaction thực sự.
+**Hint:** not by default; co-locate an aggregate in one slot when fitting, or redesign transaction/workflow boundaries, weighing hot shards vs. a durable transactional store.
 
-### Bài tập G: backup khiến account đã xóa xuất hiện lại
+### Exercise G: Backup Resurrects Deleted Account
 
-Người dùng xóa account lúc 10:00; ứng dụng restore snapshot 09:30 lúc 11:00.
+A user deletes their account at 10:00; the app restores a 09:30 snapshot at 11:00.
 
-**Câu hỏi:** có vi phạm retention/privacy không và cách phòng ngừa?
+**Question:** does this violate retention/privacy and how do you prevent it?
 
-**Gợi ý:** backup cũ có thể hồi sinh dữ liệu; cần tombstone/deletion ledger, replay và audit across restore, không chỉ gọi `DEL` ở trạng thái online.
+**Hint:** older backups can resurrect data; maintain tombstone/deletion ledgers, replay them, and audit across restores rather than calling online `DEL` alone.
 
-### Bài tập H: Redis xanh nhưng persistence đỏ
+### Exercise H: Redis Green While Persistence Red
 
-Dashboard `PING`/latency đều tốt, nhưng AOF rewrite thất bại do disk full.
+`PING`/latency dashboards look great, yet AOF rewrite failed from a full disk.
 
-**Câu hỏi:** ứng dụng có thể tiếp tục nhận ghi nguồn như không có gì xảy ra không?
+**Question:** can the app keep accepting primary writes as if nothing happened?
 
-**Gợi ý:** durability contract đã suy giảm. Phải có alert, policy chặn/giới hạn ghi hoặc chuyển traffic theo runbook, sửa storage rồi diễn tập kiểm chứng, không đồng nhất Redis up với an toàn dữ liệu.
+**Hint:** durability contract degraded. Require alerts, policies to block/throttle writes or shift traffic per runbook, fix storage, and drill recovery rather than equating "Redis up" with safe data.
 
-## 29. Checklist phê duyệt Redis authoritative store
+## 29. Approval Checklist for Redis as an Authoritative Store
 
-1. **Keyspace ownership:** khóa nào là nguồn, khóa nào chỉ cache/projection?
-2. **Rebuild:** Nếu mất toàn Redis, có thể tái tạo từ đâu?
-3. **RPO/RTO:** Các mục tiêu nào đã được business chấp nhận và đo trong drill?
-4. **ACK:** `OK` từ lệnh nào cam kết mức persistence/replication gì?
-5. **Persistence:** RDB/AOF/fsync nào đã bật, có alert lỗi và test phục hồi?
-6. **Disk/memory:** Có headroom cho AOF rewrite, RDB fork, COW, buffers, growth?
-7. **Replication:** Đã đo lag/offset, mất ghi sau failover và nguy cơ split-brain?
-8. **Guardrails:** Có hiểu `WAIT`/`WAITAOF`/`min-replicas-to-write` đúng ngữ nghĩa?
-9. **Sharding:** Multi-key script/transaction có đúng slot và data model không?
-10. **Eviction:** Có chính sách ngăn key nguồn mất do memory pressure không?
-11. **OOM:** Write bị từ chối có trả lỗi rõ và backpressure?
-12. **TTL:** Có key nguồn hết hạn trái ý định hoặc `SET` reset TTL không?
-13. **Concurrency:** Có atomic operation/CAS và version phù hợp không?
-14. **Idempotency:** Timeout sau commit có operation ID và cách tra kết quả?
-15. **Multi-store:** Có một điểm commit nguồn rõ và workflow/outbox khi cần?
-16. **Backup:** Bản sao độc lập, checksum, encryption và restore drill có thật?
-17. **Restore:** Có replay deletion/tombstone và schema migration sau snapshot cũ?
-18. **Security:** ACL, TLS, segmentation, secret rotation và admin audit?
-19. **Monitoring:** Persistence, eviction, lag, memory, unknown write, backup age?
-20. **Capacity:** Có benchmark với persistence/replication thật và lỗi dưới tải?
-21. **Test:** Có crash, failover, disk full, network timeout sau commit, cross-slot?
-22. **Owner:** Có runbook, on-call, SLO và quyết định go/no-go được ghi lại?
+1. **Keyspace ownership:** which keys are source vs. cache/projection?
+2. **Rebuild:** if all of Redis vanishes, where can data rebuild from?
+3. **RPO/RTO:** which targets are business-approved and measured in drills?
+4. **ACK:** what persistence/replication level does `OK` from each command imply?
+5. **Persistence:** which RDB/AOF/fsync settings are active, with failure alerts and restore tests?
+6. **Disk/memory:** is headroom sized for AOF rewrites, RDB forks, CoW, buffers, and growth?
+7. **Replication:** have lag/offsets, post-failover write loss, and split-brain exposure been measured?
+8. **Guardrails:** are `WAIT`/`WAITAOF`/`min-replicas-to-write` semantics clearly understood?
+9. **Sharding:** do multi-key scripts/transactions match slot rules and data models?
+10. **Eviction:** do policies prevent source keys from dropping under memory pressure?
+11. **OOM:** do rejected writes return clear errors and trigger backpressure?
+12. **TTL:** can source keys expire unintentionally or have `SET` reset TTLs?
+13. **Concurrency:** are atomic ops/CAS and proper versioning in place?
+14. **Idempotency:** do post-commit timeouts carry operation IDs and lookup paths?
+15. **Multi-store:** is there one clear commit source and workflow/outbox where needed?
+16. **Backups:** are off-host copies, checksums, encryption, and real restore drills verified?
+17. **Restore:** do deletion/tombstone replays and schema migrations run after older snapshots?
+18. **Security:** are ACLs, TLS, segmentation, secret rotation, and admin audits enforced?
+19. **Monitoring:** persistence, eviction, lag, memory, unknown writes, backup age?
+20. **Capacity:** benchmarked with real persistence/replication and errors under load?
+21. **Testing:** crashes, failovers, full disks, post-commit timeouts, cross-slot?
+22. **Owner:** documented runbooks, on-call, SLOs, and signed go/no-go decision?
 
-## 30. Ghi nhớ
+## 30. Remember
 
-- **Redis làm nguồn chính khác Redis làm cache.** Khi key không thể tái tạo, durability, backup và phục hồi là một phần của hợp đồng nghiệp vụ.
-- **Một ACK từ `SET` không tự chứng minh dữ liệu đã ở disk hoặc replica được promote.** Cần kiểm chứng mức acknowledgment, persistence và failover.
-- **RDB, AOF, replication và backup là các lớp khác nhau.** Mỗi lớp bảo vệ những failure modes khác nhau và có giới hạn.
-- **`appendfsync everysec` là đánh đổi**, không có lời hứa mất tối đa đúng một giây cho mọi tình huống; `always` cũng không loại mọi rủi ro mất dữ liệu.
-- **Redis replication phổ biến là bất đồng bộ.** Sentinel/Cluster failover có thể làm mất write được primary ACK.
-- **`WAIT` đo replication acknowledgment; `WAITAOF` khi hỗ trợ liên quan AOF sync**, không biến Redis thành transaction consensus hoặc thay backup.
-- **`noeviction` phù hợp hơn khi key không được phép mất sớm**, nhưng sẽ có tình huống từ chối ghi/OOM; TTL và `DEL` vẫn có thể xóa key.
-- **Lua, atomic command và `WATCH/MULTI/EXEC` bảo vệ thao tác trong phạm vi hỗ trợ**, không tự là transaction xuyên slot hay xuyên MongoDB/Cassandra/Neo4j.
-- **Timeout có thể xảy ra sau khi write được áp dụng.** Idempotency key, operation ledger, version và đối soát cần được thiết kế trước khi retry tự động.
-- **Backup phải được restore thử và có bằng chứng.** Snapshot cũ có thể làm sống lại dữ liệu đã xóa hoặc bỏ mất write đã ACK.
-- **Quyết định Redis authoritative phải có go/no-go rõ**, dựa trên RPO/RTO, security, capacity, failure injection, recovery drills và tính đúng đắn nghiệp vụ, không chỉ trên độ trễ thấp.
+- **Redis as primary store differs from Redis as cache.** When keys cannot rebuild, durability, backups, and recovery become part of the business contract.
+- **A `SET` ACK does not prove data sits on disk or on a promoted replica.** Verify acknowledgment layers, persistence, and failover behavior.
+- **RDB, AOF, replication, and backups are separate layers.** Each covers specific failure modes with its own limits.
+- **`appendfsync everysec` is a trade-off**, not a promise of at most one second lost across every case; `always` also does not remove all data-loss risks.
+- **Common Redis replication is asynchronous.** Sentinel/Cluster failovers can drop primary-ACKed writes.
+- **`WAIT` measures replication acknowledgments; `WAITAOF` (where supported) tracks AOF sync**, turning Redis into neither consensus transactions nor a backup substitute.
+- **`noeviction` fits better when keys must not drop early**, yet introduces OOM write rejections; TTL and `DEL` still delete keys.
+- **Lua, atomic commands, and `WATCH/MULTI/EXEC` protect operations within supported scope**, never becoming cross-slot or cross-MongoDB/Cassandra/Neo4j transactions.
+- **Timeouts can happen after writes apply.** Design idempotency keys, operation ledgers, versions, and reconciliation before enabling automatic retries.
+- **Backups must be restore-tested with evidence.** Older snapshots can resurrect deleted records or lack recent ACKed writes.
+- **Choosing authoritative Redis requires a clear go/no-go**, grounded in RPO/RTO, security, capacity, fault injection, recovery drills, and business correctness—never low latency alone.

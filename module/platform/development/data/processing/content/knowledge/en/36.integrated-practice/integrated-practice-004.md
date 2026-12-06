@@ -1,26 +1,26 @@
-# Ghép giao dịch với danh mục tham chiếu có bản ghi không khớp
+# Joining Transactions with a Reference Catalog Containing Unmatched Records
 
-## 1. Bối cảnh bài thực hành
+## 1. Practice Context
 
-Trong module **DATA_PROCESSING**, pipeline thường nhận giao dịch từ hệ thống nghiệp vụ rồi **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections hoặc Stream API. Khi mở rộng lên batch, streaming hoặc xử lý phân tán, pipeline còn phải quản lý trạng thái, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả.
+In the **DATA_PROCESSING** module, pipelines typically receive transactions from business systems and **normalize, filter, transform, join, group, and aggregate** using Java Collections or the Stream API. When scaling to batch, streaming, or distributed processing, pipelines must also manage state, time windows, backpressure, errors, and result verification.
 
-Bài thực hành này đặt ra một tình huống rất phổ biến: nguồn giao dịch có mã sản phẩm (`productCode`), còn danh mục tham chiếu chứa tên sản phẩm và nhóm hàng. Không phải mã nào của giao dịch cũng có trong danh mục. Có mã bị bỏ trống, mã viết khác chữ hoa/chữ thường, mã tham chiếu bị trùng, hoặc danh mục chưa được cập nhật kịp.
+This practice exercise presents a very common scenario: the transaction source has product codes (`productCode`), while the reference catalog holds product names and categories. Not every transaction code exists in the catalog. Some codes are blank, differ in letter casing, have duplicate reference entries, or belong to products not yet updated in the catalog.
 
-Nếu dùng `inner join` hoặc `filter` mà không quan sát số bản ghi bị loại, doanh thu từ các giao dịch không khớp có thể biến mất khỏi báo cáo. Nếu dùng một `Map` và ghi đè tùy ý khi danh mục có khóa trùng, cùng một giao dịch có thể nhận hai nhóm sản phẩm khác nhau giữa các lần chạy. Mục tiêu là thiết kế một luồng **không làm mất dấu dữ liệu** và cho phép người vận hành xử lý được từng loại bất thường.
+Using an `inner join` or `filter` without tracking dropped records can cause revenue from unmatched transactions to vanish from reports. Using a `Map` and arbitrarily overwriting when the catalog contains duplicate keys can assign different categories to the same transaction across runs. The goal is to design a flow that **never loses track of data** and lets operators handle every kind of anomaly.
 
-Sau bài này, người học sẽ có thể:
+After this lesson, learners will be able to:
 
-- Xác định quy tắc khóa join, độ đầy đủ và tính duy nhất của danh mục.
-- Chọn `inner join`, `left join`, `anti join` hoặc tách luồng matched/unmatched theo đúng yêu cầu.
-- Tạo pipeline Java 17 tự chứa với Collections/Stream API, kiểm soát bản ghi không khớp và tham chiếu trùng.
-- Tính tổng theo nhóm **chỉ từ các bản ghi được ghép hợp lệ**, đồng thời đối soát số lượng, doanh thu và nguyên nhân không ghép được.
-- Mở rộng cách làm sang batch, streaming, join theo thời gian, trạng thái chờ, replay và checkpoint.
+- Define join key rules, catalog completeness, and uniqueness guarantees.
+- Choose `inner join`, `left join`, `anti join`, or split matched/unmatched streams according to requirements.
+- Build a self-contained Java 17 pipeline using Collections/Stream API that handles unmatched records and duplicate references.
+- Compute group totals **only from validly matched records**, while reconciling counts, revenue, and reasons for failed joins.
+- Extend the design to batch, streaming, temporal joins, pending state, replay, and checkpointing.
 
-## 2. Đầu vào và yêu cầu nghiệp vụ
+## 2. Inputs and Business Requirements
 
-Giả sử đầu vào gồm hai tập:
+Assume two input sets:
 
-**Giao dịch** (`transactions`):
+**Transactions** (`transactions`):
 
 | transactionId | productCode | amountCents | eventTime |
 | --- | --- | ---: | --- |
@@ -28,54 +28,54 @@ Giả sử đầu vào gồm hai tập:
 | T02 | P-02 | 2.000 | 2026-01-10T09:01:00Z |
 | T03 | P-404 | 3.000 | 2026-01-10T09:02:00Z |
 | T04 | P-03 | 4.000 | 2026-01-10T09:03:00Z |
-| T05 | rỗng | 5.000 | 2026-01-10T09:04:00Z |
+| T05 | empty | 5.000 | 2026-01-10T09:04:00Z |
 | T06 | P-01 | -1 | 2026-01-10T09:05:00Z |
 | T07 | P-02 | 500 | 2026-01-10T09:06:00Z |
 
-**Danh mục** (`product_catalog`):
+**Catalog** (`product_catalog`):
 
 | productCode | productName | category |
 | --- | --- | --- |
-| P-01 | Bàn phím | Thiết bị |
-| P-02 | Bánh | Thực phẩm |
-| P-03 | Áo | Thời trang |
-| ` p-03 ` | Áo kiểu mới | Khác |
+| P-01 | Keyboard | Hardware |
+| P-02 | Cake | Food |
+| P-03 | Shirt | Fashion |
+| ` p-03 ` | New Style Shirt | Other |
 
-Các quy tắc của bài:
+Rules for this exercise:
 
-1. `productCode` được chuẩn hóa bằng trim và viết hoa với `Locale.ROOT` ở **cả hai nguồn**; điều này có nghĩa ` p-01 ` và `P-01` cùng khóa.
-2. `transactionId` không được rỗng, thời điểm giao dịch phải có, `amountCents` không âm. Đây là hợp đồng của **luồng mua hàng** trong bài; refund/chargeback muốn dùng số âm phải có mô hình nghiệp vụ và quy tắc riêng.
-3. Một khóa danh mục chỉ hợp lệ khi có **đúng một** bản ghi tham chiếu hợp lệ. Hai dòng `P-03` và ` p-03 ` cùng khóa sau chuẩn hóa nên là **tham chiếu mơ hồ**, không được tùy tiện chọn dòng đầu hoặc dòng cuối.
-4. Giao dịch có khóa chưa tồn tại được giữ trong luồng **unmatched**; giao dịch có khóa rỗng, khóa tham chiếu mơ hồ cũng cần có lý do rõ ràng.
-5. Giao dịch sai hợp đồng như `T06` được đưa sang **rejected**, tách khỏi unmatched: đây là lỗi kiểm tra bản ghi, chưa phải lỗi tìm tham chiếu.
-6. Tổng doanh thu theo nhóm sản phẩm chỉ tính từ **matched**. Báo cáo phải nêu cả số lượng và tổng tiền chưa được phân loại để không nhầm đây là toàn bộ doanh thu đầu vào.
+1. `productCode` is normalized via trim and uppercase with `Locale.ROOT` on **both sources**; meaning ` p-01 ` and `P-01` produce the same key.
+2. `transactionId` must be non-blank, `eventTime` must be present, and `amountCents` must be non-negative. This is the contract for the **purchase stream** in this exercise; refunds/chargebacks requiring negative amounts need their own business model and rules.
+3. A catalog key is valid only when it has **exactly one** valid reference record. Rows `P-03` and ` p-03 ` collide after normalization and therefore form an **ambiguous reference**; neither the first nor the last row may be picked arbitrarily.
+4. Transactions with nonexistent keys go to the **unmatched** stream; transactions with blank keys or ambiguous reference keys also need explicit reasons.
+5. Contract-violating transactions such as `T06` go to **rejected**, separate from unmatched: that is a record validation error, not a reference lookup failure.
+6. Revenue by category is aggregated only from **matched**. Reports must also state the count and monetary total of uncategorized items so matched revenue is not mistaken for total input revenue.
 
-Với dữ liệu trên, kết quả mong đợi là:
+For the data above, expected results are:
 
-| Luồng | Giao dịch | Lý do |
+| Stream | Transactions | Reason |
 | --- | --- | --- |
-| Matched | T01, T02, T07 | P-01/P-02 khớp duy nhất |
+| Matched | T01, T02, T07 | Unique match on P-01/P-02 |
 | Unmatched | T03 | UNKNOWN_PRODUCT_CODE |
 | Unmatched | T04 | AMBIGUOUS_REFERENCE |
 | Unmatched | T05 | MISSING_PRODUCT_CODE |
-| Rejected | T06 | INVALID_TRANSACTION (số tiền âm) |
+| Rejected | T06 | INVALID_TRANSACTION (negative amount) |
 
-Doanh thu từ matched: **Thiết bị = 1.000 cents**, **Thực phẩm = 2.500 cents**. Tổng matched = **3.500 cents**. Tổng tiền của unmatched hợp lệ = **12.000 cents** (3.000 + 4.000 + 5.000); không cộng số tiền âm từ rejected vào doanh thu. Đây chỉ là **doanh thu đã phân loại**, không phải doanh thu đầy đủ của bảy bản ghi.
+Matched revenue: **Hardware = 1.000 cents**, **Food = 2.500 cents**. Total matched = **3.500 cents**. Total amount of valid unmatched = **12.000 cents** (3.000 + 4.000 + 5.000); negative amounts from rejected are not added to revenue. This represents **categorized revenue** only, not total revenue across all seven records.
 
-## 3. Hiểu đúng các loại join
+## 3. Understanding Join Types Properly
 
-Join kết hợp hai nguồn theo một khóa hoặc quan hệ đã định nghĩa. Với giao dịch là phía trái (L) và danh mục là phía phải (R):
+A join combines two sources on a defined key or relationship. With transactions on the left (L) and the catalog on the right (R):
 
-| Phép join | Kết quả khi mã giao dịch không tìm thấy danh mục | Dùng khi nào |
+| Join operation | Result when transaction code is absent from catalog | When to use |
 | --- | --- | --- |
-| **Inner join** | Giao dịch không xuất hiện trong đầu ra | Chỉ cần các bản ghi có đối tác; phải đo số bản ghi bị loại |
-| **Left outer join** | Giao dịch vẫn xuất hiện, thuộc tính danh mục là null/không có | Cần giữ toàn bộ giao dịch và phân tích ngoại lệ |
-| **Left anti join** | Chỉ lấy giao dịch **không có** đối tác ở phía phải | Xây dựng luồng thiếu tham chiếu |
-| **Left semi join** | Chỉ lấy giao dịch có ít nhất một đối tác, không mang cột bên phải | Kiểm tra sự tồn tại, lọc đầu vào theo danh mục |
+| **Inner join** | Transaction does not appear in output | When only matched records are needed; must track dropped counts |
+| **Left outer join** | Transaction appears with null/missing catalog attributes | When all transactions must be preserved and exceptions analyzed |
+| **Left anti join** | Keeps only transactions with **no** partner on the right | Building the missing-reference stream |
+| **Left semi join** | Keeps only transactions with at least one partner, without right-side columns | Existence checks, filtering input against a catalog |
 
-Không phải tất cả engine, API hoặc truy vấn đều có tên `anti join` hay `semi join`; bảng mô tả *ngữ nghĩa*. Với Java Collections, có thể triển khai tương đương bằng tra cứu `Map` và phân loại bản ghi.
+Not every engine, API, or query language provides `anti join` or `semi join` keywords; the table describes *semantics*. With Java Collections, equivalents are implemented via `Map` lookups and record routing.
 
-Ví dụ, SQL minh họa cách giữ giao dịch và đánh dấu không khớp:
+For instance, SQL illustrating preserving transactions and flagging non-matches:
 
 ~~~sql
 SELECT
@@ -90,9 +90,9 @@ LEFT JOIN product_catalog AS p
   ON UPPER(TRIM(t.product_code)) = UPPER(TRIM(p.product_code));
 ~~~
 
-**Cảnh báo về cardinality:** SQL ở trên **chưa kiểm tra khóa trùng của danh mục**. Nếu P-03 có hai bản ghi tham chiếu, một giao dịch P-03 thành **hai dòng sau join**, có thể làm doanh thu bị nhân đôi. Tập thực hành yêu cầu xử lý trùng trước khi join.
+**Cardinality warning:** the SQL above **does not check for duplicate catalog keys**. If P-03 has two reference rows, one P-03 transaction becomes **two rows after the join**, potentially doubling revenue. This exercise requires handling duplicates before joining.
 
-Một quy tắc kiểm tra danh mục:
+A catalog validation query:
 
 ~~~sql
 SELECT UPPER(TRIM(product_code)) AS normalized_code, COUNT(*) AS row_count
@@ -101,43 +101,43 @@ GROUP BY UPPER(TRIM(product_code))
 HAVING COUNT(*) > 1;
 ~~~
 
-Truy vấn chỉ minh họa để tìm khóa trùng. Trong thực tế còn phải xác nhận tham chiếu nào đang còn hiệu lực tại thời điểm giao dịch, vì danh mục có thể mang phiên bản lịch sử.
+This query illustrates finding duplicate keys. In practice, you must also determine which reference row is effective at the transaction time, since catalogs often carry historical versions.
 
-## 4. Kiến trúc pipeline và các nhánh đầu ra
+## 4. Pipeline Architecture and Output Branches
 
 ~~~text
                       +---------------------------+
-Danh mục sản phẩm ---->| Validate + chuẩn hóa mã  |
-                      | Unique index / duplicates|
+Product catalog ----->| Validate + normalize code |
+                      | Unique index / duplicates |
                       +-------------+-------------+
                                     |
                                     v
-Giao dịch -> Validate -> Chuẩn hóa -> Lookup theo mã sản phẩm
+Transactions -> Validate -> Normalize -> Lookup by product code
                |                    |
                v                    +------ MATCHED ------> Enriched -> Aggregate
           REJECTED                  |
-                                    +------ UNMATCHED ----> Lý do + hàng chờ xử lý
+                                    +------ UNMATCHED ----> Reason + processing queue
                                                 |
-                                                +--> Quản trị danh mục / backfill
+                                                +--> Catalog stewardship / backfill
 
-                         Reconciliation + metrics + sink kiểm soát
+                         Reconciliation + metrics + controlled sink
 ~~~
 
-Luồng **unmatched** không nên tự đặt category = `OTHER`, vì điều đó có thể che lỗi chất lượng danh mục. Chỉ dùng nhóm mặc định nếu đây là **chính sách nghiệp vụ đã được duyệt**, có cờ dữ liệu thiếu và không được biến giao dịch chưa phân loại thành giao dịch đã phân loại hợp lệ.
+The **unmatched** stream should not silently assign `category = OTHER`, as that can mask catalog quality issues. Use a default group only when it is an **approved business policy**, with a missing-data flag, and without turning uncategorized transactions into validly categorized ones.
 
-Luồng **rejected** cũng cần bảo vệ và cơ chế xử lý: ghi mã lỗi, nguồn, ID kỹ thuật được phép và vị trí đầu vào; tránh ghi thẳng payload chứa dữ liệu nhạy cảm vào log. Không gộp lỗi thiếu tham chiếu, lỗi parser và lỗi số tiền âm vào một nhãn chung làm mất nguyên nhân.
+The **rejected** stream also requires protection and handling: record error code, source, allowed technical IDs, and input position; avoid writing raw payloads containing sensitive data directly into logs. Never lump missing-reference errors, parser errors, and negative-amount errors under a single label that hides root causes.
 
-### Tiêu chí hoàn tất của bài thực hành
+### Practice Completion Criteria
 
-- Mọi giao dịch đầu vào phải được phân loại vào **đúng một** nhánh: matched, unmatched hoặc rejected.
-- Danh mục trùng khóa sau chuẩn hóa phải được báo lỗi; không có giao dịch nào bị nhân bản chỉ vì trùng tham chiếu.
-- Các giao dịch không khớp vẫn truy vết được để sửa danh mục hoặc backfill.
-- Doanh thu nhóm chỉ tính matched; báo cáo bao gồm cả quy mô unmatched và rejected.
-- Chạy lại với cùng đầu vào, quy tắc và danh mục snapshot phải cho cùng kết quả.
+- Every input transaction is routed to **exactly one** branch: matched, unmatched, or rejected.
+- Catalogs with duplicate normalized keys are flagged; no transaction is multiplied due to duplicate references.
+- Unmatched transactions remain traceable for catalog remediation or backfill.
+- Group revenue sums only matched; reports also publish unmatched and rejected volumes.
+- Rerunning with the same inputs, rules, and catalog snapshot yields identical results.
 
-## 5. Hiện thực Java 17: kiểm tra, lập index, join và tổng hợp
+## 5. Java 17 Implementation: Validation, Indexing, Joining, and Aggregation
 
-Ví dụ sau dùng Java 17 và các API chuẩn. Trình tự là **chuẩn hóa danh mục → kiểm tra tính duy nhất → validate giao dịch → phân luồng → aggregate**. Mã nguồn minh họa logic batch trong bộ nhớ; không tự cung cấp commit giao dịch, checkpoint hay exactly-once của sink.
+The example below uses Java 17 and standard APIs. The sequence is **normalize catalog → check uniqueness → validate transaction → route → aggregate**. The code demonstrates in-memory batch logic; it does not provide transactional sink commits, checkpoints, or sink exactly-once guarantees on its own.
 
 ~~~java
 import java.time.Instant;
@@ -218,7 +218,7 @@ public final class TransactionCatalogJoin {
             Product previous = unique.putIfAbsent(key, normalized);
             if (previous != null) {
                 unique.remove(key);
-                ambiguous.add(key); // Không tùy ý chọn một trong hai bản ghi.
+                ambiguous.add(key); // Do not arbitrarily pick one of the records.
                 problems.add("DUPLICATE_REFERENCE_CODE:" + key);
             }
         }
@@ -284,21 +284,21 @@ public final class TransactionCatalogJoin {
 }
 ~~~
 
-Các quyết định quan trọng trong đoạn code:
+Key decisions in the code:
 
-1. `code()` áp dụng **cùng một quy tắc chuẩn hóa** cho giao dịch và danh mục, tránh bỏ sót vì khoảng trắng hoặc chữ hoa/chữ thường.
-2. `createIndex()` dùng `Map` để tra cứu nhanh, nhưng phát hiện khóa trùng bằng `putIfAbsent`. Khi một khóa có nhiều dòng tham chiếu, xóa khóa khỏi `unique` và đưa vào `ambiguousCodes`: lookup sẽ không tự chọn một dòng tùy thứ tự đầu vào.
-3. Giao dịch không hợp đồng được chuyển sang `rejected` **trước khi lookup**; bản ghi hợp lệ nhưng mã thiếu/không khớp/mơ hồ đi vào `unmatched`.
-4. `Collectors.toMap(..., Math::addExact, TreeMap::new)` gom doanh thu theo category và báo lỗi nếu cộng `long` tràn số; ví dụ không cho phép bỏ qua overflow một cách im lặng.
-5. `Outcome` trả về các danh sách/map bất biến ở lớp ngoài, thuận lợi cho kiểm thử và tránh sửa ngẫu nhiên dữ liệu kết quả.
+1. `code()` applies **the same normalization rule** to both transactions and the catalog, avoiding mismatches caused by whitespace or casing.
+2. `createIndex()` uses a `Map` for fast lookups while detecting duplicate keys via `putIfAbsent`. When a key has multiple reference rows, it removes the key from `unique` and adds it to `ambiguousCodes`: lookups will not arbitrarily pick a row based on input order.
+3. Contract-violating transactions are routed to `rejected` **before lookup**; valid records with missing/unmatched/ambiguous codes go to `unmatched`.
+4. `Collectors.toMap(..., Math::addExact, TreeMap::new)` aggregates revenue by category and throws on `long` overflow; the example refuses to silently ignore overflow.
+5. `Outcome` returns unmodifiable outer lists/maps, simplifying testing and preventing accidental mutation of results.
 
-**Phạm vi minh họa:** index này bỏ qua dòng danh mục không hợp lệ, ghi lỗi trong `referenceProblems` và chỉ phát hiện trùng giữa các dòng hợp lệ. Nếu tổ chức cần chặn toàn bộ job khi có bất kỳ dòng tham chiếu lỗi, hãy kiểm tra `referenceProblems` tại bước **publication gate**; ví dụ hiện trả kết quả để người học phân tích nhưng chưa tự xuất ra hệ thống chính thức.
+**Illustrative scope:** this index skips invalid catalog rows, logs errors in `referenceProblems`, and detects duplicates only among valid rows. If an organization needs to block the entire job whenever any reference row is invalid, inspect `referenceProblems` at a **publication gate**; the example returns results for analysis without publishing to a downstream production system.
 
-Mã thực tế cần thêm kiểm soát transaction ID trùng nếu nguồn hỗ trợ giao hàng at-least-once; tiền tệ, dấu của giao dịch hoàn/trừ, giới hạn số tiền; schema version; hợp đồng loại bỏ khoảng trắng Unicode (nếu cần); và chính sách xử lý trạng thái tham chiếu lịch sử.
+Production code must also check duplicate transaction IDs if the source uses at-least-once delivery; currency, signs on refund/reversal transactions, amount limits; schema version; Unicode whitespace trimming contracts (if needed); and historical reference-state policies.
 
-## 6. Kiểm thử JUnit 5 với bản ghi không khớp và danh mục trùng
+## 6. JUnit 5 Testing with Unmatched Records and Duplicate Catalog Entries
 
-Unit test phải kiểm tra **đồng thời nhánh đầu ra, nguyên nhân và aggregate**; chỉ assert số matched là chưa đủ.
+Unit tests must assert **output branches, reasons, and aggregates simultaneously**; asserting only the matched count is insufficient.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -320,10 +320,10 @@ class TransactionCatalogJoinTest {
                 new TransactionCatalogJoin.Transaction("T07", "P-02", 500, now));
 
         List<TransactionCatalogJoin.Product> catalog = List.of(
-                new TransactionCatalogJoin.Product("P-01", "Bàn phím", "Thiết bị"),
-                new TransactionCatalogJoin.Product("P-02", "Bánh", "Thực phẩm"),
-                new TransactionCatalogJoin.Product("P-03", "Áo", "Thời trang"),
-                new TransactionCatalogJoin.Product(" p-03 ", "Áo mới", "Khác"));
+                new TransactionCatalogJoin.Product("P-01", "Keyboard", "Hardware"),
+                new TransactionCatalogJoin.Product("P-02", "Cake", "Food"),
+                new TransactionCatalogJoin.Product("P-03", "Shirt", "Fashion"),
+                new TransactionCatalogJoin.Product(" p-03 ", "New Shirt", "Other"));
 
         TransactionCatalogJoin.Outcome result =
                 TransactionCatalogJoin.execute(transactions, catalog);
@@ -334,7 +334,7 @@ class TransactionCatalogJoinTest {
         assertEquals(7, result.matched().size()
                 + result.unmatched().size() + result.rejected().size());
 
-        assertEquals(Map.of("Thiết bị", 1000L, "Thực phẩm", 2500L),
+        assertEquals(Map.of("Hardware", 1000L, "Food", 2500L),
                 result.revenueByCategory());
         assertEquals(List.of(
                 TransactionCatalogJoin.UnmatchedReason.UNKNOWN_PRODUCT_CODE,
@@ -350,221 +350,221 @@ class TransactionCatalogJoinTest {
 }
 ~~~
 
-Tổng matched = 3.500 cents, không có dòng `T04` bị nhân đôi do danh mục P-03 trùng. Bản ghi `T03` và `T05` vẫn hiện diện trong unmatched; `T06` không lọt vào aggregate. Đây là cơ sở để bổ sung kiểm thử liên quan batch, streaming hoặc phục hồi.
+Total matched = 3.500 cents, and `T04` is not duplicated despite the duplicate P-03 catalog entry. `T03` and `T05` remain in unmatched; `T06` does not leak into aggregates. This provides a foundation for adding tests for batch, streaming, or recovery.
 
-### Các bất biến cần kiểm tra
+### Invariants to Verify
 
-Giả sử `N` là số bản ghi giao dịch đầu vào (tính cả bản ghi lỗi), `M` là matched, `U` là unmatched và `R` là rejected:
+Let `N` be total input transactions (including invalid ones), `M` be matched, `U` be unmatched, and `R` be rejected:
 
 \[
 N = M + U + R
 \]
 
-Trong bài thực hành, khi mỗi giao dịch nằm ở đúng một nhánh, phép đối soát phải luôn đúng. Còn tổng tiền:
+In this exercise, where each transaction enters exactly one branch, this reconciliation equation must always hold. For monetary totals:
 
 \[
 \text{matchedAmount} =
-\sum_{\text{mỗi bản ghi matched}} \text{amountCents}
-= \sum_{\text{mỗi category}} \text{revenueByCategory}
+\sum_{\text{each matched record}} \text{amountCents}
+= \sum_{\text{each category}} \text{revenueByCategory}
 \]
 
-Không so sánh tổng tiền đầu vào với tổng matched nếu còn unmatched hoặc rejected; chênh lệch đó là **bản chất của phân luồng** và cần báo thành các mục riêng.
+Do not compare total input amount with total matched when unmatched or rejected records exist; the difference is **inherent to branching** and must be reported as separate items.
 
-Khi danh mục có khóa trùng, invariant bổ sung là mỗi giao dịch chỉ tạo tối đa **một** bản ghi enriched ở nhánh matched; giao dịch bị lỗi mơ hồ sẽ đi unmatched để xử lý chất lượng tham chiếu.
+When the catalog contains duplicate keys, an additional invariant is that each transaction produces at most **one** enriched record in matched; transactions with ambiguous codes route to unmatched for reference quality remediation.
 
-## 7. Thiết kế chính sách cho bản ghi không khớp
+## 7. Designing Policies for Unmatched Records
 
-Không có một chính sách duy nhất phù hợp mọi hệ thống; chọn theo mức quan trọng nghiệp vụ và khả năng bổ sung danh mục.
+No single policy fits every system; choose based on business criticality and catalog backfill capability.
 
-| Tình huống | Xử lý đề xuất | Điều cần tránh |
+| Situation | Recommended handling | What to avoid |
 | --- | --- | --- |
-| Mã giao dịch rỗng | Tách unmatched và báo nguồn | Tự chọn mã sản phẩm bất kỳ |
-| Mã không có trong danh mục | Giữ bản ghi, đánh dấu UNKNOWN, đưa queue/backfill | Âm thầm bỏ giao dịch |
-| Khóa danh mục bị trùng | Cách ly khóa mơ hồ hoặc fail job theo policy | Lấy dòng đầu/cuối không có quy tắc |
-| Giao dịch sai schema/số tiền | Rejected, thông báo lỗi kiểm tra | Gắn nhãn UNKNOWN làm che lỗi dữ liệu nguồn |
-| Danh mục cập nhật chậm | Retry/backfill có giới hạn theo phiên bản | Chờ vô hạn trong state |
-| Lỗi kho danh mục hoặc network | Retry có backoff, circuit breaker, báo lỗi kỹ thuật | Biến lỗi hạ tầng thành “mã không tồn tại” |
-| Dữ liệu tham chiếu thay đổi theo thời gian | Join *as-of* bằng thời gian hiệu lực | Dùng phiên bản mới cho sự kiện cũ một cách mặc định |
+| Blank transaction code | Route to unmatched and alert source | Picking an arbitrary product code |
+| Code absent from catalog | Retain record, flag UNKNOWN, route to queue/backfill | Silently dropping the transaction |
+| Duplicate catalog key | Quarantine ambiguous key or fail job per policy | Picking first/last row without a rule |
+| Schema/amount violation | Rejected, report validation error | Labeling UNKNOWN and masking source errors |
+| Slow catalog update | Bounded retry/backfill by version | Waiting indefinitely in state |
+| Catalog store or network failure | Retry with backoff, circuit breaker, raise technical error | Turning infra errors into "nonexistent code" |
+| Reference data changes over time | *As-of* join using effective timestamps | Using latest version for old events by default |
 
-Ở luồng unmatched, metadata hữu ích gồm mã giao dịch được phép, khóa chuẩn hóa (đã qua kiểm soát dữ liệu nhạy cảm), lý do, phiên bản danh mục, thời gian lần đầu thấy và số lần retry. Thiết kế trạng thái xử lý: `PENDING`, `RESOLVED`, `EXPIRED`, `MANUAL_REVIEW`. Mỗi lần retry phải idempotent để không tạo nhiều kết quả doanh thu cho cùng giao dịch.
+For the unmatched stream, useful metadata includes permitted transaction ID, normalized key (with sensitive-data controls), reason, catalog version, first-seen timestamp, and retry count. Model processing states: `PENDING`, `RESOLVED`, `EXPIRED`, `MANUAL_REVIEW`. Every retry must be idempotent so it never produces multiple revenue entries for the same transaction.
 
-Chính sách giữ **unmatched hữu hạn** cần xác định TTL và hành động sau thời hạn: cách ly lâu dài có kiểm soát, gửi cảnh báo, phân loại thủ công hoặc bỏ theo hợp đồng. Không tự xóa giao dịch hợp lệ khi vượt TTL nếu luật/quy trình yêu cầu giữ; mặt khác cũng không giữ trạng thái vô hạn làm tăng bộ nhớ và chi phí.
+A **bounded unmatched** retention policy needs a TTL and post-expiry action: controlled long-term quarantine, alerting, manual classification, or contract-approved expiry. Never auto-delete valid transactions on TTL expiry when legal/process rules require keeping them; conversely, do not retain unbounded state that balloons memory and cost.
 
-## 8. Thực hành với streaming: danh mục thay đổi và late reference
+## 8. Practice with Streaming: Changing Catalogs and Late References
 
-Trong batch, ta có thể chụp một phiên bản danh mục cố định và join với toàn bộ giao dịch. Streaming phức tạp hơn: giao dịch có thể đến trước bản ghi tham chiếu tương ứng; danh mục cũng có thể được cập nhật, sửa lỗi, xóa hoặc đổi nhóm.
+In batch, we can snapshot a fixed catalog version and join it with all transactions. Streaming is harder: a transaction may arrive before its corresponding reference record; the catalog may also be updated, corrected, deleted, or recategorized.
 
-Hai cách phổ biến:
+Two common approaches:
 
-| Thiết kế | Ưu điểm | Rủi ro |
+| Design | Advantages | Risks |
 | --- | --- | --- |
-| **Broadcast/versioned reference state** | Tra cứu nhanh tại worker, không gọi dịch vụ ngoài cho từng event | Cần phân phối cập nhật đúng thứ tự và checkpoint state |
-| **Async lookup tới reference service** | Danh mục có một nguồn quản lý tập trung | Lỗi mạng, timeout, quota, backpressure; cùng event có thể đọc phiên bản khác nhau |
+| **Broadcast/versioned reference state** | Fast local lookup on worker, no external call per event | Requires ordered update propagation and state checkpointing |
+| **Async lookup to reference service** | Single centrally managed catalog | Network failures, timeouts, quotas, backpressure; same event may read different versions |
 
-### Cần quyết định *thời điểm nào* của danh mục
+### Deciding *Which Point in Time* of the Catalog to Use
 
-Giả sử P-02 đổi category từ “Thực phẩm” sang “Hàng khuyến mãi” lúc 11:00.
+Suppose P-02 changes category from "Food" to "Promotional Goods" at 11:00.
 
-- **Current snapshot join:** dùng giá trị danh mục tại thời điểm xử lý. Replay giao dịch 09:00 vào chiều có thể cho nhóm mới.
-- **As-of/event-time join:** dùng phiên bản danh mục có hiệu lực tại `transaction.eventTime`, ví dụ các khoảng `validFrom <= eventTime < validTo`. Replay có thể tái hiện nhóm cũ nếu lịch sử danh mục đầy đủ.
+- **Current snapshot join:** uses the catalog value at processing time. Replaying a 09:00 transaction in the afternoon may place it in the new category.
+- **As-of/event-time join:** uses the catalog version effective at `transaction.eventTime`, e.g., intervals `validFrom <= eventTime < validTo`. Replays reproduce the old category if full catalog history is retained.
 
-Hai lựa chọn có mục tiêu khác nhau. Muốn thống kê lịch sử chính xác, thường cần danh mục **có phiên bản và thời hạn hiệu lực**, cùng quy tắc xử lý khi thiếu phiên bản. Nếu business chủ ý tính theo phân loại mới nhất, current snapshot join phải được ghi rõ để người đọc không ngạc nhiên khi báo cáo lịch sử thay đổi.
+These two choices serve different goals. Accurate historical reporting typically requires a **versioned catalog with validity intervals**, plus a rule for missing versions. If the business intentionally reports under the latest classification, document current-snapshot join clearly so readers are not surprised when historical reports shift.
 
 ~~~text
-Giao dịch T08 (P-02, eventTime 09:00)
+Transaction T08 (P-02, eventTime 09:00)
                   |
                   v
-     Tra cứu phiên bản danh mục
-         tại eventTime = 09:00
+     Lookup catalog version
+         at eventTime = 09:00
                   |
                   v
-          P-02 -> Thực phẩm
+           P-02 -> Food
 
-Giao dịch T09 (P-02, eventTime 12:00)
+Transaction T09 (P-02, eventTime 12:00)
                   |
                   v
-     Tra cứu phiên bản danh mục
-         tại eventTime = 12:00
+     Lookup catalog version
+         at eventTime = 12:00
                   |
                   v
-       P-02 -> Hàng khuyến mãi
+       P-02 -> Promotional Goods
 ~~~
 
-Đối với temporal join, kiểm tra cả **không chồng khoảng hiệu lực**, **không có lỗ hổng ngoài chính sách**, **múi giờ và định dạng timestamp**, **bản ghi đến muộn**, **xóa tham chiếu** và **độ trễ cập nhật danh mục**. Watermark giúp điều phối event time nhưng không tự điền giá trị danh mục còn thiếu.
+For temporal joins, also check **non-overlapping validity intervals**, **no unintended gaps**, **time zones and timestamp formats**, **late records**, **reference deletions**, and **catalog update latency**. Watermarks coordinate event time, but do not fill missing catalog entries on their own.
 
-### State, timeout và watermark
+### State, Timeouts, and Watermarks
 
-Nếu cần chờ reference tới sau, mỗi giao dịch không khớp có thể được giữ trong keyed state theo `productCode`, kết hợp timer để hết hạn sau khoảng đã thỏa thuận. Cần:
+If waiting for a late-arriving reference, each unmatched transaction can be held in keyed state by `productCode` with a timer expiring after an agreed interval. You must:
 
-- Định rõ điều kiện retry hoặc rejoin khi danh mục cập nhật.
-- Giới hạn số bản ghi chờ và thời gian lưu; dùng backpressure/throttling khi backlog tăng.
-- Kiểm tra idempotency khi reference tới đúng lúc timeout hoặc khi replay event.
-- Đưa state chờ và vị trí nguồn vào checkpoint nhất quán; kiểm thử restore sau lỗi.
-- Phân biệt **unknown thật** với **lookup lỗi tạm thời**; không coi timeout dịch vụ là mã không tồn tại.
+- Define conditions for retry or rejoin when the catalog updates.
+- Bound pending record counts and retention time; apply backpressure/throttling when backlogs grow.
+- Test idempotency when a reference arrives right at timeout or on event replay.
+- Include pending state and source offsets in consistent checkpoints; test recovery after failures.
+- Distinguish **truly unknown** from **transient lookup errors**; never mark service timeouts as nonexistent codes.
 
-Với dữ liệu theo event time, chọn chính sách allowed lateness, watermark và thời hạn giữ phiên bản tham chiếu. Một sự kiện đến sau thời điểm đóng cửa sổ có thể cần correction/side output tùy cam kết của sink, chứ không được tự ý cập nhật tổng đã công bố mà không có mô hình cập nhật.
+With event-time data, choose policies for allowed lateness, watermarks, and reference-version retention. Events arriving after window closure may require corrections or side outputs depending on sink guarantees, rather than arbitrarily altering already-published totals without an update model.
 
-## 9. Batch, phân tán và bảo đảm kết quả
+## 9. Batch, Distributed Processing, and Result Guarantees
 
-### Batch và chạy lại
+### Batch and Reruns
 
-Khi đọc hai file hoặc hai bảng nguồn, hãy lưu `catalogSnapshotId` và `inputBatchId` cùng kết quả. Nếu danh mục thay đổi giữa chừng trong một job, một số partition có thể đọc phiên bản trước, số khác đọc phiên bản sau. Một **snapshot nhất quán** giúp kết quả tái hiện được.
+When reading two source files or tables, store `catalogSnapshotId` and `inputBatchId` alongside results. If the catalog changes mid-job, some partitions might read the prior version and others the new version. A **consistent snapshot** makes results reproducible.
 
-Với batch khối lượng lớn, có thể dùng hash join, sort-merge join hoặc broadcast join khi danh mục đủ nhỏ, phụ thuộc engine và dung lượng bộ nhớ. Bài toán nghiệp vụ vẫn không đổi: chuẩn hóa khóa, kiểm tra quan hệ 1–1 của danh mục theo phiên bản và giữ ngoại lệ.
+For large batches, use hash join, sort-merge join, or broadcast join when the catalog is small enough, depending on engine and memory capacity. The business problem remains identical: normalize keys, enforce a 1–1 catalog relationship per version, and preserve exceptions.
 
-### Xử lý phân tán
+### Distributed Processing
 
-Khi thay đổi partition hoặc số worker:
+When changing partitions or worker counts:
 
-- Danh mục broadcast phải nhất quán hoặc có phiên bản quan sát được tại từng task.
-- Dữ liệu giao dịch và reference state theo cùng key phải được định tuyến đúng; hot key có thể làm một worker quá tải.
-- Backpressure ở join, queue unmatched và sink phải được đo riêng.
-- Đầu ra matched/unmatched/rejected cần cơ chế ghi có khả năng retry an toàn, theo cam kết at-least-once hoặc exactly-once của hệ thống.
+- Broadcast catalogs must be consistent or carry observable versions per task.
+- Transaction data and reference state sharing a key must route consistently; hot keys can overload a single worker.
+- Measure backpressure separately across the join, unmatched queue, and sink.
+- Matched/unmatched/rejected outputs need retry-safe writes matching the system's at-least-once or exactly-once guarantees.
 
-Không nhầm `exactly-once` của state/checkpoint với exactly-once của hệ thống nhận kết quả bên ngoài. Với sink append-only, replay có thể tạo thêm bản ghi nếu không có transaction hoặc idempotent key. Khóa idempotent có thể xây từ `sourceSystem`, `transactionId`, `joinPolicyVersion` (tùy nghiệp vụ); không dùng một giá trị thiếu phạm vi và không đủ duy nhất.
+Do not confuse state/checkpoint `exactly-once` with end-to-end exactly-once in external destination systems. For append-only sinks, replays can duplicate rows without transactions or idempotent keys. An idempotent key can be built from `sourceSystem`, `transactionId`, and `joinPolicyVersion` (depending on business rules); avoid poorly scoped or non-unique values.
 
-### Hiệu năng Java Collections và Stream API
+### Performance of Java Collections and Stream API
 
-Nếu có `T` giao dịch và `C` bản ghi danh mục, lập hash index `Map` theo mã chuẩn hóa thường có chi phí kỳ vọng **O(C + T)** về số lần tra cứu, và dùng bộ nhớ khoảng O(C) cộng đầu ra. Điều kiện là thao tác hash tương đối ổn định và dữ liệu vừa bộ nhớ. Dùng nested loops giữa giao dịch và danh mục dễ thành O(T × C).
+With `T` transactions and `C` catalog rows, building a hash index `Map` by normalized code generally costs **O(C + T)** expected lookups and roughly O(C) memory plus outputs, assuming reasonable hashing and in-memory fit. Nested loops over transactions and catalog degrade to O(T × C).
 
-Không nên dùng `parallelStream()` để sửa trực tiếp cùng một `ArrayList`, `HashMap` không đồng bộ trong bước phân luồng. Nếu cần song song, ưu tiên thiết kế partition độc lập, bộ gom thread-safe đúng ngữ nghĩa hoặc các collector phù hợp, rồi đối soát kết quả. Hiệu năng luôn phải đi kèm tính nhất quán.
+Do not use `parallelStream()` to directly mutate a shared unsynchronized `ArrayList` or `HashMap` during routing. If parallelism is needed, favor independent partitions, thread-safe collectors with sound semantics, or appropriate collectors, then reconcile results. Performance must always accompany consistency.
 
-## 10. Giám sát chất lượng dữ liệu và khả năng quan sát
+## 10. Monitoring Data Quality and Observability
 
-Ngoài số lượng matched, cần đo tỷ lệ không khớp và nguyên nhân:
+Besides matched counts, measure unmatched rates and causes:
 
 \[
 \text{matchRate} = \frac{M}{N - R}
-\quad\text{khi } N-R>0
+\quad\text{when } N-R>0
 \]
 
 \[
 \text{unmatchedRate} = \frac{U}{N - R}
-\quad\text{khi } N-R>0
+\quad\text{when } N-R>0
 \]
 
 \[
 \text{rejectedRate} = \frac{R}{N}
-\quad\text{khi } N>0
+\quad\text{when } N>0
 \]
 
-Với ví dụ: N = 7, M = 3, U = 3, R = 1. `matchRate = 3/6 = 50%` và `rejectedRate = 1/7 ≈ 14,3%`. Hai tỷ lệ đầu có mẫu số là giao dịch **hợp lệ về cấu trúc**, còn tỷ lệ rejected dùng toàn bộ đầu vào. Khi mẫu số bằng 0, báo **không xác định** thay vì 100% hoặc 0% tùy tiện.
+For the example: N = 7, M = 3, U = 3, R = 1. `matchRate = 3/6 = 50%` and `rejectedRate = 1/7 ≈ 14.3%`. The first two rates use **structurally valid** transactions as their denominator, while the rejected rate uses total input. When a denominator is 0, report **undefined** rather than an arbitrary 100% or 0%.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `join_input_transactions_total` | Số giao dịch nhận vào |
-| `join_matched_transactions_total` | Số giao dịch khớp duy nhất |
-| `join_unmatched_transactions_total{reason=...}` | Phân loại thiếu mã, mã lạ, tham chiếu mơ hồ |
-| `join_rejected_transactions_total{reason=...}` | Lỗi dữ liệu đầu vào |
-| `join_reference_duplicate_keys` | Số khóa tham chiếu trùng ở snapshot |
-| `join_unmatched_pending_records` | Số bản ghi đang chờ rejoin/retry |
-| `join_unmatched_oldest_age_seconds` | Tuổi bản ghi unmatched đang chờ lâu nhất |
-| `join_reference_lookup_latency_seconds` | Độ trễ tra cứu khi dùng reference service |
-| `join_sink_pending_commits` | Số đợt ghi kết quả chưa được ACK/commit |
+| `join_input_transactions_total` | Transactions ingested |
+| `join_matched_transactions_total` | Uniquely matched transactions |
+| `join_unmatched_transactions_total{reason=...}` | Breakdown by missing code, unknown code, ambiguous reference |
+| `join_rejected_transactions_total{reason=...}` | Input data errors |
+| `join_reference_duplicate_keys` | Duplicate reference keys found in snapshot |
+| `join_unmatched_pending_records` | Records awaiting rejoin/retry |
+| `join_unmatched_oldest_age_seconds` | Age of the oldest pending unmatched record |
+| `join_reference_lookup_latency_seconds` | Lookup latency when calling a reference service |
+| `join_sink_pending_commits` | Unacknowledged/uncommitted output batches |
 
-Nhãn metric chỉ nên chứa `pipeline`, `reason`, `referenceVersion` và các dimension có cardinality thấp. **Không** đưa `transactionId`, số tài khoản, email hoặc giá trị thuộc dữ liệu nhạy cảm vào metric label.
+Metric labels should include only low-cardinality dimensions such as `pipeline`, `reason`, and `referenceVersion`. **Do not** place `transactionId`, account numbers, emails, or sensitive data into metric labels.
 
-Cảnh báo cần phân biệt sự cố danh mục và hạ tầng. Nếu tỷ lệ UNKNOWN tăng ngay sau khi có sản phẩm mới, cần kiểm tra đồng bộ danh mục. Nếu lookup timeout tăng nhưng số mã UNKNOWN thấp, vấn đề có thể nằm ở dịch vụ reference. Nếu sau upgrade có nhiều AMBIGUOUS_REFERENCE, có thể pipeline chuẩn hóa khóa đã thay đổi hoặc danh mục thiếu điều kiện thời gian hiệu lực.
+Alerts should distinguish catalog problems from infrastructure outages. If `UNKNOWN` spikes right after new products launch, inspect catalog synchronization. If lookup timeouts rise while `UNKNOWN` stays low, check the reference service. If `AMBIGUOUS_REFERENCE` spikes after an upgrade, key normalization may have changed or effective-time filters may be missing.
 
-## 11. Kiểm thử nâng cao và xử lý sự cố
+## 11. Advanced Testing and Incident Handling
 
-### Test cases cần bổ sung
+### Test Cases to Add
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Group | Scenario | Expected |
 | --- | --- | --- |
-| Chuẩn hóa | `" p-01 "` và `"P-01"` | Cùng key đã thống nhất |
-| Khóa null/rỗng | Null, chỉ dấu cách | Unmatched: MISSING_PRODUCT_CODE |
-| Khóa không tồn tại | `P-404` | Unmatched: UNKNOWN_PRODUCT_CODE |
-| Danh mục trùng | `P-03` và ` p-03 ` | Không nhân đôi giao dịch; báo AMBIGUOUS_REFERENCE |
-| Dữ liệu sai | `amountCents < 0` theo hợp đồng bài | Rejected, không cộng doanh thu |
-| Phân vùng | Cùng mã xuất hiện ở nhiều worker | Tổng sau merge bằng kết quả tuần tự |
-| Replay | Một giao dịch bị giao lại | Idempotency theo hợp đồng, không tính tiền hai lần |
-| Reference update | Giao dịch cũ, danh mục mới | Current/as-of join đúng theo chính sách |
-| Hệ thống tra cứu lỗi | Lookup timeout/network | Retry hoặc lỗi kỹ thuật, không đánh nhầm UNKNOWN |
-| State restore | Crash khi có unmatched pending | Phục hồi và rejoin không mất/nhân đôi giao dịch |
-| Overflow | Tổng một category vượt `long` | Phát hiện lỗi hoặc dùng kiểu dữ liệu tiền phù hợp |
-| Bảo mật | Payload chứa PII | Log, DLQ, metric không làm lộ giá trị nhạy cảm |
+| Normalization | `" p-01 "` and `"P-01"` | Map to the same normalized key |
+| Null/blank key | Null, whitespace only | Unmatched: MISSING_PRODUCT_CODE |
+| Missing key | `P-404` | Unmatched: UNKNOWN_PRODUCT_CODE |
+| Duplicate catalog | `P-03` and ` p-03 ` | No transaction duplication; AMBIGUOUS_REFERENCE |
+| Invalid data | `amountCents < 0` per exercise contract | Rejected, excluded from revenue |
+| Partitioning | Same code across multiple workers | Merged totals equal sequential execution |
+| Replay | Transaction redelivered | Idempotent per contract, no double billing |
+| Reference update | Old transaction, new catalog | Current/as-of join matches policy |
+| Lookup service error | Lookup timeout/network error | Retry or technical error, not mislabeled UNKNOWN |
+| State restore | Crash with pending unmatched items | Recovers and rejoins without loss or duplication |
+| Overflow | Category total exceeds `long` | Raises error or uses a wider/decimal money type |
+| Security | Payload contains PII | Logs, DLQ, metrics do not expose sensitive values |
 
-Nên dùng property-based test sinh nhiều tổ hợp giao dịch và danh mục: với mọi tập đầu vào, invariant `N = M + U + R` phải đúng và không có transaction hợp lệ nào xuất hiện ở cả matched lẫn unmatched. Sinh ngẫu nhiên danh mục có khóa chuẩn hóa trùng để bắt lỗi chọn ngẫu nhiên một dòng.
+Use property-based testing to generate diverse combinations of transactions and catalogs: for all valid inputs, `N = M + U + R` must hold and no valid transaction may appear in both matched and unmatched. Generate catalogs with colliding normalized keys to catch bugs that pick one row arbitrarily.
 
-### Kịch bản phục hồi
+### Recovery Drill
 
-1. Chạy nguồn cố định để lấy baseline ba luồng đầu ra và tổng tiền.
-2. Hoàn tất checkpoint khi còn bản ghi unmatched đang chờ retry.
-3. Chèn lỗi worker ngay sau khi ghi một phần đầu ra.
-4. Restore state và tiến độ nguồn cùng checkpoint hợp lệ; replay phần còn lại.
-5. Kiểm tra trạng thái chờ, lịch sử retry, kết quả sink đã commit và tổng tiền cuối cùng so với baseline.
+1. Run a deterministic source to establish a baseline for all three streams and monetary totals.
+2. Complete a checkpoint while unmatched records are still pending retry.
+3. Inject a worker failure immediately after partial output writes.
+4. Restore state and source progress from the valid checkpoint; replay the remainder.
+5. Verify pending state, retry history, committed sink results, and final totals against the baseline.
 
-Nếu sink không hỗ trợ transaction, thiết kế idempotent upsert theo khóa nghiệp vụ ổn định hoặc cơ chế chống trùng phù hợp. Không được chỉ xem số event đã xử lý mà bỏ qua kết quả đã ghi ra ngoài.
+If the sink lacks transactions, design an idempotent upsert keyed by a stable business key or appropriate deduplication mechanism. Never inspect only processed event counts while ignoring actual external sink contents.
 
-## 12. Bài tập mở rộng
+## 12. Extension Exercises
 
-1. **Thay đổi yêu cầu:** cho phép giao dịch hoàn tiền với `amountCents` âm; bổ sung `transactionType` và xây quy tắc rõ về dấu trước khi tổng hợp.
-2. **Chất lượng danh mục:** thử danh mục có cùng mã nhưng hai dòng trùng hoàn toàn. Quyết định có cho phép deduplicate hay bắt buộc cách ly; giải thích hậu quả với audit.
-3. **Temporal join:** thêm `validFrom` và `validTo` vào danh mục; viết thuật toán chọn phiên bản bao phủ `eventTime`, phát hiện chồng lấn.
-4. **Chờ reference:** xây pending queue có TTL và cơ chế rejoin khi danh mục có bản ghi mới; test timeout và duplicate delivery.
-5. **Tính đúng đắn:** tổng hợp doanh thu theo ngày ở múi giờ được quy định. Kiểm tra sự kiện ở biên ngày, timezone, event đến muộn và correction.
-6. **Vận hành:** đặt SLO cho unmatched rate, theo dõi tuổi bản ghi chờ và mô phỏng tham chiếu cập nhật chậm khiến backlog tăng.
+1. **Requirement change:** allow refund transactions with negative `amountCents`; add `transactionType` and define explicit sign rules before aggregating.
+2. **Catalog quality:** test a catalog containing the same code with two completely identical rows. Decide whether to deduplicate or quarantine; explain the audit implications.
+3. **Temporal join:** add `validFrom` and `validTo` to the catalog; implement an algorithm selecting the version covering `eventTime` and detecting overlaps.
+4. **Pending references:** build a pending queue with TTL and rejoin when new catalog entries arrive; test timeouts and duplicate delivery.
+5. **Correctness:** aggregate daily revenue in a specified time zone. Test day-boundary events, time zones, late events, and corrections.
+6. **Operations:** define an SLO for unmatched rate, monitor pending-record age, and simulate slow catalog updates causing backlog growth.
 
-### Checklist trước khi công bố kết quả
+### Pre-Publication Checklist
 
-- [ ] Đã xác định rõ quy tắc chuẩn hóa khóa, null/blank và schema.
-- [ ] Danh mục được xác minh tính duy nhất theo khóa và thời gian hiệu lực.
-- [ ] Không có bản ghi nào bị mất dấu; mỗi giao dịch thuộc đúng một nhánh.
-- [ ] Unmatched có lý do, phiên bản danh mục và cách xử lý tiếp theo.
-- [ ] Rejected tách riêng lỗi dữ liệu nguồn, có kiểm soát PII/log.
-- [ ] Tổng nhóm và số lượng đối soát được với đầu vào, không tính lặp tham chiếu.
-- [ ] Sink và cơ chế replay/idempotency đã được kiểm chứng nếu chạy streaming.
-- [ ] Có metrics, cảnh báo và quy trình backfill khi danh mục được sửa.
-- [ ] Đã kiểm tra dữ liệu cũ sau nâng cấp schema hoặc thay đổi mapping.
+- [ ] Key normalization, null/blank handling, and schema rules are explicitly defined.
+- [ ] Catalog uniqueness is verified by key and effective period.
+- [ ] No record is lost; every transaction enters exactly one branch.
+- [ ] Unmatched records capture reason, catalog version, and next handling steps.
+- [ ] Rejected separates source data errors, with PII/logging controls.
+- [ ] Group totals and counts reconcile with inputs without reference-join duplication.
+- [ ] Sink and replay/idempotency mechanisms are verified for streaming runs.
+- [ ] Metrics, alerts, and backfill procedures exist for catalog fixes.
+- [ ] Historical data behavior is tested after schema upgrades or mapping changes.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `inner join` có thể làm báo cáo doanh thu nhỏ hơn thực tế mà vẫn không báo lỗi?
-2. Khi hai dòng tham chiếu có cùng khóa sau chuẩn hóa, chọn một dòng bất kỳ có thể gây ra những sai lệch nào?
-3. Tại sao không nên gộp bản ghi sai số tiền vào cùng nhóm với bản ghi thiếu mã sản phẩm?
-4. Nếu muốn replay giao dịch lịch sử nhưng danh mục đã đổi nhóm sản phẩm, cần lưu thông tin gì để tái hiện kết quả?
-5. Vì sao báo cáo `matchedAmount` cần được công bố kèm số unmatched và rejected?
-6. Trong streaming, khi danh mục tới sau giao dịch, làm thế nào để vừa xử lý pending state vừa không nhân đôi đầu ra sau restore?
+1. Why can an `inner join` underreport revenue without raising any error?
+2. When two reference rows share the same key after normalization, what distortions can occur if one is picked arbitrarily?
+3. Why should records with invalid amounts not be grouped together with records missing product codes?
+4. If historical transactions must be replayed after a catalog recategorizes products, what must be stored to reproduce past results?
+5. Why should `matchedAmount` be published alongside unmatched and rejected counts?
+6. In streaming, when catalog entries arrive after transactions, how can pending state be processed without duplicating outputs on restore?
 
-Bài thực hành khép lại bằng một nguyên tắc: **join có trách nhiệm không chỉ tạo bản ghi đã ghép, mà còn phải giữ và giải thích được bản ghi không ghép được**. Chuẩn hóa khóa nhất quán, kiểm tra tham chiếu trùng, phân luồng matched/unmatched/rejected, đối soát và thiết kế replay giúp pipeline Java và các hệ thống xử lý dữ liệu mở rộng vẫn tạo ra kết quả có thể tin cậy và truy vết.
+The practice closes with one principle: **a responsible join not only produces matched records, but preserves and explains unmatched ones**. Consistent key normalization, duplicate-reference detection, matched/unmatched/rejected routing, reconciliation, and replay-safe design keep Java pipelines and scaled data systems trustworthy and traceable.

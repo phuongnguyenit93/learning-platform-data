@@ -1,44 +1,44 @@
-# Phân biệt Web Flow với WebFlux, Spring Batch và bộ máy quy trình nghiệp vụ
+# Distinguishing Web Flow from WebFlux, Spring Batch, and Business Process Engines
 
-Spring có nhiều công nghệ dùng từ “flow”, “reactive”, “job” hoặc “workflow”, nhưng chúng giải quyết những bài toán khác nhau. **Spring Web Flow** điều khiển hành trình tương tác nhiều bước của người dùng trên giao diện web. **Spring WebFlux** cung cấp mô hình lập trình web reactive, non-blocking. **Spring Batch** xử lý khối lượng dữ liệu và công việc nền theo job/step. **Bộ máy quy trình nghiệp vụ** (business process/workflow engine) điều phối quy trình dài hạn giữa con người, hệ thống, thời gian và sự kiện.
+Spring has several technologies using words like "flow," "reactive," "job," or "workflow," yet they solve different problems. **Spring Web Flow** controls multi-step user interaction journeys on a web UI. **Spring WebFlux** provides a reactive, non-blocking web programming model. **Spring Batch** processes high-volume data and background work in jobs/steps. **A business process/workflow engine** orchestrates long-running processes across people, systems, timers, and events.
 
-Bài thuộc chương **Bản đồ Web Flow** của module **SPRING_WEB_FLOW**. Mục tiêu là giúp bạn chọn đúng công nghệ, hiểu ranh giới của từng thành phần và biết cách phối hợp chúng trong một hệ thống. Ta sẽ dùng một quy trình đăng ký dịch vụ làm ví dụ: người dùng nhập thông tin, hệ thống kiểm tra, nhân viên duyệt, dữ liệu được nhập vào hệ thống và thông báo được gửi.
+This lesson belongs to the **Web Flow Map** chapter of the **SPRING_WEB_FLOW** module. The goal is to help you pick the right technology, understand each component's boundaries, and know how to combine them in one system. We will use a service registration process as a running example: the user enters details, the system validates them, a staff member approves, data is imported into another system, and notifications are sent.
 
-Ví dụ kỹ thuật dựa trên Spring Web Flow 3.x, Spring Framework 6.x, Spring WebFlux và Spring Batch hiện đại. Cú pháp cấu hình cụ thể có thể thay đổi theo phiên bản và cách tích hợp; hãy đối chiếu BOM/dependency của dự án trước khi sao chép nguyên mẫu.
+Technical examples are based on modern Spring Web Flow 3.x, Spring Framework 6.x, Spring WebFlux, and Spring Batch. Exact configuration syntax may vary by version and integration style; check your project's BOM/dependencies before copying snippets verbatim.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả bài toán cốt lõi mà Spring Web Flow giải quyết.
-2. Phân biệt Web Flow với WebFlux dù tên gọi gần giống nhau.
-3. Phân biệt một hành trình tương tác với một batch job chạy nền.
-4. Nhận biết khi nào cần BPMN/workflow engine để điều phối quy trình nghiệp vụ dài hạn.
-5. So sánh bốn công nghệ theo mô hình thực thi, trạng thái, độ bền dữ liệu và cách tương tác.
-6. Chọn nơi chịu trách nhiệm cho UI navigation, reactive I/O, batch processing và business orchestration.
-7. Thiết kế kiến trúc phối hợp các công nghệ qua service/API và sự kiện.
-8. Tránh các anti-pattern như dùng flowScope làm kho dữ liệu lâu dài hoặc dùng WebFlux để thay một workflow engine.
-9. Xác định cách kiểm thử và vận hành phù hợp cho từng loại workload.
+1. Describe the core problem that Spring Web Flow solves.
+2. Distinguish Web Flow from WebFlux despite their similar names.
+3. Distinguish an interactive journey from a background batch job.
+4. Recognize when a BPMN/workflow engine is needed to orchestrate long-running business processes.
+5. Compare the four technologies by execution model, state, data durability, and interaction style.
+6. Assign clear ownership for UI navigation, reactive I/O, batch processing, and business orchestration.
+7. Design architectures that coordinate these technologies via services/APIs and events.
+8. Avoid anti-patterns such as using `flowScope` as a long-term database or using WebFlux in place of a workflow engine.
+9. Identify testing and operational strategies suited to each workload type.
 
-## 2. Bức tranh tổng quan
+## 2. High-Level Picture
 
-Hãy bắt đầu bằng câu hỏi: **điều gì đang được điều khiển?**
+Start with the question: **what is being controlled?**
 
-| Công nghệ | Đối tượng được điều khiển | Bài toán chính |
+| Technology | What it controls | Primary problem |
 | --- | --- | --- |
-| **Spring Web Flow** | Hành trình tương tác của một người dùng trong web application | Nhiều màn hình, event, transition, form binding, validation, browser history |
-| **Spring WebFlux** | Xử lý HTTP request/response và luồng dữ liệu reactive | I/O non-blocking, streaming, backpressure, concurrency |
-| **Spring Batch** | Job và các step xử lý dữ liệu | Import/export, ETL, đối soát, xử lý theo lô, restart/retry |
-| **BPM/workflow engine** | Instance của một quy trình nghiệp vụ | Phê duyệt, human task, timer, message, SLA, audit, orchestration dài hạn |
+| **Spring Web Flow** | A user's interactive journey inside a web application | Multi-screen navigation, events, transitions, form binding, validation, browser history |
+| **Spring WebFlux** | HTTP request/response handling and reactive data streams | Non-blocking I/O, streaming, backpressure, concurrency |
+| **Spring Batch** | Data-processing jobs and steps | Import/export, ETL, reconciliation, batch processing, restart/retry |
+| **BPM/workflow engine** | Instances of a business process | Approvals, human tasks, timers, messages, SLAs, auditing, long-running orchestration |
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng trên trình duyệt"]
-    WF["Spring Web Flow<br/>Điều khiển hành trình UI"]
-    RX["Spring WebFlux<br/>HTTP reactive và streaming"]
+    U["User in browser"]
+    WF["Spring Web Flow<br/>UI journey control"]
+    RX["Spring WebFlux<br/>Reactive HTTP and streaming"]
     BE["Business services"]
-    BPM["BPM / Workflow engine<br/>Điều phối quy trình nghiệp vụ"]
-    BA["Spring Batch<br/>Job xử lý dữ liệu"]
+    BPM["BPM / Workflow engine<br/>Business process orchestration"]
+    BA["Spring Batch<br/>Data processing jobs"]
     DB[("Database / message broker")]
 
     U --> WF
@@ -53,13 +53,13 @@ flowchart TB
     BA --> DB
 ~~~
 
-Sơ đồ cho thấy chúng có thể cùng xuất hiện trong một kiến trúc. Web Flow không cần thay WebFlux; Batch không cần thay BPM engine. Mỗi thành phần nhận một trách nhiệm cụ thể và giao tiếp qua service, API, message hoặc dữ liệu bền vững.
+The diagram shows they can coexist in one architecture. Web Flow does not replace WebFlux; Batch does not replace a BPM engine. Each component takes a well-defined responsibility and communicates through services, APIs, messages, or durable data.
 
-## 3. Spring Web Flow: điều khiển hành trình nhiều bước trên web
+## 3. Spring Web Flow: Controlling Multi-Step Web Journeys
 
-Spring Web Flow là framework để định nghĩa và thực thi một **flow** gồm các state và transition. Nó phù hợp với hành trình có nhiều bước, nơi ứng dụng cần nhớ người dùng đang ở đâu, nhận event nào, bind dữ liệu form ra sao và chuyển sang bước tiếp theo theo quy tắc đã khai báo.
+Spring Web Flow is a framework for defining and executing a **flow** made of states and transitions. It fits multi-step journeys where the application must remember where the user is, which events are accepted, how form data binds, and how to advance according to declared rules.
 
-Ví dụ hành trình đăng ký:
+Registration journey example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -73,17 +73,17 @@ stateDiagram-v2
     completed --> [*]
 ~~~
 
-Các khái niệm cốt lõi:
+Core concepts:
 
-- **Flow definition:** bản định nghĩa state, event, transition, action và outcome.
-- **Flow execution:** một lần chạy cụ thể của flow definition.
-- **State:** bước hiện tại, ví dụ view-state hoặc action-state.
-- **Event:** tín hiệu như next, back, confirm hoặc cancel.
-- **Transition:** quy tắc xử lý event và chọn state tiếp theo.
-- **Flow scope:** dữ liệu gắn với một flow execution.
-- **Execution repository:** nơi quản lý execution và snapshot phục vụ tiếp tục/quay lại.
+- **Flow definition:** blueprint of states, events, transitions, actions, and outcomes.
+- **Flow execution:** a specific running instance of a flow definition.
+- **State:** current step, such as a view-state or action-state.
+- **Event:** a signal such as `next`, `back`, `confirm`, or `cancel`.
+- **Transition:** rule handling an event and selecting the next state.
+- **Flow scope:** data bound to one flow execution.
+- **Execution repository:** stores and manages executions and snapshots for resuming/going back.
 
-### 3.1. Ví dụ flow XML
+### 3.1. Flow XML Example
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -118,30 +118,30 @@ Các khái niệm cốt lõi:
 </flow>
 ~~~
 
-Flow định nghĩa đường đi của giao diện. Action-state gọi service nghiệp vụ; service chịu trách nhiệm transaction, authorization và tính đúng đắn của dữ liệu. Không nên biến flow execution thành nơi duy nhất lưu một đăng ký đã được xác nhận.
+The flow defines UI paths. The action-state invokes the business service; the service owns transactions, authorization, and data correctness. Never make a flow execution the sole storage location for a confirmed registration.
 
-### 3.2. Khi nào Web Flow phù hợp?
+### 3.2. When Does Web Flow Fit?
 
-- Quy trình web có nhiều màn hình và nhánh điều hướng.
-- Form dài cần chia bước, validate theo bước và quay lại chỉnh sửa.
-- Một execution cần giữ draft tạm trong lúc người dùng tương tác.
-- Browser Back/refresh cần được xử lý theo flow execution/history.
-- Các bước có event và điều kiện chuyển tiếp tương đối rõ.
+- Web processes with multiple screens and navigation branches.
+- Long forms split into steps with step-level validation and editing via Back.
+- An execution needs to hold a temporary draft while the user interacts.
+- Browser Back/refresh should follow flow execution/history policies.
+- Steps have relatively explicit events and transition conditions.
 
-### 3.3. Khi nào Web Flow không phải công cụ chính?
+### 3.3. When Is Web Flow Not the Primary Tool?
 
-- Xử lý hàng triệu bản ghi theo lô.
-- Streaming dữ liệu liên tục với backpressure.
-- Quy trình nghiệp vụ kéo dài nhiều ngày, có timer, message correlation, SLA và human task độc lập với session trình duyệt.
-- Điều phối nhiều dịch vụ phân tán với retry, compensation và audit quy trình ở cấp doanh nghiệp.
+- Batch processing of millions of records.
+- Continuous data streaming with backpressure.
+- Multi-day business processes with timers, message correlation, SLAs, and human tasks independent of browser sessions.
+- Orchestrating multiple distributed services with enterprise-grade retries, compensation, and process auditing.
 
-Web Flow có thể gọi những hệ thống đó, nhưng không tự biến thành batch engine, reactive runtime hay BPM engine.
+Web Flow can invoke those systems, but it does not become a batch engine, reactive runtime, or BPM engine.
 
-## 4. Spring WebFlux: mô hình lập trình web reactive
+## 4. Spring WebFlux: Reactive Web Programming Model
 
-Spring WebFlux là web framework reactive của Spring. Nó hỗ trợ xây dựng ứng dụng HTTP theo mô hình non-blocking, dùng Reactive Streams và các kiểu như `Mono`, `Flux`. Mục tiêu là xử lý I/O bất đồng bộ và luồng dữ liệu hiệu quả, đặc biệt khi workload có nhiều thao tác I/O hoặc cần streaming.
+Spring WebFlux is Spring's reactive web framework. It supports building HTTP applications in a non-blocking model using Reactive Streams and types like `Mono` and `Flux`. Its aim is handling asynchronous I/O and data streams efficiently, especially for I/O-heavy or streaming workloads.
 
-### 4.1. Ví dụ WebFlux controller
+### 4.1. WebFlux Controller Example
 
 ~~~java
 @RestController
@@ -166,45 +166,45 @@ public class RegistrationController {
 }
 ~~~
 
-`Mono<T>` biểu diễn tối đa một kết quả bất đồng bộ; `Flux<T>` biểu diễn một chuỗi 0..N phần tử. WebFlux cũng có functional endpoint với RouterFunction/HandlerFunction.
+`Mono<T>` represents at most one asynchronous result; `Flux<T>` represents a sequence of `0..N` elements. WebFlux also offers functional endpoints using `RouterFunction`/`HandlerFunction`.
 
-### 4.2. WebFlux không phải “Web Flow phiên bản reactive”
+### 4.2. WebFlux Is Not a "Reactive Version of Web Flow"
 
-Hai tên có chữ “Web” và “Flow” nhưng mục tiêu khác nhau:
+Both names include "Web" and "Flow," yet their goals differ:
 
-| Tiêu chí | Spring Web Flow | Spring WebFlux |
+| Criterion | Spring Web Flow | Spring WebFlux |
 | --- | --- | --- |
-| Mục tiêu | Điều khiển hành trình nhiều bước | Xử lý HTTP reactive |
-| Đơn vị chính | Flow execution/state/event | Request, publisher, signal |
-| Trạng thái | Có state machine và flow scope | Không tự cung cấp workflow state machine |
-| Điều hướng | Transition trong flow definition | Router/controller quyết định response |
-| UI nhiều bước | Có cơ chế chuyên biệt | Tự xây dựng bằng API, client state hoặc service |
-| Streaming/backpressure | Không phải mục tiêu chính | Là năng lực cốt lõi |
-| Stack web | Servlet/Spring MVC integration | Reactive stack, thường chạy trên runtime reactive |
+| Goal | Controlling multi-step journeys | Reactive HTTP processing |
+| Primary unit | Flow execution/state/event | Request, publisher, signal |
+| State | Has state machine and flow scope | Does not provide a workflow state machine |
+| Navigation | Transitions in flow definition | Router/controller decides response |
+| Multi-step UI | Dedicated built-in mechanism | Built manually via APIs, client state, or services |
+| Streaming/backpressure | Not a primary goal | Core capability |
+| Web stack | Servlet/Spring MVC integration | Reactive stack, usually on a reactive runtime |
 
-WebFlux không tự lưu “người dùng đang ở bước 3 của wizard” và không cung cấp transition XML, flow execution repository hay browser history policy như Web Flow. Muốn xây wizard với WebFlux, đội phát triển phải thiết kế trạng thái và persistence của quy trình riêng, hoặc dùng một workflow/state-machine service phù hợp.
+WebFlux does not automatically store "the user is on step 3 of the wizard" and does not offer XML transitions, a flow execution repository, or browser history policies like Web Flow. To build a wizard with WebFlux, the team must design process state and persistence itself or use an appropriate workflow/state-machine service.
 
-**Lưu ý tích hợp:** Spring Web Flow cung cấp integration theo Servlet API/Spring MVC, chẳng hạn FlowHandlerMapping và FlowHandlerAdapter. Nó không phải một thành phần reactive-native có thể gắn trực tiếp vào WebFlux runtime như một controller WebFlux. Nếu hệ thống dùng WebFlux cho API và vẫn cần Web Flow cho wizard, hãy đặt chúng ở ranh giới ứng dụng/service phù hợp, hoặc để một ứng dụng Spring MVC/Web Flow riêng phục vụ UI.
+**Integration note:** Spring Web Flow integrates with the Servlet API/Spring MVC, such as via `FlowHandlerMapping` and `FlowHandlerAdapter`. It is not a reactive-native component you can plug directly into a WebFlux runtime like a WebFlux controller. If a system uses WebFlux for APIs and still needs Web Flow for a wizard, place them at appropriate application/service boundaries or run a dedicated Spring MVC/Web Flow app for the UI.
 
-### 4.3. WebFlux không làm cho mọi code tự động non-blocking
+### 4.3. WebFlux Does Not Make All Code Automatically Non-Blocking
 
-Nếu controller reactive gọi JDBC blocking, đọc file blocking hoặc gọi một thư viện đồng bộ trên event-loop, ứng dụng vẫn có thể bị chặn. Cần chọn driver/client reactive phù hợp hoặc cô lập thao tác blocking trên scheduler thích hợp. Không nên chuyển sang WebFlux chỉ vì nghĩ rằng nó luôn nhanh hơn MVC.
+If a reactive controller calls blocking JDBC, blocking file I/O, or synchronous libraries on the event loop, the application can still block. Choose reactive drivers/clients or isolate blocking operations on an appropriate scheduler. Do not switch to WebFlux merely assuming it is always faster than MVC.
 
-### 4.4. Khi nào WebFlux phù hợp?
+### 4.4. When Does WebFlux Fit?
 
-- API có nhiều I/O bất đồng bộ.
-- Streaming event hoặc dữ liệu theo thời gian thực.
-- Gateway hoặc backend tổng hợp nhiều reactive service.
-- Ứng dụng cần backpressure khi producer/consumer có tốc độ khác nhau.
-- Stack dữ liệu hỗ trợ reactive end-to-end.
+- APIs with heavy asynchronous I/O.
+- Real-time event or data streaming.
+- Gateways or backends aggregating multiple reactive services.
+- Applications requiring backpressure when producers and consumers operate at different speeds.
+- End-to-end reactive data stacks.
 
-Nếu ứng dụng chủ yếu dùng JDBC, xử lý request/response thông thường và không có nhu cầu streaming/concurrency đặc thù, Spring MVC có thể đơn giản và phù hợp hơn.
+If an application mainly uses JDBC, handles ordinary request/response interactions, and has no special streaming/concurrency needs, Spring MVC can be simpler and more appropriate.
 
-## 5. Spring Batch: xử lý job và dữ liệu theo lô
+## 5. Spring Batch: Processing Jobs and Batch Data
 
-Spring Batch là framework xử lý batch workload. Một job gồm một hoặc nhiều step; step có thể dùng chunk-oriented processing hoặc tasklet. Framework cung cấp cơ chế quản lý job execution, step execution, checkpoint/restart, retry/skip và metadata qua JobRepository.
+Spring Batch is a framework for batch workloads. A job consists of one or more steps; a step can use chunk-oriented processing or a tasklet. The framework provides job execution and step execution management, checkpoint/restart, retry/skip, and metadata via `JobRepository`.
 
-### 5.1. Ví dụ job import
+### 5.1. Import Job Example
 
 ~~~java
 @Configuration
@@ -234,200 +234,201 @@ public class ImportJobConfiguration {
 }
 ~~~
 
-Đây là ví dụ chunk processing: đọc, xử lý và ghi theo nhóm 500 item trong transaction boundary của chunk. Kích thước chunk là lựa chọn vận hành, không phải con số cố định cho mọi workload.
+This is a chunk-processing example: reading, processing, and writing in groups of 500 items within a chunk transaction boundary. Chunk size is an operational tuning choice, not a fixed constant for every workload.
 
-### 5.2. Spring Batch không phải Web Flow
+### 5.2. Spring Batch Is Not Web Flow
 
-| Tiêu chí | Spring Web Flow | Spring Batch |
+| Criterion | Spring Web Flow | Spring Batch |
 | --- | --- | --- |
-| Mục tiêu | Hành trình tương tác người dùng | Xử lý công việc theo lô |
-| Trigger | HTTP event từ người dùng | Scheduler, operator, API/job launcher |
-| Đơn vị chính | Flow execution | JobExecution/StepExecution |
-| Trạng thái | State và snapshot của UI flow | Metadata job, checkpoint và execution status |
-| Thời lượng | Thường gắn với phiên tương tác; có thể kéo dài theo repository | Có thể chạy lâu ở background |
-| Lỗi | Render lỗi, transition khác, restart flow theo policy | Retry, skip, restart job/step theo cấu hình |
-| Kết quả | UI state/outcome | File, database rows, report, event hoặc kết quả batch |
+| Goal | Interactive user journeys | Batch job processing |
+| Trigger | HTTP events from users | Scheduler, operator, API/job launcher |
+| Primary unit | Flow execution | `JobExecution`/`StepExecution` |
+| State | UI flow states and snapshots | Job metadata, checkpoints, and execution status |
+| Duration | Usually tied to an interactive session; configurable per repository | Can run long jobs in the background |
+| Errors | Render errors, alternate transitions, restart flow per policy | Retry, skip, restart job/step per configuration |
+| Output | UI state/outcome | Files, database rows, reports, events, or batch outputs |
 
-Spring Batch cũng có khái niệm **job flow** để nối các step theo điều kiện. Từ “flow” ở đây chỉ cấu trúc điều khiển bên trong batch job; nó không phải Spring Web Flow và không quản lý trình duyệt hay form nhiều bước.
+Spring Batch also has a **job flow** concept for chaining steps conditionally. Here the word "flow" refers to control structure inside a batch job; it is not Spring Web Flow and does not manage browsers or multi-step forms.
 
-### 5.3. Khi nào Spring Batch phù hợp?
+### 5.3. When Does Spring Batch Fit?
 
-- Import/export dữ liệu lớn.
-- Đồng bộ dữ liệu định kỳ.
-- ETL, chuẩn hóa và kiểm tra dữ liệu.
-- Đối soát giao dịch theo ngày.
-- Tính toán báo cáo hoặc tổng hợp dữ liệu.
-- Xử lý lại dữ liệu thất bại có checkpoint/restart.
+- Large data imports/exports.
+- Scheduled data synchronization.
+- ETL, normalization, and data validation.
+- Daily transaction reconciliation.
+- Report computation or data aggregation.
+- Reprocessing failed data with checkpoint/restart.
 
-Một flow web có thể cho người dùng upload file và khởi chạy batch job. Web Flow quản lý màn hình upload/confirm; Spring Batch xử lý file ở background; UI truy vấn trạng thái job qua service/API.
+A web flow can let a user upload a file and launch a batch job. Web Flow manages the upload/confirm screens; Spring Batch processes the file in the background; the UI queries job status through a service/API.
 
-## 6. Bộ máy quy trình nghiệp vụ (BPM/workflow engine)
+## 6. Business Process Engines (BPM/Workflow Engine)
 
-BPM/workflow engine điều phối một **quy trình nghiệp vụ** có thể kéo dài qua nhiều người, nhiều hệ thống và nhiều thời điểm. Nhiều engine hỗ trợ BPMN 2.0, human task, timer, message event, gateway, process variable, audit trail, retry và quản lý process instance.
+A BPM/workflow engine orchestrates a **business process** that can span multiple people, multiple systems, and multiple points in time. Many engines support BPMN 2.0, human tasks, timers, message events, gateways, process variables, audit trails, retries, and process instance management.
 
-Ví dụ phê duyệt đăng ký dịch vụ:
+Service registration approval example:
 
 ~~~mermaid
 flowchart TD
-    A["Khách hàng gửi đăng ký"] --> B["Tạo process instance"]
-    B --> C["Kiểm tra tự động"]
-    C --> D{"Đủ điều kiện?"}
-    D -->|"Không"| R["Từ chối và thông báo"]
-    D -->|"Có"| H["Tạo human task cho nhân viên"]
-    H --> W["Chờ nhân viên xử lý"]
-    W --> T{"Quyết định"}
-    T -->|"Duyệt"| P["Kích hoạt dịch vụ"]
-    T -->|"Từ chối"| R
-    P --> N["Gửi thông báo"]
-    N --> E["Kết thúc process"]
+    A["Customer submits registration"] --> B["Create process instance"]
+    B --> C["Automated checks"]
+    C --> D{"Eligible?"}
+    D -->|"No"| R["Reject and notify"]
+    D -->|"Yes"| H["Create human task for staff"]
+    H --> W["Wait for staff review"]
+    W --> T{"Decision"}
+    T -->|"Approve"| P["Activate service"]
+    T -->|"Reject"| R
+    P --> N["Send notification"]
+    N --> E["End process"]
     R --> E
 ~~~
 
-Process có thể chờ nhiều giờ hoặc nhiều ngày. Người dùng có thể logout, đổi thiết bị hoặc đóng trình duyệt; process instance vẫn tồn tại trong engine và chờ message/task tiếp theo.
+A process can wait for hours or days. A user can log out, switch devices, or close the browser; the process instance continues living inside the engine waiting for the next message/task.
 
-### 6.1. Các khái niệm thường gặp
+### 6.1. Common Concepts
 
-- **Process definition:** mô hình quy trình, thường được biểu diễn bằng BPMN.
-- **Process instance:** một lần chạy của quy trình.
-- **User task:** công việc cần một người hoặc nhóm người thực hiện.
-- **Service task/worker:** công việc được hệ thống thực hiện.
-- **Gateway:** điều kiện rẽ nhánh hoặc đồng bộ.
-- **Timer event:** kích hoạt theo thời gian hoặc deadline.
-- **Message/signal event:** tiếp tục quy trình khi nhận sự kiện.
-- **Process variable:** dữ liệu phục vụ quyết định và điều phối.
-- **Audit/history:** lịch sử các bước, quyết định và người thực hiện.
+- **Process definition:** the process model, often expressed in BPMN.
+- **Process instance:** a single running instance of the process.
+- **User task:** work requiring a person or group to complete.
+- **Service task/worker:** work executed by a system.
+- **Gateway:** branching or synchronization condition.
+- **Timer event:** triggered by time or deadline.
+- **Message/signal event:** resumes the process upon receiving an event.
+- **Process variable:** data used for decisions and routing.
+- **Audit/history:** history of steps, decisions, and actors.
 
-### 6.2. BPM engine khác Web Flow ở đâu?
+### 6.2. How Does a BPM Engine Differ from Web Flow?
 
-| Tiêu chí | Spring Web Flow | BPM/workflow engine |
+| Criterion | Spring Web Flow | BPM/workflow engine |
 | --- | --- | --- |
-| Trọng tâm | Tương tác web trong một flow execution | Vòng đời quy trình nghiệp vụ |
-| Người tham gia | Thường là người dùng đang tương tác với ứng dụng | Có thể nhiều người, nhóm, hệ thống |
-| Mô hình | State, event, transition | BPMN/process definition hoặc DSL riêng |
-| Chờ lâu | Phụ thuộc repository/session/execution policy | Thường là năng lực cốt lõi, process tồn tại độc lập |
-| Human task | Có thể hiển thị form trong một flow | Thường có task assignment, candidate group, due date |
-| Timer/message | Không phải năng lực orchestration doanh nghiệp chính | Thường được hỗ trợ trực tiếp |
-| Audit nghiệp vụ | Cần tự thiết kế thêm | Thường có process history/audit |
-| Gắn với trình duyệt | Có continuation URL và view lifecycle | Không phụ thuộc một tab hay browser session |
+| Focus | Web interaction within one flow execution | Business process lifecycle |
+| Participants | Usually the user interacting with the app | Can involve multiple people, teams, systems |
+| Model | States, events, transitions | BPMN/process definition or custom DSL |
+| Long waits | Depends on repository/session/execution policy | Usually a core capability; process lives independently |
+| Human tasks | Can show forms inside a flow | Typically has task assignment, candidate groups, due dates |
+| Timers/messages | Not a primary enterprise orchestration feature | Usually supported natively |
+| Business audit | Must be designed separately | Usually includes process history/audit |
+| Browser coupling | Has continuation URLs and view lifecycle | Independent of a single tab or browser session |
 
-Web Flow có thể làm giao diện cho một bước của BPM process, nhưng BPM engine nên giữ quyền sở hữu process instance, task assignment và lifecycle dài hạn. Không dùng flowScope làm bản sao thay thế process variables hoặc audit log.
-## 7. Bảng so sánh bốn công nghệ
+Web Flow can serve as the UI for one step of a BPM process, yet the BPM engine should retain ownership of the process instance, task assignment, and long-term lifecycle. Never use `flowScope` as a substitute copy for process variables or audit logs.
 
-Bảng sau tổng hợp những khác biệt có ảnh hưởng trực tiếp tới quyết định kiến trúc:
+## 7. Comparison Table of the Four Technologies
 
-| Tiêu chí | Web Flow | WebFlux | Spring Batch | BPM/workflow engine |
+The table below summarizes differences that directly impact architectural decisions:
+
+| Criterion | Web Flow | WebFlux | Spring Batch | BPM/workflow engine |
 | --- | --- | --- | --- | --- |
-| Bài toán chính | Multi-step UI | Reactive web I/O | Batch workload | Business process orchestration |
-| Đơn vị điều khiển | Flow execution | HTTP request/publisher | Job/step execution | Process instance/task |
+| Main problem | Multi-step UI | Reactive web I/O | Batch workloads | Business process orchestration |
+| Control unit | Flow execution | HTTP request/publisher | Job/step execution | Process instance/task |
 | Trigger | User event | HTTP request, stream subscription | Job launch/schedule | Message, timer, user task, service event |
-| Mô hình điều khiển | State/event/transition | Reactive pipeline/router | Step/chunk/tasklet/job flow | BPMN/DSL, gateway, task/event |
-| Trạng thái | Execution repository và scopes | Không có workflow persistence mặc định | JobRepository/checkpoint | Process database/history |
-| Tương tác người dùng | View-state, form, browser history | API, streaming, reactive response | Thường qua launcher/monitor UI | User task/inbox/task form |
-| Chạy nền | Không phải mục tiêu chính | Có thể phục vụ reactive request/stream | Có | Có |
-| Chờ nhiều ngày | Không phải lựa chọn tự nhiên | Không nên giữ HTTP request mở để chờ | Job có thể chạy dài nhưng không thay human workflow | Năng lực thường có sẵn |
-| Retry/restart | Theo flow/repository và logic ứng dụng | Theo request/client/service policy | Job/step retry, restart theo cấu hình | Process retry, timer, incident policy |
-| Audit quy trình | Cần bổ sung | Cần bổ sung | Job metadata | Thường là tính năng chính |
-| Backpressure | Không | Có | Chunk/partition throttling theo batch model | Không phải khái niệm cốt lõi |
-| Phù hợp với | Wizard, checkout, onboarding | API, gateway, SSE/WebSocket, streaming | Import, ETL, reconciliation | Approval, case, orchestration |
+| Control model | State/event/transition | Reactive pipeline/router | Step/chunk/tasklet/job flow | BPMN/DSL, gateways, tasks/events |
+| State | Execution repository and scopes | No default workflow persistence | `JobRepository`/checkpoints | Process database/history |
+| User interaction | View-states, forms, browser history | APIs, streaming, reactive responses | Usually via launcher/monitor UI | User tasks/inbox/task forms |
+| Background execution | Not primary goal | Can serve reactive requests/streams | Yes | Yes |
+| Multi-day waits | Not a natural fit | Never hold HTTP requests open waiting | Jobs can run long, not a human workflow replacement | Built-in core capability |
+| Retry/restart | Per flow/repository and app logic | Per request/client/service policy | Job/step retry, restart per config | Process retry, timers, incident policy |
+| Process audit | Must be added | Must be added | Job metadata | Typically a core feature |
+| Backpressure | No | Yes | Chunk/partition throttling per batch model | Not a core concept |
+| Best suited for | Wizards, checkout, onboarding | APIs, gateways, SSE/WebSocket, streaming | Imports, ETL, reconciliation | Approvals, case management, orchestration |
 
-### 7.1. Chúng có thể thay thế nhau ở điểm nào?
+### 7.1. Where Can They Overlap?
 
-Có một số phần giao nhau nhưng không đồng nghĩa:
+There is some surface overlap, though they are not interchangeable:
 
-- Web Flow và BPM engine đều có state/transition, nhưng quy mô vòng đời và đối tượng điều khiển khác nhau.
-- WebFlux và Web Flow đều xử lý request web, nhưng WebFlux không có state machine UI chuyên biệt.
-- Spring Batch và BPM engine đều điều phối công việc, nhưng Batch tập trung vào data processing/job execution; BPM tập trung vào business process, human task và event.
-- WebFlux có thể expose API để khởi chạy/quan sát Batch job hoặc BPM process; nó không thay thế execution engine.
+- Web Flow and BPM engines both have states/transitions, but their lifecycle scale and controlled targets differ.
+- WebFlux and Web Flow both handle web requests, yet WebFlux lacks a dedicated UI state machine.
+- Spring Batch and BPM engines both orchestrate work, yet Batch focuses on data processing/job execution; BPM focuses on business processes, human tasks, and events.
+- WebFlux can expose APIs to launch/observe Batch jobs or BPM processes; it does not replace the execution engine.
 
-## 8. Chọn công nghệ bằng câu hỏi quyết định
+## 8. Choosing a Technology Using Decision Questions
 
-Thay vì bắt đầu từ tên framework, hãy bắt đầu từ yêu cầu:
+Instead of starting from a framework name, start from the requirements:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu mới"] --> B{"Cần điều khiển nhiều bước UI<br/>trong một web interaction?"}
-    B -->|"Có"| C["Spring Web Flow"]
-    B -->|"Không"| D{"Cần HTTP reactive,<br/>streaming hoặc backpressure?"}
-    D -->|"Có"| E["Spring WebFlux"]
-    D -->|"Không"| F{"Cần xử lý dữ liệu/job<br/>theo lô?"}
-    F -->|"Có"| G["Spring Batch"]
-    F -->|"Không"| H{"Cần điều phối process dài hạn<br/>qua người, timer, message, hệ thống?"}
-    H -->|"Có"| I["BPM / Workflow engine"]
-    H -->|"Không"| J["Spring MVC/service thông thường<br/>hoặc công cụ phù hợp khác"]
+    A["New requirement"] --> B{"Need to control multi-step UI<br/>within a web interaction?"}
+    B -->|"Yes"| C["Spring Web Flow"]
+    B -->|"No"| D{"Need reactive HTTP,<br/>streaming, or backpressure?"}
+    D -->|"Yes"| E["Spring WebFlux"]
+    D -->|"No"| F{"Need batch data/job<br/>processing?"}
+    F -->|"Yes"| G["Spring Batch"]
+    F -->|"No"| H{"Need long-running process orchestration<br/>across people, timers, messages, systems?"}
+    H -->|"Yes"| I["BPM / Workflow engine"]
+    H -->|"No"| J["Standard Spring MVC/service<br/>or other suitable tool"]
 ~~~
 
-Đây là hướng dẫn chọn điểm bắt đầu, không phải quy tắc loại trừ. Một hệ thống có thể cần cả bốn:
+This is a starting-point guide, not a mutual exclusion rule. One system may need all four:
 
-- Web Flow cho wizard tạo yêu cầu.
-- BPM engine cho phê duyệt và SLA.
-- Batch cho nhập dữ liệu hàng loạt.
-- WebFlux cho API event stream hoặc gateway reactive.
+- Web Flow for the request-creation wizard.
+- BPM engine for approvals and SLAs.
+- Batch for bulk data ingestion.
+- WebFlux for event-stream APIs or a reactive gateway.
 
-### 8.1. Câu hỏi cần trả lời trước khi chọn
+### 8.1. Questions to Answer Before Choosing
 
-1. **Ai đang chờ?** Người dùng trên trang web, một job runner, hay một quy trình nghiệp vụ chờ nhiều vai trò?
-2. **Trạng thái sống bao lâu?** Một vài phút tương tác, một job vài giờ, hay process nhiều ngày?
-3. **Điều gì phải được lưu bền vững?** Draft UI, checkpoint dữ liệu, hay process/audit history?
-4. **Điều gì kích hoạt bước tiếp theo?** Click của người dùng, HTTP signal, scheduler, message hay timer?
-5. **Nếu process restart thì tiếp tục ở đâu?** Execution repository, JobRepository hay BPM process database?
-6. **Có human task và SLA không?** Nếu có, BPM/workflow engine thường phù hợp hơn.
-7. **Có streaming/backpressure không?** Nếu có, WebFlux có thể phù hợp cho lớp HTTP.
+1. **Who is waiting?** A user on a web page, a job runner, or a business process waiting on multiple roles?
+2. **How long does state live?** A few minutes of interaction, a job lasting hours, or a multi-day process?
+3. **What must be stored durably?** UI drafts, data checkpoints, or process/audit history?
+4. **What triggers the next step?** User click, HTTP signal, scheduler, message, or timer?
+5. **If the process restarts, where does it resume?** Execution repository, `JobRepository`, or BPM process database?
+6. **Are there human tasks and SLAs?** If yes, a BPM/workflow engine is usually more appropriate.
+7. **Is streaming/backpressure required?** If yes, WebFlux may suit the HTTP layer.
 
-## 9. Ví dụ xuyên suốt: đăng ký dịch vụ và phê duyệt
+## 9. End-to-End Example: Service Registration and Approval
 
-Giả sử doanh nghiệp có quy trình:
+Suppose a business has this workflow:
 
-1. Khách hàng nhập thông tin và chọn gói.
-2. Khách hàng xem lại và gửi đăng ký.
-3. Hệ thống kiểm tra dữ liệu, lưu đăng ký.
-4. Nhân viên nhận task, xem hồ sơ và duyệt/từ chối.
-5. Khi duyệt, hệ thống kích hoạt dịch vụ.
-6. Dữ liệu đăng ký được nhập vào hệ thống khác theo batch.
-7. Khách hàng xem trạng thái và nhận thông báo.
+1. Customer enters info and chooses a plan.
+2. Customer reviews and submits the registration.
+3. System validates data and saves the registration.
+4. Staff receives a task, reviews the application, and approves/rejects.
+5. Upon approval, the system activates the service.
+6. Registration data is imported into another system in batches.
+7. Customer views status and receives notifications.
 
-Không có một framework đơn lẻ nào phải sở hữu toàn bộ hành trình. Có thể phân chia như sau:
+No single framework has to own the entire journey. It can be partitioned as follows:
 
-| Bước | Công nghệ phù hợp | Lý do |
+| Step | Suitable technology | Reason |
 | --- | --- | --- |
-| Nhập hồ sơ nhiều màn hình | Web Flow | View-state, binding, validation, back/next |
-| API truy vấn trạng thái | MVC hoặc WebFlux | Chọn theo nhu cầu I/O và streaming |
-| Lưu hồ sơ và tạo process | Business service + BPM engine | Database commit và process start |
-| Chờ nhân viên duyệt | BPM engine | Human task, assignment, due date |
-| Import hồ sơ đã duyệt | Spring Batch | Job xử lý dữ liệu và restart |
-| Stream cập nhật trạng thái | WebFlux (nếu cần reactive stream) | SSE/WebSocket hoặc Flux |
+| Multi-screen application entry | Web Flow | View-states, binding, validation, back/next |
+| Status query API | MVC or WebFlux | Choose based on I/O and streaming needs |
+| Save application and start process | Business service + BPM engine | Database commit and process start |
+| Wait for staff approval | BPM engine | Human tasks, assignment, due dates |
+| Import approved applications | Spring Batch | Data-processing job and restarts |
+| Stream status updates | WebFlux (if reactive stream needed) | SSE/WebSocket or `Flux` |
 
 ~~~mermaid
 sequenceDiagram
-    actor Customer as Khách hàng
+    actor Customer as Customer
     participant WF as Spring Web Flow
     participant S as Registration Service
     participant BPM as BPM Engine
-    actor Clerk as Nhân viên
+    actor Clerk as Staff
     participant Batch as Spring Batch
     participant API as WebFlux API
 
-    Customer->>WF: Nhập hồ sơ và xác nhận
+    Customer->>WF: Enter details and confirm
     WF->>S: submitRegistration(draft)
-    S->>S: Transaction lưu hồ sơ
+    S->>S: Transaction saves application
     S->>BPM: Start approval process
     BPM-->>S: processInstanceId
     S-->>WF: registrationId + processInstanceId
-    WF-->>Customer: Trang đã tiếp nhận
-    BPM->>Clerk: Tạo human task
-    Clerk->>BPM: Duyệt hồ sơ
+    WF-->>Customer: Submission received page
+    BPM->>Clerk: Create human task
+    Clerk->>BPM: Approve application
     BPM->>S: Approval outcome
-    S->>Batch: Gửi job đồng bộ dữ liệu
-    Customer->>API: Theo dõi trạng thái
-    API-->>Customer: Event stream nếu được bật
+    S->>Batch: Launch data sync job
+    Customer->>API: Track status
+    API-->>Customer: Event stream if enabled
 ~~~
 
-Ở đây, Web Flow kết thúc sau khi đăng ký được tiếp nhận. BPM engine tiếp tục process ngay cả khi khách hàng đóng tab. Batch xử lý công việc dữ liệu độc lập; WebFlux chỉ tham gia nếu API/streaming reactive mang lại lợi ích.
+Here, Web Flow finishes once the registration is accepted. The BPM engine continues the process even if the customer closes the tab. Batch runs data processing independently; WebFlux participates only if reactive APIs/streaming bring value.
 
-## 10. Các mẫu tích hợp phù hợp
+## 10. Appropriate Integration Patterns
 
-### 10.1. Web Flow gọi service rồi khởi động BPM process
+### 10.1. Web Flow Calls Service, Then Starts BPM Process
 
-Action của Web Flow gọi một application service:
+A Web Flow action invokes an application service:
 
 ~~~java
 public String submit(RegistrationDraft draft) {
@@ -437,11 +438,11 @@ public String submit(RegistrationDraft draft) {
 }
 ~~~
 
-Đây là phác thảo để giải thích ranh giới. Trong triển khai thật, lưu registration và phát lệnh start process cần được thiết kế nhất quán. Nếu hai hệ thống dùng hai transaction khác nhau, cân nhắc transactional outbox: transaction lưu hồ sơ đồng thời ghi event; worker gửi event để start BPM process và có cơ chế retry/idempotency.
+This is an outline explaining boundaries. In real implementations, saving the registration and issuing the start-process command must be designed consistently. If the two systems use two separate transactions, consider a transactional outbox: the transaction saving the record also writes an outbox event; a worker publishes the event to start the BPM process with retry/idempotency mechanisms.
 
-### 10.2. WebFlux expose trạng thái và event stream
+### 10.2. WebFlux Exposes Status and Event Streams
 
-Một API reactive có thể stream các cập nhật trạng thái:
+A reactive API can stream status updates:
 
 ~~~java
 @RestController
@@ -460,11 +461,11 @@ class RegistrationStatusController {
 }
 ~~~
 
-`Mono<T>` biểu diễn tối đa một kết quả bất đồng bộ; `Flux<T>` biểu diễn một chuỗi 0..N phần tử. `streamForAuthorizedRegistration` phải xác thực quyền đọc registration trước khi phát event và cần quản lý subscription, timeout, reconnect, backpressure cũng như quyền truy cập trong suốt stream. Nếu event stream không cần thiết, endpoint MVC thông thường có thể đơn giản hơn.
+`Mono<T>` represents at most one asynchronous result; `Flux<T>` represents a sequence of `0..N` elements. `streamForAuthorizedRegistration` must verify read permission for that registration before emitting events and must manage subscriptions, timeouts, reconnects, backpressure, and authorization throughout the stream. If an event stream is unnecessary, a standard MVC endpoint can be simpler.
 
-### 10.3. BPM engine khởi chạy Spring Batch
+### 10.3. BPM Engine Launches Spring Batch
 
-Khi process được duyệt, một service hoặc worker có thể khởi chạy batch job với tham số nhận diện nghiệp vụ:
+Once the process is approved, a service or worker can launch a batch job with business-identifying parameters:
 
 ~~~java
 JobParameters parameters = new JobParametersBuilder()
@@ -475,230 +476,230 @@ JobParameters parameters = new JobParametersBuilder()
 jobLauncher.run(syncRegistrationJob, parameters);
 ~~~
 
-Đảm bảo job parameters xác định đúng tính duy nhất của lần chạy theo yêu cầu. Khi process gửi lệnh nhiều lần, service cần idempotency để tránh khởi chạy các lần đồng bộ trùng ngoài ý muốn.
+Ensure job parameters accurately identify the uniqueness of the run per request. When a process sends commands multiple times, the service needs idempotency to avoid triggering unintended duplicate sync runs.
 
-### 10.4. BPM user task có thể dùng UI riêng
+### 10.4. BPM User Tasks Can Use Dedicated UIs
 
-BPM engine thường cung cấp API để query task, claim/assign task và complete task. Giao diện xử lý task có thể là Spring MVC, WebFlux hoặc một frontend độc lập. Web Flow có thể điều khiển form nhiều bước trong UI đó, nhưng engine vẫn sở hữu task state và quyền assignment.
+BPM engines usually provide APIs to query tasks, claim/assign tasks, and complete tasks. The task-handling UI can be Spring MVC, WebFlux, or an independent frontend. Web Flow can drive multi-step forms inside that UI, while the engine retains ownership of task state and assignment rules.
 
-## 11. Ranh giới dữ liệu và quyền sở hữu trạng thái
+## 11. Data Boundaries and State Ownership
 
-Sai lầm kiến trúc thường bắt đầu khi hai thành phần cùng nghĩ mình là nguồn sự thật cho một trạng thái.
+Architectural mistakes often begin when two components both think they are the source of truth for the same state.
 
-| Loại trạng thái | Nơi nên sở hữu | Ví dụ |
+| State type | Where ownership belongs | Example |
 | --- | --- | --- |
-| Vị trí hiện tại trong wizard | Web Flow execution | Đang ở bước review |
-| Giá trị form chưa gửi | Flow scope hoặc draft store | Tên, lựa chọn gói |
-| Hồ sơ đã gửi | Database nghiệp vụ | Registration ID, trạng thái SUBMITTED |
-| Task đang chờ ai duyệt | BPM engine | Task assignee, candidate group, due date |
-| Tiến độ import/export | Spring Batch JobRepository | JobExecution, StepExecution |
-| Kết quả event stream | Event store/broker hoặc read model | Trạng thái mới nhất để phát cho client |
+| Current position in wizard | Web Flow execution | Currently at `review` step |
+| Unsubmitted form values | Flow scope or draft store | Name, plan selection |
+| Submitted application | Business database | Registration ID, status `SUBMITTED` |
+| Task awaiting whose approval | BPM engine | Task assignee, candidate group, due date |
+| Import/export progress | Spring Batch `JobRepository` | `JobExecution`, `StepExecution` |
+| Event stream results | Event store/broker or read model | Latest status emitted to clients |
 
-### 11.1. FlowScope không phải database
+### 11.1. FlowScope Is Not a Database
 
-FlowScope phù hợp với dữ liệu cần tồn tại trong một flow execution. Nó không phải kho dữ liệu dài hạn:
+`flowScope` fits data that needs to live within one flow execution. It is not a long-term data store:
 
-- Có thể mất khi session/execution hết hạn hoặc repository dọn execution.
-- Không phải nguồn audit có thể truy vấn độc lập.
-- Không nên giữ credential, token hoặc bí mật thanh toán.
-- Không nên giữ entity graph lớn hoặc object không tương thích serialization.
+- It can be lost when a session/execution expires or the repository evicts executions.
+- It is not an independently queryable audit source.
+- It should not hold credentials, tokens, or payment secrets.
+- It should not hold huge entity graphs or serialization-incompatible objects.
 
-Khi dữ liệu cần tồn tại sau khi flow kết thúc, lưu vào database/service.
+When data must outlive the flow, store it in the database/service.
 
-### 11.2. Process variable không phải bản sao toàn bộ domain model
+### 11.2. Process Variables Are Not a Full Copy of the Domain Model
 
-BPM engine thường cần process variables để điều phối và đánh giá gateway. Chỉ lưu dữ liệu cần cho quy trình; không nhất thiết serialize toàn bộ entity graph. Dữ liệu nghiệp vụ chính vẫn nên nằm trong database của domain service, process giữ ID và thông tin điều phối cần thiết.
+BPM engines typically need process variables for orchestration and gateway evaluation. Store only data needed by the workflow; there is no need to serialize entire entity graphs. Core business data should remain in the domain service's database, while the process holds IDs and necessary routing metadata.
 
-### 11.3. Job metadata không phải business record
+### 11.3. Job Metadata Is Not a Business Record
 
-Spring Batch JobRepository lưu metadata của lần chạy và checkpoint. Nó giúp restart job, nhưng không thay database nghiệp vụ lưu kết quả import hoặc lịch sử giao dịch.
+Spring Batch `JobRepository` stores run metadata and checkpoints. It enables job restarts, yet does not replace the business database storing import outcomes or transaction history.
 
-## 12. Lỗi và phục hồi khác nhau theo công nghệ
+## 12. Errors and Recovery Differ by Technology
 
-| Vấn đề | Web Flow | WebFlux | Spring Batch | BPM engine |
+| Issue | Web Flow | WebFlux | Spring Batch | BPM engine |
 | --- | --- | --- | --- | --- |
-| Người dùng gửi lại request | Kiểm tra execution key, event và idempotency service | Thiết kế retry/idempotency ở API/service | Không phải trigger job mặc định | Correlate message/task command theo process |
-| Session/browser mất | Execution có thể hết hạn; đưa người dùng tới recovery | HTTP connection kết thúc; client reconnect nếu cần | Không ảnh hưởng job đang chạy | Process instance tiếp tục độc lập |
-| Process/job restart | Restore execution/snapshot theo repository | Reconnect/retry theo client và stream contract | Restart job/step từ repository/checkpoint | Engine khôi phục process instance |
-| Một bước nghiệp vụ thất bại | Transition sang nhánh lỗi hoặc giữ view | Trả error signal/HTTP response | Retry/skip/rollback theo step | Incident/retry/compensation theo engine |
-| Tác vụ bên ngoài commit nhưng response mất | Tra cứu theo idempotency key | Tra cứu theo request ID | Job restart cần writer idempotent | Worker command cần deduplication |
+| User resends request | Check execution key, event, and service idempotency | Design retry/idempotency in API/service | Not a default job trigger | Correlate message/task command to process |
+| Session/browser lost | Execution may expire; route user to recovery | HTTP connection closes; client reconnects if needed | Does not affect running job | Process instance continues independently |
+| Process/job restart | Restore execution/snapshot per repository | Reconnect/retry per client and stream contract | Restart job/step from repository/checkpoint | Engine restores process instance |
+| A business step fails | Transition to error branch or stay on view | Return error signal/HTTP response | Retry/skip/rollback per step | Incident/retry/compensation per engine |
+| External task commits but response lost | Query by idempotency key | Query by request ID | Job restart requires idempotent writer | Worker command requires deduplication |
 
-Không có một chiến lược retry duy nhất cho cả bốn công nghệ. Hãy đặt retry tại ranh giới có đủ thông tin để xác định thao tác có thể lặp hay không.
+There is no single retry strategy across all four technologies. Place retries at boundaries that have enough context to know whether an operation is safe to repeat.
 
-## 13. Bảo mật và phân quyền
+## 13. Security and Authorization
 
-Mỗi công nghệ có ranh giới bảo mật riêng:
+Each technology has its own security boundary:
 
-- **Web Flow:** bảo vệ flow/state/transition và kiểm tra quyền trên tài nguyên ở service.
-- **WebFlux:** bảo vệ endpoint, subscription và từng resource; không phát event cho người dùng không có quyền.
-- **Spring Batch:** giới hạn ai được launch/restart/stop job; bảo vệ job parameters và dữ liệu đầu vào.
-- **BPM engine:** kiểm soát quyền start process, claim task, complete task, delegate và xem process history.
+- **Web Flow:** protect flows/states/transitions and verify resource permissions in services.
+- **WebFlux:** protect endpoints, subscriptions, and individual resources; never emit events to unauthorized users.
+- **Spring Batch:** restrict who may launch/restart/stop jobs; protect job parameters and input data.
+- **BPM engine:** control permissions to start processes, claim tasks, complete tasks, delegate, and view process history.
 
-Ẩn nút trên giao diện không phải authorization. Một request trực tiếp, API call hoặc job launcher có thể bỏ qua giao diện. Luôn kiểm tra quyền ở server-side service hoặc engine API.
+Hiding buttons in the UI is not authorization. A direct HTTP request, API call, or job launcher can bypass the UI. Always enforce permissions in server-side services or engine APIs.
 
-## 14. Các nhầm lẫn thường gặp
+## 14. Common Confusions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| WebFlux là phiên bản reactive của Web Flow | WebFlux là web framework reactive; không có flow state machine UI tương đương |
-| Spring Batch có “flow” nên giống Web Flow | Batch flow nối các step trong job, không điều khiển browser/form |
-| Web Flow có state nên là BPM engine | State của UI flow không tự cung cấp human task, SLA, timer và audit process đầy đủ |
-| WebFlux giữ Mono/Flux là đủ cho workflow dài hạn | Publisher không thay thế durable process state |
-| Session còn thì mọi execution còn | Execution có thể bị loại do giới hạn riêng |
-| Job hoàn tất nghĩa quy trình nghiệp vụ hoàn tất | Job chỉ hoàn tất phần batch; BPM process có thể còn chờ task hoặc event |
-| BPM engine phải hiển thị UI | Engine điều phối process; UI có thể do ứng dụng xây |
-| Dùng một framework cho toàn bộ hệ thống sẽ đơn giản hơn | Có thể tạo coupling và buộc công nghệ làm việc ngoài thế mạnh |
+| WebFlux is the reactive version of Web Flow | WebFlux is a reactive web framework; it has no equivalent UI flow state machine |
+| Spring Batch has "flow," so it resembles Web Flow | Batch flows chain steps inside a job; they do not control browsers or forms |
+| Web Flow has state, so it is a BPM engine | UI flow state does not provide full human tasks, SLAs, timers, and process auditing |
+| Keeping `Mono`/`Flux` in WebFlux suffices for long workflows | Publishers do not replace durable process state |
+| As long as the session lives, every execution lives | Executions can be evicted due to separate limits |
+| Job completion means the business process is done | The job only finishes the batch part; a BPM process may still await tasks or events |
+| BPM engines must render the UI | Engines orchestrate processes; the application can build the UI |
+| Using one framework for everything is simpler | Can cause tight coupling and force tools outside their strengths |
 
-### 14.1. Một quy tắc thực tế
+### 14.1. A Practical Rule of Thumb
 
-Nếu yêu cầu mô tả **người dùng bấm nút nào và màn hình kế tiếp là gì**, hãy xem Web Flow.
+If the requirement describes **which button the user clicks and what the next screen is**, look at Web Flow.
 
-Nếu yêu cầu mô tả **request được xử lý bất đồng bộ và stream dữ liệu thế nào**, hãy xem WebFlux.
+If the requirement describes **how requests are processed asynchronously and data is streamed**, look at WebFlux.
 
-Nếu yêu cầu mô tả **hàng nghìn hoặc hàng triệu record được đọc, biến đổi và ghi ra sao**, hãy xem Spring Batch.
+If the requirement describes **how thousands or millions of records are read, transformed, and written**, look at Spring Batch.
 
-Nếu yêu cầu mô tả **ai phải làm bước nào, trước hạn nào, chờ sự kiện gì và điều gì xảy ra nếu quá hạn**, hãy xem BPM/workflow engine.
+If the requirement describes **who must complete which step, by what deadline, waiting on which event, and what happens if overdue**, look at a BPM/workflow engine.
 
-## 15. Kiểm thử và vận hành theo workload
+## 15. Testing and Operations by Workload
 
 ### 15.1. Web Flow
 
-- Test flow definition, state, event và transition.
-- Test binding/validation theo từng bước.
-- Test browser Back, refresh, duplicate tab và execution timeout.
-- Test repository/snapshot policy.
-- Test authorization tại flow và service.
+- Test flow definitions, states, events, and transitions.
+- Test step-by-step binding/validation.
+- Test browser Back, refresh, duplicate tabs, and execution timeouts.
+- Test repository/snapshot policies.
+- Test authorization at both flow and service levels.
 
 ### 15.2. WebFlux
 
-- Test HTTP status, body và reactive signal.
-- Dùng WebTestClient cho endpoint reactive.
-- Test cancellation, timeout, retry và error mapping.
-- Test backpressure/stream lifecycle khi workload yêu cầu.
-- Kiểm tra không gọi blocking I/O trên event-loop.
+- Test HTTP statuses, bodies, and reactive signals.
+- Use `WebTestClient` for reactive endpoints.
+- Test cancellation, timeouts, retries, and error mapping.
+- Test backpressure/stream lifecycles when required by the workload.
+- Verify no blocking I/O runs on the event loop.
 
 ### 15.3. Spring Batch
 
-- Test reader, processor, writer.
-- Test job/step execution và restart.
-- Test retry/skip, rollback và checkpoint.
-- Test job parameters và tính idempotent của writer.
-- Theo dõi read/write/skip count, duration và failure.
+- Test readers, processors, and writers.
+- Test job/step execution and restarts.
+- Test retry/skip, rollback, and checkpoints.
+- Test job parameters and writer idempotency.
+- Monitor read/write/skip counts, duration, and failures.
 
-### 15.4. BPM/workflow engine
+### 15.4. BPM/Workflow Engine
 
-- Test process path, gateway và message correlation.
-- Test claim/complete task, assignment và quyền.
-- Test timer, deadline, retry và compensation.
-- Test process restart sau engine restart.
-- Theo dõi process instance đang chờ, task quá hạn và incident.
+- Test process paths, gateways, and message correlation.
+- Test claiming/completing tasks, assignments, and permissions.
+- Test timers, deadlines, retries, and compensation.
+- Test process resumption after engine restarts.
+- Monitor waiting process instances, overdue tasks, and incidents.
 
-## 16. Lộ trình thiết kế một hệ thống phối hợp các công nghệ
+## 16. Roadmap for Designing a System Combining These Technologies
 
-Với ví dụ đăng ký dịch vụ, có thể triển khai theo trình tự:
+For the service registration example, you can implement in this order:
 
-1. Xây domain service và database để lưu đăng ký; định nghĩa trạng thái nghiệp vụ có thẩm quyền.
-2. Dùng Web Flow cho wizard nhập liệu và review, giữ draft tạm theo execution.
-3. Khi xác nhận, gọi application service có transaction và idempotency; trả registration ID.
-4. Phát event qua transactional outbox để khởi động BPM process.
-5. BPM engine tạo human task cho nhân viên và quản lý deadline/decision.
-6. Khi được duyệt, process gọi service kích hoạt và yêu cầu đồng bộ.
-7. Spring Batch xử lý đồng bộ dữ liệu lớn, lưu JobExecution và checkpoint.
-8. Nếu cần cập nhật gần real-time, WebFlux cung cấp API/SSE để client theo dõi trạng thái.
-9. Mọi thao tác tra cứu/duyệt đều kiểm tra authorization ở server.
-10. Quan sát riêng flow execution, process instance, batch job và reactive stream.
+1. Build the domain service and database to persist registrations; define authoritative business statuses.
+2. Use Web Flow for the entry and review wizard, holding temporary drafts per execution.
+3. Upon confirmation, call a transactional, idempotent application service; return the registration ID.
+4. Emit an event via a transactional outbox to launch the BPM process.
+5. The BPM engine creates human tasks for staff and manages deadlines/decisions.
+6. Once approved, the process invokes the activation service and requests synchronization.
+7. Spring Batch processes bulk data sync, recording `JobExecution` and checkpoints.
+8. If near-real-time updates are needed, WebFlux exposes API/SSE endpoints for clients to track status.
+9. Every lookup/approval checks authorization on the server.
+10. Observe flow executions, process instances, batch jobs, and reactive streams separately.
 
-### 16.1. Chọn ranh giới đồng bộ hay bất đồng bộ
+### 16.1. Choosing Synchronous vs. Asynchronous Boundaries
 
-Không phải mọi lời gọi giữa các thành phần đều cần message broker. Nếu người dùng cần biết ngay hồ sơ được lưu thành công, service có thể commit đồng bộ rồi trả ID. Nếu cần khởi động process/batch sau commit, outbox/event giúp tách thời gian và retry. Chọn đồng bộ hay bất đồng bộ dựa trên yêu cầu latency, độ tin cậy và khả năng phục hồi.
+Not every call between components needs a message broker. If the user needs immediate confirmation that the application was saved, the service can commit synchronously and return the ID. If starting a process/batch must happen after commit, an outbox/event decouples timing and retries. Choose synchronous or asynchronous based on latency, reliability, and recovery needs.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài A — phân loại yêu cầu
+### Exercise A — Classify Requirements
 
-Phân loại các yêu cầu sau vào Web Flow, WebFlux, Spring Batch hoặc BPM engine:
+Classify the following requirements into Web Flow, WebFlux, Spring Batch, or BPM engine:
 
-- Wizard mở tài khoản gồm năm màn hình.
-- API stream trạng thái xử lý qua Server-Sent Events.
-- Import 2 triệu dòng CSV mỗi đêm.
-- Hồ sơ chờ trưởng phòng duyệt trong ba ngày.
-- Form cho người dùng sửa thông tin trước khi gửi.
-- Đối soát giao dịch theo ngày và restart từ checkpoint.
+- A five-screen account-opening wizard.
+- An API streaming processing status over Server-Sent Events.
+- Importing 2 million CSV rows every night.
+- An application awaiting department-manager approval for three days.
+- A form allowing users to edit info before submitting.
+- Daily transaction reconciliation with checkpoint restarts.
 
-**Đạt khi:** giải thích được đối tượng được điều khiển và vì sao công nghệ phù hợp.
+**Pass when:** you explain the controlled subject and why the technology fits.
 
-### Bài B — tách UI flow và business process
+### Exercise B — Separate UI Flow and Business Process
 
-Tạo flow XML gồm profile, review, completed. Khi submit, gọi service lưu Registration và nhận registration ID. Sau khi flow kết thúc, mở một flow mới để tra cứu trạng thái hồ sơ.
+Create flow XML containing `profile`, `review`, and `completed`. On submit, call a service to save `Registration` and receive a registration ID. After the flow finishes, open a new flow to look up the application's status.
 
-**Đạt khi:** trạng thái đã gửi không phụ thuộc execution của wizard ban đầu.
+**Pass when:** submitted status does not depend on the initial wizard's execution.
 
-### Bài C — launch batch từ service
+### Exercise C — Launch Batch from a Service
 
-Tạo job import dữ liệu đã duyệt. Launch job bằng registration ID và request ID; gửi lại cùng request ID không tạo một lần xử lý nghiệp vụ trùng.
+Create an import job for approved data. Launch the job with a registration ID and request ID; resending the same request ID must not create duplicate business processing.
 
-**Đạt khi:** job có thể restart và writer xử lý idempotent.
+**Pass when:** the job can restart and the writer handles operations idempotently.
 
-### Bài D — human task với BPM
+### Exercise D — Human Tasks with BPM
 
-Mô hình hóa bước nhân viên duyệt bằng user task. UI lấy task list từ engine, claim task, hiển thị form và complete task bằng decision. Có thể dùng Web Flow cho form nhiều bước.
+Model the staff approval step as a user task. The UI fetches the task list from the engine, claims a task, shows a form, and completes the task with a decision. Web Flow may be used for a multi-step form.
 
-**Đạt khi:** task assignment và process lifecycle nằm trong engine, còn flow chỉ điều khiển UI.
+**Pass when:** task assignment and process lifecycle stay in the engine, while the flow only controls the UI.
 
-### Bài E — streaming trạng thái
+### Exercise E — Status Streaming
 
-Expose API WebFlux phát trạng thái registration. Chỉ user có quyền đọc registration mới subscribe được. Test client reconnect và stream cancellation.
+Expose a WebFlux API streaming registration status. Only users authorized to read the registration may subscribe. Test client reconnection and stream cancellation.
 
-**Đạt khi:** WebFlux chỉ cung cấp giao tiếp reactive; nguồn trạng thái vẫn là service/process read model có thẩm quyền.
+**Pass when:** WebFlux provides only reactive communication; the source of truth remains the authoritative service/process read model.
 
-## 18. Checklist lựa chọn kiến trúc
+## 18. Architecture Selection Checklist
 
-- [ ] Đã xác định đối tượng cần điều khiển: UI flow, HTTP stream, batch job hay business process.
-- [ ] Đã xác định vòng đời trạng thái và nơi lưu bền vững.
-- [ ] Không nhầm WebFlux với Web Flow.
-- [ ] Không nhầm job flow của Spring Batch với browser flow.
-- [ ] Có human task, timer, message correlation hoặc SLA thì đã đánh giá BPM engine.
-- [ ] FlowScope chỉ giữ dữ liệu tạm theo execution.
-- [ ] Business record được lưu trong database nghiệp vụ.
-- [ ] Batch metadata/checkpoint được quản lý bởi JobRepository.
-- [ ] BPM process instance và task assignment được engine sở hữu.
-- [ ] API reactive chỉ được chọn khi có nhu cầu non-blocking/streaming thực tế.
-- [ ] Side effect có transaction/idempotency.
-- [ ] Có outbox hoặc cơ chế đáng tin cậy khi phát event sau commit.
-- [ ] Authorization được kiểm tra ở mọi ranh giới server-side.
-- [ ] Có test restart/retry cho từng loại execution.
-- [ ] Logging/metrics phân biệt flow, stream, job và process instance.
+- [ ] Identified what is being controlled: UI flow, HTTP stream, batch job, or business process.
+- [ ] Identified state lifecycles and durable storage locations.
+- [ ] Did not confuse WebFlux with Web Flow.
+- [ ] Did not confuse Spring Batch job flows with browser flows.
+- [ ] Evaluated a BPM engine if human tasks, timers, message correlation, or SLAs exist.
+- [ ] `flowScope` only stores temporary per-execution data.
+- [ ] Business records are stored in the business database.
+- [ ] Batch metadata/checkpoints are managed by `JobRepository`.
+- [ ] BPM process instances and task assignments are owned by the engine.
+- [ ] Reactive APIs are chosen only when real non-blocking/streaming needs exist.
+- [ ] Side effects have transactions/idempotency.
+- [ ] An outbox or reliable mechanism exists when publishing events after commit.
+- [ ] Authorization is verified at every server-side boundary.
+- [ ] Restart/retry tests exist for each execution type.
+- [ ] Logging/metrics distinguish flows, streams, jobs, and process instances.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Spring Web Flow giải quyết bài toán gì?** Điều khiển hành trình UI nhiều bước bằng state, event và transition.
+**1. What problem does Spring Web Flow solve?** Controlling multi-step UI journeys using states, events, and transitions.
 
-**2. WebFlux có phải Web Flow reactive không?** Không. WebFlux là web framework reactive, không cung cấp state machine UI tương đương.
+**2. Is WebFlux reactive Web Flow?** No. WebFlux is a reactive web framework and does not provide an equivalent UI state machine.
 
-**3. Mono và Flux là gì?** Publisher reactive biểu diễn tối đa một kết quả và chuỗi 0..N kết quả.
+**3. What are `Mono` and `Flux`?** Reactive publishers representing at most one result and a sequence of `0..N` results.
 
-**4. Spring Batch dùng Job và Step để làm gì?** Tổ chức workload nền theo lô, hỗ trợ chunk/tasklet, checkpoint, retry và restart.
+**4. What does Spring Batch use `Job` and `Step` for?** Organizing batch background workloads with chunk/tasklet support, checkpoints, retries, and restarts.
 
-**5. Job flow của Spring Batch có quản lý browser history không?** Không. Nó điều phối các step trong một batch job.
+**5. Does a Spring Batch job flow manage browser history?** No. It coordinates steps inside a batch job.
 
-**6. Khi nào cần BPM/workflow engine?** Khi quy trình kéo dài qua nhiều người/hệ thống, có human task, timer, message, SLA hoặc audit.
+**6. When is a BPM/workflow engine needed?** When a process spans multiple people/systems with human tasks, timers, messages, SLAs, or auditing.
 
-**7. Web Flow có thể làm UI cho BPM user task không?** Có thể, nhưng BPM engine vẫn nên sở hữu task state và process lifecycle.
+**7. Can Web Flow serve as the UI for a BPM user task?** Yes, though the BPM engine should still own task state and process lifecycle.
 
-**8. Có nên lưu booking đã xác nhận chỉ trong flowScope không?** Không. Dữ liệu đã commit phải nằm trong database nghiệp vụ.
+**8. Should a confirmed booking be stored only in `flowScope`?** No. Committed data must reside in the business database.
 
-**9. Có thể dùng WebFlux để launch Spring Batch không?** Có thể expose endpoint reactive gọi job launcher/service, nhưng batch job vẫn do Spring Batch thực thi.
+**9. Can WebFlux be used to launch Spring Batch?** You can expose a reactive endpoint calling a job launcher/service, while Spring Batch still executes the batch job.
 
-**10. Một hệ thống có thể dùng cả bốn công nghệ không?** Có, nếu mỗi công nghệ có ranh giới và nguồn trạng thái rõ ràng.
+**10. Can one system use all four technologies?** Yes, provided each technology has clear boundaries and state ownership.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-1. [Spring Web Flow Reference Guide 3.0.2](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow execution, state, transition, scope và Spring MVC integration.
-2. [Spring Framework — Web Reactive](https://docs.spring.io/spring-framework/reference/web/webflux.html) — mô hình reactive web, annotated controllers, functional endpoints và runtime.
-3. [Spring Framework — Reactive Libraries](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html) — Reactor, Mono/Flux và tích hợp Reactive Streams.
-4. [Spring Batch Reference](https://docs.spring.io/spring-batch/reference/) — job, step, chunk processing, JobRepository, restart và retry.
-5. [OMG BPMN 2.0](https://www.omg.org/spec/BPMN/2.0/) — ký hiệu và mô hình quy trình nghiệp vụ.
-6. [Camunda Documentation](https://docs.camunda.io/) — ví dụ một nền tảng workflow/process orchestration hỗ trợ BPMN.
-7. [Flowable Documentation](https://www.flowable.com/open-source/docs/) — ví dụ workflow/BPM engine với process, task và event.
+1. [Spring Web Flow Reference Guide 3.0.2](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow execution, states, transitions, scopes, and Spring MVC integration.
+2. [Spring Framework — Web Reactive](https://docs.spring.io/spring-framework/reference/web/webflux.html) — reactive web model, annotated controllers, functional endpoints, and runtime.
+3. [Spring Framework — Reactive Libraries](https://docs.spring.io/spring-framework/reference/web/webflux/reactive-spring.html) — Reactor, `Mono`/`Flux`, and Reactive Streams integration.
+4. [Spring Batch Reference](https://docs.spring.io/spring-batch/reference/) — jobs, steps, chunk processing, `JobRepository`, restarts, and retries.
+5. [OMG BPMN 2.0](https://www.omg.org/spec/BPMN/2.0/) — business process notation and modeling.
+6. [Camunda Documentation](https://docs.camunda.io/) — example of a workflow/process orchestration platform supporting BPMN.
+7. [Flowable Documentation](https://www.flowable.com/open-source/docs/) — example of a workflow/BPM engine with processes, tasks, and events.
 
-**Điểm cần nhớ:** Web Flow điều khiển hành trình UI; WebFlux điều khiển cách xử lý HTTP reactive; Spring Batch điều khiển job dữ liệu; BPM/workflow engine điều khiển quy trình nghiệp vụ dài hạn. Hãy chọn theo vòng đời và đối tượng được điều khiển, rồi kết nối chúng qua service/API/event. Mỗi loại trạng thái cần một nơi sở hữu rõ ràng để session hết hạn, job restart hoặc process chờ người duyệt không làm mất tính nhất quán nghiệp vụ.
+**Key takeaway:** Web Flow controls UI journeys; WebFlux controls reactive HTTP processing; Spring Batch controls data jobs; BPM/workflow engines control long-running business processes. Choose based on lifecycle and what is being controlled, then connect them via services/APIs/events. Each type of state needs a clear owner so session expirations, job restarts, or human-approval waits never compromise business consistency.

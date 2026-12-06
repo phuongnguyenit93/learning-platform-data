@@ -1,32 +1,32 @@
-# Điều tiết tốc độ khi nguồn lưu trữ trả tín hiệu quá tải
+# Throttling Dispatch Rate When Storage Signals Overload
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — khảo sát cách ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph, thực hành chọn driver và thiết kế đọc/ghi với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Thao tác hàng loạt. Bài này giải thích cách **điều tiết tốc độ gửi batch** dựa trên tín hiệu quá tải từ kho dữ liệu, phối hợp **rate limiting, giới hạn số thao tác đang thực hiện, backpressure, exponential backoff, jitter, retry budget** và **bảo vệ tính đúng đắn của từng thao tác**.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — exploring how Java applications access document, key-value, wide-column, and graph NoSQL models, practicing driver selection and read/write design with MongoDB, Redis, Cassandra, and Neo4j, while evaluating indexes, consistency, transactions, scaling, and error handling.  
+> **Chapter:** Batch Operations. This lesson explains how to **throttle batch dispatch rate** based on storage overload signals, coordinating **rate limiting, in-flight concurrency caps, backpressure, exponential backoff, jitter, retry budgets**, and **per-operation correctness protection**.
 
-Một worker Java cần đồng bộ 500.000 bản ghi sản phẩm sang kho NoSQL. Ban đầu, 10 workers gửi batch với tốc độ cao và hệ lưu trữ trả kết quả nhanh. Khi traffic tăng, những phản hồi `throttled` hoặc một phần `unprocessed` xuất hiện. Worker quyết định thử lại ngay, đồng thời tăng số luồng để “đẩy nhanh tiến độ”. Sau vài phút, tốc độ xử lý **thành công** giảm, queue phình to, timeout tăng và các bản ghi đã ghi có thể bị gửi lại sau khi writer khác cập nhật.
+A Java worker must sync 500,000 product records to a NoSQL store. Initially, 10 workers send batches at high speed and the store responds quickly. As traffic climbs, `throttled` responses or `unprocessed` subsets appear. The worker decides to retry immediately while spawning more threads to "push progress faster." Minutes later, **successful** throughput drops, queues swell, timeouts spike, and previously written records risk getting overwritten after another writer updated them.
 
-Đây không chỉ là lỗi cấu hình retry. Ứng dụng đã tạo một **vòng phản hồi dương**: kho quá tải → client retry nhiều hơn → kho nhận tải lớn hơn → quá tải nặng hơn. Cách đúng là coi phản hồi quá tải như **tín hiệu điều khiển tải**: giảm tốc độ đưa công việc mới vào, làm thưa retry, giới hạn lượng công việc đang thực hiện và quan sát liệu hệ đã phục hồi hay chưa.
+This is not merely a retry-config mistake. The application created a **positive feedback loop**: store overloaded → client retries more → store receives heavier load → worse overload. The right approach treats overload responses as **load-control signals**: cut new work admission, space out retries, cap in-flight work, and observe whether the system has recovered.
 
-**Nguyên tắc trung tâm:** Khi nguồn lưu trữ báo quá tải, mục tiêu không phải “gửi nhiều hơn cho tới khi có thành công”, mà là **giảm áp lực có kiểm soát để tối đa hóa số thao tác hữu ích hoàn thành**, trong khi không làm mất, nhân đôi hoặc đảo ngược tác dụng nghiệp vụ của batch.
+**Central principle:** When a storage engine signals overload, the goal is not "send more until something sticks," but **reducing pressure in a controlled way to maximize useful completed operations**, while never dropping, duplicating, or reversing batch business effects.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện tín hiệu quá tải khác với validation error, conflict nghiệp vụ, lỗi phân quyền, network timeout và lỗi query không hiệu quả.
-2. Phân biệt **requests/giây**, **operations/giây**, **read/write capacity units**, **số requests in-flight**, **queue depth** và **độ trễ p95/p99**.
-3. Dùng **token bucket**, **semaphore/bulkhead**, **bounded queue**, **backpressure** và điều khiển tốc độ thích ứng khi các store trả tín hiệu quá tải.
-4. Giải thích chiến lược **additive increase / multiplicative decrease (AIMD)** cùng lợi ích và giới hạn khi áp dụng vào NoSQL batching.
-5. Thiết kế retry **có phân loại lỗi**, exponential backoff + full jitter, giới hạn số lần thử, tổng deadline và tôn trọng server retry hints khi thật sự có.
-6. Hiểu khác biệt giữa **retry subset chưa xử lý có response rõ ràng** và **timeout sau khi gửi khiến outcome không xác định**.
-7. Giữ idempotency/version guard cho MongoDB, Redis, Cassandra, Neo4j, DynamoDB và read model/search trong các lần retry.
-8. Viết Java 17 đồng bộ có admission gate cho một batch, và hiểu cách triển khai tương đương trong Reactor mà không block event loop.
-9. Chọn giới hạn tốc độ theo bảng/partition/tenant/job để tránh hot key làm nghẽn cả hệ hoặc starvation.
-10. Kiểm thử bằng fault injection, metrics và những tình huống partial success, timeout, overload kéo dài, recovery và consumer crash.
+1. Distinguish overload signals from validation errors, business conflicts, authorization errors, network timeouts, and inefficient queries.
+2. Distinguish **requests/second**, **operations/second**, **read/write capacity units**, **in-flight requests**, **queue depth**, and **p95/p99 latency**.
+3. Apply **token buckets**, **semaphores/bulkheads**, **bounded queues**, **backpressure**, and adaptive rate control when stores signal overload.
+4. Explain **additive increase / multiplicative decrease (AIMD)** along with its benefits and limits in NoSQL batching.
+5. Design **error-classified** retries, exponential backoff + full jitter, attempt caps, overall deadlines, and honor server retry hints when truly provided.
+6. Understand the difference between **retrying an explicit unprocessed subset** and **a post-send timeout leaving the outcome unknown**.
+7. Preserve idempotency/version guards for MongoDB, Redis, Cassandra, Neo4j, DynamoDB, and read models/search across retries.
+8. Write synchronous Java 17 code with a batch admission gate, and understand its Reactor counterpart without blocking the event loop.
+9. Scope rate limits by table/partition/tenant/job to prevent hot keys from stalling the entire system or causing starvation.
+10. Test with fault injection, metrics, and scenarios covering partial success, timeouts, sustained overload, recovery, and consumer crashes.
 
-## 2. Nhìn quá tải như một bài toán điều khiển tải
+## 2. Treating Overload as a Load-Control Problem
 
-Một luồng nhập liệu thường gồm:
+An ingestion pipeline typically consists of:
 
 ```mermaid
 flowchart LR
@@ -42,225 +42,225 @@ flowchart LR
     X --> Q
 ```
 
-Có bốn quyết định riêng:
+There are four distinct decisions:
 
-- **Admission:** Có cho công việc mới đi vào hệ thống tại thời điểm này không?
-- **Concurrency:** Tối đa bao nhiêu batch/request cùng đang chờ kết quả?
-- **Pacing:** Khoảng cách và tốc độ trung bình giữa các lần gửi?
-- **Retry:** Với một kết quả chưa hoàn tất, *có được thử lại hay không*, thử phần nào và sau bao lâu?
+- **Admission:** Should new work enter the system right now?
+- **Concurrency:** At most how many batches/requests may await results simultaneously?
+- **Pacing:** What spacing and average rate govern dispatches?
+- **Retry:** For an incomplete result, *may it be retried*, which subset, and after how long?
 
-Chúng liên quan nhưng không thay thế nhau. `maxConcurrency=8` không tạo giới hạn 80 requests/giây: nếu mỗi call chỉ mất 5 ms, 8 slots có thể phát sinh nhiều hơn 1.000 calls/giây. Ngược lại, `100 req/s` không ngăn 100 calls tích tụ cùng lúc khi mỗi call chậm 2 giây.
+They relate yet do not substitute for each other. `maxConcurrency=8` does not cap load at 80 requests/second: if each call takes 5 ms, 8 slots can fire over 1,000 calls/second. Conversely, `100 req/s` does not stop 100 calls from piling up concurrently when each call stalls for 2 seconds.
 
-### 2.1. Vòng phản hồi sai
+### 2.1. The Wrong Feedback Loop
 
 ```text
-Tốc độ incoming    = 1.000 writes/s
-Khả năng phục vụ   =   500 writes/s
-Thiếu hụt           =   500 writes/s
+Incoming rate    = 1,000 writes/s
+Serving capacity =   500 writes/s
+Deficit          =   500 writes/s
 
-Client retry thất bại ngay lập tức:
-  demand thêm -> queue, connections, CPU và p99 tăng
-  số writes phục vụ thành công có thể giảm tiếp
+Client retries failures immediately:
+  extra demand -> queues, connections, CPU, and p99 climb
+  successfully served writes may drop further
 ```
 
-Trong điều kiện lý tưởng, nếu lưu lượng vào liên tục lớn hơn lưu lượng phục vụ thì backlog tăng theo thời gian:
+Under ideal conditions, if arrival rate persistently exceeds service rate, backlog grows over time:
 
 \[
 \frac{dQ}{dt} \approx \lambda_{\text{in}}-\mu_{\text{service}}.
 \]
 
-Trong đó `Q` là lượng chờ, `λ` là tốc độ đến và `μ` là tốc độ xử lý hữu ích. Retry của công việc cũ cũng chiếm năng lực dịch vụ; nó không tạo thêm capacity.
+Here `Q` is backlog, `λ` is arrival rate, and `μ` is useful processing rate. Retrying old work also consumes service capacity; it does not create extra capacity.
 
-### 2.2. Phân biệt tốc độ gửi với goodput
+### 2.2. Distinguishing Send Rate from Goodput
 
-- **Offered load:** Tổng operations/requests được client gửi, gồm retries.
-- **Throughput thành công:** Operations được storage xác nhận xử lý theo API contract.
-- **Business goodput:** Các thao tác nghiệp vụ *đúng và duy nhất theo yêu cầu* hoàn tất, không ghi đè phiên bản mới hoặc phát sự kiện trùng.
-- **Retry amplification:** Tổng network attempts / số logical operations (cùng định nghĩa mẫu và kỳ đo).
+- **Offered load:** Total operations/requests sent by the client, including retries.
+- **Confirmed throughput:** Operations acknowledged by storage per the API contract.
+- **Business goodput:** *Accurate and uniquely applied* business operations completed without overwriting newer versions or emitting duplicate events.
+- **Retry amplification:** Total network attempts / logical operations (using consistent denominators and windows).
 
-Một hệ có 2.000 network attempts/s nhưng chỉ 200 changes nghiệp vụ được commit đúng có thể hoạt động tệ hơn hệ gửi 400 attempts/s và hoàn thành 350 changes/s.
+A system firing 2,000 network attempts/s while committing only 200 valid business changes performs worse than one sending 400 attempts/s and completing 350 changes/s.
 
-## 3. Nhận diện tín hiệu quá tải theo loại
+## 3. Identifying Overload Signals by Category
 
-Đừng xử lý mọi `exception` bằng cùng một vòng `retry(10)`. Cần phân biệt:
+Never wrap every `exception` in the same `retry(10)` loop. Distinguish:
 
-| Nhóm phản hồi | Dấu hiệu | Hướng xử lý |
+| Response group | Indicators | Handling direction |
 | --- | --- | --- |
-| **Throttling/capacity** | API báo giới hạn throughput, còn unprocessed subset, request bị từ chối do tài nguyên tạm thời | Giảm rate/concurrency; backoff+jitter; retry đúng phạm vi |
-| **Quá nhiều việc đang thực hiện** | Pool checkout wait, queue đầy, client/server concurrency cap | Admission/bulkhead; xử lý backlog; kiểm tra pooling |
-| **Lỗi transient khác** | Node failover, kết nối ngắt, leader/primary đổi | Phân loại retry safety; reconnect/backoff có giới hạn |
-| **Timeout sau khi gửi** | Không nhận response dù server có thể đã áp writes | **UNKNOWN outcome**; kiểm tra idempotency/đối soát |
-| **Validation/schema** | Request sai kiểu, key, batch size, payload, syntax | Sửa dữ liệu hoặc đưa quarantine, không retry mù |
-| **Business conflict** | Duplicate key, conditional write thất bại, stale version | Conflict hoặc duplicate theo policy, không coi là throttling |
-| **Authorization/quota cấu hình** | Không đủ quyền, hard quota, sai credentials | Sửa policy/quota; retry delay không giải quyết |
-| **Query quá đắt** | Scan lớn, hot partition, index thiếu | Sửa query/data model; limiter chỉ giảm triệu chứng |
+| **Throttling/capacity** | API reports throughput cap, unprocessed subset remains, request rejected for transient resource limits | Reduce rate/concurrency; backoff+jitter; retry exact scope |
+| **Too much in-flight work** | Pool checkout waits, full queues, client/server concurrency caps | Admission/bulkhead; drain backlog; check pooling |
+| **Other transient errors** | Node failover, dropped connection, leader/primary switch | Classify retry safety; bounded reconnect/backoff |
+| **Timeout after sending** | No response received though server may have applied writes | **UNKNOWN outcome**; check idempotency/reconcile |
+| **Validation/schema** | Wrong type, key, batch size, payload, or syntax | Fix data or quarantine; never blindly retry |
+| **Business conflict** | Duplicate key, failed conditional write, stale version | Conflict or duplicate per policy; never treat as throttling |
+| **Auth/configured quota** | Insufficient permissions, hard quota, bad credentials | Fix policy/quota; retry delays solve nothing |
+| **Expensive query** | Large scan, hot partition, missing index | Fix query/data model; limiters only mask symptoms |
 
-Một exception là **tín hiệu cần giải mã theo provider/driver**. HTTP status code cũng không đủ trong mọi store: có dịch vụ biểu diễn throttling bằng **mã lỗi riêng và HTTP 400**, trong khi công cụ tìm kiếm thường có 429. Phải đọc cả mã lỗi, trạng thái và response payload được tài liệu hóa.
+An exception is a **signal to decode per provider/driver**. HTTP status codes alone are also insufficient across stores: some services signal throttling using **specific error codes with HTTP 400**, whereas search engines commonly use 429. Read documented error codes, statuses, and response payloads together.
 
-### 3.1. Không đánh đồng timeout với throttling
+### 3.1. Do Not Equate Timeouts with Throttling
 
-Một timeout có thể do nghẽn hoặc quá tải, nhưng cũng có thể do mạng lỗi, GC pause, request quá nặng hay mất ACK sau khi **ghi đã commit**. Nếu ứng dụng tự động giảm rate với mọi timeout, đôi khi nó phản ứng sai; nếu retry mọi timeout, đôi khi tạo duplicate/overwrite. Hãy dùng timeout như **tín hiệu nghi ngờ**, kết hợp error category, latency, pool metrics và nguồn dữ liệu.
+A timeout can stem from congestion or overload, yet also from network drops, GC pauses, oversized requests, or lost ACKs after a **committed write**. Automatically slashing rate on every timeout can overreact; retrying every timeout can cause duplicates/overwrites. Treat timeouts as **suspicion signals**, combining error category, latency, pool metrics, and source inspection.
 
-## 4. Tín hiệu cụ thể trên các NoSQL stores
+## 4. Concrete Signals Across NoSQL Stores
 
-| Store / đường truy cập | Tín hiệu cần quan sát | Điều không nên suy ra |
+| Store / access path | Signals to watch | What must not be inferred |
 | --- | --- | --- |
-| **MongoDB** | Pool checkout timeout, server selection/connection errors, `maxTimeMS`/query timeout, `writeErrors`, `writeConcernError`, giới hạn tài nguyên/throughput theo triển khai | Không phải mọi `MongoTimeoutException` là server throttling; duplicate key là conflict, không phải quá tải |
-| **Redis** | Latency, `SLOWLOG`, maxclients, memory pressure, `OOM` trong chính sách maxmemory, `BUSY` khi script chạy dài, mạng/pipeline saturation | Redis `MOVED`/`ASK` là routing cluster; `OOM` do policy có thể đòi sửa workload/cấu hình, không phải chỉ retry |
-| **Cassandra** | Server overloaded hoặc busy signals theo driver/version, read/write timeouts, unavailable, pending compactions, coordinator/node metrics | Timeout hoặc unavailable không chứng minh “chưa ghi”; `BATCH` CQL không phải công cụ tăng throughput hàng loạt tùy ý |
-| **Neo4j** | Transient/resource exhaustion errors, pool acquisition delay, query timeouts, lock contention và database/cluster metrics | Deadlock/constraint violation không đồng nghĩa thiếu capacity; phải phân loại theo mã lỗi và retry safety |
-| **DynamoDB** | `ProvisionedThroughputExceededException`, `ThrottlingException`, `RequestLimitExceeded` khi áp dụng, `BatchWriteItem.UnprocessedItems`, `BatchGetItem.UnprocessedKeys` | Partial success HTTP 200 không nghĩa hoàn tất; throttling không nhất thiết có HTTP 429 |
-| **Elasticsearch/OpenSearch** | HTTP 429 / rejected execution, bulk **per-item** rejection, thread-pool/queue pressure, indexing/search latency | Bulk HTTP 200 không bảo đảm mọi item đã index; mapping error không nên retry |
-| **Vector/search extensions** | Quota/429, timeout, filtered ANN latency, index build/refresh backlog | Không nhất thiết có retry hint chung; tăng rate có thể làm recall/latency xấu đi |
+| **MongoDB** | Pool checkout timeouts, server selection/connection errors, `maxTimeMS`/query timeouts, `writeErrors`, `writeConcernError`, deployment resource/throughput limits | Not every `MongoTimeoutException` is server throttling; duplicate key is conflict, not overload |
+| **Redis** | Latency, `SLOWLOG`, `maxclients`, memory pressure, `OOM` under `maxmemory` policy, `BUSY` on long scripts, network/pipeline saturation | Redis `MOVED`/`ASK` is cluster routing; `OOM` may require workload/config fixes rather than retries |
+| **Cassandra** | Server overloaded/busy signals per driver/version, read/write timeouts, unavailable, pending compactions, coordinator/node metrics | Timeout or unavailable does not prove "not written"; CQL `BATCH` is not an arbitrary bulk booster |
+| **Neo4j** | Transient/resource exhaustion errors, pool acquisition delays, query timeouts, lock contention, DB/cluster metrics | Deadlocks/constraint violations do not equal capacity shortage; classify by error code and retry safety |
+| **DynamoDB** | `ProvisionedThroughputExceededException`, `ThrottlingException`, `RequestLimitExceeded` where applicable, `BatchWriteItem.UnprocessedItems`, `BatchGetItem.UnprocessedKeys` | HTTP 200 partial success does not mean complete; throttling does not always return HTTP 429 |
+| **Elasticsearch/OpenSearch** | HTTP 429 / rejected execution, bulk **per-item** rejections, thread-pool/queue pressure, indexing/search latency | Bulk HTTP 200 does not guarantee all items indexed; mapping errors must not retry |
+| **Vector/search extensions** | Quotas/429s, timeouts, filtered ANN latency, index build/refresh backlogs | May lack a universal retry hint; raising rate can worsen recall/latency |
 
-Các class, mã lỗi và metrics chính xác phụ thuộc phiên bản driver, dịch vụ quản lý, chế độ capacity, vùng triển khai và cấu hình. Bảng cung cấp **cách phân loại**, không thay thế tài liệu/provider error taxonomy của hệ thống thực.
+Exact classes, error codes, and metrics vary by driver version, managed service, capacity mode, deployment region, and configuration. This table gives a **classification framework**, not a substitute for your live system's error taxonomy.
 
-### 4.1. MongoDB: lỗi trong bulk và semantics của ordered/unordered
+### 4.1. MongoDB: Bulk Errors and Ordered/Unordered Semantics
 
-`bulkWrite` có thể gồm nhiều thao tác `insertOne/updateOne/deleteOne`. Tùy `ordered=true/false` và phản hồi, một lỗi có thể làm dừng phần còn lại hoặc các thao tác khác vẫn được áp dụng. Với unordered bulk, không thể suy toàn bộ batch dừng ở thao tác lỗi đầu tiên.
+`bulkWrite` can mix `insertOne/updateOne/deleteOne`. Depending on `ordered=true/false` and the response, an error may stop remaining items or let others apply. With unordered bulk, you cannot assume the batch stopped at the first failing operation.
 
-- Theo dõi acknowledged write count, write errors và write concern errors.
-- Nếu có phần lỗi, đối chiếu theo **operation index/identity**, không chỉ tổng count.
-- Không retry duplicate key như overload.
-- `writeConcernError` hoặc mất response đòi đánh giá **độ chắc chắn của outcome**, không đơn giản tái phát cả batch.
-- Khi cần optimistic locking, dùng filter theo business version/conditional update; kết quả thành công nhưng `modifiedCount=0` cần giải thích theo contract.
+- Track acknowledged write counts, write errors, and write concern errors.
+- On partial failures, correlate by **operation index/identity**, not total count.
+- Never retry duplicate keys as overload.
+- `writeConcernError` or lost responses require assessing **outcome certainty**, not simply resending the whole batch.
+- For optimistic locking, filter by business version/conditional update; `modifiedCount=0` on a valid call needs interpretation per contract.
 
-### 4.2. Redis: pipelining không phải một transaction tự động
+### 4.2. Redis: Pipelining Is Not an Automatic Transaction
 
-Pipeline giảm số lượt mạng nhưng Redis vẫn xử lý lệnh theo semantics của từng command. Nếu command nào đó lỗi, phải kiểm tra reply tương ứng, không gộp tất cả vào “đã thành công”. Với Redis Cluster, lệnh và tuyến xử lý có thể phụ thuộc slot, và client có logic routing riêng.
+Pipelining saves network round trips, yet Redis still processes each command under its own semantics. If any command fails, inspect its corresponding reply rather than lumping everything into "succeeded." With Redis Cluster, commands and routing depend on slots, and clients apply their own routing logic.
 
-Nếu Redis đang nghẽn:
+When Redis congests:
 
-- Điều tiết số commands/giây và kích thước pipeline, tránh tích lũy payload quá lớn.
-- Đo server latency, client queue, connection pool và memory.
-- Tránh retry mù `INCR`/`LPUSH`/`XADD` khi ACK mất: những thao tác đó có thể tạo hiệu ứng trùng.
-- Dùng idempotency token/Lua script/conditional semantics khi nghiệp vụ yêu cầu replay an toàn.
+- Throttle commands/second and pipeline size to avoid oversized payloads.
+- Track server latency, client queues, connection pools, and memory.
+- Avoid blindly retrying `INCR`/`LPUSH`/`XADD` when ACKs drop: those commands duplicate effects.
+- Use idempotency tokens/Lua scripts/conditional semantics when business logic needs safe replay.
 
-### 4.3. Cassandra: không dùng logged batch như công cụ bulk throughput
+### 4.3. Cassandra: Never Use Logged Batches as a Bulk Throughput Tool
 
-CQL `BATCH` hữu ích cho các tình huống cụ thể, đặc biệt khi cần tính chất liên quan tới một số thay đổi logic. Nhưng batch trải trên nhiều partitions có thể tạo thêm chi phí cho coordinator và batchlog, gây áp lực thay vì tăng thông lượng. Thường nên thiết kế writes theo partition key, dùng prepared statements, async concurrency có giới hạn và kiểm tra consistency/timeout policy.
+CQL `BATCH` fits specific scenarios, especially when atomicity guarantees relate to logical groups of mutations. Yet batches spanning multiple partitions add coordinator and batchlog overhead, increasing pressure instead of throughput. Prefer partition-aligned writes, prepared statements, bounded async concurrency, and explicit consistency/timeout policies.
 
-Khi `WriteTimeout` xảy ra, một số replica có thể đã nhận write. Retry phải dựa trên **idempotent statement, timestamp/version và semantics dữ liệu**; không cho rằng timeout là “chưa thao tác nào được thực hiện”.
+When `WriteTimeout` occurs, some replicas may have already received the write. Retries must rely on **idempotent statements, timestamps/versions, and data semantics**; never treat timeouts as "zero operations executed."
 
-### 4.4. Neo4j: overload có thể là query/cardinality problem
+### 4.4. Neo4j: Overload Can Be a Query/Cardinality Problem
 
-Một truy vấn traversal lan rộng trên supernode làm latency tăng không nhất thiết chỉ do số requests. Hạn chế concurrency giúp ổn định hệ nhưng cần thêm:
+A traversal fanning out over a supernode spikes latency regardless of request rate. Limiting concurrency stabilizes the system, yet you also need:
 
-- `EXPLAIN`/`PROFILE` có kiểm soát để thấy expansion, rows, DB hits.
-- Index/constraint phù hợp điểm bắt đầu query.
-- Thiết kế cardinality/limit và transaction size đúng.
-- Phân loại transient errors, deadlocks, timeouts và constraint conflicts.
-- Không retry callback có side effect ngoài DB nếu callback có thể bị driver chạy lại.
+- Controlled `EXPLAIN`/`PROFILE` to inspect expansions, rows, and DB hits.
+- Indexes/constraints matching query starting points.
+- Proper cardinality/limit bounds and transaction sizing.
+- Classification of transient errors, deadlocks, timeouts, and constraint conflicts.
+- Never retry callbacks containing external side effects when the driver can re-run them.
 
-## 5. Rate, concurrency và capacity không tương đương
+## 5. Rate, Concurrency, and Capacity Are Not Equivalent
 
-Một ví dụ:
+Example:
 
 ```text
-Batch size trung bình = 20 writes
-Rate gửi            = 15 batches/s
-Tải logic           = 300 writes/s
+Average batch size = 20 writes
+Dispatch rate      = 15 batches/s
+Logical load       = 300 writes/s
 
-Nếu mỗi write tiêu tốn trung bình 2 WCU
-và có ảnh hưởng tới GSI:
-  tải capacity thật có thể khác 300 WCU/s,
-  cần tính theo kích thước, indexes và chi phí dịch vụ.
+If each write averages 2 WCUs
+and updates a GSI:
+  actual capacity load may differ from 300 WCU/s,
+  depending on item size, indexes, and service billing.
 ```
 
-Đo batch count không đủ. Một Put 300 KB và một Put 1 KB có chi phí rất khác tùy store. Một batch có 25 writes cùng **hot partition** có thể bị throttle mặc dù tổng mức tiêu thụ ở toàn bảng còn dưới quota.
+Counting batches is insufficient. A 300 KB Put and a 1 KB Put cost vastly different capacity depending on the store. A batch of 25 writes hitting the same **hot partition** can throttle even when total table consumption remains well below quota.
 
-### 5.1. Công thức Little's Law là công cụ ước lượng, không phải quota
+### 5.1. Little's Law Is an Estimation Tool, Not a Quota
 
-Với hệ gần ổn định:
+In a nearly steady-state system:
 
 \[
 L = \lambda W
 \]
 
-- `L`: số request trung bình đang trong hệ.
-- `λ`: tốc độ xử lý hoàn tất (requests/s).
-- `W`: thời gian trung bình từ lúc vào hệ tới hoàn tất (s).
+- `L`: average requests currently in the system.
+- `λ`: completion throughput (requests/s).
+- `W`: average time from system entry to completion (s).
 
-Nếu muốn duy trì 200 requests/s và mỗi request mất trung bình 0,05 giây, ta ước lượng khoảng 10 requests đang thực hiện. Nhưng khi p99 tăng lên nhiều giây, phân phối latency, queue và resource limits có thể khiến mức concurrency phù hợp khác đi. Không áp công thức như bảo đảm rằng cứ 10 in-flight sẽ đạt 200/s.
+To sustain 200 requests/s when each request averages 0.05 seconds, we estimate around 10 concurrent in-flight requests. Yet when p99 stretches to multiple seconds, latency distributions, queues, and resource limits change the optimal concurrency. Never apply the formula as a guarantee that 10 in-flight slots will yield 200/s.
 
-### 5.2. Các đơn vị cần chuẩn hóa
+### 5.2. Units to Normalize
 
-| Đơn vị | Ví dụ | Khi dùng |
+| Unit | Example | When used |
 | --- | --- | --- |
 | Requests/s | 100 HTTP/DB calls/s | Network, RPC overhead |
-| Operations/s | 2.000 row writes/s | Batch size thay đổi |
+| Operations/s | 2,000 row writes/s | Varying batch sizes |
 | Bytes/s | 50 MB/s | Payload/serialization/network |
-| Capacity units | WCU/RCU hoặc tương đương | DynamoDB/store có quota theo đơn vị |
-| In-flight requests | 16 concurrent RPCs | Driver pool, memory, queues |
-| Queue depth/age | 8.000 jobs, oldest 45 s | SLO, backlog, admission |
-| Per-partition rate | 20 writes/s trên một hot key | Khắc phục skew |
-| Retries/logical operation | 1,7 calls/operation | Phát hiện retry amplification |
+| Capacity units | WCU/RCU or equivalent | DynamoDB/unit-metered stores |
+| In-flight requests | 16 concurrent RPCs | Driver pools, memory, queues |
+| Queue depth/age | 8,000 jobs, oldest 45 s | SLOs, backlog, admission |
+| Per-partition rate | 20 writes/s on one hot key | Mitigating skew |
+| Retries/logical operation | 1.7 calls/operation | Catching retry amplification |
 
-**Chọn đơn vị theo bottleneck**, không vì một chỉ số “đẹp” mà bỏ qua số bytes hay partition skew.
+**Choose the unit matching your bottleneck**, never picking a flattering metric while ignoring bytes or partition skew.
 
-## 6. Admission control: quyết định nhận hay từ chối công việc
+## 6. Admission Control: Deciding Whether to Accept or Reject Work
 
-Một API hoặc worker không thể tạo buffer vô hạn để “chờ tới lượt”. Thiết kế cơ bản:
-
-```text
-Producer -> queue hữu hạn -> rate/concurrency gate -> storage
-
-Nếu queue đầy:
-  HTTP tương tác -> trả lỗi quá tải thích hợp / Retry-After
-  background job -> ngừng poll hoặc chưa ACK công việc
-  event stream -> pause/giảm demand theo broker/driver
-  batch import -> lưu checkpoint, trả PARTIAL/ACCEPTED với job status
-```
-
-Đây là **backpressure ở ranh giới ứng dụng**, không chỉ là `sleep` sau exception. Không nên nhận thêm 100.000 jobs vào RAM trong khi hệ chỉ phục vụ được 1.000 jobs/phút.
-
-### 6.1. Bounded queue và chính sách khi đầy
-
-- **Reject:** Phù hợp HTTP synchronous; trả thông báo client retry có giới hạn.
-- **Wait with deadline:** Có lợi với burst ngắn, nhưng không được giữ mọi request vô hạn.
-- **Durable queue:** Phù hợp async imports/events, bảo vệ khỏi JVM crash.
-- **Priority lanes:** Đảm bảo read người dùng không bị job backfill chiếm hết capacity.
-- **Per-tenant quota:** Tránh một tenant chiếm toàn bộ request slots.
-- **Drop hoặc coalesce:** Chỉ nếu dữ liệu có semantics cho phép, ví dụ chỉ cần **trạng thái mới nhất**, không áp cho ledger/event bắt buộc đủ từng bản ghi.
-
-Không tự ACK queue upstream khi work chỉ vừa được đưa vào RAM mà chưa có bằng chứng xử lý hoặc một cơ chế durable handoff. Nếu consumer crash, các items đó có thể mất.
-
-### 6.2. Fast fail có thể tốt hơn hàng chờ dài
-
-Một request có deadline 2 giây, trong khi queue dự kiến cần 10 giây mới tới lượt. Giữ request chờ rồi timeout không có lợi cho client hay storage; **từ chối sớm** hoặc nhận async job với status ID sẽ giúp hệ ổn định hơn.
-
-## 7. Token bucket: giới hạn tốc độ nhưng cho phép burst có kiểm soát
-
-Token bucket có:
-
-- `capacity`: số credits tối đa.
-- `refillRate`: số credits/giây được thêm theo thời gian.
-- `cost` của request: số credits phải trả trước khi gửi.
-
-Ví dụ bucket 100 credits, refill 50 credits/s:
+An API or worker cannot buffer infinitely "waiting its turn." Basic design:
 
 ```text
-Trong trạng thái đầy:
-  có thể gửi đợt ngắn tốn <=100 credits.
+Producer -> bounded queue -> rate/concurrency gate -> storage
 
-Khi chạy lâu dài:
-  tốc độ bình quân xấp xỉ <=50 credits/s
-  nếu không có cơ chế tăng cấp khác.
+When queue is full:
+  interactive HTTP -> return appropriate overload error / Retry-After
+  background job   -> pause polling or withhold ACK
+  event stream     -> pause/reduce broker/driver demand
+  batch import     -> persist checkpoint, return PARTIAL/ACCEPTED with job status
 ```
 
-Với batch NoSQL, `cost` có thể dựa trên **số operations** hoặc ước tính WCU/bytes, không nhất thiết một token cho mọi batch. Một batch 25 writes nặng không nên nhận cùng chi phí như một batch 2 writes nhỏ nếu bottleneck là năng lực ghi.
+This is **backpressure at the application boundary**, not merely `sleep` after an exception. Never ingest 100,000 jobs into RAM when the system can only serve 1,000 jobs/minute.
 
-### 7.1. Vì sao chỉ token bucket chưa đủ?
+### 6.1. Bounded Queues and Full-Queue Policies
 
-Giả sử token bucket cho 100 req/s nhưng storage bắt đầu trả chậm, latency tăng lên 3 giây. Số requests **đang thực hiện** có thể tăng dù rate vẫn giữ 100/s. Vì vậy thường cần **semaphore/bulkhead** ngoài token bucket.
+- **Reject:** fits synchronous HTTP; tells clients to perform bounded retries.
+- **Wait with deadline:** absorbs brief bursts without holding requests indefinitely.
+- **Durable queue:** fits async imports/events, surviving JVM crashes.
+- **Priority lanes:** prevents backfill jobs from starving user reads.
+- **Per-tenant quota:** stops one tenant from hogging all request slots.
+- **Drop or coalesce:** only if data semantics allow—for example, needing only **latest state**, never for ledgers/events requiring every record.
 
-### 7.2. Leaky bucket khác token bucket
+Never ACK an upstream queue when work sits only in RAM without processing proof or a durable handoff. A consumer crash will lose those items.
 
-Leaky-bucket/pacer cố làm nhẵn tốc độ phát theo nhịp, còn token bucket cho phép burst tới giới hạn khi có credits. Với kho nhạy cảm burst/hot partition, pacer hoặc rate limiter per-key có thể tốt hơn một bucket toàn cục cho phép bắn cả cụm requests cùng lúc. Chọn theo response latency/capacity model thực tế.
+### 6.2. Failing Fast Can Beat Long Queues
 
-## 8. Semaphore/bulkhead: chặn số request đang chờ kết quả
+A request has a 2-second deadline while queue wait is projected at 10 seconds. Holding the request only to time out helps neither client nor storage; **rejecting early** or accepting an async job with a status ID keeps the system stable.
 
-Một gate đồng bộ đơn giản:
+## 7. Token Bucket: Rate Limiting with Controlled Bursts
+
+A token bucket has:
+
+- `capacity`: maximum credits.
+- `refillRate`: credits/second replenished over time.
+- `cost` of a request: credits spent before sending.
+
+Example bucket with 100 credits, refilling at 50 credits/s:
+
+```text
+When full:
+  can send a short burst costing <=100 credits.
+
+Over sustained runs:
+  average rate stays approximately <=50 credits/s
+  unless other adjustments apply.
+```
+
+For NoSQL batches, `cost` can reflect **operation count** or estimated WCUs/bytes rather than one flat token per batch. A heavy 25-write batch should not pay the same cost as a tiny 2-write batch if write capacity is the bottleneck.
+
+### 7.1. Why a Token Bucket Alone Is Not Enough
+
+Suppose a token bucket allows 100 req/s, then storage slows down so latency climbs to 3 seconds. **In-flight** request count can pile up rapidly even while dispatch rate remains 100/s. That is why a **semaphore/bulkhead** is usually paired with a token bucket.
+
+### 7.2. Leaky Bucket vs. Token Bucket
+
+A leaky bucket/pacer smooths emission cadence, whereas a token bucket permits bursts up to `capacity` when credits exist. For burst-sensitive stores or hot partitions, a pacer or per-key rate limiter often outperforms a global bucket that unleashes a whole cluster of requests at once. Choose based on observed latency and capacity behavior.
+
+## 8. Semaphore/Bulkhead: Capping Requests Awaiting Responses
+
+A simple synchronous gate:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -282,25 +282,25 @@ try {
 }
 ```
 
-`Semaphore` giới hạn tối đa tám calls **đồng thời qua gate này**. Tùy nghiệp vụ, việc không lấy được slot có thể là `RETRY_LATER`, HTTP overload response hoặc đưa job vào queue.
+`Semaphore` caps concurrent calls **passing this gate** at eight. Depending on business rules, failing to acquire a slot yields `RETRY_LATER`, an HTTP overload status, or re-queueing.
 
-**Hai giới hạn:**
+**Two limitations:**
 
-1. Mỗi JVM có gate riêng thì 20 JVMs × 8 = **tối đa 160 calls** toàn fleet trước khi tính các code paths bypass limiter.
-2. Semaphore không quyết định số writes/s; nếu calls nhanh, throughput vẫn có thể vượt khả năng của storage.
+1. If each JVM has its own gate, 20 JVMs × 8 = **up to 160 fleet-wide calls**, plus any code paths bypassing the limiter.
+2. A semaphore does not bound writes/s; if calls finish quickly, throughput can still exceed storage capacity.
 
-Nếu đã có 50 workers cùng dùng một Java service, hãy chia ngân sách concurrency/rate từ cấp hệ thống, không định nghĩa `new Semaphore(8)` trong mỗi request.
+If 50 workers share one Java service, allocate concurrency/rate budgets system-wide rather than instantiating `new Semaphore(8)` per request.
 
-## 9. Adaptive control: giảm nhanh khi quá tải, phục hồi từ từ
+## 9. Adaptive Control: Cut Fast on Overload, Recover Gradually
 
-Một rate/concurrency limit tĩnh phù hợp tải tương đối ổn định. Khi workload biến động, có thể dùng phản hồi quá tải để điều chỉnh hạn mức theo dạng **AIMD**:
+Static rate/concurrency limits suit relatively steady loads. When workloads fluctuate, use overload feedback to tune limits via **AIMD**:
 
-- **Multiplicative decrease:** Khi có tín hiệu quá tải đáng tin, giảm nhanh limit, ví dụ `newLimit=max(minLimit, floor(currentLimit × 0.7))`.
-- **Additive increase:** Sau một cửa sổ đo ổn định không quá tải, tăng từ từ, ví dụ `currentLimit + 1` mỗi khoảng đánh giá.
-- **Cooldown:** Đợi một khoảng đủ để quan sát tác dụng của thay đổi, tránh tăng–giảm liên tục do một response đơn lẻ.
-- **Bounds:** Có `min/max` và số requests đủ lớn để đánh giá; tránh gửi không giới hạn chỉ vì vừa có ba request nhanh.
+- **Multiplicative decrease:** on reliable overload signals, cut the limit sharply, e.g., `newLimit=max(minLimit, floor(currentLimit × 0.7))`.
+- **Additive increase:** after a stable healthy window without overload, raise gently, e.g., `currentLimit + 1` per evaluation interval.
+- **Cooldown:** wait long enough to observe the adjustment's effect, avoiding oscillation from a single response.
+- **Bounds:** enforce `min/max` and sufficient sample counts; never raise unboundedly just because three requests happened to be fast.
 
-Giả mã:
+Pseudocode:
 
 ```text
 limit = 16
@@ -318,60 +318,60 @@ every observationWindow:
        limit = min(maxLimit, limit + 1)
 ```
 
-Đây là **cơ chế gợi ý**, không phải bộ tham số chuẩn của mọi storage. Feedback có độ trễ, quá nhiều controllers độc lập có thể cùng tăng/giảm đồng pha. Nên thêm jitter/cooldown và kiểm thử dưới load.
+This is a **suggested mechanism**, not universal defaults for every store. Feedback lags, and too many independent controllers can synchronize and oscillate together. Add jitter/cooldown and test under load.
 
-### 9.1. Mặc định không nên điều chỉnh mọi núm cùng lúc
+### 9.1. Never Tweak All Knobs Together by Default
 
-Nếu một lỗi 429 làm cả rate, concurrency và batch size giảm 10 lần cùng lúc, rất khó biết cơ chế nào giúp hệ phục hồi; throughput có thể tụt quá mức. Chọn một biến điều khiển chính, quan sát, rồi điều chỉnh biến thứ cấp theo nhu cầu:
+If one 429 cuts rate, concurrency, and batch size tenfold simultaneously, you cannot tell which change stabilized the system and throughput may collapse needlessly. Pick one primary control variable, observe, then adjust secondary variables as needed:
 
-- Storage đang từ chối vì **requests/giây**: giảm rate.
-- Pool/connections đầy: giảm in-flight concurrency.
-- Batch payload lớn/timeout: giảm batch size/bytes.
-- Một partition nóng: throttle **theo key/partition**, đổi access pattern.
-- Query gây spike: sửa query/index chứ không chỉ throttle toàn hệ.
+- Storage rejecting on **requests/second**: lower rate.
+- Pools/connections full: lower in-flight concurrency.
+- Large batch payloads/timeouts: lower batch size/bytes.
+- Single hot partition: throttle **per key/partition** and fix access patterns.
+- Query causing spikes: fix the query/index rather than just throttling globally.
 
-### 9.2. Adaptive rate không thay autoscaling/capacity planning
+### 9.2. Adaptive Rate Does Not Replace Autoscaling or Capacity Planning
 
-Khi tổng workload cần xử lý lớn hơn năng lực bền vững hàng giờ, limiter chỉ làm backlog tăng chậm hơn hoặc cân bằng ở tốc độ phục vụ. Muốn đạt SLA cần capacity/quota phù hợp, partition design, tối ưu query và đôi khi thay đổi product expectation.
+If total incoming workload exceeds sustained capacity for hours, limiters merely slow backlog growth or cap serving speed. Meeting SLAs requires adequate capacity/quotas, partition design, query optimization, and sometimes adjusting product expectations.
 
-## 10. Retry: phân loại, ngân sách và exponential backoff
+## 10. Retries: Classification, Budgets, and Exponential Backoff
 
-Một phản hồi “tạm thời không xử lý được” thường **không nên được gửi lại ngay**. Exponential backoff tạo khoảng nghỉ tăng theo số lần thất bại:
+A "temporarily unable to process" response usually **should not be retried immediately**. Exponential backoff increases wait intervals with failure count:
 
 \[
 d_n = \min(d_{\max},d_0\,2^{n-1}),
 \qquad n=1,2,\dots
 \]
 
-Ví dụ `d0=100 ms`, `dmax=2.000 ms`:
+Example with `d0=100 ms`, `dmax=2,000 ms`:
 
-| Lần thất bại | Delay cap |
+| Failure # | Delay cap |
 | --- | ---: |
 | 1 | 100 ms |
 | 2 | 200 ms |
 | 3 | 400 ms |
 | 4 | 800 ms |
-| 5 | 1.600 ms |
-| 6 trở lên | 2.000 ms |
+| 5 | 1,600 ms |
+| 6 or more | 2,000 ms |
 
-Nếu 1.000 workers đều ngủ đúng cap, chúng có thể cùng thức dậy và tạo một đợt quá tải mới. **Full jitter** chọn một số ngẫu nhiên từ 0 tới cap:
+If 1,000 workers sleep for the exact cap, they wake up together and trigger a fresh overload wave. **Full jitter** picks uniformly between 0 and the cap:
 
 \[
 \operatorname{sleep}_n\sim U(0,d_n).
 \]
 
-Kết quả tốt hơn thường đến từ **backoff + jitter + rate gate**, không phải chỉ một trong ba.
+Better stability usually comes from combining **backoff + jitter + rate gate**, not just one of the three.
 
-### 10.1. Server-provided retry hints
+### 10.1. Server-Provided Retry Hints
 
-Một số HTTP APIs/proxy có thể trả `Retry-After` hoặc retry hint khác. Nếu **provider thật sự tài liệu hóa và cung cấp**, dùng hint như một phần của chính sách backoff và giới hạn bởi deadline. Không tự giả định Redis, MongoDB, Cassandra, Neo4j hoặc DynamoDB đều trả cùng header.
+Some HTTP APIs/proxies return `Retry-After` or other retry hints. When **officially documented and provided by the provider**, incorporate the hint into backoff while honoring overall deadlines. Never assume Redis, MongoDB, Cassandra, Neo4j, and DynamoDB all emit the same headers.
 
-- Hint dạng số giây hoặc thời điểm tuyệt đối có cách parse khác nhau.
-- Clock skew có thể ảnh hưởng thời điểm tuyệt đối.
-- Hint dài hơn deadline thì trả/ghi trạng thái pending, không chờ vô hạn.
-- Nhiều tenants cùng nhận hint có thể vẫn cần jitter để tránh cùng tái kết nối.
+- Integer seconds vs. absolute timestamps parse differently.
+- Clock skew affects absolute timestamps.
+- If a hint exceeds the deadline, return/record pending state instead of waiting forever.
+- Many tenants receiving identical hints may still need jitter to avoid synchronized reconnects.
 
-### 10.2. Retry budget gồm nhiều tầng
+### 10.2. Multi-Layer Retry Budgets
 
 ```text
 Overall request/job deadline
@@ -382,71 +382,71 @@ Overall request/job deadline
 └── Response/reconciliation budget
 ```
 
-Một ứng dụng cấu hình SDK retry 5 lần và application retry 6 lần có thể khiến mỗi logical batch gọi mạng nhiều hơn developer tưởng. Phải đo **actual requests on wire**, không chỉ số vòng lặp ở code ứng dụng.
+Configuring 5 SDK retries inside 6 application retries can send far more wire calls per logical batch than a developer realizes. Measure **actual requests on the wire**, not only loop iterations in app code.
 
-### 10.3. Khi retry không phù hợp
+### 10.3. When Retries Are Inappropriate
 
-Không retry tự động:
+Never auto-retry:
 
-- Invalid schema/primary key/payload quá lớn.
+- Invalid schema/primary key/oversized payload.
 - Authorization denied.
-- Duplicate key/conditional conflict cần quyết định nghiệp vụ.
-- Query không có index và luôn vượt `maxTimeMS`.
-- Write không idempotent khi mất ACK và không biết outcome.
-- Hard quota không được nâng hoặc endpoint không còn hợp lệ.
+- Duplicate key/conditional conflict needing a business decision.
+- Unindexed query consistently exceeding `maxTimeMS`.
+- Non-idempotent write after a lost ACK with unknown outcome.
+- Unraised hard quota or invalid endpoint.
 
-Thay vì retry, sửa dữ liệu, chuyển quarantine/DLQ hoặc trả lỗi có trách nhiệm.
+Instead, fix data, move to quarantine/DLQ, or return a clear error.
 
-## 11. Partial response khác exception và kết quả không rõ
+## 11. Partial Responses Differ from Exceptions and Unknown Outcomes
 
-Một batch có thể trả **phần chưa xử lý** mà không ném exception. Ví dụ DynamoDB `BatchWriteItem`:
+A batch can return an **unprocessed subset** without throwing an exception. Example DynamoDB `BatchWriteItem`:
 
 ```text
 Input:  [A, B, C, D, E]
 Response:
   UnprocessedItems = [B, E]
 
-Biết chắc trong phạm vi response:
-  A, C, D đã được dịch vụ xác nhận xử lý
-  B, E chưa xử lý trong lần gọi này
+Proven within response scope:
+  A, C, D were acknowledged processed by the service
+  B, E were not processed in this call
 
-Lần gửi tiếp:
-  [B, E]  — không gửi lại A/C/D
+Next submission:
+  [B, E]  — do not resend A/C/D
 ```
 
-Đây là **partial completion có tập con xác định**.
+This is **partial completion with a known subset**.
 
-Ngược lại:
+Conversely:
 
 ```text
-Client gửi [A,B,C,D,E]
-Server có thể xử lý một số items
-Mạng mất response sau lúc gửi
-Client nhận timeout
+Client sends [A,B,C,D,E]
+Server may process some items
+Network drops response after send
+Client hits timeout
 ```
 
-Client **không có `UnprocessedItems` hợp lệ** cho attempt đó, vì thế không được suy rằng tất cả A–E đều chưa chạy. Kết quả có thể **UNKNOWN**, đặc biệt với writes. Hành động tiếp theo phụ thuộc idempotency hoặc đối soát source/store bằng business key/version.
+The client **has no valid `UnprocessedItems`** for that attempt, so it must never assume A–E all went unexecuted. The outcome may be **UNKNOWN**, especially for writes. Next steps depend on idempotency or reconciling source/store by business key/version.
 
-### 11.1. Bảng phân loại kết quả
+### 11.1. Outcome Classification Table
 
-| Trường hợp | Bằng chứng có thể dùng | Hành động |
+| Case | Usable evidence | Action |
 | --- | --- | --- |
-| Response thành công, không pending | Full completion theo API contract | Hoàn thành batch, còn xét business workflow |
-| Response có unprocessed subset | Tập chưa xử lý xác định | Retry **chỉ subset** có backoff |
-| Bulk có per-item errors | Lỗi và vị trí theo từng item | Tách retryable/terminal, không retry cả batch |
-| Lỗi validation rõ | Shape/schema sai | Fail/quarantine, không retry |
-| Throttling exception không có partial | Server báo quá tải, nhưng subset có thể không biết | Retry policy theo API và write semantics; giới hạn |
-| Network timeout sau khi gửi | Outcome có thể không xác định | Operation ID/version check/reconciliation |
-| Retry hết budget | Pending vẫn còn | Partial/failed, lưu durable pending |
-| Caller hủy request | Server có thể vẫn xử lý | Không suy cancellation đồng nghĩa rollback |
+| Succeeded response, none pending | Full completion per API contract | Finish batch; check downstream workflow |
+| Response has unprocessed subset | Known unprocessed set | Retry **only the subset** with backoff |
+| Bulk has per-item errors | Per-item error codes and positions | Split retryable/terminal; never retry whole batch |
+| Explicit validation error | Wrong shape/schema | Fail/quarantine; no retry |
+| Throttling exception without partial details | Server reports overload, subset may be unknown | Retry policy per API and write semantics; bounded |
+| Network timeout after send | Outcome undetermined | Operation ID/version check/reconciliation |
+| Retry budget exhausted | Pending items remain | Partial/failed; persist durable pending state |
+| Caller cancels request | Server may still process | Never equate cancellation with rollback |
 
-**Phản hồi HTTP 200 của một batch chưa đủ** để trả `COMPLETED` nếu payload báo lỗi hoặc unprocessed. Và **HTTP 500/timeout chưa chứng minh chưa có write nào commit**.
+**An HTTP 200 batch response is not enough** to return `COMPLETED` if the body reports errors or unprocessed items. And **HTTP 500/timeout does not prove zero writes committed**.
 
-## 12. Idempotency và tính đúng đắn khi giảm tải rồi retry
+## 12. Idempotency and Correctness When Throttling Down and Retrying
 
-Rate limiter làm giảm số attempts, nhưng **không tự tạo exactly-once**. Khi một write được thử lại sau độ trễ, trạng thái trên storage có thể đã thay đổi bởi producer khác.
+Rate limiters reduce attempt counts, yet **do not create exactly-once semantics**. When a write retries after a delay, storage state may have been modified by another producer.
 
-### 12.1. Ví dụ ghi đè sau khi retry muộn
+### 12.1. Stale Overwrite Example After Delayed Retry
 
 ```mermaid
 sequenceDiagram
@@ -455,34 +455,34 @@ sequenceDiagram
     participant B as Worker B
     A->>DB: Put product version=7
     DB->>DB: Commit V7
-    DB--xA: ACK bị mất
+    DB--xA: ACK lost
     B->>DB: Put product version=8
     DB-->>B: ACK V8
-    Note over A: Backoff rồi retry V7
+    Note over A: Backoff then retry V7
     A->>DB: Put product version=7
-    DB-->>A: ACK (ghi đè V8 nếu unconditional)
+    DB-->>A: ACK (overwrites V8 if unconditional)
 ```
 
-Retry sau overload có thể làm data quality **tệ hơn** nếu write không có điều kiện version.
+Retrying after overload can make data quality **worse** if writes lack version preconditions.
 
-Giải pháp tùy store:
+Per-store solutions:
 
-- **MongoDB:** Update filter theo `_id + expectedVersion` hoặc new-version guard tại thao tác atomic.
-- **Redis:** Lua script/conditional update theo key/version, hoặc dùng operation ID để chống lặp.
-- **Cassandra:** Prepared statements + idempotency phù hợp, LWT/conditional update khi thực sự cần CAS; lưu ý timeout chưa chắc không commit.
-- **Neo4j:** Write transaction với version/invariant check và điều kiện concurrency phù hợp.
-- **DynamoDB:** `PutItem/UpdateItem` có `ConditionExpression`; `BatchWriteItem` không hỗ trợ condition.
-- **Search/vector projection:** Stable document ID, sourceVersion, engine-side version guard hoặc per-key sequencer.
+- **MongoDB:** Update filters on `_id + expectedVersion` or atomic new-version guards.
+- **Redis:** Lua scripts/conditional updates by key/version, or operation IDs preventing replay.
+- **Cassandra:** Prepared statements + fitting idempotency, LWT/conditional updates where CAS is truly required; remember timeouts do not guarantee non-commit.
+- **Neo4j:** Write transactions with version/invariant checks and concurrency conditions.
+- **DynamoDB:** `PutItem/UpdateItem` with `ConditionExpression`; `BatchWriteItem` supports no conditions.
+- **Search/vector projections:** Stable document IDs, `sourceVersion`, engine-side version guards, or per-key sequencers.
 
-### 12.2. Thao tác có vẻ idempotent nhưng chưa chắc an toàn
+### 12.2. Operations That Look Idempotent Yet May Not Be Safe
 
-`SET key=value` cùng giá trị, một PUT cùng JSON hay DELETE cùng key có thể là idempotent **trong một môi trường không có concurrent writers**. Nếu writer khác cập nhật/tái tạo item giữa attempts, replay cũ vẫn có thể phá dữ liệu mới. Ngoài ra, event stream và audit side effects có thể phát sinh nhiều lần tùy hệ.
+`SET key=value` with the same value, a `PUT` with the same JSON, or `DELETE` by key may be idempotent **when no concurrent writers exist**. If another writer updates/recreates the item between attempts, an old replay can still clobber newer data. Moreover, event streams and audit side effects may fire repeatedly depending on the system.
 
-Các thao tác như `INCR`, `LPUSH`, `XADD`, cộng counter, gửi email hay publish event **không nên retry mù** khi ACK mất.
+Operations such as `INCR`, `LPUSH`, `XADD`, counter additions, sending emails, or publishing events **must not blindly retry** when an ACK is lost.
 
-### 12.3. Giữ operation ID ổn định
+### 12.3. Keep `operationId` Stable
 
-Một job có thể lưu:
+A job can track:
 
 ```text
 jobId
@@ -497,48 +497,48 @@ lastErrorCategory
 ownerLease
 ```
 
-Khi worker restart, nó tiếp tục **cùng logical operation**, không tạo operation ID mới chỉ vì request tới lại. Với mỗi key/version, chọn policy ghi, dedupe và reconciliation có thể kiểm chứng.
+When a worker restarts, it resumes **the same logical operation**, never creating a new `operationId` just because the request arrived again. For each key/version, choose verifiable write, dedup, and reconciliation policies.
 
-## 13. Chọn kích thước batch và chia việc đúng cách
+## 13. Choosing Batch Sizes and Splitting Work Properly
 
-Một batch lớn giảm overhead/request nhưng làm tăng payload, thời gian xử lý, memory và xác suất gặp partial failure/timeout. Một batch quá nhỏ tăng số network calls.
+Large batches cut per-request overhead yet inflate payloads, processing times, memory, and partial-failure/timeout risk. Overly small batches increase network calls.
 
-| Kích thước | Điểm mạnh | Rủi ro |
+| Size | Strength | Risk |
 | --- | --- | --- |
-| 1 operation | Outcome theo item, condition API dễ dùng | Nhiều RPCs |
-| 5–10 operations | Linh hoạt khi throttling mạnh | Tốn overhead hơn |
-| 25 operations | Có thể khai thác batch API phù hợp | Cần xử lý partial/byte limits |
-| Nhiều trăm ops nếu API hỗ trợ | Giảm network round-trips | Oversized payload, p99 và retry cost |
-| Batch theo cùng partition | Có thể có locality cho một số workload | Rủi ro hot partition/coordinator overload |
-| Batch trải nhiều partitions | Phân tải, tùy API có lợi | Không tự tạo atomic transaction |
+| 1 operation | Per-item outcome, easy conditional APIs | Many RPCs |
+| 5–10 operations | Agile under heavy throttling | Higher overhead |
+| 25 operations | Fits corresponding batch APIs cleanly | Requires handling partials/byte limits |
+| Hundreds of ops if supported | Cuts network round trips | Oversized payloads, p99 spikes, retry cost |
+| Same-partition batches | Locality benefits in some workloads | Hot partition / coordinator overload risk |
+| Multi-partition batches | Spreads load depending on API | Does not automatically form an atomic transaction |
 
-**Không tồn tại con số “25 là tối ưu cho mọi NoSQL”.** DynamoDB `BatchWriteItem` có giới hạn 25 operations, `BatchGetItem` 100 keys; MongoDB bulk, Redis pipelines và Cassandra driver có khả năng/giới hạn khác. Ngoài số items, cần giới hạn **bytes, estimated capacity, hot keys và thời gian RPC**.
+**There is no universal "25 is optimal for all NoSQL."** DynamoDB `BatchWriteItem` caps at 25 operations, `BatchGetItem` at 100 keys; MongoDB bulk, Redis pipelines, and Cassandra drivers have different limits/capabilities. Beyond item count, bound **bytes, estimated capacity, hot keys, and RPC duration**.
 
-### 13.1. Đừng tăng batch size khi backend đang nghẽn
+### 13.1. Never Enlarge Batches While the Backend Is Congested
 
-Nếu request bị timeout do payload lớn hoặc partition nóng, tăng kích thước batch có thể làm request tồn tại lâu hơn, giữ slot và làm retry tốn nhiều hơn. Thử giảm batch size cùng giảm concurrency/rate **có kiểm soát**, đo goodput và p99 trước khi kết luận.
+If requests time out due to large payloads or hot partitions, growing batch size keeps requests alive longer, holds slots, and makes retries costlier. Test **controlled reductions** in batch size alongside concurrency/rate, measuring goodput and p99 before concluding.
 
-### 13.2. Chunking phải giữ identity của từng operation
+### 13.2. Chunking Must Preserve Every Operation's Identity
 
 ```text
-Logical job = 1.000 items
+Logical job = 1,000 items
 Chunk-000 = items 0..24
 Chunk-001 = items 25..49
 ...
 
-Mỗi item có:
+Each item has:
   operationId = jobId + itemId + sourceVersion
   correlationIndex
   payloadHash
 ```
 
-Nếu phản hồi partial, chỉ chuyển **subset chưa xử lý** vào retry queue; nhưng phải lưu mapping operation ID, không phụ thuộc vị trí của item trong batch retry đã được rút gọn.
+On partial responses, move only **the unprocessed subset** into the retry queue while keeping `operationId` mapping—never relying on an item's index inside the shrunken retry batch.
 
-## 14. Java 17: token bucket và giới hạn in-flight đồng bộ
+## 14. Java 17: Thread-Safe Token Bucket and Synchronous In-Flight Gate
 
-Ví dụ sau là **cơ chế tham chiếu cho một process Java đồng bộ**; dùng `System.nanoTime()` để đo deadline/backoff và một `Semaphore` dùng chung. Nó **không** phải rate limiter phân tán; nhiều JVM cần phối hợp ngân sách ở mức service/fleet.
+This example is a **reference mechanism for one synchronous Java process**; it uses `System.nanoTime()` for deadlines/backoff and a shared `Semaphore`. It is **not** a distributed rate limiter; multi-JVM fleets must coordinate budgets at the service/fleet level.
 
-### 14.1. TokenBucket thread-safe
+### 14.1. Thread-Safe `TokenBucket`
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -584,15 +584,15 @@ final class TokenBucket {
 }
 ```
 
-Chú ý:
+Notes:
 
-- `tryTake` **không block**; caller quyết định đợi hoặc trả `RETRY_LATER`.
-- Mỗi token là **đơn vị do ứng dụng chọn**; nếu dùng count writes, nó chưa phản ánh item size/index write cost.
-- `capacity` phải đủ cho `cost` tối đa hoặc yêu cầu phải chia nhỏ trước.
-- Token bucket là per-process. Để giới hạn fleet-wide, chia ngân sách hoặc dùng bộ điều phối/gate tương ứng.
-- Ví dụ dùng double cho rate; nếu cần accounting cực chính xác hay thời gian rất dài, kiểm tra numeric precision/clock behavior và dùng thư viện đã được kiểm chứng.
+- `tryTake` **does not block**; the caller chooses whether to wait or return `RETRY_LATER`.
+- Each token represents an **application-chosen unit**; counting only writes misses item size/index write costs.
+- `capacity` must accommodate the maximum `cost`, or requests must split beforehand.
+- Token buckets are per-process. For fleet-wide limits, partition budgets or use a coordinated gate.
+- The example uses `double` for rate; for extreme precision or very long uptimes, verify numeric precision/clock behavior and consider battle-tested libraries.
 
-### 14.2. Gate ghép rate với concurrency, có deadline
+### 14.2. Gate Combining Rate and Concurrency with Deadline
 
 ```java
 import java.time.Duration;
@@ -614,7 +614,7 @@ final class BatchGate {
     boolean enter(int cost, long deadlineNanos)
             throws InterruptedException {
         while (System.nanoTime() < deadlineNanos) {
-            // Không giữ semaphore trong thời gian đợi token.
+            // Do not hold the semaphore while waiting for tokens.
             if (inflight.tryAcquire()) {
                 boolean admitted = false;
                 try {
@@ -646,9 +646,9 @@ final class BatchGate {
 }
 ```
 
-`enter` giới hạn số calls in-flight và tần suất tiêu token. Một thread được phép chờ **tối đa tới deadline**, nhưng cách polling 10 ms không đảm bảo fairness hay tối ưu CPU dưới tải rất lớn; production có thể dùng async rate limiter, queue điều phối và primitive có notification phù hợp. Không gọi `exit()` khi `enter()` trả `false`.
+`enter` bounds both in-flight calls and token consumption rate. A thread waits **at most until the deadline**, though 10 ms polling does not guarantee fairness or optimal CPU under very heavy contention; production can use async rate limiters, coordinated queues, and notification-based primitives. Never call `exit()` when `enter()` returned `false`.
 
-### 14.3. Retry budget và jitter
+### 14.3. Retry Budget and Jitter
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -681,13 +681,13 @@ static boolean pauseBeforeRetry(
 }
 ```
 
-Delay mang tính minh họa. Khi provider cung cấp retry hint phù hợp, tính toán policy riêng thay vì bỏ qua; khi API timeout riêng lớn hơn deadline còn lại, caller vẫn có thể vượt tổng deadline nếu không cấu hình client timeout/request cancellation tương ứng.
+Delays are illustrative. When a provider supplies a valid retry hint, follow that policy rather than ignoring it; when a call's own API timeout exceeds remaining deadline, callers can still overrun total deadline unless client timeouts/request cancellations are configured accordingly.
 
-## 15. Java AWS SDK v2: retry chỉ UnprocessedItems qua shared gate
+## 15. Java AWS SDK v2: Retrying Only `UnprocessedItems` Through a Shared Gate
 
-Ví dụ này dùng **DynamoDB BatchWriteItem** vì API có tín hiệu **UnprocessedItems** rõ ràng. Đây là một trường hợp minh họa nguyên lý chung cho các NoSQL batches khác, **không** đồng nghĩa MongoDB/Redis/Cassandra/Neo4j cùng có API này.
+This example uses **DynamoDB `BatchWriteItem`** because the API provides a crystal-clear **`UnprocessedItems`** signal. It illustrates general principles applicable to other NoSQL batches, **not** that MongoDB/Redis/Cassandra/Neo4j expose this identical API.
 
-### 15.1. Kết quả phân biệt completed và partial
+### 15.1. Outcome Separating Completed from Partial
 
 ```java
 import java.util.List;
@@ -705,9 +705,9 @@ record ChunkOutcome(
 }
 ```
 
-`confirmedOperations` là **số operations được dịch vụ xác nhận xử lý trong các response hợp lệ**; không phải số item mới tạo (Put có thể overwrite, Delete có thể nhắm key không tồn tại).
+`confirmedOperations` is **the count of operations acknowledged as processed across valid responses**, not newly created items (`Put` may overwrite; `Delete` may target missing keys).
 
-### 15.2. Gửi một chunk đã validate
+### 15.2. Dispatching a Validated Chunk
 
 ```java
 import java.time.Duration;
@@ -785,55 +785,55 @@ static ChunkOutcome writeOneChunk(
 }
 ```
 
-**Các ranh giới cần hiểu trước khi dùng trong production:**
+**Boundaries to understand before production use:**
 
-- `initial` là **một chunk tối đa 25 operations**, chưa tính byte/item-size limits, duplicate keys và schema validation — caller phải validate/chunk trước.
-- `BatchGate` được **chia sẻ giữa workers** trong cùng instance; cấu hình `TokenBucket.capacity` ít nhất bằng batch cost tối đa.
-- `pending` sau mỗi **response hợp lệ** chỉ là những `UnprocessedItems` chưa được xử lý. Vòng sau không tự gửi lại phần đã xác nhận xử lý.
-- Khi hết deadline/attempts, `ChunkOutcome.pending` phải được **lưu bền vững** hoặc chuyển tới workflow phục hồi, không báo import hoàn tất.
-- Khi `db.batchWriteItem` ném **exception không có partial response**, ví dụ chủ động **để exception lan ra**, không tự retry original batch. Caller phải phân loại validation/throttling/network, đánh dấu có thể `UNKNOWN` và áp idempotency/reconciliation policy.
-- Nếu trước exception đã có các responses partial thành công, caller cần **ghi nhận tiến độ bền vững** trên từng vòng; method demo chỉ trả `ChunkOutcome` khi bình thường. Không dùng duy nhất exception type để suy toàn bộ chunk chưa ghi.
-- SDK v2 có **retry strategy riêng**. Số `calls` ở đây đếm calls ở tầng ứng dụng, **không** phải tổng requests thực gửi trên mạng nếu SDK retry nội bộ.
-- `budget` có thể bị vượt trong một `db.batchWriteItem` đang treo do SDK/client timeout riêng; phải cấu hình `apiCallTimeout/apiCallAttemptTimeout` dựa trên deadline còn lại.
-- Không gọi `Thread.sleep`/đợi semaphore trên Reactor event-loop. Đây là ví dụ **synchronous worker**.
-- Gate tĩnh này chưa thực hiện **AIMD động**. Có thể đặt controller điều chỉnh rate/concurrency ở một tầng riêng, hoặc dùng limiter/bulkhead hỗ trợ cập nhật cấu hình và quan sát tải.
+- `initial` is **one chunk of at most 25 operations**, omitting byte/item-size checks, duplicate keys, and schema validation—callers must validate/chunk upfront.
+- `BatchGate` is **shared across workers** in the same instance; configure `TokenBucket.capacity` at least as large as the max batch cost.
+- `pending` after each **valid response** holds only `UnprocessedItems`. Subsequent rounds never resend already-acknowledged items.
+- When deadline/attempts run out, `ChunkOutcome.pending` must be **persisted durably** or routed to recovery, never reporting the import complete.
+- When `db.batchWriteItem` throws an **exception with no partial response**, the snippet intentionally **lets the exception propagate** rather than automatically retrying the original batch. The caller must classify validation/throttling/network failures, flag potential `UNKNOWN`s, and apply idempotency/reconciliation.
+- If earlier rounds produced partial successes before an exception, callers must **persist durable progress** on each round; this demo only returns `ChunkOutcome` on normal completion. Never infer the entire chunk failed solely from exception class.
+- SDK v2 has its **own retry strategy**. `calls` here counts application-level calls, **not** total wire requests if the SDK retries internally.
+- `budget` can be exceeded during a hanging `db.batchWriteItem` call if SDK/client timeouts exceed remaining time; configure `apiCallTimeout`/`apiCallAttemptTimeout` based on remaining deadline.
+- Never call `Thread.sleep` or block on a semaphore on a Reactor event loop. This is a **synchronous worker** example.
+- This static gate does not yet perform **dynamic AIMD**. Place a rate/concurrency-tuning controller in a separate layer, or use a limiter/bulkhead supporting runtime config updates and load telemetry.
 
-### 15.3. Phải nghĩ đến retry khi method ném exception
+### 15.3. Think About Retries When the Method Throws
 
-Giả sử `writeOneChunk` đã xác nhận 20/25 operations ở attempt 1, rồi attempt 2 bị network timeout. Caller **không biết** subset attempt 2 đã commit tới đâu. Nếu chỉ catch exception rồi chạy lại từ 25 operations ban đầu, đã tái phát cả 20 operations chắc chắn xử lý và có thể làm ghi đè dữ liệu mới hơn.
+Suppose `writeOneChunk` confirmed 20/25 operations on attempt 1, then attempt 2 hit a network timeout. The caller **does not know** how much of attempt 2's subset committed. Catching the exception and restarting from the original 25 operations resends all 20 already-confirmed operations and risks overwriting newer data.
 
-Production cần **progress journal theo operation ID/batch ID**, ghi received/processed/pending/unknown, hoặc thiết kế writes theo idempotent/version-safe semantics để retry có kiểm soát. Code demo chỉ minh họa cách điều tiết một chunk có partial responses, không phải cơ chế exactly-once.
+Production needs a **progress journal keyed by operation ID/batch ID** tracking received/processed/pending/unknown states, or idempotent/version-safe writes for controlled retries. This demo only illustrates throttling a chunk with partial responses, not an exactly-once engine.
 
-### 15.4. Trả partial theo trạng thái thay vì boolean giả
+### 15.4. Return Partial Status Instead of a Fake Boolean
 
 ```text
 completed = true:
-  pending rỗng theo mọi response hợp lệ
-  cần xét các bước workflow khác trước khi báo job COMPLETED
+  pending empty per all valid responses
+  still check remaining workflow steps before marking job COMPLETED
 
 completed = false:
-  có subset chưa xử lý sau response hợp lệ
-  lưu durable pending + nextRetryAt
+  unprocessed subset remains after valid response
+  persist durable pending + nextRetryAt
 
-exception không có response:
-  không có bằng chứng đầy đủ
-  outcome của attempt có thể UNKNOWN
-  reconcile theo business key/version
+exception without response:
+  insufficient evidence
+  attempt outcome may be UNKNOWN
+  reconcile by business key/version
 ```
 
-Với đọc (`BatchGetItem`), còn phải phân biệt **key chưa xử lý** (`UnprocessedKeys`) và **key đã đọc nhưng không có item**. Đừng biến key chưa được đọc thành NOT_FOUND chỉ vì thiếu trong `Responses`.
+For reads (`BatchGetItem`), also distinguish **unprocessed keys** (`UnprocessedKeys`) from **keys read yet absent**. Never turn an unread key into `NOT_FOUND` merely because it was missing from `Responses`.
 
-## 16. Rate feedback thích ứng cho DynamoDB và các kho có capacity units
+## 16. Adaptive Rate Feedback for DynamoDB and Capacity-Unit Stores
 
-DynamoDB thường có năng lực đọc/ghi theo RCU/WCU, chế độ provisioned/on-demand và hiệu ứng hot partition/GSI. Nếu chỉ limit “10 batches/s” mà mỗi batch item-size khác nhau, tải thật biến động mạnh.
+DynamoDB bills read/write capacity in RCU/WCU, provisioned/on-demand modes, and experiences hot partition/GSI effects. Capping only "10 batches/s" when batch item sizes vary creates wildly fluctuating load.
 
-Một policy gợi ý:
+A suggested policy:
 
 ```text
 Estimate cost:
-  Put/Delete -> ước lượng từ kích thước item và index cost.
-  Get -> nhất quán eventual/strong, size/RCU.
-  Batch overhead -> đo thực qua ConsumedCapacity nếu API hỗ trợ.
+  Put/Delete -> estimate from item size and index costs.
+  Get -> eventual/strong consistency, size/RCU.
+  Batch overhead -> measure via ConsumedCapacity when API supports it.
 
 Feedback:
   UnprocessedItems > 0
@@ -849,27 +849,27 @@ Control:
   adjust concurrency slowly after healthy windows
 ```
 
-`ReturnConsumedCapacity` có thể hỗ trợ đo **capacity đã tiêu thụ**, nhưng không tự biến thành phân loại “write nào thành công”. Dùng **response unprocessed** cho tiến độ; dùng consumed capacity, CloudWatch và profiling để chỉnh limiter.
+`ReturnConsumedCapacity` helps measure **consumed capacity**, yet does not identify "which write succeeded." Use **unprocessed responses** for progress; use consumed capacity, CloudWatch, and profiling to tune the limiter.
 
-### 16.1. Per-table và per-partition throttling
+### 16.1. Per-Table and Per-Partition Throttling
 
-Một gate chung cho toàn bộ storage có thể không đủ:
+A single store-wide gate may be insufficient:
 
 ```text
 Table A -> hot tenant / hot partition
-Table B -> vẫn khỏe
-Global gate giảm 80% -> cả B bị ảnh hưởng không cần thiết
+Table B -> healthy
+Global gate cuts 80% -> Table B gets penalized needlessly
 ```
 
-Có thể cần **hierarchical limits**: global service budget, per-table budget và per-hot-key/tenant budget. Thực tế partition vật lý thường không lộ dưới dạng ID ổn định cho client; dùng **business partition key hoặc key prefix** làm đơn vị điều tiết gần đúng, đo skew và hiệu quả.
+You may need **hierarchical limits**: global service budget, per-table budget, and per-hot-key/tenant budget. Since physical partitions rarely expose stable IDs to clients, use **business partition keys or key prefixes** as an approximate throttling unit and measure skew and effectiveness.
 
-Không dùng raw tenant ID làm metric label cardinality cao; policy giới hạn theo tenant vẫn có thể triển khai trong bộ điều phối với key-state eviction/TTL.
+Never use raw tenant IDs as high-cardinality metric labels; per-tenant rate policies can still live inside the coordinator using key-state eviction/TTL.
 
-## 17. Reactor/Reactive Streams: backpressure không phải requests-per-second limiter
+## 17. Reactor/Reactive Streams: Backpressure Is Not a Requests-Per-Second Limiter
 
-Trong WebFlux, Project Reactor giúp không chặn thread khi chờ I/O, nhưng vẫn phải áp admission và rate.
+In WebFlux, Project Reactor avoids blocking threads during I/O, yet still requires admission control and pacing.
 
-Ví dụ giới hạn số truy vấn reactive đang chạy:
+Example bounding concurrent reactive queries:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -889,21 +889,21 @@ Flux<ReadResult> results = Flux.fromIterable(ids)
     );
 ```
 
-`flatMap(...,12)` giới hạn tối đa **12 inner publishers đang được subscribe** trong pipeline này. Nó **không** giới hạn 12 operations/giây, không bảo vệ toàn fleet và không tự giảm concurrency khi store báo overload.
+`flatMap(...,12)` limits active **subscribed inner publishers** in this pipeline to 12. It **does not** cap at 12 operations/second, protect the whole fleet, or shrink concurrency when the store signals overload.
 
-### 17.1. Backpressure tại nguồn
+### 17.1. Backpressure at the Source
 
-Reactive Streams có demand `request(n)` giúp downstream điều tiết upstream publisher. Nhưng:
+Reactive Streams use `request(n)` demand so downstream throttles upstream publishers. However:
 
-- Nguồn **hot** hoặc broker với buffer riêng có thể tiếp tục sinh event.
-- Một request DB đã gửi có thể vẫn chạy sau khi cancel.
-- `limitRate(n)` điều chỉnh demand/prefetch, **không phải** quota N requests/giây.
-- `onBackpressureBuffer` cần giới hạn; buffer vô hạn chỉ dời vấn đề sang heap.
-- `onBackpressureDrop` chỉ thích hợp khi **tác vụ có thể mất** theo hợp đồng, không dùng cho ledger/import bắt buộc đủ từng item.
+- **Hot** sources or brokers with internal buffers can keep emitting events.
+- Already-sent DB requests may keep running after cancellation.
+- `limitRate(n)` tunes demand/prefetch, **not** an N-requests/second quota.
+- `onBackpressureBuffer` must be bounded; unbounded buffers just move the crash to heap.
+- `onBackpressureDrop` suits **droppable workloads** by contract, never ledgers/imports requiring completeness.
 
-Một queue bền vững với consumer demand được quản lý là lựa chọn tốt cho ingestion; không nên dùng Reactor `Flux` trong RAM làm storage of record của pending writes.
+A durable queue with managed consumer demand fits ingestion well; never treat an in-RAM Reactor `Flux` as the storage of record for pending writes.
 
-### 17.2. RetryWhen có filter và budget
+### 17.2. Filtered and Budgeted `retryWhen`
 
 ```java
 import reactor.util.retry.Retry;
@@ -919,11 +919,11 @@ Mono<ReadResult> read = reactiveRepository.findById(id)
     );
 ```
 
-Đây là **read-only** illustration: xác định `isRetryableTransientRead` bằng error classifier của driver/version. `Retry.backoff` đã bao gồm backoff/jitter theo API; không thêm một vòng retry vô hạn bên ngoài. Trong production, áp thêm overall request deadline và rate/concurrency gate **cho cả attempts**, không chỉ logical subscription.
+This is a **read-only** illustration: define `isRetryableTransientRead` using your driver/version's error classifier. `Retry.backoff` includes backoff/jitter per API; never add an unbounded outer retry loop. In production, enforce an overall request deadline and rate/concurrency gate **across all attempts**, not just the logical subscription.
 
-### 17.3. Không sleep trên event loop
+### 17.3. Never Sleep on the Event Loop
 
-Sai:
+Wrong:
 
 ```java
 return flux.flatMap(item -> {
@@ -932,49 +932,49 @@ return flux.flatMap(item -> {
 });
 ```
 
-`Thread.sleep` chặn Reactor event loop nếu chạy trên thread đó, làm throughput và responsiveness của cả service giảm. Dùng async scheduler/timer, non-blocking delay, hoặc reactive rate-limiter integration đã được kiểm chứng.
+`Thread.sleep` blocks the Reactor event loop if run on that thread, degrading service throughput and responsiveness. Use async schedulers/timers, non-blocking delays, or verified reactive rate limiters.
 
-Ví dụ delay cho retry chuyên biệt:
+Example delay for dedicated retries:
 
 ```java
 return Mono.delay(Duration.ofMillis(backoffMillis))
     .then(reactiveRepository.findById(id));
 ```
 
-`Mono.delay` không tự quyết định **khi nào được phép gửi request** theo global budget; cần phối hợp gate/admission logic. Nếu `findById` được tạo từ cold publisher, `then` subscribe nó sau timer; với future/hot work đã khởi chạy, phải bảo đảm delay thật sự trì hoãn *dispatch*.
+`Mono.delay` does not decide **when a request is allowed** under global budgets; coordinate with gate/admission logic. When `findById` wraps a cold publisher, `then` subscribes after the timer; for already-started futures/hot work, ensure the delay actually delays *dispatch*.
 
-## 18. Retry storm và nhiều worker instances
+## 18. Retry Storms and Multiple Worker Instances
 
-Với 100 workers, mỗi worker gửi 20 batches/s:
+With 100 workers each sending 20 batches/s:
 
 ```text
-Initial offered load = 2.000 batches/s
+Initial offered load = 2,000 batches/s
 
-Server chỉ xử lý hiệu quả 1.000 batches/s.
-Nếu 50% thất bại và retry ngay, 1.000 batches/s dư
-được cộng lên offered load của kỳ sau.
+Server effectively processes 1,000 batches/s.
+If 50% fail and retry immediately, 1,000 excess batches/s
+pile onto the next interval's offered load.
 
-Không có rate control:
-  backlog/retry amplification có thể leo thang.
+Without rate control:
+  backlog/retry amplification can spiral.
 ```
 
-Giải pháp ở cấp fleet:
+Fleet-level defenses:
 
-- **Global budget** chia về từng process theo số instances/tenant priority.
-- **Per-resource rate + concurrency**; không cho hot key chiếm mọi slots.
-- **Backoff có jitter/cooldown** để các instances không cùng khởi động lại.
-- **Durable queue/checkpoints**, tránh mất work khi scale down.
-- **Centralized telemetry** và control loop có smoothing/circuit states.
-- **Autoscaling** dựa trên goodput/queue age, không chỉ CPU usage của workers.
-- **Capacity planning** phía DB trước khi tăng số consumers.
+- **Global budget** split across instances by instance count/tenant priority.
+- **Per-resource rate + concurrency** so hot keys never monopolize slots.
+- **Backoff with jitter/cooldown** so instances do not restart in lockstep.
+- **Durable queues/checkpoints** avoiding lost work on scale-downs.
+- **Centralized telemetry** and smoothed control loops/circuit states.
+- **Autoscaling** driven by goodput/queue age rather than worker CPU alone.
+- **DB capacity planning** before scaling out consumers.
 
-### 18.1. Hệ quả của autoscaling sai
+### 18.1. Consequences of Misguided Autoscaling
 
-Nếu queue backlog tăng vì DB throttling và autoscaler lập tức tăng số worker gấp đôi, tổng incoming traffic vào DB tăng, dù hệ không có thêm capacity. Cần phân biệt **consumer compute bottleneck** với **storage capacity bottleneck**. Tăng consumer chỉ giúp khi DB có headroom thực.
+If queue backlog grows because the DB is throttling and an autoscaler immediately doubles worker count, incoming DB traffic rises even though storage gained zero capacity. Distinguish **consumer compute bottlenecks** from **storage capacity bottlenecks**. Adding consumers helps only when the DB has real headroom.
 
-### 18.2. Fairness và ưu tiên
+### 18.2. Fairness and Priority
 
-Một batch backfill dài có thể chiếm 90% storage budget khiến API người dùng timeout. Tách lanes:
+A long backfill batch can consume 90% of the storage budget, timing out user APIs. Separate lanes:
 
 ```text
 Priority high:  interactive queries
@@ -982,110 +982,110 @@ Priority normal: product writes
 Priority low:   reindex/backfill
 
 Shared global cap + reserved/min budgets
-per lane và per tenant
+per lane and per tenant
 ```
 
-Không làm “strict priority” đến mức job thấp luôn đói vĩnh viễn. Áp weighted fair queuing, reserved capacity hoặc quotas theo chính sách sản phẩm.
+Avoid "strict priority" that starves low-priority jobs forever. Apply weighted fair queueing, reserved capacity, or product-defined quotas.
 
-## 19. Circuit breaker và bulkhead khác retry
+## 19. Circuit Breakers and Bulkheads Differ from Retries
 
-**Circuit breaker** mở khi tỷ lệ lỗi/slow calls đạt ngưỡng, từ chối nhanh thêm calls trong một khoảng cooldown và sau đó thử một số calls ở half-open. Nó phù hợp khi backend liên tục lỗi, giúp ngăn hệ tiếp tục đổ tải.
+**Circuit breakers** trip open when failure/slow-call rates hit a threshold, fast-failing new calls for a cooldown before testing a few calls in half-open state. They fit sustained backend failures to stop pouring load onto a broken dependency.
 
-**Bulkhead** giới hạn số concurrent requests/resources ở một đường truy cập để lỗi không lan toàn service.
+**Bulkheads** cap concurrent requests/resources on an access path so failures do not cascade across the service.
 
-**Rate limiter** khống chế tốc độ dispatch.
+**Rate limiters** regulate dispatch speed.
 
-**Retry** xử lý một operation thất bại theo chính sách.
+**Retries** reattempt a failed operation per policy.
 
-Chúng phục vụ những câu hỏi khác nhau; không nên chỉ có circuit breaker rồi bỏ rate limiter. Một breaker mở có thể khiến queue dồn lại; khi half-open, nếu tất cả workers cùng mở cửa không có jitter/rate pacing, có thể gây **thundering herd**.
+Each answers a different question; never deploy only a circuit breaker and omit rate limiting. An open breaker builds up queues; upon entering half-open, if all workers surge in without jitter/rate pacing, they cause a **thundering herd**.
 
-### 19.1. Chọn đúng ranh giới breaker
+### 19.1. Pick the Right Breaker Boundary
 
-Nếu chỉ bảng `ProductCatalog` hoặc shard/index A quá tải, breaker toàn hệ NoSQL có thể gây downtime không cần thiết cho B/C khỏe mạnh. Nhưng chia breaker nhỏ quá theo từng key tạo nhiều trạng thái khó quản lý. Chọn theo **resource có lỗi chung** và cardinality có thể vận hành.
+If only the `ProductCatalog` table or shard/index A is overloaded, a system-wide NoSQL breaker needlessly takes down healthy B/C paths. Conversely, creating a breaker per individual key explodes state management. Scope breakers to **shared failure-domain resources** with manageable cardinality.
 
-### 19.2. Không làm mất pending khi breaker mở
+### 19.2. Never Drop Pending Work When a Breaker Opens
 
-Khi circuit breaker đang open, background worker phải giữ operation ở queue/checkpoint hoặc trả `RETRY_LATER`; không ACK/xóa event chỉ vì chưa thể gửi xuống backend.
+While a circuit breaker is open, background workers must hold operations in a queue/checkpoint or return `RETRY_LATER`—never ACK/delete events just because the backend could not be called.
 
-## 20. Hot partition: giảm tốc độ thôi có thể chưa đủ
+## 20. Hot Partitions: Slowing Down Alone May Not Suffice
 
-Một nguyên nhân quá tải lâu dài là partition-key distribution xấu:
+A chronic source of overload is skewed partition-key distribution:
 
 ```text
-1.000.000 writes/ngày
+1,000,000 writes/day
 
-90% writes thuộc key:
+90% of writes hit key:
   tenant-a|global-feed
 
-Các keys khác:
-  phân bổ trên hàng nghìn partitions
+Remaining keys:
+  spread across thousands of partitions
 ```
 
-Dù global table capacity còn dư, hotspot có thể giới hạn tốc độ cho key đó. Phương án:
+Even with ample global table capacity, a hotspot throttles that key. Mitigations:
 
-- **Key sharding/bucketing** nếu có thể thay data model và chấp nhận chi phí đọc/ghép.
-- **Per-key queue** bảo đảm ordering và điều tiết riêng.
-- **Time-window bucketing** khi hợp đồng truy vấn hỗ trợ.
-- **Pre-aggregation** hoặc coalescing nếu business chỉ cần trạng thái mới nhất.
-- **Index/query redesign** để không duyệt supernode/partition khổng lồ.
-- **Batch distribution** theo keys thay vì gửi cùng một hot key liên tục.
+- **Key sharding/bucketing** if the data model can change and read fan-out/merging is acceptable.
+- **Per-key queues** enforcing ordering and isolated throttling.
+- **Time-window bucketing** when query contracts allow.
+- **Pre-aggregation** or coalescing when business needs only the latest state.
+- **Index/query redesign** to avoid traversing huge supernodes/partitions.
+- **Batch distribution** across keys rather than hammering one hot key continuously.
 
-**Cảnh báo:** Sharding có thể làm mất khả năng query/transaction theo một key tự nhiên và tăng độ phức tạp. Không đổi partition key chỉ để “giảm throttling” mà không đánh giá access patterns, consistency và chi phí reconciliation.
+**Warning:** sharding can break single-key queries/transactions and increase complexity. Never alter a partition key just to "reduce throttling" without evaluating access patterns, consistency, and reconciliation costs.
 
-## 21. Retry, versioning và thứ tự thao tác trong queue
+## 21. Retries, Versioning, and Operation Ordering in Queues
 
-Hệ xử lý events có version:
+A system processing versioned events:
 
 ```text
 Product#42:
-  V10 -> đã commit
-  V11 -> throttled, đưa retry queue
-  V12 -> xử lý thành công sau V11 vì đi đường khác
-  Retry V11 sau 5 giây
+  V10 -> committed
+  V11 -> throttled, moved to retry queue
+  V12 -> succeeded after V11 via another path
+  Retry V11 after 5 seconds
 ```
 
-Nếu V11 là update unconditional, retry có thể **ghi ngược** V12. Cần một chính sách:
+If V11 is an unconditional update, its retry **overwrites V12 backward**. Policies needed:
 
-1. **Serialize per aggregate key:** Không xử lý V12 khi V11 còn pending, nếu nghiệp vụ bắt buộc thứ tự từng event.
-2. **Conditional version writes:** Chỉ áp V11 nếu storedVersion phù hợp; nếu đã V12 thì skip stale theo domain.
-3. **Operation-specific semantics:** Một số events là snapshot toàn phần, một số là delta; skip stale delta có thể làm mất effect bắt buộc, cần replay/rebuild theo nguồn.
-4. **Source-of-truth reconciliation:** Tái dựng projection từ trạng thái authoritative thay vì phát lại blindly từng command.
-5. **Exactly-once illusion warning:** Queue at-least-once + idempotent consumer không tự tạo transaction xuyên MongoDB/Redis/Cassandra/Neo4j.
+1. **Serialize per aggregate key:** withhold V12 while V11 is pending if business requires strict per-event order.
+2. **Conditional version writes:** apply V11 only if `storedVersion` fits; if already V12, skip stale per domain rules.
+3. **Operation-specific semantics:** some events are full snapshots, others are deltas; skipping a stale delta loses mandatory effects, requiring source replay/rebuild.
+4. **Source-of-truth reconciliation:** rebuild projections from authoritative state instead of blindly replaying old commands.
+5. **Beware the exactly-once illusion:** an at-least-once queue + idempotent consumers still does not create transactions across MongoDB/Redis/Cassandra/Neo4j.
 
-### 21.1. Tách công việc có thể coalesce khỏi event ledger
+### 21.1. Separate Coalesceable Work from Event Ledgers
 
-Một cache refresh “đưa cache về Product V12” có thể bỏ qua V11 nếu đã có V12 đúng. Một ledger ghi từng giao dịch tiền thì **không được** bỏ V11 chỉ vì V12 đã hoàn tất; cần business transaction/sequence phù hợp.
+A cache refresh saying "update cache to Product V12" can skip V11 if V12 is already present. A financial ledger recording every transaction **must not** drop V11 just because V12 finished; enforce proper business transactions/sequences.
 
-Điều tiết tốc độ phải hiểu **tác dụng nghiệp vụ**, không chỉ “bỏ bớt messages cũ để nhẹ tải”.
+Throttling must respect **business semantics**, not just "drop older messages to lighten load."
 
-## 22. Giám sát: biết hệ thật sự phục hồi hay chỉ gửi ít đi
+## 22. Monitoring: Know Whether the System Truly Recovered or Merely Slowed Down
 
-Một hệ tốt phải đo **hành vi thành công và hàng đợi**, không chỉ số retries.
+A sound system tracks **successful progress and queue health**, not just retry counts.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `nosql_batch_requests_sent_total` | Số API calls đi ra |
-| `nosql_batch_operations_attempted_total` | Tổng operations trong các attempts, bao gồm gửi lại |
-| `nosql_batch_operations_confirmed_total` | Số thao tác xác nhận theo API contract |
-| `nosql_batch_unprocessed_total` | Số ops trả lại chưa xử lý |
-| `nosql_throttled_total` | Throttle/capacity signals được phân loại |
-| `nosql_overload_ratio` | Tỷ lệ requests/operations có overload |
+| `nosql_batch_requests_sent_total` | Outbound API calls |
+| `nosql_batch_operations_attempted_total` | Total operations across attempts, including retries |
+| `nosql_batch_operations_confirmed_total` | Operations confirmed per API contract |
+| `nosql_batch_unprocessed_total` | Operations returned unprocessed |
+| `nosql_throttled_total` | Classified throttle/capacity signals |
+| `nosql_overload_ratio` | Ratio of requests/operations seeing overload |
 | `nosql_retry_amplification` | Attempts per logical operation |
-| `nosql_inflight_requests` | Số calls đang hoạt động |
-| `nosql_admission_wait_p95_ms` | Chờ token/slot |
-| `nosql_queue_depth` | Lượng chờ |
-| `nosql_oldest_pending_age_s` | Độ trễ của item đang chờ lâu nhất |
-| `nosql_rate_limit_credits_per_sec` | Hạn mức đang áp |
-| `nosql_circuit_state` | CLOSED/OPEN/HALF_OPEN |
-| `nosql_unknown_outcomes_total` | Mất response/outcome cần đối soát |
-| `nosql_goodput_ops_per_sec` | Operations có ý nghĩa nghiệp vụ hoàn thành |
-| `nosql_storage_latency_p95_p99` | Độ trễ call tới store |
-| `nosql_job_completion_latency_p99` | End-to-end từ enqueue tới hoàn tất |
-| `nosql_dlq_total` | Số operations terminal/quarantine |
+| `nosql_inflight_requests` | Active calls in flight |
+| `nosql_admission_wait_p95_ms` | Wait time for tokens/slots |
+| `nosql_queue_depth` | Pending backlog |
+| `nosql_oldest_pending_age_s` | Age of oldest waiting item |
+| `nosql_rate_limit_credits_per_sec` | Active rate cap |
+| `nosql_circuit_state` | `CLOSED`/`OPEN`/`HALF_OPEN` |
+| `nosql_unknown_outcomes_total` | Lost responses/outcomes needing reconciliation |
+| `nosql_goodput_ops_per_sec` | Business-meaningful operations completed |
+| `nosql_storage_latency_p95_p99` | Call latency to the store |
+| `nosql_job_completion_latency_p99` | End-to-end from enqueue to completion |
+| `nosql_dlq_total` | Terminal/quarantined operations |
 
-Đây là **metric logic gợi ý ở ứng dụng**, không khẳng định SDK/CloudWatch/Prometheus đã có sẵn chính xác các tên này. Labels nên hữu hạn: `store`, `table/index` nếu cardinality cho phép, `operationType`, `errorCategory`, `outcome`. Không gắn raw user/tenant ID, key/PII hoặc full exception stack vào metric labels.
+These are **suggested application metrics**, not assertions that SDKs/CloudWatch/Prometheus expose these exact names. Keep labels low-cardinality: `store`, `table/index` if bounded, `operationType`, `errorCategory`, `outcome`. Never attach raw user/tenant IDs, keys/PII, or full exception stacks as metric labels.
 
-### 22.1. Đồ thị cần xem cùng nhau
+### 22.1. Charts to Inspect Together
 
 ```text
 Time ->
@@ -1099,9 +1099,9 @@ Time ->
   adaptive rate/concurrency limit
 ```
 
-Một controller có thể giảm in-flight và throttle ratio xuống, nhưng nếu oldest pending age vẫn tăng liên tục, **chưa khôi phục được SLO công việc**. Cần mở rộng capacity hoặc giảm nguồn sản xuất.
+A controller can drive in-flight and throttle ratios down, yet if oldest pending age keeps climbing, **job SLOs remain broken**. Scale capacity or throttle upstream producers.
 
-### 22.2. Log có ích
+### 22.2. Useful Logs
 
 ```text
 jobId=job-42
@@ -1118,29 +1118,29 @@ nextRetryAt=...
 outcome=PARTIAL
 ```
 
-Không log raw payload/credentials; job/batch IDs cần policy truy cập và retention. Nếu error category UNKNOWN, log cần phân biệt nó với THROTTLED_PARTIAL để không đánh mất vấn đề đối soát.
+Never log raw payloads/credentials; job/batch IDs require access and retention policies. When `errorCategory` is `UNKNOWN`, logs must distinguish it from `THROTTLED_PARTIAL` so reconciliation needs are never hidden.
 
-## 23. Kịch bản thử nghiệm: storage bắt đầu throttle
+## 23. Test Scenario: Storage Begins Throttling
 
-Giả sử bảng NoSQL xử lý ổn định ~400 writes/s trên workload đang chạy. Bốn worker cùng nhập mỗi worker 150 writes/s:
+Suppose a NoSQL table sustains ~400 writes/s on the active workload. Four workers each ingest 150 writes/s:
 
 ```text
 Offered load = 4 × 150 = 600 writes/s
-Goodput capacity ~400 writes/s (giả định đo được)
+Goodput capacity ~400 writes/s (assumed measured)
 
-Nếu không điều tiết:
-  backlog tối thiểu tăng ~200 writes/s
-  và retry có thể làm offered load còn lớn hơn.
+Without throttling:
+  backlog grows by at least ~200 writes/s
+  and retries push offered load even higher.
 ```
 
-Một policy thử nghiệm:
+An experimental policy:
 
 ```text
 Initial fleet budget = 300 writes/s
 Observe window = 5 seconds
 Healthy window count before increase = 3
 Overload response -> cut rate by 30%
-Healthy window -> increase cautiously (ví dụ +20 ops/s)
+Healthy window -> increase cautiously (e.g., +20 ops/s)
 Max in-flight batch calls = 16 fleet budget
 Per-job queue = bounded, durable
 Retry cap = 6 app attempts
@@ -1148,55 +1148,55 @@ Retry backoff cap = 2s, full jitter
 Overall batch deadline = 10s
 ```
 
-Con số minh họa để xây test; không phải cấu hình mặc định của bất cứ sản phẩm nào. Nếu SDK retries đã tốn phần đáng kể deadline, giảm application attempts. Nếu từng batch 25 writes tốn WCU biến động, phải dùng capacity-weighted budget.
+Numbers illustrate test setup only, not default settings for any product. If SDK retries consume substantial deadline budget, lower application attempts. If 25-write batches consume variable WCUs, use a capacity-weighted budget.
 
-### 23.1. Quan sát kết quả thử nghiệm
+### 23.1. Observing Test Outcomes
 
-| Giai đoạn | Mong đợi | Dấu hiệu cần sửa |
+| Phase | Expected | Warning sign needing fixes |
 | --- | --- | --- |
-| Tải dưới capacity | Throttle thấp, queue ổn định | Latency cao dù load thấp: query/pool/GC |
-| Bắt đầu quá tải | Controller giảm rate/concurrency có giới hạn | Retry tăng mà offered load không giảm |
-| Tải đã giảm | Goodput ổn định, pending giảm | Chỉ throttle giảm, pending age vẫn tăng |
-| Phục hồi | Tăng limit từ từ, không spike | Controller tăng ngay quá nhanh, lại 429 |
-| Lỗi node/partition | Phân loại đúng UNKNOWN/transient | Retry mù writes và duplicate/overwrite |
-| Backfill cùng user traffic | Reserved capacity cho user | Job nền làm user p99 vượt SLO |
+| Below capacity | Low throttling, flat queue | High latency under light load: query/pool/GC |
+| Overload begins | Controller trims rate/concurrency within bounds | Retries rise while offered load never drops |
+| Load eased | Goodput stabilizes, pending drains | Only throttling drops while pending age keeps rising |
+| Recovery | Limit climbs slowly, no spikes | Controller ramps up too fast, immediately triggering 429s |
+| Node/partition fault | Properly classifies `UNKNOWN`/transient | Blindly retries writes causing duplicates/overwrites |
+| Backfill alongside user traffic | Capacity reserved for users | Background job pushes user p99 past SLO |
 
-### 23.2. Không dùng mỗi CPU để autoscale
+### 23.2. Never Autoscale Solely on CPU
 
-DB throttling có thể xuất hiện khi app CPU rất thấp (do app đang chờ I/O), và autoscaler theo CPU sẽ không thấy vấn đề. Ngược lại, CPU app cao do JSON serialization không có nghĩa DB cần tăng capacity. Cần quan sát **queue/goodput/error/DB metrics** phù hợp từng tài nguyên.
+DB throttling often occurs while app CPU is near zero (blocked waiting on I/O), hiding the bottleneck from CPU autoscalers. Conversely, high app CPU from JSON serialization does not mean the DB needs more capacity. Monitor **queue/goodput/error/DB metrics** matching each resource.
 
-## 24. Kiểm thử đơn vị và fault injection
+## 24. Unit Testing and Fault Injection
 
-Trọng tâm của bài không chỉ là “retry eventually succeeds”, mà là **không tạo thêm tải không kiểm soát và không phá dữ liệu**.
+The goal is not merely "retries eventually succeed," but **avoiding uncontrolled load amplification and data corruption**.
 
-| Kịch bản | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expected |
 | --- | --- | --- |
-| Token bucket đủ credits | Gửi trong quota | Được nhận |
-| Token bucket hết credits | Rate thấp, burst cao | Đợi có deadline hoặc trả RETRY_LATER |
-| Semaphore đầy | In-flight max=2, có 3 calls | Call thứ ba không vượt slots |
-| Queue đầy | Producer vượt service lâu dài | Reject/pause/durable handoff, không OOM |
-| BatchWrite partial | 25 ops, 5 UnprocessedItems | Retry đúng 5, không gửi lại 20 |
-| BatchGet partial | 20 keys, 3 UnprocessedKeys | Không coi 3 keys là NOT_FOUND |
-| Error validation | Key/schema sai | Terminal/quarantine, không retry |
-| SDK throttle | Transient overload, retry policy | Bounded retries/backoff, giảm demand |
-| HTTP timeout sau gửi | Server đã commit, response mất | Outcome UNKNOWN; không retry destructive write mù |
-| Retry exhaustion | Pending không rỗng sau 6 attempts | PARTIAL có durable pending |
-| Jitter nhiều workers | 100 workers bị throttle cùng lúc | Retry times được giãn, không đồng pha hoàn toàn |
-| Adaptive AIMD | 429/throttle ratio tăng | Giảm nhanh, tăng chậm sau recovery |
-| Hot partition | 90% requests cùng key | Per-key limiter, không throttle nhầm toàn bộ |
-| Global fleet | 10 JVMs có local limiter | Tổng tải nằm trong fleet budget |
-| Redis INCR | ACK mất sau increment | Không làm tăng counter hai lần |
-| Cassandra timeout | Một số replicas có thể đã ghi | Không kết luận write chưa thực hiện |
-| MongoDB version conflict | Writer V12 trước retry V11 | Không ghi ngược |
-| Neo4j write callback retry | Side effect ngoài DB | Không publish trùng |
-| Search bulk HTTP 200 + item 429 | Một số items bị reject | Retry đúng retryable failed items |
-| Per-tenant fairness | Tenant A burst, B tương tác | B không bị starvation |
-| Client cancellation | Cancel khi request đang chạy | Không coi remote writes đã rollback |
-| Crash lúc pending | Worker restart | Recover không làm mất/nhân hiệu ứng nghiệp vụ |
-| Long overload | 10 phút không phục hồi | Queue age alert/DLQ phù hợp; không chờ vô hạn |
-| Rate controller oscillation | Recovery–throttle liên tục | Cooldown/hysteresis làm giảm dao động |
+| Token bucket has credits | Send within quota | Admitted |
+| Token bucket exhausted | Low rate, high burst | Waits up to deadline or returns `RETRY_LATER` |
+| Semaphore full | Max in-flight=2, 3 calls | Third call does not exceed slots |
+| Queue full | Producer outpaces service long-term | Reject/pause/durable handoff, no OOM |
+| `BatchWrite` partial | 25 ops, 5 `UnprocessedItems` | Retries only the 5, never resends 20 |
+| `BatchGet` partial | 20 keys, 3 `UnprocessedKeys` | Never treats the 3 keys as `NOT_FOUND` |
+| Validation error | Invalid key/schema | Terminal/quarantine, no retry |
+| SDK throttle | Transient overload, retry policy | Bounded retries/backoff, demand drops |
+| HTTP timeout post-send | Server committed, response lost | `UNKNOWN` outcome; no blind destructive write retry |
+| Retry exhaustion | Pending non-empty after 6 attempts | `PARTIAL` with durable pending state |
+| Jitter across workers | 100 workers throttled together | Retry times spread out rather than synchronizing |
+| Adaptive AIMD | 429/throttle ratio rises | Cuts quickly, grows slowly after recovery |
+| Hot partition | 90% requests hit same key | Per-key limiter isolates rather than throttling everything |
+| Global fleet | 10 JVMs with local limiters | Aggregate load stays within fleet budget |
+| Redis `INCR` | ACK lost after increment | Counter never increments twice |
+| Cassandra timeout | Some replicas may have written | Never concludes write never executed |
+| MongoDB version conflict | Writer V12 precedes retry V11 | No backward overwrite |
+| Neo4j write callback retry | External side effect | No duplicate publication |
+| Search bulk HTTP 200 + item 429 | Subset rejected | Retries only retryable failed items |
+| Per-tenant fairness | Tenant A bursts, B interactive | B does not starve |
+| Client cancellation | Cancel while request in-flight | Remote writes not assumed rolled back |
+| Crash while pending | Worker restarts | Recovers without losing/duplicating business effects |
+| Sustained overload | 10 minutes without recovery | Queue-age alerts/DLQ fire; never waits forever |
+| Rate controller oscillation | Repeated recovery–throttle cycles | Cooldown/hysteresis dampens oscillation |
 
-### 24.1. Test theo script cho partial response
+### 24.1. Scripted Test for Partial Responses
 
 ```text
 Given:
@@ -1205,215 +1205,214 @@ Given:
   attempt 2: unprocessed [E]
   attempt 3: unprocessed []
 When:
-  controlled retry chạy
+  controlled retry runs
 Then:
   sent attempts = [A,B,C,D,E] -> [B,E] -> [E]
   logical operations = 5
   confirmed operations = 5
   completed = true
-  backoff invoked giữa attempts 1/2 và 2/3
-  không gửi lại A,C,D sau attempt 1
+  backoff invoked between attempts 1/2 and 2/3
+  A,C,D never resent after attempt 1
 ```
 
-### 24.2. Test controller bằng fake clock
+### 24.2. Testing Controllers with a Fake Clock
 
-Để tránh flaky tests, tách `Clock/Ticker` hoặc `System.nanoTime` thành interface testable trong implementation thật. Unit test token refill/AIMD bằng fake clock, không dựa `Thread.sleep(1000)`; test integration mới dùng timing/backpressure thực.
+To avoid flaky tests, abstract `Clock/Ticker` or `System.nanoTime` behind a testable interface in production code. Unit-test token refill and AIMD using a fake clock instead of `Thread.sleep(1000)`; save real timing/backpressure for integration tests.
 
-### 24.3. Fault injection cho timeout sau commit
+### 24.3. Fault Injection for Post-Commit Timeouts
 
 ```text
 Given:
-  Product V7 write đã commit
-  response bị chặn trên mạng
-  Writer B commit V8
+  Product V7 write committed
+  response dropped on network
+  Writer B commits V8
 When:
-  Worker A muốn retry V7
+  Worker A wants to retry V7
 Then:
-  Không overwrite V8 nếu domain yêu cầu version monotonic
-  Outcome A được reconcile/mark UNKNOWN
-  Không publish completed event sai
+  Never overwrite V8 if domain requires monotonic versions
+  A's outcome reconciled/marked UNKNOWN
+  Never emit a false completed event
 ```
 
-Chỉ chạy fault injection trên môi trường test/staging được phép, không cố tạo dữ liệu hỏng trong production.
+Run fault injection only in authorized test/staging environments—never corrupt production data.
 
-## 25. Những sai lầm phổ biến
+## 25. Common Mistakes
 
-1. **Retry ngay khi bị throttle.** Làm tăng áp lực vốn đang quá tải.
-2. **Tăng threads để chữa pool/storage saturation.** Có thể làm p99 và timeout tệ hơn.
-3. **Chỉ giới hạn concurrency, không giới hạn rate.** Calls rất nhanh vẫn vượt quota.
-4. **Chỉ giới hạn rate, không giới hạn in-flight.** Calls chậm tích tụ thành hàng trăm requests.
-5. **Gộp mọi errors thành “retryable”.** Validation và conflicts không tự được sửa.
-6. **Dùng HTTP status 429 làm tín hiệu duy nhất.** DynamoDB và native drivers có taxonomy khác.
-7. **Retry toàn bộ batch sau partial response.** Gửi lại operations đã hoàn thành.
-8. **Coi timeout sau gửi là “không commit”.** Có thể duplicate hoặc overwrite.
-9. **Không kiểm tra kết quả từng item của bulk.** HTTP success có thể có partial errors.
-10. **Không có backoff hoặc không có jitter.** Thundering herd.
-11. **Có maxAttempts nhưng không có tổng deadline.** SDK timeout × app retries kéo dài vô hạn theo SLA.
-12. **SDK retry và app retry chồng nhiều tầng.** Retry amplification khó kiểm soát.
-13. **Không có durable pending/reconciliation.** JVM crash làm mất batch chưa xử lý.
-14. **Cho rằng token bucket giải quyết hot partition.** Quota toàn bảng khác phân phối theo key.
-15. **Lấy batch count làm thay cho actual capacity units/bytes.** Công việc mỗi request không đồng nhất.
-16. **Dùng Cassandra BATCH để tăng bulk throughput không có căn cứ.** Có thể làm coordinator nóng.
-17. **Dùng Redis pipeline và tưởng mọi lệnh atomic.** Cần hiểu command replies/transactions.
-18. **Coi Redis MOVED/ASK là server overload.** Chúng phục vụ routing.
-19. **Đưa dữ liệu đã xóa/bị thu hồi vào retry queue rồi ghi lại.** Cần version/tombstone guard.
-20. **Tăng số workers theo backlog khi bottleneck là storage.** Autoscaling làm tăng tải.
-21. **Cho rate limiter per HTTP request.** Mỗi request tạo quota riêng, không có hiệu lực tổng.
-22. **Có queue không giới hạn.** Giữ mọi lỗi trong RAM, cuối cùng OOM.
-23. **Dùng Reactor limitRate như ops-per-second limiter.** Chỉ là demand/backpressure policy.
-24. **Gọi Thread.sleep trên event loop.** Chặn I/O cho các requests khác.
-25. **Không biết thành công đo theo ACK hay business effect.** Goodput bị thổi phồng.
-26. **AIMD tăng quá nhanh hoặc giảm mọi thông số cùng lúc.** Oscillation hoặc mất throughput.
-27. **Không có per-tenant fairness.** Một job nền chiếm hết capacity.
-28. **Dùng error rate trung bình che đuôi p99.** Nhóm keys nhỏ vẫn có thể đói dài.
-29. **Không bảo vệ version khi replay Put/Delete.** Late retry phá trạng thái mới.
-30. **Không xem queue age khi throttle giảm.** Có thể SLO vẫn đang thất bại.
+1. **Retrying immediately on throttle.** Multiplies pressure on an already overloaded store.
+2. **Adding threads to cure pool/storage saturation.** Worsens p99 and timeouts.
+3. **Limiting concurrency without limiting rate.** Very fast calls still blow past quotas.
+4. **Limiting rate without limiting in-flight.** Slow calls pile up into hundreds of pending requests.
+5. **Lumping all errors into "retryable."** Validation and conflicts never heal on retry.
+6. **Using HTTP 429 as the only overload signal.** DynamoDB and native drivers use different taxonomies.
+7. **Retrying the entire batch after a partial response.** Re-executes already-completed operations.
+8. **Treating post-send timeouts as "uncommitted."** Causes duplicates or stale overwrites.
+9. **Ignoring per-item bulk results.** HTTP success can hide partial item errors.
+10. **Omitting backoff or jitter.** Triggers thundering herds.
+11. **Having `maxAttempts` without an overall deadline.** SDK timeouts × app retries overrun SLAs.
+12. **Stacking SDK retries and app retries across layers.** Uncontrolled retry amplification.
+13. **Lacking durable pending/reconciliation state.** JVM crashes lose unprocessed batches.
+14. **Assuming a token bucket fixes hot partitions.** Table-wide quotas differ from key-level skew.
+15. **Substituting batch count for capacity units/bytes.** Work per request is non-uniform.
+16. **Using Cassandra `BATCH` blindly to raise bulk throughput.** Overloads coordinators.
+17. **Assuming Redis pipelines are atomic.** Requires checking command replies/transactions.
+18. **Treating Redis `MOVED`/`ASK` as overload.** They are cluster routing signals.
+19. **Re-queueing deleted/revoked items and writing them back.** Needs version/tombstone guards.
+20. **Scaling workers up on backlog when storage is the bottleneck.** Autoscaling amplifies load.
+21. **Creating a rate limiter per HTTP request.** Every request gets its own quota with zero global effect.
+22. **Using unbounded queues.** Buffers failures in RAM until OOM.
+23. **Using Reactor `limitRate` as an ops/s limiter.** It only controls demand/prefetch.
+24. **Calling `Thread.sleep` on an event loop.** Stalls I/O across unrelated requests.
+25. **Confusing ACKed throughput with business goodput.** Inflates apparent success.
+26. **Ramping AIMD too fast or adjusting every knob together.** Oscillations or collapsed throughput.
+27. **Lacking per-tenant fairness.** One background job starves interactive users.
+28. **Letting average error rates mask p99 tails.** Small key groups still starve silently.
+29. **Lacking version guards on Put/Delete replays.** Late retries clobber newer state.
+30. **Ignoring queue age when throttles drop.** SLOs may still be failing.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-**Bối cảnh:** Java service đồng bộ 200.000 Product records: MongoDB là source, Redis cache, Cassandra giữ activity theo key và Neo4j lưu quan hệ; một nhánh indexer cũng ghi vào DynamoDB/Search. Worker chạy song song và nhận signals quá tải. Nhiệm vụ không chỉ tăng tốc import mà phải giữ source version, tránh duplicate và đạt SLO completion.
+**Context:** A Java service syncs 200,000 `Product` records: MongoDB is the source, Redis caches, Cassandra stores keyed activity, and Neo4j stores relationships; an indexer branch also writes to DynamoDB/Search. Workers run in parallel and receive overload signals. The goal is not just faster imports, but preserving source versions, preventing duplicates, and meeting completion SLOs.
 
-### Bài tập A — Phân loại phản hồi
+### Exercise A — Classifying Responses
 
-Cho các phản hồi:
+Given these responses:
 
 ```text
 A. DynamoDB BatchWriteItem:
    HTTP 200, UnprocessedItems=5/25.
 
 B. MongoDB:
-   duplicate key khi insert.
+   duplicate key on insert.
 
 C. Cassandra:
-   WriteTimeout sau khi request đã gửi.
+   WriteTimeout after request sent.
 
 D. Elasticsearch bulk:
    HTTP 200, 1 item 429, 1 item mapping error.
 
 E. Redis:
-   MOVED đến node cluster khác.
+   MOVED to another cluster node.
 
 F. Neo4j:
    write transaction transient error.
 ```
 
-Với từng trường hợp, xác định có phải **capacity overload** hay không, có subset rõ ràng hay outcome UNKNOWN, và khi nào retry được. Đề xuất telemetry và policy phân loại của đúng driver/version.
+For each case, determine whether it indicates **capacity overload**, whether a clean subset exists or the outcome is `UNKNOWN`, and when retries are valid. Propose telemetry and a classification policy matching the exact driver/version.
 
-### Bài tập B — Thiết kế gate và retry Java
+### Exercise B — Designing a Java Gate and Retrier
 
-Xây một `BatchDispatcher` Java 17 gồm:
+Build a Java 17 `BatchDispatcher` with:
 
-- Shared TokenBucket theo resource và cost per request.
-- Semaphore/Bulkhead với queue wait deadline.
-- Max request/bytes/batch validation.
-- Full jitter exponential backoff.
-- Retry đúng subset xác nhận chưa xử lý.
-- Phân loại transient/terminal/unknown outcome.
-- Metrics attempts, pending, confirmed, queue age, p95/p99.
-- Durable job state sau partial response.
+- Shared `TokenBucket` per resource and request cost.
+- Semaphore/Bulkhead with queue wait deadline.
+- Max request/byte/batch validation.
+- Full-jitter exponential backoff.
+- Selective retry of confirmed unprocessed subsets.
+- Transient/terminal/unknown outcome classification.
+- Metrics for attempts, pending, confirmed, queue age, and p95/p99.
+- Durable job state after partial responses.
 
-Viết unit tests bằng fake clock, injected fake storage client và assertions trên chuỗi batch sizes/IDs gửi qua mạng.
+Write unit tests using a fake clock, an injected fake storage client, and assertions on the exact sequence of batch sizes/IDs sent over the wire.
 
-### Bài tập C — Tính capacity và concurrency
+### Exercise C — Capacity and Concurrency Math
 
-Một bảng xử lý trung bình 800 write units/s. Trung bình mỗi operation cần 2 units; một index phụ cũng có chi phí đáng kể. API dự kiến gửi 1.000 operations/s.
+A table sustains 800 write units/s on average. Each operation averages 2 units; a secondary index also incurs significant write cost. The API projects sending 1,000 operations/s.
 
-1. Vì sao gửi 1.000 ops/s có thể vượt capacity dù số batch chỉ 40/s?
-2. Nếu 100 req/s và latency trung bình 80 ms, dùng Little's Law ước lượng concurrency tối thiểu ở trạng thái ổn định.
-3. Nếu latency p99 tăng lên 2 giây, có nên tăng concurrent requests ngay?
-4. Đề xuất quota per-job/per-tenant và rate adaptation, nêu cần đo thêm loại capacity nào.
+1. Why can sending 1,000 ops/s breach capacity even if batch rate is only 40/s?
+2. Given 100 req/s and 80 ms average latency, use Little's Law to estimate minimum steady-state concurrency.
+3. If p99 latency climbs to 2 seconds, should concurrent requests immediately increase?
+4. Propose per-job/per-tenant quotas and rate adaptation, noting what extra capacity metrics are needed.
 
-### Bài tập D — Thiết kế AIMD
+### Exercise D — Designing AIMD
 
-Tạo controller có `minLimit=4`, `maxLimit=64`:
+Build a controller with `minLimit=4`, `maxLimit=64`:
 
-- Khi overload ratio vượt 5% trong một cửa sổ đánh giá, giảm multiplicative.
-- Khi khỏe liên tiếp ba cửa sổ, tăng additive.
-- Có cooldown/hysteresis.
-- Không tăng ngay trong khi queue latency/p99 vượt ngân sách.
-- So sánh điều chỉnh **rate** với điều chỉnh **in-flight concurrency**.
+- When overload ratio exceeds 5% in an evaluation window, perform multiplicative decrease.
+- After three consecutive healthy windows, perform additive increase.
+- Include cooldown/hysteresis.
+- Never increase while queue latency/p99 exceeds budget.
+- Compare tuning **rate** vs. tuning **in-flight concurrency**.
 
-Mô phỏng 10 phút load tăng giảm. Vẽ limit, throttle ratio, goodput và queue age, giải thích dao động.
+Simulate 10 minutes of rising and falling load. Plot limit, throttle ratio, goodput, and queue age, explaining oscillations.
 
-### Bài tập E — Phân biệt partial và unknown
+### Exercise E — Distinguishing Partial from Unknown
 
-Batch 25 writes:
+Batch of 25 writes:
 
 ```text
 Attempt1: 20 processed, 5 unprocessed
-Attempt2: server có thể xử lý 3/5 nhưng response mất
-Attempt3: worker restart
+Attempt2: server may have processed 3/5 yet response lost
+Attempt3: worker restarted
 ```
 
-Nêu chính xác thông tin **biết chắc**, **chưa biết** và policy phục hồi. Thiết kế operation IDs/version guard để không replay 20 operations đã xác nhận và không ghi đè bản mới khi đối soát 5 operations có kết quả chưa rõ.
+State exactly what is **known**, **unknown**, and the recovery policy. Design operation IDs/version guards so the 20 confirmed operations never replay and reconciling the 5 undetermined operations never overwrites newer state.
 
-### Bài tập F — Per-key ordering và hot partition
+### Exercise F — Per-Key Ordering and Hot Partitions
 
-Một Product có V8/V9/V10 trong queue; V9 bị throttle, V10 áp trước. Retry V9 sau 15 giây.
+A `Product` has V8/V9/V10 in queue; V9 throttles, while V10 applies first. V9 retries 15 seconds later.
 
-- Khi nào có thể bỏ V9 an toàn, khi nào phải replay delta?
-- Dùng conditional update/version ở MongoDB và một store thứ hai ra sao?
-- Nếu 90% writes dồn một tenant hot key, điều tiết theo tenant/key khác global limiter thế nào?
-- Làm sao không để tenant khác bị starvation?
+- When can V9 be safely skipped, and when must a delta replay?
+- How do you implement conditional updates/versions in MongoDB and a second store?
+- If 90% of writes hit one hot tenant key, how does per-tenant/key throttling differ from a global limiter?
+- How do you prevent other tenants from starving?
 
-### Bài tập G — Reactor backpressure và worker scale
+### Exercise G — Reactor Backpressure and Worker Scaling
 
-Triển khai consumer đọc event bằng Reactor:
+Implement a reactive event consumer with Reactor:
 
-1. Dùng `flatMap` có giới hạn concurrency.
-2. Áp rate gate thực sự, không chỉ `limitRate`.
-3. Dùng bounded queue hoặc broker demand control.
-4. Thêm retry policy cho read vs write, có cancellation/deadline.
-5. Mô phỏng storage throttle kéo dài và consumer scale-out.
-6. Đo offered load, goodput, pending age và retry amplification.
+1. Use `flatMap` with bounded concurrency.
+2. Enforce a real rate gate, not merely `limitRate`.
+3. Use a bounded queue or broker demand control.
+4. Add read vs. write retry policies with cancellation/deadlines.
+5. Simulate sustained storage throttling and consumer scale-out.
+6. Measure offered load, goodput, pending age, and retry amplification.
 
-Giải thích vì sao worker autoscaling dựa duy nhất trên queue depth có thể tạo retry storm.
+Explain why autoscaling workers solely on queue depth can trigger a retry storm.
 
-### Bài tập H — Kiểm thử vận hành
+### Exercise H — Operational Testing
 
-Trên staging, tạo ba mức tải: dưới quota, gần quota và vượt quota. Mỗi mức chạy ít nhất một kịch bản với 429/throttling, partial success và timeout after commit. Kiểm tra:
+In staging, run three load tiers: below quota, near quota, and above quota. Test at least one scenario each for 429/throttling, partial success, and post-commit timeouts. Verify:
 
-- Không có mất event, duplicate business effect hoặc stale overwrite.
-- Queue/deadline có giới hạn.
-- Backoff có jitter và không đồng pha.
-- Goodput phục hồi sau khi giảm tải.
-- Cảnh báo bật khi pending age/p99 vượt SLO.
-- Chuyển PARTIAL/UNKNOWN sang COMPLETED có **bằng chứng**.
+- Zero dropped events, duplicate business effects, or stale overwrites.
+- Bounded queues/deadlines.
+- Jittered, desynchronized backoff.
+- Goodput recovers once load subsides.
+- Alerts fire when pending age/p99 breach SLO.
+- Transitions from `PARTIAL`/`UNKNOWN` to `COMPLETED` have **evidence**.
 
-**Tiêu chí chấm:** Bài làm phải chứng minh **throttle feedback dẫn tới giảm offered load**, giữ **progress theo từng operation**, tách **partial xác định** và **unknown**, không retry terminal lỗi, có **version/idempotency guard**, và đo **business goodput + queue age** thay vì chỉ số attempts.
+**Grading criteria:** submissions must demonstrate that **throttle feedback reduces offered load**, preserves **per-operation progress**, separates **known partials** from **unknowns**, avoids retrying terminal errors, enforces **version/idempotency guards**, and measures **business goodput + queue age** rather than attempt counts alone.
 
-## 27. Checklist trước khi bật batch ingestion ở production
+## 27. Checklist Before Enabling Batch Ingestion in Production
 
-- [ ] Đã xác định storage capacity/resource bottleneck từ metrics thật, không chỉ nhìn exception.
-- [ ] Đã phân biệt overload, terminal validation, conflict, transient failover và timeout outcome unknown.
-- [ ] Batch size/count/bytes/estimated capacity đáp ứng giới hạn API.
-- [ ] Gộp requests không làm mất operation identity, sourceVersion và correlation.
-- [ ] Có shared rate limiter và in-flight bulkhead; không tạo limiter mới cho mỗi HTTP request.
-- [ ] Có bounded/durable queue, policy reject/pausing/priority khi đầy.
-- [ ] Rate budget được chia hợp lý theo instance, store/table/index và tenant.
-- [ ] Có chính sách xử lý hot partition/hot key và fairness.
-- [ ] Retry chỉ phần đã được **response rõ ràng** đánh dấu chưa xử lý.
-- [ ] Xác minh per-item result của bulk/API phù hợp.
-- [ ] Có exponential backoff + jitter, attempt cap và tổng deadline.
-- [ ] Khi provider có retry hint hợp lệ, có policy tôn trọng trong deadline.
-- [ ] SDK retry và application retries được thống kê chung để tránh amplification.
-- [ ] Không retry validation, authorization hay business conflict như lỗi quá tải.
-- [ ] Timeout sau khi gửi được coi có thể UNKNOWN; có idempotency/reconciliation.
-- [ ] Conditional version/CAS/operation ledger ngăn ghi ngược khi retry muộn.
-- [ ] Không dùng Cassandra logged batch làm throughput optimization mặc định.
-- [ ] Redis pipeline và các operations không idempotent được xử lý đúng response/replay semantics.
-- [ ] Reactive Streams backpressure không bị hiểu nhầm là request-per-second limiter.
-- [ ] Không sleep/block event-loop; hạn chế driver pool, heap và buffer.
-- [ ] AIMD/adaptive control có bounds/cooldown/hysteresis; có thể rollback cấu hình.
-- [ ] Rate limit không bị bypass ở các code paths khác (HTTP, workers, scheduled jobs).
-- [ ] Có quan sát goodput, offered load, retry amplification, throttle ratio, p95/p99 và queue age.
-- [ ] Có cảnh báo starvation, DLQ và oldest pending age, không chỉ lỗi trung bình.
-- [ ] Không ACK queue trước khi có durable handoff hoặc confirmed completion đúng contract.
-- [ ] Client cancellation không được diễn giải thành DB write rollback.
-- [ ] Có test partial response, missing ACK, duplicate, stale version và concurrent writers.
-- [ ] Có fault/load test quá tải kéo dài, hồi phục và sự cố node/partition.
-- [ ] Không phát “job completed” khi còn pending/unknown operations.
-- [ ] Có quy trình vận hành để tăng capacity, sửa partition keys/index/query hoặc giảm nguồn tải khi throttle kéo dài.
+- [ ] Storage capacity/resource bottlenecks identified from real metrics, not just exceptions.
+- [ ] Overload, terminal validation, conflicts, transient failovers, and unknown timeout outcomes clearly separated.
+- [ ] Batch sizes/counts/bytes/estimated capacity comply with API limits.
+- [ ] Request grouping preserves operation identity, `sourceVersion`, and correlation.
+- [ ] Shared rate limiter and in-flight bulkhead exist; no per-HTTP-request limiters.
+- [ ] Bounded/durable queues with explicit reject/pause/priority policies when full.
+- [ ] Rate budgets fairly allocated across instances, stores/tables/indexes, and tenants.
+- [ ] Hot partition/hot key handling and fairness policies in place.
+- [ ] Retries target only items **explicitly** marked unprocessed in valid responses.
+- [ ] Per-item bulk/API results verified appropriately.
+- [ ] Exponential backoff + jitter, attempt cap, and overall deadline enforced.
+- [ ] Valid provider retry hints honored within overall deadlines.
+- [ ] SDK retries and app retries accounted for together to avoid amplification.
+- [ ] Validation, authorization, and business conflicts never retried as overload.
+- [ ] Post-send timeouts treated as potentially `UNKNOWN` with idempotency/reconciliation.
+- [ ] Conditional versions/CAS/operation ledgers prevent backward writes on late retries.
+- [ ] Cassandra logged batches not used as a default throughput optimization.
+- [ ] Redis pipelines and non-idempotent commands handle replies/replay semantics properly.
+- [ ] Reactive Streams backpressure not mistaken for a requests-per-second limiter.
+- [ ] No sleeping/blocking on event loops; driver pools, heap, and buffers bounded.
+- [ ] AIMD/adaptive control has bounds/cooldown/hysteresis and quick config rollback.
+- [ ] Rate limits cannot be bypassed across other code paths (HTTP, workers, scheduled jobs).
+- [ ] Goodput, offered load, retry amplification, throttle ratio, p95/p99, and queue age observed.
+- [ ] Starvation, DLQ, and oldest-pending-age alerts active—not only average error rate.
+- [ ] Queues never ACKed prior to durable handoff or contract-confirmed completion.
+- [ ] Client cancellations never interpreted as DB write rollbacks.
+- [ ] Partial responses, lost ACKs, duplicates, stale versions, and concurrent writers tested.
+- [ ] Fault/load tests cover sustained overload, recovery, and node/partition failures.
+- [ ] "Job completed" never emitted while pending/unknown operations remain.
+- [ ] Operational runbook exists to scale capacity, fix partition keys/indexes/queries, or shed upstream load during prolonged throttling.
 
-**Tiêu chí hoàn thành:** Khi một NoSQL store trả tín hiệu quá tải trong lúc Java xử lý batch, bạn phải trả lời được **(1)** tín hiệu nào là throttling thật và phần nào đã xử lý, **(2)** vì sao cần phối hợp rate limiter, concurrency gate, queue và backoff, **(3)** retry subset/UNKNOWN outcome được xử lý ra sao mà không làm sai dữ liệu, **(4)** điều khiển tải được điều chỉnh theo capacity/partition/tenant thế nào và **(5)** metrics/fault tests nào chứng minh goodput, pending age và tính đúng đắn thực sự cải thiện. Nếu chỉ tăng retries hoặc thread count mà không chứng minh được năm điều đó, hệ thống chưa có chiến lược điều tiết tốc độ an toàn.
-
+**Completion criteria:** When a NoSQL store signals overload during Java batch processing, you must be able to answer **(1)** which signals indicate true throttling and what already processed, **(2)** why rate limiters, concurrency gates, queues, and backoff must work together, **(3)** how subset retries and `UNKNOWN` outcomes are handled without corrupting data, **(4)** how load control adapts by capacity/partition/tenant, and **(5)** which metrics and fault tests prove goodput, pending age, and correctness actually improved. If you merely raise retries or thread counts without proving these five points, the system lacks a safe throttling strategy.

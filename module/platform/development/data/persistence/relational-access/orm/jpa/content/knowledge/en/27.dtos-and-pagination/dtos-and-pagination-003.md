@@ -1,10 +1,10 @@
-# Đọc kết quả nhiều cột bằng Tuple và kiểu dữ liệu rõ ràng trong JPA
+# Reading Multi-Column Results Using Tuple and Explicit Data Types in JPA
 
-Trong Java Persistence API (JPA), không phải truy vấn nào cũng cần trả về cả một entity. Một trang danh sách đơn hàng có thể chỉ cần mã đơn, tên khách hàng, trạng thái và tổng tiền. Một báo cáo có thể chỉ cần trạng thái, số đơn và tổng doanh thu. Nếu tải nguyên entity graph cho các nhu cầu này, ứng dụng có thể phải đọc nhiều cột, quản lý nhiều entity và vô tình phát sinh truy vấn phụ khi truy cập quan hệ.
+In the Java Persistence API (JPA), not every query needs to return an entire entity. An order list page may only need the order number, customer name, status, and total amount. A report may only need the status, order count, and total revenue. Loading full entity graphs for such requirements can force the application to read unnecessary columns, manage many entities, and accidentally trigger secondary queries when accessing relationships.
 
-Một lựa chọn là **projection nhiều cột**: câu truy vấn chỉ chọn những biểu thức cần thiết. Với Criteria API của Jakarta Persistence, **`Tuple`** cung cấp một cách đọc các cột kết quả thông qua **alias**, **chỉ số** hoặc chính **`TupleElement<T>`**, thay vì phải tự nhớ vị trí trong mảng `Object[]`.
+One alternative is **multi-column projection**: the query selects only the required expressions. With the Jakarta Persistence Criteria API, **`Tuple`** provides a way to read result columns by **alias**, **index**, or the **`TupleElement<T>`** itself, rather than tracking positions in an `Object[]` array.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -29,28 +29,28 @@ for (Tuple row : rows) {
 }
 ```
 
-Thay vì viết `(Long) row[0]`, `(OrderStatus) row[1]` và `(BigDecimal) row[2]`, ta có thể đọc theo **tên cột logic** và nêu rõ **kiểu Java mong đợi**. Dẫu vậy, typed getter **không tự chuyển mọi kiểu dữ liệu**, cũng không loại bỏ nhu cầu kiểm tra `null`, thiết kế alias nhất quán và xác minh hành vi provider.
+Instead of writing `(Long) row[0]`, `(OrderStatus) row[1]`, and `(BigDecimal) row[2]`, you can read by **logical column name** and specify the **expected Java type**. Even so, typed getters **do not automatically convert arbitrary data types**, nor do they eliminate the need for `null` checks, consistent alias design, and verifying provider behavior.
 
-Bài học thuộc chương **DTO và phân trang** của module *Data Persistence Relational Access ORM JPA*. Nội dung tập trung vào cách tạo và đọc nhiều cột với `Tuple`, phân biệt `Tuple` với `Object[]` và DTO, xử lý alias/index/type/null, JOIN, GROUP BY, aggregate, pagination và các lỗi thường gặp.
+This lesson belongs to the **DTOs and Pagination** chapter of the *Data Persistence Relational Access ORM JPA* module. It focuses on creating and reading multi-column results with `Tuple`, distinguishing `Tuple` from `Object[]` and DTOs, handling aliases/indices/types/nulls, `JOIN`, `GROUP BY`, aggregates, pagination, and common pitfalls.
 
-> Mã minh họa sử dụng `jakarta.persistence.*` và `jakarta.persistence.criteria.*`. Với dự án JPA cũ, namespace có thể là `javax.persistence.*`. Các đoạn mã được trình bày như những ví dụ độc lập để người học lắp vào persistence unit và entity model tương ứng.
+> Code examples use `jakarta.persistence.*` and `jakarta.persistence.criteria.*`. For older JPA projects, the namespace may be `javax.persistence.*`. Code snippets are presented as standalone examples to integrate into your persistence unit and entity model.
 
 ---
 
-## 1. Vì sao cần kết quả nhiều cột?
+## 1. Why Are Multi-Column Results Needed?
 
-Giả sử người dùng mở trang “Đơn hàng của tôi”. API chỉ cần:
+Suppose a user opens the "My Orders" page. The API only needs:
 
 - Order ID.
-- Mã đơn.
-- Trạng thái.
-- Tên khách hàng.
-- Tổng tiền.
-- Ngày tạo.
+- Order number.
+- Status.
+- Customer name.
+- Total amount.
+- Creation date.
 
-Nếu truy vấn `select o from SalesOrder o`, JPA thường tải những thuộc tính persistent của Order cần thiết để dựng entity. Sau đó gọi `order.getCustomer().getName()` có thể kích hoạt lazy loading hoặc cần fetch plan riêng.
+If you query `select o from SalesOrder o`, JPA typically loads all persistent attributes of `Order` needed to build the entity. Calling `order.getCustomer().getName()` afterward can trigger lazy loading or require a separate fetch plan.
 
-Một projection phù hợp hơn về ý định:
+A projection better matching the intent:
 
 ```jpql
 select
@@ -66,21 +66,21 @@ where o.tenantId = :tenant
 order by o.createdAt desc, o.id desc
 ```
 
-Truy vấn này không yêu cầu nhận nguyên một đối tượng Order để sửa và quản lý vòng đời; nó yêu cầu **sáu giá trị trên mỗi dòng kết quả**.
+This query does not ask for a full `Order` object to mutate and manage its lifecycle; it asks for **six values per result row**.
 
-Có ba kiểu biểu diễn phổ biến ở tầng JPA:
+There are three common representations at the JPA layer:
 
-| Dạng kết quả | Ví dụ | Khi nào phù hợp |
+| Result Form | Example | When Appropriate |
 |---|---|---|
-| `Object[]` | `row[0]`, `row[1]` | Truy vấn nhỏ/legacy, chấp nhận cast và phụ thuộc vị trí |
-| `Tuple` | `row.get("orderId", Long.class)` | Criteria projection động, tập cột có alias, xử lý kết quả linh hoạt |
-| DTO/record | `new OrderSummary(...)` | Contract ổn định giữa repository và service/API |
+| `Object[]` | `row[0]`, `row[1]` | Small/legacy queries where casting and positional coupling are acceptable |
+| `Tuple` | `row.get("orderId", Long.class)` | Dynamic Criteria projections, aliased column sets, flexible result handling |
+| DTO/record | `new OrderSummary(...)` | Stable contracts between repository and service/API |
 
-**Tuple nằm giữa mảng giá trị thô và DTO có cấu trúc rõ.** Nó giúp đọc từng biểu thức có tên/kiểu, nhưng không thay thế hoàn toàn DTO trong thiết kế API dài hạn.
+**`Tuple` sits between raw value arrays and explicitly structured DTOs.** It enables reading named/typed expressions, though it does not fully replace DTOs in long-term API design.
 
-## 2. Mô hình dữ liệu xuyên suốt bài học
+## 2. Data Model Used Throughout the Lesson
 
-Ta sử dụng Customer và SalesOrder; một Order có thể có nhiều OrderLine để giải thích tình huống JOIN làm nhân bản dòng.
+We use `Customer` and `SalesOrder`; an `Order` can have multiple `OrderLine`s to illustrate how `JOIN` causes row multiplication.
 
 ```text
            Customer
@@ -248,41 +248,41 @@ public class OrderLine {
 }
 ```
 
-Các quan hệ trong ví dụ:
+Relationships in the example:
 
-- `SalesOrder.customer` là association đơn (many-to-one).
-- `SalesOrder.lines` là collection (one-to-many).
-- `SalesOrder.totalAmount` là `BigDecimal`, không phải `double`.
-- `SalesOrder.createdAt` là `Instant`.
-- `SalesOrder.status` là enum `OrderStatus` được lưu dạng chuỗi qua `@Enumerated`.
+- `SalesOrder.customer` is a singular (many-to-one) association.
+- `SalesOrder.lines` is a collection (one-to-many).
+- `SalesOrder.totalAmount` is `BigDecimal`, not `double`.
+- `SalesOrder.createdAt` is `Instant`.
+- `SalesOrder.status` is the `OrderStatus` enum stored as a string via `@Enumerated`.
 
-### 2.4. Dữ liệu mẫu
+### 2.4. Sample Data
 
-Giả sử database có:
+Suppose the database contains:
 
-| ID | Mã đơn | Khách hàng | Trạng thái | Tổng tiền |
+| ID | Order Number | Customer | Status | Total Amount |
 |---:|---|---|---|---:|
 | 101 | SO-101 | An | PAID | 250000.00 |
-| 102 | SO-102 | Bình | NEW | 80000.00 |
+| 102 | SO-102 | Binh | NEW | 80000.00 |
 | 103 | SO-103 | An | PAID | 340000.00 |
 | 104 | SO-104 | Chi | CANCELLED | 50000.00 |
 
-Và:
+And:
 
-| Order ID | Số OrderLine |
+| Order ID | OrderLine Count |
 |---:|---:|
 | 101 | 2 |
 | 102 | 0 |
 | 103 | 3 |
 | 104 | 1 |
 
-Từ đây ta có thể kiểm tra các projection đơn giản, phép tổng hợp và tác động của JOIN collection.
+From here, we can test simple projections, aggregations, and the effects of collection `JOIN`s.
 
 ---
 
-## 3. Chọn nhiều cột bằng JPQL thường trả Object[]
+## 3. Selecting Multiple Columns in JPQL Usually Returns Object[]
 
-Một JPQL query chọn nhiều biểu thức:
+A JPQL query selecting multiple expressions:
 
 ```java
 List<?> rows = em.createQuery(
@@ -302,7 +302,7 @@ for (Object item : rows) {
 }
 ```
 
-Hình dạng một dòng:
+Shape of a single row:
 
 ```text
 Object[]
@@ -311,64 +311,64 @@ Object[]
  +-- [2] BigDecimal  -> totalAmount
 ```
 
-Đây là cách tiếp cận hợp lệ cho kết quả nhiều biểu thức trong JPQL. Tuy nhiên:
+This is a valid approach for multi-expression results in JPQL. However:
 
-1. Phải nhớ **vị trí** từng field.
-2. Đổi thứ tự SELECT nhưng quên đổi chỉ số đọc có thể gây lỗi khó phát hiện.
-3. Mỗi lần đọc thường phải **cast thủ công**.
-4. Người đọc code không thấy ngay `row[2]` có ý nghĩa gì.
-5. Nếu hai cột cùng kiểu, đảo vị trí có thể không gây `ClassCastException` mà dữ liệu vẫn sai.
-6. Khi kết quả có nhiều trường tùy chọn, logic đọc `Object[]` thường khó bảo trì.
+1. You must remember the **position** of each field.
+2. Reordering the `SELECT` clause while forgetting to update read indices can cause subtle bugs.
+3. Each read usually requires a **manual cast**.
+4. Readers of the code cannot immediately tell what `row[2]` means.
+5. If two columns have the same type, swapping positions will not trigger `ClassCastException`, yet the data is silently wrong.
+6. When results have many optional fields, `Object[]` reading logic becomes hard to maintain.
 
-Chẳng hạn:
+For instance:
 
 ```jpql
 select o.orderNumber, c.name
 from SalesOrder o join o.customer c
 ```
 
-Hai giá trị đều là `String`. Nếu code vô tình đọc `row[0]` như tên khách hàng và `row[1]` như mã đơn, chương trình có thể chạy nhưng hiển thị dữ liệu đảo ngược.
+Both values are `String`. If code accidentally reads `row[0]` as customer name and `row[1]` as order number, the program runs but displays swapped values.
 
-**`Tuple` giúp làm rõ kết quả nhiều cột bằng tên logic của selection, giảm phụ thuộc vào vị trí mảng.**
+**`Tuple` clarifies multi-column results using logical selection names, reducing dependence on array indices.**
 
-### 3.1. JPQL và Tuple: lựa chọn portable
+### 3.1. JPQL and Tuple: The Portable Choice
 
-Một số provider hỗ trợ lấy `Tuple` trực tiếp từ JPQL thông qua những API/overload hoặc extension nhất định. Tuy nhiên, để hướng dẫn **cách xây Tuple rõ ràng theo Jakarta Persistence Criteria API**, bài này ưu tiên:
+Some providers support fetching `Tuple` directly from JPQL via specific APIs/overloads or extensions. However, to demonstrate **explicitly building `Tuple` via the Jakarta Persistence Criteria API**, this lesson prioritizes:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
 ```
 
-Đây là con đường chuẩn và dễ kiểm soát cho `Tuple` projection trong Criteria API. Không coi mọi cách viết `createQuery(jpql, Tuple.class)` đều tương thích như nhau với mọi JPA provider/version mà chưa kiểm chứng.
+This is the standard and well-controlled path for `Tuple` projection in the Criteria API. Do not assume `createQuery(jpql, Tuple.class)` behaves identically across all JPA providers/versions without verifying.
 
-Nếu query JPQL đã có contract cố định, **constructor expression** để trả DTO cũng là lựa chọn chuẩn và thường dễ đọc hơn.
+If a JPQL query already has a fixed contract, a **constructor expression** returning a DTO is also standard and often more readable.
 
-## 4. Tuple là gì?
+## 4. What Is a Tuple?
 
-`Tuple` là interface thuộc:
+`Tuple` is an interface in:
 
 ```java
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TupleElement;
 ```
 
-Mỗi `Tuple` biểu diễn **một dòng kết quả của một projection nhiều selection**, và cung cấp các thao tác truy cập giá trị:
+Each `Tuple` represents **one result row of a multi-selection projection**, providing operations to access values:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `tuple.get(int index)` | Lấy giá trị theo vị trí |
-| `tuple.get(int index, Class<X> type)` | Lấy theo vị trí và kiểm tra kiểu |
-| `tuple.get(String alias)` | Lấy theo alias |
-| `tuple.get(String alias, Class<X> type)` | Lấy theo alias với kiểu mong đợi |
-| `tuple.get(TupleElement<X> element)` | Lấy theo selection/tuple element tương ứng |
-| `tuple.toArray()` | Chuyển các giá trị thành `Object[]` theo thứ tự |
-| `tuple.getElements()` | Xem metadata của các phần tử trong Tuple |
+| `tuple.get(int index)` | Retrieves value by position |
+| `tuple.get(int index, Class<X> type)` | Retrieves by position and checks type |
+| `tuple.get(String alias)` | Retrieves by alias |
+| `tuple.get(String alias, Class<X> type)` | Retrieves by alias with expected type |
+| `tuple.get(TupleElement<X> element)` | Retrieves by corresponding selection/tuple element |
+| `tuple.toArray()` | Converts values to `Object[]` in order |
+| `tuple.getElements()` | Inspects metadata of elements in the `Tuple` |
 
-**Tuple không phải entity.** Nó không có `@Id`, không được `EntityManager.persist` và không được dirty-check như entity. Nó chỉ là vật chứa các giá trị kết quả.
+**`Tuple` is not an entity.** It has no `@Id`, cannot be passed to `EntityManager.persist`, and is not dirty-checked like an entity. It is simply a container for result values.
 
-### 4.1. Một Tuple không phải toàn bộ kết quả
+### 4.1. One Tuple Is Not the Entire Result Set
 
-Một query trả 100 rows sẽ tạo `List<Tuple>` có 100 phần tử theo contract kết quả, mỗi Tuple là **một row**:
+A query returning 100 rows produces a `List<Tuple>` with 100 elements per the result contract, where each `Tuple` is **one row**:
 
 ```text
 List<Tuple>
@@ -382,23 +382,23 @@ List<Tuple>
   ...
 ```
 
-Không dùng một Tuple để đại diện cho toàn bộ tập dữ liệu.
+Do not use a single `Tuple` to represent the entire dataset.
 
-### 4.2. Tuple không phải Map<String,Object>
+### 4.2. Tuple Is Not a Map<String, Object>
 
-Mặc dù có thể truy cập bằng alias, `Tuple` không kế thừa `Map` và không có đầy đủ hợp đồng của Map như `keySet()`, `put()` hay `remove()`. Cũng không nên kỳ vọng có thể sửa các phần tử của Tuple rồi JPA tự cập nhật database.
+Although values can be accessed by alias, `Tuple` does not extend `Map` and lacks `Map` operations such as `keySet()`, `put()`, or `remove()`. Nor should you expect mutating elements of a `Tuple` to make JPA update the database.
 
-### 4.3. Tuple không tự có tên thuộc tính khi chưa đặt alias
+### 4.3. Tuple Does Not Automatically Have Property Names Without Aliases
 
-Một selection có thể có alias explicit hoặc không. Không nên phụ thuộc vào những alias provider tự sinh nếu cần đọc kết quả theo tên trong code lâu dài.
+A selection may or may not have an explicit alias. Do not rely on provider-generated aliases when reading results by name in long-lived code.
 
-**Nguyên tắc:** Nếu sẽ đọc bằng `tuple.get("orderId", ...)`, hãy chủ động khai báo `.alias("orderId")` trên selection tương ứng.
+**Rule:** If you intend to read using `tuple.get("orderId", ...)`, explicitly declare `.alias("orderId")` on the corresponding selection.
 
 ---
 
-## 5. Tạo CriteriaQuery<Tuple> bằng createTupleQuery()
+## 5. Creating CriteriaQuery<Tuple> with createTupleQuery()
 
-Đây là cách minh họa trực tiếp nhất.
+This is the most direct illustration.
 
 ```java
 import jakarta.persistence.*;
@@ -421,17 +421,17 @@ cq.multiselect(
 List<Tuple> results = em.createQuery(cq).getResultList();
 ```
 
-Giải thích:
+Explanation:
 
-1. `em.getCriteriaBuilder()` tạo builder.
-2. `cb.createTupleQuery()` khai báo result type là `Tuple`.
-3. `Root<SalesOrder>` biểu diễn entity nguồn ở FROM.
-4. `multiselect(...)` xác định **những biểu thức trả về**.
-5. `alias(...)` đặt tên logic cho từng selection.
-6. `em.createQuery(cq)` tạo typed query.
-7. `getResultList()` trả `List<Tuple>`.
+1. `em.getCriteriaBuilder()` creates the builder.
+2. `cb.createTupleQuery()` declares the result type as `Tuple`.
+3. `Root<SalesOrder>` represents the source entity in `FROM`.
+4. `multiselect(...)` specifies **the expressions to return**.
+5. `alias(...)` assigns a logical name to each selection.
+6. `em.createQuery(cq)` creates the typed query.
+7. `getResultList()` returns `List<Tuple>`.
 
-Đọc:
+Reading:
 
 ```java
 for (Tuple row : results) {
@@ -446,26 +446,26 @@ for (Tuple row : results) {
 }
 ```
 
-### 5.1. createQuery(Tuple.class) và createTupleQuery()
+### 5.1. createQuery(Tuple.class) vs createTupleQuery()
 
-Có thể khai báo theo dạng:
+You can declare it as:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createQuery(Tuple.class);
 ```
 
-Nhưng `cb.createTupleQuery()` làm ý định “truy vấn nhiều selection trả Tuple” rõ hơn và được thiết kế cho use case này.
+However, `cb.createTupleQuery()` makes the intent "multi-selection query returning `Tuple`" clearer and is specifically designed for this use case.
 
-### 5.2. multiselect là phần cấu thành của SELECT
+### 5.2. multiselect Forms the SELECT Clause
 
-`cq.multiselect(...)` khác với `cq.where(...)`:
+`cq.multiselect(...)` differs from `cq.where(...)`:
 
-- `multiselect` quyết định cột/biểu thức nào đi vào một Tuple.
-- `where` quyết định rows nào được trả về.
-- `orderBy` quyết định thứ tự.
-- `groupBy` quyết định mức độ tổng hợp.
+- `multiselect` decides which columns/expressions go into a `Tuple`.
+- `where` decides which rows are returned.
+- `orderBy` decides the ordering.
+- `groupBy` decides the aggregation level.
 
-Ví dụ có điều kiện:
+Example with a filter:
 
 ```java
 cq.multiselect(
@@ -478,11 +478,11 @@ cq.where(
 );
 ```
 
-Kết quả mỗi Tuple có hai giá trị, không phải mọi trường của SalesOrder.
+Each resulting `Tuple` holds two values, not all fields of `SalesOrder`.
 
-### 5.3. Dùng select(cb.tuple(...))
+### 5.3. Using select(cb.tuple(...))
 
-CriteriaBuilder có thể tạo compound selection `Tuple`:
+`CriteriaBuilder` can construct a compound `Tuple` selection:
 
 ```java
 cq.select(
@@ -494,13 +494,13 @@ cq.select(
 );
 ```
 
-`cb.tuple(...)` và `cq.multiselect(...)` đều dùng để diễn đạt nhiều selection trong một query kiểu Tuple. Nên chọn một phong cách thống nhất trong module/repository để code dễ bảo trì.
+Both `cb.tuple(...)` and `cq.multiselect(...)` express multiple selections in a `Tuple`-typed query. Pick one consistent style within a module/repository for maintainability.
 
-Không cố lồng một compound tuple selection vào `multiselect` theo cách không được Criteria contract hỗ trợ; mỗi selection của `multiselect` nên là những biểu thức phù hợp result shape mong muốn.
+Do not attempt to nest a compound tuple selection inside `multiselect` in ways unsupported by the Criteria contract; each selection in `multiselect` should match the desired result shape.
 
-## 6. Đọc theo alias: cách dễ hiểu nhất
+## 6. Reading by Alias: The Most Readable Approach
 
-Khi query:
+When querying:
 
 ```java
 cq.multiselect(
@@ -510,7 +510,7 @@ cq.multiselect(
 );
 ```
 
-bạn đọc:
+you read:
 
 ```java
 Long id = row.get("orderId", Long.class);
@@ -518,52 +518,52 @@ String orderNo = row.get("number", String.class);
 BigDecimal amount = row.get("amount", BigDecimal.class);
 ```
 
-Cách này làm rõ **ngữ nghĩa từng selection**.
+This makes **each selection's semantics explicit**.
 
-### 6.1. Alias là tên logic trong kết quả Criteria
+### 6.1. Alias Is a Logical Name in the Criteria Result
 
-Đoạn:
+The expression:
 
 ```java
 o.get("totalAmount").alias("amount")
 ```
 
-không đổi tên field Java `totalAmount`, không đổi tên cột SQL `total_amount` và không cập nhật entity mapping.
+does not rename the Java field `totalAmount`, does not rename the SQL column `total_amount`, and does not alter the entity mapping.
 
-`"amount"` chỉ là alias dùng để nhận diện selection trong kết quả Tuple.
+`"amount"` is solely an alias used to identify that selection in the `Tuple` result.
 
-Bốn tên khác nhau có thể đồng thời tồn tại:
+Four different names can coexist simultaneously:
 
-| Tầng | Ví dụ |
+| Layer | Example |
 |---|---|
 | Java entity attribute | `totalAmount` |
 | SQL column | `total_amount` |
 | Criteria Tuple alias | `amount` |
-| DTO field/API JSON field | `amount` hoặc `total` |
+| DTO field / API JSON field | `amount` or `total` |
 
-Chúng có thể được đặt giống nhau cho dễ hiểu nhưng không bắt buộc phải giống.
+They can share the same name for clarity, though it is not required.
 
-### 6.2. Đọc sai alias
+### 6.2. Reading the Wrong Alias
 
-Nếu query khai báo:
+If a query declares:
 
 ```java
 o.get("totalAmount").alias("amount")
 ```
 
-nhưng service đọc:
+but the service reads:
 
 ```java
 row.get("total", BigDecimal.class);
 ```
 
-thì `"total"` không phải alias đã khai báo. `Tuple` có thể ném `IllegalArgumentException` khi không tìm thấy alias.
+`"total"` is not a declared alias. `Tuple` may throw `IllegalArgumentException` when the alias is not found.
 
-**Không nên** catch lỗi alias rồi trả `null` một cách im lặng. Đó là lỗi hợp đồng giữa phần build query và phần đọc kết quả.
+**Do not** catch alias errors and silently return `null`. That is a contract bug between query construction and result reading.
 
-### 6.3. Alias nên duy nhất trong cùng Tuple
+### 6.3. Aliases Should Be Unique Within the Same Tuple
 
-Không viết:
+Do not write:
 
 ```java
 cq.multiselect(
@@ -572,9 +572,9 @@ cq.multiselect(
 );
 ```
 
-Các selection cùng compound selection có alias explicit bị trùng là tình huống không hợp lệ và có thể làm Criteria query bị từ chối.
+Duplicate explicit aliases among selections in the same compound selection are invalid and may cause the Criteria query to be rejected.
 
-Nên dùng tên rõ:
+Use clear names:
 
 ```java
 cq.multiselect(
@@ -583,9 +583,9 @@ cq.multiselect(
 );
 ```
 
-### 6.4. Đặt alias ổn định qua thay đổi SELECT order
+### 6.4. Aliases Stay Stable Across SELECT Reordering
 
-`cq.multiselect(...)` có thể được sắp xếp lại vì tối ưu/cải tiến query:
+`cq.multiselect(...)` might be reordered during query refactoring/optimization:
 
 ```java
 cq.multiselect(
@@ -594,20 +594,20 @@ cq.multiselect(
 );
 ```
 
-Code đọc bằng alias:
+Code reading by alias:
 
 ```java
 Long id = row.get("orderId", Long.class);
 BigDecimal amount = row.get("amount", BigDecimal.class);
 ```
 
-vẫn diễn đạt đúng ý định, trong khi code `row.get(0)`/`row.get(1)` sẽ cần cập nhật vì chỉ số thay đổi.
+still expresses the right intent, whereas `row.get(0)`/`row.get(1)` would break when indices shift.
 
-**Lợi ích lớn của alias là giảm phụ thuộc vào thứ tự SELECT, không phải loại bỏ mọi loại lỗi.**
+**The main benefit of aliases is decoupling from `SELECT` order, not eliminating all error types.**
 
-## 7. Đọc theo chỉ số: hợp lệ nhưng cần kiểm soát thứ tự
+## 7. Reading by Index: Valid but Requires Order Discipline
 
-`Tuple` cũng hỗ trợ truy cập theo vị trí:
+`Tuple` also supports positional access:
 
 ```java
 cq.multiselect(
@@ -617,7 +617,7 @@ cq.multiselect(
 );
 ```
 
-Đọc:
+Reading:
 
 ```java
 Long id = row.get(0, Long.class);
@@ -625,20 +625,20 @@ OrderStatus status = row.get(1, OrderStatus.class);
 BigDecimal amount = row.get(2, BigDecimal.class);
 ```
 
-Chỉ số bắt đầu từ **0**, theo thứ tự các selection được khai báo.
+Indices are **0-based**, matching the declared selection order.
 
-### 7.1. Khi nào dùng index?
+### 7.1. When to Use Indices?
 
-- Viết một helper generic xử lý Tuple theo metadata/thứ tự cột.
-- Đọc một query rất nhỏ, có kết quả được kiểm soát tại cùng method.
-- Tương thích với code xử lý `Object[]` đã tồn tại.
-- Phân tích kết quả linh hoạt với một vòng lặp theo `getElements()`.
+- Writing a generic helper processing `Tuple` by metadata/column order.
+- Reading a very small query whose result is consumed right in the same method.
+- Interoperating with existing `Object[]`-handling code.
+- Iterating dynamically over results with a loop using `getElements()`.
 
-### 7.2. Nhược điểm của index
+### 7.2. Drawbacks of Indices
 
-`row.get(2, BigDecimal.class)` không tự nói đó là tổng tiền hay thuế. Nếu đổi thứ tự mà hai cột cùng type, compiler không nhận ra logic sai.
+`row.get(2, BigDecimal.class)` does not state whether it is total amount or tax. If columns are reordered and two share the same type, the compiler will not catch the logic bug.
 
-Ví dụ:
+Example:
 
 ```java
 cq.multiselect(
@@ -649,29 +649,29 @@ cq.multiselect(
 String orderNumber = row.get(1, String.class);
 ```
 
-Code biên dịch và runtime có thể vẫn thành công, nhưng `row.get(1)` đang đọc **tenantId**, không phải orderNumber.
+The code compiles and may run without exception, yet `row.get(1)` is reading **`tenantId`**, not `orderNumber`.
 
-Với code nghiệp vụ, **ưu tiên alias hoặc đọc qua `TupleElement<T>`**.
+For business code, **prefer aliases or reading via `TupleElement<T>`**.
 
-### 7.3. Chỉ số không tồn tại
+### 7.3. Out-of-Bounds Index
 
-Nếu Tuple có hai selections, gọi:
+If a `Tuple` has two selections, calling:
 
 ```java
 row.get(2);
 ```
 
-là truy cập vị trí ngoài phạm vi. JPA có thể ném `IllegalArgumentException` theo contract Tuple, không phải trả `null` như một giá trị “không tồn tại”.
+accesses an out-of-range position. JPA may throw `IllegalArgumentException` per the `Tuple` contract, rather than returning `null` as a "missing" value.
 
-## 8. Đọc bằng TupleElement<T>: gắn kết quả với selection ban đầu
+## 8. Reading via TupleElement<T>: Tying Results to the Original Selection
 
-`Tuple` có overload nhận chính **`TupleElement<X>`**:
+`Tuple` has an overload accepting **`TupleElement<X>`** directly:
 
 ```java
 <X> X get(TupleElement<X> tupleElement);
 ```
 
-Đây là một cách hay khi code tạo và đọc query trong cùng phạm vi. Ta giữ lại các selection variables.
+This is a clean approach when query construction and reading happen in the same scope. You keep references to the selection variables.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -698,63 +698,63 @@ for (Tuple row : rows) {
 }
 ```
 
-Vì `Path<T>` là một selection/tuple element của Criteria API, generic type của biến `idPath` và `amountPath` giúp Java suy luận kiểu kết quả.
+Because `Path<T>` is a Criteria API selection/tuple element, the generic type of `idPath` and `amountPath` lets Java infer the result type.
 
-### 8.1. Ưu điểm so với alias String
+### 8.1. Advantages Over String Aliases
 
-- Không phải lặp literal `"orderId"` giữa phần tạo và phần đọc.
-- Kiểu được suy ra từ `Path<T>`.
-- Kết quả gắn với selection tương ứng, dễ đọc trong một method.
-- Khi dùng static metamodel, type information còn được lấy từ metadata entity.
+- Avoids repeating the literal `"orderId"` between building and reading.
+- Type is inferred from `Path<T>`.
+- Results are tied to their selections, making single-method code readable.
+- When paired with the static metamodel, type information comes from entity metadata.
 
-### 8.2. Hạn chế
+### 8.2. Limitations
 
-`TupleElement` phải **tương ứng với selection trong Tuple kết quả**. Không tạo một Path tương tự từ CriteriaQuery khác rồi mong `row.get(pathMới)` hoạt động.
+`TupleElement` must **correspond to the selection inside the resulting `Tuple`**. Do not create a similar `Path` from another `CriteriaQuery` and expect `row.get(newPath)` to work.
 
-Ví dụ:
+Example:
 
 ```java
-// Sai tư duy: lấy Path của query A để đọc Tuple do query B trả.
+// Wrong assumption: using a Path from query A to read a Tuple returned by query B.
 Tuple rowB = ...;
 Path<Long> idPathFromQueryA = ...;
 
 Long id = rowB.get(idPathFromQueryA);
 ```
 
-Điều này không có hợp đồng phù hợp. Mỗi Root/Path/Selection gắn với cấu trúc query được tạo ra.
+There is no valid contract for this. Each `Root`/`Path`/`Selection` is bound to the query structure that created it.
 
-### 8.3. Chọn cách nào?
+### 8.3. Which Approach to Choose?
 
-| Cách đọc | Ưu điểm | Điểm cần chú ý |
+| Read Method | Pros | Watch-Outs |
 |---|---|---|
-| `get("amount", BigDecimal.class)` | Rõ nghĩa, dễ map sang DTO | Alias String vẫn có thể gõ sai |
-| `get(2, BigDecimal.class)` | Ngắn, hữu ích cho generic processing | Phụ thuộc thứ tự SELECT |
-| `get(amountPath)` | Suy luận generic từ Selection | Phải giữ đúng selection của query |
-| `get("amount")` | Linh hoạt | Trả `Object`, phải cast/kiểm tra riêng |
+| `get("amount", BigDecimal.class)` | Expressive, easy to map to DTO | String aliases can still be mistyped |
+| `get(2, BigDecimal.class)` | Concise, useful for generic processing | Depends on `SELECT` order |
+| `get(amountPath)` | Infers generics from `Selection` | Must retain the query's exact selection |
+| `get("amount")` | Flexible | Returns `Object`, needs separate cast/check |
 
-**Trong một repository method cố định**, đọc bằng alias typed hoặc giữ Selection thường là lựa chọn dễ bảo trì. Với bộ truy vấn động, người viết có thể dùng danh sách selection descriptors.
+**In a fixed repository method**, reading via typed aliases or retaining the `Selection` is usually the most maintainable choice. For dynamic query builders, you can maintain a list of selection descriptors.
 
-## 9. Typed getter kiểm tra kiểu, nhưng không phải converter tổng quát
+## 9. Typed Getters Check Types, They Are Not General Converters
 
-Một ưu điểm của:
+One advantage of:
 
 ```java
 BigDecimal amount = row.get("amount", BigDecimal.class);
 ```
 
-là **diễn đạt rõ kiểu mong đợi**. Nếu giá trị không thể gán cho kiểu đó, API có thể ném `IllegalArgumentException`.
+is **stating the expected type explicitly**. If the value is not assignable to that type, the API may throw `IllegalArgumentException`.
 
-Tuy nhiên, đừng hiểu method này như:
+However, do not interpret this method as:
 
 ```java
-// Không có bảo đảm generic rằng API sẽ chuyển String "250000"
-// thành BigDecimal chỉ vì bạn yêu cầu BigDecimal.class.
+// No generic guarantee that the API will parse String "250000"
+// into BigDecimal just because you asked for BigDecimal.class.
 BigDecimal amount = row.get("amount", BigDecimal.class);
 ```
 
-Nếu query thực sự chọn một `String`, typed getter không phải lời hứa chuyển nó thành `BigDecimal`.
+If the query actually selected a `String`, a typed getter is not a promise to convert it into `BigDecimal`.
 
-### 9.1. Ví dụ mismatch
+### 9.1. Type Mismatch Example
 
 Query:
 
@@ -764,74 +764,74 @@ cq.multiselect(
 );
 ```
 
-Sai:
+Wrong:
 
 ```java
 Long number = row.get("number", Long.class);
 ```
 
-`orderNumber` được mapping là `String`, nên yêu cầu `Long.class` không tương thích giá trị.
+`orderNumber` is mapped as `String`, so requesting `Long.class` is incompatible with the value.
 
-Đúng:
+Right:
 
 ```java
 String number = row.get("number", String.class);
 ```
 
-### 9.2. Dùng wrapper types thay primitive
+### 9.2. Use Wrapper Types Instead of Primitives
 
-Với một thuộc tính số lượng `int` trong entity, Criteria path khi biểu diễn giá trị thường dùng kiểu wrapper `Integer`.
+For an `int` quantity attribute on an entity, Criteria path value expressions typically use the wrapper type `Integer`.
 
 ```java
 Integer quantity = row.get("quantity", Integer.class);
 ```
 
-Điều này đặc biệt cần thiết khi projection từ LEFT JOIN có thể tạo giá trị null. Một biến `int` không thể nhận null.
+This is especially necessary when projections over `LEFT JOIN` can yield `null`. A primitive `int` variable cannot hold `null`.
 
-### 9.3. Typed getter không thay kiểm tra null
+### 9.3. Typed Getters Do Not Replace Null Checks
 
-`BigDecimal.class` mô tả kiểu của một giá trị **nếu nó tồn tại**. Nếu database/query trả SQL NULL, giá trị Java có thể là `null`.
+`BigDecimal.class` describes the type of a value **if present**. If the database/query returns SQL `NULL`, the Java value may be `null`.
 
 ```java
 BigDecimal amount =
     row.get("amount", BigDecimal.class);
 
 if (amount == null) {
-    // Xử lý null theo hợp đồng nghiệp vụ.
+    // Handle null according to the business contract.
 }
 ```
 
-Không làm:
+Do not write:
 
 ```java
 BigDecimal amount = row.get("amount", BigDecimal.class);
 amount.add(BigDecimal.TEN);
 ```
 
-khi selection có thể null mà chưa kiểm tra.
+when the selection may be null without checking first.
 
-## 10. Dùng static metamodel để làm kiểu selection rõ hơn
+## 10. Using the Static Metamodel for Clearer Selection Types
 
-`get("attributeName")` dựa trên String tên thuộc tính; generic type có thể do code tự suy luận hoặc khẳng định.
+`get("attributeName")` relies on a `String` attribute name; generic types may be inferred or asserted manually by the code.
 
-Nếu project có **static metamodel** được annotation processor sinh:
+If the project uses a **static metamodel** generated by an annotation processor:
 
 ```java
-// Các class SalesOrder_, Customer_ được sinh bởi metamodel generator.
+// Classes SalesOrder_, Customer_ are generated by the metamodel generator.
 Path<Long> orderId = o.get(SalesOrder_.id);
 Path<BigDecimal> amount =
     o.get(SalesOrder_.totalAmount);
 ```
 
-Mỗi metadata field gắn với entity attribute type. Code:
+Each metadata field is bound to the entity attribute's type. Code like:
 
 ```java
 Path<String> wrong = o.get(SalesOrder_.totalAmount);
 ```
 
-sẽ gặp bất tương thích generic type tại compile time khi metadata đúng và được cập nhật.
+will fail with a compile-time generic type mismatch when metadata is accurate and up to date.
 
-Một query đầy đủ:
+A complete query:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -855,29 +855,29 @@ for (Tuple tuple : em.createQuery(cq).getResultList()) {
 }
 ```
 
-### 10.1. Static metamodel và Tuple giải quyết hai lớp khác nhau
+### 10.1. Static Metamodel and Tuple Solve Two Different Layers
 
-- **Static metamodel** giúp kiểm tra **đường dẫn và kiểu thuộc tính entity** khi build Criteria.
-- **Tuple** giúp nhận và đọc **các selection của kết quả** theo alias/index/selection.
+- **Static metamodel** checks **entity attribute paths and types** when building Criteria.
+- **`Tuple`** receives and reads **query result selections** by alias/index/selection.
 
-Dùng cả hai giúp giảm nhiều lỗi tên field và type, nhưng không thay thế kiểm thử semantics SQL, JOIN cardinality, aggregate và các kết quả có null.
+Using both eliminates many field-name and type bugs, though it does not replace testing SQL semantics, `JOIN` cardinality, aggregates, and `null` results.
 
-### 10.2. get(String) không được đảm bảo type-safe chỉ vì khai báo Path<T>
+### 10.2. get(String) Is Not Type-Safe Just Because Path<T> Is Declared
 
 ```java
 Path<BigDecimal> wrong =
     o.<BigDecimal>get("orderNumber");
 ```
 
-Mã có thể compile vì người viết tự chỉ định generic type, nhưng persistent attribute thật là String. Trong khi đó `o.get(SalesOrder_.orderNumber)` mang metadata Java type tương ứng.
+This may compile because the author explicitly specified the generic type, while the true persistent attribute is `String`. In contrast, `o.get(SalesOrder_.orderNumber)` carries the actual Java type metadata.
 
-Không quảng cáo generic của `get(String)` như bằng chứng mapping hợp lệ.
+Do not treat explicit generics on `get(String)` as proof of a valid mapping.
 
 ---
 
-## 11. Truy vấn Tuple với JOIN @ManyToOne
+## 11. Tuple Queries with @ManyToOne JOIN
 
-Một trang danh sách Orders cần tên Customer:
+An `Orders` list page needs the `Customer` name:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -907,7 +907,7 @@ cq.orderBy(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ```
 
-Đọc:
+Reading:
 
 ```java
 for (Tuple row : rows) {
@@ -920,25 +920,25 @@ for (Tuple row : rows) {
     BigDecimal amount =
         row.get("totalAmount", BigDecimal.class);
 
-    // Ánh xạ sang response phù hợp.
+    // Map to appropriate response.
 }
 ```
 
-### 11.1. JOIN ở đây không phải JOIN FETCH
+### 11.1. This JOIN Is Not a JOIN FETCH
 
-Query trên chỉ cần **`customer.name`** trong kết quả projection. Không cần hydrate toàn bộ Customer entity và không cần `JOIN FETCH`.
+The query above only needs **`customer.name`** in the projection result. There is no need to hydrate the entire `Customer` entity and no need for `JOIN FETCH`.
 
-`JOIN` thông thường cho phép chọn field từ bảng liên quan. `JOIN FETCH` phù hợp khi trả entity owner và cần association được nạp, không phải cách mặc định để xây mọi Tuple.
+A regular `JOIN` lets you select fields from the related table. `JOIN FETCH` is appropriate when returning the owning entity and needing its association initialized, not as the default way to build every `Tuple`.
 
-### 11.2. To-one thường giữ một row cho một Order
+### 11.2. To-One Usually Preserves One Row per Order
 
-Với `SalesOrder.customer` là many-to-one và khóa ngoại hợp lệ, mỗi Order trỏ tới một Customer. JOIN to-one không tự nhân bản một Order thành nhiều rows do chính quan hệ này.
+Since `SalesOrder.customer` is many-to-one with a valid foreign key, each `Order` points to one `Customer`. A to-one `JOIN` does not multiply an `Order` into multiple rows on account of this relationship.
 
-Nhưng nếu relationship optional, `INNER JOIN` có thể loại Order không có Customer; cân nhắc `LEFT JOIN` khi cần giữ Order và cho phép `customerName = null`.
+However, if the relationship is optional, an `INNER JOIN` can drop `Orders` lacking a `Customer`; consider `LEFT JOIN` when you need to retain `Orders` and allow `customerName = null`.
 
-### 11.3. LEFT JOIN và giá trị null
+### 11.3. LEFT JOIN and Null Values
 
-Giả sử mô hình khác có `SalesOrder.coupon` optional:
+Suppose another model has an optional `SalesOrder.coupon`:
 
 ```java
 Join<SalesOrder, Coupon> coupon =
@@ -950,22 +950,22 @@ cq.multiselect(
 );
 ```
 
-Nếu một Order không có Coupon, `couponCode` có thể null:
+If an `Order` has no `Coupon`, `couponCode` may be null:
 
 ```java
 String couponCode =
     tuple.get("couponCode", String.class);
 
 String label = couponCode == null
-    ? "Không dùng mã giảm giá"
+    ? "No coupon used"
     : couponCode;
 ```
 
-Ví dụ này giả định dự án đã khai báo entity `Coupon` và association `SalesOrder.coupon` phù hợp. Trong mô hình mẫu ban đầu không có `Coupon`; đây là tình huống mở rộng độc lập để minh họa nullable JOIN.
+This example assumes the project has declared an appropriate `Coupon` entity and `SalesOrder.coupon` association. The initial sample model had no `Coupon`; this is an independent extension to illustrate nullable `JOIN`s.
 
-### 11.4. Không để WHERE vô tình biến LEFT thành INNER
+### 11.4. Do Not Let WHERE Accidentally Turn LEFT into INNER
 
-Nếu viết:
+If you write:
 
 ```java
 cq.where(
@@ -973,13 +973,13 @@ cq.where(
 );
 ```
 
-thì những Orders không có Coupon thường không qua được WHERE, dù JOIN là LEFT. Nếu muốn giữ mọi Order nhưng chỉ đọc Coupon thỏa điều kiện, cần thiết kế JOIN ON/predicate và projection theo semantics mong muốn.
+`Orders` without a `Coupon` will typically be filtered out by `WHERE`, even though the `JOIN` is `LEFT`. If you want to retain all `Orders` while reading only `Coupons` matching a condition, design `JOIN ON`/predicates and projection according to the desired semantics.
 
-Đây là lỗi logic query, không phải lỗi cách đọc Tuple.
+This is a query logic error, not a `Tuple` reading error.
 
-## 12. Khi projection chứa entity cùng scalar
+## 12. When a Projection Mixes Entities and Scalars
 
-Có thể chọn:
+You can select:
 
 ```java
 cq.multiselect(
@@ -988,7 +988,7 @@ cq.multiselect(
 );
 ```
 
-Đọc:
+Reading:
 
 ```java
 SalesOrder entity =
@@ -998,33 +998,33 @@ String customerName =
     tuple.get("customerName", String.class);
 ```
 
-Nếu selection chứa một entity từ query JPA, entity đó có thể là **managed entity** trong persistence context đang hoạt động. Trong khi đó Tuple chỉ là vật chứa kết quả.
+If a selection contains an entity from a JPA query, that entity can be a **managed entity** inside the active persistence context, whereas the `Tuple` itself is simply a result container.
 
-### 12.1. Ưu điểm và rủi ro
+### 12.1. Advantages and Risks
 
-Ưu điểm: service có thể vừa sử dụng object entity vừa nhận một scalar tính toán.
+Advantage: the service can use the entity object along with a computed scalar.
 
-Rủi ro:
+Risks:
 
-- Entity mang theo lifecycle/dirty checking.
-- Association lazy có thể vẫn chưa tải.
-- Khi serialize cả entity có thể vô tình phát sinh N+1 hoặc lộ trường nội bộ.
-- Chọn entity đầy đủ tăng lượng state phải hydrate.
-- Không còn là projection nhẹ nếu entity có nhiều fields/associations eager.
+- The entity carries lifecycle/dirty-checking behavior.
+- Lazy associations may still be unloaded.
+- Serializing the entire entity may trigger N+1 queries or expose internal fields.
+- Selecting the full entity increases hydrated state.
+- It is no longer a lightweight projection if the entity has many fields or eager associations.
 
-Nếu mục tiêu chỉ là response chỉ đọc, nên cân nhắc chọn các scalar rồi xây DTO.
+If the goal is solely a read-only response, consider selecting scalars and building a DTO.
 
-### 12.2. Tuple không tự detach entity được chọn
+### 12.2. Tuple Does Not Automatically Detach Selected Entities
 
-`tuple.get("orderEntity", SalesOrder.class)` không biến entity thành detached snapshot. Cần hiểu context và transaction tương ứng.
+`tuple.get("orderEntity", SalesOrder.class)` does not turn the entity into a detached snapshot. Understand the underlying context and transaction accordingly.
 
-**Kết luận:** Có thể trộn entity và scalar, nhưng không nên làm vậy chỉ để né khai báo DTO hoặc để serializer tự duyệt entity graph.
+**Conclusion:** Mixing entities and scalars is possible, but do not do so merely to avoid declaring a DTO or to let a serializer traverse the entity graph.
 
-## 13. Chuyển Tuple sang DTO/record ở ranh giới repository
+## 13. Converting Tuple to a DTO/Record at the Repository Boundary
 
-Tuple thuận tiện cho cách xây query. Nhưng trả `Tuple` từ service/REST API khiến tầng gọi biết alias như `"orderId"`, `"customerName"` và phải cast kiểu.
+`Tuple` is convenient for query construction. However, returning `Tuple` from services/REST APIs forces callers to know aliases like `"orderId"` and `"customerName"` and cast types.
 
-Để giữ contract ổn định, định nghĩa một DTO:
+To keep contracts stable, define a DTO:
 
 ```java
 package com.example.shop.readmodel;
@@ -1043,7 +1043,7 @@ public record OrderSummary(
 ) { }
 ```
 
-Sau đó chuyển ngay trong repository:
+Then convert immediately in the repository:
 
 ```java
 private static OrderSummary toOrderSummary(Tuple row) {
@@ -1058,7 +1058,7 @@ private static OrderSummary toOrderSummary(Tuple row) {
 }
 ```
 
-Và:
+And:
 
 ```java
 List<OrderSummary> summaries = em.createQuery(cq)
@@ -1068,24 +1068,24 @@ List<OrderSummary> summaries = em.createQuery(cq)
     .toList();
 ```
 
-`MyRepository` ở đây là tên giả định của lớp chứa helper. Sử dụng tên class thực tế trong dự án.
+`MyRepository` here is a placeholder name for the class holding the helper. Use the actual class name in your project.
 
-### 13.1. Lợi ích tách Tuple khỏi public API
+### 13.1. Benefits of Keeping Tuple Out of the Public API
 
-- Alias tồn tại trong repository, không tràn ra controller.
-- DTO cung cấp field names và kiểu rõ.
-- Service không phải biết chỉ số/alias query.
-- Khi sửa query projection, chỉ mapper/repository cần đồng bộ.
-- API có thể kiểm soát fields trả ra, tránh lộ dữ liệu entity.
-- Dễ unit-test mapping row→DTO độc lập với controller.
+- Aliases stay inside the repository and do not leak to controllers.
+- DTOs provide explicit field names and types.
+- Services do not need to know query indices or aliases.
+- When modifying the query projection, only the mapper/repository needs updating.
+- The API controls exposed fields, avoiding entity data leakage.
+- Easy to unit-test row→DTO mapping independently of controllers.
 
-### 13.2. Khi nào giữ Tuple ở tầng cao hơn?
+### 13.2. When to Keep Tuple in Higher Layers?
 
-Với công cụ report ad-hoc, mỗi report có tập cột động, `Tuple` hoặc một abstraction `List<ColumnValue>` có thể phù hợp hơn DTO cố định. Tuy nhiên vẫn nên chuyển metadata/values sang một định dạng report tự thiết kế tại ranh giới ứng dụng thay vì để JPA-specific type trở thành public API lâu dài.
+For ad-hoc reporting tools where each report has a dynamic set of columns, `Tuple` or a `List<ColumnValue>` abstraction can be more suitable than a fixed DTO. Even then, translate metadata/values into an application-designed report format at the boundary rather than making a JPA-specific type part of a long-term public API.
 
-### 13.3. DTO constructor invariants
+### 13.3. DTO Constructor Invariants
 
-Một record có thể kiểm tra đầu vào:
+A record can validate its inputs:
 
 ```java
 public record OrderSummary(
@@ -1105,13 +1105,13 @@ public record OrderSummary(
 }
 ```
 
-Khi đó nếu Tuple có null ở field bắt buộc, mapper phát hiện sớm. Cần `import java.util.Objects;`. Không thêm non-null rule cho một field thực sự optional, chẳng hạn couponCode từ LEFT JOIN.
+If a `Tuple` has a `null` in a required field, the mapper catches it early. Remember `import java.util.Objects;`. Do not add non-null checks to genuinely optional fields, such as `couponCode` from a `LEFT JOIN`.
 
 ---
 
-## 14. Constructor projection: khi không cần Tuple
+## 14. Constructor Projection: When You Do Not Need Tuple
 
-Với một DTO cố định, Criteria có thể dựng kết quả trực tiếp:
+For a fixed DTO, Criteria can construct the result directly:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1139,30 +1139,30 @@ List<OrderSummary> results =
     em.createQuery(cq).getResultList();
 ```
 
-Ở đây không phải đọc `Tuple`, mà JPA cố dựng `OrderSummary` qua constructor có tham số tương ứng.
+Here, instead of reading `Tuple`, JPA constructs `OrderSummary` via a constructor with matching parameters.
 
-### 14.1. So sánh Tuple→DTO và cb.construct
+### 14.1. Comparing Tuple→DTO and cb.construct
 
-| Tiêu chí | Tuple→DTO | `cb.construct(...)` |
+| Criterion | Tuple→DTO | `cb.construct(...)` |
 |---|---|---|
-| Kiểu query result | `Tuple` | DTO |
-| Đọc theo alias | Có | Không cần |
-| Mapping ở Java repository | Tường minh | Thông qua constructor result |
-| Truy vấn động với nhiều shape | Linh hoạt | Cần constructor/DTO phù hợp mỗi shape |
-| Sai thứ tự columns | Alias giúp giảm lỗi nếu mapper đọc theo tên | Thứ tự constructor selection rất quan trọng |
-| Sai kiểu selection | Typed Tuple getter giúp phát hiện khi đọc | Có thể lỗi ở query construction/execution khi constructor không khớp |
-| Dễ expose tầng service | Nên map thành DTO trước | Có DTO trực tiếp |
-| Mang theo entity lifecycle | Không nếu chỉ scalar | Không nếu DTO thường |
+| Query result type | `Tuple` | DTO |
+| Read by alias | Yes | Not needed |
+| Mapping in Java repository | Explicit | Via constructor result |
+| Dynamic queries with varying shapes | Flexible | Requires a matching constructor/DTO per shape |
+| Column order mistakes | Aliases reduce bugs if mapper reads by name | Constructor selection order is critical |
+| Selection type mismatches | Typed `Tuple` getters catch at read time | May fail at query build/execution if constructor mismatches |
+| Easy to expose to service layer | Map to DTO first | Produces DTO directly |
+| Carries entity lifecycle | No if scalar-only | No if standard DTO |
 
-### 14.2. Constructor phải khớp thứ tự và kiểu
+### 14.2. Constructor Must Match Parameter Order and Types
 
-Với:
+With:
 
 ```java
 record OrderSummary(Long id, String number, BigDecimal amount) {}
 ```
 
-thì:
+then:
 
 ```java
 cb.construct(
@@ -1173,13 +1173,13 @@ cb.construct(
 )
 ```
 
-phải tương thích constructor `(Long, String, BigDecimal)`.
+must match constructor `(Long, String, BigDecimal)`.
 
-Đảo `orderNumber` và `amount` sẽ tạo mismatch, hoặc nếu hai fields cùng kiểu thì có thể gây dữ liệu sai mà compiler không phát hiện đầy đủ.
+Swapping `orderNumber` and `amount` causes a mismatch, or if two fields share the same type, silently produces wrong data without full compiler detection.
 
-### 14.3. JPQL constructor expression
+### 14.3. JPQL Constructor Expressions
 
-Không cần Criteria khi query cố định:
+You do not need Criteria when the query is static:
 
 ```java
 List<OrderSummary> rows = em.createQuery(
@@ -1202,27 +1202,27 @@ List<OrderSummary> rows = em.createQuery(
 .getResultList();
 ```
 
-JPQL `new ...` là constructor expression. Sử dụng đúng tên class đủ package và constructor công khai/phù hợp mà provider có thể gọi. Java records có public canonical constructor khi khai báo `public record`, nhưng vẫn cần kiểm chứng trên stack JPA/Java thực tế.
+JPQL `new ...` is a constructor expression. Use the fully qualified class name and a public/accessible constructor the provider can invoke. Java records have a public canonical constructor when declared `public record`, though you should still verify on your actual JPA/Java stack.
 
-### 14.4. Chọn cách theo độ ổn định của shape
+### 14.4. Choose Based on Shape Stability
 
-- **Shape cố định, business API rõ:** DTO projection thường tốt.
-- **Shape thay đổi theo tùy chọn report:** Tuple có alias và metadata hữu ích.
-- **Code khảo sát, prototyping ngắn:** Object[] có thể đủ, nhưng nên tránh lan vào nhiều tầng.
-- **Cần sửa entity managed:** Truy vấn entity và fetch plan thích hợp, không nhầm DTO với entity.
+- **Fixed shape, clear business API:** DTO projection is usually best.
+- **Shape varies by report options:** `Tuple` with aliases and metadata is useful.
+- **Exploratory code, short prototyping:** `Object[]` may suffice, but keep it out of multiple layers.
+- **Need to modify a managed entity:** Query the entity with an appropriate fetch plan; do not confuse DTOs with entities.
 
-## 15. Phép tổng hợp COUNT: kiểu Java của kết quả
+## 15. COUNT Aggregation: Java Type of the Result
 
-Tuples thường gặp trong báo cáo:
+Tuples appear frequently in reports:
 
-- Số đơn.
-- Tổng tiền.
-- Giá trị trung bình.
-- Giá trị nhỏ nhất/lớn nhất.
+- Order count.
+- Total amount.
+- Average value.
+- Minimum/maximum value.
 
-Một quy tắc quan trọng trong JPQL/Criteria: **`COUNT` trả về `Long`**.
+An important rule in JPQL/Criteria: **`COUNT` returns `Long`**.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1250,29 +1250,29 @@ for (Tuple row : stats) {
 }
 ```
 
-Không đọc:
+Do not read:
 
 ```java
 Integer count = row.get("orderCount", Integer.class);
 ```
 
-vì result type của `COUNT` trong JPA không phải mặc định Integer.
+because the result type of `COUNT` in JPA is not `Integer` by default.
 
-### 15.1. SUM, AVG, MIN và MAX
+### 15.1. SUM, AVG, MIN, and MAX
 
-Giá trị aggregate cần nắm kiểu:
+Know the types of aggregate values:
 
-| Hàm | Kiểu kết quả JPQL/Criteria điển hình |
+| Function | Typical JPQL/Criteria Result Type |
 |---|---|
 | `COUNT(...)` | `Long` |
-| `SUM(...)` trên số nguyên thông thường | `Long` theo quy tắc JPQL cho integral types |
-| `SUM(...)` trên `BigInteger` | `BigInteger` |
-| `SUM(...)` trên `BigDecimal` | `BigDecimal` |
-| `SUM(...)` trên floating-point | `Double` |
+| `SUM(...)` on standard integral types | `Long` per JPQL integral rules |
+| `SUM(...)` on `BigInteger` | `BigInteger` |
+| `SUM(...)` on `BigDecimal` | `BigDecimal` |
+| `SUM(...)` on floating-point | `Double` |
 | `AVG(...)` | `Double` |
-| `MIN(...)` / `MAX(...)` | Cùng kiểu của biểu thức được tổng hợp |
+| `MIN(...)` / `MAX(...)` | Same type as the aggregated expression |
 
-Ví dụ tổng tiền:
+Example total amount:
 
 ```java
 Expression<BigDecimal> sumAmount =
@@ -1284,36 +1284,36 @@ cq.multiselect(
 );
 ```
 
-Đọc bằng:
+Read using:
 
 ```java
 BigDecimal total =
     row.get("totalAmount", BigDecimal.class);
 ```
 
-### 15.2. AVG không mặc định trả BigDecimal
+### 15.2. AVG Does Not Return BigDecimal by Default
 
 ```java
 Expression<Double> average =
     cb.avg(o.<BigDecimal>get("totalAmount"));
 ```
 
-Đọc:
+Read:
 
 ```java
 Double avg = row.get("average", Double.class);
 ```
 
-Nếu cần tính toán tài chính với precision/rounding nghiêm ngặt, phải định nghĩa quy tắc làm tròn/loại dữ liệu và có thể cần cách tổng hợp khác. Không tự coi `Double` là kiểu tiền tệ chính xác.
+If strict financial precision/rounding is required, define rounding/type rules explicitly and consider alternative aggregation methods. Do not treat `Double` as an exact monetary type.
 
-### 15.3. Aggregate và tập kết quả rỗng
+### 15.3. Aggregates and Empty Result Sets
 
-Với một truy vấn aggregate không GROUP BY:
+For an aggregate query without `GROUP BY`:
 
-- `COUNT` trên tập rỗng thường trả `0L`.
-- `SUM`, `AVG`, `MIN`, `MAX` có thể trả **null** nếu không có giá trị phù hợp.
+- `COUNT` on an empty set usually returns `0L`.
+- `SUM`, `AVG`, `MIN`, `MAX` may return **`null`** if there are no matching values.
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal total =
@@ -1323,17 +1323,17 @@ BigDecimal safeTotal =
     total == null ? BigDecimal.ZERO : total;
 ```
 
-Chỉ đổi null thành zero khi **đúng ý nghĩa nghiệp vụ**. Ví dụ “không có giao dịch” có thể được hiển thị 0 doanh thu; nhưng “không có giá trị để tính trung bình” không tương đương trung bình bằng 0.
+Convert `null` to zero only when **semantically valid for the business**. For example, "no transactions" may display 0 revenue; however, "no values to average" is not equivalent to an average of 0.
 
-### 15.4. SUM trên field nullable
+### 15.4. SUM on Nullable Fields
 
-Nếu `totalAmount` nullable, SQL aggregate `SUM` bỏ qua các giá trị NULL theo semantics thông thường. Nếu mọi row có giá trị null, SUM có thể vẫn null.
+If `totalAmount` is nullable, SQL `SUM` ignores `NULL` values under standard semantics. If every row is null, `SUM` can still return `null`.
 
-Typed Tuple getter cho BigDecimal không tự thay đổi logic NULL của database.
+A typed `Tuple` getter for `BigDecimal` does not alter the database's `NULL` semantics.
 
-## 16. GROUP BY và HAVING với Tuple
+## 16. GROUP BY and HAVING with Tuple
 
-Một báo cáo số đơn và doanh thu theo trạng thái:
+A report of order count and revenue by status:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1363,7 +1363,7 @@ List<Tuple> report =
     em.createQuery(cq).getResultList();
 ```
 
-Đọc:
+Reading:
 
 ```java
 for (Tuple t : report) {
@@ -1376,7 +1376,7 @@ for (Tuple t : report) {
 }
 ```
 
-Với fixture minh họa ban đầu:
+With the initial sample fixture:
 
 | Status | orderCount | revenue |
 |---|---:|---:|
@@ -1384,11 +1384,11 @@ Với fixture minh họa ban đầu:
 | PAID | 2 | 590000.00 |
 | CANCELLED | 1 | 50000.00 |
 
-Bảng giả định các đơn không bị thay đổi bởi transaction khác và query không thêm filter.
+The table assumes the orders are unmodified by other transactions and the query has no extra filters.
 
-### 16.1. HAVING lọc nhóm, WHERE lọc rows
+### 16.1. HAVING Filters Groups, WHERE Filters Rows
 
-Chỉ lấy nhóm có ít nhất hai đơn:
+Keep only groups with at least two orders:
 
 ```java
 cq.having(
@@ -1396,9 +1396,9 @@ cq.having(
 );
 ```
 
-`WHERE` lọc các Order trước khi nhóm; `HAVING` lọc các nhóm sau khi tổng hợp theo logic query.
+`WHERE` filters `Orders` before grouping; `HAVING` filters groups after aggregation according to query logic.
 
-Ví dụ:
+Example:
 
 ```java
 cq.where(
@@ -1412,15 +1412,15 @@ cq.having(
 );
 ```
 
-Tổng tiền và số đơn được tính **trong phạm vi tenant** vì WHERE đã giới hạn tập đầu vào.
+Revenue and order counts are computed **within the tenant scope** because `WHERE` restricts the input set first.
 
-### 16.2. GROUP BY phải tương thích SELECT
+### 16.2. GROUP BY Must Be Compatible with SELECT
 
-Nếu SELECT vừa lấy status vừa lấy customerName chưa tổng hợp, nhưng chỉ GROUP BY status, query có thể không hợp lệ hoặc cho kết quả không xác định tùy dialect.
+If `SELECT` picks both `status` and an unaggregated `customerName`, while only `GROUP BY status` is specified, the query may be invalid or produce non-deterministic results depending on the dialect.
 
-Không dùng Tuple như cách “lách” quy tắc SQL/JPQL GROUP BY. Những biểu thức không được aggregate trong SELECT phải có grouping phù hợp theo hợp đồng truy vấn.
+Do not use `Tuple` as a way to "bypass" SQL/JPQL `GROUP BY` rules. Non-aggregated expressions in `SELECT` must have matching grouping per query contract.
 
-### 16.3. Aggregate nhiều biểu thức vẫn có alias riêng
+### 16.3. Multiple Aggregate Expressions Still Need Distinct Aliases
 
 ```java
 cq.multiselect(
@@ -1432,7 +1432,7 @@ cq.multiselect(
 );
 ```
 
-Đọc:
+Reading:
 
 ```java
 Long count = row.get("count", Long.class);
@@ -1440,11 +1440,11 @@ BigDecimal revenue = row.get("revenue", BigDecimal.class);
 Double average = row.get("average", Double.class);
 ```
 
-Không dùng một generic type duy nhất như Number cho mọi trường khi các loại dữ liệu đã biết rõ và có ý nghĩa nghiệp vụ khác nhau.
+Do not use a single generic type like `Number` for all fields when exact types are known and carry distinct business meanings.
 
-## 17. LEFT JOIN và COUNT: phân biệt không có child với một child
+## 17. LEFT JOIN and COUNT: Distinguishing Zero Children from One Child
 
-Giả sử báo cáo cần Customer và **số Orders** của họ. Muốn giữ cả Customer chưa từng đặt hàng, dùng LEFT JOIN:
+Suppose a report needs `Customer` and their **number of `Orders`**. To include `Customers` who have never placed an order, use `LEFT JOIN`:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1470,52 +1470,52 @@ cq.groupBy(
 );
 ```
 
-Nếu Customer không có Orders, LEFT JOIN vẫn tạo một joined row chứa `orders = NULL`; `COUNT(orders)` không đếm phần tử null đó nên trả **0**, đúng với “không có Order”.
+If a `Customer` has no `Orders`, `LEFT JOIN` still yields a joined row with `orders = NULL`; `COUNT(orders)` ignores that null element and returns **0**, accurately reflecting "no orders."
 
-### 17.1. Vì sao COUNT(root) có thể sai?
+### 17.1. Why Can COUNT(root) Be Wrong?
 
-Nếu viết:
+If you write:
 
 ```java
 cb.count(customer)
 ```
 
-trong LEFT JOIN, root Customer vẫn tồn tại trên joined row. Với Customer không có Order, `COUNT(customer)` có thể trả 1, **không phải 0**.
+in a `LEFT JOIN`, the root `Customer` is still present on the joined row. For a `Customer` with zero `Orders`, `COUNT(customer)` can return 1, **not 0**.
 
-Muốn đếm child, dùng `COUNT(child)` hoặc expression/ID của child có nghĩa phù hợp:
+To count children, use `COUNT(child)` or an appropriate child expression/ID:
 
 ```java
 cb.count(orders);
 ```
 
-### 17.2. COUNT DISTINCT khi join nhiều relations
+### 17.2. COUNT DISTINCT When Joining Multiple Relations
 
-Nếu Customer có nhiều Orders và còn JOIN một collection khác, một Order có thể xuất hiện nhiều lần. Khi cần đếm Orders **duy nhất**, cân nhắc:
+If a `Customer` has multiple `Orders` and another collection is also joined, an `Order` can appear multiple times. When counting **unique** `Orders`, consider:
 
 ```java
 cb.countDistinct(orders.get("id"));
 ```
 
-Với aggregate, phải phân biệt **grain**:
+With aggregates, always distinguish **grain**:
 
-- Một row per Customer.
-- Một row per Order.
-- Một row per OrderLine.
+- One row per `Customer`.
+- One row per `Order`.
+- One row per `OrderLine`.
 
-Tuple chỉ là vật chứa kết quả; nó không tự biết business grain và không sửa được phép đếm sai.
+`Tuple` is only a result container; it does not understand business grain and cannot fix incorrect counting.
 
-## 18. Bẫy nhân bản dữ liệu khi JOIN collection
+## 18. Row Multiplication Trap with Collection JOINs
 
-Một trang danh sách Order chỉ cần Order ID, number, amount và Customer name. JOIN tới Customer (to-one) thường không nhân bản rows. Nhưng nếu thêm:
+An `Order` list page only needs Order ID, number, amount, and Customer name. Joining to `Customer` (to-one) usually does not multiply rows. But if you add:
 
 ```java
 Join<SalesOrder, OrderLine> line =
     order.join("lines", JoinType.INNER);
 ```
 
-thì Order#101 có hai lines có thể xuất hiện **hai SQL joined rows**, Order#103 có ba lines thành ba rows.
+then Order #101 with two lines may produce **two SQL joined rows**, and Order #103 with three lines becomes three rows.
 
-Nếu query:
+If querying:
 
 ```java
 cq.multiselect(
@@ -1524,7 +1524,7 @@ cq.multiselect(
 );
 ```
 
-thì Tuple list có thể có:
+the `Tuple` list may contain:
 
 ```text
 (101, 250000.00)
@@ -1534,24 +1534,24 @@ thì Tuple list có thể có:
 (103, 340000.00)
 ```
 
-Không được mặc định vì chọn field từ Order nên Tuple mỗi Order chỉ xuất hiện một lần. **Cardinality do FROM/JOIN/WHERE quyết định, không do kiểu container Tuple.**
+Do not assume that selecting fields from `Order` limits `Tuple` results to one row per `Order`. **Cardinality is governed by `FROM`/`JOIN`/`WHERE`, not by the `Tuple` container type.**
 
-### 18.1. DISTINCT có thể giải quyết lặp projection đơn giản
+### 18.1. DISTINCT Can Deduplicate Simple Projections
 
 ```java
 cq.distinct(true);
 ```
 
-với selection chỉ gồm Order ID và amount có thể loại các Tuple trùng nhau. Nhưng:
+with a selection containing only Order ID and amount can eliminate duplicate `Tuple`s. However:
 
-- DISTINCT có chi phí.
-- Nếu SELECT thêm Line SKU, mỗi row có thể khác, nên không còn trùng.
-- DISTINCT không thay đổi business grain cho phép tính tổng.
-- DISTINCT kết hợp pagination và ORDER BY có thể có ràng buộc SQL/dialect riêng.
+- `DISTINCT` has a cost.
+- If `SELECT` adds Line SKU, each row differs, so duplicates remain.
+- `DISTINCT` does not alter business grain for sums.
+- `DISTINCT` combined with pagination and `ORDER BY` can face SQL/dialect constraints.
 
-### 18.2. EXISTS có thể rõ hơn khi chỉ cần kiểm tra child tồn tại
+### 18.2. EXISTS Is Often Clearer When Only Checking Child Existence
 
-Tìm Orders chứa ít nhất một Line với SKU BOOK-01:
+Finding `Orders` containing at least one `Line` with SKU `BOOK-01`:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1575,21 +1575,21 @@ cq.multiselect(
 cq.where(cb.exists(subquery));
 ```
 
-`EXISTS` chỉ quyết định root Order có child matching hay không, không JOIN child vào outer result, do đó không nhân bản Order theo số Lines matching.
+`EXISTS` only determines whether the root `Order` has a matching child without joining child rows into the outer result, thus avoiding multiplying `Orders` by matching `Lines`.
 
-### 18.3. SUM DISTINCT không phải cách khử trùng entity
+### 18.3. SUM DISTINCT Is Not an Entity Deduplication Tool
 
-Giả sử Order#101 có tổng tiền 250000 và Order#105 cũng có tổng tiền 250000. `SUM(DISTINCT totalAmount)` chỉ cộng một lần giá trị 250000, **không phải một lần mỗi Order**.
+Suppose Order #101 has `totalAmount` 250000 and Order #105 also has `totalAmount` 250000. `SUM(DISTINCT totalAmount)` adds 250000 only once, **not once per `Order`**.
 
-Nếu muốn tổng tiền của Orders duy nhất, hãy thiết kế nguồn dữ liệu ở grain Order thay vì dùng DISTINCT trên giá trị amount.
+If you want the total amount across unique `Orders`, construct the data source at the `Order` grain rather than applying `DISTINCT` to amount values.
 
-Đây là một lỗi báo cáo rất dễ tồn tại mà không ném exception.
+This is a subtle reporting bug that silently succeeds without throwing exceptions.
 
-## 19. Phân trang Tuple: setFirstResult và setMaxResults
+## 19. Paginating Tuples: setFirstResult and setMaxResults
 
-Khi danh sách có hàng chục nghìn Orders, không đọc tất cả rồi mới lấy 20 dòng ở Java.
+When a list has tens of thousands of `Orders`, do not load them all and slice 20 rows in Java.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1616,7 +1616,7 @@ cq.orderBy(
     cb.desc(o.get("id"))
 );
 
-int pageIndex = 2;   // Trang thứ ba, tính từ 0.
+int pageIndex = 2;   // Third page, 0-based.
 int pageSize = 20;
 
 List<Tuple> rows = em.createQuery(cq)
@@ -1625,23 +1625,23 @@ List<Tuple> rows = em.createQuery(cq)
     .getResultList();
 ```
 
-Ở đây:
+Here:
 
-- `setFirstResult(40)` bỏ qua 40 kết quả đầu.
-- `setMaxResults(20)` giới hạn tối đa 20 kết quả.
-- Result vẫn là `List<Tuple>`.
-- Chỉ những fields trong multiselect được trả về.
-- `ORDER BY createdAt DESC, id DESC` tạo thứ tự rõ hơn nếu nhiều Orders có cùng thời gian.
+- `setFirstResult(40)` skips the first 40 results.
+- `setMaxResults(20)` caps at 20 results.
+- Result is still `List<Tuple>`.
+- Only fields in `multiselect` are returned.
+- `ORDER BY createdAt DESC, id DESC` creates deterministic order when multiple `Orders` share timestamps.
 
-### 19.1. Vì sao cần tie-breaker ID?
+### 19.1. Why Is an ID Tie-Breaker Needed?
 
-Giả sử hai Orders có cùng `createdAt`. Nếu chỉ sắp theo createdAt, database không bắt buộc trả thứ tự cố định giữa chúng. Khi client đi từ trang này sang trang khác, có thể xảy ra lặp hoặc mất record do thứ tự không ổn định, nhất là khi dữ liệu thay đổi.
+Suppose two `Orders` have the same `createdAt`. Sorting only by `createdAt` does not require the database to maintain a fixed order between them. As the client moves across pages, records may repeat or be skipped due to unstable ordering, especially when data changes.
 
-Thêm ID vào ORDER BY thường giúp tạo **thứ tự toàn phần** trong tập dữ liệu, miễn ID duy nhất.
+Adding ID to `ORDER BY` establishes a **total order** over the dataset, provided IDs are unique.
 
-### 19.2. Offset phải hợp lệ
+### 19.2. Offset Must Be Validated
 
-Nếu client yêu cầu `pageIndex` âm hoặc `pageSize` cực lớn, cần validate:
+If a client requests a negative `pageIndex` or a huge `pageSize`, validate:
 
 ```java
 int safePage = Math.max(0, requestedPage);
@@ -1655,45 +1655,45 @@ if (offset > Integer.MAX_VALUE) {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 .setFirstResult((int) offset)
 .setMaxResults(safeSize)
 ```
 
-Dùng phép nhân `long` trước khi cast để tránh overflow kiểu `int`.
+Use `long` multiplication before casting to avoid `int` overflow.
 
-### 19.3. Đừng phân trang sau JOIN collection một cách vô thức
+### 19.3. Do Not Blindly Paginate After a Collection JOIN
 
-Nếu mỗi Order có nhiều Lines, một JOIN to-many có thể làm một Order chiếm nhiều joined rows. `setMaxResults(20)` có thể giới hạn 20 kết quả Tuple **ở mức joined rows**, không phải 20 Orders duy nhất.
+If each `Order` has multiple `Lines`, a to-many `JOIN` can make one `Order` span multiple joined rows. `setMaxResults(20)` may limit 20 `Tuple` results **at the joined-row level**, not 20 unique `Orders`.
 
-Nếu API cần trang 20 Orders:
+If the API needs a page of 20 `Orders`:
 
-- Tránh JOIN collection không cần thiết.
-- Dùng `EXISTS` khi chỉ lọc theo child.
-- Tổng hợp trước ở grain Order nếu cần chỉ số child.
-- Hoặc phân trang Order IDs trước rồi query dữ liệu bổ sung theo IDs.
+- Avoid unnecessary collection joins.
+- Use `EXISTS` when only filtering by children.
+- Pre-aggregate at the `Order` grain if child metrics are needed.
+- Or paginate `Order` IDs first and then query supplementary data by IDs.
 
-**Tuple không loại bỏ bẫy pagination theo JOIN cardinality.**
+**`Tuple` does not eliminate pagination traps caused by `JOIN` cardinality.**
 
-## 20. Truy vấn COUNT riêng cho một trang Tuple
+## 20. Separate COUNT Query for a Tuple Page
 
-API phân trang thường cần:
+Paginated APIs typically need:
 
-- `items`: List DTO của trang hiện tại.
-- `totalElements`: tổng số Orders thỏa filter.
-- `pageIndex` và `pageSize`.
+- `items`: list of DTOs for the current page.
+- `totalElements`: total `Orders` matching the filter.
+- `pageIndex` and `pageSize`.
 
-Không dùng:
+Do not write:
 
 ```java
 long total = rows.size();
 ```
 
-để suy ra tổng số Orders. `rows.size()` chỉ là số kết quả **trong trang**, có thể nhỏ hơn pageSize ở trang cuối.
+to infer total `Orders`. `rows.size()` is only the count **in the current page**, which can be less than `pageSize` on the last page.
 
-Để lấy tổng:
+To get the total:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1714,11 +1714,11 @@ Long totalElements =
     em.createQuery(countCq).getSingleResult();
 ```
 
-Đây là query khác, với result type `Long`.
+This is a separate query with result type `Long`.
 
-### 20.1. Count query phải có cùng điều kiện lọc
+### 20.1. The Count Query Must Share the Same Filter Predicates
 
-Nếu query trang có:
+If the page query has:
 
 ```java
 where tenantId = :tenant
@@ -1726,30 +1726,30 @@ where tenantId = :tenant
   and createdAt >= :from
 ```
 
-mà count query chỉ có tenantId, totalElements sẽ mô tả **tập dữ liệu khác** và API trả thông tin sai.
+while the count query filters only by `tenantId`, `totalElements` describes a **different dataset** and the API returns inaccurate metadata.
 
-Giải pháp:
+Solutions:
 
-- Có một filter object chứa typed conditions.
-- Tái sử dụng logic tạo predicates một cách an toàn trên **Root riêng của từng query**.
-- Không tái sử dụng `Predicate`/`Path` được gắn với CriteriaQuery A cho CriteriaQuery B.
-- Có tests xác nhận query page và count thống nhất.
+- Use a filter object holding typed conditions.
+- Safely reuse predicate-building logic on **each query's own `Root`**.
+- Do not reuse a `Predicate`/`Path` created on `CriteriaQuery` A inside `CriteriaQuery` B.
+- Write tests verifying that page and count queries stay aligned.
 
-### 20.2. Count theo root grain
+### 20.2. Count at the Root Grain
 
-Nếu filter có JOIN to-many, count query có thể cần `cb.countDistinct(root.get("id"))` hoặc `EXISTS` để đếm Orders duy nhất.
+If the filter includes a to-many `JOIN`, the count query may need `cb.countDistinct(root.get("id"))` or `EXISTS` to count unique `Orders`.
 
-Không mặc định `cb.count(root)` sau JOIN collection là tổng số Orders.
+Do not assume `cb.count(root)` after a collection `JOIN` equals the total number of `Orders`.
 
-### 20.3. Total count có thể khác snapshot trang
+### 20.3. Total Count May Differ from the Page Snapshot
 
-Hai query (page và count) thường là hai SQL statements. Với concurrent inserts/updates/deletes, chúng có thể quan sát những trạng thái dữ liệu khác nhau tùy isolation/transaction.
+Two queries (page and count) are usually two separate SQL statements. With concurrent inserts/updates/deletes, they can observe different data states depending on isolation/transaction settings.
 
-Nếu cần snapshot nhất quán nghiêm ngặt, phải thiết kế transaction isolation/locking thích hợp. Nếu API chỉ cần pagination thông thường, hiểu và chấp nhận mức biến động phù hợp với sản phẩm.
+If strict snapshot consistency is required, design appropriate transaction isolation/locking. For standard pagination APIs, understand and accept a product-appropriate level of drift.
 
-## 21. Một ví dụ repository hoàn chỉnh: Tuple → DTO → Page
+## 21. Complete Repository Example: Tuple → DTO → Page
 
-Giả sử API có filter:
+Suppose the API has a filter:
 
 ```java
 public record OrderSearchFilter(
@@ -1760,7 +1760,7 @@ public record OrderSearchFilter(
 ) { }
 ```
 
-Và result page:
+And a page result:
 
 ```java
 public record PageResult<T>(
@@ -1793,7 +1793,7 @@ public PageResult<OrderSummary> searchOrders(
         int pageIndex,
         int pageSize
 ) {
-    if (pageIndex < 0 || pageSize < 1 || pageSize > 100) {
+    if (pageIndex < 0 || pageSize < 1 || size > 100) {
         throw new IllegalArgumentException(
             "Invalid page request"
         );
@@ -1808,7 +1808,7 @@ public PageResult<OrderSummary> searchOrders(
 
     CriteriaBuilder cb = em.getCriteriaBuilder();
 
-    // Query #1: trang dữ liệu dưới dạng Tuple.
+    // Query #1: page of data as Tuple.
     CriteriaQuery<Tuple> dataQuery = cb.createTupleQuery();
 
     Root<SalesOrder> order =
@@ -1883,7 +1883,7 @@ public PageResult<OrderSummary> searchOrders(
         ))
         .toList();
 
-    // Query #2: count, với Root và Predicate riêng.
+    // Query #2: count, with its own Root and Predicates.
     CriteriaQuery<Long> countQuery =
         cb.createQuery(Long.class);
 
@@ -1940,7 +1940,7 @@ public PageResult<OrderSummary> searchOrders(
 }
 ```
 
-Các imports có thể cần:
+Required imports:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1952,54 +1952,54 @@ import java.math.BigDecimal;
 import java.time.Instant;
 ```
 
-### 21.1. Vì sao query này chỉ JOIN Customer?
+### 21.1. Why Does This Query Only JOIN Customer?
 
-Trang chỉ cần `customer.name`, nên JOIN to-one là đủ. Không JOIN `order.lines` vì API không hiển thị Lines và không dùng Lines để lọc.
+The page only needs `customer.name`, so a to-one `JOIN` suffices. It does not join `order.lines` because the API neither displays `Lines` nor filters by `Lines`.
 
-Đây là cách tránh nhân bản rows và giữ pagination theo root Order rõ ràng.
+This avoids row multiplication and keeps pagination cleanly at the `Order` root level.
 
-### 21.2. Root của count query phải khác Root của data query
+### 21.2. The Count Query Root Must Differ from the Data Query Root
 
-`CriteriaQuery<Tuple>` và `CriteriaQuery<Long>` là hai cây query khác nhau. Không lấy những `Predicate` hoặc `Root` được dựng cho query trang rồi gắn nguyên sang query count.
+`CriteriaQuery<Tuple>` and `CriteriaQuery<Long>` are two separate query trees. Do not take `Predicate`s or `Root`s constructed for the page query and attach them directly to the count query.
 
-Trong dự án thật, có thể refactor phần tạo filter bằng helper nhận `CriteriaBuilder` và `Root<SalesOrder>`, sau đó tạo mới predicates cho từng query. Ví dụ code trên viết hai lần để thể hiện ranh giới rõ ràng.
+In real projects, refactor filter creation into a helper accepting `CriteriaBuilder` and `Root<SalesOrder>`, creating fresh predicates per query. The example writes them twice to emphasize the clear boundary.
 
-### 21.3. Tên authorizedTenantId là ràng buộc quan trọng
+### 21.3. authorizedTenantId Is a Crucial Constraint
 
-Đối số `filter.authorizedTenantId()` phải được xác định từ security context/authorization rules đáng tin, không chỉ nhận từ request input tùy ý. Projection có thể làm lộ thông tin như tổng tiền, tên khách hàng dù không trả toàn bộ entity.
+`filter.authorizedTenantId()` must be resolved from a trusted security context/authorization layer, not taken unverified from request input. A projection can still leak sensitive information like total amounts or customer names even without returning the full entity.
 
-### 21.4. count và page phải cùng grain
+### 21.4. Count and Page Must Have the Same Grain
 
-Data query chọn một row per SalesOrder nhờ JOIN Customer to-one. Count query đếm SalesOrder. Nếu tương lai thêm filter JOIN OrderLine, cả hai query cần được thiết kế lại để tránh pagination và count sai.
+The data query selects one row per `SalesOrder` thanks to the to-one `Customer` `JOIN`. The count query counts `SalesOrder`s. If a future filter adds a `JOIN` to `OrderLine`, both queries must be redesigned to avoid broken pagination and counts.
 
-### 21.5. Không nên coi ví dụ là một framework pagination hoàn chỉnh
+### 21.5. Do Not Treat the Example as a Complete Pagination Framework
 
-Trong production còn có thể cần:
+In production, you may also need:
 
-- Kiểm tra null cho filter object và tenant ID.
-- Sort key whitelist.
-- Stable keyset pagination khi dữ liệu lớn.
-- Max offset và query timeout.
-- Cơ chế consistency/snapshot rõ theo domain.
-- API contract cho trang trống.
-- Observability và index.
-- Test dưới concurrent modifications.
+- Null checks for the filter object and tenant ID.
+- A sort key whitelist.
+- Keyset pagination for large datasets.
+- Max offset limits and query timeouts.
+- Domain-specific snapshot/consistency policies.
+- API contracts for empty pages.
+- Observability and indexes.
+- Tests under concurrent modifications.
 
-Nhưng nền tảng vẫn là: **query Tuple chỉ chọn cột cần đọc, count query riêng, DTO trả ra khỏi repository**.
+Still, the foundation remains: **`Tuple` query selecting only needed columns, separate count query, and DTOs returned from the repository**.
 
 ---
 
-## 22. Keyset pagination với Tuple
+## 22. Keyset Pagination with Tuple
 
-Khi người dùng cuộn nhiều trang sâu, offset pagination có thể phải duyệt/bỏ qua lượng dữ liệu lớn. Với sort ổn định:
+When users scroll deeply through pages, offset pagination may have to scan/skip large amounts of data. With a deterministic sort:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-có thể dùng **keyset pagination** dựa trên cursor của dòng cuối trang trước.
+you can use **keyset pagination** based on the cursor from the last row of the previous page.
 
-Giả sử cursor gồm:
+Suppose the cursor consists of:
 
 ```java
 public record OrderCursor(
@@ -2008,7 +2008,7 @@ public record OrderCursor(
 ) { }
 ```
 
-Điều kiện “sau cursor” theo thứ tự giảm dần:
+The "after cursor" condition in descending order:
 
 ```text
 createdAt < cursorCreatedAt
@@ -2044,7 +2044,7 @@ dataQuery.orderBy(
 );
 ```
 
-Sau đó:
+Then:
 
 ```java
 List<Tuple> tuples = em.createQuery(dataQuery)
@@ -2052,7 +2052,7 @@ List<Tuple> tuples = em.createQuery(dataQuery)
     .getResultList();
 ```
 
-Vì một Tuple chứa `createdAt` và `orderId`, code có thể xây cursor tiếp theo từ **dòng cuối**:
+Because each `Tuple` holds `createdAt` and `orderId`, code can build the next cursor from the **last row**:
 
 ```java
 if (!tuples.isEmpty()) {
@@ -2065,27 +2065,27 @@ if (!tuples.isEmpty()) {
 }
 ```
 
-### 22.1. Keyset cần điều kiện tiên quyết
+### 22.1. Keyset Prerequisites
 
-- Các cột sort có thể so sánh ổn định; xử lý NULL rõ.
-- ID là tie-breaker duy nhất.
-- Cursor phải được xác thực/định dạng an toàn.
-- Filter của trang tiếp theo phải nhất quán với filter trước.
-- Tính bất biến của sort key và concurrent inserts/updates ảnh hưởng trải nghiệm cuộn.
-- Có index phù hợp khi cần tối ưu.
-- Không dùng JOIN collection làm nhân bản dòng root.
+- Sort columns must be reliably comparable; handle `NULL` explicitly.
+- ID serves as the unique tie-breaker.
+- The cursor must be safely validated/formatted.
+- Next-page filters must match prior-page filters.
+- Mutability of sort keys and concurrent inserts/updates affect scrolling behavior.
+- Appropriate indexes when optimizing.
+- Do not use collection `JOIN`s that multiply root rows.
 
-**Tuple rất hợp để mang các khóa cursor**, nhưng keyset pagination là chiến lược truy vấn; nó không tự được Tuple thực hiện.
+**`Tuple` is great for carrying cursor keys**, though keyset pagination is a query strategy; `Tuple` does not implement it automatically.
 
-## 23. Đọc metadata của Tuple qua getElements()
+## 23. Reading Tuple Metadata via getElements()
 
-Đôi khi cần xây công cụ report hiển thị cột động. `Tuple` cung cấp:
+Sometimes you need to build a reporting tool with dynamic columns. `Tuple` provides:
 
 ```java
 List<TupleElement<?>> elements = tuple.getElements();
 ```
 
-Có thể duyệt:
+You can iterate:
 
 ```java
 for (TupleElement<?> element : tuple.getElements()) {
@@ -2102,28 +2102,28 @@ for (TupleElement<?> element : tuple.getElements()) {
 }
 ```
 
-### 23.1. getAlias có thể null
+### 23.1. getAlias Can Be Null
 
-Nếu selection không được đặt alias explicit, `getAlias()` có thể null. Không coi alias tự sinh là contract ổn định để export JSON/CSV.
+If a selection was not given an explicit alias, `getAlias()` may return `null`. Do not rely on auto-generated aliases as a stable contract for JSON/CSV exports.
 
-Nếu cần cột báo cáo có tên rõ, đặt alias nhất quán ngay trong Criteria selection.
+If report columns need clear names, assign consistent aliases directly in the Criteria selections.
 
-### 23.2. getJavaType phản ánh metadata biểu thức
+### 23.2. getJavaType Reflects Expression Metadata
 
-`element.getJavaType()` thể hiện kiểu Java của selection, **không phải kiểu dữ liệu runtime của mỗi giá trị khác null** và cũng không phải tên SQL column.
+`element.getJavaType()` represents the selection's Java type, **not the runtime class of every non-null value** and not the SQL column name.
 
-Ví dụ:
+Examples:
 
-- Selection `order.get("id")` có type `Long`.
-- `cb.count(order)` có type `Long`.
-- `cb.avg(...)` có type `Double`.
-- `customer.get("name")` có type `String`.
+- Selection `order.get("id")` has type `Long`.
+- `cb.count(order)` has type `Long`.
+- `cb.avg(...)` has type `Double`.
+- `customer.get("name")` has type `String`.
 
-Với expression phức tạp/provider extension, cần kiểm chứng metadata type và actual values trên provider đang sử dụng.
+For complex expressions or provider extensions, verify metadata types and actual values on the target provider.
 
-### 23.3. Phân biệt metadata và contract public report
+### 23.3. Distinguish Metadata from Public Report Contracts
 
-Nếu export báo cáo có cột `amount`, không nhất thiết lộ nguyên `javaType.getName()` cho người dùng. Nên chuyển sang metadata API riêng:
+If an exported report has an `amount` column, you do not necessarily expose `javaType.getName()` directly to users. Map it to a dedicated API metadata type:
 
 ```java
 public record ReportColumn(
@@ -2133,43 +2133,43 @@ public record ReportColumn(
 ) { }
 ```
 
-Sau đó định nghĩa cách hiển thị theo domain:
+Then define domain-specific formatting:
 
-- `totalAmount` → “Tổng tiền”, định dạng tiền tệ.
-- `createdAt` → “Ngày tạo”, có timezone và format.
-- `status` → nhãn trạng thái bản địa hóa.
+- `totalAmount` → "Total Amount", currency formatting.
+- `createdAt` → "Created At", with timezone and format.
+- `status` → localized status label.
 
-`Tuple` cung cấp thông tin kỹ thuật; UI/report contract nên được quản lý riêng.
+`Tuple` provides technical metadata; UI/report contracts should be managed separately.
 
-## 24. Chuyển Tuple sang Object[] bằng toArray()
+## 24. Converting Tuple to Object[] via toArray()
 
-Khi cần kết nối với code cũ:
+When interoperating with legacy code:
 
 ```java
 Object[] values = tuple.toArray();
 ```
 
-Thứ tự tương ứng với các selection của Tuple. Tuy nhiên cách này mất lợi ích đọc theo alias và kiểu rõ:
+The order matches the `Tuple`'s selections. However, this loses the benefits of alias-based and typed access:
 
 ```java
 Long id = (Long) values[0];
 ```
 
-Cân nhắc dùng `toArray()` khi:
+Consider `toArray()` when:
 
-- Giao diện report generic thật sự làm việc theo cột tuần tự.
-- Một thư viện nội bộ chấp nhận row arrays.
-- Cần debug/trình bày bảng với column schema được quản lý riêng.
+- A genuinely generic report interface operates on positional column arrays.
+- An internal library accepts row arrays.
+- Debugging/rendering a table with a separately managed column schema.
 
-Không dùng nó chỉ vì quen với `Object[]` nếu code có alias/typed selection sẵn.
+Do not use it merely out of habit with `Object[]` when alias/typed selections are available.
 
-### 24.1. Không lẫn thứ tự với tên alias
+### 24.1. Do Not Confuse Order with Alias Names
 
-Hai Tuple có cùng aliases nhưng thứ tự `multiselect` khác sẽ tạo `toArray()` với thứ tự khác. Muốn export theo schema ổn định, xây cột theo danh sách alias/column descriptors, không tùy tiện đổi thứ tự SELECT giữa các phiên bản.
+Two `Tuple`s with identical aliases in different `multiselect` orders yield different `toArray()` layouts. To export against a stable schema, extract columns by a controlled list of aliases/column descriptors rather than arbitrarily altering `SELECT` order across versions.
 
-## 25. Null và LEFT JOIN: thiết kế DTO an toàn
+## 25. Nulls and LEFT JOIN: Safe DTO Design
 
-Một report có thể chọn:
+A report may select:
 
 ```java
 Join<SalesOrder, Coupon> coupon =
@@ -2181,31 +2181,31 @@ cq.multiselect(
 );
 ```
 
-Nếu không có Coupon:
+When there is no `Coupon`:
 
 ```java
 String couponCode =
-    row.get("couponCode", String.class); // null hợp lệ.
+    row.get("couponCode", String.class); // null is valid.
 ```
 
-### 25.1. Không nhầm alias không tồn tại với giá trị null
+### 25.1. Do Not Confuse a Non-Existent Alias with a Null Value
 
-Hai tình huống hoàn toàn khác:
+Two completely different scenarios:
 
-1. Query có alias `couponCode`, nhưng SQL result là NULL → `get` trả null.
-2. Query **không có alias** `couponCode` → `get("couponCode", ...)` có thể ném `IllegalArgumentException`.
+1. The query has alias `couponCode`, and the SQL value is `NULL` → `get` returns `null`.
+2. The query **lacks alias** `couponCode` → `get("couponCode", ...)` may throw `IllegalArgumentException`.
 
-Không catch exception ở tình huống 2 rồi trả null, vì như vậy một regression khi sửa SELECT bị che khuất.
+Do not catch the exception in scenario 2 and return `null`, as that masks regressions when refactoring `SELECT`.
 
-### 25.2. Dùng CASE/COALESCE khi đúng nghiệp vụ
+### 25.2. Use CASE/COALESCE When Semantically Appropriate
 
-Có thể tạo một selection fallback:
+You can construct a fallback selection:
 
 ```java
 Expression<String> couponLabel =
     cb.coalesce(
         coupon.<String>get("code"),
-        "Không có"
+        "None"
     );
 
 cq.multiselect(
@@ -2214,21 +2214,21 @@ cq.multiselect(
 );
 ```
 
-Nếu nullable column không có giá trị, query trả chuỗi thay thế.
+When the nullable column has no value, the query returns the fallback string.
 
-Nhưng:
+However:
 
-- “Không có Coupon” và “Coupon code NULL” có thể khác nhau về dữ liệu.
-- Fallback text bản địa hóa có thể thuộc UI layer hơn là repository.
-- Với aggregate, `COALESCE(SUM(...), 0)` cần chọn literal có kiểu phù hợp BigDecimal/Number để tránh type inference kỳ lạ.
+- "No Coupon" and "Coupon code NULL" may differ semantically.
+- Localized fallback text often belongs in the UI layer rather than the repository.
+- For aggregates, `COALESCE(SUM(...), 0)` needs literals typed appropriately for `BigDecimal`/`Number` to avoid awkward type inference.
 
-### 25.3. Nullable primitive projection
+### 25.3. Nullable Primitive Projections
 
-Không khai báo DTO constructor nhận primitive `int` cho một cột có thể null từ LEFT JOIN. Dùng wrapper `Integer` và xử lý null theo domain.
+Do not declare a DTO constructor taking primitive `int` for a column that may be null due to a `LEFT JOIN`. Use wrapper `Integer` and handle `null` according to domain rules.
 
-## 26. Enum, Instant và BigDecimal trong Tuple
+## 26. Enum, Instant, and BigDecimal in Tuple
 
-Một tập cột có nhiều kiểu:
+A set of columns with mixed types:
 
 ```java
 cq.multiselect(
@@ -2238,7 +2238,7 @@ cq.multiselect(
 );
 ```
 
-Đọc:
+Reading:
 
 ```java
 OrderStatus status =
@@ -2253,58 +2253,58 @@ BigDecimal totalAmount =
 
 ### 26.1. Enum
 
-Nếu entity có `@Enumerated(EnumType.STRING)`, Criteria projection qua entity attribute thường có Java type là enum `OrderStatus` theo mapping. Không tự ép thành String chỉ vì database lưu tên enum dạng VARCHAR.
+If an entity uses `@Enumerated(EnumType.STRING)`, a Criteria projection over the entity attribute typically has the enum `OrderStatus` as its Java type per mapping. Do not cast it to `String` just because the DB stores enum names as `VARCHAR`.
 
-Muốn API trả String:
+If the API wants a `String`:
 
 ```java
 String statusName =
     status == null ? null : status.name();
 ```
 
-Đó là một quyết định serialization/domain riêng.
+That is a separate serialization/domain decision.
 
 ### 26.2. Instant
 
-`Instant` là mốc thời gian, không phải chuỗi đã format. Trong DTO, giữ Instant; tại boundary API có thể serialize theo chuẩn thời gian được định nghĩa rõ.
+`Instant` represents a point in time, not a formatted string. Keep `Instant` inside DTOs; serialize according to an explicit time standard at the API boundary.
 
-Khi hiển thị ngày theo địa phương, cần timezone. Không dùng `Instant.toString()` rồi giả định nó là ngày theo timezone của người dùng.
+When displaying local dates, a timezone is required. Do not call `Instant.toString()` and assume it reflects the user's local timezone.
 
 ### 26.3. BigDecimal
 
-Với tiền:
+For currency:
 
 ```java
 BigDecimal amount =
     tuple.get("totalAmount", BigDecimal.class);
 ```
 
-Không chuyển thành `double` chỉ để tiết kiệm một vài dòng code:
+Do not convert to `double` just to save a few lines of code:
 
 ```java
 double amount = tuple.get("totalAmount", BigDecimal.class)
                      .doubleValue();
 ```
 
-Có thể mất tính chính xác nhị phân, không phù hợp cho các phép cộng và đối soát tiền tệ nghiêm ngặt.
+Binary floating-point precision loss is unsuitable for strict monetary calculations and reconciliation.
 
-So sánh `BigDecimal`:
+Comparing `BigDecimal`:
 
 ```java
 amount.compareTo(new BigDecimal("250000.00")) == 0
 ```
 
-thường phù hợp khi quan tâm giá trị số học mà không muốn scale khác nhau (`250000.0` và `250000.00`) làm `equals` trả false.
+is usually appropriate when numeric equality matters without scale differences (`250000.0` vs `250000.00`) causing `equals` to return `false`.
 
-### 26.4. Native scalar query không luôn có cùng type inference
+### 26.4. Native Scalar Queries Do Not Always Have Identical Type Inference
 
-Nếu cùng các cột được chọn bằng **native SQL** mà không có entity/typed result mapping, driver có thể trả `Timestamp`, `Long`, `BigInteger` hoặc kiểu riêng tùy DB.
+If the same columns are selected via **native SQL** without entity/typed result mapping, the driver may return `Timestamp`, `Long`, `BigInteger`, or DB-specific types.
 
-`Tuple` từ **Criteria projection** trên entity path có metadata JPA type rõ hơn trong nhiều trường hợp. Không dùng những giả định về native JDBC scalar values để ép kết quả Criteria, và ngược lại.
+`Tuple` from a **Criteria projection** over entity paths has clearer JPA type metadata in many cases. Do not apply native JDBC scalar assumptions when handling Criteria results, and vice versa.
 
-## 27. Khi nào dùng Tuple với native SQL?
+## 27. When to Use Tuple with Native SQL?
 
-Bài tập trung vào JPA Criteria API. Với native SQL:
+This lesson focuses on the JPA Criteria API. With native SQL:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -2315,13 +2315,13 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-Kết quả nhiều cột thường có dạng `Object[]` theo API native query mặc định, hoặc được ánh xạ theo `@SqlResultSetMapping`.
+Multi-column results default to `Object[]` under the standard native query API, or are mapped via `@SqlResultSetMapping`.
 
-**Không mặc định** một native `createNativeQuery(sql, Tuple.class)` sẽ hoạt động portable ở mọi provider. Một số implementation cung cấp tiện ích transformer/alias-to-tuple riêng, nhưng đó cần được đánh giá theo version/provider.
+**Do not assume** `createNativeQuery(sql, Tuple.class)` works portably across all providers. Some implementations offer proprietary transformers/alias-to-tuple utilities, which must be evaluated per version/provider.
 
-### 27.1. @ConstructorResult cho native DTO
+### 27.1. @ConstructorResult for Native DTOs
 
-Nếu muốn hợp đồng DTO rõ:
+When an explicit DTO contract is desired:
 
 ```java
 @SqlResultSetMapping(
@@ -2360,28 +2360,28 @@ SELECT
 FROM sales_order;
 ```
 
-`@ConstructorResult` dùng **thứ tự cột và kiểu** để gọi constructor. Đây là cách JPA chuẩn cho một số native projections, không phụ thuộc vào giả định provider trả `Tuple` từ native SQL.
+`@ConstructorResult` uses **column order and types** to invoke the constructor. This is the standard JPA mechanism for certain native projections, without assuming the provider returns `Tuple` from native SQL.
 
-### 27.2. Phân biệt ba loại alias
+### 27.2. Distinguishing Three Types of Aliases
 
 - JPQL/Criteria selection alias `"orderId"`.
 - Native SQL result label `order_id`.
 - Java DTO property `id`.
 
-Chúng có thể khác nhau; mapping layer phải quy định rõ. Không cho rằng alias từ Criteria query là một SQL column name tương ứng trong native query.
+These can differ; the mapping layer must define them explicitly. Do not assume a Criteria query alias is a SQL column name in a native query.
 
-## 28. Filter động không có nghĩa alias được chọn tùy ý từ client
+## 28. Dynamic Filters Do Not Mean Arbitrary Client-Chosen Aliases
 
-Một màn hình báo cáo cho phép chọn cột:
+A reporting screen allows picking columns:
 
-- orderNumber.
-- status.
-- totalAmount.
-- createdAt.
+- `orderNumber`.
+- `status`.
+- `totalAmount`.
+- `createdAt`.
 
-Có thể xây Criteria `multiselect` động. Nhưng **không nhận tùy ý chuỗi field name** do client nhập rồi gọi `root.get(clientField)` mà không kiểm soát.
+You can build Criteria `multiselect` dynamically. However, **do not accept arbitrary field name strings** from client input and pass them straight to `root.get(clientField)` without validation.
 
-Ví dụ whitelist:
+Whitelist example:
 
 ```java
 public enum OrderReportColumn {
@@ -2392,7 +2392,7 @@ public enum OrderReportColumn {
 }
 ```
 
-Map mỗi lựa chọn tới typed selection:
+Map each option to a typed selection:
 
 ```java
 private static Selection<?> selectionFor(
@@ -2412,7 +2412,7 @@ private static Selection<?> selectionFor(
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 List<Selection<?>> selections = requestedColumns.stream()
@@ -2423,18 +2423,18 @@ List<Selection<?>> selections = requestedColumns.stream()
 cq.multiselect(selections);
 ```
 
-Lưu ý:
+Notes:
 
-- Danh sách selection không nên trống nếu query contract yêu cầu ít nhất một cột.
-- Aliases explicit phải duy nhất.
-- Dùng danh sách cột được whitelist, không cho client truy cập mọi thuộc tính nội bộ.
-- Nếu một query chọn tập cột thay đổi, **DTO cố định có thể không phù hợp**; sử dụng cấu trúc report row với metadata riêng.
-- Kiểu Java của từng cột phải được khai báo/diễn giải rõ.
-- Không cho client chọn JOIN sâu tùy ý làm thay cardinality hoặc vượt permission boundary.
+- The selection list must not be empty if the query contract requires at least one column.
+- Explicit aliases must be unique.
+- Use a whitelisted column list; do not expose arbitrary internal attributes to clients.
+- When a query selects a variable set of columns, **a fixed DTO may not fit**; use a report row structure with dedicated metadata.
+- Each column's Java type must be explicitly declared/interpreted.
+- Do not let clients pick deep `JOIN`s arbitrarily that alter cardinality or cross permission boundaries.
 
-### 28.1. Generic result schema
+### 28.1. Generic Result Schema
 
-Một report động có thể trả:
+A dynamic report can return:
 
 ```java
 public record ReportColumn(
@@ -2448,15 +2448,15 @@ public record ReportRow(
 ) { }
 ```
 
-Repository có thể ánh xạ các Tuple values theo danh sách alias được kiểm soát, sau đó chuyển sang JSON/CSV theo schema report.
+The repository can map `Tuple` values according to the controlled alias list, then serialize to JSON/CSV per the report schema.
 
-Nhưng cần lưu ý `Map<String,Object>` ở boundary có ít static type safety hơn DTO. Đổi lại, nó thích hợp khi tập cột không cố định. Với API nghiệp vụ ổn định, ưu tiên DTO typed.
+Note that `Map<String, Object>` at the boundary provides less static type safety than a DTO. In return, it accommodates non-fixed column sets. For stable business APIs, prefer typed DTOs.
 
-## 29. SQL injection và authorization trong các projection
+## 29. SQL Injection and Authorization in Projections
 
-Criteria API tạo cấu trúc query bằng các đối tượng, nhưng không có nghĩa mọi thao tác động đều an toàn nếu bạn cho client tự quyết định paths và permissions.
+The Criteria API constructs queries via objects, but that does not make every dynamic operation safe if clients are allowed to dictate paths and permissions.
 
-Ví dụ:
+Example:
 
 ```java
 cq.where(
@@ -2464,15 +2464,15 @@ cq.where(
 );
 ```
 
-`authorizedTenantId` phải lấy từ nguồn đã xác thực. Không để client gửi tenantId bất kỳ rồi dùng trực tiếp mà không kiểm tra quyền.
+`authorizedTenantId` must come from an authenticated source. Never accept an arbitrary `tenantId` from the client without authorization checks.
 
-### 29.1. Tuple có thể làm lộ cột không cần thiết
+### 29.1. Tuple Can Expose Unnecessary Columns
 
-Nếu một endpoint chỉ cần mã đơn và trạng thái, không chọn email khách hàng, số điện thoại, dữ liệu thanh toán hoặc internal flags rồi trả chúng ra generic Tuple JSON chỉ vì code “có sẵn”.
+If an endpoint only needs order number and status, do not select customer email, phone number, payment data, or internal flags and dump them into generic `Tuple` JSON simply because they are "handy."
 
-Cần xác định **allowed selections** trước khi build query.
+Define **allowed selections** before building the query.
 
-### 29.2. Tham số giá trị và tên attribute là hai thứ khác nhau
+### 29.2. Parameter Values and Attribute Names Are Different
 
 Criteria:
 
@@ -2483,23 +2483,23 @@ cb.equal(
 );
 ```
 
-dùng giá trị request như một expression parameter/literal được provider xử lý theo API, khác với việc nối SQL/JPQL string thủ công.
+uses the request value as an expression parameter/literal handled by the provider API, unlike manual SQL/JPQL string concatenation.
 
-Nhưng tên path `"status"` là một phần cấu trúc query. Nếu dùng dynamic field names, hãy whitelist thay vì tin input.
+However, the path name `"status"` is part of the query structure. When using dynamic field names, whitelist them rather than trusting input.
 
-### 29.3. Multi-tenant aggregate vẫn nhạy cảm
+### 29.3. Multi-Tenant Aggregates Are Still Sensitive
 
-Một báo cáo chỉ trả:
+A report returning only:
 
 ```text
 status = PAID, revenue = 500000000
 ```
 
-vẫn có thể làm lộ dữ liệu tenant khác nếu thiếu WHERE tenant. Kết quả aggregate không tự an toàn hơn entity result.
+still leaks another tenant's data if the tenant `WHERE` clause is missing. Aggregate results are not inherently safer than entity results.
 
-## 30. Query động: alias constants và typed extraction
+## 30. Dynamic Queries: Alias Constants and Typed Extraction
 
-Khi cùng một projection được xây ở nhiều nơi, các alias String có thể bị gõ sai. Có thể nhóm alias thành constants:
+When the same projection is built in multiple places, `String` aliases can suffer typos. Group aliases into constants:
 
 ```java
 public final class OrderTupleAliases {
@@ -2516,7 +2516,7 @@ public final class OrderTupleAliases {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 cq.multiselect(
@@ -2525,7 +2525,7 @@ cq.multiselect(
 );
 ```
 
-Đọc:
+Reading:
 
 ```java
 Long id =
@@ -2535,11 +2535,11 @@ BigDecimal amount =
     row.get(OrderTupleAliases.AMOUNT, BigDecimal.class);
 ```
 
-Đây là cách giảm lỗi typo alias, nhưng không biến String-based path `order.get("id")` thành compile-time metadata access. Nếu muốn typed paths tốt hơn, kết hợp static metamodel.
+This reduces alias typos, though it does not turn string-based `order.get("id")` into compile-time metadata access. Combine with the static metamodel for stronger path typing.
 
-### 30.1. Helper đọc Tuple có tên và kiểu
+### 30.1. Named and Typed Tuple Extraction Helper
 
-Có thể định nghĩa:
+You can define:
 
 ```java
 private static <T> T required(
@@ -2559,7 +2559,7 @@ private static <T> T required(
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 Long id = required(
@@ -2569,11 +2569,11 @@ Long id = required(
 );
 ```
 
-Helper này **chỉ phù hợp cho cột bắt buộc**. Đừng áp nó cho mọi selection nullable từ LEFT JOIN/aggregate.
+This helper is **only appropriate for required columns**. Do not apply it to nullable selections from `LEFT JOIN` or aggregates.
 
-### 30.2. Không che lỗi kiểu
+### 30.2. Do Not Mask Type Errors
 
-Tránh helper:
+Avoid helpers like:
 
 ```java
 private static String readAny(Tuple row, String alias) {
@@ -2582,61 +2582,61 @@ private static String readAny(Tuple row, String alias) {
 }
 ```
 
-nếu domain cần giữ `BigDecimal`, `Instant` hoặc enum. Cách ép mọi thứ thành String làm mất type information và dễ gây lỗi serialization/tính toán sau đó.
+if the domain needs `BigDecimal`, `Instant`, or enums preserved. Coercing everything to `String` loses type information and leads to downstream serialization or calculation errors.
 
-## 31. Tuple và hiệu năng: ít cột hơn không tự bảo đảm nhanh
+## 31. Tuple and Performance: Fewer Columns Does Not Guarantee Speed
 
-Một projection chỉ chọn bốn cột có thể tiết kiệm hơn việc hydrate entity đầy đủ, nhưng hiệu năng còn phụ thuộc:
+A projection selecting four columns can be lighter than hydrating a full entity, yet performance still depends on:
 
-- Số rows.
-- JOIN cardinality.
-- Cấu trúc WHERE, ORDER BY, GROUP BY.
-- Index và query plan.
-- Chi phí sorting/aggregation.
+- Row count.
+- `JOIN` cardinality.
+- `WHERE`, `ORDER BY`, `GROUP BY` structure.
+- Indexes and query plans.
+- Sorting/aggregation cost.
 - DTO mapping overhead.
 - Database/network RTT.
-- Cấu trúc pagination.
-- Số query bổ sung do code sau đó truy cập entity relationships.
-- Khả năng tận dụng covering index hoặc expression index.
+- Pagination structure.
+- Additional queries triggered when subsequent code accesses entity relationships.
+- Ability to leverage covering indexes or expression indexes.
 
-### 31.1. Projection tốt khi chỉ cần dữ liệu đọc
+### 31.1. Projection Shines for Read-Only Data
 
-Một trang có 20 Orders × 6 cột thường nhẹ hơn tải 20 Order entities với các association không cần thiết. Nhưng nếu query JOIN một collection lớn, có thể vẫn trả hàng nghìn joined rows.
+A page of 20 `Orders` × 6 columns is typically lighter than loading 20 `Order` entities with unneeded associations. Yet if the query joins a large collection, it can still return thousands of joined rows.
 
-**Tối ưu SELECT columns và tối ưu FROM/JOIN cardinality là hai việc khác nhau.**
+**Optimizing `SELECT` columns and optimizing `FROM`/`JOIN` cardinality are two separate tasks.**
 
-### 31.2. Không gom mọi truy vấn thành một báo cáo “siêu Tuple”
+### 31.2. Do Not Cram Every Query into One "Super Tuple" Report
 
-Một query chọn:
+A query selecting:
 
-- Đơn hàng.
-- Tên khách hàng.
-- Tất cả SKU.
-- Tổng tiền.
-- Số comments.
-- Số sản phẩm hoàn trả.
+- Orders.
+- Customer name.
+- All SKUs.
+- Total amount.
+- Comment count.
+- Returned item count.
 
-có thể bị nhân bản dữ liệu qua nhiều JOIN collections. Đôi khi tách thành:
+can suffer severe row multiplication across multiple collection `JOIN`s. Splitting into:
 
-1. Query Order summary page.
-2. Query các aggregates đã nhóm theo Order IDs.
-3. Assemble DTO in memory.
+1. Querying the `Order` summary page.
+2. Querying aggregates grouped by `Order` IDs.
+3. Assembling DTOs in memory.
 
-sẽ rõ và hiệu quả hơn một query rất rộng.
+is often clearer and more efficient than one wide query.
 
-### 31.3. Count query có thể là bottleneck riêng
+### 31.3. Count Queries Can Be a Separate Bottleneck
 
-Với pagination, `COUNT(*)` trên tập dữ liệu rất lớn và filter phức tạp có thể tốn chi phí. Nếu product không cần exact total mỗi request, cân nhắc response kiểu slice/“hasMore” (đọc pageSize+1 rows) hoặc keyset pagination.
+With pagination, `COUNT(*)` over a very large dataset with complex filters can be costly. If the product does not need an exact total on every request, consider a slice/"hasMore" response (reading `pageSize+1` rows) or keyset pagination.
 
-Đó là quyết định API product, không phải tính năng riêng của Tuple.
+That is a product/API decision, not a `Tuple`-specific feature.
 
-### 31.4. Không giữ List<Tuple> khổng lồ khi export
+### 31.4. Do Not Hold Huge List<Tuple> in Exports
 
-Với report hàng triệu rows, `getResultList()` có thể làm tăng memory. Cân nhắc phân trang/chunk, cơ chế stream/cursor thích hợp theo provider và transaction, hoặc đọc theo batch sang output writer. `getResultStream()` có thể tồn tại trong API nhưng hành vi memory/streaming thật phụ thuộc provider/driver; không mặc định nó là cursor tiết kiệm bộ nhớ trong mọi môi trường.
+For reports with millions of rows, `getResultList()` can spike memory. Consider pagination/chunking, provider/transaction-appropriate streaming/cursors, or batched reads straight to an output writer. `getResultStream()` exists in the API, yet actual memory/streaming behavior depends on the provider/driver; do not assume it acts as a low-memory cursor everywhere.
 
-## 32. Tuple và EntityGraph/JOIN FETCH
+## 32. Tuple and EntityGraph/JOIN FETCH
 
-Khi query **chỉ chọn scalar projection**:
+When a query **selects only a scalar projection**:
 
 ```java
 cq.multiselect(
@@ -2645,150 +2645,150 @@ cq.multiselect(
 );
 ```
 
-không cần `JOIN FETCH`; `JOIN` thường là công cụ đúng.
+you do not need `JOIN FETCH`; regular `JOIN` is usually the right tool.
 
-Nếu query trả entity owner, fetch plan có thể cần EntityGraph/`JOIN FETCH` theo use case. Nhưng **không thêm `JOIN FETCH` vào tuple projection chỉ gồm scalar/DTO mà không chọn owner**; trong JPQL, fetched association phải thuộc entity owner có mặt trong kết quả theo semantics tương ứng.
+If a query returns the owning entity, the fetch plan may require `EntityGraph`/`JOIN FETCH` depending on the use case. However, **do not add `JOIN FETCH` to a scalar/DTO tuple projection that does not select the owner**; in JPQL, fetched associations must belong to an owning entity present in the query result per spec semantics.
 
-### 32.1. Một lựa chọn tốt cho màn hình danh sách
+### 32.1. Good Choice for a List Screen
 
-- Tuple/DTO: Order ID, status, amount, customerName.
-- JOIN Customer to-one.
-- Pagination root stable.
-- Không fetch Lines.
-- Không serialize entity.
+- `Tuple`/DTO: Order ID, status, amount, customerName.
+- To-one `JOIN` `Customer`.
+- Stable root pagination.
+- Do not fetch `Lines`.
+- Do not serialize entities.
 
-### 32.2. Một lựa chọn tốt cho màn hình chi tiết
+### 32.2. Good Choice for a Detail Screen
 
-- Truy vấn một SalesOrder entity.
-- Fetch Customer và có thể một collection Lines có kích thước hợp lý.
-- Map sang detail DTO trong transaction.
-- Không phải mọi endpoint đều dùng một projection giống nhau.
+- Query a single `SalesOrder` entity.
+- Fetch `Customer` and possibly a reasonably sized `Lines` collection.
+- Map to a detail DTO inside the transaction.
+- Not every endpoint uses the same projection.
 
-Kế hoạch tải và projection phải được chọn theo **dữ liệu service cần sử dụng**, không chỉ theo thói quen code.
+Fetch plans and projections should be chosen based on **what the service needs to use**, not coding habit.
 
-## 33. Những lỗi thường gặp khi dùng Tuple
+## 33. Common Mistakes When Using Tuple
 
-### 33.1. Dùng Object[] nhưng đọc nhầm thứ tự
+### 33.1. Using Object[] and Misreading Positional Order
 
-`(String) row[0]` có thể được dùng cho orderNumber trong khi SELECT thứ tự đầu là customerName. Tuple alias giúp làm rõ.
+`(String) row[0]` might be read as `orderNumber` while the first `SELECT` item is `customerName`. `Tuple` aliases make this clear.
 
-### 33.2. Tạo CriteriaQuery<Entity> rồi multiselect nhiều scalar
+### 33.2. Creating CriteriaQuery<Entity> and Calling multiselect with Scalars
 
-`CriteriaQuery<SalesOrder>` yêu cầu result type SalesOrder, không phải Tuple nhiều cột. Dùng `cb.createTupleQuery()` khi muốn `List<Tuple>`.
+`CriteriaQuery<SalesOrder>` expects result type `SalesOrder`, not a multi-column `Tuple`. Use `cb.createTupleQuery()` when you want `List<Tuple>`.
 
-### 33.3. Không đặt alias nhưng gọi get(String)
+### 33.3. Omitting Alias Yet Calling get(String)
 
-Nếu chưa khai báo `.alias("amount")`, không nên kỳ vọng alias `"amount"` tự xuất hiện.
+If `.alias("amount")` was not declared, do not expect `"amount"` to exist automatically.
 
-### 33.4. Gõ sai alias
+### 33.4. Alias Typo
 
-`row.get("total", BigDecimal.class)` không khớp `.alias("totalAmount")`. Đây là lỗi hợp đồng, không phải giá trị null.
+`row.get("total", BigDecimal.class)` does not match `.alias("totalAmount")`. This is a contract error, not a null value.
 
-### 33.5. Trùng alias
+### 33.5. Duplicate Aliases
 
-Hai selection cùng alias explicit là không hợp lệ. Đặt tên duy nhất.
+Two selections with the same explicit alias are invalid. Assign unique names.
 
-### 33.6. Đọc index ngoài phạm vi
+### 33.6. Out-of-Range Index
 
-Tuple có hai selections nhưng gọi `get(2)`. Chỉ số bắt đầu từ 0.
+A `Tuple` has two selections, yet code calls `get(2)`. Indices are 0-based.
 
-### 33.7. Khẳng định sai type
+### 33.7. Asserting the Wrong Type
 
-`row.get("orderCount", Integer.class)` trong khi `COUNT` trả Long. Dùng `Long.class`.
+`row.get("orderCount", Integer.class)` when `COUNT` returns `Long`. Use `Long.class`.
 
-### 33.8. Cho rằng get(alias, Class) tự parse String
+### 33.8. Assuming get(alias, Class) Parses Strings
 
-Typed getter không phải JSON parser/converter tổng quát. Không mặc định biến `"250000"` thành `BigDecimal`.
+Typed getters are not general JSON parsers/converters. Do not expect `"250000"` to automatically become `BigDecimal`.
 
-### 33.9. Quên nullable values
+### 33.9. Forgetting Nullable Values
 
-LEFT JOIN hoặc aggregate trên tập rỗng có thể trả null. Dùng wrapper/reference types và validation phù hợp.
+`LEFT JOIN` or aggregates over empty sets can return `null`. Use wrapper/reference types and appropriate validation.
 
-### 33.10. Cho rằng Tuple là entity managed
+### 33.10. Assuming Tuple Is a Managed Entity
 
-Tuple là result container, không được `persist`/dirty-check; entity được chọn như một giá trị bên trong Tuple có thể managed nhưng bản thân Tuple thì không.
+`Tuple` is a result container and cannot be `persist`ed or dirty-checked; an entity selected as one value inside a `Tuple` may be managed, but the `Tuple` itself is not.
 
-### 33.11. Dùng Tuple làm public API contract lâu dài
+### 33.11. Using Tuple as a Long-Term Public API Contract
 
-Điều này làm service/controller phụ thuộc JPA aliases. Thường nên chuyển sang DTO/record ở repository boundary.
+This couples services/controllers to JPA aliases. Usually map to a DTO/record at the repository boundary.
 
-### 33.12. Dùng JOIN FETCH để chọn scalar
+### 33.12. Using JOIN FETCH to Select Scalars
 
-Không cần tải entity graph khi chỉ cần một số cột. Dùng JOIN thường/DTO.
+No need to load entity graphs when only a few columns are required. Use a regular `JOIN`/DTO.
 
-### 33.13. JOIN to-many khiến một Order thành nhiều Tuple rows
+### 33.13. To-Many JOIN Turning One Order into Multiple Tuple Rows
 
-Đúng SQL cardinality nhưng sai kỳ vọng pagination theo Order. Dùng EXISTS/grouping/tách query.
+Valid SQL cardinality, yet wrong expectation for `Order`-level pagination. Use `EXISTS`, grouping, or split queries.
 
-### 33.14. COUNT(o) sau LEFT JOIN khi muốn đếm children
+### 33.14. COUNT(o) After LEFT JOIN When Counting Children
 
-Root luôn tồn tại, có thể cho 1 ở parent không có child. Dùng `COUNT(child)`.
+The root always exists and can yield 1 for a parent with zero children. Use `COUNT(child)`.
 
-### 33.15. SUM(DISTINCT amount) để khử trùng Orders
+### 33.15. SUM(DISTINCT amount) to Deduplicate Orders
 
-Khử trùng **giá trị amount**, không khử trùng entity Order. Thiết kế query đúng grain.
+Deduplicates **amount values**, not `Order` entities. Design the query at the right grain.
 
-### 33.16. AVG được đọc như BigDecimal
+### 33.16. Reading AVG as BigDecimal
 
-Theo JPQL/Criteria aggregate semantics phổ biến, `AVG` trả Double. Cần xử lý precision/rounding có chủ đích.
+Under standard JPQL/Criteria aggregate semantics, `AVG` returns `Double`. Handle precision/rounding intentionally.
 
-### 33.17. getResultList().size() là totalElements
+### 33.17. Treating getResultList().size() as totalElements
 
-Đó chỉ là kích thước list kết quả hiện tại/trang hiện tại. Cần count query hoặc contract pagination khác.
+That is only the size of the current result/page list. Use a separate count query or a different pagination contract.
 
-### 33.18. ORDER BY chỉ createdAt
+### 33.18. ORDER BY Only createdAt
 
-Các Orders cùng timestamp có thể không có thứ tự ổn định. Thêm tie-breaker ID.
+`Orders` sharing a timestamp lack deterministic order. Add an ID tie-breaker.
 
-### 33.19. Chỉ đổi SELECT fields nhưng quên mapper
+### 33.19. Updating SELECT Fields and Forgetting the Mapper
 
-Alias hoặc type mới không tương thích DTO constructor. Viết mapper tập trung và có tests.
+New aliases or types no longer match the DTO constructor. Centralize mappers and add tests.
 
-### 33.20. Dùng cùng Predicate/Root cho hai CriteriaQuery
+### 33.20. Sharing the Same Predicate/Root Across Two CriteriaQueries
 
-Root/Predicate gắn với query hiện tại. Build riêng cho data và count queries.
+`Root`/`Predicate` are bound to their query. Build separate ones for data and count queries.
 
-### 33.21. Dùng TupleElement từ query khác
+### 33.21. Using a TupleElement from Another Query
 
-`tuple.get(element)` phải dùng element tương ứng với selection của Tuple đó; không tái dùng Path từ query khác.
+`tuple.get(element)` must use the element belonging to that `Tuple`'s selection; do not reuse a `Path` from another query.
 
-### 33.22. Tự tạo query shape từ user fields không whitelist
+### 33.22. Building Query Shapes from Unwhitelisted User Fields
 
-Có thể lộ attributes nội bộ hoặc JOIN paths không được phép. Dùng enum/whitelist/authorization.
+Can expose internal attributes or unauthorized `JOIN` paths. Use enums/whitelists/authorization.
 
-### 33.23. Phân trang sau JOIN collection và nghĩ DISTINCT luôn cứu được
+### 33.23. Paginating After Collection JOIN Thinking DISTINCT Always Saves You
 
-Nếu JOIN làm rows nhân bản, DISTINCT có thể không giải quyết mọi nhu cầu phân trang/performance và aggregate. Tránh JOIN collection khi chỉ cần root page.
+When `JOIN` multiplies rows, `DISTINCT` may not solve all pagination, performance, and aggregation issues. Avoid collection joins when only a root page is needed.
 
-### 33.24. Nhầm native JDBC scalar với Criteria entity-path type
+### 33.24. Confusing Native JDBC Scalars with Criteria Entity-Path Types
 
-Native `COUNT(*)` có thể trả subtype Number theo driver, trong khi JPQL/Criteria `COUNT` có contract Long. Không ép mọi loại query result bằng một quy tắc.
+Native `COUNT(*)` may return a `Number` subtype depending on the driver, whereas JPQL/Criteria `COUNT` contracts `Long`. Do not apply one rule to every query mechanism.
 
-### 33.25. Truy vấn mỗi trang nhưng không giới hạn pageSize
+### 33.25. Querying Pages Without Capping pageSize
 
-Có thể đọc nhiều dữ liệu ngoài kiểm soát. Validate và cap pageSize.
+Can read uncontrolled amounts of data. Validate and cap `pageSize`.
 
-### 33.26. Ghi log toàn bộ Tuple values
+### 33.26. Logging Entire Tuple Values
 
-Tuple có thể chứa email, tổng tiền, thông tin cá nhân hoặc trường nhạy cảm. Chỉ log metadata/counters khi phù hợp, tránh log payload production không cần thiết.
+`Tuple` may contain emails, totals, personal data, or sensitive fields. Log metadata/counters where appropriate, avoiding unnecessary production payload logs.
 
-### 33.27. Tự động biến mọi Tuple thành Map rồi deserialize lại thành DTO
+### 33.27. Converting Every Tuple to a Map and Deserializing to a DTO
 
-Cách này làm mất static type safety, tăng bước chuyển đổi và có thể lỗi numeric/temporal serialization. Với DTO cố định, map typed trực tiếp.
+This loses static type safety, adds conversion overhead, and risks numeric/temporal serialization bugs. For fixed DTOs, map with explicit types directly.
 
-### 33.28. Coi compile thành công là đủ
+### 33.28. Assuming Compilation Guarantees Correctness
 
-Java compiler không xác minh mọi alias, SQL semantics, join cardinality hoặc constructor projection; integration test vẫn cần.
+The Java compiler does not verify all aliases, SQL semantics, join cardinality, or constructor projections; integration tests remain essential.
 
 ---
 
-## 34. Kiểm thử Tuple projection
+## 34. Testing Tuple Projections
 
-Để kiểm tra chính xác một projection, nên dùng integration test với provider/database mục tiêu thay vì chỉ mock `EntityManager`.
+To verify a projection accurately, use integration tests against the target provider/database rather than mocking `EntityManager`.
 
-### 34.1. Kiểm thử alias và type
+### 34.1. Testing Aliases and Types
 
-Fixture có Order#101:
+Fixture has Order #101:
 
 ```text
 orderId     = 101
@@ -2815,7 +2815,7 @@ cq.where(cb.equal(order.get("id"), 101L));
 Tuple row = em.createQuery(cq).getSingleResult();
 ```
 
-Assertions gợi ý:
+Suggested assertions:
 
 ```java
 assertEquals(101L, row.get("orderId", Long.class));
@@ -2827,22 +2827,22 @@ assertEquals(
 );
 ```
 
-Các assertions minh họa theo phong cách JUnit; setup fixture/import/transaction của test phụ thuộc dự án.
+Assertions follow JUnit style; fixture setup/imports/transactions depend on your project.
 
-### 34.2. Kiểm thử đọc theo index
+### 34.2. Testing Index Access
 
-Với select orderId, number, amount:
+With selections `orderId`, `number`, `amount`:
 
 ```java
 assertEquals(101L, row.get(0, Long.class));
 assertEquals("SO-101", row.get(1, String.class));
 ```
 
-Kiểm thử để hiểu contract index, nhưng code nghiệp vụ dài hạn thường nên đọc alias.
+Test to understand the index contract, though long-lived business code should usually read by alias.
 
-### 34.3. Kiểm thử TupleElement
+### 34.3. Testing TupleElement
 
-Giữ selection:
+Keep selection:
 
 ```java
 Path<Long> idPath = order.get("id");
@@ -2852,23 +2852,23 @@ cq.multiselect(
 );
 ```
 
-Sau khi query thực thi:
+After query execution:
 
 ```java
 Long id = tuple.get(idPath);
 ```
 
-Kỳ vọng id bằng fixture. Không tạo Root/Path mới sau khi đã lấy Tuple để dùng trong `get`.
+Expect `id` to match the fixture. Do not instantiate a new `Root`/`Path` after getting the `Tuple` to pass into `get`.
 
-### 34.4. Kiểm thử NULL
+### 34.4. Testing NULL
 
-Dùng optional LEFT JOIN fixture không có association, assert alias vẫn tồn tại nhưng value null:
+Using an optional `LEFT JOIN` fixture without an association, assert the alias still exists while its value is null:
 
 ```java
 assertNull(row.get("optionalLabel", String.class));
 ```
 
-Phân biệt với alias không tồn tại:
+Contrast with a non-existent alias:
 
 ```java
 assertThrows(
@@ -2877,57 +2877,57 @@ assertThrows(
 );
 ```
 
-### 34.5. Kiểm thử GROUP BY và COUNT type
+### 34.5. Testing GROUP BY and COUNT Type
 
-Fixture có:
+Fixture has:
 
 ```text
 PAID: 2 orders
 NEW: 1 order
 ```
 
-Assert `row.get("orderCount", Long.class)` trả 2L hoặc 1L theo status; không assume Integer.
+Assert `row.get("orderCount", Long.class)` returns `2L` or `1L` per status; do not assume `Integer`.
 
-### 34.6. Kiểm thử SUM/AVG nullable
+### 34.6. Testing Nullable SUM/AVG
 
-Tạo tenant không có Order phù hợp, thử aggregate không GROUP BY và kiểm tra COUNT=0/SUM có thể null. Nếu dùng COALESCE, kiểm tra kiểu kết quả và giá trị fallback theo contract.
+Create a tenant with no matching `Orders`, run an aggregate without `GROUP BY`, and verify `COUNT=0` while `SUM` may be null. If using `COALESCE`, verify the result type and fallback value per contract.
 
-### 34.7. Kiểm thử LEFT JOIN child count
+### 34.7. Testing LEFT JOIN Child Count
 
-Tạo một Customer không có Orders. Query LEFT JOIN + `COUNT(orders)` phải cho 0, không phải 1.
+Create a `Customer` with zero `Orders`. A `LEFT JOIN` + `COUNT(orders)` query must return 0, not 1.
 
-### 34.8. Kiểm thử pagination và count query
+### 34.8. Testing Pagination and Count Query
 
-Tạo 53 Orders với createdAt và ID kiểm soát:
+Seed 53 `Orders` with controlled `createdAt` and IDs:
 
-- Trang 0, size 20 → tối đa 20 rows.
-- Trang 1, size 20 → tối đa 20 rows.
-- Trang 2, size 20 → 13 rows.
+- Page 0, size 20 → at most 20 rows.
+- Page 1, size 20 → at most 20 rows.
+- Page 2, size 20 → 13 rows.
 - Count query → 53.
-- Không lặp IDs giữa các trang trong fixture bất biến.
-- Thứ tự theo `createdAt DESC, id DESC` đúng.
+- No duplicate IDs across pages on an immutable fixture.
+- Order matches `createdAt DESC, id DESC`.
 
-### 34.9. Kiểm thử JOIN to-many không gây count sai
+### 34.9. Testing That To-Many JOIN Does Not Cause Wrong Count
 
-Tạo Order#101 có ba Lines. Query JOIN child có thể tạo ba Tuple rows. Nếu API mong mỗi Order một row, test phải phát hiện để sửa query (EXISTS/grouping hoặc data shape khác).
+Seed Order #101 with three `Lines`. A query joining children may produce three `Tuple` rows. If the API expects one row per `Order`, the test should catch this so you can fix the query (`EXISTS`/grouping or a different shape).
 
-### 34.10. Kiểm thử security tenant
+### 34.10. Testing Tenant Security
 
-Tạo shop-a và shop-b có Orders. Query với `authorizedTenantId="shop-a"` không được trả Order của shop-b. Với aggregate doanh thu, kiểm tra số tổng cũng chỉ tính shop-a.
+Seed `shop-a` and `shop-b` with `Orders`. Querying with `authorizedTenantId="shop-a"` must return no `Orders` from `shop-b`. For revenue aggregates, verify totals include only `shop-a`.
 
-### 34.11. Kiểm thử kiểu trên database thật
+### 34.11. Testing Types Against the Real Database
 
-Các loại như `BigDecimal`, `Instant`, UUID, enum và aggregate có thể bị ảnh hưởng bởi JPA provider, JDBC driver và SQL dialect. Với báo cáo quan trọng, dùng integration test trên stack tương thích production để khẳng định type conversion và kết quả.
+Types such as `BigDecimal`, `Instant`, UUID, enums, and aggregates can be affected by the JPA provider, JDBC driver, and SQL dialect. For critical reports, run integration tests on a production-compatible stack to verify type conversions and results.
 
-Các kiểm thử trên là **hướng dẫn thực hành trong bài học**, không phải lượt QA tự động đối với Markdown này.
+The tests above serve as **practical guidance within the lesson**, not an automated QA run against this Markdown document.
 
-## 35. Bài tập thực hành có gợi ý
+## 35. Guided Practice Exercises
 
-### Bài 1 — Tạo Tuple ba cột
+### Exercise 1 — Creating a Three-Column Tuple
 
-**Yêu cầu:** Tạo Criteria query trả Order ID, orderNumber, totalAmount dưới dạng `Tuple`.
+**Requirement:** Create a Criteria query returning Order ID, `orderNumber`, and `totalAmount` as a `Tuple`.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -2940,11 +2940,11 @@ cq.multiselect(
 );
 ```
 
-### Bài 2 — Đọc alias typed
+### Exercise 2 — Reading Typed Aliases
 
-**Yêu cầu:** Đọc kết quả bài 1.
+**Requirement:** Read the result of Exercise 1.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Long id = row.get("id", Long.class);
@@ -2952,43 +2952,43 @@ String number = row.get("number", String.class);
 BigDecimal amount = row.get("amount", BigDecimal.class);
 ```
 
-### Bài 3 — Đọc theo index
+### Exercise 3 — Reading by Index
 
-**Câu hỏi:** Với multiselect ID, number, amount, index của amount là bao nhiêu?
+**Question:** With `multiselect` ID, number, amount, what is the index of amount?
 
-**Gợi ý:** `2`, vì index bắt đầu từ 0.
+**Hint:** `2`, because indices are 0-based.
 
-### Bài 4 — Không có alias
+### Exercise 4 — Missing Alias
 
-Query chọn `o.get("totalAmount")` mà không alias.
+A query selects `o.get("totalAmount")` without an alias.
 
-**Câu hỏi:** Có nên mặc định `tuple.get("totalAmount", BigDecimal.class)` chạy không?
+**Question:** Should you assume `tuple.get("totalAmount", BigDecimal.class)` works?
 
-**Gợi ý:** Không. Đặt `.alias("totalAmount")` nếu muốn đọc theo tên.
+**Hint:** No. Add `.alias("totalAmount")` if you want to read by name.
 
-### Bài 5 — Trùng alias
+### Exercise 5 — Duplicate Aliases
 
-Hai selection đều có `.alias("value")`.
+Two selections both have `.alias("value")`.
 
-**Câu hỏi:** Có vấn đề gì?
+**Question:** What is the issue?
 
-**Gợi ý:** Alias explicit trùng trong một compound selection là không hợp lệ.
+**Hint:** Duplicate explicit aliases within a compound selection are invalid.
 
-### Bài 6 — Sai type
+### Exercise 6 — Wrong Type
 
-`status` là `OrderStatus`, nhưng code:
+`status` is `OrderStatus`, yet the code does:
 
 ```java
 String s = row.get("status", String.class);
 ```
 
-**Gợi ý:** Criteria projection trên enum path có Java type enum; dùng `OrderStatus.class`, rồi đổi sang String tại DTO boundary nếu cần.
+**Hint:** A Criteria projection over an enum path has the enum Java type; use `OrderStatus.class`, then convert to `String` at the DTO boundary if needed.
 
-### Bài 7 — Đọc qua TupleElement
+### Exercise 7 — Reading via TupleElement
 
-**Yêu cầu:** Giữ `Path<BigDecimal> amountPath` từ Criteria query và đọc value mà không dùng alias.
+**Requirement:** Retain `Path<BigDecimal> amountPath` from the Criteria query and read the value without using an alias.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Path<BigDecimal> amountPath = o.get("totalAmount");
@@ -2998,27 +2998,27 @@ cq.multiselect(amountPath.alias("amount"));
 BigDecimal amount = row.get(amountPath);
 ```
 
-### Bài 8 — JPQL nhiều cột
+### Exercise 8 — Multi-Column JPQL
 
 ```jpql
 select o.id, o.orderNumber from SalesOrder o
 ```
 
-**Câu hỏi:** Dạng result mặc định của query nhiều expression là gì?
+**Question:** What is the default result type of a multi-expression query?
 
-**Gợi ý:** Thông thường `Object[]` per row nếu dùng JPQL Query không có constructor projection.
+**Hint:** Typically `Object[]` per row when using a JPQL `Query` without a constructor expression.
 
-### Bài 9 — Tuple khác Entity?
+### Exercise 9 — Tuple vs Entity
 
-**Câu hỏi:** Có thể `em.persist(tuple)` để lưu thay đổi trên Tuple không?
+**Question:** Can you call `em.persist(tuple)` to save changes on a `Tuple`?
 
-**Gợi ý:** Không. Tuple không phải entity.
+**Hint:** No. `Tuple` is not an entity.
 
-### Bài 10 — JOIN Customer
+### Exercise 10 — JOIN Customer
 
-**Yêu cầu:** Thêm customerName vào Tuple nhưng không tải toàn bộ Customer graph.
+**Requirement:** Add `customerName` to the `Tuple` without loading the entire `Customer` graph.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Join<SalesOrder, Customer> c = o.join("customer");
@@ -3028,120 +3028,120 @@ cq.multiselect(
 );
 ```
 
-### Bài 11 — LEFT JOIN nullable
+### Exercise 11 — Nullable LEFT JOIN
 
-**Yêu cầu:** Đọc couponCode khi Order có thể không có Coupon.
+**Requirement:** Read `couponCode` when an `Order` may have no `Coupon`.
 
-**Gợi ý:** `JoinType.LEFT`, `row.get("couponCode", String.class)` và xử lý null.
+**Hint:** `JoinType.LEFT`, `row.get("couponCode", String.class)`, and handle `null`.
 
-### Bài 12 — COUNT là kiểu gì?
+### Exercise 12 — What Type Is COUNT?
 
-**Câu hỏi:** `cb.count(o)` trả `Expression<Integer>` hay `Expression<Long>`?
+**Question:** Does `cb.count(o)` return `Expression<Integer>` or `Expression<Long>`?
 
-**Đáp án:** `Expression<Long>`.
+**Answer:** `Expression<Long>`.
 
-### Bài 13 — SUM BigDecimal
+### Exercise 13 — SUM BigDecimal
 
-**Yêu cầu:** Tính tổng `totalAmount` trong một status group.
+**Requirement:** Sum `totalAmount` within a status group.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Expression<BigDecimal> total =
     cb.sum(o.<BigDecimal>get("totalAmount"));
 ```
 
-Đọc bằng `BigDecimal.class`.
+Read using `BigDecimal.class`.
 
-### Bài 14 — AVG
+### Exercise 14 — AVG
 
-**Câu hỏi:** Đọc `cb.avg(...)` bằng kiểu nào?
+**Question:** Which type should be used to read `cb.avg(...)`?
 
-**Gợi ý:** `Double.class` theo JPQL/Criteria aggregate semantics.
+**Hint:** `Double.class` per JPQL/Criteria aggregate semantics.
 
-### Bài 15 — Tập rỗng và SUM
+### Exercise 15 — Empty Set and SUM
 
-**Câu hỏi:** Vì sao `SUM` có thể null nhưng `COUNT` trả 0?
+**Question:** Why can `SUM` return `null` while `COUNT` returns `0`?
 
-**Gợi ý:** Aggregate semantics khác nhau trên tập không có giá trị để tính.
+**Hint:** Aggregate semantics differ when there are no values to compute over.
 
-### Bài 16 — GROUP BY
+### Exercise 16 — GROUP BY
 
-**Yêu cầu:** Trả Tuple gồm status, orderCount, sumAmount.
+**Requirement:** Return a `Tuple` with `status`, `orderCount`, and `sumAmount`.
 
-**Gợi ý:** `multiselect` ba biểu thức có alias; `groupBy(o.get("status"))`.
+**Hint:** `multiselect` three aliased expressions; `groupBy(o.get("status"))`.
 
-### Bài 17 — Đếm child khi LEFT JOIN
+### Exercise 17 — Counting Children in LEFT JOIN
 
-Một Customer chưa có Order.
+A `Customer` has zero `Orders`.
 
-**Câu hỏi:** `COUNT(customer)` hay `COUNT(ordersJoin)` biểu diễn số Orders?
+**Question:** Does `COUNT(customer)` or `COUNT(ordersJoin)` represent the number of `Orders`?
 
-**Đáp án:** `COUNT(ordersJoin)`.
+**Answer:** `COUNT(ordersJoin)`.
 
-### Bài 18 — JOIN làm nhân bản
+### Exercise 18 — JOIN Multiplication
 
-Order#101 có ba Lines. Query chọn Order ID sau JOIN Lines không DISTINCT.
+Order #101 has three `Lines`. A query selects Order ID after joining `Lines` without `DISTINCT`.
 
-**Câu hỏi:** Có thể nhận bao nhiêu Tuple rows cho Order#101?
+**Question:** How many `Tuple` rows can be returned for Order #101?
 
-**Gợi ý:** Ba joined rows, không tự thành một chỉ vì chọn ID root.
+**Hint:** Three joined rows; it does not collapse to one merely because only the root ID is selected.
 
-### Bài 19 — EXISTS thay JOIN
+### Exercise 19 — EXISTS Instead of JOIN
 
-**Yêu cầu:** Tìm Orders có Line SKU BOOK-01 nhưng không nhân bản Order theo số Lines thỏa.
+**Requirement:** Find `Orders` having a `Line` with SKU `BOOK-01` without multiplying `Orders` by matching `Lines`.
 
-**Gợi ý:** Subquery `EXISTS` kết hợp outer query chọn Order ID/fields.
+**Hint:** `EXISTS` subquery combined with an outer query selecting `Order` ID/fields.
 
-### Bài 20 — SUM DISTINCT amount
+### Exercise 20 — SUM DISTINCT Amount
 
-Hai Orders cùng amount 250000.
+Two `Orders` both have amount 250000.
 
-**Câu hỏi:** `SUM(DISTINCT amount)` có cộng hai Order không?
+**Question:** Does `SUM(DISTINCT amount)` sum both `Orders`?
 
-**Gợi ý:** Không; DISTINCT áp dụng lên **giá trị** amount. Không dùng để khử trùng entity.
+**Hint:** No; `DISTINCT` applies to **amount values**. Do not use it to deduplicate entities.
 
-### Bài 21 — DTO mapping
+### Exercise 21 — DTO Mapping
 
-**Yêu cầu:** Chuyển Tuple có alias id, number, amount thành `OrderBrief` record.
+**Requirement:** Convert a `Tuple` with aliases `id`, `number`, `amount` into an `OrderBrief` record.
 
-**Gợi ý:** Gọi constructor với typed `tuple.get`, map ngay tại repository.
+**Hint:** Invoke the constructor using typed `tuple.get`, mapping directly in the repository.
 
-### Bài 22 — Constructor projection
+### Exercise 22 — Constructor Projection
 
-**Yêu cầu:** Thay Tuple bằng `cb.construct(OrderBrief.class, ...)`.
+**Requirement:** Replace `Tuple` with `cb.construct(OrderBrief.class, ...)`.
 
-**Gợi ý:** `CriteriaQuery<OrderBrief>` và đúng thứ tự constructor parameters.
+**Hint:** `CriteriaQuery<OrderBrief>` with matching constructor parameter order.
 
-### Bài 23 — Pagination
+### Exercise 23 — Pagination
 
-**Yêu cầu:** Lấy trang 3 (zero-based index 2), pageSize 20.
+**Requirement:** Fetch page 3 (zero-based index 2), `pageSize` 20.
 
-**Gợi ý:** `setFirstResult(40)` và `setMaxResults(20)`, có `ORDER BY` ổn định.
+**Hint:** `setFirstResult(40)` and `setMaxResults(20)` with a deterministic `ORDER BY`.
 
-### Bài 24 — Total count
+### Exercise 24 — Total Count
 
-**Câu hỏi:** Trang chỉ có 13 rows có nghĩa database tổng cộng 13 Orders?
+**Question:** If a page has only 13 rows, does that mean the database has 13 `Orders` in total?
 
-**Gợi ý:** Không. Dùng count query riêng cùng filter.
+**Hint:** No. Use a separate count query with the same filters.
 
-### Bài 25 — Sort ổn định
+### Exercise 25 — Stable Sorting
 
-Hai Orders cùng createdAt.
+Two `Orders` have the same `createdAt`.
 
-**Gợi ý:** Thêm `ORDER BY createdAt DESC, id DESC`.
+**Hint:** Add `ORDER BY createdAt DESC, id DESC`.
 
-### Bài 26 — CountRoot khác dataRoot
+### Exercise 26 — CountRoot Differs from DataRoot
 
-**Câu hỏi:** Có nên dùng cùng `Root<SalesOrder>` từ CriteriaQuery<Tuple> để xây CriteriaQuery<Long> count?
+**Question:** Should you reuse the same `Root<SalesOrder>` from `CriteriaQuery<Tuple>` to build `CriteriaQuery<Long>` count?
 
-**Gợi ý:** Không. Root/Predicates gắn với cây Criteria riêng; tạo mới trong query count.
+**Hint:** No. `Root`/`Predicate` belong to their specific Criteria tree; create fresh ones in the count query.
 
-### Bài 27 — Keyset cursor
+### Exercise 27 — Keyset Cursor
 
-**Yêu cầu:** Lấy createdAt và id của Tuple cuối để xây cursor trang tiếp.
+**Requirement:** Extract `createdAt` and `id` from the last `Tuple` to build the next-page cursor.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 Tuple last = rows.get(rows.size() - 1);
@@ -3152,13 +3152,13 @@ OrderCursor cursor = new OrderCursor(
 );
 ```
 
-Nhớ xử lý rows rỗng.
+Remember to handle empty rows.
 
-### Bài 28 — getElements
+### Exercise 28 — getElements
 
-**Yêu cầu:** In alias và Java type của mỗi Tuple element.
+**Requirement:** Print the alias and Java type of each `Tuple` element.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 for (TupleElement<?> element : row.getElements()) {
@@ -3169,92 +3169,92 @@ for (TupleElement<?> element : row.getElements()) {
 }
 ```
 
-### Bài 29 — Native SQL và Tuple
+### Exercise 29 — Native SQL and Tuple
 
-**Câu hỏi:** Mọi provider có hỗ trợ `createNativeQuery(sql, Tuple.class)` như một cách portable để đọc alias không?
+**Question:** Do all providers support `createNativeQuery(sql, Tuple.class)` as a portable way to read aliases?
 
-**Gợi ý:** Không giả định; native queries thường dùng Object[]/scalar hoặc `@SqlResultSetMapping`, tùy yêu cầu và provider.
+**Hint:** Do not assume so; native queries usually use `Object[]`/scalars or `@SqlResultSetMapping`, depending on requirements and provider.
 
-### Bài 30 — Security report
+### Exercise 30 — Report Security
 
-Một Tuple report chỉ trả aggregate revenue nhưng không lọc tenant.
+A `Tuple` report returns only aggregate revenue without a tenant filter.
 
-**Câu hỏi:** Có an toàn không?
+**Question:** Is it safe?
 
-**Gợi ý:** Không; aggregates vẫn có thể lộ thông tin của tenant khác. Điều kiện tenant phải lấy từ authorization context.
+**Hint:** No; aggregates can still leak information about other tenants. Tenant predicates must come from the authorization context.
 
 ---
 
-## 36. Bảng tra cứu nhanh
+## 36. Quick Reference Table
 
-| Mục đích | Cách làm |
+| Goal | How To |
 |---|---|
-| Tạo Criteria query trả Tuple | `cb.createTupleQuery()` |
-| Tạo root | `cq.from(SalesOrder.class)` |
-| Chọn nhiều cột | `cq.multiselect(...)` |
-| Chọn Tuple bằng CriteriaBuilder | `cq.select(cb.tuple(...))` |
-| Đặt alias | `selection.alias("orderId")` |
-| Đọc theo alias typed | `tuple.get("orderId", Long.class)` |
-| Đọc theo alias raw | `tuple.get("orderId")` |
-| Đọc theo index typed | `tuple.get(0, Long.class)` |
-| Đọc theo TupleElement | `tuple.get(idPath)` |
-| Chuyển thành Object[] | `tuple.toArray()` |
-| Lấy metadata selection | `tuple.getElements()` |
-| Lấy alias metadata | `element.getAlias()` |
-| Lấy Java type metadata | `element.getJavaType()` |
-| JOIN Customer để chọn name | `order.join("customer")` |
-| Giữ Order với optional relation | `JoinType.LEFT` |
-| Đếm Orders | `cb.count(order)`, kiểu Long |
-| Đếm unique Orders khi JOIN | `cb.countDistinct(order.get("id"))` |
-| Tổng tiền BigDecimal | `cb.sum(order.<BigDecimal>get("totalAmount"))` |
-| Trung bình | `cb.avg(...)`, kiểu Double |
-| Nhóm dữ liệu | `cq.groupBy(path)` |
-| Lọc nhóm | `cq.having(predicate)` |
-| Distinct kết quả | `cq.distinct(true)` |
-| Sắp xếp | `cq.orderBy(cb.desc(path), cb.desc(id))` |
-| Offset trang | `query.setFirstResult(offset)` |
-| Kích thước trang | `query.setMaxResults(pageSize)` |
-| Total count | Query `CriteriaQuery<Long>` riêng |
-| DTO trực tiếp từ Criteria | `cb.construct(Dto.class, ...)` |
-| DTO trực tiếp từ JPQL | `select new package.Dto(...)` |
+| Create Criteria query returning `Tuple` | `cb.createTupleQuery()` |
+| Create root | `cq.from(SalesOrder.class)` |
+| Select multiple columns | `cq.multiselect(...)` |
+| Select `Tuple` via `CriteriaBuilder` | `cq.select(cb.tuple(...))` |
+| Assign alias | `selection.alias("orderId")` |
+| Read by typed alias | `tuple.get("orderId", Long.class)` |
+| Read by raw alias | `tuple.get("orderId")` |
+| Read by typed index | `tuple.get(0, Long.class)` |
+| Read by `TupleElement` | `tuple.get(idPath)` |
+| Convert to `Object[]` | `tuple.toArray()` |
+| Get selection metadata | `tuple.getElements()` |
+| Get alias metadata | `element.getAlias()` |
+| Get Java type metadata | `element.getJavaType()` |
+| JOIN `Customer` to select name | `order.join("customer")` |
+| Keep `Order` with optional relation | `JoinType.LEFT` |
+| Count `Orders` | `cb.count(order)`, type `Long` |
+| Count unique `Orders` on JOIN | `cb.countDistinct(order.get("id"))` |
+| Sum `BigDecimal` amounts | `cb.sum(order.<BigDecimal>get("totalAmount"))` |
+| Average | `cb.avg(...)`, type `Double` |
+| Group data | `cq.groupBy(path)` |
+| Filter groups | `cq.having(predicate)` |
+| Distinct results | `cq.distinct(true)` |
+| Sort | `cq.orderBy(cb.desc(path), cb.desc(id))` |
+| Page offset | `query.setFirstResult(offset)` |
+| Page size | `query.setMaxResults(pageSize)` |
+| Total count | Separate `CriteriaQuery<Long>` query |
+| Direct DTO from Criteria | `cb.construct(Dto.class, ...)` |
+| Direct DTO from JPQL | `select new package.Dto(...)` |
 | Native SQL DTO mapping | `@ConstructorResult` |
-| Filter child mà tránh JOIN duplicate | `EXISTS` |
-| Tránh trả JPA Tuple ra API | Map Tuple thành DTO trong repository |
+| Filter child avoiding JOIN duplicates | `EXISTS` |
+| Avoid returning JPA `Tuple` to API | Map `Tuple` to DTO in repository |
 
-## 37. Quy trình chọn Tuple hay DTO
+## 37. Workflow for Choosing Tuple or DTO
 
 ```text
-              Cần đọc kết quả truy vấn?
+              Need to read query results?
                          |
                          v
-              Kết quả là entity đầy đủ?
+               Is result a full entity?
                   /               \
-                 Có               Không
+                 Yes               No
                  |                  |
                  v                  v
-            Entity query       Chỉ một scalar?
+            Entity query       Single scalar?
             + fetch plan         /       \
-                                Có       Không
+                                Yes       No
                                  |          |
                                  v          v
-                           Typed scalar   Nhiều cột
+                           Typed scalar   Multi-column
                                               |
-                                   Shape cố định?
+                                   Fixed shape?
                                      /       \
-                                   Có        Không
+                                   Yes        No
                                     |           |
                                     v           v
                               DTO projection   Tuple
-                              hoặc Tuple→DTO     |
+                              or Tuple→DTO      |
                                     |            v
                                     |       Alias + type
                                     |       + metadata schema
                                     +------------+
                                                  |
                                                  v
-                                       Có pagination?
+                                       Needs pagination?
                                           /    \
-                                         Có    Không
+                                         Yes    No
                                           |      |
                                           v      |
                                        Stable   |
@@ -3264,46 +3264,46 @@ Một Tuple report chỉ trả aggregate revenue nhưng không lọc tenant.
                                           +------+
                                              |
                                              v
-                                       Kiểm tra JOIN
+                                       Check JOIN
                                        cardinality, NULL,
-                                       types và tenant
+                                       types & tenant
                                              |
                                              v
-                                       Tạo response
+                                       Build response
 ```
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định fields cần trả** trước khi quyết định query.
-2. **Chọn root grain**: mỗi dòng là một Order, một Customer hay một nhóm aggregate?
-3. **Chọn result type**: entity, scalar, Tuple hay DTO.
-4. **Nếu dùng Tuple, khai báo alias duy nhất và có nghĩa** cho các selection được đọc theo tên.
-5. **Dùng kiểu Java phù hợp**: Long cho COUNT, BigDecimal cho tiền, enum cho status, Instant cho mốc thời gian.
-6. **Xử lý NULL chủ đích** từ LEFT JOIN/aggregate.
-7. **Tránh JOIN collection không cần thiết** khi pagination phải theo root.
-8. **Sắp thứ tự ổn định** khi có pagination.
-9. **Xây count query riêng** với cùng filter và đúng grain.
-10. **Map Tuple sang DTO** tại repository boundary nếu API shape cố định.
-11. **Giữ tenant/authorization scope** ở mọi query, kể cả aggregate.
-12. **Kiểm thử cùng database/provider mục tiêu** với dữ liệu có null, duplicate rows, nhiều trạng thái và các kiểu số/thời gian khác nhau.
+1. **Identify fields to return** before deciding on the query.
+2. **Choose the root grain**: is each row an `Order`, a `Customer`, or an aggregate group?
+3. **Choose the result type**: entity, scalar, `Tuple`, or DTO.
+4. **If using `Tuple`, declare unique, meaningful aliases** for selections read by name.
+5. **Use appropriate Java types**: `Long` for `COUNT`, `BigDecimal` for money, enum for status, `Instant` for timestamps.
+6. **Handle `NULL`s intentionally** from `LEFT JOIN`/aggregates.
+7. **Avoid unnecessary collection `JOIN`s** when pagination must be at the root level.
+8. **Sort deterministically** when paginating.
+9. **Build a separate count query** with identical filters and the right grain.
+10. **Map `Tuple` to DTO** at the repository boundary if the API shape is fixed.
+11. **Enforce tenant/authorization scope** in every query, including aggregates.
+12. **Test against the target database/provider** with nulls, duplicate rows, multiple statuses, and varied numeric/temporal types.
 
-## 38. Tổng kết
+## 38. Summary
 
-Những điểm quan trọng nhất:
+Key takeaways:
 
-1. **`Tuple` là vật chứa một dòng kết quả projection**, không phải entity managed hay DTO mặc định.
-2. **`CriteriaBuilder.createTupleQuery()`** là cách rõ ràng để tạo Criteria query trả `Tuple`.
-3. **`multiselect(...)`** quyết định các biểu thức được trả; **`alias(...)`** giúp đọc bằng tên thay vì nhớ chỉ số.
-4. **`tuple.get("alias", Type.class)`** làm rõ kiểu mong đợi và phát hiện một số lỗi mismatch, nhưng không tự chuyển mọi giá trị sang kiểu bất kỳ.
-5. **`tuple.get(index, Type.class)`** hợp lệ nhưng phụ thuộc thứ tự SELECT; index bắt đầu từ 0.
-6. **`tuple.get(TupleElement<T>)`** giúp đọc qua selection gốc có generic type rõ, miễn là element thực sự thuộc Tuple kết quả.
-7. **`TupleElement.getAlias()` và `getJavaType()`** hữu ích cho report động, nhưng alias không được đặt có thể null.
-8. **Static metamodel** cải thiện kiểm tra type ở đường dẫn entity, còn Tuple giúp đọc kết quả projection; hai lớp bổ trợ nhau.
-9. **`COUNT` là Long, `AVG` thường là Double, `SUM(BigDecimal)` là BigDecimal** theo aggregate semantics; luôn lưu ý `null` trên tập rỗng.
-10. **JOIN to-many có thể nhân bản Tuple rows**, khiến SUM/COUNT và pagination sai nếu không xác định đúng grain.
-11. **Tuple không tự giải quyết pagination**: vẫn cần ORDER BY ổn định, giới hạn pageSize và count query riêng.
-12. **DTO/record thường phù hợp hơn làm contract dịch vụ/API**; Tuple hữu ích ở repository/query builder hoặc báo cáo có shape động.
-13. **Tuple trong native SQL không mặc nhiên portable** như Tuple trong Criteria API; với native projections có thể dùng Object[]/`@SqlResultSetMapping`.
-14. **Bảo mật và hiệu năng không tự đến từ projection**: cần tenant scope, whitelist, query plan và integration tests.
+1. **`Tuple` is a container for a single projection result row**, not a managed entity or default DTO.
+2. **`CriteriaBuilder.createTupleQuery()`** is the explicit way to build a Criteria query returning `Tuple`.
+3. **`multiselect(...)`** determines returned expressions; **`alias(...)`** enables reading by name instead of memorizing indices.
+4. **`tuple.get("alias", Type.class)`** clarifies expected types and catches certain mismatches, but does not convert arbitrary values to any requested type.
+5. **`tuple.get(index, Type.class)`** is valid yet coupled to `SELECT` order; indices start at 0.
+6. **`tuple.get(TupleElement<T>)`** reads via the original typed selection, provided the element belongs to the resulting `Tuple`.
+7. **`TupleElement.getAlias()` and `getJavaType()`** help with dynamic reports, though undeclared aliases may be null.
+8. **Static metamodels** improve type checking on entity paths, while `Tuple` helps read projection results; the two layers complement each other.
+9. **`COUNT` is `Long`, `AVG` is usually `Double`, and `SUM(BigDecimal)` is `BigDecimal`** per aggregate semantics; always watch for `null` on empty sets.
+10. **To-many `JOIN`s can multiply `Tuple` rows**, breaking `SUM`/`COUNT` and pagination if the grain is wrong.
+11. **`Tuple` does not solve pagination automatically**: deterministic `ORDER BY`, `pageSize` limits, and separate count queries are still needed.
+12. **DTOs/records are usually better as service/API contracts**; `Tuple` shines in repositories/query builders or reports with dynamic shapes.
+13. **`Tuple` in native SQL is not inherently portable** like Criteria API `Tuple`; for native projections, consider `Object[]` or `@SqlResultSetMapping`.
+14. **Security and performance do not come automatically from projections**: tenant scopes, whitelists, query plans, and integration tests are still required.
 
-**Kết luận:** `Tuple` là lựa chọn mạnh khi ứng dụng JPA cần **đọc nhiều cột với tên và kiểu dữ liệu minh bạch**, đặc biệt trong Criteria API và những bộ lọc/báo cáo có cấu trúc động. Thay vì truyền những mảng `Object[]` khó hiểu xuyên suốt hệ thống, hãy đặt alias có nghĩa, đọc qua typed getters hoặc `TupleElement<T>`, xử lý null và aggregate types cẩn thận, rồi chuyển thành DTO nếu response cần một contract ổn định. Kết hợp cách đọc này với JOIN đúng cardinality, phân trang ổn định và count query riêng sẽ giúp tầng truy cập dữ liệu **dễ kiểm soát, dễ bảo trì và chính xác hơn**.
+**Conclusion:** `Tuple` is a strong option when a JPA application needs to **read multiple columns with transparent names and types**, especially in the Criteria API and dynamic filters/reports. Instead of passing obscure `Object[]` arrays across the system, assign meaningful aliases, read via typed getters or `TupleElement<T>`, handle nulls and aggregate types carefully, and convert to DTOs when the response needs a stable contract. Combining this approach with proper `JOIN` cardinality, stable pagination, and separate count queries keeps the data access layer **more controllable, maintainable, and accurate**.

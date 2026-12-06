@@ -1,80 +1,80 @@
-# Lỗi không tìm thấy, trùng khóa và điều kiện cập nhật không đạt
+# Not Found, Duplicate Key, and Unmet Update Condition Errors
 
-## 1. Một kết quả “không thành công” có thể mang ba ý nghĩa hoàn toàn khác nhau
+## 1. A Single "Unsuccessful" Result Can Carry Three Entirely Different Meanings
 
-Trong ứng dụng Java, ba tình huống sau thường cùng xuất hiện ở lớp repository nhưng **không nên được xử lý giống nhau**:
+In Java applications, the following three scenarios regularly appear in the repository layer yet **must never be handled identically**:
 
-1. Người dùng yêu cầu xem đơn `O-42`, song kho dữ liệu được truy vấn **không tìm thấy** bản ghi.
-2. Người dùng tạo đơn với `orderId=O-42`, trong khi khóa định danh đó **đã tồn tại** hoặc vi phạm một ràng buộc duy nhất.
-3. Người dùng muốn đổi trạng thái đơn từ `PENDING` sang `PAID`, nhưng điều kiện `status=PENDING AND version=7` **không còn đúng** tại thời điểm thực hiện cập nhật.
+1. A user requests order `O-42`, and the queried datastore **does not find** the record.
+2. A user creates an order with `orderId=O-42`, while that identifier **already exists** or violates a uniqueness constraint.
+3. A user wants to transition an order from `PENDING` to `PAID`, but the condition `status=PENDING AND version=7` **no longer holds** at execution time.
 
-Ngoài ba kết quả nghiệp vụ này, còn có các lỗi khác: mất kết nối, timeout, sai quyền, sai schema, quá tải, transaction bị hủy. Nếu gom tất cả vào `null`, `false`, `Optional.empty()` hoặc HTTP 500, ứng dụng sẽ khó phân biệt “yêu cầu hợp lệ nhưng không đạt điều kiện” với “hệ thống chưa biết lệnh đã được thực hiện hay chưa”.
+Beyond these three business outcomes, other failures exist: lost connections, timeouts, insufficient permissions, bad schemas, overload, and aborted transactions. Lumping them all into `null`, `false`, `Optional.empty()`, or HTTP 500 makes it impossible to distinguish "a valid request whose condition wasn't met" from "the system does not know whether the command ran."
 
-Bài thuộc chương **Xử lý lỗi** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Nội dung đặt trong bối cảnh Java truy cập bốn kiểu kho NoSQL: **MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph)**. Chúng ta sẽ phân tích ý nghĩa kết quả từ driver, điều kiện cập nhật nguyên tử, chỉ mục/ràng buộc duy nhất, nhất quán phân tán, giao dịch và cách ánh xạ lỗi lên application/API.
+This lesson belongs to the **Error Handling** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. It is framed around Java accessing four NoSQL store families: **MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph)**. We analyze driver result semantics, atomic conditional updates, unique indexes/constraints, distributed consistency, transactions, and how to map outcomes up to the application and API layers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **NOT_FOUND**, **DUPLICATE_KEY**, **CONDITION_NOT_MET** và **UNKNOWN_OUTCOME** trong từng luồng đọc/ghi.
-- Giải thích vì sao `matchedCount=0`, `SET NX` thất bại hay Cassandra `[applied]=false` không nhất thiết là exception kỹ thuật.
-- Dùng đúng primitive của MongoDB, Redis, Cassandra, Neo4j để **không tạo race condition do kiểm tra trước rồi mới ghi**.
-- Thiết kế kết quả port/repository Java, chuyển thành HTTP status hoặc sự kiện nghiệp vụ đúng ngữ nghĩa.
-- Kiểm thử concurrent writers, retry sau timeout, dữ liệu replica/cache chưa đồng bộ và lỗi ràng buộc dữ liệu.
+- Distinguish **NOT_FOUND**, **DUPLICATE_KEY**, **CONDITION_NOT_MET**, and **UNKNOWN_OUTCOME** across read and write flows.
+- Explain why MongoDB `matchedCount=0`, failed Redis `SET NX`, or Cassandra `[applied]=false` are not inherently technical exceptions.
+- Use the right primitives in MongoDB, Redis, Cassandra, and Neo4j to **avoid check-then-write race conditions**.
+- Design Java port/repository return types and translate them to semantically accurate HTTP statuses or business events.
+- Test concurrent writers, post-timeout retries, out-of-sync replicas/caches, and data constraint violations.
 
-## 2. Thiết lập hợp đồng lỗi trước khi chọn driver
+## 2. Define the Error Contract Before Choosing a Driver
 
-### 2.1. Ma trận kết quả cốt lõi
+### 2.1. Core Outcome Matrix
 
-| Kết quả | Tình huống điển hình | Có phải lỗi hạ tầng không? | Hướng phản hồi |
+| Outcome | Typical Scenario | Is It an Infrastructure Error? | Response Direction |
 |---|---|---|---|
-| **NOT_FOUND** | Đọc một ID không tồn tại ở nguồn có thẩm quyền | Thường không | Trả kết quả rỗng/404 theo hợp đồng |
-| **DUPLICATE_KEY** | Insert vi phạm unique index/constraint | Thường là xung đột dữ liệu được dự kiến | Trả conflict hoặc kết quả idempotent nếu cùng command |
-| **CONDITION_NOT_MET** | Version cũ, trạng thái không cho phép, số lượng không đủ | Không nhất thiết | Trả conflict/precondition failed/business rejection |
-| **ALREADY_APPLIED** | Cùng idempotency key đã xử lý thành công trước đó | Không | Trả lại kết quả đã ghi, không thực hiện thêm |
-| **UNKNOWN_OUTCOME** | Timeout sau khi gửi lệnh ghi, không nhận xác nhận | Có thể do hạ tầng; tác dụng phía server chưa rõ | Tra cứu/đối soát bằng command ID trước khi retry |
-| **UNAVAILABLE / TIMEOUT** | Kho dữ liệu chưa phản hồi theo deadline | Có | Từ chối có kiểm soát, retry khi an toàn |
-| **INVALID_DATA / SCHEMA** | Đọc sai BSON type, trường không tương thích, payload lỗi | Lỗi dữ liệu hoặc tích hợp | Điều tra/migration, không giả làm NOT_FOUND |
-| **FORBIDDEN** | Caller không có quyền đọc/ghi | Không phải “không có bản ghi” trong mọi API | Áp dụng chính sách bảo mật và che giấu tồn tại nếu cần |
+| **NOT_FOUND** | Reading an ID absent from the authoritative source | Usually no | Return empty result / 404 per contract |
+| **DUPLICATE_KEY** | Insert violates a unique index/constraint | Usually an expected data conflict | Return conflict or idempotent result if same command |
+| **CONDITION_NOT_MET** | Stale version, disallowed status, insufficient stock | Not necessarily | Return conflict / precondition failed / business rejection |
+| **ALREADY_APPLIED** | Same idempotency key already succeeded previously | No | Return the previously recorded outcome without re-executing |
+| **UNKNOWN_OUTCOME** | Timeout after sending write command; no ACK received | May be infrastructure; server effect unclear | Look up/reconcile by command ID before retrying |
+| **UNAVAILABLE / TIMEOUT** | Datastore did not respond within deadline | Yes | Controlled rejection; retry when safe |
+| **INVALID_DATA / SCHEMA** | Wrong BSON type read, incompatible field, corrupted payload | Data or integration error | Investigate/migrate; do not pretend it is NOT_FOUND |
+| **FORBIDDEN** | Caller lacks read/write permissions | Not "record absent" in every API | Enforce security policy and conceal existence if required |
 
-**Kết quả nghiệp vụ không thỏa** và **exception kỹ thuật** là hai trục khác nhau. Ví dụ, Redis trả `null` cho `GET` khi key không tồn tại là kết quả bình thường; driver ném exception vì TLS handshake thất bại lại là sự cố kết nối. Chuyển cả hai thành `Optional.empty()` làm mất thông tin cần thiết.
+**Unmet business outcomes** and **technical exceptions** sit on two separate axes. For instance, Redis returning `null` for `GET` when a key does not exist is a normal outcome; the driver throwing an exception due to a TLS handshake failure is a connectivity incident. Collapsing both into `Optional.empty()` discards critical information.
 
-### 2.2. Phải chỉ rõ “không tìm thấy ở đâu?”
+### 2.2. Always Specify "Not Found Where?"
 
-`GET order:O-42` ở Redis trả rỗng chỉ chứng minh **không có key đó ở Redis tại thời điểm truy vấn**, không chứng minh đơn `O-42` không tồn tại trong MongoDB. Key có thể hết TTL, bị eviction hoặc chưa được projection tạo.
+`GET order:O-42` returning empty from Redis only proves **that key is absent from Redis at query time**—it does not prove order `O-42` does not exist in MongoDB. The key may have expired via TTL, been evicted, or not yet been populated by a projection.
 
-Tương tự, Cassandra read model hay Neo4j projection xử lý sự kiện bất đồng bộ có thể chưa nhận thông tin của một đơn vừa được tạo. Nếu endpoint cần trả **404 có thẩm quyền**, cần dựa vào nguồn có thẩm quyền hoặc một chính sách nhất quán được công bố rõ; không suy kết quả cuối cùng chỉ từ bản sao có thể trễ.
+Likewise, an asynchronous Cassandra read model or Neo4j projection may not yet have processed an event for a newly created order. If an endpoint must return an **authoritative 404**, rely on the authoritative source or an explicitly documented consistency policy; never infer final absence solely from a lagging replica.
 
 ~~~mermaid
 flowchart TD
-    A["Java API đọc Order O-42"] --> B{"Nguồn đang truy vấn?"}
+    A["Java API reads Order O-42"] --> B{"Which source is queried?"}
     B -- "Redis cache" --> C{"Cache hit?"}
-    C -- "Có" --> D["Trả bản cache nếu đủ yêu cầu độ mới"]
-    C -- "Không" --> E["Fallback về nguồn có thẩm quyền"]
-    B -- "Nguồn có thẩm quyền" --> E
-    E --> F{"Order tồn tại?"}
-    F -- "Có" --> G["Trả Order, có thể tái tạo cache"]
-    F -- "Không" --> H["NOT_FOUND theo read policy"]
-    E --> I["Nếu timeout/lỗi: UNAVAILABLE, không phải 404"]
+    C -- "Yes" --> D["Return cached copy if freshness requirement met"]
+    C -- "No" --> E["Fallback to authoritative source"]
+    B -- "Authoritative source" --> E
+    E --> F{"Order exists?"}
+    F -- "Yes" --> G["Return Order, optionally repopulate cache"]
+    F -- "No" --> H["NOT_FOUND per read policy"]
+    E --> I["If timeout/error: UNAVAILABLE, not 404"]
 ~~~
 
-## 3. NOT_FOUND: kết quả đọc rỗng khác lỗi truy cập
+## 3. NOT_FOUND: Empty Reads Differ from Access Errors
 
-### 3.1. Khi nào NOT_FOUND là kết quả hợp lệ?
+### 3.1. When Is NOT_FOUND a Valid Outcome?
 
-Trong một API truy vấn một đối tượng theo ID, không tìm thấy thường là trường hợp **được dự kiến**. Repository nên diễn đạt nó bằng một kiểu kết quả tách biệt:
+In a lookup-by-ID API, not finding the entity is usually an **expected case**. Repositories should express it with an explicit type:
 
 ~~~java
 import java.util.Optional;
 
 interface OrderReader {
-    // Optional.empty() = không tìm thấy trên read path đã xác định.
-    // Exception I/O không bị chuyển thành Optional.empty().
+    // Optional.empty() = not found on the defined read path.
+    // I/O exceptions must NOT be turned into Optional.empty().
     Optional<OrderView> findById(String id);
 }
 
 record OrderView(String id, String status, long version) {}
 ~~~
 
-Ví dụ MongoDB Java Sync Driver:
+MongoDB Java Sync Driver example:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -105,27 +105,27 @@ final class MongoOrderReader implements OrderReader {
 }
 ~~~
 
-Mã minh họa giả định document có `status` đúng kiểu String và `version` được lưu kiểu BSON int64. Nếu dữ liệu cũ lưu kiểu int32 hoặc thiếu trường, `getLong` có thể không trả kết quả mong đợi; adapter production phải có schema validation/migration hoặc codec mapping phù hợp. **Không bắt lỗi type cast rồi trả empty**.
+This illustrative snippet assumes documents have `status` as a String and `version` stored as BSON int64. If legacy data stores int32 or lacks the field, `getLong` may fail or behave unexpectedly; production adapters need schema validation/migration or proper codec mapping. **Never catch a type-cast error and return empty**.
 
-### 3.2. Đọc rỗng trên bốn kho
+### 3.2. Empty Reads Across the Four Stores
 
-| Kho | Biểu hiện khi đọc ID/key không có | Cần phân biệt |
+| Store | Expression When ID/Key Is Absent | What to Distinguish |
 |---|---|---|
-| **MongoDB** | `find(...).first()` trả `null`; Spring Data `findById` có thể trả `Optional.empty()` theo API | Không tìm thấy trong read concern/read preference đang sử dụng không giống timeout |
-| **Redis** | `GET`, `HGET` có thể trả `nil`/null; `EXISTS`/`HEXISTS` kiểm tra sự hiện diện | TTL, eviction, cache chưa nạp, khác biệt giữa key và hash field |
-| **Cassandra** | `SELECT ... WHERE partition_key=?` không có row thường trả `null` từ `.one()` | Read consistency, TTL/tombstone, schema/partition và mức độ mới |
-| **Neo4j** | `MATCH` không tìm được node trả **0 rows** | `OPTIONAL MATCH` có thể giữ dòng gốc nhưng property của node tùy chọn là null |
+| **MongoDB** | `find(...).first()` returns `null`; Spring Data `findById` may return `Optional.empty()` per API | Not found under the active read concern/preference is not a timeout |
+| **Redis** | `GET`, `HGET` may return `nil`/null; `EXISTS`/`HEXISTS` checks presence | TTL, eviction, unpopulated cache, key vs hash-field absence |
+| **Cassandra** | `SELECT ... WHERE partition_key=?` with no rows typically returns `null` from `.one()` | Read consistency, TTL/tombstones, schema/partition, and freshness |
+| **Neo4j** | `MATCH` finding no node returns **0 rows** | `OPTIONAL MATCH` may preserve the base row with null properties on the optional node |
 
-Ví dụ Cypher:
+Cypher example:
 
 ~~~cypher
 MATCH (o:Order {id: $id})
 RETURN o.id AS id, o.status AS status;
 ~~~
 
-Không có node nào khớp thì `Result` không có record. **Không gọi `single()` rồi coi exception “không đủ record” là hỏng database** nếu absence là hợp lệ; ứng dụng có thể kiểm tra `hasNext()` và trả `Optional.empty()`.
+When no node matches, `Result` contains zero records. **Do not call `single()` and treat the "not enough records" exception as database corruption** if absence is valid; check `hasNext()` and return `Optional.empty()`.
 
-Với quan hệ tùy chọn:
+With an optional relationship:
 
 ~~~cypher
 MATCH (o:Order {id: $id})
@@ -133,49 +133,49 @@ OPTIONAL MATCH (o)-[:SHIP_TO]->(a:Address)
 RETURN o.id AS id, a.city AS city;
 ~~~
 
-Một record có `city=null` **không có nghĩa không tìm thấy Order**. Nó có thể nghĩa Order tồn tại nhưng không có Address phù hợp.
+A record with `city=null` **does not mean the Order wasn't found**. It can mean the Order exists without a matching Address.
 
-### 3.3. Xóa không tìm thấy: 404 hay 204?
+### 3.3. Delete Not Found: 404 or 204?
 
-Một lệnh `DELETE /resources/{id}` có thể chọn hợp đồng **idempotent delete**: nếu đối tượng đã không tồn tại, trả `204 No Content` để client biết trạng thái mong muốn (không còn tài nguyên) đã đạt. Một API khác chọn `404` để phân biệt “đối tượng chưa từng có”. Cả hai có thể hợp lý nếu mô tả rõ trong contract.
+A `DELETE /resources/{id}` endpoint may adopt an **idempotent delete** contract: if the resource already does not exist, return `204 No Content` to confirm the desired end state (absence) is achieved. Another API might return `404` to distinguish "never existed." Either is valid when clearly documented in the contract.
 
-**Idempotent về trạng thái** không có nghĩa bất kỳ tác dụng phụ nào của delete cũng được phép lặp, chẳng hạn gửi email hoặc xóa object storage chưa được kiểm tra owner. Cần quản lý command ID, event và audit nếu các tác dụng đó quan trọng.
+**Idempotency of state** does not mean every side effect of a delete is safe to repeat—such as sending emails or deleting object storage without an ownership check. Manage command IDs, events, and audits when those side effects matter.
 
-## 4. DUPLICATE_KEY: xung đột ràng buộc, không phải “đã tìm thấy”
+## 4. DUPLICATE_KEY: A Constraint Conflict, Not "Already Found"
 
-### 4.1. Một khóa duy nhất phải được bảo vệ ở nơi lưu trữ
+### 4.1. Uniqueness Must Be Enforced at the Storage Layer
 
-Mẫu sai:
+Flawed pattern:
 
 ~~~text
-Request A: SELECT/GET order O-42 -> chưa có
-Request B: SELECT/GET order O-42 -> chưa có
-Request A: INSERT O-42 -> thành công
+Request A: SELECT/GET order O-42 -> absent
+Request B: SELECT/GET order O-42 -> absent
+Request A: INSERT O-42 -> succeeds
 Request B: INSERT O-42 -> ?
 ~~~
 
-Nếu không có ràng buộc/lệnh có điều kiện **ngay trong database**, hai request có thể cùng tạo ra bản ghi mâu thuẫn. Kiểm tra trước ở Java chỉ giúp phản hồi sớm trong trường hợp đơn giản, **không chống được race condition**.
+Without an in-database constraint or conditional command, two concurrent requests can insert conflicting records. Checking beforehand in Java only enables early feedback in simple cases; **it does not prevent race conditions**.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Create A
-    participant DB as Store với unique constraint
+    participant DB as Store with unique constraint
     participant B as Create B
     A->>DB: Check O-42 exists?
-    DB-->>A: Không
+    DB-->>A: No
     B->>DB: Check O-42 exists?
-    DB-->>B: Không
+    DB-->>B: No
     A->>DB: INSERT O-42
     DB-->>A: CREATED
     B->>DB: INSERT O-42
     DB-->>B: DUPLICATE_KEY / NOT_APPLIED
 ~~~
 
-**Định nghĩa uniqueness cần đầy đủ phạm vi**: unique toàn collection? unique trong một tenant? unique email đã chuẩn hóa? unique cặp `(customerId, externalOrderId)`? Nếu quy tắc sai từ đầu, ràng buộc có thể chặn dữ liệu hợp lệ hoặc cho dữ liệu sai lọt qua.
+**Uniqueness definitions need full scope:** unique across the whole collection? unique within a tenant? unique normalized email? unique `(customerId, externalOrderId)` pair? If the rule is wrong from the start, constraints may block valid data or let invalid duplicates through.
 
-### 4.2. MongoDB: `_id` và unique index
+### 4.2. MongoDB: `_id` and Unique Indexes
 
-`_id` của MongoDB có uniqueness trong collection. Để đảm bảo `externalOrderId` chỉ xuất hiện một lần trong mỗi tenant, có thể tạo compound unique index:
+MongoDB `_id` is unique within a collection. To guarantee `externalOrderId` appears at most once per tenant, create a compound unique index:
 
 ~~~javascript
 db.orders.createIndex(
@@ -184,7 +184,7 @@ db.orders.createIndex(
 )
 ~~~
 
-Thao tác `insertOne` vi phạm unique index thường dẫn đến MongoDB duplicate key error (mã 11000). Với MongoDB Sync Driver:
+An `insertOne` violating a unique index typically raises a MongoDB duplicate key error (code 11000). With the MongoDB Sync Driver:
 
 ~~~java
 import com.mongodb.MongoWriteException;
@@ -207,29 +207,29 @@ final class MongoOrderCreator {
             return true;
         } catch (MongoWriteException ex) {
             if (ex.getError().getCode() == 11000) {
-                return false; // Vi phạm ràng buộc duy nhất.
+                return false; // Unique constraint violated.
             }
-            throw ex; // Lỗi ghi khác không được giả làm trùng khóa.
+            throw ex; // Never disguise other write failures as duplicate keys.
         }
     }
 }
 ~~~
 
-Ví dụ trên dùng `_id = orderId`, nên ID cần **duy nhất toàn collection**. Nếu ứng dụng cho phép cùng orderId ở nhiều tenant, hãy dùng `_id` khác (ví dụ ID tổng hợp) và unique index theo cặp tenant + external ID; **không chỉ thêm `tenantId` rồi giả định `_id` tự hết uniqueness toàn collection**.
+The example uses `_id = orderId`, meaning IDs must be **globally unique across the collection**. If the app allows the same orderId across multiple tenants, use a different `_id` (e.g., a composite ID) plus a unique index on tenant + external ID; **do not simply add `tenantId` and assume `_id` loses its collection-wide uniqueness**.
 
-Với bulk write hoặc framework, lỗi có thể được bọc trong loại exception khác (ví dụ `MongoBulkWriteException` hoặc Spring Data `DuplicateKeyException`). Adapter phải xử lý **các dạng lỗi mà API thật sử dụng**, không catch mọi `RuntimeException` rồi cho rằng đó là duplicate.
+With bulk writes or frameworks, errors may be wrapped in different exception types (such as `MongoBulkWriteException` or Spring Data's `DuplicateKeyException`). Adapters must handle **the exact error types emitted by the API in use**, never catching every `RuntimeException` and assuming it is a duplicate.
 
-Một unique index trên trường tùy chọn cũng cần được thiết kế cẩn thận: document thiếu trường và trường null có ảnh hưởng đến khóa index theo ngữ nghĩa MongoDB. Nếu chỉ cần duy nhất cho tập document thỏa điều kiện, xét **partial unique index** theo filter phù hợp, kiểm thử trường thiếu/null và migration trước khi bật constraint.
+A unique index on an optional field also needs care: missing fields and null values affect index keys according to MongoDB semantics. If uniqueness applies only to documents matching a criterion, consider a **partial unique index** with an appropriate filter, testing missing/null fields and migrations before enforcing the constraint.
 
-### 4.3. Redis: `SET NX` là kết quả điều kiện, không phải duplicate exception
+### 4.3. Redis: `SET NX` Is a Conditional Outcome, Not a Duplicate Exception
 
 ~~~text
 SET order:O-42 "PENDING" NX
 ~~~
 
-`NX` yêu cầu **chỉ đặt key nếu key chưa tồn tại**. Redis trả kết quả thành công hoặc không áp dụng điều kiện; trường hợp key đã tồn tại **không phải exception trùng khóa kiểu MongoDB**.
+`NX` tells Redis to **set the key only if it does not already exist**. Redis returns either success or non-application; an existing key **is not a MongoDB-style duplicate key exception**.
 
-Ví dụ Java Lettuce:
+Java Lettuce example:
 
 ~~~java
 import io.lettuce.core.SetArgs;
@@ -253,15 +253,15 @@ final class RedisCreateIfAbsent {
 }
 ~~~
 
-Thông thường `SET NX` không thỏa trả `nil` (Lettuce sync API có thể ánh xạ thành `null`), nên `false` nghĩa là **không tạo key ở lần gọi được xác nhận**, không có nghĩa một lỗi kết nối vừa xảy ra. Lỗi Redis vẫn cần được truyền thành exception/technical failure.
+Normally an unmet `SET NX` returns `nil` (mapped to `null` by Lettuce's sync API), so `false` means **confirmed not created on this call**, not that a connectivity failure occurred. Redis errors must still propagate as exceptions/technical failures.
 
-**Cảnh báo:** với TTL hoặc eviction, một key từng có có thể biến mất rồi được tạo lại. Không nên dùng Redis cache làm **nguồn bảo đảm uniqueness bền vững** cho thanh toán/đơn hàng nếu miền nghiệp vụ yêu cầu lưu dài hạn và không mất khi failover.
+**Warning:** With TTL or eviction, a previously created key can vanish and later be recreated. Do not use a Redis cache as the **durable uniqueness authority** for payments or orders if the domain requires long-term retention across failovers.
 
-### 4.4. Cassandra: `INSERT` thông thường có thể là upsert
+### 4.4. Cassandra: Regular `INSERT` Behaves as an Upsert
 
-Trong Cassandra, một `INSERT` với cùng primary key **không mặc định báo duplicate key** giống unique index của hệ quan hệ/MongoDB. Nó thường cập nhật/ghi đè những cột tương ứng theo semantics của Cassandra.
+In Cassandra, an `INSERT` with the same primary key **does not raise a duplicate key error by default** like relational or MongoDB unique indexes. It updates/overwrites the supplied columns under Cassandra's upsert semantics.
 
-Muốn tạo một row **chỉ khi khóa chính chưa tồn tại**, dùng conditional write:
+To insert a row **only if the primary key does not yet exist**, use a conditional write:
 
 ~~~sql
 INSERT INTO orders (order_id, status, version)
@@ -269,9 +269,9 @@ VALUES ('O-42', 'PENDING', 1)
 IF NOT EXISTS;
 ~~~
 
-Đây là **lightweight transaction (LWT)**; kết quả trả thông tin `[applied]`. `false` không phải lỗi hạ tầng, mà là **điều kiện không áp dụng được**. Cassandra không cung cấp unique constraint tùy ý cho mọi cột không phải primary key bằng cách chỉ thêm một annotation Java; muốn unique theo một thuộc tính khác cần thiết kế khóa, reservation/lookup table có điều kiện, hoặc owner service và cơ chế điều phối phù hợp.
+This is a **lightweight transaction (LWT)**; the result includes `[applied]`. `false` is not an infrastructure error, but an **unmet condition**. Cassandra does not support arbitrary unique constraints on non-primary-key columns via a simple Java annotation; enforcing uniqueness on another attribute requires designing dedicated key structures, conditional reservation/lookup tables, or an owning service with proper coordination.
 
-### 4.5. Neo4j: uniqueness constraint mới định nghĩa trường duy nhất
+### 4.5. Neo4j: Only a Uniqueness Constraint Defines a Unique Property
 
 ~~~cypher
 CREATE CONSTRAINT order_id_unique IF NOT EXISTS
@@ -280,23 +280,23 @@ FOR (o:Order) REQUIRE o.id IS UNIQUE;
 CREATE (o:Order {id: $orderId, status: "PENDING"});
 ~~~
 
-Nếu một node `:Order` khác đã có `id` này, `CREATE` có thể gặp **constraint violation**, được Neo4j driver phản ánh thành lỗi. Phải kiểm tra mã lỗi/schema constraint theo **phiên bản driver và database**, không đổi mọi `ClientException` thành 409.
+If another `:Order` node already holds this `id`, `CREATE` raises a **constraint violation**, surfaced as an error by the Neo4j driver. Check the exact error codes and schema constraints for your **driver and database version**, rather than mapping every `ClientException` to 409.
 
-`MERGE (o:Order {id:$orderId})` có ý nghĩa “tìm hoặc tạo”, không đồng nghĩa “tạo mới hoặc báo trùng”. Với cạnh tranh cao, vẫn phải có ràng buộc uniqueness thích hợp để tránh các node trùng do đồng thời. Nếu API thực sự yêu cầu phân biệt **CREATED** và **ALREADY_EXISTS**, thiết kế query/result rõ thay vì suy từ việc `MERGE` không ném lỗi.
+`MERGE (o:Order {id:$orderId})` means "find or create," not "create new or fail on duplicate." Under high concurrency, a proper uniqueness constraint is still mandatory to avoid duplicate nodes. If the API must distinguish **CREATED** from **ALREADY_EXISTS**, design the query/result explicitly rather than inferring from `MERGE` not throwing.
 
-## 5. CONDITION_NOT_MET: ghi có điều kiện bị từ chối là kết quả dự kiến
+## 5. CONDITION_NOT_MET: A Rejected Conditional Write Is an Expected Outcome
 
-### 5.1. Ba ví dụ khác nhau
+### 5.1. Three Distinct Examples
 
-| Điều kiện | Khi nào không đạt | Kết quả nghiệp vụ phù hợp |
+| Condition | When It Fails | Appropriate Business Outcome |
 |---|---|---|
-| `version == expectedVersion` | Có writer khác đã cập nhật | **VERSION_CONFLICT** |
-| `status == PENDING` | Đơn đã PAID/CANCELLED | **INVALID_TRANSITION** hoặc đã thực hiện trước đó |
-| `available >= requested` | Không đủ tồn kho | **INSUFFICIENT_STOCK**, không nhất thiết 500 |
+| `version == expectedVersion` | Another writer updated the record | **VERSION_CONFLICT** |
+| `status == PENDING` | Order is already PAID/CANCELLED | **INVALID_TRANSITION** or already processed |
+| `available >= requested` | Insufficient inventory | **INSUFFICIENT_STOCK**, not necessarily 500 |
 
-Những kết quả này không nhất thiết nên được gom thành `false` ở tầng application. Đặc biệt, nếu một query vừa kiểm tra version vừa kiểm tra trạng thái, **một giá trị matchedCount=0 không chỉ ra điều kiện nào đã sai**.
+These outcomes should not automatically be collapsed into `false` at the application layer. In particular, if a query checks both version and status, **a single `matchedCount=0` value does not reveal which condition failed**.
 
-### 5.2. MongoDB: filter + update trong cùng thao tác
+### 5.2. MongoDB: Filter and Update in One Operation
 
 ~~~javascript
 db.orders.updateOne(
@@ -312,7 +312,7 @@ db.orders.updateOne(
 )
 ~~~
 
-Trường hợp chỉ một document, MongoDB thực hiện **lựa chọn document theo điều kiện và cập nhật** trong một thao tác nguyên tử ở phạm vi document. Nếu có nhiều writer cùng dựa trên version 7, writer được áp dụng trước sẽ làm điều kiện của writer còn lại không còn khớp.
+For a single document, MongoDB evaluates the **filter and update** as one atomic document-level operation. If multiple writers start from version 7, the first applied write causes subsequent writers' filters to no longer match.
 
 Java:
 
@@ -351,15 +351,15 @@ final class MongoConditionalOrderWriter {
 }
 ~~~
 
-Ở đây `false` nghĩa là **không document nào thỏa cả ba điều kiện tại lúc thực hiện**. Nó có thể do:
+Here, `false` means **no document matched all three predicates at execution time**. Possible reasons:
 
-- Không tồn tại `_id`.
-- `version` đã khác.
-- `status` đã khác `PENDING`.
+- `_id` does not exist.
+- `version` has changed.
+- `status` is no longer `PENDING`.
 
-Nếu API cần phân biệt 404 và 409, có thể **đọc lại bản ghi từ nguồn** để đưa ra lý do hữu ích. Nhưng giữa lần update và lần đọc lại, dữ liệu **vẫn có thể thay đổi thêm**; không coi việc đọc lại là một kết quả nguyên tử cùng thời điểm với thao tác đầu. Với yêu cầu phân loại tuyệt đối theo snapshot, thiết kế transaction hoặc truy vấn trả trạng thái có bảo đảm phù hợp và kiểm chứng semantics.
+If the API must distinguish 404 from 409, it can **re-read the record from the source** to provide a helpful reason. However, between the update and the re-read, data **can change again**; never treat the re-read as an atomic snapshot tied to the initial write. When exact snapshot classification is required, use a transaction or a query that returns state with verified guarantees.
 
-### 5.3. Kiểm tra tồn kho trong cùng thao tác
+### 5.3. Checking Inventory Inside the Same Operation
 
 ~~~javascript
 db.inventory.updateOne(
@@ -368,49 +368,49 @@ db.inventory.updateOne(
 )
 ~~~
 
-Lệnh giữ bất biến **không trừ quá số hiện có** trong phạm vi một document, miễn mọi đường ghi có thẩm quyền đều tuân thủ quy tắc tương ứng. Một thao tác `read available → if enough → decrement` tách thành hai lệnh có thể bán quá số khi chạy đồng thời.
+This preserves the invariant **never decrement below zero** within one document, provided all authoritative write paths enforce the same rule. Splitting it into `read available → if enough → decrement` allows overselling under concurrency.
 
-Nếu phải giữ đồng thời **hai SKU ở hai document**, một lệnh update đơn lẻ không đủ bảo đảm tất cả cùng thành công; có thể cần MongoDB transaction được cấu hình đúng hoặc mô hình reservation/saga với quy tắc khôi phục.
+If **two SKUs across two documents** must be reserved together, a single `updateOne` cannot guarantee all-or-nothing execution; consider a properly configured MongoDB transaction or a reservation/saga pattern with recovery rules.
 
-### 5.4. `matchedCount` và `modifiedCount` không đồng nghĩa
+### 5.4. `matchedCount` and `modifiedCount` Are Not Interchangeable
 
-| Trường kết quả MongoDB | Ý nghĩa | Sai lầm cần tránh |
+| MongoDB Result Field | Meaning | Pitfall to Avoid |
 |---|---|---|
-| `matchedCount` | Số document khớp filter của update | Dùng `0` để khẳng định chắc chắn ID không tồn tại |
-| `modifiedCount` | Số document có nội dung thay đổi theo semantics của lệnh | Coi `0` là lỗi khi `$set` lại cùng giá trị |
-| `upsertedId` | ID bản ghi đã chèn qua upsert, nếu có | Coi upsert luôn là insert-only |
-| Exception | Lỗi ghi, kết nối, quyền, constraint... | Nuốt rồi trả `matchedCount=0` |
+| `matchedCount` | Number of documents matching the update filter | Using `0` to definitively claim the ID does not exist |
+| `modifiedCount` | Number of documents whose contents changed per command semantics | Treating `0` as an error when `$set` writes the same value |
+| `upsertedId` | ID of the inserted document during an upsert, if any | Assuming an upsert is always insert-only |
+| Exception | Write error, connectivity, permissions, constraint... | Swallowing it and returning `matchedCount=0` |
 
-Một `$set: {status:"PAID"}` trên document đã `PAID` có thể **matched 1 nhưng modified 0**. Điều đó khác với `matched 0`. Khi cần phát event “đã chuyển từ PENDING sang PAID”, điều kiện `status=PENDING` và version mới là bằng chứng tốt hơn việc dựa vào `modifiedCount` đơn lẻ.
+A `$set: {status:"PAID"}` on a document already in `PAID` state can yield **matched 1, modified 0**. That differs from `matched 0`. When emitting an event meaning "transitioned from PENDING to PAID," filtering on `status=PENDING` and incrementing version provides stronger proof than checking `modifiedCount` alone.
 
-## 6. Redis: điều kiện theo key, Set và script kiểm tra–ghi
+## 6. Redis: Key Conditions, Sets, and Check-and-Write Scripts
 
-### 6.1. Lệnh đơn đã có semantics điều kiện
+### 6.1. Single Commands with Built-In Conditional Semantics
 
-| Primitive | Kết quả không đạt điều kiện | Ý nghĩa |
+| Primitive | Unmet Condition Outcome | Meaning |
 |---|---|---|
-| `SET key value NX` | Không ghi nếu key tồn tại | Create-if-absent trên một key |
-| `HSETNX key field value` | Không ghi nếu field đã tồn tại | Create-if-absent cho field Hash |
-| `SADD key member` | Trả 0 nếu phần tử đã ở trong Set | Thêm thành viên có ngữ nghĩa duy nhất |
-| `SET key value XX` | Không ghi nếu key không tồn tại | Update-only theo sự hiện diện của key |
-| `WATCH` + `MULTI`/`EXEC` | Giao dịch có thể không được thực hiện nếu key bị thay đổi | Optimistic concurrency theo key đã watch |
+| `SET key value NX` | Does not write if key exists | Single-key create-if-absent |
+| `HSETNX key field value` | Does not write if field exists | Hash-field create-if-absent |
+| `SADD key member` | Returns 0 if member is already in Set | Unique membership addition |
+| `SET key value XX` | Does not write if key is absent | Update-only based on key existence |
+| `WATCH` + `MULTI`/`EXEC` | Transaction aborts if watched key changes | Optimistic concurrency over watched keys |
 
-`SADD` trả 0 khi member đã tồn tại **không phải lỗi trùng khóa** trong mọi domain; nếu mục tiêu là “đảm bảo có nhãn vip” thì lặp lại có thể coi là thành công. Nhưng nếu API là “tạo một membership mới và báo có thay đổi hay không”, kết quả 0 có thể là `ALREADY_PRESENT`.
+`SADD` returning 0 when a member already exists is **not a duplicate-key error** in every domain; if the goal is "ensure the vip tag is present," repeating it can count as success. If the API means "create a new membership and report whether it changed," 0 may map to `ALREADY_PRESENT`.
 
-### 6.2. Redis Hash CAS và phân loại ba trường hợp
+### 6.2. Redis Hash CAS Distinguishing Three Cases
 
-Giả sử `order:O-42` là Redis Hash chứa `version` và `status`. Muốn:
+Suppose `order:O-42` is a Redis Hash storing `version` and `status`. We want to:
 
-- Trả `-1` nếu **key không tồn tại**.
-- Trả `0` nếu **version không khớp**.
-- Trả `1` nếu **cập nhật thành công**.
-- Trả `-2` nếu Hash tồn tại nhưng **thiếu dữ liệu version**, biểu thị lỗi schema.
+- Return `-1` if **the key does not exist**.
+- Return `0` if **the version mismatches**.
+- Return `1` if **the update succeeds**.
+- Return `-2` if the Hash exists but **is missing the version field**, indicating a schema error.
 
-Có thể sử dụng Lua script:
+A Lua script can implement this:
 
 ~~~lua
 -- KEYS[1] = "order:O-42"
--- ARGV[1] = expectedVersion dạng chuỗi số nguyên
+-- ARGV[1] = expectedVersion as integer string
 -- ARGV[2] = nextStatus
 if redis.call('EXISTS', KEYS[1]) == 0 then
     return -1
@@ -424,29 +424,29 @@ if currentVersion ~= ARGV[1] then
     return 0
 end
 
--- Tăng bằng Redis HINCRBY để dùng phép toán số nguyên của Redis.
+-- Increment with HINCRBY to use Redis integer arithmetic.
 redis.call('HINCRBY', KEYS[1], 'version', 1)
 redis.call('HSET', KEYS[1], 'status', ARGV[2])
 return 1
 ~~~
 
-Lua script chạy không có command client khác xen vào giữa các lệnh của script trên server phù hợp, nên giải quyết khoảng hở giữa **kiểm tra version** và **ghi trạng thái** trong Hash đó.
+A Lua script executes without other client commands interleaving between its steps on the target server, closing the gap between **checking the version** and **writing the status** in that Hash.
 
-**Các giới hạn cần hiểu:**
+**Limitations to understand:**
 
-1. `version` phải là số nguyên hợp lệ trong giới hạn Redis; nếu `HINCRBY` gặp kiểu sai hoặc tràn, script báo lỗi. Không chuyển lỗi này thành “version conflict”.
-2. Redis script **không có rollback giao dịch của mọi lệnh đã chạy** nếu một lệnh trong script gặp lỗi. Cần validate dữ liệu, thứ tự thao tác hợp lý và kiểm thử lỗi. Trong ví dụ, `HINCRBY` được đặt trước `HSET` để lỗi tăng version không xảy ra sau khi đã ghi status.
-3. Một script chỉ cập nhật Hash Redis không tạo transaction với bản ghi MongoDB nguồn.
-4. Redis Cluster có giới hạn hash slot nếu script dùng nhiều key.
-5. Timeout sau khi gửi script vẫn có thể tạo **UNKNOWN_OUTCOME** ở client. CAS bằng expectedVersion cũ có thể giúp tránh ghi lại, nhưng phải đọc lại hoặc dùng command ID nếu cần biết chính xác lần trước đã thành công.
+1. `version` must be a valid integer within Redis limits; if `HINCRBY` encounters a non-integer or overflow, the script raises an error. Never translate this error into "version conflict."
+2. Redis scripts **do not roll back prior commands** if a later command inside the script fails. Validate inputs, order operations carefully, and test failure paths. In the example, `HINCRBY` runs before `HSET` so a version-increment error cannot happen after `status` has been overwritten.
+3. Updating a Redis Hash in a script does not form a transaction with a source MongoDB record.
+4. Redis Cluster imposes hash-slot constraints if a script accesses multiple keys.
+5. A timeout after sending the script can still leave **UNKNOWN_OUTCOME** at the client. CAS with the old expectedVersion can help avoid double-applying, yet you must re-read or use a command ID to verify whether the previous call succeeded.
 
-Khi chọn Redis làm **cache**, một kết quả `key missing` còn có thể do hết hạn hoặc eviction. Không lấy kết quả này làm bằng chứng rằng đơn không tồn tại trong database có thẩm quyền.
+When Redis serves as a **cache**, `key missing` can also stem from expiration or eviction. Never treat it as proof that the order is absent from the authoritative database.
 
-## 7. Cassandra: kết quả `[applied]` của LWT không phải trạng thái mạng
+## 7. Cassandra: LWT `[applied]` Is Not a Network State
 
-### 7.1. Không có duplicate-key exception mặc định cho INSERT thông thường
+### 7.1. No Default Duplicate-Key Exception on Regular INSERT
 
-Cassandra thường coi `INSERT` vào cùng primary key là **upsert**. Muốn từ chối tạo nếu row đã tồn tại:
+Cassandra normally treats `INSERT` on an existing primary key as an **upsert**. To reject creation when the row already exists:
 
 ~~~sql
 INSERT INTO orders (order_id, status, version)
@@ -454,7 +454,7 @@ VALUES ('O-42', 'PENDING', 1)
 IF NOT EXISTS;
 ~~~
 
-Muốn cập nhật chỉ khi version đúng:
+To update only when the version matches:
 
 ~~~sql
 UPDATE orders
@@ -463,9 +463,9 @@ WHERE order_id = 'O-42'
 IF version = 7;
 ~~~
 
-Hai câu lệnh dùng **lightweight transaction (LWT)** và trả kết quả `[applied]`. `false` cho biết điều kiện không thỏa ở thao tác được xác nhận; nó **không phải một exception lỗi mạng**. LWT có chi phí phối hợp và contention, nên không thay mọi write thông thường bằng LWT nếu không có bất biến yêu cầu.
+Both statements use **lightweight transactions (LWT)** and return `[applied]`. `false` means the condition was not satisfied on a confirmed operation; it **is not a network exception**. LWT incurs coordination overhead and contention, so do not replace ordinary writes with LWT unless an invariant requires it.
 
-### 7.2. Java Driver 4.x: đọc kết quả có điều kiện
+### 7.2. Java Driver 4.x: Reading Conditional Results
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -498,28 +498,28 @@ final class CassandraConditionalCreator {
 }
 ~~~
 
-Đoạn mã giả định bảng `orders(order_id text PRIMARY KEY, status text, version bigint)` đã tồn tại, session được cấu hình keyspace và local datacenter phù hợp. Việc dùng `LOCAL_QUORUM`/`LOCAL_SERIAL` chỉ là lựa chọn minh họa có điều kiện, **không phải cấu hình chuẩn cho mọi topology**.
+This code assumes table `orders(order_id text PRIMARY KEY, status text, version bigint)` exists and the session is configured with the appropriate keyspace and local datacenter. `LOCAL_QUORUM`/`LOCAL_SERIAL` are conditional illustrative choices, **not universal defaults for every topology**.
 
-Nếu client gặp `UnavailableException`, timeout hoặc lỗi coordinator, **không có kết quả LWT được xác nhận** để suy ra `[applied]=false`. Khi request đã được gửi, một số lỗi có thể để lại trạng thái chưa chắc chắn; kiểm tra lại bằng đường đọc và idempotency protocol phù hợp trước khi lặp command có tác dụng phụ.
+If the client encounters `UnavailableException`, timeouts, or coordinator failures, **no confirmed LWT result exists** to conclude `[applied]=false`. Once a request is sent, certain errors can leave an uncertain state; verify via an authoritative read and an idempotency protocol before repeating commands with side effects.
 
-### 7.3. Phân biệt không có row và điều kiện không đạt
+### 7.3. Distinguishing Missing Rows from Unmet Conditions
 
-Đối với `UPDATE ... IF version = 7`, khi row chưa tồn tại, điều kiện cũng không đạt. Kết quả `[applied]=false` không tự cho caller biết nên trả **404** hay **409** trong mọi trường hợp. Một lần `SELECT` sau đó có thể giúp phân loại, nhưng trạng thái có thể đổi giữa các thao tác.
+For `UPDATE ... IF version = 7`, if the row does not exist, the condition also fails. `[applied]=false` alone does not tell the caller whether to return **404** or **409**. A subsequent `SELECT` can aid classification, though state may change between operations.
 
-Cassandra LWT bảo vệ điều kiện trong **phạm vi dữ liệu và giao thức được hỗ trợ**, không biến toàn bộ các partition và database khác thành một transaction ACID tổng quát. Nếu cần tính duy nhất theo `email` nhưng primary key là `user_id`, phải thiết kế ownership/unique reservation phù hợp; không dùng một `SELECT WHERE email` rồi `INSERT` để chống race mà không có guard.
+Cassandra LWT enforces conditions within **its supported data scope and protocol**, not across arbitrary partitions or external databases as a general ACID transaction. If uniqueness by `email` is needed when the primary key is `user_id`, design an ownership/unique-reservation structure; do not rely on an unguarded `SELECT WHERE email` followed by `INSERT` to stop races.
 
-## 8. Neo4j: không có node, ràng buộc unique và xung đột giao dịch
+## 8. Neo4j: Absent Nodes, Unique Constraints, and Transaction Conflicts
 
-### 8.1. Không tìm thấy node không phải lỗi truy vấn Cypher
+### 8.1. Finding No Node Is Not a Cypher Query Error
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})
 RETURN o.status AS status, o.version AS version;
 ~~~
 
-Nếu không có node khớp, Cypher trả **0 record**. Một repository/adapter có thể ánh xạ thành `Optional.empty()`. Ngược lại, `Result.single()` ném lỗi khi không có đúng một record; đây là hậu quả của **cách gọi API mong đợi một record**, không phải bằng chứng database đã hỏng.
+When no node matches, Cypher returns **0 records**. A repository/adapter can map this to `Optional.empty()`. Conversely, `Result.single()` throws when there is not exactly one record; that is a consequence of **calling an API expecting one record**, not evidence of database failure.
 
-### 8.2. Unique constraint và tạo mới
+### 8.2. Unique Constraints and Creation
 
 ~~~cypher
 CREATE CONSTRAINT order_id_unique IF NOT EXISTS
@@ -532,13 +532,13 @@ CREATE (:Order {
 });
 ~~~
 
-Khi có constraint, hai writer không thể cùng commit hai node `:Order` với `id` trùng theo ràng buộc đó. Một writer có thể nhận **constraint violation**. Adapter chỉ nên dịch lỗi thành `DUPLICATE_KEY` khi **đúng ràng buộc nghiệp vụ mà thao tác đang bảo vệ** bị vi phạm. Một lỗi Cypher khác, lỗi quyền hoặc transient failure phải được giữ đúng loại.
+With the constraint in place, two writers cannot both commit `:Order` nodes with the same `id`. One writer receives a **constraint violation**. The adapter should translate the error to `DUPLICATE_KEY` only when **the specific business constraint guarded by the operation** is violated. Other Cypher errors, permission errors, or transient failures must keep their true classification.
 
-`MERGE` có thể tìm node đã tồn tại hoặc tạo node chưa có. Nếu API yêu cầu “create only”, dùng `MERGE` mà không phân biệt nhánh tạo/match có thể khiến request trùng bị coi là vừa tạo thành công. Khi concurrent creation, unique constraint vẫn là thành phần quan trọng.
+`MERGE` matches an existing node or creates one if absent. When an API requires "create only," using `MERGE` without distinguishing match vs. create branches can cause duplicate requests to appear newly created. Under concurrent creation, uniqueness constraints remain essential.
 
-### 8.3. Conditional update: tránh suy diễn từ `WHERE` đơn thuần
+### 8.3. Conditional Updates: Do Not Over-Infer from Plain `WHERE`
 
-Một truy vấn như:
+A query such as:
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})
@@ -547,31 +547,31 @@ SET o.status = $nextStatus, o.version = o.version + 1
 RETURN o.version AS newVersion;
 ~~~
 
-Trả 0 record khi không có node khớp điều kiện ở thời điểm truy vấn. Tuy nhiên, với **nhiều transaction đồng thời**, cần kiểm chứng cơ chế **lock acquisition, thứ tự đọc–ghi và isolation** của Neo4j/driver cho dạng query cụ thể. Không mặc định một `WHERE o.version` ở phía trước `SET` tự tạo CAS tuyến tính trong mọi lịch cạnh tranh.
+returns 0 records when no node matches the condition at query evaluation time. However, with **concurrent transactions**, verify Neo4j's/the driver's **lock acquisition, read-write ordering, and isolation** for that exact query shape. Never assume a `WHERE o.version` preceding `SET` provides linearizable CAS across all concurrent schedules.
 
-Nếu nghiệp vụ yêu cầu CAS nghiêm ngặt, sử dụng cơ chế optimistic locking được framework hỗ trợ (ví dụ versioning của lớp persistence tương ứng), hoặc transaction với **chiến lược khóa và kiểm tra version sau khi khóa** theo đúng tài liệu/phiên bản triển khai; kiểm thử hai writer cùng expected version. Không tự thay bằng `synchronized` Java nếu có nhiều instance ứng dụng.
+If strict CAS is required, use framework-supported optimistic locking (e.g., persistence-layer versioning), or a transaction with **explicit locking and post-lock version checks** aligned with your version's documentation; test two concurrent writers sharing the same expected version. Never substitute Java `synchronized` when running multiple application instances.
 
-Managed transaction callback của Neo4j driver có thể retry lỗi transient. **Không gửi email/thu tiền ngoài database bên trong callback** trừ khi side effect có idempotency và quy trình phù hợp; callback có thể được thực thi lại.
+Neo4j driver managed transaction callbacks may retry transient errors. **Never send emails or charge external payment gateways inside the callback** unless those side effects have proper idempotency and coordination; callbacks can execute more than once.
 
-## 9. So sánh tín hiệu driver và ý nghĩa nghiệp vụ
+## 9. Comparing Driver Signals and Business Meanings
 
-| Nhu cầu | MongoDB | Redis | Cassandra | Neo4j |
+| Need | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Đọc ID không tồn tại | `.first() == null` | `GET`/hash field rỗng | `ResultSet.one() == null` | `MATCH` trả 0 rows |
-| Tạo key đã tồn tại | Duplicate key 11000 khi có unique index/`_id` | `SET NX` không thành công | `INSERT ... IF NOT EXISTS` trả `[applied]=false` | Constraint violation khi `CREATE` trùng unique |
-| Thêm phần tử đã tồn tại | `$addToSet` có thể không sửa document | `SADD` trả 0 | Set collection hoặc model riêng; LWT nếu cần guard | `MERGE` match hoặc ràng buộc relationship theo mô hình |
-| Update expected version cũ | `matchedCount=0` nếu filter không khớp | CAS script/`WATCH` trả code điều kiện | `UPDATE ... IF version` trả `[applied]=false` | Logic transaction/optimistic lock phù hợp, kết quả 0/exception tùy API |
-| Trường hợp read-model trễ | Phụ thuộc read preference/concern | Cache miss/stale, TTL, eviction | Consistency level và projection lag | Routing/bookmark và lag projection |
-| Lỗi hạ tầng | Mongo driver exception | Redis/Lettuce exception | Cassandra driver exception | Neo4j driver exception |
+| Read non-existent ID | `.first() == null` | Empty `GET`/hash field | `ResultSet.one() == null` | `MATCH` returns 0 rows |
+| Create already-existing key | Duplicate key 11000 with unique index/`_id` | `SET NX` does not apply | `INSERT ... IF NOT EXISTS` returns `[applied]=false` | Constraint violation on duplicate unique `CREATE` |
+| Add already-present element | `$addToSet` may not modify document | `SADD` returns 0 | Set collection or dedicated model; LWT if guard needed | `MERGE` matches or model relationship constraint |
+| Update with stale expectedVersion | `matchedCount=0` when filter mismatches | CAS script/`WATCH` returns condition code | `UPDATE ... IF version` returns `[applied]=false` | Appropriate transaction/optimistic lock logic; 0 rows or exception per API |
+| Lagging read-model cases | Depends on read preference/concern | Cache miss/stale, TTL, eviction | Consistency level and projection lag | Routing/bookmarks and projection lag |
+| Infrastructure failure | Mongo driver exception | Redis/Lettuce exception | Cassandra driver exception | Neo4j driver exception |
 
-Bảng mô tả **kiểu tín hiệu**, không bảo đảm mọi phiên bản driver đều dùng một exception class duy nhất. Với Spring Data, một lỗi cấp driver có thể được **dịch sang abstraction exception của Spring**. Chỉ nên bắt và ánh xạ những loại đã được chứng minh bằng kiểm thử tích hợp.
+This table shows **signal categories**, not a guarantee that every driver version uses a single exception class. With Spring Data, driver-level exceptions may be **translated into Spring's abstraction exceptions**. Catch and map only types verified through integration testing.
 
-## 10. Một kiểu kết quả Java thống nhất nhưng không làm mất nghĩa
+## 10. A Unified Java Result Type Without Losing Semantics
 
-Thiết kế port ở tầng application giúp độc lập với API `matchedCount`, `[applied]` hoặc `SET NX`, nhưng **không nên gộp mất các trạng thái nghiệp vụ**.
+Designing a port at the application boundary decouples domain logic from `matchedCount`, `[applied]`, or `SET NX`, yet **must not erase distinct business states**.
 
 ~~~java
-// Java 17+, dùng record và sealed interface để mô tả kết quả.
+// Java 17+, using records and sealed interfaces to express outcomes.
 sealed interface ChangeResult {
     record Applied(long newVersion) implements ChangeResult {}
     record NotFound() implements ChangeResult {}
@@ -598,13 +598,13 @@ interface OrderCommands {
 }
 ~~~
 
-**Lỗi hạ tầng không nên bị nhét thành `NotFound` hoặc `VersionConflict`**. Có thể biểu diễn exception có phân loại, hoặc kiểu `Outcome` chứa cả failure tùy phong cách kiến trúc. Điểm quan trọng là domain code nhận được thông tin để ra quyết định đúng.
+**Infrastructure failures must not be stuffed into `NotFound` or `VersionConflict`**. Represent them via categorized exceptions or an `Outcome` union that includes failure variants depending on architectural style. What matters is giving domain code accurate information to decide correctly.
 
-### 10.1. Đừng bịa `currentVersion` nếu driver không trả
+### 10.1. Never Fabricate `currentVersion` When the Driver Doesn't Return It
 
-Ví dụ MongoDB conditional update chỉ trả `matchedCount=0`. Muốn tạo `VersionConflict(currentVersion)`, adapter có thể đọc thêm document. Nhưng nếu lần đọc lại thất bại hoặc dữ liệu đã đổi thêm, **không được tự điền version 0** rồi trả nó như trạng thái chắc chắn.
+For example, a MongoDB conditional update only returns `matchedCount=0`. To build `VersionConflict(currentVersion)`, the adapter would have to re-read the document. If that re-read fails or the document changed in between, **never fill in version 0** and present it as verified state.
 
-Một thiết kế thay thế là:
+An alternative design is:
 
 ~~~java
 sealed interface ConditionalOutcome {
@@ -615,12 +615,12 @@ sealed interface ConditionalOutcome {
 }
 ~~~
 
-Sau đó application có thể chủ động đọc lại để phân loại khi cần. Đây là cách trung thực hơn nếu store chỉ có thể chứng minh **điều kiện không khớp**, chưa thể chứng minh chính xác nguyên nhân.
+The application can then explicitly re-read to classify when required. This is more honest when the store can only prove **the condition did not match**, not the exact reason why.
 
-### 10.2. Không dùng `catch (Exception)` để trả dữ liệu rỗng
+### 10.2. Do Not Use `catch (Exception)` to Return Empty Data
 
 ~~~java
-// Sai: vô tình biến timeout, lỗi schema và lỗi quyền thành 404.
+// Wrong: silently turns timeouts, schema errors, and permission errors into 404.
 try {
     return orderReader.findById(orderId);
 } catch (RuntimeException ex) {
@@ -628,27 +628,27 @@ try {
 }
 ~~~
 
-Lỗi kỹ thuật cần được log/trace một cách an toàn và truyền tới error handler. Chỉ xử lý `Optional.empty()` khi truy vấn **đã hoàn tất hợp lệ** nhưng không có bản ghi trên tuyến đọc được định nghĩa.
+Technical failures must be logged/traced safely and propagated to the error handler. Return `Optional.empty()` only when the query **completed validly** and found no record along the defined read path.
 
-## 11. Chuyển sang HTTP status và API contract
+## 11. Translating to HTTP Status Codes and API Contracts
 
-HTTP status chỉ là lớp biểu diễn bên ngoài, không thay thế kết quả domain. Một ma trận tham khảo:
+HTTP statuses are an external representation layer, not a substitute for domain outcomes. Reference matrix:
 
-| Tình huống | HTTP gợi ý | Điều kiện áp dụng |
+| Scenario | Suggested HTTP Status | Applicability Conditions |
 |---|---|---|
-| `GET /orders/{id}` không thấy tại nguồn | **404 Not Found** | Caller được phép hỏi và read policy đủ cho kết luận |
-| `POST /orders` tạo mới | **201 Created** | Tài nguyên thực sự đã được tạo, Location khi thích hợp |
-| `POST` dùng ID đã tồn tại với nội dung khác | **409 Conflict** | Xung đột uniqueness hoặc business key |
-| Cùng idempotency key lặp, payload khớp | **200/201** theo hợp đồng idempotent | Trả lại kết quả đã lưu; không thực hiện nghiệp vụ lần hai |
-| `PUT/PATCH` có expectedVersion không còn đúng | **409 Conflict** hoặc **412 Precondition Failed** | 412 đặc biệt phù hợp khi client dùng HTTP precondition như `If-Match` |
-| Chuyển trạng thái không hợp lệ | **409** hoặc lỗi domain thích hợp | Có thể phân biệt với version conflict bằng error code |
-| Thiếu hàng | **409/422** tùy hợp đồng | Đây là từ chối nghiệp vụ, không phải 500 |
-| Database timeout/unavailable | **503 Service Unavailable** hoặc lỗi phù hợp | Chưa chắc request ghi chưa được áp dụng; cân nhắc `Retry-After` |
-| Caller thiếu quyền | **403** hoặc **404** nếu cần che giấu tồn tại | Chính sách authorization phải nhất quán, không lộ dữ liệu |
+| `GET /orders/{id}` absent at source | **404 Not Found** | Caller is authorized to query and read policy supports the conclusion |
+| `POST /orders` creates new order | **201 Created** | Resource genuinely created; include `Location` when appropriate |
+| `POST` with existing ID and different content | **409 Conflict** | Uniqueness or business-key conflict |
+| Repeated same idempotency key, matching payload | **200/201** per idempotent contract | Return stored result; do not execute business logic twice |
+| `PUT/PATCH` with stale expectedVersion | **409 Conflict** or **412 Precondition Failed** | 412 is especially suited when clients send HTTP preconditions like `If-Match` |
+| Invalid state transition | **409** or appropriate domain error | Distinguish from version conflict via error code |
+| Out of stock | **409/422** per contract | Business rejection, not 500 |
+| Database timeout/unavailable | **503 Service Unavailable** or suitable error | Write may already have been applied; consider `Retry-After` |
+| Caller lacks permission | **403** or **404** if existence must be hidden | Authorization policy must stay consistent without leaking data |
 
-`PATCH` trả `204` khi cập nhật thành công không cần body; với version mới, có thể trả `ETag` hoặc version field. Nếu dùng `If-Match`, HTTP **412** mang nghĩa precondition không đạt; **428 Precondition Required** có thể phù hợp khi endpoint bắt buộc caller cung cấp precondition nhưng không gửi.
+`PATCH` returns `204` on successful updates without a body; for new versions, return an `ETag` or version field. When using `If-Match`, HTTP **412** signals an unmet precondition; **428 Precondition Required** fits when an endpoint mandates a precondition header that the caller omitted.
 
-### 11.1. Error payload có thể xử lý bằng máy
+### 11.1. Machine-Readable Error Payloads
 
 ~~~json
 {
@@ -656,17 +656,17 @@ HTTP status chỉ là lớp biểu diễn bên ngoài, không thay thế kết q
   "title": "Order version conflict",
   "status": 409,
   "code": "ORDER_VERSION_CONFLICT",
-  "detail": "Đơn hàng đã được cập nhật bởi một thao tác khác.",
+  "detail": "The order was updated by another operation.",
   "traceId": "trace-placeholder",
   "retryable": false
 }
 ~~~
 
-Đây là **mẫu tự định nghĩa**, có thể tham khảo cách tổ chức Problem Details. Đừng trả raw database error, connection string, index key chứa PII, SQL/CQL/Cypher hoặc stack trace ra API.
+This is a **custom-defined template** modeled after Problem Details structure. Never expose raw database errors, connection strings, index keys containing PII, SQL/CQL/Cypher statements, or stack traces in API responses.
 
-**`retryable=false` đối với chính yêu cầu/version cũ** không cấm người dùng tải lại dữ liệu và thực hiện một **lệnh mới có phiên bản mới** sau khi kiểm tra luật nghiệp vụ.
+**`retryable=false` for the stale request/version** does not stop the user from reloading fresh state and submitting a **new command with the updated version** after re-checking business rules.
 
-### 11.2. Ba mã lỗi nên tách trong telemetry
+### 11.2. Separating Error Codes in Telemetry
 
 ~~~text
 ORDER_NOT_FOUND
@@ -678,268 +678,268 @@ STORE_UNAVAILABLE
 WRITE_OUTCOME_UNKNOWN
 ~~~
 
-Một tập error code ổn định cho client hữu ích hơn việc ép client phân tích `message` của driver vốn có thể đổi theo phiên bản.
+A stable error-code taxonomy helps clients far more than forcing them to parse driver `message` strings that vary across releases.
 
-## 12. Timeout sau ghi: khi kết quả không thuộc ba nhóm trên
+## 12. Post-Write Timeouts: When the Outcome Falls Outside Those Three Groups
 
-### 12.1. Không nhận ACK không có nghĩa là không commit
+### 12.1. Missing ACK Does Not Mean Uncommitted
 
 ~~~mermaid
 sequenceDiagram
     participant C as Java Client
     participant DB as Database
     C->>DB: Create O-42 (commandId=cmd-77)
-    DB->>DB: Commit tạo đơn
-    DB--xC: Response mất do timeout
-    Note over C: Không biết server đã tạo chưa
-    C->>DB: Retry cùng commandId / Query status
-    DB-->>C: Đã áp dụng trước đó hoặc kết quả xác minh
+    DB->>DB: Commit order creation
+    DB--xC: Response lost due to timeout
+    Note over C: Unknown whether server created it
+    C->>DB: Retry same commandId / Query status
+    DB-->>C: Previously applied or verification result
 ~~~
 
-Một timeout trong kết nối/driver có thể xảy ra **trước khi server nhận lệnh** hoặc **sau khi server đã thực hiện lệnh nhưng phản hồi bị mất**. Không được tùy tiện trả `NOT_FOUND`, `DUPLICATE_KEY` hay `CONDITION_NOT_MET` nếu chưa có bằng chứng.
+A network/driver timeout can happen **before the server receives the command** or **after the server executes it but the response is lost**. Never arbitrarily return `NOT_FOUND`, `DUPLICATE_KEY`, or `CONDITION_NOT_MET` without proof.
 
-### 12.2. Idempotency key và tra cứu command
+### 12.2. Idempotency Keys and Command Lookup
 
-Với `POST /payments` hoặc tạo đơn có side effect, một `commandId` ổn định có thể được lưu cùng thay đổi nghiệp vụ trong **cùng transaction nguồn**, với unique index/constraint tương ứng.
+For `POST /payments` or order creation with side effects, store a stable `commandId` alongside the business mutation inside the **same source transaction**, backed by a matching unique index/constraint.
 
-Lần gọi lại:
+On a repeated call:
 
-1. Nếu có kết quả đã hoàn tất **cho cùng command và cùng payload**: trả kết quả cũ.
-2. Nếu command ID đã dùng nhưng payload khác: từ chối xung đột key, không tạo side effect mới.
-3. Nếu command đang xử lý: trả trạng thái pending hoặc đợi có deadline.
-4. Nếu chưa có command: thực hiện với guard nguyên tử trong nguồn.
-5. Nếu không xác định được do hệ thống lỗi: giữ `UNKNOWN_OUTCOME` và đối soát.
+1. If a completed result exists **for the same command and payload**: return the stored result.
+2. If the command ID was used with a different payload: reject as a key conflict without producing new side effects.
+3. If the command is currently in progress: return pending status or wait within a deadline.
+4. If no command exists: execute using an atomic guard in the source store.
+5. If verification fails due to system errors: keep `UNKNOWN_OUTCOME` and reconcile.
 
-**Chỉ dùng Redis `SET NX` để claim idempotency rồi ghi MongoDB không phải một transaction**: process có thể chết sau khi claim nhưng trước khi tạo đơn, khiến retry bị chặn sai. Cần thiết kế trạng thái phục hồi/đối soát hoặc đặt record idempotency trong cùng transaction nguồn khi có thể.
+**Using Redis `SET NX` alone to claim idempotency before writing to MongoDB is not a transaction**: the process can crash after claiming and before creating the order, causing retries to be wrongly blocked. Design recoverable/reconcilable states or store the idempotency record within the same source transaction whenever possible.
 
-### 12.3. Retry theo từng loại lệnh
+### 12.3. Retry Safety by Command Type
 
-| Lệnh | Có thể retry vô điều kiện không? | Lý do |
+| Command | Unconditionally Retryable? | Reason |
 |---|---|---|
-| Đọc thuần túy | Thường có thể retry có giới hạn khi lỗi tạm thời | Không tạo tác dụng ghi, nhưng vẫn cần deadline |
-| `SET value` vào key cố định | Có thể idempotent về giá trị, tùy side effects/TTL | TTL, version và ghi đè đồng thời vẫn cần xét |
-| Mongo `$inc`, Redis `INCR` | **Không** | Gửi lại có thể tăng hai lần |
-| Cassandra counter update | **Không** nếu yêu cầu đếm chính xác | Phép cộng không idempotent |
-| Create-if-absent | Có guard uniqueness, nhưng vẫn cần diễn giải lại kết quả | Lần đầu có thể thành công trước timeout |
-| CAS theo expectedVersion | Có thể tránh ghi lại với version cũ, nhưng lần sau báo conflict | Cần biết đó là chính command trước hay writer khác |
-| Neo4j managed transaction callback | Driver có thể retry callback theo loại lỗi | Không đặt side effect ngoài transaction thiếu idempotency |
+| Pure read | Usually bounded-retryable on transient errors | No write side effects, though still needs a deadline |
+| `SET value` on fixed key | Value-idempotent, subject to side effects/TTL | Must still consider TTL, versions, and concurrent overwrites |
+| Mongo `$inc`, Redis `INCR` | **No** | Resending can double-increment |
+| Cassandra counter update | **No** if exact counting is required | Addition is not idempotent |
+| Create-if-absent | Protected by uniqueness guard, still needs result interpretation | First attempt may have succeeded before timing out |
+| CAS by expectedVersion | Prevents re-applying on stale version, yet retry reports conflict | Must distinguish original command from a competing writer |
+| Neo4j managed transaction callback | Driver may retry callback per error class | Never place non-idempotent external side effects inside |
 
-Một `DUPLICATE_KEY` nhận sau retry **có thể** là bằng chứng lần đầu đã tạo đối tượng, hoặc một caller khác đã tạo đối tượng cùng khóa. Chỉ gắn nhãn **ALREADY_APPLIED** khi đối chiếu được command identity/payload theo hợp đồng.
+Receiving `DUPLICATE_KEY` on a retry **may** prove the first attempt created the resource, or that another caller created the same key. Emit **ALREADY_APPLIED** only after verifying command identity and payload per contract.
 
-## 13. Nhất quán đọc và đồng thời làm thay đổi cách diễn giải lỗi
+## 13. Read Consistency and Concurrency Change How Errors Are Interpreted
 
-### 13.1. “Không tìm thấy” ở replica có thể là dữ liệu cũ
+### 13.1. "Not Found" on a Replica May Just Be Stale Data
 
-MongoDB read preference có thể chọn secondary; Cassandra consistency level quyết định phạm vi replica; Redis replica/cache có thể trễ; Neo4j graph projection có thể chưa nhận event. Vì vậy với read model eventual, `not found` đôi khi nghĩa là **chưa được đồng bộ**, không phải không có ở nguồn.
+MongoDB read preference may route to a secondary; Cassandra consistency level determines how many replicas respond; Redis replicas/caches can lag; Neo4j graph projections may not have ingested an event yet. On eventual read models, `not found` can mean **not yet synchronized**, not absent from the source.
 
-Khi API nhận `minVersion` hoặc causal context, cần chờ/fallback/timeout theo hợp đồng, **không trả dữ liệu cũ như thành công bảo đảm mới**.
+When an API accepts `minVersion` or a causal context, wait, fall back, or time out per contract—**never return stale data as guaranteed fresh success**.
 
-### 13.2. Một lần đọc lại không loại bỏ mọi race
+### 13.2. A Single Re-Read Does Not Eliminate Races
 
 ~~~text
 T1: UPDATE WHERE version=7 -> matchedCount=0
 T2: SELECT order -> version=8, status=PAID
-T3: Writer khác cập nhật -> version=9, status=SHIPPED
-T4: API trả "currentVersion=8"
+T3: Another writer updates -> version=9, status=SHIPPED
+T4: API returns "currentVersion=8"
 ~~~
 
-Thông tin tại T2 là snapshot quan sát được **vào thời điểm T2**, không phải khẳng định trạng thái bất biến tới lúc T4. Nếu client dựa trên version 8 để gửi cập nhật mới, thao tác tiếp theo vẫn phải dùng CAS.
+The state read at T2 is only an observed snapshot **at T2**, not a guarantee that state stayed frozen until T4. If a client submits a new update based on version 8, that next operation must still use CAS.
 
-### 13.3. Conditional result có thể không đủ để suy nguyên nhân
+### 13.3. A Conditional Result Alone May Not Explain the Cause
 
-Mẫu dữ liệu:
+Filter example:
 
 ~~~text
 filter = id=O-42 AND status=PENDING AND version=7
 matchedCount = 0
 ~~~
 
-Không biết chắc đó là:
+You cannot tell whether:
 
-- ID không tồn tại.
-- Status đã `CANCELLED`.
-- Version đã 8 nhưng status vẫn `PENDING`.
-- Bản ghi bị xóa và tạo lại ở thời điểm gần đó.
+- The ID does not exist.
+- Status became `CANCELLED`.
+- Version became 8 while status stayed `PENDING`.
+- The record was deleted and recreated recently.
 
-Với API cần trả một mã rất cụ thể, đọc lại + kiểm tra domain có thể cải thiện trải nghiệm, nhưng với hành động tài chính/ràng buộc an toàn nên có transaction/conditional scheme hoặc mô hình command-status giúp tránh tuyên bố quá mức.
+When an API needs a very specific code, re-reading + domain inspection improves UX; for financial actions or strict safety invariants, adopt a transaction/conditional design or command-status model that avoids over-claiming.
 
-### 13.4. Chỉ mục và khóa duy nhất quyết định kết quả
+### 13.4. Indexes and Unique Constraints Determine Behavior
 
-Với MongoDB và Neo4j, **chưa tạo unique constraint** hoặc index sai phạm vi thì “duplicate” có thể không hề bị từ chối. Cassandra primary key định nghĩa uniqueness của hàng trong phạm vi khóa nhưng lệnh insert thường upsert; Redis `NX` bảo vệ sự tồn tại key nhưng không giải quyết uniqueness nhiều key/sự kiện đã hết TTL.
+In MongoDB and Neo4j, **without a unique constraint** or with a mis-scoped index, "duplicates" might not be rejected at all. Cassandra's primary key defines row uniqueness per key, yet regular inserts upsert; Redis `NX` guards single-key existence but does not enforce uniqueness across multiple keys or expired TTLs.
 
-Vì vậy phải thiết kế index/constraint trước khi quyết định cách bắt lỗi và thông báo xung đột.
+Always design indexes and constraints before deciding how to catch errors and report conflicts.
 
-## 14. Độ tin cậy của exception translation
+## 14. Reliability of Exception Translation
 
-### 14.1. Bắt đúng lỗi, không phân loại bằng chuỗi message
+### 14.1. Catch Specific Errors; Do Not Classify by Message Strings
 
-Nên dựa vào **exception type, error code ổn định hoặc kết quả lệnh** được driver/framework công bố, không phân tích text như `"duplicate key"` hay `"timeout"` vì thông điệp có thể thay đổi.
+Rely on **exception types, stable error codes, or command results** documented by the driver/framework—never string-match `"duplicate key"` or `"timeout"`, since messages can change.
 
-Ví dụ MongoDB:
+MongoDB example:
 
 ~~~java
 catch (com.mongodb.MongoWriteException e) {
     if (e.getError().getCode() == 11000) {
-        // Xung đột một unique constraint.
-        // Có thể cần kiểm tra constraint/key nào bị vi phạm.
+        // Unique constraint conflict.
+        // May need to inspect which constraint/key was violated.
     } else {
         throw e;
     }
 }
 ~~~
 
-Đoạn này là **một mảnh catch** chỉ minh họa cách phân loại; khi sử dụng Spring Data, lỗi có thể đã được dịch sang `DuplicateKeyException`. Một thao tác bulk có loại exception khác. Cassandra LWT `[applied]=false` thường là **kết quả**, không có exception để bắt; Redis `SET NX` cũng vậy.
+This snippet is **one catch fragment** illustrating classification; under Spring Data, the error may already be translated to `DuplicateKeyException`. Bulk operations throw different exception types. Cassandra LWT `[applied]=false` is a **result**, with no exception to catch; Redis `SET NX` behaves similarly.
 
-### 14.2. Không retry mọi lỗi “xung đột”
+### 14.2. Do Not Retry Every "Conflict"
 
-Một conflict theo version có thể do người khác đã sửa đúng luật, không phải hạ tầng tạm thời. Retry liên tục version cũ sẽ luôn thất bại và có thể làm tăng tải.
+A version conflict often means another caller legitimately modified the record, not a transient infrastructure glitch. Retrying with the stale version will keep failing and add load.
 
-Một deadlock/transient transaction error có thể retry **toàn bộ transaction theo hướng dẫn driver**, nhưng phải tách side effect ngoài transaction. Một lỗi uniqueness vì dữ liệu người dùng cố tình tạo trùng thì retry không giúp ích, trừ khi command được xác minh là lần gửi lặp trước đó.
+A deadlock or transient transaction error may allow retrying the **entire transaction per driver guidance**, provided external side effects are decoupled. Uniqueness errors caused by users submitting duplicate data are not cured by retries unless the command is verified as a replay of an earlier submission.
 
-### 14.3. Ranh giới bảo mật của lỗi
+### 14.3. Error Security Boundaries
 
-Không nên tiết lộ rằng một email, số tài khoản hay tài nguyên của người dùng khác đã tồn tại nếu chính sách riêng tư yêu cầu che giấu. API có thể trả thông điệp chung, trong khi log nội bộ ghi **error code không chứa PII** và correlation ID có kiểm soát truy cập.
+Never disclose that another user's email, account number, or resource exists if privacy policies require concealment. APIs can return generic messages while internal logs capture **PII-free error codes** and correlation IDs under access control.
 
-Không ghi `connectionString` có credential, raw exception kèm dữ liệu nhạy cảm, toàn bộ key/index values hoặc payload thanh toán vào log. Ánh xạ 403 thành 404 để che giấu tài nguyên là **chính sách authorization**, không phải cố tình tráo lỗi database vì convenience.
+Never log `connectionString` values with credentials, raw exceptions carrying sensitive values, full key/index values, or payment payloads. Mapping 403 to 404 to hide resource existence is an **authorization policy**, not an excuse to swap database errors out of convenience.
 
-## 15. Tích hợp với outbox và sự kiện: tránh lặp thao tác nghiệp vụ
+## 15. Integrating with Outbox and Events to Avoid Duplicate Business Actions
 
-Một command đổi trạng thái đơn có thể đồng thời ghi **outbox event trong transaction nguồn**. Nếu command bị từ chối vì version conflict, **không được phát `OrderPaid`** như thể đã commit.
+A state-changing command can simultaneously write an **outbox event inside the source transaction**. If the command is rejected due to a version conflict, **`OrderPaid` must not be emitted** as if it committed.
 
 ~~~mermaid
 flowchart TD
-    A["Command PayOrder O-42"] --> B{"CAS theo status/version"}
+    A["Command PayOrder O-42"] --> B{"CAS on status/version"}
     B -- "APPLIED" --> C["Commit Order + Outbox event"]
-    B -- "CONDITION_NOT_MET" --> D["Không phát OrderPaid; trả xung đột"]
-    B -- "Exception/timeout" --> E["Kiểm tra outcome theo commandId"]
-    C --> F["Relay phát event ít nhất một lần"]
-    F --> G["Consumer deduplicate và cập nhật projection"]
+    B -- "CONDITION_NOT_MET" --> D["Do not emit OrderPaid; return conflict"]
+    B -- "Exception/timeout" --> E["Inspect outcome by commandId"]
+    C --> F["Relay publishes event at least once"]
+    F --> G["Consumer deduplicates and updates projection"]
 ~~~
 
-Nếu transaction bao gồm `orders` và `outbox`, cả hai phải commit cùng nhau theo topology/cấu hình hỗ trợ. Redis/Cassandra/Neo4j consumer có thể theo sau và nhận event lặp. **Không trả 404 từ Redis chỉ vì projection chưa có key** của một đơn đã được nguồn commit.
+When a transaction spans `orders` and `outbox`, both must commit together under a supported topology/configuration. Redis/Cassandra/Neo4j consumers may lag behind and receive duplicate events. **Never return 404 from Redis just because a projection key hasn't appeared yet** for a committed source order.
 
-Với event `OrderStatusChanged(version=8)`, consumer latest-state chỉ chấp nhận ghi nếu version mới hơn theo cùng aggregate, bằng thao tác nguyên tử tại đích; timeline muốn giữ cả các event hợp lệ phải deduplicate theo event ID thay vì bỏ mọi event cũ.
+For `OrderStatusChanged(version=8)`, a latest-state consumer applies updates atomically only when the incoming version is newer for that aggregate; timeline consumers preserving all valid events must deduplicate by event ID rather than discarding out-of-order events.
 
-## 16. Kiểm thử ba trạng thái và các trường hợp gây hiểu nhầm
+## 16. Testing the Three States and Misleading Edge Cases
 
-### 16.1. Ma trận tích hợp
+### 16.1. Integration Matrix
 
-| Kịch bản | Kết quả mong đợi | Cần quan sát |
+| Scenario | Expected Outcome | What to Observe |
 |---|---|---|
-| Đọc ID chưa từng tạo ở nguồn | NOT_FOUND | Driver trả rỗng, không exception |
-| Redis key đã hết TTL nhưng MongoDB còn bản ghi | Cache miss, fallback thành công | Không trả 404 sai |
-| Hai client đồng thời tạo cùng ID | Một create được áp dụng, một conflict/condition failed | Unique index/NX/LWT/constraint thực sự bảo vệ |
-| Cassandra insert thường cùng key hai lần | Không mặc định duplicate error | Kiểm tra upsert semantics |
-| Hai client cùng expectedVersion=7 | Chỉ một conditional update được áp dụng theo invariant | Không lost update |
-| Một đơn đã `PAID`, client yêu cầu `PENDING→PAID` | INVALID_TRANSITION/ALREADY_APPLIED tùy command identity | Không lặp payment/event |
-| `$set` đúng giá trị cũ | matched 1, có thể modified 0 | Không nhầm với not found |
-| MongoDB driver mất kết nối khi insert | Technical/unknown outcome | Không tự đổi thành duplicate hoặc not found |
-| LWT Cassandra trả `[applied]=false` | Điều kiện không đạt | Không log như network error |
-| Neo4j có constraint nhưng hai writer cùng CREATE | Một writer bị từ chối theo constraint | Không tạo node trùng |
-| Cache/replica trả dữ liệu cũ | Tuân theo read policy, fallback hoặc thông báo stale | Không hứa RYW sai |
-| MongoDB schema thiếu/trường sai kiểu | Schema/data error hoặc migration | Không biến thành Optional.empty |
+| Read never-created ID at source | NOT_FOUND | Driver returns empty, no exception |
+| Redis key expired by TTL while MongoDB retains record | Cache miss, fallback succeeds | No false 404 |
+| Two clients concurrently create same ID | One create applies, one gets conflict/condition failed | Unique index/NX/LWT/constraint actually enforces guard |
+| Cassandra regular insert twice with same key | No default duplicate error | Verify upsert semantics |
+| Two clients with same expectedVersion=7 | Only one conditional update applies per invariant | No lost update |
+| Order already `PAID`, client requests `PENDING→PAID` | INVALID_TRANSITION/ALREADY_APPLIED per command identity | No duplicate payment/event |
+| `$set` with identical existing value | matched 1, possibly modified 0 | Not mistaken for not found |
+| MongoDB driver disconnects during insert | Technical/unknown outcome | Never silently converted to duplicate or not found |
+| Cassandra LWT returns `[applied]=false` | Condition not met | Not logged as a network error |
+| Neo4j has constraint and two writers run `CREATE` | One writer rejected by constraint | No duplicate nodes created |
+| Cache/replica returns stale data | Follow read policy, fallback, or signal stale | No false RYW promises |
+| MongoDB missing field/wrong type | Schema/data error or migration | Never converted into `Optional.empty` |
 
-### 16.2. Kiểm thử concurrency đúng cách
+### 16.2. Testing Concurrency Properly
 
-Một test chỉ chạy tuần tự:
+A purely sequential test:
 
 ~~~text
 create O-42 -> success
 create O-42 -> duplicate
 ~~~
 
-**Chưa chứng minh** ràng buộc chống race. Hãy thêm test hai writer cùng khởi đầu trước một barrier, gửi create/update đồng thời, kiểm tra số record cuối cùng và lịch sử kết quả. Với nhiều instance ứng dụng, test phải chạy trên các kết nối khác nhau; một `synchronized` trong một JVM không bảo vệ các instance còn lại.
+**does not prove** race protection. Add tests where two writers wait at a barrier, fire concurrent creates/updates, and verify the final record count and outcome history. With multiple app instances, run tests across distinct connections; a `synchronized` block in one JVM will not protect other instances.
 
-Nếu test race ở Neo4j hoặc MongoDB trên bản thử nghiệm một node, đừng tự suy rằng failover/cluster cũng có cùng mọi đặc tính. Cần bổ sung test đúng topology, read concern, transaction/session và retry policy.
+If you test Neo4j or MongoDB races on a single-node setup, do not assume failover/clustered deployments share identical properties. Add tests matching real topology, read concerns, transactions/sessions, and retry policies.
 
-### 16.3. Kiểm thử unknown outcome bằng fault injection
+### 16.3. Testing Unknown Outcomes with Fault Injection
 
-Tạo lỗi **sau khi server có thể commit nhưng trước khi client nhận ACK** trong môi trường test có kiểm soát. Kiểm tra:
+Inject faults **after the server may have committed but before the client receives the ACK** in a controlled test environment. Verify:
 
-- Client giữ trạng thái `UNKNOWN_OUTCOME`, không trả 404.
-- Retry cùng `commandId` không tạo hiệu ứng ghi thứ hai.
-- Kết quả command có thể tra cứu sau restart.
-- Event outbox và read model không sinh side effect trùng.
-- Số lần retry, timeout, xung đột và thời gian phục hồi có thể quan sát.
+- The client preserves `UNKNOWN_OUTCOME`, never returning 404.
+- Retrying with the same `commandId` causes no second write effect.
+- The command outcome remains lookup-able after a restart.
+- Outbox events and read models generate no duplicate side effects.
+- Retry counts, timeouts, conflicts, and recovery times are observable.
 
-Đây là phép thử thiết kế độ tin cậy, không thay thế test hiệu năng hoặc test nghiệp vụ thông thường.
+This tests reliability design; it complements—rather than replaces—performance and functional tests.
 
-## 17. Quan sát, cảnh báo và quy trình xử lý
+## 17. Observability, Alerting, and Operational Workflows
 
-### 17.1. Chỉ số cần có
+### 17.1. Essential Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `read_not_found_total` | Tỷ lệ truy vấn không tìm thấy, tách cache và nguồn |
-| `unique_conflict_total` | Xung đột khóa theo operation/constraint |
-| `conditional_not_applied_total` | Tỷ lệ CAS/LWT không áp dụng |
-| `idempotent_replay_total` | Số command lặp đã được nhận diện và trả kết quả |
-| `unknown_write_outcome_total` | Lệnh ghi chưa xác định kết quả do timeout |
-| `store_timeout_total` | Sự cố kết nối hoặc deadline, không trộn với not found |
-| `repository_latency_p95/p99` | Phát hiện tranh chấp và nghẽn kho |
-| `projection_lag_p95/p99` | Phân biệt “không có ở cache” với “chưa đồng bộ” |
+| `read_not_found_total` | Rate of not-found queries, separated by cache vs. source |
+| `unique_conflict_total` | Key conflicts by operation/constraint |
+| `conditional_not_applied_total` | Rate of unapplied CAS/LWT operations |
+| `idempotent_replay_total` | Repeated commands recognized and replayed |
+| `unknown_write_outcome_total` | Writes with uncertain outcomes due to timeouts |
+| `store_timeout_total` | Connectivity or deadline failures, kept separate from not found |
+| `repository_latency_p95/p99` | Detecting contention and store bottlenecks |
+| `projection_lag_p95/p99` | Separating "absent from cache" from "not yet synced" |
 
-Chỉ dùng nhãn metric cardinality hữu hạn: `database`, `operation`, `result`, `constraint` khi constraint có số lượng ổn định. Không đưa `orderId`, `userId` hoặc email vào tag metric.
+Use only bounded-cardinality metric labels: `database`, `operation`, `result`, and `constraint` when constraint names are static. Never put `orderId`, `userId`, or emails into metric tags.
 
-### 17.2. Khi lượng 404 hoặc conflict tăng bất thường
+### 17.2. When 404s or Conflicts Spike Unexpectedly
 
-Một đợt tăng `NOT_FOUND` có thể do lỗi routing, query sai tenant, cache eviction, projection lag hoặc khách gọi ID không có. Không vội kết luận database mất dữ liệu.
+A spike in `NOT_FOUND` can stem from routing errors, wrong-tenant queries, cache evictions, projection lag, or clients requesting invalid IDs. Do not jump to concluding data loss.
 
-Một đợt tăng duplicate có thể do client retry sau timeout, lỗi idempotency key hoặc có bot gửi yêu cầu lặp. Một đợt tăng `CONDITION_NOT_MET` có thể là cạnh tranh thật (nhiều người sửa cùng đơn), stale UI version hoặc logic transition lỗi.
+A spike in duplicates can come from post-timeout client retries, broken idempotency keys, or bot replay. A spike in `CONDITION_NOT_MET` may reflect genuine contention (multiple actors editing the same order), stale UI versions, or flawed state-transition logic.
 
-Hướng điều tra:
+Investigation steps:
 
-1. Tách **source read** và **cache/read-model read**.
-2. Kiểm tra mã command/event, trace tương ứng, nhưng không để lọt PII.
-3. So sánh số request đầu vào, retry, timeout và error distribution.
-4. Kiểm tra index/constraint, replica lag, connection pool, transaction contention.
-5. Dùng dữ liệu và test có kiểm soát tái hiện race/timeout.
+1. Separate **source reads** from **cache/read-model reads**.
+2. Inspect command/event IDs and traces without exposing PII.
+3. Compare inbound request volume, retries, timeouts, and error distributions.
+4. Check indexes/constraints, replica lag, connection pools, and transaction contention.
+5. Reproduce races/timeouts in a controlled environment with test data.
 
-## 18. Bài tập ứng dụng: đặt đơn dưới tải đồng thời
+## 18. Applied Exercise: Ordering Under Concurrent Load
 
-**Bối cảnh:** ứng dụng Java phục vụ 2.000 request/s. MongoDB là nguồn có thẩm quyền cho đơn hàng; Redis cache đơn; Cassandra lưu timeline và Neo4j lưu quan hệ `Customer-BOUGHT-Product`. Hai người dùng có thể gửi yêu cầu tạo đơn cùng `externalOrderId`. Một người có thể thanh toán với version cũ; một số request timeout do mạng.
+**Context:** A Java service handles 2,000 requests/sec. MongoDB is the authoritative order store; Redis caches orders; Cassandra stores timelines; Neo4j maintains `Customer-BOUGHT-Product` relationships. Two users may submit order creation requests with the same `externalOrderId`. Another user may attempt payment with a stale version; some requests time out over the network.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Định nghĩa `NOT_FOUND`, `DUPLICATE_KEY`, `CONDITION_NOT_MET` theo **nguồn có thẩm quyền**, không theo cache.
-2. Thiết kế unique index theo `tenantId + externalOrderId` trong MongoDB. Nếu cùng `externalOrderId` ở hai tenant được phép, `_id` phải được thiết kế thế nào?
-3. Viết thao tác `updateOne` cho `status=PENDING`, `version=4`, cập nhật `PAID` và tăng version. Giải thích `matchedCount=0`.
-4. Khi `GET order` trên Redis trả rỗng nhưng MongoDB còn bản ghi, chọn status API nào và vì sao?
-5. Với Redis `SET NX`, phân biệt kết quả key đã tồn tại với connection timeout.
-6. Trong Cassandra, nêu lý do `INSERT` thường không báo duplicate; dùng `IF NOT EXISTS` và đọc `[applied]` ra sao?
-7. Trong Neo4j, thêm constraint định danh Order, rồi mô tả hai transaction cùng `CREATE` một ID sẽ được xử lý thế nào.
-8. Xây chiến lược idempotency cho `PayOrder(commandId=cmd-77)`: sau timeout, kiểm tra điều gì trước retry?
-9. Chọn HTTP status cho not found, duplicate, stale version và unavailable; nêu trường hợp nào cần dùng 412.
-10. Viết ma trận test gồm **cạnh tranh tạo mới, cạnh tranh version, cache miss, timeout sau commit và event lặp**.
+1. Define `NOT_FOUND`, `DUPLICATE_KEY`, and `CONDITION_NOT_MET` against the **authoritative source**, not the cache.
+2. Design a unique index on `tenantId + externalOrderId` in MongoDB. If the same `externalOrderId` is permitted across two tenants, how should `_id` be structured?
+3. Write an `updateOne` checking `status=PENDING`, `version=4`, updating to `PAID` and incrementing version. Explain `matchedCount=0`.
+4. When `GET order` on Redis returns empty while MongoDB holds the record, which API status should be returned and why?
+5. With Redis `SET NX`, distinguish an existing-key result from a connection timeout.
+6. In Cassandra, explain why regular `INSERT` does not report duplicates; show how to use `IF NOT EXISTS` and read `[applied]`.
+7. In Neo4j, add an Order identity constraint and describe how two transactions running `CREATE` with the same ID are handled.
+8. Design an idempotency strategy for `PayOrder(commandId=cmd-77)`: after a timeout, what must be checked before retrying?
+9. Choose HTTP status codes for not found, duplicate, stale version, and unavailable; specify when 412 applies.
+10. Draft a test matrix covering **concurrent creation, version contention, cache miss, post-commit timeout, and duplicate events**.
 
-### Hướng giải gợi ý
+### Suggested Solution Approach
 
-- MongoDB là nguồn quyết định đơn có tồn tại và đã thanh toán chưa; Redis miss chỉ gây fallback/cache refresh. Không trả `404` nếu chỉ dựa vào Redis.
-- Khóa định danh có thể là `_id` tổng hợp duy nhất theo tenant hoặc ID toàn cục khác; index `{tenantId:1,externalOrderId:1}` với `unique:true` bảo vệ business key.
-- Điều kiện MongoDB: `{_id:id,status:"PENDING",version:4}` cùng update `{$set:{status:"PAID"},$inc:{version:1}}`. `matchedCount=0` không phân biệt chắc ID thiếu hay điều kiện sai.
-- Redis `SET NX` trả không áp dụng khi key đã có; lỗi kết nối có exception, không phải cùng kết quả.
-- Cassandra `IF NOT EXISTS` trả `[applied]=false` khi row đã có, còn timeout sau khi gửi LWT cần xử lý như kết quả chưa chắc chắn.
-- Neo4j uniqueness constraint giúp chặn node trùng; chỉ lỗi đúng constraint mới được map thành duplicate business key.
-- Sau timeout payment, tra cứu theo `commandId` ở nguồn/payment provider, không tự tạo lần thanh toán mới.
-- API có thể dùng **404**, **409**, **412** khi có `If-Match` không đạt, và **503** khi store unavailable; mã domain trong response phải rõ ràng.
+- MongoDB decides whether an order exists and is paid; a Redis miss triggers fallback/cache refresh. Never return `404` based solely on Redis.
+- `_id` can be a tenant-scoped composite key or another globally unique ID; `{tenantId:1,externalOrderId:1}` with `unique:true` guards the business key.
+- MongoDB condition: `{_id:id,status:"PENDING",version:4}` with update `{$set:{status:"PAID"},$inc:{version:1}}`. `matchedCount=0` does not distinguish missing ID from failed predicate.
+- Redis `SET NX` returns non-applied when the key exists; connectivity errors throw exceptions rather than returning that same outcome.
+- Cassandra `IF NOT EXISTS` returns `[applied]=false` when the row exists, whereas timeouts after sending LWT must be treated as uncertain outcomes.
+- Neo4j uniqueness constraints prevent duplicate nodes; only matching constraint violations map to duplicate business keys.
+- After a payment timeout, look up `commandId` at the source/payment provider instead of initiating a new payment attempt.
+- API can use **404**, **409**, **412** when `If-Match` fails, and **503** when a store is unavailable; domain error codes in responses must be explicit.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-1. **Nguồn có thẩm quyền:** `NOT_FOUND` được kết luận từ store/read policy nào?
-2. **Unique constraint:** định nghĩa phạm vi tenant, khóa chính và trường tùy chọn đã đúng chưa?
-3. **Đường tạo:** đã bỏ mô hình check-then-insert thiếu guard chưa?
-4. **Conditional write:** filter/condition nằm trong **cùng lệnh** với update hay chưa?
-5. **Kết quả driver:** phân biệt result không áp dụng với exception mạng/schema/permission chưa?
-6. **Phân loại chính xác:** matched count/LWT applied có đủ chứng cứ để trả đúng 404/409 không?
-7. **Idempotency:** có command ID ổn định và kiểm tra payload khi retry không?
-8. **Unknown outcome:** sau timeout có tra cứu/đối soát, thay vì retry bừa bãi không?
-9. **Cache/replica:** cache miss và stale read có được xử lý theo hợp đồng nhất quán không?
-10. **HTTP:** đã tách 404, 409, 412, 503 và phản hồi bảo mật chưa?
-11. **Observability:** đo not found, duplicate, condition failed, retries, p99 và projection lag chưa?
-12. **Concurrency tests:** đã thử hai writer, failover và mất ACK sau commit chưa?
+1. **Authoritative source:** Which store/read policy establishes `NOT_FOUND`?
+2. **Unique constraints:** Are tenant scoping, primary keys, and optional fields configured accurately?
+3. **Creation path:** Have unguarded check-then-insert patterns been eliminated?
+4. **Conditional writes:** Are filters/conditions in the **exact same command** as the update?
+5. **Driver results:** Are non-applied results separated from network/schema/permission exceptions?
+6. **Accurate classification:** Do matched counts or LWT applied flags provide enough proof to distinguish 404 from 409?
+7. **Idempotency:** Are stable command IDs and payload checks enforced on retry?
+8. **Unknown outcomes:** After timeouts, does the system look up/reconcile instead of blindly retrying?
+9. **Cache/replicas:** Are cache misses and stale reads handled per the consistency contract?
+10. **HTTP:** Are 404, 409, 412, and 503 cleanly separated with secure error responses?
+11. **Observability:** Are not-found, duplicate, condition-failed, retry, p99, and projection-lag metrics tracked?
+12. **Concurrency tests:** Have dual writers, failovers, and lost post-commit ACKs been tested?
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Không tìm thấy** nói về kết quả quan sát dữ liệu tại một read path; **trùng khóa** nói về ràng buộc duy nhất khi tạo dữ liệu; **điều kiện cập nhật không đạt** nói về một precondition không khớp ở thời điểm thao tác được thực thi. Đây là ba trạng thái khác nhau, và **timeout hoặc lỗi hạ tầng không được trá hình thành bất kỳ trạng thái nào trong ba trạng thái đó**.
+**Not found** describes observing absent data along a read path; **duplicate key** describes violating a uniqueness constraint on write; **unmet update condition** describes a precondition that failed when the operation ran. These are three distinct states, and **timeouts or infrastructure errors must never be disguised as any of the three**.
 
-Với ứng dụng Java truy cập **MongoDB, Redis, Cassandra và Neo4j**, hãy dùng đúng primitive của từng hệ: unique index/constraint, `SET NX`, LWT, CAS/version và transaction khi cần. Thiết kế port/adapter chuyển kết quả trung thực, bảo vệ invariants bằng **kiểm tra–ghi nguyên tử**, giữ idempotency khi retry và công bố read consistency rõ ràng. Một API đáng tin phải **trả đúng lý do, không nhân đôi tác dụng nghiệp vụ và có thể phục hồi khi không chắc lệnh đã commit hay chưa**.
+When Java applications access **MongoDB, Redis, Cassandra, and Neo4j**, leverage each engine's native primitives: unique indexes/constraints, `SET NX`, LWT, CAS/versioning, and transactions where appropriate. Design ports and adapters to translate results faithfully, protect invariants with **atomic check-and-write operations**, preserve idempotency across retries, and declare read consistency explicitly. A reliable API must **return the true reason, never duplicate business effects, and recover cleanly when commit state is uncertain**.

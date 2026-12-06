@@ -1,140 +1,140 @@
-# Xử lý nguồn kết thúc, nguồn gián đoạn và nguồn không có dữ liệu
+# Handling End-of-Source, Interruption, and No-Data Conditions
 
-Trong **DATA_PROCESSING**, đọc dữ liệu là điểm khởi đầu của pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Tuy nhiên, việc một lần đọc **không trả về bản ghi** có thể mang nhiều ý nghĩa: một file đã hết, một API tạm thời chưa có kết quả, một kết nối bị ngắt, một partition đang nhàn rỗi hoặc một nguồn thực sự không có dữ liệu trong kỳ báo cáo.
+In **DATA_PROCESSING**, reading data is the starting point of a pipeline covering normalization, filtering, transformation, grouping, joining, and aggregation. However, a read operation returning **no records** can mean several distinct things: a file has ended, an API temporarily has no results, a connection dropped, a partition is idle, or a source genuinely has zero records for the reporting period.
 
-Nếu nhầm những trường hợp này, pipeline dễ **dừng quá sớm**, **chờ mãi**, **đọc trùng khi khôi phục**, **công bố kết quả thiếu** hoặc **đánh dấu thất bại cho một batch rỗng nhưng hợp lệ**. Bài thuộc chương **Đọc dữ liệu** này xây dựng một hợp đồng đọc rõ ràng để có thể áp dụng cho chương trình Java Collections và Stream API, xử lý batch, streaming và hệ thống phân tán.
+Confusing these cases easily causes a pipeline to **stop too early**, **hang forever**, **duplicate reads during recovery**, **publish incomplete results**, or **fail an empty yet valid batch**. This lesson in the **Data Reading** chapter establishes an explicit read contract applicable to Java Collections and Stream API programs, batch jobs, streaming, and distributed systems.
 
-## 1. Ba tình huống chính và các trạng thái cần tách biệt
+## 1. Three Core Situations and Distinct States to Separate
 
-### Nguồn kết thúc: đã có tín hiệu kết thúc hợp lệ
+### End of source: a valid termination signal was received
 
-**Nguồn kết thúc** (*end of source*, *end of stream*, EOF trong ngữ cảnh phù hợp) nghĩa là theo **hợp đồng của nguồn**, không còn dữ liệu nào thuộc phạm vi lần đọc hiện tại.
+**End of source** (*end of stream*, or EOF in appropriate contexts) means that according to **the source contract**, no further data belongs to the current read scope.
 
-Ví dụ: đọc hết một file CSV **bất biến**; duyệt hết kết quả truy vấn tại một snapshot; một API phân trang trả tín hiệu `hasMore=false`; một bounded stream xác nhận tất cả partition đầu vào đều kết thúc.
+Examples: finishing an **immutable** CSV file; exhausting a snapshot query result set; a paginated API returning `hasMore=false`; a bounded stream confirming all input partitions have ended.
 
-Điều kiện quan trọng: **kết thúc của kết nối, cursor hoặc phần đọc hiện tại không tự động là kết thúc của dữ liệu nghiệp vụ mãi mãi**. `read() == -1` trên socket cho biết đầu bên kia kết thúc luồng byte của kết nối đó; một dịch vụ có thể còn dữ liệu sau khi kết nối lại. Ngược lại, `readLine() == null` trên file snapshot thường là đủ để kết luận đã hết file.
+Key caveat: **ending a connection, cursor, or current read pass does not automatically mean business data has ended forever**. `read() == -1` on a socket signals the peer closed that connection's byte stream; the service may still have data after reconnecting. Conversely, `readLine() == null` on a snapshot file is usually sufficient to conclude the file has ended.
 
-### Nguồn gián đoạn: có vấn đề khi truy cập hoặc tiến trình bị tạm dừng
+### Interrupted source: an access problem occurred or processing was halted
 
-**Nguồn gián đoạn** có thể là lỗi mạng, timeout, giới hạn tốc độ, broker unavailable, mất quyền truy cập tạm thời, worker bị restart hoặc người vận hành yêu cầu dừng.
+An **interrupted source** can stem from network errors, timeouts, rate limiting, an unavailable broker, temporary loss of credentials, worker restarts, or operator-requested cancellation.
 
-Cần phân biệt:
+Distinguish:
 
-- **Lỗi tạm thời có thể thử lại**: kết nối timeout, HTTP 503, broker tạm unavailable, yêu cầu bị rate limit và có chính sách retry.
-- **Lỗi cần dừng và xử lý**: sai schema, sai credentials, dữ liệu không thể phân tích, mất quyền truy cập, offset không còn tồn tại; chỉ retry khi chính sách và nguyên nhân cho phép.
-- **Dừng do yêu cầu chủ động**: hủy tác vụ, shutdown, deadline hết. Đây là một trạng thái điều khiển riêng, không được tính nhầm là thành công hoặc EOF.
+- **Retryable transient errors**: connection timeout, HTTP 503, temporarily unavailable broker, rate-limited requests with a retry policy.
+- **Errors requiring halt and intervention**: schema mismatch, invalid credentials, unparseable data, revoked permissions, expired offsets; retry only if policy and root cause allow it.
+- **Intentional cancellation**: task cancellation, shutdown, expired deadline. This is a distinct control state and must never be counted as success or EOF.
 
-Gián đoạn có thể xảy ra **sau khi đọc được một phần dữ liệu** và **trước khi checkpoint/commit**; đây là rủi ro quan trọng nhất khi khởi động lại.
+Interruptions can occur **after reading part of the data** and **before checkpoint/commit**; this is the primary hazard on restart.
 
-### Nguồn không có dữ liệu: lần đọc hợp lệ nhưng chưa có bản ghi
+### No data available: a valid read with no records yet
 
-**Không có dữ liệu** (*no data available now*, *idle*) có nghĩa thao tác đọc thành công nhưng **không nhận bản ghi tại thời điểm này**. Ví dụ broker được poll nhưng không có message mới, API trả danh sách rỗng ở thời điểm kiểm tra, nguồn IoT không gửi mẫu trong vài phút.
+**No data available** (*idle*) means the read operation succeeded yet **returned zero records at this moment**. Examples include polling a broker with no new messages, an API returning an empty list at check time, or an IoT source sending no samples for several minutes.
 
-Đối với streaming, trạng thái này là bình thường và **không chứng minh nguồn đã kết thúc**. Đối với batch hữu hạn, một tập đầu vào rỗng đôi khi là **kết quả hợp lệ đã hoàn tất**, chẳng hạn báo cáo của ngày không phát sinh giao dịch.
+For streaming, this state is normal and **does not prove the source has ended**. For bounded batch jobs, an empty input set is sometimes a **valid completed outcome**, such as a daily report on a day with zero transactions.
 
-Cũng cần phân biệt hai loại “rỗng”:
+Also distinguish two kinds of "empty":
 
-- **Rỗng tại nguồn**: không đọc được bản ghi đầu vào nào.
-- **Rỗng sau xử lý**: đã đọc bản ghi, nhưng toàn bộ bị lọc vì không thỏa điều kiện hoặc bị đưa vào nhánh lỗi. Không được dùng số bản ghi đầu ra bằng 0 để suy ra nguồn không có dữ liệu.
+- **Empty at source**: zero input records were read.
+- **Empty after processing**: records were read, yet all were filtered out by conditions or routed to error branches. Never infer "source had no data" solely because output count is zero.
 
-### Bảng quyết định nhanh
+### Quick decision table
 
-| Tín hiệu thực nhận | Diễn giải đúng | Hành động mặc định |
+| Observed signal | Correct interpretation | Default action |
 |---|---|---|
-| Nhận một hoặc nhiều bản ghi | Có dữ liệu để xử lý | Validate → transform → ghi kết quả → checkpoint |
-| Lần poll thành công, tạm không có bản ghi | Nguồn đang rỗng/idle | Giữ trạng thái, chờ theo chính sách, tiếp tục poll |
-| Nguồn bounded gửi tín hiệu terminal rõ ràng | Đã hết phạm vi dữ liệu đã cam kết | Hoàn tất dữ liệu đang chờ, commit, xác nhận kết thúc |
-| Timeout/HTTP 503/ngắt mạng tạm thời | Đường đọc gặp sự cố | Phân loại, retry có giới hạn và backoff, tiếp tục từ checkpoint |
-| Lỗi không thể phục hồi theo chính sách | Không thể tiếp tục an toàn | Ghi nhận lỗi, cảnh báo, fail hoặc cách ly dữ liệu |
-| Nhận yêu cầu hủy/shutdown | Pipeline bị điều khiển dừng | Dừng tiếp nhận, hoàn tất hoặc rollback phần đang xử lý theo hợp đồng |
+| One or more records received | Data available for processing | Validate → transform → write output → checkpoint |
+| Successful poll, temporarily zero records | Source is empty/idle | Preserve state, wait per policy, continue polling |
+| Bounded source sends clear terminal signal | Committed data scope exhausted | Flush pending data, commit, mark complete |
+| Timeout / HTTP 503 / transient network drop | Read path disrupted | Classify, bounded retry with backoff, resume from checkpoint |
+| Unrecoverable error per policy | Cannot continue safely | Log error, alert, fail or quarantine data |
+| Cancel / shutdown requested | Pipeline ordered to stop | Stop ingestion, drain or roll back in-flight work per contract |
 
-**Nguyên tắc:** API đọc phải giúp người gọi phân biệt rõ **có dữ liệu**, **chưa có dữ liệu**, **đã kết thúc** và **bị gián đoạn**. Đừng trả về cùng một giá trị `null` hoặc danh sách rỗng cho mọi trường hợp.
+**Principle:** The read API must let callers distinguish **data present**, **no data yet**, **finished**, and **interrupted**. Never return the exact same `null` or empty list for all cases.
 
-## 2. Đọc đúng tín hiệu kết thúc của từng kiểu nguồn
+## 2. Reading Termination Signals Correctly per Source Type
 
-Các nguồn đọc không có một định nghĩa EOF chung:
+Different sources do not share one universal EOF definition:
 
-| Nguồn | Dấu hiệu cần hiểu | Điều không nên suy diễn |
+| Source | Signal to understand | What NOT to assume |
 |---|---|---|
-| File snapshot với `BufferedReader.readLine()` | Trả `null` nghĩa là hết file theo stream đã mở | Một dòng rỗng `""` không phải EOF |
-| `InputStream.read()` | Trả `-1` là hết byte theo stream đó | `0` không đại diện cho kết thúc; với đọc vào buffer, độ dài 0 có thể tạo kết quả 0 |
-| JDBC `ResultSet.next()` | Trả `false` khi đã đi hết cursor kết quả | Bảng cơ sở dữ liệu sẽ không có bản ghi mới trong tương lai |
-| API phân trang | Chỉ kết thúc khi **hợp đồng API** xác nhận hết trang (ví dụ `nextPageToken == null` hoặc `hasMore == false`) | Trang có `items=[]` không nhất thiết là trang cuối |
-| HTTP polling | `204 No Content` hoặc `200 []` thường chỉ nói lần gọi không có nội dung | Không kết luận dịch vụ không còn dữ liệu về sau |
-| Broker/queue polling | Batch rỗng hoặc timeout poll là “chưa có message được trả về” | Không kết luận topic/queue đã hết vĩnh viễn |
-| Socket/TCP stream | `-1` hoặc đóng kết nối biểu thị đầu đọc của kết nối này đã kết thúc | Không kết luận nguồn nghiệp vụ đã đóng hoặc toàn bộ sự kiện được chuyển |
-| Bounded stream phân tán | Marker hoàn thành theo **từng partition** và xác nhận hoàn thành ở toàn nguồn | Một partition rỗng/đóng không đồng nghĩa mọi partition đã xong |
+| Snapshot file via `BufferedReader.readLine()` | Returning `null` means EOF for the opened stream | An empty line `""` is not EOF |
+| `InputStream.read()` | Returning `-1` means end of bytes on that stream | `0` is not EOF; buffer reads with length 0 can return `0` |
+| JDBC `ResultSet.next()` | Returning `false` means the result cursor is exhausted | The database table will never receive new rows in the future |
+| Paginated API | Ends only when **the API contract** confirms completion (e.g., `nextPageToken == null` or `hasMore == false`) | A page with `items=[]` is not necessarily the last page |
+| HTTP polling | `204 No Content` or `200 []` merely means no content in this call | Does not mean the service will have no future data |
+| Broker/queue polling | Empty batch or poll timeout means "no messages returned yet" | Does not mean the topic/queue is permanently empty |
+| Socket/TCP stream | `-1` or connection close signals the end of this connection's stream | Does not mean the business source closed or all events arrived |
+| Distributed bounded stream | Completion markers **per partition** plus full-source confirmation | One empty/closed partition does not mean all partitions finished |
 
-**Lưu ý về file đang được ghi nối tiếp:** với file snapshot bất biến, EOF là kết thúc bình thường; với file được “tail” liên tục, đạt EOF tại một thời điểm chỉ có nghĩa chưa có byte nào khác để đọc **lúc đó**. Cần cơ chế chờ tăng trưởng file, nhận biết rotation/truncation, hoặc chuyển sang cơ chế streaming phù hợp. Không dùng vòng lặp “đọc đến null rồi thoát” nếu yêu cầu là bám theo file đang cập nhật.
+**Note on actively appended files:** for an immutable snapshot file, EOF is normal termination; for a continuously "tailed" file, hitting EOF at one instant only means no further bytes exist **yet**. You need file-growth waiting, rotation/truncation detection, or a proper streaming mechanism. Never use a "read until `null` and exit" loop if the requirement is tailing a live file.
 
-**Lưu ý về pagination:** một API có thể trả trang rỗng nhưng có continuation token hợp lệ do lọc server-side, dữ liệu thay đổi hoặc cách tổ chức phân trang. Chỉ đọc `items.isEmpty()` để dừng sẽ bỏ sót các trang tiếp theo.
+**Note on pagination:** an API can return an empty page alongside a valid continuation token due to server-side filtering, concurrent mutations, or pagination layout. Stopping merely on `items.isEmpty()` drops subsequent pages.
 
-## 3. Định nghĩa hợp đồng đọc có trạng thái
+## 3. Defining a Stateful Read Contract
 
-Trước khi viết xử lý dữ liệu, xác định **mode** của nguồn:
+Before writing processing logic, specify the source **mode**:
 
-- **Bounded**: tập dữ liệu hữu hạn được xác định tại một thời điểm/snapshot. Có thể nhận tín hiệu hoàn tất và chuyển trạng thái sang `COMPLETED`.
-- **Unbounded**: nguồn tồn tại liên tục, ví dụ sự kiện đơn hàng qua broker. Không có “đã hết mãi mãi” khi một lần poll rỗng.
-- **Hybrid / micro-batch**: mỗi đợt có phạm vi hữu hạn nhưng cả pipeline chạy liên tục. Một đợt rỗng có thể hoàn thành; pipeline tiếp tục đợt kế tiếp.
+- **Bounded**: a finite dataset fixed at a point in time or snapshot. Can receive a completion signal and transition to `COMPLETED`.
+- **Unbounded**: a continuous source, such as order events on a broker. There is no "permanently finished" on an empty poll.
+- **Hybrid / micro-batch**: each run has a finite scope while the overall pipeline runs continuously. An empty run can complete; the pipeline moves to the next run.
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo nguồn và checkpoint] --> B[Đọc hoặc poll]
-    B --> C{Kết quả đọc}
-    C -->|DATA| D[Validate, lọc, biến đổi, join, tổng hợp]
-    D --> E[Ghi và commit đầu ra]
-    E --> F[Checkpoint đầu vào]
+    A[Initialize source and checkpoint] --> B[Read or poll]
+    B --> C{Read outcome}
+    C -->|DATA| D[Validate, filter, transform, join, aggregate]
+    D --> E[Write and commit output]
+    E --> F[Checkpoint input]
     F --> B
-    C -->|NO_DATA| G[Theo dõi idle và backoff]
+    C -->|NO_DATA| G[Track idle state and backoff]
     G --> B
-    C -->|INTERRUPTED| H{Có thể phục hồi?}
-    H -->|Có| I[Retry có giới hạn và backoff]
+    C -->|INTERRUPTED| H{Recoverable?}
+    H -->|Yes| I[Bounded retry with backoff]
     I --> B
-    H -->|Không| J[FAIL và cảnh báo]
-    C -->|END theo hợp đồng| K[Flush và xác nhận dữ liệu còn chờ]
-    K --> L[Commit cuối và hoàn tất]
-    C -->|CANCEL| M[Đóng tài nguyên, ghi trạng thái hủy]
+    H -->|No| J[FAIL and alert]
+    C -->|Contract END| K[Flush and confirm pending data]
+    K --> L[Final commit and complete]
+    C -->|CANCEL| M[Close resources, record cancelled state]
 ```
 
-Trong thực tế, một lần đọc có thể trả về **dữ liệu + token tiến độ**; việc ghi kết quả và checkpoint không phải lúc nào cũng nguyên tử. Với nguồn có nhiều partition, cần duy trì tiến độ theo partition. Với một hệ thống có state/window, terminal cũng có thể kích hoạt xử lý cuối cửa sổ nhưng không được bỏ qua dữ liệu chưa commit.
+In practice, a read may return **data + progress token**; output writes and checkpoints are not always atomic. With multi-partition sources, track progress per partition. In stateful/windowed systems, a terminal signal may also trigger final window flushing without skipping uncommitted data.
 
-### Hợp đồng tối thiểu
+### Minimum contract
 
-| Thuộc tính | Câu hỏi thiết kế |
+| Property | Design questions |
 |---|---|
-| Phạm vi đọc | Snapshot nào, topic/partition nào, từ offset hoặc timestamp nào? |
-| Bounded/unbounded | Có bao giờ được kết thúc, và ai xác nhận? |
-| Result protocol | API trả tín hiệu `DATA`, `NO_DATA`, `END` và `ERROR` theo cách nào? |
-| Checkpoint/cursor | Lưu vị trí ở đâu, lúc nào được phép xác nhận đã xử lý? |
-| No-data behavior | Poll tiếp sau bao lâu, có heartbeat/health check không? |
-| Error policy | Mã lỗi nào transient/permanent, giới hạn retry và thời gian retry? |
-| Deadline | Đợt batch cần kết thúc trước khi nào; stream cần giữ độ trễ bao nhiêu? |
-| Output/consistency | Khi không có dữ liệu thì xuất kết quả gì; khi replay thì dedup ra sao? |
-| Resource budget | Hạn mức kết nối, RAM, queue, concurrency và dung lượng lưu trạng thái? |
+| Read scope | Which snapshot, topic/partition, starting offset, or timestamp? |
+| Bounded/unbounded | Can it ever terminate, and who confirms termination? |
+| Result protocol | How does the API distinguish `DATA`, `NO_DATA`, `END`, and `ERROR`? |
+| Checkpoint/cursor | Where is position stored, and when may processing be acknowledged? |
+| No-data behavior | How soon to poll again; are heartbeats/health checks needed? |
+| Error policy | Which error codes are transient vs. permanent; retry limits and durations? |
+| Deadline | By when must a batch finish; what latency must a stream maintain? |
+| Output/consistency | What output is emitted on empty data; how does replay deduplicate? |
+| Resource budget | Limits on connections, RAM, queues, concurrency, and state storage? |
 
-## 4. Batch: EOF hợp lệ không đồng nghĩa batch thất bại
+## 4. Batch: Valid EOF Does Not Mean a Failed Batch
 
-Với một job đọc file hoặc kết quả truy vấn hữu hạn, trình tự điển hình là:
+For a job reading a file or finite query result, the typical sequence is:
 
-1. **Mở snapshot/nguồn**; ghi run ID, mốc cutoff và phiên bản dữ liệu nếu cần.
-2. **Đọc cho tới khi gặp terminal signal**; validate, chuẩn hóa, lọc và chuyển đổi. Phân biệt bản ghi lỗi với dòng trống.
-3. **Đối soát số lượng**: đếm dòng/bản ghi đọc, bản ghi hợp lệ, bản ghi bị lọc, bản ghi lỗi, bản ghi được ghi ra.
-4. **Ghi và commit kết quả**; xác nhận các bước join/aggregate đã hoàn tất.
-5. **Đánh dấu job thành công** khi đầu vào thực sự kết thúc và đầu ra thỏa hợp đồng, kể cả khi tổng số bản ghi bằng 0.
+1. **Open snapshot/source**; record run ID, cutoff, and data version if needed.
+2. **Read until terminal signal**; validate, normalize, filter, and transform. Distinguish malformed records from blank lines.
+3. **Reconcile counts**: count lines/records read, valid records, filtered records, rejected records, and written records.
+4. **Write and commit outputs**; confirm joins/aggregations completed.
+5. **Mark the job succeeded** once input truly terminates and output satisfies the contract, even if total records equal 0.
 
-Một bảng điều kiện kết thúc batch:
+Batch termination condition table:
 
-| Tình huống | Trạng thái đề xuất | Hành động |
+| Situation | Recommended status | Action |
 |---|---|---|
-| File rỗng, file hợp lệ, báo cáo chấp nhận “không phát sinh” | `COMPLETED_EMPTY` hoặc `COMPLETED` kèm số bản ghi 0 | Ghi manifest/count=0, không tạo dữ liệu giả |
-| File có 500 dòng nhưng tất cả bị lọc hợp lệ | `COMPLETED`, input=500/output=0 | Ghi rõ số bản ghi bị lọc và lý do |
-| Nguồn mất kết nối ở 70% | `FAILED/RETRYING` | Khôi phục từ checkpoint hoặc đọc lại theo chính sách |
-| Đọc hết nhưng sink chưa commit | Chưa `COMPLETED` | Retry/rollback ghi đích hoặc khôi phục với idempotency |
-| File chưa xuất hiện dù đúng lịch đã chạy | Tùy hợp đồng: chờ, cảnh báo hoặc fail | Không xem “không thấy file” như “file rỗng hợp lệ” |
+| Empty file, valid file, report accepts "no activity" | `COMPLETED_EMPTY` or `COMPLETED` with count 0 | Write manifest/`count=0`, do not fabricate synthetic data |
+| 500-line file where all rows are validly filtered out | `COMPLETED`, input=500/output=0 | Record filtered count and reasons explicitly |
+| Source disconnects at 70% | `FAILED/RETRYING` | Resume from checkpoint or re-read per policy |
+| Read finished yet sink uncommitted | Not yet `COMPLETED` | Retry/roll back sink writes or recover idempotently |
+| Expected scheduled file missing | Per contract: wait, alert, or fail | Never treat "file missing" as "valid empty file" |
 
-### Ví dụ Java 17: đọc file hữu hạn và phân biệt dòng trống với EOF
+### Java 17 example: reading a finite file and distinguishing blank lines from EOF
 
 ```java
 import java.io.BufferedReader;
@@ -162,11 +162,11 @@ public final class FiniteFileReader {
                     skipped++;
                     continue;
                 }
-                // Demo: bản ghi là một dòng không rỗng; thực tế cần parse/validate.
+                // Demo: record is a non-blank line; real code parses/validates.
                 accept.accept(line);
                 accepted++;
             }
-        }  // Đóng file cả khi lỗi.
+        }  // Closes file even on error.
         return new Counts(linesRead, skipped, accepted);
     }
 
@@ -182,16 +182,16 @@ public final class FiniteFileReader {
 }
 ```
 
-Cách hiểu kết quả:
+Interpreting results:
 
-- File **0 byte** → `linesRead=0`, `accepted=0` và đọc xong hợp lệ.
-- File có ba dòng rỗng → `linesRead=3`, `skipped=3`, `accepted=0` và đọc xong hợp lệ.
-- File có bản ghi → `accepted > 0` sau khi xử lý.
-- File bị lỗi I/O khi đọc → ném `IOException`; không trả `Counts` để giả vờ hoàn thành.
+- **0-byte file** → `linesRead=0`, `accepted=0`, valid completion.
+- File with three blank lines → `linesRead=3`, `skipped=3`, `accepted=0`, valid completion.
+- File with records → `accepted > 0` after processing.
+- I/O error mid-read → throws `IOException`; never returns `Counts` pretending completion.
 
-`BufferedReader.readLine()` trả `null` khi hết dòng; một dòng rỗng trả chuỗi `""`. Ví dụ sử dụng text đơn giản, **không phải parser CSV chuẩn** (CSV cho phép dấu phẩy/line break bên trong trường có dấu ngoặc kép). Khi xử lý CSV thật, cần thư viện parser theo đặc tả dữ liệu. Nếu consumer ghi xuống hệ thống ngoài rồi phát sinh lỗi, phải áp dụng chính sách commit/idempotency ở cấp job; ví dụ chưa xử lý giao dịch đầu ra.
+`BufferedReader.readLine()` returns `null` at EOF; a blank line returns `""`. The example uses simple line text, **not a standard CSV parser** (CSV allows commas/line breaks inside quoted fields). For real CSVs, use a compliant parser library. If the consumer writes externally and fails, job-level commit/idempotency policies are required; this snippet does not handle output transactions.
 
-### Khi dùng Java Stream API để đọc file
+### Using the Java Stream API to read files
 
 ```java
 import java.io.IOException;
@@ -214,26 +214,26 @@ public class ReadLinesWithStream {
 }
 ```
 
-`Files.lines` tạo stream đọc lazily và cần đóng bằng `try-with-resources`. `toList()` **vật chất hóa tất cả kết quả vào RAM**; với file lớn, nên ghi từng chunk hoặc dùng consumer/collector được kiểm soát. `List.of().stream().findAny()` rỗng hay `count() == 0` chỉ phản ánh **kết quả pipeline sau lọc**, không phân biệt “file không có dòng” với “mọi dòng bị lọc”.
+`Files.lines` returns a lazy stream that must be closed with `try-with-resources`. `toList()` **materializes all results in RAM**; for large files, write in chunks or use a bounded consumer/collector. An empty `List.of().stream().findAny()` or `count() == 0` reflects only **the post-filter pipeline result**, not distinguishing "empty file" from "all lines filtered out."
 
-## 5. Streaming: một lần poll không có bản ghi không phải EOF
+## 5. Streaming: An Empty Poll Is Not EOF
 
-Trong hệ thống streaming, nguồn có thể không phát sinh sự kiện trong nhiều phút mà vẫn hoạt động bình thường. Nếu pipeline thấy `poll()` rỗng rồi thoát, nó sẽ bỏ lỡ sự kiện kế tiếp. Nếu nó chạy vòng lặp ngay lập tức không có độ trễ, nó có thể gây **busy loop**, tiêu tốn CPU và request quota.
+In streaming systems, a source may emit zero events for many minutes while remaining healthy. If a pipeline exits upon seeing an empty `poll()`, it misses subsequent events. If it loops immediately with zero delay, it causes a **busy loop**, burning CPU and request quotas.
 
-Đối với nguồn liên tục, cần:
+For continuous sources:
 
-- Giữ kết nối/consumer hợp lệ, thực hiện poll theo hợp đồng nguồn.
-- Có **backoff hoặc long polling** để tránh gọi liên tục khi không có dữ liệu.
-- Có **heartbeat / liveness** riêng, vì “không có bản ghi” chưa đủ chứng minh nguồn còn khỏe hoặc bị hỏng.
-- Giữ **offset, cursor, sequence number** khi không có dữ liệu; không tự ý tiến checkpoint vượt quá bản ghi đã xử lý.
-- Hỗ trợ shutdown có kiểm soát khi hệ thống yêu cầu dừng.
-- Ghi metric để phân biệt **nguồn thật sự nhàn rỗi** và **consumer mắc kẹt**.
+- Maintain a valid connection/consumer, polling per source contract.
+- Use **backoff or long polling** to avoid tight spinning when idle.
+- Maintain separate **heartbeat / liveness** checks, because "no records" alone neither proves health nor failure.
+- Preserve **offsets, cursors, and sequence numbers** during idle periods; never advance checkpoints past processed records.
+- Support controlled shutdown when requested.
+- Emit metrics distinguishing **genuinely idle source** from **stalled consumer**.
 
-Một API trả `200 OK` với `items=[]` có thể cần poll lại sau vài giây; một API trả `503` cần retry theo chính sách lỗi, có thể tôn trọng `Retry-After`; một API trả trạng thái `finished=true` mới được chuyển sang hoàn tất nếu hợp đồng xác định như vậy.
+An API returning `200 OK` with `items=[]` may simply wait a few seconds before polling again; `503` requires error-policy retries, respecting `Retry-After` if present; only an explicit `finished=true` signal transitions to completion if defined by contract.
 
-### API đọc kiểu kết quả tường minh trong Java 17
+### Explicit outcome-typed read API in Java 17
 
-Ví dụ sau định nghĩa rõ trạng thái. Các adapter nguồn thực tế (queue, API, broker) sẽ ánh xạ phản hồi riêng của chúng sang các kết quả này. Đây là **khung tích hợp**, không phải client thư viện broker cụ thể.
+The example below models explicit outcomes. Real source adapters (queues, APIs, brokers) map their native responses onto these outcomes. This is an **integration skeleton**, not a specific broker client library.
 
 ```java
 import java.io.IOException;
@@ -270,7 +270,7 @@ public final class SourceReadLoop {
     interface Reader extends AutoCloseable {
         ReadOutcome poll() throws IOException;
 
-        // Token ở đây xác nhận tiến độ đầu vào đã được xử lý.
+        // Token here confirms input progress has been processed.
         void commit(String checkpoint) throws IOException;
 
         @Override
@@ -278,7 +278,7 @@ public final class SourceReadLoop {
     }
 
     interface Sink {
-        // Phải an toàn khi cùng batch bị replay sau crash.
+        // Must be safe when the same batch replays after a crash.
         void writeIdempotently(List<Event> items) throws IOException;
     }
 
@@ -292,7 +292,7 @@ public final class SourceReadLoop {
 
                 if (outcome instanceof Records data) {
                     sink.writeIdempotently(data.items());
-                    // Chỉ checkpoint sau khi ghi đầu ra thành công.
+                    // Checkpoint only after output write succeeds.
                     reader.commit(data.checkpoint());
                     consecutiveFailures = 0;
 
@@ -312,8 +312,8 @@ public final class SourceReadLoop {
                     Thread.sleep(backoffMillis);
 
                 } else if (outcome instanceof SourceFinished) {
-                    // Adapter chỉ phát tín hiệu này khi nguồn bounded
-                    // xác nhận đã hết toàn bộ dữ liệu thuộc phạm vi.
+                    // Adapter emits this only when a bounded source
+                    // confirms all data in scope has ended.
                     return;
                 } else {
                     throw new IOException("Unknown read outcome");
@@ -324,218 +324,218 @@ public final class SourceReadLoop {
 }
 ```
 
-Những điểm cần giữ khi chuyển ví dụ thành production:
+Key points when moving this pattern to production:
 
-1. `Records` có thể chứa danh sách rỗng nhưng **checkpoint vẫn tiến** (ví dụ adapter đã bỏ qua một trang không có bản ghi hợp lệ). Trạng thái `NoData` là “chưa có tiến độ cần xác nhận”, không phải mọi danh sách rỗng đều có nghĩa như nhau.
-2. `SourceFinished` phải đến từ **tín hiệu kết thúc tin cậy** của adapter. Không tạo nó sau một số lần `NoData` tùy ý.
-3. Ví dụ chỉ retry khi adapter **đã phân loại lỗi là tạm thời**. `IOException` chưa biết nguyên nhân sẽ được ném ra ngoài, tránh retry vô hạn với lỗi sai cấu hình/dữ liệu.
-4. `Thread.sleep` ném `InterruptedException` khi bị ngắt; người điều phối phải xử lý hủy và giữ cờ interrupt nếu bắt lỗi. Trong dịch vụ thực tế, có thể dùng scheduler và retry có jitter để tránh nhiều instance cùng thử lại.
-5. `reader.commit` là thao tác tách biệt với `sink.writeIdempotently`. Nếu ghi đích thành công nhưng commit offset thất bại, lần chạy kế tiếp có thể đọc lại cùng batch; vì vậy **idempotency, transaction hoặc cơ chế exactly-once phù hợp framework** cần được thiết kế rõ. Ví dụ không tự đảm bảo exactly-once.
-6. Giới hạn retry theo **số lần và deadline**, thêm quan sát/cảnh báo; sau khi vượt ngưỡng phải chuyển sang trạng thái cần can thiệp thay vì âm thầm mất dữ liệu.
-7. Trong ví dụ, một đối tượng `Reader` đại diện một luồng tiến độ đơn. Với nhiều partition, checkpoint cần mang partition và offset/cursor tương ứng.
+1. `Records` may carry an empty list while **the checkpoint still advances** (e.g., the adapter skipped a page containing zero valid records). `NoData` means "no progress to commit," so not all empty lists carry the same meaning.
+2. `SourceFinished` must originate from a **trustworthy terminal signal** from the adapter—never synthesize it after an arbitrary count of `NoData` polls.
+3. The example retries only when the adapter **classified the failure as transient**. Unclassified `IOException`s propagate out to avoid infinite retries on misconfiguration or bad data.
+4. `Thread.sleep` throws `InterruptedException`; coordinators must handle cancellation and restore the interrupt flag if caught. Real services typically use schedulers and jittered retries to prevent thundering herds across instances.
+5. `reader.commit` is separate from `sink.writeIdempotently`. If the sink write succeeds and offset commit fails, the next run may re-read the batch; hence **idempotency, transactions, or framework-level exactly-once mechanisms** must be explicitly designed. This example does not guarantee exactly-once by itself.
+6. Cap retries by **attempt count and deadline**, adding observability/alerting; beyond thresholds, transition to an intervention-needed state rather than silently dropping data.
+7. Here a single `Reader` represents one linear stream of progress. For multiple partitions, checkpoints must carry per-partition offsets/cursors.
 
-## 6. Khôi phục an toàn khi nguồn bị gián đoạn
+## 6. Safe Recovery When a Source Is Interrupted
 
-Thứ tự hành động rất quan trọng. Xét trang dữ liệu `P42` có checkpoint `offset=1000`.
+Order of operations is critical. Consider page `P42` with checkpoint `offset=1000`.
 
-**Tình huống A — ghi đích thành công, mất kết nối trước checkpoint:**
+**Scenario A — sink write succeeds, connection drops before checkpoint:**
 
 ```text
-read P42 -> transform -> write sink OK -> (mất kết nối) -> chưa commit offset
-restart -> read P42 lại -> write sink một lần nữa
+read P42 -> transform -> write sink OK -> (disconnect) -> offset uncommitted
+restart -> re-read P42 -> write sink again
 ```
 
-Nếu sink dùng thao tác cộng trực tiếp mà không có khóa chống trùng, doanh thu có thể bị cộng hai lần. Nếu sink dùng upsert theo khóa kết quả + phiên bản hoặc dedup theo event ID, replay có thể an toàn hơn.
+If the sink uses raw additive updates without deduplication keys, revenue gets doubled. If the sink upserts by output key + version or deduplicates by event ID, replay is safe.
 
-**Tình huống B — checkpoint trước, ghi đích thất bại:**
+**Scenario B — checkpoint first, sink write fails:**
 
 ```text
 read P42 -> commit offset=1000 -> write sink FAILED
-restart -> đọc từ sau offset=1000 -> P42 bị bỏ qua
+restart -> read after offset=1000 -> P42 skipped
 ```
 
-Đây là lý do **không xác nhận tiến độ đầu vào trước khi đầu ra được ghi bền vững**, trừ khi pipeline có giao thức transaction/rollback bảo đảm đúng.
+This is why you **never commit input progress before output is durably persisted**, unless the pipeline shares an atomic transactional rollback guarantee.
 
-### Checklist cho retry và resume
+### Retry and resume checklist
 
-| Câu hỏi | Quyết định cần mô tả |
+| Question | Decision to document |
 |---|---|
-| Khôi phục từ đâu? | Offset đã commit, cursor bền vững hoặc snapshot ID |
-| Có thể đọc lại từ nguồn? | Retention, giới hạn tuổi message, cursor hết hạn |
-| Dữ liệu có thể trùng? | Dedup bằng event ID hoặc idempotent write |
-| Dữ liệu có thể thay đổi giữa hai lần đọc? | Snapshot isolation, version, ETag hoặc watermark |
-| Backoff thế nào? | Exponential backoff có giới hạn, jitter và retry budget |
-| Đến khi nào phải dừng? | Deadline batch, giới hạn số lần, lỗi permanent |
-| Khi lỗi giữa batch? | Ghi trạng thái incomplete, tránh công bố kết quả thiếu như đã hoàn tất |
+| Where to resume from? | Committed offset, durable cursor, or snapshot ID |
+| Can the source still be re-read? | Retention window, message age limits, cursor expiration |
+| Can data duplicate? | Dedup by event ID or idempotent writes |
+| Can data mutate between reads? | Snapshot isolation, versions, ETags, or watermarks |
+| How should backoff work? | Capped exponential backoff, jitter, and retry budget |
+| When must it stop? | Batch deadline, max attempts, permanent errors |
+| What if failure hits mid-batch? | Record `incomplete` status, avoid publishing partial results as final |
 
-**Gián đoạn không tự động làm mọi bản ghi đã đọc trở thành vô hiệu**; cũng không thể mặc định tất cả đã được lưu an toàn. Cần tách **đã nhận**, **đã xử lý**, **đã commit đầu ra** và **đã checkpoint nguồn**.
+**An interruption does not automatically invalidate previously read records**, nor can you assume all of them were safely persisted. Separate **received**, **processed**, **output committed**, and **source checkpointed**.
 
-Với file input có thể bị thay thế hoặc xoay vòng, chỉ lưu byte offset có thể thiếu an toàn: offset 500 của file mới không đại diện offset 500 của file cũ. Hãy nhận diện cả file version/inode/ETag hoặc snapshot ID phù hợp môi trường; với dữ liệu nén, offset byte không luôn là vị trí có thể resume trực tiếp.
+With input files that can be replaced or rotated, storing byte offsets alone can be unsafe: offset 500 in a new file is not offset 500 of the old file. Also track file version/inode/ETag or snapshot ID; for compressed files, byte offsets are not always directly resumable.
 
-## 7. Khi không có dữ liệu: kết quả nghiệp vụ nên là gì?
+## 7. When There Is No Data: What Should the Business Output Be?
 
-“No data” là một tín hiệu kỹ thuật; ý nghĩa của đầu ra còn phụ thuộc **hợp đồng nghiệp vụ**.
+"No data" is a technical signal; the right business output depends on **the business contract**.
 
-Ví dụ pipeline thống kê doanh thu theo ngày:
+Example daily revenue reporting pipeline:
 
-| Tình huống | Đầu ra đúng theo hợp đồng minh họa |
+| Situation | Correct output per illustrative contract |
 |---|---|
-| Batch đã hoàn tất và chứng minh không có đơn hợp lệ | Có thể xuất `total=0` với ngày và trạng thái `FINAL` nếu nghiệp vụ xác nhận “không có đơn” tương đương doanh thu 0 |
-| Không truy cập được nguồn vì timeout | Không xuất `total=0` như một sự thật; báo `INCOMPLETE` hoặc `UNKNOWN` |
-| Có 100 đơn nhưng toàn bộ bị filter do trạng thái hủy | `accepted=100`, `selected=0`; tổng tính theo tập “đơn hợp lệ” có thể bằng 0 nếu quy tắc cho phép |
-| Streaming tạm không có event mới | Giữ kết quả đã commit và trạng thái freshness; không tự sinh giá trị 0 cho mọi cửa sổ |
-| Một nguồn join chưa có dữ liệu tham chiếu | Áp dụng chính sách join (chờ, left join, side output hoặc fail) chứ không tùy tiện điền giá trị 0/null |
-| Một partition im lặng, các partition khác còn hoạt động | Không kết luận toàn nguồn đã kết thúc; kiểm tra watermark và trạng thái partition |
+| Batch completes and proves zero valid orders | May emit `total=0` with date and status `FINAL` if business agrees "no orders" equals zero revenue |
+| Source unreachable due to timeout | Never emit `total=0` as fact; report `INCOMPLETE` or `UNKNOWN` |
+| 100 orders read, all filtered out as cancelled | `accepted=100`, `selected=0`; sum over "valid orders" may be 0 if rules allow |
+| Streaming temporarily sees no new events | Retain committed results and freshness state; do not fabricate 0s for every window |
+| One join side lacks reference data yet | Apply join policy (wait, left join, side output, or fail) rather than filling arbitrary 0/nulls |
+| One partition silent while others remain active | Do not conclude the whole source ended; inspect watermarks and partition status |
 
-Trong Java, `Optional.empty()`, `Collections.emptyList()`, `Stream.empty()` và `null` mang những hợp đồng khác nhau. Chúng không đủ thông tin để đồng thời biểu diễn “không tìm thấy”, “chưa có”, “kết thúc” và “lỗi”. Trường hợp đọc dữ liệu vận hành nên dùng **kiểu kết quả có nhãn trạng thái** hoặc exception có phân loại.
+In Java, `Optional.empty()`, `Collections.emptyList()`, `Stream.empty()`, and `null` carry different semantics. None can simultaneously represent "not found," "not yet available," "finished," and "failed." Operational readers should use **explicitly tagged outcome types** or typed exceptions.
 
-Khi tổng hợp dữ liệu, cần cân nhắc phép toán trên tập rỗng: `Stream.mapToLong(...).sum()` trả 0; `average()` trả `OptionalDouble.empty()`. Hai kết quả có ý nghĩa toán học khác nhau. “Trung bình số tiền khi không có đơn” thường là **không xác định**, không đương nhiên bằng 0.
+When aggregating, note empty-set behavior: `Stream.mapToLong(...).sum()` returns `0`; `average()` returns `OptionalDouble.empty()`. Mathematically those mean different things. "Average order value when there are zero orders" is usually **undefined**, not automatically 0.
 
-## 8. Nguồn rỗng và watermark trong streaming
+## 8. Empty Sources and Watermarks in Streaming
 
-Streaming xử lý theo **event time** thường giữ state trong cửa sổ thời gian, ví dụ tổng hợp số đơn theo từng phút. Nguồn không có dữ liệu mới có thể tác động đến cách cửa sổ đóng.
+**Event-time** streaming maintains windowed state, such as per-minute order counts. A silent source can affect how windows close.
 
-Giả sử có hai partition:
+Suppose there are two partitions:
 
 ```text
-Partition A: event 10:01, 10:02, 10:03 -> watermark tiếp tục tiến
-Partition B: event 10:01, rồi im lặng       -> watermark của B dừng
+Partition A: events 10:01, 10:02, 10:03 -> watermark keeps advancing
+Partition B: event 10:01, then silent    -> B's watermark stalls
                               |
-                   watermark tổng có thể bị giữ lại
+                   combined watermark may stall
                               |
-                     kết quả cửa sổ công bố muộn
+                     window results emit late
 ```
 
-Trong một số engine, watermark downstream lấy **mốc thấp nhất** từ các input đang hoạt động. Một partition idle lâu có thể giữ lại việc hoàn tất cửa sổ dù những partition khác đã tiến. Cần cấu hình **idle-partition detection** nếu framework hỗ trợ, với ngưỡng phù hợp và cơ chế tránh coi mất kết nối là idle lành mạnh.
+In some engines, the downstream watermark tracks the **minimum** across active inputs. A long-idle partition stalls window completion even while other partitions advance. Configure **idle-partition detection** if supported by the framework, using sensible thresholds and safeguards so disconnects are not mistaken for healthy idleness.
 
-Khác biệt quan trọng:
+Key distinction:
 
-- **Nguồn idle:** không có bản ghi gần đây nhưng nguồn vẫn được xác định là sống; có thể áp dụng chính sách idle cho watermark.
-- **Nguồn bị gián đoạn:** sức khỏe không rõ hoặc không thể nhận; tự ý đánh dấu idle rồi phát watermark có thể chốt cửa sổ trước khi dữ liệu trễ quay lại.
-- **Nguồn đã hoàn thành:** với bounded source có marker terminal, engine có thể xử lý hết và đóng các cửa sổ còn lại theo ngữ nghĩa của framework.
+- **Idle source:** no recent records, yet the source is confirmed healthy; idle watermark policy may apply.
+- **Interrupted source:** health unknown or unreachable; prematurely marking it idle to advance watermarks can close windows before delayed data recovers.
+- **Finished source:** for bounded sources with terminal markers, the engine drains and closes remaining windows per framework semantics.
 
-Khi partition trở lại sau thời gian im lặng, các sự kiện có event time cũ có thể bị xem là **late**, dẫn tới drop, side output hoặc cập nhật lại aggregate. Vì vậy phải phối hợp chính sách idle, watermark, allowed lateness, TTL, phục hồi state và cách sink chấp nhận điều chỉnh.
+When a silent partition wakes up, events carrying older event times may be treated as **late**, causing drops, side outputs, or aggregate updates. Align idle policies, watermarks, allowed lateness, TTLs, state recovery, and sink update capabilities.
 
-Một lần poll rỗng **không đủ** để đẩy watermark lên thời gian tường hiện tại. Với event time, watermark phải tuân theo hợp đồng của nguồn/engine và bảo đảm giới hạn cho dữ liệu đến trễ.
+A single empty poll **is never enough** to push an event-time watermark forward to wall-clock time. Event-time watermarks must obey source/engine contracts and preserve bounds for delayed data.
 
-## 9. Phân tán: hoàn thành từng partition khác hoàn thành toàn nguồn
+## 9. Distributed: Per-Partition Completion Differs from Full-Source Completion
 
-Trong pipeline phân tán, mỗi worker có thể quản lý nhiều partition và mỗi partition có trạng thái riêng:
+In distributed pipelines, each worker manages multiple partitions, each with independent status:
 
-| Partition | Trạng thái | Có thể kết luận toàn nguồn xong chưa? |
+| Partition | Status | Can we conclude the whole source is done? |
 |---|---|---|
-| P0 | `COMPLETED` | Chưa |
-| P1 | `NO_DATA`, đang chờ | Chưa |
-| P2 | `RETRYING` sau lỗi tạm thời | Chưa |
-| P3 | `COMPLETED` | Chưa |
+| P0 | `COMPLETED` | Not yet |
+| P1 | `NO_DATA`, waiting | Not yet |
+| P2 | `RETRYING` after transient error | Not yet |
+| P3 | `COMPLETED` | Not yet |
 
-Đối với bounded source, để đánh dấu **toàn nguồn hoàn tất**, cần thỏa điều kiện về tập partition/đơn vị công việc đã phân bổ, terminal signal đáng tin của **tất cả đơn vị bắt buộc**, dữ liệu in-flight đã xử lý và đầu ra đã commit. Đừng lấy trạng thái của worker nhanh nhất hoặc một partition để quyết định trạng thái global.
+For bounded sources, declaring **whole-source completion** requires verifying the full assigned partition/work-unit set, trustworthy terminal signals from **all required units**, in-flight drain, and committed outputs. Never infer global completion from the fastest worker or a single partition.
 
-Với nguồn có dynamic partition/assignment, còn phải xác định lúc nào danh sách partition của snapshot được đóng; nếu danh sách còn thay đổi, “đã xử lý xong các partition hiện thấy” chưa chắc là hết toàn bộ phạm vi.
+With dynamic partition assignment, also define when the snapshot's partition list is closed; if partitions can still appear, "finished currently visible partitions" may not cover the full scope.
 
-Phân tán cũng tạo các vấn đề:
+Distributed execution also introduces:
 
-- Worker mất kết nối có thể bị **reassign partition**: checkpoint cần được lưu và cập nhật phù hợp để worker mới đọc tiếp.
-- Các bản ghi **in flight** cần kiểm soát khi chuyển chủ sở hữu; nếu hai worker xử lý chồng chéo có thể ghi trùng.
-- Partition im lặng không phản ánh toàn hệ thống im lặng.
-- Hệ thống có thể **scale in** hoặc **drain** mà không có sự kiện nghiệp vụ mới; phải hỗ trợ hủy/đóng mềm.
-- Kết quả join nhiều nguồn chưa hoàn tất chỉ vì một nguồn hoặc một partition đã EOF; cần watermark/cutoff và quy tắc join.
+- Disconnected workers undergo **partition reassignment**: checkpoints must persist cleanly so the new worker resumes accurately.
+- **In-flight** records must be controlled across ownership handoffs; overlapping processing causes duplicates.
+- One silent partition does not mean the whole system is idle.
+- Systems may **scale in** or **drain** even with no new business events; support graceful cancellation and shutdown.
+- Multi-source joins are not complete merely because one source or partition hit EOF; use watermarks/cutoffs and join rules.
 
-## 10. Điều tiết tải và tài nguyên khi nguồn chậm hoặc gián đoạn
+## 10. Throttling and Resource Management When Sources Stall or Drop
 
-Một pipeline đọc dữ liệu có thể thất bại vì **cách chờ**, không chỉ vì dữ liệu sai. Ví dụ loop gọi API 1000 lần/giây khi không có bản ghi sẽ tốn CPU, socket, quota và sinh log khổng lồ. Ngược lại, retry đồng loạt mỗi 100 ms khi một broker đang lỗi có thể làm dịch vụ càng khó phục hồi.
+A reading pipeline can fail from **how it waits**, not just bad data. Calling an API 1,000 times/second when empty wastes CPU, sockets, quotas, and floods logs. Conversely, hammering a degraded broker every 100 ms across instances hinders recovery.
 
-Một số cơ chế:
+Mitigations:
 
-| Vấn đề | Giải pháp |
+| Issue | Solution |
 |---|---|
-| Poll rỗng quá thường xuyên | Long polling hoặc backoff theo chỉ dẫn API |
-| Nhiều instance retry cùng lúc | Jitter, exponential backoff có trần |
-| Broker/API chậm khiến buffer đầy | Queue giới hạn kích thước và backpressure |
-| Đọc file quá lớn | Streaming qua buffer/chunk, tránh `toList()` không giới hạn |
-| Kết nối không được đóng khi lỗi | `try-with-resources` và xử lý shutdown |
-| Retry lâu quá deadline batch | Ngân sách retry theo thời gian còn lại, fail/alert khi quá hạn |
-| Không còn consumer nhưng nguồn vẫn phát | Đo lag/backlog, scale có kiểm soát trong giới hạn tài nguyên |
-| State/offset không được lưu | Checkpoint bền vững và chạy lại an toàn |
+| Too-frequent empty polls | Long polling or API-guided backoff |
+| Synchronized retry storms across instances | Jitter and capped exponential backoff |
+| Slow broker/API filling buffers | Bounded queues and backpressure |
+| Large file reads | Buffered/chunked streaming; avoid unbounded `toList()` |
+| Unclosed connections on error | `try-with-resources` and clean shutdown |
+| Retries exceeding batch deadline | Time-remaining retry budgets; fail/alert on expiry |
+| Consumers gone while source still emits | Monitor lag/backlog; scale within resource bounds |
+| Unpersisted state/offsets | Durable checkpoints and safe replay |
 
-### Ví dụ ngân sách retry
+### Example retry budget
 
-Job batch phải hoàn thành lúc 02:10; tại 02:09:55 nó đang chờ nguồn phục hồi. Nếu một lần retry có thể mất 30 giây, không thể tiếp tục thử vô hạn rồi vẫn báo thành công đúng hạn. Nên tính **thời gian còn lại tới deadline**, dự trù chi phí xử lý/commit và quyết định dừng sớm với trạng thái lỗi rõ ràng.
+A batch job must finish by 02:10; at 02:09:55 it is waiting for source recovery. If one retry takes 30 seconds, it cannot keep retrying forever and still finish on time. Compute **remaining time until deadline**, budget for processing/commit overhead, and fail early with an explicit error status.
 
-Với streaming liên tục, không nhất thiết có deadline kết thúc toàn job, nhưng cần SLO về **độ trễ nhận → commit**, thời gian phục hồi, backlog cho phép và ngưỡng cảnh báo khi dữ liệu ngừng đến bất thường.
+Continuous streaming lacks a single job deadline, yet needs SLOs for **ingest-to-commit latency**, recovery time, max backlog, and anomaly alerts when data stops arriving unexpectedly.
 
-## 11. Giám sát để phân biệt “im lặng bình thường” và “kẹt”
+## 11. Monitoring to Distinguish "Normal Silence" from "Stuck"
 
-Chỉ nhìn “số sự kiện mới = 0” không đủ. Bộ metric tối thiểu:
+Looking solely at "new events = 0" is insufficient. Minimum metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `read_attempt_total{result="data/no_data/end/error"}` | Đếm từng kết quả đọc theo trạng thái |
-| `records_read_total` | Tổng bản ghi nhận được từ nguồn |
-| `records_valid_total`, `records_filtered_total`, `records_rejected_total` | Phân biệt rỗng nguồn với rỗng sau lọc |
-| `last_successful_poll_timestamp_seconds` | Mốc lần cuối truy cập nguồn thành công, kể cả kết quả không có dữ liệu |
-| `last_record_received_timestamp_seconds` | Mốc lần cuối nhận bản ghi mới |
-| `source_unavailable_seconds` | Thời gian mất kết nối hoặc lỗi truy cập |
-| `read_retry_total`, `read_failure_total` | Đo tần suất lỗi và retry |
-| `consumer_lag`, `queue_depth`, `oldest_unprocessed_age_seconds` | Quan sát tắc nghẽn và backlog |
-| `checkpoint_age_seconds`, `last_committed_offset` | Kiểm tra tiến độ bền vững |
-| `source_partition_state`, `watermark_lag_seconds` | Theo dõi partition idle/finished và tiến độ event time |
-| `batch_completion_status`, `batch_input_count`, `batch_output_count` | Đánh giá batch kết thúc hợp lệ, rỗng hay lỗi |
+| `read_attempt_total{result="data/no_data/end/error"}` | Counts each read outcome by state |
+| `records_read_total` | Total records received from source |
+| `records_valid_total`, `records_filtered_total`, `records_rejected_total` | Separates source-empty from post-filter-empty |
+| `last_successful_poll_timestamp_seconds` | Last successful source contact, even if `NoData` |
+| `last_record_received_timestamp_seconds` | Last time a new record arrived |
+| `source_unavailable_seconds` | Duration of disconnects or access errors |
+| `read_retry_total`, `read_failure_total` | Tracks error and retry rates |
+| `consumer_lag`, `queue_depth`, `oldest_unprocessed_age_seconds` | Observes congestion and backlogs |
+| `checkpoint_age_seconds`, `last_committed_offset` | Verifies durable progress |
+| `source_partition_state`, `watermark_lag_seconds` | Monitors idle/finished partitions and event-time progress |
+| `batch_completion_status`, `batch_input_count`, `batch_output_count` | Evaluates valid completion, empty runs, or failures |
 
-Hãy thiết kế cảnh báo theo **kỳ vọng của từng nguồn**:
+Design alerts around **source expectations**:
 
-- Nguồn sự kiện hoạt động 24/7 với lưu lượng cao mà không có bản ghi trong 10 phút có thể đáng báo động.
-- Nguồn báo cáo tháng không có dữ liệu trong nhiều ngày có thể hoàn toàn bình thường.
-- `last_successful_poll` vẫn mới nhưng `last_record_received` đã cũ: nguồn có thể đang idle bình thường.
-- `last_successful_poll` cũ, retry liên tục, kết nối lỗi: khả năng cao nguồn gián đoạn.
-- `records_read` tăng nhưng `records_valid` không tăng: cần xem schema/filter/quality, không gán nhãn nguồn rỗng.
+- A high-traffic 24/7 event source silent for 10 minutes likely warrants an alert.
+- A monthly report source having zero data for days may be completely normal.
+- Fresh `last_successful_poll` with stale `last_record_received`: source is likely healthy and idle.
+- Stale `last_successful_poll`, rising retries, connection errors: source is likely disrupted.
+- Rising `records_read` with flat `records_valid`: check schemas, filters, and data quality rather than calling the source empty.
 
-Nên gắn metric theo `source`, `partition` ở phạm vi cardinality kiểm soát được; tránh gắn mỗi `eventId` làm nhãn. Log/trace theo correlation ID phục vụ điều tra bản ghi cụ thể.
+Tag metrics by `source` and `partition` within bounded cardinality; never use `eventId` as a metric label. Use correlation IDs in logs/traces to investigate individual records.
 
-## 12. Tình huống kiểm thử để nghiệm thu
+## 12. Acceptance Test Scenarios
 
-| Tình huống | Cách mô phỏng | Điều phải xảy ra |
+| Scenario | How to simulate | Expected outcome |
 |---|---|---|
-| File rỗng hợp lệ | File 0 byte tại đúng snapshot | Batch kết thúc thành công với input=0, output được xác định bởi hợp đồng |
-| File chỉ có dòng trống | Nhiều dòng `""` hoặc whitespace | Không nhầm dòng rỗng với EOF; số dòng đọc > 0 |
-| Hết file sau một số bản ghi | File 100 dòng | Đọc đủ 100 dòng trước terminal, commit đầu ra đúng |
-| File mất khi đang đọc | I/O exception giữa chừng | Không báo completed; fail hoặc resume theo chính sách |
-| Poll streaming rỗng nhiều lần | Nguồn hoạt động nhưng tạm không có message | Không kết thúc, backoff, tiếp tục khi có sự kiện mới |
-| Trang API rỗng nhưng còn token | `items=[]` với `nextPageToken` hợp lệ | Tiếp tục phân trang, không bỏ dữ liệu |
-| Nguồn lỗi 503 rồi phục hồi | Lỗi ngắt quãng trong vài lần poll | Retry giới hạn, resume từ checkpoint |
-| Lỗi schema/permanent | Nhận bản ghi không thể parse | Quarantine/fail đúng chính sách, không retry vô hạn |
-| Ghi sink OK nhưng commit offset lỗi | Ngắt đúng lúc sau ghi | Replay không tạo bản ghi trùng ngoài hợp đồng |
-| Commit offset trước khi ghi | Chủ động giả lập lỗi ghi | Test phát hiện nguy cơ mất bản ghi; sửa thứ tự hoặc transaction |
-| Hủy giữa chừng | Gửi shutdown/interrupt khi đang chờ | Giải phóng tài nguyên, giữ checkpoint hợp lệ |
-| Một partition idle | P0 có dữ liệu, P1 im lặng | Watermark và tiến độ toàn nguồn đúng chính sách |
-| Có input nhưng filter ra 0 output | Đưa 20 bản ghi bị loại hợp lệ | Báo input=20, filtered=20, output=0 |
-| Kết thúc tất cả partition bounded | Gửi marker terminal đáng tin cho toàn bộ partition | Flush state/sink rồi mới completed |
+| Valid empty file | 0-byte file at valid snapshot | Batch completes cleanly with `input=0`, output per contract |
+| File with only blank lines | Multiple `""` or whitespace lines | Blank lines not mistaken for EOF; `linesRead > 0` |
+| File ends after N records | 100-line file | All 100 lines read before terminal, output committed cleanly |
+| File disappears mid-read | I/O exception midway | Not marked completed; fails or resumes per policy |
+| Repeated empty streaming polls | Healthy source with no messages | Does not exit, backs off, resumes when new events arrive |
+| Empty API page with token | `items=[]` alongside valid `nextPageToken` | Continues paginating without dropping later pages |
+| Source 503 then recovers | Transient errors across a few polls | Bounded retries, resumes from checkpoint |
+| Permanent schema error | Unparseable record received | Quarantined/failed per policy, no infinite retries |
+| Sink write OK, offset commit fails | Inject failure right after write | Replay creates no out-of-contract duplicates |
+| Offset commit before write | Inject write failure | Test exposes data loss risk; fix ordering or transaction |
+| Mid-run cancellation | Send shutdown/interrupt while waiting | Releases resources, preserves valid checkpoint |
+| One partition idle | P0 active, P1 silent | Watermark and source progress follow policy |
+| Input exists, filters yield 0 output | Feed 20 validly filtered records | Reports `input=20, filtered=20, output=0` |
+| All bounded partitions finish | Send trusted terminal markers to all partitions | Flushes state/sink before marking completed |
 
-Kiểm chứng nên ghi **input count, output count, checkpoint, trạng thái cuối và dữ liệu sink thực tế**. Với retry/restart, chỉ so sánh số lần hàm được gọi là chưa đủ; cần so sánh dữ liệu cuối cùng để phát hiện mất hoặc trùng.
+Verification should record **input count, output count, checkpoint, final status, and actual sink data**. For retries/restarts, counting method invocations is insufficient; compare final stored data to catch losses or duplicates.
 
-## 13. Những lỗi triển khai phổ biến
+## 13. Common Implementation Mistakes
 
-1. **`if (batch.isEmpty()) break;` trong streaming.** Một lần poll rỗng không có nghĩa là hết nguồn.
-2. **`while(true) poll()` không backoff.** Gây busy loop và tăng tải vô ích.
-3. **Coi mọi `IOException` như EOF.** Lỗi mạng và lỗi đĩa phải được phân loại; âm thầm bỏ lỗi khiến kết quả thiếu.
-4. **Coi HTTP 204/200 [] là kết thúc API phân trang.** Phải xem tín hiệu kết thúc theo hợp đồng phân trang.
-5. **Đánh dấu batch thành công ngay khi reader EOF.** Còn phải flush, ghi/commit sink và xác nhận toàn bộ công đoạn đã hoàn thành.
-6. **Checkpoint trước khi ghi kết quả.** Crash giữa hai thao tác có thể làm mất bản ghi; checkpoint và commit phải có quy tắc nhất quán.
-7. **Retry mà không có idempotency.** Ghi trùng khi dữ liệu bị phát lại.
-8. **Coi “không có giao dịch” và “không đọc được nguồn” đều là doanh thu 0.** Phải phân biệt `EMPTY_VALID` với `UNKNOWN/FAILED`.
-9. **Tự đẩy watermark khi nguồn im lặng.** Có nguy cơ chốt cửa sổ sớm và đánh dấu dữ liệu hồi phục là late.
-10. **Quên trạng thái partition.** Một phân vùng đã hết không có nghĩa toàn bộ distributed job đã hết.
+1. **`if (batch.isEmpty()) break;` in streaming.** One empty poll does not mean the source ended.
+2. **`while(true) poll()` without backoff.** Causes busy loops and wasted load.
+3. **Treating every `IOException` as EOF.** Network and disk errors must be classified; swallowing errors loses data.
+4. **Treating HTTP 204 / `200 []` as pagination end.** Follow the pagination contract's explicit termination signal.
+5. **Marking a batch successful at reader EOF.** Must still flush, write/commit sink, and confirm all stages finished.
+6. **Checkpointing before writing output.** Mid-crash loses records; checkpoints and commits must stay consistent.
+7. **Retrying without idempotency.** Doubles writes on redelivery.
+8. **Treating both "no transactions" and "source unreachable" as revenue 0.** Distinguish `EMPTY_VALID` from `UNKNOWN/FAILED`.
+9. **Advancing watermarks artificially on silence.** Risks closing windows early and misclassifying recovered data as late.
+10. **Forgetting per-partition status.** One finished partition does not mean the entire distributed job finished.
 
-## 14. Checklist triển khai hợp đồng đọc dữ liệu
+## 14. Implementation Checklist for Read Contracts
 
-- [ ] Đã xác định nguồn bounded, unbounded hay micro-batch; phạm vi snapshot/offset/partition rõ ràng.
-- [ ] Đã phân biệt kết quả `DATA`, `NO_DATA`, `END`, `ERROR` và `CANCELLED` ở lớp adapter.
-- [ ] Có điều kiện EOF đúng theo từng API nguồn, không dùng “danh sách rỗng” làm tiêu chuẩn chung.
-- [ ] Có backoff/long polling, heartbeat, retry budget, timeout, giới hạn tài nguyên và shutdown.
-- [ ] Đã xác định thời điểm lưu checkpoint sau khi ghi/commit đầu ra; replay không tạo mất/trùng dữ liệu ngoài hợp đồng.
-- [ ] Có trạng thái batch hoàn thành rỗng hợp lệ, hoàn thành có dữ liệu, thất bại và chưa hoàn tất.
-- [ ] Có quy tắc riêng cho cửa sổ, watermark, idle partition và late event với streaming.
-- [ ] Có metric, log và kịch bản kiểm thử để phân biệt nguồn không có dữ liệu, nguồn gián đoạn và pipeline bị nghẽn.
-- [ ] Đã đối soát đầu vào/đầu ra khi filter, join, aggregate và khi worker restart.
+- [ ] Defined whether source is bounded, unbounded, or micro-batch; snapshot/offset/partition scope explicit.
+- [ ] Adapter layer distinguishes `DATA`, `NO_DATA`, `END`, `ERROR`, and `CANCELLED`.
+- [ ] EOF condition matches each source API rather than using "empty list" universally.
+- [ ] Backoff/long polling, heartbeats, retry budgets, timeouts, resource bounds, and shutdown implemented.
+- [ ] Checkpoints occur after output writes/commits; replays cause no out-of-contract loss or duplication.
+- [ ] Explicit statuses exist for valid empty completion, non-empty completion, failure, and incomplete runs.
+- [ ] Streaming defines window, watermark, idle-partition, and late-event policies.
+- [ ] Metrics, logs, and tests distinguish idle sources, interrupted sources, and stalled pipelines.
+- [ ] Input/output counts reconciled across filters, joins, aggregations, and worker restarts.
 
-**Ghi nhớ:** **EOF** chỉ được công nhận khi nguồn phát tín hiệu hoàn tất đáng tin theo phạm vi đọc; **gián đoạn** cần khôi phục hoặc báo lỗi có kiểm soát; **không có dữ liệu** thường là trạng thái hợp lệ cần tiếp tục theo dõi. Phân biệt ba trường hợp ngay tại lớp đọc giúp pipeline DATA_PROCESSING bảo toàn kết quả, xử lý đúng batch và streaming, duy trì tính nhất quán khi chạy phân tán và tránh tiêu tốn tài nguyên không cần thiết.
+**Key Takeaway:** **EOF** is recognized only when the source emits a trusted completion signal for the read scope; **interruption** triggers controlled recovery or failure; **no data** is often a normal state requiring continued monitoring. Separating these three at the read layer enables DATA_PROCESSING pipelines to preserve accuracy across batch and streaming, stay consistent when distributed, and avoid wasting resources.

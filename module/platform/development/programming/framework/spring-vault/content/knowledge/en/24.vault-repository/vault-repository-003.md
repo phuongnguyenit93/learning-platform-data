@@ -1,66 +1,66 @@
-# Kích hoạt bằng @EnableVaultRepositories
+# Enabling Repositories with @EnableVaultRepositories
 
-## 1. Vấn đề: vì sao cần Vault Repository?
+## 1. The Problem: Why Use Vault Repository?
 
-Trong ứng dụng Java, `VaultTemplate` có thể đọc/ghi các secret trên HashiCorp Vault bằng đường dẫn cụ thể. Khi nhiều phần của ứng dụng cần làm việc với những đối tượng có ID cố định, lập trình viên thường viết lại mã ánh xạ từ JSON sang Java, kiểm tra giá trị trả về và thực hiện CRUD.
+In Java applications, `VaultTemplate` can read/write secrets in HashiCorp Vault by explicit path. When multiple parts of an application work with objects that have stable IDs, developers often end up rewriting JSON-to-Java mapping logic, response checks, and CRUD boilerplate.
 
-**Spring Vault Repository** áp dụng mô hình **Spring Data Repository** lên **KV secrets engine** của Vault: lập trình viên khai báo một interface như `CrudRepository<PaymentCredential, String>`, và Spring tạo implementation thông qua repository proxy. Annotation **`@EnableVaultRepositories`** kích hoạt cơ chế phát hiện các interface repository đó.
+**Spring Vault Repository** applies the **Spring Data Repository** model onto Vault's **KV secrets engine**: a developer declares an interface such as `CrudRepository<PaymentCredential, String>`, and Spring generates an implementation via a repository proxy. The **`@EnableVaultRepositories`** annotation activates discovery for those repository interfaces.
 
-Bài thuộc chương **Vault Repository** của module **SPRING_VAULT**. Module bao quát ứng dụng Java truy cập Vault bằng `VaultTemplate`, xác thực theo workload và ACL, KV secrets, token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Ở đây, phạm vi chính là **cách bật repository trong Spring context, wiring đúng Vault client và kiểm tra repository đã hoạt động**.
+This lesson belongs to the **Vault Repository** chapter of the **SPRING_VAULT** module. The module covers Java applications accessing Vault via `VaultTemplate`, workload authentication and ACLs, KV secrets, tokens/leases, Transit encryption, PKI, error handling, monitoring, and integration testing. Here, the primary focus is **enabling repositories in the Spring context, wiring the Vault client properly, and verifying that the repository works**.
 
-Học xong, bạn cần:
+After completing this lesson, you should be able to:
 
-1. Hiểu `@EnableVaultRepositories` kích hoạt điều gì, không kích hoạt điều gì.
-2. Khai báo domain `@Secret`, trường `@Id` và interface kế thừa `CrudRepository`.
-3. Chọn đúng package để scan qua `basePackageClasses` hoặc `basePackages`.
-4. Cung cấp `VaultOperations` / `VaultTemplate` và dependencies tương thích.
-5. Đọc/ghi/xóa entity trên KV v2 theo policy tối thiểu, phân biệt quyền `read`, `create`, `update`, `delete`, `list`.
-6. Chẩn đoán lỗi repository bean không xuất hiện, đường dẫn KV sai, quyền thiếu hoặc secret bị soft-delete.
+1. Understand what `@EnableVaultRepositories` enables and what it does not enable.
+2. Declare a `@Secret` domain class, an `@Id` field, and an interface extending `CrudRepository`.
+3. Choose the right packages to scan via `basePackageClasses` or `basePackages`.
+4. Supply `VaultOperations` / `VaultTemplate` and compatible dependencies.
+5. Read/write/delete entities on KV v2 under least-privilege policies, distinguishing `read`, `create`, `update`, `delete`, and `list`.
+6. Diagnose missing repository beans, wrong KV paths, missing permissions, or soft-deleted secrets.
 
-> **Ranh giới:** repository của Spring Vault phục vụ **KV secrets**. Nó không tự biến Transit, PKI, AppRole hoặc dynamic database credentials thành các entity CRUD có khả năng query như SQL.
+> **Boundary:** Spring Vault repositories serve **KV secrets**. They do not turn Transit, PKI, AppRole, or dynamic database credentials into SQL-queryable CRUD entities.
 
-## 2. Repository hoạt động theo chuỗi nào?
+## 2. How Does Repository Execution Flow?
 
 ~~~mermaid
 flowchart TD
-    A["Spring @Configuration có @EnableVaultRepositories"] --> B["VaultRepositoriesRegistrar"]
-    B --> C["Quét interface repository theo base package"]
-    C --> D["Tạo repository proxy"]
-    D --> E["Dùng KeyValueOperations / VaultKeyValueTemplate"]
+    A["Spring @Configuration with @EnableVaultRepositories"] --> B["VaultRepositoriesRegistrar"]
+    B --> C["Scan repository interfaces in base packages"]
+    C --> D["Create repository proxy"]
+    D --> E["Use KeyValueOperations / VaultKeyValueTemplate"]
     E --> F["VaultOperations / VaultTemplate"]
-    F --> G["Vault HTTP API và ACL"]
+    F --> G["Vault HTTP API and ACL"]
     G --> H["KV secrets engine v1/v2"]
-    I["@Secret và @Id của entity"] --> E
-    J["Workload authentication và Vault token"] --> F
+    I["Entity @Secret and @Id"] --> E
+    J["Workload authentication and Vault token"] --> F
 ~~~
 
-Các thành phần và trách nhiệm:
+Components and responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `@EnableVaultRepositories` | Bật repository scanning và đăng ký cơ sở hạ tầng tạo proxy |
-| `VaultRepositoriesRegistrar` | Tích hợp cấu hình repository với Spring bean registry |
-| `CrudRepository<Entity, String>` | Giao diện ứng dụng dùng để `save`, `findById`, `deleteById` và thao tác CRUD |
-| `@Secret` | Đánh dấu aggregate root và định nghĩa keyspace + KV mount |
-| `@Id` | Chỉ trường định danh; Vault Repository dùng **String ID** |
-| `VaultKeyValueTemplate` | `KeyValueOperations` dành cho repository, ánh xạ và thao tác KV |
-| `VaultTemplate` | Client thực hiện lời gọi Vault bằng token workload |
-| Vault KV | Lưu giá trị và thực thi policy trên API path |
+| `@EnableVaultRepositories` | Enables repository scanning and registers proxy creation infrastructure |
+| `VaultRepositoriesRegistrar` | Integrates repository configuration with the Spring bean registry |
+| `CrudRepository<Entity, String>` | Application interface for `save`, `findById`, `deleteById`, and CRUD operations |
+| `@Secret` | Marks the aggregate root and defines the keyspace + KV mount |
+| `@Id` | Marks the identifier field; Vault Repository uses **String IDs** |
+| `VaultKeyValueTemplate` | `KeyValueOperations` for repositories, handling mapping and KV operations |
+| `VaultTemplate` | Client executing Vault calls using a workload token |
+| Vault KV | Stores values and enforces policies on API paths |
 
-**Annotation chỉ đăng ký hạ tầng trong Spring.** Nó **không** tự bật `secret/` KV engine, tự cấu hình auth method, cấp Vault token, sửa ACL, tạo entity trong Vault hoặc chấp nhận mọi phương thức truy vấn tùy ý.
+**The annotation only registers Spring infrastructure.** It does **not** enable the `secret/` KV engine, configure auth methods, issue Vault tokens, modify ACLs, create entries in Vault, or support arbitrary query methods.
 
-## 3. Điều kiện chuẩn bị
+## 3. Prerequisites
 
-Bạn cần:
+You need:
 
-- JDK và Spring Boot tương thích phiên bản Spring Vault được chọn.
-- Dependency `spring-vault-core` và Spring Data KeyValue, với phiên bản do BOM phù hợp quản lý.
-- Một `VaultTemplate` đã được tạo từ Vault endpoint, TLS và `ClientAuthentication`.
-- KV secrets engine v1 hoặc v2 ở mount dự kiến; Vault Repository hỗ trợ KV v2 từ Spring Vault 2.4 và có thể xác định phiên bản mount lúc chạy.
-- Vault token của workload có quyền đúng **data path** và, nếu dùng `count`, `findAll` hay truy vấn theo ID prefix, **metadata/list path** đối với KV v2.
-- Package chứa repository interface phải nằm trong phạm vi được `@EnableVaultRepositories` quét.
+- JDK and Spring Boot compatible with the chosen Spring Vault version.
+- `spring-vault-core` and Spring Data KeyValue dependencies, with versions managed by a compatible BOM.
+- A `VaultTemplate` built from a Vault endpoint, TLS configuration, and `ClientAuthentication`.
+- A KV v1 or v2 secrets engine at the expected mount; Vault Repository has supported KV v2 since Spring Vault 2.4 and detects mount versions at runtime.
+- A Vault workload token authorized for the **data path** and, if using `count`, `findAll`, or prefix ID queries, the **metadata/list path** for KV v2.
+- The package containing repository interfaces must lie within the scope scanned by `@EnableVaultRepositories`.
 
-Ví dụ dependencies **khi dự án đã có BOM quản lý phiên bản**:
+Example dependencies **when the project already uses a BOM for version management**:
 
 ~~~xml
 <dependencies>
@@ -75,11 +75,11 @@ Ví dụ dependencies **khi dự án đã có BOM quản lý phiên bản**:
 </dependencies>
 ~~~
 
-`spring-data-keyvalue` kéo theo nhiều thành phần Spring Data Commons; không bỏ dependency này rồi kỳ vọng chỉ có `spring-vault-core` là đủ cho repository abstraction. Nếu không dùng BOM, phải khai báo **các phiên bản tương thích** theo hướng dẫn Spring Vault/Spring Data của bản đang triển khai; không lấy ngẫu nhiên phiên bản mới nhất của từng thư viện để ghép lại.
+`spring-data-keyvalue` brings in multiple Spring Data Commons components; do not omit it expecting `spring-vault-core` alone to provide the repository abstraction. If no BOM is used, declare **compatible versions** according to the Spring Vault/Spring Data guide for your target release; never combine the newest version of each library arbitrarily.
 
-## 4. Ví dụ domain: một secret có ID rõ ràng
+## 4. Domain Example: A Secret with a Clear ID
 
-Để tránh thao tác với dữ liệu thật, dùng credential giả cho bài học. Domain lưu trong KV mount `secret/` với keyspace `payment-credentials`:
+To avoid working with real data, use dummy credentials in this lesson. The domain is stored in KV mount `secret/` with keyspace `payment-credentials`:
 
 ~~~java
 package com.example.payment.vault.domain;
@@ -97,7 +97,7 @@ public class PaymentCredential {
     private String apiKey;
 
     protected PaymentCredential() {
-        // Dành cho mapper.
+        // Required for mapper.
     }
 
     public PaymentCredential(String id, String clientId, String apiKey) {
@@ -118,19 +118,19 @@ public class PaymentCredential {
         return apiKey;
     }
 
-    // Không sinh toString chứa apiKey.
+    // Do not generate toString containing apiKey.
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `@Secret` ở **lớp**, không phải `@EnableVaultRepositories`. `value` là **keyspace** và `backend` là tên KV mount.
-- `@Id` thuộc `org.springframework.data.annotation.Id`. ID của Vault Repository phải là `String`; không dùng JPA `@Id` rồi mong hai hệ thống tương đương.
-- Một entity có ID `lab-01` được lưu dưới key logic **`payment-credentials/lab-01`** ở mount **`secret/`**.
-- Mapper xử lý dữ liệu JSON; với domain phức tạp, cần kiểm tra cách serialize nested object, metadata `_class` và tương thích Java constructor.
-- Ví dụ có `apiKey` để minh họa secret, nhưng không log toàn bộ entity hay đưa getter secret trực tiếp vào API công khai.
+- `@Secret` goes on the **domain class**, not on `@EnableVaultRepositories`. `value` is the **keyspace** and `backend` is the KV mount name.
+- `@Id` comes from `org.springframework.data.annotation.Id`. Vault Repository IDs must be `String`; do not use JPA's `@Id` expecting the two systems to behave identically.
+- An entity with ID `lab-01` is stored under the logical key **`payment-credentials/lab-01`** on mount **`secret/`**.
+- The mapper handles JSON data; for complex domains, verify nested object serialization, `_class` metadata, and Java constructor compatibility.
+- The example includes `apiKey` to illustrate a secret, but never log the whole entity or expose secret getters directly via public APIs.
 
-## 5. Interface repository: khai báo thay vì tự viết CRUD
+## 5. Repository Interface: Declare Rather Than Writing CRUD Manually
 
 ~~~java
 package com.example.payment.vault.repository;
@@ -143,18 +143,18 @@ import com.example.payment.vault.domain.PaymentCredential;
 public interface PaymentCredentialRepository
         extends CrudRepository<PaymentCredential, String> {
 
-    // Vault hỗ trợ điều kiện truy vấn trên trường ID.
+    // Vault supports query predicates on the ID field.
     List<PaymentCredential> findByIdStartsWith(String prefix);
 }
 ~~~
 
-Repository interface **không cần annotation `@Repository`** để được Spring phát hiện khi `@EnableVaultRepositories` quét đúng package. Spring sẽ tạo proxy thực thi các thao tác của `CrudRepository`; ứng dụng không cần tự viết lớp `PaymentCredentialRepositoryImpl` cho CRUD thông thường.
+A repository interface **does not need `@Repository`** to be detected by Spring when `@EnableVaultRepositories` scans its package. Spring generates a proxy implementing `CrudRepository`; the application does not need to write `PaymentCredentialRepositoryImpl` for standard CRUD.
 
-Đừng suy từ `findByIdStartsWith` rằng Vault có một hệ thống truy vấn tương đương database quan hệ. Khoá truy vấn được hỗ trợ chủ yếu xoay quanh **ID**; việc tìm theo `apiKey` hoặc các field tùy ý không có chỉ mục/query engine như SQL. Một số thao tác query phải list IDs rồi đọc các secret cần thiết, có thể tốn I/O và đòi quyền `list`.
+Do not infer from `findByIdStartsWith` that Vault provides a relational query engine. Supported query predicates revolve primarily around **ID**; searching by `apiKey` or arbitrary fields has no SQL-style index or query engine. Some queries must list IDs and then read the matching secrets, which incurs I/O and requires `list` permissions.
 
-## 6. Kích hoạt bằng `@EnableVaultRepositories`: cách cấu hình tối thiểu
+## 6. Enabling with `@EnableVaultRepositories`: Minimal Configuration
 
-Đây là phần cốt lõi của bài học. Đặt annotation trên một lớp `@Configuration` được Spring nạp vào context:
+This is the core of the lesson. Place the annotation on a `@Configuration` class loaded into the Spring context:
 
 ~~~java
 package com.example.payment.config;
@@ -197,21 +197,21 @@ public class VaultRepositoryConfiguration {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `@Configuration` cho Spring biết đây là lớp khai báo bean và cấu hình.
-2. `@EnableVaultRepositories` import `VaultRepositoriesRegistrar` để đăng ký các repository nằm trong package cần quét.
-3. `basePackageClasses = PaymentCredentialRepository.class` **xác định package chứa interface** theo kiểu type-safe, tránh hardcode tên package thành chuỗi.
-4. `@Bean("vaultTemplate")` cung cấp `VaultOperations` mặc định mà repository infrastructure cần. Tên `vaultTemplate` khớp giá trị mặc định của thuộc tính `vaultTemplateRef`.
-5. Hạ tầng Vault Repository sử dụng `VaultKeyValueTemplate`/`KeyValueOperations` để ánh xạ `PaymentCredential` và gọi Vault thông qua `VaultTemplate`.
+1. `@Configuration` marks this class as a bean and configuration source for Spring.
+2. `@EnableVaultRepositories` imports `VaultRepositoriesRegistrar` to register repositories in the scanned packages.
+3. `basePackageClasses = PaymentCredentialRepository.class` **identifies the package containing the interface** in a type-safe manner, avoiding hardcoded package strings.
+4. `@Bean("vaultTemplate")` supplies the default `VaultOperations` needed by the repository infrastructure. The bean name `vaultTemplate` matches the default `vaultTemplateRef` attribute.
+5. Vault Repository infrastructure uses `VaultKeyValueTemplate`/`KeyValueOperations` to map `PaymentCredential` and call Vault through `VaultTemplate`.
 
-**Đây chỉ là cấu hình phòng lab:** `LAB_VAULT_TOKEN` đại diện token ngắn hạn do operator tạo, không dùng root token hoặc credential thực. Ở production, dùng workload authentication, session token renewal phù hợp, Vault TLS/CA tin cậy và giới hạn policy theo từng ứng dụng. Nếu Spring Cloud Vault hoặc `AbstractVaultConfiguration` đã cung cấp bean `VaultTemplate`, **không tạo thêm bean trùng tên**; thay vào đó, tái sử dụng bean đang được quản lý.
+**This is a lab-only configuration:** `LAB_VAULT_TOKEN` represents a short-lived operator-issued token, not a root token or real credential. In production, use workload authentication, proper session token renewal, trusted Vault TLS/CA settings, and application-scoped policies. If Spring Cloud Vault or `AbstractVaultConfiguration` already provides a `VaultTemplate` bean, **do not declare a duplicate bean with the same name**; reuse the managed bean instead.
 
-### Tại sao phải nạp được cấu hình này vào context?
+### Why must this configuration be loaded into the context?
 
-`@EnableVaultRepositories` phải nằm trên lớp `@Configuration` mà Spring thực sự phát hiện/import. Một lớp nằm ngoài `@SpringBootApplication` component scan và không được `@Import` thì annotation có đúng cũng **không có tác dụng**.
+`@EnableVaultRepositories` must reside on a `@Configuration` class actually discovered or imported by Spring. A class outside `@SpringBootApplication` component scanning and not imported via `@Import` will have **no effect** even if annotated correctly.
 
-Ví dụ nếu `PaymentApplication` ở `com.example.payment`, còn `VaultRepositoryConfiguration` ở `com.example.payment.config`, Spring Boot thường scan được cấu hình. Nếu cấu hình nằm ở một package khác ngoài phạm vi scan, có thể import tường minh:
+For example, if `PaymentApplication` is in `com.example.payment` and `VaultRepositoryConfiguration` is in `com.example.payment.config`, Spring Boot usually picks it up automatically. If the configuration lives in a package outside component scan scope, import it explicitly:
 
 ~~~java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -224,26 +224,26 @@ public class PaymentApplication {
 }
 ~~~
 
-Không nhân đôi đăng ký cấu hình bằng nhiều cách cùng lúc khi không cần thiết; ứng dụng có nhiều `@EnableVaultRepositories` quét trùng interface có thể gây bean definition conflict.
+Do not register the configuration twice unnecessarily; having multiple `@EnableVaultRepositories` declarations scanning the same interfaces can cause bean definition conflicts.
 
-## 7. Các thuộc tính quan trọng của annotation
+## 7. Key Attributes of the Annotation
 
-`@EnableVaultRepositories` không có duy nhất một công tắc bật/tắt. Nó còn xác định cách quét repository và các bean mà repository sẽ sử dụng.
+`@EnableVaultRepositories` is not just a single on/off switch. It also defines how repositories are scanned and which beans they use.
 
-| Thuộc tính | Mặc định / ý nghĩa | Khi nào dùng? |
+| Attribute | Default / Meaning | When to Use |
 | --- | --- | --- |
-| Không chỉ định package | Quét package của lớp được gắn annotation | Dự án nhỏ, interface nằm gần lớp cấu hình |
-| `value` | Alias của `basePackages` | Viết ngắn `@EnableVaultRepositories("com.example.payment.vault.repository")` |
-| `basePackages` | Danh sách package dạng chuỗi | Repository nằm ở package khác |
-| `basePackageClasses` | Lấy package từ class/interface | Ưu tiên khi muốn refactor an toàn |
-| `vaultTemplateRef` | `"vaultTemplate"` | Dùng một `VaultOperations` bean tên khác |
-| `keyValueTemplateRef` | `"vaultKeyValueTemplate"` | Dùng một `KeyValueOperations` tùy biến/đã đặt tên |
-| `repositoryImplementationPostfix` | `"Impl"` | Đổi hậu tố lớp triển khai fragment custom |
-| `considerNestedRepositories` | `false` | Chỉ cần khi interface repository là nested interface |
-| `includeFilters`, `excludeFilters` | Bộ lọc loại repository candidates | Hạn chế scan nếu chung package nhiều repository |
-| `repositoryFactoryBeanClass` | `VaultRepositoryFactoryBean` | Tùy chỉnh hạ tầng repository chuyên sâu |
+| No package specified | Scans the package of the annotated class | Small projects where interfaces sit next to configuration |
+| `value` | Alias for `basePackages` | Shorthand `@EnableVaultRepositories("com.example.payment.vault.repository")` |
+| `basePackages` | String list of packages | Repositories live in a different package |
+| `basePackageClasses` | Derives packages from classes/interfaces | Preferred for refactoring safety |
+| `vaultTemplateRef` | `"vaultTemplate"` | Using a differently named `VaultOperations` bean |
+| `keyValueTemplateRef` | `"vaultKeyValueTemplate"` | Using a custom/differently named `KeyValueOperations` bean |
+| `repositoryImplementationPostfix` | `"Impl"` | Changing the suffix for custom fragment implementation classes |
+| `considerNestedRepositories` | `false` | Needed only when repository interfaces are nested |
+| `includeFilters`, `excludeFilters` | Filters for repository candidates | Narrowing scans when sharing packages with other repositories |
+| `repositoryFactoryBeanClass` | `VaultRepositoryFactoryBean` | Advanced customization of repository factory infrastructure |
 
-**Lựa chọn khuyến nghị để tránh quét nhầm**:
+**Recommended option to prevent mis-scanning**:
 
 ~~~java
 @EnableVaultRepositories(
@@ -251,32 +251,32 @@ Không nhân đôi đăng ký cấu hình bằng nhiều cách cùng lúc khi kh
 )
 ~~~
 
-Annotation này quét **package của lớp truyền vào** cùng phạm vi package con phù hợp, **không có nghĩa** chỉ đăng ký đúng một interface truyền vào. Nếu package còn chứa repository khác, chúng cũng có thể được phát hiện.
+This scans **the package of the supplied class** and its subpackages, **not** just that single interface alone. If the package contains other repositories, they will be discovered as well.
 
-So sánh:
+Comparison:
 
 ~~~java
-// Quét theo chuỗi: dễ sai khi đổi package mà quên sửa.
+// String-based scan: easy to break if packages are renamed without updating the string.
 @EnableVaultRepositories(
     basePackages = "com.example.payment.vault.repository"
 )
 
-// Quét package của marker/interface: compiler giúp phát hiện đổi tên.
+// Marker/interface-based scan: compiler catches renames.
 @EnableVaultRepositories(
     basePackageClasses = PaymentCredentialRepository.class
 )
 
-// Không cấu hình: chỉ dựa vào package của lớp cấu hình.
+// Unconfigured: relies solely on the configuration class's package.
 @EnableVaultRepositories
 ~~~
 
-Nếu bạn đặt cấu hình ở `com.example.payment.config` nhưng repository ở `com.example.payment.vault.repository`, lựa chọn cuối **không nhất thiết tìm được repository**, vì package mặc định của annotation là `com.example.payment.config`. Đừng nhầm với cơ chế component scan mặc định của Spring Boot: đó là **hai phạm vi cấu hình cần xem xét riêng**.
+If you place configuration in `com.example.payment.config` while the repository sits in `com.example.payment.vault.repository`, the last option **will fail to find the repository**, because the annotation's default scan package is `com.example.payment.config`. Do not confuse this with Spring Boot's default component scan: they are **two separate configuration scopes to verify independently**.
 
-### `vaultTemplateRef` và `keyValueTemplateRef` khác nhau
+### `vaultTemplateRef` vs. `keyValueTemplateRef`
 
-`vaultTemplateRef` trỏ đến bean hiện thực `VaultOperations`, tức lớp **gọi HTTP Vault** và quản lý xác thực. `keyValueTemplateRef` trỏ đến bean `KeyValueOperations` sử dụng cho mapping/repository. Không dùng một tên bean `VaultTemplate` để điền vào `keyValueTemplateRef`: `VaultTemplate` và `VaultKeyValueTemplate` khác vai trò, dù tên gần giống nhau.
+`vaultTemplateRef` points to the bean implementing `VaultOperations`—the class **executing HTTP Vault calls** and managing authentication. `keyValueTemplateRef` points to the `KeyValueOperations` bean used for repository mapping. Do not pass a `VaultTemplate` bean name into `keyValueTemplateRef`: `VaultTemplate` and `VaultKeyValueTemplate` serve different roles despite similar names.
 
-Ví dụ khi ứng dụng đã có `VaultOperations` tên `paymentVaultTemplate`:
+Example when the application already defines a `VaultOperations` bean named `paymentVaultTemplate`:
 
 ~~~java
 @Configuration
@@ -285,15 +285,15 @@ Ví dụ khi ứng dụng đã có `VaultOperations` tên `paymentVaultTemplate`
     vaultTemplateRef = "paymentVaultTemplate"
 )
 class PaymentVaultRepositoryConfig {
-    // Bean paymentVaultTemplate được khai báo ở một cấu hình khác.
+    // The paymentVaultTemplate bean is declared in another configuration.
 }
 ~~~
 
-Nếu thay tên `keyValueTemplateRef` theo ý muốn, bạn phải bảo đảm **một `KeyValueOperations` bean tương ứng thực sự tồn tại** và được wiring với Vault client/mapping context đúng. Sai bean name hoặc bean type có thể làm ứng dụng fail khi khởi tạo repository.
+If you customize `keyValueTemplateRef`, make sure **a matching `KeyValueOperations` bean actually exists** and is wired with the right Vault client and mapping context. Wrong bean names or types will fail repository initialization at startup.
 
-## 8. Repository được sử dụng ra sao sau khi kích hoạt?
+## 8. How Is the Repository Used Once Enabled?
 
-Khi Spring context khởi động thành công, có thể **constructor-inject** `PaymentCredentialRepository` như một dependency bình thường:
+Once the Spring context starts up, you can **constructor-inject** `PaymentCredentialRepository` like any ordinary dependency:
 
 ~~~java
 package com.example.payment.service;
@@ -326,13 +326,13 @@ public class PaymentCredentialService {
 }
 ~~~
 
-`exists("lab-01")` trả boolean để minh họa kiểm tra một ID; dữ liệu domain có `apiKey` vẫn được giữ ở backend, **không** nên expose trực tiếp `PaymentCredential` qua REST hoặc log object. `save(...)` là **thao tác ghi** tới Vault khi phương thức được gọi, khác với `ReactiveVaultTemplate` vốn trả publisher cold.
+`exists("lab-01")` returns a boolean to illustrate an ID check; domain data carrying `apiKey` stays in the backend and should **not** expose `PaymentCredential` directly over REST or in logs. `save(...)` performs an **immediate write operation** to Vault when invoked, unlike `ReactiveVaultTemplate`, which returns a cold publisher.
 
-Không tạo một `PaymentCredentialRepository` bằng `new`: đó là **interface**. Nếu Spring không tạo proxy, việc injection sẽ thất bại, giúp phát hiện cấu hình scan sai ngay khi khởi động.
+Never instantiate `PaymentCredentialRepository` with `new`: it is an **interface**. If Spring fails to create the proxy, dependency injection will fail fast at startup, catching misconfigured scanning right away.
 
-## 9. Ánh xạ đường dẫn repository sang Vault KV v2
+## 9. Mapping Repository Paths to Vault KV v2
 
-Khi dùng domain:
+With the domain:
 
 ~~~java
 @Secret(value = "payment-credentials", backend = "secret")
@@ -341,47 +341,47 @@ public class PaymentCredential {
 }
 ~~~
 
-và ID `lab-01`, cách nhìn đường dẫn là:
+and ID `lab-01`, the path mapping is:
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
 | Mount | `secret/` |
 | Keyspace | `payment-credentials` |
 | ID | `lab-01` |
-| Key logic | `payment-credentials/lab-01` |
+| Logical key | `payment-credentials/lab-01` |
 | Vault CLI | `vault kv get -mount=secret payment-credentials/lab-01` |
 | KV v2 HTTP read | `GET /v1/secret/data/payment-credentials/lab-01` |
 | KV v2 HTTP list keyspace | `LIST /v1/secret/metadata/payment-credentials` |
 
-Tầng Repository và KV adapter xử lý sự khác nhau giữa KV v1/KV v2; không cần thêm `data/` vào `@Secret(value=...)`. Nếu thêm nhầm `data/` vào keyspace, dữ liệu có thể được đọc/ghi sang **một path logic khác** so với điều bạn dự định.
+The Repository layer and KV adapter handle differences between KV v1 and KV v2; do not add `data/` into `@Secret(value=...)`. Accidentally adding `data/` to the keyspace causes reads/writes to target **a different logical path** than intended.
 
-**Quan trọng về ACL:** người gọi Spring Vault cần token có quyền trên **API path thực tế**. Với KV v2, policy cho đọc/ghi dữ liệu khác với policy cho list metadata. Không thể lấy một policy `read` đơn thuần trên `secret/payment-credentials/*` rồi mặc định nó bảo vệ đúng API path của KV v2.
+**Important ACL rule:** Spring Vault callers need tokens authorized on the **actual API path**. On KV v2, data read/write policies differ from metadata listing policies. You cannot write a plain `read` policy on `secret/payment-credentials/*` and expect it to authorize KV v2 API paths.
 
-### Các thao tác CRUD tương ứng
+### Corresponding CRUD operations
 
-| Repository method | Hành vi KV điển hình | Quyền / lưu ý |
+| Repository Method | Typical KV Behavior | Permissions / Notes |
 | --- | --- | --- |
-| `save(entity)` | Ghi JSON ở key `keyspace/id` | `create` khi tạo key mới, `update` khi thay giá trị |
-| `findById(id)` | Đọc nội dung một key | `read` trên `secret/data/...` |
-| `existsById(id)` | Kiểm tra có key tương ứng hay không | Có thể cần quyền đọc/kiểm tra path tùy implementation |
-| `deleteById(id)` | Xóa secret/key theo semantics của engine | `delete` trên `secret/data/...`; KV v2 mặc định là soft delete |
-| `count()`, `findAll()` | Liệt kê IDs và có thể đọc các secret | `list` trên `secret/metadata/keyspace`, `read` khi cần nội dung |
-| `findByIdStartsWith(prefix)` | Liệt kê IDs, lọc theo tiền tố ID | Không phải SQL index, có chi phí list và fetch |
+| `save(entity)` | Writes JSON at key `keyspace/id` | `create` for new keys, `update` for existing values |
+| `findById(id)` | Reads a single key's contents | `read` on `secret/data/...` |
+| `existsById(id)` | Checks whether the key exists | May require read/path check permissions depending on implementation |
+| `deleteById(id)` | Deletes secret/key per engine semantics | `delete` on `secret/data/...`; KV v2 defaults to soft delete |
+| `count()`, `findAll()` | Lists IDs and may read secrets | `list` on `secret/metadata/keyspace`, plus `read` when contents are needed |
+| `findByIdStartsWith(prefix)` | Lists IDs and filters by ID prefix | Not a SQL index; incurs list and fetch cost |
 
-Với KV v2, **`delete` không đồng nghĩa hủy vĩnh viễn mọi phiên bản secret**. Spring Vault lưu ý các thao tác xóa repository sử dụng KV v2 `DELETE`, không tự gọi `destroy`. Muốn hủy version hoặc metadata vĩnh viễn phải thiết kế quy trình cấp quyền riêng, không dùng `CrudRepository.delete(...)` như một bảo đảm xóa vật lý.
+On KV v2, **`delete` does not mean permanently destroying all secret versions**. Spring Vault notes that repository delete operations use KV v2 `DELETE`, not `destroy`. Permanently removing versions or metadata requires a separate privileged workflow rather than treating `CrudRepository.delete(...)` as physical deletion.
 
-### Vai trò của `@Version` trên KV v2
+### Role of `@Version` on KV v2
 
-Nếu entity có một field số được đánh dấu `@Version` (Spring Data), Spring Vault có thể dùng **CAS** (compare-and-set) của KV v2 để thực hiện optimistic locking. Hai tiến trình cùng đọc một version rồi cùng ghi: một bên có thể gặp `OptimisticLockingFailureException` thay vì ghi đè mất cập nhật của bên khác.
+If an entity has a numeric field annotated with `@Version` (Spring Data), Spring Vault can use KV v2 **CAS** (compare-and-set) for optimistic locking. When two processes read the same version and both try to write, one receives `OptimisticLockingFailureException` instead of silently overwriting the other's update.
 
-Đây là tính năng riêng của KV v2 và cần test theo phiên bản thư viện. Chỉ gắn `@Version` không biến Vault Repository thành transaction database; các thao tác nhiều key không tự trở thành một giao dịch ACID.
+This is specific to KV v2 and should be tested against your library version. Adding `@Version` does not turn Vault Repository into a transactional database; multi-key operations do not become an ACID transaction.
 
-## 10. Policy tối thiểu cho từng kiểu kiểm thử
+## 10. Least-Privilege Policies for Each Test Mode
 
-Trong một Vault dev/test dùng KV v2 mount `secret/`, nếu demo cần `save`, `findById`, `deleteById` và `findAll`, operator có thể cấp policy giới hạn dưới keyspace lab:
+In a dev/test Vault using KV v2 mount `secret/`, if a demo needs `save`, `findById`, `deleteById`, and `findAll`, an operator can issue a policy scoped to the lab keyspace:
 
 ~~~hcl
-# Policy thử nghiệm, không dùng trực tiếp cho production.
+# Test policy only; do not reuse directly in production.
 path "secret/data/payment-credentials/*" {
   capabilities = ["create", "read", "update", "delete"]
 }
@@ -391,7 +391,7 @@ path "secret/metadata/payment-credentials" {
 }
 ~~~
 
-Đối với ứng dụng thật chỉ cần đọc một ID, **thu hẹp** quyền:
+For a real application that only reads a single ID, **narrow** the permissions:
 
 ~~~hcl
 path "secret/data/payment-credentials/lab-01" {
@@ -399,23 +399,23 @@ path "secret/data/payment-credentials/lab-01" {
 }
 ~~~
 
-Một token chỉ có `read` trên key cụ thể sẽ không có quyền `save`, `delete`, cũng không nhất thiết `findAll`/đếm vì thiếu `list`. Dùng policy riêng cho **test writer** và **production reader**, tránh cấp một policy CRUD rộng để “cứ cho chạy”.
+A token with only `read` on a specific key cannot `save`, `delete`, or run `findAll`/count because it lacks `list`. Maintain separate policies for **test writers** and **production readers**, avoiding broad CRUD policies just "to make it work."
 
-Spring Vault Repository dùng endpoint nội bộ của Vault để xác định KV mount, thông thường liên quan `sys/internal/ui/mounts/...`. Nếu repository không thể khởi tạo hoặc mọi thao tác báo thiếu quyền dù đã cho phép data path, kiểm tra khả năng **mount discovery** theo tài liệu Vault và policy thực tế. Không vội thêm wildcard `path "sys/*"` hay dùng root token; hãy xác định chính xác endpoint cần truy cập và yêu cầu bảo mật của foundation.
+Spring Vault Repository uses an internal Vault endpoint to inspect KV mounts, typically involving `sys/internal/ui/mounts/...`. If the repository fails to initialize or every operation reports permission denied despite allowing the data path, inspect **mount discovery** permissions per Vault documentation and your actual policies. Do not hastily add wildcard `path "sys/*"` or use a root token; identify the exact endpoint required and your platform's security standards.
 
-## 11. Bài lab: bật repository và kiểm tra một entity thật
+## 11. Lab: Enable the Repository and Test a Real Entity
 
-Các ví dụ lệnh dùng Bash trên **Vault dev server**. Cần Vault CLI, một ứng dụng Spring Boot tương thích với các đoạn Java ở trên và package được cấu hình đúng. Không dùng credential thật.
+The command examples use Bash against a **Vault dev server**. You need the Vault CLI, a Spring Boot application matching the Java snippets above, and properly configured packages. Never use real credentials.
 
-### Bước 1 — Chạy Vault dev và kiểm tra KV v2
+### Step 1 — Start Vault dev and inspect KV v2
 
-Terminal thứ nhất:
+First terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=root
 ~~~
 
-Terminal thứ hai:
+Second terminal:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -425,15 +425,15 @@ vault status
 vault secrets list -detailed
 ~~~
 
-Vault dev mặc định thường có mount `secret/` dạng KV v2. **Chỉ khi chưa có mount**, mới tạo bằng:
+Vault dev normally comes with a KV v2 `secret/` mount by default. **Only if the mount does not exist yet**, create it with:
 
 ~~~bash
 vault secrets enable -path=secret -version=2 kv
 ~~~
 
-Đừng chạy lệnh `vault secrets enable` đè lên mount đã tồn tại. Nếu `secret/` là KV v1 trong foundation khác, hành vi API và ACL thay đổi; bài lab này mặc định KV v2.
+Do not run `vault secrets enable` over an existing mount. If `secret/` is KV v1 in another environment, API paths and ACL behavior change; this lab assumes KV v2.
 
-### Bước 2 — Tạo policy test và cấp token không phải root
+### Step 2 — Create a test policy and issue a non-root token
 
 ~~~bash
 vault policy write payment-repository-lab - <<'HCL'
@@ -451,7 +451,7 @@ LAB_TOKEN="$(vault token create \
   -field=token)"
 ~~~
 
-Token này chỉ dành cho khóa trong keyspace thử nghiệm. Kiểm tra capability:
+This token is scoped strictly to keys under the test keyspace. Verify capabilities:
 
 ~~~bash
 VAULT_TOKEN="$LAB_TOKEN" vault token capabilities \
@@ -461,23 +461,23 @@ VAULT_TOKEN="$LAB_TOKEN" vault token capabilities \
   secret/metadata/payment-credentials
 ~~~
 
-Lệnh đầu thường trả `create, read, update, delete`; lệnh sau có `list`. Nếu server áp chính sách khác hoặc Vault namespace riêng, kết quả có thể khác; phải đọc policy và mount đúng môi trường.
+The first command typically returns `create, read, update, delete`; the second includes `list`. If the server enforces custom policies or separate Vault namespaces, outputs may vary; inspect the actual policies and mounts for your environment.
 
-### Bước 3 — Cấp token cho tiến trình Spring Boot
+### Step 3 — Supply the token to the Spring Boot process
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 export LAB_VAULT_TOKEN="$LAB_TOKEN"
 
-# Khởi động ứng dụng Spring Boot bằng IDE hoặc runner của dự án.
-# Đảm bảo VaultRepositoryConfiguration được nạp vào Spring context.
+# Start the Spring Boot application from your IDE or project runner.
+# Verify that VaultRepositoryConfiguration is loaded into the Spring context.
 ~~~
 
-**Không** chạy ứng dụng với `VAULT_TOKEN=root` rồi coi đó là chứng minh chính sách workload hoạt động. Ví dụ `VaultRepositoryConfiguration` sử dụng `LAB_VAULT_TOKEN` riêng, nên dù CLI shell có token quản trị, ứng dụng phải hoạt động bằng token lab đúng quyền.
+**Do not** run the application with `VAULT_TOKEN=root` and treat that as proof that workload policies work. Because `VaultRepositoryConfiguration` reads `LAB_VAULT_TOKEN` separately, even if your CLI shell holds an admin token, the application must authenticate with the scoped lab token.
 
-### Bước 4 — Thực hiện CRUD bằng Spring bean
+### Step 4 — Execute CRUD through the Spring bean
 
-Trong một test hoặc entrypoint nội bộ dành riêng cho sandbox:
+In a test or internal sandbox entrypoint:
 
 ~~~java
 PaymentCredential created = repository.save(
@@ -492,54 +492,54 @@ boolean found = repository.findById("lab-01").isPresent();
 long total = repository.count();
 repository.deleteById("lab-01");
 
-// Dùng assertion thay vì in created hoặc apiKey.
+// Use assertions rather than printing created or apiKey.
 if (!found || total < 1) {
     throw new AssertionError("Vault repository CRUD failed");
 }
 ~~~
 
-Các lời gọi repository là **imperative**: phương thức `save` và `deleteById` thực thi I/O khi được gọi. Khác `ReactiveVaultTemplate`, chúng không trả `Mono`/`Flux` để đợi subscriber.
+Repository calls are **imperative**: `save` and `deleteById` perform I/O immediately when called. Unlike `ReactiveVaultTemplate`, they do not return `Mono`/`Flux` waiting for a subscriber.
 
-**Nếu bài lab chỉ muốn kiểm tra annotation đã được bật mà không ghi secret**, hãy inject repository và xác minh bean tồn tại; không cần `save` khi chưa cho phép ghi.
+**If the lab only verifies that the annotation is enabled without writing secrets**, inject the repository and assert the bean exists; skip `save` when write access is not granted.
 
-### Bước 5 — Đối chiếu bằng Vault CLI
+### Step 5 — Cross-check with the Vault CLI
 
-Trước khi delete, một secret có thể được kiểm tra bằng:
+Before deleting, inspect the secret with:
 
 ~~~bash
 VAULT_TOKEN="$LAB_TOKEN" vault kv get \
   -mount=secret payment-credentials/lab-01
 ~~~
 
-Với key đã delete trên KV v2, việc gọi `vault kv get` thường báo phiên bản hiện tại đã bị xóa hoặc không có dữ liệu. Nhưng metadata/version cũ có thể vẫn còn. Hãy phân biệt:
+Once the key is deleted on KV v2, `vault kv get` normally reports that the current version is deleted or missing. Older metadata/versions may still remain. Distinguish clearly:
 
-- `findById("lab-01")` không còn trả entity như trước sau delete.
-- `vault kv get` thất bại/không có dữ liệu cho phiên bản hiện tại.
-- `vault kv metadata get` (bằng token operator có quyền thích hợp) có thể vẫn cho thấy metadata/versions chưa bị destroy.
+- `findById("lab-01")` no longer returns the entity after deletion.
+- `vault kv get` fails or reports no data for the current version.
+- `vault kv metadata get` (with an authorized operator token) may still show un-destroyed metadata/versions.
 
-**Không** xóa vĩnh viễn metadata của key production để “dọn thử” rồi mong có thể phục hồi bằng `CrudRepository`.
+**Never** permanently wipe metadata of a production key to "test cleanup" expecting `CrudRepository` to recover it.
 
-### Bước 6 — Dọn môi trường thử nghiệm
+### Step 6 — Clean up the lab environment
 
 ~~~bash
-# Lệnh operator trên dev server sau khi ứng dụng đã dừng.
+# Operator commands on the dev server after stopping the application.
 vault token revoke "$LAB_TOKEN"
 
-# Xóa hẳn metadata của key thử nghiệm trên Vault dev.
+# Permanently delete all metadata of the test key on dev Vault.
 vault kv metadata delete -mount=secret payment-credentials/lab-01
 
 vault policy delete payment-repository-lab
 ~~~
 
-`vault kv metadata delete` sẽ xóa vĩnh viễn mọi phiên bản của **key đó**. Chỉ dùng trong Vault dev/test đã xác nhận mount và path chính xác.
+`vault kv metadata delete` permanently erases every version of **that key**. Only run it in a dev/test Vault after verifying the exact mount and path.
 
-## 12. Kiểm thử việc kích hoạt và phân quyền
+## 12. Testing Activation and Authorization
 
-Nên tách **bài kiểm tra Spring đã tạo proxy** khỏi **bài kiểm tra repository truy cập Vault**. Một test chỉ assert có bean sẽ phát hiện lỗi package scanning nhưng chưa chứng minh token/ACL và KV path hoạt động. Một test đọc/ghi KV thành công cho thấy cả hai phía được wiring đúng trong môi trường thử nghiệm.
+Separate **tests verifying Spring created the proxy** from **tests verifying the repository reaches Vault**. A test asserting only bean presence catches package-scanning errors without proving tokens, ACLs, and KV paths work. A successful KV read/write test proves both sides are wired cleanly in the test environment.
 
-### 12.1. Khẳng định có đúng repository bean
+### 12.1. Asserting the repository bean exists
 
-Với JUnit 5 và Spring Boot Test, sau khi cấu hình Vault lab đầy đủ:
+With JUnit 5 and Spring Boot Test, once the lab Vault config is complete:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -569,13 +569,13 @@ class VaultRepositoryRegistrationTest {
 }
 ~~~
 
-Test này chỉ có thể chạy khi **ApplicationContext khởi động được**; nếu cấu hình Vault phải kết nối ngay lúc tạo bean, cần Vault dev/test sẵn sàng hoặc thay thế adapter trong unit test. **Không** suy ra `assertThat(repository).isNotNull()` là đã ghi hoặc đọc dữ liệu được từ Vault.
+This test only runs when **the ApplicationContext starts cleanly**; if the Vault config connects eagerly during bean creation, you need dev/test Vault running or a mocked adapter in unit tests. **Do not** assume `assertThat(repository).isNotNull()` proves data can be read from or written to Vault.
 
-Nếu bean không xuất hiện, trước tiên kiểm tra package chứa interface có nằm trong `basePackageClasses`/`basePackages` không, và lớp cấu hình có được import vào context không. Việc đăng ký `@Component` trên interface không phải cách sửa cho một `@EnableVaultRepositories` chưa được kích hoạt.
+If the bean is missing, first verify that the interface's package is covered by `basePackageClasses`/`basePackages` and that the configuration class is imported into the context. Adding `@Component` to the interface is not a fix for an inactive `@EnableVaultRepositories`.
 
-### 12.2. Kiểm tra chính sách đọc được nhưng ghi bị từ chối
+### 12.2. Testing read-allowed but write-denied policies
 
-Tạo policy chỉ đọc dành riêng cho một key:
+Create a read-only policy for a single key:
 
 ~~~bash
 vault policy write payment-repo-reader - <<'HCL'
@@ -590,136 +590,136 @@ READER_TOKEN="$(vault token create \
   -field=token)"
 ~~~
 
-Nếu đã xóa `lab-01` ở bước lab trước, operator tạo lại **key giả trên sandbox** trước khi thử token chỉ đọc:
+If `lab-01` was deleted in the previous lab step, an operator must recreate the **dummy sandbox key** before testing the read-only token:
 
 ~~~bash
-# Chạy bằng token operator có quyền ghi, không dùng READER_TOKEN.
+# Run with an operator token that has write permissions, not READER_TOKEN.
 vault kv put -mount=secret payment-credentials/lab-01 \
   clientId="lab-reader-test" apiKey="LAB_ONLY"
 ~~~
 
-Sau đó chạy các lệnh sau bằng `READER_TOKEN`:
+Then execute these commands using `READER_TOKEN`:
 
 ~~~bash
-# Được phép đọc.
+# Read is permitted.
 VAULT_TOKEN="$READER_TOKEN" vault kv get \
   -mount=secret payment-credentials/lab-01
 
-# Bị từ chối vì policy không có quyền ghi.
+# Write is denied because the policy lacks write capabilities.
 VAULT_TOKEN="$READER_TOKEN" vault kv put \
   -mount=secret payment-credentials/lab-01 \
   clientId="should-not-write" apiKey="DENIED"
 ~~~
 
-Kết quả mong đợi: `get` thành công, `put` bị Vault từ chối (thường **HTTP 403**, thông báo CLI `permission denied`). Lúc tích hợp Java, nếu truyền `READER_TOKEN` vào `LAB_VAULT_TOKEN`, gọi `findById` trên key đã tồn tại có thể thành công, còn `save` với cùng ID sẽ lỗi do ACL. Đừng ép bắt mọi lỗi thành “không tìm thấy secret”: 403 khác 404 và khác lỗi kết nối.
+Expected result: `get` succeeds, while `put` is rejected by Vault (typically **HTTP 403**, CLI message `permission denied`). In Java integration tests, passing `READER_TOKEN` via `LAB_VAULT_TOKEN` allows `findById` on the existing key while `save` on the same ID fails due to ACL enforcement. Never collapse every error into "secret not found": 403 differs from 404 and from connectivity failures.
 
 ~~~bash
-# Cleanup token/policy chỉ đọc bằng operator trên sandbox.
+# Clean up read-only token/policy via operator in sandbox.
 vault token revoke "$READER_TOKEN"
 vault policy delete payment-repo-reader
 ~~~
 
-### 12.3. Kiểm tra quyền list tách biệt với read
+### 12.3. Testing list permission separately from read
 
-Một token chỉ có `read` trên `secret/data/payment-credentials/lab-01` có thể gọi `findById("lab-01")` thành công nhưng **không tự động được phép** dùng `findAll()` hoặc `count()`: để liệt kê keyspace, Repository cần danh sách IDs. Với KV v2, quyền `list` được kiểm tra trên `secret/metadata/payment-credentials`, không phải `secret/data/.../*`.
+A token with `read` only on `secret/data/payment-credentials/lab-01` can run `findById("lab-01")` successfully, yet **is not automatically permitted** to run `findAll()` or `count()`: enumerating a keyspace requires listing IDs. On KV v2, `list` is evaluated on `secret/metadata/payment-credentials`, not `secret/data/.../*`.
 
-Điều này cho phép thiết kế API nội bộ: workload chỉ biết ID được cấp sẵn thì chỉ cần quyền đọc key đó; chỉ thành phần quản trị thật sự cần liệt kê toàn bộ đối tượng mới nhận `list`. Các test nên tách hai kỳ vọng để tránh vô tình cấp thêm quyền khi gặp lỗi `findAll()`.
+This enables clean internal API design: workloads that know pre-assigned IDs only need read access to those exact keys, while only administrative components that genuinely need full enumeration receive `list`. Tests should separate both expectations to avoid accidentally over-provisioning permissions when `findAll()` fails.
 
-## 13. Chẩn đoán lỗi cấu hình thường gặp
+## 13. Diagnosing Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra / xử lý |
+| Symptom | Possible Cause | How to Check / Fix |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` cho repository | Chưa có `@EnableVaultRepositories`, lớp cấu hình không được nạp hoặc scan sai package | Kiểm tra `@Configuration`, `@Import`, `basePackageClasses` |
-| Không tìm thấy `vaultTemplate` | Không khai báo `VaultOperations` hoặc bean name không đúng | Kiểm tra `vaultTemplateRef` và tên bean thực tế |
-| Lỗi `KeyValueOperations` / template bean | Thiếu Spring Data KeyValue hoặc `keyValueTemplateRef` không đúng | Kiểm tra dependencies, `VaultKeyValueTemplate`, bean name |
-| Repository bean trùng/khởi tạo hai lần | Nhiều cấu hình cùng scan interface, hoặc nhiều Spring Data modules quét chồng | Giới hạn package và chỉ đăng ký một lần |
-| `@Secret` mapping sai path | Nhầm keyspace/mount hoặc chèn `data/` vào keyspace | Đối chiếu `@Secret(value, backend)` với key logic và Vault CLI |
-| `save` hoặc `findById` nhận 403 | Token hết hạn hoặc thiếu `create`/`update`/`read` | Dùng token workload kiểm tra capability trên `secret/data/...` |
-| `count()` / `findAll()` nhận 403 | Thiếu `list` metadata KV v2 | Kiểm tra `secret/metadata/payment-credentials` |
-| Lỗi phát hiện KV mount | Mount không tồn tại hoặc endpoint `sys/internal/ui/mounts` không truy cập được | Kiểm tra mount, auth và quyền theo tài liệu Vault |
-| `findById` không thấy key vừa xóa | KV v2 soft delete version hiện tại | Xem metadata/versions bằng operator đủ quyền |
-| Query theo field `apiKey` không khả dụng | Vault Repository chỉ hỗ trợ predicates theo ID | Thiết kế ID/keyspace phù hợp; không coi Vault là database tìm kiếm |
-| `save` ghi đè field không mong đợi | Entity không map tất cả dữ liệu hiện có | Đảm bảo model ánh xạ đầy đủ, cân nhắc `@Version` và CAS |
-| Kết nối chậm/hết TTL | Lỗi network, Vault seal, session token hoặc auth role | Theo dõi từng lớp, không fallback sang root token |
+| `NoSuchBeanDefinitionException` for repository | Missing `@EnableVaultRepositories`, configuration not loaded, or wrong scan package | Check `@Configuration`, `@Import`, `basePackageClasses` |
+| `vaultTemplate` not found | Missing `VaultOperations` bean or mismatched bean name | Check `vaultTemplateRef` and actual bean names |
+| `KeyValueOperations` / template bean error | Missing Spring Data KeyValue or wrong `keyValueTemplateRef` | Check dependencies, `VaultKeyValueTemplate`, bean name |
+| Duplicate repository bean / initialized twice | Multiple configs scanning the same interface, or overlapping Spring Data modules | Scope packages tightly and register once |
+| `@Secret` maps to wrong path | Wrong keyspace/mount or `data/` mistakenly placed in keyspace | Compare `@Secret(value, backend)` against logical key and Vault CLI |
+| `save` or `findById` receives 403 | Expired token or missing `create`/`update`/`read` | Test workload token capabilities on `secret/data/...` |
+| `count()` / `findAll()` receives 403 | Missing `list` on KV v2 metadata | Check `secret/metadata/payment-credentials` |
+| KV mount discovery failure | Mount missing or `sys/internal/ui/mounts` inaccessible | Check mount, auth, and permissions per Vault docs |
+| `findById` cannot see recently deleted key | KV v2 soft-deleted current version | Inspect metadata/versions with an authorized operator token |
+| Query by `apiKey` field unavailable | Vault Repository only supports predicates on ID | Design IDs/keyspaces appropriately; do not treat Vault as a search DB |
+| `save` overwrites unexpected fields | Entity does not map all existing data | Ensure model maps all fields; consider `@Version` and CAS |
+| Slow connection / expired TTL | Network issue, sealed Vault, expired session token or auth role | Diagnose layer by layer; never fall back to root token |
 
-### Cấu hình nhiều Spring Data module
+### Configuring multiple Spring Data modules
 
-Nếu ứng dụng cũng dùng JPA, MongoDB hoặc một repository module khác, phải tránh để các scanner khác nhau xử lý sai cùng một repository interface. Giới hạn package dành cho Vault dưới `com.example.payment.vault.repository` và cấu hình scanner của các module khác ở những package riêng.
+If the application also uses JPA, MongoDB, or another repository module, prevent different scanners from claiming the same repository interface. Keep Vault repositories under `com.example.payment.vault.repository` and point other module scanners to separate packages.
 
-Đặc biệt, interface `PaymentCredentialRepository` nên được đặt trong package chỉ dành cho Vault, domain dùng annotation `@Secret` để bộ hạ tầng Vault nhận diện. Không coi annotation `@EnableVaultRepositories` là thay thế cho mọi `@EnableJpaRepositories` hoặc scanner khác.
+Specifically, keep `PaymentCredentialRepository` in a Vault-dedicated package with domain classes annotated with `@Secret` so Vault infrastructure claims them cleanly. Never treat `@EnableVaultRepositories` as a replacement for `@EnableJpaRepositories` or other module scanners.
 
-## 14. Ranh giới thiết kế và bảo mật
+## 14. Design and Security Boundaries
 
-### Vault Repository không phải cơ sở dữ liệu quan hệ
+### Vault Repository is not a relational database
 
-- Không có join, transaction đa key hay SQL query cho mọi field.
-- Derived query predicates chủ yếu hoạt động trên **identifier**.
-- Paging/sorting có thể cần list rồi xử lý hoặc đọc nhiều secret, khiến I/O và quyền `list` tăng.
-- Dữ liệu lưu trong Vault KV có thể phù hợp cho **cấu hình/secret có ID rõ ràng**, không phải tập dữ liệu nghiệp vụ biến động lớn như đơn hàng, lịch sử giao dịch.
-- Entity mapping có thể bao gồm metadata `_class` và toàn bộ trường được map. Không ghi dữ liệu nhạy cảm không cần thiết, và không log entity.
+- No joins, multi-key transactions, or SQL queries over arbitrary fields.
+- Derived query predicates primarily work on the **identifier**.
+- Paging/sorting may require listing and processing or fetching multiple secrets, increasing I/O and requiring `list` access.
+- Data stored in Vault KV fits **configurations/secrets with clear IDs**, not large volatile business datasets like orders or transaction logs.
+- Entity mapping may store `_class` metadata and all mapped fields. Never write unnecessary sensitive data and never log entities.
 
-### Vault Repository không quản lý tất cả lifecycle
+### Vault Repository does not manage every lifecycle
 
-Repository dùng **Vault token** do Spring Vault client/session cung cấp. Việc tạo proxy không tự đăng nhập theo workload, không tự gia hạn token và không quyết định policy. Đối với KV tĩnh, một lần `save` không tạo secret lease động tương đương database credentials. Nếu ứng dụng còn dùng dynamic secrets hoặc PKI, quản lý lease và credential rotation vẫn là **một trách nhiệm riêng**, chẳng hạn qua `SecretLeaseContainer` hoặc thành phần phù hợp.
+Repositories use the **Vault token** supplied by the Spring Vault client/session. Creating a proxy does not perform workload login, renew tokens, or enforce policies automatically. For static KV entries, calling `save` does not create a dynamic secret lease like database credentials. If the application also uses dynamic secrets or PKI, lease management and credential rotation remain **a separate responsibility**, such as via `SecretLeaseContainer` or dedicated components.
 
-Không dùng repository để thay các API Transit/PKI: Transit cần capability `transit/encrypt/...`, PKI có endpoint cấp/thu hồi chứng thư riêng; `@EnableVaultRepositories` chỉ kích hoạt **KV-oriented repositories**.
+Do not use repositories in place of Transit/PKI APIs: Transit requires `transit/encrypt/...` capabilities and PKI uses dedicated certificate issuance/revocation endpoints; `@EnableVaultRepositories` only activates **KV-oriented repositories**.
 
-### Đặc quyền tối thiểu và giám sát
+### Least privilege and monitoring
 
-- Cho mỗi workload đúng `read/create/update/delete/list` cần dùng, theo mount/keyspace.
-- Bảo vệ Vault token, AppRole SecretID, JWT/Kubernetes credential, TLS truststore và bản thân giá trị secret.
-- Không để HTTP controller trả thẳng `PaymentCredential` chứa `apiKey`; dùng DTO không có secret hoặc Boolean trạng thái khi thích hợp.
-- Không in `repository.findAll()`, `VaultResponse`, object mapper hay exception raw có thể mang secret ra log.
-- Ghi metric lỗi theo lớp (Vault auth, ACL, KV path, mount discovery), độ trễ request, số lần gọi `list`; hạn chế thông tin nhạy cảm trong label.
-- Đối với dữ liệu concurrent, cân nhắc `@Version`/CAS trên KV v2; không hứa transaction nhiều key.
+- Grant each workload only the `read/create/update/delete/list` capabilities it needs per mount/keyspace.
+- Protect Vault tokens, AppRole SecretIDs, JWT/Kubernetes credentials, TLS truststores, and the secret values themselves.
+- Never let an HTTP controller return `PaymentCredential` containing `apiKey` directly; use secret-free DTOs or boolean status flags where appropriate.
+- Never print `repository.findAll()`, `VaultResponse`, object mappers, or raw exceptions carrying secrets into logs.
+- Record error metrics by layer (Vault auth, ACL, KV path, mount discovery), request latency, and `list` call counts; keep sensitive values out of metric labels.
+- For concurrent writes, consider `@Version`/CAS on KV v2; do not promise multi-key transactions.
 
-## 15. Kiểm tra nhanh theo tình huống
+## 15. Quick Scenario Checks
 
-**Tình huống A — Repository interface đã viết nhưng Spring báo không tìm thấy bean.** Bạn có interface `com.example.payment.vault.repository.PaymentCredentialRepository` nhưng lớp `@EnableVaultRepositories` đặt ở `com.example.payment.config` và không khai báo `basePackages`. Khắc phục: dùng `basePackageClasses=PaymentCredentialRepository.class` hoặc package đúng, đồng thời bảo đảm Spring đã nạp lớp `@Configuration`.
+**Scenario A — Repository interface exists, yet Spring reports no bean found.** You wrote `com.example.payment.vault.repository.PaymentCredentialRepository` while `@EnableVaultRepositories` sits in `com.example.payment.config` without `basePackages`. Fix: set `basePackageClasses=PaymentCredentialRepository.class` or the explicit package, and ensure Spring loads the `@Configuration` class.
 
-**Tình huống B — Bean được tạo nhưng đọc một key trả 403.** Annotation đã làm đúng việc **đăng ký proxy**. Lỗi nằm ở việc gọi Vault: kiểm tra token workload, mount, API path `secret/data/payment-credentials/lab-01` và capability `read`, thay vì liên tục sửa `@EnableVaultRepositories`.
+**Scenario B — Bean is created, yet reading a key returns 403.** The annotation already did its job **registering the proxy**. The failure lies in the Vault call: verify the workload token, mount, API path `secret/data/payment-credentials/lab-01`, and `read` capability instead of repeatedly tweaking `@EnableVaultRepositories`.
 
-**Tình huống C — `findById` được, `count` lỗi 403.** Không phải repository scan hoạt động “một nửa”: hai thao tác dùng quyền khác nhau. `findById` đọc nội dung, còn `count` có thể phải `list` metadata. Chỉ cấp `list` khi ứng dụng thật sự cần enumerate keyspace.
+**Scenario C — `findById` works, `count` fails with 403.** Repository scanning is not "half working": the two operations require different permissions. `findById` reads data, whereas `count` may need `list` on metadata. Only grant `list` if the application genuinely needs to enumerate the keyspace.
 
-**Tình huống D — `deleteById` thành công nhưng operator vẫn thấy version cũ.** Trong KV v2, xóa theo repository dùng thao tác delete chứ không destroy vĩnh viễn. Đây là cơ chế versioning, cần giải thích rõ trong quy trình xóa dữ liệu và yêu cầu tuân thủ bảo mật.
+**Scenario D — `deleteById` succeeds, yet operators still see old versions.** On KV v2, repository deletion uses KV delete rather than permanent destroy. This is normal versioning behavior and must be accounted for in data-deletion procedures and compliance reviews.
 
-**Tình huống E — Muốn tìm theo `apiKey` ở hàng triệu entities.** Vault Repository không có query engine để index field tùy ý. Dùng database hoặc search engine thích hợp cho nhu cầu truy vấn đó; Vault vẫn có thể giữ secret được truy cập bằng ID.
+**Scenario E — Need to search by `apiKey` across millions of entities.** Vault Repository has no query engine to index arbitrary fields. Use an appropriate database or search index for querying; Vault can still hold the secrets accessed by ID.
 
-**Tình huống F — Ứng dụng bật Spring Cloud Vault và tự thêm một `VaultTemplate` mới.** Có thể phát sinh hai bean/phiên hoặc sự khác nhau về Vault endpoint, token, namespace và lifecycle. Cần xác định nguồn bean hiện có và chỉ định `vaultTemplateRef` nếu thực sự sử dụng nhiều Vault clients.
+**Scenario F — Application uses Spring Cloud Vault and also defines a new `VaultTemplate`.** This can create two beans/sessions or mismatched Vault endpoints, tokens, namespaces, and lifecycles. Identify the existing bean source and specify `vaultTemplateRef` only if multiple Vault clients are truly intentional.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. `@EnableVaultRepositories` kích hoạt những phần nào trong Spring? Nó có tạo KV mount hoặc cấp token trên Vault không?
-2. Tại sao `basePackageClasses` thường an toàn hơn `basePackages` khi đổi package Java?
-3. `@Secret(value="payment-credentials", backend="secret")` kết hợp ID `lab-01` cho key logic nào?
-4. `vaultTemplateRef` và `keyValueTemplateRef` trỏ tới hai loại bean nào?
-5. Vì sao `findById("lab-01")` có thể thành công nhưng `findAll()` lại bị từ chối bởi Vault?
-6. Khi làm việc với KV v2, tại sao ACL dùng `secret/data/...` còn quyền list cần `secret/metadata/...`?
-7. Xóa bằng `CrudRepository.deleteById` trên KV v2 có bảo đảm destroy tất cả version không?
-8. Có thể viết `findByApiKey(...)` rồi kỳ vọng Vault truy vấn như SQL không?
-9. Khi ứng dụng dùng KV v2 và có cập nhật đồng thời, `@Version` giúp tránh lỗi gì?
-10. Tại sao không nên đưa entity chứa `apiKey` trực tiếp vào một `@RestController` trả JSON?
+1. What parts of Spring does `@EnableVaultRepositories` activate? Does it create KV mounts or issue Vault tokens?
+2. Why is `basePackageClasses` generally safer than `basePackages` when refactoring Java packages?
+3. What logical key does `@Secret(value="payment-credentials", backend="secret")` combined with ID `lab-01` produce?
+4. Which two bean types do `vaultTemplateRef` and `keyValueTemplateRef` point to?
+5. Why can `findById("lab-01")` succeed while `findAll()` is rejected by Vault?
+6. When working with KV v2, why do data ACLs use `secret/data/...` while listing requires `secret/metadata/...`?
+7. Does deleting via `CrudRepository.deleteById` on KV v2 guarantee all versions are destroyed?
+8. Can you write `findByApiKey(...)` and expect Vault to query like SQL?
+9. When an application uses KV v2 with concurrent updates, what issue does `@Version` help prevent?
+10. Why should an entity containing `apiKey` never be returned directly from a `@RestController` as JSON?
 
-**Gợi ý đáp án ngắn:** (1) Quét và tạo repository proxy, không cấu hình Vault server. (2) Type-safe khi refactor. (3) `payment-credentials/lab-01`. (4) `VaultOperations` và `KeyValueOperations`. (5) Read khác list. (6) KV v2 có API path data và metadata riêng. (7) Không. (8) Không, query predicates tập trung vào ID. (9) Optimistic locking/CAS. (10) Vì nguy cơ rò rỉ secret.
+**Short answer hints:** (1) Scans and creates repository proxies; does not configure the Vault server. (2) Type-safe during refactors. (3) `payment-credentials/lab-01`. (4) `VaultOperations` and `KeyValueOperations`. (5) `read` differs from `list`. (6) KV v2 separates data and metadata API paths. (7) No. (8) No; query predicates center on ID. (9) Optimistic locking/CAS conflicts. (10) Risk of leaking secrets.
 
-## 17. Checklist hoàn thành
+## 17. Completion Checklist
 
-Một bài triển khai `@EnableVaultRepositories` được coi là đã **hoàn thành về mặt kỹ thuật** khi:
+An `@EnableVaultRepositories` setup is **technically complete** when:
 
-- [ ] Đã có dependencies Spring Vault Core và Spring Data KeyValue tương thích.
-- [ ] `VaultTemplate` hoặc `VaultOperations` bean dùng endpoint/auth/CA đúng môi trường.
-- [ ] `@EnableVaultRepositories` đặt trên cấu hình được nạp vào context.
-- [ ] Package scan bao gồm đúng repository interface và tránh trùng với các module khác.
-- [ ] Domain có `@Secret`, ID kiểu `String` và mô hình dữ liệu không làm lộ secret.
-- [ ] Đã hiểu `backend` và `value` quyết định mount/keyspace khác nhau.
-- [ ] KV v2 mount tồn tại và token workload được phép sử dụng đúng path.
-- [ ] Repository bean được inject thành công; gọi CRUD/test với dữ liệu giả trong sandbox.
-- [ ] Đã kiểm thử ít nhất một thao tác **được phép** và một thao tác **bị từ chối** bằng policy tối thiểu.
-- [ ] Đã biết `findAll/count` có thể đòi quyền `list`, `delete` không phải `destroy`.
-- [ ] Không log password/token, không trả entity bí mật trong response công khai.
-- [ ] Đã phân biệt trách nhiệm repository KV với quản lý token/lease, Transit và PKI.
+- [ ] Compatible Spring Vault Core and Spring Data KeyValue dependencies are present.
+- [ ] A `VaultTemplate` or `VaultOperations` bean is configured with the environment's endpoint/auth/CA.
+- [ ] `@EnableVaultRepositories` is placed on a configuration loaded into the Spring context.
+- [ ] Package scanning targets the exact repository interfaces without overlapping other modules.
+- [ ] Domain entities declare `@Secret`, a `String` ID, and models that do not expose secrets.
+- [ ] You understand how `backend` and `value` define the mount and keyspace separately.
+- [ ] The KV v2 mount exists and the workload token is authorized on the exact paths.
+- [ ] Repository bean injects cleanly and CRUD/tests run with dummy sandbox data.
+- [ ] At least one **permitted** operation and one **denied** operation are tested under a least-privilege policy.
+- [ ] You understand `findAll/count` may require `list`, and `delete` is not `destroy`.
+- [ ] Passwords/tokens are never logged and secret entities are never returned in public responses.
+- [ ] KV repository responsibilities are kept separate from token/lease management, Transit, and PKI.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Vault — Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html).
 - [Spring Vault — EnableVaultRepositories API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/configuration/EnableVaultRepositories.html).
@@ -730,4 +730,4 @@ Một bài triển khai `@EnableVaultRepositories` được coi là đã **hoàn
 - [HashiCorp Vault — KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv).
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2).
 
-**Kết luận:** `@EnableVaultRepositories` là điểm kết nối giữa Spring Data repository interfaces và Vault KV engine. Đăng ký đúng package, đúng `VaultTemplate`, ánh xạ đúng `@Secret`/`@Id` và cấp chính xác Vault ACL sẽ cho phép ứng dụng Java dùng CRUD theo interface. Khả năng này **không thay thế** kiểm soát danh tính workload, bảo vệ secret và quản lý vòng đời token/lease.
+**Conclusion:** `@EnableVaultRepositories` bridges Spring Data repository interfaces and the Vault KV engine. Configuring the right package scan, `VaultTemplate`, `@Secret`/`@Id` mapping, and exact Vault ACLs enables Java applications to perform CRUD through interfaces. This capability **does not replace** workload identity verification, secret protection, or token/lease lifecycle management.

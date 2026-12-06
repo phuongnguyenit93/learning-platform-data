@@ -1,29 +1,29 @@
-# Dữ liệu tĩnh, tập hợp và kiểu do người dùng định nghĩa
+# Static Data, Collections, and User-Defined Types
 
-Một nền tảng học tập có nhiều tổ chức, mỗi tổ chức sở hữu hàng nghìn khóa học. Mỗi khóa học có danh sách nhãn, thứ tự các bài học và các tùy chọn hiển thị. Thông tin **tên tổ chức** hoặc **đầu mối liên hệ** lại dùng chung cho mọi khóa học của tổ chức. Khi lưu vào Apache Cassandra, có ba công cụ dễ bị nhầm lẫn: **static column** để lưu thông tin ở cấp partition, **collection** như set/list/map để lưu một nhóm giá trị, và **user-defined type (UDT)** để mô tả một cấu trúc có nhiều trường.
+A learning platform has many organizations, each owning thousands of courses. Each course has a set of tags, an ordered list of lessons, and display preferences. Meanwhile, the **organization name** or **primary contact** is shared across all courses of that organization. When storing this in Apache Cassandra, three tools are easy to confuse: a **static column** to store partition-level data, a **collection** such as set/list/map to store a group of values, and a **user-defined type (UDT)** to describe a multi-field structure.
 
-Ba công cụ này không tạo quan hệ đối tượng như ORM của cơ sở dữ liệu quan hệ. Chúng là các lựa chọn **mô hình dữ liệu CQL** với hệ quả rất cụ thể: một static column tồn tại một lần cho partition; collection có chi phí về kích thước và cập nhật; UDT có thể được lưu dưới dạng **frozen** hoặc **non-frozen**, quyết định có thể sửa riêng từng trường hay không.
+These three tools do not create object relationships like an ORM on a relational database. They are **CQL data-modeling choices** with very specific consequences: a static column exists once per partition; collections carry sizing and update costs; and UDTs can be stored as **frozen** or **non-frozen**, determining whether individual fields can be updated independently.
 
-Bài thuộc chương **Cassandra căn bản** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong lộ trình ứng dụng Java truy cập NoSQL document, key-value, wide-column và graph với MongoDB, Redis, Cassandra và Neo4j, bài này tập trung vào **Cassandra CQL và Java Driver 4.x**. Mục tiêu không chỉ là biết cú pháp, mà là chọn cách lưu đáp ứng access pattern, tính nhất quán, giới hạn partition, tuổi thọ dữ liệu và xử lý lỗi.
+This lesson belongs to the **Cassandra Foundations** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Within the track covering Java access to NoSQL document, key-value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j, this lesson focuses on **Cassandra CQL and Java Driver 4.x**. The goal is not merely knowing syntax, but choosing storage structures that satisfy access patterns, consistency, partition bounds, data lifecycles, and error handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **partition key**, **clustering column**, cột thường và **STATIC column**.
-- Hiểu vì sao static column thuộc **toàn partition**, không thuộc một clustering row.
-- Dùng **set**, **list** và **map** phù hợp với thao tác đọc/ghi, nhận diện vấn đề thứ tự, trùng phần tử và cập nhật đồng thời.
-- Phân biệt **frozen collection/UDT** với dạng không frozen.
-- Định nghĩa **CREATE TYPE**, dùng **frozen<UDT>** hoặc UDT có thể sửa từng field, và đánh giá thay đổi schema.
-- Đọc/ghi collection và UDT bằng **CqlSession**, **PreparedStatement**, **Row**, **UdtValue** trong Java.
-- Kiểm soát TTL, tombstone, paging, idempotency và những giả định sai về transaction/batch.
+- Distinguish **partition key**, **clustering column**, regular column, and **STATIC column**.
+- Explain why a static column belongs to the **entire partition**, not to an individual clustering row.
+- Use **set**, **list**, and **map** appropriately for reads/writes, spotting ordering issues, duplicate elements, and concurrent updates.
+- Distinguish **frozen collections/UDTs** from non-frozen ones.
+- Define **CREATE TYPE**, use **frozen<UDT>** or field-updatable UDTs, and plan schema changes.
+- Read and write collections and UDTs in Java using **CqlSession**, **PreparedStatement**, **Row**, and **UdtValue**.
+- Control TTL, tombstones, paging, idempotency, and avoid false assumptions about transactions/batches.
 
-## 1. Nhắc lại: partition là ranh giới mô hình quan trọng nhất
+## 1. Recap: Partition Is the Most Important Modeling Boundary
 
-Trong Cassandra, dữ liệu được tổ chức theo **keyspace → table → partition → clustering rows**. Khóa chính (**PRIMARY KEY**) có thể gồm hai phần:
+In Cassandra, data is organized as **keyspace → table → partition → clustering rows**. The primary key (**PRIMARY KEY**) can consist of two parts:
 
-- **Partition key:** quyết định nhóm dữ liệu được phân phối, xác định partition.
-- **Clustering columns:** quyết định cách sắp thứ tự và định danh các row **bên trong partition**.
+- **Partition key:** determines the distribution group and identifies the partition.
+- **Clustering columns:** determine row ordering and row identity **within the partition**.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE course_by_org (
@@ -34,7 +34,7 @@ CREATE TABLE course_by_org (
 );
 ~~~
 
-Trong bảng này, **org_id** là partition key và **course_id** là clustering column. Tất cả các khóa học của cùng **org_id** thuộc một logical partition; mỗi **course_id** là một clustering row khác nhau.
+In this table, **org_id** is the partition key and **course_id** is the clustering column. All courses sharing the same **org_id** belong to one logical partition; each **course_id** is a distinct clustering row.
 
 ~~~mermaid
 flowchart TB
@@ -47,41 +47,41 @@ flowchart TB
     P2 --> R5["Row course_id = C5"]
 ~~~
 
-Thiết kế tốt thường bắt đầu từ **truy vấn cần thực hiện**, chứ không mô hình hóa mọi quan hệ rồi kỳ vọng Cassandra tự join. Nếu request luôn “lấy danh sách khóa học theo tổ chức”, khóa **org_id** có thể phù hợp. Nhưng nếu một tổ chức có hàng chục triệu khóa học, một partition chứa toàn bộ có thể trở thành **large/hot partition**: phải cân nhắc bucket theo thời gian, nhóm, cấp độ hoặc cách phân đoạn phù hợp.
+Good design always starts from **the queries to execute**, rather than modeling every relationship and expecting Cassandra to join them automatically. If requests always "list courses by organization," keying on **org_id** can work well. However, if an organization has tens of millions of courses, a single partition holding all of them becomes a **large/hot partition**: you must consider bucketing by time, group, level, or another sharding boundary.
 
-Trong những phần dưới, ta thêm **STATIC**, **collection** và **UDT** vào cùng bảng này để nhìn rõ phạm vi của chúng.
+In the sections below, we add **STATIC**, **collections**, and **UDTs** to this same table to examine their exact scopes.
 
-## 2. Static column là gì?
+## 2. What Is a Static Column?
 
-Một **static column** có **một giá trị logic dùng chung cho mọi clustering row trong cùng partition**. Đây không phải từ khóa **static** của Java và cũng không phải biến toàn cục cho toàn bảng.
+A **static column** holds **one logical value shared across all clustering rows in the same partition**. It is not Java's **static** keyword, nor is it a global variable across the entire table.
 
-Giả sử tổ chức A có ba khóa học:
+Suppose organization A has three courses:
 
 ~~~text
 org_id = A
-  org_name = "Academy A"         (giá trị chung)
+  org_name = "Academy A"         (shared value)
   course C1: title = "Java"
   course C2: title = "Redis"
   course C3: title = "Cassandra"
 ~~~
 
-Nếu **org_name** là cột thường, mỗi row có thể cần lưu tên tổ chức và các bản ghi có thể không đồng nhất. Nếu đó là một static column, Cassandra lưu/diễn giải giá trị ở cấp partition, và query lấy các row sẽ nhìn thấy cùng giá trị cho mỗi course trong partition.
+If **org_name** were a regular column, every row would store the organization name and records could drift out of sync. As a static column, Cassandra stores/interprets the value at the partition level, and queries reading rows see the same value for every course in the partition.
 
-| Loại cột | Ví dụ | Phạm vi logic | Điều xảy ra khi sửa |
+| Column kind | Example | Logical scope | What happens on update |
 | --- | --- | --- | --- |
-| **Partition key** | org_id | Định danh partition | Không cập nhật như cột thường |
-| **Clustering column** | course_id | Định danh/thứ tự row bên trong partition | Không sửa tại chỗ như cột thường |
-| **Regular column** | title, tags | Một clustering row | Chỉ row có khóa đầy đủ bị ảnh hưởng |
-| **Static column** | org_name, org_contact | Toàn partition org_id | Mọi row trong partition quan sát cùng giá trị mới theo consistency được dùng |
+| **Partition key** | org_id | Identifies the partition | Cannot be updated in place like a regular column |
+| **Clustering column** | course_id | Identifies/orders rows within the partition | Cannot be modified in place like a regular column |
+| **Regular column** | title, tags | One clustering row | Only the row matching the full key is affected |
+| **Static column** | org_name, org_contact | Entire org_id partition | All rows in the partition observe the new value per chosen consistency |
 
-**Điều kiện quan trọng:** static columns phù hợp với bảng có clustering columns. Trong thiết kế table không có clustering column, việc khai báo STATIC không có ý nghĩa và thường không được CQL chấp nhận. Static column cũng không dùng làm partition key/clustering key.
+**Important prerequisite:** static columns belong on tables that have clustering columns. In a table design with no clustering column, declaring STATIC makes no sense and is normally rejected by CQL. Static columns also cannot serve as partition key or clustering key components.
 
-### 2.1. Tạo keyspace, type và bảng minh họa
+### 2.1. Creating the Keyspace, Type, and Illustrative Table
 
-Trong môi trường học cục bộ, có thể dùng replication factor 1:
+In a local learning environment, replication factor 1 may be used:
 
 ~~~sql
--- Chỉ minh họa cho môi trường học đơn node.
+-- Illustrative ONLY for a single-node learning setup.
 CREATE KEYSPACE IF NOT EXISTS academy
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -111,11 +111,11 @@ CREATE TABLE IF NOT EXISTS course_by_org (
 );
 ~~~
 
-**Không sao chép SimpleStrategy RF=1 làm cấu hình production.** Trong cluster nhiều datacenter, chọn chiến lược replication như **NetworkTopologyStrategy**, số replica và consistency level theo kiến trúc/khả năng chịu lỗi thực tế.
+**Never copy SimpleStrategy RF=1 as a production configuration.** In multi-datacenter clusters, choose a strategy such as **NetworkTopologyStrategy**, replica counts, and consistency levels matching real architecture and fault-tolerance needs.
 
-Hai cột **org_name** và **org_contact** ở trên là STATIC. Các cột **tags**, **lesson_order**, **preferences** thuộc mỗi clustering row. **contact_info** là một UDT đã được khai báo; **frozen<contact_info>** lưu giá trị như một đơn vị, sẽ được giải thích ở phần sau.
+Both **org_name** and **org_contact** above are STATIC. **tags**, **lesson_order**, and **preferences** belong to each clustering row. **contact_info** is a declared UDT; **frozen<contact_info>** stores the value as a single unit, explained later.
 
-### 2.2. Ghi static column chỉ bằng partition key
+### 2.2. Writing a Static Column Using Only the Partition Key
 
 ~~~sql
 UPDATE academy.course_by_org
@@ -123,9 +123,9 @@ SET org_name = 'Academy A'
 WHERE org_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Với câu UPDATE này, không cần cung cấp **course_id** vì đang ghi **chỉ cột static** của partition. Nếu UPDATE cột regular như **title** hoặc **tags**, thông thường phải có đủ khóa định danh clustering row.
+In this UPDATE, **course_id** is not needed because it writes **only a static column** for the partition. Updating a regular column like **title** or **tags** normally requires supplying the full clustering row key.
 
-Tiếp theo, thêm hai khóa học:
+Next, insert two courses:
 
 ~~~sql
 INSERT INTO academy.course_by_org
@@ -133,9 +133,9 @@ INSERT INTO academy.course_by_org
 VALUES (
     11111111-1111-4111-8111-111111111111,
     22222222-2222-4222-8222-222222222222,
-    'Java với Cassandra',
+    'Java with Cassandra',
     {'java', 'cassandra'},
-    ['CQL căn bản', 'Data modeling'],
+    ['CQL basics', 'Data modeling'],
     {'language': 'vi', 'visibility': 'public'}
 );
 
@@ -144,14 +144,14 @@ INSERT INTO academy.course_by_org
 VALUES (
     11111111-1111-4111-8111-111111111111,
     33333333-3333-4333-8333-333333333333,
-    'Redis và cache',
+    'Redis and caching',
     {'java', 'redis'},
-    ['Redis key', 'Redis TTL'],
+    ['Redis keys', 'Redis TTL'],
     {'language': 'vi'}
 );
 ~~~
 
-Đọc partition:
+Reading the partition:
 
 ~~~sql
 SELECT org_id, course_id, org_name, title, tags
@@ -159,58 +159,58 @@ FROM academy.course_by_org
 WHERE org_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Về mặt logic, cả hai row khóa học đều thấy **org_name = 'Academy A'** dù giá trị static không được lặp lại thành hai cột regular độc lập.
+Logically, both course rows expose **org_name = 'Academy A'** even though the static value is not duplicated as two independent regular cells.
 
 ~~~text
 org_id    course_id    org_name       title
-A         C1           Academy A      Java với Cassandra
-A         C2           Academy A      Redis và cache
+A         C1           Academy A      Java with Cassandra
+A         C2           Academy A      Redis and caching
 ~~~
 
-Đây là bảng trình bày khái niệm, không phải kết quả copy nguyên từ cqlsh. Thứ tự row thực tế phụ thuộc clustering order; trong ví dụ là theo **course_id**.
+This is a conceptual table, not literal cqlsh output. Actual row order depends on clustering order—in this example, ordered by **course_id**.
 
-### 2.3. Static data có thể tồn tại khi chưa có clustering row
+### 2.3. Static Data Can Exist Without Any Clustering Rows
 
-Cassandra có thể duy trì giá trị static cho một partition ngay cả khi chưa tồn tại row course bình thường. Khi truy vấn, tùy nội dung partition và phiên bản/semantics đọc, có thể gặp một kết quả biểu diễn **static-only partition** với clustering columns không có giá trị. Vì vậy, **không suy rằng kết quả SELECT một partition có static nghĩa là tồn tại ít nhất một khóa học**.
+Cassandra can hold static values for a partition even when no regular course rows exist yet. On query, depending on partition contents and version/read semantics, you may receive a row representing a **static-only partition** with null clustering columns. Therefore, **never assume a non-empty SELECT result on a partition with static columns means at least one course exists**.
 
-Tương tự, xóa row course cuối cùng **không tự đồng nghĩa** xóa org_name/org_contact. Nếu nghiệp vụ xóa cả tổ chức, cần xử lý dữ liệu static và các row theo phạm vi xóa đã định.
+Similarly, deleting the last course row **does not automatically delete** org_name/org_contact. If business logic deletes an entire organization, handle static data and rows across the defined deletion scope explicitly.
 
-## 3. Khi nào nên dùng static column?
+## 3. When Should You Use Static Columns?
 
-**Dùng STATIC khi thông tin thực sự chung và cùng vòng đời với partition**, và đa số query theo partition cần đọc thông tin đó.
+**Use STATIC when data truly shares the partition's scope and lifecycle**, and most partition queries need that data.
 
-| Tình huống | STATIC phù hợp? | Lý do |
+| Situation | Is STATIC appropriate? | Reason |
 | --- | --- | --- |
-| Tên tổ chức hiển thị cùng mọi khóa học của tổ chức | Có thể | Giá trị được chia sẻ trong cùng org_id partition |
-| Tên từng khóa học | Không | Khác theo course_id |
-| Tổng số khóa học được tính động và cập nhật thường xuyên | Cần cân nhắc | Static không tự tính toán, cập nhật cạnh tranh và consistency có thể phức tạp |
-| Địa chỉ liên hệ chung cho tổ chức | Có thể | Dùng một UDT static nếu cùng lifecycle |
-| Danh sách mọi user của một tổ chức rất lớn | Không nên nhét vào một static collection | Có nguy cơ collection/partition quá lớn và contention |
-| Thông tin toàn bộ ứng dụng, chung mọi tổ chức | Không | Static chỉ chung trong một partition, không phải toàn bảng |
+| Organization name displayed alongside all its courses | Possibly | Value is shared across the org_id partition |
+| Individual course title | No | Varies per course_id |
+| Dynamically computed, frequently updated course count | Needs care | Static does not auto-compute; concurrent updates and consistency get tricky |
+| Shared contact info for the organization | Possibly | Works as a static UDT if sharing the same lifecycle |
+| List of all users of a massive organization | Do not cram into a static collection | Risks oversized collections/partitions and contention |
+| App-wide configuration shared across all organizations | No | Static is shared within one partition, not table-wide |
 
-**Static không phải cache đồng bộ đa bảng.** Nếu bảng **course_by_org** và **course_by_category** đều lưu org_name, thay đổi ở một bảng không tự cập nhật bảng còn lại. Cassandra khuyến khích mô hình theo truy vấn và đôi khi chấp nhận dữ liệu lặp; ứng dụng phải xác định cơ chế đồng bộ/projection, cập nhật có idempotency và đối soát.
+**Static is not a cross-table synchronized cache.** If both **course_by_org** and **course_by_category** store org_name, updating one does not automatically update the other. Cassandra encourages query-driven modeling and intentional duplication; the application must define projection sync, idempotent updates, and reconciliation.
 
-### 3.1. Static column và các bất biến
+### 3.1. Static Columns and Invariants
 
-Một phép UPDATE static là thao tác ghi của Cassandra theo khóa partition, không tự tạo transaction nhiều bảng. Nếu request thay org_name trong Cassandra rồi cập nhật MongoDB hoặc Redis cache, **không có rollback xuyên engine mặc định**. Có thể dùng outbox/workflow, cập nhật cache sau commit và xử lý event trùng theo operationId.
+A static UPDATE is a Cassandra write scoped to one partition key; it does not create a multi-table transaction. If a request updates org_name in Cassandra and also updates MongoDB or a Redis cache, **there is no default cross-engine rollback**. Use outboxes/workflows, post-commit cache invalidation, and operationId-based deduplication.
 
-Không nhầm “mọi row trong một partition thấy cùng static value” với “mọi client trên mọi replica lập tức đọc cùng giá trị”. Read/write consistency level, replication, thời gian và lỗi node vẫn ảnh hưởng quan sát.
+Do not confuse "every row in a partition sees the same static value" with "every client across every replica immediately reads the same value." Read/write consistency levels, replication, timing, and node failures still govern visibility.
 
-## 4. Collection: set, list và map giải quyết ba nhu cầu khác nhau
+## 4. Collections: Set, List, and Map Solve Three Distinct Needs
 
-Cassandra hỗ trợ collection types như **set<T>**, **list<T>** và **map<K,V>** trong CQL. Chúng thích hợp cho **tập hợp nhỏ, có giới hạn, thuộc cùng vòng đời với một row**.
+Cassandra supports CQL collection types such as **set<T>**, **list<T>**, and **map<K,V>**. They are suited for **small, bounded groups sharing a row's lifecycle**.
 
-| Kiểu CQL | Ý nghĩa logic | Ví dụ | Truy cập/cập nhật phù hợp |
+| CQL type | Logical meaning | Example | Suitable access/updates |
 | --- | --- | --- | --- |
-| **set<text>** | Tập phần tử không trùng, không có thứ tự nghiệp vụ | Nhãn của khóa học | Thêm/xóa thành viên |
-| **list<text>** | Danh sách có thứ tự, có thể có trùng giá trị | Thứ tự bài học | Đọc cả danh sách, append/prepend có kiểm soát |
-| **map<text,text>** | Key → value, mỗi map key duy nhất | Tùy chọn giao diện | Đọc/ghi/xóa theo key |
+| **set<text>** | Unique elements, no business ordering | Course tags | Add/remove membership |
+| **list<text>** | Ordered list, duplicates allowed | Lesson order | Read whole list, controlled append/prepend |
+| **map<text,text>** | Key → value, unique map keys | UI preferences | Read/write/delete by key |
 
-Các collection này **không phải quan hệ một-nhiều vô hạn** và không tạo công cụ truy vấn thứ cấp miễn phí. Một tập hợp có hàng triệu phần tử hoặc cập nhật cạnh tranh tần suất cao thường cần **table riêng theo access pattern**.
+These collections are **not unbounded one-to-many relationships** and do not provide free secondary query engines. A collection holding millions of items or facing high-frequency concurrent writes usually belongs in a **separate access-pattern table**.
 
-### 4.1. Set: thành viên duy nhất, không có thứ tự nghiệp vụ
+### 4.1. Set: Unique Membership, No Business Order
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE academy.course_by_org
@@ -219,7 +219,7 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Xóa thành viên:
+Removing elements:
 
 ~~~sql
 UPDATE academy.course_by_org
@@ -228,26 +228,26 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Set không giữ thứ tự nghiệp vụ “tag nào được thêm trước”. Nếu cần thứ tự hiển thị, lưu một thứ tự có ý nghĩa trong dữ liệu khác hoặc chọn mô hình phù hợp. **Không dựa vào thứ tự iteration của Set** khi render UI hoặc tính chữ ký dữ liệu.
+Sets do not preserve a business "insertion order" for tags. If display order matters, store an explicit ordering elsewhere or adjust the model. **Never rely on Set iteration order** when rendering UI or computing data signatures.
 
-Một set update theo phép hợp hoặc trừ là thay đổi trên collection thuộc row, không phải bảo đảm mọi phép kiểm tra nghiệp vụ **read → decide → write** đều nguyên tử khi có các request khác chạy đồng thời. Nếu cập nhật phụ thuộc condition, phải dùng cơ chế có điều kiện phù hợp hoặc điều chỉnh mô hình.
+Set union or subtraction mutates the row's collection, but does not make a business **read → decide → write** check atomic across concurrent requests. If an update depends on a condition, use conditional mechanisms or redesign the model.
 
-### 4.2. List: có thứ tự nhưng phải cẩn trọng với concurrent append
+### 4.2. List: Ordered, but Watch Out for Concurrent Appends
 
 ~~~sql
 UPDATE academy.course_by_org
-SET lesson_order = lesson_order + ['Tối ưu truy vấn']
+SET lesson_order = lesson_order + ['Query optimization']
 WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-**List** có thứ tự và có thể chứa các giá trị trùng nhau. Tuy nhiên, thao tác **append** có thể không idempotent: nếu Cassandra đã thêm phần tử nhưng response mất, retry cùng lệnh có thể thêm trùng. Các thao tác thay/xóa theo vị trí còn có chi phí và rủi ro khi nhiều writer cùng sửa danh sách.
+**Lists** are ordered and allow duplicate elements. However, **append** is not automatically idempotent: if Cassandra applies the element and the response drops, retrying the exact command appends a duplicate. Positional updates or deletes also carry costs and races under concurrent writers.
 
-Nếu yêu cầu “bài học thứ ba có vị trí 3 và có thể sắp xếp lại bởi nhiều người”, mô hình một **table theo course_id với position/clustering key** thường dễ kiểm soát hơn một list vô hạn bị sửa liên tục.
+If the requirement is "lesson three sits at position 3 and can be reordered by multiple authors," a **table keyed by course_id with a position/clustering key** is usually far easier to control than a continuously edited list.
 
-**Không dùng list chỉ vì Java có List.** CQL list phù hợp với danh sách ngắn, có giới hạn và pattern cập nhật tương thích. Nếu chỉ muốn kiểm tra membership, set thường rõ nghĩa hơn.
+**Do not choose list just because Java uses List.** CQL lists fit short, bounded sequences with compatible update patterns. If you only need membership checks, a set is cleaner.
 
-### 4.3. Map: một tập trường có tên động, không phải JSON document
+### 4.3. Map: A Dynamic Named-Field Group, Not a JSON Document
 
 ~~~sql
 UPDATE academy.course_by_org
@@ -256,7 +256,7 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Xóa một map entry:
+Deleting a map entry:
 
 ~~~sql
 DELETE preferences['theme']
@@ -265,16 +265,16 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-**Map** phù hợp cho một nhóm key có giới hạn và kiểu value đồng nhất, ví dụ language/theme/visibility. Nó **không tự thay thế JSON** có kiểu field khác nhau, nested object sâu hoặc cơ chế truy vấn tùy ý theo thuộc tính.
+**Map** suits a bounded set of keys with uniform value types, such as language, theme, or visibility. It **does not replace JSON** with mixed field types, deeply nested objects, or arbitrary attribute querying.
 
-Nếu key thực chất là một entity có lifecycle riêng, chẳng hạn **permissionId → permissionDocument**, hoặc số phần tử tăng không giới hạn, nên cân nhắc table riêng thay vì một map khổng lồ.
+If keys actually represent entities with independent lifecycles—such as **permissionId → permissionDocument**—or grow without bound, consider a dedicated table instead of a giant map.
 
-## 5. Non-frozen và frozen collection khác nhau ở đâu?
+## 5. How Do Non-Frozen and Frozen Collections Differ?
 
-Cassandra có khái niệm **frozen** cho collection và một số kiểu phức hợp. Hãy hiểu qua hai cách biểu diễn:
+Cassandra provides **frozen** for collections and certain composite types. Compare the two declarations:
 
 ~~~sql
--- Các cột minh họa, không thêm vào bảng mẫu tự động.
+-- Illustrative columns, not added automatically to the sample table.
 tags set<text>
 settings map<text, text>
 
@@ -282,29 +282,29 @@ tags_snapshot frozen<set<text>>
 settings_snapshot frozen<map<text, text>>
 ~~~
 
-Về mặt thao tác:
+Operationally:
 
-- **Non-frozen collection:** CQL có thể hỗ trợ cập nhật thành viên/entry riêng, ví dụ **tags = tags + {...}** hoặc **preferences['theme'] = 'dark'**.
-- **Frozen collection:** toàn tập giá trị được xem như **một giá trị** ở phạm vi lưu trữ/cập nhật. Muốn đổi nội dung, thường phải ghi lại **toàn bộ collection**, không sửa riêng entry như non-frozen.
+- **Non-frozen collection:** CQL supports element/entry-level updates, such as **tags = tags + {...}** or **preferences['theme'] = 'dark'**.
+- **Frozen collection:** the entire collection is treated as **a single value** for storage and updates. Changing its content requires rewriting the **entire collection**, not mutating individual entries like non-frozen.
 
-| Câu hỏi | Non-frozen | Frozen |
+| Question | Non-frozen | Frozen |
 | --- | --- | --- |
-| Cập nhật một map entry | Có thể dùng cú pháp phần tử theo hỗ trợ CQL | Không cập nhật riêng entry, thay toàn giá trị |
-| Thêm một phần tử set | Có thể dùng phép hợp | Thường thay cả collection |
-| Cách xử lý lưu trữ | Thành viên/entry có thể được xử lý theo cell | Giá trị được xem như một đơn vị |
-| TTL/xóa và tombstone | Có thể phát sinh theo thành viên/cell | Toàn giá trị thường theo cùng TTL/cell |
-| Tác động khi cập nhật lớn | Có thể nhỏ hơn nếu sửa đúng entry | Ghi lại toàn cấu trúc, tốn băng thông và CPU |
-| Dùng trong một kiểu khác làm nested value hoặc key | Cần xét cú pháp và khả năng hỗ trợ | Frozen thường cần thiết ở nhiều cấu trúc lồng nhau |
+| Updating a single map entry | Supported via element syntax per CQL | Cannot update one entry; replaces entire value |
+| Adding a single set item | Supported via union operation | Typically replaces whole collection |
+| Storage representation | Members/entries handled as cells | Whole value treated as one unit |
+| TTL/deletions and tombstones | Can occur per member/cell | Whole value generally shares one TTL/cell |
+| Cost on large updates | Lower if editing one entry | Rewrites entire structure, costing bandwidth and CPU |
+| Nesting inside another type or key | Subject to syntax/support constraints | Frozen is often required in nested structures |
 
-**Frozen không đồng nghĩa dữ liệu bất biến về nghiệp vụ.** Nó vẫn có thể được thay bằng một giá trị mới; khác biệt là **độ hạt cập nhật**.
+**Frozen does not mean business-immutable data.** It can still be replaced with a new value; the difference is **update granularity**.
 
-Không nên chọn frozen chỉ vì “nhanh hơn”. Nếu mỗi lần sửa phải thay một map 10.000 entry, chi phí serialization và write amplification có thể rất lớn. Nếu collection nhỏ, gần như không bao giờ sửa từng phần, frozen có thể đơn giản hơn.
+Do not choose frozen blindly assuming it is "faster." If every edit must rewrite a 10,000-entry map, serialization and write amplification can be huge. If a collection is small and rarely updated piecemeal, frozen can be simpler.
 
-## 6. TTL và tombstone với collection
+## 6. TTL and Tombstones with Collections
 
-Cassandra có **TTL** gắn với dữ liệu được ghi. Với các collection non-frozen, dữ liệu thành viên/entry có thể có semantics TTL theo từng mutation/cell; với frozen value, vòng đời thường gắn với toàn giá trị được ghi.
+Cassandra attaches **TTL** to written data. With non-frozen collections, member/entry values can carry TTL semantics per mutation/cell; with frozen values, the lifecycle generally applies to the entire written value.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE academy.course_by_org USING TTL 3600
@@ -313,19 +313,19 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Giá trị entry vừa ghi có TTL theo cú pháp và phiên bản được hỗ trợ; nó không mặc nhiên gia hạn **tất cả** map entries hoặc các cột khác của row. Với Cassandra, TTL không giống Redis **EXPIRE key**:
+The newly written entry carries TTL per supported syntax and version; it does not automatically refresh **all** map entries or other row columns. In Cassandra, TTL is not Redis **EXPIRE key**:
 
-- Một row có thể có những cell với hạn khác nhau.
-- TTL hết hạn tạo dấu xóa/tombstone theo cơ chế lưu trữ, có thể ảnh hưởng read và compaction.
-- Xóa/ghi lại collection lớn nhiều lần có thể tạo nhiều tombstone và áp lực lưu trữ.
-- Không được coi “giá trị không còn xuất hiện trong query” là “byte dữ liệu đã được xóa khỏi mọi SSTable hoặc backup”.
-- Nếu dữ liệu buộc phải có lifecycle thống nhất, cần thiết kế cách ghi/gia hạn toàn bộ trường liên quan.
+- One row can have cells with differing expirations.
+- TTL expiration produces deletion markers/tombstones in storage, affecting reads and compaction.
+- Repeatedly deleting/rewriting large collections generates many tombstones and storage pressure.
+- Never equate "value no longer shows up in queries" with "bytes have been scrubbed from all SSTables and backups."
+- If fields must share one lifecycle, write and refresh all related fields together by design.
 
-Giữ **collection có kích thước hữu hạn**. Nếu tag/map/list tăng hàng chục nghìn phần tử và được cập nhật thường xuyên, việc ghi/xóa từng phần có thể làm partition và tombstone trở nên khó kiểm soát. Hãy dùng metrics, truy vấn theo access pattern và cách tổ chức thành nhiều row khi cần.
+Keep **collections bounded in size**. If a tag/map/list grows to tens of thousands of items and changes frequently, partial writes/deletes can make partitions and tombstones unmanageable. Use metrics, access-pattern queries, and multi-row layouts when needed.
 
-## 7. UDT: khai báo một nhóm trường có tên và kiểu rõ ràng
+## 7. UDT: Declaring a Named, Typed Group of Fields
 
-**User-Defined Type (UDT)** giúp định nghĩa kiểu composite trong keyspace. Với:
+A **User-Defined Type (UDT)** defines a composite type within a keyspace. With:
 
 ~~~sql
 CREATE TYPE academy.contact_info (
@@ -334,7 +334,7 @@ CREATE TYPE academy.contact_info (
 );
 ~~~
 
-một giá trị UDT có dạng logic:
+a UDT value has the logical shape:
 
 ~~~text
 contact_info {
@@ -343,17 +343,17 @@ contact_info {
 }
 ~~~
 
-UDT hữu ích cho một cấu trúc **nhỏ, có ý nghĩa, được dùng cùng nhau**, ví dụ địa chỉ, thông tin liên hệ hoặc một nhóm thông số. Nó không tạo một bảng độc lập, không có primary key riêng và không được truy vấn/join như một entity tách biệt.
+UDTs are useful for **small, cohesive structures used together**, such as an address, contact info, or parameter bundle. A UDT does not create an independent table, has no primary key of its own, and cannot be queried or joined as a separate entity.
 
-### 7.1. Ghi frozen UDT vào static column
+### 7.1. Writing a Frozen UDT into a Static Column
 
-Bảng **academy.course_by_org** đã có:
+Our **academy.course_by_org** table has:
 
 ~~~sql
 org_contact frozen<contact_info> static
 ~~~
 
-Câu ghi:
+Write statement:
 
 ~~~sql
 UPDATE academy.course_by_org
@@ -364,13 +364,13 @@ SET org_contact = {
 WHERE org_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Vì **org_contact** là static nên chỉ cần **org_id**. Vì kiểu là **frozen<contact_info>**, thay một email thông thường phải ghi lại **giá trị UDT đầy đủ**, không cập nhật riêng **org_contact.contact_email** ở trường hợp này.
+Because **org_contact** is static, only **org_id** is required. Because its type is **frozen<contact_info>**, changing just the email normally requires rewriting the **entire UDT value**, rather than updating **org_contact.contact_email** alone.
 
-Khi đọc nhiều course trong partition, tất cả có thể trả cùng org_contact theo mức consistency đang dùng. Nếu đầu mối liên hệ thực chất thuộc **từng course**, thì khai báo static là sai mô hình: đặt nó thành cột thường hoặc bảng khác.
+Reading multiple courses in the partition returns the same org_contact per the active consistency level. If contact info actually varies **per course**, declaring it static is the wrong model: make it a regular column or a separate table.
 
-### 7.2. UDT non-frozen: cập nhật từng field khi được hỗ trợ
+### 7.2. Non-Frozen UDT: Updating Individual Fields Where Supported
 
-Ví dụ một bảng hồ sơ khác:
+Example in another profile table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS academy.user_by_org (
@@ -382,7 +382,7 @@ CREATE TABLE IF NOT EXISTS academy.user_by_org (
 );
 ~~~
 
-Với UDT **non-frozen** ở cột **contact**, có thể dùng cú pháp cập nhật field theo CQL/phiên bản hỗ trợ:
+With a **non-frozen** UDT in the **contact** column, field-level update syntax can be used where supported by CQL/version:
 
 ~~~sql
 UPDATE academy.user_by_org
@@ -391,49 +391,49 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND user_id = 44444444-4444-4444-8444-444444444444;
 ~~~
 
-Điều này sửa field trong UDT của **một user row**, không tự làm thay đổi **org_contact** static ở bảng course. Nếu có cùng thông tin được nhân bản ở nhiều bảng, cần cơ chế đồng bộ chủ động.
+This modifies the UDT field on **one user row** without automatically altering static **org_contact** in the course table. If shared information is replicated across tables, build explicit synchronization.
 
-### 7.3. Frozen UDT và non-frozen UDT: nên chọn thế nào?
+### 7.3. Frozen UDT vs. Non-Frozen UDT: How to Choose?
 
-| Yêu cầu | Frozen UDT | Non-frozen UDT |
+| Requirement | Frozen UDT | Non-frozen UDT |
 | --- | --- | --- |
-| Cấu trúc nhỏ, luôn đọc/ghi cả object | Thường phù hợp | Có thể nhưng không cần thiết |
-| Cập nhật một field thường xuyên | Phải ghi lại toàn UDT | Có thể sửa field theo CQL |
-| Dùng trong collection phức hợp | Frozen thường giúp biểu diễn nested value phù hợp | Có giới hạn tùy CQL/version |
-| Dùng làm thành phần key khi loại dữ liệu được phép | Thường cần frozen | Không dùng tùy tiện non-frozen làm key |
-| Schema thay đổi nhiều/khó migration | Cần thận trọng | Cũng cần thận trọng |
+| Small structure, always read/written whole | Usually appropriate | Possible, though unnecessary |
+| Frequently updating a single field | Must rewrite the entire UDT | Can update individual fields via CQL |
+| Used inside complex collections | Frozen enables cleaner nested representation | Limited depending on CQL/version |
+| Used as part of a key where data type allowed | Usually requires frozen | Avoid non-frozen as keys arbitrarily |
+| Frequent/hard schema changes | Handle with care | Handle with care too |
 
-**UDT không phải “Java class được lưu trực tiếp”.** Driver phải mã hóa nó theo định nghĩa kiểu CQL của keyspace. Đổi tên Java record không tự đổi schema UDT; đổi schema UDT cũng không tự sửa tất cả serializer hoặc Java mapping.
+**A UDT is not a "directly persisted Java class."** The driver must encode it using the keyspace's CQL type metadata. Renaming a Java record does not change the UDT schema, nor does altering a UDT schema automatically fix every serializer or Java mapper.
 
-## 8. Khi nào không nên dùng UDT?
+## 8. When Should You Avoid UDTs?
 
-Không dùng UDT nếu thực thể có **định danh, lịch sử, vòng đời hoặc truy vấn riêng**. Ví dụ:
+Do not use a UDT if the entity has its **own identity, history, lifecycle, or independent queries**. For example:
 
-- Một customer có thể có 5.000 địa chỉ, thay đổi và được tra cứu riêng: có thể nên có table **address_by_customer**.
-- Khách hàng có nhiều contact với quyền, trạng thái, TTL riêng: không nhét mọi contact vào một UDT lớn.
-- Cần phân trang danh sách các permission theo thời gian: table theo partition/clustering phù hợp hơn map/UDT lớn.
-- Cần query theo contact_email trên toàn hệ: UDT không tạo secondary index/query engine miễn phí.
+- A customer can have 5,000 addresses modified and looked up individually: a dedicated **address_by_customer** table is likely better.
+- Customers have multiple contacts with separate permissions, statuses, and TTLs: do not stuff all contacts into one large UDT.
+- Paginating a list of permissions over time: a partitioned/clustered table beats a huge map/UDT.
+- Querying system-wide by contact_email: UDTs do not provide free secondary indexes or search engines.
 
-UDT thích hợp với **value object** nhỏ; collection thích hợp với **nhóm nhỏ**; static thích hợp với **thuộc tính chung cấp partition**. Cả ba không thay thế việc thiết kế key/table theo truy vấn.
+UDTs fit small **value objects**; collections fit **small groups**; static fits **partition-wide shared attributes**. None of the three replaces query-driven key and table design.
 
-## 9. Java Driver 4.x: dùng kiểu phù hợp với CQL
+## 9. Java Driver 4.x: Matching Java Types to CQL
 
-Với Apache Cassandra Java Driver 4.x (gói **com.datastax.oss.driver.api.core**), ứng dụng tạo **CqlSession** khi khởi động, tái sử dụng trong vòng đời process, rồi đóng khi ứng dụng dừng. Không tạo session mới cho từng câu SELECT hoặc từng row.
+With Apache Cassandra Java Driver 4.x (**com.datastax.oss.driver.api.core** package), the application opens **CqlSession** at startup, reuses it across the process lifetime, and closes it at shutdown. Never create a new session per SELECT or per row.
 
-| CQL type | Java type thường dùng | API đọc trên Row |
+| CQL type | Common Java type | Row getter API |
 | --- | --- | --- |
 | uuid | java.util.UUID | **getUuid(...)** |
 | text/varchar | String | **getString(...)** |
-| bigint | long/Long | **getLong(...)** hoặc kiểm tra null trước |
+| bigint | long/Long | **getLong(...)** or check null first |
 | timestamp | java.time.Instant | **getInstant(...)** |
 | set<text> | Set<String> | **getSet(name, String.class)** |
 | list<text> | List<String> | **getList(name, String.class)** |
 | map<text,text> | Map<String,String> | **getMap(name, String.class, String.class)** |
 | UDT | UdtValue | **getUdtValue(name)** |
 
-Driver sử dụng **codec registry** để chuyển dữ liệu CQL ↔ Java. Mặc định driver hiểu nhiều kiểu phổ biến; nếu lưu UDT thành class/domain record riêng, cần mapper hoặc codec/mapping riêng và kiểm thử.
+The driver uses a **codec registry** to translate between CQL and Java types. Out of the box it supports common types; mapping a UDT directly to a custom domain class/record requires a mapper or custom codec tested round-trip.
 
-### 9.1. Query theo partition và đọc collection
+### 9.1. Querying a Partition and Reading Collections
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -485,15 +485,15 @@ public final class CourseReader {
 }
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- **readByOrg** lọc theo partition key; tránh dựa vào **ALLOW FILTERING** để truy vấn tùy ý trên một bảng không phù hợp.
-- **setPageSize(100)** là kích thước trang/fetch theo driver, **không giới hạn tổng số row**. For-each có thể tự tải thêm trang khi tiếp tục duyệt.
-- Một partition có thể có số khóa học rất lớn; cần **giới hạn số row, deadline và paging ở application layer**, không mở một HTTP request rồi duyệt vô hạn.
-- Giá trị **tags/lesson_order/preferences** có thể null nếu cột chưa được ghi; code thực tế phải xử lý null theo contract, không mặc định là collection rỗng.
-- **org_name** là static; các row trong cùng partition phản ánh cùng giá trị logic. Nếu partition chỉ có static data mà chưa có course, hãy xử lý **course_id == null** theo yêu cầu nghiệp vụ, không tự tạo một course giả.
+- **readByOrg** filters by the partition key; avoid leaning on **ALLOW FILTERING** for arbitrary queries on an ill-suited table.
+- **setPageSize(100)** sets the driver's fetch page size, **not total row count**. The for-each loop can keep fetching subsequent pages as you iterate.
+- One partition may hold huge numbers of courses; enforce **row caps, deadlines, and paging in the application layer** rather than iterating unboundedly inside an HTTP request.
+- **tags/lesson_order/preferences** may be null if never written; production code must handle null per contract instead of assuming empty collections.
+- **org_name** is static; rows in the same partition reflect the same logical value. If a partition contains only static data and zero courses, handle **course_id == null** per business rules without inventing a phantom course.
 
-### 9.2. Ghi một phần collection với PreparedStatement
+### 9.2. Partial Collection Write with PreparedStatement
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -517,7 +517,7 @@ public final class CourseTagWriter {
     public void addTag(
             UUID orgId, UUID courseId, String tag) {
         if (tag == null || tag.isBlank()) {
-            throw new IllegalArgumentException("Tag trống");
+            throw new IllegalArgumentException("Empty tag");
         }
         session.execute(
             addTag.bind(Set.of(tag), orgId, courseId)
@@ -526,9 +526,9 @@ public final class CourseTagWriter {
 }
 ~~~
 
-Đây là thao tác cập nhật **set** trong một row, không cần đọc tất cả tag rồi ghi lại set từ Java. Nhưng câu UPDATE của Cassandra có **upsert semantics**: nếu course row chưa tồn tại, một mutation có thể làm xuất hiện row dữ liệu thiếu **title**. Nếu nghiệp vụ đòi “chỉ thêm tag cho course đang tồn tại”, cần cơ chế điều kiện phù hợp hoặc định nghĩa lại ownership/update workflow.
+This updates the **set** inside one row without reading and rewriting all tags from Java. Still, Cassandra's UPDATE has **upsert semantics**: if the course row does not exist yet, this mutation can materialize a row missing **title**. If the business rule says "only tag an existing course," use appropriate conditional logic or fix the ownership/update workflow.
 
-### 9.3. Ghi map entry có PreparedStatement
+### 9.3. Writing a Map Entry with PreparedStatement
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -543,11 +543,11 @@ session.execute(setPreference.bind(
     "theme", "dark", orgId, courseId));
 ~~~
 
-Trong fragment này, **session**, **orgId** và **courseId** được cung cấp bởi service/call-site đã xác thực. Chỉ những key preference được phép mới nên được cập nhật; đừng đưa một key/value bất kỳ từ HTTP trực tiếp thành cấu trúc dữ liệu bền vững mà không validate.
+In this fragment, **session**, **orgId**, and **courseId** come from an authenticated service/call site. Only allowlisted preference keys should be updated; never persist arbitrary unvalidated HTTP keys/values directly.
 
-## 10. Java Driver 4.x: tạo và đọc UdtValue
+## 10. Java Driver 4.x: Creating and Reading UdtValue
 
-Java Driver biểu diễn giá trị UDT bằng **UdtValue**. Cần lấy **UserDefinedType** từ metadata của CqlSession theo keyspace và tên type, rồi tạo giá trị với các field đúng kiểu.
+The Java Driver represents UDT values using **UdtValue**. Fetch **UserDefinedType** from CqlSession metadata by keyspace and type name, then populate fields with matching types.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -569,7 +569,7 @@ public final class OrgContactWriter {
             .flatMap(keyspace -> keyspace.getUserDefinedType(
                 CqlIdentifier.fromCql("contact_info")))
             .orElseThrow(() -> new IllegalStateException(
-                "Chưa có UDT academy.contact_info"));
+                "Missing UDT academy.contact_info"));
 
         this.updateContact = session.prepare("""
             UPDATE academy.course_by_org
@@ -590,15 +590,15 @@ public final class OrgContactWriter {
 }
 ~~~
 
-**Tại sao không dùng Java record trực tiếp trong bind?** Vì prepared statement yêu cầu kiểu CQL UDT có metadata/codec phù hợp. **UdtValue** là biểu diễn chuẩn do driver cung cấp. Nếu muốn **record Contact(String name, String email)**, hãy viết mapper record ↔ UdtValue hoặc dùng các tiện ích mapper được hỗ trợ bởi phiên bản driver, có test round-trip.
+**Why not bind a Java record directly?** Because prepared statements expect a CQL UDT type backed by matching metadata/codecs. **UdtValue** is the driver's standard representation. If you want a **record Contact(String name, String email)**, write a record ↔ UdtValue mapper or use mapper utilities supported by your driver version, backed by round-trip tests.
 
-Để đọc giá trị:
+To read the value:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.data.UdtValue;
 
-// row đến từ SELECT org_contact theo org_id.
+// row comes from SELECT org_contact by org_id.
 UdtValue value = row.getUdtValue("org_contact");
 if (value != null) {
     String name = value.getString("contact_name");
@@ -607,9 +607,9 @@ if (value != null) {
 }
 ~~~
 
-Không giả định UDT và các field của nó luôn non-null. Trong migration, document/row cũ có thể thiếu contact hoặc một field mới chưa được ghi. Driver sẽ ném lỗi phù hợp nếu kiểu trong codec không khớp schema thực tế.
+Never assume a UDT or its fields are always non-null. During migrations, legacy rows may lack a contact or leave newly added fields unset. The driver throws codec errors if types mismatch actual schema.
 
-### 10.1. Viết Java DTO/mapper rõ ràng
+### 10.1. Writing a Clean Java DTO/Mapper
 
 ~~~java
 public record Contact(String name, String email) {}
@@ -627,11 +627,11 @@ public final class ContactMapper {
 }
 ~~~
 
-Đây là fragment minh họa, cần import **UdtValue** và validate email/null theo nghiệp vụ khi dùng trong project. Tách mapper giúp domain không phải phụ thuộc API của Cassandra và làm rõ ranh giới khi chuyển giữa Cassandra, MongoDB, Redis hoặc Neo4j.
+This is an illustrative fragment; import **UdtValue** and validate email/nulls per business rules in real projects. Separating mappers keeps the domain free of Cassandra driver APIs and clarifies boundaries when moving across Cassandra, MongoDB, Redis, or Neo4j.
 
-## 11. STATIC, collection và UDT có thể kết hợp, nhưng không phải càng nhiều càng tốt
+## 11. STATIC, Collections, and UDTs Can Combine, but More Is Not Always Better
 
-Quay lại bảng **course_by_org**:
+Returning to **course_by_org**:
 
 ~~~text
 Partition org_id = org-A:
@@ -652,47 +652,47 @@ Partition org_id = org-A:
     preferences    = {"visibility":"private"}
 ~~~
 
-Cấu trúc này hợp lý khi **org_id** có số khóa học vừa phải và hầu hết yêu cầu đọc theo tổ chức. Nhưng có một số dấu hiệu cần mô hình lại:
+This structure works well when **org_id** has a moderate number of courses and most queries read by organization. However, several signals indicate a need to remodel:
 
-- **org-A** có quá nhiều khóa học: partition không còn cân bằng, thao tác theo partition quá nặng.
-- **lesson_order** dài hàng nghìn bài và thường xuyên reorder: list không còn thích hợp.
-- **preferences** có hàng trăm khóa động do người dùng nhập: map dễ trở thành một store schema-less khó kiểm soát.
-- **org_contact** thay đổi với nhịp rất khác và cần query toàn hệ thống: có thể cần bảng riêng **org_by_id**.
-- Cùng một UDT được nhúng trong nhiều bảng và phải cập nhật đồng loạt: không có trigger transaction liên bảng mặc định.
+- **org-A** has too many courses: partitions become unbalanced and heavy to operate on.
+- **lesson_order** grows to thousands of lessons and reorders frequently: a list is no longer suitable.
+- **preferences** accumulates hundreds of user-defined dynamic keys: a map turns into an unruly schemaless dump.
+- **org_contact** changes on a very different cadence and needs system-wide lookups: a separate **org_by_id** table may be needed.
+- The same UDT is embedded across multiple tables requiring synchronized updates: there are no default cross-table transaction triggers.
 
-**Cassandra là hệ lưu dữ liệu được mô hình theo truy vấn**, không phải một hệ thống nested object vô hạn. Collection và UDT tốt nhất dùng cho **value có kích thước kiểm soát được**, gần với một row hoặc partition đang được đọc.
+**Cassandra is a query-modeled data store**, not an unlimited nested-object engine. Collections and UDTs work best for **bounded-size values** tightly coupled to the row or partition being read.
 
-## 12. Cạnh tranh ghi: đừng nhầm “một CQL statement” với điều kiện nghiệp vụ
+## 12. Write Contention: Do Not Confuse "One CQL Statement" with Business Conditions
 
-Ví dụ hai request đều đọc tag set cũ rồi ghi lại **toàn set**:
+Suppose two requests read an old tag set and rewrite **the whole set**:
 
 ~~~text
-Ban đầu tags = {"java"}
+Initial tags = {"java"}
 
-Worker A đọc {"java"}
-Worker B đọc {"java"}
-Worker A ghi {"java", "cassandra"}
-Worker B ghi {"java", "redis"}
+Worker A reads {"java"}
+Worker B reads {"java"}
+Worker A writes {"java", "cassandra"}
+Worker B writes {"java", "redis"}
 
-Kết quả có thể mất phần thêm của A hoặc B
-do cả hai thay toàn giá trị dựa trên state cũ.
+The result may drop A's or B's addition
+because both replaced the entire value from stale state.
 ~~~
 
-Nếu chỉ muốn thêm tag, phép **tags = tags + {'x'}** trong CQL thường phù hợp hơn đọc-sửa-ghi toàn set. Tuy nhiên, không phải mọi thao tác thành viên đều bảo đảm ngữ nghĩa “có điều kiện khi version đúng”; khi hai writer cùng add/remove một phần tử hoặc ghi timestamp khác nhau, cần xem semantics conflict và consistency.
+If you only want to add a tag, CQL **tags = tags + {'x'}** is far better than reading, modifying, and overwriting the entire set. Even so, not every member operation guarantees conditional "update if version matches" semantics; when two writers concurrently add/remove the same element or write with differing timestamps, check conflict and consistency semantics.
 
-Đối với **list append**, retry một request sau write timeout có thể tạo trùng phần tử, vì append không nhất thiết idempotent. Đối với update một UDT frozen, hai writer ghi toàn value có thể làm mất trường mà writer khác vừa thay.
+For **list append**, retrying a request after a write timeout can insert duplicate elements because appending is not naturally idempotent. When updating a frozen UDT, two writers overwriting the whole value can clobber changes made to different fields by the other writer.
 
-### Ba chiến lược xử lý
+### Three Mitigation Strategies
 
-1. **Chọn thao tác nguyên tử ở độ hạt thích hợp:** cập nhật map key, thêm set member, thay một field non-frozen UDT khi hợp đồng hỗ trợ.
-2. **LWT/conditional update** khi cần compare-and-set theo điều kiện được Cassandra hỗ trợ; cần chấp nhận thêm chi phí coordination và kiểm tra **wasApplied()**.
-3. **Thiết kế lại bảng/record:** tách mỗi item thành một row có ID/version và key riêng nếu phải chỉnh sửa thường xuyên dưới concurrent writers.
+1. **Choose atomic operations at the right granularity:** update a map key, add a set member, or edit one field of a non-frozen UDT where supported.
+2. **LWT / conditional updates** when compare-and-set on Cassandra-supported conditions is required; accept coordination cost and inspect **wasApplied()**.
+3. **Redesign the table/record:** split each item into its own row with a distinct ID/version and key if frequently edited by concurrent writers.
 
-**LWT không phải transaction SQL tổng quát giữa nhiều partition.** Một **BEGIN BATCH** cũng không tự tạo isolation nhiều partition hay bảo toàn mọi business invariant. Xét thao tác nào thật sự cần transaction và nơi dữ liệu nên là source of truth.
+**LWT is not a general cross-partition SQL transaction.** Nor does **BEGIN BATCH** provide multi-partition isolation or protect arbitrary business invariants. Decide which operations genuinely need transactions and where the source of truth lives.
 
-## 13. BATCH, timeout và idempotency với collection
+## 13. BATCH, Timeouts, and Idempotency with Collections
 
-Giả sử service cần sửa org_name và thêm tag vào course. Có thể dùng hai statement:
+Suppose a service must update org_name and add a tag to a course. That involves two statements:
 
 ~~~sql
 UPDATE academy.course_by_org
@@ -705,64 +705,64 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND course_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Hai statement độc lập **không tạo một transaction Java bao trọn**. Cassandra **BATCH** có semantics riêng và không phải công cụ tăng throughput mặc định. Nếu nghiệp vụ cần cùng quyết định/rollback theo nhiều bước, phải xác định lại ranh giới atomicity, kiểm tra điều kiện và lựa chọn workflow.
+Two independent statements **do not form an all-encompassing Java transaction**. Cassandra **BATCH** has its own semantics and is not a default throughput booster. If business logic demands unified multi-step commit/rollback, re-evaluate atomicity boundaries, conditions, and workflow design.
 
-| Trường hợp | Retry nên làm gì? |
+| Case | What should retry logic do? |
 | --- | --- |
-| SELECT theo partition key bị lỗi kết nối tạm thời | Retry có giới hạn, deadline và backoff nếu đọc lại được |
-| Ghi static org_name bằng cùng giá trị | Có thể idempotent về value, nhưng cần xét timestamp/concurrent writer |
-| Set thêm một phần tử | Tính tập hợp thường không nhân đôi phần tử, nhưng conflict/timestamps vẫn cần xét |
-| List append một bài học | Không retry mù sau timeout; có thể thêm trùng |
-| Map gán một entry = giá trị cố định | Thường idempotent về value nếu không ghi đè writer khác |
-| LWT trả wasApplied=false | Đây là kết quả điều kiện không khớp, không phải timeout cần retry vô hạn |
-| Write timeout | Không thể suy rằng mọi replica chưa nhận mutation; cần xem tính idempotent và chính sách driver |
+| SELECT by partition key hits transient connection error | Bounded retry with deadline and backoff if safe to re-read |
+| Writing static org_name with the same value | Potentially value-idempotent, though timestamps/concurrent writers still matter |
+| Adding a set element | Set semantics generally prevent duplicates, though timestamp/remove conflicts remain |
+| Appending a lesson to a list | Never blindly retry after timeout; can create duplicate entries |
+| Setting a map entry to a fixed value | Usually value-idempotent unless racing another writer |
+| LWT returns wasApplied=false | Condition unmet result, not a timeout to retry blindly |
+| Write timeout | Cannot assume replicas missed the mutation; check idempotency and driver policy |
 
-Khi một ghi có thể đã được áp dụng nhưng phản hồi mất, lặp thao tác không idempotent bằng **operationId mới** có thể tạo tác dụng hai lần. Hệ thống cần cơ chế nhận diện request, chống trùng và đối soát theo mức yêu cầu nghiệp vụ.
+When a write may have succeeded before the response dropped, repeating a non-idempotent operation with a **new operationId** can trigger double effects. Systems need request identification, deduplication, and reconciliation aligned with business requirements.
 
-## 14. Schema evolution cho UDT và collections
+## 14. Schema Evolution for UDTs and Collections
 
-Một ưu điểm của UDT là field có tên/kiểu rõ, nhưng **schema của UDT vẫn là schema database**. Khi muốn thêm trường **contact_phone**, có thể cần thao tác ALTER TYPE theo khả năng của Cassandra/version:
+One advantage of UDTs is named, typed fields, yet **a UDT schema is still a database schema**. Adding **contact_phone** may require ALTER TYPE as supported by your Cassandra version:
 
 ~~~sql
 ALTER TYPE academy.contact_info
 ADD contact_phone text;
 ~~~
 
-Tuy nhiên, **không nên chạy DDL trực tiếp như một thao tác runtime trong HTTP service**. Cần:
+However, **never run DDL directly as a runtime action inside an HTTP service**. You must:
 
-- Lập kế hoạch migration, version tương thích của Java driver/codec và thứ tự rollout các service.
-- Kiểm tra dữ liệu cũ có field mới null; không yêu cầu field mới ngay khi reader cũ vẫn chạy.
-- Hiểu giới hạn ALTER TYPE của phiên bản Cassandra; một số thao tác drop/rename/change type không linh hoạt như schema Java.
-- Với frozen UDT, việc thay đổi schema có thể kéo theo yêu cầu codec, query và rewrite toàn giá trị khi cập nhật.
-- Nếu format thay đổi không tương thích, cân nhắc **type mới** hoặc **table mới** thay vì cố mutate kiểu cũ trên production.
-- Theo dõi schema agreement và lỗi prepare/codec khi cluster đang nâng cấp.
+- Plan migrations, Java driver/codec compatibility, and service rollout ordering.
+- Expect older records to have null in the new field; do not require it while legacy readers are still running.
+- Understand Cassandra version limits on ALTER TYPE; dropping/renaming/changing field types is not as flexible as refactoring Java classes.
+- For frozen UDTs, schema changes can impact codecs, queries, and require rewriting whole values on update.
+- For incompatible format shifts, consider a **new type** or **new table** rather than mutating types recklessly in production.
+- Watch schema agreement and prepare/codec errors during rolling cluster upgrades.
 
-Collection cũng cần quản lý schema:
+Collections also require schema governance:
 
-| Thay đổi | Nguy cơ | Hướng xử lý |
+| Change | Risk | Mitigation |
 | --- | --- | --- |
-| map<text,text> → map<text,int> | Dữ liệu cũ/codecs không còn tương thích | Table/column mới, backfill có kiểm tra |
-| list<text> → set<text> | Mất thứ tự và loại bỏ phần tử trùng | Xác định lại business semantics trước migration |
-| frozen<UDT> → non-frozen UDT | Đổi semantics cập nhật và biểu diễn | Kiểm tra tính hỗ trợ/version; migration có kiểm thử |
-| tags không giới hạn → bảng tag_by_course | Thay đổi path đọc/ghi và consistency | Chuyển theo batch, dual-read, đối soát |
-| Thêm field mới vào UDT | Reader/mapper cũ có thể không biết | Rollout tương thích, default/null handling |
-| Đổi static column sang regular | Phạm vi lưu dữ liệu thay đổi | Thiết kế table mới hoặc migration theo partition |
+| map<text,text> → map<text,int> | Legacy data/codecs incompatible | New table/column, verified backfill |
+| list<text> → set<text> | Loses ordering and drops duplicates | Re-evaluate business semantics before migrating |
+| frozen<UDT> → non-frozen UDT | Alters update semantics and representation | Verify version support and run tested migration |
+| Unbounded tags → tag_by_course table | Changes read/write paths and consistency | Batched migration, dual-read, reconciliation |
+| Adding a new UDT field | Legacy readers/mappers may choke | Compatible rollout, null/default handling |
+| Changing static column to regular | Changes storage scope | Design new table or partition-by-partition migration |
 
-Trong môi trường nhiều hệ NoSQL, cần xem xét dữ liệu cache Redis/projection MongoDB/Neo4j dùng cùng một business ID hoặc thông tin liên hệ; thay đổi UDT Cassandra không tự đồng bộ sang chúng.
+In multi-NoSQL environments, account for Redis caches and MongoDB/Neo4j projections sharing the same business IDs or contact info; changing a Cassandra UDT does not sync them automatically.
 
-## 15. Chỉ mục, phân trang và hạn chế truy vấn collection
+## 15. Indexes, Pagination, and Collection Query Limits
 
-Một người mới thường thử:
+Newcomers often try:
 
 ~~~sql
--- Không phải truy vấn nên giả định Cassandra hỗ trợ hiệu quả:
+-- Do NOT assume Cassandra supports this query efficiently:
 SELECT * FROM academy.course_by_org
 WHERE tags CONTAINS 'java';
 ~~~
 
-Đây không phải access pattern chính của bảng theo **org_id**. Cassandra không tự cung cấp truy vấn toàn cluster hiệu quả trên mọi collection value; hỗ trợ index/SAI và chi phí phụ thuộc phiên bản, cấu hình, kích thước và pattern. **Không bật ALLOW FILTERING** để che thiết kế không phù hợp với yêu cầu tải cao.
+This is not the primary access pattern of a table keyed by **org_id**. Cassandra does not provide efficient cluster-wide queries over arbitrary collection values by default; index/SAI support and cost depend on version, configuration, size, and access pattern. **Do not turn on ALLOW FILTERING** to mask a schema misaligned with high-load requirements.
 
-Nếu nghiệp vụ thường cần “liệt kê khóa học mang tag X trong tổ chức Y”, cân nhắc bảng truy vấn riêng:
+If the business frequently needs "list courses tagged X in organization Y," consider a dedicated query table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS academy.course_by_org_and_tag (
@@ -783,174 +783,174 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND tag = 'java';
 ~~~
 
-Bảng này có thể cho truy vấn đúng khóa, nhưng nó là **projection/denormalization cần được cập nhật chủ động** khi course hoặc tag đổi. Không có cascade transaction đa bảng mặc định đảm bảo mọi projection luôn nhất quán. Hãy định nghĩa ownership, idempotency, retry/reconciliation và quy mô partition cho table phụ.
+This table enables properly keyed queries, but it is a **denormalized projection that must be actively maintained** whenever courses or tags change. There are no default cascading multi-table transactions keeping projections consistent. Define ownership, idempotency, retry/reconciliation, and partition bounds for the secondary table.
 
-**setPageSize** của driver không giới hạn số row của truy vấn. Khi API cần trang 50 course, hãy giới hạn theo contract và dùng paging state với quy tắc bảo vệ token, hoặc keyset theo clustering key nếu phù hợp. Paging state không phải ID đối tượng nghiệp vụ và có thể bị ảnh hưởng bởi query/schema/version; không chuyển raw token không được kiểm chứng vào API một cách tùy tiện.
+Driver **setPageSize** does not cap a query's total returned rows. When an API wants 50 courses per page, enforce limits in the contract and use paging state with token protection—or keyset pagination on clustering keys where suitable. Paging state is not a business entity ID and is sensitive to query/schema/version changes; never pass unvalidated raw tokens across APIs.
 
-## 16. Monitoring: làm sao biết mô hình đang lớn quá mức?
+## 16. Monitoring: How Do You Know the Model Is Outgrowing Bounds?
 
-| Tín hiệu | Dấu hiệu thiết kế cần xem lại |
+| Signal | Design warning sign |
 | --- | --- |
-| Kích thước partition theo org_id | Tenant lớn tạo hot/large partition |
-| Số phần tử trong list/set/map | Collection tăng ngoài giới hạn dự tính |
-| Latency SELECT theo partition | Query trả nhiều row, page quá lớn hoặc tombstone |
-| Tombstone warning/read failure | TTL, xóa/rewrite collection tạo áp lực |
-| Write timeout/overloaded | Mutation lớn, replica quá tải hoặc consistency không phù hợp |
-| LWT contention và p95/p99 | CAS dày đặc trên cùng một key/partition |
-| Error codec/unknown UDT field | Schema mới không tương thích với Java driver/mapper |
-| Khối lượng serialization | Frozen UDT/collection quá lớn, ghi toàn value quá thường xuyên |
-| Number of partitions/replica imbalance | Key design, data skew, hot tenant |
-| Retry rate và unknown write outcome | Ứng dụng đang thử lại mutation không idempotent |
+| Partition size by org_id | Large tenant creating a hot/large partition |
+| Element count in list/set/map | Collection growing beyond expected bounds |
+| Partition SELECT latency | Query returning too many rows, huge pages, or tombstones |
+| Tombstone warnings / read failures | TTLs, deletions, or collection rewrites creating pressure |
+| Write timeouts / overload | Huge mutations, overloaded replicas, or mismatched consistency |
+| LWT contention and p95/p99 | Heavy CAS contention on the same key/partition |
+| Codec errors / unknown UDT fields | Schema mismatch with Java driver/mapper |
+| Serialization volume | Oversized frozen UDT/collection rewritten too often |
+| Partition counts / replica imbalance | Key design, data skew, hot tenants |
+| Retry rate and unknown write outcomes | App retrying non-idempotent mutations |
 
-Hãy đo **latency**, **bytes**, **tombstone**, **read/write throughput** và **phân phối partition** dưới tải tương tự production. Một table có vài row trong dev không thể chứng minh collection lớn hoặc static-only partition sẽ vận hành tốt sau nhiều năm dữ liệu.
+Measure **latency**, **bytes**, **tombstones**, **read/write throughput**, and **partition distribution** under production-like load. A table with a few rows in dev proves nothing about how large collections or static-only partitions behave after years of data.
 
-## 17. Checklist thiết kế trước khi dùng static, collection hoặc UDT
+## 17. Design Checklist Before Using Static, Collections, or UDTs
 
-- Phải biết query chính: đọc theo **partition key nào**, lấy bao nhiêu clustering rows?
-- Static column có thật sự **chung cho mọi row cùng partition** không?
-- Partition có nguy cơ tăng không giới hạn theo một tenant hay không?
-- Collection có giới hạn số phần tử, kích thước và tốc độ cập nhật rõ không?
-- Có cần **thứ tự** (list), **uniqueness** (set) hay **tra cứu theo khóa con** (map)?
-- Frozen hay non-frozen phù hợp với nhu cầu **sửa từng thành phần**?
-- UDT là một **value object**, hay thực chất là entity cần table riêng?
-- CQL UPDATE có thể **upsert** row không đầy đủ trong luồng nghiệp vụ nào?
-- Cần version/LWT hay có thể dùng mutation trực tiếp mà không làm mất cập nhật?
-- Retry có an toàn sau timeout không, đặc biệt với list append/counter?
-- TTL có làm các cell cùng object hết hạn không đồng nhất hoặc tạo nhiều tombstone không?
-- Schema evolution/driver codec có được integration test trước rollout không?
-- Index và truy vấn theo tag có thực sự phù hợp key schema và workload?
-- Redis/MongoDB/Neo4j projection có cần đồng bộ, đối soát sau cập nhật không?
+- Do you know the primary query: which **partition key** it reads, and how many clustering rows?
+- Is the static column genuinely **shared across every row in the partition**?
+- Does the partition risk unbounded growth for a single tenant?
+- Do collections have clear caps on element count, byte size, and update rate?
+- Do you need **order** (list), **uniqueness** (set), or **sub-key lookup** (map)?
+- Does frozen or non-frozen match your need for **partial updates**?
+- Is the UDT truly a **value object**, or an entity needing its own table?
+- Could CQL UPDATE **upsert** incomplete rows in any flow?
+- Do you need versions/LWT, or are direct mutations safe against lost updates?
+- Are retries safe after timeouts, especially with list appends or counters?
+- Will TTL cause cells of one object to expire unevenly or pile up tombstones?
+- Were schema evolution and driver codecs integration-tested before rollout?
+- Do indexes and tag queries genuinely fit the key schema and workload?
+- Do Redis/MongoDB/Neo4j projections require sync and reconciliation after updates?
 
-## 18. Kiểm thử CQL và Java Driver
+## 18. Testing CQL and Java Driver Behavior
 
-Unit test mapping có ích để kiểm tra null, validation và conversion, nhưng **không chứng minh** Cassandra thực hiện static, collection mutation, TTL hay paging đúng trên cluster. Cần integration test với một Cassandra instance/cluster phù hợp, có thể dùng Testcontainers trong môi trường phát triển.
+Unit tests on mappers check nulls, validation, and conversions, yet **cannot prove** Cassandra executes static columns, collection mutations, TTLs, or paging properly on a cluster. Write integration tests against an appropriate Cassandra instance/cluster, such as Testcontainers in development.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Hai course cùng org_id | Đọc cả hai thấy cùng static org_name |
-| Sửa static org_name | Không cần course_id và chỉ ảnh hưởng partition đã chọn |
-| Hai org khác nhau | Static không rò sang tenant khác |
-| Partition chỉ có static | Reader không tự suy đã có course khi course_id null |
-| Set thêm phần tử đã tồn tại | Không có phần tử trùng theo set semantics |
-| List append cùng giá trị hai lần | Có thể tồn tại hai vị trí, không suy thành set |
-| Map cập nhật một entry | Các entry khác còn nguyên theo semantics mutation |
-| Collection frozen | Không cập nhật riêng phần tử như non-frozen |
-| UDT frozen | Ghi và đọc toàn value đúng contact_name/contact_email |
-| UDT non-frozen | Cập nhật một field mà không xóa field khác |
-| PreparedStatement collections | Row.getSet/getList/getMap đúng kiểu Java |
-| UdtValue mapping | Khớp type metadata, null và field chưa có |
-| UPDATE course không tồn tại | Nhận diện upsert/row thiếu title |
-| Nhiều writer cùng sửa state | Tránh lost update nhờ mutation/condition phù hợp |
-| TTL ngắn | Giá trị hết hiệu lực, tombstone/compaction không bị hiểu là xóa tức thì |
-| Schema migration | Reader cũ/mới có lộ lỗi codec hoặc unknown field không |
-| Read pagination | Page size không bị nhầm với LIMIT/tổng row |
+| Two courses sharing org_id | Both reads return the same static org_name |
+| Updating static org_name | Needs no course_id and affects only the target partition |
+| Two distinct orgs | Static data never leaks across tenants |
+| Static-only partition | Reader does not infer a course exists when course_id is null |
+| Adding existing item to set | No duplicates created per set semantics |
+| Appending same value twice to list | Appears at two positions; never behaves like a set |
+| Updating one map entry | Other entries remain intact per mutation semantics |
+| Frozen collection | Cannot update single entry like non-frozen |
+| Frozen UDT | Round-trip read/write of contact_name/contact_email |
+| Non-frozen UDT | Updating one field leaves other fields intact |
+| PreparedStatement collections | Row.getSet/getList/getMap match Java types |
+| UdtValue mapping | Matches type metadata, nulls, and unset fields |
+| Updating non-existent course | Detects upsert / missing title behavior |
+| Concurrent state writers | Avoids lost updates via proper mutations/conditions |
+| Short TTL | Expiration occurs; tombstones/compaction not assumed instant |
+| Schema migration | Old/new readers show no codec or unknown-field errors |
+| Read pagination | Page size not confused with LIMIT/total rows |
 
-### 18.1. Mẫu test hai course chia sẻ static
+### 18.1. Sample Test: Two Courses Sharing a Static Column
 
-Một integration test có thể:
+An integration test can:
 
-1. Tạo **orgId** riêng cho mỗi test, hai **courseId** khác nhau.
-2. UPDATE **org_name** theo orgId mà không có courseId.
-3. INSERT hai course với đủ khóa và title.
-4. SELECT theo orgId, khẳng định có đúng hai **clustering rows** và cùng org_name.
-5. Đổi org_name; SELECT lại theo consistency đã định để xác nhận hai course cùng thấy giá trị mới.
-6. Tạo course của org khác; đảm bảo org_name không bị ảnh hưởng.
-7. Xóa hai course, kiểm tra behavior static-only partition theo contract, rồi dọn dữ liệu test.
+1. Generate a unique **orgId** per test and two distinct **courseId**s.
+2. UPDATE **org_name** by orgId without courseId.
+3. INSERT two courses with full keys and titles.
+4. SELECT by orgId and assert exactly two **clustering rows** sharing org_name.
+5. Change org_name; re-SELECT under the chosen consistency to confirm both courses see the new value.
+6. Create a course for another org and verify its org_name is unaffected.
+7. Delete both courses, verify static-only partition behavior per contract, and clean up test data.
 
-Để tránh sai số do trạng thái dữ liệu cũ, dùng ID test riêng, cleanup có phạm vi và đừng chạy integration test làm xóa dữ liệu production.
+To avoid cross-test pollution, use isolated test IDs, scoped cleanup, and never point integration tests at production data.
 
-### 18.2. Mẫu Java assertion cho đọc collection
+### 18.2. Sample Java Assertion for Reading Collections
 
 ~~~java
 import java.util.Set;
 import com.datastax.oss.driver.api.core.cql.Row;
 
-// row được lấy từ integration test đã ghi tags.
+// row obtained from an integration test that wrote tags.
 Set<String> tags = row.getSet("tags", String.class);
 if (tags == null || !tags.contains("cassandra")) {
-    throw new AssertionError("Thiếu tag cassandra");
+    throw new AssertionError("Missing cassandra tag");
 }
 ~~~
 
-Đây là fragment test đơn giản. Test đầy đủ cần một CqlSession với keyspace/schema đã tạo, setup dữ liệu độc lập, và assert giá trị **list/map/UDT** lẫn semantics null/frozen.
+This is a minimal assertion snippet. A complete test needs a live CqlSession with created keyspace/schema, isolated setup data, and assertions for **list/map/UDT** values plus null/frozen semantics.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common Misconceptions
 
-**“STATIC giống static field của Java, dùng chung toàn bảng.”** Sai. STATIC thuộc **một partition**, phân biệt theo partition key.
+**"STATIC is like a Java static field, shared across the whole table."** False. STATIC belongs to **one partition**, isolated by partition key.
 
-**“Một partition có static data thì chắc chắn có ít nhất một row bình thường.”** Sai. Có thể có static-only partition.
+**"A partition with static data must have at least one normal row."** False. Static-only partitions can exist.
 
-**“set<text> giữ thứ tự tag được thêm.”** Sai. Set biểu diễn membership không thứ tự nghiệp vụ.
+**"set<text> preserves tag insertion order."** False. Sets represent unordered business membership.
 
-**“list<text> tự loại trùng và retry append an toàn.”** Sai. List có thể có phần tử trùng; append sau timeout có thể tạo trùng.
+**"list<text> deduplicates items and retries append safely."** False. Lists allow duplicates; retrying append after timeout can duplicate entries.
 
-**“Map phù hợp lưu mọi loại object JSON lớn.”** Không. Map có kiểu key/value xác định và phải được giữ có kích thước giới hạn; có thể cần table riêng.
+**"Maps are good for storing any large JSON object."** No. Maps require fixed key/value types and must stay bounded; a separate table may be better.
 
-**“Frozen nghĩa là không bao giờ được sửa.”** Sai. Có thể thay toàn giá trị, nhưng không cập nhật từng field/entry theo cách non-frozen.
+**"Frozen means it can never be modified."** False. You can replace the entire value, just not mutate individual fields/entries like non-frozen.
 
-**“UDT tạo bảng riêng với primary key và quan hệ.”** Sai. UDT là kiểu value được nhúng trong cột, không phải table/entity độc lập.
+**"UDTs create separate tables with primary keys and relations."** False. UDTs are embedded column value types, not standalone tables/entities.
 
-**“Cassandra UPDATE chỉ sửa hàng đã tồn tại.”** Sai. Cassandra có upsert semantics; cần bảo vệ invariant và validation khi cập nhật partial.
+**"Cassandra UPDATE only modifies existing rows."** False. Cassandra uses upsert semantics; guard invariants and validation on partial updates.
 
-**“Batch giúp nhiều mutation thành transaction SQL cách ly đầy đủ.”** Sai. Cassandra BATCH không cung cấp isolation tổng quát nhiều partition theo hợp đồng SQL.
+**"Batches turn multiple mutations into a fully isolated SQL transaction."** False. Cassandra BATCH provides no general multi-partition isolation per SQL contracts.
 
-**“Thêm collection vào bảng thì có thể tìm kiếm tự do theo phần tử.”** Không. Truy vấn hiệu quả phụ thuộc partition key, index/SAI và phiên bản; thường nên mô hình bảng theo query.
+**"Adding a collection column enables free searching by element."** No. Query efficiency depends on partition keys, indexes/SAI, and version; query-specific tables are usually preferred.
 
-**“TTL xóa ngay dữ liệu khỏi đĩa.”** Sai. TTL/tombstone/compaction là những bước khác nhau.
+**"TTL immediately deletes data from disk."** False. TTL, tombstones, and compaction are distinct stages.
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercises
 
-**Tình huống 1 — Phạm vi STATIC.** Một tổ chức có hai khóa học C1, C2 trong cùng org_id. Nếu **org_name** là static và UPDATE theo org_id, hai query course sẽ thấy giá trị gì? Tổ chức khác có bị đổi không?
+**Scenario 1 — STATIC scope.** An organization has courses C1 and C2 under the same org_id. If **org_name** is static and updated by org_id, what do queries for both courses see? Do other organizations change?
 
-**Tình huống 2 — STATIC trên bảng không clustering.** Team muốn tạo table PRIMARY KEY (org_id) và cột **org_name static**. Vì sao mô hình này không phù hợp?
+**Scenario 2 — STATIC on a table without clustering.** A team wants a table with PRIMARY KEY (org_id) and column **org_name static**. Why is this model unsuitable?
 
-**Tình huống 3 — Static-only partition.** Code SELECT theo org_id và nhận một kết quả có org_name, course_id là null. Có nên đếm đây là một course không?
+**Scenario 3 — Static-only partition.** Code runs SELECT by org_id and gets a result with org_name populated and course_id null. Should this count as a course?
 
-**Tình huống 4 — Set.** Lưu tag của khóa học bằng set. User thêm tag **java** ba lần. Có nên thấy ba phần tử java trong tập không? Có giữ thứ tự thêm?
+**Scenario 4 — Set.** Course tags are stored in a set. A user adds tag **java** three times. Should three `java` items appear? Is insertion order preserved?
 
-**Tình huống 5 — List.** Worker append bài học vào **lesson_order**, server đã ghi nhưng phản hồi bị mất. Service retry mù. Điều gì có thể xảy ra?
+**Scenario 5 — List.** A worker appends a lesson to **lesson_order**; the server writes it, but the response drops. The service blindly retries. What can happen?
 
-**Tình huống 6 — Map.** App chỉ muốn thay **preferences['theme']** và giữ các key khác. Nên dùng một update theo entry hay đọc cả map rồi ghi lại?
+**Scenario 6 — Map.** The app only wants to change **preferences['theme']** while keeping other keys intact. Should it update by key or read and rewrite the whole map?
 
-**Tình huống 7 — Frozen collection.** Cột **frozen<map<text,text>>** thường được cập nhật từng key theo cú pháp map entry như non-frozen không? Làm thế nào thay nội dung?
+**Scenario 7 — Frozen collection.** Can a **frozen<map<text,text>>** column typically be updated per key using map-entry syntax like non-frozen? How do you change its contents?
 
-**Tình huống 8 — Frozen UDT.** **org_contact** lưu frozen<contact_info>. Service chỉ muốn đổi email. Phải ghi gì và cần phòng mất cập nhật nào?
+**Scenario 8 — Frozen UDT.** **org_contact** stores frozen<contact_info>. A service wants to change only the email. What must it write, and which lost-update hazard arises?
 
-**Tình huống 9 — Non-frozen UDT.** Cột contact kiểu UDT không frozen ở bảng user_by_org. Có thể cập nhật field contact_email riêng như thế nào?
+**Scenario 9 — Non-frozen UDT.** Column contact is a non-frozen UDT in user_by_org. How can you update only the contact_email field?
 
-**Tình huống 10 — CqlSession.** Một service Java tạo CqlSession mới cho mỗi GET /course rồi đóng ngay. Có vấn đề gì về tài nguyên và hiệu năng?
+**Scenario 10 — CqlSession.** A Java service opens a new CqlSession for every GET /course request and immediately closes it. What resource and performance issues does that cause?
 
-**Tình huống 11 — Row mapping.** Query trả tags là set<text>, preferences là map<text,text>. Java cần những get method và kiểu generic nào?
+**Scenario 11 — Row mapping.** A query returns tags as set<text> and preferences as map<text,text>. Which Row getter methods and generic types does Java need?
 
-**Tình huống 12 — Partial update.** Code UPDATE tags cho course_id chưa tồn tại. Cassandra có thể tạo trạng thái gì, và khi nào nguy hiểm?
+**Scenario 12 — Partial update.** Code runs UPDATE tags for a non-existent course_id. What state can Cassandra create, and when is that dangerous?
 
-**Tình huống 13 — TTL.** Hai map entries được ghi với TTL khác nhau. Có được giả định mọi dữ liệu của row hết hạn cùng lúc không?
+**Scenario 13 — TTL.** Two map entries are written with different TTLs. Can you assume all data in the row expires simultaneously?
 
-**Tình huống 14 — Truy vấn tag.** API cần tìm tất cả course gắn tag java cho org-42 mỗi giây. Truy vấn theo org_id và quét mọi set tags có phải cách mở rộng tốt không?
+**Scenario 14 — Tag queries.** An API searches all courses tagged `java` for org-42 every second. Does querying by org_id and scanning every tags set scale well?
 
-**Tình huống 15 — Schema migration.** UDT contact_info được bổ sung trường phone, trong khi phiên bản Java cũ vẫn chạy. Cần chuẩn bị những gì trước và sau rollout?
+**Scenario 15 — Schema migration.** UDT contact_info gains a phone field while older Java instances are still running. What must be prepared before and after rollout?
 
-**Tình huống 16 — Retry và batching.** Nhóm gói append list cùng UPDATE static trong một CQL BATCH rồi cho rằng retry an toàn và hai thao tác sẽ có isolation như SQL. Phần nào trong nhận định sai?
+**Scenario 16 — Retries and batching.** A team wraps a list append and a static UPDATE in one CQL BATCH and assumes retries are safe and both operations have SQL-like isolation. Which parts of that assumption are wrong?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Các course trong cùng partition thấy cùng org_name mới theo semantics đọc/ghi; org khác có partition key khác nên không bị cùng update.
-2. STATIC dùng chung giữa các clustering rows; bảng không có clustering column không có phạm vi thích hợp để khai báo STATIC.
-3. Không. Đó có thể là static-only partition; course_id null không đại diện cho một khóa học tồn tại.
-4. Set có phần tử duy nhất, không lưu thứ tự thêm như list; cùng giá trị chỉ biểu diễn một membership.
-5. List có thể chứa phần tử trùng; append không nhất thiết idempotent. Cần operationId/dedup hoặc mô hình bài học thành row có ID ổn định.
-6. Ưu tiên CQL update theo map entry để tránh ghi đè các entry khác; vẫn cần kiểm soát concurrent update/authorization.
-7. Không. Frozen được xem như một giá trị, cần thay toàn collection bằng giá trị mới; cân nhắc CAS khi có nhiều writer.
-8. Ghi lại toàn UDT frozen gồm contact_name và contact_email mới. Nếu hai worker cùng sửa các field khác nhau, ghi whole value từ state cũ có thể làm mất thay đổi; cần version/condition hoặc cấu trúc khác.
-9. Với UDT non-frozen được hỗ trợ, dùng **UPDATE ... SET contact.contact_email = ? WHERE org_id=? AND user_id=?**.
-10. Tạo session liên tục làm tốn kết nối, metadata/schema discovery và tài nguyên; nên dùng CqlSession dài hạn, prepared statement tái sử dụng, đóng khi ứng dụng dừng.
-11. **getSet("tags", String.class)** và **getMap("preferences", String.class, String.class)**; xử lý null nếu cột chưa được ghi.
-12. Cassandra UPDATE có upsert semantics, row mới có thể chỉ có tags mà thiếu title/metadata. Cần conditional write hoặc thiết kế luồng create/update rõ.
-13. Không. Non-frozen collection/cell có thể có TTL riêng; kiểm tra cách ghi và lifecycle theo từng mutation.
-14. Quét hàng nghìn course mỗi giây không phù hợp nếu workload lớn. Cân nhắc bảng **course_by_org_and_tag** với partition key (org_id, tag), cùng sync/reconcile.
-15. Lập kế hoạch ALTER TYPE theo version, compatibility của Java codec/mapper, null/default của dữ liệu cũ, schema agreement, tests, rollback và rollout theo thứ tự.
-16. BATCH không tạo SQL isolation tổng quát và không khiến list append idempotent sau timeout. Cần phân loại thao tác, deadline và xử lý trùng.
+1. Courses in the same partition see the updated org_name per read/write consistency semantics; other organizations have different partition keys and are unaffected.
+2. STATIC shares data across clustering rows; a table without clustering columns lacks a valid scope for STATIC.
+3. No. That can be a static-only partition; a null course_id does not represent an existing course.
+4. Sets hold unique elements and do not track insertion order like lists; the value represents a single membership.
+5. Lists permit duplicates; appends are not necessarily idempotent. Use an operationId/dedup or model lessons as rows with stable IDs.
+6. Prefer CQL map-entry updates to avoid clobbering sibling keys; still control concurrent updates and authorization.
+7. No. Frozen behaves as a single unit requiring full replacement; consider CAS under concurrent writers.
+8. Rewrite the entire frozen UDT including contact_name and the new contact_email. If two workers concurrently edit different fields from stale reads, overwriting the whole value loses updates; use versions/conditions or redesign.
+9. With supported non-frozen UDTs, use **UPDATE ... SET contact.contact_email = ? WHERE org_id=? AND user_id=?**.
+10. Constant session creation burns connections, metadata/schema discovery, and resources; share a long-lived CqlSession, reuse prepared statements, and close on shutdown.
+11. **getSet("tags", String.class)** and **getMap("preferences", String.class, String.class)**; handle null when columns were never written.
+12. Cassandra UPDATE upserts, potentially creating a partial row containing only tags without title/metadata. Use conditional writes or explicit create/update flows.
+13. No. Non-frozen collections/cells can have independent TTLs; inspect per-mutation write behavior and lifecycles.
+14. Scanning thousands of courses per second does not scale for heavy workloads. Consider a **course_by_org_and_tag** table with partition key (org_id, tag) plus sync/reconciliation.
+15. Plan version-compatible ALTER TYPE, Java codec/mapper compatibility, null/defaults on legacy rows, schema agreement, tests, rollback, and ordered rollouts.
+16. BATCH neither provides general SQL isolation nor makes list append idempotent after timeouts. Classify operations, deadlines, and deduplication explicitly.
 
-## Ghi nhớ
+## Key Takeaways
 
-**STATIC là dữ liệu chung của một partition; set/list/map là collection với semantics cập nhật khác nhau; UDT là một value object có cấu trúc được khai báo trong CQL.** Set phù hợp membership không trùng, list phù hợp thứ tự có giới hạn, map phù hợp key–value nhỏ; **frozen** biến cấu trúc thành đơn vị cập nhật toàn phần, còn non-frozen cho phép các kiểu cập nhật thành phần theo hỗ trợ CQL. Trong Java, dùng **CqlSession**, prepared statements, Row.getSet/getList/getMap và UdtValue theo đúng schema. Không lạm dụng static/collection/UDT để chứa dữ liệu không giới hạn, không nhầm BATCH với transaction SQL, và luôn kiểm thử TTL, tombstone, concurrent writes, idempotency, schema evolution và paging trên Cassandra thật.
+**STATIC holds partition-wide shared data; set/list/map are collections with distinct update semantics; a UDT is a structured value object declared in CQL.** Sets fit unique membership, lists fit bounded ordered sequences, and maps fit small key–value pairs; **frozen** turns the structure into an all-or-nothing replacement unit, whereas non-frozen permits partial updates as supported by CQL. In Java, use **CqlSession**, prepared statements, Row.getSet/getList/getMap, and UdtValue strictly aligned with the schema. Never abuse static/collections/UDTs for unbounded data, never confuse BATCH with SQL transactions, and always test TTLs, tombstones, concurrent writes, idempotency, schema evolution, and paging on real Cassandra.

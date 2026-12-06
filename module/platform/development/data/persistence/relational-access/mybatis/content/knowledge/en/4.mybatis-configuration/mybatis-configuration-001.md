@@ -1,24 +1,24 @@
-# Cấu trúc và thứ tự các phần trong mybatis-config.xml
+# Structure and Element Order in mybatis-config.xml
 
-## 1. Vai trò của cấu hình trong MyBatis
+## 1. The Role of Configuration in MyBatis
 
-Module MYBATIS hướng đến việc chủ động viết SQL trong ứng dụng Java, đồng thời ánh xạ tham số và kết quả về đối tượng một cách nhất quán. Trước khi thực thi SQL, MyBatis cần biết những chính sách chung, kiểu Java được sử dụng, cách chuyển đổi dữ liệu, nguồn kết nối và các Mapper cần nạp.
+The MYBATIS module focuses on writing SQL explicitly in Java applications while consistently mapping parameters and results to Java objects. Before executing SQL, MyBatis needs to know general policies, the Java types used, data conversion rules, connection sources, and the Mappers to load.
 
-`mybatis-config.xml` là tài liệu cấu hình tổng thường dùng để khai báo những thông tin đó. Bài học thuộc chương **Cấu hình**, tập trung vào cấu trúc tài liệu, thứ tự hợp lệ của các phần và quan hệ phụ thuộc giữa chúng. Các cơ chế như TypeHandler, cache, batch và tích hợp Spring Boot sẽ xuất hiện ở mức vai trò cấu hình để làm rõ chúng thuộc phần nào.
+`mybatis-config.xml` is the central configuration document commonly used to declare this information. This lesson belongs to the **Configuration** chapter and focuses on document structure, valid element ordering, and the dependency relationships between sections. Mechanisms such as TypeHandler, cache, batch, and Spring Boot integration appear at the configuration-role level to clarify where each belongs.
 
-Tên `mybatis-config.xml` là quy ước phổ biến. Với MyBatis core, ứng dụng vẫn phải chọn tài nguyên và truyền nó vào quá trình tạo `SqlSessionFactory`; tên file không tự kích hoạt cơ chế tìm cấu hình.
+The filename `mybatis-config.xml` is a common convention. With MyBatis core, the application still has to select the resource and pass it into `SqlSessionFactory` creation; the filename does not automatically trigger a configuration discovery mechanism.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết cấu hình XML đúng phần tử gốc và đúng thứ tự.
-- Phân biệt phần bắt buộc theo ngữ cảnh ứng dụng với phần tùy chọn trong cấu trúc XML.
-- Xác định nơi đặt properties, settings, aliases, handlers, environment và Mapper.
-- Nhận biết vì sao XML đúng cú pháp vẫn có thể không hợp lệ đối với MyBatis.
-- Giải thích điểm khác nhau giữa cấu hình Java thuần và cấu hình do Spring quản lý.
+- Write XML configuration with the correct root element and valid element order.
+- Distinguish application-context required sections from optional sections in the XML structure.
+- Identify where to place properties, settings, aliases, handlers, environments, and Mappers.
+- Recognize why syntactically well-formed XML can still be invalid for MyBatis.
+- Explain the differences between plain Java configuration and Spring-managed configuration.
 
-## 2. Khung tài liệu và thứ tự tổng thể
+## 2. Document Skeleton and Overall Order
 
-### 2.1. Phần tử gốc và khai báo DTD
+### 2.1. Root Element and DTD Declaration
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -26,45 +26,45 @@ Sau bài học, bạn có thể:
   PUBLIC "-//mybatis.org//DTD Config 3.0//EN"
   "https://mybatis.org/dtd/mybatis-3-config.dtd">
 <configuration>
-  <!-- Các phần cấu hình đặt tại đây theo đúng thứ tự. -->
+  <!-- Configuration sections are placed here in the exact required order. -->
 </configuration>
 ```
 
-`configuration` là phần tử gốc của cấu hình tổng. Mapper XML dùng phần tử gốc `mapper` và DTD Mapper riêng; không đặt nguyên tài liệu Mapper vào bên trong `configuration`.
+`configuration` is the root element of the central configuration. Mapper XML files use the `mapper` root element and a separate Mapper DTD; do not place an entire Mapper document inside `configuration`.
 
-MyBatis có cơ chế phân giải các DTD MyBatis đã biết từ tài nguyên đi kèm thư viện. Không hiểu URL DTD như yêu cầu ứng dụng luôn phải truy cập mạng mỗi lần khởi động. Tuy vậy, thay đổi tùy ý định danh DTD hoặc dùng parser bên ngoài có thể tạo hành vi khác.
+MyBatis includes a mechanism to resolve known MyBatis DTDs from resources bundled with the library. Do not interpret the DTD URL as requiring the application to access the network on every startup. However, arbitrarily modifying the DTD identifier or using an external parser may produce different behavior.
 
-### 2.2. Thứ tự hợp lệ của các phần cấp cao
+### 2.2. Valid Order of Top-Level Sections
 
-| Thứ tự | Phần tử | Vai trò chính |
+| Order | Element | Primary Role |
 | --- | --- | --- |
-| 1 | `properties` | Cung cấp biến thay thế cấu hình |
-| 2 | `settings` | Thiết lập hành vi của MyBatis |
-| 3 | `typeAliases` | Đặt tên ngắn cho các kiểu Java |
-| 4 | `typeHandlers` | Đăng ký chuyển đổi Java/JDBC |
-| 5 | `objectFactory` | Tùy biến việc tạo đối tượng |
-| 6 | `objectWrapperFactory` | Tùy biến lớp bao phục vụ truy cập thuộc tính |
-| 7 | `reflectorFactory` | Tùy biến việc cung cấp metadata phản chiếu |
-| 8 | `plugins` | Đăng ký interceptor tại các điểm mở rộng được hỗ trợ |
-| 9 | `environments` | Khai báo các môi trường dữ liệu của cấu hình core |
-| 10 | `databaseIdProvider` | Nhận diện hệ quản trị để chọn biến thể SQL |
-| 11 | `mappers` | Đăng ký Mapper và tài nguyên câu lệnh |
+| 1 | `properties` | Provides configuration substitution variables |
+| 2 | `settings` | Configures MyBatis runtime behavior |
+| 3 | `typeAliases` | Defines short names for Java types |
+| 4 | `typeHandlers` | Registers Java/JDBC conversions |
+| 5 | `objectFactory` | Customizes object instantiation |
+| 6 | `objectWrapperFactory` | Customizes wrapper classes for property access |
+| 7 | `reflectorFactory` | Customizes reflection metadata provision |
+| 8 | `plugins` | Registers interceptors at supported extension points |
+| 9 | `environments` | Declares data environments for core configuration |
+| 10 | `databaseIdProvider` | Identifies the database vendor to select SQL variants |
+| 11 | `mappers` | Registers Mappers and statement resources |
 
-Các phần cấp cao này là tùy chọn trong cấu trúc tổng, nhưng phần nào có mặt phải xuất hiện đúng vị trí tương đối. Mỗi phần chỉ xuất hiện tối đa một lần ở cấp gốc; muốn khai báo nhiều setting hoặc Mapper thì đặt nhiều phần tử con trong cùng phần chứa.
+These top-level sections are optional in the overall structure, but any section present must appear in its exact relative position. Each section may appear at most once at the root level; to declare multiple settings or Mappers, place multiple child elements inside the same container element.
 
-Ví dụ, cấu hình chỉ có `settings`, `environments`, `mappers` là một lựa chọn bình thường. Không cần chèn các phần rỗng cho những cơ chế không sử dụng.
+For example, a configuration containing only `settings`, `environments`, and `mappers` is completely normal. There is no need to insert empty elements for unused mechanisms.
 
-“Tùy chọn trong XML” không có nghĩa “ứng dụng nào cũng hoạt động khi bỏ đi”. Một cấu hình core có thể parse mà chưa đủ nguồn dữ liệu để mở session; một cấu hình Spring có thể nhận DataSource từ nơi khác. Tính đủ dùng phụ thuộc cách ứng dụng bootstrap.
+“Optional in XML” does not mean “every application will work if it is omitted.” A core configuration might parse without enough data source details to open a session; a Spring configuration might receive its DataSource from elsewhere. Sufficiency depends on how the application bootstraps.
 
-### 2.3. Thứ tự tài liệu không phải toàn bộ lịch thực thi nội bộ
+### 2.3. Document Order Is Not the Entire Internal Execution Schedule
 
-Bảng trên là thứ tự hợp lệ của phần tử trong tài liệu. Không suy ra mọi thao tác bên trong parser xảy ra tuyến tính hoàn toàn theo từng dòng XML. Parser có thể đọc trước một số settings hoặc hoàn thiện tham chiếu sau khi tài nguyên phụ thuộc được nạp.
+The table above represents the valid order of elements in the document. Do not infer that every operation inside the parser happens strictly line-by-line in XML order. The parser may read certain settings ahead of time or finalize references after dependent resources are loaded.
 
-Về mặt thiết kế, các quan hệ quan trọng vẫn rõ ràng: properties cần sẵn sàng để thay placeholder; alias và handler hỗ trợ phân tích ánh xạ; database ID cần được xác định trước khi chọn statement theo hệ quản trị; Mapper tổng hợp các thông tin đã chuẩn bị.
+From a design perspective, the key relationships remain clear: properties must be ready to substitute placeholders; aliases and handlers support mapping analysis; the database ID must be determined before selecting vendor-specific statements; and Mappers combine the prepared information.
 
-## 3. Properties: cung cấp giá trị cấu hình
+## 3. Properties: Providing Configuration Values
 
-### 3.1. Khai báo trực tiếp và đọc tài nguyên
+### 3.1. Direct Declaration and Reading Resources
 
 ```xml
 <properties resource="db.properties">
@@ -72,7 +72,7 @@ Về mặt thiết kế, các quan hệ quan trọng vẫn rõ ràng: properties
 </properties>
 ```
 
-Một file `db.properties` trên classpath có thể chứa:
+A `db.properties` file on the classpath might contain:
 
 ```properties
 db.url=jdbc:postgresql://localhost:5432/shop
@@ -80,35 +80,35 @@ db.username=shop_app
 db.password=replace_with_local_password
 ```
 
-Sau đó dùng giá trị ở những phần sau:
+These values are then used in subsequent sections:
 
 ```xml
 <property name="url" value="${db.url}"/>
 ```
 
-Các tên như `db.url` do ứng dụng quy ước. Chúng không phải setting MyBatis. Tên `url` của property bên trong DataSource lại là thuộc tính mà DataSource factory tương ứng hiểu.
+Names such as `db.url` are application conventions. They are not MyBatis settings. By contrast, the `url` property name inside DataSource is an attribute understood by the corresponding DataSource factory.
 
-`resource` là tên classpath resource, chẳng hạn `config/db.properties`. Nó không tự tương đối với thư mục chứa `mybatis-config.xml`. Có thể dùng `url` để chỉ một nguồn theo URL, nhưng không cấu hình đồng thời `resource` và `url` trong cùng phần `properties`.
+`resource` is a classpath resource name, such as `config/db.properties`. It is not automatically relative to the directory containing `mybatis-config.xml`. You can use `url` to point to a URL-based source, but do not configure both `resource` and `url` in the same `properties` section.
 
-### 3.2. Thứ tự ưu tiên giá trị
+### 3.2. Value Precedence Order
 
-Khi cùng một khóa có nhiều nguồn, thứ tự áp dụng từ thấp lên cao là:
+When the same key exists in multiple sources, the application order from lowest to highest precedence is:
 
-1. Các `property` con khai báo trực tiếp.
-2. File được chỉ bởi `resource` hoặc `url`.
-3. Đối tượng `Properties` truyền từ ứng dụng vào builder.
+1. Child `property` elements declared directly.
+2. The file specified by `resource` or `url`.
+3. The `Properties` object passed from the application into the builder.
 
-Nếu khóa `db.username` có ở cả ba nơi, giá trị truyền vào builder được ưu tiên. Đây là cách đưa cấu hình từ bên ngoài vào bootstrap mà không phải tạo ba bản XML gần giống nhau cho ba môi trường.
+If the key `db.username` appears in all three places, the value passed into the builder takes precedence. This is how external configuration is injected during bootstrap without creating three nearly identical XML files for three environments.
 
-MyBatis core không tự coi `${DB_PASSWORD}` là yêu cầu đọc biến môi trường hệ điều hành. Ứng dụng phải cung cấp giá trị qua cơ chế đã chọn. Không đặt thông tin xác thực thật trong mã ví dụ hoặc ghi toàn bộ properties ra log khi chẩn đoán.
+MyBatis core does not automatically treat `${DB_PASSWORD}` as an instruction to read an OS environment variable. The application must supply the value through the chosen mechanism. Do not put real credentials in example code or log all properties during diagnostics.
 
-### 3.3. Phân biệt với tham số SQL
+### 3.3. Distinguishing from SQL Parameters
 
-`${db.url}` ở cấu hình phục vụ thay thế giá trị khi khởi tạo. `#{id}` trong Mapper phục vụ ràng buộc tham số của từng lời gọi SQL.
+`${db.url}` in configuration performs value substitution at initialization time. `#{id}` in a Mapper performs parameter binding for each SQL invocation.
 
-Trong Mapper, `${...}` cũng có thể thực hiện thay thế chuỗi, nhưng không có tính chất ràng buộc giá trị của `PreparedStatement`. Không đưa trực tiếp đầu vào người dùng vào SQL bằng phép thay thế chuỗi.
+In a Mapper, `${...}` can also perform string substitution, but it does not have the value-binding properties of a `PreparedStatement`. Do not pass user input directly into SQL via string substitution.
 
-## 4. Settings: thiết lập hành vi
+## 4. Settings: Configuring Behavior
 
 ```xml
 <settings>
@@ -119,20 +119,20 @@ Trong Mapper, `${...}` cũng có thể thực hiện thay thế chuỗi, nhưng 
 </settings>
 ```
 
-Các thiết lập trên có ý nghĩa:
+The meanings of these settings:
 
-| Setting | Vai trò | Giới hạn cần hiểu |
+| Setting | Role | Limitations to Understand |
 | --- | --- | --- |
-| `mapUnderscoreToCamelCase` | Hỗ trợ ánh xạ tự động tên cột như `total_amount` sang `totalAmount` | Không tự đặt tên bảng hoặc viết SQL |
-| `defaultStatementTimeout` | Timeout mặc định cho statement, tính bằng giây | Statement có thể khai báo riêng; JDBC và giao dịch còn tác động |
-| `defaultExecutorType` | Chọn executor mặc định | Dùng `BATCH` cần hiểu thời điểm flush và kết quả cập nhật |
-| `cacheEnabled` | Điều khiển việc dùng cache cấp hai được cấu hình | Không tự tạo cache namespace, không đồng nghĩa tắt/bật local cache |
+| `mapUnderscoreToCamelCase` | Supports automatic mapping of column names like `total_amount` to `totalAmount` | Does not infer table names or generate SQL |
+| `defaultStatementTimeout` | Default timeout for statements, in seconds | Individual statements may override; JDBC and transactions also affect behavior |
+| `defaultExecutorType` | Selects the default executor | Using `BATCH` requires understanding flush timing and update results |
+| `cacheEnabled` | Controls use of configured second-level caches | Does not automatically create namespace caches, nor toggle local cache |
 
-Tên setting phải đúng API cấu hình MyBatis; không dùng `settings` như một kho khóa tùy ý. Ví dụ `databaseUrl` không phải setting để thay cho URL của DataSource. Parser có thể báo lỗi khi gặp tên setting không hợp lệ.
+Setting names must match the MyBatis configuration API; do not use `settings` as an arbitrary key-value store. For example, `databaseUrl` is not a setting to replace the DataSource URL. The parser may report an error when encountering an invalid setting name.
 
-Không cần khai báo lại mọi giá trị mặc định. Nên đặt những quyết định có ý nghĩa với ứng dụng và giải thích lý do nếu một setting làm thay đổi cách quản lý tài nguyên hoặc giao dịch.
+There is no need to redeclare every default value. Only specify decisions meaningful to your application, and document the reason if a setting alters resource or transaction management.
 
-## 5. Type aliases: tên ngắn cho kiểu Java
+## 5. Type Aliases: Short Names for Java Types
 
 ```xml
 <typeAliases>
@@ -143,9 +143,9 @@ Không cần khai báo lại mọi giá trị mặc định. Nên đặt những
 </typeAliases>
 ```
 
-Nhờ đó, Mapper có thể viết `type="OrderRow"` thay vì tên lớp đầy đủ. Alias chỉ định danh kiểu Java; không đổi namespace, tên bảng, tên cột hay statement ID.
+With this, a Mapper can write `type="OrderRow"` instead of the fully qualified class name. An alias only identifies a Java type; it does not change namespaces, table names, column names, or statement IDs.
 
-Cũng có thể đăng ký theo package:
+You can also register by package:
 
 ```xml
 <typeAliases>
@@ -153,17 +153,17 @@ Cũng có thể đăng ký theo package:
 </typeAliases>
 ```
 
-Đây là phương án thay cho cách khai báo tường minh ở trên. Khi nhiều package có lớp cùng tên đơn giản, cần kiểm soát xung đột alias, dùng alias riêng hoặc tên lớp đầy đủ khi phù hợp.
+This is an alternative to the explicit declaration above. When multiple packages contain classes with the same simple name, control alias conflicts using explicit aliases or fully qualified class names where appropriate.
 
-Không nhầm ba loại package scan:
+Do not confuse the three kinds of package scans:
 
-- `typeAliases/package` tìm kiểu để đăng ký alias.
-- `typeHandlers/package` phục vụ handler.
-- `mappers/package` phục vụ Mapper interface.
+- `typeAliases/package` scans types to register aliases.
+- `typeHandlers/package` serves handlers.
+- `mappers/package` serves Mapper interfaces.
 
-Cùng có phần tử tên `package` nhưng đối tượng được đăng ký khác nhau theo phần chứa.
+They share the element name `package`, but the registered targets differ according to the enclosing container.
 
-## 6. Type handlers: chuyển giữa Java và JDBC
+## 6. Type Handlers: Converting Between Java and JDBC
 
 ```xml
 <typeHandlers>
@@ -173,27 +173,27 @@ Cùng có phần tử tên `package` nhưng đối tượng được đăng ký 
 </typeHandlers>
 ```
 
-Đoạn này dùng alias `OrderStatus` đã khai báo ở phần trước. `EnumTypeHandler` ghi tên hằng enum và đọc tên đó để xác định enum tương ứng. Ví dụ dữ liệu `PAID` tương ứng `OrderStatus.PAID`; đây không phải ánh xạ theo số thứ tự enum.
+This snippet uses the `OrderStatus` alias declared in the previous section. `EnumTypeHandler` writes the enum constant name and reads that name to determine the corresponding enum value. For example, database value `PAID` corresponds to `OrderStatus.PAID`; this is not ordinal-based enum mapping.
 
-MyBatis đã có hỗ trợ enum mặc định; đăng ký tường minh ở đây nhằm minh họa vị trí, kiểu Java và kiểu JDBC được gắn với nhau. Không cần viết handler tùy biến cho mọi enum nếu cơ chế có sẵn phù hợp.
+MyBatis already includes default enum support; explicit registration here illustrates how position, Java type, and JDBC type are linked. You do not need to write custom handlers for every enum if the built-in mechanism is suitable.
 
-Khi dùng handler nghiệp vụ riêng, lớp đó phải có trên classpath và đáp ứng cách khởi tạo, hợp đồng của MyBatis. Đặt tên lớp vào XML không tự tạo ra phần triển khai còn thiếu.
+When using a custom business handler, that class must be on the classpath and satisfy MyBatis instantiation and contract requirements. Putting a class name in XML does not generate a missing implementation.
 
-Không nhầm TypeHandler với result map. Result map chọn thuộc tính/cột và cấu trúc đối tượng; handler xử lý chuyển đổi giá trị giữa Java và JDBC. Hai cơ chế có thể phối hợp nhưng không thay thế nhau.
+Do not confuse a TypeHandler with a result map. A result map selects properties/columns and object structure; a handler handles value conversion between Java and JDBC. The two mechanisms work together, not as replacements for each other.
 
-## 7. Các factory cho đối tượng và metadata phản chiếu
+## 7. Factories for Objects and Reflection Metadata
 
-Ba phần này dành cho nhu cầu mở rộng chuyên biệt. Với JavaBean thông thường, thường có thể dùng mặc định.
+These three sections are intended for specialized extension needs. For standard JavaBeans, the defaults are usually sufficient.
 
 ### 7.1. objectFactory
 
-`ObjectFactory` phụ trách tạo đối tượng khi MyBatis cần vật thể hóa kết quả. Khai báo tường minh triển khai mặc định có dạng:
+`ObjectFactory` is responsible for instantiating objects when MyBatis needs to materialize results. An explicit declaration of the default implementation looks like:
 
 ```xml
 <objectFactory type="org.apache.ibatis.reflection.factory.DefaultObjectFactory"/>
 ```
 
-Đây không phải factory mở session hoặc tạo connection. Muốn hỗ trợ chính sách khởi tạo đặc biệt, ứng dụng có thể cung cấp triển khai phù hợp; việc thêm factory không tự giải quyết mọi lỗi constructor hoặc mapping.
+This is not a factory for opening sessions or creating connections. To support special instantiation policies, an application can provide a suitable implementation; adding a factory does not automatically solve all constructor or mapping errors.
 
 ### 7.2. objectWrapperFactory
 
@@ -202,7 +202,7 @@ Ba phần này dành cho nhu cầu mở rộng chuyên biệt. Với JavaBean th
     type="org.apache.ibatis.reflection.wrapper.DefaultObjectWrapperFactory"/>
 ```
 
-Thành phần này cho phép cung cấp wrapper tùy biến cho mô hình truy cập thuộc tính của đối tượng. Nó không phải công tắc tự chuyển mọi đối tượng sang map hay JSON.
+This component allows supplying a custom wrapper for an object's property-access model. It is not a switch that automatically converts arbitrary objects to maps or JSON.
 
 ### 7.3. reflectorFactory
 
@@ -211,11 +211,11 @@ Thành phần này cho phép cung cấp wrapper tùy biến cho mô hình truy c
     type="org.apache.ibatis.reflection.DefaultReflectorFactory"/>
 ```
 
-`ReflectorFactory` cung cấp metadata phản chiếu về kiểu Java cho cơ chế truy cập thuộc tính. Không liên quan trực tiếp đến chọn DataSource hoặc sửa cú pháp SQL.
+`ReflectorFactory` provides reflection metadata about Java types for the property-access mechanism. It is not directly involved in selecting a DataSource or altering SQL syntax.
 
-Ba ví dụ trên biểu diễn từng khai báo tùy chọn. Chúng không cần được thêm vào cấu hình chỉ để nhắc lại mặc định. Nếu sử dụng cùng lúc, giữ đúng thứ tự `objectFactory`, `objectWrapperFactory`, `reflectorFactory` và đặt trước `plugins`.
+The three examples above illustrate optional declarations. They do not need to be added to configuration just to repeat defaults. If used together, preserve the exact order `objectFactory`, `objectWrapperFactory`, `reflectorFactory` and place them before `plugins`.
 
-## 8. Plugins: đăng ký interceptor
+## 8. Plugins: Registering Interceptors
 
 ```xml
 <plugins>
@@ -225,15 +225,15 @@ Ba ví dụ trên biểu diễn từng khai báo tùy chọn. Chúng không cầ
 </plugins>
 ```
 
-`SlowQueryInterceptor` trong đoạn này là tên triển khai minh họa do ứng dụng tự cung cấp, không phải lớp có sẵn của MyBatis. Muốn sử dụng phải có lớp triển khai `Interceptor`, khai báo các điểm chặn hợp lệ và xử lý property `thresholdMillis` tương ứng. Nếu chưa có lớp đó, không thêm đoạn này vào cấu hình chạy thử.
+`SlowQueryInterceptor` in this snippet is an illustrative application-provided implementation name, not a built-in MyBatis class. To use it, there must be a class implementing `Interceptor`, declaring valid interception points, and handling the corresponding `thresholdMillis` property. If that class does not exist yet, do not add this snippet to a runnable configuration.
 
-Các plugin có thể can thiệp vào phương thức được hỗ trợ của `Executor`, `StatementHandler`, `ParameterHandler` và `ResultSetHandler`. Chúng không phải cơ chế chặn tùy ý mọi phương thức Java trong ứng dụng.
+Plugins can intercept supported methods of `Executor`, `StatementHandler`, `ParameterHandler`, and `ResultSetHandler`. They are not a mechanism for arbitrarily intercepting any Java method in the application.
 
-Thứ tự đăng ký nhiều plugin có thể ảnh hưởng cách các proxy được bao quanh nhau. Không mặc định plugin liệt kê trước sẽ luôn là phần chạy đầu tiên ở mọi thời điểm; cần xem điểm chặn và cách gọi `proceed()` của chuỗi. Với cấu hình mới, chỉ thêm plugin thực sự cần thiết.
+The registration order of multiple plugins can affect how proxies wrap each other. Do not assume a plugin listed first will always execute first at every point; examine the interception points and how `proceed()` is called along the chain. For new configurations, add only plugins that are genuinely needed.
 
-`plugins` đứng trước `environments` trong cấu trúc tài liệu. Tuy nhiên, vị trí này không có nghĩa plugin sở hữu hoặc tự chọn DataSource.
+`plugins` appears before `environments` in document structure. However, this position does not mean a plugin owns or selects the DataSource.
 
-## 9. Environments: nguồn dữ liệu và giao dịch
+## 9. Environments: Data Sources and Transactions
 
 ```xml
 <environments default="local">
@@ -249,31 +249,31 @@ Thứ tự đăng ký nhiều plugin có thể ảnh hưởng cách các proxy �
 </environments>
 ```
 
-Một `environment` kết hợp cấu hình quản lý giao dịch và nguồn dữ liệu. Trong cấu trúc XML này, `transactionManager` đặt trước `dataSource`.
+An `environment` combines transaction management configuration and a data source. In this XML structure, `transactionManager` is placed before `dataSource`.
 
-| Khai báo | Ý nghĩa trong ví dụ Java thuần |
+| Declaration | Meaning in Plain Java Example |
 | --- | --- |
-| `default="local"` | ID được chọn khi ứng dụng không truyền environment riêng |
-| `environment id="local"` | Định danh môi trường, không phải tên database |
-| `transactionManager type="JDBC"` | Dùng quản lý giao dịch qua JDBC |
-| `dataSource type="POOLED"` | Dùng nguồn kết nối có pool của MyBatis |
+| `default="local"` | ID selected when the application does not pass an explicit environment |
+| `environment id="local"` | Environment identifier, not the database name |
+| `transactionManager type="JDBC"` | Uses JDBC-based transaction management |
+| `dataSource type="POOLED"` | Uses MyBatis's built-in pooled connection source |
 
-`JDBC`, `POOLED`, `UNPOOLED`, `MANAGED` là những tên alias thường gặp trong các vị trí tương ứng; không phải mọi alias đều có thể đặt vào mọi thuộc tính `type`.
+`JDBC`, `POOLED`, `UNPOOLED`, and `MANAGED` are common aliases in their respective positions; not every alias can be placed in every `type` attribute.
 
-Có thể khai báo nhiều environment và truyền ID vào builder:
+You can declare multiple environments and pass an ID to the builder:
 
 ```java
 SqlSessionFactory factory = new SqlSessionFactoryBuilder()
         .build(input, "test", overrides);
 ```
 
-Lời gọi trên yêu cầu một environment có ID `test` thực sự tồn tại. Nó không tự chọn lại `local` khi ID bị sai. Tùy đường cấu hình, lỗi thiếu environment hữu dụng có thể chỉ lộ khi mở session; không dùng riêng việc `build(...)` trả về để kết luận môi trường đã chọn đúng.
+This call requires an environment with ID `test` to actually exist. It does not fall back to `local` when the ID is wrong. Depending on the configuration path, a missing usable environment error might only surface when opening a session; do not rely solely on `build(...)` returning to conclude the right environment was selected.
 
-Một factory core thông thường dùng environment được chọn trong lần build. `openSession()` không tự luân phiên tất cả environment trong XML. Nhiều nguồn dữ liệu độc lập cần thiết kế factory và định tuyến tương ứng.
+A typical core factory uses the environment chosen during the build call. `openSession()` does not automatically rotate through all environments in the XML. Multiple independent data sources require corresponding factory and routing designs.
 
-Tạo DataSource không luôn đồng nghĩa đã kiểm tra kết nối. Một số thành phần có thể cần connection sớm; phần `databaseIdProvider` là ví dụ quan trọng tiếp theo.
+Creating a DataSource does not always mean a connection has been tested. Some components may need an early connection; `databaseIdProvider` is an important example next.
 
-## 10. DatabaseIdProvider: nhận diện hệ quản trị
+## 10. DatabaseIdProvider: Identifying the Database Vendor
 
 ```xml
 <databaseIdProvider type="DB_VENDOR">
@@ -282,9 +282,9 @@ Tạo DataSource không luôn đồng nghĩa đã kiểm tra kết nối. Một 
 </databaseIdProvider>
 ```
 
-Khai báo này nằm sau `environments` và trước `mappers`. Provider có thể lấy thông tin sản phẩm database qua JDBC metadata rồi ánh xạ thành nhãn dùng trong Mapper.
+This declaration goes after `environments` and before `mappers`. The provider can retrieve database product information via JDBC metadata and map it to a label used in Mappers.
 
-Ví dụ hai biến thể SQL:
+Example of two SQL variants:
 
 ```xml
 <select id="findFirst" databaseId="postgresql" resultType="OrderRow">
@@ -302,13 +302,13 @@ Ví dụ hai biến thể SQL:
 </select>
 ```
 
-Hai SQL cố ý tương tự để thể hiện cơ chế chọn nhãn. Trong ứng dụng thực tế, biến thể thường phục vụ khác biệt cú pháp hoặc tính năng giữa hệ quản trị. Chúng vẫn thuộc cùng namespace và phải tuân theo quy tắc lựa chọn statement theo database ID.
+The two SQL statements are intentionally similar to demonstrate the label-selection mechanism. In real applications, variants usually accommodate syntax or feature differences across database vendors. They still belong to the same namespace and must follow statement selection rules by database ID.
 
-`databaseId` không thay thế environment: environment quyết định DataSource/giao dịch, còn database ID giúp chọn biến thể câu lệnh trong cấu hình đó.
+`databaseId` does not replace environment: environment determines the DataSource/transaction setup, while database ID helps choose statement variants within that configuration.
 
-Provider có thể cần mở connection ngay khi bootstrap để đọc metadata. Vì vậy, việc bổ sung nó có thể làm lỗi kết nối xuất hiện sớm hơn so với cấu hình chưa cần connection lúc tạo factory. Không thêm provider chỉ để gắn nhãn nếu ứng dụng không cần lựa chọn SQL theo hệ quản trị.
+The provider may need to open a connection right at bootstrap to read metadata. Therefore, adding it can cause connection errors to surface earlier than in a configuration that does not need a connection during factory creation. Do not add a provider just for labeling if the application does not need vendor-based SQL selection.
 
-## 11. Mappers: nạp hợp đồng và câu lệnh
+## 11. Mappers: Loading Contracts and Statements
 
 ```xml
 <mappers>
@@ -316,28 +316,28 @@ Provider có thể cần mở connection ngay khi bootstrap để đọc metadat
 </mappers>
 ```
 
-`mappers` là phần cuối trong thứ tự cấu hình tổng. Mapper cần sử dụng các alias, handler, settings và database ID đã chuẩn bị để hình thành metadata câu lệnh và ánh xạ.
+`mappers` is the final section in the overall configuration order. Mappers need the prepared aliases, handlers, settings, and database ID to construct statement and mapping metadata.
 
-Các cách đăng ký chính gồm:
+The primary registration methods include:
 
-| Cách | Ví dụ | Điều cần phân biệt |
+| Method | Example | Distinction to Note |
 | --- | --- | --- |
-| Tài nguyên classpath | `<mapper resource="mapper/OrderMapper.xml"/>` | Nạp XML theo tên resource |
-| URL | `<mapper url="file:///opt/shop/mapper/OrderMapper.xml"/>` | Nạp theo URL, chỉ dùng khi đường dẫn triển khai được quản lý |
-| Interface | `<mapper class="example.mybatis.mapper.OrderMapper"/>` | Đăng ký interface; XML cùng package có thể được tìm theo quy ước |
-| Package | `<package name="example.mybatis.mapper"/>` | Quét Mapper interface; không phải glob mọi XML trong thư mục resources |
+| Classpath resource | `<mapper resource="mapper/OrderMapper.xml"/>` | Loads XML by resource name |
+| URL | `<mapper url="file:///opt/shop/mapper/OrderMapper.xml"/>` | Loads by URL; use only when deployment paths are managed |
+| Interface | `<mapper class="example.mybatis.mapper.OrderMapper"/>` | Registers interface; XML in the same package may be located by convention |
+| Package | `<package name="example.mybatis.mapper"/>` | Scans Mapper interfaces; not a wildcard glob for all XML in resources |
 
-Mỗi phần tử `mapper` chọn một cách chỉ nguồn phù hợp; không đặt đồng thời `resource`, `url` và `class` như các phương án dự phòng.
+Each `mapper` element chooses one appropriate source specifier; do not specify `resource`, `url`, and `class` simultaneously as fallbacks.
 
-Trong MyBatis core, `resource="mapper/**/*.xml"` không tự mở rộng wildcard, và tiền tố `classpath:` không được hiểu như cơ chế Spring Resource. Nếu dùng cách `resource`, liệt kê tên chính xác.
+In MyBatis core, `resource="mapper/**/*.xml"` does not automatically expand wildcards, and the `classpath:` prefix is not interpreted like Spring Resource mechanisms. When using `resource`, list exact names.
 
-Không nạp cùng một tập XML qua nhiều đường chồng lấn hoặc giữ các bản sao có cùng namespace/statement ID. Việc theo dõi tài nguyên đã nạp không thay cho quy ước đăng ký rõ ràng.
+Do not load the same XML set through overlapping paths or keep duplicates sharing the same namespace/statement ID. Loaded-resource tracking is not a substitute for clear registration conventions.
 
-## 12. Ví dụ Java thuần tự chứa
+## 12. Self-Contained Plain Java Example
 
-Ví dụ này chỉ dùng các phần cần thiết, không khai báo plugin tùy biến hoặc database ID provider. Ứng dụng cần MyBatis, JDBC driver PostgreSQL và database đã chuẩn bị. Các file dưới đây là tài nguyên của ứng dụng minh họa.
+This example uses only the necessary sections, omitting custom plugins or a database ID provider. The application requires MyBatis, a PostgreSQL JDBC driver, and a prepared database. The files below are the resources of the illustrative application.
 
-### 12.1. Cấu trúc tài nguyên
+### 12.1. Resource Structure
 
 ```text
 src/main/java/
@@ -356,9 +356,9 @@ src/main/resources/
     └── OrderMapper.xml
 ```
 
-`db.properties` có nội dung như ví dụ phần 3, với URL, tài khoản và mật khẩu dành cho môi trường của người học.
+`db.properties` has the content shown in Section 3, with the URL, account, and password for the learner's environment.
 
-### 12.2. mybatis-config.xml hoàn chỉnh
+### 12.2. Complete mybatis-config.xml
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -406,9 +406,9 @@ src/main/resources/
 </configuration>
 ```
 
-Cấu hình bỏ qua các factory, plugin và database ID provider. Khoảng trống giữa các phần là để đọc dễ, không phải để dành các phần tử rỗng. Nếu thêm `databaseIdProvider`, đặt nó giữa `environments` và `mappers`.
+The configuration omits factories, plugins, and the database ID provider. Blank lines between sections are for readability, not placeholders for empty elements. If adding `databaseIdProvider`, place it between `environments` and `mappers`.
 
-### 12.3. Kiểu Java và Mapper interface
+### 12.3. Java Types and Mapper Interface
 
 ```java
 package example.mybatis.domain;
@@ -488,9 +488,9 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Dữ liệu `status` phải khớp tên hằng enum nếu dùng `EnumTypeHandler`. Việc alias được giải quyết không bảo đảm mọi giá trị trong database đều hợp lệ cho enum.
+The `status` data must match enum constant names when using `EnumTypeHandler`. Successful alias resolution does not guarantee every value in the database is valid for the enum.
 
-### 12.5. Bootstrap và truy vấn
+### 12.5. Bootstrap and Query Execution
 
 ```java
 package example.mybatis;
@@ -525,15 +525,15 @@ public final class Bootstrap {
         try (SqlSession session = factory.openSession()) {
             OrderRow order = session.getMapper(OrderMapper.class)
                     .findById(1L);
-            System.out.println(order == null ? "Không tìm thấy" : order.getStatus());
+            System.out.println(order == null ? "Not found" : order.getStatus());
         }
     }
 }
 ```
 
-Để quan sát ghi đè properties, có thể đặt `overrides.setProperty("db.url", "...")` trước khi gọi `createFactory`. Chuỗi thay thế phải là URL thật của môi trường đang dùng; không đưa dấu `...` vào cấu hình chạy thực tế.
+To observe property overrides, you can set `overrides.setProperty("db.url", "...")` before calling `createFactory`. The replacement string must be a real URL for the active environment; do not put `...` into a runnable configuration.
 
-Bảng dữ liệu tương ứng:
+Corresponding table:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -546,11 +546,11 @@ INSERT INTO purchase_order (id, status, total_amount)
 VALUES (1, 'PAID', 250000.00);
 ```
 
-Factory được khởi tạo một lần cho cấu hình và dùng lại; session có phạm vi công việc và luôn được đóng. Với `POOLED`, ứng dụng còn cần quản lý việc đóng pool lúc dừng. Interface `SqlSessionFactory` không có phương thức `close()` chung để tự giải quyết vòng đời mọi loại DataSource.
+The factory is created once for the configuration and reused; a session is scoped to a unit of work and always closed. With `POOLED`, the application also needs to manage closing the pool on shutdown. The `SqlSessionFactory` interface does not have a generic `close()` method to automatically manage the lifecycle of all DataSource types.
 
-## 13. Lỗi thứ tự và lỗi cấu trúc thường gặp
+## 13. Common Ordering and Structural Errors
 
-### 13.1. XML đúng cú pháp nhưng sai thứ tự
+### 13.1. Well-Formed XML in the Wrong Order
 
 ```xml
 <configuration>
@@ -563,9 +563,9 @@ Factory được khởi tạo một lần cho cấu hình và dùng lại; sessi
 </configuration>
 ```
 
-Đoạn trên đóng/mở thẻ cân bằng nhưng không tuân theo thứ tự cấu hình: `settings` phải đứng trước `mappers`. Đổi vị trí hai phần là sửa cấu trúc; thêm alias hoặc đổi URL không giải quyết lỗi này.
+The snippet above has balanced opening/closing tags, but violates configuration order: `settings` must come before `mappers`. Swapping the two sections fixes the structure; adding aliases or changing URLs will not resolve this error.
 
-### 13.2. Lặp phần chứa
+### 13.2. Repeating Container Elements
 
 ```xml
 <configuration>
@@ -578,61 +578,61 @@ Factory được khởi tạo một lần cho cấu hình và dùng lại; sessi
 </configuration>
 ```
 
-Cần gom hai `setting` vào một `settings`. Cùng nguyên tắc cho việc gom nhiều Mapper vào một `mappers`.
+Combine the two `setting` elements into a single `settings` element. The same rule applies to grouping multiple Mappers into one `mappers` element.
 
-### 13.3. Đặt phần tử đúng tên vào sai phần chứa
+### 13.3. Placing Properly Named Elements in the Wrong Container
 
-`property` trong `properties`, `dataSource` hoặc `plugin` có ngữ cảnh khác nhau. Khai báo một khóa dưới `properties` chỉ tạo biến cấu hình, không tự gọi setter trên DataSource nếu phần DataSource không tham chiếu đến nó.
+`property` inside `properties`, `dataSource`, or `plugin` has different contexts. Declaring a key under `properties` only creates a configuration variable; it does not automatically invoke a setter on the DataSource if the DataSource section does not reference it.
 
-Không đặt `<select>` trực tiếp trong `<configuration>` hoặc đặt `<settings>` bên trong `<mapper>`. Hai loại tài liệu có schema và trách nhiệm riêng.
+Do not place `<select>` directly inside `<configuration>` or `<settings>` inside `<mapper>`. The two document types have separate schemas and responsibilities.
 
-### 13.4. Bảng khoanh vùng
+### 13.4. Diagnostic Triage Table
 
-| Triệu chứng | Lớp lỗi cần xem | Điểm kiểm tra |
+| Symptom | Error Class to Inspect | Checkpoint |
 | --- | --- | --- |
-| Parser báo nội dung `configuration` không hợp lệ | Thứ tự/phần tử XML | Đối chiếu thứ tự cấp cao và số lần xuất hiện |
-| Setting không được nhận diện | Tên setting | Kiểm tra chính tả, đúng nơi khai báo và API đang dùng |
-| Alias không resolve được | Registry kiểu | Lớp có trên classpath và alias đã đăng ký đúng không |
-| Handler hoặc plugin không tạo được | Triển khai mở rộng | Tên lớp, hợp đồng và cách khởi tạo |
-| Không đọc được properties hoặc Mapper | Tài nguyên | Tên classpath resource và đóng gói |
-| Không có environment hữu dụng | Chọn môi trường | ID được yêu cầu, environment và nguồn dữ liệu thực tế |
-| Khởi động lỗi khi có provider | Nhận diện database | Connection và JDBC metadata được yêu cầu sớm |
-| Mapper có interface nhưng thiếu statement | Đăng ký câu lệnh | Namespace, ID, tài nguyên và factory đang sử dụng |
-| Truy vấn lỗi sau build thành công | Thực thi | Driver, SQL, schema, quyền và ánh xạ dữ liệu |
+| Parser reports invalid `configuration` content | XML order/elements | Compare against top-level order and occurrence limits |
+| Unrecognized setting | Setting name | Check spelling, placement, and API version in use |
+| Alias cannot be resolved | Type registry | Verify class is on classpath and alias is registered properly |
+| Handler or plugin cannot be instantiated | Extension implementation | Check class name, contract, and instantiation requirements |
+| Cannot read properties or Mapper | Resource | Verify classpath resource name and packaging |
+| No usable environment | Environment selection | Check requested ID, environments, and actual data source |
+| Startup fails when provider is present | Database identification | Connection and JDBC metadata required early |
+| Mapper interface exists but statement missing | Statement registration | Check namespace, ID, resource, and active factory |
+| Query fails after successful build | Execution | Check driver, SQL, schema, permissions, and data mapping |
 
-MyBatis có thể bọc nguyên nhân trong ngoại lệ ở tầng persistence. Đọc cả chuỗi nguyên nhân và tên tài nguyên đang parse; không chỉ nhìn thông báo ngoài cùng.
+MyBatis may wrap underlying causes in a persistence-layer exception. Read the entire cause chain and the resource name being parsed; do not look only at the outermost message.
 
-## 14. Phân biệt cấu trúc XML với cấu hình Spring Boot
+## 14. Distinguishing XML Structure from Spring Boot Configuration
 
-Trong tích hợp MyBatis-Spring, factory thường được xây dựng với DataSource và giao dịch do Spring quản lý. `SqlSessionFactoryBean` có thể nhận file cấu hình MyBatis nhưng vẫn phối hợp các thành phần từ container.
+In MyBatis-Spring integration, the factory is typically built with a Spring-managed DataSource and transaction mechanism. `SqlSessionFactoryBean` can accept a MyBatis configuration file while coordinating components from the container.
 
-Vì vậy, `mybatis-config.xml` cho một ứng dụng Spring có thể chỉ gồm settings, aliases hoặc handlers. Không cần thêm `environments` chỉ vì thấy nó trong ví dụ Java thuần; môi trường thực thi có thể được thiết lập bởi cơ chế tích hợp.
+Therefore, `mybatis-config.xml` for a Spring application may contain only settings, aliases, or handlers. Do not add `environments` just because you saw it in plain Java examples; the runtime environment can be established by the integration mechanism.
 
-Ví dụ chọn tài nguyên bằng thuộc tính của starter:
+Example of selecting resources via starter properties:
 
 ```properties
 mybatis.config-location=classpath:mybatis-config.xml
 mybatis.mapper-locations=classpath*:mapper/**/*.xml
 ```
 
-`classpath:` và mẫu `classpath*:` ở đây được xử lý bởi cơ chế tài nguyên Spring. Không sao chép nguyên cú pháp đó vào thuộc tính `resource` của MyBatis core.
+`classpath:` and the `classpath*:` pattern here are handled by Spring's resource mechanism. Do not copy that syntax verbatim into MyBatis core's `resource` attribute.
 
-Khi XML đã được chọn qua `mapper-locations`, tránh liệt kê chồng lấn cùng nhóm tài nguyên trong `<mappers>`. Scan Mapper interface và nạp XML là hai khía cạnh liên quan nhưng khác nhau; cần đảm bảo cả hợp đồng lẫn statement đi vào đúng factory.
+When XML files are already selected via `mapper-locations`, avoid overlapping listings of the same resource set in `<mappers>`. Scanning Mapper interfaces and loading XML are two related but distinct concerns; ensure both contracts and statements go into the right factory.
 
-Nếu dùng `config-location`, nên đặt settings trong nguồn cấu hình đã chọn, tránh cấu hình chồng lấn bằng `mybatis.configuration.*` rồi giả định chúng được trộn tùy ý. Hợp đồng của cơ chế tích hợp quyết định cách các nguồn cấu hình được chấp nhận.
+If using `config-location`, place settings in the chosen configuration source and avoid overlapping settings with `mybatis.configuration.*` while assuming they merge arbitrarily. The integration contract determines how configuration sources are accepted.
 
-Thứ tự phần tử bên trong một file `configuration` vẫn có ý nghĩa dù file đó được core hay framework mở. Cơ chế Spring quản lý DataSource không biến cấu trúc XML thành một tập phần tử có thể đảo tự do.
+Element ordering within a `configuration` file still matters regardless of whether the file is opened by core or a framework. Spring managing the DataSource does not turn the XML structure into an unordered bag of elements.
 
-## 15. Kiểm tra cấu hình sau bootstrap
+## 15. Verifying Configuration After Bootstrap
 
-Trong ứng dụng Java thuần cần environment, có thể kiểm tra metadata mà không ghi các giá trị nhạy cảm:
+In a plain Java application requiring an environment, you can inspect metadata without logging sensitive values:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
         factory.getConfiguration();
 
 if (configuration.getEnvironment() == null) {
-    throw new IllegalStateException("Chưa có environment cho cấu hình core");
+    throw new IllegalStateException("No environment configured for core setup");
 }
 
 System.out.println(configuration.getEnvironment().getId());
@@ -643,24 +643,24 @@ System.out.println(configuration.hasStatement(
         "example.mybatis.mapper.OrderMapper.findById"));
 ```
 
-Các kiểm tra này trả lời về cấu hình đã hình thành, chưa xác minh mọi SQL hoặc dữ liệu. Nên phân biệt ba mức:
+These checks verify the assembled configuration, not every SQL statement or dataset. Distinguish three levels:
 
-1. **Đọc được tài nguyên:** stream/config XML được tìm thấy.
-2. **Tạo được metadata:** cấu trúc, lớp và các tham chiếu cần thiết đã được xử lý đủ để sử dụng cấu hình.
-3. **Thực thi được truy vấn đại diện:** connection, SQL và ánh xạ hoạt động cho trường hợp cụ thể.
+1. **Resource readable:** the XML stream/config is found.
+2. **Metadata built:** structure, classes, and required references are processed sufficiently to use the configuration.
+3. **Representative query executable:** connection, SQL, and mapping work for a concrete case.
 
-Không thay các kiểm tra đó bằng việc bắt exception rồi trả về factory hoặc session `null`. Với thành phần bắt buộc, lỗi bootstrap cần được giữ nguyên ngữ cảnh để ứng dụng không nhận công việc trong trạng thái thiếu cấu hình.
+Do not replace these checks by catching exceptions and returning a `null` factory or session. For required components, bootstrap errors should preserve context so the application does not accept work in an under-configured state.
 
-Sau khi công bố factory để nhiều luồng sử dụng, xem cấu hình là ổn định theo thiết kế. API cho truy cập `Configuration` không có nghĩa nên thêm alias, plugin hoặc Mapper tùy ý khi request đang chạy.
+Once the factory is published for concurrent use across threads, treat configuration as immutable by design. Exposing access to `Configuration` via API does not mean you should add aliases, plugins, or Mappers arbitrarily while requests are running.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Viết lại cấu hình đầy đủ của ví dụ, chỉ dùng những phần thật sự cần. Đánh số vị trí tương đối theo bảng cấu trúc mà không thêm phần tử đánh số vào XML.
-2. Đổi vị trí `settings` và `mappers` trong một bản thử nghiệm để quan sát lỗi cấu trúc, sau đó khôi phục thứ tự.
-3. Cung cấp cùng khóa `db.username` ở ba nguồn properties. Giải thích nguồn được ưu tiên mà không ghi mật khẩu hoặc toàn bộ properties ra log.
-4. Thay `OrderRow` trong Mapper bằng tên lớp đầy đủ rồi bỏ alias tương ứng. Xác định điều gì thay đổi và điều gì giữ nguyên về namespace và SQL.
-5. Giữ enum handler và thử một giá trị trạng thái không tồn tại trong enum trên database thử nghiệm. Phân biệt cấu hình parse thành công với lỗi chuyển đổi dữ liệu khi đọc kết quả.
-6. Bổ sung `databaseIdProvider` đúng vị trí. Quan sát vì sao cấu hình này có thể yêu cầu kết nối ngay khi khởi tạo.
-7. Giải thích những phần nào được giản lược khi chuyển từ Java thuần sang ứng dụng có DataSource và giao dịch do Spring quản lý.
+1. Rewrite the complete configuration from the example using only the sections truly needed. Number the relative positions according to the structure table without adding numbering elements to the XML.
+2. Swap `settings` and `mappers` in a test copy to observe the structural error, then restore the order.
+3. Provide the same `db.username` key across all three properties sources. Explain which source takes precedence without logging passwords or all properties.
+4. Replace `OrderRow` in the Mapper with its fully qualified class name and remove the corresponding alias. Identify what changes and what stays the same regarding namespace and SQL.
+5. Keep the enum handler and test a status value that does not exist in the enum on a test database. Distinguish successful configuration parsing from data conversion failure when reading results.
+6. Add `databaseIdProvider` in the right position. Observe why this configuration may require a connection immediately at initialization.
+7. Explain which sections are simplified when moving from plain Java to an application with Spring-managed DataSource and transactions.
 
-Bài làm cần chỉ ra được mỗi khai báo thuộc phần nào, phần đó đứng ở đâu trong cấu trúc tổng và thành phần nào sẽ sử dụng thông tin sau khi factory được tạo. Đây là nền tảng để tiếp tục cấu hình Mapper, SQL động, cache, batch và giao dịch có chủ đích.
+Your solution should identify which section each declaration belongs to, where that section sits in the overall structure, and which component consumes the information after the factory is created. This is the foundation for configuring Mappers, dynamic SQL, cache, batch, and intentional transactions.

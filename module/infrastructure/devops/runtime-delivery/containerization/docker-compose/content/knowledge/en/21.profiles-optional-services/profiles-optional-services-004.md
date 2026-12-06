@@ -1,35 +1,35 @@
-# Profiles và dịch vụ tùy chọn
+# Profiles and Optional Services
 
-## Phân biệt service không gắn profile với service tùy chọn
+## Distinguishing Unprofiled Services from Optional Services
 
-Một dự án Docker Compose thường có các service bắt buộc như **API, database hoặc Redis** và các service chỉ cần ở một số tình huống như **công cụ chẩn đoán, giao diện quản trị, tác vụ smoke test, trình tạo dữ liệu mẫu**. Nếu mọi service đều được khởi động mỗi lần chạy **docker compose up**, stack vừa tốn tài nguyên, vừa tăng bề mặt truy cập và khiến kết quả chạy local hoặc CI khó dự đoán.
+A Docker Compose project typically has required services such as **API, database, or Redis** and services only needed in certain situations such as **diagnostic tools, administrative UIs, smoke test tasks, or sample data generators**. If every service starts each time **docker compose up** runs, the stack wastes resources, increases the access surface, and makes local or CI execution harder to predict.
 
-Docker Compose giải quyết nhu cầu đó bằng thuộc tính **profiles** dưới từng service. Quy tắc cơ bản là:
+Docker Compose addresses that need with the **profiles** attribute under each service. The core rules are:
 
-- **Service không khai báo profiles** thuộc mô hình được kích hoạt mặc định. Với lệnh **docker compose up -d** không chỉ đích danh service và không có profile bổ sung, các service loại này được khởi động.
-- **Service có khai báo profiles** là service tùy chọn theo profile. Nếu không có profile nào phù hợp được kích hoạt, nó **không tham gia tập service khởi động mặc định**.
-- Một service gắn profile vẫn có thể được **chạy khi chỉ đích danh nó trên CLI**, ngay cả khi chưa kích hoạt profile tương ứng. Việc gọi đích danh **không đồng nghĩa tự khởi động tất cả service khác có cùng profile**.
+- **Services without profiles declared** belong to the default activated model. With a **docker compose up -d** command that does not target a specific service and enables no extra profiles, services of this kind are started.
+- **Services with profiles declared** are profile-optional services. If no matching profile is activated, they **do not join the default startup service set**.
+- A profiled service can still be **run when explicitly targeted on the CLI**, even if the corresponding profile has not been activated. Explicit targeting **does not automatically start all other services sharing the same profile**.
 
-Bài thuộc chương **Profiles và dịch vụ tùy chọn** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu module là sử dụng Docker Compose để khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc và secrets, từ đó tái tạo môi trường phát triển/kiểm thử tích hợp và xử lý sự cố. Trong bài này, ta tập trung vào **phân loại service mặc định và service tùy chọn**, kích hoạt profile đúng cách, kiểm tra dependencies và tránh nhầm profile với môi trường hoặc cơ chế bảo mật.
+This lesson belongs to the **Profiles and Optional Services** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module's goal is to use Docker Compose to declare and operate multi-container stacks with services, networks, volumes, environment variables, healthchecks, dependencies, and secrets, thereby reproducing development/integration testing environments and troubleshooting incidents. In this lesson, we focus on **classifying default and optional services**, activating profiles properly, checking dependencies, and avoiding confusing profiles with environments or security mechanisms.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhìn vào **services.<service>.profiles** để xác định service mặc định hay tùy chọn.
-2. Dự đoán tập service được chọn khi chạy **docker compose up -d** không bật profile.
-3. Kích hoạt dịch vụ tùy chọn bằng **--profile** hoặc **COMPOSE_PROFILES**.
-4. Hiểu ý nghĩa của việc khai báo **nhiều profile cho cùng một service**: chỉ cần **một** profile phù hợp được bật.
-5. Giải thích tình huống **gọi đích danh một service** có profile mà **các service khác cùng profile vẫn không tự được chạy**.
-6. Phân biệt profile activation với **depends_on**, healthcheck, network và lệnh chỉ định service cụ thể.
-7. Vận hành lab gồm **API + Redis** mặc định, **inspector/trace_helper** tùy chọn và **smoke test** theo profile.
-8. Kiểm chứng kết quả bằng **docker compose config --profiles**, **ps -a**, **logs** và các lệnh thực tế bên trong container.
-9. Phát hiện thiết kế dependency sai khi một service bắt buộc lại phụ thuộc vào service đang bị profile lọc khỏi mô hình.
-10. Sử dụng profiles an toàn trong local, CI và production mà không dựa vào profile như một biện pháp phân quyền.
+1. Inspect **services.<service>.profiles** to identify default vs. optional services.
+2. Predict which services are selected when running **docker compose up -d** with no profiles enabled.
+3. Activate optional services using **--profile** or **COMPOSE_PROFILES**.
+4. Understand what declaring **multiple profiles on the same service** means: matching just **one** profile is enough.
+5. Explain why **explicitly targeting a single profiled service** does **not automatically run other services in the same profile**.
+6. Distinguish profile activation from **depends_on**, healthchecks, networks, and service-targeted commands.
+7. Operate a lab with **API + Redis** by default, optional **inspector/trace_helper**, and a profiled **smoke test**.
+8. Verify results using **docker compose config --profiles**, **ps -a**, **logs**, and live commands inside containers.
+9. Detect flawed dependency designs where a required service depends on a service filtered out of the model by a profile.
+10. Use profiles safely across local, CI, and production environments without relying on profiles as an access control measure.
 
-### 2. Profiles thay đổi tập service được chọn, không làm đổi cách network vận hành
+### 2. Profiles Change Which Services Are Selected, Not How Networking Works
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~yaml
 services:
@@ -45,27 +45,27 @@ services:
       - tools
 ~~~
 
-Với cấu hình này:
+With this configuration:
 
-| Service | Có trường profiles? | Khi chạy up mặc định | Khi kích hoạt tools |
+| Service | Has `profiles` field? | On default `up` | When `tools` is activated |
 |---|---|---|---|
-| **api** | Không | Được chọn | Vẫn được chọn |
-| **cache** | Không | Được chọn | Vẫn được chọn |
-| **inspector** | **tools** | Không được chọn | Được chọn |
+| **api** | No | Selected | Still selected |
+| **cache** | No | Selected | Still selected |
+| **inspector** | **tools** | Not selected | Selected |
 
-Từ đây, bạn có thể rút ra ba kết luận quan trọng:
+From this, you can draw three key conclusions:
 
-**Thứ nhất:** Service mặc định **không cần ghi** profiles: [] để biểu thị rằng nó là mặc định; chỉ cần không khai báo thuộc tính **profiles**.
+**First:** Default services **do not need** `profiles: []` to indicate they are default; simply omit the **profiles** property.
 
-**Thứ hai:** Bật **tools** không tắt **api/cache**. Profile bổ sung các service phù hợp vào mô hình đang hoạt động; nó không tạo một Compose project khác theo mặc định.
+**Second:** Enabling **tools** does not turn off **api/cache**. Profiles add matching services into the active model; they do not create a separate Compose project by default.
 
-**Thứ ba:** Profiles không tự tạo network riêng, không đổi cổng và không thay đổi image. Service inspector khi được bật vẫn cần đúng network, biến môi trường và đường dẫn để kết nối tới API; tên **tools** không cung cấp đặc quyền hay kết nối mạng đặc biệt.
+**Third:** Profiles do not create isolated networks, change ports, or alter images. When enabled, `inspector` still needs the right network, environment variables, and paths to reach the API; the name **tools** grants no special privileges or network connectivity.
 
-**Phân biệt “được bật trong mô hình” và “đang chạy”:** Một service không gắn profile luôn có mặt trong tập mặc định, nhưng lệnh **docker compose up -d api** được gọi với service đích sẽ không nhất thiết chạy tất cả service mặc định khác; nó chủ yếu chạy service đích và dependencies cần thiết. Do đó câu “service mặc định luôn chạy” là không chính xác nếu không nói rõ ngữ cảnh lệnh.
+**Distinguishing "enabled in the model" from "running":** A service without a profile is always present in the default set, yet **docker compose up -d api** called with a target service will not necessarily run every other default service; it mainly runs the target service and required dependencies. Therefore, saying "default services always run" is inaccurate without specifying command context.
 
-### 3. Profile được khai báo ở đâu?
+### 3. Where Are Profiles Declared?
 
-Compose profiles được khai báo **dưới từng service**, với kiểu danh sách:
+Compose profiles are declared **under each service**, as a list:
 
 ~~~yaml
 services:
@@ -83,57 +83,57 @@ services:
       - qa
 ~~~
 
-Không có ý nghĩa tương đương khi tự thêm một top-level block tùy ý:
+Adding an arbitrary top-level block has no equivalent meaning:
 
 ~~~yaml
-# Sai cách diễn đạt mong đợi; không tạo profile cho service.
+# Incorrect way to express intent; does not assign profiles to services.
 profiles:
   tools:
     - debug_shell
 ~~~
 
-Hãy gắn danh sách profiles trực tiếp cho từng service. Một profile có thể được nhiều service chia sẻ. Tên profile nên đơn giản, ví dụ **tools**, **qa**, **observability**, **loadtest**; tuân thủ quy tắc đặt tên hợp lệ của Compose, tránh khoảng trắng và ký tự đặc biệt khó xử lý qua CLI.
+Attach the `profiles` list directly to each service. One profile can be shared across multiple services. Profile names should be simple, such as **tools**, **qa**, **observability**, **loadtest**; follow valid Compose naming rules and avoid spaces or special characters that are awkward on the CLI.
 
-**Không nhầm singular và plural:** trường của Compose là **profiles**, không phải **profile**. Kiểm tra schema bằng **docker compose config --quiet** để phát hiện các khóa sai.
+**Do not confuse singular and plural:** the Compose field is **profiles**, not **profile**. Validate schema with **docker compose config --quiet** to catch invalid keys.
 
-### 4. Ba cách kích hoạt service tùy chọn
+### 4. Three Ways to Activate Optional Services
 
-#### 4.1. Kích hoạt qua CLI --profile
+#### 4.1. Activating via CLI `--profile`
 
 ~~~bash
 docker compose --profile tools up -d
 ~~~
 
-Lệnh trên chọn các service không có profile cùng tất cả service có chứa **tools** trong danh sách profiles, rồi áp dụng lệnh up cho mô hình được bật.
+The command above selects services without profiles alongside all services whose `profiles` list contains **tools**, then applies `up` to the activated model.
 
-Kích hoạt nhiều profile:
+Activating multiple profiles:
 
 ~~~bash
 docker compose --profile tools --profile qa up -d
 ~~~
 
-Với plugin hỗ trợ wildcard profiles:
+With plugins supporting wildcard profiles:
 
 ~~~bash
 docker compose --profile "*" up -d
 ~~~
 
-Dấu nháy quanh **"*"** ngăn một số shell mở rộng wildcard thành danh sách tên file. Chỉ bật mọi profile khi biết các service tùy chọn có tác dụng gì; một số profile có thể chứa job chạy một lần, load test hoặc công cụ dùng nhiều tài nguyên.
+Quotes around **"*"** prevent certain shells from expanding the wildcard into filenames. Only enable all profiles when you know what every optional service does; some profiles may contain one-off jobs, load tests, or resource-heavy tools.
 
-**Thứ tự lệnh dễ nhớ:** **docker compose --profile tools up -d**, trong đó **--profile** là tùy chọn của Compose CLI trước subcommand **up**.
+**Easy command order to remember:** **docker compose --profile tools up -d**, where **--profile** is a Compose CLI option placed before the **up** subcommand.
 
-#### 4.2. Kích hoạt qua COMPOSE_PROFILES
+#### 4.2. Activating via `COMPOSE_PROFILES`
 
-Trên shell tương thích POSIX, có thể dùng:
+On POSIX-compatible shells, you can use:
 
 ~~~bash
 COMPOSE_PROFILES=tools docker compose up -d
 COMPOSE_PROFILES=tools,qa docker compose config --profiles
 ~~~
 
-Ở dòng thứ hai, hai profile được phân tách bằng **dấu phẩy**, không phải dấu hai chấm dùng cho một số trường hợp **COMPOSE_FILE**.
+On the second line, the two profiles are separated by a **comma**, not the colon used in some **COMPOSE_FILE** cases.
 
-Trên PowerShell, ví dụ:
+In PowerShell, for example:
 
 ~~~powershell
 $env:COMPOSE_PROFILES = "tools,qa"
@@ -141,31 +141,31 @@ docker compose up -d
 Remove-Item Env:COMPOSE_PROFILES
 ~~~
 
-Xóa biến sau lab giúp các lệnh Compose tiếp theo không bị ảnh hưởng ngoài dự định. Compose có thể đọc các biến cấu hình CLI từ môi trường shell hoặc tệp **.env** theo quy tắc của nó, vì vậy **không có --profile trên lệnh không bảo đảm tất cả profile đang tắt** nếu **COMPOSE_PROFILES** đã được đặt.
+Clearing the variable after the lab prevents subsequent Compose commands from being affected unexpectedly. Compose can read CLI configuration variables from the shell environment or a **.env** file according to its rules, so **omitting `--profile` on a command does not guarantee all profiles are off** if **COMPOSE_PROFILES** is set.
 
-Ví dụ nội dung **.env** dùng trong một dự án có chủ đích:
+Example **.env** content used intentionally in a project:
 
 ~~~dotenv
 COMPOSE_PROFILES=tools
 ~~~
 
-Tệp này có thể làm tools được bật trong các lệnh Compose chạy từ ngữ cảnh tương ứng. Không lẫn với **services.api.env_file**, vì **env_file** cấp biến cho tiến trình container, không phải công cụ chính để chọn profiles trong Compose CLI.
+This file can cause `tools` to be enabled in Compose commands run from that context. Do not confuse it with **services.api.env_file**, because **env_file** supplies variables to the container process, not as the primary mechanism for selecting profiles in the Compose CLI.
 
-#### 4.3. Chỉ đích danh một service có profile
+#### 4.3. Explicitly Targeting a Profiled Service
 
 ~~~bash
 docker compose up -d debug_shell
 ~~~
 
-Khi service **debug_shell** được nhắm đích danh, Compose có thể kích hoạt profile của **chính service đích** để chạy nó, dù bạn không gõ **--profile tools**.
+When **debug_shell** is explicitly targeted, Compose can activate the profile for **the target service itself** in order to run it, even if you did not pass **--profile tools**.
 
-Nhưng giả sử còn một service **inspector** cũng dùng profile tools: lệnh đích danh **debug_shell** **không tự chuyển thành “chạy mọi service profile tools”**. Compose lựa chọn service đích và dependencies mà nó cần; các service khác chỉ cùng nhãn profile không mặc nhiên được chạy.
+However, suppose there is also an **inspector** service using the `tools` profile: targeting **debug_shell** **does not turn into "run every service with the tools profile."** Compose selects the target service and the dependencies it needs; other services sharing only the profile label are not automatically started.
 
-Đây là ngoại lệ rất quan trọng đối với quy tắc “service có profiles bị loại khỏi up mặc định”. Ngoại lệ chỉ áp dụng **khi người dùng chủ động nhắm service**, không phải một cơ chế đổi tất cả service cùng profile thành mặc định.
+This is a crucial exception to the rule "profiled services are excluded from default `up`." The exception applies **only when the user actively targets a service**, not as a mechanism turning every service in the same profile into a default service.
 
-### 5. Nhiều profile trên một service: logic HOẶC
+### 5. Multiple Profiles on One Service: OR Logic
 
-Một service có thể khai báo:
+A service can declare:
 
 ~~~yaml
 services:
@@ -176,49 +176,49 @@ services:
       - qa
 ~~~
 
-**inspector được kích hoạt nếu tools hoặc qa được bật**; không cần kích hoạt cả hai. Nói theo logic:
+**`inspector` is activated if `tools` or `qa` is enabled**; both do not need to be enabled. Expressed logically:
 
 ~~~text
 enabled(inspector)
-  = profile "tools" đang hoạt động
-    HOẶC profile "qa" đang hoạt động
-    HOẶC inspector được nhắm đích danh theo thao tác phù hợp
+  = profile "tools" is active
+    OR profile "qa" is active
+    OR inspector is explicitly targeted by an appropriate operation
 ~~~
 
-Một sự nhầm lẫn thường gặp là nghĩ **profiles: [tools, qa]** có nghĩa chỉ chạy khi **tools VÀ qa** cùng bật. Nó không phải biểu thức AND.
+A common misconception is thinking **profiles: [tools, qa]** means it only runs when **tools AND qa** are enabled together. It is not an AND expression.
 
-Trong hệ thống thực tế, một inspector hữu ích cả khi developer debug (**tools**) lẫn khi pipeline integration test (**qa**). Nhưng cần xác nhận việc chạy inspector trong QA không làm lộ secrets hoặc tạo endpoint ngoài ý muốn.
+In real systems, an inspector is useful both when developers debug (**tools**) and when pipelines run integration tests (**qa**). Still, confirm that running `inspector` in QA does not expose secrets or create unintended endpoints.
 
-### 6. Sơ đồ quyết định một service được chọn hay không
+### 6. Decision Flowchart for Whether a Service Is Selected
 
 ~~~mermaid
 flowchart TD
-    Start["Xét một service trong compose.yaml"] --> Default{"Có khai báo profiles?"}
-    Default -->|"Không"| Base["Được bật trong mô hình mặc định"]
-    Default -->|"Có"| Target{"Đang được nhắm đích danh?"}
-    Target -->|"Có"| Explicit["Có thể chạy service đích và dependencies"]
-    Target -->|"Không"| Active{"Có ít nhất một profile đang bật?"}
-    Active -->|"Có"| Opt["Được chọn bởi profile"]
-    Active -->|"Không"| Skip["Không nằm trong tập up mặc định"]
-    Base --> Up["Áp dụng theo subcommand/targets"]
+    Start["Inspect a service in compose.yaml"] --> Default{"Does it declare profiles?"}
+    Default -->|"No"| Base["Enabled in the default model"]
+    Default -->|"Yes"| Target{"Is it explicitly targeted?"}
+    Target -->|"Yes"| Explicit["Can run target service and dependencies"]
+    Target -->|"No"| Active{"Is at least one of its profiles enabled?"}
+    Active -->|"Yes"| Opt["Selected by profile"]
+    Active -->|"No"| Skip["Excluded from default up set"]
+    Base --> Up["Apply according to subcommand/targets"]
     Explicit --> Up
     Opt --> Up
 ~~~
 
-**Tập profile hoạt động** là đầu vào của Compose; nó có thể đến từ **--profile**, **COMPOSE_PROFILES** hoặc ngữ cảnh lệnh. **Tập service cần tạo** còn chịu ảnh hưởng của tên service được chỉ định và **depends_on**.
+The **active profile set** is an input to Compose; it can come from **--profile**, **COMPOSE_PROFILES**, or command context. The **set of services to create** is further influenced by explicitly named target services and **depends_on**.
 
-Vì vậy, khi debug hãy tự hỏi riêng:
+Therefore, when debugging, ask separately:
 
-1. Profile nào đang hoạt động?
-2. Lệnh có chỉ tên service đích không?
-3. Service có dependencies nào?
-4. Container nào thực sự đang tồn tại từ các lần chạy trước?
+1. Which profiles are active?
+2. Does the command specify a target service name?
+3. What dependencies does the service have?
+4. Which containers already exist from previous runs?
 
-Chỉ một câu trả lời “đang bật tools” là chưa đủ để kết luận mọi container trong project đang ở trạng thái running.
+Simply answering "tools is enabled" is not enough to conclude that every container in the project is running.
 
-### 7. Profiles tương tác với depends_on thế nào?
+### 7. How Do Profiles Interact with `depends_on`?
 
-Một thiết kế hợp lý: service tùy chọn phụ thuộc service mặc định.
+A sound design: optional services depend on default services.
 
 ~~~yaml
 services:
@@ -238,14 +238,14 @@ services:
       - api
 ~~~
 
-- **docker compose up -d** không kích hoạt inspector nhưng vẫn chạy api và cache.
-- **docker compose --profile tools up -d** chọn inspector và các service mặc định; quan hệ phụ thuộc được xử lý.
-- **docker compose up -d inspector** nhắm inspector và có thể chạy các dependencies **api/cache** theo đúng đồ thị.
+- **docker compose up -d** does not activate `inspector`, yet still runs `api` and `cache`.
+- **docker compose --profile tools up -d** selects `inspector` and the default services; dependency relationships are resolved.
+- **docker compose up -d inspector** targets `inspector` and can start its **api/cache** dependencies according to the graph.
 
-Tình huống cần tránh: **service bắt buộc lại phụ thuộc một service tùy chọn**.
+Situation to avoid: **a required service depends on an optional service**.
 
 ~~~yaml
-# Chỉ minh họa cấu hình có rủi ro; không dùng trong lab chính.
+# Illustrates a risky configuration only; not used in the main lab.
 services:
   api:
     image: example/api:dev
@@ -258,29 +258,29 @@ services:
       - tools
 ~~~
 
-Khi không bật **tools**, service **debug_helper** không có trong mô hình mặc định; nhưng api lại yêu cầu nó. Điều này có thể làm Compose báo mô hình dependency **không hợp lệ**. Không nên nghĩ **depends_on** luôn tự bật mọi profile bị thiếu để cứu cấu hình.
+When **tools** is not enabled, **debug_helper** is absent from the default model, yet `api` requires it. This can cause Compose to report an **invalid** dependency model. Do not assume **depends_on** always enables every missing profile automatically to rescue the configuration.
 
-Giải pháp thường là **đảo chiều phụ thuộc**: chính công cụ tùy chọn phụ thuộc API. Nếu dependency thực sự bắt buộc cho chức năng chính, hãy xem xét bỏ profiles của dependency đó. Với các service tùy chọn phụ thuộc service tùy chọn khác, cần bảo đảm **các profile hoạt động và điều kiện phụ thuộc tạo nên một đồ thị hợp lệ**. Không dựa vào tên profile như một cơ chế tự giải quyết lỗi topology.
+The usual fix is to **reverse the dependency**: the optional tool itself depends on the API. If the dependency is truly mandatory for core functionality, consider removing `profiles` from that dependency. For optional services depending on other optional services, ensure **active profiles and dependency conditions form a valid graph**. Do not rely on profile names as an automatic topology fixer.
 
-**Thứ tự khởi động:** **depends_on** dạng ngắn thường chỉ quản lý thứ tự start. Khi cần readiness thật, dùng healthcheck cho dependency cùng **condition: service_healthy**. **Profiles quyết định chọn ai**, còn **depends_on** quyết định mối phụ thuộc trong tập đã chọn; hai cơ chế không thay thế nhau.
+**Startup ordering:** Short-form **depends_on** usually manages only start order. When real readiness is needed, use a healthcheck on the dependency along with **condition: service_healthy**. **Profiles decide who gets selected**, while **depends_on** decides dependency relationships within the selected set; the two mechanisms do not replace each other.
 
-### 8. Lab hoàn chỉnh: hai service mặc định và ba service tùy chọn
+### 8. Complete Lab: Two Default Services and Three Optional Services
 
-Ta tạo project **compose-profiles-lab** gồm năm service:
+We create the **compose-profiles-lab** project with five services:
 
-| Service | Vai trò | Profiles | Loại |
+| Service | Role | Profiles | Type |
 |---|---|---|---|
-| **cache** | Redis, có named volume và healthcheck | Không có | Mặc định |
-| **api** | HTTP API tự build, gọi Redis, có healthcheck | Không có | Mặc định |
-| **inspector** | Container Python dùng để kiểm tra API/Redis | **tools**, **qa** | Tùy chọn; OR giữa hai profile |
-| **trace_helper** | Container Python giữ sống để quan sát DNS/kết nối | **tools** | Tùy chọn |
-| **smoke** | Job Python one-shot kiểm tra API rồi exit 0/1 | **qa** | Tùy chọn |
+| **cache** | Redis with named volume and healthcheck | None | Default |
+| **api** | Self-built HTTP API calling Redis, with healthcheck | None | Default |
+| **inspector** | Python container used to inspect API/Redis | **tools**, **qa** | Optional; OR between both profiles |
+| **trace_helper** | Long-lived Python container for observing DNS/connectivity | **tools** | Optional |
+| **smoke** | One-shot Python job checking API then exiting 0/1 | **qa** | Optional |
 
-Ta sẽ chạy **up mặc định**, sau đó bật tools, qa và thử **chỉ đích danh inspector**. Các profile names không làm Docker tự tạo network riêng; service nào được chạy đều tham gia network mặc định của project khi không khai báo network khác.
+We will run **default up**, then enable `tools`, `qa`, and test **explicitly targeting `inspector`**. Profile names do not make Docker create separate networks; any running service joins the project's default network when no custom network is declared.
 
-#### 8.1. Chuẩn bị
+#### 8.1. Preparation
 
-Cần Docker Engine và Docker Compose plugin v2 hiện đại đang chạy, trình soạn thảo, terminal và kết nối mạng lần đầu để pull image. Host TCP **8080** cần đang rảnh; nếu đã bị chiếm, đổi phần **HOST_PORT** trong **api.ports** của lab.
+You need a running Docker Engine and modern Docker Compose v2 plugin, an editor, a terminal, and network access the first time to pull images. Host TCP **8080** must be free; if occupied, change the **HOST_PORT** part of **api.ports** in the lab.
 
 ~~~bash
 docker version
@@ -288,7 +288,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục:
+Create the directory:
 
 ~~~text
 compose-profiles-lab/
@@ -299,11 +299,11 @@ compose-profiles-lab/
     └── app.py
 ~~~
 
-Toàn bộ lệnh **docker compose** bên dưới chạy **từ thư mục compose-profiles-lab**. Để kết quả profile không bị thay đổi ngoài dự định, trước khi bắt đầu hãy kiểm tra không có biến **COMPOSE_PROFILES** từ shell hoặc **.env** của project đang được áp dụng. Bài lab không cần tạo file **.env**.
+All **docker compose** commands below run **from the `compose-profiles-lab` directory**. To prevent profile results from changing unintentionally, verify before starting that no **COMPOSE_PROFILES** variable is set in your shell or a project **.env**. The lab does not need a `.env` file.
 
-#### 8.2. Tạo API tự kiểm tra Redis
+#### 8.2. Creating an API That Checks Redis
 
-Nội dung **api/app.py**:
+Contents of **api/app.py**:
 
 ~~~python
 import json
@@ -356,9 +356,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API trả HTTP 200 khi Redis phản hồi PONG và 503 nếu không. Điều này giúp healthcheck kiểm tra một điều kiện có ý nghĩa hơn là chỉ xem tiến trình Python còn chạy. Nhưng **Redis PING vẫn không chứng minh mọi nghiệp vụ đều thành công**. Các thông tin JSON trong bài không chứa secrets; không xuất biến môi trường hay token thực tế ra endpoint debug.
+The API returns HTTP 200 when Redis replies `PONG` and 503 otherwise. This lets the healthcheck test a more meaningful condition than merely checking whether the Python process is alive. Still, **Redis PING does not prove every business operation succeeds**. The JSON payloads in this lesson contain no secrets; never expose real environment variables or tokens on debug endpoints.
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -370,7 +370,7 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Tạo **api/.dockerignore**:
+Create **api/.dockerignore**:
 
 ~~~text
 .git/
@@ -381,9 +381,9 @@ __pycache__/
 secrets/
 ~~~
 
-API nghe **0.0.0.0:8000 trong container**, còn Compose chỉ publish host loopback **127.0.0.1:8080**, nhằm hạn chế truy cập từ các interface host khác trong lab. Redis không publish cổng host; API vẫn gọi được **cache:6379** nhờ DNS service trên network Compose.
+The API listens on **0.0.0.0:8000 inside the container**, while Compose publishes only the host loopback **127.0.0.1:8080** to limit access from other host interfaces in the lab. Redis publishes no host port; the API still reaches **cache:6379** via service DNS on the Compose network.
 
-#### 8.3. Tạo compose.yaml
+#### 8.3. Creating `compose.yaml`
 
 ~~~yaml
 name: compose-profiles-lab
@@ -464,32 +464,32 @@ volumes:
   redis_data:
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- **api/cache** không có **profiles**, nên được chọn khi chạy **docker compose up -d** mặc định.
-- **inspector** có **hai profile tools và qa**. Bật **một trong hai** là đủ để inspector tham gia.
-- **trace_helper** chỉ có **tools**. Bật qa không làm trace_helper chạy.
-- **smoke** chỉ có **qa**, chạy một lần để kiểm tra HTTP và kết thúc thành công nếu API/Redis hoạt động.
-- Các optional service không có **ports**; chúng gọi API qua **api:8000** trên network nội bộ.
-- **depends_on: api: service_healthy** trong inspector/smoke bảo đảm Compose chờ API healthy lúc khởi tạo theo ngữ cảnh dependency áp dụng.
-- **redis_data** giữ dữ liệu Redis qua recreate/down thông thường. **Persistence này không phải backup**.
+- **api/cache** have no **profiles**, so they are selected on default **docker compose up -d**.
+- **inspector** has **two profiles: tools and qa**. Enabling **either one** is enough for `inspector` to participate.
+- **trace_helper** only has **tools**. Enabling `qa` does not run `trace_helper`.
+- **smoke** only has **qa**, running once to check HTTP and exiting successfully if API/Redis work.
+- Optional services have no **ports**; they call the API via **api:8000** on the internal network.
+- **depends_on: api: service_healthy** in `inspector`/`smoke` ensures Compose waits for the API to become healthy during initialization within the applicable dependency context.
+- **redis_data** preserves Redis data across normal recreate/`down`. **This persistence is not a backup.**
 
-Hai container inspector và trace_helper cố tình dùng **sleep(3600)** để tồn tại đủ lâu cho bài thử. Trong production, không dùng container chỉ sleep làm hệ thống giám sát; thay chúng bằng công cụ thực có purpose, giới hạn tài nguyên và bảo mật phù hợp. Sau khoảng một giờ, container sleep có thể tự thoát; nếu cần thử tiếp, khởi động lại service tùy chọn.
+Both `inspector` and `trace_helper` intentionally use **sleep(3600)** so they stay alive long enough for experimentation. In production, do not use sleep-only containers as a monitoring system; replace them with real purpose-built tools with appropriate resource limits and security. After roughly an hour, sleep containers may exit on their own; if you need to continue testing, restart the optional service.
 
-Service smoke là một **one-shot job**, nên sau khi hoàn tất nó có thể hiển thị **Exited (0)** trong **docker compose ps -a**, không phải running. **Exited (0) đối với một job kiểm thử thành công không đồng nghĩa job bị lỗi**.
+The `smoke` service is a **one-shot job**, so upon completion it can show **Exited (0)** in **docker compose ps -a** rather than running. **Exited (0) for a successful test job does not mean the job failed.**
 
-### 9. Thí nghiệm A: chạy không profile
+### 9. Experiment A: Running Without Profiles
 
-Đảm bảo không có COMPOSE_PROFILES đang được áp dụng, rồi kiểm tra cấu hình và profiles đã khai báo:
+Ensure no `COMPOSE_PROFILES` is active, then inspect the configuration and declared profiles:
 
 ~~~bash
 docker compose config --quiet
 docker compose config --profiles
 ~~~
 
-**config --profiles** dùng để liệt kê các tên profile trong model; với lab, mong đợi có **tools** và **qa**. **Liệt kê profile khả dụng không đồng nghĩa những profile ấy đã được bật**.
+**config --profiles** lists the profile names in the model; for the lab, expect **tools** and **qa**. **Listing available profiles does not mean those profiles are enabled.**
 
-Khởi động mặc định:
+Default startup:
 
 ~~~bash
 docker compose up -d --build
@@ -497,16 +497,16 @@ docker compose ps -a
 docker compose logs --tail=30 api cache
 ~~~
 
-Sau khi API/Redis healthy:
+After API/Redis are healthy:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ~~~
 
-Trên PowerShell, nếu **curl** là alias khác, có thể dùng **curl.exe**.
+In PowerShell, if **curl** is an alias for something else, use **curl.exe**.
 
-Ví dụ phản hồi:
+Example response:
 
 ~~~json
 {
@@ -516,92 +516,92 @@ Ví dụ phản hồi:
 }
 ~~~
 
-**Kỳ vọng của lần chạy đầu tiên từ project sạch:** Có container cho **api** và **cache**; **inspector**, **trace_helper** và **smoke** chưa được tạo chỉ vì chúng tồn tại trong tệp YAML.
+**Expected on first run from a clean project:** Containers exist for **api** and **cache**; **inspector**, **trace_helper**, and **smoke** are not created merely because they exist in the YAML file.
 
-Đừng suy luận bằng cách đếm danh sách service xuất ra từ **docker compose config --services**: lệnh này mô tả các service trong model theo tùy chọn/profile của phiên bản CLI, **không xác nhận container nào đã được tạo**. Bằng chứng vận hành là **docker compose ps -a** và các lệnh kiểm tra container thực tế.
+Do not deduce runtime state by counting the service list printed by **docker compose config --services**: that command describes services in the model for the CLI version's options/profiles, **it does not confirm which containers have been created**. Operational evidence comes from **docker compose ps -a** and live container checks.
 
-**Nhấn mạnh:** Mặc dù inspector không chạy, API vẫn truy cập Redis. Profiles không làm mất dependency bắt buộc giữa hai service mặc định.
+**Emphasis:** Even though `inspector` is not running, the API still reaches Redis. Profiles do not remove required dependencies between two default services.
 
-### 10. Thí nghiệm B: chỉ bật tools
+### 10. Experiment B: Enabling Only `tools`
 
-Tiếp tục trên project đã chạy mặc định:
+Continuing on the project running in default mode:
 
 ~~~bash
 docker compose --profile tools up -d
 docker compose --profile tools ps -a
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| Service | Khi bật tools | Lý do |
+| Service | When `tools` is enabled | Reason |
 |---|---|---|
-| **cache** | Chạy | Không gắn profile |
-| **api** | Chạy | Không gắn profile |
-| **inspector** | Chạy | Chứa **tools** trong danh sách profiles |
-| **trace_helper** | Chạy | Chứa **tools** |
-| **smoke** | Không tự chạy | Chỉ gắn **qa** |
+| **cache** | Running | No profile attached |
+| **api** | Running | No profile attached |
+| **inspector** | Running | Contains **tools** in `profiles` list |
+| **trace_helper** | Running | Contains **tools** |
+| **smoke** | Not started automatically | Only tagged **qa** |
 
-Kiểm tra từ chính inspector, không cần cài curl vì Python standard library có urllib:
+Verify directly from `inspector`, without needing to install `curl` since Python's standard library includes `urllib`:
 
 ~~~bash
 docker compose --profile tools exec inspector python -c "import urllib.request; print(urllib.request.urlopen('http://api:8000/', timeout=3).read().decode())"
 ~~~
 
-Và từ trace_helper:
+And from `trace_helper`:
 
 ~~~bash
 docker compose --profile tools exec trace_helper python -c "import socket; print(socket.gethostbyname('api'))"
 ~~~
 
-Nếu cả hai thành công, bạn đã chứng minh service tùy chọn được chọn bởi profile **vẫn dùng network/DNS của project**, chứ không được chuyển vào một network tên tools.
+If both succeed, you have proven that optional services selected by a profile **still use the project's network/DNS**, rather than being moved into a separate network named `tools`.
 
-**Không hiểu nhầm:** Lệnh có **--profile tools** đã kích hoạt toàn bộ service gắn tools trong model. Cách này khác với chỉ đích danh inspector ở thí nghiệm tiếp theo.
+**Do not misunderstand:** The command with **--profile tools** activated every service tagged `tools` in the model. This differs from explicitly targeting `inspector` in the next experiment.
 
-### 11. Thí nghiệm C: nhắm một service, không bật tất cả service cùng profile
+### 11. Experiment C: Targeting One Service Without Enabling Every Service in the Same Profile
 
-Để so sánh có kiểm soát, dừng project lab sau thí nghiệm B. Đối với lab này có cả tools và qa, có thể dùng tập profile đầy đủ ở lệnh dọn:
+For a controlled comparison, stop the lab project after Experiment B. Since this lab has both `tools` and `qa`, use the full profile set in the cleanup command:
 
 ~~~bash
 docker compose --profile tools --profile qa down
 ~~~
 
-Lệnh **down** mặc định giữ named volume **redis_data**. Không thêm **-v** nếu muốn giữ dữ liệu. Lưu ý rằng khi đổi tập profile, các container tùy chọn đã được tạo ở lần chạy trước **không nhất thiết tự biến mất** chỉ vì một lệnh sau không kích hoạt chúng; vì vậy cần reset có chủ đích trước khi so sánh trạng thái từ một project sạch.
+By default, **down** preserves the **redis_data** named volume. Do not add **-v** if you want to keep data. Note that when changing profile sets, optional containers created in a previous run **do not necessarily disappear automatically** just because a later command does not enable them; therefore, reset deliberately before comparing states from a clean project.
 
-Bây giờ **không bật --profile** nhưng nhắm inspector:
+Now, **without enabling `--profile`**, target `inspector`:
 
 ~~~bash
 docker compose up -d --build inspector
 docker compose --profile tools --profile qa ps -a
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- **inspector** được tạo vì bạn **chỉ đích danh nó**, dù nó có profiles **tools, qa**.
-- **api** và **cache** được khởi tạo theo **depends_on** của inspector và API.
-- **trace_helper** **không tự chạy**, dù cũng gắn tools.
-- **smoke** **không tự chạy**, dù cũng gắn qa.
+- **inspector** is created because you **explicitly targeted it**, even though it has profiles **tools, qa**.
+- **api** and **cache** are started via the **depends_on** of `inspector` and `api`.
+- **trace_helper** **does not start automatically**, even though it also has `tools`.
+- **smoke** **does not start automatically**, even though it also has `qa`.
 
-Đây là điểm phân biệt trọng tâm: **targeting inspector không tương đương chạy --profile tools --profile qa up**. Trong lệnh targeting, Compose có thể kích hoạt profile của service được nhắm để chọn nó, nhưng **không tự kéo mọi peer chỉ cùng profile** vào tập service chạy.
+This is the core distinction: **targeting `inspector` is not equivalent to running `--profile tools --profile qa up`**. In a targeting command, Compose can enable the profile of the targeted service to select it, yet **does not pull every peer sharing the same profile** into the running service set.
 
-Kiểm chứng inspector:
+Verify `inspector`:
 
 ~~~bash
 docker compose --profile tools exec inspector python -c "import urllib.request; print(urllib.request.urlopen('http://api:8000/health', timeout=3).status)"
 ~~~
 
-Kỳ vọng HTTP status **200** sau khi API và cache khỏe.
+Expect HTTP status **200** once API and cache are healthy.
 
-**Cảnh báo về dependencies:** Nếu inspector phụ thuộc một service khác đang bị loại do profile không phù hợp, mô hình có thể không hợp lệ. Trong lab, inspector chỉ phụ thuộc **api** không gắn profile, nên lệnh targeting có dependency graph hợp lệ.
+**Warning about dependencies:** If `inspector` depends on another service that is excluded because of an inactive profile, the model may be invalid. In this lab, `inspector` depends only on unprofiled **api**, so the targeting command has a valid dependency graph.
 
-### 12. Thí nghiệm D: bật qa và chạy một one-shot smoke test
+### 12. Experiment D: Enabling `qa` and Running a One-Shot Smoke Test
 
-Reset lại để dễ quan sát:
+Reset again for clear observation:
 
 ~~~bash
 docker compose --profile tools --profile qa down
 ~~~
 
-Bật qa:
+Enable `qa`:
 
 ~~~bash
 docker compose --profile qa up -d --build
@@ -609,100 +609,100 @@ docker compose --profile qa ps -a
 docker compose --profile qa logs --tail=30 smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| Service | Kết quả thông thường khi bật qa |
+| Service | Typical result when `qa` is enabled |
 |---|---|
 | **cache** | Running/healthy |
 | **api** | Running/healthy |
-| **inspector** | Running: có **qa** trong danh sách profiles |
-| **smoke** | Chạy một lần rồi **Exited (0)** nếu PASS |
-| **trace_helper** | Không được chọn vì chỉ có tools |
+| **inspector** | Running: has **qa** in its `profiles` list |
+| **smoke** | Runs once, then **Exited (0)** if PASS |
+| **trace_helper** | Not selected because it only has `tools` |
 
-Log smoke mong đợi có:
+Expected `smoke` log contains:
 
 ~~~text
 SMOKE PASS: api and Redis are reachable
 ~~~
 
-Nếu job trả exit code khác 0, xem **docker compose logs smoke**, trạng thái API và Redis, healthcheck và DNS nội bộ. **Không khẳng định PASS chỉ vì lệnh up chạy xong**; cần kiểm chứng exit status của smoke job và thông điệp thực tế.
+If the job returns a non-zero exit code, inspect **docker compose logs smoke**, API and Redis status, healthchecks, and internal DNS. **Do not claim PASS merely because `up` finished**; verify the smoke job's exit status and actual output message.
 
-Để chạy riêng smoke theo yêu cầu, thay vì bật profile qa cho cả project, có thể dùng lệnh nhắm service:
+To run `smoke` on demand by itself instead of enabling the `qa` profile for the entire project, use a service-targeted command:
 
 ~~~bash
 docker compose run --rm smoke
 ~~~
 
-Khi nhắm đích danh **smoke**, Compose cho phép chạy service đó dù chưa có **--profile qa**, và sẽ xét dependencies của smoke. **run --rm** tạo container one-off và dọn container one-off sau khi kết thúc; nó không giống hệt vòng đời của **up**, và sẽ không tự khởi động các service khác chỉ cùng profile qa, chẳng hạn inspector, nếu chúng chưa chạy.
+When explicitly targeting **smoke**, Compose allows running that service even without **--profile qa**, and evaluates `smoke`'s dependencies. **run --rm** creates a one-off container and cleans up that one-off container upon completion; it does not match the exact lifecycle of **up**, and will not automatically start other services sharing only the `qa` profile, such as `inspector`, if they are not already running.
 
-**Lưu ý kết quả thí nghiệm:** Nếu inspector vẫn đang chạy do bước bật qa ngay trước đó, lệnh **run --rm smoke** không có tác dụng xóa inspector. Muốn chứng minh smoke targeting chỉ chọn smoke và dependency từ trạng thái sạch, hãy reset bằng **down** rồi chạy lệnh targeting.
+**Experiment note:** If `inspector` is still running from the immediately preceding `qa` step, **run --rm smoke** does not remove `inspector`. To prove that targeting `smoke` selects only `smoke` and its dependencies from a clean state, reset with **down** first before running the targeted command.
 
-### 13. Thí nghiệm E: bật nhiều profile và logic OR
+### 13. Experiment E: Enabling Multiple Profiles and OR Logic
 
-Sau khi dừng/reset các container thử nghiệm, chạy:
+After stopping/resetting test containers, run:
 
 ~~~bash
 docker compose --profile tools --profile qa up -d --build
 docker compose --profile tools --profile qa ps -a
 ~~~
 
-Tất cả service của bài lab được chọn: api, cache, inspector, trace_helper và smoke (smoke có thể đã kết thúc sau khi chạy). **inspector vẫn chỉ là một service**, không tự tạo hai bản sao vì cả tools và qa đều bật.
+Every service in the lab is selected: `api`, `cache`, `inspector`, `trace_helper`, and `smoke` (`smoke` may already have exited after running). **inspector is still a single service**—it does not create two duplicates just because both `tools` and `qa` are enabled.
 
-| Profiles hoạt động | Inspector (tools, qa) | Trace helper (tools) | Smoke (qa) |
+| Active profiles | Inspector (tools, qa) | Trace helper (tools) | Smoke (qa) |
 |---|---|---|---|
-| Không có | Không | Không | Không |
-| **tools** | Có | Có | Không |
-| **qa** | Có | Không | Có |
-| **tools, qa** | Có (một service) | Có | Có |
+| None | No | No | No |
+| **tools** | Yes | Yes | No |
+| **qa** | Yes | No | Yes |
+| **tools, qa** | Yes (one service) | Yes | Yes |
 
-Mô hình này tương đương phép toán **OR** trên danh sách profiles của từng service. Không phải một hệ thống cấp quyền: chọn qa không cho service API quyền mới, và tắt qa cũng không cấm người có quyền Docker truy cập image/secret hay trực tiếp chạy một service.
+This model is equivalent to an **OR** operation across each service's `profiles` list. It is not an authorization system: selecting `qa` grants the API service no new permissions, and turning off `qa` does not bar anyone with Docker privileges from accessing images/secrets or running a service directly.
 
-### 14. Profiles không phải công cụ bật/tắt container đang chạy liên tục
+### 14. Profiles Are Not a Continuous Start/Stop Controller for Running Containers
 
-Một tình huống dễ gây nhầm:
+An easily misunderstood situation:
 
-1. Bạn chạy **docker compose --profile tools up -d**, inspector và trace_helper được tạo.
-2. Tiếp theo bạn chạy **docker compose up -d** không có profile.
-3. Bạn mong inspector và trace_helper tự bị xóa hoặc tự dừng vì tools đã không còn bật.
+1. You run **docker compose --profile tools up -d**, creating `inspector` and `trace_helper`.
+2. Next you run **docker compose up -d** without a profile.
+3. You expect `inspector` and `trace_helper` to be deleted or stopped automatically because `tools` is no longer enabled.
 
-**Không nên kỳ vọng như vậy.** Profiles chủ yếu xác định **tập service của lệnh Compose hiện tại**. Chúng không phải một bộ điều khiển liên tục cưỡng chế trạng thái của mọi container đã tạo ở các lần chạy trước. Muốn dừng service tùy chọn, hãy làm có chủ đích:
+**Do not expect this.** Profiles mainly determine **the service set of the current Compose command**. They are not a continuous controller enforcing the state of every container created in earlier runs. To stop optional services, do so explicitly:
 
 ~~~bash
 docker compose --profile tools stop inspector trace_helper
 ~~~
 
-Tùy ngữ cảnh CLI/phiên bản và tập profile đang hoạt động, khi thao tác theo tên service có profile, bạn có thể cần chỉ rõ profile hoặc đảm bảo service được nhận diện như target. Để dọn toàn bộ project lab, dùng nhất quán một lệnh có tập profile đầy đủ:
+Depending on CLI context/version and active profile set, when acting on a profiled service by name, you may need to specify the profile or ensure the service is recognized as the target. To clean up the entire lab project, consistently use a command with the full set of profiles:
 
 ~~~bash
 docker compose --profile tools --profile qa down
 ~~~
 
-**Không dùng down -v chỉ để “tắt profile”.** Đây là lựa chọn có thể xóa volume Redis, không phải công tắc bật/tắt optional service.
+**Do not use `down -v` just to "turn off a profile."** That option can delete the Redis volume; it is not an on/off toggle for optional services.
 
-Cũng cần phân biệt **restart: unless-stopped** với **profiles**. Restart policy quyết định Docker xử lý container đã được tạo khi tiến trình chính kết thúc; profile quyết định service có được chọn trong lệnh Compose hay không. Profile không bảo đảm một container đã tạo sẽ ngừng theo một tín hiệu liên tục.
+Also distinguish **restart: unless-stopped** from **profiles**. Restart policies govern how Docker handles an already-created container when its main process exits; profiles govern whether a service is selected by a Compose command. Profiles do not guarantee an already-created container will stop on a continuous signal.
 
-### 15. Tương tác với healthcheck, network, volume và secrets
+### 15. Interactions with Healthchecks, Networks, Volumes, and Secrets
 
-Profiles thay đổi **service selection**, không thay các quy tắc sau:
+Profiles change **service selection**, not these rules:
 
-| Cơ chế | Profiles có thay thế không? | Ví dụ |
+| Mechanism | Do profiles replace it? | Example |
 |---|---|---|
-| **depends_on** | Không | Inspector tùy chọn vẫn chờ API healthy khi được chọn |
-| **healthcheck** | Không | API cần Redis PING thành công trước khi healthy |
-| **DNS/service name** | Không | Inspector gọi **api:8000** từ network nội bộ |
-| **ports** | Không | API publish **127.0.0.1:8080** trên host độc lập với việc bật tools |
-| **volumes** | Không | Redis dùng **redis_data**, không có backup tự động do profile |
-| **secrets/configs** | Không | Một service chỉ nhận secret nếu được cấp resource trong Compose |
-| **restart policy** | Không | Tùy chọn profile không làm container tự restart do unhealthy |
-| **backup/restore** | Không | Không bật profile nào tự tạo bản sao lưu của database |
+| **depends_on** | No | Optional `inspector` still waits for `api` to be healthy when selected |
+| **healthcheck** | No | API needs Redis `PING` to succeed before becoming healthy |
+| **DNS/service name** | No | `inspector` calls **api:8000** over the internal network |
+| **ports** | No | API publishes **127.0.0.1:8080** on the host independently of whether `tools` is enabled |
+| **volumes** | No | Redis uses **redis_data**, with no automatic backup from profiles |
+| **secrets/configs** | No | A service receives a secret only if granted the resource in Compose |
+| **restart policy** | No | Profile options do not automatically restart an unhealthy container |
+| **backup/restore** | No | Enabling no profile automatically creates a database backup |
 
-**Profiles không giới hạn ai có thể chạy dịch vụ.** Bất cứ ai có quyền điều khiển Docker Engine trong project thường có quyền thao tác container rất mạnh. Một service debug nếu được bật có thể truy cập các tài nguyên cùng network mà runtime cho phép. Trên hệ thống thật phải có authentication, least privilege, network segmentation, secrets và kiểm soát quyền Engine riêng.
+**Profiles do not restrict who can run services.** Anyone with control over the Docker Engine for a project typically has very strong container privileges. When enabled, a debug service can reach resources on the same network as allowed by the runtime. Real systems must enforce authentication, least privilege, network segmentation, secrets, and separate Engine access controls.
 
-Ví dụ, đừng gắn **profiles: [admin]** cho một dashboard không xác thực rồi coi dashboard đã được bảo vệ. Profile chỉ khiến service không được chọn bởi một số lệnh up; nó không tạo access control list, firewall hoặc cơ chế xác thực.
+For example, do not slap **profiles: [admin]** onto an unauthenticated dashboard and consider the dashboard protected. A profile merely keeps the service out of some `up` invocations; it creates no access control list, firewall, or authentication mechanism.
 
-### 16. Thiết kế profiles cho local, integration test và production
+### 16. Designing Profiles for Local, Integration Testing, and Production
 
-Một cấu trúc thực tế có thể là:
+A realistic structure might look like:
 
 ~~~yaml
 services:
@@ -725,110 +725,110 @@ services:
     profiles: ["performance"]
 ~~~
 
-Các image **example/** là minh họa về cấu trúc, **không phải image thật để kéo và chạy**. Trước khi dùng cần thay bằng artifact của dự án.
+The **example/** images are structural illustrations, **not real images to pull and run**. Replace them with your project's artifacts before use.
 
-Quy tắc vận hành gợi ý:
+Recommended operational rules:
 
-- **Base service** nên là những thành phần bắt buộc để ứng dụng cốt lõi hoạt động: database, cache, backend, reverse proxy cần thiết. Không gắn profile cho dependency bắt buộc rồi quên bật nó.
-- **Local tools** nên có profile riêng; hạn chế publish cổng debug và không đưa credentials thật vào image.
-- **QA smoke/integration** nên chạy bằng **--profile qa** hoặc target job đích danh trong CI, rồi kiểm tra exit code thực tế.
-- **Load tests** cần profile riêng và giới hạn tài nguyên; không vô tình bật khi deploy.
-- **Production deployment** cần chọn rõ lệnh, project name, file set và profile hoạt động; không coi việc bỏ --profile là một chính sách bảo mật.
-- **Cleanup** cần giữ an toàn named volumes và backup. Tắt profile hoặc xóa container không đồng nghĩa có thể xóa dữ liệu.
+- **Base services** should be components required for the core application to work: database, cache, backend, required reverse proxy. Do not assign a profile to a mandatory dependency and forget to enable it.
+- **Local tools** should have their own profiles; limit publishing debug ports and never bake real credentials into images.
+- **QA smoke/integration** should run via **--profile qa** or explicit job targeting in CI, then verify actual exit codes.
+- **Load tests** need their own profile and resource limits; never enable them accidentally during deployment.
+- **Production deployment** must explicitly specify commands, project name, file set, and active profiles; do not treat omitting `--profile` as a security policy.
+- **Cleanup** must preserve named volumes and backups safely. Turning off a profile or deleting containers does not mean data may be deleted.
 
-Nếu chỉ muốn đổi biến môi trường hoặc port giữa dev/prod mà không thêm/bớt service, **tệp override** hoặc cấu hình environment có thể phù hợp hơn. Profiles đặc biệt hữu ích khi **một số service là tùy chọn theo workflow**.
+If you only want to change environment variables or ports between dev and prod without adding or removing services, **override files** or environment configs may fit better. Profiles are especially useful when **some services are workflow-optional**.
 
-### 17. Khi nào nên dùng profiles và khi nào không?
+### 17. When Should You Use Profiles and When Should You Not?
 
-| Nhu cầu | Profiles có phù hợp? | Ghi chú |
+| Need | Are profiles suitable? | Notes |
 |---|---|---|
-| Chỉ chạy công cụ chẩn đoán khi cần | **Có** | Dùng **tools** |
-| Chạy smoke test job trong CI | **Có** | Dùng **qa** hoặc target service |
-| Không khởi động load generator mặc định | **Có** | Dùng **performance**, giới hạn truy cập/tài nguyên |
-| Tắt Redis bắt buộc của API trong mặc định | **Không** nếu API vẫn bắt buộc Redis | Dễ tạo dependency graph không hợp lệ |
-| Đổi hostname/port cấu hình giữa môi trường | Có thể không cần | Dùng override/env phù hợp |
-| Giới hạn quyền truy cập dịch vụ quản trị | **Không đủ** | Cần auth, network/firewall và quyền Engine |
-| Đảm bảo worker chỉ chạy khi database ready | Không đủ | Dùng **depends_on service_healthy** và retry |
-| Tự shutdown service khi profile không còn bật | **Không** | Profiles không phải controller liên tục |
-| Duy trì backup định kỳ | Không đủ | Cần cơ chế backup/restore/retention và automation phù hợp |
+| Run diagnostic tools only on demand | **Yes** | Use **tools** |
+| Run a smoke test job in CI | **Yes** | Use **qa** or target the service |
+| Avoid starting a load generator by default | **Yes** | Use **performance**, limit access/resources |
+| Disable API's required Redis in default mode | **No** if API still requires Redis | Easily creates an invalid dependency graph |
+| Change configured hostnames/ports across environments | May not be needed | Use appropriate overrides/env |
+| Restrict access permissions to an admin service | **Insufficient** | Needs auth, network/firewall, and Engine permissions |
+| Ensure worker runs only when database is ready | Insufficient | Use **depends_on service_healthy** and retries |
+| Auto-shut down a service when a profile is no longer enabled | **No** | Profiles are not a continuous controller |
+| Maintain periodic backups | Insufficient | Requires backup/restore/retention mechanisms and proper automation |
 
-### 18. Lỗi thường gặp và quy trình xử lý
+### 18. Common Errors and Triage Procedure
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Investigation step |
 |---|---|---|
-| **docker compose up** không tạo inspector | Inspector có **profiles: [tools]**, chưa bật profile | **docker compose --profile tools up -d** |
-| Dùng **--profile tools** nhưng smoke không chạy | Smoke chỉ thuộc **qa** | Bật qa hoặc nhắm smoke |
-| Bật **qa** làm inspector chạy | Inspector có **profiles: [tools, qa]**; logic OR | Hành vi đúng |
-| Nhắm **inspector** nhưng **trace_helper** không chạy | Targeting không tự chạy mọi peer cùng profile | Chỉ đích danh trace_helper hoặc bật tools |
-| Job smoke **Exited (0)** | Job chạy xong thành công | Kiểm tra logs/exit code; không ép nó chạy mãi |
-| **docker compose config --profiles** in tools/qa nhưng chưa có optional containers | Lệnh liệt kê tên profile, không phải trạng thái runtime | Dùng **docker compose ps -a** |
-| Bỏ **--profile tools** nhưng inspector vẫn tồn tại | Đó là container đã được tạo ở lần chạy trước | Dừng/dọn có chủ đích, không chờ profile tự cleanup |
-| Core API phụ thuộc debug service bị profile lọc | Thiết kế dependency sai | Không gắn profile cho dependency bắt buộc; đảo chiều nếu hợp lý |
-| Error do profile dependency khác nhau | Dependencies không khả dụng trong tập model đang bật | Kiểm tra profiles và **depends_on**, thiết kế nhóm hợp lệ |
-| Bật profiles nhưng API không healthy | Healthcheck/runtime Redis lỗi, không phải chỉ chọn service | **ps**, **logs**, **exec**, DNS và readiness |
-| CLI không gõ --profile nhưng tools vẫn bật | Có **COMPOSE_PROFILES** trong shell hoặc .env | Kiểm tra nguồn cấu hình CLI |
-| Có file compose.qa.yaml nhưng qa không bật | File override khác profile; cả hai không tự suy ra nhau | Chọn **-f** đúng file và **--profile qa** khi cần |
-| **docker compose up inspector** lỗi vì service không tìm thấy | Tên service sai hoặc file Compose không phải project mong muốn | **config --services**, cwd, **-f**, **COMPOSE_FILE** |
-| Dùng **docker compose down -v** để reset profile | Xóa dữ liệu volume không liên quan | Không dùng -v nếu không cố ý xóa dữ liệu |
-| Inspector dùng được local nhưng lộ service nhạy cảm trên prod | Profiles không phải phân quyền, network quá rộng | Kiểm soát network, secrets, quyền Engine và policy vận hành |
+| **docker compose up** does not create `inspector` | `inspector` has **profiles: [tools]**, profile not enabled | **docker compose --profile tools up -d** |
+| Using **--profile tools** yet `smoke` does not run | `smoke` belongs only to **qa** | Enable `qa` or target `smoke` |
+| Enabling **qa** makes `inspector` run | `inspector` has **profiles: [tools, qa]**; OR logic | Expected behavior |
+| Targeting **inspector** yet **trace_helper** does not run | Targeting does not automatically run all peers in the same profile | Target `trace_helper` explicitly or enable `tools` |
+| `smoke` job is **Exited (0)** | Job ran to completion successfully | Check logs/exit code; do not force it to run forever |
+| **docker compose config --profiles** prints `tools`/`qa` yet no optional containers exist | Command lists profile names, not runtime status | Use **docker compose ps -a** |
+| Omitting **--profile tools** yet `inspector` still exists | Container created in an earlier run | Stop/clean up deliberately; do not wait for profiles to auto-clean |
+| Core API depends on a debug service filtered out by a profile | Flawed dependency design | Do not attach profiles to mandatory dependencies; reverse direction if sensible |
+| Error caused by different dependency profile | Dependencies unavailable in the active model | Inspect profiles and **depends_on**; design valid groups |
+| Profiles enabled yet API is unhealthy | Healthcheck/Redis runtime failure, not just service selection | **ps**, **logs**, **exec**, DNS, and readiness |
+| CLI omits `--profile` yet `tools` still activates | **COMPOSE_PROFILES** present in shell or `.env` | Check CLI configuration sources |
+| `compose.qa.yaml` exists yet `qa` does not activate | Override file differs from profile; neither implies the other | Pass **-f** for the right file and **--profile qa** when needed |
+| **docker compose up inspector** fails with service not found | Wrong service name or Compose file is not the expected project | **config --services**, cwd, **-f**, **COMPOSE_FILE** |
+| Using **docker compose down -v** to reset a profile | Deletes unrelated volume data | Never use `-v` unless intentionally wiping data |
+| `inspector` works locally yet exposes sensitive service in prod | Profiles are not authorization; network too broad | Control networks, secrets, Engine permissions, and ops policies |
 
-Quy trình debug gợi ý:
+Recommended debug sequence:
 
-1. Xem tệp **compose.yaml** và xác định service nào **không có profiles**, service nào có.
-2. Kiểm tra giá trị **COMPOSE_PROFILES** và cờ **--profile** trong lệnh hiện tại.
-3. Xác định lệnh có **chỉ tên service** hay không.
-4. Chạy **docker compose config --quiet** và **docker compose config --profiles** để kiểm tra cấu hình và các tên profile.
-5. Kiểm tra **depends_on**: dependency nào bắt buộc, có bị profile lọc không?
-6. Chạy **docker compose ps -a** và **logs** để phân biệt chưa được tạo, đang chạy, unhealthy hay job đã exit.
-7. Khi cần thay đổi tập container, dùng **up/stop/down** với profile/project tương ứng, không thao tác xóa volume một cách phỏng đoán.
+1. Read **compose.yaml** and identify which services **have no profiles** and which do.
+2. Check **COMPOSE_PROFILES** and **--profile** flags in the current command.
+3. Determine whether the command **targets a service name**.
+4. Run **docker compose config --quiet** and **docker compose config --profiles** to validate configuration and profile names.
+5. Check **depends_on**: is any required dependency filtered out by a profile?
+6. Run **docker compose ps -a** and **logs** to distinguish not created, running, unhealthy, or exited job.
+7. When changing the container set, use **up/stop/down** with the matching profiles/project instead of deleting volumes speculatively.
 
-### 19. Bài tập tự kiểm tra
+### 19. Self-Check Exercises
 
-**Bài 1 — Mặc định hay tùy chọn?** Một Compose model có **api**, **cache** không gắn profile, **admin** gắn tools và **smoke** gắn qa. Chạy **docker compose up -d** từ project sạch, không có COMPOSE_PROFILES. Service nào được khởi tạo? **Đáp án:** api và cache.
+**Exercise 1 — Default or optional?** A Compose model has unprofiled **api** and **cache**, **admin** tagged `tools`, and **smoke** tagged `qa`. Running **docker compose up -d** on a clean project with `COMPOSE_PROFILES` unset selects which services? Why do the other two services not start? **Answer:** `api` and `cache` (the two unprofiled services). `admin` and `smoke` have profiles that are not enabled and are not explicitly targeted.
 
-**Bài 2 — Logic OR.** **inspector** có **profiles: [tools, qa]**. Chỉ bật **qa** thì inspector có được chọn không? **Đáp án:** Có. Chỉ cần một profile khớp.
+**Exercise 2 — OR logic.** **inspector** has **profiles: [tools, qa]**. Enabling only **qa**—is `inspector` selected? **Answer:** Yes. Matching just one profile suffices.
 
-**Bài 3 — Targeting không kéo mọi peer.** Hai service inspector và trace_helper cùng có tools. Chạy **docker compose up -d inspector** từ project sạch và không bật tools. Có phải trace_helper cũng chạy? **Đáp án:** Không. Inspector được nhắm đích danh và các dependencies cần thiết của nó mới được xét.
+**Exercise 3 — Targeting does not pull every peer.** Both `inspector` and `trace_helper` share `tools`. Running **docker compose up -d inspector** from a clean project without enabling `tools`—does `trace_helper` also run? **Answer:** No. `inspector` is explicitly targeted and only its required dependencies are evaluated.
 
-**Bài 4 — Phân biệt selection với dependency.** API không có profiles nhưng **depends_on: debug_helper** trong khi debug_helper có **profiles: [tools]**. Hãy giải thích vì sao mô hình mặc định có thể không hợp lệ; đề xuất cấu hình thay thế với **debug_helper depends_on api**.
+**Exercise 4 — Distinguishing selection from dependency.** API has no `profiles`, yet sets **depends_on: debug_helper** while `debug_helper` has **profiles: [tools]**. Explain why the default model can be invalid; propose an alternative configuration with **debug_helper depends_on api**.
 
-**Bài 5 — Chạy tất cả optional services của lab.** Viết lệnh bật **tools** và **qa** cùng lúc. **Đáp án:** **docker compose --profile tools --profile qa up -d**. Giải thích vì sao inspector chỉ có một container.
+**Exercise 5 — Running all optional lab services.** Write the command enabling both **tools** and **qa** simultaneously. **Answer:** **docker compose --profile tools --profile qa up -d**. Explain why `inspector` still has only one container.
 
-**Bài 6 — Smoke test.** Tại sao smoke có thể **Exited (0)** trong **ps -a** sau khi bật qa mà vẫn là một lần kiểm thử thành công? Nêu bước xác minh bằng **docker compose logs smoke** và exit status.
+**Exercise 6 — Smoke test.** Why can `smoke` show **Exited (0)** in **ps -a** after enabling `qa` and still represent a successful test run? State the verification steps using **docker compose logs smoke** and exit status.
 
-**Bài 7 — COMPOSE_PROFILES.** Một đồng đội không gõ **--profile**, nhưng inspector vẫn được tạo khi up. Hãy nêu ít nhất hai nguồn cần kiểm tra: biến shell **COMPOSE_PROFILES**, file **.env** và container tồn tại từ lần chạy trước.
+**Exercise 7 — COMPOSE_PROFILES.** A teammate did not type **--profile**, yet `inspector` was still created on `up`. Name at least two sources to check: shell variable **COMPOSE_PROFILES**, **.env** file, and existing containers from a prior run.
 
-**Bài 8 — Tắt tools sau khi đã bật.** Chạy tools trước rồi chạy up mặc định. Vì sao không được kết luận inspector đã dừng chỉ vì lần thứ hai không có --profile? Viết cách dừng/dọn có chủ đích.
+**Exercise 8 — Turning off `tools` after enabling it.** Run `tools` first, then run default `up`. Why must you not conclude `inspector` stopped merely because the second command lacked `--profile`? Write the deliberate stop/cleanup commands.
 
-**Bài 9 — Cấu hình nhiều môi trường.** Thiết kế profiles **tools**, **qa** và **performance** cho admin UI, smoke job và load generator. Nêu lý do API/database bắt buộc nên ở mặc định, đồng thời đề xuất cách giới hạn cổng và secrets của optional services.
+**Exercise 9 — Multi-environment configuration.** Design profiles **tools**, **qa**, and **performance** for an admin UI, smoke job, and load generator. State why required API/database services belong in default, and suggest ways to restrict ports and secrets of optional services.
 
-**Bài 10 — Không nhầm profile với bảo mật.** Một dashboard quản trị không có authentication nhưng mang profile **admin**. Vì sao cấu hình này chưa đủ bảo vệ dữ liệu? Hãy nêu các lớp kiểm soát cần có ngoài profiles.
+**Exercise 10 — Do not confuse profiles with security.** An administrative dashboard has no authentication yet carries the **admin** profile. Why is this configuration insufficient to protect data? List the control layers needed beyond profiles.
 
-### 20. Checklist hoàn thành
+### 20. Completion Checklist
 
-- [ ] Tôi giải thích được service **không gắn profiles** nằm trong mô hình mặc định.
-- [ ] Tôi giải thích được service **có profiles** thường không chạy khi up mặc định.
-- [ ] Tôi biết bật một profile bằng **--profile tools**.
-- [ ] Tôi biết bật nhiều profile bằng nhiều cờ **--profile** hoặc **COMPOSE_PROFILES**.
-- [ ] Tôi hiểu **profiles: [tools, qa]** là điều kiện **HOẶC**, không phải **VÀ**.
-- [ ] Tôi hiểu **nhắm đích danh service** là ngoại lệ cho profile activation.
-- [ ] Tôi biết việc nhắm inspector không tự khởi động mọi service khác cùng profile.
-- [ ] Tôi không nhầm **profiles** với **depends_on**, healthcheck hoặc network.
-- [ ] Tôi biết vì sao core service không nên phụ thuộc một optional service đang bị lọc.
-- [ ] Tôi kiểm tra được profiles bằng **docker compose config --profiles**.
-- [ ] Tôi dùng **ps -a/logs** để xác minh container thực tế, không chỉ xem model.
-- [ ] Tôi chạy được lab API/Redis mặc định, tools và qa tùy chọn.
-- [ ] Tôi hiểu smoke one-shot **Exited (0)** có thể là kết quả thành công.
-- [ ] Tôi biết profile không tự xóa những container đã được tạo trước đó.
-- [ ] Tôi không coi profiles là xác thực, firewall hoặc một secret manager.
-- [ ] Tôi không dùng **down -v** chỉ để tắt optional services hoặc dọn bài thử.
+- [ ] I can explain that services **without profiles** belong to the default model.
+- [ ] I can explain that services **with profiles** do not normally run during default `up`.
+- [ ] I know how to enable a profile via **--profile tools**.
+- [ ] I know how to enable multiple profiles via multiple **--profile** flags or **COMPOSE_PROFILES**.
+- [ ] I understand **profiles: [tools, qa]** is an **OR** condition, not **AND**.
+- [ ] I understand **explicitly targeting a service** is an exception to profile activation.
+- [ ] I know targeting `inspector` does not automatically start all other services in the same profile.
+- [ ] I do not confuse **profiles** with **depends_on**, healthchecks, or networks.
+- [ ] I know why a core service should not depend on an optional service being filtered out.
+- [ ] I can inspect profiles using **docker compose config --profiles**.
+- [ ] I use **ps -a/logs** to verify actual containers, not just the model.
+- [ ] I can run the default API/Redis lab, plus optional `tools` and `qa`.
+- [ ] I understand a one-shot smoke **Exited (0)** can be a successful outcome.
+- [ ] I know profiles do not automatically delete previously created containers.
+- [ ] I do not treat profiles as authentication, a firewall, or a secret manager.
+- [ ] I do not use **down -v** just to turn off optional services or clean up an experiment.
 
-Khi hoàn tất tất cả thí nghiệm, dọn project lab với tập profile đầy đủ:
+Once all experiments are complete, clean up the lab project with the full profile set:
 
 ~~~bash
 docker compose --profile tools --profile qa down
 ~~~
 
-Lệnh **down** mặc định không xóa named volume **redis_data**. Nếu cần bảo toàn dữ liệu Redis để thử tiếp, không thêm **-v**; dữ liệu vẫn có thể bị mất do các sự cố khác, vì **volume persistence không phải backup**. Khi quay lại, dùng **docker compose up -d --build** để chạy hai service mặc định, hoặc thêm **--profile** phù hợp để bổ sung optional services.
+By default, **down** does not delete the named volume **redis_data**. If you want to preserve Redis data for further testing, omit **-v**; data can still be lost to other failures, because **volume persistence is not backup**. When returning, run **docker compose up -d --build** to start the two default services, or add the appropriate **--profile** flags for optional services.
 
-**Kết quả mong đợi:** Bạn phân biệt chính xác **service luôn được bật trong mô hình mặc định vì không khai báo profiles** với **service tùy chọn chỉ được chọn khi profile phù hợp được kích hoạt hoặc khi được nhắm đích danh**. Bạn cũng biết kiểm chứng bằng lệnh Compose và trạng thái container, không nhầm việc bật profile với bắt buộc phụ thuộc, tự dừng container, phân quyền hay khôi phục khi service gặp sự cố.
+**Expected outcome:** You accurately distinguish **services always enabled in the default model because they declare no `profiles`** from **optional services selected only when a matching profile is activated or when explicitly targeted**. You also know how to verify using Compose commands and container state, without confusing enabling a profile with dependency enforcement, automatic container shutdown, authorization, or recovery when a service fails.

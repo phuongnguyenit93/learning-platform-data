@@ -1,82 +1,82 @@
-# Kiểm kê destination, subscription, client, giao thức và tính năng đang dùng
+# Inventorying Destinations, Subscriptions, Clients, Protocols, and Active Features
 
-> **Chương:** Di chuyển broker  
-> **Phạm vi:** Lập baseline cho hệ thống đang chạy Apache ActiveMQ Classic trước khi đánh giá chuyển sang Apache Artemis. Công việc ở đây là **khám phá và ghi nhận hiện trạng có bằng chứng**: destination, subscription, client, giao thức, tính năng, lưu lượng và phụ thuộc vận hành. Một danh sách queue từ Web Console hoặc một bản cấu hình broker riêng lẻ không đủ mô tả toàn bộ hệ thống.
+> **Chapter:** Broker Migration  
+> **Scope:** Establishing a baseline for a system running Apache ActiveMQ Classic before evaluating a migration to Apache Artemis. The work here is **evidence-backed discovery and documentation of the current state**: destinations, subscriptions, clients, protocols, features, traffic, and operational dependencies. A queue list from the Web Console or a standalone broker configuration file is not sufficient to describe the entire system.
 
-## 1. Mục tiêu kiểm kê và tiêu chí hoàn thành
+## 1. Inventory Objectives and Completion Criteria
 
-Di chuyển broker thường vướng ở những phần không xuất hiện trong sơ đồ kiến trúc: durable subscriber cũ vẫn giữ backlog, ứng dụng batch dùng client ID cố định, bridge chỉ chạy khi DR hoạt động, consumer dựa vào Virtual Topic convention, hoặc client dùng transport đặc thù. Nếu chỉ đếm queue và topic, các phụ thuộc này dễ bị bỏ sót.
+Broker migrations often get stuck on items that do not appear in architecture diagrams: legacy durable subscribers still holding a backlog, batch applications using a fixed client ID, bridges that only run during DR activation, consumers relying on Virtual Topic conventions, or clients using specialized transports. If you only count queues and topics, these dependencies are easily missed.
 
-Baseline cần trả lời được:
+The baseline must answer:
 
-1. **Destination nào đang tồn tại?** Queue, Topic, temporary destination, Virtual/Composite Destination, advisory, DLQ, expiry và destination được tạo động.
-2. **Ai đang sử dụng chúng?** Producer, consumer, service owner, client ID, durable/shared subscription, selector, nhóm consumer và kết nối từ hệ thống ngoài.
-3. **Dữ liệu và tải có đặc điểm gì?** Message count, tốc độ vào/ra, kích thước, persistent ratio, backlog, TTL, scheduled message, transaction và thời gian giữ dữ liệu.
-4. **Client nói chuyện bằng gì?** OpenWire, AMQP, STOMP, MQTT, WebSocket, VM hoặc transport riêng; phiên bản thư viện, TLS, endpoint, reconnect và các tùy chọn client.
-5. **Hệ thống đang phụ thuộc tính năng nào?** Virtual Topic, advisory, message group, prefetch, XA, network connector, flow control, scheduler, plugin, interceptor, paging và policy theo destination.
-6. **Mục nào có thể chuyển nguyên trạng, mục nào cần thử nghiệm hoặc thiết kế lại?** Mỗi kết luận phải có nguồn bằng chứng, owner và mức độ tin cậy.
+1. **Which destinations exist?** Queues, Topics, temporary destinations, Virtual/Composite Destinations, advisories, DLQs, expiry destinations, and dynamically created destinations.
+2. **Who is using them?** Producers, consumers, service owners, client IDs, durable/shared subscriptions, selectors, consumer groups, and connections from external systems.
+3. **What are the data and load characteristics?** Message counts, ingress/egress rates, sizes, persistent ratio, backlog, TTL, scheduled messages, transactions, and retention duration.
+4. **What are clients speaking?** OpenWire, AMQP, STOMP, MQTT, WebSocket, VM, or custom transports; library versions, TLS, endpoints, reconnect settings, and client options.
+5. **Which features does the system depend on?** Virtual Topics, advisories, message groups, prefetch, XA, network connectors, flow control, scheduler, plugins, interceptors, paging, and per-destination policies.
+6. **Which items can be migrated as-is, and which require testing or redesign?** Every conclusion must have an evidence source, owner, and confidence level.
 
-Kiểm kê hoàn tất khi có snapshot timestamp rõ ràng, bao phủ đủ cửa sổ tải đại diện, từng tài sản có owner hoặc trạng thái chưa rõ, tính năng quan trọng được xác nhận với application owner, và mọi khoảng trống đều có người chịu trách nhiệm. **Không dùng trạng thái “không thấy trong JMX” để kết luận “không được sử dụng”.**
+The inventory is complete when it has a clear snapshot timestamp, covers a sufficiently representative load window, each asset has an owner or an explicit unknown status, critical features are confirmed with application owners, and all gaps have an assigned person responsible. **Do not use "not seen in JMX" to conclude "unused".**
 
-## 2. Phạm vi và nguồn bằng chứng
+## 2. Scope and Evidence Sources
 
-### 2.1. Thu thập từ nhiều lớp
+### 2.1. Collecting Across Multiple Layers
 
-| Nguồn | Dữ liệu thu được | Giới hạn |
+| Source | Data Collected | Limitations |
 |---|---|---|
-| Broker runtime / JMX / management API | Destination, connection, session, producer, consumer, subscription đang hiện diện; metrics và cấu hình runtime | Snapshot chỉ phản ánh thời điểm đọc; client offline hoặc destination đã GC có thể không xuất hiện |
-| Cấu hình broker | Connector/acceptor, destination policy, address settings, security, plugin, bridge, persistence, HA | Có thể khác cấu hình thực tế nếu file không phải file broker đang chạy |
-| Cấu hình ứng dụng / secret reference | URL, protocol, destination name, client ID, prefetch, ACK, transaction, TLS, reconnect | Có thể bị override bằng biến môi trường hoặc cấu hình runtime |
-| Source code / dependency manifest | API tạo destination, selectors, message properties, custom converter, client library/version | Không chứng minh code path đang chạy hoặc tần suất sử dụng |
-| Log / metrics / tracing | Hoạt động theo thời gian, lỗi producer/consumer, destination động, retry, DLQ, connection churn | Log có thể thiếu, sampling hoặc đã hết retention |
-| Application owner / vận hành | Mục đích nghiệp vụ, criticality, SLA, DR, replay, cửa sổ bảo trì | Cần đối chiếu với bằng chứng kỹ thuật |
-| Network / firewall / DNS / load balancer | Endpoint, port, NAT, route, allowlist, TLS termination | Không cho biết semantics JMS hoặc destination bên trong broker |
+| Broker runtime / JMX / management API | Currently present destinations, connections, sessions, producers, consumers, subscriptions; runtime metrics and configuration | Snapshot only reflects the moment of capture; offline clients or GC'd destinations may not appear |
+| Broker configuration | Connectors/acceptors, destination policies, address settings, security, plugins, bridges, persistence, HA | May differ from actual runtime configuration if the file is not the active running config |
+| Application configuration / secret references | URL, protocol, destination name, client ID, prefetch, ACK, transaction, TLS, reconnect | May be overridden by environment variables or runtime configuration |
+| Source code / dependency manifests | Destination creation APIs, selectors, message properties, custom converters, client library/version | Does not prove a code path is active or its usage frequency |
+| Logs / metrics / tracing | Activity over time, producer/consumer errors, dynamic destinations, retries, DLQs, connection churn | Logs may be incomplete, sampled, or past retention |
+| Application owners / operations | Business purpose, criticality, SLA, DR, replay, maintenance windows | Must be cross-checked against technical evidence |
+| Network / firewall / DNS / load balancer | Endpoints, ports, NAT, routes, allowlists, TLS termination | Does not indicate JMS semantics or destinations inside the broker |
 
-**Dùng cửa sổ quan sát đủ dài.** Một snapshot trong giờ thấp điểm không phát hiện consumer chỉ chạy cuối ngày, lịch batch cuối tháng hoặc kết nối DR chỉ mở khi diễn tập. Chọn cửa sổ tối thiểu bao phủ chu kỳ nghiệp vụ quan trọng; nếu có batch tuần/tháng thì phải quan sát hoặc lấy log đủ dài để thấy chu kỳ đó.
+**Use a sufficiently long observation window.** A snapshot during off-peak hours will not detect consumers that only run at end-of-day, month-end batch schedules, or DR connections that only open during drills. Choose a window that at minimum covers critical business cycles; if there are weekly/monthly batches, observe or retain logs long enough to capture those cycles.
 
-### 2.2. Phân biệt “đã cấu hình”, “đang hoạt động” và “được nghiệp vụ sử dụng”
+### 2.2. Distinguishing "Configured", "Active", and "Used by Business"
 
-Một destination có thể:
+A destination may be:
 
-- Được khai báo trong XML nhưng chưa từng có producer/consumer.
-- Được tạo tự động khi client kết nối nhưng chỉ là tên sai do typo.
-- Không có consumer tại thời điểm snapshot nhưng vẫn chứa durable backlog.
-- Có connection hiện tại nhưng không phát sinh message trong cửa sổ quan sát.
-- Có message được gửi vào nhưng ứng dụng không còn owner hoặc không có quy trình xử lý.
+- Declared in XML but never had a producer or consumer.
+- Auto-created when a client connected, but actually a typo.
+- Without a consumer at snapshot time, yet still holding a durable backlog.
+- Associated with an active connection, yet producing no messages during the observation window.
+- Receiving messages, but the application no longer has an owner or processing workflow.
 
-Ghi trạng thái theo từng chiều:
+Record status across each dimension:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| CONFIGURED | Tìm thấy trong cấu hình hoặc deployment manifest |
-| OBSERVED_ACTIVE | Có producer/consumer/traffic trong snapshot hoặc cửa sổ quan sát |
-| OBSERVED_IDLE | Tồn tại nhưng không thấy traffic trong cửa sổ đã ghi |
-| PERSISTED_BACKLOG | Có message hoặc durable subscription backlog |
-| OWNER_CONFIRMED | Application owner xác nhận mục đích và trách nhiệm |
-| CANDIDATE_UNUSED | Có bằng chứng chưa sử dụng, nhưng chưa được phê duyệt xóa |
-| UNKNOWN | Chưa đủ dữ liệu để kết luận |
+| CONFIGURED | Found in configuration or deployment manifests |
+| OBSERVED_ACTIVE | Has producer/consumer/traffic in the snapshot or observation window |
+| OBSERVED_IDLE | Exists, but no traffic observed during the recorded window |
+| PERSISTED_BACKLOG | Contains messages or durable subscription backlog |
+| OWNER_CONFIRMED | Application owner confirmed purpose and responsibility |
+| CANDIDATE_UNUSED | Evidence suggests unused, but deletion is not yet approved |
+| UNKNOWN | Insufficient data to conclude |
 
-Không tự động xóa CANDIDATE_UNUSED. Destination có thể được dùng theo lịch, trong DR hoặc bởi client bên ngoài chưa được đưa vào danh sách.
+Do not automatically delete `CANDIDATE_UNUSED`. A destination may be used on a schedule, during DR, or by an external client not yet included in the list.
 
-## 3. Lập danh mục broker và topology
+## 3. Cataloging Brokers and Topology
 
-Mỗi broker instance cần một bản ghi riêng, kể cả các node trong cùng HA pair hoặc network of brokers.
+Each broker instance requires a separate record, including nodes within the same HA pair or network of brokers.
 
-| Nhóm trường | Trường cần ghi |
+| Field Group | Fields to Record |
 |---|---|
-| Nhận diện | brokerId, brokerName, product, version/build, hostname, environment, region/zone, owner |
+| Identification | brokerId, brokerName, product, version/build, hostname, environment, region/zone, owner |
 | Topology | Standalone/HA/cluster/network of brokers, primary/backup, node ID, failover endpoint, bridge/federation peer |
-| Storage | Persistence adapter, data directory, KahaDB/mKahaDB/JDBC, database/schema, volume type, dung lượng và mức sử dụng |
-| Capacity | CPU/RAM limit, memory/store/temp limit, disk IOPS/latency, connection limit, message size limit |
+| Storage | Persistence adapter, data directory, KahaDB/mKahaDB/JDBC, database/schema, volume type, capacity and usage |
+| Capacity | CPU/RAM limits, memory/store/temp limits, disk IOPS/latency, connection limit, message size limit |
 | Runtime | Uptime, current connections, producer/consumer counts, enqueue/dequeue rate, backlog, paging/store pressure |
 | Security | Authentication source, authorization plugin, user/role mapping, TLS/mTLS, certificate owner/expiry, secret reference |
 | Operations | Startup config path, service/container identity, monitoring endpoint, log location, backup/restore owner, maintenance window |
 
-Với Classic, ghi rõ broker dùng KahaDB, mKahaDB, JDBC hay persistence adapter khác. Với Artemis đích, storage là journal/paging model riêng; **KahaDB và Artemis journal không phải hai định dạng có thể thay thư mục dữ liệu trực tiếp cho nhau**. Vì vậy dung lượng store, số message, backlog và yêu cầu giữ dữ liệu phải được kiểm kê trước khi chọn export/import hoặc chuyển message qua wire.
+For Classic, specify whether the broker uses KahaDB, mKahaDB, JDBC, or another persistence adapter. For target Artemis, storage has its own journal/paging model; **KahaDB and the Artemis journal are not formats whose data directories can be swapped directly**. Therefore, store size, message counts, backlogs, and retention requirements must be inventoried before choosing export/import or wire-level message transfer.
 
-### 3.1. Ghi connector/acceptor đang chạy
+### 3.1. Recording Active Connectors/Acceptors
 
-Classic thường khai báo transport connectors trong cấu hình broker. Ví dụ:
+Classic typically declares transport connectors in the broker configuration. Example:
 
 ~~~xml
 <transportConnectors>
@@ -91,9 +91,9 @@ Classic thường khai báo transport connectors trong cấu hình broker. Ví d
 </transportConnectors>
 ~~~
 
-Đây là ví dụ minh họa các loại connector, **không phải cấu hình đề nghị thay vào production**. Thu thập cả connector trong runtime, URI sau khi resolve property, port thực sự listen và cấu hình load balancer/firewall. Một transport connector có thể có TLS, maximum connections, frame size, wire format, inactivity timeout và các option khác làm thay đổi khả năng tương thích.
+This is an illustrative example of connector types, **not a recommended configuration to drop into production**. Collect runtime connectors, URIs after property resolution, actual listening ports, and load balancer/firewall configurations. A transport connector may specify TLS, maximum connections, frame size, wire format, inactivity timeout, and other options that affect compatibility.
 
-Artemis dùng acceptors trong cấu hình broker; một Netty acceptor có thể nhận nhiều protocol nếu được cho phép:
+Artemis uses acceptors in the broker configuration; a single Netty acceptor can accept multiple protocols if enabled:
 
 ~~~xml
 <acceptors>
@@ -106,83 +106,83 @@ Artemis dùng acceptors trong cấu hình broker; một Netty acceptor có thể
 </acceptors>
 ~~~
 
-Trong XML thực tế, URI acceptor thường đặt trên một dòng hoặc trong CDATA theo cách cấu hình broker hỗ trợ. Đừng suy luận port 61616 luôn chỉ là OpenWire: Artemis có thể cấu hình một acceptor hỗ trợ nhiều protocol. Ghi danh sách protocol được phép của từng acceptor.
+In real XML configurations, acceptor URIs are often placed on a single line or inside CDATA as supported by the broker configuration parser. Do not assume port 61616 is always OpenWire only: Artemis can configure one acceptor to support multiple protocols. Record the allowed protocol list for each acceptor.
 
-## 4. Kiểm kê destination
+## 4. Inventorying Destinations
 
-### 4.1. Những loại destination phải tìm
+### 4.1. Destination Types to Find
 
-| Loại | Ví dụ/đặc điểm | Vì sao quan trọng |
+| Type | Example / Characteristics | Why It Matters |
 |---|---|---|
-| Queue tĩnh | orders.work | Công việc point-to-point, competing consumers |
-| Queue động | Tạo khi client yêu cầu hoặc qua auto-create | Có thể phát sinh từ tenant, phiên bản ứng dụng hoặc typo |
-| Topic | orders.events | Fan-out tới từng subscription |
-| Durable Topic subscription | clientID + subscription name (JMS 1.1) | Giữ backlog khi subscriber offline; cần map identity khi chuyển đổi |
-| Shared durable subscription | Nhiều consumer cùng subscription | Cần xác nhận client API/provider hỗ trợ và cách scale |
-| Temporary Queue/Topic | Request/reply, reply-to | Có vòng đời gắn với connection; không được coi như queue tĩnh |
-| Virtual Topic / Virtual Destination | VirtualTopic.Orders, consumer queues | Có quy ước tên và routing khác queue/topic thuần |
-| Composite destination | Một tên logic route tới nhiều destination | Một send có thể tạo nhiều bản hoặc fan-out |
-| Advisory destination | ActiveMQ.Advisory.* | Ứng dụng có thể subscribe sự kiện broker/connection/consumer |
-| DLQ / expiry | ActiveMQ.DLQ, expiry destination hoặc per-queue DLQ | Chứa dữ liệu cần replay/đối soát, có thể có policy riêng |
-| Scheduled destination/message | Message có scheduled delivery property | Lịch giao có thể ảnh hưởng thời điểm cutover |
-| Destination do bridge tạo | Queue/topic phục vụ network connector | Có thể chứa bản sao hoặc demand từ broker khác |
+| Static Queue | orders.work | Point-to-point work, competing consumers |
+| Dynamic Queue | Created on client request or via auto-create | May arise from tenants, app versions, or typos |
+| Topic | orders.events | Fan-out to individual subscriptions |
+| Durable Topic subscription | clientID + subscription name (JMS 1.1) | Retains backlog while subscriber is offline; needs identity mapping during migration |
+| Shared durable subscription | Multiple consumers sharing a subscription | Must verify client API/provider support and scaling behavior |
+| Temporary Queue/Topic | Request/reply, reply-to | Lifecycle bound to connection; cannot be treated like a static queue |
+| Virtual Topic / Virtual Destination | VirtualTopic.Orders, consumer queues | Has naming conventions and routing different from plain queues/topics |
+| Composite destination | One logical name routing to multiple destinations | One send may create multiple copies or fan-out |
+| Advisory destination | ActiveMQ.Advisory.* | Applications may subscribe to broker/connection/consumer events |
+| DLQ / expiry | ActiveMQ.DLQ, expiry destination, or per-queue DLQ | Holds data needing replay/reconciliation, may have dedicated policies |
+| Scheduled destination/message | Messages with scheduled delivery properties | Delivery schedule may affect cutover timing |
+| Bridge-created destination | Queue/topic serving a network connector | May hold copies or demand from another broker |
 
-Đối với Classic, liệt kê cả Queue, Topic, temporary queue/topic, durable subscriber active và inactive. Đối với Artemis, cần ghi **address và queue binding** riêng: một address có thể bind nhiều queue, queue có routing type ANYCAST hoặc MULTICAST, filter, durability, auto-created/auto-delete và thuộc tính riêng. Không coi một dòng queue trong Artemis luôn tương đương một dòng destination Classic.
+For Classic, list Queues, Topics, temporary queues/topics, and both active and inactive durable subscribers. For Artemis, record **addresses and queue bindings** separately: a single address can bind multiple queues, and queues have `ANYCAST` or `MULTICAST` routing types, filters, durability, auto-created/auto-delete flags, and their own attributes. Do not assume one queue row in Artemis always equals one Classic destination row.
 
-### 4.2. Trường dữ liệu cho từng destination
+### 4.2. Data Fields for Each Destination
 
-Tạo một bản ghi cho mỗi destination vật lý, không chỉ mỗi tên logic:
+Create one record per physical destination, not just per logical name:
 
-| Trường | Mô tả |
+| Field | Description |
 |---|---|
-| broker_id, environment | Broker và môi trường đang sở hữu |
-| destination_name, destination_type | Tên vật lý và Queue/Topic/Temporary/Virtual/Advisory/DLQ |
-| address_name, queue_name, routing_type | Trường tương ứng khi map sang Artemis |
-| configured, auto_created, temporary, durable | Nguồn tạo và vòng đời |
-| owner_service, business_owner, technical_owner | Hệ thống sở hữu và người chịu trách nhiệm |
-| purpose, criticality, SLA | Ý nghĩa nghiệp vụ và độ quan trọng |
-| producers, consumers, consumer_groups | Ứng dụng và nhóm sử dụng |
-| selector, queue_filter, exclusive, max_consumers | Điều kiện nhận và giới hạn consumer |
-| message_count, in_flight, enqueue_rate, dequeue_rate | Snapshot và xu hướng tải |
-| average_size, max_size, oldest_age, persistent_ratio | Đặc điểm dữ liệu |
-| TTL, scheduled, priority, message_group | Semantics giao message |
-| DLQ, expiry, redelivery_policy | Đường đi khi lỗi/hết hạn |
-| policy, memory_limit, store_usage, paging | Hành vi capacity |
-| evidence, observed_at, confidence | Nguồn bằng chứng và thời điểm |
+| broker_id, environment | Owning broker and environment |
+| destination_name, destination_type | Physical name and Queue/Topic/Temporary/Virtual/Advisory/DLQ |
+| address_name, queue_name, routing_type | Corresponding fields when mapping to Artemis |
+| configured, auto_created, temporary, durable | Creation source and lifecycle |
+| owner_service, business_owner, technical_owner | Owning system and responsible contacts |
+| purpose, criticality, SLA | Business meaning and importance |
+| producers, consumers, consumer_groups | Applications and groups using it |
+| selector, queue_filter, exclusive, max_consumers | Receipt conditions and consumer limits |
+| message_count, in_flight, enqueue_rate, dequeue_rate | Snapshot and load trend |
+| average_size, max_size, oldest_age, persistent_ratio | Data characteristics |
+| TTL, scheduled, priority, message_group | Message delivery semantics |
+| DLQ, expiry, redelivery_policy | Paths on failure/expiration |
+| policy, memory_limit, store_usage, paging | Capacity behavior |
+| evidence, observed_at, confidence | Evidence source and timestamp |
 
-### 4.3. Ghi traffic theo cửa sổ, không chỉ một con số
+### 4.3. Record Traffic Over a Window, Not a Single Number
 
-Với queue/topic quan trọng, thu thập tối thiểu:
+For important queues/topics, collect at minimum:
 
-- Message count và in-flight tại nhiều thời điểm.
-- Enqueue/dequeue rate theo giờ cao điểm, thấp điểm và chu kỳ batch.
-- Average/p95/p99 message size nếu ứng dụng hoặc metrics có hỗ trợ.
+- Message count and in-flight count at multiple points in time.
+- Enqueue/dequeue rates during peak hours, off-peak hours, and batch cycles.
+- Average/p95/p99 message size if supported by applications or metrics.
 - Persistent/non-persistent ratio.
 - TTL/expiry count, scheduled count, DLQ rate.
-- Consumer count, producer count, thời gian xử lý, redelivery.
-- Backlog oldest age và thời gian để drain khi dừng producer.
+- Consumer count, producer count, processing duration, redeliveries.
+- Backlog oldest age and drain time when producers are paused.
 
-Không browse toàn bộ body message chỉ để thống kê kích thước. Dùng metrics/metadata, log hoặc sample đã được phê duyệt; payload có thể chứa thông tin cá nhân, bí mật hoặc dữ liệu kinh doanh. Nếu chỉ có một snapshot QueueSize, không thể suy ra throughput hoặc backlog age.
+Do not browse all message bodies just to gather size statistics. Use metrics/metadata, logs, or approved samples; payloads may contain personal information, secrets, or business data. A single `QueueSize` snapshot cannot tell you throughput or backlog age.
 
-## 5. Kiểm kê subscription và consumer identity
+## 5. Inventorying Subscriptions and Consumer Identity
 
-### 5.1. Durable subscription
+### 5.1. Durable Subscriptions
 
-Trong JMS 1.1, durable Topic subscription được nhận diện bằng cặp clientID và subscriptionName. Cặp này cần được ghi **chính xác**, gồm cả chữ hoa/thường nếu broker coi chúng là khác nhau. Với mỗi subscription, lưu:
+In JMS 1.1, a durable Topic subscription is identified by the pair `clientID` and `subscriptionName`. This pair must be recorded **exactly**, including letter casing if the broker treats them as distinct. For each subscription, capture:
 
-- Topic/address nguồn.
-- clientID, subscription name, client library/version.
-- Selector và noLocal nếu có.
-- Durable/shared hay non-durable; active/inactive.
-- Consumer group/service owner và số replica.
+- Source topic/address.
+- `clientID`, subscription name, client library/version.
+- Selector and `noLocal`, if present.
+- Durable/shared vs. non-durable; active/inactive.
+- Consumer group/service owner and replica count.
 - Backlog, last active time, expiry/retention, message count.
-- Ai có quyền unsubscribe hoặc thay identity.
+- Who has permission to unsubscribe or change identity.
 
-Đừng chỉ đếm số Topic. Một Topic có thể có nhiều durable subscription độc lập, mỗi subscription giữ một luồng backlog khác nhau. Trong Artemis, subscription queue là queue nội bộ gắn với address; khi migrate cần ánh xạ identity và backlog của từng subscriber.
+Do not just count Topics. One Topic can have multiple independent durable subscriptions, each holding a distinct backlog stream. In Artemis, a subscription queue is an internal queue bound to an address; during migration, each subscriber's identity and backlog must be mapped.
 
-### 5.2. Virtual Topic và consumer queue
+### 5.2. Virtual Topics and Consumer Queues
 
-Classic Virtual Topic thường dùng quy ước:
+Classic Virtual Topics typically use the convention:
 
 ~~~text
 Producer sends to: VirtualTopic.Orders
@@ -194,136 +194,136 @@ Consumer group Analytics:
     Consumer.Analytics.VirtualTopic.Orders
 ~~~
 
-Mỗi consumer group đọc queue riêng để các replica trong cùng group cạnh tranh message, trong khi các group nhận bản độc lập. Kiểm kê phải ghi:
+Each consumer group reads its own queue so replicas within the same group compete for messages, while separate groups receive independent copies. The inventory must record:
 
-- Virtual Topic producer destination và interceptor/configuration liên quan.
-- Prefix/wildcard consumer, ví dụ Consumer.*.
-- Queue thực tế đã được tạo cho từng group.
-- Selector-aware behavior nếu đang bật.
-- Backlog và consumer count theo từng group.
-- Network connector/bridge có thể forward cả Topic và consumer queues hay không.
+- Virtual Topic producer destination and related interceptors/configuration.
+- Consumer prefix/wildcard, e.g., `Consumer.*.`
+- Actual queues created for each group.
+- Whether selector-aware behavior is enabled.
+- Backlog and consumer count per group.
+- Whether network connectors/bridges forward both the Topic and consumer queues.
 
-Artemis có thể hỗ trợ mapping Virtual Topic qua OpenWire handler bằng virtualTopicConsumerWildcards, hoặc ứng dụng có thể dùng shared subscription/FQQN. Đây là **quyết định mapping cần kiểm thử**, không phải phép đổi tên cơ học. Ví dụ consumer queue Consumer.A.VirtualTopic.Orders có thể được ánh xạ thành FQQN VirtualTopic.Orders::Consumer.A.VirtualTopic.Orders khi cấu hình wildcard phù hợp.
+Artemis can support Virtual Topic mapping via the OpenWire handler using `virtualTopicConsumerWildcards`, or applications can use shared subscriptions/FQQN. This is a **mapping decision that requires testing**, not a mechanical rename. For example, consumer queue `Consumer.A.VirtualTopic.Orders` can be mapped to FQQN `VirtualTopic.Orders::Consumer.A.VirtualTopic.Orders` when the appropriate wildcard is configured.
 
-### 5.3. Temporary destination và request/reply
+### 5.3. Temporary Destinations and Request/Reply
 
-Temporary destination thường không xuất hiện trong file cấu hình vì được tạo khi ứng dụng chạy. Tìm bằng:
+Temporary destinations often do not appear in configuration files because they are created at runtime. Locate them using:
 
-- JMX/runtime destination MBeans trong nhiều thời điểm.
-- Source code createTemporaryQueue() / createTemporaryTopic().
-- Message property JMSReplyTo.
-- Correlation ID, request timeout và client connection lifecycle.
-- Log khi ứng dụng reconnect/restart.
+- JMX/runtime destination MBeans across multiple timestamps.
+- Source code calls to `createTemporaryQueue()` / `createTemporaryTopic()`.
+- `JMSReplyTo` message properties.
+- Correlation IDs, request timeouts, and client connection lifecycles.
+- Logs during application reconnects/restarts.
 
-Ghi nhận ứng dụng có giữ TemporaryQueue qua reconnect hay tạo lại mỗi request, reply consumer có sống cùng connection không, và có bridge/network connector cần forward temporary destination không. Không tự tạo durable queue thay thế temporary queue nếu chưa hiểu request/reply semantics.
+Record whether the application keeps a `TemporaryQueue` across reconnects or recreates it per request, whether the reply consumer shares the same connection lifecycle, and whether bridges/network connectors need to forward temporary destinations. Do not blindly replace a temporary queue with a durable queue without understanding the request/reply semantics.
 
-## 6. Kiểm kê client, connection, producer và consumer
+## 6. Inventorying Clients, Connections, Producers, and Consumers
 
-### 6.1. Client inventory
+### 6.1. Client Inventory
 
-| Nhóm | Trường cần ghi |
+| Group | Fields to Record |
 |---|---|
-| Danh tính | Service/application, module, team owner, môi trường, version triển khai |
-| Client library | Artifact, version, javax.jms hay jakarta.jms, framework/Spring version |
-| Kết nối | Broker URL, protocol, endpoint, DNS alias, load balancer, TLS/mTLS |
-| Identity | clientID, username/role (không ghi password), certificate subject/alias |
-| Producer | Destination, delivery mode, async/sync send, transaction, batch, compression |
+| Identity | Service/application, module, team owner, environment, deployed version |
+| Client library | Artifact, version, `javax.jms` or `jakarta.jms`, framework/Spring version |
+| Connection | Broker URL, protocol, endpoint, DNS alias, load balancer, TLS/mTLS |
+| Credentials/Identity | `clientID`, username/role (do not record passwords), certificate subject/alias |
+| Producer | Destination, delivery mode, async/sync send, transaction, batching, compression |
 | Consumer | Destination/subscription, selector, ACK mode, transacted/XA, prefetch/credit |
 | Recovery | Failover/reconnect URL, retry interval, max attempts, connection timeout |
-| Hành vi | Ordering/message group, idempotency, duplicate detection, TTL, priority, redelivery |
-| Quan sát | Connection count, sessions, producers, consumers, remote address, last seen |
+| Behavior | Ordering/message group, idempotency, duplicate detection, TTL, priority, redelivery |
+| Observed runtime | Connection count, sessions, producers, consumers, remote address, last seen |
 
-Một process có thể tạo nhiều JMS connection, mỗi connection có nhiều session, producer và consumer. Đừng quy connection count thành application instance count. Dùng clientID, username, remote address, session count, deployment metadata và log để nhóm đúng.
+A single process can open multiple JMS connections, and each connection can hold multiple sessions, producers, and consumers. Do not equate connection count with application instance count. Use `clientID`, username, remote address, session count, deployment metadata, and logs to group accurately.
 
-### 6.2. ActiveMQ Classic: nguồn JMX chỉ đọc
+### 6.2. ActiveMQ Classic: Read-Only JMX Sources
 
-Classic thường đăng ký Broker MBean với ObjectName:
+Classic typically registers a Broker MBean with the ObjectName:
 
 ~~~text
 org.apache.activemq:type=Broker,brokerName=<broker-name>
 ~~~
 
-BrokerViewMBean cung cấp các method đọc danh mục:
+`BrokerViewMBean` provides read methods for cataloging:
 
-| Method | Dữ liệu |
+| Method | Data |
 |---|---|
-| getQueues() / getTopics() | ObjectName của queue/topic |
-| getTemporaryQueues() / getTemporaryTopics() | Temporary destinations |
-| getDurableTopicSubscribers() | Durable subscribers đang hoạt động |
-| getInactiveDurableTopicSubscribers() | Durable subscribers hiện không active |
-| getQueueSubscribers() / getTopicSubscribers() | Consumer/subscriber đang đăng ký |
-| getQueueProducers() / getTopicProducers() | Producer đang gắn với destination |
-| getTransportConnectors() | Connector và URI runtime |
-| getCurrentConnectionsCount() / getUptimeMillis() | Trạng thái broker tổng quan |
+| `getQueues()` / `getTopics()` | ObjectNames of queues/topics |
+| `getTemporaryQueues()` / `getTemporaryTopics()` | Temporary destinations |
+| `getDurableTopicSubscribers()` | Active durable subscribers |
+| `getInactiveDurableTopicSubscribers()` | Currently inactive durable subscribers |
+| `getQueueSubscribers()` / `getTopicSubscribers()` | Registered consumers/subscribers |
+| `getQueueProducers()` / `getTopicProducers()` | Producers attached to destinations |
+| `getTransportConnectors()` | Connectors and runtime URIs |
+| `getCurrentConnectionsCount()` / `getUptimeMillis()` | Overall broker state |
 
-Destination MBean có dạng:
+Destination MBeans follow the pattern:
 
 ~~~text
 org.apache.activemq:type=Broker,brokerName=<broker-name>,destinationType=Queue,destinationName=<queue-name>
 org.apache.activemq:type=Broker,brokerName=<broker-name>,destinationType=Topic,destinationName=<topic-name>
 ~~~
 
-Đọc QueueSize, EnqueueCount, DequeueCount, ConsumerCount, InFlightCount, ExpiredCount và MemoryPercentUsage khi có. QueueSize là chỉ số queue; không áp dụng như backlog của mọi Topic subscription.
+Read `QueueSize`, `EnqueueCount`, `DequeueCount`, `ConsumerCount`, `InFlightCount`, `ExpiredCount`, and `MemoryPercentUsage` where available. `QueueSize` is a queue metric; do not apply it as the backlog of all Topic subscriptions.
 
-**Chỉ dùng getter/attribute khi kiểm kê.** Không gọi purge, removeQueue, removeTopic, destroyDurableSubscriber, resetStatistics, stop hoặc operation thay đổi trạng thái. Remote JMX không được bật mặc định trong nhiều cấu hình Classic; nếu cần remote access, dùng endpoint được bảo vệ và role chỉ đọc.
+**Use only getters/attributes during inventory.** Do not invoke `purge`, `removeQueue`, `removeTopic`, `destroyDurableSubscriber`, `resetStatistics`, `stop`, or any state-mutating operations. Remote JMX is not enabled by default in many Classic configurations; if remote access is needed, use a secured endpoint and a read-only role.
 
-### 6.3. Artemis: management API và JMX
+### 6.3. Artemis: Management API and JMX
 
-Artemis management API cung cấp các operation đọc hữu ích trên ActiveMQServerControl:
+The Artemis management API provides useful read operations on `ActiveMQServerControl`:
 
-| Operation | Mục đích |
+| Operation | Purpose |
 |---|---|
-| getQueueNames() / listQueues(...) | Danh sách queue và metadata |
-| listAddresses(...) | Address, routing type, queue count |
-| listConnections(...) | Connection ID, protocol, client ID, remote/local address |
-| listSessions(...) | Session, user, protocol, consumer/producer count |
-| listConsumers(...) | Consumer, queue/address, selector/filter, protocol, client ID |
-| listProducers(...) | Producer, address/destination, protocol, client ID |
-| getVersion() / broker attributes | Phiên bản và thông tin server |
+| `getQueueNames()` / `listQueues(...)` | Queue list and metadata |
+| `listAddresses(...)` | Address, routing type, queue count |
+| `listConnections(...)` | Connection ID, protocol, client ID, remote/local address |
+| `listSessions(...)` | Session, user, protocol, consumer/producer count |
+| `listConsumers(...)` | Consumer, queue/address, selector/filter, protocol, client ID |
+| `listProducers(...)` | Producer, address/destination, protocol, client ID |
+| `getVersion()` / broker attributes | Version and server info |
 
-MBean server thường có domain org.apache.activemq.artemis. QueueControl ObjectName có dạng:
+The MBean server typically uses the `org.apache.activemq.artemis` domain. The `QueueControl` ObjectName has the form:
 
 ~~~text
 org.apache.activemq.artemis:broker=<brokerName>,component=addresses,address="<address>",subcomponent=queues,routing-type="anycast",queue="<queue>"
 ~~~
 
-Với multicast queue, routing-type tương ứng là multicast. ObjectName thực tế nên được tạo/đọc qua management API hoặc ObjectNameBuilder; cẩn thận escape tên address/queue chứa ký tự đặc biệt.
+For multicast queues, `routing-type` is `multicast`. Actual ObjectNames should be constructed/read via the management API or `ObjectNameBuilder`; take care to escape address/queue names containing special characters.
 
-Các method listConnections, listQueues, listConsumers, listProducers có thể lọc theo protocol, address, queue, clientID, user hoặc remote address tùy operation. Ghi lại cả page/pageSize để tránh snapshot bị thiếu khi danh sách lớn.
+Methods like `listConnections`, `listQueues`, `listConsumers`, and `listProducers` can filter by protocol, address, queue, `clientID`, user, or remote address depending on the operation. Record `page`/`pageSize` as well to avoid incomplete snapshots when lists are large.
 
-Quyền view phù hợp cho truy vấn đọc; không cấp manage/edit chỉ để thu thập baseline. Management API cũng có các operation removeMessages, moveMessages, destroyQueue, pause, disable và reset counter; **không dùng chúng trong giai đoạn inventory**.
+A `view` role is appropriate for read queries; do not grant `manage`/`edit` just to collect the baseline. The management API also exposes `removeMessages`, `moveMessages`, `destroyQueue`, `pause`, `disable`, and counter reset operations; **do not use them during the inventory phase**.
 
-## 7. Kiểm kê giao thức và transport
+## 7. Inventorying Protocols and Transports
 
-### 7.1. Các protocol phải tìm
+### 7.1. Protocols to Identify
 
-| Protocol/transport | Cần ghi | Điểm cần xác minh khi chuyển |
+| Protocol/Transport | What to Record | What to Verify on Migration |
 |---|---|---|
-| OpenWire | Classic client version, wire format, transport URI, prefetch, failover, advisory | Artemis có OpenWire protocol handler; tương thích client không chứng minh mọi tính năng/hành vi giống Classic |
-| AMQP | Version (thường AMQP 1.0), client library, link/settlement, address mapping | Artemis hỗ trợ AMQP 1.0; kiểm tra settlement, dynamic node, durable link và routing mapping |
-| STOMP | Version 1.0/1.1/1.2, subscription header, ACK mode, destination prefix | Kiểm tra mapping queue/topic, receipt, ACK/NACK, virtual host và WebSocket |
-| MQTT | 3.1/3.1.1/5.0, QoS, retained message, clean session/start, client ID | Phiên bản và semantics retained/session phải được test theo client/broker |
-| WebSocket | STOMP/MQTT/AMQP client, path, proxy, TLS termination | Artemis Netty transport có thể xử lý WebSocket cho protocol được hỗ trợ; Classic connector riêng có thể cần đổi |
-| VM/In-VM | Embedded broker, classloader, process boundary | Classic vm gắn OpenWire; Artemis InVM có mô hình transport khác |
-| HTTP/OpenWire tunnel | URL, servlet/proxy, client option | Không mặc định có mapping một-một sang Artemis acceptor |
-| Core | Protocol native của Artemis | Chỉ client Artemis Core dùng trực tiếp |
+| OpenWire | Classic client version, wire format, transport URI, prefetch, failover, advisory | Artemis has an OpenWire protocol handler; client compatibility does not prove all features/behaviors match Classic |
+| AMQP | Version (typically AMQP 1.0), client library, link/settlement, address mapping | Artemis supports AMQP 1.0; verify settlement, dynamic nodes, durable links, and routing mapping |
+| STOMP | Version 1.0/1.1/1.2, subscription headers, ACK mode, destination prefix | Verify queue/topic mapping, receipts, ACK/NACK, virtual host, and WebSocket |
+| MQTT | 3.1/3.1.1/5.0, QoS, retained messages, clean session/start, client ID | Version and retained/session semantics must be tested per client/broker |
+| WebSocket | STOMP/MQTT/AMQP client, path, proxy, TLS termination | Artemis Netty transport can handle WebSocket for supported protocols; dedicated Classic connectors may need changes |
+| VM/In-VM | Embedded broker, classloader, process boundary | Classic `vm` is tied to OpenWire; Artemis InVM uses a different transport model |
+| HTTP/OpenWire tunnel | URL, servlet/proxy, client options | No default one-to-one mapping to an Artemis acceptor |
+| Core | Native Artemis protocol | Used directly only by Artemis Core clients |
 
-Artemis hỗ trợ Core, OpenWire, AMQP 1.0, MQTT và STOMP; protocol module và tham số protocols trên acceptor quyết định giao thức nào được bật. OpenWire client library của ActiveMQ 5.12.x trở lên có thể kết nối trực tiếp tới Artemis theo tài liệu OpenWire. Tuy vậy, hãy kiểm kê **đúng version thực tế** và kiểm thử các tính năng mà ứng dụng sử dụng.
+Artemis supports Core, OpenWire, AMQP 1.0, MQTT, and STOMP; protocol modules and the `protocols` parameter on the acceptor determine which protocols are enabled. According to OpenWire documentation, ActiveMQ 5.12.x+ OpenWire client libraries can connect directly to Artemis. Nevertheless, inventory the **exact actual versions** and test the features used by applications.
 
-### 7.2. Khác biệt connector/acceptor cần ghi thành mapping
+### 7.2. Connector/Acceptor Differences to Map
 
-| Classic | Artemis | Việc phải kiểm tra |
+| Classic | Artemis | Items to Verify |
 |---|---|---|
-| OpenWire connector | Netty acceptor protocols=OPENWIRE | Frame size, inactivity timeout, reconnect, TLS |
-| AMQP connector | Acceptor protocols=AMQP | AMQP 1.0 client và settlement |
-| STOMP connector | Acceptor protocols=STOMP | Destination mapping và ACK semantics |
-| MQTT connector | Acceptor protocols=MQTT | MQTT version, QoS, retained/session |
-| vm:// | InVM transport | Embedded broker lifecycle và protocol |
-| NIO transport riêng | Netty non-blocking transport | Không có lựa chọn TCP/NIO tương đương theo cùng cách |
-| WebSocket connector | Netty TCP acceptor có WebSocket detection cho protocol phù hợp | Reverse proxy, path, TLS và protocol support |
-| HTTP transport dựa trên OpenWire | Không có mapping trực tiếp tương đương trong migration guide | Thiết kế endpoint/client thay thế |
+| OpenWire connector | Netty acceptor `protocols=OPENWIRE` | Frame size, inactivity timeout, reconnect, TLS |
+| AMQP connector | Acceptor `protocols=AMQP` | AMQP 1.0 client and settlement |
+| STOMP connector | Acceptor `protocols=STOMP` | Destination mapping and ACK semantics |
+| MQTT connector | Acceptor `protocols=MQTT` | MQTT version, QoS, retained/session |
+| `vm://` | InVM transport | Embedded broker lifecycle and protocol |
+| Dedicated NIO transport | Netty non-blocking transport | No equivalent TCP/NIO toggle in the same way |
+| WebSocket connector | Netty TCP acceptor with WebSocket detection for supported protocols | Reverse proxy, path, TLS, and protocol support |
+| OpenWire-based HTTP transport | No direct equivalent mapping in the migration guide | Redesign endpoint/client alternative |
 
-Ví dụ acceptor Artemis chỉ bật OpenWire:
+Example of an Artemis acceptor enabling OpenWire only:
 
 ~~~xml
 <acceptors>
@@ -333,125 +333,125 @@ Ví dụ acceptor Artemis chỉ bật OpenWire:
 </acceptors>
 ~~~
 
-Không mở tất cả protocol trên cùng port chỉ vì dễ cấu hình. Chỉ bật protocol mà inventory xác nhận có client cần dùng; ghi rõ firewall, TLS, authentication và authorization theo từng endpoint.
+Do not enable all protocols on the same port just for convenience. Enable only the protocols confirmed as needed by the inventory; document firewall, TLS, authentication, and authorization per endpoint.
 
-### 7.3. API namespace và client library
+### 7.3. API Namespace and Client Libraries
 
-JMS/Jakarta Messaging là API chuẩn, **không phải wire protocol**. Ghi rõ mỗi ứng dụng dùng:
+JMS/Jakarta Messaging is a standard API, **not a wire protocol**. For each application, record:
 
-- javax.jms (JMS 2.0 hoặc các phiên bản trước).
-- jakarta.jms (Jakarta Messaging 3.0/3.1).
+- `javax.jms` (JMS 2.0 or earlier versions).
+- `jakarta.jms` (Jakarta Messaging 3.0/3.1).
 - ActiveMQ Classic client artifact/version.
 - Artemis Core JMS/Jakarta client artifact/version.
-- Spring JMS/JmsTemplate/listener container version và converter.
-- Framework khác, JCA resource adapter hoặc application server module.
+- Spring JMS/`JmsTemplate`/listener container version and converters.
+- Other frameworks, JCA resource adapters, or application server modules.
 
-Giữ Classic OpenWire client trong giai đoạn đầu có thể giảm thay đổi ứng dụng, nhưng chuyển sang Artemis client/Jakarta API là một workstream riêng. Không nâng namespace hoặc thay client jar cùng lúc với cutover broker nếu chưa có ma trận kiểm thử tương thích.
+Keeping the Classic OpenWire client initially can reduce application changes, while switching to the Artemis client/Jakarta API is a separate workstream. Do not upgrade namespaces or swap client JARs simultaneously with the broker cutover without a compatibility test matrix.
 
-## 8. Kiểm kê tính năng và semantics đang được ứng dụng phụ thuộc
+## 8. Inventorying Features and Semantics Applications Depend On
 
-Một tính năng “broker có hỗ trợ” chưa đủ. Cần ghi **ứng dụng nào dùng, dùng ở destination nào, cấu hình thực tế và cách xác minh**.
+Knowing "the broker supports a feature" is not enough. Record **which application uses it, on which destination, with what actual configuration, and how to verify it**.
 
-| Nhóm | Tính năng cần kiểm kê | Bằng chứng/điểm chú ý |
+| Group | Features to Inventory | Evidence / Watchpoints |
 |---|---|---|
-| Routing | Queue, Topic, ANYCAST/MULTICAST, Virtual Topic, Composite Destination, wildcard | Destination API, XML, address binding, consumer queue convention |
-| Subscription | Durable, shared durable, retroactive, selector, noLocal | clientID, subscription name, selector, backlog và lifecycle |
+| Routing | Queue, Topic, ANYCAST/MULTICAST, Virtual Topic, Composite Destination, wildcards | Destination APIs, XML, address bindings, consumer queue conventions |
+| Subscription | Durable, shared durable, retroactive, selector, noLocal | clientID, subscription name, selector, backlog, and lifecycle |
 | Delivery | ACK mode, transacted session, XA/JTA, optimized ACK, prefetch/credit | Client URI, listener container, transaction manager, retry/rollback |
-| Ordering | Message group, exclusive consumer, consumer priority, total ordering assumption | JMSXGroupID, group buckets, consumer count, retry behavior |
+| Ordering | Message group, exclusive consumer, consumer priority, total ordering assumptions | `JMSXGroupID`, group buckets, consumer count, retry behavior |
 | Scheduling | Delay, scheduled delivery, TTL, expiry, priority | Message properties, scheduler store, expiry policy |
-| Failure | Redelivery policy, DLQ, poison ACK, max redelivery, expiry destination | Policy theo destination, số retry, DLQ owner và replay runbook |
+| Failure | Redelivery policy, DLQ, poison ACK, max redeliveries, expiry destination | Per-destination policy, retry counts, DLQ owner, and replay runbook |
 | Flow control | Producer flow control, memory limit, cursor/paging, large message, slow consumer | Destination policy, system usage, paging threshold, payload size |
-| Persistence | Persistent/non-persistent, KahaDB/mKahaDB/JDBC, journal, sync | Durability requirement, backup/restore, volume, recovery time |
+| Persistence | Persistent/non-persistent, KahaDB/mKahaDB/JDBC, journal, sync | Durability requirements, backup/restore, volume, recovery time |
 | HA/scale | Master/slave, shared store, replication, network of brokers, cluster, federation | Topology, split brain/fencing, bridge direction, client failover |
-| Security | Authentication, authorization, TLS/mTLS, LDAP/JAAS, serialization trust | User/role, destination ACL, certificate, plugin, trusted package |
-| Broker extension | Plugin, interceptor, transformer, scheduler, advisory, management notification | Class/JAR, config entry, startup order, custom code owner |
-| Message contract | Text/Bytes/Object/Map/Stream message, properties, schema, compression | Payload format, Java class serialization, headers và producer/consumer compatibility |
+| Security | Authentication, authorization, TLS/mTLS, LDAP/JAAS, serialization trust | Users/roles, destination ACLs, certificates, plugins, trusted packages |
+| Broker extensions | Plugins, interceptors, transformers, scheduler, advisories, management notifications | Class/JAR, config entry, startup order, custom code owner |
+| Message contract | Text/Bytes/Object/Map/Stream message, properties, schema, compression | Payload format, Java class serialization, headers, and producer/consumer compatibility |
 
-### 8.1. Advisory và management notification
+### 8.1. Advisories and Management Notifications
 
-Classic có advisory destinations (ví dụ ActiveMQ.Advisory.*) để thông báo sự kiện về connection, consumer, producer, destination và broker. Một ứng dụng có thể subscribe advisory để tự động cấp tài nguyên hoặc đồng bộ trạng thái.
+Classic provides advisory destinations (e.g., `ActiveMQ.Advisory.*`) to notify of events regarding connections, consumers, producers, destinations, and the broker. An application may subscribe to advisories to auto-provision resources or synchronize state.
 
-Artemis có management notifications và management API; semantics, loại event, tên property và quyền nhận notification khác nhau. Ghi từng advisory destination đang được subscribe, selector, client owner và hành động downstream. Không giả định advisory Classic tự được chuyển thành notification Artemis với cùng payload.
+Artemis has management notifications and a management API; semantics, event types, property names, and permissions to receive notifications differ. Document every advisory destination being subscribed to, its selector, client owner, and downstream action. Do not assume Classic advisories automatically translate into Artemis notifications with identical payloads.
 
-### 8.2. Message groups và ordering
+### 8.2. Message Groups and Ordering
 
-Ghi:
+Record:
 
-- Có dùng JMSXGroupID hay không, giá trị group có quy tắc nào.
-- Message group được dùng để giữ thứ tự theo order/customer/key hay chỉ để chia tải.
-- Có exclusive consumer, consumer priority hoặc dispatch policy tùy chỉnh.
-- Ứng dụng có giả định thứ tự toàn queue hay chỉ theo group.
-- Khi redelivery/failover, thứ tự nào là yêu cầu bắt buộc.
+- Whether `JMSXGroupID` is used, and any rules governing group values.
+- Whether message groups are used to preserve ordering per order/customer/key or merely for load balancing.
+- Any exclusive consumers, consumer priorities, or custom dispatch policies.
+- Whether the application assumes queue-wide total ordering or only per-group ordering.
+- During redelivery/failover, what ordering guarantees are mandatory.
 
-Artemis có message grouping và thuộc tính tương ứng, nhưng phải xác minh cách map và cấu hình cụ thể. Một bài test “hai message đến đúng thứ tự” trên một consumer không đủ chứng minh ordering khi nhiều consumer, rollback và failover.
+Artemis supports message grouping and corresponding attributes, but exact mapping and configuration must be verified. A test checking "two messages arrive in order" on a single consumer is insufficient to prove ordering under multiple consumers, rollbacks, and failover.
 
-### 8.3. Prefetch, credit và ACK
+### 8.3. Prefetch, Credits, and ACK
 
-Classic client thường cấu hình prefetch theo destination/consumer; Artemis dùng consumer credits/window và có option tương ứng nhưng không nên sao chép nguyên một con số mà không đo. Ghi:
+Classic clients typically configure prefetch per destination/consumer; Artemis uses consumer credits/window sizes and has corresponding options, but raw numbers should not be copied blindly without measurement. Record:
 
-- Prefetch/credit hiện tại theo từng consumer type.
-- ACK mode (AUTO_ACKNOWLEDGE, CLIENT_ACKNOWLEDGE, DUPS_OK_ACKNOWLEDGE, transacted).
+- Current prefetch/credit per consumer type.
+- ACK mode (`AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `DUPS_OK_ACKNOWLEDGE`, transacted).
 - Transaction batch size, commit interval, XA branch usage.
-- Listener concurrency và số consumer/instance.
-- Message size và processing latency.
-- Redelivery delay, max attempts và DLQ policy.
+- Listener concurrency and consumer/instance count.
+- Message size and processing latency.
+- Redelivery delay, max attempts, and DLQ policy.
 
-Các biến này quyết định số message in-flight, fairness, memory pressure, throughput và thời gian drain; chúng thường quan trọng hơn tên destination.
+These variables determine in-flight message counts, fairness, memory pressure, throughput, and drain time; they often matter more than destination names.
 
-### 8.4. Plugin, interceptor và code tùy chỉnh
+### 8.4. Plugins, Interceptors, and Custom Code
 
-Đọc cấu hình plugin/interceptor trong broker XML và inventory mọi JAR tùy chỉnh:
+Inspect plugin/interceptor configurations in the broker XML and inventory all custom JARs:
 
-- Destination interceptor / Virtual Destination interceptor.
-- Broker plugin, authorization plugin, authentication plugin.
-- Message transformer, logging/statistics plugin.
-- Network bridge filter, custom discovery, scheduler extension.
-- Spring/JCA resource adapter, custom connection factory wrapper.
+- Destination interceptors / Virtual Destination interceptors.
+- Broker plugins, authorization plugins, authentication plugins.
+- Message transformers, logging/statistics plugins.
+- Network bridge filters, custom discovery, scheduler extensions.
+- Spring/JCA resource adapters, custom connection factory wrappers.
 
-Ghi class name, JAR checksum/version, nguồn build, owner, cấu hình khởi tạo, side effect và dependency bên ngoài. Nếu plugin không có mã nguồn hoặc không còn owner, đánh dấu rủi ro cao; không giả định Artemis có plugin thay thế chỉ vì cùng tên khái niệm.
+Record class names, JAR checksums/versions, build sources, owners, initialization configs, side effects, and external dependencies. If a plugin has no source code or no longer has an owner, flag it as high risk; do not assume Artemis has a drop-in replacement just because a concept shares a similar name.
 
-## 9. Cấu hình broker cần đọc để đối chiếu runtime
+## 9. Broker Configuration to Read for Runtime Cross-Checking
 
 ### 9.1. ActiveMQ Classic
 
-Trong file cấu hình đang được service sử dụng, tìm và ghi:
+In the configuration files used by the running service, find and record:
 
-| Thành phần | Cấu hình liên quan |
+| Component | Related Configuration |
 |---|---|
-| Broker identity/runtime | brokerName, useJmx, persistent, scheduler |
-| Storage | persistenceAdapter, KahaDB/mKahaDB/JDBC, data directory |
-| Destination | destinations, destinationPolicy, policy map, destination options |
-| Transport | transportConnectors, SSL context, frame size, inactivity |
-| Bridge/cluster | networkConnectors, discovery, network TTL, conduit subscriptions |
-| Security | plugins, authentication, authorization, authorizationMap, LDAP/JAAS |
-| Resource limits | systemUsage, memory/store/temp limits, cursor/pending policy |
+| Broker identity/runtime | `brokerName`, `useJmx`, `persistent`, `scheduler` |
+| Storage | `persistenceAdapter`, KahaDB/mKahaDB/JDBC, data directory |
+| Destinations | `destinations`, `destinationPolicy`, policy map, destination options |
+| Transport | `transportConnectors`, SSL context, frame size, inactivity |
+| Bridge/cluster | `networkConnectors`, discovery, network TTL, conduit subscriptions |
+| Security | plugins, authentication, authorization, `authorizationMap`, LDAP/JAAS |
+| Resource limits | `systemUsage`, memory/store/temp limits, cursor/pending policy |
 | Extensions | destination interceptors, broker plugins, custom classpath |
 | Advisory/temporary | advisory support, temp destination policy, GC inactive destinations |
 
-Không chỉ grep một file activemq.xml: cấu hình có thể import file khác, dùng environment placeholder, Spring/XBean bean hoặc command-line override. Ghi giá trị đã resolve khi broker chạy nếu có thể.
+Do not just grep a single `activemq.xml` file: configurations can import other files, use environment placeholders, Spring/XBean beans, or command-line overrides. Record the resolved runtime values from the running broker whenever possible.
 
-### 9.2. Artemis đích: các vùng cấu hình cần mapping
+### 9.2. Target Artemis: Configuration Areas to Map
 
-Khi đối chiếu, xác định nơi tương ứng trong broker.xml/bootstrap:
+When cross-referencing, identify the corresponding areas in `broker.xml`/bootstrap:
 
-| Nhóm | Vùng cấu hình Artemis |
+| Group | Artemis Configuration Area |
 |---|---|
-| Broker identity | broker-name, instance/data directory |
-| Address/queue | addresses, anycast/multicast, queue filters |
-| Policy | address-settings, auto-create/delete, max-size, dead-letter, expiry |
-| Protocol | acceptors, protocol modules, connectors |
-| Security | security-settings, role mapping, authentication manager |
-| Cluster/bridge | cluster-connections, bridges, diverts, federation |
-| HA | ha-policy, replication/shared-store, quorum/fencing |
-| Storage | journal, bindings, paging, large messages, JDBC nếu dùng |
-| Resource | global max size, paging, disk limits, thread/connection limits |
+| Broker identity | `broker-name`, instance/data directory |
+| Address/queue | `addresses`, `anycast`/`multicast`, queue filters |
+| Policy | `address-settings`, auto-create/delete, max-size, dead-letter, expiry |
+| Protocol | `acceptors`, protocol modules, `connectors` |
+| Security | `security-settings`, role mapping, authentication manager |
+| Cluster/bridge | `cluster-connections`, `bridges`, `diverts`, `federation` |
+| HA | `ha-policy`, replication/shared-store, quorum/fencing |
+| Storage | journal, bindings, paging, large messages, JDBC if used |
+| Resource | `global-max-size`, paging, disk limits, thread/connection limits |
 | Management | JMX, management address, RBAC, Web Console/Jolokia |
 
-Đây là danh sách vùng để so sánh, không phải cấu hình đầy đủ cho broker mới. Chưa tạo cấu hình Artemis chỉ từ inventory; cần đánh giá từng semantics và test trước khi chọn giá trị đích.
+This is a list of areas to compare, not a complete configuration for a new broker. Do not generate an Artemis configuration solely from the inventory; evaluate each semantic and test before locking target values.
 
-## 10. Mẫu inventory có thể đưa vào spreadsheet/CSV
+## 10. Inventory Templates for Spreadsheets/CSVs
 
-Nên tách thành nhiều bảng có khóa liên kết, thay vì một file có hàng trăm cột và lặp thông tin broker.
+Split the data into normalized tables with foreign keys rather than a single file with hundreds of columns and repeated broker info.
 
 ### 10.1. brokers.csv
 
@@ -460,7 +460,7 @@ broker_id,product,version,environment,host,region,ha_mode,storage_adapter,data_l
 classic-prod-a,ActiveMQ Classic,5.x,production,mq-a,ap-southeast,shared-store,KahaDB,/data/activemq,platform-team,2026-11-17T10:00:00Z
 ~~~
 
-Dòng trên chỉ là ví dụ giả định. Không sao chép hostname, path hoặc version này làm giá trị thực tế.
+The row above is a hypothetical example. Do not copy these hostnames, paths, or versions as real values.
 
 ### 10.2. destinations.csv
 
@@ -469,7 +469,7 @@ broker_id,name,type,address,routing_type,durable,temporary,configured,auto_creat
 classic-prod-a,orders.work,Queue,,,true,false,true,false,order-service,critical,,,,,,,,,orders.dlq,,JMX+config,high
 ~~~
 
-Trong file thực, không để trống mà không giải thích: dùng unknown, not_applicable hoặc cột notes tùy schema nhóm. Không gán ANYCAST cho Classic destination; routing type là trường mapping sang Artemis.
+In actual files, do not leave fields blank without explanation: use `unknown`, `not_applicable`, or a `notes` column per your team's schema. Do not assign `ANYCAST` to a Classic destination; `routing_type` is an Artemis mapping field.
 
 ### 10.3. subscriptions.csv
 
@@ -485,7 +485,7 @@ client_ref,service,owner,client_library,client_version,api_namespace,protocol,en
 order-worker,order-service,orders-team,activemq-client,5.x,javax.jms,OpenWire,tcp://broker.example:61616,order-worker-prod,SESSION_TRANSACTED,true,100,true,secret-config-ref,2026-11-17T09:55:00Z,orders.work,config+JMX
 ~~~
 
-Không ghi password, token, private key, full secret URI hoặc payload thật trong inventory. Dùng reference tới secret manager/secret key name đã được phân quyền.
+Never record passwords, tokens, private keys, full secret URIs, or real payloads in the inventory. Use references to an authorized secret manager/secret key name.
 
 ### 10.5. features.csv
 
@@ -495,146 +495,146 @@ F-001,billing,orders.events,durable_topic_subscription,true,true,high,subscripti
 F-002,order-service,VirtualTopic.Orders,virtual_topic,true,true,high,virtual_topic_openwire_or_fqqn,needs_test,broker-config+source,orders-team
 ~~~
 
-Trạng thái needs_test có chủ đích: inventory ghi nhận hiện trạng và mapping giả định, chưa phải sign-off tương thích.
+The `needs_test` status is intentional: the inventory captures the current state and candidate mapping, not compatibility sign-off.
 
-## 11. Runbook thu thập chỉ đọc
+## 11. Read-Only Collection Runbook
 
-### W0 — Chốt phạm vi và snapshot
+### W0 — Lock Scope and Snapshots
 
-1. Liệt kê tất cả broker instance, HA peer, cluster/network connector, region và environment.
-2. Chọn cửa sổ quan sát bao phủ giờ cao điểm, batch, lịch tháng và DR drill.
-3. Ghi timestamp UTC, version, uptime, config revision và công cụ thu thập.
-4. Xin quyền JMX/management **read-only**; không dùng credential quản trị để chạy consumer/producer test.
+1. List all broker instances, HA peers, cluster/network connectors, regions, and environments.
+2. Select an observation window covering peak hours, batches, monthly schedules, and DR drills.
+3. Record UTC timestamps, versions, uptime, config revisions, and collection tools.
+4. Request **read-only** JMX/management permissions; do not use admin credentials to run test consumers/producers.
 
-### W1 — Thu thập cấu hình đã triển khai
+### W1 — Collect Deployed Configuration
 
-1. Lưu bản sao có checksum của cấu hình broker đang chạy và các file import.
-2. Resolve connector/acceptor URI, placeholder, TLS reference, plugin class và security policy.
-3. Lưu dependency manifest/client config từ từng service owner.
-4. Ghi những cấu hình không đọc được hoặc chỉ tồn tại trong secret manager thành gap; không đoán giá trị.
+1. Save checksummed copies of active broker configurations and imported files.
+2. Resolve connector/acceptor URIs, placeholders, TLS references, plugin classes, and security policies.
+3. Collect dependency manifests/client configs from each service owner.
+4. Record unreadable configs or values stored only in a secret manager as gaps; do not guess values.
 
-### W2 — Lấy snapshot runtime
+### W2 — Capture Runtime Snapshots
 
-**Classic:** dùng BrokerView MBean để liệt kê queues/topics/temp destinations/durable subscribers; lấy destination/connection MBeans và các getter cần thiết. Ghi uptime để phát hiện broker restart giữa các snapshot.
+**Classic:** Use `BrokerView` MBean to list queues/topics/temp destinations/durable subscribers; pull destination/connection MBeans and required getters. Record uptime to detect broker restarts between snapshots.
 
-**Artemis:** dùng ActiveMQServerControl để liệt kê addresses, queues, connections, sessions, consumers, producers; dùng QueueControl để đọc queue attributes và counts. Với danh sách lớn, dùng filter/pagination và lưu số trang đã lấy.
+**Artemis:** Use `ActiveMQServerControl` to list addresses, queues, connections, sessions, consumers, and producers; use `QueueControl` to read queue attributes and counts. For large lists, use filters/pagination and record fetched page counts.
 
-**Không browse toàn bộ message body hoặc chạy operation thay đổi dữ liệu.** Nếu cần xác minh payload/schema, xin phê duyệt và dùng sample đã được ẩn dữ liệu trên môi trường phù hợp.
+**Do not browse all message bodies or run data-mutating operations.** If payload/schema verification is needed, get approval and use masked/sanitized samples in an appropriate environment.
 
-### W3 — Đối chiếu với ứng dụng
+### W3 — Cross-Check with Applications
 
-1. Group connection theo clientID, protocol, user, remote address, session count và service owner.
-2. So destination runtime với cấu hình/source code để tìm dynamic destination, typo và resource không còn owner.
-3. Hỏi owner về batch/DR/seasonal consumers không xuất hiện trong snapshot.
-4. Xác nhận selectors, durable subscriptions, JMSReplyTo, message group, transaction, retry và redelivery.
-5. Ghi từng feature vào features.csv với bằng chứng cụ thể.
+1. Group connections by `clientID`, protocol, user, remote address, session count, and service owner.
+2. Compare runtime destinations against config/source code to find dynamic destinations, typos, and ownerless resources.
+3. Ask owners about batch/DR/seasonal consumers missing from snapshots.
+4. Verify selectors, durable subscriptions, `JMSReplyTo`, message groups, transactions, retries, and redelivery.
+5. Record each feature in `features.csv` with concrete evidence.
 
-### W4 — Review tính đầy đủ
+### W4 — Review Completeness
 
-1. Đối chiếu tổng connection/session/producer/consumer với dashboard và log.
-2. Kiểm tra queue/topic/durable subscription active và inactive.
-3. Kiểm tra bridge, advisory, DLQ, expiry, scheduler, temporary destination và plugin.
-4. Đảm bảo mọi destination critical có owner, SLA, retention, backlog và replay procedure.
-5. Ghi gap và người chịu trách nhiệm đóng gap; chưa đánh dấu compatible khi chưa có test.
+1. Reconcile total connection/session/producer/consumer counts against dashboards and logs.
+2. Check active and inactive queues/topics/durable subscriptions.
+3. Inspect bridges, advisories, DLQs, expiry, scheduler, temporary destinations, and plugins.
+4. Ensure every critical destination has an owner, SLA, retention, backlog, and replay procedure.
+5. Document gaps and owners responsible for closing them; do not mark `compatible` without tests.
 
-## 12. Phân loại mức độ quan trọng và khoảng trống migration
+## 12. Classifying Criticality and Migration Gaps
 
-Không phải destination nào cũng có cùng rủi ro. Gán criticality theo hậu quả nghiệp vụ, không theo message count.
+Not all destinations carry the same risk. Assign criticality by business impact, not by message count.
 
-| Mức | Tiêu chí ví dụ | Yêu cầu kiểm kê |
+| Level | Example Criteria | Inventory Requirements |
 |---|---|---|
-| Critical | Thanh toán, đơn hàng, giao dịch XA, dữ liệu phải giữ/replay | Owner rõ, volume/rate/backlog, durability, DLQ, transaction, ordering và test plan |
-| High | Event tích hợp liên hệ thống, inventory, billing projection | Subscription/consumer group, idempotency, TTL, redelivery, replay |
-| Medium | Notification, reporting, async job có thể retry | Owner, retention, retry, throughput và dependency |
-| Low | Telemetry/cache event có thể tái tạo | Xác nhận loss tolerance, expiry và policy |
+| Critical | Payments, orders, XA transactions, data requiring retention/replay | Clear owner, volume/rate/backlog, durability, DLQ, transactions, ordering, and test plan |
+| High | Cross-system integration events, inventory, billing projections | Subscriptions/consumer groups, idempotency, TTL, redelivery, replay |
+| Medium | Notifications, reporting, retryable async jobs | Owner, retention, retry, throughput, and dependencies |
+| Low | Regenerable telemetry/cache events | Confirm loss tolerance, expiry, and policy |
 
-### 12.1. Trạng thái đánh giá mapping
+### 12.1. Mapping Assessment Statuses
 
-Mỗi feature/destination được phân loại:
+Each feature/destination is classified as:
 
-- DIRECT_CANDIDATE: semantics có mapping rõ và chưa thấy phụ thuộc đặc thù; vẫn cần test.
-- CONFIG_REQUIRED: Artemis cần cấu hình address, queue, acceptor, policy hoặc plugin tương ứng.
-- CLIENT_CHANGE: cần đổi client library, URI, API namespace hoặc subscription code.
-- REDESIGN: mô hình khác về bản chất, ví dụ durable subscriber độc quyền sang shared subscription/queue model.
-- CUSTOM_EXTENSION: phụ thuộc plugin/interceptor cần port hoặc thay thế.
-- UNSUPPORTED_OR_NO_EQUIVALENT: chưa tìm thấy mapping phù hợp; phải quyết định loại bỏ hoặc thiết kế khác.
-- UNKNOWN: chưa đủ bằng chứng.
+- `DIRECT_CANDIDATE`: semantics have a clear mapping and no special dependencies observed; still requires testing.
+- `CONFIG_REQUIRED`: Artemis requires corresponding address, queue, acceptor, policy, or plugin configuration.
+- `CLIENT_CHANGE`: requires changing client library, URI, API namespace, or subscription code.
+- `REDESIGN`: fundamentally different model, e.g., exclusive durable subscriber to shared subscription/queue model.
+- `CUSTOM_EXTENSION`: relies on a plugin/interceptor that must be ported or replaced.
+- `UNSUPPORTED_OR_NO_EQUIVALENT`: no suitable mapping found; must decide to remove or redesign.
+- `UNKNOWN`: insufficient evidence.
 
-Không gắn DIRECT_CANDIDATE chỉ vì Artemis nhận được TCP connection từ client. Connection thành công không xác minh selector, transaction, ordering, advisory, prefetch, DLQ hay redelivery semantics.
+Do not mark `DIRECT_CANDIDATE` merely because Artemis accepts a TCP connection from the client. A successful connection does not verify selector, transaction, ordering, advisory, prefetch, DLQ, or redelivery semantics.
 
-### 12.2. Những khác biệt phải đưa thành câu hỏi kiểm thử
+### 12.2. Differences That Must Become Test Questions
 
-| Hiện trạng Classic | Điều cần xác minh ở Artemis |
+| Classic Current State | What to Verify on Artemis |
 |---|---|
-| KahaDB/mKahaDB | Export/import hoặc wire migration; không dùng trực tiếp data directory |
-| Queue/Topic first-class | Address + queue + ANYCAST/MULTICAST mapping |
-| Durable Topic subscriber | Subscription queue, identity và shared subscription strategy |
-| Virtual Topic | OpenWire wildcard mapping, FQQN hoặc JMS shared subscription |
-| Advisory topics | Management notifications hoặc cơ chế event khác |
-| Network of brokers | Cluster/federation/bridge; kiểm tra topology, duplicate và routing |
-| VM/HTTP/NIO connector | InVM/Netty hoặc endpoint redesign |
+| KahaDB/mKahaDB | Export/import or wire migration; cannot use data directory directly |
+| First-class Queue/Topic | Address + queue + `ANYCAST`/`MULTICAST` mapping |
+| Durable Topic subscriber | Subscription queue, identity, and shared subscription strategy |
+| Virtual Topic | OpenWire wildcard mapping, FQQN, or JMS shared subscription |
+| Advisory topics | Management notifications or alternative event mechanism |
+| Network of brokers | Cluster/federation/bridge; verify topology, duplicates, and routing |
+| VM/HTTP/NIO connector | InVM/Netty or endpoint redesign |
 | Destination policy/cursor | Address settings, paging, max-size, flow control |
-| Prefetch/optimized ACK | Client credit/ack batching và tác động throughput/fairness |
-| Plugin/interceptor | Tính năng Artemis tương ứng hoặc custom extension |
-| javax.jms client | Jakarta API/client artifact nếu cần; hoặc giữ OpenWire client trong giai đoạn đầu |
+| Prefetch/optimized ACK | Client credit/ack batching and throughput/fairness impact |
+| Plugin/interceptor | Corresponding Artemis feature or custom extension |
+| `javax.jms` client | Jakarta API/client artifact if needed; or keep OpenWire client initially |
 
-## 13. Ví dụ tổng hợp: kiểm kê một luồng Order Events
+## 13. Consolidated Example: Inventorying an Order Events Flow
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Producer Order Service gửi VirtualTopic.Orders.
-- Billing dùng queue Consumer.Billing.VirtualTopic.Orders.
-- Analytics dùng queue Consumer.Analytics.VirtualTopic.Orders.
-- Một batch consumer có durable Topic subscription legacy.
-- Một ứng dụng khác dùng OpenWire client, còn thiết bị warehouse gửi MQTT.
+- Producer `Order Service` sending to `VirtualTopic.Orders`.
+- `Billing` consuming queue `Consumer.Billing.VirtualTopic.Orders`.
+- `Analytics` consuming queue `Consumer.Analytics.VirtualTopic.Orders`.
+- A batch consumer with a legacy durable Topic subscription.
+- Another application using an OpenWire client, while warehouse devices publish over MQTT.
 
-Inventory phải tạo các bản ghi riêng:
+The inventory must create separate records:
 
-1. Destination logic VirtualTopic.Orders (Topic/Virtual Topic).
-2. Consumer queue Billing và Analytics, mỗi queue có backlog, selector, policy và owner riêng.
-3. Durable subscription của batch consumer với cặp clientID/subscription name.
-4. OpenWire client record gồm library/version, URI, prefetch, ACK/transaction và failover.
-5. MQTT client group gồm protocol version, QoS, client ID, clean session/start, retained message và endpoint.
-6. Bridge/network connector nếu các queue/topic được forward giữa broker.
+1. Logical destination `VirtualTopic.Orders` (Topic/Virtual Topic).
+2. `Billing` and `Analytics` consumer queues, each with its own backlog, selector, policy, and owner.
+3. The batch consumer's durable subscription with its `clientID`/subscription name pair.
+4. OpenWire client record including library/version, URI, prefetch, ACK/transactions, and failover.
+5. MQTT client group including protocol version, QoS, client ID, clean session/start, retained messages, and endpoint.
+6. Bridge/network connector if queues/topics are forwarded across brokers.
 
-Artemis target có thể cần một address multicast và queue subscription tương ứng, hoặc Virtual Topic OpenWire mapping để giữ client legacy. Nhưng nếu batch consumer đang dựa trên exclusive durable subscription, nhóm phải quyết định có chuyển sang shared subscription/queue hay giữ một consumer độc quyền. Nếu MQTT retained/session semantics đang được dùng, cần test riêng; không coi nó là JMS Topic chỉ vì cả hai có fan-out.
+Target Artemis may need a multicast address and corresponding subscription queues, or Virtual Topic OpenWire mapping to retain legacy clients. However, if the batch consumer relies on an exclusive durable subscription, the team must decide whether to move to a shared subscription/queue or keep an exclusive consumer. If MQTT retained/session semantics are used, they must be tested separately; do not treat it as a JMS Topic just because both fan out.
 
-| Hiện trạng | Mapping ứng viên | Bằng chứng cần có trước sign-off |
+| Current State | Candidate Mapping | Evidence Required Before Sign-Off |
 |---|---|---|
-| VirtualTopic.Orders | Artemis multicast address | Producer OpenWire/JMS và từng subscriber nhận đúng bản |
-| Consumer.Billing.VirtualTopic.Orders | Subscription queue hoặc Virtual Topic FQQN mapping | Billing replicas cạnh tranh trong cùng group; backlog không bị nhân đôi |
-| Consumer.Analytics.VirtualTopic.Orders | Queue multicast độc lập | Analytics nhận đủ message, không bị queue Billing tiêu thụ |
-| Durable batch subscriber | Durable subscription queue/shared subscription | Offline backlog, identity, selector và reconnect |
-| MQTT warehouse client | Artemis MQTT acceptor | QoS, retained, session expiry/clean start và client ID |
+| `VirtualTopic.Orders` | Artemis multicast address | OpenWire/JMS producer and each subscriber receive the right copies |
+| `Consumer.Billing.VirtualTopic.Orders` | Subscription queue or Virtual Topic FQQN mapping | Billing replicas compete within the same group; backlog is not duplicated |
+| `Consumer.Analytics.VirtualTopic.Orders` | Independent multicast queue | Analytics receives all messages, not consumed by the Billing queue |
+| Durable batch subscriber | Durable subscription queue/shared subscription | Offline backlog, identity, selector, and reconnect |
+| MQTT warehouse client | Artemis MQTT acceptor | QoS, retained, session expiry/clean start, and client ID |
 
-Đây là **bản đồ giả định để kiểm tra**, không phải cấu hình đích đã được nghiệm thu.
+This is a **candidate map for verification**, not an accepted target configuration.
 
-## 14. Checklist hoàn tất kiểm kê
+## 14. Inventory Completion Checklist
 
-- [ ] Tất cả broker instance, HA peer, network connector/bridge, cluster/federation và environment có owner.
-- [ ] Destination gồm queue, topic, temporary, dynamic, Virtual/Composite, advisory, DLQ, expiry và scheduled được kiểm kê.
-- [ ] Artemis target mapping ghi riêng address, queue, routing type, filter, durability và auto-create behavior.
-- [ ] Durable/shared subscriptions có clientID, subscription name, selector, active/inactive, backlog và owner.
-- [ ] Virtual Topic consumer queues, prefix/wildcard và network bridge behavior đã được ghi.
-- [ ] Client inventory có library/version, javax.jms/jakarta.jms, protocol, endpoint, client ID, TLS, ACK, transaction, prefetch/credit và reconnect.
-- [ ] Protocol inventory có OpenWire, AMQP, STOMP, MQTT, WebSocket, VM/InVM, HTTP-based transport và Core nếu có.
-- [ ] Tính năng delivery, ordering, scheduler, TTL, redelivery, DLQ, flow control, paging, persistence, HA, plugin và advisory đã được đối chiếu.
-- [ ] Metrics lấy theo cửa sổ đại diện, có timestamp, uptime, peak/low/batch/DR; không chỉ một snapshot.
-- [ ] Cấu hình runtime đã được so với source code, app config, logs, network và owner confirmation.
-- [ ] Mỗi tài sản critical có business owner, technical owner, SLA, retention, replay procedure và mapping status.
-- [ ] Gap được ghi UNKNOWN/needs_test với người chịu trách nhiệm; không suy đoán là không sử dụng.
-- [ ] Không thay đổi broker state, purge message, reset counters hoặc tạo consumer/producer thử trên production trong giai đoạn read-only inventory.
+- [ ] All broker instances, HA peers, network connectors/bridges, clusters/federations, and environments have owners.
+- [ ] Destinations including queues, topics, temporary, dynamic, Virtual/Composite, advisories, DLQs, expiry, and scheduled are inventoried.
+- [ ] Artemis target mappings record address, queue, routing type, filter, durability, and auto-create behavior separately.
+- [ ] Durable/shared subscriptions include `clientID`, subscription name, selector, active/inactive status, backlog, and owner.
+- [ ] Virtual Topic consumer queues, prefixes/wildcards, and network bridge behavior are documented.
+- [ ] Client inventory includes library/version, `javax.jms`/`jakarta.jms`, protocol, endpoint, client ID, TLS, ACK, transaction, prefetch/credit, and reconnect.
+- [ ] Protocol inventory covers OpenWire, AMQP, STOMP, MQTT, WebSocket, VM/InVM, HTTP-based transports, and Core if present.
+- [ ] Delivery, ordering, scheduler, TTL, redelivery, DLQ, flow control, paging, persistence, HA, plugins, and advisory features are cross-checked.
+- [ ] Metrics are captured over a representative window with timestamps, uptime, peak/off-peak/batch/DR; not a single snapshot.
+- [ ] Runtime configuration is cross-checked against source code, app config, logs, network, and owner confirmation.
+- [ ] Every critical asset has a business owner, technical owner, SLA, retention, replay procedure, and mapping status.
+- [ ] Gaps are recorded as `UNKNOWN`/`needs_test` with an assigned owner; never assumed unused.
+- [ ] No broker state mutations, message purges, counter resets, or test consumers/producers were run on production during the read-only inventory phase.
 
-**Kết luận:** Kiểm kê trước migration là việc dựng lại **bức tranh sử dụng thực tế**, không chỉ sao chép danh sách destination. Cần nối destination với subscription, client, protocol, tính năng, dữ liệu và owner; đối chiếu runtime với cấu hình/source code trong một cửa sổ tải đại diện. Baseline đủ tốt sẽ chỉ ra chỗ giữ OpenWire client được, chỗ phải cấu hình Artemis, chỗ cần thay client/API và chỗ phải thiết kế lại. Mỗi mapping vẫn cần test tương thích trước khi được coi là an toàn.
+**Conclusion:** Pre-migration inventory is about reconstructing the **actual usage picture**, not just copying a list of destinations. Connect destinations with subscriptions, clients, protocols, features, data, and owners; cross-check runtime against config and source code across a representative load window. A solid baseline shows where OpenWire clients can be kept, where Artemis needs configuration, where clients/APIs must change, and where redesign is required. Every mapping still requires compatibility testing before being considered safe.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Artemis Migration Guide — Preface](https://artemis.apache.org/components/artemis/migration-documentation/preface.html): phạm vi broker migration từ ActiveMQ 5.x và giả định OpenWire client.
-2. [Apache Artemis Migration Guide — Key Differences](https://artemis.apache.org/components/artemis/migration-documentation/key-differences.html): khác biệt storage, paging, addressing/routing giữa Classic và Artemis.
-3. [Apache Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): protocol modules, OpenWire, AMQP, MQTT, STOMP, Core và acceptor protocol list.
-4. [Apache Artemis Migration Guide — Connectors](https://artemis.apache.org/components/artemis/migration-documentation/connectors.html): transport connector Classic và acceptor Artemis, VM/InVM, NIO, WebSocket, HTTP mapping.
-5. [Apache Artemis Migration Guide — Virtual Topics](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): Virtual Topic, durable subscription, shared subscription và FQQN mapping.
-6. [Apache Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): ActiveMQServerControl, list queues/addresses/connections/sessions/consumers/producers, QueueControl và JMX.
-7. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): BrokerView, destination/connection MBeans và quyền truy cập JMX.
-8. [ActiveMQ Classic — BrokerViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/BrokerViewMBean.html): getter cho queue/topic, temporary destinations, durable subscribers, producers và consumers.
-9. [Apache Artemis Migration Guide — Message Store Migration](https://artemis.apache.org/components/artemis/migration-documentation/message-store.html): xuất KahaDB/mKahaDB sang định dạng trao đổi Artemis và lưu ý mapping Virtual Topic.
+1. [Apache Artemis Migration Guide — Preface](https://artemis.apache.org/components/artemis/migration-documentation/preface.html): scope of broker migration from ActiveMQ 5.x and OpenWire client assumptions.
+2. [Apache Artemis Migration Guide — Key Differences](https://artemis.apache.org/components/artemis/migration-documentation/key-differences.html): storage, paging, and addressing/routing differences between Classic and Artemis.
+3. [Apache Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): protocol modules, OpenWire, AMQP, MQTT, STOMP, Core, and acceptor protocol lists.
+4. [Apache Artemis Migration Guide — Connectors](https://artemis.apache.org/components/artemis/migration-documentation/connectors.html): Classic transport connectors vs. Artemis acceptors, VM/InVM, NIO, WebSocket, and HTTP mapping.
+5. [Apache Artemis Migration Guide — Virtual Topics](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): Virtual Topics, durable subscriptions, shared subscriptions, and FQQN mapping.
+6. [Apache Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): `ActiveMQServerControl`, listing queues/addresses/connections/sessions/consumers/producers, `QueueControl`, and JMX.
+7. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): `BrokerView`, destination/connection MBeans, and JMX access control.
+8. [ActiveMQ Classic — BrokerViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/BrokerViewMBean.html): getters for queues/topics, temporary destinations, durable subscribers, producers, and consumers.
+9. [Apache Artemis Migration Guide — Message Store Migration](https://artemis.apache.org/components/artemis/migration-documentation/message-store.html): exporting KahaDB/mKahaDB to Artemis exchange format and Virtual Topic mapping notes.

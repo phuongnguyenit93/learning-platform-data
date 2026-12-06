@@ -1,233 +1,233 @@
-# Tạm dừng rollout và các thay đổi không thiết yếu
+# Pausing Rollouts and Nonessential Changes
 
-Trong một đợt phát hành canary, tỷ lệ thanh toán thất bại bắt đầu tăng. Người trực đề nghị dừng rollout để lỗi không lan sang người dùng khác. Cùng lúc, pipeline của nhóm khác đang chuẩn bị đổi cấu hình cân bằng tải, hệ thống GitOps tự đồng bộ một bản cấu hình mới, một tác vụ schema migration đã bắt đầu, và đội bảo mật có lịch gia hạn chứng chỉ sắp hết hạn.
+During a canary release, the payment failure rate starts climbing. The on-call engineer proposes stopping the rollout so errors do not spread to other users. At the same time, another team’s pipeline is preparing to modify load balancer settings, GitOps is auto-syncing a new configuration, a schema migration task has already started, and the security team has a scheduled renewal for an expiring certificate.
 
-Câu hỏi không đơn giản là **“Có nên đóng băng mọi thay đổi?”**. Dừng một rollout rủi ro có thể giúp giới hạn thiệt hại, nhưng việc hủy bừa một migration đang chạy có thể để dữ liệu dở dang; tắt mọi automation có thể vô hiệu hóa autoscaling hoặc gia hạn chứng chỉ; chặn cả emergency rollback có thể khiến người dùng tiếp tục chịu lỗi. Đội cần phân biệt **tạm dừng mở rộng**, **ngừng bắt đầu thay đổi mới**, **hủy thao tác chưa chạy**, **hoàn tác tác động đã có** và **cho phép ngoại lệ phục hồi có kiểm soát**.
+The question is not simply **“Should we freeze all changes?”**. Stopping a risky rollout can limit damage, but blindly aborting a running migration can leave data half-finished; disabling all automation can break autoscaling or certificate renewals; blocking emergency rollbacks can keep users failing. Teams must distinguish **pausing expansion**, **halting new changes**, **canceling unstarted operations**, **reverting existing effects**, and **allowing controlled recovery exceptions**.
 
-Trong chương **Ứng phó thay đổi** của module **DEVOPS_INCIDENT_MANAGEMENT**, bài này giải thích cách chủ động ngăn các thay đổi không thiết yếu làm phức tạp incident, đồng thời duy trì đường giảm thiểu và khôi phục dịch vụ. Kỹ năng liên quan trực tiếp tới phát hiện, phân cấp ảnh hưởng, Incident Command, điều tra, giảm thiểu, xác minh khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cập nhật runbook và diễn tập.
+In the **Change Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson explains how to proactively prevent nonessential changes from complicating an incident while preserving mitigation and service recovery paths. The skills connect directly to detection, impact classification, Incident Command, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook updates, and drills.
 
-> **Nguyên tắc chính:** Khi dịch vụ đang mất ổn định, hãy hạn chế **những thay đổi có thể làm tăng hoặc che giấu tác động**, nhưng không được vô điều kiện dừng các cơ chế thiết yếu bảo vệ người dùng, dữ liệu và an toàn vận hành.
+> **Core principle:** When a service is unstable, restrict **changes that could amplify or obscure impact**, without unconditionally stopping essential mechanisms that protect users, data, and operational safety.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **pause rollout, stop rollout, abort/cancel, rollback/revert, change freeze** và **emergency change**.
-2. Xác định khi nào nên chặn mở rộng phát hành, đóng băng thay đổi không thiết yếu hoặc chỉ khoanh vùng một service/cohort.
-3. Nhận diện các thao tác **không thể dừng an toàn giữa chừng**, đặc biệt database migration, IaC apply, failover và xử lý dữ liệu bất đồng bộ.
-4. Thiết kế phạm vi freeze theo dịch vụ, môi trường, vùng, phụ thuộc, loại thay đổi và thời hạn; xác định ngoại lệ có thẩm quyền.
-5. Phối hợp IC, technical lead, release manager, platform owner, data owner và communications lead để tránh thao tác production chồng chéo.
-6. Xác minh trạng thái **thực sự đã tạm dừng** qua runtime, deployment controller, queue và change audit, thay vì chỉ nhìn một nút “Pause” trên giao diện.
-7. Thiết lập tiêu chí tiếp tục rollout sau incident với bằng chứng khôi phục, kiểm tra tác động tồn đọng và canary mới.
-8. Tổ chức diễn tập, viết runbook và action items giúp giảm thời gian dừng thay đổi mà không bỏ qua an toàn.
+1. Distinguish **pause rollout, stop rollout, abort/cancel, rollback/revert, change freeze**, and **emergency change**.
+2. Determine when to block release expansion, freeze nonessential changes, or isolate only a specific service/cohort.
+3. Identify operations that **cannot be safely stopped mid-flight**, especially database migrations, IaC applies, failovers, and asynchronous data processing.
+4. Design freeze scope across service, environment, region, dependencies, change type, and duration; define authorized exceptions.
+5. Coordinate the IC, technical lead, release manager, platform owner, data owner, and communications lead to prevent overlapping production actions.
+6. Verify **actually paused** status via runtime, deployment controllers, queues, and change audits rather than relying on a single “Pause” button in the UI.
+7. Establish post-incident rollout resumption criteria with recovery evidence, backlog impact checks, and a fresh canary.
+8. Run drills, write runbooks, and define action items that reduce change-hold duration without sacrificing safety.
 
-## 2. Vì sao một incident cần kiểm soát các thay đổi đồng thời?
+## 2. Why Does an Incident Require Controlling Concurrent Changes?
 
-Trong môi trường DevOps, nhiều nhóm có quyền tự động phát hành liên tục. Khi không có sự cố, đó là lợi thế: thay đổi nhỏ, kiểm thử tự động và feedback nhanh. Khi dịch vụ đang suy giảm, các thay đổi đồng thời có thể tạo thêm vấn đề:
+In a DevOps environment, many teams hold authority for continuous delivery. Outside incidents, this is an advantage: small changes, automated tests, and fast feedback. While a service is degraded, concurrent changes can create additional problems:
 
-| Nguy cơ | Ví dụ | Hậu quả đối với ứng phó |
+| Risk | Example | Consequence for Response |
 |---|---|---|
-| **Tăng blast radius** | Canary có lỗi tiếp tục mở từ 5% lên 100% lưu lượng | Nhiều người dùng chịu tác động hơn |
-| **Làm nhiễu bằng chứng** | Hai nhóm cùng đổi timeout và connection pool | Khó biết thay đổi nào làm chất lượng tốt/xấu đi |
-| **Thay đổi trạng thái trong khi chẩn đoán** | GitOps tự đồng bộ cấu hình khác với bản vừa được kỹ sư sửa | Người trực mất trạng thái ổn định để kiểm tra |
-| **Làm hỏng rollback** | Migration đổi schema trong lúc nhóm ứng dụng chuẩn bị quay về bản cũ | Phiên bản cũ không còn đọc đúng dữ liệu |
-| **Tăng tải lên hệ thống đang yếu** | Backfill, batch import hoặc benchmark bắt đầu đúng lúc database quá tải | Hệ thống phục hồi chậm, ảnh hưởng lan rộng |
-| **Tạo sự cố thứ hai** | Nâng cấp cluster khi service đang lỗi ở một vùng | Mất thêm năng lực dự phòng |
-| **Mất khả năng truy vết** | Thao tác console khẩn không có change event | Timeline và postmortem thiếu dữ kiện |
-| **Gián đoạn điều kiện phòng vệ** | Dừng cả backup hoặc certificate renewal vì freeze quá rộng | Tạo rủi ro dữ liệu và bảo mật mới |
+| **Increased blast radius** | Faulty canary continues expanding from 5% to 100% of traffic | More users are impacted |
+| **Evidence contamination** | Two teams change timeouts and connection pools together | Hard to tell which change improved or worsened quality |
+| **Shifting state mid-diagnosis** | GitOps auto-syncs a different config over an engineer’s fix | On-call loses a stable baseline for testing |
+| **Breaking rollback** | Migration alters schema while app team prepares to revert | Old version can no longer read data properly |
+| **Adding load to a weak system** | Backfill, batch import, or benchmark starts while DB is overloaded | Slower recovery, wider impact |
+| **Causing a second incident** | Cluster upgrade while service is failing in a region | Loss of remaining reserve capacity |
+| **Loss of traceability** | Emergency console edit without a change event | Timeline and postmortem lack facts |
+| **Disrupting protective controls** | Stopping backups or certificate renewals due to overly broad freeze | Creates new data and security risks |
 
-**Freeze có mục tiêu là một biện pháp kiểm soát rủi ro**, không phải công cụ bảo đảm rằng mọi thứ sẽ ổn định nếu không làm gì. Trạng thái hệ thống vẫn có thể thay đổi qua traffic, autoscaling, TTL, lỗi phụ thuộc, tiến trình tự chạy hoặc điều kiện tải. Đội ứng phó phải tiếp tục quan sát.
+**A targeted freeze is a risk-control measure**, not a guarantee that things will stabilize if nothing else is done. System state can still shift through traffic, autoscaling, TTLs, dependency failures, scheduled processes, or load conditions. Responders must continue observing.
 
-### 2.1. Tránh “mọi thay đổi đều xấu”
+### 2.1. Avoiding “All Changes Are Bad”
 
-Có những thay đổi chủ động **giảm tác động**: stop rollout, tắt feature flag gây lỗi, rollback cấu hình tương thích, tăng capacity theo runbook, định tuyến khỏi một vùng hỏng hoặc điều chỉnh rate limit để bảo vệ phụ thuộc. Chặn tất cả thao tác có thể làm incident kéo dài.
+Some changes actively **reduce impact**: stopping a rollout, disabling a faulty feature flag, rolling back a compatible configuration, scaling up capacity per runbook, routing away from a broken region, or adjusting rate limits to protect dependencies. Blocking all operations can prolong the incident.
 
-Quy tắc tốt hơn là phân biệt:
+A better rule distinguishes:
 
-- **Không thiết yếu trong lúc incident:** phát hành tính năng mới, refactor, nâng cấp phụ thuộc chưa cấp bách, thay đổi tối ưu chi phí, thử nghiệm không cần thiết.
-- **Thiết yếu cho giảm thiểu/khôi phục:** thao tác được đánh giá có thể giảm tác động và có người chịu trách nhiệm, bằng chứng, giới hạn an toàn.
-- **Thiết yếu để duy trì bảo vệ:** backup, giám sát, xoay chứng chỉ đang sắp hết hạn, xử lý bảo mật khẩn hoặc hoạt động tự động quan trọng; vẫn phải đánh giá có thể trì hoãn an toàn hay không.
-- **Đang thực hiện và cần quyết định riêng:** migration, restore, IaC apply hoặc giao dịch bất đồng bộ không thể mặc định hủy tức thì.
+- **Nonessential during incident:** new feature releases, refactors, non-urgent dependency upgrades, cost-optimization tweaks, unnecessary experiments.
+- **Essential for mitigation/recovery:** actions assessed to reduce impact with an owner, evidence, and safety bounds.
+- **Essential to maintain protection:** backups, monitoring, rotating about-to-expire certificates, emergency security fixes, or critical automation; still evaluate whether safe deferral is possible.
+- **In-progress requiring separate decision:** migrations, restores, IaC applies, or async transactions that cannot be canceled by default.
 
-## 3. Từ điển hành động: pause, stop, cancel, abort, rollback và freeze
+## 3. Action Dictionary: Pause, Stop, Cancel, Abort, Rollback, and Freeze
 
-| Thuật ngữ | Mục đích | Điều nó **không** tự làm | Ví dụ |
+| Term | Purpose | What It Does **Not** Automatically Do | Example |
 |---|---|---|---|
-| **Pause rollout** | Giữ rollout ở một bước, không tăng tỷ lệ/phạm vi tiếp xúc theo quy tắc đã đặt | Không tự quay instance đã cập nhật về bản cũ | Giữ canary 5% thay vì mở lên 50% |
-| **Stop further promotion** | Ngăn chuyển bản phát hành sang stage/cohort/vùng tiếp theo | Không nhất thiết ngăn reconciliation trong stage hiện tại | Không đưa bản lỗi từ staging/canary sang production rộng |
-| **Cancel queued change** | Hủy công việc còn nằm trong hàng đợi, chưa bắt đầu tác động | Không đảo ngược công việc đã được thực thi | Hủy job deploy lúc 16:00 chưa chạy |
-| **Abort active execution** | Cố gắng dừng một job hoặc workflow đang hoạt động nếu có cơ chế an toàn | Không bảo đảm giao dịch hạ tầng/dữ liệu đã thực hiện được đảo ngược | Hủy bước mở rộng traffic nhưng giữ resource đã tạo |
-| **Rollback/revert** | Thực hiện thay đổi mới để quay về trạng thái mong muốn trước đó | Không tự hoàn tác side effect, schema hoặc dữ liệu đã ghi | Hoàn tác cấu hình timeout từ revision 42 về 41 |
-| **Change freeze** | Tạm hạn chế một tập thay đổi theo phạm vi và thời hạn đã quyết định | Không tự động ảnh hưởng mọi công cụ hoặc mọi nhà cung cấp | Chặn phát hành không thiết yếu cho checkout và dependency |
-| **Emergency change** | Thay đổi khẩn để giảm hại hoặc xử lý rủi ro nghiêm trọng theo luồng phê duyệt phù hợp | Không miễn trách nhiệm, kiểm soát dữ liệu hoặc ghi nhận | Rollback có kiểm chứng trong SEV1 |
-| **Resume rollout** | Cho phép rollout được tiếp tục sau khi đạt điều kiện | Không bảo đảm bản cũ/đang dừng vẫn phù hợp và an toàn | Mở lại canary với bộ kiểm thử và guardrail mới |
+| **Pause rollout** | Hold rollout at a step, stopping exposure percentage/scope growth per rules | Does not automatically revert already-updated instances | Keep canary at 5% instead of expanding to 50% |
+| **Stop further promotion** | Prevent promoting a release to the next stage/cohort/region | Does not necessarily stop reconciliation in the current stage | Keep faulty release out of broad production from staging/canary |
+| **Cancel queued change** | Cancel a job still waiting in the queue before execution starts | Does not undo work already executed | Cancel a 16:00 deploy job not yet started |
+| **Abort active execution** | Attempt to stop an active job or workflow if a safe mechanism exists | Does not guarantee already-committed infra/data operations roll back | Cancel traffic expansion step while keeping created resources |
+| **Rollback/revert** | Execute a new change returning to a prior desired state | Does not automatically undo side effects, schemas, or written data | Revert timeout config from revision 42 to 41 |
+| **Change freeze** | Temporarily restrict a set of changes by decided scope and duration | Does not automatically block every tool or external provider | Block nonessential releases for checkout and dependencies |
+| **Emergency change** | Urgent change to reduce harm or address severe risk under proper approval flow | Does not waive accountability, data controls, or logging | Verified rollback during SEV1 |
+| **Resume rollout** | Allow a rollout to proceed once conditions are met | Does not guarantee the paused version remains suitable and safe | Reopen canary with new tests and guardrails |
 
-Công cụ khác nhau có thể dùng từ *pause*, *suspend*, *stop*, *abort* với ngữ nghĩa khác nhau. **Không suy luận từ tên nút hoặc tên lệnh**; phải biết thao tác ấy tác động đến control plane, runtime, tiến trình đang chạy và trạng thái dữ liệu thế nào.
+Different tools use *pause*, *suspend*, *stop*, and *abort* with different semantics. **Never infer behavior from button or command names**; know how the action affects the control plane, runtime, running processes, and data state.
 
-### 3.1. Pause không đồng nghĩa rollback
+### 3.1. Pause Does Not Mean Rollback
 
-Giả sử canary đã phục vụ 10% lưu lượng. Pause rollout tại bước hiện tại chỉ giữ trạng thái **90% bản cũ và 10% bản mới** (nếu cơ chế hoạt động đúng và không có thao tác khác). Người dùng trong 10% canary vẫn có thể lỗi. Nếu mục tiêu là **ngăn lỗi tiếp diễn ngay trong canary**, cần đánh giá thêm tắt flag, chuyển traffic khỏi canary hoặc rollback an toàn.
+Suppose a canary already serves 10% of traffic. Pausing the rollout at the current step only holds **90% old version and 10% new version** (assuming the mechanism works and no other change occurs). Users in that 10% canary can still fail. If the goal is to **stop ongoing errors inside the canary immediately**, evaluate disabling a flag, shifting traffic off the canary, or rolling back safely.
 
-Vì thế, sau khi nhấn “Pause”, người trực phải hỏi:
+Therefore, after clicking “Pause,” on-call must ask:
 
-1. Người dùng nào **vẫn đang nhận phiên bản lỗi**?
-2. Traffic allocation có thật sự đứng yên?
-3. Việc pause ảnh hưởng đến autoscaling, health replacement, migration hay job nền không?
-4. Có cần biện pháp giảm thiểu bổ sung cho phần đã bị ảnh hưởng?
+1. Which users are **still receiving the faulty version**?
+2. Is traffic allocation truly frozen?
+3. Does pausing affect autoscaling, health replacement, migrations, or background jobs?
+4. Is additional mitigation needed for the already-exposed portion?
 
-### 3.2. Abort không bảo đảm atomic rollback
+### 3.2. Abort Does Not Guarantee Atomic Rollback
 
-Một IaC apply có thể đã tạo subnet và thay IAM policy trước khi người thực hiện hủy thao tác. Một migration có thể đã sửa nhiều dòng dữ liệu nhưng chưa chạy xong. Lệnh hủy có thể chỉ **ngừng các bước tiếp theo**, để lại trạng thái từng phần.
+An IaC apply may already have created a subnet and modified an IAM policy before the operator cancels it. A migration may have updated many rows without finishing. Canceling may simply **stop subsequent steps**, leaving a partial state.
 
-Đặc biệt với resource stateful, cần biết:
+Especially for stateful resources, know:
 
-- Những bước nào đã commit?
-- Có transaction hoặc checkpoint thực sự hỗ trợ rollback không?
-- Những thành phần nào còn tự tiếp tục sau khi job chính bị hủy?
-- Có cần tiếp tục **đến một safe stopping point** thay vì dừng ngay?
-- Phải xác minh dữ liệu/route/permission nào sau khi thao tác ngừng?
+- Which steps already committed?
+- Does a transaction or checkpoint genuinely support rollback?
+- Which components continue running on their own after the main job is canceled?
+- Must it proceed **to a safe stopping point** instead of halting immediately?
+- Which data/routes/permissions must be verified after stopping?
 
-## 4. Những tình huống nên cân nhắc dừng mở rộng hoặc freeze
+## 4. Scenarios Warranting Pausing Expansion or Freezing
 
-Không cần đợi root cause để **giới hạn rủi ro lan rộng**. Tín hiệu quyết định chủ yếu là ảnh hưởng và khả năng một thay đổi mới làm tình hình tệ hơn.
+You do not need root cause to **limit spreading risk**. The deciding signals are impact and the likelihood a new change makes things worse.
 
-| Tình huống | Phương án thường đáng xét | Lý do |
+| Scenario | Option Worth Considering | Reason |
 |---|---|---|
-| Canary có SLI suy giảm tại đúng nhóm nhận bản mới | Pause promotion, giữ phạm vi, đánh giá flag-off/rollback | Tránh đưa tác động sang nhóm lớn hơn |
-| Major incident chưa rõ nguyên nhân, nhiều nhóm cùng chuẩn bị deploy | Freeze thay đổi không thiết yếu trong phạm vi phụ thuộc liên quan | Giảm nhiễu và nguy cơ second incident |
-| Dịch vụ dữ liệu có nghi ngờ sai lệch hoặc ghi trùng | Dừng đường ghi/replay rủi ro theo thẩm quyền, tạm hạn chế release | Bảo vệ tính đúng dữ liệu trước tối ưu uptime |
-| Phụ thuộc dùng chung suy giảm, load đang gần giới hạn | Hoãn batch/backfill và thay đổi tăng tải không cần thiết | Không làm đợt nghẽn nặng hơn |
-| Có rollout đang mở rộng tự động theo metric không phản ánh lỗi người dùng | Pause automation mở rộng, kiểm chứng SLI đúng | Guardrail hiện tại có thể bỏ sót tác động |
-| Region A mất năng lực, đội chuẩn bị khôi phục tại B | Hoãn nâng cấp/đổi route không liên quan ở B | Bảo vệ môi trường dự phòng đang cần dùng |
-| Incidents lặp lại sau một chuỗi release | Đánh giá freeze có thời hạn và kiểm tra release safety | Giảm thay đổi tiếp theo trước khi có điều kiện tin cậy |
-| Chỉ một alert hạ tầng nhiễu, chưa có tác động | Triage trước; có thể chưa cần freeze | Tránh đóng băng toàn công ty vô căn cứ |
+| Canary shows SLI degradation specifically in the new-version cohort | Pause promotion, hold scope, evaluate flag-off/rollback | Avoid exposing a larger group |
+| Major incident with unknown cause while multiple teams prepare deploys | Freeze nonessential changes within related dependency scope | Reduce noise and second-incident risk |
+| Data service suspected of corruption or duplicate writes | Halt risky write/replay paths with proper authority, restrict releases | Protect data correctness over uptime optimization |
+| Shared dependency degraded, load near limit | Defer nonessential load-increasing batches/backfills and changes | Avoid worsening saturation |
+| Rollout auto-expands on metrics that miss user errors | Pause auto-expansion, verify true SLIs | Current guardrails may miss impact |
+| Region A loses capacity; team prepares recovery in B | Defer unrelated upgrades/route changes in B | Protect standby environment needed for recovery |
+| Repeated incidents across a string of releases | Evaluate time-boxed freeze and review release safety | Slow subsequent changes until reliability conditions are restored |
+| Single noisy infra alert with zero user impact | Triage first; freeze likely unnecessary | Avoid baseless company-wide freezes |
 
-**SEV cao có thể là tín hiệu tự động yêu cầu đánh giá freeze**, nhưng không nên gán cứng “mọi SEV1 = freeze toàn công ty” nếu phạm vi không liên quan. Chính sách phải dựa trên phụ thuộc, blast radius và mức rủi ro.
+**High SEV may automatically trigger a freeze evaluation**, yet do not hardcode “every SEV1 = company-wide freeze” when scopes are unrelated. Policy should rest on dependencies, blast radius, and risk level.
 
-### 4.1. Quyết định sớm nhưng có đường đánh giá lại
+### 4.1. Early Decision with a Reassessment Path
 
-Một thông báo ban đầu có thể là: “Tạm dừng mở rộng rollout trên checkout và các thay đổi không thiết yếu tới database dùng chung, hiệu lực ngay; IC đánh giá lại sau khi có trạng thái tác động và kiểm chứng tính ổn định. Các thay đổi khẩn phải đi qua luồng ngoại lệ.”
+An initial notice might read: “Pausing checkout rollout expansion and nonessential changes to the shared database, effective immediately; IC will reassess once impact status and stability are verified. Emergency changes must follow the exception path.”
 
-Đây là **biện pháp tạm thời có mục tiêu**, không phải phán quyết rằng deployment chắc chắn là nguyên nhân. Nếu dữ liệu mới loại trừ phụ thuộc, có thể thu hẹp freeze; nếu lỗi lan rộng, có thể mở rộng.
+This is a **targeted temporary measure**, not a verdict that the deployment definitely caused the outage. If new data rules out a dependency, the freeze can narrow; if errors spread, it can expand.
 
-## 5. Cách xác định phạm vi change freeze
+## 5. How to Define Change Freeze Scope
 
-Freeze quá hẹp có thể để thay đổi phụ thuộc gây rủi ro; quá rộng có thể ngăn khôi phục, tạo backlog khổng lồ và làm đội không tuân thủ vì không khả thi.
+Too narrow a freeze lets dependent changes add risk; too broad a freeze blocks recovery, builds a huge backlog, and drives noncompliance because it is unworkable.
 
-Một quyết định freeze nên định nghĩa đủ bảy chiều:
+A freeze decision should define all seven dimensions:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| **Service/domain** | Dịch vụ và luồng nào nằm trong phạm vi? | checkout, payment adapter, session service |
-| **Environment** | Production, staging, DR hay toàn bộ? | production và môi trường DR liên quan |
-| **Region/cluster/cohort** | Có giới hạn vùng, tenant, tuyến traffic? | region A và database dùng chung |
-| **Change type** | Chặn code deploy, config, IaC, migration, batch hay flag promotion? | release tính năng, config không cấp bách, IaC capacity optimization |
-| **Critical dependencies** | Những thành phần dùng chung nào cần bảo vệ? | DB, broker, gateway và routing |
-| **Duration/checkpoint** | Khi nào bắt đầu, ai đánh giá, điều kiện nới? | Từ 09:20 tới khi IC công bố điều kiện resume |
-| **Exceptions/authority** | Ai phê duyệt emergency fix, backup hoặc security action? | Technical lead đề xuất, change authority quyết định theo policy |
+| **Service/domain** | Which services and flows are in scope? | checkout, payment adapter, session service |
+| **Environment** | Production, staging, DR, or all? | production and related DR environments |
+| **Region/cluster/cohort** | Restricted by region, tenant, or traffic path? | region A and shared database |
+| **Change type** | Blocking code deploys, config, IaC, migrations, batches, or flag promotions? | feature releases, non-urgent config, IaC capacity optimization |
+| **Critical dependencies** | Which shared components need protection? | DB, broker, gateway, and routing |
+| **Duration/checkpoint** | When does it start, who reviews, what are lifting criteria? | From 09:20 until IC declares resume criteria met |
+| **Exceptions/authority** | Who approves emergency fixes, backups, or security actions? | Technical lead proposes, change authority decides per policy |
 
-Phạm vi nên được ghi **trong hồ sơ incident và hệ thống quản lý thay đổi** ở mức đủ để những đội không có mặt trong bridge vẫn biết điều gì bị chặn.
+The scope should be recorded **in the incident record and change-management system** clearly enough that teams not on the bridge know what is blocked.
 
-### 5.1. Sơ đồ phụ thuộc để chọn phạm vi
+### 5.1. Dependency Map for Choosing Scope
 
 ~~~mermaid
 flowchart LR
     C["Checkout"] --> P["Payment adapter"]
     C --> D["Orders DB"]
     C --> G["API Gateway"]
-    P --> X["Provider thanh toán"]
+    P --> X["Payment provider"]
     D --> B["Backup / replication"]
     G --> I["Identity"]
-    S["Nhóm search"] --> D
-    A["Nhóm analytics"] --> D
+    S["Search team"] --> D
+    A["Analytics team"] --> D
 ~~~
 
-Nếu checkout lỗi do DB dùng chung, freeze chỉ checkout có thể chưa đủ: nhóm analytics đang chạy một backfill hoặc nhóm search đổi DB connection cap vẫn có thể làm quá tải hoặc biến đổi trạng thái. Nhưng **không phải vì phụ thuộc chung mà phải vô điều kiện đóng băng mọi loại công việc của search và analytics**; chỉ các thay đổi có thể ảnh hưởng resource/capacity/schema/route liên quan mới cần xem xét.
+If checkout fails due to the shared DB, freezing only checkout may not suffice: the analytics team running a backfill or search changing DB connection caps can still overload or mutate state. Yet **sharing a dependency does not mean unconditionally freezing every kind of work in search and analytics**; only changes able to affect relevant resources, capacity, schemas, or routes require review.
 
-### 5.2. Đánh giá riêng môi trường DR
+### 5.2. Evaluating DR Environments Separately
 
-Khi vùng dự phòng trở thành nơi phục hồi, cần bảo vệ nó khỏi những thay đổi không thiết yếu. Đồng thời, không nên chặn **provisioning và cấu hình bắt buộc** để khôi phục vùng DR. Tách hai luồng:
+When a standby region becomes the recovery target, protect it from nonessential changes. At the same time, do not block **required provisioning and configuration** to restore DR. Separate the two paths:
 
-- Thay đổi mang tính sản phẩm hoặc tối ưu thường ngày tại DR: có thể hoãn.
-- Thay đổi cần để đạt RTO/RPO, khôi phục kết nối và quyền, bảo đảm dữ liệu: có thể đi qua emergency path với kiểm soát rõ.
+- Routine product or optimization changes in DR: can be deferred.
+- Changes needed to meet RTO/RPO, restore connectivity/permissions, and protect data: can pass via the emergency path with clear controls.
 
-## 6. Những thay đổi thường được hoãn, duy trì hoặc xử lý ngoại lệ
+## 6. Changes Typically Deferred, Maintained, or Handled by Exception
 
-| Hạng mục | Hướng xử lý trong freeze | Vì sao |
+| Item | Handling During Freeze | Why |
 |---|---|---|
-| Release tính năng không liên quan giảm hại | **Hoãn** | Tránh thêm biến số mới |
-| Thử nghiệm A/B hoặc mở rộng flag sản phẩm | **Hoãn** | Có thể đổi cohort, hành vi và số đo |
-| Nâng cấp framework, image nền, cluster theo lịch | **Hoãn nếu an toàn** | Giảm rủi ro tương thích và gián đoạn |
-| Benchmark, data backfill, index rebuild không cấp bách | **Hoãn hoặc giảm tải có kiểm soát** | Tránh tranh chấp tài nguyên |
-| Thay đổi IaC tối ưu chi phí | **Hoãn** | Có thể giảm capacity ở thời điểm xấu |
-| Emergency rollback/flag-off đã kiểm chứng | **Ngoại lệ có quản trị** | Giảm ảnh hưởng đang diễn ra |
-| Capacity tăng để giữ luồng cốt lõi | **Ngoại lệ có quản trị** | Bảo vệ throughput, cần kiểm chứng chi phí và downstream |
-| Backup/replication đang chạy an toàn | **Thường duy trì** | Chặn có thể mất khả năng khôi phục dữ liệu |
-| Giám sát, alert, synthetic checks | **Thường duy trì** | Cần bằng chứng để điều phối |
-| Rotation chứng chỉ/token sắp hết hạn | **Đánh giá khẩn** | Hoãn vô thời hạn có thể tạo outage thứ hai |
-| Vá lỗ hổng đang bị khai thác | **Đánh giá emergency security** | Rủi ro bảo mật có thể lớn hơn rủi ro thay đổi |
-| Autoscaler/controller bảo đảm capacity | **Không mặc định tắt** | Tắt có thể gây thiếu tài nguyên hoặc sai trạng thái |
-| Schema migration đang xử lý | **Quyết định theo safe stopping point** | Hủy giữa chừng có thể làm dữ liệu không nhất quán |
+| Feature releases unrelated to harm reduction | **Defer** | Avoid introducing new variables |
+| A/B experiments or product flag expansion | **Defer** | Alters cohorts, behavior, and measurements |
+| Scheduled framework, base image, or cluster upgrades | **Defer if safe** | Reduce compatibility and disruption risk |
+| Non-urgent benchmarks, data backfills, index rebuilds | **Defer or throttle safely** | Avoid resource contention |
+| Cost-optimizing IaC changes | **Defer** | Might cut capacity at a bad time |
+| Verified emergency rollback/flag-off | **Governed exception** | Reduces ongoing impact |
+| Capacity increases to sustain core flows | **Governed exception** | Protects throughput; verify cost and downstream impact |
+| Safely running backups/replication | **Typically maintain** | Blocking could destroy data recoverability |
+| Monitoring, alerting, synthetic checks | **Typically maintain** | Needed for coordination evidence |
+| Expiring certificate/token rotation | **Urgent evaluation** | Indefinite delay risks a second outage |
+| Patching actively exploited vulnerabilities | **Emergency security evaluation** | Security risk may outweigh change risk |
+| Capacity-protecting autoscalers/controllers | **Do not disable by default** | Disabling can starve resources or leave stale state |
+| In-progress schema migration | **Decide by safe stopping point** | Mid-flight cancellation can leave inconsistent data |
 
-Các từ “thường”, “nếu an toàn”, “đánh giá” là cố ý. Chính sách tổ chức, tính chất hệ thống, rủi ro dữ liệu và nghĩa vụ hợp đồng có thể thay đổi quyết định.
+Words like “typically,” “if safe,” and “evaluate” are deliberate. Organizational policy, system nature, data risk, and contractual obligations can alter the decision.
 
-## 7. Incident Command: ai được phép đóng băng, ai thực hiện?
+## 7. Incident Command: Who Can Freeze, Who Executes?
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Đánh giá nhu cầu hạn chế thay đổi, điều phối phạm vi, checkpoint, người nhận thông báo và sự nhất quán quyết định |
-| **Technical/Operations Lead** | Chỉ ra thay đổi có khả năng tăng tác động; đánh giá pause, rollback, emergency action và expected signal |
-| **Release/Deployment Owner** | Xác minh pipeline, stage, canary, job đang chạy; thực hiện pause/promotion gate theo quyền được giao |
-| **Platform/GitOps/IaC Owner** | Xác minh reconciler, automation, apply đang chạy, trạng thái runtime và cách khóa thay đổi không thiết yếu |
-| **Data Owner/Domain SME** | Đánh giá migration, message replay, schema, replication, idempotency và safe stopping point |
-| **Change Authority theo chính sách** | Phê duyệt hoặc ủy quyền ngoại lệ khi hành động vượt thẩm quyền on-call/IC |
-| **Security Lead** | Đánh giá những thay đổi bảo vệ an ninh, chứng cứ, vá lỗ hổng khẩn và rủi ro khi dừng rotation |
-| **Communications Lead** | Thông báo nội bộ phạm vi freeze, mốc đánh giá; truyền thông khách hàng về tác động, không tiết lộ phỏng đoán không cần thiết |
-| **Scribe / Timeline Keeper** | Ghi ai yêu cầu freeze, thời điểm, thay đổi bị chặn, ngoại lệ, trạng thái thực và điều kiện resume |
-| **Service Owner / Business Liaison** | Xác định chức năng trọng yếu, mức chấp nhận giảm chức năng và ưu tiên công việc phục hồi |
+| **Incident Commander (IC)** | Assess need to restrict changes; coordinate scope, checkpoints, notification targets, and decision consistency |
+| **Technical/Operations Lead** | Identify changes likely to amplify impact; evaluate pause, rollback, emergency actions, and expected signals |
+| **Release/Deployment Owner** | Verify pipelines, stages, canaries, running jobs; enforce pause/promotion gates per delegated authority |
+| **Platform/GitOps/IaC Owner** | Verify reconcilers, automation, running applies, runtime state, and how to block nonessential changes |
+| **Data Owner/Domain SME** | Assess migrations, message replays, schemas, replication, idempotency, and safe stopping points |
+| **Policy Change Authority** | Approve or authorize exceptions when actions exceed on-call/IC authority |
+| **Security Lead** | Evaluate security protections, evidence, emergency patching, and risks of pausing rotation |
+| **Communications Lead** | Broadcast freeze scope and review checkpoints internally; communicate user impact without unnecessary speculation |
+| **Scribe / Timeline Keeper** | Record who requested the freeze, timestamps, blocked changes, exceptions, actual state, and resume conditions |
+| **Service Owner / Business Liaison** | Identify critical functions, acceptable degradation, and recovery priorities |
 
-IC **không mặc nhiên có quyền tắt hệ thống triển khai toàn tổ chức hoặc phê duyệt mọi thay đổi dữ liệu**. Mỗi tổ chức cần quy định rõ thẩm quyền để tránh vừa chờ phê duyệt không cần thiết, vừa tạo quyền quá rộng khi khẩn cấp.
+The IC **does not automatically hold authority to shut down org-wide deployment systems or approve all data changes**. Organizations must clearly define authority so teams neither stall waiting for unneeded approvals nor grant excessive unilateral powers during emergencies.
 
-### 7.1. Tuyên bố freeze không chỉ là một tin nhắn chat
+### 7.1. Declaring a Freeze Is More Than a Chat Message
 
-Thông báo trên incident bridge chỉ hiệu quả nếu các nhóm được thông tin và **các đường phát hành thực sự được kiểm soát**. Có thể cần:
+An announcement on the incident bridge works only if teams are informed and **actual release paths are controlled**. This may require:
 
-- Bật deployment gate trên công cụ quản lý phát hành.
-- Chặn promotion ở môi trường production theo policy.
-- Đặt trạng thái hold với những change request đã lên lịch.
-- Thông báo owners của GitOps, config, DB, networking và phụ thuộc.
-- Kiểm tra pipeline/job đang chạy, automated sync và thao tác console ngoài pipeline.
-- Có danh sách exception và người trực để xét duyệt nhanh.
+- Enabling deployment gates in the release management tool.
+- Blocking production promotions via policy.
+- Placing scheduled change requests on hold.
+- Notifying owners of GitOps, config, DB, networking, and dependencies.
+- Checking running pipelines/jobs, automated syncs, and out-of-pipeline console edits.
+- Maintaining an exception list and on-call approver for rapid review.
 
-Sau khi phát lệnh, phải xác nhận **nhận thông tin và thực thi** từ những owners trọng yếu. Tránh viết “đã freeze toàn bộ” khi chỉ dừng một pipeline.
+After issuing the directive, confirm **acknowledgment and enforcement** from key owners. Avoid writing “everything frozen” when only one pipeline was paused.
 
-## 8. Phân biệt kiểm soát ở CI/CD, GitOps, IaC và runtime
+## 8. Distinguishing Controls Across CI/CD, GitOps, IaC, and Runtime
 
-### 8.1. CI/CD: gate và job state
+### 8.1. CI/CD: Gates and Job States
 
-Một pipeline có thể chứa build, test, deploy canary, promotion và post-deploy migration. Dừng pipeline tại một bước có thể:
+A pipeline can include build, test, canary deploy, promotion, and post-deploy migration. Stopping a pipeline at one step may:
 
-- Chặn promotion tương lai nhưng để canary vẫn phục vụ.
-- Hủy job deploy nhưng resource đã cập nhật một phần.
-- Không ảnh hưởng các pipeline khác hoặc thao tác qua console.
-- Không ngăn các job đã được scheduler lên lịch hoặc đang chạy tại runtime.
+- Block future promotions while leaving the canary serving.
+- Cancel a deploy job leaving resources partially updated.
+- Leave other pipelines or console operations unaffected.
+- Fail to stop scheduler-queued or already-running runtime jobs.
 
-Vì vậy, xác minh:
+Therefore, verify:
 
-1. Có job/promotion nào đã được **queue**?
-2. Bước nào đang **running**, đã **applied**, đã **completed**?
-3. Những môi trường/cohort nào đang sử dụng artifact mới?
-4. Có rollback path không? Bước nào có thay đổi dữ liệu?
-5. Có job ngoài pipeline như cron, controller hoặc deployment của nhóm khác?
+1. Are any jobs/promotions **queued**?
+2. Which steps are **running**, **applied**, or **completed**?
+3. Which environments/cohorts are using the new artifact?
+4. Is there a rollback path? Which steps alter data?
+5. Are there out-of-pipeline jobs such as crons, controllers, or another team’s deployments?
 
-### 8.2. GitOps: desired state và reconciler
+### 8.2. GitOps: Desired State and Reconcilers
 
-GitOps thường dùng controller đưa trạng thái runtime về trạng thái trong Git. Khi khẩn cấp, hai thao tác dễ bị nhầm:
+GitOps typically uses a controller to converge runtime state to Git state. In emergencies, two actions are easily confused:
 
-- **Pause reconciliation:** giữ controller không tiếp tục áp dụng diff theo cấu hình tạm thời.
-- **Revert desired state:** tạo thay đổi có kiểm soát đưa Git về phiên bản mong muốn và cho reconciler hội tụ.
+- **Pause reconciliation:** stop the controller from continuing to apply diffs temporarily.
+- **Revert desired state:** make a controlled change returning Git to the desired version and let the reconciler converge.
 
-Nếu một người sửa tay manifest runtime nhưng GitOps tiếp tục reconciliation, hệ thống có thể **tự quay lại phiên bản đang lỗi**. Ngược lại, tắt toàn bộ reconciler quá lâu có thể cản trở health remediation hoặc phát hiện drift cần thiết. Phải biết công cụ thực hiện những tác vụ tự động nào và phương án giới hạn pause.
+If someone manually edits a runtime manifest while GitOps keeps reconciling, the system may **automatically revert back to the faulty version**. Conversely, disabling all reconcilers for too long can block health remediation or needed drift detection. Know what automated tasks your tool runs and how to scope a pause.
 
 ~~~text
                  CI/CD gate
@@ -238,206 +238,206 @@ Git desired state -> GitOps controller -> runtime objects -> user traffic
    |                    |                      |
 commit / revert      sync / pause          effective revision
 
-Dừng tại một vị trí không tự động dừng mọi điểm còn lại.
+Stopping at one point does not automatically stop every other point.
 ~~~
 
-### 8.3. IaC: plan và apply có thể không nguyên tử
+### 8.3. IaC: Plan and Apply May Not Be Atomic
 
-Khi một job IaC đang apply, **hủy job không đảm bảo tài nguyên sẽ quay về state trước**. Có thể đã cập nhật firewall rule, IAM policy hoặc database instance class rồi mới hủy.
+While an IaC job is applying, **canceling the job does not guarantee resources revert to their prior state**. Firewall rules, IAM policies, or database instance classes may already have changed before cancellation.
 
-Trước khi abort, hỏi:
+Before aborting, ask:
 
-- Công cụ hoặc provider hỗ trợ rollback ở thao tác đó đến mức nào?
-- Phần nào đã apply và có mất kết nối với một dependency không?
-- Có chạy đồng thời hai apply/state lock không?
-- Có cần tiếp tục một bước an toàn trước khi dừng?
-- Sau dừng, ai kiểm tra observed state và cập nhật state representation?
+- To what extent does the tool or provider support rollback for that operation?
+- What already applied, and did it sever connectivity to a dependency?
+- Are two applies or state locks running concurrently?
+- Must it advance to a safe step before stopping?
+- After stopping, who checks observed state and reconciles the state representation?
 
-Đừng áp dụng ngược một plan cũ một cách máy móc: trạng thái thực có thể đã thay đổi vì nhiều bên.
+Do not mechanically apply an old plan: actual state may already have changed from multiple sides.
 
-### 8.4. Config và feature flag: save khác effective
+### 8.4. Config and Feature Flags: Saved Differs from Effective
 
-Một flag hoặc config revision có thể được control plane đánh dấu đã lưu, nhưng client SDK dùng cache/TTL, instance vẫn chạy giá trị cũ, hoặc targeting policy chỉ tác động một tenant. Pause mở rộng flag và **tắt flag đã bật** là hai quyết định khác nhau.
+A flag or config revision may show as saved in the control plane while client SDKs rely on cache/TTL, instances keep old values, or targeting affects only one tenant. Pausing flag expansion and **turning off an active flag** are two different decisions.
 
-Cần thu:
+Collect:
 
-- Revision trước/sau và phạm vi người dùng nhận.
-- Activation event và thời điểm runtime báo effective.
-- Cache/TTL và instance chưa nhận revision.
-- Side effect của luồng đã chạy khi flag được bật.
-- SLI theo cohort và kết quả kiểm tra nghiệp vụ.
+- Before/after revisions and targeted user scope.
+- Activation events and when runtime reports effective status.
+- Cache/TTL and instances lacking the revision.
+- Side effects from flows that already executed while the flag was on.
+- Cohort SLIs and business check outcomes.
 
-### 8.5. Batch, queue, cron và dữ liệu
+### 8.5. Batches, Queues, Crons, and Data
 
-Một freeze release mới không ngăn tác vụ batch đã nằm trong queue. Những tác vụ có thể tiếp tục thay đổi dữ liệu và tải. Nhưng **pause consumer** cũng có thể làm message hết hạn, dồn backlog hoặc vi phạm deadline nghiệp vụ; cần đánh giá khả năng retry, deduplication và thứ tự xử lý.
+A freeze on new releases does not stop batch tasks already sitting in a queue. Those tasks can continue mutating data and load. Yet **pausing consumers** can also cause messages to expire, build backlogs, or miss business deadlines; assess retry, deduplication, and ordering semantics.
 
-Cần phân biệt:
+Distinguish:
 
-- **Pause ingestion:** ngừng nhận việc mới, vẫn xử lý job đã nhận.
-- **Drain:** để tác vụ đang chạy hoàn tất tới điểm an toàn.
-- **Pause consumers:** ngừng lấy message mới, giữ backlog.
-- **Cancel tasks:** hủy từng tác vụ nếu có cơ chế bồi hoàn.
-- **Replay:** phát lại dữ liệu, có nguy cơ side effect trùng.
+- **Pause ingestion:** stop accepting new work while finishing accepted jobs.
+- **Drain:** let running tasks finish to a safe point.
+- **Pause consumers:** stop pulling new messages, holding backlog.
+- **Cancel tasks:** cancel individual tasks where compensation exists.
+- **Replay:** reprocess data, risking duplicate side effects.
 
-Không thao tác hàng loạt chỉ vì một nhãn “stop all”.
+Do not operate blindly under a “stop all” label.
 
-## 9. Rủi ro của việc dừng rollout khi trạng thái đang ở giữa
+## 9. Risks of Pausing Rollouts Mid-State
 
-### 9.1. Mixed-version deployment
+### 9.1. Mixed-Version Deployment
 
-Trong rolling update, bản cũ và bản mới có thể chạy đồng thời. Nếu đã pause, cần kiểm tra:
+During a rolling update, old and new versions run side by side. If paused, verify:
 
-- Client mới có tương thích backend cũ không?
-- Worker mới có đọc message do producer cũ tạo không, và ngược lại?
-- Session, cache key, schema và API contract có tương thích?
-- Rolling state có đủ replica phục vụ tải, và retry có khuếch đại lỗi không?
-- Nếu tiếp tục giữ mixed-version vài giờ, có rủi ro xuất hiện trễ không?
+- Are new clients compatible with old backends?
+- Do new workers read messages produced by old producers, and vice versa?
+- Are sessions, cache keys, schemas, and API contracts compatible?
+- Does the mixed state have enough replicas for the load, and do retries amplify errors?
+- If held in mixed-version state for hours, will delayed risks emerge?
 
-Một rollout được pause nhưng hệ thống ở trạng thái không tương thích **không phải trạng thái an toàn**. Đội có thể cần hoàn tất một bước tương thích hoặc thực hiện rollback có kiểm chứng trước khi ổn định.
+A paused rollout left in an incompatible state **is not a safe state**. Teams may need to finish a compatibility step or execute a verified rollback before stabilizing.
 
-### 9.2. Database migration
+### 9.2. Database Migrations
 
-Ví dụ migration expand–migrate–contract có thể gồm thêm cột, backfill, chuyển code sang schema mới rồi xóa cột cũ. Nếu dừng ở giữa:
+For example, an expand–migrate–contract migration may add columns, backfill, switch code to the new schema, and then drop old columns. If stopped mid-way:
 
-- Một số dòng đã được backfill, số khác chưa.
-- Hai phiên bản ứng dụng có thể dùng schema khác nhau.
-- Index đang build làm tăng tải và có thể giữ lock.
-- Mọi thao tác rollback dữ liệu có thể làm mất bản ghi mới.
+- Some rows are backfilled while others are not.
+- Two app versions may use different schemas.
+- Ongoing index builds add load and may hold locks.
+- Any data rollback risks losing newly written records.
 
-Trước khi dừng, cần người sở hữu migration xác định **mốc nhất quán có thể kiểm tra**. Đôi khi an toàn hơn là cho một bước đang chạy **hoàn tất checkpoint** nhưng chặn bước destructive tiếp theo, thay vì giết tiến trình ngay.
+Before stopping, have the migration owner define a **verifiable consistency point**. Sometimes it is safer to let a running step **reach a checkpoint** while blocking the next destructive step, rather than killing the process immediately.
 
-### 9.3. Hạ tầng và mạng
+### 9.3. Infrastructure and Networking
 
-Một thay đổi route/load balancer có thể đã chuyển một phần lưu lượng trước khi pause. Dừng ở giữa có thể khiến một vùng quá tải và vùng kia nhận ít traffic. Một thay đổi IAM có thể được propagate không đồng thời, khiến một service account đọc được dữ liệu còn account khác bị 403.
+A route/load balancer change may already have shifted part of traffic before pausing. Stopping mid-way can overload one region while starving another. An IAM change may propagate asynchronously, allowing one service account to read while another receives 403s.
 
-Người trực cần xác minh **routing thực, observed permission, capacity và failover constraints**. Nếu mất tính ổn định, một thao tác bổ sung có thể cần được thực hiện như emergency mitigation, được ghi nhận rõ.
+On-call must verify **actual routing, observed permissions, capacity, and failover constraints**. If stability is lost, an extra action may be needed as a clearly logged emergency mitigation.
 
-### 9.4. Những thay đổi không thể “đảo ngược bằng nút Undo”
+### 9.4. Changes That Cannot Be “Undone with an Undo Button”
 
-- Tiền đã chuyển hoặc đơn đã giao cho đối tác.
-- Email/SMS đã gửi hoặc sự kiện webhook bên ngoài đã phát.
-- Bản ghi đã bị xóa/ghi đè mà không có backup phù hợp.
-- Queue message đã được ack và tác vụ có side effect.
-- Schema/data format mới đã được lưu và không có đường chuyển ngược.
-- Secret đã bị lộ và cần thu hồi theo quy trình bảo mật.
+- Funds already transferred or orders dispatched to partners.
+- Emails/SMS sent or external webhooks emitted.
+- Records deleted/overwritten without a suitable backup.
+- Queue messages acknowledged after side-effect execution.
+- New schema/data formats saved without a reverse path.
+- Exposed secrets requiring security revocation.
 
-Pause rollout **không xóa tác dụng đã xảy ra**. Cần kế hoạch reconciliation, compensation hoặc hỗ trợ khách hàng.
+Pausing a rollout **does not erase already-executed effects**. You need a plan for reconciliation, compensation, or customer support.
 
-## 10. Freeze có thời hạn và quyền xử lý ngoại lệ
+## 10. Time-Boxed Freezes and Exception Authority
 
-Một freeze nên có **người sở hữu, thời điểm bắt đầu, phạm vi, đường xét duyệt ngoại lệ và điểm đánh giá lại**. Nếu chỉ viết “đến khi có thông báo mới”, các nhóm có thể không biết liệu có được xử lý vá bảo mật khẩn, gia hạn chứng chỉ hay khôi phục capacity không.
+A freeze should specify **an owner, start time, scope, exception approval path, and reassessment point**. Writing only “until further notice” leaves teams unsure whether they may ship urgent security patches, renew certificates, or restore capacity.
 
-### 10.1. Bảng phân loại yêu cầu ngoại lệ
+### 10.1. Exception Request Classification Table
 
-| Loại yêu cầu | Thông tin tối thiểu | Hướng ra quyết định |
+| Request Type | Minimum Information | Decision Path |
 |---|---|---|
-| **Mitigation liên quan incident** | Tác động đang giảm nhờ thao tác nào, rủi ro, rollback/stop | Ưu tiên xét ngay theo incident process |
-| **An ninh khẩn cấp** | Tính cấp bách, nguy cơ nếu hoãn, khả năng cô lập phạm vi | Security + change authority phối hợp IC |
-| **Chứng chỉ/secret sắp hết hạn** | Deadline, hậu quả khi hết hạn, kiểm thử khả năng thay thế | Cho phép có kiểm soát nếu hoãn tạo outage lớn hơn |
-| **Backup/restore/capacity bảo vệ dữ liệu** | Dữ liệu/rủi ro đang bảo vệ, tác động phụ, owner | Giữ hoặc thực hiện qua đường phù hợp |
-| **Release tính năng chưa cấp bách** | Lý do kinh doanh, phụ thuộc, lịch mới | Hoãn tới khi resume |
-| **Thay đổi ưu tiên nhưng có thể chờ** | Chi phí hoãn, phương án thay thế | Đánh giá sau checkpoint, không tự coi là khẩn |
+| **Incident-related mitigation** | Which impact the action reduces, risk, rollback/stop plan | Expedited immediately under incident process |
+| **Emergency security** | Urgency, risk of deferral, scope isolation ability | Security + change authority coordinating with IC |
+| **Expiring certificate/secret** | Deadline, expiry consequence, replacement testability | Controlled approval if delay causes a larger outage |
+| **Data-protecting backup/restore/capacity** | Protected data/risk, side effects, owner | Maintain or run via appropriate path |
+| **Non-urgent feature release** | Business reason, dependencies, new schedule | Defer until resume |
+| **High-priority but deferrable change** | Cost of delay, workarounds | Reassess after checkpoint; do not self-declare urgent |
 
-**Ngoại lệ không phải một đường tắt bí mật**. Cần ghi những người được tham vấn, quyết định, điều kiện kiểm chứng và tình trạng công việc.
+**Exceptions are not a secret shortcut.** Record who was consulted, the decision, verification conditions, and work status.
 
-### 10.2. Mẫu tiêu chí ngoại lệ
+### 10.2. Exception Criteria Template
 
-Trước khi phê duyệt một emergency change trong freeze:
+Before approving an emergency change during a freeze:
 
-1. **Hậu quả nếu không làm là gì?** Dựa trên tác động người dùng hoặc rủi ro cụ thể.
-2. **Tại sao không thể chờ?** Mốc hết hạn, mức lan rộng hoặc ràng buộc an toàn.
-3. **Phương án ít rủi ro hơn có tồn tại không?**
-4. **Ai có quyền và năng lực làm?** Có backup owner khi người chính không sẵn sàng?
-5. **Thay đổi có side effect dữ liệu hoặc bảo mật?** Ai xác nhận giới hạn?
-6. **Kết quả tốt/xấu được đo bằng gì?**
-7. **Khi nào đánh giá lại, dừng, rollback hoặc bàn giao?**
+1. **What happens if we do not do it?** Based on concrete user impact or risk.
+2. **Why can it not wait?** Expiry deadline, spread rate, or safety constraint.
+3. **Does a lower-risk alternative exist?**
+4. **Who has authority and capability to execute?** Is there a backup owner if primary is unavailable?
+5. **Does the change have data or security side effects?** Who confirms the bounds?
+6. **How are good/bad outcomes measured?**
+7. **When do we reassess, stop, roll back, or hand off?**
 
-Câu trả lời nên ngắn và có căn cứ. Trong những tình huống khẩn, đội có thể dùng cấu trúc đã duyệt trước để không phải viết lại toàn bộ thủ tục.
+Answers should be brief and evidence-based. During emergencies, teams can use pre-approved structures to avoid rewriting entire procedures.
 
-## 11. Một chuỗi quyết định điển hình khi incident bắt đầu trong rollout
+## 11. Typical Decision Sequence When an Incident Starts During a Rollout
 
 ~~~mermaid
 flowchart TD
-    A["SLI / người dùng báo suy giảm"] --> B["Xác minh tác động, phạm vi và thay đổi đang chạy"]
-    B --> C{"Có promotion đang mở rộng blast radius?"}
-    C -- "Có" --> D["Giữ bước tiếp theo / stop promotion theo quyền"]
-    C -- "Không" --> E["Đánh giá thay đổi khác đang chạy và sắp chạy"]
+    A["SLI / users report degradation"] --> B["Verify impact, scope, and running changes"]
+    B --> C{"Is a promotion expanding blast radius?"}
+    C -- "Yes" --> D["Hold next step / stop promotion per authority"]
+    C -- "No" --> E["Assess other running and upcoming changes"]
     D --> E
-    E --> F{"Cần freeze thay đổi không thiết yếu?"}
-    F -- "Có" --> G["IC xác định phạm vi, owner, checkpoint, exceptions"]
-    F -- "Chưa" --> H["Theo dõi thay đổi liên quan, ghi lý do"]
-    G --> I["Xác minh CI/CD, GitOps, IaC, config, batch và runtime"]
+    E --> F{"Freeze nonessential changes?"}
+    F -- "Yes" --> G["IC sets scope, owner, checkpoint, exceptions"]
+    F -- "Not yet" --> H["Monitor related changes, log rationale"]
+    G --> I["Verify CI/CD, GitOps, IaC, config, batch, and runtime"]
     H --> I
-    I --> J{"Phần đã triển khai đang tiếp tục gây hại?"}
-    J -- "Có" --> K["Đánh giá mitigation an toàn: flag-off / rollback / route / degrade"]
-    J -- "Chưa rõ" --> L["Thu bằng chứng giá trị cao và gọi SME"]
+    I --> J{"Is deployed portion still causing harm?"}
+    J -- "Yes" --> K["Assess safe mitigation: flag-off / rollback / route / degrade"]
+    J -- "Unclear" --> L["Collect high-value evidence and engage SME"]
     L --> K
-    J -- "Không" --> M["Giữ trạng thái ổn định và giám sát"]
-    K --> N["Thao tác có kiểm soát; kiểm chứng trước/sau"]
-    M --> O["Đánh giá restored và điều kiện resume"]
+    J -- "No" --> M["Hold stable state and monitor"]
+    K --> N["Execute controlled action; verify before/after"]
+    M --> O["Evaluate restored and resume criteria"]
     N --> O
-    O --> P["Resume dần hoặc duy trì hold; truyền thông và postmortem"]
+    O --> P["Gradual resume or keep hold; communicate and postmortem"]
 ~~~
 
-**Dừng expansion là ưu tiên thực hành thường gặp**, nhưng không dùng sơ đồ để bỏ qua rủi ro stateful. Nếu job chưa đến điểm có thể dừng an toàn, kỹ sư phụ trách có thể giữ một bước đang chạy tới checkpoint dưới sự điều phối của IC và Data Owner.
+**Halting expansion is a common operational priority**, yet never use the diagram to override stateful risks. If a job has not reached a safe stopping point, the responsible engineer may let an active step finish to a checkpoint under IC and Data Owner coordination.
 
-## 12. Chọn phạm vi dựa trên SLI/SLO, SEV và tác động thật
+## 12. Scoping Based on SLI/SLO, SEV, and Real Impact
 
-Các số đo giúp quyết định *freeze bao rộng, lâu tới đâu và khi nào nới*:
+Measurements help decide *how wide, how long, and when to lift a freeze*:
 
-- **SLI theo hành trình:** người dùng có thanh toán, đăng nhập, tạo đơn hoặc đọc dữ liệu đúng không?
-- **SLO và error budget:** chất lượng lệch khỏi mục tiêu bao nhiêu trong cửa sổ đo, burn rate tăng ra sao?
-- **SEV:** mức huy động/ứng phó theo tiêu chí tổ chức.
-- **Blast radius:** thay đổi có thể tác động tới bao nhiêu dịch vụ, vùng và tenant?
-- **Data integrity risk:** giao dịch trùng, dữ liệu sai, pending không rõ trạng thái.
-- **Traffic/capacity:** khu vực dự phòng có đủ năng lực để chịu sự thay đổi không?
+- **Journey SLIs:** can users pay, log in, place orders, or read data accurately?
+- **SLO and error budget:** how far is quality off target in the window, and how fast is burn rate climbing?
+- **SEV:** mobilization/response tier per organizational criteria.
+- **Blast radius:** how many services, regions, and tenants can the change hit?
+- **Data integrity risk:** duplicate transactions, corrupted data, unknown pending states.
+- **Traffic/capacity:** do standby regions have enough headroom for shifts?
 
-**Burn rate không phải công tắc duy nhất của change freeze.** Một dịch vụ phụ có burn rate cao trên ít yêu cầu có thể cần pause rollout cục bộ; một vụ sai lệch số dư nhỏ về tỷ lệ nhưng lớn về hậu quả có thể cần freeze những đường ghi và thay đổi dữ liệu liên quan.
+**Burn rate is not the sole switch for a change freeze.** An auxiliary service with high burn rate on low traffic might only need a local rollout pause; a balance discrepancy small in percentage yet severe in consequence may require freezing write paths and related data changes.
 
-### 12.1. Ví dụ so sánh hai tình huống
+### 12.1. Comparing Two Scenarios
 
-| Trường hợp | Tín hiệu | Quyết định cân nhắc |
+| Case | Signals | Decision to Consider |
 |---|---|---|
-| Canary giao diện 5% lỗi, rollback rõ, không đổi dữ liệu | Tỷ lệ lỗi ở cohort canary tăng, các nhóm khác khỏe | Pause promotion + flag-off/rollback canary, chưa chắc cần global freeze |
-| Thanh toán có giao dịch trùng, schema đang migration | Dấu hiệu dữ liệu sai, lỗi liên quan DB dùng chung | Đánh giá SEV cao, kiểm soát change ở các luồng ghi, ngăn side effect và xác minh safe checkpoint |
-| Provider bên ngoài suy giảm toàn vùng, nhóm định nâng cấp cluster | SLI nhiều service xấu, provider báo lỗi, capacity căng | Hoãn nâng cấp không thiết yếu để giữ năng lực ứng phó, dù deployment không phải nguyên nhân |
-| Một alert CPU tự phục hồi, không có ảnh hưởng người dùng | SLI, synthetic check và support bình thường, nguồn đo đủ | Triage và theo dõi, chưa nhất thiết freeze |
+| 5% UI canary errors, clear rollback, no data mutation | Error rate elevated in canary cohort; other groups healthy | Pause promotion + flag-off/rollback canary; global freeze likely unnecessary |
+| Duplicate payment transactions while schema migrates | Data corruption signs, errors tied to shared DB | Assess high SEV, lock down write-path changes, prevent side effects, find safe checkpoint |
+| External provider degrades region-wide; team plans cluster upgrade | Multiple service SLIs bad, provider reports errors, tight capacity | Defer nonessential upgrades to preserve response capacity even though deploy is not the cause |
+| Self-recovering CPU alert with zero user impact | SLIs, synthetic checks, and support normal; sufficient telemetry | Triage and watch; freeze likely unnecessary |
 
-## 13. Thực hiện freeze: thay đổi chính sách và xác nhận thực trạng
+## 13. Enforcing a Freeze: Policy Changes and Verifying Actual State
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **IC xác định mục tiêu:** ngăn điều gì lan rộng, giữ điều gì ổn định và bảo vệ phụ thuộc nào.
-2. **Chọn phạm vi:** service, environment, region, pipelines, config classes, database/infra dependencies.
-3. **Đặt thời điểm hiệu lực và checkpoint:** công bố giờ, timezone, người đánh giá và điều kiện kết thúc.
-4. **Gọi owner của các đường thay đổi:** CI/CD, GitOps, IaC, feature flag, data migration, batch và cloud.
-5. **Đưa gate/hold vào hệ thống có quyền kiểm soát:** chỉ dùng phương án đã được kiểm chứng theo công cụ thực.
-6. **Kiểm tra job đang chạy và thay đổi đã có hiệu lực:** không giả định hủy job là revert.
-7. **Xác minh runtime:** version, config revision, route, IAM, DB schema, queue và background tasks trong phạm vi.
-8. **Thiết lập exception path:** có người nhận, người có quyền quyết định và ghi decision log.
-9. **Theo dõi và cập nhật:** thay đổi vào/ra khỏi phạm vi phải có lý do và mốc.
-10. **Xem xét nới freeze:** chỉ khi có bằng chứng và kế hoạch resume được kiểm chứng.
+1. **IC sets objective:** what to stop from spreading, what to stabilize, which dependencies to protect.
+2. **Select scope:** services, environments, regions, pipelines, config classes, database/infra dependencies.
+3. **Set effective time and checkpoint:** announce hour, timezone, reviewer, and exit criteria.
+4. **Engage change-path owners:** CI/CD, GitOps, IaC, feature flags, data migrations, batches, and cloud.
+5. **Apply gates/holds in authorized control systems:** use only options verified against actual tooling.
+6. **Check running jobs and already-effective changes:** do not assume canceling a job reverts state.
+7. **Verify runtime:** versions, config revisions, routes, IAM, DB schema, queues, and background tasks in scope.
+8. **Establish exception path:** named receiver, decision authority, and decision log entry.
+9. **Track and update:** additions/removals from scope must include reasons and timestamps.
+10. **Consider lifting freeze:** only with recovery evidence and a verified resume plan.
 
-### 13.1. “Freeze announced” khác “freeze enforced”
+### 13.1. “Freeze Announced” Differs from “Freeze Enforced”
 
-Có thể phân biệt trạng thái vận hành:
+Operational states can be distinguished:
 
-| Trạng thái | Ý nghĩa | Yêu cầu bằng chứng |
+| State | Meaning | Required Evidence |
 |---|---|---|
-| **Proposed** | Đang đánh giá cần freeze và phạm vi | Impact summary, rủi ro, đề xuất |
-| **Announced** | Đã thông báo chính sách tạm thời | Tin nhắn/incident record và người nhận |
-| **Enforcement in progress** | Các owner đang đưa gate/hold vào công cụ | Danh sách pipelines/controllers và trạng thái |
-| **Enforced within scope** | Đã kiểm tra không còn promotion/change không được phép trong phạm vi | Gate status, audit, job queue, runtime snapshot |
-| **Exception active** | Có thay đổi khẩn đã cho phép | Decision ID, owner, expected signal, stop condition |
-| **Reviewing release** | Đang đánh giá dữ liệu và điều kiện resume | SLI, hậu quả dữ liệu, backlog, test |
-| **Lifted / partially lifted** | Một phần/toàn bộ phạm vi được phép thay đổi trở lại | Quyết định, thời điểm, rollout guardrail, người nhận |
+| **Proposed** | Assessing freeze need and scope | Impact summary, risks, proposal |
+| **Announced** | Temporary policy broadcast | Message/incident record and recipients |
+| **Enforcement in progress** | Owners applying gates/holds in tools | List of pipelines/controllers and status |
+| **Enforced within scope** | Verified no unauthorized promotions/changes remain in scope | Gate status, audit, job queue, runtime snapshot |
+| **Exception active** | Approved emergency change active | Decision ID, owner, expected signal, stop condition |
+| **Reviewing release** | Assessing data and resume conditions | SLIs, data consequences, backlog, tests |
+| **Lifted / partially lifted** | Part or all of scope reopened to changes | Decision, timestamp, rollout guardrails, recipients |
 
-**Không dùng một nhãn “frozen” chung cho mọi thời điểm** nếu còn pipeline chưa có quyền kiểm soát hoặc thao tác ngoài quy trình chưa rõ. Nêu phạm vi và mức chắc chắn.
+**Do not use a single blanket “frozen” label** if uncontrolled pipelines or out-of-band processes remain unclear. State exact scope and confidence.
 
-## 14. Mẫu chính sách tạm thời trong incident record
+## 14. Sample Temporary Policy in the Incident Record
 
 ~~~yaml
-# Ví dụ cấu trúc mô tả, không phải cấu hình có thể chạy trực tiếp.
+# Illustrative structural example, not directly executable configuration.
 incident:
   id: INC-2026-124
   severity: SEV1
@@ -486,222 +486,222 @@ change_hold:
       - "Action owner, verifiable outcome, stop condition"
 ~~~
 
-Mẫu cố ý ghi trạng thái *enforcement_in_progress*, không tuyên bố đã freeze hoàn toàn khi các owner còn đang kiểm tra. Không sao chép tên, tài khoản, secrets hoặc schema ví dụ sang production mà không điều chỉnh theo công cụ và chính sách thật.
+The sample deliberately marks state as *enforcement_in_progress* rather than declaring a full freeze while owners are still checking. Do not copy sample names, accounts, secrets, or schemas to production without adapting to real tools and policies.
 
-### 14.1. Mẫu thông báo nội bộ
+### 14.1. Sample Internal Announcement
 
-> **09:20 (UTC+7) — Tạm hạn chế thay đổi trong INC-2026-124.** Theo điều phối của IC, tạm dừng mở rộng rollout và các phát hành/cấu hình/hạ tầng không thiết yếu có thể ảnh hưởng checkout, payment adapter, orders DB và gateway liên quan tại production. Các owner vui lòng xác nhận trạng thái pipeline, GitOps, IaC, batch/migration đang chạy; không tự hủy thao tác stateful giữa chừng. Biện pháp giảm thiểu, backup và các thay đổi bảo mật khẩn cần được xem xét theo đường ngoại lệ đã công bố. IC sẽ đánh giá lại phạm vi sau cập nhật tác động và dữ liệu lúc 09:40.
+> **09:20 (UTC+7) — Scoped change hold for INC-2026-124.** Per IC coordination, rollout expansion and nonessential releases/configs/infra changes that could affect checkout, payment adapter, orders DB, and related gateways in production are paused. Owners please confirm status of running pipelines, GitOps, IaC, and batches/migrations; do not abort stateful operations mid-flight. Mitigations, backups, and urgent security changes follow the published exception path. IC will reassess scope after the 09:40 impact and data update.
 
-Thông điệp tốt **không** nói “đóng băng tất cả, không ai được làm gì” khi vẫn có quy trình phục hồi và an toàn phải thực hiện.
+A good notice **does not** say “freeze everything, nobody touch anything” when recovery and safety processes still must run.
 
-## 15. Tránh khóa nhầm cơ chế tự phục hồi hoặc bảo vệ hệ thống
+## 15. Avoiding Accidentally Blocking Self-Healing or Protective Mechanisms
 
-Đây là một trong những nguy cơ lớn nhất của freeze thiếu thiết kế.
+This is one of the biggest risks of a poorly designed freeze.
 
-### 15.1. Autoscaling và autohealing
+### 15.1. Autoscaling and Autohealing
 
-Autoscaler có thể tăng replica khi tải cao, thay node lỗi, hoặc chuyển dịch workload theo chính sách. Việc vô hiệu hóa nó có thể khiến capacity tụt hoặc dịch vụ không khôi phục khi node chết. Nhưng nếu autoscaling đang làm nhiều instance mới mở quá nhiều kết nối, **cơ chế cũng có thể khuếch đại quá tải**.
+Autoscalers can add replicas under load, replace failed nodes, or shift workloads per policy. Disabling them can starve capacity or leave dead nodes unreplaced. However, if autoscaling causes new instances to open excessive connections, **the mechanism can also amplify overload**.
 
-Cần quyết định dựa trên:
-- Nguồn tín hiệu của autoscaler có hợp lệ không?
-- Điều kiện nào gây vòng lặp scale–retry–quá tải?
-- Có thể giới hạn maximum/minimum hoặc tốc độ scale thay vì tắt toàn bộ không?
-- Nếu tắt, có người quan sát capacity và giới hạn an toàn không?
-- Khi nào khôi phục cơ chế tự động?
+Base decisions on:
+- Is the autoscaler’s signal source valid?
+- What condition causes a scale–retry–overload loop?
+- Can we cap maximum/minimum bounds or scale rate instead of turning it off completely?
+- If disabled, is someone actively monitoring capacity and safety limits?
+- When will automation be restored?
 
-### 15.2. Certificate/secret rotation và nhiệm vụ bảo mật
+### 15.2. Certificate/Secret Rotation and Security Tasks
 
-Dừng rotation có thể làm chứng chỉ hết hạn, gây sự cố đăng nhập hoặc kết nối khác. Ngược lại, rotate trong incident có thể tăng biến số và làm mất quyền truy cập vào hệ thống phục hồi. Cần đưa rủi ro **của việc hoãn** lên cùng bàn với rủi ro **của việc thay đổi**.
+Stopping rotation can let certificates expire, causing login or connectivity outages. Conversely, rotating during an incident can add variables and break access to recovery systems. Weigh the risk **of delaying** alongside the risk **of changing**.
 
-Các thao tác như thu hồi khóa có dấu hiệu bị lộ hoặc vá lỗ hổng đang bị khai thác có thể không thể chờ tới hết incident; cần Security Lead và thẩm quyền thay đổi cùng quyết định.
+Actions such as revoking compromised keys or patching actively exploited vulnerabilities may not wait until incident end; Security Lead and change authority must decide together.
 
-### 15.3. Backup, replication và monitoring
+### 15.3. Backup, Replication, and Monitoring
 
-Giữ monitoring và backup thường quan trọng hơn việc đạt một bề ngoài “không thay đổi gì”. Tuy nhiên, một tác vụ backup đầy tải trong lúc database suy giảm có thể cần điều chỉnh thời điểm hoặc nguồn lực, với điều kiện đánh giá mất khả năng phục hồi nếu hoãn.
+Keeping monitoring and backups running usually matters more than achieving an appearance of “nothing changing.” However, a heavy backup task during database degradation may need timing or resource throttling, provided you assess recovery-loss risk if delayed.
 
-Không dùng freeze để xóa log, dừng lưu audit hoặc ngăn thu bằng chứng. Nếu chính hệ thống quan sát gây quá tải, cần giảm tác động của nó bằng một quyết định cụ thể, có giới hạn và theo dõi.
+Never use a freeze to wipe logs, stop audit recording, or block evidence gathering. If observability itself causes overload, reduce its load via a specific, bounded, monitored decision.
 
-## 16. Case study: rollout checkout và nhiều thay đổi đang chạy
+## 16. Case Study: Checkout Rollout and Multiple Active Changes
 
-**Kịch bản hoàn toàn giả định:** checkout sử dụng API gateway, orders DB và payment adapter. Một rollout mới đang ở canary 10%. Nhóm nền tảng có job IaC thay đổi capacity được lên lịch, trong khi một migration dữ liệu bắt đầu từ trước. Các con số là minh họa phương pháp, không mô tả sự cố thực.
+**Purely hypothetical scenario:** checkout uses an API gateway, orders DB, and payment adapter. A new rollout sits at 10% canary. Platform has an IaC capacity job scheduled, while a data migration started earlier. Numbers illustrate method, not a real incident.
 
-### 16.1. Timeline và điểm quyết định
+### 16.1. Timeline and Decision Points
 
-| Thời điểm (UTC+7) | Dữ kiện | Hành động hợp lý |
+| Time (UTC+7) | Facts | Reasonable Action |
 |---|---|---|
-| **09:00** | Release checkout v5.4 bắt đầu ở canary 5% | Ghi marker, version, target cohort |
-| **09:05** | Canary tăng 10%; tỷ lệ giao dịch không hoàn tất bắt đầu tăng | Quan sát SLI riêng canary và control |
-| **09:08** | Rollout controller chuẩn bị promotion lên 30% | Giữ promotion theo runbook và quyền, không đợi root cause |
-| **09:11** | Support xác nhận người dùng thấy timeout; SLI canary xấu đáng kể | Khai báo/leo thang theo tiêu chí SEV |
-| **09:13** | IC được chỉ định; phát hiện job IaC capacity sắp bắt đầu lúc 09:20 | Tạm hold job chưa chạy, thông báo platform |
-| **09:15** | Migration dữ liệu đã chạy 35% và chưa có checkpoint dừng an toàn rõ | Không kill tùy tiện; Data Owner kiểm tra phương án drain/complete |
-| **09:18** | IC công bố change hold trong phạm vi checkout và dependencies | Gán owner kiểm tra pipelines, GitOps, DB, feature flags |
-| **09:22** | Runtime xác nhận 10% phiên bản mới còn nhận traffic | Pause chỉ chặn mở rộng; cần giảm hại cho cohort hiện tại |
-| **09:26** | Technical lead kiểm tra backward compatibility, đề xuất flag-off cho nhánh lỗi | Emergency mitigation với expected signal |
-| **09:30** | Flag-off có hiệu lực ở phần lớn canary, lỗi giảm | Đối chiếu cohort và traffic, chú ý TTL |
-| **09:36** | Migration tới checkpoint đã định, dừng trước bước destructive tiếp theo | Ghi trạng thái nhất quán và dữ liệu cần đối soát |
-| **09:42** | Kiểm tra end-to-end ở vùng A/B thành công, các giao dịch mới ổn định | Tiếp tục quan sát đủ thời gian, chưa nới freeze ngay |
-| **09:54** | SLI và hành trình ổn định, một số giao dịch pending có owner | IC xem xét restored với phạm vi rõ |
-| **10:10** | Quyết định chỉ mở lại batch an toàn, giữ hold rollout v5.4 | Resume từng phần, chờ kết luận lỗi và guardrail |
-| **Ngày sau** | Diễn tập lại canary guardrail, migration checkpoint và freeze automation | Cập nhật runbook, postmortem, action items |
+| **09:00** | Release checkout v5.4 starts at 5% canary | Log marker, version, target cohort |
+| **09:05** | Canary increases to 10%; incomplete transaction rate begins rising | Monitor separate canary and control SLIs |
+| **09:08** | Rollout controller prepares promotion to 30% | Hold next step per runbook and authority; do not wait for root cause |
+| **09:11** | Support confirms users see timeouts; canary SLI significantly degraded | Declare/escalate per SEV criteria |
+| **09:13** | IC assigned; discovers IaC capacity job scheduled at 09:20 | Hold unstarted job; notify platform |
+| **09:15** | Data migration is at 35% without a clear safe stop checkpoint | Do not kill arbitrarily; Data Owner checks drain/complete options |
+| **09:18** | IC declares change hold for checkout and dependencies | Assign owners to check pipelines, GitOps, DB, feature flags |
+| **09:22** | Runtime confirms 10% new version still receives traffic | Pause only blocks expansion; current cohort needs harm reduction |
+| **09:26** | Technical lead checks backward compatibility, proposes flag-off for faulty branch | Emergency mitigation with expected signal |
+| **09:30** | Flag-off effective across most of canary; errors drop | Verify cohort and traffic; watch TTL |
+| **09:36** | Migration reaches defined checkpoint, pauses before next destructive step | Record consistent state and data needing reconciliation |
+| **09:42** | End-to-end checks pass in regions A/B; new transactions stabilize | Continue observing sufficiently; do not lift freeze immediately |
+| **09:54** | SLIs and journeys stable; some pending transactions have owners | IC considers restored with clear scope |
+| **10:10** | Decides to reopen only safe batches, keeping v5.4 rollout on hold | Partial resume while awaiting bug root cause and guardrails |
+| **Next day** | Re-drill canary guardrails, migration checkpoints, and freeze automation | Update runbooks, postmortem, action items |
 
-Thời điểm impact start có thể sớm hơn lúc alert. Mỗi hành động phải có bằng chứng **đã có hiệu lực thực tế**, không suy từ việc người thực hiện nhấn nút.
+Impact start may precede the alert. Every action requires evidence of **actual runtime effect**, not inference from clicking a button.
 
-### 16.2. Phân tích điều gì quan trọng
+### 16.2. Analyzing What Matters
 
-**09:08 – Pause sớm:** chưa cần biết root cause mới được ngăn rollout từ 10% lên 30%. Mục tiêu là không tăng số người chịu tác động trong khi đánh giá.
+**09:08 – Early pause:** you do not need root cause to block rollout from 10% to 30%. The goal is keeping affected user counts from climbing while evaluating.
 
-**09:15 – Không kill migration mù quáng:** job đã thực hiện một phần. Cần Data Owner xác định checkpoint để không làm dữ liệu không nhất quán.
+**09:15 – Do not blindly kill migration:** the job already made partial changes. The Data Owner must identify a checkpoint to prevent inconsistent data.
 
-**09:22 – Pause chưa giải quyết canary:** người dùng ở 10% vẫn đang gặp lỗi, nên cần mitigation riêng. Nếu có thể flag-off an toàn, đó là một emergency change **được phép thực hiện trong hold**.
+**09:22 – Pause did not fix canary:** users in the 10% cohort are still failing, so separate mitigation is needed. If flag-off is safe, that is an emergency change **permitted under the hold**.
 
-**09:42 – Hành trình mới khỏe chưa phải mọi hậu quả xong:** giao dịch pending cần đối soát; trạng thái rollout v5.4 vẫn chưa được chứng minh an toàn.
+**09:42 – Healthy new journeys do not finish all consequences:** pending transactions need reconciliation; v5.4 rollout safety remains unproven.
 
-**10:10 – Partial resume:** mở lại batch không gây rủi ro và đã kiểm chứng không đồng nghĩa tiếp tục rollout phiên bản nghi vấn.
+**10:10 – Partial resume:** reopening low-risk verified batches does not mean resuming the suspect release rollout.
 
-### 16.3. Một phản ví dụ: khi pause trở thành điểm nghẽn
+### 16.3. A Counter-Example: When Pause Becomes a Bottleneck
 
-Giả sử đội ban hành “cấm mọi thay đổi” rồi chặn cả rollback hợp lệ, trong khi canary 10% vẫn lỗi. Khi ấy freeze đã **làm trái mục tiêu bảo vệ người dùng**. Quy trình ngoại lệ phải cho phép đường mitigation nhanh, rõ quyền và đủ kiểm chứng, thay vì yêu cầu mọi người chờ hết incident.
+Suppose a team issues “ban all changes” and blocks a valid rollback while the 10% canary keeps failing. Here the freeze **worked against user protection**. Exception workflows must allow fast, authorized, well-verified mitigation paths rather than forcing everyone to wait out the incident.
 
-## 17. Case study bổ sung: hủy IaC apply giữa chừng
+## 17. Additional Case Study: Canceling an IaC Apply Mid-Flight
 
-Một thay đổi IaC đang cập nhật chính sách mạng và routing cho hai cluster. Trong lúc apply, service đăng nhập bắt đầu lỗi; kỹ sư lập tức bấm “Cancel”. Pipeline báo “canceled”, nhưng một phần route mới đã được áp dụng, một phần rule cũ vẫn tồn tại.
+An IaC change is updating network policies and routing for two clusters. Mid-apply, the login service starts failing; an engineer immediately clicks “Cancel.” The pipeline reports “canceled,” yet part of the new routes applied while old rules still remain.
 
-**Bài học:**
+**Lessons:**
 
-1. “Canceled” là trạng thái job, không phải trạng thái hạ tầng.
-2. Người thực hiện cần đánh giá resource nào đã được provider chấp nhận, resource nào còn pending.
-3. Không khởi chạy apply ngược ngay nếu state representation và runtime chưa được đối chiếu.
-4. Cần một người có quyền và hiểu hạ tầng chỉ đạo reconciliation/restore đến trạng thái ổn định.
-5. Kiểm chứng bằng kết nối thực, DNS/route, quyền và hành trình người dùng.
-6. Incident record phải ghi **change plan, apply event, cancellation event, observed state và biện pháp khôi phục**.
-7. Postmortem cần xem khả năng canary IaC, split operations, checkpoint hoặc guardrail trước khi áp dụng phạm vi lớn.
+1. “Canceled” is a job status, not an infrastructure state.
+2. Operators must assess which resources the provider accepted and which remain pending.
+3. Do not launch a reverse apply immediately before reconciling state representation and runtime.
+4. Engage someone with authority and infra knowledge to guide reconciliation/restoration to a stable state.
+5. Verify via real connectivity, DNS/routes, permissions, and user journeys.
+6. The incident record must log **change plan, apply event, cancellation event, observed state, and recovery action**.
+7. Postmortem should examine IaC canaries, split operations, checkpoints, or guardrails before broad applies.
 
-Đây là lý do runbook freeze phải phân biệt **cancel queued job** với **abort in-progress stateful operation**.
+This is why freeze runbooks must separate **cancel queued job** from **abort in-progress stateful operation**.
 
-## 18. Kiểm tra freeze có thật sự thực thi
+## 18. Verifying the Freeze Is Actually Enforced
 
-Một bảng xác nhận ngắn có thể dùng ngay sau khi công bố:
+A brief confirmation table can be used right after announcement:
 
-| Bề mặt kiểm soát | Cần xác minh | Chủ sở hữu |
+| Control Surface | What to Verify | Owner |
 |---|---|---|
-| **Release pipeline** | Promotion gate bật, job queue xử lý, các stage đang chạy đã được phân loại | Release owner |
-| **GitOps** | Sync có bị ảnh hưởng không, desired/runtime revision có đứng yên theo scope không | Platform owner |
-| **IaC** | Không có apply ngoài ngoại lệ; apply đang chạy đã kiểm tra safe point | Infrastructure owner |
-| **Feature flag/config** | Không có mở rộng targeting không được phép; effective revision đã kiểm tra | Configuration owner |
-| **Database/schema** | Migration đang chạy có kế hoạch hoàn tất checkpoint hoặc dừng an toàn | Data Owner |
-| **Batch/queue** | Backfill/scheduled jobs được phân loại; backlog và deadline được giám sát | Job owner |
-| **External/provider** | Có thay đổi phụ thuộc hoặc maintenance đã lên lịch? Có liên hệ chủ sở hữu? | Service owner/liaison |
-| **Break-glass/manual path** | Người có quyền hiểu phạm vi freeze và cách ghi emergency change | Change authority |
-| **Observability** | Change markers và SLI/telemetry tiếp tục hoạt động | SRE/Observability |
+| **Release pipeline** | Promotion gates active, job queue handled, running stages classified | Release owner |
+| **GitOps** | Sync status accounted for, desired/runtime revisions steady in scope | Platform owner |
+| **IaC** | No non-exception applies; active applies checked for safe point | Infrastructure owner |
+| **Feature flag/config** | No unauthorized targeting expansion; effective revisions checked | Configuration owner |
+| **Database/schema** | Running migrations have checkpoint completion or safe pause plan | Data Owner |
+| **Batch/queue** | Backfills/scheduled jobs classified; backlog and deadlines monitored | Job owner |
+| **External/provider** | Any scheduled dependency changes or maintenance? Contacted owners? | Service owner/liaison |
+| **Break-glass/manual path** | Privileged personnel know freeze scope and how to log emergency changes | Change authority |
+| **Observability** | Change markers and SLI/telemetry remain active | SRE/Observability |
 
-### 18.1. Báo cáo trạng thái có ngữ cảnh
+### 18.1. Contextual Status Reporting
 
-Không nói “đã dừng mọi deployment” nếu chưa biết GitOps/console và job đang chạy. Nói cụ thể hơn:
+Do not say “all deployments stopped” without knowing GitOps/console and active jobs. Be specific:
 
-> Production promotion của checkout đã bị giữ từ 09:18; release owner xác nhận không có job deploy mới được chạy trong pipeline này. GitOps và migration đang được platform/data owner kiểm tra; thao tác restore đã được ngoại lệ theo quyết định DEC-06. Chưa tuyên bố freeze enforced trên các bề mặt chưa xác nhận.
+> Checkout production promotion has been held since 09:18; release owner confirms no new deploy jobs running in this pipeline. GitOps and migration are being checked by platform/data owners; restore action exempted under DEC-06. Freeze not yet declared enforced on unverified surfaces.
 
-Một trạng thái chính xác nhưng chưa hoàn chỉnh giúp IC ra quyết định tốt hơn một nhãn “xanh” không có căn cứ.
+An accurate partial status serves IC decision-making better than an unfounded “green” label.
 
-## 19. Giám sát khi freeze đang có hiệu lực
+## 19. Monitoring While a Freeze Is Active
 
-Freeze không làm dịch vụ tự phục hồi. Sau khi kiểm soát thay đổi mới, đội tiếp tục quan sát:
+A freeze does not heal a service on its own. After controlling new changes, continue observing:
 
-- **SLI trải nghiệm người dùng** theo vùng, tenant, version, good/bad events, lượng traffic.
-- **Error budget và burn rate** khi phù hợp với mục tiêu độ tin cậy.
-- **Mức tiêu hao tài nguyên:** DB connections, queue age, retries, saturation, capacity.
-- **Sự dịch chuyển lưu lượng:** load balancer, DNS, gateway, cohort và vùng dự phòng.
-- **Trạng thái rollout/config:** revision thực, pipeline gate, feature flag targeting.
-- **Hậu quả dữ liệu:** pending transactions, job chưa hoàn tất, bản ghi cần reconciliation.
-- **Các thay đổi trong danh sách ngoại lệ:** đã thực hiện gì, hiệu quả/side effect và trạng thái.
-- **Thay đổi ngoài dự kiến:** automated reconciliation, scheduled jobs, provider status.
+- **User-experience SLIs** by region, tenant, version, good/bad events, and traffic volume.
+- **Error budget and burn rate** where aligned with reliability targets.
+- **Resource saturation:** DB connections, queue age, retries, saturation, capacity.
+- **Traffic shifts:** load balancer, DNS, gateway, cohorts, and standby regions.
+- **Rollout/config state:** actual revisions, pipeline gates, feature flag targeting.
+- **Data consequences:** pending transactions, incomplete jobs, records needing reconciliation.
+- **Exception changes:** what ran, effectiveness/side effects, and state.
+- **Unexpected changes:** automated reconciliation, scheduled jobs, provider status.
 
-### 19.1. Nguy cơ méo chỉ số
+### 19.1. Risk of Metric Distortion
 
-Sau khi dừng rollout, metric tổng thể có thể cải thiện vì traffic chuyển đi, không phải lỗi đã hết. Hoặc canary tiếp tục có lỗi nhưng tỷ trọng nhỏ nên SLI toàn cầu vẫn đạt. Vì thế, xem **mẫu số, lưu lượng và cohort**. Nếu hệ thống đo không có dữ liệu hoặc exporter hỏng, không được coi là “100% thành công”; cần nguồn đo khác như client, ingress, synthetic check, ticket và đối soát nghiệp vụ.
+After halting a rollout, overall metrics may improve because traffic shifted away, not because errors disappeared. Or the canary keeps failing while its small share lets global SLIs pass. Always check **denominators, traffic, and cohorts**. If telemetry has no data or an exporter broke, never call it “100% success”; use alternative sources like clients, ingress, synthetic checks, tickets, and business reconciliation.
 
-### 19.2. Đặt thời điểm đánh giá lại
+### 19.2. Setting Reassessment Checkpoints
 
-IC nên định kỳ hỏi:
+The IC should periodically ask:
 
-1. Phạm vi freeze hiện vẫn phù hợp với phạm vi lỗi không?
-2. Hành trình người dùng đã giảm tác động chưa?
-3. Có thay đổi nào bị hoãn đang trở thành rủi ro nếu tiếp tục chờ không?
-4. Có exception nào đang tạo tác động mới hoặc chưa được kiểm chứng?
-5. Công cụ kiểm soát và audit vẫn hoạt động như dự tính không?
-6. Có dữ liệu mới để nới, giữ hoặc tăng phạm vi không?
+1. Does the current freeze scope still fit the failure scope?
+2. Has user impact decreased on key journeys?
+3. Are any deferred changes becoming risky if held longer?
+4. Are any active exceptions creating new impact or lacking verification?
+5. Are controls and audits still working as intended?
+6. Is there new evidence to narrow, maintain, or expand scope?
 
-Độ thường xuyên phụ thuộc SEV và hệ thống; không có chu kỳ cố định dùng chung.
+Frequency depends on SEV and system; there is no universal fixed interval.
 
-## 20. Tiêu chí nới freeze và tiếp tục rollout
+## 20. Criteria for Lifting a Freeze and Resuming Rollouts
 
-**Không tự động tiếp tục chỉ vì alert chuyển xanh**. Resume là một quyết định thay đổi có kiểm soát, không phải tác dụng phụ của việc đóng incident.
+**Do not resume automatically just because an alert turned green.** Resuming is a controlled change decision, not a side effect of closing an incident.
 
-Một bảng tiêu chí phù hợp:
+A suitable criteria table:
 
-| Trục kiểm chứng | Câu hỏi phải trả lời |
+| Verification Axis | Question to Answer |
 |---|---|
-| **Tác động hiện tại** | Hành trình quan trọng và SLI theo phân đoạn đã trở lại mức chấp nhận, ổn định đủ lâu chưa? |
-| **Chất lượng dữ liệu** | Có giao dịch pending, sai lệch hoặc nguy cơ mất/trùng dữ liệu chưa được phân loại? Có owner và giới hạn? |
-| **Nguồn lỗi nghi vấn** | Phiên bản/cấu hình/đường xử lý từng bị nghi vấn đã được sửa, vô hiệu hóa hoặc hạn chế? |
-| **Khả năng quan sát** | Telemetry, synthetic checks và guardrail có bắt được lỗi cần phát hiện không? |
-| **Năng lực phục hồi** | Rollback, flag-off, failover hoặc môi trường dự phòng còn sẵn sàng và đã kiểm thử theo phạm vi? |
-| **Backlog thay đổi** | Những thay đổi hoãn có xung đột/tương tác hay phụ thuộc theo thứ tự? |
-| **Quyền quyết định** | IC/service owner/change authority theo chính sách đã phê duyệt nới phạm vi nào? |
-| **Kế hoạch canary** | Mở lại từng bước ra sao, thời gian quan sát, stop condition và người theo dõi là ai? |
-| **Truyền thông** | Các đội và khách hàng cần thông tin gì về trạng thái phục hồi/giới hạn còn lại? |
+| **Current impact** | Have critical journeys and segmented SLIs returned to acceptable levels and held steady long enough? |
+| **Data quality** | Are pending, mismatched, or loss/duplication-risk transactions classified with owners and bounds? |
+| **Suspected fault source** | Has the suspect version/config/code path been fixed, disabled, or constrained? |
+| **Observability** | Can telemetry, synthetic checks, and guardrails catch errors that need detection? |
+| **Recovery capability** | Are rollback, flag-off, failover, or standby capacity ready and tested within scope? |
+| **Change backlog** | Do deferred changes conflict, interact, or have ordering dependencies? |
+| **Decision authority** | Which scope expansion have IC/service owner/change authority approved per policy? |
+| **Canary plan** | How will staged reopening proceed, with what observation time, stop conditions, and monitors? |
+| **Communication** | What do teams and customers need to know about recovery status and remaining limits? |
 
-### 20.1. Tiếp tục từng phần, không xả toàn bộ hàng đợi
+### 20.1. Partial Resumption, Not Flushing the Entire Queue
 
-Một freeze kéo dài có thể tích lũy nhiều thay đổi:
+A long freeze can accumulate many queued changes:
 
-- Các bản release dựa trên schema hoặc API đã không còn đúng.
-- Nhiều hotfix có thể mâu thuẫn hoặc chồng diff.
-- Test artifact có thể đã cũ so với môi trường.
-- Quota/capacity dự phòng thay đổi.
-- Một chứng chỉ sắp hết hạn hoặc lịch bảo trì bắt buộc mới xuất hiện.
+- Releases built against schemas or APIs may now be stale.
+- Multiple hotfixes may conflict or overlap diffs.
+- Test artifacts may be outdated relative to the environment.
+- Standby quotas/capacity may have shifted.
+- Expiring certificates or mandatory maintenance may have surfaced.
 
-Vì vậy, trước resume:
+Therefore, before resuming:
 
-1. **Kiểm kê và phân loại** backlog change.
-2. **Revalidate** thay đổi theo trạng thái dịch vụ và phụ thuộc hiện tại.
-3. **Sắp thứ tự** dựa trên rủi ro, phụ thuộc, tác động người dùng.
-4. **Mở từng cohort/canary**, có giám sát SLI và khả năng dừng.
-5. **Không gộp nhiều thay đổi chưa kiểm chứng** để “bắt kịp tiến độ”.
-6. **Ghi rõ phần còn giữ hold** nếu chưa đủ điều kiện.
+1. **Inventory and classify** the change backlog.
+2. **Revalidate** changes against current service and dependency states.
+3. **Sequence** by risk, dependencies, and user impact.
+4. **Open one cohort/canary at a time** with SLI monitoring and stop capability.
+5. **Do not bundle unverified changes** to “catch up on schedule.”
+6. **Explicitly document what stays on hold** if criteria are unmet.
 
-### 20.2. Đóng incident không tự động mở hết change freeze
+### 20.2. Closing an Incident Does Not Automatically Lift All Change Freezes
 
-Incident có thể được công bố restored vì giao dịch mới ổn định, nhưng root cause của bản phát hành v5.4 chưa được sửa. IC có thể phối hợp quyết định **nới hold cho các change an toàn** nhưng giữ release cụ thể chưa qua guardrail. Phân biệt:
+An incident may be declared restored because new transactions are stable, yet the root cause of release v5.4 remains unfixed. The IC can coordinate **lifting the hold on safe changes** while keeping the unguarded release blocked. Distinguish:
 
-- **Restored:** dịch vụ hiện đã hoạt động đúng theo phạm vi được công bố.
-- **Hold lifted:** một tập thay đổi được phép tiếp tục theo policy.
-- **Rollout resumed:** một kế hoạch release cụ thể được triển khai tiếp, thường phải qua kiểm thử và canary mới.
-- **Permanent fix validated:** cơ chế lỗi và phòng vệ dài hạn đã được sửa và kiểm chứng.
+- **Restored:** service now operates properly within the declared scope.
+- **Hold lifted:** a set of changes is allowed to proceed per policy.
+- **Rollout resumed:** a specific release plan resumes deployment, typically requiring fresh tests and canarying.
+- **Permanent fix validated:** underlying failure mechanism and long-term defenses are fixed and verified.
 
-Bốn mốc này có thể xảy ra ở những thời điểm khác nhau.
+These four milestones can happen at different times.
 
-## 21. Truyền thông nội bộ và bên ngoài
+## 21. Internal and External Communications
 
-### 21.1. Thông điệp cho các nhóm kỹ thuật
+### 21.1. Message for Technical Teams
 
-Một thông báo tốt gồm phạm vi, loại thay đổi bị hold, trạng thái áp dụng, exception path, thời điểm review và đầu mối liên hệ:
+A solid notice includes scope, held change types, enforcement status, exception path, review time, and point of contact:
 
-> **09:20 — Change hold có phạm vi.** Tạm ngừng promotion checkout và các thay đổi code/config/infra không thiết yếu ảnh hưởng checkout, payment adapter và orders DB ở production. Đây là biện pháp hạn chế rủi ro trong INC-2026-124; chưa phải kết luận về nguyên nhân. Các chủ pipeline, GitOps, IaC và migration vui lòng xác nhận trạng thái job đang chạy; không hủy tiến trình stateful nếu chưa đánh giá checkpoint. Emergency mitigation hoặc xử lý bảo mật khẩn được xét theo đường ngoại lệ với IC và thẩm quyền liên quan. Cập nhật quyết định tiếp lúc 09:40.
+> **09:20 — Scoped change hold.** Checkout promotion and nonessential code/config/infra changes affecting checkout, payment adapter, and orders DB in production are paused. This is a risk-control measure for INC-2026-124; it is not yet a conclusion on root cause. Pipeline, GitOps, IaC, and migration owners please confirm running job states; do not abort stateful processes without assessing checkpoints. Emergency mitigations or urgent security work go through the exception path with IC and relevant authority. Next decision update at 09:40.
 
-### 21.2. Thông điệp cho người dùng
+### 21.2. Message for Users
 
-Người dùng thường cần biết **chức năng nào đang lỗi, điều đã được xác nhận, chúng ta đang làm gì để giảm hại, hướng dẫn an toàn và mốc cập nhật tiếp**. Không nhất thiết mô tả “đã freeze deployments” nếu thông tin đó không giúp họ ra quyết định.
+Users generally need to know **what functionality is impaired, what is confirmed, what we are doing to reduce harm, safety guidance, and the next update time**. You do not need to say “deployments are frozen” unless it helps them decide what to do.
 
-> **09:25 — Đang xử lý.** Chúng tôi đã xác nhận một phần người dùng gặp lỗi khi hoàn tất thanh toán. Đội kỹ thuật đã giới hạn phạm vi những thay đổi đang triển khai và đang thực hiện biện pháp khôi phục an toàn. Một số giao dịch có trạng thái chưa rõ đang được kiểm tra; nếu gặp tình huống này, vui lòng xác minh trạng thái qua kênh hỗ trợ trước khi gửi lại cùng yêu cầu. Chúng tôi sẽ cập nhật tiếp vào 09:40.
+> **09:25 — Investigating.** We confirmed some users are experiencing errors completing payments. Engineering has constrained ongoing deployment scope and is executing safe recovery steps. Some transactions with unclear status are under review; if affected, please verify transaction status through support channels before resubmitting the same request. Next update at 09:40.
 
-Hướng dẫn retry cần được chủ nghiệp vụ xác minh phù hợp với hệ thống thực. Tránh hứa ETA restored khi chưa có bằng chứng, tránh quy lỗi cho người/đội vừa deploy chỉ vì thời gian gần incident.
+Retry guidance must be verified by business owners against the real system. Avoid promising unverified restoration ETAs, and avoid blaming the recently deploying team just because of timing proximity.
 
-### 21.3. Nếu freeze gây tác động phụ
+### 21.3. If the Freeze Causes Secondary Impact
 
-Ví dụ việc tạm dừng một batch làm báo cáo cập nhật chậm, communications lead cần nêu **hạn chế phụ được xác nhận** thay vì giữ im lặng. Những hậu quả do biện pháp khôi phục vẫn là tác động người dùng cần đo và quản lý.
+For example, pausing a batch delays report updates; the communications lead must state **the confirmed secondary limitation** rather than staying silent. Consequences caused by recovery measures are still user impacts to measure and manage.
 
-## 22. Mẫu decision log cho pause và emergency exception
+## 22. Sample Decision Log for Pause and Emergency Exception
 
 ~~~text
 INCIDENT CHANGE DECISION
@@ -747,9 +747,9 @@ Stop/revise hold if: critical protective automation would be harmed,
   scope changes, or a safer alternative is verified
 ~~~
 
-Một decision log ngắn có thể được chuẩn hóa để dùng giữa các incident. **Tên người và hệ thống thực phải được điền từ dữ liệu đã xác minh**; không đưa secret, token, giá trị thanh toán hoặc thông tin nhạy cảm vào kênh chung.
+A short decision log can be standardized across incidents. **Real people and system names must come from verified data**; never put secrets, tokens, payment values, or sensitive information in shared channels.
 
-## 23. Runbook tổng hợp: pause rollout và nonessential changes
+## 23. Comprehensive Runbook: Pausing Rollouts and Nonessential Changes
 
 ~~~text
 RUNBOOK: Control rollout and nonessential changes during incidents
@@ -812,185 +812,185 @@ STEP 8 — LEARN
 - Track action items with owner, deadline and proof of effectiveness
 ~~~
 
-Đây là **khung vận hành**, không phải script thực thi. Mọi lệnh/công cụ cần được đội sở hữu hệ thống kiểm chứng và cấp quyền. Không sao chép thao tác hủy job, stop controller hoặc restore dữ liệu từ môi trường khác mà chưa hiểu ngữ nghĩa.
+This is an **operational framework**, not an execution script. Every command/tool must be validated and authorized by the owning team. Never copy job-cancel, controller-stop, or data-restore operations from another environment without understanding their semantics.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách thực hành tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Nhấn Pause rồi nghĩ 100% người dùng đã hết lỗi | Canary vẫn đang phục vụ và gây hại | Kiểm tra runtime exposure, giảm thiểu phần đã rollout |
-| Freeze toàn công ty mà không xác định scope | Chặn change khẩn, tăng backlog và người dùng vẫn lỗi | Freeze theo dịch vụ, dependency, type và checkpoint |
-| Hủy migration/IaC giữa chừng vì muốn “đứng yên” | Trạng thái từng phần, dữ liệu hoặc mạng không nhất quán | Đánh giá safe checkpoint và observed state với owner |
-| Chặn mọi automation, cả backup và autoscaling | Tạo rủi ro capacity/dữ liệu/bảo mật | Xem riêng từng cơ chế bảo vệ và exception |
-| Không kiểm tra GitOps/controller | Cấu hình có thể tự quay về bản lỗi | Quản lý desired state, sync và runtime thực |
-| Chỉ thông báo trên chat mà không thiết lập gate | Pipeline khác vẫn phát hành | Xác nhận enforcement trên từng bề mặt |
-| Để nhiều nhóm rollback/đổi route cùng lúc | Khó phân biệt tác dụng và tăng rủi ro | Một nguồn quyết định chung, owner và expected signal |
-| Không có emergency exception | Không thể giảm tác động khi cần | Đường phê duyệt khẩn nhanh, có điều kiện an toàn |
-| Không đặt checkpoint hoặc exit criteria | Freeze kéo dài, khó quản trị | Mốc đánh giá và tiêu chí nới bằng SLI, dữ liệu, guardrail |
-| Resume tất cả queued changes cùng lúc | Tạo đợt thay đổi lớn, xung đột và incident mới | Revalidate, sắp thứ tự, mở dần bằng canary |
-| Coi SLI toàn hệ thống xanh là hết lỗi | Nhóm canary/tenant có thể vẫn lỗi | Đo theo cohort, traffic và hành trình |
-| Quy trách nhiệm cho người deploy gần nhất | Bỏ lỡ điều kiện hệ thống và rào chắn yếu | Postmortem đa yếu tố, blameless nhưng có owner cải tiến |
+| Clicking Pause and thinking 100% of users stopped failing | Canary still serves and causes harm | Check runtime exposure; mitigate already-rolled-out portion |
+| Company-wide freeze without scoping | Blocks urgent changes, grows backlog, users still fail | Scope freeze by service, dependency, type, and checkpoint |
+| Aborting migration/IaC mid-flight to “stand still” | Partial state; inconsistent data or networking | Assess safe checkpoints and observed state with owners |
+| Blocking all automation, including backups and autoscaling | Creates capacity/data/security risks | Review protective mechanisms and exceptions individually |
+| Ignoring GitOps/controllers | Config auto-reverts back to faulty version | Manage desired state, sync, and actual runtime |
+| Announcing in chat only without setting gates | Other pipelines continue releasing | Confirm enforcement across every surface |
+| Letting multiple teams roll back/reroute simultaneously | Hard to isolate effects and raises risk | One shared decision source, owner, and expected signal |
+| No emergency exception path | Cannot mitigate harm when needed | Fast emergency approval flow with safety conditions |
+| No checkpoint or exit criteria | Freeze drags on, hard to govern | Review milestones and lift criteria via SLIs, data, guardrails |
+| Resuming all queued changes at once | Causes massive change batch, conflicts, and new incident | Revalidate, sequence, reopen gradually with canaries |
+| Treating global green SLI as zero errors | Canary/tenant cohorts may still fail | Measure by cohort, traffic, and journey |
+| Blaming the most recent deployer | Misses system conditions and weak guardrails | Multi-factor blameless postmortem with improvement owners |
 
-## 25. Diễn tập: thay đổi vẫn chạy trong lúc freeze được công bố
+## 25. Drill: Changes Keep Running While a Freeze Is Announced
 
-Một bài tabletop hoặc game day nên kiểm tra **khả năng thực thi thực tế**, không chỉ khả năng đọc quy định.
+A tabletop or game day should test **practical execution**, not just policy reading.
 
-### 25.1. Sáu lượt diễn tập
+### 25.1. Six Drill Turns
 
-**Lượt 1 — SLI xấu ở canary.** Nhóm phát hiện checkout thất bại tại 10% người dùng nhận bản mới. Nhiệm vụ: xác định điều kiện pause và ai có quyền, không chờ root cause để chặn mở rộng.
+**Turn 1 — Bad canary SLI:** Team detects checkout failures in 10% of users on the new version. Task: determine pause conditions and authority without waiting for root cause to block expansion.
 
-**Lượt 2 — Pipeline đã pause nhưng canary vẫn lỗi.** Nhiệm vụ: đề xuất biện pháp giảm thiểu cho cohort hiện hữu, đồng thời giữ bằng chứng deployment và cấu hình.
+**Turn 2 — Pipeline paused but canary still fails:** Task: propose mitigation for the existing cohort while preserving deployment and config evidence.
 
-**Lượt 3 — Migration đang ở 35%.** Người điều phối thông báo migration không có atomic rollback. Nhiệm vụ: gọi Data Owner, tìm safe checkpoint và ngăn bước destructive tiếp theo nếu cần.
+**Turn 3 — Migration at 35%:** Facilitator informs team the migration has no atomic rollback. Task: engage Data Owner, find a safe checkpoint, and block subsequent destructive steps if needed.
 
-**Lượt 4 — GitOps tự khôi phục trạng thái không mong muốn.** Một engineer sửa tay routing nhưng controller reconcile về Git. Nhiệm vụ: quản lý desired state và phối hợp owner thay vì sửa đi sửa lại.
+**Turn 4 — GitOps restores unwanted state:** An engineer manually edits routing, but the controller reconciles back to Git. Task: manage desired state and coordinate with owners instead of repeatedly fighting the controller.
 
-**Lượt 5 — Exception khẩn.** Chứng chỉ thanh toán sắp hết hạn, nhưng change freeze chưa có ngoại lệ. Nhiệm vụ: quyết định dựa trên hậu quả của việc hoãn, kiểm tra thẩm quyền, test và thông tin cho IC.
+**Turn 5 — Emergency exception:** A payment certificate expires soon, yet the freeze has no exception yet. Task: decide based on delay consequences, check authority, tests, and inform the IC.
 
-**Lượt 6 — Restored nhưng backlog change lớn.** SLI luồng mới bình thường, còn pending transactions và sáu release đang chờ. Nhiệm vụ: chọn tiêu chí nới một phần, sắp thứ tự release và bàn giao đối soát.
+**Turn 6 — Restored with large change backlog:** New-flow SLIs are normal, while pending transactions and six queued releases remain. Task: pick partial lift criteria, sequence releases, and hand off reconciliation.
 
-### 25.2. Tiêu chí chấm diễn tập
+### 25.2. Drill Grading Criteria
 
-| Năng lực | Bằng chứng đạt |
+| Capability | Passing Evidence |
 |---|---|
-| **Speed** | Promotion được chặn kịp trước khi mở rộng; không chờ phân tích root cause không cần thiết |
-| **Safety** | Không kill migration hoặc replay giao dịch thiếu kiểm chứng |
-| **Enforcement** | Kiểm tra pipeline, controller và runtime, không chỉ nhắn thông báo |
-| **Scope** | Đủ bảo vệ các dependency liên quan nhưng không đóng băng quá rộng |
-| **Exceptions** | Emergency mitigation/security action có chủ sở hữu, thẩm quyền và phép thử |
-| **Coordination** | IC, technical lead, release/platform/data owner và comms chia vai rõ |
-| **Recovery** | Xác minh SLI, hành trình, dữ liệu và trạng thái tồn đọng |
-| **Resume** | Revalidate backlog thay đổi và mở dần bằng guardrail |
-| **Learning** | Action items có chủ sở hữu, mốc và cách kiểm chứng lại |
+| **Speed** | Promotion blocked promptly before expansion; no unnecessary wait for root cause |
+| **Safety** | No arbitrary migration kills or unverified transaction replays |
+| **Enforcement** | Checks pipelines, controllers, and runtime rather than just posting a notice |
+| **Scope** | Protects relevant dependencies without freezing overly broadly |
+| **Exceptions** | Emergency mitigation/security actions have owner, authority, and tests |
+| **Coordination** | Clear split among IC, technical lead, release/platform/data owners, and comms |
+| **Recovery** | Verifies SLIs, traffic, journeys, data, and backlog status |
+| **Resume** | Revalidates change backlog and reopens gradually with guardrails |
+| **Learning** | Action items have owners, deadlines, and re-verification methods |
 
-Diễn tập thực trên production có thể gây tác động thật; cần phạm vi, quyền phê duyệt, phương án dừng và kiểm soát an toàn tương ứng. Có thể bắt đầu từ tabletop/môi trường cô lập rồi tăng độ thực tế sau khi kiểm tra đủ.
+Live drills in production can cause real impact; require matching scope, approval authority, stop plans, and safety controls. You can start with tabletops/isolated environments and increase realism after adequate checks.
 
-## 26. Bài tập tự đánh giá có gợi ý giải
+## 26. Self-Assessment Exercises with Suggested Solutions
 
-### Bài A — Pause có đủ chưa?
+### Exercise A — Is Pause Enough?
 
-Rollout ứng dụng tới 20% traffic; SLI cohort này suy giảm. Bạn pause promotion nhưng lỗi vẫn duy trì ở 20%.
+App rollout reaches 20% traffic; this cohort’s SLI degrades. You pause promotion, yet errors hold steady at 20%.
 
-**Câu hỏi:** Vì sao? Cần bước gì tiếp?
+**Question:** Why, and what comes next?
 
-**Gợi ý:** Pause ngăn tăng exposure, không loại bỏ instance/code đã triển khai. Kiểm tra phiên bản và traffic thực; đánh giá flag-off, rollback, route shift hoặc giải pháp khác theo điều kiện an toàn.
+**Guidance:** Pause stops increasing exposure; it does not remove deployed instances/code. Check actual versions and traffic; evaluate flag-off, rollback, route shift, or other options under safety conditions.
 
-### Bài B — Freeze có phạm vi
+### Exercise B — Scoped Freeze
 
-Checkout lỗi ở region A, cùng dùng database với service analytics. Nhóm analytics có một backfill lớn chưa khởi chạy, nhóm search có thay đổi UI độc lập.
+Checkout fails in region A, sharing a database with analytics. Analytics has a large unstarted backfill; search has an independent UI change.
 
-**Câu hỏi:** Nên freeze những gì?
+**Question:** What should be frozen?
 
-**Gợi ý:** Cân nhắc hoãn backfill ảnh hưởng DB dùng chung và rollout checkout, đánh giá cả dependency. Không cần mặc định chặn thay đổi UI search nếu không thể ảnh hưởng incident hoặc đường phục hồi. Ghi phạm vi và lý do.
+**Guidance:** Consider deferring the backfill affecting the shared DB and checkout rollouts, assessing dependencies too. There is no default need to block search UI changes if they cannot affect the incident or recovery path. Document scope and rationale.
 
-### Bài C — Hủy job IaC
+### Exercise C — Canceling an IaC Job
 
-IaC apply đã sửa firewall rule, đang xử lý route thì bị cancel. Pipeline báo “canceled”.
+An IaC apply already updated firewall rules and is processing routes when canceled. The pipeline says “canceled.”
 
-**Câu hỏi:** Có thể nói đã trở về trạng thái cũ không?
+**Question:** Can you say it returned to the previous state?
 
-**Gợi ý:** Không. Cần đối chiếu audit, observed resources, state và kết nối thực; có thể phải xử lý trạng thái từng phần tới safe configuration với platform owner.
+**Guidance:** No. Reconcile audit logs, observed resources, state, and actual connectivity; you may need to resolve partial state to a safe configuration with the platform owner.
 
-### Bài D — Migration stateful
+### Exercise D — Stateful Migration
 
-Backfill đã xử lý 40% bản ghi. Một kỹ sư muốn dừng process ngay khi SEV1 được khai báo.
+A backfill has processed 40% of records. An engineer wants to kill the process immediately upon SEV1 declaration.
 
-**Câu hỏi:** Dừng thế nào an toàn?
+**Question:** How to stop safely?
 
-**Gợi ý:** Data Owner xác định checkpoint, transaction semantics, schema/consumer compatibility. Có thể cho bước hiện tại drain tới mốc nhất quán, chặn bước tiếp theo, rồi xác minh số dòng và dữ liệu. Không kill tùy ý.
+**Guidance:** Data Owner identifies checkpoints, transaction semantics, and schema/consumer compatibility. You may let the current step drain to a consistency point, block the next step, and verify row counts and data. Do not kill arbitrarily.
 
-### Bài E — Ngoại lệ security
+### Exercise E — Security Exception
 
-Trong freeze, chứng chỉ API sắp hết hạn trong 30 phút. Hoãn chắc chắn khiến người dùng mất kết nối; rotate cũng có rủi ro.
+During a freeze, an API certificate expires in 30 minutes. Delaying definitely disconnects users; rotating carries risk.
 
-**Câu hỏi:** Cách xử lý?
+**Question:** How to handle?
 
-**Gợi ý:** Security/platform owner và change authority đánh giá khẩn, kiểm tra phương án rotate, quyền, rollback, synthetic check, phạm vi và mốc. Không dùng freeze như cấm tuyệt đối; cũng không tự thay cert ngoài quy trình.
+**Guidance:** Security/platform owner and change authority evaluate urgently, reviewing rotation plan, permissions, rollback, synthetic checks, scope, and timing. Do not treat freeze as an absolute ban; neither replace certs outside process.
 
-### Bài F — SLI xanh, traffic mất
+### Exercise F — Green SLI, Lost Traffic
 
-Sau pause và rollback, lỗi tại backend giảm về 0% nhưng traffic tới ứng dụng giảm 90%; support vẫn báo truy cập lỗi.
+After pause and rollback, backend errors drop to 0%, but app traffic drops 90%; support still reports access errors.
 
-**Câu hỏi:** Có restored chưa?
+**Question:** Is it restored?
 
-**Gợi ý:** Chưa đủ bằng chứng. Kiểm tra client/ingress/DNS, lượng yêu cầu, synthetic check, cohort, hành trình nghiệp vụ và dữ liệu. SLI đẹp với mẫu số giảm có thể che ảnh hưởng.
+**Guidance:** Insufficient evidence. Check client/ingress/DNS, request volume, synthetic checks, cohorts, business journeys, and data. A green SLI with a shrunk denominator can mask impact.
 
-### Bài G — Không có ngoại lệ cho rollback
+### Exercise G — No Exception for Rollback
 
-IC tuyên bố “cấm mọi change” ngay cả khi bản release lỗi còn chạy và có rollback an toàn được kiểm chứng.
+The IC declares “no changes allowed,” even while the faulty release still runs and a verified safe rollback exists.
 
-**Câu hỏi:** Quy tắc freeze nên sửa thế nào?
+**Question:** How should the freeze rule be fixed?
 
-**Gợi ý:** Chặn thay đổi không thiết yếu, cho phép emergency mitigation theo policy với owner, an toàn và chứng cứ. IC đánh giá tác động, không tự động bỏ qua quyền dữ liệu/bảo mật.
+**Guidance:** Block nonessential changes; allow policy-governed emergency mitigations with owner, safety checks, and evidence. IC evaluates impact without automatically overriding data/security authority.
 
-### Bài H — GitOps lại triển khai bản lỗi
+### Exercise H — GitOps Redeploys Faulty Version
 
-Nhóm đã rollback tay ở runtime, vài phút sau controller phục hồi desired state cũ trong Git, đưa bản lỗi trở lại.
+The team manually rolled back in runtime; minutes later the controller restored the old desired state from Git, bringing the bug back.
 
-**Câu hỏi:** Điểm thiếu là gì?
+**Question:** What was missed?
 
-**Gợi ý:** Không quản lý control plane GitOps và desired state. Cần phối hợp owner để revert trạng thái mong muốn hoặc tạm hạn chế reconciliation theo runbook, sau đó kiểm chứng runtime và ngăn lặp.
+**Guidance:** Failing to manage the GitOps control plane and desired state. Coordinate with owners to revert desired state or temporarily restrict reconciliation per runbook, then verify runtime and prevent recurrence.
 
-### Bài I — Resume hàng đợi
+### Exercise I — Resuming the Queue
 
-Incident đã restored, có tám release chưa triển khai. Một quản lý yêu cầu “chạy hết tối nay để bù tiến độ”.
+The incident is restored with eight undeployed releases waiting. A manager asks to “ship them all tonight to catch up.”
 
-**Câu hỏi:** Tại sao không nên?
+**Question:** Why is that unwise?
 
-**Gợi ý:** Các release có thể xung đột, test đã cũ hoặc phụ thuộc thay đổi. Kiểm kê, sắp xếp theo rủi ro và thứ tự, kiểm tra lại artifact/schema, mở canary, giám sát và giữ stop condition.
+**Guidance:** Releases may conflict, tests may be stale, or dependencies shifted. Inventory, order by risk and dependency, revalidate artifacts/schemas, open with canaries, monitor, and maintain stop conditions.
 
-### Bài J — Phân biệt trạng thái
+### Exercise J — Distinguishing Statuses
 
-Pipeline stopped, IC thông báo “đã đóng băng mọi thay đổi”. Nhưng một config console và một batch vẫn có thể ghi dữ liệu.
+The pipeline stopped, and the IC announces “all changes frozen.” Meanwhile, a config console and a batch job can still write data.
 
-**Câu hỏi:** Báo cáo đúng nên như thế nào?
+**Question:** How should the status be reported accurately?
 
-**Gợi ý:** Chỉ nói release pipeline đã hold trong phạm vi xác minh; đánh dấu các bề mặt config/batch đang kiểm tra. Không tuyên bố enforced toàn hệ thống khi chưa có bằng chứng.
+**Guidance:** State only that the release pipeline is held within verified scope; flag config/batch surfaces as currently being checked. Do not declare system-wide enforcement without evidence.
 
-### Bài K — SEV3 hay global freeze?
+### Exercise K — SEV3 or Global Freeze?
 
-Một canary giao diện có lỗi nhỏ ở 1% users, dễ flag-off, không liên quan dữ liệu. Dịch vụ thanh toán độc lập đang phát hành an toàn.
+A UI canary has a minor bug for 1% of users, easily turned off via flag, with no data impact. An independent payment service is releasing safely.
 
-**Câu hỏi:** Có nhất thiết global freeze không?
+**Question:** Is a global freeze necessary?
 
-**Gợi ý:** Không. Pause/revert canary cục bộ, triage tác động và giữ quyền đánh giá lại. Phạm vi freeze nên tương xứng blast radius và dependency, không theo phản xạ.
+**Guidance:** No. Pause/revert the local canary, triage impact, and retain authority to reassess. Freeze scope should match blast radius and dependencies, not reflex.
 
-### Bài L — Đóng incident có được resume ngay?
+### Exercise L — Can Closing the Incident Immediately Resume Rollout?
 
-Dịch vụ checkout restored nhưng root cause v5.4 chưa được hiểu, canary guardrail vẫn chưa phát hiện được lỗi và còn giao dịch pending.
+Checkout is restored, yet v5.4 root cause is still unknown, canary guardrails still missed the bug, and pending transactions remain.
 
-**Câu hỏi:** Có thể mở lại rollout v5.4 ngay không?
+**Question:** Can the v5.4 rollout reopen immediately?
 
-**Gợi ý:** Không chỉ vì incident đóng. Cần sửa hoặc cô lập yếu tố nghi vấn, kiểm tra guardrail, đánh giá dữ liệu, thiết kế canary mới, có quyền và stop condition. Có thể nới hold cho những change an toàn khác.
+**Guidance:** Not simply because the incident closed. Fix or isolate the suspect factor, validate guardrails, assess data, design a fresh canary, and ensure authority and stop conditions. Holds on other safe changes can be lifted.
 
-## 27. Checklist vận hành một trang
+## 27. One-Page Operational Checklist
 
-Trước, trong và sau khi tạm dừng rollout/thay đổi:
+Before, during, and after pausing rollouts/changes:
 
-- [ ] **Người dùng:** Hành trình, phạm vi, SLI, traffic, rủi ro dữ liệu và SEV đã được xác minh?
-- [ ] **Exposure:** Rollout đang ở cohort/vùng/instance nào? Promotion mới có thể mở rộng tác động không?
-- [ ] **Ngữ nghĩa thao tác:** Pause, cancel, abort và rollback có tác dụng cụ thể gì ở công cụ đang dùng?
-- [ ] **Runtime:** Sau khi hold, những phiên bản/cấu hình nào vẫn phục vụ và gây ảnh hưởng?
-- [ ] **Stateful work:** Migration, queue, IaC, restore có checkpoint an toàn hay side effect chưa hoàn tất?
-- [ ] **Phạm vi:** Freeze bao gồm service, môi trường, dependency, loại change và thời điểm hiệu lực nào?
-- [ ] **Thiết yếu:** Monitoring, backup, autoscaling, rotation, security action nào không được vô điều kiện chặn?
-- [ ] **Quyền:** IC, technical lead, change/security authority và owner từng hệ thống đã được xác định?
-- [ ] **Enforcement:** Pipeline, GitOps, IaC, config, feature flag, batch và manual path đã được xác nhận trạng thái?
-- [ ] **Audit:** Có danh sách change đang chạy/đang chờ, người thực hiện, decision ID và expected signal?
-- [ ] **Ngoại lệ:** Có đường emergency mitigation với điều kiện dữ liệu và stop condition rõ?
-- [ ] **Điều tra:** Đã giữ dữ kiện change–incident, phân biệt tương quan/giả thuyết và giới hạn của telemetry?
-- [ ] **Giảm thiểu:** Pause promotion có đủ không, hay cohort đã nhận bản lỗi cần rollback/flag-off riêng?
-- [ ] **Khôi phục:** SLI theo phân đoạn, end-to-end, traffic, dữ liệu và backlog đã đạt tiêu chí?
-- [ ] **Resume:** Có checkpoint, người quyết định, kiểm kê thay đổi, revalidate test và canary mới?
-- [ ] **Truyền thông:** Các nhóm biết chính xác điều gì bị chặn/được phép và mốc cập nhật tiếp?
-- [ ] **Học hỏi:** Postmortem không đổ lỗi, runbook, policy và bài diễn tập đã có action item kiểm chứng được?
+- [ ] **Users:** Journeys, scope, SLIs, traffic, data risk, and SEV verified?
+- [ ] **Exposure:** Which cohorts/regions/instances does the rollout hit? Could next promotion expand impact?
+- [ ] **Action semantics:** What exactly do pause, cancel, abort, and rollback do in your tools?
+- [ ] **Runtime:** After holding, which versions/configs still serve and cause impact?
+- [ ] **Stateful work:** Do migrations, queues, IaC, or restores have safe checkpoints or unfinished side effects?
+- [ ] **Scope:** Which services, environments, dependencies, change types, and effective times does the freeze cover?
+- [ ] **Essential ops:** Which monitoring, backups, autoscaling, rotations, and security actions must not be unconditionally blocked?
+- [ ] **Authority:** Are IC, technical lead, change/security authority, and system owners identified?
+- [ ] **Enforcement:** Have pipelines, GitOps, IaC, config, feature flags, batches, and manual paths been verified?
+- [ ] **Audit:** Is there a list of active/pending changes, operators, decision IDs, and expected signals?
+- [ ] **Exceptions:** Is there an emergency mitigation path with clear data conditions and stop conditions?
+- [ ] **Investigation:** Are change–incident facts preserved, separating correlation/hypothesis from telemetry limits?
+- [ ] **Mitigation:** Is pausing promotion enough, or does the exposed cohort need separate rollback/flag-off?
+- [ ] **Recovery:** Do segmented SLIs, end-to-end checks, traffic, data, and backlogs meet criteria?
+- [ ] **Resume:** Are checkpoints, decision owners, change inventory, test revalidation, and fresh canarying ready?
+- [ ] **Communication:** Do teams know exactly what is blocked vs. permitted and the next update time?
+- [ ] **Learning:** Do the blameless postmortem, runbooks, policies, and drills have verifiable action items?
 
-Ghi nhớ năm câu khi quyết định kiểm soát thay đổi giữa một incident:
+Remember five questions when deciding change controls mid-incident:
 
-> **Rollout đang tiếp tục đưa rủi ro tới bao nhiêu người dùng, và có thể chặn mở rộng an toàn không?**  
-> **Sau khi dừng, điều gì vẫn đang chạy hoặc vẫn tác động tới dữ liệu?**  
-> **Những thay đổi nào không thiết yếu cần hoãn, và hoạt động bảo vệ nào phải tiếp tục?**  
-> **Ai có quyền cho phép ngoại lệ giảm thiểu, và tín hiệu nào chứng minh nó hiệu quả?**  
-> **Khi nào đủ căn cứ nới hold, và làm sao tiếp tục từng bước mà không tạo incident thứ hai?**
+> **To how many more users is the rollout actively spreading risk, and can expansion be blocked safely?**  
+> **After stopping, what is still running or still mutating data?**  
+> **Which nonessential changes need deferring, and which protective activities must continue?**  
+> **Who has authority to grant mitigation exceptions, and which signals prove they work?**  
+> **When is there enough evidence to lift the hold, and how do we resume step-by-step without causing a second incident?**
 
-Tạm dừng rollout và các thay đổi không thiết yếu là **một công cụ giảm rủi ro có phạm vi, không phải nút dừng toàn bộ hệ thống**. Khi hiểu chính xác trạng thái đang thực thi, bảo vệ những công việc stateful, giữ đường emergency mitigation và xác minh thực trạng bằng chứng người dùng, Incident Command có thể vừa ngăn tác động lan rộng vừa phục hồi dịch vụ an toàn. Giá trị lâu dài nằm ở việc biến những điểm yếu của gate, controller, migration, quyền và quy trình resume thành runbook, guardrail và bài diễn tập được kiểm chứng.
+Pausing rollouts and nonessential changes is **a scoped risk-reduction tool, not a master kill switch for the whole system**. By understanding exact execution state, protecting stateful work, preserving emergency mitigation paths, and verifying reality with user evidence, Incident Command can both halt impact expansion and restore service safely. Long-term value comes from turning weaknesses in gates, controllers, migrations, authority, and resume processes into verified runbooks, guardrails, and drills.

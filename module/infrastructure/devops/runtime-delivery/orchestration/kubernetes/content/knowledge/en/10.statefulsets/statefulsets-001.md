@@ -1,40 +1,40 @@
-# Danh tính ổn định và trường hợp ứng dụng cần StatefulSet
+# Stable Identity and Application Use Cases Requiring StatefulSet
 
-> **Chương:** StatefulSet  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`
+> **Chapter:** StatefulSet  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`
 >
-> Kubernetes điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling bằng cách liên tục đưa **trạng thái thực tế** về **trạng thái mong muốn**. Với nhiều web API, Pod có thể thay thế nhau; nhưng một số ứng dụng cần biết chính xác replica nào là replica số 0, số 1, hoặc cần mỗi replica gắn với một vùng dữ liệu riêng. **StatefulSet** là controller hỗ trợ kiểu workload đó bằng **danh tính ổn định**, **network identity có thể dự đoán** và **storage gắn với từng replica**.
+> Kubernetes orchestrates Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling by continuously reconciling **actual state** toward **desired state**. For many web APIs, Pods are interchangeable; however, some applications need to know exactly which replica is replica 0 or replica 1, or require each replica to be bound to its own storage area. **StatefulSet** is the controller that supports this type of workload through **stable identity**, **predictable network identity**, and **per-replica storage**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **StatefulSet** tồn tại và phân biệt nó với Deployment, ReplicaSet và Job.
-2. Nhận diện ba đặc điểm trọng tâm: **tên Pod có ordinal**, **danh tính mạng ổn định về mặt tên**, **volume/PVC gắn với replica**.
-3. Nêu chính xác **cái gì ổn định và cái gì không**: Pod name/ordinal và PVC có thể được tái sử dụng; **Pod UID, container ID, Pod IP và node không được bảo đảm giữ nguyên**.
-4. Mô tả vai trò của **`spec.serviceName`**, **headless Service**, EndpointSlice và DNS trong việc tìm từng replica.
-5. Hiểu cách `volumeClaimTemplates` tạo PVC riêng, giới hạn của `accessModes`, StorageClass, PV reclaim policy và cơ chế giữ/xóa PVC.
-6. Trình bày hành vi tạo/xóa Pod có thứ tự, `podManagementPolicy`, rolling update, partition và những tình huống rollout bị chặn bởi readiness.
-7. Triển khai một StatefulSet minh họa có **headless Service**, **PVC riêng cho mỗi Pod** và init container ghi dữ liệu định danh; quan sát scale và thay Pod.
-8. Đánh giá khi nào nên dùng StatefulSet hoặc một database operator, và vì sao controller này **không tự tạo replication, leader election, quorum, backup hoặc failover ứng dụng**.
+1. Explain why **StatefulSet** exists and distinguish it from Deployment, ReplicaSet, and Job.
+2. Identify its three core characteristics: **ordinal Pod names**, **stable network identity by name**, and **per-replica volumes/PVCs**.
+3. State accurately **what stays stable and what does not**: Pod name/ordinal and PVC can be reused; **Pod UID, container ID, Pod IP, and node are not guaranteed to remain the same**.
+4. Describe the roles of **`spec.serviceName`**, **headless Service**, EndpointSlice, and DNS in locating individual replicas.
+5. Understand how `volumeClaimTemplates` creates dedicated PVCs, the limits of `accessModes`, StorageClass, PV reclaim policy, and PVC retention/deletion mechanisms.
+6. Explain ordered Pod creation/deletion behavior, `podManagementPolicy`, rolling updates, partitions, and scenarios where rollouts are blocked by readiness.
+7. Deploy a demonstration StatefulSet with a **headless Service**, **dedicated PVC per Pod**, and an init container writing identity data; observe scaling and Pod replacement.
+8. Evaluate when to use StatefulSet or a database operator, and why this controller **does not automatically provide replication, leader election, quorum, backup, or application failover**.
 
-## 1. Vì sao Deployment chưa đủ cho mọi workload?
+## 1. Why Is Deployment Not Enough for Every Workload?
 
-Deployment rất phù hợp với ứng dụng **stateless**: các Pod gần như tương đương nhau, không cần danh tính riêng và có thể thay thế. Ví dụ, nếu một HTTP API gồm ba replica gọi chung một database, client chỉ cần Service đưa request tới bất kỳ replica nào đang Ready.
+Deployment fits **stateless** applications well: Pods are largely equivalent, do not need individual identities, and are interchangeable. For example, if an HTTP API has three replicas sharing a single database, clients only need a Service to route requests to any Ready replica.
 
-Ngược lại, hãy tưởng tượng một cụm cơ sở dữ liệu phân tán gồm ba thành viên:
+In contrast, imagine a distributed database cluster with three members:
 
 ~~~text
-member-0   ← nhận diện replica 0, giữ dữ liệu thành viên 0
-member-1   ← nhận diện replica 1, giữ dữ liệu thành viên 1
-member-2   ← nhận diện replica 2, giữ dữ liệu thành viên 2
+member-0   ← identifies replica 0, holds member 0's data
+member-1   ← identifies replica 1, holds member 1's data
+member-2   ← identifies replica 2, holds member 2's data
 ~~~
 
-Nếu thành viên `member-1` lỗi, hệ thống có thể muốn **một thành viên thay thế vẫn mang định danh số 1 và dùng lại đúng volume của số 1**, thay vì một Pod mới có tên ngẫu nhiên và bộ dữ liệu ngẫu nhiên. Khi replica cần quan hệ ổn định giữa **định danh – tên mạng – storage**, ta cân nhắc StatefulSet.
+If member `member-1` fails, the system may want **a replacement member that still carries identity 1 and reuses member 1's exact volume**, rather than a new Pod with a random name and a random dataset. When replicas require a stable relationship between **identity – network name – storage**, StatefulSet should be considered.
 
-### 1.1. Mấu chốt: Pod thay thế được nhưng vai trò thành viên không tùy ý thay
+### 1.1. The Key Point: Pods Are Replaceable, but Member Roles Are Not Arbitrary
 
-Với Deployment, Pod thường có tên theo ReplicaSet và chuỗi ngẫu nhiên:
+With Deployment, Pods typically have names derived from the ReplicaSet and a random string:
 
 ~~~text
 api-6d8dc6c98c-7wzq2
@@ -42,9 +42,9 @@ api-6d8dc6c98c-hvp4m
 api-6d8dc6c98c-lbmj7
 ~~~
 
-Khi một Pod bị xóa, controller tạo Pod khác; ứng dụng thường không quan tâm Pod mới nhận tên nào.
+When a Pod is deleted, the controller creates another Pod; the application usually does not care which name the new Pod receives.
 
-Với StatefulSet tên `ledger` có ba replica, theo cấu hình ordinal bắt đầu mặc định từ 0:
+With a StatefulSet named `ledger` having three replicas, using the default ordinal configuration starting from 0:
 
 ~~~text
 ledger-0
@@ -52,31 +52,31 @@ ledger-1
 ledger-2
 ~~~
 
-Khi `ledger-1` bị thay thế, StatefulSet muốn quản lý **Pod tên `ledger-1`** chứ không tạo một thành viên với tên ngẫu nhiên. Tên/ordinal đó là một phần của **danh tính logic**, không bảo đảm tiến trình hoặc IP cũ được giữ nguyên.
+When `ledger-1` is replaced, StatefulSet seeks to manage **the Pod named `ledger-1`** rather than creating a member with a random name. That name/ordinal is part of the **logical identity**, and does not guarantee that the old process or IP is preserved.
 
-### 1.2. Bảng đối chiếu Deployment và StatefulSet
+### 1.2. Comparison Between Deployment and StatefulSet
 
-| Đặc điểm | Deployment | StatefulSet |
+| Characteristic | Deployment | StatefulSet |
 | --- | --- | --- |
-| Mục tiêu | Duy trì replica thay thế nhau, thuận tiện rolling update | Duy trì replica có **danh tính cố định theo ordinal** |
-| Tên Pod | Thường có suffix động do ReplicaSet tạo | Theo mẫu `<statefulset-name>-<ordinal>` |
-| Controller trung gian | Deployment quản lý **ReplicaSet**, ReplicaSet quản lý Pod | StatefulSet controller quản lý **Pod trực tiếp**, không tạo ReplicaSet trung gian |
-| Định danh từng replica | Không phải hợp đồng chính của Deployment | Ổn định về **tên và ordinal** trong phạm vi cấu hình |
-| Discovery theo từng replica | Thường dùng Service tới bất kỳ Pod Ready | Có thể dùng headless Service cho DNS từng Pod |
-| Storage | Có thể khai báo volume/PVC nhưng không tự sinh một PVC riêng theo ordinal từ Pod template | `volumeClaimTemplates` có thể tạo **PVC riêng theo replica** |
-| Thứ tự tạo/xóa | Không bảo đảm theo số thứ tự replica | Mặc định `OrderedReady` theo ordinal |
-| Khi Pod thay thế | Pod thường có tên khác | Pod dùng lại tên ordinal; UID/IP có thể đổi |
-| Ứng dụng điển hình | HTTP API, frontend, stateless worker | Database, broker, member của hệ thống phân tán cần identity |
+| Purpose | Maintain interchangeable replicas, convenient rolling updates | Maintain replicas with **fixed ordinal-based identity** |
+| Pod name | Usually has a dynamic suffix generated by ReplicaSet | Follows the pattern `<statefulset-name>-<ordinal>` |
+| Intermediate controller | Deployment manages **ReplicaSet**, ReplicaSet manages Pods | StatefulSet controller manages **Pods directly**, without creating an intermediate ReplicaSet |
+| Per-replica identification | Not a primary contract of Deployment | Stable in **name and ordinal** within the configured range |
+| Per-replica discovery | Usually uses a Service to any Ready Pod | Can use a headless Service for per-Pod DNS |
+| Storage | Can declare volumes/PVCs, but does not auto-generate a separate PVC per ordinal from the Pod template | `volumeClaimTemplates` can create **per-replica PVCs** |
+| Creation/deletion order | No ordering guaranteed by replica index | Defaults to `OrderedReady` by ordinal |
+| When a Pod is replaced | Pod usually gets a different name | Pod reuses the ordinal name; UID/IP may change |
+| Typical applications | HTTP APIs, frontends, stateless workers | Databases, brokers, members of distributed systems requiring identity |
 
-**Không phải cứ ứng dụng lưu dữ liệu là bắt buộc dùng StatefulSet.** Ví dụ, web API đọc/ghi database bên ngoài vẫn thường chạy bằng Deployment. Một database managed bên ngoài Kubernetes không cần StatefulSet ở cluster của API.
+**Not every application that stores data requires StatefulSet.** For instance, a web API reading from and writing to an external database still commonly runs as a Deployment. A managed database outside Kubernetes does not need a StatefulSet in the API cluster.
 
-## 2. Ba trụ cột của StatefulSet
+## 2. Three Pillars of StatefulSet
 
-StatefulSet thường được nhắc đến với ba tính chất:
+StatefulSet is commonly described with three properties:
 
-1. **Stable, unique network identity:** mỗi replica có tên/ordinal dự đoán được và có thể có DNS riêng qua governing Service.
-2. **Stable, persistent storage:** mỗi replica có thể sở hữu PVC riêng và dùng lại PVC đó sau khi Pod bị thay thế.
-3. **Ordered, graceful deployment and scaling:** theo chế độ mặc định, controller tạo, scale và xóa thành viên theo một thứ tự định nghĩa.
+1. **Stable, unique network identity:** each replica has a predictable name/ordinal and can have its own DNS via a governing Service.
+2. **Stable, persistent storage:** each replica can own a dedicated PVC and reuse that PVC after the Pod is replaced.
+3. **Ordered, graceful deployment and scaling:** in the default mode, the controller creates, scales, and deletes members in a defined order.
 
 ~~~mermaid
 flowchart TB
@@ -91,78 +91,78 @@ flowchart TB
     H -. "DNS / EndpointSlice" .-> P2
 ~~~
 
-Đây là **mô hình logic**. PVC cần StorageClass/PV/backend phù hợp để thực sự được bind và mount; headless Service cùng DNS cluster phải hoạt động mới có thể phân giải tên.
+This is a **logical model**. PVCs require an appropriate StorageClass/PV/backend to actually bind and mount; the headless Service and cluster DNS must also be functioning for name resolution to work.
 
-### 2.1. Danh tính Pod ổn định không đồng nghĩa tài nguyên vật lý bất biến
+### 2.1. Stable Pod Identity Does Not Mean Immutable Physical Resources
 
-| Thuộc tính | Có thể giữ khi `ledger-1` được tạo lại? | Cách hiểu đúng |
+| Attribute | Can it be preserved when `ledger-1` is recreated? | Correct understanding |
 | --- | --- | --- |
-| **Pod name** | **Có** | Vẫn là `ledger-1` nếu cùng StatefulSet và ordinal đó tiếp tục tồn tại |
-| **Ordinal** | **Có** | Replica giữ số thứ tự `1` theo danh tính logic |
-| **Tên DNS logic** | **Có**, khi governing Service/DNS được cấu hình đúng | Tên có thể vẫn là `ledger-1.ledger-headless.demo.svc.cluster.local` |
-| **PVC gắn với ordinal** | **Thường có** theo chính sách mặc định `Retain` | Pod mới có thể mount lại `data-ledger-1` |
-| **Pod UID** | **Không** | Pod được tạo lại là đối tượng mới |
-| **Pod IP** | **Không** | CNI có thể cấp IP khác; DNS có thể trỏ sang IP mới |
-| **Container ID, RAM, socket TCP đang mở** | **Không** | Các tiến trình/container được tạo mới |
-| **Node đang chạy** | **Không** | Scheduler có thể chọn node khác nếu điều kiện storage/topology cho phép |
-| **Dữ liệu ứng dụng** | **Có điều kiện** | Chỉ bền nếu backend lưu trữ và ứng dụng bảo đảm; không phải do tên Pod |
+| **Pod name** | **Yes** | Remains `ledger-1` if the same StatefulSet and ordinal continue to exist |
+| **Ordinal** | **Yes** | The replica keeps index `1` as its logical identity |
+| **Logical DNS name** | **Yes**, when the governing Service/DNS is configured properly | The name can remain `ledger-1.ledger-headless.demo.svc.cluster.local` |
+| **Ordinal-bound PVC** | **Usually yes** under the default `Retain` policy | The new Pod can remount `data-ledger-1` |
+| **Pod UID** | **No** | A recreated Pod is a new object |
+| **Pod IP** | **No** | The CNI may assign a different IP; DNS can update to point to the new IP |
+| **Container ID, RAM, open TCP sockets** | **No** | Processes/containers are created anew |
+| **Running node** | **No** | The scheduler may select another node if storage/topology constraints allow |
+| **Application data** | **Conditionally** | Only durable if ensured by the storage backend and application; not because of the Pod name |
 
-**Câu ghi nhớ:** StatefulSet giữ **danh tính logic** của replica; nó **không đóng băng Pod** hay bảo đảm IP vật lý cố định. DNS là một cơ chế trỏ tên ổn định đến endpoint hiện tại, không phải lời hứa không đổi IP.
+**Key takeaway:** StatefulSet preserves a replica's **logical identity**; it **does not freeze a Pod** or guarantee a fixed physical IP. DNS is a mechanism that points a stable name to the current endpoint, not a promise that the IP never changes.
 
-### 2.2. Ordinal và phạm vi danh tính
+### 2.2. Ordinals and Identity Scope
 
-Mặc định một StatefulSet `ledger` với `replicas: 3` tạo ordinal `0, 1, 2`. Một số phiên bản Kubernetes hỗ trợ cấu hình `spec.ordinals.start` để bắt đầu từ số khác; với cluster học cơ bản, bạn nên hiểu hành vi **bắt đầu từ 0** trước.
+By default, a StatefulSet `ledger` with `replicas: 3` creates ordinals `0, 1, 2`. Some Kubernetes versions support configuring `spec.ordinals.start` to start from a different number; for foundational cluster learning, you should understand the **0-based** behavior first.
 
-Tên Pod chỉ cần duy nhất trong **namespace**. Hai StatefulSet ở hai namespace khác nhau có thể có Pod cùng tên `ledger-0` mà không xung đột, vì định danh đầy đủ bao gồm namespace.
+Pod names only need to be unique within a **namespace**. Two StatefulSets in two different namespaces can both have a Pod named `ledger-0` without conflict, because the full identity includes the namespace.
 
-Khi ứng dụng phân vai theo ordinal, đừng mặc định `-0` **luôn là primary/leader**. StatefulSet đặt tên và quản lý thứ tự Pod, nhưng **leader election là logic riêng của phần mềm/operator**. Primary có thể chuyển sang replica khác trong quá trình failover.
+When an application assigns roles by ordinal, do not assume `-0` **is always the primary/leader**. StatefulSet handles Pod naming and ordering, whereas **leader election is logic belonging to the software/operator**. The primary role can move to another replica during failover.
 
-## 3. Những thành phần nào thực sự tạo nên StatefulSet?
+## 3. What Components Actually Make Up a StatefulSet?
 
-Giống nhiều workload Kubernetes, StatefulSet là một API object với `metadata`, `spec` và `status`. Nhưng đường điều khiển có khác Deployment.
+Like many Kubernetes workloads, StatefulSet is an API object with `metadata`, `spec`, and `status`. However, its control path differs from Deployment.
 
 ~~~mermaid
 flowchart LR
-    U["Manifest StatefulSet"] --> API["API server"]
+    U["StatefulSet Manifest"] --> API["API server"]
     API --> C["StatefulSet controller"]
-    C --> P["Pod webstore-0 / -1 / -2"]
-    C --> V["PVC riêng theo volumeClaimTemplates"]
-    SCH["Scheduler"] -->|"Gán node"| P
-    K["Kubelet + runtime/CSI/CNI"] -->|"Chạy, mount, báo trạng thái"| P
-    H["Headless Service + EndpointSlice + DNS"] -. "Khám phá từng Pod" .-> P
+    C --> P["Pods webstore-0 / -1 / -2"]
+    C --> V["Dedicated PVCs per volumeClaimTemplates"]
+    SCH["Scheduler"] -->|"Assigns node"| P
+    K["Kubelet + runtime/CSI/CNI"] -->|"Runs, mounts, reports status"| P
+    H["Headless Service + EndpointSlice + DNS"] -. "Per-Pod discovery" .-> P
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **StatefulSet controller** | Theo dõi số replica, thứ tự, mẫu Pod và PVC theo danh tính; tạo/thay các Pod tương ứng |
-| **Scheduler** | Chọn node cho Pod chưa được gán, xét tài nguyên và topology của volume |
-| **Kubelet** | Quản lý container, probe, mounts và Pod status trên node |
-| **CSI/StorageClass/PV/PVC** | Cung cấp và gắn nơi lưu dữ liệu theo cấu hình |
-| **Headless Service / EndpointSlice / CoreDNS** | Cung cấp discovery tên và địa chỉ endpoint của các thành viên |
-| **Ứng dụng hoặc operator** | Chịu trách nhiệm replication, cluster membership, quorum, failover, backup, consistency |
+| **StatefulSet controller** | Tracks replica count, ordering, Pod template, and identity-bound PVCs; creates/replaces the corresponding Pods |
+| **Scheduler** | Selects a node for unassigned Pods, considering resources and volume topology |
+| **Kubelet** | Manages containers, probes, mounts, and Pod status on the node |
+| **CSI/StorageClass/PV/PVC** | Provisions and attaches storage according to configuration |
+| **Headless Service / EndpointSlice / CoreDNS** | Provides name discovery and endpoint addresses for members |
+| **Application or operator** | Responsible for replication, cluster membership, quorum, failover, backup, and consistency |
 
-**StatefulSet không tạo ReplicaSet.** Nếu bạn chạy `kubectl get replicasets` và không thấy một ReplicaSet cho StatefulSet, đó là bình thường.
+**StatefulSet does not create a ReplicaSet.** If you run `kubectl get replicasets` and do not see a ReplicaSet for the StatefulSet, that is normal.
 
-### 3.1. Các trường bạn sẽ gặp
+### 3.1. Fields You Will Encounter
 
-| Trường trong `StatefulSet.spec` | Ý nghĩa |
+| Field in `StatefulSet.spec` | Meaning |
 | --- | --- |
-| `replicas` | Số replica mong muốn |
-| `serviceName` | Tên governing Service giúp tạo danh tính mạng của Pod |
-| `selector` | Selector nhận diện các Pod thuộc StatefulSet; phải khớp Pod template |
-| `template` | Pod template: image, probes, env, ports, volumeMounts, resources... |
-| `volumeClaimTemplates` | Mẫu để tạo PVC riêng cho các ordinal |
-| `podManagementPolicy` | Cách điều phối thứ tự khi scale/tạo/xóa, thường `OrderedReady` hoặc `Parallel` |
-| `updateStrategy` | Chiến lược cập nhật Pod khi Pod template thay đổi |
-| `minReadySeconds` | Khoảng Ready ổn định trước khi tính Available theo semantics controller |
-| `persistentVolumeClaimRetentionPolicy` | Chính sách giữ hoặc xóa PVC khi scale down/xóa StatefulSet nếu phiên bản hỗ trợ |
-| `ordinals` | Một số phiên bản cho phép thay ordinal bắt đầu |
+| `replicas` | Desired number of replicas |
+| `serviceName` | Name of the governing Service that establishes Pod network identity |
+| `selector` | Selector identifying Pods owned by the StatefulSet; must match the Pod template |
+| `template` | Pod template: image, probes, env, ports, volumeMounts, resources, etc. |
+| `volumeClaimTemplates` | Templates to create dedicated PVCs per ordinal |
+| `podManagementPolicy` | Ordering policy for scaling/creation/deletion, typically `OrderedReady` or `Parallel` |
+| `updateStrategy` | Strategy for updating Pods when the Pod template changes |
+| `minReadySeconds` | Duration a Pod must remain Ready before being considered Available per controller semantics |
+| `persistentVolumeClaimRetentionPolicy` | Policy to retain or delete PVCs on scale-down or StatefulSet deletion if supported by the version |
+| `ordinals` | Available in some versions to change the starting ordinal |
 
-**`spec.selector` của StatefulSet thường không thể đổi tùy tiện sau khi tạo.** Selector phải khớp nhãn trong `spec.template.metadata.labels`. Đừng sử dụng selector chồng lấn giữa các controller.
+**`spec.selector` of a StatefulSet generally cannot be changed arbitrarily after creation.** The selector must match the labels in `spec.template.metadata.labels`. Avoid overlapping selectors across controllers.
 
-## 4. Danh tính mạng: `serviceName` và headless Service
+## 4. Network Identity: `serviceName` and Headless Service
 
-Một StatefulSet thường đi cùng một **headless Service**. Khi khai báo:
+A StatefulSet is commonly paired with a **headless Service**. When you declare:
 
 ~~~yaml
 apiVersion: v1
@@ -180,14 +180,14 @@ spec:
       targetPort: 7000
 ~~~
 
-và StatefulSet có:
+and the StatefulSet has:
 
 ~~~yaml
 spec:
   serviceName: ledger-headless
 ~~~
 
-thì mỗi Pod có thể được tìm theo tên logic:
+then each Pod can be addressed by its logical name:
 
 ~~~text
 ledger-0.ledger-headless.demo.svc.cluster.local
@@ -195,45 +195,45 @@ ledger-1.ledger-headless.demo.svc.cluster.local
 ledger-2.ledger-headless.demo.svc.cluster.local
 ~~~
 
-Ví dụ trên giả định **cluster domain mặc định `cluster.local`**; nhiều cluster dùng domain khác. Dạng tổng quát là:
+The example above assumes the **default cluster domain `cluster.local`**; many clusters use a different domain. The general form is:
 
 ~~~text
 <pod-name>.<governing-service>.<namespace>.svc.<cluster-domain>
 ~~~
 
-### 4.1. Headless Service khác ClusterIP ở đâu?
+### 4.1. How Does a Headless Service Differ from ClusterIP?
 
-| Khía cạnh | Service `ClusterIP` thông thường | Headless Service (`clusterIP: None`) |
+| Aspect | Standard `ClusterIP` Service | Headless Service (`clusterIP: None`) |
 | --- | --- | --- |
-| Địa chỉ ảo Service | Thường có ClusterIP | **Không có** ClusterIP ảo |
-| DNS của tên Service | Thường trả ClusterIP | Có thể trả các địa chỉ endpoint/Pod |
-| Chọn backend thông qua VIP | Dataplane kube-proxy/eBPF xử lý | Client/ứng dụng kết nối trực tiếp tới endpoint theo kết quả discovery |
-| Mục tiêu | Một điểm truy cập logic đến các backend | Discovery trực tiếp, đặc biệt hữu ích cho member có danh tính |
-| StatefulSet cần không? | Có thể dùng thêm cho truy cập dịch vụ | Thường dùng như **governing Service** cho DNS từng Pod |
+| Virtual Service address | Usually has a ClusterIP | **Has no** virtual ClusterIP |
+| DNS for the Service name | Usually returns the ClusterIP | Can return endpoint/Pod addresses |
+| Backend selection via VIP | Handled by kube-proxy/eBPF dataplane | Client/application connects directly to endpoints from discovery results |
+| Purpose | A single logical access point to backends | Direct discovery, especially useful for members with identity |
+| Needed by StatefulSet? | Can be added alongside for service access | Typically used as the **governing Service** for per-Pod DNS |
 
-**Headless Service không phải cơ chế load balancing Service VIP.** Với headless, client có thể nhận nhiều Pod IP và phải quyết định kết nối tới endpoint nào; trình phân giải DNS/thư viện client có thể cache hoặc chọn thứ tự khác nhau.
+**A headless Service is not a Service VIP load-balancing mechanism.** With headless Services, a client may receive multiple Pod IPs and must decide which endpoint to connect to; DNS resolvers and client libraries may cache or order entries differently.
 
-### 4.2. Tên ổn định, IP thay đổi
+### 4.2. Stable Name, Changing IP
 
-Giả sử `ledger-1` có IP ban đầu là `10.244.1.15`. Node lỗi, Pod được tạo lại trên node khác và nhận IP `10.244.3.21`. Tên logic vẫn có thể là:
+Suppose `ledger-1` initially has IP `10.244.1.15`. The node fails, the Pod is recreated on another node, and it receives IP `10.244.3.21`. The logical name can still remain:
 
 ~~~text
 ledger-1.ledger-headless.demo.svc.cluster.local
 ~~~
 
-nhưng bản ghi DNS khi đã cập nhật có thể trỏ tới IP mới. Bởi vậy ứng dụng nên dựa vào **danh tính tên**, xử lý reconnect và DNS cache/TTL phù hợp, **không hard-code IP** của replica.
+while the DNS record, once updated, points to the new IP. Therefore, applications should rely on **name-based identity**, handle reconnects and appropriate DNS caching/TTL, and **never hard-code replica IPs**.
 
-### 4.3. DNS readiness, EndpointSlice và thứ tự khởi động
+### 4.3. DNS Readiness, EndpointSlice, and Startup Order
 
-Với headless Service có selector, DNS thường dựa trên EndpointSlice. Các endpoint có điều kiện readiness; thông thường DNS không công bố endpoint chưa Ready theo cách phục vụ thông thường.
+For a headless Service with a selector, DNS is typically backed by EndpointSlices. Endpoints have readiness conditions; normally DNS does not publish non-Ready endpoints for standard serving.
 
-Điều này tạo ra tình huống đáng chú ý với phần mềm phân tán:
+This creates an important scenario for distributed software:
 
-1. Replica `ledger-0` muốn tìm `ledger-1` qua DNS trước khi Ready.
-2. `ledger-1` cũng cần nói chuyện với `ledger-0` để hoàn tất quá trình tham gia cluster.
-3. Nếu mọi replica chỉ được DNS công bố **sau khi Ready**, quá trình bootstrap có thể bị kẹt vì logic ứng dụng.
+1. Replica `ledger-0` wants to locate `ledger-1` via DNS before becoming Ready.
+2. `ledger-1` also needs to talk to `ledger-0` to complete cluster join.
+3. If every replica is only published in DNS **after becoming Ready**, bootstrap can stall due to application logic.
 
-Một số kiến trúc sử dụng `publishNotReadyAddresses: true` trên governing Service để DNS/discovery có thể đưa địa chỉ Pod **chưa Ready** vào tập endpoint:
+Some architectures use `publishNotReadyAddresses: true` on the governing Service so DNS/discovery can include **not-yet-Ready** Pod addresses in the endpoint set:
 
 ~~~yaml
 spec:
@@ -241,24 +241,24 @@ spec:
   publishNotReadyAddresses: true
 ~~~
 
-**Đây không phải cấu hình nên bật mặc định cho mọi dịch vụ.** Nó thay đổi semantics discovery: client có thể nhận địa chỉ member chưa thật sự sẵn sàng, nên giao thức ứng dụng phải tự quản lý trạng thái bootstrap/health. Với lab nginx ở phần thực hành, ta **không cần** bật tùy chọn này.
+**This is not a setting to enable by default for every service.** It changes discovery semantics: clients may receive addresses of members that are not truly ready, so the application protocol must manage bootstrap/health state itself. For the nginx lab in the hands-on section, we **do not need** to enable this option.
 
-Ngoài ra, DNS caching và negative caching có thể khiến một tên Pod vừa xuất hiện nhưng client **chưa phân giải được ngay**. DNS tên ổn định không đồng nghĩa cập nhật tức thì. Khi thiết kế peer discovery, cần retry có giới hạn/backoff, cân nhắc cache TTL và hành vi của trình phân giải.
+In addition, DNS caching and negative caching can cause a newly created Pod's name to **not resolve immediately**. A stable DNS name does not mean instantaneous updates. When designing peer discovery, use bounded retries/backoff and account for cache TTL and resolver behavior.
 
-### 4.4. Có thể tạo thêm Service thông thường không?
+### 4.4. Can You Also Create a Regular Service?
 
-Có. Với database có ba replica, ta có thể:
+Yes. For a three-replica database, you can have:
 
-- **Headless Service** cho ứng dụng/operator nhận diện từng member.
-- **ClusterIP Service** riêng cho client gọi endpoint logic (ví dụ reader pool hoặc primary endpoint do operator/controller chọn).
+- A **Headless Service** for the application/operator to identify individual members.
+- A separate **ClusterIP Service** for clients to call a logical endpoint (e.g., a reader pool or a primary endpoint selected by the operator/controller).
 
-Nhưng **ClusterIP Service không tự hiểu ai đang là primary**. Nếu cần routing chỉ tới primary, bộ điều khiển/selector/ứng dụng phải duy trì đúng tập backend theo vai trò; đặt tên Service là `primary` không khiến Kubernetes tự làm leader election.
+However, **a ClusterIP Service does not automatically know which member is the primary**. If routing only to the primary is required, a controller/selector/application must maintain the right backend set by role; naming a Service `primary` does not make Kubernetes perform leader election.
 
-## 5. Danh tính lưu trữ: `volumeClaimTemplates` và PVC theo ordinal
+## 5. Storage Identity: `volumeClaimTemplates` and Per-Ordinal PVCs
 
-Điểm khác biệt lớn so với Deployment là StatefulSet có thể dùng `volumeClaimTemplates` để tự tạo **một PVC riêng cho mỗi Pod/ordinal**.
+A major difference from Deployment is that StatefulSet can use `volumeClaimTemplates` to automatically create **a dedicated PVC for each Pod/ordinal**.
 
-Ví dụ một phần:
+Partial example:
 
 ~~~yaml
 spec:
@@ -273,7 +273,7 @@ spec:
             storage: 1Gi
 ~~~
 
-Với StatefulSet tên `ledger` có các ordinal 0, 1, 2, Kubernetes thường tạo PVC:
+For a StatefulSet named `ledger` with ordinals 0, 1, 2, Kubernetes typically creates PVCs:
 
 ~~~text
 data-ledger-0
@@ -281,7 +281,7 @@ data-ledger-1
 data-ledger-2
 ~~~
 
-Tên được ghép theo mẫu **`<claim-template-name>-<statefulset-name>-<ordinal>`**. Mỗi Pod tương ứng mount PVC của **chính ordinal đó**, nếu được khai báo `volumeMounts` tới volume cùng tên.
+Names are constructed using the pattern **`<claim-template-name>-<statefulset-name>-<ordinal>`**. Each corresponding Pod mounts the PVC of **that same ordinal**, provided `volumeMounts` references the volume with the same name.
 
 ~~~mermaid
 flowchart LR
@@ -290,30 +290,30 @@ flowchart LR
     P2["ledger-2"] --> C2["PVC data-ledger-2"] --> V2["PV/backend C"]
 ~~~
 
-**Lưu ý:** hình có ba backend khác nhau chỉ để minh họa PVC độc lập. Thực tế các PVC có thể được provision từ cùng storage cluster, hoặc qua những node/zone có ràng buộc riêng. StatefulSet không bắt buộc backend vật lý là ba thiết bị độc lập.
+**Note:** Showing three separate backends in the diagram only illustrates independent PVCs. In practice, PVCs may be provisioned from the same storage cluster, or across nodes/zones with specific constraints. StatefulSet does not require the physical backend to be three independent devices.
 
-### 5.1. PVC không đồng nghĩa dữ liệu tự được nhân bản
+### 5.1. PVCs Do Not Mean Data Is Automatically Replicated
 
-Ba PVC khác nhau nghĩa là **ba nơi lưu trữ logic riêng**, không phải ba bản sao tự động của cùng một database. Nếu `ledger-0` ghi vào `data-ledger-0`, `ledger-1` **không tự có dữ liệu đó**. Database/broker phải có cơ chế replication/consensus/log shipping phù hợp.
+Three different PVCs mean **three separate logical storage areas**, not three automatic copies of the same database. If `ledger-0` writes to `data-ledger-0`, `ledger-1` **does not automatically receive that data**. The database/broker must implement appropriate replication, consensus, or log shipping.
 
-Nếu chỉ một replica có bản ghi quan trọng và disk của replica đó bị mất không thể khôi phục, việc còn hai PVC khác không bảo đảm có bản sao dữ liệu. **StatefulSet không thay thế backup hoặc mô hình replication.**
+If only one replica holds an important record and that replica's disk is unrecoverably lost, having two other PVCs does not guarantee a copy of the data exists. **StatefulSet does not replace backups or a replication model.**
 
-### 5.2. Trường hợp Pod bị xóa và được tạo lại
+### 5.2. When a Pod Is Deleted and Recreated
 
-Theo chính sách giữ PVC mặc định, nếu bạn xóa riêng Pod `ledger-1`:
+Under the default PVC retention policy, if you delete only Pod `ledger-1`:
 
-1. Controller nhận ra ordinal `1` không còn Pod.
-2. StatefulSet tạo lại **Pod tên `ledger-1`**.
-3. Pod mới dùng lại **PVC `data-ledger-1`**, nếu PVC/PV còn và storage có thể gắn được.
-4. Container đọc lại dữ liệu trên volume, theo khả năng và logic của ứng dụng.
+1. The controller notices ordinal `1` no longer has a Pod.
+2. StatefulSet recreates **Pod named `ledger-1`**.
+3. The new Pod reuses **PVC `data-ledger-1`**, assuming the PVC/PV still exists and storage can be attached.
+4. The container reads the existing data on the volume, according to the application's capabilities and logic.
 
-UID/IP của Pod có thể đổi; dữ liệu cũ trên PVC **có thể còn** vì backend volume có vòng đời độc lập. Nếu volume hỏng, bị xóa hoặc chỉ lưu dữ liệu trong `emptyDir`/container rootfs, không có phép màu nào giúp giữ dữ liệu.
+The Pod's UID/IP may change; old data on the PVC **can remain** because the volume backend has an independent lifecycle. If the volume is corrupted, deleted, or data was only stored in `emptyDir`/container rootfs, no magic will preserve the data.
 
-### 5.3. Xóa StatefulSet có xóa PVC không?
+### 5.3. Does Deleting a StatefulSet Delete PVCs?
 
-Với hành vi **mặc định** của StatefulSet, các PVC tạo từ `volumeClaimTemplates` được **giữ lại** khi xóa StatefulSet hoặc khi scale down. Điều này cố ý giảm nguy cơ mất dữ liệu ngoài ý muốn.
+With StatefulSet's **default** behavior, PVCs created from `volumeClaimTemplates` are **retained** when the StatefulSet is deleted or scaled down. This intentionally reduces the risk of accidental data loss.
 
-Một số phiên bản Kubernetes có trường:
+Some Kubernetes versions provide the field:
 
 ~~~yaml
 spec:
@@ -322,82 +322,82 @@ spec:
     whenScaled: Retain
 ~~~
 
-Hai giá trị thường dùng cho mỗi tình huống là **`Retain`** hoặc **`Delete`**, khi API/feature được cluster hỗ trợ. Nếu đổi thành `Delete`, việc xóa StatefulSet hay scale down có thể kích hoạt **xóa PVC tương ứng theo chính sách**, từ đó tác động đến PV/backend lưu trữ. Phải có backup và hiểu rõ semantics của phiên bản/controller trước khi bật.
+Two commonly used values for each situation are **`Retain`** or **`Delete`**, when supported by the cluster's API/feature. If changed to `Delete`, deleting the StatefulSet or scaling down can trigger **deletion of the corresponding PVCs per policy**, thereby affecting the PV/storage backend. You must have backups and understand the version/controller semantics before enabling this.
 
-**Không nhầm hai lớp chính sách:**
+**Do not confuse two separate policy layers:**
 
-- **PVC retention policy của StatefulSet:** PVC do volumeClaimTemplates tạo có được giữ/xóa khi scale down hoặc xóa StatefulSet không.
-- **PV reclaim policy:** khi PVC được release/xóa, PV/backend sẽ được xử lý theo `Retain` hay `Delete` của PV/StorageClass/driver.
+- **StatefulSet's PVC retention policy:** whether PVCs created by `volumeClaimTemplates` are kept or deleted when scaling down or deleting the StatefulSet.
+- **PV reclaim policy:** once a PVC is released/deleted, whether the PV/backend is handled according to `Retain` or `Delete` on the PV/StorageClass/driver.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Xóa hoặc scale StatefulSet
+Delete or scale StatefulSet
    |
-   +--> PVC retention policy: Retain → PVC còn
+   +--> PVC retention policy: Retain → PVC remains
    |
-   +--> PVC retention policy: Delete → PVC được yêu cầu xóa
+   +--> PVC retention policy: Delete → PVC deletion requested
                                             |
                                             v
                                   PV reclaim policy/CSI
                                     Retain / Delete
                                             |
                                             v
-                                 Backend volume có còn?
+                                 Does backend volume remain?
 ~~~
 
-**`Delete` là một chính sách thu hồi, không phải bằng chứng backend đã được xóa thành công**; controller, CSI, quyền cloud API và finalizer vẫn cần hoàn thành cleanup.
+**`Delete` is a reclamation policy, not proof that the backend was successfully wiped**; the controller, CSI, cloud API permissions, and finalizers still need to complete cleanup.
 
-### 5.4. StorageClass, PV binding và topology
+### 5.4. StorageClass, PV Binding, and Topology
 
-PVC có thể cần StorageClass hỗ trợ dynamic provisioning. Khi cluster không có default StorageClass hoặc request không khớp khả năng storage, PVC có thể nằm ở `Pending`, khiến Pod không thể mount và khởi chạy.
+PVCs may require a StorageClass that supports dynamic provisioning. When a cluster has no default StorageClass or the request does not match storage capabilities, a PVC can remain in `Pending`, preventing the Pod from mounting and starting.
 
-Một số StorageClass dùng `volumeBindingMode: WaitForFirstConsumer` để trì hoãn quyết định binding/provisioning tới khi scheduler xét Pod và node phù hợp, nhất là storage có ràng buộc zone. Đây là cơ chế **phối hợp scheduling-storage**, không phải lỗi.
+Some StorageClasses use `volumeBindingMode: WaitForFirstConsumer` to defer binding/provisioning decisions until the scheduler evaluates the Pod and a suitable node, especially for zone-constrained storage. This is a **scheduling-storage coordination** mechanism, not an error.
 
 ~~~bash
 kubectl get storageclasses
 kubectl -n demo get pvc
 kubectl get pv
-kubectl -n demo describe pvc TEN_PVC
-kubectl -n demo describe pod TEN_POD
+kubectl -n demo describe pvc PVC_NAME
+kubectl -n demo describe pod POD_NAME
 ~~~
 
-Khi Pod `ledger-1` phải chạy trên node/zone khác sau sự cố, volume có thể **không attach được** ngay nếu backend giới hạn topology hoặc còn attachment cũ. Điều tra CSI, `FailedAttachVolume`, `FailedMount`, node/zone và access mode trước khi quyết định xóa PVC.
+When Pod `ledger-1` needs to run on another node/zone after a failure, the volume might **not attach immediately** if the backend restricts topology or still has an old attachment. Investigate CSI, `FailedAttachVolume`, `FailedMount`, node/zone, and access mode before deciding to delete a PVC.
 
-### 5.5. `ReadWriteOnce` không có nghĩa "mỗi lần chỉ một Pod"
+### 5.5. `ReadWriteOnce` Does Not Mean "Only One Pod at a Time"
 
-Một số access mode quan trọng:
+Important access modes:
 
-| Access mode | Ý nghĩa khái quát |
+| Access mode | General meaning |
 | --- | --- |
-| `ReadWriteOnce` (RWO) | Volume được mount read-write bởi **một node** tại một thời điểm theo semantics Kubernetes/driver; không phải bảo đảm chỉ một Pod có thể dùng |
-| `ReadOnlyMany` (ROX) | Có thể được mount read-only bởi nhiều node khi driver hỗ trợ |
-| `ReadWriteMany` (RWX) | Có thể được mount read-write bởi nhiều node khi driver hỗ trợ |
-| `ReadWriteOncePod` (RWOP) | Giới hạn read-write mount ở **một Pod** theo khả năng CSI/phiên bản hỗ trợ |
+| `ReadWriteOnce` (RWO) | Volume can be mounted read-write by **a single node** at a time per Kubernetes/driver semantics; does not guarantee only one Pod can use it |
+| `ReadOnlyMany` (ROX) | Can be mounted read-only by multiple nodes when supported by the driver |
+| `ReadWriteMany` (RWX) | Can be mounted read-write by multiple nodes when supported by the driver |
+| `ReadWriteOncePod` (RWOP) | Restricts read-write mount to **a single Pod** according to CSI/version support |
 
-StatefulSet thường gắn **mỗi ordinal với PVC riêng**, tránh nhiều replica đồng thời ghi một filesystem không hỗ trợ. Nhưng PVC riêng cũng **không đồng nghĩa** database replication đã đúng hoặc dữ liệu an toàn sau mất node/disk.
+StatefulSet typically pairs **each ordinal with its own PVC**, avoiding multiple replicas concurrently writing to an unsupported filesystem. However, separate PVCs also **do not mean** database replication is correct or data is safe after losing a node/disk.
 
-### 5.6. Backup, restore và bảo mật dữ liệu
+### 5.6. Backup, Restore, and Data Security
 
-Đối với database, cần cân nhắc:
+For databases, consider:
 
-- Backup **application-consistent**, transaction log và khả năng point-in-time recovery.
-- Snapshot volume với quy trình quiesce/restore tương ứng; snapshot block-level không luôn bảo đảm database nhất quán.
-- Mã hóa dữ liệu khi lưu và khi truyền, kiểm soát Secret, ServiceAccount và RBAC.
-- Kiểm soát retention khi scale down và khi xóa StatefulSet, tránh cả **xóa nhầm** lẫn **chi phí disk mồ côi**.
-- Thử nghiệm restore, không chỉ kiểm tra job backup báo thành công.
+- **Application-consistent** backups, transaction logs, and point-in-time recovery capabilities.
+- Volume snapshots with appropriate quiesce/restore procedures; block-level snapshots do not always guarantee database consistency.
+- Encryption at rest and in transit, plus strict control over Secrets, ServiceAccounts, and RBAC.
+- Managing retention during scale-down and StatefulSet deletion to avoid both **accidental deletion** and **orphaned disk costs**.
+- Testing restores, not merely checking that backup jobs report success.
 
-Kubernetes quản lý object và lifecycle; **mức bền vững dữ liệu thật** phụ thuộc storage, ứng dụng và vận hành.
+Kubernetes manages objects and lifecycles; **true data durability** depends on storage, the application, and operations.
 
-## 6. Thứ tự tạo, scale và xóa Pod
+## 6. Pod Creation, Scaling, and Deletion Order
 
-StatefulSet mặc định dùng `podManagementPolicy: OrderedReady`. Với ba replica `ledger-0`, `ledger-1`, `ledger-2`:
+By default, StatefulSet uses `podManagementPolicy: OrderedReady`. With three replicas `ledger-0`, `ledger-1`, `ledger-2`:
 
-1. Controller tạo `ledger-0` trước.
-2. Thông thường `ledger-0` cần Running và Ready theo điều kiện thì controller mới tiếp tục tạo `ledger-1`.
-3. Sau `ledger-1` đạt điều kiện, controller tạo `ledger-2`.
-4. Khi scale down từ 3 xuống 2, controller xóa **ordinal cao nhất** (`ledger-2`) trước.
-5. Khi xóa cả tập theo quy trình điều khiển, controller áp dụng trật tự ngược phù hợp.
+1. The controller creates `ledger-0` first.
+2. Typically `ledger-0` must become Running and Ready according to conditions before the controller creates `ledger-1`.
+3. After `ledger-1` meets the condition, the controller creates `ledger-2`.
+4. When scaling down from 3 to 2, the controller deletes the **highest ordinal** (`ledger-2`) first.
+5. When deleting the entire set under controlled deletion, the controller applies the appropriate reverse order.
 
 ~~~text
 Scale up (OrderedReady):
@@ -406,49 +406,49 @@ Scale up (OrderedReady):
                                 └→ ledger-2 → Ready
 
 Scale down:
-  ledger-2 → xóa
-  ledger-1 → xóa tiếp nếu còn cần giảm
-  ledger-0 → thành viên cuối cùng
+  ledger-2 → deleted
+  ledger-1 → deleted next if further scale-down is needed
+  ledger-0 → last remaining member
 ~~~
 
-Đây là **thứ tự điều phối Pod**, không phải thuật toán leader election hoặc cơ chế sao chép dữ liệu. Nếu readiness phụ thuộc vào sự hiện diện của toàn bộ cụm, `OrderedReady` có thể gây **deadlock bootstrap**: Pod 0 chưa Ready nên Pod 1 chưa được tạo.
+This is **Pod orchestration order**, not a leader election algorithm or data replication mechanism. If readiness depends on the presence of the entire cluster, `OrderedReady` can cause a **bootstrap deadlock**: Pod 0 is not Ready, so Pod 1 is never created.
 
 ### 6.1. `podManagementPolicy: Parallel`
 
-Khi khai báo:
+When declared:
 
 ~~~yaml
 spec:
   podManagementPolicy: Parallel
 ~~~
 
-controller có thể tạo/xóa các Pod khi scale **không chờ từng ordinal Ready tuần tự**. Điều này có ích với phần mềm phân tán tự bootstrap được hoặc ứng dụng mà việc khởi động đồng thời không gây rủi ro.
+the controller can create/delete Pods during scaling **without waiting for each ordinal to become Ready sequentially**. This helps distributed software that can self-bootstrap or applications where concurrent startup poses no risk.
 
-**Giới hạn quan trọng:** `Parallel` điều chỉnh hành vi **scale/tạo/xóa**, **không biến rolling update thành cập nhật tùy ý đồng thời tất cả Pod**. Cơ chế update của StatefulSet vẫn có semantics riêng, đặc biệt theo ordinal và partition.
+**Important limitation:** `Parallel` adjusts **scaling/creation/deletion** behavior; **it does not turn rolling updates into arbitrary simultaneous updates of all Pods**. StatefulSet's update mechanism still follows its own semantics, especially regarding ordinals and partitions.
 
-Không bật `Parallel` chỉ để làm Pod lên nhanh khi ứng dụng đòi hỏi thành viên 0 khởi tạo dữ liệu/cấu hình trước. Ngược lại, không mặc định `OrderedReady` luôn là lựa chọn phù hợp cho hệ thống quorum cần nhiều member cùng chạy để đạt Ready.
+Do not enable `Parallel` solely to make Pods start faster if the application requires member 0 to initialize data/configuration first. Conversely, do not assume `OrderedReady` is always right for quorum systems that require multiple members running together to become Ready.
 
-### 6.2. Readiness phải phản ánh ứng dụng, không chỉ container Running
+### 6.2. Readiness Must Reflect the Application, Not Just Container Running
 
-Nếu container đã start nhưng chưa hoàn thành recovery từ volume, readiness nên phản ánh điều đó. Tuy nhiên, probe không nên bị thiết kế theo cách mọi replica phải chờ **tất cả replica Ready** trong khi controller chỉ tạo từng Pod theo `OrderedReady`; cần tách **điều kiện có thể tiến hành bootstrap** và **điều kiện đủ nhận traffic**.
+If a container has started but has not finished recovering from its volume, readiness should reflect that. However, probes should not be designed so that every replica waits for **all replicas to be Ready** while the controller creates Pods sequentially under `OrderedReady`; separate **conditions for proceeding with bootstrap** from **conditions for serving traffic**.
 
-Với database hoặc consensus system, startup/readiness/liveness cần phối hợp với phần mềm/operator. Liveness quá gắt có thể giết tiến trình đang replay log hoặc restore snapshot, khiến cluster mãi không hội tụ.
+For databases or consensus systems, startup/readiness/liveness probes must coordinate with the software/operator. An overly aggressive liveness probe can kill a process replaying logs or restoring a snapshot, preventing the cluster from ever converging.
 
-## 7. Cập nhật StatefulSet: RollingUpdate, OnDelete và partition
+## 7. Updating StatefulSet: RollingUpdate, OnDelete, and Partition
 
-StatefulSet có `updateStrategy` để điều khiển khi `spec.template` thay đổi. Hai chiến lược thường gặp:
+StatefulSet provides `updateStrategy` to control how changes to `spec.template` are applied. Two common strategies:
 
-- **`RollingUpdate`:** controller thực hiện cập nhật Pod theo quy tắc StatefulSet.
-- **`OnDelete`:** controller **không tự xóa Pod hiện hữu ngay** khi Pod template thay đổi; Pod sẽ dùng template mới khi được xóa/tạo lại theo quản trị.
+- **`RollingUpdate`:** the controller updates Pods according to StatefulSet rules.
+- **`OnDelete`:** the controller **does not immediately delete existing Pods** when the Pod template changes; Pods pick up the new template only when deleted/recreated by operational action.
 
-### 7.1. RollingUpdate mặc định và thứ tự ordinal
+### 7.1. Default RollingUpdate and Ordinal Order
 
-Với StatefulSet 3 replica:
+With a 3-replica StatefulSet:
 
 ~~~text
 Before: ledger-0(v1)  ledger-1(v1)  ledger-2(v1)
 
-Update thường từ ordinal cao xuống thấp:
+Updates typically proceed from highest ordinal to lowest:
   ledger-2(v1) → ledger-2(v2) → Ready
   ledger-1(v1) → ledger-1(v2) → Ready
   ledger-0(v1) → ledger-0(v2) → Ready
@@ -456,13 +456,13 @@ Update thường từ ordinal cao xuống thấp:
 After: ledger-0(v2)  ledger-1(v2)  ledger-2(v2)
 ~~~
 
-Controller thường chờ Pod được cập nhật đạt điều kiện Running/Ready trước khi tiếp tục tới ordinal thấp hơn. `minReadySeconds` khi được cấu hình có thể thêm thời gian ổn định cần xét. Ở hệ thống database thật, readiness và quá trình chuyển vai trò/rebalance còn cần logic phần mềm.
+The controller typically waits for the updated Pod to become Running/Ready before proceeding to the lower ordinal. `minReadySeconds`, when configured, adds a stabilization period to consider. In real database systems, readiness and role transfer/rebalancing also require application logic.
 
-**Không coi rolling update của StatefulSet là bảo đảm ứng dụng luôn đủ quorum hoặc không gián đoạn.** Điều này phụ thuộc số replica, số member đồng thời khả dụng, leader failover, storage, network và cấu hình update.
+**Do not treat StatefulSet's rolling update as a guarantee of continuous quorum or zero disruption.** That depends on replica count, simultaneously available members, leader failover, storage, networking, and update configuration.
 
-### 7.2. Partition: cập nhật một phần ordinal có kiểm soát
+### 7.2. Partition: Controlled Partial-Ordinal Updates
 
-StatefulSet hỗ trợ `rollingUpdate.partition`, ví dụ:
+StatefulSet supports `rollingUpdate.partition`, for example:
 
 ~~~yaml
 spec:
@@ -472,104 +472,104 @@ spec:
       partition: 2
 ~~~
 
-Với ba Pod ordinal 0, 1, 2, partition = 2 có nghĩa **chỉ các Pod có ordinal từ 2 trở lên** thuộc phạm vi update theo template mới; ordinal 0 và 1 được giữ ở revision trước theo cơ chế partition. Có thể giảm partition dần để tiếp tục rollout.
+With three Pods at ordinals 0, 1, 2, `partition = 2` means **only Pods with ordinal 2 or greater** are in scope for updating to the new template; ordinals 0 and 1 remain on the previous revision per the partition mechanism. You can gradually lower the partition to continue the rollout.
 
-| `partition` | Với các ordinal 0, 1, 2 | Ý nghĩa |
+| `partition` | With ordinals 0, 1, 2 | Meaning |
 | ---: | --- | --- |
-| 3 | Không Pod nào có ordinal ≥ 3 | Giữ cả ba ở revision trước (trong tập hiện tại) |
-| 2 | Chỉ ordinal 2 | Có thể thử bản mới trên một thành viên |
-| 1 | Ordinal 1 và 2 | Mở rộng rollout sau khi xác minh |
-| 0 | Ordinal 0, 1, 2 | Cập nhật cả tập |
+| 3 | No Pod has ordinal ≥ 3 | Keeps all three on the previous revision (within the current set) |
+| 2 | Only ordinal 2 | Allows testing the new version on a single member |
+| 1 | Ordinals 1 and 2 | Expands rollout after verification |
+| 0 | Ordinals 0, 1, 2 | Updates the entire set |
 
-Partition **không phải traffic canary** theo phần trăm request và không tự phân phối vai trò leader/follower. Đừng thử đổi template database ở một thành viên khi chưa xác minh protocol/storage/schema compatibility.
+Partition **is not percentage-based traffic canarying** and does not automatically manage leader/follower roles. Do not test changing a database template on one member without verifying protocol/storage/schema compatibility.
 
-### 7.3. `OnDelete` và hậu quả vận hành
+### 7.3. `OnDelete` and Operational Consequences
 
-Với `updateStrategy.type: OnDelete`, người vận hành phải chủ động xóa từng Pod thuộc StatefulSet để Pod tương ứng được tạo lại theo template mới. Cách này cho phép phối hợp với quy trình database, nhưng tăng trách nhiệm thao tác:
+With `updateStrategy.type: OnDelete`, the operator must manually delete each Pod belonging to the StatefulSet so that the corresponding Pod is recreated from the new template. This allows coordination with database procedures, but increases operational responsibility:
 
 ~~~bash
-# Minh họa chỉ đọc:
+# Read-only illustration:
 kubectl -n demo get statefulset ledger -o yaml
 kubectl -n demo get pods -l app=ledger -o wide
 
-# Xóa một Pod là thao tác thay đổi, CHỈ khi có quy trình an toàn:
+# Deleting a Pod is a mutating action, ONLY when following a safe procedure:
 # kubectl -n demo delete pod ledger-2
 ~~~
 
-**Không xóa nhiều Pod đồng thời** trong hệ thống quorum/primary-replica khi chưa hiểu điều kiện an toàn. Việc delete Pod không tương đương backup hoặc failover được kiểm soát.
+**Do not delete multiple Pods simultaneously** in a quorum/primary-replica system without understanding safety conditions. Deleting a Pod is not equivalent to a backup or a controlled failover.
 
-### 7.4. Khi cập nhật bị kẹt
+### 7.4. When an Update Gets Stuck
 
-Một StatefulSet rolling update có thể bị kẹt nếu Pod template mới khiến một ordinal **không Ready** (image sai, permission, probe sai, dữ liệu không khôi phục được). Vì controller chờ tiến độ theo thứ tự, các ordinal khác có thể chưa được cập nhật.
+A StatefulSet rolling update can get stuck if the new Pod template causes an ordinal to remain **not Ready** (bad image, permissions, wrong probe, unrecoverable data). Because the controller waits for ordered progress, other ordinals may remain un-updated.
 
-Đối với một số trường hợp cập nhật hỏng được mô tả trong tài liệu vận hành StatefulSet, **chỉ đổi Pod template về bản cũ chưa chắc đủ để bỏ trạng thái kẹt**. Có thể phải **xóa có chủ đích Pod đang chạy phiên bản lỗi** sau khi sửa template, để controller tạo lại Pod với template đúng. Đây là thao tác có rủi ro mất quorum hoặc gây gián đoạn, nên cần:
+For certain broken-update scenarios documented in StatefulSet operations guides, **merely reverting the Pod template to the old version may not be enough to clear the stuck state**. You may need to **intentionally delete the Pod running the broken version** after fixing the template so the controller recreates it with the valid template. This operation carries risk of quorum loss or disruption, so you should:
 
-1. Xác định đúng Pod/ordinal và PVC tương ứng.
-2. Xem trạng thái application replication/quorum và bản backup.
-3. Sửa/rollback Pod template về revision đã kiểm thử theo runbook.
-4. Chỉ xóa đúng Pod lỗi khi an toàn, tránh xóa PVC.
-5. Quan sát PVC mount, readiness, ordinal và ứng dụng hội tụ lại.
+1. Identify the exact Pod/ordinal and its corresponding PVC.
+2. Check application replication/quorum status and backups.
+3. Fix/rollback the Pod template to a tested revision according to the runbook.
+4. Delete only the broken Pod when safe, avoiding PVC deletion.
+5. Observe PVC mount, readiness, ordinal, and application convergence.
 
-Không dùng `kubectl delete pod -l app=ledger --force` trên production để "làm sạch rollout". Bỏ qua bước điều phối có thể gây split brain, mất quorum hoặc volume attach conflict.
+Never run `kubectl delete pod -l app=ledger --force` in production to "clean up a rollout." Bypassing orchestration steps can cause split-brain, quorum loss, or volume attach conflicts.
 
-## 8. Khi nào thực sự cần StatefulSet?
+## 8. When Do You Truly Need StatefulSet?
 
-### 8.1. Các trường hợp phù hợp
+### 8.1. Suitable Use Cases
 
-| Loại ứng dụng | Tại sao danh tính ổn định hữu ích? | Điều ứng dụng/operator vẫn phải làm |
+| Application type | Why is stable identity helpful? | What the application/operator must still handle |
 | --- | --- | --- |
-| Database có replica/member | Mỗi member có dữ liệu/PVC và tên peer riêng | Replication, recovery, failover, election, backup |
-| Message broker phân tán | Broker ID/địa chỉ member và disk theo replica | Partition placement, replication factor, quorum, rebalancing |
-| Hệ thống consensus (Raft/Paxos tương ứng) | Member ID và danh sách peers dự đoán được | Consensus, membership, xử lý thay member và split brain |
-| Search/index cluster có node data ổn định | Dữ liệu shard trên volume riêng; peer discovery | Shard allocation, replica recovery, cluster health |
-| Distributed cache có persistent log/shard | Node identity ổn định có thể giảm nhầm lẫn | Data ownership, cluster membership, replication, rebalance |
-| Workload legacy yêu cầu tên member cố định | Pod ordinal/DNS có thể đáp ứng hợp đồng tên | Khả năng tự phục hồi và ràng buộc storage/network |
+| Replicated/clustered databases | Each member has its own data/PVC and peer name | Replication, recovery, failover, election, backup |
+| Distributed message brokers | Broker ID/member address and per-replica disk | Partition placement, replication factor, quorum, rebalancing |
+| Consensus systems (Raft/Paxos-based) | Predictable member ID and peer list | Consensus, membership, member replacement, split-brain handling |
+| Search/index clusters with stable data nodes | Sharded data on dedicated volumes; peer discovery | Shard allocation, replica recovery, cluster health |
+| Distributed caches with persistent logs/shards | Stable node identity reduces confusion | Data ownership, cluster membership, replication, rebalancing |
+| Legacy workloads requiring fixed member names | Pod ordinal/DNS can satisfy naming contracts | Self-healing capabilities and storage/network constraints |
 
-**Đặt tên database PostgreSQL, Redis hay Kafka không khiến StatefulSet tự hình thành cluster HA.** Manifest còn phải chứa cấu hình ứng dụng đúng; với hệ thống phức tạp nên cân nhắc **operator chuyên dụng** hoặc dịch vụ managed.
+**Naming a database PostgreSQL, Redis, or Kafka does not make StatefulSet automatically form an HA cluster.** Manifests must still contain proper application configuration; for complex systems, consider a **dedicated operator** or managed service.
 
-### 8.2. Trường hợp thường không cần StatefulSet
+### 8.2. Cases That Usually Do Not Need StatefulSet
 
-- HTTP frontend/API mà mọi replica thay thế nhau, state nằm ngoài Pod.
-- Worker đọc queue nhưng không cần identity/disk riêng; có thể chạy Deployment, và xử lý idempotency trong app.
-- Batch job hoàn thành một lần; nên dùng Job/CronJob.
-- Node agent chạy trên từng node; nên dùng DaemonSet.
-- Một dịch vụ có một PVC để lưu dữ liệu không nhất thiết cần StatefulSet nếu không yêu cầu ổn định identity theo ordinal; **nhưng** vẫn phải phân tích lifecycle/reclaim/attach khi chọn Deployment.
-- Database đã được vận hành bởi dịch vụ managed bên ngoài; ứng dụng trên Kubernetes chỉ dùng Service/secret/connection string phù hợp.
+- HTTP frontends/APIs where every replica is interchangeable and state lives outside the Pod.
+- Queue-reading workers that do not need dedicated identity/disk; they can run as a Deployment and handle idempotency in app code.
+- One-off batch jobs; use Job/CronJob instead.
+- Node agents running on every node; use DaemonSet instead.
+- A service with a single PVC for storing data does not necessarily need StatefulSet if ordinal-based identity stability is not required; **however**, you must still analyze lifecycle/reclaim/attach behavior when choosing Deployment.
+- Databases operated by an external managed service; applications on Kubernetes only use appropriate Services/Secrets/connection strings.
 
-### 8.3. Bảng quyết định nhanh
+### 8.3. Quick Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Workload cần chạy trên Kubernetes"] --> B{"Tác vụ có điểm kết thúc?"}
-    B -->|Có| J["Job / CronJob"]
-    B -->|Không| C{"Cần một Pod trên mỗi node?"}
-    C -->|Có| DS["DaemonSet"]
-    C -->|Không| D{"Replica thay thế nhau được?"}
-    D -->|Có| DEP["Deployment (thường dùng)"]
-    D -->|Không| E{"Cần ordinal / DNS riêng / PVC theo member?"}
-    E -->|Có| SS["StatefulSet + logic ứng dụng/operator"]
-    E -->|Không hoặc chưa rõ| F["Làm rõ state, identity, lifecycle trước khi chọn"]
+    A["Workload to run on Kubernetes"] --> B{"Does the task have an end point?"}
+    B -->|Yes| J["Job / CronJob"]
+    B -->|No| C{"Need one Pod per node?"}
+    C -->|Yes| DS["DaemonSet"]
+    C -->|No| D{"Are replicas interchangeable?"}
+    D -->|Yes| DEP["Deployment (commonly used)"]
+    D -->|No| E{"Need ordinals / per-member DNS / per-member PVC?"}
+    E -->|Yes| SS["StatefulSet + application/operator logic"]
+    E -->|No or unclear| F["Clarify state, identity, and lifecycle before choosing"]
 ~~~
 
-**Câu hỏi có giá trị nhất:** *Nếu xóa Pod số 1 rồi tạo lại, ứng dụng có bắt buộc gọi nó là thành viên số 1 và cần chính volume của thành viên số 1 không?* Nếu câu trả lời là có, StatefulSet đáng để cân nhắc. Nếu chỉ cần ba Pod bất kỳ phục vụ request, Deployment thường đơn giản và phù hợp hơn.
+**The most valuable question:** *If Pod 1 is deleted and recreated, must the application call it member 1 and require member 1's exact volume?* If the answer is yes, StatefulSet is worth considering. If you just need any three Pods serving requests, Deployment is usually simpler and more appropriate.
 
-## 9. Bài lab: chứng minh danh tính và PVC bền qua Pod recreation
+## 9. Lab: Proving Identity and PVC Persistence Across Pod Recreation
 
-Lab dưới đây dùng **nginx + BusyBox init container** để minh họa storage/danh tính, **không mô phỏng database replication**. Mỗi Pod có PVC riêng, init container ghi **tên Pod và thời điểm khởi tạo lần đầu** vào `index.html` nếu file chưa tồn tại. Nếu xóa Pod rồi StatefulSet tạo lại, nội dung thời điểm ban đầu vẫn ở PVC; bạn thấy tính bền của volume **mà không cần chạy database thật**.
+The lab below uses **nginx + a BusyBox init container** to demonstrate storage/identity, **not to simulate database replication**. Each Pod has its own PVC, and the init container writes **the Pod name and first initialization timestamp** into `index.html` if the file does not yet exist. If a Pod is deleted and StatefulSet recreates it, the initial timestamp content remains on the PVC; you observe volume durability **without running a real database**.
 
-### 9.1. Điều kiện trước khi thực hiện
+### 9.1. Prerequisites
 
-- Cluster lab có API/KubeDNS/CNI hoạt động, quyền tạo Service, StatefulSet và PVC trong namespace `demo`.
-- Có StorageClass cung cấp dynamic provisioning hoặc PV phù hợp để PVC `ReadWriteOnce` 1Gi được bind.
-- Có thể pull image `busybox:1.36` và `nginx:stable-alpine` từ registry, hoặc dùng image thay thế đã kiểm thử trong môi trường.
-- Namespace `demo` dành cho lab hoặc được cấp phép; **không dùng namespace dùng chung của nhóm nếu không được phép**.
-- Lab có thể làm phát sinh disk/PV trong cluster cloud: biết rõ cách dọn PVC và chi phí trước khi tạo.
+- A lab cluster with working API/KubeDNS/CNI and permissions to create Services, StatefulSets, and PVCs in namespace `demo`.
+- A StorageClass providing dynamic provisioning or suitable PVs so `ReadWriteOnce` 1Gi PVCs can bind.
+- Ability to pull `busybox:1.36` and `nginx:stable-alpine` from a registry, or use tested substitute images in your environment.
+- A dedicated `demo` namespace for the lab or authorized use; **do not use a shared team namespace without permission**.
+- The lab may provision disks/PVs in a cloud cluster: know how to clean up PVCs and understand costs before creating them.
 
-Đây là **mẫu thực hành**, chưa phải manifest production. Cluster có policy yêu cầu chạy non-root, giới hạn registry, storage quota hoặc Pod Security Standards có thể cần điều chỉnh manifest theo quy định; không nới policy bảo mật chỉ để chạy lab.
+This is a **practice example**, not a production manifest. Clusters with policies requiring non-root execution, registry restrictions, storage quotas, or Pod Security Standards may require adjusting the manifest to comply; do not relax security policies just to run the lab.
 
-### 9.2. Manifest hoàn chỉnh: headless Service + StatefulSet
+### 9.2. Complete Manifest: Headless Service + StatefulSet
 
-Lưu thành `webstore-demo.yaml`:
+Save as `webstore-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -669,44 +669,44 @@ spec:
             storage: 1Gi
 ~~~
 
-### 9.3. Vì sao manifest này minh họa đúng khái niệm?
+### 9.3. Why Does This Manifest Properly Demonstrate the Concepts?
 
-| Đoạn cấu hình | Ý nghĩa quan sát |
+| Configuration snippet | Observed significance |
 | --- | --- |
-| `Service.clusterIP: None` | Headless Service không có VIP ClusterIP |
-| `StatefulSet.spec.serviceName: webstore-headless` | Gắn Pod với governing Service để có tên DNS riêng |
-| `replicas: 3` | Muốn có `webstore-0`, `webstore-1`, `webstore-2` |
-| `podManagementPolicy: OrderedReady` | Tạo theo thứ tự, chờ Pod trước Ready khi scale up |
-| `volumeClaimTemplates.metadata.name: data` | Tạo PVC `data-webstore-0`, `data-webstore-1`, `data-webstore-2` |
-| `initContainers.initialize-page` | Chỉ ghi nội dung nếu chưa có file trên PVC |
-| `valueFrom.fieldRef.metadata.name` | Init container lấy **tên Pod thật** theo Downward API |
-| `nginx.volumeMounts` | Nginx phục vụ file có trên PVC tương ứng |
-| `readinessProbe` | Pod chỉ được tính Ready khi nginx có thể phục vụ HTTP |
+| `Service.clusterIP: None` | Headless Service with no ClusterIP VIP |
+| `StatefulSet.spec.serviceName: webstore-headless` | Links Pods to the governing Service for per-Pod DNS names |
+| `replicas: 3` | Desires `webstore-0`, `webstore-1`, `webstore-2` |
+| `podManagementPolicy: OrderedReady` | Creates in order, waiting for the preceding Pod to be Ready during scale-up |
+| `volumeClaimTemplates.metadata.name: data` | Creates PVCs `data-webstore-0`, `data-webstore-1`, `data-webstore-2` |
+| `initContainers.initialize-page` | Writes content only if no file exists on the PVC yet |
+| `valueFrom.fieldRef.metadata.name` | Init container gets the **actual Pod name** via the Downward API |
+| `nginx.volumeMounts` | Nginx serves the file located on the corresponding PVC |
+| `readinessProbe` | Pod is only marked Ready when nginx can serve HTTP |
 
-Trong manifest không chỉ định `storageClassName`. PVC sẽ sử dụng **default StorageClass nếu cluster có**, theo semantics của PVC admission/provisioning. Nếu không có default StorageClass hoặc backend phù hợp, PVC có thể `Pending` và bài lab không chạy tới bước Ready; cần kiểm tra/điều chỉnh trong phạm vi lab, **không tự sửa StorageClass production**.
+The manifest does not specify `storageClassName`. The PVCs will use the **default StorageClass if the cluster has one**, per PVC admission/provisioning semantics. If there is no default StorageClass or compatible backend, PVCs may stay `Pending` and the lab will not reach Ready; inspect/adjust within the lab scope, and **never modify production StorageClasses**.
 
-Image `nginx:stable-alpine` là tag có thể được cập nhật theo thời gian. Production nên pin **digest** sau khi kiểm thử. Trong Pod Security Restricted, image nginx chạy theo cấu hình mặc định cũng có thể không đáp ứng yêu cầu non-root/capabilities; hãy dùng image và cổng phù hợp với policy của cluster thay vì tắt chính sách.
+The `nginx:stable-alpine` image is a mutable tag that may be updated over time. Production should pin **digests** after testing. Under Pod Security Restricted, default nginx configuration may also fail non-root/capabilities requirements; use an image and port compliant with cluster policy rather than disabling policies.
 
-### 9.4. Tạo và quan sát thứ tự Pod
+### 9.4. Create and Observe Pod Ordering
 
 ~~~bash
-# Xác minh context và khả năng lưu trữ, chỉ trên cluster lab.
+# Verify context and storage capabilities, on a lab cluster only.
 kubectl config current-context
 kubectl cluster-info
 kubectl get storageclasses
 kubectl get namespaces
 
-# Nếu có quyền và namespace demo chưa tồn tại:
+# If authorized and namespace demo does not exist yet:
 # kubectl create namespace demo
 
-# Áp dụng hai tài nguyên trong file.
+# Apply the two resources in the file.
 kubectl apply -f webstore-demo.yaml
 
-# Theo dõi Pod và PVC (một terminal, Ctrl+C để dừng).
+# Watch Pods and PVCs (one terminal, Ctrl+C to stop).
 kubectl -n demo get pods -l app=webstore -w
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~bash
 kubectl -n demo rollout status statefulset/webstore --timeout=300s
@@ -717,7 +717,7 @@ kubectl -n demo get service webstore-headless -o wide
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=webstore-headless
 ~~~
 
-Kỳ vọng sau khi mọi Pod và volume hoạt động:
+Expected state once all Pods and volumes are working:
 
 ~~~text
 webstore-0   Ready
@@ -731,11 +731,11 @@ data-webstore-2   Bound
 Service webstore-headless: ClusterIP = None
 ~~~
 
-**Đây là kỳ vọng, không phải kết quả đã chạy.** Nếu PVC không bind hoặc Pod không Ready, xem troubleshooting ở phần 11; không tự xóa PVC khi chưa biết backend chứa dữ liệu gì.
+**This is expected output, not a live run result.** If PVCs do not bind or Pods do not become Ready, see troubleshooting in section 11; do not delete PVCs before knowing what data the backend holds.
 
-### 9.5. Kiểm tra từng replica trả đúng tên
+### 9.5. Verify Each Replica Returns Its Own Name
 
-Từ một Pod client tạm trong namespace `demo`:
+From a temporary client Pod in namespace `demo`:
 
 ~~~bash
 kubectl -n demo run dnscheck \
@@ -745,14 +745,14 @@ kubectl -n demo run dnscheck \
 
 kubectl -n demo wait pod/dnscheck --for=condition=Ready --timeout=120s
 
-# Phân giải tên các thành viên của headless Service.
+# Resolve names of the headless Service members.
 kubectl -n demo exec dnscheck -- \
   nslookup webstore-0.webstore-headless.demo.svc.cluster.local
 
 kubectl -n demo exec dnscheck -- \
   nslookup webstore-1.webstore-headless.demo.svc.cluster.local
 
-# Gọi trực tiếp từng replica bằng DNS riêng.
+# Directly call each replica using its dedicated DNS name.
 kubectl -n demo exec dnscheck -- \
   wget -qO- http://webstore-0.webstore-headless.demo.svc.cluster.local/
 
@@ -760,21 +760,21 @@ kubectl -n demo exec dnscheck -- \
   wget -qO- http://webstore-1.webstore-headless.demo.svc.cluster.local/
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 Pod=webstore-0
-Initialized=<thời điểm init-0 lần đầu ghi>
+Initialized=<timestamp when init-0 first wrote>
 
 Pod=webstore-1
-Initialized=<thời điểm init-1 lần đầu ghi>
+Initialized=<timestamp when init-1 first wrote>
 ~~~
 
-Nếu DNS của Pod chưa phân giải ngay sau khi Pod vừa được tạo, xem readiness/EndpointSlice và thử lại sau một khoảng thời gian ngắn theo quy trình lab. Có thể cluster dùng domain khác `cluster.local`; hãy kiểm tra DNS config thay vì kết luận StatefulSet hỏng.
+If a Pod's DNS does not resolve immediately after creation, check readiness/EndpointSlices and retry after a short interval per the lab procedure. Clusters may use a domain other than `cluster.local`; check DNS configuration rather than concluding StatefulSet is broken.
 
-### 9.6. Xóa một Pod và quan sát identity/PVC giữ nguyên
+### 9.6. Delete a Pod and Observe Identity/PVC Preservation
 
-**Chỉ làm với Pod `webstore-1` thuộc lab**, không làm trên database thật. Trước khi xóa:
+**Perform this only on lab Pod `webstore-1`**, never on a real database. Before deleting:
 
 ~~~bash
 kubectl -n demo get pod webstore-1 -o wide
@@ -784,14 +784,14 @@ kubectl -n demo exec webstore-1 -c nginx -- \
   cat /usr/share/nginx/html/index.html
 ~~~
 
-Ghi lại **Pod UID, Pod IP, node và giá trị `Initialized`**. Sau đó xóa đúng một Pod:
+Record the **Pod UID, Pod IP, node, and `Initialized` value**. Then delete only that one Pod:
 
 ~~~bash
 kubectl -n demo delete pod webstore-1
 kubectl -n demo get pods -l app=webstore -w
 ~~~
 
-Khi Pod mới mang tên `webstore-1` đã Ready:
+Once the new Pod named `webstore-1` is Ready:
 
 ~~~bash
 kubectl -n demo wait pod/webstore-1 --for=condition=Ready --timeout=180s
@@ -802,186 +802,186 @@ kubectl -n demo exec webstore-1 -c nginx -- \
   cat /usr/share/nginx/html/index.html
 ~~~
 
-**Kết luận dự kiến:**
+**Expected conclusions:**
 
-- Tên **`webstore-1` vẫn như cũ** do ordinal ổn định.
-- **Pod UID khác** do đó là một đối tượng Pod mới.
-- Pod IP **có thể khác hoặc tình cờ giống**, không có bảo đảm.
-- PVC vẫn là **`data-webstore-1`**, và giá trị `Initialized` ban đầu **có thể giữ nguyên** nếu backend storage bền và init container nhìn thấy file cũ.
-- File không bị ghi lại do điều kiện `if [ ! -f ... ]`; do đó chứng minh dữ liệu đã được giữ trên volume.
+- The name **`webstore-1` remains the same** due to stable ordinal identity.
+- **Pod UID differs** because it is a new Pod object.
+- Pod IP **may differ or coincidentally match**; there is no guarantee.
+- The PVC is still **`data-webstore-1`**, and the initial `Initialized` value **can remain intact** if the storage backend is durable and the init container sees the existing file.
+- The file is not overwritten because of the `if [ ! -f ... ]` condition; this demonstrates data persisted on the volume.
 
-Kết quả lưu trữ phụ thuộc driver/cluster. Nếu volume chưa attach được hoặc đã bị xóa do chính sách riêng, cần điều tra thay vì coi lab đã chứng minh được tính bền vững.
+Storage outcomes depend on the driver/cluster. If the volume fails to attach or was deleted due to a custom policy, investigate rather than assuming the lab proved durability.
 
-### 9.7. Scale lên rồi scale xuống: PVC có bị xóa?
+### 9.7. Scale Up Then Scale Down: Are PVCs Deleted?
 
 ~~~bash
-# Chỉ trên StatefulSet lab.
+# Only on the lab StatefulSet.
 kubectl -n demo scale statefulset/webstore --replicas=4
 kubectl -n demo rollout status statefulset/webstore --timeout=300s
 kubectl -n demo get pods -l app=webstore -o wide
 kubectl -n demo get pvc -l app=webstore
 
-# Đưa về 3 replica.
+# Scale back to 3 replicas.
 kubectl -n demo scale statefulset/webstore --replicas=3
 kubectl -n demo get pods -l app=webstore
 kubectl -n demo get pvc -l app=webstore
 ~~~
 
-Theo **chính sách mặc định giữ PVC**, khi ordinal `3` không còn Pod thì PVC **`data-webstore-3` vẫn có thể còn**. Điều này giúp scale lên lại dùng lại data cũ nhưng cũng có thể phát sinh chi phí storage sau lab. **Không xóa PVC chỉ vì Pod `webstore-3` đã biến mất** nếu chưa xác minh data và retention policy.
+Under the **default PVC retention policy**, when ordinal `3` no longer has a Pod, PVC **`data-webstore-3` can still remain**. This allows scaling back up to reuse old data, but can also incur storage charges after the lab. **Do not delete PVCs just because Pod `webstore-3` disappeared** without verifying data and the retention policy.
 
-### 9.8. Dọn bài lab nhưng không làm mất dữ liệu ngoài ý muốn
+### 9.8. Clean Up the Lab Without Unintended Data Loss
 
 ~~~bash
-# Xóa client Pod tạm.
+# Delete the temporary client Pod.
 kubectl -n demo delete pod dnscheck --ignore-not-found
 
-# Xóa StatefulSet và headless Service trong file lab.
+# Delete the StatefulSet and headless Service from the lab file.
 kubectl -n demo delete -f webstore-demo.yaml
 
-# Kiểm tra PVC/PV còn sau khi xóa StatefulSet.
+# Inspect PVCs/PVs remaining after deleting the StatefulSet.
 kubectl -n demo get pvc -l app=webstore
 kubectl get pv
 ~~~
 
-**Đừng xóa namespace `demo` hoặc toàn bộ PVC bằng lệnh wildcard** nếu namespace dùng chung hoặc chưa hiểu dữ liệu đang giữ. Với StorageClass có PV reclaim policy `Delete`, xóa PVC có thể làm xóa **đĩa cloud thật**. Muốn thu hồi đúng các disk thuộc lab, trước hết đối chiếu tên PVC/PV, `volumeHandle`, reclaim policy, dữ liệu cần giữ và quyền sở hữu rồi dùng quy trình cleanup an toàn của cluster.
+**Do not delete the `demo` namespace or all PVCs with a wildcard command** if the namespace is shared or you do not understand what data is held. With a StorageClass whose PV reclaim policy is `Delete`, deleting PVCs can delete **real cloud disks**. To reclaim only the lab disks, first verify PVC/PV names, `volumeHandle`, reclaim policy, data to keep, and ownership, then follow your cluster's safe cleanup procedure.
 
-Nếu bạn dự kiến chạy lab nhiều lần, hãy đánh dấu các PVC còn lại, vì việc chạy lại StatefulSet cùng tên có thể **tái sử dụng dữ liệu cũ**. Đó là một tính năng quan trọng của StatefulSet, nhưng cũng là nguồn nhầm lẫn nếu người học kỳ vọng môi trường hoàn toàn mới.
+If you plan to run the lab multiple times, keep track of remaining PVCs, because recreating a StatefulSet with the same name may **reuse old data**. That is an important StatefulSet feature, but also a source of confusion if a learner expects a completely fresh environment.
 
-## 10. Rollout và vận hành StatefulSet trong hệ thống thật
+## 10. Rollout and Operating StatefulSet in Real Systems
 
-### 10.1. Update một database không giống update một web API
+### 10.1. Updating a Database Is Not Like Updating a Web API
 
-Với web API stateless, Deployment có thể chạy v1 và v2 cùng lúc sau Service miễn là API tương thích. Với hệ thống dữ liệu:
+With a stateless web API, a Deployment can run v1 and v2 simultaneously behind a Service as long as the API is compatible. For data systems:
 
-- Member có thể cần **thứ tự nâng cấp phiên bản** do protocol thay đổi.
-- Dữ liệu trên volume có thể được **migration** khi image mới chạy.
-- Một replica cần **catch up replication log** trước khi Ready.
-- Quorum/leader election có thể giới hạn số member được restart cùng lúc.
-- Backward compatibility giữa dữ liệu trên disk và binary cũ có thể không được bảo đảm.
+- Members may require a **specific upgrade order** due to protocol changes.
+- Data on the volume may undergo **migration** when the new image starts.
+- A replica needs to **catch up on replication logs** before becoming Ready.
+- Quorum/leader election may limit how many members can restart at once.
+- Backward compatibility between on-disk data and an older binary may not be guaranteed.
 
-Vì vậy **`kubectl rollout undo` không phải nút khôi phục dữ liệu** cho StatefulSet. Nếu phiên bản mới thay đổi định dạng dữ liệu, quay về image cũ có thể không đọc được disk. Cần có quy trình version upgrade/downgrade của phần mềm và backup/restore.
+Therefore, **`kubectl rollout undo` is not a data recovery button** for StatefulSet. If the new version changed the data format, reverting to the old image might fail to read the disk. Software-specific upgrade/downgrade and backup/restore procedures are required.
 
-### 10.2. Tự động hóa bằng operator có thể phù hợp hơn
+### 10.2. Automation via an Operator May Be More Appropriate
 
-Một database operator thường quản lý thêm:
+A database operator typically also manages:
 
-1. Khởi tạo cluster database và phân vai leader/follower.
-2. Cấu hình replication/quorum, đồng bộ dữ liệu.
-3. Tạo backup/snapshot và kiểm thử restore khi có cấu hình tương ứng.
-4. Điều phối failover, fencing, rolling upgrade, certificate và endpoint primary.
-5. Giám sát health theo **ngữ nghĩa database**, không chỉ Pod Running.
+1. Database cluster initialization and leader/follower role assignment.
+2. Replication/quorum configuration and data synchronization.
+3. Creating backups/snapshots and restore testing when configured.
+4. Orchestrating failover, fencing, rolling upgrades, certificates, and primary endpoints.
+5. Monitoring health using **database semantics**, not just Pod Running.
 
-**StatefulSet là một primitive**, còn operator là **logic quản trị miền ứng dụng**. Operator cũng không miễn trách nhiệm đánh giá rủi ro, cấu hình backup hoặc quan sát thực tế; nó chỉ đóng gói quá trình quản lý phức tạp.
+**StatefulSet is a primitive**, whereas an operator encapsulates **application-domain management logic**. An operator also does not absolve you from assessing risk, configuring backups, or observing actual state; it merely packages complex management workflows.
 
-### 10.3. Scheduler, zone và storage attach
+### 10.3. Scheduler, Zones, and Storage Attach
 
-Khi một thành viên bị thay Pod, scheduler có thể đưa nó sang node khác. Nhưng storage backend có thể là:
+When a member's Pod is replaced, the scheduler may place it on another node. However, the storage backend may be:
 
-- Local PV chỉ có trên một node.
-- Cloud block disk chỉ gắn được ở một zone cụ thể.
-- Network storage có khả năng mount đa node hoặc có latency khác.
+- A Local PV present only on one node.
+- A cloud block disk attachable only within a specific zone.
+- Network storage capable of multi-node mounting or having different latency characteristics.
 
-Nếu Pod được schedule không phù hợp với volume topology, có thể gặp `FailedScheduling`, `FailedAttachVolume` hoặc `FailedMount`. Đây không phải lỗi "tên StatefulSet không ổn định"; nó là vấn đề **khả năng gắn dữ liệu** và yêu cầu scheduling. Kiểm tra PV node affinity, StorageClass binding mode, zone, CSI và attachment trước khi can thiệp.
+If a Pod is scheduled incompatibly with volume topology, it may hit `FailedScheduling`, `FailedAttachVolume`, or `FailedMount`. This is not a bug where "StatefulSet names aren't stable"; it is a **volume attachment capability** and scheduling requirement issue. Inspect PV node affinity, StorageClass binding mode, zones, CSI, and attachments before intervening.
 
-### 10.4. Graceful termination và fencing
+### 10.4. Graceful Termination and Fencing
 
-Với dịch vụ dữ liệu, việc kill một Pod đang giữ quyền ghi có thể gây:
+For data services, killing a Pod holding write authority can cause:
 
-- Chưa flush/commit đủ dữ liệu.
-- Nhiều thành viên cùng tưởng mình là leader/primary.
-- Client tiếp tục ghi vào endpoint cũ khi DNS/Service/connection còn cache.
-- Volume chưa detach xong trước khi Pod mới trên node khác attach.
+- Unflushed/uncommitted data.
+- Multiple members believing they are the leader/primary.
+- Clients continuing to write to the old endpoint due to cached DNS/Service/connections.
+- Volumes failing to finish detaching before the new Pod on another node attaches them.
 
-Application/operator cần **shutdown, fencing, failover, leases/quorum và retry** phù hợp. `terminationGracePeriodSeconds` cho thêm thời gian kết thúc, nhưng **không tự bảo đảm tính nhất quán dữ liệu** hoặc vô hiệu hóa primary cũ.
+The application/operator needs appropriate **shutdown, fencing, failover, leases/quorum, and retries**. `terminationGracePeriodSeconds` grants additional termination time, but **does not itself guarantee data consistency** or fence off an old primary.
 
-### 10.5. RBAC và NetworkPolicy
+### 10.5. RBAC and NetworkPolicy
 
-StatefulSet không bỏ qua các ranh giới an toàn khác:
+StatefulSet does not bypass other security boundaries:
 
-- **RBAC** giới hạn ai có thể xem/sửa/xóa StatefulSet, Pod, PVC và Secret qua Kubernetes API.
-- **NetworkPolicy** (khi CNI hỗ trợ) kiểm soát traffic giữa Pod/namespace và ingress/egress.
-- **ServiceAccount** nên dùng quyền tối thiểu; không đưa token admin vào container.
-- **Secret** phải được bảo vệ; dữ liệu trong Kubernetes Secret không tự an toàn nếu thiếu cấu hình encryption/kiểm soát truy cập.
+- **RBAC** restricts who can view/modify/delete StatefulSets, Pods, PVCs, and Secrets via the Kubernetes API.
+- **NetworkPolicy** (when enforced by the CNI) controls traffic between Pods/namespaces and ingress/egress.
+- **ServiceAccounts** should follow least privilege; never place admin tokens inside containers.
+- **Secrets** must be protected; data in a Kubernetes Secret is not automatically safe without encryption and access controls.
 
-Một member có DNS dự đoán được không có nghĩa nên mở cổng dữ liệu cho mọi Pod trong cluster.
+A member having a predictable DNS name does not mean data ports should be left open to every Pod in the cluster.
 
-## 11. Troubleshooting theo từng lớp
+## 11. Layered Troubleshooting
 
-Khi StatefulSet chưa có đủ replica Ready, hãy điều tra từ **API controller → Pod → storage → network → ứng dụng phân tán** thay vì xóa Pod/PVC ngay.
+When a StatefulSet does not have enough Ready replicas, investigate from **API controller → Pod → storage → network → distributed application** rather than immediately deleting Pods or PVCs.
 
 ~~~mermaid
 flowchart TD
-    A["StatefulSet chưa đủ Ready"] --> B["get/describe StatefulSet"]
-    B --> C{"Pod ordinal mong muốn đã được tạo?"}
-    C -->|Chưa| D["OrderedReady/selector, Pod trước chưa Ready, admission/quota"]
-    C -->|Rồi| E{"PVC của ordinal Bound?"}
-    E -->|Không| F["StorageClass/PV/CSI, topology, quota"]
-    E -->|Có| G{"Pod chạy trên node?"}
-    G -->|Không| H["Scheduling, zone, taint, resources, attachment"]
-    G -->|Có| I{"App/Pod Ready?"}
-    I -->|Không| J["Init, image, logs, probes, data recovery, peer bootstrap"]
-    I -->|Có| K["DNS/EndpointSlice, quorum/replication, kết quả nghiệp vụ"]
+    A["StatefulSet lacks enough Ready replicas"] --> B["get/describe StatefulSet"]
+    B --> C{"Have the desired ordinal Pods been created?"}
+    C -->|No| D["OrderedReady/selector, previous Pod not Ready, admission/quota"]
+    C -->|Yes| E{"Is the ordinal's PVC Bound?"}
+    E -->|No| F["StorageClass/PV/CSI, topology, quota"]
+    E -->|Yes| G{"Is the Pod running on a node?"}
+    G -->|No| H["Scheduling, zone, taint, resources, attachment"]
+    G -->|Yes| I{"Is the App/Pod Ready?"}
+    I -->|No| J["Init, image, logs, probes, data recovery, peer bootstrap"]
+    I -->|Yes| K["DNS/EndpointSlice, quorum/replication, business outcome"]
 ~~~
 
-### 11.1. Bộ lệnh quan sát
+### 11.1. Observation Command Set
 
 ~~~bash
-# Xác minh cluster/namespace trước khi điều tra.
+# Verify cluster/namespace before investigating.
 kubectl config current-context
 kubectl -n demo get statefulsets
 kubectl -n demo describe statefulset webstore
 kubectl -n demo get statefulset webstore -o yaml
 
-# Pod theo ordinal và nơi chạy.
+# Pods by ordinal and placement.
 kubectl -n demo get pods -l app=webstore -o wide
 kubectl -n demo describe pod webstore-0
 
-# PVC, StorageClass, PV và Events.
+# PVCs, StorageClass, PVs, and Events.
 kubectl -n demo get pvc -l app=webstore
 kubectl get storageclasses
 kubectl get pv
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 
-# Governing Service và EndpointSlice.
+# Governing Service and EndpointSlices.
 kubectl -n demo get service webstore-headless -o yaml
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=webstore-headless -o yaml
 
-# Logs init/app (nếu container tương ứng đã chạy).
+# Init/app logs (if the respective container has started).
 kubectl -n demo logs webstore-0 -c initialize-page
 kubectl -n demo logs webstore-0 -c nginx --tail=100
 ~~~
 
-Với StatefulSet và Pod/Service tên khác, thay tất cả tên `webstore` bằng tên thực tế. Khi ứng dụng có controller/operator riêng, cần xem thêm status/events/logs của operator, không chỉ StatefulSet.
+For StatefulSets and Pods/Services with different names, replace `webstore` with the actual name. When an application has its own controller/operator, check the operator's status/events/logs as well, not only the StatefulSet's.
 
-### 11.2. Bảng triệu chứng
+### 11.2. Symptom Table
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng ưu tiên |
+| Symptom | Possible causes | Priority evidence |
 | --- | --- | --- |
-| Chỉ thấy `webstore-0`, không có `-1`/`-2` | `OrderedReady` đang chờ Pod 0 Ready; Pod 0 lỗi | `describe pod webstore-0`, probe/Events |
-| Có PVC `Pending`, Pod `Pending` | Không có StorageClass/PV phù hợp, quota, provisioning lỗi | `describe pvc`, `get sc/pv`, CSI events |
-| Pod bị `Multi-Attach error` | Volume chưa detach hoặc không hỗ trợ gắn đa node | CSI attachment, node/zone, access mode |
-| Pod cùng tên xuất hiện lại nhưng IP khác | **Bình thường** sau Pod recreation | Pod UID mới, DNS/EndpointSlice đã cập nhật chưa |
-| Pod mới có file dữ liệu cũ | PVC được tái sử dụng | PVC name và mount path đúng ordinal |
-| Pod bị thay và mất dữ liệu | Dữ liệu nằm ở `emptyDir`/rootfs, PVC bị xóa hoặc backend lỗi | Volume spec, PVC/PV, logs/backup |
-| Không phân giải được tên Pod DNS | Service không headless/selector sai, endpoint chưa Ready, DNS cache | `get svc/endpointslices`, CoreDNS, `publishNotReadyAddresses` |
-| DNS tìm thấy Pod nhưng peer không join | Port/network policy/quorum/protocol/bootstrap lỗi | App logs, NetworkPolicy, peer config, cluster membership |
-| Rollout đứng ở một ordinal | Pod update không Ready, data migration/registry/probe lỗi | `get pods` theo ordinal, `describe sts/pod`, app logs |
-| Scale down rồi disk vẫn còn | PVC retention mặc định `Retain` | `get pvc/pv`, retention policy |
-| Scale up lại thấy dữ liệu cũ | PVC tên ordinal đã có và được tái sử dụng | `data-<statefulset>-<ordinal>`, PVC status |
-| Controller có 3 Pod nhưng database không HA | StatefulSet không tự cấu hình replication/leader | DB/operator health, replication status, backup |
-| Pod 0 không Ready nên toàn bộ bootstrap đứng | Readiness yêu cầu đủ cluster trong khi `OrderedReady` tạo tuần tự | Pod readiness logic, `podManagementPolicy`, peer discovery |
-| Mất quorum sau khi xóa hai member | Thiếu phối hợp ở tầng ứng dụng | Quorum status, leader election, fencing, phục hồi theo runbook |
+| Only `webstore-0` visible, no `-1`/`-2` | `OrderedReady` waiting for Pod 0 to be Ready; Pod 0 is failing | `describe pod webstore-0`, probes/Events |
+| PVC `Pending`, Pod `Pending` | Missing suitable StorageClass/PV, quota, provisioning error | `describe pvc`, `get sc/pv`, CSI events |
+| Pod has `Multi-Attach error` | Volume not detached yet or does not support multi-node attach | CSI attachment, node/zone, access mode |
+| Pod with same name reappears with new IP | **Normal** after Pod recreation | New Pod UID, whether DNS/EndpointSlice updated |
+| New Pod still has old data files | PVC was reused | PVC name and mount path for that ordinal |
+| Pod replaced and data lost | Data was in `emptyDir`/rootfs, PVC deleted, or backend issue | Volume spec, PVC/PV, logs/backups |
+| Unable to resolve Pod DNS name | Service not headless/wrong selector, endpoint not Ready, DNS cache | `get svc/endpointslices`, CoreDNS, `publishNotReadyAddresses` |
+| DNS finds Pod but peer cannot join | Port/network policy/quorum/protocol/bootstrap error | App logs, NetworkPolicy, peer config, cluster membership |
+| Rollout stuck at an ordinal | Updated Pod not Ready, data migration/registry/probe error | `get pods` by ordinal, `describe sts/pod`, app logs |
+| Disk remains after scale-down | Default PVC retention is `Retain` | `get pvc/pv`, retention policy |
+| Scaling back up reveals old data | Ordinal-named PVC existed and was reused | `data-<statefulset>-<ordinal>`, PVC status |
+| Controller has 3 Pods but database is not HA | StatefulSet does not configure replication/leader election | DB/operator health, replication status, backups |
+| Pod 0 not Ready so entire bootstrap stalls | Readiness requires full cluster while `OrderedReady` creates sequentially | Pod readiness logic, `podManagementPolicy`, peer discovery |
+| Lost quorum after deleting two members | Lack of application-layer coordination | Quorum status, leader election, fencing, runbook recovery |
 
-### 11.3. Một tình huống điển hình: PVC Pending
+### 11.3. Typical Scenario: PVC Pending
 
-Bạn chạy:
+You run:
 
 ~~~bash
 kubectl -n demo get pods -l app=webstore
 kubectl -n demo get pvc -l app=webstore
 ~~~
 
-và thấy Pod `webstore-0` Pending cùng PVC `data-webstore-0` Pending. Thay vì đổi `replicas` từ 3 xuống 1 hoặc xóa PVC, kiểm tra:
+and see Pod `webstore-0` Pending alongside PVC `data-webstore-0` Pending. Instead of changing `replicas` from 3 down to 1 or deleting the PVC, inspect:
 
 ~~~bash
 kubectl -n demo describe pvc data-webstore-0
@@ -989,24 +989,24 @@ kubectl get storageclass
 kubectl -n demo describe pod webstore-0
 ~~~
 
-Nếu không có default StorageClass, cần **cấu hình rõ StorageClass trong manifest lab** phù hợp cluster, hoặc để quản trị viên cung cấp storage. Nếu sự cố là WaitForFirstConsumer, xem sự phối hợp scheduler, zone và Events. Không sửa StorageClass/PV của workload khác để unblock một bài lab.
+If there is no default StorageClass, **explicitly configure a StorageClass in the lab manifest** suitable for the cluster, or have an administrator provision storage. If the issue is `WaitForFirstConsumer`, examine scheduler, zone, and Events coordination. Never alter StorageClasses/PVs of other workloads to unblock a lab.
 
-### 11.4. Một tình huống điển hình: DNS của ordinal chưa xuất hiện
+### 11.4. Typical Scenario: Ordinal DNS Has Not Appeared Yet
 
-Pod `ledger-1` vừa được tạo nhưng `nslookup ledger-1.ledger-headless.demo.svc.cluster.local` chưa có kết quả. Kiểm tra:
+Pod `ledger-1` was just created, but `nslookup ledger-1.ledger-headless.demo.svc.cluster.local` returns nothing. Check:
 
-1. Service `ledger-headless` có đúng `clusterIP: None` không?
-2. `spec.serviceName` của StatefulSet có trùng tên governing Service không?
-3. Service selector có chọn đúng Pod và đúng namespace không?
-4. EndpointSlice có địa chỉ phù hợp và điều kiện readiness thế nào?
-5. Client có dùng đúng cluster domain không? DNS cache có trả kết quả âm còn TTL không?
-6. Ứng dụng có đòi discovery trước Ready và cần thiết kế bootstrap với `publishNotReadyAddresses` không?
+1. Does Service `ledger-headless` properly have `clusterIP: None`?
+2. Does StatefulSet's `spec.serviceName` match the governing Service name?
+3. Does the Service selector match the Pod and reside in the same namespace?
+4. Does the EndpointSlice have the appropriate address, and what is its readiness state?
+5. Is the client using the right cluster domain? Is a DNS cache still holding a negative result within its TTL?
+6. Does the application require discovery before Ready and need a bootstrap design using `publishNotReadyAddresses`?
 
-**Đừng vội kết luận StatefulSet không giữ danh tính**: tên Pod và DNS discovery là hai cơ chế phối hợp nhưng có độ trễ điều khiển và cache riêng.
+**Do not jump to concluding StatefulSet fails to keep identity**: Pod naming and DNS discovery are cooperating mechanisms, each with its own control latency and caching.
 
-## 12. Case study: PostgreSQL ba replica trên Kubernetes
+## 12. Case Study: Three-Replica PostgreSQL on Kubernetes
 
-Một nhóm muốn chạy cơ sở dữ liệu PostgreSQL gồm primary và các standby, cần lưu dữ liệu bền vững và tự phục hồi khi Pod lỗi. Họ dự kiến StatefulSet `pg` có ba Pod:
+A team wants to run a PostgreSQL database consisting of a primary and standbys, requiring persistent storage and self-healing when a Pod fails. They plan a StatefulSet `pg` with three Pods:
 
 ~~~text
 pg-0   → PVC data-pg-0
@@ -1014,180 +1014,180 @@ pg-1   → PVC data-pg-1
 pg-2   → PVC data-pg-2
 ~~~
 
-Những điều StatefulSet **cung cấp**:
+What StatefulSet **provides**:
 
-- Tên/ordinal Pod theo cấu trúc dự đoán được.
-- DNS member qua governing headless Service khi cấu hình đúng.
-- PVC riêng theo ordinal để gắn lại vào Pod thay thế.
-- Thứ tự thao tác/rolling update ở cấp Pod.
+- Predictably structured Pod names/ordinals.
+- Member DNS via a governing headless Service when configured properly.
+- Per-ordinal PVCs to reattach to replacement Pods.
+- Pod-level operation/rolling-update ordering.
 
-Những điều StatefulSet **không cung cấp**:
+What StatefulSet **does not provide**:
 
-- Tự chạy `initdb`, tạo user, xác định primary hay standby.
-- Tự cấu hình streaming replication, replication slots và WAL retention.
-- Tự chọn leader/primary và đảm bảo chỉ một primary được phép ghi.
-- Tự thực hiện fencing để ngăn primary cũ tiếp tục ghi sau partition.
-- Tự tạo một Service chỉ trỏ tới primary đúng.
-- Tự backup/restore hay bảo đảm failover không mất dữ liệu.
+- Running `initdb`, creating users, or determining primary vs. standby.
+- Configuring streaming replication, replication slots, and WAL retention.
+- Electing a leader/primary and ensuring only one primary accepts writes.
+- Performing fencing to prevent an old primary from writing after a network partition.
+- Creating a Service that points strictly to the current primary.
+- Automatic backups/restores or guaranteeing zero-data-loss failover.
 
-**Hướng thiết kế phù hợp:** dùng một PostgreSQL operator đã được tổ chức kiểm thử, hoặc một giải pháp managed PostgreSQL, thay vì ghép một StatefulSet nginx-like rồi cho rằng database đã có HA. Ngay cả khi dùng operator, cần kiểm tra quorum/synchronous replication policy, backup/restore, recovery time và kết quả failover thực tế.
+**Appropriate design direction:** use an organization-vetted PostgreSQL operator or a managed PostgreSQL service, rather than assembling an nginx-style StatefulSet and assuming the database has HA. Even with an operator, verify quorum/synchronous replication policies, backups/restores, recovery time, and actual failover behavior.
 
-### 12.1. Khi `pg-1` bị xóa
+### 12.1. When `pg-1` Is Deleted
 
-StatefulSet có thể tạo lại `pg-1` và mount `data-pg-1`, nhưng standby vẫn cần:
+StatefulSet can recreate `pg-1` and mount `data-pg-1`, but the standby still needs to:
 
-1. Mở dữ liệu trên volume an toàn và chạy quy trình recovery.
-2. Kết nối tới primary/cluster qua DNS và network policy phù hợp.
-3. Catch up WAL/replication, hoặc rebuild nếu dữ liệu đã lỗi thời/không khôi phục được.
-4. Chỉ báo Ready khi có thể tham gia hoạt động theo health contract của database.
+1. Safely open the on-volume data and run recovery procedures.
+2. Connect to the primary/cluster via DNS and appropriate network policies.
+3. Catch up on WAL/replication, or rebuild if data is stale/unrecoverable.
+4. Report Ready only when capable of participating under the database's health contract.
 
-StatefulSet quản lý **đối tượng Pod/PVC**, không thể tự xác minh tính nhất quán dữ liệu bên trong PostgreSQL.
+StatefulSet manages **Pod/PVC objects**; it cannot verify internal PostgreSQL data consistency.
 
-### 12.2. Khi `pg-0` biến mất
+### 12.2. When `pg-0` Disappears
 
-Không được mặc định `pg-1` hoặc `pg-2` tự trở thành primary chỉ vì `pg-0` mang ordinal thấp nhất. **Vai trò primary** do thuật toán failover/operator quyết định. Nếu primary chuyển sang `pg-2`, client phải được định tuyến đến primary mới qua cơ chế Service/controller/operator thích hợp.
+Do not assume `pg-1` or `pg-2` automatically becomes primary simply because `pg-0` has the lowest ordinal. **Primary role** is decided by the failover algorithm/operator. If primary moves to `pg-2`, clients must be routed to the new primary via an appropriate Service/controller/operator mechanism.
 
-**Ghi nhớ:** *Stable identity* tạo địa chỉ/dữ liệu riêng để ứng dụng dễ quản lý member, còn *high availability* là bài toán khó hơn gồm replication, quorum, fencing, routing, monitoring và backup.
+**Remember:** *Stable identity* gives per-member addresses/storage so applications can manage members easily, whereas *high availability* is a harder problem involving replication, quorum, fencing, routing, monitoring, and backups.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**"StatefulSet giữ Pod IP không đổi."** Sai. Nó giữ **tên và ordinal**; Pod IP có thể đổi khi được tạo lại hoặc schedule sang node khác.
+**"StatefulSet keeps Pod IPs unchanged."** False. It keeps **names and ordinals**; Pod IPs can change when recreated or scheduled to another node.
 
-**"StatefulSet đảm bảo Pod UID được giữ nguyên."** Sai. Pod mới là đối tượng mới, có UID mới dù dùng lại tên `ledger-1`.
+**"StatefulSet guarantees Pod UID is preserved."** False. A new Pod is a new object with a new UID even when reusing the name `ledger-1`.
 
-**"StatefulSet là Deployment cộng PVC."** Không đầy đủ. StatefulSet còn có danh tính ordinal, governing Service, controller trực tiếp và semantics ordered update/scale.
+**"StatefulSet is just Deployment plus PVC."** Incomplete. StatefulSet also includes ordinal identity, a governing Service, direct Pod control, and ordered update/scale semantics.
 
-**"StatefulSet luôn chạy trên cùng một node."** Sai. Node có thể đổi nếu scheduler và topology storage cho phép; nếu dùng local PV, ngược lại có thể bị ràng buộc vào node cụ thể.
+**"StatefulSet always runs on the same node."** False. The node can change if the scheduler and storage topology permit; conversely, if using local PVs, it may be constrained to a specific node.
 
-**"Headless Service là LoadBalancer tốt hơn cho database."** Sai. Headless trả địa chỉ endpoint để discovery, không cung cấp VIP load balancing theo cơ chế ClusterIP thường dùng; chọn đúng backend còn do client/app/operator.
+**"Headless Service is a better LoadBalancer for databases."** False. Headless returns endpoint addresses for discovery and does not provide VIP load balancing like ClusterIP Services; choosing the right backend falls to the client/app/operator.
 
-**"Cứ có StatefulSet ba replica là database đã nhân ba dữ liệu."** Sai. Ba PVC riêng không tự đồng bộ dữ liệu; replication là trách nhiệm ứng dụng.
+**"Having a 3-replica StatefulSet means the database is 3x replicated."** False. Three separate PVCs do not automatically sync data; replication is an application responsibility.
 
-**"StatefulSet tự bầu leader-0."** Sai. Ordinal không phải vai trò primary/leader; leader election cần logic ứng dụng/consensus.
+**"StatefulSet automatically elects leader-0."** False. Ordinal does not equal primary/leader role; leader election requires application/consensus logic.
 
-**"Xóa Pod là mất PVC."** Không theo mặc định khi chỉ thay một Pod, nếu PVC còn và backend hoạt động. Nhưng không nên dùng điều này thay backup.
+**"Deleting a Pod deletes its PVC."** Not by default when replacing a single Pod, assuming the PVC remains and the backend is working. Still, do not rely on this in place of backups.
 
-**"Xóa StatefulSet chắc chắn xóa hết disk."** Sai theo chính sách mặc định giữ PVC; cũng có cơ chế retention cấu hình khác. Phải kiểm tra chính sách và resource thật.
+**"Deleting a StatefulSet definitely deletes all disks."** False under the default PVC retention policy; other retention mechanisms also exist. Check actual policies and resources.
 
-**"`ReadWriteOnce` có nghĩa mỗi PVC chỉ cho đúng một Pod."** Sai. Đây là access mode **ở mức node** trong semantics Kubernetes. Cần `ReadWriteOncePod` khi điều kiện hỗ trợ và muốn giới hạn cấp Pod.
+**"`ReadWriteOnce` means each PVC is limited to strictly one Pod."** False. This is a **node-level** access mode in Kubernetes semantics. Use `ReadWriteOncePod` when supported and Pod-level exclusivity is needed.
 
-**"`podManagementPolicy: Parallel` khiến rolling update tất cả Pod đồng thời."** Sai. Nó ảnh hưởng hành vi scale/tạo/xóa, không thay thế các quy tắc update của StatefulSet.
+**"`podManagementPolicy: Parallel` makes rolling updates update all Pods simultaneously."** False. It affects scaling/creation/deletion behavior and does not replace StatefulSet update rules.
 
-**"Rollback image tự rollback dữ liệu trong PVC."** Sai. PVC chứa dữ liệu thật; migration/format thay đổi cần kế hoạch restore/downgrade riêng.
+**"Rolling back an image automatically rolls back data inside the PVC."** False. PVCs contain real data; format/migration changes require separate restore/downgrade plans.
 
-**"Pod Running có nghĩa database đã sẵn sàng phục vụ và đủ quorum."** Sai. Cần readiness, trạng thái cluster membership và metric nghiệp vụ.
+**"Pod Running means the database is ready to serve and has quorum."** False. You must check readiness, cluster membership state, and business metrics.
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Exercises and Self-Check Questions
 
-### Bài tập 1 — Xác định danh tính Pod và PVC
+### Exercise 1 — Determine Pod and PVC Identities
 
-Một StatefulSet `orders-db` có `replicas: 4` và volumeClaimTemplate tên `data`. Khi dùng ordinal mặc định, bốn Pod và bốn PVC có tên gì?
+A StatefulSet `orders-db` has `replicas: 4` and a `volumeClaimTemplate` named `data`. Using default ordinals, what are the names of the four Pods and four PVCs?
 
-**Gợi ý đáp án:** Pod: `orders-db-0`, `orders-db-1`, `orders-db-2`, `orders-db-3`. PVC: `data-orders-db-0`, `data-orders-db-1`, `data-orders-db-2`, `data-orders-db-3`.
+**Suggested answer:** Pods: `orders-db-0`, `orders-db-1`, `orders-db-2`, `orders-db-3`. PVCs: `data-orders-db-0`, `data-orders-db-1`, `data-orders-db-2`, `data-orders-db-3`.
 
-### Bài tập 2 — Pod bị thay, thứ gì đổi?
+### Exercise 2 — Pod Replaced, What Changes?
 
-Pod `orders-db-1` bị xóa rồi StatefulSet tạo lại. Những thuộc tính nào có thể khác và những thuộc tính nào được kỳ vọng ổn định?
+Pod `orders-db-1` is deleted and recreated by StatefulSet. Which attributes may differ and which are expected to remain stable?
 
-**Gợi ý đáp án:** **Tên Pod/ordinal** ổn định; PVC ordinal có thể được tái sử dụng theo retention mặc định. **UID, IP, container ID, node và kết nối đang mở** không được bảo đảm giữ nguyên.
+**Suggested answer:** **Pod name/ordinal** remain stable; the ordinal's PVC can be reused under default retention. **UID, IP, container ID, node, and open connections** are not guaranteed to stay the same.
 
-### Bài tập 3 — Tên DNS từng member
+### Exercise 3 — Individual Member DNS Name
 
-StatefulSet `broker` ở namespace `messaging` có `serviceName: broker-peers`. Giả sử cluster domain là `cluster.local`, tên DNS thành viên ordinal 2 là gì?
+StatefulSet `broker` in namespace `messaging` has `serviceName: broker-peers`. Assuming cluster domain `cluster.local`, what is the DNS name of ordinal 2?
 
-**Gợi ý đáp án:** `broker-2.broker-peers.messaging.svc.cluster.local`, khi governing headless Service và endpoint/DNS được cấu hình đúng.
+**Suggested answer:** `broker-2.broker-peers.messaging.svc.cluster.local`, when the governing headless Service and endpoints/DNS are configured properly.
 
-### Bài tập 4 — Vì sao chỉ có Pod 0?
+### Exercise 4 — Why Is Only Pod 0 Present?
 
-StatefulSet `zk` có ba replica nhưng chỉ thấy `zk-0`, và `zk-0` chưa Ready vì chương trình đợi cả ba member. Có gì cần xem xét?
+StatefulSet `zk` has three replicas, yet only `zk-0` is visible, and `zk-0` is not Ready because the program waits for all three members. What should be examined?
 
-**Gợi ý đáp án:** Mặc định `OrderedReady` có thể chờ `zk-0` Ready trước khi tạo ordinal tiếp theo. Phải thiết kế bootstrap/readiness phù hợp; trong ứng dụng có khả năng tự bootstrap đồng thời, cân nhắc `podManagementPolicy: Parallel` và cấu hình peer discovery, không bật tùy tiện trên hệ thống thật.
+**Suggested answer:** Default `OrderedReady` may wait for `zk-0` to be Ready before creating the next ordinal. Bootstrap/readiness must be designed properly; for applications capable of simultaneous self-bootstrapping, consider `podManagementPolicy: Parallel` and peer discovery configuration, rather than toggling it blindly on live systems.
 
-### Bài tập 5 — Chọn controller
+### Exercise 5 — Choose the Controller
 
-Một HTTP API có 6 replica, session nằm trong Redis managed, mỗi replica có thể thay thế nhau. Một hệ thống broker gồm 3 member phải có định danh riêng và disk riêng. Chọn controller nào?
+An HTTP API has 6 replicas, sessions live in managed Redis, and every replica is interchangeable. A 3-member broker system must have individual identities and dedicated disks. Which controller should each use?
 
-**Gợi ý đáp án:** HTTP API thường dùng **Deployment**. Broker có thể dùng **StatefulSet**, nhưng cần cấu hình replication/cluster membership và operator khi phù hợp.
+**Suggested answer:** The HTTP API typically uses **Deployment**. The broker can use **StatefulSet**, while still needing replication/cluster membership configuration and an operator where appropriate.
 
-### Bài tập 6 — Scale down và PVC
+### Exercise 6 — Scale-Down and PVCs
 
-StatefulSet `ledger` có bốn Pod/claim. Scale từ 4 xuống 2 theo chính sách PVC retention mặc định. Pod và PVC nào được kỳ vọng còn?
+StatefulSet `ledger` has four Pods/claims. It scales from 4 down to 2 under the default PVC retention policy. Which Pods and PVCs are expected to remain?
 
-**Gợi ý đáp án:** Pod `ledger-0` và `ledger-1` tiếp tục tồn tại. Các PVC của ordinal 2 và 3 **được giữ lại theo mặc định**, cùng các PVC của ordinal 0 và 1, nếu không có chính sách/custom controller khác xóa chúng.
+**Suggested answer:** Pods `ledger-0` and `ledger-1` continue to exist. PVCs for ordinals 2 and 3 **are retained by default**, alongside PVCs for ordinals 0 and 1, unless another policy/custom controller deletes them.
 
-### Bài tập 7 — Phân biệt retention và reclaim
+### Exercise 7 — Distinguish Retention and Reclaim
 
-Một StatefulSet đặt `whenScaled: Delete`, PV tương ứng có `persistentVolumeReclaimPolicy: Retain`. Khi scale down, có thể xảy ra điều gì?
+A StatefulSet sets `whenScaled: Delete`, while the corresponding PVs have `persistentVolumeReclaimPolicy: Retain`. What can happen on scale-down?
 
-**Gợi ý đáp án:** StatefulSet có thể yêu cầu xóa PVC của ordinal bị giảm; PV/backend có thể **được giữ lại** do reclaim policy `Retain`. Không thể kết luận disk cloud chắc chắn đã bị xóa chỉ vì PVC không còn.
+**Suggested answer:** StatefulSet can request deletion of the scaled-down ordinal's PVC; the PV/backend may **remain retained** due to the `Retain` reclaim policy. You cannot assume the cloud disk was deleted merely because the PVC is gone.
 
-### Bài tập 8 — RollingUpdate partition
+### Exercise 8 — RollingUpdate Partition
 
-StatefulSet `search` có ba replica (ordinal 0, 1, 2), thay image mới và đặt `rollingUpdate.partition: 2`. Thành viên nào có thể được cập nhật theo revision mới?
+StatefulSet `search` has three replicas (ordinals 0, 1, 2). You update the image and set `rollingUpdate.partition: 2`. Which members can be updated to the new revision?
 
-**Gợi ý đáp án:** Chỉ **ordinal 2** thuộc phạm vi cập nhật; ordinal 0 và 1 ở revision cũ. Cần kiểm tra compatibility và giảm partition có kiểm soát trước khi cập nhật tiếp.
+**Suggested answer:** Only **ordinal 2** falls within the update scope; ordinals 0 and 1 stay on the old revision. Check compatibility and lower the partition in a controlled manner before updating further.
 
-### Bài tập 9 — Có ba PVC thì có HA?
+### Exercise 9 — Do Three PVCs Equal HA?
 
-Một database StatefulSet có ba Pod và ba PVC, nhưng không cấu hình replication. Node chứa `db-0` và volume của nó hỏng. Hai Pod còn lại có tự giữ được dữ liệu của db-0 không?
+A database StatefulSet has three Pods and three PVCs, but replication is not configured. The node hosting `db-0` and its volume fail. Will the remaining two Pods automatically preserve `db-0`'s data?
 
-**Gợi ý đáp án:** **Không thể giả định.** PVC riêng không nhân bản dữ liệu. Cần replication, recovery và backup được thiết kế/kiểm thử riêng.
+**Suggested answer:** **You cannot assume so.** Separate PVCs do not replicate data. Separately designed and tested replication, recovery, and backups are required.
 
-### Bài tập 10 — DNS chưa có record
+### Exercise 10 — DNS Record Missing
 
-Pod `db-1` được tạo và còn NotReady. Client truy vấn tên riêng của nó nhưng không thấy IP. Có ít nhất bốn điểm cần kiểm tra nào?
+Pod `db-1` is created and still NotReady. A client queries its dedicated name and finds no IP. What are at least four things to check?
 
-**Gợi ý đáp án:** Governing Service có phải headless, `spec.serviceName` khớp không, Service selector/namespace đúng không, EndpointSlice/readiness thế nào, cluster domain và DNS cache; với bootstrap cần cân nhắc `publishNotReadyAddresses` theo semantics ứng dụng.
+**Suggested answer:** Whether the governing Service is headless, whether `spec.serviceName` matches, whether Service selector/namespace are correct, EndpointSlice/readiness state, cluster domain and DNS caching; for bootstrap, consider `publishNotReadyAddresses` per application semantics.
 
-### Bài tập 11 — PVC Pending
+### Exercise 11 — PVC Pending
 
-Sau khi áp dụng StatefulSet, `data-webstore-0` Pending và `webstore-0` chưa chạy. Bạn nên kiểm tra gì trước?
+After applying a StatefulSet, `data-webstore-0` is Pending and `webstore-0` has not started. What should you check first?
 
-**Gợi ý đáp án:** `kubectl describe pvc`, StorageClass/default storage, `WaitForFirstConsumer`, PV capacity/access mode, CSI events và node/zone constraints. Không sửa ReplicaSet vì StatefulSet không tạo ReplicaSet.
+**Suggested answer:** `kubectl describe pvc`, StorageClass/default storage, `WaitForFirstConsumer`, PV capacity/access mode, CSI events, and node/zone constraints. Do not edit a ReplicaSet, as StatefulSet does not create ReplicaSets.
 
-### Bài tập 12 — Leader khác ordinal 0
+### Exercise 12 — Leader Other Than Ordinal 0
 
-Ứng dụng dùng Raft bầu `ledger-2` làm leader sau failover, dù `ledger-0` vẫn tồn tại. Đây có phải lỗi StatefulSet?
+A Raft-based application elects `ledger-2` as leader after failover, even though `ledger-0` still exists. Is this a StatefulSet bug?
 
-**Gợi ý đáp án:** Không. Ordinal ổn định **không quyết định leader**. Vai trò leader do cơ chế consensus/failover của ứng dụng; client routing phải theo nguồn xác định leader hiện tại.
+**Suggested answer:** No. Stable ordinals **do not dictate leader election**. Leadership is determined by the application's consensus/failover mechanism; client routing must follow a source that identifies the current leader.
 
-## 15. Checklist triển khai StatefulSet an toàn
+## 15. Safe StatefulSet Deployment Checklist
 
-Trước khi tạo:
+Before creation:
 
-- [ ] Đã xác định **vì sao cần identity theo ordinal**, thay vì chỉ vì ứng dụng "có database".
-- [ ] Đã chọn đúng context, namespace và nguồn cấu hình GitOps/IaC; có quyền RBAC cần thiết.
-- [ ] `spec.selector` khớp nhãn Pod template và không xung đột với controller khác.
-- [ ] `spec.serviceName` trùng governing **headless Service** đã tạo, cùng namespace.
-- [ ] Đã xác định client cần **DNS từng member** hay một Service logic tới primary/reader.
-- [ ] Có StorageClass/PV phù hợp, `accessModes`, capacity, IOPS, topology và backup.
-- [ ] Đã hiểu chính sách **PVC retention** và **PV reclaim** khi scale down/xóa.
-- [ ] Ứng dụng/operator có replication/quorum/failover/backup thực sự nếu yêu cầu HA.
-- [ ] Readiness/startup/liveness phản ánh quá trình bootstrap/recovery, tránh deadlock `OrderedReady`.
-- [ ] Có resource requests/limits, node topology và kế hoạch graceful shutdown phù hợp.
+- [ ] Identified **why ordinal-based identity is needed**, rather than just because the app "uses a database."
+- [ ] Selected the right context, namespace, and GitOps/IaC source of truth; verified necessary RBAC permissions.
+- [ ] `spec.selector` matches Pod template labels and does not conflict with other controllers.
+- [ ] `spec.serviceName` matches an already created governing **headless Service** in the same namespace.
+- [ ] Determined whether clients need **per-member DNS** or a logical Service pointing to primary/readers.
+- [ ] Verified suitable StorageClass/PV, `accessModes`, capacity, IOPS, topology, and backups.
+- [ ] Understood **PVC retention** and **PV reclaim** policies upon scale-down/deletion.
+- [ ] Ensured the application/operator provides genuine replication/quorum/failover/backup if HA is required.
+- [ ] Configured readiness/startup/liveness probes to reflect bootstrap/recovery, avoiding `OrderedReady` deadlocks.
+- [ ] Configured appropriate resource requests/limits, node topology, and graceful shutdown plans.
 
-Trong vận hành:
+During operation:
 
-- [ ] Theo dõi Pod **theo ordinal**, không chỉ tổng `replicas`.
-- [ ] Kiểm tra PVC của đúng ordinal, tình trạng `Bound`, mount và storage health.
-- [ ] Kiểm tra EndpointSlice, DNS readiness, network policy và khả năng tìm peer.
-- [ ] Biết ảnh hưởng của `OrderedReady` / `Parallel` và `RollingUpdate` / `OnDelete`.
-- [ ] Có runbook nâng cấp, partition/rollback với compatibility của data format.
-- [ ] Trước khi xóa Pod, xác minh quorum, vai trò leader và quyền sở hữu volume.
-- [ ] Không tự ý xóa PVC/finalizer để xử lý Pod Pending hoặc rollout kẹt.
-- [ ] Ghi nhận resource còn sau scale down/xóa StatefulSet để tránh chi phí disk mồ côi.
-- [ ] Đánh giá sức khỏe **ứng dụng/dữ liệu**, không chỉ số Pod Running/Ready.
+- [ ] Monitor Pods **by ordinal**, not just total `replicas`.
+- [ ] Verify each ordinal's PVC, `Bound` state, mounts, and storage health.
+- [ ] Verify EndpointSlices, DNS readiness, network policies, and peer discovery.
+- [ ] Understand the impact of `OrderedReady` / `Parallel` and `RollingUpdate` / `OnDelete`.
+- [ ] Maintain an upgrade, partition/rollback runbook accounting for data format compatibility.
+- [ ] Before deleting a Pod, verify quorum, leader role, and volume ownership.
+- [ ] Never arbitrarily delete PVCs/finalizers to fix Pending Pods or stuck rollouts.
+- [ ] Track leftover resources after scale-down/StatefulSet deletion to avoid orphaned disk costs.
+- [ ] Evaluate **application/data health**, not just Running/Ready Pod counts.
 
-## 16. Tổng kết
+## 16. Summary
 
-StatefulSet giải quyết bài toán mà Deployment không đặt làm ưu tiên: **mỗi replica có danh tính logic ổn định**. StatefulSet tạo Pod theo ordinal dự đoán được, liên kết danh tính mạng thông qua governing Service và có thể cấp PVC riêng từ `volumeClaimTemplates`. Khi Pod bị thay thế, **tên/ordinal và PVC** có thể được tái sử dụng, còn **Pod UID, IP, node, RAM và connection** không được bảo đảm giữ nguyên.
+StatefulSet solves a problem Deployment does not prioritize: **giving each replica a stable logical identity**. StatefulSet creates Pods with predictable ordinals, binds network identity via a governing Service, and can provision dedicated PVCs via `volumeClaimTemplates`. When a Pod is replaced, **name/ordinal and PVC** can be reused, while **Pod UID, IP, node, RAM, and connections** are not guaranteed to persist.
 
-| Tính chất | StatefulSet cung cấp | Phần vẫn phải thiết kế riêng |
+| Property | Provided by StatefulSet | Still must be designed separately |
 | --- | --- | --- |
-| **Stable identity** | Pod name/ordinal, DNS logic qua headless Service | DNS cache, peer discovery/reconnect |
-| **Storage per member** | PVC theo ordinal, cơ chế retention | Backup/restore, replication, data integrity, PV/CSI |
-| **Ordered lifecycle** | `OrderedReady`/`Parallel` ở phạm vi tương ứng | Bootstrap/quorum, graceful shutdown và fencing |
-| **Rolling update** | Cập nhật theo ordinal, partition/OnDelete | Compatibility phiên bản, migration dữ liệu và quy trình phục hồi |
-| **Desired state** | Duy trì số Pod mong muốn và danh tính | Hiểu sức khỏe, vai trò và khả năng phục vụ của từng member |
+| **Stable identity** | Pod name/ordinal, logical DNS via headless Service | DNS caching, peer discovery/reconnect |
+| **Storage per member** | Per-ordinal PVCs, retention policy | Backup/restore, replication, data integrity, PV/CSI |
+| **Ordered lifecycle** | `OrderedReady`/`Parallel` within their respective scope | Bootstrap/quorum, graceful shutdown, and fencing |
+| **Rolling update** | Ordinal-ordered updates, partition/OnDelete | Version compatibility, data migration, and recovery procedures |
+| **Desired state** | Maintains desired Pod count and identity | Understanding health, role, and serving readiness of each member |
 
-**Chọn StatefulSet khi ứng dụng thật sự cần tên mạng hoặc storage gắn chặt với từng thành viên.** Chọn Deployment khi các replica có thể thay thế nhau; chọn Job cho công việc hữu hạn. Đối với database/broker phức tạp, hãy sử dụng operator hoặc giải pháp managed đã được kiểm thử và xây dựng kế hoạch backup, quorum, failover và rollback phù hợp. Như vậy bạn khai thác được lợi ích của Kubernetes về điều phối trạng thái mong muốn mà không nhầm **định danh Pod ổn định** với **tính bền vững dữ liệu hay tính sẵn sàng cao tự động**.
+**Choose StatefulSet when the application genuinely requires network names or storage tightly bound to individual members.** Choose Deployment when replicas are interchangeable; choose Job for finite tasks. For complex databases/brokers, use vetted operators or managed services and establish proper backup, quorum, failover, and rollback plans. That way you leverage Kubernetes desired-state orchestration without mistaking **stable Pod identity** for **automatic data durability or high availability**.

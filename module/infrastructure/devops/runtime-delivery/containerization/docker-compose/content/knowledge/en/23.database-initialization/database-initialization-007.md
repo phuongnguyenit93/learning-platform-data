@@ -1,52 +1,52 @@
-# Quản lý dữ liệu mẫu và tránh nạp lặp gây trùng dữ liệu
+# Managing Sample Data and Preventing Duplicate Seeding
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **khởi tạo database**, **migration schema**, **seed dữ liệu tham chiếu**, **seed demo** và **test fixtures** trong dự án Docker Compose.
-- Hiểu khi nào Docker Official Image PostgreSQL chạy các file dưới `/docker-entrypoint-initdb.d` và vì sao chúng không tự chạy lại khi named volume đã chứa database.
-- Thiết kế khóa nghiệp vụ ổn định, `PRIMARY KEY`/`UNIQUE` và lệnh `INSERT ... ON CONFLICT` để seed có thể chạy lại mà không tạo duplicate.
-- Dùng transaction và kiểm tra exit code để tránh nạp dữ liệu dang dở; phân biệt tính idempotent với việc chạy chính xác một lần.
-- Thực hành PostgreSQL 16 trong Compose: khởi tạo schema một lần, seed hai lần, đối chiếu số dòng và giữ dữ liệu sau `down`/`up`.
-- Xử lý bài toán seed thay đổi qua version, cạnh tranh giữa nhiều job, dữ liệu người dùng bị ghi đè, test isolation và cleanup an toàn.
-- Kiểm tra secrets, healthcheck, named volumes và log trong quy trình dev/CI mà không xóa nhầm dữ liệu thật.
+- Distinguish **database initialization**, **schema migrations**, **reference data seeding**, **demo seeding**, and **test fixtures** in Docker Compose projects.
+- Understand when the PostgreSQL Docker Official Image runs files under `/docker-entrypoint-initdb.d` and why they do not automatically re-run when a named volume already holds a database.
+- Design stable business keys, `PRIMARY KEY`/`UNIQUE` constraints, and `INSERT ... ON CONFLICT` statements so seeds can run repeatedly without creating duplicates.
+- Use transactions and exit-code checks to prevent partial seeding; distinguish idempotency from exactly-once execution.
+- Practice with PostgreSQL 16 in Compose: initialize schema once, run seed twice, compare row counts, and preserve data across `down`/`up`.
+- Handle evolving seed versions, concurrent job races, user-data overwrites, test isolation, and safe cleanup.
+- Inspect secrets, healthchecks, named volumes, and logs in dev/CI workflows without accidentally deleting real data.
 
-Bài thuộc chương **Cơ sở dữ liệu và khởi tạo** của module **DEVOPS_DOCKER_COMPOSE**. Module tập trung vào Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+This lesson belongs to the **Database and Initialization** chapter of module **DEVOPS_DOCKER_COMPOSE**. The module focuses on using Docker Compose to declare and run multi-container applications with services, networks, volumes, environment variables, and healthchecks; practicing reproducible dev or integration-test stacks, dependency handling, secrets, persistent data, and troubleshooting runtime issues.
 
-**Thông điệp trọng tâm:** việc một file seed có thể được thực thi nhiều lần là bình thường trong CI và môi trường phát triển. Thiết kế an toàn phải bảo đảm **kết quả dữ liệu đúng khi seed được chạy lại**, thay vì chỉ hy vọng lệnh chỉ chạy đúng một lần.
+**Core message:** having a seed file execute multiple times in CI and development environments is normal. Safe design ensures **correct data outcomes when seeding runs repeatedly**, rather than merely hoping the command only ever executes once.
 
-## 1. Phân biệt khởi tạo schema, migration, seed và fixtures
+## 1. Distinguishing Schema Init, Migrations, Seeds, and Fixtures
 
-Các khái niệm dưới đây có vòng đời khác nhau:
+The concepts below have distinct lifecycles:
 
-| Loại | Chức năng | Thời điểm thích hợp | Có nên chạy lại tự do? |
-| --- | --- | --- | --- |
-| **Bootstrap database** | Tạo cluster, database, role và thiết lập nền. | Khi cấp database hoàn toàn mới. | Không mặc định; tùy công cụ/nguồn dữ liệu. |
-| **Schema migration** | Tạo/thay đổi bảng, cột, index, constraints. | Mỗi lần nâng phiên bản schema. | Qua migration runner có version history; không chạy tùy tiện. |
-| **Reference seed** | Mã danh mục, đơn vị tiền, trạng thái nghiệp vụ. | Khi tạo môi trường và cập nhật danh mục có kiểm soát. | Có, nếu idempotent, có owner và version. |
-| **Demo seed** | Sản phẩm, người dùng, đơn hàng **giả** phục vụ giới thiệu. | Dev/demo/kiểm thử cho phép. | Có, nếu key ổn định; không đưa vào production mặc định. |
-| **Test fixtures** | Bộ record riêng cho từng test hoặc suite. | Trước từng test hay nhóm test. | Có, nhưng cần isolation, rollback hoặc cleanup rõ ràng. |
+| Type | Function | Appropriate Timing | Safe to Re-Run Freely? |
+|---|---|---|---|
+| **Bootstrap database** | Create cluster, database, roles, and baseline setup. | When provisioning a brand-new database. | Not by default; depends on tool/data source. |
+| **Schema migration** | Create/alter tables, columns, indexes, constraints. | Each schema version upgrade. | Via a version-tracked migration runner; never arbitrarily. |
+| **Reference seed** | Lookup codes, currencies, business statuses. | Environment creation and controlled catalog updates. | Yes, if idempotent, with clear ownership and versioning. |
+| **Demo seed** | **Dummy** products, users, orders for showcases. | Permitted dev/demo/test environments. | Yes, with stable keys; excluded from production by default. |
+| **Test fixtures** | Isolated record sets per test or suite. | Before each test or suite. | Yes, with explicit isolation, rollback, or cleanup. |
 
-Ví dụ: tạo bảng `products` là **schema**, còn ba dòng có `sku` `DEMO-BOOK-001`, `DEMO-PEN-001`, `DEMO-NOTE-001` là **seed**. Đừng kết hợp cả hai một cách mù quáng rồi kỳ vọng việc thay một file SQL sẽ đồng bộ mọi database đang chạy.
+For example: creating table `products` is **schema**, while three rows with `sku` `DEMO-BOOK-001`, `DEMO-PEN-001`, `DEMO-NOTE-001` are **seed data**. Do not blindly bundle both and expect editing one SQL file to synchronize every running database.
 
-### 1.1. Vì sao cần tách dữ liệu mẫu khỏi dữ liệu thật?
+### 1.1. Why Separate Sample Data from Real Data?
 
-Dữ liệu demo thường dễ bị thay, xóa hoặc reset theo nhu cầu học tập. Dữ liệu thật có thể chứa giao dịch, quan hệ khóa ngoại, lịch sử thay đổi hoặc dữ liệu nhạy cảm. Nếu seed trộn hai loại mà không phân định ownership, một lần chạy lại có thể:
+Demo data is frequently modified, deleted, or reset for learning purposes. Real data holds transactions, foreign-key relationships, change histories, or sensitive records. If seeding mixes the two without defining ownership, a rerun can:
 
-- Thêm hai bản ghi cho cùng một sản phẩm nếu mỗi lần sinh ID mới.
-- Ghi đè tên/giá người dùng vừa chỉnh.
-- Xóa dữ liệu thật khi script áp dụng `DELETE`/`TRUNCATE` không có điều kiện.
-- Làm test flake khi nhiều job cùng nạp một database shared.
-- Tạo dữ liệu có schema cũ sau một lần deploy mới.
+- Insert a second record for the same product if new IDs are generated each run.
+- Overwrite prices/names a user just edited.
+- Wipe real data if the script runs unconditional `DELETE`/`TRUNCATE`.
+- Cause test flakiness when multiple jobs seed a shared database.
+- Insert records matching an outdated schema after a new deployment.
 
-Một dataset mẫu nên có **mã nhận diện ổn định** và phạm vi môi trường rõ ràng. Không đưa PII, password thật hoặc thông tin từ production vào seed version-controlled.
+A sample dataset needs **stable identifiers** and clear environment scoping. Never put PII, real passwords, or production exports into version-controlled seed files.
 
-## 2. Cơ chế `/docker-entrypoint-initdb.d` của PostgreSQL
+## 2. PostgreSQL's `/docker-entrypoint-initdb.d` Mechanism
 
-Docker Official Image PostgreSQL có entrypoint xử lý các tệp `*.sql`, `*.sql.gz` và `*.sh` dưới thư mục `/docker-entrypoint-initdb.d` khi **khởi tạo một data directory chưa có database cluster**.
+The PostgreSQL Docker Official Image entrypoint processes `*.sql`, `*.sql.gz`, and `*.sh` files under `/docker-entrypoint-initdb.d` when **initializing a data directory without an existing database cluster**.
 
-Với image `postgres:16-alpine` theo layout mặc định:
+With `postgres:16-alpine` under its default layout:
 
 ```yaml
 services:
@@ -70,61 +70,61 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Ở đây:
+Here:
 
-- `db_data` là named volume bền vững, không phải một thư mục mã nguồn.
-- `/var/lib/postgresql/data` là đường dẫn dữ liệu mặc định của **tag PostgreSQL 16**; các major version khác có thể yêu cầu mount/`PGDATA` khác.
-- `01-schema.sql` chỉ là file được mount. **Entrypoint** mới là thành phần quyết định có chạy nó hay không.
-- `POSTGRES_PASSWORD_FILE` là biến được official image hỗ trợ để đọc password khởi tạo từ file Compose secret; không in password trong YAML.
+- `db_data` is a persistent named volume, not a source code folder.
+- `/var/lib/postgresql/data` is the default data path for the **PostgreSQL 16 tag**; other major versions may require different mount/`PGDATA` paths.
+- `01-schema.sql` is just a mounted file. The **entrypoint** decides whether to run it.
+- `POSTGRES_PASSWORD_FILE` is supported by the official image to read the initial password from a Compose secret file without embedding passwords in YAML.
 
-### 2.1. Dòng thời gian: lần đầu và những lần sau
+### 2.1. Timeline: First Run vs Subsequent Runs
 
 ```text
-Volume chưa chứa PostgreSQL cluster
+Volume does not yet contain a PostgreSQL cluster
     docker compose up -d
         |
-        +-- entrypoint gọi initdb
-        +-- chạy script trong /docker-entrypoint-initdb.d
-        +-- PostgreSQL sẵn sàng
+        +-- entrypoint invokes initdb
+        +-- runs scripts in /docker-entrypoint-initdb.d
+        +-- PostgreSQL becomes ready
 
-Volume đã chứa PostgreSQL cluster
-    docker compose stop / restart / down rồi up
+Volume already contains a PostgreSQL cluster
+    docker compose stop / restart / down then up
         |
-        +-- entrypoint nhận ra dữ liệu hiện có
-        +-- KHÔNG replay các init scripts
-        +-- PostgreSQL mở dữ liệu cũ
+        +-- entrypoint detects existing data
+        +-- DOES NOT replay init scripts
+        +-- PostgreSQL opens existing data
 ```
 
-**Không được nhầm** việc Compose **tái tạo container** với việc database được **khởi tạo lại**. Container có thể bị thay sau `up --force-recreate` mà named volume vẫn nguyên, nên `initdb.d` không chạy lại.
+**Do not confuse** Compose **recreating a container** with the database being **re-initialized**. A container can be replaced by `up --force-recreate` while the named volume remains intact, so `initdb.d` does not re-run.
 
-Nếu bạn cập nhật SQL trong `init/01-schema.sql` khi cluster đã tồn tại, `docker compose restart db` **không nâng schema**. Hãy dùng migration có version hoặc bước quản trị có kiểm soát.
+If you update SQL in `init/01-schema.sql` after a cluster exists, `docker compose restart db` **will not upgrade the schema**. Use versioned migrations or controlled administrative steps instead.
 
-### 2.2. Lỗi khởi tạo dở đặc biệt nguy hiểm
+### 2.2. Partial Initialization Failures Are Especially Hazardous
 
-Docker Official Image cảnh báo: nếu một script trong `/docker-entrypoint-initdb.d` thất bại, entrypoint có thể thoát **sau khi cluster đã được tạo**. Lần restart tiếp theo thấy data directory không còn trống nên **không tiếp tục những script chưa hoàn tất**.
+The Docker Official Image warns: if a script in `/docker-entrypoint-initdb.d` fails, the entrypoint may exit **after the cluster has already been created**. On the next restart, it sees a non-empty data directory and **skips the remaining unfinished scripts**.
 
-Khi gặp tình huống này:
+When facing this:
 
-1. Xem log để biết script và câu SQL gây lỗi.
-2. Kiểm tra trạng thái database/cluster, không đoán từ việc container healthy.
-3. Với môi trường đã có dữ liệu cần giữ, backup và sửa bằng migration/repair có kiểm soát.
-4. Chỉ reset volume nếu đây là **môi trường hoàn toàn disposable** và đã xác nhận đúng project/daemon.
-5. Không dùng `down -v` như thao tác khắc phục mặc định.
+1. Check logs to identify the failing script and SQL statement.
+2. Inspect actual database/cluster state rather than trusting a healthy container status.
+3. For environments with data worth keeping, take a backup and repair via controlled migrations.
+4. Reset the volume only if the environment is **completely disposable** and you confirmed the exact project/daemon.
+5. Never treat `down -v` as the default troubleshooting fix.
 
-Nguồn: [Docker Docs — PostgreSQL guide](https://docs.docker.com/guides/postgresql/) và [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres).
+References: [Docker Docs — PostgreSQL guide](https://docs.docker.com/guides/postgresql/) and [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres).
 
-## 3. Định danh dữ liệu ổn định và ràng buộc uniqueness
+## 3. Stable Business Identifiers and Uniqueness Constraints
 
-### 3.1. Ví dụ dễ tạo bản ghi trùng
+### 3.1. Example Prone to Duplicate Records
 
 ```sql
 INSERT INTO products (name, price_vnd)
-VALUES ('Sổ tay demo', 45000);
+VALUES ('Demo Notebook', 45000);
 ```
 
-Nếu bảng có ID tự tăng và không có unique business key, mỗi lần chạy có thể tạo thêm một row `'Sổ tay demo'` mới. Việc tên giống nhau không đủ để database hiểu chúng là cùng một sản phẩm.
+If a table has an auto-incrementing ID and no unique business key, each run can insert a brand-new `'Demo Notebook'` row. Matching names alone do not tell the database they represent the same product.
 
-Chọn khóa nghiệp vụ:
+Pick a business key:
 
 ```sql
 CREATE TABLE products (
@@ -134,7 +134,7 @@ CREATE TABLE products (
 );
 ```
 
-Seed có khóa cố định:
+Seed with fixed keys:
 
 ```text
 DEMO-BOOK-001
@@ -142,130 +142,130 @@ DEMO-PEN-001
 DEMO-NOTE-001
 ```
 
-`PRIMARY KEY (sku)` làm database từ chối hai record có cùng SKU. Một hệ thống có thể dùng mã tự nhiên, UUID **cố định trong dataset**, hoặc unique composite key như `(tenant_id, external_id)`. Quan trọng là **mỗi lần seed dùng lại cùng khóa cho cùng bản ghi**, không sinh UUID ngẫu nhiên mới.
+`PRIMARY KEY (sku)` forces the database to reject two records with the same SKU. A system may use natural codes, **dataset-fixed** UUIDs, or composite unique keys like `(tenant_id, external_id)`. What matters is **reusing the exact same key for the same record on every seed run**, never generating fresh random UUIDs.
 
-### 3.2. Unique constraint bảo vệ khỏi race condition
+### 3.2. Unique Constraints Protect Against Race Conditions
 
-Một chiến lược không đủ an toàn:
+An unsafe strategy:
 
 ```text
-Job A: SELECT WHERE sku='DEMO-BOOK-001' -> chưa có
-Job B: SELECT WHERE sku='DEMO-BOOK-001' -> chưa có
-Job A: INSERT -> thành công
-Job B: INSERT -> trùng hoặc tạo row mới nếu không có constraint
+Job A: SELECT WHERE sku='DEMO-BOOK-001' -> not found
+Job B: SELECT WHERE sku='DEMO-BOOK-001' -> not found
+Job A: INSERT -> succeeds
+Job B: INSERT -> duplicates or creates a second row if unconstrained
 ```
 
-Chỉ kiểm tra `SELECT` trước `INSERT` ở application code không loại bỏ race condition. **Database phải enforce uniqueness** bằng primary/unique constraint. Khi muốn xử lý conflict mà không báo lỗi, dùng `INSERT ... ON CONFLICT` phù hợp.
+Checking `SELECT` before `INSERT` in application code does not eliminate race conditions. **The database must enforce uniqueness** via primary/unique constraints. To handle conflicts cleanly without throwing errors, pair constraints with `INSERT ... ON CONFLICT`.
 
-### 3.3. Duplicate phải được định nghĩa theo nghiệp vụ
+### 3.3. Duplicates Must Be Defined by Business Rules
 
-Không phải hai row có cùng `name` đều là trùng: hai tenant có thể cùng một sản phẩm, hai người dùng có thể cùng tên. Cần xác định:
+Two rows sharing a `name` are not always duplicates: two tenants can share a product name, and two users can share a name. Clarify:
 
-- Unique toàn hệ thống hay theo tenant?
-- Chuẩn hóa chữ hoa/thường, khoảng trắng hoặc mã external thế nào?
-- Khóa ngoại hoặc lịch sử có dựa vào ID nội bộ không?
-- Trùng do dataset, import hay từ hành vi người dùng?
+- Globally unique or per-tenant unique?
+- How should casing, whitespace, or external codes be normalized?
+- Do foreign keys or histories depend on internal IDs?
+- Did duplicates come from datasets, imports, or user actions?
 
-Đừng “dọn trùng” bằng `DELETE` hàng loạt khi chưa xác định **row canonical** và các mối quan hệ phụ thuộc.
+Never "clean up duplicates" with bulk `DELETE` before identifying the **canonical row** and all dependent relationships.
 
-## 4. Hai cách dùng `ON CONFLICT` để seed có thể chạy lại
+## 4. Two Ways to Use `ON CONFLICT` for Safe Re-Seeding
 
-### 4.1. `DO NOTHING`: thêm nếu chưa tồn tại
+### 4.1. `DO NOTHING`: Insert Only If Absent
 
 ```sql
 INSERT INTO products (sku, name, price_vnd)
 VALUES
-    ('DEMO-BOOK-001', 'Sách mẫu', 45000),
-    ('DEMO-PEN-001', 'Bút mẫu', 12000)
+    ('DEMO-BOOK-001', 'Sample Book', 45000),
+    ('DEMO-PEN-001', 'Sample Pen', 12000)
 ON CONFLICT (sku) DO NOTHING;
 ```
 
-Lần đầu thêm hai sản phẩm; lần hai không thêm duplicate. Cách này phù hợp khi chỉ muốn **cấp giá trị ban đầu** mà không ghi đè dữ liệu đã tồn tại.
+The first run inserts two products; the second inserts zero duplicates. This fits when you only want to **provide initial defaults** without overwriting existing data.
 
-Điểm phải nhớ:
+Things to keep in mind:
 
-- `DO NOTHING` không cập nhật row cũ nếu giá/nội dung trong file seed thay đổi.
-- Nó có thể che một trường hợp **cùng khóa nhưng dữ liệu khác**. Nếu cần đảm bảo dataset nhất quán, phải kiểm tra nội dung sau seed.
-- Nó không nuốt tất cả lỗi SQL: foreign key, CHECK constraint hoặc permission vẫn có thể lỗi.
+- `DO NOTHING` will not update old rows if prices/titles change in the seed file.
+- It can mask a **same key, different data** mismatch. If dataset consistency matters, verify contents after seeding.
+- It does not swallow all SQL errors: foreign keys, `CHECK` constraints, or permission errors still fail.
 
-### 4.2. `DO UPDATE`: đồng bộ field do seed sở hữu
+### 4.2. `DO UPDATE`: Synchronize Seed-Owned Fields
 
-Ví dụ mã danh mục chỉ được hệ thống quản trị thay đổi:
+Example of lookup categories managed strictly by the system:
 
 ```sql
 INSERT INTO categories (code, title)
-VALUES ('BOOK', 'Sách')
+VALUES ('BOOK', 'Books')
 ON CONFLICT (code) DO UPDATE
 SET title = EXCLUDED.title
 WHERE categories.title IS DISTINCT FROM EXCLUDED.title;
 ```
 
-`EXCLUDED.title` là giá trị đề xuất insert. `WHERE ... IS DISTINCT FROM ...` tránh write lại một row khi nội dung thực sự không đổi.
+`EXCLUDED.title` is the proposed insert value. `WHERE ... IS DISTINCT FROM ...` avoids rewriting a row when the value has not actually changed.
 
-**Không áp dụng UPSERT bừa bãi cho field người dùng có thể sửa.** Nếu người dùng được phép đổi giá sản phẩm demo, `DO UPDATE SET price_vnd = EXCLUDED.price_vnd` có thể ghi đè giá đó mỗi khi job seed chạy lại.
+**Do not blindly apply UPSERT to user-editable fields.** If users are allowed to edit a demo product's price, `DO UPDATE SET price_vnd = EXCLUDED.price_vnd` will overwrite their price every time the seed job re-runs.
 
-### 4.3. Không dùng xóa bảng rồi nạp lại làm mặc định
+### 4.3. Do Not Default to Deleting Tables and Re-Inserting
 
 ```sql
--- KHÔNG khuyến nghị cho dữ liệu thật:
+-- NOT recommended for real data:
 DELETE FROM products;
--- INSERT lại toàn bộ sản phẩm...
+-- Re-insert all products...
 ```
 
-Cách này có thể xóa bản ghi người dùng, làm hỏng foreign key/audit history và dẫn tới trạng thái partial nếu có lỗi. Việc **tránh duplicate** không biện minh cho xóa dữ liệu không thuộc bộ seed.
+This can wipe user records, break foreign keys/audit trails, and leave partial state on errors. **Preventing duplicates** never justifies deleting non-seed data.
 
-Tương tự, `CREATE TABLE IF NOT EXISTS` chỉ xử lý việc tên bảng đã tồn tại; nó **không** là migration framework và không chứng minh schema đúng phiên bản.
+Likewise, `CREATE TABLE IF NOT EXISTS` only handles whether a table name already exists; it is **not** a migration framework and does not prove the schema matches the expected version.
 
-Nguồn: [PostgreSQL 16 — INSERT, ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html).
+Reference: [PostgreSQL 16 — INSERT, ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html).
 
-## 5. Transaction và exit code: không để seed nạp nửa chừng
+## 5. Transactions and Exit Codes: Avoid Half-Applied Seeds
 
-Một dataset có thể gồm danh mục cha và sản phẩm con có foreign key. Nếu thêm danh mục thành công rồi lệnh thêm sản phẩm lỗi, môi trường có thể còn dữ liệu dở dang nếu các bước đã commit riêng.
+A dataset may include parent categories and child products connected by foreign keys. If inserting categories succeeds while inserting products fails, the environment can be left half-seeded if statements committed separately.
 
-### 5.1. Một transaction cho nhóm thay đổi liên quan
+### 5.1. One Transaction for Related Changes
 
 ```sql
 BEGIN;
 
 INSERT INTO categories (code, title)
-VALUES ('BOOK', 'Sách')
+VALUES ('BOOK', 'Books')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO products (sku, category_code, name, price_vnd)
-VALUES ('DEMO-BOOK-001', 'BOOK', 'Sách demo', 45000)
+VALUES ('DEMO-BOOK-001', 'BOOK', 'Demo Book', 45000)
 ON CONFLICT (sku) DO NOTHING;
 
 COMMIT;
 ```
 
-Đây là đoạn **minh họa** với bảng `products` có cột `category_code`, không chạy nguyên đoạn trong schema đơn giản ở mục 3. Bài lab đầy đủ phía dưới có hai bảng và các cột phù hợp.
+This snippet **illustrates** a `products` table with a `category_code` column and does not run verbatim against Section 3's simpler table. The full lab below provides both tables and matching columns.
 
-Với PostgreSQL, khi một câu lệnh trong transaction bị lỗi, transaction chuyển sang trạng thái lỗi và cần rollback. Chạy `psql -v ON_ERROR_STOP=1 -f ...` giúp seed runner **trả exit code lỗi**, để CI dừng thay vì báo xanh dù SQL không thành công.
+In PostgreSQL, when any statement inside a transaction errors, the transaction enters an aborted state requiring rollback. Running `psql -v ON_ERROR_STOP=1 -f ...` ensures the seed runner **exits non-zero**, halting CI instead of reporting green when SQL failed.
 
-### 5.2. Hai cấp độ phải kiểm tra
+### 5.2. Two Levels to Verify
 
-- **Kết quả command:** exit code của `psql`, log SQL lỗi (không chứa secrets) và thông tin transaction.
-- **Trạng thái database:** số lượng bản ghi, khóa duy nhất, foreign keys, giá trị seed mong đợi và thời điểm tạo row có bị thay đổi ngoài ý muốn không.
+- **Command result:** `psql` exit code, SQL error logs (without secrets), and transaction status.
+- **Database state:** row counts, unique keys, foreign keys, expected seed values, and whether row timestamps changed unexpectedly.
 
-Một command kết thúc exit code 0 chưa chứng minh dataset đúng nếu file seed đang thiếu hàng hoặc `DO NOTHING` bỏ qua một collision không mong muốn.
+A command exiting with code 0 does not prove the dataset is right if the seed file is missing rows or `DO NOTHING` skipped an unexpected collision.
 
-### 5.3. Idempotent không có nghĩa exactly-once cho mọi side effect
+### 5.3. Idempotency Does Not Guarantee Exactly-Once for All Side Effects
 
-`ON CONFLICT DO NOTHING` giúp **không thêm trùng một row theo khóa database**, nhưng script có thể còn trigger, gọi service ngoài, phát message hoặc thay timestamp. Những side effect đó cần xử lý theo nghiệp vụ riêng. Không coi một câu `ON CONFLICT` là bảo đảm exactly-once cho toàn bộ quy trình.
+`ON CONFLICT DO NOTHING` ensures **no duplicate row is added for a database key**, yet scripts might still fire triggers, call external services, emit messages, or bump timestamps. Handle those side effects explicitly per business rules. Never treat one `ON CONFLICT` clause as an exactly-once guarantee for an entire workflow.
 
-Nếu seed lớn, có các thao tác không hỗ trợ transaction hoặc cần phân batch, phải thiết kế checkpoint/version và rollback ở cấp workflow. Bài lab dùng SQL nhỏ, phù hợp một transaction.
+For large seeds, non-transactional operations, or batched imports, design checkpoints/versioning and workflow-level rollback. The lab uses small SQL fitting cleanly inside one transaction.
 
-## 6. Lab PostgreSQL 16: schema chạy một lần, seed chạy hai lần
+## 6. PostgreSQL 16 Lab: Schema Runs Once, Seed Runs Twice
 
-Mục tiêu lab: dùng Docker Compose tạo database, chỉ khởi tạo schema khi volume mới, sau đó **chủ động chạy seed nhiều lần** mà vẫn có đúng hai danh mục và ba sản phẩm demo. Không publish port PostgreSQL ra host.
+Lab goal: use Docker Compose to create a database, initialize schemas only on a fresh volume, and then **explicitly run seeding twice** while ending with exactly two categories and three demo products. Do not publish the PostgreSQL port to the host.
 
-### 6.1. Điều kiện và cấu trúc dự án
+### 6.1. Prerequisites and Project Structure
 
-- Docker Engine/Desktop chạy Linux containers với Compose plugin.
-- Có thể tải image `postgres:16-alpine`.
-- Chạy trên Docker context/test daemon được phép, không dùng host database production.
-- Các thư mục/tệp nguồn phải được tạo đúng trước khi `up` vì mount file dùng `create_host_path: false`.
-- Dataset và password của lab đều **giả**, không dùng credential thật.
+- Docker Engine/Desktop running Linux containers with the Compose plugin.
+- Able to pull `postgres:16-alpine`.
+- Run on an authorized Docker context/test daemon, never against a production host database.
+- Source directories/files must exist before `up` since mounts specify `create_host_path: false`.
+- Both the dataset and lab password are **dummy**, never real credentials.
 
 ```text
 pg-seed-lab/
@@ -287,7 +287,7 @@ secrets/
 *.local.sql
 ```
 
-`.dockerignore` nếu sau này có bước build context:
+`.dockerignore` if build contexts are added later:
 
 ```dockerignore
 secrets/
@@ -295,9 +295,9 @@ secrets/
 **/.env.*
 ```
 
-Script SQL demo có thể được review và commit, nhưng file chứa password thật phải nằm ngoài Git. `.gitignore` không xóa thông tin nhạy cảm đã từng commit trong lịch sử; nếu credential đã lộ, cần thu hồi/rotate.
+Demo SQL scripts can be reviewed and committed, whereas real password files must stay out of Git. `.gitignore` does not purge secrets already committed to Git history; if credentials leaked, revoke/rotate them.
 
-### 6.2. Tệp `compose.yaml`
+### 6.2. The `compose.yaml` File
 
 ```yaml
 name: pg-seed-lab
@@ -341,16 +341,16 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Giải thích:
+Explanation:
 
-- `db_data` lưu PostgreSQL cluster tại đường dẫn mặc định của `postgres:16-alpine`. Dữ liệu có thể sống lâu hơn container.
-- `01-schema.sql` mount tại `/docker-entrypoint-initdb.d/01-schema.sql`: image chạy khi tạo cluster mới.
-- `seed.sql` mount tại `/tmp/seed.sql`: chỉ có mặt như **file để gọi tường minh**, không nằm trong thư mục entrypoint init.
-- `POSTGRES_PASSWORD_FILE` trỏ tới Compose secret, không chứa password trong YAML.
-- `pg_isready` chỉ kiểm tra PostgreSQL nhận kết nối, **không bảo đảm seed/schema version đúng**.
-- Không có `ports`, nên ứng dụng/CLI trong container có thể dùng Unix socket mà không phải mở port 5432 ra host.
+- `db_data` stores the PostgreSQL cluster at `postgres:16-alpine`'s default path. Data outlives containers.
+- `01-schema.sql` mounts at `/docker-entrypoint-initdb.d/01-schema.sql`: the image runs it when creating a fresh cluster.
+- `seed.sql` mounts at `/tmp/seed.sql`: present solely as a **file to invoke explicitly**, outside the entrypoint init directory.
+- `POSTGRES_PASSWORD_FILE` points to the Compose secret without exposing passwords in YAML.
+- `pg_isready` only checks PostgreSQL connection acceptance; **it does not guarantee seeds/schema versions are valid**.
+- No `ports` are published, so in-container CLI/apps can use local Unix sockets or network DNS without exposing port 5432 on the host.
 
-### 6.3. Tệp `init/01-schema.sql`
+### 6.3. The `init/01-schema.sql` File
 
 ```sql
 CREATE TABLE IF NOT EXISTS course_categories (
@@ -370,45 +370,45 @@ CREATE TABLE IF NOT EXISTS course_products (
 );
 ```
 
-`code` và `sku` là **khóa nghiệp vụ ổn định**. Foreign key buộc sản phẩm phải gắn với danh mục hợp lệ. `origin` phân biệt dữ liệu seed với dữ liệu do ứng dụng/người dùng tạo. `created_at` giúp nhận biết row có bị xóa và tạo lại khi chạy seed lần sau không.
+`code` and `sku` are **stable business keys**. The foreign key requires every product to reference a valid category. `origin` separates seed rows from app/user-created rows. `created_at` helps verify whether rows were deleted and recreated during subsequent seed runs.
 
-Trong hệ thống production, schema migration nên được quản lý bằng công cụ có version; `IF NOT EXISTS` trong lab không bảo đảm một bảng cùng tên luôn có đúng cột/kiểu dữ liệu.
+In production systems, schema migrations should be managed by versioned tools; `IF NOT EXISTS` in the lab does not ensure a pre-existing table of the same name has the expected columns/types.
 
-### 6.4. Tệp `seed/seed.sql`
+### 6.4. The `seed/seed.sql` File
 
 ```sql
 BEGIN;
 
--- Nạp danh mục trước các sản phẩm có khóa ngoại.
+-- Load categories before products referencing them via foreign keys.
 INSERT INTO course_categories (code, title)
 VALUES
-    ('BOOK',   'Sách'),
-    ('OFFICE', 'Văn phòng phẩm')
+    ('BOOK',   'Books'),
+    ('OFFICE', 'Office Supplies')
 ON CONFLICT (code) DO NOTHING;
 
--- SKU cố định, luôn nhận diện được cùng bản ghi.
+-- Fixed SKUs consistently identify the same records.
 INSERT INTO course_products
     (sku, category_code, title, price_vnd, origin)
 VALUES
-    ('DEMO-BOOK-001', 'BOOK',   'Sách thử nghiệm', 45000, 'seed'),
-    ('DEMO-PEN-001',  'OFFICE', 'Bút thử nghiệm',  12000, 'seed'),
-    ('DEMO-NOTE-001', 'OFFICE', 'Sổ thử nghiệm',  30000, 'seed')
+    ('DEMO-BOOK-001', 'BOOK',   'Demo Book',     45000, 'seed'),
+    ('DEMO-PEN-001',  'OFFICE', 'Demo Pen',      12000, 'seed'),
+    ('DEMO-NOTE-001', 'OFFICE', 'Demo Notebook', 30000, 'seed')
 ON CONFLICT (sku) DO NOTHING;
 
 COMMIT;
 ```
 
-Đặc tính:
+Characteristics:
 
-1. Hai category và ba product có các key cố định.
-2. Lần đầu seed thêm dữ liệu chưa có.
-3. Lần sau `DO NOTHING` bỏ qua các key đã tồn tại, không thêm trùng.
-4. Không có `DELETE`, không dùng timestamp hoặc UUID ngẫu nhiên làm key.
-5. Không ghi đè row có khóa trùng. Nếu muốn cập nhật reference data, cần **policy UPSERT riêng**.
+1. Two categories and three products have fixed keys.
+2. The first run inserts missing data.
+3. Subsequent runs use `DO NOTHING` to skip existing keys without duplicating rows.
+4. No `DELETE`, and no timestamps or random UUIDs used as keys.
+5. Does not overwrite conflicting rows. To update reference data, establish an explicit **UPSERT policy**.
 
-### 6.5. Bước 1 — Cấp password thử và kiểm tra mô hình
+### 6.5. Step 1 — Provision Test Password and Check the Model
 
-Trong thư mục `pg-seed-lab`, dùng Bash Linux/macOS/WSL:
+In `pg-seed-lab`, using Linux/macOS/WSL Bash:
 
 ```bash
 mkdir -p secrets
@@ -422,7 +422,7 @@ docker compose config --services
 docker compose config --volumes
 ```
 
-Tại PowerShell:
+In PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force secrets | Out-Null
@@ -430,9 +430,9 @@ Set-Content -Path secrets/db-password.txt -Value 'lab-password-not-for-productio
 docker compose config --quiet
 ```
 
-Mật khẩu ở đây là chuỗi **giả cho lab**, không dùng cho môi trường khác. Trong môi trường thật, password phải đến từ nguồn được phê duyệt và được quản lý ngoài repository. Các lệnh `config` chỉ validate mô hình, chưa chứng minh mount, permission và tiến trình PostgreSQL hoạt động.
+The password here is a **lab dummy string**, never for other environments. In real systems, passwords come from approved secret stores managed outside the repository. `config` commands only validate the model; they do not prove mounts, permissions, and the PostgreSQL process work.
 
-### 6.6. Bước 2 — Tạo cluster và xác minh bảng
+### 6.6. Step 2 — Create Cluster and Verify Tables
 
 ```bash
 docker compose up -d
@@ -440,18 +440,18 @@ docker compose ps
 docker compose logs --tail=60 db
 ```
 
-Chờ tới khi `db` báo healthy. Log lần đầu có thể hiện `initdb` và việc thực thi `01-schema.sql`. Khi có PostgreSQL running, dùng `psql` **trong chính container database**:
+Wait until `db` reports healthy. First-run logs may show `initdb` and execution of `01-schema.sql`. Once PostgreSQL is running, run `psql` **inside the database container**:
 
 ```bash
 docker compose exec -T db \
   psql -U training -d training -c "\dt"
 ```
 
-Kỳ vọng `course_categories` và `course_products`.
+Expect `course_categories` and `course_products`.
 
-Với Docker Official Image PostgreSQL trong cấu hình mặc định, kết nối **Unix socket local trong container** có thể dùng trust authentication, nên ví dụ `psql -U training -d training` không cần in password trên command line. Nếu môi trường của bạn đã đổi `pg_hba.conf` hoặc policy auth, phải cấp credential cho client qua cơ chế an toàn tương ứng; đây **không** phải khuyến nghị bỏ xác thực production.
+With the PostgreSQL Docker Official Image's default configuration, **local Unix socket connections inside the container** may use trust authentication, so `psql -U training -d training` avoids passing a password on the command line. If your environment customizes `pg_hba.conf` or auth policies, supply credentials via a safe mechanism; this is **not** a recommendation to disable production authentication.
 
-Kiểm tra số bản ghi seed **trước khi gọi seed**:
+Verify the seed row count **before running the seed**:
 
 ```bash
 docker compose exec -T db \
@@ -459,9 +459,9 @@ docker compose exec -T db \
   -c "SELECT count(*) FROM course_products WHERE origin = 'seed';"
 ```
 
-Kỳ vọng `0` trên một database vừa khởi tạo. Nếu có sẵn row, kiểm tra volume và project/daemon trước; không xóa dữ liệu để ép kết quả mong đợi.
+Expect `0` on a freshly initialized database. If rows already exist, check volumes and project/daemon before proceeding; do not wipe data just to force expected output.
 
-### 6.7. Bước 3 — Nạp seed lần đầu
+### 6.7. Step 3 — Load Seed Data for the First Time
 
 ```bash
 docker compose exec -T db \
@@ -469,7 +469,7 @@ docker compose exec -T db \
   -v ON_ERROR_STOP=1 -f /tmp/seed.sql
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker compose exec -T db \
@@ -481,7 +481,7 @@ docker compose exec -T db \
   -c "SELECT sku, title, price_vnd FROM course_products ORDER BY sku;"
 ```
 
-Kỳ vọng `3` sản phẩm demo với ba SKU:
+Expect `3` demo products with three SKUs:
 
 ```text
 DEMO-BOOK-001
@@ -489,11 +489,11 @@ DEMO-NOTE-001
 DEMO-PEN-001
 ```
 
-Không suy luận thứ tự row theo thứ tự `INSERT`; truy vấn đã dùng `ORDER BY sku` để có kết quả ổn định.
+Do not assume row ordering matches `INSERT` order; the query explicitly uses `ORDER BY sku` for deterministic output.
 
-### 6.8. Bước 4 — Chạy lại seed và so sánh
+### 6.8. Step 4 — Re-Run the Seed and Compare
 
-Chạy **lần thứ hai**:
+Run a **second time**:
 
 ```bash
 docker compose exec -T db \
@@ -501,7 +501,7 @@ docker compose exec -T db \
   -v ON_ERROR_STOP=1 -f /tmp/seed.sql
 ```
 
-Rồi xác minh:
+Then verify:
 
 ```bash
 docker compose exec -T db \
@@ -513,15 +513,15 @@ docker compose exec -T db \
   -c "SELECT sku, count(*) AS occurrences FROM course_products GROUP BY sku HAVING count(*) > 1;"
 ```
 
-Kỳ vọng:
+Expected:
 
-- Số row `origin='seed'` **vẫn là 3**.
-- Truy vấn trùng theo `sku` **không có row nào**.
-- Thời gian `created_at` không bị reset khi chạy lại, bởi `DO NOTHING` không xóa hay cập nhật row cũ.
+- Row count where `origin='seed'` **remains 3**.
+- Duplicate query by `sku` returns **zero rows**.
+- `created_at` timestamps did not reset on rerun because `DO NOTHING` neither deletes nor updates existing rows.
 
-Vì `sku` có `PRIMARY KEY`, không thể tồn tại hai row cùng SKU trong bảng theo schema lab. Truy vấn `GROUP BY` ở đây nhằm minh họa bước kiểm chứng.
+Since `sku` has `PRIMARY KEY`, two rows with the same SKU cannot exist under the lab schema. The `GROUP BY` query illustrates the verification check.
 
-### 6.9. Bước 5 — Dữ liệu còn sau `down`/`up`
+### 6.9. Step 5 — Data Survives `down`/`up`
 
 ```bash
 docker compose down
@@ -533,55 +533,55 @@ docker compose exec -T db \
   -c "SELECT count(*) FROM course_products WHERE origin = 'seed';"
 ```
 
-Kỳ vọng `3`. `down` mặc định **giữ named volume**, nên PostgreSQL mở lại cluster đã có. `01-schema.sql` không tự chạy lại và `seed.sql` vẫn chỉ là file mount.
+Expect `3`. `down` **keeps named volumes** by default, so PostgreSQL opens the existing cluster. `01-schema.sql` does not automatically re-run, and `seed.sql` remains merely a mounted file.
 
-Điều kiện là bạn sử dụng **cùng Docker context, project name và volume mapping**. Nếu thay `-p` hoặc Docker daemon, một volume mới có thể được tạo và bạn sẽ thấy database trống, dù volume cũ chưa chắc đã bị xóa.
+This assumes you use the **same Docker context, project name, and volume mapping**. Changing `-p` or the Docker daemon may create a fresh volume and show an empty database, even though the old volume was not necessarily deleted.
 
-### 6.10. Bước 6 — Khi thay nội dung file seed
+### 6.10. Step 6 — When Seed File Contents Change
 
-Nếu đổi title của `DEMO-PEN-001` trong `seed.sql` rồi chạy lại với `DO NOTHING`, title của row đã tồn tại **không thay đổi**. Đây là thiết kế bảo toàn row cũ. Muốn đồng bộ một field do seed sở hữu, dùng UPSERT có review hoặc versioned migration.
+If you change the title of `DEMO-PEN-001` in `seed.sql` and re-run with `DO NOTHING`, the existing row's title **does not change**. That preserves existing rows by design. To sync seed-owned fields, use a reviewed UPSERT or versioned migration.
 
-Vì `seed.sql` được mount **file-to-file**, một số editor dùng atomic rename khi lưu có thể khiến container tiếp tục nhìn thấy phiên bản file cũ qua bind mount. Nếu sau khi sửa mà kết quả không như dự kiến, kiểm tra nội dung file tại `/tmp/seed.sql` trong container (chỉ với dữ liệu SQL không nhạy cảm) và recreate service trên lab khi cần.
+Because `seed.sql` is mounted **file-to-file**, some editors performing atomic renames on save can leave the container still seeing the old file inode across the bind mount. If edits appear ignored, inspect `/tmp/seed.sql` inside the container (only for non-sensitive SQL) and recreate the lab service when needed.
 
-### 6.11. Bước 7 — Dọn lab có kiểm soát
+### 6.11. Step 7 — Controlled Lab Cleanup
 
-Giữ volume để học tiếp:
+Keep the volume to continue practicing:
 
 ```bash
 docker compose down
 ```
 
-Chỉ khi dữ liệu **hoàn toàn có thể bỏ** và đã kiểm tra đúng Docker context/project:
+Only when the data is **completely disposable** and you confirmed the right Docker context/project:
 
 ```bash
-# CẢNH BÁO: xóa named volume của project lab và dữ liệu bên trong.
+# WARNING: removes the lab project's named volume and all data inside it.
 docker compose down -v
 ```
 
-Không chạy `down -v` với database thật hoặc volume chưa backup. Không dùng `docker volume prune` hàng loạt để “sửa” lỗi seed: thao tác đó có thể ảnh hưởng project khác trên cùng daemon.
+Never run `down -v` on a real database or unbacked-up volume. Never run broad `docker volume prune` to "fix" seed errors: that can impact other projects on the same daemon.
 
-## 7. Vì sao seed có thể trùng dù init script chỉ chạy một lần?
+## 7. Why Can Seeds Duplicate Even When Init Scripts Run Once?
 
-Có nhiều con đường khiến cùng bộ dữ liệu bị nạp lại:
+Multiple paths can cause the same dataset to be re-applied:
 
-| Tình huống | Cơ chế | Điều phải kiểm soát |
-| --- | --- | --- |
-| Entry point PostgreSQL trên volume mới | Script `/docker-entrypoint-initdb.d` chạy lần đầu. | Schema/data mới, thứ tự script và kết quả lỗi. |
-| Pipeline gọi `psql -f seed.sql` ở mỗi job | Mỗi lần CI đều có thể chạy seed. | Idempotency, exit code, cô lập job. |
-| Hai API replicas chạy seed khi khởi động | Hai process cùng ghi database. | Tránh seed tại startup của mọi replica; job riêng và unique constraint. |
-| Job seed có restart policy không phù hợp | Job kết thúc nhưng bị chạy lại. | One-shot semantics, không `restart: always` tùy tiện. |
-| Seed sinh `uuid()` mới cho cùng đối tượng | Khóa dữ liệu mỗi lần khác. | Dùng key ổn định/deterministic. |
-| `ON CONFLICT DO UPDATE` cập nhật mọi field | Row không trùng nhưng bị overwrite. | Chỉ update những field seed sở hữu. |
-| Test fixtures không cleanup | Test sau nhìn thấy row của test trước. | Transaction rollback, schema/database riêng. |
-| File CSV có duplicate bên trong | Một batch tự chứa nhiều bản ghi cùng business key. | Dedup source trước merge. |
-| Người vận hành gọi seed thủ công | Script “chỉ được chạy một lần” bị chạy lại. | Bảo vệ tại DB, transaction, version marker. |
-| Mỗi `up` dùng project name mới | Mỗi project tạo volume khác nhau. | Biết đang chạy ở database nào, không nhầm dữ liệu cũ biến mất. |
+| Scenario | Mechanism | What Must Be Controlled |
+|---|---|---|
+| PostgreSQL entrypoint on new volume | `/docker-entrypoint-initdb.d` runs on first boot. | Fresh schema/data, script order, and error behavior. |
+| Pipeline calls `psql -f seed.sql` per job | Every CI run can execute seed. | Idempotency, exit codes, job isolation. |
+| Two API replicas seed on startup | Two processes write DB concurrently. | Avoid seeding in every replica startup; dedicated job and unique constraints. |
+| Seed job has wrong restart policy | Job finishes yet restarts again. | One-shot semantics; avoid indiscriminate `restart: always`. |
+| Seed generates fresh `uuid()` per object | Data key differs on every run. | Use stable/deterministic keys. |
+| `ON CONFLICT DO UPDATE` updates all fields | No duplicate rows, yet data gets overwritten. | Update only seed-owned fields. |
+| Test fixtures lack cleanup | Subsequent test sees previous test's rows. | Transaction rollback, separate schemas/databases. |
+| CSV file has internal duplicates | Single batch contains multiple rows per business key. | Deduplicate source before merging. |
+| Operator invokes seed manually | A "run-once" script gets run again. | DB constraints, transactions, version markers. |
+| Each `up` uses a new project name | Each project creates a different volume. | Know which DB you target; do not mistake new volume for lost data. |
 
-**Nơi gọi seed** và **khả năng seed chạy lại an toàn** là hai câu hỏi tách biệt. Không thể dựa hoàn toàn vào Docker Compose để bảo đảm nghiệp vụ “nạp một lần duy nhất trong suốt đời database”.
+**Where seeds are invoked** and **whether seeds can re-run safely** are separate questions. You cannot rely solely on Docker Compose to enforce the business rule "seed once in the database's entire lifetime."
 
-### 7.1. Nạp seed từ nhiều service có thể dẫn tới race
+### 7.1. Seeding from Multiple Services Can Trigger Races
 
-Ví dụ API và worker cùng dùng một database, cả hai có mã:
+Suppose both API and worker share a database and both run:
 
 ```text
 startup:
@@ -589,105 +589,105 @@ startup:
       insert product('DEMO-BOOK-001')
 ```
 
-Nếu hai process cùng kiểm tra trước khi bên còn lại insert, cả hai có thể cùng chạy lệnh ghi. Dùng unique constraint để không tạo duplicate, nhưng một job có nhiều bảng vẫn nên **chạy riêng**, có transaction và điều phối.
+If both processes check before either inserts, both attempt the write. Unique constraints prevent duplicates, yet multi-table jobs should still **run independently** with transactions and coordination.
 
-Trong triển khai nhiều replicas, nên chạy seed ở **bước chuẩn bị dữ liệu trước khi ứng dụng nhận traffic**, không nhét logic seed vào mỗi instance API. Dù chọn một owner, idempotency vẫn cần vì job có thể được retry sau crash/network outage.
+In multi-replica deployments, run seeding as a **data preparation step before apps accept traffic**, rather than embedding seed logic in every API instance. Even with a single designated owner, idempotency remains essential because jobs can be retried after crashes or network outages.
 
-### 7.2. `down`, recreate và “volume rỗng” là ba sự kiện khác nhau
+### 7.2. `down`, Recreate, and "Empty Volume" Are Three Different Events
 
-- `docker compose restart db`: restart container đang tồn tại; không làm data directory trống.
-- `docker compose up -d --force-recreate db`: tạo lại container; named volume còn, trừ khi mapping/tên khác hoặc có thao tác xóa riêng.
-- `docker compose down` rồi `up`: mặc định giữ named volumes.
-- `docker compose down -v`: **có thể xóa named volumes top-level** và dữ liệu, cần cảnh báo nghiêm túc.
-- Đổi tên project bằng `-p` hoặc `COMPOSE_PROJECT_NAME`: Compose có thể tạo volume **khác** với tên project mới, không nhất thiết volume cũ đã mất.
-- Đổi Docker context: đang thao tác trên **daemon khác**, nên những volume cũ có thể không hiện ra.
+- `docker compose restart db`: restarts the existing container; does not empty the data directory.
+- `docker compose up -d --force-recreate db`: replaces the container; named volume remains unless mapping/name changed or deleted separately.
+- `docker compose down` then `up`: keeps named volumes by default.
+- `docker compose down -v`: **can delete top-level named volumes** and data; requires serious caution.
+- Changing project name via `-p` or `COMPOSE_PROJECT_NAME`: Compose creates a **different** volume under the new project name; the old volume is not necessarily gone.
+- Switching Docker context: operating against **another daemon**, so older local volumes do not show up.
 
-Vì thế nếu thấy “seed không có” hoặc “database trống”, trước tiên xác minh **database, Docker context, project và mount path**, không xóa volume ngay.
+Therefore, if a seed appears missing or the database looks empty, verify **database, Docker context, project, and mount path** first before touching volumes.
 
-## 8. Tách quy trình theo môi trường phát triển, CI và production
+## 8. Separating Workflows for Dev, CI, and Production
 
-### 8.1. Development cá nhân
+### 8.1. Local Development
 
-Dữ liệu mẫu nên:
+Sample data should:
 
-- Có prefix/mã rõ ràng như `DEMO-*` để giảm nguy cơ đụng key thật.
-- Dùng dữ liệu giả, không chứa PII hoặc mật khẩu production.
-- Có lệnh seed explicit và có thể chạy lại nhiều lần.
-- Giữ database trong **named volume thuộc project riêng**.
-- Chỉ reset khi developer **chủ động yêu cầu**, không gắn lệnh xóa dữ liệu vào `up`.
+- Use clear prefixes/codes like `DEMO-*` to lower collision risks with real keys.
+- Use fake data with zero PII or production passwords.
+- Have an explicit, safely repeatable seed command.
+- Store the database in a **named volume owned by an isolated project**.
+- Reset only when the developer **explicitly requests it**, never tying volume deletion to `up`.
 
-Với lab, lệnh `docker compose exec -T db psql ... -f /tmp/seed.sql` phù hợp để quan sát. Với dự án lớn, có thể dùng task runner hoặc service one-shot, nhưng vẫn phải thiết kế transaction và quyền DB.
+For the lab, `docker compose exec -T db psql ... -f /tmp/seed.sql` is straightforward to observe. Larger projects can use a task runner or one-shot service, still enforcing transactions and proper DB privileges.
 
-### 8.2. CI và kiểm thử tích hợp
+### 8.2. CI and Integration Testing
 
-Mục tiêu của CI là **môi trường có thể tái tạo** và không ảnh hưởng lẫn nhau.
+CI aims for **reproducible environments** with zero cross-contamination.
 
-Quy trình gợi ý:
+Suggested flow:
 
 ```text
-Cấp project riêng cho job
+Assign dedicated project per job
         |
         v
-Khởi chạy PostgreSQL / chờ health
+Start PostgreSQL / wait healthy
         |
         v
-Áp dụng schema migrations đúng version
+Apply versioned schema migrations
         |
         v
-Chạy seed idempotent + kiểm tra exit code
+Run idempotent seed + check exit code
         |
         v
-Kiểm tra row count, keys, foreign keys
+Verify row counts, keys, foreign keys
         |
         v
-Chạy integration tests
+Run integration tests
         |
         v
-Thu thập logs đã loại dữ liệu nhạy cảm
+Collect sanitized logs
         |
         v
-Dọn đúng project theo chính sách dữ liệu
+Clean up exact project per data policy
 ```
 
-Nếu nhiều CI jobs cùng Docker daemon, truyền project name riêng qua `-p`:
+When multiple CI jobs share a Docker daemon, pass a unique project name via `-p`:
 
 ```bash
-# Ví dụ, job id phải được tạo bởi CI và có ký tự hợp lệ.
+# Example; job ID must be CI-generated with valid characters.
 docker compose -p ci_seed_job_123 up -d
 docker compose -p ci_seed_job_123 ps
 ```
 
-**Lưu ý:** khi dùng `-p`, các lệnh `config`, `exec`, `down` của job cũng phải dùng **cùng project name**. Không thay project giữa chừng rồi nghĩ đang nhìn một database duy nhất.
+**Note:** when using `-p`, `config`, `exec`, and `down` in that job must all pass the **same project name**. Never switch project names mid-job and assume you are inspecting the same database.
 
-Nếu mỗi test case sửa cùng một row demo và chạy song song, seed idempotent **không tạo test isolation**. Cần transaction rollback, database/schema riêng, key fixture riêng hoặc cơ chế cleanup có kiểm soát.
+If concurrent test cases mutate the same demo row, idempotent seeding **does not provide test isolation**. Use transaction rollbacks, separate databases/schemas, distinct fixture keys, or controlled cleanup.
 
-### 8.3. Production và staging
+### 8.3. Production and Staging
 
-Production **không nên tự nạp demo records** chỉ vì chúng đi kèm repository. Chỉ nhập những mã tham chiếu thật sự cần theo quy trình có review:
+Production **should never automatically load demo records** just because they ship with the repository. Only load necessary reference codes through a reviewed process:
 
-- Dataset/reference code được version-control, phê duyệt và có owner.
-- Chạy migration trước seed nếu schema đã đổi.
-- Có backup nhất quán và phương án rollback nếu seed tác động dữ liệu quan trọng.
-- Sử dụng DB role ít quyền nhất, không cấp superuser cho mọi seed runner.
-- Cấm `DELETE`/`TRUNCATE` hàng loạt chỉ để giải quyết duplicate.
-- Ghi số inserted/skipped/updated và version seed, **không log token, password hoặc dữ liệu nhạy cảm**.
-- Không dùng credential production cho lab, kể cả khi Compose YAML chỉ chứa đường dẫn `*_FILE`.
+- Reference datasets/codes are version-controlled, approved, and have clear ownership.
+- Run migrations before seeding if schemas changed.
+- Maintain consistent backups and rollback options if seeding touches critical data.
+- Use a least-privilege DB role; never grant superuser to every seed runner.
+- Forbid bulk `DELETE`/`TRUNCATE` merely to fix duplicates.
+- Log inserted/skipped/updated counts and seed version; **never log tokens, passwords, or sensitive data**.
+- Never use production credentials in labs, even when Compose YAML only holds `*_FILE` paths.
 
-Đặc biệt, thay file `POSTGRES_PASSWORD_FILE` sau khi database đã khởi tạo **không tự đổi password của PostgreSQL user**. Việc rotate credential là một quy trình quản trị database riêng.
+In particular, modifying `POSTGRES_PASSWORD_FILE` after database initialization **does not change the PostgreSQL user's password**. Credential rotation is a separate database administration workflow.
 
-## 9. Quản lý dữ liệu seed thay đổi theo phiên bản
+## 9. Managing Evolving Seed Datasets Across Versions
 
-Khi dataset phát triển từ ba sản phẩm lên năm, hoặc tên danh mục thay đổi, phải chọn chính sách rõ ràng.
+When a dataset grows from three products to five, or category names change, pick an explicit policy.
 
-| Chính sách | Phù hợp với | Rủi ro/giới hạn |
-| --- | --- | --- |
-| **Insert missing** bằng `DO NOTHING` | Demo records chỉ cần tạo nếu chưa tồn tại. | File seed đổi không cập nhật row cũ. |
-| **UPSERT có field ownership** | Reference data do hệ thống quản lý. | Dễ overwrite field user-owned nếu không review. |
-| **Versioned seed batch** | Bộ dữ liệu quan trọng cần audit và upgrade. | Cần tracking, transaction và điều phối runner. |
-| **Import staging + merge** | CSV/batch lớn cần normalize và dedup. | Cần kiểm tra khóa, số lượng và giới hạn transaction. |
-| **Test reset** trong môi trường cô lập | Fixture dùng cho test có thể bỏ hết. | Không an toàn nếu môi trường shared hoặc chứa dữ liệu thật. |
+| Policy | Fits | Risks/Limitations |
+|---|---|---|
+| **Insert missing** via `DO NOTHING` | Demo records created only if absent. | Editing seed files does not update existing rows. |
+| **Field-ownership UPSERT** | System-managed reference data. | Easily overwrites user-owned fields if unreviewed. |
+| **Versioned seed batch** | Critical datasets needing auditing and upgrades. | Requires tracking, transactions, and runner coordination. |
+| **Staging import + merge** | Large CSV/batches needing normalization and dedup. | Needs key checks, row counts, and transaction limits. |
+| **Isolated test reset** | Disposable test fixtures. | Unsafe on shared environments or real data. |
 
-### 9.1. Một bảng theo dõi seed version
+### 9.1. A Seed Version Tracking Table
 
 ```sql
 CREATE TABLE applied_seed_batches (
@@ -697,7 +697,7 @@ CREATE TABLE applied_seed_batches (
 );
 ```
 
-Ví dụ mã:
+Example keys:
 
 ```text
 reference-categories-v1
@@ -705,48 +705,48 @@ reference-categories-v2
 demo-catalog-v3
 ```
 
-Một seed runner đủ tin cậy nên:
+A reliable seed runner should:
 
-1. Xác minh schema version, DB context và quyền trước khi chạy.
-2. Kiểm tra batch key và checksum đã được ghi hay chưa.
-3. Nếu chưa có, chạy thay đổi dữ liệu trong **transaction có điều phối concurrency**.
-4. Ghi batch marker **trong cùng transaction** với thay đổi dữ liệu.
-5. Nếu cùng seed key nhưng checksum khác, **báo conflict** thay vì ngầm chạy script đã sửa.
-6. Khi lỗi, rollback và trả non-zero.
-7. Có quy trình sửa/rollback đã review khi reference data thay đổi.
+1. Verify schema version, DB context, and privileges before running.
+2. Check whether the batch key and checksum are already recorded.
+3. If absent, apply data changes inside a **concurrency-coordinated transaction**.
+4. Record the batch marker **in the same transaction** as the data changes.
+5. If the same seed key appears with a different checksum, **fail with a conflict** instead of silently executing an altered script.
+6. Roll back and exit non-zero on error.
+7. Maintain reviewed repair/rollback procedures for reference data changes.
 
-**Không** chỉ thêm `INSERT INTO applied_seed_batches ... ON CONFLICT DO NOTHING` rồi giả định mọi thao tác seed là exactly-once. Nếu marker và dữ liệu được ghi qua nhiều transaction, hoặc hai runners không được điều phối, vẫn có thể xảy ra partial state/race.
+**Do not** merely append `INSERT INTO applied_seed_batches ... ON CONFLICT DO NOTHING` and assume everything is exactly-once. If markers and data span separate transactions or uncoordinated runners execute concurrently, partial states/races can still occur.
 
-### 9.2. Cạnh tranh giữa nhiều seed jobs
+### 9.2. Contention Between Multiple Seed Jobs
 
-Unique constraint bảo vệ trùng **theo khóa**; không bảo đảm:
+Unique constraints guard against **key duplicates**, not against:
 
-- Hai phiên bản dataset không cập nhật field theo thứ tự ngược nhau.
-- Migration và seed không tranh chấp schema/lock.
-- Hai job không làm tăng database load.
-- Trigger và side effects bên ngoài không chạy nhiều lần.
+- Two dataset versions overwriting fields out of order.
+- Migrations and seeds contending on schemas/locks.
+- Two jobs spiking database load.
+- Triggers and external side effects firing multiple times.
 
-Có thể dùng database advisory lock, scheduler/job lock hoặc runner có migration history. Lock chỉ là một **lớp điều phối**; vẫn cần ràng buộc dữ liệu, transaction và policy về version.
+You can use database advisory locks, scheduler/job locks, or runners with migration history. Locking is only one **coordination layer**; data constraints, transactions, and version policies remain essential.
 
-### 9.3. Nạp CSV nhiều dòng
+### 9.3. Loading Multi-Row CSV Data
 
-Với CSV/import lớn, nên:
+For large CSV/bulk imports:
 
-1. Đọc vào staging table.
-2. Normalize key, encoding, whitespace/case theo nghiệp vụ.
-3. Loại hoặc giải quyết duplicate **ngay trong nguồn**.
-4. Kiểm tra foreign keys và constraint của bảng đích.
-5. Merge bằng `INSERT ... SELECT ... ON CONFLICT` phù hợp.
-6. Ghi số row nguồn, insert, skip, update, reject; đối chiếu trước/sau.
-7. Xử lý batch size và deadlock khi concurrency cao.
+1. Load into a staging table.
+2. Normalize keys, encoding, whitespace/casing per business rules.
+3. Remove or resolve duplicates **within the source first**.
+4. Validate foreign keys and target-table constraints.
+5. Merge via `INSERT ... SELECT ... ON CONFLICT` as appropriate.
+6. Record source, inserted, skipped, updated, and rejected counts; reconcile before/after.
+7. Manage batch sizes and deadlocks under high concurrency.
 
-Một `INSERT ... ON CONFLICT DO UPDATE` có nhiều source rows đụng **cùng một row đích** trong cùng statement có thể bị PostgreSQL từ chối (cardinality violation). Phải deduplicate nguồn trước khi merge, thay vì dựa vào thứ tự xuất hiện tình cờ.
+An `INSERT ... ON CONFLICT DO UPDATE` where multiple source rows hit **the same target row** within one statement can be rejected by PostgreSQL (cardinality violation). Deduplicate the source before merging instead of relying on accidental ordering.
 
-## 10. Seed job trong Compose không thay được idempotency
+## 10. A Compose Seed Job Does Not Replace Idempotency
 
-### 10.1. Chờ database healthy chưa chắc schema đã sẵn sàng
+### 10.1. Waiting for DB Healthy Does Not Guarantee Schema Readiness
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 services:
@@ -757,13 +757,13 @@ services:
         condition: service_healthy
 ```
 
-`service_healthy` khiến Compose chờ healthcheck database khi start job. Nhưng PostgreSQL `pg_isready` chỉ phản ánh database đang **chấp nhận kết nối**, không chứng minh schema migration mới đã được áp dụng hay seed cũ đúng version.
+`service_healthy` makes Compose wait for the database healthcheck when starting the job. Yet PostgreSQL `pg_isready` only shows the database is **accepting connections**, not that new schema migrations applied or old seeds match expected versions.
 
-`example/seed-runner:1.0` chỉ là image giả định, không thể chạy nếu chưa cung cấp chương trình và credential đúng. Khi viết runner thật, hãy dùng timeout, kiểm tra schema, transaction, exit code và secret provisioning.
+`example/seed-runner:1.0` is only a hypothetical image and cannot run without a real program and credentials. For real runners, enforce timeouts, schema checks, transactions, exit codes, and proper secret provisioning.
 
-### 10.2. `service_completed_successfully` cho job một lần
+### 10.2. `service_completed_successfully` for One-Off Jobs
 
-Nếu app phải chờ seed job hoàn tất, Compose có điều kiện:
+If an app must wait for a seed job to finish, Compose offers:
 
 ```yaml
 services:
@@ -774,40 +774,40 @@ services:
         condition: service_completed_successfully
 ```
 
-Điều này diễn đạt **đợi seed job exit thành công trong luồng khởi động**. Nó không biến seed thành thao tác chỉ được thực thi **một lần duy nhất trong suốt đời database**. Khi job chạy lại ở đợt triển khai khác, script vẫn cần idempotency.
+This expresses **waiting for the seed job to exit cleanly during startup**. It does not turn seeding into an operation that can only ever execute **once in the database's lifetime**. When the job runs again in a later deployment, the script still needs idempotency.
 
-Một job seed ngắn hạn không nên được cấu hình `restart: always` chỉ vì muốn “tự chữa lỗi”: nếu chạy xong thành công rồi bị restart, nó có thể liên tục nạp lại dataset. Cần chính sách retry/job lifecycle phù hợp với công cụ điều phối.
+A short-lived seed job should not configure `restart: always` just to "self-heal": if it finishes cleanly and restarts, it will repeatedly replay dataset loading. Match retry/job-lifecycle policies to your orchestrator.
 
-### 10.3. Tránh seed ở mỗi API/worker startup
+### 10.3. Avoid Seeding on Every API/Worker Startup
 
-Nếu API scale lên ba replicas và mỗi instance đều seed khi start:
+If an API scales to three replicas and every instance seeds at startup:
 
-- Database nhận ba job có thể tranh nhau lock.
-- Thời gian khởi động tăng.
-- Hai version app có thể seed hai version dữ liệu khác nhau.
-- Lỗi seed một instance có thể để các instance khác chạy với trạng thái không đồng nhất.
+- The database receives three jobs potentially competing for locks.
+- Startup time increases.
+- Two app versions could seed two conflicting data versions.
+- A seed failure in one instance can leave others running against inconsistent state.
 
-Tốt hơn: migration/seed là một **bước deploy chủ động** với một owner, sau đó ứng dụng start. Dù vậy vẫn cần primary/unique constraints vì job có thể được retry.
+Better: make migrations/seeding an **explicit deploy step** with a single owner before applications start. Keep primary/unique constraints in place anyway because that job can still be retried.
 
-### 10.4. Quyền và password cho seed runner
+### 10.4. Privileges and Passwords for Seed Runners
 
-Trong lab, `psql` chạy **trong DB container** qua local Unix socket, phù hợp để học. Production nên có seed runner độc lập dùng:
+In the lab, `psql` runs **inside the DB container** over a local Unix socket, which works well for learning. Production should run a standalone seed runner using:
 
-- DB role chỉ có quyền cần thiết đối với bảng seed/migration.
-- Credential lấy từ Compose secret hoặc secret manager.
-- Kết nối qua service DNS `db` trong Compose network, không hardcode container IP.
-- Kết nối có timeout, lỗi xác thực được phân loại và exit code rõ ràng.
-- Không đưa password vào Docker Compose YAML, command-line args hay logs.
+- A DB role granted only the privileges needed on seed/migration tables.
+- Credentials supplied via Compose secrets or a secret manager.
+- Connections over service DNS `db` on the Compose network, never hard-coding container IPs.
+- Connection timeouts, categorized authentication errors, and clear exit codes.
+- No passwords in Docker Compose YAML, command-line args, or logs.
 
-**Không mặc định** PostgreSQL client `psql` hỗ trợ một biến tự đặt tên `PGPASSWORD_FILE`. Libpq hỗ trợ `PGPASSFILE`/passfile với định dạng và quyền phù hợp; một image hỗ trợ `POSTGRES_PASSWORD_FILE` ở **server init** không có nghĩa mọi client đều tự đọc biến `*_FILE` giống nhau.
+**Do not assume** PostgreSQL's `psql` client supports an invented variable named `PGPASSWORD_FILE`. `libpq` supports `PGPASSFILE`/passfiles with specific format and permissions; just because the server image supports `POSTGRES_PASSWORD_FILE` at **server init** does not mean every client reads `*_FILE` variables the same way.
 
-## 11. Phát hiện và xử lý dữ liệu trùng đã tồn tại
+## 11. Detecting and Cleaning Pre-Existing Duplicate Data
 
-Idempotent seed **ngăn trùng mới theo constraint**, nhưng không tự sửa bảng đã có duplicate từ trước.
+Idempotent seeds **prevent new key duplicates via constraints**, but do not automatically fix tables that already hold duplicates.
 
-### 11.1. Chọn đúng business key trước khi dò trùng
+### 11.1. Choose the Right Business Key Before Scanning for Duplicates
 
-Ví dụ một bảng cũ **giả định** là `legacy_products` chưa có unique constraint:
+Example on a **hypothetical legacy** table `legacy_products` lacking a unique constraint:
 
 ```sql
 SELECT sku, COUNT(*) AS duplicate_count
@@ -817,201 +817,201 @@ HAVING COUNT(*) > 1
 ORDER BY duplicate_count DESC, sku;
 ```
 
-Lệnh này **không chạy trực tiếp trên bài lab**, vì lab dùng `course_products` với `PRIMARY KEY(sku)`. Nó minh họa cách tìm duplicate ở bảng legacy. Khi áp dụng thực tế, cần cân nhắc:
+This query **does not run against the lab**, since the lab's `course_products` already enforces `PRIMARY KEY(sku)`. It illustrates finding duplicates in legacy tables. In practice, check:
 
-- Key có phân biệt chữ hoa/chữ thường không?
-- Một `sku` có thể xuất hiện ở hai tenant khác nhau không?
-- Giá trị NULL/cách normalize có ý nghĩa thế nào?
-- Có row nào là bản ghi hợp lệ dù cùng tên hay không?
+- Are keys case-sensitive?
+- Can the same `sku` appear across two different tenants?
+- How are NULL values or normalization handled?
+- Can two rows validly share a name?
 
-Không dùng `GROUP BY title` rồi xóa các tên trùng nếu tiêu chí nghiệp vụ thực sự là SKU hoặc `(tenant_id, external_id)`.
+Never run `GROUP BY title` and delete matching titles when the real business uniqueness key is SKU or `(tenant_id, external_id)`.
 
-### 11.2. Quy trình xử lý duplicate an toàn
+### 11.2. Safe Duplicate Remediation Workflow
 
-1. Dừng những job có thể tiếp tục sinh duplicate.
-2. Xuất báo cáo số nhóm khóa trùng, nguồn gốc và các row liên quan.
-3. Tạo backup **nhất quán** và thử khôi phục trên môi trường riêng.
-4. Chọn row cần giữ theo quy tắc nghiệp vụ, không chỉ “giữ ID nhỏ nhất”.
-5. Cập nhật các foreign key/trạng thái phụ thuộc khi cần.
-6. Xử lý audit log, event history và side effects liên quan.
-7. Dọn dữ liệu có kiểm soát bằng migration được review.
-8. Thêm unique constraint sau khi dữ liệu đã hợp lệ.
-9. Chạy seed idempotent nhiều lần và kiểm tra dữ liệu sau mỗi lần.
+1. Stop jobs that could keep generating duplicates.
+2. Export a report of duplicate key groups, origins, and related rows.
+3. Take a **consistent** backup and test restoring it in an isolated environment.
+4. Select the row to keep per business rules, not blindly "keep lowest ID."
+5. Re-point foreign keys and dependent state as needed.
+6. Reconcile audit logs, event history, and related side effects.
+7. Clean up data safely via reviewed migrations.
+8. Add the unique constraint once data is clean.
+9. Run the idempotent seed multiple times and verify data after each run.
 
-**Không dùng `DELETE WHERE id NOT IN (SELECT MIN(id) ...)` tùy tiện**; nó có thể xóa row được tham chiếu hoặc loại sai bản ghi canonical.
+**Never blindly run `DELETE WHERE id NOT IN (SELECT MIN(id) ...)`**; it can delete referenced rows or discard the wrong canonical record.
 
-### 11.3. Khi `DO NOTHING` bỏ qua dữ liệu không như mong đợi
+### 11.3. When `DO NOTHING` Skips Unexpected Data
 
-Giả sử cùng SKU `DEMO-PEN-001` đã có từ trước nhưng price/title không giống file seed.
+Suppose SKU `DEMO-PEN-001` already exists with a price/title differing from the seed file.
 
-- Nếu đây là **row user-owned**, không tự overwrite; báo rằng seed đã skip theo policy.
-- Nếu đây là **reference row seed-owned**, áp dụng UPSERT đúng field hoặc versioned migration.
-- Nếu có collision giữa một SKU thật và SKU demo, đổi quy ước key hoặc xử lý dữ liệu trước; không che xung đột.
-- Nếu dataset yêu cầu chính xác, thêm bước **verify expected values** sau seed và fail nếu không đạt.
+- If it is a **user-owned row**, do not overwrite it; report that seeding skipped it per policy.
+- If it is a **seed-owned reference row**, apply a field-scoped UPSERT or versioned migration.
+- If a real SKU collided with a demo SKU, change key conventions or fix data first rather than hiding the conflict.
+- If the dataset must match exact values, add a post-seed **verify expected values** step that fails on mismatch.
 
-Một script idempotent tốt có thể chạy lại an toàn, đồng thời **báo sai lệch** khi dữ liệu thực tế không đạt yêu cầu; hai điều này không mâu thuẫn.
+A solid idempotent script can re-run safely while still **flagging mismatches** when actual data fails expectations; those two goals do not conflict.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và cách xử lý |
-| --- | --- | --- |
-| Sửa `init.sql` nhưng database không thay đổi | Named volume đã chứa cluster, `/docker-entrypoint-initdb.d` không replay. | Xem volume/PGDATA và migration version; không xóa volume thật. |
-| `up -d` thành công nhưng bảng seed trống | Seed file chỉ được mount ở `/tmp/seed.sql`, chưa được thực thi. | Chạy bước seed explicit và kiểm tra exit code. |
-| Mỗi lần seed có thêm dòng cùng nội dung | Sinh ID mới, thiếu stable business key hoặc constraint. | Dùng key ổn định và `PRIMARY KEY`/`UNIQUE`. |
-| `duplicate key value violates unique constraint` | Insert key đã tồn tại mà không có conflict policy; nguồn có duplicate. | Xem key, dùng `DO NOTHING`/UPSERT đúng ngữ nghĩa, dedup file nguồn. |
-| Chạy seed hai lần, số dòng không tăng nhưng title cũng không đổi | `ON CONFLICT DO NOTHING` giữ row cũ. | Xác định field ownership; chỉ dùng UPSERT nếu muốn đồng bộ. |
-| Dữ liệu do người dùng sửa bị mất | `DO UPDATE` overwrite field user-owned hoặc script dùng DELETE. | Tách seed-owned/user-owned, bỏ thao tác phá dữ liệu và khôi phục nếu cần. |
-| Seed script chạy được một nửa | Thiếu transaction, fail không được truyền exit code hoặc nhiều job ghi đồng thời. | Dùng transaction/`ON_ERROR_STOP`, kiểm tra trạng thái trước khi retry. |
-| Entry point init lỗi, container restart không chạy script còn lại | Cluster đã init một phần, data dir không rỗng. | Xem logs, backup/repair/migration; reset chỉ cho lab disposable. |
-| `psql: relation does not exist` | Schema init không chạy trên volume cũ, chọn sai database hoặc migration chưa áp dụng. | `\dt`, kiểm tra DB/schema/version/context. |
-| Foreign key violation | Thứ tự seed sai, parent row không tồn tại. | Nạp parent trước child và kiểm tra khóa tham chiếu. |
-| `docker compose config --quiet` pass nhưng `up` lỗi mount | SQL/secret file source thiếu, quyền sai, đường dẫn host không hợp lệ. | Kiểm tra source files và Docker daemon/context. |
-| `POSTGRES_PASSWORD_FILE` đúng nhưng `psql` client không xác thực | Client khác cơ chế server init; auth qua TCP/socket khác nhau. | Dùng credential provider/passfile được libpq hỗ trợ, không in mật khẩu. |
-| Test CI pass lúc fail lúc | Dùng chung DB, fixture sót, nhiều seed jobs chạy song song. | Cô lập project/schema, rollback fixtures và điều phối job. |
-| `down`/`up` thấy database trống | Đổi project name, Docker daemon hoặc volume name/mount target. | Xem `docker context show`, `docker volume ls`, project và source volume. |
-| Mất toàn bộ dữ liệu sau `down -v` | Cờ `-v` xóa named volume của project. | Kiểm tra backup và restore; không tiếp tục lệnh dọn. |
-| UPSERT làm trigger chạy liên tục | `DO UPDATE` cập nhật cả khi field giống nhau. | Dùng `WHERE ... IS DISTINCT FROM ...` khi đúng semantics. |
-| File SQL có hai row trùng trong cùng batch UPSERT | Một statement ảnh hưởng một row đích nhiều lần. | Deduplicate staging/source trước merge. |
-| Healthcheck healthy nhưng seed SQL lỗi | `pg_isready` không kiểm tra schema/dataset. | Chạy migration/seed, kiểm tra exit code và query dữ liệu. |
+| Symptom | Possible Cause | Verification and Fix |
+|---|---|---|
+| Edited `init.sql`, database did not change | Named volume already has cluster; `/docker-entrypoint-initdb.d` does not replay. | Inspect volume/PGDATA and migration versions; do not delete real volumes. |
+| `up -d` succeeded yet seed tables are empty | Seed file is only mounted at `/tmp/seed.sql`, not executed yet. | Run the explicit seed step and check exit code. |
+| Every seed run adds identical duplicate rows | Generates fresh IDs, lacks stable business key or constraint. | Use stable keys and `PRIMARY KEY`/`UNIQUE`. |
+| `duplicate key value violates unique constraint` | Inserts existing keys without conflict policy, or source has duplicates. | Check keys, add `DO NOTHING`/UPSERT per semantics, dedup source file. |
+| Ran seed twice, row count stayed same yet titles didn't update | `ON CONFLICT DO NOTHING` preserves old rows. | Clarify field ownership; use UPSERT only if synchronization is desired. |
+| User-edited data was lost | `DO UPDATE` overwrote user-owned fields or script used DELETE. | Separate seed-owned vs user-owned fields, remove destructive ops, restore if needed. |
+| Seed script applied only halfway | Missing transaction, errors didn't propagate exit code, or concurrent writers. | Use transactions/`ON_ERROR_STOP`; verify state before retrying. |
+| Init entrypoint failed, container restart skips remaining scripts | Cluster partially initialized; data dir non-empty. | Read logs, backup/repair/migrate; reset only for disposable labs. |
+| `psql: relation does not exist` | Init schema skipped on old volume, wrong DB selected, or migration unapplied. | `\dt`, verify DB/schema/version/context. |
+| Foreign key violation | Wrong seed order; parent row missing. | Load parents before children and verify referenced keys. |
+| `docker compose config --quiet` passed yet `up` failed on mount | Missing SQL/secret source file, bad permissions, invalid host path. | Inspect source files and Docker daemon/context. |
+| `POSTGRES_PASSWORD_FILE` valid yet `psql` client fails auth | Client differs from server init mechanism; TCP vs socket auth differs. | Use libpq-supported credential providers/passfiles; do not print passwords. |
+| CI tests pass inconsistently (flaky) | Shared DB, leftover fixtures, concurrent seed jobs. | Isolate projects/schemas, roll back fixtures, coordinate jobs. |
+| `down`/`up` shows empty database | Changed project name, Docker daemon, or volume name/mount target. | Run `docker context show`, `docker volume ls`; check project and volume source. |
+| Lost all data after `down -v` | `-v` removed the project's named volume. | Check backups and restore; stop running cleanup commands. |
+| UPSERT causes triggers to fire continuously | `DO UPDATE` updates rows even when values match. | Add `WHERE ... IS DISTINCT FROM ...` when appropriate. |
+| SQL file has two rows with same key in one UPSERT batch | Single statement touches same target row twice. | Deduplicate staging/source before merging. |
+| Healthcheck healthy yet seed SQL fails | `pg_isready` does not verify schema/dataset. | Run migrations/seeds, inspect exit codes and query data. |
 
-**Lưu ý an toàn:** không thử lệnh xóa dữ liệu hoặc `down -v` chỉ để “xem nó có chạy lại init script không” trên environment có dữ liệu cần giữ.
+**Safety note:** never run data-deletion commands or `down -v` just to "see if init scripts run again" in an environment holding data worth keeping.
 
-## 13. Checklist trước khi chạy seed ở môi trường bất kỳ
+## 13. Pre-Seeding Checklist for Any Environment
 
-| Kiểm tra | Tiêu chí đạt |
-| --- | --- |
-| **Đúng đích?** | Docker context, Compose project, DB/schema và volume đã được xác minh. |
-| **Đúng nguồn?** | Dataset có version/commit, không chứa password, PII hoặc dữ liệu production sao chép trái phép. |
-| **Đúng schema?** | Migrations đã áp dụng, bảng/column/constraints tương thích. |
-| **Đúng khóa?** | Có business key ổn định, unique/primary constraint ở DB. |
-| **Đúng chính sách conflict?** | `DO NOTHING` hoặc UPSERT có owner và field rõ ràng. |
-| **Có transaction?** | Bước seed nhỏ được gói transaction; failure trả non-zero. |
-| **Có concurrency control?** | Không chạy nhiều seed versions xung đột; có owner/lock nếu cần. |
-| **Có verify sau chạy?** | Đếm row, kiểm tra key, foreign key và nội dung mong đợi. |
-| **Có backup?** | Dữ liệu quan trọng có backup nhất quán và cách rollback. |
-| **Có cleanup an toàn?** | Không xóa named volume/row của môi trường khác. |
-| **Có log an toàn?** | Báo version, thời gian, inserted/skipped/error; không in credential hay dữ liệu nhạy cảm. |
+| Check | Acceptance Criterion |
+|---|---|
+| **Right target?** | Docker context, Compose project, DB/schema, and volume verified. |
+| **Right source?** | Dataset versioned/committed, containing no passwords, PII, or unauthorized production copies. |
+| **Right schema?** | Migrations applied; tables/columns/constraints compatible. |
+| **Right keys?** | Stable business keys with DB-level unique/primary constraints. |
+| **Right conflict policy?** | `DO NOTHING` or UPSERT with explicit field ownership. |
+| **Transactional?** | Small seeds wrapped in transactions; failures return non-zero. |
+| **Concurrency control?** | No conflicting seed versions running concurrently; owner/locks enforced if needed. |
+| **Post-run verification?** | Verify row counts, keys, foreign keys, and expected values. |
+| **Backups?** | Critical data has consistent backups and a rollback path. |
+| **Safe cleanup?** | Never delete named volumes or rows belonging to other environments. |
+| **Safe logging?** | Log version, timestamp, inserted/skipped/error counts; never log credentials or sensitive rows. |
 
-### 13.1. Một luồng triển khai rõ ràng
+### 13.1. A Clear Deployment Flow
 
 ```text
-Xác minh context/project/database
+Verify context/project/database
                |
                v
-        DB đã healthy?
+        Is DB healthy?
                |
                v
-    Schema/migrations phù hợp?
+    Schema/migrations valid?
                |
                v
-    Chạy seed có transaction
+    Run transactional seed
                |
                v
-      Kiểm tra key và counts
+      Verify keys and counts
                |
         +------+------+
         |             |
        PASS          FAIL
         |             |
         v             v
-   Chạy app/test   Dừng pipeline,
-                   phân tích và khôi phục,
-                   KHÔNG xóa volume tùy tiện
+   Run app/tests   Halt pipeline,
+                   diagnose and recover,
+                   DO NOT delete volumes blindly
 ```
 
-`docker compose config --quiet` chỉ kiểm tra **mô hình Compose**. Để nghiệm thu seed, cần kiểm tra **trạng thái dữ liệu trong DB** sau khi thực thi.
+`docker compose config --quiet` validates only the **Compose model**. Accepting a seed run requires inspecting **actual DB data state** after execution.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Câu 1 — File init thay đổi nhưng schema không đổi
+### Question 1 — Init File Changed Yet Schema Unchanged
 
-Bạn sửa `init/01-schema.sql`, chạy `docker compose restart db`, nhưng một cột mới không xuất hiện.
+You edit `init/01-schema.sql` and run `docker compose restart db`, yet the new column does not appear.
 
-**Đáp án:** Volume đã chứa cluster; official PostgreSQL image không chạy lại init scripts trên data directory đã khởi tạo. Dùng migration đúng version, không xóa volume cần giữ.
+**Answer:** The volume already contains a cluster; the official PostgreSQL image does not re-run init scripts on an initialized data directory. Use versioned migrations instead of deleting volumes worth keeping.
 
-### Câu 2 — Thêm seed hai lần
+### Question 2 — Running a Seed Twice
 
-Một file SQL chỉ có:
+An SQL file contains only:
 
 ```sql
 INSERT INTO products (sku, name, price_vnd)
-VALUES ('DEMO-PEN-001', 'Bút', 12000);
+VALUES ('DEMO-PEN-001', 'Pen', 12000);
 ```
 
-Bảng có `PRIMARY KEY (sku)`. Lần hai sẽ ra sao?
+The table has `PRIMARY KEY (sku)`. What happens on the second run?
 
-**Đáp án:** Lần đầu insert thành công nếu bảng hợp lệ và key chưa có. Lần hai bị lỗi unique constraint, **không tạo duplicate**. Nếu muốn chạy lại không lỗi với key đã có, dùng `ON CONFLICT (sku) DO NOTHING` hoặc một UPSERT có chính sách rõ ràng.
+**Answer:** The first run inserts successfully if the table is valid and the key is absent. The second run fails with a unique constraint violation and **does not create a duplicate**. To allow error-free reruns on existing keys, add `ON CONFLICT (sku) DO NOTHING` or an explicitly scoped UPSERT.
 
-### Câu 3 — Random UUID trong dataset
+### Question 3 — Random UUIDs in Datasets
 
-Script tạo UUID mới mỗi lần cho cùng một sản phẩm demo.
+A script generates a fresh UUID every time for the same demo product.
 
-**Đáp án:** Unique theo UUID không ngăn duplicate logic vì mỗi lần UUID khác nhau. Cần business key ổn định hoặc UUID cố định, cùng unique constraint theo nghiệp vụ.
+**Answer:** Uniqueness on UUID does not prevent logical duplicates because each run produces a different UUID. Use stable business keys or fixed UUIDs alongside business-level unique constraints.
 
-### Câu 4 — UPSERT ghi đè dữ liệu người dùng
+### Question 4 — UPSERT Overwriting User Data
 
-Người dùng sửa giá một row demo. Seed tiếp tục chạy `DO UPDATE SET price_vnd = EXCLUDED.price_vnd`.
+A user changes the price of a demo row. Seeding subsequently runs `DO UPDATE SET price_vnd = EXCLUDED.price_vnd`.
 
-**Đáp án:** Giá có thể bị ghi đè bởi seed. Phải xác định field thuộc quyền seed hay người dùng, rồi chọn `DO NOTHING`/UPSERT hoặc migration phù hợp.
+**Answer:** The user's price will be overwritten by the seed. Define whether each field is seed-owned or user-owned, then pick `DO NOTHING`/scoped UPSERT or migrations accordingly.
 
-### Câu 5 — Hai CI jobs chạy đồng thời
+### Question 5 — Two Concurrent CI Jobs
 
-Hai job đều `SELECT` thấy SKU chưa có, sau đó cùng `INSERT`.
+Both jobs `SELECT` and see the SKU missing, then both `INSERT`.
 
-**Đáp án:** Đây là race. Unique constraint của DB và `ON CONFLICT` bảo vệ dữ liệu không trùng; workflow nhiều bảng/version còn cần transaction và điều phối.
+**Answer:** This is a race condition. DB unique constraints and `ON CONFLICT` prevent duplicate records; multi-table/versioned workflows also need transactions and orchestration locks.
 
-### Câu 6 — `down` khác `down -v` thế nào?
+### Question 6 — How Does `down` Differ from `down -v`?
 
-Bạn muốn dừng stack rồi chạy lại mà không mất database.
+You want to stop the stack and start again without losing the database.
 
-**Đáp án:** `docker compose down` mặc định giữ named volume; `down -v` có thể xóa named volumes của project và dữ liệu. Đảm bảo context/project/name không đổi giữa các lệnh.
+**Answer:** `docker compose down` preserves named volumes by default; `down -v` can delete project named volumes and their data. Ensure context/project/names stay unchanged across commands.
 
-### Câu 7 — `service_healthy` có nghĩa schema đã đúng không?
+### Question 7 — Does `service_healthy` Mean the Schema Is Valid?
 
-Seed job chờ PostgreSQL healthy nhưng câu SQL lỗi vì thiếu cột mới.
+A seed job waits for PostgreSQL healthy, yet its SQL fails because a new column is missing.
 
-**Đáp án:** Không. Healthcheck chỉ kiểm tra DB theo lệnh như `pg_isready`, không phải xác nhận schema migration/seed version. Cần chạy migration trước seed và xác minh dữ liệu.
+**Answer:** No. Healthchecks only verify DB probes like `pg_isready`, not schema migrations or seed versions. Run migrations before seeding and verify data state.
 
-### Câu 8 — Init script lỗi giữa chừng
+### Question 8 — Mid-Initialization Script Failure
 
-`/docker-entrypoint-initdb.d/01-schema.sql` tạo được bảng A rồi lỗi ở bảng B. Container restart và bỏ qua các script init.
+`/docker-entrypoint-initdb.d/01-schema.sql` creates table A and fails on table B. The container restarts and skips init scripts.
 
-**Đáp án:** Data directory có thể đã được khởi tạo nên entrypoint không replay script. Kiểm tra log/trạng thái, dùng migration/repair theo quy trình hoặc reset chỉ trên **lab disposable**, không xóa production volume.
+**Answer:** The data directory already registered as initialized, so the entrypoint does not replay scripts. Inspect logs/state, fix via migrations/repair, or reset only on **disposable labs** — never delete production volumes.
 
-### Câu 9 — Một file CSV có hai dòng cùng SKU
+### Question 9 — CSV File with Two Rows Sharing an SKU
 
-Một statement UPSERT lấy cả hai dòng, mỗi dòng có một mức giá khác nhau.
+A single UPSERT statement ingests both rows, each carrying a different price.
 
-**Đáp án:** Cần resolve duplicate **trong nguồn** trước khi merge. PostgreSQL có thể báo cardinality violation khi `ON CONFLICT DO UPDATE` tác động cùng row đích hơn một lần trong một statement.
+**Answer:** Resolve duplicates **within the source** before merging. PostgreSQL can throw a cardinality violation when `ON CONFLICT DO UPDATE` attempts to affect the same target row more than once in one statement.
 
-### Câu 10 — Fixtures chạy song song
+### Question 10 — Parallel Fixtures
 
-Hai test suites cùng sửa một bản ghi seed chung, test sau thường fail do giá trị thay đổi.
+Two test suites modify the same shared seed record, causing intermittent failures in the slower suite.
 
-**Đáp án:** Seed idempotent không tự làm test isolation. Dùng transaction rollback, fixture keys riêng hoặc database/schema riêng cho mỗi suite; cleanup có kiểm soát.
+**Answer:** Idempotent seeding does not provide test isolation. Use transaction rollbacks, distinct fixture keys, or separate databases/schemas per suite, with controlled cleanup.
 
-### Checklist hoàn thành bài
+### Lesson Completion Checklist
 
-- Tôi phân biệt được init scripts, schema migrations, reference seed, demo seed và test fixtures.
-- Tôi hiểu `/docker-entrypoint-initdb.d` chỉ chạy khi PostgreSQL data directory chưa được khởi tạo.
-- Tôi không kỳ vọng `restart`/`up` sẽ replay SQL trong volume cũ.
-- Tôi biết chọn khóa nghiệp vụ ổn định, unique constraint và `ON CONFLICT` để chống nạp trùng.
-- Tôi hiểu sự khác biệt giữa `DO NOTHING` và `DO UPDATE` đối với dữ liệu người dùng.
-- Tôi có thể dùng Compose với PostgreSQL 16, named volume, secret file và hai file SQL tách biệt.
-- Tôi đã hiểu cách chạy seed lần một/lần hai và kiểm chứng count/keys không tăng.
-- Tôi biết `down` mặc định giữ named volume còn `down -v` có thể xóa dữ liệu.
-- Tôi biết cần transaction, exit code, versioning, backup và concurrency control.
-- Tôi không dùng thao tác xóa database thật để “reset seed”.
+- I distinguish init scripts, schema migrations, reference seeds, demo seeds, and test fixtures.
+- I understand `/docker-entrypoint-initdb.d` runs only when the PostgreSQL data directory is uninitialized.
+- I do not expect `restart`/`up` to replay SQL against an existing volume.
+- I know how to pick stable business keys, unique constraints, and `ON CONFLICT` to prevent duplicate loading.
+- I understand the difference between `DO NOTHING` and `DO UPDATE` regarding user-owned data.
+- I can configure Compose with PostgreSQL 16, a named volume, a secret file, and separate SQL files.
+- I understand running seeding once and twice while verifying counts/keys do not grow.
+- I know `down` keeps named volumes by default while `down -v` can destroy data.
+- I understand the need for transactions, exit codes, versioning, backups, and concurrency control.
+- I will never delete real databases to "reset seeds."
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — PostgreSQL guide](https://docs.docker.com/guides/postgresql/) — cơ chế init scripts và dữ liệu bền vững.
-- [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres) — `/docker-entrypoint-initdb.d`, data directory đã tồn tại, `POSTGRES_PASSWORD_FILE` và local socket authentication.
-- [PostgreSQL 16 — INSERT / ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html) — `DO NOTHING`, UPSERT và conflict constraint.
-- [PostgreSQL 16 — Constraints](https://www.postgresql.org/docs/16/ddl-constraints.html) — unique, primary/foreign keys và CHECK.
-- [PostgreSQL 16 — Transactions](https://www.postgresql.org/docs/16/tutorial-transactions.html) — `BEGIN`, `COMMIT` và `ROLLBACK`.
-- [PostgreSQL 16 — psql](https://www.postgresql.org/docs/16/app-psql.html) — `-f`, `-v ON_ERROR_STOP` và exit code.
-- [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) — named volume và vòng đời dữ liệu.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — `down` và `down -v`.
-- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) — cung cấp password qua file thay vì nhúng trong YAML.
-- [Docker Docs — Startup order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on` và `service_healthy`.
+- [Docker Docs — PostgreSQL guide](https://docs.docker.com/guides/postgresql/) — init script mechanics and persistent data.
+- [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres) — `/docker-entrypoint-initdb.d`, existing data directories, `POSTGRES_PASSWORD_FILE`, and local socket authentication.
+- [PostgreSQL 16 — INSERT / ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html) — `DO NOTHING`, UPSERT, and conflict constraints.
+- [PostgreSQL 16 — Constraints](https://www.postgresql.org/docs/16/ddl-constraints.html) — unique, primary/foreign keys, and `CHECK`.
+- [PostgreSQL 16 — Transactions](https://www.postgresql.org/docs/16/tutorial-transactions.html) — `BEGIN`, `COMMIT`, and `ROLLBACK`.
+- [PostgreSQL 16 — psql](https://www.postgresql.org/docs/16/app-psql.html) — `-f`, `-v ON_ERROR_STOP`, and exit codes.
+- [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) — named volumes and data lifecycles.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — `down` and `down -v`.
+- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) — supplying passwords via files rather than embedding in YAML.
+- [Docker Docs — Startup order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on` and `service_healthy`.

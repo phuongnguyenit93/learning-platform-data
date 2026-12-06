@@ -1,78 +1,78 @@
-# Xử lý migration lỗi hoặc chỉ hoàn tất một phần
+# Handling Failed or Partially Completed Migrations
 
-Database migration có thể thất bại trước khi bắt đầu, dừng giữa chừng hoặc báo lỗi sau khi một phần thay đổi đã được áp dụng. Trong những trường hợp đó, việc chạy lại nguyên lệnh migration hoặc rollback ứng dụng ngay lập tức có thể làm tình hình phức tạp hơn: một số cột đã được tạo, dữ liệu chỉ được backfill một phần, index còn ở trạng thái không hợp lệ, hoặc bảng lịch sử migration chưa phản ánh đúng trạng thái thực tế.
+A database migration can fail before starting, stop midway, or report an error after some changes have already been applied. In such cases, immediately re-running the exact migration command or rolling back the application can complicate things further: some columns are already created, data is only partially backfilled, an index sits in an invalid state, or the migration history table does not match actual state.
 
-Bài học này thuộc chương **Di chuyển cơ sở dữ liệu** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro. Nội dung hướng dẫn nhận diện migration thất bại hoặc chạy dở, xác định database đang ở trạng thái nào, chọn giữa tiếp tục, sửa rồi chạy lại, migration bù hoặc phục hồi, và tổ chức quy trình an toàn trên Kubernetes hoặc cloud.
+This lesson belongs to the **Database Migrations** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. It teaches how to identify failed or incomplete migrations, determine actual database state, choose among resuming, repairing and rerunning, compensating migrations, or restoring, and organize safe workflows on Kubernetes or cloud.
 
-## 1. Vì sao migration có thể chỉ hoàn tất một phần?
+## 1. Why Can a Migration Complete Only Partially?
 
-Migration thường gồm nhiều thao tác: tạo cấu trúc, thêm constraint, chuyển dữ liệu, tạo index, cập nhật metadata và ghi nhận phiên bản đã áp dụng. Một lỗi ở giữa chuỗi không có nghĩa mọi thao tác trước đó đều tự động được hoàn tác.
+Migrations often comprise multiple operations: creating structures, adding constraints, transforming data, building indexes, updating metadata, and recording applied versions. An error midway through the sequence does not mean every prior step automatically rolled back.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- **Lỗi SQL hoặc schema:** câu lệnh sai, kiểu dữ liệu không hợp lệ, constraint vi phạm hoặc object đã tồn tại.
-- **Timeout hoặc mất kết nối:** client mất kết nối trong khi database có thể vẫn đang chạy câu lệnh hoặc đã commit.
-- **Thiếu tài nguyên:** hết dung lượng, disk I/O cao, transaction log/WAL tăng, lock timeout hoặc thiếu memory.
-- **Lock contention:** migration chờ khóa lâu, bị hủy hoặc chặn các request production.
-- **DDL không transactional:** một số thao tác DDL tự commit hoặc không thể chạy trong transaction, nên các bước trước có thể đã tồn tại.
-- **Backfill bị gián đoạn:** job xử lý theo batch dừng sau một số batch; một phần bản ghi đã được chuyển.
-- **Pod/Job bị terminate:** node drain, rollout, OOMKilled, eviction hoặc deadline của Job kết thúc process.
-- **Migration chạy đồng thời:** nhiều replica hoặc pipeline cùng cố áp dụng một migration.
-- **Lỗi ghi migration history:** thay đổi database đã commit nhưng công cụ không ghi được trạng thái migration, hoặc ngược lại.
+- **SQL or schema errors:** invalid syntax, incompatible data types, constraint violations, or existing objects.
+- **Timeouts or dropped connections:** the client disconnects while the database may still be executing or already committed.
+- **Resource exhaustion:** out of disk space, high disk I/O, growing transaction logs/WAL, lock timeouts, or insufficient memory.
+- **Lock contention:** the migration waits on locks too long, gets cancelled, or blocks production requests.
+- **Non-transactional DDL:** some DDL statements auto-commit or cannot run inside transactions, so earlier steps persist.
+- **Interrupted backfill:** a batch-processing job stops after several batches; part of the records were migrated.
+- **Pod/Job termination:** node drains, rollouts, OOMKilled, evictions, or Job deadlines killing the process.
+- **Concurrent migration runs:** multiple replicas or pipelines attempting to apply one migration simultaneously.
+- **Migration history write failure:** database changes committed, yet the tool failed to record migration state, or vice versa.
 
-Điều cần nhớ là **trạng thái của database và trạng thái trong migration ledger có thể không giống nhau**. Ledger là bằng chứng về những gì công cụ cho rằng đã áp dụng; nó không thay thế việc kiểm tra schema và dữ liệu thực tế.
+Remember that **actual database state and migration ledger state can differ**. The ledger records what the tool believes was applied; it does not substitute for inspecting the real schema and data.
 
-## 2. Phân biệt các trạng thái thất bại
+## 2. Distinguishing Failure States
 
-Trước khi sửa, xác định migration dừng ở giai đoạn nào. Cách xử lý phụ thuộc vào trạng thái thực tế.
+Before fixing, determine where the migration stopped. Remediation depends on actual state.
 
-| Trạng thái | Dấu hiệu | Rủi ro chính | Hướng xử lý ban đầu |
+| State | Signs | Primary risk | Initial action |
 | --- | --- | --- | --- |
-| Chưa bắt đầu | Không có object/data change; ledger chưa ghi | Thấp hơn, nhưng cần xác minh không có câu lệnh đang chạy | Sửa nguyên nhân rồi chạy lại theo quy trình |
-| Đang chạy | Session/transaction hoặc DDL vẫn hoạt động | Có thể gây lock, tải hoặc ghi dữ liệu tiếp tục | Xác định process, lock và tác động trước khi can thiệp |
-| Thất bại trong transaction đã rollback | Database xác nhận transaction rollback; không có thay đổi bên trong transaction | Có thể còn tác động ngoài transaction hoặc bước trước đó | Xác minh toàn bộ migration, rồi sửa và chạy lại |
-| DDL đã áp dụng một phần | Một số bảng/cột/index đã tồn tại | Chạy lại có thể lỗi object exists hoặc tạo cấu trúc sai | Đối chiếu từng object với trạng thái mong muốn |
-| Backfill một phần | Một số bản ghi đã được chuyển | Chạy lại có thể bỏ sót hoặc ghi đè dữ liệu mới | Xác định checkpoint, tính idempotency và đối soát |
-| Data change đã commit nhưng ledger chưa ghi | Schema/data đã đổi, migration history chưa cập nhật | Công cụ có thể chạy lại migration lần nữa | Không đánh dấu thủ công trước khi xác minh tác động |
-| Ledger đã ghi nhưng bước sau thất bại | Công cụ báo migration hoàn tất dù workflow tổng thể chưa xong | Các bước phụ có thể bị bỏ qua | Kiểm tra chính xác ranh giới commit và bước nào nằm ngoài migration |
-| Không rõ trạng thái | Client timeout/mất kết nối, không biết server đã commit chưa | Retry mù có thể nhân đôi hoặc phá hủy dữ liệu | Đóng băng rollout, đọc trạng thái database và ledger trước |
+| Not started | No object/data changes; ledger unrecorded | Lower, though must verify no query is still running | Fix root cause, then rerun per process |
+| Still running | Session/transaction or DDL still active | May hold locks, load, or keep writing data | Identify process, locks, and impact before intervening |
+| Failed inside rolled-back transaction | Database confirms rollback; no changes inside transaction | Side effects outside transaction or earlier steps may remain | Verify entire migration, fix, and rerun |
+| DDL partially applied | Some tables/columns/indexes already exist | Rerunning fails on object exists or builds wrong structure | Compare each object against target state |
+| Partial backfill | Some records migrated | Rerunning may skip or overwrite newer data | Identify checkpoint, idempotency, and reconcile |
+| Data committed, ledger unrecorded | Schema/data changed, migration history un-updated | Tool may try running the migration again | Do not manually mark applied before verifying impact |
+| Ledger recorded, later step failed | Tool reports complete while overall workflow unfinished | Secondary steps may be skipped | Verify commit boundary and which steps sit outside migration |
+| Unknown state | Client timed out/disconnected; server commit unclear | Blind retries may duplicate or corrupt data | Freeze rollout, read DB and ledger state first |
 
-Một lần chạy lệnh trả về exit code khác 0 không đủ để kết luận database không thay đổi. Ngược lại, một migration tool báo “applied” cũng không chứng minh backfill, consumer hoặc tác vụ hậu migration đã hoàn tất nếu chúng được quản lý riêng.
+A non-zero exit code alone does not prove the database remained untouched. Conversely, a migration tool reporting "applied" does not prove backfills, consumers, or post-migration tasks finished if managed separately.
 
-## 3. Dừng mở rộng và bảo toàn bằng chứng
+## 3. Stopping Further Damage and Preserving Evidence
 
-Khi phát hiện migration lỗi, việc đầu tiên là ngăn tình trạng trở nên tệ hơn. Không vội xóa Pod, sửa ledger hoặc chạy lại migration trước khi hiểu database đang làm gì.
+When a migration fails, first stop the situation from worsening. Never rush to delete Pods, edit the ledger, or rerun the migration before understanding what the database is doing.
 
-Quy trình ban đầu:
+Initial workflow:
 
-1. Pause pipeline/release đang chạy migration và ngăn các rollout tiếp theo bắt đầu migration mới.
-2. Xác định migration ID, release ID, database/cluster, môi trường và thời điểm bắt đầu.
-3. Xác minh không có migration runner khác đang chạy song song.
-4. Kiểm tra session, transaction, lock, query đang chạy và Job/Pod thực thi.
-5. Lưu log migration, lỗi SQL, thời gian, query ID, trạng thái Job và migration ledger.
-6. Ghi nhận schema/data hiện tại và các metric liên quan trước khi cleanup.
-7. Đánh giá tác động tới request production: lỗi ghi, latency, lock wait, queue backlog và capacity.
+1. Pause the pipeline/release running the migration and block subsequent rollouts from starting new migrations.
+2. Identify migration ID, release ID, database/cluster, environment, and start time.
+3. Confirm no other migration runner is executing concurrently.
+4. Inspect sessions, transactions, locks, running queries, and executing Jobs/Pods.
+5. Save migration logs, SQL errors, durations, query IDs, Job statuses, and the migration ledger.
+6. Record current schema/data state and relevant metrics before cleanup.
+7. Assess production request impact: write errors, latency, lock waits, queue backlogs, and capacity.
 
-Không đưa secret, password hoặc connection string đầy đủ vào log sự cố. Khi cần truy vết, lưu định danh connection/user/database và thông tin an toàn theo chính sách của tổ chức.
+Do not place secrets, passwords, or full connection strings in incident logs. For tracing, store connection/user/database identifiers and sanitized details per organizational policy.
 
-Nếu migration vẫn chạy, xác định câu lệnh có thể hủy an toàn không. Một số DDL có thể đang giữ lock hoặc thực hiện rewrite bảng; hủy process client không phải lúc nào cũng dừng được thao tác phía database. Kiểm tra trạng thái server trước khi kết luận migration đã dừng.
+If the migration is still running, determine whether the statement can be cancelled safely. Some DDLs may hold locks or rewrite tables; killing the client process does not always halt database-side execution. Check server status before concluding the migration stopped.
 
-## 4. Kiểm tra migration ledger và database thực tế
+## 4. Inspecting the Migration Ledger and Actual Database
 
-Migration framework thường lưu một bảng lịch sử, ví dụ `schema_migrations`, `flyway_schema_history` hoặc bảng tương tự. Tên, cột và semantics phụ thuộc công cụ. Bảng này thường ghi version, tên migration, checksum, thời gian và trạng thái áp dụng.
+Migration frameworks typically maintain a history table such as `schema_migrations`, `flyway_schema_history`, or similar. Names, columns, and semantics vary by tool. This table generally logs version, migration name, checksum, timestamps, and applied status.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Migration ID đã xuất hiện trong ledger chưa?
-- Tool có ghi trạng thái bắt đầu, thành công hay checksum không?
-- Có migration nào khác đã chạy sau migration lỗi không?
-- Schema hiện tại có object được migration tạo ra không?
-- Dữ liệu đã được backfill tới đâu?
-- Có index/constraint ở trạng thái invalid/not valid không?
-- Có câu lệnh hoặc transaction nào vẫn đang chạy không?
-- Ledger có bị sửa thủ công hoặc bị ghi từ runner khác không?
+- Does the migration ID appear in the ledger?
+- Did the tool record start state, success, or checksum?
+- Did any other migrations run after the failing one?
+- Does the current schema contain objects created by the migration?
+- How far did data backfill progress?
+- Are any indexes/constraints left in `invalid`/`not valid` state?
+- Are any statements or transactions still running?
+- Was the ledger manually edited or written by another runner?
 
-Ví dụ truy vấn PostgreSQL để xem một số migration history đơn giản (tên bảng/cột chỉ mang tính minh họa):
+Illustrative PostgreSQL query to view simple migration history (table/column names illustrative only):
 
 ```sql
 SELECT version, description, installed_on, success
@@ -81,33 +81,33 @@ ORDER BY installed_rank DESC
 LIMIT 20;
 ```
 
-Không chạy truy vấn ví dụ này nếu dự án không dùng Flyway hoặc schema ledger khác. Trước tiên đọc cấu trúc bảng history của đúng công cụ đã dùng. Một số tool không lưu cột `success` theo cách trên; có thể dùng bảng hoặc metadata khác.
+Do not run this example query if your project does not use Flyway or uses a different ledger schema. Check the history table structure for your specific tool first. Some tools do not store a `success` column this way and use different tables or metadata.
 
-### Đối chiếu ledger với schema
+### Comparing Ledger Against Schema
 
-Ví dụ migration được cho là thêm `orders.delivery_address`. Kiểm tra trực tiếp catalog của database để xác nhận cột có tồn tại, đúng kiểu, nullability và default như dự kiến. Với index, kiểm tra tên, cột, predicate, uniqueness và trạng thái hợp lệ. Với constraint, xác nhận constraint thực sự được enforce, không chỉ có tên trong catalog.
+Suppose a migration was meant to add `orders.delivery_address`. Query the database catalog directly to verify the column exists with the expected type, nullability, and default. For indexes, check name, columns, predicate, uniqueness, and validity state. For constraints, verify enforcement, not merely a catalog entry.
 
-Không dùng riêng câu `CREATE TABLE IF NOT EXISTS` hoặc `ADD COLUMN IF NOT EXISTS` để che một trạng thái lệch. Object có thể đã tồn tại nhưng sai kiểu, sai owner, thiếu index hoặc chứa dữ liệu không đúng. Kiểm tra cấu trúc trước khi quyết định tiếp tục.
+Do not rely solely on `CREATE TABLE IF NOT EXISTS` or `ADD COLUMN IF NOT EXISTS` to mask drift. An object may exist with the wrong type, wrong owner, missing index, or bad data. Inspect structure before deciding to continue.
 
-## 5. Xác định ranh giới transaction và tính chất DDL
+## 5. Identifying Transaction Boundaries and DDL Semantics
 
-Khả năng rollback một migration phụ thuộc database engine, loại câu lệnh và cách migration tool đóng gói transaction.
+Rollback capability depends on the database engine, statement type, and how the migration tool wraps transactions.
 
-| Hệ quản trị / thao tác | Đặc điểm cần lưu ý |
+| DBMS / Operation | Points to note |
 | --- | --- |
-| PostgreSQL DDL thông thường | Nhiều thao tác DDL có thể chạy trong transaction và rollback cùng transaction |
-| PostgreSQL `CREATE INDEX CONCURRENTLY` | Không được chạy bên trong transaction block; nếu thất bại có thể để lại index invalid cần kiểm tra/xử lý |
-| MySQL DDL | Nhiều câu lệnh DDL có implicit commit; không giả định có thể rollback toàn bộ migration bằng `ROLLBACK` |
-| SQL Server DDL | Một số thao tác có thể transactional, nhưng phải kiểm tra loại câu lệnh, engine/version và cách tool thực thi |
-| Cloud managed database | Có thể có giới hạn, lock behavior, failover hoặc maintenance semantics riêng của dịch vụ |
+| Standard PostgreSQL DDL | Many DDL operations can run inside a transaction and roll back with it |
+| PostgreSQL `CREATE INDEX CONCURRENTLY` | Cannot run inside a transaction block; failures can leave an invalid index needing inspection/cleanup |
+| MySQL DDL | Many DDL statements cause implicit commits; never assume `ROLLBACK` reverses the whole migration |
+| SQL Server DDL | Some operations can be transactional, yet verify statement type, engine/version, and tool execution mode |
+| Cloud managed databases | May impose service-specific limits, lock behavior, failover, or maintenance semantics |
 
-Đừng khái quát rằng “database hỗ trợ transaction nên migration luôn atomic”. Một migration file có thể chứa lệnh không được phép trong transaction, tool có thể cấu hình transaction per statement/per migration, hoặc workflow có nhiều migration độc lập đã commit trước khi bước sau lỗi.
+Never generalize that "because the database supports transactions, migrations are always atomic." A migration file may contain non-transactional statements, tools may run per-statement vs per-migration transactions, or workflows may commit earlier independent steps before a later step fails.
 
-### Ví dụ PostgreSQL: index concurrently bị lỗi
+### PostgreSQL Example: Failed Concurrent Index
 
-`CREATE INDEX CONCURRENTLY` giúp giảm mức chặn ghi trong một số tình huống, nhưng không chạy trong transaction block. Nếu câu lệnh thất bại, index có thể còn lại ở trạng thái invalid.
+`CREATE INDEX CONCURRENTLY` reduces write blocking in several scenarios, yet cannot execute inside a transaction block. If it fails, the index may remain in an invalid state.
 
-Kiểm tra trạng thái index bằng catalog, ví dụ:
+Inspect index status via catalog, e.g.:
 
 ```sql
 SELECT
@@ -118,65 +118,65 @@ FROM pg_index
 WHERE indexrelid = 'orders_customer_id_idx'::regclass;
 ```
 
-Nếu index invalid, cần xác định nguyên nhân và quy trình sửa phù hợp trước khi chạy lại. Không chỉ dựa vào tên index đã tồn tại. Tùy trường hợp có thể cần drop index invalid rồi tạo lại concurrently; kiểm tra lock, dung lượng và tải trước khi thực hiện.
+If invalid, determine the root cause and proper remediation workflow before rerunning. Do not rely solely on whether an index name exists. Depending on the case, you may need to drop the invalid index and recreate concurrently; inspect locks, disk space, and load before executing.
 
-### Ví dụ MySQL: DDL và implicit commit
+### MySQL Example: DDL and Implicit Commits
 
-Với nhiều DDL của MySQL, transaction hiện tại có thể bị commit ngầm. Nếu một migration gồm ba DDL và câu lệnh thứ ba lỗi, hai câu lệnh đầu có thể đã được áp dụng. Việc gửi `ROLLBACK` sau đó không nhất thiết đưa schema về ban đầu.
+In MySQL, many DDL commands implicitly commit the current transaction. If one migration contains three DDLs and the third fails, the first two may already persist. Issuing `ROLLBACK` afterward will not necessarily restore the initial schema.
 
-Vì vậy, với DDL có thể commit riêng, thiết kế migration theo từng bước nhỏ, kiểm tra trạng thái sau mỗi bước và chuẩn bị migration sửa/bù. Tham khảo tài liệu đúng phiên bản MySQL/MariaDB và storage engine đang dùng trước khi dựa vào semantics cụ thể.
+Therefore, for DDLs that commit individually, split migrations into small steps, verify state after each step, and prepare repair/compensating migrations. Consult documentation for your exact MySQL/MariaDB version and storage engine before relying on specific semantics.
 
-## 6. Phân loại nguyên nhân trước khi chọn cách khắc phục
+## 6. Classifying Root Cause Before Choosing Remediation
 
-Không phải migration lỗi nào cũng cần rollback. Phân loại nguyên nhân và mức độ thay đổi đã áp dụng để chọn hành động.
+Not every failed migration requires rollback. Classify the root cause and degree of applied changes before choosing action.
 
-| Nguyên nhân | Ví dụ | Hướng xử lý thường phù hợp |
+| Root cause | Example | Typically appropriate action |
 | --- | --- | --- |
-| Lỗi cú pháp/logic rõ ràng, chưa có thay đổi | Sai tên cột, sai kiểu | Sửa migration theo quy trình, chạy lại sau khi xác nhận trạng thái sạch |
-| Object tồn tại do bước trước đã thành công | Cột được tạo nhưng bước sau lỗi | Kiểm tra object; viết migration tiếp tục hoặc sửa idempotent có kiểm chứng |
-| Lock timeout/deadlock | DDL chờ lock hoặc backfill va chạm | Xác định blocker, điều chỉnh thời điểm/batch/timeout và thử lại có kiểm soát |
-| Hết dung lượng | Tạo index hoặc rewrite bảng không đủ disk | Giải phóng/tăng capacity theo quy trình, xác minh transaction và object dở dang |
-| Backfill bị ngắt | Job xử lý một số batch rồi OOM | Tiếp tục từ checkpoint hoặc chạy lại đoạn idempotent |
-| Checksum mismatch | File migration đã chạy bị sửa nội dung | Dừng; xác minh history và dùng migration sửa mới theo policy của tool |
-| Schema drift | Môi trường có object khác dự kiến | So sánh schema, tìm nguồn drift và lập kế hoạch hội tụ |
-| Dữ liệu vi phạm constraint | Thêm constraint thất bại do bản ghi cũ | Tìm và xử lý dữ liệu không hợp lệ trước khi validate constraint |
-| Mất kết nối không rõ commit | Client timeout khi server đang thực thi | Kiểm tra transaction/session/ledger trước khi retry |
+| Clear syntax/logic error, zero changes | Typo in column name, wrong type | Fix migration per process, rerun after confirming clean state |
+| Object exists because prior step succeeded | Column created, next step failed | Inspect object; write continuation or verified idempotent fix |
+| Lock timeout/deadlock | DDL waited on locks or backfill collided | Identify blocker, adjust timing/batch/timeouts, retry carefully |
+| Out of disk space | Index build or table rewrite exhausted disk | Free/expand capacity per procedure, verify incomplete transactions/objects |
+| Interrupted backfill | Job completed several batches then hit OOM | Resume from checkpoint or rerun idempotent segment |
+| Checksum mismatch | Already-applied migration file was edited | Halt; verify history and author a new repair migration per tool policy |
+| Schema drift | Environment contains unexpected objects | Diff schemas, find drift source, plan convergence |
+| Data violates constraint | Constraint failed due to legacy rows | Find and clean invalid data before validating constraint |
+| Disconnect with unknown commit | Client timed out while server executed | Inspect sessions/ledger/schema before retrying |
 
-Nếu nguyên nhân là schema drift hoặc migration đã bị chỉnh sửa sau khi áp dụng ở một môi trường, không ép các môi trường khác theo một trạng thái giả định. Ghi nhận khác biệt, xác định canonical schema và tạo kế hoạch hội tụ có thể kiểm chứng.
+If the root cause is schema drift or a migration edited after applying in one environment, never force other environments into an assumed state. Document differences, define the canonical schema, and build a verifiable convergence plan.
 
-## 7. Khi nào có thể chạy lại migration?
+## 7. When Can a Migration Be Rerun?
 
-Chỉ chạy lại khi đã biết chính xác những gì đã được áp dụng và migration có thể tiếp tục an toàn. Có ba trường hợp thường gặp.
+Rerun only once you know exactly what was applied and that continuing is safe. Three common cases exist.
 
-### Trường hợp A — Transaction đã rollback hoàn toàn
+### Case A — Transaction Rolled Back Completely
 
-Nếu database xác nhận transaction rollback, không còn câu lệnh chạy và không có bước nào nằm ngoài transaction đã tạo thay đổi, có thể sửa nguyên nhân rồi chạy lại. Vẫn cần xác minh ledger và schema vì migration có thể gồm nhiều transaction hoặc có thao tác bên ngoài.
+If the database confirms transaction rollback, no statements remain active, and no out-of-transaction steps altered state, fix the cause and rerun. Still verify the ledger and schema, as migrations can span multiple transactions or external operations.
 
-### Trường hợp B — Migration có checkpoint và idempotent
+### Case B — Checkpointed, Idempotent Migration
 
-Backfill theo batch có thể tiếp tục nếu mỗi batch có checkpoint bền vững và thao tác lặp không tạo sai lệch. Ví dụ cập nhật các hàng chưa được chuyển, có điều kiện `WHERE migrated_at IS NULL`, hoặc ghi mapping theo khóa duy nhất. Phải xác định concurrent write có thể làm thay đổi dữ liệu nguồn trong lúc backfill không.
+Batched backfills can resume if each batch saves a durable checkpoint and repeats cause no drift—for example, updating unmigrated rows with `WHERE migrated_at IS NULL`, or upserting mappings by unique key. Verify whether concurrent writes can alter source data during backfill.
 
-### Trường hợp C — Một phần DDL đã áp dụng
+### Case C — Partial DDL Applied
 
-Không chạy lại nguyên file một cách mù quáng. So sánh từng object với trạng thái đích. Nếu cột đã đúng, có thể bỏ qua bước tạo cột nhưng phải ghi nhận có kiểm chứng; nếu cột sai kiểu hoặc constraint thiếu, cần migration sửa. Ưu tiên tạo một migration tiếp tục/repair mới theo chuẩn công cụ thay vì viết lại lịch sử đã phát hành.
+Do not blindly rerun the whole file. Compare every object against the target state. If a column is already accurate, skip creating it while recording verification; if its type is wrong or a constraint is missing, issue a repair migration. Prefer creating a new continuation/repair migration per tool standards instead of rewriting published history.
 
-Một migration idempotent không đơn giản là thêm `IF NOT EXISTS` cho mọi câu lệnh. Idempotency phải bảo đảm kết quả cuối đúng và không che giấu object lệch hoặc dữ liệu sai.
+An idempotent migration is not simply adding `IF NOT EXISTS` everywhere. Idempotency must ensure the final state is right without masking mismatched objects or bad data.
 
-## 8. Thiết kế backfill có thể tiếp tục sau gián đoạn
+## 8. Designing Backfills Resumable After Interruptions
 
-Backfill lớn nên được thiết kế như một workflow có checkpoint thay vì một câu lệnh khổng lồ không thể quan sát.
+Large backfills should be designed as checkpointed workflows rather than giant unobservable statements.
 
-Một quy trình batch thường có:
+A batched workflow typically includes:
 
-1. Khóa hoặc khoảng dữ liệu xác định cho mỗi batch.
-2. Kích thước batch giới hạn theo thời gian transaction và tải database.
-3. Checkpoint lưu batch cuối đã hoàn tất.
-4. Điều kiện cập nhật giúp chạy lại không nhân đôi tác động.
-5. Metric số hàng xử lý, số lỗi, tốc độ và lag.
-6. Cơ chế pause/resume và giới hạn concurrency.
-7. Truy vấn đối soát để xác nhận dữ liệu đích.
+1. Defined keys or data ranges per batch.
+2. Batch sizes bounded by transaction duration and DB load.
+3. Checkpoints saving the last completed batch.
+4. Update predicates preventing reruns from duplicating effects.
+5. Metrics for rows processed, errors, rate, and lag.
+6. Pause/resume controls and concurrency limits.
+7. Reconciliation queries validating target data.
 
-Ví dụ SQL minh họa backfill theo ID, chỉ cập nhật hàng chưa có giá trị đích:
+Illustrative SQL for ID-based backfill updating only rows lacking target values:
 
 ```sql
 UPDATE orders
@@ -186,68 +186,68 @@ WHERE id > :last_id
   AND delivery_address IS NULL;
 ```
 
-Ứng dụng thực tế cần quản lý `last_id`/`batch_end_id` trong một checkpoint bền vững và xử lý dữ liệu được tạo mới trong khi backfill chạy. Điều kiện `IS NULL` giúp tránh ghi đè giá trị đã được cập nhật, nhưng không giải quyết mọi race condition nếu `shipping_address` có thể thay đổi đồng thời. Cần xác định nguồn dữ liệu chuẩn và chính sách đồng bộ.
+Real implementations must store `last_id`/`batch_end_id` in durable checkpoints and handle newly created records during backfill. `IS NULL` avoids overwriting already-populated values, though it does not solve every race condition if `shipping_address` mutates concurrently. Define the source of truth and sync policy.
 
-### Checkpoint không thay thế đối soát
+### Checkpoints Do Not Replace Reconciliation
 
-Checkpoint cho biết workflow đã đi tới đâu, không chứng minh mọi hàng trước đó đã được chuyển đúng. Có thể có hàng lỗi bị bỏ qua hoặc transaction commit nhưng checkpoint chưa được ghi. Thiết kế nên cho phép chạy lại batch an toàn và đối soát bằng truy vấn độc lập.
+Checkpoints indicate how far a workflow progressed, not that every prior row converted accurately. Failing rows might be skipped, or transactions might commit before checkpoints save. Design batches to replay safely and reconcile via independent queries.
 
-Ví dụ các chỉ số đối soát:
+Example reconciliation metrics:
 
-- Tổng số hàng đủ điều kiện và số hàng đã có dữ liệu đích.
-- Số hàng thiếu dữ liệu hoặc có giá trị nguồn/đích khác nhau.
-- Tổng tiền, số lượng và các invariant nghiệp vụ trước/sau.
-- Số batch thành công, thất bại, đang retry và thời gian xử lý.
-- Dữ liệu phát sinh sau mốc bắt đầu backfill.
+- Total eligible rows vs rows with target values.
+- Missing rows or rows with mismatched source/target values.
+- Totals, quantities, and business invariants before/after.
+- Batch counts succeeded, failed, retrying, and processing durations.
+- Data created after backfill start time.
 
-## 9. Chọn tiếp tục, sửa, bù hay phục hồi
+## 9. Choosing Between Resume, Repair, Compensate, or Restore
 
-Sau khi kiểm tra trạng thái, chọn phương án theo mức độ thay đổi đã áp dụng.
+After inspecting state, pick an option based on how much changed.
 
-| Phương án | Khi phù hợp | Điều kiện trước khi làm |
+| Option | When appropriate | Preconditions |
 | --- | --- | --- |
-| **Retry** | Không có thay đổi dở dang hoặc thao tác đã được chứng minh idempotent | Xác minh không có runner khác và lỗi gốc đã được xử lý |
-| **Resume** | Backfill có checkpoint và có thể tiếp tục an toàn | Xác minh checkpoint, batch commit và concurrent writes |
-| **Repair migration** | Một phần schema đã áp dụng, cần đưa về trạng thái đích | So sánh schema thực tế và viết bước sửa có thể kiểm chứng |
-| **Compensating migration** | Cần tạo thay đổi ngược nhưng dữ liệu còn đủ để đảo | Có mapping/giá trị gốc, kiểm tra tương thích và phê duyệt |
-| **Roll-forward** | Schema/data đã tiến lên và mã cũ không còn tương thích | Phát hành bản sửa tương thích với trạng thái hiện tại |
-| **Restore/PITR** | Dữ liệu bị hỏng diện rộng và có mốc phục hồi phù hợp | Đánh giá RPO/RTO, backup, giao dịch hợp lệ sau mốc và kế hoạch reconcile |
+| **Retry** | No partial changes or operation proven idempotent | Confirm no other runner active and root error fixed |
+| **Resume** | Checkpointed backfill safe to continue | Verify checkpoint, committed batches, and concurrent writes |
+| **Repair migration** | Partial schema applied, needs alignment to target state | Diff actual schema and write verifiable repair steps |
+| **Compensating migration** | Reverse change needed and enough data exists to invert | Have mappings/raw values, check compatibility, and get approval |
+| **Roll-forward** | Schema/data moved forward and old code is incompatible | Release fixes compatible with current state |
+| **Restore/PITR** | Widespread data corruption with a valid recovery point | Evaluate RPO/RTO, backups, post-point valid transactions, and reconciliation plan |
 
-Đừng chọn restore chỉ vì migration thất bại. Restore database về mốc trước có thể làm mất giao dịch hợp lệ phát sinh sau mốc đó. Đừng chọn reverse migration nếu phép chuyển đổi đã mất thông tin hoặc có ghi mới vào schema mới. Trong nhiều trường hợp, sửa tiếp và roll-forward an toàn hơn cố đưa mọi thứ về trạng thái cũ.
+Do not choose restore merely because a migration failed. Restoring to an earlier point can lose valid transactions occurring afterward. Do not choose reverse migrations if transforms lost information or new writes landed in the new schema. Often, fixing forward and rolling forward is safer than forcing everything back to the old state.
 
-## 10. Bảng quyết định theo loại lỗi
+## 10. Decision Table by Failure Type
 
-| Tình huống | Việc cần kiểm tra | Quyết định thường gặp |
+| Scenario | What to check | Common decision |
 | --- | --- | --- |
-| `ALTER TABLE ADD COLUMN` thành công, backfill thất bại | Cột có đúng kiểu/default không? Backfill đã tới batch nào? | Giữ cột, sửa/resume backfill; không cần drop cột chỉ để chạy lại |
-| `CREATE INDEX CONCURRENTLY` lỗi | Index có tồn tại nhưng invalid không? | Xử lý index invalid theo quy trình rồi tạo lại |
-| Thêm constraint thất bại | Có hàng vi phạm? Constraint đã được tạo `NOT VALID` chưa? | Xử lý dữ liệu, sau đó validate hoặc tạo lại theo engine |
-| Backfill ghi một phần và Pod bị OOM | Batch nào commit? Có checkpoint? | Giảm batch/concurrency, resume idempotent và đối soát |
-| Client timeout khi migration chạy | Database có tiếp tục câu lệnh? Transaction commit chưa? | Kiểm tra session/ledger/schema trước khi retry |
-| Migration ledger ghi thành công nhưng bước phụ lỗi | Bước phụ có nằm trong migration không? | Chạy lại workflow phụ riêng; không chạy lại migration đã hoàn tất một cách mù quáng |
-| Migration phá hủy dữ liệu rồi thất bại | Có snapshot/raw value/mapping? Có giao dịch mới sau đó? | Dừng ghi liên quan, đánh giá restore/PITR hoặc roll-forward |
-| Hai runner chạy cùng lúc | Lock/lease và history có xung đột? | Dừng runner thừa, xác minh trạng thái và bổ sung single-runner control |
+| `ALTER TABLE ADD COLUMN` succeeded, backfill failed | Correct column type/default? Which batch did backfill reach? | Keep column, fix/resume backfill; do not drop column just to rerun |
+| `CREATE INDEX CONCURRENTLY` failed | Does an invalid index exist? | Clean up invalid index per process, then recreate |
+| Constraint creation failed | Are there violating rows? Was constraint created `NOT VALID`? | Clean data, then validate or recreate per engine |
+| Backfill wrote partially and Pod OOMed | Which batches committed? Does checkpoint exist? | Lower batch/concurrency, resume idempotently, and reconcile |
+| Client timed out while migration ran | Is DB still executing? Did transaction commit? | Inspect sessions/ledger/schema before retrying |
+| Ledger recorded success, side step failed | Was side step inside the migration? | Rerun side workflow separately; never blindly rerun finished migration |
+| Destructive migration failed partway | Are snapshots/raw values/mappings intact? Any subsequent transactions? | Stop related writes, assess restore/PITR or roll-forward |
+| Two runners executed concurrently | Lock/lease and history conflicts? | Stop extra runner, verify state, add single-runner controls |
 
-## 11. Migration lock và ngăn chạy đồng thời
+## 11. Migration Locks and Preventing Concurrent Runs
 
-Migration thường cần được thực thi bởi một runner duy nhất cho mỗi database/schema. Nếu mọi replica ứng dụng tự chạy migration khi startup, một rollout nhiều Pod có thể khiến nhiều process cùng kiểm tra và áp dụng cùng một migration.
+Migrations generally require a single runner per database/schema. If every app replica auto-runs migrations at startup, a multi-Pod rollout can cause multiple processes to check and apply the same migration concurrently.
 
-Các biện pháp:
+Controls:
 
-- Chạy migration trong một pipeline stage hoặc Kubernetes Job riêng trước khi mở rộng ứng dụng.
-- Dùng migration lock/advisory lock hoặc cơ chế lease của công cụ để bảo đảm một runner hoạt động.
-- Ghi nhận owner, migration ID, thời điểm bắt đầu và heartbeat nếu workflow kéo dài.
-- Đặt timeout và quy trình giải phóng lock khi runner chết; không xóa lock chỉ vì đã chờ lâu.
-- Xác minh lock có stale hay process vẫn đang thực thi trước khi can thiệp.
-- Không để hai release pipeline khác nhau cùng chạy migration trên một schema.
+- Run migrations in a dedicated pipeline stage or Kubernetes Job before scaling the app.
+- Use migration locks/advisory locks or tool-native leases enforcing a single active runner.
+- Log owner, migration ID, start time, and heartbeats for long workflows.
+- Set timeouts and lock-release procedures for crashed runners; never clear locks solely because waiting took long.
+- Confirm whether a lock is stale or the process is still running before intervening.
+- Never allow two separate release pipelines to migrate one schema concurrently.
 
-Lock bảo vệ việc chạy đồng thời nhưng không tự làm migration an toàn khi thất bại. Cần cả cơ chế khóa lẫn thiết kế migration có thể quan sát và phục hồi.
+Locks prevent concurrent runs but do not automatically make failures safe. Combine locking with observable, recoverable migration design.
 
-## 12. Chạy migration bằng Kubernetes Job
+## 12. Running Migrations via Kubernetes Jobs
 
-Trong Kubernetes, nên tách migration khỏi vòng đời của từng replica ứng dụng khi cần kiểm soát thứ tự và quyền thực thi. Một Job có thể chạy migration một lần, sau đó pipeline kiểm tra kết quả trước khi cập nhật Deployment.
+In Kubernetes, decouple migrations from individual app replica lifecycles when ordering and privilege control matter. A Job runs the migration once, and the pipeline verifies the outcome before updating Deployments.
 
-Ví dụ Job minh họa:
+Illustrative Job example:
 
 ```yaml
 apiVersion: batch/v1
@@ -273,11 +273,11 @@ spec:
                   key: url
 ```
 
-Ví dụ chỉ minh họa cấu trúc Job; image, command, secret, service account, network policy, resource requests/limits và database lock phải được cấu hình theo môi trường. `backoffLimit: 0` tránh Job tự retry mù sau lỗi; nó không thay thế retry/resume có chủ đích của migration tool. `activeDeadlineSeconds` giới hạn thời gian Job, nhưng việc Job bị kết thúc không chứng minh database đã dừng câu lệnh hoặc rollback mọi thay đổi.
+This only illustrates Job structure; image, command, secrets, service account, network policy, resource requests/limits, and database locks must match your environment. `backoffLimit: 0` avoids blind Kubernetes retries after failures; it does not replace deliberate retry/resume inside the migration tool. `activeDeadlineSeconds` bounds Job runtime, yet Job termination does not prove the database stopped the statement or rolled back all changes.
 
-### Khi Job thất bại
+### When a Job Fails
 
-Kiểm tra trạng thái Job, Pod, event, log và database trước khi tạo Job mới:
+Inspect Job, Pod, events, logs, and database state before creating a new Job:
 
 ```bash
 kubectl describe job checkout-db-migrate-2026-11 -n checkout
@@ -286,170 +286,170 @@ kubectl logs job/checkout-db-migrate-2026-11 -n checkout
 kubectl get events -n checkout --sort-by=.lastTimestamp
 ```
 
-Các lệnh này giúp xác định process, nhưng trạng thái Kubernetes không phải bằng chứng đầy đủ về commit state của database. Đối chiếu migration ledger và schema/data trực tiếp trước khi retry.
+These commands inspect the process, yet Kubernetes state is insufficient proof of database commit state. Check the migration ledger and actual schema/data before retrying.
 
-Không xóa Job/Pod cũ trước khi lưu log và trạng thái cần thiết. Không chạy một Job mới chỉ vì Job cũ ở trạng thái Failed; trước hết xác định nó dừng ở bước nào.
+Never delete old Jobs/Pods before saving logs and needed state. Never launch a new Job merely because the old Job shows `Failed`; first determine exactly where it stopped.
 
-## 13. Kiểm soát rollout ứng dụng khi migration chưa hoàn tất
+## 13. Controlling App Rollouts When Migrations Are Incomplete
 
-Migration và deployment ứng dụng phải có thứ tự rõ ràng. Nếu code mới yêu cầu cột hoặc enum chưa tồn tại, triển khai ứng dụng trước có thể gây lỗi. Nếu migration phá hủy cấu trúc cũ trước khi mọi Pod cũ được thay, Rolling Update có thể tạo một giai đoạn phiên bản cũ không còn hoạt động.
+Migrations and app deployments need explicit ordering. If new code requires nonexistent columns or enums, deploying the app first triggers errors. If a migration breaks old structures before all old Pods drain, Rolling Update creates a window where old versions fail.
 
-Một trình tự an toàn thường là:
+A safe sequence is typically:
 
-1. Kiểm tra migration trên staging và dữ liệu đại diện.
-2. Chạy bước expand tương thích, chưa xóa cấu trúc cũ.
-3. Xác minh migration thành công và schema ở trạng thái mong muốn.
-4. Triển khai ứng dụng có thể đọc/ghi theo cả cấu trúc cũ và mới.
-5. Backfill và đối soát dữ liệu.
-6. Chuyển traffic/feature flag theo kế hoạch.
-7. Chờ hết rollback window và xác minh không còn consumer cũ.
-8. Chạy contract migration trong release riêng.
+1. Test migration on staging and representative data.
+2. Run compatible Expand step without deleting old structures.
+3. Verify migration success and expected schema state.
+4. Deploy apps capable of reading/writing both old and new structures.
+5. Backfill and reconcile data.
+6. Shift traffic/feature flags per plan.
+7. Wait out the rollback window and confirm no old consumers remain.
+8. Run Contract migration in a separate release.
 
-Nếu migration thất bại ở bước 2 hoặc 5, giữ ứng dụng ở phiên bản tương thích với schema hiện tại, pause các bước phụ thuộc và khắc phục migration. Không tiếp tục rollout chỉ vì image mới đã build thành công.
+If the migration fails at step 2 or 5, hold the application on a schema-compatible version, pause dependent steps, and remediate the migration. Never push a rollout forward simply because the new image built cleanly.
 
-### Quan hệ với các chiến lược triển khai
+### Relationship with Deployment Strategies
 
-- **Recreate:** có thể đơn giản hóa việc không cho hai phiên bản cùng chạy, nhưng không làm migration transactional và không tự bảo vệ dữ liệu.
-- **Rolling Update:** cần schema tương thích với Pod cũ và mới trong thời gian chúng cùng tồn tại.
-- **Blue-Green:** cả Blue và Green có thể dùng chung database; migration phải tương thích với cả hai nếu cần cutover/rollback.
-- **Canary:** candidate có thể ghi dữ liệu vào schema dùng chung; phải bảo đảm stable đọc được dữ liệu đó nếu cần route rollback.
+- **Recreate:** prevents two app versions running simultaneously, yet does not make migrations transactional or automatically protect data.
+- **Rolling Update:** requires schemas compatible with both old and new Pods while they coexist.
+- **Blue-Green:** both Blue and Green may share a database; migrations must remain compatible with both for cutover/rollback.
+- **Canary:** candidate can write data to shared schemas; ensure stable can read that data if routing rolls back.
 
-## 14. Observability cho migration
+## 14. Observability for Migrations
 
-Migration cần telemetry riêng, không chỉ log một dòng “success/failure”. Các chỉ số giúp nhận diện tiến độ và tác động:
+Migrations need dedicated telemetry, not a single "success/failure" log line. Metrics revealing progress and impact:
 
-| Nhóm | Metric/log | Mục đích |
+| Category | Metrics/logs | Purpose |
 | --- | --- | --- |
-| Execution | Migration ID, runner ID, start/end, duration, exit reason | Biết migration nào chạy và dừng ở đâu |
-| Database load | CPU, memory, disk, IOPS, WAL/transaction log growth | Phát hiện tác động tài nguyên |
-| Locking | Lock wait, blocked sessions, deadlocks, long transactions | Phát hiện migration đang chặn production |
-| Backfill | Rows scanned/updated, batch duration, checkpoint, retry count | Theo dõi tiến độ và khả năng resume |
-| Schema | Object được tạo/đổi, index validity, constraint validation | Xác nhận schema thực tế |
-| Data correctness | Missing rows, mismatch, totals và invariant | Xác nhận dữ liệu đã chuyển đúng |
-| Application impact | Error rate, latency, connection pool, queue lag | Phát hiện ảnh hưởng tới dịch vụ |
-| Migration ledger | Version, checksum, success state và timestamp | Đối chiếu công cụ với database |
+| Execution | Migration ID, runner ID, start/end, duration, exit reason | Know which migration ran and where it stopped |
+| Database load | CPU, memory, disk, IOPS, WAL/transaction log growth | Detect resource impact |
+| Locking | Lock waits, blocked sessions, deadlocks, long transactions | Detect migration blocking production |
+| Backfill | Rows scanned/updated, batch duration, checkpoint, retry count | Track progress and resumability |
+| Schema | Objects created/modified, index validity, constraint validation | Confirm actual schema |
+| Data correctness | Missing rows, mismatches, totals, invariants | Confirm accurate data migration |
+| Application impact | Error rate, latency, connection pool, queue lag | Detect service impact |
+| Migration ledger | Version, checksum, success state, timestamp | Reconcile tool state against database |
 
-Gắn migration ID và release ID vào log/trace. Không dùng metric label có cardinality vô hạn như row ID hoặc tenant ID thô. Với dữ liệu lớn, báo cáo tiến độ theo batch/range và lưu chi tiết lỗi trong log có kiểm soát.
+Attach migration ID and release ID to logs/traces. Avoid unbounded-cardinality metric labels like raw row IDs or raw tenant IDs. For large datasets, report progress by batch/range and log error details safely.
 
-## 15. Checklist xử lý migration thất bại
+## 15. Checklist for Handling Failed Migrations
 
-Khi migration lỗi hoặc dở dang, dùng trình tự sau để tránh hành động dựa trên giả định:
+When a migration fails or stops midway, follow this sequence to avoid acting on assumptions:
 
 **A. Contain**
 
-- Pause pipeline và rollout phụ thuộc migration.
-- Ngăn runner mới bắt đầu trên cùng database/schema.
-- Nếu có side effect hoặc ghi dữ liệu sai, giảm hoặc dừng đường ghi liên quan theo runbook.
+- Pause pipelines and rollouts depending on the migration.
+- Prevent new runners from starting on the same database/schema.
+- If side effects or bad writes occurred, throttle or halt related write paths per runbook.
 
 **B. Inspect**
 
-- Xác định database engine/version, migration tool/version và migration ID.
-- Kiểm tra runner/session/transaction/lock đang tồn tại.
-- Đọc ledger và so sánh với schema/data thực tế.
-- Kiểm tra object invalid, constraint chưa validate và batch đã commit.
-- Lưu log, event và metric trước khi cleanup.
+- Identify database engine/version, migration tool/version, and migration ID.
+- Inspect active runners/sessions/transactions/locks.
+- Read ledger and diff against actual schema/data.
+- Check for invalid objects, unvalidated constraints, and committed batches.
+- Save logs, events, and metrics before cleanup.
 
 **C. Classify**
 
-- Transaction đã rollback hoàn toàn hay DDL đã commit từng phần?
-- Backfill có checkpoint và idempotent không?
-- Dữ liệu gốc còn giữ không?
-- Ứng dụng hiện tại và phiên bản cũ có tương thích schema không?
-- Có side effect hoặc consumer bên ngoài đã xử lý dữ liệu không?
+- Did the transaction roll back completely or did DDL commit partially?
+- Is the backfill checkpointed and idempotent?
+- Is raw original data preserved?
+- Are current and old application versions compatible with the schema?
+- Did external consumers or side effects process any data?
 
 **D. Recover**
 
-- Chọn retry, resume, repair migration, compensation, roll-forward hoặc restore.
-- Viết và review bước sửa trước khi áp dụng production.
-- Chạy trên bản sao/staging có trạng thái tương đương nếu khả thi.
-- Chỉ thao tác ledger theo quy trình chính thức của migration tool.
+- Select retry, resume, repair migration, compensation, roll-forward, or restore.
+- Author and review remediation steps before applying to production.
+- Test on an equivalent staging/copy if feasible.
+- Touch the ledger only via official migration tool repair procedures.
 
 **E. Verify**
 
-- Xác minh schema, constraint, index và dữ liệu đích.
-- Chạy truy vấn đối soát và kiểm tra invariant nghiệp vụ.
-- Kiểm tra app health, error rate, latency, lock và queue.
-- Xác nhận migration ledger khớp với trạng thái thực tế.
-- Ghi quyết định, rủi ro còn lại và người chịu trách nhiệm.
+- Verify target schema, constraints, indexes, and data.
+- Run reconciliation queries and business invariant checks.
+- Check app health, error rates, latency, locks, and queues.
+- Confirm the migration ledger matches actual state.
+- Document decisions, residual risks, and accountable owners.
 
-## 16. Những thao tác không nên làm khi chưa xác minh
+## 16. Actions to Avoid Before Verification
 
-| Thao tác vội vàng | Rủi ro | Cách tiếp cận an toàn hơn |
+| Rash action | Risk | Safer approach |
 | --- | --- | --- |
-| Chạy lại migration ngay sau timeout | Câu lệnh trước có thể đã commit hoặc vẫn chạy | Kiểm tra session, ledger, schema và dữ liệu |
-| Xóa dòng migration history để tool chạy lại | Tool có thể thực hiện DDL/backfill lần hai | Dùng repair/resume theo tài liệu tool sau khi đối chiếu state |
-| Thêm `IF NOT EXISTS` cho mọi DDL | Che giấu object sai kiểu hoặc cấu hình | So sánh object với schema đích trước khi bỏ qua |
-| Chạy migration down mặc định | Có thể mất dữ liệu mới hoặc không đảo được phép chuyển đổi | Đánh giá dữ liệu gốc, mapping và compatibility |
-| Xóa index/table dở dang không kiểm tra | Có thể xóa object production đang được dùng | Xác minh owner, dependency và trạng thái catalog |
-| Xóa Pod/Job để “dừng migration” | Database có thể vẫn thực thi hoặc đã commit | Kiểm tra trạng thái server và transaction |
-| Cho app mới chạy dù migration chưa xác minh | Code có thể truy cập schema chưa tồn tại | Giữ phiên bản tương thích và pause rollout |
-| Restore database ngay lập tức | Mất giao dịch hợp lệ sau mốc backup | Restore cô lập, reconcile và phê duyệt mốc phục hồi |
+| Rerunning migration right after timeout | Prior statement may have committed or still be running | Inspect sessions, ledger, schema, and data |
+| Deleting migration history row to force rerun | Tool may execute DDL/backfill a second time | Use repair/resume per tool docs after state diff |
+| Adding `IF NOT EXISTS` to all DDL | Masks mis-typed or misconfigured objects | Compare objects to target schema before skipping |
+| Running down migrations by default | May lose new data or fail to invert transforms | Check raw data, mappings, and compatibility |
+| Dropping partial indexes/tables blindly | May delete active production objects | Verify owner, dependencies, and catalog state |
+| Deleting Pod/Job to "stop migration" | Database may keep executing or already committed | Check server status and transactions |
+| Running new app despite unverified migration | Code accesses nonexistent schema | Keep compatible version and pause rollout |
+| Restoring database immediately | Loses valid transactions after backup mark | Restore to isolated env, reconcile, approve recovery point |
 
-Không sửa trực tiếp migration history trong production trừ khi tài liệu công cụ quy định rõ quy trình repair và đã xác minh database state. Một ledger “đẹp” nhưng không phản ánh dữ liệu thực tế làm các lần deploy sau nguy hiểm hơn.
+Never edit migration history directly in production unless tool documentation explicitly defines a repair procedure and database state is verified. A "clean" ledger that disagrees with actual data makes subsequent deployments far more dangerous.
 
-## 17. Thực hành: xử lý migration backfill bị dừng giữa chừng
+## 17. Lab: Handling an Interrupted Backfill Migration
 
-**Bối cảnh:** `orders-service:v1` đọc cột `shipping_address`. Release mới thêm `delivery_address` và một Job backfill dữ liệu cũ. Job chạy được một phần rồi Pod bị OOMKilled. Một số batch đã commit, cột mới đã tồn tại, nhưng migration ledger chưa ghi bước backfill là hoàn tất. Ứng dụng production vẫn đang chạy và tiếp tục tạo/cập nhật đơn hàng.
+**Context:** `orders-service:v1` reads column `shipping_address`. The new release adds `delivery_address` and a Job to backfill historical data. The Job runs partially before its Pod is OOMKilled. Several batches committed, the new column exists, yet the migration ledger has not recorded the backfill as complete. Production remains live and continues creating/updating orders.
 
-### Phần A — Thu thập trạng thái
+### Part A — Gather State
 
-1. Pause pipeline và xác nhận không có Job migration thứ hai đang chạy.
-2. Lưu log, Job/Pod events, exit reason, migration ID và thời điểm cuối.
-3. Kiểm tra database session/transaction và xác nhận runner cũ đã dừng.
-4. Đọc migration ledger và xác định bước nào đã được ghi thành công.
-5. Kiểm tra cột `delivery_address`, kiểu dữ liệu, nullability và index/constraint liên quan.
-6. Đếm số hàng đã backfill, số hàng còn thiếu và số hàng có source/target mismatch.
+1. Pause the pipeline and confirm no second migration Job is running.
+2. Save logs, Job/Pod events, exit reason, migration ID, and last timestamp.
+3. Inspect database sessions/transactions and confirm the old runner stopped.
+4. Read the migration ledger and see which steps recorded success.
+5. Inspect `delivery_address` column, data type, nullability, and related indexes/constraints.
+6. Count backfilled rows, missing rows, and source/target mismatches.
 
-### Phần B — Phân tích nguyên nhân và khả năng tiếp tục
+### Part B — Analyze Root Cause and Resumability
 
-1. Xác định OOM do batch quá lớn, memory leak hay resource limit quá thấp.
-2. Xác định checkpoint cuối đã commit và batch có thể chạy lặp an toàn không.
-3. Kiểm tra request production có thể cập nhật `shipping_address` trong lúc backfill không.
-4. Xác định nguồn dữ liệu chuẩn và cách đồng bộ thay đổi phát sinh sau checkpoint.
-5. Chọn cách resume hoặc viết repair migration; không xóa cột đã tạo chỉ để đưa tool về trạng thái ban đầu.
+1. Determine whether OOM resulted from oversized batches, memory leaks, or low resource limits.
+2. Identify the last committed checkpoint and whether batches can rerun safely.
+3. Check whether production requests can update `shipping_address` during backfill.
+4. Identify the canonical source of truth and how post-checkpoint mutations sync.
+5. Choose resume or a repair migration; do not drop the created column merely to reset the tool.
 
-### Phần C — Resume có kiểm soát
+### Part C — Controlled Resume
 
-1. Giảm batch size và concurrency; đặt resource requests/limits phù hợp.
-2. Dùng điều kiện/checkpoint để chỉ xử lý hàng còn thiếu hoặc chưa đạt trạng thái đích.
-3. Chạy tiếp trên một khoảng ID nhỏ và xác minh kết quả.
-4. Theo dõi thời gian batch, lock, disk, memory và application latency.
-5. Mở rộng batch theo năng lực thực tế; dừng nếu metric production vượt ngưỡng.
+1. Lower batch size and concurrency; set appropriate resource requests/limits.
+2. Use predicates/checkpoints to process only missing or un-migrated rows.
+3. Resume over a small ID range and verify output.
+4. Monitor batch duration, locks, disk, memory, and application latency.
+5. Scale batch size per real capacity; halt if production metrics breach thresholds.
 
-### Phần D — Đối soát và hoàn tất
+### Part D — Reconcile and Complete
 
-1. Xác minh mọi hàng đủ điều kiện đã có `delivery_address` hợp lệ.
-2. So sánh giá trị nguồn/đích theo quy tắc chuẩn hóa đã thống nhất.
-3. Kiểm tra dữ liệu được tạo/cập nhật trong lúc backfill.
-4. Chỉ đánh dấu migration hoàn tất theo quy trình của tool khi điều kiện đã đạt.
-5. Chạy smoke test với ứng dụng, theo dõi metric và ghi lại trạng thái cuối.
-6. Chưa drop `shipping_address` cho tới khi mọi consumer đã chuyển và hết rollback window.
+1. Verify every eligible row has a valid `delivery_address`.
+2. Compare source/target values using agreed normalization rules.
+3. Check data created/updated during backfill.
+4. Mark the migration complete per tool procedures only once conditions pass.
+5. Run application smoke tests, monitor metrics, and record final state.
+6. Do not drop `shipping_address` until all consumers migrate and the rollback window closes.
 
-### Phiếu ghi kết quả
+### Result Recording Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to retain |
 | --- | --- |
-| Migration identity | Migration ID, tool/version, runner ID và release |
-| Failure point | Job/Pod exit reason, batch cuối, log và thời điểm |
-| Database state | Ledger, transaction, lock và schema thực tế |
-| Backfill state | Tổng hàng, đã xử lý, còn thiếu, mismatch và checkpoint |
-| Recovery choice | Retry, resume hay repair; lý do và điều kiện an toàn |
-| Resource tuning | Batch size, concurrency, CPU/RAM, timeout và lock wait |
-| Verification | Đối soát dữ liệu, schema, application health và SLO |
-| Final state | Ledger, trạng thái migration và các rủi ro còn lại |
+| Migration identity | Migration ID, tool/version, runner ID, and release |
+| Failure point | Job/Pod exit reason, last batch, logs, and timestamp |
+| Database state | Ledger, transactions, locks, and actual schema |
+| Backfill state | Total rows, processed, missing, mismatches, and checkpoint |
+| Recovery choice | Retry, resume, or repair; rationale and safety criteria |
+| Resource tuning | Batch size, concurrency, CPU/RAM, timeouts, and lock waits |
+| Verification | Data reconciliation, schema, application health, and SLOs |
+| Final state | Ledger, migration status, and remaining risks |
 
-## 18. Tiêu chí hoàn thành bài thực hành
+## 18. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lab when they can:
 
-1. Phân biệt migration chưa bắt đầu, đang chạy, rollback hoàn toàn, DDL áp dụng một phần và backfill dở dang.
-2. Giải thích vì sao migration ledger có thể khác trạng thái database thực tế.
-3. Kiểm tra transaction, DDL semantics, lock, schema, index, constraint và dữ liệu trước khi retry.
-4. Phân biệt trường hợp retry, resume, repair migration, compensating migration, roll-forward và restore.
-5. Thiết kế backfill theo batch có checkpoint, idempotency và truy vấn đối soát.
-6. Ngăn nhiều migration runner chạy đồng thời.
-7. Xử lý Kubernetes Job thất bại mà không giả định xóa Pod sẽ hoàn tác database.
-8. Điều phối rollout ứng dụng theo trạng thái migration và tương thích schema.
-9. Hoàn tất migration, xác minh dữ liệu và ghi nhận rủi ro còn lại bằng bằng chứng.
+1. Distinguish migrations not started, running, fully rolled back, partially applied DDL, and interrupted backfill.
+2. Explain why a migration ledger can diverge from actual database state.
+3. Inspect transactions, DDL semantics, locks, schemas, indexes, constraints, and data before retrying.
+4. Distinguish retry, resume, repair migration, compensating migration, roll-forward, and restore.
+5. Design checkpointed, idempotent batched backfills with reconciliation queries.
+6. Prevent multiple migration runners from executing concurrently.
+7. Handle failed Kubernetes Jobs without assuming deleting Pods undoes database changes.
+8. Coordinate application rollouts with migration state and schema compatibility.
+9. Complete the migration, verify data, and document residual risks with evidence.
 
-Migration thất bại cần được xử lý dựa trên trạng thái thật của database. Trước khi retry hoặc rollback, phải biết câu lệnh nào đã commit, dữ liệu nào đã chuyển, runner nào còn hoạt động và phiên bản ứng dụng nào có thể đọc schema hiện tại. Khi có checkpoint, migration sửa và đối soát rõ ràng, nhóm có thể tiếp tục an toàn mà không biến một lỗi tạm thời thành sự cố dữ liệu lớn hơn.
+Failed migrations must be handled based on real database state. Before retrying or rolling back, know which statements committed, which data moved, which runners remain active, and which app versions can read the current schema. With clear checkpoints, repair migrations, and reconciliation, teams can proceed safely instead of turning a transient error into a larger data incident.

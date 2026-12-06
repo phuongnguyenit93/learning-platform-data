@@ -1,69 +1,69 @@
-# Phân biệt Spring-WS với Spring MVC, REST và WebSocket
+# Distinguishing Spring-WS from Spring MVC, REST, and WebSocket
 
-Khi xây dựng ứng dụng Java, bốn cái tên **Spring Web Services (Spring-WS)**, **Spring MVC**, **REST** và **WebSocket** thường xuất hiện cùng nhau. Tuy nhiên, chúng không phải bốn framework cạnh tranh trực tiếp: Spring-WS và Spring MVC là các thành phần trong hệ sinh thái Spring; REST là một phong cách kiến trúc; còn WebSocket là một giao thức truyền thông hai chiều. Phân biệt đúng cấp độ giúp chọn cách tích hợp, thiết kế hợp đồng và kiểm thử phù hợp.
+When building Java applications, the four names **Spring Web Services (Spring-WS)**, **Spring MVC**, **REST**, and **WebSocket** often appear together. However, they are not four directly competing frameworks: Spring-WS and Spring MVC are components within the Spring ecosystem; REST is an architectural style; and WebSocket is a bidirectional communication protocol. Distinguishing them at the right level helps you choose the appropriate integration approach, contract design, and testing strategy.
 
-Trong module **SPRING_WEB_SERVICES**, trọng tâm là xây dựng **dịch vụ SOAP theo hướng contract-first**: bắt đầu từ XSD/WSDL, ánh xạ dữ liệu XML bằng JAXB, triển khai endpoint và SOAP client, xử lý SOAP Fault, interceptor, bảo mật XML/WS-Security, chứng chỉ và kiểm thử tương thích với hệ thống doanh nghiệp. Các công nghệ còn lại được dùng làm đối chiếu để xác định khi nào Spring-WS thực sự cần thiết.
+In the **SPRING_WEB_SERVICES** module, the focus is on building **contract-first SOAP services**: starting from XSD/WSDL, mapping XML data with JAXB, implementing endpoints and SOAP clients, handling SOAP Faults, interceptors, XML/WS-Security, certificates, and interoperability testing with enterprise systems. The remaining technologies serve as points of comparison to determine when Spring-WS is genuinely needed.
 
-## 1. Bốn khái niệm nằm ở những cấp độ khác nhau
+## 1. Four concepts sit at different levels
 
-| Khái niệm | Bản chất | Mục đích chính |
+| Concept | Nature | Primary purpose |
 | --- | --- | --- |
-| **Spring-WS** | Framework hỗ trợ web service dựa trên thông điệp SOAP/XML | Công bố và tiêu thụ dịch vụ SOAP với hợp đồng XSD/WSDL, xử lý SOAP header, SOAP Fault và các yêu cầu WS-* |
-| **Spring MVC** | Framework web dựa trên mô hình Servlet MVC | Xử lý HTTP request/response, xây dựng trang web hoặc HTTP API, thường dùng cùng `@RestController` |
-| **REST** | Phong cách kiến trúc cho hệ thống phân tán | Tổ chức giao diện quanh tài nguyên, phương thức và ngữ nghĩa HTTP khi triển khai trên HTTP |
-| **WebSocket** | Giao thức truyền thông sau bắt tay HTTP | Duy trì kết nối để client và server gửi thông điệp hai chiều theo thời gian thực |
+| **Spring-WS** | Framework supporting SOAP/XML message-based web services | Publishes and consumes SOAP services with XSD/WSDL contracts, handling SOAP headers, SOAP Faults, and WS-* requirements |
+| **Spring MVC** | Web framework based on the Servlet MVC model | Handles HTTP requests/responses, builds web pages or HTTP APIs, often used with `@RestController` |
+| **REST** | Architectural style for distributed systems | Organizes interfaces around resources, methods, and HTTP semantics when implemented over HTTP |
+| **WebSocket** | Communication protocol following an HTTP handshake | Maintains a connection so client and server can exchange bidirectional messages in real time |
 
-Điểm cần nhớ:
+Points to remember:
 
-- **Spring MVC có thể dùng để xây dựng REST API**, nhưng hai tên gọi không đồng nghĩa. Một controller trả HTML, tải tệp hoặc xử lý form cũng thuộc Spring MVC, chưa chắc là REST.
-- **REST không bắt buộc dùng JSON**. REST API có thể trả XML hoặc định dạng khác. JSON là lựa chọn phổ biến, không phải điều kiện định nghĩa REST.
-- **SOAP không đồng nghĩa với Spring-WS**. SOAP là giao thức nhắn tin; Spring-WS là một cách triển khai và sử dụng SOAP trong Spring.
-- **WebSocket không phải SOAP hay REST**. Nó giải quyết nhu cầu kết nối hai chiều lâu dài, trong khi SOAP/REST mô tả các kiểu thông điệp hoặc giao diện dịch vụ.
+- **Spring MVC can be used to build REST APIs**, yet the two names are not synonymous. A controller returning HTML, serving file downloads, or handling forms also belongs to Spring MVC, and is not necessarily REST.
+- **REST does not mandate JSON**. A REST API can return XML or other formats. JSON is a popular choice, not a defining requirement of REST.
+- **SOAP is not synonymous with Spring-WS**. SOAP is a messaging protocol; Spring-WS is one way to implement and consume SOAP in Spring.
+- **WebSocket is neither SOAP nor REST**. It addresses long-lived bidirectional connections, whereas SOAP and REST describe message styles or service interfaces.
 
-### Bảng so sánh theo khía cạnh triển khai
+### Comparison by implementation aspect
 
-| Khía cạnh | Spring-WS / SOAP | Spring MVC (thường làm REST API) | Spring WebSocket |
+| Aspect | Spring-WS / SOAP | Spring MVC (commonly for REST APIs) | Spring WebSocket |
 | --- | --- | --- | --- |
-| Điểm vào phía server | `MessageDispatcherServlet`, `@Endpoint` | `DispatcherServlet`, `@Controller` / `@RestController` | WebSocket handler hoặc STOMP message handler |
-| Cách định tuyến | QName của XML payload, SOAP action hoặc cơ chế mapping hỗ trợ | HTTP path, method, header, tham số… | Đường dẫn kết nối; sau đó định tuyến từng message nếu dùng STOMP |
-| Dạng trao đổi phổ biến | SOAP Envelope chứa XML; thường request/response | HTTP request/response với JSON, XML, HTML… | Các frame text/binary qua kết nối còn mở |
-| Hợp đồng | XSD + WSDL là trọng tâm; thường thiết kế trước code | HTTP API; có thể đặc tả bằng OpenAPI, không bắt buộc | Thỏa thuận định dạng thông điệp; không có WSDL mặc định |
-| Biểu diễn lỗi | SOAP Fault, kết hợp trạng thái HTTP tùy binding | HTTP status cùng response body | Thông điệp lỗi ứng dụng và/hoặc mã đóng kết nối |
-| Bảo mật đặc trưng | TLS và có thể WS-Security: ký, mã hóa thông điệp, token, chứng chỉ | TLS, cơ chế xác thực/ủy quyền HTTP, OAuth2/JWT… | TLS (`wss://`), xác thực kết nối và phân quyền thông điệp |
-| Nhu cầu điển hình | Tích hợp hệ thống doanh nghiệp có hợp đồng SOAP, yêu cầu WS-* | Web app và API tài nguyên | Chat, thông báo, bảng điều khiển cập nhật liên tục |
+| Server entry point | `MessageDispatcherServlet`, `@Endpoint` | `DispatcherServlet`, `@Controller` / `@RestController` | WebSocket handler or STOMP message handler |
+| Routing mechanism | QName of the XML payload, SOAP action, or supported mapping mechanisms | HTTP path, method, headers, parameters... | Connection path; then per-message routing if using STOMP |
+| Common exchange format | SOAP Envelope containing XML; usually request/response | HTTP request/response with JSON, XML, HTML... | Text/binary frames over an open connection |
+| Contract | XSD + WSDL at the center; usually designed before code | HTTP API; may be specified with OpenAPI, not mandatory | Message format agreement; no default WSDL |
+| Error representation | SOAP Fault, paired with HTTP status depending on binding | HTTP status with response body | Application error message and/or connection close code |
+| Typical security | TLS and optionally WS-Security: signing, message encryption, tokens, certificates | TLS, HTTP auth/authz mechanisms, OAuth2/JWT... | TLS (`wss://`), connection authentication, and message authorization |
+| Typical use case | Enterprise system integration with SOAP contracts, WS-* requirements | Web apps and resource APIs | Chat, notifications, live-updating dashboards |
 
-Đây là các **mô hình thường gặp**, không phải giới hạn tuyệt đối: SOAP có thể chạy trên transport khác HTTP; Spring MVC có thể nhận XML; và WebSocket có thể truyền JSON hay dữ liệu nhị phân.
+These are **common patterns**, not absolute limits: SOAP can run over transports other than HTTP; Spring MVC can accept XML; and WebSocket can carry JSON or binary data.
 
-## 2. Spring-WS giải quyết bài toán gì?
+## 2. What problem does Spring-WS solve?
 
-Giả sử hệ thống quản lý đơn hàng phải tích hợp với một đối tác bảo hiểm. Đối tác yêu cầu các thao tác `GetOrder`, `SubmitClaim`, yêu cầu và phản hồi phải theo XML Schema cụ thể, lỗi nghiệp vụ phải là SOAP Fault, và thông điệp phải được ký bằng chứng chỉ. Nếu chỉ tạo một HTTP endpoint trả JSON, hệ thống sẽ không đáp ứng hợp đồng đã thống nhất.
+Suppose an order management system must integrate with an insurance partner. The partner requires `GetOrder` and `SubmitClaim` operations, requests and responses must conform to a specific XML Schema, business errors must be SOAP Faults, and messages must be signed with certificates. Creating an HTTP endpoint that merely returns JSON will not satisfy the agreed contract.
 
-**Spring-WS hướng vào thông điệp và hợp đồng XML.** Cách làm phổ biến là **contract-first**:
+**Spring-WS targets XML messages and contracts.** The common workflow is **contract-first**:
 
-1. Thiết kế **XSD** để định nghĩa namespace, phần tử, kiểu dữ liệu và các ràng buộc của request/response.
-2. Công bố **WSDL** để mô tả operations, messages, binding và địa chỉ dịch vụ; có thể dùng WSDL cố định hoặc tạo WSDL từ XSD theo cấu hình.
-3. Sinh hoặc chuẩn bị các lớp **JAXB** tương ứng với XSD; lớp Java là biểu diễn lập trình của hợp đồng XML.
-4. Viết endpoint Spring-WS xử lý phần **SOAP Body**; bổ sung xử lý header, SOAP Fault, interceptor và WS-Security khi cần.
-5. Dùng SOAP client để gửi đúng Envelope và kiểm thử khả năng tương thích với hệ thống thực tế.
+1. Design the **XSD** to define namespaces, elements, data types, and request/response constraints.
+2. Publish the **WSDL** to describe operations, messages, bindings, and service addresses; you can use a static WSDL or configure WSDL generation from XSD.
+3. Generate or prepare **JAXB** classes corresponding to the XSD; Java classes are the programmatic representation of the XML contract.
+4. Write a Spring-WS endpoint to process the **SOAP Body**; add header handling, SOAP Faults, interceptors, and WS-Security as needed.
+5. Use a SOAP client to send the proper Envelope and test interoperability against the real system.
 
-Luồng điển hình khi SOAP chạy trên HTTP:
+Typical flow when SOAP runs over HTTP:
 
 ~~~mermaid
 flowchart LR
-    A["SOAP client<br/>JAXB / WebServiceTemplate"] -->|SOAP Envelope qua HTTPS| B["MessageDispatcherServlet"]
+    A["SOAP client<br/>JAXB / WebServiceTemplate"] -->|SOAP Envelope over HTTPS| B["MessageDispatcherServlet"]
     B --> C["MessageDispatcher<br/>Endpoint mapping"]
     C --> D["@Endpoint<br/>@PayloadRoot"]
-    D --> E["Dịch vụ nghiệp vụ"]
+    D --> E["Business service"]
     E --> D
-    D -->|Payload phản hồi| C
-    C -->|SOAP Response hoặc Fault| A
+    D -->|Response payload| C
+    C -->|SOAP Response or Fault| A
 ~~~
 
-`MessageDispatcherServlet` phụ trách tiếp nhận request tại URL servlet đã cấu hình. `MessageDispatcher` cùng các endpoint mapping tìm phương thức xử lý thông điệp. Đây là pipeline của **Spring-WS**, khác với `DispatcherServlet` và cơ chế chọn controller của **Spring MVC**.
+`MessageDispatcherServlet` receives requests at the configured servlet URL. `MessageDispatcher` and endpoint mappings locate the handler method for the message. This is the **Spring-WS** pipeline, distinct from **Spring MVC**'s `DispatcherServlet` and controller selection mechanism.
 
-### 2.1. XSD là hợp đồng dữ liệu, không phải lớp Java
+### 2.1. XSD is the data contract, not Java classes
 
-Ví dụ rút gọn cho thao tác truy vấn trạng thái đơn hàng:
+Abbreviated example for an order status lookup operation:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -89,7 +89,7 @@ Ví dụ rút gọn cho thao tác truy vấn trạng thái đơn hàng:
 </xs:schema>
 ~~~
 
-Theo hợp đồng này, phần thân của yêu cầu SOAP 1.1 có thể như sau:
+Under this contract, the body of a SOAP 1.1 request can look like:
 
 ~~~xml
 <soapenv:Envelope
@@ -104,13 +104,13 @@ Theo hợp đồng này, phần thân của yêu cầu SOAP 1.1 có thể như s
 </soapenv:Envelope>
 ~~~
 
-Tên namespace và tên phần tử XML tham gia xác định thông điệp; chỉ thay prefix `ord` bằng một prefix khác vẫn có thể hợp lệ nếu URI namespace giữ nguyên. Ngược lại, đổi `https://example.org/orders/v1` hoặc `GetOrderRequest` có thể khiến endpoint không được chọn hoặc payload không còn khớp schema.
+The namespace and XML element name identify the message; replacing prefix `ord` with another prefix remains valid as long as the namespace URI stays intact. Conversely, changing `https://example.org/orders/v1` or `GetOrderRequest` can prevent the endpoint from matching or cause the payload to fail schema validation.
 
-**WSDL** mô tả dịch vụ ở cấp cao hơn XSD: phần `types` tham chiếu định nghĩa dữ liệu, còn các thành phần tương ứng định nghĩa thông điệp, operation, binding (ví dụ SOAP/HTTP) và endpoint mà client sẽ gọi. Một số dự án duy trì WSDL tĩnh như một tạo tác có phiên bản; Spring-WS cũng hỗ trợ cấu hình để tạo WSDL 1.1 từ XSD.
+**WSDL** describes the service at a higher level than XSD: the `types` section references data definitions, while corresponding sections define messages, operations, bindings (such as SOAP/HTTP), and the endpoint URL that clients invoke. Some projects maintain a static WSDL as a versioned artifact; Spring-WS also supports configuration to generate WSDL 1.1 from XSD.
 
-### 2.2. Endpoint Spring-WS làm việc với XML payload
+### 2.2. Spring-WS endpoints work with XML payloads
 
-Ví dụ sau giả định đã tạo các lớp `GetOrderRequest` và `GetOrderResponse` từ XSD thông qua công cụ JAXB và đã cấu hình marshalling phù hợp:
+The following example assumes `GetOrderRequest` and `GetOrderResponse` classes have been generated from the XSD via JAXB tooling and appropriate marshalling has been configured:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -137,15 +137,15 @@ public class OrderEndpoint {
 }
 ~~~
 
-Các annotation có ý nghĩa riêng:
+Each annotation has a specific purpose:
 
-- `@Endpoint`: đánh dấu thành phần xử lý thông điệp Spring-WS.
-- `@PayloadRoot`: chọn phương thức dựa trên **QName của phần tử gốc trong SOAP Body**, gồm namespace và local name.
-- `@RequestPayload` và `@ResponsePayload`: ánh xạ payload đầu vào/đầu ra; JAXB có thể biến XML thành đối tượng Java và ngược lại.
+- `@Endpoint`: marks a Spring-WS message-handling component.
+- `@PayloadRoot`: selects the method based on the **QName of the root element in the SOAP Body**, consisting of namespace and local name.
+- `@RequestPayload` and `@ResponsePayload`: bind incoming/outgoing payloads; JAXB can convert XML to Java objects and back.
 
-Endpoint không cần phân tích chuỗi XML bằng tay. Tuy nhiên, mã ví dụ chỉ là **một thành phần** của ứng dụng: muốn chạy còn cần servlet SOAP, JAXB marshaller, XSD/WSDL, cấu hình Bean và lớp `OrderService` thích hợp.
+The endpoint does not need to parse XML strings manually. However, this code snippet is only **one piece** of the application: running it also requires the SOAP servlet, JAXB marshaller, XSD/WSDL, bean configuration, and an appropriate `OrderService` class.
 
-Ví dụ cấu hình xuất WSDL động từ XSD:
+Example configuration exposing a dynamic WSDL from XSD:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -176,11 +176,11 @@ public class SoapContractConfig {
 }
 ~~~
 
-Giả sử `MessageDispatcherServlet` được ánh xạ tới `/ws/*` và XSD nằm trên classpath ở tên `orders.xsd`, tài liệu WSDL có thể được công bố tại `/ws/orders.wsdl`. Đường dẫn thực tế phụ thuộc cấu hình servlet và môi trường triển khai; **không nên xem URL ví dụ là mặc định cố định của Spring-WS**. Khi cung cấp API cho đối tác, cần quản lý ổn định cả nội dung WSDL lẫn địa chỉ dịch vụ.
+Assuming `MessageDispatcherServlet` is mapped to `/ws/*` and the XSD sits on the classpath as `orders.xsd`, the WSDL document can be published at `/ws/orders.wsdl`. The actual path depends on servlet configuration and deployment environment; **do not treat the example URL as a fixed Spring-WS default**. When providing APIs to partners, maintain stability for both the WSDL content and the service address.
 
-### 2.3. SOAP client dùng cùng hợp đồng
+### 2.3. SOAP clients use the same contract
 
-Phía client, Spring-WS cung cấp `WebServiceTemplate` để gửi/nhận SOAP, quản lý marshalling, transport và xử lý lỗi. Ví dụ khi `WebServiceTemplate` đã được cấu hình `Jaxb2Marshaller`:
+On the client side, Spring-WS provides `WebServiceTemplate` to send/receive SOAP messages and manage marshalling, transport, and error handling. Example once `WebServiceTemplate` has been configured with `Jaxb2Marshaller`:
 
 ~~~java
 GetOrderRequest request = new GetOrderRequest();
@@ -192,11 +192,11 @@ GetOrderResponse response = (GetOrderResponse) webServiceTemplate
 System.out.println(response.getStatus());
 ~~~
 
-Trong thực tế, một số dịch vụ SOAP 1.1 yêu cầu HTTP header `SOAPAction`; có thể cấu hình `SoapActionCallback` khi gửi. Client cũng cần đúng SOAP version, namespace, chứng chỉ, timeout và quy tắc xác thực. Không nên mặc định chỉ có JAXB là đủ để gọi được dịch vụ bên ngoài.
+In practice, some SOAP 1.1 services require the `SOAPAction` HTTP header; you can configure a `SoapActionCallback` when sending. The client also needs the correct SOAP version, namespace, certificates, timeouts, and authentication rules. Never assume JAXB alone is enough to call an external service.
 
-## 3. Spring-WS khác Spring MVC ở đâu?
+## 3. How does Spring-WS differ from Spring MVC?
 
-**Spring MVC được thiết kế quanh HTTP và mô hình controller.** Nó phù hợp để xử lý URL, phương thức HTTP, query parameter, path variable, header, request body, response body và các thao tác web. Một REST API thường được triển khai như sau:
+**Spring MVC is designed around HTTP and the controller model.** It is well suited for handling URLs, HTTP methods, query parameters, path variables, headers, request bodies, response bodies, and web operations. A REST API is commonly implemented as follows:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -220,7 +220,7 @@ public class OrderRestController {
 }
 ~~~
 
-Nếu client gọi `GET /api/orders/O-1024` và ứng dụng cấu hình chuyển đổi JSON, phản hồi có thể là:
+If a client calls `GET /api/orders/O-1024` and the application configures JSON conversion, the response can be:
 
 ~~~json
 {
@@ -229,22 +229,22 @@ Nếu client gọi `GET /api/orders/O-1024` và ứng dụng cấu hình chuyể
 }
 ~~~
 
-Ở ví dụ này, Spring MVC chọn handler theo **HTTP method + URL**. Spring-WS chọn endpoint theo **thông điệp SOAP**, thường từ QName trong Body. Dù cả hai đều có thể dùng HTTP và XML, cách mô hình hóa hợp đồng và xử lý thông điệp khác nhau:
+In this example, Spring MVC selects the handler by **HTTP method + URL**. Spring-WS selects the endpoint by **SOAP message**, typically from the Body QName. Although both can use HTTP and XML, their contract modeling and message processing differ:
 
-| Câu hỏi | Spring-WS | Spring MVC |
+| Question | Spring-WS | Spring MVC |
 | --- | --- | --- |
-| Tôi đang xử lý phần tử XML nào? | Thường dùng `@PayloadRoot` | Có thể tự phân tích XML hoặc map body, nhưng không mặc định theo SOAP Body |
-| Hợp đồng nào mô tả operation? | WSDL, dựa trên các message/type trong XSD | Thường mô tả endpoint HTTP; OpenAPI là lựa chọn phổ biến |
-| Cần SOAP Header / Fault / WS-Security? | Có mô hình và interceptor chuyên biệt | Phải tự bổ sung hoặc dùng một SOAP stack riêng |
-| Cần HTTP resource, query, cookie, status, content negotiation? | Không phải trọng tâm | Là khả năng cốt lõi |
+| Which XML element am I handling? | Typically uses `@PayloadRoot` | Can parse XML manually or bind bodies, but does not target the SOAP Body by default |
+| Which contract describes operations? | WSDL, built on messages/types in XSD | Usually describes HTTP endpoints; OpenAPI is a common choice |
+| Need SOAP Header / Fault / WS-Security? | Dedicated model and interceptors | Must build manually or adopt a separate SOAP stack |
+| Need HTTP resources, queries, cookies, statuses, content negotiation? | Not the focus | Core capability |
 
-**Không nên chỉ viết `@PostMapping` nhận chuỗi SOAP rồi gọi đó là giải pháp tương đương Spring-WS.** Cách xử lý thủ công có thể dùng cho trường hợp rất hẹp, nhưng các việc như kiểm tra SOAP Envelope, dispatch theo QName, tạo SOAP Fault, xử lý header và tiêu chuẩn WS-* sẽ nhanh chóng trở thành mã tự xây dựng khó duy trì.
+**Do not simply write a `@PostMapping` receiving a SOAP string and treat it as equivalent to Spring-WS.** Manual handling may work for very narrow cases, but validating SOAP Envelopes, dispatching by QName, generating SOAP Faults, handling headers, and supporting WS-* standards quickly become brittle custom code.
 
-Một ứng dụng Spring Boot có thể triển khai **cả hai**: chẳng hạn `/api/*` phục vụ HTTP API qua Spring MVC, còn `/ws/*` phục vụ SOAP qua Spring-WS. Cần cấu hình các servlet mapping và bảo mật tương ứng để tránh xung đột URL.
+A Spring Boot application can deploy **both**: for instance, `/api/*` serves HTTP APIs via Spring MVC, while `/ws/*` serves SOAP via Spring-WS. Configure servlet mappings and security accordingly to avoid URL conflicts.
 
-## 4. REST khác SOAP như thế nào?
+## 4. How does REST differ from SOAP?
 
-**REST** mô tả những ràng buộc kiến trúc như client–server, stateless, cacheability, layered system và **uniform interface**. Trong HTTP API thiết kế theo REST, ta thường thao tác trên **tài nguyên**:
+**REST** defines architectural constraints such as client–server, statelessness, cacheability, layered system, and **uniform interface**. In an HTTP API designed according to REST, you typically operate on **resources**:
 
 ~~~http
 GET /api/orders/O-1024 HTTP/1.1
@@ -252,110 +252,110 @@ Host: api.example.org
 Accept: application/json
 ~~~
 
-Tài nguyên là `/api/orders/O-1024`; `GET` mang ngữ nghĩa đọc và an toàn theo định nghĩa HTTP. Các thao tác thêm/cập nhật/xóa thường được mô hình hóa bằng `POST`, `PUT`, `PATCH`, `DELETE` đúng ngữ nghĩa. Caching và conditional request có thể tận dụng HTTP khi triển khai phù hợp; chúng không tự động xuất hiện chỉ vì API sử dụng JSON.
+The resource is `/api/orders/O-1024`; `GET` carries read and safe semantics as defined by HTTP. Create/update/delete operations are typically modeled with `POST`, `PUT`, `PATCH`, and `DELETE` preserving their semantics. Caching and conditional requests can leverage HTTP when implemented properly; they do not appear automatically just because an API uses JSON.
 
-**SOAP** quy định cấu trúc thông điệp với Envelope, Header và Body, cùng một mô hình Fault. Khi kết hợp WSDL, phía client có thể xác định operation và cấu trúc request/response theo hợp đồng. SOAP qua HTTP thường dùng `POST`, nhưng SOAP **không bị giới hạn về mặt khái niệm ở HTTP hoặc POST**; transport và binding cụ thể do dịch vụ quyết định.
+**SOAP** defines a message structure with Envelope, Header, and Body, along with a Fault model. Combined with WSDL, clients can determine operations and request/response structures from the contract. SOAP over HTTP commonly uses `POST`, yet SOAP is **not conceptually restricted to HTTP or POST**; the specific transport and binding are decided by the service.
 
-Ví dụ tương quan cùng một mục đích nghiệp vụ:
+Comparison for the same business goal:
 
-| Tìm trạng thái đơn hàng | HTTP API theo REST | Dịch vụ SOAP |
+| Finding order status | REST-style HTTP API | SOAP service |
 | --- | --- | --- |
-| Ý định | Đọc tài nguyên đơn hàng | Gọi operation `GetOrder` |
-| Dữ liệu đầu vào | ID trong URL | `GetOrderRequest` trong SOAP Body |
-| Phản hồi | Biểu diễn tài nguyên, thường JSON | `GetOrderResponse` trong SOAP Envelope |
-| Đặc tả | API docs/OpenAPI nếu có | XSD/WSDL thường là hợp đồng tích hợp |
-| Lỗi không tìm thấy | Có thể trả HTTP `404` cùng body lỗi | Có thể trả một SOAP Fault theo quy ước hợp đồng |
+| Intent | Read the order resource | Invoke the `GetOrder` operation |
+| Input data | ID in the URL | `GetOrderRequest` in the SOAP Body |
+| Response | Resource representation, typically JSON | `GetOrderResponse` in the SOAP Envelope |
+| Specification | API docs/OpenAPI if present | XSD/WSDL typically serves as the integration contract |
+| Not found error | May return HTTP `404` with an error body | May return a SOAP Fault per contract convention |
 
-Không nên diễn giải rằng **mọi API trả JSON đều REST**, hay **mọi HTTP API trả XML đều SOAP**. Điều quyết định là quy tắc giao tiếp và hợp đồng, không phải chỉ định dạng dữ liệu.
+Do not interpret **every API returning JSON as REST**, or **every HTTP API returning XML as SOAP**. What decides is the communication rules and contract, not just the data format.
 
-### SOAP Fault và HTTP status không thay thế cho nhau
+### SOAP Faults and HTTP status codes do not replace each other
 
-Với SOAP 1.1, một Fault có thể có dạng:
+In SOAP 1.1, a Fault can look like:
 
 ~~~xml
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
   <soapenv:Body>
     <soapenv:Fault>
       <faultcode>soapenv:Client</faultcode>
-      <faultstring>Order ID không hợp lệ</faultstring>
+      <faultstring>Invalid Order ID</faultstring>
     </soapenv:Fault>
   </soapenv:Body>
 </soapenv:Envelope>
 ~~~
 
-SOAP 1.2 có cấu trúc Fault khác, ví dụ `Code` và `Reason`. Ở binding HTTP, SOAP Fault thường đi cùng mã HTTP lỗi theo quy tắc binding, nhưng **mã HTTP không mô tả đầy đủ ý nghĩa lỗi SOAP**. Client SOAP phải đọc Fault trong Envelope thay vì chỉ nhìn `200` hay `500`.
+SOAP 1.2 has a different Fault structure, such as `Code` and `Reason`. Over an HTTP binding, a SOAP Fault usually accompanies an error HTTP status per binding rules, yet **the HTTP status code does not fully describe the SOAP error semantics**. SOAP clients must inspect the Fault inside the Envelope rather than looking only at `200` or `500`.
 
-Spring-WS hỗ trợ cơ chế xử lý exception và ánh xạ thành SOAP Fault, chẳng hạn `SoapFaultMappingExceptionResolver`. Quy ước thông điệp Fault, mã lỗi nghiệp vụ và mức chi tiết trả về cần được thống nhất với phía tiêu thụ dịch vụ; không đưa stack trace hoặc bí mật vào phản hồi.
+Spring-WS supports exception handling and mapping to SOAP Faults, such as `SoapFaultMappingExceptionResolver`. Fault message conventions, business error codes, and returned detail levels should be agreed upon with service consumers; never include stack traces or secrets in responses.
 
-## 5. Spring-WS khác WebSocket ở đâu?
+## 5. How does Spring-WS differ from WebSocket?
 
-Tên hai công nghệ đều chứa từ “WebSocket/WS” nhưng **“WS” trong Spring-WS là Web Services**, không phải WebSocket.
+Both names contain "WebSocket/WS", yet **"WS" in Spring-WS stands for Web Services**, not WebSocket.
 
-Khi client thiết lập WebSocket, hai bên thường bắt đầu bằng HTTP handshake rồi nâng cấp kết nối sang WebSocket (trường hợp triển khai WebSocket qua HTTP/1.1). Sau đó server có thể **chủ động đẩy** thông điệp về client mà không phải đợi một HTTP request mới. Ứng dụng Spring có thể dùng WebSocket trực tiếp hoặc sử dụng STOMP để tổ chức destination, subscription và message handler.
+When a client establishes a WebSocket, both sides usually start with an HTTP handshake and upgrade the connection to WebSocket (when deploying WebSocket over HTTP/1.1). Thereafter, the server can **proactively push** messages to the client without waiting for a new HTTP request. Spring applications can use WebSocket directly or use STOMP to organize destinations, subscriptions, and message handlers.
 
-Ví dụ bảng trạng thái đơn hàng ở trình duyệt:
+Example order status board in a browser:
 
-1. Trình duyệt gọi `GET /api/orders/O-1024` để đọc trạng thái hiện tại.
-2. Trình duyệt kết nối WebSocket đến `wss://app.example.org/updates` và subscribe theo kênh được cấp quyền.
-3. Khi trạng thái chuyển từ `PENDING` sang `CONFIRMED`, server gửi một message cập nhật.
-4. Người dùng thấy kết quả mới mà không cần liên tục polling HTTP.
+1. The browser calls `GET /api/orders/O-1024` to read the current status.
+2. The browser connects via WebSocket to `wss://app.example.org/updates` and subscribes to an authorized channel.
+3. When the status transitions from `PENDING` to `CONFIRMED`, the server pushes an update message.
+4. The user sees the new result without continuously polling over HTTP.
 
-Spring-WS không cung cấp cơ chế push WebSocket kiểu này chỉ vì tên có chữ “WS”. Ngược lại, WebSocket **không mặc định** có XSD, WSDL, SOAP Envelope, SOAP Fault hoặc WS-Security. Nếu muốn truyền thông điệp XML qua WebSocket, ứng dụng vẫn phải tự quy định định dạng và hợp đồng ở tầng ứng dụng.
+Spring-WS does not provide this kind of WebSocket push mechanism just because its name contains "WS". Conversely, WebSocket does **not by default** include XSD, WSDL, SOAP Envelopes, SOAP Faults, or WS-Security. If you want to send XML messages over WebSocket, the application still has to define its own format and contract at the application layer.
 
-| Nhu cầu | Spring-WS / SOAP | WebSocket |
+| Need | Spring-WS / SOAP | WebSocket |
 | --- | --- | --- |
-| Gửi yêu cầu nghiệp vụ và nhận kết quả theo hợp đồng WSDL | Rất phù hợp | Có thể tự xây dựng, nhưng không có sẵn ngữ nghĩa WSDL/SOAP |
-| Server gửi hàng loạt cập nhật độc lập về client | Không phải mục tiêu chính trong mô hình SOAP request/response phổ biến | Phù hợp nhờ kết nối hai chiều |
-| Tích hợp với đối tác bắt buộc ký SOAP message | Có các thành phần WS-Security chuyên dụng | Phải thiết kế cơ chế riêng nếu cần bảo mật mức thông điệp |
-| Duy trì kết nối lâu dài | Thường không cần | Thành phần cốt lõi của mô hình |
+| Send business requests and receive results per a WSDL contract | Well suited | Possible to build manually, but lacks built-in WSDL/SOAP semantics |
+| Server pushes bursts of independent updates to clients | Not the main target in the standard SOAP request/response model | Well suited thanks to bidirectional connections |
+| Integrate with partners requiring signed SOAP messages | Dedicated WS-Security components | Must design a custom mechanism if message-level security is needed |
+| Maintain long-lived connections | Usually unnecessary | Core part of the model |
 
-WebSocket cũng có chi phí vận hành riêng: quản lý kết nối, heartbeat, reconnect, phân quyền cho subscription, cân bằng tải và phân phối sự kiện giữa nhiều instance. **Chỉ chọn WebSocket nếu nhu cầu cập nhật chủ động hoặc hội thoại hai chiều thực sự tồn tại.**
+WebSocket also carries its own operational costs: connection management, heartbeats, reconnects, subscription authorization, load balancing, and distributing events across multiple instances. **Choose WebSocket only if proactive updates or bidirectional conversations genuinely exist.**
 
-## 6. Bảo mật và tính tương thích: nơi Spring-WS phát huy giá trị
+## 6. Security and interoperability: where Spring-WS shines
 
-Trong hệ thống tích hợp doanh nghiệp, bảo mật không dừng ở HTTPS. Cần phân biệt:
+In enterprise integrations, security does not stop at HTTPS. You must distinguish:
 
-- **TLS/HTTPS**: bảo vệ kênh truyền giữa hai điểm kết nối. Dữ liệu được giải mã tại các điểm kết thúc TLS; nếu thông điệp đi qua trung gian, bảo vệ kênh chưa chắc đáp ứng yêu cầu ký thông điệp từ đầu đến cuối.
-- **WS-Security**: đặt token, chữ ký số, thông tin mã hóa và dữ liệu bảo mật liên quan trong SOAP Header. Nó có thể bảo vệ tính toàn vẹn và nguồn gốc của những phần thông điệp đã ký, hoặc tính bí mật của những phần đã mã hóa theo chính sách đã thống nhất.
-- **Chứng chỉ**: có thể dùng trong TLS hai chiều (mTLS), ký/xác minh SOAP message hoặc mã hóa XML. Mục đích sử dụng, key store và trust store cần cấu hình đúng vai trò; có chứng chỉ chưa có nghĩa là WS-Security đã được áp dụng.
+- **TLS/HTTPS**: protects the transport channel between two connection endpoints. Data is decrypted at TLS termination points; if messages pass through intermediaries, channel protection may not satisfy end-to-end message signing requirements.
+- **WS-Security**: places tokens, digital signatures, encryption metadata, and related security elements inside the SOAP Header. It can protect the integrity and origin of signed message parts, or confidentiality of encrypted parts according to an agreed policy.
+- **Certificates**: can be used in mutual TLS (mTLS), SOAP message signing/verification, or XML encryption. Usage purpose, keystores, and truststores must be configured for their exact roles; having a certificate does not mean WS-Security is enabled.
 
-Spring-WS có `Wss4jSecurityInterceptor` để tích hợp các thao tác WS-Security được hỗ trợ, như xác minh chữ ký và xử lý UsernameToken, tùy cấu hình. Interceptor Spring-WS xử lý **thông điệp SOAP**; nó khác Servlet Filter hoặc Spring MVC `HandlerInterceptor` xử lý request web. Với hệ thống thật, cần xác minh các trường quan trọng nằm trong vùng được ký, giới hạn dữ liệu XML và chống replay khi chính sách yêu cầu.
+Spring-WS includes `Wss4jSecurityInterceptor` to integrate supported WS-Security operations, such as signature verification and UsernameToken processing, depending on configuration. Spring-WS interceptors process **SOAP messages**; they differ from Servlet Filters or Spring MVC `HandlerInterceptor`s that handle web requests. In real systems, verify that critical fields lie within the signed scope, enforce XML size limits, and guard against replay when policy requires.
 
-XML có các rủi ro đặc trưng: dữ liệu ngoài mong đợi, tải tài nguyên bên ngoài (XXE nếu parser cấu hình thiếu an toàn), entity expansion, XML payload quá lớn, namespace sai, dữ liệu không đúng schema và chữ ký không hợp lệ. Dùng thư viện đã cập nhật, cấu hình parser an toàn, giới hạn kích thước và xác thực schema/WS-Security theo hợp đồng.
+XML carries characteristic risks: unexpected data, external resource loading (XXE if parsers are insecurely configured), entity expansion, oversized XML payloads, wrong namespaces, schema-invalid data, and invalid signatures. Use updated libraries, configure parsers securely, enforce size limits, and validate schemas/WS-Security against the contract.
 
-### Tương thích giữa các nền tảng
+### Cross-platform interoperability
 
-Một dịch vụ SOAP có thể được tiêu thụ bởi Java, .NET hoặc các sản phẩm ESB. Để tương thích, phải kiểm tra **thông điệp trên dây**, không chỉ kiểm thử phương thức Java:
+A SOAP service may be consumed by Java, .NET, or ESB products. For interoperability, you must inspect **messages on the wire**, not only test Java methods:
 
-| Phần cần đối chiếu | Lỗi thường gặp |
+| Area to verify | Common failure |
 | --- | --- |
-| Namespace, thứ tự và số lần xuất hiện của element trong XSD | JAXB marshal được nhưng đối tác từ chối vì sai schema |
-| WSDL, `soap:binding`, operation, endpoint address | Client sinh từ WSDL gọi sai operation hoặc URL |
-| SOAP 1.1 so với SOAP 1.2 | Envelope namespace và `Content-Type`/SOAP action không khớp |
-| Kiểu dữ liệu, ngày giờ, timezone, null/optional | Giá trị hợp lệ ở Java nhưng bị diễn giải sai ở hệ khác |
-| SOAP Fault và lỗi nghiệp vụ | Client không phân biệt được lỗi dữ liệu, lỗi xác thực và lỗi server |
-| Chữ ký, chứng chỉ, encryption, timestamp | Chữ ký không xác minh được hoặc bị từ chối do chính sách bảo mật |
-| Attachment/MTOM nếu có | Payload lớn hoặc tệp đính kèm không khớp binding |
+| Namespace, element order, and cardinality in XSD | JAXB marshals fine, but partner rejects due to schema error |
+| WSDL, `soap:binding`, operations, endpoint address | Client generated from WSDL calls wrong operation or URL |
+| SOAP 1.1 vs. SOAP 1.2 | Envelope namespace and `Content-Type`/SOAP action mismatch |
+| Data types, date/time, timezone, null/optional | Value valid in Java yet misinterpreted by another system |
+| SOAP Faults and business errors | Client cannot tell data errors, auth errors, and server errors apart |
+| Signatures, certificates, encryption, timestamps | Signature fails verification or is rejected by security policy |
+| Attachments/MTOM if present | Large payloads or attachments mismatch binding |
 
-Lưu ý phiên bản: các dự án sử dụng Spring Framework 6 / Spring Boot 3 thường làm việc với hệ namespace **`jakarta.xml.bind`**; mã và thư viện cũ có thể còn dùng **`javax.xml.bind`**. Khi sinh JAXB classes từ XSD, phải chọn phiên bản công cụ/phụ thuộc tương thích với runtime; không sửa XSD chỉ để che lỗi lệch phiên bản Java.
+Version note: projects using Spring Framework 6 / Spring Boot 3 typically work with the **`jakarta.xml.bind`** namespace; older code and libraries may still use **`javax.xml.bind`**. When generating JAXB classes from XSD, choose tool/dependency versions compatible with the runtime; never modify the XSD just to hide a Java version mismatch.
 
-## 7. Chọn công nghệ dựa trên hợp đồng và luồng trao đổi
+## 7. Choosing technologies based on contracts and exchange flows
 
-### Tình huống A — Kết nối core banking hoặc bảo hiểm có WSDL
+### Scenario A — Connecting to core banking or insurance systems with a WSDL
 
-Đối tác cung cấp WSDL/XSD cố định, yêu cầu thao tác `SubmitPayment` và dùng WS-Security để ký thông điệp. **Chọn Spring-WS cho lớp tích hợp SOAP**, vì endpoint/client cần tuân thủ namespace, SOAP Header, Fault và chính sách ký. Bên trong ứng dụng vẫn có thể dùng service Java thông thường để xử lý nghiệp vụ.
+The partner supplies a fixed WSDL/XSD, requires the `SubmitPayment` operation, and uses WS-Security to sign messages. **Choose Spring-WS for the SOAP integration layer**, because the endpoint/client must comply with namespaces, SOAP Headers, Faults, and signing policies. Inside the application, you can still use plain Java services for business logic.
 
-### Tình huống B — API quản lý đơn hàng cho ứng dụng di động
+### Scenario B — Order management API for mobile apps
 
-Client cần đọc danh sách, tạo và cập nhật tài nguyên đơn hàng qua HTTP; không có yêu cầu WSDL hoặc WS-Security. **Spring MVC với thiết kế HTTP API theo REST** thường dễ triển khai, quản lý status, caching và công cụ API hơn. Nếu hệ thống đang dùng Spring WebFlux, REST API cũng có thể được triển khai ở đó; REST không ràng buộc vào Spring MVC.
+Clients need to list, create, and update order resources over HTTP; there are no WSDL or WS-Security requirements. **Spring MVC with a REST-style HTTP API** is usually easier for implementation, status management, caching, and API tooling. If the system uses Spring WebFlux, REST APIs can also be implemented there; REST is not tied to Spring MVC.
 
-### Tình huống C — Giao diện cần thông báo liên tục
+### Scenario C — UI requiring continuous notifications
 
-Nhân viên vận hành mở dashboard, cần nhận thông báo ngay khi trạng thái thanh toán thay đổi. **WebSocket** thích hợp cho kênh cập nhật. Ứng dụng có thể vẫn dùng Spring MVC để lấy dữ liệu ban đầu và Spring-WS để giao tiếp với một hệ thống thanh toán bên ngoài.
+Operations staff keep a dashboard open and need instant notifications when payment statuses change. **WebSocket** fits the update channel. The application can still use Spring MVC to fetch initial data and Spring-WS to communicate with an external payment system.
 
-### Tình huống D — Một hệ thống cần cả ba
+### Scenario D — One system needing all three
 
-Không có yêu cầu phải chọn duy nhất một công nghệ. Kiến trúc có thể là:
+There is no requirement to pick a single technology. The architecture can look like:
 
 ~~~mermaid
 flowchart LR
@@ -364,39 +364,39 @@ flowchart LR
     M --> S["Application service"]
     W --> S
     S --> C["Spring-WS client<br/>WebServiceTemplate"]
-    C <-->|SOAP + WSDL + WS-Security| P["Đối tác doanh nghiệp"]
+    C <-->|SOAP + WSDL + WS-Security| P["Enterprise partner"]
 ~~~
 
-Ở thiết kế này, **service nghiệp vụ được dùng chung**, còn từng adapter chịu trách nhiệm giao thức riêng. Tránh để đối tượng JAXB sinh từ XSD trở thành mô hình dữ liệu công khai của mọi REST API hoặc thông điệp WebSocket; việc tách DTO/API model giúp giảm ảnh hưởng khi hợp đồng SOAP thay đổi.
+In this design, **the business service is shared**, while each adapter handles its own protocol. Avoid letting JAXB objects generated from XSD become the public data model of every REST API or WebSocket message; separating DTO/API models limits the blast radius when the SOAP contract changes.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Misconceptions to avoid
 
-1. **“Spring-WS là cách gọi khác của Spring WebSocket.”** Sai. Spring-WS phục vụ SOAP Web Services; WebSocket là giao thức cho kết nối hai chiều.
-2. **“Spring MVC không đọc được XML.”** Sai. Spring MVC có thể xử lý XML nếu có converter/serializer phù hợp; nó chỉ không tự đảm nhận toàn bộ ngữ nghĩa SOAP như Spring-WS.
-3. **“Cứ dùng POST và trả JSON là REST.”** Chưa đủ. Thiết kế REST phải quan tâm tài nguyên, uniform interface và ngữ nghĩa HTTP.
-4. **“WSDL và XSD chỉ cần viết cho có rồi sửa endpoint tùy ý.”** Sai trong tích hợp contract-first. Hợp đồng là giao diện bên ngoài, cần quản lý phiên bản và kiểm tra tương thích.
-5. **“Bật HTTPS nghĩa là đã đáp ứng WS-Security.”** Sai. HTTPS và WS-Security bảo vệ ở các tầng khác nhau; yêu cầu chữ ký SOAP message cần xử lý riêng.
-6. **“SOAP Fault chỉ là HTTP 500.”** Không chính xác. SOAP Fault có cấu trúc riêng; client phải đọc fault detail và phân biệt SOAP 1.1/1.2 cùng binding đang dùng.
-7. **“Test xanh với JAXB tức là tích hợp chắc chắn chạy.”** Chưa đủ. Vẫn cần thử WSDL, schema, SOAP version, message headers, bảo mật, chứng chỉ và client của đối tác.
+1. **"Spring-WS is another name for Spring WebSocket."** False. Spring-WS serves SOAP Web Services; WebSocket is a protocol for bidirectional connections.
+2. **"Spring MVC cannot read XML."** False. Spring MVC can process XML given appropriate converters/serializers; it just does not take on full SOAP semantics like Spring-WS does.
+3. **"Using POST and returning JSON makes it REST."** Insufficient. REST design must address resources, uniform interface, and HTTP semantics.
+4. **"WSDL and XSD are just boilerplate, and endpoints can be changed freely."** False in contract-first integration. The contract is the external interface and requires versioning and compatibility checks.
+5. **"Enabling HTTPS satisfies WS-Security."** False. HTTPS and WS-Security protect different layers; SOAP message signing requires dedicated handling.
+6. **"A SOAP Fault is just an HTTP 500."** Inaccurate. SOAP Faults have their own structure; clients must read fault details and distinguish SOAP 1.1/1.2 and active bindings.
+7. **"Green JAXB tests mean the integration definitely works."** Insufficient. You still must test the WSDL, schema, SOAP version, message headers, security, certificates, and the partner's client.
 
-## 9. Kiểm thử theo đúng lớp giao tiếp
+## 9. Testing at the right communication layer
 
-**Với Spring-WS**, nên kiểm thử ít nhất bốn tầng:
+**For Spring-WS**, you should test at least four layers:
 
-1. **Contract**: kiểm tra XSD/WSDL được công bố đúng; payload mẫu hợp lệ, namespace và cardinality chính xác.
-2. **Endpoint**: dùng `MockWebServiceClient` để gửi request SOAP giả lập và đối chiếu payload, SOAP Fault hoặc header của phản hồi.
-3. **SOAP client**: dùng `MockWebServiceServer` để kiểm tra `WebServiceTemplate` gửi đúng XML, SOAPAction và xử lý phản hồi/Fault.
-4. **Interoperability**: gọi thử bằng công cụ hoặc client thực tế của đối tác, gồm các trường hợp thành công, lỗi nghiệp vụ, chữ ký sai, chứng chỉ hết hạn, timeout và phiên bản SOAP không khớp.
+1. **Contract**: verify the published XSD/WSDL; sample payloads are valid with accurate namespaces and cardinality.
+2. **Endpoint**: use `MockWebServiceClient` to send simulated SOAP requests and assert response payloads, SOAP Faults, or headers.
+3. **SOAP client**: use `MockWebServiceServer` to verify `WebServiceTemplate` sends the expected XML and SOAPAction and handles responses/Faults properly.
+4. **Interoperability**: test with actual partner tools or clients, covering success, business errors, invalid signatures, expired certificates, timeouts, and mismatched SOAP versions.
 
-Với **Spring MVC**, có thể kiểm tra routing, validation, serialization và HTTP status bằng `MockMvc` hoặc integration test. Với **WebSocket**, cần kiểm tra handshake, xác thực, subscription, thứ tự thông điệp (nếu ứng dụng yêu cầu), reconnect và hành vi khi mất kết nối. Bộ test của từng công nghệ phản ánh khác biệt về **giao thức và hợp đồng**; không nên dùng duy nhất unit test service Java để thay thế.
+With **Spring MVC**, you can test routing, validation, serialization, and HTTP statuses using `MockMvc` or integration tests. With **WebSocket**, verify handshakes, authentication, subscriptions, message ordering (if required by the app), reconnects, and disconnect behavior. Each technology's test suite reflects differences in **protocol and contract**; never rely solely on Java service unit tests as a substitute.
 
-## 10. Cách ra quyết định nhanh trong dự án
+## 10. Quick decision guide for projects
 
-Hãy bắt đầu từ **đặc tả mà hệ thống bên ngoài yêu cầu**:
+Start from **the specification required by external systems**:
 
-- Nếu phải trao đổi **SOAP Envelope theo WSDL/XSD**, đặc biệt có SOAP Fault, WS-Security hoặc yêu cầu tương thích Java–.NET/ESB: đánh giá **Spring-WS**.
-- Nếu xây dựng **HTTP API tài nguyên** cho trình duyệt, mobile hoặc microservice: cân nhắc **REST** và triển khai bằng **Spring MVC** hoặc framework HTTP phù hợp.
-- Nếu cần **client và server gửi cập nhật hai chiều qua kết nối lâu dài**: cân nhắc **WebSocket** (có thể đi kèm STOMP).
-- Nếu một sản phẩm cần nhiều kênh giao tiếp: cho phép **Spring-WS, Spring MVC và WebSocket cùng tồn tại**, nhưng phân định rõ endpoint URL, mô hình dữ liệu, xác thực và kiểm thử cho từng kênh.
+- If you must exchange **SOAP Envelopes defined by WSDL/XSD**, especially with SOAP Faults, WS-Security, or Java–.NET/ESB interoperability requirements: evaluate **Spring-WS**.
+- If you are building **resource-oriented HTTP APIs** for browsers, mobile apps, or microservices: consider **REST** and implement with **Spring MVC** or an appropriate HTTP framework.
+- If you need **client and server to push bidirectional updates over a long-lived connection**: consider **WebSocket** (optionally with STOMP).
+- If one product needs multiple communication channels: allow **Spring-WS, Spring MVC, and WebSocket to coexist**, while clearly separating endpoint URLs, data models, authentication, and tests for each channel.
 
-**Kết luận:** Spring-WS nổi bật khi trách nhiệm chính là **tuân thủ và vận hành hợp đồng SOAP contract-first**; Spring MVC xử lý HTTP web/API; REST định hướng cách thiết kế giao diện tài nguyên; WebSocket phục vụ trao đổi hai chiều liên tục. Chọn đúng theo yêu cầu giao tiếp sẽ giúp tránh viết lại những cơ chế giao thức vốn đã được framework hỗ trợ, đồng thời giữ tích hợp doanh nghiệp ổn định khi hai phía phát triển độc lập.
+**Conclusion:** Spring-WS excels when the primary responsibility is **enforcing and operating contract-first SOAP contracts**; Spring MVC handles HTTP web/APIs; REST guides resource-interface design; and WebSocket serves continuous bidirectional exchanges. Choosing according to actual communication requirements avoids reimplementing protocol mechanics already supported by frameworks and keeps enterprise integrations stable as both sides evolve independently.

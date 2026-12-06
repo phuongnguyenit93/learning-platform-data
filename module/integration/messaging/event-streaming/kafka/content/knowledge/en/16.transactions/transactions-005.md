@@ -1,45 +1,45 @@
-# sendOffsetsToTransaction trong luồng đọc, xử lý và ghi lại Kafka
+# sendOffsetsToTransaction in Read-Process-Write Kafka Flows
 
-Một ứng dụng Kafka thường đọc event từ topic đầu vào, biến đổi dữ liệu rồi ghi kết quả sang topic khác. Nếu producer ghi output thành công nhưng consumer offset chưa được commit, ứng dụng có thể đọc lại input và ghi output trùng. Nếu commit offset trước rồi ghi output thất bại, event có thể bị bỏ qua.
+A Kafka application often reads events from an input topic, transforms the data, and writes results to another topic. If the producer writes output successfully but the consumer offset has not been committed, the application can re-read input and write duplicate output. If offsets are committed first and writing output fails, events can be skipped.
 
-Kafka transaction giải quyết khoảng hở này bằng cách đưa **output records và offset của input consumer vào cùng một transaction**. API `sendOffsetsToTransaction()` là bước đăng ký offset vào transaction đang mở. Khi transaction commit, output và offset cùng được commit; khi transaction abort, cả hai cùng không được xem là đã commit.
+Kafka transactions close this gap by putting **output records and input consumer offsets into the same transaction**. The `sendOffsetsToTransaction()` API is the step that registers offsets into the open transaction. When the transaction commits, both output and offsets commit together; when the transaction aborts, neither is considered committed.
 
-## 1. Vấn đề khi chỉ commit offset thông thường
+## 1. The problem with ordinary offset commits
 
-Giả sử service đọc từ `orders`, tính phí và ghi kết quả vào `order-fees`.
+Suppose a service reads from `orders`, calculates fees, and writes results to `order-fees`.
 
-Nếu ứng dụng thực hiện hai thao tác độc lập:
+If the application performs two independent operations:
 
-1. Gửi kết quả sang `order-fees`.
-2. Gọi `consumer.commitSync()` để commit offset input.
+1. Send results to `order-fees`.
+2. Call `consumer.commitSync()` to commit input offsets.
 
-Một sự cố có thể xảy ra giữa hai thao tác:
+A failure can occur between the two operations:
 
-- Output đã được ghi nhưng offset chưa commit: input được đọc lại và output có thể bị ghi lần nữa.
-- Offset đã commit nhưng output chưa được ghi: input bị bỏ qua khi consumer tiếp tục.
+- Output has been written but offsets are not committed: input is re-read and output may be written a second time.
+- Offsets are committed before output is written: output fails while the input has already been skipped when the consumer resumes.
 
 ~~~mermaid
 flowchart TD
-    A["Consumer đọc input offset 120"] --> B["Transform event"]
-    B --> C["Ghi output topic"]
-    C --> D{"Process gặp sự cố?"}
-    D -->|"Trước commit offset"| E["Input được đọc lại<br/>Output có thể trùng"]
-    D -->|"Commit offset trước output"| F["Output thất bại<br/>Input đã bị bỏ qua"]
+    A["Consumer reads input offset 120"] --> B["Transform event"]
+    B --> C["Write output topic"]
+    C --> D{"Process encounters failure?"}
+    D -->|"Before offset commit"| E["Input is re-read<br/>Output may duplicate"]
+    D -->|"Commit offset before output"| F["Output fails<br/>Input was skipped"]
 ~~~
 
-Đây là vấn đề dual-write giữa output Kafka và offset consumer. Gọi hai API riêng biệt không làm chúng trở thành một thao tác nguyên tử.
+This is the dual-write problem between Kafka output and consumer offsets. Calling two separate APIs does not make them an atomic operation.
 
-## 2. sendOffsetsToTransaction giải quyết điều gì?
+## 2. What does sendOffsetsToTransaction solve?
 
-`sendOffsetsToTransaction()` thêm tiến độ đọc của consumer vào transaction của producer. Ứng dụng thực hiện:
+`sendOffsetsToTransaction()` adds the consumer's reading progress into the producer's transaction. The application performs:
 
-1. Đọc record từ input topic.
-2. Bắt đầu producer transaction.
-3. Ghi các record đã transform vào output topic.
-4. Gọi `sendOffsetsToTransaction()` với offset tiếp theo cần đọc của từng partition và metadata của consumer group.
-5. Commit transaction.
+1. Read records from the input topic.
+2. Begin a producer transaction.
+3. Write transformed records to the output topic.
+4. Call `sendOffsetsToTransaction()` with the next offset to read for each partition and consumer group metadata.
+5. Commit the transaction.
 
-Kafka phối hợp transaction coordinator và group coordinator để output records cùng consumer offsets thuộc một transaction. Khi commit thành công, cả hai phía được ghi nhận. Khi abort, output transactional không được consumer `read_committed` nhìn thấy và input offsets không tiến lên.
+Kafka coordinates the transaction coordinator and group coordinator so output records and consumer offsets belong to a single transaction. When commit succeeds, both sides are recorded. When aborted, transactional output is not seen by `read_committed` consumers and input offsets do not advance.
 
 ~~~mermaid
 sequenceDiagram
@@ -62,50 +62,50 @@ sequenceDiagram
     TC-->>P: Transaction committed
 ~~~
 
-Điểm cốt lõi: offset được gửi vào transaction phải là **offset tiếp theo cần đọc**, không phải offset cuối cùng vừa xử lý.
+Key point: the offset sent into the transaction must be the **next offset to read**, not the last processed offset.
 
-## 3. Phân biệt các API liên quan
+## 3. Distinguishing related APIs
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `producer.beginTransaction()` | Bắt đầu transaction mới |
-| `producer.send(record)` | Gửi output record trong transaction hiện tại |
-| `producer.sendOffsetsToTransaction(offsets, groupMetadata)` | Đăng ký offset input của consumer group vào transaction |
-| `producer.commitTransaction()` | Commit output và offset trong cùng transaction |
-| `producer.abortTransaction()` | Abort transaction, loại bỏ kết quả transactional chưa commit |
-| `consumer.commitSync()` | Commit offset độc lập qua consumer; không dùng để thay thế sendOffsetsToTransaction trong luồng EOS |
+| `producer.beginTransaction()` | Starts a new transaction |
+| `producer.send(record)` | Sends an output record in the current transaction |
+| `producer.sendOffsetsToTransaction(offsets, groupMetadata)` | Registers consumer group input offsets into the transaction |
+| `producer.commitTransaction()` | Commits output and offsets in the same transaction |
+| `producer.abortTransaction()` | Aborts the transaction, discarding uncommitted transactional results |
+| `consumer.commitSync()` | Commits offsets independently via the consumer; not used to replace `sendOffsetsToTransaction` in EOS flows |
 
-Không gọi `consumer.commitSync()` cho cùng batch sau khi đã dùng `sendOffsetsToTransaction()`. Làm như vậy tạo một đường commit riêng bên ngoài transaction và phá vỡ tính nguyên tử mà luồng đang cần.
+Do not call `consumer.commitSync()` for the same batch after using `sendOffsetsToTransaction()`. Doing so creates a separate commit path outside the transaction and breaks the atomicity the flow requires.
 
-Consumer phải tắt auto commit:
+The consumer must disable auto commit:
 
 ~~~properties
 enable.auto.commit=false
 ~~~
 
-Nếu auto commit vẫn bật, consumer có thể commit input offset độc lập trong lúc producer transaction chưa hoàn tất.
+If auto commit remains enabled, the consumer can commit input offsets independently while the producer transaction is not yet complete.
 
-## 4. Tính offset tiếp theo cho từng partition
+## 4. Calculating the next offset for each partition
 
-Kafka quản lý offset riêng cho từng partition. Khi đưa offset vào transaction, ứng dụng phải gửi vị trí tiếp theo cần đọc.
+Kafka manages offsets per partition. When adding offsets to a transaction, the application must send the next position to read.
 
-Ví dụ batch nhận được:
+Example received batch:
 
-| Topic-partition | Record đã xử lý | Offset cần gửi vào transaction |
+| Topic-partition | Processed records | Offset to send to transaction |
 |---|---|---:|
 | `orders-0` | 120, 121, 122 | 123 |
 | `orders-1` | 45, 46 | 47 |
 | `orders-2` | 90 | 91 |
 
-Công thức:
+Formula:
 
 `committed offset = last successfully processed offset + 1`
 
-Không gửi offset cuối cùng đã xử lý. Nếu gửi 122 thay vì 123, consumer sẽ đọc lại record offset 122 sau lần khởi động tiếp theo.
+Do not send the last processed offset. If you send 122 instead of 123, the consumer will re-read record offset 122 on the next startup.
 
-### 4.1. Xây dựng map offset
+### 4.1. Building the offset map
 
-Với batch được xử lý tuần tự và toàn bộ record trong batch đều thành công, có thể lấy offset lớn nhất đã xử lý của mỗi partition rồi cộng một:
+When a batch is processed sequentially and every record in the batch succeeds, you can take the highest processed offset per partition and add one:
 
 ~~~java
 Map<TopicPartition, OffsetAndMetadata> offsetsForTransaction(
@@ -137,13 +137,13 @@ Map<TopicPartition, OffsetAndMetadata> offsetsForTransaction(
 }
 ~~~
 
-Cách tính này chỉ an toàn khi mọi record trong batch đến offset cao nhất của mỗi partition đã được xử lý thành công. Nếu xử lý song song và offset 122 hoàn thành trước offset 121, không được commit 123 khi 121 chưa xong. Khi đó phải theo dõi offset liên tục đã hoàn tất cho từng partition.
+This calculation is only safe when every record in the batch up to each partition's highest offset has been processed successfully. If processing in parallel and offset 122 finishes before offset 121, you must not commit 123 while 121 is unfinished. In that case, you must track the contiguous completed offset for each partition.
 
-Offset có thể không liên tiếp do compaction hoặc control records; dùng offset thực tế của record cuối cùng đã xử lý cộng một, không tự giả định batch luôn bắt đầu ở một offset liền kề.
+Offsets may be non-contiguous due to compaction or control records; use the actual offset of the last processed record plus one, rather than assuming batches always start at adjacent offsets.
 
-## 5. ConsumerGroupMetadata và vì sao cần truyền metadata group
+## 5. ConsumerGroupMetadata and why group metadata must be passed
 
-API hiện đại có dạng:
+The modern API has the form:
 
 ~~~java
 producer.sendOffsetsToTransaction(
@@ -152,15 +152,15 @@ producer.sendOffsetsToTransaction(
 );
 ~~~
 
-`consumer.groupMetadata()` cung cấp metadata của consumer group, gồm các thông tin như group ID, generation/member identity và static member identity nếu có. Metadata này giúp broker xác nhận offset đang được commit bởi đúng generation/member còn hợp lệ.
+`consumer.groupMetadata()` provides consumer group metadata, including information such as group ID, generation/member identity, and static member identity if configured. This metadata helps the broker verify that offsets are being committed by a still-valid generation/member.
 
-Không nên chỉ truyền một chuỗi `group.id` khi có thể dùng API nhận `ConsumerGroupMetadata`. Nếu group đã rebalance và consumer không còn quyền commit offset cho generation cũ, broker có thể từ chối thao tác thay vì chấp nhận offset của member đã mất assignment.
+Avoid passing only a `group.id` string when the overload accepting `ConsumerGroupMetadata` is available. If the group has rebalanced and the consumer no longer holds permission to commit offsets for the old generation, the broker can reject the operation instead of accepting offsets from a member that lost its assignment.
 
-Một số phiên bản Kafka client cũ có overload nhận `groupId`. Khi phát triển mới, ưu tiên overload nhận `ConsumerGroupMetadata` nếu phiên bản client hỗ trợ. Kiểm tra API của dependency `kafka-clients` thực tế trước khi áp dụng.
+Older Kafka client versions have an overload taking `groupId`. For new development, prefer the overload accepting `ConsumerGroupMetadata` if your client version supports it. Check the API of your actual `kafka-clients` dependency before applying.
 
-## 6. Cấu hình consumer và transactional producer
+## 6. Consumer and transactional producer configuration
 
-Ví dụ cấu hình consumer:
+Example consumer configuration:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -172,7 +172,7 @@ value.deserializer=org.apache.kafka.common.serialization.StringDeserializer
 max.poll.records=100
 ~~~
 
-Ví dụ cấu hình producer:
+Example producer configuration:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -184,20 +184,20 @@ value.serializer=org.apache.kafka.common.serialization.StringSerializer
 transaction.timeout.ms=60000
 ~~~
 
-Các điểm cần lưu ý:
+Key points to note:
 
-- `transactional.id` là định danh ổn định cho logical transactional producer instance và phải duy nhất giữa các instance hoạt động đồng thời.
-- Khi cùng logical instance khởi động lại, có thể dùng lại transactional ID để producer mới fence instance cũ.
-- Không dùng chung một transactional ID cho nhiều replica chạy đồng thời.
-- Producer transaction bật idempotence; các điều kiện cấu hình liên quan như `acks=all` được yêu cầu.
-- `transaction.timeout.ms` phải đủ cho thời gian xử lý batch, gửi output và commit; broker giới hạn giá trị tối đa qua `transaction.max.timeout.ms`.
-- `isolation.level=read_committed` giúp consumer chỉ đọc output thuộc transaction đã commit. Nếu input topic cũng chứa dữ liệu transactional và ứng dụng không muốn xử lý dữ liệu đã abort, cũng cần đọc input với `read_committed`.
+- `transactional.id` is a stable identifier for a logical transactional producer instance and must be unique among concurrently active instances.
+- When the same logical instance restarts, the transactional ID can be reused so the new producer fences the old instance.
+- Do not share one transactional ID across multiple concurrently running replicas.
+- Transactional producers enable idempotence; related configuration conditions such as `acks=all` are required.
+- `transaction.timeout.ms` must cover batch processing, output sending, and commit time; brokers enforce a maximum limit via `transaction.max.timeout.ms`.
+- `isolation.level=read_committed` ensures consumers only read output belonging to committed transactions. If the input topic also contains transactional data and the application must not process aborted data, read input with `read_committed` as well.
 
-Giá trị trên là ví dụ cho lab, không phải cấu hình tối ưu cho mọi workload.
+The values above are lab examples, not optimal settings for every workload.
 
-## 7. Ví dụ Java: consume-transform-produce nguyên tử
+## 7. Java example: atomic consume-transform-produce
 
-Ví dụ sau đọc một batch từ `orders`, chuyển thành record cho `order-fees`, đưa offset input vào transaction rồi commit.
+The following example reads a batch from `orders`, transforms it into records for `order-fees`, adds input offsets to the transaction, and then commits.
 
 ~~~java
 import java.time.Duration;
@@ -370,42 +370,42 @@ public class OrderFeeProcessor {
 }
 ~~~
 
-Đây là skeleton minh họa. Trong service thực tế cần bổ sung shutdown có kiểm soát, logging, metric, retry/fatal exception handling và xử lý rebalance. Vòng lặp mẫu ném lỗi ra ngoài để process dừng khi transaction thất bại; không nên tự động tiếp tục với cùng producer sau mọi loại exception.
+This is an illustrative skeleton. In a real service, add controlled shutdown, logging, metrics, retry/fatal exception handling, and rebalance handling. The sample loop throws exceptions outward to stop the process when a transaction fails; you should not automatically continue with the same producer after every kind of exception.
 
-### 7.1. Trình tự trong mỗi batch
+### 7.1. Sequence within each batch
 
-| Bước | Hành động | Ý nghĩa |
+| Step | Action | Meaning |
 |---:|---|---|
-| 1 | `consumer.poll()` | Lấy batch input |
-| 2 | `producer.beginTransaction()` | Mở transaction |
-| 3 | `producer.send(output)` | Gửi output record vào transaction |
-| 4 | Tính offset tiếp theo theo partition | Chuẩn bị checkpoint input |
-| 5 | `sendOffsetsToTransaction()` | Đưa checkpoint vào transaction |
-| 6 | `commitTransaction()` | Commit output và offset cùng nhau |
+| 1 | `consumer.poll()` | Fetch input batch |
+| 2 | `producer.beginTransaction()` | Open transaction |
+| 3 | `producer.send(output)` | Send output records into the transaction |
+| 4 | Compute next offset per partition | Prepare input checkpoint |
+| 5 | `sendOffsetsToTransaction()` | Add checkpoint into the transaction |
+| 6 | `commitTransaction()` | Commit output and offsets together |
 
-`send()` là bất đồng bộ. `commitTransaction()` sẽ flush các record đang chờ và chờ kết quả cần thiết trước khi hoàn tất transaction. Nếu muốn phát hiện lỗi gửi sớm hơn trong ví dụ đơn giản, có thể chờ Future của từng send, nhưng chờ từng record sẽ giảm khả năng batching và throughput.
+`send()` is asynchronous. `commitTransaction()` flushes pending records and waits for required results before completing the transaction. If you want to detect send errors earlier in a simple example, you can wait on each send's `Future`, though waiting per record reduces batching and throughput.
 
-## 8. Điều gì xảy ra khi transaction commit hoặc abort?
+## 8. What happens when a transaction commits or aborts?
 
-### 8.1. Commit thành công
+### 8.1. Commit succeeds
 
-Khi `commitTransaction()` thành công:
+When `commitTransaction()` succeeds:
 
-- Output records được commit.
-- Input offsets được commit trong cùng transaction.
-- Consumer group tiếp tục từ offset kế tiếp.
-- Consumer output với `read_committed` có thể nhìn thấy output records.
+- Output records are committed.
+- Input offsets are committed in the same transaction.
+- The consumer group continues from the next offset.
+- Output consumers with `read_committed` can see the output records.
 
-### 8.2. Abort hoặc lỗi trước commit
+### 8.2. Abort or failure before commit
 
-Khi transaction bị abort:
+When the transaction is aborted:
 
-- Output records thuộc transaction không hiển thị với consumer `read_committed`.
-- Input offsets không được commit bởi transaction đó.
-- Consumer có thể đọc lại input sau khi group tiếp tục.
-- Ứng dụng có thể chạy lại transform trong transaction mới.
+- Output records belonging to the transaction are not visible to `read_committed` consumers.
+- Input offsets are not committed by that transaction.
+- The consumer can re-read the input after the group resumes.
+- The application can rerun the transformation in a new transaction.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
@@ -419,104 +419,104 @@ flowchart TD
     H --> I["Input can be processed again"]
 ~~~
 
-Consumer dùng `read_uncommitted` có thể nhìn thấy record transactional chưa commit hoặc đã abort. Vì vậy, các consumer downstream cần dựa vào transaction semantics nên cấu hình `isolation.level=read_committed`.
+Consumers using `read_uncommitted` can see uncommitted or aborted transactional records. Therefore, downstream consumers relying on transaction semantics should configure `isolation.level=read_committed`.
 
-## 9. Rebalance trong khi transaction đang mở
+## 9. Rebalances while a transaction is open
 
-Consumer group có thể rebalance khi consumer mất heartbeat, xử lý batch quá lâu, partition được thêm hoặc member thay đổi. Nếu consumer mất quyền sở hữu partition hoặc group generation thay đổi trong lúc xử lý, metadata gửi vào `sendOffsetsToTransaction()` có thể không còn hợp lệ.
+A consumer group can rebalance when a consumer misses heartbeats, processes a batch too slowly, partitions are added, or members change. If a consumer loses partition ownership or the group generation changes during processing, metadata sent to `sendOffsetsToTransaction()` may no longer be valid.
 
-Kafka có thể từ chối offset commit trong transaction. Khi đó ứng dụng phải abort transaction và xử lý theo trạng thái group mới. Không được cố commit offset bằng metadata cũ hoặc gọi `consumer.commitSync()` để né lỗi.
+Kafka may reject the offset commit inside the transaction. When that happens, the application must abort the transaction and proceed according to the new group state. Do not attempt to commit offsets with stale metadata or call `consumer.commitSync()` to bypass the error.
 
-Một số nguyên tắc:
+Several principles:
 
-- Chỉ xử lý record thuộc partition hiện được assign.
-- Giữ thời gian xử lý batch trong giới hạn `max.poll.interval.ms`.
-- Giới hạn `max.poll.records` theo thời gian xử lý thực tế.
-- Xử lý partition revoke/lost đúng cách; không commit offset cho partition đã mất quyền sở hữu.
-- Khi group metadata không còn hợp lệ, abort transaction và để consumer đọc lại theo offset đã commit.
-- Theo dõi lỗi commit, rebalance, transaction abort và consumer lag.
+- Process only records belonging to currently assigned partitions.
+- Keep batch processing time within `max.poll.interval.ms`.
+- Bound `max.poll.records` based on actual processing time.
+- Handle partition revoke/lost properly; do not commit offsets for partitions whose ownership was lost.
+- When group metadata is no longer valid, abort the transaction and let the consumer re-read from committed offsets.
+- Monitor commit errors, rebalances, transaction aborts, and consumer lag.
 
-Nếu dùng cooperative rebalancing hoặc group protocol mới, callback và thời điểm thu hồi partition có thể khác. Thiết kế cần dựa trên protocol/assignor và phiên bản client đang triển khai.
+If using cooperative rebalancing or a newer group protocol, callbacks and partition revocation timing may differ. Design according to the protocol/assignor and client version deployed.
 
-## 10. Producer fencing và transactional.id
+## 10. Producer fencing and transactional.id
 
-Kafka dùng transactional ID và producer epoch để bảo vệ quyền sở hữu transaction của một logical producer.
+Kafka uses `transactional.id` and producer epoch to protect transaction ownership of a logical producer.
 
-Ví dụ hai process cùng khởi chạy với:
+For example, two processes both start with:
 
 ~~~properties
 transactional.id=order-fee-processor-0
 ~~~
 
-Process mới có thể làm tăng epoch và fence process cũ. Producer cũ không còn được phép tiếp tục gửi hoặc commit transaction.
+The new process can increment the epoch and fence the old process. The old producer is no longer allowed to continue sending or committing transactions.
 
-Đây là hành vi bảo vệ tính nhất quán, không phải lỗi nên retry vô hạn. Khi gặp `ProducerFencedException`, `InvalidProducerEpochException` hoặc lỗi fatal tương tự:
+This is consistency-protecting behavior, not an error to retry indefinitely. When encountering `ProducerFencedException`, `InvalidProducerEpochException`, or similar fatal errors:
 
-- Dừng sử dụng producer đã bị fence.
-- Kiểm tra có hai instance dùng cùng transactional ID hay không.
-- Bảo đảm transactional ID duy nhất giữa các logical instance đang chạy đồng thời.
-- Tạo/khởi động producer theo lifecycle được thiết kế; không lặp lại transaction trên producer đã mất quyền.
+- Stop using the fenced producer.
+- Check whether two instances are using the same transactional ID.
+- Ensure transactional IDs are unique across concurrently running logical instances.
+- Create/start producers following the designed lifecycle; do not repeat transactions on a producer that has lost ownership.
 
-Nếu service có nhiều replica, có thể gắn ordinal hoặc identity ổn định vào transactional ID, ví dụ `order-fee-processor-0`, `order-fee-processor-1`. Khi restart cùng logical slot, dùng lại ID đó để producer mới fence instance cũ còn sót lại.
+If a service has multiple replicas, attach an ordinal or stable identity to the transactional ID, such as `order-fee-processor-0`, `order-fee-processor-1`. When restarting the same logical slot, reuse that ID so the new producer fences any leftover old instance.
 
-## 11. Timeout và kích thước transaction
+## 11. Timeouts and transaction size
 
-Transaction bao trùm thời gian xử lý batch, gửi output và đăng ký offsets. Nếu batch quá lớn hoặc downstream transform chậm, transaction có thể vượt quá `transaction.timeout.ms`.
+A transaction spans batch processing, sending output, and registering offsets. If the batch is too large or downstream transformation is slow, the transaction may exceed `transaction.timeout.ms`.
 
-Các tham số cần xem xét:
+Parameters to review:
 
-| Cấu hình | Phía | Tác động |
+| Configuration | Side | Impact |
 |---|---|---|
-| `transaction.timeout.ms` | Producer | Thời gian tối đa transaction có thể mở theo cấu hình client |
-| `transaction.max.timeout.ms` | Broker | Giới hạn trên broker chấp nhận cho transaction timeout |
-| `max.poll.interval.ms` | Consumer | Giới hạn khoảng cách giữa hai lần poll |
-| `max.poll.records` | Consumer | Số record tối đa trong một poll batch |
-| `delivery.timeout.ms` | Producer | Giới hạn thời gian giao record, ảnh hưởng việc gửi output |
+| `transaction.timeout.ms` | Producer | Maximum duration a transaction can remain open per client configuration |
+| `transaction.max.timeout.ms` | Broker | Upper bound accepted by the broker for transaction timeout |
+| `max.poll.interval.ms` | Consumer | Maximum interval between two poll calls |
+| `max.poll.records` | Consumer | Maximum number of records in one poll batch |
+| `delivery.timeout.ms` | Producer | Time limit for delivering a record, affecting output sends |
 
-Transaction timeout và max poll interval giải quyết các vấn đề khác nhau. Tăng transaction timeout không tự ngăn consumer vượt max poll interval. Tăng max poll interval cũng không làm broker chấp nhận transaction timeout vượt giới hạn.
+Transaction timeout and max poll interval solve different problems. Increasing `transaction.timeout.ms` does not prevent a consumer from exceeding `max.poll.interval.ms`. Increasing `max.poll.interval.ms` also does not make the broker accept a transaction timeout exceeding its limit.
 
-Hãy chọn batch đủ nhỏ để transaction hoàn tất ổn định. Đo p95/p99 thời gian transform, thời gian gửi output và commit transaction trước khi tăng timeout.
+Choose a batch small enough for transactions to complete reliably. Measure p95/p99 transform time, output send time, and commit time before increasing timeouts.
 
-## 12. sendOffsetsToTransaction khác với consumer.commitSync
+## 12. sendOffsetsToTransaction vs. consumer.commitSync
 
-| Tiêu chí | `sendOffsetsToTransaction()` | `consumer.commitSync()` |
+| Criterion | `sendOffsetsToTransaction()` | `consumer.commitSync()` |
 |---|---|---|
-| Nơi commit | Trong Kafka producer transaction | Commit offset độc lập |
-| Atomic với output records | Có | Không |
-| Dùng cho consume-transform-produce EOS | Có | Không đủ |
-| Cần transactional producer | Có | Không |
-| Cần group metadata | Có, với API hiện đại | Consumer tự quản lý membership |
-| Khi transaction abort | Offset không được commit bởi transaction | Offset commit riêng có thể đã tồn tại |
+| Where committed | Inside a Kafka producer transaction | Independent offset commit |
+| Atomic with output records | Yes | No |
+| Used for consume-transform-produce EOS | Yes | Insufficient |
+| Requires transactional producer | Yes | No |
+| Requires group metadata | Yes, with modern API | Consumer manages membership itself |
+| When transaction aborts | Offsets are not committed by the transaction | Separate offset commit may already exist |
 
-Nếu mục tiêu chỉ là xử lý rồi commit offset theo at-least-once, manual `commitSync()` có thể phù hợp. Nếu output và input offset phải cùng commit nguyên tử trong Kafka, dùng transactional producer và `sendOffsetsToTransaction()`.
+If the goal is simply processing and committing offsets with at-least-once semantics, manual `commitSync()` may be suitable. If output and input offsets must commit atomically together in Kafka, use a transactional producer and `sendOffsetsToTransaction()`.
 
-## 13. Phạm vi exactly-once và hệ thống bên ngoài Kafka
+## 13. Exactly-once scope and systems outside Kafka
 
-`sendOffsetsToTransaction()` cung cấp atomicity cho output Kafka records và input offsets tham gia transaction. Nó không tự bao gồm:
+`sendOffsetsToTransaction()` provides atomicity for Kafka output records and input offsets participating in the transaction. It does not automatically include:
 
-- Database PostgreSQL/MySQL.
-- REST hoặc gRPC service.
-- Email/SMS provider.
-- Payment gateway.
-- File system hoặc object storage.
+- PostgreSQL/MySQL databases.
+- REST or gRPC services.
+- Email/SMS providers.
+- Payment gateways.
+- File systems or object storage.
 
-Ví dụ nếu ứng dụng cập nhật database rồi gửi Kafka output trong cùng luồng, Kafka transaction không thể rollback database khi Kafka transaction abort. Với database là nguồn dữ liệu chính, cân nhắc transactional outbox. Với consumer ghi database, dùng inbox/dedup cùng database transaction để side effect lũy đẳng.
+For example, if an application updates a database and then sends Kafka output in the same flow, a Kafka transaction cannot roll back the database when the Kafka transaction aborts. When a database is the primary source of truth, consider transactional outbox. When a consumer writes to a database, use inbox/deduplication within the same database transaction so side effects are idempotent.
 
-Khi mô tả exactly-once, luôn nói rõ ranh giới. Kafka EOS không đồng nghĩa mọi hệ thống bên ngoài chỉ thực hiện nghiệp vụ đúng một lần.
+When describing exactly-once, always state the boundary clearly. Kafka EOS does not mean every external system executes the business action exactly once.
 
-## 14. Kiểm tra và giám sát transactional consumer
+## 14. Verifying and monitoring transactional consumers
 
-Các dấu hiệu nên theo dõi:
+Signals to monitor:
 
-- Transaction commit rate và abort rate.
-- Transaction duration và timeout.
-- Producer fencing và invalid epoch errors.
+- Transaction commit rate and abort rate.
+- Transaction duration and timeouts.
+- Producer fencing and invalid epoch errors.
 - Consumer rebalance count.
-- Consumer lag theo partition.
-- Output throughput và request latency.
-- Số lần retry và số batch phải xử lý lại.
+- Consumer lag by partition.
+- Output throughput and request latency.
+- Retry counts and number of batches reprocessed.
 
-Kiểm tra consumer group:
+Inspect the consumer group:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -525,7 +525,7 @@ kafka-consumer-groups.sh \
   --group order-fee-processor
 ~~~
 
-Kiểm tra topic đầu vào và đầu ra:
+Inspect input and output topics:
 
 ~~~bash
 kafka-topics.sh \
@@ -541,40 +541,40 @@ kafka-topics.sh \
   --topic order-fees
 ~~~
 
-Các lệnh trên kiểm tra metadata và partition; chúng không tự chứng minh transaction đã commit đúng. Cần kết hợp log producer/consumer, metric transaction và một consumer `read_committed` để xác minh output quan sát được.
+These commands inspect metadata and partitions; they do not by themselves prove transactions committed properly. Combine producer/consumer logs, transaction metrics, and a `read_committed` consumer to verify observed output.
 
-## 15. Lỗi thường gặp
+## 15. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| Output trùng sau restart | Commit output và offset tách rời hoặc downstream dùng read_uncommitted | Đưa offsets vào transaction, đọc output bằng read_committed |
-| Input bị bỏ qua | Offset được commit độc lập trước khi output hoàn tất | Không dùng commitSync cho batch EOS |
-| `sendOffsetsToTransaction` thất bại | Group generation/member metadata đã cũ sau rebalance | Abort transaction, xử lý assignment mới và đọc lại |
-| `ProducerFencedException` | Hai instance dùng cùng transactional ID hoặc producer cũ bị thay thế | Kiểm tra uniqueness và lifecycle transactional ID |
-| Transaction timeout | Batch lớn, transform chậm hoặc broker/downstream chậm | Giảm batch, đo latency, điều chỉnh timeout trong giới hạn broker |
-| Output không xuất hiện với consumer | Consumer đang dùng read_committed và transaction chưa commit/đã abort | Kiểm tra transaction state và producer log |
-| Commit transaction thất bại | Lỗi produce, coordinator, fencing hoặc timeout | Phân loại exception; abort/reinitialize khi cần |
-| Rebalance liên tục | Poll quá chậm, heartbeat hoặc group membership không ổn định | Kiểm tra max.poll.interval, batch size, session và coordinator |
+| Duplicate output after restart | Output and offset commits separated or downstream uses `read_uncommitted` | Put offsets into the transaction, read output with `read_committed` |
+| Input skipped | Offsets committed independently before output finished | Do not use `commitSync` for EOS batches |
+| `sendOffsetsToTransaction` fails | Group generation/member metadata stale after rebalance | Abort transaction, handle new assignment, and re-read |
+| `ProducerFencedException` | Two instances using the same transactional ID or old producer replaced | Check transactional ID uniqueness and lifecycle |
+| Transaction timeout | Large batch, slow transform, or slow broker/downstream | Reduce batch, measure latency, adjust timeout within broker limits |
+| Output does not appear to consumer | Consumer uses `read_committed` and transaction is uncommitted/aborted | Check transaction state and producer logs |
+| Commit transaction fails | Produce error, coordinator, fencing, or timeout | Classify exception; abort/reinitialize as needed |
+| Continuous rebalances | Slow poll, unstable heartbeat or group membership | Check `max.poll.interval`, batch size, session, and coordinator |
 
-Không retry vô hạn trên cùng producer sau lỗi fatal. Một số lỗi yêu cầu dừng instance hoặc tạo producer mới theo transactional ID đã quản lý.
+Do not retry indefinitely on the same producer after fatal errors. Some errors require stopping the instance or creating a new producer under a managed transactional ID.
 
-## 16. Checklist triển khai sendOffsetsToTransaction
+## 16. sendOffsetsToTransaction implementation checklist
 
-- [ ] Producer có `transactional.id` duy nhất giữa các instance chạy đồng thời.
-- [ ] Đã gọi `initTransactions()` trước khi xử lý.
-- [ ] Consumer tắt `enable.auto.commit`.
-- [ ] Consumer dùng `group.id` ổn định.
-- [ ] Dùng `consumer.groupMetadata()` khi gọi API hiện đại.
-- [ ] Offset gửi vào transaction là offset tiếp theo cần đọc cho từng partition.
-- [ ] Chỉ tính offset từ các record đã xử lý thành công liên tục.
-- [ ] Output records được gửi trước khi commit transaction.
-- [ ] Gọi `sendOffsetsToTransaction()` trước `commitTransaction()`.
-- [ ] Không gọi `consumer.commitSync()` cho cùng batch EOS.
-- [ ] Consumer downstream dùng `read_committed`.
-- [ ] Xử lý rebalance và partition revocation/loss đúng cách.
-- [ ] Transaction hoàn tất trong giới hạn timeout và max poll interval.
-- [ ] Phân loại producer fencing và lỗi fatal, không retry mù.
-- [ ] Đã kiểm thử crash trước commit, abort và rebalance giữa xử lý.
-- [ ] Không giả định Kafka transaction bao gồm database hoặc API bên ngoài.
+- [ ] Producer has a unique `transactional.id` across concurrently running instances.
+- [ ] `initTransactions()` is called before processing.
+- [ ] Consumer disables `enable.auto.commit`.
+- [ ] Consumer uses a stable `group.id`.
+- [ ] Uses `consumer.groupMetadata()` when calling the modern API.
+- [ ] Offsets sent to the transaction are the next offsets to read for each partition.
+- [ ] Offsets are computed only from contiguously succeeded records.
+- [ ] Output records are sent before committing the transaction.
+- [ ] `sendOffsetsToTransaction()` is called before `commitTransaction()`.
+- [ ] `consumer.commitSync()` is not called for the same EOS batch.
+- [ ] Downstream consumers use `read_committed`.
+- [ ] Rebalances and partition revocation/loss are handled properly.
+- [ ] Transactions finish within timeout and max poll interval limits.
+- [ ] Producer fencing and fatal errors are classified; no blind retries.
+- [ ] Tested crashes before commit, aborts, and mid-processing rebalances.
+- [ ] Does not assume Kafka transactions cover external databases or APIs.
 
-`sendOffsetsToTransaction()` là cầu nối giữa tiến độ đọc của consumer group và output của transactional producer. Khi offset tiếp theo của từng partition được đưa vào transaction cùng output records, Kafka có thể commit hoặc abort cả hai như một đơn vị. Để đạt được semantics này, ứng dụng cần tắt auto commit, dùng group metadata hiện hành, tính offset chính xác, quản lý transactional ID ổn định và xử lý rebalance/fencing đúng cách. Bảo đảm exactly-once chỉ nằm trong phạm vi Kafka transaction; side effect bên ngoài vẫn cần inbox, outbox hoặc idempotency riêng.
+`sendOffsetsToTransaction()` is the bridge between a consumer group's reading progress and a transactional producer's output. When each partition's next offset is included in the transaction alongside output records, Kafka can commit or abort both as a single unit. To achieve these semantics, applications must disable auto commit, pass current group metadata, compute offsets accurately, manage stable transactional IDs, and handle rebalances/fencing properly. Exactly-once guarantees remain within the scope of Kafka transactions; external side effects still require separate inbox, outbox, or idempotency.

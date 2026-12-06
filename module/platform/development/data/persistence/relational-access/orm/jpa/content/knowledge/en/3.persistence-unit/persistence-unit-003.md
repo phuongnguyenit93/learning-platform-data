@@ -1,44 +1,44 @@
-# Khai báo lớp entity, tệp ánh xạ và nguồn dữ liệu
+# Declaring Entity Classes, Mapping Files, and Data Sources
 
-## 1. Persistence Unit là gì?
+## 1. What Is a Persistence Unit?
 
-Trong Jakarta Persistence (JPA), **Persistence Unit (PU)** là một đơn vị cấu hình logic xác định **những lớp nào được quản lý như thực thể, siêu dữ liệu ánh xạ của chúng nằm ở đâu, và JPA kết nối với nguồn dữ liệu nào**. Khi ứng dụng yêu cầu một `EntityManagerFactory` cho một PU, JPA provider (ví dụ Hibernate) đọc cấu hình và xây dựng mô hình ánh xạ tương ứng.
+In Jakarta Persistence (JPA), a **Persistence Unit (PU)** is a logical configuration unit that specifies **which classes are managed as entities, where their mapping metadata resides, and which data source JPA connects to**. When an application requests an `EntityManagerFactory` for a PU, the JPA provider (such as Hibernate) reads the configuration and builds the corresponding mapping model.
 
-Ba thành phần cần nắm vững khi khai báo một PU:
+Three components to master when declaring a PU:
 
-1. **Lớp entity**: những lớp Java cần được quản lý bằng JPA, định danh bằng annotation `@Entity` hoặc cấu hình XML.
-2. **Tệp ánh xạ**: những chỉ dẫn về bảng, cột, khóa, quan hệ, cách truy cập thuộc tính; có thể dùng annotation và/hoặc `orm.xml`.
-3. **Nguồn dữ liệu**: nơi cung cấp kết nối tới cơ sở dữ liệu, thông qua `DataSource` hoặc cấu hình JDBC, gắn với cách quản lý giao dịch.
+1. **Entity classes**: Java classes to be managed by JPA, identified with the `@Entity` annotation or XML configuration.
+2. **Mapping files**: instructions for tables, columns, keys, relationships, and property access; annotations and/or `orm.xml` may be used.
+3. **Data source**: where database connections are provided, via a `DataSource` or JDBC configuration, tied to how transactions are managed.
 
-Sơ đồ liên hệ:
+Relationship diagram:
 
 ```text
-Ứng dụng Java
+Java Application
     |
     |  Persistence.createEntityManagerFactory("shopPU")
-    |  hoặc @PersistenceContext(unitName = "shopPU")
+    |  or @PersistenceContext(unitName = "shopPU")
     v
-+------------------------------------------------------+
-| Persistence Unit: shopPU                             |
-|                                                      |
-|  Entity classes ── Product, Customer, ...            |
-|  Mapping        ── @Entity/@Table/... + orm.xml      |
-|  Provider       ── Hibernate hoặc triển khai JPA khác|
-|  Transaction    ── RESOURCE_LOCAL hoặc JTA           |
-|  Connection     ── JDBC properties / DataSource      |
-+------------------------------------------------------+
++--------------------------------------------------------+
+| Persistence Unit: shopPU                               |
+|                                                        |
+|  Entity classes ── Product, Customer, ...              |
+|  Mapping        ── @Entity/@Table/... + orm.xml        |
+|  Provider       ── Hibernate or other JPA impl         |
+|  Transaction    ── RESOURCE_LOCAL or JTA               |
+|  Connection     ── JDBC properties / DataSource        |
++--------------------------------------------------------+
     |
     v
  EntityManagerFactory -> EntityManager -> SQL -> Database
 ```
 
-**Phân biệt phạm vi:** PU là cấu hình và tập thực thể được quản lý; `EntityManagerFactory` được tạo dựa trên PU và thường tồn tại lâu; `EntityManager` là đối tượng thao tác với persistence context trong một đơn vị công việc. Một cơ sở dữ liệu có thể phục vụ nhiều PU, và một ứng dụng có thể khai báo nhiều PU với mục đích khác nhau.
+**Distinguishing scopes:** A PU is configuration and a set of managed entities; `EntityManagerFactory` is created from a PU and is typically long-lived; `EntityManager` is the object that interacts with a persistence context within a unit of work. One database can serve multiple PUs, and one application can declare multiple PUs for different purposes.
 
-## 2. Tệp trung tâm: `META-INF/persistence.xml`
+## 2. The Central File: `META-INF/persistence.xml`
 
-### 2.1. Vị trí và cấu trúc thư mục
+### 2.1. Location and Directory Structure
 
-Với dự án Java dùng cấu trúc Maven/Gradle tiêu chuẩn, một cách bố trí điển hình là:
+For a Java project using standard Maven/Gradle layout, a typical arrangement is:
 
 ```text
 src/
@@ -55,11 +55,11 @@ src/
             └── orm.xml
 ```
 
-Khi đóng gói, các tài nguyên được đưa vào classpath, ví dụ `META-INF/persistence.xml`. JPA tìm các tệp cấu hình PU ở vị trí này trong các artifact thích hợp. **`persistence.xml` không phải tệp cấu hình Spring tùy ý**: tên, vị trí, namespace và cấu trúc XML phải tuân theo đặc tả Jakarta Persistence tương ứng.
+When packaged, resources are placed on the classpath, for example `META-INF/persistence.xml`. JPA searches for PU configuration files at this location in appropriate artifacts. **`persistence.xml` is not an arbitrary Spring configuration file**: its name, location, namespace, and XML structure must conform to the corresponding Jakarta Persistence specification.
 
-### 2.2. Ví dụ PU chạy trong Java SE với JDBC
+### 2.2. Example PU Running in Java SE with JDBC
 
-Giả sử ứng dụng cửa hàng có `Product` được ánh xạ bằng annotation và `Customer` được ánh xạ bằng XML. Trong ví dụ học tập dưới đây, cơ sở dữ liệu H2 chạy trong bộ nhớ; JPA provider là Hibernate.
+Suppose a store application has `Product` mapped with annotations and `Customer` mapped with XML. In the learning example below, the H2 database runs in memory and the JPA provider is Hibernate.
 
 **`src/main/resources/META-INF/persistence.xml`**
 
@@ -90,7 +90,7 @@ Giả sử ứng dụng cửa hàng có `Product` được ánh xạ bằng anno
             <property name="jakarta.persistence.jdbc.password"
                       value=""/>
 
-            <!-- Dành riêng cho ví dụ cơ sở dữ liệu tạm -->
+            <!-- Only for temporary database example -->
             <property name="jakarta.persistence.schema-generation.database.action"
                       value="create"/>
         </properties>
@@ -98,31 +98,31 @@ Giả sử ứng dụng cửa hàng có `Product` được ánh xạ bằng anno
 </persistence>
 ```
 
-Đây là ví dụ dùng **Jakarta Persistence 3.1**. Nếu dự án dùng phiên bản đặc tả khác, phải dùng phiên bản/schema phù hợp và thư viện tương thích; đừng trộn namespace `jakarta.persistence` với các gói `javax.persistence` của những thế hệ JPA cũ.
+This example uses **Jakarta Persistence 3.1**. If a project uses a different specification version, it must use the matching schema/version and compatible libraries; do not mix the `jakarta.persistence` namespace with `javax.persistence` packages from older JPA generations.
 
-Giải nghĩa các thành phần:
+Explanation of elements:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| `<persistence>` | Phần tử gốc chứa một hoặc nhiều PU. |
-| `version="3.1"` và `xsi:schemaLocation` | Xác định phiên bản định dạng XML và schema để kiểm tra cấu trúc. |
-| `<persistence-unit name="shopPU">` | Đặt tên duy nhất để ứng dụng chọn PU cần khởi tạo. |
-| `transaction-type="RESOURCE_LOCAL"` | EntityManager dùng `EntityTransaction` để tự quản lý giao dịch, thích hợp cho ví dụ Java SE. |
-| `<provider>` | Tên lớp JPA provider; có thể bỏ qua nếu môi trường có cơ chế chọn provider phù hợp. |
-| `<mapping-file>` | Đăng ký tệp metadata ánh xạ XML trong classpath. |
-| `<class>` | Đăng ký tường minh một lớp được quản lý. |
-| `<exclude-unlisted-classes>` | Với `true`, hạn chế tự đưa các lớp chưa được liệt kê/phát hiện qua metadata phù hợp vào PU. |
-| `<properties>` | Các tham số JDBC và các tùy chọn chuẩn hoặc riêng provider. |
+| `<persistence>` | Root element containing one or more PUs. |
+| `version="3.1"` and `xsi:schemaLocation` | Specify XML format version and schema for structure validation. |
+| `<persistence-unit name="shopPU">` | Gives a unique name for the application to choose which PU to initialize. |
+| `transaction-type="RESOURCE_LOCAL"` | `EntityManager` uses `EntityTransaction` to manage transactions itself, suitable for Java SE examples. |
+| `<provider>` | JPA provider class name; can be omitted if the environment has a mechanism to pick a suitable provider. |
+| `<mapping-file>` | Registers an XML mapping metadata file on the classpath. |
+| `<class>` | Explicitly registers a managed class. |
+| `<exclude-unlisted-classes>` | When `true`, restricts automatically including classes not explicitly listed/discovered via appropriate metadata in the PU. |
+| `<properties>` | JDBC parameters and standard or provider-specific options. |
 
-Các thuộc tính `jakarta.persistence.jdbc.*` thiết lập kết nối JDBC trực tiếp. Ứng dụng còn cần có **driver JDBC của H2** và **JPA provider** tương ứng trên classpath/runtime. Khai báo tên driver trong XML **không tự tải thư viện driver**.
+The `jakarta.persistence.jdbc.*` properties configure a direct JDBC connection. The application also needs the **H2 JDBC driver** and the corresponding **JPA provider** on the classpath/runtime. Declaring the driver name in XML **does not automatically download or load the driver library**.
 
-> **Lưu ý về schema:** `jakarta.persistence.schema-generation.database.action=create` chỉ phù hợp cho môi trường thử nghiệm có thể tạo lại dữ liệu. Trong môi trường thật, nên kiểm soát thay đổi lược đồ bằng migration và tránh cấu hình có thể xóa/tạo lại bảng ngoài ý muốn.
+> **Note on schema:** `jakarta.persistence.schema-generation.database.action=create` is only suitable for test environments where data can be recreated. In real environments, control schema changes with migrations and avoid settings that could drop/recreate tables unintentionally.
 
-## 3. Khai báo lớp entity
+## 3. Declaring Entity Classes
 
-### 3.1. Entity bằng annotation
+### 3.1. Annotated Entity
 
-Tạo lớp `Product` trong package đúng với giá trị `<class>` ở trên:
+Create the `Product` class in the package matching the `<class>` value above:
 
 **`src/main/java/com/example/shop/domain/Product.java`**
 
@@ -153,7 +153,7 @@ public class Product {
     private BigDecimal price;
 
     protected Product() {
-        // Constructor không tham số để JPA khởi tạo entity.
+        // No-arg constructor for JPA to instantiate the entity.
     }
 
     public Product(String name, BigDecimal price) {
@@ -179,56 +179,56 @@ public class Product {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Entity` đánh dấu lớp là entity được JPA quản lý.
-- `@Table(name = "products")` khai báo bảng; nếu bỏ qua, tên bảng được suy ra theo quy tắc mặc định và có thể chịu ảnh hưởng chiến lược đặt tên của provider.
-- `@Id` xác định khóa chính của entity. Một entity thường có một khóa chính đơn hoặc khóa chính ghép (`@EmbeddedId`, `@IdClass`).
-- `@GeneratedValue` chỉ cách sinh khóa; `IDENTITY` dựa trên cơ chế nhận dạng của cột và khả năng của hệ cơ sở dữ liệu.
-- `@Column` tùy chỉnh tên, khả năng chấp nhận null và độ chính xác biểu diễn cột.
-- Constructor không tham số `public` hoặc `protected` hỗ trợ JPA tạo đối tượng.
-- Annotation đặt ở **field** cùng vị trí với `@Id`, vì vậy ví dụ sử dụng **field access**: JPA đọc/ghi các trường trực tiếp thay vì gọi getter/setter để truy cập trạng thái lưu trữ.
+- `@Entity` marks the class as a JPA-managed entity.
+- `@Table(name = "products")` declares the table; if omitted, the table name is derived by default rules and may be affected by the provider's naming strategy.
+- `@Id` identifies the entity's primary key. An entity usually has a single primary key or a composite primary key (`@EmbeddedId`, `@IdClass`).
+- `@GeneratedValue` indicates how keys are generated; `IDENTITY` relies on column identity mechanisms and database capabilities.
+- `@Column` customizes column name, nullability, and precision/scale.
+- A `public` or `protected` no-arg constructor lets JPA instantiate objects.
+- Annotations are placed on **fields** in the same position as `@Id`, so the example uses **field access**: JPA reads/writes fields directly rather than calling getters/setters to access persistence state.
 
-Trong mô hình JPA thông thường, entity phải là lớp có thể được quản lý theo các ràng buộc của đặc tả; không nên khai báo lớp entity là `final` hoặc coi nó như một record Java bất biến. Tùy provider, một số tối ưu như proxy và lazy loading còn phụ thuộc khả năng mở rộng lớp/phương thức.
+In the standard JPA model, an entity must be a class manageable under the specification's constraints; do not declare an entity class as `final` or treat it like an immutable Java record. Depending on the provider, optimizations such as proxies and lazy loading also rely on the ability to subclass/extend the class and methods.
 
-### 3.2. Entity phải được đưa vào PU bằng cách nào?
+### 3.2. How Must an Entity Be Included in a PU?
 
-Đánh dấu `@Entity` và khai báo `<class>` là hai việc khác nhau:
+Marking `@Entity` and declaring `<class>` are two different things:
 
-- **`@Entity`** mô tả vai trò và ánh xạ của lớp.
-- **`<class>com.example.shop.domain.Product</class>`** đưa lớp đó vào danh sách được quản lý trong PU tương ứng.
-- Một số môi trường có thể tự quét các lớp được đánh dấu `@Entity`. Phạm vi quét phụ thuộc cách đóng gói và cách bootstrap; **liệt kê tường minh giúp ví dụ Java SE dễ tái hiện và tránh phụ thuộc vào hành vi quét riêng**.
-- `<exclude-unlisted-classes>true</exclude-unlisted-classes>` làm rõ ý định quản lý các lớp đã đăng ký tường minh hoặc thông qua tệp ánh xạ. Nó không có nghĩa các lớp trong `orm.xml` sẽ bị loại bỏ.
+- **`@Entity`** describes the role and mapping of the class.
+- **`<class>com.example.shop.domain.Product</class>`** adds that class to the managed list in the corresponding PU.
+- Some environments can automatically scan classes annotated with `@Entity`. Scanning scope depends on packaging and bootstrap approach; **explicit listing makes Java SE examples reproducible and avoids relying on specific scanning behavior**.
+- `<exclude-unlisted-classes>true</exclude-unlisted-classes>` clarifies the intent to manage explicitly registered classes or those mapped through mapping files. It does not mean classes in `orm.xml` are excluded.
 
-Nếu entity có quan hệ với những entity khác, cần bảo đảm tất cả các kiểu entity tham gia được quản lý phù hợp bởi PU. Một Java class bình thường thiếu ánh xạ entity hợp lệ không đương nhiên trở thành bảng chỉ vì được một entity khác tham chiếu.
+If an entity has relationships with other entities, ensure all participating entity types are properly managed by the PU. A plain Java class lacking valid entity mapping does not automatically become a table merely because another entity references it.
 
-### 3.3. Những loại lớp liên quan nhưng không giống entity
+### 3.3. Related Class Types That Are Not Entities
 
-| Loại | Annotation thường dùng | Vai trò |
+| Type | Common Annotation | Role |
 |---|---|---|
-| Entity | `@Entity` | Có định danh riêng; được quản lý và có vòng đời persistence. |
-| Value object nhúng | `@Embeddable`; được dùng qua `@Embedded` | Các thuộc tính được nhúng vào entity chứa, thường không có định danh độc lập. |
-| Lớp cha dùng chung mapping | `@MappedSuperclass` | Chia sẻ mapping cho các entity kế thừa; không phải một thực thể có thể truy vấn độc lập như entity. |
-| DTO/projection | Không cần annotation JPA | Dùng để truyền dữ liệu hoặc nhận kết quả truy vấn; không được theo dõi dirty checking. |
+| Entity | `@Entity` | Has its own identity; managed and has a persistence lifecycle. |
+| Embedded value object | `@Embeddable`; used via `@Embedded` | Attributes embedded into the owning entity, usually without independent identity. |
+| Shared mapping superclass | `@MappedSuperclass` | Shares mappings across inheriting entities; not an independently queryable entity. |
+| DTO/projection | No JPA annotation needed | Used to transfer data or receive query results; not tracked by dirty checking. |
 
-PU quản lý nhiều loại metadata, nhưng chỉ những lớp có ánh xạ **entity** mới có vòng đời entity với `persist`, `find` và `remove` như một thực thể độc lập.
+A PU manages multiple kinds of metadata, but only classes with **entity** mapping have an entity lifecycle with `persist`, `find`, and `remove` as independent entities.
 
-## 4. Khai báo tệp ánh xạ XML
+## 4. Declaring XML Mapping Files
 
-### 4.1. Tại sao dùng `orm.xml`?
+### 4.1. Why Use `orm.xml`?
 
-Dù annotation tiện lợi vì nằm ngay trong mã, ánh xạ XML vẫn hữu ích khi:
+Although annotations are convenient because they live right in code, XML mapping remains useful when:
 
-- Không muốn hoặc không thể sửa mã nguồn lớp Java.
-- Cần để metadata ánh xạ ngoài mã ứng dụng.
-- Muốn quy định tường minh tên bảng/cột hoặc cấu hình ánh xạ cho một PU.
-- Phải tích hợp hệ thống cũ, một số entity được định nghĩa bằng Java class thuần.
+- You do not want or are unable to modify the Java class source code.
+- Mapping metadata must reside outside application code.
+- You want to explicitly specify table/column names or mapping configuration for a PU.
+- Integrating with legacy systems where some entities are defined as plain Java classes.
 
-JPA có thể sử dụng **annotation, XML hoặc kết hợp cả hai**. Cần hiểu rõ cách metadata được hợp nhất hoặc ghi đè; nếu cùng một thuộc tính được khai báo khác nhau ở nhiều nơi mà không có chủ đích, cấu hình sẽ khó kiểm soát.
+JPA can use **annotations, XML, or a combination of both**. You need to understand how metadata is merged or overridden; if the same attribute is declared differently in multiple places without intent, configuration becomes hard to control.
 
-### 4.2. Khai báo entity hoàn toàn bằng XML
+### 4.2. Declaring an Entity Entirely via XML
 
-Giả sử `Customer` là một Java class bình thường, **không gắn `@Entity`**:
+Suppose `Customer` is an ordinary Java class **without `@Entity`**:
 
 **`src/main/java/com/example/shop/domain/Customer.java`**
 
@@ -260,7 +260,7 @@ public class Customer {
 }
 ```
 
-Tạo tệp mapping tại đúng nơi đã khai báo trong `persistence.xml`:
+Create the mapping file at the exact location declared in `persistence.xml`:
 
 **`src/main/resources/META-INF/orm.xml`**
 
@@ -290,61 +290,61 @@ Tạo tệp mapping tại đúng nơi đã khai báo trong `persistence.xml`:
 </entity-mappings>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `<entity class="...Customer">` cho JPA biết Java class này có metadata của một entity, dù lớp không có annotation `@Entity`.
-- `access="FIELD"` yêu cầu ánh xạ theo trường.
-- `<table>` và `<column>` nối tên class/field với bảng và cột.
-- `<id>` khai báo thuộc tính nhận dạng và `<generated-value>` khai báo chiến lược sinh ID.
-- `<mapping-file>META-INF/orm.xml</mapping-file>` trong `persistence.xml` làm cho mapping này trở thành một phần của PU.
+- `<entity class="...Customer">` tells JPA that this Java class has entity metadata, even though the class has no `@Entity` annotation.
+- `access="FIELD"` requests field-based mapping.
+- `<table>` and `<column>` link class/field names to tables and columns.
+- `<id>` declares the identifier attribute and `<generated-value>` declares the ID generation strategy.
+- `<mapping-file>META-INF/orm.xml</mapping-file>` in `persistence.xml` makes this mapping part of the PU.
 
-Vì `orm.xml` có thể tự đăng ký một class là entity, ta không nhất thiết phải lặp lại `Customer` trong `<class>`. Quan trọng là mapping file được nạp đúng và chứa tên lớp đầy đủ chính xác.
+Because `orm.xml` can register a class as an entity itself, you do not necessarily have to repeat `Customer` in `<class>`. What matters is that the mapping file is loaded properly and contains the exact fully qualified class name.
 
-### 4.3. Kết hợp annotation với XML
+### 4.3. Combining Annotations with XML
 
-Một lớp có `@Entity` vẫn có thể được tùy chỉnh qua XML. Theo quy tắc metadata của JPA, khai báo XML có thể ghi đè một phần annotation tương ứng; tùy cấu hình, metadata XML có thể được dùng như nguồn đầy đủ thay cho annotation ở phạm vi thực thể hoặc persistence unit.
+A class with `@Entity` can still be customized via XML. Under JPA metadata rules, XML declarations can override parts of corresponding annotations; depending on configuration, XML metadata can be used as the complete source instead of annotations at the entity or persistence unit level.
 
-Các tùy chọn như `metadata-complete` nên chỉ dùng khi thật sự muốn **ngừng áp dụng annotation ánh xạ** cho phạm vi đó. Đây là khác biệt quan trọng so với trường hợp XML chỉ bổ sung hoặc điều chỉnh vài thuộc tính.
+Options such as `metadata-complete` should only be used when you truly want to **stop applying mapping annotations** for that scope. This is an important difference from cases where XML merely supplements or adjusts a few properties.
 
-Cách tổ chức dễ bảo trì là thống nhất một quy ước, ví dụ:
+A maintainable way to organize this is to agree on a convention, for example:
 
-1. Phần lớn lớp dùng annotation làm nguồn ánh xạ chính.
-2. Những lớp không sửa được mã dùng XML trọn vẹn.
-3. Các ngoại lệ ghi đè bằng XML phải được ghi rõ lý do và phạm vi.
+1. Most classes use annotations as the primary mapping source.
+2. Classes whose source cannot be modified use XML completely.
+3. Exceptions overridden via XML must explicitly document their reason and scope.
 
-Khi phát sinh vấn đề, kiểm tra cả annotation và `orm.xml` trước khi kết luận provider đang dùng tên bảng/cột mặc định.
+When issues arise, inspect both annotations and `orm.xml` before concluding the provider is using default table/column names.
 
-### 4.4. Lưu ý về đường dẫn tệp
+### 4.4. Note on File Paths
 
-Trong `persistence.xml`, giá trị:
+In `persistence.xml`, the value:
 
 ```xml
 <mapping-file>META-INF/orm.xml</mapping-file>
 ```
 
-là đường dẫn tài nguyên trong classpath/Persistence Unit phù hợp; đây không phải đường dẫn tuyệt đối đến `src/main/resources` trên máy lập trình. Sau khi build, hãy hình dung nó như tài nguyên có thể được JPA tìm thấy trong artifact đã đóng gói.
+is a resource path within the classpath/Persistence Unit; it is not an absolute path to `src/main/resources` on the developer's machine. After building, think of it as a resource JPA can locate inside the packaged artifact.
 
-Nếu đặt XML ở vị trí khác, chẳng hạn `META-INF/mappings/customer-orm.xml`, phải cập nhật đường dẫn trong `<mapping-file>` theo tài nguyên thực tế. Không nên gõ đường dẫn Windows hoặc đường dẫn tương đối phụ thuộc thư mục chạy chương trình.
+If you place the XML elsewhere, such as `META-INF/mappings/customer-orm.xml`, you must update the path in `<mapping-file>` to match the actual resource. Do not enter Windows paths or relative paths depending on the program's working directory.
 
-## 5. Khai báo nguồn dữ liệu cho Persistence Unit
+## 5. Declaring Data Sources for a Persistence Unit
 
-### 5.1. Phân biệt kết nối và giao dịch
+### 5.1. Distinguishing Connections and Transactions
 
-**Kết nối** trả lời câu hỏi “JPA lấy `Connection` từ đâu?”. **Giao dịch** trả lời “ai bắt đầu, commit, rollback và điều phối công việc?”. Chúng liên quan nhưng không phải cùng một cấu hình.
+**Connection** answers the question "where does JPA get a `Connection` from?". **Transaction** answers "who begins, commits, rolls back, and coordinates work?". They are related, but they are not the same configuration.
 
-Có ba dạng thường gặp:
+There are three common forms:
 
-| Mô hình | Nguồn kết nối | Ai quản lý giao dịch? | Ngữ cảnh phù hợp |
+| Model | Connection Source | Who Manages Transactions? | Suitable Context |
 |---|---|---|---|
-| `RESOURCE_LOCAL` + thuộc tính JDBC | Driver, URL, user/password do PU cấu hình | Ứng dụng gọi `EntityTransaction` | Java SE, demo, công cụ nhỏ |
-| `RESOURCE_LOCAL` + `non-jta-data-source` | `DataSource` đã được cung cấp/đăng ký | Ứng dụng điều khiển giao dịch cục bộ | Môi trường có sẵn connection pool, không cần JTA |
-| `JTA` + `jta-data-source` | `DataSource` tích hợp JTA do môi trường cung cấp | Bộ quản lý giao dịch JTA/container | Jakarta EE hoặc runtime được thiết kế cho JTA |
+| `RESOURCE_LOCAL` + JDBC properties | Driver, URL, user/password configured by PU | Application calls `EntityTransaction` | Java SE, demos, small tools |
+| `RESOURCE_LOCAL` + `non-jta-data-source` | Already provided/registered `DataSource` | Application controls local transactions | Environment with an existing connection pool, no JTA needed |
+| `JTA` + `jta-data-source` | JTA-integrated `DataSource` provided by environment | JTA/container transaction manager | Jakarta EE or runtimes designed for JTA |
 
-Không nên trộn cách gọi `em.getTransaction()` của RESOURCE_LOCAL vào một entity manager đang tham gia giao dịch JTA.
+Do not mix `RESOURCE_LOCAL`'s `em.getTransaction()` calls into an entity manager participating in a JTA transaction.
 
-### 5.2. Nguồn JDBC trực tiếp: `RESOURCE_LOCAL`
+### 5.2. Direct JDBC Source: `RESOURCE_LOCAL`
 
-Ví dụ `shopPU` ở mục 2 dùng:
+The `shopPU` example in section 2 uses:
 
 ```xml
 <persistence-unit name="shopPU" transaction-type="RESOURCE_LOCAL">
@@ -362,15 +362,15 @@ Ví dụ `shopPU` ở mục 2 dùng:
 </persistence-unit>
 ```
 
-Đây là **đoạn minh họa tập trung vào nguồn dữ liệu**, không thay thế toàn bộ tệp `persistence.xml` của ví dụ đang dùng `Customer` từ XML.
+This is an **illustrative snippet focused on the data source**, not a replacement for the full `persistence.xml` of the example using `Customer` from XML.
 
-Ưu điểm là cấu hình tự chứa, dễ hiểu trong Java SE. Hạn chế là ghi URL/tài khoản trong XML kém linh hoạt; việc pooling, bảo mật bí mật kết nối và quản lý nhiều môi trường thường cần cơ chế cấu hình riêng của ứng dụng/provider hoặc `DataSource`.
+The advantage is self-contained configuration, easy to understand in Java SE. The drawback is that writing URLs/accounts in XML is inflexible; pooling, securing connection secrets, and managing multiple environments usually require application/provider-specific configuration mechanisms or a `DataSource`.
 
-**Không đưa mật khẩu thật vào repository.** Môi trường triển khai nên cấp thông tin xác thực thông qua secret manager, biến môi trường hoặc cơ chế cấu hình bảo mật do runtime hỗ trợ. Thuộc tính JDBC trong tệp trên dùng H2 không mật khẩu chỉ để minh họa.
+**Do not put real passwords into the repository.** Deployment environments should supply credentials through a secret manager, environment variables, or runtime-supported secure configuration mechanisms. The JDBC properties above use passwordless H2 solely for illustration.
 
-### 5.3. Nguồn dữ liệu `DataSource` không tham gia JTA
+### 5.3. Non-JTA `DataSource`
 
-Khi runtime đã có `DataSource` không tham gia JTA được đăng ký, PU có thể dùng `<non-jta-data-source>`:
+When the runtime already has a non-JTA `DataSource` registered, the PU can use `<non-jta-data-source>`:
 
 ```xml
 <persistence-unit name="shopLocalPU" transaction-type="RESOURCE_LOCAL">
@@ -379,13 +379,13 @@ Khi runtime đã có `DataSource` không tham gia JTA được đăng ký, PU c�
 </persistence-unit>
 ```
 
-`java:comp/env/jdbc/ShopLocalDS` chỉ là **ví dụ tên JNDI**. Nó phải được khai báo/bind bằng cơ chế của môi trường chạy. Việc viết tên vào `persistence.xml` **không tự tạo connection pool, schema hay tài khoản database**.
+`java:comp/env/jdbc/ShopLocalDS` is only a **sample JNDI name**. It must be declared/bound using the runtime environment's mechanism. Writing the name into `persistence.xml` **does not automatically create a connection pool, schema, or database account**.
 
-Dùng `DataSource` giúp tách quản lý kết nối khỏi ánh xạ entity. Nếu runtime không cung cấp JNDI cho cấu hình trên, phải chọn cách bootstrap/cấu hình `DataSource` được runtime hoặc provider hỗ trợ.
+Using `DataSource` separates connection management from entity mapping. If the runtime does not provide JNDI for the configuration above, choose a `DataSource` bootstrap/configuration approach supported by the runtime or provider.
 
-### 5.4. `JTA` với `jta-data-source`
+### 5.4. `JTA` with `jta-data-source`
 
-Trong môi trường Jakarta EE có JTA, một PU có thể khai báo:
+In a Jakarta EE environment with JTA, a PU can declare:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -403,7 +403,7 @@ Trong môi trường Jakarta EE có JTA, một PU có thể khai báo:
 </persistence>
 ```
 
-`java:app/jdbc/ShopDS` cũng là tên minh họa; ứng dụng hoặc server phải đăng ký một `DataSource` đúng tên, đúng driver, URL, thông tin xác thực và thuộc tính pooling. Trong hệ Jakarta EE, runtime thường quản lý vòng đời EntityManager và giao dịch; mã nghiệp vụ có thể sử dụng:
+`java:app/jdbc/ShopDS` is also an illustrative name; the application or server must register a `DataSource` with the matching name, driver, URL, credentials, and pooling properties. In Jakarta EE, the runtime typically manages `EntityManager` lifecycles and transactions; business code can use:
 
 ```java
 import jakarta.enterprise.context.ApplicationScoped;
@@ -424,24 +424,24 @@ public class ProductService {
 }
 ```
 
-Trong ví dụ, `Product` cần được import từ package thực tế của dự án. `@PersistenceContext` yêu cầu môi trường có hỗ trợ tiêm persistence context, còn `@Transactional` yêu cầu tích hợp JTA phù hợp. Không thể lấy đoạn này chạy như Java SE thuần nếu không có container/framework cung cấp các dịch vụ tương ứng.
+In the example, `Product` must be imported from the project's actual package. `@PersistenceContext` requires an environment that supports persistence context injection, and `@Transactional` requires appropriate JTA integration. You cannot take this snippet and run it as plain Java SE without a container/framework providing the corresponding services.
 
-Với JTA, ứng dụng thường không trực tiếp gọi `EntityTransaction.begin()/commit()`; giao dịch được điều phối bởi transaction manager.
+With JTA, the application usually does not directly call `EntityTransaction.begin()/commit()`; transactions are coordinated by the transaction manager.
 
-### 5.5. Nên chọn nguồn nào?
+### 5.5. Which Source Should You Choose?
 
-- **Bài tập Java SE độc lập:** `RESOURCE_LOCAL` với URL JDBC dễ khởi động và quan sát.
-- **Ứng dụng server có connection pool:** sử dụng `DataSource` do runtime quản lý để tránh lặp cấu hình kết nối.
-- **Jakarta EE với giao dịch quản lý bởi container:** chọn `JTA` và nguồn dữ liệu tham gia JTA.
-- **Ứng dụng Spring Boot:** thường cấu hình `spring.datasource.*` và để Spring/JPA tạo hoặc quản lý `EntityManagerFactory`; không nhất thiết tự viết `persistence.xml`. Cách cấu hình ở đây minh họa **JPA chuẩn**, giúp hiểu những gì framework làm phía sau.
+- **Standalone Java SE exercises:** `RESOURCE_LOCAL` with a JDBC URL is easy to start and observe.
+- **Server applications with a connection pool:** use a runtime-managed `DataSource` to avoid duplicating connection configuration.
+- **Jakarta EE with container-managed transactions:** choose `JTA` and a JTA-participating data source.
+- **Spring Boot applications:** typically configure `spring.datasource.*` and let Spring/JPA create or manage `EntityManagerFactory`; writing `persistence.xml` yourself is not always necessary. The configuration shown here illustrates **standard JPA**, helping you understand what frameworks do behind the scenes.
 
-Cần phân biệt khả năng quản lý giao dịch cục bộ của một nguồn dữ liệu với khả năng thực sự tham gia vào giao dịch JTA; chỉ đổi tên thẻ XML không biến một JDBC source thành JTA-capable source.
+You must distinguish a data source's local transaction capability from its ability to actually participate in a JTA transaction; merely changing an XML tag name does not turn a JDBC source into a JTA-capable source.
 
-## 6. Khởi tạo Persistence Unit và sử dụng EntityManager
+## 6. Initializing a Persistence Unit and Using EntityManager
 
 ### 6.1. Java SE: `Persistence.createEntityManagerFactory`
 
-Đối với `shopPU` khai báo `RESOURCE_LOCAL`, ứng dụng có thể dùng:
+For `shopPU` declared with `RESOURCE_LOCAL`, the application can use:
 
 ```java
 package com.example.shop;
@@ -488,116 +488,116 @@ public class App {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-1. Chuỗi `"shopPU"` phải khớp **chính xác** thuộc tính `name` của `persistence-unit`.
-2. `EntityManagerFactory` gắn với metadata/config của PU, thường tạo một lần trong vòng đời ứng dụng thay vì mỗi truy vấn.
-3. `EntityManager` không được dùng chia sẻ tùy tiện giữa nhiều thread; thường tạo/đóng theo một đơn vị công việc với Java SE, hoặc để container quản lý.
-4. `RESOURCE_LOCAL` dùng `EntityTransaction` để bao quanh thao tác ghi. `commit()` kết thúc giao dịch; nếu có lỗi cần rollback khi giao dịch vẫn hoạt động.
-5. `em.persist(...)` cần đối tượng của một entity được PU quản lý. Nếu JPA không nhận biết class đó, lỗi có thể xuất hiện lúc gọi `persist` hoặc khởi tạo metadata, tùy tình huống.
+1. The string `"shopPU"` must match the `persistence-unit`'s `name` attribute **exactly**.
+2. `EntityManagerFactory` is tied to the PU's metadata/config, typically created once for the application's lifetime rather than per query.
+3. `EntityManager` must not be shared arbitrarily across multiple threads; in Java SE it is usually created/closed per unit of work, or managed by the container.
+4. `RESOURCE_LOCAL` uses `EntityTransaction` to wrap write operations. `commit()` ends the transaction; on error, roll back while the transaction is still active.
+5. `em.persist(...)` requires an instance of an entity managed by the PU. If JPA does not recognize that class, an error may appear when calling `persist` or when initializing metadata, depending on the situation.
 
-Ví dụ tạo EMF trong `main` để minh họa; ứng dụng thực tế nên quản lý vòng đời EMF ở lớp khởi động/tắt ứng dụng. Một PU và một cơ sở dữ liệu không ngăn việc tạo nhiều `EntityManager` khác nhau.
+The example creates the EMF inside `main` for illustration; real applications should manage the EMF lifecycle in startup/shutdown layers. One PU and one database do not prevent creating many different `EntityManager` instances.
 
-### 6.2. Một PU không phải một persistence context duy nhất
+### 6.2. One PU Is Not a Single Persistence Context
 
-Hai EntityManager cùng sinh ra từ `shopPU` dùng **cùng tập ánh xạ và nguồn dữ liệu cấu hình**, nhưng mỗi EntityManager thường có **persistence context riêng**. Entity được quản lý trong context này không tự trở thành managed trong context khác.
+Two `EntityManager` instances created from `shopPU` use **the same mapping set and configured data source**, but each `EntityManager` typically has its **own persistence context**. An entity managed in one context does not automatically become managed in another context.
 
-Điều đó giải thích tại sao mã đọc một entity bằng EntityManager A, đóng A rồi thao tác tiếp ở B phải hiểu trạng thái `detached` và cách dùng `merge` hoặc tải lại đúng cách. Không nên suy luận rằng “cùng PU” đồng nghĩa với “mọi đối tượng Java đang được JPA theo dõi như nhau”.
+That explains why code reading an entity with EntityManager A, closing A, and then operating further in B must understand the `detached` state and how to use `merge` or reload properly. Do not assume that "same PU" means "all Java objects are tracked identically by JPA".
 
-### 6.3. Nhiều Persistence Unit trong một ứng dụng
+### 6.3. Multiple Persistence Units in One Application
 
-Một `persistence.xml` có thể chứa nhiều `<persistence-unit>`:
+A single `persistence.xml` can contain multiple `<persistence-unit>` elements:
 
 ```xml
 <persistence-unit name="shopPU" transaction-type="RESOURCE_LOCAL">
-    <!-- Ánh xạ và nguồn dữ liệu của nghiệp vụ bán hàng -->
+    <!-- Mappings and data source for sales domain -->
 </persistence-unit>
 
 <persistence-unit name="auditPU" transaction-type="RESOURCE_LOCAL">
-    <!-- Ánh xạ và nguồn dữ liệu của nhật ký -->
+    <!-- Mappings and data source for audit logs -->
 </persistence-unit>
 ```
 
-Hai đoạn trên minh họa cấu trúc thành phần; để chạy phải hoàn thiện các thiết lập cần thiết trong tệp `persistence.xml` hợp lệ.
+These two snippets illustrate element structure; to run, complete the necessary settings inside a valid `persistence.xml` file.
 
-Khi gọi `Persistence.createEntityManagerFactory("auditPU")`, JPA chọn cấu hình `auditPU`. Hai PU có thể truy cập cùng database hoặc database khác nhau, nhưng **không tự chia sẻ persistence context, metadata của entity, hay một transaction phân tán**. Cần thiết kế rõ ranh giới nếu nghiệp vụ ghi đồng thời vào nhiều nguồn.
+When calling `Persistence.createEntityManagerFactory("auditPU")`, JPA selects the `auditPU` configuration. Two PUs may access the same database or different databases, but **they do not automatically share persistence contexts, entity metadata, or a distributed transaction**. Boundaries must be designed explicitly if a business operation writes simultaneously to multiple sources.
 
-## 7. Nguyên tắc tổ chức cấu hình trong dự án thực tế
+## 7. Principles for Organizing Configuration in Real Projects
 
-### 7.1. Làm rõ nguồn sự thật của metadata
+### 7.1. Clarifying the Source of Truth for Metadata
 
-Một entity có thể bị khai báo ở nhiều chỗ: annotation trong class, `<class>` trong `persistence.xml`, hoặc `<entity>` trong `orm.xml`. Đó là các tầng thông tin khác nhau. Để hạn chế khó hiểu:
+An entity may be declared in several places: annotations in the class, `<class>` in `persistence.xml`, or `<entity>` in `orm.xml`. Those are different layers of information. To reduce confusion:
 
-- Đăng ký tường minh các lớp cần quản lý khi việc quét classpath không chắc chắn.
-- Đặt tên bảng, cột và quan hệ có chủ đích; kiểm tra SQL và schema thực tế.
-- Khi dùng XML bổ sung cho annotation, ghi rõ thuộc tính bị override và tác động.
-- Không đưa entity vào nhiều PU chỉ vì chúng dùng chung tên package; cân nhắc vòng đời và giao dịch của từng PU.
+- Explicitly register managed classes when classpath scanning is uncertain.
+- Name tables, columns, and relationships intentionally; inspect generated SQL and actual schemas.
+- When using XML to supplement annotations, clearly document overridden attributes and their impact.
+- Do not place an entity into multiple PUs just because they share a package name; consider each PU's lifecycle and transactions.
 
-### 7.2. Tách các môi trường dev, test và production
+### 7.2. Separating dev, test, and production Environments
 
-Một ví dụ cấu hình thường thay đổi theo môi trường:
+An example of settings that typically vary by environment:
 
-| Phần | Development/test | Production |
+| Aspect | Development/test | Production |
 |---|---|---|
-| Database | H2 tạm, container thử nghiệm hoặc database cô lập | Database đã vận hành, có backup |
-| Schema | Có thể tạo lại từ đầu trong bài tập | Migration được kiểm soát; tránh tạo/xóa bảng tự động |
-| Credentials | Dữ liệu thử nghiệm | Secret store hoặc cấu hình bảo mật của runtime |
-| Connection pooling | Đơn giản hoặc do framework tạo | Cấu hình giới hạn phù hợp tải thực tế |
-| SQL logging | Có thể bật để học và gỡ lỗi | Có kiểm soát dữ liệu nhạy cảm, độ ồn và chi phí |
-| Transaction | Có thể thử RESOURCE_LOCAL | Theo kiến trúc runtime: RESOURCE_LOCAL hoặc JTA phù hợp |
+| Database | Temporary H2, test container, or isolated database | Operational database with backups |
+| Schema | Can be recreated from scratch in exercises | Controlled migrations; avoid automatic table creation/deletion |
+| Credentials | Test data | Secret store or runtime security configuration |
+| Connection pooling | Simple or framework-created | Limits tuned for real workload |
+| SQL logging | Can be enabled for learning and debugging | Controlled for sensitive data, noise, and overhead |
+| Transactions | Can experiment with RESOURCE_LOCAL | Matches runtime architecture: appropriate RESOURCE_LOCAL or JTA |
 
-`persistence.xml` định nghĩa metadata và cách cấu hình PU; không nên biến nó thành nơi lưu mật khẩu production hay cơ chế triển khai schema tùy tiện.
+`persistence.xml` defines metadata and PU configuration; do not turn it into a place to store production passwords or an ad-hoc schema deployment mechanism.
 
-### 7.3. Chọn version tương thích
+### 7.3. Choosing Compatible Versions
 
-JPA đã chuyển các API từ `javax.persistence.*` sang `jakarta.persistence.*` ở các thế hệ Jakarta Persistence mới. Vì vậy cần đồng bộ:
+JPA moved its APIs from `javax.persistence.*` to `jakarta.persistence.*` in modern Jakarta Persistence generations. Therefore, synchronize:
 
-- Import trong mã Java (`jakarta.persistence.Entity`, `jakarta.persistence.Persistence`, ...).
-- Namespace/schema của `persistence.xml` và `orm.xml`.
-- Phiên bản Jakarta Persistence API và ORM provider.
-- Runtime/Jakarta EE hoặc framework tích hợp nếu dùng container.
+- Imports in Java code (`jakarta.persistence.Entity`, `jakarta.persistence.Persistence`, ...).
+- Namespaces/schemas of `persistence.xml` and `orm.xml`.
+- Versions of Jakarta Persistence API and the ORM provider.
+- Runtime/Jakarta EE or integration frameworks if using a container.
 
-Khi nâng cấp một dự án cũ, đổi một vài import mà bỏ qua phiên bản provider hoặc XML có thể làm bootstrap thất bại. Cấu hình thư viện và driver là trách nhiệm của hệ build/runtime; `persistence.xml` không thay thế dependency management.
+When upgrading an older project, changing only a few imports while leaving the provider or XML version mismatched can cause bootstrap failure. Library and driver configuration are the responsibility of the build/runtime system; `persistence.xml` does not replace dependency management.
 
-## 8. Lỗi thường gặp và cách nhận biết
+## 8. Common Errors and How to Identify Them
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| `No Persistence provider for EntityManager named shopPU` | Không tìm thấy `persistence.xml`, tên PU sai, provider không có trên classpath hoặc cấu hình không hợp lệ | Kiểm tra đường dẫn đóng gói `META-INF/persistence.xml`, tên và thư viện runtime |
-| `Not a managed type` / `Unknown entity` | Lớp chưa được đưa vào PU hoặc thiếu metadata entity hợp lệ | Kiểm tra `@Entity`, `<class>`, mapping XML và hành vi quét |
-| Không tìm thấy `META-INF/orm.xml` | `<mapping-file>` trỏ sai đường dẫn hoặc tệp không vào artifact | Kiểm tra cấu trúc `src/main/resources` và nội dung sau build |
-| Lỗi xác thực/kết nối SQL | Sai driver, URL, tài khoản, JNDI name; nguồn dữ liệu chưa được đăng ký | Kiểm tra cấu hình DataSource/JDBC và khả năng kết nối DB |
-| `TransactionRequiredException` khi ghi | Chưa có giao dịch phù hợp | Thiết lập transaction cục bộ hoặc JTA đúng mô hình |
-| Lỗi ánh xạ bảng/cột | Annotation, XML và schema không khớp; chiến lược đặt tên ngoài dự kiến | Đối chiếu mapping, SQL sinh ra và schema thật |
-| Ứng dụng không chạy sau nâng cấp JPA | Trộn `javax.*` và `jakarta.*` hoặc version provider/XML không tương thích | Căn chỉnh bộ thư viện và namespace/schema |
-| Bảng bị tạo lại mất dữ liệu | Bật schema generation không phù hợp | Tắt tác vụ tạo/xóa tự động trong môi trường có dữ liệu cần giữ |
+| `No Persistence provider for EntityManager named shopPU` | `persistence.xml` not found, wrong PU name, provider missing from classpath, or invalid config | Check `META-INF/persistence.xml` packaging path, name, and runtime libraries |
+| `Not a managed type` / `Unknown entity` | Class not included in PU or missing valid entity metadata | Check `@Entity`, `<class>`, XML mappings, and scanning behavior |
+| `META-INF/orm.xml` not found | `<mapping-file>` points to wrong path or file not packaged in artifact | Check `src/main/resources` structure and post-build contents |
+| SQL auth/connection failure | Wrong driver, URL, credentials, JNDI name; data source not registered | Check DataSource/JDBC config and DB connectivity |
+| `TransactionRequiredException` on write | No active suitable transaction | Set up local transaction or JTA appropriately |
+| Table/column mapping error | Annotations, XML, and schema mismatch; unexpected naming strategy | Compare mappings, generated SQL, and actual schema |
+| Application fails to run after JPA upgrade | Mixing `javax.*` and `jakarta.*` or incompatible provider/XML versions | Align library versions and namespaces/schemas |
+| Tables recreated and data lost | Inappropriate schema generation enabled | Disable automatic create/drop actions in environments with data to preserve |
 
-Khi gặp lỗi, cần biết nó xuất hiện **lúc tạo EntityManagerFactory, lúc tạo kết nối, lúc bắt đầu giao dịch, hay lúc xử lý entity**. Vị trí lỗi thường cho biết nên kiểm tra phần metadata, nguồn dữ liệu hoặc transaction trước.
+When encountering an error, identify whether it occurs **when creating the EntityManagerFactory, when creating a connection, when starting a transaction, or when processing an entity**. The failure point usually indicates whether to inspect metadata, data source, or transaction setup first.
 
-## 9. Bài thực hành: cấu hình hai kiểu entity trong một PU
+## 9. Practice Exercise: Configuring Two Entity Styles in One PU
 
-Mục tiêu là hiểu quan hệ giữa các phần chứ không chỉ sao chép cấu hình:
+The goal is to understand the relationships between parts rather than merely copying configuration:
 
-1. Tạo `Product` có `@Entity` và `@Id`; đăng ký bằng `<class>` trong `shopPU`.
-2. Tạo `Customer` không có `@Entity` nhưng được khai báo bằng `<entity>` trong `META-INF/orm.xml`; đăng ký tệp bằng `<mapping-file>`.
-3. Thiết lập nguồn H2 JDBC và `transaction-type="RESOURCE_LOCAL"`, cài đúng provider/driver cần thiết.
-4. Gọi `Persistence.createEntityManagerFactory("shopPU")`, tạo EntityManager, mở transaction và lưu một `Product`.
-5. Lưu một `Customer` bằng EntityManager từ cùng PU. Sau đó đọc lại từng entity bằng `find` với ID nhận được sau khi lưu.
-6. Thử đổi tên `shopPU` ở nơi bootstrap mà không đổi trong XML để quan sát lỗi nhận diện PU. Khôi phục và thử bỏ `<mapping-file>` để thấy khác biệt khi class `Customer` không còn metadata.
+1. Create `Product` with `@Entity` and `@Id`; register it with `<class>` inside `shopPU`.
+2. Create `Customer` without `@Entity` but declared via `<entity>` in `META-INF/orm.xml`; register the file via `<mapping-file>`.
+3. Configure an H2 JDBC source and `transaction-type="RESOURCE_LOCAL"`, adding the required provider/driver dependencies.
+4. Call `Persistence.createEntityManagerFactory("shopPU")`, create an `EntityManager`, open a transaction, and save a `Product`.
+5. Save a `Customer` using an `EntityManager` from the same PU. Then read each entity back via `find` with the ID obtained after saving.
+6. Try changing `shopPU` at the bootstrap call without changing XML to observe the PU lookup error. Restore it and try removing `<mapping-file>` to see the difference when `Customer` loses its metadata.
 
-Trong quá trình thực hành, thử giải thích ba câu hỏi:
+During practice, try explaining three questions:
 
-- Vì sao `Product` cần metadata entity và việc đăng ký trong PU, còn `Customer` vẫn có thể được quản lý dù không có `@Entity`?
-- Vì sao `<jta-data-source>` không thể thay bằng một tên JNDI tùy ý nếu runtime không đăng ký nguồn dữ liệu tương ứng?
-- Vì sao hai EntityManager tạo từ cùng `shopPU` không tự chia sẻ một persistence context?
+- Why does `Product` need entity metadata and registration in the PU, while `Customer` can still be managed without `@Entity`?
+- Why cannot `<jta-data-source>` be replaced with an arbitrary JNDI name if the runtime has not registered the corresponding data source?
+- Why do two `EntityManager` instances created from the same `shopPU` not automatically share a single persistence context?
 
-## 10. Tổng kết
+## 10. Summary
 
-Một Persistence Unit là **hợp đồng cấu hình giữa ứng dụng, JPA provider, bộ metadata ánh xạ và nguồn dữ liệu**. Khi khai báo, hãy xác định rõ:
+A Persistence Unit is a **configuration contract between the application, the JPA provider, the mapping metadata set, and the data source**. When declaring one, clearly specify:
 
-- **Entity nào** được quản lý: bằng annotation `@Entity`, khai báo `<class>` hoặc metadata XML.
-- **Ánh xạ nào** được áp dụng: annotation và/hoặc `orm.xml`, được tìm thấy thông qua đường dẫn tài nguyên hợp lệ.
-- **Kết nối và giao dịch nào** được sử dụng: JDBC trực tiếp, `non-jta-data-source` hay `jta-data-source`; `RESOURCE_LOCAL` hay `JTA`.
-- **Ai quản lý vòng đời**: EntityManagerFactory, EntityManager và transaction trong Java SE hoặc thông qua môi trường container.
+- **Which entities** are managed: via `@Entity` annotations, `<class>` declarations, or XML metadata.
+- **Which mappings** apply: annotations and/or `orm.xml`, located via valid resource paths.
+- **Which connection and transactions** are used: direct JDBC, `non-jta-data-source`, or `jta-data-source`; `RESOURCE_LOCAL` or `JTA`.
+- **Who manages the lifecycle**: `EntityManagerFactory`, `EntityManager`, and transactions in Java SE or through a container environment.
 
-Hiểu đúng các ranh giới này giúp tránh ba nhóm lỗi phổ biến: **entity không được nhận diện, metadata không được nạp và không thể truy cập database/giao dịch**.
+Understanding these boundaries prevents three common classes of bugs: **unrecognized entities, unloaded metadata, and inaccessible databases/transactions**.

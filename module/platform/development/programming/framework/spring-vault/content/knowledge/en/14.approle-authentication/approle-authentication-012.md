@@ -1,93 +1,93 @@
-# Kiểm thử đăng nhập lại khi danh tính khởi tạo thay đổi trong Spring Vault AppRole
+# Testing Re-Login When Bootstrap Identity Changes in Spring Vault AppRole
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong **Spring Vault**, một ứng dụng Java thường dùng `VaultTemplate` để truy cập HashiCorp Vault, đọc KV secrets hoặc gọi các engine như Transit và PKI. Trước khi thực hiện những thao tác đó, ứng dụng phải xác thực. Với **AppRole authentication**, quá trình khởi tạo danh tính của workload thường dựa vào cặp **`role_id`** và **`secret_id`**.
+In **Spring Vault**, a Java application typically uses `VaultTemplate` to access HashiCorp Vault, read KV secrets, or invoke engines such as Transit and PKI. Before performing those operations, the application must authenticate. With **AppRole authentication**, workload identity initialization normally relies on a **`role_id`** and **`secret_id`** pair.
 
-Bài học thuộc chương **Xác thực AppRole**, tập trung vào một tình huống vận hành quan trọng: thông tin AppRole dùng để đăng nhập ban đầu **thay đổi** khi ứng dụng đang chạy hoặc được khởi động lại. Ta cần chứng minh ứng dụng có thể đăng nhập bằng thông tin mới, sử dụng token mới để gọi Vault, đồng thời không nhầm việc đổi thông tin khởi tạo với việc gia hạn token đang được cache.
+This lesson in the **AppRole Authentication** chapter focuses on an important operational scenario: the AppRole credentials used for initial login **change** while the application is running or restarted. We must prove the application can log in with the new credentials, use the new token to call Vault, and never mistake renewing a cached token for switching to a new bootstrap identity.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mối quan hệ giữa `role_id`, `secret_id`, Vault token và session của Spring Vault.
-- Phân biệt đổi `secret_id`, đổi `role_id`, chuyển AppRole và thu hồi token đã cấp.
-- Thiết kế kịch bản kiểm thử **đăng nhập lần đầu → thay danh tính khởi tạo → đăng nhập lại → gọi KV v2**.
-- Triển khai kiểm thử với `AppRoleAuthentication`, `SessionManager` và `VaultTemplate`.
-- Kiểm tra tình huống sai thông tin, thông tin cũ bị thu hồi, token còn hiệu lực, hết hạn, chính sách ACL thay đổi và lỗi mạng.
-- Quan sát kết quả mà không làm lộ `secret_id`, token hoặc payload secret.
+- Explain the relationship among `role_id`, `secret_id`, Vault tokens, and Spring Vault sessions.
+- Distinguish rotating `secret_id`, rotating `role_id`, switching AppRoles, and revoking issued tokens.
+- Design a test scenario: **initial login → change bootstrap identity → re-login → call KV v2**.
+- Implement tests with `AppRoleAuthentication`, `SessionManager`, and `VaultTemplate`.
+- Test invalid credentials, revoked old credentials, still-valid vs. expired tokens, changed ACL policies, and network failures.
+- Observe results without exposing `secret_id`, tokens, or secret payloads.
 
-## 2. Hiểu đúng “danh tính khởi tạo”
+## 2. Understanding "Bootstrap Identity" Accurately
 
-Ở đây, **danh tính khởi tạo** là tập thông tin AppRole mà workload được cấp để **thực hiện lần đăng nhập tiếp theo**. Nó có thể được phân phối qua nền tảng triển khai, secret injection hoặc quy trình cấp phát an toàn của tổ chức.
+Here, **bootstrap identity** is the set of AppRole credentials supplied to the workload to **perform its next login**. It may be distributed via the deployment platform, secret injection, or an organization's secure provisioning pipeline.
 
-| Thành phần | Ý nghĩa | Lưu ý khi thay đổi |
+| Component | Meaning | Notes When Changed |
 |---|---|---|
-| `role_id` | Định danh AppRole được chọn khi đăng nhập | Thường ổn định theo role; có thể đổi hoặc ứng dụng chuyển sang role khác |
-| `secret_id` | Bằng chứng bí mật dùng cùng `role_id` khi role yêu cầu SecretID | Có TTL, giới hạn số lần dùng và khả năng thu hồi; phải bảo vệ như credential |
-| Vault client token | Kết quả của một lần đăng nhập AppRole thành công | Có TTL, policy và vòng đời riêng; không tự đổi ngay khi `secret_id` thay đổi |
-| `SessionManager` | Thành phần cung cấp token cho các request trong Spring Vault | Có thể tiếp tục dùng token đã cache nếu chưa được yêu cầu xác thực mới |
-| Vault Identity entity/alias | Cơ chế liên kết danh tính ở phía Vault nếu được cấu hình | Không được đánh đồng với cặp `role_id`/`secret_id` |
+| `role_id` | AppRole identifier selected at login | Usually stable per role; can be rotated or the app can switch to another role |
+| `secret_id` | Secret proof paired with `role_id` when the role requires SecretID | Has TTL, use limit, and revocation; must be protected like a credential |
+| Vault client token | Result of a successful AppRole login | Has its own TTL, policies, and lifecycle; does not change automatically when `secret_id` changes |
+| `SessionManager` | Component supplying tokens for Spring Vault requests | May keep returning a cached token until a fresh authentication is triggered |
+| Vault Identity entity/alias | Vault-side identity linkage mechanism if configured | Must not be equated with the `role_id`/`secret_id` pair |
 
-Vault xác thực AppRole qua endpoint `POST /v1/auth/approle/login`, nhận `role_id` và `secret_id` (khi role yêu cầu), rồi trả về `auth.client_token`. Ứng dụng đưa token này vào các request tiếp theo.
+Vault authenticates AppRole via `POST /v1/auth/approle/login`, accepts `role_id` and `secret_id` (when required by the role), and returns `auth.client_token`. The application attaches this token to subsequent requests.
 
-**Một điểm dễ nhầm:** tạo `secret_id` mới **không mặc nhiên thu hồi** tất cả `secret_id` cũ và cũng **không thu hồi** các token được cấp trước đó. Tương tự, đổi giá trị biến môi trường trên máy chạy **không tự động cập nhật** đối tượng `AppRoleAuthentication` hoặc `SessionManager` đã khởi tạo trong bộ nhớ.
+**A common misconception:** creating a new `secret_id` **does not automatically revoke** all older `secret_id` values and **does not revoke** previously issued tokens. Likewise, changing an environment variable on the host **does not automatically update** an `AppRoleAuthentication` or `SessionManager` instance already constructed in memory.
 
-### 2.1. Những dạng thay đổi cần kiểm thử
+### 2.1. Types of Changes to Test
 
-1. **Luân chuyển SecretID trong cùng role:** `role_id` giữ nguyên, `secret_id` đổi từ A sang B. Đây là tình huống phổ biến nhất.
-2. **Chuyển sang một AppRole khác:** cả `role_id` và `secret_id` đổi, thường xảy ra khi workload được cấp role mới hoặc di chuyển môi trường.
-3. **Thay RoleID của role hiện có:** vai trò vận hành cấp lại RoleID theo quy trình. Hãy tạo hoặc lấy SecretID phù hợp và cập nhật cả cặp thông tin trong workload.
-4. **Credential ban đầu mất hiệu lực:** SecretID hết TTL, vượt số lần dùng, bị thu hồi hoặc vi phạm CIDR; một lần đăng nhập mới với thông tin cũ có thể thất bại.
-5. **Token hiện tại hết hiệu lực:** token hết TTL/bị thu hồi, buộc hệ thống cần có cơ chế nhận thông tin hiện hành trước lần xác thực tiếp theo.
+1. **Rotating SecretID within the same role:** `role_id` stays the same, while `secret_id` changes from A to B. This is the most common case.
+2. **Switching to a different AppRole:** both `role_id` and `secret_id` change, typically when a workload receives a new role or moves environments.
+3. **Rotating RoleID on an existing role:** operations re-issues the RoleID per procedure. Generate or fetch an appropriate SecretID and update both values in the workload.
+4. **Initial credentials become invalid:** SecretID expires, exceeds uses, is revoked, or violates CIDR; a new login with the old credentials will fail.
+5. **Current token becomes invalid:** the token expires or is revoked, requiring the system to hold current credentials before the next authentication attempt.
 
-## 3. Vòng đời xác thực khi credential thay đổi
+## 3. Authentication Lifecycle When Credentials Change
 
 ```mermaid
 sequenceDiagram
-    participant D as Bộ phân phối credential
-    participant A as Ứng dụng Java
+    participant D as Credential distributor
+    participant A as Java application
     participant S as Spring Vault SessionManager
     participant V as HashiCorp Vault
-    D->>A: Cấp role_id A + secret_id A
-    A->>S: Khởi tạo AppRoleAuthentication(A)
+    D->>A: Supply role_id A + secret_id A
+    A->>S: Initialize AppRoleAuthentication(A)
     S->>V: POST auth/approle/login (A)
-    V-->>S: Token T1, TTL và policies
-    S-->>A: Cung cấp T1 cho VaultTemplate
-    A->>V: Đọc KV bằng T1
-    D->>A: Cấp role_id B + secret_id B
-    Note over A,S: Credential mới chưa thay token T1 đã cache
-    A->>S: Tái khởi tạo auth/session theo B
+    V-->>S: Token T1, TTL, and policies
+    S-->>A: Provide T1 to VaultTemplate
+    A->>V: Read KV using T1
+    D->>A: Supply role_id B + secret_id B
+    Note over A,S: New credentials do not yet replace cached token T1
+    A->>S: Re-initialize auth/session with B
     S->>V: POST auth/approle/login (B)
     V-->>S: Token T2
-    S-->>A: Cung cấp T2 cho VaultTemplate mới
-    A->>V: Đọc KV bằng T2
+    S-->>A: Provide T2 to new VaultTemplate
+    A->>V: Read KV using T2
 ```
 
-Trong kịch bản này:
+In this scenario:
 
-- **Đổi credential** là hành động ở lớp phân phối bí mật cho workload.
-- **Đăng nhập lại** là một request `auth/approle/login` mới thực sự chạy bằng cặp credential hiện hành.
-- **Chuyển session** là việc bảo đảm `VaultTemplate` sử dụng token nhận từ lần đăng nhập mới.
-- **Thu hồi token cũ** là một bước vòng đời token riêng; cần có chính sách và thẩm quyền rõ ràng.
+- **Changing credentials** occurs in the layer distributing secrets to the workload.
+- **Re-logging in** is a new `auth/approle/login` request actually executed with the current credential pair.
+- **Switching sessions** ensures `VaultTemplate` uses the token returned by the new login.
+- **Revoking the old token** is a separate token-lifecycle step requiring clear policy and authority.
 
-Nếu chỉ thay file hoặc biến môi trường trong khi ứng dụng tiếp tục dùng session cũ, một request KV thành công **chưa chứng minh** việc đăng nhập bằng danh tính mới. Vì vậy, bài kiểm thử phải kiểm tra cả **quá trình login** lẫn **lệnh gọi Vault sau login**.
+If you only swap a file or environment variable while the application keeps using its old session, a successful KV read **does not prove** login occurred with the new identity. Therefore, tests must verify both the **login step** and the **post-login Vault call**.
 
-## 4. Chuẩn bị môi trường kiểm thử cô lập
+## 4. Preparing an Isolated Test Environment
 
-Các lệnh dưới đây dành cho Vault **dev/test** và một KV v2 mount thử nghiệm tên `kv-e2e/`. Chỉ thực hiện `vault auth enable approle` và `vault secrets enable` khi các mount tương ứng **chưa tồn tại**. Không đổi role, xóa SecretID hoặc thu hồi token đang phục vụ hệ thống thật.
+The commands below target a **dev/test** Vault and a test KV v2 mount named `kv-e2e/`. Only run `vault auth enable approle` and `vault secrets enable` if those mounts **do not already exist**. Never modify roles, delete SecretIDs, or revoke tokens serving live systems.
 
-Giả định CLI đã được cấu hình `VAULT_ADDR` và token quản trị của môi trường thử nghiệm (không ghi token thật vào mã nguồn).
+Assume the CLI already has `VAULT_ADDR` and a test-environment admin token configured (never place real tokens in source code).
 
-### 4.1. Chuẩn bị secret và policy chỉ đọc
+### 4.1. Prepare a Test Secret and Read-Only Policy
 
 ```bash
-# Chạy một lần trên Vault dev/test chưa có những mount này.
+# Run once on a dev/test Vault that does not yet have these mounts.
 vault auth enable approle
 vault secrets enable -path=kv-e2e -version=2 kv
 
 vault kv put -mount=kv-e2e app/config mode=testing
 ```
 
-Policy `e2e-kv-read.hcl` minh họa quyền đọc **một key**:
+Policy `e2e-kv-read.hcl` illustrates read access to **one key**:
 
 ```hcl
 path "kv-e2e/data/app/config" {
@@ -99,11 +99,11 @@ path "kv-e2e/data/app/config" {
 vault policy write e2e-kv-read e2e-kv-read.hcl
 ```
 
-Đường dẫn `data/` là thành phần của API **KV v2**; nó không xuất hiện trong lệnh `vault kv get -mount=kv-e2e app/config`. Role đăng nhập với policy này có thể đọc đúng key thử nghiệm, nhưng không cần quyền tạo mount, sửa role hay phát hành SecretID.
+The `data/` segment is part of the **KV v2** API; it does not appear in `vault kv get -mount=kv-e2e app/config`. A role logging in with this policy can read the test key, without needing permission to create mounts, edit roles, or issue SecretIDs.
 
-### 4.2. Tạo hai AppRole thử nghiệm
+### 4.2. Create Two Test AppRoles
 
-Hai role giúp kiểm thử rõ ràng việc chuyển **danh tính khởi tạo A → B**, tránh phụ thuộc khả năng cập nhật credential của một session cũ.
+Two roles cleanly test switching **bootstrap identity A → B**, avoiding ambiguity from an old session updating credentials in place.
 
 ```bash
 vault write auth/approle/role/e2e-app-a \
@@ -121,7 +121,7 @@ vault write auth/approle/role/e2e-app-b \
   token_ttl=5m
 ```
 
-Có thể nhận thông tin từ CLI trong **môi trường thử nghiệm bảo mật**:
+You can retrieve the values from the CLI in a **secure test environment**:
 
 ```bash
 vault read -field=role_id auth/approle/role/e2e-app-a/role-id
@@ -131,13 +131,13 @@ vault read -field=role_id auth/approle/role/e2e-app-b/role-id
 vault write -f -field=secret_id auth/approle/role/e2e-app-b/secret-id
 ```
 
-Kết quả thực tế là các giá trị nhạy cảm: **không đưa SecretID vào log, CI artifact, ticket hoặc lịch sử hội thoại**. Trong CI nên dùng kho credential bảo mật hoặc một fixture chỉ tồn tại trong vòng đời job; không hard-code vào test.
+The actual outputs are sensitive values: **never put SecretIDs in logs, CI artifacts, tickets, or chat history**. In CI, use a secure credential store or an ephemeral job-scoped fixture; never hard-code them in tests.
 
-Vì đã cấu hình `secret_id_num_uses=1`, mỗi SecretID trong ví dụ chỉ dùng cho **một lần login thành công**. Muốn chạy thêm kịch bản phải phát hành SecretID khác. Điều này cũng là phép thử quan trọng: khởi tạo một session mới từ SecretID đã dùng hết phải thất bại dù token từ lần đăng nhập trước còn hiệu lực.
+Because `secret_id_num_uses=1` is set, each SecretID in this example works for only **one successful login**. To run another scenario, issue another SecretID. This is also an important test: initializing a new session from an already-spent SecretID must fail even while the token from the earlier login remains valid.
 
-## 5. Kiểm thử đăng nhập trực tiếp qua Vault API
+## 5. Testing Login Directly via the Vault API
 
-Dùng HTTP request để xác nhận credential mới tự nó hợp lệ **trước khi** kiểm tra hành vi của Spring Vault. Với `VAULT_ADDR` trỏ đến Vault thử nghiệm:
+Use an HTTP request to confirm the new credentials are valid on their own **before** testing Spring Vault behavior. With `VAULT_ADDR` pointing to the test Vault:
 
 ```http
 POST /v1/auth/approle/login
@@ -149,9 +149,9 @@ Content-Type: application/json
 }
 ```
 
-Một phản hồi thành công thường có phần `auth` chứa `client_token`, `accessor`, `policies`, `lease_duration` và thông tin role. Chỉ kiểm tra trong công cụ kiểm thử bảo mật; tránh in nguyên phản hồi chứa token vào log.
+A successful response normally includes an `auth` object with `client_token`, `accessor`, `policies`, `lease_duration`, and role metadata. Inspect only inside secure test tooling; avoid printing full responses containing tokens into logs.
 
-Ví dụ minh họa bằng `curl` với giá trị đã được inject an toàn:
+Illustrative `curl` example using securely injected values:
 
 ```bash
 curl --silent --show-error --fail \
@@ -161,13 +161,13 @@ curl --silent --show-error --fail \
   "$VAULT_ADDR/v1/auth/approle/login"
 ```
 
-Ở ví dụ này, placeholder cần được hệ thống test thay bằng dữ liệu thực tại runtime; không lưu body chứa SecretID thật thành file trong repository. Khi gọi qua các công cụ shell thực tế, hạn chế truyền credential bằng đối số command-line nếu nền tảng có thể ghi lại process args.
+In this example, placeholders must be populated by the test harness at runtime; never save request bodies containing real SecretIDs as files in the repository. When using real shell tools, avoid passing credentials as command-line arguments if the host records process arguments.
 
-Để chứng minh **login lại**, hãy ghi nhận *kết quả kiểm thử* mà không lưu token: login A thành công, token A dùng KV được; cung cấp credential B, thực hiện **một login mới** bằng B, token B dùng KV được. Việc so sánh token chỉ nên thực hiện trong bộ nhớ test, không in token ra log.
+To prove **re-login**, record *test assertions* without storing tokens: login A succeeds and token A reads KV; supply credentials B, perform **a fresh login** with B, and token B reads KV. Compare tokens only in test memory—never print tokens to logs.
 
-## 6. Đăng nhập lại qua Spring Vault: một client cho một bộ credential
+## 6. Re-Logging In via Spring Vault: One Client per Credential Set
 
-Spring Vault cung cấp `AppRoleAuthentication`, `AppRoleAuthenticationOptions`, `SessionManager` và `VaultTemplate`. Mẫu dưới đây tạo một **client/session mới** từ cặp AppRole được cấp; phù hợp để kiểm thử chuyển từ credential A sang B một cách rõ ràng.
+Spring Vault provides `AppRoleAuthentication`, `AppRoleAuthenticationOptions`, `SessionManager`, and `VaultTemplate`. The factory below creates a **new client/session** from a supplied AppRole credential pair, clearly demonstrating switching from credential A to B.
 
 ```java
 import java.net.URI;
@@ -217,24 +217,24 @@ public final class AppRoleVaultClientFactory {
 }
 ```
 
-Ứng dụng dùng `VaultTemplate.read("kv-e2e/data/app/config")` để đọc key KV v2 bằng token được lấy qua AppRole login. Khi đổi danh tính khởi tạo trong test, hãy tạo **đối tượng client mới** bằng credential B, thực hiện request bằng client đó và quan sát login thực sự diễn ra.
+The application calls `VaultTemplate.read("kv-e2e/data/app/config")` to read the KV v2 key using the token obtained via AppRole login. When changing the bootstrap identity in a test, construct a **new client object** with credentials B, perform a request with that client, and observe that a real login takes place.
 
-`SimpleSessionManager` trong ví dụ được dùng để làm rõ ranh giới phiên của từng bộ credential. Với ứng dụng chạy lâu, lựa chọn `SessionManager` cần phù hợp vòng đời token (gia hạn, tái xác thực, thu hồi và shutdown). Thay file cấu hình hay chỉnh một biến môi trường **không bảo đảm** `SessionManager` đang hoạt động sẽ tự đọc lại credential mới.
+`SimpleSessionManager` is used here to make each credential set's session boundary explicit. For long-running applications, choose a `SessionManager` matched to token lifecycles (renewal, re-authentication, revocation, and shutdown). Updating a config file or editing an environment variable **does not guarantee** an active `SessionManager` will automatically reload new credentials.
 
-### 6.1. Dùng Spring trong ứng dụng vận hành
+### 6.1. Using Spring in Production Applications
 
-Nếu ứng dụng cấu hình AppRole qua Spring Cloud Vault hoặc cấu hình bean của chính dự án, cơ chế quản lý token và thời điểm dựng `VaultTemplate` có thể khác ví dụ trên. Do đó, cần xác định:
+If an application configures AppRole through Spring Cloud Vault or its own bean definitions, token management and `VaultTemplate` construction timing may differ from the example above. Therefore, verify:
 
-- Credential được đọc tại **startup** hay lấy lại từ secret provider tại mỗi lần tái xác thực?
-- `SessionManager` đang giữ token nào; có cơ chế renewal và login lại không?
-- Khi đổi credential, ứng dụng **restart**, dựng lại authentication/session an toàn, hay có cơ chế refresh được thiết kế riêng?
-- Nếu phải chuyển sang client mới khi đang phục vụ request, quá trình thay thế có nhất quán và không làm gián đoạn request đang chạy không?
+- Are credentials read once at **startup** or fetched fresh from a secret provider on each re-authentication?
+- Which token does `SessionManager` hold; does it support renewal and re-login?
+- When credentials rotate, does the application **restart**, safely rebuild authentication/sessions, or run a dedicated refresh mechanism?
+- If swapping to a new client while serving live traffic, is replacement atomic without disrupting in-flight requests?
 
-Trong quy trình kiểm thử, cách dễ chứng minh nhất là **khởi động phiên B mới** với bộ credential B rồi xác minh bằng request thực. Không giả định một bean được khởi tạo từ `secret_id` A có thể tự đăng nhập bằng B chỉ vì nguồn credential ngoài ứng dụng đã đổi.
+In testing workflows, the clearest proof is **starting a new session B** with credential set B and verifying with a real request. Never assume a bean initialized with `secret_id` A can log in with B merely because an external credential source changed.
 
-## 7. Ví dụ kiểm thử tích hợp với JUnit 5
+## 7. JUnit 5 Integration Test Example
 
-Ví dụ sử dụng Vault test thật đã chuẩn bị ở mục 4. Các giá trị `VAULT_E2E_ADDR`, `VAULT_E2E_ROLE_ID_A`, `VAULT_E2E_SECRET_ID_A`, `VAULT_E2E_ROLE_ID_B`, `VAULT_E2E_SECRET_ID_B` do môi trường test inject; chúng **không** xuất hiện trong mã nguồn. Cấp SecretID mới trước mỗi lượt chạy vì ví dụ đặt giới hạn một lần sử dụng.
+This example uses the real test Vault prepared in Section 4. `VAULT_E2E_ADDR`, `VAULT_E2E_ROLE_ID_A`, `VAULT_E2E_SECRET_ID_A`, `VAULT_E2E_ROLE_ID_B`, and `VAULT_E2E_SECRET_ID_B` are injected by the test environment; they **do not** appear in source code. Issue fresh SecretIDs before every run because the example enforces single use.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -263,8 +263,8 @@ class AppRoleBootstrapIdentityIT {
         assertNotNull(firstRead,
                 "Role A must log in and read the test KV secret");
 
-        // Fixture B chứa một role_id/secret_id khác A.
-        // Tạo authentication/session mới để buộc login bằng B.
+        // Fixture B holds a different role_id/secret_id from A.
+        // Create a new authentication/session to force login with B.
         VaultTemplate clientB = AppRoleVaultClientFactory.create(
                 endpoint,
                 requiredEnv("VAULT_E2E_ROLE_ID_B"),
@@ -286,104 +286,104 @@ class AppRoleBootstrapIdentityIT {
 }
 ```
 
-Điều kiện của phép thử này là **mỗi role phải thực sự yêu cầu SecretID**, fixture A/B độc lập và client chưa có sẵn token; `VaultTemplate.read(...)` là request khiến từng session phải đăng nhập. Vì cả hai role cùng được cấp quyền đọc key, bài test cho thấy **đường đi xác thực mới hoạt động** thay vì thất bại do ACL.
+For this test to be valid, **each role must genuinely require a SecretID**, fixtures A and B must be independent, and neither client can hold a pre-existing token; `VaultTemplate.read(...)` is what triggers each session to log in. Because both roles have read permission on the key, the test demonstrates the **new authentication path works** rather than failing on ACLs.
 
-Để kiểm tra chặt hơn danh tính đã dùng, có thể bổ sung test probe gọi trực tiếp `auth/approle/login` với một **SecretID mới dành riêng cho probe**, kiểm tra `auth.metadata.role_name` hoặc đặc trưng role liên quan trong bộ nhớ, rồi hủy token phát sinh của probe. Không dùng lại SecretID giới hạn một lần dành cho bài test chính.
+To verify the active identity even more strictly, you can add a test probe calling `auth/approle/login` directly with a **dedicated probe SecretID**, inspect `auth.metadata.role_name` or related role traits in memory, and then revoke the probe's generated token. Never reuse the single-use SecretID reserved for the main test.
 
-### 7.1. Đừng nhầm “đọc KV thành công” với “đã đăng nhập lại”
+### 7.1. Do Not Confuse "KV Read Succeeded" with "Re-Logged In"
 
-Một `VaultTemplate` cũ có thể vẫn đang dùng token A nên tiếp tục đọc thành công sau khi bộ phân phối credential đã cấp B. Để kết luận đăng nhập lại thực sự xảy ra, test cần ít nhất một trong các bằng chứng:
+An existing `VaultTemplate` may still hold token A and continue reading successfully even after the credential distributor issued B. To conclude re-login actually occurred, a test needs at least one of these proofs:
 
-1. Tạo và dùng một `SessionManager` mới từ B, bảo đảm login mới được kích hoạt như ví dụ.
-2. Trong hệ thống test có audit log được kiểm soát, xác nhận yêu cầu login mới tại `auth/approle/login` gắn với thời điểm chuyển đổi, không ghi payload nhạy cảm.
-3. Với client tùy biến có quan sát được luồng đăng nhập, đếm số login và xác nhận nó lấy B khi xác thực mới; không tự suy từ số lần đọc KV.
+1. Construct and use a new `SessionManager` from B, ensuring a fresh login is triggered as shown in the example.
+2. In a test environment with controlled audit logs, confirm a new `auth/approle/login` entry aligns with the switchover timestamp without logging sensitive payloads.
+3. With an instrumented client observing the login path, count login calls and confirm it reads B on new authentication; never infer this solely from KV read counts.
 
-Nếu mục tiêu là **tự đăng nhập lại trong một tiến trình sống lâu**, cần một bài test riêng cho đường refresh/replace session của **cấu hình thực tế**; test tạo client B mới chỉ chứng minh quá trình dựng phiên bằng B đúng.
+If the goal is **in-process re-login inside a long-lived JVM**, write a dedicated test exercising the refresh/session-replacement path of your **actual configuration**; a test constructing a new client B only proves session creation with B works.
 
-## 8. Ma trận kiểm thử nên có
+## 8. Recommended Test Matrix
 
-| Mã | Điều kiện ban đầu / tác động | Kết quả mong đợi |
+| ID | Initial State / Trigger | Expected Result |
 |---|---|---|
-| A1 | Role A + SecretID A còn hiệu lực; tạo session A | Login thành công; đọc KV v2 thành công |
-| A2 | Cấp Role B + SecretID B mới; tạo session B | Login mới thành công; đọc KV được bằng token của B |
-| A3 | Chỉ thay nguồn credential bên ngoài, tiếp tục dùng client A | Có thể vẫn dùng token A; **không kết luận đã login bằng B** |
-| B1 | Giữ role_id A nhưng cấp SecretID A2 và tạo session mới | Có thể login với A2 nếu role/policy hợp lệ và SecretID chưa hết hạn |
-| B2 | Dùng lại SecretID với `secret_id_num_uses=1` sau lần login thành công | Lần login tiếp theo bằng SecretID đã dùng thất bại |
-| B3 | SecretID cũ bị thu hồi hoặc hết TTL | Login mới với SecretID cũ thất bại; SecretID mới hợp lệ vẫn login được |
-| B4 | `role_id` và `secret_id` không thuộc cùng role hoặc sai giá trị | Vault từ chối login |
-| C1 | Token A còn hạn dù đã cấp SecretID B | Token A có thể tiếp tục đọc theo policy cho đến khi hết hạn/bị thu hồi |
-| C2 | Thu hồi token A trong môi trường test | Request mới dùng token A thất bại; session B hợp lệ vẫn truy cập được |
-| C3 | Role B login được nhưng policy không có quyền đọc KV | Login thành công; request đọc KV bị từ chối, thường là 403 |
-| C4 | Role có `secret_id_bound_cidrs` hoặc `token_bound_cidrs` không phù hợp | Login hoặc request bằng token bị từ chối theo ràng buộc tương ứng |
-| D1 | Vault tạm trả 5xx, timeout hoặc TLS sai | Phân loại lỗi hạ tầng; retry có giới hạn nếu thích hợp, không log credential |
+| A1 | Valid Role A + SecretID A; create session A | Login succeeds; KV v2 read succeeds |
+| A2 | Issue new Role B + SecretID B; create session B | New login succeeds; KV read succeeds with B's token |
+| A3 | Change external credential source only, keep using client A | May keep using token A; **do not conclude login occurred with B** |
+| B1 | Keep `role_id` A, issue new SecretID A2, and create a new session | Can log in with A2 if role/policy valid and SecretID unexpired |
+| B2 | Reuse SecretID with `secret_id_num_uses=1` after a successful login | Subsequent login with the spent SecretID fails |
+| B3 | Old SecretID revoked or TTL expired | New login with old SecretID fails; valid new SecretID still logs in |
+| B4 | `role_id` and `secret_id` from different roles or invalid values | Vault rejects login |
+| C1 | Token A still valid even after SecretID B is issued | Token A can keep reading per policy until expired/revoked |
+| C2 | Revoke token A in test environment | New requests using token A fail; valid session B keeps working |
+| C3 | Role B can log in, but policy lacks KV read permission | Login succeeds; KV read request is denied, typically 403 |
+| C4 | Role has mismatched `secret_id_bound_cidrs` or `token_bound_cidrs` | Login or token request is rejected per matching constraint |
+| D1 | Vault temporarily returns 5xx, times out, or has TLS mismatch | Classified as infrastructure error; bounded retry if appropriate, no credential logging |
 
-Nên kiểm thử các điều kiện trên bằng key/role/token **cô lập cho từng test**. Những thao tác tạo role, revoke token hay xóa SecretID phải giới hạn ở fixture của chính bài test.
+Test these cases using keys, roles, and tokens **isolated per test**. Creating roles, revoking tokens, or deleting SecretIDs must be confined to each test's own fixtures.
 
-## 9. Cách kiểm chứng rotation SecretID trong cùng role
+## 9. How to Verify SecretID Rotation Within the Same Role
 
-Chuyển từ role A sang role B kiểm chứng thay đổi **cả danh tính**. Đối với **luân chuyển SecretID của cùng một role**, quy trình khác một chút:
+Switching from role A to role B tests changing the **entire identity**. For **rotating SecretID within the same role**, the steps differ slightly:
 
-1. Với role `e2e-app-a`, cấp `secret_id` A1; đăng nhập và xác minh token T1 đọc KV.
-2. Cấp `secret_id` A2 mới; bảo đảm A2 chưa hết TTL hoặc số lần dùng.
-3. Dựng authentication/session mới bằng **cùng `role_id`**, nhưng **A2**; đăng nhập và kiểm tra token T2 có quyền tương ứng.
-4. Xác minh việc cấp A2 **không tự thu hồi** T1. Nếu chính sách yêu cầu, thu hồi T1 bằng cơ chế token lifecycle riêng.
-5. Nếu quy trình rotation yêu cầu A1 không còn được dùng, hãy **thu hồi A1 qua SecretID hoặc accessor đúng role** trong môi trường test rồi kiểm tra một lần login mới bằng A1 bị từ chối. Không dùng lại token T1 làm bằng chứng rằng A1 còn hợp lệ.
+1. For role `e2e-app-a`, issue `secret_id` A1; log in and verify token T1 reads KV.
+2. Issue new `secret_id` A2; confirm A2 still has valid TTL and uses.
+3. Build a new authentication/session using **the same `role_id`** with **A2**; log in and verify token T2 has matching access.
+4. Confirm issuing A2 **does not automatically revoke** T1. If policy requires, revoke T1 through a separate token-lifecycle mechanism.
+5. If your rotation workflow requires A1 to no longer work, **destroy A1 via SecretID or accessor for that role** in the test environment and verify a new login with A1 is rejected. Never use token T1 as proof that A1 is still valid.
 
-Nếu role dùng `secret_id_num_uses=1`, A1 đã bị tiêu thụ trong lần đăng nhập đầu; để kiểm thử **chính thao tác thu hồi SecretID**, hãy tạo một fixture test riêng với số lần dùng đủ lớn, ghi giữ an toàn `secret_id_accessor`, thu hồi chính SecretID đó rồi thử login lại. Không thay đổi thuộc tính bảo mật của role production chỉ để làm test.
+If the role uses `secret_id_num_uses=1`, A1 is already consumed on the first login; to test **explicit SecretID destruction itself**, create a separate test fixture with enough uses, securely retain `secret_id_accessor`, destroy that SecretID, and retry logging in. Never weaken production role security settings just to run tests.
 
-## 10. Token lifecycle, ACL và quyền của workload
+## 10. Token Lifecycle, ACLs, and Workload Permissions
 
-Về quyền, có ba vai trò nghiệp vụ khác nhau:
+There are three distinct operational permission roles:
 
-- **Người hoặc automation quản trị fixture:** tạo policy/role, sinh và thu hồi SecretID, tạo KV test. Đây là quyền cao, chỉ cấp cho công cụ chuẩn bị môi trường.
-- **Workload A/B:** có `role_id` + `secret_id` tương ứng để login AppRole; token đăng nhập nhận policy `e2e-kv-read` và chỉ đọc key đã chỉ định.
-- **Bộ giám sát/kiểm thử:** chỉ thu thập kết quả login, latency, lỗi và metadata được phép; không cần log credential hoặc toàn bộ secret.
+- **Fixture admin person or automation:** creates policies/roles, issues and revokes SecretIDs, writes test KV entries. High privilege—grant only to environment-setup tooling.
+- **Workload A/B:** holds its respective `role_id` + `secret_id` for AppRole login; issued token receives policy `e2e-kv-read` and reads only the designated key.
+- **Monitoring / test observer:** collects only login results, latency, error categories, and allowed metadata; needs neither raw credentials nor full secret payloads.
 
-AppRole login là bước xác thực; policy của token được cấp kiểm soát các lệnh KV/Transit/PKI sau đó. **Đổi `secret_id` không đồng nghĩa đổi ACL của token đã cấp**. Nếu phải kiểm tra thay policy, hãy dùng role với policy khác và khẳng định rõ kết quả mong đợi: login có thể thành công nhưng request KV bị 403.
+AppRole login is the authentication step; the issued token's policy governs subsequent KV/Transit/PKI commands. **Changing `secret_id` does not change the ACL of already-issued tokens**. If you need to test a policy change, use a role with a different policy and assert the expected outcome clearly: login may succeed while KV reads get 403.
 
-Token còn có TTL và có thể có giới hạn dùng; một số token có thể gia hạn tùy cấu hình. Một `LifecycleAwareSessionManager` hoặc cơ chế lifecycle tương đương hỗ trợ quản lý token trong môi trường chạy lâu, nhưng **khả năng đọc lại AppRole credential mới và tái đăng nhập bằng credential đó phụ thuộc vào cấu hình auth cụ thể**. Không mặc định rằng cơ chế tự gia hạn token cũng tự động luân chuyển `secret_id`.
+Tokens also carry TTLs and optional usage limits; some tokens are renewable depending on configuration. A `LifecycleAwareSessionManager` or equivalent lifecycle manager assists with token renewal in long-running processes, but **the ability to reload new AppRole credentials and re-login with them depends on the specific auth setup**. Never assume automatic token renewal also rotates `secret_id`.
 
-**Lưu ý:** các engine Transit và PKI cũng sử dụng token/policy của workload. Phép thử đọc KV chứng minh xác thực và một quyền đọc cụ thể; nó **không tự chứng minh** workload có quyền `transit/encrypt` hoặc `pki/issue`. Nếu yêu cầu nghiệp vụ liên quan đến các engine đó, bổ sung test quyền cho đúng endpoint.
+**Note:** Transit and PKI engines also rely on the workload's token and policy. A KV read test verifies authentication and one specific read privilege; it **does not automatically prove** the workload can call `transit/encrypt` or `pki/issue`. If business requirements involve those engines, add permission tests for those endpoints as well.
 
-## 11. Quan sát, xử lý lỗi và tránh làm lộ bí mật
+## 11. Observability, Error Handling, and Avoiding Secret Leakage
 
-| Hiện tượng | Khả năng thường gặp | Cách điều tra |
+| Symptom | Common Likelihood | How to Investigate |
 |---|---|---|
-| Login mới thất bại ngay | Sai `role_id`/`secret_id`, SecretID hết TTL/uses, đã thu hồi hoặc không phù hợp CIDR | Xác minh role, chính sách phát hành SecretID, thời hạn, dùng hết và mạng nguồn |
-| Client cũ vẫn gọi KV thành công | Token cũ vẫn hợp lệ và được session cache | Đối chiếu session được dùng; đừng coi đó là login lại |
-| Login B thành công, đọc KV bị 403 | Token B thiếu capability `read` trên `kv-e2e/data/app/config` | Kiểm tra policy được gán vào AppRole B và ACL path KV v2 |
-| Đổi file credential nhưng không có login B | Ứng dụng giữ `ClientAuthentication`/`SessionManager` từ startup | Kiểm tra cơ chế refresh/restart và thời điểm tạo session mới |
-| Một login thành công, login tiếp theo thất bại | SecretID được cấu hình `secret_id_num_uses=1` | Mỗi lần login mới cần SecretID hợp lệ mới |
-| Vault không sẵn sàng hoặc chứng chỉ TLS sai | Lỗi mạng/service discovery/TLS, không phải credential | Theo dõi timeout, 5xx, endpoint, hostname và trust store |
-| Đổi role nhưng kết quả không ổn định giữa các instance | Các replica đã nhận credential mới ở thời điểm khác nhau | Ghi nhận phiên bản **không nhạy cảm** của credential rollout, xác minh từng instance |
+| New login fails immediately | Wrong `role_id`/`secret_id`, SecretID TTL/uses exhausted, revoked, or CIDR mismatch | Check role, SecretID issuance settings, expiration, exhaustion, and source network |
+| Old client still reads KV successfully | Old token is still valid and cached by session | Inspect which session is being used; do not mistake this for re-login |
+| Login B succeeds, KV read returns 403 | Token B lacks `read` capability on `kv-e2e/data/app/config` | Check policy attached to AppRole B and KV v2 ACL path |
+| Credential file changed, yet no login B happens | App retains `ClientAuthentication`/`SessionManager` from startup | Inspect refresh/restart mechanism and when new sessions are constructed |
+| First login succeeds, next login fails | SecretID configured with `secret_id_num_uses=1` | Each new login needs a fresh valid SecretID |
+| Vault unavailable or TLS certificate mismatch | Network, service discovery, or TLS error—not credentials | Inspect timeouts, 5xx responses, endpoint, hostname, and trust store |
+| Role switched, but results vary across instances | Replicas received new credentials at different times | Log **non-sensitive** credential rollout version and verify each instance |
 
-Trong logs/metrics nên ghi **số lần login, thành công/thất bại, loại lỗi, thời gian login, số lần refresh, ID của tiến trình hoặc phiên bản triển khai**. Tránh ghi token, SecretID, request body của `auth/approle/login`, giá trị KV, hoặc các header xác thực. Nếu cần liên hệ một sự kiện, dùng request/correlation ID nội bộ không chứa giá trị bí mật.
+In logs and metrics, record **login counts, success/failure outcomes, error categories, login duration, refresh counts, and process ID or deployment version**. Avoid logging tokens, SecretIDs, `auth/approle/login` request bodies, KV values, or authentication headers. When correlating events, use internal request/correlation IDs containing no secret data.
 
-Lỗi 403 từ `auth/approle/login` khác với 403 trên `kv-e2e/data/app/config`. Một lỗi xảy ra **trong xác thực**, lỗi còn lại xảy ra **sau xác thực khi kiểm quyền dữ liệu**. Hệ thống nên phân loại và báo cáo tách biệt. Retry liên tục với credential sai thường không ích lợi; chỉ áp dụng retry giới hạn và backoff cho lỗi mạng/dịch vụ có khả năng phục hồi.
+A 403 from `auth/approle/login` differs from a 403 on `kv-e2e/data/app/config`. One occurs **during authentication**, while the other occurs **post-authentication during data authorization**. Systems should classify and report them separately. Blindly retrying invalid credentials rarely helps; apply bounded retries with backoff only to recoverable network/service errors.
 
-## 12. Checklist nghiệm thu và câu hỏi tự kiểm tra
+## 12. Acceptance Checklist and Self-Check Questions
 
-Sau khi chạy kịch bản trên Vault cô lập, có thể nghiệm thu theo checklist sau:
+After running the scenario against an isolated Vault, verify against this checklist:
 
-- [ ] Role A, Role B và các SecretID test được phát hành riêng, không dùng dữ liệu production.
-- [ ] Session A đăng nhập và đọc được key KV v2 theo policy.
-- [ ] Credential B được cấp và dùng để tạo authentication/session **mới**.
-- [ ] Có bằng chứng cho một lần `auth/approle/login` bằng B; session B đọc KV thành công.
-- [ ] Test chứng minh một client cũ có thể tiếp tục dùng token cũ, nên chỉ đọc thành công không đủ xác nhận rotation.
-- [ ] Có test âm tính cho SecretID sai/hết hiệu lực và role thiếu quyền đọc.
-- [ ] Token cũ, SecretID cũ và dữ liệu fixture được xử lý theo vòng đời test; không để lại giá trị nhạy cảm trong log/CI artifact.
-- [ ] Lỗi xác thực, lỗi ACL và lỗi kết nối được phân biệt rõ.
+- [ ] Role A, Role B, and test SecretIDs are issued separately without using production data.
+- [ ] Session A logs in and reads the KV v2 key per policy.
+- [ ] Credential B is issued and used to construct a **new** authentication/session.
+- [ ] Evidence confirms a fresh `auth/approle/login` with B; session B reads KV successfully.
+- [ ] Tests prove an old client can continue using an old token, so successful reads alone do not confirm rotation.
+- [ ] Negative tests cover invalid/expired SecretIDs and roles lacking read permissions.
+- [ ] Old tokens, old SecretIDs, and test fixtures are cleaned up per test lifecycle; zero sensitive values remain in logs or CI artifacts.
+- [ ] Authentication errors, ACL errors, and connectivity errors are clearly separated.
 
-**Câu hỏi 1.** Workload đổi `secret_id` trong hệ thống cấp phát nhưng vẫn giữ một `VaultTemplate` đang dùng token T1. Request đọc KV thành công có chứng minh ứng dụng đã đăng nhập bằng SecretID mới không?
+**Question 1.** A workload updates `secret_id` in its provisioning system while keeping an existing `VaultTemplate` that holds token T1. Does a successful KV read prove the application logged in with the new SecretID?
 
-**Trả lời:** Không. T1 có thể vẫn hợp lệ và đang được session cache. Cần quan sát một lần login mới thực sự sử dụng SecretID mới.
+**Answer:** No. T1 may still be valid and cached by the session. You must observe a fresh login actually using the new SecretID.
 
-**Câu hỏi 2.** SecretID A có `secret_id_num_uses=1`. Sau một login thành công, ứng dụng tạo `SessionManager` khác và thử login bằng lại A. Điều gì xảy ra?
+**Question 2.** SecretID A has `secret_id_num_uses=1`. After one successful login, the application creates another `SessionManager` and tries logging in with A again. What happens?
 
-**Trả lời:** Login mới bị từ chối vì SecretID đã dùng hết; token từ lần login trước vẫn có vòng đời riêng và không bị thu hồi chỉ vì SecretID đã dùng hết.
+**Answer:** The new login is rejected because the SecretID is out of uses; the token from the earlier login retains its own lifecycle and is not revoked merely because the SecretID hit its use limit.
 
-**Câu hỏi 3.** Workload chuyển từ role A sang role B và đăng nhập thành công, nhưng đọc `kv-e2e/data/app/config` trả 403. Kết luận là gì?
+**Question 3.** The workload switches from role A to role B and logs in successfully, yet reading `kv-e2e/data/app/config` returns 403. What is the conclusion?
 
-**Trả lời:** Chưa đủ cơ sở nói danh tính B sai. Login thành công cho thấy xác thực hoạt động; phải kiểm tra capability của token B đối với path KV v2 và các ràng buộc token.
+**Answer:** There is no basis to say identity B is invalid. A successful login shows authentication works; inspect token B's capabilities on the KV v2 path and token constraints.
 
-**Điểm cốt lõi:** Kiểm thử **đăng nhập lại khi danh tính khởi tạo thay đổi** phải chủ động tạo ra một lần xác thực mới bằng credential hiện hành, rồi kiểm chứng hành vi của token mới trên Vault. Điều đó tách biệt với việc session cũ vẫn dùng được, SecretID cũ đã bị thu hồi hay token cũ còn hiệu lực.
+**Key takeaway:** Testing **re-login when bootstrap identity changes** must actively trigger a fresh authentication with the current credentials and then verify the new token's behavior against Vault. This is distinct from whether an old session still works, an old SecretID was revoked, or an old token remains valid.

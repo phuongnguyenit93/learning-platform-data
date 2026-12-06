@@ -1,202 +1,202 @@
-# Phân biệt sự kiện, điều kiện cảnh báo, thông báo và sự cố
+# Distinguishing Events, Alert Conditions, Notifications, and Incidents
 
-Trong vận hành dịch vụ, một lần triển khai, một tiến trình khởi động lại, một yêu cầu HTTP thất bại và một đợt gián đoạn thanh toán đều có thể xuất hiện trong dữ liệu quan sát. Tuy nhiên, chúng không cùng một loại khái niệm và không phải điều gì được ghi nhận cũng cần đánh thức đội trực.
+In service operations, a deployment, a process restart, a failed HTTP request, and a payment outage can all show up in observational data. However, they are not the same category of concept, and not everything recorded needs to wake up the on-call team.
 
-Trong phạm vi **DEVOPS_ALERTING_STRATEGY**, mục tiêu là thiết kế cảnh báo vận hành có thể hành động dựa trên tín hiệu sức khỏe dịch vụ, SLO và mức độ ảnh hưởng tới người dùng. Muốn làm được điều đó, trước hết cần phân biệt bốn khái niệm:
+Within **DEVOPS_ALERTING_STRATEGY**, the goal is to design actionable operational alerts based on service health signals, SLOs, and user impact. To achieve that, we first need to distinguish four concepts:
 
-- **Sự kiện (event):** một điều đã xảy ra và được hệ thống ghi nhận.
-- **Điều kiện cảnh báo (alert condition):** quy tắc xác định khi nào tín hiệu cần được chú ý hoặc xử lý.
-- **Thông báo (notification):** nội dung được gửi tới người hoặc hệ thống nhận để họ biết và hành động.
-- **Sự cố (incident):** tình huống cần một quy trình phối hợp để kiểm soát và khôi phục dịch vụ hoặc giảm tác động tới người dùng.
+- **Event:** something that happened and was recorded by the system.
+- **Alert condition:** a rule defining when a signal requires attention or handling.
+- **Notification:** a message sent to a person or receiving system so they are aware and can act.
+- **Incident:** a situation requiring a coordinated process to contain and restore service or reduce user impact.
 
-Các hệ thống giám sát có thể dùng thuật ngữ hoặc trạng thái hơi khác nhau. Dù tên gọi khác nhau, việc tách bạch bốn lớp này giúp đội vận hành biết mình đang quan sát điều gì, quy tắc nào đã được kích hoạt, ai đã được báo và khi nào cần điều phối xử lý sự cố.
+Monitoring systems may use slightly different terms or states. Regardless of naming differences, separating these four layers helps operations teams know what they are observing, which rule fired, who was notified, and when to coordinate an incident response.
 
-## 1. Nhìn nhanh sự khác nhau
+## 1. Quick Overview of the Differences
 
-| Khái niệm | Bản chất | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Nature | Question to answer | Example |
 |---|---|---|---|
-| Sự kiện | Một dữ kiện xảy ra tại một thời điểm | Điều gì vừa xảy ra? | Một pod khởi động lại; một bản triển khai hoàn tất; một yêu cầu trả về HTTP 500 |
-| Điều kiện cảnh báo | Một quy tắc đánh giá tín hiệu theo tiêu chí và khoảng thời gian | Khi nào tín hiệu đủ đáng lo để cần chú ý? | Tỷ lệ HTTP 5xx vượt 2% liên tục trong 5 phút |
-| Thông báo | Một thông điệp được định tuyến tới nơi nhận | Ai cần biết, cần biết điều gì và qua kênh nào? | Trang trực gửi tới kỹ sư đang trực đội thanh toán |
-| Sự cố | Một tình huống được quản lý bằng hoạt động phối hợp | Tác động nào cần được kiểm soát và ai chịu trách nhiệm xử lý? | Nhiều khách hàng không thể hoàn tất thanh toán, đội trực phải phối hợp khôi phục |
+| Event | A fact occurring at a point in time | What just happened? | A pod restarted; a deployment completed; a request returned HTTP 500 |
+| Alert condition | A rule evaluating signals against criteria and a time window | When is a signal concerning enough to need attention? | HTTP 5xx rate exceeded 2% continuously for 5 minutes |
+| Notification | A message routed to a recipient | Who needs to know, what do they need to know, and via which channel? | Page sent to the on-call engineer on the payments team |
+| Incident | A situation managed through coordinated action | What impact needs to be contained and who is responsible for resolving it? | Many customers cannot complete checkout; on-call must coordinate recovery |
 
-Một điều kiện cảnh báo được kích hoạt có thể tạo ra một cảnh báo đang hoạt động (alert instance). Cảnh báo đó có thể tạo thông báo. Người nhận thông báo sẽ xác minh tình hình và quyết định có cần mở hoặc tham gia một sự cố hay không. Đây là một luồng phổ biến, nhưng không phải quan hệ một-một: một sự kiện có thể không tạo cảnh báo, một cảnh báo có thể không trở thành sự cố, và một sự cố có thể được phát hiện từ phản ánh của khách hàng trước khi có cảnh báo tự động.
+A triggered alert condition can create an active alert (alert instance). That alert can generate notifications. The recipient verifies the situation and decides whether to open or join an incident. This is a common flow, though not a strict one-to-one mapping: an event might not trigger an alert, an alert might not become an incident, and an incident might be discovered from customer reports before any automated alert fires.
 
-## 2. Sự kiện: dữ kiện về điều đã xảy ra
+## 2. Event: A Record of What Happened
 
-Sự kiện là bản ghi mô tả một việc đã xảy ra tại một thời điểm. Sự kiện thường có dấu thời gian, nguồn phát sinh, đối tượng liên quan và các thuộc tính giúp truy vết. Ví dụ:
+An event is a record describing something that occurred at a point in time. Events typically carry a timestamp, source, related object, and attributes for traceability. Examples:
 
-- Một phiên bản mới được triển khai lên dịch vụ checkout.
-- Một container bị dừng hoặc một pod được khởi động lại.
-- Một yêu cầu API trả về mã HTTP 500.
-- Một chứng chỉ TLS sắp hết hạn.
-- Một lần kiểm tra sức khỏe dịch vụ thất bại.
+- A new version was deployed to the checkout service.
+- A container stopped or a pod restarted.
+- An API request returned an HTTP 500 status code.
+- A TLS certificate is nearing expiration.
+- A service health check failed.
 
-Sự kiện có thể bình thường, bất thường hoặc cần điều tra. Bản thân việc có sự kiện không khẳng định dịch vụ đang gặp sự cố. Một pod khởi động lại trong quá trình cập nhật có thể là hoạt động dự kiến; hàng trăm pod khởi động lại liên tục có thể là dấu hiệu bất ổn. Ngữ cảnh, tần suất, phạm vi ảnh hưởng và mối liên hệ với các tín hiệu khác mới giúp xác định mức độ đáng chú ý.
+Events can be normal, abnormal, or warrant investigation. The mere presence of an event does not prove the service is having an incident. One pod restarting during a rollout may be expected behavior; hundreds of pods restarting continuously may signal instability. Context, frequency, blast radius, and correlation with other signals determine how noteworthy it is.
 
-Không phải mọi dữ liệu quan sát đều là sự kiện theo nghĩa chặt. Một mẫu metric như CPU ở mức 72% tại thời điểm 10:05 là một phép đo theo thời gian. Một log ghi nhận yêu cầu thất bại hoặc một sự kiện triển khai là bản ghi về việc đã xảy ra. Trong thực tế, các đội có thể dùng từ event theo nghĩa rộng cho nhiều loại dữ liệu; khi thiết kế quy tắc, hãy nói rõ nguồn tín hiệu là metric, log, trace hay sự kiện nghiệp vụ.
+Not all observational data is strictly an event. A metric sample such as CPU at 72% at 10:05 is a time-series measurement. A log entry recording a failed request or a deployment event is a record of something that happened. In practice, teams may use the word "event" broadly across data types; when designing rules, explicitly specify whether the signal source is a metric, log, trace, or business event.
 
-Sự kiện hữu ích khi cần trả lời các câu hỏi như: thay đổi nào vừa diễn ra, lỗi bắt đầu từ lúc nào, thành phần nào bị ảnh hưởng và những việc gì xảy ra ngay trước khi chất lượng dịch vụ suy giảm.
+Events are useful when answering questions such as: what change just occurred, when did errors start, which component was affected, and what happened right before service quality degraded?
 
-## 3. Điều kiện cảnh báo: quy tắc biến tín hiệu thành trạng thái cần chú ý
+## 3. Alert Condition: The Rule Turning Signals into States Requiring Attention
 
-Điều kiện cảnh báo là logic được đánh giá trên một hoặc nhiều tín hiệu. Nó xác định trường hợp nào cần tạo cảnh báo, đổi trạng thái cảnh báo hoặc yêu cầu người vận hành xem xét. Điều kiện tốt cần mô tả được một tình huống có ý nghĩa vận hành và có người hoặc hệ thống chịu trách nhiệm tiếp nhận.
+An alert condition is logic evaluated over one or more signals. It determines when to create an alert, change an alert's state, or require operator review. A good condition must describe an operationally meaningful situation with a responsible person or system to receive it.
 
-Một điều kiện thường cần xác định:
+A condition usually needs to specify:
 
-1. **Tín hiệu:** metric, log, trace, sự kiện hoặc phép kiểm tra sức khỏe nào được dùng.
-2. **Phạm vi:** dịch vụ, endpoint, vùng triển khai hoặc nhóm người dùng nào được đánh giá.
-3. **Ngưỡng và phép so sánh:** giá trị nào được xem là vượt giới hạn, giảm dưới mức cho phép hoặc có mẫu hình bất thường.
-4. **Khoảng thời gian:** dùng cửa sổ đánh giá nào và điều kiện phải duy trì bao lâu trước khi kích hoạt.
-5. **Điều kiện dữ liệu:** cần lưu lượng tối thiểu hay xử lý thế nào khi thiếu dữ liệu.
-6. **Ngữ cảnh xử lý:** đội sở hữu, mức độ nghiêm trọng, nhãn định tuyến và liên kết runbook.
+1. **Signal:** which metric, log, trace, event, or health check is used.
+2. **Scope:** which service, endpoint, deployment region, or user group is evaluated.
+3. **Threshold and comparison:** what value is considered out of bounds, below acceptable levels, or matching an abnormal pattern.
+4. **Timeframe:** which evaluation window is used and how long the condition must persist before firing.
+5. **Data conditions:** whether minimum traffic is required or how missing data is handled.
+6. **Handling context:** owning team, severity, routing labels, and runbook link.
 
-Ví dụ, một điều kiện có thể kích hoạt khi tỷ lệ yêu cầu HTTP 5xx của checkout vượt 2% trong cửa sổ 5 phút và có đủ lưu lượng để phép đo đáng tin cậy. Ngưỡng 2% chỉ là con số minh họa; ngưỡng thực tế phải dựa trên hành vi bình thường của dịch vụ, mục tiêu SLO, mức độ ảnh hưởng và thời gian đội trực cần để phản ứng.
+For example, a condition might fire when the checkout HTTP 5xx request rate exceeds 2% over a 5-minute window with sufficient traffic for a reliable measurement. The 2% threshold is purely illustrative; actual thresholds must be based on normal service behavior, SLO targets, impact, and the time on-call needs to respond.
 
-### Ngưỡng đơn lẻ và tín hiệu gắn với SLO
+### Single Thresholds vs. Signals Tied to SLOs
 
-Một ngưỡng như CPU trên 90% có thể giúp phát hiện áp lực tài nguyên, nhưng chưa chắc phản ánh trải nghiệm người dùng. CPU cao trong thời gian ngắn có thể không ảnh hưởng đến yêu cầu; ngược lại, một lỗi ở phụ thuộc thanh toán có thể làm giao dịch thất bại dù CPU vẫn thấp.
+A threshold like CPU above 90% can help detect resource pressure, but it does not necessarily reflect user experience. Briefly high CPU may not affect requests; conversely, a failure in a payment dependency can break transactions even while CPU stays low.
 
-Với dịch vụ có SLO, có thể đánh giá tốc độ tiêu thụ ngân sách lỗi (error budget burn rate). Burn rate so sánh tỷ lệ lỗi quan sát được với tỷ lệ lỗi cho phép theo SLO. Nếu dịch vụ có SLO 99,9%, ngân sách lỗi tương ứng là 0,1%. Tỷ lệ lỗi thực tế 1,44% tương đương tốc độ tiêu thụ ngân sách lỗi gấp 14,4 lần mức cho phép. Đây là tín hiệu mạnh hơn về nguy cơ không đạt SLO so với một ngưỡng tài nguyên không gắn trực tiếp với trải nghiệm.
+For services with SLOs, you can evaluate the error budget burn rate. Burn rate compares the observed error rate to the error rate allowed by the SLO. If a service has a 99.9% SLO, the corresponding error budget is 0.1%. An actual error rate of 1.44% represents an error budget burn rate 14.4 times the allowed rate. This is a stronger signal of SLO breach risk than a resource threshold not directly tied to user experience.
 
-Nên kết hợp các cửa sổ thời gian phù hợp để nhận ra cả suy giảm nhanh lẫn suy giảm kéo dài. Cửa sổ ngắn giúp phản ứng sớm; cửa sổ dài giúp xác nhận xu hướng và giảm cảnh báo do dao động nhất thời. Cách chọn cửa sổ và ngưỡng phải xét lưu lượng, độ trễ phát hiện, độ trễ khắc phục và ngân sách lỗi còn lại.
+Combine appropriate time windows to catch both rapid and sustained degradations. Short windows enable early response; long windows confirm the trend and reduce alerts from transient fluctuations. The choice of windows and thresholds must consider traffic volume, detection latency, remediation latency, and remaining error budget.
 
-### Từ điều kiện đến trạng thái cảnh báo
+### From Condition to Alert State
 
-Khi hệ thống đánh giá điều kiện, nó thường duy trì trạng thái cho từng cảnh báo. Tên trạng thái tùy nền tảng, nhưng một vòng đời thường gặp gồm:
+As the system evaluates conditions, it typically maintains a state per alert. State names vary by platform, but a common lifecycle includes:
 
-- **Không hoạt động (inactive):** điều kiện chưa được thỏa mãn.
-- **Đang chờ (pending):** điều kiện đã đúng nhưng chưa đủ thời gian duy trì theo cấu hình.
-- **Đang kích hoạt (firing):** điều kiện đã đáp ứng đầy đủ và cảnh báo cần được xử lý.
-- **Đã phục hồi (resolved):** tín hiệu trở lại trạng thái bình thường theo quy tắc phục hồi.
+- **Inactive:** the condition is not met.
+- **Pending:** the condition is true, but has not persisted for the configured duration.
+- **Firing:** the condition is fully met and the alert requires handling.
+- **Resolved:** the signal has returned to normal according to recovery rules.
 
-Trạng thái firing có nghĩa là quy tắc đã phát hiện điều kiện được định nghĩa. Nó chưa tự chứng minh rằng người dùng đang chịu tác động hoặc một sự cố đã được khai báo. Người trực vẫn cần kiểm tra bằng chứng, phạm vi ảnh hưởng và các tín hiệu liên quan.
+The firing state means the rule detected the defined condition. It does not by itself prove that users are impacted or that an incident has been declared. On-call still needs to verify evidence, blast radius, and related signals.
 
-## 4. Thông báo: đưa thông tin tới đúng người, đúng lúc
+## 4. Notification: Getting Information to the Right Person at the Right Time
 
-Thông báo là nội dung được tạo ra từ một cảnh báo hoặc một sự kiện vận hành rồi gửi tới một đích nhận. Đích nhận có thể là hệ thống paging, chat vận hành, email, ticket hoặc nền tảng quản lý sự cố. Một thông báo tốt giúp người nhận nhanh chóng hiểu điều gì đang xảy ra và bước đầu tiên nên làm gì.
+A notification is a message generated from an alert or operational event and sent to a destination. Destinations can be paging systems, ops chat, email, ticketing tools, or incident management platforms. A good notification helps the recipient quickly understand what is happening and what first step to take.
 
-Thông báo nên có đủ ngữ cảnh để hành động:
+Notifications should carry enough context for action:
 
-- Tên dịch vụ và thành phần bị ảnh hưởng.
-- Triệu chứng quan sát được, giá trị hiện tại và ngưỡng liên quan.
-- Thời điểm bắt đầu, thời lượng và phạm vi ảnh hưởng nếu đã biết.
-- Mức độ ưu tiên hoặc mức độ nghiêm trọng theo quy ước của tổ chức.
-- Đội chịu trách nhiệm và người hoặc lịch trực được định tuyến tới.
-- Liên kết tới dashboard, truy vấn bằng chứng và runbook phù hợp.
+- Affected service name and component.
+- Observed symptom, current value, and relevant threshold.
+- Start time, duration, and known blast radius.
+- Priority or severity per organizational convention.
+- Responsible team and targeted responder or on-call schedule.
+- Links to dashboards, evidence queries, and the appropriate runbook.
 
-Quy tắc định tuyến quyết định ai nhận thông báo. Grouping gom các cảnh báo có cùng nguyên nhân hoặc cùng phạm vi thành một nhóm để tránh gửi nhiều thông điệp gần như giống nhau. Inhibition tạm ngăn các cảnh báo phụ thuộc hoặc có mức độ thấp hơn tạo thêm thông báo khi một cảnh báo nguyên nhân đã được kích hoạt. Deduplication nhận diện thông điệp trùng lặp. Các cơ chế này giảm nhiễu nhưng cần được cấu hình cẩn thận để không che mất tín hiệu độc lập có ý nghĩa.
+Routing rules decide who receives notifications. Grouping combines alerts sharing the same cause or scope into one group to avoid sending many nearly identical messages. Inhibition temporarily suppresses subordinate or lower-severity alerts from generating extra notifications when a root-cause alert is already firing. Deduplication identifies duplicate messages. These mechanisms reduce noise, but must be configured carefully so they do not hide meaningful independent signals.
 
-Thông báo đã được gửi không có nghĩa là người nhận đã đọc, đã xác nhận hoặc đã khắc phục vấn đề. Cần phân biệt trạng thái gửi thành công, xác nhận tiếp nhận (acknowledgement), hành động xử lý và trạng thái phục hồi. Với cảnh báo cần phản ứng gấp, chính sách escalation phải xác định bước tiếp theo nếu người trực không xác nhận trong thời hạn quy định.
+A sent notification does not mean the recipient has read, acknowledged, or fixed the problem. Distinguish between successful delivery, acknowledgement, remediation action, and recovery state. For alerts requiring urgent response, escalation policies must define the next step if on-call does not acknowledge within the specified timeout.
 
-## 5. Sự cố: tình huống cần phối hợp để kiểm soát tác động
+## 5. Incident: A Situation Requiring Coordination to Contain Impact
 
-Sự cố là tình huống dịch vụ suy giảm, gián đoạn, mất an toàn dữ liệu hoặc có nguy cơ đáng kể tới người dùng và cần một hoạt động ứng phó có tổ chức. Việc quản lý sự cố thường bao gồm:
+An incident is a situation involving service degradation, outage, data loss/exposure, or significant risk to users that requires an organized response. Incident management typically includes:
 
-- Xác định tác động, phạm vi và mức độ nghiêm trọng.
-- Chỉ định người điều phối và những người phụ trách kỹ thuật, liên lạc hoặc hỗ trợ cần thiết.
-- Ghi lại mốc thời gian, bằng chứng, quyết định và hành động đã thực hiện.
-- Chọn biện pháp giảm thiểu hoặc khôi phục, chẳng hạn rollback, chuyển lưu lượng hoặc cô lập thành phần lỗi.
-- Cập nhật tình hình cho các bên liên quan theo nhịp phù hợp.
-- Xác nhận dịch vụ đã ổn định, đóng sự cố và thực hiện đánh giá sau sự cố khi cần.
+- Assessing impact, scope, and severity.
+- Assigning an incident commander and necessary technical, communications, or support responders.
+- Recording timelines, evidence, decisions, and actions taken.
+- Choosing mitigation or recovery measures, such as rolling back, shifting traffic, or isolating a failing component.
+- Updating stakeholders on an appropriate cadence.
+- Confirming the service is stable, closing the incident, and conducting a post-incident review when needed.
 
-Sự cố được xác định dựa trên tác động và nhu cầu phối hợp, không chỉ dựa vào việc có một cảnh báo đang firing. Một cảnh báo CPU cao có thể chỉ cần kỹ sư xem xét trong giờ làm việc nếu chưa có ảnh hưởng. Một lỗi thanh toán diện rộng có thể cần mở sự cố ngay cả khi hệ thống cảnh báo chưa kích hoạt, chẳng hạn khi đội hỗ trợ nhận được nhiều phản ánh của khách hàng.
+An incident is defined by impact and the need for coordination, not merely by having a firing alert. A high-CPU alert might only need an engineer to review during business hours if there is no user impact. A widespread payment failure might require opening an incident even before automated alerts fire, such as when support receives multiple customer reports.
 
-Tổ chức có thể tự động tạo hồ sơ sự cố từ một số cảnh báo nghiêm trọng. Khi đó, cảnh báo là tín hiệu khởi tạo quy trình; hồ sơ sự cố vẫn cần được xác minh, phân loại và điều phối theo chính sách ứng phó. Một incident cũng có thể liên quan đến nhiều cảnh báo, nhiều sự kiện và nhiều dịch vụ phụ thuộc.
+Organizations may automatically create incident records from certain critical alerts. In that case, the alert acts as the trigger for the workflow; the incident record still needs verification, triage, and coordination per response policy. One incident can also involve multiple alerts, multiple events, and multiple dependent services.
 
-## 6. Luồng vận hành điển hình
+## 6. Typical Operational Flow
 
-Sơ đồ sau mô tả cách các khái niệm thường nối với nhau. Luồng thực tế có thể có thêm nguồn phát hiện thủ công hoặc cơ chế tự động mở sự cố.
+The diagram below illustrates how these concepts usually connect. Real-world flows may include additional manual detection sources or automated incident creation mechanisms.
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện và dữ liệu quan sát"] --> B["Đánh giá điều kiện cảnh báo"]
-    B -->|Chưa thỏa| C["Tiếp tục theo dõi"]
+    A["Events and observability data"] --> B["Evaluate alert condition"]
+    B -->|Not met| C["Continue monitoring"]
     C --> B
-    B -->|Đã thỏa| D["Cảnh báo chuyển sang firing"]
-    D --> E["Grouping, inhibition và định tuyến"]
-    E --> F["Gửi thông báo tới đội trực"]
-    F --> G["Xác minh tín hiệu và tác động"]
-    G -->|Chưa cần điều phối sự cố| H["Theo dõi, xử lý theo runbook hoặc đóng cảnh báo"]
-    G -->|Cần phối hợp ứng phó| I["Khai báo hoặc tham gia sự cố"]
-    I --> J["Điều phối, giảm thiểu và khôi phục"]
-    J --> K["Xác nhận ổn định và đóng sự cố"]
-    K --> L["Rút kinh nghiệm, cập nhật quy tắc và runbook"]
+    B -->|Met| D["Alert transitions to firing"]
+    D --> E["Grouping, inhibition, and routing"]
+    E --> F["Send notification to on-call team"]
+    F --> G["Verify signal and impact"]
+    G -->|No incident coordination needed| H["Monitor, handle via runbook, or close alert"]
+    G -->|Coordinated response needed| I["Declare or join incident"]
+    I --> J["Coordinate, mitigate, and recover"]
+    J --> K["Confirm stability and close incident"]
+    K --> L["Review lessons learned, update rules and runbooks"]
     L --> B
 ~~~
 
-Ở mỗi bước cần lưu lại thông tin đủ để truy nguyên: tín hiệu nào kích hoạt quy tắc, quy tắc đã đánh giá ra sao, thông báo được gửi đến đâu, ai xác nhận, quyết định mở sự cố dựa trên bằng chứng nào và dịch vụ được xác nhận phục hồi lúc nào.
+At every step, retain enough information for traceability: which signal triggered the rule, how the rule evaluated it, where the notification was sent, who acknowledged it, what evidence justified opening an incident, and when service recovery was confirmed.
 
-## 7. Ví dụ xuyên suốt: lỗi tăng trên dịch vụ checkout
+## 7. End-to-End Example: Rising Errors on the Checkout Service
 
-Giả sử dịch vụ checkout xử lý giao dịch thanh toán. Trong vài phút, hệ thống ghi nhận các dữ kiện sau:
+Suppose the checkout service handles payment transactions. Within a few minutes, the system records the following facts:
 
-1. Một bản triển khai mới hoàn tất.
-2. Một số pod của checkout khởi động lại.
-3. Tỷ lệ yêu cầu HTTP 5xx tăng lên 3% trong 7 phút.
-4. Tỷ lệ giao dịch thanh toán thành công giảm rõ rệt.
+1. A new deployment finishes.
+2. Several checkout pods restart.
+3. The HTTP 5xx request rate rises to 3% over 7 minutes.
+4. The successful payment transaction rate drops noticeably.
 
-Có thể phân loại như sau:
+These can be classified as follows:
 
-| Lớp | Diễn giải trong tình huống |
+| Layer | Interpretation in this scenario |
 |---|---|
-| Sự kiện | Bản triển khai hoàn tất; pod khởi động lại; các yêu cầu cụ thể trả về HTTP 5xx |
-| Tín hiệu | Tỷ lệ HTTP 5xx, tỷ lệ thanh toán thành công, lưu lượng yêu cầu và trạng thái pod |
-| Điều kiện cảnh báo | Quy tắc phát hiện tỷ lệ 5xx vượt ngưỡng trong thời gian quy định, đồng thời có đủ lưu lượng |
-| Cảnh báo | Một alert instance có tên và nhãn như dịch vụ checkout, đội payments và mức độ ưu tiên đã cấu hình chuyển sang firing |
-| Thông báo | Nội dung có số liệu 5xx, thời điểm bắt đầu, dashboard và runbook được gửi tới lịch trực của đội payments |
-| Sự cố | Sau khi xác minh nhiều khách hàng không thể thanh toán, đội khai báo sự cố, phân công điều phối và kỹ sư xử lý, rồi xem xét rollback bản triển khai |
+| Event | Deployment completed; pods restarted; specific requests returned HTTP 5xx |
+| Signal | HTTP 5xx rate, payment success rate, request traffic, and pod status |
+| Alert condition | Rule detecting 5xx rate exceeding threshold for the specified duration with sufficient traffic |
+| Alert | An alert instance with configured name and labels such as service checkout, team payments, and priority transitions to firing |
+| Notification | Message with 5xx metrics, start time, dashboard, and runbook sent to the payments team's on-call schedule |
+| Incident | After confirming many customers cannot pay, the team declares an incident, assigns a coordinator and engineers, and evaluates rolling back the deployment |
 
-Ví dụ này cho thấy sự kiện triển khai có thể là manh mối về nguyên nhân, nhưng không tự nó là sự cố. Điều kiện cảnh báo biến xu hướng lỗi thành tín hiệu cần chú ý. Thông báo đưa tín hiệu tới người chịu trách nhiệm. Khi bằng chứng cho thấy có tác động thực tế và cần phối hợp, đội vận hành khai báo sự cố.
+This example shows that a deployment event may be a clue about the root cause, but is not itself an incident. The alert condition turns the error trend into a signal requiring attention. The notification brings the signal to the responsible person. When evidence shows real impact requiring coordination, the operations team declares an incident.
 
-Nếu chỉ có một pod khởi động lại trong lúc triển khai, tỷ lệ lỗi và tỷ lệ thanh toán vẫn bình thường, đội có thể chỉ theo dõi hoặc ghi nhận sự kiện. Nếu tỷ lệ lỗi tăng nhưng lưu lượng rất thấp, quy tắc cần tránh kết luận vội từ một mẫu nhỏ. Nếu khách hàng đã báo lỗi diện rộng nhưng metric chưa cập nhật, đội vẫn có thể mở sự cố dựa trên bằng chứng đó.
+If only one pod restarted during deployment while error and payment rates stayed normal, the team might simply monitor or log the event. If error rates rose while traffic was very low, the rule should avoid jumping to conclusions from a tiny sample. If customers already reported widespread failures before metrics updated, the team can still open an incident based on that evidence.
 
-## 8. Cách phân loại khi nhận được tín hiệu
+## 8. How to Triage When Receiving a Signal
 
-Khi thấy một dòng log, một biểu đồ bất thường hoặc một tin nhắn từ hệ thống giám sát, hãy lần lượt tự hỏi:
+When seeing a log line, an unusual chart, or a message from a monitoring system, ask yourself in order:
 
-1. **Đây là dữ kiện nào?** Ghi nhận sự kiện, phép đo hay dấu vết nào đã xuất hiện?
-2. **Có quy tắc nào được thỏa mãn?** Điều kiện cảnh báo dùng tín hiệu, ngưỡng và cửa sổ thời gian nào?
-3. **Cảnh báo đang ở trạng thái nào?** Đang chờ, đang firing hay đã resolved theo nền tảng?
-4. **Thông báo đã tới đâu?** Đúng đội trực chưa, có xác nhận tiếp nhận chưa, có cần escalation không?
-5. **Có tác động cần điều phối không?** Người dùng, giao dịch, dữ liệu hoặc cam kết SLO bị ảnh hưởng đến mức nào?
+1. **What fact is this?** Which event, measurement, or trace appeared?
+2. **Was any rule satisfied?** Which signal, threshold, and time window does the alert condition use?
+3. **What state is the alert in?** Pending, firing, or resolved according to the platform?
+4. **Where did the notification go?** Did it reach the right on-call team, has it been acknowledged, is escalation needed?
+5. **Is there impact requiring coordination?** To what extent are users, transactions, data, or SLO commitments affected?
 
-Các câu hỏi này tránh ba nhầm lẫn phổ biến:
+These questions prevent three common mistakes:
 
-- **Coi mọi sự kiện là cảnh báo:** điều này làm tăng nhiễu và khiến người trực khó nhận ra tín hiệu quan trọng.
-- **Coi mọi cảnh báo là sự cố:** cảnh báo là kết quả của quy tắc; cần xác minh tác động và nhu cầu phối hợp trước khi phân loại sự cố theo chính sách.
-- **Coi gửi thông báo là đã xử lý xong:** gửi, xác nhận, khắc phục và phục hồi là các trạng thái khác nhau.
+- **Treating every event as an alert:** this increases noise and makes it harder for on-call to spot important signals.
+- **Treating every alert as an incident:** an alert is a rule output; verify impact and coordination needs before classifying an incident per policy.
+- **Treating sending a notification as resolved:** sent, acknowledged, mitigated, and recovered are distinct states.
 
-Một nhầm lẫn khác là cho rằng không có cảnh báo nghĩa là dịch vụ chắc chắn khỏe mạnh. Điều kiện có thể thiếu độ bao phủ, dữ liệu có thể bị gián đoạn hoặc quy tắc có thể cấu hình sai. Vì vậy, cần kiểm thử đường truyền cảnh báo từ nguồn tín hiệu tới người nhận và kiểm tra khả năng phát hiện bằng các tình huống mô phỏng phù hợp.
+Another misconception is assuming that no alerts means the service is definitely healthy. Conditions may lack coverage, telemetry data may be interrupted, or rules may be misconfigured. Therefore, test the alerting pipeline from signal source to recipient and verify detection capability using appropriate simulated scenarios.
 
-## 9. Nguyên tắc áp dụng khi thiết kế cảnh báo
+## 9. Principles When Designing Alerts
 
-Khi chuyển từ quan sát sang cảnh báo, hãy bảo đảm mỗi quy tắc trả lời được các câu hỏi vận hành sau:
+When moving from observation to alerting, ensure every rule answers these operational questions:
 
-- **Có ý nghĩa với người dùng hoặc SLO không?** Ưu tiên tín hiệu phản ánh lỗi, độ trễ, khả năng hoàn thành tác vụ và mức tiêu thụ ngân sách lỗi. Tín hiệu tài nguyên nên được gắn với nguy cơ dịch vụ khi có thể.
-- **Có đủ bền vững không?** Chọn ngưỡng, cửa sổ, thời gian duy trì và điều kiện lưu lượng để giảm dao động ngắn hạn và cảnh báo do mẫu quá nhỏ.
-- **Có người sở hữu không?** Gắn dịch vụ, đội phụ trách, mức độ ưu tiên và chính sách định tuyến rõ ràng.
-- **Người nhận có thể hành động không?** Nội dung thông báo phải có triệu chứng, bằng chứng và runbook giúp bắt đầu điều tra.
-- **Có kiểm soát được nhiễu không?** Dùng grouping, deduplication và inhibition để giảm thông điệp lặp, đồng thời xác minh rằng các cảnh báo độc lập quan trọng vẫn được gửi.
-- **Có kiểm thử được toàn tuyến không?** Tạo tình huống thử để xác nhận điều kiện chuyển trạng thái, thông báo tới đúng đích, cơ chế xác nhận và escalation hoạt động như dự kiến.
+- **Is it meaningful to users or SLOs?** Prioritize signals reflecting errors, latency, task completion, and error budget consumption. Resource signals should be tied to service risk whenever possible.
+- **Is it robust enough?** Choose thresholds, windows, pending durations, and traffic conditions to filter short-term fluctuations and tiny-sample alerts.
+- **Does it have an owner?** Attach clear service, owning team, priority, and routing policies.
+- **Can the recipient take action?** Notification content must contain symptoms, evidence, and a runbook to begin investigation.
+- **Is noise controlled?** Use grouping, deduplication, and inhibition to cut duplicate messages while verifying critical independent alerts are still sent.
+- **Is it testable end-to-end?** Create test cases to verify state transitions, delivery to the right destination, acknowledgement, and escalation work as expected.
 
-Đối với mỗi cảnh báo cần đánh thức người trực, hãy ghi rõ hành động mong đợi. Nếu người nhận không thể xác định việc cần làm, không biết đội nào sở hữu hoặc không có bằng chứng để bắt đầu điều tra, điều kiện đó cần được xem xét lại trước khi đưa vào paging.
+For every alert that wakes up on-call, explicitly document the expected action. If the recipient cannot tell what needs to be done, does not know which team owns it, or lacks evidence to start investigating, revisit that condition before enabling paging.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-Một hệ thống ghi nhận ba việc: (a) dịch vụ tìm kiếm được triển khai phiên bản mới; (b) tỷ lệ lỗi tìm kiếm vượt 4% trong 10 phút và quy tắc chuyển sang firing; (c) trang trực gửi thông báo tới đội tìm kiếm. Sau khi xác minh, đội thấy người dùng không thể tìm sản phẩm và mở một hồ sơ ứng phó chung.
+A system records three things: (a) the search service received a new deployment; (b) search error rate exceeded 4% for 10 minutes and the rule transitioned to firing; (c) the pager sent a notification to the search team. After verifying, the team finds users cannot search for products and opens a shared response record.
 
-**Câu hỏi:** Việc nào là sự kiện, việc nào là điều kiện hoặc trạng thái cảnh báo, việc nào là thông báo và việc nào là sự cố?
+**Question:** Which is an event, which is an alert condition or alert state, which is a notification, and which is an incident?
 
-**Đáp án:**
+**Answer:**
 
-- Việc triển khai phiên bản mới là sự kiện.
-- Quy tắc “tỷ lệ lỗi vượt 4% trong 10 phút” là điều kiện cảnh báo; trạng thái firing là kết quả đánh giá điều kiện tại thời điểm đó.
-- Trang trực gửi nội dung tới đội tìm kiếm là thông báo.
-- Việc người dùng không thể tìm sản phẩm và đội cần phối hợp ứng phó được quản lý thành sự cố.
+- Deploying the new version is an event.
+- The rule "error rate exceeds 4% for 10 minutes" is the alert condition; the firing state is the evaluation result at that point in time.
+- The pager sending the message to the search team is a notification.
+- Users being unable to search for products and the team needing coordinated response is managed as an incident.
 
-Hãy thử thay đổi tình huống: nếu triển khai hoàn tất nhưng không có lỗi, chỉ có sự kiện được ghi nhận. Nếu quy tắc firing nhưng xác minh không có tác động đáng kể, cảnh báo vẫn cần được xử lý theo chính sách nhưng chưa chắc phải mở sự cố. Nếu người dùng báo lỗi diện rộng trước khi quy tắc firing, đội vẫn có thể khai báo sự cố và dùng phản ánh đó làm tín hiệu điều tra.
+Try varying the scenario: if the deployment finishes with no errors, only an event is recorded. If the rule fires but verification finds no meaningful impact, the alert still needs handling per policy but may not require opening an incident. If users report widespread errors before the rule fires, the team can still declare an incident and use those reports as an investigation signal.
 
-## Ghi nhớ
+## Key Takeaway
 
-Sự kiện cho biết điều gì đã xảy ra; điều kiện cảnh báo xác định khi nào tín hiệu cần được chú ý; thông báo đưa thông tin tới người có trách nhiệm; sự cố tổ chức việc phối hợp kiểm soát tác động và khôi phục dịch vụ. Khi giữ rõ ranh giới giữa bốn lớp, đội vận hành có thể xây dựng cảnh báo ít nhiễu, định tuyến chính xác và phản ứng dựa trên ảnh hưởng thực tế tới người dùng.
+Events tell you what happened; alert conditions determine when a signal needs attention; notifications deliver information to responsible people; incidents organize coordinated work to contain impact and restore service. Keeping clear boundaries among these four layers lets operations teams build low-noise, accurately routed alerts that respond to real user impact.

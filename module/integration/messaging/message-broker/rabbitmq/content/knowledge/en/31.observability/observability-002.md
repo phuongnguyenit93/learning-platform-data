@@ -1,55 +1,55 @@
-# Ready, unacknowledged, total và ý nghĩa của số lượng tồn đọng
+# Ready, Unacknowledged, Total, and What Backlog Numbers Mean
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một queue RabbitMQ có 10.000 message chưa chắc đã là “10.000 công việc đang chờ xử lý”. Một phần có thể **đang chờ giao cho consumer**, một phần đã được giao nhưng **chưa có ACK**. Hai trạng thái này cần cách xử lý sự cố hoàn toàn khác nhau. Ví dụ: tăng số worker có thể giúp khi backlog **ready** tăng, nhưng có thể làm tình hình tệ hơn nếu consumer đang giữ hàng nghìn delivery **unacknowledged** do database bị treo.
+A RabbitMQ queue with 10,000 messages does not necessarily mean "10,000 jobs waiting to be processed." Some may be **waiting to be delivered to a consumer**, while others have been delivered but **have not been ACKed yet**. These two states require completely different incident responses. For example, adding more workers can help when the **ready** backlog grows, but it can make things worse if consumers are already holding thousands of **unacknowledged** deliveries due to a hung database.
 
-Bài này thuộc chương **Quan sát hệ thống** của module RabbitMQ, gắn với luồng exchange → binding → queue → consumer, publisher confirms, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải và vận hành cụm. Bạn sẽ:
+This lesson belongs to the **Observability** chapter of the RabbitMQ module, connecting the exchange → binding → queue → consumer flow, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, and cluster operations. You will learn to:
 
-1. Hiểu chính xác ba chỉ số **Ready**, **Unacknowledged (Unacked)** và **Total** của một queue.
-2. Diễn giải biến động các chỉ số khi publish, deliver, ACK, NACK, requeue và consumer mất kết nối.
-3. Phân biệt **queue depth**, **công việc thực sự đang chờ**, **công việc đang xử lý**, **lưu lượng** và **độ trễ**.
-4. Đọc các số liệu bằng RabbitMQ Management UI, `rabbitmqctl`, HTTP API và Prometheus/Grafana.
-5. Tìm nguyên nhân khi Ready cao, Unacked cao, cả hai cao hoặc cả hai về 0.
-6. Dùng prefetch, concurrency và ACK đúng cách để giảm backlog mà không tạo quá tải.
-7. Viết lab Java Client/Spring AMQP chứng minh những lần chuyển trạng thái của message.
-8. Đặt cảnh báo theo tốc độ tăng backlog, độ tuổi message, consumer capacity và SLO nghiệp vụ.
+1. Understand precisely the three queue metrics: **Ready**, **Unacknowledged (Unacked)**, and **Total**.
+2. Interpret changes in these metrics during publish, deliver, ACK, NACK, requeue, and consumer disconnection.
+3. Distinguish **queue depth**, **actual pending work**, **in-flight work**, **throughput**, and **latency**.
+4. Read these metrics via the RabbitMQ Management UI, `rabbitmqctl`, HTTP API, and Prometheus/Grafana.
+5. Diagnose root causes when Ready is high, Unacked is high, both are high, or both drop to 0.
+6. Use prefetch, concurrency, and ACKs properly to drain backlogs without causing overload.
+7. Write a Java Client/Spring AMQP lab demonstrating message state transitions.
+8. Configure alerts based on backlog growth rate, message age, consumer capacity, and business SLOs.
 
-> **Phạm vi:** queue AMQP 0-9-1 trong RabbitMQ, đặc biệt classic queue và quorum queue. RabbitMQ Streams có offset/retention và metrics khác, không dùng ba số trên làm mô hình thay thế cho stream consumer lag. Các chỉ số là **ảnh chụp tại thời điểm thu thập**, không phải bằng chứng về exactly-once, durability tuyệt đối hay toàn bộ giao dịch nghiệp vụ đã hoàn tất.
+> **Scope:** AMQP 0-9-1 queues in RabbitMQ, specifically classic queues and quorum queues. RabbitMQ Streams use offsets/retention and different metrics; do not use these three counts as a replacement model for stream consumer lag. These metrics are **point-in-time snapshots**, not proof of exactly-once delivery, absolute durability, or completed business transactions.
 
-## 1. Bắt đầu từ luồng message trong RabbitMQ
+## 1. Starting from Message Flow in RabbitMQ
 
 ```mermaid
 flowchart LR
     P["Publisher"] -->|"basic.publish"| E{{"Exchange"}}
     E -->|"binding / routing key"| Q[("Queue")]
     Q -->|"Ready → Deliver"| C["Consumer"]
-    C -->|"ACK"| DONE["Message được loại khỏi queue"]
+    C -->|"ACK"| DONE["Message removed from queue"]
     C -->|"NACK, requeue=true"| Q
-    C -->|"Reject / NACK false"| DLX{{"DLX nếu đã cấu hình"}}
+    C -->|"Reject / NACK false"| DLX{{"DLX if configured"}}
     DLX --> DLQ[("DLQ")]
-    C -. "Chưa ACK" .-> U["Unacknowledged<br/>delivery đang in-flight"]
+    C -. "Not yet ACKed" .-> U["Unacknowledged<br/>in-flight delivery"]
 ```
 
-Khi message vừa vào một queue và chưa được giao cho consumer, nó thường ở trạng thái **Ready**. Khi broker giao một delivery cho consumer ở **manual acknowledgement mode**, message chuyển thành **Unacknowledged**. Sau `basicAck` thành công, nó không còn được tính trong queue. Nếu consumer disconnect trước ACK, broker có thể đưa delivery chưa ACK về trạng thái Ready để giao lại.
+When a message first enters a queue and has not been delivered to a consumer, it is typically in the **Ready** state. When the broker dispatches a delivery to a consumer in **manual acknowledgement mode**, the message transitions to **Unacknowledged**. After a successful `basicAck`, it is no longer counted in the queue. If the consumer disconnects before ACKing, the broker can return unACKed deliveries to Ready for redelivery.
 
-**Mỗi queue có số liệu riêng.** Một publish tới topic/fanout exchange có thể được route vào hai queue khác nhau, nên một business event có thể được tính trong **hai queue**. Không cộng queue depth của nhiều queue rồi coi đó là số business event duy nhất trong hệ thống.
+**Each queue has its own metrics.** One publish to a topic/fanout exchange can be routed into two different queues, so a single business event can be counted in **two queues**. Never sum queue depths across multiple queues and treat the total as the number of unique business events in the system.
 
-## 2. Ba chỉ số cốt lõi: Ready, Unacknowledged, Total
+## 2. The Three Core Metrics: Ready, Unacknowledged, Total
 
-| Chỉ số trong Management UI | Trường API / `rabbitmqctl` | Định nghĩa | Câu hỏi trả lời |
+| Metric in Management UI | API / `rabbitmqctl` Field | Definition | Question Answered |
 | --- | --- | --- | --- |
-| **Ready** | `messages_ready` | Số message **đang sẵn sàng được giao** cho consumer | “Còn bao nhiêu message chưa được delivery?” |
-| **Unacknowledged** (Unacked) | `messages_unacknowledged` | Số message **đã delivery nhưng broker chưa nhận ACK** trong chế độ cần acknowledgement | “Có bao nhiêu delivery đang in-flight hoặc bị giữ chưa ACK?” |
-| **Total** | `messages` | **Ready + Unacknowledged** của queue | “Broker đang ghi nhận bao nhiêu message chưa rời queue?” |
+| **Ready** | `messages_ready` | Number of messages **ready to be delivered** to consumers | "How many messages have not been delivered yet?" |
+| **Unacknowledged** (Unacked) | `messages_unacknowledged` | Number of messages **delivered but awaiting ACK** in acknowledgement mode | "How many deliveries are in-flight or held without ACK?" |
+| **Total** | `messages` | **Ready + Unacknowledged** for the queue | "How many messages does the broker currently record as still in the queue?" |
 
-Với cùng một queue và một ảnh chụp logic:
+For the same queue in a single logical snapshot:
 
 \[
 \boxed{\text{Total} = \text{Ready} + \text{Unacknowledged}}
 \]
 
-Ví dụ:
+Example:
 
 ```text
 Queue: orders.billing.q
@@ -60,37 +60,37 @@ Unacknowledged  = 200
 Total           = 1000
 ```
 
-**Cách đọc:** 800 message sẵn sàng giao, 200 delivery đã giao nhưng chưa ACK. Không đúng nếu nói “1000 message vẫn chưa có consumer nào nhận”. Cũng không đúng nếu nói “200 message chắc chắn đang chạy CPU”: chúng có thể nằm trong prefetch buffer phía client, chờ I/O, bị treo hoặc đã commit nghiệp vụ nhưng ACK chưa về broker.
+**How to read this:** 800 messages are ready to be delivered, and 200 deliveries have been dispatched without an ACK. It is wrong to say "1,000 messages have not been picked up by any consumer." It is equally wrong to say "200 messages are definitely executing on CPU": they could be sitting in a client-side prefetch buffer, waiting on I/O, hung, or already business-committed while the ACK has not yet reached the broker.
 
-### 2.1. Ready không có nghĩa “đang ở RAM”
+### 2.1. Ready Does Not Mean "In RAM"
 
-Ready mô tả **trạng thái delivery**, không phải nơi lưu dữ liệu. Message ready có thể ở bộ nhớ hay đĩa; quorum queue còn có Raft log và metadata riêng. Các metric `messages_ready_ram`, `message_bytes_ready` hoặc memory/disk metrics giải đáp câu hỏi tài nguyên, không thay cho trạng thái ready.
+Ready describes **delivery state**, not storage location. Ready messages may reside in memory or on disk; quorum queues also maintain their own Raft log and metadata. Metrics such as `messages_ready_ram`, `message_bytes_ready`, or memory/disk metrics answer resource questions, not delivery readiness.
 
-### 2.2. Unacked không chứng minh consumer đã xử lý xong
+### 2.2. Unacked Does Not Prove the Consumer Finished Processing
 
-Unacked xuất hiện ngay khi broker giao delivery cần ACK. Consumer có thể:
+Unacked appears as soon as the broker dispatches a delivery requiring an ACK. The consumer might:
 
-- Chưa bắt đầu handler vì prefetch nhiều hơn khả năng xử lý.
-- Đang chạy business logic, chờ database/API hoặc transaction.
-- Đã ghi database nhưng chưa gửi ACK.
-- Đã gửi ACK nhưng broker chưa xử lý/xuất metric cập nhật.
-- Bị network partition; broker chưa phát hiện channel/connection mất.
+- Not have started the handler yet because prefetch exceeds its processing concurrency.
+- Be executing business logic or waiting on a database/API/transaction.
+- Have written to the database without sending the ACK yet.
+- Have sent the ACK while the broker has not processed or exported updated metrics yet.
+- Have experienced a network partition before the broker detects the closed channel/connection.
 
-Vì thế Unacked là **in-flight deliveries theo góc nhìn broker**, không phải số request đang chạy thread hoặc số giao dịch thành công trong database.
+Thus Unacked represents **in-flight deliveries from the broker's perspective**, not the number of actively running threads or committed database transactions.
 
-### 2.3. Total không phải “tổng số đã từng publish”
+### 2.3. Total Is Not "Total Ever Published"
 
-`messages` là **gauge**, tăng/giảm theo thời gian. Nó **không** phải cumulative counter và không cho biết có bao nhiêu message được publish từ đầu ngày. Muốn biết tốc độ/khối lượng lịch sử, xem `message_stats.publish`, `deliver_get`, `ack` và Prometheus counters phù hợp.
+`messages` is a **gauge** that goes up and down over time. It is **not** a cumulative counter and does not indicate how many messages have been published since the start of the day. To track rate or historical volume, use `message_stats.publish`, `deliver_get`, `ack`, and appropriate Prometheus counters.
 
-Một queue có Total = 0 có thể đã xử lý hết, **hoặc** message đã expired/drop/dead-letter, bị auto-ack khi chưa xử lý xong, chưa từng được route vào queue hay queue vừa bị xóa/tạo lại. Phải đối chiếu với producer confirms, returns, DLQ và nghiệp vụ.
+A queue with Total = 0 might have finished processing everything, **or** messages may have expired/been dropped/dead-lettered, been auto-acked before finishing, never been routed to the queue, or the queue may have been deleted and recreated. Always cross-check against producer confirms, returns, DLQs, and business records.
 
-## 3. Message chuyển trạng thái như thế nào?
+## 3. How Do Messages Transition Between States?
 
-Tạm giả định **một queue**, không có TTL, DLX, drop-head hoặc consumer khác, và broker đã nhận publish thành công:
+Assuming for simplicity **a single queue**, with no TTL, DLX, drop-head, or other consumers, and after the broker has accepted the publish:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Ready: Publish được route vào queue
+    [*] --> Ready: Publish routed into queue
     Ready --> Unacknowledged: basic.consume / basic.get (autoAck=false)
     Unacknowledged --> [*]: basic.ack
     Unacknowledged --> Ready: basic.nack requeue=true / channel closes
@@ -98,80 +98,80 @@ stateDiagram-v2
     Ready --> [*]: TTL expired / queue overflow / purge
 ```
 
-Với `NACK requeue=false`, message có thể được **dead-letter** nếu queue có DLX phù hợp; dấu `[*]` ở đây nghĩa là **rời queue nguồn**, không có nghĩa message đã biến mất khỏi toàn bộ RabbitMQ.
+With `NACK requeue=false`, a message may be **dead-lettered** if the queue has an appropriate DLX configured; `[*]` here means **leaving the source queue**, not necessarily disappearing from all of RabbitMQ.
 
-### Ví dụ định lượng với bốn message
+### Quantitative Example with Four Messages
 
-| Bước | Hành động | Ready | Unacked | Total |
+| Step | Action | Ready | Unacked | Total |
 | --- | --- | ---: | ---: | ---: |
-| 0 | Queue rỗng | 0 | 0 | 0 |
-| 1 | Publish thành công E1, E2, E3, E4 | 4 | 0 | 4 |
-| 2 | Consumer nhận E1, E2, `autoAck=false` | 2 | 2 | 4 |
-| 3 | Consumer ACK E1 | 2 | 1 | 3 |
-| 4 | Consumer NACK E2, `requeue=true` | 3 | 0 | 3 |
-| 5 | Consumer nhận lại E2 chưa ACK | 2 | 1 | 3 |
-| 6 | Consumer ACK E2 | 2 | 0 | 2 |
-| 7 | Consumer nhận và ACK E3/E4 | 0 | 0 | 0 |
+| 0 | Queue empty | 0 | 0 | 0 |
+| 1 | Successfully publish E1, E2, E3, E4 | 4 | 0 | 4 |
+| 2 | Consumer receives E1, E2, `autoAck=false` | 2 | 2 | 4 |
+| 3 | Consumer ACKs E1 | 2 | 1 | 3 |
+| 4 | Consumer NACKs E2, `requeue=true` | 3 | 0 | 3 |
+| 5 | Consumer re-receives E2 without ACK | 2 | 1 | 3 |
+| 6 | Consumer ACKs E2 | 2 | 0 | 2 |
+| 7 | Consumer receives and ACKs E3/E4 | 0 | 0 | 0 |
 
-**Điểm quan trọng:** chuyển Ready → Unacked **không làm Total giảm**. Chỉ việc message **rời queue** (ACK, auto-ack delivery, reject không requeue, TTL/drop/purge, v.v.) mới làm Total giảm.
+**Key takeaway:** transitioning Ready → Unacked **does not decrease Total**. Only a message **leaving the queue** (ACK, auto-ack delivery, reject without requeue, TTL/drop/purge, etc.) reduces Total.
 
-### Consumer mất kết nối trước ACK
+### Consumer Disconnection Before ACK
 
-Giả sử ngay trước lỗi:
+Suppose right before a failure:
 
 ```text
 Ready = 20, Unacked = 10, Total = 30
 ```
 
-Khi broker phát hiện channel/connection của consumer đã đóng, tối đa 10 delivery chưa ACK có thể được requeue. Nếu không có biến động khác, trạng thái sau khi requeue:
+When the broker detects that the consumer's channel/connection has closed, up to 10 unACKed deliveries can be requeued. Assuming no other changes, the state after requeue is:
 
 ```text
 Ready = 30, Unacked = 0, Total = 30
 ```
 
-Đây **không phải 10 message mới được publish**. Đó là 10 delivery cũ quay lại Ready. Khi consumer nhận lại, RabbitMQ có thể đặt flag `redelivered=true`; ứng dụng vẫn phải dùng **eventId/idempotency**, không dựa riêng vào flag vì nó không chứng minh side effect trước đó đã commit hay chưa.
+These are **not 10 newly published messages**. They are the 10 prior deliveries returning to Ready. When redelivered, RabbitMQ may set `redelivered=true`; applications must still enforce **`eventId`/idempotency** rather than relying solely on that flag, because it does not prove whether prior side effects already committed.
 
-**Lưu ý:** broker cần thời gian phát hiện disconnect bằng TCP/heartbeat; ở khoảng trước đó, số Unacked có thể còn cao. Metrics được lấy ở các thời điểm khác nhau cũng có thể biểu hiện khác bảng tính tức thời.
+**Note:** the broker needs time to detect disconnects via TCP/heartbeats; during that interval, Unacked can remain elevated. Metrics collected at slightly different timestamps may also diverge from an instantaneous calculation table.
 
-## 4. Chế độ ACK quyết định ý nghĩa Unacked
+## 4. Acknowledgement Mode Determines What Unacked Means
 
-### 4.1. Manual acknowledgement
+### 4.1. Manual Acknowledgement
 
-Với Java Client:
+With the Java Client:
 
 ```java
 channel.basicQos(10);
 channel.basicConsume("orders.billing.q", false, deliverCallback, cancelCallback);
-// false = autoAck tắt. Consumer phải ACK/NACK thủ công.
+// false = autoAck disabled. Consumer must ACK/NACK manually.
 ```
 
-Khi broker đã gửi 10 delivery chưa ACK và prefetch=10, consumer thường không được giao thêm cho đến khi ACK một phần. Vì thế:
+Once the broker has dispatched 10 unACKed deliveries with prefetch=10, the consumer generally receives no more until it ACKs some. Therefore:
 
 ```text
-Prefetch = 10, một consumer
+Prefetch = 10, one consumer
 Ready = 500
 Unacked = 10
 Total = 510
 
-Consumer đang chạm giới hạn in-flight.
+Consumer has hit its in-flight limit.
 ```
 
-Nếu consumer đang kẹt I/O, tăng prefetch lên 100 có thể làm Unacked tăng lên 100 nhưng **không cải thiện số nghiệp vụ hoàn tất mỗi giây**.
+If the consumer is I/O-bound, raising prefetch to 100 may raise Unacked to 100 without **improving business completions per second**.
 
-### 4.2. Automatic acknowledgement (AMQP autoAck=true)
+### 4.2. Automatic Acknowledgement (AMQP autoAck=true)
 
 ```java
 channel.basicConsume("orders.billing.q", true, deliverCallback, cancelCallback);
-// true = broker coi delivery đã được xác nhận khi gửi.
+// true = broker considers delivery acknowledged upon sending.
 ```
 
-Với auto-ack, message có thể **rời queue ngay khi được giao**, không đi qua trạng thái unacked cần ACK. Vì vậy `Unacked ≈ 0` dù handler phía ứng dụng có thể **đang chạy hoặc đã lỗi**.
+With auto-ack, a message can **leave the queue as soon as it is delivered**, bypassing the unacked state awaiting ACK. Consequently `Unacked ≈ 0` even while the application handler is **still running or has failed**.
 
-**Nguy cơ:** nếu consumer process chết sau khi broker giao nhưng trước khi xử lý xong, message có thể không được redeliver. Auto-ack không phù hợp cho công việc cần xử lý đáng tin cậy.
+**Risk:** if the consumer process crashes after broker delivery but before finishing processing, the message may never be redelivered. Auto-ack is unsuitable for work requiring reliable execution.
 
-### 4.3. Spring AMQP: AUTO không giống AMQP autoAck=true
+### 4.3. Spring AMQP: AUTO Is Not AMQP autoAck=true
 
-Trong Spring AMQP, `acknowledge-mode: auto` của listener container thường nghĩa là **container gửi ACK khi listener xử lý thành công**, không phải AMQP `autoAck=true`. Đừng nhầm hai tên gần giống nhau.
+In Spring AMQP, listener container `acknowledge-mode: auto` normally means **the container sends an ACK after the listener finishes successfully**, not AMQP `autoAck=true`. Do not confuse the two similar-looking names.
 
 ```yaml
 spring:
@@ -184,153 +184,153 @@ spring:
         max-concurrency: 4
 ```
 
-Nếu có hai consumer đang chạy và prefetch=10 cho mỗi consumer, Unacked có thể xấp xỉ **20** khi cả hai đều có đủ delivery và chưa ACK; khi autoscaling lên bốn consumer, giới hạn in-flight có thể xấp xỉ **40**. Đó là số delivery **có thể giữ**, không phải cam kết đúng 20/40 ở mọi thời điểm.
+With two running consumers and prefetch=10 per consumer, Unacked can reach roughly **20** when both have deliveries in flight without ACKing yet; when autoscaling to four consumers, the in-flight ceiling can reach roughly **40**. That is the number of deliveries they **can hold**, not a guarantee of exactly 20/40 at all times.
 
-RabbitMQ áp dụng `basic.qos(prefetch)` theo **từng consumer** trong thiết lập phổ biến. Từ RabbitMQ 4.3, kiểu prefetch `global` (per-channel shared limit) đã deprecated và bị tắt mặc định; không dùng thiết lập global làm hướng dẫn tối ưu mới.
+RabbitMQ applies `basic.qos(prefetch)` **per consumer** in standard setups. As of RabbitMQ 4.3, `global` prefetch (per-channel shared limit) is deprecated and disabled by default; do not use global prefetch as a modern tuning strategy.
 
-## 5. Sự khác biệt giữa backlog và throughput
+## 5. The Difference Between Backlog and Throughput
 
-Ba con số Ready/Unacked/Total trả lời “**còn bao nhiêu**”, nhưng không trả lời “**còn bao lâu**” hoặc “**đang xử lý nhanh chậm thế nào**”.
+Ready/Unacked/Total answer "**how many remain**," not "**how long until caught up**" or "**how fast are we processing**."
 
-### 5.1. Gauge so với counter/rate
+### 5.1. Gauges vs. Counters/Rates
 
-| Chỉ số | Kiểu | Cách đọc |
+| Metric | Type | How to Read |
 | --- | --- | --- |
-| `messages_ready` | Gauge | Số đang chờ giao **tại thời điểm lấy mẫu** |
-| `messages_unacknowledged` | Gauge | Số đã giao nhưng chưa ACK tại thời điểm lấy mẫu |
-| `messages` | Gauge | Tổng của hai gauge trên |
-| `publish` / `publish_details.rate` | Counter / rate | Số/lưu lượng publish quan sát được; cần xác định scope exchange hay queue |
-| `deliver_get` / `deliver_get_details.rate` | Counter / rate | Tổng delivery/get được ghi nhận, có thể **bao gồm redelivery** |
-| `ack` / acknowledged delivery counters | Counter / rate | Tiến độ xác nhận delivery; **không nhất thiết là số nghiệp vụ duy nhất thành công** |
-| `redeliver` / redeliver rate | Counter / rate | Số delivery được giao lại, giúp tìm reconnect/NACK/duplicate |
-| Consumer processing latency | Histogram/timer ở ứng dụng | Thời gian xử lý thật từ lúc nhận đến khi hoàn thành nghiệp vụ |
+| `messages_ready` | Gauge | Waiting for delivery **at sample time** |
+| `messages_unacknowledged` | Gauge | Delivered but not ACKed at sample time |
+| `messages` | Gauge | Sum of the two gauges above |
+| `publish` / `publish_details.rate` | Counter / rate | Observed publishes; must clarify exchange vs. queue scope |
+| `deliver_get` / `deliver_get_details.rate` | Counter / rate | Total recorded deliveries/gets, which may **include redeliveries** |
+| `ack` / acknowledged delivery counters | Counter / rate | Delivery ACK progress; **not necessarily unique successful business events** |
+| `redeliver` / redeliver rate | Counter / rate | Redelivered deliveries; helps spot reconnects/NACKs/duplicates |
+| Consumer processing latency | Application histogram/timer | Actual processing time from receipt to business completion |
 
-Một producer có thể publish một message tới **nhiều queue**. Vì vậy không được lấy `publish_in` của exchange trừ `ack` của một queue rồi coi kết quả là “queue depth phải tăng đúng bằng chênh lệch đó”.
+A producer can publish one message to **multiple queues**. Therefore, you must not subtract one queue's `ack` from an exchange's `publish_in` and claim "queue depth must rise by that exact difference."
 
-### 5.2. Tính tốc độ tăng backlog
+### 5.2. Calculating Backlog Growth Rate
 
-Giả sử queue `orders.billing.q` có:
+Suppose queue `orders.billing.q` has:
 
-| Thời điểm | Ready | Unacked | Total |
+| Time | Ready | Unacked | Total |
 | --- | ---: | ---: | ---: |
-| 09:00 | 1.200 | 100 | 1.300 |
-| 09:05 | 2.700 | 100 | 2.800 |
+| 09:00 | 1,200 | 100 | 1,300 |
+| 09:05 | 2,700 | 100 | 2,800 |
 
-Trong 5 phút:
+Over 5 minutes:
 
 \[
 \Delta \text{Ready} = 2700 - 1200 = 1500
 \]
 
 \[
-\text{Tốc độ tăng Ready trung bình} =
-\frac{1500}{300\ \text{giây}} = 5\ \text{message/giây}
+\text{Average Ready growth rate} =
+\frac{1500}{300\ \text{seconds}} = 5\ \text{messages/second}
 \]
 
-**Diễn giải:** queue đang tích lũy trung bình thêm 5 message ready mỗi giây trong giai đoạn quan sát. Đó là dấu hiệu năng lực xử lý **không bắt kịp nhu cầu** hoặc consumer bị gián đoạn. Nó **không chứng minh** producer đã gửi 5 message/giây; tốc độ publish thực tế có thể lớn hơn nhiều.
+**Interpretation:** the queue accumulated an average of 5 additional ready messages per second during the observation window. This signals that processing capacity **is not keeping up with demand** or consumers were interrupted. It **does not prove** the producer sent 5 messages/second; the actual publish rate could be much higher.
 
-Nếu consumer ACK ổn định 50 message/s và ingress **vào chính queue đó** là 55 message/s, backlog trung bình tăng xấp xỉ 5 message/s **nếu không có biến động khác như TTL, reject, requeue, drop, thay đổi in-flight hoặc nhiều tuyến routing**.
+If consumers steadily ACK 50 messages/s and ingress **into that same queue** is 55 messages/s, the backlog grows on average by roughly 5 messages/s **assuming no other factors like TTL, rejects, requeues, drops, in-flight shifts, or multiple routing paths**.
 
-### 5.3. Ước lượng thời gian rút backlog
+### 5.3. Estimating Backlog Drain Time
 
-Một phép tính vận hành gần đúng:
+An approximate operational calculation:
 
 \[
-\text{Thời gian drain} \approx
-\frac{\text{Ready hiện tại}}
-{\text{Năng lực hoàn tất hiệu dụng} - \text{Tốc độ message mới đến queue}}
+\text{Drain time} \approx
+\frac{\text{Current Ready}}
+{\text{Effective completion capacity} - \text{Incoming queue arrival rate}}
 \]
 
-Ví dụ Ready = 12.000; consumer xử lý/ACK **thực tế** 80 message/s; incoming 50 message/s. Nếu cả hai tốc độ tương đối ổn định:
+For example, Ready = 12,000; **actual** consumer processing/ACK rate is 80 messages/s; incoming is 50 messages/s. If both rates remain relatively steady:
 
 \[
-\frac{12000}{80-50}=400\ \text{giây}\approx 6\ \text{phút}\ 40\ \text{giây}
+\frac{12000}{80-50}=400\ \text{seconds}\approx 6\ \text{minutes}\ 40\ \text{seconds}
 \]
 
-**Điều kiện:** tốc độ xử lý phải cao hơn incoming. Nếu throughput xử lý **≤ incoming**, backlog sẽ **không tự drain** chỉ vì chờ thêm. Công thức bỏ qua retry, DLQ, nhiều queue, batching, message size khác nhau và thay đổi số consumer; chỉ dùng để lập giả thuyết và đo lại.
+**Condition:** processing rate must exceed incoming rate. If processing throughput is **≤ incoming**, the backlog will **never drain on its own** simply by waiting. This formula ignores retries, DLQs, multiple queues, batching, varying message sizes, and scaling consumer counts; use it only to form hypotheses and re-measure.
 
-### 5.4. Số lượng ít không đồng nghĩa độ trễ thấp
+### 5.4. Small Counts Do Not Imply Low Latency
 
-Queue chỉ có 10 Ready nhưng mỗi message đã tồn tại **45 phút** có thể nghiêm trọng hơn queue có 10.000 Ready của hệ thống throughput cao trong vài giây. Phải đo:
+A queue with just 10 Ready messages where each message has been sitting for **45 minutes** can be far more severe than a high-throughput queue with 10,000 Ready messages cleared within seconds. Always measure:
 
-- **Tuổi message chưa xử lý lâu nhất** (*oldest pending age*).
-- **Processing latency** trung vị, p95/p99 từ lúc consumer nhận đến business commit.
-- **End-to-end lag** từ lúc event phát sinh đến lúc nghiệp vụ downstream hoàn tất.
-- Tỷ lệ event vượt SLA, outbox/inbox pending age và số event lỗi trong DLQ.
+- **Oldest pending message age**.
+- **Processing latency** median and p95/p99 from consumer receipt to business commit.
+- **End-to-end lag** from when the event occurred to when downstream business processing completed.
+- Rate of events breaching SLA, outbox/inbox pending age, and failed events in the DLQ.
 
-RabbitMQ không cung cấp một “oldest business event age” chuẩn tương đương cho mọi queue type, version và deployment. Tốt nhất truyền `occurredAt`/`eventId` trong contract và đo tại application/observability pipeline; nếu cần số đo từ broker phải xem metric thực sự được hỗ trợ ở phiên bản đang chạy.
+RabbitMQ does not provide a uniform "oldest business event age" metric equivalent across all queue types, versions, and deployments. Ideally, propagate `occurredAt`/`eventId` in the contract and measure in the application/observability pipeline; if reading broker-side values, check what metrics your running version actually supports.
 
-## 6. Đọc kết hợp Ready và Unacked để tìm nguyên nhân
+## 6. Combining Ready and Unacked to Find Root Causes
 
-| Tình huống | Ready | Unacked | Giả thuyết ưu tiên |
+| Scenario | Ready | Unacked | Primary Hypothesis |
 | --- | --- | --- | --- |
-| A | Cao và tăng | 0 | Không có consumer, listener chưa start, queue sai, binding chưa đúng hoặc consumer không nhận được delivery |
-| B | Cao và tăng | Gần mức `prefetch × active consumers` | Consumer xử lý chậm/chặn I/O, đã đạt cửa sổ in-flight |
-| C | Thấp hoặc 0 | Cao | Message đã giao nhưng chưa ACK: processing chậm, ack bị bỏ quên, prefetch quá lớn, connection bị treo |
-| D | Cao | Cao | Vừa có backlog đang chờ vừa có nhiều delivery in-flight; cần xét cả producer rate và consumer health |
-| E | 0 | 0 | Queue rỗng tại thời điểm đó **hoặc** không còn giữ message; chưa chứng minh xử lý thành công |
-| F | Giảm nhanh | Tăng tương ứng | Broker đang giao thêm message; **Total có thể không đổi** |
-| G | Tăng đột ngột | Giảm đột ngột | Delivery bị requeue sau consumer disconnect/NACK |
-| H | Ổn định nhưng lớn | Ổn định | Ingress ≈ tốc độ rời queue; backlog không cải thiện |
-| I | Rất thấp | Rất thấp | Có thể khỏe, hoặc producer không publish/không route được, hoặc auto-ack/drop |
+| A | High and rising | 0 | No consumers, listener not started, wrong queue, wrong binding, or consumers not receiving deliveries |
+| B | High and rising | Near `prefetch × active consumers` | Consumers slow/I/O-blocked; in-flight window full |
+| C | Low or 0 | High | Delivered but unACKed: slow processing, forgotten ACK, overly large prefetch, hung connection |
+| D | High | High | Waiting backlog plus heavy in-flight deliveries; check both producer rate and consumer health |
+| E | 0 | 0 | Queue empty at that instant **or** no longer retaining messages; does not prove successful processing |
+| F | Dropping fast | Rising correspondingly | Broker dispatching more messages; **Total may remain unchanged** |
+| G | Spiking up | Dropping sharply | Deliveries requeued after consumer disconnect/NACK |
+| H | High but flat | Stable | Ingress ≈ departure rate; backlog not improving |
+| I | Very low | Very low | May be healthy, or producer not publishing/routing, or auto-ack/drops |
 
-### 6.1. Ready cao, Unacked = 0
+### 6.1. High Ready, Unacked = 0
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. `consumers` của queue bằng 0 hay lớn hơn 0?
-2. Listener đã start và subscribe **đúng queue/vhost** chưa?
-3. Có `ACCESS_REFUSED` hoặc channel exception khi `basic.consume` không?
-4. Broker/queue có disk/memory alarm, leader thiếu quorum hoặc connection blocked không?
-5. Có queue policy priority/single-active-consumer hoặc dispatch bị tạm ngừng không?
-6. Nếu vừa khai báo topology, binding đã đúng và có message thực trong queue không?
+1. Is queue `consumers` equal to 0 or greater than 0?
+2. Has the listener started and subscribed to the **right queue/vhost**?
+3. Are there `ACCESS_REFUSED` or channel exceptions on `basic.consume`?
+4. Does the broker/queue have a disk/memory alarm, missing quorum leader, or blocked connection?
+5. Is there a queue priority policy, single-active-consumer, or paused dispatch?
+6. If topology was just declared, is the binding correct and are real messages in the queue?
 
-**Không mặc định mở rộng số consumer** trước khi xác nhận có consumer hoạt động. Ready cao với `consumers=0` và Unacked=0 thường cần sửa **deployment/routing/ACL/startup**, không phải tăng prefetch.
+**Do not blindly scale up consumer counts** before confirming consumers are active. High Ready with `consumers=0` and Unacked=0 usually requires fixing **deployment/routing/ACL/startup**, not raising prefetch.
 
-### 6.2. Ready cao, Unacked chạm giới hạn
+### 6.2. High Ready, Unacked at Limit
 
-Giả sử prefetch=20, có 4 active consumers, Unacked≈80, Ready đang tăng. Các consumer đã nhận đủ cửa sổ in-flight nhưng chưa ACK. Cần đo:
+Suppose prefetch=20, 4 active consumers, Unacked≈80, and Ready is rising. Consumers have filled their in-flight window without ACKing. Measure:
 
-- Thời gian xử lý message theo từng handler.
-- Database pool, HTTP downstream latency, lock contention, GC/CPU.
-- Số consumer thực sự active, thread pool, concurrent calls.
-- Có đang dùng **manual ACK** nhưng quên ACK một nhánh exception không?
-- Có bị retry nóng hoặc message poison khiến handler không thoát không?
+- Per-handler message processing time.
+- Database pool, downstream HTTP latency, lock contention, GC/CPU.
+- Actually active consumer count, thread pools, concurrent calls.
+- Are you using **manual ACK** and forgetting to ACK on an exception branch?
+- Is a hot retry or poison message preventing the handler from exiting?
 
-Giải pháp có thể là sửa bottleneck, giảm prefetch quá cao, tăng consumer **sau khi downstream chịu được**, batching hợp lý hoặc tách workload. Đừng chỉ tăng prefetch để đẩy Ready xuống: bạn có thể chỉ đang chuyển backlog sang **Unacked**.
+Fixes may include resolving the bottleneck, reducing overly high prefetch, scaling consumers **only if downstream can absorb the load**, sensible batching, or splitting workloads. Do not raise prefetch just to push Ready down: you may simply be shifting the backlog into **Unacked**.
 
-### 6.3. Ready = 0, Unacked cao
+### 6.3. Ready = 0, High Unacked
 
-Đây là tình huống dễ gây hiểu nhầm nhất. Dashboard hiển thị Ready=0 khiến người vận hành nghĩ queue đã “hết việc”, trong khi Total vẫn có thể lớn.
+This is the most misleading situation. A dashboard showing Ready=0 leads operators to think the queue is "caught up," while Total remains high.
 
-Ví dụ:
+Example:
 
 ```text
 Ready    = 0
-Unacked  = 5.000
-Total    = 5.000
+Unacked  = 5,000
+Total    = 5,000
 ```
 
-Nếu đã giao cho consumer với prefetch lớn, 5.000 delivery có thể nằm trong client buffers, đang chờ xử lý hoặc đang bị kẹt. Nếu consumer process chết sau đó, phần chưa ACK có thể quay lại Ready, làm xuất hiện một “đợt backlog mới” dù không có publish mới.
+If delivered to consumers with a huge prefetch, 5,000 deliveries may be sitting in client buffers, awaiting execution, or stuck. If the consumer process crashes later, unACKed messages return to Ready, creating a "sudden new backlog" even with zero new publishes.
 
-**Cần quan sát** ACK rate, processing latency, consumer health và redelivery; không chỉ Ready.
+**Monitor** ACK rate, processing latency, consumer health, and redeliveries—not Ready alone.
 
-### 6.4. Ready = 0, Unacked = 0 nhưng nghiệp vụ vẫn thiếu event
+### 6.4. Ready = 0, Unacked = 0, Yet Business Events Are Missing
 
-Kiểm tra:
+Check:
 
-- Producer có **publisher confirms** và `mandatory returns` không?
-- Exchange/routing key/binding có đúng? Event có thể **unroutable**.
-- Message có bị TTL expire, queue max-length drop-head, NACK requeue=false, DLX hoặc `purge`?
-- Có consumer dùng **AMQP auto-ack** rồi crash trước business commit?
-- Có DLQ và alert không? Event nằm ở queue khác hay vhost khác?
-- EventId có được ghi vào inbox/business DB không?
+- Does the producer use **publisher confirms** and `mandatory returns`?
+- Are exchange/routing key/bindings right? Events might be **unroutable**.
+- Did messages expire via TTL, drop via max-length drop-head, NACK requeue=false, DLX, or `purge`?
+- Is a consumer using **AMQP auto-ack** and crashing before business commit?
+- Is there a DLQ and alert? Are events in another queue or vhost?
+- Was `eventId` recorded in the inbox/business DB?
 
-**Queue rỗng không đồng nghĩa toàn bộ nghiệp vụ thành công.** Đó chỉ là tình trạng ở queue đang đo.
+**An empty queue does not mean every business operation succeeded.** It only describes the state of the measured queue.
 
-## 7. Quan sát bằng RabbitMQ Management UI
+## 7. Observing via RabbitMQ Management UI
 
-Với `rabbitmq_management` plugin đã bật và tài khoản có quyền phù hợp, mở **Queues and Streams → chọn queue**. Tên tab có thể thay đổi theo phiên bản nhưng các số cốt lõi thường xuất hiện dưới **Messages**:
+With the `rabbitmq_management` plugin enabled and an authorized account, open **Queues and Streams → select queue**. Tab names may vary slightly by version, but core numbers usually appear under **Messages**:
 
 ```text
 Queue: orders.billing.q
@@ -345,44 +345,44 @@ Consumer capacity: ...
 Message rates: publish / deliver-get / ack ...
 ```
 
-**Cách xem dashboard hiệu quả:** đặt biểu đồ Ready và Unacked cạnh nhau, cùng thời gian lấy mẫu, có thể thêm Total và rates. Khi Total tăng, biết nó tăng do **Ready** hay **Unacked** là bước đầu để phân loại sự cố.
+**Effective dashboard viewing:** place Ready and Unacked charts side by side on the same sample timeline, optionally adding Total and rates. When Total rises, knowing whether it rose due to **Ready** or **Unacked** is the first step in triage.
 
-### Những chỉ số nên xem ngay trên trang queue
+### Metrics to Check Immediately on the Queue Page
 
-| Chỉ số | Giá trị vận hành |
+| Metric | Operational Value |
 | --- | --- |
-| `messages_ready` / Ready | Backlog đợi giao |
-| `messages_unacknowledged` / Unacked | Delivery đang được giữ |
-| `messages` / Total | Tổng tồn đọng phía queue |
-| `consumers` | Có bao nhiêu consumer đang đăng ký |
-| `consumer_capacity` | Gợi ý liệu queue có bị giới hạn bởi khả năng nhận delivery của consumers |
-| Publish, deliver/get, ack rates | Ingress/egress/ACK tiến triển như thế nào |
-| Redeliver rate | Dấu hiệu retry/requeue/reconnect |
-| Queue type, leader/node, arguments, policy | Hành vi phụ thuộc classic/quorum/TTL/DLX/overflow |
-| Memory, message bytes, node disk alarms | Rủi ro tài nguyên khi tồn đọng |
+| `messages_ready` / Ready | Backlog waiting for delivery |
+| `messages_unacknowledged` / Unacked | Deliveries currently held |
+| `messages` / Total | Total queue-side backlog |
+| `consumers` | How many consumers are registered |
+| `consumer_capacity` | Hint as to whether the queue is constrained by consumers' ability to take deliveries |
+| Publish, deliver/get, ack rates | How ingress/egress/ACKs are progressing |
+| Redeliver rate | Sign of retries/requeues/reconnects |
+| Queue type, leader/node, arguments, policy | Behavior depends on classic/quorum/TTL/DLX/overflow |
+| Memory, message bytes, node disk alarms | Resource risk under backlog |
 
-**Consumer capacity** (trước đây thường gọi consumer utilisation) là **gợi ý** về khả năng queue giao message ngay cho consumer. Nó có thể là 100% ngay cả khi queue **không có traffic**; không dùng một mình để kết luận consumers có đủ năng lực hoặc nghiệp vụ đang được xử lý nhanh.
+**Consumer capacity** (previously often called consumer utilisation) is a **hint** of how often the queue can immediately deliver messages to consumers. It can be 100% even when the queue has **no traffic**; do not use it alone to conclude consumers have enough capacity or are processing quickly.
 
-### Đừng nhấn “Get messages” để kiểm tra production tùy tiện
+### Do Not Arbitrarily Click "Get messages" in Production
 
-Management UI cho phép lấy message từ queue, nhưng đó là **thao tác tiêu thụ**, không phải chỉ xem metric. Tùy cấu hình acknowledgement/requeue, thao tác này có thể làm thay đổi trạng thái/delivery và lộ payload nhạy cảm. Khi điều tra, ưu tiên metrics/read-only HTTP API; nếu buộc lấy message, dùng quy trình được phê duyệt.
+The Management UI lets you fetch messages from a queue, which is a **consuming operation**, not a read-only metric view. Depending on acknowledgement/requeue options, doing so can alter state/deliveries and expose sensitive payloads. Prefer metrics/read-only HTTP APIs when investigating; if you must inspect payloads, follow an approved procedure.
 
-## 8. Quan sát bằng rabbitmqctl
+## 8. Observing via `rabbitmqctl`
 
-Lệnh chạy ở môi trường có RabbitMQ CLI và quyền truy cập node phù hợp:
+Run in an environment with the RabbitMQ CLI and appropriate node access:
 
 ```bash
-# Trong vhost /, liệt kê ba số cho từng queue.
+# In vhost /, list the three numbers for each queue.
 rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers
 
-# Có thể xem thêm loại queue và số byte message nếu cần.
+# Also view queue type and message bytes if needed.
 rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged \
   message_bytes_ready message_bytes_unacknowledged
 ```
 
-Ví dụ đầu ra minh họa:
+Illustrative sample output:
 
 ```text
 name                  messages_ready  messages_unacknowledged  messages  consumers
@@ -391,25 +391,25 @@ orders.notifications.q 0              50                       50        1
 orders.audit.q         0              0                        0         2
 ```
 
-Lệnh `rabbitmqctl list_queues` đọc dữ liệu tại thời điểm truy vấn, không đảm bảo snapshot transaction đồng bộ tuyệt đối cho mọi queue trong cluster. Ở cluster lớn, hạn chế chạy quá thường xuyên và ưu tiên metrics pipeline phù hợp.
+`rabbitmqctl list_queues` reads data at query time and does not guarantee a strictly synchronized transactional snapshot across every queue in a cluster. In large clusters, avoid polling it too frequently and prefer a proper metrics pipeline.
 
-### Các trường số byte
+### Byte Fields
 
-- `message_bytes_ready`: tổng **body bytes** của những message đang ready.
-- `message_bytes_unacknowledged`: tổng body bytes của delivery chưa ACK.
-- `message_bytes`: tổng body bytes của message trong queue.
+- `message_bytes_ready`: total **body bytes** of ready messages.
+- `message_bytes_unacknowledged`: total body bytes of unACKed deliveries.
+- `message_bytes`: total body bytes of messages in the queue.
 
-Những số này **không** gồm mọi metadata, index overhead, Raft replication hay lượng disk thực tế. 10.000 message nhỏ và 10.000 message lớn tạo áp lực tài nguyên khác nhau; monitor cả **count lẫn byte**, RAM/disk, và loại queue.
+These values **exclude** all metadata, index overhead, Raft replication, and actual disk usage. 10,000 tiny messages and 10,000 large messages exert very different resource pressure; monitor both **counts and bytes**, RAM/disk, and queue type.
 
-### RabbitMQ Java Client: queue.declare message_count không phải Total
+### RabbitMQ Java Client: `queue.declare` `message_count` Is Not Total
 
-Lời gọi `queueDeclarePassive(queue).getMessageCount()` hoặc `queue.declare-ok.message_count` theo AMQP 0-9-1 phản ánh **ready messages** trong queue, không phải Ready + Unacked. Tương tự, `basic.get-ok.message-count` là số message **ready còn lại** sau thao tác get; không phải số job đã ACK.
+Calling `queueDeclarePassive(queue).getMessageCount()` or `queue.declare-ok.message_count` in AMQP 0-9-1 reflects **ready messages** in the queue, not Ready + Unacked. Similarly, `basic.get-ok.message-count` is the count of **remaining ready** messages after the get operation—not the number of ACKed jobs.
 
-Đây là nguyên nhân phổ biến khiến script tự kiểm tra bằng AMQP báo “queue=0” nhưng Management UI vẫn hiển thị **Unacked > 0**.
+This is a common reason custom AMQP check scripts report "queue=0" while the Management UI still shows **Unacked > 0**.
 
-## 9. Đọc metrics qua Management HTTP API
+## 9. Reading Metrics via Management HTTP API
 
-Ví dụ broker local lab bật Management UI ở cổng 15672, vhost `/`, queue `orders.billing.q`:
+Example local lab broker with Management UI on port 15672, vhost `/`, queue `orders.billing.q`:
 
 ```bash
 curl --fail --silent --show-error \
@@ -417,9 +417,9 @@ curl --fail --silent --show-error \
   'http://localhost:15672/api/queues/%2F/orders.billing.q'
 ```
 
-Vhost `/` phải URL-encode thành `%2F`; queue name có ký tự đặc biệt cũng phải được encode. Chỉ ví dụ dùng HTTP trên lab, production ưu tiên HTTPS, token/credential an toàn và quyền read-only cho hệ thống monitoring.
+Vhost `/` must be URL-encoded as `%2F`; queue names containing special characters must also be encoded. HTTP is for lab examples only; production should use HTTPS, secure tokens/credentials, and read-only permissions for monitoring systems.
 
-Một response rút gọn:
+Abbreviated response:
 
 ```json
 {
@@ -432,42 +432,42 @@ Một response rút gọn:
 }
 ```
 
-Trong thực tế, API còn chứa nhiều trường khác và có thể thiếu giá trị rate nếu stats collection chưa sẵn sàng. Cả tổng `/api/overview` lẫn `/api/queues` cũng có dữ liệu queue totals; cần phân biệt số **toàn hệ thống** với số **từng queue**. Một overview total không nói queue nào đang bị kẹt.
+In reality, the API returns many additional fields and may omit rate values if statistics collection is not yet ready. Both `/api/overview` and `/api/queues` include queue totals; distinguish **cluster-wide** totals from **per-queue** counts. An overview total will not tell you which specific queue is stuck.
 
-### Tránh lấy sample rồi đọc như một transaction
+### Avoid Taking Samples and Reading Them as One Transaction
 
-Giả sử exporter thu `messages_ready` lúc 09:00:00.000 và `messages_unacknowledged` lúc 09:00:00.500. Trong 500 ms đó có thể đã có hàng trăm deliveries/ACKs. Khi so sánh ở Grafana, chênh lệch nhỏ giữa tổng và phép cộng hai điểm có thể do **sampling lag/staleness**, không nhất thiết là broker đếm sai.
+Suppose an exporter collects `messages_ready` at 09:00:00.000 and `messages_unacknowledged` at 09:00:00.500. Hundreds of deliveries/ACKs may happen in those 500 ms. When comparing in Grafana, small discrepancies between Total and the sum of the two gauges can result from **sampling lag/staleness**, not necessarily a broker counting bug.
 
-Để tính tốc độ, lấy nhiều mẫu trong khoảng thời gian hợp lý và dùng counter rates, không lấy snapshot ở hai lệnh thủ công rồi suy ngay một business failure.
+To compute rates, collect multiple samples over a reasonable interval and use counter rates rather than grabbing snapshots from two manual commands and immediately assuming a business failure.
 
-## 10. Prometheus/Grafana: ba biểu đồ phải đi cùng nhau
+## 10. Prometheus/Grafana: Three Charts That Belong Together
 
-RabbitMQ khuyến nghị dùng `rabbitmq_prometheus` plugin cho hệ thống quan sát thường xuyên, thay vì poll Management HTTP API quá dày. Plugin thường lắng nghe cổng **15692** trên từng RabbitMQ node (trừ khi đã cấu hình khác).
+RabbitMQ recommends the `rabbitmq_prometheus` plugin for continuous observability rather than polling the Management HTTP API aggressively. The plugin typically listens on port **15692** on each RabbitMQ node (unless configured otherwise).
 
 ```bash
-# Thực hiện trên node lab; trong cluster bật plugin phù hợp trên các node.
+# Run on the lab node; in a cluster enable the plugin on all relevant nodes.
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Endpoint metrics tổng hợp (mặc định thường aggregated).
+# Aggregated metrics endpoint (default is usually aggregated).
 curl http://localhost:15692/metrics
 
-# Metrics chi tiết theo queue, chọn đúng families để tránh output quá lớn.
+# Per-queue detailed metrics, choosing specific families to avoid huge output.
 curl 'http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count'
 ```
 
-### Tên metric chi tiết chính thức
+### Official Detailed Metric Names
 
-Với endpoint `/metrics/detailed` và `queue_coarse_metrics`:
+With the `/metrics/detailed` endpoint and `queue_coarse_metrics`:
 
-| Metric Prometheus | Ý nghĩa |
+| Prometheus Metric | Meaning |
 | --- | --- |
 | `rabbitmq_detailed_queue_messages_ready` | Ready |
 | `rabbitmq_detailed_queue_messages_unacked` | Unacknowledged |
 | `rabbitmq_detailed_queue_messages` | Total = Ready + Unacked |
 
-Chú ý tên Prometheus dùng **`unacked`**, còn RabbitMQ CLI/API thường dùng **`messages_unacknowledged`**. Không tự đổi tên metric khi viết PromQL.
+Notice Prometheus uses **`unacked`**, whereas RabbitMQ CLI/API typically uses **`messages_unacknowledged`**. Do not guess metric names when writing PromQL.
 
-Các truy vấn mẫu cho một queue:
+Sample queries for a queue:
 
 ```promql
 rabbitmq_detailed_queue_messages_ready{
@@ -487,99 +487,99 @@ rabbitmq_detailed_queue_messages{
 }
 ```
 
-Trên môi trường cluster, Prometheus cần scrape **các node phù hợp**; xem cách exporter gắn labels/ownership trước khi aggregate. Không được cộng bừa các series trùng một logical queue nếu pipeline scrape/replication khiến một gauge được export nhiều lần.
+In a cluster environment, Prometheus must scrape **the relevant nodes**; verify how the exporter attaches labels/ownership before aggregating. Never blindly sum series for the same logical queue if scraping/replication causes a gauge to be exported multiple times.
 
-### Counter rate để hiểu throughput
+### Counter Rates to Understand Throughput
 
-Với endpoint detailed và family `queue_delivery_metrics`, metric counter:
+With the detailed endpoint and family `queue_delivery_metrics`, counter metrics:
 
 ```promql
-# Tốc độ ACK delivery của queue trong 5 phút.
+# Queue delivery ACK rate over 5 minutes.
 rate(rabbitmq_detailed_queue_messages_acked_total{
   vhost="/",queue="orders.billing.q"
 }[5m])
 ```
 
 ```promql
-# Tốc độ redelivery (delivery bị giao lại).
+# Redelivery rate (deliveries sent again).
 rate(rabbitmq_detailed_queue_messages_redelivered_total{
   vhost="/",queue="orders.billing.q"
 }[5m])
 ```
 
-Các counter thuộc **family khác** với `queue_coarse_metrics`, nên phải scrape cả `queue_delivery_metrics` nếu muốn dùng chúng. Đừng áp `rate()` trực tiếp lên Ready/Unacked/Total như một counter chỉ tăng: chúng là gauge **có thể tăng và giảm**. Muốn thấy trend backlog, có thể so sánh đầu-cuối cửa sổ, `delta()`/`deriv()` có chủ đích trên gauge và nhớ các giới hạn sampling.
+These counters belong to a **different family** from `queue_coarse_metrics`, so you must also scrape `queue_delivery_metrics` to use them. Do not apply `rate()` directly to Ready/Unacked/Total as if they were monotonically increasing counters: they are gauges that **can go up and down**. To inspect backlog trends, compare window endpoints or use `delta()`/`deriv()` purposefully on gauges while keeping sampling limits in mind.
 
-### Dashboard tối thiểu đề xuất
+### Recommended Minimum Dashboard
 
 ```text
 RabbitMQ / Queue: orders.billing.q
 
-Hàng 1 — Queue depth
+Row 1 — Queue depth
   [Ready]    [Unacked]    [Total]       [Consumers]
 
-Hàng 2 — Rates
+Row 2 — Rates
   [Queue ingress] [Deliver/get] [Ack] [Redeliver]
 
-Hàng 3 — Health và latency
+Row 3 — Health and latency
   [Consumer capacity] [Processing p95/p99] [Oldest pending age]
 
-Hàng 4 — Safety
+Row 4 — Safety
   [DLQ backlog] [Publisher confirms/returns] [Node disk/memory alarms]
 ```
 
-Theo dõi queue theo `vhost`, `queue`, `queue type` và owner/team nhưng tránh nhãn chứa `messageId`/`eventId` trên metric — cardinality sẽ bùng nổ. Những ID này thuộc logs/traces (được kiểm soát quyền và retention), không phải Prometheus labels.
+Track queues by `vhost`, `queue`, `queue type`, and owner/team, but avoid labels containing `messageId`/`eventId` on metrics—cardinality will explode. Those IDs belong in logs/traces (with proper access control and retention), not Prometheus labels.
 
-## 11. Consumer capacity, prefetch và khả năng tăng tải
+## 11. Consumer Capacity, Prefetch, and Scaling Headroom
 
-RabbitMQ có metric **consumer capacity** (trước đây `consumer utilisation`) mô tả tỷ lệ thời gian queue có thể lập tức gửi delivery cho consumers. Khi dưới 100% trong bối cảnh có flow, queue có thể bị giới hạn bởi:
+RabbitMQ provides a **consumer capacity** metric (formerly `consumer utilisation`) describing the fraction of time a queue can immediately send deliveries to consumers. When below 100% under active flow, the queue may be constrained by:
 
-- Số consumer khả dụng.
-- Thời gian consumer xử lý và ACK.
-- Prefetch quá thấp khiến consumer chờ vòng round trip ACK.
-- Broker/queue leader hoặc network path đang bị giới hạn.
+- Number of available consumers.
+- Time consumers take to process and ACK.
+- Prefetch set too low, causing consumers to wait on ACK round trips.
+- Broker/queue leader or network path constraints.
 
-**Nhưng:** consumer capacity thấp không tự động có nghĩa phải tăng concurrency; và capacity 100% không khẳng định ứng dụng đáp ứng SLO. Cần kết hợp ready backlog, ACK rate, latency, CPU, DB và network.
+**However:** low consumer capacity does not automatically mean increasing concurrency is right; and 100% capacity does not guarantee the application meets its SLO. Always combine ready backlog, ACK rate, latency, CPU, DB, and network metrics.
 
-### Prefetch là giới hạn in-flight, không phải batch size nghiệp vụ
+### Prefetch Is an In-Flight Limit, Not a Business Batch Size
 
-Ví dụ hai consumers, mỗi consumer prefetch=50:
+Example with two consumers, each with prefetch=50:
 
 ```text
-Ready = 3.000
+Ready = 3,000
 Unacked = 100
-Total = 3.100
+Total = 3,100
 
-Nếu ACK rate thấp, hai consumers đang giữ tối đa khoảng 100
-delivery trước khi được giao thêm.
+If the ACK rate is low, the two consumers are holding up to
+about 100 deliveries before more can be dispatched.
 ```
 
-Giảm prefetch từ 50 xuống 10 có thể:
+Lowering prefetch from 50 to 10 can:
 
-- Giảm lượng message đang giữ trên consumer và bộ nhớ phía client/broker.
-- Làm Ready tăng tương ứng vì message ở lại queue chờ giao.
-- Không tự làm **Total** tăng/giảm: việc chỉ chuyển giữa ready ↔ unacked không tạo message mới.
-- Có thể giảm throughput nếu prefetch quá thấp so với latency xử lý/ACK.
+- Reduce messages held by consumers and memory usage on client/broker.
+- Cause Ready to rise correspondingly as messages stay queued awaiting delivery.
+- Not directly increase or decrease **Total**: shifting between ready ↔ unacked creates no new messages.
+- Reduce throughput if prefetch is too low relative to processing/ACK latency.
 
-Tăng prefetch có thể làm Ready giảm và Unacked tăng; nếu ACK rate không đổi, **không có tiến bộ về drain backlog**. Hãy điều chỉnh theo phép đo throughput/latency, không dựa trên hình thức biểu đồ Ready đẹp.
+Raising prefetch can push Ready down and Unacked up; if the ACK rate does not change, **there is no real progress draining the backlog**. Tune based on throughput/latency measurements, not just to make the Ready chart look pretty.
 
-### Khi nào tăng số worker?
+### When to Increase Worker Count?
 
-Chỉ tăng consumer replicas/concurrency khi:
+Increase consumer replicas/concurrency only when:
 
-1. Queue Ready tăng bền vững.
-2. Consumer đang hoạt động và **có thể scale** (CPU hoặc I/O song song).
-3. DB/API downstream còn năng lực; không tăng tải gây lỗi dây chuyền.
-4. Không bị stuck ACK hoặc thread leak.
-5. Event xử lý **idempotent**, có backpressure, retry/DLQ và giới hạn resource.
+1. Queue Ready is rising sustainably.
+2. Consumers are healthy and **horizontally scalable** (parallelizable CPU or I/O).
+3. Downstream DB/APIs have spare capacity; scaling will not trigger cascading failures.
+4. There are no stuck ACKs or thread leaks.
+5. Event processing is **idempotent**, with backpressure, retry/DLQ, and resource limits.
 
-Với quorum queue, nếu queue leader hoặc disk/network Raft bottleneck, tăng worker cũng không luôn cải thiện throughput. Cần đo queue type, leader/member health và disk/memory alarms.
+With quorum queues, if the queue leader or Raft disk/network is the bottleneck, adding workers may not improve throughput. Inspect queue type, leader/member health, and disk/memory alarms.
 
-## 12. Java Client lab: quan sát Ready → Unacked → ACK → Requeue
+## 12. Java Client Lab: Observing Ready → Unacked → ACK → Requeue
 
-Lab dùng RabbitMQ thật ở môi trường riêng; **không** publish/purge một queue production. Tạo queue độc lập (tên có UUID) rồi dùng **manual ACK**. Testcontainers có thể cấp broker tạm cho JUnit; ví dụ dưới dùng **Testcontainers Java 2.x**:
+Run the lab against a real RabbitMQ instance in an isolated environment; **never** publish to or purge a production queue. Create an isolated queue (UUID in name) and use **manual ACK**. Testcontainers can spin up a temporary broker for JUnit; the example below uses **Testcontainers Java 2.x**:
 
 ```xml
-<!-- Thêm vào test dependencies của Maven project đã có JUnit Jupiter. -->
+<!-- Add to test dependencies of a Maven project already using JUnit Jupiter. -->
 <dependency>
     <groupId>org.testcontainers</groupId>
     <artifactId>testcontainers-junit-jupiter</artifactId>
@@ -592,9 +592,9 @@ Lab dùng RabbitMQ thật ở môi trường riêng; **không** publish/purge m�
 </dependency>
 ```
 
-Sử dụng BOM Testcontainers 2.x tương thích với project và không trộn với module `org.testcontainers:rabbitmq` của Testcontainers 1.x. Với 2.x, class là `org.testcontainers.rabbitmq.RabbitMQContainer`; khi dùng 1.x phải sửa lại artifact/package.
+Use a Testcontainers 2.x BOM compatible with your project and do not mix with the Testcontainers 1.x `org.testcontainers:rabbitmq` module. In 2.x, the class is `org.testcontainers.rabbitmq.RabbitMQContainer`; if using 1.x, adjust the artifact/package accordingly.
 
-### JUnit 5 test
+### JUnit 5 Test
 
 ```java
 package com.example.rabbitmq.observability;
@@ -647,18 +647,18 @@ class QueueDepthStatesTest {
                 }
                 ch.waitForConfirmsOrDie(10_000);
 
-                // Đếm theo queue.declare: chỉ Ready.
+                // Count via queue.declare: Ready only.
                 assertEquals(4,
                         ch.queueDeclarePassive(queue).getMessageCount());
 
-                // Nhận hai delivery nhưng chưa ACK.
+                // Fetch two deliveries without ACKing.
                 GetResponse first = ch.basicGet(queue, false);
                 GetResponse second = ch.basicGet(queue, false);
                 assertNotNull(first);
                 assertNotNull(second);
                 assertEquals(2, second.getMessageCount());
 
-                // Quan sát trên Management UI/CLI lúc này:
+                // Observe in Management UI/CLI right now:
                 // Ready=2, Unacked=2, Total=4.
 
                 ch.basicAck(
@@ -669,12 +669,12 @@ class QueueDepthStatesTest {
                         second.getEnvelope().getDeliveryTag(),
                         false, true);
                 // Ready=3, Unacked=0, Total=3
-                // (sau khi broker đã xử lý NACK).
+                // (after the broker processes the NACK).
                 assertEquals(3,
                         ch.queueDeclarePassive(queue).getMessageCount());
             }
             finally {
-                // Queue chỉ thuộc test, tránh để lại tài nguyên.
+                // Test-owned queue only, avoid leaving resources behind.
                 ch.queueDelete(queue);
             }
         }
@@ -682,32 +682,32 @@ class QueueDepthStatesTest {
 }
 ```
 
-**Vì sao test đúng ý nghĩa?**
+**Why is this test meaningful?**
 
-- `basicPublish` tới default exchange `""` với routing key bằng tên queue, tạo bốn message trên queue test.
-- `confirmSelect` và `waitForConfirmsOrDie` dùng để xác nhận publisher; không nhầm confirm với consumer ACK.
-- `basicGet(queue, false)` thực hiện delivery cần ACK, đưa message từ Ready sang Unacked.
-- `GetResponse.getMessageCount()` và `queueDeclarePassive(...).getMessageCount()` thể hiện **ready**, không phải Total.
-- `basicAck` khiến một delivery được loại khỏi queue; `basicNack(..., requeue=true)` đưa một delivery quay lại Ready.
-- `queueDelete` trong `finally` chỉ dùng cho **queue test riêng**, tuyệt đối không áp lên queue production.
+- `basicPublish` to the default exchange `""` with routing key equal to the queue name places four messages on the test queue.
+- `confirmSelect` and `waitForConfirmsOrDie` verify publisher confirmation; do not confuse confirm with consumer ACK.
+- `basicGet(queue, false)` performs a delivery requiring ACK, moving messages from Ready to Unacked.
+- `GetResponse.getMessageCount()` and `queueDeclarePassive(...).getMessageCount()` reflect **ready**, not Total.
+- `basicAck` removes a delivery from the queue; `basicNack(..., requeue=true)` returns a delivery to Ready.
+- `queueDelete` in `finally` is strictly for **isolated test queues**—never apply it to production queues.
 
-Các comment là kết quả lý thuyết sau khi broker xử lý từng thao tác; metrics UI/scrape có thể cập nhật trễ. Để **nhìn thấy** trạng thái trung gian, đặt breakpoint giữa các bước hoặc thêm probe **read-only** có deadline, không dùng `Thread.sleep` cố định làm bằng chứng đúng/sai.
+The comments reflect theoretical states after the broker processes each step; UI/scrape metrics may update with a slight delay. To **observe** intermediate states, set a breakpoint between steps or add a **read-only** probe with a deadline rather than relying on fixed `Thread.sleep` assertions for correctness.
 
-### Thực hành đóng channel khi còn Unacked
+### Practicing Closing a Channel While Unacked Remain
 
-Tạo test thứ hai:
+Create a second test:
 
-1. Publish hai message vào queue test.
-2. Dùng một channel lấy một message với `autoAck=false`, **không ACK**.
-3. Đóng channel/connection đó.
-4. Quan sát Unacked giảm, Ready tăng sau khi broker requeue.
-5. Mở consumer mới, đọc lại event và kiểm tra redelivery, sau đó ACK bằng **delivery tag thuộc channel mới**.
+1. Publish two messages to the test queue.
+2. On one channel, fetch one message with `autoAck=false` and **do not ACK**.
+3. Close that channel/connection.
+4. Observe Unacked drop and Ready rise after the broker requeues it.
+5. Open a new consumer, read the event again and inspect `redelivered`, then ACK using the **delivery tag on the new channel**.
 
-Đừng dùng delivery tag như eventId nghiệp vụ; mỗi channel có namespace delivery tag riêng. Kết quả redelivery cần kiểm tra logic xử lý trùng theo eventId/unique constraint, không chỉ cờ `redelivered`.
+Never use delivery tags as business eventIds; each channel has its own delivery tag namespace. Redelivery tests must verify duplicate handling by `eventId`/unique constraint, not solely the `redelivered` flag.
 
-## 13. Spring Boot: đo in-flight và xử lý ACK rõ ràng
+## 13. Spring Boot: Measuring In-Flight Work and Handling ACKs Explicitly
 
-Ví dụ Spring AMQP với **manual ACK**, hợp cho bài lab quan sát trạng thái. Với Spring Boot 3.x/4.0–4.1:
+Spring AMQP example with **manual ACK**, suitable for state-observation labs. For Spring Boot 3.x/4.0–4.1:
 
 ```xml
 <dependency>
@@ -716,7 +716,7 @@ Ví dụ Spring AMQP với **manual ACK**, hợp cho bài lab quan sát trạng 
 </dependency>
 ```
 
-Với Spring Boot 4.2+ và RabbitMQ AMQP 0-9-1:
+For Spring Boot 4.2+ with RabbitMQ AMQP 0-9-1:
 
 ```xml
 <dependency>
@@ -725,9 +725,9 @@ Với Spring Boot 4.2+ và RabbitMQ AMQP 0-9-1:
 </dependency>
 ```
 
-Không thêm cả hai starter chỉ vì nâng cấp nếu chúng đại diện cho nhánh/framework integration khác nhau; kiểm tra BOM và dependency tree.
+Do not include both starters during an upgrade if they represent different integration branches/frameworks; verify your BOM and dependency tree.
 
-### Listener với prefetch và ACK sau khi commit
+### Listener with Prefetch and Post-Commit ACK
 
 ```yaml
 spring:
@@ -766,18 +766,18 @@ public class BillingConsumer {
         long tag = message.getMessageProperties().getDeliveryTag();
 
         try {
-            // processOnce: transaction/inbox theo eventId,
-            // chỉ return khi nghiệp vụ đã commit thành công.
+            // processOnce: transaction/inbox keyed by eventId,
+            // returning only after business commit succeeds.
             service.processOnce(message.getBody());
         }
         catch (NonRetryableBillingException invalid) {
-            // Chỉ dùng khi queue có DLX/quarantine phù hợp.
+            // Use only when queue has appropriate DLX/quarantine configured.
             channel.basicReject(tag, false);
             return;
         }
         catch (Exception temporary) {
-            // NACK không requeue trực tiếp: giao retry cho DLX
-            // hoặc retry topology có giới hạn.
+            // NACK without direct requeue: delegate retries to DLX
+            // or a bounded retry topology.
             channel.basicNack(tag, false, false);
             return;
         }
@@ -787,84 +787,84 @@ public class BillingConsumer {
 }
 ```
 
-`BillingService` và `NonRetryableBillingException` là các thành phần do ứng dụng triển khai. Đây là **minh họa ACK lifecycle**, không phải một project runnable độc lập. Production cần strategy phân loại lỗi, transaction/commit, retry với backoff, giới hạn attempts, DLX/DLQ và schema validation.
+`BillingService` and `NonRetryableBillingException` are application-defined components. This is an **ACK lifecycle illustration**, not a standalone runnable project. Production requires an error classification strategy, transaction/commit safety, backoff retries, attempt limits, DLX/DLQ, and schema validation.
 
-**Cảnh báo về metric:**
+**Metric warnings:**
 
-- Khi `processOnce` đang chạy hoặc chờ DB, message vẫn **Unacked**.
-- Khi `basicAck` đến broker và được xử lý, Unacked và Total giảm.
-- Nếu process chết sau khi database commit nhưng ACK chưa tới broker, message có thể quay lại Ready; xử lý lần hai phải idempotent.
-- Nếu một exception bị bắt rồi listener return thành công trong ACK mode `AUTO`, Spring container có thể ACK dù nghiệp vụ thất bại. Không swallow lỗi rồi tưởng Unacked giảm là tín hiệu tốt.
-- Với cấu hình mẫu `basicNack(..., requeue=false)`, message rời queue nguồn; nếu thiếu DLX phù hợp, message có thể bị mất. Thay vì retry nóng trong một queue, hãy thiết kế retry topology rõ ràng.
+- While `processOnce` is executing or waiting on the DB, the message stays **Unacked**.
+- Once `basicAck` reaches and is processed by the broker, Unacked and Total decrease.
+- If the process dies after database commit before the ACK reaches the broker, the message can return to Ready; the second execution must be idempotent.
+- If an exception is caught and swallowed so the listener returns normally under `AUTO` ACK mode, the Spring container may ACK even though business logic failed. Do not swallow errors and mistake a dropping Unacked count for good news.
+- In the sample `basicNack(..., requeue=false)`, the message leaves the source queue; without an appropriate DLX, it may be lost. Instead of hot-requeueing in one queue, design an explicit retry topology.
 
-## 14. Trường hợp đặc biệt: quorum queue, TTL, DLX và giới hạn queue
+## 14. Special Cases: Quorum Queues, TTL, DLX, and Queue Limits
 
-### 14.1. Quorum queue không thay đổi công thức ba metric
+### 14.1. Quorum Queues Do Not Change the Three-Metric Formula
 
-Với queue AMQP dạng quorum, người vận hành vẫn cần đọc Ready, Unacked và Total. Nhưng quorum queue có **leader và replica members**; nếu mất leader hoặc không đủ majority, delivery/confirm có thể tạm ngừng. Đừng kết luận “consumer chậm” chỉ từ Ready cao nếu queue đang không có leader reachable.
+For AMQP quorum queues, operators still read Ready, Unacked, and Total. However, quorum queues have a **leader and replica members**; if the leader is lost or majority is unavailable, deliveries/confirms can stall. Do not conclude "consumers are slow" from high Ready alone if the queue lacks a reachable leader.
 
-Đọc thêm `rabbitmq-queues quorum_status`, node health, leader changes và publisher confirms. Khi leader failover, Unacked có thể chuyển về Ready và redelivery xảy ra; đó không nhất thiết là publish mới.
+Also inspect `rabbitmq-queues quorum_status`, node health, leader changes, and publisher confirms. During a leader failover, Unacked deliveries can return to Ready and trigger redeliveries; those are not necessarily new publishes.
 
-### 14.2. Queue max-length không nhất thiết giới hạn Total
+### 14.2. Queue Max-Length Does Not Necessarily Bound Total
 
-Theo tài liệu RabbitMQ:
+Per RabbitMQ documentation:
 
-- Với **classic queue**, `max-length` chủ yếu tính message **ready**.
-- Với **quorum queue**, giới hạn còn tính một số message delayed (bao gồm delayed retries) và message chờ at-least-once dead-lettering.
-- **Unacknowledged** không tính vào giới hạn queue length theo cơ chế này.
+- For **classic queues**, `max-length` mainly counts **ready** messages.
+- For **quorum queues**, the limit also counts certain delayed messages (including delayed retries) and messages awaiting at-least-once dead-lettering.
+- **Unacknowledged** messages are not counted toward queue length limits under this mechanism.
 
-Do đó một classic queue có `max-length=1000` vẫn có thể báo **Total lớn hơn 1000** nếu còn nhiều Unacked. Không nhầm `max-length` với giới hạn tuyệt đối tổng RAM/disk hoặc số message nghiệp vụ.
+Hence a classic queue with `max-length=1000` can still report **Total greater than 1000** when many messages are Unacked. Do not confuse `max-length` with a hard cap on total RAM/disk or business messages.
 
-### 14.3. TTL hoặc overflow có thể làm Total giảm mà không có ACK
+### 14.3. TTL or Overflow Can Drop Total Without ACKs
 
-Giả sử Ready giảm từ 3.000 xuống 500, trong khi ACK rate ≈ 0. Nếu queue có `message-ttl`, `overflow=drop-head` hoặc dead-letter routing, phần giảm đó có thể do **expired/drop/DLX**, **không phải consumer xử lý thành công**.
+Suppose Ready drops from 3,000 to 500 while the ACK rate ≈ 0. If the queue has `message-ttl`, `overflow=drop-head`, or dead-letter routing, that drop may stem from **expiration/dropping/DLX**, **not successful consumer processing**.
 
-Phải đối chiếu:
+Cross-check:
 
 - `message-ttl`, `expires`, `max-length`, `overflow`.
-- DLX/DLQ bindings và `x-death` reason.
-- Publisher NACK/returns (ví dụ `reject-publish`).
-- Event IDs còn pending trong outbox/inbox và logs nghiệp vụ.
+- DLX/DLQ bindings and `x-death` reasons.
+- Publisher NACKs/returns (e.g., `reject-publish`).
+- Event IDs still pending in outbox/inbox and business logs.
 
-Queue TTL (`expires`) có thể xóa **cả queue** khi không được sử dụng; việc queue biến mất không chứng minh workload đã hoàn thành.
+Queue TTL (`expires`) can delete the **entire queue** when unused; a disappearing queue does not prove the workload finished.
 
-### 14.4. Bytes và tài nguyên hệ thống
+### 14.4. Bytes and System Resources
 
 ```text
-Queue A: 100.000 message × 0,5 KiB  ≈ 50 MiB body
-Queue B:  10.000 message × 100 KiB  ≈ 977 MiB body
+Queue A: 100,000 messages × 0.5 KiB ≈  50 MiB body
+Queue B:  10,000 messages × 100 KiB ≈ 977 MiB body
 ```
 
-Số count của B nhỏ hơn A nhưng body bytes lớn hơn nhiều. Chưa tính metadata, queue index, replication và overhead. Đặt alert theo **count và bytes**, memory/disk alarms, không chỉ Ready.
+Queue B's count is smaller than A's, yet its body bytes are much larger—even before metadata, queue index, replication, and overhead. Alert on both **counts and bytes**, memory/disk alarms, not Ready alone.
 
-## 15. Thiết kế cảnh báo không gây nhiễu
+## 15. Designing Noise-Free Alerts
 
-Chỉ dùng threshold “Ready > 1000” cho mọi queue thường gây alert giả: queue high throughput có thể dao động bình thường, còn queue thanh toán chỉ chậm vài chục message đã vi phạm SLA.
+Applying a blanket "Ready > 1000" threshold to every queue produces false alarms: high-throughput queues fluctuate naturally, whereas a payment queue delayed by just a few dozen messages already breaks SLA.
 
-### Ba lớp cảnh báo đề nghị
+### Recommended Three Alert Layers
 
-**Lớp 1 — Availability/routing:** consumer count bất thường, queue không tồn tại, publisher returns/NACK, quorum leader unavailable, connection failures.
+**Layer 1 — Availability/routing:** abnormal consumer count, missing queue, publisher returns/NACKs, quorum leader unavailable, connection failures.
 
-**Lớp 2 — Backlog:** Ready tăng liên tục trong một cửa sổ, Total không drain, Unacked chạm mức dự kiến, consumer capacity xấu trong lúc có flow.
+**Layer 2 — Backlog:** Ready rising continuously over a window, Total not draining, Unacked pinned at expected limit, poor consumer capacity under active flow.
 
-**Lớp 3 — Tác động nghiệp vụ:** oldest pending event age, tỷ lệ event vượt SLO, consumer processing p95/p99, DLQ tăng, outbox pending age.
+**Layer 3 — Business impact:** oldest pending event age, rate of events breaching SLO, consumer processing p95/p99, rising DLQ, outbox pending age.
 
-Ví dụ bảng giả định cần hiệu chỉnh theo hệ thống:
+Illustrative table requiring tuning per system:
 
-| Dịch vụ | Cảnh báo ví dụ | Hành động đầu tiên |
+| Service | Example Alert | First Action |
 | --- | --- | --- |
-| Billing | Ready tăng liên tục 10 phút **và** oldest pending > 2 phút | Kiểm tra consumer/DB/prefetch, leader |
-| Notifications | Unacked ổn định ở ngưỡng prefetch 5 phút | Kiểm tra API downstream, retry, handler stuck |
-| Auditing | Total không giảm sau khi dừng ingress | Đo ACK rate, TTL/drop, consumer errors |
-| Bất kỳ queue có dữ liệu bắt buộc | Ready/Total giảm nhưng không có ACK tương ứng | Kiểm tra DLX, expire, overflow, auto-ack |
-| DLQ | Có message mới hoặc tăng quá ngưỡng đã thống nhất | Điều tra reason, event IDs, tránh replay mù |
+| Billing | Ready rising steadily for 10 min **and** oldest pending > 2 min | Check consumer/DB/prefetch, leader |
+| Notifications | Unacked pinned at prefetch ceiling for 5 min | Check downstream API, retries, stuck handlers |
+| Auditing | Total not dropping after ingress stops | Measure ACK rate, TTL/drops, consumer errors |
+| Any mandatory-data queue | Ready/Total dropping without matching ACKs | Check DLX, expiration, overflow, auto-ack |
+| DLQ | New messages arriving or exceeding agreed threshold | Investigate reason, event IDs; avoid blind replay |
 
-Ngưỡng trên chỉ để minh họa; chọn dựa trên **business SLA, baseline traffic, message size, độ ưu tiên và thời gian khôi phục**. Nên dùng nhiều mẫu liên tiếp/hysteresis, tránh alert khi mới deploy consumer trong vài giây.
+Thresholds above are illustrative only; choose based on **business SLA, traffic baseline, message size, priority, and recovery time**. Use sustained multi-sample windows/hysteresis and avoid paging during brief consumer deployments.
 
-### Cảnh báo bằng PromQL — ví dụ
+### PromQL Alerting — Examples
 
 ```promql
-# Ready tồn đọng vượt 1000 trong phần lớn cửa sổ 10 phút:
+# Ready backlog exceeding 1000 across most of a 10-minute window:
 avg_over_time(
   rabbitmq_detailed_queue_messages_ready{
     vhost="/",queue="orders.billing.q"
@@ -873,7 +873,7 @@ avg_over_time(
 ```
 
 ```promql
-# Unacked trung bình lớn hơn 80 trong 5 phút:
+# Average Unacked greater than 80 over 5 minutes:
 avg_over_time(
   rabbitmq_detailed_queue_messages_unacked{
     vhost="/",queue="orders.billing.q"
@@ -881,108 +881,108 @@ avg_over_time(
 ) > 80
 ```
 
-Hai ngưỡng không có ý nghĩa riêng nếu không biết số consumer và prefetch; hãy ghép với latency và trạng thái ứng dụng trong alert rule. Nếu một queue bị xóa hoặc series biến mất, phép so sánh không tự phát cảnh báo “queue missing” — cần kiểm tra **absence** và topology theo yêu cầu riêng.
+Neither threshold means much on its own without knowing consumer count and prefetch; pair them with latency and application state in alert rules. If a queue is deleted or series vanish, these comparisons will not fire a "queue missing" alert—monitor **absence** and topology separately as required.
 
-## 16. Runbook phân tích backlog trên production
+## 16. Production Backlog Triage Runbook
 
-Khi nhận cảnh báo queue tồn đọng, theo thứ tự:
+When paged for a backed-up queue, follow this order:
 
-1. **Xác nhận queue/vhost/owner:** có nhầm queue của môi trường khác hoặc vhost khác không?
-2. **Chụp ba gauge:** Ready, Unacked, Total, cùng timestamp và trend 5–30 phút.
-3. **Kiểm tra consumers:** số active consumers, listener running, container errors, prefetch/concurrency.
-4. **Đo rates:** ingress vào queue, deliver/get, ACK, redeliver; nhớ redelivery không phải business event mới.
-5. **Đo latency:** p95 processing, DB/API/GC/thread pool; so sánh với SLA.
-6. **Kiểm tra broker health:** queue type, leader/replica, disk/memory alarms, blocked connection, network partition.
-7. **Kiểm tra loss paths:** publisher confirms/returns, TTL, max-length/overflow, DLX, DLQ, purge.
-8. **Chọn can thiệp tối thiểu:** sửa consumer lỗi, ổn định DB, thêm worker có giới hạn, chỉnh prefetch theo đo đạc; không xóa queue hoặc purge để “đưa dashboard về 0”.
-9. **Theo dõi sau sửa:** Ready trend giảm, ACK rate > ingress hiệu dụng, oldest age giảm, DLQ không tăng ngoài dự kiến.
-10. **Đối soát event IDs:** bảo đảm nghiệp vụ xử lý đủ và idempotent, không kết luận chỉ từ Total trở về 0.
+1. **Confirm queue/vhost/owner:** ensure you are not looking at another environment or vhost.
+2. **Capture the three gauges:** Ready, Unacked, Total, along with timestamp and 5–30 minute trend.
+3. **Check consumers:** active consumers count, listener running, container errors, prefetch/concurrency.
+4. **Measure rates:** queue ingress, deliver/get, ACK, redeliver; remember redeliveries are not new business events.
+5. **Measure latency:** p95 processing, DB/API/GC/thread pools; compare against SLA.
+6. **Check broker health:** queue type, leader/replicas, disk/memory alarms, blocked connections, network partitions.
+7. **Check loss paths:** publisher confirms/returns, TTL, max-length/overflow, DLX, DLQ, purge.
+8. **Choose minimal intervention:** fix buggy consumer, stabilize DB, add bounded workers, tune prefetch based on data; never delete or purge queues just to "zero the dashboard."
+9. **Monitor post-fix:** Ready trend falling, ACK rate > effective ingress, oldest age dropping, DLQ not growing unexpectedly.
+10. **Reconcile event IDs:** verify full idempotent business processing rather than concluding success from Total=0.
 
-### Không thực hiện các thao tác phá dữ liệu
+### Avoid Data-Destructive Operations
 
-Các lệnh `purge_queue`, `delete_queue`, đổi TTL xuống rất ngắn hoặc set `overflow=drop-head` có thể làm số Ready/Total giảm nhanh, **nhưng đó là loại message**, không phải giải quyết backlog theo nghiệp vụ. Nếu buộc có data loss theo quyết định sản phẩm, phải có phê duyệt, backup/outbox và runbook rõ ràng.
+Running `purge_queue`, `delete_queue`, drastically shortening TTL, or setting `overflow=drop-head` can drop Ready/Total quickly, **but that discards messages** rather than resolving the business backlog. If data loss is ever accepted as a product decision, it requires explicit approval, backup/outbox recovery, and a documented runbook.
 
-## 17. Bài thực hành
+## 17. Hands-On Exercises
 
-**Bài 1 — Xác định ba trạng thái.** Với Ready=750, Unacked=50, tính Total. Giải thích vì sao không nói “800 message chưa có consumer nào nhận”.
+**Exercise 1 — Identifying the Three States.** Given Ready=750 and Unacked=50, calculate Total. Explain why you should not say "800 messages have not been picked up by any consumer."
 
-**Bài 2 — Manual ACK.** Publish 10 message vào queue test, `basicGet(..., false)` hai message, so sánh UI và `rabbitmqctl` trước/sau khi ACK một message.
+**Exercise 2 — Manual ACK.** Publish 10 messages to a test queue, `basicGet(..., false)` two messages, and compare UI and `rabbitmqctl` before/after ACKing one message.
 
-**Bài 3 — Requeue.** Tạo 5 Unacked, đóng channel nhận, quan sát Unacked giảm/Ready tăng sau recovery. Xác nhận Total không tăng chỉ vì redelivery.
+**Exercise 3 — Requeue.** Create 5 Unacked messages, close the receiving channel, and observe Unacked drop and Ready rise after recovery. Verify Total does not increase solely due to redelivery.
 
-**Bài 4 — AutoAck.** Dùng consumer `autoAck=true` trên queue test, cố ý dừng xử lý sau delivery và xem Unacked vẫn gần 0. Nêu rủi ro mất xử lý.
+**Exercise 4 — AutoAck.** Use an `autoAck=true` consumer on a test queue, intentionally halt processing after delivery, and observe Unacked stays near 0. State the risk of lost processing.
 
-**Bài 5 — Prefetch.** Một consumer `prefetch=5`, handler giữ ACK tạm thời. Publish 100 message, dự đoán Ready/Unacked; tăng prefetch lên 20 và quan sát liệu **ACK rate** có đổi không.
+**Exercise 5 — Prefetch.** With one consumer at `prefetch=5` and a handler temporarily holding ACKs, publish 100 messages and predict Ready/Unacked; raise prefetch to 20 and observe whether the **ACK rate** changes.
 
-**Bài 6 — Consumer downtime.** Dừng listener Spring Boot, publish thêm 100 message, quan sát Ready tăng; start lại và đo backlog drain theo thời gian.
+**Exercise 6 — Consumer Downtime.** Stop the Spring Boot listener, publish 100 more messages, and watch Ready grow; restart it and measure backlog drain over time.
 
-**Bài 7 — Dead-letter.** NACK `requeue=false` với DLX hợp lệ; xem Total nguồn giảm trong khi DLQ tăng. Giải thích vì sao tổng message **toàn broker** khác queue nguồn.
+**Exercise 7 — Dead-Letter.** NACK with `requeue=false` on a queue with a valid DLX; observe source Total decrease while DLQ rises. Explain why total messages **across the broker** differ from the source queue.
 
-**Bài 8 — Queue max-length.** Đặt `max-length=10` trên queue lab, chọn overflow `drop-head` hoặc `reject-publish`. Phân biệt queue depth giảm do drop và do ACK.
+**Exercise 8 — Queue Max-Length.** Set `max-length=10` on a lab queue and test `drop-head` or `reject-publish` overflow. Distinguish queue depth drops due to drops versus ACKs.
 
-**Bài 9 — Management API.** Gọi `GET /api/queues/%2F/{queue}`, trích `messages`, `messages_ready`, `messages_unacknowledged`, `consumers`; xác minh quan hệ tổng ở một snapshot.
+**Exercise 9 — Management API.** Call `GET /api/queues/%2F/{queue}`, extract `messages`, `messages_ready`, `messages_unacknowledged`, and `consumers`; verify the sum relation within a single snapshot.
 
-**Bài 10 — Prometheus.** Bật plugin lab, scrape `/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics`, vẽ ba gauge cùng ACK/redelivery rates.
+**Exercise 10 — Prometheus.** Enable the lab plugin, scrape `/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics`, and plot the three gauges alongside ACK/redelivery rates.
 
-**Bài 11 — Kế hoạch cảnh báo.** Với queue thanh toán và queue analytics, chọn hai bộ threshold khác nhau theo latency SLO và backlog growth; không dùng cùng ngưỡng số lượng.
+**Exercise 11 — Alert Planning.** For a payment queue and an analytics queue, select two distinct threshold sets tailored to latency SLO and backlog growth instead of sharing a single count threshold.
 
-**Bài 12 — Đối soát nghiệp vụ.** Tạo ca Ready=0, Unacked=0 nhưng có event không được route vào queue; dùng mandatory returns/publisher confirms và event ID để tìm gap.
+**Exercise 12 — Business Reconciliation.** Reproduce a case where Ready=0 and Unacked=0 while an event fails to route to the queue; use mandatory returns/publisher confirms and event IDs to find the gap.
 
-### Ma trận kiểm chứng cuối bài
+### End-of-Lesson Verification Matrix
 
-| Tác động | Ready | Unacked | Total | Cần quan sát thêm |
+| Action | Ready | Unacked | Total | Also Observe |
 | --- | --- | --- | --- | --- |
-| Publish được route vào queue chưa có consumer | Tăng | Giữ nguyên | Tăng | Publisher confirm, routing |
-| Deliver manual ACK chưa ACK | Giảm | Tăng | Giữ nguyên | Consumer, prefetch |
-| ACK thành công | Giữ nguyên hoặc tiếp tục dispatch | Giảm | Giảm | Business commit |
-| NACK requeue=true | Tăng (sau requeue) | Giảm | Giữ nguyên | Redeliver rate |
-| Channel đóng với unacked | Tăng sau broker phát hiện lỗi | Giảm | Thường giữ nguyên | Heartbeats/reconnect |
-| NACK requeue=false + DLX | Nguồn không nhận lại | Giảm | Nguồn giảm | DLQ, x-death |
-| TTL expire ở queue nguồn | Giảm | Thường không đổi | Giảm | DLQ/expire |
-| AMQP autoAck delivery | Giảm | Không giữ in-flight | Giảm | Application completion |
+| Publish routed to queue with no consumers | Increases | Unchanged | Increases | Publisher confirm, routing |
+| Manual-ACK delivery not yet ACKed | Decreases | Increases | Unchanged | Consumer, prefetch |
+| Successful ACK | Unchanged or keeps dispatching | Decreases | Decreases | Business commit |
+| NACK requeue=true | Increases (after requeue) | Decreases | Unchanged | Redeliver rate |
+| Channel closed with unacked | Increases once broker detects close | Decreases | Usually unchanged | Heartbeats/reconnect |
+| NACK requeue=false + DLX | Source does not re-enqueue | Decreases | Source decreases | DLQ, x-death |
+| TTL expiration on source queue | Decreases | Usually unchanged | Decreases | DLQ/expire |
+| AMQP autoAck delivery | Decreases | Not held in-flight | Decreases | Application completion |
 
-## 18. Checklist vận hành
+## 18. Operational Checklist
 
-- [ ] Hiểu chính xác `Total = Ready + Unacknowledged` của **cùng queue**.
-- [ ] Phân biệt Ready backlog với Unacked in-flight, không gọi Total là “chưa nhận”.
-- [ ] Không nhầm queue.declare `message_count` với Total từ Management API.
-- [ ] Khi Ready=0 không vội kết luận xử lý xong; kiểm tra Unacked, DLQ, publisher returns.
-- [ ] Có consumer count, prefetch, concurrency, processing latency và ACK/redelivery rates.
-- [ ] Monitor cả message count, byte size, memory/disk alarms và queue type.
-- [ ] Queue quan trọng có publisher confirms/returns, consumer ACK và idempotency.
-- [ ] Cảnh báo theo xu hướng, SLA age/latency, không chỉ threshold cố định.
-- [ ] Quorum queue có giám sát leader/member availability và replication state.
-- [ ] Biết được nào là TTL expire/drop/dead-letter khiến Total giảm mà không do ACK.
-- [ ] Dashboard phân biệt `rabbitmq_detailed_queue_messages_unacked` với tên CLI `messages_unacknowledged`.
-- [ ] Sử dụng Prometheus scrape phù hợp, không gọi HTTP API quá thường xuyên gây tải cao.
-- [ ] Khi xử lý sự cố có runbook, không purge/delete queue chỉ để giải quyết dashboard.
-- [ ] Kết thúc sự cố bằng đối soát event IDs và business outcomes, không chỉ Total=0.
+- [ ] Clearly understand `Total = Ready + Unacknowledged` for the **same queue**.
+- [ ] Distinguish Ready backlog from Unacked in-flight deliveries; never call Total "unreceived."
+- [ ] Do not confuse `queue.declare` `message_count` with Management API Total.
+- [ ] When Ready=0, do not rush to conclude completion; inspect Unacked, DLQ, and publisher returns.
+- [ ] Track consumer count, prefetch, concurrency, processing latency, and ACK/redelivery rates.
+- [ ] Monitor message counts, byte sizes, memory/disk alarms, and queue types.
+- [ ] Critical queues use publisher confirms/returns, consumer ACKs, and idempotency.
+- [ ] Alert on trends and SLA age/latency, not just static count thresholds.
+- [ ] Quorum queues monitor leader/member availability and replication state.
+- [ ] Know when TTL expiration/drops/dead-lettering can lower Total without ACKs.
+- [ ] Dashboards distinguish `rabbitmq_detailed_queue_messages_unacked` from CLI `messages_unacknowledged`.
+- [ ] Use appropriate Prometheus scraping rather than hammering the HTTP API.
+- [ ] Maintain an incident runbook; never purge/delete queues merely to clean up dashboards.
+- [ ] Close incidents by reconciling event IDs and business outcomes, not just Total=0.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Nếu Ready=800, Unacked=200, Total bằng bao nhiêu và 200 Unacked cho biết điều gì?
-2. Một consumer `basic.get(autoAck=false)` lấy 3 message mà chưa ACK; Ready, Unacked, Total chuyển thế nào?
-3. `queue.declare-ok.message_count` phản ánh Ready hay Total?
-4. Vì sao Ready=0 vẫn có thể còn 5.000 message chưa hoàn tất nghiệp vụ?
-5. Khi một consumer giữ 10 Unacked rồi mất connection, vì sao Ready có thể tăng dù producer không publish gì mới?
-6. AMQP `autoAck=true` khác gì Spring `acknowledge-mode=auto`?
-7. Tại sao tăng prefetch có thể làm biểu đồ Ready đẹp hơn nhưng không cải thiện ACK throughput?
-8. Nếu publisher dùng fanout exchange, có thể cộng depth hai queue để tính số **eventId duy nhất** không?
-9. Vì sao Total có thể giảm khi ACK rate=0?
-10. Trong RabbitMQ Prometheus detailed metrics, tên gauge Unacked có phải `messages_unacknowledged` không?
-11. Vì sao gauge Ready không dùng `rate()` như một cumulative counter?
-12. Nếu Ready tăng 1.500 trong 300 giây, tốc độ tăng trung bình bao nhiêu message/s?
-13. Nếu backlog 12.000, ACK throughput 80/s và incoming 50/s ổn định, ước lượng drain time bao lâu?
-14. Một queue có 10 Ready nhưng oldest pending 45 phút có thể vi phạm SLA dù depth nhỏ không?
-15. Vì sao cần kiểm tra `x-death` và DLQ khi queue nguồn giảm nhanh?
-16. Điều gì khác nhau về queue max-length đối với Ready và Total?
-17. Những dữ liệu nào ngoài RabbitMQ queue metrics cần đối soát để chắc chắn business event đã xử lý đủ?
+1. If Ready=800 and Unacked=200, what is Total and what do the 200 Unacked messages indicate?
+2. A consumer calls `basic.get(autoAck=false)` for 3 messages without ACKing; how do Ready, Unacked, and Total change?
+3. Does `queue.declare-ok.message_count` reflect Ready or Total?
+4. Why can Ready=0 still leave 5,000 messages unfinished in business terms?
+5. When a consumer holding 10 Unacked loses its connection, why can Ready rise even though the producer published nothing new?
+6. How does AMQP `autoAck=true` differ from Spring `acknowledge-mode=auto`?
+7. Why can raising prefetch make the Ready chart look better without improving ACK throughput?
+8. If a publisher uses a fanout exchange, can you sum the depths of two queues to count **unique `eventId`s**?
+9. Why can Total decrease while ACK rate=0?
+10. In RabbitMQ Prometheus detailed metrics, is the Unacked gauge named `messages_unacknowledged`?
+11. Why shouldn't you apply `rate()` to the Ready gauge like a cumulative counter?
+12. If Ready increases by 1,500 in 300 seconds, what is the average growth rate in messages/s?
+13. With a backlog of 12,000, steady ACK throughput of 80/s, and incoming 50/s, what is the estimated drain time?
+14. Can a queue with 10 Ready messages but an oldest pending age of 45 minutes violate SLA despite its small depth?
+15. Why should you inspect `x-death` and DLQs when a source queue drops rapidly?
+16. How do queue max-length limits differ between Ready and Total?
+17. Besides RabbitMQ queue metrics, what data must you reconcile to confirm all business events were processed?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Monitoring: Queue Metrics, Ready, Unacknowledged, Total](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ — RabbitMQ CLI: list_queues, messages_ready, messages_unacknowledged, messages](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
-- [RabbitMQ — Queues: Message States và Queue Length](https://www.rabbitmq.com/docs/queues)
+- [RabbitMQ — Queues: Message States and Queue Length](https://www.rabbitmq.com/docs/queues)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch)
 - [RabbitMQ — Consumers and Consumer Capacity](https://www.rabbitmq.com/docs/consumers)

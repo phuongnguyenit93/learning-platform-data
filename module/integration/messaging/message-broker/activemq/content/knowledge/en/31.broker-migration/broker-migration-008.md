@@ -1,24 +1,24 @@
-# Chạy kiểm thử tương thích, chuyển lưu lượng và xác định điểm rollback
+# Running Compatibility Tests, Shifting Traffic, and Defining Rollback Points
 
-> **Chương:** Di chuyển broker  
-> **Phạm vi:** Lập kế hoạch và thực hiện cutover giữa hai môi trường ActiveMQ, đặc biệt khi chuyển từ ActiveMQ Classic sang Artemis hoặc ngược lại. Bài tập trung vào **kiểm thử tương thích theo contract**, rehearsal, chuyển lưu lượng có kiểm soát, quan sát sau cutover và xác định thời điểm rollback còn an toàn. Dữ liệu store của hai broker không phải định dạng có thể hoán đổi trực tiếp.
+> **Chapter:** Broker Migration  
+> **Scope:** Planning and executing cutover between two ActiveMQ environments, especially when migrating from ActiveMQ Classic to Artemis or vice versa. This lesson focuses on **contract-based compatibility testing**, rehearsals, controlled traffic shifting, post-cutover observability, and identifying when rollback remains safe. The two brokers' data stores do not share a directly interchangeable format.
 
-## 1. Migration thành công là giữ nguyên contract nghiệp vụ
+## 1. Successful Migration Means Preserving Business Contracts
 
-Đổi broker không chỉ là thay hostname trong cấu hình client. Hệ thống cần giữ các hành vi mà producer, consumer và nghiệp vụ đang dựa vào:
+Changing a broker is not just swapping a hostname in client config. The system must preserve the behaviors that producers, consumers, and business workflows depend on:
 
-- Message đến đúng logical destination và đúng nhóm consumer.
-- Body, headers và application properties được giữ đúng kiểu/giá trị.
-- Selector tiếp tục chọn đúng tập message.
-- Queue/topic, durable subscription và routing có cùng ý nghĩa nghiệp vụ.
-- Transaction, acknowledgment, redelivery và DLQ không làm mất hoặc nhân đôi side effect.
-- Ordering theo business key được giữ trong giới hạn contract đã cam kết.
-- Security, TLS, authorization, retry và reconnect hoạt động trong môi trường mới.
-- Backlog, message hết hạn, scheduled delivery và poison message được xử lý có chủ đích.
+- Messages arrive at the right logical destinations and the right consumer groups.
+- Bodies, headers, and application properties retain exact types and values.
+- Selectors continue picking the exact same subset of messages.
+- Queues/topics, durable subscriptions, and routing preserve identical business meaning.
+- Transactions, acknowledgments, redelivery, and DLQs neither drop nor duplicate side effects.
+- Ordering per business key stays within committed contract bounds.
+- Security, TLS, authorization, retries, and reconnects operate in the new environment.
+- Backlogs, expired messages, scheduled deliveries, and poison messages are handled intentionally.
 
-Một migration có thể “kết nối thành công” nhưng vẫn sai nghiệp vụ: selector lọc mất message do property type đổi; topic subscriber mất message khi offline; consumer mới ACK trước khi DB commit; hoặc message bị chuyển sang DLQ do redelivery policy khác.
+A migration can "connect cleanly" yet still break business behavior: selectors stop matching because property types changed; topic subscribers miss offline messages; new consumers ACK before DB commit; or messages route to DLQ due to altered redelivery policies.
 
-**Tiêu chí hoàn tất không phải broker mới mở cổng.** Tiêu chí là các contract được kiểm chứng trên broker đích, lưu lượng đã chuyển, backlog được đối soát và đội vận hành có một điểm quyết định rollback dựa trên dữ liệu.
+**Completion is not the new broker opening its port.** Completion is when contracts are verified on the target broker, traffic has shifted, backlogs are reconciled, and operations has data-driven rollback decision gates.
 
 ~~~mermaid
 flowchart LR
@@ -27,86 +27,86 @@ flowchart LR
     C --> D["Cutover gate"]
     D --> E["Canary / traffic switch"]
     E --> F{"Metrics + business checks pass?"}
-    F -->|"Có"| G["Stabilize + close rollback window"]
-    F -->|"Không, còn safe point"| R["Freeze target + rollback"]
-    F -->|"Không, đã phát sinh state mới"| X["Reconcile / forward recovery"]
+    F -->|"Yes"| G["Stabilize + close rollback window"]
+    F -->|"No, still at safe point"| R["Freeze target + rollback"]
+    F -->|"No, new state created"| X["Reconcile / forward recovery"]
 ~~~
 
-## 2. Xác định phạm vi và nguồn dữ liệu trước khi thử
+## 2. Defining Scope and Data Sources Before Testing
 
-Trước khi viết test, lập inventory theo **logical workload**, không chỉ theo tên broker:
+Before writing tests, build an inventory by **logical workload**, not just broker names:
 
-| Nhóm | Cần thu thập |
+| Group | What to Collect |
 |---|---|
-| Producer | Ứng dụng, phiên bản client, protocol, destination, delivery mode, transaction, send timeout |
-| Consumer | Ứng dụng, concurrency, prefetch/consumer window, ACK mode, selector, retry behavior |
+| Producer | Application, client version, protocol, destination, delivery mode, transaction, send timeout |
+| Consumer | Application, concurrency, prefetch/consumer window, ACK mode, selector, retry behavior |
 | Destination | Queue/topic, address/queue binding, routing type, durable subscription, DLQ, expiry |
 | Message contract | Body format/schema, property names/types, correlation ID, group ID, priority, timestamp, TTL |
-| Reliability | Persistent/non-persistent, transaction, redelivery count/delay, duplicate handling, idempotency |
+| Reliability | Persistent/non-persistent, transactions, redelivery count/delay, duplicate handling, idempotency |
 | Security | TLS trust/key material, authentication mechanism, roles/permissions, certificate rotation |
-| Operations | Monitoring, alert thresholds, backup/restore, capacity, disk, restart and failover procedure |
-| Topology | Broker URL, cluster/bridge/federation, DNS, load balancer, firewall and network path |
+| Operations | Monitoring, alert thresholds, backup/restore, capacity, disk, restart and failover procedures |
+| Topology | Broker URLs, clusters/bridges/federation, DNS, load balancers, firewalls, and network paths |
 
-Tạo một **destination map** từ nguồn sang đích. Ví dụ:
+Build a **destination map** from source to target. Example:
 
-| Logical workload | Source | Target | Contract |
+| Logical Workload | Source | Target | Contract |
 |---|---|---|---|
-| `billing.commands` | Classic Queue `billing.commands` | Artemis address + ANYCAST queue `billing.commands` | Competing consumers, transacted receive |
-| `billing.events` | Classic Topic `billing.events` | Artemis MULTICAST address + subscriptions | Fan-out; subscriber offline cần durable |
-| `billing.retry` | Classic retry destination/policy | Artemis retry address hoặc redelivery policy | Delay và attempt limit được chuẩn hóa |
-| DLQ | `ActiveMQ.DLQ` hoặc individual DLQ | Artemis `DLQ` / per-address DLQ | Operator browse, classify, redrive |
+| `billing.commands` | Classic Queue `billing.commands` | Artemis address + `ANYCAST` queue `billing.commands` | Competing consumers, transacted receive |
+| `billing.events` | Classic Topic `billing.events` | Artemis `MULTICAST` address + subscriptions | Fan-out; offline subscribers require durable |
+| `billing.retry` | Classic retry destination/policy | Artemis retry address or redelivery policy | Standardized delays and attempt limits |
+| DLQ | `ActiveMQ.DLQ` or individual DLQs | Artemis `DLQ` / per-address DLQs | Operator browse, classify, redrive |
 
-Đây là mapping minh họa, không phải cấu hình tự động. Artemis address/queue và Classic physical destination có mô hình khác nhau. Với mỗi logical destination, ghi rõ ai tạo, loại routing, quyền gửi/nhận và nơi message hết hạn/DLQ.
+This is an illustrative map, not auto-generated config. Artemis addresses/queues and Classic physical destinations use different models. For every logical destination, record who creates it, routing type, send/receive permissions, and where expired/DLQ messages go.
 
-### 2.1. Phân loại dữ liệu theo khả năng chuyển
+### 2.1. Classifying Data by Transferability
 
-- **Message pending:** chưa được consumer ACK; cần drain, bridge hoặc export/replay theo quy trình được kiểm chứng.
-- **In-flight delivery:** đã dispatch nhưng chưa ACK; cần dừng consumer có trật tự hoặc rollback transaction để broker trả về pending.
-- **Scheduled/delayed message:** cần kiểm tra cách broker đích biểu diễn lịch và thời điểm delivery.
-- **Expired message:** không được vô tình hồi sinh khi replay; giữ expiration/deadline nghiệp vụ.
-- **DLQ/poison message:** phải giữ dấu vết lỗi và quyết định có replay hay không.
-- **Durable topic subscription backlog:** mỗi subscription có state riêng; phải chuyển và đối soát theo subscriber identity.
-- **Temporary destination:** thường gắn với connection/session và không thể xem như queue durable có thể chuyển nguyên trạng.
-- **Transactions đang mở:** phải hoàn tất hoặc rollback trước cutover; transaction state không được sao chép bằng cách đổi endpoint.
+- **Pending messages:** not yet ACKed by consumers; must be drained, bridged, or exported/replayed via a verified process.
+- **In-flight deliveries:** dispatched but unACKed; require orderly consumer stop or transaction rollback so the broker returns them to pending.
+- **Scheduled/delayed messages:** must check how the target broker models schedules and delivery timestamps.
+- **Expired messages:** must not be resurrected during replay; preserve business expiration/deadlines.
+- **DLQ/poison messages:** preserve error trails and decide explicitly whether to replay.
+- **Durable topic subscription backlogs:** each subscription holds separate state; transfer and reconcile per subscriber identity.
+- **Temporary destinations:** usually bound to a connection/session and cannot be treated like durable queues transferable as-is.
+- **Open transactions:** must complete or roll back before cutover; transaction state cannot be cloned by changing endpoints.
 
-Không lấy một con số messageCount tổng làm inventory. Cần phân biệt pending, delivering, scheduled, expired, DLQ và backlog theo từng durable subscription.
+Never use a single total `messageCount` as your inventory. Separate pending, delivering, scheduled, expired, DLQ, and per-durable-subscription backlogs.
 
-## 3. Đặt compatibility contract và test matrix
+## 3. Setting Compatibility Contracts and the Test Matrix
 
-### 3.1. Phân biệt chuẩn JMS với extension của provider
+### 3.1. Distinguishing Standard JMS from Provider Extensions
 
-JMS định nghĩa các API/semantics portable như Queue/Topic, message headers, properties, selectors, delivery mode, acknowledgment và transaction session. Nhưng broker còn có extension riêng:
+JMS defines portable APIs/semantics like Queues/Topics, message headers, properties, selectors, delivery modes, acknowledgments, and transacted sessions. Yet brokers also add provider extensions:
 
-- ActiveMQ Classic có OpenWire, destination policy, virtual topics, individual DLQ strategy, advisory messages, network of brokers và các property/command riêng.
-- Artemis có Core protocol, address/routing type, paging, address settings, broker plugins, federation/cluster và management attributes riêng.
-- AMQP/OpenWire/Core không tự động có cùng behavior chỉ vì đều chở JMS message.
-- Client failover URI, reconnect, redelivery policy và JNDI factory naming có cú pháp provider-specific.
+- ActiveMQ Classic has OpenWire, destination policies, virtual topics, individual DLQ strategies, advisory messages, network of brokers, and custom properties/commands.
+- Artemis has Core protocol, address/routing types, paging, address settings, broker plugins, federation/clustering, and its own management attributes.
+- AMQP/OpenWire/Core do not automatically behave identically just because all carry JMS messages.
+- Client failover URIs, reconnects, redelivery policies, and JNDI factory names use provider-specific syntax.
 
-Lập hai cột trong test report: **JMS contract portable** và **provider-specific behavior**. Nếu ứng dụng phụ thuộc extension, cần adapter/migration decision rõ ràng, không giả định broker đích có cùng tên cấu hình.
+Maintain two columns in test reports: **Portable JMS Contract** and **Provider-Specific Behavior**. Where applications rely on extensions, establish clear adapter/migration decisions rather than assuming matching config names exist on the target.
 
-### 3.2. Test matrix tối thiểu
+### 3.2. Minimum Test Matrix
 
-| Nhóm | Kịch bản | Assertion |
+| Group | Scenario | Assertion |
 |---|---|---|
-| Connect/security | TLS, credentials, authorization | Producer/consumer chỉ dùng quyền đã cấp; certificate đúng |
-| Destination | Queue, topic, routing type, FQQN/physical name | Message đến đúng logical consumer group |
-| Payload | Text/Bytes/Map/Object message, schema version | Body và encoding đọc đúng |
-| Properties | String, numeric, boolean, correlation ID, reply-to | Tên, kiểu và giá trị không đổi ngoài mapping đã duyệt |
-| Selector | IS NULL, IN, comparison, mixed types | Cùng tập message được chọn |
-| Transactions | Send commit/rollback, receive commit/rollback | Message visibility và redelivery đúng contract |
-| Acknowledgment | AUTO, CLIENT, transacted | Không ACK sớm hoặc ACK sai phạm vi |
-| Retry/DLQ | N lần fail, delay, poison message | Attempt limit, DLQ route, metadata và operator flow |
-| Ordering | Một consumer, nhiều consumer, message group | Ordering theo key đúng yêu cầu |
-| Expiry/schedule | TTL, scheduled delivery, expiry queue | Deadline và thời điểm giao đúng |
-| Durability | Persistent queue, durable subscription, restart | Backlog phục hồi theo failure model |
-| Scale/failover | Consumer reconnect, broker restart, cluster route | Không mất hoặc nhân đôi business effect |
-| Performance | Throughput, p95/p99, backlog drain | Đạt SLO với tải đại diện |
+| Connect/security | TLS, credentials, authorization | Producers/consumers only use granted rights; certs validated |
+| Destination | Queue, topic, routing type, FQQN/physical name | Messages reach the intended logical consumer group |
+| Payload | Text/Bytes/Map/Object messages, schema version | Bodies and encoding read intact |
+| Properties | String, numeric, boolean, correlation ID, reply-to | Names, types, and values preserved per approved mapping |
+| Selector | `IS NULL`, `IN`, comparisons, mixed types | Exact same message subset selected |
+| Transactions | Send commit/rollback, receive commit/rollback | Message visibility and redelivery match contract |
+| Acknowledgment | `AUTO`, `CLIENT`, transacted | No premature ACKs or mis-scoped ACKs |
+| Retry/DLQ | N failures, delays, poison messages | Attempt limits, DLQ routing, metadata, and operator flow |
+| Ordering | Single consumer, multi-consumer, message groups | Per-key ordering meets requirements |
+| Expiry/schedule | TTL, scheduled delivery, expiry queue | Deadlines and delivery timing accurate |
+| Durability | Persistent queues, durable subscriptions, restarts | Backlogs recover per failure model |
+| Scale/failover | Consumer reconnects, broker restarts, cluster routing | Zero lost or duplicated business effects |
+| Performance | Throughput, p95/p99, backlog drain | Meets SLO under representative load |
 
-Mỗi test case cần có `testRunId`, business ID, broker/client version, destination, thời gian bắt đầu/kết thúc và kết quả ACK. Không dùng JMSMessageID làm business key vì ID thường được tạo lại khi replay.
+Each test case must record `testRunId`, business ID, broker/client versions, destination, start/end timestamps, and ACK outcomes. Never use `JMSMessageID` as a business key since replay often generates new IDs.
 
-### 3.3. So sánh kết quả theo contract, không so nội bộ provider
+### 3.3. Compare Results by Contract, Not Internal Provider Fields
 
-Ví dụ Classic và Artemis có thể biểu diễn delivery count hoặc DLQ metadata bằng provider-specific property khác nhau. Test không nên bắt hai broker có cùng tên attribute nội bộ. Thay vào đó, chuẩn hóa kết quả:
+Classic and Artemis may expose delivery counts or DLQ metadata under different provider-specific property names. Tests should not force both brokers to emit identical internal attribute names. Instead, normalize observations:
 
 ~~~text
 logicalMessageId
@@ -122,15 +122,15 @@ deadLettered
 businessEffectCount
 ~~~
 
-Adapter test đọc provider metadata rồi ánh xạ sang record chuẩn của test harness. Chỉ so sánh những trường mà ứng dụng thực sự dựa vào. Các trường nội bộ khác được ghi riêng để điều tra.
+Test adapters read provider metadata and map it into the test harness's canonical record. Compare only fields the application actually relies on. Record internal fields separately for diagnostics.
 
-## 4. Xây dựng bộ kiểm thử tương thích dùng chung
+## 4. Building a Shared Compatibility Test Suite
 
-Một cách thực tế là định nghĩa test contract độc lập với factory cụ thể, sau đó chạy cùng scenario trên hai ConnectionFactory được cấu hình riêng. API package javax.jms hay jakarta.jms phải theo client library; không cố ép một class compile với hai namespace cùng lúc.
+A practical pattern is defining contract tests independent of concrete factories, then running the same scenario against two separately configured `ConnectionFactory` instances. API packages (`javax.jms` vs. `jakarta.jms`) follow the client library; never force one class to compile against both namespaces simultaneously.
 
-Ví dụ helper dưới đây dùng **Jakarta JMS** và có thể dùng với client Artemis Jakarta. Nếu nguồn Classic đang dùng javax.jms, tạo source set/adapter tương ứng hoặc nâng client Classic sang Jakarta-compatible version sau khi kiểm tra support matrix.
+The helper example below uses **Jakarta JMS** and works with the Artemis Jakarta client. If the Classic source still uses `javax.jms`, build a matching source set/adapter or upgrade the Classic client to a Jakarta-compatible version after checking the support matrix.
 
-### 4.1. Gửi, nhận bằng selector và xác minh property
+### 4.1. Sending, Selecting, and Verifying Properties
 
 ~~~java
 import jakarta.jms.ConnectionFactory;
@@ -196,247 +196,248 @@ public final class MessagingContractProbe {
 }
 ~~~
 
-Đây là **probe contract**, không phải test đầy đủ cho mọi behavior. Destination `migration.contract` phải được provision/auto-create có kiểm soát ở cả hai broker. Trong test song song, dùng destination namespace riêng hoặc marker selector như ví dụ; cleanup message/queue theo fixture. Nếu source/target dùng API namespace khác nhau, adapter của từng client phải expose cùng contract method.
+This is a **contract probe**, not exhaustive coverage for every behavior. The destination `migration.contract` must be provisioned/auto-created safely on both brokers. During parallel testing, isolate destination namespaces or use marker selectors as shown; clean up fixture messages/queues afterward. If source and target use different API namespaces, each client's adapter exposes the same contract method.
 
-### 4.2. Test rollback và redelivery
+### 4.2. Testing Rollbacks and Redelivery
 
-Cùng một scenario cần:
+In a single scenario, verify:
 
-1. Gửi message với business ID duy nhất và commit.
-2. Consumer transacted nhận message nhưng rollback.
-3. Consumer mới nhận lại cùng business ID.
-4. Xác minh redelivery flag/attempt metadata theo provider.
-5. Commit message cuối cùng.
-6. Lặp lại với lỗi vượt retry limit để xác minh DLQ.
+1. Send a message with a unique business ID and commit.
+2. Transacted consumer receives the message and rolls back.
+3. A fresh consumer receives the same business ID again.
+4. Verify redelivery flags/attempt metadata per provider.
+5. Commit the final delivery.
+6. Repeat with repeated failures past the retry limit to verify DLQ routing.
 
-Không bắt buộc hai broker có cùng delivery-count header; contract cần bảo đảm retry budget và poison handling có thể vận hành. Nếu ứng dụng đọc trực tiếp provider-specific header, test phải chứng minh mapping tương thích hoặc refactor qua adapter.
+Both brokers do not need identical delivery-count header names; the contract must guarantee workable retry budgets and poison-message handling. If applications read provider-specific headers directly, tests must prove compatible mappings or refactor behind an adapter.
 
-### 4.3. Test topic subscription offline
+### 4.3. Testing Offline Topic Subscriptions
 
-Đối với event fan-out:
+For event fan-out:
 
-- Tạo durable subscription với client ID và subscription name cố định.
-- Đóng subscriber nhưng giữ subscription.
-- Publish persistent event.
-- Reconnect với cùng identity.
-- Xác minh subscriber nhận event đã publish trong thời gian offline.
-- Xóa subscription trong teardown.
+- Create a durable subscription with a fixed client ID and subscription name.
+- Close the subscriber while keeping the subscription intact.
+- Publish persistent events.
+- Reconnect with the exact same identity.
+- Verify the subscriber receives all events published while offline.
+- Delete the subscription during teardown.
 
-Test riêng non-durable subscription để chứng minh event không được lưu cho subscriber offline. Không suy ra topic durability từ test queue.
+Separately test non-durable subscriptions to verify events are not retained for offline subscribers. Never extrapolate topic durability from queue tests.
 
-## 5. Chuẩn bị rehearsal: môi trường đích phải giống production
+## 5. Preparing Rehearsals: Target Environments Must Mirror Production
 
-Rehearsal là lần chạy migration trên bản sao cấu hình/dữ liệu có tính đại diện. Môi trường đích phải pin:
+A rehearsal runs the migration against representative configurations and datasets. The target environment must pin:
 
 - Broker image/version/digest.
-- Client artifact/version và protocol.
+- Client artifacts/versions and protocols.
 - TLS/authentication/authorization.
-- Destination definitions, routing, selectors, address settings và DLQ.
-- Persistence mode, journal/disk class và paging limits.
-- Heap, memory, file descriptor, CPU, IOPS và network limits.
-- Monitoring/alerts, backup/restore và operational access.
+- Destination definitions, routing, selectors, address settings, and DLQs.
+- Persistence modes, journal/disk classes, and paging limits.
+- Heap, memory, file descriptors, CPU, IOPS, and network limits.
+- Monitoring/alerts, backup/restore, and operational access.
 
-Dùng data copy hoặc message corpus được tạo lại từ fixture. **Không mount trực tiếp source broker store vào target broker** để thử: Classic KahaDB và Artemis journal không phải format tương thích; kể cả cùng broker family cũng cần quy trình upgrade/restore theo version.
+Use cloned datasets or fixture-generated message corpuses. **Never mount a source broker store directly onto a target broker** to test: Classic KahaDB and Artemis journals are incompatible formats; even within the same broker family, version-specific upgrade/restore steps apply.
 
-### 5.1. Rehearsal với message corpus
+### 5.1. Rehearsing with a Message Corpus
 
-Tạo corpus có phân tầng:
+Build a stratified corpus covering:
 
-- Message thường, body nhỏ, property chuẩn.
-- Message lớn và binary payload.
-- Message có selector properties thiếu/NULL và nhiều kiểu.
-- Priority, TTL, scheduled delivery.
-- Message có correlation ID, reply-to, group ID.
-- Message persistent/non-persistent.
-- Poison message và message đã redeliver.
-- Backlog queue và durable topic subscription.
+- Standard small messages with typical properties.
+- Large messages and binary payloads.
+- Messages with missing/NULL selector properties and varied data types.
+- Priority, TTL, scheduled deliveries.
+- Messages with correlation IDs, reply-to, and group IDs.
+- Persistent and non-persistent messages.
+- Poison messages and already-redelivered messages.
+- Queue backlogs and durable topic subscription backlogs.
 
-Gắn `migrationBatchId`/businessId ổn định, lưu manifest gồm số lượng, body hash và expected destination. Khi chạy target, so sánh số lượng nhận, hash, property, thứ tự theo từng business key và trạng thái cuối cùng (ACK/DLQ/expired).
+Attach stable `migrationBatchId`/business IDs and save a manifest recording counts, body hashes, and expected destinations. On the target, verify received counts, hashes, properties, per-key ordering, and terminal states (ACK/DLQ/expired).
 
-### 5.2. Đo baseline trước khi đổi
+### 5.2. Measuring Baselines Before Changing Anything
 
-Trong cửa sổ tải đại diện, ghi:
+During a representative load window, capture:
 
-| Chỉ số | Source baseline | Target rehearsal |
+| Metric | Source Baseline | Target Rehearsal |
 |---|---|---|
-| Send success/error rate | Đo theo workload | So cùng corpus/tải |
-| Receive/ACK throughput | Đo theo consumer group | So cùng concurrency |
-| p95/p99 send-to-ack latency | Theo destination | So cùng SLO |
-| Pending/oldest message age | Theo queue/subscription | Backlog drain |
-| Redelivery/DLQ/expired | Theo logical workload | Không tăng bất thường |
-| CPU/heap/direct memory | Theo node | Capacity headroom |
-| Journal/paging disk I/O | Theo node | Disk latency/capacity |
-| Reconnect/auth failures | Theo client | Phải trong ngưỡng |
+| Send success/error rate | Measured per workload | Compare same corpus/load |
+| Receive/ACK throughput | Measured per consumer group | Compare same concurrency |
+| p95/p99 send-to-ack latency | Per destination | Compare against SLO |
+| Pending/oldest message age | Per queue/subscription | Backlog drain behavior |
+| Redelivery/DLQ/expired | Per logical workload | No abnormal spikes |
+| CPU/heap/direct memory | Per node | Sufficient headroom |
+| Journal/paging disk I/O | Per node | Disk latency/capacity |
+| Reconnect/auth failures | Per client | Within thresholds |
 
-So sánh cùng loại tải, cùng payload và cùng consumer concurrency. Không so một source đang idle với target đang replay backlog.
+Compare identical load profiles, payloads, and consumer concurrency. Never compare an idle source against a target replaying a massive backlog.
 
-## 6. Chọn phương pháp chuyển lưu lượng
+## 6. Choosing a Traffic Shifting Method
 
-Không có một chiến lược duy nhất phù hợp mọi workload. Chọn theo khả năng dừng producer, cách chuyển backlog và yêu cầu ordering.
+No single strategy fits every workload. Choose based on ability to pause producers, backlog transfer options, and ordering requirements.
 
-| Phương pháp | Khi phù hợp | Rủi ro chính |
+| Method | Best Fit | Main Risk |
 |---|---|---|
-| Stop-and-drain | Có maintenance window, queue có thể xử lý hết | Downtime phụ thuộc drain time |
-| Freeze + export/replay | Cần chuyển backlog có đối soát | Cần công cụ giữ metadata/idempotency, có thể đổi order |
-| Broker bridge/federation/network connector | Hai broker có interop được hỗ trợ và test kỹ | Mapping headers/ACK/transaction/loop, bridge lag |
-| Partition/tenant canary | Workload có thể tách độc lập theo key/tenant | Cần single-owner cho từng partition |
-| Dual-publish/dual-write | Chỉ khi downstream idempotent và có reconciliation | Duplicate, ordering race, partial commit |
+| Stop-and-drain | Maintenance window available; queues can drain cleanly | Downtime scales with drain duration |
+| Freeze + export/replay | Need reconciled backlog migration | Tooling must preserve metadata/idempotency; ordering may shift |
+| Broker bridge/federation/network connector | Supported and well-tested interop between brokers | Header/ACK/transaction mapping, loops, bridge lag |
+| Partition/tenant canary | Workloads separable cleanly by key/tenant | Requires single-owner enforcement per partition |
+| Dual-publish/dual-write | Only when downstream is idempotent with reconciliation | Duplicates, ordering races, partial commits |
 
-### 6.1. Stop-and-drain là lựa chọn dễ kiểm soát
+### 6.1. Stop-and-Drain Is the Easiest to Control
 
-Quy trình tổng quát:
+General flow:
 
-1. Ngừng nhận producer mới hoặc chuyển producer sang maintenance mode.
-2. Đợi producer transaction đang mở commit/rollback.
-3. Ngừng tạo consumer mới; cho consumer hiện hữu hoàn tất message đang xử lý.
-4. Theo dõi delivering/in-flight về 0 hoặc xác định rõ delivery nào sẽ rollback.
-5. Đợi source pending backlog về 0 nếu contract yêu cầu drain hoàn toàn.
-6. Đối soát DLQ, expiry và durable subscriptions riêng.
-7. Chuyển producer/consumer endpoint sang target.
-8. Mở consumer trước hoặc theo thứ tự đã rehearsal; sau đó mở producer.
-9. Gửi canary marker và xác nhận business effect/ACK.
-10. Mở dần traffic còn lại.
+1. Stop accepting new producer writes or switch producers into maintenance mode.
+2. Wait for open producer transactions to commit/roll back.
+3. Stop spawning new consumers; let active consumers finish in-progress messages.
+4. Watch delivering/in-flight counts reach 0 or identify deliveries that will roll back.
+5. Wait for source pending backlogs to hit 0 if full drain is contracted.
+6. Reconcile DLQs, expiry, and durable subscriptions separately.
+7. Point producer/consumer endpoints to target.
+8. Start consumers first (or per rehearsed order), then producers.
+9. Send canary markers and verify business effects/ACKs.
+10. Gradually open remaining traffic.
 
-Nếu backlog không thể drain trong maintenance window, phải chọn export/replay hoặc bridge có semantics đã được test. Không tuyên bố cutover zero-loss chỉ vì source queue count giảm.
+If backlogs cannot drain within the maintenance window, choose export/replay or a bridge with thoroughly tested semantics. Never declare a zero-loss cutover merely because source queue counts dropped.
 
-### 6.2. Bridge/forwarding không phải bản sao store
+### 6.2. Bridges/Forwarding Are Not Store Clones
 
-Broker bridge có thể forward message qua protocol được hỗ trợ; nó không sao chép nguyên trạng mọi transaction, queue metadata, subscription state hoặc provider extension. Trước khi dùng, test:
+Broker bridges forward messages over supported protocols; they do not verbatim replicate transactions, queue metadata, subscription state, or provider extensions. Before relying on one, test:
 
-- ACK nguồn xảy ra khi nào so với ACK đích?
-- Broker đích nhận persistent delivery đúng không?
-- Headers/properties, expiration, priority và group metadata được map thế nào?
-- Bridge reconnect có thể resend message đã forward nhưng chưa ACK không?
-- Có vòng lặp forwarding hoặc gửi ngược lại source không?
-- Thứ tự per key có được giữ khi nhiều bridge/consumer chạy song song?
-- DLQ/poison behavior ở source và target ai chịu trách nhiệm?
+- When does source ACK happen relative to target ACK?
+- Does the target broker store persistent deliveries properly?
+- How are headers/properties, expiration, priority, and group metadata mapped?
+- Can a bridge reconnect resend already-forwarded yet unACKed messages?
+- Can forwarding loops or bounce-backs to the source happen?
+- Is per-key ordering preserved with parallel bridges/consumers?
+- Who owns DLQ/poison behavior on source vs. target?
 
-Giữ source message cho tới khi đích xác nhận theo contract của bridge; vẫn cần idempotency vì crash giữa hai broker có thể tạo duplicate.
+Retain source messages until the target confirms per the bridge contract; idempotency remains mandatory because crashes between brokers can produce duplicates.
 
-### 6.3. Dual-publish phải có thiết kế idempotency
+### 6.3. Dual-Publish Demands Idempotent Design
 
-Gửi cùng event tới hai broker không tạo một transaction nguyên tử giữa hai hệ thống độc lập. Có thể xảy ra:
+Sending the same event to two brokers does not form an atomic transaction across independent systems. Failure modes include:
 
-- Source nhận, target timeout.
-- Target nhận, producer mất phản hồi.
-- Cả hai nhận nhưng chỉ một bên ACK.
-- Consumer cũ và mới cùng tạo side effect.
-- Hai luồng hoàn tất khác thứ tự.
+- Source accepts, target times out.
+- Target accepts, producer loses the response.
+- Both accept, only one ACKs.
+- Old and new consumers both trigger side effects.
+- The two streams complete out of order.
 
-Nếu bắt buộc dual-publish, dùng transactional outbox với stable event ID, delivery state cho từng target, retry có giới hạn và consumer inbox/idempotency. Không dùng JMSMessageID làm event ID ổn định qua publish/replay.
+If dual-publish is unavoidable, use a transactional outbox with stable event IDs, per-target delivery state, bounded retries, and a consumer inbox/idempotency store. Never rely on `JMSMessageID` as a stable event ID across publishes/replays.
 
-## 7. Cutover gate: điều kiện trước khi đổi endpoint
+## 7. Cutover Gate: Prerequisites Before Flipping Endpoints
 
-Không bắt đầu cutover chỉ vì rehearsal “chạy được”. Chốt gate bằng checklist có người chịu trách nhiệm:
+Never start cutover just because a rehearsal "mostly worked". Require sign-off on a checklist with named owners:
 
-- [ ] Compatibility test pass cho tất cả critical destinations.
-- [ ] Source và target version/client/protocol/config đã được ghi lại.
-- [ ] Security/TLS/authorization đã test bằng user production-equivalent.
-- [ ] Backup source có restore rehearsal thành công.
-- [ ] Target persistence/volume/monitoring/alerts đã sẵn sàng.
-- [ ] Destination map đã provision; queue/topic/routing/DLQ được xác minh.
-- [ ] Producer/consumer config có thể đổi endpoint nhanh và đã thử rollback config.
-- [ ] Backlog, delivering, scheduled, DLQ, expired và durable subscription đã inventory.
-- [ ] Kế hoạch freeze/drain/export/replay có thời gian và owner cụ thể.
-- [ ] Business IDs, duplicate detection và reconciliation dashboard đã hoạt động.
-- [ ] Rollback trigger, decision owner và thời hạn rollback window đã được thống nhất.
-- [ ] Không còn test client hoặc consumer probe đang đọc destination production.
+- [ ] Compatibility tests pass for every critical destination.
+- [ ] Source and target versions/clients/protocols/configs are documented.
+- [ ] Security/TLS/authorization tested with production-equivalent principals.
+- [ ] Source backups have a successful restore rehearsal.
+- [ ] Target persistence/volumes/monitoring/alerts are ready.
+- [ ] Destination maps provisioned; queues/topics/routing/DLQs verified.
+- [ ] Producer/consumer configs can switch endpoints rapidly and config rollback has been tested.
+- [ ] Backlogs, delivering, scheduled, DLQ, expired, and durable subscriptions inventoried.
+- [ ] Freeze/drain/export/replay plan has concrete timings and owners.
+- [ ] Business IDs, duplicate detection, and reconciliation dashboards are live.
+- [ ] Rollback triggers, decision owners, and rollback window deadline agreed.
+- [ ] Zero test clients or probe consumers remain attached to production destinations.
 
-**No-go** nếu thiếu bằng chứng về message inventory, target persistence, security hoặc khả năng khôi phục source. Trì hoãn cutover rẻ hơn xử lý mất/nhân đôi business transaction sau đó.
-## 8. Thực hiện cutover theo một luồng ghi duy nhất
+**No-go** if evidence is missing for message inventory, target persistence, security, or source restore capability. Delaying a cutover is far cheaper than untangling lost or duplicated business transactions afterward.
 
-### 8.1. Trước giờ cutover
+## 8. Executing Cutover with a Single Write Stream
 
-- Chốt change window, người ra quyết định và kênh liên lạc incident.
-- Tắt auto-scaling/redeploy ngoài kế hoạch có thể làm consumer tự bật lại ở source.
-- Xác nhận backup source, target health, secret/certificate và endpoint config đã sẵn sàng.
-- Kiểm tra mọi producer/consumer instance đã nhận đúng config version.
-- Ghi baseline queue counts, delivering count, oldest age, DLQ, expired, consumer count và business outbox/inbox watermark.
-- Chuẩn bị cách **fence** source: dừng producer/consumer hoặc thu hồi quyền gửi/nhận sau khi drain; không chỉ đổi DNS trong khi client cũ vẫn kết nối.
+### 8.1. Before the Cutover Hour
 
-### 8.2. Freeze, drain và đổi endpoint
+- Confirm change window, decision owner, and incident communication channels.
+- Disable unplanned auto-scaling/redeploys that could respawn old source consumers.
+- Confirm source backups, target health, secrets/certificates, and endpoint configs are staged.
+- Verify every producer/consumer instance picked up the intended config version.
+- Record baseline queue counts, delivering counts, oldest age, DLQ, expired, consumer counts, and business outbox/inbox watermarks.
+- Prepare source **fencing**: stop producers/consumers or revoke send/receive rights post-drain; never just flip DNS while stale clients hold open connections.
 
-Một lịch trình stop-and-drain mẫu:
+### 8.2. Freeze, Drain, and Switch Endpoints
 
-| Pha | Hành động | Điều kiện qua pha |
+Sample stop-and-drain timeline:
+
+| Phase | Action | Gate to Advance |
 |---|---|---|
-| T-30 phút | Kiểm tra backup, config hash, destination map, alerts | Các owner xác nhận READY |
-| T-10 phút | Ngừng producer nhận request mới; outbox tiếp tục giữ event | Không có producer mới phát vào source |
-| T-8 phút | Chờ send transaction đang mở commit/rollback | Không còn producer transaction outcome unknown |
-| T-5 phút | Ngừng nhận công việc mới ở consumer source; chờ xử lý in-flight | Delivering count về 0 hoặc đã rollback có kiểm soát |
-| T-0 | Đối soát pending/DLQ/scheduled/expiry; drain/export theo runbook | Source inventory khớp manifest |
-| T+ | Đổi connection factory/endpoint sang target; mở consumer đích | Target consumer registered và ready |
-| T+5 | Mở producer theo canary; gửi marker batch | Target ACK và business effect đúng |
-| T+10 | Tăng dần traffic nếu các gate đạt | Không có trigger rollback |
-| T+N | Mở toàn bộ traffic; tiếp tục quan sát | Hết stabilization window |
+| T-30 min | Check backups, config hashes, destination maps, alerts | Owners confirm READY |
+| T-10 min | Stop producers from accepting new requests; outbox keeps holding events | Zero new producer writes hitting source |
+| T-8 min | Wait for open send transactions to commit/roll back | No producer transactions in unknown state |
+| T-5 min | Stop source consumers from taking new work; wait for in-flight completion | Delivering count reaches 0 or controlled rollback done |
+| T-0 | Reconcile pending/DLQ/scheduled/expiry; drain/export per runbook | Source inventory matches manifest |
+| T+ | Switch connection factory/endpoints to target; start target consumers | Target consumers registered and ready |
+| T+5 | Open canary producers; send marker batch | Target ACKs and business effects accurate |
+| T+10 | Ramp traffic gradually while gates hold | Zero rollback triggers fired |
+| T+N | Open full traffic; continue monitoring | Stabilization window completes |
 
-Các mốc thời gian là ví dụ; rehearsal phải xác định thời lượng thực tế theo backlog và SLA.
+Timings are illustrative; rehearsals must establish real durations based on backlog and SLA.
 
-**Single-writer rule:** tại một thời điểm, mỗi logical partition/tenant/destination chỉ có một bên được phép nhận writes từ producer nghiệp vụ. Nếu source và target cùng nhận cùng event, phải có dual-publish/outbox và idempotency được thiết kế riêng. Không để client failover URI trỏ lẫn hai broker độc lập rồi coi đó là load balancing.
+**Single-writer rule:** at any given time, each logical partition/tenant/destination has only one side permitted to receive business producer writes. If both source and target ingest the same events, dedicated dual-publish/outbox and idempotency mechanisms are mandatory. Never point client failover URIs across two independent brokers assuming it acts as load balancing.
 
-### 8.3. Thứ tự mở consumer và producer
+### 8.3. Startup Order for Consumers and Producers
 
-Với queue workload, thông thường:
+For queue workloads, typically:
 
-1. Target broker đã có destination, security, persistence và consumer.
-2. Consumer target kết nối nhưng chưa xử lý traffic ngoài canary.
-3. Chuyển producer của partition canary sang target.
-4. Xác nhận send, receive, DB effect và ACK.
-5. Chuyển từng partition tiếp theo.
-6. Chỉ mở source consumer trở lại nếu rollback đã được quyết định và target traffic đã bị fence.
+1. Target broker already has destinations, security, persistence, and consumers.
+2. Target consumers connect while holding off non-canary traffic.
+3. Switch canary partition producers to target.
+4. Verify sends, receives, DB effects, and ACKs.
+5. Shift subsequent partitions one by one.
+6. Re-enable source consumers only if rollback is declared and target traffic is fenced.
 
-Với topic, cần tạo durable subscriptions trên target **trước** khi publish các event cần subscriber nhận. Mở producer trước khi durable subscription sẵn sàng có thể tạo một khoảng trống không thể khôi phục cho subscriber offline.
+For topics, provision durable subscriptions on the target **before** publishing events subscribers must receive. Opening producers before durable subscriptions exist creates an unrecoverable gap for offline subscribers.
 
-### 8.4. Canary theo tenant hoặc partition
+### 8.4. Canary by Tenant or Partition
 
-Chọn một lát cắt độc lập, ví dụ tenant `tenant-042` hoặc partition `accountHash mod N`. Giữ tất cả message của cùng business key đi cùng một broker trong suốt canary để không phá ordering.
+Pick an isolated slice, such as `tenant-042` or partition `accountHash mod N`. Keep all messages for the same business key on the same broker throughout the canary to avoid breaking ordering.
 
-Tăng traffic theo bước, ví dụ 1% → 5% → 25% → 50% → 100%, chỉ khi:
+Ramp traffic in steps—e.g., 1% → 5% → 25% → 50% → 100%—only while:
 
-- Không có send/receive/auth error tăng bất thường.
-- p95/p99 latency không vượt ngưỡng đã duyệt.
-- Oldest message age và backlog drain nằm trong SLO.
-- DLQ/redelivery/expired không tăng ngoài mức giải thích được.
-- Không có duplicate business ID hoặc ordering violation.
-- Consumer count, delivering count và ACK throughput phù hợp với số worker dự kiến.
+- Send/receive/auth errors show no abnormal increase.
+- p95/p99 latency stays below approved thresholds.
+- Oldest message age and backlog drain remain within SLO.
+- DLQ/redelivery/expired counts do not grow unexpectedly.
+- Zero duplicate business IDs or ordering violations occur.
+- Consumer counts, delivering counts, and ACK throughput match expected worker counts.
 
-Phần trăm chỉ là ví dụ. Nếu workload không partition được an toàn, dùng stop-and-drain thay vì canary ngẫu nhiên theo từng message.
+Percentages are illustrative. If workloads cannot be partitioned safely, use stop-and-drain instead of random per-message canaries.
 
-## 9. Quan sát sau cutover: metrics phải gắn với business ID
+## 9. Post-Cutover Observability: Tie Metrics to Business IDs
 
-### 9.1. Dashboard tối thiểu
+### 9.1. Minimum Dashboard
 
-| Lớp | Chỉ số | Dấu hiệu cần điều tra |
+| Layer | Metrics | Signals to Investigate |
 |---|---|---|
-| Client | Connect/reconnect failures, auth failures | Client vẫn trỏ source hoặc credentials không hợp lệ |
-| Producer | Send error, timeout, commit failure, p95/p99 | Broker chậm, transaction outcome unknown |
-| Queue | Pending, delivering, oldest message age | Backlog không giảm hoặc message bị giữ in-flight |
-| Consumer | Receive/ACK rate, handler error, processing latency | Consumer không xử lý hoặc ACK sớm |
-| Reliability | Redelivery, delivery attempt, DLQ, expired | Policy khác source hoặc poison message tăng |
-| Business | Unique IDs, duplicate effects, missing IDs, per-key sequence | Message đã tới nhưng business result sai |
-| Runtime | Heap, direct memory, CPU, disk latency, journal/paging | Target thiếu capacity hoặc storage chậm |
-| Topology | Cluster/bridge lag, connection state, route count | Forwarding không ổn định hoặc topology sai |
+| Client | Connect/reconnect failures, auth failures | Clients still hitting source or invalid credentials |
+| Producer | Send errors, timeouts, commit failures, p95/p99 | Slow broker, unknown transaction outcomes |
+| Queue | Pending, delivering, oldest message age | Backlog stalled or messages stuck in-flight |
+| Consumer | Receive/ACK rates, handler errors, processing latency | Consumers idle or ACKing prematurely |
+| Reliability | Redeliveries, delivery attempts, DLQs, expired | Policy mismatch vs. source or poison-message spike |
+| Business | Unique IDs, duplicate effects, missing IDs, per-key sequences | Messages arrived but business state is wrong |
+| Runtime | Heap, direct memory, CPU, disk latency, journal/paging | Target under-provisioned or slow storage |
+| Topology | Cluster/bridge lag, connection states, route counts | Unstable forwarding or misconfigured topology |
 
-Đừng dùng enqueue/dequeue của mỗi broker để đối chiếu xuyên migration nếu định nghĩa metric provider khác nhau. Dùng manifest business ID và trạng thái ứng dụng để xác nhận message nào được gửi, nhận, commit và hoàn tất.
+Never reconcile across migration using raw broker enqueue/dequeue counters when provider metric definitions differ. Use business ID manifests and application states to confirm which messages were sent, received, committed, and completed.
 
-### 9.2. Ngưỡng cảnh báo phải lấy từ baseline
+### 9.2. Alert Thresholds Derived from Baseline
 
-Ví dụ ngưỡng **minh họa**, cần thay bằng SLO và độ biến động của hệ thống:
+**Illustrative** thresholds—replace with your system's SLOs and normal variance:
 
-- Send/receive error rate lớn hơn 0,5% trong 5 phút hoặc tăng rõ so với source baseline.
-- p95 send-to-ACK lớn hơn 2 lần baseline trong 10 phút.
-- Oldest message age vượt SLO của destination.
-- DLQ/expired tăng đột ngột hoặc xuất hiện business event critical.
-- Duplicate business effect lớn hơn 0.
-- Per-key ordering violation lớn hơn 0 nếu ordering là contract bắt buộc.
-- Target disk/heap vượt ngưỡng capacity đã đặt; journal write latency kéo dài.
-- Bridge lag không giảm hoặc source pending không được drain theo tiến độ.
+- Send/receive error rate > 0.5% over 5 minutes or noticeably higher than source baseline.
+- p95 send-to-ACK > 2x baseline over 10 minutes.
+- Oldest message age exceeds destination SLO.
+- Sudden DLQ/expiry spike or any critical business event landing in DLQ.
+- Duplicate business effects > 0.
+- Per-key ordering violations > 0 where ordering is a mandatory contract.
+- Target disk/heap exceeds capacity limits; sustained journal write latency.
+- Bridge lag not shrinking or source pending backlog failing to drain on schedule.
 
-Không dùng các con số này như default của ActiveMQ. Chốt threshold trước change window để người trực không tranh luận cách đo khi incident xảy ra.
+Do not treat these figures as ActiveMQ defaults. Lock thresholds prior to the change window so responders never debate measurement rules mid-incident.
 
-### 9.3. Canary marker và reconciliation
+### 9.3. Canary Markers and Reconciliation
 
-Mỗi canary batch có manifest:
+Each canary batch carries a manifest:
 
 ~~~text
 migrationId: MIG-2026-11-17-A
@@ -447,108 +448,109 @@ expectedDestination: billing.commands
 bodyHashAlgorithm: SHA-256
 ~~~
 
-Đối chiếu:
+Reconcile:
 
-- Tất cả ID trong manifest có trạng thái terminal mong đợi?
-- Không có ID ngoài manifest bị consumer canary lấy?
-- Body hash và critical properties có khớp?
-- Có ID nào vừa được xử lý ở source lẫn target?
-- Có business effect nào thiếu hoặc lặp trong DB?
-- DLQ/expiry có ID nào cần operator review?
+- Did every ID in the manifest reach its expected terminal state?
+- Did canary consumers pick up any ID outside the manifest?
+- Do body hashes and critical properties match?
+- Was any ID processed on both source and target?
+- Are any business effects missing or duplicated in the DB?
+- Do any IDs in DLQ/expiry need operator review?
 
-Với throughput cao, không log toàn bộ payload; dùng ID/hash/metadata có kiểm soát và lưu kết quả đối soát ở nơi có retention/audit phù hợp.
+Under high throughput, avoid logging full payloads; use controlled IDs/hashes/metadata and store reconciliation outputs with proper retention and audit controls.
 
-## 10. Xác định rollback point trước khi traffic chuyển
+## 10. Defining Rollback Points Before Traffic Shifts
 
-Rollback phải được định nghĩa **trước** cutover. Endpoint có thể đổi lại nhanh, nhưng message và business side effects đã tạo ở target không tự quay về source.
+Rollback must be defined **before** cutover. Endpoints can revert quickly, but messages and business side effects already created on the target do not automatically move back to the source.
 
-### 10.1. Ba trạng thái rollback
+### 10.1. Three Rollback States
 
-| Trạng thái | Điều đã xảy ra | Hành động phù hợp |
+| State | What Happened | Appropriate Action |
 |---|---|---|
-| **R0 — Trước target write** | Producer vẫn chỉ ghi source; target chưa nhận business message | Đổi config về source, kiểm tra client reconnect; rollback đơn giản nhất |
-| **R1 — Target đã nhận, chưa xử lý business** | Target có pending messages nhưng chưa có consumer commit side effect | Freeze target, inventory và export/replay về source theo manifest; sau đó đổi endpoint |
-| **R2 — Target đã xử lý business** | Consumer target đã commit DB/API side effect hoặc phát event downstream | Không chỉ flip endpoint. Reconcile business IDs, fence consumer, dedupe/compensate hoặc forward-recover |
+| **R0 — Pre-target writes** | Producers still write only to source; target received zero business messages | Revert configs to source, verify client reconnects; simplest rollback |
+| **R1 — Target received, zero business processing** | Target holds pending messages but no consumer committed side effects | Freeze target, inventory, export/replay back to source per manifest; then switch endpoints |
+| **R2 — Target committed business work** | Target consumers committed DB/API side effects or emitted downstream events | Never just flip endpoints. Reconcile business IDs, fence consumers, deduplicate/compensate, or forward-recover |
 
-**Rollback point đơn giản kết thúc khi target bắt đầu tạo side effect nghiệp vụ không thể đảo nguyên tử.** Nếu target đã nhận message nhưng chưa xử lý, vẫn có thể quay lại bằng quy trình export/replay có đối soát; không được bỏ lại message trong target rồi bật source consumer và tuyên bố hoàn tất.
+**Simple endpoint rollback ends the moment the target begins creating non-atomically reversible business side effects.** If the target merely accepted messages without processing them, you can still revert via a reconciled export/replay workflow; never abandon messages inside the target while turning source consumers back on and calling it done.
 
-### 10.2. Ranh giới quyết định rollback
+### 10.2. Rollback Decision Boundaries
 
-Đặt checkpoint rõ ràng:
+Establish clear checkpoints:
 
-- **Checkpoint A — trước producer switch:** source là owner duy nhất; có thể rollback config.
-- **Checkpoint B — target nhận canary nhưng chưa business commit:** có thể freeze, chuyển pending message về source và rollback nếu công cụ replay đã rehearsal.
-- **Checkpoint C — target consumer đã commit business effect:** cần reconciliation; quyết định có rollback hay forward recovery dựa trên DB/outbox/inbox state, không dựa riêng broker queue depth.
-- **Checkpoint D — mở toàn bộ traffic và hết stabilization window:** đóng rollback window; mọi thay đổi sau đó đi theo incident/DR plan.
+- **Checkpoint A — before producer switch:** source is sole owner; config rollback is clean.
+- **Checkpoint B — target accepted canary without business commits:** can freeze, move pending messages back to source, and roll back if replay tooling was rehearsed.
+- **Checkpoint C — target consumers committed business effects:** reconciliation mandatory; decide rollback vs. forward recovery from DB/outbox/inbox states rather than broker queue depths alone.
+- **Checkpoint D — full traffic open and stabilization window elapsed:** rollback window closes; subsequent issues follow incident/DR runbooks.
 
-Định nghĩa ai ký qua checkpoint, số liệu nào phải chụp và thời điểm nào source bị fence. Giữ source process chạy nhưng cấm nhận writes/consumes có thể hữu ích cho điều tra; không để source và target cùng xử lý một partition.
+Define who signs off each checkpoint, which metrics must be captured, and when the source is fenced. Keeping the source process running while blocking writes/consumes aids diagnostics; never allow source and target to process the same partition concurrently.
 
-### 10.3. Quy tắc không thể bỏ qua
+### 10.3. Non-Negotiable Rules
 
-- Một partition chỉ có một broker owner tại một thời điểm.
-- Freeze producer trước khi chuyển message pending.
-- Chờ hoặc rollback in-flight transaction trước khi export.
-- Giữ stable business ID khi replay.
-- Không phát lại expired message nếu deadline nghiệp vụ đã qua.
-- Không dùng broker queue count làm bằng chứng business transaction đã commit.
-- Giữ source data và backup trong toàn bộ rollback window.
-## 11. Runbook rollback theo trạng thái
+- One partition has one broker owner at any moment.
+- Freeze producers before moving pending messages.
+- Wait for or roll back in-flight transactions before exporting.
+- Preserve stable business IDs on replay.
+- Never resurrect expired messages if their business deadline has passed.
+- Never treat broker queue counts as proof that business transactions committed.
+- Retain source data and backups throughout the entire rollback window.
 
-### 11.1. Rollback ở R0: target chưa nhận message
+## 11. Rollback Runbooks by State
 
-1. Dừng producer rollout/canary.
-2. Đưa endpoint/config về source version đã lưu.
-3. Restart/reconnect client theo cơ chế thực tế; xác minh không còn connection tới target.
-4. Mở source consumer và producer.
-5. Gửi canary marker mới; xác minh business effect và ACK.
-6. Giữ target để điều tra; không xóa volume hoặc log.
+### 11.1. Rollback at R0: Target Received No Messages
 
-### 11.2. Rollback ở R1: target có pending nhưng chưa xử lý
+1. Halt producer rollout/canary.
+2. Restore saved source endpoint/config versions.
+3. Restart/reconnect clients per actual deployment workflow; confirm zero connections remain on target.
+4. Reopen source consumers and producers.
+5. Send a fresh canary marker; verify business effects and ACKs.
+6. Preserve the target for investigation; do not delete volumes or logs.
 
-1. **Fence target:** dừng producer và consumer target; chờ in-flight về 0 hoặc rollback session chưa commit.
-2. Chụp inventory target: pending, delivering, scheduled, expired, DLQ và durable subscriptions.
-3. Xuất/replay pending theo công cụ đã rehearsal, giữ stable business ID, body, critical properties, expiration và ordering key.
-4. Gửi vào source trong khi source consumers vẫn dừng.
-5. Đối chiếu manifest source sau replay; xác nhận không mất/nhân đôi ID.
-6. Đổi endpoint về source, mở consumer, sau đó mới mở producer.
-7. Theo dõi duplicate/idempotency và oldest message age.
+### 11.2. Rollback at R1: Target Holds Pending Yet Unprocessed Messages
 
-Không copy file journal/KahaDB từ target sang source. Chuyển message bằng bridge/export/import/replay được hỗ trợ, hoặc khôi phục snapshot đúng broker family/version nếu kịch bản đó đã được thiết kế.
+1. **Fence target:** stop target producers and consumers; wait for in-flight to reach 0 or roll back uncommitted sessions.
+2. Capture target inventory: pending, delivering, scheduled, expired, DLQs, and durable subscriptions.
+3. Export/replay pending messages via rehearsed tooling, preserving stable business IDs, bodies, critical properties, expiration, and ordering keys.
+4. Load into source while source consumers remain paused.
+5. Reconcile the source manifest post-replay; verify zero missing/duplicated IDs.
+6. Switch endpoints back to source, start consumers, and only then start producers.
+7. Monitor duplicate/idempotency metrics and oldest message age.
 
-### 11.3. Rollback ở R2: target đã tạo business effects
+Never copy journal/KahaDB files from target back to source. Move messages via supported bridge/export/import/replay, or restore a broker-family/version-matched snapshot if that path was explicitly designed.
 
-1. Dừng producer mới và fence consumer target để không phát sinh thêm side effect.
-2. Chụp target pending/delivering/DLQ và business outbox/inbox/processed ledger.
-3. Đối soát từng stable business ID: chưa nhận, đang xử lý, DB commit, downstream event đã phát, đã ACK.
-4. Chọn một hướng:
-   - **Forward recovery:** sửa lỗi target và tiếp tục xử lý ở target; thường ít rủi ro hơn khi target đã ghi state.
-   - **Compensating action:** hoàn tác nghiệp vụ bằng giao dịch bù có audit nếu business cho phép.
-   - **Controlled reverse migration:** replay các ID chưa hoàn tất về source, dedupe ID đã xử lý và giữ ordering theo key.
-5. Chỉ mở source consumers sau khi có owner duy nhất cho từng partition và reconciliation pass.
-6. Kiểm tra downstream consumers không tiếp tục xử lý bản sao cũ.
+### 11.3. Rollback at R2: Target Already Created Business Effects
 
-Không dùng thao tác purge để làm queue count về 0. Không xóa target data vì có thể cần đối soát hoặc khôi phục.
+1. Stop new producers and fence target consumers to halt further side effects.
+2. Capture target pending/delivering/DLQs alongside business outbox/inbox/processed ledgers.
+3. Reconcile every stable business ID: unreceived, in-progress, DB committed, downstream emitted, ACKed.
+4. Pick a path:
+   - **Forward recovery:** fix the target issue and continue processing on target; often lower risk once target owns state.
+   - **Compensating action:** reverse business actions via audited compensating transactions if business rules permit.
+   - **Controlled reverse migration:** replay unfinished IDs back to source, deduplicate processed IDs, and preserve per-key order.
+5. Open source consumers only after single-owner-per-partition and reconciliation pass.
+6. Verify downstream consumers will not reprocess older copies.
 
-## 12. Các điều kiện bắt buộc để rollback có thể thực hiện
+Never run purge operations just to zero out queue counts. Never wipe target data while reconciliation or recovery may still depend on it.
 
-- Stable business ID tồn tại trước khi publish và không đổi khi retry/replay.
-- Consumer inbox/idempotency key ngăn side effect trùng.
-- Transactional outbox hoặc delivery ledger cho producer cần phát lại.
-- Có thể inventory pending, in-flight, scheduled, DLQ và durable subscription backlog.
-- Có đường chuyển message được hỗ trợ, đã test preservation của body/properties/expiration.
-- Có cơ chế fence source/target để không có hai consumer group cùng sở hữu partition.
-- Có manifest gửi/nhận/ACK/DB commit để reconcile.
-- Source store và backup vẫn được giữ nguyên trong rollback window.
-- Có decision owner và giới hạn thời gian cho mỗi trạng thái R0/R1/R2.
+## 12. Prerequisites Making Rollback Feasible
 
-Nếu thiếu stable business ID hoặc không thể phân biệt message đã tạo business effect, rollback sau R2 có thể gây duplicate hoặc mất giao dịch. Khi đó nên giữ hệ thống ở trạng thái freeze và thực hiện reconciliation có kiểm soát trước khi bật lại traffic.
+- Stable business IDs exist before publish and stay immutable across retries/replays.
+- Consumer inbox/idempotency keys block duplicate side effects.
+- Transactional outboxes or delivery ledgers track producer events requiring replay.
+- Pending, in-flight, scheduled, DLQ, and durable subscription backlogs can be inventoried.
+- A supported message transfer path exists, tested to preserve bodies/properties/expiration.
+- Source/target fencing mechanisms prevent two consumer groups from owning one partition simultaneously.
+- Sent/received/ACKed/DB-committed manifests exist for reconciliation.
+- Source store and backups stay intact across the rollback window.
+- Named decision owners and time limits exist for R0/R1/R2 states.
 
-## 13. Ví dụ cấu hình endpoint có version để rollback
+Without stable business IDs or a way to distinguish already-committed business effects, rolling back past R2 risks duplicates or lost transactions. In that case, keep the system frozen and execute controlled reconciliation before reopening traffic.
 
-Đừng sửa tay từng pod trong change window. Đưa endpoint vào config version hóa, triển khai đồng nhất và lưu bản trước/sau:
+## 13. Versioned Endpoint Config Example for Fast Rollback
+
+Never hand-edit individual Pods during a change window. Put endpoints into versioned configuration, roll out uniformly, and retain before/after revisions:
 
 ~~~yaml
-# application-messaging.yaml — ví dụ cấu hình do ứng dụng đọc
+# application-messaging.yaml — example app-consumed config
 messaging:
   broker:
     url: tcp://artemis-target.internal:61616
@@ -561,9 +563,9 @@ messaging:
     events: billing.events
 ~~~
 
-Source config trước migration có thể trỏ tới Classic endpoint. Đổi endpoint không tự đổi semantics destination hoặc client library; artifact client và destination adapter phải được triển khai phù hợp. Nếu cần quay lại Classic javax.jms, đó có thể là một release ứng dụng khác, không chỉ đổi URL.
+Pre-migration source config pointed to the Classic endpoint. Changing the endpoint alone does not alter destination semantics or client libraries; client artifacts and destination adapters must deploy together. Reverting to Classic `javax.jms` may require rolling back an application release, not merely editing a URL.
 
-Một release record nên giữ:
+A release record should track:
 
 ~~~text
 migrationId: MIG-2026-11-17-A
@@ -577,26 +579,26 @@ rollbackState: R1
 decisionOwner: on-call-messaging-lead
 ~~~
 
-Các giá trị là ví dụ. Không ghi password, token, private key hoặc connection string chứa credential vào release record.
+Values are examples. Never record passwords, tokens, private keys, or credential-bearing connection strings in release records.
 
-## 14. Rehearsal rollback: phải thử cả đường quay lại
+## 14. Rehearsing Rollback: Test the Return Path Too
 
-Một migration rehearsal chỉ thử forward cutover là chưa đủ. Chạy ít nhất các kịch bản:
+A migration rehearsal testing only forward cutover is incomplete. Execute at least:
 
-1. **R0:** target chưa nhận message; đổi endpoint về source và xác minh client reconnect.
-2. **R1:** target có pending message; freeze, export/replay, đối chiếu business ID rồi quay về source.
-3. **R2:** target đã commit một phần business effect; thử reconciliation/inbox dedupe và chứng minh không phát sinh side effect lần hai.
-4. **Bridge failure:** mất kết nối giữa forward và ACK; kiểm tra duplicate/retry.
-5. **Client stale config:** một số instance chưa nhận config mới; xác minh fencing chặn source/target split ownership.
-6. **Topic offline:** durable subscriber backlog ở source/target; kiểm tra subscriber identity và không bỏ sót event.
-7. **Expiry/DLQ:** message gần hết TTL hoặc poison message; replay không được làm message hết hạn sống lại ngoài ý muốn.
-8. **Ordering:** cùng business key qua canary/replay; xác minh sequence theo contract.
+1. **R0:** target has received zero messages; revert endpoints to source and verify client reconnects.
+2. **R1:** target holds pending messages; freeze, export/replay, reconcile business IDs, and revert to source.
+3. **R2:** target committed partial business effects; run reconciliation/inbox deduplication proving zero duplicate side effects.
+4. **Bridge failure:** drop connectivity between forwarding and ACK; verify duplicate/retry handling.
+5. **Stale client config:** leave some instances on old config; verify fencing prevents split source/target ownership.
+6. **Offline topics:** durable subscriber backlogs on source/target; verify subscriber identity and zero lost events.
+7. **Expiry/DLQ:** near-TTL and poison messages; verify replay never revives expired messages unexpectedly.
+8. **Ordering:** identical business keys across canary/replay; verify per-contract sequencing.
 
-Ghi thời gian thực hiện từng bước, số ID được chuyển, số duplicate được phát hiện, điểm cần operator can thiệp và RTO đạt được. Nếu rollback không hoàn thành trong RTO, phải thay chiến lược hoặc giảm phạm vi cutover.
+Measure time spent per step, IDs moved, duplicates caught, manual interventions needed, and achieved RTO. If rollback misses RTO, revise the strategy or shrink the cutover blast radius.
 
-## 15. Decision log và báo cáo sau cutover
+## 15. Decision Logs and Post-Cutover Reports
 
-Mỗi checkpoint ghi:
+Record at each checkpoint:
 
 ~~~text
 migrationId:
@@ -619,50 +621,50 @@ decisionOwner:
 evidenceLink:
 ~~~
 
-Sau stabilization window:
+After the stabilization window:
 
-- Xác nhận source không còn producer/consumer cũ và không còn backlog chưa phân loại.
-- Giữ source data/backup theo retention và audit policy; không xóa ngay sau cutover.
-- Chốt target SLO, alert, capacity và backup/restore runbook.
-- Cập nhật service discovery, credential rotation và access policy.
-- Ghi các extension Classic còn phụ thuộc hoặc Artemis-specific behavior đã chấp nhận.
-- Đóng rollback window bằng quyết định có audit; sau mốc này dùng DR/incident process.
+- Confirm zero legacy producers/consumers and zero unclassified backlogs remain on source.
+- Retain source data/backups per retention and audit policy; never delete immediately post-cutover.
+- Lock target SLOs, alerts, capacity limits, and backup/restore runbooks.
+- Update service discovery, credential rotation, and access policies.
+- Document any Classic extensions still relied upon or accepted Artemis-specific behaviors.
+- Formally close the rollback window with an audited decision; subsequent events follow DR/incident processes.
 
-## 16. Lỗi migration thường gặp
+## 16. Common Migration Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ test connect/send | Mất selector, transaction, DLQ hoặc durable subscription semantics | Contract matrix trên cả hai broker |
-| Copy KahaDB sang Artemis journal | Store không tương thích, broker không đọc được | Export/replay hoặc bridge đã kiểm chứng |
-| Cùng một queue nhận writes từ hai broker | Duplicate và ordering race | Single-writer theo partition |
-| Dùng JMSMessageID làm migration key | ID thay đổi khi replay | Stable business ID/outbox |
-| Bật target consumer trước khi target subscription sẵn sàng | Event có thể mất với subscriber offline | Provision durable subscription trước producer |
-| Chỉ nhìn queue count | Không phát hiện in-flight, DLQ, expired hoặc business duplicate | Manifest ID + delivery/ACK + DB reconciliation |
-| Flip endpoint sau khi target đã commit side effect | Source có thể xử lý lại cùng business event | R2 reconciliation/forward recovery |
-| Không giữ source backup | Không thể khôi phục trạng thái trước cutover | Backup và restore rehearsal |
-| Bridge không test crash window | Forward thành công nhưng source ACK chưa rõ, tạo duplicate | Test bridge reconnect và idempotency |
-| DNS switch nhưng client connection cũ còn sống | Hai broker cùng nhận traffic | Explicit client rollout/fencing, kiểm tra connection inventory |
+| Testing only connect/send | Breaks selector, transaction, DLQ, or durable subscription semantics | Run contract matrix on both brokers |
+| Copying KahaDB into Artemis journal | Incompatible stores; target cannot read | Verified export/replay or bridges |
+| Letting both brokers accept writes to one queue | Duplicates and ordering races | Single-writer per partition |
+| Using `JMSMessageID` as migration key | ID changes on replay | Stable business ID/outbox |
+| Starting target consumers before target subscriptions exist | Offline subscribers can lose events | Provision durable subscriptions before producers |
+| Watching queue counts only | Misses in-flight, DLQ, expired, or business duplicates | ID manifests + delivery/ACK + DB reconciliation |
+| Flipping endpoints after target committed side effects | Source may reprocess same business events | R2 reconciliation/forward recovery |
+| Skipping source backups | Unable to recover pre-cutover state | Backups and restore rehearsals |
+| Untested bridge crash windows | Forwarded before source ACK resolved, creating duplicates | Test bridge reconnects and idempotency |
+| Switching DNS while legacy client connections stay alive | Both brokers process traffic | Explicit client rollouts/fencing, inspect connection inventories |
 
-## 17. Checklist chốt migration
+## 17. Migration Sign-Off Checklist
 
-- [ ] Destination map và message contract đã được review?
-- [ ] Client/protocol/provider-specific extension đã có compatibility decision?
-- [ ] Test corpus bao phủ headers, properties, selectors, transactions, DLQ, TTL, ordering và durable subscriptions?
-- [ ] Rehearsal chạy với version/config/capacity gần production?
-- [ ] Baseline SLO và rollback thresholds được chốt trước change window?
-- [ ] Source backup đã restore thử?
-- [ ] Pending, in-flight, scheduled, expired, DLQ và durable subscription backlog đã inventory?
-- [ ] Single-writer/fencing theo partition đã được kiểm tra?
-- [ ] Canary xác nhận cả broker ACK lẫn business effect?
-- [ ] Stable business ID, inbox/outbox và reconciliation hoạt động?
-- [ ] R0/R1/R2 rollback đã rehearsal, bao gồm replay và R2 compensation/forward recovery?
-- [ ] Decision owner, checkpoint, rollback window và RTO được ghi lại?
-- [ ] Source data được giữ tới khi migration được chấp nhận chính thức?
+- [ ] Destination maps and message contracts reviewed?
+- [ ] Compatibility decisions made for clients/protocols/provider extensions?
+- [ ] Test corpus covers headers, properties, selectors, transactions, DLQs, TTL, ordering, and durable subscriptions?
+- [ ] Rehearsals ran with production-like versions/configs/capacities?
+- [ ] Baseline SLOs and rollback thresholds locked prior to change window?
+- [ ] Source backups restore-tested?
+- [ ] Pending, in-flight, scheduled, expired, DLQ, and durable subscription backlogs inventoried?
+- [ ] Single-writer/fencing per partition verified?
+- [ ] Canary confirmed both broker ACKs and business effects?
+- [ ] Stable business IDs, inbox/outbox, and reconciliation active?
+- [ ] R0/R1/R2 rollbacks rehearsed, including replay and R2 compensation/forward recovery?
+- [ ] Decision owners, checkpoints, rollback window, and RTO documented?
+- [ ] Source data retained until migration receives formal sign-off?
 
-## 18. Kết luận
+## 18. Conclusion
 
-Chuyển lưu lượng giữa ActiveMQ Classic và Artemis cần được điều khiển bằng **contract test, rehearsal, inventory và business reconciliation**. JMS API giúp giữ một phần semantics portable, nhưng protocol, address/routing, durable subscription, redelivery, DLQ và management behavior vẫn có khác biệt provider. Không copy store giữa hai broker family; hãy drain, bridge hoặc export/replay bằng phương thức đã kiểm chứng.
+Shifting traffic between ActiveMQ Classic and Artemis must be governed by **contract tests, rehearsals, inventories, and business reconciliation**. The JMS API preserves part of portable semantics, yet protocol, address/routing, durable subscription, redelivery, DLQ, and management behaviors still differ across providers. Never copy stores across broker families; drain, bridge, or export/replay through verified mechanisms.
 
-Điểm rollback quan trọng nhất là thời điểm target bắt đầu commit business side effect. Trước đó, có thể freeze target, chuyển pending messages về source và đổi endpoint theo manifest. Sau đó, chỉ flip URL là không đủ: phải reconcile stable business IDs, dedupe, compensate hoặc forward-recover. Mỗi partition cần một owner duy nhất, mỗi message cần ID nghiệp vụ ổn định, và mỗi quyết định cutover phải có metrics cùng bằng chứng.
+The most critical rollback boundary is when the target begins committing business side effects. Prior to that, you can freeze the target, move pending messages back to the source, and revert endpoints per manifest. Afterward, flipping a URL is insufficient: you must reconcile stable business IDs, deduplicate, compensate, or forward-recover. Every partition needs one clear owner, every message needs a stable business ID, and every cutover decision must rest on metrics and evidence.
 
-Một migration chỉ nên được coi là ổn định khi target xử lý đúng contract dưới tải thực tế, backlog và side effect được đối soát, source đã được fence, backup/restore sẵn sàng và rollback window được đóng bằng quyết định có audit.
+A migration should only be considered stable once the target handles contracts accurately under real load, backlogs and side effects reconcile, the source is fenced, backup/restore is ready, and the rollback window is closed with an audited sign-off.

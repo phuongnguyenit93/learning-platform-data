@@ -1,34 +1,34 @@
-# Khái niệm controller và khác biệt nền tảng giữa cgroups v1 với v2
+# Controller Concepts and Fundamental Differences Between Cgroups v1 and v2
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Linux container dùng chung kernel với máy chủ. Namespaces tạo góc nhìn cô lập về process, network, mount, IPC, hostname và user; còn **control groups (cgroups)** tổ chức tiến trình thành các nhóm để kernel theo dõi và điều khiển việc sử dụng tài nguyên. Nhờ cgroups, hệ thống có thể giới hạn bộ nhớ, phân chia thời gian CPU, kiểm soát số lượng process và quản lý I/O cho từng workload.
+Linux containers share the kernel with the host machine. Namespaces create isolated views of processes, networking, mounts, IPC, hostnames, and users; meanwhile, **control groups (cgroups)** organize processes into groups so the kernel can monitor and control resource usage. Thanks to cgroups, a system can cap memory, partition CPU time, control process counts, and manage I/O for individual workloads.
 
-Trong cgroups, **controller** là thành phần của kernel cung cấp chính sách hoặc cơ chế theo dõi, giới hạn, phân bổ một loại tài nguyên hay một nhóm hành vi. Ví dụ, memory controller quản lý mức sử dụng bộ nhớ; CPU controller điều khiển mức phân bổ CPU; pids controller giới hạn số lượng process/task mà một nhóm có thể tạo.
+In cgroups, a **controller** is the kernel component that provides policies or mechanisms for tracking, limiting, or allocating a resource type or a set of behaviors. For instance, the memory controller manages memory usage; the CPU controller governs CPU allocation; the pids controller limits how many processes/tasks a group can create.
 
-Linux đã có hai thế hệ giao diện cgroups chính: v1 và v2. Cgroups v1 cho phép nhiều hierarchy riêng, mỗi hierarchy có thể gắn với một tập controller. Cgroups v2 chuyển sang một hierarchy thống nhất với mô hình phân cấp và quy tắc quản lý controller nhất quán hơn. Hiểu khác biệt này giúp người học đọc đúng file dưới /sys/fs/cgroup, hiểu cách container engine áp dụng giới hạn tài nguyên và xử lý sự cố trên các máy Linux khác nhau.
+Linux has two primary generations of cgroup interfaces: v1 and v2. Cgroups v1 allows multiple separate hierarchies, where each hierarchy can attach a set of controllers. Cgroups v2 moves to a single unified hierarchy with a more consistent hierarchical model and controller management rules. Understanding these differences helps learners read the right files under `/sys/fs/cgroup`, understand how container engines apply resource limits, and troubleshoot issues across different Linux machines.
 
-Bài học thuộc chương **Cơ chế cô lập bằng Linux namespaces và cgroups** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Isolation Mechanisms Using Linux Namespaces and Cgroups** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích cgroup, hierarchy, cgroup node và controller.
-- Phân biệt việc tổ chức tiến trình với việc controller thực thi chính sách tài nguyên.
-- Mô tả các controller thường gặp như cpu, memory, io, pids và cpuset.
-- So sánh kiến trúc nhiều hierarchy của cgroups v1 với unified hierarchy của v2.
-- Nhận diện các interface và file điều khiển thường gặp ở mỗi phiên bản.
-- Kiểm tra hệ thống đang dùng cgroups v1, v2 hay hybrid.
-- Giải thích cách container engine, systemd và Kubernetes sử dụng cgroups để quản lý workload.
+- Explain cgroups, hierarchies, cgroup nodes, and controllers.
+- Distinguish process organization from how controllers enforce resource policies.
+- Describe common controllers such as `cpu`, `memory`, `io`, `pids`, and `cpuset`.
+- Compare the multi-hierarchy architecture of cgroups v1 with the unified hierarchy of v2.
+- Recognize common interfaces and control files in each version.
+- Check whether a system uses cgroups v1, v2, or hybrid mode.
+- Explain how container engines, systemd, and Kubernetes use cgroups to manage workloads.
 
-## Cgroup, hierarchy và controller
+## Cgroups, Hierarchies, and Controllers
 
-### Cgroup là gì?
+### What Is a Cgroup?
 
-**Control group**, thường viết tắt là cgroup, là một nhóm tiến trình được kernel tổ chức dưới một cây phân cấp. Mỗi cgroup có thể nhận chính sách quản lý tài nguyên và có các cgroup con kế thừa hoặc chịu sự chi phối của giới hạn ở cấp cha.
+A **control group**, commonly abbreviated as cgroup, is a group of processes organized by the kernel in a hierarchical tree. Each cgroup can receive resource management policies and have child cgroups that inherit or are constrained by limits at parent levels.
 
-Cgroup không phải một container hoàn chỉnh. Nó không tự tạo filesystem riêng, network namespace hay hostname riêng. Cgroup tập trung vào việc tổ chức và kiểm soát việc sử dụng tài nguyên của các tiến trình. Một container thường kết hợp cgroups với namespaces, filesystem riêng, cấu hình mạng và các cơ chế bảo mật khác.
+A cgroup is not a complete container. It does not by itself create a separate filesystem, network namespace, or hostname. Cgroups focus on organizing and controlling resource consumption for processes. A container typically combines cgroups with namespaces, a dedicated filesystem, network configuration, and other security mechanisms.
 
-Ví dụ, một máy chủ có thể tổ chức workload thành cây:
+For example, a server may organize workloads into a tree:
 
     /
     ├── system.slice
@@ -43,126 +43,126 @@ Ví dụ, một máy chủ có thể tổ chức workload thành cây:
         ├── container-a.scope
         └── container-b.scope
 
-Đây là cách minh họa phổ biến khi systemd quản lý cgroups. Tên và vị trí thực tế phụ thuộc cấu hình systemd, engine và cách workload được khởi chạy. Mỗi node trong cây là một cgroup; tiến trình được gắn vào một node và chịu chính sách tại node đó cùng các giới hạn áp dụng từ tổ tiên.
+This illustrates a common layout when systemd manages cgroups. Actual names and locations depend on systemd configuration, the engine, and how workloads are launched. Each node in the tree is a cgroup; a process is attached to a node and is subject to policies at that node as well as limits applied by its ancestors.
 
-### Controller là gì?
+### What Is a Controller?
 
-**Controller** là phần chức năng của kernel gắn với cgroup để theo dõi hoặc điều khiển một loại tài nguyên. Controller cung cấp các file interface trong cgroup filesystem. Người quản trị hoặc phần mềm quản lý ghi cấu hình vào những file này và đọc số liệu từ chúng.
+A **controller** is the kernel functionality attached to a cgroup to track or control a resource type. Controllers expose interface files in the cgroup filesystem. Administrators or management software write settings to these files and read metrics from them.
 
-Có thể hiểu mối quan hệ như sau:
+The relationship can be understood as follows:
 
-- **Cgroup core** cung cấp cấu trúc nhóm, hierarchy, quan hệ cha-con và cơ chế gắn tiến trình.
-- **Controller** thực thi chính sách cho một loại tài nguyên hoặc hành vi, chẳng hạn CPU, memory, I/O hay số process.
-- **Cgroup filesystem** hiển thị các file để phần mềm cấu hình và quan sát.
-- **Container engine hoặc system manager** tạo cgroup, gắn tiến trình vào nhóm và thiết lập giá trị controller theo yêu cầu của workload.
+- **Cgroup core** provides group structure, hierarchies, parent-child relationships, and process attachment mechanics.
+- **Controllers** enforce policies for a resource type or behavior, such as CPU, memory, I/O, or process count.
+- **Cgroup filesystem** exposes files for software to configure and observe.
+- **Container engine or system manager** creates cgroups, attaches processes to groups, and writes controller values per workload requirements.
 
-Controller không phải một container, cũng không phải một tiến trình daemon độc lập. Nó là chức năng kernel được cung cấp thông qua cgroup subsystem.
+A controller is neither a container nor an independent daemon process. It is kernel functionality exposed through the cgroup subsystem.
 
-### Các controller thường gặp
+### Common Controllers
 
-| Controller | Tài nguyên hoặc hành vi | Ví dụ khả năng quản lý |
+| Controller | Resource or Behavior | Example Management Capabilities |
 |---|---|---|
-| cpu | Thời gian CPU và phân bổ CPU tương đối | Đặt quota, period hoặc weight |
-| cpuset | CPU và NUMA node được phép sử dụng | Giới hạn workload vào một tập CPU |
-| memory | Bộ nhớ | Theo dõi mức dùng, đặt ngưỡng và giới hạn bộ nhớ |
-| io | I/O của block device | Giới hạn hoặc phân bổ băng thông và IOPS theo thiết bị |
-| pids | Số lượng process/task | Đặt giới hạn số process trong nhóm |
-| hugetlb | Huge pages | Giới hạn mức dùng huge pages theo kích thước |
-| rdma | Tài nguyên RDMA | Theo dõi hoặc giới hạn tài nguyên RDMA được hỗ trợ |
-| devices (v1) | Quyền truy cập thiết bị | Cho phép hoặc từ chối loại thiết bị theo quy tắc |
-| freezer (v1) | Trạng thái đóng băng task | Đóng băng hoặc tiếp tục nhóm task |
+| `cpu` | CPU time and relative CPU allocation | Set quota, period, or weight |
+| `cpuset` | Allowed CPUs and NUMA nodes | Pin workloads to a subset of CPUs |
+| `memory` | Memory | Track usage, set thresholds and memory limits |
+| `io` | Block device I/O | Limit or allocate bandwidth and IOPS per device |
+| `pids` | Number of processes/tasks | Cap the number of processes in a group |
+| `hugetlb` | Huge pages | Limit huge page consumption by page size |
+| `rdma` | RDMA resources | Track or limit supported RDMA resources |
+| `devices` (v1) | Device access permissions | Allow or deny device types by rule |
+| `freezer` (v1) | Task freeze state | Freeze or resume a group of tasks |
 
-Tên controller, file interface và mức hỗ trợ tùy phiên bản kernel. Cgroups v2 không giữ nguyên mọi controller và mọi file của v1. Ví dụ, controller devices riêng biệt của v1 không xuất hiện như một controller file thông thường trong v2; các hệ thống hiện đại có thể dùng cơ chế BPF gắn với cgroup để kiểm soát truy cập thiết bị.
+Controller names, interface files, and support levels depend on the kernel version. Cgroups v2 does not preserve every controller or file from v1 verbatim. For example, v1's standalone `devices` controller does not appear as a regular controller file in v2; modern systems may use cgroup-attached BPF mechanisms to control device access.
 
-### Controller và giới hạn tài nguyên ở cấp cha-con
+### Controllers and Parent-Child Resource Limits
 
-Cgroups tổ chức thành cây nên chính sách tài nguyên có tính phân cấp. Một cgroup con chịu giới hạn của chính nó và của các tổ tiên. Nếu nhóm cha chỉ được dùng một phần CPU hoặc bộ nhớ, tổng mức dùng của các nhóm con không thể vượt quá giới hạn áp dụng ở cấp cha.
+Cgroups are organized as trees, so resource policies are hierarchical. A child cgroup is bound by both its own limits and those of its ancestors. If a parent group is only permitted a portion of CPU or memory, total usage across its child groups cannot exceed the limit enforced at the parent level.
 
-Ví dụ:
+Example:
 
     workload.slice
-    CPU quota: tổng cộng tối đa 2 CPU
+    CPU quota: total maximum 2 CPUs
     |
     +-- api.service
-    |   CPU quota: tối đa 1.5 CPU
+    |   CPU quota: maximum 1.5 CPUs
     |
     +-- worker.service
-        CPU quota: tối đa 1 CPU
+        CPU quota: maximum 1 CPU
 
-Hai cgroup con có thể có tổng quota khai báo lớn hơn giới hạn cha, nhưng khi chạy đồng thời, mức tiêu thụ thực tế vẫn chịu giới hạn của cgroup cha. Cách phân chia và cơ chế kế thừa cụ thể tùy controller.
+Two child cgroups can declare quotas whose sum exceeds the parent limit, yet when running concurrently, actual consumption remains capped by the parent cgroup. Exact distribution and inheritance behavior depend on the controller.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Limit/quota** đặt trần sử dụng tài nguyên. Ví dụ memory.max giới hạn bộ nhớ tối đa của cgroup trong v2.
-- **Weight/share** xác định tỷ lệ ưu tiên tương đối khi nhiều nhóm cạnh tranh tài nguyên. Weight không phải mức CPU tối thiểu được bảo đảm và cũng không phải quota cứng.
+- **Limit/quota** places a ceiling on resource consumption. For instance, `memory.max` limits maximum cgroup memory in v2.
+- **Weight/share** determines relative priority ratios when multiple groups contend for resources. Weight is neither a guaranteed minimum CPU amount nor a hard quota.
 
-## Các controller quan trọng trong thực hành
+## Key Controllers in Practice
 
-### CPU controller
+### CPU Controller
 
-CPU controller giúp kiểm soát lượng thời gian CPU mà nhóm có thể sử dụng hoặc trọng số tương đối khi cạnh tranh CPU.
+The CPU controller governs the amount of CPU time a group can consume or its relative weight during CPU contention.
 
-Trong cgroups v2, file cpu.max có hai giá trị: quota và period, tính bằng microsecond. Ví dụ:
+In cgroups v2, the `cpu.max` file has two values: quota and period, measured in microseconds. Example:
 
     50000 100000
 
-Cấu hình này cho phép nhóm sử dụng tối đa 50.000 microsecond trong mỗi chu kỳ 100.000 microsecond, tương đương quota 0,5 CPU theo cách tính tổng thời gian CPU. Giá trị max thay cho quota biểu thị không đặt quota cứng.
+This configuration permits the group to use at most 50,000 microseconds in every 100,000-microsecond period, equivalent to a 0.5 CPU quota measured in total CPU time. The value `max` in place of a quota indicates no hard quota is set.
 
-File cpu.weight điều khiển mức ưu tiên tương đối của nhóm trong các tình huống tranh chấp CPU. Khi các nhóm có weight khác nhau cùng cạnh tranh CPU, scheduler phân phối thời gian theo trọng số; nếu không có tranh chấp thì weight không tự tạo giới hạn cứng.
+The `cpu.weight` file governs a group's relative priority during CPU contention. When groups with different weights compete for CPU, the scheduler distributes time proportionally by weight; when there is no contention, weight alone imposes no hard limit.
 
-Ở cgroups v1, CPU controller thường dùng các file như cpu.cfs_quota_us, cpu.cfs_period_us và cpu.shares. Tên và ý nghĩa có nét tương ứng nhưng không nên sao chép giá trị hoặc script giữa v1 và v2 mà không chuyển đổi.
+In cgroups v1, the CPU controller typically uses files such as `cpu.cfs_quota_us`, `cpu.cfs_period_us`, and `cpu.shares`. Names and meanings correspond conceptually, yet values or scripts should not be copied between v1 and v2 without conversion.
 
-### Memory controller
+### Memory Controller
 
-Memory controller theo dõi và giới hạn bộ nhớ mà các task trong cgroup sử dụng. Tùy phiên bản, phạm vi accounting có thể bao gồm anonymous memory, page cache và các loại bộ nhớ kernel được hỗ trợ.
+The memory controller tracks and limits memory used by tasks in a cgroup. Depending on the version, accounting scope can include anonymous memory, page cache, and supported kernel memory allocations.
 
-Trong cgroups v2, các file thường gặp gồm:
+In cgroups v2, common files include:
 
-- memory.current: mức bộ nhớ hiện tại được tính cho cgroup.
-- memory.max: giới hạn tối đa; max có nghĩa không đặt giới hạn cứng tại file này.
-- memory.high: ngưỡng áp lực, khi vượt qua kernel có thể tăng reclaim và làm tiến trình chậm lại.
-- memory.events: bộ đếm sự kiện như high, max, oom và oom_kill.
-- memory.swap.max: giới hạn swap được tính cho cgroup nếu hệ thống hỗ trợ.
+- `memory.current`: current memory charged to the cgroup.
+- `memory.max`: maximum limit; `max` means no hard limit is set in this file.
+- `memory.high`: pressure threshold; when exceeded, the kernel may increase reclaim and slow processes down.
+- `memory.events`: event counters such as `high`, `max`, `oom`, and `oom_kill`.
+- `memory.swap.max`: swap limit charged to the cgroup if supported by the system.
 
-memory.high và memory.max có vai trò khác nhau. memory.high là ngưỡng điều tiết, thường khiến tiến trình chịu áp lực reclaim; memory.max là giới hạn cứng hơn và khi không thể thu hồi đủ bộ nhớ, hệ thống có thể kích hoạt cơ chế OOM trong phạm vi liên quan.
+`memory.high` and `memory.max` play distinct roles. `memory.high` is a throttling threshold that typically subjects processes to reclaim pressure; `memory.max` is a harder ceiling, and when sufficient memory cannot be reclaimed, the system may trigger OOM handling within the relevant scope.
 
-Trong cgroups v1, các file phổ biến có tên như memory.limit_in_bytes, memory.usage_in_bytes và memory.failcnt. Không nên giả định những file này tồn tại trên máy đang dùng cgroups v2.
+In cgroups v1, common files are named `memory.limit_in_bytes`, `memory.usage_in_bytes`, and `memory.failcnt`. Do not assume these files exist on a machine running cgroups v2.
 
-### I/O controller
+### I/O Controller
 
-I/O controller quản lý hoạt động đọc/ghi đối với thiết bị block. Trong v2, controller có tên io và thường cung cấp các file như io.stat, io.max và io.weight.
+The I/O controller manages read/write operations against block devices. In v2, the controller is named `io` and typically provides files such as `io.stat`, `io.max`, and `io.weight`.
 
-- io.stat cung cấp số liệu I/O theo thiết bị.
-- io.max cho phép đặt giới hạn theo thiết bị, chẳng hạn giới hạn bytes per second hoặc IOPS.
-- io.weight điều chỉnh tỷ trọng tương đối khi các nhóm cạnh tranh tài nguyên I/O, tùy thiết bị và scheduler.
+- `io.stat` provides per-device I/O metrics.
+- `io.max` lets you set per-device limits, such as bytes per second or IOPS.
+- `io.weight` adjusts relative share when groups contend for I/O resources, depending on the device and scheduler.
 
-Trong v1, controller tương ứng thường được gọi là blkio và có các file như blkio.throttle.read_bps_device, blkio.throttle.write_bps_device hoặc blkio.weight.
+In v1, the corresponding controller is normally called `blkio` with files such as `blkio.throttle.read_bps_device`, `blkio.throttle.write_bps_device`, or `blkio.weight`.
 
-Khả năng áp dụng giới hạn I/O phụ thuộc loại thiết bị, filesystem, kernel và tầng lưu trữ bên dưới. Một container dùng overlay filesystem hoặc volume qua network filesystem có thể có đường đi I/O phức tạp hơn một block device trực tiếp.
+Whether I/O limits take effect depends on device type, filesystem, kernel, and underlying storage layers. A container using an overlay filesystem or a volume backed by a network filesystem may have a more complex I/O path than a direct block device.
 
-### PIDs controller
+### PIDs Controller
 
-PIDs controller giới hạn số lượng process/task mà một cgroup có thể tạo hoặc chứa. Nó giúp ngăn workload tạo quá nhiều tiến trình và làm cạn tài nguyên hệ thống.
+The PIDs controller caps the number of processes/tasks a cgroup can create or contain. It helps prevent a workload from spawning too many processes and exhausting system resources.
 
-Trong v2, file pids.max đặt giới hạn và pids.current cho biết số hiện tại. Giá trị max không giới hạn nếu controller hỗ trợ và file được đặt như vậy. Khi đạt giới hạn, thao tác tạo task mới có thể thất bại với lỗi tương ứng.
+In v2, `pids.max` sets the limit and `pids.current` reports the current count. The value `max` imposes no cap if the controller supports it and the file is configured accordingly. When the limit is reached, creating new tasks can fail with an error.
 
-Trong v1, controller pids cũng cung cấp các file pids.max và pids.current. Đây là một trong những interface khá tương đồng giữa hai phiên bản.
+In v1, the `pids` controller also provides `pids.max` and `pids.current`. This is one of the most similar interfaces between the two versions.
 
-### Cpuset controller
+### Cpuset Controller
 
-Cpuset controller giới hạn CPU và NUMA memory node mà task được phép chạy hoặc cấp phát. Nó hữu ích trong các hệ thống cần kiểm soát locality, hiệu năng hoặc phân vùng CPU.
+The `cpuset` controller restricts which CPUs and NUMA memory nodes tasks are permitted to run on or allocate from. It is useful on systems requiring control over locality, performance, or CPU partitioning.
 
-Trong v2, các file thường gặp gồm cpuset.cpus, cpuset.cpus.effective, cpuset.mems và cpuset.mems.effective. Các file effective cho biết tập tài nguyên thực tế được áp dụng sau khi xét giới hạn từ tổ tiên và cấu hình hệ thống.
+In v2, common files include `cpuset.cpus`, `cpuset.cpus.effective`, `cpuset.mems`, and `cpuset.mems.effective`. The `effective` files indicate the actual resource set enforced after accounting for ancestor limits and system configuration.
 
-Cpuset cần cấu hình cẩn thận: nếu không có CPU hoặc memory node hợp lệ trong tập được phép, task có thể không chạy hoặc cấp phát bộ nhớ như mong muốn. Trên hệ thống có NUMA, việc chọn CPU và memory node không phù hợp có thể làm tăng độ trễ truy cập bộ nhớ.
+`cpuset` requires careful configuration: if no valid CPU or memory node exists in the permitted set, tasks may fail to run or allocate memory as intended. On NUMA systems, mismatched CPU and memory node selections can increase memory access latency.
 
-## Cgroups v1: nhiều hierarchy theo controller
+## Cgroups v1: Multiple Hierarchies per Controller
 
-Cgroups v1 là thiết kế ban đầu của Linux control groups. Đặc trưng nền tảng của v1 là **nhiều hierarchy riêng biệt**, và mỗi hierarchy có thể gắn với một hoặc nhiều controller.
+Cgroups v1 was the original design of Linux control groups. A fundamental characteristic of v1 is **multiple separate hierarchies**, where each hierarchy can attach one or more controllers.
 
-Ví dụ, hệ thống có thể mount controller CPU ở /sys/fs/cgroup/cpu, memory ở /sys/fs/cgroup/memory và pids ở /sys/fs/cgroup/pids. Một tiến trình có thể thuộc một cgroup trong hierarchy CPU và một cgroup khác trong hierarchy memory.
+For example, a system might mount the CPU controller at `/sys/fs/cgroup/cpu`, memory at `/sys/fs/cgroup/memory`, and pids at `/sys/fs/cgroup/pids`. A single process can belong to one cgroup in the CPU hierarchy and a different cgroup in the memory hierarchy.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
     /sys/fs/cgroup/
     |
@@ -178,42 +178,42 @@ Sơ đồ minh họa:
         +-- service-a/
         +-- service-b/
 
-Cách bố trí thực tế phụ thuộc các controller được mount và cách hệ thống quản lý chúng. Các controller có thể được ghép chung vào một hierarchy, nhưng không thể gắn cùng một controller vào nhiều hierarchy khác nhau tại cùng thời điểm. Điều này khiến việc phối hợp các controller và quản lý cây nhóm phức tạp hơn.
+Actual layout depends on mounted controllers and how the system manages them. Controllers can be co-mounted into a single hierarchy, yet the same controller cannot be attached to multiple distinct hierarchies simultaneously. This makes coordinating controllers and managing group trees more complex.
 
-### Đặc điểm của v1
+### Characteristics of v1
 
-- Mỗi controller hoặc nhóm controller có thể có hierarchy riêng.
-- Một tiến trình có thể thuộc các cgroup khác nhau ở các hierarchy khác nhau.
-- Nhiều controller có bộ file và quy tắc riêng, nên công cụ quản lý phải xử lý nhiều đường dẫn.
-- Cách đặt tên và ý nghĩa một số file có thể khác nhau giữa controller.
-- Hỗ trợ cgroup namespaces và controller thay đổi theo phiên bản kernel.
-- Một số controller có tính năng riêng của v1 không được chuyển nguyên trạng sang v2.
+- Each controller or group of controllers can have its own hierarchy.
+- One process can reside in different cgroups across different hierarchies.
+- Many controllers have their own file sets and rules, forcing management tools to handle multiple paths.
+- File naming and semantics can differ across controllers.
+- Support for cgroup namespaces and controllers varies by kernel version.
+- Some v1-specific controller features were not carried over unchanged into v2.
 
-Cgroups v1 đã được sử dụng rộng rãi trong nhiều năm và vẫn có thể gặp trên hệ thống cũ hoặc hệ thống được cấu hình tương thích. Người vận hành cần nhận biết v1 để đọc đúng đường dẫn và không áp dụng lệnh dành cho v2.
+Cgroups v1 was widely used for years and can still be encountered on legacy systems or compatibility setups. Operators need to recognize v1 so they read the right paths and avoid applying v2 commands.
 
-### Xem thông tin v1
+### Inspecting v1 Information
 
-File /proc/cgroups liệt kê các controller kernel biết đến, số hierarchy và số cgroup liên quan. Cột enabled cho biết controller có được bật hay không; thông tin này không tự nó cho biết mọi controller đã được mount ở đâu.
+The `/proc/cgroups` file lists controllers known to the kernel, their hierarchy numbers, and associated cgroup counts. The `enabled` column indicates whether a controller is enabled; this alone does not tell you where every controller is mounted.
 
-File /proc/self/cgroup cho biết tiến trình hiện tại thuộc cgroup nào theo từng hierarchy:
+The `/proc/self/cgroup` file shows which cgroup the current process belongs to per hierarchy:
 
     cat /proc/cgroups
     cat /proc/self/cgroup
     mount | grep cgroup
 
-Một dòng /proc/self/cgroup có dạng:
+A line in `/proc/self/cgroup` looks like:
 
     5:memory:/system.slice/example.service
 
-Trong ví dụ, số hierarchy là 5, controller là memory và đường dẫn cgroup của tiến trình là /system.slice/example.service. Dạng hiển thị thực tế phụ thuộc phiên bản và cấu hình.
+In this example, the hierarchy ID is 5, the controller is `memory`, and the process's cgroup path is `/system.slice/example.service`. Actual output format depends on version and configuration.
 
-## Cgroups v2: unified hierarchy
+## Cgroups v2: Unified Hierarchy
 
-Cgroups v2 được thiết kế để giải quyết nhiều bất nhất của v1 bằng cách dùng **một hierarchy thống nhất**. Các controller được tổ chức trong cùng cây cgroup và được bật/tắt cho các nhánh con thông qua interface thống nhất.
+Cgroups v2 was designed to address many inconsistencies in v1 by using **a single unified hierarchy**. Controllers are organized in the same cgroup tree and enabled/disabled for child branches through a unified interface.
 
-Trên hệ thống dùng v2, cgroup filesystem thường được mount tại /sys/fs/cgroup với filesystem type cgroup2.
+On systems using v2, the cgroup filesystem is usually mounted at `/sys/fs/cgroup` with filesystem type `cgroup2`.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
     /sys/fs/cgroup/                 (unified hierarchy)
     |
@@ -228,126 +228,126 @@ Sơ đồ minh họa:
         +-- container-a.scope/
         +-- container-b.scope/
 
-Các controller có thể được bật cho một nhánh con trong hierarchy thống nhất. Một tiến trình có một vị trí cgroup thống nhất trong cây này, thay vì có vị trí khác nhau trong nhiều hierarchy controller như v1.
+Controllers can be enabled for a child branch inside the unified hierarchy. A process has one unified cgroup position in this tree, rather than separate positions across multiple controller hierarchies as in v1.
 
-### Đặc điểm nền tảng của v2
+### Fundamental Characteristics of v2
 
-- Dùng một unified hierarchy cho các controller được hỗ trợ.
-- Controller được bật cho cgroup con thông qua file cgroup.subtree_control của cgroup cha.
-- Các controller chỉ xuất hiện ở một nhánh khi được hỗ trợ và đã được bật từ cấp cha phù hợp.
-- Interface được chuẩn hóa hơn, với các tên file như cpu.max, memory.max và io.max.
-- Có quy tắc phân cấp rõ ràng hơn, gồm quy tắc no-internal-process đối với domain controller.
-- Một số chức năng v1 được thay bằng cơ chế khác hoặc không có interface tương đương trực tiếp.
+- Uses a single unified hierarchy for supported controllers.
+- Controllers are enabled for child cgroups via the parent cgroup's `cgroup.subtree_control` file.
+- Controllers appear in a branch only when supported and enabled from the appropriate parent level.
+- Interfaces are more standardized, with file names like `cpu.max`, `memory.max`, and `io.max`.
+- Has clearer hierarchical rules, including the `no-internal-process` rule for domain controllers.
+- Some v1 features are replaced by different mechanisms or lack a direct equivalent interface.
 
-### Controller availability và subtree control
+### Controller Availability and Subtree Control
 
-Trong v2, file cgroup.controllers liệt kê các controller có sẵn để cgroup hiện tại bật cho các cgroup con. File cgroup.subtree_control thể hiện các controller đã được bật cho subtree bên dưới.
+In v2, `cgroup.controllers` lists the controllers available for the current cgroup to enable for its child cgroups. `cgroup.subtree_control` shows the controllers already enabled for the subtree underneath.
 
-Ví dụ, tại một cgroup cha được phép quản lý:
+For example, inside a parent cgroup permitted to manage children:
 
     cat cgroup.controllers
     cat cgroup.subtree_control
 
-Nếu controller memory có trong cgroup.controllers, người quản lý có thể bật cho các cgroup con bằng thao tác ghi +memory vào cgroup.subtree_control, nếu quyền và điều kiện hierarchy cho phép.
+If the `memory` controller appears in `cgroup.controllers`, a manager can enable it for child cgroups by writing `+memory` to `cgroup.subtree_control`, provided permissions and hierarchy rules allow it.
 
-Việc bật controller tại cha làm cho interface controller tương ứng có thể xuất hiện ở các cgroup con. Cần hiểu chiều tác động: controller được bật trong subtree_control của cgroup cha để quản lý các cgroup con, chứ không phải cứ ghi vào file tại một cgroup bất kỳ là controller tự xuất hiện cho mọi nơi.
+Enabling a controller at the parent makes the corresponding controller interface files appear in child cgroups. Understand the direction of effect: controllers are enabled in `subtree_control` of the parent cgroup to govern child cgroups, rather than writing to an arbitrary cgroup causing controllers to appear everywhere.
 
-Không nên thử bật controller trực tiếp ở root của host hoặc thay đổi hierarchy do systemd/container runtime quản lý trên máy dùng chung. Hãy sử dụng subtree được systemd delegate hoặc một VM lab riêng.
+Do not attempt to enable controllers directly at the host's root or modify hierarchies managed by systemd/container runtimes on shared machines. Use a subtree delegated by systemd or a separate lab VM.
 
-### Quy tắc no-internal-process
+### The No-Internal-Process Rule
 
-Một khác biệt quan trọng của cgroups v2 là quy tắc **no-internal-process** đối với domain controllers. Khi một cgroup trung gian bật domain controllers để phân phối tài nguyên cho các cgroup con, cgroup đó không được đồng thời chứa tiến trình trực tiếp. Các tiến trình cần được đặt trong các cgroup lá phù hợp.
+An important difference in cgroups v2 is the **no-internal-process** rule for domain controllers. When an intermediate cgroup enables domain controllers to distribute resources to child cgroups, that cgroup cannot simultaneously contain processes directly. Processes must be placed in appropriate leaf cgroups.
 
-Ví dụ:
+Example:
 
-    workload.slice/          (cgroup cha, phân phối controller)
+    workload.slice/          (parent cgroup distributing controllers)
     |
-    +-- api/                 (cgroup con chứa tiến trình API)
+    +-- api/                 (child cgroup containing API processes)
     |
-    +-- worker/              (cgroup con chứa tiến trình worker)
+    +-- worker/              (child cgroup containing worker processes)
 
-Cách tổ chức này làm rõ việc phân bổ tài nguyên từ cha xuống các nhóm con và tránh tình trạng tiến trình nằm trực tiếp ở cgroup cha cạnh tranh với các cgroup con theo cách khó kiểm soát.
+This structure clarifies resource distribution from parent to child groups and prevents processes sitting directly in a parent cgroup from competing with child cgroups in hard-to-control ways.
 
-Quy tắc này có ngoại lệ và biến thể đối với root cgroup, threaded subtree và một số controller. Khi thiết kế hệ thống thực tế, cần tuân theo tài liệu kernel về domain cgroup, threaded cgroup và các điều kiện bật controller.
+This rule has exceptions and variations for the root cgroup, threaded subtrees, and certain controllers. When designing real systems, follow kernel documentation regarding domain cgroups, threaded cgroups, and controller enablement conditions.
 
-## So sánh nền tảng giữa cgroups v1 và v2
+## Fundamental Comparison Between Cgroups v1 and v2
 
-| Tiêu chí | Cgroups v1 | Cgroups v2 |
+| Criterion | Cgroups v1 | Cgroups v2 |
 |---|---|---|
-| Cấu trúc hierarchy | Nhiều hierarchy riêng theo controller hoặc nhóm controller | Một unified hierarchy |
-| Vị trí tiến trình | Có thể ở các cgroup khác nhau trên từng hierarchy | Một vị trí trong cây thống nhất |
-| Bật controller | Gắn controller vào hierarchy qua mount/configuration | Bật controller cho nhánh con qua cgroup.subtree_control |
-| Giao diện file | Nhiều tên file và quy ước riêng theo controller | Giao diện thống nhất hơn, ví dụ cpu.max, memory.max, io.max |
-| Phân cấp | Hành vi và quy tắc có thể khác nhau giữa controller | Mô hình phân cấp nhất quán hơn |
-| Tiến trình ở cgroup cha | Không có quy tắc no-internal-process chung như v2 | Domain cgroup trung gian bật controller cho con phải tuân theo no-internal-process |
-| CPU | cpu.cfs_quota_us, cpu.cfs_period_us, cpu.shares | cpu.max, cpu.weight |
-| Memory | memory.limit_in_bytes, memory.usage_in_bytes | memory.max, memory.current, memory.high |
-| I/O | blkio controller và các file blkio.* | io controller với io.max, io.weight, io.stat |
-| Devices | Có devices controller riêng | Không có controller devices riêng dạng v1; có thể dùng cgroup BPF |
-| Thống kê và sự kiện | Tên file, cách accounting phụ thuộc controller | Interface sự kiện và thống kê nhất quán hơn ở nhiều controller |
-| Tương thích | Gặp trên hệ thống cũ và cấu hình legacy | Phổ biến trên các bản phân phối Linux hiện đại |
+| Hierarchy structure | Multiple separate hierarchies per controller or controller group | One unified hierarchy |
+| Process location | Can sit in different cgroups across different hierarchies | One position in the unified tree |
+| Enabling controllers | Attach controllers to hierarchies via mount/configuration | Enable controllers for child branches via `cgroup.subtree_control` |
+| File interface | Many controller-specific file names and conventions | More uniform interface, such as `cpu.max`, `memory.max`, `io.max` |
+| Hierarchy behavior | Behavior and rules can differ across controllers | More consistent hierarchical model |
+| Processes in parent cgroups | No general `no-internal-process` rule like v2 | Intermediate domain cgroups enabling controllers for children must follow `no-internal-process` |
+| CPU | `cpu.cfs_quota_us`, `cpu.cfs_period_us`, `cpu.shares` | `cpu.max`, `cpu.weight` |
+| Memory | `memory.limit_in_bytes`, `memory.usage_in_bytes` | `memory.max`, `memory.current`, `memory.high` |
+| I/O | `blkio` controller and `blkio.*` files | `io` controller with `io.max`, `io.weight`, `io.stat` |
+| Devices | Dedicated `devices` controller | No v1-style dedicated `devices` controller; cgroup BPF can be used |
+| Stats and events | File names and accounting depend on controller | More consistent event and stats interfaces across many controllers |
+| Compatibility | Encountered on older systems and legacy configs | Standard on modern Linux distributions |
 
-V2 không đơn giản chỉ đổi tên file của v1. Nó thay đổi mô hình hierarchy, cách bật controller, quy tắc phân cấp và một số semantics. Công cụ quản lý cần nhận biết phiên bản trước khi ghi cấu hình.
+V2 is not simply a renaming of v1 files. It changes the hierarchy model, controller enablement, hierarchical rules, and certain semantics. Management tools must detect the version before writing configuration.
 
-### Tại sao v2 được thiết kế?
+### Why Was v2 Designed?
 
-Nhiều hierarchy độc lập của v1 làm phức tạp việc quản lý một workload như một đơn vị. Ví dụ, một container có thể nằm ở cgroup A trong hierarchy CPU nhưng ở cgroup B trong hierarchy memory. Khi muốn tạo, di chuyển hoặc xóa workload, phần mềm quản lý phải đồng bộ nhiều cây khác nhau.
+The multiple independent hierarchies of v1 complicated managing a workload as a single unit. For instance, a container could sit in cgroup A in the CPU hierarchy while sitting in cgroup B in the memory hierarchy. To create, move, or remove a workload, management software had to synchronize multiple separate trees.
 
-V2 thống nhất vị trí của workload và cách controller được phân phối xuống nhánh con. Điều này giúp system manager và container runtime quản lý tài nguyên theo một cấu trúc chung, giảm bất nhất giữa controller và hỗ trợ các semantics nhất quán hơn.
+V2 unifies a workload's position and how controllers are distributed down child branches. This lets system managers and container runtimes manage resources under one common structure, reduces cross-controller inconsistencies, and supports more consistent semantics.
 
-V2 cũng tạo nền tảng cho các interface mới như memory.high, memory.events và io.max. Những interface này hỗ trợ kiểm soát áp lực tài nguyên và quan sát hành vi workload rõ ràng hơn.
+V2 also lays the groundwork for newer interfaces such as `memory.high`, `memory.events`, and `io.max`. These interfaces support clearer control over resource pressure and workload observability.
 
-### V1 và v2 có thể cùng tồn tại không?
+### Can v1 and v2 Coexist?
 
-Có. Một số hệ thống dùng chế độ hybrid, trong đó một phần controller vẫn được gắn ở hierarchy v1 còn các controller khác dùng unified hierarchy v2. Các hệ thống hiện đại thường ưu tiên unified v2, nhưng cấu hình thực tế phụ thuộc kernel, bản phân phối, tham số boot và phần mềm quản lý.
+Yes. Some systems run in hybrid mode, where part of the controllers remain attached to v1 hierarchies while other controllers use the v2 unified hierarchy. Modern systems typically prefer unified v2, though actual setup depends on the kernel, distribution, boot parameters, and management software.
 
-Không nên kết luận phiên bản cgroups chỉ dựa trên việc thấy một thư mục tên cpu hoặc memory. Hãy kiểm tra filesystem type, mount information và các file controller.
+Do not conclude the cgroups version merely by seeing a directory named `cpu` or `memory`. Check the filesystem type, mount information, and controller files.
 
-## Nhận diện phiên bản cgroups trên Linux
+## Identifying the Cgroups Version on Linux
 
-### Kiểm tra filesystem type
+### Checking the Filesystem Type
 
-Lệnh sau cho biết filesystem đang được mount tại /sys/fs/cgroup:
+The following command shows the filesystem mounted at `/sys/fs/cgroup`:
 
     stat -fc %T /sys/fs/cgroup
 
-Kết quả thường gặp:
+Common results:
 
-- cgroup2fs: hierarchy unified cgroups v2 được mount tại đường dẫn đó.
-- tmpfs: có thể là mount gốc của bố cục cgroups v1 hoặc hybrid; cần kiểm tra các mount con.
+- `cgroup2fs`: the unified cgroups v2 hierarchy is mounted at that path.
+- `tmpfs`: may be the root mount of a cgroups v1 or hybrid layout; inspect sub-mounts.
 
-Có thể dùng thêm:
+You can also run:
 
     findmnt -t cgroup,cgroup2
     mount | grep cgroup
 
-Nếu thấy nhiều mount với filesystem type cgroup và các controller như cpu, memory, blkio, đó thường là bố cục v1. Nếu thấy một mount cgroup2 tại /sys/fs/cgroup, đó là unified hierarchy v2.
+If you see multiple mounts of filesystem type `cgroup` with controllers such as `cpu`, `memory`, and `blkio`, that is normally a v1 layout. If you see a single `cgroup2` mount at `/sys/fs/cgroup`, that is a unified v2 hierarchy.
 
-### Kiểm tra controller và vị trí tiến trình
+### Checking Controllers and Process Location
 
-Trên v2:
+On v2:
 
     cat /sys/fs/cgroup/cgroup.controllers
     cat /sys/fs/cgroup/cgroup.subtree_control
     cat /proc/self/cgroup
 
-Trên v1:
+On v1:
 
     cat /proc/cgroups
     cat /proc/self/cgroup
     findmnt -t cgroup
 
-Một tiến trình trong cgroups v2 thường có dòng /proc/self/cgroup dạng:
+A process under cgroups v2 typically has a `/proc/self/cgroup` line like:
 
     0::/user.slice/user-1000.slice/session-2.scope
 
-Tiền tố 0:: biểu thị unified hierarchy. Với v1, tiến trình thường có nhiều dòng, mỗi dòng tương ứng một hierarchy hoặc nhóm controller.
+The `0::` prefix indicates the unified hierarchy. Under v1, a process typically has multiple lines, one per hierarchy or controller group.
 
-Các lệnh đọc này chỉ quan sát trạng thái. Để thay đổi giới hạn, cần quyền ghi vào cgroup tương ứng và phải hiểu controller đang được quản lý bởi systemd, runtime hay một công cụ khác.
+These read commands only inspect state. Modifying limits requires write permissions on the relevant cgroup and understanding whether controllers are managed by systemd, a runtime, or another tool.
 
-## Ví dụ interface cgroups v2
+## Example Cgroups v2 Interfaces
 
-Ví dụ dưới đây minh họa các file thường gặp trong một cgroup con đã được controller bật từ cha:
+The example below illustrates common files in a child cgroup whose controllers were enabled from its parent:
 
     /sys/fs/cgroup/lab/
     ├── cgroup.procs
@@ -362,59 +362,59 @@ Ví dụ dưới đây minh họa các file thường gặp trong một cgroup c
     ├── pids.current
     └── pids.max
 
-Không phải mọi file đều xuất hiện ở mọi node. File controller chỉ có khi controller được hỗ trợ và đã được bật đúng cách trong hierarchy. Một số file chỉ xuất hiện ở cgroup cha để điều khiển subtree, số khác dùng để cấu hình hoặc đọc số liệu tại cgroup hiện tại.
+Not every file appears at every node. Controller files appear only when the controller is supported and properly enabled in the hierarchy. Some files appear only at parent cgroups to control subtrees, while others configure or report metrics at the current cgroup.
 
-### CPU quota
+### CPU Quota
 
-Giả sử cgroup được phép dùng tối đa 0,5 CPU:
+Suppose a cgroup is allowed to use at most 0.5 CPU:
 
-    # Trong cgroup lab đã được delegate và có quyền ghi
+    # Inside a delegated lab cgroup with write permission
     echo "50000 100000" > cpu.max
 
-Đọc lại:
+Read it back:
 
     cat cpu.max
 
-Giá trị đầu là quota, giá trị thứ hai là period, đều tính bằng microsecond. Nếu muốn bỏ quota cứng:
+The first value is quota and the second is period, both in microseconds. To remove the hard quota:
 
     echo "max 100000" > cpu.max
 
-Đây chỉ là ví dụ về interface. Trên máy thật, không ghi vào cgroup hệ thống tùy tiện; hãy tạo hoặc yêu cầu một subtree riêng được delegate.
+This is only an interface example. On a real host, do not write arbitrarily to system cgroups; create or request a separate delegated subtree.
 
-### Memory limit
+### Memory Limit
 
-Đặt ngưỡng memory.max là 512 MiB:
+Set `memory.max` to 512 MiB:
 
     echo $((512 * 1024 * 1024)) > memory.max
 
-Đọc mức sử dụng và sự kiện:
+Read usage and events:
 
     cat memory.current
     cat memory.events
 
-Đặt memory.high ở mức thấp hơn memory.max có thể giúp hệ thống tạo áp lực reclaim trước khi chạm giới hạn cứng:
+Setting `memory.high` below `memory.max` can help the system apply reclaim pressure before hitting the hard limit:
 
     echo $((384 * 1024 * 1024)) > memory.high
 
-Nếu workload vượt memory.max và kernel không thể thu hồi đủ bộ nhớ, OOM handling có thể xảy ra. Tác động cụ thể phụ thuộc memory.oom.group, cấu hình cgroup và các điều kiện hệ thống.
+If the workload exceeds `memory.max` and the kernel cannot reclaim enough memory, OOM handling can occur. Exact impact depends on `memory.oom.group`, cgroup settings, and system conditions.
 
-### PIDs limit
+### PIDs Limit
 
-Giới hạn nhóm ở tối đa 100 process/task:
+Cap the group at a maximum of 100 processes/tasks:
 
     echo 100 > pids.max
 
-Quan sát số lượng hiện tại:
+Observe the current count:
 
     cat pids.current
 
-Khi nhóm đạt giới hạn, việc tạo thêm process có thể thất bại. PIDs controller hữu ích để giảm nguy cơ một workload tạo quá nhiều process và làm ảnh hưởng các workload khác.
+When the group hits the limit, spawning new processes can fail. The PIDs controller helps mitigate the risk of one workload creating excessive processes and affecting other workloads.
 
-## Cgroups trong container engine và Kubernetes
+## Cgroups in Container Engines and Kubernetes
 
-### Container engine
+### Container Engines
 
-Docker Engine, Podman và các runtime khác dùng cgroups để áp dụng giới hạn tài nguyên của container. Ví dụ với Docker:
+Docker Engine, Podman, and other runtimes use cgroups to enforce container resource limits. Example with Docker:
 
     docker run -d \
       --name web \
@@ -423,9 +423,9 @@ Docker Engine, Podman và các runtime khác dùng cgroups để áp dụng gi�
       --pids-limit=100 \
       nginx:alpine
 
-Các tùy chọn này biểu diễn chính sách ở mức container. Docker Engine và runtime chuyển chúng thành cấu hình cgroup phù hợp với phiên bản cgroups và controller mà host hỗ trợ.
+These options express container-level policies. Docker Engine and the runtime translate them into cgroup settings matching the cgroups version and controllers supported by the host.
 
-Với Podman, các tùy chọn tương tự có thể được khai báo khi chạy container:
+With Podman, similar options can be passed when running a container:
 
     podman run -d \
       --name web \
@@ -434,107 +434,107 @@ Với Podman, các tùy chọn tương tự có thể được khai báo khi ch�
       --pids-limit=100 \
       docker.io/library/nginx:alpine
 
-Lệnh engine trừu tượng hóa nhiều file cgroup. Đường dẫn cgroup thực tế phụ thuộc cgroup manager, systemd, chế độ rootful/rootless và phiên bản engine. Khi cần chẩn đoán, hãy dùng lệnh inspect/info của engine và đối chiếu với /proc/self/cgroup hoặc cgroup filesystem.
+Engine commands abstract away many cgroup files. Actual cgroup paths depend on the cgroup manager, systemd, rootful/rootless mode, and engine version. When diagnosing issues, use engine inspect/info commands and cross-check against `/proc/self/cgroup` or the cgroup filesystem.
 
 ### Systemd
 
-Trên nhiều bản phân phối Linux, systemd quản lý cgroups bằng cách tổ chức service, scope và slice. Ví dụ, một service có thể được đặt giới hạn CPU hoặc memory trong unit file. Systemd chuyển cấu hình đó thành các file cgroup phù hợp.
+On many Linux distributions, systemd manages cgroups by organizing services, scopes, and slices. For example, a service can have CPU or memory limits configured in its unit file. Systemd translates that configuration into the appropriate cgroup files.
 
-Một số khái niệm:
+Key concepts:
 
-- **Slice:** nhóm các service hoặc scope theo cấu trúc phân cấp, ví dụ system.slice, user.slice, machine.slice.
-- **Service:** đơn vị quản lý một dịch vụ nền.
-- **Scope:** nhóm tiến trình được systemd theo dõi nhưng thường được tạo từ bên ngoài systemd, ví dụ một phiên đăng nhập hoặc container.
-- **Delegate:** cho phép một dịch vụ quản lý một subtree cgroup được giao, thường cần thiết để container runtime tạo cgroup con của riêng nó.
+- **Slice:** groups services or scopes hierarchically, such as `system.slice`, `user.slice`, `machine.slice`.
+- **Service:** a unit managing a background daemon/service.
+- **Scope:** a group of processes tracked by systemd yet typically created externally to systemd, such as a login session or container.
+- **Delegate:** allows a service to manage an assigned cgroup subtree, often needed for container runtimes to create their own child cgroups.
 
-Trên hệ thống dùng systemd, không nên tự ý ghi file vào các cgroup đang được systemd quản lý. Hãy cấu hình qua unit properties hoặc cơ chế delegation phù hợp để tránh xung đột với system manager.
+On systems running systemd, do not manually write files inside cgroups managed by systemd. Configure limits via unit properties or appropriate delegation mechanisms to avoid conflicting with the system manager.
 
 ### Kubernetes
 
-Kubernetes dùng cgroups để áp dụng giới hạn tài nguyên cho pod và container. Kubelet cùng container runtime phối hợp tạo cgroup theo cấu hình node và workload.
+Kubernetes uses cgroups to apply resource limits to pods and containers. The kubelet and container runtime coordinate to create cgroups per node and workload settings.
 
-Ví dụ:
+For example:
 
-- CPU request thể hiện lượng CPU mà scheduler dùng để đặt pod; trên node, request cũng có thể ảnh hưởng trọng số chia CPU.
-- CPU limit thường được thực thi bằng quota/throttling theo cấu hình cgroup.
-- Memory request chủ yếu phục vụ quyết định scheduling; memory limit được áp dụng bằng memory controller.
-- PIDs limit hoặc cấu hình tương tự có thể giới hạn số process tùy cấu hình node và runtime.
+- CPU requests express the CPU amount used by the scheduler for pod placement; on the node, requests can also influence CPU share weights.
+- CPU limits are typically enforced via quota/throttling in cgroup configuration.
+- Memory requests primarily inform scheduling decisions; memory limits are enforced via the memory controller.
+- PIDs limits or similar settings can cap process counts depending on node and runtime configuration.
 
-Không nên đồng nhất Kubernetes resource request với hard limit của kernel. Request và limit có vai trò khác nhau trong scheduler và runtime. Cgroup là cơ chế kernel thực thi hoặc accounting các giới hạn, còn Kubernetes API mô tả mong muốn tài nguyên ở mức workload.
+Do not equate a Kubernetes resource request with a kernel hard limit. Requests and limits serve different roles in the scheduler and runtime. Cgroups are the kernel mechanism enforcing or accounting for limits, whereas Kubernetes APIs declare desired workload resources.
 
-## Cgroup namespaces khác với cgroups
+## Cgroup Namespaces Differ from Cgroups
 
-Cgroup namespace và cgroup controller là hai khái niệm liên quan nhưng không đồng nghĩa.
+Cgroup namespaces and cgroup controllers are related concepts, not synonyms.
 
-- **Cgroups** tổ chức tiến trình và áp dụng chính sách tài nguyên.
-- **Cgroup namespace** cô lập góc nhìn của tiến trình về đường dẫn cgroup mà nó thuộc về.
+- **Cgroups** organize processes and enforce resource policies.
+- **Cgroup namespaces** isolate a process's view of the cgroup paths it belongs to.
 
-Cgroup namespace giúp tiến trình bên trong container nhìn thấy một root path riêng cho hierarchy cgroup, thay vì nhất thiết nhìn thấy toàn bộ đường dẫn cgroup của host. Nó không tự tạo giới hạn CPU hay memory. Giới hạn vẫn do controller và cấu hình cgroup thực thi.
+A cgroup namespace allows processes inside a container to see a dedicated root path for the cgroup hierarchy rather than seeing the host's full cgroup paths. It does not create CPU or memory limits on its own. Limits continue to be enforced by controllers and cgroup configuration.
 
-Tương tự, PID namespace cô lập góc nhìn process ID nhưng không giới hạn số lượng process. Muốn giới hạn số process, cần PIDs controller. Network namespace cô lập network stack nhưng không tự giới hạn băng thông; muốn quản lý tài nguyên mạng cần các cơ chế khác như traffic control hoặc BPF tùy mục tiêu.
+Similarly, a PID namespace isolates the process ID view without capping process count. To cap process count, you need the PIDs controller. A network namespace isolates the network stack without automatically throttling bandwidth; managing network resources requires other mechanisms such as traffic control or BPF depending on goals.
 
-## Chuyển từ v1 sang v2
+## Migrating from v1 to v2
 
-Việc chuyển đổi từ v1 sang v2 cần chuẩn bị vì interface và semantics không giống nhau. Một số hệ thống hỗ trợ bật v2 qua cấu hình kernel hoặc cấu hình của bản phân phối; một số hệ thống tự chọn unified hierarchy mặc định.
+Migrating from v1 to v2 requires preparation because interfaces and semantics differ. Some systems support enabling v2 via kernel boot parameters or distribution settings; some systems select the unified hierarchy by default.
 
-Trước khi chuyển đổi:
+Before migrating:
 
-1. Kiểm kê kernel, bản phân phối và các controller đang dùng.
-2. Xác định container engine, systemd, kubelet và runtime có hỗ trợ cgroups v2 hay không.
-3. Kiểm tra ứng dụng hoặc script có đọc trực tiếp file v1 như memory.limit_in_bytes hay cpu.cfs_quota_us không.
-4. Xác định các chính sách cần chuyển đổi: CPU quota/weight, memory limit/high, I/O và PIDs.
-5. Thử nghiệm trên VM hoặc node riêng, quan sát hiệu năng và log.
-6. Có kế hoạch rollback nếu runtime hoặc workload không tương thích.
+1. Inventory the kernel, distribution, and controllers currently in use.
+2. Verify whether the container engine, systemd, kubelet, and runtime support cgroups v2.
+3. Check whether applications or scripts read v1 files directly such as `memory.limit_in_bytes` or `cpu.cfs_quota_us`.
+4. Identify policies needing conversion: CPU quota/weight, memory limit/high, I/O, and PIDs.
+5. Test on a separate VM or node, observing performance and logs.
+6. Prepare a rollback plan if the runtime or workloads are incompatible.
 
-Không nên đổi hierarchy trên node Kubernetes đang phục vụ workload chỉ bằng một thay đổi boot parameter mà không có kế hoạch bảo trì. Runtime, kubelet và system manager cần thống nhất chế độ cgroups; cấu hình không đồng bộ có thể khiến container không khởi chạy hoặc giới hạn tài nguyên không được áp dụng như mong muốn.
+Do not switch hierarchies on a Kubernetes node serving active workloads solely via a boot parameter change without a maintenance plan. The runtime, kubelet, and system manager must agree on the cgroups mode; mismatched settings can prevent containers from starting or stop resource limits from taking effect as expected.
 
-### Ánh xạ interface thường gặp
+### Common Interface Mappings
 
-| Mục đích | Cgroups v1 | Cgroups v2 |
+| Purpose | Cgroups v1 | Cgroups v2 |
 |---|---|---|
-| CPU quota | cpu.cfs_quota_us và cpu.cfs_period_us | cpu.max |
-| CPU share/weight | cpu.shares | cpu.weight |
-| Memory usage | memory.usage_in_bytes | memory.current |
-| Memory hard limit | memory.limit_in_bytes | memory.max |
-| Memory pressure threshold | Không có interface tương đương trực tiếp với memory.high | memory.high |
-| I/O throttling | blkio.throttle.* | io.max |
-| I/O weight | blkio.weight | io.weight |
-| Process count | pids.current, pids.max | pids.current, pids.max |
-| Controller availability | /proc/cgroups và mount hierarchy | cgroup.controllers |
-| Enable controller for children | Phụ thuộc hierarchy và mount | cgroup.subtree_control |
+| CPU quota | `cpu.cfs_quota_us` and `cpu.cfs_period_us` | `cpu.max` |
+| CPU share/weight | `cpu.shares` | `cpu.weight` |
+| Memory usage | `memory.usage_in_bytes` | `memory.current` |
+| Memory hard limit | `memory.limit_in_bytes` | `memory.max` |
+| Memory pressure threshold | No direct equivalent to `memory.high` | `memory.high` |
+| I/O throttling | `blkio.throttle.*` | `io.max` |
+| I/O weight | `blkio.weight` | `io.weight` |
+| Process count | `pids.current`, `pids.max` | `pids.current`, `pids.max` |
+| Controller availability | `/proc/cgroups` and mount hierarchies | `cgroup.controllers` |
+| Enable controller for children | Depends on hierarchy and mounts | `cgroup.subtree_control` |
 
-Bảng là ánh xạ khái niệm thường gặp, không phải bảng chuyển đổi giá trị một-một. Cần kiểm tra tài liệu kernel và runtime đang sử dụng trước khi chuyển script hoặc chính sách.
+This table is a conceptual mapping of common interfaces, not a one-to-one value conversion table. Check documentation for your specific kernel and runtime before migrating scripts or policies.
 
-## Các lỗi thường gặp khi làm việc với controller
+## Common Errors When Working with Controllers
 
-### Không tìm thấy file controller
+### Controller File Not Found
 
-Nguyên nhân có thể là controller không được kernel bật, chưa được mount, chưa được bật cho subtree hoặc hệ thống đang dùng phiên bản cgroups khác với dự kiến.
+Causes may include the controller not being enabled in the kernel, not mounted, not enabled for the subtree, or the system running a different cgroups version than expected.
 
-Hãy kiểm tra filesystem type, mount và file cgroup.controllers. Trong v2, controller phải có sẵn ở cha và được bật đúng chiều để xuất hiện trong subtree.
+Check the filesystem type, mounts, and `cgroup.controllers`. In v2, a controller must be available at the parent and properly enabled downward to appear in the subtree.
 
-### Không ghi được giá trị
+### Cannot Write Values
 
-Có thể tiến trình không có quyền ghi, cgroup được systemd quản lý, controller chưa được bật hoặc giá trị không hợp lệ. Đọc file cgroup.procs, cgroup.controllers, cgroup.subtree_control và thông tin quyền trước khi thay đổi.
+The process may lack write permissions, the cgroup may be managed by systemd, the controller may not be enabled, or the value may be invalid. Inspect `cgroup.procs`, `cgroup.controllers`, `cgroup.subtree_control`, and permission settings before making changes.
 
-### Bật controller thất bại vì tiến trình nằm ở cgroup cha
+### Enabling a Controller Fails Because Processes Reside in the Parent Cgroup
 
-Đây có thể là vi phạm no-internal-process trong v2. Nếu cgroup trung gian muốn bật domain controller cho con, cần di chuyển tiến trình sang cgroup lá thích hợp trước khi bật controller, theo quy tắc và quyền của hierarchy.
+This may violate v2's `no-internal-process` rule. If an intermediate cgroup needs to enable domain controllers for child cgroups, move its processes into appropriate leaf cgroups before enabling the controller, according to hierarchy rules and permissions.
 
-### Giới hạn CPU không giống số CPU được cấp phát
+### CPU Limits Do Not Match Allocated CPU Count
 
-CPU quota giới hạn tổng thời gian CPU trong một chu kỳ; cpu.weight chỉ điều chỉnh tỷ trọng khi cạnh tranh. Cpuset giới hạn CPU mà task có thể chạy trên đó. Ba cơ chế này có mục đích khác nhau, vì vậy cần xác định đang quan sát quota, weight hay CPU affinity.
+CPU quota caps total CPU time within a period; `cpu.weight` only adjusts relative share under contention. `cpuset` restricts which CPUs tasks may run on. These three mechanisms serve different purposes, so confirm whether you are observing quota, weight, or CPU affinity.
 
-### Container bị OOM dù host vẫn còn bộ nhớ
+### Container Hits OOM Even Though Host Still Has Free Memory
 
-Memory controller có thể áp dụng giới hạn riêng cho cgroup. Một container có thể chạm memory.max và bị xử lý OOM trong phạm vi cgroup dù máy chủ tổng thể vẫn còn bộ nhớ khả dụng. Hãy xem memory.events, log kernel và cấu hình memory của container.
+The memory controller can enforce a separate limit for the cgroup. A container can hit `memory.max` and trigger cgroup-scoped OOM handling even when the overall host still has available memory. Inspect `memory.events`, kernel logs, and the container's memory configuration.
 
-### Script v1 chạy lỗi trên máy v2
+### v1 Scripts Fail on a v2 Machine
 
-Các file như memory.limit_in_bytes hoặc cpu.cfs_quota_us không tồn tại theo cùng tên trong v2. Script cần phát hiện phiên bản cgroups và dùng interface tương ứng, thay vì giả định một đường dẫn cố định.
+Files like `memory.limit_in_bytes` or `cpu.cfs_quota_us` do not exist under the same names in v2. Scripts should detect the cgroups version and use the corresponding interface rather than assuming a fixed path.
 
-## Ghi nhớ
+## Key Takeaways
 
-Cgroup là nhóm tiến trình trong một cây phân cấp; controller là chức năng kernel theo dõi hoặc điều khiển tài nguyên và hành vi của nhóm đó. CPU, memory, io, pids và cpuset là các controller quan trọng khi vận hành container. Giới hạn tại cgroup cha có thể chi phối các cgroup con, còn quota và weight biểu diễn hai kiểu chính sách khác nhau.
+A cgroup is a group of processes in a hierarchical tree; a controller is kernel functionality that tracks or controls resources and behaviors for that group. `cpu`, `memory`, `io`, `pids`, and `cpuset` are vital controllers when operating containers. Limits at parent cgroups can constrain child cgroups, while quotas and weights represent two distinct policy types.
 
-Cgroups v1 dùng nhiều hierarchy có thể tách theo controller, khiến một tiến trình có vị trí khác nhau trên nhiều cây. Cgroups v2 thống nhất các controller trong một unified hierarchy, bật controller cho nhánh con qua cgroup.subtree_control và áp dụng các quy tắc phân cấp rõ ràng hơn như no-internal-process đối với domain controller. Khi chẩn đoán hoặc chuyển đổi hệ thống, hãy nhận diện phiên bản trước, kiểm tra controller đang có và dùng đúng interface thay vì giả định v1 và v2 chỉ khác tên file.
+Cgroups v1 uses multiple hierarchies that can split by controller, giving a process different locations across multiple trees. Cgroups v2 unifies controllers under one unified hierarchy, enables controllers for child branches via `cgroup.subtree_control`, and enforces clearer hierarchical rules such as `no-internal-process` for domain controllers. When diagnosing or migrating systems, identify the version first, verify available controllers, and use the proper interface rather than assuming v1 and v2 differ only in filenames.

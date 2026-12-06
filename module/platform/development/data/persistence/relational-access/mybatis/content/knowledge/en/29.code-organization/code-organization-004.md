@@ -1,77 +1,77 @@
-# Đặt ranh giới giữa Service, Repository và Mapper
+# Setting Boundaries Between Service, Repository, and Mapper
 
-Trong ứng dụng Java dùng MyBatis, `Service`, `Repository` và `Mapper` có thể cùng xuất hiện trên đường đi đến cơ sở dữ liệu. Nếu không phân định trách nhiệm, service dễ chứa SQL và quy tắc ánh xạ, repository trở thành một lớp chuyển tiếp không có ý nghĩa, còn mapper bị giao cả quyết định nghiệp vụ lẫn quản lý giao dịch.
+In a Java application using MyBatis, `Service`, `Repository`, and `Mapper` can all appear along the path to the database. Without clear responsibility boundaries, services easily accumulate SQL and mapping rules, repositories turn into meaningless pass-throughs, and mappers end up handling business decisions as well as transaction management.
 
-Không có yêu cầu rằng mọi ứng dụng MyBatis đều phải có đủ ba lớp. Điều cần thiết là xác định nơi sở hữu use case, hợp đồng lưu trữ và chi tiết SQL. Từ đó mới quyết định có cần một repository riêng hay service gọi mapper trực tiếp đã đủ rõ.
+There is no requirement that every MyBatis application must have all three layers. What is needed is identifying where use cases, persistence contracts, and SQL details live. Only then can you decide whether a separate repository is needed or if having the service call the mapper directly is already clear enough.
 
-## 1. Ba vai trò giải quyết ba nhóm câu hỏi
+## 1. Three roles answering three sets of questions
 
-| Vai trò | Câu hỏi chính | Trách nhiệm điển hình |
+| Role | Primary question | Typical responsibilities |
 |---|---|---|
-| Service ứng dụng | Use case này cần diễn ra như thế nào? | Điều phối thao tác, áp dụng chính sách truy cập, gọi hành vi nghiệp vụ, xác định ranh giới giao dịch |
-| Repository | Mô hình hoặc tập dữ liệu nghiệp vụ được lưu và khôi phục qua hợp đồng nào? | Che chi tiết lưu trữ, tạo mô hình từ dữ liệu, phối hợp các mapper cần thiết cho một thao tác lưu trữ |
-| MyBatis Mapper | SQL nào chạy và dữ liệu Java được truyền, nhận ra sao? | Khai báo statement, tham số, `resultMap`, kiểu kết quả, key generation và kết quả cập nhật |
+| Application Service | How should this use case unfold? | Orchestrate operations, enforce access policies, invoke domain behavior, define transaction boundaries |
+| Repository | Through what contract is a domain model or dataset stored and restored? | Hide persistence details, construct models from data, coordinate mappers needed for a persistence operation |
+| MyBatis Mapper | Which SQL runs and how is Java data passed and received? | Declare statements, parameters, `resultMap`, result types, key generation, and update outcomes |
 
-Quy tắc nghiệp vụ có thể nằm trong domain object, domain service hoặc một service phù hợp với độ phức tạp ứng dụng. Service ứng dụng điều phối việc áp dụng quy tắc đó; không nhất thiết phải chứa toàn bộ các điều kiện nghiệp vụ trong thân phương thức của nó.
+Business rules may live in a domain object, a domain service, or an application service appropriate to the application's complexity. The application service coordinates applying those rules; it does not have to contain every business condition directly in its own method body.
 
-Repository ở đây là một vai trò thiết kế. Nó không đồng nghĩa với JPA repository và không được tạo tự động chỉ vì lớp có annotation `@Repository`.
+Here, Repository is a design role. It is not synonymous with a JPA repository and is not generated automatically simply by annotating a class with `@Repository`.
 
-MyBatis Mapper cũng không phải một entity manager. Nó ánh xạ các statement được khai báo; việc gọi một phương thức Java không tự khiến MyBatis suy ra mọi thao tác lưu object graph.
+Nor is a MyBatis Mapper an entity manager. It maps declared statements; calling a Java method does not make MyBatis infer arbitrary object-graph persistence operations.
 
-## 2. Hai cấu trúc hợp lệ
+## 2. Two valid architectures
 
-### Service gọi Mapper trực tiếp
+### Service calls Mapper directly
 
 ```text
-Controller / tác nhân đầu vào
+Controller / input actor
     → Service
         → Mapper
             → SQL / Database
 ```
 
-Cấu trúc này phù hợp khi:
+This structure fits when:
 
-- Ứng dụng chủ yếu là các use case CRUD hoặc truy vấn có hợp đồng đơn giản.
-- Kiểu dữ liệu mà service cần không khác đáng kể kiểu mapper trả về.
-- Chưa có việc tải và lưu một mô hình phức tạp qua nhiều statement.
-- Dependency vào MyBatis ở phần ứng dụng là một lựa chọn đã được chấp nhận.
+- The application consists mainly of CRUD use cases or queries with simple contracts.
+- The data types needed by the service do not differ significantly from what the mapper returns.
+- Loading and saving a complex model across multiple statements is not yet needed.
+- Depending on MyBatis in the application layer is an accepted choice.
 
-Service vẫn giữ nghiệp vụ và giao dịch; mapper vẫn giữ SQL và mapping. Không cần tạo một repository chỉ để viết lại tất cả phương thức mapper với cùng tên, tham số và kiểu trả về.
+The service still owns business orchestration and transactions; the mapper still owns SQL and mapping. There is no need to create a repository just to rewrite every mapper method with the exact same name, parameters, and return type.
 
-### Service gọi Repository, Repository dùng Mapper
+### Service calls Repository, Repository uses Mapper
 
 ```text
-Controller / tác nhân đầu vào
+Controller / input actor
     → Service
         → Repository interface
             → MyBatis repository implementation
-                → Một hoặc nhiều Mapper
+                → One or more Mappers
                     → SQL / Database
 ```
 
-Cấu trúc này hữu ích khi:
+This structure is useful when:
 
-- Domain model cần độc lập với cấu trúc hàng dữ liệu.
-- Một thao tác tải hoặc lưu cần nhiều statement.
-- Cần tập trung việc chuyển đổi giữa dữ liệu lưu trữ và mô hình nghiệp vụ.
-- Cần một hợp đồng lưu trữ ổn định, không để service biết statement hoặc XML cụ thể.
-- Có nhiều adapter lưu trữ thực sự hoặc cần bảo vệ ranh giới module.
+- The domain model needs independence from database row structures.
+- A single load or save operation spans multiple statements.
+- Conversion between persistence data and domain models needs to be centralized.
+- A stable persistence contract is desired so the service knows nothing of specific statements or XML.
+- Multiple real storage adapters exist or module boundaries must be protected.
 
-Khả năng đổi database trong tương lai không phải lý do duy nhất để thêm repository. Giá trị thường gặp hơn là làm rõ ranh giới hiện tại và giảm kiến thức về lưu trữ mà service phải nắm.
+Future database switching is not the sole reason to add a repository. A more common value is clarifying current boundaries and reducing how much storage detail the service must know.
 
-Hai cách có thể cùng tồn tại nếu có quy ước rõ. Ví dụ các thao tác ghi vào domain model đi qua repository, còn một màn hình báo cáo dùng một query component riêng trả projection. Tránh để cùng một hành vi ghi khi thì qua repository, khi thì đi thẳng mapper và bỏ qua bất biến mà repository đang bảo đảm.
+Both approaches can coexist under clear conventions. For example, write operations on domain models go through repositories, while a reporting screen uses a dedicated query component returning projections. Avoid routing the same write behavior through a repository in one place and directly through a mapper in another, bypassing invariants the repository enforces.
 
-## 3. Ranh giới bằng ví dụ hủy đơn hàng
+## 3. Boundaries illustrated with an order-cancellation example
 
-Giả sử hệ thống có quy tắc đơn giản:
+Suppose the system has simple rules:
 
-- Chỉ đơn ở trạng thái `CREATED` mới được hủy.
-- Đơn thuộc một tenant xác định.
-- Mỗi thay đổi trạng thái có kiểm tra version để tránh ghi đè thay đổi đồng thời.
+- Only orders in status `CREATED` may be cancelled.
+- An order belongs to a specific tenant.
+- Each status change checks a version to prevent concurrent overwrites.
 
-Ví dụ chỉ xét phần trạng thái của đơn hàng, không mô hình hóa thanh toán, hoàn tiền hay tồn kho. Những hành vi đó cần use case và quy tắc riêng nếu có trong hệ thống thật.
+The example examines only order status; it does not model payments, refunds, or inventory. Those behaviors require their own use cases and rules in a real system.
 
-Luồng mong muốn:
+Desired flow:
 
 ```mermaid
 sequenceDiagram
@@ -81,24 +81,24 @@ sequenceDiagram
     participant DB as Database
     S->>R: findById(tenantId, orderId)
     R->>M: selectById(tenantId, orderId)
-    M->>DB: SELECT trạng thái và version
-    DB-->>M: Dữ liệu lưu trữ
+    M->>DB: SELECT status and version
+    DB-->>M: Persistence data
     M-->>R: OrderData
     R-->>S: Order
-    S->>S: order.cancel() kiểm tra quy tắc
-    S->>R: save(order đã hủy)
+    S->>S: order.cancel() checks rules
+    S->>R: save(cancelled order)
     R->>M: updateStatus(..., expectedVersion)
-    M->>DB: UPDATE có điều kiện version
-    DB-->>M: Số dòng cập nhật
+    M->>DB: UPDATE with version condition
+    DB-->>M: Updated row count
     M-->>R: affectedRows
-    R-->>S: Order có version mới hoặc lỗi xung đột
+    R-->>S: Order with new version or conflict error
 ```
 
-Ranh giới giao dịch bao quanh use case, không phải từng mũi tên riêng lẻ.
+The transaction boundary wraps the use case, not each individual arrow.
 
-## 4. Domain giữ quy tắc; Repository công bố hợp đồng
+## 4. Domain owns rules; Repository publishes the contract
 
-Ví dụ domain dùng Java 17 để biểu diễn một giá trị bất biến:
+Domain example using Java 17 to represent an immutable value:
 
 ```java
 package com.example.order.domain;
@@ -137,9 +137,9 @@ public enum OrderStatus {
 }
 ```
 
-`cancel()` biết quy tắc trạng thái nhưng không biết SQL, JDBC, XML hoặc `SqlSession`. Version chưa tăng tại đây vì chưa có thao tác lưu thành công.
+`cancel()` knows the status rule but knows nothing of SQL, JDBC, XML, or `SqlSession`. The version is not incremented here yet because no successful save has happened.
 
-Hợp đồng repository:
+Repository contract:
 
 ```java
 package com.example.order.domain;
@@ -149,17 +149,17 @@ import java.util.Optional;
 public interface OrderRepository {
     Optional<Order> findById(long tenantId, long orderId);
 
-    // Hợp đồng ví dụ: lưu trạng thái của một đơn đã tồn tại,
-    // kiểm tra version và trả về đối tượng có version mới.
+    // Example contract: persists the status of an existing order,
+    // checks version, and returns the instance with the new version.
     Order save(Order order);
 }
 ```
 
-Tên `save` cần có ngữ nghĩa được thống nhất. Trong ví dụ nó không có nghĩa upsert, không tự tạo đơn mới và không cập nhật mọi bảng liên quan đến một đơn hàng. Nếu tên `updateStatus` diễn đạt hợp đồng của dự án rõ hơn, có thể chọn tên đó.
+The name `save` needs agreed-upon semantics. In this example it does not mean upsert, does not create a new order, and does not update every table related to an order. If `updateStatus` expresses the project's contract more clearly, choose that name instead.
 
-Repository interface không cần lộ `MappedStatement`, `RowBounds`, `BoundSql`, `SqlSession` hoặc JDBC connection. Nếu service cần các kiểu này chỉ để thực hiện thao tác nghiệp vụ, abstraction lưu trữ có thể đang bị rò rỉ.
+The repository interface should not expose `MappedStatement`, `RowBounds`, `BoundSql`, `SqlSession`, or JDBC connections. If the service needs these types just to carry out business operations, the persistence abstraction may be leaking.
 
-## 5. Service điều phối và đặt ranh giới giao dịch
+## 5. Service orchestrates and defines transaction boundaries
 
 ```java
 package com.example.order.application;
@@ -190,21 +190,21 @@ public class OrderService {
 }
 ```
 
-Trong ứng dụng thật, tenant và quyền thao tác phải được xác định từ ngữ cảnh đã xác thực hoặc được kiểm tra theo chính sách phù hợp. Việc mapper có điều kiện tenant giúp giới hạn dữ liệu nhưng không thay thế mọi quyết định phân quyền.
+In a real application, the tenant and action permissions must be resolved from an authenticated context or checked under an appropriate policy. Having a tenant condition in the mapper scopes the data but does not replace authorization decisions.
 
-Service không cần biết XML có tên gì hoặc điều kiện version được viết bằng SQL nào. Nó biết hợp đồng repository có thể báo xung đột khi dữ liệu đã đổi.
+The service does not need to know the XML filename or how the version condition is written in SQL. It knows the repository contract can signal a conflict when data has changed.
 
-Các điểm về Spring cần giữ rõ:
+Spring details to keep clear:
 
-- `@Transactional` có hiệu lực theo cơ chế quản lý giao dịch đã cấu hình, thường qua proxy. Gọi nội bộ một phương thức trên chính đối tượng có thể không đi qua proxy.
-- Dùng `new OrderService(...)` trong unit test không tự tạo giao dịch Spring.
-- Cấu hình transaction manager, datasource và MyBatis factory phải tương thích để các lời gọi tham gia cùng giao dịch.
-- Rollback mặc định của Spring thường áp dụng cho `RuntimeException` và `Error`; nếu use case dùng checked exception cần cấu hình rollback phù hợp.
-- Repository không nên tự mở một giao dịch `REQUIRES_NEW` cho từng statement nếu use case cần tính nguyên tử chung.
+- `@Transactional` takes effect according to the configured transaction management mechanism, usually via proxies. Self-invocation on the same object may bypass the proxy.
+- Instantiating `new OrderService(...)` in a unit test does not create Spring transactions automatically.
+- Transaction manager, datasource, and MyBatis factory configurations must be compatible so calls join the same transaction.
+- Spring's default rollback typically applies to `RuntimeException` and `Error`; if a use case uses checked exceptions, configure rollback rules accordingly.
+- A repository should not open a `REQUIRES_NEW` transaction per statement if the use case requires overall atomicity.
 
-## 6. Mapper sở hữu SQL và ánh xạ dữ liệu
+## 6. Mapper owns SQL and data mapping
 
-Mapper phía MyBatis:
+MyBatis-side mapper:
 
 ```java
 package com.example.order.persistence.mybatis;
@@ -227,7 +227,7 @@ public interface OrderMapper {
 }
 ```
 
-`OrderData` là JavaBean dữ liệu lưu trữ với các thuộc tính `tenantId`, `id`, `status`, `version`, có constructor không tham số và getter/setter phù hợp. Trong ví dụ, `status` của bean là `String`, được chuyển sang enum ở adapter.
+`OrderData` is a persistence JavaBean with `tenantId`, `id`, `status`, and `version` properties, a no-arg constructor, and appropriate getters/setters. In the example, the bean's `status` is a `String` and is converted to an enum in the adapter.
 
 XML:
 
@@ -259,11 +259,11 @@ XML:
 </mapper>
 ```
 
-Ví dụ giả định bảng có khóa hoặc ràng buộc duy nhất phù hợp cho định danh đơn trong tenant, `version` không null và mọi đường ghi liên quan đều tuân thủ quy ước tăng version. Enum được ghi theo tên với cách xử lý enum mặc định phù hợp; nếu dự án lưu mã khác tên enum, cần cấu hình `TypeHandler` tương ứng.
+The example assumes the table has an appropriate primary key or unique constraint for order identity within a tenant, `version` is non-null, and all relevant write paths follow the version-increment convention. The enum is written by name using appropriate default enum handling; if the project stores codes other than enum names, configure a corresponding `TypeHandler`.
 
-Mapper không kiểm tra toàn bộ luật “đơn này có được hủy hay không”. Tuy nhiên, việc SQL có điều kiện version là cần thiết để bảo vệ cập nhật trước cạnh tranh đồng thời. Đưa quy tắc nghiệp vụ ra khỏi mapper không có nghĩa loại bỏ các ràng buộc an toàn dữ liệu khỏi SQL và database.
+The mapper does not check the entire rule of "whether this order may be cancelled." However, having the version condition in SQL is necessary to protect updates against concurrent contention. Moving business rules out of the mapper does not mean removing data-safety constraints from SQL and the database.
 
-## 7. Repository adapter chuyển đổi dữ liệu và diễn giải kết quả lưu
+## 7. Repository adapter converts data and interprets save outcomes
 
 ```java
 package com.example.order.persistence.mybatis;
@@ -317,7 +317,7 @@ public class MyBatisOrderRepository implements OrderRepository {
 }
 ```
 
-Một exception của hợp đồng ghi có thể là:
+A persistence-contract exception can look like:
 
 ```java
 package com.example.order.persistence.mybatis;
@@ -329,131 +329,131 @@ public class OrderWriteConflictException extends RuntimeException {
 }
 ```
 
-Nếu application layer cần bắt loại lỗi này để đưa ra chính sách xử lý, nên đặt loại exception ở một package hợp đồng mà application được phép phụ thuộc, chẳng hạn cạnh repository interface. Không bắt application import một lớp nội bộ của adapter chỉ để hiểu lỗi thuộc hợp đồng lưu trữ.
+If the application layer needs to catch this exception type to implement handling policies, place the exception type in a contract package that the application layer is allowed to depend on, such as alongside the repository interface. Do not force the application layer to import an internal adapter class just to understand persistence-contract errors.
 
-Trong dự án thật, có thể phân biệt xung đột version, bản ghi không còn tồn tại và vi phạm bất biến kỹ thuật theo nhu cầu. Một `UPDATE` trả 0 không tự cho biết chính xác nguyên nhân; adapter không nên khẳng định đã biết một nguyên nhân mà dữ liệu trả về chưa chứng minh.
+In a real project, you can distinguish version conflicts, missing records, and technical invariant violations as needed. An `UPDATE` returning 0 does not by itself tell you the exact cause; the adapter should not claim to know a cause that the returned data has not proven.
 
-### Vì sao adapter này có giá trị?
+### Why is this adapter valuable?
 
-Nó thực hiện các công việc mà service không cần biết:
+It performs work that the service does not need to know about:
 
-- Chuyển dữ liệu hàng thành domain object.
-- Chuyển ngữ nghĩa số dòng cập nhật thành hợp đồng thành công hoặc xung đột.
-- Quản lý cách version sau lưu được phản ánh ra đối tượng trả về.
-- Tập trung dependency vào mapper cụ thể.
+- Converting row data into domain objects.
+- Translating updated-row semantics into a success or conflict contract.
+- Managing how the post-save version is reflected on the returned object.
+- Concentrating dependencies on specific mappers.
 
-Nếu adapter chỉ gọi `mapper.find(...)` rồi trả nguyên cùng kiểu dữ liệu mà không có ranh giới cần bảo vệ, lợi ích có thể nhỏ hơn chi phí thêm lớp.
+If an adapter only calls `mapper.find(...)` and returns the exact same data type with no boundary to protect, its value may be smaller than the cost of the extra layer.
 
-### Giới hạn liên quan tới batch
+### Batch-related limitations
 
-Ví dụ `save(...)` giả định statement được thực thi ngay để số dòng trả về có ý nghĩa kiểm tra. Với `ExecutorType.BATCH`, không thể dùng nguyên cách diễn giải này cho giá trị trả về trước khi flush.
+The `save(...)` example assumes statements execute immediately so the returned row count has checking value. With `ExecutorType.BATCH`, you cannot apply this same interpretation to the return value before flushing.
 
-Nếu muốn dùng batch, hợp đồng repository phải thể hiện lúc nào SQL thực sự chạy, lúc nào lỗi hoặc xung đột được xác định và cách xử lý kết quả flush. Không thay executor bằng BATCH rồi giữ nguyên mọi giả định của thao tác lưu tức thời.
+If using batching, the repository contract must express when SQL actually runs, when errors or conflicts are detected, and how flush results are processed. Do not swap the executor to `BATCH` while keeping all the assumptions of immediate saves.
 
-## 8. Repository có được gọi nhiều Mapper không?
+## 8. Can a Repository call multiple Mappers?
 
-Có, nếu việc đó phục vụ một hợp đồng lưu trữ gắn kết. Ví dụ tải một aggregate đơn hàng có thể cần:
+Yes, if it serves a cohesive persistence contract. For example, loading an order aggregate may require:
 
 ```text
 OrderRepository.findById
     → OrderHeaderMapper.selectById
     → OrderItemMapper.selectByOrderId
-    → ghép thành Order
+    → assemble into Order
 ```
 
-Service chỉ cần biết nó nhận một `Order` theo hợp đồng. Repository không cần công bố chi tiết tải thành hai statement hay một câu JOIN.
+The service only needs to know it receives an `Order` per contract. The repository does not need to expose whether it loaded via two statements or one JOIN.
 
-Tương tự, lưu một aggregate có thể cần lưu header và các dòng hàng. Ranh giới giao dịch phải bảo vệ toàn bộ thao tác theo use case. Nếu repository có thể được gọi độc lập ngoài service, dự án cần xác định hợp đồng giao dịch của nó thay vì ngầm giả định lúc nào cũng có transaction.
+Similarly, saving an aggregate may require saving the header and order items. Transaction boundaries must cover the entire operation at the use-case level. If a repository can be invoked standalone outside a service, the project must define its transaction contract rather than silently assuming a transaction is always active.
 
-Không nên để repository gọi API gửi email, xử lý hoàn tiền hoặc quyết định quy trình phê duyệt. Đó là điều phối nghiệp vụ hoặc tích hợp ngoài phạm vi lưu trữ. Nếu cần ghi outbox cùng giao dịch, hãy thiết kế rõ ai quyết định sự kiện nào được phát ra và adapter nào chịu trách nhiệm lưu bản ghi.
+Do not let a repository call email-sending APIs, process refunds, or make approval workflow decisions. Those belong to business orchestration or external integrations outside persistence scope. If writing an outbox record in the same transaction is needed, clearly design who decides which events are emitted and which adapter saves the record.
 
-## 9. Quy tắc nào nằm ở đâu?
+## 9. Which rules belong where?
 
-| Công việc | Vị trí khởi đầu hợp lý | Lưu ý |
+| Task | Reasonable starting location | Notes |
 |---|---|---|
-| Kiểm tra người dùng có quyền hủy đơn | Chính sách truy cập và service/use case | Tenant trong SQL vẫn cần đúng |
-| Kiểm tra trạng thái có cho phép hủy | Domain model hoặc nơi sở hữu luật nghiệp vụ | Không chỉ dựa vào tên method mapper |
-| Điều phối hủy đơn và giải phóng giữ hàng | Service/use case | Xác định giao dịch và dependency giữa miền |
-| SELECT, UPDATE, JOIN, ORDER BY | Mapper SQL | Cần đúng dialect và hiệu năng |
-| Ánh xạ cột sang thuộc tính | `resultMap`, annotation hoặc cấu hình MyBatis | Không cần tự lặp lại ở service |
-| Chuyển Row thành aggregate | Repository adapter khi có ranh giới này | Không bắt buộc nếu mapper đã trả kiểu phù hợp |
-| Enum/JSON và kiểu JDBC | `TypeHandler` theo quy ước lưu trữ | Tách khỏi quy tắc nghiệp vụ |
-| Diễn giải số dòng cập nhật có điều kiện | Repository adapter hoặc service trong kiến trúc trực tiếp | Phải nhất quán với batch và hợp đồng lỗi |
-| Quyết định retry một use case | Tầng điều phối phù hợp | Cần đọc lại và đánh giá lại trạng thái |
-| Commit/rollback use case | Quản lý giao dịch ở ranh giới ứng dụng | Không commit riêng từng mapper ngoài ý muốn |
+| Check whether user has permission to cancel order | Access policy and service/use case | SQL tenant filter still needs to be right |
+| Check whether status allows cancellation | Domain model or business-rule owner | Do not rely solely on mapper method names |
+| Orchestrate order cancellation and reservation release | Service/use case | Define transactions and cross-domain dependencies |
+| SELECT, UPDATE, JOIN, ORDER BY | Mapper SQL | Needs correct dialect and performance |
+| Map columns to properties | `resultMap`, annotations, or MyBatis config | No need to repeat manually in the service |
+| Convert Row into aggregate | Repository adapter when this boundary exists | Optional if mapper already returns the right type |
+| Enum/JSON and JDBC types | `TypeHandler` per storage convention | Separate from business rules |
+| Interpret conditional update row counts | Repository adapter, or service in direct architectures | Must match batch behavior and error contract |
+| Decide to retry a use case | Appropriate orchestration layer | Must re-read and re-evaluate state |
+| Commit/rollback use case | Transaction management at application boundary | Do not commit individual mappers unintentionally |
 
-Một quy tắc có thể cần được bảo vệ ở nhiều tầng với mục đích khác nhau. Ví dụ domain kiểm tra chuyển trạng thái hợp lệ, còn database giữ constraint và SQL kiểm tra version. Các bảo vệ này bổ sung cho nhau.
+A rule may need protection at multiple layers for different reasons. For instance, the domain checks valid state transitions, while the database enforces constraints and SQL checks versions. These protections complement each other.
 
-## 10. Các kiểu rò rỉ ranh giới thường gặp
+## 10. Common boundary-leakage patterns
 
-### Service biết statement ID và thao tác SqlSession trực tiếp khắp nơi
+### Service knows statement IDs and uses SqlSession directly everywhere
 
-Nếu service liên tục gọi `selectList("namespace.statement", ...)`, thay đổi namespace trở thành thay đổi nghiệp vụ trên diện rộng và kiểm tra kiểu yếu hơn. Mapper interface thường tạo hợp đồng Java rõ hơn.
+If services repeatedly call `selectList("namespace.statement", ...)`, namespace changes become widespread business-code changes and type checking weakens. Mapper interfaces usually yield clearer Java contracts.
 
-Có những thành phần hạ tầng cần dùng `SqlSession` trực tiếp, nhưng nên giới hạn dependency đó ở nơi có trách nhiệm kỹ thuật cụ thể.
+Some infrastructure components do need to use `SqlSession` directly, but that dependency should be confined to places with specific technical responsibilities.
 
-### Mapper trở thành nơi điều phối use case
+### Mapper becomes the use-case orchestrator
 
-Một mapper method hoặc provider không nên gọi gửi thông báo, lấy dữ liệu từ nhiều dịch vụ ngoài rồi quyết định nghiệp vụ tiếp theo. Các hành vi này làm SQL khó kiểm chứng và giao dịch khó hiểu.
+A mapper method or provider should not send notifications, pull data from multiple external services, and decide subsequent business steps. Such behaviors make SQL hard to verify and transactions hard to reason about.
 
-SQL có thể chứa phép tính hoặc điều kiện nghiệp vụ để thực thi hiệu quả và an toàn, nhưng quyền sở hữu luật và hợp đồng của phép tính cần được thể hiện rõ trong thiết kế.
+SQL can contain calculations or business predicates to execute efficiently and safely, but ownership of the rule and calculation contract must be clear in the design.
 
-### Repository chỉ đổi tên mọi phương thức Mapper
+### Repository merely renames every Mapper method
 
-Một lớp có hàng chục phương thức cùng tên, cùng tham số và cùng kiểu trả về với mapper có thể chỉ tạo thêm thao tác tìm kiếm khi đọc mã. Hãy xác định ranh giới nào nó bảo vệ. Nếu chưa có, kiến trúc service gọi mapper trực tiếp có thể phù hợp hơn.
+A class with dozens of methods having the same names, parameters, and return types as the mapper can just add extra navigation hops when reading code. Identify which boundary it protects. If none exists yet, an architecture where the service calls the mapper directly may fit better.
 
-### Repository che hết lỗi thành null hoặc false
+### Repository swallows all errors into null or false
 
-`findById` trả `Optional.empty()` cho trường hợp không tìm thấy khác với lỗi kết nối database. Bắt mọi exception rồi trả rỗng biến sự cố hạ tầng thành kết quả nghiệp vụ sai.
+`findById` returning `Optional.empty()` for "not found" is different from a database connectivity failure. Catching every exception and returning empty turns infrastructure outages into false business results.
 
-Tương tự, trả `false` cho mọi lỗi lưu khiến service không phân biệt được xung đột, dữ liệu không hợp lệ và hệ thống không hoạt động. Hợp đồng lỗi nên đủ rõ cho quyết định của người gọi.
+Likewise, returning `false` for all save errors prevents the service from distinguishing conflicts, invalid data, and system outages. Error contracts should be clear enough for callers' decisions.
 
-### Giữ một transaction cho thao tác chậm ngoài database mà không chủ ý
+### Unintentionally holding a transaction open for slow external operations
 
-Gửi HTTP request hoặc chờ xử lý lâu trong giao dịch có thể kéo dài thời gian giữ connection và khóa. Service là nơi đủ ngữ cảnh để thiết kế ranh giới, chọn outbox hoặc điều phối phù hợp nếu cần.
+Making HTTP calls or waiting on long processing inside a transaction can prolong connection and lock retention. The service has the right context to design boundaries, choose outbox patterns, or orchestrate appropriately when needed.
 
-Annotation `@Transactional` không tự làm một HTTP call hoặc hai datasource độc lập trở thành một phần nguyên tử của cùng giao dịch cục bộ.
+A `@Transactional` annotation does not automatically turn an HTTP call or two independent datasources into atomic parts of the same local transaction.
 
-### Trả Cursor ra ngoài mà không có hợp đồng vòng đời
+### Returning a Cursor externally without a lifecycle contract
 
-Nếu repository trả `Cursor` hoặc kiểu streaming, người gọi cần biết ai giữ session, ai đóng tài nguyên và giao dịch sống tới khi nào. Không thể bọc cursor trong một tên miền nghiệp vụ rồi bỏ qua vòng đời MyBatis/JDBC.
+If a repository returns a `Cursor` or streaming type, callers must know who holds the session open, who closes resources, and how long the transaction lives. You cannot wrap a cursor in a domain name and ignore the MyBatis/JDBC lifecycle.
 
-Nếu không cần streaming, trả kết quả đã nạp với giới hạn thích hợp có thể là hợp đồng dễ sử dụng hơn.
+If streaming is not needed, returning bounded loaded results can be a much easier contract to consume.
 
-## 11. Kiểm thử theo trách nhiệm
+## 11. Testing by responsibility
 
-### Domain hoặc quy tắc nghiệp vụ
+### Domain or business rules
 
-Kiểm tra các trạng thái được và không được phép hủy mà không cần database. Những test này chứng minh luật, không chứng minh SQL.
+Test allowed and disallowed cancellation states without a database. These tests prove the rules, not the SQL.
 
-### Service ứng dụng
+### Application Service
 
-Dùng repository giả hoặc mock khi cần kiểm chứng điều phối: không tìm thấy đơn, hủy thành công, quy tắc từ chối hoặc repository báo xung đột. Không cần dựng MyBatis chỉ để kiểm tra service gọi đúng hợp đồng.
+Use fake or mock repositories when verifying orchestration: order not found, successful cancellation, rule rejection, or repository reporting a conflict. There is no need to spin up MyBatis just to test that the service honors the contract.
 
-Mock repository không chứng minh transaction rollback hoạt động. Cần test tích hợp cho ranh giới giao dịch nếu đó là phần quan trọng của use case.
+Mocking a repository does not prove transaction rollback works. Integration tests are needed for transaction boundaries if that is critical to the use case.
 
-### Repository và Mapper
+### Repository and Mapper
 
-Dùng database kiểm thử phù hợp để kiểm tra SQL, binding, `resultMap`, chuyển đổi kiểu, tenant và optimistic locking. Với ví dụ trên, hai thao tác đọc cùng version rồi cùng cập nhật phải không thể đều ghi thành công bằng cùng expected version.
+Use an appropriate test database to verify SQL, binding, `resultMap`, type conversions, tenant filtering, and optimistic locking. In the example above, two operations reading the same version and both attempting to update must not both succeed with the same expected version.
 
-Nếu mọi đường ghi đều tuân thủ version, một thao tác thành công sẽ khiến thao tác còn lại thất bại điều kiện version. Test cần kiểm tra dữ liệu cuối và phản ứng của adapter, không chỉ kiểm tra một giá trị trả về.
+If all write paths honor versions, one succeeding operation causes the other to fail its version check. Tests should check the final persisted data and the adapter's response, not just a single return value.
 
-### Giao dịch tích hợp
+### Transaction integration
 
-Thực thi use case qua thành phần Spring được quản lý, tạo một lỗi sau một phần công việc và kiểm tra dữ liệu đã rollback theo hợp đồng. Nếu test tự bọc sẵn transaction, cần hiểu nó có thể che giấu việc service thực tế chưa được cấu hình transaction đúng.
+Execute the use case through the Spring-managed component, trigger an error after partial work, and verify data rolls back per contract. If a test wraps itself in a transaction automatically, keep in mind it can mask the fact that the actual service lacks proper transaction configuration.
 
-Một bộ kiểm thử có ranh giới rõ giúp tìm lỗi nhanh: luật sai nằm ở domain, SQL sai nằm ở mapper, chuyển đổi hoặc diễn giải lưu trữ sai nằm ở adapter, còn thứ tự và ranh giới use case nằm ở service.
+A test suite with clear boundaries helps pinpoint bugs quickly: wrong rules are in the domain, wrong SQL is in the mapper, wrong conversion or persistence interpretation is in the adapter, and wrong ordering or use-case boundaries are in the service.
 
-## 12. Cách quyết định có cần Repository
+## 12. How to decide if a Repository is needed
 
-Hãy xét các câu hỏi cụ thể:
+Consider concrete questions:
 
-1. Service có đang biết quá nhiều về cấu trúc bảng hoặc nhiều statement cần để khôi phục một mô hình không?
-2. Có logic chuyển đổi và diễn giải kết quả lưu trữ lặp ở nhiều service không?
-3. Có một hợp đồng lưu trữ ổn định đáng để bảo vệ khỏi MyBatis không?
-4. Repository dự kiến sẽ làm gì ngoài việc gọi lại mapper cùng tên?
-5. Nhóm có thể giải thích ai sở hữu giao dịch, lỗi và quy tắc nghiệp vụ sau khi thêm lớp đó không?
+1. Does the service know too much about table structures or multiple statements needed to reconstruct a model?
+2. Is conversion and persistence-outcome interpretation logic duplicated across multiple services?
+3. Is there a stable persistence contract worth shielding from MyBatis?
+4. What will the repository do beyond forwarding calls to a mapper of the same name?
+5. Can the team clearly explain who owns transactions, errors, and business rules after adding that class?
 
-Nếu câu trả lời chỉ là “mọi dự án đều có repository”, chưa đủ cơ sở để thêm tầng. Nếu repository giúp tập trung một hợp đồng thực sự, nó có thể làm service đơn giản và domain độc lập hơn mà vẫn giữ SQL tường minh trong MyBatis.
+If the answer is only "every project has a repository," that is insufficient reason to add a layer. If a repository centralizes a real contract, it can simplify services and make the domain more independent while keeping SQL explicit in MyBatis.
 
-Ranh giới hữu ích là ranh giới làm trách nhiệm dễ kiểm chứng: service sở hữu use case, repository sở hữu hợp đồng lưu trữ khi cần, mapper sở hữu statement và mapping. Số lượng lớp nên theo mức độ phức tạp thực tế của ứng dụng.
+A useful boundary is one that makes responsibilities easy to verify: the service owns the use case, the repository owns the persistence contract when needed, and the mapper owns statements and mapping. The number of layers should match the actual complexity of the application.

@@ -1,32 +1,32 @@
-# Xung đột thông tin độ dài và nguy cơ phân tích thông điệp không thống nhất
+# Conflicting Length Information and Message-Parsing Discrepancy Risks
 
-## 1. Vấn đề gốc: hai hệ thống không đồng ý request kết thúc tại byte nào
+## 1. The core problem: two systems disagree on which byte ends a request
 
-Một API thường không nhận request trực tiếp từ trình duyệt đến ứng dụng Java. Đường đi có thể gồm **client → CDN → reverse proxy → API gateway → load balancer → origin server**. Tất cả các thành phần xử lý HTTP đều phải thống nhất một điều tưởng như rất nhỏ: **byte nào là cuối cùng của message hiện tại?**
+An API rarely receives requests straight from a browser to a Java application. The path may look like **client → CDN → reverse proxy → API gateway → load balancer → origin server**. Every HTTP-processing component must agree on one seemingly tiny detail: **which byte is the last byte of the current message?**
 
-Giả sử client gửi yêu cầu đặt hàng tới `/v1/orders`. Gateway tin body có 27 byte do trường `Content-Length`, nhưng một parser ở upstream lại dùng quy tắc khác khi thấy `Transfer-Encoding`. Sau khi mỗi bên đọc xong “request”, vị trí byte còn lại trên cùng kết nối có thể khác nhau.
+Suppose a client sends an order request to `/v1/orders`. The gateway believes the body has 27 bytes due to a `Content-Length` field, yet an upstream parser applies a different rule upon seeing `Transfer-Encoding`. After each side finishes reading "the request," the remaining byte position on the shared connection can differ.
 
-Đây là **phân tích thông điệp không thống nhất** (*message parsing discrepancy*) do **xung đột thông tin độ dài** (*message-length ambiguity*). Hậu quả không dừng ở việc JSON bị lỗi: nếu kết nối được dùng lại, một tầng có thể coi byte dư là request tiếp theo, trong khi tầng khác vẫn coi đó là body của request trước.
+This is a **message parsing discrepancy** caused by **message-length ambiguity**. The consequence does not stop at broken JSON: if the connection is reused, one tier can treat leftover bytes as the next request while the other tier still treats them as the previous request's body.
 
-> **Điểm cốt lõi:** trên HTTP/1.1, message framing phải được xác định theo **ngữ nghĩa giao thức**, không thể tự chọn giữa hai giá trị độ dài mâu thuẫn hoặc suy từ dấu đóng `}` của JSON. Một tuyến nhiều proxy chỉ an toàn khi mọi hop xử lý những message được chấp nhận theo cách **nhất quán**.
+> **Core point:** in HTTP/1.1, message framing must be determined according to **protocol semantics**, never by choosing arbitrarily between two conflicting length values or guessing from a JSON closing `}`. A multi-proxy path is only safe when every hop handles accepted messages **consistently**.
 
-Bài thuộc chương **Truyền nội dung** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Phạm vi module bao gồm hành trình HTTP request–response qua URL, method, status, headers, body, phiên bản và kết nối; phân tích cache, redirect, content negotiation và lỗi truyền tải để client–server giao tiếp đúng ngữ nghĩa. Chủ đề này đặc biệt quan trọng với kỹ sư tích hợp, backend Java, vận hành gateway và người kiểm tra HTTP trace.
+This lesson belongs to the **Content Transfer** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module covers the HTTP request–response journey across URLs, methods, statuses, headers, bodies, versions, and connections; analyzing caching, redirects, content negotiation, and transport errors so client–server communication stays semantically sound. This topic is especially vital for integration engineers, Java backend developers, gateway operators, and HTTP trace reviewers.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu sự khác nhau giữa **body content length**, **HTTP message framing** và **độ dài dữ liệu sau giải nén/parse**.
-2. Đọc đúng `Content-Length`, `Transfer-Encoding` và các quy tắc ưu tiên HTTP/1.1.
-3. Nhận diện `Content-Length` trùng lặp, không hợp lệ, mâu thuẫn với chunked hoặc không phù hợp với byte thực nhận.
-4. Giải thích nguy cơ **HTTP request smuggling**, **request/response desynchronization** ở mức khái niệm mà không cần tạo payload tấn công.
-5. Xác định trách nhiệm của client, proxy, API gateway và origin khi chuyển HTTP/1.1 ↔ HTTP/2/3.
-6. Phân biệt body bị cắt cụt, timeout, lỗi transport và HTTP status.
-7. Áp dụng quy trình phòng vệ: **từ chối ambiguity**, nhất quán parser, giới hạn tài nguyên, kiểm thử an toàn và quan sát bằng log.
+1. State the differences among **body content length**, **HTTP message framing**, and **post-decompression/post-parse data length**.
+2. Correctly read `Content-Length`, `Transfer-Encoding`, and HTTP/1.1 precedence rules.
+3. Identify duplicate, invalid, chunked-conflicting, or byte-mismatching `Content-Length` headers.
+4. Explain **HTTP request smuggling** and **request/response desynchronization** risks conceptually without crafting exploit payloads.
+5. Identify responsibilities of clients, proxies, API gateways, and origins when translating HTTP/1.1 ↔ HTTP/2/3.
+6. Distinguish truncated bodies, timeouts, transport errors, and HTTP statuses.
+7. Apply defensive practices: **reject ambiguity**, parser consistency, resource limits, safe testing, and log observability.
 
-## 2. Nhắc lại cấu trúc HTTP/1.1: biết headers hết chưa vẫn chưa đủ
+## 2. Recap of HTTP/1.1 structure: knowing headers ended is still not enough
 
-Một HTTP/1.1 request được mô tả như sau:
+An HTTP/1.1 request is structured as follows:
 
 ```text
 request-line CRLF
@@ -34,33 +34,33 @@ header-field CRLF
 header-field CRLF
 ...
 CRLF
-[message body nếu có]
+[message body if present]
 ```
 
-Đối với response, `request-line` được thay bằng `status-line`. Hai byte `CRLF` là `\r\n`; dòng trống `CRLF` sau field cuối kết thúc **header section**. Nhưng khi message có content, bên nhận cần biết **đọc thêm bao nhiêu byte**.
+For responses, `request-line` is replaced by `status-line`. The two bytes `CRLF` are `\r\n`; the empty `CRLF` line after the last field ends the **header section**. Yet when the message carries content, the receiver needs to know **how many more bytes to read**.
 
-TCP **không bảo toàn ranh giới** giữa các lần `write()` của bên gửi. Một request có thể đến qua nhiều TCP segments hoặc nhiều lần `read()`; một lần đọc cũng có thể chứa byte của message tiếp theo trên kết nối được tái sử dụng.
+TCP **does not preserve boundaries** between sender `write()` calls. A request may arrive across multiple TCP segments or `read()` calls; one read may also contain bytes of the next message on a reused connection.
 
 ```mermaid
 flowchart TD
-    C["Client tạo HTTP/1.1 request"] --> P["Front proxy: parser và forwarding"]
+    C["Client creates HTTP/1.1 request"] --> P["Front proxy: parser and forwarding"]
     P --> O["Origin server: HTTP parser"]
-    O --> H["Handler /v1/orders nhận content"]
-    P -. "Nếu không thống nhất điểm kết thúc" .-> X["Ranh giới các request trên connection lệch nhau"]
-    O -. "Nếu không thống nhất điểm kết thúc" .-> X
+    O --> H["Handler /v1/orders receives content"]
+    P -. "If endpoint disagreements occur" .-> X["Request boundaries on connection drift apart"]
+    O -. "If endpoint disagreements occur" .-> X
 ```
 
-**Ranh giới body không đến từ JSON syntax.** Body có thể là JPEG, file ZIP, multipart, JSON Lines, CSV, nội dung nén hoặc dữ liệu nhị phân. Đọc tới ký tự `}` hoặc newline là sai lớp trừ khi **định dạng ứng dụng** tự định nghĩa record boundary sau khi HTTP framing đã hoàn thành.
+**Body boundaries do not come from JSON syntax.** A body can be a JPEG, ZIP file, multipart, JSON Lines, CSV, compressed data, or binary data. Reading up to `}` or a newline is a layer violation unless an **application format** defines record boundaries after HTTP framing completes.
 
-## 3. Ba cách xác định body length trong HTTP/1.1
+## 3. Three ways body length is determined in HTTP/1.1
 
-| Cơ chế | Cách xác định kết thúc | Điểm mạnh | Điểm cần cảnh giác |
+| Mechanism | How end is determined | Strengths | Points of caution |
 |---|---|---|---|
-| `Content-Length: N` | Đọc đúng **N octet** | Biết chính xác độ dài; có thể tái sử dụng kết nối | Giá trị phải hợp lệ và khớp byte được gửi |
-| `Transfer-Encoding: chunked` | Đọc chunk-size hex, chunk-data, last chunk `0` và trailer end | Không cần biết tổng độ dài trước; có thể stream | Cú pháp chunk, last chunk và ưu tiên TE/CL phải đúng |
-| **Close-delimited response** | Đọc đến khi connection đóng | Có thể truyền response chưa biết trước độ dài | Khó phân biệt hoàn tất thành công với ngắt kết nối giữa nội dung |
+| `Content-Length: N` | Read exact **N octets** | Exact length known; connection can be reused | Value must be valid and match sent bytes |
+| `Transfer-Encoding: chunked` | Read hex chunk-size, chunk-data, last chunk `0`, and trailer end | No need to know total length upfront; streamable | Chunk syntax, last chunk, and TE/CL precedence must be right |
+| **Close-delimited response** | Read until connection closes | Can carry unknown-length responses | Hard to tell valid completion from mid-content disconnect |
 
-Ví dụ `Content-Length` hợp lệ:
+Valid `Content-Length` example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -71,9 +71,9 @@ Content-Length: 27
 {"sku":"P-42","quantity":2}
 ```
 
-Body ở đây đúng **27 byte UTF-8**, vì tất cả ký tự của ví dụ đều ASCII. Nếu server đã xác định CL=27 theo quy tắc framing, **byte thứ 28 không thuộc body của message này**.
+The body here is exact **27 UTF-8 bytes**, since all characters in the example are ASCII. Once the server determines CL=27 per framing rules, **byte 28 does not belong to this message's body**.
 
-Ví dụ dùng chunked khi chưa biết trước tổng content:
+Chunked example when total content is unknown upfront:
 
 ```http
 HTTP/1.1 200 OK
@@ -86,13 +86,13 @@ hello
 
 ```
 
-Content mà ứng dụng nhận là `hello`, còn các dòng `5`/`0`, CRLF và trailer là **transfer framing**. Trong một HTTP/1.1 response hợp lệ như ví dụ này, việc kết nối vẫn còn mở sau last chunk **không kéo dài body**.
+Content delivered to the application is `hello`, while the `5`/`0` lines, CRLFs, and trailer are **transfer framing**. In a valid HTTP/1.1 response like this, keeping the connection open after the last chunk **does not extend the body**.
 
-## 4. `Content-Length`: số byte, không phải số ký tự
+## 4. `Content-Length`: bytes, not characters
 
-`Content-Length` diễn đạt độ dài content bằng **octet (byte)**, ghi thành số thập phân không âm. Việc tự tính CL bằng `String.length()` trong Java hoặc `string.length` trong JavaScript có thể sai vì hai API đó đếm UTF-16 code units, không đếm UTF-8 bytes.
+`Content-Length` expresses content length in **octets (bytes)**, written as a non-negative decimal number. Computing CL manually with Java's `String.length()` or JavaScript's `string.length` can fail because those APIs count UTF-16 code units, not UTF-8 bytes.
 
-| Content chính xác, UTF-8 không nén | Số UTF-16 code units | Số byte content |
+| Exact uncompressed UTF-8 content | UTF-16 code units | Content bytes |
 |---|---:|---:|
 | `hello` | 5 | 5 |
 | `á` | 1 | 2 |
@@ -100,15 +100,15 @@ Content mà ứng dụng nhận là `hello`, còn các dòng `5`/`0`, CRLF và t
 | `Sổ tay A5` | 9 | 11 |
 | `{"sku":"P-42","quantity":2}` | 27 | 27 |
 
-**Nếu có `Content-Encoding: gzip`:** độ dài content được khai báo phải tương thích với **bytes đã áp dụng content coding** mà HTTP truyền; không phải kích thước JSON gốc sau giải nén.
+**If `Content-Encoding: gzip` is present:** the declared content length must match the **bytes with content coding applied** transmitted by HTTP; not the original JSON size after decompression.
 
-**Nếu có multipart:** tổng content bytes còn bao gồm boundary, part headers và CRLF nội bộ, không chỉ byte của file upload.
+**If multipart is present:** total content bytes also include boundaries, part headers, and internal CRLFs, not just uploaded file bytes.
 
-**Nếu dùng chunked trên HTTP/1.1:** chunk-size và CRLF là **framing metadata**, không được cộng vào Content-Length rồi gửi cả hai trường. Sender không được gửi `Content-Length` cùng `Transfer-Encoding` trong một message.
+**If chunked is used in HTTP/1.1:** chunk-size and CRLF are **framing metadata**; you must not sum them into Content-Length and send both fields. Senders must not send `Content-Length` alongside `Transfer-Encoding` in one message.
 
-## 5. Khi `Content-Length` bị lặp: những trường hợp rất dễ nhầm
+## 5. Duplicate `Content-Length`: easily confused cases
 
-HTTP field `Content-Length` không phải một danh sách nhiều giá trị kích thước để receiver “chọn cái đúng nhất”. Các ví dụ dưới chỉ minh họa **field section**, không phải request có khả năng khai thác:
+The HTTP `Content-Length` field is not a list of size candidates for the receiver to "pick the best one." The examples below only illustrate a **field section**, not exploitable requests:
 
 ```text
 Content-Length: 27
@@ -124,137 +124,137 @@ Content-Length: 31
 Content-Length: 27, 27
 ```
 
-Quy tắc cần hiểu:
+Rules to understand:
 
-1. **Giá trị mâu thuẫn**, như 27 và 31, là thông tin độ dài không hợp lệ. Receiver **không được chọn tùy tiện** dòng đầu/dòng cuối.
-2. Chuẩn HTTP/1.1 có ngoại lệ hẹp: nếu các giá trị lặp thực sự **cùng một giá trị thập phân hợp lệ**, receiver có thể từ chối hoặc chuẩn hóa thành một giá trị đúng trước khi xử lý/chuyển tiếp.
-3. Một triển khai có thể có **chính sách nghiêm ngặt hơn**, từ chối toàn bộ trường hợp CL lặp để giảm rủi ro phân tích khác biệt giữa các hop.
-4. Không được để proxy thấy “27” còn origin thấy “31” rồi vẫn chuyển tiếp cùng một request như thể framing đã rõ.
+1. **Conflicting values**, such as 27 and 31, are invalid length information. Receivers **must not arbitrarily pick** the first or last line.
+2. The HTTP/1.1 standard includes a narrow exception: if repeated values are genuinely **the exact same valid decimal value**, a receiver may either reject or normalize them to a single valid value before processing/forwarding.
+3. Implementations can enforce a **stricter policy**, rejecting all duplicate CLs to reduce discrepancy risk across hops.
+4. Never allow a proxy to see "27" while the origin sees "31" and still forward the same request as if framing were unambiguous.
 
-### Số hợp lệ cũng có thể bị diễn giải sai nếu parser thiếu chặt chẽ
+### Even valid numbers can be misinterpreted by lax parsers
 
-| Dạng field value | Vấn đề |
+| Field value form | Issue |
 |---|---|
-| `27` | Số thập phân hợp lệ khi đúng vị trí và không mâu thuẫn |
-| `00027` | Cú pháp số thập phân có thể hợp lệ; phải xử lý nhất quán và kiểm tra giới hạn |
-| `-27` | Không phải số nguyên thập phân không âm theo cú pháp CL |
-| `+27` | Không phù hợp dạng `1*DIGIT` của CL |
-| `27abc` | Có ký tự không phải chữ số |
-| `27,31` | Danh sách nhiều giá trị khác nhau: không hợp lệ |
-| Giá trị hàng nghìn chữ số | Nguy cơ tràn số/cấp phát quá lớn nếu parser không giới hạn |
+| `27` | Valid decimal number when properly placed and unambiguous |
+| `00027` | Decimal syntax may be valid; must be handled consistently and bounds-checked |
+| `-27` | Not a non-negative decimal integer per CL syntax |
+| `+27` | Does not match `1*DIGIT` form of CL |
+| `27abc` | Contains non-digit characters |
+| `27,31` | Comma-separated list of differing values: invalid |
+| Value with thousands of digits | Risk of integer overflow or excessive allocation if parser lacks limits |
 
-**Không cho phép ngôn ngữ lập trình quyết định ngữ nghĩa HTTP thay bạn.** Ví dụ một hàm parse số có thể chấp nhận dấu cộng, khoảng trắng kỳ lạ hoặc chỉ parse tiền tố; nhưng parser HTTP phải theo grammar của field và quy tắc xử lý message framing.
+**Never let programming-language helpers decide HTTP semantics for you.** For instance, a number parser might accept a plus sign, odd whitespace, or only parse a prefix; an HTTP parser must follow the field grammar and message framing rules.
 
-## 6. `Transfer-Encoding` với `Content-Length`: xung đột quan trọng nhất
+## 6. `Transfer-Encoding` vs. `Content-Length`: the most critical conflict
 
-Một message HTTP/1.1 do sender tạo ra **không được chứa đồng thời** `Transfer-Encoding` và `Content-Length`. Vì sao?
+A sender-generated HTTP/1.1 message **must not contain both** `Transfer-Encoding` and `Content-Length`. Why?
 
-- `Content-Length` nói: **đọc N content octets** khi cơ chế này áp dụng.
-- `Transfer-Encoding: chunked` nói: **đọc các chunk được khai báo riêng đến last chunk**.
-- Nếu cả hai xuất hiện, đây là tín hiệu message **mơ hồ và có thể nguy hiểm**, nhất là khi các hop chấp nhận/loại bỏ các field khác nhau.
+- `Content-Length` says: **read N content octets** when that mechanism applies.
+- `Transfer-Encoding: chunked` says: **read self-declared chunks until the last chunk**.
+- If both appear, it signals an **ambiguous and potentially dangerous** message, especially when hops accept or strip fields differently.
 
-Không nên xử lý theo cách “hai header đều có thì lấy header xuất hiện cuối”. Đó **không phải** một quy tắc giao thức hợp lệ.
+Never follow a rule like "if both headers exist, take whichever header appeared last." That is **not** a valid protocol rule.
 
-### Quy tắc nhận theo HTTP/1.1
+### Receiving rules per HTTP/1.1
 
-Khi `Transfer-Encoding` và `Content-Length` cùng tồn tại trong một message nhận được, **Transfer-Encoding có ưu tiên về framing** theo quy tắc HTTP/1.1. Tuy vậy, đây có thể là dấu hiệu của một message cố tình được tạo sai; server có thể từ chối request.
+When `Transfer-Encoding` and `Content-Length` coexist in a received message, **`Transfer-Encoding` takes framing precedence** under HTTP/1.1 rules. Even so, this can indicate a deliberately malformed message; the server may reject the request.
 
-Nếu intermediary vẫn chuyển tiếp message, nó phải **loại bỏ Content-Length nhận được**, đồng thời tạo framing đầu ra hợp lệ theo quy tắc của hop tiếp theo. Đặc biệt, không được để origin thấy CL cũ còn gateway đã xử lý theo TE.
+If an intermediary still forwards the message, it must **strip the received Content-Length** while producing valid outbound framing for the next hop. Specifically, never let the origin see the old CL after the gateway already processed TE.
 
-### Hướng dẫn triển khai an toàn
+### Safe implementation guidance
 
-| Vai trò | Hành vi cần có |
+| Role | Required behavior |
 |---|---|
-| **Client hợp lệ** | Để HTTP library chọn CL hoặc TE, **không** tự đặt cả hai |
-| **Reverse proxy** | Kiểm tra framing ở ingress, từ chối ambiguity theo chính sách; nếu chuyển tiếp, không giữ CL mâu thuẫn |
-| **API gateway** | Khi dechunk/biến đổi body, xây dựng lại framing đúng cho upstream, không copy header length cũ |
-| **Origin server** | Dùng parser chuẩn, nhận diện TE/CL mâu thuẫn và tránh tái sử dụng kết nối với ranh giới chưa đáng tin |
-| **Giám sát** | Ghi nhận loại lỗi framing và điểm hop phát hiện, tránh log raw body/token |
+| **Compliant client** | Let the HTTP library pick CL or TE; **never** set both manually |
+| **Reverse proxy** | Validate framing at ingress; reject ambiguity per policy; if forwarding, never retain conflicting CL |
+| **API gateway** | When dechunking/transforming bodies, rebuild proper framing for upstream rather than copying old length headers |
+| **Origin server** | Use a standard parser, detect conflicting TE/CL, and avoid reusing connections with untrusted boundaries |
+| **Monitoring** | Log framing error type and detecting hop; avoid logging raw bodies/tokens |
 
-**Không cần dựng payload khai thác để học vấn đề.** Từ quy tắc trên đã đủ suy ra vì sao hai thành phần hiểu độ dài khác nhau khiến request boundary không còn đáng tin.
+**You do not need to build exploit payloads to learn this problem.** The rules above suffice to deduce why two components reading different lengths render request boundaries untrustworthy.
 
-## 7. Chunked phải được parse theo byte và cú pháp, không đoán từ nội dung
+## 7. Chunked must be parsed by bytes and syntax, not guessed from content
 
-Một chunk body có cấu trúc logic:
+A chunked body has the logical structure:
 
 ```text
 chunk-size (hexadecimal) CRLF
-chunk-data (đúng N byte) CRLF
+chunk-data (exact N bytes) CRLF
 ...
 0 CRLF
 [trailer fields] CRLF
 ```
 
-Ví dụ byte escape:
+Escaped byte example:
 
 ```text
 5\r\nhello\r\n0\r\n\r\n
 ```
 
-Đó là **15 byte transfer-coded body**, nhưng chỉ có **5 byte content** `hello`.
+That is **15 bytes of transfer-coded body**, yet only **5 bytes of content** `hello`.
 
-Receiver phải kiểm tra:
+The receiver must verify:
 
-1. Chunk-size đúng dạng hexadecimal, chuyển được thành số byte trong giới hạn.
-2. Nhận **đúng N byte data**, không dừng khi gặp newline hay `}`.
-3. Có CRLF đúng sau chunk-data.
-4. Có **last chunk** với size 0.
-5. Trailer section (nếu có) kết thúc hợp lệ, field trailer không vi phạm quy tắc.
+1. Chunk-size is valid hexadecimal, convertible into a byte count within bounds.
+2. Read **exact N data bytes**, never stopping upon seeing a newline or `}`.
+3. Valid CRLF follows chunk-data.
+4. Zero-sized **last chunk** is present.
+5. Trailer section (if any) terminates validly, and trailer fields violate no rules.
 
-**Chunked message bị ngắt trước last chunk không hoàn chỉnh**, dù client đã thấy status `200 OK` và một phần content.
+**A chunked message cut off before the last chunk is incomplete**, even if the client already saw `200 OK` and partial content.
 
-### Những lỗi có thể tạo khác biệt giữa các parser
+### Bugs that create discrepancies between parsers
 
-- Một parser chấp nhận chunk-size sai cú pháp, parser khác từ chối.
-- Một proxy gỡ chunked rồi vẫn chuyển header `Transfer-Encoding` cũ cho origin.
-- Một hop tính chunk-size bằng số ký tự Unicode trong khi hop khác tính **byte**.
-- Một hop xem thiếu last chunk là kết thúc hợp lệ bằng connection close.
-- Header/trailer được normalize sai, gây thay đổi cách chọn body length.
+- One parser accepts malformed chunk-size syntax while another rejects it.
+- A proxy removes chunked yet still forwards the old `Transfer-Encoding` header to the origin.
+- One hop counts chunk-size in Unicode characters while another counts **bytes**.
+- One hop treats a missing last chunk as valid termination via connection close.
+- Headers/trailers are normalized inconsistently, changing how body length is selected.
 
-Không dùng chunk boundaries làm ranh giới business record. Một chunk có thể chứa nhiều dòng NDJSON, hoặc một dòng JSON bị chia qua nhiều chunks.
+Do not use chunk boundaries as business record boundaries. One chunk may hold multiple NDJSON lines, or one JSON line may span multiple chunks.
 
-## 8. Phân biệt transfer coding và content coding để không tính nhầm độ dài
+## 8. Distinguish transfer coding from content coding to avoid miscalculating length
 
-| Cơ chế | Header tiêu biểu | Tác dụng |
+| Mechanism | Typical header | Purpose |
 |---|---|---|
-| **HTTP/1.1 transfer coding** | `Transfer-Encoding: chunked` | Phân định message body trong khi truyền |
-| **HTTP content coding** | `Content-Encoding: gzip` | Mã hóa/nén selected representation |
-| **Media type** | `Content-Type: application/json` | Mô tả ý nghĩa/định dạng content |
-| **Content length** | `Content-Length: N` | Khai báo N octet content khi field có ngữ nghĩa áp dụng |
-| **Client capability** | `Accept-Encoding: gzip` | Client cho biết có thể nhận content coding nào |
+| **HTTP/1.1 transfer coding** | `Transfer-Encoding: chunked` | Delimits message body during transfer |
+| **HTTP content coding** | `Content-Encoding: gzip` | Encodes/compresses selected representation |
+| **Media type** | `Content-Type: application/json` | Describes content meaning/format |
+| **Content length** | `Content-Length: N` | Declares N content octets when field semantics apply |
+| **Client capability** | `Accept-Encoding: gzip` | Client states which content codings it can receive |
 
-Giả sử origin tạo JSON dài 500 byte, nén `gzip` thành 180 byte và stream trên HTTP/1.1. Nếu nó chọn chunked, frame được truyền theo các chunk chứa **180 byte gzip**, và body application sau dechunk rồi giải nén mới thành JSON dài 500 byte.
+Suppose the origin builds 500 bytes of JSON, compresses with `gzip` down to 180 bytes, and streams over HTTP/1.1. If it chooses chunked, frames carry chunks containing the **180 gzip bytes**, and the application body after dechunking and decompressing becomes the 500-byte JSON.
 
-**Không được gán `Content-Length: 500` cho body gzip 180 byte**, hoặc gán Content-Length bằng tổng chunk-size + CRLF rồi đồng thời giữ TE.
+**Never set `Content-Length: 500` for a 180-byte gzip body**, or set Content-Length to total chunk-size + CRLFs while keeping TE.
 
-Khi gateway thay đổi content coding hoặc serialization, nó phải kiểm tra và cập nhật các metadata liên quan (độ dài, content coding, representation validators và cache semantics nếu cần), thay vì sao chép vô điều kiện headers từ upstream.
+When a gateway changes content coding or serialization, it must inspect and update related metadata (length, content coding, representation validators, and cache semantics as needed) rather than unconditionally copying upstream headers.
 
-## 9. Request và response không có CL/TE: quy tắc khác nhau
+## 9. Requests and responses without CL/TE: different rules
 
-Một sai lầm thường gặp là áp dụng quy tắc response **đọc tới khi connection đóng** cho cả request.
+A common mistake is applying the response rule **"read until connection closes"** to requests as well.
 
-| Message HTTP/1.1 | Không có `Transfer-Encoding` và `Content-Length`, không thuộc ngoại lệ | Body length theo framing |
+| HTTP/1.1 message | Neither `Transfer-Encoding` nor `Content-Length`, not an exception | Body length per framing |
 |---|---|---|
-| **Request** | Có | **0 byte** |
-| **Response thông thường** | Có | **Đến khi connection đóng** |
-| Response cho `HEAD` | Thuộc ngoại lệ | **Không có body** |
-| Response `1xx`, `204`, `304` | Thuộc ngoại lệ | **Không có body** |
-| Response `2xx` của `CONNECT` truyền thống | Thuộc ngoại lệ | **Tunnel sau headers** |
+| **Request** | Yes | **0 bytes** |
+| **Ordinary response** | Yes | **Until connection closes** |
+| Response to `HEAD` | Exception | **No body** |
+| `1xx`, `204`, `304` response | Exception | **No body** |
+| Traditional `CONNECT` `2xx` response | Exception | **Tunnel after headers** |
 
-Nếu origin tự viết parser và chờ EOF để nhận body của một request POST không CL/TE:
+If an origin writes a custom parser and waits for EOF to read the body of a POST request without CL/TE:
 
-- Client có thể đang giữ connection để chờ response.
-- Origin chờ client đóng connection.
-- Hai bên mắc vào tình huống chờ nhau cho tới timeout.
-- Nếu có request kế trên cùng connection, parser dễ đọc nhầm byte của request sau.
+- The client may keep the connection open waiting for a response.
+- The origin waits for the client to close the connection.
+- Both sides deadlock waiting on each other until timeout.
+- If a next request arrives on the same connection, the parser may mistakenly read its bytes.
 
-**Cách đúng:** một request HTTP/1.1 muốn có body cần framing phù hợp. Nếu không có TE/CL, body length mặc định 0; server có thể trả `400 Bad Request` hoặc lỗi nghiệp vụ nếu endpoint yêu cầu dữ liệu nhưng request không cung cấp.
+**Right approach:** an HTTP/1.1 request that wants a body needs proper framing. Without TE/CL, body length defaults to 0; the server may return `400 Bad Request` or a business error if the endpoint requires data yet the request provides none.
 
-## 10. Response không có body: các ngoại lệ phải xử lý trước độ dài
+## 10. No-body responses: exceptions must be handled before length
 
-HTTP/1.1 định nghĩa những response **không mang message body** dù metadata có thể khiến bạn tưởng cần đọc thêm byte.
+HTTP/1.1 defines responses that **carry no message body** even when metadata could lead you to think more bytes must be read.
 
-### Response cho HEAD
+### Response to HEAD
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -270,227 +270,227 @@ ETag: "p42-v8"
 
 ```
 
-`Content-Length: 28`, nếu hợp lệ, chỉ mô tả độ dài mà **GET tương ứng có thể đã gửi**, **không** có 28 byte body sau header HEAD.
+`Content-Length: 28`, if valid, only describes the length **a corresponding GET would have sent**; there are **no** 28 body bytes after HEAD headers.
 
-### Response 1xx/204/304
+### `1xx`/`204`/`304` responses
 
-- `1xx`: response thông tin tạm, **không có body**, có thể có response cuối sau đó.
-- `204 No Content`: thành công, **không có response content**, server không được gửi Content-Length/Transfer-Encoding.
-- `304 Not Modified`: không có response content; cache dùng lại representation đã lưu khi hợp lệ. CL nếu có phải phản ánh content length của response `200 OK` tương ứng theo quy tắc, **không được đọc như body `304`**.
+- `1xx`: provisional informational response, **no body**; a final response may follow.
+- `204 No Content`: success, **no response content**; servers must not send Content-Length/Transfer-Encoding.
+- `304 Not Modified`: no response content; caches reuse stored representation when valid. CL if present must reflect the corresponding `200 OK` response's content length per rules, **never read as a `304` body**.
 
-### Response 205 và CONNECT
+### `205` and CONNECT responses
 
-- `205 Reset Content` không được tạo content; phải thể hiện body length bằng 0 theo cách hợp lệ, như `Content-Length: 0`.
-- `2xx` cho `CONNECT` truyền thống: sau headers là dữ liệu của **tunnel**, không phải body HTTP theo CL/TE.
+- `205 Reset Content` must not generate content; it must express zero-length body validly, such as `Content-Length: 0`.
+- `2xx` for traditional `CONNECT`: after headers comes **tunnel** data, not an HTTP body per CL/TE.
 
-**Parser áp dụng CL trước ngoại lệ `HEAD`/`304` có thể ăn nhầm các byte của response tiếp theo**, gây response desynchronization và lỗi ứng dụng nghiêm trọng.
+**A parser applying CL before `HEAD`/`304` exceptions can swallow bytes of the next response**, causing response desynchronization and serious application failures.
 
-## 11. Thứ tự ưu tiên framing của HTTP/1.1: tổng hợp
+## 11. HTTP/1.1 framing precedence order: summary
 
 ```mermaid
 flowchart TD
-    A["Đã parse request/status line và headers"] --> B{"Response HEAD/1xx/204/304?"}
-    B -- "Có" --> Z["Không có body, kết thúc ở header section"]
-    B -- "Không" --> C{"Response 2xx cho CONNECT?"}
-    C -- "Có" --> T["Tunnel sau headers"]
-    C -- "Không" --> D{"Có Transfer-Encoding?"}
-    D -- "Có" --> E{"TE và CL cùng xuất hiện?"}
-    E -- "Có" --> S["Message từ sender sai: từ chối hoặc xử lý theo precedence an toàn"]
-    E -- "Không" --> F{"Transfer coding cuối là chunked?"}
-    F -- "Có" --> G["Đọc last chunk và trailer end"]
-    F -- "Không: response" --> H["Close-delimited"]
-    F -- "Không: request" --> X["Request framing không hợp lệ"]
-    D -- "Không" --> I{"Content-Length hợp lệ?"}
-    I -- "Có" --> J["Đọc đúng N byte"]
-    I -- "Không có CL, là request" --> K["Request body = 0 byte"]
-    I -- "Không có CL, là response" --> L["Response close-delimited"]
-    I -- "CL sai/mâu thuẫn" --> M["Framing error"]
+    A["Request/status line and headers parsed"] --> B{"HEAD/1xx/204/304 response?"}
+    B -- "Yes" --> Z["No body; ends at header section"]
+    B -- "No" --> C{"2xx response to CONNECT?"}
+    C -- "Yes" --> T["Tunnel after headers"]
+    C -- "No" --> D{"Transfer-Encoding present?"}
+    D -- "Yes" --> E{"TE and CL appear together?"}
+    E -- "Yes" --> S["Sender-invalid message: reject or handle per safe precedence"]
+    E -- "No" --> F{"Final transfer coding is chunked?"}
+    F -- "Yes" --> G["Read last chunk and trailer end"]
+    F -- "No: response" --> H["Close-delimited"]
+    F -- "No: request" --> X["Invalid request framing"]
+    D -- "No" --> I{"Valid Content-Length?"}
+    I -- "Yes" --> J["Read exact N bytes"]
+    I -- "No CL, is request" --> K["Request body = 0 bytes"]
+    I -- "No CL, is response" --> L["Close-delimited response"]
+    I -- "Invalid/conflicting CL" --> M["Framing error"]
 ```
 
-Sơ đồ nhằm giải thích **ưu tiên quyết định**, không phải parser sẵn dùng. Một implementation chuẩn còn phải xử lý duplicate fields, field grammar, lỗi cú pháp, trailers, HTTP/1.1 connection lifecycle và các điều kiện đặc biệt. Không tự “sửa” input mâu thuẫn thành một request có vẻ hợp lệ rồi tiếp tục dùng cùng connection.
+The diagram explains **decision precedence**, not a drop-in parser. A compliant implementation must also handle duplicate fields, field grammar, syntax errors, trailers, HTTP/1.1 connection lifecycle, and special cases. Never "patch" conflicting inputs into a seemingly valid request and continue using the same connection.
 
-### Vì sao `205` không được đưa vào nhánh “bỏ mọi framing” như `204`?
+### Why isn't `205` grouped into "skip all framing" like `204`?
 
-`205` yêu cầu không tạo content nhưng có quy tắc biểu thị **zero-length body**. Trong HTTP/1.1, sender có thể dùng `Content-Length: 0`, chunked zero-length hoặc đóng kết nối ngay sau headers. Vì vậy không nên gộp tất cả no-content statuses thành một parser rule thiếu điều kiện.
+`205` requires generating no content yet has rules for expressing a **zero-length body**. In HTTP/1.1, a sender can use `Content-Length: 0`, zero-length chunked, or close the connection immediately after headers. Thus you should not collapse all no-content statuses into a single unconditional parser rule.
 
-## 12. Hậu quả khi front proxy và origin dùng hai cách xác định ranh giới
+## 12. Consequences when front proxy and origin determine boundaries differently
 
-Hãy hình dung một tuyến HTTP/1.1 có nhiều request dùng chung connection:
+Imagine an HTTP/1.1 path with multiple requests sharing a connection:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as Front proxy
     participant O as Origin server
-    C->>P: Message có framing mơ hồ
-    Note over P: Parser P xác định ranh giới ở vị trí A
-    P->>O: Chuyển tiếp dữ liệu/request
-    Note over O: Parser O xác định ranh giới ở vị trí B
-    Note over P,O: A khác B: hai bên không thống nhất message nào chứa byte nào
-    O-->>P: Kết quả xử lý theo cách hiểu B
-    Note over P: Mapping request-response có thể sai
+    C->>P: Message with ambiguous framing
+    Note over P: Parser P determines boundary at position A
+    P->>O: Forwards data/request
+    Note over O: Parser O determines boundary at position B
+    Note over P,O: A differs from B: sides disagree on which message owns which bytes
+    O-->>P: Processing outcome per interpretation B
+    Note over P: Request-response mapping may be wrong
 ```
 
-Hậu quả **có thể** gồm:
+Consequences **can** include:
 
-1. **Request desynchronization:** origin nghĩ đã bắt đầu request tiếp theo khi proxy vẫn nghĩ còn body request trước, hoặc ngược lại.
-2. **Response misassociation:** proxy ghép response với request/client không tương ứng.
-3. **Cache confusion/poisoning:** một response không đúng ngữ cảnh có thể bị đưa vào lớp cache nếu các kiểm soát khác cũng thất bại.
-4. **Routing hoặc authorization mismatch:** các thành phần có thể áp chính sách trên những request khác với request thực tế được origin xử lý.
-5. **Availability impact:** parser chờ thêm bytes vô hạn, giữ connection bận, timeout hoặc hủy nhiều requests.
+1. **Request desynchronization:** origin thinks the next request started while proxy still thinks the prior body is continuing, or vice versa.
+2. **Response misassociation:** proxy pairs a response with the wrong request/client.
+3. **Cache confusion/poisoning:** an out-of-context response may be stored in cache if other controls also fail.
+4. **Routing or authorization mismatch:** components may apply policies to requests different from what the origin actually processes.
+5. **Availability impact:** parsers wait endlessly for more bytes, hold connections busy, time out, or drop multiple requests.
 
-Đây là lớp rủi ro thường được gọi chung là **HTTP request smuggling** trong tình huống khai thác lệch ranh giới request. **Không phải cứ có hai header lặp là hệ thống chắc chắn bị khai thác**; điều kiện thực tế phụ thuộc hành vi parser, forwarding, reuse và kiểm soát trung gian. Dù vậy, một message framing mâu thuẫn **không được xem là bình thường**.
+This risk class is commonly known as **HTTP request smuggling** when boundary mismatches are exploited. **Merely having duplicate headers does not guarantee a system is exploitable**; actual conditions depend on parser behavior, forwarding, reuse, and intermediary controls. Even so, conflicting message framing **must never be treated as normal**.
 
-## 13. Request smuggling không đồng nghĩa lỗi parse JSON
+## 13. Request smuggling is not synonymous with JSON parse errors
 
-Hai loại lỗi dễ cùng xuất hiện nhưng khác tầng:
+These two error classes can appear together yet belong to different layers:
 
-| Tầng | Ví dụ vấn đề | Công cụ/phương pháp chẩn đoán |
+| Layer | Example issue | Diagnostic tools/methods |
 |---|---|---|
-| **HTTP framing** | CL không khớp, TE/CL xung đột, last chunk thiếu | HTTP parser, gateway logs, byte counts, connection state |
-| **Content decoding** | gzip body bị hỏng, UTF-8 không hợp lệ | Content decoder, CRC/codec errors |
-| **Media type/schema** | JSON sai cú pháp, CSV quoted field chưa đóng | JSON/CSV parser, schema validator |
-| **Business logic** | `quantity` âm, đơn trùng, thiếu quyền | Validation, authorization, idempotency, database logs |
+| **HTTP framing** | CL mismatch, TE/CL conflict, missing last chunk | HTTP parsers, gateway logs, byte counts, connection state |
+| **Content decoding** | Corrupted gzip body, invalid UTF-8 | Content decoders, CRC/codec errors |
+| **Media type/schema** | Invalid JSON syntax, unclosed CSV quoted field | JSON/CSV parsers, schema validators |
+| **Business logic** | Negative `quantity`, duplicate order, missing permissions | Validation, authorization, idempotency, database logs |
 
-Một request có body được phân định hoàn toàn hợp lệ nhưng JSON sai vẫn chỉ là **lỗi content**; không có nghĩa gateway bị request smuggling.
+A request with completely valid body framing yet invalid JSON is still just a **content error**; it does not imply the gateway suffers from request smuggling.
 
-Ngược lại, một JSON trông “có đủ dấu ngoặc” **không cứu được framing sai**: byte dư vẫn có thể bị parser HTTP xử lý như một message khác. Do đó, **framing hợp lệ là tiền đề để diễn giải content**, không phải phép kiểm tra thay thế cho schema.
+Conversely, JSON that "looks like it has matching braces" **cannot rescue invalid framing**: leftover bytes can still be processed by the HTTP parser as another message. Therefore, **valid framing is a prerequisite for interpreting content**, not a substitute for schema checks.
 
-## 14. Trạng thái kết nối làm lỗi trở nên nghiêm trọng
+## 14. Connection state makes errors severe
 
-HTTP/1.1 thường cho phép tái sử dụng một connection sau một request–response hoàn chỉnh. Điều đó tiết kiệm chi phí thiết lập TCP/TLS nhưng làm ranh giới message rất quan trọng.
+HTTP/1.1 often allows reusing a connection after a complete request–response turn. That saves TCP/TLS setup cost yet makes message boundaries critical.
 
 ```text
-Connection được tái sử dụng:
+Reused connection:
   [Request A][Request B][Request C] ...
        ^        ^
-  Mỗi parser phải thống nhất vị trí bắt đầu và kết thúc
+  Every parser must agree on start and end positions
 ```
 
-Nếu parser đã có dấu hiệu **lệch ranh giới** mà vẫn cho connection vào pool tái sử dụng, byte chưa được xử lý hoặc response đến sai thứ tự có thể ảnh hưởng lượt sau. Thiết kế an toàn cần:
+If a parser shows signs of **boundary drift** yet still returns the connection to the pool for reuse, unprocessed bytes or misordered responses can affect subsequent turns. Safe design requires:
 
-- Từ chối framing mơ hồ tại rìa hệ thống.
-- Không forward nguyên input sai sang upstream chỉ vì một parser “có thể đọc”.
-- Không tái sử dụng connection đã bị lỗi parsing hoặc chưa xác định rõ message boundary.
-- Đảm bảo mọi hop thực hiện cùng quy tắc khi normalize/reframe nội dung.
-- Với connection pooling, chỉ trả connection về pool khi HTTP library đã hoàn tất/huỷ body một cách an toàn.
+- Rejecting ambiguous framing at the system edge.
+- Not forwarding malformed inputs upstream just because one parser "could read it."
+- Not reusing connections that experienced parsing errors or unclear message boundaries.
+- Ensuring every hop applies the same rules when normalizing/reframing content.
+- With connection pooling, returning a connection to the pool only once the HTTP library has safely completed/canceled the body.
 
-**Đóng một connection lỗi** là biện pháp hạn chế lan truyền ranh giới sai, **không thay thế** việc xác định và sửa parser hoặc cấu hình gateway gốc.
+**Closing an errored connection** contains propagation of wrong boundaries, **not replacing** fixing the underlying parser or gateway configuration.
 
-## 15. Reverse proxy và API gateway có thể làm thay đổi framing
+## 15. Reverse proxies and API gateways can alter framing
 
-Một gateway không chỉ “chuyển byte” nếu nó giải nén, buffer, xác thực, đổi HTTP version hoặc chuyển request tới origin. Nó có thể **tạo message mới trên hop tiếp theo**:
+A gateway does not merely "pass bytes through" if it decompresses, buffers, authenticates, translates HTTP versions, or routes requests to origins. It may **construct a new message on the next hop**:
 
 ```mermaid
 flowchart LR
-    C["Client HTTP/2"] --> G["Gateway nhận stream"]
-    G --> V["Validate headers và length"]
-    V --> F["Chọn framing hợp lệ cho upstream HTTP/1.1"]
-    F --> O["Origin HTTP/1.1"]
+    C["HTTP/2 client"] --> G["Gateway receives stream"]
+    G --> V["Validate headers and length"]
+    V --> F["Pick valid framing for HTTP/1.1 upstream"]
+    F --> O["HTTP/1.1 origin"]
 ```
 
-Ví dụ gateway nhận một request HTTP/2 và chuyển thành HTTP/1.1:
+For example, when a gateway receives an HTTP/2 request and translates it to HTTP/1.1:
 
-- HTTP/2 sử dụng **frame và stream boundaries**, không dùng `Transfer-Encoding: chunked`.
-- Nếu gateway đã buffer toàn bộ content và biết chính xác độ dài, nó có thể dùng `Content-Length: N` hợp lệ ở hop H1.
-- Nếu gateway stream mà chưa biết tổng độ dài, nó có thể chọn `Transfer-Encoding: chunked` ở hop H1.
-- Nó **không được** đưa cả CL và TE vào cùng request H1 được tạo.
-- Nếu request đầu vào có CL nhưng không khớp lượng content thực, gateway phải xử lý message **malformed**, không sửa mù giá trị rồi chuyển tiếp như request bình thường.
+- HTTP/2 uses **frames and stream boundaries**, not `Transfer-Encoding: chunked`.
+- If the gateway buffered all content and knows the exact length, it can use a valid `Content-Length: N` on the H1 hop.
+- If the gateway streams without knowing total length upfront, it can pick `Transfer-Encoding: chunked` on the H1 hop.
+- It **must not** emit both CL and TE on the generated H1 request.
+- If the inbound request has CL mismatching actual content, the gateway must treat the message as **malformed**, not blindly rewrite the value and forward it normally.
 
-### Checklist ở ranh giới chuyển hop
+### Hop-transition checklist
 
-| Bước | Câu hỏi kiểm soát |
+| Step | Control question |
 |---|---|
-| **Ingress** | Header framing đầu vào có hợp lệ theo version đã thương lượng? |
-| **Validation** | Các trường độ dài lặp/mâu thuẫn đã được xử lý an toàn? |
-| **Body** | Gateway đã nhận đủ content theo stream/framing trước khi xác nhận thành công? |
-| **Transformation** | Nén/giải nén, serialize lại hoặc thay media type có làm đổi bytes không? |
-| **Egress** | Đã chọn **một** cách framing hợp lệ cho hop đích? |
-| **Connection** | Nếu lỗi giữa message, downstream/upstream connection có được đóng hoặc hủy đúng cách? |
-| **Logging** | Có correlation ID và loại lỗi framing, không in token/body nhạy cảm? |
+| **Ingress** | Are inbound framing headers valid for the negotiated version? |
+| **Validation** | Have duplicate/conflicting length fields been handled safely? |
+| **Body** | Did the gateway receive full content per stream/framing before declaring success? |
+| **Transformation** | Did compression/decompression, re-serialization, or media-type change alter bytes? |
+| **Egress** | Was **one** valid framing method chosen for the target hop? |
+| **Connection** | If an error occurred mid-message, were downstream/upstream connections closed or canceled properly? |
+| **Logging** | Are correlation ID and framing error class logged without printing sensitive tokens/bodies? |
 
-## 16. HTTP/2 và HTTP/3: không có chunked, vẫn có thể có Content-Length
+## 16. HTTP/2 and HTTP/3: no chunked, yet Content-Length can still appear
 
-Các phiên bản HTTP mới không giải quyết rủi ro bằng cách “không bao giờ dùng độ dài” mà bằng **cơ chế framing khác**.
+Newer HTTP versions do not eliminate risk by "never using lengths" — they use **different framing mechanisms**.
 
-| Câu hỏi | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Question | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Ranh giới content/message | CL, TE/chunked, close và ngoại lệ | HEADERS/DATA frames, `END_STREAM` | HEADERS/DATA frames trên QUIC stream, stream end |
-| Có `Transfer-Encoding: chunked`? | Có trong trường hợp hợp lệ | **Không** | **Không** |
-| Có thể mang `Content-Length`? | Có | Có, phải nhất quán với content theo quy tắc | Có, phải nhất quán theo quy tắc |
-| CL mâu thuẫn với content thực? | Framing/length error | Message malformed | Message malformed |
-| Một connection có nhiều streams đồng thời? | Không multiplex theo cơ chế H2/H3 | Có | Có |
-| Nguy cơ chuyển version? | Parser H1 phải nhận framing chính xác | H2 → H1 phải reframe | H3 → H1/H2 phải reframe |
+| Content/message boundary | CL, TE/chunked, close, and exceptions | HEADERS/DATA frames, `END_STREAM` | HEADERS/DATA frames on QUIC stream, stream end |
+| Has `Transfer-Encoding: chunked`? | Yes in valid cases | **No** | **No** |
+| Can carry `Content-Length`? | Yes | Yes, must be consistent with content per rules | Yes, must be consistent per rules |
+| CL conflicts with actual content? | Framing/length error | Malformed message | Malformed message |
+| One connection holds multiple concurrent streams? | No H2/H3-style multiplexing | Yes | Yes |
+| Version-translation risk? | H1 parser must read framing accurately | H2 → H1 must reframe | H3 → H1/H2 must reframe |
 
-### `TE` khác `Transfer-Encoding`
+### `TE` differs from `Transfer-Encoding`
 
-Ở HTTP/2, thông điệp không được mang `Transfer-Encoding`; field `TE` có trường hợp hạn chế dùng giá trị `trailers`. Hai header **không giống nhau**:
+In HTTP/2, messages must not carry `Transfer-Encoding`; the `TE` field has a restricted case allowing the value `trailers`. The two headers are **not the same**:
 
-- `Transfer-Encoding: chunked`: cách HTTP/1.1 đóng khung message body.
-- `TE: trailers`: thông tin về chấp nhận trailer fields theo quy tắc phiên bản, **không phải chỉ thị dechunk**.
+- `Transfer-Encoding: chunked`: HTTP/1.1 way to frame a message body.
+- `TE: trailers`: conveys acceptance of trailer fields per version rules, **not a dechunk directive**.
 
-Một lỗi thường xuất hiện ở gateway là **chuyển đổi HTTP/2/H3 sang H1 sai**, ví dụ sao chép header bị cấm, không kiểm chứng CL hoặc chuyển content bytes nhưng giữ length metadata không phù hợp. Khi đó rủi ro xuất phát ở **ranh giới chuyển phiên bản**, không chỉ ở origin.
+A frequent gateway bug is **improper HTTP/2/H3 to H1 translation**, such as copying forbidden headers, failing to validate CL, or forwarding content bytes while keeping stale length metadata. Risk then arises at the **version-translation boundary**, not solely at the origin.
 
-## 17. Header validation: không chỉ kiểm tra mỗi Content-Length
+## 17. Header validation: do not inspect only Content-Length
 
-HTTP framing có thể bị ảnh hưởng bởi cách parser tách tên/value của headers và cú pháp đầu dòng.
+HTTP framing can be affected by how parsers split header names/values and start-line syntax.
 
-Những khác biệt cần tránh:
+Discrepancies to avoid:
 
-- Parser A chấp nhận một tên field chứa ký tự lạ; parser B coi nó là field hoàn toàn khác.
-- Parser A chuẩn hóa khoảng trắng đầu/cuối value; parser B chấp nhận cả cú pháp không hợp lệ.
-- Một hop nối các field lặp thành giá trị dấu phẩy; hop khác lấy dòng cuối.
-- Một hop chấp nhận cú pháp line ending không hợp lệ, hop khác từ chối.
-- Proxy bỏ/đổi một số hop-by-hop fields không đúng và vô tình giữ length metadata không còn áp dụng.
+- Parser A accepts a field name with unusual characters; parser B treats it as a completely different field.
+- Parser A trims leading/trailing whitespace on values; parser B accepts invalid syntax as well.
+- One hop folds repeated fields with commas; another hop keeps the last line.
+- One hop accepts invalid line-ending syntax while another rejects it.
+- A proxy strips/modifies hop-by-hop fields improperly and accidentally retains stale length metadata.
 
-**Nguyên tắc xử lý:** triển khai grammar HTTP field hợp lệ trên ingress, từ chối thông điệp không thể xác định ranh giới đáng tin và chỉ forward **một representation hợp lệ** của message. Tuyệt đối không tự xây một bộ tách header chỉ dựa vào tìm chuỗi `\r\n\r\n` rồi dùng hàm `parseInt` dễ dãi.
+**Processing principle:** enforce valid HTTP field grammar at ingress, reject messages whose boundaries cannot be reliably determined, and forward only **one valid representation** of the message. Never build a header splitter based solely on finding `\r\n\r\n` and calling a lenient `parseInt`.
 
-### Tránh hiểu lầm về khoảng trắng
+### Avoiding misunderstandings about whitespace
 
-Khoảng trắng ở rìa field value có quy tắc xử lý riêng (OWS) trong HTTP. Điều đó **không cho phép** chấp nhận mọi whitespace bất kỳ bên trong số thập phân `Content-Length` hay bỏ qua ký tự thừa sau số. Hãy dùng HTTP stack tuân thủ grammar thay vì một “normalizer” tùy ý làm các hop diễn giải khác nhau.
+Whitespace at the edges of a field value has specific rules (OWS) in HTTP. That **does not allow** arbitrary whitespace inside the decimal digits of `Content-Length` or trailing non-digit characters after the number. Use a grammar-compliant HTTP stack instead of an ad-hoc "normalizer" that causes hops to interpret values differently.
 
-## 18. Phân biệt message bị cắt cụt với message có ranh giới mơ hồ
+## 18. Distinguishing truncated messages from ambiguous-boundary messages
 
-Không phải mọi lỗi liên quan độ dài đều giống nhau:
+Not all length-related errors are alike:
 
-| Hiện tượng | Đã biết body length theo HTTP? | Điều client/server nên kết luận |
+| Symptom | Is HTTP body length known? | What client/server should conclude |
 |---|---|---|
-| CL = 100, đọc được 70 byte rồi EOF | **Có**, 100 | Body **thiếu 30 byte**, message chưa hoàn chỉnh |
-| Chunked nhận vài chunk rồi mất kết nối trước last chunk | **Có cách xác định điểm kết thúc**, nhưng chưa thấy | Chunked message chưa hoàn chỉnh |
-| Response thông thường không CL/TE, kết thúc bằng connection close | **Không có số byte mong đợi** | Response có thể hoàn tất theo close-delimited framing nhưng **khó biết có thiếu dữ liệu nghiệp vụ không** |
-| Request có hai CL khác nhau | **Không có một giá trị đáng tin để chọn** | Framing mâu thuẫn, từ chối/xử lý như lỗi giao thức |
-| Sender phát cả TE và CL | Quy tắc ưu tiên H1 có, nhưng sender tạo message sai | Xử lý theo ưu tiên và chính sách an toàn; nên loại bỏ ambiguity |
-| HTTP/2 stream end nhưng có CL không khớp content | Có metadata length để đối chiếu | Malformed message theo quy tắc H2 |
-| HTTP/3 stream reset giữa DATA | Stream kết thúc **bất thường** | Không coi content đã hoàn tất |
+| CL = 100, read 70 bytes then EOF | **Yes**, 100 | Body **missing 30 bytes**, incomplete message |
+| Chunked received several chunks then disconnect before last chunk | **End marker exists**, not yet seen | Incomplete chunked message |
+| Ordinary response without CL/TE ends on connection close | **No expected byte count** | Response may complete per close-delimited framing, yet **hard to tell if business data is missing** |
+| Request has two differing CLs | **No single trustworthy value to pick** | Conflicting framing; reject/handle as protocol error |
+| Sender emits both TE and CL | H1 precedence exists, yet sender created invalid message | Handle per precedence and safety policy; eliminate ambiguity |
+| HTTP/2 stream ends yet CL mismatches content | Length metadata exists to compare | Malformed message per H2 rules |
+| HTTP/3 stream resets mid-DATA | Stream ended **abnormally** | Do not treat content as complete |
 
-**Truncation** nghĩa là thông điệp **không đủ byte theo một quy tắc framing đang áp dụng**. **Ambiguity** nghĩa là thông tin framing **không cho phép tin một cách diễn giải duy nhất hoặc tạo khác biệt giữa các hop**. Hai vấn đề có thể cùng xảy ra nhưng cần log và xử lý khác nhau.
+**Truncation** means a message **lacks bytes under an active framing rule**. **Ambiguity** means framing information **does not admit a single trusted interpretation or creates differences across hops**. Both can co-occur, yet require distinct logging and handling.
 
-### Status đã đến không bảo đảm body hoàn chỉnh
+### Arriving status does not guarantee a complete body
 
-Một client có thể nhận:
+A client may receive:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Content-Length: 100
 
-[mới 70 byte content, sau đó kết nối bị ngắt]
+[only 70 content bytes, then connection drops]
 ```
 
-Dòng trong ngoặc là **mô tả tình huống**, không phải 70 byte thực. Client đã nhìn thấy `200 OK` nhưng response body **chưa đầy đủ**. Lỗi đọc/parse body có thể đến sau thời điểm application nhận status/headers.
+The line in brackets **describes the scenario**, not 70 actual bytes. The client already saw `200 OK`, yet the response body is **incomplete**. Body read/parse errors can surface after the application receives status/headers.
 
-## 19. Timeout không phải delimiter của HTTP message
+## 19. Timeout is not an HTTP message delimiter
 
-Server có thể gửi dữ liệu chậm, client có thể gặp backpressure, proxy có thể buffering. **Không thấy byte mới trong vài giây** không cho biết message đã kết thúc.
+Servers may send slowly, clients may experience backpressure, and proxies may buffer. **Seeing no new bytes for a few seconds** does not mean the message ended.
 
-Tách bốn thời điểm:
+Separate four stages:
 
-1. **Đã nhận headers:** parser biết method/status và các trường framing.
-2. **Đang nhận content:** body có thể đến qua nhiều buffer hoặc chunks.
-3. **Đã nhận đủ message theo framing:** CL byte đủ, last chunk/trailers, hoặc stream end hợp lệ.
-4. **Xử lý nghiệp vụ hoàn tất:** JSON/schema hợp lệ và operation đã commit theo hợp đồng.
+1. **Headers received:** parser knows method/status and framing fields.
+2. **Receiving content:** body may arrive across multiple buffers or chunks.
+3. **Full message received per framing:** exact CL bytes, last chunk/trailers, or valid stream end.
+4. **Business processing complete:** JSON/schema valid and operation committed per contract.
 
-Nếu timeout ở bước 2, đó là **lỗi chờ/truyền tải**, không phải một cơ chế tự động sửa `Content-Length`. Khi yêu cầu có side effect, timeout cũng **không chứng minh** server chưa xử lý yêu cầu.
+If a timeout happens at step 2, it is a **wait/transport failure**, not a mechanism that adjusts `Content-Length`. For requests with side effects, a timeout also **does not prove** the server has not processed the request.
 
 ```mermaid
 sequenceDiagram
@@ -499,17 +499,17 @@ sequenceDiagram
     participant O as Origin
     C->>G: POST /v1/orders
     G->>O: Forward request
-    O-->>G: Origin xử lý nghiệp vụ
-    Note over C,G: Client timeout trước khi nhận response hoàn chỉnh
-    G-->>C: Có thể không còn kết nối để trả response
-    Note over C: Không thể kết luận đơn hàng chưa được tạo
+    O-->>G: Origin executes business logic
+    Note over C,G: Client times out before receiving complete response
+    G-->>C: Connection may no longer exist to return response
+    Note over C: Cannot conclude order was not created
 ```
 
-Với lỗi request framing, server có thể trả `400 Bad Request` rồi đóng connection theo quy tắc. Nhưng nếu lỗi đã xảy ra trước khi có HTTP response hợp lệ, client có thể chỉ nhận exception. Không tự gán mọi timeout thành status `408` hoặc `504`.
+For request framing errors, the server may return `400 Bad Request` and close the connection per rules. However, if failure occurred before a valid HTTP response, the client may only see an exception. Never map every timeout to status `408` or `504`.
 
-## 20. `Expect: 100-continue` cũng đòi parser biết ranh giới
+## 20. `Expect: 100-continue` also requires the parser to know boundaries
 
-Một HTTP/1.1 client chuẩn có thể gửi headers trước, chờ `100 Continue` rồi mới bắt đầu gửi request content:
+A standard HTTP/1.1 client may send headers first, wait for `100 Continue`, and only then begin sending request content:
 
 ```http
 POST /v1/uploads HTTP/1.1
@@ -520,26 +520,26 @@ Content-Type: application/octet-stream
 
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Sau response tạm này, client gửi body theo quy tắc framing; cuối cùng server trả response cuối.
+After this provisional response, the client sends the body per framing rules; finally the server returns the final response.
 
-**Ba điểm quan trọng:**
+**Three key points:**
 
-- Response `100 Continue` **không có body** và kết thúc ngay sau headers.
-- `Expect` **không tự thay thế** `Content-Length` hoặc `Transfer-Encoding`.
-- Nếu request headers đã mâu thuẫn về length, server nên xử lý theo quy tắc/safety trước khi đưa body cho ứng dụng, thay vì dựa vào `100 Continue` để “đoán” size.
+- A `100 Continue` response **has no body** and ends right after headers.
+- `Expect` **does not replace** `Content-Length` or `Transfer-Encoding`.
+- If request headers already conflict on length, the server should handle them per rules/safety before handing any body to the app, rather than relying on `100 Continue` to "guess" size.
 
-Một parser tự viết có thể nhầm các bytes sau response `100` là body của response tạm hoặc nhầm thời điểm request body bắt đầu. Hãy dựa vào HTTP stack nhận thức đầy đủ ngữ nghĩa.
+A custom-written parser could mistake bytes after a `100` response as a provisional response body or misidentify when the request body begins. Rely on a semantically complete HTTP stack.
 
-## 21. Cache và redirect có thể khuếch đại lỗi ranh giới
+## 21. Caching and redirects can amplify boundary errors
 
-Nhóm tính năng này không tự tạo framing mâu thuẫn, nhưng khi message boundaries đã sai, chúng có thể làm tác động khó chẩn đoán hơn.
+These features do not themselves create conflicting framing, yet when message boundaries are already wrong, they can make impact harder to diagnose.
 
 ### Cache
 
@@ -557,7 +557,7 @@ Cache-Control: private, max-age=30
 
 ```
 
-`304` **không có response body**. Nếu parser của một hop áp dụng CL trước status/method exceptions, nó có thể cố nhận bytes không thuộc response `304`; cache sau đó có thể bị nhầm dữ liệu hoặc handler lỗi. Trình cache đúng chỉ cập nhật/đánh giá metadata và sử dụng selected representation đã lưu theo caching rules.
+`304` **has no response body**. If one hop's parser applies CL before status/method exceptions, it may try to read bytes not belonging to the `304` response; the cache could later store wrong data or the handler could fail. A proper cache only updates/evaluates metadata and uses the stored selected representation per caching rules.
 
 ### Redirect
 
@@ -568,17 +568,17 @@ Content-Length: 0
 
 ```
 
-Response `307` trong ví dụ có body dài 0 byte và **kết thúc rõ ràng bằng CL=0**. Nếu client theo redirect, nó tạo **request mới** tới URI trong `Location` theo semantics `307`. Đây không phải cùng một message body kéo dài qua hai URI.
+The `307` response in the example has a 0-byte body and **ends explicitly with CL=0**. If the client follows the redirect, it creates a **new request** to the URI in `Location` per `307` semantics. This is not a single message body stretching across two URIs.
 
 ### Content negotiation
 
-`Accept`, `Accept-Language` và `Accept-Encoding` có thể khiến cùng URI được biểu diễn bằng các biến thể khác nhau. Một JSON gzip và một JSON không nén **không nhất thiết có cùng byte length**, và cache cần xem `Vary` đúng ngữ nghĩa. Khi proxy nén/giải nén, nó phải xử lý metadata/byte count nhất quán.
+`Accept`, `Accept-Language`, and `Accept-Encoding` can cause the same URI to be represented by different variants. Gzip JSON and uncompressed JSON **do not necessarily have the same byte length**, and caches must evaluate `Vary` semantically. When a proxy compresses/decompresses, it must keep metadata and byte counts consistent.
 
-**Không dùng Content-Type hoặc dấu đóng JSON làm “cơ chế dự phòng” khi framing mâu thuẫn**: content negotiation quyết định representation, không quyết định ranh giới HTTP message.
+**Never use Content-Type or a JSON closing brace as a "fallback mechanism" when framing conflicts:** content negotiation picks the representation, not HTTP message boundaries.
 
-## 22. Java HttpClient: cung cấp bytes, để thư viện quản lý framing
+## 22. Java HttpClient: supply bytes, let the library manage framing
 
-Java 11+ có `java.net.http.HttpClient`. Với một request JSON có bytes đã biết trước:
+Java 11+ includes `java.net.http.HttpClient`. For a JSON request with known bytes:
 
 ```java
 import java.net.URI;
@@ -616,27 +616,27 @@ public class SafeOrderPostExample {
 }
 ```
 
-**Không đặt thủ công `Content-Length` hoặc `Transfer-Encoding`** bằng `.header(...)` trong HttpClient thông thường. Chúng là các field framing/restricted được HTTP client quản lý; việc cố thêm có thể bị từ chối hoặc tạo sự không nhất quán.
+**Never manually set `Content-Length` or `Transfer-Encoding`** via `.header(...)` in standard HttpClient. They are restricted/framing fields managed by the HTTP client; attempting to add them can be rejected or introduce inconsistencies.
 
-Các bước đúng:
+Right steps:
 
-1. Serialize payload theo contract (JSON, multipart hoặc bytes).
-2. Chọn charset/content coding nhất quán.
-3. Để BodyPublisher cung cấp bytes.
-4. Để HTTP stack quyết định framing theo version/stream.
-5. Xử lý `HttpResponse` và lỗi transport/body đọc chưa hoàn tất riêng biệt.
+1. Serialize payload per contract (JSON, multipart, or bytes).
+2. Choose consistent charset/content coding.
+3. Let BodyPublisher supply the bytes.
+4. Let the HTTP stack decide framing per version/stream.
+5. Handle `HttpResponse` and transport/incomplete-body errors separately.
 
-Miền `api.shop.example` là **miền tài liệu giả định**, không phải dịch vụ thực tế; code minh họa cách tạo request chứ không để chạy production.
+The domain `api.shop.example` is a **fictitious documentation domain**, not a live service; the code illustrates how to build requests and is not production-ready.
 
-### BodyPublisher streaming
+### Streaming BodyPublisher
 
-`BodyPublishers.ofInputStream(...)` có thể cung cấp nội dung mà tổng độ dài chưa biết trước. HTTP client chọn framing tương ứng với phiên bản và khả năng truyền tải, thay vì ứng dụng tự gửi cả CL và TE.
+`BodyPublishers.ofInputStream(...)` can supply content whose total length is unknown upfront. The HTTP client chooses framing suitable for the version and transport capability, rather than the application sending both CL and TE.
 
-**Một BodyPublisher bị hỏng giữa chừng** vẫn có thể khiến request chưa hoàn chỉnh dù headers đã gửi. Hãy xử lý lỗi I/O, timeout và kết quả nghiệp vụ chưa chắc chắn một cách riêng biệt.
+**A BodyPublisher failing mid-way** can still leave the request incomplete even after headers were sent. Handle I/O errors, timeouts, and uncertain business outcomes separately.
 
-## 23. Java: ví dụ validation nghiêm ngặt cho một field length ở tầng ứng dụng
+## 23. Java: strict validation example for an application-layer length value
 
-Ví dụ sau **không phải HTTP parser**. Nó cho thấy nguyên tắc phòng vệ khi một ứng dụng cần kiểm tra **một giá trị length độc lập đã được HTTP framework trích xuất an toàn**, chẳng hạn trong một adapter nội bộ. Với HTTP message thực, parser chuẩn phải quyết định validation/framing **trước khi** code controller chạy.
+The following example is **not an HTTP parser**. It shows a defensive principle when an application needs to validate **a standalone length value already safely extracted by the HTTP framework**, such as in an internal adapter. For real HTTP messages, standard parsers must resolve validation/framing **before** controller code runs.
 
 ```java
 import java.util.List;
@@ -645,9 +645,9 @@ import java.util.OptionalLong;
 public class StrictLengthValue {
     private static final long MAX_BYTES = 10L * 1024 * 1024;
 
-    // Policy chủ động nghiêm ngặt: từ chối mọi Content-Length lặp.
-    // Chuẩn H1 có ngoại lệ rất hẹp cho các giá trị lặp giống nhau;
-    // không sử dụng hàm này thay HTTP parser của gateway/server.
+    // Intentionally strict policy: reject all duplicate Content-Length values.
+    // The H1 spec has a very narrow exception for identical repeated values;
+    // do not use this function to replace a gateway/server HTTP parser.
     public static OptionalLong check(List<String> values) {
         if (values == null || values.isEmpty()) {
             return OptionalLong.empty();
@@ -656,7 +656,7 @@ public class StrictLengthValue {
             throw new IllegalArgumentException("Duplicate Content-Length");
         }
 
-        String value = values.get(0).trim(); // Chỉ bỏ OWS biên.
+        String value = values.get(0).trim(); // Trim boundary OWS only.
         if (!value.matches("[0-9]+")) {
             throw new IllegalArgumentException("Invalid decimal length");
         }
@@ -676,19 +676,19 @@ public class StrictLengthValue {
 }
 ```
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- Chính sách “một field duy nhất” có thể nghiêm ngặt hơn ngoại lệ chuẩn cho CL lặp **cùng giá trị**. Nếu framework đã kết hợp nhiều values thành một string, hàm này không biết được lịch sử field section, nên **không thể là điểm kiểm soát framing duy nhất**.
-- Hàm không xét `Transfer-Encoding`, method/status, HTTP version, stream completeness, chunked hay connection close.
-- Giới hạn 10 MiB là **giá trị minh họa**, phải cấu hình theo API và theo các lớp gateway/server.
-- Một độ dài hợp lệ **không đảm bảo JSON đúng schema** hoặc bytes đã nhận đầy đủ.
-- Không lấy một lỗi validation ở controller để “hàn gắn” request mà front proxy đã parse khác upstream.
+- The "single field only" policy may be stricter than the standard exception for repeated **identical** CLs. If the framework already combined multiple values into one string, this function cannot see field-section history and **cannot serve as the sole framing control**.
+- The function does not consider `Transfer-Encoding`, method/status, HTTP version, stream completeness, chunked, or connection close.
+- The 10 MiB limit is an **illustrative value** that must be configured per API and across gateway/server layers.
+- A valid length **does not guarantee schema-valid JSON** or that all bytes arrived.
+- Never use controller-level validation to "patch up" a request that a front proxy parsed differently from upstream.
 
-Trong một Java web framework, ưu tiên cấu hình **max request size**, validation của HTTP connector, reverse proxy và application gateway thay vì tự triển khai giao thức HTTP/1.1.
+In a Java web framework, prefer configuring **max request size** and validation in the HTTP connector, reverse proxy, and application gateway instead of implementing HTTP/1.1 yourself.
 
-## 24. Java test server: quan sát framing do thư viện phát ra
+## 24. Java test server: observing library-emitted framing
 
-Ví dụ chỉ chạy trên loopback `127.0.0.1:8097` và dùng HTTP server của JDK. Hai endpoint trả **cùng content** nhưng chọn cách gửi khác nhau:
+The example runs only on loopback `127.0.0.1:8097` and uses the JDK's HTTP server. Both endpoints return the **same content** yet choose different transmission modes:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -729,7 +729,7 @@ public class FramingDemoServer {
             exchange.getResponseHeaders().set(
                 "Cache-Control", "no-store");
 
-            // API JDK HttpServer: responseLength=0 -> chunked stream
+            // JDK HttpServer API: responseLength=0 -> chunked stream
             // responseLength>0 -> fixed number of response bytes
             exchange.sendResponseHeaders(200, stream ? 0 : payload.length);
             try (OutputStream out = exchange.getResponseBody()) {
@@ -742,15 +742,15 @@ public class FramingDemoServer {
 }
 ```
 
-**Ghi chú kỹ thuật:** helper `write(...)` khai báo `throws java.io.IOException` phù hợp với `HttpHandler.handle` của JDK. Khi thực hành riêng, thư viện HTTP quyết định `Content-Length` hoặc chunked theo tham số API; ứng dụng không tự thêm cả TE/CL. Bài tập không yêu cầu biên dịch hoặc chạy ứng dụng trong bước soạn tài liệu.
+**Technical note:** the helper `write(...)` declares `throws java.io.IOException` matching JDK's `HttpHandler.handle`. When practicing on your own, the HTTP library chooses `Content-Length` or chunked based on API parameters; the application does not add both TE and CL. The exercise does not require compiling or running the application while authoring docs.
 
-### Vì sao không dùng sample này để tạo request framing mâu thuẫn?
+### Why not use this sample to generate conflicting framing requests?
 
-Mục tiêu là quan sát **framing hợp lệ** do thư viện phát ra, so sánh headers và nội dung. Không nên dùng socket tự viết để gửi message mơ hồ đến sản phẩm hay hạ tầng không được phép; kiểm thử độ bền parser cần có môi trường riêng và quy trình được cấp quyền.
+The goal is to observe **valid framing** emitted by the library, comparing headers and content. Never use custom sockets to send ambiguous messages to production or unauthorized infrastructure; parser robustness testing requires an isolated environment and authorized procedures.
 
-## 25. Quan sát bằng `curl` và HTTP client
+## 25. Observing with `curl` and HTTP clients
 
-Sau khi biên dịch/chạy server thử nghiệm (với chữ ký helper hợp lệ), gọi:
+After compiling/running the test server (with valid helper signatures), call:
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8097/fixed
@@ -759,295 +759,295 @@ curl --http1.1 --raw -i http://127.0.0.1:8097/stream
 curl --http1.1 -v http://127.0.0.1:8097/fixed
 ```
 
-Nếu dùng Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`. Sử dụng `curl.exe` để chạy đúng tiện ích curl đã cài:
+If using Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`. Use `curl.exe` to run the installed curl utility:
 
 ```powershell
 curl.exe --http1.1 -i http://127.0.0.1:8097/fixed
 curl.exe --http1.1 --raw -i http://127.0.0.1:8097/stream
 ```
 
-| Thao tác | Điều cần quan sát |
+| Action | What to observe |
 |---|---|
-| `GET /fixed` | Response có length cố định, client biết body kết thúc sau N byte |
-| `GET /stream` | Response có chunked framing của HTTP/1.1 |
-| `curl --raw` | Có thể thấy chunk-size/CRLF khi dùng chunked, thay vì body đã dechunk |
-| `curl -v` | Headers, connection info và status phục vụ chẩn đoán |
-| Dùng HttpClient/Fetch bình thường | Ứng dụng thường thấy **content** chứ không thấy chunk-size metadata |
+| `GET /fixed` | Response has fixed length; client knows body ends after N bytes |
+| `GET /stream` | Response uses HTTP/1.1 chunked framing |
+| `curl --raw` | Can see chunk-size/CRLF when chunked is used, instead of dechunked body |
+| `curl -v` | Headers, connection info, and status for diagnostics |
+| Standard HttpClient/Fetch | Application normally sees **content**, not chunk-size metadata |
 
-**Không kỳ vọng mỗi lần `OutputStream.write()` sinh đúng một HTTP chunk.** Thư viện có thể buffer và chọn chunk boundaries; chúng cũng không phải business record boundaries.
+**Do not expect each `OutputStream.write()` to emit exact one HTTP chunk.** The library may buffer and choose chunk boundaries; nor are they business record boundaries.
 
-### Lưu ý về log
+### Note on logs
 
-Khi kiểm tra production, tuyệt đối không đăng raw logs có `Authorization`, `Cookie` hoặc dữ liệu cá nhân. HTTP trace trong browser/curl có thể đã được thư viện **dechunk/giải mã content**, do đó phải phân biệt **byte trên dây** với content mà ứng dụng nhận.
+When inspecting production, never post raw logs containing `Authorization`, `Cookie`, or personal data. HTTP traces in browsers/curl may have been **dechunked/decoded** by the library, so distinguish **wire bytes** from content received by the application.
 
-## 26. Test matrix: xác nhận hệ thống không chấp nhận framing mơ hồ
+## 26. Test matrix: verifying the system rejects ambiguous framing
 
-Các tình huống dưới là **kịch bản kiểm thử ở mức yêu cầu**, không phải payload khai thác. Chúng phù hợp để viết test cho parser/gateway trong **môi trường riêng được phép**, dựa trên API test harness của sản phẩm.
+The scenarios below are **requirement-level test cases**, not exploit payloads. They are suitable for writing parser/gateway tests in an **authorized isolated environment**, built on your product's API test harness.
 
-| ID | Điều kiện kiểm thử | Kỳ vọng an toàn |
+| ID | Test condition | Safe expectation |
 |---|---|---|
-| T1 | Request CL hợp lệ, body đúng số byte | Xử lý bình thường, framing chính xác |
-| T2 | Request chunked hợp lệ, last chunk đầy đủ | Dechunk chuẩn rồi đưa content tới handler |
-| T3 | Có CL lặp **khác giá trị** | Từ chối như malformed hoặc xử lý theo chính sách không chuyển tiếp mơ hồ |
-| T4 | Có cả TE và CL | Không tạo/forward request còn ambiguity; kiểm tra đường đi qua proxy |
-| T5 | CL chứa ký tự ngoài chữ số thập phân | Từ chối field value không hợp lệ |
-| T6 | CL rất lớn/vượt giới hạn | Từ chối sớm nếu có thể, không tràn số/cấp phát vô hạn |
-| T7 | Body ngắn hơn CL rồi socket đóng | Báo incomplete body; không commit message như hoàn chỉnh |
-| T8 | Chunked thiếu last chunk | Báo incomplete body |
-| T9 | Chunk-size sai cú pháp hoặc thiếu CRLF | Từ chối malformed message |
-| T10 | HTTP/2 CL không khớp lượng DATA hợp lệ | Nhận diện malformed, không downgrade mù |
-| T11 | H2/H3 → H1 gateway reframe content hợp lệ | Egress có framing H1 đúng, không giữ header bị cấm |
-| T12 | HEAD có CL mô tả hypothetical GET | Client không đọc body HEAD |
-| T13 | Response `304` có CL mô tả `200` | Client không đọc body `304` |
-| T14 | Connection reset/timeout giữa body | Báo lỗi truyền tải, không coi là end hợp lệ |
-| T15 | Proxy buffer/giải nén nội dung | Độ dài egress khớp content coding cuối |
+| T1 | Valid CL request, exact byte body | Processed normally, accurate framing |
+| T2 | Valid chunked request, complete last chunk | Properly dechunked then content passed to handler |
+| T3 | Duplicate CL with **differing values** | Rejected as malformed or handled under non-forwarding ambiguity policy |
+| T4 | Both TE and CL present | Not generated/forwarded with ambiguity; verify across proxy path |
+| T5 | CL contains characters outside decimal digits | Reject invalid field value |
+| T6 | Extremely large / over-limit CL | Reject early when possible, no integer overflow or unbounded allocation |
+| T7 | Body shorter than CL then socket closes | Report incomplete body; do not commit message as complete |
+| T8 | Chunked missing last chunk | Report incomplete body |
+| T9 | Malformed chunk-size syntax or missing CRLF | Reject malformed message |
+| T10 | HTTP/2 CL mismatches valid DATA volume | Detect malformed, do not blindly downgrade |
+| T11 | H2/H3 → H1 gateway reframes valid content | Egress has valid H1 framing, no forbidden headers kept |
+| T12 | HEAD has CL describing hypothetical GET | Client reads no HEAD body |
+| T13 | `304` response has CL describing `200` | Client reads no `304` body |
+| T14 | Connection reset/timeout mid-body | Report transport error, do not treat as valid end |
+| T15 | Proxy buffers/decompresses content | Egress length matches final content coding |
 
-**Không gửi request malformed vào hệ thống thật chỉ để xem lỗi.** Hãy sử dụng các unit/integration tests đã được cấp quyền, mock HTTP parsers và test proxy biệt lập; với hệ thống production ưu tiên kiểm tra cấu hình, log an toàn và canary test hợp lệ.
+**Never send malformed requests into live production systems just to observe errors.** Use authorized unit/integration tests, mock HTTP parsers, and isolated test proxies; in production prioritize configuration audits, safe logging, and valid canary tests.
 
-### Các điều cần xác nhận sau test
+### Things to confirm after testing
 
-- Front proxy và origin **không xử lý lệch một request** trong trường hợp malformed.
-- Connection bị lỗi không được trả về pool để tiếp tục phục vụ request khác.
-- Trạng thái lỗi được log **ở hop phát hiện**, có request/correlation ID.
-- Không có backend handler tạo đơn hoặc cập nhật state đối với message framing bị từ chối trước handler.
-- Không có response của request A bị ghép nhầm với request B.
+- Front proxy and origin **do not interpret one request differently** in malformed cases.
+- Errored connections are not returned to the pool to serve subsequent requests.
+- Error state is logged **at the detecting hop** with a request/correlation ID.
+- No backend handler creates orders or mutates state for messages whose framing was rejected before the handler.
+- No response from request A is ever paired with request B.
 
-## 27. Quy trình chẩn đoán khi thấy lỗi nghi là sai độ dài
+## 27. Diagnostic workflow when suspecting a length error
 
 ```mermaid
 flowchart TD
-    A["Client báo timeout, body lỗi hoặc response lạ"] --> B["Xác định HTTP version và hop quan sát"]
-    B --> C{"Đã nhận response headers chưa?"}
-    C -- "Chưa" --> D["Điều tra DNS, TCP, TLS, proxy, timeout trước response"]
-    C -- "Rồi" --> E{"Method/status có no-body exception?"}
-    E -- "Có" --> F["Không cố đọc body; xác minh HEAD/1xx/204/304/CONNECT semantics"]
-    E -- "Không" --> G["Kiểm tra TE/CL, duplicate field, framing validity"]
-    G --> H{"Framing hợp lệ và hoàn tất?"}
-    H -- "Không" --> I["Phân loại malformed/truncated/timeout; đóng hoặc hủy an toàn"]
-    H -- "Có" --> J["Kiểm tra Content-Encoding, charset, JSON/schema và nghiệp vụ"]
-    J --> K["Đối chiếu gateway/upstream logs bằng correlation ID"]
+    A["Client reports timeout, body error, or strange response"] --> B["Identify HTTP version and observed hop"]
+    B --> C{"Response headers received yet?"}
+    C -- "No" --> D["Investigate DNS, TCP, TLS, proxy, timeout before response"]
+    C -- "Yes" --> E{"Method/status has no-body exception?"}
+    E -- "Yes" --> F["Do not try to read body; verify HEAD/1xx/204/304/CONNECT semantics"]
+    E -- "No" --> G["Check TE/CL, duplicate fields, framing validity"]
+    G --> H{"Framing valid and complete?"}
+    H -- "No" --> I["Classify malformed/truncated/timeout; close or cancel safely"]
+    H -- "Yes" --> J["Check Content-Encoding, charset, JSON/schema, and business logic"]
+    J --> K["Correlate gateway/upstream logs via correlation ID"]
 ```
 
-### Bước 1 — Xác định **hop và phiên bản giao thức**
+### Step 1 — Identify **hop and protocol version**
 
-Client có thể nói HTTP/2 với gateway, nhưng gateway nói HTTP/1.1 với Java backend. `Content-Length` hoặc `Transfer-Encoding` mà client nhìn thấy **không nhất thiết giống header ở upstream**. Ghi lại version ở từng chặng và việc có buffering/chuyển mã hóa.
+The client may speak HTTP/2 to the gateway while the gateway speaks HTTP/1.1 to the Java backend. `Content-Length` or `Transfer-Encoding` seen by the client **is not necessarily the same header seen upstream**. Record the version at each hop and whether buffering/re-encoding occurs.
 
-### Bước 2 — Phân biệt **request framing** và **response framing**
+### Step 2 — Distinguish **request framing** and **response framing**
 
-Một `400 Bad Request` có thể là do gateway từ chối request malformed, nhưng cũng có thể là validation của controller. Hãy xem log ở hop tạo response, không đoán từ status riêng lẻ.
+A `400 Bad Request` could be the gateway rejecting a malformed request, or it could be controller validation. Inspect logs at the hop that produced the response rather than guessing from status alone.
 
-### Bước 3 — Kiểm tra **length theo byte thực**
+### Step 3 — Verify **length in actual bytes**
 
-Nếu body là UTF-8 JSON, dùng số byte đã serialize, không dùng số ký tự. Nếu gzip, xác định đang đo dữ liệu trước hay sau nén. Nếu multipart, tính toàn bộ body gồm boundaries.
+If the body is UTF-8 JSON, use serialized byte count, not character count. If gzipped, determine whether you are measuring pre- or post-compression data. If multipart, count the whole body including boundaries.
 
-### Bước 4 — Kiểm tra **EOF, timeout và stream end**
+### Step 4 — Check **EOF, timeouts, and stream end**
 
-CL chưa đủ, chunked thiếu last chunk hoặc H2 stream reset đều có thể phát sinh lỗi sau khi status đã đến. Nếu response dùng close-delimited, EOF không tự xác nhận đầy đủ business data.
+Insufficient CL, chunked missing the last chunk, or H2 stream resets can all produce errors after the status has arrived. If the response is close-delimited, EOF does not verify complete business data.
 
-### Bước 5 — Kiểm tra **parser/forwarding policy**
+### Step 5 — Check **parser/forwarding policy**
 
-Nếu gateway nhận mâu thuẫn rồi vẫn forward, xác minh nơi nào normalize và nơi nào từ chối. Một hệ thống vững phải xử lý input nhất quán, không để request rơi vào controller với framing chưa đáng tin.
+If a gateway receives conflicting headers and still forwards them, verify where normalization happens and where rejection occurs. A solid system handles input consistently without letting requests with untrusted framing reach controllers.
 
-## 28. Retry và idempotency: không tạo đơn trùng vì response body hỏng
+## 28. Retries and idempotency: do not create duplicate orders because of broken response bodies
 
-Giả sử client gửi `POST /v1/orders`, gateway forward thành công, origin tạo đơn, nhưng response bị timeout hoặc connection ngắt. Từ phía client:
+Suppose a client sends `POST /v1/orders`, the gateway forwards successfully, the origin creates the order, yet the response times out or drops. From the client's view:
 
-- Có thể **không có HTTP response** để đọc.
-- Có thể đã có `201 Created` nhưng body thiếu byte.
-- Có thể response bị proxy thay thế bằng lỗi `502`/`504` tùy tình huống.
+- There may be **no HTTP response** to read.
+- There may be `201 Created` with a body missing bytes.
+- The response may be replaced by a proxy error `502`/`504` depending on the situation.
 
-Không được suy ra “server chưa tạo đơn” chỉ vì **client không nhận response hoàn chỉnh**.
+Never deduce "the server did not create the order" just because **the client did not receive a complete response**.
 
-| Loại thao tác | Hướng xử lý khi truyền tải thất bại |
+| Operation type | Handling upon transport failure |
 |---|---|
-| `GET` đọc sản phẩm | Có thể retry theo tính idempotent và chính sách, dùng cache/validator khi phù hợp |
-| `HEAD` đọc metadata | Có thể retry theo chính sách; không đợi response body |
-| `PUT` cập nhật toàn phần | Có tính idempotent theo semantics, nhưng phải xét precondition và kết quả thực |
-| `POST` tạo đơn | Cần **idempotency key do server hỗ trợ**, status lookup hoặc cơ chế xác minh để tránh tạo trùng |
-| Upload/stream dài | Cần hợp đồng resume/offset/checkpoint và giới hạn, không tự tiếp tục từ byte tùy ý |
+| `GET` product read | Can retry per idempotency and policy, using cache/validators when suitable |
+| `HEAD` metadata read | Can retry per policy; do not wait for response body |
+| `PUT` full replacement | Idempotent semantically, yet must check preconditions and actual outcome |
+| `POST` order creation | Needs **server-supported idempotency key**, status lookup, or verification to prevent duplicates |
+| Long upload/stream | Needs resume/offset/checkpoint contract and limits; never resume from arbitrary bytes |
 
-**Idempotency key chỉ có ý nghĩa khi server triển khai cơ chế đó thực sự**: lưu trạng thái theo key, xác định phạm vi hiệu lực và xử lý request trùng. Một header tự thêm không biến POST thành an toàn retry.
+**An idempotency key is only meaningful when the server truly implements that mechanism**: persisting state by key, defining validity scope, and handling duplicate requests. Simply adding a header yourself does not make POST retry-safe.
 
-Vấn đề **request framing mơ hồ** càng cần thận trọng: kết quả của handler có thể không phản ánh byte stream mà một thành phần khác nghĩ nó đã gửi. Trước khi retry hay tái sử dụng connection, phải giải quyết lỗi parsing.
+**Ambiguous request framing** demands even more caution: the handler's outcome might not reflect the byte stream another component thought it sent. Before retrying or reusing a connection, resolve the parsing error.
 
-## 29. Telemetry và log: quan sát sai lệch mà không lộ nội dung nhạy cảm
+## 29. Telemetry and logs: observing discrepancies without exposing sensitive content
 
-Khi nghi có lỗi message length qua nhiều hop, nên có:
+When suspecting multi-hop message length bugs, capture:
 
-- **Correlation ID** nhất quán qua gateway và origin; nếu không có sẵn, dùng ID log nội bộ không tiết lộ dữ liệu nhạy cảm.
-- **HTTP version ingress/egress**, protocol negotiation và các lần chuyển version.
-- **Loại framing được chọn:** CL, chunked, stream framing hoặc close-delimited.
-- **Kết quả kiểm tra length:** hợp lệ, duplicate, mismatch, overflow, body chưa đủ, trailer sai.
-- **Số byte content thực nhận/chuyển tiếp** theo đơn vị và tại tầng đo cụ thể, không trộn compressed bytes với decoded bytes.
-- **Trạng thái kết nối:** bình thường, đóng theo quy tắc, RST, timeout hoặc stream reset.
-- **Status do hop nào tạo ra:** gateway reject, origin response, client-side transport error.
-- **Thời điểm xảy ra lỗi:** trước khi forward headers, giữa request body, sau origin commit hay khi gửi response về client.
+- Consistent **Correlation ID** across gateway and origin; if unavailable, use an internal log ID that reveals no sensitive data.
+- **Ingress/egress HTTP version**, protocol negotiation, and version transitions.
+- **Chosen framing mode:** CL, chunked, stream framing, or close-delimited.
+- **Length check result:** valid, duplicate, mismatch, overflow, incomplete body, invalid trailer.
+- **Actual received/forwarded content bytes** with explicit units and measurement layer, never mixing compressed bytes with decoded bytes.
+- **Connection state:** normal, orderly close, RST, timeout, or stream reset.
+- **Which hop generated the status:** gateway rejection, origin response, client-side transport error.
+- **Failure timing:** before forwarding headers, mid-request body, after origin commit, or while sending response back to client.
 
-**Không đưa raw `Authorization`, cookies, body đơn hàng hoặc payload nhạy cảm vào log.** Nếu cần trace chi tiết, thực hiện trên môi trường test/phiên đã được cho phép, giới hạn retention và phân quyền truy cập.
+**Never put raw `Authorization`, cookies, order bodies, or sensitive payloads into logs.** When detailed traces are needed, run them in authorized test environments/sessions with limited retention and access controls.
 
-### Phân biệt ba số byte trong dashboard
+### Distinguishing three byte counts in dashboards
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `ingress_wire_bytes` | Có thể gồm overhead của giao thức/transport, tùy tool |
-| `http_content_bytes` | Content bytes sau gỡ transfer framing |
-| `decoded_payload_bytes` | Dữ liệu sau giải nén/content decoding |
+| `ingress_wire_bytes` | May include protocol/transport overhead depending on tool |
+| `http_content_bytes` | Content bytes after stripping transfer framing |
+| `decoded_payload_bytes` | Data after decompression/content decoding |
 
-Các metric này **không đương nhiên bằng nhau**. Một sự kiện “body length mismatch” chỉ có ý nghĩa nếu log nói rõ **độ dài đang so là lớp nào**.
+These metrics are **not automatically equal**. A "body length mismatch" event is only meaningful if the log states clearly **which layer's lengths are being compared**.
 
-## 30. Những sai lầm thường gặp
+## 30. Common mistakes
 
-| Sai lầm | Tại sao nguy hiểm | Cách hiểu đúng |
+| Mistake | Why it is dangerous | Correct understanding |
 |---|---|---|
-| “Cả CL và TE có mặt thì lấy trường cuối cùng.” | Mỗi parser có thể chọn khác nhau | Sender không được tạo; receiver xử lý ưu tiên và từ chối ambiguity an toàn |
-| “Có hai Content-Length thì lấy cái lớn hơn.” | Có thể đọc quá body và ăn request tiếp theo | CL mâu thuẫn là malformed |
-| “Hai Content-Length bằng nhau luôn phải chấp nhận.” | Chính sách chuẩn hóa có điều kiện, có thể từ chối | Hãy để parser chuẩn quyết định; chấp nhận hẹp, không tùy tiện |
-| “CL là số ký tự JSON.” | UTF-8, Unicode, gzip khác byte length | Đếm bytes của content cuối cùng |
-| “Đọc thấy dấu `}` là HTTP message hết.” | Body có thể là bất kỳ media type | Dùng HTTP framing trước khi parse JSON |
-| “Chunk-size là thập phân.” | Chunk-size dùng hex | `A` = 10 byte |
-| “Chunked hết khi socket đóng.” | Thiếu last chunk là incomplete | Đọc last chunk và trailer end hợp lệ |
-| “Không có CL thì request đọc đến EOF.” | Request mặc định body=0, dễ deadlock/desync | Áp quy tắc request riêng |
-| “HEAD có CL thì phải đọc N byte.” | HEAD không có response body | CL có thể mô tả GET tương ứng |
-| “304 có CL thì chứa N byte JSON.” | 304 không có body | Dùng cache representation |
-| “HTTP/2 không có vấn đề length mismatch.” | H2 có thể có CL kiểm chứng và downgrade | Validate trước khi reframe |
-| “Proxy giải nén rồi giữ CL cũ.” | Egress bytes khác declared bytes | Recompute/reframe hợp lệ |
-| “Timeout là body end.” | Chưa đủ theo framing, có thể đã commit nghiệp vụ | Báo lỗi và xử lý trạng thái chưa xác định |
-| “Nhận 200 nghĩa body đầy đủ.” | Đọc body còn có thể lỗi | Kiểm tra stream/completeness |
-| “Chỉ kiểm tra JSON schema là đủ an toàn.” | Schema parser chạy sau HTTP framing | HTTP parser phải reject malformed trước |
-| “Ứng dụng có thể sửa length ở controller.” | Gateway có thể đã hiểu khác | Kiểm soát tại ingress và tất cả hop |
-| “Đóng connection là sửa tận gốc.” | Chỉ hạn chế hậu quả | Cần sửa parser/config/forwarding policy |
+| "If both CL and TE exist, pick the last field." | Different parsers may choose differently | Senders must not generate; receivers enforce precedence and safely reject ambiguity |
+| "If there are two Content-Lengths, pick the larger one." | Risks reading past body into the next request | Conflicting CL is malformed |
+| "Two equal Content-Lengths must always be accepted." | Conditional normalization policy; may be rejected | Let standard parsers decide; narrow allowance, never arbitrary |
+| "CL is the JSON character count." | UTF-8, Unicode, gzip differ in byte length | Count bytes of final content |
+| "Reading `}` means the HTTP message is over." | Body can be any media type | Use HTTP framing before parsing JSON |
+| "Chunk-size is decimal." | Chunk-size uses hex | `A` = 10 bytes |
+| "Chunked ends when socket closes." | Missing last chunk is incomplete | Read valid last chunk and trailer end |
+| "Without CL, requests read to EOF." | Request body defaults to 0; risks deadlock/desync | Apply request-specific rule |
+| "HEAD with CL requires reading N bytes." | HEAD has no response body | CL may describe corresponding GET |
+| "304 with CL contains N JSON bytes." | 304 has no body | Reuse cached representation |
+| "HTTP/2 has no length mismatch issues." | H2 can have verified CL and downgrades | Validate before reframing |
+| "Proxy decompresses and keeps old CL." | Egress bytes differ from declared bytes | Recompute/reframe validly |
+| "Timeout is body end." | Framing incomplete; business logic may have committed | Report error and handle uncertain state |
+| "Receiving 200 means full body." | Body read can still fail | Verify stream/completeness |
+| "Checking JSON schema alone is safe enough." | Schema parser runs after HTTP framing | HTTP parser must reject malformed upfront |
+| "Application can fix length in controller." | Gateway may already have parsed differently | Enforce at ingress and all hops |
+| "Closing the connection fixes the root cause." | Only contains fallout | Must fix parser/config/forwarding policy |
 
-## 31. Bài tập tự kiểm tra và đáp án gợi ý
+## 31. Self-check exercises and suggested answers
 
-### Bài 1 — Content-Length theo UTF-8
+### Exercise 1 — Content-Length in UTF-8
 
-Body là `{"sku":"P-42","quantity":2}`, UTF-8, không nén/newline. Bao nhiêu byte?
+The body is `{"sku":"P-42","quantity":2}`, UTF-8, uncompressed with no newline. How many bytes?
 
-**Đáp án:** **27 byte**. Vì tất cả ký tự ASCII, số code units tình cờ khớp byte length.
+**Answer:** **27 bytes**. Because all characters are ASCII, the code-unit count happens to match byte length.
 
-### Bài 2 — hai Content-Length
+### Exercise 2 — two Content-Lengths
 
-Một HTTP/1.1 request có hai giá trị CL là 27 và 31. Có nên chọn 27 vì xuất hiện đầu tiên?
+An HTTP/1.1 request has two CL values: 27 and 31. Should 27 be chosen because it appeared first?
 
-**Đáp án:** Không. Đó là framing mâu thuẫn; không được chọn tùy tiện.
+**Answer:** No. That is conflicting framing; never choose arbitrarily.
 
-### Bài 3 — giá trị giống nhau
+### Exercise 3 — identical values
 
-CL xuất hiện hai lần với giá trị `27`. Mọi receiver có bắt buộc chấp nhận?
+CL appears twice with value `27`. Must every receiver accept it?
 
-**Đáp án:** Không. Chuẩn cho phép **từ chối** hoặc chuẩn hóa khi các giá trị thập phân đều hợp lệ, giống nhau trong trường hợp được quy định; triển khai nghiêm ngặt có thể từ chối.
+**Answer:** No. The standard permits **rejecting** or normalizing when decimal values are all valid and identical under specified rules; strict implementations may reject.
 
-### Bài 4 — CL và TE
+### Exercise 4 — CL and TE
 
-Client tự tạo message có cả `Content-Length` và `Transfer-Encoding: chunked`. Nó có hợp lệ theo yêu cầu sender không?
+A client manually constructs a message with both `Content-Length` and `Transfer-Encoding: chunked`. Is it valid under sender requirements?
 
-**Đáp án:** Không. Sender không được gửi cả hai field. Receiver H1 có quy tắc ưu tiên TE, nhưng nên xử lý ambiguity an toàn và không chuyển tiếp CL mâu thuẫn.
+**Answer:** No. Senders must not send both fields. H1 receivers give precedence to TE, yet should handle ambiguity safely and never forward conflicting CL.
 
-### Bài 5 — hexadecimal
+### Exercise 5 — hexadecimal
 
-Chunk-size là `A`. Receiver đọc bao nhiêu byte chunk-data?
+Chunk-size is `A`. How many chunk-data bytes does the receiver read?
 
-**Đáp án:** **10 byte**, không phải 1 hoặc 16.
+**Answer:** **10 bytes**, not 1 or 16.
 
-### Bài 6 — chunked bị ngắt
+### Exercise 6 — interrupted chunked
 
-Response chunked đã gửi content `hello`, nhưng socket đóng trước last chunk 0. Đã hoàn chỉnh?
+A chunked response sent content `hello`, yet the socket closes before last chunk 0. Is it complete?
 
-**Đáp án:** Không. Chưa thấy dấu kết thúc chunked hợp lệ.
+**Answer:** No. Valid chunked termination has not been seen.
 
-### Bài 7 — GET close-delimited
+### Exercise 7 — close-delimited GET
 
-Response `200 OK` thông thường không có CL/TE, server gửi vài byte rồi đóng. HTTP có chứng minh đủ mọi bản ghi ứng dụng không?
+An ordinary `200 OK` response has no CL/TE; the server sends a few bytes and closes. Does HTTP prove all application records arrived?
 
-**Đáp án:** Không. EOF có thể kết thúc response theo close-delimited framing nhưng không chứng minh nghiệp vụ hoàn chỉnh.
+**Answer:** No. EOF can finish the response under close-delimited framing, yet does not prove business completeness.
 
-### Bài 8 — request không độ dài
+### Exercise 8 — request without length
 
-Request HTTP/1.1 kết thúc headers mà không có CL/TE. Body dài đến EOF?
+An HTTP/1.1 request ends headers without CL/TE. Does the body last until EOF?
 
-**Đáp án:** Không. Body length mặc định của request là **0 byte**.
+**Answer:** No. Default request body length is **0 bytes**.
 
-### Bài 9 — HEAD
+### Exercise 9 — HEAD
 
-Response HEAD có CL=28. Client phải đọc 28 byte JSON để biết HEAD xong?
+A HEAD response has CL=28. Must the client read 28 JSON bytes to finish HEAD?
 
-**Đáp án:** Không. HEAD không có body; CL có thể mô tả GET tương ứng.
+**Answer:** No. HEAD has no body; CL may describe corresponding GET.
 
-### Bài 10 — 304
+### Exercise 10 — 304
 
-`304 Not Modified` có CL=28 nhưng không gửi JSON. Có bị thiếu 28 byte?
+`304 Not Modified` has CL=28 yet sends no JSON. Is it missing 28 bytes?
 
-**Đáp án:** Không. Response 304 không mang content; CL nếu được dùng đúng mô tả hypothetical `200`, không phải body hiện tại.
+**Answer:** No. A 304 response carries no content; CL if properly used describes the hypothetical `200`, not a current body.
 
-### Bài 11 — gateway H2→H1
+### Exercise 11 — H2→H1 gateway
 
-Gateway có request HTTP/2 với stream data dài 180 byte và muốn chuyển thành HTTP/1.1. Có thể đồng thời gửi `Content-Length: 180` và `Transfer-Encoding: chunked` không?
+A gateway has an HTTP/2 request with 180 bytes of stream data and wants to convert to HTTP/1.1. Can it send both `Content-Length: 180` and `Transfer-Encoding: chunked`?
 
-**Đáp án:** Không. Gateway phải chọn **một cách framing H1 hợp lệ**, bảo đảm content bytes và metadata nhất quán.
+**Answer:** No. The gateway must select **one valid H1 framing method**, keeping content bytes and metadata consistent.
 
-### Bài 12 — nén
+### Exercise 12 — compression
 
-JSON gốc 500 byte, gzip còn 180 byte. Khi body đang truyền content gzip, CL (nếu áp dụng) bằng bao nhiêu?
+Original JSON is 500 bytes, gzip is 180 bytes. When the body carries gzip content, what is CL (when applicable)?
 
-**Đáp án:** **180 byte**, không phải 500.
+**Answer:** **180 bytes**, not 500.
 
-### Bài 13 — parser khác nhau
+### Exercise 13 — differing parsers
 
-Front proxy nghĩ request kết thúc ở A, origin nghĩ kết thúc ở B. Lỗi có thể ảnh hưởng gì ngoài JSON parsing?
+The front proxy thinks a request ends at A, while the origin thinks it ends at B. What errors can result beyond JSON parsing?
 
-**Đáp án:** Ranh giới request lệch, response có thể ghép nhầm, authorization/routing/cache có thể bị tác động và connection reuse trở nên không an toàn.
+**Answer:** Request boundaries misalign, responses can be mispaired, authorization/routing/caching can be affected, and connection reuse becomes unsafe.
 
-### Bài 14 — status và transport
+### Exercise 14 — status and transport
 
-Client thấy `HTTP 200 OK` rồi body thiếu byte theo CL. Có thể lưu cache như representation hoàn chỉnh?
+The client sees `HTTP 200 OK` and then the body is missing bytes per CL. Can it be cached as a complete representation?
 
-**Đáp án:** Không. Status đến trước body; framing xác định content chưa đủ.
+**Answer:** No. Status arrives before the body; framing determines the content is incomplete.
 
-### Bài 15 — POST timeout
+### Exercise 15 — POST timeout
 
-Client tạo đơn bằng POST, timeout trước khi nhận response. Có thể retry ngay với idempotency key mới?
+A client creates an order with POST and times out before receiving a response. Should it immediately retry with a new idempotency key?
 
-**Đáp án:** Không nên. Server có thể đã tạo đơn; cần tra cứu trạng thái hoặc dùng idempotency key đã được server hỗ trợ với cùng phạm vi request.
+**Answer:** No. The server may already have created the order; query status or use a server-supported idempotency key with the same request scope.
 
-### Bài 16 — input quá lớn
+### Exercise 16 — oversized input
 
-CL chứa hàng nghìn chữ số và parser chuyển thẳng sang kiểu nguyên nhỏ. Nguy cơ là gì?
+CL contains thousands of digits and the parser converts directly into a small integer type. What is the risk?
 
-**Đáp án:** Overflow, xử lý length sai và cấp phát tài nguyên bất hợp lý; cần parse/validate theo grammar, giới hạn kích thước và từ chối input không phù hợp.
+**Answer:** Overflow, miscalculated length, and unreasonable resource allocation; parse/validate per grammar, bound size, and reject invalid inputs.
 
-### Bài 17 — TLS reset
+### Exercise 17 — TLS reset
 
-Client bị reset kết nối trong lúc nhận body, chưa thấy last chunk. Có được tự coi là một response chunked hoàn chỉnh vì connection không còn hoạt động?
+A client experiences a connection reset while receiving a body, before seeing the last chunk. Can it treat this as a complete chunked response because the connection is dead?
 
-**Đáp án:** Không. Reset/EOF không thay last chunk; báo lỗi transmission/framing.
+**Answer:** No. Reset/EOF does not substitute for last chunk; report transmission/framing error.
 
-### Bài 18 — kiểm thử an toàn
+### Exercise 18 — safe testing
 
-Đội phát triển muốn biết proxy có xử lý TE/CL đồng nhất với origin không. Có nên phát malformed requests vào production ngay?
+A dev team wants to know whether the proxy handles TE/CL identically to the origin. Should they send malformed requests to production right away?
 
-**Đáp án:** Không. Dùng môi trường riêng được cấp quyền, test harness có kịch bản, log theo hop và thực hiện remediation/monitoring trước khi triển khai rộng.
+**Answer:** No. Use an isolated authorized environment, scripted test harness, per-hop logging, and implement remediation/monitoring before broad rollout.
 
-## 32. Checklist phát triển và vận hành
+## 32. Development and operations checklist
 
-1. **Framing ingress:** có dùng HTTP parser chuẩn, cập nhật và tuân thủ HTTP version không?
-2. **TE/CL:** sender không phát cả hai; receiver xử lý input xung đột an toàn?
-3. **CL duplicate:** các giá trị lặp mâu thuẫn bị từ chối; nếu chuẩn hóa giá trị giống nhau thì đồng nhất ở mọi hop?
-4. **Grammar:** có kiểm tra chữ số thập phân, giới hạn integer và field syntax, không parse số kiểu dễ dãi?
-5. **Chunked:** đọc size hex, đúng N bytes, CRLF, last chunk và trailers hợp lệ?
-6. **No-body exceptions:** HEAD, 1xx, 204, 304 và CONNECT 2xx có được ưu tiên trước CL/TE?
-7. **205:** zero-length response được phân định đúng, không gửi content?
-8. **H2/H3:** không sao chép Transfer-Encoding; Content-Length khi có được kiểm tra nhất quán?
-9. **Version downgrade:** gateway tạo framing hợp lệ cho hop H1, không giữ header cũ sau reframe?
-10. **Body transformation:** content coding, multipart và serialization đã tính đúng bytes cuối?
-11. **Incomplete body:** thiếu CL bytes, thiếu last chunk, stream reset được báo lỗi?
-12. **Timeout:** không coi timeout là ranh giới body; phân biệt HTTP status và transport errors?
-13. **Connection pool:** connection lỗi parsing không được tái sử dụng hoặc ghép sai response?
-14. **Resource limits:** giới hạn body/chunk/trailer/header size, tốc độ và memory ở ingress?
-15. **Application layer:** JSON/schema/authorization được xử lý sau HTTP framing, không thay thế framing validation?
-16. **Cache/redirect:** response `304` không body; mỗi redirect response có framing riêng?
-17. **Retry:** POST/PUT side effects và trạng thái commit chưa xác định được xử lý theo idempotency contract?
-18. **Observability:** có request IDs, version/hop, actual byte counts, error classes và connection status?
-19. **Privacy:** không log token, cookie hoặc nội dung khách hàng ngoài phạm vi được phép?
-20. **Test strategy:** kiểm thử malformed/framing discrepancy trên môi trường riêng, không dùng production làm phòng thí nghiệm?
+1. **Ingress framing:** Are you using a standard, updated, HTTP-version-compliant HTTP parser?
+2. **TE/CL:** Do senders avoid emitting both; do receivers handle conflicting inputs safely?
+3. **Duplicate CL:** Are conflicting duplicates rejected; if identical values are normalized, is it uniform across all hops?
+4. **Grammar:** Are decimal digits, integer bounds, and field syntax checked instead of lenient number parsing?
+5. **Chunked:** Are hex sizes, exact N bytes, CRLF, last chunk, and valid trailers handled?
+6. **No-body exceptions:** Do HEAD, 1xx, 204, 304, and CONNECT 2xx take precedence before CL/TE?
+7. **205:** Is zero-length response properly delimited without sending content?
+8. **H2/H3:** Is Transfer-Encoding never copied; is Content-Length when present checked for consistency?
+9. **Version downgrade:** Does the gateway generate valid framing for the H1 hop without keeping old headers after reframing?
+10. **Body transformation:** Are final bytes recomputed accurately after content coding, multipart, and serialization?
+11. **Incomplete body:** Are missing CL bytes, missing last chunk, and stream resets reported as errors?
+12. **Timeout:** Do you avoid treating timeout as a body boundary and distinguish HTTP statuses from transport errors?
+13. **Connection pool:** Are connections with parsing errors excluded from reuse or response mispairing?
+14. **Resource limits:** Are body/chunk/trailer/header sizes, rates, and memory bounded at ingress?
+15. **Application layer:** Are JSON/schema/authorization evaluated after HTTP framing rather than replacing framing validation?
+16. **Cache/redirect:** Does `304` have no body; does each redirect response have its own framing?
+17. **Retry:** Are POST/PUT side effects and uncertain commit states handled via an idempotency contract?
+18. **Observability:** Are request IDs, version/hop, actual byte counts, error classes, and connection status logged?
+19. **Privacy:** Do you avoid logging tokens, cookies, or customer content outside permitted scope?
+20. **Test strategy:** Are malformed/framing discrepancy tests confined to isolated environments instead of using production as a lab?
 
-**Điểm cần ghi nhớ:** **xung đột thông tin độ dài không chỉ làm body JSON bị lỗi**; nó có thể khiến proxy và origin xác định **hai ranh giới request khác nhau**, gây desynchronization và rủi ro bảo mật. Với HTTP/1.1, `Content-Length` phải là số byte hợp lệ, chunked phải có kết thúc đúng, sender không được gửi đồng thời CL và TE, và những ngoại lệ như HEAD/204/304 phải được xử lý trước quy tắc body length thông thường. HTTP/2 và HTTP/3 có stream framing riêng nhưng **chuyển phiên bản vẫn phải kiểm tra tính nhất quán**. Hãy dùng HTTP stack chuẩn, từ chối input mơ hồ, reframe đúng khi qua gateway, xử lý incomplete body an toàn và kiểm chứng kết quả nghiệp vụ trước khi retry.
+**Key takeaway:** **conflicting length information does not merely break a JSON body**; it can cause proxies and origins to identify **two different request boundaries**, leading to desynchronization and security risks. In HTTP/1.1, `Content-Length` must be a valid byte count, chunked must terminate properly, senders must not send both CL and TE, and exceptions like HEAD/204/304 must be processed before ordinary body-length rules. HTTP/2 and HTTP/3 have their own stream framing, yet **version translation still requires consistency checks**. Use standard HTTP stacks, reject ambiguous inputs, reframe accurately at gateways, handle incomplete bodies safely, and verify business outcomes before retrying.

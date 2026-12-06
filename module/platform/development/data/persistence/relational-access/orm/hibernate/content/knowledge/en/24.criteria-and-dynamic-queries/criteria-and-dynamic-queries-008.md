@@ -1,29 +1,29 @@
-# CriteriaUpdate, CriteriaDelete và quy tắc đồng bộ context trong Hibernate ORM
+# CriteriaUpdate, CriteriaDelete, and Context Synchronization Rules in Hibernate ORM
 
-Trong Jakarta Persistence, **Criteria API** không chỉ dùng để tạo câu `SELECT` động. API còn cung cấp hai kiểu truy vấn ghi:
+In Jakarta Persistence, the **Criteria API** is not limited to building dynamic `SELECT` queries. The API also provides two write query types:
 
-- **`CriteriaUpdate<T>`**: xây dựng một lệnh bulk `UPDATE` trên entity `T`.
-- **`CriteriaDelete<T>`**: xây dựng một lệnh bulk `DELETE` trên entity `T`.
+- **`CriteriaUpdate<T>`**: constructs a bulk `UPDATE` statement on entity `T`.
+- **`CriteriaDelete<T>`**: constructs a bulk `DELETE` statement on entity `T`.
 
-Nhờ đó, ứng dụng có thể tạo các điều kiện cập nhật hoặc xóa theo thời điểm chạy mà không phải nối chuỗi JPQL/HQL. Chẳng hạn, một tác vụ bảo trì catalog có thể vô hiệu hóa sản phẩm ngừng kinh doanh theo tenant và ngày cắt; một công việc dọn dẹp có thể xóa token hết hạn.
+This lets an application build update or delete conditions at runtime without concatenating JPQL/HQL strings. For instance, a catalog maintenance job can deactivate discontinued products by tenant and cutoff date; a cleanup task can purge expired tokens.
 
-Điểm quan trọng nhất: **CriteriaUpdate và CriteriaDelete thực thi bulk DML trực tiếp trên database; chúng không cập nhật các object Java đang managed trong Persistence Context và không đi qua vòng đời entity như setter + dirty checking hoặc `EntityManager.remove()`.**
+The most important point: **`CriteriaUpdate` and `CriteriaDelete` execute bulk DML directly against the database; they do not update managed Java objects in the Persistence Context and do not go through the entity lifecycle like setters + dirty checking or `EntityManager.remove()`.**
 
-Điều này tác động đến:
+This affects:
 
-1. **First-level cache/Persistence Context**: entity đã tải có thể giữ dữ liệu cũ sau bulk DML.
-2. **`@Version` và optimistic locking**: version không tự được kiểm tra/tăng như khi Hibernate flush managed entity.
-3. **Lifecycle callbacks**: `@PreUpdate`, `@PreRemove`, listener audit không được gọi lần lượt cho từng entity bị tác động.
-4. **Cascade và orphan removal**: bulk delete không tương đương gọi `remove()` trên từng root.
-5. **Ràng buộc database và cache**: FK, trigger, transaction vẫn hoạt động, nhưng chiến lược đồng bộ với Hibernate cần được hiểu rõ.
+1. **First-level cache/Persistence Context**: already-loaded entities can retain stale data after bulk DML.
+2. **`@Version` and optimistic locking**: versions are not automatically checked/incremented as when Hibernate flushes managed entities.
+3. **Lifecycle callbacks**: `@PreUpdate`, `@PreRemove`, and audit listeners are not invoked individually for each affected entity.
+4. **Cascade and orphan removal**: bulk delete is not equivalent to calling `remove()` on each root.
+5. **Database constraints and caches**: FKs, triggers, and transactions still apply, while Hibernate cache synchronization strategies must be clearly understood.
 
-Bài học tập trung vào **cách tạo CriteriaUpdate/CriteriaDelete đúng và quy tắc xử lý Persistence Context trước, trong và sau bulk DML**. Các ví dụ dùng Java, Jakarta Persistence và Hibernate; phần Spring Data JPA là một tích hợp thường gặp, không phải yêu cầu bắt buộc của Criteria API.
+This lesson focuses on **writing `CriteriaUpdate`/`CriteriaDelete` correctly and handling Persistence Context synchronization before, during, and after bulk DML**. Examples use Java, Jakarta Persistence, and Hibernate; the Spring Data JPA section covers a common integration rather than a mandatory part of the Criteria API.
 
 ---
 
-## 1. Vị trí của CriteriaUpdate và CriteriaDelete trong Criteria API
+## 1. Where CriteriaUpdate and CriteriaDelete Fit in the Criteria API
 
-Một query đọc thông thường dùng `CriteriaQuery<T>`:
+A normal read query uses `CriteriaQuery<T>`:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -40,9 +40,9 @@ List<Product> results =
     entityManager.createQuery(query).getResultList();
 ```
 
-Ở đây, query lấy các `Product` và Hibernate đưa những entity phù hợp vào persistence context khi cần.
+Here, the query fetches `Product` rows and Hibernate places matching entities into the persistence context as needed.
 
-Bulk update dùng `CriteriaUpdate<Product>`:
+Bulk update uses `CriteriaUpdate<Product>`:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -60,7 +60,7 @@ int affected = entityManager
     .executeUpdate();
 ```
 
-Bulk delete dùng `CriteriaDelete<Product>`:
+Bulk delete uses `CriteriaDelete<Product>`:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -77,34 +77,34 @@ int affected = entityManager
     .executeUpdate();
 ```
 
-### 1.1. Bảng so sánh ba loại Criteria
+### 1.1. Comparing the Three Criteria Types
 
-| Tiêu chí | `CriteriaQuery<T>` | `CriteriaUpdate<T>` | `CriteriaDelete<T>` |
+| Criterion | `CriteriaQuery<T>` | `CriteriaUpdate<T>` | `CriteriaDelete<T>` |
 |---|---|---|---|
-| Mục đích | Đọc dữ liệu | Cập nhật tập hàng | Xóa tập hàng |
-| Tạo bằng | `cb.createQuery(...)` | `cb.createCriteriaUpdate(...)` | `cb.createCriteriaDelete(...)` |
-| Chỉ định entity root | `from(...)` | `from(...)` | `from(...)` |
-| Chỉ định dữ liệu | `select`/`multiselect` | `set` | Không có `set` |
-| Điều kiện | `where` | `where` | `where` |
-| Thực thi | `getResultList()`/`getSingleResult()` | `executeUpdate()` | `executeUpdate()` |
-| Kết quả thường gặp | Entity/DTO/scalar | Số lượng tác động | Số lượng tác động |
-| Đồng bộ managed objects | Entity được load theo cơ chế context | Không tự đồng bộ object đã load | Không tự remove object đã load |
+| Purpose | Read data | Update a set of rows | Delete a set of rows |
+| Created via | `cb.createQuery(...)` | `cb.createCriteriaUpdate(...)` | `cb.createCriteriaDelete(...)` |
+| Specify root entity | `from(...)` | `from(...)` | `from(...)` |
+| Specify data | `select`/`multiselect` | `set` | No `set` |
+| Condition | `where` | `where` | `where` |
+| Execution | `getResultList()`/`getSingleResult()` | `executeUpdate()` | `executeUpdate()` |
+| Typical result | Entities/DTOs/scalars | Affected count | Affected count |
+| Managed object sync | Entities loaded per context rules | Does not sync already-loaded objects | Does not remove already-loaded objects |
 
-`CriteriaUpdate` và `CriteriaDelete` đại diện cho **bulk mutation**, không phải một tập entity đang chờ dirty checking.
+`CriteriaUpdate` and `CriteriaDelete` represent **bulk mutations**, not a set of entities awaiting dirty checking.
 
-### 1.2. Vì sao gọi là bulk ngay cả khi WHERE chỉ khớp một hàng?
+### 1.2. Why Is It Called "Bulk" Even When WHERE Matches Only One Row?
 
-“Bulk” mô tả **đường thực thi**, không phải điều kiện phải sửa nhiều row. Ví dụ:
+"Bulk" describes the **execution path**, not a requirement to modify many rows. For example:
 
 ```java
 delete.where(cb.equal(root.get("id"), 42L));
 ```
 
-Nếu chỉ có một row được xóa, nó vẫn là bulk CriteriaDelete: Hibernate không tải entity rồi gọi `remove(entity)`. Vì thế các giới hạn về context, version và callback vẫn áp dụng.
+Even if only one row is deleted, it is still a bulk `CriteriaDelete`: Hibernate does not load the entity and call `remove(entity)`. Therefore, all context, version, and callback caveats still apply.
 
-## 2. Mô hình entity dùng trong bài
+## 2. Entity Model Used in This Lesson
 
-Giả sử có bảng `products` trong ứng dụng đa tenant:
+Suppose a multi-tenant application has a `products` table:
 
 ```java
 import jakarta.persistence.*;
@@ -173,28 +173,28 @@ public class Product {
 }
 ```
 
-Có ba đặc điểm quan trọng:
+Three important characteristics:
 
-- `tenantId` giúp giới hạn dữ liệu được cập nhật theo tenant.
-- `@Version` dùng cho optimistic locking ở đường managed-entity update.
-- `@PreUpdate` cập nhật thời gian sửa khi entity trải qua lifecycle update tương ứng.
+- `tenantId` scopes updates to a specific tenant.
+- `@Version` enables optimistic locking on the managed-entity update path.
+- `@PreUpdate` updates the modification timestamp when an entity passes through the corresponding update lifecycle.
 
-Sau đây, ta sẽ thấy bulk CriteriaUpdate **không tự gọi `updateTimestamp()`**, cũng **không tự tăng version** nếu không có xử lý tường minh.
+Below, we will see that bulk `CriteriaUpdate` **does not automatically invoke `updateTimestamp()`**, nor does it **automatically increment version** without explicit handling.
 
-Ví dụ giả định dự án có EntityManager, Spring transaction nếu dùng service và các migration/schema tương ứng. Các đoạn code độc lập minh họa từng API; khi ghép vào ứng dụng cần thêm imports, DTO, exception và dependency injection phù hợp.
+Examples assume the project provides `EntityManager`, Spring transactions where services are used, and matching migrations/schemas. Standalone snippets illustrate each API; when integrating into an application, add appropriate imports, DTOs, exceptions, and dependency injection.
 
-## 3. CriteriaUpdate: tạo lệnh UPDATE theo cấu trúc typed API
+## 3. CriteriaUpdate: Building UPDATE via a Typed API
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Lấy `CriteriaBuilder`.
-2. Tạo `CriteriaUpdate<Product>`.
-3. Tạo root bằng `update.from(Product.class)`.
-4. Gọi `set(...)` cho một hoặc nhiều thuộc tính.
-5. Xây dựng `Predicate` trong `where(...)`.
-6. Thực thi `entityManager.createQuery(update).executeUpdate()`.
+1. Obtain `CriteriaBuilder`.
+2. Create `CriteriaUpdate<Product>`.
+3. Create the root via `update.from(Product.class)`.
+4. Call `set(...)` for one or more attributes.
+5. Build `Predicate`s in `where(...)`.
+6. Execute `entityManager.createQuery(update).executeUpdate()`.
 
-### 3.1. Ví dụ vô hiệu hóa sản phẩm ngừng bán
+### 3.1. Example: Deactivating Discontinued Products
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -245,7 +245,7 @@ public int deactivateProducts(
 }
 ```
 
-Câu HQL tương đương về ý định:
+Equivalent HQL intent:
 
 ```sql
 update Product p
@@ -256,23 +256,23 @@ where p.tenantId = :tenantId
   and p.discontinuedAt < :cutoff
 ```
 
-Hibernate chuyển mô hình Criteria sang câu SQL update trên bảng và cột vật lý tương ứng.
+Hibernate translates the Criteria model into an SQL update against the physical table and columns.
 
-### 3.2. `Root<Product>` không phải object Product
+### 3.2. `Root<Product>` Is Not a Product Object
 
-`Root<Product> product` là một **node mô tả entity trong câu query**, không phải instance Product lấy từ database.
+`Root<Product> product` is a **node describing the entity in the query**, not a Product instance fetched from the database.
 
-Vì thế:
+Therefore:
 
 ```java
 update.set(product.<Boolean>get("active"), false);
 ```
 
-không gọi `Product.deactivate()` trên từng row. Nó thêm một phép gán vào cấu trúc UPDATE.
+does not call `Product.deactivate()` on each row. It adds an assignment to the UPDATE structure.
 
-### 3.3. Thêm nhiều phép SET
+### 3.3. Adding Multiple SET Clauses
 
-Có thể gọi `set` nhiều lần:
+You can call `set` multiple times:
 
 ```java
 update.set(product.<Boolean>get("active"), false);
@@ -280,13 +280,13 @@ update.set(product.<Instant>get("updatedAt"), now);
 update.set(product.<String>get("name"), "ARCHIVED");
 ```
 
-Tuy nhiên, các phép gán phải hợp lệ theo mapping, kiểu thuộc tính và quy tắc update của provider. Không nên cập nhật hàng loạt những trường đóng vai trò định danh hoặc khóa ngoại quan trọng nếu domain không cho phép.
+However, assignments must be valid per mapping, attribute type, and provider update rules. Avoid bulk-updating fields acting as primary identifiers or critical foreign keys unless the domain permits it.
 
-## 4. Dùng biểu thức trong CriteriaUpdate.set
+## 4. Using Expressions in CriteriaUpdate.set
 
-`set` không chỉ nhận literal; nó còn có thể nhận `Expression`.
+`set` accepts not only literals, but also `Expression`s.
 
-Ví dụ tăng giá theo tỷ lệ:
+Example increasing price by a percentage:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -310,15 +310,15 @@ update.where(
 int changed = em.createQuery(update).executeUpdate();
 ```
 
-Đây là phép tính trực tiếp trong database theo kiểu numeric mapping. Với tiền tệ, vẫn cần chính sách làm tròn, scale và constraint rõ ràng; không giả định phép nhân sẽ cho kết quả nghiệp vụ mong muốn ở mọi dialect.
+This performs the arithmetic directly in the database according to the numeric mapping. For money, you still need clear rounding, scale, and constraint policies; do not assume multiplication yields the exact business outcome across every dialect.
 
-### 4.1. SET expression khác cập nhật Java
+### 4.1. SET Expressions Differ from Java Updates
 
-Không có chuyện Hibernate tải từng Price, nhân trong Java rồi gọi setter. Database đánh giá expression, với semantics về `NULL` và kiểu số của chính DB/SQL được sinh ra.
+Hibernate does not load each Price, multiply it in Java, and invoke setters. The database evaluates the expression using the `NULL` semantics and numeric types of the generated SQL.
 
-### 4.2. Thao tác cộng dồn
+### 4.2. Incrementing Counters
 
-Một ví dụ khác là tăng bộ đếm:
+Another example is incrementing a counter:
 
 ```java
 CriteriaUpdate<InventoryCounter> update =
@@ -335,13 +335,13 @@ update.set(
 update.where(cb.equal(c.get("id"), counterId));
 ```
 
-Cách này có thể tránh race condition kiểu đọc giá trị, tăng trong Java rồi ghi lại. Tuy nhiên nó vẫn là bulk path, không gọi callbacks và cần version/transaction rule phù hợp nếu có các cập nhật khác.
+This avoids the read-increment-in-Java-write race condition. Still, it remains a bulk path—callbacks do not run, and appropriate version/transaction rules are needed if other updates occur.
 
-## 5. Tạo điều kiện động mà không nối chuỗi JPQL
+## 5. Building Dynamic Conditions Without Concatenating JPQL Strings
 
-Điểm mạnh lớn nhất của Criteria API là điều kiện có thể được cấu thành từ dữ liệu optional.
+The biggest strength of the Criteria API is constructing conditions from optional inputs.
 
-Ví dụ bộ lọc bảo trì:
+Example maintenance filter:
 
 ```java
 public record DeactivationFilter(
@@ -352,7 +352,7 @@ public record DeactivationFilter(
 ) {}
 ```
 
-Xây predicate:
+Building predicates:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -367,7 +367,7 @@ update.set(p.<Instant>get("updatedAt"), now);
 
 List<Predicate> predicates = new ArrayList<>();
 
-// Giới hạn tenant luôn bắt buộc, không tùy chọn.
+// Tenant restriction is always mandatory, never optional.
 predicates.add(
     cb.equal(p.get("tenantId"), filter.tenantId())
 );
@@ -401,16 +401,16 @@ update.where(
 int changed = em.createQuery(update).executeUpdate();
 ```
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Các điều kiện được thêm có chủ đích, không phải nối input tùy ý thành cú pháp SQL.
-- `tenantId` được giữ bắt buộc để tránh cập nhật dữ liệu tenant khác.
-- Predicate rỗng có thể dẫn tới lệnh UPDATE tác động toàn bộ tập hàng. Với mutation, cần đặt **rào chắn an toàn** khi thiếu điều kiện quan trọng.
-- `NULL` trong SQL có logic riêng: `discontinuedAt < :cutoff` không chọn các hàng có `discontinuedAt IS NULL`.
+- Conditions are added intentionally rather than concatenating arbitrary input into SQL syntax.
+- `tenantId` is kept mandatory to prevent updating another tenant's data.
+- An empty predicate set can result in an UPDATE affecting all rows. For mutations, always enforce **safety guardrails** when critical conditions are missing.
+- `NULL` in SQL follows three-valued logic: `discontinuedAt < :cutoff` does not select rows where `discontinuedAt IS NULL`.
 
-### 5.1. Sử dụng ParameterExpression
+### 5.1. Using ParameterExpression
 
-Để tách query structure khỏi giá trị:
+To separate query structure from values:
 
 ```java
 ParameterExpression<Instant> cutoffParam =
@@ -432,19 +432,19 @@ int changed = query
     .executeUpdate();
 ```
 
-`ParameterExpression` hữu ích khi tái sử dụng cách dựng query, cần kiểu rõ và muốn dùng named parameters giống JPQL/HQL.
+`ParameterExpression` is helpful when reusing query construction logic, enforcing explicit typing, or using named parameters like JPQL/HQL.
 
-### 5.2. Criteria API không tự giải quyết authorization
+### 5.2. The Criteria API Does Not Enforce Authorization Automatically
 
-Predicate động an toàn về cấu trúc không có nghĩa truy vấn có đúng scope nghiệp vụ. Nếu quên điều kiện tenant, project hoặc permission, lệnh có thể sửa nhiều row ngoài dự kiến.
+Structurally safe dynamic predicates do not guarantee proper business scope. If you omit a tenant, project, or permission condition, the statement can modify far more rows than intended.
 
-Với mutation, nên mô hình hóa ràng buộc phạm vi như một phần bắt buộc của repository/application service contract.
+For mutations, model scope constraints as a mandatory part of the repository/application service contract.
 
-## 6. CriteriaDelete: xóa dữ liệu theo predicate
+## 6. CriteriaDelete: Deleting Data by Predicate
 
-Quy trình tương tự CriteriaUpdate nhưng không có `set`.
+The workflow mirrors `CriteriaUpdate` without `set`.
 
-Ví dụ xóa token hết hạn:
+Example deleting expired tokens:
 
 ```java
 @Entity
@@ -465,7 +465,7 @@ public class ResetToken {
 }
 ```
 
-Code dọn dẹp:
+Cleanup code:
 
 ```java
 public int deleteExpiredTokens(
@@ -493,7 +493,7 @@ public int deleteExpiredTokens(
 }
 ```
 
-Tương đương ý định:
+Equivalent intent:
 
 ```sql
 delete from ResetToken t
@@ -501,11 +501,11 @@ where t.tenantId = :tenantId
   and t.expiresAt < :cutoff
 ```
 
-Không có `List<ResetToken>` được trả về. Database xóa các hàng khớp điều kiện; các token object đã managed trong EntityManager vẫn có thể giữ state cũ.
+No `List<ResetToken>` is returned. The database deletes matching rows; managed token objects in the EntityManager can still retain stale state.
 
-### 6.1. Delete và deactivate không giống nhau
+### 6.1. Delete vs. Deactivate Are Not the Same
 
-Nếu muốn giữ lịch sử, đừng dùng CriteriaDelete chỉ vì API có sẵn. Soft delete thường là CriteriaUpdate:
+If you want to preserve history, do not use `CriteriaDelete` merely because the API exists. Soft delete is normally a `CriteriaUpdate`:
 
 ```java
 CriteriaUpdate<Product> softDelete =
@@ -517,15 +517,15 @@ softDelete.set(p.<Boolean>get("active"), false);
 softDelete.where(cb.equal(p.get("id"), productId));
 ```
 
-Đây là bulk UPDATE, không phải lời gọi entity `remove()`. Những mapping soft delete đặc thù Hibernate phải được kiểm tra theo version và đường DML thật; không giả định CriteriaDelete tự chuyển thành cùng workflow xóa mềm của entity.
+This is a bulk UPDATE, not an entity `remove()` call. Hibernate-specific soft-delete mappings must be verified per version and bulk DML path; never assume `CriteriaDelete` automatically translates into the entity's soft-delete workflow.
 
-## 7. Giới hạn mô hình FROM và JOIN trong bulk Criteria
+## 7. FROM and JOIN Limitations in Bulk Criteria
 
-Một `CriteriaQuery` cho SELECT có thể định nghĩa nhiều root, join, select expression và order.
+A `CriteriaQuery` for SELECT can declare multiple roots, joins, select expressions, and ordering.
 
-Với `CriteriaUpdate` / `CriteriaDelete`, nguồn DML được tập trung vào **một entity root mục tiêu**. Bulk DML chuẩn có giới hạn về join tại update/delete root; không thể bê nguyên một Criteria SELECT có nhiều root/join sang mutation.
+With `CriteriaUpdate` / `CriteriaDelete`, the DML target is focused on **a single target root entity**. Standard bulk DML restricts joins on the update/delete root; you cannot take a SELECT Criteria query with multiple roots/joins and paste it into a mutation.
 
-Ví dụ không nên suy luận:
+Example not to assume:
 
 ```java
 CriteriaUpdate<Product> update =
@@ -533,16 +533,16 @@ CriteriaUpdate<Product> update =
 
 Root<Product> p = update.from(Product.class);
 
-// Không xem việc join tùy ý ở UPDATE root
-// là cú pháp portable trên mọi provider:
+// Do not assume arbitrary joins on an UPDATE root
+// are portable across all providers:
 Join<Product, Category> category = p.join("category");
 ```
 
-Quy tắc portable là không dùng JOIN tùy tiện trên target root của bulk UPDATE/DELETE. Khi cần điều kiện dựa vào entity khác, hãy xem xét **subquery** hoặc association path hợp lệ trong giới hạn grammar/provider.
+The portable rule is to avoid arbitrary JOINs on the target root of bulk UPDATE/DELETE. When you need conditions referencing another entity, use a **subquery** or valid association paths within grammar/provider limits.
 
-### 7.1. Subquery cho điều kiện liên quan
+### 7.1. Subqueries for Related Conditions
 
-Ví dụ xóa token có ID nằm trong danh sách token đã bị thu hồi. Giả định entity `RevokedToken` có thuộc tính `tokenId` cùng kiểu UUID:
+Example deleting tokens whose IDs appear in revoked tokens. Assume `RevokedToken` has a `tokenId` attribute of type UUID:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -569,47 +569,47 @@ delete.where(
 int affected = em.createQuery(delete).executeUpdate();
 ```
 
-Subquery nằm trong điều kiện và tham chiếu entity `RevokedToken` qua chính root của subquery. Database chịu trách nhiệm chọn tập token phù hợp.
+The subquery sits inside the condition and references `RevokedToken` via its own subquery root. The database selects the matching tokens.
 
-Tùy database và Hibernate version, cách render `IN (subquery)` hoặc các biểu thức correlated subquery có thể khác; cần xác nhận SQL sinh ra nếu dùng cấu trúc nâng cao.
+Depending on the database and Hibernate version, `IN (subquery)` rendering or correlated subquery expressions can differ; verify generated SQL when using advanced structures.
 
-### 7.2. Không dùng fetch join cho bulk mutation
+### 7.2. Do Not Use Fetch Joins in Bulk Mutations
 
-`JOIN FETCH` nhằm nạp association của entity được SELECT. Bulk UPDATE/DELETE không trả object graph để fetch, vì vậy fetch join không có vai trò tương ứng.
+`JOIN FETCH` initializes associations on selected entities. Bulk UPDATE/DELETE does not return an object graph to fetch, so fetch joins have no role here.
 
-Nếu cần xử lý từng child và lifecycle callback, hãy chọn entity operation path hoặc chia workflow theo từng aggregate thay vì tìm cách fetch join trong CriteriaDelete.
+If you need per-child handling and lifecycle callbacks, use the entity operation path or split workflows by aggregate instead of trying to fetch join in `CriteriaDelete`.
 
-### 7.3. Không có ORDER BY/LIMIT portable trên CriteriaDelete
+### 7.3. No Portable ORDER BY/LIMIT on CriteriaDelete
 
-Bulk CriteriaDelete chuẩn mô tả điều kiện xóa chứ không cung cấp API phân trang root như CriteriaQuery.
+Standard bulk `CriteriaDelete` specifies deletion criteria, not root pagination APIs like `CriteriaQuery`.
 
-Muốn xóa từng chunk:
+To delete in chunks:
 
-- Chọn ID theo `CriteriaQuery`/SELECT với thứ tự ổn định và giới hạn phù hợp.
-- Dùng CriteriaDelete với `id IN :ids` cho chunk đã chọn.
-- Lặp và xác định transaction boundary/retry.
-- Chấp nhận rằng thay đổi dữ liệu đồng thời có thể làm tập ID khác đi, trừ khi thiết kế locking/snapshot thích hợp.
+- Select IDs using `CriteriaQuery`/SELECT with deterministic ordering and a limit.
+- Run `CriteriaDelete` with `id IN :ids` for the selected chunk.
+- Loop with well-defined transaction boundaries and retries.
+- Accept that concurrent changes can alter the target ID set unless suitable locking/snapshotting is designed.
 
-Không nối “limit 100” vào CriteriaDelete rồi mặc định mọi DB/dialect đều hỗ trợ.
+Never assume "limit 100" on `CriteriaDelete` is supported across all DBs/dialects.
 
-## 8. Quy tắc đồng bộ context: vấn đề trung tâm
+## 8. Context Synchronization Rules: The Central Issue
 
-**Persistence Context** là tập managed entities và trạng thái theo dõi của một `EntityManager`/`Session`.
+The **Persistence Context** is the set of managed entities and tracked state held by an `EntityManager`/`Session`.
 
-Ví dụ:
+Example:
 
 ```java
 Product first = em.find(Product.class, 10L);
 Product again = em.find(Product.class, 10L);
 
-System.out.println(first == again); // Thường true.
+System.out.println(first == again); // Usually true.
 ```
 
-Trong cùng context, Hibernate thường trả cùng một managed instance cho cùng entity type + ID. Context lưu snapshot, state và thông tin phục vụ dirty checking.
+Within the same context, Hibernate generally returns the exact same managed instance for the same entity type + ID. The context stores snapshots, state, and metadata for dirty checking.
 
-### 8.1. Điều gì xảy ra sau CriteriaUpdate?
+### 8.1. What Happens After CriteriaUpdate?
 
-Giả sử Product#10 ở database:
+Suppose `Product#10` in the database has:
 
 ```text
 id = 10
@@ -637,19 +637,19 @@ em.createQuery(update).executeUpdate();
 System.out.println(managed.isActive());
 ```
 
-Kết quả **có thể vẫn là `true`** dù row trong database đã được set `active=false`.
+The output **may still be `true`** even though the database row now has `active=false`.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Trước bulk:
+Before bulk:
     Persistence Context              Database
     Product#10.active = true    <--> Product#10.active = true
 
 Bulk CriteriaUpdate:
     UPDATE products SET active = false WHERE id = 10
 
-Sau bulk:
+After bulk:
     Persistence Context              Database
     Product#10.active = true         Product#10.active = false
              ^
@@ -657,9 +657,9 @@ Sau bulk:
        managed object stale
 ```
 
-Hibernate không duyệt tất cả managed `Product` để thay field theo CriteriaUpdate, vì mutation được thực thi ở database dựa trên predicate.
+Hibernate does not scan all managed `Product` instances to mutate fields matching a `CriteriaUpdate`, because the mutation executes in the database based on predicates.
 
-### 8.2. CriteriaDelete còn nguy hiểm hơn nếu tiếp tục dùng object cũ
+### 8.2. CriteriaDelete Is Even Riskier If Old Objects Are Reused
 
 ```java
 Product managed = em.find(Product.class, 10L);
@@ -673,13 +673,13 @@ delete.where(cb.equal(p.get("id"), 10L));
 
 em.createQuery(delete).executeUpdate();
 
-// managed vẫn là tham chiếu Java đã tồn tại;
-// nó không được tự chuyển thành Removed bởi bulk delete.
+// managed remains an existing Java reference;
+// it is not automatically transitioned to Removed by bulk delete.
 ```
 
-Nếu tiếp tục đọc getter, code có thể thấy dữ liệu cũ; nếu sửa entity rồi flush, có thể gặp stale-state/optimistic-locking exception hoặc lỗi vì row đã bị xóa.
+If code continues calling getters, it sees stale data; if it modifies the entity and flushes, it can hit stale-state/optimistic-locking exceptions or errors because the row no longer exists.
 
-### 8.3. `find()` lại trong cùng context chưa chắc tải dữ liệu mới
+### 8.3. Calling `find()` Again in the Same Context Does Not Guarantee Fresh Data
 
 ```java
 Product a = em.find(Product.class, 10L);
@@ -689,33 +689,33 @@ executeBulkCriteriaUpdate();
 Product b = em.find(Product.class, 10L);
 ```
 
-`b` thường chính là object `a` từ identity map. Việc gọi `find()` không bảo đảm tạo SELECT mới hay đồng bộ state.
+`b` is normally the same object `a` from the identity map. Calling `find()` does not guarantee a fresh SELECT or synchronized state.
 
-**Giải pháp phải tác động đến trạng thái context**, không chỉ gọi lại API tìm entity.
+**The solution must act on the context state**, not merely re-invoke entity lookup APIs.
 
-## 9. Pattern flush → bulk DML → clear
+## 9. The flush → bulk DML → clear Pattern
 
-Một quy trình phổ biến khi muốn trộn thay đổi managed với bulk mutation là:
+A common workflow when mixing managed changes with bulk mutations is:
 
 ```text
-1. FLUSH các thay đổi managed phải được giữ
+1. FLUSH managed changes that must be preserved
             |
             v
-2. EXECUTE UPDATE/DELETE trực tiếp trong DB
+2. EXECUTE UPDATE/DELETE directly in DB
             |
             v
-3. CLEAR context nếu cần tránh object stale
+3. CLEAR context if stale objects must be avoided
             |
             v
-4. RELOAD entity trong context mới/đã clear khi cần
+4. RELOAD entities in a new/cleared context if needed
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
 public int deactivateAndReloadContext(Instant cutoff) {
-    // Các thay đổi managed đã chuẩn bị từ trước:
+    // Previously staged managed changes:
     em.flush();
 
     CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -741,46 +741,46 @@ public int deactivateAndReloadContext(Instant cutoff) {
 }
 ```
 
-Đây là **một pattern có chủ đích**, không phải yêu cầu phải gọi đủ ba thao tác sau mọi CriteriaUpdate/CriteriaDelete.
+This is an **intentional pattern**, not a rule that all three calls must appear after every `CriteriaUpdate`/`CriteriaDelete`.
 
-### 9.1. Khi nào cần flush trước?
+### 9.1. When Do You Need to Flush First?
 
-Khi context có những thay đổi managed chưa được gửi xuống database và:
+When the context holds unflushed managed changes and:
 
-- Bulk predicate phải thấy các thay đổi ấy.
-- Bulk DML phụ thuộc thứ tự ghi trước đó.
-- Code định `clear()` nhưng muốn giữ các thay đổi pending.
+- The bulk predicate needs to see those changes.
+- Bulk DML depends on prior write ordering.
+- Code intends to call `clear()` while preserving pending changes.
 
-Ví dụ:
+Example:
 
 ```java
 Product product = em.find(Product.class, id);
 product.changePrice(new BigDecimal("90.00"));
 
-// Nếu bulk predicate dựa trên price, DB cần thấy giá mới.
+// If the bulk predicate checks price, DB must see the new price.
 em.flush();
 
 executeBulkUpdateForExpensiveProducts();
 ```
 
-Hibernate có các cơ chế auto-flush theo flush mode và query spaces, nhưng khi correctness phụ thuộc thứ tự, explicit flush giúp ý định rõ ràng.
+Hibernate has auto-flush mechanisms depending on flush mode and query spaces, but when correctness depends on ordering, an explicit flush makes intent unambiguous.
 
-### 9.2. Flush không phải commit
+### 9.2. Flush Is Not Commit
 
-`em.flush()` gửi các DML pending xuống DB trong transaction; **nó không tự commit**. Nếu cuối transaction rollback, những thay đổi đã flush cũng có thể rollback cùng bulk SQL.
+`em.flush()` sends pending DML to the DB within the transaction; **it does not commit**. If the transaction later rolls back, flushed changes roll back together with the bulk SQL.
 
-### 9.3. Clear sau DML giải quyết điều gì?
+### 9.3. What Does Clear After DML Solve?
 
-`em.clear()` detach toàn bộ entity trong persistence context. Sau đó, `em.find(Product.class, id)` có thể tải lại state mới từ database thay vì trả entity managed cũ.
+`em.clear()` detaches all entities in the persistence context. Afterward, `em.find(Product.class, id)` can load fresh state from the database instead of returning a stale managed entity.
 
-Nhưng:
+However:
 
-- `clear()` không sửa các object Java đã giữ trong biến.
-- Những object cũ trở thành detached, có thể vẫn mang giá trị stale.
-- `clear()` tác động **toàn context**, không chỉ loại entity Product.
-- Các thay đổi chưa flush có thể bị mất cơ hội đồng bộ tự động.
+- `clear()` does not update Java objects already held in local variables.
+- Those old objects become detached and may still hold stale field values.
+- `clear()` affects the **entire context**, not just the Product entity type.
+- Unflushed changes lose the chance to be automatically synchronized.
 
-### 9.4. Đừng dùng clear khi chưa hiểu pending state
+### 9.4. Never Use clear Without Understanding Pending State
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -788,20 +788,20 @@ order.changeStatus("APPROVED");
 
 executeProductBulkUpdate();
 
-em.clear(); // Có thể detach order trước khi update được flush.
+em.clear(); // Can detach order before its update is flushed.
 ```
 
-Nếu thay đổi `order` chưa flush, transaction commit sau `clear()` không nhất thiết ghi nó. Mất thay đổi có thể xảy ra âm thầm.
+If the `order` change was not flushed, committing the transaction after `clear()` will not necessarily persist it. Silent lost updates can occur.
 
-Khi transaction đang quản lý nhiều aggregate khác nhau, thường tốt hơn là **tách bulk mutation thành transaction chuyên biệt**, thay vì clear toàn bộ context trong một workflow đang dang dở.
+When a transaction touches multiple distinct aggregates, it is often cleaner to **separate bulk mutations into a dedicated transaction**, rather than clearing the entire context mid-workflow.
 
-## 10. Refresh, detach và transaction mới
+## 10. Refresh, Detach, and Fresh Transactions
 
-`clear()` không phải lựa chọn duy nhất.
+`clear()` is not the only option.
 
-### 10.1. Refresh một managed entity
+### 10.1. Refreshing a Managed Entity
 
-Nếu chỉ vài entity cần được đồng bộ lại:
+If only a few entities need resynchronization:
 
 ```java
 Product product = em.find(Product.class, productId);
@@ -813,60 +813,60 @@ if (affected == 1) {
 }
 ```
 
-`refresh(product)` nạp lại state của managed entity từ database (subject to provider semantics, locks, filters và transaction). Nó có thể thay giá trị stale.
+`refresh(product)` reloads the managed entity's state from the database (subject to provider semantics, locks, filters, and transactions), replacing stale values.
 
-Cảnh báo:
+Warnings:
 
-- Refresh có thể ghi đè thay đổi chưa flush trên entity đó.
-- Có thể chạy thêm SQL.
-- Cascade REFRESH có thể ảnh hưởng association nếu mapping cấu hình.
-- Refresh entity đã bị bulk DELETE có thể thất bại vì row không tồn tại.
-- Refresh hàng nghìn entity mất đi lợi ích hiệu năng của bulk DML.
+- Refresh can overwrite unflushed changes on that entity.
+- Executes extra SQL.
+- Cascade REFRESH can affect associations if configured in mappings.
+- Refreshing an entity deleted by bulk DELETE can fail because the row no longer exists.
+- Refreshing thousands of entities defeats the performance benefit of bulk DML.
 
-### 10.2. Detach một entity
+### 10.2. Detaching a Single Entity
 
-`em.detach(product)` tách riêng object, không xóa toàn context. Tuy nhiên Java object cũ vẫn stale; để đọc mới cần load một managed instance phù hợp sau detach.
+`em.detach(product)` detaches only that object without clearing the entire context. Still, the old Java reference remains stale; to read fresh state, load a managed instance after detaching.
 
-### 10.3. Transaction mới sau bulk
+### 10.3. Fresh Transaction After Bulk
 
-Một thiết kế đơn giản:
+A clean design:
 
 ```text
 Transaction A:
     bulk CriteriaUpdate
     COMMIT
-    EntityManager/context kết thúc
+    EntityManager/context ends
 
 Transaction B:
-    query dữ liệu mới cần dùng
-    map DTO hoặc thực hiện bước tiếp
+    query fresh data needed
+    map DTO or run next step
 ```
 
-Điều này giúp code không vô tình tiếp tục dùng managed state cũ. Tuy nhiên, khi chia thành nhiều transaction, **không còn tính nguyên tử** cho các bước thuộc hai transaction. Chỉ tách nếu nghiệp vụ cho phép.
+This keeps code from accidentally reusing stale managed state. However, splitting across transactions **loses atomicity** across steps in separate transactions. Only split if business rules allow it.
 
-### 10.4. Bảng lựa chọn đồng bộ
+### 10.4. Synchronization Choice Table
 
-| Nhu cầu | Hành động có thể phù hợp | Cảnh báo |
+| Need | Suitable Action | Warning |
 |---|---|---|
-| Có pending changes phải ghi trước bulk | `flush()` | Flush toàn bộ managed state đang dirty |
-| Cần loại mọi managed state stale | `clear()` | Detach toàn context; mất pending changes chưa flush |
-| Chỉ cần cập nhật một managed entity còn tồn tại | `refresh(entity)` | Ghi đè unflushed state của entity |
-| Chỉ muốn tách một entity stale | `detach(entity)` | Object cũ vẫn giữ field cũ |
-| Không cần đọc thêm sau bulk | Kết thúc transaction/context | Thường đơn giản nhất |
-| Cần đọc mới trong request kế tiếp | Context mới | Tính nhất quán tùy commit/isolation/cache |
+| Pending changes must be saved before bulk | `flush()` | Flushes all dirty managed state |
+| Need to discard all stale managed state | `clear()` | Detaches entire context; loses unflushed changes |
+| Only need to update one surviving managed entity | `refresh(entity)` | Overwrites unflushed state on that entity |
+| Only want to evict one stale entity | `detach(entity)` | Old object reference still holds old fields |
+| No further reads needed after bulk | End transaction/context | Usually the simplest option |
+| Need fresh reads in next request | New context | Consistency depends on commit/isolation/cache |
 
-## 11. CriteriaUpdate không tự gọi dirty checking hoặc domain methods
+## 11. CriteriaUpdate Does Not Invoke Dirty Checking or Domain Methods
 
-Với managed entity:
+With a managed entity:
 
 ```java
 Product product = em.find(Product.class, productId);
 product.deactivate();
 ```
 
-Hibernate theo dõi state, rồi flush và sinh UPDATE nếu cần. Domain method có thể kiểm tra invariant.
+Hibernate tracks state, then flushes and emits UPDATE if needed. Domain methods can enforce invariants.
 
-Với CriteriaUpdate:
+With `CriteriaUpdate`:
 
 ```java
 CriteriaUpdate<Product> update =
@@ -880,9 +880,9 @@ update.where(cb.equal(p.get("id"), productId));
 em.createQuery(update).executeUpdate();
 ```
 
-Không có lời gọi `product.deactivate()` cho từng row, không kiểm tra quy tắc domain trong method đó, không chạy dirty checking trên các instance của tập bị cập nhật.
+`product.deactivate()` is not called per row, domain rules inside that method are not checked, and dirty checking does not run across updated instances.
 
-Nếu `deactivate()` có logic:
+If `deactivate()` contains logic:
 
 ```java
 public void deactivate() {
@@ -893,22 +893,22 @@ public void deactivate() {
 }
 ```
 
-thì CriteriaUpdate sẽ **không tự gọi** logic ấy. Nếu rule quan trọng, phải:
+then `CriteriaUpdate` **will not invoke** that logic. If the rule is critical, either:
 
-- Biểu đạt nó trong WHERE/constraints/locking/transaction phù hợp; hoặc
-- Không dùng bulk path, mà tải aggregate và gọi domain method cho từng entity.
+- Express it via WHERE/constraints/locking/transactions; or
+- Skip the bulk path, load aggregates, and invoke the domain method per entity.
 
-### 11.1. Bulk không có nghĩa tự động vi phạm invariant
+### 11.1. Bulk Does Not Automatically Violate Invariants
 
-Một bulk mutation vẫn có thể đúng nếu nghiệp vụ là phép biến đổi tập hàng đơn giản, predicate đầy đủ và database bảo vệ các ràng buộc cần thiết.
+A bulk mutation can still be completely valid when the business operation is a straightforward set-based transformation, predicates are complete, and the database enforces necessary constraints.
 
-Ví dụ “xóa token hết hạn” thường dễ mô hình hóa bằng CriteriaDelete hơn “hủy mọi đơn hàng đã đặt” có nhiều liên kết thanh toán/giao hàng.
+For example, "delete expired tokens" fits `CriteriaDelete` much better than "cancel all placed orders" with payment and shipping side effects.
 
-## 12. @Version: bulk CriteriaUpdate không tự tăng version
+## 12. `@Version`: Bulk CriteriaUpdate Does Not Automatically Increment Versions
 
-`@Version` giúp Hibernate phát hiện optimistic locking conflict khi thao tác theo lifecycle managed entity.
+`@Version` lets Hibernate detect optimistic locking conflicts on the managed-entity lifecycle path.
 
-Ví dụ managed update có thể tạo SQL tương đương:
+For example, a managed update can produce SQL like:
 
 ```sql
 UPDATE products
@@ -916,9 +916,9 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu row version đã khác, Hibernate phát hiện xung đột khi kiểm tra số row cập nhật.
+If the row version changed concurrently, Hibernate detects the conflict by checking the updated row count.
 
-Với CriteriaUpdate mặc định:
+With default `CriteriaUpdate`:
 
 ```java
 CriteriaUpdate<Product> update =
@@ -932,11 +932,11 @@ update.where(cb.equal(p.get("id"), productId));
 em.createQuery(update).executeUpdate();
 ```
 
-bulk DML **không tự tăng `Product.version` và không tự kiểm tra version của từng entity giống managed update**.
+bulk DML **does not automatically increment `Product.version` and does not automatically check each entity's version like a managed update**.
 
-### 12.1. Hệ quả khi concurrent update
+### 12.1. Consequence Under Concurrent Updates
 
-Giả sử:
+Suppose:
 
 ```text
 Database: Product#10
@@ -944,25 +944,25 @@ Database: Product#10
     price = 20.00
     version = 5
 
-Transaction A: tải Product#10 version 5
+Transaction A: loads Product#10 at version 5
 
 Transaction B: bulk CriteriaUpdate active=false
-    version vẫn 5
+    version remains 5
     commit
 
-Transaction A: sửa price
-    flush managed update WHERE version=5
+Transaction A: modifies price
+    flushes managed update WHERE version=5
 ```
 
-Nếu version không đổi, transaction A có thể cập nhật thành công dù B đã thay đổi state. Tùy SQL/`@DynamicUpdate`, A có thể ghi lại giá trị `active` cũ hoặc không phát hiện xung đột nghiệp vụ.
+If the version did not change, Transaction A can succeed even though B already altered state. Depending on SQL/`@DynamicUpdate`, A might overwrite `active` back to the old value or miss a business conflict.
 
-**Đừng coi `@Version` là tấm khiên tự động cho mọi câu bulk update.**
+**Never treat `@Version` as an automatic shield for bulk updates.**
 
-## 13. Tăng numeric version tường minh trong CriteriaUpdate
+## 13. Explicitly Incrementing Numeric Versions in CriteriaUpdate
 
-Với numeric `@Version`, có thể mô tả phép tăng version ngay trong SET.
+With a numeric `@Version`, you can express the version increment in SET.
 
-Giả sử entity dùng `Long version` hoặc `long version`, biểu thức:
+Assuming the entity uses `Long version` or `long version`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -987,24 +987,24 @@ update.where(
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-Đây là **manual version increment**. Cần kiểm tra tính tương thích kiểu số giữa `@Version` mapping, `CriteriaBuilder.sum`, Hibernate version và database dialect.
+This is a **manual version increment**. Verify numeric type compatibility across the `@Version` mapping, `CriteriaBuilder.sum`, Hibernate version, and database dialect.
 
-Nếu dùng custom hoặc temporal version, không thể áp dụng phép cộng số này một cách tùy tiện.
+If using custom or temporal versions, numeric addition cannot be applied arbitrarily.
 
-### 13.1. Tăng version không đồng nghĩa kiểm tra expected version
+### 13.1. Incrementing Version Does Not Check Expected Version
 
-Nếu lệnh chỉ có:
+If the statement only runs:
 
 ```text
 WHERE active = true
 SET active = false, version = version + 1
 ```
 
-nó tăng version cho những row phù hợp nhưng không kiểm tra rằng người dùng từng đọc mỗi row tại version nào.
+it increments the version on matching rows without checking which version the user originally read.
 
-Đối với cập nhật một entity dựa trên snapshot mà client biết, hãy bổ sung `WHERE version = :expectedVersion`.
+When updating an entity based on a client-known snapshot, add `WHERE version = :expectedVersion`.
 
-### 13.2. Conditional update có expected version
+### 13.2. Conditional Update with Expected Version
 
 ```java
 public boolean changePriceIfUnmodified(
@@ -1046,28 +1046,28 @@ public boolean changePriceIfUnmodified(
 }
 ```
 
-Ý nghĩa:
+Behavior:
 
-- Trả `true` nếu một row thỏa ID + expected version được cập nhật.
-- Trả `false` nếu không có row khớp; có thể do ID không tồn tại hoặc version đã thay đổi.
-- Version tăng trong database cùng update row khi thành công.
-- Entity object đang managed trước đó vẫn stale; vẫn cần đồng bộ context.
-- Callback không chạy vì đây là bulk DML.
+- Returns `true` if one row matching ID + expected version was updated.
+- Returns `false` if no row matched; either the ID does not exist or the version changed.
+- Version increments in the database atomically with the row update on success.
+- Previously managed entity objects remain stale; context synchronization is still needed.
+- Callbacks do not run because this is bulk DML.
 
-### 13.3. Nên dùng entity-managed path khi nào?
+### 13.3. When Should You Use the Managed-Entity Path?
 
-Nếu cập nhật giá có nhiều invariant trên aggregate, callback và event quan trọng, dùng:
+If price updates involve rich aggregate invariants, callbacks, and domain events, using:
 
 ```java
 Product product = em.find(Product.class, productId);
 product.changePrice(newPrice);
 ```
 
-với `@Version` thường dễ duy trì hơn manual CriteriaUpdate. Conditional bulk update phù hợp khi quy tắc cập nhật đơn giản, cần hiệu năng và đã kiểm soát đầy đủ tác động phụ.
+with `@Version` is usually easier to maintain than manual `CriteriaUpdate`. Conditional bulk updates fit when update rules are simple, performance matters, and side effects are fully controlled.
 
-## 14. HQL "update versioned" khác CriteriaUpdate
+## 14. HQL "update versioned" vs. CriteriaUpdate
 
-Hibernate HQL có extension `update versioned` ở các phiên bản hỗ trợ:
+Hibernate HQL offers the `update versioned` extension in supported versions:
 
 ```java
 em.createQuery("""
@@ -1079,19 +1079,19 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-Đây là **HQL-specific**, không thuộc CriteriaUpdate chuẩn của Jakarta Persistence.
+This is **HQL-specific**, not part of standard Jakarta Persistence `CriteriaUpdate`.
 
-Với CriteriaUpdate, không có một phương thức portable `setVersioned(true)` trong API JPA. Nếu cần tăng version, hãy dùng cách biểu đạt tường minh bằng `set` với version thích hợp hoặc chọn HQL extension khi ứng dụng chấp nhận phụ thuộc Hibernate.
+In `CriteriaUpdate`, there is no portable `setVersioned(true)` method in the JPA API. If version bumping is needed, express it explicitly via `set` with the appropriate version expression or choose the HQL extension if Hibernate dependency is acceptable.
 
-Không nên cố ép một API riêng chưa có trong Criteria chuẩn rồi mặc định nó portable.
+Do not assume a vendor-specific extension exists in standard Criteria and treat it as portable.
 
-## 15. CriteriaDelete và optimistic locking
+## 15. CriteriaDelete and Optimistic Locking
 
-`EntityManager.remove(managedProduct)` có thể dùng version check cho entity versioned theo semantics managed removal.
+`EntityManager.remove(managedProduct)` can enforce version checks on versioned entities under managed removal semantics.
 
-`CriteriaDelete` không tải từng Product, nên không có chuyện tự so sánh version snapshot của mỗi Product trước khi delete.
+`CriteriaDelete` does not load individual Products, so it does not automatically verify each Product's snapshot version before deleting.
 
-Nếu muốn xóa Product#10 **chỉ khi version vẫn bằng 5**:
+To delete Product#10 **only if version still equals 5**:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1109,20 +1109,20 @@ delete.where(
 int affected = em.createQuery(delete).executeUpdate();
 
 if (affected == 0) {
-    // Không có hàng khớp: có thể không tồn tại hoặc đã thay đổi.
+    // No matching row: either nonexistent or already modified.
 }
 ```
 
-Đây là conditional delete. Nó kiểm tra điều kiện được nêu trong WHERE, nhưng:
+This is a conditional delete. It checks the condition stated in WHERE, yet:
 
-- Không gọi `@PreRemove` hoặc `@PostRemove`.
-- Không cascade entity remove xuống child như `em.remove(root)`.
-- Có thể gặp FK violation nếu child rows còn tham chiếu.
-- Managed Product trong context có thể vẫn tồn tại/stale nếu không clear/detach.
+- Does not invoke `@PreRemove` or `@PostRemove`.
+- Does not cascade entity removal to children like `em.remove(root)`.
+- Can fail with FK violations if child rows still reference it.
+- Managed Products in the context may remain present/stale unless cleared or detached.
 
-## 16. Lifecycle callbacks bị bỏ qua khi bulk Criteria DML
+## 16. Lifecycle Callbacks Are Bypassed by Bulk Criteria DML
 
-Entity có thể có:
+An entity may define:
 
 ```java
 @PreUpdate
@@ -1132,70 +1132,70 @@ void onUpdate() {
 
 @PreRemove
 void onRemove() {
-    // Ghi một thông tin audit local hợp lệ.
+    // Record valid local audit information.
 }
 ```
 
-Khi sửa/xóa từng managed entity, callback được thực thi theo quy tắc JPA lifecycle tương ứng.
+When modifying/removing individual managed entities, callbacks execute according to JPA lifecycle rules.
 
-Nhưng `CriteriaUpdate` và `CriteriaDelete` là bulk operations và **không gọi các callback đó lần lượt cho từng row bị tác động**.
+However, `CriteriaUpdate` and `CriteriaDelete` are bulk operations and **do not invoke those callbacks per affected row**.
 
-### 16.1. @PreUpdate không tự cập nhật updatedAt
+### 16.1. @PreUpdate Does Not Automatically Update updatedAt
 
-Nếu entity có callback cập nhật `updatedAt`, CriteriaUpdate này:
+If an entity has a callback updating `updatedAt`, this CriteriaUpdate:
 
 ```java
 update.set(p.<Boolean>get("active"), false);
 ```
 
-sẽ không gọi `@PreUpdate` để sửa timestamp.
+will not trigger `@PreUpdate` to update the timestamp.
 
-Nếu cần timestamp, ghi rõ:
+If the timestamp must change, set it explicitly:
 
 ```java
 update.set(p.<Instant>get("updatedAt"), now);
 ```
 
-### 16.2. @PreRemove không được gọi khi CriteriaDelete
+### 16.2. @PreRemove Is Not Invoked by CriteriaDelete
 
-Nếu code dùng:
+If code uses:
 
 ```java
 em.remove(managedProduct);
 ```
 
-thì `@PreRemove` có thể chạy theo lifecycle.
+then `@PreRemove` runs per the lifecycle.
 
-Nếu dùng:
+If code uses:
 
 ```java
 em.createQuery(criteriaDelete).executeUpdate();
 ```
 
-không có một callback Java cho từng Product bị xóa.
+no per-entity Java callback fires for each deleted Product.
 
-### 16.3. Entity listener và Hibernate Envers
+### 16.3. Entity Listeners and Hibernate Envers
 
-Các cơ chế audit dựa trên entity lifecycle events, như một số cấu hình Hibernate Envers/listener, có thể không ghi revision per-entity cho bulk DML.
+Audit mechanisms relying on entity lifecycle events, such as certain Hibernate Envers/listener setups, may not record per-entity revisions for bulk DML.
 
-Nếu ứng dụng cần lịch sử thay đổi bắt buộc:
+If the application strictly requires change history:
 
-- Dùng managed-entity update/remove khi số lượng hợp lý.
-- Dùng database trigger/audit table.
-- Thiết kế bulk audit SQL/CDC/outbox phù hợp.
-- Hoặc ghi một audit record mô tả cả tác vụ nếu business chỉ yêu cầu mức batch.
+- Use managed-entity updates/removals when row counts are reasonable.
+- Use database triggers or audit tables.
+- Design appropriate bulk audit SQL/CDC/outbox mechanisms.
+- Or write a single batch-level audit record describing the job if business rules allow batch granularity.
 
-Không thay entity loop bằng CriteriaUpdate rồi mặc định mọi audit listener vẫn hoạt động.
+Never replace an entity loop with `CriteriaUpdate` assuming all audit listeners continue working automatically.
 
-### 16.4. Database triggers là cơ chế khác
+### 16.4. Database Triggers Are a Separate Mechanism
 
-Một trigger SQL `BEFORE UPDATE` ở database vẫn có thể chạy khi bulk DML thực thi. Nó không phải `@PreUpdate` của JPA.
+An SQL `BEFORE UPDATE` trigger in the database still runs when bulk DML executes. That is not JPA `@PreUpdate`.
 
-Nếu trigger tự cập nhật timestamp hoặc cột tính toán, managed entity trong context vẫn không tự thấy thay đổi đó. Cần refresh/reload nếu code còn sử dụng giá trị mới.
+If a trigger updates timestamps or computed columns, managed entities in the context still do not automatically see those changes. Refresh or reload if subsequent code reads the new values.
 
-## 17. Cascade REMOVE và orphanRemoval không tự chạy với CriteriaDelete
+## 17. Cascade REMOVE and orphanRemoval Do Not Run Automatically with CriteriaDelete
 
-Mô hình đơn hàng:
+Order model:
 
 ```java
 @Entity
@@ -1210,16 +1210,16 @@ public class PurchaseOrder {
 }
 ```
 
-Đường entity lifecycle:
+Entity lifecycle path:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 em.remove(order);
 ```
 
-Hibernate có thể cascade remove đến các `OrderLine` theo mapping.
+Hibernate can cascade removal to `OrderLine` children per the mapping.
 
-Đường bulk CriteriaDelete:
+Bulk `CriteriaDelete` path:
 
 ```java
 CriteriaDelete<PurchaseOrder> delete =
@@ -1233,57 +1233,57 @@ delete.where(cb.equal(o.get("status"), "DRAFT"));
 em.createQuery(delete).executeUpdate();
 ```
 
-**Không** diễn ra một vòng lặp gọi `remove(order)` và `remove(line)` cho từng entity.
+There is **no** loop calling `remove(order)` and `remove(line)` for each entity.
 
-### 17.1. Foreign key vẫn được database kiểm tra
+### 17.1. Foreign Keys Are Still Enforced by the Database
 
-Nếu `order_lines.order_id` tham chiếu `purchase_orders.id` với `ON DELETE RESTRICT`/`NO ACTION`, database có thể từ chối lệnh xóa cha trong khi child còn tồn tại.
+If `order_lines.order_id` references `purchase_orders.id` with `ON DELETE RESTRICT`/`NO ACTION`, the database will reject deleting parents while children still exist.
 
-Nếu FK có `ON DELETE CASCADE`, database có thể tự xóa child rows, nhưng:
+If the FK has `ON DELETE CASCADE`, the database deletes child rows automatically, yet:
 
-- Java callbacks không chạy.
-- Persistence context không tự đồng bộ child entities đã load.
-- Audit hoặc event qua entity listener không được phát.
-- Chính sách soft delete và lịch sử cần được xử lý riêng.
+- Java callbacks do not run.
+- The persistence context does not automatically synchronize loaded child entities.
+- Entity-listener audits or events are not emitted.
+- Soft-delete and retention policies must be handled separately.
 
-### 17.2. Xóa theo nghiệp vụ hay xóa theo dữ liệu?
+### 17.2. Business Deletion vs. Data Deletion
 
-Đối với token hết hạn không có child và không có callback bắt buộc, CriteriaDelete thường thích hợp.
+For expired tokens with no children and no mandatory callbacks, `CriteriaDelete` is usually a great fit.
 
-Đối với order đã thanh toán, việc “xóa” có thể cần giữ audit, hoàn tiền, hủy shipment và phát domain event. Không nên chọn CriteriaDelete chỉ vì một câu SQL nhanh hơn.
+For paid orders, "deleting" may require preserving audits, issuing refunds, cancelling shipments, and emitting domain events. Never choose `CriteriaDelete` solely because one SQL statement runs faster.
 
-## 18. Bulk DML và optimistic concurrency là hai bài toán song song
+## 18. Bulk DML and Optimistic Concurrency Are Parallel Concerns
 
-Một transaction chứa CriteriaUpdate vẫn có tính nguyên tử của database trong phạm vi resource/transaction manager tương ứng. Nhưng **atomicity không tự cung cấp optimistic locking semantics cho từng entity**.
+A transaction containing `CriteriaUpdate` remains atomic in the database per the resource/transaction manager. However, **atomicity does not automatically provide per-entity optimistic locking semantics**.
 
-Có ba tình huống:
+Three scenarios:
 
-1. **Bulk maintenance**: thay đổi hàng loạt state mà không dựa vào version client; có thể tăng version cho mọi row để các transaction khác nhận biết.
-2. **Single-row conditional mutation**: WHERE ID + expectedVersion, SET version+1; kiểm tra affected count.
-3. **Domain aggregate update**: tải managed entity, gọi domain method, để Hibernate kiểm tra `@Version` khi flush.
+1. **Bulk maintenance**: batch state changes independent of client versions; optionally increment version on every touched row so other transactions notice.
+2. **Single-row conditional mutation**: `WHERE ID + expectedVersion`, `SET version+1`; check affected count.
+3. **Domain aggregate update**: load managed entity, call domain method, let Hibernate verify `@Version` on flush.
 
-Lựa chọn tùy invariant, số row và yêu cầu phát hiện xung đột.
+The choice depends on invariants, row counts, and conflict-detection needs.
 
-### 18.1. Không dựa vào affected count làm cơ chế optimistic lock toàn cục
+### 18.1. Do Not Rely on Affected Count as a Global Optimistic Lock
 
-`executeUpdate()` trả về số affected theo semantics của query/provider. Nếu update 5.000 row nhưng một vài row đã bị transaction khác đổi field, affected count không tự cho biết version kỳ vọng của từng row trừ khi query và dữ liệu đầu vào đã mã hóa điều kiện kiểm tra rõ ràng.
+`executeUpdate()` returns the count of logically affected entities/rows per query/provider semantics. If updating 5,000 rows while another transaction changed fields on a few rows, the affected count alone does not tell you each row's expected version unless the query and inputs explicitly encode those checks.
 
-### 18.2. Retry phải mở transaction/context mới
+### 18.2. Retries Must Open a Fresh Transaction/Context
 
-Nếu câu mutation thất bại vì deadlock, serialization conflict hoặc exception persistence làm transaction rollback-only, không tiếp tục chạy lại cùng bulk mutation trong EntityManager/transaction đã lỗi. Thiết kế retry cả unit of work trong transaction mới và dùng idempotency nếu có side effect ngoài DB.
+If a mutation fails due to deadlock, serialization conflict, or a persistence exception marking the transaction rollback-only, never retry the bulk mutation inside the broken `EntityManager`/transaction. Retry the entire unit of work in a new transaction, ensuring idempotency if external side effects exist.
 
-## 19. Semantics của executeUpdate() và affected count
+## 19. Semantics of executeUpdate() and Affected Count
 
-`int affected = em.createQuery(update).executeUpdate();` thường cho biết số entity/hàng logic mà bulk statement tác động theo semantics của provider.
+`int affected = em.createQuery(update).executeUpdate();` generally reports the number of logical entities/rows affected by the bulk statement per provider semantics.
 
-Nhưng cần thận trọng:
+Be careful, though:
 
-- Một SQL UPDATE có thể chọn row dù giá trị mới bằng giá trị cũ.
-- Database/driver có khác biệt về affected-row count cho một số thao tác.
-- Với inheritance nhiều bảng, Hibernate có thể sinh nhiều SQL statement cho một bulk operation.
-- Kết quả trả về không nhất thiết bằng tổng physical rows trên mọi bảng trong hierarchy.
+- An SQL UPDATE can match a row even when the new value equals the old value.
+- Databases/drivers can differ in affected-row reporting for certain operations.
+- With multi-table inheritance, Hibernate may emit multiple SQL statements for one bulk operation.
+- The returned count does not necessarily equal the sum of physical rows across all hierarchy tables.
 
-Nếu nghiệp vụ cần đếm số sản phẩm **chuyển từ active sang inactive**, hãy đưa trạng thái cũ vào WHERE:
+If business logic needs the count of products **transitioned from active to inactive**, include the old state in WHERE:
 
 ```java
 update.where(
@@ -1292,22 +1292,22 @@ update.where(
 );
 ```
 
-Khi đó query chỉ chọn row đang active tại thời điểm mutation phù hợp.
+Then the query targets only rows that are active at the moment of mutation.
 
-### 19.1. Không có danh sách ID được trả về
+### 19.1. No List of IDs Is Returned
 
-CriteriaUpdate/CriteriaDelete chuẩn trả affected count, không trả list ID hay old/new values. Nếu cần biết chính xác những row nào đổi:
+Standard `CriteriaUpdate`/`CriteriaDelete` returns an affected count, not a list of IDs or old/new values. If you need to know exactly which rows changed:
 
-- Chọn ID trước với transaction/isolation thích hợp.
-- Dùng native SQL có `RETURNING` nếu DB hỗ trợ.
-- Ghi audit ở database hoặc thiết kế outbox/CDC.
-- Dùng entity path khi cần per-entity lifecycle.
+- Select IDs beforehand under suitable transaction/isolation.
+- Use native SQL with `RETURNING` if the DB supports it.
+- Record audits in the database or use outbox/CDC.
+- Use the entity path when per-entity lifecycle is required.
 
-Chọn IDs trước và mutate sau là hai bước có thể bị cạnh tranh, trừ khi đã thiết kế locking/transaction phù hợp.
+Selecting IDs first and mutating afterward is a two-step window subject to races unless proper locking/transactions are used.
 
-## 20. Trộn Criteria DML với Criteria SELECT
+## 20. Mixing Criteria DML with Criteria SELECT
 
-Một workflow dễ gặp:
+A common workflow:
 
 ```java
 CriteriaQuery<Product> select = cb.createQuery(Product.class);
@@ -1318,15 +1318,15 @@ select.select(p1).where(cb.isTrue(p1.get("active")));
 List<Product> products =
     em.createQuery(select).getResultList();
 
-// Sau đó chạy CriteriaUpdate trên cùng Product.
+// Later run CriteriaUpdate on the same Product entity.
 executeBulkDeactivate();
 ```
 
-Sau mutation, list `products` vẫn chứa các managed Java objects đã load. Một CriteriaQuery SELECT sau đó có thể trả lại các object đã có trong identity map, dẫn đến confusion khi xem state.
+After the mutation, `products` still holds the already-loaded managed Java objects. A subsequent `CriteriaQuery` SELECT can even return those same identity-map objects, causing confusion when inspecting state.
 
-### 20.1. SELECT count và getter có thể nhìn khác nhau
+### 20.1. SELECT Count and Getters Can Disagree
 
-Ví dụ:
+Example:
 
 ```java
 Product managed = em.find(Product.class, productId);
@@ -1344,31 +1344,31 @@ Long stillActiveCount = em.createQuery("""
 boolean managedValue = managed.isActive();
 ```
 
-`stillActiveCount` là kết quả query dựa trên database; `managedValue` có thể là state stale của object. Hai kết quả có thể khác nhau trong cùng transaction.
+`stillActiveCount` reflects the database; `managedValue` may reflect the stale object state. Two answers can disagree inside the exact same transaction.
 
-Đây không phải lỗi ngẫu nhiên của Criteria; đó là hai lớp trạng thái chưa đồng bộ.
+This is not a random Criteria bug; it is two unsynchronized layers of state.
 
-### 20.2. Khi nào nên chia transaction?
+### 20.2. When Should You Split Transactions?
 
-Nếu một tác vụ gồm giai đoạn bulk maintenance rồi giai đoạn đọc báo cáo, có thể tách hai unit of work để mỗi context rõ ràng. Nhưng đừng tách nếu nghiệp vụ cần tất cả bước commit nguyên tử.
+If a job has a bulk-maintenance phase followed by a reporting read phase, splitting into two units of work keeps each context clean. However, do not split if business rules require all steps to commit atomically.
 
-## 21. Query cache, second-level cache và first-level cache
+## 21. Query Cache, Second-Level Cache, and First-Level Cache
 
-Hibernate có:
+Hibernate has:
 
-- **First-level cache**: persistence context của Session/EntityManager.
-- **Second-level cache**: cache giữa các Session nếu bật và cấu hình.
-- **Query cache**: cache kết quả query/metadata nếu bật.
+- **First-level cache**: the Session/EntityManager persistence context.
+- **Second-level cache**: cross-Session cache if enabled and configured.
+- **Query cache**: cached query results/metadata if enabled.
 
-Bulk CriteriaUpdate/CriteriaDelete đi qua mutation engine của Hibernate. Provider có thể thực hiện những bước invalidation cache tương ứng với query spaces/entity mapping, tùy version.
+Bulk `CriteriaUpdate`/`CriteriaDelete` passes through Hibernate's mutation engine. The provider can perform cache invalidations based on query spaces/entity mappings depending on version.
 
-Nhưng một nguyên tắc luôn phải nhớ:
+Always remember one core rule:
 
-**Evict L2/query cache không làm mới object Java đang managed trong first-level cache.**
+**Evicting the L2/query cache does not refresh managed Java objects sitting in the first-level cache.**
 
-### 21.1. Vì sao `EntityManagerFactory.getCache().evict(...)` chưa đủ?
+### 21.1. Why `EntityManagerFactory.getCache().evict(...)` Is Not Enough
 
-Ví dụ:
+Example:
 
 ```java
 Product managed = em.find(Product.class, id);
@@ -1380,19 +1380,19 @@ em.getEntityManagerFactory()
   .evict(Product.class);
 ```
 
-Dù L2 cache entry bị evict, `managed` vẫn là object cũ trong context hiện hành. Muốn cập nhật object, cần `refresh`, `clear` + reload hoặc kết thúc context.
+Even after L2 cache entries are evicted, `managed` remains the stale object in the current context. To update it, you must `refresh`, `clear` + reload, or end the context.
 
-### 21.2. Native SQL và external writers
+### 21.2. Native SQL and External Writers
 
-Nếu một job JDBC hoặc hệ thống khác sửa cùng bảng ngoài Hibernate, Hibernate không nhất thiết biết để đồng bộ caches. Với native SQL, các synchronized query spaces/entity mapping có thể cần cấu hình theo API Hibernate/version.
+If a JDBC job or external system modifies the same table outside Hibernate, Hibernate does not automatically know to invalidate caches. With native SQL, synchronized query spaces/entity mappings may need explicit configuration per Hibernate API/version.
 
-Đừng áp chính sách cache của CriteriaUpdate một cách máy móc cho mọi stored procedure hoặc external database writer.
+Do not assume `CriteriaUpdate`'s cache behavior applies automatically to stored procedures or external database writers.
 
-## 22. Transaction boundary cho CriteriaUpdate/CriteriaDelete
+## 22. Transaction Boundaries for CriteriaUpdate/CriteriaDelete
 
-Bulk mutation thông thường cần thực thi trong transaction phù hợp.
+Bulk mutations normally must execute inside an active write transaction.
 
-Ví dụ service Spring:
+Spring service example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1440,27 +1440,27 @@ public class ProductMaintenanceService {
 }
 ```
 
-Đây là một **bulk-only unit of work**: service không cần tải danh sách Product trước. Do đó, thường không có managed Product state cũ phải refresh/clear. Transaction commit hoặc rollback theo cấu hình transaction manager.
+This is a **bulk-only unit of work**: the service does not load Product lists beforehand. Hence there is usually no stale managed Product state requiring refresh/clear. The transaction commits or rolls back under the transaction manager's rules.
 
-### 22.1. executeUpdate không phải commit
+### 22.1. executeUpdate Is Not Commit
 
-`executeUpdate()` thực thi DML và trả affected count, nhưng transaction có thể chưa commit. Nếu bước khác trong cùng transaction gặp lỗi và toàn transaction rollback, thay đổi bulk cũng rollback theo đảm bảo DB.
+`executeUpdate()` executes DML and returns the affected count, yet the transaction has not committed yet. If a later step in the same transaction throws and the transaction rolls back, the bulk changes roll back with it per DB guarantees.
 
-### 22.2. @Transactional(readOnly = true) không phù hợp
+### 22.2. `@Transactional(readOnly = true)` Is Inappropriate
 
-Một số integration có thể cấu hình flush mode/connection theo hướng read-only. Bulk mutation là write operation, nên đặt transaction ghi rõ ràng.
+Some integrations configure flush modes or connections for read-only optimization. Bulk mutations are write operations; declare an explicit read-write transaction.
 
-### 22.3. Self-invocation trong Spring
+### 22.3. Self-Invocation in Spring
 
-Với Spring proxy-based transaction management phổ biến, method nội bộ gọi trực tiếp một method `@Transactional` trong cùng object có thể bỏ qua interceptor.
+Under standard Spring proxy-based transaction management, an internal method directly invoking a `@Transactional` method on the same object bypasses the proxy interceptor.
 
-Đừng giả định annotation đã tạo transaction nếu call không đi qua Spring-managed proxy. Đặt transaction ở application service entry point hoặc gọi qua bean phù hợp.
+Do not assume the annotation created a transaction if the call does not cross a Spring-managed proxy. Place `@Transactional` at the application service entry point or call through an injected bean.
 
-## 23. Criteria API không thay đổi nguyên tắc transaction của JPA
+## 23. The Criteria API Does Not Change JPA Transaction Rules
 
-Dùng CriteriaUpdate không làm transaction “an toàn hơn” hay “nhiều atomicity hơn” so với HQL bulk query tương đương.
+Using `CriteriaUpdate` does not make transactions "safer" or "more atomic" than an equivalent HQL bulk query.
 
-So sánh:
+Compare:
 
 ```java
 // HQL:
@@ -1473,7 +1473,7 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-và:
+and:
 
 ```java
 // CriteriaUpdate:
@@ -1488,46 +1488,46 @@ u.where(cb.equal(p.get("tenantId"), tenantId));
 em.createQuery(u).executeUpdate();
 ```
 
-Hai cách khác về **cú pháp dựng query** nhưng cùng thuộc bulk mutation path, nên cùng phải cân nhắc:
+They differ in **query construction syntax**, yet both take the exact same bulk mutation path and share the exact same considerations:
 
-- Pending managed changes trước DML.
-- Managed state stale sau DML.
-- Version/callback/cascade.
-- Transaction, isolation và locks.
-- Database constraints và cache.
+- Pending managed changes before DML.
+- Stale managed state after DML.
+- Versions, callbacks, and cascades.
+- Transactions, isolation, and locks.
+- Database constraints and caches.
 
-Criteria API không khắc phục các giới hạn bulk mutation chỉ vì query được xây bằng Java object.
+The Criteria API does not bypass bulk mutation limitations merely because the query is built with Java objects.
 
-## 24. So sánh CriteriaUpdate với HQL update và managed entity
+## 24. Comparing CriteriaUpdate, HQL Update, and Managed Entities
 
-| Nhu cầu | CriteriaUpdate | HQL update | Managed entity |
+| Need | CriteriaUpdate | HQL Update | Managed Entity |
 |---|---|---|---|
-| Điều kiện tùy chọn/phức tạp | Thuận tiện với Predicate builders | Phải ghép query có kiểm soát hoặc nhiều biến thể | Thường tải tập entity rồi kiểm tra Java |
-| Type safety với static metamodel | Có thể cao | Chủ yếu query string | Java entity fields/methods |
-| Tự đồng bộ context sau ghi | Không | Không | Có vì sửa chính object managed |
-| Callback `@PreUpdate` | Không per-entity | Không per-entity | Có theo lifecycle |
-| `@Version` mặc định | Không như entity update | Không như entity update | Có |
-| DML nhiều hàng | Có | Có | Có thể nhiều statement/batch |
-| Cần trả managed entity đã thay đổi | Không | Không | Có |
-| Phù hợp dynamic filters | Có | Có nhưng dễ phức tạp string | Tùy use case |
-| Khả năng đọc của query đơn giản | Có thể nhiều dòng | Thường ngắn | Đơn giản cho một aggregate |
+| Optional/complex conditions | Convenient with Predicate builders | Must assemble query safely or maintain variants | Usually loads entities and checks in Java |
+| Type safety with static metamodel | Can be high | Mostly query strings | Java entity fields/methods |
+| Auto-sync context after write | No | No | Yes, modifies managed object directly |
+| `@PreUpdate` callbacks | No per-entity | No per-entity | Yes, per lifecycle |
+| Default `@Version` | Not like entity updates | Not like entity updates | Yes |
+| Multi-row DML | Yes | Yes | Potentially many statements/batches |
+| Need modified managed entity back | No | No | Yes |
+| Good for dynamic filters | Yes | Yes, though strings get complex | Depends on use case |
+| Readability for simple queries | Can be verbose | Usually concise | Simple for a single aggregate |
 
-**Lựa chọn nên dựa trên nghiệp vụ và lifecycle**, không chỉ dựa vào số dòng code hoặc độ “hiện đại” của API.
+**Choose based on business logic and lifecycle**, not merely line count or how "modern" an API looks.
 
-## 25. Static metamodel: tăng an toàn kiểu và tránh lỗi tên thuộc tính
+## 25. Static Metamodel: Stronger Type Safety and Fewer Attribute-Name Errors
 
-Criteria API có thể dùng chuỗi thuộc tính:
+The Criteria API can use string attribute names:
 
 ```java
 p.<Instant>get("discontinuedAt")
 ```
 
-Nếu đổi tên field thành `retiredAt` mà quên sửa chuỗi, lỗi có thể chỉ xuất hiện khi chạy query hoặc khi provider kiểm tra mapping.
+If the field is renamed to `retiredAt` and the string is missed, the error surfaces only at runtime or when the provider validates mappings.
 
-Jakarta Persistence có static metamodel, thường được sinh qua annotation processor:
+Jakarta Persistence offers a static metamodel, usually generated by an annotation processor:
 
 ```java
-// Ví dụ sau khi annotation processor đã tạo Product_:
+// Example after annotation processor generates Product_:
 Path<Instant> discontinued =
     p.get(Product_.discontinuedAt);
 
@@ -1540,20 +1540,20 @@ update.where(
 );
 ```
 
-`Product_` là class metamodel được sinh theo cấu hình build; nó không tự tồn tại nếu project chưa bật annotation processing tương ứng.
+`Product_` is generated per build configuration; it does not exist automatically unless the project enables the corresponding annotation processing.
 
-### 25.1. Tác dụng thực tế
+### 25.1. Practical Benefits
 
-- Compiler hỗ trợ phát hiện lỗi rename.
-- Kiểu thuộc tính được thể hiện rõ hơn.
-- Refactor trong IDE an toàn hơn.
-- Ít nhầm tên field với tên cột SQL.
+- Compiler helps catch rename mistakes.
+- Attribute types are explicit.
+- IDE refactoring is safer.
+- Less chance of confusing field names with SQL column names.
 
-Tuy nhiên, metamodel **không thay đổi semantics bulk DML**: vẫn không tự cập nhật managed objects, vẫn không gọi callbacks.
+Still, the metamodel **does not alter bulk DML semantics**: managed objects still are not updated automatically, and callbacks still do not run.
 
-## 26. Dynamic conditions cần giới hạn an toàn
+## 26. Dynamic Conditions Need Safety Bounds
 
-Một helper có thể nhận các option tùy ý:
+A helper might accept arbitrary options:
 
 ```java
 public record DeleteTokenFilter(
@@ -1563,9 +1563,9 @@ public record DeleteTokenFilter(
 ) {}
 ```
 
-Nếu cả `tenantId` và `expiresBefore` đều null mà code tạo `CriteriaDelete` không có WHERE, query có thể xóa **toàn bộ** token. Đây là rủi ro lớn nhất của mutation theo filter.
+If both `tenantId` and `expiresBefore` are null and code builds a `CriteriaDelete` without a WHERE clause, the query can delete **every** token. That is the single biggest risk of filter-driven mutations.
 
-Một thiết kế an toàn:
+A safe design:
 
 ```java
 if (filter.tenantId() == null) {
@@ -1581,17 +1581,17 @@ if (filter.expiresBefore() == null) {
 }
 ```
 
-Sau đó mới xây CriteriaDelete.
+Only then construct the `CriteriaDelete`.
 
-### 26.1. Không nhận attribute name tùy ý từ client
+### 26.1. Never Accept Arbitrary Attribute Names from Clients
 
-Criteria API không tự ngăn người dùng truyền tên thuộc tính nguy hiểm nếu backend nhận chuỗi field và làm:
+The Criteria API does not stop a user from passing a dangerous attribute name if the backend takes a client string and runs:
 
 ```java
 root.get(clientSuppliedField)
 ```
 
-Cấu trúc dynamic field phải được whitelist:
+Dynamic field selection must be whitelisted:
 
 ```java
 switch (sortField) {
@@ -1603,15 +1603,15 @@ switch (sortField) {
 }
 ```
 
-Đối với UPDATE/DELETE, cần kiểm soát còn nghiêm hơn: ứng dụng nên quyết định cố định những cột được phép sửa/xóa.
+For UPDATE/DELETE, controls must be even stricter: the application should statically decide which columns are permitted to be updated or filtered on for deletion.
 
-### 26.2. Không xây SET từ JSON tùy ý
+### 26.2. Never Build SET Clauses from Arbitrary JSON
 
-Một endpoint “bulk patch mọi cột theo tên do client gửi” có thể tạo thay đổi trái invariant hoặc bypass authorization. Hãy tạo từng use case rõ nghĩa như `deactivateExpired`, `markTokensUsed`, `expireSessions`.
+An endpoint allowing "bulk patch any column named by client" can violate invariants or bypass authorization. Create well-defined use cases instead, such as `deactivateExpired`, `markTokensUsed`, or `expireSessions`.
 
-## 27. Null semantics và điều kiện thời gian
+## 27. Null Semantics and Time Conditions
 
-SQL có ba giá trị logic: true, false, unknown. Với cột nullable:
+SQL uses three-valued logic: true, false, unknown. On nullable columns:
 
 ```java
 cb.lessThan(
@@ -1620,9 +1620,9 @@ cb.lessThan(
 )
 ```
 
-hàng có `discontinuedAt = NULL` thường không thỏa điều kiện.
+rows with `discontinuedAt = NULL` normally do not satisfy the condition.
 
-Nếu muốn xóa cả bản ghi có ngày hết hạn null, phải thể hiện rõ:
+If you also want to delete records whose expiration timestamp is null, express it explicitly:
 
 ```java
 Predicate expired = cb.lessThan(
@@ -1637,24 +1637,24 @@ Predicate missingExpiry = cb.isNull(
 delete.where(cb.or(expired, missingExpiry));
 ```
 
-Nhưng việc xóa token không có ngày hết hạn có thể là lỗi nghiệp vụ. Không thêm `isNull` chỉ vì muốn kết quả nhiều hơn; xác định ý nghĩa NULL trước.
+However, deleting tokens without an expiration date might be a business bug. Never add `isNull` merely to match more rows; establish the meaning of NULL first.
 
-### 27.1. Dùng Instant và clock ổn định
+### 27.1. Use Instant and a Consistent Clock
 
-Trong một bulk job, truyền cùng một `Instant now`/`cutoff` vào query giúp các row được đánh giá theo một mốc thời gian nhất quán.
+Within a bulk job, passing the same `Instant now`/`cutoff` into the query evaluates all rows against a single consistent timestamp.
 
-`Instant.now()` gọi nhiều lần ở nhiều bước có thể tạo ranh giới thời gian hơi khác nhau. Với những quy tắc expiration/retention quan trọng, lấy mốc từ `Clock` hoặc chính sách thời gian hệ thống rõ ràng.
+Calling `Instant.now()` repeatedly at multiple steps can create slightly shifted boundaries. For critical expiration/retention rules, obtain timestamps from a `Clock` or an explicit system-time policy.
 
-## 28. Soft delete, tenant filter và chính sách visibility
+## 28. Soft Delete, Tenant Filters, and Visibility Policies
 
-Một entity có thể được soft delete qua cột `deletedAt`:
+An entity may be soft-deleted via a `deletedAt` column:
 
 ```java
 @Column(name = "deleted_at")
 private Instant deletedAt;
 ```
 
-Một thao tác xóa mềm bằng CriteriaUpdate:
+A soft delete using `CriteriaUpdate`:
 
 ```java
 CriteriaUpdate<Product> update =
@@ -1670,27 +1670,27 @@ update.where(
 );
 ```
 
-Đây là bulk UPDATE. Vì không có entity callbacks per-row, nếu hệ thống cũng cần `updatedAt` hoặc version bump, phải xử lý tường minh.
+This is a bulk UPDATE. Because per-row entity callbacks do not run, if `updatedAt` or version bumps are also required, specify them explicitly.
 
-### 28.1. Hibernate @SoftDelete không thay thế thiết kế mutation
+### 28.1. Hibernate `@SoftDelete` Does Not Replace Mutation Design
 
-Hibernate có cơ chế soft delete riêng ở các phiên bản hỗ trợ, cùng một số annotation/custom SQL của những cách triển khai cũ.
+Hibernate provides built-in soft-delete mechanisms in supporting versions, alongside older custom SQL/annotation approaches.
 
-Không mặc định một `CriteriaDelete` luôn tôn trọng logic soft delete giống `EntityManager.remove()`. Cần kiểm tra version, mapping, SQL thực tế và thử nghiệm đường bulk.
+Do not assume a `CriteriaDelete` always honors soft-delete logic identically to `EntityManager.remove()`. Verify the version, mapping, actual SQL, and test the bulk path.
 
-Nếu yêu cầu là “không bao giờ hard-delete Order”, hãy bảo vệ cả tầng service, permission và database strategy thay vì chỉ dựa vào annotation entity.
+If the requirement is "never hard-delete an Order", enforce it at the service layer, permissions, and database strategy rather than relying solely on entity annotations.
 
-### 28.2. Tenant filter không phải lý do bỏ tenant predicate
+### 28.2. Tenant Filters Are No Reason to Omit the Tenant Predicate
 
-Các cơ chế multi-tenancy và filter ở Hibernate phụ thuộc kiểu mapping, cấu hình session và phiên bản. Không giả định mọi filter tự áp vào mọi bulk DML đúng như SELECT.
+Multi-tenancy and Hibernate filters depend on mapping style, session configuration, and version. Never assume every filter applies automatically to every bulk DML statement just like SELECTs.
 
-Đối với mutation nhạy cảm, thường nên đưa phạm vi tenant/owner vào predicate hoặc dựa vào cơ chế database RLS đã kiểm chứng, cùng integration test cho đúng đường CriteriaUpdate/CriteriaDelete.
+For sensitive mutations, either include the tenant/owner scope explicitly in the predicate or rely on verified database RLS, paired with integration tests covering the exact `CriteriaUpdate`/`CriteriaDelete` path.
 
-## 29. CriteriaDelete và foreign key
+## 29. CriteriaDelete and Foreign Keys
 
-Giả sử `OrderLine` tham chiếu `PurchaseOrder`.
+Suppose `OrderLine` references `PurchaseOrder`.
 
-Nếu dùng:
+If you execute:
 
 ```java
 CriteriaDelete<PurchaseOrder> delete =
@@ -1704,72 +1704,72 @@ delete.where(cb.equal(o.get("status"), "DRAFT"));
 em.createQuery(delete).executeUpdate();
 ```
 
-database có thể từ chối vì child rows trong `order_lines` còn tham chiếu.
+the database can reject it because child rows in `order_lines` still reference those orders.
 
-### 29.1. Khi nào xóa child trước?
+### 29.1. When Should Children Be Deleted First?
 
-Nếu domain thực sự cho phép xóa vật lý draft order và các line, có thể tạo workflow xóa child trước rồi xóa parent bằng SQL/bulk Criteria. Nhưng:
+If the domain genuinely permits physically deleting draft orders and their lines, you can design a workflow deleting children first and then parents via SQL/bulk Criteria. Still:
 
-- Phải đảm bảo cùng transaction.
-- Xóa child trước không được vô tình xóa data shared.
-- Không có callback per-entity, nên audit/event phải riêng.
-- Điều kiện chọn child phải khớp chính xác tập order cần xóa.
-- Cần kiểm soát concurrent insert child hoặc locking phù hợp.
+- Ensure both execute in the same transaction.
+- Deleting children first must not accidentally delete shared data.
+- Per-entity callbacks will not run, so handle audits/events separately.
+- Child selection conditions must match the exact set of orders being deleted.
+- Guard against concurrent child inserts with appropriate locking.
 
-### 29.2. Khi nào database ON DELETE CASCADE phù hợp?
+### 29.2. When Is Database `ON DELETE CASCADE` Appropriate?
 
-Nếu child chỉ thuộc vòng đời parent và schema có FK `ON DELETE CASCADE`, database có thể tự dọn child khi xóa parent. Nhưng điều đó không tạo Java callback hoặc domain lifecycle events cho child.
+If children strictly belong to the parent lifecycle and the schema has an `ON DELETE CASCADE` FK, the database cleans up children automatically when the parent is deleted. Note that this triggers neither Java callbacks nor domain lifecycle events for the children.
 
-Nếu cần xử lý từng child domain logic, dùng `em.remove(root)` theo mapping hoặc một workflow đã mô hình hóa rõ.
+If per-child domain logic must run, use `em.remove(root)` per mapping or an explicitly modeled workflow.
 
-### 29.3. Đừng dùng cascade chỉ để làm SQL khỏi lỗi
+### 29.3. Never Add Cascade Just to Silence SQL Errors
 
-Quyết định xóa phải dựa trên ownership và retention policy. Một product được nhiều order line tham chiếu không nên được hard-delete bằng CriteriaDelete chỉ vì đã ngừng kinh doanh.
+Deletion rules must follow ownership and retention policies. A product referenced by many order lines should not be hard-deleted with `CriteriaDelete` merely because it was discontinued.
 
-## 30. Giới hạn với inheritance và nhiều bảng
+## 30. Limitations with Inheritance and Multiple Tables
 
-Với `@Inheritance(strategy = JOINED)`, một entity logic có thể trải qua nhiều bảng.
+With `@Inheritance(strategy = JOINED)`, a single logical entity spans multiple tables.
 
-Bulk mutation trên hierarchy không nhất thiết tương ứng một physical SQL statement. Hibernate có thể dùng chiến lược multi-table mutation (ví dụ temporary tables hoặc cách khác tùy dialect/version) để thực hiện đúng mapping.
+Bulk mutations over an inheritance hierarchy do not necessarily map to one physical SQL statement. Hibernate may employ multi-table mutation strategies (such as temporary tables or dialect/version-specific approaches) to satisfy the mapping.
 
-Hệ quả:
+Consequences:
 
-- `executeUpdate()` không nhất thiết bằng tổng các row được sửa/xóa trên mọi bảng vật lý.
-- SQL generated có thể phức tạp hơn HQL/Criteria source.
-- Query performance phụ thuộc dialect và index.
-- Vẫn không gọi entity callbacks per-row.
+- `executeUpdate()` does not necessarily equal the total physical rows modified/deleted across all tables.
+- Generated SQL can be much more complex than the HQL/Criteria source.
+- Query performance depends on dialect and indexes.
+- Per-row entity callbacks still do not run.
 
-Nếu dữ liệu dùng inheritance, đừng kết luận “CriteriaDelete chỉ xóa bảng gốc” hay “luôn có đúng một DELETE” mà không kiểm tra mapping và SQL được sinh ra.
+If your entities use inheritance, never conclude "`CriteriaDelete` only deletes the base table" or "it always emits a single DELETE" without inspecting mappings and generated SQL.
 
-## 31. Số lượng lớn: chunking và transaction
+## 31. Large Volumes: Chunking and Transactions
 
-CriteriaDelete có thể xóa hàng trăm nghìn row chỉ với một query logic, nhưng transaction có thể giữ lock lâu, sinh undo/WAL lớn và làm replication chậm.
+`CriteriaDelete` can delete hundreds of thousands of rows in one logical query, but a single transaction can hold locks for too long, generate massive undo/WAL, and lag replication.
 
-Nếu nghiệp vụ cho phép dọn theo chunk:
+If business rules allow chunked cleanup:
 
 ```text
-Vòng 1:
-    SELECT một nhóm ID theo thứ tự ổn định
+Round 1:
+    SELECT a batch of IDs in deterministic order
     DELETE WHERE id IN :ids
     COMMIT
 
-Vòng 2:
-    SELECT nhóm ID tiếp theo
+Round 2:
+    SELECT the next batch of IDs
     DELETE WHERE id IN :ids
     COMMIT
 
 ...
 ```
 
-Điều quan trọng:
+Key considerations:
 
-- **Chunk boundary là transaction boundary**, không phải `flush()/clear()`.
-- Nếu mỗi chunk commit riêng, thao tác tổng thể có thể hoàn tất một phần.
-- Retry phải idempotent và có checkpoint/monitoring.
-- Giữa các chunk dữ liệu có thể thay đổi do transaction khác.
-- Nếu cần atomicity toàn bộ tập, chia commit theo chunk không tương đương một transaction.
+- **The chunk boundary is a transaction boundary**, not `flush()/clear()`.
+- When each chunk commits independently, the overall job can complete partially.
+- Retries must be idempotent with checkpointing/monitoring.
+- Between chunks, concurrent transactions may modify data.
+- If whole-set atomicity is required, committing per chunk is not equivalent to one transaction.
 
-### 31.1. Xóa theo danh sách ID
+### 31.1. Deleting by ID List
 
 ```java
 CriteriaDelete<ResetToken> delete =
@@ -1783,15 +1783,15 @@ delete.where(token.<UUID>get("id").in(ids));
 int changed = em.createQuery(delete).executeUpdate();
 ```
 
-Danh sách `ids` cần được giới hạn kích thước phù hợp với giới hạn bind parameters/dialect. Nếu `ids` rỗng, xử lý trả 0 trước khi dựng query thay vì phụ thuộc vào SQL `IN ()` không portable.
+Cap `ids` size within bind-parameter/dialect limits. If `ids` is empty, return 0 before building the query rather than relying on non-portable `IN ()` SQL.
 
-### 31.2. Chọn ID theo keyset pagination
+### 31.2. Selecting IDs via Keyset Pagination
 
-Với bảng lớn đang thay đổi, keyset pagination theo ID hoặc thời điểm/ID có thể ổn định hơn offset pagination. Nhưng cần xác định rõ điều kiện “chỉ những row đủ tiêu chí tại thời điểm nào” và cách xử lý concurrent changes.
+On large, actively changing tables, keyset pagination by ID or timestamp/ID can be more stable than offset pagination. Still, define clearly "eligible as of what point in time" and how concurrent changes are handled.
 
-## 32. Spring Data JPA: @Modifying và CriteriaUpdate
+## 32. Spring Data JPA: `@Modifying` and CriteriaUpdate
 
-Spring Data JPA thường có:
+Spring Data JPA commonly uses:
 
 ```java
 @Modifying
@@ -1803,9 +1803,9 @@ Spring Data JPA thường có:
 int deactivateExpired(@Param("cutoff") Instant cutoff);
 ```
 
-`@Modifying` chủ yếu áp dụng cho repository query method khai báo `@Query` dùng DML. Nó không phải annotation cần gắn vào mọi method tự gọi `EntityManager.createQuery(criteriaUpdate).executeUpdate()`.
+`@Modifying` applies primarily to repository query methods declared with DML `@Query` annotations. It is not required on custom methods that directly invoke `EntityManager.createQuery(criteriaUpdate).executeUpdate()`.
 
-Nếu repository custom implementation tự dùng CriteriaUpdate:
+When a custom repository implementation uses `CriteriaUpdate`:
 
 ```java
 @Repository
@@ -1842,11 +1842,11 @@ public class ProductBulkRepository {
 }
 ```
 
-Application service nên mở transaction ghi phù hợp. Nếu context cần được làm mới, service/repository phải chọn flush/clear/refresh theo hợp đồng của use case.
+The application service should open an appropriate write transaction. If the context needs refreshing, the service/repository must invoke flush/clear/refresh per the use case contract.
 
-### 32.1. flushAutomatically và clearAutomatically
+### 32.1. flushAutomatically and clearAutomatically
 
-Spring Data `@Modifying` có các tùy chọn:
+Spring Data `@Modifying` offers options:
 
 ```java
 @Modifying(
@@ -1855,34 +1855,34 @@ Spring Data `@Modifying` có các tùy chọn:
 )
 ```
 
-Chúng giúp flush EntityManager trước và clear sau query method được đánh dấu. Nhưng chúng không làm bulk DML gọi callbacks/versioning per-entity. `clearAutomatically` còn có thể detach những entity không liên quan; cần hiểu pending changes trước khi bật.
+These flush the EntityManager before and clear it after the annotated query method. However, they do not make bulk DML invoke per-entity callbacks or versioning. `clearAutomatically` can also detach unrelated entities; understand pending state before enabling it.
 
-Với custom CriteriaUpdate, pattern tương ứng có thể được gọi tường minh bằng EntityManager.
+With custom `CriteriaUpdate`, call the corresponding `EntityManager` operations explicitly.
 
-### 32.2. Derived delete và bulk delete có semantics khác nhau
+### 32.2. Derived Delete vs. Bulk Delete Have Different Semantics
 
-Một method tên `deleteByStatus` được Spring Data derive có thể tải/xóa entity theo lifecycle tùy cơ chế và version. Một repository `@Modifying @Query("delete ...")` là bulk DML.
+A Spring Data derived method like `deleteByStatus` may load and delete entities through the lifecycle depending on implementation and version. A repository `@Modifying @Query("delete ...")` executes bulk DML.
 
-**Không suy diễn semantics chỉ từ tên method**. Xem implementation và SQL thực tế.
+**Never infer semantics solely from method names.** Inspect the implementation and actual SQL.
 
-## 33. Query Criteria động và tính portable
+## 33. Dynamic Criteria Queries and Portability
 
-CriteriaUpdate/CriteriaDelete là một phần của Jakarta Persistence Criteria API. Dùng chúng thường portable hơn cách ghép cú pháp HQL-specific nếu các expression và mapping tuân theo đặc tả.
+`CriteriaUpdate`/`CriteriaDelete` belong to the Jakarta Persistence Criteria API. Using them is generally more portable than concatenating HQL-specific syntax, provided expressions and mappings conform to the specification.
 
-Nhưng portability không tuyệt đối:
+However, portability is never absolute:
 
-- DB có kiểu dữ liệu, function và collation khác nhau.
-- Hibernate có extension Criteria riêng.
-- Một số biểu thức/association path có giới hạn khi dùng trong bulk DML.
-- Multi-table mutation phụ thuộc dialect.
-- Timestamp, numeric calculation và NULL semantics có thể khác.
-- Hibernate-specific mapping như custom type/filter/soft delete cần được kiểm tra.
+- Databases differ in data types, functions, and collations.
+- Hibernate provides proprietary Criteria extensions.
+- Some expressions/association paths are restricted in bulk DML.
+- Multi-table mutations depend on dialect.
+- Timestamps, numeric arithmetic, and NULL semantics can differ.
+- Hibernate-specific mappings such as custom types, filters, and soft deletes must be verified.
 
-**Typed API không có nghĩa query sẽ chạy giống hệt trên mọi database.**
+**A typed API does not mean the query behaves identically on every database.**
 
-### 33.1. Khi nào dùng HQL thay Criteria?
+### 33.1. When to Use HQL Instead of Criteria?
 
-Nếu điều kiện cố định và query ngắn:
+When conditions are fixed and the query is short:
 
 ```java
 em.createQuery("""
@@ -1894,32 +1894,32 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-có thể dễ đọc hơn nhiều dòng Criteria.
+can be easier to read than many lines of Criteria.
 
-Khi query có nhiều điều kiện optional, static metamodel hoặc reusable predicate builder, Criteria thường hữu ích hơn.
+When the query has many optional conditions, uses the static metamodel, or shares reusable predicate builders, Criteria is usually more helpful.
 
-### 33.2. Khi nào dùng native SQL?
+### 33.2. When to Use Native SQL?
 
-- Cần `RETURNING` các row đã đổi theo DB cụ thể.
-- Cần `UPDATE ... FROM` hoặc `DELETE ... USING` theo dialect.
-- Cần lock/hint hay database-specific operator.
-- Cần bulk mutation CTE hoặc window-driven update phức tạp ngoài API.
-- Muốn kiểm soát chính xác execution plan sau khi đo đạc.
+- Need DB-specific `RETURNING` for modified rows.
+- Need dialect-specific `UPDATE ... FROM` or `DELETE ... USING`.
+- Need database-specific locks, hints, or operators.
+- Need complex CTE bulk mutations or window-driven updates outside JPA Criteria.
+- Need exact control over the execution plan after measurement.
 
-Native SQL còn yêu cầu chính sách cache invalidation, tenant scoping và mapping rõ.
+Native SQL also requires explicit cache invalidation, tenant scoping, and result-mapping policies.
 
-## 34. Audit và outbox khi bulk mutation
+## 34. Auditing and Outbox with Bulk Mutations
 
-Giả sử deactivation cần phát event cho từng Product. Nếu event đang được phát từ `Product.deactivate()` hoặc `@PostUpdate`, CriteriaUpdate sẽ không tạo event đó.
+Suppose deactivation must emit an event for each Product. If that event is emitted from `Product.deactivate()` or `@PostUpdate`, `CriteriaUpdate` will not emit it.
 
-Có vài thiết kế khả thi:
+Viable designs include:
 
-1. **Entity-based path**: tải từng entity, gọi domain method, ghi event/outbox, dùng batching nếu cần.
-2. **Audit ở database**: trigger hoặc cơ chế capture affected rows để ghi event/audit record.
-3. **Bulk job event**: phát một event tổng hợp “N sản phẩm của tenant đã bị vô hiệu hóa” nếu downstream chấp nhận.
-4. **Tách tập ID**: chọn IDs có locking/snapshot thích hợp, thực hiện bulk mutation và ghi outbox rows tương ứng trong cùng transaction nếu correctness được thiết kế rõ.
+1. **Entity-based path**: load entities, call the domain method, write events/outbox, using batching if needed.
+2. **Database-level audit**: triggers or mechanisms capturing affected rows to write audit/event records.
+3. **Bulk job event**: emit a summary event like "N products for tenant X deactivated" if downstream consumers accept it.
+4. **Separate ID capture**: select IDs under appropriate locking/snapshotting, execute the bulk mutation, and insert matching outbox rows inside the same transaction if correctness is rigorously designed.
 
-### 34.1. Outbox record phải được ghi trong cùng transaction nếu cần atomicity
+### 34.1. Outbox Records Must Be Written in the Same Transaction for Atomicity
 
 ```text
 BEGIN TRANSACTION
@@ -1928,19 +1928,19 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu database rollback, cả business change lẫn outbox rows trong cùng transaction rollback.
+If the database rolls back, both the business change and outbox rows roll back together.
 
-Nhưng code không nên gửi message trực tiếp ra broker trước khi commit rồi kỳ vọng rollback thu hồi nó. Outbox và consumer idempotency là cơ chế cần thiết khi workflow có delivery ngoài DB.
+Never publish messages directly to a broker before commit expecting rollback to retract them. An outbox plus idempotent consumers are essential when workflows deliver messages outside the DB.
 
-### 34.2. Không giả định “after commit callback” là delivery bền vững
+### 34.2. Do Not Assume "After-Commit Callbacks" Are Durable Delivery
 
-Nếu DB commit rồi process crash trước lúc callback gửi message, downstream có thể không nhận event. Outbox persistent sẽ bền vững hơn cho các yêu cầu cần retry.
+If the DB commits and the process crashes before the callback sends the message, downstream systems may miss the event. A persistent outbox is far more reliable for retryable delivery.
 
-## 35. Isolation, locks và concurrent Criteria mutation
+## 35. Isolation, Locks, and Concurrent Criteria Mutations
 
-Bulk update trực tiếp xuống DB vẫn chịu transaction isolation/locking.
+Bulk updates running directly against the DB remain governed by transaction isolation and locking.
 
-Ví dụ cùng một Product:
+Example on the same Product:
 
 ```text
 Transaction A:
@@ -1948,24 +1948,24 @@ Transaction A:
 
 Transaction B:
     CriteriaUpdate Product#10 active=false
-    (không tăng version)
+    (does not increment version)
     COMMIT
 
 Transaction A:
-    update managed Product#10
-    có thể không phát hiện B nếu version không đổi
+    updates managed Product#10
+    may not detect B if version stayed unchanged
 ```
 
-Để bảo vệ invariant:
+To protect invariants:
 
-- Dùng expected version condition + version increment.
-- Dùng database atomic predicate/state transition.
-- Hoặc tải managed aggregate và locking phù hợp.
-- Xác định isolation level và retry khi deadlock/serialization failure.
+- Use an expected version predicate + version increment.
+- Use database atomic predicates/state transitions.
+- Or load the managed aggregate with appropriate locking.
+- Define isolation levels and retries for deadlocks/serialization failures.
 
-### 35.1. Atomic conditional state transition
+### 35.1. Atomic Conditional State Transitions
 
-Ví dụ chỉ chuyển sản phẩm từ ACTIVE sang INACTIVE nếu đang active:
+Example transitioning a product from ACTIVE to INACTIVE only if currently active:
 
 ```java
 CriteriaUpdate<Product> update =
@@ -1983,106 +1983,106 @@ update.where(
 int affected = em.createQuery(update).executeUpdate();
 
 if (affected != 1) {
-    // Không thỏa trạng thái kỳ vọng.
+    // Expected state did not match.
 }
 ```
 
-Đây là kiểm tra trạng thái ngay trong SQL mutation, giảm khoảng trống giữa SELECT và UPDATE. Nhưng nếu rule phụ thuộc nhiều hàng hoặc nhiều aggregate, cần locking/isolation/constraint phù hợp chứ không thể chỉ thêm một Predicate đơn giản.
+This validates state inside the SQL mutation itself, closing the gap between SELECT and UPDATE. If a rule spans multiple rows or aggregates, appropriate locking, isolation, or constraints are needed rather than a simple single-row predicate.
 
-### 35.2. Không kéo transaction dài không cần thiết
+### 35.2. Avoid Unnecessarily Long Transactions
 
-Bulk DML lớn có thể giữ row locks lâu. Nên đo số row, index, query plan, thời gian và lock waits; không giả định một CriteriaUpdate luôn nhanh hơn mọi cách batch entity trong mọi database.
+Large bulk DML can hold row locks for a long time. Measure row counts, indexes, query plans, duration, and lock waits; do not assume one `CriteriaUpdate` is always faster than batched entity updates on every database.
 
-## 36. Kiểm thử hành vi CriteriaUpdate và CriteriaDelete
+## 36. Testing CriteriaUpdate and CriteriaDelete Behavior
 
-Một test có giá trị cần nhìn cả database **và** persistence context.
+A meaningful test inspects both the database **and** the persistence context.
 
-### 36.1. Kiểm thử CriteriaUpdate thay đổi DB
+### 36.1. Testing That CriteriaUpdate Changes the DB
 
-- Chuẩn bị Product active=true, version=3.
-- Thực thi CriteriaUpdate active=false.
-- Flush/commit theo transaction.
-- Mở EntityManager mới.
-- Xác nhận database lưu active=false.
+- Seed Product with active=true, version=3.
+- Execute CriteriaUpdate setting active=false.
+- Flush/commit the transaction.
+- Open a fresh EntityManager.
+- Verify the database stores active=false.
 
-### 36.2. Kiểm thử managed state stale
+### 36.2. Testing Stale Managed State
 
-- Tải Product vào context A.
-- Thực thi CriteriaUpdate trong cùng context/transaction.
-- Kiểm tra getter có thể vẫn giữ giá trị cũ.
-- `refresh()` hoặc `clear()` + reload.
-- Xác nhận giá trị đã được cập nhật.
+- Load Product into context A.
+- Execute CriteriaUpdate within the same context/transaction.
+- Verify the getter can still return the old value.
+- Call `refresh()` or `clear()` + reload.
+- Verify the updated value is observed.
 
-### 36.3. Kiểm thử callback không chạy
+### 36.3. Testing That Callbacks Do Not Run
 
-- Đặt `@PreUpdate` để tăng một counter test hoặc cập nhật một trường quan sát.
-- So sánh managed setter + flush với CriteriaUpdate.
-- Xác nhận bulk path không gọi callback per-entity; nếu cần timestamp, phải đưa vào SET.
+- Have `@PreUpdate` increment a test counter or update an observable field.
+- Compare managed setter + flush against CriteriaUpdate.
+- Verify the bulk path skips per-entity callbacks; if timestamps are required, include them in SET.
 
-### 36.4. Kiểm thử version
+### 36.4. Testing Versions
 
-- Managed update tăng version theo mapping.
-- CriteriaUpdate mặc định không tự tăng version.
-- CriteriaUpdate explicit version increment tăng version.
-- Conditional query với expectedVersion cũ trả affected=0 hoặc hành vi phù hợp.
+- Managed update increments version per mapping.
+- Default CriteriaUpdate does not auto-increment version.
+- CriteriaUpdate with explicit version increment bumps version.
+- Conditional query with stale expectedVersion returns affected=0 or handles conflict as designed.
 
-### 36.5. Kiểm thử xóa và FK
+### 36.5. Testing Deletion and FKs
 
-- Tạo parent/child có FK.
-- Thử `em.remove(parent)` với cascade mapping.
-- Thử CriteriaDelete(parent) và quan sát constraint/DB cascade.
-- Xác nhận callbacks không bị gọi trong bulk path.
+- Create parent/child with FK.
+- Test `em.remove(parent)` with cascade mapping.
+- Test CriteriaDelete(parent) and observe constraint or DB cascade behavior.
+- Verify callbacks are not called on the bulk path.
 
-### 36.6. Kiểm thử flush/clear
+### 36.6. Testing Flush and Clear
 
-- Thay đổi một entity khác trong cùng context.
-- Chạy CriteriaUpdate rồi clear.
-- Xác nhận điều gì xảy ra với pending changes.
-- Kiểm tra pattern explicit flush trước clear khi cần giữ thay đổi.
+- Modify another entity in the same context.
+- Run CriteriaUpdate and then clear.
+- Observe what happens to pending changes.
+- Verify explicit flush before clear preserves changes as intended.
 
-### 36.7. Kiểm thử tenant và soft delete
+### 36.7. Testing Tenant and Soft Delete Isolation
 
-- Tạo dữ liệu của hai tenant.
-- Chạy CriteriaUpdate/Delete cho tenant A.
-- Xác nhận không row nào của B bị thay đổi.
-- Kiểm tra filter/soft-delete mapping ở đường bulk thực tế.
+- Seed data for two tenants.
+- Run CriteriaUpdate/Delete for tenant A.
+- Verify zero rows of tenant B were modified.
+- Test filters/soft-delete mappings on the actual bulk path.
 
-### 36.8. Không dùng test mặc định rollback để kết luận commit production
+### 36.8. Do Not Use Auto-Rollback Test Transactions to Prove Production Commits
 
-Một số integration test Spring có transaction của chính test và tự rollback. Để xác minh transaction boundary, hãy đảm bảo test mô phỏng được cách service được gọi qua proxy và cách commit/rollback xảy ra ở runtime thật.
+Some Spring integration tests wrap test methods in transactions that roll back automatically. To verify transaction boundaries, ensure tests exercise proxy invocation and real commit/rollback behavior matching runtime.
 
-Không biến STEP 4 viết bài thành một lượt chạy project; các gợi ý kiểm thử này là nội dung học tập.
+Do not turn writing this lesson into a project test run; these testing guidelines are educational material.
 
-## 37. Các lỗi thường gặp
+## 37. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi CriteriaUpdate là gọi setter trên từng entity | Domain method và callback không chạy | Xem CriteriaUpdate là bulk DML |
-| Coi CriteriaDelete là gọi `remove(entity)` | Không có cascade/callback per-entity | Dùng entity removal nếu lifecycle cần thiết |
-| Đọc entity managed cũ sau bulk | Thấy giá trị stale | Refresh hoặc clear + reload |
-| Gọi `find()` lại ngay mà không clear/refresh | Identity map trả cùng object | Quản lý context có chủ đích |
-| `clear()` trước khi flush các thay đổi cần giữ | Unflushed state bị bỏ qua | Flush có chủ đích hoặc tách transaction |
-| Không tăng version | Transaction khác có thể không phát hiện bulk change | Explicit version policy |
-| Tăng version nhưng không kiểm tra expectedVersion khi cần | Vẫn ghi đè thay đổi không mong muốn | WHERE ID + version |
-| Trông chờ `@PreUpdate` cập nhật timestamp | `updatedAt` không đổi | SET timestamp tường minh hoặc audit DB |
-| Bulk DELETE parent có child FK | Constraint violation hoặc DB cascade ngoài ý muốn | Thiết kế FK và ownership đúng |
-| Thiếu tenant predicate | Sửa/xóa dữ liệu tenant khác | Bắt buộc tenant scope + tests |
-| Bộ lọc rỗng | UPDATE/DELETE quá rộng | Validate các điều kiện bắt buộc |
-| Dùng JOIN FETCH trong CriteriaDelete | Không có fetch trong DML | Subquery hoặc đổi workflow |
-| Dùng affected count như danh sách ID bị đổi | Không biết row cụ thể | Audit/RETURNING/ID selection phù hợp |
-| Dùng L2 eviction để sửa first-level cache | Managed instance vẫn stale | Clear/refresh |
-| Dùng `@Modifying` cho mọi custom Criteria method | Không đúng cơ chế | Custom EntityManager Criteria + transaction |
-| Giữ transaction quá dài khi mutate hàng triệu row | Lock contention, timeout | Index/chunk/retry policy |
-| Dùng bulk DML cho domain invariant phức tạp | Bỏ qua logic per-entity | Managed aggregate path |
-| Retry trong EntityManager đã lỗi | Transaction/context có thể hỏng | Rollback và mở unit mới |
+| Treating CriteriaUpdate like calling setters per entity | Domain methods and callbacks do not run | Treat CriteriaUpdate as bulk DML |
+| Treating CriteriaDelete like calling `remove(entity)` | No per-entity cascade or callbacks | Use entity removal when lifecycle matters |
+| Reading stale managed entities after bulk | Sees stale values | Refresh or clear + reload |
+| Calling `find()` immediately without clear/refresh | Identity map returns the same object | Manage context intentionally |
+| `clear()` before flushing changes to keep | Unflushed state is lost | Flush intentionally or separate transactions |
+| Not incrementing version | Other transactions may miss bulk changes | Explicit version policy |
+| Incrementing version without checking expectedVersion when needed | Still overwrites concurrent changes | `WHERE ID + version` |
+| Expecting `@PreUpdate` to update timestamps | `updatedAt` stays unchanged | Explicitly SET timestamp or use DB audit |
+| Bulk DELETE on parent with child FKs | Constraint error or unintended DB cascade | Design FKs and ownership properly |
+| Missing tenant predicate | Modifies/deletes another tenant's data | Mandatory tenant scope + tests |
+| Empty filters | Overly broad UPDATE/DELETE | Validate required conditions |
+| Using JOIN FETCH in CriteriaDelete | No fetching in DML | Use subquery or change workflow |
+| Treating affected count as list of changed IDs | Unknown which rows changed | Audit/RETURNING/explicit ID selection |
+| Using L2 eviction to fix first-level cache | Managed instances stay stale | Clear/refresh |
+| Adding `@Modifying` to custom Criteria methods | Wrong mechanism | Custom EntityManager Criteria + transaction |
+| Holding long transactions mutating millions of rows | Lock contention, timeouts | Indexes, chunking, retry policy |
+| Using bulk DML for complex domain invariants | Bypasses per-entity logic | Managed aggregate path |
+| Retrying inside a broken EntityManager | Transaction/context may be corrupted | Rollback and open a fresh unit of work |
 
-## 38. Bài tập thực hành
+## 38. Practice Exercises
 
-### Bài 1 — Dựng CriteriaUpdate
+### Exercise 1 — Building CriteriaUpdate
 
-Yêu cầu: với tenant `tenantId`, đặt `active=false` cho Product có `discontinuedAt < cutoff` và `active=true`.
+Requirement: for tenant `tenantId`, set `active=false` on Products where `discontinuedAt < cutoff` and `active=true`.
 
-Gợi ý:
+Hint:
 
 ```java
 CriteriaUpdate<Product> u =
@@ -2098,11 +2098,11 @@ u.where(
 );
 ```
 
-**Câu hỏi:** nếu thiếu `tenantId` trong WHERE, lỗi nghiệp vụ nào có thể xảy ra?
+**Question:** If `tenantId` is missing from WHERE, what business bug can occur?
 
-**Trả lời:** query có thể vô hiệu hóa sản phẩm của tất cả tenant phù hợp ngày cắt thay vì chỉ tenant hiện tại.
+**Answer:** The query can deactivate products across all tenants matching the cutoff date rather than only the current tenant.
 
-### Bài 2 — Context sau mutation
+### Exercise 2 — Context After Mutation
 
 ```java
 Product p = em.find(Product.class, 10L);
@@ -2112,19 +2112,19 @@ executeCriteriaUpdateActiveFalse(10L);
 System.out.println(p.isActive());
 ```
 
-**Câu hỏi:** có chắc in `false`?
+**Question:** Is it guaranteed to print `false`?
 
-**Trả lời:** Không. Object `p` được quản lý trước bulk có thể stale; CriteriaUpdate không tự đặt field của object ấy.
+**Answer:** No. The `p` object managed before the bulk operation may be stale; `CriteriaUpdate` does not automatically update fields on that Java instance.
 
-### Bài 3 — Chọn clear hay refresh
+### Exercise 3 — Choosing clear vs. refresh
 
-Bạn chỉ cần đọc lại Product#10 sau bulk update, nhưng context đang có một Order được sửa chưa flush.
+You only need to re-read Product#10 after a bulk update, while the context holds an unflushed modified Order.
 
-**Câu hỏi:** gọi `em.clear()` ngay có an toàn?
+**Question:** Is calling `em.clear()` right away safe?
 
-**Trả lời:** Có thể không. Clear detach cả Order, có thể mất pending changes. Nếu chỉ cần Product#10 và nó còn managed/tồn tại, cân nhắc refresh riêng; hoặc flush các thay đổi cần giữ trước khi clear theo boundary có chủ đích.
+**Answer:** Probably not. Clearing detaches Order too, risking loss of pending changes. If you only need Product#10 and it is still managed and exists, consider refreshing it individually—or flush changes you want to keep before clearing at an intentional boundary.
 
-### Bài 4 — Version
+### Exercise 4 — Version
 
 ```java
 CriteriaUpdate<Product> update =
@@ -2137,77 +2137,77 @@ update.set(p.<BigDecimal>get("price"), newPrice);
 update.where(cb.equal(p.get("id"), id));
 ```
 
-**Câu hỏi:** `@Version` có tự tăng?
+**Question:** Does `@Version` increment automatically?
 
-**Trả lời:** Không như managed update. Nếu versioning cần bảo vệ, thêm version increment và expected version condition phù hợp hoặc dùng entity lifecycle path.
+**Answer:** Not like managed updates. If versioning must protect updates, add an explicit version increment and expected-version condition, or use the entity lifecycle path.
 
-### Bài 5 — Callback
+### Exercise 5 — Callback
 
-Entity có `@PreUpdate` cập nhật `updatedAt`. CriteriaUpdate chỉ set `active=false`.
+An entity has `@PreUpdate` updating `updatedAt`. `CriteriaUpdate` only sets `active=false`.
 
-**Câu hỏi:** `updatedAt` có chắc đổi?
+**Question:** Is `updatedAt` guaranteed to change?
 
-**Trả lời:** Không nhờ callback JPA. Nếu cần, bulk query phải set `updatedAt` hoặc có database trigger/audit mechanism phù hợp.
+**Answer:** Not via JPA callbacks. If needed, the bulk query must explicitly set `updatedAt` or rely on an appropriate DB trigger/audit mechanism.
 
-### Bài 6 — Delete parent
+### Exercise 6 — Deleting Parent
 
-PurchaseOrder có OrderLines và `cascade = REMOVE`. Bạn dùng CriteriaDelete trên PurchaseOrder.
+`PurchaseOrder` has `OrderLine`s with `cascade = REMOVE`. You run `CriteriaDelete` on `PurchaseOrder`.
 
-**Câu hỏi:** Hibernate có gọi `@PreRemove` của từng OrderLine không?
+**Question:** Does Hibernate call `@PreRemove` on each `OrderLine`?
 
-**Trả lời:** Không. Bulk CriteriaDelete không dùng entity removal path. Database FK/ON DELETE policy quyết định SQL deletion, và audit cần cơ chế riêng.
+**Answer:** No. Bulk `CriteriaDelete` does not take the entity-removal path. DB FK/`ON DELETE` rules govern SQL deletion, and auditing needs its own mechanism.
 
-### Bài 7 — Chọn công cụ
+### Exercise 7 — Choosing the Right Tool
 
-Nhiệm vụ A: xóa 100.000 token hết hạn, không có callback/audit per-token bắt buộc.
+Task A: delete 100,000 expired tokens with no mandatory per-token callbacks or audits.
 
-Nhiệm vụ B: hủy 500 đơn hàng đã thanh toán, mỗi đơn cần hoàn tiền và kiểm tra shipment.
+Task B: cancel 500 paid orders where each requires issuing a refund and checking shipments.
 
-**Gợi ý:** A có thể dùng CriteriaDelete theo batch/transaction policy phù hợp. B nên dùng workflow/domain operations có trạng thái và side-effect coordination; CriteriaDelete trực tiếp thường không phù hợp.
+**Hint:** Task A can use `CriteriaDelete` with an appropriate batching/transaction policy. Task B should use workflow/domain operations coordinating state and side effects; direct `CriteriaDelete` is usually inappropriate.
 
-## 39. Checklist thiết kế trước khi dùng bulk Criteria DML
+## 39. Design Checklist Before Using Bulk Criteria DML
 
-1. **Mục tiêu mutation:** Cập nhật hay xóa những entity nào, theo predicate nào?
-2. **Scope bắt buộc:** Tenant, owner, project, trạng thái và ngày cắt đã được giới hạn?
-3. **Điều kiện rỗng:** Nếu input thiếu, có nguy cơ update/delete toàn bảng?
-4. **Số row:** Kích thước mutation, index và lock duration có chấp nhận?
-5. **Domain logic:** Có setter/method phải chạy để bảo vệ invariant?
-6. **Version:** Có cần tăng version, kiểm tra expectedVersion hoặc retry?
-7. **Callbacks:** `@PreUpdate`/`@PreRemove` có logic cần giữ?
-8. **Audit:** Có Envers/listener/outbox/trigger cần điều chỉnh?
-9. **Cascade/FK:** Nếu DELETE, child rows và shared references được xử lý thế nào?
-10. **Soft delete:** Mutation phải hard delete hay chỉ đổi trạng thái?
-11. **Persistence context:** Có entity đã load hoặc pending changes?
-12. **Flush:** Có cần gửi pending managed changes trước mutation?
-13. **Clear/refresh:** Code sau mutation có còn dùng stale objects?
-14. **Cache:** Có L2/query/custom cache hoặc external writers?
-15. **Transaction:** Boundary commit/rollback bao phủ đúng nghiệp vụ?
-16. **Concurrency:** Atomic predicates, optimistic locking, deadlocks, isolation đã rõ?
-17. **Dữ liệu trả về:** Affected count có đủ hay cần danh sách ID/old-new state?
-18. **Kiểm thử:** Đã so sánh database state với managed state và đường entity lifecycle?
-19. **Portability:** Query dùng JPA Criteria chuẩn hay extension Hibernate/database?
-20. **Vận hành:** Có log/metrics cho affected count, duration, retry và lỗi constraint?
+1. **Mutation target:** Which entities are updated or deleted, and by what predicate?
+2. **Mandatory scope:** Are tenant, owner, project, status, and cutoff boundaries enforced?
+3. **Empty conditions:** If inputs are absent, is there any risk of updating/deleting the whole table?
+4. **Row count:** Are mutation size, indexes, and lock durations acceptable?
+5. **Domain logic:** Are there setters/methods that must run to uphold invariants?
+6. **Version:** Do you need version bumps, expectedVersion checks, or retries?
+7. **Callbacks:** Do `@PreUpdate`/`@PreRemove` contain logic that must be preserved?
+8. **Auditing:** Are there Envers/listeners/outbox/triggers requiring adjustment?
+9. **Cascade/FK:** For DELETE, how are child rows and shared references handled?
+10. **Soft delete:** Should the mutation hard-delete or only flip a status/timestamp?
+11. **Persistence context:** Are there already-loaded entities or pending changes?
+12. **Flush:** Do pending managed changes need flushing before the mutation?
+13. **Clear/refresh:** Will code after the mutation still access stale objects?
+14. **Cache:** Are there L2/query/custom caches or external writers?
+15. **Transaction:** Does the commit/rollback boundary cover the right business scope?
+16. **Concurrency:** Are atomic predicates, optimistic locking, deadlocks, and isolation clear?
+17. **Return data:** Is the affected count enough, or are IDs/old-new states needed?
+18. **Testing:** Have you verified database state vs. managed state vs. entity lifecycle paths?
+19. **Portability:** Does the query use standard JPA Criteria or Hibernate/DB extensions?
+20. **Operations:** Are there logs/metrics for affected counts, duration, retries, and constraint failures?
 
-Checklist này giúp quyết định **có nên dùng** CriteriaUpdate/CriteriaDelete và phải bổ sung những bảo đảm nào để chúng an toàn cho use case.
+This checklist helps decide **whether to use** `CriteriaUpdate`/`CriteriaDelete` and which safeguards must accompany them for the use case.
 
-## 40. Ghi nhớ
+## 40. Takeaways
 
-- **`CriteriaUpdate<T>` và `CriteriaDelete<T>`** là API bulk mutation của Jakarta Persistence; chúng khác `CriteriaQuery<T>` dùng SELECT.
-- Trình tự chung: lấy `CriteriaBuilder` → tạo CriteriaUpdate/Delete → `from(...)` → `set` (chỉ update) và `where` → `executeUpdate()`.
-- Bulk DML **tác động trực tiếp lên database** theo predicate, không duyệt và gọi setter/remove trên từng managed entity.
-- **Persistence Context có thể stale** sau bulk: object Java đã load không tự đổi field hoặc chuyển trạng thái removed.
-- `find()` trong cùng context thường trả entity đã managed, không bảo đảm tải state mới.
-- Khi có pending changes cần lưu, dùng **`flush()` trước bulk** theo nhu cầu thứ tự/đồng bộ; flush không commit.
-- Nếu không được tiếp tục dùng managed state cũ, dùng **`clear()` và reload**, hoặc `refresh()` những entity còn tồn tại.
-- **Clear có thể làm mất pending changes chưa flush**; nó tác động toàn context, không chỉ các entity thuộc bulk query.
-- **`@Version` không tự được kiểm tra/tăng** trong bulk CriteriaUpdate như managed update. Dùng explicit version increment/expectedVersion hoặc entity path nếu cần.
-- **Lifecycle callbacks** như `@PreUpdate` và `@PreRemove` không chạy per-entity qua CriteriaUpdate/CriteriaDelete.
-- **Cascade REMOVE/orphanRemoval** không tự chạy như `EntityManager.remove(root)` khi bulk delete; FK và DB `ON DELETE CASCADE` vẫn có hiệu lực riêng.
-- `executeUpdate()` trả affected count, không trả danh sách entity/ID bị thay đổi; với inheritance nhiều bảng, số physical SQL rows có thể khác.
-- Criteria bulk mutation có **một root mục tiêu** và giới hạn join; dùng subquery khi cần điều kiện liên quan, theo grammar/provider hỗ trợ.
-- **Transaction boundary** vẫn bắt buộc; executeUpdate không phải commit. Concurrent updates cần locking/conditional predicates/versioning phù hợp.
-- **`@Modifying`** trong Spring Data áp dụng cho repository DML query methods; custom CriteriaUpdate bằng EntityManager không tự cần annotation đó.
-- Criteria API giúp xây predicate động và dùng static metamodel, nhưng **không tự bảo vệ authorization, tenant scope, audit hoặc domain invariants**.
-- Chọn Criteria DML cho biến đổi tập hàng đơn giản, có thể diễn đạt bằng SQL; chọn managed entity path khi cần lifecycle/callback/cascade/domain logic từng entity.
+- **`CriteriaUpdate<T>` and `CriteriaDelete<T>`** are Jakarta Persistence bulk mutation APIs; they differ from `CriteriaQuery<T>` used for SELECTs.
+- General sequence: get `CriteriaBuilder` → create CriteriaUpdate/Delete → `from(...)` → `set` (update only) and `where` → `executeUpdate()`.
+- Bulk DML **operates directly on the database** by predicate rather than iterating and calling setters/remove on individual managed entities.
+- **The Persistence Context can become stale** after bulk DML: previously loaded Java objects do not automatically update fields or transition to removed state.
+- `find()` in the same context normally returns the already-managed entity and does not guarantee loading fresh state.
+- When pending changes must be persisted, use **`flush()` before bulk DML** for ordering/synchronization; flush does not commit.
+- If stale managed state must not be reused, use **`clear()` and reload**, or `refresh()` surviving entities.
+- **Clear can discard unflushed pending changes**; it affects the entire context, not only entities touched by the bulk query.
+- **`@Version` is not automatically checked/incremented** in bulk `CriteriaUpdate` like managed updates. Use explicit version increments/expectedVersion or the entity path when needed.
+- **Lifecycle callbacks** like `@PreUpdate` and `@PreRemove` do not execute per entity for `CriteriaUpdate`/`CriteriaDelete`.
+- **Cascade REMOVE/orphanRemoval** does not run automatically like `EntityManager.remove(root)` during bulk deletes; FKs and DB `ON DELETE CASCADE` still apply independently.
+- `executeUpdate()` returns an affected count, not modified entities/IDs; with multi-table inheritance, physical SQL row counts may differ.
+- Criteria bulk mutations have **one target root** and join restrictions; use subqueries when related-entity conditions are needed, subject to grammar/provider support.
+- **Transaction boundaries** remain mandatory; `executeUpdate` is not commit. Concurrent updates need appropriate locking, conditional predicates, or versioning.
+- **`@Modifying`** in Spring Data applies to repository DML query methods; custom `CriteriaUpdate` via `EntityManager` does not require it.
+- The Criteria API helps build dynamic predicates and leverage the static metamodel, yet **does not automatically enforce authorization, tenant scope, auditing, or domain invariants**.
+- Choose Criteria DML for straightforward set-based SQL transformations; choose the managed-entity path when per-entity lifecycle, callbacks, cascades, or domain logic are required.
 
-**Kết luận:** CriteriaUpdate và CriteriaDelete rất hữu ích khi cần update/delete động trên nhiều bản ghi mà không tải từng entity. Nhưng chúng là **đường bulk DML**, không phải cách viết khác của dirty checking hay `remove(entity)`. Một triển khai đúng phải quyết định rõ đồng bộ persistence context bằng flush, refresh, clear hoặc context mới; xử lý optimistic versioning, callbacks, cascade và audit bằng chính sách riêng; đồng thời giữ mutation trong transaction và phạm vi dữ liệu được phép. Khi hiểu đúng những khác biệt ấy, Criteria API vừa giúp truy vấn động dễ bảo trì vừa tránh các lỗi dữ liệu stale và thay đổi ngầm không mong muốn.
+**Conclusion:** `CriteriaUpdate` and `CriteriaDelete` are highly useful when performing dynamic updates or deletes across many records without loading every entity. However, they follow the **bulk DML path**, not an alternate syntax for dirty checking or `remove(entity)`. A sound implementation explicitly manages persistence context synchronization via flush, refresh, clear, or fresh contexts; addresses optimistic versioning, callbacks, cascades, and auditing by policy; and keeps mutations within proper transactions and authorized data boundaries. Understanding those distinctions lets the Criteria API make dynamic mutations easier to maintain while avoiding stale-state bugs and unintended side effects.

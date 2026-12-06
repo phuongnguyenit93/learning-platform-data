@@ -1,85 +1,85 @@
-# Nhận diện giới hạn hook trong selective sync và phụ thuộc xuyên Application
+# Recognizing Hook Limitations in Selective Sync and Cross-Application Dependencies
 
-Hook giúp tổ chức các bước trước, trong và sau một lần sync, nhưng không phải mọi cách đồng bộ đều chạy hook. Selective sync chỉ chọn một phần resource và có giới hạn riêng về hook cùng lịch sử. Wave cũng không tự tạo thứ tự toàn cục giữa những Application độc lập.
+Hooks help organize steps before, during, and after a sync, yet not every way of syncing runs hooks. Selective sync targets only a subset of resources and carries distinct limitations around hooks and history. Waves also do not establish a global ordering across independent Applications.
 
-Hiểu hai giới hạn này giúp tránh một kết luận nguy hiểm: “Deployment đã sync nên mọi bước chuẩn bị bắt buộc chắc đã chạy”. Cần biết loại operation, phạm vi resource, bằng chứng hook của đúng lần chạy và cơ chế nào thực sự điều phối phụ thuộc giữa các Application.
+Understanding these two limits prevents a dangerous conclusion: "The Deployment synced, so all mandatory preparation steps must have run." You must know the operation type, resource scope, hook evidence for the specific run, and which mechanism actually coordinates dependencies across Applications.
 
-## 1. Ba phạm vi dễ bị trộn lẫn
+## 1. Three Scopes Easily Confused
 
-| Phạm vi | Điều đang được điều khiển |
+| Scope | What is being controlled |
 | --- | --- |
-| Một sync toàn Application | Tập resource/hook của operation Application đó |
-| Selective sync | Một tập con resource được chọn |
-| Nhiều Application | Nhiều luồng so sánh và operation có thể độc lập |
+| Full Application sync | The set of resources/hooks of that Application's operation |
+| Selective sync | A chosen subset of resources |
+| Multiple Applications | Multiple independent diff and operation loops |
 
-Ví dụ, Application `database-dev` có PreSync Job migration; Application `api-dev` có Deployment sử dụng database. Sync riêng Deployment trong api-dev không tạo một yêu cầu chạy migration trong database-dev.
+For example, Application `database-dev` has a migration PreSync Job; Application `api-dev` has a Deployment using that database. Syncing just the Deployment inside `api-dev` does not trigger a request to run the migration inside `database-dev`.
 
-Ngay trong một Application, chọn Deployment bằng resource filter cũng không tương đương sync toàn bộ rồi chỉ “tối ưu vài thao tác”. Hook có thể bị bỏ qua theo semantics của selective sync.
+Even within one Application, selecting a Deployment via a resource filter is not equivalent to syncing everything while just "optimizing a few steps." Hooks can be skipped under selective sync semantics.
 
-Trước khi đánh giá kết quả, ghi rõ bạn đang thực hiện loại operation nào, ở Application nào và cần chứng minh điều gì.
+Before evaluating outcomes, record which operation type you ran, on which Application, and what you need to prove.
 
-## 2. Selective sync là chọn một phần resource
+## 2. Selective Sync Targets a Subset of Resources
 
-CLI có thể chọn resource:
+The CLI can select a resource:
 
 ~~~shell
 argocd app sync catalog-dev --resource apps:Deployment:catalog-dev/catalog-api
 ~~~
 
-Hoặc chọn nhiều resource:
+Or select multiple resources:
 
 ~~~shell
 argocd app sync catalog-dev --resource apps:Deployment:catalog-dev/catalog-api --resource :ConfigMap:catalog-dev/catalog-settings
 ~~~
 
-Cú pháp gồm group, kind và name; có thể chỉ rõ namespace khi cần phân biệt resource trùng tên. Trong UI, việc chọn một số resource để sync cũng cần được hiểu theo phạm vi tương ứng.
+The syntax specifies group, kind, and name; namespace can be included to disambiguate resources with identical names. In the UI, selecting a subset of resources to sync must also be understood under the corresponding scope.
 
-Không dựa vào tên Application để suy ra danh sách đã chọn. Đọc bộ lọc, tập object khớp và resource result của operation.
+Do not guess the selected list from the Application name. Inspect the filter, matched objects, and the operation's resource results.
 
-Những lệnh trên có thể áp dụng thay đổi thật. Chỉ dùng sau khi đã xem revision, destination và phạm vi. [Tham chiếu app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/)
+These commands can apply real changes. Use them only after checking revision, destination, and scope. [app sync reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/)
 
-Một bộ lọc sai namespace hoặc tên có thể chọn nhầm hoặc không khớp object cần thiết. Luôn đối chiếu danh tính từ manifest render và danh sách resource.
+A filter with the wrong namespace or name can match the wrong object or miss the needed one. Always cross-check identities from rendered manifests and the resource list.
 
-## 3. Hook không chạy trong selective sync
+## 3. Hooks Do Not Run During Selective Sync
 
-Tài liệu Argo CD nêu rõ selective sync không chạy hooks. Một PreSync Job bắt buộc ở lần sync đầy đủ không trở thành rào chặn tự động cho mọi thao tác chọn riêng resource.
+Argo CD documentation explicitly states that selective sync does not run hooks. A PreSync Job that is mandatory in a full sync does not become an automatic barrier for operations selecting individual resources.
 
-Đồng thời, selective sync không được ghi như một lần triển khai trong history để rollback qua mục history đó. Điều này không có nghĩa mọi dấu vết operation hoặc audit đều biến mất; nó nói về lịch sử triển khai dùng cho khả năng rollback tương ứng. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
+At the same time, selective sync is not recorded as a full deployment entry in history for rolling back via that history entry. That does not mean all operation traces or audit trails disappear; it refers to deployment history used for rollback capabilities. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
 
-Các hệ quả:
+Consequences:
 
-- Migration PreSync có thể không được chạy.
-- PostSync smoke test có thể không được thực hiện.
-- SyncFail hook không nên được kỳ vọng như một bước bù trừ của luồng đầy đủ.
-- Một operation chọn resource thành công chưa chứng minh quy trình phát hành đầy đủ đã thành công.
-- Không dựa vào revision history như một snapshot hoàn chỉnh của lần triển khai một phần.
+- PreSync migrations may not run.
+- PostSync smoke tests may not execute.
+- SyncFail hooks should not be expected as a compensation step for a full flow.
+- A successful resource-filtered operation does not prove the full release workflow succeeded.
+- Do not rely on revision history as a complete snapshot of a partial deployment.
 
-Không dùng selective sync để thử một thay đổi rồi kết luận hook vẫn hoạt động vì Job cùng tên đã có trong cluster. Object đó có thể thuộc operation cũ.
+Do not use selective sync to test a change and then conclude hooks still worked because a Job with the same name exists in the cluster. That object may belong to an old operation.
 
-## 4. Chọn cả một Job trong bộ lọc không tự khôi phục lifecycle hook
+## 4. Including a Job in the Filter Does Not Restore Hook Lifecycle
 
-Một suy luận thường gặp là thêm hook Job vào danh sách `--resource` để có lại PreSync/PostSync. Không nên coi đó là cách biến selective sync thành một operation đầy đủ với các phase như trước.
+A common assumption is adding the hook Job to `--resource` to bring back PreSync/PostSync. Do not treat that as turning selective sync into a full operation with the original phases.
 
-Hook được phân loại và xử lý theo luồng hook của engine. Khi luồng được cấu hình skip hooks, một resource filter không phải một hợp đồng chạy lại đầy đủ phase, wave, điều kiện health và cleanup của toàn bộ Application.
+Hooks are classified and processed through the engine's hook flow. When the flow is configured to skip hooks, a resource filter is not a contract to re-run all phases, waves, health gates, and cleanup for the entire Application.
 
-Mã controller hiện tại truyền lựa chọn skip hook khi operation có resource selection; đó là một phần giải thích hành vi, không phải một lỗi chỉ cần đổi tên Job. [Cấu hình operation trong controller](https://github.com/argoproj/argo-cd/blob/master/controller/sync.go)
+Current controller code passes the skip-hooks option when the operation has a resource selection; that explains the behavior rather than being a bug you can work around by renaming the Job. [Operation setup in controller](https://github.com/argoproj/argo-cd/blob/master/controller/sync.go)
 
-Nếu task cần được chạy như một công việc độc lập, thiết kế một resource/workflow cùng giao diện vận hành rõ ràng. Đừng gọi trực tiếp Job migration bằng một thao tác khác rồi mặc định nó giống lần PreSync được Argo CD quản lý.
+If a task must run standalone, design a resource/workflow with a clear operational interface. Do not invoke a migration Job directly via another mechanism and assume it behaves like an Argo CD-managed PreSync.
 
-Mục tiêu là biết thao tác thực tế làm gì, không tìm cách làm một danh sách resource trông giống quy trình cũ.
+The goal is knowing what the actual action does, not making a resource list look like the old workflow.
 
-## 5. Không đồng nhất với ApplyOutOfSyncOnly
+## 5. Do Not Conflate with ApplyOutOfSyncOnly
 
-Hai cơ chế có tên dễ gây nhầm:
+Two mechanisms with easily confused names:
 
-| Cơ chế | Cách chọn |
+| Mechanism | How selection works |
 | --- | --- |
-| Selective sync | Người gọi chọn một tập resource cụ thể |
-| ApplyOutOfSyncOnly | Option tối ưu việc apply resource dựa trên trạng thái khác biệt |
+| Selective sync | Caller selects a specific subset of resources |
+| ApplyOutOfSyncOnly | Option optimizing resource applies based on OutOfSync diff status |
 
-Tài liệu hiện tại mô tả `ApplyOutOfSyncOnly` vẫn chạy Sync Hooks và ghi lịch sử, khác với selective sync. Vì hành vi liên quan hook và cách dùng từ có thể khác giữa phiên bản, cần đối chiếu bản đang chạy và kiểm thử thay vì suy luận chỉ từ chữ “only”. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only)
+Current documentation describes `ApplyOutOfSyncOnly` as still running Sync Hooks and recording history, unlike selective sync. Because hook-related behavior and wording can vary across versions, verify against the running version and test rather than inferring solely from the word "only." [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only)
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 spec:
@@ -88,61 +88,61 @@ spec:
       - "ApplyOutOfSyncOnly=true"
 ~~~
 
-Không dùng option này như một cách khai báo “chỉ triển khai Deployment API và không quan tâm các resource khác”. Nó vẫn là cơ chế của kế hoạch sync Application, không phải danh sách subset tự chọn.
+Do not use this option as a way to declare "only deploy the API Deployment and ignore all other resources." It remains an Application sync plan optimization, not a manual subset list.
 
-Nếu quyết định phát hành phụ thuộc vào một loại hook cụ thể, chạy ca kiểm chứng đúng phase của hook đó trên phiên bản đang sử dụng trước khi đưa lựa chọn tối ưu vào quy trình.
+If a release decision depends on a specific hook type, run a test case for that exact hook phase on the version in use before adopting the optimization in your workflow.
 
-## 6. Khi nào có thể dùng selective sync có chủ đích
+## 6. When Deliberate Selective Sync Makes Sense
 
-Selective sync có ích khi phạm vi được hiểu rõ, chẳng hạn cập nhật một resource lab hoặc một thao tác vận hành đã đánh giá phụ thuộc.
+Selective sync is useful when scope is well understood, such as updating a lab resource or performing an operational step whose dependencies have already been evaluated.
 
-Trước khi dùng, trả lời:
+Before using it, answer:
 
-| Câu hỏi | Lý do |
-| --- | --- |
-| Resource được chọn có phụ thuộc thay đổi khác không? | Tránh dùng ConfigMap/Secret/schema cũ |
-| Có hook nào bị bỏ qua không? | Nhận diện kiểm tra hoặc migration không được thực hiện |
-| Tác động của resource có thật sự hẹp không? | ClusterRole hoặc cấu hình dùng chung có phạm vi rộng |
-| Đang dùng revision nào? | Tránh lấy một phần từ nguồn mới không tương thích |
-| Theo dõi kết quả bằng bằng chứng nào? | History không đại diện đầy đủ lần sync này |
-| Sẽ đưa Application về trạng thái nhất quán thế nào? | Tránh giữ tập resource từ nhiều revision quá lâu |
+| Question | Reason |
+|---|---|
+| Does the chosen resource depend on other changes? | Avoid consuming stale ConfigMaps/Secrets/schemas |
+| Are any hooks skipped? | Identify checks or migrations that will not run |
+| Is the resource's impact truly narrow? | ClusterRoles or shared configs have broad blast radius |
+| Which revision is used? | Avoid pulling an incompatible fragment from a newer source |
+| What evidence tracks the outcome? | History does not fully represent this sync |
+| How will the Application return to a consistent state? | Avoid leaving resources mixed across revisions for too long |
 
-Chỉ cập nhật một Deployment có thể vẫn ảnh hưởng nhiều người dùng. Số object ít không tự đồng nghĩa thay đổi ít rủi ro.
+Updating just one Deployment can still impact many users. Fewer objects do not automatically mean lower risk.
 
-Nếu hook là điều kiện bắt buộc của phát hành, quy trình chuẩn nên dùng luồng có chạy và kiểm chứng điều kiện đó. Không gọi hook là một ràng buộc không thể bỏ qua nếu người được phép còn có những con đường thao tác khác chưa được kiểm soát.
+If a hook is a mandatory release gate, standard workflows should run and verify that condition. Do not call a hook an unbypassable constraint if authorized actors still have unguarded operation paths.
 
-## 7. Hook không thay thế một bất biến của ứng dụng
+## 7. Hooks Do Not Replace Application Invariants
 
-Giả sử phiên bản API B chỉ chạy với schema database 12. Nếu chỉ PreSync Job trong một Application biết điều này, một thao tác bỏ qua hook có thể đưa B lên schema 11.
+Suppose API version B only runs against database schema 12. If only a PreSync Job inside one Application enforces this, an operation skipping hooks can deploy B onto schema 11.
 
-Một thiết kế bền vững hơn cần nhiều lớp phù hợp với hệ thống:
+A more resilient design uses multiple layers matched to the system:
 
-- Ứng dụng phát hiện và báo rõ schema không tương thích.
-- Migration lưu phiên bản và có khả năng chạy lặp.
-- Quy trình phát hành điều phối đúng thứ tự.
-- Quyền và luồng vận hành được giới hạn theo mục tiêu thực tế.
-- Bằng chứng kiểm tra được gắn với đợt triển khai.
-- Những tác vụ quan trọng có status có thể quan sát, thay vì chỉ một marker cũ.
+- The application detects and clearly reports incompatible schemas.
+- Migrations store versions and support safe re-execution.
+- The release workflow orchestrates proper ordering.
+- Permissions and operational flows are scoped to actual intent.
+- Verification evidence is tied to the deployment run.
+- Critical tasks expose observable status rather than relying on a stale marker.
 
-Không tự thêm một policy cluster chưa được thiết kế vào bài lab. Điều cần học là ranh giới: hook là một bước trong workflow Argo CD, không tự trở thành một quy tắc nghiệp vụ áp dụng cho mọi đường sửa Kubernetes.
+Do not invent an undesigned cluster policy inside the lab. The takeaway is the boundary: a hook is a step inside an Argo CD workflow, not a business rule enforced across every path that mutates Kubernetes.
 
-## 8. Chuẩn bị lab chứng minh hook bị bỏ qua
+## 8. Preparing the Lab Proving Hooks Are Skipped
 
-Sử dụng Application riêng:
+Use a dedicated Application:
 
 ~~~text
 Application: hook-limit-lab
-Namespace chứa Application: argocd
-Namespace workload: hook-limit-lab
-Nguồn: một Git repository/path lab
-Sync: thủ công
+Namespace holding Application: argocd
+Workload namespace: hook-limit-lab
+Source: a lab Git repository/path
+Sync: manual
 ~~~
 
-Namespace được tạo trước theo quy trình môi trường. Không có auto-sync, retry tùy chỉnh, ApplyOutOfSyncOnly, Force hoặc Replace trong ca cơ bản. Không có pipeline khác gửi sync đồng thời.
+Create the namespace first per environment procedure. Keep auto-sync, custom retries, `ApplyOutOfSyncOnly`, Force, and Replace disabled in the baseline case. No other pipeline should send concurrent syncs.
 
-Bài dùng ConfigMap làm marker và PreSync Job chỉ ghi log. Không có dữ liệu nghiệp vụ, database hoặc tác vụ ngoài.
+The exercise uses a ConfigMap as a marker and a PreSync Job that only logs. There is no business data, database, or external action.
 
-Nguồn baseline:
+Baseline source:
 
 ~~~yaml
 apiVersion: v1
@@ -176,11 +176,11 @@ spec:
             - echo baseline-gate-passed
 ~~~
 
-Image là ví dụ phục vụ shell; xác nhận nó tải được và phù hợp policy cluster. Commit/push baseline A và ghi SHA đầy đủ.
+The image is a shell example; confirm it pulls and meets cluster policy. Commit/push baseline A and record the full SHA.
 
-## 9. Đồng bộ baseline đầy đủ
+## 9. Syncing the Full Baseline
 
-Xem manifest và diff rồi chạy:
+Inspect manifests and diff, then run:
 
 ~~~shell
 argocd app manifests hook-limit-lab --app-namespace argocd
@@ -190,27 +190,27 @@ kubectl -n hook-limit-lab get configmap release-marker -o yaml
 kubectl -n hook-limit-lab logs job/validation-gate
 ~~~
 
-Baseline cần có:
+Baseline requirements:
 
-- Operation đầy đủ thành công ở revision A.
-- Job validation-gate đã chạy và log marker thành công.
-- ConfigMap sống có release A.
-- Không còn operation đang xử lý.
+- Full operation succeeded at revision A.
+- Job `validation-gate` ran and logged the success marker.
+- Live ConfigMap has `release: A`.
+- No operation is still running.
 
-Đọc UID và thời điểm Job để biết object nào thuộc baseline. Với BeforeHookCreation, operation sau có thể thay Job cùng tên; log đọc sau đó không tự là lịch sử của A.
+Record the Job UID and timestamp so you know which object belongs to the baseline. With `BeforeHookCreation`, a subsequent operation can replace the Job of the same name; reading logs later is not automatically A's history.
 
-Nếu baseline chưa thành công, giải quyết lỗi nguồn/quyền/image trước khi tạo ca bỏ qua hook.
+If the baseline fails, resolve source/permission/image errors before creating the hook-skipping case.
 
-## 10. Tạo revision B có gate thất bại
+## 10. Create Revision B with a Failing Gate
 
-Trong Git, đổi ConfigMap:
+In Git, change the ConfigMap:
 
 ~~~yaml
 data:
   release: B
 ~~~
 
-Đổi command của hook:
+Change the hook command:
 
 ~~~yaml
 command:
@@ -219,31 +219,31 @@ command:
   - echo expected-gate-failure; exit 1
 ~~~
 
-Commit/push thành B, ghi SHA đầy đủ. Giữ nguyên đầu vào trong hai ca so sánh sắp tới.
+Commit/push as B and record the full SHA. Keep inputs unchanged across the next two comparison runs.
 
-PowerShell đặt biến:
+PowerShell variable setup:
 
 ~~~powershell
 $revisionB = 'YOUR_FULL_COMMIT_B'
 
 if ($revisionB -eq 'YOUR_FULL_COMMIT_B') {
-    throw 'Hay thay bang commit B day du cua repository lab'
+    throw 'Please replace with the full commit B SHA of the lab repository'
 }
 ~~~
 
-Không chạy một commit khác giữa ca full sync và selective sync rồi so kết quả như cùng đầu vào. Nếu Application nhiều nguồn, phải cố định cả bộ revision; bài cơ bản dùng một nguồn Git để dễ chứng minh.
+Do not push another commit between the full sync and selective sync runs and compare results as if they shared the same input. For multi-source Applications, pin the whole revision set; the basic exercise uses one Git source for clarity.
 
-## 11. Full sync B bị chặn bởi PreSync
+## 11. Full Sync of B Is Blocked by PreSync
 
-Chạy operation đầy đủ:
+Run the full operation:
 
 ~~~powershell
 argocd app sync hook-limit-lab --app-namespace argocd --revision $revisionB --prune=false --dry-run=false
 $fullSyncExitCode = $LASTEXITCODE
-Write-Output "Ma full sync: $fullSyncExitCode"
+Write-Output "Full sync exit code: $fullSyncExitCode"
 ~~~
 
-Đọc kết quả:
+Inspect results:
 
 ~~~shell
 argocd app get hook-limit-lab --app-namespace argocd --show-operation -o yaml
@@ -251,34 +251,34 @@ kubectl -n hook-limit-lab logs job/validation-gate
 kubectl -n hook-limit-lab get configmap release-marker -o yaml
 ~~~
 
-Kỳ vọng hook B thất bại và ConfigMap vẫn A vì phần Sync của operation ấy chưa đi qua gate.
+Expect hook B to fail and the ConfigMap to remain A because that operation's Sync stage never passed the gate.
 
-Lưu UID hook lỗi:
+Save the failed hook UID:
 
 ~~~powershell
 $blockedHookUid = kubectl -n hook-limit-lab get job validation-gate -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc hook cua ca full sync that bai'
+    throw 'Failed to read hook from the failed full sync run'
 }
 ~~~
 
-Kiểm tra operation đích đã kết thúc trước khi gửi ca kế tiếp. Không chỉ đóng terminal hoặc chờ CLI timeout rồi giả định operation đã xong.
+Confirm the target operation finished before sending the next run. Do not merely close the terminal or hit a CLI timeout and assume the operation ended.
 
-Nếu ConfigMap đã B, kiểm tra có sync/auto-sync khác, sửa live hoặc trước đó đã từng triển khai B không. Bài cần baseline và dòng thời gian rõ.
+If the ConfigMap already became B, check whether another sync/auto-sync, live edit, or earlier deployment of B occurred. The exercise requires a clean baseline and timeline.
 
-## 12. Selective sync chỉ ConfigMap ở cùng B
+## 12. Selective Sync of Only the ConfigMap at the Same Revision B
 
-Trong namespace lab đã được xác định, chạy:
+In the defined lab namespace, run:
 
 ~~~powershell
 argocd app sync hook-limit-lab --app-namespace argocd --revision $revisionB --resource :ConfigMap:hook-limit-lab/release-marker --prune=false --dry-run=false
 $partialSyncExitCode = $LASTEXITCODE
-Write-Output "Ma selective sync: $partialSyncExitCode"
+Write-Output "Selective sync exit code: $partialSyncExitCode"
 ~~~
 
-Đây là hành động cố ý chứng minh giới hạn, không phải cách sửa gate lỗi cho một phát hành thật.
+This is an intentional action to prove the limitation, not a way to fix a failing gate for a real release.
 
-Đọc:
+Read:
 
 ~~~shell
 kubectl -n hook-limit-lab get configmap release-marker -o yaml
@@ -286,59 +286,59 @@ kubectl -n hook-limit-lab get job validation-gate -o yaml
 argocd app get hook-limit-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-So UID:
+Compare UIDs:
 
 ~~~powershell
 $hookUidAfterPartial = kubectl -n hook-limit-lab get job validation-gate -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc hook sau selective sync'
+    throw 'Failed to read hook after selective sync'
 }
 
-Write-Output "UID hook ca full: $blockedHookUid"
-Write-Output "UID sau selective: $hookUidAfterPartial"
+Write-Output "Full-sync hook UID:     $blockedHookUid"
+Write-Output "After-selective UID:    $hookUidAfterPartial"
 ~~~
 
-Kỳ vọng ConfigMap được đưa tới B trong khi hook lỗi vẫn là object cũ, không có lần PreSync mới của operation chọn resource.
+Expect the ConfigMap to advance to B while the failed hook remains the exact old object, with no new PreSync run from the resource-filtered operation.
 
-UID không đổi là một phần bằng chứng trong ca này, cần đối chiếu thêm resource results, timestamp và log. Nếu một hệ thống khác cleanup/recreate Job đồng thời, không thể dùng riêng UID để suy ra toàn bộ diễn biến.
+An unchanged UID is part of the evidence here, to be cross-checked with resource results, timestamps, and logs. If another system cleaned up/recreated the Job concurrently, UID alone cannot prove the entire sequence.
 
-## 13. Diễn giải kết quả và lịch sử
+## 13. Interpreting Results and History
 
-Bảng kết quả mong đợi của lab:
+Expected lab results table:
 
-| Operation | Revision | Hook PreSync | ConfigMap |
+| Operation | Revision | PreSync hook | ConfigMap |
 | --- | --- | --- | --- |
-| Baseline đầy đủ | A | Thành công | A |
-| Full sync | B | Thất bại | Vẫn A |
-| Selective ConfigMap | B | Không có lượt hook mới | B |
+| Full baseline | A | Succeeded | A |
+| Full sync | B | Failed | Still A |
+| Selective ConfigMap | B | No new hook run | B |
 
-Kết luận là thao tác chọn resource có thể đưa một phần desired state vào cluster mà không thực hiện gate của luồng đầy đủ.
+The takeaway is that selecting resources can push part of desired state into the cluster without executing the full flow's gates.
 
-Không kết luận Application đã hoàn thành quy trình phát hành B chỉ vì ConfigMap là B hoặc sync status có vẻ đã khớp phần resource thường. Hook lỗi trước đó vẫn là sự kiện cần giải thích và điều kiện kiểm tra chưa được đáp ứng.
+Do not conclude the Application completed the B release process merely because the ConfigMap shows B or sync status appears to match regular resources. The earlier failed hook remains an event to explain, and check criteria were not satisfied.
 
-Có thể đọc history để quan sát khác biệt:
+You can inspect history to see the difference:
 
 ~~~shell
 argocd app history hook-limit-lab --app-namespace argocd
 ~~~
 
-Không yêu cầu selective sync xuất hiện như một revision triển khai đầy đủ có thể rollback. Giữ bản ghi riêng về resource, revision và thời điểm thao tác một phần.
+Do not expect selective sync to appear as a full deployment revision eligible for rollback. Keep separate records of the resource, revision, and timestamp of partial operations.
 
-Nếu cần khôi phục A, kiểm tra trạng thái hiện tại và chọn desired state tại nguồn. Một thao tác rollback khác không tự undo tác vụ ngoài đã chạy, và history không tạo một snapshot nguyên tử cho mọi object.
+If you need to restore A, inspect live state and pick the desired state at source. Another rollback action does not automatically undo external jobs already run, and history does not form an atomic snapshot of every object.
 
-## 14. Đưa lab về luồng đầy đủ
+## 14. Returning the Lab to the Full Workflow
 
-Sửa hook tại nguồn trở lại lệnh thành công trong một revision mới có chủ đích. Quyết định ConfigMap nên giữ B hay quay A, rồi xem manifest/diff.
+Fix the hook in source back to a succeeding command in a deliberate new revision. Decide whether the ConfigMap should stay at B or return to A, then inspect manifests/diff.
 
-Sync toàn Application, đọc operation cùng hook mới và trạng thái sống. Không dùng selective sync lặp lại để tuyên bố gate đã được sửa nếu nó vẫn chưa được chạy.
+Sync the full Application, inspect the operation along with the new hook and live state. Do not repeat selective sync to claim the gate was fixed if it still has not run.
 
-Trước khi dọn Job, giữ log của ca thất bại nếu cần cho báo cáo học tập. Named hook BeforeHookCreation có thể xóa nó khi operation mới tạo lượt hook kế tiếp.
+Before cleaning up the Job, preserve logs of the failed run if needed for study reports. A named hook with `BeforeHookCreation` can delete it when a new operation creates the next hook run.
 
-Sản phẩm của phần lab gồm bảng kết quả, UID hook, revision và phạm vi hai operation B. Những dữ liệu này giúp người xem hiểu hạn chế mà không cần thực hiện một migration thật để chứng minh.
+Lab deliverables include the results table, hook UIDs, revisions, and scopes of both B operations. These facts demonstrate the limitation without needing a real migration to prove it.
 
-## 15. Wave không có trục thứ tự toàn cục giữa Application
+## 15. Waves Have No Global Ordering Axis Across Applications
 
-Giả sử:
+Suppose:
 
 ~~~text
 database-dev:
@@ -348,28 +348,28 @@ api-dev:
   Deployment, Sync wave 10
 ~~~
 
-Hai Application có operation riêng. Wave -10 trong database-dev không tự bắt api-dev chờ. Nếu api-dev được sync trước hoặc auto-sync nhìn thấy nguồn mới sớm hơn, Deployment có thể được áp dụng mà không chờ migration.
+Both Applications have separate operations. Wave -10 in `database-dev` does not automatically make `api-dev` wait. If `api-dev` is synced first or auto-sync sees new source earlier, the Deployment can be applied without waiting for the migration.
 
-Tên phase cũng không tạo quan hệ xuyên app:
+Phase names do not create cross-app relationships either:
 
 ~~~text
-PreSync của api-dev
+PreSync of api-dev
 ~~~
 
-không có nghĩa “chạy trước mọi Sync ở database-dev”. Nó chỉ có ý nghĩa trong operation phù hợp của api-dev.
+does not mean "run before every Sync in `database-dev`." It has meaning only inside the corresponding operation of `api-dev`.
 
-Cần phân biệt thứ tự bên trong mỗi kế hoạch với cơ chế điều phối giữa các kế hoạch. Kubernetes và Argo CD không tự suy ra quan hệ nghiệp vụ từ hai tên Application hoặc cùng label release.
+Distinguish ordering within each plan from orchestration between plans. Kubernetes and Argo CD do not infer business relationships from two Application names or a shared `release` label.
 
-## 16. Thí nghiệm nhỏ với hai Application độc lập
+## 16. Mini Experiment with Two Independent Applications
 
-Có thể mở rộng bằng hai Application lab độc lập, không có cha và không dùng Progressive Syncs:
+You can extend this with two independent lab Applications, with no parent and no Progressive Syncs:
 
-| Application | Nội dung | Wave minh họa |
+| Application | Contents | Illustrative wave |
 | --- | --- | --- |
-| provider-lab | PreSync Job cố ý exit 1; một ConfigMap thường | ConfigMap wave -10 |
-| consumer-lab | Một ConfigMap marker độc lập | ConfigMap wave 100 |
+| `provider-lab` | PreSync Job intentionally doing `exit 1`; one regular ConfigMap | ConfigMap wave -10 |
+| `consumer-lab` | One independent marker ConfigMap | ConfigMap wave 100 |
 
-Mỗi Application dùng path và namespace lab riêng. Có thể dùng mẫu Job thất bại của phần trước, thay tên/namespace đúng nguồn. consumer-lab chỉ cần ConfigMap:
+Each Application uses its own lab path and namespace. You can reuse the failing Job template from earlier, updating name/namespace in source. `consumer-lab` only needs a ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -383,171 +383,171 @@ data:
   result: applied-independently
 ~~~
 
-Tạo namespace trước và cấu hình hai Application thủ công. Sync provider-lab, xác nhận PreSync thất bại và operation kết thúc. Sau đó sync consumer-lab đầy đủ:
+Create namespaces beforehand and configure both Applications for manual sync. Sync `provider-lab`, confirm PreSync fails, and wait for the operation to finish. Then run a full sync of `consumer-lab`:
 
 ~~~shell
 argocd app sync consumer-lab --app-namespace argocd --prune=false --dry-run=false
 kubectl -n consumer-lab get configmap independent-marker -o yaml
 ~~~
 
-Kỳ vọng consumer-lab có thể áp dụng marker dù provider-lab chưa hoàn tất. Wave 100 không tạo việc chờ wave -10 của app khác.
+Expect `consumer-lab` to apply its marker even though `provider-lab` has not succeeded. Wave 100 does not wait on wave -10 of another app.
 
-Ca này chỉ chứng minh các operation không có ràng buộc toàn cục mặc định. ConfigMap consumer không thực sự sử dụng một dịch vụ provider, nên kết quả không chứng minh ứng dụng phụ thuộc sẽ hoạt động khi provider lỗi.
+This case only proves operations have no default global constraint. The consumer ConfigMap does not actually consume a provider service, so the outcome does not prove a dependent app would work when its provider fails.
 
-## 17. App-of-apps thêm một tầng quản lý
+## 17. App-of-Apps Adds Another Management Layer
 
-Trong app-of-apps, cha quản lý các object Application con:
+In app-of-apps, a parent manages child Application objects:
 
 ~~~text
-Application cha
+Parent Application
   |
   +-- Application database-dev
   |       |
-  |       +-- resource database và migration
+  |       +-- database and migration resources
   |
   +-- Application api-dev
           |
-          +-- resource API
+          +-- API resources
 ~~~
 
-Wave đặt trên Application con trong nguồn của cha sắp thứ tự task của operation cha. Khi cha apply object Application, controller khác tiếp tục đối soát workload của con.
+Waves placed on child Applications in the parent's source order the tasks of the parent's operation. Once the parent applies an Application object, another controller loop reconciles the child's workloads.
 
-Vì thế, phải biết cha đang chờ điều gì:
+Therefore, you must know what the parent is waiting on:
 
-- Object Application con được tạo/cập nhật?
-- Status health của con đã được phản ánh và đánh giá?
-- Con đã Synced tới đúng revision hay vẫn Healthy ở bản trước?
-- Operation con đã kết thúc thành công?
-- Điều kiện nghiệp vụ của dependency đã được xác nhận?
+- Child Application object created/updated?
+- Child's health status reflected and assessed?
+- Child already Synced to the target revision, or still Healthy on the previous version?
+- Child operation completed successfully?
+- Business readiness of the dependency confirmed?
 
-Tạo được object Application không tự chứng minh resource con hoàn tất. Một Application con có thể còn render lỗi hoặc vẫn đang chờ operator.
+Creating an Application object does not by itself prove child resources finished. A child Application may still be failing rendering or waiting on an operator.
 
-Không chỉ thêm wave vào YAML Application con rồi coi toàn bộ cây là một transaction.
+Do not merely add waves to child Application YAML and treat the entire tree as one transaction.
 
-## 18. Health của Application con cần được thiết kế
+## 18. Child Application Health Must Be Designed
 
-Tài liệu Argo CD nêu rằng health assessment mặc định cho resource `argoproj.io/Application` đã được loại bỏ từ một thế hệ trước và có hướng dẫn bổ sung lại khi dùng app-of-apps để điều phối bằng wave.
+Argo CD documentation notes that built-in default health assessment for `argoproj.io/Application` resources was removed in an earlier release and provides guidance for restoring it when using app-of-apps to coordinate via waves.
 
-Nếu cha cần chờ con, xác nhận health check cho resource Application hiện có trong bản cài đặt hay không và nó diễn giải những trường nào. [Resource Health: Argo CD App](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app)
+If a parent needs to wait for children, verify whether an Application resource health check exists in your installation and which fields it interprets. [Resource Health: Argo CD App](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app)
 
-Một script chỉ phản ánh `status.health` của con có giới hạn: health Healthy chưa tự chứng minh con đã đồng bộ tới revision cha vừa yêu cầu. Trong khoảng status chưa kịp cập nhật, con có thể vẫn báo Healthy của cấu hình cũ.
+A script reflecting only the child's `status.health` has limits: `Healthy` health does not by itself prove the child synced to the revision the parent just requested. During the window before status refreshes, the child may still report `Healthy` for the old config.
 
-Kế hoạch chờ cần có yêu cầu freshness, sync status, operation hoặc revision phù hợp với quy trình thực tế. Không đặt mọi trường hợp thiếu status thành Healthy chỉ để cha chuyển wave.
+Wait plans need freshness, sync status, operation, or revision checks suited to the actual workflow. Do not mark missing status as `Healthy` just to let the parent advance waves.
 
-Đánh giá health cũng không tự duyệt đệ quy mọi Pod trong cây. Controller con và phép health assessment phải công bố, diễn giải đúng bằng chứng cần chờ.
+Nor does health evaluation recursively walk every Pod in the tree. Child controllers and health assessments must publish and interpret the right evidence to wait on.
 
-## 19. Auto-sync của con là một luồng riêng
+## 19. Child Auto-Sync Is a Separate Loop
 
-Ngay cả khi cha có wave và health check, Application con đã tồn tại với auto-sync bật có thể tiếp tục quan sát nguồn của chính nó.
+Even when a parent uses waves and health checks, an existing child Application with auto-sync enabled can keep watching its own source.
 
-Ví dụ:
+Example:
 
 ~~~text
-Cha chưa đi tới wave cập nhật api-dev
-Nhưng api-dev đang theo dõi main và auto-sync bật
-main có commit mới
-api-dev có thể tự khởi động operation theo chính sách riêng
+Parent has not reached the wave to update api-dev yet
+Yet api-dev tracks main with auto-sync enabled
+main receives a new commit
+api-dev can start its own operation under its own policy
 ~~~
 
-Wave của cha không khóa branch con và không tự vô hiệu hóa auto-sync của con.
+Parent waves do not lock child branches and do not automatically disable child auto-sync.
 
-Muốn điều phối một đợt phát hành, cần giữ bộ revision và nguồn quản lý policy nhất quán. Nếu cần tạm dừng, sửa đúng ApplicationSet/template/nguồn cha sở hữu policy, không chỉ tắt ở một màn hình rồi để controller ghi lại.
+To coordinate a release, keep revision sets and policy sources consistent. To pause rollouts, edit the ApplicationSet/template/parent owning that policy rather than toggling a setting in one UI screen only for the controller to overwrite it.
 
-Các thay đổi ở app cha, generator và workload repo cần được xem như những đầu vào riêng. Một trạng thái Healthy ở thời điểm trước không bảo đảm dependency sẽ không thay đổi ngay sau khi bước kế tiếp bắt đầu.
+Changes in the parent app, generators, and workload repos must be treated as separate inputs. A prior `Healthy` status does not guarantee the dependency will not change right after the next step starts.
 
-## 20. Chọn cách biểu diễn phụ thuộc
+## 20. Choosing How to Express Dependencies
 
-Một số hướng thiết kế:
+Design approaches:
 
-| Đặc điểm quan hệ | Cách xem xét |
+| Relationship characteristic | Approach to consider |
 | --- | --- |
-| Resource có vòng đời phát hành chung, phạm vi phù hợp | Cùng Application với phase/wave và health rõ |
-| Dependency do operator quản lý | Status/condition cùng health assessment cho resource điều khiển |
-| Nhiều Application cần thứ tự phát hành | Bộ điều phối có kiểm tra revision và kết quả từng app |
-| Nhóm ApplicationSet cần cập nhật theo nhóm | Cơ chế Progressive Syncs nếu phiên bản và cấu hình phù hợp |
-| Dependency là dịch vụ ngoài | Kiểm tra hợp đồng readiness/tác vụ riêng, không chỉ object tồn tại |
-| Nhiều phiên bản cùng phục vụ | Thiết kế tương thích và rollout giảm liên kết thời điểm |
+| Resources sharing a release lifecycle and fitting scope | Same Application with clear phases/waves and health |
+| Operator-managed dependency | Status/conditions plus health assessment on the controlling resource |
+| Multiple Applications needing release order | Orchestrator checking revisions and per-app results |
+| Group of ApplicationSet apps updating in cohorts | Progressive Syncs if version and configuration fit |
+| Dependency is an external service | Explicit readiness/task contract checks, not mere object presence |
+| Multiple versions serving concurrently | Compatibility design and rollouts reducing timing coupling |
 
-Không gom mọi hệ thống vào một Application chỉ để có wave. Phạm vi quyền, ownership, đội vận hành và tốc độ thay đổi cũng cần phù hợp.
+Do not cram unrelated systems into a single Application just to use waves. Permission scopes, ownership, operations teams, and rates of change must also fit.
 
-Ngược lại, nếu tách một migration khỏi ứng dụng nhưng không có cơ chế kết nối trạng thái, cần thừa nhận phụ thuộc còn nằm ngoài luồng triển khai hiện tại.
+Conversely, if you split a migration out from an application without connecting their states, acknowledge that the dependency sits outside the current deployment flow.
 
-Định nghĩa điều kiện bằng kết quả quan sát được, chẳng hạn “schema version 12 đã commit và API B kiểm tra tương thích thành công”, thay vì “đợi app database xanh một lần”.
+Define conditions using observable outcomes, such as "schema version 12 committed and API B passed compatibility check," rather than "wait for the database app to turn green once."
 
-## 21. Điều phối ngoài bằng sync và wait cần kiểm tra revision
+## 21. External Orchestration with Sync and Wait Must Verify Revision
 
-Một quy trình theo bước có thể là:
+A stepped workflow can look like:
 
 ~~~text
-Chọn bộ revision của đợt phát hành
+Select release revision set
         |
         v
-Sync Application dependency
+Sync dependency Application
         |
         v
-Kiểm tra phase operation, revision và điều kiện dependency
+Verify operation phase, revision, and dependency conditions
         |
         v
-Sync Application consumer
+Sync consumer Application
         |
         v
-Kiểm tra phase, revision, health và smoke test
+Verify phase, revision, health, and smoke test
 ~~~
 
-Nếu dùng CLI, luôn kiểm tra mã thoát ngay sau mỗi thao tác. Dừng chuỗi khi dependency chưa đạt, không để một lệnh đọc sau đó ghi đè mã lỗi.
+When using the CLI, check the exit code immediately after every command. Stop the chain if the dependency fails; do not let a subsequent read command overwrite the non-zero exit code.
 
-`argocd app wait --health` chỉ chờ health theo điều kiện đã chọn. Nó không có nghĩa “chờ commit mà CI vừa tạo”. Nếu app đang Healthy ở revision cũ, bước chờ chạy sai thời điểm có thể hoàn tất mà chưa xác nhận đợt mới.
+`argocd app wait --health` only waits for health under the selected flags. It does not mean "wait for the commit CI just pushed." If the app is already `Healthy` at an old revision, a poorly timed wait can return without verifying the new release.
 
-Đối chiếu thêm operationState, syncResult revision/bộ revisions, dry-run và thời gian của operation phù hợp. Khi nhiều pipeline cùng sửa một Application, cần điều phối cạnh tranh; một chuỗi lệnh tuần tự trong một job không khóa các actor khác.
+Also cross-check `operationState`, `syncResult` revision/revisions, dry-run, and timestamps of the matching operation. When multiple pipelines touch one Application, coordinate concurrency; a sequential command list in one job does not lock other actors.
 
-Quy trình này vẫn không tạo transaction nguyên tử giữa các app. Nếu consumer thất bại sau khi dependency đã đổi dữ liệu, cần phương án tiếp tục/khôi phục theo hợp đồng tương thích, không mặc định rollback đồng loạt.
+This workflow still does not create an atomic transaction across apps. If the consumer fails after the dependency changed data, use fix-forward or recovery paths under compatibility contracts instead of assuming blanket rollback.
 
-## 22. Progressive Syncs là cơ chế riêng, không phải wave toàn cục
+## 22. Progressive Syncs Is a Dedicated Mechanism, Not Global Waves
 
-ApplicationSet có cơ chế Progressive Syncs/RollingSync ở các phiên bản và cấu hình hỗ trợ. Nó nhóm Application theo label, kiểm soát số lượng cập nhật và điều kiện chuyển nhóm.
+ApplicationSet provides Progressive Syncs/RollingSync in supported versions and configurations. It groups Applications by label, controlling update concurrency and group-transition conditions.
 
-Đây là một cơ chế điều phối riêng cần được bật, cấu hình và kiểm thử; không xuất hiện chỉ vì resource con có annotation sync-wave. Tài liệu cũng mô tả ảnh hưởng của RollingSync tới auto-sync của Application sinh ra, nên cần đọc toàn bộ semantics trước khi chọn. [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/)
+This is a dedicated orchestration feature that must be enabled, configured, and tested; it does not appear merely because child resources carry `sync-wave` annotations. Documentation also describes how RollingSync interacts with auto-sync on generated Applications, so read full semantics before adopting it. [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/)
 
-Khi đánh giá, hỏi:
+When evaluating, ask:
 
-- Những Application nào được chọn vào mỗi bước?
-- Application không khớp selector được xử lý thế nào?
-- Điều kiện Healthy có đủ cho hợp đồng dependency không?
-- Revision và policy nào đang được điều phối?
-- Manual sync hoặc một actor ngoài luồng có thể làm gì?
-- Khi dừng giữa nhóm, trạng thái còn lại được ghi nhận thế nào?
+- Which Applications are selected into each step?
+- How are Applications not matching any selector handled?
+- Are `Healthy` conditions sufficient for the dependency contract?
+- Which revisions and policies are being orchestrated?
+- What can a manual sync or out-of-band actor do?
+- When pausing mid-rollout, how is partial state recorded?
 
-Không xem một strategy cập nhật theo nhóm như bộ giải mọi phụ thuộc nghiệp vụ. Nó chỉ hữu ích khi tín hiệu và phạm vi quản lý tương thích với yêu cầu phát hành.
+Do not treat a cohort-update strategy as a solver for all business dependencies. It only helps when signals and management scope align with release requirements.
 
-## 23. Những lỗi thiết kế cần nhận ra
+## 23. Design Pitfalls to Recognize
 
-| Suy luận | Vấn đề |
+| Assumption | Problem |
 | --- | --- |
-| PreSync là kiểm tra không ai có thể bỏ qua | Selective sync và những đường thao tác khác có semantics riêng |
-| Chọn ít resource luôn an toàn hơn | Có thể bỏ đầu vào hoặc kiểm tra bắt buộc |
-| Job cùng tên tồn tại nên hook vừa chạy | Có thể là object của operation trước |
-| Hai app có wave -1 và 1 nên có thứ tự | Wave thuộc các operation độc lập |
-| Cha Synced nghĩa con đã phát hành xong | Có thể cha chỉ áp dụng spec Application |
-| Con Healthy nghĩa đúng revision mới | Health có thể chưa gắn với revision đích |
-| Tắt auto-sync cha ngăn con triển khai | Policy và nguồn con vẫn có thể hoạt động |
-| ApplyOutOfSyncOnly luôn như selective sync | Cần phân biệt theo tài liệu/phiên bản |
-| Dependency sync xong nên rollback consumer sẽ hoàn tác tất cả | Thay đổi dữ liệu và tài nguyên khác có vòng đời riêng |
-| Thêm wave rất âm sẽ giải quyết phụ thuộc ngoài | Không tạo thêm cơ chế chờ hoặc tín hiệu chưa có |
+| PreSync is an unbypassable check | Selective sync and other action paths have different semantics |
+| Selecting fewer resources is always safer | Can skip required inputs or mandatory checks |
+| A Job of the same name exists, so the hook just ran | May be the object from a previous operation |
+| Two apps have wave -1 and 1, so they are ordered | Waves belong to independent operations |
+| Parent Synced means child finished releasing | Parent may only have applied the Application spec |
+| Child Healthy means the new revision is active | Health may not yet reflect the target revision |
+| Disabling parent auto-sync stops child deployments | Child policy and source can still trigger |
+| `ApplyOutOfSyncOnly` always behaves like selective sync | Must distinguish per documentation/version |
+| Dependency synced, so rolling back consumer undoes all | Data changes and other resources have separate lifecycles |
+| Adding very negative waves fixes external dependencies | Does not create missing wait mechanics or signals |
 
-Một sơ đồ phụ thuộc tốt ghi cả resource, controller và điều kiện chuyển tiếp. Nếu một mũi tên chỉ mang nghĩa “hy vọng bước trước đã xong”, workflow chưa có đủ bằng chứng.
+A solid dependency diagram records resources, controllers, and transition conditions. If an arrow merely means "hope the earlier step finished," the workflow lacks sufficient evidence.
 
-## 24. Tiêu chí hoàn thành
+## 24. Completion Criteria
 
-Sau bài học, cần có:
+After this lesson, you should have:
 
-- Bảng so sánh full sync, selective sync và ApplyOutOfSyncOnly.
-- Kết quả lab cùng revision B: full sync bị PreSync chặn, selective ConfigMap có hành vi khác.
-- Bằng chứng hook của đúng operation bằng UID, thời gian và resource result.
-- Mô tả giới hạn lịch sử/rollback của selective sync.
-- Một sơ đồ phụ thuộc ít nhất hai Application và bên thực sự điều phối.
-- Điều kiện readiness/freshness được chọn cho dependency.
-- Kế hoạch đưa nguồn lab về trạng thái nhất quán sau phép thử.
+- A comparison table of full sync, selective sync, and `ApplyOutOfSyncOnly`.
+- Lab results on the same revision B: full sync blocked by PreSync, selective ConfigMap behaving differently.
+- Hook evidence for the exact operation via UID, timestamp, and resource result.
+- A description of history/rollback limits for selective sync.
+- A dependency diagram with at least two Applications and the party truly orchestrating them.
+- Readiness/freshness conditions chosen for the dependency.
+- A plan to return the lab source to a consistent state after experiments.
 
-Tự kiểm tra: “Nếu người vận hành chỉ sync Deployment, migration nào được chứng minh đã chạy?”, “Wave này thuộc operation nào?” và “Healthy đang nói về revision nào?”.
+Self-check: "If an operator syncs only the Deployment, which migrations are proven to have run?", "Which operation does this wave belong to?", and "Which revision is `Healthy` talking about?".
 
-Khi các câu trả lời có phạm vi và bằng chứng rõ ràng, bạn có thể dùng hook cho đúng vai trò, chọn thao tác một phần có chủ đích và thiết kế phụ thuộc xuyên Application bằng một cơ chế thật sự điều phối được chúng.
+When those answers have clear scope and evidence, you can use hooks in their proper roles, apply partial syncs deliberately, and design cross-Application dependencies using mechanisms that genuinely orchestrate them.

@@ -1,54 +1,54 @@
-# Đổi URI, giữ alias và di chuyển client có kiểm soát
+# Changing URIs, Maintaining Aliases, and Controlled Client Migration
 
-## 1. Đổi URI không chỉ là đổi tên route
+## 1. Changing a URI Is More Than Renaming a Route
 
-API đang phục vụ đơn hàng qua `GET /api/v1/orders/ord-42` và muốn chuyển sang `GET /orders/ord-42`. Với server, thay route có thể rất dễ; nhưng URI cũ đã hiện diện trong mobile SDK, bookmark, ứng dụng đối tác, cache, webhook và scripts. Xóa ngay có thể tạo 404; redirect sai có thể đổi POST thành GET, mất body/credentials hoặc gây ghi trùng.
+An API currently serves orders at `GET /api/v1/orders/ord-42` and wants to move to `GET /orders/ord-42`. On the server, changing a route looks trivial; however, the old URI lives inside mobile SDKs, bookmarks, partner apps, caches, webhooks, and scripts. Deleting it immediately causes 404s; redirecting incorrectly can turn POST into GET, lose bodies or credentials, or cause duplicate writes.
 
-**Tiến hóa API phải bảo toàn danh tính tài nguyên, HTTP semantics, hợp đồng dữ liệu và quyền truy cập trong lúc di chuyển client.** Ba khái niệm chính:
+**API evolution must preserve resource identity, HTTP semantics, data contracts, and access control throughout client migration.** Three key concepts:
 
-- **Canonical URI:** đường dẫn được ưu tiên cho client mới.
-- **Alias:** URI cũ tiếp tục định vị cùng resource/operation; có thể xử lý trực tiếp hoặc redirect được kiểm chứng.
-- **Controlled migration:** công bố thay đổi, đo client còn dùng đường cũ, nâng SDK theo giai đoạn và chỉ sunset khi rủi ro chấp nhận được.
+- **Canonical URI:** the preferred path for new clients.
+- **Alias:** the legacy URI continuing to locate the same resource/operation; either served directly or redirected safely after verification.
+- **Controlled migration:** announcing the change, measuring clients still using the old path, upgrading SDKs in phases, and sunsetting only when risk is acceptable.
 
-Bài thuộc chương **Tiến hóa API** của `INTEGRATION_API_REST`, vận dụng resource/URI, HTTP methods/status, cache, idempotency, OpenAPI, xác thực/phân quyền và kiểm thử Java/Spring.
+This lesson belongs to the **API Evolution** chapter of `INTEGRATION_API_REST`, applying resources/URIs, HTTP methods/status codes, caching, idempotency, OpenAPI, authentication/authorization, and Java/Spring testing.
 
-**Mục tiêu:** phân biệt alias 200 với 3xx; chọn đúng 301/302/303/307/308; giữ query và liên kết canonical; không lặp side effect khi thay URI; áp dụng Deprecation/Sunset, Spring MVC, contract tests, telemetry và rollback.
+**Objective:** distinguish 200 aliases from 3xx redirects; choose properly among 301/302/303/307/308; preserve query parameters and canonical links; prevent duplicate side effects across URIs; apply Deprecation/Sunset, Spring MVC, contract tests, telemetry, and rollbacks.
 
-## 2. Cần định nghĩa chính xác “cùng một resource”
+## 2. Defining "Same Resource" Precisely
 
-Ví dụ:
+Example:
 
 ```text
-URI cũ: /api/v1/orders/ord-42
-URI mới: /orders/ord-42
-Resource: đơn hàng ord-42 thuộc tenant T
+Old URI: /api/v1/orders/ord-42
+New URI: /orders/ord-42
+Resource: order ord-42 belonging to tenant T
 ```
 
-Hai URI được coi là alias trong bài này nếu cùng định vị **một định danh nghiệp vụ**, không phải hai bản sao dữ liệu. Những điểm cần giữ nhất quán:
+Two URIs count as aliases in this lesson if they locate **one single business identity**, not two data copies. Keep these invariants consistent:
 
-| Thành phần | Yêu cầu khi dùng alias |
+| Component | Requirement when using an alias |
 | --- | --- |
-| Định danh và dữ liệu | Không sao chép thành hai đơn hàng có trạng thái độc lập |
-| HTTP method | GET đọc, POST/PUT/PATCH/DELETE giữ ý nghĩa được công bố |
-| Hợp đồng JSON | Không âm thầm đổi kiểu/required field chỉ vì đổi đường dẫn |
-| Authorization | Cùng owner/tenant và quy tắc phân quyền |
-| Side effect | Cùng service/transaction và cơ chế idempotency |
-| Response | Status, lỗi, ETag, representation và URI kết quả được quy định rõ |
-| Link liên quan | Ưu tiên trả **canonical URI** trong representation mới |
-| Audit | Ghi nhận URI cũ/mới để đo migration, nhưng cùng domain operation |
+| Identity and data | Never duplicate into two orders with independent state |
+| HTTP methods | GET reads; POST/PUT/PATCH/DELETE retain published meaning |
+| JSON contract | Never silently change types or required fields just because the path changed |
+| Authorization | Identical owner/tenant and permission rules |
+| Side effects | Shared service/transaction and idempotency mechanism |
+| Responses | Status, errors, ETag, representation, and result URIs clearly defined |
+| Related links | Prefer returning the **canonical URI** in new representations |
+| Auditing | Record old/new URI to measure migration while executing the same domain operation |
 
-**Đổi URI không đồng nghĩa đổi version của toàn bộ API.** Nếu ngoài URI còn thay mô hình domain hoặc response breaking, cần đánh giá thành một thay đổi hợp đồng riêng, có thể cần version, adapter tương thích hoặc endpoint mới thật sự. Không dùng “alias” để che một thay đổi hành vi khiến client cũ hiểu sai.
+**Changing a URI does not mean changing the entire API version.** If the move also alters domain models or breaks responses, evaluate it as a separate contract change—potentially needing a new version, compatibility adapter, or genuinely distinct endpoint. Never use an "alias" to mask a behavioral change that misleads old clients.
 
-### Hai ví dụ có bản chất khác nhau
+### Two Fundamentally Different Examples
 
-1. `/api/v1/orders/{id} → /orders/{id}`: có thể chỉ chuyển tên đường dẫn với payload/semantics giữ nguyên; alias tương đối dễ.
-2. `/orders/{id} → /fulfillments/{id}`: có thể là **resource khác**, không chỉ rename; nếu danh tính, quyền và vòng đời khác nhau, không nên redirect mù quáng.
+1. `/api/v1/orders/{id} → /orders/{id}`: likely just a path rename with unchanged payloads and semantics; aliasing is relatively straightforward.
+2. `/orders/{id} → /fulfillments/{id}`: likely a **different resource**, not a mere rename; if identity, permissions, and lifecycle differ, do not redirect blindly.
 
-Một **canonical URI** là quy ước thiết kế và khám phá của API. HTTP không bắt buộc mỗi resource chỉ có một URI, nhưng nhiều địa chỉ gây thêm gánh nặng cache, logs, signatures và tài liệu, nên cần thống nhất đầu ra.
+A **canonical URI** is an API design and discovery convention. HTTP does not force every resource to have a single URI, yet multiple addresses burden caches, logs, signatures, and documentation, so outputs should converge on one.
 
-## 3. Alias 200 hay redirect? Hai cách phục vụ URI cũ
+## 3. Direct 200 Alias or Redirect? Two Ways to Serve Legacy URIs
 
-### A. Alias xử lý trực tiếp và trả 200
+### A. Direct Alias Handling Returning 200
 
 ```http
 GET /api/v1/orders/ord-42 HTTP/1.1
@@ -66,13 +66,13 @@ Sunset: Thu, 01 Jul 2027 00:00:00 GMT
 {"id":"ord-42","status":"CONFIRMED"}
 ```
 
-Server nhận URI cũ, gọi **cùng service** như URI mới rồi trả response bình thường. Client cũ không phải hiểu redirect. `Link` với relation `canonical` cung cấp địa chỉ ưu tiên cho client có hỗ trợ relation đó, **không ép** mọi HTTP client tự chuyển sang URI mới.
+The server accepts the old URI, invokes **the exact same service** as the new URI, and returns a normal response. Old clients need not understand redirects. `Link` with relation `canonical` advertises the preferred address to clients supporting that relation without **forcing** every HTTP client to jump automatically.
 
-`Deprecation` và `Sunset` là tín hiệu hỗ trợ kế hoạch chuyển đổi, không phải thứ làm response 200 tự đổi thành redirect. Trong ví dụ, `Deprecation: @1799971200` là thời điểm **15/01/2027 UTC** theo dạng ngày có cấu trúc; `Sunset` dự kiến ngừng hỗ trợ vào **01/07/2027 UTC**. Đây là **mốc giả định của bài học**, không phải chính sách của hệ thống nào.
+`Deprecation` and `Sunset` support the transition plan—they do not turn a 200 response into a redirect. In the example, `Deprecation: @1799971200` represents **January 15, 2027 UTC** as a Structured Field Date; `Sunset` marks planned end-of-support on **July 1, 2027 UTC**. These are **illustrative lesson dates**, not any real system's policy.
 
-**Ưu điểm:** tương thích tốt với SDK/crawler/client cũ, tránh đổi method hoặc mất token do redirect; rollback dễ. **Nhược điểm:** hai route cùng tồn tại, nguy cơ giữ mã nghiệp vụ tách đôi, nhiều cache keys, telemetry phân tán và chi phí duy trì lâu dài.
+**Pros:** highly compatible with old SDKs/crawlers/clients, avoids method changes or token loss on redirects; easy rollback. **Cons:** two routes coexist, risk of diverging business logic, extra cache keys, fragmented telemetry, and long-term maintenance overhead.
 
-### B. Redirect từ URI cũ đến canonical URI
+### B. Redirect from Old URI to Canonical URI
 
 ```http
 GET /api/v1/orders/ord-42 HTTP/1.1
@@ -83,88 +83,88 @@ Location: /orders/ord-42
 Cache-Control: no-store
 ```
 
-Client hiểu redirect sẽ gửi request tiếp theo đến `/orders/ord-42`. Với `307`, method không được đổi khi tự động redirect; với GET, việc này đơn giản. Tuy nhiên **không phải mọi client đều tự follow redirect**. SDK có thể trả nguyên status 307 cho caller, mobile HTTP stack có giới hạn redirects, hoặc gateway tự chặn.
+Redirect-capable clients follow up with a request to `/orders/ord-42`. With `307`, the method cannot change on automatic redirect; for GET this is simple. Still, **not every client automatically follows redirects**. An SDK might return raw status 307 to callers, mobile HTTP stacks enforce redirect limits, or gateways block them.
 
-**Ưu điểm:** server tập trung xử lý ở một URI, client có thể chuyển tới địa chỉ mới tự động. **Nhược điểm:** thêm round-trip, phụ thuộc client, cơ chế forward headers/body, cookie/CORS và caching của redirect. Với request ghi, những rủi ro này lớn hơn nhiều.
+**Pros:** server centralizes handling at one URI; clients can migrate automatically. **Cons:** adds a round-trip, depends on client behavior, header/body forwarding, cookies/CORS, and redirect caching. For write requests, these risks are far higher.
 
-### So sánh
+### Comparison
 
-| Đặc điểm | Alias trực tiếp 200 | Redirect 307/308 |
+| Aspect | Direct 200 alias | 307/308 redirect |
 | --- | --- | --- |
-| Client không follow 3xx | Vẫn hoạt động | Có thể thất bại |
-| POST có body | Dễ kiểm soát qua cùng service | Phụ thuộc redirect support, xác thực, replay body |
-| Độ trễ | Không thêm vòng HTTP | Thêm một round-trip nếu không cache redirect |
-| Thu thập lượt gọi URI cũ | Đếm ở alias | Đếm redirect, nhưng cache 308 có thể che mất lượt gọi sau |
-| Rollback | Đổi routing tương đối dễ | Redirect permanent có thể bị cache dai |
-| Cache representation | Có thể tạo hai keys | Redirect và target có chính sách cache riêng |
-| Bảo mật | Phải kiểm tra quyền trên alias | Phải kiểm tra quyền ở đích và kiểm soát Location |
+| Clients that do not follow 3xx | Keep working | May fail |
+| POST with body | Easy to control via shared service | Depends on redirect support, auth, and body replay |
+| Latency | No extra HTTP hop | Adds a round-trip unless redirect is cached |
+| Measuring legacy URI calls | Count directly at alias | Count redirects, though cached 308s can hide later calls |
+| Rollback | Routing change is relatively easy | Permanent redirects may stay cached |
+| Representation caching | Can create two cache keys | Redirect and target have separate cache policies |
+| Security | Must check permissions on alias | Must check permissions at target and validate `Location` |
 
-**Khuyến nghị thực hành:** trong giai đoạn chuyển tiếp ban đầu, ưu tiên **alias xử lý trực tiếp** cho những SDK chưa rõ mức hỗ trợ redirect và cho các thao tác ghi. Sau khi quan sát client thực tế, có thể cân nhắc redirect cho GET/HEAD nếu mang lại lợi ích rõ ràng.
+**Practical recommendation:** during initial transition, favor **direct alias handling** for SDKs with unverified redirect behavior and for all write operations. After observing live clients, consider redirects for GET/HEAD where they provide clear value.
 
-## 4. Chọn đúng mã redirect theo HTTP method
+## 4. Choosing the Right Redirect Status by HTTP Method
 
-Không thể đổi mọi URL bằng một status duy nhất mà bỏ qua semantics:
+You cannot change every URL with a single status while ignoring HTTP semantics:
 
-| Status | Tính chất | Khi client tự follow |
+| Status | Meaning | When clients auto-follow |
 | --- | --- | --- |
-| **301 Moved Permanently** | Địa chỉ mới lâu dài | Một số user agent có thể đổi POST thành GET theo tương thích lịch sử; không chọn nếu cần bảo toàn body/method |
-| **302 Found** | Chuyển hướng tạm thời | Tương tự 301: một số client có thể đổi POST thành GET |
-| **303 See Other** | Chỉ tới một tài nguyên khác để **xem bằng GET** (trừ xử lý HEAD) | Phù hợp mô hình POST thành công rồi chuyển tới kết quả; **không** dùng để chuyển tiếp nguyên thao tác ghi |
-| **307 Temporary Redirect** | Chuyển tạm thời | Không đổi method khi tự follow; phải giữ ngữ nghĩa body |
-| **308 Permanent Redirect** | Chuyển lâu dài | Không đổi method khi tự follow; nguy cơ cache/bám lâu nếu rollback |
+| **301 Moved Permanently** | Permanent new address | Some user agents rewrite POST to GET for historical compatibility; avoid when method/body must stay intact |
+| **302 Found** | Temporary redirect | Like 301: some clients may rewrite POST to GET |
+| **303 See Other** | Points to another resource **to retrieve via GET** (except HEAD) | Fits POST-success redirecting to a result resource; **never** use to forward a write operation itself |
+| **307 Temporary Redirect** | Temporary redirect | Method stays unchanged when followed; preserves body semantics |
+| **308 Permanent Redirect** | Permanent redirect | Method stays unchanged when followed; sticky caching risk on rollback |
 
-Ví dụ khi muốn di chuyển **POST**:
+Example when migrating a **POST**:
 
 ```http
 POST /api/v1/orders/ord-42/cancellation-requests HTTP/1.1
 Content-Type: application/json
 Idempotency-Key: "cancel-ord-42-8f6"
 
-{"reason":"Đổi ý"}
+{"reason":"Changed mind"}
 ```
 
-Nếu server dùng 301/302, client có thể chuyển sang `GET /orders/ord-42/cancellation-requests`, khiến thao tác **không được thực hiện** hoặc trả sai kết quả. 307/308 bảo toàn method nhưng **không giải quyết** việc client có phát lại được body streaming, có giữ credentials và idempotency key hay không.
+If the server responds with 301/302, a client may switch to `GET /orders/ord-42/cancellation-requests`, causing the mutation **not to execute** or returning wrong results. 307/308 preserve the method yet **do not guarantee** clients can replay streaming bodies, preserve credentials, or retain idempotency keys.
 
-**Vì vậy, với write endpoints, giữ alias được xử lý nội bộ thường an toàn hơn** so với đặt cược vào hành vi redirect của toàn bộ client. Nếu bắt buộc dùng 307/308 cho thao tác ghi, hãy kiểm thử từng client/gateway thật trước khi áp dụng.
+**Therefore, for write endpoints, keeping an internally handled alias is usually safer** than betting on redirect behavior across every client. If 307/308 is mandatory for writes, test every real client and gateway beforehand.
 
-### 303 khác redirect khi đổi URI
+### 303 Differs from URI-Migration Redirects
 
-Một POST tạo yêu cầu xuất báo cáo có thể trả `303 See Other` tới job/result resource mà client **GET** tiếp. Đó là chuyển sang một **hành động đọc khác**, không phải transparent migration của chính POST từ đường cũ sang đường mới. Không dùng 303 để thay thế POST ở canonical path.
+A POST starting a report export can return `303 See Other` pointing to a job/result resource that the client subsequently **GETs**. That transitions to a **different read action**, rather than transparently migrating the POST from an old path to a new path. Never use 303 to replace a POST on a canonical path.
 
-### Vấn đề cache của “permanent”
+### Caching Pitfalls of "Permanent"
 
-301 và 308 có thể được cache theo HTTP semantics khi không có chỉ thị ngược lại; trình duyệt hoặc SDK cũng có thể nhớ địa chỉ mới. Một redirect 308 phát ra quá sớm có thể còn ảnh hưởng client **sau khi server rollback**. Khi thử nghiệm, cân nhắc 307 với cache policy bảo thủ, kiểm tra hành vi client, rồi mới quyết định 308. `Cache-Control: no-store` cho response redirect giúp yêu cầu HTTP cache không lưu, nhưng không phải cách chắc chắn buộc mọi ứng dụng xóa URL mà nó đã ghi lại.
+301 and 308 are cacheable under HTTP semantics unless directed otherwise; browsers or SDKs may also remember the new address. Emitting 308 prematurely can leave clients hitting the new address **even after a server rollback**. When testing, consider 307 with conservative cache headers, verify client behavior, and only then decide on 308. `Cache-Control: no-store` on redirect responses tells HTTP caches not to store them, though it cannot force every client app to erase saved URLs.
 
-## 5. URI mới: phải giữ danh tính, query và encoding
+## 5. New URIs: Preserve Identity, Query Parameters, and Encoding
 
-Một API không chỉ có đường dẫn đơn giản. Ví dụ:
+APIs rarely consist of bare paths alone. For example:
 
 ```http
 GET /api/v1/orders/ord-42?include=items&sort=createdAt HTTP/1.1
 ```
 
-Nếu query parameters này vẫn có ý nghĩa tại canonical endpoint, URI mới cần giữ:
+If those query parameters remain meaningful at the canonical endpoint, the new URI must preserve them:
 
 ```http
 Location: /orders/ord-42?include=items&sort=createdAt
 ```
 
-Chuyển sang `/orders/ord-42` mà bỏ `include=items` có thể thay đổi representation mà client trông chờ. Với collection, bỏ `cursor`, `filter` hay `limit` có thể khiến client đọc lại trang đầu hoặc bỏ sót dữ liệu.
+Redirecting to `/orders/ord-42` while dropping `include=items` changes the representation the client expects. On collections, dropping `cursor`, `filter`, or `limit` can cause clients to reread page one or miss records.
 
-**Các trường hợp cần kiểm tra:**
+**Edge cases to verify:**
 
-- **Path variable:** ID hoặc slug có ký tự cần percent-encoding; không nối chuỗi URI thô bằng input không tin cậy.
-- **Query:** giữ những tham số còn được hỗ trợ, nhiều giá trị cùng tên, dấu `+`, ký tự đã encode; không tự tiện bỏ filter quan trọng.
-- **Fragment:** phần `#fragment` không được gửi tới server trong HTTP request; server không thể lấy fragment ban đầu để chuyển tiếp từ request.
-- **Scheme/host:** nếu chuyển từ cùng origin sang origin mới, xác thực, CORS, TLS, cookie, signed URL và redirect policy đều cần kiểm chứng.
-- **Trailing slash/case:** xác định canonicalization rõ; không tạo `/orders/42 → /orders/42/ → /orders/42` thành vòng lặp.
-- **Base path và reverse proxy:** xử lý `Forwarded`/`X-Forwarded-*` qua proxy đáng tin khi tạo absolute URL; không tin header Host do client điều khiển để tạo redirect tới domain bất kỳ.
+- **Path variables:** IDs or slugs may contain characters needing percent-encoding; never concatenate raw untrusted input into URIs.
+- **Queries:** preserve supported parameters, multi-value keys, `+` signs, and pre-encoded characters; never drop critical filters.
+- **Fragments:** `#fragment` is never sent to the server in HTTP requests; the server cannot recover or forward client fragments.
+- **Scheme/host:** moving from one origin to another requires re-verifying auth, CORS, TLS, cookies, signed URLs, and redirect policies.
+- **Trailing slashes/casing:** define canonicalization clearly; prevent `/orders/42 → /orders/42/ → /orders/42` redirect loops.
+- **Base paths and reverse proxies:** process `Forwarded`/`X-Forwarded-*` through trusted proxies when building absolute URLs; never trust client-controlled `Host` headers to redirect to arbitrary domains.
 
-Ưu tiên dùng URI builder được framework hỗ trợ, với **đường đích/host cố định từ cấu hình**, thay vì sử dụng `next` hoặc `redirect` do caller cung cấp. Đây cũng là một biện pháp chống **open redirect**.
+Prefer framework URI builders with **fixed configured destination paths/hosts** instead of caller-supplied `next` or `redirect` parameters. This also defends against **open redirects**.
 
-## 6. Hypermedia: hướng client mới tới URI chuẩn
+## 6. Hypermedia: Guiding New Clients to the Canonical URI
 
-Ngay khi canonical endpoint hoạt động, các response nên quảng bá URI mới trong các liên kết mà client có thể khám phá:
+Once the canonical endpoint is live, responses should advertise the new URI in discoverable links:
 
 ```json
 {
@@ -178,29 +178,29 @@ Ngay khi canonical endpoint hoạt động, các response nên quảng bá URI m
 }
 ```
 
-Đây là ví dụ theo phong cách HAL. Ngay cả khi client truy cập qua alias `/api/v1/orders/ord-42`, server có thể trả `_links.self` là canonical URI **nếu hợp đồng dành cho client cũ cho phép**. Client biết theo `rel="self"` sẽ dần dịch chuyển mà không cần ghép URL. Tuy nhiên, client cũ hard-code route hoặc xem `self` phải trùng URI request có thể cần giai đoạn tương thích riêng; đừng thay đổi không kiểm thử.
+This is a HAL-style example. Even when accessed through alias `/api/v1/orders/ord-42`, the server can emit the canonical URI in `_links.self` **if the legacy client contract allows it**. Clients following `rel="self"` shift smoothly without hardcoding URL construction. However, older clients that hardcode routes or assert `self` equals the request URI may need a separate compatibility phase—never change it untested.
 
-Các nguồn URI cần sửa đồng bộ: `Location` sau POST, `Link`/`_links` trong response, URL trong pagination `next/prev`, export/job status link, webhook event payload, OpenAPI `servers` và examples, client SDK cấu hình, email hoặc callback URL (khi liên quan). **Không nên để server phát URI cũ vô thời hạn** dù đã chuyển canonical path.
+URI sources that must update in sync: `Location` after POST, `Link`/`_links` in responses, pagination `next/prev` URLs, export/job status links, webhook event payloads, OpenAPI `servers` and examples, client SDK configs, and emails/callbacks where applicable. **Do not let the server emit old URIs indefinitely** after switching canonical paths.
 
-### Location khác Link và Content-Location
+### `Location` vs. `Link` and `Content-Location`
 
-- `Location` trong 3xx chỉ URI redirect; trong 201 thường chỉ resource được tạo.
-- `Link: <...>; rel="canonical"` mô tả liên hệ tới URI ưu tiên, **không khiến client tự động follow như 3xx**.
-- `Content-Location` mô tả URI liên quan tới representation được gửi theo semantics HTTP; **không dùng nó như cơ chế redirect thay Location**.
+- `Location` on 3xx indicates the redirect target; on 201 it typically indicates the created resource.
+- `Link: <...>; rel="canonical"` describes a relation to the preferred URI without **making clients auto-follow like 3xx**.
+- `Content-Location` identifies a URI for the enclosed representation under HTTP semantics; **never use it as a redirect mechanism instead of `Location`**.
 
-Khi đổi URI nhưng vẫn phục vụ JSON qua alias, các liên kết do server công bố là công cụ migration đáng giá — với điều kiện client có hợp đồng hiểu chúng.
+When changing URIs while still serving JSON over aliases, server-published links are valuable migration tools—provided the client contract supports reading them.
 
-## 7. Deprecation, Sunset và tài liệu nâng cấp
+## 7. Deprecation, Sunset, and Upgrade Docs
 
-Alias còn hoạt động **không có nghĩa được hỗ trợ mãi**. Công bố rõ thời gian:
+An active alias **does not mean permanent support**. Publish timelines clearly:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `Deprecation` response header | Khi endpoint bắt đầu/được dự kiến không khuyến nghị dùng |
-| `Sunset` response header | Khi việc phục vụ URI cũ dự kiến kết thúc |
-| `Link rel="canonical"` và link tài liệu | URI ưu tiên và hướng dẫn nâng cấp, không tự redirect |
-| OpenAPI `deprecated: true` | Đánh dấu operation cũ trong contract/tooling |
-| Changelog/SDK release notes | Thông báo chủ động tới client không đọc headers |
+| `Deprecation` response header | When the endpoint starts or is scheduled to stop being recommended |
+| `Sunset` response header | When serving the legacy URI is expected to end |
+| `Link rel="canonical"` and docs link | Preferred URI and upgrade guide; does not auto-redirect |
+| OpenAPI `deprecated: true` | Marks legacy operation in specs and tooling |
+| Changelog/SDK release notes | Proactive notice for clients that do not inspect headers |
 
 ```http
 HTTP/1.1 200 OK
@@ -210,54 +210,54 @@ Link: </orders/ord-42>; rel="canonical"
 Link: </docs/migrations/orders-uri>; rel="help"
 ```
 
-`@1799971200` là mốc **15/01/2027 UTC** theo cú pháp ngày cấu trúc; `Sunset` theo HTTP-date là **01/07/2027 UTC**. Đây là mốc giả định của bài. Deprecation không lập tức chặn request; Sunset là kế hoạch, cần hỗ trợ, theo dõi client chưa chuyển và thông báo nếu điều chỉnh.
+`@1799971200` represents **January 15, 2027 UTC** in Structured Field Date syntax; `Sunset` in HTTP-date is **July 1, 2027 UTC**. These are illustrative lesson dates. Deprecation does not immediately block requests; Sunset is a plan requiring support, tracking unmigrated clients, and communicating any adjustments.
 
-## 8. Kế hoạch migration theo giai đoạn, có tiêu chí dừng
+## 8. Phased Migration Plan with Stop Criteria
 
-Một thay đổi URI an toàn không phải là triển khai 308 vào một ngày cố định. Hãy tách thành các **giai đoạn có thể quan sát và rollback**:
+Safe URI migration is not flipping on 308 on an arbitrary date. Break it into **observable, rollback-capable phases**:
 
-| Giai đoạn | Server | Client/hợp đồng | Tiêu chí chuyển bước |
+| Phase | Server | Client/Contract | Gate criteria to advance |
 | --- | --- | --- | --- |
-| **0. Khảo sát** | Kiểm kê routes, methods, ACL, caches, SDK, integrations | Xác định owner của các client cũ, phiên bản còn dùng | Có baseline traffic và danh sách rủi ro |
-| **1. Song song** | Canonical mới + alias cũ cùng service; kiểm thử tương đương | Công bố OpenAPI mới, deprecation và tài liệu chuyển đổi | Không có chênh lệch hành vi/security đáng kể |
-| **2. Di chuyển** | Phát canonical URI trong Location/links, đo đường cũ | Phát hành SDK, chuyển web/mobile/partner; cập nhật callback | Tỷ lệ traffic cũ giảm; không tăng 4xx/5xx |
-| **3. Cảnh báo cuối** | Giữ tương thích; phát Sunset dự kiến | Nhắc các đối tác còn gọi route cũ; xử lý ngoại lệ | Đã kiểm kê các client chủ chốt và rủi ro còn lại |
-| **4. Ngừng alias** | Theo chính sách, trả 410/404 hoặc chuyển hướng an toàn đã được chứng minh | Đảm bảo client mới không dùng route cũ | Có phương án xử lý sự cố và tài liệu hỗ trợ |
+| **0. Discovery** | Inventory routes, methods, ACLs, caches, SDKs, integrations | Identify owners and versions of old clients | Traffic baseline and risk list established |
+| **1. Parallel run** | New canonical + old alias on same service; verify parity | Publish updated OpenAPI, deprecation, migration guide | No meaningful behavior or security divergence |
+| **2. Migration** | Emit canonical URI in `Location`/links, measure old path | Release SDKs, migrate web/mobile/partners, update callbacks | Legacy traffic drops; no spike in 4xx/5xx |
+| **3. Final warning** | Keep compatibility; emit planned Sunset | Remind partners still hitting old routes; handle exceptions | Key clients inventoried and remaining risk assessed |
+| **4. Retire alias** | Per policy, return 410/404 or proven safe redirect | Verify new clients never hit legacy route | Incident response and support docs ready |
 
-Các mốc trong bài là **minh họa**, không phải SLA chung. Nếu không thể quan sát client cũ (ví dụ ứng dụng ngoại tuyến lâu ngày), hãy đặt thời gian hỗ trợ tương ứng vòng đời ứng dụng thay vì đợi “traffic bằng 0 tuyệt đối”.
+Dates in this lesson are **illustrative**, not a universal SLA. When legacy clients cannot be observed (e.g., long-offline mobile apps), align support windows with app lifecycles rather than waiting for "absolute zero traffic."
 
-### Quyết định rollback
+### Rollback Decisions
 
-- Với **alias trực tiếp**, có thể giữ cả hai routes sau khi tạm ngừng thúc đẩy migration; tránh xóa dữ liệu hoặc đổi định danh.
-- Với **307**, đổi lại response từ redirect sang 200 tương đối dễ; một số client có thể đã lưu canonical URL từ Location.
-- Với **301/308**, client/cache có thể tiếp tục dùng URI mới dù server không còn redirect; rollback chỉ ở server chưa chắc đảo được sự thay đổi đã ghi nhớ ở client.
-- Với **write endpoints**, rollback phải kiểm tra lại cơ chế chống trùng và mapping kết quả, không chỉ đảo route.
+- With a **direct alias**, keep both routes active after pausing migration push; avoid deleting data or changing IDs.
+- With **307**, switching back from redirect to 200 is relatively easy; some clients may have persisted the canonical URL from `Location`.
+- With **301/308**, clients/caches may keep using the new URI even after the server stops redirecting; a server-only rollback may not undo client-cached targets.
+- With **write endpoints**, rollback must re-verify deduplication and result mapping, not just flip routes.
 
-**Gating quan trọng:** một đợt rollout không hoàn thành chỉ vì test curl thành công. Cần theo dõi SDK cũ, mobile OS/browser, integration khách hàng, gateway và các thao tác ghi đã được xác nhận.
+**Critical gating:** a rollout is not done just because `curl` passes. Monitor old SDKs, mobile OS/browsers, customer integrations, gateways, and confirmed write outcomes.
 
-## 9. Thao tác ghi trên hai URI: idempotency phải theo ý định, không theo path
+## 9. Write Operations Across Two URIs: Idempotency by Intent, Not Path
 
-Giả sử request tạo yêu cầu hủy đi qua alias cũ rồi bị timeout. Client retry qua URI mới sau khi nhận tài liệu migration:
+Suppose a cancellation request goes through the legacy alias and times out. Reading the migration guide, the client retries via the new URI:
 
 ```http
 POST /api/v1/orders/ord-42/cancellation-requests HTTP/1.1
 Idempotency-Key: "cancel-ord-42-8f6"
 Content-Type: application/json
 
-{"reason":"Đổi ý"}
+{"reason":"Changed mind"}
 ```
 
-Sau đó:
+Followed by:
 
 ```http
 POST /orders/ord-42/cancellation-requests HTTP/1.1
 Idempotency-Key: "cancel-ord-42-8f6"
 Content-Type: application/json
 
-{"reason":"Đổi ý"}
+{"reason":"Changed mind"}
 ```
 
-Nếu service lưu idempotency theo **raw URL** thì hai request có thể bị coi là hai thao tác khác nhau và tạo **hai cancellation requests**. Khi hai URI là alias của **cùng một operation**, chính sách idempotency phải định danh theo ý định đã chuẩn hóa, ví dụ:
+If the service keys idempotency by **raw URL**, both requests look distinct and create **two cancellation requests**. When two URIs alias **the same operation**, idempotency must key on normalized business intent, for example:
 
 ```text
 scope = tenantId + authenticatedPrincipal + logicalOperation
@@ -267,41 +267,41 @@ fingerprint = canonicalizedRequestSemantics
 logicalOperation = "create-cancellation-request"
 ```
 
-Đây là mô hình gợi ý; phạm vi chính xác và TTL phải được công bố. Không trộn key của hai operation không tương đương. Payload khác dùng cùng key phải bị từ chối theo chính sách, thay vì tái sử dụng kết quả của một ý định khác.
+This is a suggested model; exact scoping and TTL must be published. Never share keys across non-equivalent operations. Different payloads reusing the same key must be rejected per policy rather than replaying the result of a different intent.
 
-**Cần bảo đảm:**
+**Guarantees to maintain:**
 
-1. Cả hai paths gọi **cùng service/transaction**; không có hai bộ dữ liệu/queue độc lập.
-2. Unique constraint hoặc transaction tránh race giữa hai request đồng thời từ hai URI.
-3. `Location` của kết quả mới trỏ canonical URI, nhưng replay theo key vẫn trả cùng resource/status theo hợp đồng.
-4. Authorization và quota được thực thi giống nhau, tránh alias cũ thành lối đi vòng.
-5. Khi timeout, client kiểm tra trạng thái/idempotency trước khi retry request có side effects.
+1. Both paths invoke **the same service/transaction**; zero separate data stores or queues.
+2. Unique constraints or transactions prevent races from concurrent requests across the two URIs.
+3. `Location` on created results points to the canonical URI, while key replays return the same resource/status per contract.
+4. Authorization and quotas apply identically so the legacy alias cannot become a bypass.
+5. On timeout, clients check status/idempotency before retrying side-effecting calls.
 
-Với PUT/PATCH, còn phải giữ semantics của ETag và `If-Match`: version tài nguyên không nên biến thành **hai dòng phiên bản độc lập** chỉ vì route khác. Đổi URI cũng không nên âm thầm bỏ yêu cầu precondition hoặc thay định dạng PATCH.
+For PUT/PATCH, also preserve ETag and `If-Match` semantics: resource versions must not split into **two independent version lines** merely because routes differ. Changing URIs must never silently drop precondition checks or change PATCH format.
 
-## 10. Bảo mật khi di chuyển đường dẫn hoặc origin
+## 10. Security When Migrating Paths or Origins
 
-URI migration đôi khi chuyển luôn host: từ `https://legacy-api.example.test/orders` sang `https://api.example.test/orders`. Đây không chỉ là đổi router. Các điểm phải review:
+URI migration sometimes changes hosts too: from `https://legacy-api.example.test/orders` to `https://api.example.test/orders`. That is far more than a router edit. Review these areas:
 
-| Rủi ro | Tình huống | Kiểm soát |
+| Risk | Scenario | Control |
 | --- | --- | --- |
-| **Mất Authorization** | Client HTTP chủ động loại header khi follow redirect sang origin khác | Thử với từng SDK; ưu tiên alias ở origin cũ hoặc cấu hình auth mới rõ ràng |
-| **Rò credentials/body** | Redirect tới host không tin cậy hoặc bị điều khiển qua query/Host | Allowlist origin, TLS, cố định URL đích, không redirect raw input |
-| **Cookie/CORS** | Domain, SameSite, preflight thay đổi | Thiết kế cookie scopes/CORS/CSRF; kiểm thử browser thực |
-| **Bypass ACL** | Route cũ dùng filter cũ, route mới dùng filter mới | Dùng chung security policy; test cả hai paths |
-| **Cache chia sẻ** | Alias và canonical có cache keys/policies khác nhau | Không để lộ dữ liệu riêng; thống nhất Cache-Control/Vary/ETag |
-| **IDOR** | Redirect làm lộ ID của resource không được xem | Kiểm tra quyền trước khi tiết lộ nội dung nhạy cảm, không suy quyền từ URL |
-| **Request signing** | HMAC ký cả method/path nên URI mới làm signature không khớp | Quy định canonical path trong signature, hỗ trợ giai đoạn kép có kiểm soát |
-| **Webhook/callback** | Bên nhận có danh sách URL cho phép hoặc không follow 3xx | Cập nhật cấu hình/hợp đồng, không giả định webhook sender tự chuyển |
+| **Dropped Authorization** | HTTP client strips auth header when following cross-origin redirects | Test per SDK; prefer same-origin alias or explicit new auth config |
+| **Credential/body leak** | Redirects to untrusted host via manipulated query or `Host` | Allowlist origins, enforce TLS, hardcode target URLs, never redirect raw input |
+| **Cookie/CORS** | Domain, `SameSite`, and preflights change | Design cookie scopes/CORS/CSRF; test in real browsers |
+| **ACL bypass** | Legacy route hits old filter; new route hits new filter | Share security policy; test both paths |
+| **Shared cache** | Alias and canonical have different cache keys/policies | Prevent private leaks; align `Cache-Control`/`Vary`/ETag |
+| **IDOR** | Redirect discloses existence of unauthorized resource ID | Check permissions before disclosing sensitive content; never infer auth from URL |
+| **Request signing** | HMAC signs method/path so new URI breaks signature | Define canonical path in signatures; support controlled dual period |
+| **Webhooks/callbacks** | Receivers allowlist URLs or refuse 3xx | Update configs/contracts; never assume webhook senders follow redirects |
 
-Một redirect 307/308 **bảo toàn method theo HTTP semantics**, nhưng điều đó không bảo đảm body stream có thể được gửi lại, token vẫn được đính kèm hay CSRF/cookie còn hợp lệ. Với API nhạy cảm, **ưu tiên xử lý alias trực tiếp** hoặc buộc client nâng cấp có xác nhận trước khi redirect write methods.
+A 307/308 redirect **preserves HTTP method semantics**, yet does not guarantee streaming bodies replay, tokens stay attached, or CSRF/cookies stay valid. For sensitive APIs, **prefer direct alias handling** or confirmed client upgrades before redirecting write methods.
 
-Không để URI cũ bỏ kiểm tra tenant vì “chỉ còn là compatibility layer”. Một alias tồn tại thêm sáu tháng vẫn là một endpoint production và chịu toàn bộ yêu cầu xác thực, phân quyền, quota, validation và audit.
+Never drop tenant checks on an old URI because "it's just a compatibility layer." An alias kept alive for six months remains a production endpoint subject to full authentication, authorization, quota, validation, and audit requirements.
 
-## 11. Java/Spring: alias và canonical dùng chung service
+## 11. Java/Spring: Alias and Canonical Sharing One Service
 
-Với Spring MVC/Java 17+, giữ hai GET routes nhưng **gộp logic nghiệp vụ và authorization** trong cùng service. Ví dụ bỏ qua imports/DI và các abstraction của dự án:
- 
+In Spring MVC/Java 17+, keep two GET mappings while **unifying business logic and authorization** in one service. Example omits imports/DI and project abstractions:
+
 ```java
 record OrderView(UUID id, String status) {}
 record VersionedOrder(OrderView body, String strongEtag) {}
@@ -359,10 +359,10 @@ class OrderController {
 record CancellationBody(@NotBlank String reason) {}
 ```
 
-`findAuthorized` kiểm tra owner/tenant; `createIdempotently` kiểm tra trạng thái, quyền, fingerprint theo **logical operation**, unique constraint và transaction. Hai paths không tạo hai resource độc lập. `Location` sau POST trỏ URI chuẩn. Code sử dụng UUID thực, còn `ord-42` trong ví dụ HTTP là ID minh họa. ETag phải khớp representation; khi thêm conditional GET/304, phải áp dụng cùng quy tắc preconditions ở cả alias và canonical.
+`findAuthorized` verifies owner/tenant; `createIdempotently` enforces state, permissions, fingerprint by **logical operation**, unique constraints, and transactions. Neither path creates separate resources. `Location` after POST points to the canonical URI. Code uses real UUIDs, while `ord-42` in HTTP snippets is illustrative. ETags must match representations; when adding conditional GET/304, enforce identical precondition rules across both alias and canonical routes.
 
-Nếu cần redirect GET trong một route khác, Spring có thể trả:
- 
+If redirecting GET on a different route, Spring can return:
+
 ```java
 return ResponseEntity.status(HttpStatus.TEMPORARY_REDIRECT)
     .location(URI.create("/catalog/items/" + validatedUuid))
@@ -370,12 +370,12 @@ return ResponseEntity.status(HttpStatus.TEMPORARY_REDIRECT)
     .build();
 ```
 
-Không gắn redirect này lên cùng mapping với alias 200 ở trên. Với query phức tạp, hãy dùng URI builder/allowlist tham số và encode đúng, không nối input thô. Đối với POST có body, tiếp tục xử lý alias nội bộ khi chưa xác minh client redirect; cấu hình gateway cũng phải tuân thủ cùng quy tắc auth, method và idempotency.
+Do not mount this redirect on the same mapping as the 200 alias above. For complex queries, use URI builders with parameter allowlists and proper encoding rather than concatenating raw input. For POSTs with bodies, keep internal alias handling until client redirect behavior is verified; gateway configs must likewise enforce identical auth, method, and idempotency rules.
 
-## 12. OpenAPI: một operation chuẩn, một operation cũ
+## 12. OpenAPI: One Canonical Operation, One Legacy Operation
 
-Khi server còn phục vụ cả hai, **mô tả cả hai paths**. Đánh dấu `deprecated: true` ở operation cũ và dùng `operationId` khác để tránh xung đột trong codegen:
- 
+While the server supports both, **document both paths**. Mark the legacy operation `deprecated: true` and assign distinct `operationId`s to prevent codegen collisions:
+
 ```yaml
 openapi: 3.0.3
 info: {title: Orders API, version: 1.0.0}
@@ -390,7 +390,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Đơn hàng tại URI chuẩn
+          description: Order at canonical URI
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Order'}
@@ -398,7 +398,7 @@ paths:
     get:
       operationId: getOrderLegacy
       deprecated: true
-      description: Alias tương thích, sunset dự kiến 2027-07-01
+      description: Compatibility alias, planned sunset 2027-07-01
       parameters:
         - in: path
           name: id
@@ -406,7 +406,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Cùng resource, có thông tin migration
+          description: Same resource, includes migration metadata
           headers:
             Deprecation: {schema: {type: string}}
             Sunset: {schema: {type: string}}
@@ -424,26 +424,26 @@ components:
         status: {type: string}
 ```
 
-Trích đoạn chưa có security schemes, POST hay mọi status/error. Nếu route cũ chuyển sang 307, **đổi OpenAPI responses thành 307 + Location**, không vẫn tuyên bố trả 200. `deprecated: true` là metadata, không khiến Spring tự phát `Deprecation` header. Generated SDK mới có thể ẩn legacy method qua cấu hình generator, nhưng phải kiểm tra đường tương thích trên server.
+This excerpt omits security schemes, POST, and full status/error sets. If the old route switches to 307, **update OpenAPI responses to 307 + `Location`** rather than still claiming 200. `deprecated: true` is metadata and does not make Spring emit `Deprecation` headers. New generated SDKs can hide legacy methods via generator options, while server compatibility routes remain tested.
 
-## 13. Contract tests: đúng request, cùng ý định, không lộ quyền
+## 13. Contract Tests: Valid Requests, Shared Intent, Zero Auth Leaks
 
-Các nhóm test quan trọng:
- 
-| Ca | Khẳng định |
+Key test groups:
+
+| Case | Assertion |
 | --- | --- |
-| GET cũ/mới | Cùng resource, payload/ETag nhất quán |
-| GET alias | Có Deprecation, Sunset, Link tới canonical |
-| Collection | Query filter/sort/cursor giữ nguyên |
-| 307/308 khi dùng | Location đúng, không redirect loop, client xử lý được |
-| Write cũ/mới | Cùng operation; Location kết quả là canonical |
-| Idempotency | POST qua hai paths cùng key chỉ tạo một resource |
-| Authorization | Alias không vượt qua quyền tenant/owner |
-| Preconditions | If-Match/ETag giữ ý nghĩa ở cả hai |
-| SDK/browser | Method, body, token, cookie không thất lạc khi redirect |
-| Retirement | 404/410 và tài liệu theo chính sách, không rò ID |
+| Old/new GET | Same resource, consistent payload/ETag |
+| GET alias | Includes Deprecation, Sunset, and canonical Link |
+| Collections | Query filters/sort/cursor preserved |
+| 307/308 when used | Valid Location, no redirect loops, clients handle it |
+| Old/new writes | Shared operation; resulting Location is canonical |
+| Idempotency | POST across both paths with same key creates only one resource |
+| Authorization | Alias never bypasses tenant/owner permissions |
+| Preconditions | If-Match/ETag retain meaning on both |
+| SDK/browser | Method, body, tokens, and cookies survive redirects |
+| Retirement | 404/410 and docs follow policy; no ID leaks |
 
-### MockMvc: alias cùng dữ liệu
+### MockMvc: Alias Returns Identical Data
 
 ```java
 @Test
@@ -464,14 +464,14 @@ void oldGetIsCompatibleWithNew() throws Exception {
 }
 ```
 
-### MockMvc: POST cùng key qua hai URI
+### MockMvc: Same-Key POST Across Both URIs
 
 ```java
 @Test
 void legacyAndCanonicalPostDoNotDoubleCreate() throws Exception {
     UUID id = seedCancellableOrder();
     String key = "cancel-42-a";
-    String body = "{\"reason\":\"Đổi ý\"}";
+    String body = "{\"reason\":\"Changed mind\"}";
 
     String oldLocation = createCancellation(
         "/api/v1/orders/" + id + "/cancellation-requests", key, body);
@@ -483,14 +483,14 @@ void legacyAndCanonicalPostDoNotDoubleCreate() throws Exception {
 }
 ```
 
-`createCancellation` là fixture giả định gọi MockMvc POST với caller được phép, assert 201 và trả `Location`. Bổ sung test hai requests **đồng thời** qua hai paths để xác minh unique constraint, cùng với negative test caller tenant khác. Chỉ so HTTP 201 không đủ: phải kiểm tra số row/event/số tác dụng phụ thực tế.
+`createCancellation` is a hypothetical fixture issuing an authorized MockMvc POST, asserting 201, and returning `Location`. Add **concurrent** dual-path tests to verify unique constraints, plus negative tests from another tenant. Asserting HTTP 201 alone is insufficient: verify row, event, and side-effect counts.
 
-## 14. Quan sát và kết thúc alias
+## 14. Observing and Retiring the Alias
 
-Trước khi đóng route cũ, đo **traffic theo route template, method, client type/SDK version**, tỷ lệ 2xx/3xx/4xx/5xx, redirect failures, 401/403, retry/idempotency collisions và latency. Tách client batch chỉ gọi mỗi tháng khỏi traffic hàng ngày; kiểm tra responses/links vẫn phát URI cũ. Không dùng resource ID, token, Cookie hoặc raw query nhạy cảm làm metric label.
+Before closing the legacy route, track **traffic by route template, method, client type/SDK version**, 2xx/3xx/4xx/5xx rates, redirect failures, 401/403s, retry/idempotency collisions, and latency. Separate monthly batch callers from daily traffic; check whether responses/links still emit legacy URIs. Never use resource IDs, tokens, Cookies, or sensitive raw queries as metric labels.
 
-Nếu route cũ **thật sự không còn khả dụng**, `410 Gone` có thể báo rõ điều đó:
- 
+When the old route **genuinely stops being available**, `410 Gone` can communicate that explicitly:
+
 ```http
 HTTP/1.1 410 Gone
 Content-Type: application/problem+json
@@ -498,15 +498,15 @@ Cache-Control: no-store
 Link: </docs/migrations/orders-uri>; rel="help"
 
 {"type":"https://api.example.test/problems/legacy-uri-retired",
- "title":"Đường dẫn cũ đã ngừng hỗ trợ","status":410}
+ "title":"Legacy path retired","status":410}
 ```
 
-`410` không bắt buộc: dùng 404 khi policy cần che giấu việc resource từng tồn tại. Nếu giữ 308 thì vẫn có compatibility route cần duy trì và giám sát; không coi như đã xóa hoàn toàn. Chỉ ngừng alias khi client quan trọng đã chuyển, security/errors/idempotency ổn định, có người phụ trách support và phương án rollback. Ngày Sunset là kế hoạch có thể cần điều chỉnh theo tác động thực tế.
+`410` is optional: use 404 when policy requires concealing whether a resource ever existed. Keeping 308 still leaves a compatibility route to maintain and monitor—do not treat it as fully deleted. Retire aliases only once critical clients have migrated, security/errors/idempotency are stable, support ownership is assigned, and rollback exists. Sunset dates are plans that may need adjustment based on real impact.
 
-## 15. Bài thực hành: đổi URI bộ API đơn hàng
+## 15. Exercise: Migrating URIs for an Orders API Suite
 
-Migrating từ:
- 
+Migrating from:
+
 ```text
 GET  /api/v1/orders/{id}        -> GET  /orders/{id}
 GET  /api/v1/orders?cursor=...  -> GET  /orders?cursor=...
@@ -514,29 +514,29 @@ POST /api/v1/orders/{id}/cancellation-requests
      -> POST /orders/{id}/cancellation-requests
 ```
 
-Mobile cập nhật chậm, một đối tác không follow redirect POST, dữ liệu chia tenant. **Nhiệm vụ:**
- 
-1. Chọn alias 200 hoặc 307/308 cho từng endpoint; giải thích vì sao không dùng 301/302 cho POST.
-2. Viết HTTP response alias có Deprecation/Sunset/Link và redirect GET giữ query/cursor.
-3. Viết Spring controller dùng cùng service và cross-path idempotency key cho POST.
-4. Thiết kế kiểm tra auth/tenant, CORS, cache, ETag, OpenAPI cũ/mới.
-5. Lập timeline khảo sát → song song → migrate SDK → cảnh báo → sunset; nêu tiêu chí rollback.
-6. Viết negative tests: caller tenant khác, redirect mất header, POST trùng khi retry qua URI mới.
+Mobile updates slowly, one partner refuses to follow POST redirects, and data is multi-tenant. **Tasks:**
 
-**Thang điểm:** semantics URI/redirect 25; idempotency write 20; security/query/cache 20; Java/OpenAPI/tests 20; rollout/rollback 15.
+1. Pick 200 alias or 307/308 per endpoint; explain why 301/302 must not be used for POST.
+2. Write HTTP responses for an alias with Deprecation/Sunset/Link and a GET redirect preserving query/cursor.
+3. Write a Spring controller using a shared service and cross-path idempotency keys for POST.
+4. Design checks for auth/tenant, CORS, caching, ETag, and old/new OpenAPI.
+5. Build a timeline: discovery → parallel run → SDK migration → warnings → sunset; define rollback criteria.
+6. Write negative tests: different-tenant caller, redirect dropping headers, duplicate POST when retrying via new URI.
 
-## 16. Câu hỏi tự kiểm tra
+**Grading rubric:** URI/redirect semantics 25; write idempotency 20; security/query/cache 20; Java/OpenAPI/tests 20; rollout/rollback 15.
 
-1. Alias 200 và redirect 307 khác nhau thế nào với SDK không follow redirect?
-2. Tại sao 301/302 có thể nguy hiểm với POST? 303 dùng để làm gì?
-3. 307 và 308 khác nhau ở điểm nào khi rollback?
-4. Vì sao idempotency scope theo raw path có thể tạo duplicate khi gọi cả URI cũ và mới?
-5. Điều gì xảy ra nếu redirect bỏ `cursor` hoặc làm sai percent-encoding?
-6. `Location`, `Link rel="canonical"` và `Content-Location` khác nhau thế nào?
-7. Deprecation khác Sunset, và `deprecated: true` trong OpenAPI có tự phát header không?
-8. Vì sao redirect sang origin mới có thể mất Authorization/cookie?
-9. Test nào chứng minh alias không bypass tenant authorization?
-10. Khi nào 410 hợp lý, khi nào cần 404? Cache 308 ảnh hưởng rollback ra sao?
-11. Các metrics nào nên dùng để quyết định đóng route cũ?
+## 16. Self-Check Questions
 
-**Điểm cần nhớ:** đổi URI là thay đổi **hợp đồng tích hợp**, không chỉ sửa router. Dùng **canonical URI + alias tương thích + thông báo deprecation/sunset + telemetry** để client chuyển dần. Với write requests, ưu tiên alias nội bộ và bảo toàn authorization, HTTP preconditions, idempotency; chỉ redirect khi đã kiểm chứng client. Cutover hoàn tất khi hệ sinh thái đã chuyển an toàn và vẫn có kế hoạch khắc phục sự cố.
+1. How do a 200 alias and a 307 redirect differ for an SDK that does not follow redirects?
+2. Why can 301/302 be dangerous for POST? What is 303 used for?
+3. How do 307 and 308 differ when rolling back?
+4. Why can scoping idempotency by raw path create duplicates when both old and new URIs are called?
+5. What happens if a redirect drops `cursor` or breaks percent-encoding?
+6. How do `Location`, `Link rel="canonical"`, and `Content-Location` differ?
+7. How does Deprecation differ from Sunset, and does `deprecated: true` in OpenAPI emit headers automatically?
+8. Why can redirecting to a new origin drop `Authorization` or cookies?
+9. Which test proves an alias does not bypass tenant authorization?
+10. When is 410 appropriate vs. 404? How does 308 caching affect rollbacks?
+11. Which metrics should inform the decision to shut down a legacy route?
+
+**Key takeaways:** changing a URI is an **integration contract change**, not just a router edit. Use **canonical URIs + compatibility aliases + deprecation/sunset notices + telemetry** to migrate clients gradually. For write requests, prefer internal aliases while preserving authorization, HTTP preconditions, and idempotency; redirect only after verifying clients. Cutover finishes when the ecosystem has transitioned safely and recovery plans remain ready.

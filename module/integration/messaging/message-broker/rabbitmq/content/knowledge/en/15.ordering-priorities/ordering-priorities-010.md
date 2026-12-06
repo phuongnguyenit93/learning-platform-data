@@ -1,80 +1,80 @@
-# Chống bỏ đói công việc ít ưu tiên và đo ảnh hưởng của prefetch trong RabbitMQ
+# Preventing Low-Priority Starvation and Measuring Prefetch Impact in RabbitMQ
 
-## 1. Bối cảnh, bài toán và mục tiêu
+## 1. Context, Problem, and Objectives
 
-Một hệ thống **Billing Service** xử lý hai nhóm công việc qua RabbitMQ:
+A **Billing Service** handles two classes of work via RabbitMQ:
 
-- **HIGH:** khóa giao dịch, xác nhận thanh toán, phản hồi cho người dùng. Thời gian chờ mục tiêu thấp, lưu lượng có thể bùng nổ.
-- **LOW:** tổng hợp báo cáo, đồng bộ thống kê, đối soát định kỳ. Không cần tức thì, nhưng **phải hoàn tất trong thời hạn** thay vì bị dời mãi.
+- **HIGH:** locking transactions, confirming payments, responding to users. Target wait time is low, and traffic can burst.
+- **LOW:** generating reports, syncing analytics, periodic reconciliation. Not immediate, yet **must complete within a deadline** rather than being postponed forever.
 
-Nhóm phát triển bật **message priority** để HIGH được ưu tiên. Khi nhiều message HIGH liên tục đến, các message LOW tăng tuổi chờ. Trong một thử nghiệm khác, message HIGH còn phải đợi những LOW đã được consumer lấy trước vì **prefetch quá lớn**. Hai hiện tượng nghe trái ngược: *LOW bị bỏ đói bởi HIGH* và *HIGH bị trì hoãn bởi LOW đã Unacked*. Cả hai đều có thể xảy ra vì ưu tiên chỉ hoạt động ở những điểm nhất định trên đường đi của message.
+The team enabled **message priority** so HIGH is prioritized. When HIGH messages arrive continuously, LOW messages accumulate higher waiting ages. In another test, HIGH messages even had to wait behind LOW messages already fetched by consumers because **prefetch was too large**. Two seemingly opposite issues—*LOW starved by HIGH* and *HIGH delayed behind Unacked LOW*—both occur because priority acts only at specific points along a message's path.
 
-Chủ đề của bài là **“Chống bỏ đói công việc ít ưu tiên và đo ảnh hưởng của prefetch”**, thuộc chương **Thứ tự và ưu tiên** trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Phạm vi bài học gắn với xây dựng hệ thống nhắn tin bất đồng bộ bằng exchange, queue, binding, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, backpressure, bảo mật và vận hành cluster.
+This lesson covers **"Preventing Low-Priority Starvation and Measuring Prefetch Impact,"** in the **Ordering and Priorities** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. The scope connects building asynchronous messaging systems using exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, backpressure, security, and cluster operations.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Can
 
-1. Phân biệt **message priority** với **consumer priority**, và phân biệt ưu tiên với cam kết hoàn thành công việc.
-2. Giải thích chính xác tại sao **quorum queue từ RabbitMQ 4.3** có thể bỏ đói LOW dưới **strict priority**, trong khi classic queue có cơ chế xen kẽ chống bỏ đói ở tầng queue.
-3. Hiểu vì sao `basic.qos`/prefetch có thể che mất tác dụng ưu tiên khi message đã được deliver và đang **Unacked**.
-4. Thiết kế **mức phục vụ tối thiểu** cho LOW bằng tách queue/pool, admission control, weighted scheduler hoặc cơ chế aging có kiểm soát.
-5. Chọn giới hạn prefetch theo thời gian xử lý, RTT, số consumer, kích thước message và latency mục tiêu.
-6. Viết lab Java so sánh thứ tự nhận với `prefetch=1` và `prefetch=8` trong cùng một classic priority queue.
-7. Cấu hình Spring AMQP cho hai hàng đợi HIGH/LOW có concurrency riêng và xử lý an toàn.
-8. Đo latency **từng mức ưu tiên**: thời gian chờ, p95/p99, tuổi message LOW già nhất, tỉ lệ hoàn tất và khoảng trống không được phục vụ.
-9. Phân biệt cách điều tiết tải với consumer ACK, retry/DLX, publisher confirms và durability của quorum queue.
-10. Đề xuất một chính sách starvation prevention có **SLO và phương pháp kiểm thử** rõ ràng.
+1. Distinguish **message priority** from **consumer priority**, and distinguish priority from work-completion guarantees.
+2. Explain precisely why **quorum queues since RabbitMQ 4.3** can starve LOW under **strict priority**, whereas classic queues cycle across tiers at the queue layer.
+3. Understand why `basic.qos`/prefetch can mask priority effects once messages are delivered and held **Unacked**.
+4. Design **minimum guaranteed service** for LOW using separate queues/pools, admission control, weighted schedulers, or controlled aging.
+5. Choose prefetch limits based on processing time, RTT, consumer count, message size, and target latency.
+6. Write a Java lab comparing delivery order with `prefetch=1` vs. `prefetch=8` on the same classic priority queue.
+7. Configure Spring AMQP with separate HIGH/LOW queues, dedicated concurrency, and safe error handling.
+8. Measure latency **per priority tier**: wait times, p95/p99, oldest LOW age, completion rates, and zero-service gaps.
+9. Distinguish load control from consumer ACKs, retry/DLX, publisher confirms, and quorum queue durability.
+10. Propose an anti-starvation policy with clear **SLOs and verification methods**.
 
-> Phạm vi giao thức: **RabbitMQ AMQP 0-9-1**. Cơ chế priority phụ thuộc **loại queue và phiên bản broker**. Không mặc định áp dụng kết luận này cho RabbitMQ Streams hay một message broker khác.
+> Protocol scope: **RabbitMQ AMQP 0-9-1**. Priority behavior depends on **queue type and broker version**. Never blindly apply these conclusions to RabbitMQ Streams or other message brokers.
 
-## 2. “Bỏ đói” (starvation) nghĩa là gì?
+## 2. What Does "Starvation" Mean?
 
-**Starvation** là tình trạng một loại công việc *liên tục đủ điều kiện để xử lý* nhưng **không nhận được tài nguyên hoặc không được chọn xử lý trong thời gian không giới hạn**, bởi công việc khác luôn được ưu tiên.
+**Starvation** is a condition where a class of work is *continuously eligible to run* yet **receives no resources or is never selected within a bounded timeframe**, because other work is always chosen first.
 
-Ví dụ:
+Example:
 
 ```text
-Tại t = 0:
+At t = 0:
   HIGH Ready = 0
   LOW Ready  = 200
 
-Mỗi giây:
-  HIGH mới đến = 100/s
-  Hệ thống chỉ xử lý tối đa = 80/s
+Every second:
+  New HIGH arrivals = 100/s
+  Max system capacity = 80/s
 
-Nếu bộ chọn strict priority luôn lấy HIGH trước:
-  HIGH backlog tăng
-  LOW Ready tiếp tục nằm trong queue
-  LOW có thể không được deliver trong thời gian quan sát.
+If strict priority selector always picks HIGH first:
+  HIGH backlog grows
+  LOW Ready remains stuck in queue
+  LOW may see zero deliveries during the observation window.
 ```
 
-Trong tình huống trên, `λ_high=100/s` và tổng công suất `μ=80/s`. Công suất **không đủ xử lý riêng HIGH**, nên với strict priority **không còn năng lực phục vụ LOW**. Đây là rủi ro thiết kế, không phải bug của RabbitMQ.
+Here, `λ_high=100/s` exceeds total capacity `μ=80/s`. Capacity is **insufficient for HIGH alone**, so under strict priority **no capacity remains to serve LOW**. This is a design risk, not a RabbitMQ bug.
 
-### 2.1. Starvation khác latency lớn thông thường
+### 2.1. Starvation Differs from Ordinary High Latency
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| **Queueing delay** | Message đợi đến lượt vì hệ thống có backlog | LOW chờ 2 giây rồi vẫn được phục vụ |
-| **Head-of-line blocking** | Công việc trước đang chiếm worker hoặc credit | HIGH đến nhưng consumer giữ tám LOW Unacked |
-| **Starvation** | Công việc đủ điều kiện có thể bị trì hoãn vô hạn do chính sách phục vụ | HIGH tới liên tục, LOW không được chọn |
-| **Overload** | Tổng arrival rate vượt capacity | Cả HIGH/LOW backlog đều tăng |
-| **Priority inversion ở tầng ứng dụng** | HIGH phải chờ tài nguyên do LOW giữ | LOW giữ DB lock làm HIGH đợi |
-| **Retry loop** | Một message được giao lại và lỗi liên tục | Poison LOW/ HIGH tiêu tốn credit |
-| **Data loss** | Message không còn khả dụng để xử lý theo hợp đồng | TTL/max-length bỏ LOW, không có DLQ hợp lệ |
+| **Queueing delay** | Messages wait their turn due to normal backlog | LOW waits 2 seconds and is then served |
+| **Head-of-line blocking** | Prior work occupies workers or prefetch credit | HIGH arrives while consumer holds 8 Unacked LOWs |
+| **Starvation** | Eligible work is indefinitely delayed by scheduling policy | HIGH arrives continuously, LOW never gets picked |
+| **Overload** | Total arrival rate exceeds capacity | Both HIGH and LOW backlogs grow |
+| **Application-level priority inversion** | HIGH waits on a resource held by LOW | LOW holds a DB lock blocking HIGH |
+| **Retry loop** | A message redelivers and fails repeatedly | Poison LOW/HIGH consumes credit |
+| **Data loss** | Message is no longer available per contract | TTL/max-length drops LOW without a valid DLQ |
 
-**Starvation không nhất thiết là message mất.** Một LOW có thể vẫn ở `Ready` trong queue và tăng tuổi chờ. Nhưng khi hết TTL, queue overflow hoặc người vận hành purge, hậu quả chuyển từ **chậm phục vụ** thành **mất khả năng xử lý sự kiện** theo hợp đồng.
+**Starvation does not necessarily mean messages are lost.** A LOW message can remain `Ready` in the queue as its age climbs. Yet once TTL expires, queues overflow, or operators purge, **delayed service** turns into **failure to process required events**.
 
-### 2.2. Hai nơi dễ phát sinh starvation
+### 2.2. Two Places Where Starvation Happens
 
-1. **Message selection starvation:** Bộ chọn message ưu tiên HIGH ở queue; LOW ở trạng thái Ready quá lâu.
-2. **Consumer/resource starvation:** Consumer ưu tiên cao chiếm mọi delivery, hoặc nhóm HIGH chiếm toàn bộ CPU/DB/API slots, làm LOW không có cơ hội chạy dù nó đã được deliver.
+1. **Message selection starvation:** The queue's selector prefers HIGH; LOW sits `Ready` indefinitely.
+2. **Consumer/resource starvation:** High-priority consumers take all deliveries, or HIGH tasks consume 100% of CPU/DB/API slots, leaving LOW unable to run even after delivery.
 
-Hai trường hợp có cơ chế khắc phục khác nhau; chỉ giảm prefetch có thể giúp tình huống thứ nhất về **priority inversion**, nhưng **không đảm bảo** giải quyết LOW starvation dưới strict priority.
+These two cases require different fixes; lowering prefetch helps the first case's **priority inversion** yet **does not solve** LOW starvation under strict priority.
 
-## 3. Message priority và consumer priority không giống nhau
+## 3. Message Priority and Consumer Priority Are Not the Same
 
-### 3.1. Message priority: chọn **message nào** để deliver
+### 3.1. Message Priority: Selecting **Which Message** to Deliver
 
-AMQP BasicProperties có trường `priority`:
+AMQP `BasicProperties` includes a `priority` field:
 
 ```java
 AMQP.BasicProperties low =
@@ -96,11 +96,11 @@ channel.basicPublish(
     true, high, highBody);
 ```
 
-**Giá trị số càng cao, priority càng cao.** Nhưng priority chỉ tác động khi **queue hỗ trợ priority** và khi có **message Ready đang chờ chọn để deliver**. Một message LOW đã được deliver tới consumer không bị broker thu hồi tức thì chỉ vì HIGH mới đến.
+**Higher integer means higher priority.** However, priority acts only when the **queue supports priority** and when **Ready messages are competing for selection**. A LOW message already delivered to a consumer is not instantly revoked just because HIGH arrives.
 
-### 3.2. Consumer priority: chọn **consumer nào** nhận
+### 3.2. Consumer Priority: Selecting **Which Consumer** Receives
 
-AMQP `basic.consume` hỗ trợ argument `x-priority` với RabbitMQ:
+AMQP `basic.consume` supports RabbitMQ's `x-priority` argument:
 
 ```java
 Map<String, Object> args = Map.of("x-priority", 10);
@@ -116,59 +116,59 @@ channel.basicConsume(
     cancelCallback);
 ```
 
-RabbitMQ ưu tiên gửi delivery tới consumer priority cao đang đủ điều kiện; consumer priority thấp chỉ được nhận khi nhóm cao bị chặn/hết credit hoặc không khả dụng. Nếu nhóm cao luôn ACK nhanh và tiếp tục nhận, **consumer priority thấp có thể không nhận message**.
+RabbitMQ prefers sending deliveries to eligible higher-priority consumers; lower-priority consumers receive work only when high-priority consumers are blocked/out of credit or unavailable. If the high-priority group ACKs fast and stays ready, **low-priority consumers can be starved**.
 
-Đây là **starvation giữa consumers**, hoàn toàn khác việc một message LOW ở Ready chờ HIGH. Đặt `x-priority` trên consumer **không làm tăng `priority` của message**.
+That is **inter-consumer starvation**, completely distinct from a Ready LOW message waiting behind HIGH. Setting `x-priority` on a consumer **never boosts a message's `priority`**.
 
-### 3.3. Một bảng phân biệt
+### 3.3. Comparison Table
 
-| Cơ chế | Điều được ưu tiên | Phạm vi | Rủi ro |
+| Mechanism | What Is Prioritized | Scope | Risk |
 | --- | --- | --- | --- |
-| Message `priority` | Message có mức cao hơn | Priority queue, phần **Ready** | LOW chờ lâu khi HIGH tới liên tục |
-| Consumer `x-priority` | Consumer có giá trị cao hơn | Các subscriptions của **cùng queue** | Consumer priority thấp không nhận |
-| `basic.qos(prefetch)` | Không xếp hạng priority; giới hạn inflight | Từng consumer theo RabbitMQ | Prefetch lớn khiến priority bị che bởi Unacked |
-| Consumer count | Số đơn vị cạnh tranh nhận | Queue/subscription | Thêm consumers không tự tạo fairness |
-| Single Active Consumer | Chỉ một active subscription | Queue | Không có parallelism; không tự đặt ngân sách LOW |
-| Dedicated LOW pool | Đặt năng lực riêng cho LOW | Application/workload class | Tốn tài nguyên dự phòng, cần capacity planning |
+| Message `priority` | Higher-level messages | Priority queue, **Ready** portion | LOW waits indefinitely under continuous HIGH |
+| Consumer `x-priority` | Higher-value consumers | Subscriptions on the **same queue** | Low-priority consumers receive nothing |
+| `basic.qos(prefetch)` | Does not rank priority; caps in-flight | Per consumer per RabbitMQ | Large prefetch hides priority behind Unacked |
+| Consumer count | Number of competing receivers | Queue/subscription | Adding consumers does not create fairness |
+| Single Active Consumer | One active subscription | Queue | No parallelism; no built-in LOW budget |
+| Dedicated LOW pool | Reserved capacity for LOW | Application/workload class | Reserves idle resources, requires capacity planning |
 
-## 4. Khác biệt then chốt theo RabbitMQ version và queue type
+## 4. Key Differences by RabbitMQ Version and Queue Type
 
-Đây là phần quan trọng nhất nếu bạn đang thiết kế **anti-starvation**.
+This is the most critical section when designing **anti-starvation**.
 
-### 4.1. Classic priority queue: có cơ chế xen kẽ
+### 4.1. Classic Priority Queues: Built-In Cycling
 
-Với **classic queue**, priority queue được bật khi khai báo `x-max-priority`. RabbitMQ triển khai nhiều sub-queues theo mức priority. Tài liệu chính thức mô tả rằng mỗi **delivery cycle** đi từ mức ưu tiên cao xuống thấp; những HIGH mới đến giữa chu kỳ sẽ chờ chu kỳ tiếp theo. Nhờ đó **LOW không bị starvation hoàn toàn ở tầng chọn message** chỉ vì HIGH tiếp tục đến.
+On **classic queues**, priority is enabled via `x-max-priority`. RabbitMQ maintains internal sub-queues per priority tier. Official documentation explains that each **delivery cycle** scans from highest to lowest priority; newly arriving HIGH messages mid-cycle wait for the next cycle. Consequently, **LOW does not suffer total message-selection starvation** merely because HIGH keeps arriving.
 
-Điều này **không** có nghĩa:
+This **does not** guarantee:
 
-- LOW có SLA chờ tối đa cố định.
-- LOW nhận được tỷ lệ throughput bạn chọn, ví dụ chắc chắn 20%.
-- LOW không bị nghẽn ở ứng dụng, DB pool hoặc external API.
-- Không có data loss từ TTL/overflow hoặc lỗi consumer.
+- LOW has a fixed maximum wait SLA.
+- LOW receives a chosen throughput percentage, e.g., exactly 20%.
+- LOW will not bottleneck on app code, DB pools, or external APIs.
+- Protection against data loss from TTL/overflow or consumer bugs.
 
-**Classic queue có anti-starvation ở cơ chế chọn message, không phải hợp đồng QoS/SLO end-to-end.** Cần đo tuổi và tỷ lệ LOW được commit thật.
+**Classic queues provide message-selection anti-starvation, not an end-to-end QoS/SLO contract.** Measure actual LOW wait age and commit rate.
 
-### 4.2. Quorum queue từ RabbitMQ 4.3: strict priority
+### 4.2. Quorum Queues from RabbitMQ 4.3: Strict Priority
 
-**RabbitMQ 4.3+** hỗ trợ **32 strict message priority levels từ 0 đến 31** trong quorum queues. Những HIGH có priority lớn hơn được chọn trước LOW đang Ready, theo những ngoại lệ/giới hạn liên quan đến prefetch và redelivery.
+**RabbitMQ 4.3+** supports **32 strict message priority levels from 0 to 31** on quorum queues. Higher-priority HIGH messages are chosen ahead of Ready LOW messages, subject to prefetch and redelivery boundaries.
 
-Nếu luồng HIGH liên tục khiến hàng HIGH không bao giờ cạn, LOW có thể **bị chờ vô hạn**. RabbitMQ chính thức khuyến nghị **tách queues theo priority class** nếu LOW cần một phần công suất được bảo đảm.
+If continuous HIGH arrivals prevent the HIGH tier from ever draining, LOW can **wait indefinitely**. RabbitMQ explicitly recommends **splitting queues by priority class** whenever LOW needs guaranteed capacity.
 
-**Quorum queue luôn bật priority** trong phiên bản 4.3+, không cần `x-max-priority`; argument đó chỉ có ý nghĩa cho classic queues. Quorum clamping: priority lớn hơn 31 được xử lý ở mức 31.
+**Quorum queues always enable priority** in 4.3+ without `x-max-priority`; that argument applies solely to classic queues. Quorum clamping: values above 31 are treated as 31.
 
-**Điểm dễ bỏ sót:** Trong quorum queues từ 4.3, message **không có priority property** được coi như priority **4**, trong khi classic queue xem nó như priority **0**. Nếu LOW định nghĩa bằng priority 0, hãy đặt **tường minh**; không mặc định một message không gắn priority luôn là thấp nhất.
+**Easy-to-miss detail:** In quorum queues from 4.3, messages **without a priority property** default to priority **4**, whereas classic queues default them to **0**. If LOW is defined as priority 0, set it **explicitly**; never assume an unset message is lowest priority.
 
-### 4.3. Quorum queue trước 4.3 không dùng strict 32 levels
+### 4.3. Quorum Queues Before 4.3 Did Not Use 32 Strict Levels
 
-Theo RabbitMQ:
+Per RabbitMQ docs:
 
-- Trước RabbitMQ 4.0, quorum queues chưa hỗ trợ message priority.
-- RabbitMQ 4.0–4.2 dùng hai nhóm **normal/high**, với tỷ lệ dispatch **2 HIGH : 1 normal** khi cả hai có backlog, để tránh starvation kiểu strict.
-- Từ **4.3**, quorum queues chuyển sang **strict priority 0–31**, tạo rủi ro LOW bị bỏ đói khi HIGH liên tục tới.
+- Before RabbitMQ 4.0, quorum queues lacked message priority.
+- RabbitMQ 4.0–4.2 used two buckets (**normal/high**) with a **2 HIGH : 1 normal** dispatch ratio when both had backlog, avoiding strict starvation.
+- Since **4.3**, quorum queues switched to **strict priority 0–31**, introducing LOW starvation risk under continuous HIGH arrivals.
 
-**Không lấy hướng dẫn tỷ lệ 2:1 trên bản 4.2 áp dụng cho 4.3.** Và không khẳng định mọi queue trong một cluster có priority giống nhau nếu queue types/version hoặc client properties khác.
+**Do not apply 4.2's 2:1 ratio guidance to 4.3.** And never assume all queues in a cluster share identical priority semantics if queue types/versions or client properties differ.
 
-### 4.4. Classic queue khai báo priority như thế nào?
+### 4.4. How Does Classic Queue Declare Priority?
 
 ```java
 Map<String, Object> queueArgs =
@@ -182,41 +182,41 @@ channel.queueDeclare(
     queueArgs);
 ```
 
-Classic queue chấp nhận mức priority tối đa trong [1,255] khi khai báo, nhưng tài liệu khuyến nghị số mức ưu tiên nhỏ (thường 2–4 mức) để giảm Erlang process/CPU/memory overhead.
+Classic queues accept max priority in `[1, 255]` on declaration, though docs advise small level counts (typically 2–4) to limit Erlang process/CPU/memory overhead.
 
-Không thể **bật priority queue đang tồn tại** bằng cách redeclare cùng tên với argument khác; có thể gặp `PRECONDITION_FAILED`. Cần topology migration có kiểm soát. Và **user policy không hỗ trợ bật x-max-priority cho classic queue**; dùng queue declaration arguments.
+You cannot **upgrade an existing queue to priority** by redeclaring the same name with new arguments; `PRECONDITION_FAILED` can result. Perform controlled topology migrations. Also, **user policies cannot enable `x-max-priority` on classic queues**; use queue declaration arguments.
 
-### 4.5. Bảng kiểm tra trước khi quyết định
+### 4.5. Pre-Decision Comparison Matrix
 
-| Thuộc tính | Classic priority queue | Quorum queue 4.0–4.2 | Quorum queue 4.3+ |
+| Property | Classic Priority Queue | Quorum Queue 4.0–4.2 | Quorum Queue 4.3+ |
 | --- | --- | --- | --- |
-| Cần `x-max-priority` | **Có** | Không | Không |
-| Số mức ưu tiên | Theo khai báo, tối đa 255 | Hai lớp normal/high | 32 mức 0–31 |
-| Không đặt priority | 0 | Theo nhóm normal | 4 |
-| Chính sách chọn | Các sub-queue theo chu kỳ | High/normal tỷ lệ 2:1 | **Strict priority** |
-| LOW có thể bị starvation ở tầng chọn vì HIGH liên tục? | Cơ chế chu kỳ ngăn starvation hoàn toàn | Tỷ lệ nội bộ chống starvation | **Có** |
-| Có guarantee LOW business p99? | **Không** | **Không** | **Không** |
-| Dùng riêng quorum cho data safety? | Classic **không** replicated | Quorum replicated | Quorum replicated |
+| Requires `x-max-priority` | **Yes** | No | No |
+| Priority levels | Per declaration, max 255 | Two tiers: normal/high | 32 levels 0–31 |
+| Unset priority default | 0 | Normal bucket | 4 |
+| Selection policy | Cycling across sub-queues | High/normal ~2:1 ratio | **Strict priority** |
+| Can continuous HIGH starve LOW at selection? | Cycling prevents total starvation | Built-in ratio prevents starvation | **Yes** |
+| Guarantees LOW business p99? | **No** | **No** | **No** |
+| Replicated data safety? | Classic is **not** replicated | Quorum replicated | Quorum replicated |
 
-**Phiên bản là điều kiện của kết luận.** Luôn xác minh RabbitMQ broker version, queue type và priority effective trên môi trường thực tế.
+**Version conditions every conclusion.** Always verify the actual RabbitMQ broker version, queue type, and effective priority behavior in your target environment.
 
-## 5. Prefetch ảnh hưởng priority như thế nào?
+## 5. How Does Prefetch Affect Priority?
 
-Prefetch trong AMQP 0-9-1 được đặt bằng `basic.qos`. RabbitMQ thường áp `prefetchCount` **theo từng consumer** thay vì chia sẻ trong toàn channel.
+Prefetch in AMQP 0-9-1 is configured via `basic.qos`. RabbitMQ normally applies `prefetchCount` **per consumer** rather than sharing across the whole channel.
 
 ```java
-channel.basicQos(1);   // tối đa một delivery Unacked
+channel.basicQos(1);   // at most one Unacked delivery
 channel.basicConsume("jobs.shared.priority.q",
                      false, deliverCallback, cancelCallback);
 ```
 
-- `prefetch=1`: một consumer chỉ giữ một delivery chưa ACK ở thời điểm bình thường.
-- `prefetch=8`: consumer có thể giữ tám message chưa ACK, kể cả tất cả là LOW.
-- `prefetch=0`: không áp giới hạn QoS, **không phải** “không nhận”.
-- `autoAck=true`: broker xem delivery là đã xác nhận khi gửi, nên prefetch **không tạo cửa sổ manual ACK cần thiết** cho bài toán ưu tiên.
-- Prefetch không cho broker can thiệp vào một task đang chạy ở ứng dụng.
+- `prefetch=1`: one consumer holds at most one unacked delivery normally.
+- `prefetch=8`: consumer can hold eight unacked messages, even if all are LOW.
+- `prefetch=0`: unlimited by count QoS, **not** "receive nothing."
+- `autoAck=true`: broker treats deliveries as settled on send, so prefetch **cannot establish the manual-ACK window needed** for prioritization.
+- Prefetch never lets the broker interrupt a task already executing in the app.
 
-### 5.1. HIGH mới đến sau khi consumer đã prefetch LOW
+### 5.1. HIGH Arrives After Consumer Already Prefetched LOW
 
 ```mermaid
 sequenceDiagram
@@ -225,146 +225,146 @@ sequenceDiagram
     participant C as Consumer (prefetch=8)
     P->>Q: 8 LOW
     Q-->>C: Deliver LOW-1...LOW-8
-    Note over C: Đã giữ 8 LOW Unacked
+    Note over C: Holds 8 LOW Unacked
     P->>Q: HIGH-1
-    Note over Q: HIGH-1 đang Ready<br/>nhưng consumer hết credit
+    Note over Q: HIGH-1 is Ready<br/>but consumer has no credit
     C->>Q: ACK LOW-1
-    Q-->>C: Có credit để deliver HIGH-1
-    Note over C: Callback/app còn có thể<br/>đang xử lý các LOW được cấp trước
+    Q-->>C: Credit frees to deliver HIGH-1
+    Note over C: Callback/app may still be<br/>processing earlier LOWs first
 ```
 
-Ở tầng queue, HIGH sẵn sàng được chọn trước những LOW **còn Ready**. Nhưng tám LOW đã được deliver đang nằm ở phía client; broker không thể thu hồi chúng chỉ để chèn HIGH lên đầu hàng đợi nội bộ trong JVM.
+At the queue layer, HIGH is eligible ahead of **remaining Ready** LOWs. However, the eight already-delivered LOWs sit on the client; the broker cannot revoke them to shove HIGH to the front of the JVM's internal queue.
 
-**Kết quả:** HIGH vẫn có thể phải đợi một hoặc nhiều LOW đã prefetch, dù priority queue hoạt động chính xác.
+**Result:** HIGH can still wait behind one or more prefetched LOWs, even while the priority queue behaves accurately.
 
-### 5.2. Prefetch nhỏ giúp khả năng ưu tiên có cơ hội phát huy
+### 5.2. Small Prefetch Gives Priority More Opportunity to Act
 
-Giả sử:
+Suppose:
 
 ```text
-LOW ban đầu = 8
-HIGH đến sau = 3
-Một consumer xử lý inline mỗi message trong 40ms.
+Initial LOW = 8
+Late HIGH   = 3
+One consumer processes inline at 40 ms/message.
 
 Prefetch=1:
-  trước khi HIGH đến, consumer có thể giữ 1 LOW
-  khi ACK, HIGH đang Ready được xem xét ưu tiên
+  before HIGH arrives, consumer holds at most 1 LOW
+  upon ACK, Ready HIGH is evaluated for priority dispatch
 
 Prefetch=8:
-  trước khi HIGH đến, consumer có thể đã nhận đủ 8 LOW
-  callback xử lý theo thứ tự LOW đã được deliver
-  HIGH vẫn chờ trong phần sau của chuỗi callback
+  before HIGH arrives, consumer may already hold all 8 LOWs
+  callback processes delivered LOWs in order
+  HIGH waits behind the client buffer
 ```
 
-Các con số là **mô hình**, không phải kết quả benchmark. **Classic queue chống starvation hoàn toàn của LOW không đồng nghĩa HIGH luôn chèn trước mọi LOW đã deliver.**
+These numbers are **illustrative**, not benchmark claims. **Classic queues preventing total LOW starvation does not mean HIGH always jumps ahead of already-delivered LOWs.**
 
-### 5.3. Prefetch=1 không bảo đảm HIGH có latency tuyệt đối thấp
+### 5.3. `prefetch=1` Does Not Guarantee Sub-Millisecond HIGH Latency
 
-Nếu một LOW đã được giao, task mất **30 giây** và consumer chỉ có một execution lane, HIGH tới ngay sau nó vẫn phải đợi LOW đó hoàn tất. Prefetch=1 chỉ giới hạn **số delivery đang giữ**, không preempt task.
+If a LOW message was already delivered, takes **30 seconds**, and the consumer has one execution lane, a HIGH arriving right behind it still waits for that LOW to finish. `prefetch=1` only caps **held deliveries**, never preempting running tasks.
 
-Để HIGH có deadline nghiêm ngặt, nên có **worker riêng cho HIGH** hoặc deadline-aware scheduler có thể kiểm soát các tài nguyên thực tế ở tầng ứng dụng.
+When HIGH has strict deadlines, allocate **dedicated HIGH workers** or an application deadline-aware scheduler controlling real execution resources.
 
-### 5.4. Trade-off về throughput
+### 5.4. Throughput Trade-Offs
 
-| Prefetch | Ưu điểm | Rủi ro |
+| Prefetch | Advantage | Risk |
 | ---: | --- | --- |
-| 1 | Ít LOW Unacked, priority queue dễ chọn HIGH mới đến | Có thể giảm throughput vì chờ delivery/ACK trên RTT lớn |
-| 2–4 | Có pipeline vừa phải, giữ số inflight thấp | HIGH đôi khi vẫn xếp sau vài LOW đã deliver |
-| 8–32 | Che độ trễ mạng, phù hợp task ngắn đồng đều hơn | Queue Ready có thể thấp dù client đang ôm nhiều LOW |
-| Rất lớn | Có thể hữu ích trong vài benchmark đặc thù | Memory/GC, head-of-line delay, recovery burst |
-| 0 (unlimited) | Không chặn số inflight bằng QoS | Dễ mất tác dụng priority, backlog chuyển vào client |
+| 1 | Minimal Unacked LOWs; priority queue easily picks new HIGHs | Can lower throughput waiting on ACK RTTs |
+| 2–4 | Moderate pipelining, low in-flight count | HIGH occasionally waits behind a few delivered LOWs |
+| 8–32 | Masks network RTT, suits short uniform tasks | Queue Ready looks low while client holds many LOWs |
+| Very large | Useful only in specialized benchmarks | Memory/GC pressure, head-of-line delay, recovery bursts |
+| 0 (unlimited) | No QoS in-flight cap | Priority effectiveness lost; backlog shifts into client |
 
-Không có giá trị prefetch tối ưu cho mọi message size, queue type, I/O latency, số consumers và SLA. Các dải trên là **điểm thử**, không phải cấu hình RabbitMQ khuyến nghị cho mọi workload.
+No single prefetch fits every message size, queue type, I/O latency, consumer count, and SLA. Ranges above are **starting test points**, not universal RabbitMQ defaults.
 
-## 6. Hai cơ chế “bỏ đói” cần được đo riêng
+## 6. Two Starvation Mechanisms That Must Be Measured Separately
 
-### 6.1. LOW Ready starvation
+### 6.1. LOW Ready Starvation
 
 ```text
-LOW ở queue:
+LOW in queue:
     ReadyLow = 1000
-    OldestLowAge = 10 phút → 20 phút → 30 phút
+    OldestLowAge = 10 min → 20 min → 30 min
 
-HIGH vào đều đặn:
-    λ_high >= năng lực phục vụ của strict priority queue
+Steady HIGH arrival:
+    λ_high >= capacity of strict priority queue
 
-LOW được deliver trong 10 phút:
+LOW delivered in 10 minutes:
     0
 ```
 
-Dấu hiệu: LOW chưa được broker chọn deliver. Giảm prefetch **có thể làm priority selection rõ hơn** nhưng **không tạo reserved capacity** cho LOW. Giải pháp là **tách queues, chia công suất hoặc scheduler có fairness**.
+Symptom: LOW is never picked for delivery by the broker. Lowering prefetch **sharpens priority selection** yet **creates zero reserved capacity** for LOW. Fixes are **separate queues, capacity partitioning, or fair schedulers**.
 
-### 6.2. HIGH bị chặn sau LOW Unacked
+### 6.2. HIGH Blocked Behind Unacked LOW
 
 ```text
 Queue:
     ReadyHigh = 50
     ReadyLow  = 0
 Consumer:
-    UnackedLow = 20 (đã prefetch trước khi HIGH đến)
+    UnackedLow = 20 (prefetched before HIGH arrived)
     RunningLow = 1, PendingClientLow = 19
 ```
 
-HIGH không được phục vụ dù đang Ready do consumer hết credit hoặc callback nội bộ bị giữ bởi LOW. Giảm prefetch, dùng bounded workers và/hoặc tách HIGH/LOW queues là cách xử lý.
+HIGH sits unserved despite being Ready because consumers ran out of credit or internal callbacks are busy with LOW. Lowering prefetch, bounding workers, and/or splitting HIGH/LOW queues resolves this.
 
-### 6.3. Consumer priority starvation
+### 6.3. Consumer Priority Starvation
 
 ```text
 Consumer A:
     x-priority=10
-    ACK nhanh, thường luôn available
+    Fast ACKs, stays available
 
 Consumer B:
     x-priority=0
-    hiếm khi được broker deliver
+    Rarely receives broker deliveries
 ```
 
-Ở đây B có thể bị bỏ đói **dù message không gắn bất cứ priority nào**. Muốn mỗi nhóm workers được phân bổ một tỉ lệ việc, đừng giả định consumer priority tự biến thành weighted round-robin; hãy thiết kế **queue separation và scheduler** có chủ đích.
+Here B starves **even if messages carry zero priority**. To allocate fixed shares across worker groups, never assume consumer priority turns into weighted round-robin; design **queue splitting and explicit schedulers**.
 
-## 7. Công thức capacity để nhận diện rủi ro starvation
+## 7. Capacity Formulas to Spot Starvation Risk
 
-Đặt:
+Let:
 
-- `λH`: tốc độ HIGH đến (message/s).
-- `λL`: tốc độ LOW đến.
-- `μ`: công suất hoàn tất nghiệp vụ (message/s), sau khi tính giới hạn DB/API và số workers.
-- `μH`, `μL`: công suất đã **dành riêng** cho từng nhóm nếu có partition/worker pools.
-- `WH`, `WL`: thời gian chờ từ publish/enqueue đến lúc bắt đầu xử lý.
-- `SH`, `SL`: thời gian xử lý thực tế.
+- `λH`: HIGH arrival rate (messages/s).
+- `λL`: LOW arrival rate.
+- `μ`: business completion capacity (messages/s), factoring in DB/API limits and worker counts.
+- `μH`, `μL`: capacity explicitly **reserved** per tier when using isolated partitions/pools.
+- `WH`, `WL`: wait time from publish/enqueue until processing starts.
+- `SH`, `SL`: actual processing service time.
 
-### 7.1. Strict priority và HIGH không cạn hàng
+### 7.1. Strict Priority Under Non-Draining HIGH
 
-Nếu `λH ≥ μ` liên tục, không còn dung lượng ổn định cho LOW: `WL` có thể tăng không giới hạn. Ngay cả khi `λH` thấp hơn `μ` trung bình, **HIGH bursts**, long-tail processing hoặc sự cố downstream vẫn khiến LOW chờ rất lâu.
+If `λH ≥ μ` continuously, zero steady-state capacity remains for LOW: `WL` can grow without bound. Even when average `λH < μ`, **HIGH bursts**, long-tail processing, or downstream hiccups can still delay LOW severely.
 
-Phải phân biệt:
+Distinguish carefully:
 
 \[
 \lambda_H + \lambda_L < \mu
 \]
 
-là điều kiện ổn định trung bình cần trong mô hình đơn giản, **không phải cam kết p99 LOW hay giới hạn chờ tối đa**. Chính sách priority và phân phối thời gian xử lý mới quyết định trải nghiệm thực tế.
+is merely the necessary mean stability condition in a simple queue—**not a guarantee on LOW p99 or max wait bounds**. Scheduling policy and service-time distributions dictate real latency.
 
-### 7.2. Đặt reserved capacity cho LOW
+### 7.2. Reserving Capacity for LOW
 
-Ví dụ có 6 worker slots:
+Suppose 6 worker slots exist:
 
 ```text
-HIGH có 4 slots riêng.
-LOW có 2 slots riêng.
+HIGH gets 4 dedicated slots.
+LOW  gets 2 dedicated slots.
 
-Nếu LOW chưa có việc:
-  có thể thiết kế cơ chế "borrow" tài nguyên dư,
-  nhưng phải có quy tắc trả slots khi LOW xuất hiện.
+When LOW is empty:
+  you may design work-stealing ("borrowing") spare capacity,
+  provided slots return immediately when LOW arrives.
 
-Nếu HIGH overload:
-  LOW vẫn có 2 slots, không bị HIGH chiếm hết.
+When HIGH overloads:
+  LOW keeps its 2 slots, never crowded out by HIGH.
 ```
 
-Để LOW ổn định theo mô hình trung bình, cần `λL < μL` **trên bottleneck thực** (DB/API/CPU), chứ không chỉ ở số Java threads. Nếu hai pool vẫn tranh một external API giới hạn 3 calls/s mà HIGH chiếm cả 3, “2 LOW threads riêng” **không bảo đảm** LOW có cơ hội gọi API.
+For LOW stability on average, you need `λL < μL` **at the true bottleneck** (DB/API/CPU), not merely Java thread counts. If both pools contend on a 3 calls/s external API and HIGH takes all 3, "2 dedicated LOW threads" **still fails** to guarantee LOW makes progress.
 
-### 7.3. Đo thời gian chờ thay vì chỉ counts
+### 7.3. Measure Wait Times Instead of Counts Alone
 
-Với message `m`:
+For message `m`:
 
 \[
 W_\text{queue}(m)=t_\text{start}(m)-t_\text{enqueued}(m)
@@ -374,40 +374,40 @@ W_\text{queue}(m)=t_\text{start}(m)-t_\text{enqueued}(m)
 W_\text{end-to-end}(m)=t_\text{commit}(m)-t_\text{created}(m)
 \]
 
-Nếu timestamp đến từ các máy khác nhau có clock skew, phép đo one-way tuyệt đối có sai số; dùng NTP và/hoặc một nguồn thời gian có quan hệ rõ, kết hợp đồng hồ đơn điệu cho đo trong cùng process.
+When timestamps span hosts with clock skew, absolute one-way differences carry error; sync NTP and/or use a consistent time authority, paired with monotonic clocks for intra-process spans.
 
-**SLO ví dụ**, do đội ứng dụng tự quyết định:
+**Example SLOs**, set by the business team:
 
-- HIGH: `p99(W_end-to-end) < 2 giây`.
-- LOW: `p95(W_end-to-end) < 5 phút`, **không event nào chờ quá 30 phút** nếu không có lỗi được ghi nhận.
-- HIGH/LOW đều phải có retry budget và không được discard âm thầm.
+- HIGH: `p99(W_end-to-end) < 2 seconds`.
+- LOW: `p95(W_end-to-end) < 5 minutes`, **no event waits over 30 minutes** absent a recorded error.
+- Both HIGH and LOW enforce retry budgets and never drop silently.
 
-Không suy SLO từ `messages_ready=0`: message có thể đang Unacked, xử lý thất bại hoặc đã rời queue qua TTL/DLX.
+Never infer SLO compliance from `messages_ready=0`: messages might sit Unacked, fail processing, or leave via TTL/DLX.
 
-## 8. Chọn công cụ chống starvation theo mục tiêu
+## 8. Choosing Anti-Starvation Tools by Goal
 
-| Giải pháp | Cứu LOW starvation? | Giảm HIGH delay do prefetched LOW? | Đánh đổi |
+| Solution | Prevents LOW Starvation? | Reduces HIGH Delay Behind Prefetched LOW? | Trade-Off |
 | --- | --- | --- | --- |
-| Hạ prefetch 20 → 1 | **Không bảo đảm** dưới strict HIGH priority | **Thường có** | Có thể giảm throughput |
-| Tăng số consumers chung | Không có reserved share | Có thể giảm khi còn tài nguyên | Tăng tải DB/API, vẫn cạnh tranh |
-| Classic priority queue | Có queue-level cycling | Prefetch vẫn là vấn đề | Không replicated, không có SLO per class |
-| Quorum strict priority 4.3+ | **Không tự chống** | Prefetch vẫn là vấn đề | Replication tốt, cần reserved LOW capacity |
-| Hai queues HIGH/LOW + dedicated pools | **Có cơ sở bảo đảm tối thiểu** khi capacity đủ | **Có**, cô lập delivery | Thêm topology/monitoring |
-| Weighted scheduler trên hai queues | Có nếu quota được cưỡng chế | Có thể điều phối | Phức tạp, cần bounded in-flight |
-| Aging / deadline-based promotion | Có thể nếu scheduler thật sự chuyển lane đúng hạn | Có thể giúp slow/old công việc | Không phải tính năng tự động của RabbitMQ |
-| TTL + DLX | **Không phải fairness** | Không làm HIGH chạy nhanh | Có thể loại hoặc chuyển message, tăng rủi ro mất |
-| Consumer `x-priority` | **Không có min share** cho consumer priority thấp | Không trực tiếp | Nhóm consumer thấp có thể bị bỏ đói |
-| Quorum queue delivery-limit | Hạn chế poison redelivery | Không ưu tiên công việc | Message có thể dead-letter/discard |
+| Drop prefetch 20 → 1 | **Not guaranteed** under strict HIGH priority | **Usually yes** | Can lower throughput |
+| Add more shared consumers | No reserved share | Can help while headroom remains | Raises DB/API load, still contends |
+| Classic priority queue | Queue-level cycling | Prefetch remains an issue | Not replicated, no per-class SLO |
+| Quorum strict priority 4.3+ | **Does not self-protect** | Prefetch remains an issue | Strong replication, needs reserved LOW capacity |
+| Two queues HIGH/LOW + dedicated pools | **Provides minimum floor** when capacity suffices | **Yes**, isolates deliveries | Extra topology/monitoring |
+| Weighted scheduler over two queues | Yes if quotas enforced | Can coordinate | Complexity, needs bounded in-flight |
+| Aging / deadline promotion | Yes if scheduler actually promotes in time | Helps old/slow tasks | Not an automatic RabbitMQ feature |
+| TTL + DLX | **Not fairness** | Does not speed HIGH | Drops or moves messages, adds loss risk |
+| Consumer `x-priority` | **No min share** for low-priority consumers | Not directly | Low-priority consumers can starve |
+| Quorum queue `delivery-limit` | Caps poison redeliveries | Does not prioritize work | Messages may dead-letter/evict |
 
-**Khuyến nghị thiết kế:** Nếu “LOW phải được xử lý ít nhất X message/s ngay cả khi HIGH overload” là một **hard requirement**, hãy chọn **năng lực dành riêng hoặc scheduler có quota cưỡng chế**, không chỉ giảm prefetch trên một strict priority queue.
+**Design recommendation:** if "LOW must process at least X messages/s even during HIGH overload" is a **hard requirement**, choose **dedicated capacity or a quota-enforcing scheduler**, not merely lowering prefetch on a strict priority queue.
 
-## 9. Mô hình kiến trúc A — tách HIGH và LOW queues
+## 9. Architecture Pattern A — Splitting HIGH and LOW Queues
 
-### 9.1. Topology đề xuất
+### 9.1. Suggested Topology
 
 ```mermaid
 flowchart LR
-    P["Publisher<br/>có outbox + confirms"] --> X["work.events<br/>direct/topic exchange"]
+    P["Publisher<br/>with outbox + confirms"] --> X["work.events<br/>direct/topic exchange"]
     X -->|"work.high"| HQ["work.high.q<br/>durable/quorum"]
     X -->|"work.low"| LQ["work.low.q<br/>durable/quorum"]
     HQ --> HC["HIGH worker pool<br/>4 slots"]
@@ -418,125 +418,125 @@ flowchart LR
     LQ -->|"retry/DLX"| LD["LOW retry / DLQ"]
 ```
 
-Mỗi queue có thể có:
+Each queue can independently configure:
 
-- Số consumer và prefetch khác nhau.
-- Resource quota riêng, timeout/retry/backoff khác nhau.
-- DLX/DLQ và retention phù hợp.
-- SLA riêng theo tính chất nghiệp vụ.
-- Quorum queue khi cần replicated durability, không cần classic queue chỉ để có priority.
+- Consumer count and prefetch.
+- Resource quotas, timeouts, retries, and backoff.
+- Appropriate DLX/DLQ and retention.
+- Tailored SLAs per business nature.
+- Quorum queues when replicated durability is needed, without falling back to classic solely for priority.
 
-### 9.2. Cẩn thận: chia queue mà vẫn dùng chung bottleneck
+### 9.2. Watch Out: Splitting Queues While Still Sharing One Bottleneck
 
-Nếu HIGH và LOW cùng tranh 10 connection DB, HIGH có thể chiếm cả 10. Hai queue độc lập **không tự dành connection** cho LOW.
+If HIGH and LOW compete for 10 DB connections, HIGH can grab all 10. Two separate queues **do not automatically reserve DB connections** for LOW.
 
-Các biện pháp:
+Mitigations:
 
-1. Separate worker deployments/CPU quotas khi cần isolation cứng.
-2. Separate DB pool hoặc **bulkhead/semaphore** với reserved permits.
-3. Rate limiter/quotas theo class ở external HTTP API.
-4. Không dùng một executor với unbounded queue chung.
-5. Quan sát **pool wait** theo class và end-to-end completion.
+1. Separate worker deployments/CPU quotas for hard isolation.
+2. Separate DB pools or **bulkheads/semaphores** with reserved permits.
+3. Per-class rate limiters/quotas for external HTTP APIs.
+4. Never share one executor backed by an unbounded queue.
+5. Monitor **pool wait** per class alongside end-to-end completion.
 
-### 9.3. Routing contract thay vì sửa priority động
+### 9.3. Routing Contract Instead of Dynamic Priority Tweaks
 
-Ví dụ exchange `work.events` kiểu direct:
+Example direct exchange `work.events`:
 
 ```text
 routingKey="work.high" → work.high.q
 routingKey="work.low"  → work.low.q
 ```
 
-**Class** nên được phân loại bằng business contract; không dựa vào hostname consumer hoặc ai gửi trước. Nếu publisher gửi LOW nhầm sang HIGH route, LOW có thể chiếm reserved HIGH slots.
+**Class** should derive from the business contract, not consumer hostnames or arrival order. If a publisher mistakenly routes LOW onto the HIGH route, LOW consumes reserved HIGH slots.
 
-Nên kiểm tra `mandatory=true`/returns và broker topology để message không bị drop do routing key không tồn tại.
+Validate `mandatory=true`/returns and broker topology so messages are never dropped due to missing routing keys.
 
-### 9.4. Phân bổ ví dụ
+### 9.4. Example Allocation
 
-| Thành phần | HIGH | LOW |
+| Component | HIGH | LOW |
 | --- | ---: | ---: |
 | Queue | `work.high.q` | `work.low.q` |
 | Min business slots | 4 | 2 |
-| Prefetch mỗi consumer | 2 | 1 |
-| SLO minh họa | p99 xử lý ≤ 2s | Không task nào chờ quá 30 phút |
-| Rate limit downstream | Có cap HIGH | Có cap LOW độc lập |
-| Retry | Nhanh, có backoff | Có thể chậm hơn, có deadline |
-| Metrics | p95/p99 HIGH, error | max age LOW, zero-service gaps |
+| Prefetch per consumer | 2 | 1 |
+| Illustrative SLO | p99 processing ≤ 2s | No task waits > 30 minutes |
+| Downstream rate limit | Capped for HIGH | Independently capped for LOW |
+| Retry | Fast, with backoff | Slower acceptable, deadline-aware |
+| Metrics | HIGH p95/p99, errors | LOW max age, zero-service gaps |
 
-Các số là **giả định để thực hành**. Với workload thực tế, phải đo average service time, p99, CPU/DB/API capacity rồi sizing.
+Numbers are **hypothetical for practice**. For real workloads, measure average service times, p99, and CPU/DB/API capacity before sizing.
 
-## 10. Mô hình kiến trúc B — weighted scheduling và aging
+## 10. Architecture Pattern B — Weighted Scheduling and Aging
 
-Nếu muốn HIGH “được ưu tiên” nhưng LOW **không bao giờ bị nhịn tài nguyên quá hạn**, application có thể triển khai một bộ lập lịch theo quota trên hai queues.
+If HIGH should be "preferred" while LOW **must never starve past a limit**, the application can implement a quota-based scheduler across two queues.
 
-### 10.1. Weighted round-robin theo job count
+### 10.1. Weighted Round-Robin by Job Count
 
-Ví dụ chính sách `3 HIGH : 1 LOW` khi cả hai queues có backlog:
+Example `3 HIGH : 1 LOW` policy when both queues have backlog:
 
 ```text
-Tick 1: lấy HIGH
-Tick 2: lấy HIGH
-Tick 3: lấy HIGH
-Tick 4: lấy LOW
-Lặp lại...
+Tick 1: take HIGH
+Tick 2: take HIGH
+Tick 3: take HIGH
+Tick 4: take LOW
+Repeat...
 
-Nếu một queue rỗng:
-  lấy queue còn việc, không idle vô lý.
-Nếu LOW đang chờ:
-  không cho HIGH sử dụng mãi toàn bộ quota.
+If one queue is empty:
+  take from the non-empty queue, avoiding idle waste.
+If LOW is waiting:
+  never let HIGH consume 100% of quota forever.
 ```
 
-Mô hình này chống **starvation ở cấp lựa chọn tác vụ** nếu scheduler cưỡng chế quota và workers có năng lực. Nhưng nó không bảo đảm LOW nhận đúng 25% **CPU time**: một LOW task có thể mất 10 giây còn HIGH chỉ 10ms. Với job times không đồng đều cần **weighted fair scheduling theo ước lượng cost/time**, hoặc dedicated lanes, không chỉ đếm job.
+This prevents **task-selection starvation** when the scheduler enforces quotas and workers have capacity. However, it does not ensure LOW gets 25% of **CPU time**: a LOW job might take 10 seconds while HIGH takes 10 ms. With uneven durations, use **cost/time-weighted fair scheduling** or dedicated lanes rather than raw job counts.
 
-### 10.2. Vì sao không nên cố dùng `basic.get` như production scheduler ngay?
+### 10.2. Why Avoid Building a Production Scheduler Directly on `basic.get`?
 
-`basic.get` là request/response pull API, **không chịu consumer prefetch** và thường kém hiệu quả hơn long-lived `basic.consume`. Nếu dùng nó để thực thi lịch weighted, phải tự quản lý:
+`basic.get` is a request/response pull API that **bypasses consumer prefetch** and is far less efficient than long-lived `basic.consume`. Using it for weighted scheduling forces you to manage manually:
 
-- Số delivery Unacked từng channel.
-- Concurrency và hạn mức bytes.
-- Kết quả timeout/connection loss.
-- Không ACK sớm khi job chưa commit.
-- Tốc độ poll để không busy-wait.
-- Không biến client buffer thành hàng đợi vô hạn.
+- Per-channel unacked counts.
+- Concurrency and byte caps.
+- Timeouts/connection loss recovery.
+- Avoiding early ACKs before commits.
+- Polling cadence to avoid busy-waiting.
+- Avoiding unbounded client-side buffering.
 
-Một bản production thường nên có **hai consumer subscriptions push** nhận vào bounded staging buffers với prefetch thấp, sau đó scheduler cưỡng chế quota **trước khi phân việc**; hoặc đơn giản hơn dùng **dedicated worker pools**.
+Production systems typically use **two push consumer subscriptions** feeding bounded staging buffers with low prefetch, letting a scheduler enforce quotas **before dispatching to workers**—or even simpler, **dedicated worker pools**.
 
-### 10.3. Aging có kiểm soát
+### 10.3. Controlled Aging
 
-**Aging** làm mức ưu tiên hiệu dụng tăng khi LOW đã chờ quá lâu. Ví dụ business policy:
+**Aging** boosts effective priority when LOW has waited too long. Example business policy:
 
 ```text
 Normal LOW:
-  đợi < 5 phút → chỉ dùng reserved LOW capacity
+  wait < 5 min → use reserved LOW capacity only
 
-LOW đã chờ >= 5 phút:
-  chuyển vào urgent-repair lane hoặc
-  tăng quota LOW tạm thời
+LOW waited >= 5 min:
+  promote to urgent-repair lane or
+  temporarily boost LOW quota
 
-LOW đã chờ >= 15 phút:
-  cảnh báo on-call, tạm giới hạn HIGH intake nếu hợp đồng cho phép
+LOW waited >= 15 min:
+  page on-call, throttle HIGH intake if contract permits
 ```
 
-RabbitMQ **không tự tăng trường priority của message khi nó đang nằm trong queue** chỉ vì nó già đi. Muốn aging thật, cần scheduler/worker kiểm tra tuổi, routing hoặc republish một cách an toàn.
+RabbitMQ **never automatically increments a queued message's `priority` field** just because it ages. True aging requires an app scheduler/worker checking age and safely rerouting or republishing.
 
-**Không ACK original trước khi đảm bảo bản được chuyển tuyến**: cần confirms/returns, idempotency và outbox/durable inbox. Nếu broker đã nhận bản mới mà original ACK thất lạc, có thể có duplicate. Chính sách aging vì vậy phải được thiết kế như **workflow migration/republish**, không như một thuộc tính magic.
+**Never ACK the original before confirming the rerouted copy**: confirms/returns, idempotency, and outbox/durable inbox are needed. If the broker receives the promoted copy while the original ACK drops, duplicates occur. Treat aging as a **controlled workflow migration/republish**, not a magic queue flag.
 
-### 10.4. Deadline khác priority
+### 10.4. Deadlines Differ from Priorities
 
-Priority mô tả mức quan trọng tương đối. Deadline mô tả **đến lúc nào phải xong**. Một LOW có deadline 5 phút đôi khi cần được phục vụ trước một HIGH mới mà có dư 10 phút; không thể hiện chính xác bằng một priority field cố định.
+Priority expresses relative importance. A deadline states **when work must finish**. A LOW job with a 5-minute deadline sometimes needs to run before a newly arrived HIGH job with 10 minutes of slack—something a static priority integer cannot capture accurately.
 
-Nếu có deadline cứng, cân nhắc:
+For hard deadlines, consider:
 
-- Scheduler theo earliest deadline first (EDF) ở tầng ứng dụng.
-- Reserved capacity + cảnh báo aged messages.
-- Calendar/workflow engine có điều phối deadline.
-- Một chiến lược degrade/admission control HIGH khi LOW vượt ngưỡng.
+- Application-level Earliest Deadline First (EDF) scheduling.
+- Reserved capacity + aged-message alerts.
+- A deadline-aware calendar/workflow engine.
+- HIGH admission control / degradation when LOW breaches thresholds.
 
-Không biến RabbitMQ priority queue thành một general-purpose deadline scheduler mà không thiết kế thêm.
+Never expect a RabbitMQ priority queue to act as a general-purpose deadline scheduler out of the box.
 
-## 11. Khả năng mất dữ liệu và độ đúng nghiệp vụ vẫn phải giữ
+## 11. Data Safety and Business Correctness Must Still Hold
 
-### 11.1. Publisher confirms và mandatory returns
+### 11.1. Publisher Confirms and Mandatory Returns
 
 ```mermaid
 sequenceDiagram
@@ -545,83 +545,82 @@ sequenceDiagram
     participant Q as work.low.q
     participant C as LOW consumer
     P->>X: Publish LOW (mandatory=true)
-    X->>Q: Route theo binding
+    X->>Q: Route via binding
     X-->>P: Publisher confirm ACK
     Q-->>C: Deliver LOW
     C->>C: Commit transaction + eventId
     C->>Q: Consumer ACK
 ```
 
-- Publisher confirm ACK không có nghĩa LOW đã được business xử lý.
-- Publish unroutable vẫn có thể được confirm ACK; xử lý `basic.return`/NO_ROUTE khi `mandatory=true`.
-- Consumer ACK phải sau business commit, hoặc sau khi lưu một durable inbox nếu dùng workflow async.
-- Timeout publish confirm là **UNKNOWN**, không tự coi là NACK và sinh eventId mới.
-- Starvation SLO tính đến **business commit**, không chỉ queue dispatch.
+- Publisher confirm ACK does not mean LOW was processed by business logic.
+- Unroutable publishes can still receive confirm ACKs; handle `basic.return`/NO_ROUTE with `mandatory=true`.
+- Consumer ACK must follow business commit, or durable inbox persistence in async workflows.
+- Publish confirm timeouts are **UNKNOWN**, never blindly treated as NACKs with a brand-new `eventId`.
+- Starvation SLOs measure up to **business commit**, not mere queue dispatch.
 
-### 11.2. Retry và dead-letter có thể che mục tiêu starvation
+### 11.2. Retries and Dead-Lettering Can Mask Starvation Goals
 
-Nếu một LOW poison message bị requeue liên tục, nó có thể chiếm LOW worker slot, khiến các LOW khác chờ. Nếu một LOW được nack `requeue=false` nhưng queue không có DLX, nó có thể bị discard — dashboard LOW backlog giảm nhưng công việc **không được hoàn thành**.
+A poisoned LOW message requeued continuously hogs LOW worker slots, starving healthy LOWs. If a LOW is NACKed `requeue=false` without a DLX, it gets discarded—LOW backlog drops on dashboards yet business work **never finished**.
 
-Phải có:
+Ensure:
 
-- Retry budget theo failure class.
-- Backoff/delay và circuit breaker khi downstream lỗi.
-- DLX/DLQ có exchange, binding, queue đích hợp lệ.
-- Monitoring DLQ theo class; quy trình sửa và replay.
-- Quorum delivery limit (khi dùng quorum queue) được hiểu như một đường dead-letter/discard tiềm năng.
+- Retry budgets per failure class.
+- Backoff/delay and circuit breakers on downstream outages.
+- Valid DLX/DLQ exchanges, bindings, and destination queues.
+- Per-class DLQ monitoring with repair and replay workflows.
+- Quorum delivery limits (when using quorum) understood as a potential dead-letter/eviction path.
 
-**Một queue trống do TTL/overflow discard không phải bằng chứng starvation đã được xử lý.**
+**An empty queue caused by TTL/overflow eviction is not evidence that starvation was solved.**
 
-### 11.3. Message priority ảnh hưởng thứ tự nghiệp vụ
+### 11.3. Message Priority Affects Business Ordering
 
-Priority queue có thể deliver HIGH mới trước LOW cũ. Nếu hai sự kiện thuộc cùng `aggregateId` bắt buộc xử lý theo `version`, không được gán priority khác nhau rồi mong RabbitMQ vẫn bảo toàn FIFO business.
+Priority queues can deliver newer HIGH messages ahead of older LOW ones. If two events share an `aggregateId` and must execute in `version` order, never assign different priorities expecting RabbitMQ to maintain business FIFO.
 
-Hướng an toàn:
+Safe practices:
 
-- Gửi cùng aggregate qua **một ordered lane**.
-- Dùng `eventId` idempotency và `aggregateVersion` guard.
-- Tách priority theo **workload class** chỉ khi có thể xử lý đảo thứ tự hoặc có guard.
-- Không dùng consumer priorities để “sửa” thứ tự events.
+- Send events for the same aggregate through **one ordered lane**.
+- Enforce `eventId` idempotency and `aggregateVersion` guards.
+- Split priority by **workload class** only where reordering is valid or guarded.
+- Never use consumer priorities to "fix" event ordering.
 
+## 12. Java Lab: Same Priority Queue, `prefetch=1` vs. `prefetch=8`
 
-## 12. Lab Java: cùng priority queue, prefetch=1 so với prefetch=8
+This lab demonstrates **priority inversion caused by already-issued deliveries**. We do not need to overload the broker or send millions of messages. Instead, we use a temporary classic priority queue and precisely control **when HIGH arrives**.
 
-Lab này minh họa **priority inversion do delivery đã cấp trước**. Chúng ta không cần làm broker overload hay gửi hàng triệu messages. Thay vào đó, dùng một classic priority queue tạm và kiểm soát chính xác **thời điểm HIGH đến**.
+### 12.1. Hypothesis and Test Boundaries
 
-### 12.1. Giả thuyết và giới hạn kiểm thử
+In each run:
 
-Trong mỗi lần chạy:
+1. Declare a temporary queue with `x-max-priority=2`.
+2. Enable manual ACK and register **one consumer**.
+3. Publish **8 LOW** messages with `priority=0`.
+4. Wait for the consumer to receive deliveries filling its prefetch window, **without ACKing yet**.
+5. Publish **3 HIGH** messages with `priority=2`.
+6. Begin processing/ACKing deliveries sequentially from the client buffer.
+7. Observe processing start order and how long HIGH waits from publish time.
 
-1. Tạo một queue tạm với `x-max-priority=2`.
-2. Bật manual ACK và đăng ký **một consumer**.
-3. Publish **8 LOW** có `priority=0`.
-4. Chờ consumer nhận đủ số delivery theo cửa sổ prefetch, nhưng **chưa ACK**.
-5. Publish **3 HIGH** có `priority=2`.
-6. Bắt đầu xử lý/ACK tuần tự từng delivery từ client buffer.
-7. Quan sát thứ tự bắt đầu xử lý và thời gian HIGH phải chờ kể từ lúc publish.
-
-Chạy hai kịch bản độc lập, `prefetch=1` và `prefetch=8`.
+Run two independent scenarios: `prefetch=1` and `prefetch=8`.
 
 ```mermaid
 flowchart TD
-    A["Tạo priority queue tạm"] --> B["Consumer manual ACK; QoS=P"]
+    A["Create temporary priority queue"] --> B["Consumer manual ACK; QoS=P"]
     B --> C["Publish 8 LOW"]
-    C --> D["Đợi min(P,8) LOW được deliver<br/>nhưng chưa ACK"]
+    C --> D["Wait for min(P,8) LOWs delivered<br/>still Unacked"]
     D --> E["Publish 3 HIGH"]
-    E --> F["Client bắt đầu xử lý<br/>và ACK từng delivery"]
-    F --> G["Ghi thứ tự HIGH/LOW<br/>và HIGH wait time"]
-    G --> H["Lặp lại với P=1 và P=8"]
+    E --> F["Client begins processing<br/>and ACKing each delivery"]
+    F --> G["Record HIGH/LOW order<br/>and HIGH wait time"]
+    G --> H["Repeat with P=1 and P=8"]
 ```
 
-**Kỳ vọng đúng:**
+**Accurate expectations:**
 
-- Với `prefetch=8`: **tám LOW đã được deliver trước khi HIGH được publish**, nên client xử lý chúng trước trong mô hình callback-buffer FIFO của lab. HIGH không thể vượt những delivery LOW đã tới client.
-- Với `prefetch=1`: chỉ một LOW bị giữ trước, nên broker có cơ hội chọn HIGH đang Ready ở lần cấp tiếp theo. **Không khẳng định HIGH luôn được chọn hết trước mọi LOW** vì classic priority queue có chu kỳ chống bỏ đói; chỉ cần đo chúng có thể được ưu tiên sớm hơn.
-- Đây **không phải benchmark về quorum strict priority**; sử dụng classic queue để tạo topology lab đơn giản, cô lập và diễn giải prefetch.
+- With `prefetch=8`: **all eight LOWs were delivered before HIGH was published**, so the client processes them first in this lab's FIFO callback buffer. HIGH cannot bypass LOW deliveries already sitting at the client.
+- With `prefetch=1`: only one LOW is held beforehand, giving the broker a chance to pick Ready HIGH on subsequent dispatches. **Never assert HIGH always drains before every remaining LOW** since classic priority queues use anti-starvation cycling; simply measure that HIGH gets prioritized much sooner.
+- This is **not a benchmark of quorum strict priority**; it uses a classic queue for a simple, isolated lab isolating prefetch behavior.
 
-### 12.2. Chuẩn bị
+### 12.2. Prerequisites
 
-- RabbitMQ local ở `localhost:5672`; broker cho phép user lab khai báo temporary queue.
+- Local RabbitMQ on `localhost:5672`; broker permits lab user to declare temporary queues.
 - Java 17+, Maven dependency:
 
 ```xml
@@ -632,11 +631,11 @@ flowchart TD
 </dependency>
 ```
 
-Phiên bản Java client nêu trên là **ví dụ API**, không phải yêu cầu cố định. Chọn bản tương thích/được duyệt trong dự án thật.
+The Java client version above is an **API example**, not a rigid mandate. Pick the approved version compatible with your project.
 
-**Lab không ghi queue production:** sử dụng tên queue do broker cấp, `exclusive=true` và `durable=false`; queue tự bị xóa khi connection sở hữu đóng. Không chạy phần fault injection trên cluster nghiệp vụ.
+**Lab leaves production queues untouched:** uses broker-generated queue names with `exclusive=true` and `durable=false`; queues auto-delete when the owning connection closes. Never run fault injection on live clusters.
 
-### 12.3. Chương trình Java đầy đủ
+### 12.3. Complete Java Program
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -673,7 +672,7 @@ public final class PriorityPrefetchLab {
                         .contentType("text/plain")
                         .build();
 
-        // Default exchange: routing key là tên queue.
+        // Default exchange: routing key is the queue name.
         publisher.basicPublish(
                 "", queue, true, props,
                 eventId.getBytes(StandardCharsets.UTF_8));
@@ -685,7 +684,7 @@ public final class PriorityPrefetchLab {
         try (Channel publisher = connection.createChannel();
              Channel consumer = connection.createChannel()) {
 
-            // Classic priority queue, chỉ phục vụ lab.
+            // Classic priority queue, for lab use only.
             Map<String, Object> arguments =
                     Map.of("x-max-priority", 2);
 
@@ -695,8 +694,8 @@ public final class PriorityPrefetchLab {
             publisher.confirmSelect();
             consumer.basicQos(prefetch);
 
-            // Buffer cố định đủ chứa 11 deliveries.
-            // Production không dùng hàng đợi client vô hạn.
+            // Fixed-size buffer sufficient for 11 deliveries.
+            // Production must not use unbounded client queues.
             BlockingQueue<Delivery> buffered =
                     new ArrayBlockingQueue<>(TOTAL);
 
@@ -728,7 +727,7 @@ public final class PriorityPrefetchLab {
                     tag -> System.out.println(
                             "Consumer cancelled: " + tag));
 
-            // Publish LOW trước, consumer đã active.
+            // Publish LOW first while consumer is active.
             for (int i = 0; i < LOW_COUNT; i++) {
                 publish(publisher, queue, "LOW-" + i, 0);
             }
@@ -740,14 +739,14 @@ public final class PriorityPrefetchLab {
                         "Timed out waiting for initial LOW deliveries");
             }
 
-            // HIGH tới SAU khi LOW đã lấp prefetch credit.
+            // HIGH arrives AFTER LOW filled prefetch credit.
             for (int i = 0; i < HIGH_COUNT; i++) {
                 publish(publisher, queue, "HIGH-" + i, 2);
             }
             publisher.waitForConfirmsOrDie(10_000);
 
-            // Bắt đầu đo từ khi HIGH batch đã confirm.
-            // Không phải tuổi message chính xác từ publish đầu.
+            // Start measuring once HIGH batch is confirmed.
+            // Not exact message age from very first publish.
             long highBarrierNs = System.nanoTime();
 
             List<String> observedOrder = new ArrayList<>();
@@ -771,7 +770,7 @@ public final class PriorityPrefetchLab {
                     highWaitMillis.add(waitMs);
                 }
 
-                // Mô phỏng xử lý đồng bộ 15 ms.
+                // Simulate 15 ms synchronous processing.
                 Thread.sleep(15);
                 consumer.basicAck(delivery.tag(), false);
             }
@@ -803,22 +802,22 @@ public final class PriorityPrefetchLab {
 }
 ```
 
-### 12.4. Vì sao code này phản ánh prefetch?
+### 12.4. Why Does This Code Reflect Prefetch?
 
-Callback chỉ **đưa delivery vào bounded local buffer**, chưa ACK. Broker không thể tiếp tục cấp quá `prefetch` trên subscription khi Unacked đã đầy. Chúng ta cố ý chờ `min(prefetch, 8)` LOW được giao rồi mới publish HIGH.
+The callback merely **places deliveries into a bounded local buffer** without ACKing yet. The broker cannot issue beyond `prefetch` on the subscription once Unacked fills. We intentionally wait for `min(prefetch, 8)` LOWs to deliver before publishing HIGH.
 
-Sau đó, **một thread chính** nhận từng item trong buffer và ACK qua consumer channel đúng delivery tag:
+Then **one main thread** pulls each buffered item and ACKs via the consumer channel using the right delivery tag:
 
-- Không có thread pool song song gây nhiễu thứ tự xử lý.
-- `ACK(tag,false)` chỉ xác nhận một delivery, không ACK nhầm nhiều task.
-- Với `prefetch=8`, callback đã có tám LOW trong buffer trước HIGH.
-- Với `prefetch=1`, callback chỉ giữ một LOW; broker sẽ xem xét priority queue mỗi khi có credit mới.
+- No parallel thread pool adds processing jitter.
+- `ACK(tag,false)` confirms a single delivery without accidentally ACKing others.
+- With `prefetch=8`, the callback already buffered eight LOWs before HIGH arrived.
+- With `prefetch=1`, the callback holds only one LOW; the broker re-evaluates the priority queue each time credit opens.
 
-Một cảnh báo: RabbitMQ Java client thường dispatch callbacks trên thread do thư viện quản lý, còn thread chính trong lab gửi ACK. ACK đơn lẻ từ thread khác được hỗ trợ trong các điều kiện sử dụng phù hợp; code **không có nhiều publisher threads chia sẻ consumer channel**. Trong production, cần quản lý channel lifetime và concurrent operations cẩn thận.
+One caveat: the RabbitMQ Java client dispatches callbacks on library-managed threads while the lab's main thread sends ACKs. Single-item ACKs from another thread are supported under proper usage; this code **does not share a consumer channel across multiple publishing threads**. In production, manage channel lifetimes and concurrent operations carefully.
 
-### 12.5. Cách đọc kết quả mà không ngụy tạo benchmark
+### 12.5. Interpreting Results Without Fabricating Benchmarks
 
-Kết quả **minh họa có thể gặp**:
+**Illustrative** outcomes you might observe:
 
 ```text
 prefetch=1:
@@ -830,44 +829,44 @@ prefetch=8:
   highWaitAfterBarrierMs=[120, 135, ...]
 ```
 
-**Các số ở trên là ví dụ mô tả, không phải kết quả đã chạy.** Classic queue có priority scheduling theo chu kỳ và timing broker, nên kết quả thực tế của `prefetch=1` có thể xen kẽ HIGH/LOW khác ví dụ. Trong khi đó, với `prefetch=8`, điều kiện đã chờ tám LOW **được deliver** trước khi phát HIGH giúp phần đầu của local buffer là LOW.
+**Numbers above are illustrative examples, not actual benchmark outputs.** Classic queues have cyclic priority scheduling and broker timing, so actual `prefetch=1` interleaving can vary from the example. Meanwhile, with `prefetch=8`, waiting for eight LOWs **to be delivered** before publishing HIGH puts LOWs at the head of the local buffer.
 
-Để báo cáo:
+For reporting:
 
-1. Chạy tối thiểu 10–30 lần mỗi kịch bản.
-2. Ghi first-HIGH processing-start delay, p50/p95 HIGH delay.
-3. Ghi số LOW đã được deliver/Unacked trước HIGH.
-4. Giữ producer sequence, client code và số consumer không đổi giữa hai lượt.
-5. Kiểm tra broker version và queue type.
-6. Không suy từ lab 11 messages rằng production đạt SLO 10.000 messages/s.
+1. Run at least 10–30 trials per scenario.
+2. Record first-HIGH processing-start delay and p50/p95 HIGH delay.
+3. Record how many LOWs were delivered/Unacked ahead of HIGH.
+4. Keep producer sequence, client code, and consumer count identical across runs.
+5. Note broker version and queue type.
+6. Never extrapolate from an 11-message lab that production sustains 10,000 messages/s SLOs.
 
-### 12.6. Lab không chứng minh “không starvation LOW” trong quorum 4.3
+### 12.6. The Lab Does Not Prove "No LOW Starvation" in Quorum 4.3
 
-Cấu hình trên dùng **classic queue** và HIGH chỉ xuất hiện một đợt nhỏ. Muốn kiểm tra starvation dưới quorum strict priority phải có **dòng HIGH liên tục trong một khoảng đo được**, kèm LOW tồn tại trước đó. Dùng lab giới hạn duration/max messages, theo dõi LOW completion và stop/cleanup khi xong.
+The setup above uses a **classic queue** and a tiny burst of HIGH. Testing starvation under quorum strict priority requires a **sustained stream of HIGH over a measured window** alongside pre-existing LOWs. Use duration/message-capped labs, track LOW completion, and clean up afterward.
 
-**Không xây test “gửi HIGH cho đến khi LOW được nhận” mà không có timeout**, vì dưới strict priority với HIGH backlog không cạn, test có thể chạy vô hạn.
+**Never write a test looping "send HIGH until LOW is received" without a timeout**, because under strict priority with non-draining HIGH, the loop can run forever.
 
-## 13. Java service pattern: hai queues, reserved LOW worker
+## 13. Java Service Pattern: Two Queues, Reserved LOW Worker
 
-Tách queue chỉ giúp anti-starvation khi **consumer và tài nguyên processing** cũng được chia công suất. Mẫu dưới đây đăng ký một consumer subscription trên mỗi channel, dùng manual ACK và một business service được inject từ application.
+Splitting queues stops starvation only when **consumers and processing resources** are also partitioned. The pattern below registers one consumer subscription per channel, using manual ACK and an application-injected business service.
 
-### 13.1. Provision topology tách biệt
+### 13.1. Provisioning Separate Topology
 
-Người vận hành/provisioner tạo trước:
+Operators/provisioners pre-create:
 
 ```text
 Exchange: work.events        (direct, durable)
   binding work.high → work.high.q
   binding work.low  → work.low.q
 
-work.high.q: durable, cân nhắc quorum queue theo data-safety
-work.low.q : durable, cân nhắc quorum queue theo data-safety
+work.high.q: durable, consider quorum queue for data safety
+work.low.q : durable, consider quorum queue for data safety
 
-Cả hai queue có DLX/retry/DLQ được provision chính xác.
-Runtime consumer dùng quyền read phù hợp, không cần configure topology.
+Both queues have properly provisioned DLX/retry/DLQ.
+Runtime consumers hold read permissions only, no topology configure rights.
 ```
 
-Mã Java provisioner minh họa (chạy bởi identity có `configure`):
+Illustrative Java provisioner (executed by an identity holding `configure`):
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -891,15 +890,15 @@ public final class PriorityTopology {
         admin.queueBind(
                 "work.low.q", "work.events", "work.low");
 
-        // Production: provision DLX, binding, retry queues,
-        // kiểm tra policy và permissions.
+        // Production: provision DLX, bindings, retry queues,
+        // verify policies and permissions.
     }
 }
 ```
 
-**Quorum queue trên broker một node lab** vẫn cần hiểu khác biệt với cluster ba node; số thành viên và availability phụ thuộc topology thực. Không redeclare queue đã tồn tại với loại/arguments không tương thích.
+**A quorum queue on a single-node lab broker** still behaves differently from a 3-node cluster; member counts and availability depend on real cluster topology. Never redeclare an existing queue with incompatible type/arguments.
 
-### 13.2. Consumer với manual ACK theo transaction
+### 13.2. Consumer with Transactional Manual ACK
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -910,7 +909,7 @@ public final class PriorityLaneConsumer {
 
     @FunctionalInterface
     public interface BusinessHandler {
-        // Chỉ return khi DB transaction/idempotency đã commit.
+        // Return only after DB transaction/idempotency commits.
         void processAndCommit(String eventJson) throws Exception;
     }
 
@@ -935,14 +934,14 @@ public final class PriorityLaneConsumer {
                     try {
                         handler.processAndCommit(event);
                     } catch (Exception failure) {
-                        // Demo: reject không requeue.
-                        // BẮT BUỘC provision DLX/queue retry hoặc DLQ,
-                        // nếu không message có thể bị discard.
+                        // Demo: reject without requeue.
+                        // MUST provision DLX/retry queue or DLQ,
+                        // otherwise messages may be discarded.
                         channel.basicNack(tag, false, false);
                         return;
                     }
 
-                    // ACK chỉ SAU business handler commit.
+                    // ACK ONLY AFTER business handler commits.
                     channel.basicAck(tag, false);
                 },
                 consumerTag ->
@@ -952,32 +951,32 @@ public final class PriorityLaneConsumer {
 }
 ```
 
-**Không coi snippet này là production recovery hoàn chỉnh.** Đối với transient error cần retry/backoff có giới hạn, DLX topology rõ, circuit breaker và trạng thái xử lý. Nếu ACK/NACK I/O thất bại, trạng thái delivery có thể không chắc chắn và cần reconnect/idempotency; không tự gửi ACK lần hai trên channel mới.
+**Do not treat this snippet as complete production recovery.** Transient errors need bounded retry/backoff, explicit DLX topology, circuit breakers, and processing state. If ACK/NACK I/O fails, delivery state is uncertain and requires reconnect/idempotency; never send a second ACK on a new channel.
 
-### 13.3. Cấp capacity thực sự
+### 13.3. Allocating Real Capacity
 
-Ứng dụng có thể dùng:
+The application can deploy:
 
 ```text
 HIGH deployment:
-  4 pods, mỗi pod 1 consumer, prefetch 2
+  4 pods, 1 consumer per pod, prefetch 2
 
 LOW deployment:
-  2 pods, mỗi pod 1 consumer, prefetch 1
+  2 pods, 1 consumer per pod, prefetch 1
 
-Nếu cả hai gọi cùng một hệ thống ngoài:
+If both call the same external system:
   HIGH quota/rate limit: 8 concurrent calls
   LOW  quota/rate limit: 2 concurrent calls
-  Tổng giới hạn phía downstream: >= 10 calls nếu áp dụng được
+  Downstream aggregate limit: >= 10 calls if enforceable
 ```
 
-**Không tự bảo đảm tỷ lệ 4:2 chỉ bằng số consumer**: mỗi job có service time khác nhau, pods có CPU khác nhau và downstream có giới hạn toàn cục. Để LOW có min capacity, reserve cả **worker slots và bottleneck resources**.
+**A 4:2 consumer count alone does not guarantee capacity share**: job service times differ, pod CPUs vary, and downstream systems enforce global limits. To give LOW a minimum floor, reserve both **worker slots and bottleneck resources**.
 
-## 14. Spring AMQP: hai listener containers có concurrency và prefetch riêng
+## 14. Spring AMQP: Two Listener Containers with Separate Concurrency and Prefetch
 
-Với `spring-boot-starter-amqp`, một cấu hình rõ ràng là tạo **hai SimpleRabbitListenerContainerFactory** (SMLC) dùng chung connection factory nhưng giới hạn subscribers/prefetch riêng.
+With `spring-boot-starter-amqp`, a clean setup defines **two `SimpleRabbitListenerContainerFactory` (SMLC) beans** sharing a connection factory while isolating subscriber counts and prefetch.
 
-### 14.1. Khai báo hai listener factories
+### 14.1. Declaring Two Listener Factories
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -1023,15 +1022,15 @@ public class PriorityListenerConfiguration {
 }
 ```
 
-Khi chạy **một instance**:
+With **one instance** running:
 
-- HIGH có 4 consumer subscriptions với `prefetch=2`.
-- LOW có 2 subscriptions với `prefetch=1`.
-- Tất cả vẫn có thể dùng chung CPU/DB pool trong JVM, nên muốn cô lập mạnh hơn cần tách deployment/resource pools.
+- HIGH runs 4 consumer subscriptions with `prefetch=2`.
+- LOW runs 2 subscriptions with `prefetch=1`.
+- Both still share JVM CPU and DB pools, so stricter isolation requires separate deployments/resource pools.
 
-Nếu có **3 pods** chạy class trên, cấu hình toàn deployment có thể tạo **12 HIGH và 6 LOW subscriptions**, không chỉ 4/2. Capacity planning phải tính cả replicas.
+With **3 pods** running that class, the deployment spawns **12 HIGH and 6 LOW subscriptions**, not 4 and 2. Capacity planning must include replica counts.
 
-### 14.2. Listener gọi nghiệp vụ đồng bộ
+### 14.2. Synchronous Business Listeners
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -1050,7 +1049,7 @@ public class PriorityBillingListeners {
         queues = "work.high.q",
         containerFactory = "highListenerFactory")
     public void high(String body) {
-        // Service validate, commit DB, idempotent theo eventId.
+        // Service validates, commits DB, idempotent by eventId.
         service.processHighAndCommit(body);
     }
 
@@ -1063,73 +1062,73 @@ public class PriorityBillingListeners {
 }
 ```
 
-`PriorityBillingService` là business service **do ứng dụng cung cấp**. Ví dụ cố ý không giả tạo database transaction. Trong Spring `AcknowledgeMode.AUTO`, container thường ACK khi listener hoàn thành thành công, khác với AMQP broker `autoAck=true`.
+`PriorityBillingService` is an **application-supplied** business service. This example omits fake DB transactions. In Spring `AcknowledgeMode.AUTO`, the container normally ACKs when the listener returns cleanly, differing from AMQP broker `autoAck=true`.
 
-**Quan trọng về lỗi:** `defaultRequeueRejected=false` khiến exception thường đi theo đường reject không requeue; **nếu không cấu hình DLX, message có thể bị discard**. Production cần Spring Retry/backoff/recoverer hoặc retry/DLX topology, phân loại lỗi tạm thời và vĩnh viễn, alert DLQ.
+**Crucial error detail:** `defaultRequeueRejected=false` routes exceptions via reject without requeue; **without a DLX configured, messages are discarded**. Production needs Spring Retry/backoff/recoverers or retry/DLX topology, classifying transient vs. permanent errors and alerting on DLQs.
 
-### 14.3. Lưu ý Spring SMLC vs DMLC
+### 14.3. Spring SMLC vs. DMLC Notes
 
-- `SimpleMessageListenerContainer` (SMLC) dùng các consumer threads chuyên biệt và có cơ chế thay đổi concurrency.
-- `DirectMessageListenerContainer` (DMLC) dùng client dispatch threading model và cấu hình `consumersPerQueue` thay vì SMLC min/max concurrency.
-- Không lấy số callback threads làm bằng chứng một class có reserved CPU.
-- Framework defaults của `prefetch` có thể phù hợp throughput cao nhưng không phù hợp message chậm/không đồng đều; đặt tường minh.
-- Nếu listener gọi `runAsync`/`CompletableFuture` rồi return trước commit, message có thể bị ACK sớm nếu chưa dùng contract async return phù hợp với phiên bản Spring.
+- `SimpleMessageListenerContainer` (SMLC) uses dedicated consumer threads and adjusts concurrency dynamically.
+- `DirectMessageListenerContainer` (DMLC) uses the client dispatch threading model and `consumersPerQueue` rather than SMLC min/max concurrency.
+- Never treat callback thread counts as proof a tier has reserved CPU.
+- Framework `prefetch` defaults often favor bulk throughput over slow/uneven tasks; set prefetch explicitly.
+- If a listener invokes `runAsync`/`CompletableFuture` and returns before commit, messages can ACK prematurely unless using a Spring-version-supported async return contract.
 
-### 14.4. Khi yêu cầu fairness thật sự nghiêm ngặt
+### 14.4. When Fairness Requirements Are Truly Strict
 
-Để LOW có min throughput ngay cả khi HIGH overload:
+To ensure LOW maintains minimum throughput even during HIGH overload:
 
-1. Tách HIGH và LOW thành **hai deployments** với CPU/memory requests/limits và scaling policy phù hợp.
-2. Áp **bulkhead/rate limiter riêng** ở dependency chung.
-3. Giữ min LOW replicas không bị autoscaler thu về 0 khi LOW có backlog.
-4. Không cho HIGH chiếm toàn bộ external API quota/DB connections.
-5. Tạo báo động khi LOW oldest age hoặc zero-service gap vượt SLO.
+1. Split HIGH and LOW into **separate deployments** with dedicated CPU/memory requests/limits and scaling rules.
+2. Enforce **separate bulkheads/rate limiters** at shared dependencies.
+3. Keep minimum LOW replicas above 0 whenever LOW has backlog.
+4. Prevent HIGH from exhausting 100% of external API quotas/DB connections.
+5. Alert when LOW oldest age or zero-service gap breaches SLOs.
 
-Bản thân hai `@RabbitListener` trong cùng process **chưa là một hệ thống phân bổ tài nguyên cứng**.
+Two `@RabbitListener` methods inside one process **do not constitute hard resource allocation**.
 
-## 15. Đo đúng tác động của prefetch và starvation
+## 15. Measuring Prefetch Impact and Starvation Accurately
 
-### 15.1. Phải đo theo priority class
+### 15.1. Measure per Priority Class
 
-Không dùng một metric chung “queue processing latency” rồi kết luận LOW khỏe. Khi HIGH chiếm 99% traffic, một p99 chung có thể che phần lớn vấn đề của LOW hoặc ngược lại, tùy mẫu đo.
+Never look at a single combined "queue processing latency" and declare LOW healthy. When HIGH makes up 99% of traffic, a combined p99 completely hides LOW starvation (or vice versa, depending on sample mix).
 
-Tối thiểu nên ghi:
+At minimum, record:
 
-| Metric | Phân theo | Giải thích |
+| Metric | Broken Down By | Explanation |
 | --- | --- | --- |
-| `ready_high`, `ready_low` | priority class | Backlog còn chờ broker dispatch |
-| `unacked_high`, `unacked_low` | priority class, consumer | Message đã giao nhưng chưa ACK |
-| `queue_wait_p50/p95/p99` | HIGH/LOW | Đợi từ enqueue đến business start |
-| `end_to_end_p95/p99` | HIGH/LOW | Từ event created đến DB commit |
-| `oldest_low_age_seconds` | LOW | Chỉ số starvation rất nhạy |
-| `low_completed_rate` | LOW | LOW có thật sự được phục vụ? |
-| `high_completed_rate` | HIGH | LOW reservation có ảnh hưởng HIGH SLA? |
-| `low_zero_service_gap_seconds` | LOW | Khoảng liên tiếp không LOW nào được commit |
-| `consumer_prefetch` | consumer/channel | Cửa sổ inflight thực |
-| `messages_ready`, `messages_unacknowledged` | queue | Phân biệt Ready và Unacked tổng |
-| `client_executor_pending` | service | Backlog đang bị giữ trong JVM |
-| `db_pool_wait_p95`, `http_429_rate` | class/resource | Downstream có chặn LOW không? |
-| `redelivery_rate`, `dlq_count` | class | Retry/lỗi có che sự thật completion? |
-| `broker_memory/disk_alarm` | broker | Flow control từ broker |
+| `ready_high`, `ready_low` | priority class | Backlog awaiting broker dispatch |
+| `unacked_high`, `unacked_low` | priority class, consumer | Delivered messages awaiting ACK |
+| `queue_wait_p50/p95/p99` | HIGH/LOW | Wait from enqueue to business start |
+| `end_to_end_p95/p99` | HIGH/LOW | From event created to DB commit |
+| `oldest_low_age_seconds` | LOW | Highly sensitive starvation indicator |
+| `low_completed_rate` | LOW | Is LOW actually making progress? |
+| `high_completed_rate` | HIGH | Did LOW reservation hurt HIGH SLA? |
+| `low_zero_service_gap_seconds` | LOW | Continuous interval with zero LOW commits |
+| `consumer_prefetch` | consumer/channel | Actual in-flight window |
+| `messages_ready`, `messages_unacknowledged` | queue | Distinguishes total Ready from Unacked |
+| `client_executor_pending` | service | Backlog buffered inside JVM |
+| `db_pool_wait_p95`, `http_429_rate` | class/resource | Is downstream blocking LOW? |
+| `redelivery_rate`, `dlq_count` | class | Are retries/errors masking true completion? |
+| `broker_memory/disk_alarm` | broker | Broker-induced flow control |
 
-Tên metric ở đây là **gợi ý instrument ứng dụng**, không phải cam kết RabbitMQ exporter có sẵn đúng tên.
+These metric names are **application instrumentation suggestions**, not claims that RabbitMQ exporters expose them verbatim.
 
-### 15.2. Quorum 4.3 có thông tin per-priority trong Management UI
+### 15.2. Quorum 4.3 Exposes Per-Priority Info in Management UI
 
-Tài liệu RabbitMQ 4.3+ cho biết quorum queue expose **message counts theo priority** trong Management UI. Chúng giúp kiểm tra LOW còn Ready trong khi HIGH được cấp liên tục.
+RabbitMQ 4.3+ documentation notes that quorum queues expose **message counts per priority** in Management UI. This helps spot LOW staying Ready while HIGH keeps dispatching.
 
-Với classic priority queue và các phiên bản khác, **đừng giả định** mọi exporter tự cung cấp histogram/oldest age theo mức. Có thể cần publisher gắn `workClass`/`createdAt`, consumer ghi start/commit, và database/outbox theo dõi event chưa xử lý.
+On classic priority queues and older releases, **do not assume** exporters emit per-level histograms/oldest ages automatically. Publishers may attach `workClass`/`createdAt`, consumers log start/commit, and outbox/DB tables track pending events.
 
-**Không thường xuyên “Get messages” từ Management UI trên production để đo tuổi LOW**; thao tác đọc message có thể ảnh hưởng delivery và quan sát. Dùng metrics và nguồn sự kiện có cấu trúc.
+**Avoid routinely running "Get messages" in production Management UI to check LOW age**; pulling messages alters deliveries and skews observations. Rely on metrics and structured event stores.
 
-### 15.3. Ba định nghĩa “wait time” đừng nhầm
+### 15.3. Three Definitions of "Wait Time" Not to Confuse
 
 ```text
-t_created: event được commit ở nguồn (outbox)
-t_published: publisher thực sự publish
-t_delivered: client nhận delivery
-t_started: worker bắt đầu nghiệp vụ
-t_committed: transaction nghiệp vụ hoàn tất
+t_created:   event committed at source (outbox)
+t_published: publisher actually called publish
+t_delivered: client received delivery
+t_started:   worker began business logic
+t_committed: business transaction completed
 
 publish_lag       = t_published - t_created
 broker_queue_wait = t_delivered - t_published
@@ -1138,187 +1137,186 @@ business_time     = t_committed - t_started
 end_to_end        = t_committed - t_created
 ```
 
-Để tìm HIGH bị chặn bởi prefetch LOW, cần quan sát **client_wait** hoặc khoảng HIGH không được deliver dù Ready. Để tìm LOW starvation strict priority, quan sát **broker_queue_wait/oldest LOW Ready age** và LOW completion rate.
+To catch HIGH blocked behind prefetched LOW, inspect **client_wait** or intervals where Ready HIGH is not delivered. To catch strict-priority LOW starvation, monitor **broker_queue_wait / oldest LOW Ready age** and LOW completion rates.
 
-Timestamp lấy từ nhiều host có thể chịu clock skew; đồng bộ NTP và dùng `System.nanoTime()` cho phép đo trong một process.
+Cross-host timestamps can suffer clock skew; sync NTP and use `System.nanoTime()` for intra-process spans.
 
-### 15.4. Chỉ số “LOW zero-service gap” rất hữu ích
+### 15.4. The "LOW Zero-Service Gap" Metric Is Highly Informative
 
-Định nghĩa:
+Definition:
 
 ```text
 low_zero_service_gap =
-  now - timestamp của lần LOW business commit gần nhất
-  (chỉ xét khi LOW backlog > 0)
+  now - timestamp of the most recent LOW business commit
+  (evaluated only while LOW backlog > 0)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 LOW Ready = 400
 HIGH Ready = 1200
 low_zero_service_gap = 180 seconds
 
-=> Có 400 LOW đang chờ và 3 phút không LOW nào commit.
-   Cần điều tra starvation/capacity, không đợi trung bình che mất.
+=> 400 LOW items waiting and 3 minutes with zero LOW commits.
+   Investigate starvation/capacity rather than letting averages hide it.
 ```
 
-Không dùng gap nếu không có LOW backlog: không xử lý LOW khi LOW không có việc **không phải starvation**.
+Never fire this gap metric when LOW backlog is 0: idle LOW when no LOW work exists **is not starvation**.
 
-### 15.5. Đo min service share
+### 15.5. Measuring Minimum Service Share
 
-Trong cửa sổ 60 giây:
+Over a 60-second window:
 
 \[
 \text{LOW service share} =
 \frac{\text{LOW commits}}{\text{LOW commits} + \text{HIGH commits}}
 \]
 
-Nếu SLA yêu cầu tối thiểu 10% *job count* cho LOW khi cả hai backlog dương, nên theo dõi share đó trong các cửa sổ liên tiếp. Nhưng tỉ lệ job count không phản ánh tài nguyên khi mỗi class có thời gian khác nhau.
+If an SLA mandates at least 10% of *job count* for LOW while both backlogs are positive, track that share across consecutive windows. However, job counts do not reflect compute resources when classes have different durations.
 
-Nên đo thêm:
+Also measure:
 
-- % CPU time, DB connections/requests, HTTP tokens tiêu thụ bởi từng class.
-- LOW `p95/p99` và max age.
-- Overall capacity và errors/retries.
-- % low tasks **hoàn tất đúng deadline**, không chỉ đã deliver.
+- % CPU time, DB connections/queries, and HTTP tokens used per class.
+- LOW `p95/p99` and max age.
+- Overall capacity and error/retry rates.
+- % of low tasks **completing on deadline**, not merely delivered.
 
+## 16. Benchmark Matrix to Test Fairness and Prefetch
 
-## 16. Ma trận benchmark để kiểm tra fairness và prefetch
+Never compare two prefetch values on a 10-message sample and push straight to production. Define a **load model, measurements, failure thresholds, and test duration**.
 
-Không so sánh hai giá trị prefetch bằng một mẫu 10 messages rồi áp ngay cho production. Phải có **mô hình tải, số đo, ngưỡng thất bại và thời gian kết thúc test**.
+### 16.1. Variables to Hold Constant
 
-### 16.1. Những biến phải cố định
+- Same RabbitMQ version, queue type, exchange, bindings, and message priorities.
+- Same consumer count, replicas, resource quotas, and CPU/DB/API limits.
+- Same payload sizes and processing-time distributions (not just means).
+- Same HIGH/LOW arrival rates, burst durations, and error/retry rates.
+- Manual ACK after commit, publisher confirms, and mandatory return handling if routing must succeed.
+- Warm-up phase, repeated runs, p95/p99 sample counts; never aggregate classes together.
 
-- Cùng RabbitMQ version, queue type, exchange, bindings và message priority.
-- Cùng số consumer, số replicas, resource quotas và CPU/DB/API constraints.
-- Cùng payload size và phân phối thời gian xử lý (không chỉ trung bình).
-- Cùng arrival rate HIGH/LOW, burst duration và tỷ lệ errors/retries.
-- Manual ACK sau commit, publisher confirms và xử lý mandatory returns nếu bắt buộc route đúng.
-- Warm-up, nhiều lần chạy, ghi số mẫu p95/p99; không tổng hợp các class làm một.
+### 16.2. Four Core Experiments
 
-### 16.2. Bốn thử nghiệm cốt lõi
-
-| Test | Kịch bản | Câu hỏi |
+| Test | Scenario | Question |
 | --- | --- | --- |
-| **A — Prefetch hoarding** | Classic queue, 8 LOW đến trước rồi 3 HIGH; prefetch 1/8 | HIGH bị chặn sau LOW Unacked bao lâu? |
-| **B — Strict HIGH flood** | Quorum ≥4.3, HIGH arrival duy trì ≥ capacity; LOW backlog có sẵn | LOW có bị chờ không giới hạn trong thời gian đo? |
-| **C — Classic cycling** | Classic priority queue, backlog HIGH/LOW duy trì, prefetch nhỏ | Có LOW deliveries xen kẽ và đạt business SLO không? |
-| **D — Reserved LOW pool** | Hai queues, chia 4 HIGH + 2 LOW slots, HIGH flood như B | LOW còn min completion rate và max age chấp nhận được không? |
+| **A — Prefetch hoarding** | Classic queue, 8 LOW arrive first then 3 HIGH; prefetch 1 vs. 8 | How long is HIGH blocked behind Unacked LOWs? |
+| **B — Strict HIGH flood** | Quorum ≥4.3, sustained HIGH arrival ≥ capacity; existing LOW backlog | Does LOW starve indefinitely during the test window? |
+| **C — Classic cycling** | Classic priority queue, sustained HIGH/LOW backlog, small prefetch | Do LOW deliveries interleave and meet business SLOs? |
+| **D — Reserved LOW pool** | Two queues, 4 HIGH + 2 LOW slots, HIGH flood as in B | Does LOW keep acceptable min completion rate and max age? |
 
-**Test B phải có timeout hữu hạn**, giới hạn total messages/bytes, memory/disk guardrail và cleanup. Không chạy vòng HIGH tới khi LOW được phục vụ vì dưới strict priority LOW có thể không được chọn trong suốt thời gian HIGH không cạn.
+**Test B must have a finite timeout**, total message/byte cap, memory/disk guardrails, and cleanup. Never run an unbounded loop waiting for LOW under strict priority, as non-draining HIGH backlog can prevent termination.
 
-### 16.3. Mẫu bảng ghi kết quả
+### 16.3. Result Recording Template
 
-| Test | Prefetch | HIGH p99 wait (ms) | LOW p99 wait (ms) | Oldest LOW (s) | Max LOW gap (s) | LOW commit/s |
+| Test | Prefetch | HIGH p99 Wait (ms) | LOW p99 Wait (ms) | Oldest LOW (s) | Max LOW Gap (s) | LOW Commit/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| A1 classic | 1 | Đo | Đo | Đo | Đo | Đo |
-| A2 classic | 8 | Đo | Đo | Đo | Đo | Đo |
-| B quorum strict | 1 | Đo | Đo | Đo | Đo | Đo |
-| C classic cycling | 1 | Đo | Đo | Đo | Đo | Đo |
-| D separate queues | 1–2 | Đo | Đo | Đo | Đo | Đo |
+| A1 classic | 1 | Measure | Measure | Measure | Measure | Measure |
+| A2 classic | 8 | Measure | Measure | Measure | Measure | Measure |
+| B quorum strict | 1 | Measure | Measure | Measure | Measure | Measure |
+| C classic cycling | 1 | Measure | Measure | Measure | Measure | Measure |
+| D separate queues | 1–2 | Measure | Measure | Measure | Measure | Measure |
 
-Không điền số tưởng tượng rồi trình bày như dữ liệu benchmark. Cần ghi broker/client version, queue type, network latency, message size, percentile method và khoảng quan sát.
+Never fabricate numbers and present them as benchmark data. Always record broker/client versions, queue type, network latency, message size, percentile method, and observation duration.
 
-### 16.4. Khi nào kết luận cấu hình đạt?
+### 16.4. When Does a Configuration Pass?
 
-SLO **minh họa**, do nhóm nghiệp vụ tự quyết định:
+**Illustrative** SLOs chosen by the business team:
 
 ```text
 HIGH:
-  p99 end-to-end <= 2 giây
+  p99 end-to-end <= 2 seconds
 
 LOW:
-  p95 end-to-end <= 5 phút
-  max pending age <= 30 phút
-  khi LOW còn backlog trong mọi cửa sổ 60 giây:
-    có ít nhất 1 LOW business commit
+  p95 end-to-end <= 5 minutes
+  max pending age <= 30 minutes
+  whenever LOW has backlog in any 60-second window:
+    at least 1 LOW business commit occurs
 
 RELIABILITY:
-  không mất event vì route sai hoặc DLX thiếu
-  retry duplicate xử lý idempotent
+  zero lost events from misrouting or missing DLX
+  retry duplicates handled idempotently
 ```
 
-SLO phải dựa trên **business commit** hoặc durable inbox commit theo contract; không xem broker deliver thành công đồng nghĩa event đã hoàn tất.
+SLOs must measure to **business commit** or contracted durable inbox commit; never equate broker delivery with finished business work.
 
-## 17. Lỗi, retry và quorum queue có thể thay đổi phép đo
+## 17. Errors, Retries, and Quorum Queues Can Skew Measurements
 
-### 17.1. Một LOW “biến mất” không có nghĩa đã được phục vụ
+### 17.1. A "Disappearing" LOW Was Not Necessarily Served
 
-Nếu LOW có TTL 10 phút nhưng starvation kéo dài 15 phút, message có thể hết hạn rồi bị dead-letter hoặc discard. `messages_ready` giảm nhưng **LOW commit rate vẫn bằng 0**.
+If LOW has a 10-minute TTL yet starvation lasts 15 minutes, messages expire and dead-letter or drop. `messages_ready` drops while **LOW commit rate stays 0**.
 
-Cần:
+Ensure:
 
-- TTL, retention và DLQ phù hợp thời hạn.
-- Báo động tuổi message trước TTL.
-- DLX exchange, binding và queue đích thực sự hợp lệ.
-- Quy trình sửa và replay sau khi điều tra.
-- Không dùng max-length/overflow âm thầm drop những event quan trọng.
+- TTL, retention, and DLQ match business deadlines.
+- Alerts fire on message age well before TTL expiration.
+- DLX exchange, bindings, and target queue actually exist.
+- Post-investigation repair and replay procedures exist.
+- Max-length/overflow never silently drops critical events.
 
-### 17.2. Quorum 4.3 returned/requeued messages
+### 17.2. Quorum 4.3 Returned/Requeued Messages
 
-Quorum queues có delivery limit để xử lý poison messages sau nhiều lần redelivery. Message vượt giới hạn có thể dead-letter/discard tùy cấu hình.
+Quorum queues enforce a delivery limit to handle poison messages across repeated redeliveries. Messages past the limit can dead-letter/discard per configuration.
 
-Với **quorum 4.3**, RabbitMQ có đường xử lý riêng cho returned/requeued messages: tài liệu mô tả chúng được thêm vào returned-message queue và được phục vụ theo thứ tự return, **không giữ thứ tự strict original priority như các Ready deliveries mới**. Vì thế khi benchmark phải tách **first deliveries** và **redeliveries**.
+In **quorum 4.3**, RabbitMQ handles returned/requeued messages via a separate path: documentation notes they are appended to a returned-message queue and served in return order, **without maintaining the strict original priority of fresh Ready deliveries**. Therefore benchmarks must separate **first deliveries** from **redeliveries**.
 
-### 17.3. NACK requeue=true không tự tạo backoff
+### 17.3. NACK `requeue=true` Has No Built-In Backoff
 
 ```java
-// ANTI-PATTERN khi downstream liên tục lỗi:
+// ANTI-PATTERN when downstream is continuously failing:
 catch (Exception failure) {
     channel.basicNack(tag, false, true);
 }
 ```
 
-Một poison event HIGH có thể được giao lại nhanh, tiếp tục chiếm quota HIGH. Một LOW lặp lỗi cũng có thể làm LOW pool dành riêng không hoàn thành các LOW khác. Cần retry có delay, circuit breaker, attempts budget và DLQ.
+A poisoned HIGH event redelivers rapidly, burning HIGH quota. A repeatedly failing LOW event can block a dedicated LOW pool from finishing healthy LOWs. Use delayed retries, circuit breakers, attempt budgets, and DLQs.
 
-### 17.4. Priority và thứ tự theo business key
+### 17.4. Priority vs. Per-Business-Key Ordering
 
-Nếu event v1 được đánh dấu LOW, v2 cùng `orderId` được đánh dấu HIGH, v2 có thể được giao/commit trước v1. Dùng ordered lane hoặc `aggregateVersion` guard, durable inbox chờ gap.
+If v1 is marked LOW and v2 for the same `orderId` is marked HIGH, v2 can deliver/commit before v1. Use ordered lanes or `aggregateVersion` guards with a durable inbox for gaps.
 
-**Không hy sinh tính đúng đắn của state machine để nâng thứ tự ưu tiên message.**
+**Never sacrifice state-machine correctness just to boost message priority.**
 
-## 18. Theo dõi bằng RabbitMQ Management và ứng dụng
+## 18. Monitoring via RabbitMQ Management and Application Instrumentation
 
-### 18.1. CLI chẩn đoán
+### 18.1. Diagnostic CLI
 
 ```bash
-# Quan sát queue backlog và consumer count.
+# Inspect queue backlog and consumer count.
 rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged consumers
 
-# Consumer subscriptions; kiểm tra priority/prefetch
-# theo field mà broker version cung cấp.
+# Consumer subscriptions; inspect priority/prefetch
+# per fields provided by your broker version.
 rabbitmqctl list_consumers -p /
 
-# Số delivery chưa ACK trên channels.
+# Unacked deliveries across channels.
 rabbitmqctl list_channels \
   connection number consumer_count messages_unacknowledged
 
-# Xác minh routing, tránh nhầm mất LOW vì binding sai.
+# Verify routing so missing LOW is not mistaken for bad bindings.
 rabbitmqctl list_bindings -p / \
   source_name destination_name routing_key
 
-# Chính sách DLX, TTL, quorum hoặc giới hạn theo queue.
+# Policies for DLX, TTL, quorum, or queue limits.
 rabbitmqctl list_policies -p /
 ```
 
-Các field và lệnh hỗ trợ tùy broker version/vhost. Dùng `rabbitmqctl help` của phiên bản thực. Với quorum priority trên RabbitMQ 4.3+, Management UI có thể hiển thị **per-priority message counts**; những phiên bản và exporter khác không nhất thiết cung cấp cùng trường.
+Supported fields and commands vary by broker version/vhost. Run `rabbitmqctl help` on your actual version. For quorum priority on RabbitMQ 4.3+, Management UI may display **per-priority message counts**; older releases and exporters may not expose identical fields.
 
-### 18.2. Consumer capacity không phải fairness metric
+### 18.2. Consumer Capacity Is Not a Fairness Metric
 
-Consumer capacity (tên cũ consumer utilisation) phản ánh khả năng queue deliver ngay cho consumers theo thời gian. Nó không trả lời LOW đã chờ bao lâu, có được business commit không, hay có bị expired.
+Consumer capacity (formerly consumer utilisation) reflects how often the queue can deliver immediately to consumers. It does not tell how long LOW waited, whether business commits succeeded, or whether messages expired.
 
-Kết hợp:
+Combine:
 
-- Ready/Unacked theo queue và class nếu có.
-- LOW oldest age và zero-service gap.
+- Ready/Unacked per queue and class where available.
+- LOW oldest age and zero-service gap.
 - HIGH/LOW business p95/p99 latency.
-- Client pending tasks, CPU, GC và downstream DB/API wait.
-- Retry/redelivery và dead-letter counts.
+- Client pending tasks, CPU, GC, and downstream DB/API wait.
+- Retry/redelivery and dead-letter counts.
 - Publisher confirm latency/returns/UNKNOWN.
 
-### 18.3. Log có cấu trúc, không lộ payload nhạy cảm
+### 18.3. Structured Logs Without Sensitive Payload Leaks
 
 ```text
 eventId=evt-low-1001
@@ -1336,179 +1334,179 @@ businessDurationMs=400
 result=COMMITTED
 ```
 
-Thời gian một chiều giữa host có thể sai do lệch đồng hồ; đồng bộ NTP và ghi thời điểm ở nguồn nhất quán. Không log toàn payload chứa PII, token, số thẻ hoặc secrets chỉ để debug fairness.
+One-way durations across hosts suffer clock skew; sync NTP and record timestamps consistently at source. Never log full payloads containing PII, tokens, card numbers, or secrets just to debug fairness.
 
-## 19. Chẩn đoán theo triệu chứng
+## 19. Symptom-Based Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| LOW Ready tăng, HIGH luôn tồn | Quorum 4.3 strict priority | Tách queues + reserved LOW service |
-| HIGH đến nhưng đợi sau nhiều LOW | LOW đã được prefetch/Unacked | Hạ prefetch, tách HIGH lane |
-| Consumer x-priority thấp không nhận | Consumer x-priority cao luôn available | Bỏ ưu tiên consumer hoặc dùng queue riêng |
-| Classic priority LOW vẫn chậm | Queue cycling không đủ bảo đảm SLA; downstream nghẽn | Đo LOW commits, reserved capacity |
-| LOW p95 tốt nhưng một số chờ giờ | Tail cực đoan bị percentile che | Max age, zero-service gap, deadline alert |
-| Ready thấp, Unacked cao | Client đã ôm backlog | Bounded executor, giảm prefetch |
-| LOW Ready giảm mà commits=0 | TTL/overflow/DLX/ACK sớm | Kiểm tra dropped/DLQ và nghiệp vụ |
-| HIGH flood làm LOW HTTP call chờ | Shared downstream quota | Bulkhead/reserved permits |
-| Priority không đặt nhưng LOW đến sai mức | Quorum default priority 4 | Set priority tường minh |
-| Retry tăng mạnh, throughput giảm | Requeue storm/poison event | Backoff, circuit breaker, DLQ |
-| Upgrade 4.2 lên 4.3 làm LOW chờ lâu | Quorum đổi ratio sang strict | Test version-specific, tách queues |
-| Reserved LOW làm HIGH p99 xấu | HIGH thiếu capacity | Điều chỉnh sizing, tối ưu downstream |
+| LOW Ready grows while HIGH remains queued | Quorum 4.3 strict priority | Split queues + reserved LOW service |
+| HIGH arrives yet waits behind many LOWs | LOW already prefetched/Unacked | Lower prefetch, isolate HIGH lane |
+| Low `x-priority` consumer receives nothing | High `x-priority` consumer stays available | Remove consumer priority or split queues |
+| Classic priority LOW still slow | Cycling does not guarantee SLA; downstream bottlenecked | Measure LOW commits, reserve capacity |
+| LOW p95 looks fine yet some wait hours | Extreme tail masked by percentile | Alert on max age, zero-service gap, deadline misses |
+| Ready low, Unacked high | Client hoarding backlog | Bounded executor, lower prefetch |
+| LOW Ready drops yet commits=0 | TTL/overflow/DLX/early ACK | Check dropped/DLQ counts and business logic |
+| HIGH flood stalls LOW HTTP calls | Shared downstream quota | Bulkheads/reserved permits |
+| Unset priority places LOW at wrong tier | Quorum defaults unset to 4 | Set priority explicitly |
+| Retries spike, throughput drops | Requeue storm/poison event | Backoff, circuit breaker, DLQ |
+| 4.2→4.3 upgrade made LOW wait far longer | Quorum switched from ratio to strict | Test version-specific behavior, split queues |
+| Reserving LOW degraded HIGH p99 | HIGH lacks capacity | Resize capacity, optimize downstream |
 
-## 20. Những anti-pattern cần tránh
+## 20. Anti-Patterns to Avoid
 
-1. Cho rằng `x-max-priority` điều khiển priority quorum 4.3; argument này áp cho classic queue.
-2. Cho rằng classic queue bảo đảm LOW nhận đúng 25% **business throughput**.
-3. Đặt `prefetch=0` với ý “không nhận LOW”; thực tế đây là unlimited QoS.
-4. Dùng broker autoAck cho task cần commit bền.
-5. Tăng prefetch để HIGH nhanh hơn khi nhiều LOW đã được deliver.
-6. Hạ prefetch về 1 rồi tuyên bố LOW hết starvation dưới strict HIGH flood.
-7. Tách Java threads nhưng để một HTTP limiter/DB pool dùng chung không quota.
-8. Dùng consumer priority như weighted scheduler có guaranteed share.
-9. Cho rằng RabbitMQ tự aging priority trong Ready queue.
-10. ACK original trước khi publish retry/aging copy được xác nhận.
-11. Chỉ nhìn queue Ready, bỏ qua Unacked, backlog trong client và DLQ.
-12. Gộp HIGH/LOW vào một percentile rồi bỏ qua LOW tail latency.
-13. Coi DLX như một backup an toàn mặc định mà không kiểm tra binding.
-14. Đếm số consumer như số tasks thực sự chạy.
-15. Scale LOW worker deployment về 0 khi vẫn còn LOW backlog.
-16. Cố preempt tác vụ thấp ưu tiên đang commit mà không hỗ trợ cancellation.
-17. Benchmark strict priority bằng một vòng HIGH không giới hạn và không có deadline.
-18. Dùng message priority làm cách thay thế version guard cho sự kiện cùng aggregate.
+1. Assuming `x-max-priority` governs quorum 4.3 priority; that argument is classic-only.
+2. Assuming classic queues guarantee LOW gets 25% of **business throughput**.
+3. Setting `prefetch=0` thinking it means "receive no LOWs"; it actually means unlimited QoS.
+4. Using broker `autoAck` for tasks requiring durable commits.
+5. Raising prefetch to speed up HIGH when many LOWs are already delivered.
+6. Lowering prefetch to 1 and claiming LOW is safe from starvation under strict HIGH floods.
+7. Separating Java threads while sharing one un-quotaed HTTP limiter/DB pool.
+8. Using consumer priority as a weighted scheduler with guaranteed shares.
+9. Assuming RabbitMQ auto-ages message priorities inside Ready queues.
+10. ACKing originals before promoted retry/aging copies are confirmed.
+11. Watching only queue Ready, ignoring Unacked, client backlogs, and DLQs.
+12. Merging HIGH/LOW into one percentile and ignoring LOW tail latency.
+13. Treating DLX as a default safe backup without checking bindings.
+14. Counting consumer registrations as active parallel task workers.
+15. Autoscaling LOW workers down to 0 while LOW backlog still exists.
+16. Attempting to preempt mid-commit low-priority tasks without cancellation support.
+17. Benchmarking strict priority with an unbounded HIGH loop lacking deadlines.
+18. Using message priority instead of version guards for same-aggregate events.
 
-## 21. Bài tập tình huống có đáp án
+## 21. Scenario Exercises with Answers
 
-**Câu 1.** Quorum queue RabbitMQ 4.3 còn HIGH Ready liên tục và LOW đang chờ. LOW có thể bị chờ vô hạn không?
+**Q1.** A RabbitMQ 4.3 quorum queue continuously holds Ready HIGHs while LOWs wait. Can LOW wait indefinitely?
 
-**Đáp án:** Có. Strict priority 0–31 có thể khiến LOW không được chọn khi HIGH backlog không cạn. Cần min LOW capacity hoặc scheduler fair.
+**A:** Yes. Strict priorities 0–31 can prevent LOW from ever being picked while HIGH backlog stays non-empty. Minimum LOW capacity or a fair scheduler is needed.
 
-**Câu 2.** Classic priority queue có cùng strict priority với quorum 4.3 không?
+**Q2.** Do classic priority queues share quorum 4.3's strict priority behavior?
 
-**Đáp án:** Không. Classic dùng các sub-queue và delivery cycles chống starvation hoàn toàn ở tầng chọn message, nhưng không hứa business SLA.
+**A:** No. Classic uses sub-queues and delivery cycles preventing total selection starvation, yet makes no business SLA promises.
 
-**Câu 3.** Quorum RabbitMQ 4.2 khác 4.3 ở việc ưu tiên thế nào?
+**Q3.** How does RabbitMQ 4.2 quorum differ from 4.3 on priority?
 
-**Đáp án:** 4.2 có hai nhóm normal/high với tỉ lệ 2 HIGH : 1 normal trong điều kiện phù hợp; 4.3 có strict 32 levels.
+**A:** 4.2 has two normal/high buckets with a 2 HIGH : 1 normal ratio under suitable conditions; 4.3 has 32 strict levels.
 
-**Câu 4.** Quorum 4.3 nhận LOW priority 0 và một message không đặt property priority. Message thứ hai có priority bao nhiêu?
+**Q4.** Quorum 4.3 receives LOW with priority 0 and an unset-priority message. What priority does the second message get?
 
-**Đáp án:** 4, cao hơn LOW 0. Classic không đặt priority được coi là 0.
+**A:** 4, higher than LOW 0. Classic treats unset as 0.
 
-**Câu 5.** Prefetch=20, consumer đã giữ 20 LOW Unacked rồi HIGH đến. Broker có thu hồi 20 LOW không?
+**Q5.** With `prefetch=20`, a consumer holds 20 LOWs Unacked when HIGH arrives. Does the broker recall those 20 LOWs?
 
-**Đáp án:** Không. Message đã deliver không bị preempt chỉ vì HIGH mới đến.
+**A:** No. Already-delivered messages are never preempted when HIGH arrives.
 
-**Câu 6.** Prefetch=1 có bảo đảm HIGH xử lý ngay dưới 1 ms không?
+**Q6.** Does `prefetch=1` guarantee HIGH executes in under 1 ms?
 
-**Đáp án:** Không. HIGH vẫn có thể đợi một LOW đang chạy, RTT và downstream latency.
+**A:** No. HIGH still waits behind one running LOW, network RTT, and downstream latency.
 
-**Câu 7.** `basic.qos(0)` nghĩa gì?
+**Q7.** What does `basic.qos(0)` mean?
 
-**Đáp án:** Không áp giới hạn prefetch count (unlimited); không phải tắt consume.
+**A:** No prefetch count limit (unlimited); it does not disable consumption.
 
-**Câu 8.** Consumer priority 10 ACK rất nhanh, consumer priority 0 có chắc nhận 10% messages không?
+**Q8.** Consumer priority 10 ACKs very fast; is consumer priority 0 guaranteed 10% of messages?
 
-**Đáp án:** Không. Consumer priority thấp có thể bị bỏ đói vì nhóm cao liên tục available.
+**A:** No. Low-priority consumers can starve while the high-priority group remains available.
 
-**Câu 9.** Muốn LOW luôn hoàn tất ít nhất 5/s khi HIGH quá tải thì cần gì?
+**Q9.** To guarantee LOW completes at least 5/s even when HIGH overloads, what is required?
 
-**Đáp án:** Dedicated LOW capacity hoặc scheduler quota cưỡng chế, đồng thời reserve downstream bottleneck và đo LOW commits/s.
+**A:** Dedicated LOW capacity or an enforced scheduler quota, plus reserved downstream bottleneck capacity and measuring LOW commits/s.
 
-**Câu 10.** Có LOW workers riêng nhưng HIGH chiếm mọi DB connections. LOW đã có min service guarantee chưa?
+**Q10.** Separate LOW workers exist, yet HIGH takes every DB connection. Does LOW have a minimum service guarantee?
 
-**Đáp án:** Chưa. Phải giới hạn cạnh tranh ngay tại DB/API bottleneck.
+**A:** Not yet. Contention must be bounded at the DB/API bottleneck itself.
 
-**Câu 11.** RabbitMQ có tự tăng priority LOW đã chờ 10 phút không?
+**Q11.** Does RabbitMQ automatically raise LOW's priority after waiting 10 minutes?
 
-**Đáp án:** Không. Aging cần cơ chế của ứng dụng/workflow, republish/migration an toàn và idempotency.
+**A:** No. Aging requires application/workflow logic, safe republishing/migration, and idempotency.
 
-**Câu 12.** Ready=0 có chứng minh cả HIGH/LOW đã xử lý không?
+**Q12.** Does `Ready=0` prove both HIGH and LOW were processed?
 
-**Đáp án:** Không. Message có thể Unacked, trong client, expired/dead-lettered hoặc ACK sớm.
+**A:** No. Messages may be Unacked, buffered in clients, expired/dead-lettered, or prematurely ACKed.
 
-**Câu 13.** LOW p95 chờ một phút nhưng oldest LOW age hai giờ. Có thể tuyên bố không starvation?
+**Q13.** LOW p95 wait is 1 minute, yet oldest LOW age is 2 hours. Can we claim there is no starvation?
 
-**Đáp án:** Không. Phải theo dõi max/oldest age, zero-service gap và deadline misses.
+**A:** No. Monitor max/oldest age, zero-service gaps, and deadline misses.
 
-**Câu 14.** Hạ prefetch 8→1 giúp HIGH p99 nhưng làm tổng throughput giảm. Có nên rollback luôn?
+**Q14.** Lowering prefetch 8→1 improved HIGH p99 yet reduced overall throughput. Should we automatically roll back?
 
-**Đáp án:** Không nhất thiết. Đánh giá cả HIGH/LOW SLO; có thể dùng queue separation hoặc tăng capacity.
+**A:** Not necessarily. Evaluate both HIGH and LOW SLOs; consider queue splitting or scaling capacity.
 
-**Câu 15.** Vì sao `newFixedThreadPool(4)` không đủ để bảo vệ memory khi prefetch lớn?
+**Q15.** Why is `newFixedThreadPool(4)` insufficient to protect memory under large prefetch?
 
-**Đáp án:** Fixed thread pool Java thường có unbounded task queue. Cần semaphore/bounded executor và prefetch phù hợp.
+**A:** Java's fixed thread pool uses an unbounded task queue by default. Use semaphores/bounded executors and tuned prefetch.
 
-**Câu 16.** LOW bị nack `requeue=false` nhưng không có DLX. Có tự động lưu LOW vào DLQ không?
+**Q16.** LOW is NACKed `requeue=false` with no DLX configured. Does it automatically land in a DLQ?
 
-**Đáp án:** Không. Message có thể bị discard; cần DLX route và queue đích hợp lệ.
+**A:** No. The message may be discarded; valid DLX routing and destination queues are required.
 
-**Câu 17.** Tại sao test “gửi HIGH cho tới khi LOW hoàn tất” là nguy hiểm?
+**Q17.** Why is a test loop "send HIGH until LOW finishes" dangerous?
 
-**Đáp án:** Dưới strict priority, test có thể không dừng và làm quá tải broker. Cần duration/message cap và cleanup.
+**A:** Under strict priority, the test may never stop and can overload the broker. Always use duration/message caps and cleanup.
 
-**Câu 18.** Hai HIGH consumers và một LOW consumer ở mỗi pod, có bốn pods. Tổng subscription tối đa theo cấu hình?
+**Q18.** Two HIGH consumers and one LOW consumer per pod across four pods. What is the max configured subscription count?
 
-**Đáp án:** Tám HIGH và bốn LOW khi tất cả listeners active. Phải tính downstream quotas toàn deployment.
+**A:** Eight HIGH and four LOW when all listeners are active. Size downstream quotas for the entire deployment.
 
-**Câu 19.** v1 LOW và v2 HIGH cùng một orderId. Có bảo đảm version order trong một priority queue không?
+**Q19.** v1 LOW and v2 HIGH share an `orderId`. Is version order preserved in a priority queue?
 
-**Đáp án:** Không. Dùng ordered lane, aggregateVersion guard hoặc durable inbox xử lý gap.
+**A:** No. Use ordered lanes, `aggregateVersion` guards, or a durable inbox for gaps.
 
-**Câu 20.** Vì sao classic queue có anti-starvation nhưng LOW business commit vẫn có thể ngưng lâu?
+**Q20.** Why can LOW business commits stall long-term even though classic queues have anti-starvation cycling?
 
-**Đáp án:** Worker lỗi/chậm, dependency bị HIGH chiếm, retry hoặc thiếu quota; queue-level fairness không đồng nghĩa business completion guarantee.
+**A:** Failing/slow workers, HIGH saturating dependencies, retries, or missing quotas; queue-level fairness does not guarantee business completion.
 
-**Câu 21.** Báo cáo chỉ có HIGH p99=150 ms, không đo LOW. Đã đủ chọn prefetch production chưa?
+**Q21.** A report shows only HIGH p99=150 ms without measuring LOW. Is that enough to pick production prefetch?
 
-**Đáp án:** Chưa. Cần LOW oldest age, latency, commit rate, high/low backlog và downstream saturation.
+**A:** Not yet. You need LOW oldest age, latency, commit rates, HIGH/LOW backlogs, and downstream saturation.
 
-**Câu 22.** Quorum 4.3 requeued messages luôn được dispatch theo priority gốc không?
+**Q22.** On quorum 4.3, do requeued messages always dispatch at their original priority?
 
-**Đáp án:** Không. Returned messages có đường xử lý riêng theo returned order; cần tách first delivery và redelivery khi đo.
+**A:** No. Returned messages follow a separate returned-order queue; separate first deliveries from redeliveries when measuring.
 
-## 22. Checklist trước khi đưa vào production
+## 22. Pre-Production Checklist
 
-- Đã xác minh **RabbitMQ version, queue type và priority behavior** theo phiên bản?
-- Đã đặt priority **tường minh**, đặc biệt khi quorum default cho message không có property là 4?
-- Có SLO riêng HIGH/LOW, gồm p95/p99, oldest LOW age và deadline?
-- Phân biệt LOW Ready starvation với HIGH bị giữ sau LOW Unacked?
-- Có prefetch hữu hạn, không hiểu `0` là “không cấp”?
-- Đã benchmark prefetch 1/2/4/8 với workload thật và nhiều lần chạy?
-- Có giới hạn bounded executor, message bytes và inflight?
-- Nếu LOW cần guaranteed share, có queue/pool riêng hoặc scheduler với quota cưỡng chế?
-- Có reserved **DB/API/CPU** capacity cho LOW ở bottleneck thực?
-- Có min LOW replicas/slots khi autoscaling và HIGH traffic tăng?
-- Đã thử HIGH flood trên quorum 4.3 và đo LOW starvation?
-- Đã đánh giá classic cycling không đồng nghĩa business SLA?
-- Nếu dùng consumer priority, đã hiểu nhóm consumer ưu tiên thấp có thể đói?
-- Có metrics theo class: Ready, Unacked, p99, oldest age, zero-service gap, commits/s?
-- Có publisher confirms, mandatory returns và outbox khi hợp đồng yêu cầu?
-- Consumer ACK sau commit, idempotency theo eventId và version guard khi cần?
-- Có retry delay/budget, DLX/DLQ hợp lệ, không có requeue storm?
-- TTL/overflow có phù hợp retention và không drop âm thầm?
-- Đã thử connection loss, consumer cancel và quorum failover trong môi trường riêng?
-- Có quyền tối thiểu, TLS, secrets management và bảo mật dữ liệu trong DLQ?
-- Có ngưỡng alert và runbook khi LOW oldest age vượt SLO?
-- Có rollback plan khi thay prefetch/quota khiến HIGH hoặc LOW xấu đi?
+- Verified **RabbitMQ version, queue type, and version-specific priority behavior**?
+- Explicitly set priorities, especially given quorum's default of 4 for unset properties?
+- Separate SLOs for HIGH and LOW, covering p95/p99, oldest LOW age, and deadlines?
+- Distinguished LOW Ready starvation from HIGH waiting behind Unacked LOWs?
+- Configured finite prefetch, never confusing `0` with "deliver none"?
+- Benchmarked prefetch 1/2/4/8 under realistic workloads across multiple runs?
+- Bounded executors, message byte limits, and in-flight caps in place?
+- If LOW needs guaranteed share, implemented separate queues/pools or quota-enforcing schedulers?
+- Reserved **DB/API/CPU** capacity for LOW at actual bottlenecks?
+- Minimum LOW replicas/slots protected against autoscaling to zero during HIGH bursts?
+- Tested HIGH floods on quorum 4.3 and measured LOW starvation?
+- Evaluated classic cycling knowing it does not guarantee business SLAs?
+- If using consumer priority, accounted for low-priority consumer starvation?
+- Per-class metrics: Ready, Unacked, p99, oldest age, zero-service gap, commits/s?
+- Publisher confirms, mandatory returns, and outbox where required by contract?
+- Consumer ACK after commit, `eventId` idempotency, and version guards where needed?
+- Delayed retries/budgets, valid DLX/DLQ, no requeue storms?
+- TTL/overflow aligned with retention without silent drops?
+- Tested connection loss, consumer cancellation, and quorum failover in an isolated environment?
+- Least-privilege permissions, TLS, secret management, and DLQ data security?
+- Alert thresholds and runbooks ready when LOW oldest age breaches SLOs?
+- Rollback plan ready if prefetch/quota adjustments degrade HIGH or LOW?
 
-## 23. Tổng kết
+## 23. Summary
 
-**Đối với RabbitMQ, priority là chính sách chọn message để deliver, không phải cam kết mọi message đều hoàn tất trong thời hạn.** Phải phân biệt hai vấn đề:
+**In RabbitMQ, priority is a message-delivery selection policy, not a guarantee that every message finishes by its deadline.** Keep two distinct problems clear:
 
-- **LOW starvation:** Với **quorum queues từ RabbitMQ 4.3**, strict priority 0–31 có thể khiến LOW chờ vô hạn khi HIGH luôn Ready. Classic priority queue dùng cơ chế cycling chống starvation ở tầng queue, nhưng vẫn phải đo business SLA.
-- **HIGH bị trì hoãn bởi LOW đã prefetched:** Những LOW đã được broker deliver và đang Unacked không tự bị thu hồi khi HIGH mới đến. Hạ prefetch giúp broker có cơ hội chọn HIGH trong những lần cấp tiếp theo, nhưng không preempt task đang chạy.
+- **LOW starvation:** With **quorum queues since RabbitMQ 4.3**, strict priorities 0–31 can stall LOW indefinitely while HIGH stays Ready. Classic priority queues cycle across sub-queues at the queue layer, yet still require measuring business SLAs.
+- **HIGH delayed behind prefetched LOW:** Already-delivered Unacked LOWs are not revoked when HIGH arrives. Lowering prefetch lets the broker pick HIGH on subsequent dispatches, without preempting active tasks.
 
-Để bảo đảm phục vụ cả HIGH và LOW, nên:
+To serve both HIGH and LOW reliably:
 
-1. Đặt **prefetch hữu hạn**, đo ảnh hưởng với cùng workload và theo từng priority class.
-2. Chọn **reserved LOW capacity** hoặc scheduler fair khi LOW có giới hạn tuổi chờ/min throughput bắt buộc.
-3. Dành quota ở **downstream bottlenecks**, không chỉ ở số consumer threads.
-4. Đo **LOW oldest age, zero-service gaps, HIGH/LOW p95/p99 và business commits**, không chỉ queue length.
-5. Giữ publisher confirms, manual/Spring AUTO ACK sau commit, retry/DLX, quorum durability và idempotency để starvation không biến thành mất event.
+1. Set **bounded prefetch** and measure impact under identical workloads per priority class.
+2. Choose **reserved LOW capacity** or fair schedulers when LOW has strict age/throughput minimums.
+3. Reserve quotas at **downstream bottlenecks**, not merely consumer thread counts.
+4. Measure **LOW oldest age, zero-service gaps, HIGH/LOW p95/p99, and business commits**, not queue length alone.
+5. Maintain publisher confirms, manual/Spring AUTO ACK after commit, retry/DLX, quorum durability, and idempotency so starvation never turns into event loss.
 
-**Câu hỏi vận hành quan trọng:** *Khi HIGH đến liên tục, LOW có một lượng tài nguyên xử lý tối thiểu và một chỉ số chứng minh đã được xử lý, hay chúng ta chỉ biết broker đang giao nhiều HIGH hơn?*
+**Crucial operational question:** *When HIGH arrives continuously, does LOW have a guaranteed minimum share of processing resources and metrics proving commits occurred—or do we only know the broker is handing out more HIGHs?*
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [RabbitMQ — Priority Support in Queues: Classic vs Quorum, Starvation, Prefetch](https://www.rabbitmq.com/docs/priority)
 - [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch)

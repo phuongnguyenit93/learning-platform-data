@@ -1,57 +1,57 @@
-# Phân biệt thứ tự ưu tiên cấu hình, tùy chọn dòng lệnh và biến trong Ansible
+# Distinguishing Configuration, CLI Options, and Variable Precedence in Ansible
 
-## 1. Vì sao cùng một thiết lập lại có nhiều giá trị?
+## 1. Why Can One Setting Have Multiple Values?
 
-Trong môi trường Ansible, người vận hành có thể khai báo một giá trị trong `ansible.cfg`, đặt biến môi trường trên **control node** (máy chạy Ansible), truyền tùy chọn khi chạy `ansible-playbook`, viết từ khóa trong playbook hoặc cung cấp biến từ inventory. Nếu các nguồn cùng chỉ đến **một hành vi** nhưng giá trị khác nhau, Ansible cần quy tắc để chọn giá trị có hiệu lực.
+In an Ansible environment, an operator can declare a value in `ansible.cfg`, set an environment variable on the **control node** (the machine running Ansible), pass an option when invoking `ansible-playbook`, write a keyword in a playbook, or supply a variable from an inventory. If multiple sources point to **the same behavior** with different values, Ansible needs rules to decide which value takes effect.
 
-Ví dụ, bạn cấu hình `remote_user = automation` trong `ansible.cfg`, chạy playbook với `-u deploy` nhưng Ansible vẫn kết nối bằng tài khoản `ansible_user` được đặt trong inventory. Điều đó có thể là kết quả đúng của **thứ tự ưu tiên (precedence)**, chứ không nhất thiết là Ansible bỏ qua dòng lệnh.
+For example, suppose you set `remote_user = automation` in `ansible.cfg`, run the playbook with `-u deploy`, yet Ansible still connects using the `ansible_user` set in the inventory. That can be the expected result of **precedence**, not necessarily Ansible ignoring the command line.
 
-Việc phân biệt các lớp cấu hình đặc biệt hữu ích khi học quản lý nhiều máy bằng inventory, playbook, roles, collections và Jinja2. Nó giúp trả lời:
+Distinguishing configuration layers is especially useful when learning to manage multiple hosts with inventories, playbooks, roles, collections, and Jinja2. It helps answer:
 
-- **Ansible lấy giá trị từ đâu?** Tệp cấu hình, môi trường điều khiển, dòng lệnh, keyword hay biến?
-- **Giá trị nào thắng khi có xung đột?** Phải xét nguồn, phạm vi và loại thiết lập.
-- **Làm sao kiểm chứng?** Dùng công cụ đọc cấu hình, inventory và quan sát đúng ngữ cảnh chạy.
+- **Where does Ansible get a value?** Config file, controller environment, CLI, keyword, or variable?
+- **Which value wins in a conflict?** You must examine source, scope, and setting type.
+- **How do you verify?** Use config inspection tools, inventory tools, and observe the actual execution context.
 
-Điều kiện quan trọng: chỉ so sánh thứ tự ưu tiên khi các giá trị **cùng chi phối một thiết lập**. `forks` (số tiến trình song song), `ansible_user` (tài khoản kết nối) và `nginx_port` (biến ứng dụng) là ba thiết lập khác nhau, không thể xếp chung rồi lấy giá trị lớn nhất hoặc giá trị có độ ưu tiên cao nhất.
+Important condition: compare precedence only when values **govern the exact same setting**. `forks` (parallel worker processes), `ansible_user` (connection user), and `nginx_port` (an application variable) are three distinct settings; you cannot stack them together and take the largest or highest-precedence one.
 
-## 2. Bức tranh tổng thể: năm nhóm ưu tiên
+## 2. The Big Picture: Five Precedence Groups
 
-Ở mức khái quát, Ansible phân biệt các nhóm nguồn sau, từ **thấp đến cao**:
+At a high level, Ansible distinguishes the following source groups, from **lowest to highest**:
 
-| Mức | Nhóm nguồn | Ví dụ | Ý nghĩa |
+| Level | Source Group | Examples | Meaning |
 |---|---|---|---|
-| 1 | **Configuration settings** | `ansible.cfg`, `ANSIBLE_FORKS` | Giá trị mặc định cho cách Ansible vận hành |
-| 2 | **Command-line options** | `-u`, `-f`, `-b` | Tùy chọn điều khiển phiên chạy |
-| 3 | **Playbook keywords** | `remote_user`, `become`, `connection` | Khai báo cách chạy tại cấp play/block/task |
-| 4 | **Variables** | `ansible_user`, `ansible_become`, biến inventory/play/role | Dữ liệu có thể điều khiển cả kết nối và nội dung tác vụ |
-| 5 | **Direct assignment** | Tham số truyền trực tiếp cho một plugin, khi plugin hỗ trợ | Thiết lập ngay tại lời gọi cụ thể |
+| 1 | **Configuration settings** | `ansible.cfg`, `ANSIBLE_FORKS` | Default settings for how Ansible operates |
+| 2 | **Command-line options** | `-u`, `-f`, `-b` | Options controlling the invocation session |
+| 3 | **Playbook keywords** | `remote_user`, `become`, `connection` | Execution directives declared at play/block/task level |
+| 4 | **Variables** | `ansible_user`, `ansible_become`, inventory/play/role variables | Data that can control both connection behavior and task content |
+| 5 | **Direct assignment** | Arguments passed directly to a plugin, when supported by the plugin | Settings applied directly at a specific invocation |
 
 ~~~mermaid
 flowchart BT
-    A["1. Configuration settings\nansible.cfg, ANSIBLE_*"] --> B["2. Tùy chọn dòng lệnh\n-u, -f, -b"]
+    A["1. Configuration settings\nansible.cfg, ANSIBLE_*"] --> B["2. Command-line options\n-u, -f, -b"]
     B --> C["3. Playbook keywords\nremote_user, become"]
     C --> D["4. Variables\nansible_user, ansible_become, ..."]
-    D --> E["5. Direct assignment\ntham số trực tiếp cho plugin"]
+    D --> E["5. Direct assignment\ndirect parameters to a plugin"]
 ~~~
 
-Sơ đồ mô tả **ưu tiên chung của các loại thiết lập**. Nó không có nghĩa mỗi thiết lập đều tồn tại ở đủ cả năm nhóm. Chẳng hạn `forks` thường được điều khiển qua cấu hình hoặc tùy chọn dòng lệnh, còn `nginx_port` thường chỉ là biến do người viết playbook đặt. Direct assignment chủ yếu có ý nghĩa khi một plugin cho phép truyền giá trị trực tiếp tại lời gọi, không phải cách ghi đè phổ biến cho mọi task.
+The diagram illustrates **general precedence across setting categories**. It does not mean every setting exists in all five groups. For example, `forks` is typically controlled via config or CLI options, whereas `nginx_port` is typically just a playbook/inventory variable. Direct assignment mainly matters when a plugin lets you pass values directly at invocation, not as a universal override mechanism for every task.
 
-Đặc biệt, tùy chọn **`-e` / `--extra-vars` là ngoại lệ dễ gây nhầm**: tuy được viết trên dòng lệnh, nó **tạo biến có độ ưu tiên rất cao trong nhóm variables**, không vận hành giống mọi tùy chọn thông thường như `-u`.
+In particular, **`-e` / `--extra-vars` is a commonly misunderstood exception**: although typed on the command line, it **creates variables with very high precedence inside the variables group**, rather than behaving like regular CLI flags such as `-u`.
 
-## 3. Thứ tự ngay bên trong nhóm cấu hình
+## 3. Order Within the Configuration Group Itself
 
-### 3.1. Ansible tìm `ansible.cfg` nào?
+### 3.1. Which `ansible.cfg` Does Ansible Find?
 
-Theo thứ tự tìm kiếm thông dụng, Ansible sử dụng **tệp đầu tiên phù hợp**:
+Following standard search order, Ansible uses the **first matching file**:
 
-1. Đường dẫn trong biến môi trường `ANSIBLE_CONFIG`, nếu được đặt.
-2. `ansible.cfg` ở thư mục làm việc hiện tại, nếu được phép sử dụng.
-3. `~/.ansible.cfg` trong thư mục người dùng.
-4. `/etc/ansible/ansible.cfg` ở vị trí toàn hệ thống trên các hệ Unix phổ biến.
+1. Path in the `ANSIBLE_CONFIG` environment variable, if set.
+2. `ansible.cfg` in the current working directory, if permitted.
+3. `~/.ansible.cfg` in the user's home directory.
+4. `/etc/ansible/ansible.cfg` system-wide on common Unix systems.
 
-Ansible không tự động gộp tất cả tệp trên thành một cấu hình lớn; tệp được chọn xác định lớp cấu hình tệp đang dùng. Vì lý do an toàn, Ansible có thể bỏ qua `ansible.cfg` ở thư mục làm việc có quyền ghi cho tất cả người dùng (*world-writable*).
+Ansible does not merge all of these files into one big configuration; the selected file defines the file-based config layer in use. For security reasons, Ansible may ignore an `ansible.cfg` in a world-writable working directory.
 
-Ví dụ `ansible.cfg` trong thư mục dự án:
+Example `ansible.cfg` in a project directory:
 
 ~~~ini
 [defaults]
@@ -61,62 +61,62 @@ remote_user = automation
 timeout = 20
 ~~~
 
-`inventory` là đường dẫn inventory mặc định; `forks` điều khiển mức song song; `remote_user` là tên người dùng kết nối mặc định; `timeout` là một thiết lập thời gian chờ kết nối. Các giá trị này là điểm khởi đầu, có thể bị nguồn khác ghi đè theo quy tắc của từng thiết lập.
+`inventory` is the default inventory path; `forks` controls concurrency; `remote_user` is the default login user; `timeout` is a connection timeout setting. These values are starting points and can be overridden by other sources according to each setting's rules.
 
-### 3.2. Biến môi trường `ANSIBLE_*` có thể ghi đè nội dung trong tệp
+### 3.2. `ANSIBLE_*` Environment Variables Can Override File Contents
 
-Nếu một thiết lập hỗ trợ biến môi trường tương ứng thì giá trị môi trường trên control node thường có ưu tiên cao hơn giá trị của chính thiết lập đó trong `ansible.cfg`.
+If a setting has a corresponding environment variable, the environment value on the control node generally takes higher precedence than that same setting in `ansible.cfg`.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Ví dụ dành cho shell Bash trên control node
+# Example for Bash shell on the control node
 export ANSIBLE_FORKS=10
 ansible-config dump --only-changed
 ~~~
 
-Trong ví dụ này, `forks = 5` ở `ansible.cfg` được thay bởi `ANSIBLE_FORKS=10` cho phiên thực thi. Còn nếu chạy với `-f 20` thì tùy chọn dòng lệnh đặt số fork thành 20:
+In this example, `forks = 5` in `ansible.cfg` is replaced by `ANSIBLE_FORKS=10` for the session. If you also run with `-f 20`, the CLI flag sets forks to 20:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml -f 20
 ~~~
 
-| Nguồn `forks` hiện có | Giá trị có hiệu lực |
+| Active `forks` Sources | Effective Value |
 |---|---:|
-| Chỉ có `ansible.cfg`: `forks = 5` | 5 |
-| Thêm `ANSIBLE_FORKS=10` | 10 |
-| Thêm tiếp tùy chọn `-f 20` | 20 |
+| Only `ansible.cfg`: `forks = 5` | 5 |
+| Add `ANSIBLE_FORKS=10` | 10 |
+| Also add CLI flag `-f 20` | 20 |
 
-Hai biến môi trường dễ nhầm cần tách biệt:
+Keep two easily confused environment variables separate:
 
-- `ANSIBLE_CONFIG` **chọn đường dẫn tệp cấu hình**, không đặt trực tiếp `forks` hay tài khoản SSH.
-- `ANSIBLE_FORKS` **đặt một giá trị cấu hình cụ thể**, không chọn tệp cấu hình.
+- `ANSIBLE_CONFIG` **selects the config file path**, not `forks` or SSH accounts directly.
+- `ANSIBLE_FORKS` **sets a specific config value**, not which config file is loaded.
 
-Trong PowerShell, cách đặt biến môi trường khác với Bash:
+In PowerShell, setting environment variables differs from Bash:
 
 ~~~powershell
 $env:ANSIBLE_FORKS = '10'
 ~~~
 
-Lệnh PowerShell trên chỉ minh họa cú pháp thiết lập biến môi trường; Ansible thường được chạy trên môi trường Linux, WSL hoặc một control node hỗ trợ phù hợp.
+The PowerShell command above only illustrates environment-variable syntax; Ansible is normally run on Linux, WSL, or another supported control node environment.
 
-## 4. Tùy chọn dòng lệnh: phân biệt điều khiển phiên chạy với truyền biến
+## 4. CLI Options: Distinguishing Session Control from Variable Injection
 
-Nhiều tùy chọn dòng lệnh ghi đè giá trị cấu hình tương ứng trong phiên chạy hiện tại:
+Many CLI options override the corresponding config values for the current run:
 
-| Tùy chọn | Tác dụng chính | Điểm cần nhớ |
+| Option | Primary Effect | Key Notes |
 |---|---|---|
-| `-i inventory.yml` | Chỉ định nguồn inventory | Chọn dữ liệu host/group cho phiên chạy |
-| `-u deploy` | Chỉ định người dùng kết nối | Có thể bị `remote_user` và biến kết nối có độ ưu tiên cao hơn thay thế |
-| `-f 20` | Đặt mức song song (`forks`) | Ghi đè giá trị từ tệp cấu hình và môi trường tương ứng |
-| `-b` / `--become` | Bật yêu cầu nâng quyền | Keyword và biến liên quan có thể điều khiển lại việc nâng quyền |
-| `--limit web01` | Thu hẹp tập host | Lọc host, không ghi lại inventory |
-| `--check`, `--diff` | Yêu cầu dự đoán thay đổi và xem diff | Không mặc định được coi là “biến cao hơn biến trong play” |
-| `-e @override.yml` | Nạp extra variables | Giá trị vào nhóm biến và có ưu tiên rất cao |
+| `-i inventory.yml` | Specifies inventory source | Selects host/group data for the run |
+| `-u deploy` | Specifies connection user | Can be overridden by `remote_user` and higher-precedence connection variables |
+| `-f 20` | Sets concurrency (`forks`) | Overrides values from config file and corresponding environment variable |
+| `-b` / `--become` | Enables privilege escalation request | Related keywords and variables can further control privilege escalation |
+| `--limit web01` | Narrows target host set | Filters hosts; does not rewrite inventory |
+| `--check`, `--diff` | Requests change prediction and diff output | Not treated as "variables outranking play variables" |
+| `-e @override.yml` | Loads extra variables | Enters the variables group with very high precedence |
 
-Không nên đánh đồng “tùy chọn được ghi sau cùng trong câu lệnh” với “luôn thắng mọi nguồn”. Đối với nhiều tùy chọn đơn giá trị lặp lại trong cùng một lời gọi, giá trị xuất hiện sau có thể được chọn; tuy nhiên một keyword hoặc biến cùng chức năng vẫn có thể ghi đè kết quả. Các tùy chọn như `-i`, `-e` có thể tích lũy nhiều nguồn nên cũng không tuân theo một quy tắc “chỉ lấy mục cuối” cho toàn bộ đầu vào.
+Do not equate "option written last on the command line" with "always beats every source." For many repeated single-value options in one invocation, the later value may win; however, a keyword or variable governing the same behavior can still override it. Options like `-i` and `-e` can accumulate multiple sources, so they also do not follow a simple "last item only" rule for all inputs.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ansible-playbook \
@@ -128,113 +128,113 @@ ansible-playbook \
   --diff
 ~~~
 
-Lệnh trên chọn inventory, thu hẹp đối tượng còn `web01` và yêu cầu kiểm tra thay đổi; `-u cli_user` chỉ là một nguồn giá trị cho người dùng kết nối. Nếu inventory định nghĩa `ansible_user`, giá trị kết nối cuối cùng có thể khác `cli_user`.
+This command selects the inventory, limits execution to `web01`, and requests check/diff output; `-u cli_user` is just one source for the connection user. If the inventory defines `ansible_user`, the final login user may differ from `cli_user`.
 
-## 5. Keyword trong playbook nằm trên tùy chọn thường, dưới biến
+## 5. Playbook Keywords Sit Above Regular CLI Flags and Below Variables
 
-Một playbook có thể khai báo những keyword điều khiển cách Ansible làm việc:
+A playbook can declare keywords controlling how Ansible operates:
 
 ~~~yaml
-- name: Cấu hình máy chủ web
+- name: Configure web servers
   hosts: web
   remote_user: play_user
   become: true
   connection: ssh
   tasks:
-    - name: Xem máy đang được cấu hình
+    - name: Show host being configured
       ansible.builtin.debug:
         msg: "Host: {{ inventory_hostname }}"
 ~~~
 
-Trong tình huống kết nối SSH thông thường, keyword `remote_user: play_user` có mức ưu tiên cao hơn tùy chọn `-u cli_user`. Tuy nhiên, nếu host có biến kết nối `ansible_user: inventory_user` thì biến này có thể thắng cả hai nguồn trước.
+In a standard SSH connection, the `remote_user: play_user` keyword has higher precedence than `-u cli_user`. However, if a host defines the connection variable `ansible_user: inventory_user`, that variable can beat both prior sources.
 
-Keyword có **phạm vi**: giá trị ở play có thể được kế thừa xuống block/task; nếu cùng keyword được đặt lại ở cấp phù hợp gần task hơn, giá trị tại đó có thể thay giá trị kế thừa. Ví dụ một task nằm trong play `become: true` nhưng có `become: false` sẽ không yêu cầu nâng quyền cho chính task ấy, trừ khi có biến điều khiển `become` ở mức ưu tiên cao hơn.
+Keywords have **scope**: play-level values can be inherited by blocks/tasks; if the same keyword is set again closer to a task, that local value can replace the inherited one. For instance, a task inside a `become: true` play with `become: false` will not request privilege escalation for that task alone, unless a higher-precedence variable overrides `become`.
 
-Đừng hiểu máy móc rằng “biến luôn ghi đè mọi keyword” khi chúng **không điều khiển cùng hành vi**: biến `nginx_port` không hề mâu thuẫn với keyword `remote_user`.
+Do not mechanically assume "variables always override every keyword" when they **do not control the same behavior**: the `nginx_port` variable does not conflict with the `remote_user` keyword.
 
-## 6. Biến có hệ thống ưu tiên riêng
+## 6. Variables Have Their Own Precedence Hierarchy
 
-Biến là dữ liệu động dùng trong biểu thức Jinja2, module, template và cả các tham số kết nối được Ansible ánh xạ qua biến chuyên biệt. Nguồn biến thường gặp gồm:
+Variables are dynamic data used in Jinja2 expressions, modules, templates, and connection parameters mapped through special Ansible variables. Common variable sources include:
 
-- **Role defaults**, chẳng hạn `roles/nginx/defaults/main.yml`: phù hợp cho giá trị có thể tùy chỉnh; độ ưu tiên thấp.
-- **Inventory group vars và host vars**: dữ liệu dành cho một nhóm hoặc host cụ thể.
-- **Play vars, task/block vars**, biến được truyền vào role và các nguồn biến trong quá trình chạy.
-- **Registered vars, facts do `set_fact` tạo ra**, biến từ các hình thức include và các nguồn khác: được xử lý theo thứ tự ưu tiên chi tiết riêng.
-- **Extra vars**, cung cấp bằng `-e` / `--extra-vars`: mức ưu tiên cao nhất trong hệ thống biến.
+- **Role defaults**, such as `roles/nginx/defaults/main.yml`: suited for customizable values; low precedence.
+- **Inventory group vars and host vars**: data scoped to a specific group or host.
+- **Play vars, task/block vars**, role parameters, and runtime variable sources.
+- **Registered vars, facts created by `set_fact`**, variables from includes, and other sources: evaluated with detailed internal ordering.
+- **Extra vars**, passed via `-e` / `--extra-vars`: highest precedence in the variable system.
 
-Thứ tự đầy đủ giữa mọi nguồn biến khá dài, nhất là khi có role, include, cache fact và nhiều plugin cung cấp biến. Để không nhầm, cần nhớ **độ ưu tiên theo nguồn** và **phạm vi tồn tại/khả dụng** là hai khía cạnh khác nhau. Ví dụ, `task vars` chỉ dùng ở ngữ cảnh task tương ứng; `host_vars` gắn với host; dữ liệu do `register` tạo ra phụ thuộc task đã chạy.
+The complete precedence list across all variable sources is quite long, especially with roles, includes, fact caching, and variable plugins. To avoid confusion, remember that **source precedence** and **variable scope/availability** are two separate aspects. For example, `task vars` apply only within that task's context; `host_vars` attach to a host; `register` data depends on the task having executed.
 
-### Ví dụ: cùng tên biến, nhiều nguồn khác nhau
+### Example: Same Variable Name, Multiple Sources
 
-Role `nginx` có mặc định:
+The `nginx` role has a default:
 
 ~~~yaml
 # roles/nginx/defaults/main.yml
 nginx_port: 80
 ~~~
 
-Inventory chứa giá trị cho nhóm:
+Inventory has a group value:
 
 ~~~yaml
 # group_vars/web.yml
 nginx_port: 8080
 ~~~
 
-Giá trị riêng cho một host:
+Host-specific override:
 
 ~~~yaml
 # host_vars/web01.yml
 nginx_port: 9090
 ~~~
 
-Trong playbook:
+In the playbook:
 
 ~~~yaml
 # site.yml
-- name: Cấu hình máy chủ web
+- name: Configure web servers
   hosts: web
   vars:
     nginx_port: 8000
   roles:
     - nginx
   tasks:
-    - name: Xem cổng được chọn
+    - name: Show selected port
       ansible.builtin.debug:
         msg: "Nginx port = {{ nginx_port }}"
 ~~~
 
-Giả sử role `nginx` và các tệp biến được Ansible nạp đúng theo cấu trúc chuẩn, giá trị ở `vars` của play thắng các ví dụ `role defaults` và `host_vars` nêu trên. Với `web01`, task debug sẽ sử dụng **8000**, không phải 80, 8080 hay 9090.
+Assuming the `nginx` role and variable files are loaded properly in standard layout, play `vars` beats the `role defaults` and `host_vars` examples above. For `web01`, the debug task prints **8000**, not 80, 8080, or 9090.
 
-Nếu cần áp dụng giá trị cho một lần chạy đặc biệt, tạo:
+If you need a special value for a single run, create:
 
 ~~~yaml
 # override.yml
 nginx_port: 7070
 ~~~
 
-và chạy:
+and run:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml -e @override.yml
 ~~~
 
-Khi đó `nginx_port` là **7070** do extra vars thắng `vars` của play trong trường hợp này.
+Now `nginx_port` is **7070** because extra vars beats play `vars` in this case.
 
-| Nguồn đang xét | Giá trị `nginx_port` | Kết quả nếu không có nguồn ưu tiên cao hơn |
+| Source Considered | `nginx_port` Value | Result If No Higher Source Exists |
 |---|---:|---|
 | Role defaults | 80 | 80 |
-| Group vars của `web` | 8080 | 8080 |
-| Host vars của `web01` | 9090 | 9090 |
+| `web` group vars | 8080 | 8080 |
+| `web01` host vars | 9090 | 9090 |
 | Play vars | 8000 | 8000 |
 | Extra vars (`-e @override.yml`) | 7070 | **7070** |
 
-Đây là một chuỗi minh họa có kiểm soát, chưa đại diện cho mọi nguồn biến trong Ansible. Trong hệ thống thật, cần xét thêm các biến cấp task, role vars, role parameters, `set_fact`, `include_vars` và những nguồn liên quan.
+This is a controlled illustrative chain and does not cover every variable source in Ansible. In real systems, also account for task vars, role vars, role parameters, `set_fact`, `include_vars`, and related sources.
 
-### Lưu ý về kiểu dữ liệu với `-e`
+### Note on Data Types with `-e`
 
-Khi truyền kiểu `-e "nginx_port=8080"`, giá trị ở dạng `key=value` thường được Ansible coi là **chuỗi**. Nếu cần số, boolean, danh sách hoặc cấu trúc nhiều tầng với kiểu rõ ràng, nên dùng một tệp YAML/JSON hoặc truyền JSON phù hợp với cách escape của shell.
+When passing `-e "nginx_port=8080"`, `key=value` inputs are normally parsed by Ansible as **strings**. When you need explicit numbers, booleans, lists, or nested structures, pass a YAML/JSON file or a properly shell-escaped JSON string.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 # override.yml
@@ -245,11 +245,11 @@ nginx_allowed_cidrs:
   - 198.51.100.0/24
 ~~~
 
-Việc dùng `-e` cũng không đồng nghĩa với việc nên ghi bí mật trực tiếp lên dòng lệnh: tham số có thể xuất hiện trong lịch sử shell hoặc danh sách tiến trình. Với dữ liệu nhạy cảm, sử dụng Ansible Vault và quy trình quản lý bí mật thích hợp.
+Using `-e` also does not make it safe to type secrets directly on the command line: arguments can show up in shell history or process listings. For sensitive data, use Ansible Vault and proper secret management workflows.
 
-## 7. Tình huống dễ nhầm nhất: vì sao `-u` không đổi được người dùng SSH?
+## 7. Most Common Confusion: Why Doesn't `-u` Change the SSH User?
 
-Xét bốn nguồn cùng chi phối người dùng kết nối:
+Consider four sources all governing the connection user:
 
 **1. `ansible.cfg`:**
 
@@ -275,24 +275,24 @@ all:
 
 ~~~yaml
 # site.yml
-- name: Kiểm tra kết nối
+- name: Test connection
   hosts: web
   remote_user: play_user
   gather_facts: false
   tasks:
-    - name: Kiểm tra phiên kết nối
+    - name: Verify connection session
       ansible.builtin.ping:
 ~~~
 
-**4. Lệnh chạy:**
+**4. Command:**
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml -u cli_user
 ~~~
 
-Với kết nối SSH thông thường, Ansible sẽ chọn **`inventory_user`** cho `web01`, bởi vì `ansible_user` là biến kết nối có độ ưu tiên cao hơn keyword `remote_user`, tùy chọn `-u` và giá trị cấu hình ban đầu.
+Over standard SSH, Ansible selects **`inventory_user`** for `web01`, because `ansible_user` is a connection variable with higher precedence than the `remote_user` keyword, the `-u` flag, and the initial config setting.
 
-Thử thêm extra vars:
+Now add extra vars:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml \
@@ -300,21 +300,21 @@ ansible-playbook -i inventory.yml site.yml \
   -e ansible_user=extra_user
 ~~~
 
-Lúc này, Ansible sẽ chọn **`extra_user`** theo giá trị extra vars. Các tên tài khoản và địa chỉ IP chỉ dùng để minh họa; muốn kết nối thành công cần tài khoản, khóa hoặc thông tin xác thực hợp lệ trên host thật.
+Now Ansible selects **`extra_user`** from extra vars. Account names and IP addresses are illustrative; real connections require valid accounts, keys, or credentials on the target host.
 
-| Nguồn người dùng kết nối | Giá trị | Thứ tự minh họa |
+| Connection User Source | Value | Illustrative Order |
 |---|---|---|
-| Cấu hình mặc định | `config_user` | Thấp |
-| Tùy chọn `-u` | `cli_user` | Cao hơn cấu hình |
-| Keyword `remote_user` trong play | `play_user` | Cao hơn `-u` |
-| Biến `ansible_user` ở inventory | `inventory_user` | Cao hơn keyword |
-| Extra vars `-e ansible_user=...` | `extra_user` | Cao nhất trong các biến |
+| Default config | `config_user` | Lowest |
+| `-u` option | `cli_user` | Higher than config |
+| `remote_user` keyword in play | `play_user` | Higher than `-u` |
+| `ansible_user` variable in inventory | `inventory_user` | Higher than keyword |
+| Extra vars `-e ansible_user=...` | `extra_user` | Highest among variables |
 
-Một biến cùng loại như `ansible_connection`, `ansible_port` hoặc `ansible_become` cũng có thể thay đổi cách chạy tương ứng. Chúng phải được xét với thiết lập phù hợp, không lấy thứ tự ưu tiên của người dùng SSH rồi áp đặt cho mọi tham số khác.
+Similar variables like `ansible_connection`, `ansible_port`, or `ansible_become` can likewise alter execution behavior. Evaluate each against its corresponding setting rather than generalizing SSH user precedence blindly to unrelated parameters.
 
-## 8. Kiểm chứng từng lớp khi môi trường chạy sai dự đoán
+## 8. Layer-by-Layer Verification When Behavior Defies Expectations
 
-### Bước 1: Xác định cấu hình Ansible thực sự nạp
+### Step 1: Determine Which Config Ansible Actually Loads
 
 ~~~bash
 ansible --version
@@ -322,41 +322,41 @@ ansible-config view
 ansible-config dump --only-changed
 ~~~
 
-`ansible --version` cung cấp thông tin phiên bản và đường dẫn cấu hình được nhận diện. `ansible-config view` hiển thị tệp cấu hình được sử dụng; `ansible-config dump --only-changed` giúp xem các cấu hình thay đổi so với mặc định, kèm nguồn khi có. Lệnh này **không giải quyết toàn bộ giá trị biến phát sinh từ host, play hoặc task**.
+`ansible --version` shows version info and the recognized config path. `ansible-config view` shows the file in use; `ansible-config dump --only-changed` shows settings differing from defaults along with sources when available. These commands **do not resolve variable values coming from hosts, plays, or tasks**.
 
-Khi nghi ngờ `ANSIBLE_CONFIG` đã trỏ tới tệp khác, hãy kiểm tra biến môi trường trên control node trước. Khi nghi ngờ giá trị `forks`, đối chiếu `ansible.cfg`, `ANSIBLE_FORKS` và tùy chọn `-f`.
+If you suspect `ANSIBLE_CONFIG` points elsewhere, inspect environment variables on the control node first. If you suspect `forks`, compare `ansible.cfg`, `ANSIBLE_FORKS`, and `-f`.
 
-### Bước 2: Xem inventory sau khi được nạp
+### Step 2: Inspect the Loaded Inventory
 
 ~~~bash
 ansible-inventory -i inventory.yml --graph
 ansible-inventory -i inventory.yml --host web01
 ~~~
 
-`--graph` giúp kiểm tra host thuộc nhóm nào; `--host` giúp quan sát dữ liệu inventory đã được xử lý cho host được chọn. Kết quả này **không phải ảnh chụp toàn bộ ngữ cảnh biến của mọi task trong playbook**: play vars, task vars hoặc biến được sinh sau đó có thể làm thay đổi giá trị lúc chạy.
+`--graph` checks group membership; `--host` shows parsed inventory data for the selected host. This output **is not a snapshot of the final variable context for every playbook task**: play vars, task vars, or runtime variables can still change values during execution.
 
-### Bước 3: Xác nhận đúng host và đúng play
+### Step 3: Confirm the Right Hosts and Plays
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml --list-hosts
 ansible-playbook -i inventory.yml site.yml --list-tasks
 ~~~
 
-Hai lệnh cho biết play nhắm tới host nào và những task Ansible có thể liệt kê tĩnh. Nếu `--limit` được dùng, cần tính cả bộ lọc đó; nó giới hạn host được chạy, không “thay đổi độ ưu tiên” của biến inventory.
+Both commands show which hosts a play targets and which tasks Ansible can statically list. If `--limit` is used, factor in that filter; it restricts target hosts without changing inventory variable precedence.
 
-### Bước 4: Quan sát giá trị trong đúng task
+### Step 4: Observe Values Inside the Exact Task
 
-Nếu đang kiểm tra một biến ứng dụng không nhạy cảm, dùng một task debug ở nơi biến cần được sử dụng:
+When inspecting a non-sensitive application variable, place a debug task where the variable is used:
 
 ~~~yaml
-- name: Kiểm tra giá trị cổng trong ngữ cảnh play
+- name: Check port value in play context
   ansible.builtin.debug:
     msg: "nginx_port={{ nginx_port }}"
 ~~~
 
-Đối với giá trị kết nối hoặc nâng quyền, đọc các nguồn biến tương ứng và xem log của phiên chạy (có thể dùng `-vvv` ở môi trường kiểm thử). Hạn chế hiển thị thông tin bí mật; `debug` và log verbose có thể làm lộ giá trị nếu dùng thiếu kiểm soát.
+For connection or privilege-escalation values, inspect the relevant variable sources and run logs (such as `-vvv` in a test environment). Limit exposure of secrets; careless use of `debug` and verbose logs can leak sensitive values.
 
-### Bước 5: Dự đoán thay đổi trước khi chạy rộng
+### Step 5: Preview Changes Before Broad Rollout
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml \
@@ -365,32 +365,32 @@ ansible-playbook -i inventory.yml site.yml \
   --diff
 ~~~
 
-`--check` và `--diff` hỗ trợ đánh giá tác động nhưng tùy mức hỗ trợ của module và plugin; chúng không đảm bảo dự đoán chính xác cho tất cả lệnh tùy ý hoặc thao tác có tác dụng phụ. Nên thử trên một host hoặc môi trường kiểm thử phù hợp trước khi triển khai trên cả nhóm.
+`--check` and `--diff` help assess impact depending on module and plugin support; they do not guarantee exact prediction for arbitrary commands or operations with side effects. Test on a single host or staging environment before rolling out to an entire group.
 
-## 9. Các nhầm lẫn phổ biến và cách sửa
+## 9. Common Misconceptions and Corrections
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Lệnh có `-u` thì luôn thắng.” | Biến `ansible_user` hoặc keyword `remote_user` có thể quyết định người dùng kết nối. |
-| “Mọi thứ truyền trên CLI đều ưu tiên như nhau.” | `-e` sinh extra vars với độ ưu tiên khác `-u`, `-f`; `--limit` là bộ lọc host. |
-| “Tất cả `ansible.cfg` đều được cộng dồn.” | Ansible chọn tệp cấu hình theo thứ tự tìm kiếm; biến môi trường và CLI có thể ghi đè các thiết lập tương ứng. |
-| “Biến group luôn thắng biến host.” | Khi nguồn và phạm vi thích hợp, biến host thường ghi đè biến group; còn có các nguồn ưu tiên cao hơn. |
-| “Role defaults sẽ thắng vì role được chạy sau.” | Role defaults có độ ưu tiên thấp, được thiết kế để người dùng dễ ghi đè. |
-| “Biến `-e` chỉ có hiệu lực cho task đầu.” | Extra vars được cấp cho phiên chạy trong phạm vi phù hợp, không phải một task duy nhất. |
-| “`environment:` trong playbook tương đương `ANSIBLE_FORKS`.” | `environment:` thường đặt biến môi trường cho tiến trình task trên host đích; `ANSIBLE_FORKS` là cấu hình Ansible trên control node. |
-| “`ansible-inventory --host` thể hiện chắc chắn mọi giá trị cuối cùng.” | Công cụ này kiểm tra lớp inventory, không thay thế việc đánh giá biến trong ngữ cảnh play/task. |
-| “Lệnh `--syntax-check` xác nhận quyền SSH và ưu tiên biến chính xác.” | Kiểm tra cú pháp không xác thực kết nối hoặc mọi hành vi runtime. |
-| “Nếu biến có cùng tên thì chỉ cần xem tệp được đọc sau.” | Thứ tự ưu tiên còn phụ thuộc loại nguồn và phạm vi; không đơn thuần là thứ tự đọc tệp. |
+| "Passing `-u` always wins." | The `ansible_user` variable or `remote_user` keyword can determine the login user. |
+| "Everything passed on the CLI has equal precedence." | `-e` creates extra vars with different precedence from `-u` or `-f`; `--limit` is a host filter. |
+| "All `ansible.cfg` files add together." | Ansible picks one config file by search order; env vars and CLI options can override corresponding settings. |
+| "Group vars always beat host vars." | With matching sources and scope, host vars normally override group vars; higher-precedence sources also exist. |
+| "Role defaults win because the role runs later." | Role defaults have low precedence by design so callers can easily override them. |
+| "`-e` variables apply only to the first task." | Extra vars apply across the run in their variable scope, not just to one task. |
+| "`environment:` in a playbook is equivalent to `ANSIBLE_FORKS`." | `environment:` sets environment variables for the task process on the target host; `ANSIBLE_FORKS` configures Ansible on the control node. |
+| "`ansible-inventory --host` definitively shows all final values." | It inspects the inventory layer, not variable evaluation in play/task context. |
+| "`--syntax-check` validates SSH permissions and variable precedence." | Syntax checking does not validate connectivity or runtime behavior. |
+| "If two variables share a name, just look at whichever file is read last." | Precedence depends on source type and scope, not merely file-reading order. |
 
-## 10. Quy tắc thực hành khi thiết kế môi trường Ansible
+## 10. Practical Guidelines When Designing an Ansible Environment
 
-Khi dự án có nhiều inventory cho `dev`, `staging` và `production`, nên xác định rõ nơi nào chịu trách nhiệm cho từng loại giá trị:
+When a project has multiple inventories for `dev`, `staging`, and `production`, clearly assign where each kind of value belongs:
 
-- Đặt cấu hình hoạt động chung như `forks`, thời gian chờ và tùy chọn mặc định phù hợp trong cấu hình của control node hoặc môi trường CI.
-- Đặt thông tin host và khác biệt theo môi trường vào inventory cùng `group_vars` / `host_vars`; hạn chế khai báo cùng một giá trị ở quá nhiều nơi.
-- Dùng keyword trong playbook cho ý định thực thi rõ ràng như `become`, `connection` và các tùy chọn ở cấp play/task.
-- Đặt các giá trị role dễ tùy chỉnh trong `defaults/main.yml`; chỉ dùng nguồn biến có ưu tiên cao khi có lý do cụ thể.
-- Dùng `-e` có chủ đích cho lần chạy hoặc pipeline cần ghi đè; lưu tệp biến có cấu trúc giúp kiểm soát kiểu dữ liệu.
-- Trước khi kết luận một giá trị bị bỏ qua, xác định **tên thiết lập thực sự**, **nguồn hiện đang đặt nó** và **phạm vi nơi nó được sử dụng**.
+- Put shared operational settings like `forks`, timeouts, and sensible defaults in the control node or CI configuration.
+- Put host details and environment differences in inventories with `group_vars` / `host_vars`; avoid defining the same value in too many places.
+- Use playbook keywords for clear execution intent such as `become`, `connection`, and play/task-level options.
+- Put customizable role values in `defaults/main.yml`; use higher-precedence variable sources only with clear justification.
+- Use `-e` intentionally for runs or pipelines needing overrides; store structured variable files to preserve data types.
+- Before concluding a value was ignored, identify the **exact setting name**, **all sources currently defining it**, and **the scope where it is evaluated**.
 
-Từ đó có thể đọc và giải quyết xung đột Ansible theo chuỗi: **xác định thiết lập → liệt kê các nguồn đang khai báo → so nhóm ưu tiên → so thứ tự trong nhóm biến nếu cần → kiểm tra giá trị trong ngữ cảnh thực thi**. Hiểu đúng chuỗi này giúp vận hành nhiều máy nhất quán và tránh việc thay đổi tùy chọn dòng lệnh nhưng kết quả thực tế lại khác dự kiến.
+From there, resolve Ansible conflicts along this chain: **identify the setting → list active sources → compare precedence groups → compare ordering within variables if needed → verify the value in runtime context**. Following this chain ensures consistent multi-host operations and avoids changing CLI flags only to get unexpected runtime behavior.

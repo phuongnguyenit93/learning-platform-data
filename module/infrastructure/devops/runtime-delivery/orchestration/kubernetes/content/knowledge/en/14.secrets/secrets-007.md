@@ -1,50 +1,50 @@
-# Bảo vệ Secret bằng RBAC, mã hóa khi lưu trữ và kiểm soát bản sao lưu
+# Protecting Secrets with RBAC, Encryption at Rest, and Backup Controls
 
-Trong Kubernetes, một ứng dụng có thể cần mật khẩu cơ sở dữ liệu, khóa ký, chứng chỉ TLS hoặc token để gọi dịch vụ khác. **Secret** là đối tượng API dùng để quản lý những dữ liệu như vậy và cung cấp chúng cho workload. Nhưng việc dữ liệu được đặt trong đối tượng có tên “Secret” **không tự động có nghĩa dữ liệu đã được mã hóa toàn diện hoặc không thể bị đọc bởi tài khoản khác**.
+In Kubernetes, an application may need database passwords, signing keys, TLS certificates, or tokens to call other services. A **Secret** is the API object used to manage such data and deliver it to workloads. However, placing data in an object named "Secret" **does not automatically mean the data is fully encrypted or unreadable by other accounts**.
 
-Giả sử doanh nghiệp áp dụng RBAC để chỉ tài khoản vận hành được đọc Secret, đồng thời bật mã hóa Secret trong etcd. Sau đó, một tài khoản khác được cấp quyền tạo Pod trong cùng namespace và mount Secret vào container do họ điều khiển; hoặc một snapshot etcd được sao chép lên kho backup có quyền truy cập rộng, trong khi khóa giải mã nằm cùng bản sao. Những trường hợp này cho thấy **phải bảo vệ Secret theo toàn bộ đường đi của dữ liệu**, không chỉ một trường YAML.
+Suppose an organization configures RBAC so only operational accounts can read Secrets while enabling Secret encryption in etcd. Later, another account is granted permission to create Pods in the same namespace and mounts a Secret into a container it controls; or an etcd snapshot is copied to a broadly accessible backup store with the decryption key stored alongside it. These cases show **Secrets must be protected across the entire data path**, not just a single YAML field.
 
-Bài thuộc chương **Secret** trong lộ trình điều phối Kubernetes từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC, autoscaling và xử lý sự cố. Trọng tâm là ba lớp bảo vệ phối hợp:
+This lesson belongs to the **Secret** chapter of the Kubernetes orchestration curriculum, covering Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, and troubleshooting. The focus is on three coordinated layers of defense:
 
-1. **RBAC và kiểm soát đường truy cập:** ai được đọc Secret qua API, ai có thể tạo workload để sử dụng Secret và ai có thể truy cập container đã được cấp Secret?
-2. **Mã hóa khi lưu trữ (encryption at rest):** giá trị Secret trong storage API server/etcd được bảo vệ bằng cấu hình nào, khóa do ai quản lý và xoay vòng ra sao?
-3. **Sao lưu và khôi phục (backup/restore):** snapshot, file xuất cấu hình và khóa giải mã được lưu ở đâu, truy cập bởi ai, giữ bao lâu và đã thử khôi phục chưa?
+1. **RBAC and access path controls:** who can read Secrets via the API, who can create workloads consuming Secrets, and who can access containers holding Secrets?
+2. **Encryption at rest:** how are Secret values in API server/etcd storage encrypted, who manages keys, and how are they rotated?
+3. **Backup and restore:** where are snapshots, exported configs, and decryption keys stored, who can access them, how long are they retained, and have restores been tested?
 
-Sau bài này, bạn có thể kiểm tra RBAC theo nguyên tắc quyền tối thiểu, hiểu ranh giới của mã hóa khi lưu trữ, phân biệt snapshot etcd với backup ứng dụng, thiết kế rotation/restore và thực hành an toàn với **Secret giả** mà không làm lộ thông tin thật.
+After this lesson, you will be able to audit RBAC for least privilege, understand the boundaries of encryption at rest, distinguish etcd snapshots from application backups, design rotation/restore procedures, and practice safely with **dummy Secrets** without exposing real data.
 
-## 1. Secret đi qua những thành phần nào?
+## 1. Which Components Does a Secret Pass Through?
 
-Để bảo vệ đúng, cần nhận diện **đường đi** của giá trị bí mật từ nguồn cấu hình tới nơi được sử dụng.
+To protect Secrets effectively, identify the **path** secret values take from their configuration source to where they are consumed.
 
 ~~~mermaid
 flowchart TB
-    SRC["Nguồn bí mật / secret manager"] --> API["Kubernetes API server"]
-    API --> ETCD["etcd: lưu trữ trạng thái API"]
-    API --> K["kubelet trên node được phép chạy Pod"]
-    K --> V["Secret volume hoặc biến môi trường"]
-    V --> APP["Tiến trình ứng dụng"]
-    ETCD --> BK["Snapshot/backup etcd"]
+    SRC["Secret source / secret manager"] --> API["Kubernetes API server"]
+    API --> ETCD["etcd: API state storage"]
+    API --> K["kubelet on authorized node running Pod"]
+    K --> V["Secret volume or environment variable"]
+    V --> APP["Application process"]
+    ETCD --> BK["etcd snapshot/backup"]
     API --> AUD["API audit metadata"]
     APP --> LG["Application logs / diagnostics"]
-    BK --> REST["Khôi phục control plane"]
+    BK --> REST["Control plane restore"]
 ~~~
 
-Các đường có nguy cơ khác nhau:
+Different paths carry different risks:
 
-| Vị trí | Dữ liệu có thể xuất hiện dưới dạng nào? | Cơ chế bảo vệ cần thiết |
+| Location | How Data May Appear | Protection Mechanism Needed |
 | --- | --- | --- |
-| Manifest và pipeline | `stringData` rõ chữ, `data` base64, tham số công cụ | Không commit bí mật, CI/CD secret store, kiểm soát log/artifact |
-| Kubernetes API | Đối tượng Secret trả về cho danh tính được phép | TLS, authentication, **RBAC/admission**, audit |
-| etcd | Object và giá trị Secret sau xử lý storage API server | **Encryption at rest** cho resource phù hợp, bảo vệ máy/etcd |
-| Kubelet và container | Dữ liệu giải mã để ứng dụng sử dụng | Quyền node, mount đúng container, securityContext, hạn chế exec/log |
-| Snapshot, bản export, bản sao offsite | Bản chụp dữ liệu API hoặc plaintext export | Mã hóa backup riêng, quản lý khóa, phân quyền, retention |
-| Ứng dụng và hệ thống bên ngoài | Mật khẩu/token trong bộ nhớ, request, file tạm, log nếu bị in nhầm | TLS đầu-cuối, chống rò log, rotation, giới hạn phạm vi sử dụng |
+| Manifests and pipelines | Plaintext `stringData`, base64 `data`, CLI arguments | Never commit secrets; use CI/CD secret stores; control logs/artifacts |
+| Kubernetes API | Secret objects returned to authorized identities | TLS, authentication, **RBAC/admission**, auditing |
+| etcd | Secret objects and values after API server storage processing | **Encryption at rest** for relevant resources; harden etcd hosts |
+| Kubelet and containers | Decoded data for application use | Node hardening, mount only to right containers, `securityContext`, restrict `exec`/logs |
+| Snapshots, exports, offsite copies | API data captures or plaintext exports | Separate backup encryption, key management, ACLs, retention |
+| Apps and external systems | Passwords/tokens in memory, requests, temp files, or accidental logs | End-to-end TLS, prevent log leaks, rotation, scope restrictions |
 
-**Không có một lớp bảo vệ đơn lẻ bao phủ hết bảng này.** Mã hóa Secret trong etcd không giấu giá trị khỏi người được RBAC cho `get secret`. Ngược lại, RBAC tốt không đủ bảo vệ snapshot etcd bị sao chép nếu snapshot có thể được giải mã bằng khóa bị lộ.
+**No single protection layer covers the entire table.** Encrypting Secrets in etcd does not hide values from users granted `get secret` via RBAC. Conversely, strict RBAC does not protect a copied etcd snapshot if it can be decrypted with an exposed key.
 
-### 1.1. Secret không phải là “mật khẩu đã mã hóa” chỉ vì có data
+### 1.1. A Secret Is Not an "Encrypted Password" Just Because It Has `data`
 
-Một Secret có thể được khai báo:
+A Secret can be declared as:
 
 ~~~yaml
 apiVersion: v1
@@ -57,9 +57,9 @@ data:
   password: ZmFrZS1vbmx5
 ~~~
 
-Các giá trị base64 trên là **dữ liệu thử nghiệm giả**, không phải tài khoản thật. Base64 chỉ biểu diễn byte dưới dạng ký tự an toàn cho YAML/JSON; ai đọc được trường `data` có thể giải mã rất dễ dàng. **Base64 không cung cấp tính bí mật**.
+These base64 values are **dummy test data**, not real accounts. Base64 simply encodes bytes into YAML/JSON-safe text; anyone able to read `data` can decode it trivially. **Base64 provides zero confidentiality.**
 
-Trường `stringData` cho phép nhập giá trị rõ chữ để API server chuyển đổi thành `data` khi tạo/cập nhật, nhưng điều đó không biến manifest có `stringData` thành thứ an toàn để đưa vào Git:
+The `stringData` field lets you enter plaintext values for the API server to convert into `data` on create/update, yet that does not make manifests containing `stringData` safe to push to Git:
 
 ~~~yaml
 apiVersion: v1
@@ -72,64 +72,64 @@ stringData:
   password: FAKE_ONLY_NOT_A_PASSWORD
 ~~~
 
-**Chỉ dùng giá trị giả trong ví dụ.** Nếu manifest chứa credential thật, nội dung đã xuất hiện ở nơi lưu file, lịch sử editor, công cụ CI, hệ thống review hoặc nhật ký lệnh trước cả khi API server tiếp nhận.
+**Use only dummy values in examples.** If a manifest contains real credentials, the contents exist wherever the file is saved, in editor history, CI tools, review systems, or command logs before the API server ever sees them.
 
-### 1.2. Các loại Secret không tự quyết định quyền
+### 1.2. Secret Types Do Not Automatically Determine Permissions
 
-Secret có thể có type `Opaque`, `kubernetes.io/tls`, `kubernetes.io/dockerconfigjson` và các type phục vụ use case khác. Type giúp mô tả định dạng/dữ liệu và một số kiểm tra cấu trúc; **không tự gán RBAC bảo mật hơn**. Một private key TLS trong Secret vẫn có thể bị lộ nếu Role cho phép đọc nó hoặc workload mount nó không đúng.
+Secrets can carry type `Opaque`, `kubernetes.io/tls`, `kubernetes.io/dockerconfigjson`, or other use-case types. Types describe data structure and enable certain structural validations; they **do not make RBAC more secure automatically**. A TLS private key inside a Secret can still leak if a Role grants read access or workloads mount it improperly.
 
-Secret là tài nguyên **namespaced**. Pod thường chỉ tham chiếu trực tiếp Secret trong **cùng namespace**, nhưng điều đó không phải rào chắn tuyệt đối: người dùng hoặc ServiceAccount có thể có quyền trên nhiều namespace, ClusterRoleBinding có thể cấp quyền rộng, và các đặc quyền điều khiển workload có thể tạo đường đọc gián tiếp.
+Secrets are **namespaced** resources. Pods normally reference Secrets directly only in the **same namespace**, yet that is not an absolute wall: users or ServiceAccounts may hold rights across multiple namespaces, ClusterRoleBindings can grant cluster-wide rights, and workload-control privileges can open indirect read paths.
 
-## 2. Mô hình đe dọa: cần bảo vệ trước ai và sự cố nào?
+## 2. Threat Model: Who and What Are We Defending Against?
 
-Thay vì hỏi chung “Secret có an toàn không?”, hãy liệt kê đối tượng tấn công hoặc lỗi vận hành cần chống:
+Instead of asking broadly "are Secrets safe?", list specific threats and operational failure modes:
 
-| Rủi ro | Ví dụ | Lớp kiểm soát chủ yếu |
+| Risk | Example | Primary Control Layer |
 | --- | --- | --- |
-| Đọc trực tiếp qua API | Danh tính có `get/list/watch secrets` ngoài nhu cầu | RBAC tối thiểu, authentication, audit |
-| Đọc gián tiếp qua workload | Người được `create pods` mount Secret vào Pod do họ điều khiển | Quyền Pod/Deployment, admission policy, tách namespace |
-| Đọc qua container đang chạy | Có quyền `pods/exec`, runtime/node hoặc debug container | RBAC subresource, node hardening, admission, least privilege |
-| Secret xuất hiện trong log | Script in biến môi trường, stack trace dump cấu hình | Coding convention, log redaction, tracing control |
-| Lấy dữ liệu storage | Đọc snapshot etcd hay ổ đĩa storage | Encryption at rest, mã hóa backup, hạn chế truy cập etcd |
-| Lộ khóa mã hóa | EncryptionConfig chứa key đặt cùng nơi chứa bản mã | Quản lý khóa/KMS, tách quyền, rotation, phục hồi khóa |
-| Sao lưu quá rộng | `kubectl get secrets` xuất ra file rồi upload vào chỗ chia sẻ | Quy trình backup có kiểm soát, cấm export tùy tiện |
-| Credential bị thu hồi không triệt để | Token cũ còn trong Pod/env/log/backup | Rotation, revoke tại hệ thống phát hành, rollout và retention |
-| Khôi phục sai môi trường | Restore cluster backup vào lab nhưng vẫn kết nối hệ thống production | Cô lập mạng/identity, quy trình restore, xoay lại credential |
+| Direct API read | Identity holds unnecessary `get/list/watch secrets` | Least-privilege RBAC, authentication, auditing |
+| Indirect read via workload | User with `create pods` mounts Secret into their own Pod | Pod/Deployment permissions, admission policies, namespace separation |
+| Read via running container | Access to `pods/exec`, node runtime, or debug containers | Subresource RBAC, node hardening, admission, least privilege |
+| Secret exposed in logs | Script prints env vars or stack trace dumps config | Coding conventions, log redaction, trace controls |
+| Reading storage directly | Accessing etcd snapshots or storage disks | Encryption at rest, encrypted backups, restrict etcd access |
+| Encryption key leak | `EncryptionConfig` key stored alongside ciphertext backup | Key management/KMS, separation of duties, rotation, key recovery |
+| Overly broad exports | Exporting `kubectl get secrets` to a file and uploading to shared storage | Controlled backup workflows; ban ad-hoc bulk exports |
+| Incomplete revocation | Old token lingers in Pods, env, logs, or backups | Rotation, source revocation, rollouts, and retention controls |
+| Restoring to wrong environment | Restoring production backup to lab while still pointing at prod systems | Network/identity isolation, restore runbooks, credential rotation |
 
-**Điều bảo mật cần đo không phải chỉ là số Secret đang có**, mà là số danh tính có thể tiếp cận dữ liệu, thời gian credential còn hiệu lực, vị trí bản sao và mức độ khôi phục/thu hồi được khi có sự cố.
+**Security cannot be measured merely by counting Secrets**; measure how many identities can reach the data, how long credentials stay valid, where copies live, and how fast you can recover or revoke during an incident.
 
-## 3. RBAC: cấp quyền truy cập trực tiếp tới Secret
+## 3. RBAC: Controlling Direct API Access to Secrets
 
-Kubernetes RBAC sử dụng các đối tượng `Role`, `ClusterRole`, `RoleBinding` và `ClusterRoleBinding` để mô tả quyền theo động từ API, tài nguyên và phạm vi.
+Kubernetes RBAC uses `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding` to bind permissions by API verb, resource, and scope.
 
-Với Secret, những quyền cần xem xét đặc biệt:
+For Secrets, pay special attention to:
 
-| Quyền API | Ý nghĩa | Mức rủi ro |
+| API Permission | Meaning | Risk Level |
 | --- | --- | --- |
-| `get` trên `secrets` | Đọc một Secret khi biết tên | Có thể đọc toàn bộ `data`/metadata của Secret đó |
-| `list` trên `secrets` | Liệt kê các Secret trong phạm vi được cấp | Có thể nhận **nội dung nhiều Secret**, không chỉ tên |
-| `watch` trên `secrets` | Theo dõi thay đổi đối tượng Secret | Có thể nhận dữ liệu bí mật từ những Secret mới/cập nhật |
-| `create` | Tạo Secret | Có thể ảnh hưởng môi trường ứng dụng nếu được dùng sai |
-| `update`/`patch` | Sửa Secret hiện có | Có thể thay credential/cấu hình, gây chiếm quyền hoặc ngừng dịch vụ |
-| `delete` | Xóa Secret | Có thể làm Pod mới không khởi động được hoặc mất khả năng tải cấu hình |
-| `*` | Bao trùm nhiều động từ | Quá rộng cho hầu hết workload |
+| `get` on `secrets` | Read a single named Secret | Exposes full `data`/metadata of that Secret |
+| `list` on `secrets` | List Secrets in the granted scope | Can retrieve **contents of multiple Secrets**, not just names |
+| `watch` on `secrets` | Watch changes to Secret objects | Receives secret data for newly created/updated Secrets |
+| `create` | Create Secrets | Can affect application behavior if misused |
+| `update`/`patch` | Modify existing Secrets | Can alter credentials/configs, causing compromise or outage |
+| `delete` | Delete Secrets | Can prevent new Pods from starting or loading config |
+| `*` | Wildcard over verbs | Overly broad for almost all workloads |
 
-Điểm thường bị bỏ qua là **`list secrets` không chỉ là quyền xem tên**. Response của API cho phép liệt kê các đối tượng Secret có nội dung `data`. Vì vậy một Role chỉ cấp `list` nhưng không cấp `get` không phải phương án an toàn để “chỉ xem danh sách”.
+An easily missed detail: **`list secrets` is not a "names-only" permission**. The API list response returns Secret objects complete with `data`. A Role granting `list` without `get` is not a safe way to "only view Secret names."
 
-### 3.1. Role và ClusterRole có phạm vi khác nhau
+### 3.1. `Role` and `ClusterRole` Have Different Scopes
 
-- **Role** là đối tượng thuộc namespace; nó diễn đạt quyền đối với tài nguyên trong namespace tương ứng.
-- **RoleBinding** liên kết Role hoặc ClusterRole với subject trong **một namespace**.
-- **ClusterRole** là định nghĩa quyền ở cấp cluster; có thể được dùng lại thông qua RoleBinding theo namespace.
-- **ClusterRoleBinding** áp dụng các quyền phù hợp của ClusterRole ở phạm vi toàn cluster, thường nhạy cảm hơn.
+- **Role** is namespace-scoped and defines permissions for resources within that namespace.
+- **RoleBinding** binds a Role or ClusterRole to subjects within **a single namespace**.
+- **ClusterRole** defines permissions at cluster scope; it can also be reused per namespace via RoleBindings.
+- **ClusterRoleBinding** grants ClusterRole permissions across the entire cluster, which is usually far more sensitive.
 
-Ví dụ, một ClusterRole `secret-reader` được gắn bằng **RoleBinding trong namespace `team-a`** không tự cấp quyền trên toàn cluster. Nhưng nếu có **ClusterRoleBinding** phù hợp, quyền Secret có thể mở rộng đến nhiều namespace.
+For example, binding a `ClusterRole` `secret-reader` via a **RoleBinding in `team-a`** does not grant cluster-wide access. Conversely, a **ClusterRoleBinding** can extend Secret read access across all namespaces.
 
-Không trao `get/list/watch secrets` trên toàn cluster cho agent quan sát, dashboard hoặc pipeline nếu chúng chỉ cần đọc trạng thái Pod/Job. Một hệ thống chỉ dùng để xem health nên được cấp quyền đọc health/status, không cần lấy credential.
+Never grant cluster-wide `get/list/watch secrets` to monitoring agents, dashboards, or pipelines that only need Pod/Job status. Health-checking systems need health/status permissions, not credentials.
 
-### 3.2. Giới hạn quyền bằng resourceNames
+### 3.2. Restricting Access with `resourceNames`
 
-Giả sử một ServiceAccount chỉ thực sự cần đọc **một** Secret qua Kubernetes API. Role có thể hạn chế `get` theo tên:
+Suppose a ServiceAccount genuinely needs to read **one** Secret via the Kubernetes API. A Role can limit `get` by name:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -144,11 +144,11 @@ rules:
     verbs: ["get"]
 ~~~
 
-Với Role này, subject được bind có thể `get` Secret tên `demo-app-credentials` nhưng không có quyền đọc Secret khác **nhờ Role này**. Cần kiểm tra các RoleBinding/ClusterRoleBinding khác, vì quyền RBAC trong Kubernetes thường **cộng gộp**: không có deny rule để một Role hẹp tự “xóa bỏ” quyền rộng hơn đã cấp nơi khác.
+With this Role, bound subjects can `get` Secret `demo-app-credentials` and cannot read other Secrets **via this Role**. Still audit all other RoleBindings/ClusterRoleBindings, because Kubernetes RBAC is **additive**: there are no deny rules where a narrow Role overrides broader permissions granted elsewhere.
 
-**Giới hạn của `resourceNames`:** nó có thể giới hạn quyền `get` theo tên, và có thể áp dụng với `list`/`watch` trong các yêu cầu chỉ rõ `metadata.name` bằng field selector phù hợp; nó không cung cấp cơ chế ràng buộc tổng quát cho mọi `create`. Ví dụ của bài chỉ cấp `get` để tránh sự phức tạp không cần thiết.
+**Limitations of `resourceNames`:** it restricts `get` by object name, and can apply to `list`/`watch` requests specifying `metadata.name` via an appropriate field selector; it does not constrain arbitrary `create` calls cleanly. This example grants only `get` to avoid unnecessary complexity.
 
-### 3.3. Nối quyền vào đúng ServiceAccount
+### 3.3. Binding Permissions to the Right ServiceAccount
 
 ~~~yaml
 apiVersion: v1
@@ -172,84 +172,84 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Một Pod muốn gọi API bằng danh tính `audit-reader` sẽ cần khai báo `serviceAccountName: audit-reader` và token/credentials phù hợp. Trong nhiều trường hợp, Kubernetes cung cấp projected ServiceAccount token có vòng đời và audience được kiểm soát; **không mặc định tạo token Secret dài hạn**. Không nên bật mount token cho container chỉ cần đọc file cấu hình từ volume.
+A Pod calling the API as `audit-reader` specifies `serviceAccountName: audit-reader` and uses appropriate tokens/credentials. In modern Kubernetes, projected ServiceAccount tokens provide controlled lifetimes and audiences; **avoid creating long-lived token Secrets by default**. Never enable token mounting for containers that only need to read mounted config files.
 
-Quan trọng: **ServiceAccount không có RoleBinding cấp `get secret` vẫn có thể được Pod mount Secret dưới dạng volume**, nếu Pod được tạo hợp lệ và kubelet thay mặt node lấy dữ liệu. Sự khác nhau giữa quyền API của ứng dụng và quyền workload được cấp file là chủ đề tiếp theo.
+Key point: **a ServiceAccount without a RoleBinding for `get secret` can still mount Secrets as volumes in Pods**, provided the Pod is validly created and kubelet retrieves the data on the node's behalf. This distinction between app API rights and workload-mounted files is explored next.
 
-## 4. Quyền đọc gián tiếp: create Pod có thể quan trọng ngang get Secret
+## 4. Indirect Reading: `create` Pods Can Matter as Much as `get` Secrets
 
-Đây là điểm quyết định khi kiểm tra RBAC.
+This is a decisive point during RBAC reviews.
 
-Một người dùng không có quyền `get secrets` nhưng **có quyền tạo Pod trong namespace** có thể tạo Pod sử dụng Secret của namespace đó dưới dạng volume hoặc biến môi trường. Khi Pod chạy, ứng dụng trong container có thể đọc dữ liệu được mount. Việc này có thể tạo **đường đọc gián tiếp** không hiển thị trong phép kiểm `auth can-i get secrets`.
+A user without `get secrets` permission who **has permission to create Pods in a namespace** can create a Pod referencing Secrets in that namespace via volumes or environment variables. Once the Pod runs, the container process can read the mounted data. This creates an **indirect read path** invisible to `auth can-i get secrets`.
 
 ~~~mermaid
 flowchart LR
-    U["Danh tính triển khai"] -->|create pods| API["API server"]
-    API --> POD["Pod có spec.volumes.secret"]
-    POD --> K["kubelet lấy Secret từ API"]
-    K --> M["Secret được mount trong Pod"]
-    M --> APP["Process đọc nội dung"]
-    U -. "Có thể không có get secrets" .-> S["Secret API object"]
+    U["Deploying identity"] -->|create pods| API["API server"]
+    API --> POD["Pod with spec.volumes.secret"]
+    POD --> K["kubelet fetches Secret from API"]
+    K --> M["Secret mounted in Pod"]
+    M --> APP["Process reads content"]
+    U -. "May lack get secrets" .-> S["Secret API object"]
     S --> K
 ~~~
 
-Vì thế, khi đánh giá ai có thể tiếp cận Secret, còn phải rà:
+Consequently, when auditing who can access Secrets, also audit:
 
-- `create`/`update`/`patch` Pod hoặc controller có khả năng tạo Pod như Deployment, StatefulSet, Job.
-- Quyền `create pods/exec`, truy cập debug container, logs hoặc quyền quản trị node/runtime.
-- Quyền sửa ServiceAccount, RoleBinding hoặc workloads.
-- Pod Security Admission, admission policy và các quy tắc chỉ cho phép mount Secret được phê duyệt.
-- Phân tách namespace giữa môi trường cần có ranh giới tin cậy khác nhau.
+- `create`/`update`/`patch` on Pods or controllers that create Pods, such as Deployments, StatefulSets, and Jobs.
+- `create pods/exec`, ephemeral debug containers, logs, and node/runtime administration.
+- Rights to modify ServiceAccounts, RoleBindings, or workloads.
+- Pod Security Admission, admission policies, and rules restricting which Secrets may be mounted.
+- Namespace separation between environments requiring distinct trust boundaries.
 
-**Namespace tự nó không phải cơ chế cô lập hoàn chỉnh.** Trong cùng namespace, người có quyền quản trị workload rộng thường có khả năng ảnh hưởng đáng kể tới credential mà workload khác dùng. Với các nhóm không cùng mức tin cậy, nên cân nhắc namespace riêng kèm RBAC và admission thích hợp, thậm chí cluster riêng khi rủi ro đủ lớn.
+**Namespaces alone are not complete isolation.** Within one namespace, broad workload management rights allow significant access to credentials used by sibling workloads. Across untrusted teams, use dedicated namespaces backed by matching RBAC and admission policies—or separate clusters when risk warrants it.
 
-### 4.1. Tách quyền API và quyền đọc file trong container
+### 4.1. Separating API Rights from In-Container File Reading
 
-| Tình huống | Có cần ứng dụng `get secret` qua Kubernetes API không? | Secret có thể được sử dụng không? |
+| Scenario | Does the App Need API `get secret`? | Can the Secret Be Used? |
 | --- | --- | --- |
-| Pod mount Secret volume đúng tên/key | Thông thường **không** | Có, kubelet triển khai volume và tiến trình đọc file |
-| Pod lấy biến môi trường bằng `secretKeyRef` | Thông thường **không** | Có, giá trị được đưa vào môi trường khi container khởi tạo |
-| Ứng dụng tự dùng Kubernetes client gọi `GET /api/v1/.../secrets` | **Có**, cần authentication và RBAC tương ứng | Có nếu cấp quyền phù hợp |
-| Người dùng được quyền `create pods` nhưng không `get secrets` | Không qua API trực tiếp | Có khả năng tạo workload được mount Secret nếu admission cho phép |
+| Pod mounts Secret volume with valid name/key | Typically **no** | Yes, kubelet mounts the volume and the process reads the file |
+| Pod receives env var via `secretKeyRef` | Typically **no** | Yes, value is injected into env at container startup |
+| App uses Kubernetes client to call `GET /api/v1/.../secrets` | **Yes**, requires authentication and matching RBAC | Yes, if appropriate permissions are granted |
+| User has `create pods` yet lacks `get secrets` | Not directly via API | Can create a workload mounting the Secret unless blocked by admission |
 
-Không nên cấp quyền API `get secrets` cho một app **chỉ cần mount Secret từ Pod spec**. Hạn chế bề mặt lộ dữ liệu bằng cách chỉ mount những Secret/key thực sự cần cho từng container.
+Never grant API `get secrets` to an app **that only mounts Secrets via Pod spec**. Shrink the exposure surface by mounting only the specific Secrets and keys each container actually needs.
 
-### 4.2. Những quyền không nên cấp đại trà
+### 4.2. Permissions Never to Grant Broadly
 
-Tránh những Role kiểu:
+Avoid Roles like:
 
 ~~~yaml
-# CẤU HÌNH NGUY HIỂM - CHỈ ĐỂ NHẬN DIỆN ANTI-PATTERN
+# DANGEROUS CONFIG - FOR ANTI-PATTERN IDENTIFICATION ONLY
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["*"]
 ~~~
 
-Một lỗ hổng phổ biến khác là trao ClusterRoleBinding đọc mọi Secret cho namespace service account của một agent chỉ cần gửi metrics. Đừng sửa đơn giản thành `list` hoặc `watch` để “nhẹ hơn”; cả hai đều có thể tiếp cận dữ liệu bí mật.
+Another common mistake is granting a ClusterRoleBinding to read all Secrets to a metrics agent's ServiceAccount. Never "soften" it simply to `list` or `watch`—both still return secret data.
 
-Khi sử dụng danh tính thuộc nhóm `system:authenticated` hoặc `system:serviceaccounts`, cần đặc biệt cẩn thận với RoleBinding/ClusterRoleBinding vì có thể vô tình mở quyền cho rất nhiều principal.
+Be especially cautious with `system:authenticated` or `system:serviceaccounts` in RoleBindings/ClusterRoleBindings, as they can unintentionally open access to vast numbers of principals.
 
-## 5. Kiểm tra RBAC mà không đọc giá trị Secret thật
+## 5. Auditing RBAC Without Reading Real Secret Values
 
-Mục tiêu kiểm tra bảo mật là xác định **ai có quyền**, không phải sao chép nội dung bí mật ra màn hình.
+Security audits aim to determine **who has access**, not copy secret contents to your screen.
 
-### 5.1. Kiểm tra quyền của danh tính hiện tại
+### 5.1. Check Current Identity Permissions
 
 ~~~bash
 kubectl config current-context
-kubectl auth can-i get secrets -n TEN_NAMESPACE
-kubectl auth can-i list secrets -n TEN_NAMESPACE
-kubectl auth can-i watch secrets -n TEN_NAMESPACE
-kubectl auth can-i create pods -n TEN_NAMESPACE
-kubectl auth can-i create pods/exec -n TEN_NAMESPACE
+kubectl auth can-i get secrets -n NAMESPACE_NAME
+kubectl auth can-i list secrets -n NAMESPACE_NAME
+kubectl auth can-i watch secrets -n NAMESPACE_NAME
+kubectl auth can-i create pods -n NAMESPACE_NAME
+kubectl auth can-i create pods/exec -n NAMESPACE_NAME
 ~~~
 
-Lệnh `kubectl auth can-i` sử dụng API authorization review để kiểm tra quyền. Kết quả `yes` không có nghĩa thao tác chắc chắn được admission cho qua, và kết quả `no` của `get secrets` không chứng minh không thể đọc Secret **qua Pod**.
+`kubectl auth can-i` uses authorization review APIs to check permissions. `yes` does not guarantee admission webhooks will permit the request, and `no` for `get secrets` does not prove Secrets cannot be read **via Pods**.
 
-### 5.2. Kiểm tra quyền của ServiceAccount khác
+### 5.2. Check Another ServiceAccount's Permissions
 
-Nếu danh tính quản trị có **quyền impersonate** phù hợp, có thể kiểm tra:
+If an administrative identity holds appropriate **impersonate** permissions, you can test:
 
 ~~~bash
 kubectl auth can-i get secret/demo-app-credentials \
@@ -260,37 +260,37 @@ kubectl auth can-i list secrets \
   --as=system:serviceaccount:secret-security-lab:audit-reader
 ~~~
 
-Kỳ vọng với Role hẹp của phần trước: `get` Secret được chỉ định có thể là `yes`, `list` thường là `no` nếu không có grant bổ sung.
+Expected result with the narrow Role above: `yes` for `get` on the named Secret and `no` for `list` assuming no extra grants exist.
 
-**Lưu ý:** `--as` không phải chức năng chuyển danh tính tùy ý. Nếu principal hiện tại không được phép impersonate, API sẽ trả lỗi `Forbidden`; đó là giới hạn của quyền kiểm tra, **không** chứng minh subject mục tiêu có hoặc không có quyền. Không tự xin quyền admin để vượt qua phép thử này.
+**Note:** `--as` is not an arbitrary identity switcher. If your current principal lacks impersonate rights, the API returns `Forbidden`; that reflects the caller's testing rights, **not** whether the target subject actually has the permission. Never request admin privileges just to bypass this check.
 
-Ngoài ra, quyền có thể đến từ nhiều binding. Kiểm tra cấu hình:
+Because permissions can accumulate across bindings, also inspect:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get roles,rolebindings
+kubectl -n NAMESPACE_NAME get roles,rolebindings
 kubectl get clusterroles,clusterrolebindings
 ~~~
 
-Lệnh liệt kê cluster role/binding có thể đòi hỏi quyền cao và output lớn; trong môi trường thật nên giới hạn theo đối tượng hoặc thông qua công cụ rà soát RBAC được đội bảo mật phê duyệt.
+Listing cluster-wide roles/bindings can require high privileges and return huge outputs; in real environments, filter by target or use security-approved RBAC auditing tools.
 
-### 5.3. Audit cần tập trung vào hành động nhạy cảm
+### 5.3. Audit Logging Should Target Sensitive Actions
 
-Nếu tổ chức bật Kubernetes audit logging, cần theo dõi các thao tác bất thường như:
+When Kubernetes audit logging is enabled, monitor anomalies such as:
 
-- `get/list/watch` Secret của principal không nằm trong nhóm đã phê duyệt.
-- Thay đổi Role/RoleBinding/ClusterRoleBinding liên quan Secret.
-- Tạo hoặc sửa Pod/Deployment bổ sung Secret volume hoặc `secretKeyRef` ngoài chuẩn.
-- `pods/exec` hoặc ephemeral debugging vào workload nhạy cảm.
-- Truy cập quản trị API server/etcd và các thao tác restore/snapshot.
+- `get/list/watch` Secret calls by principals outside approved groups.
+- Modifications to Secret-related Roles/RoleBindings/ClusterRoleBindings.
+- Creating or editing Pods/Deployments to add non-standard Secret volumes or `secretKeyRef`s.
+- `pods/exec` or ephemeral debug containers targeting sensitive workloads.
+- Administrative API server/etcd access and snapshot/restore operations.
 
-**Audit policy phải tránh ghi nguyên văn nội dung Secret** trong request/response log. Ưu tiên metadata và sự kiện truy cập có kiểm soát; cấp độ `RequestResponse` cho API Secret có thể làm lộ bí mật ngay trong hệ thống audit nếu cấu hình không phù hợp.
+**Audit policies must avoid recording raw Secret payloads** in request/response logs. Favor metadata and controlled access events; `RequestResponse` audit level on Secrets can leak credentials directly into audit log storage unless carefully scoped.
 
-## 6. Mã hóa khi lưu trữ: đang bảo vệ tầng nào?
+## 6. Encryption at Rest: Which Layer Does It Protect?
 
-**Encryption at rest** trong Kubernetes là cơ chế để API server mã hóa nội dung một số resource trước khi lưu vào storage backend (thường là etcd). Đối tượng Secret được API client nhận lại qua một request đã **xác thực và được cấp quyền** vẫn chứa dữ liệu mà client có thể sử dụng.
+**Encryption at rest** in Kubernetes lets the API server encrypt selected resource payloads before persisting them to its storage backend (typically etcd). Secret objects returned to an **authenticated and authorized** API client still contain usable decoded values.
 
 ~~~text
-Client được phép        API server                     etcd
+Authorized Client      API server                     etcd
        |                   |                           |
        | POST Secret       |                           |
        +------------------>| serialize + encrypt       |
@@ -301,31 +301,31 @@ Client được phép        API server                     etcd
        |<------------------+ plaintext Secret API      |
 ~~~
 
-Điều cần tách bạch:
+Keep these layers distinct:
 
-- **TLS in transit:** bảo vệ giao tiếp trên đường truyền, ví dụ client–API server hoặc giữa các thành phần theo cấu hình tương ứng.
-- **Encryption at rest:** bảo vệ dữ liệu được API server ghi vào storage.
-- **RBAC:** quyết định principal có được đọc/sửa object qua API hay không.
-- **Application encryption:** nếu ứng dụng tự mã hóa payload trước khi ghi, đó là một lớp bảo vệ khác với resource encryption của Kubernetes.
-- **Backup encryption:** bảo vệ bản sao lưu ở hệ thống khác; không được suy ra chỉ từ việc bật resource encryption.
+- **TLS in transit:** protects network communication, e.g., client–API server or component-to-component links per configuration.
+- **Encryption at rest:** protects data written by the API server into storage.
+- **RBAC:** governs whether a principal may read or modify objects through the API.
+- **Application encryption:** if an app encrypts payloads before storing them, that is a separate layer from Kubernetes resource encryption.
+- **Backup encryption:** protects backup files in external storage; never infer it solely from resource encryption being on.
 
-### 6.1. Vì sao base64 không liên quan đến encryption at rest?
+### 6.1. Why Base64 Has Nothing to Do with Encryption at Rest
 
-Khi `kubectl get secret` trả về trường `data` dưới dạng base64, đây là **định dạng trả dữ liệu của API**. Dù Secret trong etcd đã mã hóa bằng KMS, một principal có quyền đọc qua API vẫn nhận giá trị có thể giải mã base64 thành dữ liệu gốc.
+When `kubectl get secret` returns base64 `data`, that is strictly the **API serialization format**. Even if etcd stores the Secret encrypted via KMS, a principal permitted to read it via the API still receives values decodable from base64 back to the original bytes.
 
-Do đó:
+Therefore:
 
-**Thấy base64 trong YAML không chứng minh Secret được mã hóa trong etcd.** Và bật mã hóa etcd không thể sửa việc một RoleBinding đã cho người dùng đọc Secret qua API.
+**Seeing base64 in YAML does not prove Secrets are encrypted in etcd.** And enabling etcd encryption cannot fix a RoleBinding that lets users read Secrets over the API.
 
-### 6.2. Cấu hình mã hóa là trách nhiệm control plane
+### 6.2. Encryption Config Is a Control Plane Responsibility
 
-Trong Kubernetes tự quản lý, encryption at rest thường được cấu hình tại **kube-apiserver** bằng đối tượng `EncryptionConfiguration` và các tùy chọn khởi động/cấu hình tương ứng. Việc này cần quyền quản trị control plane, quản lý khóa và kế hoạch thay đổi; **không phải một resource namespaced có thể bật bằng cách apply YAML vào namespace**.
+In self-managed Kubernetes, encryption at rest is configured on **kube-apiserver** via an `EncryptionConfiguration` object and corresponding startup flags/config. This requires control plane admin privileges, key management, and change planning; **it is not a namespaced resource you can enable by applying YAML into a namespace**.
 
-Một ví dụ cấu trúc với KMS provider:
+Illustrative KMS provider structure:
 
 ~~~yaml
-# MINH HỌA CHO QUẢN TRỊ VIÊN CONTROL PLANE;
-# không phải manifest để kubectl apply, endpoint chỉ là ví dụ
+# ILLUSTRATION FOR CONTROL PLANE ADMINISTRATORS;
+# not a manifest to kubectl apply; endpoint is an example only
 apiVersion: apiserver.config.k8s.io/v1
 kind: EncryptionConfiguration
 resources:
@@ -339,233 +339,233 @@ resources:
       - identity: {}
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- `resources: [secrets]` lựa chọn Secret là loại cần xử lý.
-- Provider **đầu tiên** dùng cho những bản ghi được mã hóa mới sau khi cấu hình có hiệu lực.
-- `kms` trỏ tới plugin KMS triển khai thực tế; chỉ khai báo endpoint **không tạo ra KMS plugin**.
-- `identity` có thể đóng vai trò hỗ trợ đọc dữ liệu chưa mã hóa trước đây khi được đặt sau provider mã hóa. **Nếu `identity` đứng đầu, dữ liệu mới có thể được ghi không mã hóa**, trái với mục tiêu.
+- `resources: [secrets]` selects Secrets for encryption handling.
+- The **first** provider encrypts newly written records once the config takes effect.
+- `kms` points to a deployed KMS plugin; declaring an endpoint **does not deploy a KMS plugin**.
+- `identity` placed after an encryption provider allows reading previously unencrypted records. **If `identity` is placed first, new records are written unencrypted**, defeating the goal.
 
-Ví dụ trên chỉ mô tả ý tưởng: cấu trúc provider, phiên bản hỗ trợ, plugin KMS, khả năng tương thích và cách reload/restart API server **phải được xác nhận theo phiên bản/distribution thực tế**. Với dịch vụ Kubernetes được cloud quản lý, nhà cung cấp có thể điều khiển phần lớn cơ chế này; hãy kiểm tra tài liệu và trạng thái cấu hình của dịch vụ thay vì tự sửa tham số control plane.
+This illustrates the concept only: provider schemas, supported API versions, KMS plugins, compatibility, and API server reload/restart procedures **must be verified against your exact Kubernetes distribution and version**. On managed Kubernetes services, the cloud provider typically controls most of this; verify provider documentation and status rather than attempting to edit control plane flags.
 
-### 6.3. Provider khóa nội bộ và KMS khác nhau ở đâu?
+### 6.3. Local Key Providers vs. KMS
 
-Kubernetes hỗ trợ các provider mã hóa phù hợp theo phiên bản, bao gồm phương án sử dụng khóa đặt trong cấu hình API server và phương án qua **KMS plugin**.
+Depending on version, Kubernetes supports local key providers configured directly on the API server as well as **KMS plugins**.
 
-| Mô hình | Khóa được quản lý ở đâu? | Điểm cần quan tâm |
+| Model | Where Are Keys Managed? | Key Considerations |
 | --- | --- | --- |
-| Provider dùng khóa cục bộ, như AES-based provider | Key material được cung cấp cho API server qua cấu hình và quy trình quản trị | Nếu file chứa khóa bị lộ cùng snapshot etcd, lợi ích bảo mật suy giảm |
-| KMS plugin (khi được hỗ trợ) | Hệ thống quản lý khóa riêng và plugin tương tác với API server | Phân quyền KMS, khả năng sẵn sàng, audit, latency, recovery và key lifecycle |
-| Không cấu hình resource encryption, hoặc provider identity ghi dữ liệu rõ | Storage có thể chứa object không được mã hóa ở lớp API server | Phải đánh giá lại threat model cho etcd/snapshot |
+| Local key provider, e.g., AES-based provider | Key material given to API server via admin config | If the key file leaks alongside an etcd snapshot, protection drops sharply |
+| KMS plugin (where supported) | Separate key management service interacting via plugin | KMS permissions, availability, auditing, latency, recovery, and key lifecycle |
+| No resource encryption, or `identity` first | Storage may hold unencrypted objects at API layer | Must reassess threat model for etcd and snapshots |
 
-Mã hóa đòi hỏi **khả năng giải mã khi vận hành**. Nếu khóa hoặc KMS không sẵn sàng, API server có thể gặp lỗi khi xử lý tài nguyên cần giải mã/ghi. Vì vậy key rotation và khôi phục KMS không thể chỉ là quyết định bảo mật riêng lẻ; chúng còn ảnh hưởng **availability của control plane**.
+Encryption requires **decryption availability during operations**. If keys or KMS become unreachable, the API server can fail when reading or writing encrypted resources. Key rotation and KMS recovery are therefore **control plane availability** concerns as well as security decisions.
 
-### 6.4. Mã hóa at rest không bảo vệ những gì?
+### 6.4. What Does Encryption at Rest Not Protect Against?
 
-Nó **không** tự động:
+It **does not** automatically:
 
-1. Cấm principal có RBAC đọc Secret qua API.
-2. Ngăn kubelet cấp dữ liệu Secret cho Pod được phép mount.
-3. Ngăn root hoặc runtime trên node truy cập dữ liệu trong container theo mức đặc quyền thực tế.
-4. Mã hóa biến môi trường trong bộ nhớ process hoặc ngăn ứng dụng in ra log.
-5. Mã hóa snapshot, export YAML hoặc file backup **được tạo sau khi dữ liệu đã giải mã qua API**.
-6. Thu hồi giá trị credential đã bị sao chép trước đây.
-7. Bảo đảm restore được nếu toàn bộ khóa giải mã bị mất.
+1. Block principals with RBAC access from reading Secrets via the API.
+2. Stop kubelet from delivering Secrets to Pods permitted to mount them.
+3. Stop root or container runtimes on nodes from reading container data according to host privileges.
+4. Encrypt environment variables in process memory or stop apps from logging them.
+5. Encrypt snapshots, YAML exports, or backup files **captured after data was decrypted via the API**.
+6. Revoke credentials that were copied previously.
+7. Guarantee restores if all decryption keys are lost.
 
-Đó là lý do bảo vệ Secret phải kết hợp **RBAC + storage encryption + backup policy + runtime hardening + credential rotation**.
+That is why protecting Secrets requires combining **RBAC + storage encryption + backup policies + runtime hardening + credential rotation**.
 
-## 7. Kiểm tra và xoay vòng khóa mã hóa ở cấp cluster
+## 7. Auditing and Rotating Cluster Encryption Keys
 
-Với môi trường có nhiều API server, cấu hình encryption phải được quản lý nhất quán trên các instance để tránh một server không đọc được object do server khác ghi.
+In multi-API-server clusters, encryption configurations must stay consistent across all instances so one server never writes records another server cannot read.
 
-### 7.1. Kiểm chứng encryption at rest đúng cách
+### 7.1. Verifying Encryption at Rest Properly
 
-Không thể xác nhận bằng cách chạy:
+You cannot verify it by running:
 
 ~~~bash
-# Lệnh này CHỈ đọc API object nếu có quyền; KHÔNG chứng minh at-rest encryption
-kubectl -n TEN_NAMESPACE get secret TEN_SECRET -o yaml
+# This ONLY reads the API object if authorized; it DOES NOT prove at-rest encryption
+kubectl -n NAMESPACE_NAME get secret SECRET_NAME -o yaml
 ~~~
 
-Output ở trên có `data` base64 bất kể storage đã mã hóa hay chưa. Nó còn **làm hiện dữ liệu Secret** trước terminal/log nếu dùng trên Secret thật; **không thực thi lệnh này để thử độ an toàn của môi trường production**.
+This output always shows base64 `data` whether storage is encrypted or not. It also **displays Secret data** in terminals/logs if run on real Secrets; **never run this to test production encryption**.
 
-Thay vào đó, một kiểm toán phù hợp sẽ:
+Instead, a proper audit will:
 
-- Xác định kiểu cluster: self-managed hay managed, phiên bản API server và chính sách encryption thực tế.
-- Đọc bằng chứng cấu hình kube-apiserver, provider order, phạm vi resources và cơ chế KMS **qua kênh quản trị được phê duyệt**.
-- Kiểm tra khóa/provider có sẵn, các API server áp cấu hình nhất quán, audit truy cập KMS và cảnh báo lỗi.
-- Với self-managed cluster, đội quản trị có thể kiểm tra trạng thái dữ liệu trong etcd theo quy trình bảo mật **không in giá trị bí mật** và không làm thay đổi storage tùy tiện.
-- Chứng minh khả năng phục hồi khi một phiên bản khóa bị đổi hoặc KMS tạm không sẵn sàng trong môi trường staging.
+- Identify the cluster type (self-managed vs. managed), API server version, and active encryption policy.
+- Inspect `kube-apiserver` config evidence, provider order, covered resources, and KMS setup **through approved admin channels**.
+- Verify key/provider availability, uniform config across all API servers, KMS access audits, and error alerts.
+- On self-managed clusters, admins can inspect raw etcd storage state via secure procedures **without printing secret values** and without modifying storage carelessly.
+- Test recovery in staging when a key version rotates or KMS experiences temporary unavailability.
 
-**Đừng sao chép nguyên văn nội dung etcd/Secret hoặc encryption key vào ticket để làm “bằng chứng kiểm toán”.** Kết luận nên dựa trên metadata cấu hình và quy trình đánh giá có kiểm soát.
+**Never copy raw etcd/Secret payloads or encryption keys into tickets as "audit evidence."** Base conclusions on configuration metadata and controlled verification procedures.
 
-### 7.2. Xoay vòng khóa khác xoay vòng mật khẩu ứng dụng
+### 7.2. Key Rotation Is Not Application Password Rotation
 
-**Encryption key rotation** thay đổi vật liệu khóa dùng mã hóa dữ liệu trong storage. **Credential rotation** đổi chính mật khẩu/token mà ứng dụng dùng đăng nhập dịch vụ ngoài. Hai quá trình độc lập:
+**Encryption key rotation** changes the cryptographic keys protecting stored data. **Credential rotation** changes the actual passwords/tokens applications use to authenticate to external services. The two are independent:
 
-| Hoạt động | Đổi thứ gì? | Có buộc ứng dụng dùng mật khẩu mới không? |
+| Activity | What Changes? | Forces Apps to Use a New Password? |
 | --- | --- | --- |
-| Rotate encryption provider key | Khóa bảo vệ bản mã trong etcd | Không; giá trị Secret logic giữ nguyên |
-| Rotate password trong Secret | Credential mà ứng dụng dùng | Có, nếu hệ thống đích đổi password và Pod/app nhận giá trị mới |
-| Rotate KMS root/master key | Khóa/phương thức bảo vệ data keys trong hệ thống KMS | Không tự thay password ứng dụng |
-| Rotate ServiceAccount token | Token danh tính workload theo cơ chế cấp phát | Có thể tự cập nhật nếu projected token và client đọc lại đúng cách |
+| Rotate encryption provider key | Key protecting ciphertext in etcd | No; logical Secret values remain identical |
+| Rotate password inside Secret | Credential consumed by apps | Yes, if target system changes password and Pods/apps adopt the new value |
+| Rotate KMS root/master key | Key/method protecting data keys in KMS | Does not change application passwords |
+| Rotate ServiceAccount token | Workload identity token per issuer | Can update automatically for projected tokens if clients reload properly |
 
-Không được gỡ key cũ ngay khi chuyển provider mới, vì một số object có thể còn được mã hóa bằng key cũ. Thông thường quy trình xoay vòng storage encryption cần:
+Never remove the old key immediately upon introducing a new provider, because existing objects may still be encrypted with the old key. Typical storage key rotation follows:
 
-1. Thêm provider/key mới ở vị trí ưu tiên cho dữ liệu ghi mới.
-2. Giữ khả năng **giải mã dữ liệu cũ** trong lúc chuyển tiếp.
-3. Thực hiện quy trình **đọc/ghi lại các object** được kiểm soát để chuyển sang định dạng/khóa mới, không phải chỉ thay file cấu hình.
-4. Kiểm chứng mọi API server có thể đọc dữ liệu và các object cũ đã được xử lý.
-5. Chỉ sau khi an toàn mới loại bỏ khả năng dùng key cũ, vẫn giữ chính sách khôi phục theo yêu cầu.
+1. Add the new provider/key in the first (write) position.
+2. Keep the old key listed **afterward** to continue decrypting legacy records during transition.
+3. Run a controlled **read-and-rewrite of existing objects** to re-encrypt them under the new key—simply editing the config file does not re-encrypt untouched records.
+4. Verify all API servers can read the data and old objects were migrated.
+5. Only when safe, retire the old key while retaining key backups aligned with backup retention requirements.
 
-Việc rewrite hàng loạt Secret có thể ảnh hưởng API, audit, controller và availability; **không đưa ra lệnh “get all secrets rồi replace” như một thao tác tự động an toàn**. Đội quản trị phải dùng runbook chính thức được kiểm thử tương thích với bản Kubernetes, provider và KMS đang chạy.
+Bulk rewriting all Secrets impacts API load, audits, controllers, and availability; **never improvise a "get all secrets and replace" script blindly**. Administrators must use official runbooks tested for the exact Kubernetes version, provider, and KMS.
 
-### 7.3. Sao lưu khóa cần tách khỏi sao lưu dữ liệu
+### 7.3. Keep Key Backups Separate from Data Backups
 
-Nếu bản sao etcd đã mã hóa nhưng **khóa hoặc credentials truy cập KMS bị lưu rõ chữ ngay trong cùng thư mục backup có cùng ACL**, kẻ lấy được backup có thể có đủ điều kiện giải mã.
+If an etcd snapshot is encrypted yet **the decryption key or KMS credentials sit in plaintext in the same backup directory with the same ACLs**, anyone who steals the backup can decrypt it.
 
-Mặt khác, nếu không còn bất kỳ bản sao/khả năng phục hồi khóa nào, bản backup **có thể không thể khôi phục**. Do đó cần cân bằng:
+Conversely, if zero key copies or recovery mechanisms exist, backups **may become permanently unrecoverable**. Strike the balance by:
 
-- Lưu khóa trong KMS hoặc kho có kiểm soát độc lập, tách nhiệm vụ quản trị backup và key.
-- Có phương án phục hồi KMS/key được tổ chức phê duyệt, không phụ thuộc duy nhất một người hoặc một tài khoản.
-- Hạn chế quyền giải mã và audit mọi hoạt động dùng key.
-- Xác định retention khóa cũ tương ứng với tuổi các backup còn phải restore được.
-- Kiểm thử restore với đầy đủ dependency KMS ở **môi trường cô lập**, không chỉ kiểm tra file snapshot còn tồn tại.
+- Storing keys in KMS or an independently controlled vault, separating backup admin and key admin duties.
+- Maintaining organization-approved KMS/key recovery procedures not dependent on a single person or account.
+- Limiting decryption rights and auditing every key usage.
+- Matching old key retention to the lifespan of backups that might still need restoration.
+- Testing restores with full KMS dependencies in an **isolated environment**, not merely checking that a snapshot file exists.
 
-## 8. Kiểm soát bản sao lưu: bí mật có thể bị nhân bản ở đâu?
+## 8. Backup Controls: Where Else Can Secrets Be Replicated?
 
-Không phải chỉ có một “bản backup Kubernetes”. Tùy hệ thống, giá trị bí mật hoặc khả năng khôi phục chúng có thể xuất hiện tại nhiều nơi.
+There is never just one "Kubernetes backup." Depending on the platform, secret values or recovery material can appear in multiple places:
 
-| Nguồn backup | Có thể chứa gì? | Rủi ro cần kiểm soát |
+| Backup Source | What It May Contain | Risks to Control |
 | --- | --- | --- |
-| **Snapshot etcd** | Object API, gồm Secret dưới biểu diễn lưu trữ hiện hành | Ai đọc snapshot, bản mã/khóa, phạm vi dữ liệu, tính nhất quán |
-| **Backup file cấu hình/API export** | Manifest Secret hoặc dữ liệu đã được API trả về | Có thể chứa base64 dễ giải mã hoặc `stringData` rõ chữ |
-| **Backup GitOps/CI** | Values, environment file, secret-injection artifact hoặc lịch sử commit | Bí mật có thể bị lưu dài hạn và nhân rộng qua fork/cache |
-| **Snapshot disk/node** | File, cache, log, dữ liệu ứng dụng trên node hoặc storage | Secret từng hiện diện trong process/log/temp file |
-| **PVC/database backup** | Credential nếu ứng dụng ghi vào data/log/metadata | Chính sách retention riêng với etcd |
-| **Log và trace archive** | Request header, biến môi trường hoặc exception chứa token do lỗi lập trình | Redaction, access control, TTL và phạm vi export |
-| **Kho quản lý bí mật ngoài cluster** | Bản phát hành, version trước và audit metadata | Key lifecycle, backup riêng, quyền service/workload |
+| **etcd snapshot** | API objects, including Secrets in their stored representation | Who reads snapshots, encryption/keys, scope, consistency |
+| **Config/API export backups** | Secret manifests or API-retrieved objects | May contain easily decodable base64 or plaintext `stringData` |
+| **GitOps/CI backups** | Values, env files, secret-injection artifacts, or commit history | Secrets can persist long-term and proliferate via forks/caches |
+| **Disk/node snapshots** | Files, caches, logs, or app data on nodes/storage | Secrets previously present in processes/logs/temp files |
+| **PVC/database backups** | Credentials if apps write them into data/logs/metadata | Retention policy separate from etcd |
+| **Log and trace archives** | Request headers, env vars, or exceptions containing leaked tokens | Redaction, access control, TTL, and export limits |
+| **External secret manager** | Releases, prior versions, and audit metadata | Key lifecycle, independent backups, service/workload access |
 
-**Mã hóa at rest của Secret trong etcd không bảo đảm mọi bản sao trên các hệ thống trong bảng đều đã mã hóa.** Đặc biệt, export qua Kubernetes API có thể trở thành file chứa giá trị rõ hoặc base64 có thể giải mã.
+**Encrypting Secrets at rest in etcd does not guarantee every copy across the systems above is encrypted.** In particular, exporting via the Kubernetes API creates files holding plaintext or decodable base64.
 
-### 8.1. Vì sao tránh xuất toàn bộ Secret bằng kubectl?
+### 8.1. Why Avoid Dumping All Secrets with `kubectl`?
 
-Một thao tác kiểu “lấy tất cả Secret của mọi namespace rồi lưu vào file” tạo ra một **bộ dữ liệu nhạy cảm tập trung**. Nếu file được tải lên kho object chung, đính kèm ticket hoặc thêm vào artifact CI, hậu quả có thể lớn hơn việc một Secret đơn lẻ bị lộ.
+Running "export all Secrets across all namespaces to a file" builds a **centralized trove of sensitive credentials**. If that file lands in shared object storage, a ticket attachment, or a CI artifact, the blast radius far exceeds a single Secret leak.
 
-Vì vậy:
+Therefore:
 
-- Không dùng việc liệt kê/xuất hết Secret làm bước kiểm tra thường nhật.
-- Dùng công cụ backup chuyên dụng, có mã hóa, ACL, audit và retention rõ.
-- Nếu bắt buộc cần export phục hồi theo quy trình, hạn chế phạm vi, dùng kênh mã hóa và không tạo bản sao không kiểm soát.
-- Không xem base64 là biện pháp bảo vệ của file export.
-- Sau sự cố rò bản export, đánh giá **tất cả credential nằm trong phạm vi bản export**, không chỉ credential của workload đầu tiên bị phát hiện.
+- Never export all Secrets as a routine check.
+- Use dedicated backup tools with encryption, strict ACLs, auditing, and defined retention.
+- If a controlled export is strictly required for recovery, narrow its scope, encrypt the channel, and avoid uncontrolled copies.
+- Never treat base64 as protection inside export files.
+- After an export leak incident, evaluate **every credential inside that export's scope**, not just the first workload noticed.
 
-### 8.2. Nguyên tắc thiết kế chính sách backup
+### 8.2. Backup Policy Design Principles
 
-Một kế hoạch backup cho Secret nên mô tả:
+A Secret backup plan should define:
 
-1. **Asset inventory:** Secret/namespace nào cần khôi phục, nguồn gốc là Kubernetes hay secret manager?
-2. **Source of truth:** Secret được đồng bộ từ kho ngoài hay tồn tại trực tiếp trong API? Khôi phục nguồn hay khôi phục bản chụp?
-3. **Mã hóa backup:** dùng cơ chế mật mã đã được phê duyệt, khóa tách biệt, kiểm soát quyền giải mã.
-4. **Phân quyền:** người tạo backup, người đọc file backup và người dùng khóa giải mã có cần cùng quyền hay không?
-5. **Retention/immutability:** giữ bao lâu, có bản immutable/offsite và cách xóa bản hết hạn?
-6. **Vùng lỗi:** backup có nằm cùng zone/account/cluster với hệ thống gốc hay không?
-7. **Integrity:** checksum, xác minh file backup và kiểm tra định kỳ.
-8. **Restore test:** đã thử restore trong môi trường cô lập và xác nhận ứng dụng hoạt động chưa?
-9. **Audit:** ai thực hiện backup/restore, thời điểm, mục tiêu và dữ liệu nào đã được truy cập?
-10. **Thu hồi credential:** backup cũ có thể chứa mật khẩu đã bị thu hồi; việc restore không được vô tình kích hoạt lại quyền cũ.
+1. **Asset inventory:** which Secrets/namespaces require recovery, and is their origin Kubernetes or an external secret manager?
+2. **Source of truth:** are Secrets synced from an external store or native to the API? Restore the source or restore the snapshot?
+3. **Backup encryption:** use approved cryptography, separate keys, and restricted decryption permissions.
+4. **Separation of duties:** should the person creating backups, reading backup files, and holding decryption keys be different people?
+5. **Retention/immutability:** how long are backups kept, are immutable/offsite copies used, and how are expired backups purged?
+6. **Failure domains:** do backups live outside the source zone/account/cluster?
+7. **Integrity:** checksums, backup validation, and periodic checks.
+8. **Restore tests:** have restores been rehearsed in an isolated environment and confirmed working?
+9. **Auditing:** who performed backup/restore, when, why, and which data was touched?
+10. **Revoked credentials:** older backups can hold revoked passwords; restoring must not inadvertently re-activate old access.
 
-### 8.3. RPO và RTO khi phục hồi Secret
+### 8.3. RPO and RTO When Recovering Secrets
 
-- **RPO (Recovery Point Objective):** mốc mất dữ liệu tối đa chấp nhận khi restore. Với Secret thường cập nhật, RPO không chỉ là mất object mới mà còn khả năng restore nhầm credential cũ đã hết hạn.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục API, Secret, KMS, quyền truy cập và workload có thể hoạt động trở lại.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss upon restore. For frequently rotated Secrets, RPO includes not just losing new objects, but also the risk of restoring expired/old credentials.
+- **RTO (Recovery Time Objective):** target time to restore the API, Secrets, KMS, permissions, and working workloads.
 
-Ví dụ một snapshot etcd 24 giờ tuổi có thể phục hồi object Secret cũ, nhưng database đã rotate password cách đây 2 giờ. Nếu chỉ restore snapshot mà không đồng bộ với hệ thống cấp credential, Pod mới có thể không đăng nhập được. **“Restore thành công etcd” không đồng nghĩa “dịch vụ sử dụng Secret hoạt động”**.
+For instance, a 24-hour-old etcd snapshot might restore an old Secret object even though the database rotated its password two hours ago. Restoring the snapshot without reconciling with the credential issuer leaves new Pods unable to log in. **"etcd restore succeeded" does not mean "services using Secrets work."**
 
-## 9. Khôi phục Secret an toàn: restore là một quá trình, không phải một lệnh
+## 9. Safe Secret Recovery: Restore Is a Process, Not a Command
 
-Một quy trình phục hồi cần đặt câu hỏi **Secret nào là nguồn chân lý tại thời điểm phục hồi**.
+A recovery workflow must ask **which Secret source is the source of truth at recovery time**.
 
-### 9.1. Luồng kiểm tra trước khi restore
+### 9.1. Pre-Restore Verification Flow
 
 ~~~mermaid
 flowchart TD
-    A["Có sự cố hoặc cần thử restore"] --> B["Xác định nguồn Secret: etcd hay secret manager"]
-    B --> C["Xác định version, RPO/RTO, phạm vi ảnh hưởng"]
-    C --> D["Kiểm tra backup integrity + quyền truy cập"]
-    D --> E["Đảm bảo KMS/key phục hồi được"]
-    E --> F["Dựng môi trường restore cô lập"]
-    F --> G["Phục hồi dữ liệu và RBAC cần thiết"]
-    G --> H["Đối chiếu credential với hệ thống phát hành"]
-    H --> I["Chạy kiểm tra ứng dụng và truy cập tối thiểu"]
-    I --> J["Ghi nhận kết quả và thu hồi môi trường test"]
+    A["Incident or scheduled restore drill"] --> B["Identify Secret source: etcd or secret manager"]
+    B --> C["Determine version, RPO/RTO, blast radius"]
+    C --> D["Verify backup integrity + access rights"]
+    D --> E["Ensure KMS/keys are recoverable"]
+    E --> F["Stand up isolated restore environment"]
+    F --> G["Restore data and required RBAC"]
+    G --> H["Reconcile credentials with issuing systems"]
+    H --> I["Run minimal app and access checks"]
+    I --> J["Record results and tear down test environment"]
 ~~~
 
-Đây là mô hình tổng quát. Trong thực tế restore toàn bộ etcd có thể kéo theo nhiều loại tài nguyên API chứ không chỉ Secret. Cần runbook riêng cho cluster/distribution, thời điểm snapshot, etcd membership, cluster identity và các controller sau khôi phục.
+This is a general model. Restoring full etcd affects many API resource types beyond Secrets. Always follow distribution-specific runbooks for snapshot timestamps, etcd membership, cluster identity, and post-restore controller reconciliation.
 
-### 9.2. Quy tắc môi trường khôi phục cô lập
+### 9.2. Isolated Recovery Environment Rules
 
-Khi thử phục hồi backup production, môi trường staging có thể nhận được credential còn hiệu lực tới database hoặc API production nếu không kiểm soát. Do đó:
+When testing a production backup restore, staging environments could receive still-valid credentials for production databases or APIs if unguarded. Therefore:
 
-- Chặn outbound network không cần thiết từ môi trường restore.
-- Không dùng lại các workload identity hoặc quyền cloud production nếu chưa được phê duyệt.
-- Tách DNS, service endpoint, namespace và hệ thống audit.
-- Chỉ cấp quyền cho nhóm restore cần thiết; dùng tài khoản tạm, có thời hạn.
-- Không cho các CronJob/Job có tác dụng ngoài hệ thống tự chạy trên bản restore trước khi kiểm soát.
-- Ghi lại bằng chứng thành công nhưng **không chụp màn hình/in giá trị Secret** vào báo cáo.
-- Dọn dữ liệu test, snapshot phụ và temporary credentials sau khi kết thúc.
+- Block unnecessary outbound networking from the restore environment.
+- Never reuse production workload identities or cloud permissions unless explicitly approved.
+- Separate DNS, service endpoints, namespaces, and audit systems.
+- Grant restore access strictly to the authorized recovery team using time-bound accounts.
+- Prevent CronJobs/Jobs with external side effects from auto-running on restored state until reviewed.
+- Document test success **without screenshotting or printing Secret values** in reports.
+- Clean up test data, auxiliary snapshots, and temporary credentials afterward.
 
-### 9.3. Điều gì xảy ra nếu chỉ còn backup mà không còn key?
+### 9.3. What Happens If You Have the Backup Without the Key?
 
-Nếu backup chứa dữ liệu mã hóa bằng provider mà hệ thống hiện tại không thể giải mã, phục hồi đầy đủ có thể thất bại. Ví dụ KMS đã bị xóa phiên bản khóa quá sớm hoặc không thể khôi phục plugin/endpoint ở môi trường DR. Điều này giải thích vì sao key retention phải được thiết kế **theo vòng đời của backup**, không chỉ theo vòng đời Secret hiện tại.
+If backups are encrypted with a provider the current environment cannot decrypt, full recovery can fail—for example, if KMS key versions were deleted too early or the DR environment cannot reach the KMS plugin/endpoint. Key retention must therefore align with **backup retention lifecycles**, not merely current Secret lifetimes.
 
-Ngược lại, giữ mọi key mãi mãi mà không có kiểm soát lại làm tăng rủi ro. Cần phân loại backup, định nghĩa hạn giữ, phương án re-encrypt/expire và quy trình xóa key sau khi đã hết nhu cầu khôi phục hợp lệ.
+Conversely, keeping every key forever without governance raises exposure risk. Classify backups, set retention limits, plan re-encryption/expiration, and retire keys safely once valid recovery needs expire.
 
-## 10. Xoay vòng credential và xử lý Secret bị lộ
+## 10. Credential Rotation and Responding to Exposed Secrets
 
-**Encryption key rotation không thu hồi mật khẩu đã lộ.** Nếu người có quyền không phù hợp đã đọc được password, việc mã hóa lại etcd chỉ thay lớp lưu trữ; người đó vẫn biết giá trị mật khẩu cũ.
+**Encryption key rotation does not revoke leaked passwords.** If an unauthorized actor read a password, re-encrypting etcd changes only the storage layer; the actor still knows the old password.
 
-### 10.1. Quy trình credential rotation có kiểm soát
+### 10.1. Controlled Credential Rotation Workflow
 
-1. Xác định Secret và hệ thống đích sử dụng credential đó.
-2. Kiểm kê workload mount Secret, biến môi trường, external secret manager và dependency.
-3. Tạo credential mới theo cơ chế của hệ thống đích; ưu tiên giai đoạn **cho phép cả cũ/mới** nếu hệ thống hỗ trợ.
-4. Cập nhật nguồn bí mật được quản lý và đồng bộ Secret tới cluster.
-5. Tạo Pod mới/rollout hoặc kích hoạt reload theo cách ứng dụng thực sự sử dụng Secret.
-6. Kiểm tra khả năng đăng nhập và metrics của workload trên credential mới.
-7. Thu hồi credential cũ ở **hệ thống phát hành/đích** khi an toàn.
-8. Rà log, backup, cache, môi trường CI và thiết lập thời hạn giữ dữ liệu có thể chứa giá trị cũ.
+1. Identify the Secret and the target systems accepting that credential.
+2. Inventory workloads mounting the Secret, env variables, external secret managers, and dependencies.
+3. Generate the new credential at the target system; prefer an **overlap window allowing both old and new** when supported.
+4. Update the managed secret source and sync the Secret to the cluster.
+5. Roll out new Pods or trigger reload according to how the application consumes the Secret.
+6. Verify login success and workload metrics under the new credential.
+7. Revoke the old credential at the **issuing/target system** when safe.
+8. Audit logs, backups, caches, and CI environments, applying retention cleanup for any old copies.
 
-Với Secret được mount dạng volume toàn thư mục, file có thể cập nhật **sau độ trễ** kubelet. Với Secret được dùng qua biến môi trường hoặc mount bằng `subPath`, tiến trình đang chạy **không tự cập nhật** giá trị theo cơ chế thông thường. Cần xác định ứng dụng có thể reload hay phải rollout.
+For full-directory Secret volume mounts, files update **after a kubelet delay**. For Secrets consumed via environment variables or `subPath`, running processes **do not update automatically**. Know whether your app reloads or requires a rollout.
 
-### 10.2. Xử lý tình huống nghi rò Secret
+### 10.2. Handling Suspected Secret Exposure
 
-| Ưu tiên | Việc cần làm |
+| Priority | Required Action |
 | --- | --- |
-| Khoanh vùng | Xác định Secret, namespace, thời gian, principal và hệ thống nhận credential |
-| Hạn chế tiếp tục truy cập | Thu hẹp RBAC/RoleBinding và quyền Pod/exec/admission phù hợp; không xóa dữ liệu điều tra tùy tiện |
-| Thu hồi credential | Rotate/revoke tại nơi credential có hiệu lực, không chỉ sửa Secret object |
-| Điều tra | Audit Kubernetes, CI/CD, logs, backup access, KMS audit, hành vi workload |
-| Phục hồi | Cập nhật workload an toàn, kiểm tra readiness/Service, rollback theo quy trình nếu lỗi |
-| Ngăn tái diễn | Tách namespace/quyền, sửa pipeline, log redaction và chính sách backup |
+| Containment | Identify Secret, namespace, timeframe, principal, and target systems |
+| Cut ongoing access | Tighten RBAC/RoleBindings and Pod/`exec`/admission rules; avoid recklessly wiping forensic evidence |
+| Revoke credential | Rotate/revoke wherever the credential is enforced—not just editing the Secret object |
+| Investigate | Check Kubernetes audits, CI/CD, logs, backup access, KMS audits, workload behavior |
+| Recover | Update workloads safely, verify readiness/Services, roll back per runbook if needed |
+| Prevent recurrence | Isolate namespaces/rights, fix pipelines, enforce log redaction and backup controls |
 
-**Xóa Secret object khỏi API không bảo đảm bản sao trong Pod đang chạy, memory, log hoặc backup lập tức biến mất.** Khi cần chấm dứt khả năng sử dụng credential, phải thu hồi nó tại **hệ thống đã cấp/kiểm tra credential**.
+**Deleting a Secret object from the API does not erase copies inside running Pods, memory, logs, or backups.** To stop credential usage, revoke it at the **system that issues or validates the credential**.
 
-### 10.3. External secret manager không tự bỏ qua mọi rủi ro
+### 10.3. External Secret Managers Do Not Eliminate All Risks
 
-Các hệ thống như Vault hoặc dịch vụ secret manager của cloud có thể quản lý version, rotation, audit và phát credential động. Một controller/operator có thể **đồng bộ** giá trị đó vào Kubernetes Secret. Khi đó:
+Systems like Vault or cloud secret managers handle versioning, rotation, auditing, and dynamic credentials. A controller/operator can **sync** those values into Kubernetes Secrets. When doing so:
 
-- Secret đồng bộ vẫn tồn tại như Kubernetes API object và có thể được lưu trong etcd.
-- RBAC, encryption at rest và backup của Kubernetes **vẫn cần xem xét**.
-- Nếu ứng dụng lấy secret trực tiếp từ hệ thống ngoài thay vì đồng bộ vào API, bề mặt dữ liệu ở etcd có thể khác, nhưng phải quản lý workload identity, token, network, cache và khả năng sẵn sàng.
+- Synced Secrets still exist as Kubernetes API objects and can reside in etcd.
+- Kubernetes RBAC, encryption at rest, and backup controls **still apply**.
+- If apps fetch secrets directly from an external vault instead of syncing to the API, etcd exposure changes, yet workload identity, tokens, networking, caching, and availability still need management.
 
-Không nên quảng bá một công cụ đồng bộ Secret như biện pháp thay thế toàn bộ các lớp bảo mật. Kiến trúc cụ thể quyết định dữ liệu có mặt ở đâu.
+Never market a Secret-syncing tool as replacing all other security layers. Specific architecture determines where data resides.
 
-## 11. Thực hành RBAC an toàn với Secret hoàn toàn giả
+## 11. Safe RBAC Practice Using Completely Dummy Secrets
 
-Bài lab minh họa hai ý: Role chỉ cho **đọc một Secret theo tên** và Pod có thể được mount Secret dù ServiceAccount **không có quyền API `get secrets`**. **Không sử dụng credential thật, không in giá trị Secret ra màn hình hay log.**
+This lab demonstrates two concepts: a Role permitting **reading one named Secret** and a Pod mounting a Secret even when its ServiceAccount **lacks API `get secrets` permission**. **Never use real credentials, and never print Secret values to screens or logs.**
 
-### 11.1. Kiểm tra cluster và quyền trước khi làm
+### 11.1. Check Cluster and Permissions Before Starting
 
 ~~~bash
 kubectl config current-context
@@ -573,7 +573,7 @@ kubectl get namespace secret-security-lab
 kubectl auth can-i create namespaces
 ~~~
 
-Lệnh `get namespace` có thể trả `NotFound` nếu chưa có; đây là kết quả bình thường. Chỉ tiếp tục khi context là **cluster thử nghiệm được phép**, tên namespace chưa được chủ sở hữu khác dùng, và bạn có quyền tạo tài nguyên.
+`get namespace` may return `NotFound` if it does not exist yet, which is normal. Continue only when the context points to an **authorized test cluster**, the namespace name is unclaimed by others, and you hold creation rights.
 
 ~~~bash
 kubectl create namespace secret-security-lab
@@ -584,11 +584,11 @@ kubectl auth can-i create serviceaccounts -n secret-security-lab
 kubectl auth can-i create pods -n secret-security-lab
 ~~~
 
-Nếu bị `Forbidden`, không tự cấp quyền admin. Có thể nghiên cứu phần manifest và nhờ quản trị viên cấp **namespace thử nghiệm cùng quyền tối thiểu**, hoặc dừng phần thực hành.
+If `Forbidden` appears, never grant yourself admin rights. Study the manifests and ask an admin for an **isolated test namespace with minimal permissions**, or stop the hands-on steps.
 
-### 11.2. Tạo một Secret giả
+### 11.2. Create a Dummy Secret
 
-Lưu file `fake-secret.yaml`:
+Save `fake-secret.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -604,20 +604,20 @@ stringData:
   password: FAKE_ONLY_NOT_A_PASSWORD
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 kubectl apply -f fake-secret.yaml
 kubectl -n secret-security-lab get secret demo-app-credentials
 ~~~
 
-**PASS:** Secret xuất hiện trong namespace lab; lệnh `get secret` không yêu cầu in `-o yaml` hoặc giải mã dữ liệu. Dữ liệu trong file là hoàn toàn giả, được đưa vào để học manifest và không có quyền đăng nhập hệ thống thực nào.
+**PASS:** The Secret appears in the lab namespace; `get secret` requires neither `-o yaml` nor decoding data. Data in this file is completely dummy, included purely to learn manifest structure, with no access to any real system.
 
-Trong môi trường production, **không đặt mật khẩu thật dưới `stringData` trong manifest lưu ở repository**. Hãy sử dụng quy trình phát secret được tổ chức phê duyệt.
+In production, **never put real passwords under `stringData` in repository manifests**. Use your organization's approved secret provisioning workflow.
 
-### 11.3. Tạo ServiceAccount với Role hẹp
+### 11.3. Create ServiceAccounts with a Narrow Role
 
-Lưu file `secret-rbac-demo.yaml`:
+Save `secret-rbac-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -660,7 +660,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Áp dụng:
+Apply:
 
 ~~~bash
 kubectl apply -f secret-rbac-demo.yaml
@@ -669,14 +669,14 @@ kubectl -n secret-security-lab get role read-one-secret
 kubectl -n secret-security-lab get rolebinding audit-reader-read-one-secret
 ~~~
 
-Giải thích:
+Explanation:
 
-- `audit-reader` được gắn Role có `get` **một** Secret.
-- `no-api-secret-reader` không có RoleBinding nào do **bài lab này** tạo; tuy nhiên hãy nhớ quyền có thể đến từ binding khác của cluster.
-- `automountServiceAccountToken: false` khiến Pod sử dụng ServiceAccount không tự có token API được mount theo cơ chế mặc định, trừ khi cấu hình khác cho phép. Nó **không ngăn Secret volume** do Pod spec khai báo.
-- Nếu cần ứng dụng **thực sự gọi API** dưới danh tính `audit-reader`, phải cấp token/identity phù hợp; ở lab này ta chỉ kiểm tra manifest và authorization, không gửi yêu cầu lấy Secret value từ trong Pod.
+- `audit-reader` is bound to a Role allowing `get` on **one** Secret.
+- `no-api-secret-reader` has no RoleBindings created by **this lab**; remember permissions could still exist from other cluster bindings.
+- `automountServiceAccountToken: false` prevents Pods using the ServiceAccount from getting default API tokens mounted unless overridden elsewhere. It **does not block Secret volumes** declared in the Pod spec.
+- If an app genuinely needs to **call the API** as `audit-reader`, proper tokens/identities must be provisioned; in this lab we only inspect manifests and authorization without fetching Secret values from inside a Pod.
 
-### 11.4. Kiểm chứng quyền bằng impersonation khi được phép
+### 11.4. Verify Permissions Using Impersonation When Permitted
 
 ~~~bash
 kubectl auth can-i get secret/demo-app-credentials \
@@ -690,13 +690,13 @@ kubectl auth can-i get secret/demo-app-credentials \
   --as=system:serviceaccount:secret-security-lab:no-api-secret-reader
 ~~~
 
-Với cluster không có grant bổ sung, kết quả dự kiến lần lượt là **yes, no, no**. Phép thử `--as` **cần quyền impersonation** của người thực thi. Nếu không được phép, API trả `Forbidden` và bạn ghi `BLOCKED: impersonation`, không khẳng định điều kiện RBAC của subject dựa trên lỗi của danh tính kiểm tra.
+On a cluster with no extra grants, expected results are **yes, no, no** respectively. `--as` **requires impersonation rights** for the caller. If denied, the API returns `Forbidden` and you should note `BLOCKED: impersonation`, never asserting the subject's RBAC status from the caller's missing permission.
 
-**Không chạy `kubectl get secret ... -o jsonpath='{.data.password}'` trên dữ liệu thật** chỉ để xác minh Role. Quyền được kiểm tra bằng authorization review/audit, không cần trích nội dung.
+**Never run `kubectl get secret ... -o jsonpath='{.data.password}'` on real data** just to prove a Role works. Audit permissions using authorization reviews/audits without extracting contents.
 
-### 11.5. Pod có Secret volume dù ServiceAccount không có get secrets
+### 11.5. Pod Mounts a Secret Volume Even Without `get secrets`
 
-Lưu file `secret-mount-demo.yaml`:
+Save `secret-mount-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -735,7 +735,7 @@ spec:
             path: password
 ~~~
 
-Áp dụng và chỉ **đọc tên/permission file**, không in giá trị:
+Apply and **check only filenames/permissions**, never printing values:
 
 ~~~bash
 kubectl apply -f secret-mount-demo.yaml
@@ -744,184 +744,184 @@ kubectl -n secret-security-lab exec secret-mount-demo -- ls -la /run/credentials
 kubectl -n secret-security-lab describe pod secret-mount-demo
 ~~~
 
-**PASS:** mount tồn tại với tên file `username` và `password` (các mục có thể là symlink trong volume projection). Pod không cần token API được automount để kubelet cấp file Secret. Nếu người dùng được quyền `create pods`, họ có thể cấu hình một Pod khác để sử dụng Secret này; đó chính là đường đọc **gián tiếp** cần bảo vệ bằng quyền workload và admission.
+**PASS:** the mount exists with files `username` and `password` (entries may appear as symlinks in volume projection). The Pod needed no automounted API token for kubelet to project Secret files. Anyone with `create pods` permission can craft another Pod consuming this Secret; that is the **indirect** read path that workload permissions and admission must defend.
 
-**Không chạy `cat /run/credentials/password` trong lab**, kể cả giá trị đang là giả: bài học cần rèn thói quen kiểm tra **cấp quyền và metadata** mà không hiển thị dữ liệu nhạy cảm. Với image distroless hoặc Pod không cho exec, có thể dùng trạng thái mount/Events theo quyền được cấp thay vì thay đổi bảo mật production.
+**Do not run `cat /run/credentials/password` in this lab**, even though values are dummy: practice checking **permissions and metadata** without displaying sensitive values. With distroless images or Pods banning `exec`, inspect mount status and Events per authorized workflows rather than weakening production security.
 
-### 11.6. Đọc kết quả đúng ngữ nghĩa
+### 11.6. Interpreting Results Accurately
 
-| Quan sát | Điều chứng minh | Điều **không** chứng minh |
+| Observation | What It Proves | What It Does **Not** Prove |
 | --- | --- | --- |
-| `auth can-i get secret/demo-app-credentials` → yes cho `audit-reader` | RoleBinding cho phép thao tác API cụ thể | Không chứng minh các Secret khác an toàn trước grant khác |
-| `auth can-i list secrets` → no cho `audit-reader` | Lab Role không trao quyền list | Không tự chứng minh principal không có đường đọc gián tiếp |
-| Pod mount Secret thành công dưới `no-api-secret-reader` | Kubelet cấp Secret volume cho Pod hợp lệ | Không có nghĩa app có quyền Kubernetes API `get secrets` |
-| Secret đã mount nhưng không in giá trị | Có thể kiểm tra file metadata an toàn | Không chứng minh encryption at rest của etcd |
+| `auth can-i get secret/demo-app-credentials` → yes for `audit-reader` | RoleBinding permits that specific API action | Does not prove other Secrets are safe from other bindings |
+| `auth can-i list secrets` → no for `audit-reader` | Lab Role does not grant `list` | Does not prove the principal lacks indirect read paths |
+| Pod mounts Secret cleanly under `no-api-secret-reader` | Kubelet projects Secret volumes for valid Pods | Does not mean the app has Kubernetes API `get secrets` rights |
+| Secret mounted without printing values | File metadata can be verified safely | Does not prove etcd encryption at rest is enabled |
 
-### 11.7. Vì sao bài lab không bật encryption at rest?
+### 11.7. Why This Lab Does Not Enable Encryption at Rest
 
-Encryption at rest là **cấu hình control plane** với yêu cầu quản lý key/KMS và đảm bảo tương thích API server; việc thay đổi nó chỉ để hoàn thành bài lab có thể ảnh hưởng toàn cluster. Do đó phần thực hành này **không sửa kube-apiserver, không đọc etcd trực tiếp và không tạo snapshot chứa dữ liệu thật**.
+Encryption at rest is a **control plane configuration** requiring key/KMS governance and API server compatibility; editing it solely for a lab exercise risks breaking an entire cluster. Hence this exercise **neither alters `kube-apiserver`, reads etcd directly, nor creates snapshots holding real data**.
 
-Đối với encryption và backup, mục tiêu kiểm tra thực hành phù hợp là **phân tích bằng chứng cấu hình/runbook được cấp quyền** cùng đội quản trị, và thử nghiệm restore trong môi trường do họ chuẩn bị — không đoán cấu hình từ một lệnh `kubectl get secret`.
+For encryption and backups, practical verification means **reviewing approved configuration/runbook evidence** alongside platform administrators and rehearsing restores in an isolated environment they prepare—never guessing configuration from `kubectl get secret`.
 
-## 12. Vận hành Secret an toàn trong Deployment, Job và CronJob
+## 12. Operating Secrets Safely in Deployments, Jobs, and CronJobs
 
-Secret thường được tiêu thụ ở ba hình thức:
+Secrets are typically consumed in three ways:
 
-| Hình thức | Ví dụ | Khi Secret thay đổi | Rủi ro chính |
+| Pattern | Example | When Secret Changes | Main Risk |
 | --- | --- | --- | --- |
-| Secret volume | `volumes[].secret.secretName` | File có thể cập nhật theo kubelet sync nếu mount thông thường | Có thể bị đọc bởi container được mount; app cần reload |
-| `env.valueFrom.secretKeyRef` | DB password qua biến môi trường | Process đã chạy không tự nhận giá trị mới | Leak qua log/diagnostics; cần rollout |
-| Ứng dụng đọc qua Kubernetes API | Client có `get secret` | Phụ thuộc watch/poll và cache | Phải cấp RBAC trực tiếp, tăng attack surface |
+| Secret volume | `volumes[].secret.secretName` | File updates per kubelet sync for normal mounts | Readable by container mounting it; app must reload |
+| `env.valueFrom.secretKeyRef` | DB password via env var | Running process does not auto-update | Leaks via logs/diagnostics; requires rollout |
+| App reads via Kubernetes API | Client calls `get secret` | Depends on watch/poll and caching | Requires direct RBAC, widening attack surface |
 
-Ngoài những con đường này, driver CSI hoặc secret manager bên ngoài có thể cấp Secret theo cơ chế riêng. Cần biết dữ liệu có được **đồng bộ vào Kubernetes Secret API** hay không để đánh giá rủi ro etcd/backup chính xác.
+Beyond these paths, CSI drivers or external secret managers may deliver Secrets via custom mechanics. Know whether data is **synced into the Kubernetes Secret API** so you assess etcd/backup risks accurately.
 
-### 12.1. Nguyên tắc chỉ cấp cho container cần dùng
+### 12.1. Supply Only to Containers That Need It
 
-Pod có nhiều container như app và sidecar logger. Nếu sidecar **không cần** DB password, không mount Secret vào sidecar chỉ để tiện thống nhất manifest. Mỗi container có `volumeMounts` riêng; chỉ container cần bí mật mới nên mount.
+Multi-container Pods often run an app alongside a logging sidecar. If the sidecar **does not need** the DB password, do not mount the Secret into the sidecar just for manifest uniformity. Each container has its own `volumeMounts`; mount Secrets strictly in containers that need them.
 
-Một Secret volume thường hỗ trợ chọn key qua `items`, giúp thu hẹp những file được cấp cho container. Nhưng nếu principal có quyền API `get` toàn Secret, họ vẫn đọc được những key còn lại. Việc **lọc items** là bảo vệ bề mặt file, không phải chính sách RBAC theo key.
+Secret volumes support selecting keys via `items`, narrowing which files appear inside the container. However, if a principal has API `get` permission on the whole Secret, they can still read remaining keys. **Filtering `items`** protects the container's file surface, not key-level API RBAC.
 
-### 12.2. Dừng ứng dụng không tự thu hồi token
+### 12.2. Stopping an Application Does Not Revoke Tokens
 
-Scale Deployment về 0 hoặc xóa Pod không đảm bảo token đã từng xuất hiện trong log/backup bị vô hiệu hóa. Nếu token có thời hạn dài, kẻ đã lấy được bản sao có thể tiếp tục sử dụng ở ngoài cluster cho tới khi hết hạn hoặc bị thu hồi.
+Scaling a Deployment to 0 or deleting a Pod does not invalidate tokens that already escaped into logs or backups. If a token is long-lived, anyone holding a copy can keep using it outside the cluster until it expires or is revoked.
 
-Đối với workload identity, ưu tiên **token ngắn hạn, có audience/scope phù hợp**, được rotate tự động khi hệ thống hỗ trợ. Đối với mật khẩu tĩnh, có lịch rotation, kiểm tra tác động và cơ chế revoke ở nguồn cấp.
+For workload identities, prefer **short-lived tokens with tight audience/scopes** rotated automatically where supported. For static passwords, maintain rotation schedules, impact checks, and revocation at the issuing source.
 
-### 12.3. Secret trong Job ngắn hạn vẫn cần bảo vệ
+### 12.3. Secrets in Short-Lived Jobs Still Need Protection
 
-Job chạy vài giây có thể ghi credential vào logs hoặc tải dữ liệu lên nơi ngoài cluster. TTL dọn Job/Pod sau khi hoàn tất **không tự xóa** log tập trung, object backup hoặc credential đã bị lộ.
+A Job running for only seconds can write credentials to logs or exfiltrate data outside the cluster. TTL cleanup of completed Jobs/Pods **does not erase** centralized logs, backup objects, or leaked credentials.
 
-Với CronJob, quyền ServiceAccount nên phù hợp từng tác vụ; không cấp `get secrets` toàn namespace cho mọi job batch chỉ vì chúng cùng dùng namespace. Nếu có Secret dùng chung, kiểm tra quyền Pod create/exec và cách lịch/Job template sử dụng Secret.
+For CronJobs, scope ServiceAccount rights per task; avoid granting namespace-wide `get secrets` to every batch job merely because they share a namespace. When Secrets are shared, audit Pod creation/`exec` permissions and how job templates reference them.
 
-## 13. Chẩn đoán sai quyền và sự cố encryption/backup
+## 13. Troubleshooting Permission, Encryption, and Backup Failures
 
-### 13.1. Phân loại lỗi theo tầng
+### 13.1. Classifying Failures by Layer
 
-| Dấu hiệu | Lớp nguyên nhân | Hướng kiểm tra an toàn |
+| Symptom | Root Cause Layer | Safe Investigation Path |
 | --- | --- | --- |
-| `Forbidden` khi đọc Secret qua API | RBAC hoặc authentication/impersonation | `kubectl auth can-i`, RoleBinding và audit |
-| Pod `ContainerCreating` với `FailedMount` | Secret không tồn tại, sai namespace/key, kubelet hoặc admission | `describe pod`, Events, Secret metadata |
-| Pod chạy nhưng app báo không có file | Sai `secretName`/`items`/`mountPath`, volume chưa được mount như mong đợi | Pod spec, đường dẫn file, Events |
-| App dùng password cũ sau khi update Secret | Biến môi trường hoặc `subPath` không cập nhật, ứng dụng không reload | Cách tiêu thụ Secret và quy trình rollout |
-| API server không đọc được một số Secret sau đổi encryption | Provider/key/KMS hoặc cấu hình API server không nhất quán | Control-plane logs/KMS health qua admin, kế hoạch rollback key |
-| Backup không restore được | Thiếu key/KMS, snapshot hỏng, phiên bản không tương thích, sai quy trình | Backup integrity, runbook và restore test cô lập |
-| Secret bị lộ qua log | Ứng dụng in giá trị hoặc debug quá mức | Log redaction, incident response, rotate credential |
-| Pod mount Secret dù ServiceAccount không có get | Kubelet cấp volume theo Pod spec; quyền create workload rộng | RBAC Pod/Deployment, admission, namespace boundary |
-| Mã hóa etcd bật nhưng export YAML vẫn dễ đọc | API trả plaintext data cho principal được phép | Đây là khác biệt API authorization và storage encryption |
-| Dữ liệu restore cũ không đăng nhập được | Credential bên ngoài đã rotate/revoke | So khớp version nguồn secret manager, rotate/reconcile |
+| `Forbidden` reading Secret via API | RBAC or authentication/impersonation | `kubectl auth can-i`, RoleBindings, and audit logs |
+| Pod `ContainerCreating` with `FailedMount` | Secret missing, wrong namespace/key, kubelet or admission | `describe pod`, Events, Secret metadata |
+| Pod runs yet app says file missing | Wrong `secretName`/`items`/`mountPath`; volume not mounted as expected | Pod spec, file path, Events |
+| App uses old password after Secret update | Env var or `subPath` does not update, or app did not reload | Secret consumption method and rollout workflow |
+| API server cannot read some Secrets after encryption change | Provider/key/KMS or API server config mismatch | Admin-reviewed control-plane logs/KMS health, key rollback plan |
+| Backup fails to restore | Missing key/KMS, corrupt snapshot, version mismatch, wrong workflow | Backup integrity, runbook, isolated restore drill |
+| Secret leaked in logs | App prints values or excessive debug logging | Log redaction, incident response, credential rotation |
+| Pod mounts Secret despite SA lacking `get` | Kubelet mounts volumes per Pod spec; broad workload creation rights | Pod/Deployment RBAC, admission, namespace boundary |
+| etcd encryption on yet YAML export readable | API returns plaintext data to authorized principals | Difference between API authorization and storage encryption |
+| Restored old data fails to authenticate | External credentials already rotated/revoked | Reconcile with secret manager version; rotate/sync |
 
-### 13.2. Bộ lệnh quan sát ưu tiên metadata
+### 13.2. Metadata-First Observation Commands
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get secret
-kubectl -n TEN_NAMESPACE get rolebindings
-kubectl -n TEN_NAMESPACE get roles
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
-kubectl auth can-i get secrets -n TEN_NAMESPACE
-kubectl auth can-i create pods -n TEN_NAMESPACE
+kubectl -n NAMESPACE_NAME get secret
+kubectl -n NAMESPACE_NAME get rolebindings
+kubectl -n NAMESPACE_NAME get roles
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
+kubectl auth can-i get secrets -n NAMESPACE_NAME
+kubectl auth can-i create pods -n NAMESPACE_NAME
 ~~~
 
-**`kubectl get secret` dạng bảng** thường hiển thị tên/type/số key, không cần mở dữ liệu. Nếu một nhóm cần inventory nâng cao, nên dùng công cụ được phê duyệt để xuất metadata/tình trạng rotation, không tự động dump `data` từ mọi Secret.
+**Tabular `kubectl get secret`** shows names, types, and key counts without opening values. For deeper inventory, use approved tooling exporting rotation status/metadata rather than dumping `data` from all Secrets.
 
-Để tìm lỗi volume, `describe pod` và Events có thể cho biết Secret/key thiếu mà không buộc phải in giá trị. Nếu ứng dụng lỗi xác thực, hãy kiểm tra credential version/đường cấp, không dán password vào chat/ticket.
+For volume failures, `describe pod` and Events reveal missing Secrets/keys without printing values. For auth failures, verify credential versions and delivery paths—never paste passwords into chat or tickets.
 
-### 13.3. Khi khôi phục storage encryption bị lỗi
+### 13.3. When Storage Encryption Recovery Fails
 
-Nếu sau thay đổi key/KMS một nhóm Secret không đọc được:
+If a batch of Secrets becomes unreadable after changing keys/KMS:
 
-1. **Dừng thay đổi tiếp theo**, giữ bản config/key cũ theo runbook.
-2. Kiểm tra trạng thái từng API server, provider order, KMS plugin/endpoint và KMS audit.
-3. Phân biệt lỗi decryption với lỗi RBAC/admission hoặc storage availability.
-4. Không xóa Secret để tạo lại hàng loạt trước khi xác định khả năng khôi phục dữ liệu và mức độ ảnh hưởng.
-5. Thực hiện rollback/corrective action theo quy trình của nhóm quản trị control plane.
+1. **Halt further changes**, keeping old config/keys intact per runbook.
+2. Check every API server's status, provider order, KMS plugin/endpoint, and KMS audits.
+3. Distinguish decryption errors from RBAC/admission denials or storage outages.
+4. Never mass-delete and recreate Secrets before assessing data recovery feasibility and blast radius.
+5. Execute rollback/remediation per control plane admin procedures.
 
-Không tự sửa file encryption config hoặc chạy lệnh etcd trên production từ bài học này; đây là thao tác độ rủi ro cao cần quyền, review và bản khôi phục đã kiểm chứng.
+Never edit encryption config files or run raw etcd commands in production based solely on this lesson; those high-risk operations require authorization, peer review, and verified recovery snapshots.
 
-## 14. Tình huống thiết kế bảo mật
+## 14. Security Design Scenarios
 
-### 14.1. Dashboard chỉ cần liệt kê tên Secret?
+### 14.1. A Dashboard Only Needs to List Secret Names?
 
-Nếu dashboard có quyền `list secrets`, nó có thể nhận cả `data` từ API. Quyền này **không tương đương xem danh sách tên**. Hướng an toàn hơn là thiết kế controller/API trung gian trả **metadata đã lọc** với quyền được đánh giá, hoặc dùng danh sách tham chiếu/labels ở nguồn cấu hình không chứa bí mật. Đừng mở list Secrets cho mọi người chỉ để giao diện hiển thị số lượng.
+If a dashboard holds `list secrets`, it receives `data` from the API too. That permission **is not equivalent to viewing a list of names**. A safer approach is a backend controller/API returning **filtered metadata** under reviewed authorization, or reading non-secret config references/labels. Never open `list secrets` broadly just to show an item count in a UI.
 
-### 14.2. Một nhóm có quyền tạo Deployment nhưng không get Secret
+### 14.2. A Team Can Create Deployments Without `get Secret`
 
-Người đó có thể sửa Pod template để mount Secret vào container họ điều khiển, nếu namespace/admission cho phép. Vì vậy **cấm get Secret qua API chưa đủ**. Cần giới hạn quyền sửa workload, phân tách namespace và admission kiểm soát danh sách Secret có thể mount, cùng audit các thay đổi Pod template.
+They can modify a Pod template to mount Secrets into containers they control if namespace/admission allows it. Thus **blocking API `get Secret` alone is insufficient**. Restrict workload modification rights, separate namespaces, use admission policies constraining allowed Secret mounts, and audit Pod template changes.
 
-### 14.3. Cluster đã bật KMS nhưng snapshot được chia sẻ cho nhiều người
+### 14.3. Cluster Has KMS Enabled, Yet Snapshots Are Widely Shared
 
-Nếu snapshot chứa ciphertext, người tải được snapshot chưa chắc giải mã trực tiếp được khi khóa KMS còn được bảo vệ. Tuy nhiên snapshot vẫn là tài sản nhạy cảm: có thể chứa metadata, dữ liệu khác chưa được mã hóa theo tài nguyên, và tạo khả năng tấn công khi kết hợp key/config hoặc bản backup khác. Cần mã hóa backup, ACL, offsite retention và audit **riêng**, không coi KMS là lý do cho phép chia sẻ snapshot rộng.
+If snapshots hold ciphertext, downloaders cannot immediately decrypt them while KMS keys stay protected. Even so, snapshots remain sensitive assets: they contain metadata, unencrypted resource types, and offline attack value when paired with leaked keys/configs or other backups. Enforce **separate** backup encryption, ACLs, offsite retention, and audits—never use KMS as an excuse to share snapshots broadly.
 
-### 14.4. Restore database nhưng Secret cũ hơn
+### 14.4. Restoring a Database While Secrets Are Older
 
-Khôi phục PVC/database về thời điểm T nhưng Secret trong etcd về thời điểm T−1 có thể tạo credential không khớp. Nếu hệ thống đích đã rotate key, cần reconcile với secret manager và xác thực danh tính mới. Đừng ép database quay về mật khẩu cũ chỉ để khớp bản snapshot chưa được đánh giá.
+Restoring a PVC/database to time T while restoring etcd Secrets to time T−1 creates mismatched credentials. If the target system already rotated keys, reconcile with the secret manager and verify the current identity. Never force a database back to an old password just to match an unverified snapshot.
 
-### 14.5. Secret đã xóa khỏi Git nhưng vẫn tồn tại trong lịch sử
+### 14.5. Secret Deleted from Git Yet Still in History
 
-Xóa file ở commit mới không tự xóa bản trong lịch sử Git, fork, CI artifact hay cache. Nếu từng commit credential thật, xử lý như **credential đã bị lộ**: rotate/revoke, rà phạm vi phát tán và xử lý repository history theo quy trình bảo mật. Chỉ mã hóa file trong commit mới không vô hiệu hóa credential cũ.
+Deleting a file in a new commit does not remove copies in Git history, forks, CI artifacts, or caches. If real credentials were ever committed, treat them as **compromised**: rotate/revoke, audit exposure scope, and clean repository history per security procedures. Encrypting the file in a newer commit does not invalidate the old credential.
 
-### 14.6. Pod không còn chạy nên đã an toàn?
+### 14.6. Pod No Longer Running, So Is It Safe?
 
-Không hẳn. Secret có thể từng được chuyển vào env, memory, tmp file, logs hoặc hệ thống crash dump. Kiểm tra thời gian sống credential và nơi dữ liệu được xuất, hạn chế quyền node/runtime và thu hồi khi cần.
+Not necessarily. The Secret may have been copied into env, memory, tmp files, logs, or crash dumps. Check credential lifetimes and where data may have escaped, tighten node/runtime controls, and revoke when necessary.
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercises
 
-1. Một Secret có trường `data.password: ZmFrZQ==`. Vì sao chuỗi base64 đó không chứng minh encryption at rest? Muốn kiểm chứng phải hỏi đội quản trị những bằng chứng nào?
-2. Role cấp `list` nhưng không cấp `get` đối với `secrets`. Có an toàn nếu chỉ muốn cho xem tên Secret không? Vì sao?
-3. Một ServiceAccount không có `get secret` nhưng Pod của nó mount Secret volume thành công. Có mâu thuẫn RBAC không? Ai lấy dữ liệu để cấp vào Pod?
-4. Người dùng có quyền `create deployments` trong namespace chứa DB credential. Vì sao họ có thể vẫn là principal nhạy cảm dù không có `get secrets`?
-5. Một cluster có ba API server, hai server sử dụng provider key mới còn một server chưa cập nhật. Rủi ro có thể xảy ra là gì?
-6. Vì sao chỉ thay encryption key ở API server không đủ chuyển mọi Secret đã lưu sang bản mã mới? Cần gì trước khi loại key cũ?
-7. Tại sao không nên giữ encryption key và snapshot etcd trong cùng một kho backup có cùng quyền truy cập? Ngược lại, mất hẳn key gây rủi ro gì?
-8. Một ứng dụng dùng Secret qua biến môi trường. Sau khi cập nhật Secret object, process vẫn dùng mật khẩu cũ. Vì sao và cần làm gì?
-9. Một log collector bắt đầu thu cả HTTP Authorization header vào hệ thống log. RBAC của Secret có ngăn được token bị đọc trong log không? Cần biện pháp nào?
-10. Một Job đã upload artifact rồi crash trước khi thoát `0`. Nếu chạy lại với credential trong Secret, rủi ro nghiệp vụ gì có thể xảy ra và cách giảm?
-11. Vì sao một bản backup etcd restore thành công chưa chứng minh toàn ứng dụng có thể đăng nhập hệ thống phụ thuộc sau credential rotation?
-12. Tổ chức dùng external secret manager đồng bộ vào Kubernetes Secret. Có thể bỏ qua encryption at rest và RBAC của Kubernetes không?
-13. Nếu một danh tính bị thu hồi quyền `get secrets` hôm nay, liệu các giá trị nó đã đọc tuần trước có tự biến mất hoặc không còn dùng được không?
-14. Hãy nêu ít nhất năm trường dữ liệu **metadata** có thể ghi vào báo cáo kiểm toán Secret mà không tiết lộ giá trị bí mật.
+1. A Secret contains `data.password: ZmFrZQ==`. Why does that base64 string not prove encryption at rest? What evidence must you ask administrators for to verify it?
+2. A Role grants `list` but not `get` on `secrets`. Is that safe if you only want users to see Secret names? Why or why not?
+3. A ServiceAccount lacks `get secret`, yet its Pod mounts a Secret volume cleanly. Is that an RBAC bug? Who retrieves the data for the Pod?
+4. A user holds `create deployments` in a namespace containing DB credentials. Why are they still a sensitive principal despite lacking `get secrets`?
+5. A cluster has three API servers; two use a new provider key while one was not updated. What risks arise?
+6. Why does merely changing the encryption key on API servers fail to convert all stored Secrets to the new ciphertext? What must happen before dropping the old key?
+7. Why shouldn't encryption keys and etcd snapshots live in the same backup location under identical access controls? Conversely, what risk arises if the key is completely lost?
+8. An app consumes a Secret via environment variables. After the Secret object updates, the process keeps using the old password. Why, and what must be done?
+9. A log collector starts shipping HTTP `Authorization` headers into log storage. Does Secret RBAC stop people from reading those tokens in logs? What controls are needed?
+10. A Job uploads an artifact and crashes before exiting `0`. If retried with credentials from a Secret, what business risks arise and how do you mitigate them?
+11. Why does a successful etcd backup restore not guarantee applications can log into dependent systems after credential rotation?
+12. An organization uses an external secret manager syncing into Kubernetes Secrets. Can they skip Kubernetes encryption at rest and RBAC?
+13. If an identity loses `get secrets` permission today, do values it read last week automatically vanish or stop working?
+14. List at least five **metadata** fields safe to include in a Secret audit report without revealing secret values.
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **Câu 1:** base64 là encoding; cần bằng chứng encryption config/provider order, phạm vi tài nguyên, KMS và kiểm tra bảo mật storage do admin thực hiện.
-- **Câu 2:** không; list có thể trả nội dung object, gồm `data`, nên phải dùng cơ chế inventory metadata đã lọc.
-- **Câu 3:** không; kubelet cấp Secret volume cho Pod hợp lệ, ứng dụng không cần API `get` trực tiếp.
-- **Câu 4:** có thể sửa Pod template để mount Secret, vì thế quyền quản trị workload là đường đọc gián tiếp.
-- **Câu 5:** cấu hình không nhất quán có thể làm API server không đọc được bản ghi hoặc sinh lỗi request; cần rollout cấu hình được quản trị đồng nhất.
-- **Câu 6:** chỉ dữ liệu ghi mới dùng provider ưu tiên; cần quy trình rewrite/re-encrypt có kiểm soát, giữ khả năng đọc bằng key cũ cho tới khi xác minh.
-- **Câu 7:** mất tách biệt khóa–bản mã làm giảm lợi ích encryption; mất key cần thiết có thể khiến backup không thể restore.
-- **Câu 8:** env được tạo lúc container khởi động; cần rollout/restart có kiểm soát, xác nhận hệ thống đích cho phép credential mới rồi revoke cũ.
-- **Câu 9:** không; log đã là bản sao khác; phải chặn ghi header, redact, kiểm soát log và rotate token đã lộ.
-- **Câu 10:** retry có thể tạo output trùng; cần idempotency key, transaction/conditional write và log nghiệp vụ.
-- **Câu 11:** Secret cũ có thể không còn hợp lệ với database/API hiện tại; phải kiểm tra version và reconcile nguồn phát credential.
-- **Câu 12:** không nếu dữ liệu vẫn được đồng bộ thành Kubernetes Secret; API, etcd và backup vẫn chứa nó.
-- **Câu 13:** không; cần revoke/rotate credential thật tại hệ thống đích và rà các bản sao đã phát tán.
-- **Câu 14:** tên, namespace, type, resourceVersion, labels không nhạy cảm, owner, thời điểm tạo, phiên bản cấu hình, thời điểm rotation và số lần truy cập được tổng hợp; tuyệt đối không ghi `data` hoặc token.
+- **Q1:** base64 is encoding; ask admins for encryption config/provider order, covered resources, KMS config, and storage security verification.
+- **Q2:** no; `list` returns object bodies including `data`, so use filtered metadata inventory mechanisms instead.
+- **Q3:** no; kubelet mounts Secret volumes for valid Pods without the app needing direct API `get`.
+- **Q4:** they can edit Pod templates to mount Secrets, making workload rights an indirect read path.
+- **Q5:** inconsistent config causes unreadable records or failed requests across API servers; deploy config uniformly.
+- **Q6:** only newly written objects use the top provider; run a controlled rewrite/re-encrypt pass while keeping the old key readable until verified.
+- **Q7:** losing key–ciphertext separation weakens encryption; losing required keys renders backups unrestorable.
+- **Q8:** env is frozen at container startup; perform controlled rollout/restarts, ensure the target system accepts the new credential, then revoke the old one.
+- **Q9:** no; logs are a separate copy; block header logging, redact, restrict log access, and rotate leaked tokens.
+- **Q10:** retries can produce duplicate outputs; use idempotency keys, transactions/conditional writes, and operational logging.
+- **Q11:** restored Secrets may no longer match current DB/API passwords; check versions and reconcile with the credential source.
+- **Q12:** not when synced into native Kubernetes Secrets; the API, etcd, and backups still store them.
+- **Q13:** no; revoke/rotate the real credentials at the target systems and audit leaked copies.
+- **Q14:** name, namespace, type, `resourceVersion`, non-sensitive labels, owner, creation timestamp, config version, rotation timestamp, and aggregated access counts—never `data` or tokens.
 
-## 16. Checklist bảo vệ Secret trước khi đưa workload lên production
+## 16. Pre-Production Secret Protection Checklist
 
-| Cần xác nhận | Bằng chứng kỳ vọng |
+| Verification Item | Expected Evidence |
 | --- | --- |
-| Secret không có trong Git/log ở dạng rõ hoặc base64 | Pipeline secret scanning, review manifest và CI artifact |
-| RBAC đọc trực tiếp tối thiểu | Role có `resourceNames` khi phù hợp, không cấp `list/watch` rộng |
-| Quyền tạo/sửa Pod/Deployment được đánh giá | Kiểm tra đường đọc Secret gián tiếp qua workload |
-| Exec/debug được kiểm soát | RBAC `pods/exec`, ephemeral container, node/runtime access phù hợp |
-| Secret chỉ mount vào container cần | Pod `volumeMounts`, `secretKeyRef` và key selection được review |
-| Token workload ngắn hạn và có phạm vi | ServiceAccount token projection, audience, expiration, rotation |
-| Encryption at rest được bật theo yêu cầu | Bằng chứng API server/provider/KMS, cấu hình thống nhất |
-| Key lifecycle có quy trình | Rotation/re-encryption, key backup, KMS recovery và audit |
-| Backup được bảo vệ độc lập | Mã hóa, ACL, retention, immutability/offsite và audit |
-| Restore đã kiểm thử trong môi trường cô lập | Khôi phục Secret/keys, kiểm tra credential và application readiness |
-| Không in Secret trong audit/log | Audit policy không ghi raw request/response nhạy cảm, app log redaction |
-| Quy trình credential rotation và incident response | Thu hồi tại hệ thống đích, rollout, đánh giá bản sao cũ |
-| External secret source of truth rõ ràng | Biết nơi sinh secret, nơi đồng bộ và nơi tạo bản sao |
-| Quyền quản trị storage/etcd/KMS được tách | Không một principal dễ dàng đọc cả backup và key |
-| RPO/RTO được đo, không chỉ ghi trên giấy | Đã diễn tập restore, có kết quả kiểm chứng và người sở hữu |
+| Secrets absent from Git/logs in plaintext or base64 | Pipeline secret scanning, manifest reviews, and CI artifact checks |
+| Direct read RBAC minimized | Roles scoped with `resourceNames` where appropriate; no broad `list/watch` |
+| Pod/Deployment creation/edit rights evaluated | Audited indirect Secret read paths via workloads |
+| Exec/debug access controlled | Appropriate RBAC on `pods/exec`, ephemeral containers, and node/runtime access |
+| Secrets mounted only in needed containers | Reviewed Pod `volumeMounts`, `secretKeyRef`, and key selections |
+| Short-lived, scoped workload tokens | ServiceAccount token projection, audience, expiration, rotation |
+| Encryption at rest enabled per policy | Consistent API server/provider/KMS configuration evidence |
+| Key lifecycle governed | Rotation/re-encryption, key backups, KMS recovery, and audits |
+| Backups protected independently | Encryption, ACLs, retention, immutability/offsite storage, and audits |
+| Restores tested in isolation | Restored Secrets/keys, verified credentials, and app readiness |
+| Secrets excluded from audits/logs | Audit policy avoids raw sensitive payloads; app log redaction verified |
+| Credential rotation and incident response plans | Source revocation, rollouts, and auditing old copies |
+| Clear external secret source of truth | Documented where secrets originate, sync, and replicate |
+| Storage/etcd/KMS admin duties separated | No single principal trivially reads both backups and keys |
+| RPO/RTO measured, not just written on paper | Rehearsed restore drills with verified results and owners |
 
-## 17. Dọn dẹp lab mà không ảnh hưởng dữ liệu khác
+## 17. Lab Cleanup Without Affecting Other Data
 
-Sau lab, kiểm tra namespace `secret-security-lab` do **chính bạn tạo** và chỉ chứa dữ liệu giả:
+After the lab, inspect the `secret-security-lab` namespace **you created**, ensuring it holds only dummy data:
 
 ~~~bash
 kubectl -n secret-security-lab get pods
@@ -930,7 +930,7 @@ kubectl -n secret-security-lab get serviceaccounts
 kubectl -n secret-security-lab get roles,rolebindings
 ~~~
 
-Chỉ xóa **các đối tượng lab cụ thể** khi không còn ai sử dụng:
+Delete only **specific lab objects** when nobody else uses them:
 
 ~~~bash
 kubectl -n secret-security-lab delete pod secret-mount-demo --ignore-not-found
@@ -940,14 +940,14 @@ kubectl -n secret-security-lab delete serviceaccount audit-reader no-api-secret-
 kubectl -n secret-security-lab delete secret demo-app-credentials --ignore-not-found
 ~~~
 
-Nếu namespace đúng là của riêng lab và đã kiểm tra không có tài nguyên ngoài phạm vi:
+If the namespace is exclusively for this lab and verified free of out-of-scope resources:
 
 ~~~bash
 kubectl delete namespace secret-security-lab
 ~~~
 
-Lệnh xóa namespace có thể phá hủy nhiều tài nguyên namespaced, không chỉ Secret. Không dùng trên namespace dùng chung. Việc xóa Secret giả trong bài lab **không phải mô hình thu hồi credential thật**: với credential thực, phải revoke/rotate tại hệ thống phát hành và quản lý cả bản sao trong log, backup, Pod/runtime theo chính sách.
+Deleting a namespace destroys all namespaced resources inside it, not just Secrets. Never run it on a shared namespace. Deleting the dummy Secret in this lab **is not how real credentials are revoked**: real credentials require revoking/rotating at the issuing system and cleaning copies across logs, backups, and Pod runtimes per policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Secret trong Kubernetes là đối tượng cần nhiều lớp bảo vệ, không phải “dữ liệu đã mã hóa” chỉ vì có trường `data` base64.** RBAC phải giới hạn `get/list/watch` và cả quyền điều khiển Pod/Deployment/exec có thể đọc Secret gián tiếp. Encryption at rest bảo vệ biểu diễn lưu trữ trong etcd theo cấu hình API server/KMS, **không che dữ liệu khỏi principal được phép dùng API**; key rotation phải đi kèm quy trình re-encryption và giữ khả năng restore. Snapshot etcd, bản export, log và backup ứng dụng cần **mã hóa, phân quyền, retention và thử restore độc lập**. Khi credential bị lộ, phải thu hồi nó tại hệ thống đích — không chỉ xóa Secret hoặc đổi khóa mã hóa storage. Kết hợp quyền tối thiểu, tách namespace/identity, quản trị khóa, kiểm soát bản sao và diễn tập phục hồi là nền tảng để vận hành workload Kubernetes có trạng thái và thông tin nhạy cảm một cách an toàn.
+**A Kubernetes Secret requires defense in depth, and is not "encrypted data" merely because `data` is base64.** RBAC must restrict `get/list/watch` as well as Pod/Deployment/`exec` controls that open indirect read paths. Encryption at rest protects storage representation in etcd via API server/KMS configuration, **without hiding data from principals authorized by the API**; key rotation must include re-encryption workflows while preserving restore capability. Etcd snapshots, exports, logs, and app backups need **independent encryption, access controls, retention, and isolated restore testing**. When a credential leaks, revoke it at the target system—do not merely delete the Secret or rotate storage encryption keys. Combining least privilege, namespace/identity isolation, key management, copy controls, and recovery drills is the foundation for safely operating stateful and sensitive Kubernetes workloads.

@@ -1,101 +1,101 @@
-# Artemis message redistribution khi consumer thay đổi vị trí
+# Artemis Message Redistribution When Consumers Relocate
 
-> **Chương:** Kết nối nhiều broker  
-> **Phạm vi:** Cơ chế **message redistribution** trong cụm Apache ActiveMQ Artemis khi một queue trên node cũ còn backlog nhưng consumer phù hợp đã chuyển sang node khác. Bài đi sâu vào `redistribution-delay`, cluster `message-load-balancing`, cấu hình 2 broker, kiểm chứng bằng Java/Jakarta JMS và kiểm soát redelivery/idempotency. **Không đồng nhất redistribution với broker HA replication, JMS client failover hoặc routing ban đầu của một message mới.**
+> **Chapter:** Multi-Broker Connections  
+> **Scope:** The **message redistribution** mechanism in an Apache ActiveMQ Artemis cluster when a queue on an old node still holds backlog while matching consumers have moved to another node. This lesson dives into `redistribution-delay`, cluster `message-load-balancing`, two-broker configuration, verification via Java/Jakarta JMS, and controlling redelivery/idempotency. **Do not equate redistribution with broker HA replication, JMS client failover, or initial routing of a new message.**
 
-## 1. Bài toán: backlog ở B, worker đã sang A
+## 1. Problem: Backlog on B, Worker Already Moved to A
 
-Một cụm Artemis hai node lưu job cho dịch vụ xử lý nền:
+A two-node Artemis cluster stores jobs for a background processing service:
 
-- **Broker B**, listener Core/JMS cổng `61617`, đang giữ các message persistent tại queue `lab.redistribute`.
-- **Broker A**, cổng `61616`, có queue cùng tên và routing type nhưng ban đầu không có backlog.
-- Worker trước đây nhận việc ở B đã đóng; worker mới chỉ kết nối tới A.
+- **Broker B**, Core/JMS listener port `61617`, holds persistent messages in queue `lab.redistribute`.
+- **Broker A**, port `61616`, has a queue with the same name and routing type, initially with no backlog.
+- The worker that previously processed jobs on B has shut down; the new worker connects only to A.
 
 ~~~mermaid
 flowchart LR
-    P["Producer gửi vào B"] --> QB["B: queue lab.redistribute\nJ1...J20 pending"]
-    OLD["Consumer B đã đóng"] -. "consumerCount B = 0" .-> QB
+    P["Producer sends to B"] --> QB["B: queue lab.redistribute\nJ1...J20 pending"]
+    OLD["Consumer B closed"] -. "consumerCount B = 0" .-> QB
     QB -->|"Cluster redistribution"| QA["A: queue lab.redistribute"]
-    QA --> NEW["Consumer A đang nhận"]
+    QA --> NEW["Consumer A receiving"]
 ~~~
 
-Nếu không có cơ chế chuyển phù hợp, queue B có thể tiếp tục giữ backlog trong khi consumer A rảnh. **Message redistribution** cho phép broker đang giữ message chuyển **backlog chưa được xử lý hoàn tất** sang broker khác có queue/consumer tương ứng.
+Without an appropriate transfer mechanism, queue B can continue holding backlog while consumer A sits idle. **Message redistribution** lets the broker holding messages move **unfinished backlog** to another broker that has a matching queue/consumer.
 
-Đây **không phải** cơ chế tự di chuyển một process Java từ B sang A. Client tự ngắt/kết nối sang A; cluster nhìn thấy **remote consumer demand** và broker B chuyển các message đang chờ nếu điều kiện redistribution được đáp ứng.
+This is **not** a mechanism that automatically migrates a Java process from B to A. The client disconnects and reconnects to A; the cluster observes **remote consumer demand** and broker B transfers pending messages if redistribution conditions are met.
 
-### 1.1. Phạm vi bảo đảm thực tế
+### 1.1. Practical Scope of Guarantees
 
-Redistribution không có nghĩa “mọi message sẽ lập tức chạy theo consumer”:
+Redistribution does not mean "every message immediately chases the consumer":
 
-- Cluster connection phải nhận diện remote queue/consumer đúng.
-- Queue nguồn không còn consumer cục bộ phù hợp theo quy tắc của broker.
-- `redistribution-delay` phải cho phép chuyển; giá trị `-1` có thể vô hiệu hóa.
-- Message đã dispatch/in-flight ở consumer B không tự bị thu hồi trước khi connection/session xử lý xong hoặc rollback.
-- Selector, grouping, filter, routing type, message-load-balancing mode và topology có thể ảnh hưởng.
-- Message mới gửi khi A đã có consumer có thể **được route trực tiếp tới A**, không hề trải qua redistribution.
+- The cluster connection must recognize the remote queue/consumer properly.
+- The source queue must have no matching local consumers per broker rules.
+- `redistribution-delay` must allow transfer; `-1` disables it.
+- Messages already dispatched/in-flight to consumer B are not recalled until the connection/session resolves or rolls back.
+- Selectors, grouping, filters, routing types, `message-load-balancing` mode, and topology all affect behavior.
+- New messages sent after A already has a consumer may **route directly to A**, never undergoing redistribution.
 
-**Kết quả cần chứng minh**: một `jobId` đã được enqueue ở B **trước khi A có consumer**, sau đó được consumer A xử lý thành công khi B không có local consumer.
+**Outcome to prove**: a `jobId` enqueued on B **before A had a consumer** is subsequently processed successfully by consumer A when B has no local consumer.
 
-## 2. Phân biệt redistribution với routing, failover và replication
+## 2. Distinguishing Redistribution from Routing, Failover, and Replication
 
-| Cơ chế | Điều kiện kích hoạt | Thứ thay đổi | Ý nghĩa |
+| Mechanism | Trigger Condition | What Changes | Meaning |
 |---|---|---|---|
-| **Initial message routing** | Producer gửi message mới | Chọn queue local hoặc remote theo load-balancing mode | Không đòi backlog đã tồn tại |
-| **Redistribution** | Queue nguồn có backlog, thiếu local demand; remote node có consumer thích hợp | Chuyển **message đã lưu trong queue** sang queue remote | Tránh tồn đọng do consumer đổi node |
-| **Client reconnect/failover** | Kết nối JMS/transport mất hoặc client được restart | Đổi **nơi client kết nối** | Không tự di chuyển mọi backlog cũ |
-| **HA replication/shared-store failover** | Broker primary lỗi, backup takeover | Chuyển quyền hoạt động trên state/storage theo HA policy | Bảo vệ availability/durability trước lỗi broker |
-| **Scale-down** | Node dừng theo quy trình broker | Chuyển state/message theo cơ chế scale-down | Không phải cùng trigger với redistribution |
+| **Initial message routing** | Producer sends a new message | Picks local or remote queue per load-balancing mode | Does not require pre-existing backlog |
+| **Redistribution** | Source queue has backlog, lacks local demand; remote node has matching consumer | Moves **messages already stored in the queue** to the remote queue | Prevents stranding when consumers change nodes |
+| **Client reconnect/failover** | JMS/transport link drops or client restarts | Changes **where the client connects** | Does not automatically move existing backlog |
+| **HA replication/shared-store failover** | Primary broker fails, backup takes over | Transfers authority over state/storage per HA policy | Protects availability/durability against broker failure |
+| **Scale-down** | Node stops via broker shutdown procedure | Transfers state/messages per scale-down mechanism | Not the same trigger as redistribution |
 
-Bài toán ở đây là **cả A và B vẫn chạy**, mỗi broker có storage riêng. Chỉ có vị trí consumer thay đổi. Nếu B chết và không thể truy cập journal/storage, redistribution **không thể thay thế HA/backup** để khôi phục body không còn sẵn có.
+Here **both A and B remain running**, each with independent storage. Only the consumer location changes. If B dies and its journal/storage becomes inaccessible, redistribution **cannot replace HA/backups** to recover unavailable bodies.
 
-### 2.1. Vì sao routing ON_DEMAND không đủ cho message cũ?
+### 2.1. Why `ON_DEMAND` Routing Is Not Enough for Older Messages
 
-Một timeline có thể kiểm chứng:
+A verifiable timeline:
 
 ~~~text
-T0  A và B có queue lab.redistribute, chưa có consumer.
-T1  Producer kết nối trực tiếp B và commit J1...J20.
-    -> Queue B giữ backlog: không có remote consumer demand.
-T2  Worker B nhận/commit J1 và J2, rồi đóng.
-    -> Queue B còn J3...J20; consumerCount(B) = 0.
-T3  Worker A kết nối vào queue lab.redistribute tại A.
-    -> B biết A có remote consumer demand.
-T4  Sau khi đủ điều kiện delay và routing, backlog được redistribute.
-T5  Worker A commit J3...J20.
+T0  A and B both have queue lab.redistribute, no consumers yet.
+T1  Producer connects directly to B and commits J1...J20.
+    -> Queue B holds backlog: no remote consumer demand exists.
+T2  Worker B receives/commits J1 and J2, then closes.
+    -> Queue B retains J3...J20; consumerCount(B) = 0.
+T3  Worker A connects to queue lab.redistribute on A.
+    -> B learns A has remote consumer demand.
+T4  Once delay and routing conditions are met, backlog redistributes.
+T5  Worker A commits J3...J20.
 ~~~
 
-Nếu cho A chạy **trước T1**, message mới có thể được **initially forwarded** từ B sang A theo `ON_DEMAND`. Thấy A nhận message khi đó **không** chứng minh redistribution.
+If A is started **before T1**, new messages may be **initially forwarded** from B to A via `ON_DEMAND`. Seeing A receive messages then does **not** prove redistribution.
 
-## 3. Các điều kiện phải có trên source và destination
+## 3. Required Conditions on Source and Destination
 
-| Điều kiện | Vì sao quan trọng? | Cách kiểm chứng |
+| Condition | Why Important? | How to Verify |
 |---|---|---|
-| A và B chung cluster topology | B phải biết remote binding ở A | Cluster links, topology/log không lỗi |
-| Cluster connection bao phủ address | Nếu address bị filter khỏi cluster, không có đường chuyển | Kiểm tra prefix/filter cluster connection |
-| Queue cùng logic/routing phù hợp | Remote queue cần nhận message theo routing thích hợp | Cả hai có anycast queue `lab.redistribute` |
-| B có backlog đã commit | Không có pending message thì không có gì để chuyển | `messageCount(B)>0` trước khi A có consumer |
-| B không còn local consumer | Redistribution không nhằm cướp việc khỏi consumer B đang hoạt động | `consumerCount(B)=0` |
-| A có consumer phù hợp | Có nơi cần message đang chờ | `consumerCount(A)>0` |
-| Address setting của B bật redistribution | `-1` nghĩa là disabled | Effective `redistribution-delay` trên B |
-| Cluster load-balancing mode tương thích | Mode `OFF` có thể ngăn forwarding/redistribution | Lab dùng `ON_DEMAND` |
-| B/A trao đổi cluster messages được | Cluster authentication hoặc connector lỗi làm không có remote demand | Log/JMX cluster, thử cluster reachability |
-| Không bị cấu hình đặc biệt chặn | Selector, JMSXGroupID, exclusive/last-value/non-destructive có semantics riêng | Bắt đầu với queue thường, không selector |
+| A and B share cluster topology | B must know the remote binding on A | Cluster links, clean topology/logs |
+| Cluster connection covers the address | If filtered out of the cluster, no path exists | Check cluster connection prefix/filter |
+| Matching queue logic/routing | Remote queue must accept messages under compatible routing | Both have anycast queue `lab.redistribute` |
+| B holds committed backlog | Without pending messages there is nothing to move | `messageCount(B)>0` before A gets a consumer |
+| B has no remaining local consumer | Redistribution avoids stealing work from active consumer B | `consumerCount(B)=0` |
+| A has a matching consumer | Somewhere needing the waiting messages | `consumerCount(A)>0` |
+| B's address setting enables redistribution | `-1` means disabled | Effective `redistribution-delay` on B |
+| Compatible cluster load-balancing mode | `OFF` blocks forwarding/redistribution | Lab uses `ON_DEMAND` |
+| B/A can exchange cluster messages | Cluster auth or connector failures block remote demand | Cluster logs/JMX, test cluster reachability |
+| No blocking special configuration | Selectors, `JMSXGroupID`, exclusive/last-value/non-destructive have specific semantics | Start with a plain queue, no selector |
 
-**Điểm dễ sai:** `redistribution-delay` nằm trong **address-settings**, vì vậy cần match **tên address**, không phải tên consumer, broker hoặc JMS connection. Với `lab.redistribute`, chọn exact match để giới hạn tác động của lab.
+**Common mistake:** `redistribution-delay` lives inside **address-settings**, so it must match the **address name**, not the consumer, broker, or JMS connection name. For `lab.redistribute`, use an exact match to scope the lab's impact.
 
-### 3.1. Redistribute không có nghĩa preempt message đang chạy
+### 3.1. Redistribution Does Not Preempt In-Flight Messages
 
-Message có thể đã:
+A message may already be:
 
-- Được dispatch/prefetch tới client B nhưng chưa được app xử lý.
-- Được app B nhận nhưng chưa `acknowledge()` hoặc `session.commit()`.
-- Hoàn tất thay đổi database nhưng broker chưa nhận JMS ACK.
+- Dispatched/prefetched to client B without yet being processed by the app.
+- Received by app B without yet calling `acknowledge()` or `session.commit()`.
+- Committed in the database while the broker has not yet received the JMS ACK.
 
-Nếu B đóng/mất kết nối, Artemis xử lý những delivery chưa ACK theo rollback/redelivery; message lại trở thành pending nếu còn hợp lệ. **Sau đó** nó có thể đủ điều kiện chuyển sang A.
+If B closes/disconnects, Artemis handles un-ACKed deliveries per rollback/redelivery; the message returns to pending if still valid. **Only then** can it become eligible for transfer to A.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PendingB: send/commit vào B
+    [*] --> PendingB: send/commit to B
     PendingB --> InflightB: dispatch B
     InflightB --> Completed: ACK/commit B
     InflightB --> PendingB: rollback/lost connection
@@ -106,76 +106,76 @@ stateDiagram-v2
     InflightA --> PendingA: rollback/reconnect
 ~~~
 
-Sơ đồ là **mô hình khái niệm**, không phải các state name/transaction internals của Artemis. Đừng dựa vào sơ đồ để suy rằng database của consumer được commit nguyên tử cùng JMS transaction.
+This diagram is a **conceptual model**, not Artemis's exact internal state names or transaction internals. Do not infer from it that the consumer's database commits atomically with the JMS transaction.
 
-### 3.2. Một consumer “treo” vẫn có thể giữ local demand
+### 3.2. A "Hung" Consumer Can Still Hold Local Demand
 
-Nếu `consumerCount(B)>0` nhưng worker B bị treo vì SQL lock hoặc đang xử lý một job rất lâu, Artemis vẫn có thể coi B là nơi có demand. Bật `redistribution-delay=0` không giải quyết một **consumer chưa thực sự đóng**.
+If `consumerCount(B)>0` because worker B is hung on a SQL lock or processing a very long job, Artemis can still treat B as having local demand. Setting `redistribution-delay=0` does not resolve a **consumer that has not actually closed**.
 
-Kiểm tra consumer count, delivering count, prefetch/credits, thời gian processing và khả năng broker đã phát hiện disconnect; tránh giả định “app đã được scale down” đồng nghĩa local queue consumer đã biến mất.
+Inspect consumer count, delivering count, prefetch/credits, processing duration, and broker connection failure detection; never assume "the app was scaled down" guarantees the local queue consumer is gone.
 
-## 4. message-load-balancing quyết định cách cluster chuyển message
+## 4. `message-load-balancing` Governs How the Cluster Moves Messages
 
-Trong Artemis, `cluster-connection` có `message-load-balancing`. Giá trị ảnh hưởng cách message được route giữa các queue trên nhiều node, nên phải phân biệt nó với `redistribution-delay`.
+In Artemis, `cluster-connection` has `message-load-balancing`. Its value controls how messages route across queues on multiple nodes, so distinguish it from `redistribution-delay`.
 
-| Mode | Hành vi cốt lõi | Liên quan tới bài toán consumer move |
+| Mode | Core Behavior | Relevance to Consumer Relocation |
 |---|---|---|
-| `ON_DEMAND` | Chuyển **message mới** tới node khác khi có consumer demand phù hợp | Lựa chọn lab: minh họa cả initial routing theo demand và redistribution backlog cũ |
-| `STRICT` | Cân bằng việc forward giữa node/queue matching theo chính sách cluster, kể cả khi demand không giống ON_DEMAND | Không tự đồng nghĩa mọi worker sẽ nhận nhanh; backlog có thể tồn tại ở node không còn consumer |
-| `OFF` | Tắt forward message theo cơ chế cluster load balancing thông thường | Không dùng để kỳ vọng chuyển backlog tự động qua cluster |
-| `OFF_WITH_REDISTRIBUTION` | Giữ cơ chế ban đầu gần `OFF` nhưng cho phép **redistribution** khi consumer remote xuất hiện | Hữu ích nếu muốn giữ message mới ở node nhận nhưng giải phóng backlog bị mắc kẹt; kiểm tra **phiên bản Artemis hỗ trợ** |
+| `ON_DEMAND` | Forwards **new messages** to another node when matching consumer demand exists | Lab choice: illustrates both demand-based initial routing and backlog redistribution |
+| `STRICT` | Balances forwarding across matching nodes/queues per cluster policy, even when demand differs from `ON_DEMAND` | Does not automatically mean every worker receives quickly; backlog can sit on consumerless nodes |
+| `OFF` | Disables standard cluster load-balancing message forwarding | Do not rely on this when expecting automatic backlog transfer across cluster |
+| `OFF_WITH_REDISTRIBUTION` | Keeps initial routing like `OFF` while allowing **redistribution** when remote consumers appear | Useful to keep new messages on the ingress node while freeing stranded backlog; check **supported Artemis version** |
 
-**ON_DEMAND ≠ redistribution.** Có thể thấy message mới đi B→A do ON_DEMAND ngay khi send, trong khi các message đã enqueue B từ trước vẫn cần redistribution để chuyển đi.
+**`ON_DEMAND` ≠ redistribution.** New messages can travel B→A via `ON_DEMAND` immediately upon send, whereas messages previously enqueued on B still require redistribution to move.
 
-**OFF_WITH_REDISTRIBUTION ≠ ON_DEMAND.** Dùng khi muốn giới hạn forwarding lúc nhận message mới nhưng vẫn cho phép một queue thiếu local consumers chuyển backlog sang nơi có demand. Kiểm tra release notes và runtime version trước khi dùng tên mode này trên hệ thống cũ.
+**`OFF_WITH_REDISTRIBUTION` ≠ `ON_DEMAND`.** Use it when you want to restrict forwarding upon initial arrival while letting a queue without local consumers shed backlog to nodes with demand. Check release notes and runtime version before using this mode name on older systems.
 
-Một cluster connection có thể chứa:
+A cluster connection can include:
 
 ~~~xml
 <message-load-balancing>ON_DEMAND</message-load-balancing>
 ~~~
 
-Muốn đổi sang `OFF_WITH_REDISTRIBUTION`, làm trên **mọi cluster connection liên quan** với version hỗ trợ, restart/reload theo quy trình, rồi test cả message **mới** và message **đã nằm trong queue**. Không chỉ sửa một node nếu các node còn lại có chính sách khác.
+To switch to `OFF_WITH_REDISTRIBUTION`, apply it across **all relevant cluster connections** on a supported version, restart/reload per procedure, and test both **new** messages and messages **already sitting in the queue**. Do not update only one node if peer nodes carry conflicting policies.
 
-## 5. redistribution-delay: bao lâu sau khi local consumer biến mất?
+## 5. `redistribution-delay`: How Long After Local Consumers Disappear?
 
-Artemis cung cấp thuộc tính `redistribution-delay` trong `<address-setting>`, đơn vị **mili giây**.
+Artemis provides `redistribution-delay` inside `<address-setting>`, measured in **milliseconds**.
 
 ~~~xml
-<!-- Fragment trong <address-settings> của Artemis broker.xml -->
+<!-- Fragment inside <address-settings> of Artemis broker.xml -->
 <address-setting match="lab.redistribute">
   <redistribution-delay>3000</redistribution-delay>
 </address-setting>
 ~~~
 
-Các cấu hình thường dùng:
+Common settings:
 
-| Giá trị | Ý nghĩa | Đánh đổi |
+| Value | Meaning | Trade-Off |
 |---|---|---|
-| `-1` | Không cho tự động redistribution theo policy này | Backlog có thể nằm ở node cũ cho đến khi local consumer quay lại |
-| `0` | Cho phép redistribution ngay khi có đủ điều kiện | Độ trễ thấp nhưng dễ chuyển qua lại khi consumer ngắt/kết nối liên tục |
-| `3000` | Delay 3 giây theo cơ chế Artemis | Tránh chuyển vội trong một đợt reconnect ngắn |
-| `30000` | Delay 30 giây | Giảm nguy cơ thrashing, nhưng job ở node khác chờ lâu hơn |
+| `-1` | Disables automatic redistribution under this policy | Backlog can stay on the old node until a local consumer returns |
+| `0` | Allows redistribution immediately once conditions hold | Low latency, but prone to ping-ponging when consumers flap |
+| `3000` | 3-second delay per Artemis mechanism | Avoids premature moves during brief reconnects |
+| `30000` | 30-second delay | Reduces thrashing risk, though jobs wait longer on remote nodes |
 
-**Đây không phải TTL, redelivery-delay hay scheduled-delivery-delay.** `redistribution-delay` điều khiển thời điểm broker có thể xét chuyển backlog **khi queue không có local consumers**. Redelivery delay điều khiển retry sau rollback; hai timer có thể tương tác nhưng không thay thế nhau.
+**This is not TTL, `redelivery-delay`, or `scheduled-delivery-delay`.** `redistribution-delay` controls when a broker can consider moving backlog **when a queue has no local consumers**. Redelivery delay controls retries after rollback; the two timers can interact, yet do not replace one another.
 
-Với nhiều bản Artemis, giá trị mặc định của redistribution-delay là **`-1` (disabled)**; phải kiểm tra effective address settings theo version/deployment. Không kết luận từ việc thấy hai broker đã connect rằng redistribution tự động đã bật.
+Across many Artemis versions, the default `redistribution-delay` is **`-1` (disabled)**; verify effective address settings for your version/deployment. Never assume redistribution is automatically active just because two brokers connected.
 
-### 5.1. Đừng đặt SLA chính xác bằng mỗi delay
+### 5.1. Do Not Define Strict SLAs Using Delay Alone
 
-Nếu đặt `redistribution-delay=3000`, đừng hứa “message được consumer A nhận đúng 3 giây sau khi A connect”. Thời gian thực tế còn phụ thuộc:
+With `redistribution-delay=3000`, never promise "consumer A will receive the message exactly 3 seconds after A connects." Actual latency also depends on:
 
-- Mốc queue B trở thành không có consumer; timer có thể bắt đầu **trước** lúc A xuất hiện.
-- Cluster propagation để B thấy binding/consumer demand của A.
-- Khả năng message đủ điều kiện chuyển và tác động của transaction/selector/group.
-- Kích thước backlog, tốc độ cluster bridge, page store, disk và network.
-- Consumer A có credits và thực sự xử lý/commit được hay không.
+- When queue B lost its last consumer; the timer may start **before** A appears.
+- Cluster propagation so B sees A's binding/consumer demand.
+- Message eligibility to transfer and effects of transactions/selectors/groups.
+- Backlog size, cluster bridge throughput, page store, disk, and network.
+- Whether consumer A has credits and actually processes/commits.
 
-**Thử nghiệm chính xác** cần log timestamp các mốc `consumerCount(B)=0`, `consumerCount(A)>0`, lần nhận job cũ đầu tiên và job cuối cùng hoàn tất.
+**Accurate testing** requires logging timestamps for `consumerCount(B)=0`, `consumerCount(A)>0`, first old job received, and final job completed.
 
-### 5.2. Match theo address, không lấy FQQN làm policy
+### 5.2. Match by Address, Not FQQN, for Policy
 
-Một queue lab có thể được mô tả:
+A lab queue can be described as:
 
 ~~~text
 Address: lab.redistribute
@@ -183,25 +183,25 @@ Queue:   lab.redistribute
 FQQN:    lab.redistribute::lab.redistribute
 ~~~
 
-Policy `match="lab.redistribute"` nhắm tên **address**. Không dùng `lab.redistribute::lab.redistribute` như một pattern mặc định cho address settings. Nếu dùng wildcard `match="#"`, hiệu ứng có thể ảnh hưởng nhiều address khác; lab nên sử dụng **exact match**.
+Policy `match="lab.redistribute"` targets the **address** name. Do not use `lab.redistribute::lab.redistribute` as a default address-settings pattern. Using wildcard `match="#"` can affect many other addresses; stick to **exact match** in the lab.
 
-Trong production, cấu hình match có thể nhận kế thừa từ pattern rộng, nên cần đọc **effective policy** thay vì chỉ nhìn một dòng XML.
+In production, match rules can inherit from broader patterns, so inspect the **effective policy** rather than trusting a single line of XML.
 
-## 6. Cấu hình hai Artemis broker để kiểm chứng thực tế
+## 6. Configuring Two Artemis Brokers for Live Verification
 
-Hai instance Artemis chạy trên **cùng máy lab**, mỗi broker có **data directory riêng**. Cổng phía client/Core:
+Two Artemis instances run on the **same lab machine**, each with its **own data directory**. Client/Core ports:
 
-| Broker | Netty/Core acceptor | Connector dùng để node khác tìm tới |
+| Broker | Netty/Core Acceptor | Connector Used by Peer to Reach It |
 |---|---|---|
 | A | `127.0.0.1:61616` | `node-a` |
 | B | `127.0.0.1:61617` | `node-b` |
 
-Ví dụ dưới đây chỉ là các **fragment của `<core>` trong `etc/broker.xml`**. Nếu file của bạn đã có phần `<connectors>`/`<acceptors>`/`<cluster-connections>`, **gộp phần tử con vào section hiện có**, không tạo hai section trùng. Thứ tự và các phần tử khác phải theo schema của đúng Artemis version.
+The examples below are **fragments of `<core>` in `etc/broker.xml`**. If your file already has `<connectors>`/`<acceptors>`/`<cluster-connections>`, **merge child elements into existing sections** rather than creating duplicate sections. Element order and remaining elements must conform to the exact Artemis version's schema.
 
-### 6.1. Broker A — local connector A, remote connector B
+### 6.1. Broker A — Local Connector A, Remote Connector B
 
 ~~~xml
-<!-- BROKER A: ghép vào các section tương ứng của <core> -->
+<!-- BROKER A: merge into matching sections of <core> -->
 <connectors>
   <connector name="node-a">tcp://127.0.0.1:61616</connector>
   <connector name="node-b">tcp://127.0.0.1:61617</connector>
@@ -224,12 +224,12 @@ Ví dụ dưới đây chỉ là các **fragment của `<core>` trong `etc/broke
 </cluster-connections>
 ~~~
 
-`connector-ref=node-a` là connector **của node A**, dùng làm địa chỉ node được công bố trong cluster. Trong `static-connectors`, A trỏ tới **B**.
+`connector-ref=node-a` is **node A's** connector, advertised as its cluster address. In `static-connectors`, A points to **B**.
 
-### 6.2. Broker B — local connector B, remote connector A
+### 6.2. Broker B — Local Connector B, Remote Connector A
 
 ~~~xml
-<!-- BROKER B: ghép vào các section tương ứng của <core> -->
+<!-- BROKER B: merge into matching sections of <core> -->
 <connectors>
   <connector name="node-a">tcp://127.0.0.1:61616</connector>
   <connector name="node-b">tcp://127.0.0.1:61617</connector>
@@ -252,24 +252,24 @@ Ví dụ dưới đây chỉ là các **fragment của `<core>` trong `etc/broke
 </cluster-connections>
 ~~~
 
-`connector-ref=node-b` là connector **của B**; B dùng `static-connectors` để kết nối A. Trong hai-node lab, `max-hops=1` là lựa chọn đơn giản cho forwarding một bước.
+`connector-ref=node-b` is **B's** connector; B uses `static-connectors` to connect to A. In a two-node lab, `max-hops=1` is the simple choice for single-hop forwarding.
 
-**Các điều kiện còn phải hoàn thành ngoài fragment:**
+**Requirements beyond these fragments:**
 
-- Mỗi broker có **persistent journal/bindings/paging/large-message directories riêng**; hai active nodes không được cùng ghi một journal.
-- Hai broker phải có cluster credentials/security/role tương thích theo version; không đưa password thật vào Git.
-- Broker A/B cần **node identity riêng** được lưu trong từng data directory.
-- Nếu broker.xml hiện có `<address>` filter của `cluster-connection`, phải đảm bảo nó **bao phủ address `lab.redistribute`**. Mẫu trên không thêm filter để tránh chặn bài lab.
-- Chạy hai broker cùng host còn phải tách các cổng khác (web console, management, extra acceptors), không chỉ hai cổng Core trên.
-- `127.0.0.1` chỉ đúng khi broker A và B cùng máy/namespace mạng. Nếu chạy qua Docker/Kubernetes, dùng hostname/DNS thực sự có thể truy cập **từ broker kia**, không dùng localhost giữa hai container.
-- Nếu broker dùng TLS trên cluster connector, phải cấu hình CA, SAN, user/role cluster và certificate tương ứng; ví dụ này chỉ tập trung cơ chế redistribution nên dùng Core TCP trong lab cô lập.
+- Each broker must have **separate persistent journal/bindings/paging/large-message directories**; two active nodes must never write to the same journal.
+- Both brokers need compatible cluster credentials/security/roles per version; never commit real passwords to Git.
+- Brokers A/B need **distinct node identities** persisted in their respective data directories.
+- If your existing `broker.xml` defines an `<address>` filter on `cluster-connection`, make sure it **covers `lab.redistribute`**. The sample omits the filter so it does not block the lab.
+- Running two brokers on the same host also requires separating other ports (web console, management, extra acceptors), not just the two Core ports above.
+- `127.0.0.1` works only when brokers A and B share the same host/network namespace. Under Docker/Kubernetes, use hostnames/DNS actually reachable **from the peer broker**, never localhost across containers.
+- If brokers use TLS on cluster connectors, configure CA, SAN, cluster user/roles, and certificates accordingly; this example isolates redistribution mechanics over Core TCP in a sandbox.
 
-### 6.3. Queue và delay giống nhau trên cả hai node
+### 6.3. Identical Queue and Delay on Both Nodes
 
-Mỗi broker cần một anycast queue có cùng tên để tạo backlog tương ứng:
+Each broker needs a same-named anycast queue to hold backlog:
 
 ~~~xml
-<!-- Trong <addresses> của cả A và B -->
+<!-- In <addresses> on both A and B -->
 <address name="lab.redistribute">
   <anycast>
     <queue name="lab.redistribute" durable="true"/>
@@ -277,44 +277,44 @@ Mỗi broker cần một anycast queue có cùng tên để tạo backlog tươn
 </address>
 ~~~
 
-Và address setting:
+And address setting:
 
 ~~~xml
-<!-- Trong <address-settings> của cả A và B -->
+<!-- In <address-settings> on both A and B -->
 <address-setting match="lab.redistribute">
   <redistribution-delay>3000</redistribution-delay>
 </address-setting>
 ~~~
 
-**Vì sao ở cả A và B?** Trong bài lab B là nguồn cần chuyển sang A. Trong production, consumer có thể đổi vị trí ngược lại; đặt policy cả hai giúp A cũng có thể redistribute khi nó trở thành node có backlog nhưng không còn consumer.
+**Why on both A and B?** In the lab, B is the source transferring to A. In production, consumers can relocate in reverse; configuring the policy on both lets A redistribute as well if it ends up with backlog and zero local consumers.
 
-Khi một cluster có nhiều anycast queues trên cùng address, hãy phân biệt **route giữa nhiều queues** với **redistribute backlog đã nằm trong một queue**. Bài này cố ý dùng một queue cùng tên trên mỗi node, không tạo queue theo tên worker.
+When a cluster has multiple anycast queues on the same address, distinguish **routing among queues** from **redistributing backlog already inside a queue**. This lab intentionally uses one identically named queue per node rather than worker-specific queues.
 
-## 7. Chứng minh cluster link hoạt động trước khi gửi batch
+## 7. Proving the Cluster Link Works Before Sending a Batch
 
-Hai broker cùng chạy **chưa đủ**. Làm precheck bằng web console/JMX/management API tương ứng Artemis version:
+Having both brokers running **is not enough**. Run a precheck via web console/JMX/management API for your Artemis version:
 
-1. Cluster topology từ A và B cho thấy **hai nodes**, connection không liên tục retry authentication/transport.
-2. Trên cả A/B có address `lab.redistribute` với anycast queue bền `lab.redistribute`.
-3. Đảm bảo application user có quyền gửi/nhận; cluster user đủ quyền nội bộ để trao đổi bindings/forwarding.
-4. Trước khi test, không có consumer và backlog tại A/B của batch cũ.
-5. Ban đầu gửi tới B khi chưa có consumer A; **queue B** phải tăng messageCount.
-6. Khi worker B đóng, **consumerCount(B)=0**; chờ in-flight do worker cũ được giải quyết.
-7. Khi worker A vào, **consumerCount(A)>0**; sau đó log của A xuất hiện eventId từ backlog gửi ở bước 5.
+1. Cluster topology on both A and B shows **two nodes**, with connections not repeatedly retrying auth/transport.
+2. Both A/B have address `lab.redistribute` with durable anycast queue `lab.redistribute`.
+3. Ensure the application user has send/receive permissions and the cluster user has internal permissions to exchange bindings/forwarding.
+4. Before testing, ensure zero consumers and zero leftover backlog on A/B.
+5. Initially send to B with no consumer on A; **queue B** must increase `messageCount`.
+6. Once worker B closes, **`consumerCount(B)=0`**; wait for any in-flight messages from the old worker to resolve.
+7. Once worker A connects, **`consumerCount(A)>0`**; subsequently A's logs show `eventId`s from the batch sent in step 5.
 
-Các tên chỉ số quản lý thay đổi theo Artemis version. Những khái niệm cần quan sát gồm **message count/pending**, **delivering count**, **consumer count**, **messages added/acknowledged**, và trạng thái cluster connection.
+Management metric names vary by Artemis version. Key concepts to watch include **message count/pending**, **delivering count**, **consumer count**, **messages added/acknowledged**, and cluster connection status.
 
-Lưu ý: queue A có thể không giữ message lâu đủ để console thấy pending tăng, vì consumer A nhận/commit ngay. **Log batchId, jobId và số ACK** ở Java đáng tin hơn một ảnh chụp queue depth. Không kết luận redistribution chỉ vì tổng `messagesAdded` tăng: còn phải chứng minh message được **enqueue B trước khi A có demand**.
-## 8. Java Jakarta JMS: tạo batch trên B, nhận một phần ở B và phần còn lại ở A
+Note: queue A may not retain messages long enough for the console to show rising pending counts, because consumer A receives/commits right away. **Logging `batchId`, `jobId`, and ACK counts** in Java is more reliable than a queue depth snapshot. Never conclude redistribution merely because total `messagesAdded` rose: you must also prove the messages were **enqueued on B before A had demand**.
+## 8. Java Jakarta JMS: Create Batch on B, Consume Part on B and the Rest on A
 
-Lab dùng **Java 17+**, Artemis broker/client có phiên bản tương thích và artifact Maven `org.apache.activemq:artemis-jakarta-client`. Các lớp JMS thuộc `jakarta.jms`, **không** dùng `javax.jms` của ActiveMQ Classic 5.x.
+The lab uses **Java 17+**, compatible Artemis broker/client versions, and Maven artifact `org.apache.activemq:artemis-jakarta-client`. JMS classes belong to `jakarta.jms`; do **not** use `javax.jms` from ActiveMQ Classic 5.x.
 
-Ví dụ Maven dependency khi project chưa có BOM quản lý Artemis:
+Example Maven dependency if your project lacks an Artemis BOM:
 
 ~~~xml
 <properties>
-  <!-- Version minh họa có thực; thay bằng version đã kiểm thử
-       tương thích với broker/JDK trong hệ thống của bạn. -->
+  <!-- Real illustrative version; replace with a version tested
+       compatible with your broker/JDK. -->
   <artemis.version>2.37.0</artemis.version>
 </properties>
 <dependencies>
@@ -326,11 +326,11 @@ Ví dụ Maven dependency khi project chưa có BOM quản lý Artemis:
 </dependencies>
 ~~~
 
-Đây là **fragment Maven**, không phải `pom.xml` đầy đủ. Không hiểu version ví dụ là bản mới nhất; production nên quản lý version bằng BOM/lockfile và integration test cùng broker version đang chạy.
+This is a **Maven fragment**, not a complete `pom.xml`. Do not assume the example version is the latest; production should pin versions via BOM/lockfiles and integration-test against the running broker version.
 
-Hai chương trình nhận port ở đối số để **ép chọn endpoint A hay B cho kết nối đầu tiên**. Để lặp lại lab, cần kiểm tra connection thực sự được cấp consumer ở node mong muốn trong broker console; nếu bạn có custom client topology/load balancing hoặc failover URL, nó có thể chọn node khác.
+Both programs take a port argument to **force selection of endpoint A or B for the initial connection**. To keep the lab repeatable, verify in the broker console that the connection actually attached its consumer to the intended node; custom client topology/load balancing or failover URLs might pick another node.
 
-### 8.1. Producer: gửi persistent batch vào B, commit trước khi có consumer A
+### 8.1. Producer: Send Persistent Batch to B, Commit Before Consumer A Exists
 
 File `ClusterBatchSender.java`:
 
@@ -388,7 +388,7 @@ public final class ClusterBatchSender {
                             .setProperty("jobId", jobId)
                             .setProperty("sequence", i);
 
-                    // Body nhỏ để tránh paging/large-message tác động lab.
+                    // Small body to avoid paging/large-message effects in lab.
                     producer.send(queue, "JOB:" + jobId);
                 }
 
@@ -396,8 +396,8 @@ public final class ClusterBatchSender {
                 System.out.println("COMMIT_CONFIRMED brokerPort="
                         + port + " batch=" + batchId + " count=" + count);
             } catch (RuntimeException error) {
-                // Nếu mất phản hồi commit, outcome có thể UNKNOWN.
-                // Rollback ở client không chứng minh broker chưa commit.
+                // If commit response is lost, outcome may be UNKNOWN.
+                // Client rollback does not prove the broker did not commit.
                 try {
                     context.rollback();
                 } catch (RuntimeException rollbackError) {
@@ -410,16 +410,16 @@ public final class ClusterBatchSender {
 }
 ~~~
 
-**Lý do sử dụng transaction:**
+**Why use transactions:**
 
-- `SESSION_TRANSACTED` gom batch thành transaction gửi JMS.
-- Dòng `COMMIT_CONFIRMED` chỉ in sau `context.commit()` thành công.
-- `DeliveryMode.PERSISTENT` và queue durable kiểm tra việc giữ backlog sau restart trong failure model phù hợp; bài này **không tự kiểm chứng HA durability**.
-- `jobId` và `batchId` ổn định giúp đối soát mỗi job **bất kể message có bị forward/redeliver**.
-- Password được lấy từ environment trong lab, **không** in log hay đưa vào CLI args. Production nên dùng nguồn secret có rotation và quản lý vòng đời process.
-- Nếu producer mất phản hồi commit, một lần gửi lại có thể tạo hai message chứa cùng `jobId`; phải dựa trên idempotency, không chỉ JMSMessageID.
+- `SESSION_TRANSACTED` groups the batch into a JMS send transaction.
+- `COMMIT_CONFIRMED` prints only after `context.commit()` succeeds.
+- `DeliveryMode.PERSISTENT` and a durable queue test backlog retention across restarts under the appropriate failure model; this lesson **does not itself verify HA durability**.
+- Stable `jobId` and `batchId` allow reconciling every job **regardless of forwarding/redelivery**.
+- Passwords come from environment variables in the lab, **never** logged or passed as CLI args. Production should use rotatable secret sources and process lifecycle management.
+- If the producer loses the commit response, a retry can create two messages carrying the same `jobId`; rely on idempotency, not just `JMSMessageID`.
 
-### 8.2. Consumer: ghi node, jobId và commit từng message
+### 8.2. Consumer: Log Node, `jobId`, and Commit Each Message
 
 File `ClusterBatchReceiver.java`:
 
@@ -489,7 +489,7 @@ public final class ClusterBatchReceiver {
                     if (!expectedBatch.equals(batchId)
                             || jobId == null
                             || !(message instanceof TextMessage)) {
-                        // Bài lab yêu cầu queue sạch, không có batch khác.
+                        // Lab requires a clean queue with no other batches.
                         context.rollback();
                         throw new IllegalStateException(
                                 "Unexpected message on lab queue");
@@ -503,7 +503,7 @@ public final class ClusterBatchReceiver {
                             message.getJMSRedelivered(),
                             message.getJMSMessageID(), body);
 
-                    // Demo chỉ log. Production: commit DB+inbox trước JMS.
+                    // Demo logs only. Production: commit DB+inbox before JMS.
                     context.commit();
                     committed++;
                     System.out.println("ACK_COMMITTED port="
@@ -525,81 +525,81 @@ public final class ClusterBatchReceiver {
 }
 ~~~
 
-**Điểm cần đọc kỹ:**
+**Points to read carefully:**
 
-1. Mỗi process có `JMSContext`/consumer riêng; cùng tên **JMS Queue** không có nghĩa consumer A nhận bản sao cùng job mà B đã commit.
-2. Consumer commit ngay từng message sau khi log. Trong ứng dụng có SQL/service call, **không** xem log là side effect bền; cần inbox/idempotency và ACK sau xử lý.
-3. `JMSRedelivered` giúp quan sát delivery lại nhưng **không phải header chứng minh message đã trải qua cluster redistribution**; phải dùng timeline và broker queue metrics.
-4. Mã ném lỗi nếu gặp batch không mong đợi; thử trên **queue riêng, sạch** để không rollback vĩnh viễn một job của batch khác.
-5. Ngắt B bằng cách process kết thúc sau `maxCount=2` sẽ đóng consumer; dùng `consumerCount(B)=0` để xác nhận B thực sự không còn local demand.
-6. `JMSContext` quản lý một session transacted; các method liên quan được dùng tuần tự trong process, không chia cùng context cho các worker thread song song.
+1. Each process has its own `JMSContext`/consumer; sharing a **JMS Queue** name does not mean consumer A gets a duplicate copy of a job already committed by B.
+2. The consumer commits immediately after logging each message. In applications with SQL/service calls, do **not** treat logging as a durable side effect; implement inbox/idempotency and ACK after processing.
+3. `JMSRedelivered` helps observe redeliveries, **not prove a message underwent cluster redistribution**; use timelines and broker queue metrics.
+4. The code throws an error on an unexpected batch; run on a **dedicated, clean queue** so you do not loop-rollback jobs from another batch.
+5. Stopping B via process exit after `maxCount=2` closes the consumer; verify `consumerCount(B)=0` to confirm B truly has no local demand left.
+6. `JMSContext` manages one transacted session; its methods are used sequentially within the process—do not share one context across parallel worker threads.
 
-## 9. Quy trình lab: chứng minh backlog J3...J20 chuyển B→A
+## 9. Lab Procedure: Proving Backlog J3...J20 Moves B→A
 
-Đặt biến môi trường `JMS_USER` và `JMS_PASSWORD` bằng thông tin của user lab được cấp đúng quyền. Sau khi build Maven và tạo classpath đúng, các dòng sau là **lệnh mẫu với `CLASSPATH` đã được chuẩn bị**:
+Set environment variables `JMS_USER` and `JMS_PASSWORD` to a lab user with proper permissions. After building with Maven and preparing the classpath, the following are **sample commands assuming `CLASSPATH` is set**:
 
 ~~~bash
-# 1. Cả A và B đang chạy, queue hai node sạch.
-# Không chạy consumer A ở thời điểm publish.
+# 1. Both A and B are running, queues on both nodes clean.
+# Do not run consumer A when publishing.
 java -cp "$CLASSPATH" ClusterBatchSender 61617 RUN001 20
 
-# 2. Chỉ cho B xử lý hai message rồi đóng hẳn consumer.
+# 2. Let B process only two messages and then close its consumer completely.
 java -cp "$CLASSPATH" ClusterBatchReceiver 61617 RUN001 2
 
-# 3. Xác nhận broker B không còn consumer. Sau đó mở A.
+# 3. Confirm broker B has no remaining consumer. Then open A.
 java -cp "$CLASSPATH" ClusterBatchReceiver 61616 RUN001 18
 ~~~
 
-Trong PowerShell hoặc Windows CMD, cú pháp classpath/env khác shell Bash ở trên; dùng IDE/Maven Exec nếu đang ở Windows. Không đưa password vào command-line args.
+In PowerShell or Windows CMD, classpath/env syntax differs from Bash above; use IDE/Maven Exec on Windows. Never pass passwords in command-line args.
 
-### 9.1. Những mốc bắt buộc ghi lại
+### 9.1. Mandatory Milestones to Record
 
-| Mốc | B | A | Điều cần ghi |
+| Milestone | B | A | What to Record |
 |---|---|---|---|
-| Trước publish | Queue rỗng, consumer 0 | Queue rỗng, consumer 0 | Broker instance/cluster link đều healthy |
-| Sau `RUN001 20` | 20 message pending, nếu không có consumer/initial routing khác | Chưa có message nhận | Có bằng chứng batch **đang ở B** |
-| Sau receiver B nhận 2 | 18 message còn trách nhiệm giao; consumer trở về 0 | Chưa có consumer | Log `ACK_COMMITTED` J1/J2 ở B |
-| Mở receiver A | B thấy remote demand qua cluster | consumerCount(A)=1 | Mốc A bắt đầu chờ |
-| Sau redistribution | Pending ở B giảm khi chuyển/ACK | A nhận J3...J20 | Log 18 job ID đã gửi trước đó |
-| Sau hoàn tất | Không còn pending của RUN001 | Đã ACK đủ 18 | Tổng 20 jobId duy nhất đã xử lý |
+| Before publish | Queue empty, consumers 0 | Queue empty, consumers 0 | Both broker instances and cluster link healthy |
+| After `RUN001 20` | 20 messages pending, absent other consumers/initial routing | No messages received | Proof the batch **is on B** |
+| After receiver B takes 2 | 18 messages remaining for delivery; consumers back to 0 | No consumer | `ACK_COMMITTED` logs for J1/J2 on B |
+| Open receiver A | B sees remote demand across cluster | `consumerCount(A)=1` | Timestamp when A begins waiting |
+| After redistribution | Pending on B drops as forwarded/ACKed | A receives J3...J20 | Logs of the 18 previously sent job IDs |
+| After completion | No remaining pending for `RUN001` | All 18 ACKed | Total 20 unique `jobId`s processed |
 
-**Số queue count ở một thời điểm là snapshot, có thể đổi nhanh khi consumer nhận.** Nếu chưa từng chụp được B có backlog trước khi A mở, thí nghiệm **chưa phân biệt** được initial forwarding với redistribution.
+**A queue count at one instant is a snapshot that changes rapidly while consumers receive.** If you never captured backlog on B before A opened, the experiment **did not distinguish** initial forwarding from redistribution.
 
-Đừng mặc định message luôn được phân phối/hoàn thành theo sequence tăng. Vì cluster, prefetch, chuyển hướng và transaction, chỉ nên dùng sequence để **đối soát đủ tập**, không để kết luận FIFO tuyệt đối.
+Do not assume messages always arrive or complete in ascending `sequence` order. Because of clustering, prefetch, rerouting, and transactions, use `sequence` only to **verify set completeness**, not to claim strict FIFO.
 
-### 9.2. Kiểm chứng với một lần bật/tắt redistribution
+### 9.2. Verifying by Toggling Redistribution On and Off
 
-Chạy hai lần độc lập trên queue sạch (hoặc dùng batch/instance lab riêng):
+Run two independent trials on a clean queue (or separate lab batches/instances):
 
-- **Lần 1:** `redistribution-delay=-1` trên B. Nếu không còn consumer B, A có thể không nhận backlog J3...J20 từ B qua redistribution. Kiểm tra broker vẫn có cluster link và queue B vẫn giữ pending.
-- **Lần 2:** `redistribution-delay=3000` trên B (và tương tự A). Cùng quy trình producer/consumer, A nhận dần phần backlog từ B khi đủ điều kiện.
+- **Run 1:** `redistribution-delay=-1` on B. With no consumer on B, A cannot receive the J3...J20 backlog from B via redistribution. Verify brokers still hold a cluster link and queue B retains pending messages.
+- **Run 2:** `redistribution-delay=3000` on B (and similarly on A). With the same producer/consumer sequence, A progressively receives the backlog from B once eligible.
 
-Việc đổi `broker.xml` cần reload/restart theo cách version hỗ trợ; sau đó xác minh **effective policy** đã thực sự được áp dụng. **Không đổi config trong lúc batch RUN001 vẫn chưa xử lý** nếu muốn có thí nghiệm độc lập, dễ diễn giải.
+Modifying `broker.xml` requires reload/restart as supported by your version; verify the **effective policy** actually applied afterward. **Do not change config mid-run while `RUN001` is still unprocessed** if you want clean, interpretable experiments.
 
-### 9.3. Thử ngược A→B
+### 9.3. Reverse Direction Test A→B
 
-Sau khi hoàn tất batch đầu, đảo vai:
+After completing the first batch, swap roles:
 
-1. Producer đưa batch mới tới A **khi B chưa có consumer**.
-2. Cho consumer A xử lý vài job và đóng.
-3. Mở consumer B, đối soát job ID trước đó được nhận tại B.
+1. Producer sends a new batch to A **while B has no consumer**.
+2. Let consumer A process a few jobs and exit.
+3. Open consumer B and reconcile the previously sent `jobId`s received on B.
 
-Phép thử hai chiều xác minh địa chỉ connectors, cluster credentials, address-settings và cấu hình queue ở **cả hai node**, tránh tình trạng chỉ một phía forward được.
-## 10. Các tình huống khó: consumerCount, selector, prefetch và group
+Bidirectional testing verifies connectors, cluster credentials, `address-settings`, and queue configs on **both nodes**, avoiding silent one-way forwarding gaps.
+## 10. Tricky Cases: `consumerCount`, Selectors, Prefetch, and Grouping
 
-Một cluster đã connected, policy `redistribution-delay=3000` đúng mà A vẫn chưa nhận backlog **không nhất thiết** là Artemis lỗi. Hãy phân tách từng giả thuyết.
+A connected cluster with `redistribution-delay=3000` where A still receives no backlog **is not necessarily** an Artemis bug. Isolate each hypothesis.
 
-### 10.1. B vẫn có local consumer
+### 10.1. B Still Has a Local Consumer
 
-Một worker có thể bị **kẹt ở ứng dụng** nhưng JMS connection vẫn sống. Management còn `consumerCount(B)=1`. Khi đó điều kiện queue không có local consumers để trigger redistribution có thể chưa đạt.
+A worker may be **stuck in application code** while its JMS connection stays alive. Management still reports `consumerCount(B)=1`. Thus the condition of zero local consumers to trigger redistribution may not be met.
 
-Cách xử lý: xác minh instance/process, session/consumer lifecycle, graceful shutdown và broker connection failure detection. Đừng mặc định tăng/giảm `redistribution-delay` sẽ thu hồi message từ một consumer cũ vẫn connected.
+Remediation: inspect instances/processes, session/consumer lifecycles, graceful shutdown, and broker connection failure detection. Never assume raising/lowering `redistribution-delay` pulls messages from an old consumer that is still connected.
 
-### 10.2. Message đã in-flight ở B
+### 10.2. Messages Are In-Flight on B
 
-Prefetch/consumer-window có thể làm B có các message **delivering**, chưa ACK, kể cả worker chưa gọi `receive()` cho từng message. Sau khi client đóng, message chưa ACK cần trở lại trạng thái được broker quản lý theo semantics rollback/reconnect, rồi mới có thể chuyển tiếp.
+Prefetch/consumer-window buffering can put B's messages in **delivering** state, un-ACKed, even if the worker has not called `receive()` for every message yet. Once the client closes, un-ACKed messages must return to broker-managed pending state per rollback/reconnect semantics before becoming eligible for transfer.
 
-Vì vậy cần quan sát đồng thời:
+Therefore inspect simultaneously:
 
 ~~~text
 B.messageCount
@@ -609,56 +609,56 @@ A.consumerCount
 application-logs: jobId, ACK_COMMITTED, connection close
 ~~~
 
-Đừng chỉ nhìn `messageCount(B)`; một phần backlog có thể đang **in-flight**, không phải đã biến mất.
+Never look solely at `messageCount(B)`; part of the backlog may be **in-flight**, not gone.
 
-### 10.3. Selector, filter và routing không tương thích
+### 10.3. Incompatible Selectors, Filters, and Routing
 
-Ví dụ A có consumer dùng selector:
+Suppose A's consumer uses a selector:
 
 ~~~java
-// Chỉ các message có property "kind=pdf" thỏa selector.
+// Only messages with property "kind=pdf" satisfy the selector.
 JMSConsumer consumer =
         context.createConsumer(queue, "kind = 'pdf'");
 ~~~
 
-Trong khi message cũ ở B không có property `kind`, hoặc `kind='csv'`. A **không phải consumer đủ điều kiện** cho những message đó; không nên kết luận cluster có demand phù hợp chỉ từ `consumerCount(A)>0`.
+Meanwhile older messages on B lack property `kind`, or have `kind='csv'`. A **is not an eligible consumer** for those messages; do not assume matching cluster demand merely from `consumerCount(A)>0`.
 
-Tương tự, kiểm tra queue filter, anycast/multicast routing type, tên queue và FQQN thực tế. Một subscription trên **topic khác** không làm demand của queue này xuất hiện.
+Similarly, verify queue filters, anycast/multicast routing types, queue names, and actual FQQNs. A subscription on **another topic** does not generate demand for this queue.
 
-**Bài lab gốc cố ý không dùng selector.** Nếu muốn test selector, thêm property vào producer tương ứng và ghi lại kết quả lọc.
+**The baseline lab intentionally omits selectors.** To test selectors, add properties to the producer accordingly and record filtering behavior.
 
-### 10.4. JMSXGroupID và thứ tự theo business key
+### 10.4. `JMSXGroupID` and Business-Key Ordering
 
-Khi một ứng dụng đặt:
+When an application sets:
 
 ~~~java
 message.setStringProperty("JMSXGroupID", accountId);
 ~~~
 
-Artemis có cơ chế message grouping, và hành vi khi consumer rời node có thể phụ thuộc group ownership/group handler, cluster topology và version. Cần test:
+Artemis supports message grouping, and behavior when consumers leave a node can depend on group ownership/group handlers, cluster topology, and version. Test:
 
-- Message cùng group có còn được xử lý đúng ranh giới business ordering sau chuyển không?
-- Nếu một message chưa ACK bị redeliver, consumer mới có xử lý trùng side effect không?
-- Có hot group giữ backlog trên một consumer/node?
-- Thay đổi hoặc reset group owner trong failover có làm thứ tự hoàn thành khác kỳ vọng không?
+- Do messages in the same group still respect business ordering boundaries after moving?
+- If an un-ACKed message is redelivered, does the new consumer duplicate side effects?
+- Does a hot group pin backlog to a single consumer/node?
+- Does changing or resetting the group owner during failover alter completion order unexpectedly?
 
-**Không dùng redistribution làm bảo đảm FIFO toàn cụm**. Nó giải quyết khả năng tìm nơi tiêu thụ backlog, không tự giải quyết tất cả ordering theo `orderId`.
+**Do not use redistribution as a cluster-wide FIFO guarantee.** It solves finding an active consumer for stranded backlog, not every `orderId` ordering requirement.
 
-### 10.5. Consumer ở A ngừng ngay sau khi B bắt đầu chuyển
+### 10.5. Consumer on A Stops Right After B Starts Transferring
 
-Nếu A vừa có consumer thì lại mất kết nối, B có thể chưa chuyển xong backlog; các message đã được chuyển sang A cũng có thể lại thành backlog thiếu consumer. Khi `redistribution-delay=0` trên cả hai node, workload dễ bị chuyển qua lại nếu consumers dao động.
+If A gets a consumer and disconnects right away, B may not finish transferring backlog, and messages moved to A become consumerless backlog in turn. With `redistribution-delay=0` on both nodes, workloads can bounce back and forth if consumers flap.
 
-Đây là **thrashing**: tăng cluster traffic và journal/disk work, trong khi business completion không tăng. Một delay dương nhỏ và chiến lược ổn định vị trí worker thường hợp lý hơn thay vì đặt luôn 0.
+This is **thrashing**: rising cluster traffic and journal/disk work without advancing business completion. A small positive delay and worker placement stability usually beat setting 0 everywhere.
 
-## 11. Redistribution không tự loại bỏ redelivery và duplicate
+## 11. Redistribution Does Not Eliminate Redelivery and Duplicates
 
-### 11.1. Crash sau database commit trước JMS commit
+### 11.1. Crash After Database Commit Before JMS Commit
 
-Một job `RUN001-7` ở B đã được consumer B nhận:
+Job `RUN001-7` on B is received by consumer B:
 
 ~~~text
 B sends job RUN001-7 to Worker-B
-Worker-B COMMIT database invoice/report result
+Worker-B COMMITs database invoice/report result
 Worker-B crashes before JMS ACK/commit
 B returns unacknowledged delivery to pending state
 Consumer-B no longer exists
@@ -666,17 +666,17 @@ A has remote consumer -> B redistributes job to A
 Worker-A receives RUN001-7
 ~~~
 
-Nếu Worker-A thực hiện lại side effect mà không có kiểm tra, cùng job có thể tạo **hai hóa đơn/báo cáo**. Redistrib không phải cơ chế exactly-once end-to-end.
+If Worker-A executes the side effect again without checking, the same job can produce **two invoices/reports**. Redistribution is not end-to-end exactly-once.
 
-Cách bảo vệ:
+How to protect:
 
-1. Producer tạo và giữ một **business `jobId` cố định** qua mọi retry.
-2. Consumer ghi **idempotency inbox** với unique key `(consumerName, jobId)`.
-3. Ghi business side effect và inbox trong **cùng database transaction** nếu cùng một DB.
-4. Sau DB commit mới commit JMS session/ACK.
-5. Khi redelivery tới A, consumer thấy inbox row đã tồn tại → bỏ qua side effect nhưng vẫn ACK/commit JMS.
+1. Producer generates and preserves a **fixed business `jobId`** across all retries.
+2. Consumer records an **idempotency inbox** with unique key `(consumerName, jobId)`.
+3. Write the business side effect and inbox row in the **same database transaction** if sharing one DB.
+4. Commit the JMS session/ACK only after the DB commit succeeds.
+5. Upon redelivery to A, the consumer sees the inbox row already exists → skips the side effect, yet still ACKs/commits JMS.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE processed_jobs (
@@ -692,210 +692,210 @@ VALUES ('billing-workers', 'RUN001-7')
 ON CONFLICT DO NOTHING
 RETURNING job_id;
 
--- Trong code ứng dụng: chỉ thực hiện business mutation nếu
--- INSERT trên thực sự trả về một row mới.
+-- In application code: execute business mutation only if
+-- the INSERT above actually returned a new row.
 -- INSERT INTO invoices (...);
 
 COMMIT;
 ~~~
 
-**Đừng chạy thay đổi nghiệp vụ vô điều kiện** sau `ON CONFLICT DO NOTHING`. Ranh giới điều kiện phải được code/SQL kiểm soát.
+**Never execute business mutations unconditionally** after `ON CONFLICT DO NOTHING`. The conditional boundary must be enforced in code/SQL.
 
-Nếu side effect là API bên ngoài database (email/payment/object storage), cần idempotency key ở provider hoặc một workflow state machine. Một inbox cục bộ không tự bảo đảm giao dịch nguyên tử với external API.
+If the side effect calls an external API outside the database (email/payment/object storage), you need a provider idempotency key or workflow state machine. A local inbox does not make external API calls atomic with the DB.
 
-### 11.2. Producer commit unknown và cluster redistribution
+### 11.2. Unknown Producer Commit and Cluster Redistribution
 
-Nếu producer gửi batch vào B nhưng mất response `commit()`, client không biết B đã commit chưa. Retry cùng batch có thể tạo **hai JMS messages cho cùng jobId**, rồi cả hai có thể được route/redistribute trong cluster.
+If a producer sends a batch to B and loses the `commit()` response, the client does not know whether B committed. Retrying the same batch can create **two JMS messages for the same `jobId`**, both of which can be routed/redistributed across the cluster.
 
-Dùng **transactional outbox** giữ jobId/payload, và consumer idempotency; không lấy `JMSMessageID` làm business key, vì lần gửi lại thường tạo JMS ID mới.
+Use a **transactional outbox** holding `jobId`/payload alongside consumer idempotency; never use `JMSMessageID` as a business key, because resends usually assign new JMS IDs.
 
-### 11.3. JMSRedelivered không chỉ ra “đã redistribute”
+### 11.3. `JMSRedelivered` Does Not Indicate "Redistributed"
 
-`JMSRedelivered=true` cho biết provider coi đây là message được giao lại, không phải một trace bất biến của “B đã chuyển message sang A”. Một message có thể được chuyển mà không có `JMSRedelivered=true`, hoặc bị redeliver **trên cùng broker B** mà không có redistribution.
+`JMSRedelivered=true` means the provider considers the message redelivered, not an immutable trace that "B moved the message to A." A message can redistribute without `JMSRedelivered=true`, or be redelivered **on the same broker B** without redistribution.
 
-Để chứng minh đường đi, kết hợp:
+To prove the path, combine:
 
-- Log producer xác nhận batch được enqueue tại B khi A không có consumer.
-- Queue B có backlog tại thời điểm đó.
-- Queue B mất local demand, A có remote demand.
-- Cluster connection đã established.
-- Log consumer A nhận đúng `jobId` từ batch cũ.
-- Message pending/delivering/ACK được đối soát ở cả hai nodes.
+- Producer logs confirming the batch was enqueued on B while A had no consumer.
+- Queue B holding backlog at that time.
+- Queue B losing local demand while A gains remote demand.
+- Established cluster connection.
+- Consumer A logs receiving the exact old `jobId`s.
+- Pending/delivering/ACK counts reconciled on both nodes.
 
-## 12. Tuning: chọn delay dựa trên biến động consumer, không theo cảm tính
+## 12. Tuning: Choose Delay Based on Consumer Churn, Not Guesswork
 
-Hai lực kéo ngược chiều:
+Two opposing forces:
 
-- **Delay quá thấp:** consumer vừa reconnect đã khiến message chuyển qua cluster, tăng traffic và có thể thrash khi autoscaling/rebalancing dao động.
-- **Delay quá cao:** consumer đã chuyển sang A nhưng backlog ở B vẫn đợi lâu, làm tăng `oldestPendingAge` và vi phạm deadline job.
+- **Delay too low:** brief consumer reconnects trigger cluster transfers, raising traffic and risking thrashing during autoscaling/rebalancing swings.
+- **Delay too high:** consumers moved to A while B's backlog waits idly, increasing `oldestPendingAge` and breaching job deadlines.
 
-Cách quyết định có kiểm chứng:
+Evidence-based selection:
 
-1. Thu thập thời gian reconnect bình thường của consumer B (ví dụ phân phối p95/p99 của downtime do deploy).
-2. Thu thập SLA thời gian chờ tối đa của backlog và khả năng xử lý sau chuyển.
-3. Chọn delay đủ tránh những disconnect **rất ngắn** nhưng không làm hỏng SLO.
-4. Thử scale-down/scale-up, rolling restart worker và network blip trong lab.
-5. Đo **thời gian từ B consumerCount=0 tới lúc A nhận job cũ đầu tiên**, và thời gian **drain hết backlog**.
-6. Quan sát số lần message qua cluster bridge, network/disk utilization và redelivery/duplicate.
-7. Nếu thay đổi `redistribution-delay`, reload/restart theo phương thức version hỗ trợ và kiểm tra effective setting.
+1. Collect normal consumer B reconnect times (e.g., p95/p99 deploy downtime distribution).
+2. Collect max backlog wait SLAs and post-transfer processing capacity.
+3. Choose a delay long enough to ride out **brief** disconnects without violating SLOs.
+4. Test scale-down/scale-up, worker rolling restarts, and network blips in the lab.
+5. Measure **time from `consumerCount(B)=0` to first old job received on A**, plus **full backlog drain time**.
+6. Observe cluster bridge message counts, network/disk utilization, and redeliveries/duplicates.
+7. When changing `redistribution-delay`, reload/restart per your version and verify the effective setting.
 
-Ví dụ mục tiêu minh họa:
+Illustrative targets:
 
-| Đặc tính workload | Hướng chọn delay |
+| Workload Characteristic | Delay Direction |
 |---|---|
-| Worker B thường reconnect trong 1–2 giây | Một delay dương như 3–5 giây có thể tránh chuyển vội |
-| Worker chuyển zone thật sự trong nhiều phút | Không cần chờ quá lâu trước khi cho A xử lý |
-| Message đặc biệt nhạy latency | Test delay thấp và giữ worker topology ổn định hơn |
-| Workload streaming/backlog lớn | Đo traffic cluster, batch transfer và áp lực disk trước khi giảm delay |
-| Việc phải xử lý đúng thứ tự theo business key | Cân nhắc grouping/partition, không dùng delay làm ordering guarantee |
+| Worker B typically reconnects in 1–2 seconds | A positive delay like 3–5 seconds can avoid premature moves |
+| Workers truly shift zones for several minutes | No need to wait excessively before letting A process |
+| Latency-sensitive messages | Test lower delays and keep worker topology steadier |
+| Streaming / large backlog workloads | Measure cluster traffic, batch transfer, and disk pressure before lowering delay |
+| Strict per-business-key ordering required | Consider grouping/partitioning; do not rely on delay for ordering |
 
-Các số là ví dụ thảo luận, **không phải giá trị mặc định hoặc SLA của Artemis**.
+Numbers are discussion examples, **not Artemis defaults or SLA guarantees**.
 
-### 12.1. Redistribution không làm tăng công suất hệ thống
+### 12.1. Redistribution Does Not Increase Total System Capacity
 
-Nếu B có 20.000 job đang chờ, worker A chỉ xử lý 10 job/s, chuyển backlog sang A **không** khiến nó hoàn tất tức thì. Nếu producer tiếp tục tạo 30 job/s, backlog vẫn tăng.
+If B holds 20,000 waiting jobs and worker A processes only 10 jobs/s, moving the backlog to A **will not** finish it instantly. If producers keep sending 30 jobs/s, backlog still grows.
 
-Phân biệt:
+Distinguish:
 
-- **Queue redistribution latency:** message cũ mất bao lâu để được chuyển sang nơi có consumer.
-- **Processing latency:** consumer cần bao lâu để hoàn tất business action.
-- **Backlog drain time:** mất bao lâu để xử lý hết batch tích tụ.
+- **Queue redistribution latency:** how long old messages take to move to a node with consumers.
+- **Processing latency:** how long the consumer takes to finish the business action.
+- **Backlog drain time:** how long to clear the accumulated batch.
 
-Giám sát cả ba; tăng tốc message forwarding không thay thế scale consumer/database.
+Monitor all three; speeding up message forwarding cannot substitute for scaling consumers/databases.
 
-## 13. Ma trận chẩn đoán khi không thấy redistribution
+## 13. Diagnostic Matrix When Redistribution Does Not Happen
 
-| Quan sát | Nguyên nhân có thể | Kiểm chứng/hành động |
+| Observation | Possible Cause | Verification / Action |
 |---|---|---|
-| B có 18 pending, A có consumer, **cluster link down** | Connector host/port, auth, TLS, network | Sửa cluster link, đừng chỉ giảm delay |
-| Link healthy, B local consumerCount > 0 | Worker cũ chưa đóng hoặc connection zombie | Đóng/drain consumer B, quan sát in-flight |
-| Link healthy, B consumer=0, A consumer=0 | Consumer A chưa start, kết nối sang node khác | Kiểm tra endpoint/connection và quản lý consumers |
-| Link healthy, A consumerCount > 0 nhưng selector sai | Remote demand không phù hợp message | Test không selector rồi thêm filter có chủ đích |
-| B có pending nhưng address filter cluster không khớp | Cluster connection không forward address đó | Kiểm tra `<address>` prefix và bindings |
-| B policy vẫn `redistribution-delay=-1` | Chưa bật redistribution hoặc config không reload | Sửa exact address setting, restart/reload đúng version |
-| Cluster dùng `OFF` | Forwarding/redistribution không như kỳ vọng | Dùng ON_DEMAND hoặc mode tương thích được version hỗ trợ |
-| Queue A/B khác routing type hoặc tên queue | Không có remote matching binding | Provision một anycast queue tương ứng ở hai node |
-| B message đang delivering/in-flight | B client prefetch hoặc transaction chưa resolve | Chờ/đóng B consumer hợp lệ; đo delivering count |
-| A nhận vài job rồi dừng | Worker exception, DB bottleneck, ACK/rollback | Log lỗi, queue delivering, retry/DLQ |
-| A nhận nhưng job ID khác kỳ vọng | Queue không sạch, batch cũ hoặc producer mới route trực tiếp | Dùng batchId độc nhất; tách thời điểm producer/consumer |
-| Message nhanh chóng di chuyển A↔B | Consumer dao động, delay quá thấp | Giảm churn, dùng delay dương và quan sát topology |
-| Queue B về 0 nhưng A không log | Expiry/purge/DLQ, selector, message đã consume ở đâu khác | Audit ACK/expiry/DLQ và toàn bộ consumers |
-| Failover một broker rồi backlog mất | HA/persistence failure, không phải riêng redistribution | Điều tra journal/replication/backup theo failure model |
+| B has 18 pending, A has consumer, **cluster link down** | Connector host/port, auth, TLS, network | Fix cluster link; do not just lower delay |
+| Link healthy, B local `consumerCount > 0` | Old worker not closed or zombie connection | Close/drain consumer B; watch in-flight |
+| Link healthy, B consumer=0, A consumer=0 | Consumer A not started or connected to wrong node | Check endpoints/connections and consumer management |
+| Link healthy, A `consumerCount > 0`, wrong selector | Remote demand does not match messages | Test without selector, then add intentional filter |
+| B has pending, cluster address filter mismatches | Cluster connection does not forward that address | Inspect `<address>` prefix and bindings |
+| B policy still `redistribution-delay=-1` | Redistribution not enabled or config not reloaded | Fix exact address setting, restart/reload per version |
+| Cluster uses `OFF` | Forwarding/redistribution disabled | Use `ON_DEMAND` or compatible mode supported by version |
+| Queues A/B differ in routing type or queue name | No matching remote binding | Provision matching anycast queue on both nodes |
+| B messages delivering/in-flight | B client prefetch or unresolved transaction | Wait/close valid B consumer; check delivering count |
+| A receives a few jobs then stops | Worker exception, DB bottleneck, ACK/rollback | Check error logs, delivering queue, retry/DLQ |
+| A receives unexpected `jobId`s | Dirty queue, old batch, or new producer routed directly | Use unique `batchId`; separate producer/consumer windows |
+| Messages bounce rapidly A↔B | Flapping consumers, delay too low | Reduce churn, use positive delay, observe topology |
+| Queue B drops to 0, A logs nothing | Expiry/purge/DLQ, selector, consumed elsewhere | Audit ACK/expiry/DLQ and all consumers |
+| Broker failover loses backlog | HA/persistence failure, not redistribution itself | Investigate journal/replication/backup per failure model |
 
-**Luôn đối soát message bằng business `jobId`**, thay vì so sánh một chỉ số queue count trước và sau rồi kết luận đã đủ message.
+**Always reconcile messages by business `jobId`**, rather than comparing before/after queue counts and assuming every message arrived.
 
-## 14. Fault injection để phân biệt đúng các cơ chế
+## 14. Fault Injection to Distinguish Mechanisms Cleanly
 
-### Thử A — ON_DEMAND chỉ route message mới
+### Test A — `ON_DEMAND` Routes New Messages Only
 
-1. Mở consumer A từ đầu.
-2. Gửi batch mới tới B.
-3. Quan sát nhiều message có thể xuất hiện ở A ngay.
-4. Xác nhận B **chưa từng giữ batch đó như pending backlog trước khi A mở**.
+1. Open consumer A from the start.
+2. Send a new batch to B.
+3. Observe many messages appearing on A immediately.
+4. Confirm B **never held that batch as pending backlog before A opened**.
 
-**Kết luận:** đây có thể là **initial forwarding**, không đủ chứng minh redistribution.
+**Conclusion:** this can be **initial forwarding**, insufficient to prove redistribution.
 
-### Thử B — B có backlog trước khi consumer A xuất hiện
+### Test B — B Holds Backlog Before Consumer A Appears
 
-1. Gửi batch khi cả hai node không có consumer.
-2. Chụp queue count ở B.
-3. Cho B consume 2 job rồi đóng.
-4. A subscribe; theo dõi phần backlog cũ đi B→A.
+1. Send a batch while neither node has a consumer.
+2. Capture queue counts on B.
+3. Let B consume 2 jobs, then exit.
+4. A subscribes; watch the old backlog move B→A.
 
-**Kết luận:** đã cô lập đường chuyển backlog, phù hợp mục tiêu của bài.
+**Conclusion:** isolates the backlog transfer path, matching this lesson's goal.
 
-### Thử C — redistribution-delay=-1
+### Test C — `redistribution-delay=-1`
 
-1. Dùng batch mới và queue sạch.
-2. Tắt redistribution trên address của B, xác minh policy đã áp dụng.
-3. Lặp lại B giữ backlog rồi A xuất hiện.
-4. Kiểm tra B giữ pending thay vì A nhận theo redistribution.
+1. Use a fresh batch and clean queues.
+2. Disable redistribution on B's address and verify the policy applied.
+3. Repeat B holding backlog and A appearing.
+4. Verify B keeps pending messages instead of A receiving via redistribution.
 
-**Kết luận:** cluster link tồn tại không đồng nghĩa redistribution đã bật.
+**Conclusion:** an active cluster link does not imply redistribution is enabled.
 
-### Thử D — B còn local consumer, A rảnh
+### Test D — B Still Has a Local Consumer While A Is Idle
 
-1. Để worker B còn kết nối nhưng mô phỏng xử lý chậm.
-2. Mở worker A.
-3. Đo consumerCount/deliveringCount B và queue lag.
-4. Đóng B đúng cách rồi so hành vi.
+1. Keep worker B connected while simulating slow processing.
+2. Open worker A.
+3. Measure `consumerCount`/`deliveringCount` on B and queue lag.
+4. Close B cleanly and compare behavior.
 
-**Kết luận:** phải hiểu chính xác trạng thái consumer tại nguồn.
+**Conclusion:** must inspect exact source consumer state.
 
-### Thử E — kill worker B sau DB commit trước JMS commit
+### Test E — Kill Worker B After DB Commit Before JMS Commit
 
-1. Lưu `jobId` và business side effect vào một transaction DB.
-2. Kill B worker trước JMS commit.
-3. Mở A; quan sát redelivery/redistribution theo policy.
-4. Xác minh inbox không cho tạo side effect trùng.
+1. Persist `jobId` and business side effect in one DB transaction.
+2. Kill worker B before JMS commit.
+3. Open A; observe redelivery/redistribution per policy.
+4. Verify inbox prevents duplicate side effects.
 
-**Kết luận:** chuyển message không bảo đảm exactly-once business processing.
+**Conclusion:** message relocation does not guarantee exactly-once business processing.
 
-### Thử F — cluster link gián đoạn
+### Test F — Cluster Link Interrupted
 
-1. Khi có backlog ở B, chặn đường cluster A↔B **chỉ trong lab cô lập**.
-2. A có consumer nhưng B không thể forward.
-3. Khôi phục link, quan sát topology và backlog drain.
-4. Đảm bảo không có split brain/HA khác bị ảnh hưởng.
+1. While B holds backlog, block the A↔B cluster link **only in an isolated lab**.
+2. A has a consumer, yet B cannot forward.
+3. Restore the link and observe topology and backlog drain.
+4. Ensure no split-brain/other HA components are impacted.
 
-**Kết luận:** redistribution cần một cluster connection khỏe; nó không phải bộ lưu và chuyển dữ liệu khi peer vĩnh viễn mất.
+**Conclusion:** redistribution requires a healthy cluster connection; it is not a store-and-transfer mechanism when a peer is permanently gone.
 
-## 15. Bài tập suy luận kèm đáp án
+## 15. Reasoning Exercises with Answers
 
-### A. Message ở B, A có consumer; tại sao chưa chuyển?
+### A. Messages on B, A Has a Consumer; Why Have They Not Moved?
 
-B còn `consumerCount=1` và `deliveringCount=50`, dù đội vận hành nghĩ worker B đã được scale xuống 0.
+B still shows `consumerCount=1` and `deliveringCount=50`, even though operations thought worker B was scaled to 0.
 
-**Đáp án:** local consumer có thể vẫn tồn tại hoặc giữ in-flight; điều kiện redistrib chưa đạt. Kiểm tra connection/session và graceful shutdown, không giảm delay mù.
+**Answer:** a local consumer may still exist or hold in-flight deliveries; redistribution conditions are not met. Inspect connections/sessions and graceful shutdown instead of blindly lowering delay.
 
-### B. Vì sao không dùng chỉ log A nhận message?
+### B. Why Is Looking Only at A's Receive Log Insufficient?
 
-Producer gửi J1..J20 **sau khi A đã mở consumer** và dùng `ON_DEMAND`.
+The producer sent J1..J20 **after A opened a consumer** with `ON_DEMAND`.
 
-**Đáp án:** message có thể được initial route trực tiếp tới A. Muốn chứng minh redistribution, phải quan sát J1..J20 đã pending **ở B trước khi A subscribe**.
+**Answer:** messages may have been initially routed straight to A. To prove redistribution, observe J1..J20 pending **on B before A subscribed**.
 
-### C. Khi muốn giữ message local lúc gửi, nhưng cho phép chuyển backlog khi worker dời node?
+### C. How to Keep Messages Local on Send, Yet Allow Backlog Transfer When Workers Move?
 
-**Đáp án:** Xem xét mode `OFF_WITH_REDISTRIBUTION` nếu Artemis version hỗ trợ; cấu hình delay và thử hành vi. `ON_DEMAND` cho phép forwarding message mới theo remote consumer demand, không đáp ứng hoàn toàn yêu cầu “chỉ chuyển backlog cũ”.
+**Answer:** Evaluate `OFF_WITH_REDISTRIBUTION` if your Artemis version supports it; configure delay and test behavior. `ON_DEMAND` allows forwarding new messages on remote demand, not strictly matching "move old backlog only."
 
-### D. B messageCount giảm nhưng A messageCount luôn 0; đã mất message?
+### D. B `messageCount` Drops Yet A `messageCount` Stays 0; Were Messages Lost?
 
-**Đáp án:** Chưa đủ bằng chứng. Consumer A có thể nhận/ACK nhanh khiến backlog A không tích tụ. Đối chiếu `jobId` ở log A, messages acknowledged, delivering count và DLQ/expiry.
+**Answer:** Insufficient evidence. Consumer A may receive/ACK fast enough that backlog never builds on A. Reconcile `jobId`s in A's logs, messages acknowledged, delivering counts, and DLQ/expiry.
 
-### E. Message đã được B worker commit database nhưng chưa ACK khi process chết, chuyển tới A rồi có thể bị xử lý lại?
+### E. B Worker Committed DB Before Crashing Prior to ACK; Can Redistributing to A Reprocess It?
 
-**Đáp án:** Có. Redistrib và redelivery không gom transaction JMS với database. Cần unique jobId/inbox và ACK sau business commit.
+**Answer:** Yes. Redistribution and redelivery do not span JMS and DB transactions. Use unique `jobId`/inbox and ACK after business commit.
 
-### F. Delay 3.000ms có bắt buộc job đến A sau đúng 3 giây kể từ khi A kết nối?
+### F. Does a 3,000 ms Delay Guarantee Jobs Arrive at A Exactly 3 Seconds After A Connects?
 
-**Đáp án:** Không. Timer gắn với trạng thái không còn local consumer và còn chịu thời gian cluster topology propagation, in-flight, chuyển dữ liệu, consumer credits và tải.
+**Answer:** No. The timer ties to having zero local consumers and is subject to cluster topology propagation, in-flight resolution, transfer time, consumer credits, and load.
 
-### G. Cluster gồm hai broker có storage độc lập, B hỏng disk hoàn toàn; redistribution có phục hồi message từ B không?
+### G. Two-Broker Cluster with Independent Storage: B Loses Disk Permanently; Can Redistribution Recover B's Messages?
 
-**Đáp án:** Không. Redistrib cần B hoặc state message vẫn truy cập được. Mất disk là bài toán HA replication/shared store/backup/DR, không phải thay đổi vị trí consumer.
+**Answer:** No. Redistribution needs B or message state to remain accessible. Disk loss requires HA replication/shared store/backups/DR, not consumer relocation.
 
-## 16. Checklist production trước khi bật redistribution
+## 16. Production Pre-Flight Checklist Before Enabling Redistribution
 
-- [ ] Đã xác định rõ mục tiêu **chuyển backlog cũ**, không nhầm với routing message mới hoặc HA failover?
-- [ ] Cả hai node có cluster topology/connector và security khỏe?
-- [ ] Cluster connection bao phủ address cần chuyển, `max-hops`/routing hợp lý?
-- [ ] Queue trên các node có tên, routing type và filter tương thích, được provision chủ động?
-- [ ] Effective `redistribution-delay` trên node giữ backlog đã được kiểm tra, không chỉ nhìn XML?
-- [ ] Mode `message-load-balancing` đúng nhu cầu và được version đang chạy hỗ trợ?
-- [ ] Đã đối chiếu `consumerCount` và `deliveringCount` tại node nguồn trước khi mong chờ redistribution?
-- [ ] Đã thử queue không selector/group trước; sau đó mới thử grouping/filter dùng thật?
-- [ ] Có log `jobId`/`batchId` xác nhận message đã pending ở nguồn trước khi consumer đích mở?
-- [ ] Đã đo thời gian tới first redistributed delivery và backlog drain time, không chỉ ping cluster port?
-- [ ] Đã thử consumer churn, broker restart, cluster link down và chiều A→B?
-- [ ] Có idempotency/inbox, xử lý JMS unknown commit/redelivery và DLQ?
-- [ ] Có monitoring queue age, pending/delivering, cluster link status, retry, disk/network usage?
-- [ ] Delay được chọn theo thời gian reconnect và SLO; không mặc định 0 ở mọi queue?
-- [ ] Có rollback plan nếu cluster traffic/latency tăng sau khi bật redistribution?
+- [ ] Clearly defined the goal as **moving stranded backlog**, not initial routing or HA failover?
+- [ ] Both nodes have healthy cluster topology/connectors and security?
+- [ ] Cluster connection covers the target address, with sensible `max-hops`/routing?
+- [ ] Queues across nodes share compatible names, routing types, and filters, proactively provisioned?
+- [ ] Checked effective `redistribution-delay` on the backlog-holding node, not just XML text?
+- [ ] `message-load-balancing` mode matches requirements and is supported by the running version?
+- [ ] Checked `consumerCount` and `deliveringCount` on the source node before expecting redistribution?
+- [ ] Tested plain queues before adding selectors/grouping?
+- [ ] Have `jobId`/`batchId` logs proving messages sat pending on source before target consumer opened?
+- [ ] Measured time to first redistributed delivery and backlog drain time, not just cluster port ping?
+- [ ] Tested consumer churn, broker restarts, cluster link drops, and A→B reverse flow?
+- [ ] Implemented idempotency/inbox, unknown JMS commit/redelivery handling, and DLQ?
+- [ ] Monitoring covers queue age, pending/delivering, cluster link status, retries, and disk/network usage?
+- [ ] Delay chosen from reconnect distributions and SLOs; not blindly set to 0 everywhere?
+- [ ] Rollback plan ready if cluster traffic/latency spikes after enabling redistribution?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Trong ActiveMQ Artemis cluster, **message redistribution** giải quyết tình huống **message đã nằm ở queue của broker B nhưng consumer phù hợp đã chuyển sang broker A**. B có thể chuyển backlog còn pending qua cluster khi nó không còn local consumer, A có remote consumer demand và policy cho phép. Đây là cơ chế **di chuyển message đang chờ**, không phải tự động chuyển JVM consumer, không phải HA replication và cũng không phải initial routing của message mới.
+In an ActiveMQ Artemis cluster, **message redistribution** addresses the situation where **messages already reside in a queue on broker B while matching consumers have moved to broker A**. B can transfer remaining pending backlog across the cluster once it has no local consumers, A has remote consumer demand, and policy allows. This mechanism **moves waiting messages**—it does not relocate consumer JVMs, perform HA replication, or handle initial routing of new messages.
 
-Hai tham số cần đọc cùng nhau là **`message-load-balancing`** trên cluster connection và **`redistribution-delay`** trên address settings. `ON_DEMAND` là lựa chọn phù hợp để học cơ chế, còn `OFF_WITH_REDISTRIBUTION` đáng xem xét khi muốn giảm forwarding message mới nhưng vẫn chuyển backlog stranded (nếu version hỗ trợ). Delay âm tắt, zero cho phép sớm, delay dương giúp giảm chuyển qua lại khi consumers dao động.
+Two parameters must be read together: **`message-load-balancing`** on the cluster connection and **`redistribution-delay`** on address settings. `ON_DEMAND` is suitable for learning the mechanism, while `OFF_WITH_REDISTRIBUTION` is worth considering to curb new-message forwarding while rescuing stranded backlog (where supported by version). Negative delays disable it, zero triggers early, and positive delays dampen flapping when consumers oscillate.
 
-Cuối cùng, phải **chứng minh bằng timeline và jobId**: backlog có ở B trước khi A có consumer, B không còn local consumer, A nhận đúng job cũ và commit chúng. Khi worker có side effect, bảo vệ tính đúng đắn bằng **jobId ổn định, inbox/idempotency, transaction/ACK rõ ràng và quan sát redelivery/DLQ**. Chỉ như vậy redistribution mới nâng tính liên tục xử lý công việc mà không biến thay đổi vị trí consumer thành xử lý trùng hoặc mất kiểm soát backlog.
+Finally, **prove it with timelines and `jobId`s**: backlog existed on B before A had consumers, B dropped to zero local consumers, A received and committed the exact old jobs. Whenever workers perform side effects, protect correctness with **stable `jobId`s, inbox/idempotency, explicit transaction/ACK boundaries, and redelivery/DLQ observability**. Only then does redistribution improve continuity without turning consumer relocation into duplicate processing or runaway backlogs.

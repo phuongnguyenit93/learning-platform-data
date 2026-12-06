@@ -1,93 +1,93 @@
-# Chuỗi chứng chỉ, tên máy chủ và kiểm tra danh tính điểm kết nối
+# Certificate Chains, Hostnames, and Endpoint Identity Verification
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vì sao **HTTPS có mã hóa nhưng thiếu xác thực đúng server** vẫn có thể bị tấn công giả mạo điểm kết nối.
-2. Phân biệt **certificate**, **public/private key**, **certificate authority (CA)**, **trust anchor**, **leaf certificate**, **intermediate CA** và **certificate chain**.
-3. Mô tả cách client xây đường dẫn chứng chỉ đến một **trust anchor được cho phép**, kiểm tra chữ ký, thời hạn, ràng buộc CA, mục đích sử dụng và danh tính dịch vụ.
-4. Kiểm tra **hostname** theo tên trong URL và **Subject Alternative Name (SAN)**; phân biệt DNS name với IP literal, wildcard và Common Name.
-5. Phân biệt các vai trò của **DNS resolution**, **TLS SNI**, **certificate hostname validation**, **HTTP Host / :authority** và **service routing**.
-6. Hiểu vì sao server có chứng chỉ hợp lệ cho **một tên miền khác** không phải là server mà client đang muốn gọi.
-7. Chẩn đoán các lỗi thường gặp: certificate hết hạn, thiếu intermediate, untrusted root, hostname mismatch, cấu hình proxy/CDN sai, đồng hồ lệch, key/certificate không khớp hoặc certificate policy không đạt.
-8. Hiểu ranh giới xác thực peer khi có **TLS termination**, proxy inspection, private CA, service mesh và **mTLS**.
-9. Dùng Java `HttpClient`, `curl` và OpenSSL để kiểm tra kết nối HTTPS **mà không vô hiệu hóa xác minh chứng chỉ**.
-10. Thiết kế checklist phát hành/rotation chứng chỉ và ma trận kiểm thử cho các HTTP API có thông tin nhạy cảm.
+1. Explain why **encrypted HTTPS lacking proper server authentication** remains vulnerable to endpoint impersonation attacks.
+2. Distinguish **certificate**, **public/private key**, **certificate authority (CA)**, **trust anchor**, **leaf certificate**, **intermediate CA**, and **certificate chain**.
+3. Describe how a client builds a certificate path to an **authorized trust anchor**, checking signatures, validity periods, CA constraints, key usage purposes, and service identity.
+4. Validate a **hostname** against the URL name and **Subject Alternative Name (SAN)**; distinguish DNS names from IP literals, wildcards, and Common Names.
+5. Distinguish the roles of **DNS resolution**, **TLS SNI**, **certificate hostname validation**, **HTTP Host / :authority**, and **service routing**.
+6. Understand why a server presenting a valid certificate for **another domain** is not the server the client intended to call.
+7. Diagnose common errors: expired certificates, missing intermediates, untrusted roots, hostname mismatches, proxy/CDN misconfigurations, clock skew, key/certificate mismatches, or unmet certificate policies.
+8. Understand peer authentication boundaries with **TLS termination**, proxy inspection, private CAs, service meshes, and **mTLS**.
+9. Use Java `HttpClient`, `curl`, and OpenSSL to inspect HTTPS connections **without disabling certificate verification**.
+10. Design a certificate issuance/rotation checklist and test matrix for HTTP APIs handling sensitive data.
 
-Bài thuộc chương **Bảo mật HTTP** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module học về toàn bộ đường đi HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; đồng thời thực hành cache, redirect, content negotiation và lỗi truyền tải đúng ngữ nghĩa. Ở bài này, đối tượng nghiên cứu chính là **danh tính của TLS endpoint mà một HTTP client đang kết nối**, đặc biệt qua **chuỗi chứng chỉ và tên host**.
+This lesson belongs to the **HTTP Security** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module covers the entire HTTP request–response path via URLs, methods, status codes, headers, bodies, protocol versions, and connections; while practicing caching, redirects, content negotiation, and transport errors semantically. In this lesson, the primary subject is **the identity of the TLS endpoint to which an HTTP client connects**, specifically via **certificate chains and hostnames**.
 
-> **Nguyên tắc:** Mã hóa giúp ngăn người ngoài đọc/sửa payload trên chặng TLS; **xác thực danh tính** giúp client biết kênh mã hóa ấy kết thúc ở **đúng dịch vụ mong muốn**. Không kiểm tra đúng certificate chain **và** tên host thì không thể coi kết nối là xác thực server đầy đủ.
+> **Principle:** Encryption prevents outsiders from reading/modifying payloads on the TLS hop; **identity authentication** tells the client that the encrypted channel terminates at **the intended service**. Without validating both the certificate chain **and** the hostname, a connection cannot be considered fully server-authenticated.
 
 ---
 
-## 1. Tình huống mở đầu: mã hóa với nhầm người
+## 1. Opening Scenario: Encrypting to the Wrong Party
 
-Một ứng dụng muốn gửi token đến:
+An application wants to send a token to:
 
 ```text
 https://api.learning.example.test/users/me
 ```
 
-Kẻ tấn công chiếm quyền điều khiển DNS hoặc đường mạng và dẫn client tới một máy khác. Máy này cũng hỗ trợ TLS và gửi một chứng chỉ được cấp cho:
+An attacker hijacks DNS or the network path and directs the client to a different machine. That machine also supports TLS and presents a certificate issued for:
 
 ```text
 malicious.example.test
 ```
 
-Nếu client **chấp nhận mọi chứng chỉ** hoặc **bỏ kiểm tra tên host**, quá trình trao đổi có thể diễn ra như sau:
+If the client **accepts all certificates** or **skips hostname verification**, the exchange can unfold as follows:
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP Client
-    participant A as Máy giả mạo
-    participant S as API thật
-    Note over C: Muốn gọi api.learning.example.test
-    C->>A: Kết nối theo địa chỉ bị chuyển hướng
-    A-->>C: Certificate cho malicious.example.test
-    Note over C: Nếu bỏ hostname verification...
-    C->>A: Gửi Authorization qua TLS tới A
-    Note over A: Kẻ giả mạo đọc được token sau giải mã
-    Note over S: API thật không hề nhận request
+    participant A as Impersonating Machine
+    participant S as Real API
+    Note over C: Wants to call api.learning.example.test
+    C->>A: Connects to redirected address
+    A-->>C: Certificate for malicious.example.test
+    Note over C: If hostname verification is skipped...
+    C->>A: Sends Authorization over TLS to A
+    Note over A: Impersonator reads token after decryption
+    Note over S: Real API never receives the request
 ```
 
-**Mã hóa không cứu được tình huống này** nếu client đã chọn nhầm peer và không xác minh peer đó có quyền đại diện cho hostname đích.
+**Encryption cannot save this scenario** if the client picked the wrong peer and failed to verify that the peer is authorized to represent the target hostname.
 
-### Hai phép kiểm tra khác nhau
+### Two Distinct Checks
 
-- **Certificate path validation:** Chứng chỉ server có được cấp và ràng buộc hợp lệ theo một trust anchor được phép không?
-- **Service identity / hostname validation:** Chứng chỉ ấy có xác nhận **đúng tên dịch vụ mà client muốn truy cập** không?
+- **Certificate path validation:** Was the server certificate validly issued and constrained under an authorized trust anchor?
+- **Service identity / hostname validation:** Does that certificate confirm **the exact service name the client intends to access**?
 
-Một chứng chỉ CA hợp lệ cho `malicious.example.test` vẫn **không hợp lệ** làm bằng chứng danh tính của `api.learning.example.test`.
+A valid CA-signed certificate for `malicious.example.test` is still **invalid** as proof of identity for `api.learning.example.test`.
 
-## 2. Phân biệt bốn khái niệm: địa chỉ, danh tính, kết nối và quyền
+## 2. Distinguishing Four Concepts: Address, Identity, Connection, and Permission
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the Question | Example |
 | --- | --- | --- |
-| **Địa chỉ mạng** | Gửi packet tới đâu? | IP `192.0.2.10` |
-| **Danh tính dịch vụ** | Tôi thật sự muốn nói chuyện với ai? | `api.learning.example.test` |
-| **TLS peer authentication** | Peer có chứng minh được quyền dùng danh tính kỳ vọng không? | Certificate chain + SAN + handshake |
-| **HTTP/application authorization** | Caller được phép làm gì sau khi kết nối? | GET bài học, cập nhật tài khoản |
+| **Network address** | Where to send packets? | IP `192.0.2.10` |
+| **Service identity** | Who do I actually want to talk to? | `api.learning.example.test` |
+| **TLS peer authentication** | Did the peer prove authority to use the expected identity? | Certificate chain + SAN + handshake |
+| **HTTP/application authorization** | What is the caller allowed to do after connecting? | GET lesson, update account |
 
-### Không dùng một lớp để thay thế lớp khác
+### Do Not Substitute One Layer for Another
 
-- DNS trả một IP **không chứng minh** máy tại IP đó là API mong muốn.
-- Server trả TLS certificate hợp lệ cho **tên khác** không chứng minh danh tính đúng.
-- Certificate đúng **không chứng minh** người dùng được phép đọc mọi tài nguyên.
-- HTTP status `200` **không chứng minh** ứng dụng an toàn nếu client đã kết nối với peer giả.
-- TLS bảo vệ body **không làm `POST` trở nên lũy đẳng** nếu retry sau timeout.
+- DNS returning an IP **does not prove** the machine at that IP is the intended API.
+- A server returning a valid TLS certificate for **another name** does not prove the right identity.
+- A valid certificate **does not prove** the user is permitted to read every resource.
+- An HTTP status `200` **does not prove** the app is secure if the client connected to a fake peer.
+- TLS protecting the body **does not make `POST` idempotent** when retrying after a timeout.
 
-Đây là những ranh giới độc lập cần được hiểu đúng trong giao tiếp HTTP.
+These are independent boundaries that must be properly understood in HTTP communication.
 
-## 3. Từ URL đến TLS endpoint: từng tên xuất hiện ở đâu?
+## 3. From URL to TLS Endpoint: Where Does Each Name Appear?
 
-Với URI:
+Given the URI:
 
 ```text
 https://api.learning.example.test:8443/lessons/42?lang=vi
 ```
 
-client xử lý nhiều thông tin khác nhau:
+the client processes several distinct pieces of information:
 
 ```text
 Scheme:          https
@@ -96,96 +96,96 @@ Port:            8443
 Path:            /lessons/42
 Query:           lang=vi
 
-DNS resolution:  api.learning.example.test -> IP đích
-TLS SNI:         thường nêu api.learning.example.test
-Cert SAN:        phải phù hợp danh tính mong đợi
+DNS resolution:  api.learning.example.test -> destination IP
+TLS SNI:         usually states api.learning.example.test
+Cert SAN:        must match expected identity
 HTTP authority:  api.learning.example.test:8443
 ```
 
-### Một sơ đồ về ranh giới
+### A Boundary Diagram
 
 ```mermaid
 flowchart TD
-    A[URI người dùng/ứng dụng định gọi] --> B[Tách scheme host port]
-    B --> C[DNS hoặc cơ chế phân giải địa chỉ]
-    C --> D[Thiết lập TCP/TLS hoặc QUIC/TLS]
-    B --> E[Tên dịch vụ kỳ vọng]
-    D --> F[Nhận certificate và handshake]
-    F --> G[Kiểm tra chain/chính sách]
-    E --> H[Kiểm tra SAN/hostname]
-    G --> I{Cả hai đạt?}
+    A[URI the user/app intends to call] --> B[Parse scheme, host, port]
+    B --> C[DNS or address resolution]
+    C --> D[Establish TCP/TLS or QUIC/TLS]
+    B --> E[Expected service name]
+    D --> F[Receive certificate and handshake]
+    F --> G[Validate chain/policy]
+    E --> H[Validate SAN/hostname]
+    G --> I{Both pass?}
     H --> I
-    I -- Không --> J[FAIL CLOSED, không gửi secret]
-    I -- Có --> K[Gửi HTTP request qua kênh TLS đã xác thực]
+    I -- No --> J[FAIL CLOSED, do not send secrets]
+    I -- Yes --> K[Send HTTP request over authenticated TLS channel]
 ```
 
-**Nguồn chân lý cho tên host cần xác minh thường là tên đích trong URI được ứng dụng lựa chọn**, không phải một tên do server/proxy tự trả về sau khi bị chuyển hướng ở tầng mạng.
+**The source of truth for the hostname to verify is usually the target name in the URI chosen by the application**, not a name returned by a server/proxy after network-level redirection.
 
-## 4. Chứng chỉ X.509 chứa những gì?
+## 4. What Does an X.509 Certificate Contain?
 
-Một certificate X.509 dùng cho TLS server chứa dữ liệu được CA ký, gồm các thông tin quan trọng:
+An X.509 certificate used for a TLS server contains CA-signed data, including important fields:
 
-| Trường/extension | Ý nghĩa |
+| Field/Extension | Meaning |
 | --- | --- |
-| **Subject** | Thông tin chủ thể theo cấu trúc certificate |
-| **Issuer** | Tên thực thể phát hành chứng chỉ |
-| **Serial number** | Số sê-ri trong phạm vi issuer |
+| **Subject** | Subject information per certificate structure |
+| **Issuer** | Name of the entity issuing the certificate |
+| **Serial number** | Serial number within the issuer's scope |
 | **Validity** | `notBefore` / `notAfter` |
-| **Subject Public Key Info** | Public key của chủ thể và thuật toán |
-| **Signature Algorithm/Value** | Chữ ký chứng chỉ của issuer |
-| **Subject Alternative Name (SAN)** | Các danh tính như DNS name hoặc IP address |
-| **Basic Constraints** | Certificate có phải CA không, ràng buộc độ sâu |
-| **Key Usage** | Các thao tác mật mã phù hợp với key |
-| **Extended Key Usage (EKU)** | Mục đích mở rộng, ví dụ `serverAuth` |
-| **Name Constraints** | Ràng buộc không gian tên có thể áp trên CA |
-| **Authority/Subject Key Identifier** | Hỗ trợ nhận diện khóa và xây chain |
-| **AIA / CRL Distribution Points** | Metadata có thể dùng cho tìm intermediate/trạng thái thu hồi |
+| **Subject Public Key Info** | Subject's public key and algorithm |
+| **Signature Algorithm/Value** | Issuer's signature over the certificate |
+| **Subject Alternative Name (SAN)** | Identities such as DNS names or IP addresses |
+| **Basic Constraints** | Whether the certificate is a CA, depth constraints |
+| **Key Usage** | Cryptographic operations appropriate for the key |
+| **Extended Key Usage (EKU)** | Extended purposes, e.g., `serverAuth` |
+| **Name Constraints** | Namespace constraints enforceable on a CA |
+| **Authority/Subject Key Identifier** | Aids key identification and chain building |
+| **AIA / CRL Distribution Points** | Metadata usable for locating intermediates/revocation status |
 
-Không phải mọi trường/extension đều có mặt trong mọi certificate, và cách client áp chính sách phụ thuộc TLS stack/trust policy.
+Not every field/extension appears in every certificate, and how a client enforces policy depends on the TLS stack/trust policy.
 
-### Chứng chỉ là bằng chứng có chữ ký, không phải secret
+### A Certificate Is Signed Proof, Not a Secret
 
-**Public certificate** thường có thể được gửi công khai cho client. **Private key tương ứng phải được giữ bí mật** tại endpoint được ủy quyền.
+A **public certificate** can generally be sent openly to clients. The corresponding **private key must be kept secret** on the authorized endpoint.
 
-Nếu bạn tải một file `.crt` hoặc `.pem` chứa public certificate, việc đó không đồng nghĩa bạn có private key.
+If you download a `.crt` or `.pem` file containing a public certificate, that does not mean you possess the private key.
 
-## 5. Private key, public key và chứng minh sở hữu
+## 5. Private Key, Public Key, and Proof of Possession
 
-Chứng chỉ server chứa **public key**. TLS endpoint phải chứng minh có quyền sử dụng **private key tương ứng** trong quá trình xác thực handshake.
+The server certificate contains the **public key**. The TLS endpoint must prove it is authorized to use the **corresponding private key** during handshake authentication.
 
-Trong TLS 1.3, bản tin `CertificateVerify` là một phần của việc server ký transcript handshake bằng key phù hợp; các phiên bản/cơ chế TLS khác có quy trình khác nhau.
+In TLS 1.3, the `CertificateVerify` message is part of the server signing the handshake transcript with the appropriate key; other TLS versions/mechanisms have different procedures.
 
-### Vì sao cần cả certificate và proof of possession?
+### Why Are Both Certificate and Proof of Possession Needed?
 
-Một attacker có thể tải certificate công khai của `api.learning.example.test` từ Internet. Nếu chỉ cần gửi lại certificate ấy để được tin, attacker đã dễ dàng giả mạo server.
+An attacker can download the public certificate of `api.learning.example.test` from the Internet. If simply resending that certificate were enough to be trusted, an attacker could easily impersonate the server.
 
-TLS không dừng ở việc xem file chứng chỉ; handshake còn phải xác lập khóa và xác thực theo các thuật toán của giao thức. Attacker chỉ có certificate công khai **không tự có private key hợp lệ** để hoàn thành xác thực.
+TLS does not stop at inspecting the certificate file; the handshake must establish keys and authenticate per protocol algorithms. An attacker with only the public certificate **does not automatically possess a valid private key** to complete authentication.
 
-### Private key bị lộ thì sao?
+### What If a Private Key Is Compromised?
 
-Khi một private key server thực sự bị lộ, mức độ rủi ro phụ thuộc khóa, giao thức và khả năng attacker, nhưng cần quy trình sự cố:
+When a server private key is genuinely compromised, severity depends on the key, protocol, and attacker capabilities, requiring an incident response process:
 
-1. Ngừng sử dụng/rotate key bị lộ.
-2. Cấp chứng chỉ và key mới.
-3. Triển khai an toàn tới các TLS endpoints.
-4. Thực hiện thu hồi/chính sách thông báo theo hệ sinh thái áp dụng.
-5. Kiểm tra logs và phạm vi compromise.
-6. Xem lại cách lưu trữ/secrets và quyền truy cập key.
+1. Stop using/rotate the compromised key.
+2. Issue a new certificate and key.
+3. Deploy securely to TLS endpoints.
+4. Execute revocation/notification policies per the applicable ecosystem.
+5. Audit logs and scope of compromise.
+6. Review secret/key storage and access permissions.
 
-**Chỉ gia hạn ngày hết hạn nhưng giữ nguyên private key bị lộ không giải quyết được vấn đề chính.**
+**Merely extending the expiration date while keeping a compromised private key does not solve the core problem.**
 
-## 6. Leaf, intermediate và root: các vai trò khác nhau
+## 6. Leaf, Intermediate, and Root: Distinct Roles
 
-Một chain thường được hình dung như sau:
+A chain is typically visualized as:
 
 ```text
-Root CA — trust anchor đã có trong client
+Root CA — trust anchor already in client
       |
-      | cấp / ký chứng chỉ CA con
+      | issues / signs subordinate CA cert
       v
 Intermediate CA
       |
-      | ký certificate của server
+      | signs server certificate
       v
 Leaf certificate
       |
@@ -193,107 +193,107 @@ Leaf certificate
 api.learning.example.test
 ```
 
-### Leaf certificate
+### Leaf Certificate
 
-- Đại diện cho server/TLS endpoint.
-- Chứa public key của server.
-- Chứa tên host/IP được phép theo SAN.
-- Có validity và constraints phù hợp.
-- Thông thường **không có quyền cấp chứng chỉ CA**.
+- Represents the server/TLS endpoint.
+- Contains the server's public key.
+- Contains authorized hostnames/IPs in SAN.
+- Has appropriate validity and constraints.
+- Typically **has no authority to issue CA certificates**.
 
 ### Intermediate CA
 
-- Là CA cấp dưới root hoặc CA khác.
-- Được một CA có thẩm quyền ký.
-- Có `BasicConstraints: CA:TRUE` và các ràng buộc thích hợp.
-- Có thể cấp certificate cho server trong phạm vi policy cho phép.
+- A CA subordinate to a root or another CA.
+- Signed by an authoritative CA.
+- Has `BasicConstraints: CA:TRUE` and appropriate constraints.
+- Can issue server certificates within permitted policy scope.
 
-### Root CA / trust anchor
+### Root CA / Trust Anchor
 
-- Là mốc tin cậy đã được client cho phép trong trust store.
-- Có thể là root self-signed được cài đặt trước.
-- Root **không nhất thiết phải được server gửi** trong TLS handshake.
-- Trust anchor là quyết định của client/tổ chức, không phải “bất kỳ root nào trên Internet”.
+- The trust anchor pre-authorized in the client's trust store.
+- May be a pre-installed self-signed root.
+- The root **does not necessarily have to be sent by the server** in the TLS handshake.
+- Trust anchors are a client/organization decision, not "any root on the Internet."
 
-**Trust không bắt đầu từ certificate leaf gửi qua mạng.** Nó bắt đầu từ tập trust anchors client chủ động chấp nhận.
+**Trust does not start from the leaf certificate sent over the network.** It starts from the set of trust anchors the client proactively accepts.
 
-## 7. Cách kiểm tra chuỗi chữ ký
+## 7. How Signature Chains Are Validated
 
-Ví dụ:
+Example:
 
 ```text
-Leaf L được Intermediate I ký.
-Intermediate I được Root R ký.
-Client đã tin Root R.
+Leaf L is signed by Intermediate I.
+Intermediate I is signed by Root R.
+Client already trusts Root R.
 ```
 
-Một quá trình validation khái niệm:
+A conceptual validation process:
 
-1. Đọc leaf do TLS server gửi.
-2. Xây đường dẫn từ leaf qua một hoặc nhiều CA certificates.
-3. Xác minh các chữ ký và thuật toán trên đường dẫn.
-4. Xác minh CA certificates có quyền ký CA/leaf theo policy.
-5. Kiểm tra validity và các ràng buộc có liên quan.
-6. Đưa đường dẫn đến trust anchor được phép.
-7. Kiểm tra leaf phù hợp mục đích **TLS server authentication**.
-8. **Riêng biệt:** kiểm tra danh tính host mà application yêu cầu.
+1. Read the leaf sent by the TLS server.
+2. Build a path from the leaf through one or more CA certificates.
+3. Verify signatures and algorithms along the path.
+4. Verify CA certificates are authorized to sign CAs/leaves per policy.
+5. Check validity periods and relevant constraints.
+6. Terminate the path at an authorized trust anchor.
+7. Verify the leaf suits the **TLS server authentication** purpose.
+8. **Separately:** verify the host identity requested by the application.
 
 ```mermaid
 flowchart TD
-    L[Leaf certificate] --> I{Chữ ký và issuer hợp lệ?}
-    I -- Không --> F[FAIL]
-    I -- Có --> C[Intermediate CA]
-    C --> B{BasicConstraints KeyUsage và policy đạt?}
-    B -- Không --> F
-    B -- Có --> R{Xây tới trust anchor được cho phép?}
-    R -- Không --> F
-    R -- Có --> V{Validity/chính sách đạt?}
-    V -- Không --> F
-    V -- Có --> H{Tên host khớp SAN?}
-    H -- Không --> F
-    H -- Có --> OK[Peer identity validated]
+    L[Leaf certificate] --> I{Valid signature and issuer?}
+    I -- No --> F[FAIL]
+    I -- Yes --> C[Intermediate CA]
+    C --> B{BasicConstraints, KeyUsage, and policy pass?}
+    B -- No --> F
+    B -- Yes --> R{Builds to an authorized trust anchor?}
+    R -- No --> F
+    R -- Yes --> V{Validity/policy pass?}
+    V -- No --> F
+    V -- Yes --> H{Hostname matches SAN?}
+    H -- No --> F
+    H -- Yes --> OK[Peer identity validated]
 ```
 
-Sơ đồ là **mô hình khái niệm**, không phải định nghĩa đầy đủ tất cả bước thuật toán PKIX của RFC 5280.
+This diagram is a **conceptual model**, not a complete definition of all RFC 5280 PKIX algorithm steps.
 
-## 8. Không phải cứ Issuer và Subject giống nhau là đủ
+## 8. Matching Issuer and Subject Names Is Not Enough
 
-Một kiểm tra đơn giản hóa sai:
+An incorrect oversimplified check:
 
 ```text
 if leaf.issuer == intermediate.subject:
     trust leaf
 ```
 
-Tên issuer/subject chỉ là dữ liệu định danh trong chứng chỉ. Client còn phải xác minh **chữ ký bằng public key đúng** và toàn bộ constraints.
+Issuer/subject names are merely identifying metadata in the certificate. The client must also verify **the cryptographic signature with the proper public key** and all constraints.
 
-Tương tự:
+Similarly:
 
 ```text
 if root.subject == "Trusted Root":
     trust it
 ```
 
-là sai. Attacker có thể tạo một certificate tự ký và đặt Subject giống tên root nổi tiếng. Trust anchor phải được xác định bằng **khóa/chứng chỉ thực sự được client quản trị**, không chỉ chuỗi tên.
+is wrong. An attacker can generate a self-signed certificate and set Subject to a famous root's name. A trust anchor must be identified by **the actual key/certificate managed by the client**, not just a name string.
 
-### Một ví dụ dễ nhớ
+### A Memorable Rule
 
-**Tên CA không phải mật khẩu**, và **tên host trong Subject không phải bằng chứng tự thân**. Giá trị bảo mật đến từ **chữ ký và chuỗi trust** cộng với **kiểm tra đúng danh tính đích**.
+**A CA name is not a password**, and **a hostname in Subject is not self-proving**. Security comes from **signatures and the trust chain** combined with **validating the intended target identity**.
 
-## 9. Vì sao server thường gửi intermediate nhưng không cần gửi root?
+## 9. Why Servers Usually Send Intermediates But Don't Need to Send the Root
 
-Một TLS server thường gửi:
+A TLS server usually sends:
 
 ```text
 Leaf certificate
 Intermediate certificate(s)
 ```
 
-Client đã có **root trust anchor** trong trust store. Gửi root tự ký không làm nó đáng tin hơn; client vẫn phải dựa vào trust store của chính mình.
+The client already has the **root trust anchor** in its trust store. Sending a self-signed root does not make it more trustworthy; the client must still rely on its own trust store.
 
-### Khi thiếu intermediate
+### When an Intermediate Is Missing
 
-Client có thể báo lỗi:
+The client may report errors like:
 
 ```text
 unable to get local issuer certificate
@@ -301,17 +301,17 @@ certificate path building failed
 unknown_ca
 ```
 
-Một số client có thể tìm intermediate theo cơ chế bổ sung như AIA fetching; client khác không thực hiện hoặc bị chính sách mạng cấm.
+Some clients can fetch intermediates via supplementary mechanisms like AIA fetching; others do not or are blocked by network policy.
 
-**Đừng dựa vào việc browser tự tìm intermediate để kết luận server cấu hình chain đúng cho tất cả clients.** Nên cấu hình server trình bày chain phù hợp.
+**Do not rely on a browser auto-fetching intermediates to conclude the server chain is configured properly for all clients.** Configure the server to present the proper chain.
 
-### Khi server gửi root
+### When the Server Sends the Root
 
-Không nhất thiết là lỗi bảo mật nghiêm trọng trong mọi ngữ cảnh, nhưng thường **không cần thiết**. Quan trọng là server gửi đúng leaf/intermediate, còn client xây được path hợp lệ tới trust anchor.
+Not necessarily a critical security flaw in every context, though generally **unnecessary**. What matters is that the server sends the right leaf/intermediates and the client can build a valid path to a trust anchor.
 
-## 10. Certificate path có thể không duy nhất
+## 10. Certificate Paths May Not Be Unique
 
-Một CA có thể có intermediate được **cross-sign**, tạo nhiều đường dẫn hợp lệ hoặc gần hợp lệ. Client có thể chọn đường dẫn phù hợp với trust anchors và policy của nó.
+A CA may have an **intermediate that is cross-signed**, creating multiple valid or near-valid paths. Clients may choose a path fitting their trust anchors and policies.
 
 ```text
              Root A
@@ -327,52 +327,52 @@ Một CA có thể có intermediate được **cross-sign**, tạo nhiều đư�
                Leaf
 ```
 
-Một client cũ tin Root A nhưng không tin Root B có thể có kết quả khác client mới, ngay cả khi kết nối tới cùng một hostname.
+An older client trusting Root A but not Root B may get a different result from a newer client, even when connecting to the same hostname.
 
-### Điều cần hiểu khi chẩn đoán
+### What to Understand When Diagnosing
 
-- Không nhất thiết phải dùng đúng chuỗi mà browser khác đã chọn.
-- Root store của JVM/container và OS có thể khác.
-- Chính sách SHA/signature algorithm có thể khác theo phiên bản.
-- Intermediate được trình bày không đúng có thể tạo đường dẫn khó xây.
-- Path building có thể chịu ảnh hưởng của available intermediates hoặc constraints.
+- Clients do not necessarily use the exact chain another browser chose.
+- JVM/container and OS root stores may differ.
+- SHA/signature algorithm policies may differ across versions.
+- Improperly presented intermediates can create hard-to-build paths.
+- Path building can be affected by available intermediates or constraints.
 
-**Không giải quyết bằng cách chấp nhận mọi certificate.** Phải xem trust anchors, chain và policy của client thật.
+**Do not solve this by accepting all certificates.** Inspect the trust anchors, chain, and policy of the actual client.
 
-## 11. Basic Constraints và Key Usage ngăn certificate “leo quyền”
+## 11. Basic Constraints and Key Usage Prevent Certificate "Privilege Escalation"
 
-Một leaf certificate được cấp để làm TLS server không được mặc định có quyền phát hành chứng chỉ cho hostname khác.
+A leaf certificate issued for a TLS server must not by default possess authority to issue certificates for other hostnames.
 
-Các extension giúp ràng buộc:
+Extensions that enforce constraints:
 
-| Extension | Ví dụ ý nghĩa |
+| Extension | Example Meaning |
 | --- | --- |
-| `BasicConstraints CA:TRUE` | Certificate có thể hoạt động như CA, khi các điều kiện khác đạt |
-| `BasicConstraints CA:FALSE` | Leaf không được dùng như CA |
-| `pathLenConstraint` | Giới hạn số cấp CA trung gian theo quy tắc PKIX |
-| `KeyUsage keyCertSign` | Khóa được phép ký certificates khi certificate là CA |
-| `KeyUsage digitalSignature` | Hỗ trợ mục đích chữ ký trong các trường hợp TLS phù hợp |
-| `ExtendedKeyUsage serverAuth` | Certificate phù hợp cho xác thực server theo policy |
-| `NameConstraints` | Giới hạn không gian tên CA có thể cấp |
+| `BasicConstraints CA:TRUE` | Certificate can act as a CA, if other conditions are met |
+| `BasicConstraints CA:FALSE` | Leaf cannot be used as a CA |
+| `pathLenConstraint` | Limits intermediate CA levels per PKIX rules |
+| `KeyUsage keyCertSign` | Key is permitted to sign certificates when the certificate is a CA |
+| `KeyUsage digitalSignature` | Supports signature usage in applicable TLS cases |
+| `ExtendedKeyUsage serverAuth` | Certificate is suitable for server authentication per policy |
+| `NameConstraints` | Restricts the namespace a CA may issue for |
 
-### Sai lầm
+### Mistake
 
 ```text
-Intermediate certificate có chữ ký hợp lệ
-=> chắc chắn được phép ký mọi DNS hostname.
+Intermediate certificate has a valid signature
+=> surely permitted to sign any DNS hostname.
 ```
 
-Chưa đủ. Nó có thể bị ràng buộc bởi name constraints, policy và quyền sử dụng key.
+Not sufficient. It may be restricted by name constraints, policies, and key usage permissions.
 
-### Lưu ý về EKU
+### Note on EKU
 
-Không phải mọi certificate đều có cách trình bày EKU giống nhau; TLS stack áp các quy tắc phù hợp với profile và policy của nó. Không chỉ grep chữ `serverAuth` rồi bỏ qua các bước PKIX khác.
+Not every certificate presents EKU identically; TLS stacks enforce rules aligned with their profiles and policies. Do not simply grep for `serverAuth` and ignore other PKIX steps.
 
-## 12. SAN là nơi client kiểm tra tên server
+## 12. SAN Is Where Clients Verify the Server Name
 
-**Subject Alternative Name (SAN)** là extension chứa các danh tính được certificate xác nhận.
+**Subject Alternative Name (SAN)** is the extension containing identities certified by the certificate.
 
-Một certificate có thể có:
+A certificate might contain:
 
 ```text
 X509v3 Subject Alternative Name:
@@ -380,36 +380,36 @@ X509v3 Subject Alternative Name:
     DNS:api-backup.learning.example.test
 ```
 
-Khi client muốn gọi:
+When a client wants to call:
 
 ```text
 https://api.learning.example.test
 ```
 
-nó kiểm tra hostname đích so với các tên được certificate cho phép theo profile HTTPS/thuật toán đối sánh thích hợp.
+it checks the target hostname against the names authorized by the certificate per the HTTPS profile and appropriate matching algorithm.
 
-### SAN hỗ trợ nhiều loại tên
+### SAN Supports Multiple Name Types
 
-| SAN name type | Ví dụ | Mục đích |
+| SAN name type | Example | Purpose |
 | --- | --- | --- |
-| `dNSName` | `api.learning.example.test` | Tên DNS |
-| `iPAddress` | `192.0.2.10` | Địa chỉ IP |
-| `uniformResourceIdentifier` | Một URI phù hợp profile | Dùng trong những ứng dụng/profile cụ thể |
-| `rfc822Name` | Email address | Không tự là hostname HTTPS |
+| `dNSName` | `api.learning.example.test` | DNS name |
+| `iPAddress` | `192.0.2.10` | IP address |
+| `uniformResourceIdentifier` | A profile-appropriate URI | Used in specific applications/profiles |
+| `rfc822Name` | Email address | Not automatically an HTTPS hostname |
 
-**Với HTTPS tới một DNS hostname, trọng tâm là tên DNS được chứng nhận.** Không dùng email/URI tùy ý làm thay thế cho SAN DNS-ID khi client cần xác thực DNS hostname.
+**For HTTPS to a DNS hostname, the focus is the certified DNS name.** Do not substitute arbitrary email/URI entries for a SAN DNS-ID when the client needs DNS hostname validation.
 
-## 13. Common Name (CN) không còn là cách đặt tên HTTPS đáng tin cậy
+## 13. Common Name (CN) Is No Longer a Reliable Way to Name HTTPS Hosts
 
-Chứng chỉ cũ có thể có:
+Older certificates may contain:
 
 ```text
 Subject: CN=api.learning.example.test
 ```
 
-Trong các triển khai hiện đại, **không nên trông chờ CN fallback** khi certificate thiếu SAN. Các đặc tả xác minh danh tính dịch vụ hiện đại nhấn mạnh danh tính được khai báo qua **SAN** phù hợp.
+In modern deployments, **do not expect CN fallback** when a certificate lacks SAN. Modern service identity verification specifications emphasize identities declared via the appropriate **SAN**.
 
-### Một tình huống
+### A Scenario
 
 ```text
 URL host:
@@ -417,148 +417,148 @@ URL host:
 
 Certificate:
   Subject CN = api.learning.example.test
-  SAN: không có
+  SAN: none
 ```
 
-Một số client/phiên bản cũ có thể từng chấp nhận cách này; client hiện đại hoặc policy nghiêm ngặt có thể từ chối.
+Some legacy clients/versions might have accepted this; modern clients or strict policies may reject it.
 
-**Giải pháp đúng:** cấp một certificate có `subjectAltName = DNS:api.learning.example.test`. Không tắt hostname verification hoặc ép client dùng CN fallback để né cấu hình sai.
+**Proper fix:** issue a certificate with `subjectAltName = DNS:api.learning.example.test`. Do not disable hostname verification or force clients to use CN fallback to work around misconfiguration.
 
-## 14. DNS hostname khác IP literal
+## 14. DNS Hostnames Differ from IP Literals
 
-Hai URI này không có cùng danh tính đích:
+These two URIs do not share the same target identity:
 
 ```text
 https://api.learning.example.test/status
 https://192.0.2.10/status
 ```
 
-URI thứ nhất có **DNS hostname**; URI thứ hai có **IP literal**.
+The first URI has a **DNS hostname**; the second has an **IP literal**.
 
-### Khi gọi bằng DNS hostname
+### When Calling by DNS Hostname
 
-Client cần certificate có SAN DNS name phù hợp:
+The client requires a certificate with a matching SAN DNS name:
 
 ```text
 DNS:api.learning.example.test
 ```
 
-### Khi gọi bằng IP literal
+### When Calling by IP Literal
 
-Client cần certificate chứa IP address SAN phù hợp:
+The client requires a certificate containing a matching IP address SAN:
 
 ```text
 IP Address:192.0.2.10
 ```
 
-Một SAN:
+A SAN of:
 
 ```text
 DNS:192.0.2.10
 ```
 
-không phải cách tương đương bảo đảm xác thực IP literal theo profile hiện đại.
+is not a guaranteed equivalent for validating an IP literal under modern profiles.
 
-### Địa chỉ IP ở ví dụ
+### Example IP Address
 
-`192.0.2.10` thuộc dải dành cho tài liệu minh họa. Không suy endpoint này có server HTTPS thật.
+`192.0.2.10` belongs to a documentation example range. Do not assume this endpoint hosts a real HTTPS server.
 
-### Nếu service chỉ có chứng chỉ DNS nhưng bạn cần kết nối một IP test?
+### What If a Service Only Has a DNS Certificate But You Need to Connect to a Test IP?
 
-Một cách kiểm thử là **giữ tên DNS trong URL** và override địa chỉ kết nối bằng công cụ như `curl --resolve`. Khi đó TLS SNI và hostname verification tiếp tục dùng tên DNS có ý nghĩa của URL.
+One testing method is to **keep the DNS name in the URL** and override the connection address with a tool like `curl --resolve`. TLS SNI and hostname verification then continue using the meaningful DNS name from the URL.
 
-## 15. Bảng đối chiếu hostname và certificate
+## 15. Hostname and Certificate Comparison Table
 
-| URL client muốn truy cập | SAN trên leaf | Đánh giá hostname |
+| URL Client Wants to Access | SAN on Leaf | Hostname Evaluation |
 | --- | --- | --- |
-| `https://api.learning.example.test` | `DNS:api.learning.example.test` | Khớp |
-| `https://api.learning.example.test` | `DNS:other.example.test` | Không khớp |
-| `https://api.learning.example.test` | `DNS:learning.example.test` | Không khớp |
-| `https://learning.example.test` | `DNS:*.learning.example.test` | Wildcard không khớp apex |
-| `https://api.learning.example.test` | `DNS:*.learning.example.test` | Có thể khớp theo quy tắc wildcard áp dụng |
-| `https://a.b.learning.example.test` | `DNS:*.learning.example.test` | Không khớp hai cấp label |
-| `https://192.0.2.10` | `IP:192.0.2.10` | Khớp IP SAN |
-| `https://192.0.2.10` | `DNS:api.learning.example.test` | Không khớp IP literal |
-| `https://api.learning.example.test` | CN đúng, SAN DNS khác | Không lấy CN để ghi đè SAN |
-| `https://api.learning.example.test:8443` | `DNS:api.learning.example.test` | Tên có thể khớp; port kiểm tra riêng |
+| `https://api.learning.example.test` | `DNS:api.learning.example.test` | Match |
+| `https://api.learning.example.test` | `DNS:other.example.test` | Mismatch |
+| `https://api.learning.example.test` | `DNS:learning.example.test` | Mismatch |
+| `https://learning.example.test` | `DNS:*.learning.example.test` | Wildcard does not match apex |
+| `https://api.learning.example.test` | `DNS:*.learning.example.test` | Can match per applicable wildcard rules |
+| `https://a.b.learning.example.test` | `DNS:*.learning.example.test` | Does not match two label levels |
+| `https://192.0.2.10` | `IP:192.0.2.10` | Matches IP SAN |
+| `https://192.0.2.10` | `DNS:api.learning.example.test` | Does not match IP literal |
+| `https://api.learning.example.test` | Matching CN, different DNS SAN | Do not override SAN with CN |
+| `https://api.learning.example.test:8443` | `DNS:api.learning.example.test` | Name can match; port checked separately |
 
-Các ví dụ giả định chain và các kiểm tra certificate khác đều đạt. **Hostname match chỉ là một điều kiện**, không phải kết luận trust hoàn chỉnh.
+These examples assume the chain and all other certificate checks pass. **Hostname match is only one condition**, not a complete trust conclusion.
 
-## 16. Wildcard certificate: khớp đúng phạm vi, không khớp vô hạn
+## 16. Wildcard Certificates: Match Specific Scope, Not Unlimited
 
-Certificate có SAN:
+A certificate with SAN:
 
 ```text
 DNS:*.learning.example.test
 ```
 
-thường dùng để phục vụ một cấp subdomain như:
+is typically used to serve a single subdomain level such as:
 
 ```text
 api.learning.example.test
 media.learning.example.test
 ```
 
-Nhưng không mặc định khớp:
+But it does not match by default:
 
 ```text
 learning.example.test
 v2.api.learning.example.test
 ```
 
-### Những lưu ý
+### Caveats
 
-- Wildcard không phải quyền đại diện cho mọi tên trong cả cây DNS.
-- Cách đối sánh chính xác phụ thuộc profile, TLS client và các quy tắc hiện đại.
-- Không dựa vào wildcard nhúng nhiều vị trí như `a*.example.test` hoặc `*.*.example.test` như thể được mọi client hỗ trợ.
-- Wildcard certificate có thể được nhiều service sử dụng, làm tăng rủi ro nếu **private key chung** bị lộ.
-- Phân phối private key wildcard tới nhiều máy/dịch vụ cần quản lý key nghiêm ngặt.
+- A wildcard does not represent every name across the entire DNS tree.
+- Exact matching rules depend on profile, TLS client, and modern standards.
+- Do not rely on multi-position or partial wildcards like `a*.example.test` or `*.*.example.test` as universally supported across clients.
+- A wildcard certificate may be shared across multiple services, increasing blast radius if the **shared private key** leaks.
+- Distributing wildcard private keys across multiple machines/services requires strict key management.
 
-### Thiết kế thực tế
+### Practical Design
 
-Nếu các service có trust boundary khác nhau, nên cân nhắc **certificate/key riêng cho từng service** thay vì chia sẻ một wildcard key qua toàn bộ môi trường.
+If services have different trust boundaries, consider **separate certificates/keys per service** rather than sharing one wildcard key across an entire environment.
 
-## 17. Chữ hoa/thường, IDNA và tên Unicode
+## 17. Case Sensitivity, IDNA, and Unicode Names
 
-Tên DNS có những quy tắc chuẩn hóa trước khi so certificate.
+DNS names have canonicalization rules prior to certificate comparison.
 
-### Không phân biệt chữ hoa trong DNS thông thường
+### Case-Insensitive Standard DNS
 
-`API.LEARNING.EXAMPLE.TEST` và `api.learning.example.test` biểu diễn tên DNS tương đương theo quy tắc DNS. Client HTTPS phải dùng thuật toán đối sánh được định nghĩa cho tên DNS, không so byte thô của chuỗi do người dùng nhập.
+`API.LEARNING.EXAMPLE.TEST` and `api.learning.example.test` represent equivalent DNS names under DNS rules. HTTPS clients must use the matching algorithm defined for DNS names, not raw byte comparisons of user-entered strings.
 
-### Tên miền quốc tế hóa
+### Internationalized Domain Names
 
-Một tên miền có ký tự Unicode có thể được biểu diễn dưới dạng **A-label (Punycode)** như `xn--...` sau xử lý IDNA phù hợp.
+A domain containing Unicode characters can be represented in **A-label (Punycode)** form like `xn--...` after appropriate IDNA processing.
 
-Không tự viết:
+Do not write your own:
 
 ```text
 urlHost.toLowerCase() == certificateSan.toLowerCase()
 ```
 
-rồi kết luận đã xác thực host đầy đủ, vì còn IDNA, wildcard và các quy tắc canonicalization.
+and conclude host validation is complete, because IDNA, wildcards, and canonicalization rules still apply.
 
-### Unicode confusables và phishing
+### Unicode Confusables and Phishing
 
-Hai tên miền nhìn gần giống nhau có thể là hai DNS identities khác nhau. Một attacker có thể đăng ký tên miền trông giống tên thương hiệu, được CA cấp certificate hợp lệ cho **tên miền giả**.
+Two visually similar domain names can be two distinct DNS identities. An attacker can register a domain resembling a brand name and obtain a valid CA-issued certificate for **the fake domain**.
 
-TLS xác thực **tên được truy cập**, không đánh giá tên ấy có đánh lừa người dùng bằng chữ giống nhau không. Cần thêm bảo vệ ở UX và kiểm soát domain.
+TLS validates **the name accessed**, not whether that name deceives users with lookalike characters. Additional protections in UX and domain monitoring are required.
 
-## 18. Trailing dot, CNAME và cách tên được phân giải
+## 18. Trailing Dots, CNAMEs, and Name Resolution
 
-### Trailing dot
+### Trailing Dots
 
-Tên DNS đầy đủ có thể được viết với dấu chấm cuối:
+A fully qualified DNS name may be written with a trailing dot:
 
 ```text
 api.learning.example.test.
 ```
 
-Các client có thể chuẩn hóa/đối chiếu theo các quy tắc áp dụng; không tự giả định mọi thư viện xử lý trailing dot giống nhau. Khi vận hành nên dùng hostname thống nhất và kiểm thử các client cần hỗ trợ.
+Clients may normalize/match per applicable rules; do not assume every library handles trailing dots identically. Operationally, use consistent hostnames and test supported clients.
 
 ### CNAME
 
-DNS có thể trả:
+DNS may return:
 
 ```text
 api.learning.example.test
@@ -566,22 +566,22 @@ api.learning.example.test
     A     192.0.2.10
 ```
 
-Điều đó **không tự thay đổi** tên mà client muốn xác thực.
+This **does not automatically change** the name the client wants to verify.
 
-Nếu người dùng gọi `https://api.learning.example.test`, certificate được trình bày ở TLS endpoint phải hợp lệ cho **api.learning.example.test** theo policy. Chỉ có SAN cho `edge.vendor-cdn.example.test` thường **không đủ**.
+If a user calls `https://api.learning.example.test`, the certificate presented at the TLS endpoint must be valid for **api.learning.example.test** per policy. Having only a SAN for `edge.vendor-cdn.example.test` is typically **insufficient**.
 
-### Lý do
+### Why
 
-DNS routing và TLS service identity giải quyết hai câu hỏi khác nhau:
+DNS routing and TLS service identity answer two different questions:
 
-- CNAME/địa chỉ: tìm đường tới endpoint.
-- SAN và trust: endpoint có quyền đại diện cho tên service mong muốn không?
+- CNAME/address: finding the path to the endpoint.
+- SAN and trust: is the endpoint authorized to represent the intended service name?
 
-Đừng coi kết quả DNS đã được phân giải là một “quyền đổi tên” certificate không cần kiểm tra.
+Do not treat resolved DNS records as a "permission to rename" the certificate without verification.
 
-## 19. SNI giúp server chọn certificate, nhưng không phải bằng chứng danh tính
+## 19. SNI Helps the Server Pick a Certificate, But Is Not Proof of Identity
 
-**Server Name Indication (SNI)** là phần mở rộng TLS thường giúp client báo tên DNS mong muốn để server/CDN chọn đúng certificate khi một IP phục vụ nhiều host.
+**Server Name Indication (SNI)** is a TLS extension that typically lets the client specify the desired DNS name so the server/CDN picks the right certificate when one IP serves multiple hosts.
 
 ```text
 Client connects to 192.0.2.10:443
@@ -589,24 +589,24 @@ Client connects to 192.0.2.10:443
   Server chooses certificate for api.learning.example.test
 ```
 
-### Hai bước không được nhầm
+### Two Steps Not to Confuse
 
-1. **SNI:** client cho server biết tên nó muốn phục vụ.
-2. **Certificate/hostname validation:** client kiểm tra server **thực sự** chứng minh được danh tính đó.
+1. **SNI:** the client tells the server which name it wants served.
+2. **Certificate/hostname validation:** the client verifies the server **actually** proves that identity.
 
-Nếu client gửi SNI đúng nhưng server trả certificate sai, **phải từ chối**.
+If the client sends the right SNI but the server returns the wrong certificate, **it must be rejected**.
 
-### SNI có thể không được mã hóa hoàn toàn
+### SNI May Not Be Fully Encrypted
 
-Trong nhiều triển khai TLS không có ECH, thông tin SNI có thể quan sát được trên mạng. ECH được thiết kế để bảo vệ một phần ClientHello khi được hỗ trợ, nhưng **không thay đổi yêu cầu xác minh certificate đúng service identity**.
+In many TLS deployments without ECH, SNI information is observable on the network. ECH is designed to protect part of ClientHello when supported, but **it does not change the requirement to verify the certificate matches the service identity**.
 
-### Khi không có SNI
+### When SNI Is Absent
 
-Server có thể chọn default certificate, dẫn đến hostname mismatch. Nguyên nhân có thể là client quá cũ, kết nối IP literal, cấu hình TLS hoặc proxy. Không sửa bằng cách tắt hostname verification.
+The server may choose a default certificate, causing a hostname mismatch. Causes include very old clients, IP literal connections, TLS settings, or proxies. Do not fix this by disabling hostname verification.
 
-## 20. `Host`, `:authority` và SNI: ba chỗ ghi tên, ba vai trò
+## 20. `Host`, `:authority`, and SNI: Three Places Carrying Names, Three Roles
 
-Với HTTP/1.1, request có thể chứa:
+In HTTP/1.1, a request may contain:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -614,185 +614,185 @@ Host: api.learning.example.test
 Accept: application/json
 ```
 
-Với HTTP/2 hoặc HTTP/3, authority thường được biểu diễn qua pseudo-header `:authority` theo quy tắc protocol.
+In HTTP/2 or HTTP/3, authority is typically expressed via the `:authority` pseudo-header per protocol rules.
 
-TLS SNI lại thuộc **handshake**, trước khi HTTP payload được gửi.
+TLS SNI belongs to the **handshake**, before the HTTP payload is sent.
 
-| Tên | Tầng giao thức | Vai trò |
+| Name | Protocol Layer | Role |
 | --- | --- | --- |
-| URL host | URI do client gọi | Danh tính đích/authority kỳ vọng |
-| SNI | TLS ClientHello | Hỗ trợ server chọn certificate/virtual host |
-| Cert SAN | X.509 | Những danh tính certificate xác nhận |
-| `Host` / `:authority` | HTTP | Định danh authority/routing của request |
-| DNS IP | Networking | Địa chỉ để gửi packet |
-| Proxy upstream target | Hạ tầng | Backend tiếp theo được proxy chọn |
+| URL host | URI called by client | Expected target identity/authority |
+| SNI | TLS ClientHello | Assists server in choosing certificate/virtual host |
+| Cert SAN | X.509 | Identities certified by the certificate |
+| `Host` / `:authority` | HTTP | Request authority/routing identifier |
+| DNS IP | Networking | Address for sending packets |
+| Proxy upstream target | Infrastructure | Next backend selected by proxy |
 
-### Nguy cơ khi chúng không nhất quán
+### Risks When They Are Inconsistent
 
-- Server chọn certificate của host A nhưng HTTP router xử lý host B.
-- Gateway route sang tenant khác.
-- Host-header injection tạo absolute URL giả.
-- Redirect hoặc password reset link chỉ tới domain không mong muốn.
-- Cache key phân vùng không đúng theo authority.
-- Client gửi credential tới endpoint ngoài trust boundary.
+- Server picks host A's certificate while the HTTP router handles host B.
+- Gateway routes to another tenant.
+- Host-header injection generates fake absolute URLs.
+- Redirects or password reset links point to unintended domains.
+- Cache keys partition improperly by authority.
+- Client sends credentials to an endpoint outside the trust boundary.
 
-### Quy tắc thực hành
+### Practical Rule
 
-Không coi một header `Host` tùy ý do client đặt là **bằng chứng** certificate đó đúng tên trong URL. Dịch vụ và reverse proxy cần validate authority/routing theo chính sách của chính mình.
+Do not treat an arbitrary client-supplied `Host` header as **proof** that the certificate matches the URL name. Services and reverse proxies must validate authority/routing against their own policies.
 
-## 21. DNS bị can thiệp nhưng hostname verification vẫn hoạt động thế nào?
+## 21. When DNS Is Tampered With, How Does Hostname Verification Still Work?
 
-Giả sử:
+Suppose:
 
 ```text
-Client muốn:
+Client wants:
   https://api.learning.example.test
 
-DNS độc hại trả:
-  203.0.113.20 (server của attacker)
+Malicious DNS returns:
+  203.0.113.20 (attacker's server)
 ```
 
-Nếu attacker chỉ có certificate cho `attacker.example.test`, TLS client đúng sẽ phát hiện mismatch và từ chối.
+If the attacker only has a certificate for `attacker.example.test`, a compliant TLS client will detect the mismatch and reject it.
 
-### Nhưng đây không phải miễn nhiễm tuyệt đối với mọi tấn công
+### However, This Is Not Absolute Immunity Against All Attacks
 
-Một hệ thống vẫn gặp rủi ro nếu:
+A system remains at risk if:
 
-- Một CA/trust anchor bị lạm dụng để cấp certificate cho tên thật.
-- Private key của certificate thật bị lộ.
-- Client đã bị cài một root CA không được mong muốn.
-- Người dùng bị dẫn sang **tên miền khác** có certificate hợp lệ của attacker.
-- Client bỏ qua lỗi certificate vì muốn request “chạy được”.
-- DNS/IP đổi tới TLS proxy được tổ chức tin cậy và có quyền terminate.
+- A CA/trust anchor is abused to issue a certificate for the real name.
+- The real certificate's private key is compromised.
+- An unwanted root CA was installed on the client.
+- Users are directed to a **different domain** holding an attacker's valid certificate.
+- The client ignores certificate errors just to make requests "work."
+- DNS/IP resolves to an organization-trusted TLS proxy authorized to terminate.
 
-**Hostname validation là rào cản quan trọng**, nhưng cần kết hợp quản trị CA, khóa, DNS, endpoint và anti-phishing theo threat model.
+**Hostname validation is a critical barrier**, but must be combined with CA governance, key management, DNS security, endpoint security, and anti-phishing per the threat model.
 
-## 22. Validity: `notBefore` và `notAfter`
+## 22. Validity: `notBefore` and `notAfter`
 
-Mỗi certificate thường có khoảng thời gian hiệu lực:
+Every certificate typically has a validity window:
 
 ```text
-Not Before: một thời điểm bắt đầu
-Not After:  một thời điểm kết thúc
+Not Before: start timestamp
+Not After:  end timestamp
 ```
 
-Client kiểm tra theo clock và policy.
+The client checks against its clock and policy.
 
-### Các lỗi thường gặp
+### Common Errors
 
-- Certificate đã hết hạn.
-- Certificate chưa đến `notBefore` (triển khai sớm hoặc đồng hồ sai).
-- Container/VM bị lệch thời gian.
-- Certificate mới được cấp nhưng edge vẫn dùng certificate cũ.
-- Intermediate certificate trong chain hết hạn dù leaf còn hạn.
+- Certificate has expired.
+- Certificate has not yet reached `notBefore` (early deployment or wrong clock).
+- Container/VM clock drift.
+- New certificate issued, but edge still serves old certificate.
+- An intermediate certificate in the chain expired even though the leaf is still valid.
 
-### Vì sao không dùng retry ngắn hạn để “chữa” certificate expired?
+### Why Not Use Short-Term Retries to "Fix" an Expired Certificate?
 
-Nếu certificate thực sự hết hạn, thử lại sau 200ms, 400ms, 800ms có thể tiếp tục thất bại và làm tăng lưu lượng lỗi. Đó là **lỗi cấu hình/tin cậy**, không phải loại lỗi transient nên retry mặc định.
+If a certificate is genuinely expired, retrying after 200ms, 400ms, and 800ms will likely keep failing and amplify error traffic. It is a **configuration/trust error**, not a transient failure suitable for default retries.
 
-### Khi rotation đang diễn ra
+### During Ongoing Rotation
 
-Một số backend có certificate mới, một số vẫn dùng certificate cũ. Retry tới một node khác có thể tình cờ thành công, nhưng điều đó **không biện minh cho việc giữ node sai cấu hình** hoặc bỏ xác minh chứng chỉ. Cần sửa deployment và health checks.
+Some backends may serve the new certificate while others still serve the old one. Retrying to another node might coincidentally succeed, but that **does not justify keeping misconfigured nodes** or skipping certificate verification. Fix deployment and health checks.
 
-## 23. Clock skew: thời gian ở đâu được dùng?
+## 23. Clock Skew: Where Is Time Used?
 
-Trong HTTP security, có ít nhất ba loại thời gian:
+In HTTP security, there are at least three types of time:
 
-| Thời gian | Mục đích | Ví dụ |
+| Time | Purpose | Example |
 | --- | --- | --- |
-| Certificate validity | Xác nhận certificate đang trong thời gian được cấp | `notBefore`/`notAfter` |
-| Token/session validity | Xác định credential còn hiệu lực | JWT `exp` hoặc session TTL |
-| HTTP retry timing | Xác định deadline/`Retry-After` | Monotonic elapsed, wall-clock HTTP-date |
+| Certificate validity | Confirm certificate is within its issued period | `notBefore`/`notAfter` |
+| Token/session validity | Determine whether credentials are still valid | JWT `exp` or session TTL |
+| HTTP retry timing | Determine deadlines/`Retry-After` | Monotonic elapsed, wall-clock HTTP-date |
 
-### Không trộn clock
+### Do Not Mix Clocks
 
-Trong Java:
+In Java:
 
-- `Instant.now()` là wall clock hữu ích cho ngày giờ thực.
-- `System.nanoTime()` là monotonic-style elapsed clock cho deadline trong cùng process.
+- `Instant.now()` is wall clock time useful for real calendar dates/times.
+- `System.nanoTime()` is a monotonic-style elapsed clock for intra-process deadlines.
 
-Không dùng `System.nanoTime()` so trực tiếp với `notAfter` vì đó không phải timestamp lịch.
+Do not compare `System.nanoTime()` directly against `notAfter`, as it is not a calendar timestamp.
 
-### Đừng “sửa” bằng việc bỏ kiểm tra ngày
+### Do Not "Fix" by Skipping Date Checks
 
-Nếu certificate validation thất bại do đồng hồ máy sai, xử lý **đồng hồ hệ thống**. Không tắt validity checks hoặc đẩy certificate giả vào trust store.
+If certificate validation fails due to an incorrect machine clock, fix **the system clock**. Do not disable validity checks or push fake certificates into the trust store.
 
-## 24. Revocation: chứng chỉ chưa hết hạn vẫn có thể bị thu hồi
+## 24. Revocation: An Unexpired Certificate Can Still Be Revoked
 
-Một CA có thể thu hồi certificate trước `notAfter`, ví dụ vì private key lộ hoặc cấp nhầm.
+A CA can revoke a certificate prior to `notAfter`, for example due to private key compromise or misissuance.
 
-Các cơ chế liên quan có thể gồm:
+Related mechanisms may include:
 
 - **CRL — Certificate Revocation List**.
 - **OCSP — Online Certificate Status Protocol**.
-- **OCSP stapling** khi server cung cấp trạng thái phù hợp.
-- Các cơ chế/chính sách revocation riêng của browser/nền tảng.
+- **OCSP stapling** when the server provides appropriate status.
+- Browser/platform-specific revocation mechanisms and policies.
 
-### Những giới hạn thực tế
+### Practical Limitations
 
-- Không phải mọi client hoặc mọi trust profile đều bắt buộc kiểm tra trạng thái thu hồi online cho mọi certificate.
-- Trạng thái có thể bị cache, thiếu hoặc không truy cập được endpoint OCSP/CRL.
-- Chính sách **soft fail** hay **hard fail** ảnh hưởng tới kết quả khi kiểm tra không sẵn sàng.
-- CA revocation và browser CT/infrastructure policy không phải cùng một cơ chế.
+- Not every client or trust profile mandates online revocation checking for every certificate.
+- Status may be cached, missing, or OCSP/CRL endpoints may be unreachable.
+- **Soft fail** vs. **hard fail** policies affect outcomes when checks are unavailable.
+- CA revocation and browser CT/infrastructure policies are not the exact same mechanism.
 
-**Một certificate chưa hết hạn không tự bảo đảm chưa bị thu hồi.** Đồng thời cũng **không nên hứa mọi TLS client đều chặn lập tức certificate bị thu hồi**, vì behavior phụ thuộc chính sách/triển khai.
+**An unexpired certificate does not guarantee it has not been revoked.** At the same time, **do not promise that every TLS client immediately blocks revoked certificates**, as behavior depends on policy/implementation.
 
-## 25. Certificate Transparency (CT) giúp gì?
+## 25. How Does Certificate Transparency (CT) Help?
 
-Trong hệ sinh thái chứng chỉ công khai cho web, **Certificate Transparency** hỗ trợ cơ chế ghi nhận/giám sát certificate được phát hành.
+In the public web certificate ecosystem, **Certificate Transparency** supports mechanisms for logging and monitoring issued certificates.
 
-Các mục đích:
+Purposes:
 
-- Giúp phát hiện certificate được cấp ngoài dự kiến cho một domain.
-- Hỗ trợ giám sát hoạt động CA.
-- Tăng tính minh bạch của việc cấp phát.
+- Helps detect unexpected certificates issued for a domain.
+- Supports monitoring CA operations.
+- Increases issuance transparency.
 
-### CT không tự thay thế
+### CT Does Not Replace
 
-- Chữ ký/chains của certificate.
+- Certificate signatures/chains.
 - Hostname validation.
 - Private-key security.
-- Revocation policy.
-- Authorization của ứng dụng.
+- Revocation policies.
+- Application authorization.
 
-Một certificate được log vào CT **không có nghĩa** application được phép truy cập tài nguyên riêng tư hay server không bị xâm nhập.
+A certificate logged in CT **does not mean** an application is authorized to access private resources or that the server is uncompromised.
 
-### Gợi ý vận hành
+### Operational Suggestion
 
-Với tên miền quan trọng, tổ chức có thể thiết lập cảnh báo certificate issuance bất thường. Nhưng việc có CT monitoring **không cho phép** tin mọi certificate mà server gửi.
+For critical domains, organizations can set up alerts for unusual certificate issuance. However, having CT monitoring **does not allow trusting arbitrary certificates sent by servers**.
 
-## 26. Trust store: ai quyết định root nào được tin?
+## 26. Trust Store: Who Decides Which Roots Are Trusted?
 
-Một client cần một tập trust anchors. Tập đó có thể đến từ:
+A client needs a set of trust anchors. That set can come from:
 
-- Kho chứng chỉ hệ điều hành.
-- Kho chứng chỉ của browser.
-- Java Runtime `cacerts` hoặc trust store do JVM cấu hình.
-- Trust store riêng của ứng dụng.
-- Private CA được tổ chức phân phối có kiểm soát.
+- The OS certificate store.
+- The browser certificate store.
+- Java Runtime `cacerts` or a JVM-configured trust store.
+- An application-specific trust store.
+- Organization-distributed private CAs under controlled management.
 
-### Vì sao browser thành công nhưng Java báo lỗi?
+### Why Does a Browser Succeed While Java Reports an Error?
 
-Một số khả năng:
+Several possibilities:
 
-1. Browser và JVM dùng trust store khác nhau.
-2. Java runtime quá cũ hoặc policy không chấp nhận thuật toán/CA.
-3. Server không gửi intermediate và browser có cơ chế bổ sung đường dẫn.
-4. Java bị định tuyến qua một proxy khác.
-5. Client Java dùng URL hostname khác browser.
-6. Container không có cấu hình CA cần thiết.
-7. DNS/network policy dẫn các client tới TLS endpoints khác nhau.
+1. Browser and JVM use different trust stores.
+2. Java runtime is too old or policy rejects the algorithm/CA.
+3. Server omits an intermediate and the browser has a path-completion mechanism.
+4. Java is routed through a different proxy.
+5. Java client uses a different URL hostname than the browser.
+6. Container lacks required CA configuration.
+7. DNS/network policy routes clients to different TLS endpoints.
 
-**Đừng kết luận “Java bị bug SSL” chỉ từ sự khác biệt.** Phải so tên URL, certificate chain được nhìn thấy, proxy path và trust config.
+**Do not conclude "Java has an SSL bug" solely from this difference.** Compare URL names, observed certificate chains, proxy paths, and trust configuration.
 
-## 27. Thêm private CA đúng cách
+## 27. Adding a Private CA Properly
 
-Một service nội bộ có thể có certificate do **CA riêng** phát hành.
+An internal service may use certificates issued by a **private CA**.
 
-Ví dụ:
+Example:
 
 ```text
-Internal Root CA (được quản trị)
+Internal Root CA (managed)
       |
       v
 Internal Intermediate CA
@@ -801,179 +801,179 @@ Internal Intermediate CA
 service-a.internal.example.test
 ```
 
-Client cần tin đúng CA theo chính sách và vẫn kiểm tra SAN của leaf.
+The client must trust the right CA per policy and still verify the leaf's SAN.
 
-### Quy trình
+### Process
 
-1. Xác nhận identity/fingerprint của root hoặc intermediate đáng tin từ nguồn quản trị chính thức.
-2. Chọn trust store đúng phạm vi ứng dụng.
-3. Thêm certificate CA với quyền hạn tối thiểu cần thiết.
-4. Không chấp nhận CA nhận từ URL/email lạ mà chưa xác minh.
-5. Kiểm tra hostname và EKU của leaf sau khi import.
-6. Định nghĩa lifecycle rotation/revocation.
-7. Ghi lại ownership và môi trường test/production.
+1. Verify the identity/fingerprint of the trusted root or intermediate from an official administrative source.
+2. Select the trust store scoped appropriately to the application.
+3. Add the CA certificate with minimum necessary privileges.
+4. Never trust a CA received from an unfamiliar URL/email without verification.
+5. Verify the leaf's hostname and EKU after importing.
+6. Define a rotation/revocation lifecycle.
+7. Document ownership and test/production environments.
 
-### Không thêm leaf tùy tiện thay cho CA nếu không hiểu trust semantics
+### Do Not Arbitrarily Add Leaf Certificates Instead of CAs Without Understanding Trust Semantics
 
-Việc pin/đưa leaf vào trust store có thể khiến kết nối hoạt động trong một số cấu hình, nhưng có những tác dụng khác đối với rotation và policy; phải thiết kế có chủ ý, không dùng như “chữa cháy” thiếu intermediate.
+Pinning/adding a leaf to a trust store may make connections work in some setups, but has different effects on rotation and policy; it must be intentional, not a workaround for missing intermediates.
 
-### Không bật trust-all
+### Do Not Enable Trust-All
 
-Một trust manager chấp nhận mọi chain có thể che hoàn toàn lỗi CA, expired certificate và giả mạo peer. Đó không phải cách sửa hợp lệ cho môi trường production.
+A trust manager accepting any chain completely masks CA errors, expired certificates, and peer impersonation. That is never a valid production fix.
 
-## 28. TLS termination: khi client xác thực đúng gateway nhưng không phải origin
+## 28. TLS Termination: When the Client Authenticates the Gateway Instead of the Origin
 
-Kiến trúc phổ biến:
+Common architecture:
 
 ```mermaid
 flowchart LR
-    C[Browser/Mobile] -- "TLS 1: xác thực edge.example.test" --> E[Edge/CDN]
-    E -- "TLS 2: xác thực origin service" --> G[Gateway]
-    G -- "TLS 3 / mTLS" --> S[Ứng dụng]
+    C[Browser/Mobile] -- "TLS 1: authenticates edge.example.test" --> E[Edge/CDN]
+    E -- "TLS 2: authenticates origin service" --> G[Gateway]
+    G -- "TLS 3 / mTLS" --> S[Application]
 ```
 
-Client bên ngoài có thể xác thực **certificate của edge/CDN** đang phục vụ domain công khai. Điều đó không đồng nghĩa client tự xác thực certificate của origin backend.
+External clients authenticate **the edge/CDN certificate** serving the public domain. That does not mean the client automatically authenticates the origin backend's certificate.
 
-### Các câu hỏi cần trả lời
+### Questions to Answer
 
-- **TLS 1** kết thúc tại đâu?
-- Edge có được phép giải mã request body/token không?
-- **TLS 2** có thật sự kiểm tra SAN/chain của origin, hay chỉ “bật HTTPS” mà bỏ verify?
-- Gateway gọi service nội bộ bằng tên DNS/IP nào?
-- Có dùng mTLS cho workload identity không?
-- Secret và access log tại mỗi endpoint được bảo vệ ra sao?
+- Where does **TLS 1** terminate?
+- Is the edge authorized to decrypt request bodies/tokens?
+- Does **TLS 2** actually verify the origin's SAN/chain, or just "turn on HTTPS" with verification disabled?
+- Which DNS name/IP does the gateway use to call internal services?
+- Is mTLS used for workload identity?
+- How are secrets and access logs protected at each endpoint?
 
-### Một kết nối upstream dùng HTTPS nhưng không verify
+### An Upstream Connection Using HTTPS Without Verification
 
 ```text
-Edge -- HTTPS với verify disabled --> Origin
+Edge -- HTTPS with verify disabled --> Origin
 ```
 
-có thể mã hóa nhưng **không xác thực đúng origin**, dễ bị MITM trong ranh giới đó. TLS tới origin cần cả **encryption** và **peer identity validation** theo chính sách.
+may encrypt traffic, **but does not authenticate the real origin**, leaving it vulnerable to MITM within that boundary. TLS to the origin requires both **encryption** and **peer identity validation** per policy.
 
-## 29. Proxy CONNECT và TLS inspection
+## 29. Proxy CONNECT and TLS Inspection
 
-Hai chế độ proxy khác biệt:
+Two distinct proxy modes:
 
-### Proxy tunnel
+### Tunnel Proxy
 
 ```text
-Client -- CONNECT tunnel --> Proxy --> TLS handshake tới Origin
+Client -- CONNECT tunnel --> Proxy --> TLS handshake to Origin
 ```
 
-Proxy chủ yếu chuyển byte TLS, không mặc định có thể đọc HTTP body bên trong nếu không terminate TLS.
+The proxy mainly forwards TLS bytes and cannot by default read the inner HTTP body without terminating TLS.
 
-### Proxy kiểm tra TLS
+### TLS-Inspecting Proxy
 
 ```text
 Client -- TLS A --> Inspection Proxy -- TLS B --> Origin
 ```
 
-Proxy có thể trình bày một certificate được ký bởi CA của tổ chức mà client được cấu hình tin cậy. Nó có thể đọc và kiểm tra HTTP payload.
+The proxy may present a certificate signed by an organizational CA configured as trusted on the client. It can read and inspect HTTP payloads.
 
-### Tác động tới chẩn đoán hostname
+### Impact on Hostname Diagnostics
 
-- Một client có thể nhìn thấy issuer của enterprise CA thay vì public CA.
-- Người khác ngoài mạng công ty có thể thấy chain khác.
-- App dùng certificate pinning có thể thất bại trước TLS inspection.
-- Một trust store không có corporate CA có thể từ chối kết nối theo policy.
-- Việc có certificate đúng tên host không chứng minh **không có trung gian** khi trung gian được client tin CA và có quyền terminate.
+- A client may see an enterprise CA issuer instead of a public CA.
+- Users outside the corporate network may see a different chain.
+- Apps using certificate pinning may fail behind TLS inspection.
+- A trust store lacking the corporate CA may reject the connection per policy.
+- Having a certificate matching the hostname does not prove **no intermediary exists** when the intermediary's CA is trusted by the client and authorized to terminate.
 
-### Bảo vệ
+### Protection
 
-Hiểu và quản trị **rõ ràng** TLS interception nếu có; không tự cài root CA không rõ nguồn để một ứng dụng kết nối được.
+Understand and **explicitly** govern TLS interception if present; never install unknown root CAs just to make an application connect.
 
-## 30. mTLS: cả hai đầu đều phải xác thực certificate
+## 30. mTLS: Both Sides Must Authenticate Certificates
 
-HTTPS client → server thông thường:
+Standard client → server HTTPS:
 
 ```text
-Client xác thực certificate của server.
-Server xác thực người dùng qua token/cookie hoặc cách khác.
+Client authenticates server certificate.
+Server authenticates user via token/cookie or other means.
 ```
 
 **Mutual TLS (mTLS)**:
 
 ```text
-Client xác thực server certificate.
-Server yêu cầu và xác thực client certificate.
+Client authenticates server certificate.
+Server requests and authenticates client certificate.
 ```
 
-### Cả hai phía có trust anchors riêng
+### Both Sides Have Their Own Trust Anchors
 
-- Client cần trust chain và hostname của server.
-- Server cần trust chain và **client identity** theo policy.
-- Client certificate cần EKU/constraints phù hợp với `clientAuth` nếu policy yêu cầu.
-- Server cần map certificate identity sang một workload/device được phép.
-- Chỉ sở hữu client certificate hợp lệ không có nghĩa được phép mọi API endpoint.
+- Client needs server trust chain and hostname.
+- Server needs trust chain and **client identity** per policy.
+- Client certificate needs appropriate EKU/constraints for `clientAuth` if policy requires.
+- Server must map certificate identity to an authorized workload/device.
+- Possessing a valid client certificate alone does not grant access to every API endpoint.
 
-### Phân biệt mTLS service identity và user authorization
+### Distinguishing mTLS Service Identity from User Authorization
 
-Một service `orders-service` có certificate hợp lệ để kết nối `payments-service` nhưng vẫn có thể **không được phép** sửa khoản thanh toán của tenant khác.
+An `orders-service` with a valid certificate to connect to `payments-service` may still **not be authorized** to modify another tenant's payments.
 
-**mTLS bảo vệ và xác thực kết nối**, còn authorization kiểm tra **hành động/tài nguyên/tenant**.
+**mTLS protects and authenticates the connection**, while authorization checks **actions/resources/tenants**.
 
-## 31. Redirect có thể đổi danh tính đích
+## 31. Redirects Can Change the Target Identity
 
-Một API trả:
+An API returns:
 
 ```http
 HTTP/1.1 307 Temporary Redirect
 Location: https://api-alt.learning.example.test/lessons/42
 ```
 
-Nếu client theo redirect, nó đang kết nối một **hostname mới**. Nó cần:
+If the client follows the redirect, it connects to a **new hostname**. It must:
 
-1. Xác thực certificate/hostname của target mới.
-2. Kiểm tra target có nằm trong danh sách được phép không.
-3. Kiểm tra method/body có thể được gửi lại theo quy tắc status.
-4. Không forward `Authorization`, cookie hoặc secret sang một host không được tin cậy.
-5. Không cho HTTPS → HTTP downgrade với dữ liệu nhạy cảm.
-6. Áp deadline và redirect limit để tránh vòng lặp.
+1. Verify the new target's certificate/hostname.
+2. Check whether the target is in the allowed list.
+3. Check whether method/body may be resent per status rules.
+4. Not forward `Authorization`, cookies, or secrets to an untrusted host.
+5. Disallow HTTPS → HTTP downgrades for sensitive data.
+6. Enforce deadlines and redirect limits to avoid loops.
 
-### Sai lầm
-
-```text
-Certificate ban đầu hợp lệ
-=> mọi Location mà server trả đều là đích an toàn.
-```
-
-Chứng chỉ ban đầu xác thực **server ban đầu**, không cấp quyền tùy ý cho mọi hostname trong `Location`.
-
-### `307`/`308` đặc biệt quan trọng
-
-Chúng giữ method và body khi client follow. Với `POST` ghi dữ liệu hoặc body stream chỉ đọc một lần, cần kiểm tra replayability và an toàn nghiệp vụ; certificate đúng ở target **không giải quyết idempotency**.
-
-## 32. Kết nối TLS được tái sử dụng và HTTP/2 connection coalescing
-
-Một HTTP client có thể tái sử dụng kết nối TCP/TLS cho nhiều HTTP requests đến cùng origin khi policy cho phép.
-
-Với HTTP/2, một số client có thể áp dụng **connection coalescing** để dùng một kết nối cho nhiều origin trong các điều kiện bảo mật/routing thích hợp.
-
-### Điểm không được suy đơn giản
+### Mistake
 
 ```text
-Certificate có SAN cho host A và host B
-=> một kết nối tới A luôn có thể gửi request B.
+Initial certificate is valid
+=> every Location returned by the server is a safe target.
 ```
 
-Điều đó **chưa đủ**. Client còn phải áp dụng quy tắc origin authority, kết nối, IP/routing, server support và chính sách bảo mật của protocol/implementation.
+The initial certificate authenticates **the initial server**, not arbitrary hostnames in `Location`.
 
-### Vì sao quan trọng?
+### `307`/`308` Are Especially Important
 
-- Một certificate wildcard/multi-SAN có thể bao phủ nhiều host.
-- Một kết nối HTTP/2 có thể có nhiều streams cùng lúc.
-- HTTP `:authority` vẫn định danh target của từng request.
-- Proxy/server phải tránh route nhầm tenant/origin.
-- Một misconfiguration có thể dẫn đến lỗi `421 Misdirected Request` khi server không authoritative cho target.
+They preserve method and body when followed. For write `POST`s or single-read body streams, verify replayability and business safety; a valid certificate at the target **does not solve idempotency**.
 
-### `421` không phải “bỏ kiểm tra cert rồi thử lại”
+## 32. Reused TLS Connections and HTTP/2 Connection Coalescing
 
-Nếu server trả `421 Misdirected Request`, client có thể cần kết nối đúng origin và thử lại theo quy tắc HTTP, **không được vô hiệu hóa hostname validation** để ép request đi qua connection sai.
+An HTTP client can reuse a TCP/TLS connection for multiple HTTP requests to the same origin when policy permits.
 
-## 33. Certificate cho một IP không đồng nghĩa được dùng trên mọi host cùng IP
+With HTTP/2, some clients may apply **connection coalescing** to use one connection for multiple origins under appropriate security/routing conditions.
 
-Một IP có thể phục vụ nhiều virtual hosts:
+### Do Not Oversimplify
+
+```text
+Certificate has SAN for host A and host B
+=> a connection to A can always send requests for B.
+```
+
+That is **insufficient**. The client must also enforce origin authority rules, connection state, IP/routing, server support, and protocol/implementation security policies.
+
+### Why Does It Matter?
+
+- A wildcard/multi-SAN certificate can cover multiple hosts.
+- An HTTP/2 connection can carry multiple concurrent streams.
+- HTTP `:authority` still identifies each request's target.
+- Proxies/servers must avoid misrouting tenants/origins.
+- Misconfiguration can trigger `421 Misdirected Request` when the server is not authoritative for the target.
+
+### `421` Does Not Mean "Disable Cert Checks and Retry"
+
+If the server returns `421 Misdirected Request`, the client may need to connect to the proper origin and retry per HTTP rules, **never disabling hostname validation** to force a request over the wrong connection.
+
+## 33. A Certificate for One IP Does Not Apply to Every Host Sharing That IP
+
+One IP can serve multiple virtual hosts:
 
 ```text
 192.0.2.10
@@ -982,17 +982,17 @@ Một IP có thể phục vụ nhiều virtual hosts:
   - public.learning.example.test
 ```
 
-Nếu bạn kết nối bằng URL `https://files.learning.example.test`, certificate phải phù hợp với **files.learning.example.test** (hoặc wildcard hợp lệ), không phải chỉ có certificate đúng cho `api.learning.example.test`.
+If you connect using URL `https://files.learning.example.test`, the certificate must match **files.learning.example.test** (or a valid wildcard), not merely be valid for `api.learning.example.test`.
 
-### Tại sao?
+### Why?
 
-IP là **địa chỉ mạng**, không phải bằng chứng rằng server được phép phục vụ mọi hostname đang resolve tới nó.
+An IP is a **network address**, not proof that the server is authorized to serve every hostname resolving to it.
 
-Một CDN có thể dùng hàng ngàn IP chia sẻ; mỗi domain vẫn cần service identity đúng theo trust policy.
+A CDN can use thousands of shared IPs; each domain still needs the right service identity per trust policy.
 
-### Dùng IP để test nhưng giữ hostname
+### Testing with an IP While Keeping the Hostname
 
-Công cụ `curl --resolve` giúp kiểm tra một IP cụ thể trong khi URL vẫn là hostname:
+The `curl --resolve` option lets you test a specific IP while keeping the URL as a hostname:
 
 ```bash
 curl -v \
@@ -1000,105 +1000,105 @@ curl -v \
   https://api.learning.example.test/health
 ```
 
-- URL host vẫn là `api.learning.example.test`.
-- HTTP authority/SNI/hostname verification dùng host phù hợp với request.
-- TCP kết nối tới IP được chỉ định trong công cụ.
-- IP/hostname ở đây chỉ là **dữ liệu minh họa**; sẽ không bảo đảm có server hoạt động.
+- The URL host remains `api.learning.example.test`.
+- HTTP authority/SNI/hostname verification use the host appropriate to the request.
+- TCP connects to the IP specified in the tool.
+- The IP/hostname here are **illustrative data only**; no live server is assumed.
 
-**Không** dùng `https://192.0.2.10` rồi đặt `Host` thủ công để né SAN IP mismatch. HTTP Host không tự biến certificate có DNS SAN thành hợp lệ cho IP literal.
+**Do not** use `https://192.0.2.10` and manually set `Host` to bypass an IP SAN mismatch. HTTP `Host` does not make a DNS-SAN certificate valid for an IP literal.
 
-## 34. Certificate pinning: có ích trong một số tình huống nhưng khó vận hành
+## 34. Certificate Pinning: Useful in Some Scenarios, Hard to Operate
 
-Một ứng dụng có thể muốn gắn trust chặt hơn với một certificate/public key cụ thể theo threat model.
+An application may want to bind trust more tightly to a specific certificate/public key per its threat model.
 
-### Lợi ích có thể có
+### Potential Benefits
 
-- Giảm phạm vi CA/trust anchors được chấp nhận cho một endpoint.
-- Hạn chế một số trường hợp CA khác cấp nhầm certificate.
-- Tạo chính sách tin cậy đặc biệt cho ứng dụng được quản lý.
+- Reduces the set of accepted CAs/trust anchors for an endpoint.
+- Limits certain cases where another CA misissues a certificate.
+- Creates a dedicated trust policy for managed apps.
 
-### Rủi ro
+### Risks
 
-- Khi certificate/key đổi mà ứng dụng chưa cập nhật, kết nối bị chặn.
-- Cần backup pins/rotation/recovery phù hợp.
-- CDN có thể rotate key/certificate ngoài dự đoán.
-- TLS inspection hợp lệ của tổ chức có thể xung đột.
-- Pinning tự viết sai có thể yếu hơn xác minh PKIX chuẩn.
+- When the certificate/key changes before the app updates, connections break.
+- Requires proper backup pins/rotation/recovery.
+- CDNs may rotate keys/certificates unpredictably.
+- Legitimate corporate TLS inspection can conflict.
+- Incorrectly implemented custom pinning can be weaker than standard PKIX verification.
 
-### Phân biệt pinning với trust store
+### Distinguishing Pinning from Trust Stores
 
-- **Trust store:** Chọn những CA/trust anchors được phép.
-- **Pinning:** Có thể ràng buộc thêm certificate/key đích, tùy thiết kế.
-- **Hostname verification:** Kiểm tra danh tính kỳ vọng.
-- **mTLS:** Xác thực hai bên bằng certificate.
+- **Trust store:** Selects allowed CAs/trust anchors.
+- **Pinning:** Can further constrain target certificates/keys, depending on design.
+- **Hostname verification:** Checks expected identity.
+- **mTLS:** Two-way certificate authentication.
 
-Các cơ chế **không nên thay thế lẫn nhau một cách ngẫu nhiên**.
+These mechanisms **should not replace one another haphazardly**.
 
-**Lưu ý:** Cơ chế `Public-Key-Pins` (HPKP) qua HTTP header trong lịch sử không còn là giải pháp triển khai được khuyến nghị cho web hiện đại; không đưa HPKP vào checklist mặc định.
+**Note:** The historical `Public-Key-Pins` (HPKP) HTTP header is no longer a recommended deployment solution for the modern web; do not include HPKP in default checklists.
 
-## 35. Quy trình certificate rotation không gián đoạn
+## 35. Zero-Downtime Certificate Rotation Process
 
-Một vòng đời an toàn:
+A safe lifecycle:
 
-1. Kiểm kê domain/service, certificate, private key, issuer, nơi TLS terminate.
-2. Theo dõi `notAfter`, chain và chính sách cipher/TLS.
-3. Tạo key mới đúng chính sách và bảo vệ private key.
-4. Cấp certificate mới có SAN/EKU/constraints thích hợp.
-5. Triển khai thử ở staging/test với **cùng kiểu client** production.
-6. Đảm bảo intermediates và root path được client tin.
-7. Cập nhật các edge/regions/instances theo kế hoạch.
-8. Kiểm tra endpoint từ các mạng/clients thực tế.
-9. Theo dõi lỗi TLS/hostname/CA sau rollout.
-10. Loại certificate/key cũ khi đủ an toàn; đáp ứng incident/revocation policy.
+1. Inventory domains/services, certificates, private keys, issuers, and TLS termination points.
+2. Monitor `notAfter`, chains, and cipher/TLS policies.
+3. Generate new keys compliant with policy and protect private keys.
+4. Issue new certificates with appropriate SAN/EKU/constraints.
+5. Stage/test with **the same client types** as production.
+6. Ensure intermediates and root paths are trusted by clients.
+7. Roll out updates across edges/regions/instances systematically.
+8. Test endpoints from real networks/clients.
+9. Monitor TLS/hostname/CA errors after rollout.
+10. Retire old certificates/keys when safe; meet incident/revocation policies.
 
-### Vì sao cần overlap có kiểm soát?
+### Why Controlled Overlap Is Needed
 
-Trong một đợt rollout phân tán, edge A có thể đang dùng certificate mới trong khi edge B vẫn dùng certificate cũ. Nếu cả hai đều hợp lệ và tên đúng, quá trình chuyển đổi ít rủi ro hơn.
+During a distributed rollout, edge A may serve the new certificate while edge B still serves the old one. If both are valid and properly named, the transition has lower risk.
 
-Nhưng **không nên để certificate hết hạn** trên một nhóm instance rồi mong retries tự né sang nhóm khỏe. Cần health checks và rollout validation.
+However, **do not let certificates expire** on one group of instances hoping retries will bounce to healthy nodes. Use health checks and rollout validation.
 
-### Sự cố “sáng thứ Hai browser được, mobile lỗi”
+### The "Monday Morning Browser Works, Mobile Fails" Incident
 
-Có thể do:
+Possible causes:
 
-- Trust stores/OS versions khác nhau.
-- Intermediate cross-sign path khác.
-- Một số CDN POPs chưa cập nhật.
-- Client truy cập hostname alias chưa có SAN.
-- App dùng pin cũ.
-- Proxy corporate inject certificate riêng.
+- Different trust stores/OS versions.
+- Different intermediate cross-sign paths.
+- Some CDN POPs not yet updated.
+- Clients accessing an alias hostname missing from SAN.
+- Apps holding old pins.
+- Corporate proxies injecting their own certificates.
 
-Rà soát đúng **path client đi qua**, không chỉ chạy một lệnh từ laptop của developer.
+Inspect the exact **path the failing client traverses**, not just a single command from a developer's laptop.
 
-## 36. Lỗi TLS điển hình và phương án khắc phục
+## 36. Typical TLS Errors and Remediation Approaches
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | How to Inspect/Fix |
 | --- | --- | --- |
-| Hostname mismatch | SAN không có tên trong URL | Sửa SAN/URL/SNI/routing |
-| Certificate expired | `notAfter` đã qua | Renew và triển khai certificate hợp lệ |
-| Certificate not yet valid | `notBefore` chưa đến, clock sai | Kiểm tra thời gian/triển khai |
-| Unknown CA | Root không nằm trong trust store | Cấp chain từ CA được phép hoặc thêm private CA đúng cách |
-| Path building failed | Thiếu intermediate/cross-sign/policy | Xem chain được trình bày và trust anchors |
-| Invalid CA | Intermediate không có constraints/quyền ký | Sửa CA issuance/deployment |
-| Unsupported signature algorithm | Policy client không cho thuật toán đó | Dùng certificate/algorithm được chấp nhận |
-| Wrong EKU | Certificate không phù hợp `serverAuth` | Cấp cert theo profile server |
-| Revoked | Certificate bị thu hồi theo policy | Thay certificate/key, điều tra sự cố |
-| Key mismatch | Private key không tương ứng certificate | Sửa keypair deployment |
-| SNI/default cert issue | Client chọn nhầm vhost/cert | Kiểm tra SNI và TLS virtual host |
-| Proxy interception | Enterprise CA được client nhìn thấy | Xác minh policy/proxy/trust có chủ đích |
-| HTTP 401 | Ứng dụng yêu cầu auth | Không nhầm với TLS certificate validation |
-| HTTP 403 | Ứng dụng từ chối quyền | Không “sửa” bằng import CA |
-| HTTP 421 | Request tới origin không phù hợp | Kiểm tra coalescing/authority/connection |
+| Hostname mismatch | SAN lacks URL name | Fix SAN/URL/SNI/routing |
+| Certificate expired | `notAfter` passed | Renew and deploy valid certificate |
+| Certificate not yet valid | `notBefore` not reached, wrong clock | Check time/deployment |
+| Unknown CA | Root not in trust store | Issue chain from allowed CA or add private CA properly |
+| Path building failed | Missing intermediate/cross-sign/policy | Check presented chain and trust anchors |
+| Invalid CA | Intermediate lacks constraints/signing rights | Fix CA issuance/deployment |
+| Unsupported signature algorithm | Client policy disallows algorithm | Use accepted certificate/algorithm |
+| Wrong EKU | Certificate unsuitable for `serverAuth` | Issue cert per server profile |
+| Revoked | Certificate revoked per policy | Replace cert/key, investigate incident |
+| Key mismatch | Private key doesn't match certificate | Fix keypair deployment |
+| SNI/default cert issue | Client hit wrong vhost/cert | Check SNI and TLS virtual hosts |
+| Proxy interception | Enterprise CA seen by client | Verify intentional policy/proxy/trust |
+| HTTP 401 | App requires auth | Do not confuse with TLS certificate validation |
+| HTTP 403 | App denies authorization | Do not "fix" by importing CAs |
+| HTTP 421 | Request sent to inappropriate origin | Check coalescing/authority/connections |
 
-### Cẩn trọng khi phân loại
+### Be Careful When Classifying
 
-Một TLS handshake có thể fail **trước khi có bất kỳ HTTP response nào**, nên không có `HTTP/1.1 4xx` cho lỗi đó.
+A TLS handshake can fail **before any HTTP response exists**, so there is no `HTTP/1.1 4xx` for that error.
 
-Ngược lại, `HTTP 401/403` là response HTTP do server/gateway phát ra sau khi giao tiếp đã đủ để có response; không phải tên khác của “certificate untrusted”.
+Conversely, `HTTP 401/403` are HTTP responses emitted by the server/gateway after communication progressed far enough to produce a response; they are not aliases for "untrusted certificate."
 
-## 37. Không retry vô hạn lỗi certificate
+## 37. Do Not Retry Certificate Errors Indefinitely
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 catch any SSL exception:
@@ -1106,14 +1106,14 @@ catch any SSL exception:
     retry()
 ```
 
-Nếu lỗi do hostname mismatch, chain không tin cậy hoặc certificate expired, việc retry có thể:
+If the error stems from hostname mismatch, untrusted chain, or expired certificate, retrying can:
 
-- Lặp mãi không thành công.
-- Khuếch đại tải mạng và log.
-- Che giấu misconfiguration.
-- Khuyến khích developer bật chế độ `trustAll` để “cho chạy”.
+- Loop endlessly without success.
+- Amplify network and log load.
+- Mask misconfigurations.
+- Tempt developers to enable `trustAll` mode to "make it run."
 
-### Chính sách phòng thủ
+### Defensive Policy
 
 ```text
 on TLS peer validation failure:
@@ -1123,22 +1123,22 @@ on TLS peer validation failure:
     trigger configuration/rotation investigation
 ```
 
-Lỗi mạng như connect timeout có thể được retry có giới hạn theo policy; nhưng **không gộp toàn bộ `IOException` hoặc `SSLException` thành transient**.
+Network errors such as connect timeouts may have bounded retries per policy; however, **do not lump every `IOException` or `SSLException` into transient failures**.
 
-### Đừng “fallback” sang HTTP cleartext
+### Do Not "Fall Back" to Cleartext HTTP
 
 ```text
 HTTPS handshake failed
     -> retry via http://
 ```
 
-là hành vi downgrade nguy hiểm nếu request chứa token, cookie hoặc dữ liệu nhạy cảm.
+is a dangerous downgrade if the request contains tokens, cookies, or sensitive data.
 
-## 38. Thực hành `curl`: xác minh certificate và tên host
+## 38. Practicing `curl`: Verifying Certificates and Hostnames
 
-Các lệnh dùng `api.learning.example.test` và địa chỉ tài liệu làm ví dụ. **Cần thay bằng endpoint test có thật và được phép truy cập** trước khi chạy.
+Commands use `api.learning.example.test` and documentation addresses as examples. **Replace them with real, authorized test endpoints** before running.
 
-### 38.1. Kiểm tra HTTPS thông thường
+### 38.1. Standard HTTPS Check
 
 ```bash
 curl -v \
@@ -1147,17 +1147,17 @@ curl -v \
   https://api.learning.example.test/health
 ```
 
-Quan sát:
+Observe:
 
-- URI scheme `https`.
-- Host đang xác thực.
-- Thông tin certificate và verify result mà phiên bản curl/TLS backend in ra.
-- TLS/ALPN version được thương lượng nếu output có.
-- HTTP status nếu kết nối và TLS handshake thành công.
+- The `https` URI scheme.
+- The host being authenticated.
+- Certificate info and verify result printed by your curl/TLS backend version.
+- Negotiated TLS/ALPN version if included in output.
+- HTTP status if connection and TLS handshake succeed.
 
-**Không** kết luận chứng chỉ hợp lệ chỉ vì thấy `Connected`; cần xem quá trình certificate/hostname verification.
+**Do not** conclude the certificate is valid solely because `Connected` appears; inspect the certificate/hostname verification output.
 
-### 38.2. Test kết nối tới một IP nhưng giữ hostname
+### 38.2. Testing Connection to a Specific IP While Keeping Hostname
 
 ```bash
 curl -v \
@@ -1165,9 +1165,9 @@ curl -v \
   https://api.learning.example.test/health
 ```
 
-`--resolve` chỉ định IP cho hostname/port trong thử nghiệm, nhưng vẫn để curl dùng **hostname của URL** cho xác minh TLS và request.
+`--resolve` specifies the IP for the hostname/port in testing while letting curl use **the URL's hostname** for TLS verification and the request.
 
-### 38.3. Dùng CA đã được quản trị
+### 38.3. Using a Managed CA
 
 ```bash
 curl -v \
@@ -1175,9 +1175,9 @@ curl -v \
   https://internal-api.learning.example.test/health
 ```
 
-Đường dẫn chỉ minh họa. Chỉ tin CA sau khi xác minh nguồn và scope. Tùy TLS backend, các tùy chọn trust có thể có hành vi khác nhau; kiểm tra documentation của công cụ đang chạy.
+Paths are illustrative only. Only trust a CA after verifying its source and scope. Depending on the TLS backend, trust options may behave differently; check your tool's documentation.
 
-### 38.4. Kiểm tra redirect không downgrade
+### 38.4. Testing Redirects Without Downgrade
 
 ```bash
 curl -v \
@@ -1188,20 +1188,20 @@ curl -v \
   https://api.learning.example.test/health
 ```
 
-Đây là cách giới hạn **protocol**, không phải allowlist mọi hostname. Nếu gửi credentials, vẫn cần chính sách **host/redirect destination** và kiểm soát forwarding của client.
+This limits the **protocol**, not a complete hostname allowlist. If sending credentials, you still need a **host/redirect destination** policy and client forwarding controls.
 
-### 38.5. Tuyệt đối tránh dùng `--insecure` như giải pháp
+### 38.5. Strictly Avoid Using `--insecure` as a Solution
 
 ```bash
-# Không dùng để "sửa" lỗi chứng chỉ:
+# Do not use to "fix" certificate errors:
 # curl --insecure https://api.learning.example.test/health
 ```
 
-`--insecure` bỏ các kiểm tra bảo mật peer quan trọng. Nếu dùng để debug một môi trường cách ly, không coi output thành bằng chứng peer được xác thực và không gửi secrets; trong bài học, nên ưu tiên cấu hình CA/hostname đúng.
+`--insecure` skips critical peer security checks. If ever used to debug an isolated environment, never treat output as proof of an authenticated peer and never send secrets; in this lesson, always prefer proper CA/hostname configuration.
 
-## 39. Thực hành OpenSSL: xem chain và SAN
+## 39. Practicing OpenSSL: Inspecting Chains and SANs
 
-### 39.1. Quan sát TLS server gửi những certificate nào
+### 39.1. Observing Which Certificates a TLS Server Sends
 
 ```bash
 openssl s_client \
@@ -1212,20 +1212,20 @@ openssl s_client \
   -showcerts
 ```
 
-Trong một phiên bản OpenSSL hỗ trợ các options này, bạn có thể xem:
+In OpenSSL versions supporting these options, you can see:
 
-- Server certificate chain được trình bày.
-- Subject/Issuer và validity.
+- The presented server certificate chain.
+- Subject/Issuer and validity.
 - Verification result.
-- Cipher/protocol được thương lượng.
-- Có đang dùng certificate cho đúng hostname không.
+- Negotiated cipher/protocol.
+- Whether the certificate matches the right hostname.
 
-**Đừng nhầm `-servername` và `-verify_hostname`:**
+**Do not confuse `-servername` and `-verify_hostname`:**
 
-- `-servername` gửi **SNI** để server chọn certificate.
-- `-verify_hostname` yêu cầu kiểm tra **đúng tên host** theo chức năng OpenSSL được hỗ trợ.
+- `-servername` sends **SNI** so the server chooses a certificate.
+- `-verify_hostname` enforces checking **the exact hostname** per supported OpenSSL functionality.
 
-### 39.2. Xem thông tin SAN của certificate trong file
+### 39.2. Inspecting SAN Info of a Certificate File
 
 ```bash
 openssl x509 \
@@ -1234,7 +1234,7 @@ openssl x509 \
   -text
 ```
 
-Tìm các mục:
+Look for sections:
 
 ```text
 Subject Alternative Name
@@ -1246,9 +1246,9 @@ Issuer
 Subject
 ```
 
-### 39.3. Kiểm tra một chain offline
+### 39.3. Verifying a Chain Offline
 
-Giả sử đã có các file test:
+Suppose you have test files:
 
 ```text
 approved-root.pem
@@ -1256,7 +1256,7 @@ intermediates.pem
 leaf.pem
 ```
 
-Có thể dùng:
+You can run:
 
 ```bash
 openssl verify \
@@ -1267,19 +1267,19 @@ openssl verify \
   leaf.pem
 ```
 
-Lệnh minh họa kiểm tra chain với **một trust anchor được chỉ định** và hostname. Kết quả phụ thuộc policy/phiên bản OpenSSL và dữ liệu chứng chỉ thật.
+This command illustrates checking a chain against **a specified trust anchor** and hostname. Results depend on OpenSSL policy/version and real certificate data.
 
-### Giới hạn của việc dùng OpenSSL tool
+### Limitations of Using OpenSSL Tools
 
-- Tool test có thể dùng trust/config khác browser hoặc Java runtime.
-- Thành công với một host/POP không chứng minh mọi vùng CDN đều đúng.
-- Chỉ xem `CONNECTED` không có nghĩa xác minh chain/hostname thành công.
-- Kiểm tra offline không tái tạo mọi yếu tố của handshake và policy ứng dụng.
-- Không đọc raw private key hoặc copy secrets vào logs/chat.
+- The CLI tool may use different trust/config than browsers or Java runtimes.
+- Success against one host/POP does not prove all CDN regions are configured properly.
+- Seeing `CONNECTED` alone does not mean chain/hostname verification passed.
+- Offline checks do not reproduce all handshake factors and application policies.
+- Never read raw private keys or copy secrets into logs/chat.
 
-## 40. Java `HttpClient`: giữ hostname verification mặc định
+## 40. Java `HttpClient`: Preserving Default Hostname Verification
 
-Đoạn mã Java 11+ minh họa GET chỉ tới một HTTPS endpoint, không tự follow redirect và không tắt TLS verification.
+This Java 11+ snippet demonstrates a GET to an HTTPS endpoint only, without auto-following redirects and without disabling TLS verification.
 
 ```java
 import java.io.IOException;
@@ -1331,24 +1331,24 @@ public class VerifiedHttpsGet {
         System.out.println(
             "HTTP status: " + response.statusCode());
 
-        // Không in body/token nhạy cảm vào log.
+        // Do not print sensitive body/tokens into logs.
     }
 }
 ```
 
-### Quan sát
+### Observations
 
-- Java `HttpClient` thực hiện TLS server authentication theo trust configuration của JVM.
-- Không đưa vào code một `TrustManager` chấp nhận mọi chain.
-- Không đặt flag nội bộ để tắt hostname verification.
-- `HTTP_2` là version ưu tiên; server có thể thương lượng HTTP/1.1.
-- TLS handshake/certificate errors có thể xuất hiện trước bất kỳ HTTP status nào.
-- `Redirect.NEVER` yêu cầu ứng dụng đánh giá target mới trước khi follow.
-- Đây là mã minh họa; host `example.test` không giả định có server thật.
+- Java `HttpClient` performs TLS server authentication per JVM trust configuration.
+- No `TrustManager` accepting all chains is included.
+- No internal flags are set to disable hostname verification.
+- `HTTP_2` is the preferred version; the server may negotiate HTTP/1.1.
+- TLS handshake/certificate errors can arise before any HTTP status exists.
+- `Redirect.NEVER` requires the application to evaluate any new target before following.
+- This is illustrative code; `example.test` hosts do not imply live servers.
 
-## 41. Java: tạo `SSLContext` từ trust store được phê duyệt
+## 41. Java: Creating an `SSLContext` from an Approved Trust Store
 
-Với private CA nội bộ, có thể dùng trust store `PKCS12` do tổ chức cấp. Mẫu Java 11+:
+For an internal private CA, an organization-issued `PKCS12` trust store can be used. Java 11+ sample:
 
 ```java
 import java.io.InputStream;
@@ -1391,7 +1391,7 @@ public class ApprovedTrustStoreClient {
     }
 
     public static void main(String[] args) throws Exception {
-        // File do quản trị cung cấp/kiểm tra, không tải CA bất kỳ.
+        // File provided/verified by admin, do not load arbitrary CAs.
         Path path = Path.of(
             "/secure/config/approved-truststore.p12");
 
@@ -1415,106 +1415,106 @@ public class ApprovedTrustStoreClient {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
-        // Dùng client với URI HTTPS có tên trong SAN.
-        // Không tạo kết nối thật trong ví dụ này.
+        // Use client with an HTTPS URI matching a name in SAN.
+        // No actual network connection is made in this example.
         System.out.println("Client ready: " + client.version());
     }
 }
 ```
 
-### Những cảnh báo cần biết
+### Warnings to Know
 
-1. Trust store riêng có thể **thay thế** tập CA mặc định với `TrustManagerFactory` được khởi tạo theo cách này. Nếu cần cả public và private CAs, phải thiết kế chính sách trust hợp nhất đúng cách.
-2. Java `HttpClient` vẫn cần kiểm tra **hostname** ngoài chain trust. Không cấu hình tùy chọn vô hiệu hóa endpoint identification.
-3. Đưa password qua environment variable chỉ là **ví dụ tích hợp**; tổ chức có thể yêu cầu secret manager/hardware-backed key store và kiểm soát exposure tốt hơn.
-4. Một `String secret` từ environment vẫn tồn tại trong bộ nhớ theo vòng đời JVM; `Arrays.fill(password)` chỉ xóa bản char array, không xóa String ban đầu.
-5. File trust store phải được xác minh nguồn và giới hạn quyền đọc.
-6. **Không chạy đoạn code trên ở đây**; đây là ví dụ học tập, cần build/test theo runtime cụ thể.
+1. A custom trust store **replaces** the default CA set when `TrustManagerFactory` is initialized this way. If both public and private CAs are needed, design a properly merged trust policy.
+2. Java `HttpClient` still requires **hostname** checking beyond chain trust. Never configure options disabling endpoint identification.
+3. Passing passwords via environment variables is only an **integration example**; organizations may require a secret manager/hardware-backed keystore and tighter exposure controls.
+4. A `String secret` from the environment remains in memory for the JVM lifecycle; `Arrays.fill(password)` clears only the char array copy, not the original String.
+5. The trust store file must have verified provenance and restricted read permissions.
+6. **This code is not executed here**; it is a learning example and needs building/testing in your specific runtime.
 
-### Không cấu hình “trust all” để dùng private CA
+### Do Not Configure "Trust All" to Use a Private CA
 
-Nếu load trust store không thành công, cần sửa file/path/password/CA/chain, **không** fallback sang trust manager bỏ qua validation.
+If loading the trust store fails, fix the file/path/password/CA/chain; **do not** fall back to a trust manager that bypasses validation.
 
-## 42. Một quy trình chẩn đoán thực tế
+## 42. A Practical Diagnostic Workflow
 
-Giả sử Java gọi:
+Suppose Java calls:
 
 ```text
 https://api.learning.example.test
 ```
 
-và báo lỗi TLS.
+and reports a TLS error.
 
-### Bước 1 — Xác nhận URL và expected hostname
+### Step 1 — Confirm URL and Expected Hostname
 
-- Scheme có phải `https` không?
-- Host có bị đổi thành IP literal không?
-- Có dấu chấm, IDNA, typo hoặc alias khác không?
-- Request có qua proxy không?
+- Is the scheme `https`?
+- Was the host turned into an IP literal?
+- Are there trailing dots, IDNA, typos, or other aliases?
+- Is the request going through a proxy?
 
-### Bước 2 — Xác nhận nơi TLS kết thúc
+### Step 2 — Confirm Where TLS Terminates
 
-- Direct origin hay CDN/gateway?
-- Có corporate TLS inspection không?
-- SNI gửi tên nào?
-- Có nhiều edge POPs/backend TLS endpoints không?
+- Direct origin or CDN/gateway?
+- Is corporate TLS inspection present?
+- What name is sent in SNI?
+- Are there multiple edge POPs/backend TLS endpoints?
 
-### Bước 3 — Xem leaf và chain server gửi
+### Step 3 — Inspect the Leaf and Chain Sent by the Server
 
-- Leaf SAN chứa tên trong URL không?
-- Validity đã đạt chưa?
-- Intermediate có đủ không?
-- Issuer/Basic Constraints/EKU có phù hợp không?
+- Does the leaf SAN contain the URL's hostname?
+- Is validity satisfied?
+- Are all intermediates present?
+- Are Issuer/Basic Constraints/EKU suitable?
 
-### Bước 4 — Xem client trust policy
+### Step 4 — Inspect the Client Trust Policy
 
-- JVM/browser/curl dùng store nào?
-- Root CA có được phê duyệt không?
-- Có algorithm constraints hoặc revocation policy không?
-- Private CA có được triển khai đúng phạm vi không?
+- Which store do JVM/browser/curl use?
+- Is the Root CA approved?
+- Are there algorithm constraints or revocation policies?
+- Is the private CA deployed within the proper scope?
 
-### Bước 5 — Kiểm tra hành vi sau khi khắc phục
+### Step 5 — Verify Behavior After Remediation
 
-- Client đúng tên host có kết nối thành công không?
-- Client **sai hostname** vẫn bị từ chối không?
-- Client **untrusted CA** vẫn bị từ chối không?
-- Redirect tới domain khác có bị kiểm soát không?
-- Không có đường fallback về HTTP hoặc trust-all chứ?
+- Does a client with the matching hostname connect successfully?
+- Is a client with **wrong hostname** still rejected?
+- Is a client with an **untrusted CA** still rejected?
+- Are redirects to other domains controlled?
+- Are there no fallbacks to HTTP or trust-all?
 
-### Bước 6 — Quan sát production có kiểm soát
+### Step 6 — Controlled Production Observability
 
-- TLS handshake failure theo region/instance.
+- TLS handshake failures by region/instance.
 - Certificate expiration warnings.
-- Nhiều certificate chains khác nhau theo POP.
-- Lỗi tăng sau rotation.
-- Không log credentials/URL query secrets khi debug.
+- Varying certificate chains across POPs.
+- Error spikes after rotation.
+- Never log credentials/URL query secrets while debugging.
 
-**Đây là thứ tự kiểm tra dựa trên trust model**, không phải quy trình duy nhất cho mọi TLS implementation.
+**This is a trust-model-based inspection sequence**, not the only procedure for every TLS implementation.
 
-## 43. Bài tập phân tích bốn tình huống
+## 43. Four-Scenario Analysis Exercise
 
-### Tình huống A — Root tin cậy, sai hostname
+### Scenario A — Trusted Root, Wrong Hostname
 
 ```text
 URL:  https://orders.learning.example.test
 Leaf SAN: DNS:catalog.learning.example.test
-Chain: hợp lệ tới một trusted root
+Chain: valid to a trusted root
 ```
 
-**Kết luận:** Chứng chỉ không xác thực được hostname `orders.learning.example.test`. Không kết nối bằng cách tắt verification.
+**Conclusion:** The certificate does not authenticate the hostname `orders.learning.example.test`. Do not connect by disabling verification.
 
-### Tình huống B — Host đúng, untrusted CA
+### Scenario B — Right Host, Untrusted CA
 
 ```text
 URL:  https://api.internal.example.test
 Leaf SAN: DNS:api.internal.example.test
 Issuer: Internal-CA
-Java trust store: không có Internal-CA
+Java trust store: lacks Internal-CA
 ```
 
-**Kết luận:** Tên đúng nhưng chain không tới trust anchor được phép. Cần xác minh và cấu hình CA nội bộ đúng cách.
+**Conclusion:** The name matches, but the chain does not reach an authorized trust anchor. Verify and configure the internal CA properly.
 
-### Tình huống C — CNAME tới CDN
+### Scenario C — CNAME to CDN
 
 ```text
 Client URL: https://media.learning.example.test
@@ -1523,62 +1523,62 @@ DNS: media.learning.example.test
 CDN leaf SAN: DNS:cdn.vendor.example.test
 ```
 
-**Kết luận:** Chỉ SAN cho canonical CDN hostname không đủ để xác thực custom domain của khách hàng. Cần certificate hợp lệ cho `media.learning.example.test` tại TLS endpoint.
+**Conclusion:** Having only a SAN for the canonical CDN hostname is insufficient to authenticate the customer's custom domain. A valid certificate for `media.learning.example.test` is needed at the TLS endpoint.
 
-### Tình huống D — Proxy terminate TLS
+### Scenario D — Proxy Terminates TLS
 
 ```text
 Client -- TLS A --> Enterprise Proxy -- TLS B --> API
 ```
 
-**Kết luận:** Client xác thực certificate do proxy trình bày theo trust store/policy. API thật là peer của TLS B, do proxy xác thực. Phải quản trị cả hai ranh giới và dữ liệu plaintext tại proxy.
+**Conclusion:** The client authenticates the certificate presented by the proxy per its trust store/policy. The real API is the peer of TLS B, authenticated by the proxy. Both boundaries and plaintext data at the proxy must be governed.
 
-## 44. Ma trận kiểm thử 40 tình huống
+## 44. 40-Scenario Test Matrix
 
-| Ca | Tình huống | Kết quả cần xác minh |
+| Case | Scenario | Result to Verify |
 | --- | --- | --- |
-| T1 | Certificate leaf có SAN DNS đúng, chain đúng | TLS client chấp nhận theo policy |
-| T2 | Leaf SAN khác URL host | Client từ chối hostname mismatch |
-| T3 | Chỉ CN đúng, không có SAN | Không phụ thuộc CN fallback cũ |
-| T4 | SAN đúng nhưng issuer untrusted | Client từ chối chain |
-| T5 | Intermediate bị thiếu | Phát hiện path build lỗi trên client không tự tìm intermediate |
-| T6 | Intermediate ký không hợp lệ | Client từ chối |
-| T7 | CA certificate `CA:FALSE` dùng ký leaf | Client từ chối đường dẫn CA không hợp lệ |
-| T8 | CA thiếu `keyCertSign` theo policy | Client từ chối |
-| T9 | Leaf không phù hợp `serverAuth` | Client từ chối theo EKU/purpose policy |
-| T10 | Leaf hết hạn | Client từ chối |
-| T11 | Intermediate hết hạn | Path validation thất bại nếu không có path khác hợp lệ |
-| T12 | Leaf chưa tới `notBefore` | Client từ chối |
-| T13 | Đồng hồ client sai | Phát hiện clock/validity problem |
-| T14 | Wildcard `*.learning.example.test` cho `api.learning.example.test` | Có thể khớp theo chính sách |
-| T15 | Wildcard cho apex `learning.example.test` | Không khớp |
-| T16 | Wildcard cho `a.b.learning.example.test` | Không khớp hai cấp |
-| T17 | URL IP literal, SAN chỉ DNS | Từ chối nếu không có IP SAN phù hợp |
-| T18 | URL IP literal, SAN iPAddress đúng | Có thể khớp identity |
-| T19 | HTTP hostname ở CNAME khác cert | Xác thực theo hostname URL |
-| T20 | `curl --resolve` tới IP test | Giữ SNI/URL hostname verification |
-| T21 | SNI đúng nhưng cert sai SAN | Không chấp nhận |
-| T22 | Server default cert do SNI thiếu | Phát hiện mismatch, sửa client/server |
-| T23 | HTTP Host khác TLS identity | Không dùng Host tự khai thay chứng chỉ |
-| T24 | Proxy tunnel CONNECT | Xác thực TLS origin qua tunnel |
-| T25 | TLS interception proxy có CA quản trị | Nhận diện nơi terminate và quản trị trust |
-| T26 | Gateway → origin dùng TLS nhưng không verify | Bị đánh giá sai policy; phải bật peer verification |
-| T27 | Client trust store khác browser | Chẩn đoán CA/chain/path riêng |
-| T28 | Private CA được cài đúng | Chain đúng và hostname vẫn phải khớp |
-| T29 | Client nhận private CA giả từ link lạ | Không thêm trust anchor không xác minh |
-| T30 | Redirect HTTPS tới hostname khác | Xác minh peer mới và credential policy |
-| T31 | Redirect HTTPS → HTTP | Không gửi secret qua kết nối cleartext |
-| T32 | `307` với body one-shot | Không tự replay body thiếu hoặc sai |
-| T33 | HTTP/2 connection coalescing | Kiểm tra origin authority/policy, không chỉ SAN |
-| T34 | `421 Misdirected Request` | Không bỏ hostname validation để retry |
-| T35 | mTLS thiếu client certificate | Server từ chối theo policy |
-| T36 | mTLS client cert đúng nhưng thiếu quyền tenant | Application authorization vẫn chặn |
-| T37 | Key/certificate của server không khớp | Handshake không xác thực thành công |
-| T38 | Certificate revoked theo policy | Client phản ứng phù hợp cơ chế revocation |
-| T39 | Rotation trên nhiều CDN POPs | Mọi POP gửi chain/hostname hợp lệ |
-| T40 | TLS certificate validation error | Không retry vô hạn hoặc fallback trust-all |
+| T1 | Leaf certificate has matching DNS SAN and valid chain | TLS client accepts per policy |
+| T2 | Leaf SAN differs from URL host | Client rejects hostname mismatch |
+| T3 | Only CN matches, no SAN | Do not rely on legacy CN fallback |
+| T4 | SAN matches but issuer is untrusted | Client rejects chain |
+| T5 | Intermediate is missing | Detect path build error on clients that don't auto-fetch intermediates |
+| T6 | Intermediate signature invalid | Client rejects |
+| T7 | Certificate with `CA:FALSE` used to sign leaf | Client rejects invalid CA path |
+| T8 | CA lacks `keyCertSign` per policy | Client rejects |
+| T9 | Leaf unsuitable for `serverAuth` | Client rejects per EKU/purpose policy |
+| T10 | Leaf expired | Client rejects |
+| T11 | Intermediate expired | Path validation fails if no other valid path exists |
+| T12 | Leaf before `notBefore` | Client rejects |
+| T13 | Client clock skewed | Detect clock/validity problem |
+| T14 | Wildcard `*.learning.example.test` for `api.learning.example.test` | Can match per policy |
+| T15 | Wildcard for apex `learning.example.test` | Does not match |
+| T16 | Wildcard for `a.b.learning.example.test` | Does not match two levels |
+| T17 | IP literal URL, DNS-only SAN | Reject if no matching IP SAN |
+| T18 | IP literal URL, matching `iPAddress` SAN | Can match identity |
+| T19 | HTTP hostname on CNAME differs from cert | Validate against URL hostname |
+| T20 | `curl --resolve` to test IP | Keeps SNI/URL hostname verification |
+| T21 | Matching SNI but wrong cert SAN | Must not accept |
+| T22 | Server default cert due to missing SNI | Detect mismatch, fix client/server |
+| T23 | HTTP Host differs from TLS identity | Do not use self-declared Host instead of certificate |
+| T24 | Proxy CONNECT tunnel | Authenticates origin TLS through tunnel |
+| T25 | TLS-interception proxy with managed CA | Identify termination point and govern trust |
+| T26 | Gateway → origin uses TLS without verify | Flagged as policy flaw; must enable peer verification |
+| T27 | Client trust store differs from browser | Diagnose specific CA/chain/path |
+| T28 | Private CA properly installed | Chain passes and hostname must still match |
+| T29 | Client receives fake private CA from unfamiliar link | Do not add unverified trust anchor |
+| T30 | HTTPS redirect to another hostname | Verify new peer and credential policy |
+| T31 | HTTPS → HTTP redirect | Do not send secrets over cleartext connection |
+| T32 | `307` with one-shot body | Do not auto-replay missing or invalid body |
+| T33 | HTTP/2 connection coalescing | Check origin authority/policy, not SAN alone |
+| T34 | `421 Misdirected Request` | Do not disable hostname validation to retry |
+| T35 | mTLS missing client certificate | Server rejects per policy |
+| T36 | mTLS client cert valid but lacks tenant permission | Application authorization still blocks |
+| T37 | Server key/certificate mismatch | Handshake fails authentication |
+| T38 | Certificate revoked per policy | Client reacts per revocation mechanism |
+| T39 | Rotation across multiple CDN POPs | Every POP presents valid chain/hostname |
+| T40 | TLS certificate validation error | Do not retry infinitely or fall back to trust-all |
 
-### Các assert nên bổ sung
+### Recommended Assertions
 
 ```text
 failsWhenCertificateHostnameMismatches()
@@ -1592,170 +1592,170 @@ validatesEveryUpstreamTlsHop()
 rejectsUnauthorizedUserDespiteValidMtls()
 ```
 
-Đây là các **mô tả test behavior**, không phải tên hàm của thư viện có sẵn.
+These are **behavioral test descriptions**, not function names from a pre-existing library.
 
-## 45. Checklist review cấu hình HTTPS endpoint
+## 45. HTTPS Endpoint Configuration Review Checklist
 
-### Certificate và key
+### Certificate and Key
 
-- [ ] Certificate leaf có SAN cho **mọi hostname thực sự được dùng**.
-- [ ] Không dựa vào CN fallback.
-- [ ] Wildcard được dùng trong phạm vi đúng và có kiểm soát private key.
-- [ ] Issuer/chain hợp lệ tới trust anchor dự kiến.
-- [ ] Intermediate certificates được trình bày đủ cho client cần hỗ trợ.
-- [ ] Basic Constraints/Key Usage/EKU đúng profile.
-- [ ] `notBefore`/`notAfter` và clock chính xác.
-- [ ] Private key không xuất hiện trong repository/log.
-- [ ] Certificate và private key tương ứng.
-- [ ] Có monitoring expiry và quy trình rotation.
+- [ ] Leaf certificate has SANs for **every hostname actually used**.
+- [ ] Does not rely on CN fallback.
+- [ ] Wildcards used within proper scope with private key controls.
+- [ ] Issuer/chain valid up to expected trust anchor.
+- [ ] Intermediate certificates presented sufficiently for supported clients.
+- [ ] Basic Constraints/Key Usage/EKU conform to profile.
+- [ ] `notBefore`/`notAfter` and clocks are accurate.
+- [ ] Private keys do not appear in repositories/logs.
+- [ ] Certificate and private key match.
+- [ ] Expiry monitoring and rotation procedures exist.
 
 ### Client
 
-- [ ] URL bắt đầu bằng `https://` cho endpoint nhạy cảm.
-- [ ] Hostname verification đang hoạt động.
-- [ ] Certificate path validation đang hoạt động.
-- [ ] Trust store đúng phạm vi và có nguồn quản trị.
-- [ ] Không dùng `--insecure`, trust-all hoặc skip verification.
-- [ ] Không tự hạ cấp xuống HTTP khi TLS handshake lỗi.
-- [ ] Redirect/hostname mới được kiểm soát.
-- [ ] SNI/authority đúng với tên dịch vụ đích.
-- [ ] DNS CNAME không bị coi là quyền đổi certificate identity.
-- [ ] TLS errors khác HTTP status được phân loại riêng.
+- [ ] URLs start with `https://` for sensitive endpoints.
+- [ ] Hostname verification is active.
+- [ ] Certificate path validation is active.
+- [ ] Trust store is properly scoped and from a managed source.
+- [ ] Does not use `--insecure`, trust-all, or skip verification.
+- [ ] Does not auto-downgrade to HTTP on TLS handshake failure.
+- [ ] Redirects/new hostnames are controlled.
+- [ ] SNI/authority match the target service name.
+- [ ] DNS CNAME is not treated as permission to alter certificate identity.
+- [ ] TLS errors are classified separately from HTTP status codes.
 
 ### Proxy/Gateway/Service
 
-- [ ] Xác định rõ mọi TLS termination point.
-- [ ] Mỗi upstream TLS hop đều xác thực đúng peer.
-- [ ] Có mTLS/service identity nếu threat model cần.
-- [ ] Không tin Host/forwarded headers không được kiểm soát.
-- [ ] Certificate ở từng CDN POP/region hợp lệ.
-- [ ] Log và cache bảo vệ credential/body đã giải mã.
-- [ ] HTTP/2 coalescing và route authority được kiểm tra.
-- [ ] Certificate rotation có thể rollback an toàn.
-- [ ] Có phương án điều tra revoked/compromised key.
+- [ ] Every TLS termination point is clearly identified.
+- [ ] Every upstream TLS hop properly authenticates its peer.
+- [ ] mTLS/service identity present if required by threat model.
+- [ ] Uncontrolled Host/forwarded headers are not trusted.
+- [ ] Certificates across all CDN POPs/regions are valid.
+- [ ] Logs and caches protect decrypted credentials/bodies.
+- [ ] HTTP/2 coalescing and route authority are verified.
+- [ ] Certificate rotation supports safe rollback.
+- [ ] Investigation plan exists for revoked/compromised keys.
 
-## 46. Những hiểu nhầm phổ biến
+## 46. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Kết nối mã hóa là đã đúng server.” | Phải xác thực certificate chain và service identity |
-| “Certificate của CA tin cậy khớp mọi hostname.” | CA tin cậy không thay hostname validation |
-| “Subject/CN có tên đúng là đủ.” | Dùng SAN/profile hiện đại; không trông chờ CN fallback |
-| “DNS trả IP nào thì cert ở IP đó mặc nhiên đúng.” | IP routing không chứng minh quyền với hostname |
-| “CNAME sang CDN cho phép dùng cert chỉ có tên CDN.” | Custom hostname vẫn cần SAN phù hợp |
-| “SNI tự xác minh server.” | SNI chỉ hỗ trợ chọn virtual host/cert |
-| “Host header chứng minh certificate có quyền phục vụ host.” | Host là HTTP routing input; không thay TLS verification |
-| “Đặt DNS:192.0.2.10 là đủ cho IP literal.” | IP literal cần iPAddress SAN theo profile |
-| “Wildcard khớp mọi cấp con và root.” | Thường chỉ một cấp, không khớp apex |
-| “Server phải gửi root certificate thì mới tin được.” | Root thường nằm trong client trust store |
-| “Issuer name trùng root nghĩa chữ ký hợp lệ.” | Phải xác minh key/signature/path constraints |
-| “Chứng chỉ chưa hết hạn thì chắc không revoked.” | Revocation độc lập validity |
-| “Mọi client đều kiểm revocation online ngay.” | Phụ thuộc platform/policy/caching |
-| “Certificate Transparency thay thế hostname verification.” | CT hỗ trợ minh bạch cấp phát, không thay PKIX |
-| “Browser được thì Java chắc cũng được.” | Trust store, policy và proxy path khác |
-| “Thêm CA bất kỳ là cách sửa SSL an toàn.” | Chỉ thêm trust anchor đã được xác minh/phê duyệt |
-| “Root CA public nào cũng có thể import tùy ý.” | Trust anchor làm mở rộng quyền tin cậy của client |
-| “TLS proxy không nhìn thấy body.” | Nếu proxy terminate TLS, nó có thể đọc plaintext |
-| “Gateway dùng HTTPS tới origin nên không cần verify.” | Upstream peer identity vẫn phải được xác thực |
-| “mTLS xác thực user được phép mọi thao tác.” | mTLS workload identity không thay authorization |
-| “Certificate pinning không cần rotation plan.” | Pinning có thể gây outage khi key/cert đổi |
-| “SSL handshake lỗi thì retry nhiều sẽ tự hết.” | Nhiều lỗi là cấu hình/trust cố định |
-| “Bỏ certificate verification là cách debug vô hại.” | Có thể che MITM và rò rỉ secret |
-| “Redirect an toàn nếu bắt đầu bằng HTTPS.” | Đích mới có hostname/scheme/trust riêng |
-| “HTTP/2 coalescing chỉ cần SAN bao phủ mọi host.” | Còn origin authority/routing/client policy |
-| “`421` giải quyết bằng cách tắt kiểm tra host.” | Phải dùng kết nối đúng origin |
-| “Chứng chỉ hợp lệ nghĩa website không phishing.” | Chứng chỉ xác thực đúng domain, không xác minh uy tín |
-| “TLS xác thực server đồng nghĩa API được phân quyền.” | Authorization là lớp ứng dụng |
-| “TLS timeout chứng minh POST chưa commit.” | Timeout có thể xảy ra sau xử lý nghiệp vụ |
+| "An encrypted connection means the right server." | Must validate certificate chain and service identity |
+| "A certificate from a trusted CA matches any hostname." | Trusted CA does not replace hostname validation |
+| "Having the right name in Subject/CN is enough." | Use SAN/modern profiles; do not rely on CN fallback |
+| "Whatever IP DNS returns, its cert is automatically right." | IP routing does not prove authority over a hostname |
+| "CNAME to CDN allows using a CDN-only cert name." | Custom hostnames still require matching SANs |
+| "SNI authenticates the server itself." | SNI only helps select the virtual host/cert |
+| "Host header proves the certificate is authorized for the host." | Host is HTTP routing input; does not replace TLS verification |
+| "Setting DNS:192.0.2.10 suffices for an IP literal." | IP literals require `iPAddress` SAN per profile |
+| "Wildcards match all sub-levels and root." | Usually match one level only, not the apex |
+| "Servers must send root certificates to be trusted." | Roots normally live in the client trust store |
+| "Issuer name matching root means valid signature." | Must verify cryptographic key/signature/path constraints |
+| "An unexpired cert is definitely unrevoked." | Revocation is independent of validity window |
+| "Every client checks revocation online immediately." | Depends on platform/policy/caching |
+| "Certificate Transparency replaces hostname verification." | CT supports issuance transparency, not PKIX checks |
+| "If browser works, Java surely works too." | Trust stores, policies, and proxy paths differ |
+| "Adding any CA is a safe way to fix SSL." | Only add verified/approved trust anchors |
+| "Any public Root CA can be imported arbitrarily." | Trust anchors expand the client's trust boundary |
+| "A TLS proxy cannot see the body." | If the proxy terminates TLS, it can read plaintext |
+| "Gateway uses HTTPS to origin so no verify needed." | Upstream peer identity must still be authenticated |
+| "mTLS authenticates the user for all actions." | mTLS workload identity does not replace authorization |
+| "Certificate pinning needs no rotation plan." | Pinning can cause outages when keys/certs change |
+| "On SSL handshake error, retrying many times fixes it." | Many errors are fixed config/trust issues |
+| "Skipping certificate verification is harmless debugging." | Can mask MITM and leak secrets |
+| "A redirect is safe if it starts with HTTPS." | New targets have their own hostname/scheme/trust |
+| "HTTP/2 coalescing only needs a SAN covering both hosts." | Also requires origin authority/routing/client policy |
+| "`421` is fixed by disabling host checks." | Must connect to the proper origin |
+| "A valid certificate means the site isn't phishing." | Certificates authenticate the domain, not legitimacy |
+| "TLS server auth equals authorized API access." | Authorization is an application layer concern |
+| "A TLS timeout proves POST didn't commit." | Timeouts can occur after business processing |
 
-## 47. Câu hỏi và bài tập tự kiểm tra
+## 47. Self-Check Questions and Exercises
 
-**Câu 1.** Vì sao TLS mã hóa nhưng thiếu hostname verification vẫn có thể bị MITM?
+**Question 1.** Why can TLS with encryption but missing hostname verification still suffer MITM attacks?
 
-**Câu 2.** Leaf, intermediate và trust anchor khác nhau ở vai trò nào?
+**Question 2.** How do leaf, intermediate, and trust anchor differ in role?
 
-**Câu 3.** Server có cần gửi root certificate tự ký trong mọi handshake không?
+**Question 3.** Does a server need to send a self-signed root certificate in every handshake?
 
-**Câu 4.** Vì sao kiểm tra chuỗi `Issuer == Subject` không đủ để xác minh chữ ký?
+**Question 4.** Why is string-comparing `Issuer == Subject` insufficient to verify a signature?
 
-**Câu 5.** Client tin CA của certificate nhưng SAN chứa host khác URL. Kết quả đúng là gì?
+**Question 5.** The client trusts the certificate's CA, but the SAN holds a different host than the URL. What is the right outcome?
 
-**Câu 6.** Vì sao SAN DNS được ưu tiên hơn CN khi xác minh một hostname HTTPS?
+**Question 6.** Why are DNS SANs preferred over CN when verifying an HTTPS hostname?
 
-**Câu 7.** `*.learning.example.test` có khớp `learning.example.test` hay `a.b.learning.example.test` không?
+**Question 7.** Does `*.learning.example.test` match `learning.example.test` or `a.b.learning.example.test`?
 
-**Câu 8.** Một URL HTTPS gọi bằng IP literal nên có loại SAN nào?
+**Question 8.** What SAN type should an HTTPS URL called by IP literal have?
 
-**Câu 9.** SNI khác `Host` / `:authority` và certificate SAN thế nào?
+**Question 9.** How does SNI differ from `Host` / `:authority` and certificate SAN?
 
-**Câu 10.** Tại sao kết quả DNS CNAME không tự đổi expected certificate hostname?
+**Question 10.** Why does a DNS CNAME result not automatically alter the expected certificate hostname?
 
-**Câu 11.** `curl --resolve` có ích gì khi cần test một IP mà vẫn xác thực bằng tên DNS?
+**Question 11.** How is `curl --resolve` useful when testing an IP while still authenticating by DNS name?
 
-**Câu 12.** Vì sao certificate hết hạn thường không nên retry liên tục?
+**Question 12.** Why should expired certificates generally not be retried continuously?
 
-**Câu 13.** Thiếu intermediate có thể khiến Java và browser cho kết quả khác nhau như thế nào?
+**Question 13.** How can a missing intermediate cause Java and browsers to produce different outcomes?
 
-**Câu 14.** Revocation khác validity time ở điểm nào?
+**Question 14.** How does revocation differ from validity time?
 
-**Câu 15.** CT monitoring giúp gì và không thay thế bước nào?
+**Question 15.** What does CT monitoring help with, and which steps does it not replace?
 
-**Câu 16.** Một enterprise TLS inspection proxy thay đổi trust boundary ra sao?
+**Question 16.** How does an enterprise TLS inspection proxy alter trust boundaries?
 
-**Câu 17.** mTLS xác thực ai? Nó có tự cho phép service đọc mọi tenant không?
+**Question 17.** Whom does mTLS authenticate? Does it automatically permit a service to read every tenant?
 
-**Câu 18.** Khi redirect sang hostname khác, client phải làm gì với TLS validation và Authorization token?
+**Question 18.** When redirecting to a different hostname, what must the client do regarding TLS validation and `Authorization` tokens?
 
-**Câu 19.** Chỉ có một certificate chứa SAN của hai host, có đủ để HTTP/2 luôn coalesce kết nối không?
+**Question 19.** Is a single certificate containing SANs for two hosts enough for HTTP/2 to always coalesce connections?
 
-**Câu 20.** Vì sao một ứng dụng Java không nên dùng trust-all `X509TrustManager` khi gặp `PKIX path building failed`?
+**Question 20.** Why should a Java app not use a trust-all `X509TrustManager` when encountering `PKIX path building failed`?
 
-**Câu 21.** Khi IP của CDN đúng nhưng leaf SAN chỉ chứa domain mặc định của CDN, custom domain hoạt động không?
+**Question 21.** When a CDN's IP is right but the leaf SAN only lists the CDN's default domain, will a custom domain work?
 
-**Câu 22.** Tại sao private key server cần được bảo vệ dù certificate được công bố công khai?
+**Question 22.** Why must the server private key be protected even though the certificate is published openly?
 
-**Câu 23.** Kể ít nhất sáu điều kiện cần kiểm tra trước khi gọi một HTTPS endpoint là “đúng danh tính”.
+**Question 23.** Name at least six conditions to check before calling an HTTPS endpoint "identity-verified."
 
-**Câu 24.** Nếu TLS đã xác thực API server, tại sao vẫn có thể cần HTTP authorization cho `GET /users/42`?
+**Question 24.** If TLS already authenticates the API server, why is HTTP authorization still needed for `GET /users/42`?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Client có thể thiết lập kênh mã hóa với **máy giả**; identity phải được chứng minh đúng hostname kỳ vọng.
-2. Leaf đại diện endpoint; intermediate có quyền cấp trong phạm vi; trust anchor là mốc tin cậy đã được client cho phép.
-3. Không. Root thường đã nằm trong trust store client; gửi root không khiến root tự đáng tin.
-4. Tên là dữ liệu khai báo; phải xác minh chữ ký mật mã và đường dẫn hợp lệ.
-5. Từ chối hostname mismatch dù CA trusted.
-6. SAN là cơ chế nhận diện danh tính dịch vụ trong profile hiện đại; CN fallback không đáng tin cậy.
-7. Không khớp apex hay hai cấp sâu; wildcard thường khớp một label tương ứng.
-8. SAN kiểu `iPAddress` khớp IP URL.
-9. SNI giúp server chọn certificate; Host/:authority định danh HTTP target; SAN được client dùng xác thực peer identity.
-10. CNAME giải quyết routing/địa chỉ, không cấp quyền đại diện cho tên original.
-11. Override IP kết nối nhưng URL/SNI/hostname verification vẫn dùng tên dịch vụ kỳ vọng.
-12. Lỗi trust/validity cố định không được chữa bằng chờ ngắn, cần renew/deploy đúng.
-13. Browser có thể tìm/cache intermediate bổ sung, JVM có thể không; trust policies cũng khác.
-14. Certificate còn thời hạn vẫn có thể bị thu hồi sớm, và clients áp revocation policy khác nhau.
-15. CT giúp phát hiện issuance bất thường; không thay chữ ký, chain, hostname hoặc key security.
-16. Client xác thực certificate do proxy trình bày; proxy giải mã HTTP rồi mở TLS session mới tới origin.
-17. Server xác thực client workload/device certificate; quyền tenant vẫn cần application authorization.
-18. Xác minh peer của target mới, kiểm tra scheme/host allowlist và không gửi token tới đích không đáng tin.
-19. Không; còn origin authority, client policy, routing và server support.
-20. Trust-all làm mất peer authentication và che lỗi cấu hình, có thể dẫn tới MITM.
-21. Không theo kỳ vọng; CDN cần trình bày certificate hợp lệ cho custom hostname được client truy cập.
-22. Private key được dùng chứng minh quyền dùng certificate; lộ key tạo rủi ro giả mạo và cần rotate.
-23. Ví dụ: scheme HTTPS, expected hostname, chain/trust anchor, SAN khớp, validity, CA/KeyUsage/EKU, algorithm policy, revocation policy, proof of private key, proxy boundary.
-24. TLS xác thực endpoint server, còn authorization xác định **người gọi** được phép truy cập tài nguyên nào.
+1. The client may establish an encrypted channel with an **impersonating machine**; identity must be proven for the exact expected hostname.
+2. Leaf represents the endpoint; intermediate holds scoped issuing authority; trust anchor is the pre-authorized root of trust on the client.
+3. No. The root is normally already in the client's trust store; sending a root does not make it self-trustworthy.
+4. Names are declarative metadata; cryptographic signatures and valid paths must be verified.
+5. Reject as hostname mismatch despite a trusted CA.
+6. SAN is the service identity mechanism in modern profiles; CN fallback is unreliable.
+7. Matches neither the apex nor two levels deep; wildcards typically match a single corresponding label.
+8. An `iPAddress` type SAN matching the URL IP.
+9. SNI helps the server pick a certificate; `Host`/`:authority` identifies the HTTP target; SAN is used by the client to authenticate peer identity.
+10. CNAME resolves routing/addressing, not authority to represent the original name.
+11. Overrides connection IP while URL/SNI/hostname verification keep using the expected service name.
+12. Fixed trust/validity errors are not solved by short waits; proper renewal/deployment is needed.
+13. Browsers may fetch/cache missing intermediates, while a JVM might not; trust policies also differ.
+14. An unexpired certificate can still be revoked early, and clients enforce revocation policies differently.
+15. CT helps detect unexpected issuance; does not replace signatures, chains, hostnames, or key security.
+16. The client authenticates the certificate presented by the proxy; the proxy decrypts HTTP and opens a new TLS session to the origin.
+17. Server authenticates the client workload/device certificate; tenant permissions still require application authorization.
+18. Verify the new target's peer, check scheme/host allowlists, and never send tokens to untrusted targets.
+19. No; origin authority, client policy, routing, and server support also apply.
+20. Trust-all destroys peer authentication and hides misconfigurations, exposing the connection to MITM.
+21. Not as expected; the CDN must present a valid certificate for the custom hostname accessed by the client.
+22. The private key proves authority to use the certificate; key compromise creates impersonation risk and requires rotation.
+23. For example: HTTPS scheme, expected hostname, chain/trust anchor, matching SAN, validity, CA/KeyUsage/EKU, algorithm policy, revocation policy, proof of private key, proxy boundary.
+24. TLS authenticates the server endpoint, whereas authorization determines which resources **the caller** may access.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Xác thực HTTPS server gồm cả trust chain và danh tính hostname.** Một certificate được CA tin cậy ký **không tự hợp lệ** cho mọi DNS name.
-- **Leaf → intermediate → trust anchor** là mô hình đường dẫn PKI; server thường gửi leaf/intermediates, còn trust anchor nằm trong client.
-- **SAN là nguồn chính cho DNS/IP identities**; không dựa vào CN fallback hay tự so chuỗi hostname kiểu đơn giản.
-- **DNS/IP giúp tìm đường; SNI giúp chọn certificate; `Host`/`:authority` dùng cho HTTP routing; SAN/PKIX giúp xác thực peer.** Không đánh đồng các lớp.
-- **Wildcard có phạm vi giới hạn**; certificate cho `*.example.test` không tự khớp root `example.test` hoặc nhiều label sâu hơn.
-- **Đúng tên host vẫn cần certificate path hợp lệ**: chữ ký, CA constraints, key usage, EKU, thuật toán, validity, trust anchor và policy thu hồi.
-- **TLS termination tạo ranh giới xác thực mới.** CDN/gateway/proxy có thể giải mã HTTP; kết nối upstream cần TLS peer verification riêng khi được yêu cầu.
-- **mTLS xác thực thêm client workload**, không thay authorization của người dùng/tài nguyên.
-- **Lỗi certificate cần được sửa ở trust/chain/hostname/config**, không bật trust-all, không dùng `curl --insecure` và không fallback HTTP.
-- **Rotation, monitoring và kiểm thử từng hostname/region/client** là một phần của vận hành certificate, không phải việc chỉ làm ngày triển khai đầu tiên.
+- **HTTPS server authentication encompasses both the trust chain and hostname identity.** A certificate signed by a trusted CA **is not automatically valid** for every DNS name.
+- **Leaf → intermediate → trust anchor** is the PKI path model; servers usually send leaf/intermediates, while trust anchors live on the client.
+- **SAN is the primary source for DNS/IP identities**; do not rely on CN fallback or naive hostname string matching.
+- **DNS/IP finds the route; SNI picks the certificate; `Host`/`:authority` handles HTTP routing; SAN/PKIX authenticates the peer.** Do not conflate these layers.
+- **Wildcards have limited scope**; a certificate for `*.example.test` does not automatically match the root `example.test` or deeper multi-label subdomains.
+- **Even with a matching hostname, a valid certificate path is still required**: signatures, CA constraints, key usage, EKU, algorithms, validity, trust anchors, and revocation policy.
+- **TLS termination creates a new verification boundary.** CDNs/gateways/proxies can decrypt HTTP; upstream connections require their own TLS peer verification when warranted.
+- **mTLS additionally authenticates the client workload**, without replacing user/resource authorization.
+- **Certificate errors must be fixed at trust/chain/hostname/config**, never by enabling trust-all, using `curl --insecure`, or falling back to HTTP.
+- **Rotation, monitoring, and testing across every hostname/region/client** are part of certificate operations, not just day-one setup tasks.
 
-Khi gặp một kết nối HTTPS, hãy đi theo chuỗi: **Tên dịch vụ cần gọi là gì? → IP/SNI dẫn tới endpoint nào? → Certificate leaf khai báo danh tính nào trong SAN? → Chuỗi CA có dẫn tới trust anchor được phép không? → TLS endpoint nào thực sự được xác thực? → Tầng ứng dụng còn phải phân quyền gì?**. Trả lời đầy đủ chuỗi này giúp bạn phân biệt **kết nối mã hóa** với **kết nối đúng đối tượng**.
+When encountering an HTTPS connection, follow the chain: **What service name needs to be called? → Which endpoint do IP/SNI lead to? → What identities does the leaf certificate declare in SAN? → Does the CA chain lead to an authorized trust anchor? → Which TLS endpoint is actually authenticated? → What authorization must the application layer still enforce?** Fully answering this chain lets you distinguish an **encrypted connection** from a **connection to the right party**.

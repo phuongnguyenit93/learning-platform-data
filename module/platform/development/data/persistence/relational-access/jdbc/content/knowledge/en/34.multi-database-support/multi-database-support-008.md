@@ -1,16 +1,16 @@
-# Kiểm tra khác biệt fetchSize, batch và nhiều kết quả giữa các hệ quản trị JDBC
+# Comparing fetchSize, Batching, and Multiple Results Across DBMSs in JDBC
 
-## 1. Tại sao cùng mã JDBC lại có hành vi khác nhau?
+## 1. Why does the same JDBC code behave differently?
 
-Một ứng dụng Java có thể sử dụng cùng giao diện `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và chạy trên nhiều hệ quản trị cơ sở dữ liệu quan hệ. JDBC tạo ra **hợp đồng lập trình chung**, nhưng không làm tất cả driver, giao thức mạng, bộ tối ưu SQL và cơ chế cursor trở nên giống hệt nhau.
+A Java application can use the exact same `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` interfaces across multiple relational database management systems. JDBC establishes a **common programming contract**, yet it does not make all drivers, wire protocols, SQL optimizers, and cursor engines identical.
 
-Ba khu vực dễ gặp sai khác khi chuyển cơ sở dữ liệu hoặc nâng cấp JDBC driver là:
+Three areas prone to divergence when switching databases or upgrading JDBC drivers are:
 
-1. **`fetchSize`:** gợi ý driver nên lấy bao nhiêu hàng trong một đợt; cách truyền dữ liệu, đệm trong JVM hay dùng cursor phía server không được tiêu chuẩn hóa hoàn toàn.
-2. **Batch:** `addBatch()`/`executeBatch()` có thể được driver gộp lệnh, dừng hoặc tiếp tục sau lỗi; mảng update counts không phải bằng chứng những thay đổi đã commit.
-3. **Nhiều kết quả:** một lần `execute()` có thể cho `ResultSet`, update count hoặc nhiều kết quả liên tiếp, nhưng cú pháp stored procedure, số kết quả, thứ tự trả về và khả năng giữ các `ResultSet` đồng thời khác nhau theo hệ quản trị.
+1. **`fetchSize`:** hints to the driver how many rows to retrieve per round-trip; wire streaming, JVM buffering, and server-side cursors are not fully standardized.
+2. **Batching:** `addBatch()`/`executeBatch()` may be rewritten into multi-row commands, stop on error, or continue on error depending on the driver; the update-counts array is not proof that changes committed.
+3. **Multiple results:** a single `execute()` call can yield a `ResultSet`, an update count, or a sequence of multiple results, yet stored procedure syntax, result counts, return order, and the ability to keep multiple `ResultSet`s open simultaneously vary by DBMS.
 
-Ví dụ, đoạn mã:
+For example, the snippet:
 
 ```java
 ps.setFetchSize(200);
@@ -21,59 +21,59 @@ try (ResultSet rs = ps.executeQuery()) {
 }
 ```
 
-**không bảo đảm** mọi driver sẽ lấy chính xác 200 hàng qua mỗi round-trip. Tương tự, đoạn:
+**does not guarantee** every driver fetches exactly 200 rows per network round-trip. Likewise:
 
 ```java
 int[] counts = ps.executeBatch();
 ```
 
-không bảo đảm driver gửi mỗi phần tử thành một statement riêng, và số `1` trong `counts` không chứng minh giao dịch đã commit.
+does not guarantee the driver sends each element as an individual statement, and a `1` inside `counts` does not prove the transaction committed.
 
-Bài thuộc chương **Đa hệ quản trị** của module **JDBC**: làm chủ driver, `DataSource`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, CRUD, kết nối, transaction, batching, lỗi và hiệu năng bằng API Java chuẩn. Mục đích không phải ghi nhớ một “mẹo” cho từng DB, mà là **thiết kế phép kiểm tra có thể tái lập trên tổ hợp DB–driver–pool thật**, phân biệt bảo đảm từ JDBC với hành vi riêng của nhà cung cấp.
+This lesson belongs to the **Multi-Database Support** chapter of the **JDBC** module: mastering drivers, `DataSource`, `PreparedStatement`, `ResultSet`, parameterized SQL, CRUD, connections, transactions, batching, error handling, and performance using standard Java APIs. The objective is not memorizing one "trick" per DB, but **designing reproducible probes against real DB–driver–pool combinations** to distinguish JDBC guarantees from vendor-specific behavior.
 
-Sau bài học, bạn có thể lập bảng khả năng hỗ trợ, viết probe cho fetch size, batch và multiple results, kiểm chứng kết quả giao dịch bằng kết nối mới, lựa chọn fallback và xây dựng bộ kiểm thử đa hệ quản trị.
+After this lesson, you will be able to build a support matrix, write probes for fetch size, batching, and multiple results, verify transaction outcomes on a fresh connection, select safe fallbacks, and construct a multi-DBMS test suite.
 
-## 2. Ba tầng hợp đồng cần phân biệt
+## 2. Three contract layers to separate
 
-Khi đánh giá một tính năng JDBC, hãy tách:
+When evaluating a JDBC feature, separate:
 
-| Tầng | Quy định/ảnh hưởng | Ví dụ |
+| Layer | Governs / Affects | Examples |
 |---|---|---|
-| **JDBC API** | Phương thức, tham số, hằng, exception và hợp đồng chung | `Statement.setFetchSize(int)`, `BatchUpdateException`, `getMoreResults()` |
-| **JDBC driver + cấu hình** | Tối ưu hóa, giao thức, chế độ đệm, hỗ trợ tính năng | Cursor streaming, batch rewrite, xử lý stored procedure |
-| **Database + schema + workload** | Transaction, ràng buộc, optimizer, cú pháp procedure, server resources | Commit/rollback, index, lock, số hàng, kết quả nhiều loại |
+| **JDBC API** | Method signatures, parameters, constants, exceptions, and baseline contract | `Statement.setFetchSize(int)`, `BatchUpdateException`, `getMoreResults()` |
+| **JDBC driver + config** | Optimizations, wire protocol, buffering modes, feature support | Cursor streaming, batch rewriting, stored procedure handling |
+| **Database + schema + workload** | Transactions, constraints, optimizer, procedure syntax, server resources | Commit/rollback, indexes, locks, row counts, mixed result types |
 
-Một câu hỏi như “`setFetchSize(500)` có giảm RAM không?” không thể trả lời đầy đủ chỉ bằng tài liệu API chuẩn. Cần biết driver nào, phiên bản nào, `autoCommit`, kiểu `ResultSet`, câu SQL, số lượng/độ rộng hàng và cách driver nhận dữ liệu.
+A question like "Does `setFetchSize(500)` reduce RAM?" cannot be answered from standard API docs alone. You must know the driver, version, `autoCommit` mode, `ResultSet` type, SQL query, row count/width, and how the driver consumes wire data.
 
-Tương tự, “batch có nguyên tử không?” phải được trả lời bằng **ranh giới transaction** và cách DB xử lý statement, không phải chỉ dựa vào việc API có tên `executeBatch`.
+Similarly, "Is a batch atomic?" is answered by **transaction boundaries** and DBMS statement handling, not by the method being named `executeBatch`.
 
-### 2.1. Ba mục tiêu kiểm tra độc lập
+### 2.1. Three independent test goals
 
-| Mục tiêu | Câu hỏi chính | Phép đo/xác nhận |
+| Goal | Primary Question | Measurement / Verification |
 |---|---|---|
-| **Khả năng dùng được** | Driver nhận API và trả kết quả đúng không? | Metadata + thực thi trên DB thật |
-| **Ngữ nghĩa** | Khi lỗi, tiếp tục, rollback hoặc trả nhiều result thì điều gì xảy ra? | Fixture, counts, query sau transaction, kiểm tra trạng thái cursor |
-| **Hiệu năng/tài nguyên** | Bộ nhớ, thời gian, round-trip, pool và DB cursor có phù hợp không? | Benchmark dữ liệu đại diện, metric JVM/pool/DB |
+| **Usability** | Does the driver accept the API and return accurate results? | Metadata + execution on a real DB |
+| **Semantics** | On errors, continuation, rollback, or multiple results, what actually happens? | Fixtures, counts, post-transaction queries, cursor state checks |
+| **Performance / resources** | Are memory, latency, round-trips, pool slots, and DB cursors acceptable? | Benchmarks on representative data; JVM/pool/DB metrics |
 
-Không dùng kết quả “code chạy không ném exception” để suy ra “streaming thật” hoặc “không rò transaction”.
+Never infer "true streaming" or "no leaked transactions" simply because code ran without throwing an exception.
 
-## 3. Tạo hồ sơ môi trường trước khi thử nghiệm
+## 3. Profile the environment before testing
 
-Khả năng của một tính năng phụ thuộc **tổ hợp cụ thể**. Một báo cáo kiểm thử cần ghi ít nhất:
+Feature behavior depends on the **specific combination**. Any test report should record at least:
 
-- DB product và version: ví dụ PostgreSQL, MySQL, SQL Server, Oracle hoặc hệ quản trị khác.
-- JDBC driver name/version và phiên bản Java/JDBC API mà ứng dụng dùng.
-- `DataSource` loại đơn giản hay do connection pool bọc; những thuộc tính driver/pool liên quan.
-- Cấu hình `autoCommit`, isolation, holdability và loại `ResultSet`.
-- SQL dialect, schema/ràng buộc, transaction engine và kích thước dữ liệu.
-- Có bật tùy chọn batch rewrite, server cursor, prepared statement cache hay không.
-- Độ đồng thời, topology mạng, TLS, thời hạn chờ và tài nguyên cấp cho JVM/DB.
+- DB product and version: e.g., PostgreSQL, MySQL, SQL Server, Oracle, or another DBMS.
+- JDBC driver name/version and the Java/JDBC API version used by the application.
+- Whether `DataSource` is direct or wrapped by a connection pool, plus relevant driver/pool properties.
+- Settings for `autoCommit`, isolation, holdability, and `ResultSet` type.
+- SQL dialect, schema/constraints, transaction engine, and dataset size.
+- Whether batch rewriting, server cursors, or prepared-statement caches are enabled.
+- Concurrency level, network topology, TLS, timeouts, and JVM/DB resource limits.
 
-Không ghi URL chứa credentials hay password vào báo cáo.
+Never record URLs containing credentials or passwords in reports.
 
-### 3.1. Probe DatabaseMetaData bằng JDBC chuẩn
+### 3.1. Probing DatabaseMetaData with standard JDBC
 
-`DatabaseMetaData` có thể cho biết khả năng mà driver công bố:
+`DatabaseMetaData` exposes capabilities advertised by the driver:
 
 ```java
 import javax.sql.DataSource;
@@ -121,7 +121,7 @@ public final class JdbcCapabilityReport {
 }
 ```
 
-Ví dụ sử dụng:
+Example usage:
 
 ```java
 JdbcCapabilityReport.Capabilities capabilities =
@@ -130,23 +130,23 @@ JdbcCapabilityReport.Capabilities capabilities =
 System.out.println(capabilities);
 ```
 
-`configuredDataSource` là đối tượng ứng dụng đã cấu hình, không phải biến có sẵn của JDBC.
+`configuredDataSource` is an application-configured object, not a built-in JDBC variable.
 
-Ba phương thức metadata đáng chú ý:
+Three notable metadata methods:
 
-- `supportsBatchUpdates()`: driver tuyên bố có hỗ trợ batch updates.
-- `supportsMultipleResultSets()`: driver tuyên bố có thể nhận nhiều `ResultSet` từ một lần thực thi khi câu lệnh/DB hỗ trợ.
-- `supportsMultipleOpenResults()`: driver tuyên bố có thể giữ nhiều `ResultSet` của **cùng một statement** mở đồng thời.
+- `supportsBatchUpdates()`: driver claims support for batch updates.
+- `supportsMultipleResultSets()`: driver claims a single execution can return multiple `ResultSet`s when the statement/DB supports it.
+- `supportsMultipleOpenResults()`: driver claims multiple `ResultSet`s from **the same statement** can remain open simultaneously.
 
-Hai khả năng multiple result sets và multiple **open** results khác nhau: có thể duyệt từng kết quả liên tiếp mà không được giữ tất cả kết quả mở cùng lúc.
+Multiple result sets and multiple **open** results differ: you may be able to iterate results sequentially without being permitted to keep all of them open at once.
 
-**Metadata là điểm bắt đầu, không phải phép kiểm chứng hoàn tất.** Driver có thể có giới hạn theo kiểu SQL, stored procedure, quyền DB hoặc cấu hình. `DatabaseMetaData` cũng không có một cờ chung bảo đảm “`setFetchSize` sẽ dùng server cursor và không đệm toàn bộ”. Vì vậy cần probe thực tế.
+**Metadata is a starting point, not complete verification.** Drivers may impose restrictions based on SQL form, stored procedures, DB privileges, or connection settings. Nor does `DatabaseMetaData` expose any universal flag guaranteeing "`setFetchSize` uses a server cursor without buffering everything." Live probes are therefore essential.
 
-## 4. fetchSize: gợi ý của JDBC và giới hạn của hợp đồng
+## 4. fetchSize: a JDBC hint and its contract limits
 
-### 4.1. Hành vi tiêu chuẩn
+### 4.1. Standard behavior
 
-`Statement.setFetchSize(int rows)` và `ResultSet.setFetchSize(int rows)` đưa ra **gợi ý** số hàng mà driver nên lấy khi cần thêm dữ liệu. Có thể đọc giá trị qua `getFetchSize()`. Đơn vị là **số hàng**, không phải byte, mili giây hay số lượt round-trip.
+`Statement.setFetchSize(int rows)` and `ResultSet.setFetchSize(int rows)` provide a **hint** for how many rows the driver should fetch when more data is needed. You can inspect the configured value via `getFetchSize()`. The unit is **number of rows**, not bytes, milliseconds, or round-trips.
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -159,16 +159,16 @@ ps.setFetchSize(250);
 int reported = ps.getFetchSize();
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `0` thường biểu thị driver dùng hành vi mặc định cho fetch size, theo hợp đồng API.
-- Giá trị **dương** yêu cầu/gợi ý driver dùng kích thước lấy hàng cụ thể; driver vẫn có quyền tối ưu hóa khác.
-- Không xem số âm là cách cấu hình JDBC khả chuyển. Một số driver có **mẹo riêng với giá trị đặc biệt**, nhưng đó không phải hợp đồng chung.
-- `getFetchSize() == 250` chỉ chứng minh thuộc tính được báo là 250, **không chứng minh** mạng truyền đúng từng gói 250 hàng hay heap chứa tối đa 250 hàng.
-- `TYPE_FORWARD_ONLY` nghĩa là định hướng con trỏ một chiều, **không tự kích hoạt streaming**.
-- `setMaxRows(250)` có ý nghĩa **giới hạn tổng số hàng kết quả** và không thay thế `setFetchSize(250)`.
+- `0` generally tells the driver to use its default fetch-size behavior per the API contract.
+- A **positive** value requests/hints a specific batch fetch size; the driver remains free to optimize differently.
+- Never treat negative values as portable JDBC configuration. Some drivers have **proprietary tricks with special values**, which are not part of the shared contract.
+- `getFetchSize() == 250` only proves the property reads back as 250—**not** that the network transfers chunks of 250 rows or that heap holds at most 250 rows.
+- `TYPE_FORWARD_ONLY` selects a one-way cursor and **does not automatically enable streaming**.
+- `setMaxRows(250)` **caps the total returned row count** and does not replace `setFetchSize(250)`.
 
-### 4.2. fetchSize thay đổi những gì?
+### 4.2. What does fetchSize actually change?
 
 ```text
 Application             JDBC driver              Database
@@ -180,7 +180,7 @@ Application             JDBC driver              Database
     |<------------------------|<----------------------|
     |                         |                       |
     | next()                  |                       |
-    |------------------------>| fetch thêm nếu cần?   |
+    |------------------------>| fetch more if needed? |
     |                         |---------------------->|
     | row                     |<----------------------|
     |<------------------------|                       |
@@ -188,36 +188,36 @@ Application             JDBC driver              Database
     | ...                     | ...                   |
 ```
 
-Dấu hỏi trong sơ đồ có chủ đích: việc driver lấy hàng **theo đợt**, dùng **cursor phía server**, hay đã **đệm gần như toàn bộ** có thể khác nhau.
+The question marks in the diagram are deliberate: whether the driver fetches **in batches**, uses a **server-side cursor**, or **buffers nearly everything upfront** varies.
 
-| Kỳ vọng của lập trình viên | Thực tế cần kiểm chứng |
+| Developer Expectation | Reality to Verify |
 |---|---|
-| `setFetchSize(100)` thì luôn đúng 100 hàng/round-trip | Hint có thể được diễn giải khác hoặc bỏ qua |
-| Đọc một hàng thì chỉ tải một hàng | Driver có thể prefetch nhiều hàng |
-| Fetch size nhỏ luôn nhanh hơn | Có thể làm tăng lượt mạng và tổng latency |
-| Fetch size lớn luôn nhanh hơn | Có thể tăng heap, GC và dữ liệu đệm |
-| Đọc bằng vòng `while(rs.next())` đồng nghĩa streaming | Driver có thể đã buffer toàn bộ kết quả |
-| Đóng `ResultSet` sẽ giải phóng mọi tài nguyên tức thì | Cleanup/cursor/network còn phụ thuộc driver và DB |
+| `setFetchSize(100)` means always 100 rows per round-trip | The hint may be interpreted differently or ignored |
+| Reading one row downloads only one row | The driver may prefetch many rows |
+| Smaller fetch size is always faster | Can increase network round-trips and total latency |
+| Larger fetch size is always faster | Can spike heap usage, GC pressure, and buffered data |
+| Iterating with `while(rs.next())` implies streaming | The driver may have buffered the entire result already |
+| Closing `ResultSet` frees all resources instantly | Cleanup, cursors, and sockets depend on driver and DB |
 
-### 4.3. Một số khác biệt thường gặp theo driver
+### 4.3. Common driver-specific differences
 
-Bảng sau dùng để **xác định điểm cần thử**, không phải cam kết cho mọi phiên bản:
+Use this table to **identify what to test**, not as a promise for every version:
 
-| Hệ quản trị / driver | Điểm cần kiểm tra |
+| DBMS / Driver | Points to Check |
 |---|---|
-| **PostgreSQL / pgJDBC** | Fetch qua server cursor thường yêu cầu `autoCommit=false`, fetch size dương và forward-only result; một số tình huống SQL/cursor có giới hạn riêng |
-| **MySQL / Connector/J** | Fetch/cursor phụ thuộc các thuộc tính như `useCursorFetch` và chế độ prepared statement của phiên bản; một số cách streaming cũ dùng sentinel giá trị riêng, không khả chuyển |
-| **Microsoft SQL Server / JDBC Driver** | Buffering kết quả, `responseBuffering`/chế độ cursor và fetch size có thể chi phối chi phí; cần kiểm tra behavior của loại result set và driver thực tế |
-| **Oracle / Oracle JDBC** | Row prefetch/fetch size tương tác với cơ chế prefetch của driver; cần đo round-trip, độ rộng hàng và bộ nhớ theo phiên bản |
-| **H2 / database in-memory** | Có thể phù hợp test logic nhưng không đại diện đầy đủ cho cursor, network và transaction của DB production khác |
+| **PostgreSQL / pgJDBC** | Server-cursor fetching usually requires `autoCommit=false`, positive fetch size, and a forward-only result; certain SQL/cursor forms have specific limits |
+| **MySQL / Connector/J** | Fetch/cursor behavior depends on properties like `useCursorFetch` and server-side prepared statements in that version; legacy streaming modes use proprietary sentinel values that are non-portable |
+| **Microsoft SQL Server / JDBC Driver** | Result buffering, `responseBuffering`/cursor modes, and fetch size govern memory cost; check behavior for your exact result-set type and driver |
+| **Oracle / Oracle JDBC** | Row prefetch/fetch size interacts with the driver's prefetch mechanism; measure round-trips, row widths, and memory per version |
+| **H2 / in-memory databases** | Useful for logic tests, but not representative of cursors, wire traffic, and transactions in other production DBs |
 
-Các tên thuộc tính vendor-specific có thể thay đổi ngữ nghĩa, giá trị mặc định hoặc điều kiện kích hoạt theo phiên bản. Không hardcode bộ thuộc tính của một DB rồi gán cho DB khác. Trong tài liệu triển khai thật, luôn ghi **phiên bản driver cùng tài liệu cấu hình đã kiểm chứng**.
+Vendor-specific property names can change semantics, defaults, or activation rules across versions. Never copy one DB's connection properties blindly onto another DB. In production documentation, always record the **exact driver version and verified property documentation**.
 
-## 5. Probe fetchSize bằng phép đọc có kiểm soát
+## 5. Probing fetchSize with a controlled scan
 
-### 5.1. Dữ liệu và SQL mẫu
+### 5.1. Sample table and SQL
 
-Giả sử có bảng chứa nhiều hàng:
+Assume a table containing many rows:
 
 ```sql
 CREATE TABLE reading_samples (
@@ -227,9 +227,9 @@ CREATE TABLE reading_samples (
 );
 ```
 
-Test setup phải nạp đủ dữ liệu: ví dụ 100, 10.000, rồi 500.000 hàng với độ dài `payload` đại diện. Không chỉ tạo 10 hàng rồi kết luận về streaming. Cú pháp tạo số lượng lớn có thể khác nhau giữa DB nên fixture nên có phần seed riêng cho mỗi hệ quản trị hoặc dùng prepared batch với transaction.
+Test setup must populate sufficient rows: e.g., 100, 10,000, and 500,000 rows with representative `payload` lengths. Never draw conclusions about streaming from a 10-row table. Data-generation syntax varies by DB, so fixtures should seed data per DBMS or use transactional prepared batches.
 
-Câu SQL:
+Query SQL:
 
 ```sql
 SELECT sample_id, category, payload
@@ -238,11 +238,11 @@ WHERE sample_id > ?
 ORDER BY sample_id
 ```
 
-Thứ tự `ORDER BY sample_id` giúp đối chiếu checksum và số hàng giữa các lượt. Tránh `SELECT *` nếu schema có BLOB/CLOB không cần thiết.
+`ORDER BY sample_id` lets you compare checksums and row counts across runs. Avoid `SELECT *` if the schema contains unneeded BLOB/CLOB columns.
 
-### 5.2. Java 17+: tách vòng đời connection khỏi phép quét
+### 5.2. Java 17+: separating connection lifecycle from the scan
 
-Một phép probe an toàn nhận `Connection` còn mở do caller sở hữu, không tự commit/rollback kết nối của caller:
+A clean probe accepts an open `Connection` owned by the caller without committing or rolling it back itself:
 
 ```java
 import java.sql.Connection;
@@ -276,7 +276,7 @@ public final class FetchSizeProbe {
     ) throws SQLException {
         if (fetchSize < 0) {
             throw new IllegalArgumentException(
-                    "fetchSize phải >= 0");
+                    "fetchSize must be >= 0");
         }
 
         long started = System.nanoTime();
@@ -301,11 +301,11 @@ public final class FetchSizeProbe {
                     if (rs.wasNull() || category == null
                             || payload == null) {
                         throw new SQLException(
-                                "Dữ liệu fixture không hợp lệ");
+                                "Invalid fixture data");
                     }
 
-                    // Tiêu thụ các cột để phép đo có ý nghĩa;
-                    // không tạo List giữ toàn bộ ResultSet.
+                    // Consume columns so timing is meaningful;
+                    // do not collect the entire ResultSet into a List.
                     checksum = checksum * 31 + id;
                     checksum = checksum * 31 + category.hashCode();
                     checksum = checksum * 31 + payload.hashCode();
@@ -327,20 +327,20 @@ public final class FetchSizeProbe {
 }
 ```
 
-Hàm `scan` bao gồm thời gian tạo statement, thực thi, duyệt, mapping đơn giản và đóng statement/result set; **không** tính thời gian `getConnection()` hoặc `commit()` vì caller quản lý chúng. Ghi rõ ranh giới này khi báo cáo.
+`scan` measures statement creation, execution, iteration, light mapping, and closing statement/result set; it **excludes** `getConnection()` and `commit()` since the caller owns them. State that boundary clearly in reports.
 
-`rs.wasNull()` trong ví dụ áp dụng cho getter `getString("payload")` vừa gọi; `sample_id` là khóa chính không null theo schema. Nếu đo một cột có thể null, phải kiểm tra `wasNull()` ngay sau getter tương ứng.
+In this example, `rs.wasNull()` applies to the preceding `getString("payload")` call; `sample_id` is a non-null primary key per schema. If probing another nullable column, check `wasNull()` immediately after its own getter.
 
-### 5.3. Chạy dưới chế độ connection phù hợp
+### 5.3. Running under the right connection mode
 
-Nếu muốn khảo sát driver dùng server-side cursor trong transaction, có thể chạy probe bên trong transaction riêng của test:
+To test whether a driver uses a server-side cursor inside a transaction, run the probe within a test-owned transaction:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Test này phải sở hữu connection và transaction.
+    // Test must own the connection and transaction.
     if (!connection.getAutoCommit()) {
         throw new SQLException(
-                "Fixture yêu cầu autoCommit ban đầu là true");
+                "Fixture requires initial autoCommit=true");
     }
 
     connection.setAutoCommit(false);
@@ -348,7 +348,7 @@ try (Connection connection = dataSource.getConnection()) {
         FetchSizeProbe.Result result =
                 FetchSizeProbe.scan(connection, 0L, 200);
 
-        // ResultSet/PreparedStatement đã đóng trước commit.
+        // ResultSet/PreparedStatement already closed before commit.
         connection.commit();
         System.out.println(result);
     } catch (SQLException | RuntimeException | Error failure) {
@@ -362,31 +362,31 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn này giả định `dataSource` là đối tượng đã cấu hình trong test. Nếu dùng connection pool có `autoCommit=false` mặc định hoặc transaction manager, không áp đặt mẫu này; phải dùng owner transaction của framework/pool.
+This assumes `dataSource` is configured for testing. If a connection pool defaults to `autoCommit=false` or a transaction manager controls connections, adapt to the framework/pool's transaction owner instead.
 
-**Không commit giữa chừng khi `ResultSet` còn được đọc** nếu driver cần transaction giữ cursor. Sau khi commit, cursor có thể đóng theo holdability; đừng trông cậy vào hành vi giữ cursor trừ khi đã kiểm thử.
+**Never commit mid-way while `ResultSet` is still being read** if the driver relies on the transaction to hold a cursor open. After commit, cursors may close depending on holdability; never depend on cursor survival across commits unless tested.
 
-### 5.4. Những kịch bản cần đo
+### 5.4. Scenarios to measure
 
-| Cấu hình | Số hàng | Câu hỏi |
+| Setting | Row Count | Question |
 |---|---:|---|
-| Fetch size 0 (mặc định) | 100 / 10.000 / 500.000 | Driver mặc định đệm/lấy hàng thế nào? |
-| Fetch size 50 | Cùng dataset | Latency, round-trip, heap có đổi không? |
-| Fetch size 200 | Cùng dataset | Điểm cân bằng giữa network và RAM? |
-| Fetch size 1.000 | Cùng dataset | Dữ liệu rộng có tăng GC/peak heap? |
-| Auto-commit bật | Cùng dữ liệu | Cursor/fetch behavior khác không? |
-| Auto-commit tắt | Cùng dữ liệu | Có kích hoạt server cursor hoặc giữ transaction lâu hơn không? |
-| ResultSet scrollable | Cùng dữ liệu nếu được hỗ trợ | Driver có đệm nhiều hơn forward-only không? |
-| Stop sau 10 hàng | Dataset rất lớn | Driver đã tải bao nhiêu dữ liệu trước khi caller dừng? |
-| Tiêu thụ chậm | Dataset lớn | Connection/cursor bị giữ trong pool bao lâu? |
+| Fetch size 0 (default) | 100 / 10,000 / 500,000 | How does the driver buffer/fetch rows by default? |
+| Fetch size 50 | Same dataset | Do latency, round-trips, and heap change? |
+| Fetch size 200 | Same dataset | What is the network vs. RAM trade-off? |
+| Fetch size 1,000 | Same dataset | Do wide rows increase GC or peak heap? |
+| Auto-commit on | Same dataset | Does cursor/fetch behavior change? |
+| Auto-commit off | Same dataset | Does it enable server cursors or extend transaction duration? |
+| Scrollable ResultSet | Same dataset if supported | Does the driver buffer more than forward-only? |
+| Stop after 10 rows | Very large dataset | How much data did the driver download before stopping? |
+| Slow consumer | Large dataset | How long is the connection/cursor held in the pool? |
 
-Một test có 500.000 hàng nhưng chỉ kiểm tra thời gian `executeQuery()` là chưa đủ; nhiều driver tiếp tục thực hiện I/O trong `ResultSet.next()`. Cần đo cả thời gian tiêu thụ, connection held duration, peak heap và tải DB.
+A 500,000-row test measuring only `executeQuery()` time is misleading; many drivers perform ongoing I/O inside `ResultSet.next()`. Measure consumer loop duration, connection hold time, peak heap, and DB load.
 
-**Không dùng một phép đo 3 ms trên H2 rồi suy ra MySQL, SQL Server hay PostgreSQL sẽ mất 3 ms.**
+**Never measure 3 ms on H2 and assume MySQL, SQL Server, or PostgreSQL will also take 3 ms.**
 
-## 6. Batch JDBC: hợp đồng chung và những điều không được suy đoán
+## 6. JDBC batching: shared contract and what not to assume
 
-### 6.1. Chuỗi API cơ bản
+### 6.1. Basic API sequence
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -401,103 +401,103 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-`Change` và `changes` là model/list do ứng dụng cung cấp. `Connection` đang mở và được sở hữu bởi caller.
+`Change` and `changes` are application-defined models/lists. `Connection` is open and owned by the caller.
 
-Những điều JDBC cung cấp:
+What JDBC provides:
 
-- `addBatch()` thêm một bộ lệnh/tham số để thực thi sau.
-- `executeBatch()` gửi batch và trả mảng update counts nếu thành công; nếu có lỗi SQL, driver có thể ném `BatchUpdateException`.
-- `Statement.SUCCESS_NO_INFO` (giá trị `-2`) nghĩa là lệnh được báo thành công nhưng số hàng tác động không xác định.
-- `Statement.EXECUTE_FAILED` (giá trị `-3`) nghĩa là lệnh được báo thất bại.
-- `clearBatch()` xóa **các lệnh đã xếp hàng nhưng chưa thực thi** trong statement hiện tại; nó không rollback những thao tác DB đã chạy.
-- `executeLargeBatch()` và `getLargeUpdateCounts()` hỗ trợ dạng số đếm `long` khi cần và được driver hỗ trợ.
+- `addBatch()` queues a statement/parameter set for later execution.
+- `executeBatch()` submits the batch and returns an array of update counts if successful; on SQL error, the driver may throw `BatchUpdateException`.
+- `Statement.SUCCESS_NO_INFO` (`-2`) means the command succeeded, but the affected row count is unknown.
+- `Statement.EXECUTE_FAILED` (`-3`) means the command failed.
+- `clearBatch()` clears **queued, unexecuted commands** on the current statement; it does not roll back already executed DB operations.
+- `executeLargeBatch()` and `getLargeUpdateCounts()` support `long` counts when needed and supported by the driver.
 
-Không dùng batch cho câu `SELECT` thông thường và kỳ vọng nhận một danh sách `ResultSet` tương ứng từng item: batch API chủ yếu phục vụ các câu cập nhật hoặc các lệnh trả update count theo hợp đồng JDBC; truy vấn trả result set trong batch có thể không được hỗ trợ.
+Do not batch regular `SELECT` statements expecting a list of `ResultSet`s—batch APIs are meant for update statements or commands returning update counts under the JDBC contract; queries returning result sets in batches may be rejected.
 
-### 6.2. Stop-on-error và continue-on-error
+### 6.2. Stop-on-error vs. continue-on-error
 
-Giả sử một batch bốn thao tác insert:
+Suppose a batch contains four inserts:
 
 ```text
 index:     0       1       2          3
-item:      A       B       B(lỗi)     C
+item:      A       B       B(error)   C
 ```
 
-Một driver dừng tại lỗi có thể báo:
+A driver stopping on error may report:
 
 ```text
 BatchUpdateException.getUpdateCounts() == [1, 1]
 ```
 
-Driver tiếp tục có thể báo:
+A driver continuing past errors may report:
 
 ```text
 BatchUpdateException.getUpdateCounts() == [1, 1, -3, 1]
 ```
 
-Tuy nhiên, nếu DB đánh dấu transaction đã lỗi sau phần tử vi phạm constraint, lệnh sau cũng có thể không được chấp nhận. Nếu driver rewrite nhiều insert thành một SQL, mảng counts có thể phản ánh granularity khác. **Không hardcode hình dạng mảng counts cho mọi driver**.
+However, if the DB marks the transaction aborted after the constraint violation, subsequent statements may also be rejected. If the driver rewrites multiple inserts into one SQL statement, the counts array may reflect different granularity. **Never hardcode the shape of the counts array across drivers.**
 
-| Count | Hằng | Diễn giải đúng |
+| Count | Constant | Proper Interpretation |
 |---:|---|---|
-| `0` | Không có | Lệnh được báo chạy và tác động 0 hàng; không nhất thiết lỗi |
-| Số dương | Không có | Driver báo số hàng tác động; chưa chứng minh commit |
-| `-2` | `SUCCESS_NO_INFO` | Driver báo success nhưng không có số hàng cụ thể |
-| `-3` | `EXECUTE_FAILED` | Driver báo phần tử tương ứng thất bại |
-| Không có phần tử trong mảng | Không có | Không đủ thông tin để kết luận chắc trạng thái commit của input tương ứng |
+| `0` | None | Command ran and affected 0 rows; not necessarily an error |
+| Positive integer | None | Driver reports affected row count; does not prove commit |
+| `-2` | `SUCCESS_NO_INFO` | Driver reports success without an exact row count |
+| `-3` | `EXECUTE_FAILED` | Driver reports that element failed |
+| Missing from array | None | Insufficient information to conclude the commit status of that input |
 
-Chỉ dựa vào mảng counts để retry các item “chưa được báo” là nguy hiểm nếu lỗi xảy ra quanh network/commit và trạng thái thực thi chưa rõ.
+Relying solely on the counts array to retry "unreported" items is dangerous when failures occur near network/commit boundaries and execution state is ambiguous.
 
-### 6.3. Batch không tự làm một transaction nguyên tử
+### 6.3. A batch does not automatically create an atomic transaction
 
-| Cấu hình | Điều phải kiểm tra |
+| Setting | What Must Be Checked |
 |---|---|
-| `autoCommit=true` | Một phần thay đổi có thể đã được commit; cách driver gộp statement ảnh hưởng kết quả |
-| `autoCommit=false` + rollback thành công | Các thay đổi thuộc transaction được hoàn tác nếu DB/table hỗ trợ transaction |
-| `autoCommit=false` + commit thành công | Các thay đổi được commit theo outcome của transaction |
-| Lỗi connection lúc commit | Client có thể không biết DB đã commit hay chưa |
-| Transaction chứa nhiều batch | Mọi batch cùng nằm trong transaction nếu cùng Connection và chưa commit |
+| `autoCommit=true` | Partial changes may commit; how the driver groups statements affects outcomes |
+| `autoCommit=false` + successful rollback | Transaction changes undo if the DB/table supports transactions |
+| `autoCommit=false` + successful commit | Changes commit according to transaction outcome |
+| Connection error during commit | Client may not know whether the DB committed |
+| Transaction containing multiple batches | All batches share the transaction if on the same `Connection` before commit |
 
-**Tính nguyên tử thuộc về transaction của DB**, không thuộc về tên API `executeBatch()`. Một batch có thể bao gồm nhiều statement nhưng một transaction có thể bao nhiều batch; ranh giới cần được thiết kế tường minh.
+**Atomicity belongs to the DB transaction**, not to the method name `executeBatch()`. One batch can contain many statements, and one transaction can contain multiple batches; boundaries must be designed explicitly.
 
-## 7. Những tối ưu hóa batch riêng của driver
+## 7. Driver-specific batch optimizations
 
-Cùng `PreparedStatement.executeBatch()`, driver có thể:
+Behind the same `PreparedStatement.executeBatch()`, a driver may:
 
-- Gửi từng bộ tham số thành nhiều lệnh.
-- Gửi một protocol batch giúp giảm round-trip.
-- Gộp nhiều lần `INSERT ... VALUES (?, ?)` thành một câu `INSERT ... VALUES (...), (...)`.
-- Chia batch lớn thành những đoạn nhỏ do giới hạn server, parameter count hoặc packet size.
-- Dùng prepared execution trên server hoặc client-side emulation theo cấu hình.
-- Trả generated keys và update counts theo mức chi tiết khác nhau.
+- Send each parameter set as separate commands.
+- Send a wire protocol batch reducing round-trips.
+- Collapse multiple `INSERT ... VALUES (?, ?)` into one `INSERT ... VALUES (...), (...)`.
+- Split large batches into chunks due to server, parameter-count, or packet-size limits.
+- Use server-side prepared execution or client-side emulation depending on configuration.
+- Return generated keys and update counts at varying levels of detail.
 
-Ví dụ thuộc tính thường gặp:
+Common driver properties:
 
-| Driver | Điểm cấu hình cần xem |
+| Driver | Configuration Point to Inspect |
 |---|---|
-| PostgreSQL JDBC | `reWriteBatchedInserts` có thể thay đổi cách tối ưu các lệnh INSERT phù hợp |
-| MySQL Connector/J | `rewriteBatchedStatements` có thể thay đổi cách driver gom/rewrite batch |
-| SQL Server JDBC | Cần kiểm tra khả năng batching của driver và cách server nhận statement/update counts |
-| Oracle JDBC | Cần kiểm tra cách batching, round-trip và giới hạn theo phiên bản driver |
-| Driver khác | Tra đúng tài liệu JDBC driver và thực nghiệm thay vì sao chép thuộc tính từ DB khác |
+| PostgreSQL JDBC | `reWriteBatchedInserts` can change how eligible INSERTs are optimized |
+| MySQL Connector/J | `rewriteBatchedStatements` can change how the driver packs/rewrites batches |
+| SQL Server JDBC | Check driver batching capabilities and how the server handles statements/update counts |
+| Oracle JDBC | Check batching mode, round-trips, and limits per driver version |
+| Other drivers | Consult exact JDBC driver docs and test empirically instead of copying properties from another DB |
 
-Các property này **không phải API JDBC chuẩn**; chỉ dùng khi đúng driver/phiên bản hỗ trợ. Một tính năng rewrite có thể chỉ áp dụng cho một số dạng SQL; đừng suy ra mọi `UPDATE`, `MERGE` hoặc stored procedure đều tự được rewrite giống `INSERT`.
+These properties are **not standard JDBC APIs**; use them only where supported by the exact driver and version. Rewriting may apply only to certain SQL shapes; never assume `UPDATE`, `MERGE`, or stored procedures are rewritten like `INSERT`.
 
-### 7.1. Không gộp đánh giá throughput và tính đúng đắn vào một chỉ số
+### 7.1. Do not collapse throughput and correctness into one metric
 
-Khi so sánh bật/tắt rewrite, cần ghi:
+When comparing rewrite on vs. off, record:
 
-- Tổng số item trong batch, kích thước payload và số lần `executeBatch()`.
-- Số item được DB **commit thành công**, không chỉ số count driver báo.
-- Số lần rollback, tỷ lệ constraint violation và cách phục hồi sau lỗi.
-- Mapping generated keys nếu nghiệp vụ cần.
-- SQLState/vendor code, lỗi connection và thời gian retry.
-- Throughput, p95/p99 và thời gian giữ Connection trong pool.
+- Total items in the batch, payload size, and number of `executeBatch()` calls.
+- Items actually **committed by the DB**, not just driver-reported counts.
+- Rollback counts, constraint-violation rates, and error recovery behavior.
+- Generated-key mapping if required by the domain.
+- SQLState/vendor codes, connection errors, and retry duration.
+- Throughput, p95/p99 latency, and connection hold time in the pool.
 
-Một cấu hình nhanh hơn trong happy path nhưng khó xác định item lỗi khi import có nhiều dữ liệu sai có thể không phải lựa chọn tốt nhất.
+A setting that is faster on the happy path but obscures which item failed during dirty imports may be the wrong trade-off.
 
-## 8. Ví dụ Java: chạy batch có ranh giới transaction rõ ràng
+## 8. Java example: running a batch with clear transaction boundaries
 
-Đoạn mã dưới đây phục vụ tình huống **all-or-nothing** trên một bảng có transaction. Với ứng dụng đang dùng transaction manager của framework, cần tích hợp vào owner đó thay vì mở một transaction riêng.
+The code below handles an **all-or-nothing** single-table batch inside a transaction. In applications using a framework transaction manager, integrate with that owner instead of starting a separate local transaction.
 
 ```java
 import javax.sql.DataSource;
@@ -530,7 +530,7 @@ public final class CategoryBatchWriter {
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu Connection mới ở autoCommit=true");
+                        "Example requires a fresh Connection with autoCommit=true");
             }
 
             connection.setAutoCommit(false);
@@ -549,8 +549,8 @@ public final class CategoryBatchWriter {
                     try {
                         counts = ps.executeBatch();
                     } catch (BatchUpdateException batchFailure) {
-                        // Counts chỉ là chẩn đoán thực thi;
-                        // không được coi như dữ liệu đã commit.
+                        // Counts are execution diagnostics only;
+                        // never treat them as committed data.
                         int[] reported = batchFailure.getUpdateCounts();
                         // reportDiagnostic(reported, batchFailure);
                         throw batchFailure;
@@ -568,30 +568,30 @@ public final class CategoryBatchWriter {
                 throw failure;
             }
 
-            // try-with-resources đóng/trả Connection về pool.
-            // Việc khôi phục state/loại kết nối lỗi của pooled
-            // Connection phải tuân theo chính sách pool.
+            // try-with-resources closes/returns Connection to the pool.
+            // Restoring state or evicting broken pooled Connections
+            // must follow the pool's policy.
         }
     }
 }
 ```
 
-Lưu ý khi sử dụng:
+Usage notes:
 
-1. `PreparedStatement` được tạo và đóng **trong** transaction; cùng một `Connection` được dùng để chạy batch và commit.
-2. Khi batch lỗi, mã thử rollback. Nếu rollback cũng lỗi, phải giữ lỗi gốc và xử lý connection có outcome chưa rõ.
-3. Nếu `commit()` ném `SQLException`, thử rollback sau đó **không chứng minh** server chưa commit. Với thao tác ghi quan trọng, cần idempotency và cơ chế đối soát.
-4. Mảng `counts` sau `commit()` thành công vẫn có thể chứa `SUCCESS_NO_INFO` hoặc update count `0`, cần diễn giải theo hợp đồng nghiệp vụ.
-5. Ví dụ dựa vào chính sách `DataSource`/pool trả connection về trạng thái chuẩn khi close. Nếu tự viết pool hoặc quản lý Connection thủ công, phải thiết kế reset đúng cách **mà không bật auto-commit khi transaction còn chưa được giải quyết**.
-6. Để benchmark hiệu năng, cần đo cả thời gian commit và cleanup; không chỉ thời gian `executeBatch()`.
+1. `PreparedStatement` is created and closed **inside** the transaction; the same `Connection` executes the batch and commits.
+2. When the batch fails, the code attempts rollback. If rollback also fails, preserve the original exception and treat the connection outcome as ambiguous.
+3. Even after `commit()` throws `SQLException`, attempting rollback **does not prove** the server failed to commit. Critical writes require idempotency and reconciliation.
+4. Even after a successful `commit()`, `counts` may still contain `SUCCESS_NO_INFO` or `0`, which must be interpreted per business rules.
+5. This example relies on the `DataSource`/pool resetting returned connections cleanly on close. If managing connections manually, reset state properly **without turning auto-commit back on while a transaction remains unresolved**.
+6. When benchmarking, include commit and cleanup time, not just `executeBatch()`.
 
-Đối với batch chứa một item vi phạm ràng buộc, trạng thái cuối sau rollback phải được kiểm tra bằng **kết nối mới**, không suy đoán từ độ dài mảng `getUpdateCounts()`.
+For a batch containing a constraint violation, verify the post-rollback state using a **fresh connection**, never by inferring from `getUpdateCounts().length`.
 
-## 9. Thiết kế test batch đa hệ quản trị
+## 9. Designing multi-DBMS batch tests
 
-### 9.1. Fixture chắc chắn có lỗi ở giữa
+### 9.1. Fixture guaranteed to fail mid-batch
 
-Tạo một bảng test riêng:
+Create a dedicated test table:
 
 ```sql
 CREATE TABLE jdbc_batch_probe (
@@ -600,113 +600,113 @@ CREATE TABLE jdbc_batch_probe (
 );
 ```
 
-Nạp bốn item theo thứ tự:
+Queue four items in order:
 
 ```text
 index   probe_id      value_text
 0       base + 1      first
 1       base + 2      second
-2       base + 2      duplicate   <-- vi phạm PRIMARY KEY
+2       base + 2      duplicate   <-- PRIMARY KEY violation
 3       base + 3      last
 ```
 
-Dùng `PreparedStatement` với `INSERT INTO jdbc_batch_probe (probe_id, value_text) VALUES (?, ?)`, chạy hai kịch bản khác nhau.
+Using `PreparedStatement` with `INSERT INTO jdbc_batch_probe (probe_id, value_text) VALUES (?, ?)`, run two scenarios.
 
-**A. Transaction tường minh:**
+**A. Explicit transaction:**
 
-- Gọi `setAutoCommit(false)` trước khi thực thi.
-- Ghi lại `BatchUpdateException`, counts, SQLState và vendor code.
-- Rollback, đóng Connection ghi.
-- Query các ID bằng **Connection mới**, xác nhận vùng ID test **không có hàng mới**.
-- Không assert cố định driver phải trả `[1,1]` hay `[1,1,-3,1]`.
+- Call `setAutoCommit(false)` before executing.
+- Record `BatchUpdateException`, counts, SQLState, and vendor code.
+- Roll back and close the writing connection.
+- Query the IDs on a **new connection**, verifying the test ID range has **no new rows**.
+- Do not hardcode assertions expecting `[1,1]` or `[1,1,-3,1]` across all drivers.
 
-**B. Auto-commit mặc định:**
+**B. Default auto-commit:**
 
-- Cấu hình và xác nhận `autoCommit=true`.
-- Ghi counts nếu có; đóng Connection ghi.
-- Query vùng ID từ Connection mới để xem thực sự còn những hàng nào.
-- Không áp đặt tất cả driver phải commit hai hàng đầu; ghi kết quả theo tổ hợp driver/DB.
-- Dọn dữ liệu test bằng fixture cô lập, không sử dụng ID trùng giữa các test song song.
+- Configure and confirm `autoCommit=true`.
+- Record counts if any; close the writing connection.
+- Query the ID range from a new connection to see which rows actually persisted.
+- Never force all drivers to commit the first two rows; record actual results per driver/DB pair.
+- Clean up test data in isolated fixtures; never share IDs across parallel tests.
 
-### 9.2. Ma trận lỗi và đặc tính batch
+### 9.2. Batch error and behavior matrix
 
-| Kịch bản | Điều cần khẳng định |
+| Scenario | What to Verify |
 |---|---|
-| Toàn bộ item hợp lệ | Đúng số hàng được commit; loại count có thể khác |
-| Constraint lỗi ở đầu | Không giả định item sau đã thử; rollback và kiểm tra DB |
-| Constraint lỗi ở giữa | Ghi stop/continue behavior, rollback và dữ liệu cuối |
-| Constraint lỗi ở cuối | Không mặc định các item trước đã commit khi manual tx |
-| `SUCCESS_NO_INFO` | Không quy `-2` thành số hàng tác động |
-| `UPDATE` tác động 0 hàng | Tùy nghiệp vụ, 0 có thể là thành công về SQL nhưng không đạt mục tiêu |
-| Driver rewrite bật/tắt | So sánh counts, generated keys, dữ liệu và throughput |
-| Batch lớn | Kiểm tra memory, packet/parameter limit và chunking |
-| Deadlock/serialization failure | Transaction rollback và retry theo chính sách |
-| Mất kết nối quanh commit | Không gắn nhãn rollback chắc chắn; đối soát idempotency |
-| Generated keys | Kiểm tra thứ tự/độ đầy đủ với driver thực tế |
-| Nhiều batch cùng transaction | Lỗi ở batch sau phải rollback cả thao tác trước |
-| Pool bật/tắt | Không rò trạng thái auto-commit/transaction khi trả connection |
-| DB không hỗ trợ tính năng | Fallback rõ ràng hoặc báo unsupported, không âm thầm bỏ kiểm thử |
+| All items valid | Exact expected rows committed; count style may vary |
+| Constraint violation first | Do not assume later items were tried; roll back and inspect DB |
+| Constraint violation in middle | Record stop/continue behavior, rollback, and final DB state |
+| Constraint violation last | Do not assume earlier items committed under manual tx |
+| `SUCCESS_NO_INFO` | Never add `-2` into affected row totals |
+| `UPDATE` affecting 0 rows | Depending on domain, 0 may be valid SQL yet fail a business check |
+| Driver rewrite on/off | Compare counts, generated keys, persisted data, and throughput |
+| Large batch | Test memory, packet/parameter limits, and chunking |
+| Deadlock/serialization failure | Transaction rolls back and retries per policy |
+| Disconnect around commit | Do not assume rollback succeeded; reconcile via idempotency |
+| Generated keys | Verify ordering and completeness with the real driver |
+| Multiple batches in one tx | Failure in a later batch must roll back earlier work too |
+| Pool enabled/disabled | No leaked auto-commit or transaction state on return |
+| Unsupported feature | Clear fallback or unsupported report; never silently skip tests |
 
-**Đừng dùng H2 làm bằng chứng duy nhất** cho batch rewrite và partial commit của DB production khác. Unit test có thể xác nhận logic phân loại counts, nhưng integration test mới xác định hành vi driver, transaction và constraint thật.
+**Never use H2 as sole proof** of batch rewriting or partial-commit behavior for another production DB. Unit tests validate count-classification logic, while integration tests verify real driver, transaction, and constraint behavior.
 
-## 10. “Nhiều kết quả” trong JDBC nghĩa là gì?
+## 10. What does "multiple results" mean in JDBC?
 
-Trong JDBC, một lệnh thực thi bằng `Statement.execute(...)` hoặc `CallableStatement.execute()` có thể trả:
+In JDBC, a command executed via `Statement.execute(...)` or `CallableStatement.execute()` can return:
 
-- Một `ResultSet`.
-- Một **update count**: số hàng bị tác động bởi một thao tác cập nhật theo báo cáo của driver.
-- **Nhiều kết quả nối tiếp**, gồm `ResultSet` và/hoặc update count, khi database/driver hỗ trợ.
+- A `ResultSet`.
+- An **update count**: number of rows affected by an update operation as reported by the driver.
+- **Multiple sequential results**, consisting of `ResultSet`s and/or update counts, when supported by the database and driver.
 
-Không đồng nhất điều đó với:
+Do not confuse this with:
 
-1. **Nhiều hàng trong một ResultSet**: đây vẫn là *một* result set.
-2. **Nhiều câu SQL độc lập do Java lần lượt gọi**: đây là nhiều lần execute, không nhất thiết một execution có nhiều result.
-3. **Một batch**: `executeBatch()` trả update counts cho các phần tử, không phải cùng API duyệt multiple results.
-4. **Nhiều DB connection**: hoàn toàn không liên quan đến số result sets trong một statement.
+1. **Multiple rows in one `ResultSet`**: that is still *one* result set.
+2. **Multiple independent SQL statements invoked sequentially from Java**: those are separate executions, not multiple results from one execution.
+3. **A batch**: `executeBatch()` returns update counts per batch element, not the multiple-results iteration API.
+4. **Multiple DB connections**: completely unrelated to result sets within a single statement.
 
-Stored procedure là nguồn ví dụ điển hình cho multiple results. Một số DB còn có khả năng trả nhiều kết quả từ một lệnh/tập lệnh; cú pháp, cấu hình cho phép nhiều statements và mức hỗ trợ khác nhau.
+Stored procedures are the classic source of multiple results. Some DBs can also return multiple results from a single multi-statement string or batch script; syntax, configuration enabling multi-statements, and support vary.
 
-**Không bật tùy chọn cho phép nối nhiều SQL statements từ input người dùng** chỉ để tạo nhiều kết quả. Truyền nhiều câu tùy ý trong một chuỗi SQL có thể mở rộng bề mặt SQL injection; nếu nghiệp vụ cần nhiều câu lệnh, dùng API có cấu trúc, giao dịch rõ ràng hoặc procedure do server định nghĩa và được kiểm soát.
+**Never enable multi-statement execution on user-supplied SQL strings** just to produce multiple results. Allowing arbitrary chained SQL statements widens SQL injection exposure; when business logic needs multiple operations, use structured APIs, explicit transactions, or controlled server-side procedures.
 
-## 11. State machine để duyệt ResultSet xen kẽ update count
+## 11. State machine for iterating interleaved ResultSets and update counts
 
-### 11.1. Các phương thức chuẩn
+### 11.1. Standard methods
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `statement.execute(...)` / `call.execute()` | Thực thi; trả `true` nếu **kết quả đầu tiên** là `ResultSet` |
-| `statement.getResultSet()` | Lấy `ResultSet` hiện tại nếu loại kết quả là ResultSet |
-| `statement.getUpdateCount()` | Lấy count hiện tại nếu kết quả là update count; trả `-1` khi không có |
-| `statement.getMoreResults()` | Chuyển sang kết quả tiếp theo; trả `true` nếu kết quả mới là ResultSet |
-| `statement.getMoreResults(int current)` | Chọn cách xử lý ResultSet trước đó bằng hằng đóng/giữ, nếu driver hỗ trợ |
-| `statement.getLargeUpdateCount()` | Dạng `long` để đọc count lớn, nếu được driver hỗ trợ |
+| `statement.execute(...)` / `call.execute()` | Executes; returns `true` if the **first result** is a `ResultSet` |
+| `statement.getResultSet()` | Retrieves the current `ResultSet` when the current result is a ResultSet |
+| `statement.getUpdateCount()` | Retrieves the current count when the current result is an update count; `-1` if none |
+| `statement.getMoreResults()` | Advances to the next result; returns `true` if the next result is a `ResultSet` |
+| `statement.getMoreResults(int current)` | Controls whether the previous `ResultSet` is closed or kept open, if supported |
+| `statement.getLargeUpdateCount()` | `long` variant for large update counts, if supported by driver |
 
-**Sai lầm dễ mắc:** cho rằng `getMoreResults() == false` nghĩa là không còn kết quả nào. Nó cũng có thể có nghĩa **kết quả tiếp theo là update count**, cần gọi `getUpdateCount()` để phân biệt.
+**Common pitfall:** assuming `getMoreResults() == false` means no more results exist. It can also mean **the next result is an update count**, requiring `getUpdateCount()` to tell the difference.
 
-### 11.2. Mẫu vòng lặp đúng
+### 11.2. Proper loop pattern
 
 ```text
 hasResultSet = execute()
 
 while (true):
     if hasResultSet:
-        đọc và đóng ResultSet hiện tại
+        read and close the current ResultSet
     else:
         updateCount = getUpdateCount()
         if updateCount == -1:
-            break  // không còn kết quả
-        xử lý updateCount
+            break  // no more results
+        handle updateCount
 
     hasResultSet = getMoreResults()
 ```
 
-Điều kiện **kết thúc** là: `hasResultSet == false` **và** `getUpdateCount() == -1` ở thời điểm hiện tại, sau khi đã chuyển qua các kết quả theo hợp đồng driver.
+The **termination condition** is `hasResultSet == false` **and** `getUpdateCount() == -1` at the current step after advancing per driver contract.
 
-Nếu loop chỉ làm `while (statement.getMoreResults())`, nó có thể bỏ qua update counts và cả các ResultSet xuất hiện **sau một update count**.
+Writing `while (statement.getMoreResults())` skips update counts and can even miss `ResultSet`s that appear **after an update count**.
 
-### 11.3. Java: đọc kết quả theo từng loại
+### 11.3. Java: reading mixed results by type
 
-Ví dụ dưới đây gọi procedure đã được tạo trong database thử nghiệm, giả định procedure có một tham số IN và có thể trả nhiều loại kết quả. Cách **tạo** procedure là SQL dialect-specific; cú pháp gọi qua JDBC cũng phải kiểm thử trên driver.
+This example calls a procedure pre-created in the test database, assuming one IN parameter and multiple mixed results. Procedure **creation** syntax is SQL dialect-specific; JDBC invocation syntax must also be verified per driver.
 
 ```java
 import java.sql.CallableStatement;
@@ -722,8 +722,8 @@ public final class MultiResultReader {
     private MultiResultReader() {}
 
     /**
-     * Connection thuộc caller; không tự commit/close Connection.
-     * Procedure report_for_category phải có trong DB test.
+     * Connection belongs to caller; do not commit/close Connection.
+     * Procedure report_for_category must exist in the test DB.
      */
     public static Report callReport(
             Connection connection, String category
@@ -742,7 +742,7 @@ public final class MultiResultReader {
                     try (ResultSet rs = call.getResultSet()) {
                         if (rs == null) {
                             throw new SQLException(
-                                    "Driver báo ResultSet nhưng trả null");
+                                    "Driver reported ResultSet but returned null");
                         }
 
                         ResultSetMetaData md = rs.getMetaData();
@@ -750,8 +750,8 @@ public final class MultiResultReader {
                         resultSets++;
 
                         while (rs.next()) {
-                            // Đọc mọi cột trong ví dụ chẩn đoán;
-                            // không đưa giá trị ra log.
+                            // Read every column in this diagnostic probe;
+                            // never log raw values.
                             for (int i = 1; i <= columns; i++) {
                                 rs.getObject(i);
                             }
@@ -762,15 +762,15 @@ public final class MultiResultReader {
                     int count = call.getUpdateCount();
 
                     if (count == -1) {
-                        break; // Không còn result/update count.
+                        break; // No more result sets or update counts.
                     }
 
                     updateResults++;
-                    // Báo count theo metadata event, không suy ra commit.
+                    // Record count as diagnostic event; do not infer commit.
                 }
 
-                // false có thể nghĩa là update count kế tiếp;
-                // vòng lặp phải kiểm tra getUpdateCount().
+                // false may mean the next result is an update count;
+                // loop must check getUpdateCount().
                 hasResultSet = call.getMoreResults();
             }
         }
@@ -780,113 +780,113 @@ public final class MultiResultReader {
 }
 ```
 
-**Điểm quan trọng của ví dụ:**
+**Key points in this example:**
 
-- `CallableStatement` và mỗi `ResultSet` đều được đóng; không trả result set ra khỏi phạm vi Connection còn sống.
-- Mẫu dùng `getMoreResults()` không tham số, thông thường đóng current result khi chuyển. Đối với ví dụ, ResultSet còn được đóng tường minh trong `try-with-resources`.
-- `ResultSetMetaData` giúp xử lý các result set có số cột khác nhau. Trong sản phẩm thật, cần mapper riêng cho từng shape, kiểm tra tên cột/kiểu và tránh `getObject()` không cần thiết với BLOB lớn.
-- `getUpdateCount()` trả `-1` khi không có update count hiện tại. Một update count bằng `0` **vẫn là kết quả hợp lệ**, không phải tín hiệu kết thúc.
-- `getMoreResults()` có thể trả `false` giữa hai result set nếu có một update count xen vào.
-- Procedure trong DB có thể tạo **kết quả khác nhau** do câu lệnh bên trong, tùy server/driver; không áp đặt một shape chung cho PostgreSQL, MySQL, SQL Server và Oracle.
-- `rowsRead` là tổng số hàng duyệt qua các ResultSet; nó **không** là tổng số hàng bị UPDATE/INSERT và không chứng minh transaction đã commit.
+- `CallableStatement` and every `ResultSet` are closed; no result set escapes the live `Connection` scope.
+- Using zero-arg `getMoreResults()` normally closes the previous result when advancing. Here, each `ResultSet` is also closed explicitly via `try-with-resources`.
+- `ResultSetMetaData` handles result sets with varying column counts. In production, use dedicated mappers per shape, validate column names/types, and avoid unnecessary `getObject()` on large BLOBs.
+- `getUpdateCount()` returns `-1` when no current update count exists. An update count of `0` **is still a valid result**, not an end-of-results signal.
+- `getMoreResults()` can return `false` between two result sets when an update count sits between them.
+- Procedures can emit **varying result shapes** depending on internal branching, server, or driver; never impose one hardcoded shape across PostgreSQL, MySQL, SQL Server, and Oracle.
+- `rowsRead` is total rows iterated across `ResultSet`s; it is **not** rows modified by UPDATE/INSERT and does not prove transaction commit.
 
-Nếu procedure có **OUT parameters**, cần đăng ký tham số qua `registerOutParameter(...)` theo cú pháp/mapping của DB. Với những driver yêu cầu tiêu thụ hết các result sets/update counts trước khi đọc OUT parameters, phải tuân thủ thứ tự đó; không giả định OUT parameters luôn khả dụng ngay sau `execute()`.
+If a procedure has **OUT parameters**, register them via `registerOutParameter(...)` per DB syntax/mapping. On drivers requiring all result sets and update counts to be consumed before reading OUT parameters, follow that order strictly; never assume OUT parameters are readable immediately after `execute()`.
 
-## 12. getMoreResults(int): đóng hay giữ kết quả cũ?
+## 12. getMoreResults(int): closing vs. keeping earlier results
 
-JDBC có các hằng:
+JDBC defines three constants:
 
-- `Statement.CLOSE_CURRENT_RESULT`: đóng ResultSet hiện tại khi chuyển.
-- `Statement.KEEP_CURRENT_RESULT`: cố giữ ResultSet hiện tại còn mở.
-- `Statement.CLOSE_ALL_RESULTS`: đóng các ResultSet trước đó đang mở.
+- `Statement.CLOSE_CURRENT_RESULT`: closes the current `ResultSet` when advancing.
+- `Statement.KEEP_CURRENT_RESULT`: attempts to keep the current `ResultSet` open.
+- `Statement.CLOSE_ALL_RESULTS`: closes all previously opened `ResultSet`s.
 
-Dạng:
+Form:
 
 ```java
 boolean another = statement.getMoreResults(
         Statement.CLOSE_CURRENT_RESULT);
 ```
 
-có thể dùng khi muốn chỉ rõ chính sách đóng; nhưng driver có thể ném `SQLFeatureNotSupportedException` nếu biến thể hoặc khả năng tương ứng không được hỗ trợ. Phải kiểm tra `DatabaseMetaData.supportsMultipleOpenResults()` trước khi thiết kế xử lý cần `KEEP_CURRENT_RESULT`, rồi thực nghiệm xác minh.
+Use this to specify closing policy explicitly, though drivers may throw `SQLFeatureNotSupportedException` if that overload or mode is unsupported. Check `DatabaseMetaData.supportsMultipleOpenResults()` before designing logic requiring `KEEP_CURRENT_RESULT`, and verify experimentally.
 
-**Đề xuất khả chuyển:** xử lý xong và đóng từng `ResultSet` **trước** khi gọi `getMoreResults()`. Việc giữ nhiều ResultSet đồng thời có thể làm driver/server phải buffer thêm dữ liệu hoặc giữ nhiều cursor; chỉ dùng khi thực sự cần và đã kiểm thử trên DB mục tiêu.
+**Portable recommendation:** finish reading and close each `ResultSet` **before** calling `getMoreResults()`. Keeping multiple `ResultSet`s open simultaneously forces extra driver/server buffering or multiple open cursors; do so only when truly necessary and tested on the target DB.
 
-### 12.1. Update count không giống số hàng trong ResultSet
+### 12.1. Update counts are not ResultSet row counts
 
-`getUpdateCount() == 3` cho biết driver báo một thao tác DML tác động ba hàng theo ngữ nghĩa của nó; không đồng nghĩa `getResultSet()` có ba hàng. Nếu stored procedure vừa cập nhật một bảng vừa trả một tập kết quả, phải ghi/kiểm chứng **hai loại thông tin riêng**.
+`getUpdateCount() == 3` indicates the driver reported a DML operation affected three rows per its semantics; it does not mean `getResultSet()` has three rows. When a stored procedure both updates a table and returns a result set, record and verify **both kinds of output separately**.
 
-### 12.2. Hệ quản trị có thể không trả mọi update count của procedure
+### 12.2. A DBMS may omit internal procedure update counts
 
-Một số hệ quản trị/procedure có thiết lập không gửi update count của các statement nội bộ, hoặc driver điều chỉnh cách trả. Ví dụ các stored procedure trên SQL Server có thể sử dụng `SET NOCOUNT ON` để ảnh hưởng việc gửi row count của lệnh nội bộ. Không nên đưa con số “procedure trả đúng 2 update count rồi 1 ResultSet” thành assertion khả chuyển.
+Some DBMSs or procedures suppress update counts for internal statements, or drivers filter them. For example, SQL Server procedures commonly use `SET NOCOUNT ON`, affecting internal row counts. Never write a portable assertion requiring "the procedure must emit exactly 2 update counts followed by 1 ResultSet."
 
-Trong môi trường thật, trước tiên phải xác định **hợp đồng trả kết quả** của procedure trên từng DB, sau đó mới tạo adapter/mapper phù hợp. Nếu ứng dụng đòi hỏi ba result sets theo thứ tự nhưng driver chỉ hỗ trợ một shape, nên chọn API khác (ví dụ các truy vấn tách riêng hoặc OUT parameter thích hợp) thay vì nuốt kết quả.
+In production, first define each DB procedure's **result contract**, then write matching adapters/mappers. If an application expects three ordered result sets while a driver supports only one shape, redesign the API (e.g., separate queries or suitable OUT parameters) instead of swallowing results.
 
-## 13. Kịch bản kiểm thử nhiều kết quả theo từng driver
+## 13. Multi-result test scenarios across drivers
 
-Bộ kiểm thử nên có fixture **riêng cho từng SQL dialect**, nhưng phần code Java duyệt state machine có thể dùng chung.
+The test suite can share the Java state-machine traversal code while using **per-dialect fixtures**.
 
-| Trường hợp | Mục tiêu |
+| Case | Target Verification |
 |---|---|
-| Procedure trả một ResultSet | `execute() == true` và đọc được hàng |
-| Procedure trả update count | `execute()` có thể `false`, `getUpdateCount() >= 0` |
-| ResultSet rồi update count | Tiêu thụ ResultSet, nhận count tiếp theo |
-| Update count rồi ResultSet | `getMoreResults() == true` sau count |
-| Hai ResultSet liên tiếp | Có thể đọc lần lượt, không rò cursor |
-| Update count bằng 0 | Loop không kết thúc sai |
-| Không có kết quả | `getUpdateCount() == -1` và không còn result set |
-| Có OUT parameter | Đọc đúng theo hợp đồng driver sau khi xử lý kết quả |
-| `KEEP_CURRENT_RESULT` | Nếu hỗ trợ, thử giữ hai ResultSet; nếu không, fallback đóng trước |
-| Procedure lỗi giữa các kết quả | Giữ exception chain, đóng resources, rollback theo owner |
-| Procedure chỉ chạy SELECT | Không giả định DB phải hỗ trợ multi-statement text |
-| Procedure thay đổi cấu trúc trả ra | Mapper phát hiện lỗi metadata thay vì đọc nhầm cột |
-| Transaction commit giữa chừng | Xác minh holdability/cursor; không phụ thuộc behavior mặc định |
-| Pool tái sử dụng Connection | Không còn ResultSet hoặc session state từ request trước |
+| Procedure returning one `ResultSet` | `execute() == true` and rows are readable |
+| Procedure returning an update count | `execute()` may be `false`, `getUpdateCount() >= 0` |
+| `ResultSet` followed by update count | Consume `ResultSet`, then observe count |
+| Update count followed by `ResultSet` | `getMoreResults() == true` after count |
+| Two consecutive `ResultSet`s | Iterate sequentially with no leaked cursors |
+| Update count of 0 | Loop does not terminate prematurely |
+| No results | `getUpdateCount() == -1` and no remaining result sets |
+| With OUT parameters | Read per driver contract after processing results |
+| `KEEP_CURRENT_RESULT` | If supported, keep two `ResultSet`s open; else fall back to closing first |
+| Procedure fails mid-results | Preserve exception chain, close resources, roll back via owner |
+| Procedure only runs SELECT | Never assume DBs support raw multi-statement text |
+| Procedure alters output shape | Mapper detects metadata mismatch instead of misreading columns |
+| Mid-stream commit | Verify holdability/cursors; never rely on implicit defaults |
+| Pool connection reuse | No leftover `ResultSet` or session state from prior request |
 
-Đừng dùng SQL kiểu `SELECT 1; SELECT 2` và kết luận đó là cách thử portable cho multiple results: việc gửi nhiều statement trong một chuỗi SQL có thể bị từ chối, yêu cầu tùy chọn bảo mật riêng hoặc có semantics khác với stored procedure.
+Never test `SELECT 1; SELECT 2` and treat it as a portable multi-result test: sending multiple statements in one SQL string may be rejected, require unsafe driver flags, or behave differently from stored procedures.
 
-## 14. Kết hợp ba tính năng: nơi khác biệt trở nên khó thấy
+## 14. Combining all three features: where hidden differences surface
 
-Giả sử ứng dụng gọi stored procedure sinh nhiều `ResultSet`, mỗi ResultSet có hàng trăm nghìn bản ghi; sau đó ghi một batch kết quả tổng hợp.
+Suppose an application invokes a stored procedure yielding multiple `ResultSet`s—each with hundreds of thousands of rows—and then executes a summary batch write.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. Fetch size áp dụng như thế nào cho **từng ResultSet** của procedure? Driver có prefetch toàn bộ kết quả đầu trước khi cho phép tiến tới kết quả sau không?
-2. Có được giữ hai ResultSet mở cùng lúc không? `KEEP_CURRENT_RESULT` có thật sự được hỗ trợ?
-3. Có được thực thi một `PreparedStatement` khác trên **cùng Connection** khi vẫn đang tiêu thụ ResultSet của procedure không? Không giả định mọi driver hỗ trợ hoạt động xen kẽ.
-4. Batch ở cuối nằm trong **cùng transaction** với procedure hay mở Connection khác?
-5. Nếu `executeBatch()` lỗi, các thay đổi mà procedure đã thực hiện có được rollback cùng batch không? Có lệnh commit nội bộ nào không?
-6. Khi cursor tiêu thụ chậm, connection bị giữ bao lâu? Pool có đủ cho các request khác?
-7. Nếu DB/driver trả lỗi khi lấy kết quả thứ hai, làm sao xác định transaction và các tác động ngoài DB đã phát sinh?
+1. How does `fetchSize` apply to **each `ResultSet`** of the procedure? Does the driver prefetch all of the first result before allowing access to the next?
+2. Can two `ResultSet`s remain open concurrently? Is `KEEP_CURRENT_RESULT` truly supported?
+3. Can another `PreparedStatement` execute on **the same `Connection`** while still reading the procedure's `ResultSet`? Never assume all drivers allow interleaved execution.
+4. Does the final batch share **the same transaction** as the procedure, or use a separate `Connection`?
+5. If `executeBatch()` fails, do changes performed inside the procedure roll back with the batch? Did the procedure commit internally?
+6. When consumption is slow, how long is the connection held? Does the pool have enough capacity for other requests?
+7. If the DB/driver errors while fetching the second result, how do you determine transaction outcome and external side effects?
 
-**Cách thiết kế dễ kiểm chứng hơn:** hoàn tất việc đọc/đóng từng ResultSet, sau đó chạy batch trong một ranh giới transaction đã được xác định rõ. Nếu phải giữ snapshot hoặc cần nguyên tử trong một transaction, owner giữ cùng Connection cho toàn bộ phần đó và chấp nhận chi phí tài nguyên; nếu công việc dài, xem xét chia chunk với checkpoint/idempotency.
+**A more verifiable design:** finish reading and closing every `ResultSet`, then run the batch inside a clearly defined transaction boundary. If a single snapshot or atomic transaction is required, the owner keeps the same `Connection` throughout and accepts the resource cost; for long jobs, split into chunks with checkpoints/idempotency.
 
-Không biến kết quả trung gian thành `List` hàng triệu DTO chỉ để “tránh phụ thuộc driver” nếu ứng dụng có hạn mức RAM. Có thể thay thế bằng phân trang SQL, bảng staging, cursor đúng driver hoặc luồng xuất file có kiểm soát.
+Never materialize millions of rows into an in-memory `List` of DTOs solely to "avoid driver dependencies" when RAM is bounded. Replace with SQL pagination, staging tables, driver-verified cursors, or controlled file streaming.
 
-## 15. Những lỗi thường gặp khi chuyển DB
+## 15. Common mistakes when switching DBs
 
-| Sai lầm | Hậu quả | Cách phòng |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ gọi `setFetchSize(100)` rồi tuyên bố đang streaming | Có thể vẫn đệm toàn bộ | Đo heap/network/DB cursor và thử transaction config |
-| Mang giá trị fetch size âm đặc thù MySQL sang driver khác | Lỗi API hoặc hành vi không xác định | Tách cấu hình vendor và kiểm tra loại driver |
-| Dùng `TYPE_SCROLL_INSENSITIVE` khi cần server streaming | Driver có thể cache nhiều hàng hơn | Ưu tiên forward-only khi chỉ quét |
-| Commit khi còn đang đọc cursor transaction-bound | ResultSet có thể bị đóng | Duyệt/đóng xong trước commit, kiểm tra holdability |
-| Xem `executeBatch()` là transaction | Partial updates bất ngờ | Dùng transaction owner rõ ràng |
-| `counts.length == batchSize` là bắt buộc trên mọi lỗi | Sai với stop-on-error | Test stop/continue theo driver |
-| Cộng `SUCCESS_NO_INFO == -2` vào số hàng | Báo tổng sai | Tách trạng thái báo cáo và số hàng |
-| Tự retry item không có count | Có thể ghi trùng | Đối soát DB/idempotency khi outcome chưa rõ |
-| Bật batch rewrite rồi giữ assertion generated key cũ | Mapping sai | Test generated keys theo cấu hình |
-| Cho rằng `execute() == false` là không có kết quả | Bỏ qua update count đầu tiên | Kiểm tra `getUpdateCount()` |
-| Cho rằng `getMoreResults() == false` nghĩa là hết | Bỏ qua update count xen kẽ | State machine đúng |
-| Giữ hai ResultSet mở mà không check driver | Exception hoặc tăng buffer | `supportsMultipleOpenResults()` + fallback |
-| Chỉ dùng mock JDBC để xác nhận portability | Không thấy behavior DB/driver | Integration test engine/version thật |
-| Giả định stored procedure có cú pháp/OUT giống nhau | Lỗi khi chuyển dialect | Adapter riêng theo DB |
-| Không đóng statement/result set khi có lỗi | Rò cursor/connection và cạn pool | `try-with-resources` và owner transaction |
-| Chỉ đo `executeQuery()` | Bỏ chi phí `next()`/mapping | Đo toàn bộ vòng đời và p95/p99 |
-| Dùng `SELECT 1; SELECT 2` làm chuẩn mọi DB | Có thể bị từ chối hoặc yêu cầu cấu hình không an toàn | Procedure/fixture DB-specific |
+| Calling `setFetchSize(100)` and claiming streaming works | Driver may still buffer everything | Measure heap/network/DB cursors and test tx config |
+| Carrying MySQL's negative sentinel fetchSize to another driver | API error or undefined behavior | Isolate vendor properties and check driver type |
+| Using `TYPE_SCROLL_INSENSITIVE` when server streaming is needed | Driver may cache more rows | Prefer forward-only for sequential scans |
+| Committing while reading a transaction-bound cursor | `ResultSet` may close unexpectedly | Drain and close before commit; verify holdability |
+| Treating `executeBatch()` as a transaction | Surprising partial updates | Use an explicit transaction owner |
+| Assuming `counts.length == batchSize` on every error | Fails with stop-on-error drivers | Test stop/continue behavior per driver |
+| Summing `SUCCESS_NO_INFO == -2` into row counts | Corrupts totals | Separate status codes from row counts |
+| Retrying items lacking counts blindly | Risks duplicate writes | Reconcile DB/idempotency when outcome is unclear |
+| Enabling batch rewrite while keeping old generated-key assertions | Broken key mappings | Re-test generated keys with rewrite enabled |
+| Assuming `execute() == false` means no results | Misses initial update count | Always inspect `getUpdateCount()` |
+| Assuming `getMoreResults() == false` means finished | Misses interleaved update counts | Use the full state-machine loop |
+| Keeping two `ResultSet`s open without checking driver support | Exceptions or extra buffering | Check `supportsMultipleOpenResults()` + fallback |
+| Using only mock JDBC to verify portability | Misses DB/driver behavior | Run integration tests on real engines/versions |
+| Assuming stored procedures share syntax/OUT semantics | Breaks across dialects | Write per-DB adapters |
+| Failing to close statements/result sets on error | Leaks cursors/connections and exhausts pool | Use `try-with-resources` and clear tx ownership |
+| Benchmarking only `executeQuery()` | Ignores `next()` and mapping cost | Measure full lifecycle and p95/p99 |
+| Treating `SELECT 1; SELECT 2` as universal across DBs | May be rejected or require unsafe flags | Use DB-specific procedures/fixtures |
 
-## 16. Khung kiểm thử khả chuyển: chung API, riêng fixture
+## 16. Portability testing framework: shared API, per-DB fixtures
 
-Thiết kế hợp lý là có một giao diện **fixture theo database** và một bộ assertion/đo dùng chung:
+A clean architecture pairs a **per-database fixture interface** with shared assertions and probes:
 
 ```text
                            +------------------------+
@@ -901,142 +901,142 @@ Oracle fixture ----------> |                        |
                                +--> multiple results probes
 ```
 
-Fixture riêng cung cấp:
+Each fixture supplies:
 
-- Cách tạo schema/tables, nạp dữ liệu.
-- Cách tạo stored procedure trả những kết quả cần thử.
-- JDBC URL/driver properties từ cấu hình bảo mật.
-- Chính sách setup/teardown và cấp vùng ID cho test song song.
-- Những đặc tính được DB hỗ trợ, không bịa tính năng mà DB không có.
-- Script cập nhật optimizer statistics khi kiểm thử hiệu năng cần thiết.
+- Schema/table creation and data seeding.
+- Dialect-specific stored procedures returning the test result shapes.
+- JDBC URL/driver properties from secure configuration.
+- Setup/teardown policies and isolated ID ranges for parallel tests.
+- Features actually supported by that DB, without fabricating missing capabilities.
+- Scripts to refresh optimizer statistics when performance tests require them.
 
-Phần Java dùng chung xác minh:
+Shared Java code verifies:
 
-- Tính đúng đắn của số hàng và checksum khi fetchSize thay đổi.
-- `BatchUpdateException` và dữ liệu cuối sau commit/rollback.
-- Thứ tự result sets/update counts theo **hợp đồng cụ thể của fixture**.
-- Không rò `Connection`, statement và ResultSet trong nhánh lỗi.
-- Khả năng chạy với `autoCommit`, kiểu `ResultSet`, pool và cấu hình driver đã báo cáo.
+- Correct row counts and checksums across varying `fetchSize` values.
+- `BatchUpdateException` and persisted state after commit/rollback.
+- Ordering of result sets and update counts matching **the fixture's explicit contract**.
+- Zero leaked `Connection`, statement, or `ResultSet` handles on error paths.
+- Compatibility with reported `autoCommit`, `ResultSet` types, pool settings, and driver properties.
 
-### 16.1. Không biến unsupported thành test “xanh” giả
+### 16.1. Never turn unsupported features into fake "green" tests
 
-Một số khả năng là tùy chọn. Nếu metadata báo không hỗ trợ hoặc probe ném `SQLFeatureNotSupportedException`:
+Some capabilities are optional. If metadata reports unsupported or a probe throws `SQLFeatureNotSupportedException`:
 
-- Với tính năng **bắt buộc theo yêu cầu sản phẩm**, test phải **thất bại rõ ràng** để chặn triển khai trên DB đó.
-- Với tính năng **tối ưu tùy chọn**, test có thể đánh dấu **unsupported/skip có lý do**, đồng thời kiểm tra fallback hoạt động đúng.
-- Không bỏ qua exception và trả thành công giả; báo cáo phải thể hiện điều gì đã/không được xác minh.
+- For **product-required** features, the test must **fail clearly** to block deployment on that DB.
+- For **optional optimizations**, the test can record **unsupported/skipped with reason**, while verifying that the fallback works accurately.
+- Never swallow exceptions and report fake success; reports must show exactly what was and was not verified.
 
-Một dòng kết quả nên có dạng:
+A report entry might look like:
 
 ```text
 database=PostgreSQL
-driver=<version thực tế>
+driver=<actual version>
 feature=server-side-cursor-like-fetch
 requestedFetchSize=200
 autoCommit=false
 status=PASS/FAIL/UNSUPPORTED/NOT_MEASURED
-rows=<số đo>
-peakHeap=<số đo>
-notes=<bối cảnh cụ thể>
+rows=<measured value>
+peakHeap=<measured value>
+notes=<specific context>
 ```
 
-Các dấu `<...>` là placeholder trong **báo cáo minh họa**, không phải kết quả benchmark hoặc tên phiên bản thực.
+`<...>` tokens are placeholders in an **illustrative report**, not real benchmark data or version strings.
 
-## 17. Ma trận kiểm thử tích hợp tối thiểu
+## 17. Minimum integration test matrix
 
-| Nhóm | Kịch bản | Kết quả kiểm tra |
+| Group | Scenario | Expected Verification |
 |---|---|---|
-| Metadata | `supportsBatchUpdates`, `supportsMultipleResultSets` | Ghi trạng thái hỗ trợ/không hỗ trợ |
-| Fetch | `setFetchSize(0)` và số dương | SQL đúng, số hàng/checksum không đổi |
-| Fetch | Auto-commit bật/tắt | Đo khác biệt memory/latency/cursor |
-| Fetch | 100 hàng và 500.000 hàng | Không suy từ test nhỏ sang large result |
-| Fetch | Dừng sớm sau một số hàng | Kiểm tra resource cleanup và prefetch |
-| Fetch | ResultSet forward-only/scrollable | Ghi giới hạn driver, hiệu năng |
-| Batch | Tất cả item hợp lệ | Dữ liệu tồn tại sau commit |
-| Batch | Lỗi UNIQUE ở đầu/giữa/cuối | Đọc counts, không hardcode shape |
-| Batch | Rollback transaction sau lỗi | Không có hàng mới khi kiểm tra từ Connection khác |
-| Batch | Auto-commit sau lỗi | Quan sát hàng thực tồn tại; khác biệt được ghi nhận |
-| Batch | Rewrite bật/tắt | So sánh update counts, generated keys, throughput |
-| Batch | Lỗi lúc commit | Trạng thái UNKNOWN nếu không chắc server outcome |
-| Multi results | ResultSet → update count → ResultSet | Vòng lặp không dừng sai khi getMoreResults false |
-| Multi results | Update count 0 | Không hiểu thành hết kết quả |
-| Multi results | Hai ResultSet liên tiếp | Duyệt và đóng theo đúng thứ tự |
-| Multi results | `KEEP_CURRENT_RESULT` | Dùng nếu metadata và thực tế hỗ trợ |
-| Multi results | OUT parameter và procedure | Mapping/cú pháp theo driver, đúng thứ tự đọc |
-| Resource | SQLException giữa `ResultSet.next()` | Đóng statement/connection, xử lý rollback |
-| Resource | Pool dùng lại Connection | Không rò autoCommit/isolation/cursor giữa test |
-| Performance | Dữ liệu đại diện và đồng thời | p50/p95/p99, throughput, heap, pool wait |
+| Metadata | `supportsBatchUpdates`, `supportsMultipleResultSets` | Record claimed support/non-support |
+| Fetch | `setFetchSize(0)` vs. positive values | Correct SQL, unchanged row count/checksum |
+| Fetch | Auto-commit on/off | Measure memory/latency/cursor differences |
+| Fetch | 100 rows vs. 500,000 rows | Never extrapolate large results from tiny datasets |
+| Fetch | Early stop after a few rows | Check resource cleanup and prefetch overhead |
+| Fetch | Forward-only vs. scrollable `ResultSet` | Record driver limits and performance |
+| Batch | All items valid | Data persists after commit |
+| Batch | UNIQUE failure at start/middle/end | Inspect counts without hardcoding array shape |
+| Batch | Transaction rollback after error | Zero new rows observed from a new `Connection` |
+| Batch | Auto-commit after error | Observe persisted rows; document differences |
+| Batch | Rewrite enabled vs. disabled | Compare update counts, generated keys, throughput |
+| Batch | Failure during commit | Mark `UNKNOWN` if server outcome is uncertain |
+| Multi-results | `ResultSet` → update count → `ResultSet` | Loop does not stop prematurely on `getMoreResults() == false` |
+| Multi-results | Update count of 0 | Not misinterpreted as end of results |
+| Multi-results | Two consecutive `ResultSet`s | Iterated and closed in proper order |
+| Multi-results | `KEEP_CURRENT_RESULT` | Exercised only if metadata and runtime support it |
+| Multi-results | OUT parameters and procedures | Dialect mapping/syntax and proper read order |
+| Resources | `SQLException` mid-`ResultSet.next()` | Statement/connection closed; rollback handled |
+| Resources | Pooled `Connection` reuse | No leaked `autoCommit`/isolation/cursors across tests |
+| Performance | Representative data and concurrency | p50/p95/p99, throughput, heap, pool wait |
 
-### 17.1. Test tính đúng phải tách khỏi test hiệu năng
+### 17.1. Separate correctness tests from performance tests
 
-- **Unit test:** kiểm tra logic mapping counts và state machine điều hướng multiple results bằng fake responses, không kết luận behavior DB thật.
-- **Integration test:** chạy DB/driver thật để kiểm chứng transaction, counts, cursor, stored procedure và cleanup.
-- **Performance test:** nạp dữ liệu đại diện, đo nhiều lần sau warm-up, đánh giá heap/GC/network/pool/DB và các tình huống nóng/lạnh.
-- **Fault test:** mô phỏng timeout, mất kết nối và lỗi commit trong môi trường cô lập; đánh giá idempotency/outcome không rõ.
+- **Unit tests:** test count-mapping logic and multi-result state-machine navigation with fake responses; draw no conclusions about real DB behavior.
+- **Integration tests:** run against real DBs/drivers to verify transactions, counts, cursors, stored procedures, and cleanup.
+- **Performance tests:** seed representative data, run multiple warm-up and measurement iterations, and measure heap/GC/network/pool/DB impact under warm and cold states.
+- **Fault tests:** simulate timeouts, disconnects, and commit errors in isolation; verify idempotency and ambiguous-outcome handling.
 
-Mock chỉ phù hợp test logic Java, không thay thế phép đo cursor hay batch rewrite thật.
+Mocks validate Java control flow only; they never replace real cursor or batch-rewrite measurements.
 
-## 18. Hướng xử lý khi một tính năng không khả chuyển
+## 18. Handling non-portable features
 
-| Yêu cầu nghiệp vụ | Fallback cần cân nhắc |
+| Business Requirement | Fallback to Consider |
 |---|---|
-| Cần đọc hàng triệu hàng nhưng driver không có cursor hiệu quả | Keyset pagination, chia trang bằng SQL và checkpoint |
-| `setFetchSize` không cải thiện gì | Đo baseline; điều chỉnh SQL/projection/network hoặc dùng API riêng được hỗ trợ |
-| Batch rewrite không an toàn/không hỗ trợ | Batch thường với transaction hoặc chia chunk; tối ưu số round-trip theo khả năng DB |
-| Cần thành công từng item khi một batch có lỗi | Validation sớm, chunk nhỏ/per-item transaction hoặc savepoint khi hỗ trợ |
-| Không xác định được generated keys tương ứng item | Dùng khóa nghiệp vụ ứng dụng cấp hoặc thiết kế RETURNING/OUTPUT riêng theo dialect |
-| Không hỗ trợ multiple result sets | Tách thành nhiều truy vấn hoặc dùng OUT parameters/DTO/staging phù hợp |
-| Không hỗ trợ giữ nhiều ResultSet mở | Xử lý lần lượt và đóng trước `getMoreResults()` |
-| Stored procedure có kết quả không nhất quán giữa DB | Tạo adapter theo dialect và chuẩn hóa DTO ở tầng repository |
-| Connection pool giữ cursor/transaction quá lâu | Rút gọn đơn vị công việc, backpressure hoặc chia transaction theo trang |
-| DB khác không hỗ trợ SQL test fixture | Fixture riêng theo DB, không âm thầm bỏ toàn bộ test |
+| Need to read millions of rows without reliable driver cursors | Keyset pagination, SQL chunking, and checkpoints |
+| `setFetchSize` yields no improvement | Measure baseline; adjust SQL/projection/network or use a supported vendor API |
+| Batch rewrite is unsafe or unsupported | Standard transactional batching or chunking; tune round-trips per DB |
+| Need per-item success when a batch contains invalid items | Early validation, small chunks/per-item transactions, or savepoints if supported |
+| Cannot correlate batch generated keys to items | Application-minted business keys or dialect-specific `RETURNING`/`OUTPUT` |
+| Multiple result sets unsupported | Split into separate queries or use OUT parameters/DTOs/staging tables |
+| Multiple simultaneously open `ResultSet`s unsupported | Process sequentially and close before `getMoreResults()` |
+| Stored procedures emit inconsistent shapes across DBs | Per-dialect adapters normalizing to repository DTOs |
+| Pool holds cursors/transactions too long | Shrink work units, add backpressure, or transact per page |
+| Another DB lacks SQL fixture syntax | Provide per-DB fixtures rather than silently dropping tests |
 
-Fallback không nhất thiết giữ nguyên hiệu năng. Ví dụ chuyển từ cursor dài sang nhiều trang giúp giảm thời gian giữ connection nhưng có thể thay đổi tính nhất quán khi các trang được đọc ở các transaction khác nhau. Cần mô tả **đánh đổi nghiệp vụ**, không chỉ thay API.
+Fallbacks do not always keep identical performance. Switching from one long cursor to paged queries lowers connection hold times but changes cross-page consistency across transactions. Document **business trade-offs**, not just API swaps.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài 1 — So sánh fetchSize trên hai driver
+### Exercise 1 — Comparing fetchSize across two drivers
 
-Chọn hai DB/driver được phép dùng trong môi trường thử nghiệm:
+Pick two DBs/drivers permitted in your test environment:
 
-1. Ghi phiên bản, `DatabaseMetaData`, chế độ auto-commit và thuộc tính pool.
-2. Nạp 100.000+ hàng vào `reading_samples` với độ dài payload khác nhau.
-3. Chạy `FetchSizeProbe.scan(...)` với `fetchSize=0, 50, 200, 1000`.
-4. Chạy lặp lại sau warm-up, bảo đảm số hàng và checksum giống nhau.
-5. So sánh elapsed time, peak heap và số connection bị giữ; không kết luận chỉ từ `getFetchSize()`.
-6. Với driver có cơ chế cursor phụ thuộc transaction, thử `autoCommit=false` trên Connection do test sở hữu.
-7. Viết rõ khác biệt được quan sát và điều chưa đo được (ví dụ số round-trip nếu thiếu metric mạng).
+1. Record versions, `DatabaseMetaData`, auto-commit mode, and pool settings.
+2. Seed 100,000+ rows into `reading_samples` with varying payload lengths.
+3. Run `FetchSizeProbe.scan(...)` with `fetchSize=0, 50, 200, 1000`.
+4. Repeat after warm-up, verifying row counts and checksums match.
+5. Compare elapsed time, peak heap, and held connections; do not rely solely on `getFetchSize()`.
+6. For drivers whose cursor mode depends on transactions, test `autoCommit=false` on a test-owned `Connection`.
+7. Document observed differences and unmeasured factors (e.g., round-trip counts if network metrics are unavailable).
 
-### Bài 2 — Batch lỗi giữa chừng
+### Exercise 2 — Mid-batch failure
 
-Dùng fixture `jdbc_batch_probe` và input `A, B, B, C`:
+Using the `jdbc_batch_probe` fixture and inputs `A, B, B, C`:
 
-1. Chạy trong một transaction, bắt `BatchUpdateException`.
-2. In ra mảng counts và SQLState/vendor code **không chứa dữ liệu nhạy cảm**.
-3. Rollback, đóng connection, đọc lại bằng connection mới để xác nhận vùng ID rỗng.
-4. Chạy với `autoCommit=true` ở vùng ID khác, quan sát những hàng còn tồn tại.
-5. Nếu driver hỗ trợ rewrite, bật/tắt cấu hình trong **môi trường test** và so sánh.
-6. Giải thích tại sao kết quả các driver có thể khác dù cùng code Java.
+1. Run inside a transaction and catch `BatchUpdateException`.
+2. Print the counts array and SQLState/vendor code **without sensitive data**.
+3. Roll back, close the connection, and query on a new connection to confirm the ID range is empty.
+4. Run with `autoCommit=true` on a fresh ID range and inspect which rows persisted.
+5. If the driver supports rewriting, toggle it in the **test environment** and compare.
+6. Explain why driver outputs can differ despite identical Java code.
 
-### Bài 3 — Duyệt nhiều kết quả đúng state machine
+### Exercise 3 — Navigating multiple results with the proper state machine
 
-Trên DB test, tạo procedure theo dialect trả:
+On a test DB, create a dialect-appropriate procedure returning:
 
-- Một ResultSet liệt kê vài hàng.
-- Một update count bằng 0 hoặc lớn hơn.
-- Một ResultSet tổng hợp khác.
+- A `ResultSet` listing several rows.
+- An update count of 0 or greater.
+- Another summary `ResultSet`.
 
-Sau đó:
+Then:
 
-1. Gọi `MultiResultReader.callReport(...)` hoặc viết adapter tương ứng.
-2. Xác nhận code không dừng khi `getMoreResults() == false` nhưng `getUpdateCount() >= 0`.
-3. Đóng mỗi ResultSet và kiểm tra `supportsMultipleOpenResults()` trước khi thử giữ nhiều ResultSet.
-4. Ghi rõ DB/driver có phát đủ update counts theo thiết kế fixture không.
-5. Thêm OUT parameter nếu DB và driver cho phép; kiểm tra thời điểm có thể đọc.
+1. Call `MultiResultReader.callReport(...)` or write an equivalent adapter.
+2. Verify the loop does not exit when `getMoreResults() == false` while `getUpdateCount() >= 0`.
+3. Close each `ResultSet` and check `supportsMultipleOpenResults()` before attempting to keep multiple open.
+4. Note whether the DB/driver emits all internal update counts per fixture design.
+5. Add an OUT parameter if supported by DB and driver; verify when it becomes readable.
 
-### Bài 4 — Xây ma trận portability
+### Exercise 4 — Building a portability matrix
 
-Viết một báo cáo gồm các cột:
+Write a report with columns:
 
 ```text
 DB | Driver version | Feature | JDBC API |
@@ -1044,27 +1044,27 @@ Metadata support | Actual behavior | Result correctness |
 Resource/latency observation | Fallback | Decision
 ```
 
-Cho từng dòng, phân biệt **PASS**, **FAIL**, **UNSUPPORTED**, **NOT_MEASURED**. Đừng nhập kết quả giả định vào cột “Actual behavior”.
+Mark each row **PASS**, **FAIL**, **UNSUPPORTED**, or **NOT_MEASURED**. Never fill "Actual behavior" with guesses.
 
-### Bài 5 — Thiết kế fallback cho truy vấn lớn
+### Exercise 5 — Designing a fallback for large exports
 
-Giả sử hệ thống phải xuất 5 triệu bản ghi, nhưng DB B không có fetch theo cursor ổn định:
+Suppose a system must export 5 million records, and DB B lacks stable cursor fetching:
 
-1. Thiết kế truy vấn keyset theo khóa có thứ tự duy nhất.
-2. Chia các trang thành transaction ngắn, ghi checkpoint theo khóa cuối xử lý thành công.
-3. Giải thích tính nhất quán khi dữ liệu có thể chèn/xóa/cập nhật giữa các trang.
-4. Thiết kế retry/idempotency cho thao tác xuất file hoặc gửi message.
-5. So sánh chi phí giữ connection với một cursor dài trên DB A.
+1. Design a keyset query over a unique ordered key.
+2. Break pages into short transactions, checkpointing the last successfully processed key.
+3. Explain consistency behavior when rows are inserted, deleted, or updated between pages.
+4. Design retry/idempotency for file export or message publishing.
+5. Compare connection hold costs against DB A's long-lived cursor.
 
-## 20. Checklist và ghi nhớ
+## 20. Checklist and takeaways
 
-- **`setFetchSize()` là hint, không phải bảo đảm dùng server cursor, không phải hard limit bộ nhớ, cũng không phải số hàng tối đa của query.**
-- **Đo fetch theo đúng driver và điều kiện transaction**, đặc biệt `autoCommit`, `TYPE_FORWARD_ONLY`, độ rộng hàng và cơ chế prefetch.
-- **Batch không phải transaction**. Đọc update counts để chẩn đoán, nhưng kiểm tra dữ liệu sau commit/rollback bằng connection độc lập.
-- **`SUCCESS_NO_INFO` và `EXECUTE_FAILED` là trạng thái**, không được cộng như số hàng; driver có thể dừng hoặc tiếp tục sau lỗi.
-- **Batch rewrite, generated keys, lỗi constraint và commit outcome** phụ thuộc driver/DB, phải có integration test trên phiên bản thực.
-- **`execute() == false` hay `getMoreResults() == false` không đồng nghĩa hết kết quả**; phải xem `getUpdateCount() == -1`.
-- **Tiêu thụ và đóng ResultSet trước khi lấy kết quả tiếp theo** để có khả năng tương thích tốt; chỉ dùng `KEEP_CURRENT_RESULT` khi thực sự được hỗ trợ.
-- **Stored procedure, nhiều statement và multiple result sets là các khái niệm khác nhau**; cú pháp và thứ tự result là đặc điểm của từng DB.
-- **Đừng suy từ metadata hoặc database giả lập sang hiệu năng sản xuất**. Dùng fixture theo dialect, đo đúng DB/driver/pool, dữ liệu đại diện và cả nhánh lỗi.
-- **Giữ một báo cáo ma trận có thể tái lập**: version, tính năng, cấu hình, khả năng hỗ trợ, hành vi, dữ liệu cuối, hiệu năng, fallback và quyết định triển khai.
+- **`setFetchSize()` is a hint, not a guarantee of server cursors, a hard memory cap, or a query row limit.**
+- **Measure fetching under the exact driver and transaction settings**, especially `autoCommit`, `TYPE_FORWARD_ONLY`, row width, and prefetch rules.
+- **Batches are not transactions.** Inspect update counts for diagnostics, but verify committed/rolled-back data on an independent connection.
+- **`SUCCESS_NO_INFO` and `EXECUTE_FAILED` are status codes**, never to be summed as row counts; drivers may stop or continue on errors.
+- **Batch rewriting, generated keys, constraint failures, and commit outcomes** depend on driver and DB; test against real versions.
+- **`execute() == false` or `getMoreResults() == false` does not mean no more results**; check `getUpdateCount() == -1`.
+- **Drain and close each `ResultSet` before advancing** for maximum compatibility; use `KEEP_CURRENT_RESULT` only when proven supported.
+- **Stored procedures, multi-statements, and multiple result sets are distinct concepts**; syntax and result ordering are DB-specific.
+- **Never extrapolate production performance from metadata or embedded databases.** Use per-dialect fixtures and measure real DB/driver/pool setups on representative data and error paths.
+- **Maintain a reproducible matrix report:** versions, features, configuration, advertised support, actual behavior, final data state, performance, fallback, and deployment decision.

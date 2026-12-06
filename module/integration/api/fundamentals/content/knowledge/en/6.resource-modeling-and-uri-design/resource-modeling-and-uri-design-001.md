@@ -1,66 +1,66 @@
-# Chuyển khái niệm nghiệp vụ thành tài nguyên có danh tính
+# Turning Business Concepts into Resources with Identity
 
-Trong một hệ thống tích hợp, đội bán hàng nói về **khách hàng** và **đơn hàng**, đội kho nói về **lô xuất kho** và **kiện giao hàng**, còn hệ thống kế toán quan tâm đến **hóa đơn**. Để các hệ thống trao đổi nhất quán qua API, trước tiên cần xác định khái niệm nào được công bố thành **tài nguyên (resource)**, mỗi tài nguyên được nhận diện ra sao và các quan hệ nghiệp vụ được thể hiện như thế nào.
+In an integrated system, the sales team talks about **customers** and **orders**, the warehouse team talks about **picking batches** and **shipments**, and the accounting system cares about **invoices**. For systems to exchange data consistently over an API, it is first necessary to determine which concepts are exposed as **resources**, how each resource is identified, and how business relationships are represented.
 
-Thiết kế tài nguyên tốt là nền tảng của hợp đồng API: bên sử dụng có thể gọi đến cùng một đối tượng qua thời gian, hiểu dữ liệu trả về, phát hiện lỗi và thích ứng khi hệ thống thay đổi. Đường dẫn URI là phần nhìn thấy được của quyết định mô hình hóa này; nó không nên được xây dựng chỉ bằng cách đổi tên bảng cơ sở dữ liệu hoặc hàm xử lý thành endpoint.
+Good resource design is the foundation of an API contract: consumers can address the same object over time, understand returned data, detect errors, and adapt when the system changes. The URI path is the visible part of this modeling decision; it should not be built simply by turning database table names or handler functions into endpoints.
 
-## 1. Từ ngôn ngữ nghiệp vụ đến tài nguyên
+## 1. From business language to resources
 
-**Tài nguyên** là một đối tượng hoặc khái niệm mà API cho phép phía sử dụng nhận diện và tương tác với trạng thái hoặc biểu diễn của nó. Tài nguyên có thể là thực thể lưu trữ lâu dài, tập hợp các thực thể, kết quả tính toán, hoặc một yêu cầu nghiệp vụ có vòng đời riêng. **Biểu diễn (representation)** là dữ liệu JSON hoặc định dạng khác mô tả tài nguyên tại một thời điểm; biểu diễn có thể thay đổi trong khi danh tính tài nguyên vẫn giữ nguyên.
+A **resource** is an object or concept that the API allows the consumer to identify and interact with via its state or representation. A resource may be a persistently stored entity, a collection of entities, a computed result, or a business request with its own lifecycle. A **representation** is JSON data or another format describing a resource at a point in time; the representation may change while the resource identity remains the same.
 
-Ví dụ, đơn hàng `ord_8f32` có thể chuyển từ `draft` sang `confirmed` rồi `shipped`, nhưng vẫn là một đơn hàng. URI `/v1/orders/ord_8f32` tiếp tục định danh chính đơn hàng đó dù trường `status` và thông tin giao hàng thay đổi.
+For example, order `ord_8f32` may transition from `draft` to `confirmed` and then `shipped`, yet remain the same order. The URI `/v1/orders/ord_8f32` continues to identify that exact order even as the `status` field and shipping information change.
 
-Không phải mọi danh từ hoặc động từ trong quy trình nghiệp vụ đều cần thành tài nguyên độc lập. Hãy phân loại trước khi đặt đường dẫn:
+Not every noun or verb in a business process needs to become an independent resource. Categorize them before defining paths:
 
-| Khái niệm trong nghiệp vụ | Cách mô hình hóa thường hợp lý | Lý do |
+| Business concept | Usually sensible modeling approach | Reason |
 | --- | --- | --- |
-| Khách hàng | Tài nguyên `customer` | Có danh tính và thuộc tính riêng, được nhiều quy trình tham chiếu. |
-| Đơn hàng | Tài nguyên `order` | Có vòng đời, trạng thái, quyền truy cập và thao tác riêng. |
-| Dòng hàng trong đơn | Tài nguyên con `order item` hoặc phần tử nhúng | Chỉ cần URI riêng khi phía sử dụng cần truy xuất hoặc cập nhật từng dòng. |
-| Trạng thái đơn hàng | Thuộc tính `status` của đơn hàng | Là trạng thái thay đổi của cùng đối tượng, thường không phải một đối tượng mới. |
-| Xác nhận đơn hàng | Chuyển trạng thái có kiểm soát | Là hành vi nghiệp vụ; có thể dùng cập nhật trạng thái hoặc tài nguyên yêu cầu nếu cần lưu lịch sử và xử lý bất đồng bộ. |
-| Yêu cầu hủy đơn | Tài nguyên `cancellation` nếu có quy trình phê duyệt, lý do và kết quả riêng | Bản thân yêu cầu có danh tính và vòng đời, khác với trạng thái đơn hàng. |
-| Danh sách đơn hàng của khách | Biểu diễn được lọc của tập hợp `orders` | Là cách truy vấn quan hệ; không làm mỗi đơn hàng có thêm một danh tính mới. |
+| Customer | `customer` resource | Has its own identity and attributes, referenced by many processes. |
+| Order | `order` resource | Has its own lifecycle, state, access permissions, and operations. |
+| Line item in an order | Sub-resource `order item` or embedded element | Only needs its own URI when consumers need to retrieve or update individual lines. |
+| Order status | `status` attribute of the order | A changing state of the same object, usually not a new object. |
+| Confirm order | Controlled state transition | A business behavior; can use a status update or a request resource if history tracking and asynchronous processing are needed. |
+| Order cancellation request | `cancellation` resource if it has its own approval workflow, reason, and outcome | The request itself has an identity and lifecycle, distinct from the order status. |
+| List of a customer's orders | Filtered representation of the `orders` collection | A way to query a relationship; does not give each order a new identity. |
 
-Để quyết định một khái niệm có nên thành tài nguyên, trả lời lần lượt:
+To decide whether a concept should become a resource, answer in sequence:
 
-1. **Có thể phân biệt từng đối tượng không?** Ví dụ, hai đơn có cùng khách hàng và cùng tổng tiền vẫn là hai đơn khác nhau.
-2. **Đối tượng có vòng đời hoặc trạng thái riêng không?** Nó được tạo, thay đổi, tra cứu, hoàn tất hoặc hủy độc lập đến mức nào?
-3. **Bên tích hợp có cần tham chiếu trực tiếp đến nó không?** Họ có cần lưu ID, mở lại đối tượng hoặc nhận sự kiện liên quan đến đối tượng đó không?
-4. **Quyền truy cập và quy tắc nghiệp vụ đặt ở đâu?** Một vận đơn có thể do bộ phận kho quản lý khác với đơn hàng.
-5. **Nó có tồn tại ngoài cấu trúc lưu trữ nội bộ không?** Một bảng nối hoặc một trường kỹ thuật trong database không đương nhiên là tài nguyên công khai.
+1. **Can individual objects be distinguished?** For example, two orders with the same customer and the same total amount are still two different orders.
+2. **Does the object have its own lifecycle or state?** How independently is it created, modified, looked up, completed, or cancelled?
+3. **Do integrating parties need to reference it directly?** Do they need to store its ID, reopen the object, or receive events related to that object?
+4. **Where do access permissions and business rules live?** A shipment may be managed by the warehouse department separately from the order.
+5. **Does it exist outside internal storage structures?** A join table or a technical field in the database is not automatically a public resource.
 
-Nếu một khái niệm chỉ là giá trị không có danh tính riêng (số lượng, giá tiền, trạng thái), thường biểu diễn nó bằng thuộc tính. Nếu một tập phần tử được quản lý theo ngữ cảnh cha (các dòng hàng của một đơn), hãy cân nhắc tài nguyên con. Nếu nó có danh tính và vòng đời độc lập (vận đơn có thể được theo dõi bởi nhiều hệ thống), tài nguyên cấp cao nhất thường ổn định hơn.
+If a concept is just a value without its own identity (quantity, price, status), it is usually represented as an attribute. If a set of elements is managed within a parent context (the line items of an order), consider sub-resources. If it has an independent identity and lifecycle (a shipment that may be tracked by multiple systems), a top-level resource is usually more stable.
 
-## 2. Xác định danh tính trước khi thiết kế URI
+## 2. Defining identity before designing URIs
 
-Một **định danh tài nguyên (resource identifier)** giúp phân biệt một đối tượng với các đối tượng khác trong phạm vi đã công bố. **URI** là địa chỉ định danh mà phía sử dụng dùng trong hợp đồng HTTP. Trong thiết kế API, cần quyết định đồng thời hai điều: ID nào ổn định và URI chuẩn (canonical URI) nào chứa ID đó.
+A **resource identifier** distinguishes one object from others within a published scope. A **URI** is the identifying address that consumers use in the HTTP contract. In API design, two things must be decided together: which ID is stable and which canonical URI contains that ID.
 
-Ví dụ:
+For example:
 
-| Cấp độ | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 | --- | --- | --- |
-| Tập hợp | `/v1/orders` | Tập các đơn hàng mà bên gọi được phép xem hoặc tạo. |
-| Tài nguyên cụ thể | `/v1/orders/ord_8f32` | Chính đơn hàng có ID `ord_8f32`. |
-| Tập tài nguyên con | `/v1/orders/ord_8f32/items` | Các dòng hàng thuộc đơn này. |
-| Một tài nguyên con | `/v1/orders/ord_8f32/items/itm_02` | Dòng hàng có ID `itm_02` trong phạm vi đơn `ord_8f32`. |
-| Truy vấn tập hợp | `/v1/orders?status=confirmed` | Một cách lọc danh sách đơn hàng; không tạo danh tính mới cho từng đơn. |
+| Collection | `/v1/orders` | The set of orders the caller is allowed to view or create. |
+| Specific resource | `/v1/orders/ord_8f32` | The exact order with ID `ord_8f32`. |
+| Sub-resource collection | `/v1/orders/ord_8f32/items` | The line items belonging to this order. |
+| Single sub-resource | `/v1/orders/ord_8f32/items/itm_02` | The line item with ID `itm_02` within the scope of order `ord_8f32`. |
+| Collection query | `/v1/orders?status=confirmed` | A way to filter the order list; does not create a new identity for each order. |
 
-### Danh tính ổn định có những tính chất nào?
+### What properties does a stable identity have?
 
-- **Duy nhất trong phạm vi quy định:** nếu ID đơn hàng là duy nhất toàn hệ thống, `/orders/{orderId}` có thể định danh trực tiếp; nếu ID dòng hàng chỉ duy nhất trong một đơn, cần cả `orderId` và `itemId`.
-- **Không đổi khi thuộc tính nghiệp vụ đổi:** email, số điện thoại, tên hiển thị, trạng thái hay người phụ trách thường không nên là khóa URI.
-- **Không tái sử dụng:** ID của đối tượng đã xóa hoặc ngừng hoạt động không được cấp lại cho đối tượng khác nếu các hệ thống còn lưu tham chiếu cũ.
-- **Có quy tắc cấp phát rõ:** biết bên nào tạo ID, khi nào ID xuất hiện, ID có được giữ nguyên khi đồng bộ sang hệ thống khác không.
-- **Đủ lâu bền cho tích hợp:** việc thay nhà cung cấp, tách database hoặc đổi quy tắc lưu trữ không nên bắt phía sử dụng sửa hàng loạt URI đã lưu.
+- **Unique within the specified scope:** if order IDs are system-wide unique, `/orders/{orderId}` can identify directly; if line item IDs are only unique within an order, both `orderId` and `itemId` are needed.
+- **Unchanged when business attributes change:** email, phone number, display name, status, or assignee should generally not be URI keys.
+- **Not reused:** the ID of a deleted or discontinued object must not be reassigned to another object if external systems still hold old references.
+- **Clear allocation rules:** know which party generates the ID, when the ID appears, and whether the ID is preserved when synchronized to another system.
+- **Durable enough for integration:** changing providers, splitting databases, or changing storage rules should not force consumers to bulk-update stored URIs.
 
-ID có thể là UUID, ULID, chuỗi opaque do máy chủ cấp hoặc mã nghiệp vụ nếu mã đó thật sự bất biến và duy nhất theo hợp đồng. Không có một định dạng ID đúng cho mọi hệ thống. Dù dùng ID khó đoán, API vẫn **phải kiểm tra quyền trên từng tài nguyên**; không thể coi ID không tuần tự là cơ chế phân quyền.
+An ID can be a UUID, ULID, server-issued opaque string, or business code if that code is genuinely immutable and unique by contract. There is no single ID format right for every system. Even when using hard-to-guess IDs, the API **must still check permissions on each resource**; non-sequential IDs cannot be treated as an authorization mechanism.
 
-**Không dùng dữ liệu cá nhân hoặc dữ liệu thường xuyên thay đổi làm ID công khai.** Chẳng hạn, URI `/customers/linh@example.com` làm lộ địa chỉ email trong log, lịch sử truy cập và liên kết; khi email đổi, danh tính cũng bị tác động. `/customers/cus_42` với `email` là thuộc tính thường an toàn và bền vững hơn.
+**Do not use personal data or frequently changing data as public IDs.** For instance, the URI `/customers/linh@example.com` exposes the email address in logs, access history, and links; when the email changes, the identity is also affected. `/customers/cus_42` with `email` as an attribute is usually safer and more durable.
 
-### ID nội bộ, mã nghiệp vụ và ID của hệ thống ngoài
+### Internal IDs, business codes, and external system IDs
 
-Trong tích hợp, cùng một đơn hàng có thể mang nhiều mã: ID do API cấp, số đơn hiển thị cho khách và ID của hệ thống ERP. Các mã này **không mặc nhiên tương đương**.
+In integration, the same order may carry multiple codes: the API-issued ID, the order number shown to the customer, and the ERP system ID. These codes are **not inherently equivalent**.
 
 ~~~json
 {
@@ -75,37 +75,37 @@ Trong tích hợp, cùng một đơn hàng có thể mang nhiều mã: ID do API
 }
 ~~~
 
-Ở đây, `id` là khóa dùng trong URI chuẩn; `orderNumber` là số đơn phục vụ nghiệp vụ; `externalReferences` là khóa ánh xạ khi đồng bộ. Cần có quy tắc cho các trường hợp hai hệ thống cùng gửi một đơn, hệ thống ngoài đổi mã hoặc một bản ghi chưa được đồng bộ. Nếu hỗ trợ tìm bằng mã ngoài, dùng truy vấn được định nghĩa rõ (ví dụ `GET /v1/orders?sourceSystem=erp&externalId=ERP-75910`) thay vì tự động thay thế ID chuẩn bằng mọi loại mã ngoài.
+Here, `id` is the key used in the canonical URI; `orderNumber` is the order number for business operations; `externalReferences` are mapping keys during synchronization. Rules are needed for cases where two systems send the same order, an external system changes its code, or a record has not yet been synchronized. If lookup by external code is supported, use a well-defined query (for example `GET /v1/orders?sourceSystem=erp&externalId=ERP-75910`) instead of automatically substituting every kind of external code for the canonical ID.
 
-## 3. Ví dụ xuyên suốt: tích hợp bán hàng, kho và giao vận
+## 3. End-to-end example: sales, warehouse, and shipping integration
 
-Giả sử hệ thống bán hàng tạo đơn; hệ thống kho cần đọc các dòng hàng để chuẩn bị xuất; đối tác giao vận cần tham chiếu đơn khi tạo vận đơn. Các hệ thống cần một ngôn ngữ chung nhưng có thể sở hữu dữ liệu khác nhau.
+Suppose the sales system creates an order; the warehouse system needs to read line items to prepare for dispatch; the shipping partner needs to reference the order when creating a shipment. The systems need a common language while potentially owning different data.
 
 ~~~mermaid
 flowchart LR
-    C["Khách hàng<br/>customerId"] -->|"đặt"| O["Đơn hàng<br/>orderId"]
-    O -->|"gồm"| I["Dòng hàng<br/>orderId + itemId"]
-    O -->|"được thực hiện bởi"| S["Vận đơn<br/>shipmentId"]
-    S -->|"có"| T["Theo dõi giao hàng<br/>trạng thái / sự kiện"]
+    C["Customer<br/>customerId"] -->|"places"| O["Order<br/>orderId"]
+    O -->|"contains"| I["Order Item<br/>orderId + itemId"]
+    O -->|"fulfilled by"| S["Shipment<br/>shipmentId"]
+    S -->|"has"| T["Delivery Tracking<br/>status / events"]
 ~~~
 
-Từ mô hình nghiệp vụ này, có thể lập bảng quyết định:
+From this business model, a decision table can be established:
 
-| Tài nguyên | URI chuẩn đề xuất | Danh tính và ranh giới |
+| Resource | Proposed canonical URI | Identity and boundaries |
 | --- | --- | --- |
-| Khách hàng | `/v1/customers/{customerId}` | Khách hàng có ID riêng; không phụ thuộc email. |
-| Đơn hàng | `/v1/orders/{orderId}` | Đơn có ID riêng, được tham chiếu bởi kho và giao vận. |
-| Dòng hàng | `/v1/orders/{orderId}/items/{itemId}` | ID dòng chỉ có nghĩa trong đơn; tồn tại cùng đơn. |
-| Vận đơn | `/v1/shipments/{shipmentId}` | Vận đơn có hành trình và trạng thái riêng; chứa `orderId` để liên kết. |
-| Danh sách đơn của khách | `/v1/orders?customerId={customerId}` | Truy vấn tập hợp; có thể bổ sung `/customers/{customerId}/orders` như lối truy cập thuận tiện. |
+| Customer | `/v1/customers/{customerId}` | Customer has its own ID; independent of email. |
+| Order | `/v1/orders/{orderId}` | Order has its own ID, referenced by warehouse and shipping. |
+| Order item | `/v1/orders/{orderId}/items/{itemId}` | Line ID only has meaning within the order; exists alongside the order. |
+| Shipment | `/v1/shipments/{shipmentId}` | Shipment has its own journey and status; contains `orderId` to link. |
+| Customer's order list | `/v1/orders?customerId={customerId}` | Collection query; `/customers/{customerId}/orders` can be added as a convenience path. |
 
-Vận đơn được đặt ở `/shipments/{shipmentId}` vì nó có thể được tra cứu bằng mã vận đơn, cập nhật theo giao vận và không nhất thiết được quản lý như một phần tử nội bộ của đơn hàng. Ngược lại, một dòng hàng thường mất ý nghĩa độc lập khi tách khỏi đơn của nó. Đây là lựa chọn dựa trên **vòng đời và cách tham chiếu**, không chỉ dựa trên quan hệ một-nhiều trong database.
+Shipment is placed at `/shipments/{shipmentId}` because it can be looked up by shipment ID, updated according to delivery progress, and is not necessarily managed as an internal element of the order. Conversely, an order item usually loses independent meaning when separated from its order. This choice is based on **lifecycle and referencing patterns**, not merely on one-to-many relationships in the database.
 
-Trong trường hợp có cả `/customers/{customerId}/orders/{orderId}` và `/orders/{orderId}`, cần công bố rõ URI nào là chuẩn. Nếu `orderId` là duy nhất toàn cục và đơn hàng có thể đổi khách hàng phụ trách theo quy tắc nghiệp vụ, URI độc lập `/orders/{orderId}` thường tránh phải thay địa chỉ khi quan hệ đổi.
+In cases where both `/customers/{customerId}/orders/{orderId}` and `/orders/{orderId}` exist, the canonical URI must be explicitly published. If `orderId` is globally unique and an order can change its assigned customer according to business rules, the standalone URI `/orders/{orderId}` usually avoids changing addresses when the relationship changes.
 
-### Biểu diễn một đơn hàng
+### Representation of an order
 
-Ví dụ một phản hồi đọc đơn hàng, ở đó `links.self` giúp bên gọi biết địa chỉ chuẩn và các ID quan hệ được thể hiện tường minh:
+Example of a response reading an order, where `links.self` lets the caller know the canonical address and relational IDs are explicitly expressed:
 
 ~~~http
 GET /v1/orders/ord_8f32 HTTP/1.1
@@ -140,9 +140,9 @@ Content-Type: application/json
 }
 ~~~
 
-JSON trên chỉ là **một biểu diễn**. Sau khi giao hàng, `status` có thể thành `shipped`; URI của đơn vẫn là `/v1/orders/ord_8f32`. Dòng hàng có thể được nhúng trong đơn để giảm số lần gọi; chỉ cần công bố URI `/items/{itemId}` nếu có nhu cầu thao tác hoặc truy xuất từng dòng theo hợp đồng.
+The JSON above is just **one representation**. After shipping, `status` may become `shipped`; the order's URI remains `/v1/orders/ord_8f32`. Line items can be embedded in the order to reduce the number of calls; only publish `/items/{itemId}` URIs if there is a contractual need to manipulate or retrieve individual lines.
 
-### Tạo mới và lấy lại bằng danh tính
+### Creating and retrieving by identity
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -168,40 +168,40 @@ Content-Type: application/json
 }
 ~~~
 
-Máy chủ cấp `orderId`, phản hồi `201 Created` và chỉ ra URI tài nguyên mới trong `Location`. Sau đó, hệ thống kho có thể `GET /v1/orders/ord_8f32`; hệ thống giao vận gắn cùng `orderId` vào vận đơn. Các hệ thống cùng tham chiếu một đối tượng mà không phải suy đoán từ số thứ tự hoặc thông tin khách hàng.
+The server assigns `orderId`, responds with `201 Created`, and indicates the new resource URI in `Location`. Afterward, the warehouse system can `GET /v1/orders/ord_8f32`; the shipping system attaches the same `orderId` to the shipment. The systems reference the same object without guessing from sequence numbers or customer details.
 
-Đối với tích hợp có cơ chế gửi lại khi mất kết nối, cần xác định riêng **quy tắc chống tạo trùng**: khóa yêu cầu (idempotency key), mã yêu cầu từ hệ thống nguồn hoặc quy tắc phát hiện trùng theo nghiệp vụ. Khóa chống gửi trùng giúp nhận diện *một lần tạo*; nó không nhất thiết là ID lâu dài của đơn hàng. Đừng mặc định hai lần `POST` giống nhau sẽ tạo cùng một tài nguyên nếu hợp đồng chưa quy định.
+For integrations with retry mechanisms on connection loss, **deduplication rules** must be defined separately: an idempotency key, a request ID from the source system, or business-level duplicate detection rules. An idempotency key identifies *a single creation attempt*; it is not necessarily the durable ID of the order. Do not assume two identical `POST` requests will create the same resource unless the contract specifies it.
 
-## 4. Thiết kế URI bộc lộ ý nghĩa tài nguyên
+## 4. Designing URIs that express resource meaning
 
-Sau khi có mô hình và ID, đặt URI sao cho bên tích hợp đoán được đối tượng đang truy cập:
+Once the model and IDs are established, design URIs so integrators can predict the object being accessed:
 
-| Nguyên tắc | Ví dụ phù hợp | Cách dễ gây vấn đề |
+| Principle | Appropriate example | Problematic approach |
 | --- | --- | --- |
-| Dùng danh từ cho tài nguyên, thường là dạng số nhiều | `/orders`, `/orders/{orderId}` | `/getOrder`, `/createNewOrder` |
-| Dùng path cho danh tính và phân cấp thật sự | `/orders/{orderId}/items/{itemId}` | `/orderItem?id=itm_02` khi ID chỉ duy nhất theo đơn nhưng thiếu `orderId` |
-| Dùng query cho lọc, sắp xếp, phân trang | `/orders?status=confirmed&limit=20` | `/orders/confirmed/page/1` nếu `confirmed` chỉ là trạng thái lọc |
-| Ưu tiên tên ổn định theo nghiệp vụ | `/shipments/{shipmentId}` | `/tbl_delivery_records/{primaryKey}` |
-| Tránh nhét trạng thái biến động vào URI định danh | `/orders/{orderId}` với `status` trong JSON | `/orders/confirmed/{orderId}` |
-| Giữ cách viết và quy ước nhất quán | `/order-items` nếu cần tập tài nguyên cấp cao nhất | Trộn `/orderItems`, `/Order_Item`, `/orders-items` |
+| Use nouns for resources, typically plural | `/orders`, `/orders/{orderId}` | `/getOrder`, `/createNewOrder` |
+| Use path for identity and true hierarchy | `/orders/{orderId}/items/{itemId}` | `/orderItem?id=itm_02` when ID is only unique per order but `orderId` is missing |
+| Use query for filtering, sorting, pagination | `/orders?status=confirmed&limit=20` | `/orders/confirmed/page/1` if `confirmed` is only a filter status |
+| Prefer business-stable names | `/shipments/{shipmentId}` | `/tbl_delivery_records/{primaryKey}` |
+| Avoid embedding volatile state in identifying URIs | `/orders/{orderId}` with `status` in JSON | `/orders/confirmed/{orderId}` |
+| Keep casing and conventions consistent | `/order-items` if a top-level collection is needed | Mixing `/orderItems`, `/Order_Item`, `/orders-items` |
 
-Các quy ước số nhiều, chữ thường và dấu gạch nối giúp API dễ đọc nhưng không phải quy định của giao thức HTTP. Điều quan trọng hơn là **tính nhất quán trong hợp đồng đã công bố**. Thành phần `/v1` trong các ví dụ là một cách quản lý phiên bản; API cũng có thể dùng cách phiên bản hóa khác. Chọn một chiến lược nhất quán để tránh đổi URI ngoài dự kiến khi mở rộng hợp đồng.
+Plural, lowercase, and hyphen conventions make APIs readable but are not HTTP protocol requirements. What matters more is **consistency within the published contract**. The `/v1` segment in the examples is one way to manage versions; an API may also use another versioning approach. Choose a consistent strategy to avoid unexpected URI changes when expanding the contract.
 
-Không nên lồng URI quá sâu chỉ để phản ánh toàn bộ sơ đồ tổ chức. Chẳng hạn:
+Do not nest URIs too deeply merely to mirror an entire organizational chart. For example:
 
 ~~~text
 /companies/{companyId}/regions/{regionId}/warehouses/{warehouseId}/orders/{orderId}/shipments/{shipmentId}
 ~~~
 
-Nếu vận đơn được xác định bằng `shipmentId` và có thể chuyển kho, địa chỉ `/shipments/{shipmentId}` là lựa chọn bền hơn. Thông tin kho, vùng và công ty được trả về dưới dạng thuộc tính hoặc liên kết có kiểm soát quyền. Ngược lại, cấu trúc cha-con vẫn hữu ích khi định danh con thực sự phụ thuộc cha, như `/orders/{orderId}/items/{itemId}`.
+If a shipment is identified by `shipmentId` and can switch warehouses, `/shipments/{shipmentId}` is a more durable address. Warehouse, region, and company details are returned as attributes or permission-checked links. Conversely, parent-child structure remains useful when the child identifier genuinely depends on the parent, such as `/orders/{orderId}/items/{itemId}`.
 
-Với quan hệ nhiều-nhiều hoặc dữ liệu xem theo nhiều góc độ, phân biệt **URI chuẩn của tài nguyên** với **đường dẫn thuận tiện để duyệt**. Có thể hỗ trợ `GET /customers/cus_42/orders` để liệt kê đơn của khách, song từng đơn vẫn trả về `links.self` là `/orders/{orderId}`. Cách này tránh tạo ra nhiều danh tính mơ hồ cho cùng một đối tượng.
+For many-to-many relationships or data viewed from multiple angles, distinguish a **resource's canonical URI** from a **convenience browsing path**. You can support `GET /customers/cus_42/orders` to list a customer's orders, while each order still returns `links.self` as `/orders/{orderId}`. This avoids creating multiple ambiguous identities for the same object.
 
-## 5. Khi hành vi nghiệp vụ có thể thành tài nguyên
+## 5. When business behavior can become a resource
 
-Một lỗi thường gặp là coi mọi thao tác là endpoint động từ (`/cancelOrder`, `/approveOrder`). Trước khi quyết định, hỏi: hành vi có tạo ra **kết quả cần theo dõi riêng** không?
+A common mistake is treating every operation as a verb endpoint (`/cancelOrder`, `/approveOrder`). Before deciding, ask: does the behavior produce a **result that needs to be tracked separately**?
 
-**Trường hợp A — cập nhật trạng thái của chính tài nguyên.** Nếu hợp đồng cho phép thay đổi thuộc tính và máy chủ kiểm tra chuyển trạng thái hợp lệ, có thể dùng:
+**Case A — updating the state of the resource itself.** If the contract allows modifying attributes and the server validates legal state transitions, you can use:
 
 ~~~http
 PATCH /v1/orders/ord_8f32 HTTP/1.1
@@ -210,9 +210,9 @@ Content-Type: application/merge-patch+json
 { "status": "confirmed" }
 ~~~
 
-Máy chủ vẫn phải xác thực quyền, quy tắc chuyển `draft → confirmed`, tính hợp lệ của mặt hàng và các điều kiện khác. Việc có trường `status` trong JSON **không** có nghĩa bên gọi được tự do gán mọi giá trị.
+The server must still validate permissions, the `draft → confirmed` transition rule, line item validity, and other conditions. Having a `status` field in JSON does **not** mean the caller can freely assign any value.
 
-**Trường hợp B — yêu cầu nghiệp vụ có vòng đời riêng.** Nếu hủy đơn cần lý do, người phê duyệt và xử lý bất đồng bộ, có thể mô hình hóa yêu cầu hủy thành tài nguyên:
+**Case B — business request with its own lifecycle.** If cancelling an order requires a reason, an approver, and asynchronous processing, the cancellation request can be modeled as a resource:
 
 ~~~http
 POST /v1/orders/ord_8f32/cancellations HTTP/1.1
@@ -233,51 +233,51 @@ Content-Type: application/json
 }
 ~~~
 
-Ở ví dụ này, `cancellation` có ID và trạng thái `pending`, sau đó có thể là `approved` hoặc `rejected`. Phản hồi `202 Accepted` nghĩa là máy chủ đã chấp nhận **yêu cầu xử lý**, chưa khẳng định đơn đã được hủy. Khi dùng mô hình này, hợp đồng cần chỉ rõ cách đọc kết quả, trường hợp yêu cầu trùng và tác động đến đơn hàng. Không nên tạo tài nguyên "yêu cầu" chỉ để thay tên một hàm khi bên gọi không có nhu cầu theo dõi nó.
+In this example, `cancellation` has an ID and a `pending` status, which may later become `approved` or `rejected`. A `202 Accepted` response means the server has accepted the **processing request**, not yet confirming the order is cancelled. When using this model, the contract must specify how to read results, handle duplicate requests, and what effect it has on the order. Do not create a "request" resource just to rename a function when callers have no need to track it.
 
-## 6. Danh tính gắn với phân quyền, lỗi và khả năng tương thích
+## 6. Identity tied to authorization, errors, and compatibility
 
-**Danh tính là điều kiện để tham chiếu; quyền truy cập là điều kiện để thao tác.** Khi nhận `GET /v1/orders/ord_8f32`, máy chủ cần xác định người gọi có quyền xem *chính* đơn này trong tổ chức hoặc tenant phù hợp không. Một ID hợp lệ không trao quyền. Quy tắc này đặc biệt quan trọng ở API nhiều khách hàng doanh nghiệp, nơi hai tenant có thể cùng sử dụng dịch vụ.
+**Identity is the prerequisite for referencing; access permission is the prerequisite for operating.** Upon receiving `GET /v1/orders/ord_8f32`, the server must determine whether the caller is authorized to view *that specific* order within the appropriate organization or tenant. A valid ID does not grant permission. This rule is especially important in multi-tenant enterprise APIs where two tenants may share the service.
 
-Một số nguyên tắc trực tiếp ảnh hưởng đến hợp đồng:
+Several principles directly affect the contract:
 
-- Không tin `tenantId`, `customerId` hay `orderId` do client đưa vào để tự suy ra quyền; luôn kiểm tra dựa trên danh tính người gọi và quan hệ được cấp phép.
-- Tránh dùng email, số giấy tờ, token hoặc dữ liệu bí mật trong path/query; URI thường xuất hiện trong log, công cụ giám sát và lịch sử yêu cầu.
-- Quy định phản hồi khi tài nguyên không tồn tại hoặc không được phép truy cập. `404 Not Found` có thể được dùng để tránh tiết lộ sự tồn tại của đối tượng; `403 Forbidden` phù hợp khi chính sách cho phép báo rõ việc thiếu quyền.
-- `400 Bad Request` thường dành cho yêu cầu sai cú pháp; `404` cho tài nguyên không tìm thấy; `409 Conflict` cho xung đột trạng thái hoặc quy tắc tạo trùng; `422 Unprocessable Content` có thể dùng khi dữ liệu hợp cú pháp nhưng không đạt quy tắc nghiệp vụ. Cần công bố cách dùng nhất quán và mã lỗi máy đọc được.
-- Đổi tên trường JSON, thêm trường tùy chọn hay thêm bộ lọc có thể là thay đổi tương thích; đổi ý nghĩa `id`, đổi định dạng URI chuẩn hoặc tái sử dụng ID có thể phá vỡ các tham chiếu và hệ thống tích hợp cũ.
+- Do not trust `tenantId`, `customerId`, or `orderId` supplied by the client to infer permissions; always check based on caller identity and granted relationships.
+- Avoid putting emails, document numbers, tokens, or secrets in paths/queries; URIs frequently appear in logs, monitoring tools, and request history.
+- Specify responses when a resource does not exist or access is unauthorized. `404 Not Found` can be used to avoid disclosing an object's existence; `403 Forbidden` is appropriate when policy allows explicitly reporting missing permission.
+- `400 Bad Request` is typically for syntactically invalid requests; `404` for resource not found; `409 Conflict` for state conflicts or duplicate-creation rules; `422 Unprocessable Content` can be used when data is syntactically valid but violates business rules. Publish consistent usage and machine-readable error codes.
+- Renaming JSON fields, adding optional fields, or adding filters can be compatible changes; changing the meaning of `id`, changing the canonical URI format, or reusing IDs can break references and existing integrations.
 
-Khi cần chuyển URI do tái thiết kế hệ thống, xác định chính sách tương thích và lộ trình di chuyển: thời hạn hỗ trợ đường dẫn cũ, liên kết URI chuẩn trong phản hồi, phương án ánh xạ ID và cách xử lý client đã lưu bookmark. Không nên yêu cầu các hệ thống bên ngoài tự đoán đường dẫn mới từ cấu trúc database mới.
+When URIs must be migrated due to system redesign, define a compatibility policy and migration roadmap: support window for old paths, canonical URI links in responses, ID mapping strategies, and handling for clients with saved bookmarks. Do not expect external systems to guess new paths from a new database structure.
 
-## 7. Quy trình áp dụng cho một bài toán mới
+## 7. Process for applying to a new problem
 
-Giả sử nghiệp vụ nói: *“Nhà cung cấp gửi yêu cầu nhập hàng; kho ghi nhận từng kiện; kế toán thanh toán cho từng đợt giao.”* Trước khi viết endpoint, có thể làm theo sáu bước:
+Suppose the business states: *"Suppliers send purchase requests; the warehouse records each package; accounting pays for each delivery."* Before writing endpoints, follow six steps:
 
-1. **Thu thập tình huống sử dụng.** Ai cần tạo, tra cứu, cập nhật và đối chiếu dữ liệu? Hệ thống nào là nguồn đáng tin cậy của từng thuộc tính?
-2. **Tách danh từ, hành vi và thuộc tính.** Ứng viên tài nguyên có thể là `purchaseOrder`, `package`, `delivery`, `payment`; `quantity` và `status` thường là thuộc tính; `approve` là hành vi.
-3. **Định nghĩa ID và vòng đời.** Yêu cầu nhập hàng có ID do hệ thống mua hàng cấp; kiện hàng có mã riêng hay chỉ có số thứ tự trong đợt giao? Một lần thanh toán có thể tồn tại độc lập với đơn không?
-4. **Chọn URI chuẩn và thể hiện quan hệ.** Quyết định `/purchase-orders/{id}`, `/deliveries/{id}`, `/payments/{id}` hoặc tài nguyên con khi ID bị giới hạn theo cha; quy định trường liên kết giữa chúng.
-5. **Thiết kế tương tác và lỗi.** Xác định cách tạo, đọc, cập nhật, liệt kê; phản hồi khi tài nguyên chưa tồn tại, trạng thái không cho phép hành động, dữ liệu bị gửi trùng hoặc phía gọi thiếu quyền.
-6. **Kiểm tra khả năng thay đổi.** Nếu đổi tên kho, đổi nhà cung cấp hoặc chuyển database, ID và URI đã công bố có còn đúng không? Nếu nhiều hệ thống cùng nhìn một tài nguyên, chúng có đồng ý về danh tính không?
+1. **Gather use cases.** Who needs to create, look up, update, and reconcile data? Which system is the authoritative source for each attribute?
+2. **Separate nouns, behaviors, and attributes.** Resource candidates may be `purchaseOrder`, `package`, `delivery`, `payment`; `quantity` and `status` are usually attributes; `approve` is a behavior.
+3. **Define IDs and lifecycles.** Purchase requests have IDs issued by the purchasing system; do packages have their own codes or only sequence numbers within a delivery? Can a payment exist independently of an order?
+4. **Choose canonical URIs and represent relationships.** Decide on `/purchase-orders/{id}`, `/deliveries/{id}`, `/payments/{id}`, or sub-resources when IDs are scoped to a parent; define linking fields between them.
+5. **Design interactions and errors.** Specify how to create, read, update, and list; responses when a resource does not exist yet, state disallows the action, data is duplicated, or the caller lacks permission.
+6. **Test for changeability.** If a warehouse is renamed, a supplier changes, or a database moves, do published IDs and URIs remain valid? If multiple systems view the same resource, do they agree on its identity?
 
-### Bảng kiểm trước khi chốt hợp đồng
+### Pre-contract sign-off checklist
 
-- [ ] Mỗi tài nguyên được mô tả bằng một khái niệm nghiệp vụ và có lý do cần truy cập riêng.
-- [ ] Đã xác định phạm vi duy nhất, bên cấp phát, tính bất biến và khả năng tái sử dụng của từng ID.
-- [ ] URI chuẩn của mỗi tài nguyên là rõ ràng; các đường dẫn truy vấn/quan hệ không gây nhập nhằng danh tính.
-- [ ] Trạng thái, thuộc tính và hành động đã được phân biệt với tài nguyên có vòng đời riêng.
-- [ ] Quan hệ cha-con dựa trên vòng đời và phạm vi ID, không chỉ dựa trên khóa ngoại.
-- [ ] Cách tạo mới, đọc lại, xử lý gửi trùng, lỗi nghiệp vụ và kiểm tra quyền đã được xác định.
-- [ ] Thay đổi dữ liệu hay kiến trúc nội bộ không buộc các bên tích hợp đổi danh tính đã lưu.
+- [ ] Each resource is described by a business concept and has a reason for dedicated access.
+- [ ] Uniqueness scope, issuer, immutability, and reusability of each ID are defined.
+- [ ] The canonical URI of each resource is clear; query/relationship paths do not cause identity ambiguity.
+- [ ] States, attributes, and actions are distinguished from resources with their own lifecycle.
+- [ ] Parent-child relationships are based on lifecycle and ID scope, not solely on foreign keys.
+- [ ] Creation, retrieval, duplicate handling, business errors, and permission checks are defined.
+- [ ] Internal data or architecture changes do not force integrators to change stored identities.
 
-## 8. Tự kiểm tra cách mô hình hóa
+## 8. Self-check on modeling
 
-**Tình huống 1.** Một khách hàng thay số điện thoại. Nếu API dùng `/customers/{phoneNumber}`, điều gì xảy ra với các hệ thống đã lưu địa chỉ cũ? Cách giải quyết là cấp `customerId` ổn định và giữ số điện thoại thành thuộc tính có thể sửa.
+**Scenario 1.** A customer changes their phone number. If the API uses `/customers/{phoneNumber}`, what happens to systems storing the old address? The solution is to issue a stable `customerId` and keep the phone number as an editable attribute.
 
-**Tình huống 2.** Một đơn hàng chuyển từ `confirmed` sang `shipped`. Có cần đổi `/orders/confirmed/{id}` thành `/orders/shipped/{id}` không? Không: trạng thái thay đổi, đối tượng vẫn giữ danh tính `/orders/{id}`. Các danh sách theo trạng thái nên dùng tham số lọc.
+**Scenario 2.** An order transitions from `confirmed` to `shipped`. Is it necessary to change `/orders/confirmed/{id}` to `/orders/shipped/{id}`? No: the state changes, while the object keeps its identity `/orders/{id}`. Lists by status should use filter parameters.
 
-**Tình huống 3.** Mỗi hệ thống nguồn dùng số đơn `12345` cho những đơn khác nhau. Có thể dùng thẳng `/orders/12345` không? Không, trừ khi hợp đồng bổ sung phạm vi duy nhất (ví dụ theo hệ thống nguồn) hoặc máy chủ cấp ID riêng. Cần phân biệt rõ ID công khai của API và mã ở hệ thống ngoài.
+**Scenario 3.** Each source system uses order number `12345` for different orders. Can `/orders/12345` be used directly? No, unless the contract adds a uniqueness scope (for example by source system) or the server issues its own IDs. Public API IDs and external system codes must be clearly distinguished.
 
-**Tình huống 4.** Yêu cầu hủy đơn có thể phải chờ duyệt hai ngày. Nên trả ngay “đã hủy” khi nhận yêu cầu không? Không. Một tài nguyên yêu cầu hủy có ID, trạng thái và URI tra cứu giúp phản ánh chính xác quá trình xử lý.
+**Scenario 4.** An order cancellation request may wait two days for approval. Should "cancelled" be returned immediately upon receiving the request? No. A cancellation request resource with an ID, status, and lookup URI accurately reflects the processing workflow.
 
-**Điểm cốt lõi:** mô hình hóa tài nguyên bắt đầu bằng việc xác định **đối tượng nào tồn tại, ai cần tham chiếu đến nó và điều gì làm nó vẫn là cùng một đối tượng qua thời gian**. Khi các quyết định về danh tính, vòng đời và quan hệ được làm rõ, URI, JSON, HTTP và cơ chế tương thích sẽ trở thành một hợp đồng tích hợp có thể tin cậy.
+**Key takeaway:** resource modeling begins by identifying **which objects exist, who needs to reference them, and what keeps them the same object over time**. When decisions about identity, lifecycle, and relationships are clarified, URIs, JSON, HTTP, and compatibility mechanisms become a trustworthy integration contract.

@@ -1,27 +1,27 @@
-# Nhiều yêu cầu nối tiếp, pipelining và giới hạn trong HTTP/1.1
+# Sequential Requests, Pipelining, and Limits in HTTP/1.1
 
-Một trang web có thể cần tải HTML, CSS, JavaScript, ảnh và gọi nhiều API. Khi browser gửi `GET /v1/products/42` rồi `GET /v1/products/43`, có ít nhất ba câu hỏi khác nhau:
+A web page may need to load HTML, CSS, JavaScript, images, and call several APIs. When a browser sends `GET /v1/products/42` and then `GET /v1/products/43`, there are at least three distinct questions:
 
-- **Có phải mở kết nối TCP mới cho từng request không?** Không nhất thiết. HTTP/1.1 hỗ trợ **persistent connection**, cho phép tái sử dụng kết nối.
-- **Có thể gửi request thứ hai trước khi nhận response thứ nhất không?** Có một cơ chế tên **HTTP/1.1 pipelining**, nhưng nó có giới hạn quan trọng.
-- **Có thể nhận response thứ hai hoàn tất trước response thứ nhất trên cùng kết nối HTTP/1.1 không?** **Không** đối với pipelining chuẩn: các response tương ứng phải được gửi **đúng thứ tự request**. Đây là điểm khác biệt với multiplexing của HTTP/2 và HTTP/3.
+- **Must a new TCP connection be opened for each request?** Not necessarily. HTTP/1.1 supports **persistent connections**, allowing connection reuse.
+- **Can the second request be sent before receiving the first response?** There is a mechanism called **HTTP/1.1 pipelining**, though it has important limitations.
+- **Can the second response finish before the first response on the same HTTP/1.1 connection?** **No** in standard pipelining: corresponding responses must be sent **in the exact order of requests**. This distinguishes it from multiplexing in HTTP/2 and HTTP/3.
 
-Bài học này thuộc chương **Kết nối và phiên bản** của module **HTTP request–response fundamentals**. Chúng ta sẽ phân biệt **sequential reuse**, **pipelining**, **nhiều kết nối HTTP/1.1 song song** và **multiplexing**, rồi liên hệ với URL, method, status code, header, body, cache, redirect, timeout, proxy và retry. Trọng tâm không phải “pipelining càng nhiều càng tốt” mà là **hiểu đúng những gì HTTP/1.1 cho phép, những gì một thư viện thực sự làm và các giới hạn về thứ tự phản hồi**.
+This lesson belongs to the **Connections and Versions** chapter of the **HTTP request–response fundamentals** module. We will distinguish **sequential reuse**, **pipelining**, **multiple parallel HTTP/1.1 connections**, and **multiplexing**, and relate them to URLs, methods, status codes, headers, bodies, caching, redirects, timeouts, proxies, and retries. The focus is not "pipeline as much as possible", but **understanding accurately what HTTP/1.1 allows, what libraries actually do, and response-ordering constraints**.
 
-## 1. Bốn mô hình gửi nhiều request: đừng nhầm tên
+## 1. Four Multi-Request Models: Do Not Mix Up the Names
 
-| Mô hình | Kết nối | Cách gửi request | Cách nhận response | Điểm cần nhớ |
+| Model | Connections | How Requests Are Sent | How Responses Are Received | Key Takeaway |
 | --- | --- | --- | --- | --- |
-| **Mỗi request một connection** | TCP connection mới cho từng request | Thường tuần tự hoặc nhiều connection đồng thời | Theo từng kết nối | Tốn chi phí thiết lập TCP/TLS nhiều lần |
-| **HTTP/1.1 sequential reuse** | Tái sử dụng một connection | Đợi response 1 **hoàn chỉnh**, rồi gửi request 2 | Response 1 rồi response 2 | **Persistent connection** không có nghĩa đồng thời |
-| **HTTP/1.1 pipelining** | Một connection | Gửi request 2 khi chưa nhận final response 1 | **Bắt buộc theo thứ tự request** | Có thể giảm lượt chờ gửi request nhưng vẫn có HOL |
-| **HTTP/2/3 multiplexing** | Một connection với nhiều streams | Các request trên streams độc lập ở tầng HTTP | Có thể xen kẽ/hoàn tất khác thứ tự | Không phải tính năng của HTTP/1.1 |
+| **One connection per request** | New TCP connection for each request | Usually sequential or multiple concurrent connections | Per connection | Pays TCP/TLS setup cost repeatedly |
+| **HTTP/1.1 sequential reuse** | Reuses one connection | Wait for **complete** response 1, then send request 2 | Response 1 then response 2 | **Persistent connection** does not mean concurrent |
+| **HTTP/1.1 pipelining** | One connection | Send request 2 before final response 1 arrives | **Strictly in request order** | Can cut request-send wait, yet still suffers HOL |
+| **HTTP/2/3 multiplexing** | One connection with multiple streams | Requests on independent HTTP-layer streams | Can interleave/finish out of order | Not an HTTP/1.1 feature |
 
-Một cách thứ năm thường gặp trong browser là **nhiều HTTP/1.1 connections song song** tới cùng origin/điểm vào. Đó không phải pipelining: mỗi connection có luồng response riêng và các response từ **những kết nối khác nhau** có thể hoàn thành bất kỳ thứ tự nào.
+A fifth common approach in browsers is **multiple parallel HTTP/1.1 connections** to the same origin/entry point. That is not pipelining: each connection has its own response flow, and responses from **different connections** can finish in any order.
 
-### 1.1. Một request logic khác một socket
+### 1.1. One Logical Request Differs from One Socket
 
-Giả sử client gọi ba endpoint:
+Suppose a client calls three endpoints:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -41,15 +41,15 @@ Host: api.example.test
 
 ```
 
-Đây là **ba HTTP requests**, bất kể chúng đi qua một, hai hay ba TCP connections. Mỗi request có method, target, request headers và có thể có body riêng; mỗi request tương ứng với một final response hoặc lỗi truyền tải riêng.
+These are **three HTTP requests**, regardless of whether they travel over one, two, or three TCP connections. Each request has its own method, target, request headers, and optional body; each corresponds to its own final response or transport error.
 
-**Không suy số kết nối từ số URL được gọi.** Điều đó phụ thuộc HTTP version, client stack, connection pool, proxy, TLS, timeout và tình trạng kết nối.
+**Do not infer connection count from the number of URLs called.** That depends on HTTP version, client stack, connection pool, proxies, TLS, timeouts, and connection health.
 
-## 2. HTTP/1.1 mặc định duy trì kết nối
+## 2. HTTP/1.1 Maintains Connections by Default
 
-Trước khi nghiên cứu pipelining, cần hiểu nền tảng **persistent connection**.
+Before studying pipelining, you need to understand the **persistent connection** foundation.
 
-Trong kiểu trao đổi HTTP/1.0 truyền thống, server thường đóng connection sau response; một số triển khai có mở rộng keep-alive. Với HTTP/1.1, một connection có thể tiếp tục phục vụ nhiều lượt request–response khi thông điệp đủ khả năng phân định và hai phía không yêu cầu đóng.
+In traditional HTTP/1.0 exchanges, servers usually close connections after each response; some implementations add keep-alive extensions. With HTTP/1.1, a connection can continue serving multiple request–response exchanges when messages are properly delimited and neither side requests closure.
 
 ```mermaid
 sequenceDiagram
@@ -57,18 +57,18 @@ sequenceDiagram
     participant C as HTTP/1.1 Client
     participant S as HTTP/1.1 Server
 
-    Note over C,S: TCP/TLS connection A đã được thiết lập
+    Note over C,S: TCP/TLS connection A is established
     C->>S: GET /v1/products/42
-    S-->>C: 200 OK + body của 42 hoàn chỉnh
-    Note over C,S: Connection A còn mở, ở trạng thái idle
+    S-->>C: 200 OK + complete body of 42
+    Note over C,S: Connection A remains open, idle
     C->>S: GET /v1/products/43
-    S-->>C: 200 OK + body của 43 hoàn chỉnh
-    Note over C,S: Connection A có thể dùng tiếp hoặc đóng
+    S-->>C: 200 OK + complete body of 43
+    Note over C,S: Connection A may be reused further or closed
 ```
 
-Ở đây client **không gửi** request thứ hai trước khi nhận đủ response thứ nhất. Đây là **sequential reuse**.
+Here the client **does not send** the second request before receiving the complete first response. This is **sequential reuse**.
 
-### 2.1. Không cần Connection: keep-alive cho mọi request
+### 2.1. No Need for Connection: keep-alive on Every Request
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -77,9 +77,9 @@ Accept: application/json
 
 ```
 
-Dù request không có `Connection: keep-alive`, connection vẫn có thể được giữ mở theo mặc định của HTTP/1.1.
+Even though the request omits `Connection: keep-alive`, the connection can stay open under HTTP/1.1 defaults.
 
-`Connection: close` là tín hiệu kết thúc tái sử dụng trên **chặng hiện tại**:
+`Connection: close` signals ending reuse on the **current hop**:
 
 ```http
 HTTP/1.1 200 OK
@@ -90,28 +90,28 @@ Connection: close
 {"ok":true}
 ```
 
-Response với body ASCII 11 byte ở ví dụ trên có thể **hoàn chỉnh và thành công**, nhưng connection sẽ không được dùng cho request sau. Việc socket bị đóng sau response không biến `200 OK` thành lỗi.
+The response with the 11-byte ASCII body above can be **complete and successful**, yet the connection will not be used for the next request. Closing the socket after the response does not turn `200 OK` into an error.
 
-### 2.2. Tái sử dụng socket không đồng nghĩa cache
+### 2.2. Reusing a Socket Does Not Mean Caching
 
-Nếu trình duyệt có bản `GET /v1/products/42` còn fresh trong HTTP cache, lần đọc tiếp theo **có thể không gửi request mới ra mạng**. Trái lại, nếu gửi `GET /v1/products/43` trên TCP connection cũ, đó vẫn là **một request mới**; server có thể cần xử lý nghiệp vụ, đọc Redis hoặc database.
+If a browser holds a fresh copy of `GET /v1/products/42` in its HTTP cache, the next read **may send no new request over the network**. Conversely, sending `GET /v1/products/43` on an old TCP connection is still **a new request**; the server may have to run business logic and read Redis or a database.
 
-| Hiện tượng | Có request HTTP mới đi mạng? | Có thể dùng connection cũ? |
+| Phenomenon | New HTTP request over network? | Can use existing connection? |
 | --- | --- | --- |
-| Browser cache HIT | Có thể không | Không cần connection cho lượt HIT đó |
-| GET mới trên keep-alive | Có | Có |
-| CDN cache MISS | Có request tới origin | Có thể dùng upstream pool |
-| Conditional GET với `If-None-Match` | Có | Có thể dùng connection cũ hoặc mới |
-| Mở URL sau redirect | Có request mới | Tùy đích redirect và connection policy |
+| Browser cache HIT | May not | No connection needed for that HIT |
+| New GET over keep-alive | Yes | Yes |
+| CDN cache MISS | Request goes to origin | Can use upstream pool |
+| Conditional GET with `If-None-Match` | Yes | Can use old or new connection |
+| Opening URL after redirect | New request | Depends on redirect target and connection policy |
 
-## 3. Pipelining là gì: gửi tiếp trước khi nhận phản hồi trước
+## 3. What Is Pipelining: Sending Next Before Receiving Previous
 
-**HTTP/1.1 pipelining** cho phép client gửi nhiều HTTP requests liên tiếp trên cùng một persistent connection **mà không phải đợi final response của request trước**.
+**HTTP/1.1 pipelining** allows a client to send multiple HTTP requests back-to-back on the same persistent connection **without waiting for the previous request's final response**.
 
-Ví dụ client gửi hai request `GET` trên cùng TCP connection:
+Example of a client sending two `GET` requests over the same TCP connection:
 
 ```text
-Bytes client -> server trên một HTTP/1.1 connection:
+Client -> server bytes on one HTTP/1.1 connection:
 
 GET /slow HTTP/1.1\r\n
 Host: api.example.test\r\n
@@ -120,10 +120,10 @@ GET /fast HTTP/1.1\r\n
 Host: api.example.test\r\n
 \r\n
 
-Client đã gửi cả hai request trước khi nhận response của /slow.
+The client sent both requests before receiving /slow's response.
 ```
 
-`\r\n` ở đây ký hiệu **CRLF** dùng để ngăn cách start line và header fields ở HTTP/1.1. Mỗi request có header section riêng, ngăn cách với request kế tiếp bằng một dòng trống. Đây là minh họa luồng byte, không phải hai đối tượng TCP khác nhau.
+`\r\n` here denotes **CRLF** separating the start line and header fields in HTTP/1.1. Each request has its own header section, separated from the next request by an empty line. This illustrates a byte stream, not two separate TCP objects.
 
 ```mermaid
 sequenceDiagram
@@ -131,30 +131,30 @@ sequenceDiagram
     participant C as HTTP/1.1 Client
     participant S as HTTP/1.1 Server
 
-    Note over C,S: Một TCP connection
+    Note over C,S: One TCP connection
     C->>S: GET /slow HTTP/1.1
     C->>S: GET /fast HTTP/1.1
-    Note over S: Hai request đã tới trước final response đầu
-    S-->>C: Final response cho /slow
-    S-->>C: Final response cho /fast
+    Note over S: Both requests arrived before first final response
+    S-->>C: Final response for /slow
+    S-->>C: Final response for /fast
 ```
 
-Đối chiếu với sequential reuse:
+Compare with sequential reuse:
 
-- **Sequential reuse:** gửi request 2 **sau** final response 1 đã hoàn chỉnh.
-- **Pipelining:** gửi request 2 **trước** khi nhận final response 1.
-- **Cả hai:** có thể dùng **một HTTP/1.1 connection**.
-- **Chỉ pipelining:** tồn tại nhiều request đang chờ response trên cùng connection.
+- **Sequential reuse:** send request 2 **after** final response 1 completes.
+- **Pipelining:** send request 2 **before** receiving final response 1.
+- **Both:** can use **one HTTP/1.1 connection**.
+- **Only pipelining:** multiple requests are simultaneously awaiting responses on the same connection.
 
-### 3.1. Pipelining không phải đồng thời truyền hai response
+### 3.1. Pipelining Is Not Concurrent Response Transmission
 
-Trong HTTP/1.1, trên một connection, các response tương ứng với pipelined requests **phải được gửi đúng thứ tự request đã nhận**. Server không thể tự ý gửi final response của request thứ hai trước response thứ nhất vì nó đã hoàn thành nghiệp vụ nhanh hơn.
+In HTTP/1.1, on a single connection, responses corresponding to pipelined requests **must be sent in the exact order requests were received**. The server cannot arbitrarily send the second request's final response before the first just because business processing finished faster.
 
-Đây là ràng buộc **message ordering**, không phải quy tắc rằng server nhất thiết chỉ được xử lý một request tại một thời điểm.
+This is a **message ordering** constraint, not a rule that the server can only process one request at a time.
 
-### 3.2. Server có thể xử lý sớm nhưng vẫn phải trả đúng thứ tự
+### 3.2. Server Can Process Early Yet Must Still Return in Order
 
-Một server có thể, trong những điều kiện protocol và triển khai phù hợp, xử lý các request an toàn đồng thời. Ví dụ `GET /fast` có thể được tính toán xong trước `GET /slow`. Tuy vậy:
+A server can, under applicable protocol and implementation conditions, process safe requests concurrently. For instance, `GET /fast` may finish computing before `GET /slow`. However:
 
 ```mermaid
 sequenceDiagram
@@ -165,62 +165,62 @@ sequenceDiagram
 
     C->>S: GET /slow
     C->>S: GET /fast (pipelined)
-    S->>A: Xử lý /slow
-    S->>B: Xử lý /fast
-    B-->>S: /fast đã sẵn sàng trước
-    A-->>S: /slow sẵn sàng sau
+    S->>A: Handle /slow
+    S->>B: Handle /fast
+    B-->>S: /fast ready first
+    A-->>S: /slow ready later
     S-->>C: Response /slow
     S-->>C: Response /fast
 ```
 
-Sơ đồ giả định runtime có khả năng lập lịch hai handler theo kiểu song song. Một số server chọn xử lý tuần tự thay vì song song. **Không suy rằng pipelining tự buộc server chạy song song**: nó cho phép client gửi sớm, còn runtime có thể xử lý và buffer theo cách riêng.
+This diagram assumes the runtime can schedule both handlers in parallel. Some servers choose to process sequentially rather than in parallel. **Do not assume pipelining forces servers to run in parallel**: it lets clients send early, while the runtime may process and buffer in its own way.
 
-## 4. Thứ tự request–response và cách ghép cặp
+## 4. Request–Response Ordering and Pairing
 
-Ở HTTP/1.1 pipelining, client dựa trên **thứ tự** để ghép final responses với requests đang chờ trên connection.
+In HTTP/1.1 pipelining, the client relies on **order** to pair final responses with pending requests on the connection.
 
-| Thứ tự nhận request | Request | Final response bắt buộc ở vị trí |
+| Request Receipt Order | Request | Final Response Required at Position |
 | --- | --- | --- |
 | 1 | `GET /slow` | 1 |
 | 2 | `GET /fast` | 2 |
 | 3 | `HEAD /metadata` | 3 |
 | 4 | `GET /other` | 4 |
 
-Giả sử request 1 trả `404`, request 2 trả `200`: **status code khác nhau không cho phép đảo thứ tự**. Tương tự, response 1 có body lớn trong khi response 2 không body cũng **không cho phép** gửi final response 2 lên trước.
+Suppose request 1 returns `404` and request 2 returns `200`: **different status codes do not permit reordering**. Likewise, response 1 having a large body while response 2 has no body also **does not permit** sending final response 2 ahead.
 
-### 4.1. Một response có thể gồm informational 1xx và final response
+### 4.1. A Response Can Include Informational 1xx and Final Response
 
-`100 Continue` hoặc `103 Early Hints` là những **informational responses** ở mức HTTP, không phải final response cho một request. Khi đọc một pipeline, cần phân biệt chúng với response cuối cùng.
+`100 Continue` or `103 Early Hints` are **informational responses** at the HTTP level, not the final response for a request. When reading a pipeline, distinguish them from final responses.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Request A (ví dụ có Expect: 100-continue) -- nhận 100 Continue nếu áp dụng
-Request A -- nhận final response 201 Created
-Request B -- nhận final response 200 OK
+Request A (e.g. with Expect: 100-continue) -- receives 100 Continue if applicable
+Request A -- receives final response 201 Created
+Request B -- receives final response 200 OK
 ```
 
-Không đếm `100 Continue` như “response cuối của request A” rồi gán `201 Created` nhầm sang request B. Quy tắc pipeline và parser phải tính đến các phản hồi trung gian đúng ngữ nghĩa.
+Do not count `100 Continue` as "the final response of request A" and mistakenly pair `201 Created` with request B. Pipeline rules and parsers must account for intermediate responses semantically.
 
-### 4.2. Không dùng connection để xác định user hoặc tài nguyên
+### 4.2. Do Not Use a Connection to Identify Users or Resources
 
-Một upstream HTTP/1.1 connection của gateway tới origin có thể chuyển request thuộc nhiều tài khoản khác nhau. Vì vậy:
+A gateway's upstream HTTP/1.1 connection to an origin can carry requests belonging to many different accounts. Therefore:
 
-- Identity phải được xác thực **trên từng request** qua credential/context tin cậy.
-- URL/path và method nằm trong **từng thông điệp** chứ không gắn cố định với connection.
-- Không lấy số thứ tự response hay remote IP/port làm định danh nghiệp vụ.
+- Identity must be authenticated **per request** via trusted credentials/context.
+- URL/path and method reside in **each message**, not bound permanently to a connection.
+- Do not use response sequence numbers or remote IP/port as business identifiers.
 
-## 5. Head-of-line blocking của HTTP/1.1 pipelining
+## 5. Head-of-Line Blocking in HTTP/1.1 Pipelining
 
-**Head-of-line blocking (HOL)** là vấn đề trung tâm khi dùng pipelining: request hoặc response ở đầu hàng làm **cản phản hồi phía sau** dù phần xử lý phía sau có thể sẵn sàng trước.
+**Head-of-line blocking (HOL)** is the central problem of pipelining: a request or response at the head of the queue **stalls subsequent responses** even when later processing may already be ready.
 
-### 5.1. Một ví dụ thời gian đơn giản
+### 5.1. A Simple Timing Example
 
-Giả sử **chỉ minh họa**:
+Assume **for illustration only**:
 
-- `GET /slow` mất 800 ms để server chuẩn bị final response.
-- `GET /fast` chỉ mất 20 ms để chuẩn bị.
-- Client pipeline `/slow` trước `/fast` trên **cùng một HTTP/1.1 connection**.
+- `GET /slow` takes 800 ms for the server to prepare its final response.
+- `GET /fast` takes only 20 ms to prepare.
+- The client pipelines `/slow` ahead of `/fast` on **the same HTTP/1.1 connection**.
 
 ```mermaid
 sequenceDiagram
@@ -230,38 +230,38 @@ sequenceDiagram
     participant B as Handler /fast
     C->>S: GET /slow
     C->>S: GET /fast (pipeline)
-    S->>A: Xử lý /slow (~800 ms)
-    S->>B: Xử lý /fast (~20 ms)
-    B-->>S: /fast sẵn sàng sớm
-    Note over S: Phải chờ final response của /slow được gửi trước
-    A-->>S: /slow sẵn sàng
+    S->>A: Process /slow (~800 ms)
+    S->>B: Process /fast (~20 ms)
+    B-->>S: /fast ready early
+    Note over S: Must wait for /slow final response to be sent first
+    A-->>S: /slow ready
     S-->>C: Final response /slow
     S-->>C: Final response /fast
 ```
 
-Đây là timeline giả định **không phải benchmark**, bỏ qua nhiều độ trễ truyền tải và cách server thực thi. Điểm cần thấy là final response của `/fast` **không thể vượt** final response của `/slow` trên cùng connection, dù `/fast` xử lý xong sớm.
+This is a hypothetical timeline, **not a benchmark**, omitting many transmission delays and server execution details. The point to notice is that `/fast`'s final response **cannot overtake** `/slow`'s final response on the same connection, even though `/fast` finished processing early.
 
-Nếu mục tiêu là giảm thời gian hoàn tất request nhanh, pipelining **không giải quyết tận gốc** HOL.
+If the goal is reducing completion time for fast requests, pipelining **does not fundamentally solve** HOL.
 
-### 5.2. Vì sao HTTP/1.1 không thể “trộn” response tùy ý?
+### 5.2. Why Can't HTTP/1.1 Freely "Mix" Responses?
 
-HTTP/1.1 có thông điệp với start line, headers, body và quy tắc framing. Không có **stream identifier** độc lập như HTTP/2/HTTP/3 để client biết rằng một chunk body ở giữa dòng TCP thuộc response số 2 trong khi response số 1 chưa kết thúc.
+HTTP/1.1 messages have a start line, headers, body, and framing rules. There is no independent **stream identifier** like in HTTP/2/HTTP/3 to tell the client that a body chunk in the middle of a TCP stream belongs to response 2 while response 1 has not finished.
 
-Do đó, server **không được xen lẫn** body của hai final responses trên cùng HTTP/1.1 connection. Nếu một response lớn đang được truyền, phản hồi phía sau còn phải chờ đến khi response trước hoàn thành trên wire theo quy tắc.
+Consequently, the server **must not interleave** the bodies of two final responses on the same HTTP/1.1 connection. If a large response is transmitting, later responses must also wait until the preceding response completes on the wire per rules.
 
-### 5.3. Ba loại chờ khác nhau
+### 5.3. Three Different Kinds of Waiting
 
-| Vị trí chờ | Nguyên nhân | Pipelining có giúp? |
+| Where Waiting Occurs | Cause | Does Pipelining Help? |
 | --- | --- | --- |
-| **Client đợi trước khi được gửi request 2** | Sequential reuse đòi response 1 xong mới gửi tiếp | **Có thể** bỏ bớt thời gian chờ trước khi gửi request 2 |
-| **Response 2 chờ response 1** | HTTP/1.1 yêu cầu response đúng thứ tự | **Không**; chính là HOL của pipeline |
-| **Server chờ database/downstream** | Business logic, I/O hoặc queue chậm | Pipelining **không tự sửa** query, lock, connection pool hay dependency |
+| **Client waits before sending request 2** | Sequential reuse requires response 1 to finish before sending next | **May** eliminate wait time before sending request 2 |
+| **Response 2 waits for response 1** | HTTP/1.1 requires responses in order | **No**; this is pipeline HOL |
+| **Server waits for database/downstream** | Business logic, I/O, or slow queue | Pipelining **cannot fix** queries, locks, connection pools, or dependencies |
 
-**Kết luận:** pipelining có thể giảm thời gian chờ request trên đường mạng nhưng không cung cấp phép màu về xử lý hay thứ tự response.
+**Conclusion:** pipelining can reduce request transmission wait over the network, but offers no magic for processing or response ordering.
 
-## 6. So sánh với nhiều HTTP/1.1 connections song song
+## 6. Comparison with Multiple Parallel HTTP/1.1 Connections
 
-Một cách tăng concurrency trong HTTP/1.1 là mở **nhiều kết nối** đến endpoint. Hai request trên **hai TCP connections khác nhau** không bị buộc trả response theo cùng một thứ tự toàn cục.
+One way to increase concurrency in HTTP/1.1 is opening **multiple connections** to an endpoint. Two requests on **two different TCP connections** are not forced to return responses in a global order.
 
 ```mermaid
 sequenceDiagram
@@ -270,43 +270,43 @@ sequenceDiagram
 
     Note over C,S: Connection A
     C->>S: A: GET /slow
-    Note over C,S: Connection B mở riêng
+    Note over C,S: Separate Connection B opened
     C->>S: B: GET /fast
-    S-->>C: B: 200 /fast hoàn tất trước
-    S-->>C: A: 200 /slow hoàn tất sau
+    S-->>C: B: 200 /fast completes first
+    S-->>C: A: 200 /slow completes later
 ```
 
-Điều này **không vi phạm** quy tắc pipelining vì mỗi connection có chuỗi request–response riêng. Tuy nhiên, mở nhiều connections gây chi phí:
+This **does not violate** pipelining rules because each connection has its own request–response sequence. However, opening many connections carries costs:
 
-- TCP handshake và TLS handshake mới nếu không tái sử dụng được trạng thái phù hợp.
-- Nhiều socket, file descriptors, RAM và bộ đệm ở client/proxy/server.
-- Thêm cạnh tranh tài nguyên, congestion và giới hạn connection của môi trường.
-- Khả năng các connection bị phân phối tới backend khác nhau khi qua load balancer.
+- New TCP handshakes and TLS handshakes unless appropriate state can be reused.
+- More sockets, file descriptors, RAM, and buffers on client/proxy/server.
+- Greater resource contention, congestion, and environment connection limits.
+- Possibility that connections are distributed to different backends across a load balancer.
 
-Vì vậy “càng nhiều TCP connections càng nhanh” là nhận định sai khi không đo throughput, latency và tải server. HTTP/2/3 giải quyết concurrency bằng **multiplexed streams** nhưng vẫn có những giới hạn khác ở transport và application.
+Thus "more TCP connections is always faster" is false without measuring throughput, latency, and server load. HTTP/2/3 solve concurrency via **multiplexed streams** while still facing other transport and application limits.
 
-## 7. Pipelining không phải HTTP/2 multiplexing
+## 7. Pipelining Is Not HTTP/2 Multiplexing
 
-| Đặc điểm | HTTP/1.1 sequential reuse | HTTP/1.1 pipelining | HTTP/2 | HTTP/3 |
+| Feature | HTTP/1.1 sequential reuse | HTTP/1.1 pipelining | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- | --- |
-| Nhiều requests chia sẻ connection | Có | Có | Có | Có |
-| Gửi request mới khi response trước chưa xong | Thường không | Có | Có | Có |
-| Final responses bắt buộc giữ thứ tự request trên cùng connection | Đã tuần tự theo cách gửi | **Có** | **Không** | **Không** |
-| Frame/stream ID độc lập | Không | Không | Có, binary HTTP streams | Có, QUIC request streams |
-| Xen kẽ response DATA của các streams | Không | Không | Có | Có |
-| HTTP-level HOL do bắt buộc response FIFO | Có nếu tuần tự chờ | **Có** | Tránh ràng buộc FIFO ở HTTP streams | Tránh ràng buộc FIFO ở HTTP streams |
-| Transport | TCP | TCP | TCP | QUIC trên UDP |
-| Header compression | Không tích hợp | Không tích hợp | HPACK | QPACK |
+| Multiple requests share connection | Yes | Yes | Yes | Yes |
+| Send new request while previous response incomplete | Usually no | Yes | Yes | Yes |
+| Final responses forced to follow request order on same connection | Already sequential by sending pattern | **Yes** | **No** | **No** |
+| Independent frame/stream ID | No | No | Yes, binary HTTP streams | Yes, QUIC request streams |
+| Interleaving response DATA of streams | No | No | Yes | Yes |
+| HTTP-level HOL from mandatory FIFO responses | Present if waiting sequentially | **Yes** | Avoids FIFO constraint at HTTP streams | Avoids FIFO constraint at HTTP streams |
+| Transport | TCP | TCP | TCP | QUIC over UDP |
+| Header compression | Not built in | Not built in | HPACK | QPACK |
 
-### 7.1. HTTP/2 vẫn có TCP-level HOL
+### 7.1. HTTP/2 Still Has TCP-Level HOL
 
-HTTP/2 cho phép response của stream B hoàn tất trước stream A, nhưng vì các stream chia sẻ **một TCP byte stream có thứ tự**, TCP packet loss có thể khiến dữ liệu của **nhiều HTTP/2 streams** chờ phần bị mất.
+HTTP/2 allows stream B's response to finish before stream A, yet because streams share **one ordered TCP byte stream**, TCP packet loss can make data of **multiple HTTP/2 streams** wait for the lost segment.
 
-HTTP/3 dùng QUIC streams trên UDP, tránh một loại HOL giữa streams do yêu cầu cung cấp byte tuần tự của TCP. Tuy vậy, congestion control, flow control, backend chậm hoặc request có nghiệp vụ nặng vẫn có thể ảnh hưởng tất cả.
+HTTP/3 uses QUIC streams over UDP, avoiding one form of inter-stream HOL caused by TCP's sequential byte delivery requirement. Even so, congestion control, flow control, slow backends, or heavy business requests can still affect everything.
 
-**Phân biệt:** HTTP/1.1 pipeline HOL là vấn đề **thứ tự response theo giao thức HTTP**; HTTP/2 TCP HOL là vấn đề **khôi phục byte theo thứ tự ở transport**.
+**Distinguish:** HTTP/1.1 pipeline HOL is an **HTTP-protocol response ordering** issue; HTTP/2 TCP HOL is a **transport-layer ordered byte recovery** issue.
 
-### 7.2. Phiên bản được chọn theo từng chặng
+### 7.2. Version Is Selected Per Hop
 
 ```mermaid
 flowchart LR
@@ -315,31 +315,31 @@ flowchart LR
     G -->|"HTTP/1.1 + TCP"| O["Origin"]
 ```
 
-Một proxy có thể nhận multiplexed HTTP/2 từ client rồi chuyển sang một hoặc nhiều HTTP/1.1 upstream connections. Nó phải map requests và responses giữa streams của chặng trước với các giao dịch HTTP/1.1 của chặng sau; **không** thể dùng thứ tự hoàn tất upstream tùy ý rồi làm hỏng mapping HTTP/2 streams.
+A proxy can receive multiplexed HTTP/2 from a client and forward onto one or more HTTP/1.1 upstream connections. It must map requests and responses between front-hop streams and back-hop HTTP/1.1 exchanges; it **cannot** let arbitrary upstream completion order corrupt HTTP/2 stream mapping.
 
-Sơ đồ phiên bản ở browser **không chứng minh** origin xử lý HTTP/3. Mỗi chặng có connection pool, framing, TLS và timeout riêng.
+Version shown in the browser **does not prove** the origin handles HTTP/3. Each hop has its own connection pool, framing, TLS, and timeouts.
 
-## 8. Vì sao pipelining HTTP/1.1 ít phổ biến trong client thực tế?
+## 8. Why Is HTTP/1.1 Pipelining Rare in Real-World Clients?
 
-Về giao thức, pipelining là khả năng có thật. Trong thực tế web phổ biến, nó ít được dùng hơn **sequential reuse**, **nhiều HTTP/1.1 connections** và sau này là **HTTP/2/3**.
+In protocol terms, pipelining is a real capability. In everyday web practice, it is far less common than **sequential reuse**, **multiple HTTP/1.1 connections**, and later **HTTP/2/3**.
 
-Những lý do quan trọng:
+Key reasons:
 
-1. **Head-of-line blocking:** response chậm/lớn ở đầu hàng chặn response nhanh phía sau.
-2. **Khó xử lý connection đóng bất ngờ:** nếu pipeline có nhiều requests đang chờ, khi socket đóng cần xác định response nào đã hoàn chỉnh, request nào có thể đã được server xử lý và request nào có thể retry.
-3. **Triển khai intermediary không đồng đều:** server, gateway hoặc proxy có thể buffer, giới hạn pipeline depth, đóng sớm hoặc có hành vi tương thích không mong muốn.
-4. **Method có side effects:** pipeline thao tác ghi làm tăng mức độ khó xác định kết quả khi connection bị lỗi; client phải tôn trọng idempotency.
-5. **Auth, redirect và một số giao thức mở rộng:** request sau có thể cần thông tin chỉ biết sau response trước; gửi sớm có thể làm yêu cầu phụ thuộc sai trình tự.
-6. **Chi phí bộ nhớ/buffering:** server muốn xử lý song song nhưng vẫn phải giữ response order có thể phải buffer response sau.
-7. **HTTP/2/3 thay thế bằng multiplexing:** giải quyết trực tiếp ràng buộc FIFO ở tầng HTTP.
+1. **Head-of-line blocking:** a slow/large response at the front stalls fast responses behind it.
+2. **Hard to handle unexpected connection close:** if a pipeline has multiple pending requests when the socket closes, you must determine which responses finished, which requests the server may have processed, and which can be retried.
+3. **Inconsistent intermediary implementations:** servers, gateways, or proxies may buffer, cap pipeline depth, close early, or exhibit undesirable compatibility quirks.
+4. **Methods with side effects:** pipelining write operations makes outcome determination far harder on connection errors; clients must respect idempotency.
+5. **Auth, redirects, and protocol extensions:** a later request may need information only learned from an earlier response; sending early can send dependent requests in the wrong state.
+6. **Memory/buffering overhead:** servers that process in parallel yet must preserve response order may have to buffer later responses.
+7. **HTTP/2/3 replaced it with multiplexing:** directly eliminating the HTTP-layer FIFO constraint.
 
-**Không giả định** Java `HttpClient`, browser hiện đại hoặc `curl` đang pipeline chỉ vì bạn nhìn thấy “connection reused”. Phải xác minh hành vi **gửi request trước khi nhận response trước**, không phải chỉ xác minh cùng một socket.
+**Do not assume** Java `HttpClient`, modern browsers, or `curl` are pipelining just because you see "connection reused". You must verify **sending a request before receiving the previous response**, not merely sharing a socket.
 
-## 9. Thông điệp phải được phân định chính xác
+## 9. Messages Must Be Delimited Accurately
 
-HTTP/1.1 gửi byte trên một TCP connection liên tục. Khi pipeline nhiều requests, ranh giới giữa request 1 và request 2 **phải rõ ràng**; tương tự, client phải xác định response 1 hoàn chỉnh trước khi diễn giải response 2.
+HTTP/1.1 sends bytes on one continuous TCP connection. When pipelining multiple requests, the boundary between request 1 and request 2 **must be unambiguous**; similarly, the client must find response 1's end before interpreting response 2.
 
-### 9.1. Request chỉ có headers
+### 9.1. Header-Only Requests
 
 ```text
 GET /a HTTP/1.1\r\n
@@ -350,11 +350,11 @@ Host: api.example.test\r\n
 \r\n
 ```
 
-Mỗi cặp `\r\n\r\n` sau phần header đánh dấu kết thúc header section của request tương ứng trong ký pháp HTTP/1.1 minh họa.
+Each `\r\n\r\n` after the headers marks the end of that request's header section in this HTTP/1.1 illustration.
 
-Với `GET` không có request body trong ví dụ, các byte của request tiếp theo có thể xuất hiện ngay sau phần header kết thúc request đầu; **không cần chờ response** khi client chủ động pipelining phù hợp.
+With `GET` carrying no request body in the example, bytes of the next request can immediately follow the end of the first request's headers; **no need to wait for a response** when a client appropriately pipelines.
 
-### 9.2. Request có body cần phân định trước request tiếp theo
+### 9.2. Requests with Bodies Must Be Delimited Before the Next Request
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -365,11 +365,11 @@ Content-Length: 29
 {"productId":42,"quantity":1}
 ```
 
-Body JSON ASCII minh họa có **29 byte**. HTTP parser cần đọc đủ số byte body trước khi nhận byte bắt đầu request tiếp theo trên cùng connection. Tuy nhiên, **đây không phải lời khuyên pipeline POST**: các request có tác dụng phụ cần chính sách retry/idempotency riêng và thường không nên pipeline một cách tùy tiện.
+The illustrative ASCII JSON body has **29 bytes**. The HTTP parser must read all body bytes before accepting the start bytes of the next request on the same connection. However, **this is not advice to pipeline POSTs**: requests with side effects require dedicated retry/idempotency policies and generally should not be pipelined carelessly.
 
-Nếu client hoặc proxy gửi sai `Content-Length`, bytes của request tiếp theo có thể bị xem là một phần body trước hoặc ngược lại. Sai framing nguy hiểm hơn khi một connection được dùng cho nhiều messages.
+If a client or proxy sends the wrong `Content-Length`, bytes of the next request may be mistaken as part of the prior body or vice versa. Framing errors are far more dangerous when one connection carries multiple messages.
 
-### 9.3. Response với Content-Length
+### 9.3. Responses with Content-Length
 
 ```http
 HTTP/1.1 200 OK
@@ -379,11 +379,11 @@ Content-Length: 11
 {"ok":true}
 ```
 
-`Content-Length: 11` cho client biết response body gồm **11 byte ASCII**. Trong pipeline, sau 11 byte tương ứng, phần bytes tiếp theo (nếu có) mới có thể là **final response tiếp theo**; client không cần TCP EOF để biết response 1 đã kết thúc.
+`Content-Length: 11` tells the client the response body is **11 ASCII bytes**. In a pipeline, after those 11 bytes, subsequent bytes (if any) can begin the **next final response**; the client does not need TCP EOF to know response 1 ended.
 
-`Content-Length` là **số byte**, không phải số ký tự Java `String`. Với tiếng Việt UTF-8, số byte có thể khác số ký tự.
+`Content-Length` is a **byte count**, not Java `String` character count. With UTF-8 Vietnamese text, byte count can differ from character count.
 
-### 9.4. Response chunked
+### 9.4. Chunked Responses
 
 ```http
 HTTP/1.1 200 OK
@@ -398,42 +398,42 @@ Hello
 
 ```
 
-Đây là cách viết dễ đọc; trên wire HTTP/1.1 sử dụng CRLF theo quy tắc. Chunk kích thước `5` chứa `Hello`, chunk `6` chứa ` World`, chunk `0` cùng trailer/kết thúc message hợp lệ báo response body đã hoàn tất. Chỉ sau đó parser mới bắt đầu diễn giải response tiếp theo.
+This is a readable layout; on the wire HTTP/1.1 uses CRLF per rules. Chunk size `5` holds `Hello`, chunk `6` holds ` World`, and chunk `0` with valid trailers/message end signals the response body is complete. Only then does the parser start interpreting the next response.
 
-`Transfer-Encoding: chunked` là **message framing** của HTTP/1.1, khác với `Content-Encoding: gzip`/`br` là content coding của representation. Không gửi `Transfer-Encoding: chunked` sang HTTP/2/3 như một header thông thường: các phiên bản ấy có frame/stream termination riêng.
+`Transfer-Encoding: chunked` is HTTP/1.1 **message framing**, distinct from `Content-Encoding: gzip`/`br`, which is representation content coding. Do not forward `Transfer-Encoding: chunked` into HTTP/2/3 as an ordinary header: those versions have their own frame/stream termination.
 
-### 9.5. Các response không có body hoặc thay đổi giao thức
+### 9.5. Responses Without Bodies or Changing Protocols
 
-- Response **`1xx`** là informational, không phải final response; `100 Continue` không được ghép nhầm thành final response của request tiếp.
-- Response cho **`HEAD`** không có body, dù metadata có thể mô tả representation tương ứng của GET.
-- **`204 No Content`** và **`304 Not Modified`** không có response body.
-- **`2xx` cho `CONNECT`** trong trường hợp tunnel không tiếp tục như một HTTP response body thông thường.
-- **`101 Switching Protocols`** khi upgrade thành công chuyển sang giao thức mới trên kết nối.
+- **`1xx`** responses are informational, not final responses; `100 Continue` must not be mispaired as the final response of a later request.
+- Responses to **`HEAD`** have no body, even though metadata may describe the corresponding GET representation.
+- **`204 No Content`** and **`304 Not Modified`** have no response body.
+- **`2xx` to `CONNECT`** in tunnel scenarios does not proceed like an ordinary HTTP response body.
+- **`101 Switching Protocols`** on a successful upgrade transitions the connection to a new protocol.
 
-Vì vậy một pipeline parser không thể chỉ “cắt body theo `Content-Length` cho mọi status” mà phải hiểu cả **method và status semantics**.
+Therefore, a pipeline parser cannot just "slice bodies by `Content-Length` for every status"; it must understand **method and status semantics**.
 
-### 9.6. Close-delimited response làm mất khả năng tiếp tục pipeline
+### 9.6. Close-Delimited Responses Prevent Continuing the Pipeline
 
-Một số response HTTP/1.x có thể dùng **đóng kết nối để phân định kết thúc body**. Nếu không biết body dài bao nhiêu và chỉ biết kết thúc khi server đóng socket, connection ấy **không thể tiếp tục truyền final responses của các request sau**.
+Some HTTP/1.x responses can use **closing the connection to delimit the end of the body**. If the body length is unknown and end is signaled only when the server closes the socket, that connection **cannot continue carrying final responses for subsequent requests**.
 
-Trong một pipeline có nhiều outstanding requests, kết thúc close-delimited response bằng EOF có thể khiến các requests chưa được trả lời bị bỏ dở; client phải xử lý tình trạng chưa xác định thay vì ghép bytes tùy ý.
+In a pipeline with multiple outstanding requests, ending a close-delimited response with EOF can leave unanswered requests stranded; the client must handle the indeterminate state rather than arbitrarily stitching bytes.
 
-### 9.7. Request smuggling và desynchronization
+### 9.7. Request Smuggling and Desynchronization
 
-Nếu proxy và origin phân tích `Content-Length`, `Transfer-Encoding` hoặc các ranh giới message theo cách khác nhau, kẻ tấn công có thể lợi dụng để tạo **request desynchronization/smuggling**. Bài học không thực hành khai thác, nhưng rút ra yêu cầu thiết kế:
+If a proxy and origin parse `Content-Length`, `Transfer-Encoding`, or message boundaries differently, attackers can exploit this to create **request desynchronization/smuggling**. This lesson does not practice exploitation, but draws design requirements:
 
-- Dùng HTTP parser/runtime tuân chuẩn và được cập nhật.
-- Không tự gửi framing headers mâu thuẫn hoặc copy hop-by-hop metadata bừa bãi.
-- Cấu hình proxy/gateway reject hoặc chuẩn hóa thông điệp không hợp lệ.
-- Kiểm thử các trường hợp request body lớn, truncated, client disconnect và connection reuse theo môi trường.
+- Use standards-compliant, up-to-date HTTP parsers/runtimes.
+- Do not send conflicting framing headers or blindly copy hop-by-hop metadata.
+- Configure proxies/gateways to reject or normalize invalid messages.
+- Test large request bodies, truncation, client disconnects, and connection reuse in your environment.
 
-**Pipelining làm ranh giới message càng quan trọng**, vì nhiều request tồn tại liên tục trên cùng byte stream.
+**Pipelining makes message boundaries even more critical**, because multiple requests exist consecutively on the same byte stream.
 
-## 10. Những giới hạn khi pipeline nhiều request
+## 10. Limitations When Pipelining Multiple Requests
 
-### 10.1. Chỉ nên cân nhắc request có thể thực hiện độc lập
+### 10.1. Only Consider Requests That Can Execute Independently
 
-Ví dụ phù hợp về mặt ý nghĩa hơn:
+A semantically safer example:
 
 ```text
 GET /v1/products/42
@@ -441,21 +441,21 @@ GET /v1/products/43
 GET /v1/categories
 ```
 
-Đây thường là các thao tác đọc độc lập. Tuy nhiên, HTTP `GET` được định nghĩa là safe/idempotent **theo semantics**, còn ứng dụng thực tế vẫn phải triển khai đúng, không giấu tác dụng phụ không phù hợp sau GET.
+These are typically independent read operations. Still, HTTP `GET` is defined as safe/idempotent **by semantics**, while real applications must implement it properly without hiding improper side effects behind GET.
 
-Ví dụ **không nên pipeline mù quáng**:
+Example you **should not blindly pipeline**:
 
 ```text
-POST /v1/orders  -> tạo đơn #123
-POST /v1/payments -> thanh toán đơn #123
-GET  /v1/orders/123 -> kiểm tra kết quả
+POST /v1/orders   -> create order #123
+POST /v1/payments -> pay for order #123
+GET  /v1/orders/123 -> check result
 ```
 
-Các thao tác này **có quan hệ phụ thuộc nghiệp vụ**. `POST /v1/payments` có thể cần order ID hoặc trạng thái được xác nhận từ response đầu tiên; nếu gửi trước khi nhận kết quả, client có thể gửi sai trạng thái hoặc không biết cần retry nào.
+These operations **have business dependencies**. `POST /v1/payments` may need an order ID or confirmed status from the first response; sending before seeing results risks sending wrong state or losing track of what to retry.
 
-### 10.2. Authorization và authentication challenge
+### 10.2. Authorization and Authentication Challenges
 
-Một server hoặc proxy có thể trả:
+A server or proxy may return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -464,13 +464,13 @@ Content-Length: 0
 
 ```
 
-Hoặc forward proxy có thể trả `407 Proxy Authentication Required`. Nếu các request pipeline tiếp theo được gửi **trước khi client biết cần xác thực**, chúng có thể bị từ chối, tiêu tốn tài nguyên hoặc yêu cầu xử lý lại.
+Or a forward proxy may return `407 Proxy Authentication Required`. If subsequent pipelined requests were sent **before the client learned authentication is needed**, they may be rejected, waste resources, or require reprocessing.
 
-Một số cơ chế xác thực lịch sử còn có trạng thái liên quan connection, khiến việc pipeline qua proxy và chuyển request sang connection khác phức tạp. Không giả định các request pipeline tự động chia sẻ credential/session một cách an toàn; xác thực và phân quyền phải được đánh giá theo từng request.
+Some historical authentication schemes even carried connection-bound state, complicating pipelining over proxies and moving requests across connections. Do not assume pipelined requests safely share credentials/sessions automatically; authentication and authorization must be evaluated per request.
 
 ### 10.3. Expect: 100-continue
 
-Với request có body lớn, client có thể dùng `Expect: 100-continue` để đợi tín hiệu trước khi gửi body (hoặc xử lý theo thời hạn/chính sách tương ứng). Đây là trao đổi có các bước phụ ở HTTP/1.1, không nên được kết hợp với pipelining một cách ngây thơ.
+For requests with large bodies, a client can use `Expect: 100-continue` to await a signal before sending the body (or proceed per applicable timeout/policy). This is a multi-step HTTP/1.1 exchange and should not be naively combined with pipelining.
 
 ```mermaid
 sequenceDiagram
@@ -478,64 +478,64 @@ sequenceDiagram
     participant S as Server
 
     C->>S: POST /upload, headers + Expect: 100-continue
-    S-->>C: 100 Continue (nếu chấp nhận tiếp)
+    S-->>C: 100 Continue (if accepted to proceed)
     C->>S: Upload body
     S-->>C: Final response
 ```
 
-`100 Continue` là **informational response**, không phải final response. Nếu server trả final error sớm thay vì `100`, client không nên cứ gửi thêm body và các dependent requests theo giả định cũ.
+`100 Continue` is an **informational response**, not a final response. If the server returns an early final error instead of `100`, the client must not blindly keep pushing body bytes and dependent requests under old assumptions.
 
-### 10.4. Giới hạn outstanding requests và buffering
+### 10.4. Outstanding Request Limits and Buffering
 
-Không có nghĩa “bật pipelining” thì có thể gửi **vô hạn** requests trên một socket. Client phải giới hạn số outstanding requests, lượng body đang chờ, deadline và memory. Server/proxy có thể:
+"Enabling pipelining" does not mean you can send **unlimited** requests on one socket. Clients must bound outstanding requests, buffered body sizes, deadlines, and memory. Servers/proxies may:
 
-- Chỉ xử lý tuần tự dù requests đến sớm.
-- Buffer response sau để giữ FIFO.
-- Giới hạn queue/pipeline depth.
-- Đóng connection hoặc trả lỗi theo policy.
-- Áp rate limiting và bảo vệ khỏi lạm dụng.
+- Process sequentially even when requests arrive early.
+- Buffer later responses to preserve FIFO.
+- Limit queue/pipeline depth.
+- Close the connection or return errors per policy.
+- Enforce rate limiting and abuse protection.
 
-**Đừng đánh đồng giới hạn của implementation với ngữ nghĩa chung của HTTP/1.1**. Một server không tối ưu pipeline có thể giảm hiệu năng thay vì cải thiện.
+**Do not equate implementation limits with general HTTP/1.1 semantics.** A server not optimized for pipelining can actually degrade performance instead of improving it.
 
-## 11. HTTP proxy, gateway và load balancer làm luồng khó nhìn hơn
+## 11. HTTP Proxies, Gateways, and Load Balancers Make Flows Harder to See
 
-Ở hệ thống nhiều trung gian:
+In multi-intermediary systems:
 
 ```mermaid
 flowchart LR
     C["Client"] -->|"HTTP/1.1 connection A"| E["CDN / Edge"]
-    E -->|"HTTP/1.1 hoặc HTTP/2"| G["Gateway"]
+    E -->|"HTTP/1.1 or HTTP/2"| G["Gateway"]
     G -->|"HTTP/1.1 connection pool C"| O["Origin"]
 ```
 
-**Pipelining chỉ có ý nghĩa trên chặng HTTP/1.1 cụ thể**. Client có thể pipeline tới edge nhưng edge xử lý từng request trên các upstream connections riêng. Ngược lại, client dùng HTTP/2 tới gateway, còn gateway có thể dispatch qua nhiều HTTP/1.1 connections tới origin.
+**Pipelining only has meaning on a specific HTTP/1.1 hop.** A client may pipeline to the edge while the edge dispatches each request over separate upstream connections. Conversely, a client may use HTTP/2 to the gateway while the gateway dispatches across multiple HTTP/1.1 connections to the origin.
 
-### 11.1. Mỗi chặng có thứ tự riêng
+### 11.1. Each Hop Has Its Own Ordering
 
 ```mermaid
 sequenceDiagram
-    participant C as Client HTTP/1.1
+    participant C as HTTP/1.1 Client
     participant G as Gateway
     participant O as Origin
 
     Note over C,G: Connection A, pipelined requests
     C->>G: GET /slow (A: request 1)
     C->>G: GET /fast (A: request 2)
-    Note over G,O: Gateway có thể dùng upstream connections khác nhau
+    Note over G,O: Gateway may use different upstream connections
     G->>O: GET /slow
     G->>O: GET /fast
-    O-->>G: Kết quả /fast sẵn sàng
-    O-->>G: Kết quả /slow sẵn sàng
-    Note over G: Trên connection A phải giữ thứ tự final responses
+    O-->>G: /fast result ready
+    O-->>G: /slow result ready
+    Note over G: On connection A, final responses must stay in order
     G-->>C: Final response /slow
     G-->>C: Final response /fast
 ```
 
-Mũi tên giữa gateway và origin ở sơ đồ là **các giao tiếp logic**, không chứng minh chúng nằm trên cùng TCP upstream connection. Gateway có thể cần buffer `/fast` để đáp ứng thứ tự trên connection A. Khi chuyển sang HTTP/2 ở chặng client, mapping bằng stream ID cho phép những response hoàn tất khác thứ tự.
+Arrows between gateway and origin in the diagram represent **logical communications**, not proof they share one upstream TCP connection. The gateway may need to buffer `/fast` to satisfy ordering on connection A. Switching to HTTP/2 on the client hop lets stream ID mapping return responses out of order.
 
-### 11.2. Hop-by-hop fields và connection close
+### 11.2. Hop-by-Hop Fields and Connection Close
 
-`Connection` và các field connection-specific có phạm vi **từng chặng**. Nếu client gửi:
+`Connection` and connection-specific fields have **per-hop** scope. If a client sends:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -544,21 +544,21 @@ Connection: close
 
 ```
 
-Điều đó liên quan connection **client → proxy**, không bắt buộc **proxy → origin** cũng đóng. Proxy có thể giữ upstream pool để phục vụ request khác, tùy cấu hình.
+That applies to the **client → proxy** connection, not necessarily requiring **proxy → origin** to close as well. The proxy can keep its upstream pool serving other requests, depending on configuration.
 
-Nếu proxy chuyển HTTP/1.1 sang HTTP/2/3, nó không được copy `Connection: keep-alive`, `Connection: close` hoặc `Transfer-Encoding: chunked` như các header thông thường sang version mới.
+If the proxy converts HTTP/1.1 to HTTP/2/3, it must not copy `Connection: keep-alive`, `Connection: close`, or `Transfer-Encoding: chunked` as ordinary headers into the newer version.
 
-### 11.3. L4 vs L7 load balancing
+### 11.3. L4 vs L7 Load Balancing
 
-L4 load balancer có thể gắn một TCP connection với một backend theo flow, không biết URL/method bên trong. Nếu client gửi nhiều pipelined requests trên connection đó, chúng có thể đi tới **cùng backend**. L7 proxy có thể phân tích request và chọn upstream theo từng request, nhưng phải **giữ đúng response mapping** cho chặng phía client.
+An L4 load balancer may pin a TCP connection to one backend by flow, unaware of inner URLs/methods. If a client sends multiple pipelined requests on that connection, they may hit the **same backend**. An L7 proxy can inspect each request and pick upstreams per request, yet must **preserve accurate response mapping** on the client-facing hop.
 
-**Không dùng connection ID hoặc IP peer như user session**: một pooled upstream connection có thể phục vụ nhiều người dùng. Cookie hoặc bearer token được xác thực theo ngữ cảnh request và ranh giới tin cậy.
+**Do not use connection ID or peer IP as a user session**: a pooled upstream connection can serve multiple users. Cookies or bearer tokens are validated per request context and trust boundaries.
 
-## 12. Connection đóng khi đang có nhiều requests chưa trả lời
+## 12. Connection Closing While Multiple Requests Are Unanswered
 
-Đây là tình huống khó hơn sequential reuse.
+This situation is trickier than sequential reuse.
 
-Giả sử client đã gửi ba GET:
+Suppose a client sent three GETs:
 
 ```mermaid
 sequenceDiagram
@@ -568,21 +568,21 @@ sequenceDiagram
     C->>S: GET /a
     C->>S: GET /b
     C->>S: GET /c
-    S-->>C: Final response /a hoàn chỉnh
-    Note over C,S: Connection reset trước final response /b, /c
-    Note over C: /a thành công; /b và /c chưa có final response
+    S-->>C: Complete final response /a
+    Note over C,S: Connection resets before final responses /b, /c
+    Note over C: /a succeeded; /b and /c lack final responses
 ```
 
-Đánh giá:
+Assessment:
 
-- `/a` có **response hoàn chỉnh**; không cần retry vì connection sau đó đóng.
-- `/b` và `/c` có thể chưa được xử lý, đang xử lý hoặc đã có tác dụng phụ trước khi response bị mất.
-- Nếu đều là `GET` có semantics đúng, client có thể cân nhắc retry theo giới hạn, backoff và chính sách.
-- Nếu có `POST` tạo đơn hoặc thanh toán, **không tự động phát lại** khi chưa xác minh trạng thái/idempotency.
+- `/a` has a **complete response**; no retry needed even though the connection later closed.
+- `/b` and `/c` may not have been processed, may still be running, or may have caused side effects before their responses were lost.
+- If all are `GET`s with proper semantics, the client may consider bounded retries with backoff and policy.
+- If there is an order-creation or payment `POST`, **do not replay automatically** before verifying state/idempotency.
 
-### 12.1. HTTP connection close không phải HTTP status
+### 12.1. HTTP Connection Close Is Not an HTTP Status
 
-`Connection: close` trong response báo **không tiếp tục tái sử dụng** connection. Nó không phải status `4xx`/`5xx`, cũng không làm response `200 OK` đã hoàn chỉnh trở nên lỗi.
+`Connection: close` in a response indicates **stop reusing** the connection. It is not a `4xx`/`5xx` status, nor does it make a complete `200 OK` response fail.
 
 ```http
 HTTP/1.1 200 OK
@@ -593,38 +593,38 @@ Content-Type: application/json
 {"ok":true}
 ```
 
-Sau khi đọc đủ 11 byte, client đã có final response. Việc server đóng TCP sau đó là hành vi bình thường.
+After reading all 11 bytes, the client has the final response. The server closing TCP afterward is normal behavior.
 
-Nhưng nếu server khai báo 1.000 byte mà chỉ gửi 500 byte rồi reset, client **chưa nhận response body hoàn chỉnh**, dù đã thấy `200`.
+However, if the server declared 1,000 bytes but sent only 500 bytes before resetting, the client **did not receive a complete response body**, even though it saw `200`.
 
-### 12.2. Race với idle keep-alive
+### 12.2. Race with Idle Keep-Alive
 
-Một connection trong pool có thể bị server đóng do idle timeout gần cùng thời điểm client muốn tái sử dụng. Client có thể nhận EOF/RST. Đây là tình huống transport, **không tự động có status HTTP**.
+A pooled connection may be closed by the server for idle timeout around the same time the client attempts to reuse it. The client may get EOF/RST. This is a transport event, **not automatically carrying an HTTP status**.
 
-Cần xác định lỗi xảy ra **trước hay sau khi bytes request đã được gửi**. Thư viện có thể retry một số request theo policy; application vẫn phải xem tác dụng phụ và tính idempotent.
+Determine whether the failure occurred **before or after request bytes were transmitted**. Libraries may retry certain requests per policy; the application must still consider side effects and idempotency.
 
-### 12.3. Partial response và stream
+### 12.3. Partial Responses and Streams
 
-Với một response lớn đang streaming, HTTP server có thể đã gửi header `200` rồi mới phát hiện lỗi ở downstream. Khi status đã truyền, không thể đơn giản “đổi” response đó thành `500` như chưa gửi gì. Client cần phát hiện body bị cắt theo framing, checksum hoặc protocol ứng dụng nếu cần.
+With a large streaming response, the HTTP server may already have sent `200` headers before detecting a downstream error. Once the status has been transmitted, you cannot simply "rewrite" that response into `500` as though nothing went on the wire. The client must detect truncated bodies via framing, checksums, or application-level protocols where needed.
 
-Trong pipeline, lỗi giữa body của response đầu có thể khiến **mọi final responses phía sau** trên connection trở nên không thể phân định hoặc không tới được client. Đó là một lý do pipeline sâu làm failure handling khó hơn.
+In a pipeline, an error mid-body on the first response can render **all subsequent final responses** on the connection unparsable or undeliverable. That is another reason deep pipelines complicate failure handling.
 
-## 13. Retry và idempotency: không chỉ dựa vào thứ tự HTTP
+## 13. Retries and Idempotency: Do Not Rely Only on HTTP Ordering
 
-### 13.1. Đọc an toàn hơn ghi
+### 13.1. Reads Are Safer Than Writes
 
-| Method | Ngữ nghĩa HTTP | Khi bị mất response trong pipeline |
+| Method | HTTP Semantics | When Response Is Lost in a Pipeline |
 | --- | --- | --- |
-| `GET` | Safe, idempotent | Có thể retry có kiểm soát khi lỗi tạm thời, nếu implementation đúng semantics |
-| `HEAD` | Safe, idempotent | Thường tương tự GET về retry policy |
-| `PUT` | Idempotent theo intended effect | Cần kiểm tra điều kiện tài nguyên/version và side effects thực tế |
-| `DELETE` | Idempotent theo intended effect | Retry có thể cho status khác (ví dụ lần sau `404`) |
-| `POST` | Không idempotent mặc định | Cần idempotency key hoặc cơ chế đối soát |
-| `PATCH` | Không idempotent mặc định | Tùy kiểu patch và hợp đồng API |
+| `GET` | Safe, idempotent | May retry in controlled fashion on transient errors, if implementation obeys semantics |
+| `HEAD` | Safe, idempotent | Usually similar to GET in retry policy |
+| `PUT` | Idempotent in intended effect | Must verify resource/version preconditions and actual side effects |
+| `DELETE` | Idempotent in intended effect | Retries may yield different statuses (e.g., `404` on second try) |
+| `POST` | Not idempotent by default | Requires idempotency key or reconciliation mechanism |
+| `PATCH` | Not idempotent by default | Depends on patch style and API contract |
 
-Ngay cả với GET, retry hàng loạt không giới hạn có thể **tăng tải khi backend đã quá tải**, gây thêm timeout. Nên có retry budget, exponential backoff với jitter và tổng deadline phù hợp.
+Even for GETs, unbounded mass retries can **amplify load when the backend is already overloaded**, causing more timeouts. Enforce a retry budget, exponential backoff with jitter, and an overall deadline.
 
-### 13.2. Lost response sau khi commit
+### 13.2. Lost Response After Commit
 
 ```mermaid
 sequenceDiagram
@@ -633,18 +633,18 @@ sequenceDiagram
     participant O as Order Service
     participant D as Database
 
-    C->>G: POST /v1/orders (request đang chờ)
+    C->>G: POST /v1/orders (pending request)
     G->>O: Forward POST
-    O->>D: Tạo đơn, COMMIT #123
-    D-->>O: Đã ghi thành công
-    Note over C,G: Connection bị reset trước khi client nhận response
+    O->>D: Create order, COMMIT #123
+    D-->>O: Write succeeded
+    Note over C,G: Connection reset before client receives response
     O-->>G: 201 Created + Location
-    Note over C: Không biết chắc kết quả nghiệp vụ
+    Note over C: Business outcome uncertain
 ```
 
-Client không nhận `201` **không chứng minh đơn chưa được tạo**. Nếu gửi lại cùng một POST và server không hỗ trợ idempotency, có thể tạo hai đơn.
+The client not receiving `201` **does not prove the order was not created**. Resending the same POST when the server does not support idempotency can create two orders.
 
-Một hợp đồng API phù hợp có thể dùng:
+An appropriate API contract can use:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -655,31 +655,31 @@ Idempotency-Key: create-order-abc123
 {"productId":42,"quantity":1}
 ```
 
-`Idempotency-Key` không tự có hiệu lực chỉ vì client gửi header. **Server phải triển khai** kiểm tra key, ràng buộc payload, lưu trạng thái và trả kết quả lặp theo hợp đồng.
+`Idempotency-Key` does not automatically take effect simply because the client sends the header. **The server must implement** key validation, payload binding, state storage, and returning the repeated result per contract.
 
-### 13.3. Retry ở nhiều tầng
+### 13.3. Multi-Layer Retries
 
-Nếu client, gateway và service downstream đều retry nhiều lần, một lỗi có thể tạo **retry amplification**. Cần xác định lớp nào thực hiện retry, loại lỗi nào được phép, cách phân biệt có response HTTP với transport error, cách ghi trace/correlation và cách kiểm tra side effect.
+If the client, gateway, and downstream service each retry multiple times, one failure can cause **retry amplification**. Define which layer performs retries, which errors qualify, how to distinguish an HTTP response from a transport error, how trace/correlation IDs are logged, and how side effects are verified.
 
-**Pipelining không cung cấp exactly-once processing.** Thậm chí do nhiều requests outstanding, nó làm việc xác định request nào cần retry trở nên phức tạp hơn.
+**Pipelining does not provide exactly-once processing.** In fact, with multiple outstanding requests, determining which request needs retrying becomes harder.
 
-## 14. Cache, redirect và content negotiation trong một pipeline
+## 14. Caching, Redirects, and Content Negotiation in a Pipeline
 
-Những tính năng HTTP này giữ ngữ nghĩa thông thường dù request được gửi sớm trên cùng connection.
+These HTTP features retain normal semantics even when requests are sent early on the same connection.
 
-### 14.1. Cache có thể loại bỏ request trước khi pipeline
+### 14.1. Caching Can Eliminate Requests Before Pipelining
 
-Nếu browser HTTP cache có representation fresh, `GET` tiếp theo có thể được phục vụ tại browser **mà không phát network request**. Một CDN shared cache cũng có thể trả dữ liệu mà không gọi origin. Vì vậy:
+If the browser HTTP cache has a fresh representation, the next `GET` can be served from the browser **without sending a network request**. A CDN shared cache can likewise return data without calling the origin. Therefore:
 
-- **Pipelining** là chiến lược gửi **các HTTP requests thực sự** qua một HTTP/1.1 connection.
-- **HTTP caching** có thể khiến một request không cần được forward đến chặng sau.
-- **Application cache** (RAM/Redis) phía origin chỉ có tác dụng sau khi origin nhận request, trừ khi có cache tầng ngoài.
+- **Pipelining** is a strategy for sending **actual HTTP requests** over an HTTP/1.1 connection.
+- **HTTP caching** can prevent a request from needing to be forwarded to the next hop.
+- **Application caching** (RAM/Redis) at the origin only helps after the origin receives the request, unless an outer cache exists.
 
-Chúng không phải một tính năng.
+They are not the same feature.
 
-### 14.2. Conditional GET và 304 Not Modified
+### 14.2. Conditional GET and 304 Not Modified
 
-Lượt đầu origin trả:
+Initially the origin returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -692,7 +692,7 @@ Content-Length: 9
 {"id":42}
 ```
 
-Lượt sau một cache có thể gửi:
+Later a cache may send:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -701,9 +701,9 @@ If-None-Match: "product-42-v7"
 
 ```
 
-Nếu biểu diễn chưa đổi, origin có thể trả `304 Not Modified` **không có body**. Trong pipeline, client/parser phải biết `304` là một final response **không mang body** để ghép response tiếp theo đúng request, không đợi JSON.
+If the representation has not changed, the origin can return `304 Not Modified` **with no body**. In a pipeline, the client/parser must know `304` is a final response **carrying no body** so it pairs the next response to the right request instead of waiting for JSON.
 
-### 14.3. Redirect tạo request mới
+### 14.3. Redirects Create New Requests
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -712,11 +712,11 @@ Content-Length: 0
 
 ```
 
-Client có thể theo `Location` bằng **request mới**. Nhưng nếu client đã pipeline request khác trước khi thấy `308`, chúng có thể vẫn còn outstanding trên connection cũ. Bởi vậy automatic redirect và pipelining cần một client stack đủ khả năng quản lý **thứ tự, trạng thái và credential**.
+The client can follow `Location` with a **new request**. However, if the client already pipelined other requests before seeing `308`, they may still be outstanding on the old connection. Hence automatic redirects and pipelining require a client stack capable of managing **ordering, state, and credentials**.
 
-Với `307`/`308`, client tự theo phải giữ method/body; `303` thường dẫn đến GET trừ HEAD; `301`/`302` có hành vi tương thích lịch sử với một số POST. Không gửi bearer token sang host redirect không tin cậy.
+With `307`/`308`, clients following redirects must preserve method/body; `303` typically transitions to GET except HEAD; `301`/`302` have historical compatibility behaviors for some POSTs. Do not send bearer tokens to untrusted redirect hosts.
 
-### 14.4. Content negotiation và Vary
+### 14.4. Content Negotiation and Vary
 
 ```http
 GET /v1/reports/7 HTTP/1.1
@@ -726,17 +726,17 @@ Accept-Language: vi
 
 ```
 
-Một request khác tới cùng URL có thể có `Accept: application/json`. Mỗi request có header riêng, dù pipeline trên cùng socket. Origin có thể trả PDF hoặc JSON theo hợp đồng; response cần `Content-Type` và khi phù hợp `Vary: Accept, Accept-Language` để shared cache chọn đúng variant.
+Another request to the same URL might have `Accept: application/json`. Each request has its own headers, even when pipelined on the same socket. The origin can return PDF or JSON per contract; the response needs `Content-Type` and, where appropriate, `Vary: Accept, Accept-Language` so shared caches pick the right variant.
 
-**Không được gộp các requests trong pipeline thành một bộ headers chung.** Cookie, Authorization, Accept và Content-Type có thể khác nhau giữa các requests trên cùng connection.
+**Never merge pipelined requests into one shared set of headers.** Cookie, Authorization, Accept, and Content-Type can differ across requests on the same connection.
 
-## 15. Ví dụ Java 17: sequential reuse và requests đồng thời
+## 15. Java 17 Example: Sequential Reuse and Concurrent Requests
 
-Java `java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2 theo khả năng/cấu hình. Để học HTTP/1.1, ta có thể cấu hình `Version.HTTP_1_1` và **tái sử dụng một client object**.
+Java's `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2 depending on capabilities/configuration. To study HTTP/1.1, we can configure `Version.HTTP_1_1` and **reuse a single client object**.
 
-**Quan trọng:** Java `HttpClient.sendAsync()` **không phải API bật HTTP/1.1 pipelining**. Khi gửi nhiều requests đồng thời bằng HTTP/1.1, thư viện có thể dùng **nhiều TCP connections**, chứ không nhất thiết gửi pipeline trên một connection.
+**Important:** Java `HttpClient.sendAsync()` **is not an API enabling HTTP/1.1 pipelining**. When sending multiple concurrent requests over HTTP/1.1, the library may use **multiple TCP connections**, rather than pipelining on one connection.
 
-### 15.1. Sequential reuse bằng send()
+### 15.1. Sequential Reuse with send()
 
 ```java
 import java.net.URI;
@@ -767,15 +767,15 @@ public class SequentialHttp11Demo {
     }
 
     public static void main(String[] args) throws Exception {
-        get("/slow");  // Đợi final response (và đọc hết body).
-        get("/fast");  // Sau đó mới bắt đầu request thứ hai.
+        get("/slow");  // Wait for final response (and read entire body).
+        get("/fast");  // Only then start the second request.
     }
 }
 ```
 
-Đây là **sequential** ở application code. Kết nối có thể reuse vì cùng `HttpClient` quản lý pool, nhưng **không có bảo đảm chắc chắn** server chưa đóng connection. `response.version()` cho biết version ở chặng Java client, **không phải connection ID**.
+This is **sequential** in application code. The connection may be reused since the same `HttpClient` manages the pool, though **there is no guarantee** the server has not closed the connection. `response.version()` tells you the version on the Java client hop, **not a connection ID**.
 
-### 15.2. Concurrent requests bằng sendAsync()
+### 15.2. Concurrent Requests with sendAsync()
 
 ```java
 import java.net.URI;
@@ -817,19 +817,19 @@ public class ConcurrentHttp11Demo {
 }
 ```
 
-Đoạn code khởi tạo hai lời gọi bất đồng bộ gần nhau nhưng **không chứng minh chúng pipelined trên một socket**. Để quan sát socket thực, cần HTTP client debug logs, server logs hoặc packet capture trong môi trường cho phép. Không suy từ hai `CompletableFuture` tồn tại đồng thời rằng HTTP/1.1 đã có multiplexing.
+This code initiates two asynchronous calls close together, yet **does not prove they were pipelined on one socket**. To observe actual sockets, you need HTTP client debug logs, server logs, or packet captures in an authorized environment. Do not infer from two concurrent `CompletableFuture` instances that HTTP/1.1 has multiplexing.
 
-### 15.3. Vì sao không dùng HttpClient tự đặt Connection: keep-alive?
+### 15.3. Why Not Use HttpClient to Manually Set Connection: keep-alive?
 
-JDK HTTP client quản lý connection-specific fields, và một số header như `Connection` bị hạn chế trong request builder. Ứng dụng thường nên để HTTP stack tự quyết định reuse, thay vì cố can thiệp vào socket theo từng endpoint nghiệp vụ.
+The JDK HTTP client manages connection-specific fields, and some headers like `Connection` are restricted in the request builder. Applications should generally let the HTTP stack manage reuse rather than intervening at the socket level per business endpoint.
 
-**Đừng dùng Java `sendAsync()` như một ví dụ khẳng định pipelining.** Nó minh họa concurrency của application và thư viện; cơ chế wire có thể là nhiều connections.
+**Do not use Java `sendAsync()` as an example claiming pipelining.** It illustrates application and library concurrency; the wire mechanism may be multiple connections.
 
-## 16. Ví dụ pipeline thực sự bằng raw Java Socket (chỉ trong lab)
+## 16. Actual Pipeline Example with Raw Java Socket (Lab Only)
 
-Để **thấy rõ ranh giới giữa pipeline và sendAsync**, ví dụ dưới gửi **hai GET HTTP/1.1 trên cùng TCP connection trước khi đọc bất kỳ response nào**. Đây chỉ là bài thực hành với **server local mà bạn kiểm soát**, không phải HTTP client production: nó không xử lý đầy đủ framing, TLS, redirect, cookie, chunked/body parsing hay proxy.
+To **clearly see the boundary between pipelining and sendAsync**, the example below sends **two HTTP/1.1 GETs on the same TCP connection before reading any response**. This is strictly a lab exercise against a **local server you control**, not a production HTTP client: it does not properly handle framing, TLS, redirects, cookies, chunked/body parsing, or proxies.
 
-### 16.1. Đoạn mã minh họa
+### 16.1. Illustrative Code Snippet
 
 ```java
 import java.io.InputStream;
@@ -842,7 +842,7 @@ public class RawHttp11PipelineLab {
         try (Socket socket = new Socket("127.0.0.1", 8080)) {
             socket.setSoTimeout(5000);
 
-            // Hai requests độc lập, cùng một TCP connection.
+            // Two independent requests, one TCP connection.
             String requests =
                 "GET /slow HTTP/1.1\r\n" +
                 "Host: 127.0.0.1:8080\r\n" +
@@ -854,102 +854,102 @@ public class RawHttp11PipelineLab {
 
             OutputStream out = socket.getOutputStream();
             out.write(requests.getBytes(StandardCharsets.US_ASCII));
-            out.flush(); // Đã gửi cả hai requests trước khi bắt đầu đọc.
+            out.flush(); // Sent both requests before starting to read.
 
-            // Chỉ để nhìn raw response: request cuối yêu cầu đóng connection.
+            // Just to view raw responses: last request asks to close connection.
             InputStream in = socket.getInputStream();
-            in.transferTo(System.out); // Đọc đến EOF.
+            in.transferTo(System.out); // Read until EOF.
         }
     }
 }
 ```
 
-Điểm mấu chốt:
+Key takeaways:
 
-1. `requests` chứa **hai HTTP/1.1 requests có cấu trúc hợp lệ**.
-2. Code **ghi cả hai trước khi đọc**, nên đây là minh họa **pipelining** ở cấp byte stream.
-3. Request thứ hai gửi `Connection: close` để server đóng kết nối sau response cuối trong kịch bản bình thường; nhờ thế bài lab có thể đọc raw stream tới EOF.
-4. Nếu server hỗ trợ xử lý các requests này, final responses phải được phát **theo đúng thứ tự** `/slow` rồi `/fast`.
-5. Nếu server/proxy không hỗ trợ pipelining tốt, có thể đóng sớm, chỉ trả một response hoặc timeout. Đó là lý do dùng **endpoint local**, không dùng mã thô để gọi hệ thống bên ngoài.
-6. `in.transferTo(System.out)` chỉ in raw bytes; nó **không phải parser HTTP**. Không dùng làm cơ sở xử lý body JSON, status nhiều response hoặc content length trong production.
-7. Ví dụ sử dụng **HTTP không TLS ở loopback** để học framing. Không chuyển sang HTTPS bằng `Socket` thường mà không có TLS stack phù hợp.
-8. Server local cần endpoint `/slow` và `/fast`. Nếu không có server, lỗi connect là **lỗi lab setup**, không chứng minh giao thức sai.
+1. `requests` contains **two structurally valid HTTP/1.1 requests**.
+2. The code **writes both before reading**, making this an illustration of **pipelining** at the byte-stream level.
+3. The second request sends `Connection: close` so the server closes the connection after the final response in a normal scenario, allowing the lab to read the raw stream until EOF.
+4. If the server supports handling these requests, final responses must be emitted **strictly in the order** `/slow` then `/fast`.
+5. If a server/proxy does not handle pipelining well, it may close early, return only one response, or time out. That is why a **local endpoint** is used rather than sending raw socket bytes to external systems.
+6. `in.transferTo(System.out)` only prints raw bytes; it is **not an HTTP parser**. Never use it as a basis for handling JSON bodies, multi-response statuses, or content lengths in production.
+7. The example uses **non-TLS HTTP on loopback** to study framing. Do not switch to HTTPS using a plain `Socket` without a proper TLS stack.
+8. The local server must provide `/slow` and `/fast` endpoints. Without a server, a connect error is a **lab setup error**, not proof the protocol is wrong.
 
-### 16.2. Không chạy thực nghiệm trên dịch vụ không được phép
+### 16.2. Do Not Run Experiments Against Unauthorized Services
 
-Bài lab raw pipeline phải được thực hiện trên server thử nghiệm mà bạn sở hữu/được phép thử. Không dùng raw pipelining làm công cụ “thử parser” hàng loạt lên gateway production. Tập trung học **trật tự response và vòng đời connection**, không thăm dò cấu hình bảo mật của hệ thống khác.
+Raw pipeline labs must be run against test servers you own or are authorized to test. Do not use raw pipelining as a bulk "parser fuzzer" against production gateways. Focus on learning **response ordering and connection lifecycle**, not probing other systems' security setups.
 
-## 17. Thực hành với curl: xác nhận reuse, không đánh đồng pipelining
+## 17. Practice with curl: Confirm Reuse, Do Not Equate with Pipelining
 
-`curl` thuận tiện để kiểm tra HTTP/1.1 status, headers và khả năng **reusing connection**. Tuy nhiên, **hai URLs trong cùng một lệnh curl không tự chứng minh pipelining**. Với cách dùng thông thường, curl có thể xử lý lần lượt, hoặc dùng concurrency/multi-interface theo cấu hình, chứ không nhất thiết pipeline trên một TCP connection.
+`curl` is convenient for checking HTTP/1.1 statuses, headers, and **reusing connections**. However, **two URLs in one curl command do not automatically prove pipelining**. Under normal usage, curl may process sequentially, or use concurrency/multi-interface per configuration, rather than necessarily pipelining on a single TCP connection.
 
-Giả sử bạn có endpoint local `http://127.0.0.1:8080`:
+Suppose you have a local endpoint `http://127.0.0.1:8080`:
 
 ```bash
-# Hai URLs trong cùng một tiến trình; quan sát khả năng reuse.
+# Two URLs in one process; observe reuse behavior.
 curl --verbose --http1.1 \
   http://127.0.0.1:8080/slow \
   http://127.0.0.1:8080/fast
 
-# Yêu cầu đóng connection sau response tương ứng.
+# Request closing the connection after the corresponding response.
 curl --verbose --http1.1 \
   --header 'Connection: close' \
   http://127.0.0.1:8080/slow \
   http://127.0.0.1:8080/fast
 ```
 
-Đọc output:
+Reading output:
 
-- Có thể thấy thông tin tương tự `Re-using existing connection` hoặc số hiệu connection tùy build/version.
-- Nếu server đóng theo `Connection: close`, request sau có thể mở connection mới.
-- **Reuse không phải pipeline:** cần quan sát **thời điểm gửi request 2 so với nhận final response 1**.
-- `curl --no-keepalive` liên quan TCP keepalive probes, **không phải** cơ chế chuẩn để bắt HTTP/1.1 đóng sau mỗi response.
+- You may see messages like `Re-using existing connection` or a connection number depending on build/version.
+- If the server closes per `Connection: close`, the next request may open a new connection.
+- **Reuse is not pipelining:** you must observe **when request 2 is sent relative to receiving final response 1**.
+- `curl --no-keepalive` relates to TCP keepalive probes, **not** the standard mechanism to make HTTP/1.1 close after each response.
 
-### 17.1. Quan sát status và framing
+### 17.1. Observing Status and Framing
 
 ```bash
-# Hiển thị status, headers, body.
+# Show status, headers, body.
 curl --include --http1.1 http://127.0.0.1:8080/slow
 
-# HEAD không có response body.
+# HEAD has no response body.
 curl --head --http1.1 http://127.0.0.1:8080/fast
 
-# Tách HTTP status với thông tin transport.
+# Separate HTTP status from transport details.
 curl --verbose --http1.1 \
   --connect-timeout 3 --max-time 5 \
   http://127.0.0.1:8080/slow
 ```
 
-`--max-time` là giới hạn thời gian phía curl, không phải một HTTP status code. Nếu timeout, client có thể **chưa nhận được response** dù server đã xử lý.
+`--max-time` is a curl client-side time limit, not an HTTP status code. On timeout, the client may **fail to receive a response** even though the server processed the request.
 
-### 17.2. Header và công cụ chỉ thấy chặng client
+### 17.2. Headers and Tools Only See the Client Hop
 
-Với CDN/reverse proxy, curl thường quan sát **client → edge**. Nó không biết chắc gateway → origin có pipeline, connection pool hay dùng HTTP/2. Phải kết hợp log/trace nội bộ để xác định.
+With a CDN/reverse proxy, curl typically observes **client → edge**. It does not know for sure whether gateway → origin uses pipelining, connection pooling, or HTTP/2. Internal logs/traces are needed to verify.
 
-`--verbose` có thể in credential hoặc cookie nếu gửi kèm. Không đưa token, session ID, mật khẩu hoặc nội dung cá nhân vào log chia sẻ.
+`--verbose` can print credentials or cookies if sent. Do not include tokens, session IDs, passwords, or personal data in shared logs.
 
-## 18. Chẩn đoán pipeline qua log và tracing
+## 18. Diagnosing Pipelines via Logs and Tracing
 
-Nếu một request chậm hoặc status khác dự kiến, hãy xác định **chặng**, **thứ tự** và **điểm phát response**.
+If a request is slow or has an unexpected status, determine the **hop**, **order**, and **where the response originated**.
 
-| Quan sát | Giải thích khả dĩ | Cần kiểm chứng |
+| Observation | Possible Explanation | What to Verify |
 | --- | --- | --- |
-| Một connection, hai GET nối tiếp | Sequential reuse hoặc pipelining | Thời điểm gửi GET thứ hai so với final response đầu |
-| Hai requests gửi trước response 1 | Có dấu hiệu pipelining HTTP/1.1 | Cùng connection? Message framing đúng? |
-| `/fast` xử lý xong trước nhưng trả sau `/slow` | HOL do FIFO response | Server processing vs write-completion timestamps |
-| `/fast` trả trước `/slow` ở client | Có thể là **hai connections** hoặc HTTP/2/3 streams | Version, connection ID, stream ID |
-| Origin log thiếu GET thứ hai | Cache HIT, gateway chặn hoặc request chưa forward | Edge cache HIT/MISS, gateway route/access logs |
-| `502 Bad Gateway` | Gateway gặp lỗi upstream | Upstream connect/read/parser logs |
-| `504 Gateway Timeout` | Gateway không nhận upstream response kịp | Upstream timing, deadline, origin/DB spans |
-| TCP reset khi có nhiều outstanding requests | Kết nối bị ngắt trước khi mọi response hoàn chỉnh | Request nào đã đủ response, method nào cần retry |
-| `401` hoặc `407` trong pipeline | Authentication challenge | Auth flow, credential trên từng request, proxy |
-| JSON sai hoặc client chờ mãi | Sai Content-Length/chunked/no-body handling | Framing và HTTP parser state |
+| One connection, two consecutive GETs | Sequential reuse or pipelining | When second GET was sent relative to first final response |
+| Two requests sent before response 1 | Sign of HTTP/1.1 pipelining | Same connection? Valid message framing? |
+| `/fast` finishes processing earlier yet returns after `/slow` | HOL due to response FIFO | Server processing vs write-completion timestamps |
+| `/fast` returns before `/slow` at client | Could be **two connections** or HTTP/2/3 streams | Version, connection ID, stream ID |
+| Origin log missing second GET | Cache HIT, gateway block, or request not forwarded | Edge cache HIT/MISS, gateway route/access logs |
+| `502 Bad Gateway` | Gateway hit upstream error | Upstream connect/read/parser logs |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream | Upstream timing, deadlines, origin/DB spans |
+| TCP reset with multiple outstanding requests | Connection dropped before all responses finished | Which requests completed, which methods can retry |
+| `401` or `407` in a pipeline | Authentication challenge | Auth flow, per-request credentials, proxy |
+| Corrupted JSON or client hangs forever | Wrong Content-Length/chunked/no-body handling | Framing and HTTP parser state |
 
-### 18.1. Gắn request ID, nhưng không coi request ID là session
+### 18.1. Attach Request IDs, But Do Not Treat Request IDs as Sessions
 
-Trong hệ thống production, có thể dùng `traceparent` hoặc request ID đã chuẩn hóa để nối log gateway, origin và downstream. Một connection ID thường chỉ có ý nghĩa **trên một chặng**, còn request ID theo từng request. Không dùng chung connection ID để gộp mọi truy cập thành một user session.
+In production systems, normalized `traceparent` or request IDs can link gateway, origin, and downstream logs. A connection ID usually has meaning **on a single hop**, while a request ID follows each request. Do not use a shared connection ID to lump all traffic into one user session.
 
-Nếu cần vẽ một pipeline cụ thể, ghi:
+If sketching a concrete pipeline, note:
 
 ```text
 TCP connection C17 (client -> gateway, HTTP/1.1):
@@ -958,91 +958,91 @@ TCP connection C17 (client -> gateway, HTTP/1.1):
   t=800 ms  /slow 200      final response complete
   t=810 ms  /fast 200      final response complete
 
-=> Có bằng chứng pipeline nếu request 2 được gửi trước final response 1.
-=> Không thể kết luận /fast được xử lý từ t=1 ms nếu thiếu server trace.
+=> Evidence of pipelining if request 2 was sent before final response 1.
+=> Cannot conclude /fast was processed starting at t=1 ms without server traces.
 ```
 
-Các mốc thời gian trên là **số liệu giả định dùng để học**, không phải benchmark hay một lần đo thật.
+These timestamps are **hypothetical numbers for learning**, not a benchmark or real measurement.
 
-### 18.2. Khi status không đồng nghĩa tầng gây lỗi
+### 18.2. When Status Does Not Equal the Faulting Layer
 
-`200` có thể do CDN cache HIT; origin không nhận request hiện tại. `404` có thể do router không có route hoặc business service không tìm thấy tài nguyên. `504` thường do gateway tạo khi upstream timeout, nhưng nguyên nhân gốc có thể là database chậm.
+`200` may be a CDN cache HIT; the origin received no request on this turn. `404` may mean the router lacks a route or the business service cannot find the resource. `504` is usually generated by a gateway when upstream times out, yet the root cause may be a slow database.
 
-**Đừng giải thích mọi lỗi là “do pipeline”** chỉ vì các requests cùng nằm trên connection. Cần kiểm tra cache, auth, routing, body framing, application latency và transport trước khi kết luận.
+**Do not blame every error on "pipelining"** simply because requests shared a connection. Inspect caching, auth, routing, body framing, application latency, and transport before concluding.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-- **“HTTP/1.1 keep-alive chính là pipelining.”** Không. Sequential reuse chờ response trước, pipeline gửi request mới trước khi nhận response cũ.
-- **“Pipeline nghĩa là response được trả theo thứ tự hoàn tất xử lý.”** Sai. HTTP/1.1 phải gửi final responses **đúng thứ tự request** trên connection.
-- **“Một connection HTTP/1.1 chứa nhiều streams như HTTP/2.”** Sai. HTTP/1.1 không có stream IDs độc lập để multiplex responses.
-- **“Server pipeline buộc phải thực thi handlers song song.”** Không. Server có thể xử lý tuần tự, hoặc xử lý an toàn song song rồi vẫn gửi response FIFO.
-- **“Pipelining luôn tăng tốc mọi API.”** Không. HOL, buffering, compat và backend latency có thể làm lợi ích giảm hoặc gây chậm.
-- **“Hai CompletableFuture sendAsync trong Java chứng minh HTTP/1.1 pipeline.”** Không. Thư viện có thể dùng nhiều TCP connections.
-- **“Hai requests trên cùng TCP connection có thể nhận response đảo thứ tự vì body có Content-Length.”** Không. Framing cho biết ranh giới nhưng không bỏ ràng buộc FIFO.
-- **“HTTP/2 không có HOL ở bất kỳ tầng nào.”** Sai. TCP packet loss vẫn có thể làm các streams HTTP/2 bị chờ.
-- **“HTTP/3 giải quyết database chậm.”** Không. QUIC không làm thay đổi thời gian business logic.
-- **“Content-Length là số ký tự của Java String.”** Sai. Nó liên quan byte count theo framing.
-- **“Chunked là gzip.”** Không. Chunked là transfer coding HTTP/1.1; gzip là content coding.
-- **“304 sẽ có JSON body nếu ETag khớp.”** Sai. `304 Not Modified` không có body; cache dùng bản lưu.
-- **“Client timeout trong pipeline chứng minh request chưa chạy.”** Không. Server có thể xử lý và commit trước khi response bị mất.
-- **“POST có Idempotency-Key header là tự động an toàn.”** Không. Server phải triển khai idempotency contract thực sự.
-- **“Connection: close ở browser buộc origin cũng đóng connection.”** Không. Đây là field hop-by-hop.
-- **“Không thấy request ở origin chứng minh gateway làm mất pipeline.”** Không. Có thể do cache HIT, auth/rate limit hoặc route.
-- **“Pipelining cho phép ghép requests của nhiều user mà không cần kiểm tra auth từng request.”** Sai. Identity/permission phải dựa vào từng request.
-- **“Response 2 có status 200 nên client biết response 1 đã xong.”** Không. Phải biết framing/ordering và parse đủ thông điệp trước.
-- **“Mở 10 TCP connections luôn tốt hơn 1.”** Không. Tăng chi phí kết nối/tài nguyên và có thể gây contention.
-- **“Browser nói h3 nghĩa là origin chạy HTTP/3.”** Không. HTTP version thay đổi được theo chặng.
+- **"HTTP/1.1 keep-alive is pipelining."** No. Sequential reuse waits for the previous response; pipelining sends a new request before receiving the old response.
+- **"Pipelining means responses return in order of processing completion."** False. HTTP/1.1 must send final responses **in request order** on the connection.
+- **"One HTTP/1.1 connection holds multiple streams like HTTP/2."** False. HTTP/1.1 has no independent stream IDs to multiplex responses.
+- **"A pipelined server must execute handlers in parallel."** No. A server may execute sequentially, or execute safely in parallel and still send responses FIFO.
+- **"Pipelining always speeds up every API."** No. HOL, buffering, compatibility issues, and backend latency can reduce gains or cause slowdowns.
+- **"Two Java `CompletableFuture` `sendAsync` calls prove HTTP/1.1 pipelining."** No. The library may use multiple TCP connections.
+- **"Two requests on one TCP connection can receive out-of-order responses because bodies have `Content-Length`."** No. Framing gives boundaries, not relief from FIFO ordering.
+- **"HTTP/2 has no HOL at any layer."** False. TCP packet loss can still make HTTP/2 streams wait.
+- **"HTTP/3 fixes a slow database."** No. QUIC does not alter business-logic execution time.
+- **"`Content-Length` is Java `String` character count."** False. It concerns byte count per framing.
+- **"Chunked is gzip."** False. Chunked is HTTP/1.1 transfer coding; gzip is content coding.
+- **"`304` will carry a JSON body if `ETag` matches."** False. `304 Not Modified` has no body; the cache uses its stored copy.
+- **"A client timeout in a pipeline proves the request did not run."** No. The server may process and commit before the response is lost.
+- **"A `POST` with an `Idempotency-Key` header is automatically safe."** No. The server must actually implement the idempotency contract.
+- **"`Connection: close` at the browser forces the origin to close its connection too."** No. It is a hop-by-hop field.
+- **"Missing request at origin proves the gateway dropped the pipeline."** No. Could be cache HIT, auth/rate limit, or routing.
+- **"Pipelining lets requests from multiple users be combined without per-request auth checks."** False. Identity/permissions must be evaluated per request.
+- **"Response 2 having status 200 tells the client response 1 is done."** No. Framing/ordering must be respected and full messages parsed first.
+- **"Opening 10 TCP connections is always better than 1."** No. It increases connection/resource overhead and can cause contention.
+- **"Browser reporting `h3` means the origin runs HTTP/3."** No. HTTP version can change per hop.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Tình huống A.** Client gửi `GET /a`, chờ nhận `200` đủ body rồi mới gửi `GET /b` trên cùng TCP connection. Đây là sequential reuse hay pipelining?
+**Scenario A.** A client sends `GET /a`, waits for `200` with complete body, and only then sends `GET /b` on the same TCP connection. Is this sequential reuse or pipelining?
 
-**Tình huống B.** Client gửi `GET /slow` và `GET /fast` trên cùng HTTP/1.1 connection trước khi nhận response đầu. Server xử lý `/fast` xong trước. Server có được gửi final response `/fast` trước `/slow` không?
+**Scenario B.** A client sends `GET /slow` and `GET /fast` on the same HTTP/1.1 connection before receiving the first response. The server finishes processing `/fast` first. Can the server send `/fast`'s final response before `/slow`'s?
 
-**Tình huống C.** Hai HTTP/1.1 requests được gửi đồng thời trên **hai TCP connections**. Response request thứ hai hoàn tất trước. Điều này có vi phạm FIFO của HTTP/1.1 pipelining không?
+**Scenario C.** Two HTTP/1.1 requests are sent concurrently on **two TCP connections**. The second request's response completes first. Does this violate HTTP/1.1 pipelining FIFO?
 
-**Tình huống D.** Java app tạo hai `CompletableFuture` bằng `HttpClient.sendAsync()` với Version.HTTP_1_1. Có thể kết luận client dùng pipelining không?
+**Scenario D.** A Java app creates two `CompletableFuture` instances via `HttpClient.sendAsync()` with `Version.HTTP_1_1`. Can we conclude the client used pipelining?
 
-**Tình huống E.** Một HTTP/1.1 response có `Content-Length: 11` và body `{"ok":true}`. Làm sao parser biết bytes tiếp theo có thể thuộc response thứ hai?
+**Scenario E.** An HTTP/1.1 response has `Content-Length: 11` and body `{"ok":true}`. How does the parser know subsequent bytes can belong to the second response?
 
-**Tình huống F.** Response cho `HEAD /metadata` có `Content-Length: 400`. Parser pipeline có cần đọc 400 body bytes trước khi nhận final response kế tiếp không?
+**Scenario F.** A response for `HEAD /metadata` has `Content-Length: 400`. Must the pipeline parser read 400 body bytes before accepting the next final response?
 
-**Tình huống G.** Trong một pipeline, origin trả `304 Not Modified` cho request `GET` có `If-None-Match`. Có body JSON ngay sau header `304` không?
+**Scenario G.** In a pipeline, the origin returns `304 Not Modified` for a `GET` request with `If-None-Match`. Is there a JSON body immediately after the `304` headers?
 
-**Tình huống H.** Gateway nhận hai GET pipeline trên một connection client nhưng gửi chúng tới hai origin connections riêng. Origin trả kết quả GET thứ hai nhanh hơn. Gateway phải làm gì khi trả hai final responses trên connection client HTTP/1.1?
+**Scenario H.** A gateway receives two pipelined GETs on one client connection and sends them over two separate origin connections. The origin returns the second GET's result faster. What must the gateway do when returning both final responses on the client HTTP/1.1 connection?
 
-**Tình huống I.** Client pipeline ba GET; nhận đủ response đầu, sau đó TCP reset trước khi hai response còn lại tới. Có thể retry hai request đó không? Điều kiện nào cần xét?
+**Scenario I.** A client pipelines three GETs; it receives the complete first response, then TCP resets before the remaining two responses arrive. Can those two requests be retried? What conditions should be weighed?
 
-**Tình huống J.** Thao tác `POST /v1/orders` đã commit nhưng response bị mất do connection reset. Vì sao pipelining hay auto retry không thể bảo đảm không tạo đơn trùng?
+**Scenario J.** A `POST /v1/orders` operation committed, but the response was lost due to a connection reset. Why can't pipelining or auto-retry guarantee no duplicate order is created?
 
-**Tình huống K.** CDN cache HIT cho `GET /v1/products/42` và không gọi origin. Có thể dùng sự kiện này để khẳng định origin đang dùng HTTP/1.1 pipelining không?
+**Scenario K.** A CDN has a cache HIT for `GET /v1/products/42` and does not call the origin. Can this event be used to claim the origin uses HTTP/1.1 pipelining?
 
-**Tình huống L.** Browser dùng HTTP/2 đến gateway, gateway dùng HTTP/1.1 đến origin. Browser nhận response B trước A. Có mâu thuẫn với HTTP/1.1 không?
+**Scenario L.** A browser uses HTTP/2 to the gateway, and the gateway uses HTTP/1.1 to the origin. The browser receives response B before A. Is this a contradiction with HTTP/1.1?
 
-**Tình huống M.** Client gặp `401 Unauthorized` ở request đầu trong pipeline. Vì sao requests sau có thể gặp vấn đề xác thực, dù client tưởng đã gửi nhiều GET độc lập?
+**Scenario M.** A client encounters `401 Unauthorized` on the first request in a pipeline. Why might subsequent requests encounter auth issues even though the client thought it sent multiple independent GETs?
 
-**Tình huống N.** Client dùng curl với hai URLs trong một tiến trình và thấy “Re-using existing connection”. Điều gì đã được chứng minh, và điều gì **chưa** được chứng minh?
+**Scenario N.** A client runs curl with two URLs in one process and sees "Re-using existing connection". What has been proven, and what has **not** yet been proven?
 
-**Tình huống O.** Một server gửi response đầu bằng close-delimited body rồi đóng TCP. Có thể tiếp tục gửi final response thứ hai của pipeline trên cùng connection không?
+**Scenario O.** A server sends the first response with a close-delimited body and closes TCP. Can it continue sending the second pipelined final response on the same connection?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Sequential reuse: gửi request 2 sau khi response 1 hoàn chỉnh.
-2. **B:** Không. HTTP/1.1 pipelining yêu cầu final responses theo đúng thứ tự requests nhận trên connection.
-3. **C:** Không. FIFO ràng buộc các responses trên **cùng pipelined connection**, không phải thứ tự toàn cục giữa hai connections.
-4. **D:** Không. `sendAsync()` tạo concurrency ở phía ứng dụng; HTTP/1.1 stack có thể dùng nhiều sockets. Cần trace/số connection và thời điểm gửi.
-5. **E:** `Content-Length` chỉ định số byte body; sau khi đọc đủ 11 byte, final response đã hoàn chỉnh theo framing.
-6. **F:** Không. `HEAD` không mang response body; metadata có thể mô tả kích thước biểu diễn GET tương ứng.
-7. **G:** Không. `304` không có response body. Cache dùng representation đã lưu, nếu có bản phù hợp.
-8. **H:** Gateway phải giữ đúng thứ tự final responses trên connection HTTP/1.1 client, có thể cần buffer response của request sau.
-9. **I:** Có thể cân nhắc retry GET do safe/idempotent semantics với retry budget, deadline và kiểm tra đã nhận response nào; không retry vô hạn.
-10. **J:** Server có thể đã thực hiện side effect; retry cần idempotency key được server hỗ trợ hoặc đối soát trạng thái.
-11. **K:** Không. CDN cache HIT có thể ngăn request tới origin; không cung cấp bằng chứng upstream pipelining.
-12. **L:** Không. HTTP/2 streams phía browser có thể hoàn tất khác thứ tự; gateway có thể dùng nhiều HTTP/1.1 upstream connections hoặc quản lý mapping đúng.
-13. **M:** Requests sau có thể đã gửi trước khi client nhận auth challenge, thiếu credential/ngữ cảnh phù hợp và phải xử lý lại theo chính sách; không nên pipeline phụ thuộc vào auth chưa được xác lập.
-14. **N:** Chứng minh tool có thể đã reuse connection cho nhiều requests theo log của chặng đó; **chưa chứng minh pipelining**, vì có thể request thứ hai chỉ được gửi sau response thứ nhất.
-15. **O:** Không. Đóng TCP để phân định response đầu đồng nghĩa connection đó không thể tiếp tục mang response sau.
+1. **A:** Sequential reuse: request 2 is sent after response 1 completes.
+2. **B:** No. HTTP/1.1 pipelining requires final responses strictly in the order requests were received on the connection.
+3. **C:** No. FIFO binds responses on **the same pipelined connection**, not global order across two connections.
+4. **D:** No. `sendAsync()` creates application-level concurrency; the HTTP/1.1 stack may use multiple sockets. Traces/connection IDs and send timings are needed.
+5. **E:** `Content-Length` specifies the number of body bytes; after reading 11 bytes, the final response is complete per framing.
+6. **F:** No. `HEAD` carries no response body; metadata can describe the corresponding GET representation size.
+7. **G:** No. `304` has no response body. The cache uses its stored representation, if a suitable one exists.
+8. **H:** The gateway must preserve final response order on the client's HTTP/1.1 connection, potentially buffering the later request's response.
+9. **I:** Retrying GETs can be considered given safe/idempotent semantics, with a retry budget, deadline, and checking which responses already arrived; do not retry infinitely.
+10. **J:** The server may already have executed side effects; retries require a server-supported idempotency key or state reconciliation.
+11. **K:** No. A CDN cache HIT can prevent requests from reaching the origin; it provides no evidence of upstream pipelining.
+12. **L:** No. Browser-side HTTP/2 streams can complete out of order; the gateway can use multiple HTTP/1.1 upstream connections or manage proper mapping.
+13. **M:** Subsequent requests may have been sent before the client received the auth challenge, lacking proper credentials/context and needing policy-compliant reprocessing; do not pipeline requests dependent on unestablished auth.
+14. **N:** Proves the tool likely reused a connection across multiple requests per that hop's logs; **does not prove pipelining**, because the second request may have been sent only after the first response finished.
+15. **O:** No. Closing TCP to delimit the first response means that connection cannot carry subsequent responses.
 
 ---
 
-**Ghi nhớ:** **HTTP/1.1 sequential reuse** cho phép gửi nhiều request lần lượt trên một persistent connection; **HTTP/1.1 pipelining** cho phép gửi request tiếp **trước khi** nhận final response trước, nhưng final responses trên connection ấy **phải được gửi theo thứ tự request**. Vì thế pipelining không phải multiplexing và vẫn chịu **head-of-line blocking**; nó còn làm timeout, connection close, framing, auth và retry khó xử lý hơn. Khi phân tích nhiều request, hãy xác minh **connection nào, thứ tự gửi nào, ranh giới body ở đâu, response nào đã hoàn chỉnh và có side effect nào đã xảy ra**. HTTP/2/3 hỗ trợ streams độc lập hơn, nhưng **không thay thế ngữ nghĩa method, bảo mật, cache, redirect hay idempotency của API**.
+**Remember:** **HTTP/1.1 sequential reuse** allows sending multiple requests one after another on a persistent connection; **HTTP/1.1 pipelining** allows sending the next request **before** receiving the previous final response, yet final responses on that connection **must be sent in request order**. Thus pipelining is not multiplexing and still suffers **head-of-line blocking**; it also makes timeouts, connection closure, framing, auth, and retries harder to manage. When analyzing multiple requests, determine **which connection, which send order, where body boundaries lie, which responses completed, and what side effects may have occurred**. HTTP/2/3 support more independent streams, but **do not replace method semantics, security, caching, redirects, or API idempotency**.

@@ -1,14 +1,14 @@
-# Phiên bản hóa định dạng thời gian và biểu diễn số
+# Versioning Time Formats and Numeric Representations
 
-Thời gian và số là hai nhóm dữ liệu dễ gây lỗi tương thích khi API thay đổi. Một timestamp có thể là chuỗi ISO-8601, số epoch giây hoặc epoch mili giây. Một số tiền có thể là JSON number, chuỗi thập phân hoặc số nguyên theo đơn vị nhỏ nhất. Các biểu diễn này nhìn qua có vẻ tương đương, nhưng consumer có thể parse theo kiểu khác, mất độ chính xác hoặc hiểu sai đơn vị.
+Time and numbers are two data categories that easily cause compatibility bugs when an API evolves. A timestamp might be an ISO-8601 string, epoch seconds, or epoch milliseconds. A monetary amount might be a JSON number, a decimal string, or an integer in minor units. These representations look equivalent at a glance, yet consumers can parse them into different types, lose precision, or misinterpret units.
 
-Với Jackson, cần xác định hợp đồng JSON trước rồi cấu hình kiểu Java, serializer/deserializer và mapper theo hợp đồng đó. Không nên để định dạng wire phụ thuộc ngầm vào default của phiên bản Jackson hoặc một tùy chọn runtime chưa được công bố.
+With Jackson, define the JSON contract first and then configure Java types, serializers/deserializers, and mappers to match that contract. Never let wire formats depend implicitly on a Jackson version's defaults or an undocumented runtime option.
 
-Bài học này tập trung vào việc chọn kiểu thời gian, định dạng timestamp, timezone, độ chính xác số, cấu hình Jackson và cách tiến hóa hợp đồng mà không làm hỏng consumer hiện tại.
+This lesson focuses on choosing time types, timestamp formats, timezones, numeric precision, Jackson configuration, and how to evolve contracts without breaking existing consumers.
 
-## 1. Định dạng wire là một phần của hợp đồng dữ liệu
+## 1. Wire Formats Are Part of the Data Contract
 
-Cùng một thời điểm có thể được biểu diễn theo nhiều cách:
+The same point in time can be represented in several ways:
 
 ~~~json
 {
@@ -18,63 +18,63 @@ Cùng một thời điểm có thể được biểu diễn theo nhiều cách:
 }
 ~~~
 
-Ba field trên có thể đại diện cùng thời điểm, nhưng consumer cần biết:
+All three fields can represent the same instant, yet consumers need to know:
 
-- Giá trị là chuỗi hay số?
-- Nếu là số, đơn vị là giây, mili giây hay nano giây?
-- Thời điểm được tính theo UTC hay theo offset địa phương?
-- Có phần thập phân biểu diễn mili/micro/nano giây không?
-- Consumer có cần giữ nguyên timezone/region hay chỉ cần một instant trên timeline?
+- Is the value a string or a number?
+- If numeric, is the unit seconds, milliseconds, or nanoseconds?
+- Is the time expressed in UTC or with a local offset?
+- Is there a fractional part representing milli/micro/nanoseconds?
+- Does the consumer need to preserve the timezone/region, or only an instant on the timeline?
 
-Đổi từ chuỗi sang số, đổi epoch milliseconds thành epoch seconds hoặc bỏ offset khỏi timestamp đều có thể là thay đổi breaking. Vì vậy, hãy coi tên field, kiểu JSON, đơn vị, timezone và precision là một phần của schema API.
+Changing from string to number, switching epoch milliseconds to epoch seconds, or dropping offsets from timestamps can all be breaking changes. Treat field names, JSON types, units, timezones, and precision as part of the API schema.
 
-## 2. Chọn đúng kiểu Java Time
+## 2. Choosing the Right Java Time Type
 
-Jackson hỗ trợ các kiểu trong `java.time` thông qua module Java Time. Trước hết, chọn kiểu Java theo ý nghĩa nghiệp vụ:
+Jackson supports `java.time` types through the Java Time module. First, pick the Java type based on business meaning:
 
-| Kiểu Java | Ý nghĩa | Ví dụ biểu diễn |
+| Java Type | Meaning | Example Representation |
 |---|---|---|
-| `LocalDate` | Ngày lịch, không có giờ hoặc múi giờ | `2026-11-12` |
-| `LocalTime` | Giờ trong ngày, không có ngày/múi giờ | `09:30:00` |
-| `LocalDateTime` | Ngày và giờ địa phương, không xác định instant | `2026-11-12T09:30:00` |
-| `OffsetDateTime` | Ngày giờ kèm UTC offset | `2026-11-12T17:30:00+07:00` |
-| `ZonedDateTime` | Ngày giờ gắn với ZoneId và bộ quy tắc timezone | `2026-11-12T17:30:00+07:00[Asia/Ho_Chi_Minh]` |
-| `Instant` | Một điểm trên timeline UTC | `2026-11-12T10:30:00Z` |
-| `Duration` | Khoảng thời gian theo giây/nano giây | Không phải ngày giờ lịch |
-| `Period` | Khoảng thời gian theo năm/tháng/ngày lịch | Không phải số giây cố định |
+| `LocalDate` | Calendar date, no time of day or timezone | `2026-11-12` |
+| `LocalTime` | Time of day, no date or timezone | `09:30:00` |
+| `LocalDateTime` | Local date and time, does not identify an instant | `2026-11-12T09:30:00` |
+| `OffsetDateTime` | Date and time with a UTC offset | `2026-11-12T17:30:00+07:00` |
+| `ZonedDateTime` | Date and time tied to a ZoneId and timezone rules | `2026-11-12T17:30:00+07:00[Asia/Ho_Chi_Minh]` |
+| `Instant` | A point on the UTC timeline | `2026-11-12T10:30:00Z` |
+| `Duration` | Time span in seconds/nanoseconds | Not a calendar date-time |
+| `Period` | Time span in calendar years/months/days | Not a fixed number of seconds |
 
-Không dùng `LocalDateTime` cho thời điểm sự kiện toàn hệ thống nếu cần xác định chính xác một instant. Ví dụ `2026-11-12T09:30:00` không cho biết đó là 09:30 ở TP.HCM, London hay UTC.
+Do not use `LocalDateTime` for system-wide event timestamps when an exact instant must be identified. For example, `2026-11-12T09:30:00` does not tell whether it is 09:30 in Ho Chi Minh City, London, or UTC.
 
-Với thời điểm tạo bản ghi, thời điểm giao dịch hoặc log event, `Instant` thường là lựa chọn phù hợp. Nếu cần giữ offset người dùng gửi, dùng `OffsetDateTime`. Nếu nghiệp vụ phụ thuộc quy tắc vùng như lịch làm việc tại một thành phố, giữ thêm `ZoneId` hoặc `ZonedDateTime`.
+For record creation timestamps, transaction timestamps, or event logs, `Instant` is usually the right choice. If you need to keep the sender's offset, use `OffsetDateTime`. If business logic depends on regional rules such as schedules in a specific city, store a `ZoneId` or `ZonedDateTime`.
 
-## 3. Phân biệt Instant, offset và timezone
+## 3. Distinguishing Instant, Offset, and Timezone
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa.
+These three concepts are related but not interchangeable:
 
-- **Instant:** một điểm duy nhất trên timeline, thường được trao đổi theo UTC.
-- **Offset:** độ lệch cố định so với UTC tại thời điểm đó, ví dụ `+07:00`.
-- **ZoneId:** tên vùng timezone như `Asia/Ho_Chi_Minh`, có bộ quy tắc lịch sử và quy tắc thay đổi theo thời gian.
+- **Instant:** a unique point on the timeline, commonly exchanged in UTC.
+- **Offset:** a fixed shift from UTC at that moment, such as `+07:00`.
+- **ZoneId:** a timezone region name such as `Asia/Ho_Chi_Minh`, carrying historical and future transition rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 2026-11-12T17:30:00+07:00
 2026-11-12T10:30:00Z
 ~~~
 
-Hai chuỗi trên biểu diễn cùng một instant.
+Both strings represent the same instant.
 
-Nhưng offset `+07:00` không nói rằng thời điểm thuộc vùng `Asia/Ho_Chi_Minh`. Nhiều vùng có thể dùng cùng offset ở một thời điểm nhưng có quy tắc lịch sử hoặc tương lai khác nhau.
+However, offset `+07:00` does not mean the instant belongs to `Asia/Ho_Chi_Minh`. Multiple regions can share the same offset at one point in time while having different historical or future rules.
 
-Nếu cần lên lịch một sự kiện địa phương trong tương lai, chẳng hạn "09:00 tại Paris vào ngày 15 tháng 3", lưu ngày giờ địa phương cùng ZoneId. Không chỉ lưu offset hiện tại, vì quy tắc daylight saving time có thể thay đổi.
+When scheduling a future local event—such as "09:00 in Paris on March 15"—store the local date-time together with the ZoneId. Do not store only the current offset, because daylight saving time rules can shift.
 
-Với thời điểm đã xảy ra, lưu `Instant` và nếu cần cho audit thì giữ thêm zone/offset gốc do người gửi cung cấp.
+For events that already occurred, store `Instant` and, if needed for audit purposes, also retain the original zone/offset supplied by the sender.
 
-## 4. Dùng ISO-8601 hoặc RFC 3339 cho API
+## 4. Using ISO-8601 or RFC 3339 for APIs
 
-Đối với API JSON, chuỗi timestamp theo ISO-8601/RFC 3339 thường dễ đọc và ít mơ hồ hơn số epoch không có tên đơn vị.
+For JSON APIs, ISO-8601/RFC 3339 timestamp strings are usually clearer and less ambiguous than unitless epoch numbers.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -85,18 +85,18 @@ Ví dụ:
 }
 ~~~
 
-Quy ước có thể dùng:
+Usable conventions:
 
 - `LocalDate`: `YYYY-MM-DD`.
-- `Instant`: UTC với hậu tố `Z`.
-- `OffsetDateTime`: ngày giờ có offset `+HH:MM` hoặc `-HH:MM`.
-- Tránh chuỗi local date-time không offset nếu field thực chất là một instant.
+- `Instant`: UTC with trailing `Z`.
+- `OffsetDateTime`: date-time with offset `+HH:MM` or `-HH:MM`.
+- Avoid offset-less local date-time strings if the field actually represents an instant.
 
-RFC 3339 là profile timestamp của ISO-8601 dành cho Internet protocols. Trong OpenAPI/JSON Schema, field timestamp thường được mô tả là `type: string, format: date-time`; ngày lịch là `type: string, format: date`. Hãy công bố precision và quy tắc timezone kèm schema, vì chỉ ghi `date-time` chưa mô tả hết các yêu cầu nghiệp vụ.
+RFC 3339 is an ISO-8601 timestamp profile for Internet protocols. In OpenAPI/JSON Schema, timestamp fields are typically described as `type: string, format: date-time`; calendar dates as `type: string, format: date`. Publish precision and timezone rules alongside the schema, since writing `date-time` alone does not capture all business requirements.
 
-## 5. Đăng ký JavaTimeModule
+## 5. Registering JavaTimeModule
 
-Jackson Databind cần module Java Time để hỗ trợ các kiểu `java.time`:
+Jackson Databind requires the Java Time module to support `java.time` types:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -110,37 +110,37 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi tắt `WRITE_DATES_AS_TIMESTAMPS`, các kiểu ngày giờ được hỗ trợ thường được ghi thành chuỗi theo formatter tương ứng. Đây là cấu hình hữu ích cho hợp đồng JSON dùng ISO-8601.
+When `WRITE_DATES_AS_TIMESTAMPS` is disabled, supported date-time types are normally written as strings using their corresponding formatters. This is helpful for JSON contracts using ISO-8601.
 
-Có thể đăng ký qua `ObjectMapper.registerModule(new JavaTimeModule())` nếu mapper được tạo theo cách thông thường.
+You can also register via `ObjectMapper.registerModule(new JavaTimeModule())` when constructing the mapper conventionally.
 
-Trong ứng dụng framework, kiểm tra mapper thực tế do framework cấu hình. Đừng tạo thêm một ObjectMapper riêng trong service chỉ để parse timestamp nếu mapper production đã có module, naming strategy hoặc custom serializer khác.
+In framework applications, inspect the actual mapper configured by the framework. Do not create a separate ObjectMapper inside a service solely to parse timestamps when the production mapper already configures other modules, naming strategies, or custom serializers.
 
-## 6. Cẩn thận với WRITE_DATES_AS_TIMESTAMPS
+## 6. Watch Out for WRITE_DATES_AS_TIMESTAMPS
 
-Nếu bật `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`, Java Time module có thể ghi nhiều kiểu thời gian dưới dạng số hoặc cấu trúc số.
+When `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` is enabled, the Java Time module can write many time types as numbers or numeric structures.
 
-Ví dụ `LocalDateTime` có thể được ghi thành array các thành phần ngày giờ thay vì chuỗi:
+For example, `LocalDateTime` may be written as an array of date-time components instead of a string:
 
 ~~~json
 [2026, 11, 12, 9, 30, 0]
 ~~~
 
-Đây là JSON hợp lệ nhưng có thể không phù hợp với consumer mong đợi RFC 3339 string.
+This is valid JSON, yet incompatible with consumers expecting an RFC 3339 string.
 
-Với `Instant`, timestamp số còn phụ thuộc cấu hình nano/ milli giây. Vì vậy, không nên để một feature toàn mapper quyết định wire format mà không có test hợp đồng.
+For `Instant`, numeric timestamps also depend on nanosecond/millisecond settings. Therefore, do not let a mapper-wide feature dictate wire formats without contract tests.
 
-Để API ổn định, cấu hình rõ:
+For API stability, configure explicitly:
 
 ~~~java
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Sau đó kiểm thử output thực tế của từng kiểu ngày giờ quan trọng. Nếu một field legacy cần numeric timestamp, xử lý riêng ở property hoặc DTO thay vì bật timestamps toàn mapper cho mọi field.
+Then test the actual output for every important date-time type. If a legacy field requires a numeric timestamp, handle it per property or DTO rather than enabling numeric timestamps globally for all fields.
 
-## 7. Epoch seconds và epoch milliseconds
+## 7. Epoch Seconds and Epoch Milliseconds
 
-Nếu hợp đồng bắt buộc dùng số epoch, phải đặt tên field hoặc tài liệu hóa đơn vị rõ ràng.
+If a contract mandates epoch numbers, make the unit clear in field names or documentation:
 
 ~~~json
 {
@@ -149,18 +149,18 @@ Nếu hợp đồng bắt buộc dùng số epoch, phải đặt tên field ho�
 }
 ~~~
 
-Không dùng tên chung chung như `createdAt: 1794479400` nếu consumer không thể biết đơn vị.
+Do not use generic names like `createdAt: 1794479400` if consumers cannot tell the unit.
 
-Jackson Java Time module có hai feature quan trọng:
+The Jackson Java Time module has two key features:
 
-- `SerializationFeature.WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`: khi ghi timestamp số, điều khiển việc dùng độ chính xác nano giây hay mili giây theo kiểu và serializer.
-- `DeserializationFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS`: điều khiển cách diễn giải timestamp số khi đọc.
+- `SerializationFeature.WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`: when writing numeric timestamps, controls whether nanosecond or millisecond precision is used depending on type and serializer.
+- `DeserializationFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS`: controls how numeric timestamps are interpreted on read.
 
-Với các kiểu instant, khi chế độ nano giây được bật, timestamp có thể được biểu diễn bằng số giây với phần thập phân. Khi tắt, giá trị số được biểu diễn/diễn giải theo mili giây. Cấu hình mặc định và chi tiết có thể phụ thuộc kiểu Java Time và phiên bản module; hãy khóa rõ behavior trong mapper và test.
+For instant types, when nanosecond mode is enabled, timestamps may be represented as seconds with a fractional part. When disabled, numeric values are represented/interpreted in milliseconds. Defaults and details can vary by Java Time type and module version; pin behavior explicitly on the mapper and test it.
 
-Đổi đơn vị mà không đổi tên field là thay đổi breaking. Ví dụ một consumer hiểu số là milliseconds nhưng server bắt đầu gửi seconds sẽ tạo thời điểm sai lệch 1.000 lần.
+Changing units without renaming the field is a breaking change. For example, if a consumer expects milliseconds and the server starts sending seconds, the resulting time shifts by a factor of 1,000.
 
-Nếu cần chuyển đổi thủ công:
+When manual conversion is needed:
 
 ~~~java
 Instant fromSeconds = Instant.ofEpochSecond(epochSeconds);
@@ -170,38 +170,38 @@ long seconds = instant.getEpochSecond();
 long millis = instant.toEpochMilli();
 ~~~
 
-Không nhân hoặc chia timestamp bằng một hằng số ở nhiều nơi rải rác. Đặt conversion tại boundary và dùng tên biến/field thể hiện đơn vị.
+Avoid multiplying or dividing timestamps by constants across scattered places. Keep conversions at the boundary and use variable/field names that reflect the unit.
 
-## 8. Precision thời gian: giây, mili, micro và nano giây
+## 8. Time Precision: Seconds, Milliseconds, Microseconds, and Nanoseconds
 
-`Instant` có độ chính xác tới nano giây trong mô hình Java:
+`Instant` carries nanosecond precision in Java's model:
 
 ~~~java
 Instant instant = Instant.parse("2026-11-12T10:30:00.123456789Z");
 ~~~
 
-Nhưng hệ thống bên dưới có thể chỉ lưu đến milliseconds hoặc microseconds. Nếu serialize 9 chữ số rồi database chỉ giữ 3 chữ số, round-trip không còn giữ nguyên giá trị.
+However, underlying systems may store only milliseconds or microseconds. If you serialize 9 fractional digits while the database retains 3, round-trips will not preserve the exact value.
 
-Cần thống nhất:
+Align across the stack:
 
-- Độ chính xác nguồn có thể tạo ra.
-- Độ chính xác database lưu được.
-- Độ chính xác JSON API phát ra.
-- Quy tắc truncate hay round khi giảm precision.
+- The precision the source can generate.
+- The precision the database can store.
+- The precision the JSON API emits.
+- Truncation vs. rounding rules when reducing precision.
 
-Ví dụ, nếu API chỉ hỗ trợ milliseconds, có thể chuẩn hóa trước khi ghi:
+For example, if an API supports only milliseconds, normalize before writing:
 
 ~~~java
 Instant normalized = instant.truncatedTo(ChronoUnit.MILLIS);
 ~~~
 
-Không tự làm tròn nếu nghiệp vụ yêu cầu cắt phần dư; hai cách có thể tạo kết quả khác nhau gần ranh giới giây.
+Do not round automatically if business rules call for truncation; the two produce different results near second boundaries.
 
-Nếu consumer dùng JavaScript `Date`, độ chính xác thường chỉ đến milliseconds. Nếu gửi nano giây, consumer đó có thể bỏ phần precision bổ sung khi parse. Cần công bố rõ precision để client không giả định giữ được toàn bộ chữ số.
+If consumers use JavaScript `Date`, precision is typically capped at milliseconds. Sending nanoseconds can cause those consumers to discard extra sub-millisecond digits when parsing. Publish precision clearly so clients do not assume all digits are preserved.
 
-## 9. Dùng @JsonFormat cho format riêng của property
+## 9. Using @JsonFormat for Property-Specific Formats
 
-Khi một API legacy yêu cầu pattern riêng, có thể dùng `@JsonFormat` trên property:
+When a legacy API requires a custom pattern, use `@JsonFormat` on the property:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -229,24 +229,24 @@ JSON:
 }
 ~~~
 
-Dùng `uuuu` khi cần strict proleptic year với `DateTimeFormatter`; pattern `yyyy` là year-of-era và có ngữ nghĩa khác trong strict parsing.
+Use `uuuu` when strict proleptic year parsing is needed with `DateTimeFormatter`; pattern `yyyy` represents year-of-era and has different semantics in strict parsing.
 
-Với timestamp có offset, pattern phải giữ được offset. Tuy nhiên, chỉ nên tự định nghĩa pattern khi hợp đồng thực sự yêu cầu; formatter ISO tiêu chuẩn thường dễ tương tác hơn.
+For timestamps with offsets, the pattern must preserve the offset. Define custom patterns only when the contract truly demands them; standard ISO formatters are generally easier to interoperate with.
 
-Không gắn timezone tùy tiện cho `LocalDateTime`. Kiểu này không đại diện một instant và không chứa offset. Nếu cần timezone, đổi kiểu sang `OffsetDateTime`/`ZonedDateTime` hoặc truyền ZoneId riêng rồi quy đổi theo quy tắc nghiệp vụ.
+Never attach an arbitrary timezone to `LocalDateTime`. That type does not represent an instant and carries no offset. If a timezone is needed, switch the type to `OffsetDateTime`/`ZonedDateTime` or pass a separate ZoneId and convert per business rules.
 
-## 10. DST và lịch địa phương
+## 10. DST and Local Schedules
 
-Một thời gian địa phương có thể không tồn tại hoặc bị lặp lại khi chuyển daylight saving time ở một số vùng.
+A local wall-clock time may not exist or may occur twice during daylight saving time transitions in certain regions.
 
-Ví dụ ở vùng có DST:
+For example, in regions observing DST:
 
-- Đồng hồ nhảy từ 01:59 lên 03:00: một số giờ local không tồn tại.
-- Đồng hồ quay lại từ 02:00 về 01:00: một số giờ local xuất hiện hai lần.
+- Clocks spring forward from 01:59 to 03:00: certain local times do not exist.
+- Clocks fall back from 02:00 to 01:00: certain local times occur twice.
 
-Một `LocalDateTime` như `2026-10-25T02:30` có thể chưa đủ để xác định instant nếu vùng timezone có overlap vào thời điểm đó.
+A `LocalDateTime` such as `2026-10-25T02:30` may be insufficient to pinpoint an instant if that timezone has an overlap at that time.
 
-Với lịch hẹn hoặc lịch chạy định kỳ:
+For appointments or recurring schedules:
 
 ~~~java
 LocalDateTime local = LocalDateTime.of(2026, 10, 25, 2, 30);
@@ -255,17 +255,17 @@ ZoneId zone = ZoneId.of("Europe/Paris");
 List<ZoneOffset> offsets = zone.getRules().getValidOffsets(local);
 ~~~
 
-- Không có offset hợp lệ: local time nằm trong DST gap.
-- Có một offset: thời điểm xác định duy nhất.
-- Có hai offset: local time nằm trong DST overlap và cần chọn offset theo chính sách.
+- Zero valid offsets: the local time falls inside a DST gap.
+- One valid offset: the instant is uniquely determined.
+- Two valid offsets: the local time falls inside a DST overlap and an offset must be chosen by policy.
 
-Hãy quyết định rõ hệ thống sẽ từ chối giờ không tồn tại, tự dịch sang giờ hợp lệ tiếp theo hay áp dụng quy tắc khác. Với giờ bị lặp, xác định chọn lần xuất hiện đầu hay sau. Không để behavior này ngầm phụ thuộc vào cách gọi `atZone()`.
+Explicitly decide whether the system rejects non-existent times, shifts to the next valid time, or applies another rule. For repeated times, decide whether to pick the earlier or later occurrence. Never let this behavior depend implicitly on `atZone()`.
 
-## 11. Biểu diễn số: JSON number, string hay integer theo đơn vị nhỏ nhất?
+## 11. Numeric Representations: JSON Number, String, or Integer Minor Units?
 
-JSON có một kiểu number về mặt cú pháp, nhưng client có thể ánh xạ nó vào kiểu số khác nhau.
+JSON has a single syntactic number type, yet clients may map it into different numeric types.
 
-Ví dụ cùng một giá trị:
+Examples of the same value:
 
 ~~~json
 {
@@ -275,52 +275,52 @@ Ví dụ cùng một giá trị:
 }
 ~~~
 
-Các lựa chọn:
+Options:
 
-| Biểu diễn | Ưu điểm | Rủi ro/đánh đổi |
+| Representation | Advantage | Risk / Trade-off |
 |---|---|---|
-| JSON number thập phân | Dễ đọc, tương thích với BigDecimal ở Java | Một số client parse thành binary floating point và mất precision |
-| Chuỗi decimal | Giữ chính xác chữ số và scale theo quy ước chuỗi | Consumer phải parse; schema cần mô tả format |
-| Số nguyên minor units | Tránh sai số thập phân trong phép tính tiền | Phải biết currency scale và đơn vị; không phải currency nào cũng có 2 chữ số |
-| JSON number nguyên lớn | Gọn và dễ xử lý với BigInteger | Một số runtime như JavaScript không giữ mọi integer lớn chính xác |
+| Decimal JSON number | Readable, compatible with Java BigDecimal | Some clients parse into binary floating point and lose precision |
+| Decimal string | Preserves exact digits and scale per string convention | Consumers must parse; schema must document format |
+| Integer minor units | Avoids decimal rounding in monetary math | Must know currency scale and unit; not all currencies have 2 decimal places |
+| Large integer JSON number | Compact and convenient with BigInteger | Runtimes like JavaScript cannot represent all large integers accurately |
 
-Đối với tiền, chọn một representation và công bố rõ currency, scale, rounding mode. Không giả định mọi tiền tệ đều có hai chữ số thập phân.
+For money, choose one representation and explicitly publish currency, scale, and rounding mode. Do not assume every currency has two decimal places.
 
-## 12. BigDecimal và Double khác nhau
+## 12. Differences Between BigDecimal and Double
 
-`BigDecimal` biểu diễn số thập phân bằng precision/scale, phù hợp cho tiền và số đo cần độ chính xác thập phân. `double` dùng binary floating point nên nhiều số thập phân không thể biểu diễn chính xác.
+`BigDecimal` represents decimals using precision and scale, suited for money and measurements requiring exact decimal representation. `double` uses binary floating point, so many decimal fractions cannot be represented exactly.
 
-Ví dụ:
+Example:
 
 ~~~java
 BigDecimal exact = new BigDecimal("0.1");
 double approximate = 0.1;
 ~~~
 
-Không tạo BigDecimal từ double nếu cần giá trị decimal chính xác:
+Never construct BigDecimal from a double when exact decimal values are required:
 
 ~~~java
 BigDecimal unsafe = new BigDecimal(0.1);
 BigDecimal safe = new BigDecimal("0.1");
 ~~~
 
-Giá trị `unsafe` chứa biểu diễn binary floating point đã làm tròn của double. Dùng String hoặc `BigDecimal.valueOf(double)` khi phải bắt đầu từ double, nhưng với dữ liệu tiền tệ nên nhận decimal trực tiếp từ input đã được kiểm soát.
+`unsafe` holds the rounded binary floating-point approximation of the double. Use String or `BigDecimal.valueOf(double)` if you must start from a double, though monetary data should ingest decimals directly from controlled inputs.
 
-Khi deserialize JSON number vào field `BigDecimal`, Jackson có thể đọc decimal chính xác theo nội dung số. Khi deserialize vào `Double`, độ chính xác binary floating point áp dụng.
+When deserializing a JSON number into a `BigDecimal` field, Jackson can read the exact decimal digits from the number content. When deserializing into `Double`, binary floating-point precision applies.
 
-## 13. Cấu hình BigDecimal cho dữ liệu không có kiểu đích cụ thể
+## 13. Configuring BigDecimal for Untyped Data
 
-Nếu DTO khai báo rõ:
+If the DTO declares explicitly:
 
 ~~~java
 private BigDecimal amount;
 ~~~
 
-Jackson biết kiểu đích và deserialize vào BigDecimal.
+Jackson knows the target type and deserializes into BigDecimal.
 
-Nhưng với kiểu tổng quát như `Object`, `Map<String, Object>` hoặc một số trường hợp tree model, Jackson phải chọn kiểu Java cho number không có target type cụ thể.
+However, for generic types such as `Object`, `Map<String, Object>`, or certain tree model cases, Jackson must pick a Java type for numbers lacking a specific target type.
 
-Có thể cấu hình:
+You can configure:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -329,30 +329,30 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-- `USE_BIG_DECIMAL_FOR_FLOATS`: dùng BigDecimal cho floating-point number trong untyped deserialization.
-- `USE_BIG_INTEGER_FOR_INTS`: dùng BigInteger cho integer trong untyped deserialization.
+- `USE_BIG_DECIMAL_FOR_FLOATS`: uses BigDecimal for floating-point numbers in untyped deserialization.
+- `USE_BIG_INTEGER_FOR_INTS`: uses BigInteger for integers in untyped deserialization.
 
-Hai feature này không có nghĩa mọi field Float/Double/Integer đã khai báo tường minh đều tự đổi kiểu. Chúng chủ yếu tác động đến number không có kiểu đích cụ thể.
+These two features do not automatically alter fields explicitly declared as Float, Double, or Integer. They primarily affect numbers without a concrete target type.
 
-Nếu dữ liệu được đọc vào `JsonNode`, cách node số được tạo cũng chịu ảnh hưởng bởi cấu hình tương ứng và phiên bản Jackson. Khi cần giữ chính xác decimal trong tree, hãy bật và kiểm thử `USE_BIG_DECIMAL_FOR_FLOATS` trên mapper dùng để đọc tree.
+When reading data into `JsonNode`, how numeric nodes are built is also influenced by corresponding configuration and Jackson version. When decimal precision must be preserved in trees, enable and test `USE_BIG_DECIMAL_FOR_FLOATS` on the mapper reading the tree.
 
-## 14. BigDecimal và cách ghi số dạng plain hay scientific notation
+## 14. BigDecimal Plain vs. Scientific Notation Output
 
-Một `BigDecimal` có thể có biểu diễn dạng scientific notation:
+A `BigDecimal` can have a representation in scientific notation:
 
 ~~~java
 BigDecimal value = new BigDecimal("1E+3");
 ~~~
 
-JSON number cho phép exponent, vì vậy `1E+3` là biểu diễn số hợp lệ và tương đương 1000 về giá trị. Nhưng một số consumer hoặc hợp đồng muốn dạng plain:
+JSON numbers allow exponents, so `1E+3` is a valid JSON number mathematically equal to 1000. Yet some consumers or contracts expect plain form:
 
 ~~~json
 1000
 ~~~
 
-Jackson Core có tùy chọn `WRITE_BIGDECIMAL_AS_PLAIN` (ở các phiên bản mới có thể cấu hình qua `StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN`) để yêu cầu ghi BigDecimal không dùng exponent.
+Jackson Core provides `WRITE_BIGDECIMAL_AS_PLAIN` (in newer versions configurable via `StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN`) to emit BigDecimal without exponents.
 
-Ví dụ với API Core tương ứng phiên bản:
+Example using the version-appropriate Core API:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -363,21 +363,21 @@ ObjectMapper mapper = JsonMapper.builder(factory)
     .build();
 ~~~
 
-Tên API/feature cần đối chiếu với phiên bản Jackson Core đang dùng. Nếu hợp đồng yêu cầu đúng dạng chuỗi decimal với số chữ số cụ thể, hãy định dạng thành String theo quy tắc nghiệp vụ thay vì chỉ dựa vào plain-number output.
+Verify the exact API/feature name against your Jackson Core version. If the contract requires an exact decimal string with a fixed digit count, format it into a String per business rules instead of relying solely on plain-number output.
 
-Plain notation không tự đặt scale. `1.0`, `1.00` và `1` có cùng giá trị số nhưng có thể mang ý nghĩa scale khác nhau trong hợp đồng. Nếu scale quan trọng, định nghĩa rõ số chữ số thập phân và kiểm thử output.
+Plain notation does not automatically enforce scale. `1.0`, `1.00`, and `1` share the same numeric value yet can carry different scale semantics in a contract. If scale matters, specify the exact number of fractional digits and test the output.
 
-## 15. Integer lớn và giới hạn JavaScript
+## 15. Large Integers and JavaScript Limits
 
-JavaScript `Number` dùng IEEE-754 double. Integer chỉ được biểu diễn chính xác liên tục đến:
+JavaScript `Number` uses IEEE-754 double precision. Contiguous integers are exact only up to:
 
 ~~~text
 9007199254740991
 ~~~
 
-Đây là `Number.MAX_SAFE_INTEGER`. Nếu API gửi ID, account number hoặc counter lớn hơn giới hạn này dưới dạng JSON number, một số consumer JavaScript có thể làm tròn và thay đổi giá trị.
+This is `Number.MAX_SAFE_INTEGER`. If an API sends IDs, account numbers, or counters exceeding this limit as JSON numbers, JavaScript consumers can round and alter the value.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -385,9 +385,9 @@ Ví dụ:
 }
 ~~~
 
-Consumer parse thành JavaScript Number có thể không giữ chính xác integer ban đầu.
+A consumer parsing this into a JavaScript Number may fail to retain the exact original integer.
 
-Với identifier lớn, thường nên dùng chuỗi:
+For large identifiers, strings are usually safer:
 
 ~~~json
 {
@@ -395,19 +395,19 @@ Với identifier lớn, thường nên dùng chuỗi:
 }
 ~~~
 
-Đừng dùng kiểu số chỉ vì giá trị trông giống số. Nếu không thực hiện phép toán số học và chỉ dùng làm định danh, String thường là biểu diễn phù hợp hơn.
+Do not use numeric types merely because a value consists of digits. If no arithmetic is performed and it serves solely as an identifier, String is usually the better representation.
 
-Trong Java:
+In Java:
 
-- `int`: số nguyên 32-bit.
-- `long`: số nguyên 64-bit.
-- `BigInteger`: số nguyên có độ lớn tùy ý.
+- `int`: 32-bit integer.
+- `long`: 64-bit integer.
+- `BigInteger`: arbitrary-precision integer.
 
-Kiểu Java có thể giữ chính xác giá trị, nhưng không đảm bảo consumer khác cũng giữ được nếu wire type là JSON number.
+Java types can retain exact values internally, yet that does not guarantee external consumers can do the same if the wire type is JSON number.
 
-## 16. Coercion: có chấp nhận số được gửi dưới dạng string không?
+## 16. Coercion: Should Numbers Sent as Strings Be Accepted?
 
-Một số payload có thể gửi:
+Some payloads may send:
 
 ~~~json
 {
@@ -415,15 +415,15 @@ Một số payload có thể gửi:
 }
 ~~~
 
-trong khi DTO khai báo:
+while the DTO declares:
 
 ~~~java
 private int quantity;
 ~~~
 
-Jackson có các quy tắc coercion cho phép hoặc từ chối chuyển đổi giữa string và number tùy cấu hình, kiểu đích và phiên bản. Không nên dựa vào coercion ngầm như một phần của hợp đồng API.
+Jackson has coercion rules that permit or reject conversions between strings and numbers depending on configuration, target type, and version. Never rely on implicit coercion as part of an API contract.
 
-Nếu schema yêu cầu JSON number, hãy gửi:
+If the schema requires a JSON number, send:
 
 ~~~json
 {
@@ -431,22 +431,22 @@ Nếu schema yêu cầu JSON number, hãy gửi:
 }
 ~~~
 
-Nếu schema yêu cầu string decimal, hãy khai báo field String và parse bằng logic được kiểm soát. Với API cần strict typing, cấu hình coercion/validation rõ ràng và test các trường hợp:
+If the schema requires a decimal string, declare a String field and parse it with controlled logic. For APIs needing strict typing, configure coercion/validation explicitly and test:
 
-- Number được gửi thành String.
-- String rỗng hoặc chỉ có whitespace.
-- Decimal được gửi vào integer.
-- Integer vượt miền kiểu đích.
-- Boolean hoặc null gửi vào numeric field.
-- Exponent notation như `1.25e3`.
+- Numbers sent as Strings.
+- Empty or whitespace-only Strings.
+- Decimals sent for integer fields.
+- Integers exceeding target type bounds.
+- Booleans or nulls sent for numeric fields.
+- Exponent notation such as `1.25e3`.
 
-Một payload parse thành công không nhất thiết là payload tuân thủ hợp đồng.
+A payload that parses successfully does not necessarily comply with the contract.
 
-## 17. NaN và Infinity không phải JSON number chuẩn
+## 17. NaN and Infinity Are Not Standard JSON Numbers
 
-IEEE-754 có các giá trị `NaN`, `Infinity` và `-Infinity`. JSON chuẩn không định nghĩa chúng là number hợp lệ.
+IEEE-754 defines `NaN`, `Infinity`, and `-Infinity`. Standard JSON does not define them as valid numbers.
 
-Nếu ứng dụng dùng Float/Double, kiểm tra giá trị trước khi serialize:
+If an application uses Float/Double, validate values before serialization:
 
 ~~~java
 if (!Double.isFinite(measurement)) {
@@ -454,37 +454,37 @@ if (!Double.isFinite(measurement)) {
 }
 ~~~
 
-Không phụ thuộc vào cấu hình cho phép ghi non-numeric number dưới dạng token đặc biệt hoặc chuỗi. Nếu cần biểu diễn trạng thái không có số đo, hãy dùng null hoặc một field status riêng theo schema.
+Do not rely on settings allowing non-numeric values to be written as special tokens or strings. If you must represent the absence of a measurement, use null or a separate status field per schema.
 
-## 18. Phiên bản hóa hợp đồng thời gian và số
+## 18. Versioning Time and Numeric Contracts
 
-Một API nên có chính sách thay đổi tương thích.
+An API should establish a clear compatibility policy.
 
-### 18.1. Thay đổi thường có thể tương thích
+### 18.1. Changes that are usually compatible
 
-- Thêm field tùy chọn mới mà consumer cũ bỏ qua được.
-- Mở rộng enum nếu consumer có chính sách unknown value an toàn.
-- Bổ sung field metadata không làm thay đổi ý nghĩa field hiện tại.
-- Tăng độ dài chuỗi timestamp nếu consumer đã chấp nhận ISO-8601 theo formatter linh hoạt và hợp đồng cho phép precision cao hơn.
+- Adding a new optional field that older consumers can ignore.
+- Expanding an enum when consumers have a safe unknown-value policy.
+- Adding metadata fields without altering the meaning of existing fields.
+- Increasing timestamp fractional length when consumers accept ISO-8601 flexibly and the contract permits higher precision.
 
-Ngay cả thay đổi additive cũng cần kiểm tra consumer strict unknown-property hoặc schema validation nghiêm ngặt.
+Even additive changes must be checked against consumers with strict unknown-property policies or strict schema validators.
 
-### 18.2. Thay đổi thường là breaking
+### 18.2. Changes that are usually breaking
 
-- Đổi timestamp string thành epoch number.
-- Đổi epoch milliseconds thành epoch seconds.
-- Bỏ timezone/offset khỏi field vốn là instant.
-- Đổi field tiền từ JSON number sang string.
-- Đổi integer sang decimal hoặc ngược lại.
-- Thay đổi đơn vị như milliseconds thành microseconds.
-- Giảm precision làm mất dữ liệu consumer đang sử dụng.
-- Đổi ý nghĩa null, giá trị mặc định hoặc cách làm tròn.
+- Changing timestamp strings into epoch numbers.
+- Changing epoch milliseconds into epoch seconds.
+- Dropping timezone/offset from an instant field.
+- Changing monetary fields from JSON numbers to strings.
+- Changing integer to decimal or vice versa.
+- Changing units, such as milliseconds to microseconds.
+- Reducing precision in a way that drops data consumers rely on.
+- Changing null meanings, defaults, or rounding modes.
 
-Đừng âm thầm tái sử dụng cùng tên field với kiểu hoặc đơn vị mới.
+Never silently reuse the same field name with a new type or unit.
 
-### 18.3. Chiến lược thêm field mới
+### 18.3. Strategy of adding a new field
 
-Nếu cần đổi representation, có thể giữ field cũ trong giai đoạn chuyển tiếp và thêm field mới có tên thể hiện semantics:
+When changing representation, keep the old field during a transition window and add a new field whose name communicates its semantics:
 
 ~~~json
 {
@@ -495,15 +495,15 @@ Nếu cần đổi representation, có thể giữ field cũ trong giai đoạn 
 }
 ~~~
 
-Tài liệu cần chỉ rõ field nào là canonical, field nào deprecated, thời điểm ngừng hỗ trợ và quy tắc khi cả hai cùng xuất hiện.
+Documentation must specify which field is canonical, which is deprecated, when support ends, and the rule when both appear together.
 
-Không để client gửi hai field mâu thuẫn mà server tự chọn một cách không công bố. Nếu cả hai cùng có mặt, nên xác thực chúng biểu diễn cùng giá trị hoặc từ chối payload.
+Do not let clients send conflicting values in both fields while the server silently picks one arbitrarily. If both are present, verify they represent the same value or reject the payload.
 
-## 19. Kiểm thử hợp đồng với ObjectMapper
+## 19. Testing the Contract with ObjectMapper
 
-Test serialization và deserialization riêng biệt. Đừng chỉ kiểm tra object sau khi round-trip vì serializer và deserializer cùng sai theo một cách vẫn có thể cho kết quả nội bộ giống nhau.
+Test serialization and deserialization separately. Do not rely solely on round-tripping objects because a serializer and deserializer sharing the same flaw can still produce matching internal results.
 
-Ví dụ với Instant:
+Example with Instant:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -546,9 +546,9 @@ class TimestampContractTest {
 }
 ~~~
 
-Test với offset xác nhận các timestamp có offset khác nhau nhưng cùng instant được chuẩn hóa đúng về timeline UTC.
+Testing with offsets confirms that timestamps with different offsets representing the same instant normalize cleanly onto the UTC timeline.
 
-Với số tiền:
+For monetary amounts:
 
 ~~~java
 BigDecimal amount = new BigDecimal("1250.50");
@@ -559,26 +559,26 @@ BigDecimal decoded = mapper.readValue(json, BigDecimal.class);
 assertEquals(0, amount.compareTo(decoded));
 ~~~
 
-Nếu scale là một phần của hợp đồng, kiểm tra thêm `scale()` hoặc `equals()`. `compareTo()` so sánh giá trị số, còn `BigDecimal.equals()` xét cả scale.
+If scale is part of the contract, also assert `scale()` or `equals()`. `compareTo()` compares numeric value, whereas `BigDecimal.equals()` checks scale as well.
 
-Nên có test contract cho:
+Include contract tests for:
 
-- Timestamp UTC, offset dương và offset âm.
-- Timestamp thiếu offset nếu API không cho phép.
-- Precision giây/mili/nano.
-- Epoch seconds và milliseconds nếu được hỗ trợ.
-- Ngày lịch và local date-time.
-- DST gap/overlap cho lịch địa phương.
-- Decimal exponent, trailing zeros và số rất lớn.
-- Integer vượt giới hạn 32/64-bit.
-- JSON number so với numeric string.
-- NaN/Infinity và null.
+- UTC timestamps, positive offsets, and negative offsets.
+- Timestamps missing offsets if disallowed by the API.
+- Second/millisecond/nanosecond precision.
+- Epoch seconds and milliseconds if supported.
+- Calendar dates and local date-times.
+- DST gaps/overlaps for local schedules.
+- Decimal exponents, trailing zeros, and very large numbers.
+- Integers exceeding 32/64-bit bounds.
+- JSON numbers vs. numeric strings.
+- NaN/Infinity and null.
 
-## 20. Tài liệu hóa schema
+## 20. Documenting the Schema
 
-OpenAPI/JSON Schema nên thể hiện cả kiểu JSON lẫn semantics.
+OpenAPI/JSON Schema should capture both JSON types and semantics.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 properties:
@@ -598,47 +598,46 @@ properties:
     description: Identifier; do not parse as a floating-point number.
 ~~~
 
-Nếu amount là JSON number, khai báo `type: number` và precision/scale theo khả năng schema tool. JSON Schema number không tự bảo đảm consumer dùng decimal arithmetic chính xác.
+If amount is a JSON number, declare `type: number` along with precision/scale as supported by your schema tooling. JSON Schema `number` alone does not guarantee consumers use exact decimal arithmetic.
 
-Schema cần nói rõ:
+The schema should clearly state:
 
-- Timezone/offset bắt buộc hay không.
-- Timestamp chuẩn UTC hay giữ offset gốc.
-- Precision tối đa và quy tắc truncate/round.
-- Epoch unit nếu dùng số.
-- Currency và scale của tiền.
-- Range và giới hạn integer.
-- Numeric string có được chấp nhận hay không.
-- Null, missing và default semantics.
+- Whether timezone/offset is required.
+- Whether timestamps normalize to UTC or keep the original offset.
+- Maximum precision and truncation/rounding rules.
+- Epoch units if numbers are used.
+- Currency and scale for monetary values.
+- Integer ranges and limits.
+- Whether numeric strings are accepted.
+- Null, missing, and default semantics.
 
-## 21. Checklist khi thay đổi định dạng thời gian hoặc số
+## 21. Checklist When Changing Time Formats or Numeric Representations
 
-Trước khi phát hành một version API mới, hãy trả lời:
+Before releasing a new API version, answer:
 
-1. Kiểu Java phản ánh đúng ý nghĩa nghiệp vụ chưa?
-2. JSON type là string, number hay integer?
-3. Timestamp có timezone/offset không? Nếu không, đó có thực sự là local wall-clock time?
-4. Numeric timestamp dùng seconds, milliseconds hay đơn vị khác?
-5. Precision thời gian là seconds, milliseconds, microseconds hay nanoseconds?
-6. Decimal cần giữ scale hay chỉ cần giá trị số?
-7. Consumer JavaScript có thể làm mất precision của integer lớn không?
-8. Có chấp nhận exponent notation hoặc numeric string không?
-9. Null và field bị thiếu có semantics riêng không?
-10. Mapper production có cấu hình module/features giống test không?
-11. Thay đổi có phá consumer cũ hoặc schema validation không?
-12. Có migration/deprecation window và contract tests không?
+1. Does the Java type reflect the actual business meaning?
+2. Is the JSON type string, number, or integer?
+3. Does the timestamp carry a timezone/offset? If not, is it truly a local wall-clock time?
+4. Do numeric timestamps use seconds, milliseconds, or another unit?
+5. Is time precision seconds, milliseconds, microseconds, or nanoseconds?
+6. Must decimals preserve scale or only numeric value?
+7. Could JavaScript consumers lose precision on large integers?
+8. Are exponent notation or numeric strings accepted?
+9. Do null and missing fields carry distinct semantics?
+10. Does the production mapper match test module/feature settings?
+11. Does the change break older consumers or schema validators?
+12. Are a migration/deprecation window and contract tests in place?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- Định dạng thời gian và số là một phần của hợp đồng JSON: kiểu, đơn vị, timezone, precision và scale đều cần được công bố.
-- Dùng `Instant` cho thời điểm trên timeline; dùng `LocalDate` cho ngày lịch và `LocalDateTime` chỉ khi không cần xác định instant.
-- Phân biệt UTC instant, offset và ZoneId; offset không thay thế quy tắc timezone của một vùng.
-- Ưu tiên chuỗi ISO-8601/RFC 3339 cho timestamp API và cấu hình `JavaTimeModule` cùng `WRITE_DATES_AS_TIMESTAMPS` rõ ràng.
-- Epoch seconds và milliseconds không thể hoán đổi; đặt tên field và test đơn vị.
-- Thống nhất precision thời gian xuyên suốt API, database và consumer.
-- Dùng `BigDecimal` cho decimal chính xác; tránh tạo nó từ double nếu cần giá trị thập phân chính xác.
-- `USE_BIG_DECIMAL_FOR_FLOATS` và `USE_BIG_INTEGER_FOR_INTS` giúp kiểm soát untyped number, không thay đổi mọi field đã khai báo kiểu cụ thể.
-- JSON number lớn có thể mất precision ở consumer JavaScript; identifier lớn thường nên dùng String.
-- Đổi kiểu JSON, đơn vị, timezone semantics hoặc precision thường là breaking change; thêm field mới và deprecate field cũ theo lộ trình.
-- Kiểm thử output JSON độc lập với round-trip và tài liệu hóa schema cho consumer.
-
+- Time formats and numbers are part of the JSON contract: type, unit, timezone, precision, and scale must all be published.
+- Use `Instant` for timeline instants; use `LocalDate` for calendar dates and `LocalDateTime` only when an exact instant is not needed.
+- Distinguish UTC instants, offsets, and ZoneIds; an offset does not replace regional timezone rules.
+- Prefer ISO-8601/RFC 3339 strings for API timestamps and configure `JavaTimeModule` and `WRITE_DATES_AS_TIMESTAMPS` explicitly.
+- Epoch seconds and milliseconds are not interchangeable; name fields clearly and test units.
+- Align time precision across APIs, databases, and consumers.
+- Use `BigDecimal` for exact decimals; avoid constructing it from double when decimal precision matters.
+- `USE_BIG_DECIMAL_FOR_FLOATS` and `USE_BIG_INTEGER_FOR_INTS` control untyped numbers; they do not change explicitly typed fields.
+- Large JSON numbers can lose precision in JavaScript consumers; large identifiers should usually be Strings.
+- Changing JSON types, units, timezone semantics, or precision is usually a breaking change; add new fields and deprecate old ones on a schedule.
+- Test JSON output independently of round-trips and document schemas for consumers.

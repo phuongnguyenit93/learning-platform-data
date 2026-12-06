@@ -1,25 +1,25 @@
-# Source connector và sink connector
+# Source Connectors and Sink Connectors
 
-Kafka Connect là runtime tích hợp dữ liệu giữa Kafka và các hệ thống bên ngoài. **Source connector** đọc dữ liệu từ hệ thống nguồn rồi ghi record vào Kafka; **sink connector** đọc record từ Kafka rồi ghi sang hệ thống đích. Hai loại connector tạo thành hai chiều của một pipeline dữ liệu, nhưng có cơ chế quản lý offset, lỗi, khả năng mở rộng và delivery semantics khác nhau.
+Kafka Connect is a runtime for integrating data between Kafka and external systems. A **source connector** reads data from a source system and writes records into Kafka; a **sink connector** reads records from Kafka and writes them to a destination system. The two connector types form the two directions of a data pipeline, yet they differ in how they manage offsets, errors, scalability, and delivery semantics.
 
-Kafka Connect chuẩn hóa cách triển khai integration bằng worker, connector, task, converter, Single Message Transform (SMT) và REST API. Nó không tự biến mọi database hoặc API thành hệ thống exactly-once; guarantee thực tế phụ thuộc connector plugin, hệ thống nguồn/đích và cấu hình triển khai.
+Kafka Connect standardizes integration deployment through workers, connectors, tasks, converters, Single Message Transforms (SMTs), and a REST API. It does not automatically turn every database or API into an exactly-once system; actual guarantees depend on the connector plugin, source/destination systems, and deployment configuration.
 
-## 1. Phân biệt source connector và sink connector
+## 1. Distinguishing source connectors and sink connectors
 
-| Thành phần | Source connector | Sink connector |
+| Component | Source connector | Sink connector |
 |---|---|---|
-| Hướng dữ liệu | External system → Kafka | Kafka → External system |
-| Đầu vào | Database, file, object storage, API, CDC log hoặc hệ thống khác | Kafka topic |
-| Đầu ra | Kafka topic | Database, data lake, search index, object storage hoặc hệ thống khác |
-| Task thực hiện | Poll/read dữ liệu nguồn và tạo SourceRecord | Nhận SinkRecord và ghi batch tới đích |
-| Offset chính | Source offset do Connect lưu để tiếp tục đọc nguồn | Kafka consumer offset của sink connector |
-| Vấn đề cần chú ý | Snapshot, incremental polling, CDC, source offset và duplicate khi restart | Consumer lag, batch write, upsert, retry, DLQ và duplicate khi ghi đích |
+| Data direction | External system → Kafka | Kafka → External system |
+| Input | Database, file, object storage, API, CDC log, or other system | Kafka topic |
+| Output | Kafka topic | Database, data lake, search index, object storage, or other system |
+| Task execution | Polls/reads source data and creates `SourceRecord` | Receives `SinkRecord` and writes batches to destination |
+| Primary offset | Source offset stored by Connect to resume reading the source | Kafka consumer offset of the sink connector |
+| Key concerns | Snapshots, incremental polling, CDC, source offsets, and duplicates on restart | Consumer lag, batch writes, upserts, retries, DLQ, and duplicates when writing to destination |
 
-Ví dụ:
+Examples:
 
-- Source connector đọc bảng orders trong PostgreSQL và phát record vào topic db.shop.orders.
-- Sink connector đọc topic orders rồi ghi dữ liệu sang PostgreSQL reporting database hoặc OpenSearch.
-- Một pipeline có thể dùng source connector để thu thập CDC, xử lý bằng Kafka Streams rồi dùng sink connector ghi projection sang hệ thống phục vụ truy vấn.
+- A source connector reads the `orders` table in PostgreSQL and emits records to the `db.shop.orders` topic.
+- A sink connector reads the `orders` topic and writes data to a PostgreSQL reporting database or OpenSearch.
+- A pipeline can use a source connector to capture CDC, process it with Kafka Streams, and then use a sink connector to write projections to a query-serving system.
 
 ~~~mermaid
 flowchart LR
@@ -31,19 +31,19 @@ flowchart LR
     KT --> DW[("Database / Data lake / Search")]
 ~~~
 
-Không nhầm source connector với Kafka producer do ứng dụng tự viết: connector sử dụng Kafka Connect Source API và runtime quản lý task, serialization, source offsets và lifecycle. Tương tự, sink connector không phải một consumer Java thông thường; runtime quản lý consumer group, chuyển record cho SinkTask và phối hợp offset commit.
+Do not confuse a source connector with a custom application-written Kafka producer: the connector uses the Kafka Connect Source API, and the runtime manages tasks, serialization, source offsets, and lifecycle. Similarly, a sink connector is not an ordinary Java consumer; the runtime manages the consumer group, delivers records to `SinkTask`, and coordinates offset commits.
 
-## 2. Kiến trúc runtime Kafka Connect
+## 2. Kafka Connect runtime architecture
 
-Kafka Connect runtime gồm các thành phần:
+The Kafka Connect runtime consists of:
 
-- **Worker:** tiến trình chạy Kafka Connect. Worker có thể chạy standalone hoặc distributed.
-- **Connector:** plugin định nghĩa cách kết nối với một hệ thống và tạo task.
-- **Task:** đơn vị thực thi song song. SourceTask đọc một phần nguồn; SinkTask ghi một phần dữ liệu đích.
-- **Converter:** chuyển đổi key/value giữa định dạng nội bộ của Connect và byte representation trong Kafka.
-- **SMT:** biến đổi từng record đơn giản trước khi ghi hoặc sau khi đọc, ví dụ đổi tên field hoặc lọc record.
-- **REST API:** tạo, cấu hình, pause/resume, restart, xóa connector và xem trạng thái.
-- **Internal topics:** lưu cấu hình connector, source offsets và trạng thái task trong distributed mode.
+- **Worker:** the process running Kafka Connect. Workers can run in standalone or distributed mode.
+- **Connector:** the plugin defining how to connect to a system and creating tasks.
+- **Task:** the unit of parallel execution. `SourceTask` reads part of the source; `SinkTask` writes part of the destination data.
+- **Converter:** translates keys/values between Connect's internal format and byte representations in Kafka.
+- **SMT:** performs simple per-record transformations before writing or after reading, such as renaming fields or filtering records.
+- **REST API:** creates, configures, pauses/resumes, restarts, deletes connectors, and inspects status.
+- **Internal topics:** stores connector configs, source offsets, and task status in distributed mode.
 
 ~~~mermaid
 flowchart TD
@@ -59,21 +59,21 @@ flowchart TD
     W <--> STA[("connect-status")]
 ~~~
 
-Trong distributed mode, các worker cùng group.id tạo thành một Connect cluster. Worker phối hợp phân phối connector task; khi một worker rời cluster, task có thể được phân công lại cho worker khác. REST request có thể gửi tới một worker bất kỳ trong cluster, vì vậy các endpoint cần truy cập được theo cách triển khai REST của cụm.
+In distributed mode, workers sharing a `group.id` form a Connect cluster. Workers coordinate to distribute connector tasks; when a worker leaves the cluster, tasks can be reassigned to another worker. REST requests can be sent to any worker in the cluster, so endpoints must be reachable according to how the cluster's REST layer is deployed.
 
-Standalone mode phù hợp cho thử nghiệm hoặc pipeline nhỏ: connector và offset thường được quản lý qua file cấu hình/local offset storage. Distributed mode phù hợp production vì có phối hợp worker, lưu trạng thái trong Kafka internal topics và hỗ trợ rebalance task.
+Standalone mode fits experimentation or small pipelines: connectors and offsets are typically managed via configuration files/local offset storage. Distributed mode fits production because it provides worker coordination, stores state in Kafka internal topics, and supports task rebalancing.
 
-### Internal topics trong distributed mode
+### Internal topics in distributed mode
 
-Ba topic nội bộ quan trọng:
+Three important internal topics:
 
-| Topic | Công dụng | Đặc điểm cần cấu hình |
+| Topic | Purpose | Configuration requirements |
 |---|---|---|
-| config.storage.topic | Lưu cấu hình connector và task | Phải có một partition; dùng compaction |
-| offset.storage.topic | Lưu source offsets | Dùng compaction; số partition phù hợp quy mô cluster |
-| status.storage.topic | Lưu trạng thái connector/task | Dùng compaction |
+| `config.storage.topic` | Stores connector and task configs | Must have one partition; uses compaction |
+| `offset.storage.topic` | Stores source offsets | Uses compaction; partition count sized to cluster scale |
+| `status.storage.topic` | Stores connector/task statuses | Uses compaction |
 
-Ví dụ cấu hình worker rút gọn:
+Condensed worker configuration example:
 
 ~~~properties
 bootstrap.servers=broker-1:9092,broker-2:9092,broker-3:9092
@@ -92,18 +92,18 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 plugin.path=/opt/kafka-connect/plugins
 ~~~
 
-Các giá trị replication factor phải phù hợp số broker và chính sách cluster. Với production, nên dùng replication factor đủ cao, ACL riêng cho Connect và internal topics được bảo vệ. Không xóa hoặc tạo lại internal topics để reset connector nếu chưa hiểu hậu quả: mất source offsets có thể khiến source connector đọc lại dữ liệu, còn mất config/status topic có thể làm cluster không phục hồi được trạng thái mong muốn.
+Replication factor values must fit the broker count and cluster policy. For production, use a sufficiently high replication factor, dedicated ACLs for Connect, and protected internal topics. Never delete or recreate internal topics to reset a connector without understanding the consequences: losing source offsets can cause source connectors to re-read data, while losing config/status topics can prevent the cluster from recovering the expected state.
 
-## 3. Source connector hoạt động như thế nào?
+## 3. How does a source connector work?
 
-Source connector triển khai SourceConnector và tạo một hoặc nhiều SourceTask. Task đọc dữ liệu từ hệ thống nguồn rồi trả về SourceRecord chứa:
+A source connector implements `SourceConnector` and creates one or more `SourceTask` instances. The task reads data from the source system and returns `SourceRecord` instances containing:
 
-- Source partition: định danh phần dữ liệu nguồn mà task đang đọc, ví dụ database/table hoặc file partition.
-- Source offset: vị trí tiếp tục đọc, ví dụ ID tăng dần, timestamp, binlog/LSN hoặc vị trí file.
-- Topic đích và partition/key/value dự kiến.
-- Schema và payload của key/value.
+- Source partition: identifies the portion of source data the task is reading, e.g., a database/table or file partition.
+- Source offset: the position from which to resume reading, e.g., an incrementing ID, timestamp, binlog/LSN, or file position.
+- Target topic and intended partition/key/value.
+- Key/value schemas and payloads.
 
-Connect runtime dùng source partition và source offset làm khóa tiến độ trong offset storage. Khi task restart hoặc được chuyển sang worker khác, connector có thể khôi phục vị trí đọc từ offset đã lưu nếu plugin hỗ trợ đúng semantics.
+The Connect runtime uses the source partition and source offset as the progress key in offset storage. When a task restarts or moves to another worker, the connector can resume reading from the stored offset if the plugin supports the proper semantics.
 
 ~~~mermaid
 sequenceDiagram
@@ -121,27 +121,27 @@ sequenceDiagram
     W->>O: Persist source progress
 ~~~
 
-Đây là luồng khái quát; thứ tự và cơ chế ghi offset cụ thể phụ thuộc source connector, worker version và khả năng exactly-once source của connector. Khi kiểm tra một plugin, hãy đọc tài liệu của đúng phiên bản để biết offset được commit ở thời điểm nào và hành vi khi crash giữa produce với offset persistence.
+This is a conceptual flow; the exact ordering and offset persistence mechanism depend on the source connector, worker version, and the connector's exactly-once source capability. When evaluating a plugin, read the documentation for the exact version to understand when offsets are committed and how it behaves on a crash between producing and persisting offsets.
 
-### Polling source và CDC source
+### Polling source and CDC source
 
-Có hai cách đọc thay đổi thường gặp:
+Two common approaches to reading changes:
 
-**Polling** truy vấn nguồn theo chu kỳ. Ví dụ JDBC Source Connector có thể dùng cột tăng dần, timestamp hoặc kết hợp cả hai để tìm row mới/cập nhật.
+**Polling** queries the source periodically. For example, JDBC Source Connector can use an incrementing column, a timestamp column, or a combination of both to find new/updated rows.
 
-- incrementing: dựa vào một cột ID tăng dần; phù hợp dữ liệu chỉ thêm mới theo ID.
-- timestamp: dựa vào cột thời gian cập nhật; cần xử lý timestamp trùng, độ chính xác và bản ghi cập nhật muộn.
-- timestamp+incrementing: dùng timestamp cùng cột tăng dần làm tie-breaker, thường phù hợp hơn khi nhiều row có cùng timestamp.
+- `incrementing`: relies on an auto-incrementing ID column; suitable for append-only data by ID.
+- `timestamp`: relies on an update timestamp column; requires handling duplicate timestamps, precision, and late-updated records.
+- `timestamp+incrementing`: uses timestamp together with an incrementing column as a tie-breaker, generally better when multiple rows share the same timestamp.
 
-Polling phụ thuộc chất lượng cột theo dõi. Nó có thể không nhận biết delete nếu nguồn không phát dấu xóa; truy vấn có thể bỏ sót thay đổi nếu timestamp bị ghi sai hoặc không đủ độ chính xác. Cần thiết kế query, index và lịch polling phù hợp.
+Polling depends on the quality of the tracking columns. It may miss deletes if the source emits no delete marker; queries can skip changes if timestamps are written inaccurately or lack sufficient precision. Queries, indexes, and polling schedules must be designed appropriately.
 
-**Change Data Capture (CDC)** đọc transaction log hoặc change log của database, ví dụ PostgreSQL WAL hoặc MySQL binlog. CDC thường ghi nhận insert/update/delete ở mức thay đổi dữ liệu và có thể giữ thứ tự theo partition/log position. Connector CDC cần quyền replication, slot/binlog retention và cấu hình snapshot/recovery phù hợp.
+**Change Data Capture (CDC)** reads the database transaction log or change log, such as PostgreSQL WAL or MySQL binlog. CDC typically captures inserts/updates/deletes at the data-change level and can preserve ordering per partition/log position. CDC connectors require replication privileges, slot/binlog retention, and proper snapshot/recovery configurations.
 
-JDBC polling không tương đương CDC. Nếu nghiệp vụ cần delete, transaction boundary hoặc lịch sử thay đổi đầy đủ, hãy chọn connector CDC tương thích với database thay vì giả định polling timestamp có thể cung cấp cùng guarantee.
+JDBC polling is not equivalent to CDC. If the business requires deletes, transaction boundaries, or a complete change history, choose a database-compatible CDC connector rather than assuming timestamp polling provides the same guarantees.
 
-### Ví dụ JDBC Source Connector
+### JDBC Source Connector example
 
-Ví dụ dưới đây dùng Confluent JDBC Source Connector để polling bảng orders. JDBC connector là plugin riêng; không giả định mọi bản phân phối Apache Kafka đều cài sẵn plugin này.
+The example below uses Confluent JDBC Source Connector to poll the `orders` table. The JDBC connector is a separate plugin; do not assume every Apache Kafka distribution comes with this plugin pre-installed.
 
 ~~~json
 {
@@ -162,22 +162,22 @@ Ví dụ dưới đây dùng Confluent JDBC Source Connector để polling bản
 }
 ~~~
 
-Ví dụ dùng thuộc tính table.whitelist của Confluent JDBC Source Connector; một số plugin khác (đặc biệt connector CDC) dùng tên như table.include.list. Không thay tên thuộc tính giữa các plugin. Ví dụ giả định bảng orders có id tăng dần và updated_at được cập nhật đúng cho mọi thay đổi cần capture. Trước khi triển khai, kiểm tra tài liệu đúng phiên bản JDBC connector đang cài, kiểu timestamp, timezone, index, quyền SELECT và cách connector xử lý null/timestamp trùng.
+The example uses the `table.whitelist` property of Confluent JDBC Source Connector; some other plugins (especially CDC connectors) use names like `table.include.list`. Do not swap property names between plugins. The example assumes the `orders` table has an incrementing `id` and `updated_at` is properly updated for every change that needs to be captured. Before deploying, check the documentation for the exact installed JDBC connector version, timestamp types, timezones, indexes, `SELECT` privileges, and how the connector handles nulls or duplicate timestamps.
 
-Không ghi password thật vào file JSON hoặc source control. Dùng ConfigProvider/secret provider được worker hỗ trợ hoặc cơ chế secret management của nền tảng. Mỗi worker cần truy cập được plugin, JDBC driver và secret tương ứng.
+Never put real passwords in JSON files or source control. Use a `ConfigProvider`/secret provider supported by the worker or the platform's secret management mechanism. Every worker needs access to the plugin, JDBC driver, and corresponding secrets.
 
-## 4. Sink connector hoạt động như thế nào?
+## 4. How does a sink connector work?
 
-Sink connector tạo một hoặc nhiều SinkTask. Kafka Connect worker dùng consumer group để đọc các topic đã cấu hình, deserialize record thành SinkRecord, áp dụng SMT nếu có rồi chuyển batch cho SinkTask.
+A sink connector creates one or more `SinkTask` instances. The Kafka Connect worker uses a consumer group to read configured topics, deserializes records into `SinkRecord` instances, applies any SMTs, and passes batches to `SinkTask`.
 
-SinkTask thường triển khai các thao tác:
+`SinkTask` typically implements these operations:
 
-- start(): nhận cấu hình và khởi tạo kết nối tới hệ thống đích.
-- put(Collection<SinkRecord>): ghi batch record vào đích.
-- flush(...) hoặc preCommit(...): hỗ trợ phối hợp tiến độ và flush theo API/version connector.
-- stop(): đóng kết nối và giải phóng tài nguyên.
+- `start()`: receives configuration and initializes connections to the destination system.
+- `put(Collection<SinkRecord>)`: writes a batch of records to the destination.
+- `flush(...)` or `preCommit(...)`: coordinates progress and flushing depending on the connector API/version.
+- `stop()`: closes connections and releases resources.
 
-Connect framework quản lý consumer offset và lifecycle task. Nếu sink ghi dữ liệu thành công nhưng worker chết trước khi Kafka offset được commit, batch có thể được giao lại. Vì vậy, sink connector cần chiến lược idempotency/upsert hoặc cơ chế transaction phù hợp để tránh duplicate.
+The Connect framework manages consumer offsets and task lifecycles. If a sink writes data successfully but the worker dies before the Kafka offset is committed, the batch may be redelivered. Therefore, sink connectors need idempotency/upsert strategies or suitable transaction mechanisms to prevent duplicates.
 
 ~~~mermaid
 sequenceDiagram
@@ -195,11 +195,11 @@ sequenceDiagram
     W->>K: Commit consumer offsets
 ~~~
 
-Đây là luồng đơn giản hóa. Connector có thể dùng flush/preCommit và offset handling riêng theo Connect API version. Hãy kiểm tra connector có xác nhận batch chỉ sau khi đích đã durable hay không.
+This is a simplified flow. Connectors may use custom `flush`/`preCommit` and offset handling depending on the Connect API version. Verify whether the connector confirms a batch only after the destination is durable.
 
-### Ví dụ JDBC Sink Connector
+### JDBC Sink Connector example
 
-Ví dụ dùng Confluent JDBC Sink Connector để upsert record vào bảng orders. Giả định key Kafka là structured key có field order_id, value có các field tương ứng với cột đích và database có primary key phù hợp.
+Example using Confluent JDBC Sink Connector to upsert records into the `orders` table. Assumes the Kafka key is a structured key containing an `order_id` field, the value has fields matching destination columns, and the database has an appropriate primary key.
 
 ~~~json
 {
@@ -220,23 +220,23 @@ Ví dụ dùng Confluent JDBC Sink Connector để upsert record vào bảng ord
 }
 ~~~
 
-insert.mode=upsert có thể làm thao tác ghi lặp trở nên idempotent theo primary key nếu connector/dialect và schema được hỗ trợ. Nó không tự bảo đảm các side effect khác như trigger gửi email hoặc append audit log không bị lặp. Với JDBC Sink Connector, kiểm tra hỗ trợ upsert của dialect và kiểu key/value theo phiên bản plugin. Key phải có schema/field order_id phù hợp với pk.fields; ví dụ dùng JSON không schema ở phần converter trước đó không đủ để suy ra key đã có Connect schema cho JDBC sink. Hãy cấu hình converter có schema hoặc chọn key format mà plugin hỗ trợ.
+`insert.mode=upsert` can make repeated writes idempotent by primary key if supported by the connector/dialect and schema. It does not automatically prevent side effects such as email-sending triggers or audit log appends from repeating. With JDBC Sink Connector, check dialect upsert support and key/value types for your plugin version. The key must have a schema/field `order_id` matching `pk.fields`; for instance, using schemaless JSON from the earlier converter example is not enough to infer that the key has a Connect schema for JDBC sink. Configure a schema-aware converter or choose a key format supported by the plugin.
 
-Nếu bật delete.enabled=true, JDBC Sink Connector yêu cầu cấu hình key mode phù hợp (thông thường pk.mode=record_key) và tombstone record để biểu diễn xóa. Hãy kiểm thử mapping tombstone, primary key và transaction của database đích trước khi bật.
+If enabling `delete.enabled=true`, JDBC Sink Connector requires an appropriate key mode (typically `pk.mode=record_key`) and tombstone records to represent deletes. Test tombstone mapping, primary keys, and destination database transactions before enabling it.
 
-## 5. Converter và Single Message Transform
+## 5. Converters and Single Message Transforms
 
-Converter quyết định byte trong Kafka được chuyển thành Connect data như thế nào. Key và value có thể dùng converter riêng.
+Converters determine how bytes in Kafka are transformed into Connect data. Keys and values can use separate converters.
 
-| Converter | Mục đích |
+| Converter | Purpose |
 |---|---|
-| StringConverter | Chuyển chuỗi trực tiếp thành byte/string |
-| ByteArrayConverter | Giữ payload dạng byte array |
-| JsonConverter | Serialize/deserialize JSON; có thể bật/tắt Connect schema envelope |
-| Avro converter | Serialize/deserialize Avro thông qua Schema Registry |
-| Protobuf converter | Serialize/deserialize Protobuf qua Schema Registry |
+| `StringConverter` | Converts strings directly to bytes/strings |
+| `ByteArrayConverter` | Keeps payloads as byte arrays |
+| `JsonConverter` | Serializes/deserializes JSON; can toggle Connect schema envelope |
+| Avro converter | Serializes/deserializes Avro via Schema Registry |
+| Protobuf converter | Serializes/deserializes Protobuf via Schema Registry |
 
-Ví dụ cấu hình JSON converter:
+Example JSON converter configuration:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.json.JsonConverter
@@ -245,42 +245,42 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=false
 ~~~
 
-Khi schemas.enable=false, payload JSON không mang Connect schema envelope. Nếu dùng schema registry hoặc cần schema evolution có kiểm soát, cấu hình converter tương ứng và thống nhất format giữa producer/consumer/connector.
+When `schemas.enable=false`, the JSON payload does not carry a Connect schema envelope. If using a schema registry or requiring controlled schema evolution, configure the corresponding converter and align formats across producers/consumers/connectors.
 
-SMT biến đổi từng record đơn giản, ví dụ:
+SMTs perform simple per-record transformations, for example:
 
-- Đổi tên field bằng ReplaceField.
-- Thêm hoặc sửa header bằng InsertHeader.
-- Đổi topic bằng RegexRouter.
-- Lọc hoặc định tuyến record theo điều kiện với SMT/plugin phù hợp.
+- Rename fields with `ReplaceField`.
+- Add or modify headers with `InsertHeader`.
+- Change topics with `RegexRouter`.
+- Filter or route records conditionally with suitable SMTs/plugins.
 
-SMT không thay thế Kafka Streams hoặc một pipeline ETL phức tạp. Khi cần join, aggregation, stateful processing, enrichment nhiều nguồn hoặc logic domain dài, hãy dùng Kafka Streams/Flink/application processor.
+SMTs do not replace Kafka Streams or a complex ETL pipeline. When joins, aggregations, stateful processing, multi-source enrichment, or long domain logic are needed, use Kafka Streams, Flink, or an application processor.
 
-Converter xử lý serialization boundary; SMT xử lý record sau khi đã được converter tạo thành Connect data. Nhầm hai lớp này có thể dẫn đến lỗi deserialize trước khi SMT có cơ hội chạy.
+Converters handle the serialization boundary; SMTs process records after the converter has produced Connect data. Confusing these two layers can lead to deserialization failures before an SMT even gets a chance to run.
 
-## 6. Cài đặt và quản lý connector plugin
+## 6. Installing and managing connector plugins
 
-Connector plugin thường không nằm sẵn trong Apache Kafka distribution. Cần cài plugin và dependency/driver trên mọi worker có thể nhận task:
+Connector plugins are usually not included in the Apache Kafka distribution. Plugins and dependencies/drivers must be installed on every worker that can receive tasks:
 
-1. Chọn plugin và version tương thích với Kafka Connect runtime.
-2. Tải package từ nguồn tin cậy, kiểm tra checksum/signature nếu nhà cung cấp cung cấp.
-3. Cài plugin vào thư mục riêng, không ghi đè thư viện Kafka runtime tùy tiện.
-4. Thêm thư mục vào plugin.path.
-5. Triển khai cùng plugin version lên tất cả worker.
-6. Restart worker theo rolling procedure nếu runtime yêu cầu.
-7. Dùng endpoint plugin listing để xác nhận connector class đã được nhận diện.
+1. Choose a plugin and version compatible with the Kafka Connect runtime.
+2. Download the package from a trusted source and verify checksums/signatures if provided by the vendor.
+3. Install the plugin in its own directory; do not overwrite Kafka runtime libraries arbitrarily.
+4. Add the directory to `plugin.path`.
+5. Deploy the exact same plugin version to all workers.
+6. Perform a rolling restart of workers if required by the runtime.
+7. Use the plugin listing endpoint to confirm the connector class has been discovered.
 
-Ví dụ:
+Example:
 
 ~~~properties
 plugin.path=/opt/kafka-connect/plugins,/opt/company/connectors
 ~~~
 
-Nếu chỉ một worker có plugin, connector có thể chạy trên worker đó nhưng lỗi khi task được rebalance sang worker khác. Đảm bảo plugin version, JDBC driver và dependency giống nhau trên toàn cluster. Tránh đặt nhiều version class trùng nhau trong plugin path vì classloading có thể khó dự đoán.
+If only one worker has the plugin, the connector might run on that worker and fail when tasks rebalance to another worker. Ensure plugin versions, JDBC drivers, and dependencies are identical across the cluster. Avoid placing multiple versions of the same class in the plugin path because classloading behavior can become unpredictable.
 
-## 7. Tạo và quản lý connector qua REST API
+## 7. Creating and managing connectors via the REST API
 
-Distributed Connect cung cấp REST API để tạo connector. Ví dụ tạo JDBC source:
+Distributed Connect exposes a REST API to create connectors. Example creating a JDBC source:
 
 ~~~http
 PUT /connectors/orders-jdbc-source/config
@@ -301,9 +301,9 @@ Content-Type: application/json
 }
 ~~~
 
-REST endpoint thực tế có thể được bảo vệ bằng TLS, authentication, authorization hoặc reverse proxy. Không mở Connect REST API công khai nếu không có lớp kiểm soát truy cập phù hợp.
+Actual REST endpoints may be protected by TLS, authentication, authorization, or a reverse proxy. Do not expose the Connect REST API publicly without appropriate access controls.
 
-Một số endpoint quản trị thường dùng:
+Common administrative endpoints:
 
 ~~~text
 GET    /connectors
@@ -318,59 +318,59 @@ DELETE /connectors/{name}
 GET    /connector-plugins
 ~~~
 
-PUT /connectors/{name}/config tạo connector nếu chưa có hoặc cập nhật cấu hình nếu đã tồn tại. GET .../status trả trạng thái connector và từng task, thường gồm state, worker ID và trace lỗi khi task thất bại. Endpoint restart có thể có query option theo phiên bản Connect; kiểm tra REST API version đang dùng.
+`PUT /connectors/{name}/config` creates the connector if it does not exist or updates its configuration if it does. `GET .../status` returns the status of the connector and each task, usually including state, worker ID, and error trace when a task fails. The restart endpoint may accept query options depending on the Connect version; verify the REST API version in use.
 
-Sau khi thay đổi config, không chỉ nhìn HTTP response. Hãy kiểm tra status connector/task, worker log, record thực tế trong topic hoặc hệ thống đích và metric lag/throughput.
+After changing a config, do not look only at the HTTP response. Check connector/task status, worker logs, actual records in the topic or destination system, and lag/throughput metrics.
 
-## 8. Phân phối task và mở rộng throughput
+## 8. Task distribution and scaling throughput
 
-tasks.max là giới hạn số task tối đa mà connector được phép tạo, không phải cam kết connector sẽ luôn chạy đúng số task đó. Số task thực tế phụ thuộc cách plugin chia nguồn, số partition/topic, bảng hoặc shard và khả năng song song của hệ thống đích.
+`tasks.max` is the maximum number of tasks a connector is allowed to create, not a promise that the connector will always run that many tasks. The actual number of tasks depends on how the plugin splits the source, the number of partitions/topics, tables or shards, and the destination system's concurrency capacity.
 
-Ví dụ:
+Examples:
 
-- Source connector đọc một bảng đơn giản có thể chỉ tạo một task dù tasks.max=8.
-- Source connector hỗ trợ chia nhiều table hoặc partition có thể tạo nhiều task.
-- Sink connector thường bị giới hạn song song hữu ích bởi số Kafka partition mà nó đọc.
-- Tăng task có thể tăng kết nối đồng thời, query load, lock hoặc áp lực lên database đích.
+- A source connector reading a single simple table might create only one task even if `tasks.max=8`.
+- A source connector supporting splitting across multiple tables or partitions can create multiple tasks.
+- A sink connector's useful parallelism is typically bounded by the number of Kafka partitions it reads.
+- Increasing tasks can increase concurrent connections, query load, locks, or pressure on the destination database.
 
-Khi scale, kiểm tra:
+When scaling, check:
 
-- Số partition của topic và số task thực tế.
-- Throughput/latency của hệ thống nguồn và đích.
-- Batch size, poll interval, queue và memory.
-- Số connection pool/transaction đồng thời.
-- Key partitioning và ordering cần giữ.
-- Rebalance và thời gian khởi động lại task.
+- Topic partition count and actual task count.
+- Throughput/latency of the source and destination systems.
+- Batch size, poll interval, queues, and memory.
+- Concurrent connection pools/transactions.
+- Key partitioning and ordering requirements.
+- Rebalances and task startup times.
 
-Không tăng tasks.max chỉ để tăng tốc nếu connector không thể chia công việc hoặc hệ thống đích đã là bottleneck.
+Do not increase `tasks.max` just to speed things up if the connector cannot divide the work or if the destination system is already the bottleneck.
 
-## 9. Delivery semantics và duplicate
+## 9. Delivery semantics and duplicates
 
-Source và sink connector có hai ranh giới tiến độ riêng.
+Source and sink connectors have two separate progress boundaries.
 
 ### Source connector
 
-Source connector lưu source offsets trong Connect offset storage. Khi source task đọc dữ liệu rồi produce Kafka record, sự cố có thể xảy ra giữa produce và việc lưu source offset. Khi restart, connector có thể đọc lại vùng nguồn đó và produce duplicate.
+Source connectors store source offsets in Connect offset storage. When a source task reads data and produces Kafka records, a failure can occur between producing and persisting the source offset. Upon restart, the connector may re-read that source region and produce duplicates.
 
-Exactly-once source support có trong Kafka Connect ở các phiên bản hỗ trợ KIP-618. Với runtime phù hợp, worker distributed cần bật exactly.once.source.support=enabled và connector phải khai báo/triển khai khả năng hỗ trợ. Không phải source plugin nào cũng hỗ trợ; hãy xác nhận phiên bản runtime, connector và mode triển khai. Nếu không có guarantee đó, thiết kế consumer idempotent theo source key/event ID.
+Exactly-once source support exists in Kafka Connect in versions supporting KIP-618. With a compatible runtime, distributed workers need `exactly.once.source.support=enabled`, and the connector must declare/implement support. Not every source plugin supports this; confirm runtime version, connector, and deployment mode. Without that guarantee, design consumers to be idempotent using source keys or event IDs.
 
 ### Sink connector
 
-Sink connector đọc Kafka record và ghi external system. Nếu external write thành công nhưng offset chưa commit, record có thể được giao lại. Mặc định nên giả định at-least-once trừ khi connector và destination có cơ chế exactly-once được tài liệu hóa, cấu hình và kiểm thử.
+Sink connectors read Kafka records and write to an external system. If the external write succeeds but the offset is not yet committed, records can be redelivered. By default, assume at-least-once unless the connector and destination have documented, configured, and tested exactly-once mechanisms.
 
-Các cách giảm tác động duplicate:
+Ways to reduce duplicate impact:
 
-- Upsert theo primary key thay vì insert row mới mỗi lần.
-- Dùng event ID với unique constraint/inbox table.
-- Ghi batch trong transaction của database đích nếu connector hỗ trợ.
-- Dùng destination API có idempotency key.
-- Đối soát sau restart/rebalance và giữ log event ID.
+- Upsert by primary key instead of inserting a new row every time.
+- Use an event ID with a unique constraint or inbox table.
+- Write batches inside a destination database transaction if supported by the connector.
+- Use destination APIs with an idempotency key.
+- Reconcile after restarts/rebalances and retain event ID logs.
 
-Không đồng nhất producer idempotence với exactly-once end-to-end của connector. Idempotent producer bảo vệ retry protocol khi ghi Kafka; nó không tự chống duplicate khi sink ghi database hoặc HTTP API.
+Do not equate producer idempotence with connector end-to-end exactly-once. An idempotent producer protects protocol retries when writing to Kafka; it does not prevent duplicates when a sink writes to a database or HTTP API.
 
-## 10. Retry, lỗi và Dead Letter Queue
+## 10. Retries, errors, and Dead Letter Queue
 
-Kafka Connect có cơ chế xử lý lỗi cho converter/SMT và một số lỗi record trong worker. Các cấu hình thường gặp gồm:
+Kafka Connect has error-handling mechanisms for converters/SMTs and certain record errors in the worker. Common configurations include:
 
 ~~~properties
 errors.tolerance=all
@@ -382,103 +382,103 @@ errors.log.enable=true
 errors.log.include.messages=false
 ~~~
 
-Phạm vi cấu hình có thể đặt ở worker hoặc connector tùy thuộc property và version. errors.tolerance=all cho phép worker tiếp tục trong các trường hợp lỗi record mà framework có thể bỏ qua/đưa vào DLQ; nó không có nghĩa mọi lỗi hệ thống đích đều được bỏ qua an toàn. Lỗi kết nối database, authentication hoặc task lifecycle vẫn có thể làm task thất bại.
+Configuration scope can be at the worker or connector level depending on the property and version. `errors.tolerance=all` allows the worker to continue on record errors that the framework can skip/route to the DLQ; it does not mean every destination system error is safely ignored. Database connection errors, authentication failures, or task lifecycle errors can still fail the task.
 
-Khi dùng DLQ:
+When using a DLQ:
 
-- Chọn topic DLQ có replication, retention và ACL phù hợp.
-- Giữ metadata nguồn như topic, partition, offset và connector/task context.
-- Không đưa payload nhạy cảm vào log hoặc header nếu không có kiểm soát.
-- Theo dõi DLQ rate và có quy trình sửa dữ liệu/replay.
-- Không commit hoặc bỏ qua record lỗi nếu nghiệp vụ yêu cầu phải xử lý; errors.tolerance=all cần được chọn có chủ đích.
+- Choose a DLQ topic with appropriate replication, retention, and ACLs.
+- Retain source metadata such as topic, partition, offset, and connector/task context.
+- Do not put sensitive payloads into logs or headers without controls.
+- Monitor the DLQ rate and maintain a data-fix/replay procedure.
+- Do not commit or skip failed records if business rules require processing them; `errors.tolerance=all` must be an intentional choice.
 
-Với lỗi transient của hệ thống đích, cần xem retry/backoff mà connector hỗ trợ. Retry lâu có thể làm sink consumer lag tăng. Nếu task dừng rồi restart, record chưa commit có thể được giao lại; sink vẫn phải idempotent.
+For transient destination system errors, check the retry/backoff supported by the connector. Long retries can increase sink consumer lag. If a task stops and restarts, uncommitted records may be redelivered; the sink must still be idempotent.
 
-## 11. Security và quyền truy cập
+## 11. Security and access permissions
 
-Connect worker có nhiều danh tính và kết nối:
+Connect workers hold multiple identities and connections:
 
-- Worker cần quyền đọc/ghi internal topics và tham gia Connect worker group.
-- Source connector cần quyền truy cập hệ thống nguồn và quyền produce vào topic đích.
-- Sink connector cần quyền consume topic nguồn và ghi vào hệ thống đích.
-- REST API cần authentication/authorization; chỉ operator được phép thay đổi connector config.
-- Secret database/API phải được quản lý qua secret provider, không lưu plain text trong Git hoặc log.
+- Workers need permissions to read/write internal topics and join the Connect worker group.
+- Source connectors need access to the source system and permission to produce to target topics.
+- Sink connectors need permission to consume source topics and write to the destination system.
+- The REST API requires authentication/authorization; only operators should be allowed to modify connector configs.
+- Database/API secrets must be managed through a secret provider, never stored in plain text in Git or logs.
 
-Phân quyền Kafka theo nguyên tắc least privilege: source chỉ được ghi các topic cần thiết; sink chỉ được đọc topic và group cần thiết; worker internal access tách khỏi quyền của ứng dụng khác. Nếu connector dùng SASL/TLS, cấu hình truststore/keystore và secret trên tất cả worker có thể nhận task.
+Apply Kafka permissions following least privilege: sources may only write to required topics; sinks may only read required topics and groups; worker internal access is separated from other application permissions. If connectors use SASL/TLS, configure truststores/keystores and secrets on all workers that can receive tasks.
 
-## 12. Monitoring và troubleshooting
+## 12. Monitoring and troubleshooting
 
-Theo dõi cả trạng thái Connect và dữ liệu thực tế:
+Monitor both Connect status and actual data:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Connector/task state | Connector hoặc task đang RUNNING, PAUSED hay FAILED |
-| Source record poll/write rate | Tốc độ đọc nguồn và produce vào Kafka |
-| Sink record read/write rate | Tốc độ tiêu thụ Kafka và ghi đích |
-| Sink consumer lag | Khoảng cách giữa Kafka end offset và tiến độ sink |
-| Source offset age/lag | Dữ liệu nguồn chậm được capture bao lâu, nếu connector cung cấp metric |
-| Batch size và request latency | Kích thước batch, thời gian ghi tới hệ thống đích |
-| Retry/DLQ rate | Lỗi transient và record không xử lý được |
-| Worker rebalance/task restart | Task có thường xuyên chuyển worker hoặc crash không |
-| External connection errors | Database/API có timeout, hết connection hoặc từ chối quyền không |
+| Connector/task state | Whether the connector or task is `RUNNING`, `PAUSED`, or `FAILED` |
+| Source record poll/write rate | Rate of reading from source and producing into Kafka |
+| Sink record read/write rate | Rate of consuming from Kafka and writing to destination |
+| Sink consumer lag | Distance between Kafka end offset and sink progress |
+| Source offset age/lag | How far behind source capture is, if provided by the connector |
+| Batch size and request latency | Batch size and write duration to the destination system |
+| Retry/DLQ rate | Transient errors and unprocessable records |
+| Worker rebalance/task restart | Whether tasks frequently move workers or crash |
+| External connection errors | Whether the database/API has timeouts, exhausted connections, or permission denials |
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 |---|---|
-| Connector không tạo được | Plugin chưa cài, class sai, config validation lỗi |
-| Task FAILED | Credential, schema, network, query hoặc destination write lỗi |
-| Source không phát record mới | Source offset, polling mode, timestamp column, CDC slot/binlog hoặc quyền đọc |
-| Sink lag tăng | Destination chậm, batch nhỏ, ít task/partition, retry hoặc connection pool thiếu |
-| Duplicate record/row | Crash giữa write và offset commit, source offset chưa lưu, retry hoặc thiếu idempotency |
-| Chỉ một worker chạy được task | Plugin/driver/secret không đồng nhất giữa workers |
-| DLQ tăng | Schema mismatch, SMT lỗi, dữ liệu sai hoặc lỗi record ở sink |
+| Connector cannot be created | Plugin not installed, wrong class, config validation error |
+| Task `FAILED` | Credentials, schema, network, query, or destination write failure |
+| Source emits no new records | Source offset, polling mode, timestamp column, CDC slot/binlog, or read permissions |
+| Sink lag rising | Slow destination, small batches, too few tasks/partitions, retries, or insufficient connection pool |
+| Duplicate records/rows | Crash between write and offset commit, unsaved source offset, retries, or lack of idempotency |
+| Only one worker can run tasks | Inconsistent plugins/drivers/secrets across workers |
+| DLQ growing | Schema mismatch, SMT error, bad data, or sink record failure |
 
-Khi điều tra, lưu connector name, task ID, worker ID, topic/partition/offset, source offset và event ID. Kiểm tra trạng thái trước khi restart; restart không tự sửa cấu hình sai và có thể làm record được giao lại.
+When investigating, record the connector name, task ID, worker ID, topic/partition/offset, source offset, and event ID. Inspect state before restarting; restarting does not fix bad configuration and can cause records to be redelivered.
 
-## 13. Quy trình triển khai connector an toàn
+## 13. Safe connector deployment workflow
 
-1. Xác định hướng dữ liệu, hệ thống sở hữu dữ liệu chuẩn và mục tiêu latency.
-2. Chọn source/sink plugin đúng loại, kiểm tra version, license, driver và compatibility.
-3. Thiết kế key, topic naming, partitioning, schema, converter và retention.
-4. Cấu hình worker distributed, internal topics, security và plugin path.
-5. Cấu hình connector bằng secret reference; validate config trước khi chạy nếu API/plugin hỗ trợ.
-6. Tạo connector và kiểm tra status của connector lẫn từng task.
-7. Kiểm tra record thực tế: key/value/schema/header, partition, timestamp và offset.
-8. Kiểm tra hệ thống đích nhận đúng dữ liệu, upsert/delete và ordering.
-9. Thử restart worker/task, mất kết nối nguồn/đích và lỗi giữa write với offset persistence.
-10. Bật monitoring, alert, DLQ và runbook replay/reconciliation.
+1. Identify data direction, system of record ownership, and latency goals.
+2. Choose the right source/sink plugin type and verify version, license, driver, and compatibility.
+3. Design keys, topic naming, partitioning, schemas, converters, and retention.
+4. Configure distributed workers, internal topics, security, and plugin path.
+5. Configure the connector using secret references; validate config before running if supported by API/plugin.
+6. Create the connector and inspect the status of both the connector and each task.
+7. Inspect actual records: key/value/schema/headers, partition, timestamp, and offset.
+8. Verify the destination system receives the correct data, upserts/deletes, and ordering.
+9. Test worker/task restarts, source/destination outages, and failures between writes and offset persistence.
+10. Enable monitoring, alerts, DLQ, and replay/reconciliation runbooks.
 
-Không thử connector mới trực tiếp trên topic production hoặc database production mà không có phạm vi dữ liệu và quyền ghi được kiểm soát. Với sink có thể thay đổi/xóa dữ liệu đích, chạy thử trên schema/table riêng trước.
+Do not test a new connector directly on production topics or production databases without controlled data scope and write permissions. For sinks that can modify/delete destination data, test on a dedicated schema/table first.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-- **“Source connector và sink connector chỉ khác tên.”** Source đọc hệ thống ngoài rồi produce Kafka; sink consume Kafka rồi ghi hệ thống ngoài.
-- **“tasks.max là số task chắc chắn chạy.”** Đây chỉ là giới hạn; plugin quyết định số task thực tế.
-- **“Tăng task luôn tăng throughput.”** Source/destination hoặc số partition có thể giới hạn khả năng song song.
-- **“JDBC polling tương đương CDC.”** Polling theo cột không tự cung cấp đầy đủ delete và transaction-log semantics.
-- **“Connect lưu mọi offset trong consumer group.”** Source offset nằm trong Connect offset storage; sink dùng Kafka consumer group offset.
-- **“REST API trả 201/200 nghĩa là dữ liệu đã được đồng bộ.”** Cần kiểm tra task state và record/row thực tế.
-- **“errors.tolerance=all sẽ chữa mọi lỗi.”** Nó không xử lý mọi lỗi hệ thống hoặc lỗi lifecycle task.
-- **“DLQ là nơi có thể bỏ record mãi mãi.”** DLQ cần owner, alert, sửa lỗi và replay.
-- **“Kafka Connect mặc định exactly-once với mọi connector.”** Guarantee phụ thuộc source/sink plugin, runtime version và hệ thống đích.
-- **“Cài plugin trên một worker là đủ.”** Task có thể được rebalance sang worker khác; plugin và dependency phải đồng nhất.
+- **"Source connectors and sink connectors only differ in name."** Sources read external systems and produce to Kafka; sinks consume from Kafka and write to external systems.
+- **"`tasks.max` is the guaranteed number of running tasks."** It is only a cap; the plugin determines the actual task count.
+- **"Increasing tasks always increases throughput."** Source/destination systems or partition counts may limit parallelism.
+- **"JDBC polling is equivalent to CDC."** Column-based polling does not inherently provide full delete and transaction-log semantics.
+- **"Connect stores all offsets in consumer groups."** Source offsets live in Connect offset storage; sinks use Kafka consumer group offsets.
+- **"REST API returning 201/200 means data is already synchronized."** You must inspect task state and actual records/rows.
+- **"`errors.tolerance=all` fixes all errors."** It does not handle every system error or task lifecycle error.
+- **"DLQ is a place where records can be dumped forever."** A DLQ requires an owner, alerts, remediation, and replay.
+- **"Kafka Connect is exactly-once by default for every connector."** Guarantees depend on source/sink plugins, runtime version, and the destination system.
+- **"Installing the plugin on one worker is enough."** Tasks can be rebalanced to other workers; plugins and dependencies must be uniform.
 
-## 15. Checklist production
+## 15. Production checklist
 
-- [ ] Phân biệt rõ source và sink; xác định owner của dữ liệu nguồn/đích.
-- [ ] Chọn plugin và version tương thích; cài đồng nhất trên mọi worker.
-- [ ] Distributed worker có group.id và internal topics với compaction/replication phù hợp.
-- [ ] Internal topics được bảo vệ và không bị xóa/reset tùy tiện.
-- [ ] Converter key/value khớp producer, schema format và consumer.
-- [ ] SMT chỉ xử lý biến đổi đơn giản; logic phức tạp chuyển sang stream processor.
-- [ ] Source offset, snapshot/polling/CDC semantics và delete behavior đã được kiểm tra.
-- [ ] Sink có upsert/idempotency hoặc transaction phù hợp để chịu được replay.
-- [ ] tasks.max được chọn theo khả năng chia task, partition và capacity của nguồn/đích.
-- [ ] Secret không nằm plain text trong source control hoặc log.
-- [ ] ACL tách riêng cho worker, source connector, sink connector và REST operator.
-- [ ] Retry, DLQ, retention và replay procedure có owner rõ ràng.
-- [ ] Có metric connector/task state, throughput, lag, error, retry và DLQ.
-- [ ] Đã thử restart worker, rebalance task, source outage, sink outage và duplicate.
+- [ ] Clearly distinguish source and sink; identify the owner of source/destination data.
+- [ ] Select compatible plugin and version; install uniformly on all workers.
+- [ ] Distributed workers have `group.id` and internal topics with appropriate compaction/replication.
+- [ ] Internal topics are protected and not arbitrarily deleted/reset.
+- [ ] Key/value converters match producers, schema formats, and consumers.
+- [ ] SMTs handle only simple transformations; complex logic goes to a stream processor.
+- [ ] Source offsets, snapshot/polling/CDC semantics, and delete behavior are verified.
+- [ ] Sink uses upsert/idempotency or suitable transactions to tolerate replay.
+- [ ] `tasks.max` is chosen based on task-splitting capability, partitions, and source/destination capacity.
+- [ ] Secrets are not stored in plain text in source control or logs.
+- [ ] ACLs are separated for workers, source connectors, sink connectors, and REST operators.
+- [ ] Retries, DLQ, retention, and replay procedures have clear owners.
+- [ ] Metrics exist for connector/task state, throughput, lag, errors, retries, and DLQ.
+- [ ] Worker restarts, task rebalances, source outages, sink outages, and duplicates have been tested.
 
-Source connector đưa dữ liệu từ hệ thống ngoài vào Kafka và lưu tiến độ đọc nguồn trong Connect; sink connector tiêu thụ Kafka rồi ghi dữ liệu ra hệ thống đích và quản lý tiến độ consumer. Khi hiểu đúng hai hướng này, kết hợp worker/task, converter, SMT, offset, retry và idempotency, Kafka Connect trở thành nền tảng tích hợp có thể mở rộng và vận hành được. Hãy luôn xác minh guarantee theo plugin và destination cụ thể, vì runtime không thể tự tạo exactly-once cho một hệ thống ngoài không hỗ trợ cơ chế tương ứng.
+Source connectors bring data from external systems into Kafka and store source reading progress in Connect; sink connectors consume from Kafka, write data to destination systems, and manage consumer progress. When you understand both directions—along with workers/tasks, converters, SMTs, offsets, retries, and idempotency—Kafka Connect becomes a scalable and operable integration platform. Always verify guarantees for the specific plugin and destination, because the runtime cannot manufacture exactly-once semantics for an external system that lacks supporting mechanisms.

@@ -1,140 +1,140 @@
-# Tính tương thích giữa kiến trúc CPU và hệ điều hành
+# Compatibility Between CPU Architecture and Operating System
 
-## Native build, cross-compilation và emulation bằng QEMU
+## Native Builds, Cross-Compilation, and Emulation with QEMU
 
-Một image container có thể chạy trên nhiều máy nếu image chứa đúng binary, runtime và thư viện cho nền tảng đích. Tuy nhiên, container không làm cho binary của kiến trúc này tự chạy được trên kiến trúc CPU khác. Image dành cho Linux/amd64 thường chứa executable x86-64; máy Linux/arm64 cần executable ARM64 hoặc một lớp tương thích thích hợp. Khi xây image đa nền tảng, đội phát triển thường chọn một trong ba cách: build trực tiếp trên máy có kiến trúc đích (native build), biên dịch chéo từ máy build sang kiến trúc đích (cross-compilation), hoặc dùng QEMU để giả lập kiến trúc đích khi chạy các lệnh build.
+A container image can run on multiple machines if it contains the right binaries, runtime, and libraries for the target platform. However, containers do not make binaries of one architecture automatically runnable on a different CPU architecture. A Linux/amd64 image typically contains x86-64 executables; a Linux/arm64 machine requires ARM64 executables or an appropriate compatibility layer. When building multi-platform images, development teams usually pick one of three approaches: building directly on a machine with the target architecture (native build), compiling from the build machine for the target architecture (cross-compilation), or using QEMU to emulate the target architecture while running build commands.
 
-Ba cách có thể kết hợp trong cùng một Dockerfile. Ví dụ, compiler chạy native trên máy build để tạo binary ARM64 bằng cross-compilation; sau đó một stage kiểm thử có thể chạy binary ARM64 qua QEMU; image cuối cùng chứa binary và runtime đúng kiến trúc. Chọn đúng phương pháp giúp giảm thời gian build, tránh lỗi phụ thuộc ABI và bảo đảm image được phát hành có thể chạy trên host đích.
+All three approaches can be combined in the same Dockerfile. For instance, a compiler runs natively on the build machine to create an ARM64 binary via cross-compilation; next, a test stage can execute the ARM64 binary via QEMU; the final image packages the binary and runtime for the right architecture. Choosing the right method reduces build time, avoids ABI dependency issues, and ensures released images can run on target hosts.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Tương thích nền tảng là phần quan trọng của quá trình đóng gói: image phải phù hợp với hệ điều hành, kiến trúc CPU, ABI, thư viện native và runtime có trên máy triển khai.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Platform compatibility is a vital part of packaging: images must match the operating system, CPU architecture, ABI, native libraries, and runtimes present on deployment hosts.
 
-### 1. Nền tảng của một image container
+### 1. Foundations of a Container Image
 
-Một image không chỉ là mã nguồn ứng dụng. Nó chứa filesystem và metadata để runtime tạo container, trong đó có executable, thư viện, cấu hình và command khởi chạy. Để binary chạy được, ít nhất các yếu tố sau phải tương thích:
+An image is more than application source code. It contains a filesystem and metadata for the runtime to create a container, including executables, libraries, configurations, and startup commands. For a binary to run, at least the following elements must be compatible:
 
-- **Operating system:** Linux, Windows hoặc môi trường hệ điều hành tương ứng.
-- **CPU architecture:** amd64/x86-64, arm64, arm/v7, 386 và các kiến trúc khác.
-- **CPU variant/features:** tập lệnh hoặc biến thể CPU mà binary yêu cầu.
-- **ABI và libc:** ví dụ glibc hoặc musl, phiên bản thư viện và calling convention.
-- **Runtime:** JVM, Node.js, Python, .NET hoặc runtime native cần có trên image.
-- **Native dependencies:** thư viện JNI, OpenSSL, database driver native, plugin hoặc binary phụ trợ.
+- **Operating system:** Linux, Windows, or the corresponding operating system environment.
+- **CPU architecture:** amd64/x86-64, arm64, arm/v7, 386, and other architectures.
+- **CPU variant/features:** instruction sets or CPU variants required by the binary.
+- **ABI and libc:** such as glibc or musl, library versions, and calling conventions.
+- **Runtime:** JVM, Node.js, Python, .NET, or native runtimes required in the image.
+- **Native dependencies:** JNI libraries, OpenSSL, native database drivers, plugins, or helper binaries.
 
-Container chia sẻ kernel của host trong trường hợp container Linux thông thường. Image Linux/arm64 không mang theo một kernel ARM64 riêng để chạy trên host Linux/amd64. Nó cần CPU tương thích, hoặc một lớp emulation như QEMU user-mode để chạy chương trình khác kiến trúc. Tương tự, image Windows container cần host và chế độ tương thích Windows phù hợp; không thể suy ra khả năng chạy chỉ từ tên kiến trúc CPU.
+Standard Linux containers share the host's kernel. A Linux/arm64 image does not bring its own ARM64 kernel to run on a Linux/amd64 host. It requires a compatible CPU, or an emulation layer such as QEMU user-mode to execute cross-architecture programs. Likewise, Windows container images require a compatible Windows host and compatibility mode; runnability cannot be inferred from CPU architecture names alone.
 
-### 2. Đọc tên platform
+### 2. Reading Platform Names
 
-Docker và BuildKit biểu diễn platform theo dạng:
+Docker and BuildKit represent platforms in the form:
 
 ~~~text
 os/architecture[/variant]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Platform | Ý nghĩa |
+| Platform | Meaning |
 |---|---|
-| linux/amd64 | Linux trên CPU x86-64 |
-| linux/arm64 | Linux trên CPU ARM 64-bit |
-| linux/arm/v7 | Linux trên ARM 32-bit variant v7 |
-| linux/386 | Linux trên x86 32-bit |
-| windows/amd64 | Windows container trên kiến trúc x86-64 |
+| linux/amd64 | Linux on x86-64 CPU |
+| linux/arm64 | Linux on 64-bit ARM CPU |
+| linux/arm/v7 | Linux on 32-bit ARM v7 variant |
+| linux/386 | Linux on 32-bit x86 |
+| windows/amd64 | Windows container on x86-64 architecture |
 
-Phần architecture và variant có ý nghĩa riêng. Không nên rút gọn linux/arm/v7 thành linux/arm64; đây là hai kiến trúc/ABI khác nhau. Với ARM, variant có thể ảnh hưởng tập lệnh mà binary được phép sử dụng.
+Both architecture and variant carry distinct meanings. Do not shorten linux/arm/v7 to linux/arm64; these are two different architectures/ABIs. For ARM, the variant can affect the instruction sets the binary is allowed to use.
 
-Platform của image cũng không mô tả đầy đủ mọi yêu cầu CPU. Một binary amd64 có thể được build để yêu cầu tập lệnh AVX2 hoặc một tập lệnh mới hơn; máy amd64 cũ không có tập lệnh đó vẫn có thể không chạy được. Khi phát hành cho nhiều thế hệ CPU, cần chọn baseline phù hợp hoặc tạo các biến thể artifact có kiểm soát.
+An image's platform also does not capture every CPU requirement. An amd64 binary might be compiled requiring AVX2 or newer instruction sets; older amd64 machines lacking those instructions will still fail to run it. When distributing across multiple CPU generations, choose an appropriate baseline or publish controlled artifact variants.
 
-### 3. Phân biệt build platform và target platform
+### 3. Distinguishing Build Platform and Target Platform
 
-Trong một quy trình build đa nền tảng, có hai khái niệm:
+In a multi-platform build workflow, there are two concepts:
 
-- **Build platform:** hệ điều hành và kiến trúc của máy thực thi compiler/build tool.
-- **Target platform:** hệ điều hành và kiến trúc mà artifact cuối cùng phải chạy.
+- **Build platform:** the operating system and architecture of the machine running the compiler/build tools.
+- **Target platform:** the operating system and architecture where the final artifact must run.
 
-Ví dụ, runner CI là Linux/amd64 nhưng cần phát hành image Linux/arm64:
+For example, the CI runner is Linux/amd64 while needing to release a Linux/arm64 image:
 
 ~~~text
 Build platform:  linux/amd64
 Target platform: linux/arm64
-Compiler chạy:   amd64
-Binary đầu ra:   arm64
+Compiler runs:   amd64
+Output binary:   arm64
 ~~~
 
-Native build thường có build platform trùng target platform. Cross-compilation cho phép hai platform khác nhau. Emulation cho phép runner chạy một số chương trình target-architecture dù CPU vật lý thuộc kiến trúc khác.
+Native builds typically have the build platform match the target platform. Cross-compilation allows these two platforms to differ. Emulation allows runners to execute certain target-architecture programs despite having a physically different CPU.
 
-Đừng nhầm platform của Docker daemon, platform của builder và platform của image. Chúng có thể khác nhau. Dùng Buildx để xem builder và chỉ định target rõ ràng khi build.
+Do not confuse the Docker daemon platform, the builder platform, and the image platform. They can differ. Use Buildx to inspect builders and specify targets explicitly during builds.
 
-### 4. Native build
+### 4. Native Builds
 
-Native build nghĩa là compiler và các công cụ build chạy trên máy có kiến trúc phù hợp với artifact đích. Ví dụ, runner ARM64 build binary ARM64 trên CPU ARM64. Công cụ không cần giả lập instruction set của kiến trúc khác.
+A native build means the compiler and build tools run on a machine whose architecture matches the target artifact. For instance, an ARM64 runner builds ARM64 binaries on an ARM64 CPU. Tools do not need to emulate another architecture's instruction set.
 
-Ưu điểm:
+Advantages:
 
-- Hiệu năng build và test thường tốt nhất.
-- Có thể chạy trực tiếp binary vừa build để test hành vi trên CPU đích.
-- Giảm một số khác biệt do QEMU hoặc cross toolchain.
-- Dễ dùng các dependency native chỉ có sẵn cho kiến trúc của runner.
-- Phù hợp với kiểm thử hiệu năng, instruction-specific và package có native extension.
+- Build and test performance are typically best.
+- Freshly built binaries can run directly to test behavior on the target CPU.
+- Reduces discrepancies caused by QEMU or cross-toolchains.
+- Easy to use native dependencies only published for the runner's architecture.
+- Ideal for performance testing, instruction-specific checks, and packages with native extensions.
 
-Hạn chế:
+Limitations:
 
-- Cần runner hoặc builder cho từng kiến trúc đích.
-- Quản lý nhiều loại máy có thể làm tăng chi phí và độ phức tạp.
-- Nếu số kiến trúc lớn, việc duy trì fleet builder riêng có thể tốn kém.
+- Requires runners or builders for every target architecture.
+- Managing multiple machine types can increase cost and complexity.
+- With many architectures, maintaining separate builder fleets can be expensive.
 
-Ví dụ build native trên runner ARM64:
+Example of a native build on an ARM64 runner:
 
 ~~~bash
 docker buildx build --platform linux/arm64 -t registry.example.com/team/app:arm64 --load .
 ~~~
 
-Lệnh giả định Buildx builder và Docker image store trên máy hỗ trợ load image cho platform được chọn. Nếu build trực tiếp trên máy ARM64 và dùng builder phù hợp, các lệnh RUN trong Dockerfile sẽ thực thi native.
+This command assumes the Buildx builder and local Docker image store support loading the selected platform. When building directly on an ARM64 machine with an appropriate builder, RUN commands in the Dockerfile execute natively.
 
-### 5. Cross-compilation
+### 5. Cross-Compilation
 
-Cross-compilation là biên dịch trên build platform nhưng tạo binary dành cho target platform khác. Compiler chạy trên máy build, song target triple, sysroot, header, thư viện và linker được cấu hình cho kiến trúc/hệ điều hành đích.
+Cross-compilation means compiling on a build platform while producing binaries for a different target platform. The compiler runs on the build machine, while the target triple, sysroot, headers, libraries, and linker are configured for the target architecture/OS.
 
-Ví dụ đơn giản với Go:
+Simple Go example:
 
 ~~~bash
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o app-linux-arm64 .
 ~~~
 
-Lệnh chạy trên máy amd64 nhưng tạo binary Linux/ARM64 nếu project và dependency hỗ trợ target đó. Compiler Go có hỗ trợ cross-compilation cho nhiều target. Khi bật CGO, cần thêm C cross-compiler, sysroot và thư viện native tương ứng; chỉ đặt GOARCH là chưa đủ.
+This runs on an amd64 machine yet produces a Linux/ARM64 binary if the project and dependencies support that target. The Go compiler supports cross-compilation for many targets. When CGO is enabled, you also need a C cross-compiler, sysroot, and matching native libraries; setting GOARCH alone is insufficient.
 
-Ưu điểm:
+Advantages:
 
-- Compiler không cần chạy dưới emulation của CPU đích.
-- Có thể build nhiều target từ một runner.
-- Thời gian build thường ổn định hơn so với chạy toàn bộ toolchain qua QEMU.
-- Phù hợp với ngôn ngữ/toolchain có hỗ trợ target rõ ràng.
+- Compilers do not need to run under target-CPU emulation.
+- Multiple targets can be built from a single runner.
+- Build times are usually more predictable than running an entire toolchain through QEMU.
+- Works well for languages/toolchains with clear target support.
 
-Hạn chế:
+Limitations:
 
-- Phải quản lý compiler, linker, sysroot và dependency cho target.
-- Build script có thể cố chạy binary vừa biên dịch; binary target không chạy trực tiếp trên build host nếu không có emulation.
-- C/C++ và package có native dependency thường phức tạp hơn Go thuần.
-- Kiểm thử compile thành công không chứng minh binary chạy đúng trên phần cứng đích.
+- Must manage compilers, linkers, sysroots, and dependencies for the target.
+- Build scripts may try to execute freshly compiled binaries; target binaries cannot run directly on the build host without emulation.
+- C/C++ and packages with native dependencies are typically more complex than pure Go.
+- Compilation passing does not prove the binary runs properly on target hardware.
 
-Cross-compilation giải quyết bước tạo binary; nó không tự giải quyết mọi bước test, generate code hoặc package script cần thực thi chương trình target.
+Cross-compilation solves the binary creation step; it does not automatically solve test steps, code generation, or package scripts that need to execute the target program.
 
-### 6. Cross-compilation với Docker BuildKit
+### 6. Cross-Compilation with Docker BuildKit
 
-BuildKit cung cấp các build argument tự động để phân biệt build và target platform:
+BuildKit provides automatic build arguments to distinguish build and target platforms:
 
-| Argument | Ý nghĩa |
+| Argument | Meaning |
 |---|---|
-| BUILDPLATFORM | Platform của builder |
-| BUILDOS | Hệ điều hành của builder |
-| BUILDARCH | Kiến trúc của builder |
-| BUILDVARIANT | Variant của builder nếu có |
-| TARGETPLATFORM | Platform đích của image |
-| TARGETOS | Hệ điều hành đích |
-| TARGETARCH | Kiến trúc đích |
-| TARGETVARIANT | Variant đích nếu có |
+| BUILDPLATFORM | Platform of the builder |
+| BUILDOS | Operating system of the builder |
+| BUILDARCH | Architecture of the builder |
+| BUILDVARIANT | Variant of the builder if present |
+| TARGETPLATFORM | Target platform of the image |
+| TARGETOS | Target operating system |
+| TARGETARCH | Target architecture |
+| TARGETVARIANT | Target variant if present |
 
-Các automatic platform ARG có thể được dùng trong FROM. Muốn dùng chúng trong RUN của một stage, khai báo ARG tương ứng sau FROM trong stage đó.
+These automatic platform ARGs can be used in FROM. To use them inside a stage's RUN instructions, declare the corresponding ARG after FROM in that stage.
 
-Mẫu Dockerfile Go cross-compile:
+Go cross-compilation Dockerfile pattern:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -156,102 +156,102 @@ USER 10001
 ENTRYPOINT ["/usr/local/bin/app"]
 ~~~
 
-Ở stage build, compiler image chạy trên BUILDPLATFORM nên không cần QEMU chỉ để chạy Go compiler. Các ARG TARGETOS và TARGETARCH được BuildKit cung cấp cho target đang build; lệnh go build tạo binary đúng target. Stage cuối dùng target platform để nhận runtime filesystem phù hợp.
+In the build stage, the compiler image runs on BUILDPLATFORM so QEMU is not needed merely to run the Go compiler. BuildKit supplies TARGETOS and TARGETARCH for the platform being built; go build creates the target binary. The final stage uses the target platform to obtain the matching runtime filesystem.
 
-Ví dụ trên dùng CGO_ENABLED=0 để tránh phụ thuộc C compiler và libc native. Nếu ứng dụng cần CGO, cần chọn toolchain cross-compile và thư viện target tương ứng, hoặc dùng native builder/emulation để thực hiện bước cần chạy target binary.
+This example uses CGO_ENABLED=0 to avoid depending on a C compiler and native libc. If the app requires CGO, pick a cross-compile toolchain and target libraries, or use native builders/emulation for steps that need to run target binaries.
 
-### 7. Cross-compilation với C và C++
+### 7. Cross-Compilation with C and C++
 
-Cross-compilation C/C++ cần nhiều thành phần hơn việc đổi cờ kiến trúc:
+C/C++ cross-compilation requires more than switching architecture flags:
 
-- Cross compiler, ví dụ compiler target aarch64.
-- Binutils/linker phù hợp.
-- Sysroot chứa header và thư viện cho target.
-- Target libc và ABI đúng với image runtime.
-- Package config trỏ tới thư viện target, không vô tình lấy thư viện build host.
-- Cờ CPU và instruction baseline tương thích với máy đích.
+- Cross-compiler, such as a compiler targeting aarch64.
+- Matching binutils/linker.
+- Sysroot containing target headers and libraries.
+- Target libc and ABI matching the runtime image.
+- Package config pointing to target libraries without accidentally pulling build-host libraries.
+- CPU flags and instruction baseline compatible with target machines.
 
-Ví dụ minh họa với toolchain GNU cho ARM64:
+Illustrative example with a GNU toolchain for ARM64:
 
 ~~~bash
 aarch64-linux-gnu-gcc --sysroot=/opt/sysroots/arm64 -O2 -o app main.c
 ~~~
 
-Tên compiler và sysroot là ví dụ; package/toolchain cụ thể tùy distro và target. Nếu dùng CMake, thường cần toolchain file khai báo system name, processor, compiler, sysroot và search path. Nếu dùng Autoconf, tham số --build và --host giúp phân biệt máy build với máy chạy chương trình.
+Compiler name and sysroot are examples; actual packages/toolchains depend on the distro and target. With CMake, a toolchain file usually declares system name, processor, compiler, sysroot, and search paths. With Autoconf, --build and --host flags distinguish the build machine from the execution machine.
 
-Một lỗi thường gặp là configure script compile một test program rồi cố chạy test program đó. Khi target khác build, chương trình test không chạy được nếu không có QEMU hoặc một cơ chế kiểm tra thay thế. Dùng cache variable, cross-compiling emulator hoặc cấu hình toolchain phù hợp thay vì giả định mọi configure test đều chạy được.
+A common error occurs when a configure script compiles a test program and then tries to run it. When target differs from build, the test program cannot run without QEMU or an alternate check mechanism. Use cache variables, cross-compiling emulators, or proper toolchain configs instead of assuming all configure checks can execute.
 
-### 8. Emulation là gì?
+### 8. What Is Emulation?
 
-Emulation mô phỏng hành vi của một kiến trúc hoặc thiết bị khác để chương trình được biên dịch cho target có thể thực thi trong môi trường host. Trong build image đa nền tảng, cách phổ biến là QEMU user-mode kết hợp với Linux binfmt_misc.
+Emulation simulates the behavior of another architecture or device so programs compiled for the target can execute in the host environment. In multi-platform image builds, the common approach is QEMU user-mode combined with Linux binfmt_misc.
 
-Ví dụ, runner Linux/amd64 có thể chạy executable Linux/arm64 qua QEMU user-mode nếu binary QEMU phù hợp đã được đăng ký và runtime/build environment cho phép. Compiler hoặc package script target có thể chạy trong stage ARM64 dù CPU vật lý của runner là amd64.
+For example, a Linux/amd64 runner can execute Linux/arm64 executables via QEMU user-mode if the appropriate QEMU binary is registered and permitted by the runtime/build environment. Target compilers or package scripts can run inside an ARM64 stage despite the runner having an amd64 physical CPU.
 
-Emulation hữu ích khi:
+Emulation is useful when:
 
-- Build script cần thực thi binary target vừa biên dịch.
-- Package manager trong stage target cần chạy post-install script cho kiến trúc target.
-- Toolchain không có chế độ cross-compile đầy đủ.
-- Muốn test smoke cơ bản cho target khi chưa có runner native.
+- Build scripts must execute freshly compiled target binaries.
+- Package managers in target stages need to run post-install scripts for the target architecture.
+- Toolchains lack full cross-compilation modes.
+- Basic smoke tests for the target are desired before native runners are available.
 
-Nhược điểm:
+Drawbacks:
 
-- Thường chậm hơn native execution, nhất là workload CPU-intensive.
-- Một số system call, kernel feature hoặc hành vi phần cứng có thể khác môi trường thật.
-- Debug và profiling có thể khó hơn.
-- Không thay thế kiểm thử native cho hiệu năng, concurrency, driver hoặc hành vi phụ thuộc CPU.
+- Typically slower than native execution, especially for CPU-intensive workloads.
+- Some system calls, kernel features, or hardware behaviors may differ from real environments.
+- Debugging and profiling can be harder.
+- Does not replace native testing for performance, concurrency, drivers, or CPU-dependent behavior.
 
-### 9. QEMU user-mode và QEMU system-mode
+### 9. QEMU User-Mode vs. QEMU System-Mode
 
-QEMU có các chế độ sử dụng khác nhau:
+QEMU has different modes of operation:
 
-| Chế độ | Mô tả | Trường hợp sử dụng |
+| Mode | Description | Use Case |
 |---|---|---|
-| User-mode emulation | Chạy executable user-space của kiến trúc khác, chuyển đổi instruction và xử lý tương tác system call với kernel host | Chạy lệnh/build tool target trong container build |
-| System-mode emulation | Mô phỏng một máy tính/board, CPU và thiết bị để khởi động guest operating system | Boot một hệ điều hành guest hoặc kiểm thử hệ thống gần như máy riêng |
+| User-mode emulation | Runs user-space executables of another architecture, translating instructions and forwarding system calls to the host kernel | Running target commands/build tools inside container builds |
+| System-mode emulation | Simulates a full machine/board, CPU, and devices to boot a guest operating system | Booting a guest OS or near-isolated full-system testing |
 
-Build container đa nền tảng thường sử dụng QEMU user-mode. Nó không boot một kernel ARM64 đầy đủ bên trong mỗi container. Container vẫn dựa vào kernel host; QEMU hỗ trợ thực thi binary user-space khác kiến trúc.
+Multi-platform container builds typically use QEMU user-mode. It does not boot a complete ARM64 kernel inside each container. The container still relies on the host kernel; QEMU assists in executing cross-architecture user-space binaries.
 
-QEMU system-mode là một cách mô phỏng máy hoàn chỉnh và có thể chạy guest kernel, nhưng thường không phải cách mặc định để build một image container đa kiến trúc.
+QEMU system-mode emulates an entire machine and can run a guest kernel, but it is usually not the default mechanism for building multi-architecture container images.
 
-### 10. QEMU kết hợp với binfmt_misc
+### 10. QEMU Combined with binfmt_misc
 
-Trên Linux, binfmt_misc cho phép kernel chuyển việc thực thi một định dạng binary tới interpreter được đăng ký. Khi QEMU user-mode được đăng ký cho một kiến trúc, kernel có thể gọi QEMU khi gặp ELF binary của kiến trúc đó.
+On Linux, binfmt_misc lets the kernel hand off execution of a binary format to a registered interpreter. When QEMU user-mode is registered for an architecture, the kernel can invoke QEMU whenever it encounters an ELF binary of that architecture.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~text
-Docker BuildKit chạy lệnh trong stage target
+Docker BuildKit runs command in target stage
                  |
                  v
-       Kernel nhận executable ELF
+       Kernel receives ELF executable
                  |
                  v
-      binfmt_misc nhận diện kiến trúc
+      binfmt_misc identifies architecture
                  |
                  v
           QEMU user-mode
                  |
                  v
-     Thực thi binary target trên host CPU
+     Executes target binary on host CPU
 ~~~
 
-Việc đăng ký interpreter thường cần quyền quản trị trên Linux host và cấu hình kernel hỗ trợ binfmt_misc. Nhiều môi trường Docker Desktop hoặc CI runner đã tích hợp cơ chế tương thích, nhưng không nên giả định mọi máy đều có sẵn.
+Registering interpreters typically requires administrative privileges on the Linux host and kernel support for binfmt_misc. Many Docker Desktop environments or CI runners integrate compatible mechanisms, yet availability should not be assumed on every machine.
 
-Có thể kiểm tra builder và platform hỗ trợ:
+You can inspect builders and supported platforms:
 
 ~~~bash
 docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Output của inspect builder giúp xem driver và platform được báo hỗ trợ. Danh sách platform không thay thế một bài kiểm thử build/run thực tế; nó cũng không bảo đảm mọi binary hoặc system call của target đều hoạt động.
+Builder inspection output shows the driver and advertised platforms. The platform list does not replace an actual build/run test; nor does it guarantee every target binary or system call will succeed.
 
-Nếu cần cài handler QEMU, dùng quy trình được quản trị viên nền tảng phê duyệt và image/tool đáng tin cậy. Một số hướng dẫn sử dụng container đăng ký binfmt với quyền privileged trên host; thao tác này thay đổi cấu hình thực thi ở cấp máy và không nên chạy tùy tiện trên runner dùng chung hoặc production.
+If QEMU handlers must be installed, follow a platform-administrator-approved process using trusted images/tools. Some guides run containers registering binfmt with privileged host permissions; this alters machine-level execution configuration and should not be run arbitrarily on shared or production runners.
 
-### 11. Build đa nền tảng bằng Docker Buildx
+### 11. Multi-Platform Builds with Docker Buildx
 
-Buildx cho phép build một image cho nhiều target platform:
+Buildx enables building an image for multiple target platforms:
 
 ~~~bash
 docker buildx build \
@@ -260,28 +260,28 @@ docker buildx build \
   --push .
 ~~~
 
-BuildKit tạo artifact cho từng platform và publish manifest list/index tham chiếu tới các image manifest tương ứng. Khi client pull image theo tag trên host, registry/client chọn manifest phù hợp với platform host.
+BuildKit produces artifacts for each platform and publishes a manifest list/index pointing to the matching image manifests. When a client pulls the image by tag on a host, the registry/client picks the manifest matching the host platform.
 
-Với một repository/tag đa nền tảng, người dùng thường pull cùng một tag nhưng nhận image manifest khác nhau tùy kiến trúc. Đây là cách phát hành image đa kiến trúc phổ biến.
+With a multi-platform repository/tag, users pull the same tag yet receive different image manifests per architecture. This is the standard way to distribute multi-architecture images.
 
-Lệnh trên dùng --push vì registry có thể lưu manifest list đa nền tảng. Khả năng --load cho nhiều platform phụ thuộc image store và phiên bản Docker; image store cổ điển thường chỉ load được một platform cho một lần xuất. Kiểm tra khả năng builder/local image store trước khi chọn output.
+This command uses --push because registries can store multi-platform manifest lists. Whether --load works for multiple platforms depends on the image store and Docker version; classic image stores typically only load one platform per export. Check builder/local image store capabilities before choosing an output.
 
-### 12. Chọn native, cross-compile hay QEMU
+### 12. Choosing Native, Cross-Compile, or QEMU
 
-| Tiêu chí | Native build | Cross-compilation | QEMU emulation |
+| Criterion | Native Build | Cross-Compilation | QEMU Emulation |
 |---|---|---|---|
-| Compiler chạy trên | CPU/build platform trùng target | Build platform khác target | Thường chạy lệnh target dưới emulation |
-| Hiệu năng | Thường cao nhất | Thường cao | Thường thấp hơn native |
-| Toolchain | Toolchain native của target | Cần cross toolchain/sysroot phù hợp | Có thể dùng toolchain target như khi chạy native |
-| Chạy test target | Trực tiếp | Cần native runner hoặc emulation | Có thể chạy test user-space cơ bản |
-| Phụ thuộc phần cứng đích | Có | Ít hơn ở bước compile | Không cần CPU target nhưng có giới hạn emulation |
-| Phù hợp | Release/test chính xác, native dependency | Ngôn ngữ hỗ trợ cross-compile tốt | Build step cần thực thi binary target, fallback cho runner khác kiến trúc |
+| Compiler runs on | CPU/build platform matching target | Build platform differing from target | Usually runs target commands under emulation |
+| Performance | Usually highest | Usually high | Usually lower than native |
+| Toolchain | Target native toolchain | Requires suitable cross toolchain/sysroot | Can use target toolchain as if running natively |
+| Running target tests | Directly | Needs native runner or emulation | Can run basic user-space tests |
+| Target hardware dependency | Yes | Less at compile step | No target CPU needed, though emulation limits apply |
+| Best fit | Accurate releases/tests, native dependencies | Languages with strong cross-compile support | Build steps needing target execution, fallback for cross-arch runners |
 
-Không có lựa chọn duy nhất cho mọi project. Có thể dùng cross-compilation cho compile để tiết kiệm thời gian, QEMU cho smoke test, sau đó native runner cho integration/performance test.
+No single option fits every project. You can use cross-compilation for compiling to save time, QEMU for smoke tests, and native runners for integration/performance tests.
 
-### 13. Multi-stage build: giữ compiler ở build stage
+### 13. Multi-Stage Builds: Keep Compilers in the Build Stage
 
-Docker multi-stage build giúp tách toolchain khỏi runtime image. Với đa nền tảng, stage build có thể chạy trên BUILDPLATFORM còn stage runtime hướng tới TARGETPLATFORM.
+Docker multi-stage builds separate toolchains from runtime images. For multi-platform setups, the build stage can run on BUILDPLATFORM while the runtime stage targets TARGETPLATFORM.
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -299,19 +299,19 @@ USER 10001
 ENTRYPOINT ["/usr/local/bin/service"]
 ~~~
 
-Build stage chứa Go toolchain và dependency build. Runtime stage chỉ chứa binary cùng các thành phần cần để chạy. Khi Buildx build nhiều platform, target args thay đổi theo từng lần build target.
+The build stage contains the Go toolchain and build dependencies. The runtime stage contains only the binary and components needed to run. When Buildx builds multiple platforms, target args change per target build.
 
-Lưu ý:
+Notes:
 
-- Runtime base image phải hỗ trợ target platform.
-- Nếu binary liên kết động, runtime phải có ABI/libc và thư viện tương thích.
-- Alpine dùng musl; binary build với glibc có thể không chạy nếu không có compatibility layer phù hợp.
-- User, certificate, timezone data và file runtime cần thiết phải được thêm vào stage cuối.
-- Không copy nhầm binary build cho host platform vào image target.
+- Runtime base image must support the target platform.
+- If the binary is dynamically linked, the runtime must have compatible ABI/libc and libraries.
+- Alpine uses musl; binaries built with glibc may fail without an appropriate compatibility layer.
+- Users, certificates, timezone data, and required runtime files must be added to the final stage.
+- Do not accidentally copy binaries built for the host platform into the target image.
 
-### 14. Ví dụ cross-compile Go cho amd64 và arm64
+### 14. Example Cross-Compiling Go for amd64 and arm64
 
-Có thể build hai platform trong một lệnh:
+Two platforms can be built in a single command:
 
 ~~~bash
 docker buildx build \
@@ -320,114 +320,114 @@ docker buildx build \
   --push .
 ~~~
 
-Với Dockerfile dùng TARGETOS/TARGETARCH như ví dụ trước, BuildKit gọi build stage trên BUILDPLATFORM và truyền target args cho từng platform. Go compiler tạo binary riêng cho mỗi target; không cần chạy compiler dưới QEMU.
+With a Dockerfile using TARGETOS/TARGETARCH as shown earlier, BuildKit runs the build stage on BUILDPLATFORM and passes target args for each platform. The Go compiler generates separate binaries for each target without running the compiler under QEMU.
 
-Nếu ứng dụng dùng CGO, cần cung cấp C compiler và thư viện cho mỗi target. Ví dụ đặt CGO_ENABLED=1 nhưng chỉ có gcc của host amd64 có thể tạo binary sai target hoặc lỗi link. Khi đó chọn một trong các hướng:
+If the application uses CGO, you must provide a C compiler and libraries for each target. For example, setting CGO_ENABLED=1 when only the amd64 host gcc is installed may produce wrong-target binaries or linking errors. In that case, choose one of these paths:
 
-- Cài cross compiler và sysroot tương ứng.
-- Dùng native builder cho từng target.
-- Dùng stage target dưới QEMU để chạy toolchain native của target, chấp nhận chi phí hiệu năng.
+- Install matching cross-compilers and sysroots.
+- Use native builders for each target.
+- Run target stages under QEMU to use the target's native toolchain, accepting the performance cost.
 
-### 15. Kiểm tra kiến trúc của binary và image
+### 15. Inspecting Binary and Image Architectures
 
-Không chỉ dựa vào tag. Có thể kiểm tra metadata image:
+Do not rely solely on tags. You can inspect image metadata:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/service:1.0
 ~~~
 
-Lệnh hiển thị manifest/index và platform của các manifest con nếu registry lưu multi-platform image.
+This command displays the manifest/index and child manifest platforms if the registry stores a multi-platform image.
 
-Với binary Linux, có thể dùng file hoặc readelf trên môi trường có công cụ:
+For Linux binaries, use file or readelf in an environment with those tools:
 
 ~~~bash
 file ./service
 readelf -h ./service
 ~~~
 
-Thông tin ELF header cho biết class và machine architecture. Đối với binary động, kiểm tra interpreter/loader và shared library dependencies bằng công cụ phù hợp, ví dụ readelf -l hoặc ldd trong môi trường tương thích. Không chạy ldd lên binary không tin cậy trên máy nhạy cảm nếu không hiểu cách implementation hoạt động; dùng công cụ phân tích tĩnh khi cần.
+ELF header info reports the class and machine architecture. For dynamic binaries, inspect interpreter/loader and shared library dependencies using suitable tools, such as readelf -l or ldd in a compatible environment. Do not run ldd on untrusted binaries on sensitive machines without understanding implementation details; use static analysis tools when needed.
 
-Đọc platform mà Docker daemon nhận diện:
+Check the platform detected by the Docker daemon:
 
 ~~~bash
 docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
 docker info --format '{{.OSType}}'
 ~~~
 
-Kết quả daemon chỉ mô tả môi trường server/host mà Docker Engine đang dùng. Trên Docker Desktop, host container Linux có thể chạy trong VM; platform của Windows/macOS desktop không nhất thiết là platform của Linux daemon.
+Daemon output describes the server/host environment Docker Engine is using. On Docker Desktop, the Linux container host may run inside a VM; the Windows/macOS desktop platform is not necessarily the Linux daemon's platform.
 
-### 16. Phát hiện image hoặc binary sai kiến trúc
+### 16. Detecting Wrong-Architecture Images or Binaries
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| exec format error | Binary sai kiến trúc, script thiếu shebang hoặc executable format không hợp lệ | Kiểm tra ELF header, file type và shebang |
-| no such file or directory dù binary tồn tại | Dynamic loader hoặc interpreter không có trong image | Kiểm tra ELF interpreter và libc |
-| Illegal instruction | Binary dùng CPU instruction không được host hỗ trợ | Kiểm tra CPU baseline và compiler flags |
-| Entrypoint báo exec format error | Entrypoint target không tương thích hoặc script sai định dạng | Kiểm tra image platform, binary và line ending |
-| QEMU chạy rất chậm | Emulation có overhead, nhất là compile/test nặng CPU | Dùng cross-compile hoặc native builder |
-| Build thành công nhưng runtime lỗi | Runtime base image thiếu thư viện/ABI hoặc binary sai target | Kiểm tra dependency và test trên target |
-| Một platform hoạt động, platform khác lỗi | Dependency native hoặc code path phụ thuộc kiến trúc | Build/test từng platform riêng và kiểm tra manifest |
+| exec format error | Wrong-architecture binary, script missing shebang, or invalid executable format | Inspect ELF header, file type, and shebang |
+| no such file or directory even though binary exists | Dynamic loader or interpreter missing from image | Inspect ELF interpreter and libc |
+| Illegal instruction | Binary uses CPU instructions unsupported by the host | Check CPU baseline and compiler flags |
+| Entrypoint reports exec format error | Incompatible target entrypoint or malformed script | Check image platform, binary, and line endings |
+| QEMU runs very slowly | Emulation overhead, especially CPU-heavy compiles/tests | Use cross-compilation or native builders |
+| Build succeeds but runtime fails | Runtime base image lacks libraries/ABI or binary targets wrong platform | Check dependencies and test on target |
+| One platform works, another fails | Native dependency or architecture-dependent code path | Build/test each platform separately and inspect manifests |
 
-exec format error không phải lúc nào cũng do kiến trúc CPU. Script thiếu shebang, BOM hoặc file hỏng cũng có thể gây lỗi tương tự. Hãy xác định loại executable trước khi thay đổi platform.
+exec format error is not always caused by CPU architecture. Scripts missing a shebang, having a BOM, or corrupted files can trigger similar errors. Identify the executable type before changing platforms.
 
-### 17. QEMU không phải máy ảo container
+### 17. QEMU Is Not a Container Virtual Machine
 
-QEMU user-mode không tạo ra một máy ảo đầy đủ với guest kernel riêng cho mỗi container. Nó chuyển đổi instruction của executable user-space target và xử lý tương tác với kernel host theo cơ chế user-mode emulation. Namespace, cgroups và filesystem isolation của container vẫn do kernel host cung cấp.
+QEMU user-mode does not create a complete virtual machine with a separate guest kernel per container. It translates target user-space executable instructions and handles host-kernel interactions via user-mode emulation. Container namespaces, cgroups, and filesystem isolation are still provided by the host kernel.
 
-Điều này có một số hệ quả:
+This has several implications:
 
-- Container vẫn dùng kernel host; QEMU không biến kernel Linux/amd64 thành kernel Linux/arm64.
-- Một số hành vi phụ thuộc syscall, kernel version, CPU feature hoặc thiết bị có thể không giống máy target thật.
-- QEMU phù hợp cho nhiều build/test user-space nhưng không thay thế kiểm thử driver, kernel module hoặc phần cứng.
-- Build qua emulation có thể chậm đáng kể khi compiler hoặc test suite nặng CPU.
+- Containers still use the host kernel; QEMU does not turn a Linux/amd64 kernel into a Linux/arm64 kernel.
+- Some behaviors depending on syscalls, kernel versions, CPU features, or devices may differ from real target machines.
+- QEMU suits many user-space builds/tests, yet cannot replace testing drivers, kernel modules, or hardware.
+- Emulated builds can be noticeably slower for CPU-heavy compilers or test suites.
 
-Nếu cần kiểm thử kernel, driver hoặc hành vi toàn hệ thống của một kiến trúc khác, cân nhắc máy vật lý, máy ảo system-mode hoặc môi trường CI native tương ứng.
+If you need to test kernels, drivers, or full-system behavior of another architecture, consider physical machines, system-mode VMs, or matching native CI environments.
 
-### 18. Tối ưu chiến lược builder đa kiến trúc
+### 18. Optimizing Multi-Architecture Builder Strategies
 
-Một chiến lược thực tế có thể kết hợp:
+A practical strategy may combine:
 
-1. **Cross-compile** cho ngôn ngữ hỗ trợ target tốt để compiler chạy native trên runner chung.
-2. **QEMU** cho các bước nhỏ cần thực thi target binary trong build stage.
-3. **Native builder** cho test integration, hiệu năng, native dependency và release verification.
-4. **Multi-platform manifest** để phát hành một tag trỏ tới image phù hợp từng platform.
+1. **Cross-compilation** for languages with strong target support so compilers run natively on shared runners.
+2. **QEMU** for small steps requiring target binary execution during a build stage.
+3. **Native builders** for integration tests, performance, native dependencies, and release verification.
+4. **Multi-platform manifests** to publish one tag pointing to the image matching each platform.
 
-Nếu có nhiều runner, Buildx có thể dùng builder nhiều node với mỗi node là một kiến trúc. Khi đó BuildKit có thể phân phối build target tới node phù hợp, giảm nhu cầu emulation. Việc thiết lập node cần bảo đảm trust, cache và credential registry được quản lý đúng.
+If multiple runners are available, Buildx can use a multi-node builder with one node per architecture. BuildKit can then dispatch target builds to matching nodes, reducing the need for emulation. Node setups must ensure trust, caches, and registry credentials are properly managed.
 
-Không nên mặc định QEMU là phương án nhanh nhất chỉ vì không cần mua runner target. Tính tổng chi phí gồm thời gian build, độ ổn định, thời gian debug, cache và yêu cầu kiểm thử.
+Do not assume QEMU is the fastest option simply because you avoid provisioning target runners. Weigh total cost including build duration, reliability, debugging time, caching, and testing needs.
 
-### 19. Cache và dependency trong build đa nền tảng
+### 19. Caching and Dependencies in Multi-Platform Builds
 
-Build cache có thể được dùng lại giữa các bước, nhưng output phụ thuộc platform phải được phân biệt. Một cache chứa binary amd64 không được tái sử dụng như binary arm64. BuildKit xử lý cache theo instruction/input, song custom cache mount hoặc script tự quản lý cache cần đưa target platform vào cache key khi dữ liệu khác nhau theo kiến trúc.
+Build caches can be reused between steps, yet platform-dependent outputs must remain distinct. A cache containing amd64 binaries must not be reused as arm64 binaries. BuildKit tracks cache by instruction/inputs, though custom cache mounts or scripts managing caches manually must include the target platform in cache keys whenever data varies by architecture.
 
-Ví dụ cache Go module có thể chia sẻ source dependency, nhưng thư mục chứa object file hoặc binary phụ thuộc target nên được phân vùng theo TARGETOS/TARGETARCH. Với C/C++, tách build directory và package cache theo toolchain/target triple.
+For example, Go module caches can share source dependencies, whereas directories holding object files or target-dependent binaries should be partitioned by TARGETOS/TARGETARCH. For C/C++, separate build directories and package caches by toolchain/target triple.
 
-Khi build nhiều platform, ghi rõ platform vào tag hoặc metadata artifact nếu cần lưu từng image riêng; nếu phát hành manifest list chung, giữ digest của từng manifest con để truy vết.
+When building multiple platforms, label platforms clearly in tags or artifact metadata if storing individual images; if publishing a shared manifest list, keep child manifest digests for traceability.
 
-### 20. Kiểm thử image trên target platform
+### 20. Testing Images on Target Platforms
 
-Quy trình xác minh nên có nhiều mức:
+Verification workflows should include multiple levels:
 
-- **Build check:** build thành công cho từng platform.
-- **Static inspection:** kiểm tra manifest, ELF architecture, loader và dependency.
-- **Smoke test:** chạy binary/container và kiểm tra startup/health cơ bản, có thể qua QEMU.
-- **Native integration test:** chạy trên máy target hoặc runner cùng kiến trúc để kiểm tra network, storage, native library và behavior thực tế.
-- **Performance test:** chạy trên CPU đích nếu hiệu năng là yêu cầu.
+- **Build check:** successful build for each platform.
+- **Static inspection:** check manifests, ELF architecture, loader, and dependencies.
+- **Smoke test:** run the binary/container and check basic startup/health, optionally via QEMU.
+- **Native integration test:** run on a target machine or same-architecture runner to verify networking, storage, native libraries, and real behavior.
+- **Performance test:** run on the target CPU if performance is a requirement.
 
-Không coi build thành công dưới QEMU là bằng chứng đầy đủ rằng image hoạt động giống hệt trên phần cứng target. Cần test trên môi trường triển khai thật, đặc biệt với ứng dụng dùng JNI, database extension, cryptography native, multimedia, GPU hoặc system call đặc thù.
+Do not treat a successful build under QEMU as sufficient proof that the image behaves identically on target hardware. Test in real deployment environments, especially for apps using JNI, database extensions, native cryptography, multimedia, GPUs, or specialized system calls.
 
-### 21. Bài thực hành: build image đa kiến trúc
+### 21. Lab Exercise: Building Multi-Architecture Images
 
-Tạo Dockerfile Go theo mẫu cross-compilation, sau đó xác nhận builder:
+Create a Go Dockerfile following the cross-compilation pattern, then verify the builder:
 
 ~~~bash
 docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Build và push hai platform:
+Build and push both platforms:
 
 ~~~bash
 docker buildx build \
@@ -436,50 +436,50 @@ docker buildx build \
   --push .
 ~~~
 
-Kiểm tra manifest:
+Inspect manifests:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/lab/hello:1.0
 ~~~
 
-Trên máy amd64, pull/run tag đó; trên máy ARM64, pull/run cùng tag. Mỗi host sẽ chọn manifest tương ứng nếu registry đã lưu đủ platform. Nếu chỉ có một loại máy, có thể thử chọn platform khác qua QEMU khi môi trường đã được cấu hình emulation:
+On an amd64 machine, pull/run that tag; on an ARM64 machine, pull/run the same tag. Each host will pick the matching manifest if the registry stores all platforms. If only one machine type is available, test another platform via QEMU if emulation is configured:
 
 ~~~bash
 docker run --rm --platform linux/arm64 registry.example.com/lab/hello:1.0
 ~~~
 
-Nếu lệnh không chạy, kiểm tra builder/runtime có QEMU handler hay không. Không cài handler bằng cách chạy container privileged trên máy dùng chung nếu chưa có phê duyệt của quản trị viên.
+If the command fails to run, check whether the builder/runtime has QEMU handlers. Never install handlers by running privileged containers on shared machines without administrator approval.
 
-### 22. Những lỗi thiết kế thường gặp
+### 22. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng BUILDARCH thay TARGETARCH để compile | Tạo binary cho kiến trúc runner thay vì kiến trúc image | Dùng TARGETOS/TARGETARCH cho artifact đích |
-| Để compiler stage chạy target platform khi không cần | Compiler bị QEMU emulation, build chậm | Dùng FROM --platform=$BUILDPLATFORM cho toolchain cross-compile |
-| Cross-compile nhưng chạy test binary target trực tiếp trên host | Lỗi exec format error | Dùng QEMU hoặc native target runner |
-| Dùng binary glibc trong runtime musl không tương thích | Thiếu loader/shared library | Đồng bộ libc/ABI hoặc build static có chủ đích |
-| Không kiểm tra CPU baseline | Illegal instruction trên máy cũ | Chọn target CPU baseline phù hợp |
-| Chỉ phát hành manifest amd64 | Host ARM64 không pull được image tương thích | Build/push manifest đa nền tảng |
-| Cho rằng QEMU giống phần cứng thật | Bỏ sót lỗi native/performance | Có native integration test |
-| Dùng cache chung cho mọi target | Lẫn object/binary giữa kiến trúc | Đưa target platform/toolchain vào cache key |
-| Dùng --load cho multi-platform nhưng image store không hỗ trợ | Chỉ load được một platform hoặc thao tác thất bại | Push registry hoặc dùng image store hỗ trợ |
+| Using BUILDARCH instead of TARGETARCH to compile | Produces binaries for runner architecture instead of image architecture | Use TARGETOS/TARGETARCH for target artifacts |
+| Letting compiler stages run on target platform needlessly | Compiler runs via QEMU emulation, slow builds | Use FROM --platform=$BUILDPLATFORM for cross-compile toolchains |
+| Cross-compiling then running target test binaries directly on host | exec format error | Use QEMU or native target runners |
+| Putting glibc binaries into an incompatible musl runtime | Missing loader/shared libraries | Align libc/ABI or intentionally build static binaries |
+| Not verifying CPU baseline | Illegal instruction on older machines | Select an appropriate target CPU baseline |
+| Publishing only amd64 manifests | ARM64 hosts cannot pull compatible images | Build/push multi-platform manifests |
+| Assuming QEMU matches real hardware | Misses native/performance bugs | Run native integration tests |
+| Sharing one cache across all targets | Mixes object files/binaries across architectures | Include target platform/toolchain in cache keys |
+| Using --load for multi-platform when image store lacks support | Only one platform loads or command fails | Push to registry or use a supporting image store |
 
-### 23. Checklist lựa chọn phương pháp
+### 23. Method Selection Checklist
 
-- [ ] Xác định chính xác OS, architecture và variant của từng môi trường chạy.
-- [ ] Xác định build platform và target platform riêng biệt.
-- [ ] Kiểm tra compiler/toolchain có hỗ trợ cross-compilation hay không.
-- [ ] Với C/C++, chuẩn bị cross compiler, sysroot, linker và libc đúng target.
-- [ ] Với Go, phân biệt CGO_ENABLED=0 và yêu cầu toolchain khi bật CGO.
-- [ ] Dùng BUILDPLATFORM cho stage compiler khi cần compiler native.
-- [ ] Dùng TARGETOS/TARGETARCH/TARGETVARIANT để tạo artifact đúng target.
-- [ ] Chỉ dùng QEMU khi build/test cần thực thi binary khác kiến trúc.
-- [ ] Xác nhận binfmt_misc/QEMU được cấu hình trên builder nếu chọn emulation.
-- [ ] Không dùng privileged binfmt installer trên runner dùng chung tùy tiện.
-- [ ] Build và publish manifest đa nền tảng bằng Buildx.
-- [ ] Kiểm tra manifest và binary architecture sau build.
-- [ ] Kiểm thử native trên target cho release quan trọng.
-- [ ] Tách cache theo platform đối với output phụ thuộc kiến trúc.
-- [ ] Ghi nhận digest image và platform trong release metadata.
+- [ ] Accurately identified OS, architecture, and variant of each runtime environment.
+- [ ] Explicitly separated build platform and target platform.
+- [ ] Checked whether compilers/toolchains support cross-compilation.
+- [ ] For C/C++, prepared matching cross-compiler, sysroot, linker, and target libc.
+- [ ] For Go, distinguished CGO_ENABLED=0 from toolchain needs when CGO is enabled.
+- [ ] Used BUILDPLATFORM for compiler stages when native compilers are needed.
+- [ ] Used TARGETOS/TARGETARCH/TARGETVARIANT to produce right-target artifacts.
+- [ ] Used QEMU only when builds/tests must execute cross-architecture binaries.
+- [ ] Confirmed binfmt_misc/QEMU is configured on builders if using emulation.
+- [ ] Avoided running arbitrary privileged binfmt installers on shared runners.
+- [ ] Built and published multi-platform manifests via Buildx.
+- [ ] Inspected manifests and binary architectures after building.
+- [ ] Ran native target testing for critical releases.
+- [ ] Separated caches by platform for architecture-dependent outputs.
+- [ ] Recorded image digests and platforms in release metadata.
 
-Native build chạy toolchain trên kiến trúc đích và thường cho kết quả kiểm thử sát phần cứng nhất. Cross-compilation tạo binary target bằng compiler chạy trên build host, phù hợp với toolchain hỗ trợ target rõ ràng và thường hiệu quả cho CI. QEMU user-mode cho phép chạy executable khác kiến trúc qua emulation, hữu ích khi build script hoặc smoke test cần thực thi binary target nhưng có overhead và giới hạn so với máy thật. Với Docker Buildx, có thể phối hợp ba cách: compiler chạy trên BUILDPLATFORM, tạo artifact theo TARGETPLATFORM, dùng QEMU khi cần chạy lệnh target và xác minh release trên native runner trước khi phát hành manifest đa nền tảng.
+Native builds execute toolchains on the target architecture and generally produce testing results closest to real hardware. Cross-compilation produces target binaries using compilers running on the build host, fitting toolchains with clear target support and often proving efficient for CI. QEMU user-mode enables running cross-architecture executables via emulation, useful when build scripts or smoke tests must run target binaries, though with overhead and limits compared to real hardware. With Docker Buildx, all three can work together: compilers run on BUILDPLATFORM, artifacts are built for TARGETPLATFORM, QEMU handles required target steps, and releases are verified on native runners before publishing multi-platform manifests.

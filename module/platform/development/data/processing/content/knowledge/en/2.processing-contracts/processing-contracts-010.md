@@ -1,88 +1,88 @@
-# Tài liệu hóa giả định về dữ liệu và trường hợp ngoài hợp đồng
+# Documenting Data Assumptions and Out-of-Contract Cases
 
-> **Chương:** Hợp đồng xử lý  
+> **Chapter:** Processing Contracts  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Viết rõ các giả định đầu vào, cam kết đầu ra, cách nhận diện trường hợp ngoài hợp đồng và quyết định xử lý để pipeline có thể kiểm chứng, vận hành và thay đổi an toàn.
+> **Focus:** Explicitly document input assumptions, output commitments, how out-of-contract cases are detected, and handling decisions so pipelines can be verified, operated, and evolved safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giả định (assumption)**, **điều khoản hợp đồng dữ liệu**, **bất biến (invariant)** và **trường hợp ngoài hợp đồng (out-of-contract case)**.
-2. Tài liệu hóa giả định về schema, kiểu dữ liệu, null, đơn vị, khóa, tính duy nhất, thứ tự, thời gian, chất lượng và dữ liệu tham chiếu.
-3. Quy định chính sách xử lý dữ liệu ngoài hợp đồng: từ chối, cách ly, thử lại, dừng xử lý, tái xử lý hay chuyển sang phiên bản hợp đồng khác.
-4. Viết bảng ví dụ đầu vào/đầu ra và chỉ số đối soát để chứng minh pipeline xử lý nhất quán.
-5. Thực hành cách kiểm tra hợp đồng bằng Java 17, Collections và Stream API; nhận ra yêu cầu bổ sung khi triển khai batch, streaming hoặc phân tán.
+1. Distinguish **assumptions**, **data contract rules**, **invariants**, and **out-of-contract cases**.
+2. Document assumptions covering schema, types, nulls, units, keys, uniqueness, ordering, timestamps, quality, and reference data.
+3. Specify policies for out-of-contract data: reject, quarantine, retry, halt processing, reprocess, or migrate to another contract version.
+4. Write input/output example tables and reconciliation metrics proving consistent pipeline behavior.
+5. Practice contract enforcement using Java 17, Collections, and the Stream API; recognize additional requirements for batch, streaming, or distributed execution.
 
-## 1. Vì sao phải ghi lại các giả định?
+## 1. Why Document Assumptions?
 
-Một pipeline có thể gồm **chuẩn hóa → lọc → biến đổi → join → gom nhóm → tổng hợp**. Mỗi công đoạn đều ngầm đưa ra các quyết định:
+A pipeline may execute **normalize → filter → transform → join → group → aggregate**. Every stage makes implicit decisions:
 
-- Dòng CSV không có số lượng là **bỏ dòng**, **điền số 0** hay **báo lỗi**?
-- Hai bản ghi có cùng `eventId` là **phát lại cùng sự kiện** hay **xung đột dữ liệu**?
-- Giá `"5,000"` có nghĩa là **năm nghìn** hay **năm phẩy không**? Đơn vị là VND hay USD?
-- Một mã sản phẩm không có trong danh mục là dữ liệu sai hay danh mục đang cập nhật chậm?
-- Sự kiện đến sau khi báo cáo đã chốt có làm thay đổi kết quả không?
+- Is a CSV row missing quantity **dropped**, **filled with 0**, or **flagged as an error**?
+- Are two records sharing `eventId` a **redelivery of the same event** or a **data conflict**?
+- Does price `"5,000"` mean **five thousand** or **five point zero**? Is the currency VND or USD?
+- Is a product code missing from the catalog bad data or a lagging catalog sync?
+- Should an event arriving after report cutoff alter previously published results?
 
-Nếu không có hợp đồng, hai người triển khai có thể viết code đều chạy thành công nhưng tạo ra **hai tổng doanh thu khác nhau**.
+Without a contract, two engineers can write code that runs cleanly yet outputs **two different total revenues**.
 
-Hợp đồng xử lý giúp cả **nguồn phát dữ liệu (producer)**, **pipeline (consumer/processor)** và **nơi sử dụng kết quả (downstream)** thống nhất: dữ liệu nào được hỗ trợ, cách hiểu các trường, kết quả phải có ý nghĩa gì và khi vi phạm thì hệ thống phải làm gì.
+A processing contract aligns the **producer**, **pipeline (consumer/processor)**, and **downstream consumer**: which data is supported, how fields are interpreted, what results mean, and what the system does upon violation.
 
 ~~~mermaid
 flowchart LR
-    A["Producer: dữ liệu đầu vào"] --> B["Kiểm tra hợp đồng"]
-    B -->|Hợp lệ| C["Chuẩn hóa, lọc, biến đổi, join"]
-    C --> D["Gom nhóm và tổng hợp"]
-    D --> E["Sink: kết quả + metadata"]
-    B -->|Ngoài hợp đồng| F["Phân loại lỗi"]
-    F --> G["Cách ly / yêu cầu sửa nguồn"]
-    F --> H["Retry có điều kiện / dừng"]
-    C -->|Lỗi xử lý hoặc phụ thuộc| H
-    E --> I["Đối soát và giám sát"]
+    A["Producer: input data"] --> B["Validate contract"]
+    B -->|Valid| C["Normalize, filter, transform, join"]
+    C --> D["Group and aggregate"]
+    D --> E["Sink: results + metadata"]
+    B -->|Out-of-contract| F["Classify error"]
+    F --> G["Quarantine / request source fix"]
+    F --> H["Conditional retry / halt"]
+    C -->|Processing or dependency error| H
+    E --> I["Reconcile and monitor"]
     G --> I
     H --> I
 ~~~
 
-**Điểm cốt lõi:** Hợp đồng là cơ sở để **phát hiện và xử lý tình huống có chủ đích**. Việc chương trình tự chọn mặc định, tự bỏ bản ghi hoặc tự chuyển kiểu thường là một **quyết định nghiệp vụ**, cần được công bố.
+**Core principle:** A contract enables **intentional detection and handling**. Choosing defaults silently, dropping records quietly, or coercing types implicitly are **business decisions** that must be declared openly.
 
-## 2. Phân biệt bốn khái niệm
+## 2. Distinguishing Four Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Giả định (assumption)** | Điều kiện mà thiết kế đang dựa vào, cần xác nhận với bên sở hữu dữ liệu | “Mỗi giao dịch có `eventId` ổn định qua các lần gửi lại” |
-| **Điều khoản hợp đồng (contract rule)** | Quy tắc đã được xác nhận, được mô tả rõ để kiểm tra | “`eventId` bắt buộc, không rỗng và định danh một sự kiện bán hàng” |
-| **Bất biến (invariant)** | Tính chất phải luôn đúng ở một công đoạn hoặc kết quả | “Một `eventId` hợp lệ đóng góp doanh thu tối đa một lần” |
-| **Ngoài hợp đồng (out-of-contract)** | Đầu vào, tình huống vận hành hoặc yêu cầu vượt phạm vi đã cam kết | “Nhận sự kiện `REFUND` trong pipeline chỉ hỗ trợ `SALE`” |
+| **Assumption** | A condition the design relies upon, needing confirmation from the data owner | “Each transaction keeps a stable `eventId` across redeliveries” |
+| **Contract rule** | A confirmed rule clearly stated so it can be verified | “`eventId` is required, non-empty, and identifies a sale event” |
+| **Invariant** | A property that must always hold at a stage or in the output | “A valid `eventId` contributes to revenue at most once” |
+| **Out-of-contract** | An input, operational scenario, or request outside the committed scope | “Receiving a `REFUND` event in a pipeline supporting only `SALE`” |
 
-Giả định **chưa được xác nhận** không nên được trình bày như một điều khoản nguồn đã cam kết. Trong tài liệu thiết kế, mỗi giả định quan trọng cần có **trạng thái xác nhận, người chịu trách nhiệm và cách xác minh**. Khi được xác nhận, giả định có thể trở thành điều khoản hoặc giới hạn của hợp đồng.
+An **unconfirmed assumption** should never be presented as a committed source guarantee. In design docs, every key assumption needs **confirmation status, an owner, and a verification method**. Once confirmed, an assumption can become a contract rule or boundary.
 
-Một trường hợp ngoài hợp đồng cũng **không tự động đồng nghĩa với dữ liệu xấu**. Ví dụ `REFUND` có thể hoàn toàn hợp lệ đối với hệ thống bán hàng tổng thể, nhưng nằm ngoài **phạm vi của pipeline v1 chỉ tính doanh thu giao dịch bán**. Giải pháp có thể là định tuyến sang pipeline hoàn tiền hoặc nâng phiên bản hợp đồng.
+An out-of-contract case also **does not automatically mean bad data**. For instance, `REFUND` may be completely valid in the broader sales platform while sitting outside **the scope of pipeline v1, which sums sale transactions only**. Solutions include routing to a refund pipeline or releasing a new contract version.
 
-## 3. Các nhóm giả định phải làm rõ
+## 3. Categories of Assumptions to Clarify
 
-Trước khi viết một lệnh `filter()` hay `groupingBy()`, hãy kiểm tra những nhóm sau:
+Before writing a single `filter()` or `groupingBy()`, review these categories:
 
-| Nhóm | Giả định thường gặp | Hậu quả nếu giả định sai |
+| Category | Common assumption | Consequence if assumption fails |
 | --- | --- | --- |
-| **Nguồn và phạm vi** | Dữ liệu chỉ gồm giao dịch đã hoàn tất; không chứa bản nháp | Tính nhầm giao dịch chưa phát sinh doanh thu |
-| **Schema và phiên bản** | Có các trường bắt buộc và phiên bản schema được hỗ trợ | Parser đọc nhầm trường hoặc loại sai dữ liệu |
-| **Kiểu và cách mã hóa** | Số lượng là số nguyên thập phân; chuỗi UTF-8 | Chuyển kiểu sai, lỗi parse hoặc mất ký tự |
-| **Null / thiếu / rỗng** | `eventId`, `sku`, `occurredAt` luôn có giá trị | NPE, khóa rỗng hoặc kết quả không thể truy vết |
-| **Đơn vị / độ chính xác** | Giá lưu dưới dạng VND nguyên; nhiệt độ ở °C | Tổng hợp sai do quy đổi hoặc làm tròn |
-| **Chuẩn hóa** | Mã SKU không phân biệt hoa/thường; ID sự kiện có phân biệt | Gộp nhầm hoặc tách nhầm khóa |
-| **Khóa và tính duy nhất** | `eventId` giữ nguyên khi retry | Cùng sự kiện bị tính hai lần |
-| **Thứ tự** | Sự kiện của một `orderId` có thứ tự logic hoặc sequence theo khóa | Cập nhật trạng thái sai khi đến đảo thứ tự |
-| **Thời gian và múi giờ** | Timestamp có offset rõ ràng và được chuẩn hóa UTC | Sai ngày, sai cửa sổ báo cáo |
-| **Dữ liệu đến muộn** | Bản ghi có thể đến sau thời điểm phát sinh; có chính sách chốt | Thiếu sự kiện hoặc thay đổi báo cáo không kiểm soát |
-| **Join và dữ liệu tham chiếu** | Mã SKU tồn tại trong đúng phiên bản danh mục | Bỏ sót sản phẩm, lấy sai giá hoặc phân loại |
-| **Lặp lại và giao nhận** | Nguồn có thể phát lại bản ghi khi retry | Tính trùng nếu sink không idempotent |
-| **Quy mô / phân bố** | Số khóa, tần suất sự kiện, tỷ lệ lỗi có giới hạn thực tế | Hết RAM, nghẽn ở khóa nóng, backlog tăng |
-| **Kết quả và độ mới** | Downstream chấp nhận kết quả tạm hay chỉ nhận bản cuối | Dashboard hiển thị sai kỳ vọng hoặc không biết kết quả còn thiếu |
-| **Khôi phục / vận hành** | Có thể truy xuất lại bản ghi và checkpoint khi gặp lỗi | Không thể đối soát hoặc tái xử lý |
+| **Source & scope** | Data contains completed transactions only; no drafts | Revenue includes unconfirmed transactions |
+| **Schema & version** | Required fields exist and schema version is supported | Parser misreads fields or rejects valid data |
+| **Types & encoding** | Quantity is a decimal integer; strings are UTF-8 | Wrong type conversion, parse failure, or garbled text |
+| **Null / missing / empty** | `eventId`, `sku`, `occurredAt` always carry values | NPEs, blank keys, or untraceable outputs |
+| **Units / precision** | Prices stored as integer VND; temperatures in °C | Aggregation error from unit mismatch or rounding |
+| **Normalization** | SKU codes are case-insensitive; event IDs are case-sensitive | Keys accidentally merged or split |
+| **Keys & uniqueness** | `eventId` stays unchanged on retry | Same event counted twice |
+| **Ordering** | Events for an `orderId` follow logical or keyed sequence order | Wrong state when arriving out of order |
+| **Time & timezones** | Timestamps carry explicit offsets and normalize to UTC | Wrong business day or reporting window |
+| **Late data** | Records may arrive after occurrence; cutoff policy exists | Dropped events or uncontrolled report mutations |
+| **Joins & reference data** | SKU exists in the right catalog version | Dropped products, wrong prices, or wrong categories |
+| **Replay & delivery** | Source may redeliver records on retry | Double-counting if sink is not idempotent |
+| **Scale / distribution** | Key counts, event rates, error rates stay within bounds | OOM, hot-key bottlenecks, growing backlogs |
+| **Outputs & freshness** | Downstream accepts provisional outputs or only final ones | Misleading dashboards or unawareness of missing data |
+| **Recovery / operations** | Records and checkpoints can be re-read on failure | Impossible to reconcile or reprocess |
 
-### 3.1. Nói chính xác về null, vắng mặt và giá trị mặc định
+### 3.1. Being Precise About Null, Absent, and Default Values
 
-Ba trường hợp sau có thể có nghĩa khác nhau:
+These three payloads can carry distinct meanings:
 
 ~~~json
 {"quantity": null}
@@ -90,164 +90,164 @@ Ba trường hợp sau có thể có nghĩa khác nhau:
 {"quantity": 0}
 ~~~
 
-- `null`: trường xuất hiện nhưng không có giá trị.
-- **Vắng mặt:** nguồn không cung cấp trường đó.
-- `0`: nguồn cung cấp giá trị số bằng không.
+- `null`: field is present without a value.
+- **Absent:** source omitted the field altogether.
+- `0`: source supplied the numeric value zero.
 
-**Không được mặc định cả ba đều bằng 0** trừ khi nghiệp vụ đã xác nhận quy tắc đó. Với lượng bán, `quantity = 0` có thể là bản ghi không hợp lệ; với tồn kho chụp ảnh, 0 lại có thể là giá trị hợp lệ và quan trọng.
+**Never default all three to 0** unless the business explicitly confirms that rule. For sales volume, `quantity = 0` may be invalid; for inventory snapshots, `0` can be valid and critical.
 
-### 3.2. Mỗi giả định cần có bằng chứng xác nhận
+### 3.2. Every Assumption Needs Verification Evidence
 
-Một bảng giả định hữu ích nên ghi:
+A useful assumptions table records:
 
-| ID | Phát biểu | Trạng thái | Người xác nhận | Cách kiểm chứng |
+| ID | Statement | Status | Confirmer | Verification method |
 | --- | --- | --- | --- | --- |
-| A-01 | `eventId` ổn định giữa các lần retry | **Cần xác nhận** | Chủ sở hữu producer | Phát lại cùng sự kiện trên môi trường kiểm thử |
-| A-02 | `unitPriceDong` là giá tại thời điểm bán | **Cần xác nhận** | Nghiệp vụ thanh toán | Đối chiếu chứng từ và giá lịch sử |
-| A-03 | `sku` không phân biệt hoa/thường | **Đề xuất** | Chủ sở hữu danh mục | Kiểm tra quy ước mã SKU |
-| A-04 | Mọi timestamp có múi giờ rõ ràng | **Cần xác nhận** | Chủ sở hữu nguồn sự kiện | Kiểm tra schema và mẫu dữ liệu thực |
+| A-01 | `eventId` is stable across retries | **Needs confirmation** | Producer owner | Replay identical event in test environment |
+| A-02 | `unitPriceDong` is the price at time of sale | **Needs confirmation** | Payments business team | Reconcile against invoices and historical prices |
+| A-03 | `sku` is case-insensitive | **Proposed** | Catalog owner | Check SKU naming standard |
+| A-04 | Every timestamp includes an explicit timezone | **Needs confirmation** | Event source owner | Inspect schema and production samples |
 
-Đây là **ví dụ trạng thái**, không khẳng định bất kỳ hệ thống thực tế nào đã chấp nhận các giả định đó. Khi còn chưa xác nhận, phải đánh dấu rủi ro và quyết định có được triển khai hay không.
+These are **illustrative statuses**, not claims that any real system has verified them. While unconfirmed, flag the risk and decide whether launch is acceptable.
 
-## 4. Ví dụ hợp đồng v1: tổng hợp doanh thu bán hàng
+## 4. Contract Example v1: Aggregating Sales Revenue
 
-Giả sử pipeline `SALES_REVENUE_V1` chỉ nhận các **sự kiện bán hàng đã hoàn tất** (`SALE`). Mục tiêu là tổng doanh thu gộp theo SKU của những sự kiện hợp lệ đã nhận. Ví dụ tập trung vào xử lý và đối soát, chưa tính hoàn tiền, chiết khấu hay thuế.
+Suppose pipeline `SALES_REVENUE_V1` processes only **completed sale events** (`SALE`). The goal is gross revenue by SKU over valid received events. This example focuses on processing and reconciliation, excluding refunds, discounts, and taxes.
 
-### 4.1. Đầu vào và phạm vi
+### 4.1. Inputs and Scope
 
-| Trường | Kiểu/biểu diễn | Điều kiện |
+| Field | Type / representation | Constraint |
 | --- | --- | --- |
-| `eventId` | Chuỗi | Bắt buộc, không rỗng; ổn định qua retry; phân biệt hoa/thường |
-| `orderId` | Chuỗi | Bắt buộc, không rỗng; một đơn hàng có thể có nhiều sự kiện |
-| `eventType` | Chuỗi | Phiên bản này chỉ hỗ trợ `SALE` |
-| `sku` | Chuỗi | Bắt buộc; cắt khoảng trắng và chuẩn chữ hoa với `Locale.ROOT` |
-| `quantity` | Số nguyên dài (`long`) dạng chuỗi đầu vào | Bắt buộc; sau parse phải lớn hơn 0 |
-| `unitPriceDong` | Số nguyên dài dạng chuỗi đầu vào | Bắt buộc; không âm; đơn vị **VND**, giá đã ghi tại thời điểm bán |
-| `occurredAt` | Chuỗi thời gian ISO-8601 có offset | Bắt buộc; parse thành `Instant`; dùng làm thời gian sự kiện |
+| `eventId` | String | Required, non-empty; stable across retries; case-sensitive |
+| `orderId` | String | Required, non-empty; one order may emit multiple events |
+| `eventType` | String | This version supports only `SALE` |
+| `sku` | String | Required; trim whitespace and uppercase with `Locale.ROOT` |
+| `quantity` | Long integer as input string | Required; after parsing must be `> 0` |
+| `unitPriceDong` | Long integer as input string | Required; non-negative; **VND**, price recorded at sale time |
+| `occurredAt` | ISO-8601 timestamp string with offset | Required; parses to `Instant`; used as event time |
 
-**Các giả định đã chọn cho bài minh họa:**
+**Assumptions chosen for this illustration:**
 
-1. Nguồn phát sự kiện `SALE` khi nghiệp vụ đã công nhận giao dịch; **không** tính `ORDER_CREATED`, `REFUND`, `CANCEL` trong v1.
-2. Một `eventId` đại diện cho một sự kiện bán. Nếu nguồn gửi lại cùng nội dung thì chỉ tính một lần; nếu cùng ID nhưng nội dung nghiệp vụ khác thì đó là **xung đột**.
-3. `orderId` không phải khóa loại trùng: một đơn có thể có nhiều dòng bán hợp lệ.
-4. Mã SKU thuộc danh mục phiên bản đã được cố định cho lần chạy. Đơn giá lấy từ **sự kiện gốc**, không lấy từ giá bán hiện tại trong danh mục.
-5. Số tiền là **VND nguyên**; tổng tiền bản ghi = `quantity × unitPriceDong`; dùng cộng/nhân có kiểm tra overflow.
-6. Thứ tự nhận không làm thay đổi kết quả **tổng tiền đã đối soát** vì các giao dịch bán chỉ cộng tiền, nhưng vẫn phải chống trùng, thiếu dữ liệu và xung đột.
-7. Một batch có phạm vi đầu vào xác định; kết quả chỉ khẳng định đã xử lý **các bản ghi thuộc batch đó**. Không mặc nhiên tuyên bố bao phủ mọi sự kiện đã phát sinh ngoài nguồn.
+1. Source emits `SALE` once the business recognizes the transaction; `ORDER_CREATED`, `REFUND`, and `CANCEL` are **excluded** in v1.
+2. Each `eventId` represents one sale event. Identical redeliveries count once; same ID with different business payload is a **conflict**.
+3. `orderId` is not the deduplication key: one order can contain multiple valid sale line events.
+4. SKUs belong to a catalog version pinned for the run. Unit prices come from the **original event**, not current catalog prices.
+5. Money is **integer VND**; record total = `quantity × unitPriceDong`; check overflow on multiplication and addition.
+6. Arrival order does not alter **reconciled revenue totals** because sales only add amounts, yet deduplication, missing data, and conflicts still apply.
+7. A batch has a bounded input scope; outputs only claim to cover **records within that batch**, not every event emitted externally.
 
-Ở hệ thống thật, các giả định này phải được chủ sở hữu nghiệp vụ và producer xác nhận, kèm phiên bản hợp đồng và thay đổi tương thích.
+In real systems, these assumptions must be confirmed by business and producer owners alongside contract versioning and compatibility plans.
 
-### 4.2. Đầu ra và bất biến
+### 4.2. Outputs and Invariants
 
-Đầu ra chính là tổng doanh thu theo `sku` trong phạm vi batch, cùng số bản ghi:
+Primary output is revenue by `sku` within batch scope, plus record counts:
 
-- `accepted`: số sự kiện hợp lệ **duy nhất** được tính.
-- `duplicate`: số bản ghi phát lại có cùng khóa và nội dung chuẩn hóa.
-- `quarantined`: số bản ghi không đáp ứng hợp đồng hoặc xung đột, được lưu để xử lý.
-- `totalRevenueDong`: tổng doanh thu theo mọi SKU đã chấp nhận.
-- `contractVersion`, `batchId`, thời điểm xử lý và nguồn/snapshot danh mục cần được gắn trong hệ thống thực để có thể tái lập và truy vết.
+- `accepted`: count of **unique** valid events included.
+- `duplicate`: count of redeliveries with identical key and normalized payload.
+- `quarantined`: count of out-of-contract or conflicting records stored for handling.
+- `totalRevenueDong`: total revenue across all accepted SKUs.
+- `contractVersion`, `batchId`, processing timestamp, and catalog source/snapshot should be attached in production for reproducibility and lineage.
 
-Bất biến đối soát **cho một batch và cách phân loại không chồng lấn**:
+Reconciliation invariant **for one batch and non-overlapping classification**:
 
 \[
 N_{\text{input}}=N_{\text{accepted}}+N_{\text{duplicate}}+N_{\text{quarantined}}
 \]
 
-Ngoài ra:
+In addition:
 
 \[
 \text{totalRevenueDong}
-=\sum_{\text{event hợp lệ duy nhất}}(\text{quantity}\times\text{unitPriceDong})
+=\sum_{\text{unique valid events}}(\text{quantity}\times\text{unitPriceDong})
 =\sum_{\text{SKU}}\text{revenueBySku}
 \]
 
-Nếu hệ thống hỗ trợ cả hoàn tiền, hoàn tiền cần được mô hình hóa rõ theo **phiên bản hợp đồng và quy tắc riêng**, không tự biến bản ghi `REFUND` thành giao dịch bán với số lượng âm.
+If the system supports refunds, model them explicitly with **their own contract version and rules** rather than turning `REFUND` records into sales with negative quantities.
 
-## 5. Các trường hợp ngoài hợp đồng và chính sách xử lý
+## 5. Out-of-Contract Cases and Handling Policies
 
-**Phát hiện** vi phạm chưa đủ; mỗi trường hợp cần có **hành động, thông tin lưu lại, cơ chế báo và trách nhiệm xử lý**.
+**Detecting** violations is not enough; each case needs an **action, retained context, reporting mechanism, and owner**.
 
-| Trường hợp | Dấu hiệu | Hành động khởi đầu đề xuất | Ai cần xử lý? |
+| Case | Signal | Suggested initial action | Who handles it? |
 | --- | --- | --- | --- |
-| Thiếu trường bắt buộc | Không có `eventId` hoặc `occurredAt` | **Cách ly**, ghi mã lỗi và yêu cầu sửa nguồn | Producer |
-| Sai kiểu / cú pháp | `quantity = "hai"` hoặc timestamp không parse được | **Cách ly**, giữ giá trị gốc có kiểm soát truy cập | Producer |
-| Ngoài miền nghiệp vụ | `quantity = 0` với giao dịch `SALE` | **Cách ly**, không tự thay thành 1 | Nghiệp vụ + producer |
-| Loại sự kiện chưa hỗ trợ | `eventType = REFUND` | **Định tuyến sang quy trình hỗ trợ** hoặc cách ly có mã lỗi | Chủ hợp đồng / downstream |
-| Không có SKU tham chiếu | `sku = UNKNOWN` | **Cách ly/tạm giữ**, kiểm tra độ mới danh mục | Chủ danh mục |
-| Phát lại giống hệt | Cùng `eventId`, nội dung chuẩn hóa bằng nhau | **Loại tác động trùng**, tăng chỉ số duplicate | Pipeline |
-| Trùng ID, khác nội dung | Cùng `eventId`, quantity hoặc giá khác | **Cách ly xung đột**, báo đối soát | Producer + nghiệp vụ |
-| Số tiền vượt phạm vi | `quantity × unitPriceDong` overflow | **Từ chối bản ghi**, điều tra dữ liệu/kiểu số | Nghiệp vụ + pipeline |
-| Tổng hợp vượt phạm vi | Tổng toàn batch overflow hoặc trạng thái không nhất quán | **Dừng công đoạn**, không công bố kết quả sai | Pipeline/on-call |
-| Nguồn phụ trợ không sẵn sàng | Lỗi mạng khi tra danh mục | **Retry có giới hạn và backoff**; nếu vẫn lỗi thì báo sự cố | Vận hành + chủ nguồn phụ trợ |
-| Dữ liệu đến muộn | Sự kiện của kỳ báo cáo đã chốt | Xử lý theo **allowed lateness và chính sách điều chỉnh** | Nghiệp vụ báo cáo |
-| Thiếu sequence hoặc đảo thứ tự | Không thể áp dụng cập nhật trạng thái đúng thứ tự | **Đệm có giới hạn**, báo thiếu; chặn trạng thái chưa hoàn tất | Producer + pipeline |
-| Schema mới chưa hỗ trợ | Thêm hoặc đổi ý nghĩa trường phá tương thích | **Từ chối phiên bản lạ**, thương lượng phiên bản | Chủ hợp đồng |
-| Tốc độ đến vượt năng lực | Backlog liên tục tăng, bộ đệm gần đầy | **Backpressure/điều tiết**, lưu bền vững hoặc mở rộng đúng nút thắt | Vận hành |
+| Missing required field | No `eventId` or `occurredAt` | **Quarantine**, record error code, request source fix | Producer |
+| Wrong type / syntax | `quantity = "two"` or unparseable timestamp | **Quarantine**, retain original value with access control | Producer |
+| Out of business domain | `quantity = 0` on `SALE` | **Quarantine**, do not substitute 1 | Business + producer |
+| Unsupported event type | `eventType = REFUND` | **Route to supporting flow** or quarantine with code | Contract owner / downstream |
+| Missing SKU reference | `sku = UNKNOWN` | **Quarantine/hold**, check catalog freshness | Catalog owner |
+| Identical redelivery | Same `eventId`, identical normalized content | **Suppress duplicate effect**, increment duplicate metric | Pipeline |
+| Duplicate ID, different content | Same `eventId`, different quantity or price | **Quarantine conflict**, notify reconciliation | Producer + business |
+| Amount out of range | `quantity × unitPriceDong` overflows | **Reject record**, inspect data/numeric type | Business + pipeline |
+| Aggregate out of range | Batch total overflows or inconsistent state | **Halt stage**, do not publish wrong totals | Pipeline/on-call |
+| Auxiliary source unavailable | Network error fetching catalog | **Bounded retry with backoff**; escalate incident if persistent | Ops + auxiliary source owner |
+| Late data | Event for an already closed reporting period | Follow **allowed lateness and adjustment policy** | Reporting business owner |
+| Missing sequence or out-of-order | Unable to apply state update in order | **Bounded buffer**, flag gap, block incomplete state | Producer + pipeline |
+| Unsupported new schema | Breaking field addition or semantic change | **Reject unknown version**, negotiate migration | Contract owner |
+| Arrival rate exceeds capacity | Backlog steadily rising, buffers filling | **Backpressure/throttling**, durable buffering, or targeted scaling | Operations |
 
-**Không nên gộp mọi lỗi thành một nhánh “bỏ qua”.** Trường hợp dữ liệu không hợp lệ, lỗi tạm thời của hạ tầng và sự kiện hợp lệ nhưng đến muộn là ba vấn đề khác nhau, đòi hỏi chính sách khác nhau.
+**Never collapse all errors into a single “skip” branch.** Invalid data, transient infrastructure failures, and valid late events are three distinct problems requiring distinct policies.
 
-### 5.1. Phân biệt các hành động
+### 5.1. Distinguishing Actions
 
-| Hành động | Khi phù hợp | Điều kiện kèm theo |
+| Action | When appropriate | Conditions |
 | --- | --- | --- |
-| **Reject tại cửa nhận** | Nguồn có thể nhận phản hồi và sửa ngay | Trả mã lỗi ổn định, không nhận nhầm thành công |
-| **Quarantine / cách ly** | Cần giữ bản ghi lỗi để kiểm tra hoặc sửa sau | Giữ lý do, mã tham chiếu, thời gian, phiên bản; bảo vệ dữ liệu nhạy cảm |
-| **Skip có ghi nhận** | Hợp đồng *cho phép rõ* bỏ một lớp dữ liệu và không làm sai kết quả | Có chỉ số số lượng và minh bạch về phạm vi |
-| **Retry với backoff** | Lỗi thoáng qua, như timeout kết nối | Giới hạn số lần, kiểm soát tải và idempotency |
-| **Fail fast / dừng lô** | Không thể tin cậy kết quả, như sai schema toàn nguồn hoặc overflow tổng | Không ghi kết quả một phần như bản chính thức |
-| **Reprocess / backfill** | Dữ liệu được sửa hoặc đến muộn sau xử lý | Có nguồn gốc, phiên bản, idempotency và cách thay kết quả cũ |
-| **Nâng phiên bản hợp đồng** | Có loại sự kiện/trường mới cần hỗ trợ lâu dài | Có người duyệt, kiểm thử tương thích và kế hoạch chuyển đổi |
+| **Reject at ingress** | Producer can receive immediate feedback and fix | Return stable error codes; never falsely ack success |
+| **Quarantine** | Need to keep bad records for inspection or later repair | Retain reason, reference ID, timestamp, version; protect sensitive data |
+| **Logged skip** | Contract *explicitly permits* dropping a class of data without skewing results | Maintain counters and disclose scope transparently |
+| **Retry with backoff** | Transient faults like connection timeouts | Bound retries, control load, ensure idempotency |
+| **Fail fast / halt batch** | Overall output untrustworthy, e.g., global schema break or total overflow | Never publish partial output as official |
+| **Reprocess / backfill** | Corrected data or late arrivals post-processing | Maintain lineage, versions, idempotency, and safe replacement |
+| **Upgrade contract version** | New event types or fields need long-term support | Approvals, compatibility tests, and migration plan |
 
-Trong streaming, cách ly một bản ghi không đồng nghĩa dữ liệu đó đã được xử lý về mặt nghiệp vụ. Hệ thống phải phân biệt **đã tiếp nhận**, **đã phân loại**, **đã áp dụng thành công** và **còn chờ sửa**.
+In streaming, quarantining a record does not mean it is resolved from a business perspective. Systems must track **received**, **classified**, **successfully applied**, and **awaiting repair**.
 
-### 5.2. Cẩn trọng với retry
+### 5.2. Be Careful with Retries
 
-Retry chỉ giúp với lỗi có thể phục hồi: mạng chập chờn, dịch vụ tham chiếu tạm ngừng, tranh chấp tài nguyên nhất thời. Retry nhiều lần **không thể biến `quantity = "hai"` thành số hợp lệ**. Ngược lại, nếu ghi tiền đã thành công nhưng worker mất kết nối trước khi nhận xác nhận, retry có thể cộng doanh thu hai lần trừ khi có khóa idempotency hoặc cơ chế giao dịch phù hợp.
+Retries only help recoverable faults: flaky networks, brief reference-service outages, transient contention. Retrying endlessly **cannot turn `quantity = "two"` into a valid integer**. Conversely, if a write succeeded before the worker lost connection awaiting acknowledgment, retrying can double-count revenue unless protected by idempotency keys or proper transactions.
 
-### 5.3. Quy tắc ưu tiên khi nhiều lỗi cùng xuất hiện
+### 5.3. Precedence Rules When Multiple Errors Occur Together
 
-Một bản ghi có thể đồng thời sai `quantity`, thiếu `occurredAt` và có `sku` không tồn tại. Hợp đồng nên ghi rõ **thứ tự kiểm tra** và cách báo:
+A single record might simultaneously have bad `quantity`, missing `occurredAt`, and an unknown `sku`. The contract should specify **validation order** and reporting style:
 
-- **Fail-first:** báo mã lỗi đầu tiên theo thứ tự kiểm tra đã định; đơn giản, dễ thực thi.
-- **Collect-all:** thu mọi vi phạm có thể xác định an toàn; thuận tiện cho producer sửa nhiều lỗi một lần.
+- **Fail-first:** report the first violation per fixed check order; simple and fast.
+- **Collect-all:** gather every safely detectable violation; convenient for producers fixing multiple issues at once.
 
-Hai cách đều hợp lệ khi nhất quán. Không nên lấy thứ tự ngẫu nhiên của `HashMap` hay thứ tự song song của các worker làm quy tắc chọn lỗi.
+Both are valid when consistent. Never let `HashMap` iteration order or parallel worker races decide which error code gets reported.
 
-## 6. Ví dụ đầu vào, cách phân loại và kết quả
+## 6. Example Inputs, Classification, and Outcomes
 
-Giả sử batch có **9 bản ghi**, dùng danh mục SKU cố định gồm `PEN` và `BOOK`. Giá VND nằm trong từng sự kiện.
+Suppose a batch has **9 records**, using a fixed SKU catalog containing `PEN` and `BOOK`. VND prices come inside each event.
 
-| Bản ghi | Nội dung chính | Phân loại | Lý do |
+| Record | Key contents | Classification | Reason |
 | ---: | --- | --- | --- |
-| 1 | `S-001, SALE, pen, qty=2, price=5000` | Chấp nhận | Chuẩn hóa `pen` thành `PEN` |
-| 2 | `S-002, SALE, BOOK, qty=1, price=20000` | Chấp nhận | Hợp lệ |
-| 3 | `S-002` gửi lại đúng nội dung | Duplicate | Không tính lần hai |
+| 1 | `S-001, SALE, pen, qty=2, price=5000` | Accepted | Normalized `pen` to `PEN` |
+| 2 | `S-002, SALE, BOOK, qty=1, price=20000` | Accepted | Valid |
+| 3 | `S-002` redelivered identically | Duplicate | Not counted again |
 | 4 | `S-003, SALE, PEN, qty=0` | Quarantine | `INVALID_QUANTITY` |
 | 5 | `S-004, REFUND, PEN` | Quarantine | `UNSUPPORTED_EVENT_TYPE` |
 | 6 | `S-005, SALE, UNKNOWN` | Quarantine | `UNKNOWN_SKU` |
-| 7 | `S-006, SALE, PEN`, timestamp sai cú pháp | Quarantine | `INVALID_EVENT_TIME` |
-| 8 | `S-007, SALE, PEN, qty=3, price=5000` | Chấp nhận | Hợp lệ |
-| 9 | `S-001` gửi lại nhưng `qty=4` | Quarantine | `EVENT_ID_CONFLICT` |
+| 7 | `S-006, SALE, PEN`, malformed timestamp | Quarantine | `INVALID_EVENT_TIME` |
+| 8 | `S-007, SALE, PEN, qty=3, price=5000` | Accepted | Valid |
+| 9 | `S-001` resent with `qty=4` | Quarantine | `EVENT_ID_CONFLICT` |
 
-Sau phân loại:
+After classification:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| Tổng số bản ghi đầu vào | **9** |
-| Sự kiện hợp lệ duy nhất | **3** |
-| Bản ghi duplicate | **1** |
-| Bản ghi quarantine | **5** |
-| Doanh thu `BOOK` | **20.000 VND** |
-| Doanh thu `PEN` | **25.000 VND** |
-| **Tổng doanh thu** | **45.000 VND** |
+| Total input records | **9** |
+| Unique valid events | **3** |
+| Duplicate records | **1** |
+| Quarantined records | **5** |
+| `BOOK` revenue | **20,000 VND** |
+| `PEN` revenue | **25,000 VND** |
+| **Total revenue** | **45,000 VND** |
 
-Kiểm tra đối soát: **9 = 3 + 1 + 5** và **45.000 = 20.000 + 25.000**. Việc cách ly không có nghĩa là số doanh thu chính thức của cả doanh nghiệp chắc chắn bằng 45.000 VND: đây là **kết quả trên những sự kiện v1 hợp lệ của batch**; các bản ghi chờ sửa và các loại sự kiện khác có thể dẫn tới điều chỉnh về sau theo hợp đồng.
+Reconciliation check: **9 = 3 + 1 + 5** and **45,000 = 20,000 + 25,000**. Quarantining does not mean official enterprise revenue is certainly 45,000 VND: it is the **result over valid v1 events in this batch**; pending repairs and other event types may trigger later adjustments per contract.
 
-## 7. Java 17: hiện thực kiểm tra hợp đồng ở đầu pipeline
+## 7. Java 17: Implementing Contract Validation at Pipeline Ingress
 
-Ví dụ dưới đây dùng **Java Collections và Stream API** để kiểm tra, chuẩn hóa, loại trùng, tra cứu danh mục SKU, gom nhóm và tính tổng doanh thu. Chương trình chạy trên **Java 17 trở lên**, với các dữ liệu minh họa được định nghĩa ngay trong mã.
+The example below uses **Java Collections and the Stream API** to validate, normalize, deduplicate, look up the SKU catalog, group, and sum revenue. It runs on **Java 17 or newer**, with illustrative data defined inline.
 
-Lưu thành **ProcessingContractDemo.java**:
+Save as **ProcessingContractDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -256,13 +256,13 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public class ProcessingContractDemo {
-    // Raw: cho phep giu chuoi goc de phan loai loi parse.
+    // Raw: preserves source strings to classify parse errors.
     record RawEvent(
         String eventId, String orderId, String eventType, String sku,
         String quantity, String unitPriceDong, String occurredAt
     ) {}
 
-    // Sale: du lieu da duoc kiem tra va chuan hoa.
+    // Sale: validated and normalized data.
     record Sale(
         String eventId, String orderId, String sku, String category,
         long quantity, long unitPriceDong, Instant occurredAt
@@ -338,7 +338,7 @@ public class ProcessingContractDemo {
     }
 
     public static void main(String[] args) {
-        // Snapshot danh muc duoc co dinh trong mot batch.
+        // Catalog snapshot pinned for one batch.
         Map<String, String> categoryBySku = Map.of(
             "PEN", "VAN_PHONG_PHAM",
             "BOOK", "SACH"
@@ -388,7 +388,7 @@ public class ProcessingContractDemo {
             }
         }
 
-        // Aggregate sau khi da kiem tra va deduplicate.
+        // Aggregate after validation and deduplication.
         Map<String, Long> revenueBySku = accepted.values().stream()
             .collect(Collectors.toMap(
                 Sale::sku,
@@ -401,7 +401,7 @@ public class ProcessingContractDemo {
         long totalDong = revenueBySku.values().stream()
             .reduce(0L, (a, b) -> Math.addExact(a, b));
 
-        // Kiem tra bat bien; khong cong bo ket qua neu doi soat sai.
+        // Verify invariants; never publish results if reconciliation fails.
         if (input.size() != accepted.size() + duplicates + quarantined.size()
                 || accepted.size() != 3 || duplicates != 1
                 || quarantined.size() != 5 || totalDong != 45000L) {
@@ -423,14 +423,14 @@ public class ProcessingContractDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ProcessingContractDemo.java
 java ProcessingContractDemo
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 BOOK=20000 VND
@@ -444,106 +444,106 @@ quarantine.UNKNOWN_SKU=1
 quarantine.UNSUPPORTED_EVENT_TYPE=1
 ~~~
 
-### 7.1. Những điều ví dụ làm rõ
+### 7.1. What the Example Clarifies
 
-- `RawEvent` giữ dạng chuỗi nguồn để phát hiện sai kiểu và báo mã lỗi; `Sale` chứa dữ liệu đã qua kiểm tra.
-- `required()` phân biệt giá trị bắt buộc thiếu/rỗng với giá trị hợp lệ; chương trình **không tự thay null thành số 0**.
-- `sku` được chuẩn hóa bằng `Locale.ROOT`; `eventId` chỉ cắt khoảng trắng và **giữ phân biệt hoa/thường** theo hợp đồng của ví dụ.
-- `Instant.parse()` yêu cầu timestamp parse được thành thời điểm có offset; không đoán múi giờ nếu đầu vào thiếu.
-- `categoryBySku` là nguồn tham chiếu để **tra cứu/join phân loại** và kiểm tra SKU tồn tại; đơn giá vẫn lấy từ bản ghi bán hàng.
-- `putIfAbsent()` chỉ cho một `eventId` hợp lệ đóng góp kết quả một lần; `.equals()` phân biệt replay tương đương với nội dung xung đột.
-- `Math.multiplyExact()` và `Math.addExact()` làm lỗi overflow được phát hiện thay vì tạo giá trị sai âm thầm.
-- Bảng `reasons` cung cấp số lượng theo **mã lỗi** để đối soát và hỗ trợ sửa dữ liệu nguồn.
+- `RawEvent` keeps source strings to catch type errors and emit error codes; `Sale` holds validated data.
+- `required()` separates missing/blank required fields from valid values; the program **never silently coerces null to 0**.
+- `sku` normalizes with `Locale.ROOT`; `eventId` only trims whitespace and **remains case-sensitive** per the example contract.
+- `Instant.parse()` requires timestamps parseable with offsets; never guess a timezone when missing.
+- `categoryBySku` serves as reference data to **look up/join category** and verify SKU existence; unit price still comes from the sale record.
+- `putIfAbsent()` ensures each valid `eventId` contributes once; `.equals()` separates identical replays from conflicting payloads.
+- `Math.multiplyExact()` and `Math.addExact()` catch overflow instead of silently wrapping around.
+- `reasons` supplies counts by **error code** for reconciliation and fixing source data.
 
-### 7.2. Giới hạn cần công bố
+### 7.2. Limitations to Disclose
 
-Đoạn mã chạy **một batch trong bộ nhớ**, phù hợp để minh họa điều khoản. Nó **chưa** tự cung cấp vùng cách ly bền vững, giám sát, checkpoint, đánh giá ngưỡng tỷ lệ lỗi hoặc xử lý transaction với sink. Trong hệ thống thực:
+The code runs **an in-memory batch**, suitable for illustrating clauses. It does **not** yet provide durable quarantine storage, monitoring, checkpoints, error-rate threshold gating, or sink transactions. In real systems:
 
-- Nếu một sự kiện được gửi lại sau khi khởi động lại, `accepted` trong bộ nhớ không còn; cần trạng thái bền vững, khóa idempotency ở sink hoặc cơ chế giao dịch nhất quán.
-- Giả định danh mục cố định cho một lần chạy; nếu dữ liệu tham chiếu thay đổi, cần phiên bản hoặc snapshot để tái lập kết quả.
-- Quy tắc `.equals()` của `Sale` so sánh các trường đã chuẩn hóa, gồm cả `category` được join. Việc so sánh có ý nghĩa chỉ khi cùng phiên bản danh mục; hệ thống thật nên định nghĩa rõ **dấu vân tay nghiệp vụ của sự kiện gốc** độc lập với thuộc tính bổ sung có thể thay đổi.
-- Không nên coi kết quả `quarantined` chỉ là con số: cần lưu ID/correlation, payload hoặc tham chiếu bảo mật, lý do, thời điểm, phiên bản và kết quả sửa chữa.
-- Nếu bản ghi được gửi lại ở lần chạy khác, hoặc sự kiện bị bỏ sót từ nguồn, bất biến của **một batch** không tự chứng minh toàn bộ hoạt động bán hàng đã đầy đủ.
-- `Instant.parse()` kiểm tra **cú pháp** thời gian; còn yêu cầu sự kiện không quá tương lai, không quá cũ hoặc thuộc đúng kỳ cần được thiết kế bằng quy tắc riêng.
-- `Long.parseLong()` chấp nhận biểu diễn số nguyên của Java; nếu hợp đồng nghiêm ngặt chỉ cho chữ số ASCII không có dấu, cần thêm bước kiểm tra mẫu trước khi parse.
+- If an event replays after a restart, in-memory `accepted` is gone; use durable state, sink idempotency keys, or consistent transactions.
+- The catalog is assumed fixed for one run; when reference data changes, version or snapshot it for reproducibility.
+- `Sale.equals()` compares normalized fields including joined `category`. That comparison holds only under the same catalog version; production systems should define a **canonical business fingerprint of the original event** independent of mutable enrichment attributes.
+- Never treat `quarantined` solely as a count: persist IDs/correlation, payload or secure reference, reason, timestamp, version, and remediation status.
+- If records replay across runs or events are dropped upstream, **single-batch** invariants do not prove complete sales coverage.
+- `Instant.parse()` validates **syntax**; constraints like not-too-far-in-the-future, not-too-old, or belonging to the right period require dedicated rules.
+- `Long.parseLong()` accepts Java integer representations (including `+` signs); if the contract strictly allows unsigned ASCII digits only, add regex validation before parsing.
 
-**Quan trọng:** Không được lấy tổng doanh thu đã tính từ ba sự kiện hợp lệ rồi tự đánh dấu mọi bản ghi còn lại là xử lý xong. Bản ghi cách ly cần có vòng đời và quyết định nghiệp vụ độc lập.
+**Important:** Never compute revenue over the three valid events and mark all remaining records as done. Quarantined records need their own lifecycle and business resolution.
 
-## 8. Batch, streaming và phân tán thay đổi cách thực thi hợp đồng ra sao?
+## 8. How Batch, Streaming, and Distributed Change Contract Execution
 
-Một hợp đồng rõ ràng phải giữ được **ngữ nghĩa dữ liệu**, dù cách chạy khác nhau.
+A clear contract must preserve **data semantics** across different execution modes.
 
-| Yếu tố | Batch | Streaming | Phân tán |
+| Factor | Batch | Streaming | Distributed |
 | --- | --- | --- | --- |
-| **Phạm vi dữ liệu** | Batch ID, snapshot, kỳ xử lý và thời điểm chốt | Sự kiện liên tục, cửa sổ và trạng thái tiến độ | Phân vùng dữ liệu/khóa qua nhiều nút |
-| **Tính duy nhất** | Loại trùng trong batch, đối soát với kỳ khác nếu cần | Lưu trạng thái hoặc ghi idempotent qua retry | Duy trì khóa idempotency nhất quán giữa các worker |
-| **Thứ tự** | Có thể nhóm/sort trước khi áp dụng | Cần quy tắc per-key, buffer và xử lý gap nếu thứ tự quan trọng | Phân vùng khóa và chuyển state không làm đảo logic |
-| **Độ trễ và độ mới** | Thời gian hoàn tất lô, kỳ dữ liệu được bao phủ | Event-to-publish, ingest-to-publish, consumer lag, watermark | Đo cả thời gian mạng, chuyển phân vùng và sink |
-| **Lỗi ngoài hợp đồng** | Báo lỗi lô hoặc cách ly từng bản ghi theo chính sách | Dead-letter/quarantine, retry, không chặn mãi một phân vùng | Gom và đối soát số lỗi từ mọi nút |
-| **Khôi phục** | Re-run có kiểm soát, ghi kết quả theo version | Checkpoint, replay, state TTL và cập nhật kết quả | Khôi phục state và ghi sink nhất quán sau lỗi nút |
-| **Tài nguyên** | Kích thước batch, RAM, I/O | Kích thước state, buffer, backpressure | Phân bố khóa, skew, CPU/network, shuffle |
+| **Data scope** | Batch ID, snapshot, period, and cutoff time | Continuous events, windows, progress state | Partitioning data/keys across multiple nodes |
+| **Uniqueness** | Deduplicate within batch, reconcile across periods if needed | Maintain state or idempotent sink writes across retries | Maintain consistent idempotency keys across workers |
+| **Ordering** | Can group/sort before applying | Needs per-key rules, buffers, and gap handling when order matters | Key partitioning and state movement must preserve logic |
+| **Latency & freshness** | Batch completion time, data period covered | Event-to-publish, ingest-to-publish, consumer lag, watermarks | Measure network, partition routing, and sink latency |
+| **Out-of-contract errors** | Fail batch or quarantine per record per policy | Dead-letter/quarantine, retries, never block an entire partition forever | Aggregate and reconcile error counts across all nodes |
+| **Recovery** | Controlled reruns, versioned output writes | Checkpoints, replays, state TTL, result updates | Recover state and consistent sink writes after node failure |
+| **Resources** | Batch size, RAM, I/O | State size, buffers, backpressure | Key distribution, skew, CPU/network, shuffle |
 
-Ví dụ, xử lý lại sự kiện của ngày cũ trong **batch** thường dễ kiểm soát bằng cách tạo báo cáo theo `batchId` và thay thế phiên bản trước. Với **streaming**, một sự kiện cũ đến muộn có thể làm thay đổi cửa sổ đã công bố; cần **watermark, allowed lateness và cách phát bản sửa đổi**. Với **xử lý phân tán**, một `eventId` trùng xuất hiện ở hai worker vẫn phải tính một lần nếu hợp đồng yêu cầu vậy.
+For instance, reprocessing past-day events in **batch** is easy to control by creating a report per `batchId` and replacing the prior version. In **streaming**, a late old event can modify an already emitted window, requiring **watermarks, allowed lateness, and revision emissions**. In **distributed processing**, a duplicate `eventId` landing on two workers must still be counted once when the contract demands it.
 
-### 8.1. Tác động đến thông lượng, độ trễ và tài nguyên
+### 8.1. Impact on Throughput, Latency, and Resources
 
-Một chính sách hợp đồng càng nghiêm ngặt càng có thể đòi hỏi lưu trạng thái và kiểm tra bổ sung:
+Stricter contract policies often require more state and extra checks:
 
-- Lưu `eventId` lâu hơn giúp phát hiện replay muộn, nhưng làm tăng dung lượng state và chi phí checkpoint.
-- Đợi danh mục đồng bộ giúp join chính xác hơn, nhưng có thể tăng độ trễ xuất bản.
-- Giữ sự kiện sai thứ tự trong buffer giúp bảo toàn logic theo khóa, nhưng tăng RAM/đĩa; nếu thiếu bản ghi vĩnh viễn cần giới hạn và đường xử lý ngoại lệ.
-- Cách ly bản ghi lỗi và tiếp tục có thể giữ thông lượng cho bản ghi tốt, nhưng downstream phải biết kết quả chỉ phản ánh **tập đã chấp nhận**, không phải mọi sự kiện nguồn.
+- Retaining `eventId` longer catches late replays, yet increases state size and checkpoint cost.
+- Waiting for catalog synchronization improves join accuracy, yet can raise publication latency.
+- Buffering out-of-order events preserves keyed logic, yet consumes RAM/disk; permanent gaps need limits and exception paths.
+- Quarantining bad records and continuing keeps throughput flowing for good records, yet downstream must know outputs cover **accepted records only**, not all source events.
 
-Không thể lấy **tốc độ xử lý cao** làm bằng chứng pipeline đã đáp ứng hợp đồng. Cần đo đồng thời tính đúng đắn, độ trễ, thông lượng và tài nguyên.
+Never cite **high processing speed** as proof that a pipeline meets its contract. Measure correctness, latency, throughput, and resource usage together.
 
-## 9. Vòng đời quản lý giả định và ngoại lệ
+## 9. Lifecycle of Managing Assumptions and Exceptions
 
-Hợp đồng cần được cập nhật khi nguồn, nghiệp vụ hoặc thiết kế pipeline thay đổi. Một vòng đời thực tế:
+Contracts must evolve when sources, business rules, or pipeline designs change. A practical lifecycle:
 
 ~~~mermaid
 flowchart LR
-    A["Phát hiện giả định"] --> B["Ghi rõ điều kiện và rủi ro"]
-    B --> C["Xác nhận với chủ sở hữu"]
-    C --> D["Gắn phiên bản + quy tắc kiểm tra"]
-    D --> E["Giám sát và đối soát"]
-    E --> F{"Có vi phạm / thay đổi?"}
-    F -->|Có| G["Phân loại, sửa nguồn hoặc nâng hợp đồng"]
+    A["Discover assumption"] --> B["Document condition & risk"]
+    B --> C["Confirm with owner"]
+    C --> D["Assign version + validation rules"]
+    D --> E["Monitor & reconcile"]
+    E --> F{"Violation / change?"}
+    F -->|Yes| G["Classify, fix source, or bump contract"]
     G --> C
-    F -->|Không| E
+    F -->|No| E
 ~~~
 
-Trong tài liệu hợp đồng, mỗi quy tắc quan trọng nên có:
+In contract documentation, every major rule should carry:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `contractId` / `version` | Tên và phiên bản áp dụng |
-| `owner` | Người hoặc nhóm có quyền xác nhận ngữ nghĩa dữ liệu |
-| `assumptionId` | Mã giả định giúp truy vết thảo luận và quyết định |
-| `status` | Proposed, Confirmed, Rejected hoặc Deprecated |
-| `rule` | Điều kiện kiểm tra được, không dùng từ mơ hồ |
-| `evidence` | Schema, test, ví dụ dữ liệu hoặc xác nhận của producer |
-| `violationCode` | Mã lỗi ổn định cho tình huống vi phạm |
-| `action` | Reject, quarantine, retry, fail hoặc reprocess |
-| `destination` | Nơi đến của dữ liệu lỗi và kết quả xử lý |
-| `metrics` | Số lượng, tỷ lệ, tuổi lỗi, thời gian sửa, tác động đầu ra |
-| `compatibility` | Quy tắc khi producer chuyển sang phiên bản mới |
-| `changeLog` | Ngày, lý do, người phê duyệt và phạm vi áp dụng |
+| `contractId` / `version` | Name and active version |
+| `owner` | Person or team authorized to confirm data semantics |
+| `assumptionId` | Assumption ID linking discussions and decisions |
+| `status` | Proposed, Confirmed, Rejected, or Deprecated |
+| `rule` | Testable condition without vague phrasing |
+| `evidence` | Schema, tests, sample data, or producer confirmation |
+| `violationCode` | Stable error code for violation scenarios |
+| `action` | Reject, quarantine, retry, fail, or reprocess |
+| `destination` | Where invalid data and processing outputs go |
+| `metrics` | Counts, rates, error age, fix time, output impact |
+| `compatibility` | Rules when the producer moves to a new version |
+| `changeLog` | Date, rationale, approver, and effective scope |
 
-### 9.1. Mẫu ghi một điều khoản
+### 9.1. Example Clause Specification
 
 ~~~yaml
 contractId: SALES_REVENUE
 version: 1
 ruleId: S-DEDUP-001
 owner: sales-data-owner
-rule: "Trong phạm vi v1, eventId định danh duy nhất một sự kiện SALE."
-condition: "eventId không rỗng; ổn định qua retry."
-onExactReplay: "Không tính lại; tăng duplicate_count."
-onConflictingReplay: "Quarantine; ghi EVENT_ID_CONFLICT."
+rule: "Within v1 scope, eventId uniquely identifies a SALE event."
+condition: "eventId non-empty; stable across retries."
+onExactReplay: "Do not recount; increment duplicate_count."
+onConflictingReplay: "Quarantine; record EVENT_ID_CONFLICT."
 verification:
-  - "Phát lại cùng eventId và cùng payload."
-  - "Phát lại cùng eventId nhưng quantity thay đổi."
-  - "Khởi động lại consumer và phát lại sự kiện."
+  - "Replay same eventId with identical payload."
+  - "Replay same eventId with altered quantity."
+  - "Restart consumer and replay events."
 metrics:
   - accepted_count
   - duplicate_count
@@ -552,88 +552,88 @@ metrics:
 status: proposed
 ~~~
 
-Đây là **mẫu minh họa** để đưa vào tài liệu thiết kế, chưa phải schema bắt buộc của bất kỳ công cụ nào. `owner` và `status` là thông tin minh họa, cần được thay bằng giá trị thực sau khi được xác nhận.
+This is an **illustrative template** for design docs, not a mandatory schema for any specific tool. `owner` and `status` are illustrative placeholders to replace once confirmed.
 
-### 9.2. Thay đổi tương thích và phá tương thích
+### 9.2. Compatible vs. Breaking Changes
 
-Ví dụ producer thêm trường không bắt buộc `sourceChannel`: có thể tương thích nếu consumer không phụ thuộc thứ tự trường và chấp nhận trường lạ. Nhưng đổi `unitPriceDong` từ VND nguyên sang **đơn vị xu hoặc USD**, hoặc đổi cách cấp `eventId`, là thay đổi có thể làm sai kết quả dù tên trường vẫn giữ nguyên.
+If a producer adds an optional `sourceChannel` field: likely compatible if consumers do not depend on field order and ignore unknown fields. Changing `unitPriceDong` from integer VND to **cents or USD**, or changing how `eventId` is generated, can silently break calculations even though field names stay identical.
 
-Do đó khi đổi hợp đồng, cần:
+Therefore, when changing a contract:
 
-1. Ghi **ý nghĩa mới** và phiên bản chịu ảnh hưởng.
-2. Đánh giá producer và tất cả downstream, kể cả báo cáo và job backfill.
-3. Có dữ liệu mẫu và kiểm thử tương thích cho phiên bản cũ/mới.
-4. Quy định ngày chuyển đổi, khả năng chạy song song và cách đối soát.
-5. Không âm thầm nhận kiểu dữ liệu hoặc event type mới theo mặc định nếu chưa có quy tắc hợp lệ.
+1. Document the **new meaning** and affected versions.
+2. Assess the producer and all downstream consumers, including reports and backfill jobs.
+3. Provide sample data and compatibility tests for old/new versions.
+4. Define cutover dates, parallel run plans, and reconciliation procedures.
+5. Never silently accept new data types or event types by default without valid rules.
 
-## 10. Kiểm chứng hợp đồng bằng tình huống thực tế
+## 10. Verifying Contracts with Practical Scenarios
 
-Một bộ kiểm chứng cần thử cả dữ liệu đúng lẫn **đường ngoại lệ**:
+A verification suite should test both valid paths and **out-of-contract paths**:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Một sự kiện SALE hợp lệ | Được chấp nhận; doanh thu tính một lần |
-| `sku = " pen "` | Chuẩn thành `PEN` nếu hợp đồng cho phép |
-| `eventId` null hoặc chỉ có khoảng trắng | Cách ly với mã thiếu event ID |
-| `quantity = "abc"` | Cách ly lỗi parse; không tự đổi thành 0 |
-| `quantity = 0` | Cách ly `INVALID_QUANTITY` |
-| `eventType = REFUND` trong pipeline v1 | Định tuyến/cách ly; không nhập vào doanh thu SALE |
-| SKU không có trong danh mục | Cách ly/đợi sửa danh mục theo chính sách |
-| Sự kiện gửi lại nguyên vẹn | Tăng duplicate; doanh thu giữ nguyên |
-| Cùng `eventId` nhưng payload khác | Ghi conflict; không tự lấy bản ghi đến sau |
-| Phép nhân hoặc tổng cộng overflow | Không công bố kết quả sai |
-| Timestamp thiếu múi giờ hoặc sai cú pháp | Từ chối theo quy tắc thời gian |
-| Dữ liệu đến muộn vượt cửa sổ cho phép | Gắn trạng thái theo chính sách sửa/chốt |
-| Consumer khởi động lại sau khi ghi sink | Phát lại không làm nhân đôi tác động |
-| Dữ liệu bị lỗi tỷ lệ cao | Phát cảnh báo theo ngưỡng và quy tắc báo cáo |
-| Producer thay schema/đơn vị tiền | Nhận diện phiên bản không tương thích, không âm thầm tính |
+| Valid `SALE` event | Accepted; revenue counted once |
+| `sku = " pen "` | Normalized to `PEN` if contract permits |
+| `eventId` null or whitespace-only | Quarantined with missing event ID code |
+| `quantity = "abc"` | Quarantined parse error; not coerced to 0 |
+| `quantity = 0` | Quarantined `INVALID_QUANTITY` |
+| `eventType = REFUND` in v1 pipeline | Routed/quarantined; excluded from `SALE` revenue |
+| SKU missing from catalog | Quarantined/held for catalog update per policy |
+| Identical event redelivery | Increments duplicate; revenue unchanged |
+| Same `eventId` with different payload | Flags conflict; never blindly takes later record |
+| Multiplication or sum overflow | Never publishes corrupted totals |
+| Timestamp missing timezone or invalid syntax | Rejected per time rules |
+| Late data past allowed window | Tagged per correction/cutoff policy |
+| Consumer restarts after sink write | Replay does not double-apply effects |
+| High data error rate | Triggers alerts per threshold and reporting policy |
+| Producer changes schema/currency unit | Incompatible version detected, never silently computed |
 
-### Chỉ số vận hành nên có
+### Recommended Operational Metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `input_count`, `accepted_count` | Tổng số nhận và số đã áp dụng |
-| `duplicate_count`, `conflict_count` | Phân biệt retry bình thường với xung đột khóa |
-| `quarantine_count` và `quarantine_by_reason` | Theo dõi loại lỗi, tần suất và xu hướng |
-| `quarantine_oldest_age` | Biết dữ liệu lỗi đang tồn đọng bao lâu |
-| `reference_lookup_miss_rate` | Theo dõi lỗi join với danh mục |
-| `event_to_publish_latency` / `consumer_lag` | Biết kết quả có đáp ứng yêu cầu độ mới không |
-| `replay_count`, `checkpoint_age`, `recovery_time` | Kiểm chứng an toàn khi lỗi/khởi động lại |
-| `source_count_vs_accepted_and_exceptions` | Đối soát giữa dữ liệu nguồn và kết quả áp dụng |
+| `input_count`, `accepted_count` | Total received vs. applied |
+| `duplicate_count`, `conflict_count` | Distinguishes normal retries from key conflicts |
+| `quarantine_count` and `quarantine_by_reason` | Tracks error categories, frequency, and trends |
+| `quarantine_oldest_age` | Shows how long unresolved error data sits |
+| `reference_lookup_miss_rate` | Monitors catalog join misses |
+| `event_to_publish_latency` / `consumer_lag` | Confirms freshness requirements are met |
+| `replay_count`, `checkpoint_age`, `recovery_time` | Verifies safety across crashes/restarts |
+| `source_count_vs_accepted_and_exceptions` | Reconciles source records against applied outcomes |
 
-Mọi chỉ số phải gắn với **phạm vi và khoảng thời gian**. Chẳng hạn tỷ lệ lỗi theo ngày không thể so trực tiếp với tổng số accepted tích lũy từ khi hệ thống bắt đầu chạy. Cũng không nên lấy `quarantine_count = 0` làm bằng chứng dữ liệu sạch nếu pipeline chưa phân biệt đúng các loại lỗi.
+Every metric must tie to a **scope and time window**. For example, today's daily error rate cannot be compared directly against cumulative `accepted` totals since system launch. Nor does `quarantine_count = 0` prove clean data if the pipeline fails to classify errors properly.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Pipeline giả định `quantity` luôn là số nguyên dương, nhưng producer gửi `"2.5"`. Đây là dữ liệu ngoài hợp đồng hay chỉ cần tự làm tròn về 3? Cần làm gì?
-2. `eventId = "SALE-9"` đến hai lần với cùng nội dung. Lần thứ hai phải ảnh hưởng đến doanh thu và chỉ số theo cách nào?
-3. Cùng `eventId` nhưng lần thứ hai có `unitPriceDong` khác. Vì sao không nên mặc nhiên giữ bản ghi cuối?
-4. Một SKU mới không có trong snapshot danh mục. Khi nào nên quarantine và khi nào nên retry?
-5. Chương trình chạy đúng khi chỉ có một worker, nhưng sau khi triển khai phân tán, một sự kiện được tính hai lần. Giả định hoặc bất biến nào cần được kiểm tra lại?
-6. Báo cáo theo ngày cần dữ liệu đầy đủ, nhưng có sự kiện của ngày hôm qua đến sau khi báo cáo đã chốt. Hợp đồng phải làm rõ những quyết định nào?
-7. Nếu `input_count = 120`, `accepted_count = 100`, `duplicate_count = 5` và `quarantine_count = 12`, phép đối soát có đạt không? Cần làm gì?
-8. Một schema mới thêm `discountDong` và thay ý nghĩa doanh thu thành đã trừ chiết khấu. Vì sao đây có thể là thay đổi phá tương thích?
+1. A pipeline assumes `quantity` is always a positive integer, yet the producer sends `"2.5"`. Is this out-of-contract data or should it just round to 3? What should be done?
+2. `eventId = "SALE-9"` arrives twice with identical content. How should the second arrival affect revenue and metrics?
+3. Same `eventId`, but the second arrival has a different `unitPriceDong`. Why shouldn't you automatically keep the latest record?
+4. A new SKU is absent from the catalog snapshot. When should you quarantine versus retry?
+5. A program works cleanly with one worker, yet when deployed distributed, one event gets counted twice. Which assumption or invariant needs re-examination?
+6. A daily report needs complete data, yet yesterday's events arrive after report cutoff. What decisions must the contract clarify?
+7. If `input_count = 120`, `accepted_count = 100`, `duplicate_count = 5`, and `quarantine_count = 12`, does reconciliation pass? What should be done?
+8. A new schema adds `discountDong` and changes revenue meaning to net-of-discount. Why can this be a breaking change?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Là **ngoài hợp đồng** nếu hợp đồng chỉ cho số nguyên. Cần cách ly hoặc yêu cầu producer sửa; chỉ làm tròn khi nghiệp vụ đã duyệt quy tắc và sai số.
-2. Không làm doanh thu tăng; tăng **duplicate_count** và giữ đủ thông tin truy vết.
-3. Cùng ID nhưng khác nội dung có thể là lỗi nguồn hoặc sửa dữ liệu chưa được định nghĩa. Cần báo **conflict**, dùng quy trình sửa/version có thẩm quyền.
-4. **Quarantine** khi SKU thật sự không hợp lệ hoặc chưa có chính sách bổ sung. **Retry có giới hạn** khi dữ liệu tham chiếu tạm thời không sẵn sàng/đang đồng bộ và hợp đồng cho phép đợi; vẫn phải bảo vệ tài nguyên.
-5. Kiểm tra **khóa idempotency, phân vùng, trạng thái dedup bền vững, retry và sink**; bất biến “mỗi sự kiện hợp lệ đóng góp một lần” phải đúng trên toàn bộ hệ thống.
-6. Quy định **event time, múi giờ, thời gian cho phép đến muộn, thời điểm chốt và phương thức điều chỉnh hoặc tái công bố báo cáo**.
-7. **Không đạt** vì 100 + 5 + 12 = 117, thiếu 3 bản ghi. Phải truy vết các trạng thái chưa phân loại hoặc lỗi đo đếm trước khi công bố kết quả đầy đủ.
-8. Downstream cũ có thể vẫn parse được schema nhưng hiểu sai công thức doanh thu, dẫn tới số liệu không còn cùng ngữ nghĩa. Cần phiên bản và kế hoạch chuyển đổi.
+1. It is **out-of-contract** if the contract allows integers only. Quarantine or ask the producer to fix it; round only if the business approved rounding rules and tolerances.
+2. Does not increase revenue; increments **`duplicate_count`** and preserves traceability metadata.
+3. Same ID with different content may indicate a source bug or an undefined data edit. Flag a **`conflict`** and follow an authoritative correction/versioning process.
+4. **Quarantine** when the SKU is genuinely invalid or has no enrichment policy. **Bounded retry** when reference data is temporarily unavailable/syncing and the contract allows waiting; still protect resources.
+5. Inspect **idempotency keys, partitioning, durable deduplication state, retries, and sink writes**; the invariant “each valid event contributes once” must hold system-wide.
+6. Specify **event time, timezone, allowed lateness, cutoff time, and report adjustment or republication rules**.
+7. **Fails** because `100 + 5 + 12 = 117`, leaving 3 records unaccounted for. Trace unclassified states or counting bugs before publishing as complete.
+8. Older consumers may still parse the schema without errors while misinterpreting the revenue formula, producing semantically inconsistent figures. Needs versioning and a migration plan.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Giả định cần được ghi, xác nhận và kiểm chứng**; điều khoản hợp đồng là quy tắc có thể thực thi, bất biến là tính chất đầu ra phải giữ.
-- **Ngoài hợp đồng không đồng nghĩa với “bỏ đi”**: cần phân loại tình huống, cách xử lý, người chịu trách nhiệm và đường truy vết.
-- **Không tự áp đặt mặc định** cho null, sai kiểu, đơn vị tiền, timezone, khóa trùng, thứ tự và sự kiện đến muộn.
-- **Đối soát là bắt buộc:** số nhận phải khớp tổng các nhóm xử lý không chồng lấn, và kết quả tổng hợp phải khớp các sự kiện được chấp nhận.
-- **V1 của hợp đồng phải có phiên bản, phạm vi và hành vi ngoại lệ rõ ràng** để producer, pipeline và downstream có thể cùng xác nhận.
-- Khi chuyển từ Java Collections/Stream API trên batch sang **streaming hoặc phân tán**, hợp đồng vẫn giữ ngữ nghĩa nhưng cần thêm **state bền vững, idempotency, window/watermark, backpressure, checkpoint, retry và kiểm chứng đầu cuối**.
+- **Assumptions must be documented, confirmed, and verified**; contract rules are enforceable specifications, and invariants are output properties to preserve.
+- **Out-of-contract does not mean “discard”**: classify scenarios, handling rules, owners, and lineage paths.
+- **Never impose implicit defaults** for nulls, type errors, currency units, timezones, duplicate keys, ordering, or late events.
+- **Reconciliation is mandatory:** received counts must equal the sum of non-overlapping processing buckets, and aggregated totals must match accepted events.
+- **V1 of a contract must define clear versions, scope, and exception behavior** so producers, pipelines, and downstream consumers can sign off together.
+- When moving from Java Collections/Stream API in batch to **streaming or distributed execution**, preserve contract semantics while adding **durable state, idempotency, windows/watermarks, backpressure, checkpoints, retries, and end-to-end verification**.
 
-Trong **DATA_PROCESSING**, tài liệu hóa hợp đồng giúp mọi công đoạn **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** có lý do rõ ràng. Một pipeline đáng tin cậy phải giải thích được **dữ liệu nào đã được xử lý**, **dữ liệu nào chưa được xử lý**, **vì sao**, và **kết quả có ý nghĩa gì trong đúng phạm vi cam kết**.
+In **DATA_PROCESSING**, documenting contracts gives every step—**normalization, filtering, transformation, joining, grouping, and aggregation**—an explicit rationale. A trustworthy pipeline can always explain **which data was processed**, **which data was not**, **why**, and **what the output means within its exact committed scope**.

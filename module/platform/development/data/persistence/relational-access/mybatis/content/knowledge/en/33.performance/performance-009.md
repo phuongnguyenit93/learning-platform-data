@@ -1,139 +1,139 @@
-# Theo dõi bộ nhớ khi dựng đồ thị đối tượng lớn
+# Monitoring Memory When Building Large Object Graphs
 
-Một truy vấn MyBatis trả về 1.000 đối tượng cha có thể tạo thêm hàng chục nghìn đối tượng con, collection, chuỗi, khóa ánh xạ và vùng đệm JDBC. Nếu dữ liệu được serialize thành JSON hoặc giữ trong cache, bộ nhớ còn tiếp tục bị giữ sau khi câu SQL đã chạy xong.
+A MyBatis query returning 1,000 parent objects can create tens of thousands of child objects, collections, strings, mapping keys, and JDBC buffers. If the data is serialized into JSON or retained in a cache, memory stays occupied even after the SQL finishes running.
 
-Vì vậy, nhìn vào số phần tử của `List<OrderView>` chưa đủ để đánh giá bộ nhớ. Cần quan sát cả số hàng JDBC, hình dạng đồ thị Java, tốc độ cấp phát và chuỗi tham chiếu đang giữ các đối tượng sống.
+Therefore, looking only at `List<OrderView>` element count is insufficient to evaluate memory. You must observe JDBC row count, Java graph shape, allocation rate, and reference chains keeping objects alive.
 
-Bài này hướng dẫn đo bộ nhớ khi MyBatis dựng đồ thị lớn, tìm tầng đang giữ dữ liệu và chọn cách giới hạn bộ nhớ bằng projection, phân trang, tải theo lô hoặc xử lý tuần tự.
+This lesson explains how to measure memory when MyBatis builds large graphs, locate the layer holding data, and bound memory using projections, pagination, batch loading, or sequential processing.
 
-## 1. Những vùng nhớ có thể tồn tại cùng lúc
+## 1. Memory Regions That Can Coexist Simultaneously
 
-Một luồng đọc dữ liệu thường đi qua:
+A data-reading flow typically passes through:
 
 ```text
 Database
    |
    v
-Driver JDBC và bộ đệm kết quả
+JDBC driver and result buffers
    |
    v
-ResultSet + chuyển đổi TypeHandler
+ResultSet + TypeHandler conversions
    |
    v
-Trạng thái ánh xạ của MyBatis
+MyBatis mapping state
    |
    v
-Đồ thị DTO/domain objects và collections
+DTO/domain object graph and collections
    |
-   +--> local cache hoặc cache khác nếu có
+   +--> local cache or other caches if present
    |
    v
-Serializer / bộ đệm response / hàng đợi xử lý
+Serializer / response buffers / processing queues
 ```
 
-Các tầng có thể cùng tồn tại trong một khoảng thời gian. Giảm bộ nhớ ở một tầng không bảo đảm tổng đỉnh bộ nhớ giảm nếu tầng khác vẫn giữ toàn bộ dữ liệu.
+Layers can overlap in lifetime. Reducing memory in one layer does not guarantee lower peak memory if another layer still holds the entire dataset.
 
-| Tầng | Những đối tượng có thể gặp | Câu hỏi cần trả lời |
+| Layer | Objects You May Encounter | Question to Answer |
 | --- | --- | --- |
-| JDBC | Bộ đệm driver, byte/char arrays, đối tượng giá trị | Driver tải hết hay lấy theo đợt? |
-| Mapping | Khóa nhận diện hàng, map tạm, wrapper, proxy | Có cần giữ trạng thái cho toàn bộ kết quả không? |
-| Đồ thị kết quả | DTO, `ArrayList`, chuỗi, kiểu domain | Có bao nhiêu cha/con và cột nào thực sự cần? |
-| Session/cache | Cache entry, danh sách kết quả, lazy loader | Session sống bao lâu, ai giữ kết quả? |
-| Sau truy vấn | JSON, byte buffer, task queue | Dữ liệu có bị sao chép hoặc xếp hàng không giới hạn? |
+| JDBC | Driver buffers, byte/char arrays, value objects | Does the driver load everything or fetch in chunks? |
+| Mapping | Row-identity keys, temporary maps, wrappers, proxies | Does state need to be kept for the entire result? |
+| Result graph | DTOs, `ArrayList`s, strings, domain types | How many parents/children exist and which columns are truly needed? |
+| Session/cache | Cache entries, result lists, lazy loaders | How long does the session live, and who holds the result? |
+| Post-query | JSON, byte buffers, task queues | Is data copied or queued without bounds? |
 
-Nếu ứng dụng hết bộ nhớ sau khi Mapper đã trả về, nguyên nhân vẫn có thể là đồ thị do Mapper tạo nhưng đang được tầng khác giữ lại.
+If the application runs out of memory after the Mapper returns, the cause can still be the graph built by the Mapper and retained by another layer.
 
-## 2. Đếm đúng hàng và đối tượng
+## 2. Count Rows and Objects Accurately
 
-Giả sử một trang có:
-
-```text
-1.000 orders
-mỗi order có 20 items
-mỗi order có 5 payments
-```
-
-Nếu JOIN hai collection độc lập, database có thể trả:
+Suppose a page has:
 
 ```text
-1.000 × 20 × 5 = 100.000 hàng JOIN
+1,000 orders
+20 items per order
+5 payments per order
 ```
 
-Đồ thị logic mong muốn chỉ gồm khoảng:
+Joining both independent collections can make the database return:
 
 ```text
-1.000 order objects
-20.000 item objects
-5.000 payment objects
+1,000 × 20 × 5 = 100,000 JOIN rows
 ```
 
-Con số 26.000 chưa gồm collection, chuỗi, trường thời gian, wrapper, map và các đối tượng tạm trong quá trình xử lý 100.000 hàng.
+The intended logical graph contains only about:
 
-MyBatis có thể ghép các hàng lặp thành đối tượng đúng khi định danh và resultMap đúng. Điều đó không làm biến mất số hàng driver phải đọc và chi phí tạo dữ liệu tạm trong quá trình ghép.
+```text
+1,000 order objects
+20,000 item objects
+5,000 payment objects
+```
 
-### Tại sao số hàng không đủ để dự báo byte?
+That figure of 26,000 excludes collections, strings, timestamp fields, wrappers, maps, and temporary objects created while processing 100,000 rows.
 
-Một item chỉ có id và quantity khác một item chứa mô tả dài, JSON hoặc binary. Kích thước còn phụ thuộc JVM, biểu diễn chuỗi, sharing, collection capacity và dữ liệu thực tế.
+MyBatis can merge repeated rows into the right objects when identifiers and resultMaps are right. That does not eliminate the rows the driver must read or the temporary data allocated during merging.
 
-Không dùng một hằng số byte cho mọi DTO. Đo với dữ liệu đại diện, gồm cả trường hợp có chuỗi dài và số con lệch mạnh so với trung bình.
+### Why Row Count Alone Cannot Predict Bytes
 
-## 3. Phân biệt cấp phát nhiều và giữ sống nhiều
+An item with only an ID and quantity differs from an item carrying a long description, JSON, or binary data. Size also depends on the JVM, string representation, sharing, collection capacities, and real data.
 
-Hai vấn đề này có triệu chứng và hướng sửa khác nhau:
+Do not assume a single byte constant for all DTOs. Measure on representative data, including long strings and child counts heavily skewed from the average.
 
-| Khái niệm | Ý nghĩa | Dấu hiệu thường gặp |
+## 3. Distinguish High Allocation From High Retention
+
+These two problems have different symptoms and fixes:
+
+| Concept | Meaning | Common Symptoms |
 | --- | --- | --- |
-| Allocation rate | Số byte/đối tượng được tạo trong một khoảng thời gian | GC chạy thường xuyên dù live set cuối cùng không lớn |
-| Retained/live memory | Đối tượng còn được giữ bởi các đường tham chiếu sống | Heap sau các chu kỳ GC vẫn cao hoặc tăng theo công việc đã hoàn tất |
-| Peak memory | Bộ nhớ lớn nhất trong lúc nhiều tầng cùng hoạt động | OOM ở thời điểm serialize hoặc xử lý đồng thời |
-| Committed heap | Bộ nhớ JVM đã dành cho heap | Không đồng nghĩa toàn bộ vùng đó đang chứa đối tượng sống |
-| Process RSS | Bộ nhớ cư trú của cả process | Có cả thành phần ngoài Java heap |
+| Allocation rate | Bytes/objects created over a time interval | Frequent GC even when final live set is modest |
+| Retained/live memory | Objects kept reachable via live reference paths | Heap after GC cycles remains high or grows with completed work |
+| Peak memory | Maximum memory when multiple layers run concurrently | OOM during serialization or concurrent requests |
+| Committed heap | Memory the JVM has reserved for heap | Does not mean the entire region holds live objects |
+| Process RSS | Resident memory of the whole process | Includes components outside the Java heap |
 
-Một JOIN lớn có thể tạo nhiều đối tượng tạm rồi được thu hồi, gây áp lực GC. Một cache giữ danh sách kết quả lớn có thể có allocation không quá cao nhưng live set lớn kéo dài.
+A large JOIN may create many temporary objects that get reclaimed, causing GC pressure. A cache retaining large result lists may have modest allocation rates yet sustain a large live set.
 
-Heap tăng trong lúc truy vấn rồi giảm sau khi công việc kết thúc chưa tự chứng minh có memory leak. Ngược lại, nhìn heap hiện tại thấp cũng không loại trừ một đỉnh bộ nhớ quá lớn khi nhiều request chạy cùng lúc.
+Heap rising during a query and dropping after work finishes does not prove a memory leak. Conversely, seeing a low current heap does not rule out an excessive memory spike when multiple requests run concurrently.
 
-RSS cao hơn heap có thể liên quan direct/native buffer, thread stack, metaspace hoặc các thành phần JVM khác. Nếu heap không giải thích được bộ nhớ process, cần mở rộng phép đo thay vì tiếp tục chỉnh resultMap theo phỏng đoán.
+RSS higher than heap can involve direct/native buffers, thread stacks, metaspace, or other JVM internals. If Java heap does not explain process memory, expand measurements instead of guessing at resultMap tweaks.
 
-## 4. Thiết kế một phép đo có thể so sánh
+## 4. Design a Comparable Measurement
 
-Chọn một luồng cụ thể, chẳng hạn tải trang order rồi serialize response. Giữ cố định:
+Pick one specific flow, such as loading an order page and serializing the response. Hold constant:
 
-- Dữ liệu đầu vào và tenant.
-- Số cha, phân bố số con và kích thước cột.
-- JVM, giới hạn heap và cấu hình GC.
-- Driver, database và cách fetch.
-- Cache hit/miss và vòng đời session.
-- Số request đồng thời.
-- Phạm vi đo, gồm hoặc không gồm serialize.
+- Input data and tenant.
+- Parent count, child count distribution, and column sizes.
+- JVM, heap limits, and GC configuration.
+- Driver, database, and fetch settings.
+- Cache hit/miss state and session lifecycle.
+- Concurrent request count.
+- Measurement scope, with or without serialization.
 
-Đánh dấu ít nhất các giai đoạn:
+Mark at least these stages:
 
 ```text
-A: trước truy vấn
-B: đang đọc/ánh xạ kết quả
-C: Mapper trả về
-D: serialize hoặc xử lý kết quả xong
-E: công việc và session đã kết thúc, quan sát qua các chu kỳ GC
+A: before query
+B: reading/mapping results
+C: Mapper returns
+D: serialization or result processing finishes
+E: job and session ended, observed across GC cycles
 ```
 
-Đo ở một điểm C duy nhất dễ bỏ lỡ đỉnh tại D khi đồ thị kết quả và bộ đệm JSON cùng tồn tại. Đo duy nhất sau GC cũng không thấy được allocation rate trong giai đoạn B.
+Measuring only at point C easily misses peaks at D when both the result graph and JSON buffers exist together. Measuring only post-GC misses allocation rate during stage B.
 
-Không gọi `System.gc()` lặp lại trong luồng nghiệp vụ để tạo số đo đẹp hơn. Nếu dùng một quy trình đo có GC cưỡng bức trong môi trường thử nghiệm, ghi rõ điều kiện đó và không xem nó là hành vi production thông thường.
+Do not call `System.gc()` repeatedly in business flows to make numbers look cleaner. If using a test-environment procedure with forced GC, document that condition explicitly and do not treat it as normal production behavior.
 
-## 5. Dùng công cụ JVM theo từng câu hỏi
+## 5. Use JVM Tools Per Question
 
-### 5.1. Metrics và GC log cho biết xu hướng
+### 5.1. Metrics and GC Logs Reveal Trends
 
-Theo dõi heap used, old generation nếu collector có khái niệm tương ứng, allocation/GC rate, pause, request latency và lượng công việc đang chạy. Ghép các số đo này với statement id hoặc trace của luồng đang phân tích.
+Track used heap, old generation if the collector exposes that concept, allocation/GC rates, pauses, request latency, and in-flight work. Correlate these with the statement ID or trace of the flow under analysis.
 
-Một biểu đồ heap dạng răng cưa không tự là lỗi. Điều đáng xem là đáy sau GC có tăng qua các lần công việc đã hoàn tất hay không, đỉnh có sát giới hạn hay không và pause có ảnh hưởng độ trễ không.
+A sawtooth heap chart is not by itself an error. What matters is whether the post-GC baseline climbs across completed jobs, whether peaks approach the limit, and whether pauses affect latency.
 
-Nếu dùng GC log, lựa chọn cú pháp và mức log theo JDK/collector của dự án. Không thay collector cùng lúc với thay cách mapping rồi kết luận phần cải thiện thuộc về một thay đổi cụ thể.
+If using GC logs, choose syntax and detail levels matching the project's JDK/collector. Do not change the collector at the same time as changing mappings and credit one specific change for the improvement.
 
-### 5.2. JFR giúp tìm vị trí cấp phát
+### 5.2. JFR Helps Locate Allocation Sites
 
-Với JDK có Java Flight Recorder, có thể ghi một cửa sổ đại diện. Ví dụ PowerShell, thay process id bằng JVM cần theo dõi:
+On JDKs with Java Flight Recorder, you can record a representative window. PowerShell example, substituting the process ID of the target JVM:
 
 ```powershell
 $javaProcessId = 12345
@@ -141,44 +141,44 @@ jcmd $javaProcessId GC.heap_info
 jcmd $javaProcessId JFR.start name=mybatis-memory settings=profile duration=60s filename=mybatis-memory.jfr
 ```
 
-Xem allocation samples/call stacks và GC events trong công cụ phân tích phù hợp. JFR giúp tìm nơi tạo nhiều DTO, chuỗi, array hoặc map; dữ liệu lấy mẫu không đồng nghĩa một phép đếm chính xác mọi byte đã cấp phát.
+Inspect allocation samples/call stacks and GC events in an appropriate analysis tool. JFR helps spot where DTOs, strings, arrays, or maps are heavily allocated; sampled data is not an exact count of every byte allocated.
 
-Call stack liên quan TypeHandler có thể chỉ ra parse JSON hoặc chuyển kiểu đang tạo nhiều đối tượng. Call stack liên quan serializer có thể chứng minh phần đỉnh xảy ra sau giai đoạn truy vấn.
+Call stacks pointing to a TypeHandler can indicate JSON parsing or type conversions creating many objects. Call stacks pointing to a serializer can prove the peak occurred after the query phase.
 
-### 5.3. Class histogram cho biết lớp nào chiếm nhiều
+### 5.3. Class Histograms Show Which Classes Occupy Space
 
-Ví dụ:
+For example:
 
 ```powershell
 jcmd $javaProcessId GC.class_histogram
 ```
 
-Các lệnh chẩn đoán heap có thể gây safepoint, GC hoặc chi phí đáng kể tùy lệnh và JVM. Thực hiện trong cửa sổ chẩn đoán phù hợp; đừng chạy lặp tần suất cao như một metrics endpoint nhẹ.
+Heap diagnostic commands can trigger safepoints, GC, or significant overhead depending on the command and JVM. Run them within an appropriate diagnostic window; do not poll them at high frequency like a lightweight metrics endpoint.
 
-Histogram cho biết số instance và dung lượng nông theo lớp. Nó không cho biết ai giữ một instance cụ thể hoặc retained size của toàn bộ đồ thị phía sau nó.
+Histograms show instance counts and shallow sizes by class. They do not show who holds a specific instance or the retained size of the full graph behind it.
 
-Những lớp đáng chú ý có thể gồm DTO, `String`, mảng byte/char, `ArrayList`, map node, `CacheKey` và các lớp driver. Nhiều `HashMap` không tự chứng minh cache MyBatis bị lỗi; cần đường tham chiếu để biết map thuộc tầng nào.
+Classes worth watching include DTOs, `String`, byte/char arrays, `ArrayList`, map nodes, `CacheKey`, and driver classes. Many `HashMap` instances do not prove MyBatis caching is broken; follow reference paths to identify which layer owns those maps.
 
-### 5.4. Heap dump để tìm đường giữ đối tượng
+### 5.4. Heap Dumps Reveal Object Retention Paths
 
-Khi cần điều tra retention, lấy heap dump ở thời điểm đại diện. Ví dụ với một thư mục chẩn đoán đã chuẩn bị và đủ dung lượng:
+When investigating retention, capture a heap dump at a representative moment. Example using a prepared diagnostic directory with sufficient free space:
 
 ```powershell
 jcmd $javaProcessId GC.heap_dump 'C:\diagnostics\mybatis-memory.hprof'
 ```
 
-Heap dump có thể lớn, gây dừng hoặc GC và chứa dữ liệu nhạy cảm từ bộ nhớ ứng dụng. Quản lý file theo phạm vi truy cập và quy tắc lưu của dự án.
+Heap dumps can be large, cause pauses or GC, and contain sensitive data from application memory. Handle files under project access and retention rules.
 
-Trong công cụ phân tích, ưu tiên:
+In your analysis tool, prioritize:
 
-1. Dominator tree để tìm đối tượng giữ phần lớn bộ nhớ.
-2. Retained size thay vì chỉ shallow size.
-3. Paths to GC roots để biết vòng đời nào đang giữ đồ thị.
-4. So sánh các mẫu sau khi công việc tương đương đã kết thúc.
+1. Dominator tree to locate objects retaining most memory.
+2. Retained size rather than shallow size alone.
+3. Paths to GC roots to see which lifecycle holds the graph.
+4. Comparing snapshots after equivalent work finishes.
 
-## 6. Đọc đường tham chiếu để tìm đúng chủ sở hữu
+## 6. Read Reference Paths to Find the True Owner
 
-Các đường giữ dữ liệu thường có dạng sau; tên lớp nội bộ cụ thể có thể thay đổi theo phiên bản:
+Common retention paths look like the following; exact internal class names can vary by version:
 
 ```text
 Request/service variable
@@ -190,20 +190,20 @@ Request/service variable
 ```text
 SqlSession / Executor
   -> local cache
-     -> kết quả truy vấn
-        -> đồ thị đối tượng
+     -> query result
+        -> object graph
 ```
 
 ```text
-Namespace cache hoặc application cache
+Namespace cache or application cache
   -> cache entry
-     -> danh sách kết quả lớn
+     -> large result list
 ```
 
 ```text
 Executor queue
   -> task/lambda
-     -> page hoặc result list chưa xử lý
+     -> unprocessed page or result list
 ```
 
 ```text
@@ -211,53 +211,53 @@ Response buffering
   -> byte arrays/JSON representation
 ```
 
-Một `ArrayList` có shallow size nhỏ vẫn có thể giữ một object array lớn và toàn bộ đối tượng phần tử. Retained size giúp nhìn thấy tác động của việc giải phóng tham chiếu đó.
+An `ArrayList` with a small shallow size can still retain a large object array and all element objects. Retained size shows the effect of releasing that reference.
 
-Nếu root là biến request còn hoạt động, có thể đây là working set cần thiết nhưng quá lớn. Nếu root là cache hoặc hàng đợi dài hạn, cần kiểm tra chính sách giới hạn và vòng đời. Nếu root là thread-local hoặc session không kết thúc, điều tra việc giải phóng tài nguyên.
+If the root is an active request variable, it may be a necessary working set that is simply too big. If the root is a cache or long-lived queue, inspect size limits and eviction policies. If the root is a thread-local or unclosed session, investigate resource release.
 
-Không kết luận “MyBatis leak” chỉ vì class MyBatis xuất hiện trên đường tham chiếu. Cần xác định vì sao chủ sở hữu đó còn sống lâu hơn dự kiến.
+Do not conclude “MyBatis leak” solely because a MyBatis class appears in a reference path. Determine why that owner stayed alive longer than expected.
 
-## 7. Những đặc điểm MyBatis ảnh hưởng bộ nhớ
+## 7. MyBatis Behaviors That Affect Memory
 
-### 7.1. `selectList` dựng một danh sách đầy đủ
+### 7.1. `selectList` Builds a Full List
 
-Với method Mapper trả về `List<T>`, kết quả thường được tích lũy thành danh sách trước khi trả về. Giảm `fetchSize` không biến danh sách đó thành kết quả chỉ giữ một phần nhỏ trong heap.
+For Mapper methods returning `List<T>`, results are typically accumulated into a list before returning. Lowering `fetchSize` does not turn that list into something keeping only a small slice in heap.
 
-Ngay cả khi driver lấy dữ liệu theo đợt, đồ thị Java trong danh sách vẫn tăng cho đến khi xử lý xong toàn bộ tập kết quả.
+Even if the driver fetches rows in chunks, the Java graph inside the list grows until the entire result set is processed.
 
-### 7.2. Local cache giữ tham chiếu trong phạm vi session
+### 7.2. Local Cache Retains References Within Session Scope
 
-Local cache mặc định theo session có thể giữ kết quả để tái sử dụng. Một session sống lâu và chạy nhiều truy vấn lớn có thể giữ nhiều đồ thị hơn dự kiến.
+By default, session-scoped local cache can retain results for reuse. A long-lived session running multiple large queries can hold larger graphs than expected.
 
-Các thao tác cập nhật, hoàn tất giao dịch, xóa cache hoặc đóng session có tác động đến vòng đời local cache theo cơ chế MyBatis. Cần quan sát đường thực tế của ứng dụng thay vì giả định một session sẽ tự hết ngay sau mỗi Mapper call trong mọi môi trường.
+Updates, transaction completion, clearing cache, or closing the session affect local cache lifecycle per MyBatis mechanics. Observe the application's actual path rather than assuming a session ends right after every Mapper call in every environment.
 
-`localCacheScope=STATEMENT` có thể giảm việc giữ kết quả giữa các statement, nhưng không giải phóng danh sách vẫn được ứng dụng tham chiếu và không loại bỏ mọi trạng thái cần thiết khi đang ánh xạ một truy vấn.
+`localCacheScope=STATEMENT` can reduce retention across statements, yet it does not free lists still referenced by application code, nor eliminate internal state needed while mapping one query.
 
-`SqlSession.clearCache()` chỉ xử lý phần tham chiếu trong local cache. Nó không xóa dữ liệu khỏi một biến Java, response hoặc application cache đang giữ cùng kết quả.
+`SqlSession.clearCache()` only clears references in that session's local cache. It does not remove data from a Java variable, response buffer, or application cache holding the same result.
 
-### 7.3. `useCache=false` không tắt mọi cache
+### 7.3. `useCache=false` Does Not Disable Every Cache
 
-Trên select, `useCache=false` liên quan việc dùng cache cấp hai của statement theo cơ chế MyBatis. Không xem nó là công tắc xóa local cache, bộ đệm JDBC hoặc danh sách kết quả của ứng dụng.
+On a select, `useCache=false` governs the statement's use of second-level cache per MyBatis mechanics. Do not treat it as a switch clearing local cache, JDBC buffers, or application result lists.
 
-Một namespace cache có giới hạn số entry vẫn có thể giữ entry rất lớn. Thuộc tính kích thước cache thường không phải một giới hạn tổng byte của toàn bộ đồ thị kết quả.
+A namespace cache with a bounded entry count can still retain very large entries. Cache size attributes usually do not cap total bytes across the full result graph.
 
-Nếu cache lưu các response lớn ít tái sử dụng, đo hit rate, retained size và chi phí sao chép/serialize liên quan trước khi quyết định cấu hình.
+If caching stores large, rarely reused responses, measure hit rate, retained size, and associated copy/serialization costs before keeping that configuration.
 
-### 7.4. Lazy loading không đồng nghĩa bộ nhớ nhỏ
+### 7.4. Lazy Loading Does Not Guarantee Low Memory
 
-Lazy loading có thể tránh tạo collection chưa dùng, nhưng proxy/loader cũng có trạng thái riêng. Khi serializer hoặc mã nghiệp vụ truy cập toàn bộ collection, cuối cùng đồ thị vẫn có thể được dựng đầy đủ và kèm nhiều truy vấn bổ sung.
+Lazy loading avoids creating unused collections initially, yet proxies/loaders carry their own state. When a serializer or business logic reads every collection, the full graph can still materialize alongside extra queries.
 
-Theo dõi cả số truy vấn và thời điểm collection được tải. Không đo memory ngay trước khi getter kích hoạt lazy loading rồi coi đó là peak của toàn bộ request.
+Track both query count and when collections load. Do not measure memory right before getters trigger lazy loading and treat that as the entire request's peak.
 
-### 7.5. Kiểu giá trị và TypeHandler có thể làm tăng allocation
+### 7.5. Value Types and TypeHandlers Can Increase Allocations
 
-Handler parse JSON thành một cây đối tượng lớn, tạo bản sao byte array hoặc chuyển đổi chuỗi nhiều lần có thể chiếm phần đáng kể allocation. Chỉ tối ưu sau khi call stack/số đo cho thấy đây là điểm nóng.
+Handlers that parse JSON into large object trees, copy byte arrays, or convert strings repeatedly can account for significant allocations. Optimize only after call stacks and measurements confirm them as hotspots.
 
-Không thay mọi domain type bằng `String` chỉ để giảm số object mà chưa cân nhắc hợp đồng ứng dụng. Có thể giảm cột/projection hoặc tránh parse dữ liệu chưa dùng trước khi thay thiết kế kiểu.
+Do not replace every domain type with `String` just to cut object counts without weighing the application contract. You can narrow columns/projections or avoid parsing unused fields before changing type design.
 
-## 8. `resultOrdered` giúp được gì với nested result map?
+## 8. How Does `resultOrdered` Help Nested Result Maps?
 
-Khi một JOIN tạo nhiều hàng cho mỗi cha, MyBatis cần trạng thái nhận diện để ghép các hàng vào cùng đối tượng. Nếu kết quả được nhóm đúng theo cha, MyBatis có thể bỏ bớt trạng thái của nhóm đã hoàn tất.
+When a JOIN produces multiple rows per parent, MyBatis maintains identity state to merge rows into the same object. If results are grouped properly by parent, MyBatis can release state for completed groups.
 
 ```xml
 <select id="scanOrdersWithItems"
@@ -271,19 +271,19 @@ Khi một JOIN tạo nhiều hàng cho mỗi cha, MyBatis cần trạng thái nh
 </select>
 ```
 
-`resultOrdered="true"` là lời cam kết rằng khi chuyển sang một cha mới, các hàng của cha cũ không xuất hiện lại ở phía sau. Nó không tự thêm `ORDER BY` vào SQL.
+`resultOrdered="true"` is a promise that once rows advance to a new parent, rows of an earlier parent will never reappear later. It does not automatically add `ORDER BY` to the SQL.
 
-Nếu thứ tự trả về xen kẽ cha A, B rồi lại A, khai báo này có thể làm việc ghép kết quả sai. Với khóa ghép hoặc nhiều cấp, cần bảo đảm thứ tự nhóm phù hợp với định danh và mapping thực tế.
+If rows arrive interleaved as parent A, B, then A again, this declaration can corrupt result assembly. With composite keys or multiple nesting levels, ensure grouping order matches identifiers and actual mappings.
 
-Quan trọng: `resultOrdered` có thể giảm trạng thái giữ cho nested mapping, nhưng nếu đầu ra vẫn là một `List` chứa mọi cha thì danh sách đó vẫn giữ toàn bộ đồ thị đã hoàn thành.
+Crucially, `resultOrdered` can reduce retained mapping state, yet if the return value is still a `List` of all parents, that list still holds the entire completed graph.
 
-Với Cursor hoặc custom `ResultHandler` dùng nested collection, kết quả phải được nhóm và cấu hình theo yêu cầu của MyBatis để trả về cha đã hoàn chỉnh. Không tắt cơ chế kiểm tra an toàn chỉ để vượt qua lỗi mà chưa chứng minh nhóm hàng đúng.
+With a Cursor or custom `ResultHandler` using nested collections, results must be grouped and configured per MyBatis requirements to emit completed parents. Never disable safety checks just to silence an error without proving rows are properly grouped.
 
-## 9. Cursor cho xử lý tuần tự: cần giữ cả vòng đời và giới hạn dữ liệu
+## 9. Cursors for Sequential Processing: Preserve Both Lifecycle and Data Bounds
 
-### 9.1. Mapper trả về Cursor
+### 9.1. Mapper Returning Cursor
 
-Với export không cần dựng collection lồng, ưu tiên projection phẳng:
+For exports that do not need nested collections, prefer a flat projection:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -308,13 +308,13 @@ public interface OrderExportMapper {
 </select>
 ```
 
-Ví dụ giả định `OrderExportRow` có thuộc tính phù hợp và dự án đã cấu hình ánh xạ `created_at` sang `createdAt`, hoặc thay bằng resultMap/alias tường minh.
+The example assumes `OrderExportRow` has matching properties and the project configures mapping `created_at` to `createdAt`, or uses an explicit resultMap/alias.
 
-`fetchSize=500` là giá trị minh họa. Nó là chỉ dẫn tới JDBC và có điều kiện hỗ trợ riêng theo driver, không phải một cam kết giới hạn heap ở 500 đối tượng.
+`fetchSize=500` is illustrative. It is a JDBC hint with driver-specific support conditions, not a guarantee bounding heap to 500 objects.
 
-Với PostgreSQL JDBC, cách lấy kết quả theo cursor thường cần fetch size dương và connection không ở chế độ auto-commit, cùng các điều kiện truy vấn/driver phù hợp. Các driver khác có cơ chế và tùy chọn khác; phải kiểm chứng bằng memory và hành vi thực tế.
+With PostgreSQL JDBC, cursor-based result fetching typically requires a positive fetch size and auto-commit disabled on the connection, along with matching query/driver conditions. Other drivers have different mechanisms and options; verify with actual memory and behavior measurements.
 
-### 9.2. Tiêu thụ Cursor bên trong giao dịch còn hiệu lực
+### 9.2. Consuming a Cursor Inside an Active Transaction
 
 ```java
 @FunctionalInterface
@@ -341,23 +341,23 @@ public long export(long tenantId, RowSink<OrderExportRow> sink)
 }
 ```
 
-Method thuộc service do Spring quản lý và được gọi qua ranh giới giao dịch hợp lệ. `mapper` là Mapper gắn với datasource của manager tương ứng.
+The method belongs to a Spring-managed service invoked across a valid transaction boundary. `mapper` is bound to the datasource of the matching manager.
 
-Trong MyBatis Spring, trả Cursor ra ngoài rồi mới lặp sau khi session/giao dịch đã kết thúc có thể gặp cursor đã đóng. Cần đặt việc lặp trong vòng đời tài nguyên thực sự còn hiệu lực. Tạo một callback hoặc response streaming cũng chưa đủ nếu callback chỉ chạy sau khi method mở giao dịch đã trả về.
+In MyBatis Spring, returning a Cursor outside and iterating after the session/transaction ends can hit an already-closed cursor. Keep iteration inside the active resource lifecycle. Returning a callback or streaming response is still insufficient if the callback only runs after the transaction-opening method has returned.
 
-Sink phải ghi và giải phóng từng phần phù hợp. Nếu `sink.write` chỉ thêm vào một danh sách khác, bạn đã chuyển nơi giữ toàn bộ kết quả chứ chưa giới hạn bộ nhớ.
+The sink must write and release rows progressively. If `sink.write` just appends into another list, you have only moved where the whole result is retained rather than bounding memory.
 
-Không chia sẻ cùng Cursor hoặc SqlSession cho nhiều thread. Nếu đẩy dữ liệu sang hàng đợi xử lý, hàng đợi phải có giới hạn và cơ chế điều tiết; producer nhanh hơn consumer có thể làm heap tăng dù phía đọc dùng Cursor.
+Do not share the same Cursor or SqlSession across threads. If pushing rows into a processing queue, the queue must be bounded with backpressure; a producer faster than the consumer can grow heap even if reading uses a Cursor.
 
-### 9.3. Cursor không làm một đối tượng gốc khổng lồ trở nên nhỏ
+### 9.3. A Cursor Does Not Make One Huge Root Object Small
 
-Một root với hàng trăm nghìn child vẫn cần rất nhiều bộ nhớ nếu phải trả về như một đồ thị hoàn chỉnh. Cursor ở cấp root chỉ giúp giải phóng giữa các root; nó không tự chia nhỏ collection bên trong một root.
+A single root with hundreds of thousands of children still needs substantial memory if returned as one complete graph. A root-level Cursor only allows releasing memory between roots; it does not split a collection inside one root.
 
-Với export, thường nên dùng từng dòng phẳng. Với API, cân nhắc phân trang collection hoặc endpoint riêng thay vì luôn materialize toàn bộ đồ thị.
+For exports, flat rows are usually preferable. For APIs, consider collection pagination or a dedicated endpoint rather than always materializing the entire graph.
 
-## 10. Phân lô bằng keyset để kiểm soát working set
+## 10. Keyset Batching to Control Working Set
 
-Khi không muốn giữ connection/cursor lâu, có thể lấy từng lô root bằng SQL có giới hạn:
+When you prefer not to hold a connection/cursor open long, fetch batches of roots using bounded SQL:
 
 ```xml
 <select id="findNextPage" resultType="com.example.order.OrderRow">
@@ -371,79 +371,79 @@ Khi không muốn giữ connection/cursor lâu, có thể lấy từng lô root 
 </select>
 ```
 
-Sau mỗi lô:
+After each batch:
 
-1. Lấy child cần thiết theo tập khóa có giới hạn.
-2. Xử lý hoặc ghi kết quả của lô.
-3. Cập nhật `lastId` từ id cuối đã xử lý.
-4. Không giữ các page đã xong trong collection hoặc task đang chờ.
-5. Kết thúc vòng đời session/giao dịch theo thiết kế của từng lô.
+1. Fetch required children using a bounded key set.
+2. Process or write out the batch's results.
+3. Update `lastId` from the last processed ID.
+4. Do not retain finished pages in collections or pending tasks.
+5. End session/transaction lifecycles per each batch's design.
 
-`upperId` có thể được chốt khi bắt đầu để không chạy đuổi theo các bản ghi mới có id lớn hơn. Nó không tạo một snapshot nhất quán cho mọi cập nhật/xóa xảy ra trong lúc xử lý; yêu cầu nhất quán phải được thiết kế riêng.
+`upperId` can be fixed at the start so the job does not chase newly inserted records with higher IDs. It does not establish a consistent snapshot across updates/deletes occurring during processing; consistency requirements must be designed separately.
 
-Giới hạn SQL ở database rõ ràng hơn việc giả định `RowBounds` luôn biến thành phân trang vật lý. Hành vi SQL cuối cùng còn phụ thuộc plugin và cấu hình.
+Database-level SQL limits are clearer than assuming `RowBounds` always becomes physical pagination. Final SQL behavior still depends on plugins and configuration.
 
-Số root trong lô cũng không giới hạn chính xác số child hoặc số byte. Với dữ liệu lệch, cần đo lô lớn nhất, giới hạn collection theo nghiệp vụ hoặc chuyển sang projection phẳng.
+Bounding root count per batch also does not strictly bound child count or byte size. With skewed data, measure the largest batch, bound collections per business rules, or switch to flat projections.
 
-## 11. Ước lượng ảnh hưởng của concurrency
+## 11. Estimating Concurrency Impact
 
-Giả sử đo được working set đồ thị trung bình khoảng 32 KiB cho mỗi root trong một tình huống đại diện. Một lần tải 1.000 root cần xấp xỉ:
-
-```text
-1.000 × 32 KiB = 31,25 MiB
-```
-
-Tám request đồng thời có thể cần khoảng 250 MiB chỉ cho các đồ thị đó, chưa gồm JDBC, dữ liệu tạm, JSON, cache và phần còn lại của ứng dụng. Các con số chỉ minh họa phép nhân từ số đo giả định, không phải kích thước mặc định của MyBatis.
-
-Ước lượng peak nên tính theo:
+Suppose measurements show an average graph working set of about 32 KiB per root in a representative scenario. Loading 1,000 roots once takes roughly:
 
 ```text
-Số công việc đồng thời
-× working set đỉnh của mỗi công việc
-+ dữ liệu chia sẻ/cache
-+ phần nền của ứng dụng/JVM
+1,000 × 32 KiB = 31.25 MiB
 ```
 
-Một tối ưu giảm latency nhưng làm nhiều request lớn chạy đồng thời hơn cũng có thể đổi peak memory. Đo throughput, concurrency và bộ nhớ cùng nhau thay vì chỉ nhìn thời gian một request đơn lẻ.
+Eight concurrent requests can require around 250 MiB for those graphs alone, excluding JDBC, temporary objects, JSON, caches, and the rest of the application. These numbers only illustrate multiplying from hypothetical measurements, not a default MyBatis footprint.
 
-Tăng `-Xmx` có thể tạo thêm khoảng trống cho working set hợp lệ, nhưng không thay cho việc giới hạn kết quả hoặc sửa retention không có điểm kết thúc. Trong container còn phải chừa phần ngoài heap và giới hạn process thực tế.
+Estimate peaks using:
 
-## 12. Một quy trình chẩn đoán mẫu
+```text
+Concurrent tasks
+× peak working set per task
++ shared data/caches
++ baseline application/JVM memory
+```
 
-**Hiện tượng:** export 200.000 order làm heap tăng mạnh, GC dày và đôi khi OOM lúc tạo file.
+An optimization that cuts latency and lets more large requests run concurrently can also alter peak memory. Measure throughput, concurrency, and memory together instead of inspecting single-request latency in isolation.
 
-**Kiểm tra đầu tiên:** Mapper trả về `List<OrderGraph>`, mỗi graph có items và một số cột JSON; service sau đó tạo thêm một danh sách chuỗi để ghi file.
+Raising `-Xmx` can create headroom for a valid working set, yet it does not substitute for bounding results or fixing unbounded retention. In containers, also leave room for off-heap memory and real process limits.
 
-**Bằng chứng cần lấy:**
+## 12. Sample Diagnostic Walkthrough
 
-- Số hàng JDBC và số đối tượng cha/con.
-- Allocation trong mapping, parse JSON và tạo chuỗi export.
-- Retained path từ danh sách kết quả và danh sách chuỗi.
-- Đỉnh trước và sau khi bắt đầu ghi file.
+**Symptom:** exporting 200,000 orders spikes heap, causes heavy GC, and occasionally OOMs during file generation.
 
-**Thay đổi có thể đánh giá:**
+**Initial check:** Mapper returns `List<OrderGraph>`, where each graph has items and several JSON columns; the service then builds another list of strings before writing the file.
 
-- Chỉ SELECT cột thực sự dùng cho export.
-- Dùng projection phẳng thay vì dựng graph không cần thiết.
-- Tiêu thụ bằng Cursor hoặc các lô keyset có giới hạn.
-- Ghi từng phần, không tích lũy thêm danh sách chuỗi.
-- Giữ số công việc export đồng thời trong khả năng bộ nhớ và pool.
+**Evidence to collect:**
 
-**Xác minh:** kết quả file không mất hoặc lặp hàng, peak heap giảm, live set sau công việc trở về mức ổn định và tổng thời gian/connection usage vẫn đáp ứng yêu cầu.
+- JDBC row count and parent/child object counts.
+- Allocations during mapping, JSON parsing, and export string building.
+- Retained paths from the result list and the string list.
+- Memory peaks before and after file writing begins.
 
-Không cần áp dụng mọi thay đổi cùng lúc. Chọn thay đổi dựa trên tầng đang chiếm bộ nhớ, rồi đo lại cùng bộ dữ liệu để biết tác động thực tế.
+**Changes to evaluate:**
 
-## 13. Tiêu chí hoàn tất việc tối ưu bộ nhớ
+- SELECT only columns actually used in the export.
+- Use a flat projection instead of building unnecessary graphs.
+- Consume via a Cursor or bounded keyset batches.
+- Stream writes incrementally without accumulating another string list.
+- Keep concurrent export jobs within memory and pool capacity.
 
-Một thay đổi chỉ được coi là thành công khi giữ đúng dữ liệu và có bằng chứng bộ nhớ phù hợp:
+**Verification:** output file has no missing or duplicate rows, peak heap drops, post-job live set returns to a stable baseline, and total time/connection usage still meets requirements.
 
-- Đã đo toàn bộ vòng đời sử dụng, gồm lazy load và serialize nếu có.
-- Không mất root hoặc child khi thay cách đọc/phân trang.
-- Null, thứ tự và định danh trong resultMap vẫn đúng.
-- Driver thực sự có hành vi fetch mong đợi.
-- Session, cursor, statement và hàng đợi có vòng đời rõ ràng.
-- Cache không giữ ngoài chủ đích các đồ thị lớn đã xử lý.
-- Peak và live set được kiểm tra dưới concurrency đại diện.
-- Độ trễ, throughput và thời gian giữ connection không xấu đi ngoài mức chấp nhận.
+You do not need to apply every change at once. Pick changes targeting the layer holding memory, then re-measure on the same dataset to confirm real impact.
 
-Điểm quan trọng nhất là tìm được ai đang giữ dữ liệu và dữ liệu đó còn cần thiết đến thời điểm nào. Khi vòng đời và working set đã rõ, projection, giới hạn lô, Cursor hay điều chỉnh cache mới trở thành những thay đổi có thể kiểm chứng.
+## 13. Criteria for Completing Memory Optimization
+
+A change is only successful when data remains correct and memory evidence is sound:
+
+- Measured across the full usage lifecycle, including lazy loading and serialization if present.
+- No roots or children lost when changing reading/pagination approaches.
+- Nulls, ordering, and resultMap identifiers remain accurate.
+- The driver genuinely exhibits the expected fetch behavior.
+- Sessions, cursors, statements, and queues have clear lifecycles.
+- Caches do not unintentionally retain processed large graphs.
+- Peak and live set are checked under representative concurrency.
+- Latency, throughput, and connection hold time do not degrade beyond acceptable bounds.
+
+The most important step is finding who is retaining data and until when that data is still needed. Once lifecycles and working sets are clear, projections, batch bounds, Cursors, or cache adjustments become verifiable changes.

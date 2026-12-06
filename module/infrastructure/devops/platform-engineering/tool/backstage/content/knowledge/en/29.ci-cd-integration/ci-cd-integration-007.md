@@ -1,33 +1,33 @@
-# Triển khai staging rồi xác minh các luồng trọng yếu
+# Deploying to Staging and Verifying Critical Flows
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế pipeline đưa một phiên bản Backstage từ pull request đến môi trường staging có thể kiểm thử.
-2. Tạo artifact có định danh bất biến và triển khai đúng artifact đã được kiểm tra.
-3. Chuẩn bị cấu hình, secrets, database và identity riêng cho staging.
-4. Triển khai Backstage theo rolling update và kiểm tra readiness/liveness.
-5. Xác minh các luồng Software Catalog, authentication/permission, Software Templates, TechDocs và CI/CD integrations.
-6. Đọc log, metrics, traces và phân loại lỗi sau deployment.
-7. Quyết định promote hoặc rollback dựa trên tiêu chí rõ ràng.
+1. Design a pipeline taking a Backstage release from pull request to a testable staging environment.
+2. Produce artifacts with immutable identifiers and deploy the exact verified artifact.
+3. Prepare staging-specific configurations, secrets, databases, and identities.
+4. Deploy Backstage via rolling updates and verify readiness/liveness.
+5. Verify Software Catalog, authentication/permissions, Software Templates, TechDocs, and CI/CD integration flows.
+6. Read logs, metrics, and traces and triage post-deployment errors.
+7. Decide to promote or roll back based on clear criteria.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata ownership, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Một lần nâng cấp portal có thể ảnh hưởng đến đăng nhập, entity ingestion, tạo repository, tài liệu và trạng thái pipeline. Vì vậy staging cần xác minh các luồng này bằng tài khoản và tài nguyên thử nghiệm trước khi promote phiên bản lên production.
+> **DEVOPS_BACKSTAGE Context:** The developer portal combines Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while integrating DevOps tools, identity management, and safe deployments. A portal upgrade can affect login, entity ingestion, repository creation, documentation, and pipeline status. Staging must therefore verify these flows using test accounts and resources before promoting a release to production.
 
-## 1. Vai trò của staging trong vòng đời phát hành
+## 1. Role of Staging in the Release Lifecycle
 
-Staging là môi trường tiền production dùng để xác nhận một artifact, cấu hình và tập tích hợp có thể vận hành cùng nhau. Nó nên gần production về kiến trúc, phiên bản dependency, network policy, authentication, database engine và cách triển khai. Dữ liệu và credential phải được cô lập.
+Staging is a pre-production environment used to confirm that an artifact, configuration, and integration set operate together cleanly. It should closely resemble production in architecture, dependency versions, network policies, authentication, database engine, and deployment mechanics. Data and credentials must be isolated.
 
-Một staging deployment tốt trả lời được bốn câu hỏi:
+A good staging deployment answers four questions:
 
-- Artifact có được build từ đúng commit và có thể truy xuất nguồn gốc không?
-- Backend có khởi động, kết nối database, xác thực và phục vụ traffic không?
-- Những luồng người dùng quan trọng có chạy xuyên suốt qua frontend, backend plugin và hệ thống ngoài không?
-- Khi kiểm tra thất bại, nhóm vận hành có thể dừng rollout hoặc quay về phiên bản trước không?
+- Was the artifact built from the exact commit and can its origin be traced?
+- Does the backend boot, connect to the database, authenticate, and serve traffic?
+- Do critical user flows run end-to-end across the frontend, backend plugins, and external systems?
+- When checks fail, can operators halt the rollout or revert to the prior version?
 
-Staging không phải nơi chạy lại toàn bộ unit test. Unit test và static checks chạy trong CI trước đó; staging tập trung vào hành vi tích hợp trên artifact đã đóng gói trong môi trường gần production.
+Staging is not the place to re-run the entire unit test suite. Unit tests and static checks run earlier in CI; staging focuses on integrated behavior of the packaged artifact in a production-like environment.
 
-### 1.1. Luồng phát hành
+### 1.1. Release Flow
 
 ```mermaid
 flowchart TD
@@ -47,60 +47,60 @@ flowchart TD
     PROMOTE --> PROD[Production rollout]
 ```
 
-Một nguyên tắc quan trọng là build một lần rồi promote cùng artifact. Không build lại image riêng cho production từ cùng source commit vì kết quả có thể khác do dependency, build environment hoặc thời điểm tải package.
+A key principle is to build once and promote the same artifact. Never rebuild a separate image for production from the same source commit because the outcome may differ due to dependencies, build environment, or package download timing.
 
-### 1.2. Phân biệt ba tầng kiểm tra
+### 1.2. Distinguishing Three Verification Layers
 
-| Tầng | Mục đích | Ví dụ |
+| Layer | Purpose | Examples |
 | --- | --- | --- |
-| CI checks | Phát hiện lỗi code và cấu hình sớm | Lint, TypeScript, unit tests, config check |
-| Deployment health | Xác nhận process và backend sẵn sàng nhận traffic | Startup, readiness/liveness, database connection |
-| Business smoke/E2E | Xác nhận người dùng hoàn thành luồng quan trọng | Sign in, mở entity, tạo service thử, đọc TechDocs, xem CI status |
+| CI checks | Catch code and config errors early | Lint, TypeScript, unit tests, config checks |
+| Deployment health | Confirm processes and backend are ready for traffic | Startup, readiness/liveness, database connection |
+| Business smoke/E2E | Confirm users can complete critical workflows | Sign in, open entity, scaffold test service, read TechDocs, view CI status |
 
-Một health endpoint trả 200 không chứng minh Catalog ingestion, OAuth callback hoặc Scaffolder publish action hoạt động. Cần kiểm tra từng luồng nghiệp vụ sau khi deployment đã sẵn sàng.
+A health endpoint returning 200 does not prove Catalog ingestion, OAuth callbacks, or Scaffolder publish actions work. Each business flow must be verified once the deployment is ready.
 
-## 2. Chuẩn bị môi trường staging
+## 2. Preparing the Staging Environment
 
-### 2.1. Cô lập tài nguyên
+### 2.1. Resource Isolation
 
-Staging nên có:
+Staging should have:
 
-- Namespace, deployment và service riêng.
-- PostgreSQL database hoặc cluster riêng; không dùng chung database production.
-- Object storage bucket/prefix riêng cho TechDocs và artifact.
-- OAuth client, callback URL và test identity riêng.
-- SCM sandbox organization/repository hoặc project thử nghiệm.
-- CI/CD credentials chỉ có quyền đọc trạng thái hoặc chạy pipeline thử nghiệm.
-- Secret store path và service account riêng.
-- DNS/ingress riêng, ví dụ backstage-staging.company.example.
+- Dedicated namespace, deployment, and service.
+- Dedicated PostgreSQL database or cluster; never share the production database.
+- Dedicated object storage bucket/prefix for TechDocs and artifacts.
+- Dedicated OAuth client, callback URL, and test identities.
+- Sandbox SCM organization/repository or test project.
+- CI/CD credentials scoped only to reading status or running test pipelines.
+- Dedicated secret store paths and service accounts.
+- Dedicated DNS/ingress, e.g., `backstage-staging.company.example`.
 
-Không sao chép nguyên credential production sang staging. Nếu cần dữ liệu gần thực tế, tạo bản dữ liệu đã khử thông tin nhạy cảm hoặc dùng fixture do nhóm sở hữu.
+Never copy production credentials verbatim to staging. If near-realistic data is needed, use sanitized datasets or team-owned fixtures.
 
-### 2.2. Kiểm tra parity có chủ đích
+### 2.2. Intentional Parity Checks
 
-Staging không cần giống production về dung lượng, nhưng cần giống về các yếu tố ảnh hưởng đến hành vi:
+Staging does not need production capacity, but needs parity in factors affecting behavior:
 
-- Cùng Backstage release và lockfile.
-- Cùng Node.js runtime và OS/container base image.
-- Cùng loại database và migration strategy.
-- Cùng auth provider class, sign-in resolver và permission policy.
-- Cùng plugin set, integrations và TechDocs builder/publisher mode.
-- Cùng ingress, TLS termination, proxy headers và service-to-service auth pattern.
-- Resource limits đủ để phát hiện lỗi startup, memory hoặc concurrency.
+- Same Backstage release and lockfile.
+- Same Node.js runtime and OS/container base image.
+- Same database engine and migration strategy.
+- Same auth provider class, sign-in resolver, and permission policy.
+- Same plugin set, integrations, and TechDocs builder/publisher mode.
+- Same ingress, TLS termination, proxy headers, and service-to-service auth pattern.
+- Resource limits sufficient to surface startup, memory, or concurrency bugs.
 
-Ghi rõ mọi khác biệt có thể ảnh hưởng kết quả. Ví dụ staging dùng bucket nhỏ hơn hoặc CI provider sandbox; điều đó cần được đưa vào test plan.
+Document every difference that could impact results. For example, if staging uses a smaller bucket or a CI provider sandbox, reflect that in the test plan.
 
-### 2.3. Chuẩn bị cấu hình và secrets
+### 2.3. Preparing Configurations and Secrets
 
-Tách cấu hình không nhạy cảm khỏi secret:
+Separate non-sensitive configuration from secrets:
 
-- app-config.yaml và app-config.staging.yaml chứa URL, plugin settings, auth environment, database client và TechDocs publisher.
-- Secret store cung cấp database password, OAuth client secret, SCM token, cloud credentials và signing key.
-- Không ghi secret vào repository, Docker image, ConfigMap hoặc pipeline log.
-- Kiểm tra biến môi trường bắt buộc có mặt trước khi rollout.
-- Giới hạn quyền đọc secret cho đúng workload identity.
+- `app-config.yaml` and `app-config.staging.yaml` hold URLs, plugin settings, auth environment, database client, and TechDocs publisher.
+- Secret store supplies database passwords, OAuth client secrets, SCM tokens, cloud credentials, and signing keys.
+- Never write secrets into repositories, Docker images, ConfigMaps, or pipeline logs.
+- Verify required environment variables exist before rollout.
+- Restrict secret read access to the exact workload identity.
 
-Ví dụ cấu hình staging minh họa:
+Illustrative staging config example:
 
 ```yaml
 app:
@@ -130,29 +130,29 @@ techdocs:
     bucketName: backstage-staging-techdocs
 ```
 
-Đây là cấu hình minh họa. Cấu trúc auth provider, database connection, TechDocs publisher và secret reference phải khớp với Backstage release cùng hạ tầng đang dùng. Nếu auth provider yêu cầu callback URL riêng, đăng ký đúng URL staging tại identity provider.
+This configuration is illustrative. Auth provider structures, database connections, TechDocs publishers, and secret references must match your active Backstage release and infrastructure. If the auth provider requires separate callback URLs, register the exact staging URL with the identity provider.
 
-### 2.4. Database và migration
+### 2.4. Database and Migrations
 
-Trước khi deploy:
+Before deploying:
 
-1. Xác nhận database staging tồn tại và backend identity có quyền cần thiết.
-2. Xác nhận backup/snapshot gần nhất và quy trình restore đã biết.
-3. Kiểm tra migration mới có tương thích với phiên bản backend hiện tại không.
-4. Ưu tiên migration kiểu expand-contract: thêm cột/bảng tương thích trước, chuyển ứng dụng, rồi mới loại bỏ schema cũ ở release sau.
-5. Không chạy migration thủ công song song với nhiều backend replicas nếu plugin không có cơ chế coordination.
-6. Kiểm tra thời gian migration và lock trên staging có dữ liệu đại diện.
-7. Xác nhận rollback ứng dụng có thể chạy với schema sau migration.
+1. Confirm the staging database exists and the backend identity holds needed permissions.
+2. Confirm the latest backup/snapshot and known restore procedure.
+3. Verify new migrations are compatible with the current backend version.
+4. Prefer expand-contract migrations: add compatible columns/tables first, shift the app, then drop old schemas in a later release.
+5. Do not run migrations concurrently across multiple backend replicas manually if plugins lack coordination mechanisms.
+6. Measure migration duration and locks on staging with representative data.
+7. Confirm application rollback can still run against the post-migration schema.
 
-Rollback container image không tự động rollback schema. Migration phá hủy hoặc đổi tên cột có thể làm phiên bản cũ không khởi động được; phải có kế hoạch dữ liệu riêng.
+Rolling back a container image does not automatically roll back database schemas. Destructive migrations or column renames can prevent the old version from booting; maintain a separate data recovery plan.
 
-## 3. CI gates trước khi triển khai staging
+## 3. CI Gates Before Deploying to Staging
 
-Một pipeline Backstage nên kiểm tra code, cấu hình và artifact trước khi deploy.
+A Backstage pipeline should verify code, configuration, and artifacts prior to deployment.
 
-### 3.1. Static checks và tests
+### 3.1. Static Checks and Tests
 
-Các lệnh thường dùng trong monorepo Backstage:
+Common commands in a Backstage monorepo:
 
 ```bash
 yarn backstage-cli repo lint
@@ -166,45 +166,45 @@ yarn build:all
 yarn build-image
 ```
 
-Giải thích:
+Explanation:
 
-- repo lint kiểm tra style, unused imports và lỗi lint trên các package.
-- tsc:full chạy typecheck đầy đủ, không dựa vào incremental build.
-- repo test chạy test suite của monorepo.
-- repo list-deprecations giúp phát hiện API đã deprecated.
-- config:check xác minh cấu trúc config theo schema; --lax cho phép biến môi trường chưa resolve trong CI và --strict vẫn kiểm tra schema.
-- build:all tạo các bundle cần cho backend/frontend.
-- build-image xác minh Docker image có thể đóng gói.
+- `repo lint` checks style, unused imports, and lint errors across packages.
+- `tsc:full` runs full type-checking without relying on incremental builds.
+- `repo test` runs the monorepo test suite.
+- `repo list-deprecations` detects deprecated APIs.
+- `config:check` validates config structure against schemas; `--lax` allows unresolved environment variables in CI while `--strict` still enforces the schema.
+- `build:all` generates bundles needed for backend/frontend.
+- `build-image` verifies the Docker image can be packaged.
 
-Tên script có thể khác theo template repository và Backstage version. Hãy kiểm tra scripts thực tế trong package.json của ứng dụng.
+Script names may differ by template repository and Backstage version. Check actual scripts in the application's `package.json`.
 
-### 3.2. Kiểm tra cấu hình theo môi trường
+### 3.2. Environment-Specific Configuration Checks
 
-Không đưa secret thật vào bước config validation. Dùng placeholder hoặc biến chưa resolve với chế độ lax, sau đó kiểm tra sự hiện diện của secret bằng secret manager ở bước deploy.
+Do not put real secrets into config validation steps. Use placeholders or unresolved variables in lax mode, then verify secret presence via the secret manager at deployment.
 
-Nên có validation riêng cho:
+Include dedicated checks for:
 
-- baseUrl của frontend/backend.
-- auth environment và callback URL.
-- database client, host, database name và TLS mode.
-- plugin integrations và SCM host allowlist.
-- TechDocs builder, publisher và bucket.
-- permission policy và default auth policy.
-- plugin bắt buộc phải có trong backend bundle.
+- Frontend/backend `baseUrl`.
+- Auth environment and callback URLs.
+- Database client, host, database name, and TLS mode.
+- Plugin integrations and SCM host allowlists.
+- TechDocs builder, publisher, and bucket.
+- Permission policy and default auth policy.
+- Required plugins included in the backend bundle.
 
-### 3.3. Artifact, provenance và security scan
+### 3.3. Artifacts, Provenance, and Security Scans
 
-Sau khi build:
+After building:
 
-- Gắn commit SHA vào image tag để truy xuất source.
-- Ghi nhận image digest từ registry.
-- Tạo SBOM nếu tổ chức yêu cầu.
-- Scan image và dependencies theo policy.
-- Không dùng tag mutable như latest làm định danh duy nhất để promote.
-- Lưu build logs, test report và scan report cùng release metadata.
-- Chỉ deploy artifact đã qua gate.
+- Attach commit SHA to image tags for source traceability.
+- Record the image digest from the registry.
+- Generate an SBOM if required by the organization.
+- Scan the image and dependencies per policy.
+- Do not rely on mutable tags like `latest` as the sole promotion identifier.
+- Store build logs, test reports, and scan reports alongside release metadata.
+- Deploy only artifacts that passed gates.
 
-Ví dụ quy ước:
+Example convention:
 
 ```text
 Image tag: registry.company.example/devops-backstage:<commit-sha>
@@ -218,13 +218,13 @@ Release record:
   scanReport: <artifact-reference>
 ```
 
-Không đặt secret trong image label, build argument hoặc release metadata.
+Never place secrets in image labels, build arguments, or release metadata.
 
-## 4. Deploy staging
+## 4. Deploying to Staging
 
-### 4.1. Triển khai image đã pin digest
+### 4.1. Deploying a Digest-Pinned Image
 
-Kubernetes Deployment nên tham chiếu image digest đã được build và scan. Ví dụ phần container:
+Kubernetes Deployments should reference the built and scanned image digest. Container section example:
 
 ```yaml
 apiVersion: apps/v1
@@ -274,22 +274,22 @@ spec:
             failureThreshold: 3
 ```
 
-Manifest cần được điều chỉnh theo port, securityContext, resources, service account, ingress và deployment conventions của cluster. Không dùng ví dụ này như một manifest production hoàn chỉnh.
+Adjust the manifest for your cluster's ports, securityContext, resources, service accounts, ingress, and deployment conventions. Do not treat this example as a complete production manifest.
 
-### 4.2. Readiness và liveness
+### 4.2. Readiness and Liveness
 
-Backstage new backend cung cấp:
+The Backstage New Backend provides:
 
-- /.backstage/health/v1/readiness: cho biết backend đã sẵn sàng phục vụ traffic.
-- /.backstage/health/v1/liveness: cho biết process backend còn sống.
+- `/.backstage/health/v1/readiness`: indicates the backend is ready to serve traffic.
+- `/.backstage/health/v1/liveness`: indicates the backend process is alive.
 
-Readiness thất bại thì orchestrator có thể ngừng đưa traffic vào pod. Liveness thất bại liên tục có thể khiến pod bị restart.
+When readiness fails, the orchestrator stops routing traffic to the pod. Repeated liveness failures can cause the pod to be restarted.
 
-Không cấu hình liveness phụ thuộc vào mọi hệ thống ngoài như SCM, CI provider hoặc object storage. Một sự cố tạm thời ở provider không nên tạo vòng restart toàn backend. Hãy quyết định readiness có cần phụ thuộc database hay service thiết yếu dựa trên semantics của health service và yêu cầu ứng dụng.
+Do not configure liveness to depend on every external system such as SCM, CI providers, or object storage. A transient provider outage should not trigger a restart loop across the entire backend. Decide whether readiness should depend on the database or essential services based on health service semantics and application requirements.
 
-### 4.3. Theo dõi rollout
+### 4.3. Monitoring the Rollout
 
-Các lệnh Kubernetes thường dùng:
+Common Kubernetes commands:
 
 ```bash
 kubectl -n backstage-staging rollout status deployment/backstage
@@ -298,18 +298,18 @@ kubectl -n backstage-staging describe deployment backstage
 kubectl -n backstage-staging logs deployment/backstage --since=15m
 ```
 
-Nếu rollout không hoàn tất:
+If the rollout does not complete:
 
-1. Xem pod đang Pending, ImagePullBackOff, CrashLoopBackOff hay readiness failed.
-2. Kiểm tra event của namespace và log container.
-3. Xác minh image digest, pull permission và architecture.
-4. Kiểm tra secret mount, config, database connectivity và auth configuration.
-5. Kiểm tra migration error trước khi tăng replica hoặc restart liên tục.
-6. Dừng rollout nếu có dấu hiệu lỗi dữ liệu hoặc side effect.
+1. Check if pods are `Pending`, `ImagePullBackOff`, `CrashLoopBackOff`, or failing readiness.
+2. Inspect namespace events and container logs.
+3. Verify the image digest, pull permissions, and architecture.
+4. Check secret mounts, configuration, database connectivity, and auth setup.
+5. Inspect migration errors before scaling replicas or repeatedly restarting.
+6. Halt the rollout if there are signs of data errors or side effects.
 
-### 4.4. Kiểm tra health bằng HTTP
+### 4.4. Checking Health Over HTTP
 
-Từ máy hoặc runner có network tới staging:
+From a machine or runner with network access to staging:
 
 ```bash
 curl --fail --silent --show-error \
@@ -319,84 +319,84 @@ curl --fail --silent --show-error \
   https://backstage-staging.company.example/.backstage/health/v1/liveness
 ```
 
-Nếu endpoint chỉ truy cập nội bộ, chạy curl từ pod hoặc qua port-forward. Không mở health endpoint ra Internet rộng hơn mức cần thiết; dùng ingress/network policy phù hợp.
- 
-## 5. Smoke test sau deployment
+If endpoints are internal-only, run `curl` from a pod or via port-forwarding. Do not expose health endpoints to the public Internet wider than necessary; apply appropriate ingress/network policies.
 
-Smoke test là tập kiểm tra nhỏ, chạy nhanh, xác nhận các chức năng nền tảng vẫn hoạt động sau rollout. Chạy sau khi readiness thành công và trước khi cho nhóm thử nghiệm rộng hơn truy cập.
+## 5. Post-Deployment Smoke Tests
 
-### 5.1. Kiểm tra frontend và backend
+Smoke tests are a small, fast set of checks confirming core functionality still works after rollout. Run them after readiness succeeds and before opening access to a broader testing group.
 
-- Mở staging URL qua ingress và xác nhận TLS certificate hợp lệ.
-- Tải trang chủ, static assets và route của các plugin chính.
-- Xác nhận frontend gọi đúng backend base URL, không gọi nhầm production.
-- Kiểm tra browser console và network tab không có lỗi JS, CORS hoặc 401/403 bất thường.
-- Kiểm tra backend health endpoints và xác nhận response đến đúng service.
+### 5.1. Checking Frontend and Backend
 
-Không chỉ kiểm tra trang chủ trả 200; một bundle frontend có thể tải được trong khi API plugin phía sau đang lỗi.
+- Open the staging URL through ingress and confirm the TLS certificate is valid.
+- Load the home page, static assets, and primary plugin routes.
+- Confirm the frontend calls the staging backend base URL, never production.
+- Inspect browser console and network tab for JS errors, CORS issues, or unexpected 401/403s.
+- Hit backend health endpoints and confirm responses originate from the expected service.
 
-### 5.2. Kiểm tra Software Catalog
+Do not rely solely on the home page returning 200; a frontend bundle can load while underlying plugin APIs fail.
 
-Chọn một tập entity staging đã biết trước, ví dụ Component, API, Resource và Group:
+### 5.2. Checking the Software Catalog
 
-1. Mở Catalog và tìm entity theo tên.
-2. Mở entity detail và xác nhận metadata, owner, lifecycle, system và relations.
-3. Mở tab API/Dependencies hoặc các tab plugin gắn với entity nếu có.
-4. Kiểm tra entity source/location và thời điểm refresh.
-5. Sửa một metadata fixture trong repository sandbox, chờ provider/refresh xử lý rồi xác nhận Catalog phản ánh thay đổi.
-6. Kiểm tra entity processing errors và backend logs nếu entity không xuất hiện.
+Select a pre-known set of staging entities such as Component, API, Resource, and Group:
 
-Catalog là hệ thống eventually consistent. Một thay đổi source không nhất thiết xuất hiện ngay tức thì; test cần có timeout hợp lý và phân biệt ingestion delay với processing error.
+1. Open the Catalog and search for entities by name.
+2. Open entity details and verify metadata, owner, lifecycle, system, and relations.
+3. Open API/Dependencies tabs or entity-attached plugin tabs if present.
+4. Check entity source/location and refresh timestamps.
+5. Edit a fixture metadata file in a sandbox repository, wait for provider/refresh processing, and confirm the Catalog reflects the update.
+6. Inspect entity processing errors and backend logs if entities fail to appear.
 
-### 5.3. Kiểm tra Authentication và Permission
+The Catalog is an eventually consistent system. Source changes do not necessarily appear instantaneously; tests must allow reasonable timeouts and distinguish ingestion delay from processing errors.
 
-Dùng ít nhất hai test identity đại diện cho hai vai trò:
+### 5.3. Checking Authentication and Permissions
 
-- Developer thông thường.
-- Platform maintainer hoặc operator.
+Use at least two test identities representing two roles:
 
-Kiểm tra:
+- Standard developer.
+- Platform maintainer or operator.
 
-- Đăng nhập qua đúng identity provider staging.
-- User identity được resolve thành đúng Backstage user entity.
-- Group membership và ownership được đồng bộ như mong đợi.
-- Developer truy cập được trang và action được phép.
-- Developer bị từ chối khi thử action chỉ dành cho operator.
-- Operator thực hiện được thao tác quản trị được cấp quyền.
-- API trả 401 khi thiếu authentication và 403 khi đã xác thực nhưng không đủ quyền, nếu policy áp dụng như vậy.
-- Sign-out/session expiry hoạt động và không giữ session production.
+Verify:
 
-Không chỉ kiểm tra nút trên giao diện bị ẩn. Gọi API hoặc action tương ứng với identity không đủ quyền để xác nhận backend policy thực sự chặn.
+- Signing in through the staging identity provider.
+- User identity resolves to the expected Backstage user entity.
+- Group memberships and ownership sync as expected.
+- Developers can access permitted pages and actions.
+- Developers are denied when attempting operator-only actions.
+- Operators can perform authorized administrative actions.
+- APIs return 401 when unauthenticated and 403 when authenticated without sufficient permissions, if configured by policy.
+- Sign-out/session expiration works and does not retain production sessions.
 
-### 5.4. Kiểm tra Software Templates và Scaffolder
+Do not merely verify UI buttons are hidden. Call the corresponding API or action with an under-privileged identity to confirm backend policy actually blocks it.
 
-Chọn template thử nghiệm tạo một service repository trong SCM sandbox:
+### 5.4. Checking Software Templates and Scaffolder
 
-1. Mở trang Create và xác nhận template mong đợi hiển thị.
-2. Mở form và kiểm tra required fields, enum, defaults và validation.
-3. Đi tới review page và xác nhận các input quan trọng hiển thị đúng.
-4. Chạy template bằng tên repository duy nhất dành cho staging.
-5. Theo dõi task cho tới trạng thái terminal và kiểm tra step logs.
-6. Xác nhận repository được tạo trong đúng SCM organization/project.
-7. Kiểm tra file skeleton, catalog-info.yaml, CI workflow và docs files.
-8. Xác nhận Catalog ingest entity mới với owner và metadata đúng.
-9. Xác nhận action không tạo repository ngoài sandbox hoặc sử dụng production credential.
+Select a test template creating a service repository in the SCM sandbox:
 
-Nếu template gọi cloud API hoặc deployment action, dùng project/namespace test có quota giới hạn. Không dùng nút Start Over để retry thao tác có side effect trước khi xác định task cũ đã tạo tài nguyên hay chưa.
+1. Open the Create page and confirm the expected template appears.
+2. Open the form and check required fields, enums, defaults, and validation.
+3. Proceed to the review page and confirm key inputs render properly.
+4. Execute the template using a unique staging repository name.
+5. Monitor the task to a terminal state and inspect step logs.
+6. Confirm the repository is created in the right SCM organization/project.
+7. Check skeleton files, `catalog-info.yaml`, CI workflows, and docs files.
+8. Confirm the Catalog ingests the new entity with the right owner and metadata.
+9. Confirm actions did not create repositories outside the sandbox or use production credentials.
 
-### 5.5. Kiểm tra TechDocs
+If templates invoke cloud APIs or deployment actions, use a test project/namespace with bounded quotas. Never use Start Over to retry side-effecting operations before determining whether the prior task created resources.
 
-Với entity có docs đã được publish:
+### 5.5. Checking TechDocs
 
-- Mở tab Docs từ entity page.
-- Xác nhận trang TechDocs tải được và navigation đúng.
-- Mở ít nhất một trang con và một asset (ảnh hoặc diagram).
-- Kiểm tra version/content mới nhất đã được publish từ CI.
-- Xác nhận staging dùng đúng bucket hoặc storage prefix.
-- Nếu builder external, xác nhận CI đã chạy generate và publish; backend chỉ đọc site đã tạo.
-- Kiểm tra log publisher và object storage khi docs trả 404.
+For an entity with published documentation:
 
-Ví dụ hai lệnh trong CI job dùng TechDocs CLI và publisher S3:
+- Open the Docs tab from the entity page.
+- Confirm the TechDocs page loads and navigation works.
+- Open at least one subpage and one asset (image or diagram).
+- Verify the latest version/content published from CI appears.
+- Confirm staging uses the right bucket or storage prefix.
+- If using an external builder, confirm CI ran generate and publish; the backend only reads the generated site.
+- Check publisher logs and object storage if docs return 404.
+
+Example of two commands in a CI job using TechDocs CLI and the S3 publisher:
 
 ```bash
 npx @techdocs/cli generate --no-docker --source-dir ./repo --output-dir ./site
@@ -407,44 +407,44 @@ npx @techdocs/cli publish \
   --directory ./site
 ```
 
-CI job cần cấp quyền ghi vào bucket staging và đặt entity reference đúng với entity trong Catalog. Không dùng bucket hoặc cloud credential production trong job staging.
+The CI job needs write access to the staging bucket and must specify the entity reference matching the entity in the Catalog. Never use production buckets or cloud credentials in staging jobs.
 
-Nếu dùng TechDocs local builder trong staging, ghi rõ đây là khác biệt so với production nếu production dùng external builder. Với deployment production khuyến nghị, build và publish docs từ CI giúp tách công việc generate khỏi backend request.
+If using the TechDocs local builder in staging, explicitly document this difference if production uses the external builder. For recommended production deployments, building and publishing docs from CI decouples generation work from backend requests.
 
-### 5.6. Kiểm tra CI/CD integration
+### 5.6. Checking CI/CD Integrations
 
-Chọn một repository sandbox đã kết nối CI provider:
+Select a sandbox repository connected to a CI provider:
 
-1. Mở entity page và tìm card/tab CI/CD tương ứng.
-2. Xác nhận repository URL và project mapping đúng.
-3. Trigger một pipeline an toàn hoặc dùng pipeline run fixture đã hoàn tất.
-4. Xác nhận Backstage hiển thị trạng thái, branch, commit và thời điểm run.
-5. Mở chi tiết run nếu plugin hỗ trợ và xác nhận link trỏ đúng CI system staging.
-6. Kiểm tra webhook hoặc polling cập nhật trạng thái sau khi pipeline chạy.
-7. Thử credential hết hạn hoặc thiếu quyền trong môi trường kiểm thử để xác nhận lỗi được ghi nhận rõ ràng.
-8. Xác nhận token/secret không xuất hiện trong UI, log hoặc task output.
+1. Open the entity page and locate the corresponding CI/CD card/tab.
+2. Verify the repository URL and project mapping are accurate.
+3. Trigger a safe pipeline or inspect a completed fixture pipeline run.
+4. Confirm Backstage displays run status, branch, commit, and timestamp.
+5. Open run details if supported by the plugin and confirm links point to the staging CI system.
+6. Test webhook or polling status updates after the pipeline runs.
+7. Test an expired or under-privileged credential in a test setup to confirm errors surface clearly.
+8. Confirm tokens/secrets never appear in the UI, logs, or task outputs.
 
-Tên route, card và dữ liệu trạng thái phụ thuộc CI/CD plugin đã cài. Xác định plugin owner và expected behavior trong test plan trước khi chạy.
+Route names, cards, and status fields depend on the installed CI/CD plugin. Identify the plugin owner and expected behavior in the test plan beforehand.
 
-### 5.7. Ma trận smoke test
+### 5.7. Smoke Test Matrix
 
-| Luồng | Thao tác | Kết quả mong đợi | Bằng chứng |
+| Flow | Action | Expected Outcome | Evidence |
 | --- | --- | --- | --- |
-| Frontend/backend | Mở staging và gọi health | UI tải, API phản hồi | HTTP result, browser console |
-| Catalog | Tìm entity fixture | Entity và metadata đúng | Entity ref, owner, relation |
-| Ingestion | Cập nhật catalog-info fixture | Catalog cập nhật trong timeout | Entity refresh time, logs |
-| Authentication | Sign in bằng test user | Identity được resolve đúng | User entity, session |
-| Permission | Gọi action bị cấm | Backend từ chối | 403/policy audit |
-| Scaffolder | Chạy template sandbox | Task completed và repo tạo đúng | Task ID, repository URL |
-| TechDocs | Mở docs của entity | Trang và assets tải được | Entity ref, page URL |
-| CI/CD | Xem pipeline run | Trạng thái/commit đúng | Run ID, plugin view |
-| Observability | Tìm trace/log theo task | Có correlation và lỗi rõ ràng | Trace ID, structured logs |
+| Frontend/backend | Open staging and hit health | UI loads, API responds | HTTP results, browser console |
+| Catalog | Search fixture entity | Entity and metadata accurate | Entity ref, owner, relations |
+| Ingestion | Update catalog-info fixture | Catalog updates within timeout | Entity refresh time, logs |
+| Authentication | Sign in as test user | Identity resolves properly | User entity, session |
+| Permission | Call forbidden action | Backend denies request | 403/policy audit |
+| Scaffolder | Run sandbox template | Task completes and repo created properly | Task ID, repository URL |
+| TechDocs | Open entity docs | Pages and assets load | Entity ref, page URL |
+| CI/CD | View pipeline run | Status/commit match | Run ID, plugin view |
+| Observability | Find trace/log by task | Correlation and clear errors present | Trace ID, structured logs |
 
-Mỗi test nên ghi lại timestamp, commit SHA, image digest, test identity, entity ref, task ID hoặc CI run ID tương ứng. Nhờ đó có thể đối chiếu chính xác lỗi với release đang thử.
+Each test should record the timestamp, commit SHA, image digest, test identity, entity ref, task ID, or corresponding CI run ID. This lets you trace any failure back to the tested release.
 
-## 6. End-to-end verification cho luồng tạo service
+## 6. End-to-End Verification for the Service Creation Flow
 
-Một luồng E2E giá trị là đi từ form tới repository, Catalog, TechDocs và CI:
+A high-value E2E flow runs from form submission to repository, Catalog, TechDocs, and CI:
 
 ```mermaid
 sequenceDiagram
@@ -468,187 +468,187 @@ sequenceDiagram
     TD-->>UI: Render published documentation
 ```
 
-Luồng này kiểm tra các integration nối với nhau, không chỉ từng plugin riêng lẻ.
+This flow tests how integrations connect together rather than testing individual plugins in isolation.
 
-### 6.1. Điều kiện pass cho E2E
+### 6.1. E2E Pass Criteria
 
-- Task Scaffolder hoàn tất, không có step nào bị skip ngoài dự kiến.
-- Repository được tạo đúng organization, project và visibility.
-- Default branch có catalog-info.yaml hợp lệ.
-- Entity xuất hiện với namespace, owner và lifecycle mong đợi.
-- CI pipeline được trigger từ commit mới và hoàn tất thành công.
-- TechDocs site được generate/publish và mở được từ entity page.
-- Các URL trả về đều trỏ staging/sandbox.
-- Không có secret trong file, commit, task output hoặc log.
+- Scaffolder task completes with no unexpected skipped steps.
+- Repository is created in the right organization, project, and visibility.
+- Default branch contains a valid `catalog-info.yaml`.
+- Entity appears with the expected namespace, owner, and lifecycle.
+- CI pipeline is triggered by the new commit and succeeds.
+- TechDocs site is generated/published and opens from the entity page.
+- Returned URLs all point to staging/sandbox.
+- No secrets appear in files, commits, task outputs, or logs.
 
-### 6.2. Cleanup sau E2E
+### 6.2. Post-E2E Cleanup
 
-Tạo danh sách resource test để cleanup có kiểm soát:
+Maintain a list of test resources for controlled cleanup:
 
-- Repository sandbox được tạo cho test run.
-- Cloud resources hoặc deployment trong test namespace.
-- Catalog fixture entity nếu nguồn fixture được quản lý riêng.
-- Task logs/artifacts theo retention policy.
-- TechDocs object/prefix chỉ khi không còn được test hoặc team khác sử dụng.
+- Sandbox repositories created for the test run.
+- Cloud resources or deployments in the test namespace.
+- Catalog fixture entities if fixture sources are managed separately.
+- Task logs/artifacts per retention policy.
+- TechDocs objects/prefixes only when no longer used by other tests or teams.
 
-Không xóa resource chỉ dựa vào tên gần giống. Dùng task ID, commit SHA, resource ID hoặc label riêng của test run để xác định chính xác đối tượng do test tạo.
+Never delete resources solely by approximate name matching. Use task IDs, commit SHAs, resource IDs, or test-run-specific labels to target exact test-created objects.
 
-## 7. Kiểm tra API, plugin và integration quan trọng
+## 7. Checking Critical APIs, Plugins, and Integrations
 
-Ngoài các luồng người dùng chính, chọn một API/endpoint đại diện cho mỗi plugin quan trọng:
+Beyond primary user flows, pick a representative API/endpoint for each critical plugin:
 
-- Catalog API trả entity fixture và filter đúng.
-- Scaffolder API liệt kê task và trả trạng thái cho task test.
-- Permission API/policy cho kết quả nhất quán với identity.
-- Search trả kết quả cho entity vừa được ingest.
-- CI/CD plugin trả dữ liệu từ provider đã cấu hình.
-- Kubernetes plugin hiển thị cluster/resource được phép xem nếu portal cài plugin này.
-- API plugin hiển thị OpenAPI metadata cho API entity fixture.
-- Custom backend plugin trả response đúng và có auth/service-to-service policy.
+- Catalog API returns fixture entities and filters accurately.
+- Scaffolder API lists tasks and returns status for test tasks.
+- Permission API/policies evaluate consistently with identity.
+- Search returns results for newly ingested entities.
+- CI/CD plugin returns data from the configured provider.
+- Kubernetes plugin shows permitted clusters/resources if installed.
+- API plugin displays OpenAPI metadata for fixture API entities.
+- Custom backend plugins respond properly and enforce auth/service-to-service policies.
 
-Không cần gọi mọi endpoint của mọi plugin trong mỗi deployment. Chọn critical path theo mức độ sử dụng, quyền tác động và hậu quả nếu hỏng. Các plugin ít dùng có thể được kiểm tra theo lịch hoặc theo release riêng.
+There is no need to hit every endpoint of every plugin on every deployment. Choose critical paths based on usage, blast radius, and impact of failure. Less frequently used plugins can be verified on a schedule or per release.
 
-### 7.1. Kiểm tra tích hợp SCM
+### 7.1. Checking SCM Integration
 
-Xác minh:
+Verify:
 
-- Host được chọn từ integration config staging.
-- Repository URL được parse đúng provider/organization/project.
-- Token có scope vừa đủ để thao tác cần test.
-- Publish action tạo repository hoặc pull request đúng nơi.
-- Catalog location đọc được catalog-info.yaml từ repository.
-- Link trên entity page mở đúng repository và branch.
+- Hosts are selected from staging integration config.
+- Repository URLs parse provider/organization/project accurately.
+- Tokens hold minimal scopes needed for tested operations.
+- Publish actions create repositories or pull requests in the right target.
+- Catalog locations read `catalog-info.yaml` from repositories.
+- Links on entity pages open the right repository and branch.
 
-### 7.2. Kiểm tra CI webhook và polling
+### 7.2. Checking CI Webhooks and Polling
 
-Nếu provider đẩy webhook:
+If the provider pushes webhooks:
 
-- Kiểm tra webhook URL staging, signing secret và event subscription.
-- Kiểm tra signature validation và replay protection nếu plugin hỗ trợ.
-- Kiểm tra event delivery, retry và duplicate event.
-- Xác nhận trạng thái cũ được cập nhật khi có event mới.
+- Verify staging webhook URL, signing secret, and event subscriptions.
+- Verify signature validation and replay protection if supported by the plugin.
+- Test event delivery, retries, and duplicate events.
+- Confirm stale statuses update when new events arrive.
 
-Nếu plugin polling:
+If the plugin polls:
 
-- Kiểm tra schedule, API rate limit và token permission.
-- Kiểm tra trạng thái cập nhật sau một chu kỳ polling.
-- Xác nhận lỗi provider không làm backend restart hoặc queue backlog tăng liên tục.
+- Verify schedule, API rate limits, and token permissions.
+- Confirm statuses update after a polling cycle.
+- Confirm provider errors do not cause backend restarts or unbounded queue backlogs.
 
-### 7.3. Kiểm tra callback và URL ngoài
+### 7.3. Checking Callbacks and External URLs
 
-Một số tích hợp dùng callback, redirect hoặc webhook. Kiểm tra:
+Some integrations use callbacks, redirects, or webhooks. Check:
 
-- External callback URL được đăng ký đúng với hostname staging.
-- Reverse proxy chuyển đúng forwarded headers.
-- Cookie có Secure/SameSite phù hợp.
-- Redirect không quay về production.
-- CORS chỉ cho origin cần thiết.
-- Webhook secret staging khác production.
- 
-## 8. Quan sát sau deployment
+- External callback URLs are registered with the staging hostname.
+- Reverse proxies forward expected `X-Forwarded-*` headers.
+- Cookies carry appropriate `Secure`/`SameSite` attributes.
+- Redirects never route back to production.
+- CORS permits only required origins.
+- Staging webhook secrets differ from production.
 
-Smoke test xác nhận chức năng tại một thời điểm. Observability giúp xác nhận hệ thống tiếp tục ổn định khi traffic, ingestion và scheduled task tăng.
+## 8. Post-Deployment Observability
+
+Smoke tests validate functionality at a single point in time. Observability confirms the system remains stable as traffic, ingestion, and scheduled tasks scale.
 
 ### 8.1. Metrics
 
-Backstage hỗ trợ OpenTelemetry ở backend. Các metric ví dụ có thể theo dõi:
+Backstage supports OpenTelemetry on the backend. Example metrics to monitor:
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to Investigate |
 | --- | --- | --- |
-| catalog_entities_count | Tổng số entity trong Catalog | Giảm đột ngột sau deploy |
-| catalog.processed.entities.count | Số entity đã được xử lý | Backlog hoặc ingestion dừng |
-| catalog.processing.duration | Thời gian xử lý entity | Tăng kéo dài |
-| scaffolder.task.count | Số task Scaffolder | Đột biến task fail hoặc volume bất thường |
-| scaffolder.task.duration | Thời gian chạy task | Tăng mạnh hoặc timeout |
+| catalog_entities_count | Total entities in Catalog | Sudden drop after deploy |
+| catalog.processed.entities.count | Number of processed entities | Backlog or stalled ingestion |
+| catalog.processing.duration | Entity processing time | Sustained increase |
+| scaffolder.task.count | Count of Scaffolder tasks | Spike in failures or abnormal volume |
+| scaffolder.task.duration | Task execution time | Sharp rise or timeouts |
 
-Tên metric cụ thể có thể thay đổi theo plugin và version. Hãy kiểm tra metrics thực tế của deployment trước khi viết alert rule; không giả định mọi plugin đều phát ra toàn bộ metric trên.
+Exact metric names may vary by plugin and version. Inspect actual deployment metrics before writing alert rules; never assume every plugin emits all metrics above.
 
-Ngoài metric Backstage, theo dõi:
+Beyond Backstage metrics, monitor:
 
-- HTTP request rate, latency và error rate.
-- Node.js CPU, memory, event loop delay và process restarts.
-- PostgreSQL connections, query latency, lock và pool acquire timeout.
-- SCM/CI provider API latency, rate limit và error.
-- TechDocs publish failures và object storage error.
-- Kubernetes pod readiness, restarts và rollout status.
+- HTTP request rates, latency, and error rates.
+- Node.js CPU, memory, event loop delay, and process restarts.
+- PostgreSQL connections, query latency, locks, and pool acquire timeouts.
+- SCM/CI provider API latency, rate limits, and errors.
+- TechDocs publish failures and object storage errors.
+- Kubernetes pod readiness, restarts, and rollout status.
 
-### 8.2. Structured logs và traces
+### 8.2. Structured Logs and Traces
 
-Backend Backstage mặc định phát structured JSON logs trên stdout với các trường như service, plugin, level và message. Thu thập log theo pod, release, namespace và timestamp.
+The Backstage backend emits structured JSON logs to stdout by default with fields such as `service`, `plugin`, `level`, and `message`. Collect logs by pod, release, namespace, and timestamp.
 
-Với OpenTelemetry tracing:
+With OpenTelemetry tracing:
 
-- Gắn trace/correlation ID vào test run và task.
-- Tìm trace của request sign-in, Catalog query hoặc Scaffolder task nếu instrumentation hỗ trợ.
-- Đối chiếu span lỗi với backend plugin, database hoặc external provider.
-- Không ghi token, authorization header, secret hay nội dung form nhạy cảm vào span attribute.
+- Attach trace/correlation IDs to test runs and tasks.
+- Inspect traces for sign-in requests, Catalog queries, or Scaffolder tasks if instrumentation supports them.
+- Correlate error spans with backend plugins, databases, or external providers.
+- Never record tokens, authorization headers, secrets, or sensitive form inputs in span attributes.
 
-### 8.3. Phân biệt lỗi ứng dụng và lỗi phụ thuộc
+### 8.3. Distinguishing Application Errors from Dependency Errors
 
-| Triệu chứng | Hướng kiểm tra đầu tiên |
+| Symptom | First Place to Check |
 | --- | --- |
-| Backend không readiness | Startup logs, config, database, plugin init |
-| UI tải nhưng API 401 | Session, auth base URL, cookie, proxy |
-| API 403 | Permission policy, user/group identity, resource condition |
-| Catalog thiếu entity | Provider schedule, source URL, processing errors |
-| Scaffolder task fail | Action step logs, SCM credentials, permissions, external API |
-| TechDocs 404 | Entity docs annotation, CI generate/publish, bucket/prefix |
-| CI status stale | Webhook delivery, polling schedule, provider API/rate limit |
-| Latency tăng sau deploy | Database query, plugin init, external call, resource limits |
+| Backend fails readiness | Startup logs, config, database, plugin init |
+| UI loads but API returns 401 | Session, auth base URL, cookies, proxy |
+| API returns 403 | Permission policy, user/group identity, resource conditions |
+| Catalog missing entities | Provider schedules, source URLs, processing errors |
+| Scaffolder task fails | Action step logs, SCM credentials, permissions, external APIs |
+| TechDocs 404 | Entity docs annotations, CI generate/publish, bucket/prefix |
+| CI status stale | Webhook delivery, polling schedule, provider API/rate limits |
+| Latency rises after deploy | Database queries, plugin init, external calls, resource limits |
 
-Không tăng timeout hoặc restart liên tục trước khi xác định lớp gây lỗi. Giữ lại release digest, trace ID, task ID và timestamp để có thể tái hiện.
+Do not blindly raise timeouts or keep restarting pods before isolating the failing layer. Preserve the release digest, trace ID, task ID, and timestamps for reproduction.
 
-## 9. Release gate: điều kiện promote staging
+## 9. Release Gate: Staging Promotion Criteria
 
-Định nghĩa gate trước khi bắt đầu test. Ví dụ:
+Define gates before starting tests. Example:
 
-| Gate | Điều kiện pass |
+| Gate | Pass Condition |
 | --- | --- |
-| Artifact | Image digest khớp release record và security scan đạt policy |
-| Deployment | Rollout hoàn tất, pod ổn định, readiness/liveness đạt |
-| Database | Migration hoàn tất, không có lock/error bất thường |
-| Authentication | Test identities sign in và resolve đúng |
-| Permission | Luồng allowed và denied đều cho kết quả mong đợi |
-| Catalog | Entity fixtures tồn tại, metadata/relations đúng |
-| Scaffolder | Template sandbox hoàn tất và tạo đúng repository |
-| TechDocs | Site và assets đọc được từ storage staging |
-| CI/CD | Pipeline run hoặc webhook/polling cập nhật đúng trạng thái |
-| Observability | Không có regression vượt ngưỡng đã định nghĩa |
-| Security | Không lộ secret, không gọi nhầm production endpoint |
-| Operations | Có rollback owner, image cũ và phương án schema recovery |
+| Artifact | Image digest matches release record and security scan meets policy |
+| Deployment | Rollout completes, pods stable, readiness/liveness healthy |
+| Database | Migrations complete, no abnormal locks/errors |
+| Authentication | Test identities sign in and resolve properly |
+| Permission | Both allowed and denied flows match expectations |
+| Catalog | Fixture entities exist with accurate metadata/relations |
+| Scaffolder | Sandbox template completes and creates expected repository |
+| TechDocs | Site and assets readable from staging storage |
+| CI/CD | Pipeline run or webhook/polling updates status accurately |
+| Observability | No regressions exceeding defined thresholds |
+| Security | No leaked secrets, no unintended calls to production endpoints |
+| Operations | Rollback owner, previous image, and schema recovery plan ready |
 
-Ngưỡng latency, error rate, thời gian chờ Catalog ingestion và thời gian hoàn tất Scaffolder phải được xác định từ SLO hoặc baseline của tổ chức. Không dùng một con số chung cho mọi Backstage installation.
+Latency thresholds, error rates, Catalog ingestion wait times, and Scaffolder completion budgets must be derived from your organization's SLOs or baselines. Never apply a single universal number across all Backstage installations.
 
-### 9.1. Quy tắc dừng rollout
+### 9.1. Rules to Halt Rollout
 
-Dừng rollout và không promote nếu:
+Halt the rollout and do not promote if:
 
-- Readiness không ổn định hoặc pod restart liên tục.
-- Database migration lỗi hoặc làm mất tương thích với phiên bản trước.
-- Người dùng đăng nhập sai identity hoặc permission bị mở rộng ngoài ý muốn.
-- Template tạo resource sai project/organization hoặc dùng credential production.
-- Catalog mất entity quan trọng hoặc ingestion error tăng bất thường.
-- TechDocs/CI integration không hoạt động trong critical path.
-- Secret xuất hiện trong log, task output, repository hoặc artifact.
-- Có dấu hiệu data corruption, duplicate side effect hoặc security regression.
+- Readiness is unstable or pods restart repeatedly.
+- Database migrations fail or break compatibility with the prior version.
+- Users sign in under wrong identities or permissions widen unexpectedly.
+- Templates create resources in wrong projects/organizations or use production credentials.
+- Catalog loses critical entities or ingestion errors spike abnormally.
+- TechDocs/CI integrations fail on critical paths.
+- Secrets appear in logs, task outputs, repositories, or artifacts.
+- Signs of data corruption, duplicate side effects, or security regressions emerge.
 
-Không đánh dấu release pass chỉ vì phần lớn test xanh nếu một luồng có tác động bảo mật hoặc dữ liệu thất bại.
+Never mark a release as passing just because most tests are green if any security- or data-impacting flow fails.
 
-## 10. Rollback và khôi phục
+## 10. Rollback and Recovery
 
-### 10.1. Rollback ứng dụng
+### 10.1. Application Rollback
 
-Khi release gate thất bại:
+When the release gate fails:
 
-1. Dừng promote và thông báo release owner.
-2. Ghi lại image digest, deployment revision, task ID và lỗi quan sát được.
-3. Xác định lỗi chỉ nằm ở ứng dụng hay đã thay đổi dữ liệu/schema.
-4. Nếu schema tương thích ngược, triển khai lại image digest trước đó.
-5. Theo dõi readiness, error rate và các smoke test bị ảnh hưởng.
-6. Xác nhận các side effect của Scaffolder hoặc CI pipeline không bị lặp lại khi retry.
-7. Mở incident/change record và giữ log phục vụ phân tích.
+1. Halt promotion and notify the release owner.
+2. Record the image digest, deployment revision, task IDs, and observed errors.
+3. Determine whether the bug is application-only or already altered data/schemas.
+4. If schemas remain backward compatible, redeploy the prior image digest.
+5. Monitor readiness, error rates, and affected smoke tests.
+6. Confirm Scaffolder or CI pipeline side effects will not duplicate on retry.
+7. Open an incident/change record and retain logs for analysis.
 
-Ví dụ Kubernetes có thể undo deployment revision:
+Kubernetes example to undo a deployment revision:
 
 ```bash
 kubectl -n backstage-staging rollout history deployment/backstage
@@ -656,48 +656,48 @@ kubectl -n backstage-staging rollout undo deployment/backstage
 kubectl -n backstage-staging rollout status deployment/backstage
 ```
 
-Trong pipeline chuẩn, rollback bằng cách pin lại image digest đã biết tốt thường dễ kiểm soát hơn phụ thuộc vào revision number. Hãy dùng phương thức phù hợp với công cụ release của tổ chức.
+In standard pipelines, rolling back by re-pinning a known-good image digest is usually safer to control than relying on revision numbers. Use the method fitting your organization's release tooling.
 
-### 10.2. Database migration và rollback
+### 10.2. Database Migrations and Rollback
 
-Rollback ứng dụng không đồng nghĩa rollback database. Với migration:
+Application rollback does not equate to database rollback. For migrations:
 
-- Ưu tiên migration tương thích ngược qua ít nhất một release.
-- Không xóa cột hoặc đổi kiểu dữ liệu trước khi tất cả phiên bản ứng dụng không còn dùng schema cũ.
-- Nếu migration có destructive change, phải có backup và restore rehearsal.
-- Chỉ chạy down migration khi đã đánh giá việc mất dữ liệu và tính tương thích.
-- Nếu không thể rollback schema an toàn, giữ schema mới và phát hành hotfix tương thích.
+- Prefer migrations backward compatible across at least one release.
+- Never drop columns or alter data types until all application versions stop referencing the old schema.
+- If a migration introduces destructive changes, have backups and restore rehearsals in place.
+- Run down migrations only after evaluating data loss and compatibility.
+- If the schema cannot be rolled back safely, keep the new schema and ship a compatible hotfix.
 
-### 10.3. Side effect ngoài Backstage
+### 10.3. Side Effects Outside Backstage
 
-Một template hoặc pipeline có thể đã tạo repository, pull request, cloud resource hoặc deployment trước khi task báo lỗi. Trước khi retry hoặc rollback:
+A template or pipeline may have created repositories, pull requests, cloud resources, or deployments before a task fails. Before retrying or rolling back:
 
-- Kiểm tra task output và external resource ID.
-- Kiểm tra provider có idempotency key hoặc operation history không.
-- Xác định resource đã được tạo một phần hay hoàn tất.
-- Dùng cleanup/compensation action đã được review.
-- Không xóa tài nguyên production tự động chỉ vì task staging thất bại.
+- Check task outputs and external resource IDs.
+- Check whether the provider supports idempotency keys or operation history.
+- Determine whether resources were partially created or finalized.
+- Execute reviewed cleanup/compensation actions.
+- Never automatically delete production resources merely because a staging task failed.
 
-## 11. Promote cùng artifact lên production
+## 11. Promoting the Same Artifact to Production
 
-Sau khi staging pass:
+After staging passes:
 
-1. Đóng băng release record gồm commit SHA, image digest, scan report và test evidence.
-2. Promote đúng image digest đã chạy trên staging.
-3. Nạp production config và secrets từ secret manager production.
-4. Xác nhận production database, auth provider, callback URL và TechDocs storage đã được provision.
-5. Kiểm tra migration compatibility và backup.
-6. Triển khai canary hoặc rolling update theo deployment policy.
-7. Chạy health check và smoke test production có tính read-only hoặc side effect được kiểm soát.
-8. Quan sát metrics/logs/traces trong release observation window.
-9. Mở rộng rollout khi error rate và critical flows ổn định.
-10. Ghi nhận release outcome và liên kết với change record.
+1. Freeze the release record containing commit SHA, image digest, scan reports, and test evidence.
+2. Promote the exact image digest verified on staging.
+3. Load production config and secrets from the production secret manager.
+4. Confirm the production database, auth provider, callback URLs, and TechDocs storage are provisioned.
+5. Verify migration compatibility and backups.
+6. Roll out via canary or rolling update per deployment policy.
+7. Run health checks and read-only or tightly controlled production smoke tests.
+8. Observe metrics/logs/traces throughout the release observation window.
+9. Expand rollout once error rates and critical flows stabilize.
+10. Record the release outcome and link it to the change record.
 
-Production smoke test nên hạn chế side effect. Không tạo repository hoặc deploy resource mới chỉ để test production nếu chưa có test plan và cleanup owner rõ ràng. Có thể dùng entity fixture và pipeline run read-only/đã được phê duyệt.
+Production smoke tests should minimize side effects. Never create repositories or deploy new resources purely to test production without a clear test plan and cleanup owner. Prefer fixture entities and read-only or pre-approved pipeline runs.
 
-### 11.1. Pseudocode pipeline
+### 11.1. Pipeline Pseudocode
 
-Ví dụ provider-neutral mô tả thứ tự stage; cú pháp thực tế cần chuyển sang GitHub Actions, GitLab CI, Jenkins hoặc hệ thống đang dùng:
+Provider-neutral example illustrating stage ordering; translate actual syntax to GitHub Actions, GitLab CI, Jenkins, or your active system:
 
 ```text
 on pull_request:
@@ -727,34 +727,34 @@ on merge_to_release_branch:
   run_production_read_only_smoke
 ```
 
-Giữ approval ở đúng điểm release governance yêu cầu. Approval không thay thế bằng chứng test; người duyệt cần xem digest, test report, migration status và rollback plan.
+Place approvals at the exact points required by release governance. Approvals do not replace test evidence; approvers must inspect digests, test reports, migration statuses, and rollback plans.
 
-## 12. Bài thực hành: triển khai DEVOPS_BACKSTAGE lên staging
+## 12. Hands-On Exercise: Deploying DEVOPS_BACKSTAGE to Staging
 
-**Bối cảnh:** Nhóm Platform Engineering chuẩn bị phát hành một phiên bản Backstage có thay đổi plugin Catalog, custom Scaffolder action và CI/CD integration. Bạn cần deploy staging và xác minh luồng tạo service từ form đến repository, Catalog, TechDocs và pipeline.
+**Context:** The Platform Engineering team is preparing a Backstage release featuring Catalog plugin changes, a custom Scaffolder action, and CI/CD integration updates. You need to deploy to staging and verify the end-to-end service creation flow from form to repository, Catalog, TechDocs, and pipeline.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn commit SHA và chạy lint, typecheck, tests, config validation.
-2. Build frontend/backend và container image.
-3. Scan image, lưu SBOM nếu quy trình yêu cầu và ghi image digest.
-4. Chuẩn bị namespace, PostgreSQL, bucket TechDocs và OAuth client staging.
-5. Inject database, OAuth và SCM secrets từ secret manager.
-6. Chạy migration tương thích ngược và kiểm tra trạng thái database.
-7. Deploy đúng image digest vào staging.
-8. Chờ rollout và kiểm tra readiness/liveness.
-9. Sign in bằng developer và platform maintainer test identities.
-10. Kiểm tra permission cho một thao tác được phép và một thao tác bị từ chối.
-11. Tìm entity fixture trong Catalog, xác minh owner và relation.
-12. Chạy template tạo repository trong SCM sandbox.
-13. Xác nhận task status, repository content và Catalog ingestion.
-14. Chạy CI pipeline sandbox và xác nhận trạng thái hiển thị trong Backstage.
-15. Xác nhận TechDocs site được publish và mở từ entity page.
-16. Thu thập logs, metrics, trace IDs và test evidence.
-17. Đánh giá release gate; quyết định promote hoặc rollback.
-18. Dọn tài nguyên test theo danh sách resource ID đã ghi nhận.
+1. Select a commit SHA and run lint, typecheck, tests, and config validation.
+2. Build frontend/backend and the container image.
+3. Scan the image, store the SBOM if required by process, and record the image digest.
+4. Provision staging namespace, PostgreSQL, TechDocs bucket, and OAuth client.
+5. Inject database, OAuth, and SCM secrets from the secret manager.
+6. Run backward-compatible migrations and inspect database status.
+7. Deploy the exact image digest to staging.
+8. Wait for rollout and check readiness/liveness.
+9. Sign in with developer and platform maintainer test identities.
+10. Test permissions for one allowed action and one denied action.
+11. Locate a fixture entity in the Catalog, verifying owner and relations.
+12. Run a template creating a repository in the SCM sandbox.
+13. Confirm task status, repository contents, and Catalog ingestion.
+14. Run a sandbox CI pipeline and confirm status appears in Backstage.
+15. Confirm the TechDocs site is published and opens from the entity page.
+16. Collect logs, metrics, trace IDs, and test evidence.
+17. Evaluate release gates; decide to promote or roll back.
+18. Clean up test resources according to the recorded resource ID list.
 
-### Mẫu ghi chép release
+### Release Report Template
 
 ```markdown
 # DEVOPS_BACKSTAGE Staging Release Report
@@ -825,46 +825,46 @@ Giữ approval ở đúng điểm release governance yêu cầu. Approval không
 - Decision timestamp:
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Có thể truy xuất image digest về đúng commit và pipeline run.
-- Staging dùng database, auth client, secret và storage riêng.
-- Deployment hoàn tất và health probes hoạt động đúng.
-- Catalog entity và ingestion được xác minh.
-- Authentication identity và permission allow/deny được kiểm tra.
-- Scaffolder tạo repository sandbox và task hoàn tất.
-- CI status và TechDocs site hiển thị đúng trên entity.
-- Có logs, metrics, traces và test evidence.
-- Có release gate, rollback image và database recovery plan.
-- Promote đúng artifact đã chạy trên staging.
+- Can trace the image digest back to the exact commit and pipeline run.
+- Staging uses isolated database, auth client, secrets, and storage.
+- Deployment completes and health probes operate properly.
+- Catalog entities and ingestion are verified.
+- Authentication identities and permission allow/deny rules are tested.
+- Scaffolder creates a sandbox repository and task completes.
+- CI status and TechDocs site render accurately on the entity.
+- Logs, metrics, traces, and test evidence are captured.
+- Release gate, rollback image, and database recovery plan exist.
+- The exact artifact tested on staging is promoted.
 
-## 13. Liên hệ với các năng lực DEVOPS_BACKSTAGE
+## 13. Connection to DEVOPS_BACKSTAGE Capabilities
 
-Quy trình staging xác minh các thành phần của developer portal cùng vận hành:
+The staging workflow verifies that all developer portal components operate together:
 
-- **Software Catalog:** xác nhận entity ingestion, ownership và relations không bị regression.
-- **Software Templates:** xác nhận form, action, publish và task logs hoạt động trong sandbox.
-- **TechDocs:** xác nhận CI generate/publish và portal đọc được tài liệu.
-- **Authentication và Permission:** xác nhận user identity, group membership và policy.
-- **CI/CD integrations:** xác nhận pipeline status, webhook hoặc polling cập nhật đúng.
-- **Plugin ecosystem:** xác nhận frontend route, backend API và external dependency.
-- **Platform operations:** xác nhận database, health checks, observability, deployment và rollback.
+- **Software Catalog:** confirms entity ingestion, ownership, and relations have not regressed.
+- **Software Templates:** confirms forms, actions, publishing, and task logs work in a sandbox.
+- **TechDocs:** confirms CI generate/publish and portal reading of documentation.
+- **Authentication and Permissions:** confirms user identities, group memberships, and policies.
+- **CI/CD integrations:** confirms pipeline statuses, webhooks, or polling update accurately.
+- **Plugin ecosystem:** confirms frontend routes, backend APIs, and external dependencies.
+- **Platform operations:** confirms databases, health checks, observability, deployments, and rollbacks.
 
-Staging chỉ có giá trị khi test phản ánh đúng hành vi người dùng và quyền thực tế. Gắn mỗi kết quả với commit, image digest, identity, entity, task hoặc pipeline run sẽ giúp nhóm phát hành quyết định dựa trên bằng chứng và khôi phục có kiểm soát.
+Staging is only valuable when tests mirror realistic user behavior and permissions. Tying each outcome to commits, image digests, identities, entities, tasks, or pipeline runs enables release teams to make evidence-based decisions and recover safely.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu Backstage chính thức:
+Official Backstage documentation:
 
-- [Setting up CI](https://backstage.io/docs/getting-started/ci/): lint, typecheck, tests, deprecation checks, config validation và build.
-- [Deploying Backstage to production](https://backstage.io/docs/next/golden-path/deployment/): Docker image, PostgreSQL, authentication, deployment và monitoring.
-- [Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Backstage stateless deployment, external PostgreSQL, Kubernetes resources và rollout.
-- [Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/): readiness và liveness endpoints.
-- [Monitoring your deployment](https://backstage.io/docs/golden-path/deployment/monitoring/): OpenTelemetry, metrics, structured logs và health checks.
-- [Software Templates](https://backstage.io/docs/features/software-templates/): template execution và task lifecycle.
-- [Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): test custom action và mock context.
-- [Configuring CI/CD to generate and publish TechDocs sites](https://backstage.io/docs/features/techdocs/configuring-ci-cd/): build/publish TechDocs từ CI.
-- [TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/): local/external builder và publisher.
-- [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/): mapping external identity sang Backstage user.
-- [Authentication Troubleshooting](https://backstage.io/docs/auth/troubleshooting/): lỗi provider và sign-in resolver.
-- [The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): Catalog ingestion, processing và entity errors.
+- [Setting up CI](https://backstage.io/docs/getting-started/ci/): lint, typecheck, tests, deprecation checks, config validation, and build.
+- [Deploying Backstage to production](https://backstage.io/docs/next/golden-path/deployment/): Docker image, PostgreSQL, authentication, deployment, and monitoring.
+- [Deploying with Kubernetes](https://backstage.io/docs/deployment/k8s/): Backstage stateless deployment, external PostgreSQL, Kubernetes resources, and rollout.
+- [Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/): readiness and liveness endpoints.
+- [Monitoring your deployment](https://backstage.io/docs/golden-path/deployment/monitoring/): OpenTelemetry, metrics, structured logs, and health checks.
+- [Software Templates](https://backstage.io/docs/features/software-templates/): template execution and task lifecycle.
+- [Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): testing custom actions and mock contexts.
+- [Configuring CI/CD to generate and publish TechDocs sites](https://backstage.io/docs/features/techdocs/configuring-ci-cd/): building/publishing TechDocs from CI.
+- [TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/): local/external builders and publishers.
+- [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/): mapping external identities to Backstage users.
+- [Authentication Troubleshooting](https://backstage.io/docs/auth/troubleshooting/): provider and sign-in resolver errors.
+- [The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): Catalog ingestion, processing, and entity errors.

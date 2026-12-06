@@ -1,8 +1,8 @@
-# Kiểm soát dữ liệu trả về và thông báo lỗi để giảm rò rỉ
+# Controlling Response Payloads and Error Messages to Minimize Leaks
 
-## 1. API có thể bảo vệ endpoint nhưng vẫn làm lộ dữ liệu
+## 1. An API Can Protect Endpoints and Still Leak Data
 
-JWT hợp lệ và mã HTTP đúng chưa bảo đảm API an toàn. Nếu `GET /v1/orders/{id}` trả thông tin thanh toán, ghi chú nội bộ hoặc dữ liệu tenant khác, **response đã tự làm lộ bí mật**. Lỗi `404`/`409` chứa trạng thái order không được phép biết cũng nguy hiểm.
+A valid JWT and proper HTTP status code do not guarantee an API is safe. If `GET /v1/orders/{id}` returns payment details, internal notes, or another tenant's data, **the response itself leaks secrets**. `404`/`409` errors revealing the state of an order the caller is unauthorized to know are equally dangerous.
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -21,57 +21,57 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Response cho **customer được phép xem**, không có `riskScore`, `paymentToken`, `internalNotes` hay field tenant khác; lỗi cũng không được tiết lộ thông tin đơn bị che giấu.
+The response is for an **authorized customer**, omitting `riskScore`, `paymentToken`, `internalNotes`, or another tenant's fields; errors must likewise avoid disclosing hidden order details.
 
-Bài thuộc chương **Phân quyền và an toàn** của **INTEGRATION_API_REST**, liên hệ resource URI, HTTP status, hợp đồng REST, cache/pagination, OpenAPI và Java/Spring. Trọng tâm là **giảm rò rỉ ở response thành công lẫn lỗi**.
+This lesson belongs to the **Authorization and Security** chapter of **INTEGRATION_API_REST**, linking resource URIs, HTTP status codes, REST contracts, caching/pagination, OpenAPI, and Java/Spring. Focus is on **reducing leaks across both success and error responses**.
 
-Bạn sẽ thiết kế DTO tối thiểu, object/field authorization, Problem Details trung tính, cache/log an toàn và test cross-tenant.
+You will design minimal DTOs, object/field authorization, neutral Problem Details, safe caching/logging, and cross-tenant tests.
 
-## 2. Phân biệt ba câu hỏi bảo mật
+## 2. Separating Three Security Questions
 
-| Câu hỏi | Nơi kiểm tra | Ví dụ |
+| Question | Where enforced | Example |
 |---|---|---|
-| **Ai đang gọi?** (authentication) | Spring Security / IdP | JWT có issuer, audience, signature, expiry hợp lệ |
-| **Được truy cập resource nào?** (object-level authorization) | Policy + service/repository scoped | Customer A chỉ thấy order thuộc tenant và scope của A |
-| **Được nhìn thấy trường nào?** (field-level authorization + minimization) | Policy + DTO assembler | Customer thấy `status/total`, nhân viên fraud thấy thêm `riskScore` nếu có quyền |
+| **Who is calling?** (authentication) | Spring Security / IdP | JWT has valid issuer, audience, signature, expiry |
+| **Which resource may be accessed?** (object-level authorization) | Policy + scoped service/repository | Customer A sees only orders in A's tenant and scope |
+| **Which fields may be seen?** (field-level authorization + minimization) | Policy + DTO assembler | Customer sees `status/total`, fraud analyst also sees `riskScore` if authorized |
 
-`@PreAuthorize("isAuthenticated()")` không cho phép đọc order bất kỳ: `findById(id)` không scoped gây **BOLA/IDOR**; trả trường nội bộ của order được phép xem gây **BOPLA/excessive data exposure**.
+`@PreAuthorize("isAuthenticated()")` does not grant reading arbitrary orders: unscoped `findById(id)` causes **BOLA/IDOR**; returning internal fields of an authorized order causes **BOPLA/excessive data exposure**.
 
-### 2.1. Ma trận quyền theo resource và trường
+### 2.1. Resource and Field Permission Matrix
 
-Ví dụ một hệ bán hàng nhiều tenant:
+Example multi-tenant commerce system:
 
-| Người gọi | Order thuộc scope | `id/status/total` | `shippingAddress` | `riskScore/internalNotes` |
+| Caller | Order in scope | `id/status/total` | `shippingAddress` | `riskScore/internalNotes` |
 |---|---|---|---|---|
-| Customer A | Của A | Cho phép | Cho phép theo mục đích | Không |
-| Customer A | Của B | Không tiết lộ | Không | Không |
-| Support tenant A | Được phân công | Cho phép | Chỉ theo nghiệp vụ, audit | Không mặc định |
-| Fraud analyst tenant A | Được phân công + quyền riêng | Cho phép | Chỉ khi cần | Theo policy cụ thể |
-| Caller không xác thực | Bất kỳ | Không | Không | Không |
+| Customer A | A's own | Allowed | Allowed per purpose | No |
+| Customer A | B's | Not disclosed | No | No |
+| Tenant A Support | Assigned | Allowed | Only per task, audited | Not by default |
+| Tenant A Fraud Analyst | Assigned + specific permission | Allowed | Only when needed | Per explicit policy |
+| Unauthenticated caller | Any | No | No | No |
 
-Role `SUPPORT` không thay tenant/assignment/field policy. Quyền dựa trên **principal xác thực**, không dựa `X-Tenant-Id` hay `customerId` do client khai.
+The `SUPPORT` role does not replace tenant/assignment/field policies. Permissions rely on the **authenticated principal**, never on client-supplied `X-Tenant-Id` or `customerId`.
 
-### 2.2. Tách ranh giới công khai và nội bộ
+### 2.2. Separating Public and Internal Boundaries
 
-Dùng `CustomerOrderView`, `SupportOrderView`, `FraudOrderView` hoặc field policy rõ. **Projection cố định** tránh field DB mới tự xuất trên public API.
+Use `CustomerOrderView`, `SupportOrderView`, `FraudOrderView`, or explicit field policies. **Fixed projections** prevent newly added DB fields from appearing automatically in public APIs.
 
-Email, địa chỉ, KYC, risk flags, ID nội bộ và quan hệ khách hàng đều có thể là dữ liệu nhạy cảm, kể cả khi xuất gián tiếp qua `Link`/URL lỗi.
+Emails, addresses, KYC, risk flags, internal IDs, and customer relationships can all be sensitive data, even when leaked indirectly via `Link` headers or error URLs.
 
-## 3. Thiết kế response tối thiểu theo mục đích
+## 3. Designing Minimal Purpose-Built Responses
 
-### 3.1. Tránh trả JPA entity trực tiếp
+### 3.1. Avoid Returning JPA Entities Directly
 
 ~~~java
-// PHẢN MẪU: @Entity có thể thêm field mới không dành cho public API.
+// ANTI-PATTERN: @Entity may gain new fields not meant for public APIs.
 @GetMapping("/v1/orders/{id}")
 OrderEntity get(@PathVariable UUID id) {
     return orderRepository.findById(id).orElseThrow();
 }
 ~~~
 
-Entity có thể mang `paymentToken`, `internalNotes` và quan hệ lazy; Jackson serialize getter làm **public contract tự đổi theo entity**. `@JsonIgnore` là blacklist dễ sót; dùng DTO.
+Entities can carry `paymentToken`, `internalNotes`, and lazy relations; Jackson serializing getters causes the **public contract to shift automatically with entity changes**. `@JsonIgnore` is an error-prone blacklist; use DTOs.
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~java
 public record CustomerOrderView(
@@ -90,25 +90,25 @@ static CustomerOrderView toCustomerView(OrderEntity order) {
 }
 ~~~
 
-Mô tả rõ minor units/decimal thay vì `double`; không xuất `entity.toString()`. DTO chặn field entity mới xuất ngoài hợp đồng.
+Express amounts clearly in minor units/decimals rather than `double`; never expose `entity.toString()`. DTOs block new entity fields from leaking outside the contract.
 
-### 3.2. Đừng nhầm ẩn trong OpenAPI với bảo vệ runtime
+### 3.2. Do Not Confuse OpenAPI Hiding with Runtime Protection
 
-`@Schema(hidden=true)`/`@Hidden` chỉ ẩn **OpenAPI**, không chặn runtime. `@JsonIgnore` chỉ ảnh hưởng serialization, không ngăn đọc order user khác nếu query không scoped.
+`@Schema(hidden=true)`/`@Hidden` only hides documentation in **OpenAPI** without blocking runtime output. `@JsonIgnore` only affects serialization and does not stop reading another user's order if queries are unscoped.
 
-### 3.3. Có thể trả null hay cần bỏ field?
+### 3.3. Return Null or Omit the Field?
 
-`email=null` khác field vắng mặt: mô tả optional/nullable rõ. `"restricted":true` cũng có thể tiết lộ có dữ liệu bị ẩn.
+`email=null` differs from an absent field: specify optional/nullable behavior clearly. `"restricted":true` can also reveal that hidden data exists.
 
-Không gửi object đầy đủ rồi ẩn bằng frontend: dữ liệu đã qua mạng. **Giảm response tại server**.
+Never send the full object and hide fields in the frontend: the data has already crossed the wire. **Minimize responses on the server.**
 
-### 3.4. Quan hệ, URL và dữ liệu gián tiếp
+### 3.4. Relationships, URLs, and Indirect Data
 
-Một response có thể chỉ chứa `downloadUrl`, nhưng URL đó là **bearer credential dạng signed URL**. Đặt TTL ngắn, scope đúng object/method, không in URL vào log và bảo đảm user có quyền tại thời điểm phát hành. Nếu `items[]` chứa `supplierId` hoặc `warehouseCode` không công bố, đó cũng là rò rỉ dù field nhạy cảm không nằm ở root.
+A response might return only `downloadUrl`, yet that URL acts as a **signed-URL bearer credential**. Use short TTLs, exact object/method scoping, avoid logging URLs, and verify user access at issuance time. If `items[]` exposes an undisclosed `supplierId` or `warehouseCode`, that is still a leak even if sensitive fields are absent at the root.
 
-## 4. Authorization phải xảy ra trước khi trả dữ liệu hoặc lỗi nghiệp vụ
+## 4. Authorization Must Occur Before Returning Data or Business Errors
 
-Một cách kiểm tra nguy hiểm:
+A dangerous check order:
 
 ~~~java
 OrderEntity order = repository.findById(id).orElseThrow(NotFound::new);
@@ -120,9 +120,9 @@ if (!order.getTenantId().equals(actor.tenantId())) {
 }
 ~~~
 
-Kiểm tra trạng thái trước quyền khiến tenant khác biết order **có tồn tại và đã thanh toán**. Trước tiên phải truy vấn trong **scope xác thực**.
+Checking state before permission tells another tenant that the order **exists and is already paid**. Query within the **authenticated scope** first.
 
-### 4.1. Truy vấn theo tenant và subject
+### 4.1. Querying by Tenant and Subject
 
 ~~~sql
 SELECT id, status, total_minor_units, currency
@@ -132,7 +132,7 @@ WHERE id = :orderId
   AND customer_id = :trustedCustomerId;
 ~~~
 
-`trustedTenantId`/`trustedCustomerId` đến từ principal/policy; order ngoài scope trả **0 hàng**. Với staff, dùng predicate assignment/role và vẫn giới hạn tenant khi hệ thống đa tenant.
+`trustedTenantId`/`trustedCustomerId` come from principal/policy; out-of-scope orders return **0 rows**. For staff, use assignment/role predicates while still enforcing tenant boundaries in multi-tenant systems.
 
 ~~~java
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
@@ -161,9 +161,9 @@ public class CustomerOrderService {
 }
 ~~~
 
-`Actor`/`ResourceNotVisibleException` là kiểu ứng dụng; actor đến từ principal tin cậy. Policy phức tạp cần thành phần authorization dùng chung, áp cả **export/bulk/async**.
+`Actor`/`ResourceNotVisibleException` are application types; actor comes from a trusted principal. Complex policies need a shared authorization component applied equally across **exports/bulk/async**.
 
-### 4.2. Field-level permission được thực thi trên response
+### 4.2. Enforcing Field-Level Permissions on Responses
 
 ~~~java
 record SupportOrderView(
@@ -185,27 +185,27 @@ SupportOrderView toSupportView(OrderEntity order, Actor actor) {
 }
 ~~~
 
-Nếu **null** không đúng contract, dùng DTO khác/field omission. `maskPhone` không đồng nghĩa ẩn danh; `includeSensitive=true` không cấp quyền. Ưu tiên DB projection khi tránh được load entity nhạy cảm.
+If **null** violates the contract, use distinct DTOs/field omission. `maskPhone` is not anonymization; `includeSensitive=true` does not grant permission. Prefer DB projections whenever you can avoid loading sensitive entities entirely.
 
-### 4.3. Trạng thái thay đổi giữa kiểm tra và trả kết quả
+### 4.3. State Changing Between Check and Response
 
-Quyền/trạng thái có thể đổi sau khi đọc. **Lệnh ghi** phải xác minh policy/state/version tại điểm ghi bằng transaction/CAS; cache đọc không được tồn tại quá policy. Worker không xử lý ID trần thiếu scope.
+Permissions or states can change after a read. **Write operations** must re-verify policy/state/version at write time using transactions/CAS; read caches must never outlive policy. Workers must never process bare IDs without scope.
 
-## 5. 401, 403 hay 404: không vô tình tạo công cụ dò resource
+## 5. 401, 403, or 404: Avoid Creating a Resource Enumeration Oracle
 
-| Tình huống | HTTP status thường phù hợp | Điều không được tiết lộ |
+| Scenario | Typical HTTP status | Must not disclose |
 |---|---|---|
-| Không có credential hoặc token không hợp lệ | **401 Unauthorized**; `WWW-Authenticate` phù hợp | Token raw, rule xác minh chi tiết, user data |
-| Có credential hợp lệ nhưng thiếu quyền thao tác **trên resource caller được biết** | **403 Forbidden** | Danh sách role nội bộ, dữ liệu private |
-| Resource không tồn tại **hoặc không được phép tiết lộ sự tồn tại** | **404 Not Found** trung tính | Phân biệt “không có” với “có nhưng thuộc tenant khác” |
-| Resource caller được phép thấy, nhưng đã đóng | **409 Conflict** | Chỉ tiết lộ trạng thái trong phạm vi đã được phép |
-| ETag client gửi không còn khớp | **412 Precondition Failed** | Không phản chiếu nội dung/version nhạy cảm ngoài phạm vi quyền |
-| Gửi request quá hạn mức | **429 Too Many Requests** | Quota/tenant nội bộ không liên quan, token |
-| Lỗi hạ tầng | **500/503** | SQL, DSN, stack trace, private IP, secrets |
+| Missing credentials or invalid token | **401 Unauthorized**; proper `WWW-Authenticate` | Raw tokens, detailed validation rules, user data |
+| Valid credentials lacking permission **on a resource caller may know exists** | **403 Forbidden** | Internal role lists, private data |
+| Resource does not exist **or existence must not be disclosed** | Neutral **404 Not Found** | Difference between "does not exist" and "exists in another tenant" |
+| Resource visible to caller, but already closed | **409 Conflict** | Only disclose state within authorized scope |
+| Client-sent ETag no longer matches | **412 Precondition Failed** | Do not reflect sensitive content/versions outside permitted scope |
+| Requests exceed rate limit | **429 Too Many Requests** | Unrelated internal quotas/tenants, tokens |
+| Infrastructure error | **500/503** | SQL, DSNs, stack traces, private IPs, secrets |
 
-**Không phải mọi thiếu quyền đều là 404**: biết resource nhưng không được sửa có thể dùng 403; resource không được nhìn thấy dùng 404 trung tính theo policy.
+**Not every missing permission should be 404**: knowing a resource exists but lacking edit rights fits 403; non-visible resources use a neutral 404 per policy.
 
-### 5.1. Cùng một response cho “không tồn tại” và “ngoài scope”
+### 5.1. Identical Response for "Does Not Exist" and "Out of Scope"
 
 ~~~http
 GET /v1/orders/o-foreign HTTP/1.1
@@ -223,33 +223,33 @@ Cache-Control: no-store
 }
 ~~~
 
-Không trả `ownerId`/`status` hay thông báo tenant khác. Hai trường hợp phải có `type/code`, header và kích thước tương đồng; timing tuyệt đối không bảo đảm, cần rate limiting/detection.
+Never return `ownerId`/`status` or another tenant's message. Both cases must share identical `type/code`, headers, and comparable sizes; exact timing parity cannot be guaranteed, so add rate limiting/detection.
 
-### 5.2. Đừng trả lỗi domain trước khi xác minh visibility
+### 5.2. Never Return Domain Errors Before Checking Visibility
 
-Nếu ID của tenant A trả `409 ORDER_ALREADY_PAID` nhưng ID giả trả `404 RESOURCE_NOT_FOUND`, caller B có thể dò order A. Cần **kiểm tra visibility trước**, chỉ sau đó mới xét conflict 409.
+If tenant A's ID returns `409 ORDER_ALREADY_PAID` while a fake ID returns `404 RESOURCE_NOT_FOUND`, caller B can enumerate A's orders. **Check visibility first**, and evaluate 409 conflicts only afterward.
 
-### 5.3. Không mặc định HTTP status đủ chống enumeration
+### 5.3. Do Not Assume HTTP Status Alone Stops Enumeration
 
-Enumeration có thể dựa vào latency, kích thước, ETag, redirect hay `Retry-After`. Kết hợp ID khó đoán, scoped query, rate limiting, audit và response nhất quán. **UUID không thay authorization**.
+Enumeration can exploit latency, response size, ETags, redirects, or `Retry-After`. Combine unpredictable IDs, scoped queries, rate limiting, auditing, and consistent responses. **UUIDs do not replace authorization.**
 
-## 6. Problem Details: thông báo đủ sửa lỗi, không đủ dò hệ thống
+## 6. Problem Details: Informative Enough to Fix Errors, Not Enough to Probe the System
 
-RFC 9457 định nghĩa định dạng **Problem Details** với media type `application/problem+json`. Các trường chuẩn là `type`, `title`, `status`, `detail`, `instance`; ứng dụng có thể bổ sung extension như `code`, `invalidParams`. **HTTP status line vẫn là trạng thái giao thức**, không được thay bằng trường `status` trong JSON.
+RFC 9457 defines **Problem Details** with media type `application/problem+json`. Standard members are `type`, `title`, `status`, `detail`, `instance`; applications may add extensions like `code` or `invalidParams`. **The HTTP status line remains the protocol status**, never replaced by JSON's `status` field.
 
-### 6.1. Thiết kế public error taxonomy
+### 6.1. Designing a Public Error Taxonomy
 
-| Loại lỗi | Response công khai | Thông tin chỉ ghi ở log/audit nội bộ |
+| Error class | Public response | Internal log/audit only |
 |---|---|---|
-| Input sai kiểu/cú pháp | `400`, `INVALID_REQUEST` hoặc field code an toàn | Stack trace, raw malformed payload nếu được phép lưu |
-| Vi phạm Bean Validation | `400`/`422` theo contract, tên **field public**, constraint an toàn | Nguồn rule, internal DTO class |
-| Không có/không thấy resource | `404`, `RESOURCE_NOT_FOUND` | Phân biệt missing vs outside tenant, actor/policy decision |
-| Thiếu quyền thao tác đã được phép biết | `403`, `FORBIDDEN` | Policy ID, quyền nội bộ thiếu, sự kiện audit |
-| State conflict được phép thấy | `409`, code domain ổn định | Internal workflow, entity version chi tiết |
-| SQL constraint/DB outage | `409` **chỉ nếu** là business conflict được xác định; ngược lại 5xx phù hợp | SQL, table/constraint, host, stack trace |
-| Downstream timeout/circuit open | `502/503/504` theo nơi phát sinh/lớp proxy và contract | URI private, token đối tác, circuit trạng thái |
+| Input wrong type/syntax | `400`, `INVALID_REQUEST`, or safe field code | Stack trace, raw malformed payload if retention permitted |
+| Bean Validation failure | `400`/`422` per contract, **public field names**, safe constraint | Rule source, internal DTO class |
+| Missing/invisible resource | `404`, `RESOURCE_NOT_FOUND` | Missing vs. cross-tenant distinction, actor/policy decision |
+| Missing permission on known resource | `403`, `FORBIDDEN` | Policy ID, missing internal privilege, audit event |
+| Visible state conflict | `409`, stable domain code | Internal workflow, detailed entity version |
+| SQL constraint/DB outage | `409` **only if** a defined business conflict; otherwise appropriate 5xx | SQL, table/constraint, host, stack trace |
+| Downstream timeout/circuit open | `502/503/504` per origin/proxy layer and contract | Private URI, partner token, circuit state |
 
-Ví dụ body lỗi 500 tối thiểu:
+Minimal 500 error body example:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -266,22 +266,22 @@ X-Request-Id: req-71f
 }
 ~~~
 
-Không trả `SQLException: duplicate key on orders(tenant_id, customer_email)`, `java.lang.NullPointerException at PaymentService.java:213`, host/port DB, stack trace hoặc full HTTP headers. `requestId` có thể giúp hỗ trợ tra log, nhưng nên do **server phát và giới hạn ký tự**; không coi `X-Request-Id` client gửi là danh tính đáng tin.
+Never return `SQLException: duplicate key on orders(tenant_id, customer_email)`, `java.lang.NullPointerException at PaymentService.java:213`, DB host/port, stack traces, or full HTTP headers. `requestId` helps support trace logs, but should be **server-generated and character-bounded**; never treat client-sent `X-Request-Id` as trusted identity.
 
-### 6.2. Validation lỗi có thể chứa dữ liệu nhạy cảm
+### 6.2. Validation Errors Can Contain Sensitive Data
 
-Sai:
+Wrong:
 
 ~~~json
 {
-  "detail": "Giá trị 4111-1111-1111-1111 của creditCard không hợp lệ",
+  "detail": "Value 4111-1111-1111-1111 for creditCard is invalid",
   "rejectedValue": "4111-1111-1111-1111",
   "constraint": "com.example.internal.PaymentRule",
   "trace": "..."
 }
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~json
 {
@@ -295,15 +295,15 @@ Tốt hơn:
 }
 ~~~
 
-`invalidParams` **không phải trường bắt buộc của RFC 9457**, mà là extension do API quy định. Tên field chỉ lấy từ **public DTO schema**, không chèn `rejectedValue`, số tài khoản, token, email chưa mask hay class name. Khi client gửi field không được phép thay đổi như `isAdmin`, có thể trả lỗi input chung thay vì liệt kê field nội bộ được framework biết.
+`invalidParams` **is not a mandatory RFC 9457 field**, but an API-defined extension. Take field names solely from the **public DTO schema**; never echo `rejectedValue`, account numbers, tokens, unmasked emails, or class names. When a client sends an unmodifiable field like `isAdmin`, return a generic input error instead of listing internal framework-known fields.
 
-### 6.3. Không nuốt lỗi để “an toàn” bằng cách trả thành công
+### 6.3. Do Not Swallow Errors to "Play It Safe" by Returning Success
 
-Che stack trace không có nghĩa chuyển mọi exception thành `200 {"success":false}` hoặc `404`. Khi DB hỏng, phải giữ 5xx và báo cho giám sát; khi caller không có quyền, phải giữ 401/403/404 theo policy. Trả 200 cho lỗi phá semantics, làm cache/retry/monitoring sai. **Chi tiết để debug thuộc log kiểm soát quyền**, không thuộc response công khai.
+Hiding stack traces does not mean converting every exception into `200 {"success":false}` or `404`. When the DB fails, preserve 5xx and alert monitoring; when callers lack permission, preserve 401/403/404 per policy. Returning 200 on failures breaks HTTP semantics, caching, retries, and monitoring. **Debugging details belong in access-controlled logs**, not public responses.
 
-## 7. Spring Boot: một pipeline từ principal đến response an toàn
+## 7. Spring Boot: A Pipeline from Principal to Safe Response
 
-### 7.1. Controller chỉ nhận identity đã xác thực
+### 7.1. Controller Accepts Only Verified Identity
 
 ~~~java
 @RestController
@@ -331,9 +331,9 @@ class CustomerOrdersController {
 }
 ~~~
 
-Ví dụ dùng Java 17+, Spring Boot 3/Spring Security, `CustomerOrderService`, `ActorFactory` và DTO đã nêu. `ActorFactory` không phải API Spring có sẵn: nó cần kiểm tra mapping giữa principal, tenant và customer từ nguồn đáng tin; **không tự gán tenant theo path ID**. JWT cần được Resource Server xác minh chữ ký, issuer, audience, expiry và scope. Nếu dùng session/cookie, principal phải đến từ security context tương đương và cần CSRF protection cho lệnh ghi.
+Example uses Java 17+, Spring Boot 3/Spring Security, `CustomerOrderService`, `ActorFactory`, and the DTOs shown earlier. `ActorFactory` is not a built-in Spring API: it must verify mappings between principal, tenant, and customer from a trusted source; **never infer tenant from a path ID**. JWTs must have signature, issuer, audience, expiry, and scopes verified by the Resource Server. If using sessions/cookies, obtain principals from an equivalent security context and enforce CSRF protection on writes.
 
-### 7.2. Cấu hình HTTP authorization ở cổng vào
+### 7.2. HTTP Authorization Configuration at Entry
 
 ~~~java
 @Configuration
@@ -353,9 +353,9 @@ class OrderSecurityConfig {
 }
 ~~~
 
-Lớp này bảo vệ **route/method** và yêu cầu scope, nhưng **không biết `o-42` thuộc ai**. Policy theo resource vẫn bắt buộc ở service; nếu chỉ kiểm scope `orders.read` rồi truy vấn bằng ID không scoped, user cùng scope có thể xem đơn của nhau. Với endpoint POST/PATCH/DELETE cần policy riêng và kiểm tra ngay tại điểm ghi.
+This layer guards **routes/methods** and requires scope, **without knowing who owns `o-42`**. Resource-level policy in the service remains mandatory; checking only `orders.read` and querying by unscoped ID lets users with the same scope read each other's orders. POST/PATCH/DELETE endpoints need dedicated policies and write-time checks.
 
-### 7.3. @RestControllerAdvice cho lỗi đã qua service
+### 7.3. @RestControllerAdvice for Service-Layer Exceptions
 
 ~~~java
 @RestControllerAdvice
@@ -386,17 +386,17 @@ class ApiErrorAdvice {
 }
 ~~~
 
-Không trả `ex.getMessage()` nguyên văn: service exception có thể chứa tên tenant, SQL, trạng thái hoặc giá trị người dùng. `ResourceNotVisibleException` nên thống nhất cả **không có bản ghi** và **ngoài visibility scope**. Chỉ phát `OrderStateConflictException` sau khi đã xác nhận caller có quyền biết order và trạng thái.
+Never return `ex.getMessage()` verbatim: service exceptions may contain tenant names, SQL, states, or user input. `ResourceNotVisibleException` should unify both **missing records** and **out-of-visibility-scope** cases. Raise `OrderStateConflictException` only after confirming the caller is allowed to know the order and its state.
 
-**Quan trọng:** lỗi 401/403 do `SecurityFilterChain` phát sinh có thể được xử lý **trước MVC**, nên `@RestControllerAdvice` không bảo đảm format chung. Nếu sản phẩm yêu cầu Problem Details cho auth error, cấu hình `AuthenticationEntryPoint` và `AccessDeniedHandler` riêng để ghi response an toàn. Với bearer token, giữ `WWW-Authenticate` đúng giao thức; không phản chiếu token hoặc chi tiết chữ ký/JWT validation.
+**Important:** 401/403 errors from `SecurityFilterChain` may be handled **before MVC**, so `@RestControllerAdvice` does not guarantee uniform formatting. If Problem Details are required for auth errors, configure custom `AuthenticationEntryPoint` and `AccessDeniedHandler` beans to write safe responses. For bearer tokens, preserve protocol-compliant `WWW-Authenticate`; never echo tokens or signature/JWT validation details.
 
-### 7.4. Lỗi không mong đợi và quy tắc “fail closed”
+### 7.4. Unexpected Errors and the "Fail Closed" Rule
 
-Lỗi policy service, lookup principal hoặc tenant mapping không nên khiến API bỏ qua filter rồi trả dữ liệu “để người dùng tiếp tục”. Nếu không xác định được quyền, **từ chối cấp dữ liệu** và ghi audit phù hợp. Nhưng không bắt mọi `RuntimeException` rồi trả `403`/`404`: điều đó che lỗi hệ thống và làm sai vận hành. Dùng handler cho lỗi biết trước; lỗi chưa biết để pipeline trả 5xx công khai tối thiểu, có correlation ID và monitoring.
+Failures in a policy service, principal lookup, or tenant mapping must never cause the API to skip checks and return data "to keep things working." When permissions cannot be verified, **deny data access** and emit appropriate audits. Yet do not catch every `RuntimeException` and turn it into `403`/`404`: that hides system outages and skews operations. Handle known errors explicitly; let unknown failures emit minimal public 5xx responses with correlation IDs and monitoring.
 
-## 8. Cache, collection và metadata cũng có thể tiết lộ dữ liệu
+## 8. Caches, Collections, and Metadata Can Also Leak Data
 
-### 8.1. Response cá nhân không được cache dùng chung ngoài ý muốn
+### 8.1. Private Responses Must Not Be Shared-Cached Accidentally
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -409,85 +409,85 @@ Content-Type: application/json
 {"id":"o-42","status":"PAID"}
 ~~~
 
-Với dữ liệu nhạy cảm, `Cache-Control: no-store` là lựa chọn đơn giản; `private` chỉ nói response dành cho cache riêng, còn `no-store` yêu cầu không lưu. **Không mặc định rằng mọi endpoint có Authorization đều được cache public/CDN an toàn**. Nếu có caching theo hợp đồng, phải đưa identity/tenant và các biến thể `Vary` thích hợp vào cache key, kiểm soát TTL/invalidation và kiểm thử khi user đổi quyền.
+For sensitive data, `Cache-Control: no-store` is the simplest choice; `private` only marks responses for private caches, whereas `no-store` forbids storing. **Never assume every endpoint with `Authorization` is safe from public/CDN caching.** When contracts allow caching, include identity/tenant and appropriate `Vary` dimensions in cache keys, manage TTL/invalidation, and test permission changes.
 
-`ETag`/`304` có thể lộ resource ngoài scope. **Kiểm visibility trước khi đánh giá precondition**; ETag của representation customer có thể khác support vì field khác nhau.
+`ETag`/`304` can leak out-of-scope resources. **Check visibility before evaluating preconditions**; a customer representation's ETag may differ from support's because fields differ.
 
-### 8.2. Phân trang phải lọc trước khi đếm
+### 8.2. Pagination Must Filter Before Counting
 
 ~~~text
-SAI:
-SELECT COUNT(*) FROM orders;       -- đếm mọi tenant
-SELECT ... WHERE tenant_id = A;    -- trả danh sách tenant A
+WRONG:
+SELECT COUNT(*) FROM orders;       -- counts all tenants
+SELECT ... WHERE tenant_id = A;    -- returns tenant A list
 
-ĐÚNG:
+RIGHT:
 SELECT COUNT(*) FROM orders WHERE tenant_id = A AND visibility_policy(...);
 SELECT ... FROM orders WHERE tenant_id = A AND visibility_policy(...);
 ~~~
 
-`totalElements` toàn hệ thống có thể tiết lộ quy mô tenant khác. **Filter/sort/count/cursor/links/aggregate phải cùng scope**; cursor opaque gắn tenant/filter/sort được xác minh khi dùng.
+A system-wide `totalElements` reveals another tenant's scale. **Filters, sorts, counts, cursors, links, and aggregates must share the same scope**; opaque cursors bind tenant/filter/sort and are verified on use.
 
-**Lọc tại query**, không lấy tất cả rồi `stream().filter(...)` khiến phân trang/đếm sai. Có thể dùng cursor + `hasNext` thay total count nếu contract không công bố tổng.
+**Filter in the query**, rather than fetching everything and calling `stream().filter(...)` which breaks pagination/counts. Consider cursor + `hasNext` instead of total counts if the contract does not publish totals.
 
-### 8.3. Kênh phụ: HEAD, Link, search suggestion và error list
+### 8.3. Side Channels: HEAD, Link, Search Suggestions, and Error Lists
 
-Một endpoint `HEAD` không có body nhưng có thể lộ `Content-Length`, `ETag`, `Last-Modified`. Header `Link` có thể lộ URI của resource khác; search autocomplete có thể tiết lộ email/ID; validation “đã có email này” có thể giúp dò tài khoản. Cùng visibility policy cần áp trên **GET, HEAD, export, search, hypermedia, download và event stream**; không chỉ trên một controller GET JSON.
+A `HEAD` endpoint has no body yet can leak `Content-Length`, `ETag`, and `Last-Modified`. `Link` headers can disclose URIs of other resources; search autocomplete can leak emails/IDs; validation errors saying "email already exists" enable account enumeration. Enforce the same visibility policy across **GET, HEAD, exports, search, hypermedia, downloads, and event streams**—not just a single JSON GET controller.
 
-## 9. Log, audit, tác vụ nền và downstream
+## 9. Logs, Audits, Background Tasks, and Downstreams
 
-Không chuyển dữ liệu cấm trả client thành log tự do. Audit “denied by tenant policy” phải nằm trong kho hạn chế; không log `internalNotes`, JWT, raw body hay SQL nhạy cảm.
+Do not dump data forbidden in client responses into unrestricted logs. Audits like "denied by tenant policy" belong in restricted stores; never log `internalNotes`, JWTs, raw bodies, or sensitive SQL.
 
 ~~~text
 Public response:
   404 RESOURCE_NOT_FOUND, requestId=req-a31
 
-Security audit (quyền truy cập hạn chế):
+Security audit (restricted access):
   actorId=..., tenantId=..., operation=orders.read,
   decision=DENY, policyId=..., requestId=req-a31
 
-Không ghi:
+Never log:
   Authorization token; full JWT claims; private order data;
-  SQL query với PII; request body thô; secret/signed URL
+  SQL query with PII; raw request body; secrets/signed URLs
 ~~~
 
-Ứng dụng cần **allowlist** log field, giới hạn retention, kiểm soát quyền xem audit và tránh metric label có ID cá nhân/cardinality vô hạn. Khi nhận lỗi từ đối tác, **không trả nguyên downstream body**: nó có thể chứa service hostname, stack trace, credentials hoặc user data ngoài phạm vi. Chuyển thành lỗi public trung tính (ví dụ 502/503 tùy contract), giữ mã/trace nội bộ ở hệ quan sát được bảo vệ.
+Applications need **allowlisted** log fields, retention caps, access controls on audit reads, and metric labels free of per-record IDs/unbounded cardinality. When receiving partner errors, **never forward raw downstream bodies**: they may contain service hostnames, stack traces, credentials, or out-of-scope user data. Translate to neutral public errors (e.g., 502/503 per contract), keeping internal codes/traces in protected observability.
 
-### 9.1. Export và asynchronous job phải giữ identity context
+### 9.1. Exports and Asynchronous Jobs Must Preserve Identity Context
 
-Nguy cơ thường gặp: API `POST /v1/exports` kiểm tra quyền tạo export, sau đó background worker dùng `SELECT * FROM orders` bằng service account và lưu file chứa dữ liệu mọi tenant. Quy trình an toàn cần ghi **job owner, tenant scope, policy constraints**, thực thi scoped query ở worker và **kiểm tra lại quyền lúc tải kết quả**.
+Common risk: `POST /v1/exports` checks export creation permission, after which a background worker runs `SELECT * FROM orders` under a service account and writes all tenants' data into a file. Safe workflows record **job owner, tenant scope, and policy constraints**, execute scoped queries in the worker, and **re-check permissions when downloading results**.
 
 ~~~text
 POST /v1/exports            -> 202 + Location: /v1/exports/e-7
-GET  /v1/exports/e-7        -> metadata chỉ của owner/tenant
-GET  /v1/exports/e-7/file   -> kiểm quyền lại, phát URL ngắn hạn nếu cần
+GET  /v1/exports/e-7        -> metadata visible only to owner/tenant
+GET  /v1/exports/e-7/file   -> re-check permissions, issue short-lived URL if needed
 ~~~
 
-Không nhét raw JWT vào message broker/job payload để “mang quyền đi khắp nơi”. Dùng identity/scope đã xác minh với cơ chế delegation/credential nội bộ được thiết kế rõ ràng; hạn chế privilege của worker, TTL file, audit download và khả năng revoke khi quyền user thay đổi.
+Never stuff raw JWTs into message brokers/job payloads to "carry permissions everywhere." Use verified identity/scope with cleanly designed internal delegation/credentials; restrict worker privileges, set file TTLs, audit downloads, and support revocation if user rights change.
 
-## 10. Kiểm thử: phát hiện rò rỉ trong cả success lẫn error response
+## 10. Testing: Catching Leaks in Both Success and Error Responses
 
-### 10.1. Ma trận HTTP/security contract
+### 10.1. HTTP/Security Contract Matrix
 
-| Ca | Request / trạng thái | Assertion |
+| Case | Request / state | Assertion |
 |---|---|---|
-| D01 | Customer A GET đơn A | **200**, chỉ field public, không `riskScore/internalNotes` |
-| D02 | Customer A GET đơn B | **404** trung tính, không có ID/status/tenant B |
-| D03 | GET ID không tồn tại | Cùng **status/body/type/code/headers công khai** như D02 |
-| D04 | GET thiếu bearer | **401**, challenge phù hợp; không phản chiếu token |
-| D05 | Token hợp lệ nhưng thiếu `orders.read` | **403**, không có dữ liệu order |
-| D06 | Customer A GET order A đã đóng | **200** với view cho phép; lệnh sửa có thể **409** |
-| D07 | Customer B sửa order A đã đóng | **404** trung tính, **không 409** tiết lộ trạng thái |
-| D08 | `GET /v1/orders` có filter/page | Chỉ order A, count/cursor/links cùng scope |
-| D09 | `HEAD`/`If-None-Match` của order B | Không lộ ETag/Last-Modified/size của B |
-| D10 | Binding/validation lỗi chứa card/token | Problem Details không chứa rejected value/stack trace |
-| D11 | DB/downstream exception có SQL/host | 5xx public trung tính, chi tiết chỉ ở audit nội bộ |
-| D12 | Export/file link do A tạo, B tải | **404/403** theo policy, không phát signed URL |
-| D13 | Quyền A bị thu hồi sau khi cache/export tạo | Không còn trả representation/file trái policy |
-| D14 | Response entity có field nội bộ mới | DTO/snapshot contract test phát hiện, không tự xuất field |
+| D01 | Customer A GETs order A | **200**, public fields only, no `riskScore/internalNotes` |
+| D02 | Customer A GETs order B | Neutral **404**, no B ID/status/tenant |
+| D03 | GET non-existent ID | Same public **status/body/type/code/headers** as D02 |
+| D04 | GET without bearer token | **401**, proper challenge; never echoes token |
+| D05 | Valid token lacking `orders.read` | **403**, no order data |
+| D06 | Customer A GETs closed order A | **200** with allowed view; edit attempt may be **409** |
+| D07 | Customer B edits closed order A | Neutral **404**, **never 409** disclosing state |
+| D08 | `GET /v1/orders` with filter/page | Only A's orders, count/cursor/links share scope |
+| D09 | `HEAD`/`If-None-Match` on order B | Leaks no ETag/Last-Modified/size of B |
+| D10 | Binding/validation error containing card/token | Problem Details omits rejected value/stack trace |
+| D11 | DB/downstream exception with SQL/host | Neutral public 5xx, details only in internal audit |
+| D12 | Export/file link created by A, downloaded by B | **404/403** per policy, no signed URL issued |
+| D13 | A's access revoked after cache/export created | Unauthorized representation/file no longer served |
+| D14 | Entity gains a new internal field | DTO/snapshot contract test catches it, never exposed automatically |
 
-### 10.2. MockMvc kiểm tra public DTO và quyền
+### 10.2. MockMvc Testing Public DTOs and Permissions
 
-Ví dụ với **Spring Boot 3.5.x, Spring Security Test, JUnit 5, Mockito**; `Actor`/`ActorFactory` là thành phần ứng dụng:
+Example with **Spring Boot 3.5.x, Spring Security Test, JUnit 5, Mockito**; `Actor`/`ActorFactory` are application types:
 
 ~~~java
 @WebMvcTest(CustomerOrdersController.class)
@@ -496,13 +496,13 @@ class SafeOrderHttpTest {
     @Autowired MockMvc mvc;
     @MockitoBean CustomerOrderService service;
     @MockitoBean ActorFactory actors;
-    @MockitoBean JwtDecoder jwtDecoder; // đáp ứng cấu hình resource server
+    @MockitoBean JwtDecoder jwtDecoder; // satisfies resource server config
 
     @Test
     void successfulResponseExposesOnlyPublicFields() throws Exception {
         UUID id = UUID.fromString(
             "a4912fc2-9a1f-46b5-9c82-25c44dbc0771");
-        Actor actor = testActorForTenantA(); // fixture ứng dụng
+        Actor actor = testActorForTenantA(); // application fixture
         when(actors.fromVerifiedJwt(any(Jwt.class))).thenReturn(actor);
         when(service.getVisible(actor, id)).thenReturn(
             new CustomerOrderView(id, "PAID", 125000, "VND"));
@@ -528,17 +528,17 @@ class SafeOrderHttpTest {
 }
 ~~~
 
-Cần import MockMvc, JUnit, Mockito, Spring Security Test và hamcrest theo project. `testActorForTenantA()` là fixture giả định; test phải có dữ liệu actor hợp lệ. `mockJwt()`/`jwt()` trong MockMvc là **test authentication post-processor**, không kiểm tra chữ ký JWT thực; tích hợp Resource Server cần test thêm issuer/audience/expiry trên security pipeline thật.
+Requires MockMvc, JUnit, Mockito, Spring Security Test, and Hamcrest imports per project. `testActorForTenantA()` is an assumed fixture; tests must supply valid actor data. `mockJwt()`/`jwt()` in MockMvc is a **test authentication post-processor** and does not verify real JWT signatures; Resource Server integrations must also test issuer/audience/expiry across the real security pipeline.
 
-**Đừng chỉ mock service trả 404** rồi kết luận đã chặn BOLA. Dùng integration test service/repository với fixture gồm **hai tenant**, truy vấn bằng actor A và ID order B, xác minh không lấy được entity B, không tạo side effect, không xuất log chứa dữ liệu B. Với những operation ghi, chạy concurrency test trên DB để kiểm tra quyền/version tại điểm ghi.
+**Do not just mock the service to throw 404** and conclude BOLA is fixed. Write service/repository integration tests with fixtures across **two tenants**, querying with actor A and order B's ID, verifying B's entity is not retrieved, no side effects occur, and no logs leak B's data. For write operations, run DB concurrency tests to verify authorization/versions at write time.
 
-### 10.3. Test riêng “không có” và “không nhìn thấy”
+### 10.3. Explicitly Testing "Non-Existent" vs. "Not Visible"
 
-Tạo hai request với cùng principal: một ID không có thật, một ID thuộc tenant khác. Assert cùng **404 `type/title/code`**, body không chứa owner hoặc trạng thái bí mật. Test cả `HEAD`, conditional GET và collection; phân tích khác biệt latency trong test tải phù hợp, nhưng không viết assertion nanosecond tuyệt đối vốn rất dễ flaky. Bổ sung rate-limit/audit cho hành vi dò ID hàng loạt.
+Send two requests with the same principal: one non-existent ID, one ID in another tenant. Assert identical **404 `type/title/code`**, with bodies containing no owner or secret state. Also test `HEAD`, conditional GET, and collections; analyze latency differences in appropriate load tests rather than writing brittle nanosecond assertions. Add rate limiting/auditing for bulk ID probing.
 
-## 11. Bài tập: tìm và sửa ba đường rò rỉ
+## 11. Exercise: Finding and Fixing Three Leak Paths
 
-Một ứng dụng Spring có handler:
+A Spring application has this handler:
 
 ~~~java
 @GetMapping("/v1/orders/{id}")
@@ -554,23 +554,23 @@ OrderEntity get(@PathVariable UUID id, Authentication auth) {
 }
 ~~~
 
-**Yêu cầu:** (1) chỉ ra các điểm rò rỉ, (2) sửa kiến trúc bằng Java/Spring, (3) đề xuất response khi customer B gọi order A, (4) nêu ít nhất ba test để tránh tái phát.
+**Requirements:** (1) identify the leak points, (2) fix the architecture in Java/Spring, (3) propose the response when customer B requests customer A's order, (4) list at least three regression tests.
 
-**Đáp án tham khảo:** query `findById` không scoped, kiểm tra `PAID` trước authorization, thông báo lỗi phản chiếu email/owner và trả trực tiếp `OrderEntity` đều nguy hiểm. Lấy actor/tenant từ principal tin cậy, truy vấn bằng `id + tenant + customer`, trả `CustomerOrderView` cố định; nếu không thấy trong scope thì trả **404 trung tính** bất kể order thật tồn tại hay không. Chỉ xử lý `409` khi caller có quyền biết/trạng thái hợp lệ để công bố. Test 200 không có `internalNotes/paymentToken`; 404 cho ID khác tenant có cùng payload như ID không tồn tại; kiểm tra collection count và không xuất dữ liệu A sang B; thêm test thiếu scope/401, validation lỗi không chứa rejected value.
+**Reference answer:** unscoped `findById`, checking `PAID` before authorization, error messages echoing email/owner, and returning `OrderEntity` directly are all dangerous. Obtain actor/tenant from a trusted principal, query by `id + tenant + customer`, return a fixed `CustomerOrderView`; if not found in scope, return a **neutral 404** regardless of whether the order actually exists. Only raise `409` when the caller is authorized to know the order/state. Test 200 omitting `internalNotes/paymentToken`; 404 for cross-tenant ID matching non-existent ID payloads; verify collection counts and no A→B data export; add tests for missing scope/401 and validation errors omitting rejected values.
 
-## 12. Checklist vận hành và nguồn tham khảo
+## 12. Operational Checklist and References
 
-- [ ] Chỉ trả **DTO/projection công khai**; không serialize entity hay để field mới tự xuất hiện.
-- [ ] Kiểm **object authorization** theo tenant/owner/assignment và **field authorization** khi cần.
-- [ ] Truy vấn có scope, kể cả list/count/sort/cursor/export/async/download và search suggestion.
-- [ ] Không kiểm state/conflict trước visibility rồi tiết lộ order của người khác.
-- [ ] 401/403/404/409/412 có ý nghĩa và chính sách tiết lộ thống nhất; 404 trung tính khi cần.
-- [ ] `ProblemDetail` giữ public `type/code`, không chứa SQL, stack trace, rejected value, secrets hoặc nội dung đối tác.
-- [ ] Auth filter có entry point/denied handler phù hợp; `@RestControllerAdvice` không che hết lỗi security.
-- [ ] Cache/CDN/ETag/304/HEAD không vượt scope hoặc thời hạn quyền; dữ liệu nhạy cảm áp `no-store`.
-- [ ] Log và audit được tách quyền; metric/trace không chứa token/PII; có rate limiting và phát hiện enumeration.
-- [ ] Test MockMvc và integration test DB có fixture nhiều tenant, lỗi domain, DTO và metadata.
+- [ ] Return only **public DTOs/projections**; never serialize entities or let new fields auto-expose.
+- [ ] Enforce **object authorization** by tenant/owner/assignment and **field authorization** where required.
+- [ ] Scope queries everywhere, including lists/counts/sorts/cursors/exports/async/downloads and search suggestions.
+- [ ] Never check state/conflict before visibility and disclose another user's order.
+- [ ] 401/403/404/409/412 carry clear semantics and a consistent disclosure policy; neutral 404 when needed.
+- [ ] `ProblemDetail` retains public `type/code`, omitting SQL, stack traces, rejected values, secrets, or partner content.
+- [ ] Auth filters have proper entry points/denied handlers; `@RestControllerAdvice` does not cover all security errors.
+- [ ] Caches/CDNs/ETag/304/HEAD never exceed scope or permission lifetime; apply `no-store` to sensitive data.
+- [ ] Logs and audits have separated access; metrics/traces omit tokens/PII; rate limiting and enumeration detection exist.
+- [ ] MockMvc and DB integration tests include multi-tenant fixtures, domain errors, DTOs, and metadata.
 
-**Tham khảo:** [OWASP API Security Top 10 — BOLA/BOPLA](https://owasp.org/API-Security/), [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [Spring Security Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html).
+**References:** [OWASP API Security Top 10 — BOLA/BOPLA](https://owasp.org/API-Security/), [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [Spring Security Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html).
 
-**Kết luận:** API bảo mật không chỉ xác nhận **ai được gọi endpoint**, mà còn kiểm soát **resource nào được nhìn thấy, field nào được xuất và lỗi nào được phép biết**. Thiết kế DTO tối thiểu, query scoped, Problem Details trung tính, cache đúng quyền và test cross-tenant giúp giảm rò rỉ dữ liệu ngay cả khi HTTP status và authentication đều có vẻ hợp lệ.
+**Conclusion:** A secure API verifies not only **who may call an endpoint**, but also **which resources are visible, which fields may be output, and which errors may be disclosed**. Minimal DTOs, scoped queries, neutral Problem Details, permission-aware caching, and cross-tenant testing reduce data leaks even when HTTP status codes and authentication appear valid.

@@ -1,123 +1,123 @@
-# Broker phục hồi chậm, journal không thu hồi hoặc paging tăng kéo dài
+# Slow Broker Recovery, Unreclaimed Journal Space, or Sustained Paging Growth
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Phân tích sự cố lưu trữ và phục hồi của Apache ActiveMQ Artemis và ActiveMQ Classic. Bài tập trung vào ba biểu hiện thường đi cùng nhau: broker khởi động/recovery lâu, dung lượng journal không giảm sau khi consumer đã xử lý message, và dữ liệu paging/store tiếp tục tăng. Mục tiêu là xác định dữ liệu nào còn được broker tham chiếu, vì sao producer tạo backlog nhanh hơn consumer giải phóng, và cách khôi phục an toàn mà không làm mất message.
+> **Chapter:** Troubleshooting  
+> **Scope:** Storage and recovery troubleshooting for Apache ActiveMQ Artemis and ActiveMQ Classic. This guide addresses three symptoms that frequently appear together: slow broker startup/recovery, journal disk usage failing to shrink after consumers process messages, and continuously growing paging/store directories. The goal is identifying what data the broker still references, why producers outpace consumers, and how to recover safely without losing messages.
 
-## 1. Nhận diện đúng triệu chứng trước khi thay cấu hình
+## 1. Identify the Exact Symptom Before Changing Configuration
 
-Ba biểu hiện sau có thể có chung nguyên nhân là backlog hoặc I/O chậm, nhưng chúng không đồng nghĩa:
+The three symptoms below can share root causes like backlog or slow I/O, yet they are not synonymous:
 
-| Triệu chứng | Dấu hiệu quan sát | Câu hỏi đầu tiên |
+| Symptom | Observed signs | First question |
 |---|---|---|
-| **Recovery chậm** | Broker mất nhiều phút/giờ để mở transport và nhận kết nối sau restart | Thời gian nằm ở journal replay, index rebuild, load destination, filesystem hay JVM? |
-| **Journal không thu hồi** | File journal vẫn chiếm dung lượng dù enqueue/dequeue có vẻ cân bằng | Có message/reference/transaction nào vẫn còn sống hoặc file chưa đủ điều kiện reclaim không? |
-| **Paging/store tăng kéo dài** | Paging directory, KahaDB store hoặc temp store tăng liên tục | Producer rate có vượt consumer rate, consumer có bị block, hay broker không ghi/đọc disk đủ nhanh? |
+| **Slow recovery** | Broker takes minutes or hours to open transports and accept connections after restart | Is the time spent in journal replay, index rebuild, loading destinations, filesystem, or JVM? |
+| **Unreclaimed journal** | Journal files keep occupying space even though enqueue/dequeue look balanced | Are live messages/references/transactions still held, or are files not yet eligible for reclamation? |
+| **Sustained paging/store growth** | Paging directory, KahaDB store, or temp store grows continuously | Does producer rate exceed consumer rate, are consumers blocked, or is disk I/O too slow? |
 
-Đừng kết luận broker bị rò rỉ disk chỉ vì thư mục journal vẫn còn nhiều file. Journal là log append-only có record sống và record đã hết hiệu lực; broker có thể giữ file để tái sử dụng. Ngược lại, queue depth thấp không chứng minh storage đã rỗng: durable topic subscription, scheduled delivery, message đang in-flight, DLQ, prepared transaction hoặc large message vẫn có thể giữ dữ liệu.
+Do not assume a disk leak merely because the journal directory holds many files. A journal is an append-only log holding both live and obsolete records; the broker may retain files for reuse. Conversely, low queue depth does not prove storage is empty: durable topic subscriptions, scheduled deliveries, in-flight messages, DLQs, prepared transactions, or large messages can still retain data.
 
-Trước khi can thiệp, ghi lại:
+Before intervening, capture:
 
-- Broker product/version, node/role hiện tại, thời điểm restart và thời gian từng giai đoạn startup trong log.
-- Filesystem, mount, dung lượng trống, inode, latency/IOPS, tốc độ đọc ghi và dung lượng từng thư mục storage.
-- Producer/consumer rate, queue/address depth, in-flight/delivering, scheduled, DLQ, durable subscription và transaction đang mở.
-- Thay đổi gần nhất: deploy producer/consumer, TTL, retry, selector, persistence adapter, disk, JVM, broker configuration hoặc HA failover.
+- Broker product/version, current node/role, restart timestamp, and startup phase timings from logs.
+- Filesystem, mount points, free space, inodes, I/O latency/IOPS, read/write throughput, and per-directory sizes.
+- Producer/consumer rates, queue/address depth, in-flight/delivering, scheduled, DLQs, durable subscriptions, and open transactions.
+- Recent changes: producer/consumer deploys, TTL, retries, selectors, persistence adapters, disks, JVM, broker config, or HA failovers.
 
-## 2. Phân biệt các vùng lưu trữ
+## 2. Distinguish Storage Areas
 
 ### 2.1. ActiveMQ Artemis
 
-Với instance mặc định, các vùng dữ liệu thường nằm dưới `$ARTEMIS_INSTANCE/data`; đường dẫn có thể được thay bằng cấu hình instance:
+On a default instance, data directories live under `$ARTEMIS_INSTANCE/data`; paths can be customized per instance configuration:
 
-| Thư mục | Vai trò | Vì sao còn dữ liệu? |
+| Directory | Role | Why does data remain? |
 |---|---|---|
-| `data/journal` | Journal lưu binding/message/ack/transaction records | Message persistent chưa được acknowledge, transaction chưa hoàn tất, hoặc file còn record sống |
-| `data/paging` | Page files của address khi vượt ngưỡng paging | Producer tiếp tục gửi nhanh hơn consumer xử lý; message chưa được consume/ack/expire |
-| `data/large-messages` | Payload lớn được lưu tách khỏi journal | Message lớn hoặc reference của nó còn tồn tại |
-| `data/bindings` | Binding, queue/address metadata | Destination/subscription vẫn tồn tại |
+| `data/journal` | Journal storing binding/message/ack/transaction records | Unacknowledged persistent messages, open transactions, or files still holding live records |
+| `data/paging` | Address page files created above paging threshold | Producers outpacing consumers; messages not yet consumed/acked/expired |
+| `data/large-messages` | Large payloads stored outside the journal | Large messages or references still exist |
+| `data/bindings` | Binding, queue/address metadata | Destinations/subscriptions still exist |
 
-Journal và paging giải quyết hai việc khác nhau. Journal ghi nhận trạng thái bền vững của message và thao tác broker. Paging chuyển message của address sang page files khi address đạt ngưỡng cấu hình. Xóa bớt page files không tự làm journal compact; compact journal cũng không làm mất backlog đang được page.
+The journal and paging serve two distinct purposes. The journal records durable state of messages and broker operations. Paging spills an address's messages into page files when the address reaches its configured threshold. Deleting page files will not compact the journal; compacting the journal will not drop paged backlog.
 
-### 2.2. ActiveMQ Classic với KahaDB
+### 2.2. ActiveMQ Classic with KahaDB
 
-Classic thường dùng KahaDB persistence adapter. Trong thư mục KahaDB:
+Classic commonly uses the KahaDB persistence adapter. Inside the KahaDB directory:
 
-- `db-*.log` là các journal log segment; một segment có thể chứa record còn sống và record đã obsolete.
-- `db.data` là index để tìm record trong journal; nó không phải bản sao đầy đủ của mọi message.
-- `db.redo` và các file phụ trợ phục vụ ghi/recovery tùy phiên bản/cấu hình.
-- Nếu bật `archiveDataLogs`, segment đã đủ điều kiện cleanup có thể được chuyển vào archive directory; dung lượng archive tăng là hành vi được cấu hình, không nhất thiết là cleanup failure.
+- `db-*.log` are journal log segments; a single segment can hold both live and obsolete records.
+- `db.data` is the index locating records in the journal; it is not a full duplicate of every message.
+- `db.redo` and auxiliary files support writes/recovery depending on version/configuration.
+- If `archiveDataLogs` is enabled, segments eligible for cleanup move to the archive directory; growing archive size reflects configured behavior, not necessarily a cleanup failure.
 
-Classic không dùng `data/paging` theo cơ chế Artemis. Áp lực dung lượng ở Classic thường thể hiện qua KahaDB `StorePercentUsage`, `TempPercentUsage`, cursor của queue/topic, memory usage và producer flow control. Không dùng runbook Artemis paging để xóa file KahaDB.
+Classic does not use Artemis-style `data/paging`. Space pressure in Classic shows up via KahaDB `StorePercentUsage`, `TempPercentUsage`, queue/topic cursors, memory usage, and producer flow control. Never apply an Artemis paging runbook to delete KahaDB files.
 
-## 3. Chẩn đoán Artemis: recovery và journal compaction
+## 3. Diagnose Artemis: Recovery and Journal Compaction
 
-### 3.1. Xác định broker đã recovery xong hay đang kẹt ở một giai đoạn
+### 3.1. Determine whether recovery finished or stalled in a specific phase
 
-Đọc log từ thời điểm process khởi động, tìm các mốc theo thứ tự:
+Read logs from process startup and trace milestones in order:
 
-1. Load cấu hình, security realm, acceptor/connector và storage directories.
-2. Mở journal, đọc/replay record và khôi phục transaction/message references.
-3. Load bindings, address, queue và durable subscription.
-4. Khôi phục paging/large message state.
-5. Start acceptor và báo broker sẵn sàng.
+1. Load config, security realm, acceptors/connectors, and storage directories.
+2. Open journal, read/replay records, and restore transaction/message references.
+3. Load bindings, addresses, queues, and durable subscriptions.
+4. Restore paging/large-message state.
+5. Start acceptors and report broker ready.
 
-Tên log message thay đổi theo phiên bản; dùng timestamp và khoảng cách giữa các mốc, không phụ thuộc một chuỗi log cố định. Nếu thời gian chủ yếu nằm trước khi acceptor start, kiểm tra journal recovery, filesystem latency và số file/record. Nếu broker đã mở port nhưng ứng dụng vẫn không consume, kiểm tra queue/address state, consumer registration, security và paging pressure.
+Log messages vary by version; use timestamps and elapsed intervals between milestones rather than relying on one fixed log string. If most time elapses before acceptors start, investigate journal recovery, filesystem latency, and file/record counts. If ports are open yet apps cannot consume, inspect queue/address states, consumer registrations, security, and paging pressure.
 
-Thu thập song song:
+Collect in parallel:
 
 ```bash
-# Linux: filesystem capacity và inode
+# Linux: filesystem capacity and inodes
 df -h
 df -i
 
-# Dung lượng từng vùng dữ liệu; chạy trên đúng instance path
+# Size per data directory; run against the exact instance path
 du -sh "$ARTEMIS_INSTANCE/data/journal"
 du -sh "$ARTEMIS_INSTANCE/data/paging"
 du -sh "$ARTEMIS_INSTANCE/data/large-messages"
 du -sh "$ARTEMIS_INSTANCE/data/bindings"
 
-# Latency/queue depth của thiết bị block (nếu sysstat có sẵn)
+# Block device latency/queue depth (if sysstat is available)
 iostat -xz 1
 ```
 
-Đo nhiều mẫu trong thời gian đủ dài; một lần `du` không cho biết tốc độ tăng. Kiểm tra cả filesystem chứa journal và filesystem chứa paging/large messages vì chúng có thể nằm trên mount khác nhau. `df -i` phát hiện hết inode dù dung lượng byte còn trống.
+Take multiple samples over a sufficient period; a single `du` does not show growth rate. Check both the journal filesystem and paging/large-messages filesystems, as they may reside on separate mounts. `df -i` catches inode exhaustion even when free bytes remain.
 
-Nếu broker process đang sống nhưng phản hồi chậm, thu thập JVM thread dump và GC log trước khi restart:
+If the broker process is alive yet sluggish, collect JVM thread dumps and GC info before restarting:
 
 ```bash
 jcmd <broker-pid> Thread.print
 jcmd <broker-pid> GC.heap_info
 ```
 
-Tìm thread bị block ở file I/O, lock contention, transaction/session dài, GC pause hoặc management call chờ. Không kết luận disk chậm chỉ từ CPU thấp; cần đối chiếu `await`, `util`, queue depth thiết bị và latency filesystem.
+Look for threads blocked on file I/O, lock contention, long transactions/sessions, GC pauses, or stalled management calls. Never conclude disks are slow solely from low CPU; inspect `await`, `util`, device queue depth, and filesystem latency.
 
-### 3.2. Vì sao journal chưa thu hồi?
+### 3.2. Why hasn't the journal reclaimed space?
 
-Journal file chỉ đủ điều kiện tái sử dụng/cleanup khi các record trong file không còn được trạng thái broker tham chiếu. Các nguyên nhân phổ biến:
+Journal files become eligible for reuse/cleanup only when none of their records are still referenced by broker state. Common reasons:
 
-- Message persistent vẫn ready, scheduled hoặc đang delivering/in-flight; consumer chưa ACK/commit.
-- Message đã vào DLQ nhưng chưa được xử lý/purge theo retention đã phê duyệt. DLQ vẫn là message đang được lưu.
-- Durable subscription của topic còn backlog dù subscriber hiện tại không hoạt động.
-- Transaction đang mở hoặc prepared transaction chưa commit/rollback; broker phải giữ record để đảm bảo recovery.
-- Large message còn reference từ message/queue; file trong `large-messages` không được giải phóng chỉ vì queue nguồn đã giảm.
-- Ack/transaction records chưa làm cho toàn bộ journal file trở thành obsolete; file có thể còn một số record sống dù đa số record đã hết hiệu lực.
+- Persistent messages remain ready, scheduled, or delivering/in-flight; consumers have not ACKed/committed.
+- Messages moved to the DLQ without being processed/purged per approved retention. DLQ entries are still persisted messages.
+- Topic durable subscriptions hold backlog even when the subscriber is currently offline.
+- Open or prepared transactions have neither committed nor rolled back; the broker must retain records for recovery.
+- Large messages still hold references from messages/queues; files in `large-messages` are not freed merely because the main queue shrunk.
+- Ack/transaction records have not rendered an entire journal file obsolete; a file may retain a few live records even if most records are obsolete.
 
-Kiểm tra từng lớp:
+Inspect each layer:
 
 1. QueueControl: `MessageCount`, `DeliveringCount`, `ScheduledCount`, `ConsumerCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`.
-2. AddressControl: address size, số page, số byte/page và message count theo khả năng của version.
-3. Transaction: transaction đang active/prepared, thời gian mở và owner/client.
-4. DLQ/expiry queues: oldest message age, source address/queue metadata và tốc độ tăng.
-5. Durable subscriptions: subscription queue depth, consumer online/offline và selector.
+2. AddressControl: address size, page count, page bytes, and message counts as supported by version.
+3. Transactions: active/prepared transactions, duration open, and owner/client.
+4. DLQ/expiry queues: oldest message age, original address/queue metadata, and growth rate.
+5. Durable subscriptions: subscription queue depth, online/offline status, and selectors.
 
-Không dùng một chỉ số `MessageCount` đơn lẻ để kết luận toàn bộ storage đã giải phóng. Ví dụ, queue ready count bằng 0 nhưng `DeliveringCount` còn cao hoặc transaction chưa commit thì dữ liệu vẫn có thể cần cho recovery.
+Never use `MessageCount` alone to assume all storage is free. For instance, if ready count is 0 while `DeliveringCount` stays high or a transaction remains uncommitted, data must still remain for recovery.
 
-### 3.3. Compaction không phải lệnh xóa journal ngay lập tức
+### 3.3. Compaction is not an instant journal delete command
 
-Artemis quản lý journal file theo cơ chế append, đánh dấu record obsolete và compact khi điều kiện phù hợp. Các tham số liên quan trong khối `<core>` của `broker.xml` gồm:
+Artemis manages journal files via append, obsolete-record marking, and compaction when conditions are met. Relevant parameters under `<core>` in `broker.xml` include:
 
 ```xml
 <core>
-    <!-- Các thuộc tính journal cần được benchmark theo workload -->
+    <!-- Journal properties should be benchmarked per workload -->
     <journal-file-size>10M</journal-file-size>
     <journal-min-files>2</journal-min-files>
     <journal-compact-min-files>10</journal-compact-min-files>
@@ -125,18 +125,18 @@ Artemis quản lý journal file theo cơ chế append, đánh dấu record obsol
 </core>
 ```
 
-Đây là ví dụ minh họa các thuộc tính; không thay các giá trị production trước khi đo journal write rate, file count, compaction I/O và thời gian recovery. Ý nghĩa vận hành:
+These illustrate the properties; never alter production values without measuring journal write rate, file count, compaction I/O, and recovery duration. Operational meanings:
 
-- `journal-file-size`: kích thước journal file; đổi kích thước có thể làm thay đổi số file và thời gian scan/recovery.
-- `journal-min-files`: số file tối thiểu broker giữ lại để tái sử dụng; vì vậy journal không nhất thiết co về 0 byte sau khi drain.
-- `journal-compact-min-files`: ngưỡng số file liên quan tới lúc xem xét compaction.
-- `journal-compact-percentage`: ngưỡng tỷ lệ record live/obsolete dùng trong quyết định compaction.
+- `journal-file-size`: journal file size; changing it alters file counts and scan/recovery duration.
+- `journal-min-files`: minimum number of files the broker keeps for reuse; therefore, the journal will not shrink to 0 bytes after draining.
+- `journal-compact-min-files`: file-count threshold involved in triggering compaction checks.
+- `journal-compact-percentage`: live/obsolete ratio threshold governing compaction decisions.
 
-Compaction tiêu thụ disk I/O và có thể cạnh tranh với traffic đang chạy. Nếu record còn sống do backlog, durable subscription hoặc transaction, tăng tần suất compact không giải quyết nguyên nhân. Không chỉnh ngưỡng thấp chỉ để ép disk usage giảm; có thể làm compaction chạy thường xuyên, tăng latency và khiến recovery/throughput tệ hơn.
+Compaction consumes disk I/O and competes with live traffic. When records stay live due to backlog, durable subscriptions, or open transactions, compacting more aggressively does not fix the cause. Do not lower thresholds just to force disk usage down; doing so can run compaction constantly, raise latency, and worsen recovery/throughput.
 
-### 3.4. Đo paging theo address, không chỉ nhìn tổng thư mục
+### 3.4. Measure paging per address, not just directory totals
 
-Một address Artemis có thể cấu hình như sau:
+An Artemis address may be configured as:
 
 ```xml
 <address-settings>
@@ -148,46 +148,46 @@ Một address Artemis có thể cấu hình như sau:
 </address-settings>
 ```
 
-Đây là ví dụ ngưỡng 100 MiB và page 10 MiB để minh họa; phải chọn theo memory budget, disk budget, message size và throughput thực tế. Với `address-full-policy`:
+This illustrates a 100 MiB address threshold and 10 MiB page size; tune per actual memory budget, disk budget, message size, and throughput. For `address-full-policy`:
 
-| Policy | Hành vi khi address đạt ngưỡng | Rủi ro cần theo dõi |
+| Policy | Behavior when threshold reached | Risk to monitor |
 |---|---|---|
-| `PAGE` | Page message xuống disk và tiếp tục nhận theo khả năng disk | Paging tăng tới khi consumer bắt kịp hoặc filesystem cạn |
-| `BLOCK` | Broker back-pressure producer | Send latency/timeouts lan ngược về ứng dụng |
-| `FAIL` | Từ chối send khi address đầy | Producer phải xử lý lỗi rõ ràng |
-| `DROP` | Loại message theo policy | Có thể mất dữ liệu nghiệp vụ; chỉ dùng khi semantics cho phép |
+| `PAGE` | Pages messages to disk and keeps accepting within disk limits | Paging grows until consumers catch up or filesystem fills |
+| `BLOCK` | Broker applies backpressure to producers | Send latency/timeouts propagate upstream |
+| `FAIL` | Rejects sends when address is full | Producers must handle explicit errors |
+| `DROP` | Discards messages per policy | Business data loss; use only if semantics allow |
 
-Nếu paging tăng đều, lấy snapshot theo từng address và so sánh:
+When paging grows steadily, take per-address snapshots and compare:
 
-- Producer `MessagesAdded` delta và consumer `MessagesAcknowledged` delta trong cùng cửa sổ.
-- `MessageCount`, `DeliveringCount`, `ScheduledCount`, consumer count và oldest message age.
-- Số page/bytes theo address và dung lượng filesystem paging.
-- Consumer processing latency, downstream timeout, retry/redelivery và selector mismatch.
+- Producer `MessagesAdded` delta vs. consumer `MessagesAcknowledged` delta in the same window.
+- `MessageCount`, `DeliveringCount`, `ScheduledCount`, consumer count, and oldest message age.
+- Page count/bytes per address and paging filesystem capacity.
+- Consumer processing latency, downstream timeouts, retries/redeliveries, and selector mismatches.
 
-Nếu `MessagesAdded` cao hơn ACK lâu dài, paging tăng là hệ quả của throughput imbalance. Nếu producer rate thấp nhưng paging không giảm, kiểm tra consumer không match selector, queue không có consumer, scheduled messages, transaction, consumer stuck hoặc disk read latency.
+If `MessagesAdded` exceeds ACKs long-term, paging growth reflects a throughput imbalance. If producer rate is low yet paging does not shrink, check non-matching selectors, queues with zero consumers, scheduled messages, open transactions, stuck consumers, or slow disk reads.
 
-**Paging giảm chậm không nhất thiết là lỗi cleanup.** Broker cần đọc page, dispatch, chờ ACK/commit và cập nhật journal. Một page có thể chỉ được giải phóng khi các message/reference trong page đã được xử lý theo semantics của broker.
+**Slow paging shrinkage is not necessarily a cleanup bug.** The broker must read pages, dispatch messages, await ACKs/commits, and update the journal. A page can be freed only once messages/references in that page complete per broker semantics.
 
-## 4. Chẩn đoán ActiveMQ Classic: KahaDB cleanup và usage limits
+## 4. Diagnose ActiveMQ Classic: KahaDB Cleanup and Usage Limits
 
-### 4.1. Vì sao KahaDB giữ db-*.log?
+### 4.1. Why does KahaDB retain `db-*.log`?
 
-KahaDB ghi message/transaction records vào journal log. Index db.data trỏ tới các record cần thiết. Cleanup chỉ có thể xóa hoặc archive một log segment khi broker xác định không còn record sống nào trong segment đó cần cho queue, durable subscription hoặc transaction recovery.
+KahaDB writes message/transaction records to journal logs, while `db.data` indexes live records. Cleanup can delete or archive a log segment only when the broker determines no live record in that segment is still needed by any queue, durable subscription, or transaction recovery.
 
-Những nguyên nhân hay gặp:
+Common causes:
 
-- Persistent message còn trong queue, DLQ hoặc durable topic subscription.
-- Consumer đã nhận message nhưng chưa ACK/commit; message vẫn in-flight.
-- Transaction chưa hoàn tất hoặc broker phải giữ state để recover.
-- Expired message chưa được xử lý theo expiry policy; DLQ chứa message đã hết retry vẫn là dữ liệu persistent.
-- archiveDataLogs=true khiến segment đã cleanup được chuyển vào archive, nên tổng dung lượng thư mục cha có thể không giảm.
-- db.data index rebuild hoặc journal replay kéo dài sau shutdown không sạch, disk chậm hoặc số segment lớn.
+- Persistent messages remain in queues, DLQs, or durable topic subscriptions.
+- Consumers received messages without ACKing/committing; messages remain in-flight.
+- Open transactions or state required for recovery remain.
+- Expired messages have not been processed per expiry policy; DLQs holding retry-exhausted messages remain persistent data.
+- `archiveDataLogs=true` moves cleaned segments into an archive directory, so total parent directory usage may not drop.
+- `db.data` index rebuild or journal replay takes long after an unclean shutdown, slow disk, or excessive segments.
 
-Không xóa db-*.log bằng tay và không xóa db.data để “ép rebuild” khi chưa có backup và runbook đúng phiên bản. Một segment trông cũ theo timestamp vẫn có thể chứa record live. Index rebuild có thể kéo dài và không khắc phục nguyên nhân nếu journal còn backlog.
+Never delete `db-*.log` manually and never delete `db.data` to "force a rebuild" without verified backups and a version-specific runbook. A segment with an old timestamp can still contain live records. Rebuilding indexes can take long and fixes nothing if the journal still holds backlog.
 
-### 4.2. Kiểm tra cấu hình KahaDB
+### 4.2. Check KahaDB configuration
 
-Ví dụ fragment trong activemq.xml:
+Fragment inside `activemq.xml`:
 
 ```xml
 <persistenceAdapter>
@@ -199,28 +199,28 @@ Ví dụ fragment trong activemq.xml:
 </persistenceAdapter>
 ```
 
-Các thuộc tính:
+Attributes:
 
-- directory: nơi lưu KahaDB journal/index. Xác nhận path thực tế từ process và filesystem; không giả định nó nằm trên cùng mount với broker log.
-- journalMaxFileLength: kích thước segment tối đa. Segment lớn hơn giảm số file nhưng có thể tăng lượng dữ liệu phải scan/recover; segment nhỏ hơn tăng số file và metadata operations.
-- cleanupInterval: chu kỳ kiểm tra cleanup theo đơn vị cấu hình của phiên bản Classic đang dùng. Thay chu kỳ không thể giải phóng segment còn record live.
-- archiveDataLogs: nếu bật, segment được archive thay vì xóa. Kiểm tra archiveDirectory và chính sách retention archive nếu cấu hình này đang dùng.
+- `directory`: where KahaDB journal/index live. Verify the actual path from the process and filesystem; never assume it sits on the same mount as broker logs.
+- `journalMaxFileLength`: max segment size. Larger segments reduce file counts yet can increase data scanned during recovery; smaller segments raise file counts and metadata operations.
+- `cleanupInterval`: cleanup check interval in the units of your Classic version. Changing the interval cannot free segments still holding live records.
+- `archiveDataLogs`: when true, archives segments instead of deleting them. Inspect `archiveDirectory` and archive retention policies if enabled.
 
-Không thay journalMaxFileLength trong lúc broker đang chạy rồi kỳ vọng segment cũ được chuyển đổi ngay. Tham số này chủ yếu ảnh hưởng segment được tạo về sau; benchmark với kích thước message, write rate và recovery time đại diện.
+Do not change `journalMaxFileLength` on a running broker expecting old segments to resize immediately. This setting primarily affects newly created segments; benchmark with representative message sizes, write rates, and recovery times.
 
-### 4.3. Phân biệt Store, Temp và Memory usage
+### 4.3. Distinguish Store, Temp, and Memory usage
 
-Classic công bố usage qua BrokerView/JMX. Các chỉ số cần đọc cùng nhau:
+Classic exposes usage via BrokerView/JMX. Inspect together:
 
-| Chỉ số | Ý nghĩa | Khi tăng tới giới hạn |
+| Metric | Meaning | When approaching limit |
 |---|---|---|
-| StorePercentUsage | Persistent store usage (thường KahaDB) | Producer persistent có thể bị flow control/block hoặc send fail theo cấu hình |
-| TempPercentUsage | Temporary store dùng cho dữ liệu tạm/cursor | Có thể làm producer/dispatch bị chặn dù KahaDB persistent chưa đầy |
-| MemoryPercentUsage | Broker memory usage | Cursor có thể spill ra store/temp; producer flow control hoặc dispatch latency tăng |
-| Queue QueueSize | Message còn trong queue theo semantics MBean | Backlog tăng nếu enqueue vượt dequeue |
-| Queue InFlightCount | Message đã dispatch nhưng chưa ACK | Consumer chậm, transaction kéo dài hoặc client mất kết nối |
+| `StorePercentUsage` | Persistent store usage (typically KahaDB) | Persistent producers may hit flow control/blocking or fail sends per config |
+| `TempPercentUsage` | Temporary store for temp data/cursors | Can block producers/dispatch even while persistent KahaDB has room |
+| `MemoryPercentUsage` | Broker memory usage | Cursors may spill to store/temp; producer flow control or dispatch latency rises |
+| Queue `QueueSize` | Messages remaining in queue per MBean semantics | Backlog grows when enqueue exceeds dequeue |
+| Queue `InFlightCount` | Dispatched messages not yet ACKed | Slow consumers, long transactions, or dropped clients |
 
-Ví dụ cấu hình giới hạn toàn broker:
+Broker-wide limits example:
 
 ```xml
 <systemUsage>
@@ -238,9 +238,9 @@ Ví dụ cấu hình giới hạn toàn broker:
 </systemUsage>
 ```
 
-Các limit trên chỉ là số minh họa. Không đặt store/temp limit cao hơn dung lượng filesystem có thể cấp phát thực tế; phải chừa chỗ cho log, index, archive, journal growth, OS và hoạt động recovery. memoryUsage cũng cần chừa heap cho connection, dispatch, management và application broker internals.
+Limits above are illustrative only. Never set store/temp limits higher than actual filesystem capacity; reserve headroom for logs, indexes, archives, journal growth, OS, and recovery. `memoryUsage` must also leave heap for connections, dispatch, management, and broker internals.
 
-Để quan sát cursor theo destination, kiểm tra policy entry và cursor policy. Ví dụ:
+To inspect per-destination cursors, check policy entries and cursor policies. Example:
 
 ```xml
 <destinationPolicy>
@@ -255,100 +255,100 @@ Các limit trên chỉ là số minh họa. Không đặt store/temp limit cao h
 </destinationPolicy>
 ```
 
-cursorMemoryHighWaterMark là ngưỡng phần trăm memory trước khi cursor chuyển nhiều dữ liệu hơn sang storage theo cơ chế destination. memoryLimit ở policy entry là ngân sách memory của destination; nó không thay thế systemUsage toàn broker. Chỉ chỉnh sau khi xác định queue nào tạo backlog và cursor nào đang spill.
+`cursorMemoryHighWaterMark` sets the memory percentage threshold before cursors spill more data to storage per destination mechanics. `memoryLimit` on a policy entry sets that destination's memory budget; it does not override broker-wide `systemUsage`. Tune only after identifying which queue builds backlog and which cursor spills.
 
-### 4.4. Đọc dấu hiệu flow control
+### 4.4. Read flow control signs
 
-Khi Store/Temp/Memory usage tiến gần limit, Classic có thể làm producer chậm lại theo producer flow control. Đây là back-pressure có chủ đích để broker không ghi vượt sức chứa. Dấu hiệu:
+When Store/Temp/Memory usage nears limits, Classic can slow producers via producer flow control. This is intentional backpressure preventing the broker from writing beyond capacity. Signs:
 
-- Producer send latency tăng hoặc send block.
-- Log broker báo usage limit/producer flow control.
-- StorePercentUsage hoặc TempPercentUsage gần 100%.
-- Enqueue rate giảm đột ngột dù upstream vẫn có request.
-- Consumer dequeue không tăng đủ để giải phóng store.
+- Producer send latency spikes or sends block.
+- Broker logs report usage limit/producer flow control.
+- `StorePercentUsage` or `TempPercentUsage` near 100%.
+- Enqueue rate drops sharply despite continued upstream demand.
+- Consumer dequeue rate does not rise enough to free the store.
 
-Nếu flow control bị tắt hoặc giới hạn đặt không hợp lý, broker có thể tiến tới filesystem exhaustion. Không tắt producerFlowControl để “hết block”; trước tiên xác định consumer throughput, disk capacity và lý do cursor/store không được giải phóng.
+If flow control is disabled or misconfigured, the broker can run out of filesystem space. Never disable `producerFlowControl` to "stop blocking"; first verify consumer throughput, disk capacity, and why cursors/stores are not freeing.
 
-## 5. Runbook phân loại: backlog, journal retention hay disk I/O
+## 5. Triage Runbook: Backlog, Journal Retention, or Disk I/O
 
-### 5.1. Chụp snapshot theo cửa sổ thời gian
+### 5.1. Capture snapshots across a time window
 
-Lấy ít nhất hai snapshot cách nhau vài phút, cùng timezone và cùng broker node:
+Take at least two snapshots several minutes apart, in the same timezone and on the same broker node:
 
-| Nhóm | Snapshot cần lưu | Cách đọc |
+| Area | Snapshot fields | How to interpret |
 |---|---|---|
-| Storage | Byte/file count của journal, paging, large-message, KahaDB, temp và archive | Tính tốc độ tăng/giảm, xác định đúng mount |
-| Queue | Ready/message count, delivering/in-flight, scheduled, enqueue/dequeue/ACK delta | Phân biệt backlog chưa nhận và message đang xử lý |
-| Consumer | Consumer count, processing p95/p99, error, rollback, reconnect | Tìm consumer chậm, selector không match hoặc downstream lỗi |
-| Transaction | Active/prepared transaction, age, owner/client | Transaction dài có thể giữ record và message reference |
-| Disk | IOPS, await, utilization, free bytes, inode, filesystem errors | Phân biệt throughput imbalance với storage bottleneck |
-| JVM | Heap, GC pause, thread dump, CPU | Phân biệt broker bị GC/lock với I/O wait |
+| Storage | Byte/file counts for journal, paging, large-message, KahaDB, temp, and archive | Compute growth/shrink rate, verify exact mount |
+| Queue | Ready/message count, delivering/in-flight, scheduled, enqueue/dequeue/ACK deltas | Separate unreceived backlog from in-progress work |
+| Consumer | Consumer count, processing p95/p99, errors, rollbacks, reconnects | Spot slow consumers, selector mismatches, or downstream errors |
+| Transaction | Active/prepared transactions, age, owner/client | Long transactions pin records and message references |
+| Disk | IOPS, await, utilization, free bytes, inodes, filesystem errors | Separate throughput imbalance from storage bottlenecks |
+| JVM | Heap, GC pauses, thread dumps, CPU | Separate broker GC/locks from I/O waits |
 
-Không lấy enqueueCount - dequeueCount từ lúc broker start làm backlog nếu MBean counter có thể reset sau restart. Dùng delta trong cùng một uptime window và đối chiếu queue depth hiện tại.
+Do not use cumulative `enqueueCount - dequeueCount` since broker start as current backlog if MBean counters reset on restart. Use deltas within one uptime window reconciled against current queue depth.
 
-### 5.2. Ma trận nguyên nhân và hướng xác minh
+### 5.2. Root cause and verification matrix
 
-| Dấu hiệu | Khả năng cao | Xác minh tiếp |
+| Symptom | High-probability cause | Next check |
 |---|---|---|
-| Paging tăng, MessagesAdded > ACK liên tục | Producer nhanh hơn consumer | Đo rate theo address, scale/khôi phục consumer, kiểm tra downstream |
-| Paging đứng cao, queue có message nhưng consumer count = 0 | Consumer không kết nối hoặc không có quyền | Client logs, auth/ACL, connector, deployment |
-| Queue ready thấp nhưng delivering/in-flight cao | Consumer nhận nhưng xử lý/ACK chậm | Listener latency, transaction age, blocked downstream |
-| Queue count gần 0, journal file vẫn còn nhưng ổn định | File pool/minimum files hoặc record live rải rác | Đọc journal policy, durable subs, transaction, large-message refs |
-| Queue count thấp, journal tăng sau mỗi giờ | DLQ, scheduled, durable subscription hoặc producer khác | Liệt kê mọi address/queue/subscription, không chỉ queue chính |
-| Disk await cao, broker threads chờ I/O | Storage latency/IOPS bottleneck | Volume metrics, noisy neighbor, filesystem, storage controller |
-| Recovery lâu sau shutdown không sạch | Journal replay/index recovery | Startup log timing, số journal segment, disk read throughput |
-| Classic StorePercentUsage cao, producer block | KahaDB store không được reclaim hoặc capacity thấp | Queue/DLQ/durable refs, transactions, disk free |
-| Classic TempPercentUsage cao | Cursor/temp spill hoặc temp message accumulation | Temp directory, cursor policy, non-persistent traffic |
-| Classic archive tăng, KahaDB active logs ổn định | archiveDataLogs đang giữ segment | Archive retention và backup policy |
+| Paging grows, `MessagesAdded` > ACK continuously | Producers outpace consumers | Measure per-address rates, scale/recover consumers, check downstream |
+| Paging high, queue holds messages, consumer count = 0 | Consumers disconnected or unauthorized | Client logs, auth/ACL, connectors, deployments |
+| Ready count low yet delivering/in-flight high | Consumers receive yet process/ACK slowly | Listener latency, transaction age, blocked downstream |
+| Queue count near 0, journal files remain stable | Minimum file pool or scattered live records | Read journal policies, durable subs, transactions, large-message refs |
+| Queue count low, journal grows hourly | DLQ, scheduled, durable subscriptions, or another producer | Enumerate all addresses/queues/subscriptions, not just primary queue |
+| High disk await, broker threads in I/O wait | Storage latency/IOPS bottleneck | Volume metrics, noisy neighbors, filesystem, storage controller |
+| Slow recovery after unclean shutdown | Journal replay/index recovery | Startup log timings, journal segment count, disk read throughput |
+| Classic `StorePercentUsage` high, producers block | KahaDB store not reclaimed or low limit | Queue/DLQ/durable refs, open transactions, disk free |
+| Classic `TempPercentUsage` high | Cursor/temp spill or temp message buildup | Temp directory, cursor policy, non-persistent traffic |
+| Classic archive grows, active KahaDB logs flat | `archiveDataLogs` retaining segments | Archive retention and backup policy |
 
-### 5.3. Tìm destination giữ dữ liệu
+### 5.3. Find destinations pinning data
 
-Lập danh sách mọi destination, không chỉ destination có traffic lớn:
+Inventory all destinations, not just high-traffic ones:
 
-- Queue chính, retry queue, DLQ và expiry queue.
-- Durable topic subscription queue, kể cả subscriber đã offline.
-- Scheduled/delayed delivery.
-- Queue nội bộ cho bridge, cluster redistribution hoặc application retry.
-- Transaction đang prepared/in-doubt.
-- Large messages và paging files tương ứng.
+- Primary queues, retry queues, DLQs, and expiry queues.
+- Durable topic subscription queues, including offline subscribers.
+- Scheduled/delayed deliveries.
+- Internal queues for bridges, cluster redistribution, or application retries.
+- Prepared/in-doubt transactions.
+- Large messages and associated paging files.
 
-Một destination ít traffic nhưng giữ một message cũ trong journal segment có thể ngăn segment đó được reclaim. Đây là lý do “queue chính đã drain” không đồng nghĩa toàn bộ journal có thể cleanup.
+A low-traffic destination holding one old message inside a journal segment can prevent that entire segment from being reclaimed. That is why "the main queue drained" does not mean the entire journal can clean up.
 
-## 6. Quy trình khôi phục an toàn
+## 6. Safe Recovery Procedure
 
-### 6.1. Trước khi restart hoặc thay storage
+### 6.1. Before restarting or modifying storage
 
-1. Xác định node active/backup và cơ chế HA (replication hay shared store). Chỉ một node được phép sở hữu shared journal tại một thời điểm.
-2. Ghi nhận broker version, config hiện hành, JVM options, storage mount và dung lượng từng directory.
-3. Thu thập logs, thread dump, GC log, JMX snapshot và queue/subscription/transaction inventory.
-4. Nếu còn khả năng, giảm ingress từ producer bằng rate limit hoặc pause có kiểm soát; thông báo retry budget và timeout cho upstream.
-5. Xác nhận disk còn đủ chỗ cho recovery/compaction. Nếu filesystem sắp đầy, ưu tiên mở rộng volume hoặc giải phóng log/archive đã được retention policy cho phép.
-6. Backup theo hướng dẫn của đúng broker/version khi broker đã dừng sạch hoặc dùng cơ chế snapshot nhất quán. Không copy nóng từng file journal rồi coi đó là backup hợp lệ.
+1. Identify active/backup nodes and HA mechanism (replication vs. shared store). Only one node may own a shared journal at any time.
+2. Record broker version, active config, JVM options, storage mounts, and per-directory sizes.
+3. Capture logs, thread dumps, GC logs, JMX snapshots, and queue/subscription/transaction inventories.
+4. Where feasible, throttle producer ingress via rate limits or controlled pauses; communicate retry budgets and timeouts upstream.
+5. Verify disk has enough headroom for recovery/compaction. If the filesystem is nearly full, prioritize expanding the volume or clearing retention-expired logs/archives.
+6. Back up per your exact broker/version guide after a clean stop or via consistent snapshots. Never hot-copy individual journal files and assume you have a valid backup.
 
-### 6.2. Trong khi broker đang phục hồi
+### 6.2. While the broker is recovering
 
-- Không xóa file trong journal, paging, large-messages, bindings, kahadb hoặc temp store.
-- Không chạy hai broker cùng mở một shared-store directory.
-- Không tạo một instance mới trỏ vào data directory cũ để “thử khởi động”.
-- Không kill process liên tục khi recovery đang tiến triển; mỗi lần shutdown không sạch có thể khiến lần sau phải replay lại.
-- Theo dõi log progress, disk read, I/O wait và free space theo chu kỳ. Nếu không có tiến triển, thu thập thêm bằng chứng trước khi dừng process.
+- Never delete files in `journal`, `paging`, `large-messages`, `bindings`, `kahadb`, or temp store.
+- Never start two brokers pointing at the same shared-store directory.
+- Never point a new broker instance at an old data directory just to "test starting up."
+- Never repeatedly kill the process during active recovery; every unclean stop forces another replay on the next start.
+- Monitor log progress, disk reads, I/O wait, and free space periodically. If progress stalls, gather additional evidence before stopping the process.
 
-Nếu broker không thể khởi động do filesystem đầy, xử lý dung lượng theo thứ tự ít rủi ro: mở rộng filesystem, chuyển/xóa log ứng dụng đã hết retention, xử lý archive theo chính sách đã duyệt. Không xóa message store để lấy chỗ trống.
+If the broker cannot start due to a full filesystem, free space in lowest-risk order: expand the filesystem, move/delete retention-expired app logs, or rotate approved archives. Never delete the message store to free space.
 
-### 6.3. Sau khi broker sẵn sàng
+### 6.3. Once the broker is ready
 
-1. Xác nhận broker role/HA ổn định, acceptor/connector hoạt động và client reconnect thành công.
-2. Xác minh queue/address, durable subscription, DLQ, expiry và transaction state còn nguyên.
-3. Mở ingress theo từng bước, giữ consumer concurrency phù hợp với downstream.
-4. Quan sát producer add rate, consumer ACK rate, backlog age, paging/store usage và disk latency.
-5. Chỉ replay DLQ sau khi sửa nguyên nhân, giữ event ID logic, rate limit và kiểm tra idempotency.
-6. Theo dõi thêm ít nhất một chu kỳ tải đại diện để chắc chắn paging/store không tiếp tục tăng.
+1. Verify broker role/HA stability, active acceptors/connectors, and successful client reconnects.
+2. Confirm queues/addresses, durable subscriptions, DLQs, expiry, and transaction states remain intact.
+3. Re-enable ingress gradually while keeping consumer concurrency within downstream capacity.
+4. Monitor producer add rate, consumer ACK rate, backlog age, paging/store usage, and disk latency.
+5. Replay DLQs only after fixing root causes, preserving logical event IDs, rate limiting, and verifying idempotency.
+6. Observe at least one full representative traffic cycle to ensure paging/store usage does not resume climbing.
 
-## 7. Khôi phục throughput và ngăn paging tăng trở lại
+## 7. Restore Throughput and Prevent Paging Growth from Returning
 
-### 7.1. Tính chênh lệch producer/consumer
+### 7.1. Compute producer/consumer delta
 
-Trong một cửa sổ thời gian T:
+Over a time window $T$:
 
 \[
 \text{net backlog rate} =
@@ -356,148 +356,148 @@ Trong một cửa sổ thời gian T:
 \Delta \text{messages acknowledged}}{T}
 \]
 
-Nếu kết quả dương kéo dài, backlog tiếp tục tăng. Nếu bằng 0 nhưng paging không giảm, kiểm tra message age, scheduled/in-flight, page cleanup semantics và destination khác. Nếu âm, backlog đang drain; disk usage có thể giảm chậm vì broker vẫn cần giữ file pool và compaction diễn ra theo điều kiện.
+If persistently positive, backlog keeps growing. If zero while paging fails to shrink, inspect message age, scheduled/in-flight counts, page cleanup semantics, and secondary destinations. If negative, backlog is draining; disk usage may drop gradually because the broker maintains its file pool and compacts conditionally.
 
-Ví dụ: producer thêm 900 msg/s, consumer ACK 650 msg/s trong 20 phút. Backlog tăng xấp xỉ 250 msg/s × 1.200 giây = 300.000 message. Tăng max-size-bytes chỉ cho phép backlog chiếm nhiều memory/disk hơn; nó không sửa mất cân bằng throughput.
+Example: producers add 900 msg/s while consumers ACK 650 msg/s for 20 minutes. Backlog grows by roughly 250 msg/s × 1,200 s = 300,000 messages. Raising `max-size-bytes` merely lets backlog consume more memory/disk; it never fixes a throughput imbalance.
 
-### 7.2. Chọn hành động theo bottleneck
+### 7.2. Match remediation to the bottleneck
 
-| Bottleneck | Hành động |
+| Bottleneck | Action |
 |---|---|
-| Downstream DB/API chậm | Khôi phục dependency, connection pool và timeout; tránh tăng consumer concurrency trước khi downstream chịu được |
-| Consumer concurrency thấp | Tăng dần consumers sau khi đo CPU, DB pool, ordering và partition/queue semantics |
-| Consumer rollback/retry nhiều | Sửa lỗi payload/dependency, backoff và DLQ; tránh retry storm |
-| Selector không match | Kiểm tra property name/type/casing và subscription selector; xử lý version không hỗ trợ |
-| Disk throughput thấp | Chuyển storage sang volume có IOPS/latency phù hợp, kiểm tra filesystem và noisy neighbor |
-| Message lớn bất thường | Giảm payload, dùng object storage/reference pattern, rà soát large-message threshold |
-| Producer burst | Rate limit, batch hợp lý, smoothing và admission control |
-| Durable subscription không dùng | Xác nhận owner, drain/retention và unsubscribe theo quy trình; không xóa binding thủ công |
+| Slow downstream DB/API | Fix dependency, connection pools, and timeouts; avoid raising consumer concurrency before downstream can handle it |
+| Low consumer concurrency | Scale consumers gradually after checking CPU, DB pools, ordering, and partition/queue semantics |
+| High consumer rollbacks/retries | Fix payload/dependency bugs, apply backoff and DLQ; avoid retry storms |
+| Non-matching selectors | Inspect property names/types/casing and subscription selectors; handle unsupported versions |
+| Low disk throughput | Move storage to volumes with adequate IOPS/latency, check filesystems and noisy neighbors |
+| Unusually large messages | Shrink payloads, use claim-check/object storage references, review large-message thresholds |
+| Producer bursts | Apply rate limits, sane batching, smoothing, and admission control |
+| Unused durable subscriptions | Confirm owners, drain/retention, and unsubscribe cleanly via process; never delete bindings manually |
 
-### 7.3. Không dùng tăng giới hạn làm biện pháp chữa mặc định
+### 7.3. Never raise limits as a default fix
 
-- Tăng Artemis max-size-bytes có thể đẩy thêm message vào paging và làm cạn disk muộn hơn.
-- Đổi address-full-policy từ BLOCK sang PAGE có thể khiến producer không bị back-pressure nhưng paging tiếp tục phình.
-- Tăng Classic storeUsage/tempUsage vượt dung lượng volume chỉ dời thời điểm filesystem đầy.
-- Tắt producer flow control có thể chuyển một sự cố back-pressure thành disk exhaustion.
-- Tăng journal file size hoặc giảm compaction threshold không làm record live biến mất.
+- Raising Artemis `max-size-bytes` can delay paging or push more backlog onto disk before failing later.
+- Switching `address-full-policy` from `BLOCK` to `PAGE` removes producer backpressure while letting paging grow unchecked.
+- Raising Classic `storeUsage`/`tempUsage` beyond volume capacity only postpones filesystem exhaustion.
+- Disabling producer flow control turns a backpressure incident into disk exhaustion.
+- Increasing journal file size or lowering compaction thresholds does not eliminate live records.
 
-Chỉ thay giới hạn sau khi có capacity model: peak ingress, peak outage duration, average/p99 message size, consumer drain rate, replication/backup overhead, disk reserve và thời gian phục hồi.
+Adjust limits only from a capacity model covering peak ingress, peak outage duration, average/p99 message size, consumer drain rate, replication/backup overhead, disk reserve, and recovery time.
 
-## 8. Dashboard, cảnh báo và tiêu chí ổn định
+## 8. Dashboards, Alerts, and Stability Criteria
 
-### 8.1. Theo dõi dung lượng theo vùng và tốc độ tăng
+### 8.1. Track storage usage by area and growth rate
 
-Dashboard nên có các panel riêng cho:
+Dashboards should separate panels for:
 
-- Artemis: journal bytes/file count, paging bytes/pages theo address, large-message bytes, binding count, disk free/inode.
-- Classic: KahaDB active log bytes/count, archive bytes, StorePercentUsage, TempPercentUsage, MemoryPercentUsage.
-- Queue/address: ready count, delivering/in-flight, scheduled, enqueue/add, dequeue/ACK, oldest message age và consumer count.
-- Runtime: startup/recovery duration, JVM heap/GC pause, disk read/write latency, IOPS và filesystem errors.
+- Artemis: journal bytes/file count, per-address paging bytes/pages, large-message bytes, binding counts, disk free/inodes.
+- Classic: KahaDB active log bytes/counts, archive bytes, `StorePercentUsage`, `TempPercentUsage`, `MemoryPercentUsage`.
+- Queue/address: ready count, delivering/in-flight, scheduled, enqueue/add, dequeue/ACK, oldest message age, and consumer count.
+- Runtime: startup/recovery duration, JVM heap/GC pauses, disk read/write latency, IOPS, and filesystem errors.
 
-Không cộng metric của cả primary và backup thành một con số nếu cả hai cùng expose management metrics. Gắn node/role, xác định active owner và tính rate trên đúng broker đang phục vụ traffic.
+Never sum metrics from both primary and backup if both expose management data. Tag node/role, identify the active owner, and compute rates solely on the broker serving live traffic.
 
-Tên metric Prometheus phụ thuộc exporter/plugin và phiên bản broker. Chuẩn hóa mapping trong dashboard, ví dụ:
+Prometheus metric names depend on exporters/plugins and broker versions. Standardize dashboard mappings, e.g.:
 
-| Metric logic | Nguồn | Mục đích |
+| Logical metric | Source | Purpose |
 |---|---|---|
-| broker_storage_bytes (area=journal) | Filesystem/exporter | Journal growth |
-| broker_storage_bytes (area=paging) | Filesystem + address management | Paging growth |
-| broker_address_messages_added_total | Address/queue management | Producer rate |
-| broker_queue_messages_acknowledged_total | Queue management | Consumer completion rate |
-| broker_queue_delivering | Queue management | In-flight backlog |
-| broker_address_pages | Artemis AddressControl | Số page đang dùng |
-| broker_store_percent_usage | Classic BrokerView/JMX | Persistent store pressure |
-| broker_temp_percent_usage | Classic BrokerView/JMX | Temporary store pressure |
+| `broker_storage_bytes` (`area=journal`) | Filesystem/exporter | Journal growth |
+| `broker_storage_bytes` (`area=paging`) | Filesystem + address management | Paging growth |
+| `broker_address_messages_added_total` | Address/queue management | Producer rate |
+| `broker_queue_messages_acknowledged_total` | Queue management | Consumer completion rate |
+| `broker_queue_delivering` | Queue management | In-flight backlog |
+| `broker_address_pages` | Artemis AddressControl | Active page count |
+| `broker_store_percent_usage` | Classic BrokerView/JMX | Persistent store pressure |
+| `broker_temp_percent_usage` | Classic BrokerView/JMX | Temporary store pressure |
 
-Các tên trên là **schema metric nội bộ minh họa**, không phải cam kết tên metric mặc định của Artemis/Classic exporter. Ánh xạ từ JMX/management API phải được xác minh theo broker version đang triển khai.
+These names are an **illustrative internal metric schema**, not guaranteed default names from Artemis/Classic exporters. Map exact JMX/management attributes for your deployed broker version.
 
-### 8.2. Alert theo tốc độ và thời gian kéo dài
+### 8.2. Alert on growth rate and sustained duration
 
-Đặt alert theo xu hướng thay vì chỉ theo một ngưỡng snapshot:
+Trigger alerts on trends rather than single-point snapshots:
 
-| Alert | Điều kiện gợi ý | Mức độ |
+| Alert | Suggested condition | Severity |
 |---|---|---|
-| Disk reserve thấp | Filesystem free < 20% trong 10 phút; critical < 10% | Warning/Critical |
-| Inode gần cạn | Inode free < 15% | Warning |
-| Paging tăng liên tục | Paging bytes tăng 10–15 phút và ACK rate thấp hơn add rate | Warning |
-| Backlog age vượt SLA | Oldest message age vượt deadline của event type | Critical theo nghiệp vụ |
-| Classic store/temp pressure | Store hoặc Temp usage > 85% warning, > 95% critical | Warning/Critical |
-| Recovery bất thường | Startup-to-ready vượt baseline nhiều lần liên tiếp | Warning |
-| Consumer mất khả năng drain | Consumer count = 0 hoặc ACK rate = 0 trong khi backlog > 0 | Critical |
-| Transaction kéo dài | Active/prepared transaction vượt ngưỡng tuổi vận hành | Warning/Critical |
+| Low disk reserve | Filesystem free < 20% for 10 min; critical < 10% | Warning/Critical |
+| Inode exhaustion | Inodes free < 15% | Warning |
+| Sustained paging growth | Paging bytes rise for 10–15 min while ACK rate trails add rate | Warning |
+| Backlog age exceeds SLA | Oldest message age breaches event type deadline | Business-critical |
+| Classic store/temp pressure | Store or Temp usage > 85% warning, > 95% critical | Warning/Critical |
+| Abnormal recovery | Startup-to-ready exceeds baseline repeatedly | Warning |
+| Consumer unable to drain | Consumer count = 0 or ACK rate = 0 while backlog > 0 | Critical |
+| Long-lived transactions | Active/prepared transaction age exceeds operational threshold | Warning/Critical |
 
-Các ngưỡng 20/10/85/95% là điểm bắt đầu để hiệu chỉnh, không phải giá trị áp dụng cho mọi volume. Alert phải có thời gian duy trì và lưu lượng tối thiểu để tránh cảnh báo do burst ngắn. Khi alert paging tăng, gửi kèm address, producer/ACK rate, oldest age và filesystem còn trống để người trực có thể chọn hành động.
+The 20/10/85/95% thresholds are starting points for tuning, not universal values for every volume. Include sustained duration and minimum traffic thresholds to avoid paging on short bursts. On sustained paging alerts, attach address, producer/ACK rates, oldest age, and free disk so responders know what action to take.
 
-### 8.3. Runbook theo mức độ disk pressure
+### 8.3. Runbook by disk-pressure severity
 
-**Warning (còn nhiều disk reserve):**
+**Warning (healthy disk reserve remains):**
 
-1. Xác định address/queue hoặc KahaDB destination tạo tăng trưởng.
-2. Kiểm tra producer/ACK rate, consumer health và downstream latency.
-3. Giảm burst, khôi phục consumer hoặc xử lý selector mismatch.
-4. Theo dõi paging/store slope sau thay đổi.
+1. Identify which address/queue or KahaDB destination drives growth.
+2. Inspect producer/ACK rates, consumer health, and downstream latency.
+3. Smooth bursts, restore consumers, or fix selector mismatches.
+4. Watch the paging/store slope after adjustments.
 
-**Critical (disk reserve thấp hoặc I/O bắt đầu lỗi):**
+**Critical (low disk reserve or I/O errors beginning):**
 
-1. Thực hiện incident response và thông báo owner của producer/consumer.
-2. Giới hạn/pause ingress có kiểm soát; ưu tiên giữ broker còn khả năng ghi journal và ACK.
-3. Mở rộng volume hoặc thêm capacity đã được phê duyệt.
-4. Chỉ dọn log/archive không thuộc message store và đã hết retention.
-5. Nếu cần restart, xác nhận HA ownership và backup/recovery plan trước khi thao tác.
+1. Trigger incident response and notify producer/consumer owners.
+2. Apply controlled ingress throttling/pausing; prioritize keeping the broker able to write journal records and ACKs.
+3. Expand the volume or add approved capacity.
+4. Clean only non-message-store logs/archives past retention.
+5. If restart is unavoidable, verify HA ownership and backup/recovery plans before acting.
 
-Không purge DLQ hoặc queue nghiệp vụ để đạt chỉ tiêu disk nếu chưa có quyết định data owner. Purge có thể làm mất bằng chứng và dữ liệu cần replay; journal sẽ không được thu hồi an toàn chỉ vì thao tác purge thiếu kiểm soát.
+Never purge DLQs or business queues just to reclaim disk without data-owner approval. Purging destroys evidence and replayable data, and uncoordinated purges do not guarantee immediate journal reclamation.
 
-## 9. Tình huống thực tế: paging tăng sau khi triển khai consumer mới
+## 9. Real-World Scenario: Paging Grows After Deploying a New Consumer
 
-Một hệ thống Artemis nhận trung bình 700 msg/s. Sau khi deploy consumer phiên bản mới, dashboard ghi nhận:
+An Artemis system receives 700 msg/s on average. After deploying a new consumer release, dashboards report:
 
-| Chỉ số | Trước deploy | Sau deploy |
+| Metric | Before deploy | After deploy |
 |---|---:|---:|
 | Producer add rate | 700 msg/s | 700 msg/s |
 | Consumer ACK rate | 680 msg/s | 420 msg/s |
 | Consumer p99 | 180 ms | 950 ms |
-| orders.# paging | 2 GiB ổn định | Tăng 4 GiB/giờ |
-| Disk free | 42% | 31% và tiếp tục giảm |
+| `orders.#` paging | 2 GiB steady | Growing 4 GiB/hour |
+| Disk free | 42% | 31% and falling |
 
-Điều tra cho thấy consumer mới gọi thêm một API đồng bộ trong transaction xử lý message; API có p99 cao và timeout retry. Message vẫn được dispatch nhưng transaction commit chậm, DeliveringCount tăng và ACK rate giảm. Journal tăng do message/reference và transaction records còn sống; paging tăng vì producer tiếp tục thêm message.
+Investigation reveals the new consumer added a synchronous API call inside the message-processing transaction; that API has high p99 latency and timeout retries. Messages still dispatch, yet transactions commit slowly, `DeliveringCount` rises, and ACK rate drops. The journal grows due to live message/reference and transaction records; paging grows because producers keep adding messages.
 
-Thứ tự xử lý:
+Remediation sequence:
 
-1. Rate-limit producer ở mức đã thống nhất với business owner để ngăn disk tiến tới critical.
-2. Khôi phục consumer về phiên bản trước hoặc bỏ call đồng bộ khỏi critical path sau khi xác nhận semantics.
-3. Đưa side effect phụ sang event/async workflow có idempotency; giữ transaction DB/JMS ngắn và có timeout.
-4. Mở consumer dần, quan sát p99 và ACK rate; không scale vượt connection pool/downstream capacity.
-5. Khi ACK rate vượt add rate, theo dõi paging bytes giảm và backlog age về SLA.
-6. Journal vẫn giữ số file pool tối thiểu sau khi drain; xác nhận usage ổn định và không xóa file thủ công.
+1. Rate-limit producers at a level agreed with the business owner to stop disk from reaching critical.
+2. Roll back the consumer to the prior release or remove the synchronous call from the critical path after confirming semantics.
+3. Move secondary side effects to idempotent event/async workflows; keep DB/JMS transactions short with bounded timeouts.
+4. Scale consumers carefully while watching p99 and ACK rate; never exceed connection pool/downstream capacity.
+5. Once ACK rate exceeds add rate, watch paging bytes fall and backlog age return within SLA.
+6. The journal still keeps its minimum file pool after draining; confirm usage stabilizes without manual file deletion.
 
-Nếu cùng sự cố ở Classic, đọc StorePercentUsage/TempPercentUsage, QueueSize, InFlightCount, producer flow control và KahaDB log growth. Không tìm thư mục data/paging của Artemis trong Classic.
+For the same failure on Classic, monitor `StorePercentUsage`/`TempPercentUsage`, `QueueSize`, `InFlightCount`, producer flow control, and KahaDB log growth. Do not look for Artemis's `data/paging` directory in Classic.
 
-## 10. Những thao tác dễ làm sự cố nặng hơn
+## 10. Actions That Make Incidents Worse
 
-| Thao tác | Vì sao nguy hiểm | Thay thế |
+| Action | Why it is dangerous | Alternative |
 |---|---|---|
-| Xóa file journal/KahaDB khi broker dừng | Có thể xóa record còn live hoặc phá index/recovery | Backup nhất quán, xác định reference và làm theo recovery procedure đúng version |
-| Xóa toàn bộ paging directory | Mất message đang được page | Drain/ACK/expire theo policy và xác minh address state |
-| Xóa large-messages vì queue count thấp | Reference còn có thể tồn tại ở queue khác/transaction | Tìm message references và xử lý qua broker |
-| Restart liên tục khi recovery lâu | Tạo thêm shutdown không sạch và lặp journal replay | Theo dõi progress/I/O, thu thập thread dump rồi quyết định một lần |
-| Chạy active và backup cùng shared store | Corrupt/lock contention và split-brain | Xác minh ownership/fencing theo HA design |
-| Tăng store/temp limit vượt disk | Chỉ trì hoãn filesystem full | Capacity planning và khôi phục consumer throughput |
-| Tắt flow control | Producer có thể lấp đầy disk không giới hạn | Rate limit, back-pressure và admission control |
-| Purge DLQ để giải phóng journal | Mất message cần audit/replay; không bảo đảm giải phóng ngay segment | Triage, replay/retention có owner |
-| Bật archiveDataLogs mà không retention | Active KahaDB giảm nhưng archive tiếp tục phình | Theo dõi archive riêng và lifecycle backup/retention |
+| Deleting journal/KahaDB files while broker stopped | Can destroy live records or corrupt indexes/recovery | Take consistent backup, trace references, follow version-specific recovery |
+| Deleting the entire paging directory | Loses paged messages | Drain/ACK/expire per policy and verify address state |
+| Deleting `large-messages` because queue count is low | References may still exist in other queues/transactions | Trace message references and handle through broker |
+| Repeatedly restarting during slow recovery | Causes more unclean shutdowns and repeats journal replay | Watch progress/I/O, take thread dumps, then decide once |
+| Running active and backup on the same shared store | Corruption/lock contention and split-brain | Verify ownership/fencing per HA design |
+| Setting store/temp limits above disk size | Only delays filesystem exhaustion | Capacity planning and restoring consumer throughput |
+| Disabling flow control | Producers can fill disk without bound | Rate limits, backpressure, and admission control |
+| Purging DLQ to free the journal | Loses audit/replay data; does not guarantee instant segment cleanup | Triage, replay/retention with owner |
+| Enabling `archiveDataLogs` without retention | Active KahaDB shrinks while archive grows unchecked | Monitor archive separately and enforce backup/retention lifecycle |
 
-## 11. Checklist hoàn tất incident
+## 11. Incident Closure Checklist
 
-- [ ] Đã xác định đúng broker product/version và storage adapter.
-- [ ] Đã phân biệt journal, paging, large-message, bindings, KahaDB, temp và archive.
-- [ ] Đã chụp ít nhất hai snapshot để tính tốc độ tăng/giảm.
-- [ ] Đã xác định destination/subscription/transaction đang giữ message references.
-- [ ] Đã so sánh producer add rate, consumer ACK rate, in-flight và oldest message age.
-- [ ] Đã kiểm tra disk bytes, inode, IOPS, latency, filesystem errors và JVM GC/thread state.
-- [ ] Đã xác nhận HA active owner; không có hai broker cùng dùng shared journal.
-- [ ] Đã khôi phục consumer/downstream hoặc giảm ingress để backlog bắt đầu drain.
-- [ ] Đã xác minh paging/store slope ổn định hoặc giảm và disk reserve đủ an toàn.
-- [ ] Đã xác minh queue, DLQ, durable subscription, transaction và large-message state còn đúng.
-- [ ] Đã ghi lại thay đổi cấu hình, backup, audit và kế hoạch retention/replay.
+- [ ] Exact broker product/version and storage adapter identified.
+- [ ] Journal, paging, large-messages, bindings, KahaDB, temp, and archives clearly distinguished.
+- [ ] At least two snapshots captured to calculate growth/drain slopes.
+- [ ] Destinations/subscriptions/transactions pinning message references identified.
+- [ ] Producer add rate, consumer ACK rate, in-flight, and oldest message age compared.
+- [ ] Disk bytes, inodes, IOPS, latency, filesystem errors, and JVM GC/thread states checked.
+- [ ] HA active owner verified; no two brokers share a live journal.
+- [ ] Consumers/downstream recovered or ingress throttled so backlog drains.
+- [ ] Paging/store slope verified flat or falling with safe disk reserve.
+- [ ] Queues, DLQs, durable subscriptions, transactions, and large-message state verified intact.
+- [ ] Configuration changes, backups, audits, and retention/replay plans documented.
 
-**Kết luận:** recovery chậm, journal không thu hồi và paging tăng là ba tín hiệu cần được phân tích cùng queue references, transaction state, consumer ACK rate và disk I/O. Artemis journal/paging và Classic KahaDB/cursor có cơ chế lưu trữ khác nhau, vì vậy phải dùng đúng metric và runbook cho từng broker. Giữ nguyên message store, khôi phục khả năng drain, kiểm soát ingress và xác minh storage slope sau xử lý là cách đưa broker về trạng thái ổn định mà vẫn bảo toàn dữ liệu.
+**Conclusion:** Slow recovery, unreclaimed journal space, and paging growth are three signals that must be analyzed alongside queue references, transaction state, consumer ACK rates, and disk I/O. Artemis journal/paging and Classic KahaDB/cursors use different storage mechanisms, so apply the right metrics and runbook for each broker. Preserving the message store, restoring drain capacity, controlling ingress, and verifying storage slopes afterward returns the broker to stability without losing data.

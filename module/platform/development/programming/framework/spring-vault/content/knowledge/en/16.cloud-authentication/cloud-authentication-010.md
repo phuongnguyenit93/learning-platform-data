@@ -1,55 +1,55 @@
-# PCF và danh tính ứng dụng dựa trên chứng thư của nền tảng
+# PCF and Platform-Issued Certificate-Based Application Identity
 
-## 1. Bài toán: ứng dụng trên Cloud Foundry tự xác thực với Vault
+## 1. The Problem: Cloud Foundry Apps Authenticating to Vault
 
-Một dịch vụ Spring Boot có thể chạy trên **Pivotal Cloud Foundry (PCF)**, còn thường được nhắc đến trong các hệ thống hiện đại bằng tên Cloud Foundry hoặc Tanzu Application Service. Dịch vụ cần đọc mật khẩu database từ HashiCorp Vault thông qua Spring Vault (`VaultTemplate`), nhưng không nên được cấp sẵn **Vault root token**, token dài hạn hoặc cặp username/password dùng chung.
+A Spring Boot service may run on **Pivotal Cloud Foundry (PCF)**, also commonly referred to in modern systems as Cloud Foundry or Tanzu Application Service. The service needs to read database passwords from HashiCorp Vault via Spring Vault (`VaultTemplate`), without being pre-provisioned with a **Vault root token**, a long-lived token, or a shared username/password pair.
 
-PCF cung cấp cơ chế **instance identity**: môi trường chạy có thể cấp cho mỗi application instance một chứng thư X.509 và khóa riêng tương ứng. Vault có **Cloud Foundry (CF) auth method**, cho phép ứng dụng chứng minh đang sở hữu khóa riêng của instance, kiểm tra danh tính ứng dụng qua Cloud Foundry, rồi nhận một **Vault token có policy giới hạn**.
+PCF provides an **instance identity** mechanism: the runtime environment can issue each application instance an X.509 certificate and corresponding private key. Vault provides a **Cloud Foundry (CF) auth method**, enabling the application to prove possession of the instance's private key, verify app identity against Cloud Foundry, and receive a **policy-scoped Vault token**.
 
-> Phân biệt tên gọi: trong giao diện Spring Cloud Vault, phương thức cấu hình là `PCF`; auth method của Vault được bật dưới tên **`cf`** (ví dụ endpoint `auth/cf/login`). Tên mount có thể được đổi theo cấu hình người quản trị.
+> Naming distinction: in Spring Cloud Vault's configuration interface, the authentication method is `PCF`; Vault's auth method is enabled under the name **`cf`** (e.g., endpoint `auth/cf/login`). The mount name can be customized by administrators.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích chứng thư instance do nền tảng cấp khác gì với TLS server certificate và Vault token.
-2. Mô tả cách Vault xác minh chữ ký, CA, danh tính application/space/organization, điều kiện role và thời gian ký.
-3. Cấu hình policy và CF auth role theo **đặc quyền tối thiểu**.
-4. Áp dụng `spring.cloud.vault.authentication: PCF` hoặc `PcfAuthentication` trong ứng dụng Java.
-5. Kiểm tra luồng cấp token, quyền đọc secret KV v2, hành vi bị từ chối và các lỗi vận hành thường gặp.
+1. Explain how a platform-issued instance certificate differs from a TLS server certificate and a Vault token.
+2. Describe how Vault verifies the signature, CA, application/space/organization identity, role constraints, and signing time.
+3. Configure policies and CF auth roles following **least privilege**.
+4. Apply `spring.cloud.vault.authentication: PCF` or `PcfAuthentication` in a Java application.
+5. Verify the token issuance flow, KV v2 secret read permissions, denial behavior, and common operational errors.
 
-Bài thuộc chương **Xác thực cloud** của module **SPRING_VAULT**: trọng tâm là ứng dụng Java có danh tính workload tin cậy để sử dụng `VaultTemplate`, từ đó tiếp cận KV secrets, vòng đời token/lease, Transit encryption, PKI, giám sát và kiểm thử tích hợp.
+This lesson belongs to the **Cloud Authentication** chapter of the **SPRING_VAULT** module: the focus is on giving Java applications a trusted workload identity to use `VaultTemplate`, unlocking KV secrets, token/lease lifecycles, Transit encryption, PKI, monitoring, and integration testing.
 
-## 2. Bốn chủ thể và ba loại credential
+## 2. Four Actors and Three Credential Types
 
-| Thành phần | Vai trò | Dữ liệu nắm giữ |
+| Component | Role | Data Held |
 | --- | --- | --- |
-| **Cloud Foundry platform** | Quản lý application instance, cấp instance identity và duy trì metadata ứng dụng | Identity CA (được bảo vệ), chứng thư/khóa riêng instance |
-| **Ứng dụng Java** | Chứng minh đang chạy dưới danh tính instance, gọi Vault | Đường dẫn `CF_INSTANCE_CERT`, `CF_INSTANCE_KEY`; Vault token sau đăng nhập |
-| **Vault CF auth method** | Xác minh chứng thư và chữ ký, đối chiếu CF API và role, cấp token | Danh sách CA tin cậy, cấu hình CF API, ràng buộc role |
-| **Vault secrets engine** | Thực thi quyền của token trên KV/Transit/PKI | Secret và Vault ACL policy |
+| **Cloud Foundry platform** | Manages application instances, issues instance identities, maintains app metadata | Identity CA (protected), instance certificate/private key |
+| **Java application** | Proves it runs under an instance identity, calls Vault | Paths `CF_INSTANCE_CERT`, `CF_INSTANCE_KEY`; Vault token after login |
+| **Vault CF auth method** | Verifies certificate and signature, checks CF API and role, issues token | Trusted CA list, CF API config, role bindings |
+| **Vault secrets engine** | Enforces token permissions across KV/Transit/PKI | Secrets and Vault ACL policies |
 
-Nhận diện chính xác từng credential:
+Identify each credential accurately:
 
-- **Instance certificate**: chứng thư X.509 gắn danh tính application instance do môi trường CF cấp; không phải Vault token.
-- **Instance private key**: khóa riêng tương ứng để ký yêu cầu chứng minh quyền sở hữu; không được gửi lên Vault dưới dạng plaintext hoặc log.
-- **Vault token**: được Vault cấp **sau khi** xác thực thành công, chứa policy và thông tin vòng đời; Spring Vault sử dụng khi gọi secrets engine.
-- **CF API credentials dành cho phía Vault**: thông tin quản trị cấu hình để Vault xác minh trạng thái application/space/organization qua CF API; chúng không được nhúng vào ứng dụng Java.
+- **Instance certificate**: X.509 certificate carrying the application instance identity issued by the CF environment; not a Vault token.
+- **Instance private key**: corresponding private key used to sign a request proving possession; never sent to Vault in plaintext or logged.
+- **Vault token**: issued by Vault **after** successful authentication, carrying policies and lifecycle metadata; used by Spring Vault when calling secrets engines.
+- **CF API credentials for Vault**: administrative credentials configured so Vault can verify application/space/organization state via the CF API; these are never embedded in the Java application.
 
-Hai biến môi trường được nền tảng cung cấp cho instance khi cơ chế identity đã bật:
+Two environment variables are supplied by the platform to the instance when instance identity is enabled:
 
 ~~~text
-CF_INSTANCE_CERT=/đường/dẫn/do/nền/tảng/cấp/instance.crt
-CF_INSTANCE_KEY=/đường/dẫn/do/nền/tảng/cấp/instance.key
+CF_INSTANCE_CERT=/platform/provided/path/instance.crt
+CF_INSTANCE_KEY=/platform/provided/path/instance.key
 ~~~
 
-**Đây là đường dẫn đến tệp**, không phải nội dung PEM trong chuỗi biến môi trường. Đường dẫn cụ thể phụ thuộc foundation. Trước khi chạy Spring Vault, cần xác nhận nền tảng thực sự cung cấp các tệp, application process có quyền đọc, và key trùng khớp chứng thư. Không tự đặt hai biến trỏ tới chứng thư tự ký rồi kỳ vọng Vault chấp nhận.
+**These are file paths**, not PEM contents embedded in environment variable strings. Exact paths depend on the foundation. Before running Spring Vault, verify the platform actually supplies the files, the application process has read permissions, and the key matches the certificate. Never point these two variables at self-signed certificates expecting Vault to accept them.
 
-### PCF instance identity khác với mTLS ra sao?
+### How Does PCF Instance Identity Differ from mTLS?
 
-Trong CF auth, ứng dụng tạo **chữ ký của một yêu cầu đăng nhập** bằng khóa riêng instance. Vault kiểm tra chữ ký và chứng thư thông qua auth plugin. Điều này **khác với việc chỉ xuất trình client certificate trong một phiên TLS**; dù cả hai có thể dùng X.509, cơ chế kiểm chứng, endpoint và kết quả cấp quyền khác nhau.
+In CF auth, the application generates **a signature over a login request** using the instance private key. Vault verifies the signature and certificate through its auth plugin. This **differs from merely presenting a client certificate during a TLS handshake**; although both use X.509, the verification mechanism, endpoint, and authorization outcome are different.
 
-Kênh ứng dụng → Vault vẫn cần **HTTPS/TLS đáng tin cậy** khi chạy trong môi trường thật. Chứng thư instance không tự thay thế TLS server certificate của Vault.
+The application → Vault channel still requires **trusted HTTPS/TLS** in real environments. The instance certificate does not replace Vault's TLS server certificate.
 
-## 3. Luồng đăng nhập bằng danh tính nền tảng
+## 3. Login Flow Using Platform Identity
 
 ~~~mermaid
 sequenceDiagram
@@ -58,38 +58,38 @@ sequenceDiagram
     participant AUTH as Vault CF auth
     participant API as Cloud Foundry API
     participant KV as Vault KV v2
-    CF-->>APP: CF_INSTANCE_CERT + CF_INSTANCE_KEY (đường dẫn)
-    APP->>APP: Ghép role, chứng thư, thời gian ký
-    APP->>APP: Ký yêu cầu bằng khóa riêng instance
+    CF-->>APP: CF_INSTANCE_CERT + CF_INSTANCE_KEY (paths)
+    APP->>APP: Assemble role, certificate, signing time
+    APP->>APP: Sign request with instance private key
     APP->>AUTH: POST /v1/auth/cf/login
-    AUTH->>AUTH: Kiểm tra chữ ký, thời gian, chuỗi CA, điều kiện role
-    AUTH->>API: Kiểm tra application, space, organization
-    API-->>AUTH: Metadata và trạng thái
-    alt Hợp lệ
-        AUTH-->>APP: Vault token với policy/TTL
+    AUTH->>AUTH: Verify signature, timestamp, CA chain, role constraints
+    AUTH->>API: Verify application, space, organization
+    API-->>AUTH: Metadata and state
+    alt Valid
+        AUTH-->>APP: Vault token with policies/TTL
         APP->>KV: GET /v1/secret/data/apps/payment (Vault token)
-        KV-->>APP: Secret nếu policy cho phép
-    else Không hợp lệ
-        AUTH-->>APP: Lỗi xác thực, không cấp token
+        KV-->>APP: Secret if permitted by policy
+    else Invalid
+        AUTH-->>APP: Authentication error, no token issued
     end
 ~~~
 
-Theo tài liệu của Vault CF auth, trình tự về mặt logic:
+Per Vault CF auth documentation, the logical sequence is:
 
-1. Application lấy **nội dung** chứng thư từ đường dẫn `CF_INSTANCE_CERT`, tên **role** được yêu cầu và thời gian ký hiện tại.
-2. Application tạo chữ ký **RSA-PSS/SHA-256** bằng khóa riêng ở `CF_INSTANCE_KEY` theo định dạng request mà plugin yêu cầu.
-3. Vault nhận `role`, `cf_instance_cert`, `signing_time` và `signature` qua `POST /v1/auth/cf/login`.
-4. Vault kiểm tra thời gian ký có nằm trong cửa sổ được phép, chứng thư có chuỗi CA phù hợp, chữ ký có đúng khóa của chứng thư và các ràng buộc role có thỏa mãn.
-5. Vault dùng CF API để kiểm tra danh tính application, space, organization liên quan vẫn hợp lệ; có thể áp thêm điều kiện nguồn IP theo cấu hình role.
-6. Vault cấp token với policy và TTL của role. Từ đây các yêu cầu tới KV/Transit/PKI phải qua **ACL của token**.
+1. The application reads the certificate **contents** from `CF_INSTANCE_CERT`, the requested **role** name, and the current signing timestamp.
+2. The application creates an **RSA-PSS/SHA-256** signature using the private key at `CF_INSTANCE_KEY` in the request format expected by the plugin.
+3. Vault receives `role`, `cf_instance_cert`, `signing_time`, and `signature` via `POST /v1/auth/cf/login`.
+4. Vault verifies that the signing time lies within the allowed window, the certificate chains to a trusted CA, the signature matches the certificate's key, and role bindings are satisfied.
+5. Vault queries the CF API to confirm the associated application, space, and organization remain valid; optional source IP constraints may also apply per role configuration.
+6. Vault issues a token with the role's policies and TTL. From here on, requests to KV/Transit/PKI pass through the **token's ACLs**.
 
-Ở cấu hình mặc định được mô tả trong tài liệu CF auth, cửa sổ thời gian ký cho phép khoảng **300 giây trong quá khứ và 60 giây trong tương lai**; có thể cấu hình các giá trị này. Vì vậy **đồng bộ thời gian** giữa instance và Vault là điều kiện vận hành, bên cạnh việc xoay vòng CA/chứng thư.
+Under default settings described in the CF auth docs, the signing time window permits roughly **300 seconds in the past and 60 seconds in the future**; these thresholds are configurable. Therefore, **clock synchronization** between instances and Vault is an operational requirement, alongside CA/certificate rotation.
 
-Điểm quan trọng: bằng chứng chứng thư trả lời câu hỏi *workload này là ai?*; còn **Vault role + ACL policy** trả lời câu hỏi *workload được làm gì?*. Chứng thư hợp lệ không tự cho phép đọc toàn bộ Vault.
+Crucial point: certificate proof answers *who is this workload?*, whereas **Vault role + ACL policy** answers *what is this workload allowed to do?*. A valid certificate does not automatically grant read access across all of Vault.
 
-## 4. Policy và role: cấp quyền cho đúng ứng dụng
+## 4. Policies and Roles: Granting Access to the Right Application
 
-Giả sử `payment-api` chạy trong một CF foundation, chỉ cần đọc secret KV v2 có mount `secret` và key `apps/payment`. ACL phải dùng **đường dẫn API thực tế**:
+Suppose `payment-api` runs in a CF foundation and only needs to read a KV v2 secret at mount `secret` and key `apps/payment`. The ACL must use the **actual API path**:
 
 ~~~hcl
 path "secret/data/apps/payment" {
@@ -97,40 +97,40 @@ path "secret/data/apps/payment" {
 }
 ~~~
 
-Với KV v2, `secret/data/apps/payment` cho phép đọc nội dung; nó không cấp quyền `create`, `update`, `list` metadata hoặc bất cứ quyền nào trên Transit hay PKI.
+For KV v2, `secret/data/apps/payment` permits reading secret content; it does not grant `create`, `update`, metadata `list`, or any permissions on Transit or PKI.
 
-### Cấu hình vai trò CF chặt chẽ
+### Tight CF Role Configuration
 
-Role `payment-pcf` sẽ ràng buộc instance với ba UUID đã tra cứu trong CF API:
+Role `payment-pcf` binds the instance using three UUIDs looked up from the CF API:
 
-- **Application ID** của `payment-api`.
-- **Space ID** nơi ứng dụng chạy.
-- **Organization ID** sở hữu space.
+- **Application ID** of `payment-api`.
+- **Space ID** where the app runs.
+- **Organization ID** owning the space.
 
-Có thể ràng buộc instance ID nhưng một lần `cf push` có thể đổi instance ID, nên ràng buộc đó thường không phù hợp cho service được triển khai lại thường xuyên. Ngược lại, **không cấu hình bất kỳ `bound_*` nào** sẽ cho phép nhiều workload mang chứng thư hợp lệ của CA được chấp nhận vào cùng role, làm tăng rủi ro phân quyền quá rộng.
+You can bind instance IDs too, though a `cf push` can assign new instance IDs, making that constraint unsuitable for frequently redeployed services. Conversely, **leaving all `bound_*` constraints empty** allows any workload holding a CA-signed certificate to log in under that role, widening privilege risk.
 
-Nguyên tắc: một role riêng cho mỗi nhóm workload có nhu cầu quyền tương tự, ràng buộc ít nhất application/space/organization theo mô hình quản trị; cấp policy chỉ chứa các capability thực sự dùng.
+Rule of thumb: dedicate one role per workload group sharing identical access requirements, bind at least application/space/organization per governance policy, and attach policies containing only the capabilities actually needed.
 
-## 5. Chuẩn bị nền tảng thực hành
+## 5. Preparing a Practice Environment
 
-**Bài lab này cần một Cloud Foundry/PCF foundation thật hoặc môi trường sandbox có identity certificate.** Vault `-dev` chạy đơn lẻ trên laptop **không thể tự phát hành chứng thư CF instance hợp lệ** hoặc mô phỏng đầy đủ việc Vault kiểm tra CF API.
+**This lab requires a real Cloud Foundry/PCF foundation or sandbox with instance identity certificates.** Running Vault `-dev` standalone on a laptop **cannot issue valid CF instance certificates** or fully simulate Vault verifying against the CF API.
 
-Điều kiện cần có:
+Prerequisites:
 
-1. Một CF foundation cấp được chứng thư instance cùng private key, application có thể đọc đường dẫn trong `CF_INSTANCE_CERT` và `CF_INSTANCE_KEY`.
-2. Một Vault server thử nghiệm có CF auth method/plugin khả dụng và ứng dụng có thể kết nối qua HTTPS.
-3. Tài khoản quản trị Vault có quyền cấu hình auth method, policy và Vault role.
-4. Thông tin CA của dịch vụ instance identity CF (chứng thư công khai), CF API URL, CF API account dành cho Vault và chứng thư tin cậy nếu CF API dùng CA nội bộ.
-5. UUID application, space, organization lấy từ **CF API/CLI của foundation**. Không điền tên hiển thị thay cho UUID.
-6. KV v2 mount `secret/` và secret thử nghiệm `apps/payment`, được operator chuẩn bị trước.
+1. A CF foundation capable of issuing instance certificates and private keys, with the application able to read `CF_INSTANCE_CERT` and `CF_INSTANCE_KEY`.
+2. A test Vault server with the CF auth method/plugin available and reachable by the application over HTTPS.
+3. A Vault admin account permitted to configure auth methods, policies, and Vault roles.
+4. The CF instance identity service's CA (public certificate), CF API URL, CF API account for Vault, and trusted CA certificate if the CF API uses an internal CA.
+5. Application, space, and organization UUIDs retrieved from the **foundation's CF API/CLI**. Never enter display names in place of UUIDs.
+6. KV v2 mount `secret/` and test secret `apps/payment`, prepared ahead of time by an operator.
 
-Tất cả UUID, URL và đường dẫn tệp trong lệnh ví dụ dưới đây là **tham số phải lấy từ môi trường thử nghiệm**. Không triển khai trực tiếp lên foundation production mà chưa đối chiếu đối tượng và quyền.
+All UUIDs, URLs, and file paths in the sample commands below are **parameters you must obtain from your test environment**. Never deploy directly to a production foundation without verifying objects and permissions.
 
-## 6. Quản trị viên Vault bật CF auth
+## 6. Vault Administrator Enabling CF Auth
 
-### 6.1. Ghi policy tối thiểu
+### 6.1. Writing a Minimal Policy
 
-Khi đăng nhập Vault với quyền quản trị phù hợp, tạo policy:
+Logged in to Vault with appropriate admin permissions, create the policy:
 
 ~~~bash
 vault policy write payment-secret-read - <<'HCL'
@@ -140,20 +140,20 @@ path "secret/data/apps/payment" {
 HCL
 ~~~
 
-Nếu KV mount khác tên `secret`, sửa path ACL theo đúng mount thực tế; Spring Vault cũng phải dùng cùng mount.
+If the KV mount is named something other than `secret`, adjust the ACL path to match the actual mount; Spring Vault must use the same mount too.
 
-### 6.2. Bật và cấu hình auth method
+### 6.2. Enabling and Configuring the Auth Method
 
 ~~~bash
-# Chỉ bật nếu path auth/cf chưa được sử dụng.
+# Enable only if auth/cf is not already in use.
 vault auth enable -path=cf cf
 ~~~
 
-Sau khi quản trị viên lấy CA chứng thư instance và dữ liệu CF API, cấu hình:
+Once the administrator has the instance identity CA certificate and CF API credentials, configure:
 
 ~~~bash
-# Các biến phải được cấp từ hệ thống quản lý cấu hình/bí mật tin cậy.
-# Không nhập mật khẩu thật trực tiếp vào tài liệu hay commit vào Git.
+# Variables must be supplied from a trusted config/secret management system.
+# Never write real passwords directly into documentation or commit them to Git.
 vault write auth/cf/config \
   identity_ca_certificates=@/secure/config/cf-instance-ca.crt \
   cf_api_addr="$CF_API_URL" \
@@ -162,14 +162,14 @@ vault write auth/cf/config \
   cf_api_trusted_certificates=@/secure/config/cf-api-ca.crt
 ~~~
 
-Phần `cf_api_trusted_certificates` phục vụ kiểm tra TLS của **CF API** khi dùng CA riêng; khác với `identity_ca_certificates` dùng xác minh **CF instance certificate**. Nếu CF API dùng CA đã được hệ thống tin cậy, cấu hình tin cậy TLS cần tuân theo cách triển khai của foundation.
+`cf_api_trusted_certificates` verifies TLS for the **CF API** when using a private CA; this is distinct from `identity_ca_certificates`, which verifies **CF instance certificates**. If the CF API uses a system-trusted CA, follow your foundation's TLS trust guidelines.
 
-Lệnh trên minh họa cấu hình tối thiểu; **tham số mật khẩu truyền qua command-line vẫn có thể hiện trong lịch sử thao tác/process arguments**, tùy môi trường. Khi triển khai thật, dùng quy trình cấp credential bảo mật của tổ chức (automation và hệ thống secret management), kiểm soát log, quyền operator và vòng đời credential. Không xuất thông số cấu hình nhạy cảm vào log CI.
+The command above illustrates minimal configuration; **password arguments passed on the command line may still appear in shell history or process argument lists**, depending on the environment. In real deployments, use your organization's secure credential provisioning process (automation and secret management systems), controlling logs, operator privileges, and credential lifecycles. Never leak sensitive config values in CI logs.
 
-### 6.3. Tạo role ràng buộc danh tính ứng dụng
+### 6.3. Creating a Role Bound to the Application Identity
 
 ~~~bash
-# CF_APP_GUID, CF_SPACE_GUID, CF_ORG_GUID phải là UUID thật.
+# CF_APP_GUID, CF_SPACE_GUID, and CF_ORG_GUID must be real UUIDs.
 vault write auth/cf/roles/payment-pcf \
   bound_application_ids="$CF_APP_GUID" \
   bound_space_ids="$CF_SPACE_GUID" \
@@ -179,19 +179,19 @@ vault write auth/cf/roles/payment-pcf \
   token_max_ttl="1h"
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `bound_application_ids` | Chỉ nhận danh tính thuộc application được chỉ định |
-| `bound_space_ids` | Hạn chế tới CF space được chọn |
-| `bound_organization_ids` | Hạn chế tới CF organization được chọn |
-| `policies` | Gán ACL khi Vault cấp token |
-| `token_ttl`, `token_max_ttl` | Điều khiển thời hạn token theo role và giới hạn của Vault |
+| `bound_application_ids` | Accepts identities belonging only to the specified application |
+| `bound_space_ids` | Restricts to the selected CF space |
+| `bound_organization_ids` | Restricts to the selected CF organization |
+| `policies` | Assigns ACLs when Vault issues the token |
+| `token_ttl`, `token_max_ttl` | Controls token lifetime per role and Vault limits |
 
-Đừng vô tình tạo role rộng bằng cách để trống mọi `bound_*`. Nếu đổi tên mount auth từ `cf` sang tên khác, tất cả đường dẫn quản trị/đăng nhập và cấu hình client phải đổi tương ứng.
+Avoid accidentally creating an overly permissive role by leaving all `bound_*` fields blank. If you change the auth mount from `cf` to another name, update all administrative/login paths and client configurations consistently.
 
-### 6.4. Kiểm tra phía operator
+### 6.4. Operator Verification
 
 ~~~bash
 vault auth list
@@ -199,33 +199,33 @@ vault read auth/cf/roles/payment-pcf
 vault policy read payment-secret-read
 ~~~
 
-Cần xác nhận đúng UUID, chính sách và TTL. Việc operator **đọc được policy** không chứng minh app xác thực thành công; phần tiếp theo phải chạy **trong CF application instance** được cấp chứng thư thật.
+Confirm exact UUIDs, policies, and TTLs. An operator being able to **read a policy** does not prove the app authenticates successfully; the next step must run **inside a CF application instance** provisioned with real certificates.
 
-## 7. Xác thực từ đúng CF instance
+## 7. Authenticating from Inside the CF Instance
 
-Trong container của `payment-api`, các biến đường dẫn chứng thư được nền tảng cung cấp. Xác minh **chỉ sự tồn tại và quyền đọc**, không in private key:
+Inside the `payment-api` container, the platform injects the certificate path variables. Verify **only existence and read permissions**, without printing the private key:
 
 ~~~bash
 test -n "$CF_INSTANCE_CERT" && test -r "$CF_INSTANCE_CERT"
 test -n "$CF_INSTANCE_KEY" && test -r "$CF_INSTANCE_KEY"
 ~~~
 
-Sử dụng Vault CLI có hỗ trợ auth method CF, với kết nối Vault tin cậy:
+Using a Vault CLI that supports the CF auth method over a trusted Vault connection:
 
 ~~~bash
 export VAULT_ADDR="https://vault.example.internal:8200"
 
-# Nếu đang dùng shell quản trị có VAULT_TOKEN, cần bỏ token đó
-# trước khi xác minh quyền của application.
+# If using an admin shell with VAULT_TOKEN set, clear it
+# before verifying the application's own permissions.
 unset VAULT_TOKEN
 
-# Chỉ chạy bên trong instance CF có danh tính đúng role.
+# Run only inside a CF instance matching the role identity.
 vault login -method=cf role=payment-pcf
 ~~~
 
-Lệnh CLI xây dựng chữ ký từ chứng thư/khóa riêng instance; người học **không cần tự viết chữ ký** hoặc gửi khóa riêng lên Vault. Hãy bảo vệ kết quả đăng nhập: Vault CLI có thể hiển thị token, do đó không ghi output nguyên vẹn vào CI hoặc chia sẻ screenshot. Nếu dùng token helper, xác minh token đang dùng thực sự là token CF vừa nhận, không phải token root được thừa kế từ shell.
+The CLI constructs the signature from the instance certificate/private key; learners **do not need to manually craft signatures** or send the private key to Vault. Protect the login output: Vault CLI can print the token, so never capture raw output in CI logs or share screenshots. If using a token helper, confirm the active token is the newly issued CF token rather than an inherited root token from the shell.
 
-Sau khi đăng nhập, dùng token vừa nhận để kiểm chứng:
+After logging in, verify using the newly issued token:
 
 ~~~bash
 vault token lookup
@@ -233,18 +233,18 @@ vault token capabilities secret/data/apps/payment
 vault kv get -mount=secret apps/payment
 ~~~
 
-Kết quả cần quan sát:
+Observations to expect:
 
-- Token có **policy** `payment-secret-read` (có thể kèm `default` tùy cấu hình), TTL phù hợp với role.
-- Capability trên `secret/data/apps/payment` bao gồm `read`.
-- `vault kv get -mount=secret apps/payment` hoạt động nếu secret tồn tại và policy đúng.
-- Token này không được tự động có quyền ghi/cập nhật hay đọc mọi secret khác.
+- The token carries **policy** `payment-secret-read` (optionally alongside `default` per config), with TTL matching the role.
+- Capabilities on `secret/data/apps/payment` include `read`.
+- `vault kv get -mount=secret apps/payment` succeeds if the secret exists and policy is right.
+- This token does not automatically gain write/update access or read access to unrelated secrets.
 
-Không dùng root token để kiểm thử quyền của workload; root token bỏ qua nhiều giới hạn ACL thông thường.
+Never use a root token to test workload permissions; root tokens bypass standard ACL restrictions.
 
-## 8. Spring Cloud Vault: tự động dùng danh tính PCF
+## 8. Spring Cloud Vault: Automatically Using PCF Identity
 
-Đối với ứng dụng Spring Boot dùng Spring Cloud Vault, một cấu hình gọn thường có dạng:
+For Spring Boot apps using Spring Cloud Vault, a concise configuration typically looks like:
 
 ~~~yaml
 spring:
@@ -257,14 +257,14 @@ spring:
         pcf-path: cf
 ~~~
 
-Trong đó:
+Where:
 
-- `authentication: PCF` yêu cầu client dùng chứng thư instance do CF cung cấp để đăng nhập Vault.
-- `pcf.role` phải khớp tên **CF role** đã cấu hình tại Vault.
-- `pcf.pcf-path` là tên mount auth, đặt `cf` nếu operator đã bật tại `auth/cf`.
-- Nếu không khai báo đường dẫn chứng thư/khóa riêng, cơ chế client sử dụng `CF_INSTANCE_CERT` và `CF_INSTANCE_KEY` của môi trường.
+- `authentication: PCF` instructs the client to use CF-provided instance certificates to log in to Vault.
+- `pcf.role` must match the **CF role** name configured in Vault.
+- `pcf.pcf-path` is the auth mount name, set to `cf` if the operator enabled `auth/cf`.
+- When certificate/key paths are omitted, the client uses `CF_INSTANCE_CERT` and `CF_INSTANCE_KEY` from the environment.
 
-Có thể chỉ định rõ đường dẫn nếu foundation cần:
+You can specify explicit paths if the foundation requires it:
 
 ~~~yaml
 spring:
@@ -278,17 +278,17 @@ spring:
         instance-key: /etc/cf-instance-credentials/instance.key
 ~~~
 
-Các đường dẫn `/etc/...` ở ví dụ chỉ là mẫu; không được dùng thay thế nếu platform thực tế cung cấp đường dẫn khác. Với môi trường không phải PCF, các biến chứng thư sẽ không có và phương thức `PCF` sẽ không hoạt động.
+The `/etc/...` paths above are examples only; do not substitute them if the real platform provides different paths. Outside PCF environments, those certificate variables will not exist and `PCF` authentication will not work.
 
-**Phụ thuộc thư viện:** ngoài Spring Cloud Vault phù hợp phiên bản Spring Boot, PCF authentication cần BouncyCastle để ký RSA-PSS. Chọn artifact và phiên bản BouncyCastle tương thích với Spring Vault/JDK của ứng dụng (theo BOM và tài liệu phiên bản đang dùng). Trường hợp thiếu thư viện thường phát sinh lỗi lúc tạo chữ ký hoặc đăng nhập.
+**Library dependencies:** beyond Spring Cloud Vault matching your Spring Boot version, PCF authentication requires BouncyCastle for RSA-PSS signing. Choose the BouncyCastle artifact and version compatible with your app's Spring Vault/JDK (per your BOM and version docs). Missing this library typically causes errors during signature generation or login.
 
-Spring Cloud Vault có thể xử lý authentication/session theo cấu hình và cung cấp thành phần Vault cho ứng dụng; cần kiểm tra cơ chế vòng đời token của đúng phiên bản thư viện, đặc biệt khi ứng dụng chạy dài, token hết hạn hoặc instance certificate được xoay vòng.
+Spring Cloud Vault manages authentication/sessions according to configuration and supplies Vault beans to the app; inspect token lifecycle behavior for your exact library version, especially for long-running apps, token expiration, or instance certificate rotation.
 
-## 9. Dùng Spring Vault và VaultTemplate trong Java
+## 9. Using Spring Vault and VaultTemplate in Java
 
-### 9.1. Cấu hình trực tiếp ClientAuthentication
+### 9.1. Configuring ClientAuthentication Directly
 
-Nếu ứng dụng cấu hình **Spring Vault Core** trực tiếp, API `PcfAuthentication` và `PcfAuthenticationOptions` cho phép kết nối cùng auth method:
+If an application configures **Spring Vault Core** directly, `PcfAuthentication` and `PcfAuthenticationOptions` connect to the same auth method:
 
 ~~~java
 import java.net.URI;
@@ -323,13 +323,13 @@ public class PcfVaultConfiguration extends AbstractVaultConfiguration {
 }
 ~~~
 
-Mẫu trên minh họa các thành phần của Spring Vault; cấu hình URI từ environment/application properties và TLS truststore đúng môi trường khi đưa vào dự án. `PcfAuthenticationOptions` mặc định tìm chứng thư và khóa riêng qua hai biến CF; nó không được gửi token của người dùng cuối vào Vault.
+The sample above illustrates Spring Vault's components; configure the URI from environment/application properties and set an environment-appropriate TLS truststore in real projects. `PcfAuthenticationOptions` resolves the certificate and private key from the two CF variables by default; it never forwards end-user tokens to Vault.
 
-**Chọn một cách tích hợp cho dự án:** dùng auto-configuration của Spring Cloud Vault **hoặc** chủ động cấu hình bean qua Spring Vault Core theo kiến trúc hiện tại, tránh tạo nhiều cấu hình Vault client/token session xung đột.
+**Choose one integration approach per project:** use Spring Cloud Vault auto-configuration **or** manually configure beans via Spring Vault Core per your architecture, avoiding conflicting Vault client/session configurations.
 
-### 9.2. Đọc một secret KV v2
+### 9.2. Reading a KV v2 Secret
 
-Sau khi `VaultTemplate` được cấu hình với authentication/session tương ứng, service Java đọc secret bằng đúng mount và key:
+Once `VaultTemplate` is configured with the corresponding authentication/session manager, the Java service reads secrets using the exact mount and key:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -369,9 +369,9 @@ public class PaymentCredentialService {
 }
 ~~~
 
-Ở đây `kv.get("apps/payment")` được thực hiện với token của **workload CF**, còn Vault kiểm tra policy `read` trên API path `secret/data/apps/payment`. `VaultKeyValueOperations` cho KV v2 xử lý phần path `data/` thay vì yêu cầu người gọi tự ghép trong Java.
+Here `kv.get("apps/payment")` executes under the **CF workload's token**, while Vault enforces the `read` policy on API path `secret/data/apps/payment`. `VaultKeyValueOperations` for KV v2 handles the `data/` path segment rather than requiring callers to prepend it in Java.
 
-Trường hợp dùng mật khẩu thật, không trả giá trị ra endpoint công khai và không log `VaultResponse`, token, certificate hoặc private key. Đoạn code chọn field `endpoint` để dễ quan sát; secret mẫu cần chứa trường này trước khi thực hành, ví dụ operator có thể ghi trên mount dev/test:
+When using real passwords, never return values from public endpoints and never log `VaultResponse`, tokens, certificates, or private keys. The code reads the `endpoint` field for easy observation; the sample secret must contain this field beforehand, for example written by an operator on a dev/test mount:
 
 ~~~bash
 vault kv put -mount=secret apps/payment \
@@ -379,117 +379,117 @@ vault kv put -mount=secret apps/payment \
   api_key="DUMMY_ONLY"
 ~~~
 
-Lệnh ghi được chạy bởi operator có quyền quản trị dữ liệu thử nghiệm; workload đọc bằng policy đã giới hạn.
+The write command is executed by an operator with test data admin permissions; the workload reads under a scoped policy.
 
-## 10. Kiểm thử hai lớp: xác thực CF và quyền Vault
+## 10. Two-Layer Testing: CF Authentication and Vault Authorization
 
-Thiết kế kiểm thử tách rõ **authentication** (nhận token) và **authorization** (sử dụng token).
+Design tests clearly separating **authentication** (receiving a token) and **authorization** (using the token).
 
-| Tình huống | Đăng nhập `auth/cf/login` | Đọc `secret/data/apps/payment` | Ý nghĩa |
+| Scenario | `auth/cf/login` | Read `secret/data/apps/payment` | Meaning |
 | --- | --- | --- | --- |
-| Chứng thư đúng CA, chữ ký hợp lệ, role khớp UUID | Thành công, nhận token | Thành công nếu token có `read` | Luồng chuẩn |
-| Chứng thư không do CA tin cậy cấp | Bị từ chối | Không có token mới | Chặn danh tính giả |
-| Khóa riêng không trùng chứng thư | Bị từ chối | Không có token mới | Chữ ký không hợp lệ |
-| Chữ ký quá cũ hoặc lệch giờ quá mức | Bị từ chối | Không có token mới | Chặn yêu cầu cũ/replay |
-| Application thuộc space/org khác role ràng buộc | Bị từ chối | Không có token mới | Ràng buộc danh tính |
-| Đăng nhập hợp lệ, token thiếu `read` KV | Thành công | Bị Vault từ chối (thường HTTP 403) | Xác thực khác phân quyền |
-| Đăng nhập hợp lệ, có `read` nhưng không có `update` | Thành công | Đọc được; ghi bị Vault từ chối | Đặc quyền tối thiểu |
-| Token hợp lệ nhưng bị revoke/hết hạn | Cần đăng nhập lại | Yêu cầu cũ thất bại | Vòng đời token |
+| Valid CA cert, valid signature, role UUIDs match | Succeeds, receives token | Succeeds if token has `read` | Standard flow |
+| Certificate not signed by trusted CA | Rejected | No new token | Blocks forged identity |
+| Private key does not match certificate | Rejected | No new token | Invalid signature |
+| Signature too old or excessive clock skew | Rejected | No new token | Blocks stale/replay requests |
+| App belongs to a different space/org than role binding | Rejected | No new token | Identity binding enforcement |
+| Valid login, token lacks KV `read` | Succeeds | Rejected by Vault (usually HTTP 403) | Authentication vs. authorization |
+| Valid login, has `read` but lacks `update` | Succeeds | Read succeeds; write rejected by Vault | Least privilege |
+| Valid token revoked or expired | Needs re-login | Old requests fail | Token lifecycle |
 
-Dùng identity thật trên sandbox CF để kiểm chứng các trường hợp có thể thực hiện. Với các trường hợp chứng thư/khóa không hợp lệ, dùng bộ fixture dành riêng cho kiểm thử bảo mật hoặc test instance được cô lập; không sao chép private key từ các instance đang chạy trên production.
+Use real identities in a CF sandbox to verify runnable cases. For invalid cert/key cases, use dedicated security test fixtures or isolated test instances; never copy private keys from running production instances.
 
-### Bài kiểm tra đọc và từ chối ghi trên Vault dev/test
+### Read and Write-Denial Check on Dev/Test Vault
 
-Sau khi **đã đăng nhập thành công bằng CF auth**:
+After **successfully logging in via CF auth**:
 
 ~~~bash
-# Chỉ token của application, không dùng root.
+# Application token only, never root.
 vault token capabilities secret/data/apps/payment
 vault kv get -mount=secret apps/payment
 
-# Bài lab dùng key riêng, ghi phải bị từ chối theo policy chỉ đọc.
+# Lab uses a dedicated key; write must be rejected per read-only policy.
 vault kv put -mount=secret apps/payment \
   endpoint="https://should-not-change.example.test"
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- `capabilities` có `read`, không có `create`/`update`.
-- `get` được phép nếu key tồn tại.
-- `put` bị từ chối; secret và version giữ nguyên sau yêu cầu thất bại.
+- `capabilities` includes `read`, without `create`/`update`.
+- `get` succeeds if the key exists.
+- `put` is rejected; the secret and version remain unchanged after the failed request.
 
-**Không đánh giá thành công chỉ vì login nhận token.** Trường hợp role gắn policy sai, CF login vẫn có thể thành công nhưng `VaultTemplate` đọc KV trả `403`. Ngược lại, `403` tại `auth/cf/login` cần chẩn đoán authentication trước khi kiểm tra ACL của secret.
+**Never declare success just because login returned a token.** If a role attaches the wrong policy, CF login may succeed while `VaultTemplate` KV reads return `403`. Conversely, a `403` at `auth/cf/login` requires diagnosing authentication before checking secret ACLs.
 
-## 11. Vận hành: thời hạn, xoay vòng và giám sát
+## 11. Operations: Expiration, Rotation, and Monitoring
 
-### Vòng đời token không đồng nhất vòng đời chứng thư
+### Token Lifecycle Is Independent of Certificate Lifecycle
 
-Instance certificate có thời hạn và có thể được platform đổi/rotate. **Vault token** cũng có TTL riêng, quyền gia hạn, chính sách thu hồi và giới hạn theo role. Một token đã cấp có thể tiếp tục được sử dụng cho đến khi hết hiệu lực dù chứng thư instance thay đổi; việc phát hành lại token đòi hỏi một lần xác thực mới bằng danh tính hợp lệ.
+Instance certificates have lifetimes and can be rotated by the platform. **Vault tokens** also have their own TTL, renewability, revocation policies, and role limits. An already-issued token can continue working until it expires even if the instance certificate rotates; issuing a new token requires a fresh authentication using a valid identity.
 
-Ứng dụng chạy dài phải có cơ chế quản lý session/renewal hoặc re-authentication được kiểm chứng với phiên bản Spring Vault đang chạy. Đừng giả định chứng thư được rotate là Vault token lập tức được thay. Nếu ứng dụng còn dùng dynamic secrets, lease của từng secret phải được theo dõi riêng.
+Long-running applications must use a verified session/renewal or re-authentication mechanism matching the running Spring Vault version. Never assume rotating the certificate immediately replaces the Vault token. If the app also uses dynamic secrets, each secret's lease must be tracked separately.
 
-### Xoay vòng CA và rủi ro khóa CA
+### CA Rotation and CA Key Risk
 
-CF auth tin tưởng instance certificates được ký bởi **identity CA đã cấu hình**. Khi CA sắp hết hạn hoặc được rotate, Vault có thể cần tin cậy đồng thời CA cũ và CA mới trong khoảng chuyển tiếp theo quy trình quản trị. Lỗi tin cậy CA có thể khiến hàng loạt workload không đăng nhập được.
+CF auth trusts instance certificates signed by the **configured identity CA**. When a CA approaches expiration or rotates, Vault may need to trust both the old and new CAs during a transition window per administrative procedures. CA trust failures can break logins across many workloads at once.
 
-**Bảo vệ khóa riêng của CF identity CA là điều kiện cốt lõi.** Tài liệu HashiCorp lưu ý một số vai trò đặc quyền trong CF có thể lấy CA private key; nếu khóa này bị lộ, kẻ tấn công có thể tạo chứng thư giả thỏa role. Cần kiểm soát chặt quyền truy cập hệ thống cấp chứng thư, audit và vòng đời CA.
+**Protecting the CF identity CA private key is foundational.** HashiCorp documentation notes that certain privileged roles in CF can retrieve the CA private key; if compromised, an attacker can mint fake certificates satisfying the role. Strictly control access to certificate-issuing systems, auditing, and CA lifecycles.
 
-### Những tín hiệu vận hành nên theo dõi
+### Operational Signals to Monitor
 
-- Tỷ lệ login thành công/thất bại tại `auth/cf/login`, theo workload/role (không ghi token).
-- Trễ hoặc lỗi mạng khi Vault truy cập **CF API**, độ tin cậy CA của CF API và chứng thư server.
-- Lỗi chênh lệch đồng hồ, chứng thư hết hạn hoặc chuỗi CA không tin cậy.
-- Lỗi `403` ở KV/Transit/PKI sau khi đã nhận Vault token, thể hiện policy/path không phù hợp.
-- Số lần token cần gia hạn/xác thực lại, các lần bị revoke, tình trạng lease của dynamic secret (nếu có).
-- Audit log Vault theo chính sách của tổ chức, correlation ID và metric đã loại bỏ credential/secret.
+- Login success/failure rates at `auth/cf/login` by workload/role (without logging tokens).
+- Latency or network errors when Vault calls the **CF API**, CF API CA trust, and server certificates.
+- Clock skew errors, expired certificates, or untrusted CA chains.
+- `403` errors on KV/Transit/PKI after receiving a Vault token, indicating policy/path mismatches.
+- Token renewal/re-auth counts, revocations, and dynamic secret lease states (if used).
+- Vault audit logs per organizational policy, correlation IDs, and metrics scrubbed of credentials/secrets.
 
-## 12. Chẩn đoán sự cố theo lớp
+## 12. Layer-by-Layer Troubleshooting
 
-| Hiện tượng | Điểm kiểm tra | Hướng xử lý |
+| Symptom | Check Point | Remediation |
 | --- | --- | --- |
-| Không tìm thấy `CF_INSTANCE_CERT` hoặc `CF_INSTANCE_KEY` | Nền tảng/ứng dụng | Xác minh instance identity feature, biến môi trường và quyền đọc tệp |
-| Chứng thư có nhưng Java lỗi tạo RSA-PSS signature | Client Spring Vault | Kiểm tra khóa trùng cert, cấu hình `PcfAuthenticationOptions` và dependency BouncyCastle |
-| Login bị từ chối do signer/CA | Vault CF auth | Kiểm tra chuỗi certificate với identity CA, key và cấu hình CA tin cậy; không tắt xác minh |
-| Login bị từ chối do role mismatch | Vault role + CF API | Đối chiếu UUID application/space/org hiện tại và `bound_*` |
-| Login thất bại sau `cf push` | CF identity/role | Kiểm tra thay đổi instance ID hoặc metadata; tránh ràng buộc instance ID không cần thiết |
-| Login thất bại qua proxy | IP checking | Kiểm tra IP khớp chứng thư/đường đi mạng; cân nhắc `disable_ip_matching` **chỉ** sau đánh giá bảo mật |
-| `x509: certificate signed by unknown authority` khi gọi CF API | TLS CF API | Cấu hình đúng `cf_api_trusted_certificates`, không bỏ kiểm tra TLS |
-| Login thất bại do thời gian ký | Clock/signature window | Đồng bộ NTP, kiểm tra giới hạn cửa sổ thời gian |
-| Login thành công nhưng `kv.get` nhận 403 | ACL policy KV v2 | Xem token policies và path `secret/data/apps/payment` |
-| KV GET trả lỗi 404 hoặc thiếu field | Secret/data | Kiểm tra mount, key, version, field trong secret, khác lỗi thiếu quyền |
-| Đăng nhập lại không được sau rotate | CA/client session | Kiểm tra CA mới đã được Vault tin cậy, chứng thư và key instance mới có thể đọc |
-| Token hết hạn, revoke hoặc không renew được | Session/token | Kiểm tra TTL, role, cách session tự gia hạn hoặc xác thực lại |
+| `CF_INSTANCE_CERT` or `CF_INSTANCE_KEY` not found | Platform/app | Verify instance identity feature, env vars, and file read permissions |
+| Certificate exists, yet Java fails generating RSA-PSS signature | Spring Vault client | Check key matches cert, `PcfAuthenticationOptions` config, and BouncyCastle dependency |
+| Login rejected due to signer/CA | Vault CF auth | Verify cert chain against identity CA, key, and trusted CA config; never disable verification |
+| Login rejected due to role mismatch | Vault role + CF API | Compare live app/space/org UUIDs against `bound_*` |
+| Login fails after `cf push` | CF identity/role | Check instance ID or metadata changes; avoid unnecessary instance ID bindings |
+| Login fails through proxy | IP checking | Check IP vs. cert/network path; consider `disable_ip_matching` **only** after security review |
+| `x509: certificate signed by unknown authority` calling CF API | CF API TLS | Configure `cf_api_trusted_certificates` properly; never disable TLS verification |
+| Login fails due to signing time | Clock/signature window | Sync NTP, inspect signing time window limits |
+| Login succeeds, yet `kv.get` receives 403 | KV v2 ACL policy | Inspect token policies and path `secret/data/apps/payment` |
+| KV GET returns 404 or missing field | Secret/data | Verify mount, key, version, and fields in secret (not a missing-permission error) |
+| Re-login fails after rotation | CA/client session | Verify new CA is trusted by Vault and new instance cert/key are readable |
+| Token expired, revoked, or non-renewable | Session/token | Inspect TTL, role, and session auto-renewal or re-authentication behavior |
 
-**Không sửa lỗi bằng cách cấp root token cho ứng dụng**, bỏ các ràng buộc UUID, vô hiệu hóa TLS hoặc in nội dung private key/token ra log. Các cách đó có thể che dấu triệu chứng nhưng mở rộng đáng kể quyền truy cập.
+**Never fix errors by giving the app a root token**, removing UUID bindings, disabling TLS, or printing private keys/tokens to logs. Those mask symptoms while dangerously expanding access.
 
-## 13. Câu hỏi tình huống và bài tập
+## 13. Scenario Questions and Exercises
 
-**Tình huống 1:** Hai ứng dụng CF cùng trong một space, chỉ một ứng dụng có quyền đọc `secret/data/apps/payment`. Nếu role chỉ ràng buộc space, cơ chế nào ngăn ứng dụng thứ hai đăng nhập bằng role đó? Bạn cần bổ sung `bound_application_ids` và rà soát ACL.
+**Scenario 1:** Two CF applications share one space, and only one should read `secret/data/apps/payment`. If the role only binds the space, what prevents the second app from logging in under that role? You must add `bound_application_ids` and review ACLs.
 
-**Tình huống 2:** Vault chấp nhận login nhưng `VaultTemplate` ném lỗi 403 khi đọc secret. Hãy xác định token đã được cấp, đọc policy gắn với token và so sánh **KV v2 API path** với ACL. Không kết luận chứng thư sai chỉ từ một lỗi 403 ở KV.
+**Scenario 2:** Vault accepts the login, yet `VaultTemplate` throws 403 when reading the secret. Identify the issued token, inspect its attached policies, and compare the **KV v2 API path** against the ACL. Never conclude the certificate is wrong solely from a KV 403 error.
 
-**Tình huống 3:** Sau khi nền tảng rotate identity CA, ứng dụng đồng loạt không lấy được token mới. Hãy lập thứ tự kiểm tra: CA đang tin cậy ở Vault, chứng thư instance vừa phát hành, thời hạn/chuỗi CA và đường đi đến CF API.
+**Scenario 3:** After the platform rotates the identity CA, applications across the board fail to obtain new tokens. Establish a check sequence: CA trusted in Vault, newly issued instance certificates, certificate validity/CA chain, and connectivity to the CF API.
 
-**Tình huống 4:** Nhóm vận hành muốn tái sử dụng token PCF cho người dùng cuối đăng nhập website. Vì sao điều đó sai mô hình? Token PCF đại diện **workload**, không đại diện từng người dùng. API vẫn phải xác thực và phân quyền người dùng bằng cơ chế dành cho họ.
+**Scenario 4:** An operations team wants to reuse the PCF token for end users logging into a website. Why does that violate the security model? The PCF token represents the **workload**, not individual users. APIs must still authenticate and authorize end users with dedicated user-auth mechanisms.
 
-**Tình huống 5:** Dịch vụ chuyển từ đọc KV sang gọi Transit encrypt và xin chứng thư từ PKI. Role CF có cần thay đổi không? Có thể giữ phương thức xác thực workload nhưng **policy ACL phải cấp thêm đúng API path/capability** của Transit/PKI, kiểm soát đặc quyền tối thiểu và TTL/lease phù hợp.
+**Scenario 5:** A service moves from reading KV to calling Transit encryption and requesting PKI certificates. Does the CF role need to change? You can keep the workload authentication method, while **ACL policies must add the exact Transit/PKI API paths/capabilities**, enforcing least privilege and appropriate TTLs/leases.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Bạn hoàn thành bài khi có thể chứng minh đủ các điểm sau:
+You have completed this lesson when you can demonstrate all of the following:
 
-1. Mô tả được **CF instance certificate + private key** tạo bằng chứng danh tính, và Vault token chỉ xuất hiện **sau khi Vault CF auth xác thực thành công**.
-2. Giải thích được bốn trường login `role`, `cf_instance_cert`, `signing_time`, `signature` và vai trò của CA, CF API, UUID role bounds.
-3. Viết được policy KV v2 chỉ đọc và cấu hình role giới hạn application/space/org.
-4. Cấu hình được `PCF` authentication của Spring Cloud Vault hoặc `PcfAuthentication` của Spring Vault Core; ứng dụng truy cập bằng `VaultTemplate`.
-5. Kiểm chứng được login hợp lệ, một trường hợp login bị từ chối, một thao tác KV được phép và một thao tác KV bị từ chối.
-6. Biết vì sao phải quản lý TLS, CA, private key, token TTL và re-authentication trong vận hành.
+1. Describe how **CF instance certificate + private key** produce identity proof, and why the Vault token appears only **after Vault CF auth succeeds**.
+2. Explain the four login fields `role`, `cf_instance_cert`, `signing_time`, and `signature`, along with the roles of the CA, CF API, and UUID role bounds.
+3. Write a read-only KV v2 policy and configure a role restricted to application/space/org.
+4. Configure Spring Cloud Vault `PCF` authentication or Spring Vault Core `PcfAuthentication`, accessing secrets via `VaultTemplate`.
+5. Verify a valid login, a rejected login, an authorized KV operation, and a denied KV operation.
+6. Explain why TLS, CAs, private keys, token TTLs, and re-authentication must be managed in operations.
 
-**Nguồn tài liệu tham chiếu để tra cứu theo phiên bản triển khai:**
+**Reference resources to consult by deployed version:**
 
 - HashiCorp: [Cloud Foundry (CF) auth method](https://developer.hashicorp.com/vault/docs/auth/cf).
 - HashiCorp: [Cloud Foundry auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/cf).
 - Spring Vault: [Authentication — PCF](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 - Spring Cloud Vault: [Authentication methods — Pivotal Cloud Foundry](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
 
-Nền tảng của bài là **tin cậy danh tính do PCF quản lý, xác minh bằng chứng mật mã và giới hạn quyền qua Vault role/policy**. Kỹ thuật đó cho phép dịch vụ Java nhận quyền truy cập secret theo đúng workload và tiếp tục vận hành các luồng KV, Transit, PKI hay secret lease mà không cần nhúng Vault token dài hạn vào mã nguồn.
+The foundation of this lesson is **trusting PCF-managed identity, verifying cryptographic proof, and scoping rights via Vault roles/policies**. That pattern lets Java services receive secret access tailored to the workload and run KV, Transit, PKI, or leased-secret workflows without embedding long-lived Vault tokens in source code.

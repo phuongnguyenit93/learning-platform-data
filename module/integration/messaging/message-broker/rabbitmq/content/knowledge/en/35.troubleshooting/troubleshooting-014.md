@@ -1,29 +1,29 @@
-# Đối chiếu broker metrics với log ứng dụng để xác định nguyên nhân
+# Correlating Broker Metrics with Application Logs to Identify Root Cause
 
-## 1. Bối cảnh: dashboard báo RabbitMQ khỏe nhưng đơn hàng vẫn bị chậm
+## 1. Context: Dashboard Reports RabbitMQ Healthy While Orders Still Stall
 
-`Order Service` sử dụng Spring AMQP phát sự kiện `OrderCreated` vào RabbitMQ. `Inventory Service` đọc từ queue `inventory.order-created.q` và ghi database. Một giờ sau bản triển khai mới, nhóm trực ca ghi nhận:
+`Order Service` uses Spring AMQP to publish `OrderCreated` events into RabbitMQ. `Inventory Service` reads from the `inventory.order-created.q` queue and writes to a database. One hour after a new release, the on-call team observes:
 
-- API vẫn trả HTTP 202 và producer log `message sent`.
-- RabbitMQ Management hiển thị ba broker nodes còn running, không có memory alarm.
-- Số messages ready tăng từ vài trăm lên hàng chục nghìn.
-- Một số khách hàng không thấy trạng thái đặt hàng được cập nhật.
+- The API still returns HTTP 202 and the producer logs `message sent`.
+- RabbitMQ Management shows all three broker nodes running, with no memory alarm.
+- `messages_ready` grew from a few hundred to tens of thousands.
+- Some customers do not see their order status updated.
 
-Nếu chỉ kiểm tra log `message sent`, ta dễ kết luận producer đã hoàn thành nhiệm vụ. Nếu chỉ nhìn CPU broker thấp, ta dễ kết luận RabbitMQ không có lỗi. **Cả hai kết luận đều chưa đủ bằng chứng.** Muốn xác định nguyên nhân, phải ghép dữ liệu của broker với log và trạng thái nghiệp vụ của publisher/consumer.
+If you only inspect the `message sent` log, it is tempting to conclude the producer did its job. If you only look at low broker CPU, it is tempting to conclude RabbitMQ is fault-free. **Neither conclusion has sufficient evidence.** Determining the root cause requires joining broker data with application logs and business state from both publisher and consumer.
 
-Đây là bài thuộc chương **Chẩn đoán sự cố** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module tập trung vào hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing, Java hoặc Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLQ, quorum queues, giới hạn tải, bảo mật và vận hành cluster.
+This lesson belongs to the **Troubleshooting** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module focuses on asynchronous messaging with exchanges, queues, bindings, routing, Java or Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLQ, quorum queues, load limits, security, and cluster operations.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt metrics broker, client metrics, logs, traces và dữ liệu nghiệp vụ; biết mỗi loại chứng minh được điều gì.
-2. Xác định đúng scope `cluster/node/vhost/queue/exchange` khi truy vấn.
-3. Dùng `eventId`, `attemptId`, `correlationId`, `traceId` và timestamp để nối các mốc của một sự kiện.
-4. Đối chiếu ready/unacked, ingress/deliver/ack rates, consumer count, publisher confirms, returns, DLQ, resource alarms và logs Java/Spring AMQP.
-5. Tránh các kết luận sai do metrics là **snapshot, gauge, counter tích lũy**, do sampling, label cardinality hoặc đồng hồ lệch nhau.
-6. Thực hiện incident runbook theo từng giả thuyết, có bằng chứng kiểm chứng và điều kiện STOP rõ ràng.
-7. Thiết kế observability contract cho producer, broker và consumer để giải quyết incident mà không purge/reset queue.
+1. Distinguish broker metrics, client metrics, logs, traces, and business records; know what each proves.
+2. Specify the exact `cluster/node/vhost/queue/exchange` scope when querying.
+3. Use `eventId`, `attemptId`, `correlationId`, `traceId`, and timestamps to stitch together an event's milestones.
+4. Correlate ready/unacked, ingress/deliver/ack rates, consumer count, publisher confirms, returns, DLQ, resource alarms, and Java/Spring AMQP logs.
+5. Avoid false conclusions caused by metrics being **snapshots, gauges, or cumulative counters**, as well as sampling, label cardinality, or clock skew.
+6. Execute a hypothesis-driven incident runbook with verifiable evidence and explicit STOP conditions.
+7. Design an observability contract for producer, broker, and consumer to resolve incidents without purging or resetting queues.
 
-## 2. Mô hình chứng cứ: ba góc nhìn không thể thay thế nhau
+## 2. Evidence Model: Three Irreplaceable Perspectives
 
 ```mermaid
 flowchart LR
@@ -40,22 +40,22 @@ flowchart LR
     D -. "Commit and idempotency facts" .-> L
 ```
 
-Một message có thể đi qua nhiều tầng:
+A message crosses multiple boundaries:
 
-| Ranh giới | Bằng chứng chính | Không được suy ra |
+| Boundary | Primary Evidence | What Cannot Be Inferred |
 | --- | --- | --- |
-| DB lưu event vào outbox | Transaction/row commit, outbox status. | Broker đã nhận message. |
-| Java gọi `basicPublish` hoặc `RabbitTemplate.convertAndSend` | `publish.attempt` log. | Broker đã xác nhận, message đã route hoặc consumer xử lý. |
-| Broker gửi **publisher confirm** | ACK/NACK callback/future và attempt ID. | Queue đúng nghiệp vụ đã nhận nếu không đối chiếu returns/topology. |
-| Routing từ exchange tới queue | Binding/queue ingress, mandatory return/alternate exchange và integration test. | Message đã được business consumer commit. |
-| Queue giữ hoặc delivery message | `messages_ready`, `messages_unacknowledged`, deliver rates, consumer registration. | DB đã commit hoặc sẽ không redeliver. |
-| Consumer nhận delivery | `consume.received` log có event ID, queue, redelivered flag. | Handler thành công hoặc ACK đã tới broker. |
-| DB thực hiện side effect | Transaction commit/processed-event ledger. | Broker đã nhận consumer ACK. |
-| Consumer yêu cầu ACK | `ack_requested` log hoặc channel API. | ACK chắc chắn đến broker; channel có thể mất ngay sau đó. |
+| DB stores event in outbox | Transaction/row commit, outbox status. | Broker received the message. |
+| Java calls `basicPublish` or `RabbitTemplate.convertAndSend` | `publish.attempt` log. | Broker confirmed, message routed, or consumer processed. |
+| Broker sends **publisher confirm** | ACK/NACK callback/future and attempt ID. | Target business queue received it without checking returns/topology. |
+| Routing from exchange to queue | Binding/queue ingress, mandatory return/alternate exchange, and integration test. | Business consumer committed the message. |
+| Queue holds or delivers message | `messages_ready`, `messages_unacknowledged`, deliver rates, consumer registration. | DB committed or will not receive redeliveries. |
+| Consumer receives delivery | `consume.received` log with event ID, queue, redelivered flag. | Handler succeeded or ACK reached the broker. |
+| DB performs side effect | Transaction commit/processed-event ledger. | Broker received consumer ACK. |
+| Consumer requests ACK | `ack_requested` log or channel API call. | ACK definitely reached broker; the channel could drop immediately after. |
 
-**Nguyên tắc:** metrics broker cho biết **xu thế và trạng thái tổng hợp**; log/ledger cho biết **hành trình một event cụ thể**. Muốn điều tra một đơn hàng bị thiếu, cần cả hai.
+**Principle:** broker metrics reveal **trends and aggregate state**; logs/ledgers reveal **the journey of a specific event**. Investigating a missing order requires both.
 
-### 2.1. Ví dụ cùng một snapshot nhưng hai nguyên nhân khác nhau
+### 2.1. Example: Same Snapshot, Two Opposite Root Causes
 
 ```text
 RabbitMQ:
@@ -64,38 +64,38 @@ RabbitMQ:
   consumers=1
 ```
 
-Hai kịch bản có thể có cùng snapshot:
+Two completely different scenarios share this exact snapshot:
 
-- **Healthy:** event đã delivery, consumer commit DB rồi ACK, queue trống là bình thường.
-- **Lost business effect:** raw Java consumer dùng `autoAck=true`, broker coi message đã ACK ngay khi gửi delivery, process crash trước DB commit.
+- **Healthy:** events were delivered, the consumer committed to the DB and ACKed, so an empty queue is normal.
+- **Lost business effect:** a raw Java consumer uses `autoAck=true`, so the broker treats the message as ACKed the moment it dispatches delivery, and the process crashes before DB commit.
 
-Không có metric queue depth nào tự phân biệt được hai kịch bản này. Cần log `consume.received`, `business.commit`, ACK mode và durable processed-event ledger.
+No queue depth metric can tell these two scenarios apart on its own. You need `consume.received`, `business.commit`, the effective ACK mode, and a durable processed-event ledger.
 
-### 2.2. Metric không phải event log
+### 2.2. Metrics Are Not an Event Log
 
-Metrics thường được scrape theo chu kỳ, ví dụ 15 giây, và phản ánh giá trị tổng hợp trong thời điểm hoặc khoảng thời gian. Một message tồn tại trong queue chỉ 20 ms có thể đến và đi **giữa hai lần scrape**, nên không xuất hiện trong ảnh chụp `messages_ready`. Ngược lại, tăng `messages_ready` có thể đại diện hàng nghìn events, không cho biết `eventId` nào đang ở đó.
+Metrics are scraped periodically—for instance every 15 seconds—and reflect aggregated values at a point in time or over an interval. A message residing in a queue for only 20 ms can arrive and leave **between two scrapes**, never appearing in `messages_ready` snapshots. Conversely, rising `messages_ready` can represent thousands of events without revealing which `eventId` is stuck inside.
 
-Log có event ID hỗ trợ truy vết nhưng cũng có giới hạn: sampling, async logging buffer, redaction, clock skew hoặc log pipeline outage. **Không có log** không phải bằng chứng tuyệt đối sự kiện **không xảy ra**; bổ sung outbox/DB và broker counters/definitions.
+Event-ID logs aid tracing, yet they also have limits: sampling, async logging buffers, redaction, clock skew, or log pipeline outages. **Absence of a log** is not absolute proof an event **did not happen**; corroborate with outbox/DB state and broker counters/definitions.
 
-## 3. Chuẩn hóa danh tính và mốc thời gian để join dữ liệu
+## 3. Standardizing Identities and Timestamps to Join Data
 
-### 3.1. Chọn đúng các ID
+### 3.1. Choosing the Right IDs
 
-| Trường | Nguồn sinh | Giữ ổn định bao lâu? | Dùng để làm gì? |
+| Field | Generated By | How Long Kept Stable? | Purpose |
 | --- | --- | --- | --- |
-| `eventId` / `messageId` | Producer/outbox. | Cùng logical event qua mọi lần gửi lại. | Đối soát nghiệp vụ, idempotency và hành trình event. |
-| `attemptId` / `CorrelationData.id` | Publisher trước mỗi lần `basic.publish`. | Chỉ một publish attempt. | Ghép send, confirm, return, timeout; phân biệt retries. |
-| `correlationId` | Request/workflow/caller. | Theo workflow hoặc request. | Nối nhiều events, RPC request-reply và traces. |
-| `traceId` / spanId | Tracing SDK/instrumentation. | Theo distributed trace/span. | Truy xem call chain và latency khi trace được giữ. |
-| `deliveryTag` | RabbitMQ channel. | **Chỉ trong một channel**. | ACK/NACK đúng delivery; không phải khóa idempotency. |
-| `queue`/`vhost`/`exchange`/`routingKey` | Topology/app effective configuration. | Theo lần publish/consume. | Định danh điểm kiểm tra, tránh nhìn nhầm môi trường. |
-| `node`/`connectionName`/`clientProvidedName` | Broker/connection factory. | Theo connection lifetime. | Ghép connection churn với broker node/rollout. |
+| `eventId` / `messageId` | Producer/outbox. | Same logical event across all retries. | Business reconciliation, idempotency, and event lineage. |
+| `attemptId` / `CorrelationData.id` | Publisher before each `basic.publish`. | Single publish attempt only. | Match send, confirm, return, timeout; distinguish retries. |
+| `correlationId` | Request/workflow/caller. | Per workflow or request. | Link multiple events, RPC request-reply, and traces. |
+| `traceId` / `spanId` | Tracing SDK/instrumentation. | Per distributed trace/span. | Inspect call chains and latency when traces are retained. |
+| `deliveryTag` | RabbitMQ channel. | **Only within one channel**. | ACK/NACK a specific delivery; not an idempotency key. |
+| `queue`/`vhost`/`exchange`/`routingKey` | Effective topology/app config. | Per publish/consume. | Pinpoint checkpoints and avoid checking the wrong environment. |
+| `node`/`connectionName`/`clientProvidedName` | Broker/connection factory. | Per connection lifetime. | Correlate connection churn with broker nodes/rollouts. |
 
-RabbitMQ không tự đảm bảo `messageId` là duy nhất hoặc deduplicate theo nó. Ứng dụng phải tạo `eventId` ổn định khi cần và consumer phải có idempotency storage tương ứng.
+RabbitMQ does not enforce `messageId` uniqueness or deduplicate by it. Applications must generate stable `eventId` values when needed, and consumers must maintain corresponding idempotency storage.
 
-### 3.2. Cấu trúc một log event có thể truy vấn
+### 3.2. Queryable Event Log Structure
 
-Ví dụ minh họa cho producer:
+Illustrative producer log:
 
 ```json
 {
@@ -115,86 +115,86 @@ Ví dụ minh họa cho producer:
 }
 ```
 
-Đây là **schema log do ứng dụng sở hữu**, không phải JSON mà RabbitMQ tự phát ra. Không ghi password, Erlang cookie, AMQP URI có credential, certificate private key, payload đơn hàng hoặc PII. `queueTypeExpected` chỉ là ý định ứng dụng; phải kiểm tra **queue type thực tế** trên broker.
+This is an **application-owned log schema**, not JSON emitted automatically by RabbitMQ. Never log passwords, Erlang cookies, AMQP URIs containing credentials, certificate private keys, order payloads, or PII. `queueTypeExpected` is merely application intent; always verify the **actual queue type** on the broker.
 
-### 3.3. Đồng hồ UTC, monotonic clock và lệch thời gian
+### 3.3. UTC Clocks, Monotonic Clocks, and Clock Skew
 
-Khi join broker/node/application logs:
+When joining broker/node/application logs:
 
-1. Ghi thời điểm bằng UTC theo format ISO 8601, có timezone/offset, ví dụ `2026-11-28T08:15:21.115Z`.
-2. Bảo đảm hosts/pods đồng bộ giờ, giám sát clock offset và hiểu độ trễ log pipeline.
-3. Tính **duration** trong một process bằng `System.nanoTime()` (hoặc monotonic timer phù hợp), không lấy chênh lệch hai wall clocks từ hai hosts làm latency “chính xác”.
-4. Khi join log theo thời gian, dùng **cửa sổ dung sai** dựa vào clock skew, queueing và ingestion delay; ưu tiên `eventId`/`attemptId` hơn cách ghép bằng timestamp.
-5. Tách `eventTime` (sự kiện được tạo), `publishTime`, `enqueueTime` nếu có đo, `deliverTime` và `commitTime`; không gọi chúng đều là “latency RabbitMQ”.
+1. Record timestamps in UTC using ISO 8601 format with explicit timezone/offset, e.g., `2026-11-28T08:15:21.115Z`.
+2. Keep hosts/pods time-synchronized, monitor clock offset, and account for log ingestion delay.
+3. Measure **durations** within a single process using `System.nanoTime()` (or an appropriate monotonic timer); never subtract two wall clocks across separate hosts as "exact" latency.
+4. When joining logs by time, apply a **tolerance window** accounting for clock skew, queueing, and ingestion delay; prefer `eventId`/`attemptId` over timestamp-only joins.
+5. Separate `eventTime` (when the event was created), `publishTime`, `enqueueTime` (if measured), `deliverTime`, and `commitTime`; do not lump all of them together as "RabbitMQ latency."
 
-Ví dụ API nhận order lúc `08:00:00Z`, publisher có confirm lúc `08:00:01Z`, consumer DB commit lúc `08:03:00Z`. Publisher confirm khoảng một giây **không phản ánh** ba phút waiting/processing phía downstream.
+For example, the API receives an order at `08:00:00Z`, the publisher receives a confirm at `08:00:01Z`, and the consumer commits to the DB at `08:03:00Z`. A ~1-second publisher confirm **does not reflect** the three minutes of downstream waiting/processing.
 
-### 3.4. Không gắn mỗi event ID làm Prometheus label
+### 3.4. Never Use Per-Event IDs as Prometheus Labels
 
-`eventId`, `attemptId`, `correlationId` và `traceId` thường có số giá trị tăng không giới hạn. Đưa chúng vào Prometheus labels tạo cardinality cao, tăng RAM/storage và khó giám sát.
+`eventId`, `attemptId`, `correlationId`, and `traceId` have unbounded cardinality. Putting them into Prometheus labels causes label explosion, drives up RAM/storage usage, and breaks monitoring.
 
-- **Metrics:** dùng labels hữu hạn như `service`, `environment`, `vhost`, `queue`, `outcome`, với ngân sách cardinality cụ thể.
-- **Logs/traces:** giữ IDs từng event, có retention/index/sampling policy.
-- **Database ledger/outbox:** lưu thông tin bền vững cần đối soát ngay cả khi trace đã bị sampling.
+- **Metrics:** use bounded labels like `service`, `environment`, `vhost`, `queue`, `outcome` under a strict cardinality budget.
+- **Logs/traces:** store per-event IDs with appropriate retention, indexing, and sampling policies.
+- **Database ledger/outbox:** preserve durable reconciliation facts even if traces are sampled away.
 
-Không được log full message body chỉ để “tìm message thất lạc”; đó là rủi ro bảo mật và chi phí lớn.
+Never log full message bodies just to "find missing messages"; doing so introduces serious security risks and high storage overhead.
 
-## 4. Chuẩn bị trước incident: những nguồn dữ liệu nào phải tồn tại?
+## 4. Pre-Incident Readiness: Which Data Sources Must Exist?
 
-### 4.1. RabbitMQ broker
+### 4.1. RabbitMQ Broker
 
-Tùy phiên bản và plugin đã bật, nên có:
+Depending on version and enabled plugins, you should capture:
 
-- **Node/cluster health:** running nodes, partitions, Erlang/RabbitMQ version, memory/disk alarms, file descriptors/sockets, CPU/GC và disk I/O.
-- **Queue depth:** messages ready, messages unacknowledged, total messages, consumer count; chú ý vhost/queue.
-- **Flows/rates:** publishes vào exchanges/queues, deliveries, consumer ACKs, redeliveries, dead-letter/reject/expired/overflow nếu exporter/version cung cấp.
-- **Connections/channels:** connections opened/closed, churn, channels, connection users/client names và network bytes.
-- **Quorum queues/streams:** leader, online members, replica status, majority/lag theo tooling version.
+- **Node/cluster health:** running nodes, partitions, Erlang/RabbitMQ versions, memory/disk alarms, file descriptors/sockets, CPU/GC, and disk I/O.
+- **Queue depth:** `messages_ready`, `messages_unacknowledged`, total messages, consumer count; scoped by vhost/queue.
+- **Flows/rates:** exchange/queue publishes, deliveries, consumer ACKs, redeliveries, and dead-letter/reject/expired/overflow counts if exported by your version.
+- **Connections/channels:** connections opened/closed, churn, channels, connection users/client names, and network bytes.
+- **Quorum queues/streams:** leader, online members, replica status, majority/lag per version tooling.
 - **Management definitions:** exchanges, bindings, policies, queue type/arguments, vhosts, DLX/DLQ.
 
-RabbitMQ thường cung cấp Prometheus metrics qua `rabbitmq_prometheus` plugin, thường trên HTTP port `15692` khi enabled/configured. Management UI/API là một mặt phẳng khác, thường dùng port `15672` (HTTP) hoặc `15671` (HTTPS) nếu được cấu hình. **Không giả định mọi plugin, listener và metric đều bật trong mọi deployment.**
+RabbitMQ typically exposes Prometheus metrics via the `rabbitmq_prometheus` plugin, commonly on HTTP port `15692` when enabled/configured. Management UI/API is a separate plane, usually on port `15672` (HTTP) or `15671` (HTTPS) if configured. **Never assume all plugins, listeners, and metrics are enabled in every deployment.**
 
-### 4.2. Java/Spring AMQP application
+### 4.2. Java / Spring AMQP Application
 
-Publisher nên có:
+Publisher telemetry should capture:
 
-- `publish.attempt`, `publish.confirm_ack`/`nack`, `publish.returned` và `publish.unknown`/timeout.
-- Số outstanding confirms và **tuổi attempt pending lớn nhất**.
-- Tốc độ logical events từ outbox so với số publish attempts (bao gồm retries).
-- Confirm latency p50/p95/p99, tách outcome và phân biệt send-call vs confirm.
+- `publish.attempt`, `publish.confirm_ack`/`nack`, `publish.returned`, and `publish.unknown`/timeout.
+- Outstanding confirm count and **age of the oldest pending attempt**.
+- Rate of logical events from outbox versus publish attempts (including retries).
+- Confirm latency p50/p95/p99, segmented by outcome and separating send-call duration from confirm duration.
 
-Consumer nên có:
+Consumer telemetry should capture:
 
 - `consume.received`, `business.processing_started`, `business.committed`/`failed`, `consume.ack_requested`/`nack_requested`.
-- Processing latency p50/p95/p99, redelivery flag, retry attempts và DLQ/quarantine reasons.
-- Current DB health: connection pool, lock waits, retries, transaction errors.
-- Processed-event idempotency ledger, business status và outbox backlog.
+- Processing latency p50/p95/p99, `redelivered` flag, retry attempts, and DLQ/quarantine reasons.
+- Current DB health: connection pool usage, lock waits, retries, transaction errors.
+- Processed-event idempotency ledger, business status, and outbox backlog.
 
-Nếu chỉ có metrics RabbitMQ, người trực ca sẽ không biết **DB commit** đã xảy ra chưa; nếu chỉ có app logs, người trực ca có thể không biết broker đang mất quorum hoặc disk alarm.
+With only RabbitMQ metrics, on-call will not know whether the **DB commit** occurred; with only app logs, on-call may miss a broker losing quorum or hitting a disk alarm.
 
-### 4.3. Bốn nguyên tắc giữ bằng chứng
+### 4.3. Four Principles for Preserving Evidence
 
-1. Snapshot **đúng khoảng thời gian incident**, không thay thế bằng “hiện tại đang bình thường” sau khi rollback.
-2. Ghi query scope, timestamp, source version, metric semantics và các biến lọc.
-3. Giữ read-only evidence trước khi sửa topology/policies; thao tác purge/delete làm mất dữ liệu và bằng chứng.
-4. Chú thích **nguồn quan sát** cho mỗi kết luận: broker metrics, broker logs, application logs, traces, outbox/DB hay synthetic test.
+1. Capture snapshots **for the exact incident window**; never substitute "everything looks fine now" after a rollback.
+2. Record query scope, timestamps, source versions, metric semantics, and filter variables.
+3. Preserve read-only evidence before changing topology/policies; purge/delete destroys both data and evidence.
+4. Annotate the **observation source** for every claim: broker metrics, broker logs, application logs, traces, outbox/DB, or synthetic test.
 
-## 5. Đọc đúng ngữ nghĩa broker metrics: gauge, counter, rate, histogram
+## 5. Reading Broker Metrics Properly: Gauge, Counter, Rate, Histogram
 
-Đây là bước quan trọng trước khi truy vấn Prometheus hoặc Management API. Nếu so sai đơn vị/phạm vi, ngay cả dashboard đẹp cũng dẫn tới kết luận sai.
+This step is critical before querying Prometheus or the Management API. Comparing mismatched units or scopes causes even clean dashboards to mislead you.
 
-### 5.1. Gauge cho biết trạng thái tại thời điểm
+### 5.1. Gauges Reflect State at a Point in Time
 
-| Gauge | Cách diễn giải | Không nên suy ra |
+| Gauge | How to Interpret | What Not to Infer |
 | --- | --- | --- |
-| `messages_ready` | Số messages đang chờ delivery tại thời điểm quan sát. | Tổng số publishes hoặc messages đã mất trong 5 phút. |
-| `messages_unacknowledged` | Số deliveries đang chờ consumer ACK trên queue. | Số message DB đã commit. |
-| `messages` | Tổng số message đang ở queue theo semantics exporter (thường ready + unacked). | Tổng message từ khi broker start. |
-| `consumers` | Số consumer registrations tại thời điểm. | Consumer đang xử lý khỏe, commit được DB. |
-| Connections/channels open | Các connection/channel hiện có. | Có bao nhiêu logical events sẽ thành công. |
-| Disk/memory resources | Mức dùng/thông số hiện tại. | Tự động giải thích publish confirm latency nếu không xem trend. |
+| `messages_ready` | Messages awaiting delivery at observation time. | Total publishes or messages lost over 5 minutes. |
+| `messages_unacknowledged` | Deliveries awaiting consumer ACK on the queue. | Messages already committed to the DB. |
+| `messages` | Total messages currently in the queue per exporter semantics (usually ready + unacked). | Cumulative messages since broker start. |
+| `consumers` | Consumer registrations at observation time. | Consumers are healthy and committing DB transactions. |
+| Open connections/channels | Currently open connections/channels. | How many logical events will succeed. |
+| Disk/memory resources | Current usage/headroom values. | Automatically explains publish confirm latency without checking trends. |
 
-Ví dụ:
+Example:
 
 ```text
 08:00:00 ready=100   unacked=50
@@ -202,153 +202,153 @@ Ví dụ:
 08:00:30 ready=900   unacked=50
 ```
 
-Queue đang có backlog ready tăng theo xu hướng, nhưng **chưa thể kết luận nguyên nhân**. Có thể publisher ingress tăng, consumer chậm, consumer count giảm, TTL/retry thay đổi hoặc một queue khác được reroute sang đây.
+The queue shows a rising `ready` backlog trend, yet **you cannot yet conclude the root cause**. Producer ingress may have spiked, consumers may be slow, consumer count may have dropped, TTL/retry settings may have changed, or another queue may have been rerouted here.
 
-### 5.2. Counter tích lũy phải chuyển thành rate đúng cách
+### 5.2. Cumulative Counters Must Be Converted to Rates Properly
 
-Các counters thường tăng theo số sự kiện cho đến khi broker/process/application restart hoặc metric reset. Muốn hỏi “mỗi giây có bao nhiêu ACK?” cần tính **tốc độ trên khoảng thời gian**, không nhìn giá trị tuyệt đối.
+Counters accumulate event counts until the broker/process/application restarts or resets metrics. To ask "how many ACKs per second?" compute a **rate over an interval**, rather than looking at raw cumulative numbers.
 
 ```text
-publish_total tăng từ 1.200.000 lên 1.215.000 trong 5 phút
-  Δ = 15.000 publishes / 300 s ≈ 50 publishes/s
+publish_total rises from 1,200,000 to 1,215,000 in 5 minutes
+  Δ = 15,000 publishes / 300 s ≈ 50 publishes/s
 ```
 
-Trong Prometheus thường dùng `rate(counter[5m])` hoặc `increase(counter[5m])`, không lấy `rate(gauge[5m])` để giải thích mức backlog một cách máy móc và không dùng `increase` trên gauge (nó chỉ phù hợp counter). Counters có thể reset khi restart, còn `rate`/`increase` được thiết kế để xử lý reset theo semantics Prometheus.
+In Prometheus, use `rate(counter[5m])` or `increase(counter[5m])`; never mechanically apply `rate(gauge[5m])` to explain backlog levels, and never apply `increase` to a gauge (it belongs only on counters). Counters can reset on restarts, and `rate`/`increase` handle counter resets according to Prometheus semantics.
 
-**Cảnh báo tổng hợp:** một counter có thể phản ánh message đi qua **exchange** trong khi counter khác phản ánh queue deliveries hoặc messages vào nhiều queues sau fanout. Không thể lấy hai counters ở hai scopes/đơn vị khác nhau để tính “messages bị mất” bằng phép trừ trực tiếp.
+**Aggregation warning:** one counter may track messages passing through an **exchange**, while another counts queue deliveries or messages replicated into multiple queues after fanout. You cannot subtract two counters from different scopes/units to claim "lost messages."
 
-### 5.3. Histogram/timer có điều kiện thống kê
+### 5.3. Histograms/Timers Have Statistical Conditions
 
-Latency p99 từ ứng dụng khác metrics broker publish/deliver rates. Nếu ứng dụng chỉ ghi duration khi **confirm ACK đã đến**, các publishes đang treo/chưa timeout **không xuất hiện trong histogram**. P99 có thể vẫn đẹp trong lúc pending confirms và oldest pending age đang tăng.
+Application p99 latency differs from broker publish/deliver rate metrics. If an app records duration only when a **confirm ACK arrives**, hung/not-yet-timed-out publishes **do not appear in the histogram**. P99 can look great even while pending confirms and oldest pending age are climbing.
 
-Để đo publish reliability:
+To measure publish reliability:
 
-- `attempt_count` theo outcome `ACK_NO_RETURN`/`RETURNED`/`NACK`/`UNKNOWN`.
-- Confirm duration p50/p95/p99 cho những attempts có kết quả.
-- Pending confirms gauge và age lớn nhất của attempt chưa hoàn tất.
-- Logical outbox events pending, retries count và oldest outbox age.
-- Confirm success rate theo điều kiện **business routing contract**, không tính returned message là delivered.
+- `attempt_count` broken down by `ACK_NO_RETURN`/`RETURNED`/`NACK`/`UNKNOWN`.
+- Confirm duration p50/p95/p99 for completed attempts.
+- Pending confirms gauge and maximum age of incomplete attempts.
+- Pending logical outbox events, retry count, and oldest outbox age.
+- Confirm success rate measured against the **business routing contract**, never counting returned messages as delivered.
 
-Tương tự consumer processing timer nếu chỉ ghi lúc handler success sẽ che mất những handlers thất bại/timeout. Tách metrics `processed`, `failed`, `requeued` và `dead_lettered` khi có thể.
+Likewise, if a consumer processing timer records only successful handlers, it masks failing/timing-out handlers. Split `processed`, `failed`, `requeued`, and `dead_lettered` metrics wherever possible.
 
-### 5.4. Scope và fanout: sao `published` không bằng `delivered`?
+### 5.4. Scope and Fanout: Why `published` Does Not Equal `delivered`
 
-Một exchange `fanout` có thể route một message tới ba queues; điều này tạo một publish attempt nhưng nhiều queue copies/deliveries. Cùng một queue có thể redeliver một event nhiều lần khi consumer chưa ACK. Vì vậy:
+A `fanout` exchange can route one published message into three queues, producing one publish attempt but multiple queue copies/deliveries. A single queue can also redeliver an event multiple times before the consumer ACKs. Thus:
 
 ```text
 1 publisher publish
   -> 3 queue copies
-  -> queue A delivery 1 lần
-  -> queue B delivery 2 lần do redelivery
-  -> queue C delivery 1 lần
+  -> queue A: 1 delivery
+  -> queue B: 2 deliveries due to redelivery
+  -> queue C: 1 delivery
 
 Published attempts = 1
 Queue copies       = 3
 Deliveries         = 4
-Business commits   = 0..3 (tùy ứng dụng)
+Business commits   = 0..3 (depends on application)
 ```
 
-Số `deliveries > publishes` chưa chắc là lỗi; cần xem topology, redeliveries và idempotency. Số `ACKs > logical events` có thể do nhiều consumers/queues theo contract hoặc retry/resend khác nhau.
+`deliveries > publishes` is not automatically an error; check topology, redeliveries, and idempotency. `ACKs > logical events` can stem from multiple consumers/queues per contract or distinct retry/resends.
 
-### 5.5. Counters không phải “trạng thái đúng lúc xảy ra”
+### 5.5. Counters Are Not "Exact Real-Time State During Restarts"
 
-Khi broker restart trong incident:
+When a broker restarts during an incident:
 
-- Queue depth có thể trở lại theo persistent data hoặc khác đi theo durability/TTL.
-- Counters trong process có thể reset.
-- Một series có thể đổi labels vì node/pod name mới.
-- Scrapes có thể thiếu vài phút, khiến `rate` và p99 thiếu mẫu.
+- Queue depth may return per persistent data or differ based on durability/TTL.
+- In-process counters can reset.
+- Series labels may change due to new node/pod names.
+- Scrapes may miss minutes of samples, leaving gaps in `rate` and p99.
 
-Ghi lại restart times, scrape gaps và các lần deploy để không quy đoạn đồ thị đứt gãy thành “throughput về 0 do consumer”.
+Document restart timestamps, scrape gaps, and deployments so broken charts are not misread as "throughput dropped to 0 due to consumers."
 
-## 6. Thu thập dữ liệu từ RabbitMQ an toàn
+## 6. Collecting Data Safely from RabbitMQ
 
-### 6.1. CLI chỉ đọc
+### 6.1. Read-Only CLI
 
-Trên host/container có quyền và đúng Erlang cookie/nodename, các lệnh thường dùng:
+On an authorized host/container with matching Erlang cookie and nodename, common commands include:
 
 ```bash
-# Trạng thái node, listeners, alarms.
+# Node status, listeners, alarms.
 rabbitmq-diagnostics -q ping
 rabbitmq-diagnostics -q check_running
 rabbitmq-diagnostics listeners
 rabbitmq-diagnostics status
 rabbitmq-diagnostics -q check_local_alarms
 
-# Membership và tình trạng cluster.
+# Cluster membership and state.
 rabbitmqctl cluster_status
 
-# Queue hiện tại, tách ready và unacked.
+# Current queues, separating ready and unacked.
 rabbitmqctl list_queues -p orders \
   name type messages_ready messages_unacknowledged consumers
 
-# Routing/policy ở đúng vhost.
+# Routing/policies in the target vhost.
 rabbitmqctl list_exchanges -p orders name type durable
 rabbitmqctl list_bindings -p orders
 rabbitmqctl list_policies -p orders
 ```
 
-Các tên subcommand/field names có thể khác hoặc không được hỗ trợ ở một số RabbitMQ versions; kiểm tra `rabbitmqctl help list_queues` và `rabbitmq-diagnostics help`. Nếu queue count/connection count rất lớn, truy vấn liệt kê toàn bộ cũng gây tải; cân nhắc giới hạn vhost/fields và dùng Prometheus cho time series.
+Subcommands and field names vary across RabbitMQ versions and may be unsupported in some releases; verify with `rabbitmqctl help list_queues` and `rabbitmq-diagnostics help`. If queue or connection counts are massive, full listings add broker load; scope by vhost/fields and rely on Prometheus for time series.
 
-**Không bao giờ chạy** `purge_queue`, `delete_queue`, `reset` hoặc `force_reset` chỉ để xem “message còn không”. Chúng có thể làm mất data hoặc thay đổi cluster state.
+**Never run** `purge_queue`, `delete_queue`, `reset`, or `force_reset` merely to see "if messages are still there." They destroy data or alter cluster state.
 
-### 6.2. Prometheus plugin và scrape endpoint
+### 6.2. Prometheus Plugin and Scrape Endpoint
 
-Trên RabbitMQ cluster đã được vận hành theo chính sách:
+On an actively managed RabbitMQ cluster under policy:
 
 ```bash
-# Chỉ quan sát trên broker có plugin/port đã được cấu hình:
+# Observe only on a broker whose plugin/port is already configured:
 rabbitmq-plugins list -e
 
-# Tùy deployment, Prometheus plugin thường phục vụ endpoint trên 15692.
-# Chỉ dùng nội bộ qua network/endpoint đã được cấp phép.
+# Depending on deployment, the Prometheus plugin commonly serves on 15692.
+# Access only internally via approved networks/endpoints.
 curl --fail --silent --show-error \
   http://rabbitmq-metrics.internal.example:15692/metrics
 ```
 
-**Không** tự bật plugin, mở firewall hoặc expose metrics public để làm bài tập production. Exporter có thể trả rất nhiều series chứa topology nội bộ. Management HTTP API, Prometheus plugin, Spring Actuator và OpenTelemetry Collector là **nguồn dữ liệu khác nhau**, cần xác định đâu là nguồn của mỗi series.
+**Never** enable plugins ad hoc, punch firewall holes, or expose metrics publicly during production troubleshooting. Exporters can return large series exposing internal topology. Management HTTP API, Prometheus plugin, Spring Actuator, and OpenTelemetry Collector are **separate data sources**—track which source produced each series.
 
-RabbitMQ có nhiều kiểu endpoint/metric families (aggregate, per-object hoặc detailed) tùy version và cách cấu hình plugin. **Không giả định** metric per-queue luôn có sẵn hoặc tên/labels giống một ví dụ trên mạng. Kiểm tra chính endpoint `/metrics` và documentation của phiên bản; nếu thiếu per-object metrics, dùng cách thu thập chi tiết đã được hỗ trợ mà không phá vỡ cardinality budget.
+RabbitMQ exposes different endpoint/metric families (aggregated, per-object, or detailed) depending on version and plugin settings. **Never assume** per-queue metrics are always enabled or share identical names/labels with online snippets. Check the actual `/metrics` endpoint and version documentation; if per-object metrics are disabled, use supported detailed collection without blowing up cardinality budgets.
 
-### 6.3. Management HTTP API (nếu được bật)
+### 6.3. Management HTTP API (If Enabled)
 
-Ví dụ truy vấn queue qua HTTP API trong vhost `orders`:
+Example querying a queue via HTTP API in vhost `orders`:
 
 ```bash
-# Endpoint HTTPS minh họa, user do hệ thống cấp qua secret handling.
-# curl sẽ yêu cầu password theo cơ chế --user USER không kèm password.
+# Illustrative HTTPS endpoint; user provided via approved secret handling.
+# curl prompts for password when using --user USER without a password.
 curl --fail --silent --show-error \
   --cacert /path/to/approved-ca.pem \
   --user "$RABBITMQ_USER" \
   "https://mq-admin.internal.example:15671/api/queues/orders/inventory.order-created.q"
 ```
 
-Vhost `/` cần URL encode `%2F` khi là path segment. Management API có thể hiển thị queue depth, consumer info và các thông số rates hoặc policies, nhưng **không** phải audit log per-message. Các responses có thể chứa cấu hình nhạy cảm; dùng quyền hạn tối thiểu, không commit ra repository hay paste lên kênh public.
+Vhost `/` must be URL-encoded as `%2F` in path segments. The Management API can show queue depth, consumer details, rates, and policies, but it is **not** a per-message audit log. Responses may contain sensitive config; enforce least privilege and never commit outputs to repositories or paste them into public channels.
 
-### 6.4. Cảnh báo với RabbitMQ Management “Get messages”
+### 6.4. Warning Regarding RabbitMQ Management "Get messages"
 
-Lấy message từ queue qua UI/API có thể là **một hành động consume** với ack/requeue semantics tương ứng; nó không phải phép đọc không tác động như `SELECT` trên database snapshot.
+Fetching messages through the UI/API can be a **consume action** with corresponding ack/requeue semantics; it is not a side-effect-free read like `SELECT` on a database snapshot.
 
-- Không dùng “Get messages” bừa bãi trên queue production để tìm event ID.
-- Không chọn ACK nếu chỉ muốn nhìn payload.
-- Ưu tiên logs, tracing, outbox/processed-event ledger, queue metrics và DLQ quan sát theo quy trình có quyền.
-- Nếu bắt buộc đọc một DLQ payload, dùng quy trình quarantine/requeue được phê duyệt và bảo vệ dữ liệu nhạy cảm.
+- Do not use "Get messages" casually on production queues to hunt for an event ID.
+- Never choose ACK if you only intend to inspect a payload.
+- Prefer logs, tracing, outbox/processed-event ledgers, queue metrics, and authorized DLQ inspection.
+- If inspecting a DLQ payload is strictly necessary, follow an approved quarantine/requeue process while safeguarding sensitive data.
 
-### 6.5. Đúng node, đúng queue type
+### 6.5. Exact Node, Exact Queue Type
 
-Quorum queue có leader/voting members; một broker node đang running không chứng minh queue thiếu majority vẫn hoạt động. Khi nghi failover/partition, kết hợp `cluster_status` với **queue-specific status** theo phiên bản, ví dụ kiểm tra trợ giúp trước:
+Quorum queues have a leader and voting members; one running broker node does not prove a queue lacking majority is healthy. When suspecting failover/partition, pair `cluster_status` with **version-appropriate queue-specific status**, checking help first:
 
 ```bash
 rabbitmq-queues help quorum_status
-# Nếu binary/version hỗ trợ:
+# If supported by binary/version:
 rabbitmq-queues quorum_status -p orders inventory.order-created.q
 ```
 
-Không tự suy queue N=5 chỉ vì cluster có năm nodes; majority được tính theo **voting members thật của queue ấy**. Với streams, leadership/replica lag và consumer offsets có semantics khác, cần dashboard/tooling chuyên biệt.
+Never assume N=5 for a queue simply because the cluster has five nodes; majority is calculated over that **queue's actual voting members**. For streams, leadership/replica lag and consumer offsets follow different semantics requiring specialized dashboards/tooling.
 
-## 7. Kịch bản join dữ liệu: dựng một timeline có kiểm chứng
+## 7. Data-Joining Scenario: Building a Verifiable Timeline
 
-Giả sử có một event nghi mất:
+Suppose an event is suspected missing:
 
 ```text
 eventId:       evt-order-101
@@ -360,33 +360,33 @@ targetQueue:   inventory.order-created.q
 incident:      08:15Z - 08:30Z
 ```
 
-### 7.1. Tìm hành trình theo sáu câu hỏi
+### 7.1. Trace the Journey via Six Questions
 
-1. **Source/outbox có event không?** Tra `eventId` trong outbox/DB transaction, trạng thái là `pending` hay `published`? Nếu row chưa commit, không bắt đầu bằng RabbitMQ.
-2. **Có publish attempt không?** Tìm `rabbit.publish.attempt` theo `eventId`, lấy mọi `attemptId` và exchange/key/host/vhost thực tế.
-3. **Broker xác nhận thế nào?** Ghép confirm ACK/NACK, `basic.return`, timeout/connection closed theo từng `attemptId`. Ghi rõ **unknown**, không suy chưa publish.
-4. **Queue nào nhận?** So binding/policies tại thời điểm publish, queue ingress rates/ready/unacked và vhost. Nếu không có bằng chứng per-event từ broker, ghi “có khả năng”, không khẳng định.
-5. **Consumer nào xử lý?** Tìm `consume.received` theo eventId và các attempts/redelivery flags; xem consumers count, prefetch, DB error logs.
-6. **Business commit/ACK ra sao?** Tra processed-event ledger/transaction result, rồi đối chiếu `ack_requested`, DLQ, redelivery và pending retries.
+1. **Does the source/outbox hold the event?** Look up `eventId` in the outbox/DB transaction—is its state `pending` or `published`? If the row never committed, do not start with RabbitMQ.
+2. **Was there a publish attempt?** Search `rabbit.publish.attempt` by `eventId`, collecting every `attemptId` and actual exchange/key/host/vhost.
+3. **How did the broker respond?** Join confirm ACK/NACK, `basic.return`, and timeouts/connection closures by `attemptId`. Mark timeouts **unknown**, never assuming "not published."
+4. **Which queue received it?** Verify bindings/policies active at publish time, queue ingress rates/ready/unacked, and vhost. Without per-event broker confirmation, phrase this as "likely," not certainty.
+5. **Which consumer processed it?** Search `consume.received` by `eventId`, checking attempts/`redelivered` flags, consumer counts, prefetch, and DB error logs.
+6. **What happened with business commit/ACK?** Query the processed-event ledger/transaction outcome, then check `ack_requested`, DLQ, redeliveries, and pending retries.
 
-### 7.2. Timeline minh họa
+### 7.2. Illustrative Timeline
 
-| UTC | Nguồn | Dữ liệu | Kết luận có căn cứ |
+| UTC | Source | Data | Evidence-Based Conclusion |
 | --- | --- | --- | --- |
-| 08:15:00.100 | Order DB | `outbox evt-101 inserted & committed` | Event logic tồn tại bền vững tại source. |
-| 08:15:00.150 | Publisher log | `publish.attempt attemptId=a1` | Ứng dụng đã thử gửi. |
-| 08:15:00.180 | Publisher log | `confirm_ack a1`, `returned=false` | Broker xử lý publish và không có mandatory return quan sát được. |
-| 08:15:15 | RabbitMQ metrics | `ready` tăng; `consumers=0` | Backlog đang tăng vì không có consumer đăng ký (tại thời điểm đo). |
-| 08:16:04.050 | Consumer log | `consume.received evt-101` | Event đã được delivery tới consumer. |
-| 08:16:04.070 | Consumer/DB logs | `SQL transient failure` | Chưa chứng minh business commit. |
-| 08:16:04.100 | Consumer log | `nack_requested requeue=false` | App chủ động terminal-nack; cần kiểm tra DLX. |
-| 08:16:15 | DLQ metrics | `failed queue +1`, x-death reason rejected | Thích hợp giả thuyết message chuyển DLQ; vẫn cần per-event DLQ log nếu cần khẳng định event cụ thể. |
+| 08:15:00.100 | Order DB | `outbox evt-101 inserted & committed` | Logical event durably exists at source. |
+| 08:15:00.150 | Publisher log | `publish.attempt attemptId=a1` | Application attempted send. |
+| 08:15:00.180 | Publisher log | `confirm_ack a1`, `returned=false` | Broker processed publish with no observed mandatory return. |
+| 08:15:15 | RabbitMQ metrics | `ready` rising; `consumers=0` | Backlog growing because no consumer is registered (at scrape time). |
+| 08:16:04.050 | Consumer log | `consume.received evt-101` | Event delivered to consumer. |
+| 08:16:04.070 | Consumer/DB logs | `SQL transient failure` | No evidence of business commit. |
+| 08:16:04.100 | Consumer log | `nack_requested requeue=false` | App issued terminal NACK; inspect DLX. |
+| 08:16:15 | DLQ metrics | `failed queue +1`, x-death reason rejected | Consistent with message moving to DLQ; per-event DLQ log still needed to confirm specific event. |
 
-**Không lấy mốc 08:15:15 từ gauge như thời điểm `evt-101` được enqueue.** Snapshot chỉ cho biết tổng queue ready ở thời điểm scrape; xác nhận event-specific routing cần application receipt/consumer log, DLQ metadata hoặc instrumentation thích hợp.
+**Do not treat the 08:15:15 gauge timestamp as the moment `evt-101` was enqueued.** The snapshot only reports aggregate queue readiness at scrape time; confirming event-specific routing requires application receipt/consumer logs, DLQ metadata, or dedicated instrumentation.
 
-### 7.3. Lưu bằng chứng và độ tin cậy của kết luận
+### 7.3. Recording Evidence and Confidence Levels
 
-Mỗi nhận định nên ghi:
+Each finding should state:
 
 ```text
 Hypothesis: Inventory DB failure prevents business commit.
@@ -401,16 +401,16 @@ Confidence: HIGH for DB rollback, MEDIUM for exact DLQ path
 Next observation: inspect redacted DLQ metadata for evt-101
 ```
 
-Tách **quan sát**, **giả thuyết**, **thử nghiệm bác bỏ** và **kết luận**, không gắn nhãn root cause chỉ vì hai đồ thị cùng tăng một lúc.
+Separate **observations**, **hypotheses**, **falsification tests**, and **conclusions**; never declare root cause merely because two charts climb together.
 
-## 8. Spring AMQP: instrument publisher để đối chiếu confirm với broker metrics
+## 8. Spring AMQP: Instrumenting the Publisher to Join Confirms with Broker Metrics
 
-Ví dụ dùng **Java 17+, Spring Boot 3.x, Spring AMQP 3.x và Micrometer**. Nó minh họa cách nối `eventId` bền vững với `attemptId` của một publish; nếu dùng phiên bản thư viện khác, hãy xác minh API và autoconfiguration.
+Examples use **Java 17+, Spring Boot 3.x, Spring AMQP 3.x, and Micrometer**. They illustrate how to link a durable `eventId` to a publish `attemptId`; for other library versions, verify exact APIs and autoconfiguration.
 
-### 8.1. Cấu hình publisher confirms và mandatory returns
+### 8.1. Configuring Publisher Confirms and Mandatory Returns
 
 ```yaml
-# application.yml — broker và vhost test phải tồn tại.
+# application.yml — test broker and vhost must already exist.
 spring:
   application:
     name: order-publisher
@@ -431,9 +431,9 @@ management:
         include: health,prometheus
 ```
 
-Endpoint Spring Actuator `/actuator/prometheus` chỉ hoạt động nếu dự án có dependency registry Prometheus tương ứng (ví dụ `micrometer-registry-prometheus`) và security/exposure đúng. **Không expose Actuator metrics với topology/hostname nhạy cảm công khai.** Các dòng trên dùng env vars thay vì hardcode credential; account runtime không cần quyền admin.
+Spring Actuator `/actuator/prometheus` works only when the corresponding Prometheus registry dependency (e.g., `micrometer-registry-prometheus`) and proper security/exposure are configured. **Never publicly expose Actuator metrics containing sensitive topology/hostnames.** The snippet uses environment variables instead of hardcoded credentials; the runtime account does not need admin privileges.
 
-### 8.2. Publisher ghi bốn outcome, không đánh đồng ACK với delivered
+### 8.2. Publisher Recording Four Outcomes Without Equating ACK to Delivered
 
 File `ObservedEventPublisher.java`:
 
@@ -485,7 +485,7 @@ public class ObservedEventPublisher {
                 eventId, attemptId, correlationId,
                 "orders", "orders.events.x", routingKey);
 
-        // Đăng ký trước send để không bỏ lỡ confirm đến rất nhanh.
+        // Register before sending so a very fast confirm is never missed.
         correlation.getFuture().whenComplete((confirm, failure) -> {
             Outcome outcome;
             if (failure != null || confirm == null) {
@@ -515,7 +515,7 @@ public class ObservedEventPublisher {
                     },
                     correlation);
         } catch (AmqpException error) {
-            // Khi send lỗi, không suy broker chắc chắn chưa nhận message.
+            // On send failure, do not assume the broker definitely did not receive the message.
             finishOnce(result, eventId, attemptId, Outcome.UNKNOWN, startedNanos);
             log.warn("rabbit.publish.send_error eventId={} attemptId={} type={}",
                     eventId, attemptId, error.getClass().getSimpleName());
@@ -528,7 +528,7 @@ public class ObservedEventPublisher {
             CompletableFuture<PublishResult> result, String eventId,
             String attemptId, Outcome outcome, long startedNanos) {
         if (!result.complete(new PublishResult(eventId, attemptId, outcome))) {
-            return; // Không ghi metric hai lần khi lỗi đồng bộ đua với callback.
+            return; // Avoid double-recording metrics when synchronous error races with callback.
         }
 
         String label = outcome.name().toLowerCase();
@@ -549,19 +549,19 @@ public class ObservedEventPublisher {
 }
 ```
 
-**Điểm cần diễn giải đúng:**
+**Points to interpret carefully:**
 
-- `eventId`/`messageId` là **logical key**, giữ nguyên khi retry; `attemptId`/`CorrelationData.id` là key của mỗi publish attempt.
-- Spring AMQP có thể gắn returned message vào `CorrelationData` trước khi future confirm hoàn thành khi cấu hình returns/mandatory đúng; kiểm tra điều này bằng integration test trên phiên bản thực.
-- `ACK_NO_RETURN` chỉ có nghĩa broker gửi ACK và app không thấy return theo routing contract. Nếu binding dẫn đến **queue sai nhưng vẫn hợp lệ**, broker không thể tự biết đây là lỗi nghiệp vụ.
-- `UNKNOWN` là **trạng thái chưa thể xác nhận**, không phải “đã thất bại chắc chắn”. Retry phải dựa trên outbox và idempotent consumer.
-- Timer trên ghi elapsed tới **outcome được quan sát**. Với lỗi đồng bộ, đó không phải broker-confirm latency thuần; khi báo cáo p99 ACK, phải lọc outcome và tách lỗi.
-- Ví dụ chưa có timeout scheduler, bounded in-flight confirms, outbox persistence, reconnect policy hoặc retention cho pending futures. Trong production phải bổ sung; một future treo có thể **không được ghi histogram**.
-- Không đặt `eventId`/`attemptId` vào Micrometer tags; chúng nằm ở structured logs/ledger.
+- `eventId`/`messageId` is the **logical key** kept constant across retries; `attemptId`/`CorrelationData.id` keys a single publish attempt.
+- Spring AMQP attaches the returned message to `CorrelationData` before completing the confirm future when returns/mandatory are configured properly; verify this via an integration test on your exact version.
+- `ACK_NO_RETURN` means only that the broker sent ACK and the app observed no return under the routing contract. If a binding points to the **wrong valid queue**, the broker cannot identify that as a business error.
+- `UNKNOWN` is an **unconfirmed state**, not "definitely failed." Retries must rely on an outbox and an idempotent consumer.
+- The timer above measures elapsed time until an **observed outcome**. For synchronous errors, that is not pure broker-confirm latency; when reporting ACK p99, filter by outcome and isolate errors.
+- This example omits timeout scheduling, bounded in-flight confirms, outbox persistence, reconnect policies, and pending-future retention. Production must include them; a hanging future **may never enter the histogram**.
+- Never put `eventId`/`attemptId` into Micrometer tags; keep them in structured logs/ledgers.
 
-### 8.3. Khi muốn đo timeout và oldest pending
+### 8.3. Measuring Timeouts and Oldest Pending
 
-Production thường cần một bảng/outbox hoặc outstanding map:
+Production systems typically need an outbox table or bounded outstanding map:
 
 ```text
 publish attempt:
@@ -577,7 +577,7 @@ on confirm ACK/RETURN/NACK:
   remove from bounded outstanding set
 
 on deadline:
-  close observation as UNKNOWN (không đánh dấu broker chắc chắn failed)
+  close observation as UNKNOWN (do not mark broker as definitely failed)
   keep logical event pending for reconciliation/idempotent retry
 
 metrics:
@@ -587,15 +587,15 @@ metrics:
   confirm_duration_seconds_bucket (histogram for completed outcomes)
 ```
 
-Nếu broker ngưng gửi confirms, histogram của successes có thể vẫn thấp; **outstanding count/age và timeout rate mới phát hiện tình trạng đang treo**.
+If the broker stops sending confirms, the histogram of completed successes may still look fast; **outstanding count/age and timeout rates are what reveal stalled confirms**.
 
-### 8.4. Những log cần có khi không dùng Spring
+### 8.4. Required Logs When Not Using Spring
 
-Với RabbitMQ Java Client trực tiếp, bật publisher confirms qua `Channel.confirmSelect()` và theo dõi các `ConfirmListener` hoặc phương thức phù hợp phiên bản; nếu cần unroutable detection, sử dụng `mandatory` và `ReturnListener`. Event log schema vẫn nên gồm eventId, attemptId, exchange, key, outcome. **Không** dùng `waitForConfirms` tuần tự cho mọi publish chỉ vì muốn thêm một dòng log; đó có thể làm giảm throughput nghiêm trọng khi broker RTT cao.
+When using the RabbitMQ Java Client directly, enable publisher confirms via `Channel.confirmSelect()` and monitor `ConfirmListener` (or version-appropriate methods); for unroutable detection, use `mandatory` and `ReturnListener`. The event log schema should still contain `eventId`, `attemptId`, `exchange`, `routingKey`, and `outcome`. **Do not** call `waitForConfirms` synchronously after every publish merely to emit a log line; doing so severely degrades throughput when broker RTT is high.
 
-## 9. Spring AMQP: log từ consumer và DB để phân biệt ACK sớm với xử lý chậm
+## 9. Spring AMQP: Consumer and DB Logs to Distinguish Early ACK from Slow Processing
 
-### 9.1. Cấu hình listener
+### 9.1. Listener Configuration
 
 ```yaml
 spring:
@@ -607,9 +607,9 @@ spring:
         default-requeue-rejected: false
 ```
 
-Trong Spring AMQP, `AcknowledgeMode.AUTO` là **ACK do container quản lý sau khi listener xử lý thành công theo cấu hình**, **không** đồng nghĩa RabbitMQ Java Client `basicConsume(queue, true, ...)` với autoAck/noAck. Spring `AcknowledgeMode.NONE` mới tương ứng noAck. Lỗi hiểu nhầm này có thể khiến người trực ca chẩn đoán sai vụ việc “ready=0, DB không commit”.
+In Spring AMQP, `AcknowledgeMode.AUTO` means **container-managed ACK after the listener method returns without throwing (per configuration)**—it does **not** mean RabbitMQ Java Client `basicConsume(queue, true, ...)` (autoAck/noAck). Spring `AcknowledgeMode.NONE` corresponds to noAck. Confusing these leads on-call engineers to misdiagnose "ready=0, DB did not commit."
 
-### 9.2. Consumer log các giai đoạn không đánh đồng với ACK thật
+### 9.2. Consumer Logging Stages Without Equating Them to Broker ACK Confirmation
 
 ```java
 package example.observability;
@@ -654,18 +654,18 @@ public class ObservedInventoryListener {
                 throw new IllegalArgumentException("eventId is required");
             }
 
-            // Phải là commit bền vững / dedup theo event ID.
+            // Must perform durable commit / dedup keyed by event ID.
             processor.commitOnce(eventId, message.getBody());
             outcome = "committed";
 
             log.info("inventory.business.committed eventId={} correlationId={}",
                     eventId, correlationId);
-            // Container AUTO gửi ACK sau khi listener return thành công.
-            // Đây CHƯA phải log broker.ack.confirmed.
+            // Container AUTO sends ACK after listener returns normally.
+            // This is NOT yet a broker.ack.confirmed log.
         } catch (RuntimeException error) {
             log.error("inventory.business.failed eventId={} type={}",
                     eventId, error.getClass().getSimpleName());
-            throw error; // Không nuốt lỗi rồi return khiến container ACK.
+            throw error; // Do not swallow error and return, causing container ACK.
         } finally {
             metrics.counter("app.rabbit.consume.outcome", "outcome", outcome)
                     .increment();
@@ -679,47 +679,47 @@ public class ObservedInventoryListener {
 }
 ```
 
-`InventoryProcessor` là service cần được dự án cung cấp, ví dụ một phương thức transaction lưu `processed_event(consumer,eventId)` với unique constraint và cập nhật inventory trong cùng transaction. Đây là **mảnh ứng dụng minh họa**, không phải một project độc lập có sẵn schema/bean để chạy.
+`InventoryProcessor` must be supplied by the project—for instance, a transactional method that inserts `processed_event(consumer, eventId)` under a unique constraint and updates inventory in the same transaction. This is an **illustrative application snippet**, not a standalone runnable project with prebuilt schema/beans.
 
-### 9.3. Vì sao log `business.committed` vẫn cần đối chiếu DB?
+### 9.3. Why a `business.committed` Log Still Needs DB Verification
 
-Nếu `processor.commitOnce(...)` sử dụng một method `@Transactional` trên bean được Spring proxy và chỉ return sau commit hoàn tất, log ở listener sau lời gọi đó thường phản ánh transaction đã hoàn tất. Nhưng nếu code mở giao dịch bất đồng bộ, dùng connection khác hoặc ghi log **trước** transaction commit, log không đủ làm bằng chứng.
+If `processor.commitOnce(...)` calls a `@Transactional` method on a Spring-proxied bean and returns only after transaction commit completes, a log emitted afterward in the listener typically reflects a completed transaction. However, if code spawns async work, uses another connection, or logs **before** transaction commit, the log alone is insufficient evidence.
 
-Với sự kiện quan trọng, dùng:
+For critical events, rely on:
 
-- DB transaction status và row `processed_event(eventId)`.
-- Application log sau khi điểm commit thực sự hoàn thành.
-- DLQ/retry counters và `redelivered` flag.
-- Queue `messages_unacknowledged` và ack rates khi kiểm tra consumer lifecycle.
+- DB transaction status and the `processed_event(eventId)` row.
+- Application logs placed strictly after the actual commit point finishes.
+- DLQ/retry counters and the `redelivered` flag.
+- Queue `messages_unacknowledged` and ack rates when examining consumer lifecycle.
 
-Spring container `AUTO` ACK sau listener return không phải một transaction nguyên tử với DB. Khi DB commit rồi connection đóng trước broker nhận ACK, message có thể **redeliver**; consumer phải idempotent.
+Spring container `AUTO` ACK after listener return is not atomic with the DB transaction. If the DB commits and the connection drops before the broker receives ACK, the message may **redeliver**; the consumer must be idempotent.
 
-### 9.4. Các lỗi listener gây nhầm giữa broker và application
+### 9.4. Listener Mistakes That Cause Confusion Between Broker and Application
 
-| Code/cấu hình | Hậu quả quan sát | Bằng chứng xác nhận |
+| Code / Config | Observed Consequence | Confirming Evidence |
 | --- | --- | --- |
-| `AcknowledgeMode.NONE` hoặc Java `autoAck=true`. | Ready/unacked về 0 dù app chưa commit; mất business work khi crash. | Effective ACK mode, consumer logs và DB thiếu processed-event. |
-| Spring `AUTO` nhưng handler catch exception rồi return. | Container xem xử lý thành công và ACK dù DB lỗi. | Logs lỗi DB xuất hiện trước listener return, không throw, DB thiếu row. |
-| Spring `AUTO` throw exception, `default-requeue-rejected=false` và DLX. | Message có thể vào DLQ; ready/unacked giảm. | `x-death.reason=rejected`, DLQ rate tăng, error handler logs. |
-| Manual ACK trước DB commit. | Queue trống dù transaction rollback. | Source code/call order, DB rollback logs. |
-| Consumer prefetch quá cao. | Ready thấp, unacked cao, DB chậm. | Prefetch config, processing duration, unacked trend. |
-| Consumer khác cùng queue nhận message. | Một service không thấy event, service khác có delivery. | Connection/user/client name và `consume.received` của các instances. |
-| Consumer commit rồi connection chết trước ACK. | Event có thể redeliver, ACK rates khác DB commits. | Event ledger, redelivered flag, reconnect logs. |
+| `AcknowledgeMode.NONE` or Java `autoAck=true`. | `Ready`/`unacked` hit 0 without app commit; business work lost on crash. | Effective ACK mode, consumer logs, missing DB `processed_event`. |
+| Spring `AUTO`, handler catches exception and returns. | Container treats processing as success and ACKs despite DB failure. | DB error logs before listener returns without throw; missing DB row. |
+| Spring `AUTO` throws exception, `default-requeue-rejected=false`, and DLX exists. | Message moves to DLQ; `ready`/`unacked` drop. | `x-death.reason=rejected`, rising DLQ rate, error handler logs. |
+| Manual ACK issued before DB commit. | Queue is empty even though transaction rolled back. | Source code call ordering, DB rollback logs. |
+| Consumer prefetch too high. | `Ready` low, `unacked` high, DB slow. | Prefetch config, processing duration, `unacked` trend. |
+| Another consumer on the same queue receives messages. | One service misses events while another gets deliveries. | Connection/user/client names and `consume.received` across instances. |
+| Consumer commits, then connection drops before ACK. | Event may redeliver; ACK rates differ from DB commits. | Event ledger, `redelivered` flag, reconnect logs. |
 
-**Không gọi một dòng `listener.success` là `ack.confirmed`.** AMQP consumer `basicAck` không có cơ chế publisher-confirm-style response chứng minh broker đã nhận frame ACK.
+**Never label a `listener.success` log as `ack.confirmed`.** AMQP consumer `basicAck` provides no publisher-confirm-style response proving the broker received the ACK frame.
 
-### 9.5. Logging với context propagation
+### 9.5. Logging with Context Propagation
 
-Nếu app dùng SLF4J MDC, thêm `eventId`, `correlationId` và `queue` trong scope listener rồi **xóa ở `finally`** để thread pool không rò context của message trước sang message sau. Với reactive/async tasks, MDC không tự động truyền sang thread khác; dùng context propagation phù hợp phiên bản. `traceparent` có thể nằm trong AMQP headers nhưng cần propagation instrumentation và policy redaction; không nhầm header tồn tại với trace đã được collector nhận.
+If the application uses SLF4J MDC, populate `eventId`, `correlationId`, and `queue` inside the listener scope and **clear them in `finally`** so pooled threads do not leak context from one message to the next. With reactive/async tasks, MDC does not propagate across threads automatically; use version-appropriate context propagation. `traceparent` may reside in AMQP headers, requiring propagation instrumentation and redaction policies; do not confuse a header's presence with a trace actually arriving at the collector.
 
-## 10. PromQL: ghép broker gauge với application outcome
+## 10. PromQL: Joining Broker Gauges with Application Outcomes
 
-Các biểu thức dưới đây dành cho **môi trường demo có per-queue metrics và các custom app metrics của mục 8–9 đã được scrape**. Tên series và labels được dùng như **ví dụ**, không phải hợp đồng cố định cho tất cả RabbitMQ/Prometheus/Micrometer versions. Phải kiểm tra endpoint thực tế và điều chỉnh `vhost`, `queue`, `service` theo labels được exporter cung cấp.
+The expressions below target a **demo environment scraping per-queue metrics and the custom app metrics from sections 8–9**. Series names and labels serve as **examples**, not a fixed contract across all RabbitMQ/Prometheus/Micrometer versions. Verify your live exporter endpoint and adjust `vhost`, `queue`, and `service` to match exported labels.
 
-### 10.1. Độ sâu và consumer count của từng queue
+### 10.1. Queue Depth and Consumer Count per Queue
 
 ```promql
-# Cần xác minh metric families/labels này tồn tại ở môi trường thật.
+# Verify these metric families/labels exist in the actual environment.
 rabbitmq_queue_messages_ready{
   vhost="orders", queue="inventory.order-created.q"
 }
@@ -733,29 +733,29 @@ rabbitmq_queue_consumers{
 }
 ```
 
-Đừng cộng `ready` của toàn bộ queues rồi so với `unacked` của **một** queue. Nếu vhost có queue retry, DLQ và các queues fanout, phải giữ scope của từng stage riêng.
+Never sum `ready` across all queues and compare it to `unacked` on **one** queue. If a vhost holds retry queues, DLQs, and fanout queues, isolate each stage's scope.
 
-### 10.2. Tốc độ kết quả publisher theo outcome
+### 10.2. Publisher Outcome Rates
 
-Ví dụ exporter Prometheus từ `metrics.counter("app.rabbit.publish.outcome", "outcome", label)`:
+Example Prometheus export from `metrics.counter("app.rabbit.publish.outcome", "outcome", label)`:
 
 ```promql
-# Chỉ tính attempts có ACK và không returned như một nhóm riêng.
+# Track attempts that were ACKed and not returned as a separate group.
 sum(rate(app_rabbit_publish_outcome_total{
   outcome="ack_no_return"
 }[5m]))
 
-# Các attempts returned, NACK hoặc unknown cần theo dõi riêng.
+# Returned, NACK, and unknown attempts must be monitored separately.
 sum by (outcome) (
   rate(app_rabbit_publish_outcome_total[5m])
 )
 ```
 
-Nếu counters không có label `service`, không tự ghép một service khác vào kết quả. Nếu dùng nhiều replicas và scraping nhiều targets, phải tổng hợp nhất quán theo service/application/environment, không trộn staging/prod.
+If counters lack a `service` label, do not blend another service into the result. When scraping multiple replicas/targets, aggregate consistently by service/application/environment without mixing staging and prod.
 
-### 10.3. P99 publish confirm đã hoàn thành
+### 10.3. P99 of Completed Publish Confirms
 
-Nếu Timer có histogram buckets được export:
+If the Timer exports histogram buckets:
 
 ```promql
 histogram_quantile(
@@ -768,9 +768,9 @@ histogram_quantile(
 )
 ```
 
-Đơn vị ở Prometheus Timer histogram thường là **giây**; muốn hiển thị mili-giây có thể nhân `1000` khi panel yêu cầu. Đây là P99 của **attempts hoàn thành** với outcome `ack_no_return`, **không** bao gồm những attempts còn pending. Khi có ít samples, P99 không đủ tin cậy để ra quyết định capacity. Có thể cần `sum by (le,service)` để không trộn các dịch vụ.
+Prometheus Timer histograms normally use **seconds**; multiply by `1000` if panels require milliseconds. This gives P99 strictly for **completed attempts** with outcome `ack_no_return`—**excluding** still-pending attempts. With low sample counts, P99 is unreliable for capacity decisions. You may need `sum by (le,service)` to avoid mixing services.
 
-### 10.4. Số consumer commits so với publish outcomes
+### 10.4. Consumer Commits vs. Publish Outcomes
 
 ```promql
 sum(
@@ -780,146 +780,146 @@ sum(
 )
 ```
 
-**Cảnh báo:** không lấy hai rates trên trừ nhau để khẳng định loss rate nếu messages fanout sang nhiều queues, một publisher retry cùng event, consumer redeliver hoặc service đo các business stages khác nhau. Hãy chỉ dùng phép so gần đúng khi đã chứng minh cùng một logical stream, một queue copy, không redelivery đáng kể và phạm vi thời gian phù hợp.
+**Warning:** never subtract these two rates to assert a loss rate when messages fan out to multiple queues, publishers retry events, consumers redeliver, or services measure distinct business stages. Approximate comparisons are valid only once you have proven a single logical stream, one queue copy, negligible redelivery, and aligned time windows.
 
-### 10.5. Bảng đề xuất dashboard cho điều tra
+### 10.5. Recommended Investigation Dashboard Panels
 
-| Panel | Series/nguồn | Giải thích khi kết hợp |
+| Panel | Series / Source | Combined Interpretation |
 | --- | --- | --- |
-| Queue ready/unacked theo vhost + queue | RabbitMQ queue gauges. | Backlog chờ giao khác in-flight chờ ACK. |
-| Consumer count | Broker queue gauge. | Phân biệt thiếu consumers và xử lý chậm. |
-| Publisher attempt/outcome rates | App Micrometer counters. | Thấy send, confirm ACK, returned, NACK, unknown. |
-| Confirm p95/p99 và pending age | App Timer + gauges. | Phân biệt broker chậm và confirms chưa có kết quả. |
-| Consumer commit/failure rates | App + DB counters. | Phân biệt broker deliveries và side effects thực sự. |
-| Consumer processing p95/p99 | App Timer. | Giải thích unacked tăng khi DB/API chậm. |
-| DLQ/expired/redeliver | Broker metrics + app logs. | Phân biệt TTL, poison/reject và retry. |
-| Node alarm, disk, memory, network | Broker/system metrics. | Liên hệ confirm latency/backpressure với tài nguyên. |
-| Reconnects/connection closures | Broker + client logs. | Phát hiện failover, DNS/LB, TLS và network. |
-| Oldest outbox event age | Source DB/application. | Đo freshness nghiệp vụ ngay cả khi queue trống. |
+| Queue ready/unacked by vhost + queue | RabbitMQ queue gauges. | Backlog awaiting delivery vs. in-flight awaiting ACK. |
+| Consumer count | Broker queue gauge. | Distinguishes missing consumers from slow processing. |
+| Publisher attempt/outcome rates | App Micrometer counters. | Shows sends, confirm ACKs, returns, NACKs, unknowns. |
+| Confirm p95/p99 and pending age | App Timer + gauges. | Distinguishes slow broker confirms from hung/unsettled confirms. |
+| Consumer commit/failure rates | App + DB counters. | Distinguishes broker deliveries from actual side effects. |
+| Consumer processing p95/p99 | App Timer. | Explains rising `unacked` when DB/API is slow. |
+| DLQ/expired/redeliver | Broker metrics + app logs. | Distinguishes TTL expiry, poison/reject, and retries. |
+| Node alarms, disk, memory, network | Broker/system metrics. | Links confirm latency/backpressure to resource constraints. |
+| Reconnects/connection closures | Broker + client logs. | Detects failovers, DNS/LB, TLS, and network drops. |
+| Oldest outbox event age | Source DB/application. | Measures business freshness even when queues look empty. |
 
-### 10.6. `rate` theo cửa sổ và scrapes bị thiếu
+### 10.6. `rate` Windows and Missing Scrapes
 
-Với workload bursty, `rate(...[1m])` nhạy nhiễu và có thể không đủ samples; `rate(...[5m])` mượt nhưng phản ứng trễ hơn. Khi incident bắt đầu nhanh, so các cửa sổ và xem số scrape samples/targets `up`.
+Under bursty workloads, `rate(...[1m])` is noisy and may lack samples; `rate(...[5m])` is smoother but reacts slower. During fast-developing incidents, compare multiple windows alongside scrape sample counts and `up` targets.
 
-Một panel hiện “0” có thể do:
+A panel showing "0" can mean:
 
-- Dữ liệu thật sự bằng 0.
-- Metric chưa được export hoặc label filter sai.
-- Exporter/scrape target down, query trả no data nhưng dashboard hiển thị 0.
-- Một instance vừa restart làm counters reset.
-- Thời gian query ngoài retention hoặc lệch UTC.
+- The true value is zero.
+- The metric is not exported or a label filter is wrong.
+- The exporter/scrape target is down, yielding no data that the dashboard renders as 0.
+- An instance restarted and reset counters.
+- The query range exceeds retention or suffers UTC offset mismatch.
 
-**Phân biệt no data với true zero** trước khi kết luận “không có publishes”.
+**Separate no data from true zero** before concluding "zero publishes occurred."
 
-## 11. Tám mẫu triệu chứng và nguyên nhân thường gặp
+## 11. Eight Common Symptom Patterns and Root Causes
 
-### 11.1. Mẫu A — Ready tăng, consumers bằng 0
+### 11.1. Pattern A — `Ready` Rising, `Consumers` = 0
 
 **Broker:**
 
 ```text
 orders / inventory.order-created.q
-  ready: 2.100 -> 8.900
+  ready: 2,100 -> 8,900
   unacked: 0
   consumers: 0
   node alarms: none
 ```
 
-**App logs:** publisher có confirms ACK, Inventory không có `consume.received` mới; logs container hiển thị listener startup failed hoặc AMQP authentication/queue declaration error.
+**App logs:** publisher shows confirm ACKs, Inventory has no new `consume.received` logs; container logs reveal listener startup failure or AMQP authentication/queue declaration error.
 
-**Giả thuyết mạnh:** consumer không đăng ký được hoặc service không chạy. Điều này khác việc DB xử lý chậm.
+**Strong hypothesis:** consumers failed to register or the service is down. This differs from slow DB processing.
 
-**Bằng chứng cần kiểm tra:** `@RabbitListener` queue name, vhost, user read permission, connection errors, `RabbitAdmin` declaration mismatch, readiness/kubernetes endpoints, number of listener containers. Một pod Running không có nghĩa listener đang subscribe.
+**Evidence to inspect:** `@RabbitListener` queue name, vhost, user read permissions, connection errors, `RabbitAdmin` declaration mismatch, Kubernetes readiness/endpoints, active listener container count. A `Running` pod does not mean the listener is subscribed.
 
-**Khắc phục đúng:** phục hồi listener/connection và giám sát consumer commit/s, backlog drain. Không tăng TTL hay purge queue làm “fix” nếu nguyên nhân là thiếu consumers.
+**Correct fix:** restore listener/connection and monitor consumer commits/s and backlog draining. Never raise TTL or purge queues as a "fix" when consumers are missing.
 
-### 11.2. Mẫu B — Ready thấp, unacked tăng, DB latency cao
+### 11.2. Pattern B — `Ready` Low, `Unacked` Rising, High DB Latency
 
-**Broker:** `consumers=10`, `ready≈0` hoặc tăng chậm, `unacked=500`; delivers vẫn có nhưng ACK rate giảm.
+**Broker:** `consumers=10`, `ready≈0` or creeping up, `unacked=500`; deliveries continue while ACK rate drops.
 
-**App logs/traces:** `consume.received` xuất hiện; DB pool exhausted, `SQLTimeoutException` hoặc transaction duration p99 tăng; `business.committed` giảm.
+**App logs/traces:** `consume.received` appears; DB pool exhausted, `SQLTimeoutException` or transaction p99 climbs; `business.committed` drops.
 
-**Giả thuyết mạnh:** deliveries đã được prefetched nhưng handlers/DB bị nghẽn; queue depth ready có thể đánh lừa.
+**Strong hypothesis:** deliveries are prefetched, yet handlers/DB are bottlenecked; queue `ready` depth alone can mislead you.
 
-**Kiểm tra tiếp:** prefetch/concurrency, thread pool, DB connection pool/locks, transaction durations, ACK mode, message redelivery. Với Spring `AUTO`, method chưa return thành công thì broker còn chờ ACK. Nếu consumer bị crash sau commit, có thể redelivery.
+**Next checks:** prefetch/concurrency, thread pools, DB connection pool/locks, transaction durations, ACK mode, message redelivery. With Spring `AUTO`, the broker waits for ACK until the handler returns cleanly. If a consumer crashes post-commit, redeliveries can occur.
 
-**Hướng xử lý:** giới hạn prefetch/concurrency phù hợp downstream, khắc phục DB, áp backpressure ở producer khi cần. Không tăng consumer count vô hạn khiến DB càng nghẽn.
+**Remediation:** cap prefetch/concurrency to match downstream capacity, fix the DB bottleneck, and apply producer backpressure if needed. Avoid scaling consumers unboundedly and crushing the DB further.
 
-### 11.3. Mẫu C — Publisher ACK cao nhưng main queue không nhận, returns tăng
+### 11.3. Pattern C — High Publisher ACKs, Main Queue Receives Nothing, Returns Spike
 
-**Broker:** queue ingress không tăng hoặc routing thay đổi sau deploy. **App:** `rabbit.publish.outcome=RETURNED` tăng; logs gồm routing key mới `orders.created.v2` nhưng binding vẫn là `orders.created`.
+**Broker:** queue ingress flat or routing changed post-deploy. **App:** `rabbit.publish.outcome=RETURNED` rises; logs show new routing key `orders.created.v2` while binding stays `orders.created`.
 
-**Nguyên nhân ưu tiên:** exchange/routing key/binding/vhost mismatch. Confirm ACK chỉ phản ánh broker xử lý publish, không chứng minh message đến đúng queue.
+**Primary cause:** exchange/routing key/binding/vhost mismatch. Confirm ACK proves only that the broker handled the publish, not that it reached the intended queue.
 
-**Kiểm tra:** `list_exchanges`/`list_bindings` trong đúng vhost, alternate exchange, mandatory flag, actual app config của deployment. Nếu publisher không bật mandatory returns, ACK có thể xuất hiện mà không có returned event, nên cần topology test và source/outbox reconciliation.
+**Checks:** `list_exchanges`/`list_bindings` in the exact vhost, alternate exchanges, mandatory flag, effective app config in the active deployment. Without mandatory returns enabled, ACKs appear silently without returned events, requiring topology tests and source/outbox reconciliation.
 
-**Hướng xử lý:** sửa binding hoặc producer key theo contract đã duyệt, không mở wildcard `#` tùy tiện. Replay events chưa xử lý bằng stable `eventId` và idempotent consumer.
+**Remediation:** align bindings or producer routing key to the approved contract without slapping `#` wildcards indiscriminately. Replay missed events using stable `eventId` and an idempotent consumer.
 
-### 11.4. Mẫu D — Ready giảm, expired/DLQ tăng, consumer vừa down
+### 11.4. Pattern D — `Ready` Drops, Expired/DLQ Rises After Consumer Outage
 
-**Broker:** `messages_ready` giảm, TTL policy `message-ttl=3000`, queue DLQ hoặc dead-letter rate tăng. **App:** Inventory outage 15 phút; khi khởi động lại không còn events cũ.
+**Broker:** `messages_ready` drops, TTL policy `message-ttl=3000`, DLQ or dead-letter rate increases. **App:** 15-minute Inventory outage; upon recovery, old events are gone.
 
-**Giả thuyết:** messages đã expire trong lúc chờ. Có thể chúng vào DLQ nếu DLX/routing đúng, hoặc bị loại nếu không có đường dead-letter bảo đảm.
+**Hypothesis:** messages expired while waiting. They entered the DLQ if DLX/routing was properly wired, or were dropped silently if no dead-letter route existed.
 
-**Kiểm tra:** queue-level/per-message TTL, policy/operator policy, `x-death.reason=expired` ở DLQ, oldest event age, time of outage và routing của DLX.
+**Checks:** queue-level/per-message TTL, policy/operator policy, `x-death.reason=expired` on DLQ entries, oldest event age, outage window, and DLX routing.
 
-**Hướng xử lý:** xác định business deadline/retention, sửa policy có kiểm soát, đảm bảo DLQ capacity và replay theo source/outbox; không tự đặt TTL vô hạn vì disk capacity có giới hạn.
+**Remediation:** align business deadlines/retention, update policies under change control, ensure DLQ capacity, and replay from source/outbox; avoid infinite TTLs because disk capacity is finite.
 
-### 11.5. Mẫu E — Ready và unacked bằng 0 nhưng DB không có record
+### 11.5. Pattern E — `Ready` and `Unacked` Both 0, Yet DB Lacks Records
 
-**Broker:** queue trống, ACK/delivery counts có thể tăng. **App:** `consume.received` có eventId, tiếp theo `business.failed`, nhưng listener return bình thường hoặc dùng raw Java autoAck/noAck.
+**Broker:** empty queue, ACK/delivery counts advancing. **App:** `consume.received` logs the eventId, followed by `business.failed`, yet the listener returns normally or raw Java uses `autoAck`/`noAck`.
 
-**Giả thuyết:** premature ACK hoặc handler nuốt exception. Với Java Client `basicConsume(..., true, ...)`, broker coi delivery đã ACK khi gửi; với Spring `AcknowledgeMode.AUTO`, container ACK sau listener method thành công, nên method nuốt lỗi có thể gây hiệu ứng tương tự.
+**Hypothesis:** premature ACK or exception swallowed by handler. Under Java Client `basicConsume(..., true, ...)`, the broker considers delivery ACKed upon dispatch; under Spring `AcknowledgeMode.AUTO`, the container ACKs whenever the listener returns without throwing, so swallowing errors creates the same effect.
 
-**Kiểm tra:** effective listener ACK mode, source code catch/error handling, transaction commit logs/DB ledger, competing consumers. Không tự kết luận RabbitMQ đã drop message.
+**Checks:** effective listener ACK mode, catch/error handling code, transaction commit logs/DB ledger, competing consumers. Never jump to "RabbitMQ dropped the message."
 
-**Hướng xử lý:** ACK sau durable processing, propagate exception đúng, bounded retry/DLQ và idempotency. Những events đã ACK nhưng DB không commit cần đối soát nguồn/outbox, không thể chỉ “nack lại” từ queue trống.
+**Remediation:** ACK strictly after durable processing, propagate exceptions properly, configure bounded retry/DLQ and idempotency. Events already ACKed without DB commit must be replayed from source if available, since the broker **no longer holds those deliveries**.
 
-### 11.6. Mẫu F — Confirm p99 tăng, pending confirms tăng, broker disk alarm
+### 11.6. Pattern F — Confirm p99 Climbs, Pending Confirms Rise, Broker Disk Alarm
 
-**Broker:** disk free gần ngưỡng, alarm active, disk write latency hoặc inter-node replication lag tăng. **App:** `rabbit.publish.attempt` đều, valid confirm throughput giảm, oldest pending age tăng; callback success p99 có thể vẫn thấp vì những attempts đang treo chưa xuất hiện trong histogram.
+**Broker:** free disk near threshold, active alarm, disk write latency or inter-node replication lag rising. **App:** `rabbit.publish.attempt` steady, valid confirm throughput falls, oldest pending age climbs; callback success p99 may still look low because hung attempts are missing from the histogram.
 
-**Giả thuyết:** broker resource pressure/flow control, storage/replication bottleneck hoặc disk alarm.
+**Hypothesis:** broker resource pressure/flow control, storage/replication bottleneck, or disk alarm.
 
-**Kiểm tra:** `rabbitmq-diagnostics check_local_alarms`, free disk, disk I/O, queue leader distribution, quorum members, network RTT, connection blocked status và outbox backlog. Không coi mọi timeout là message chưa được broker nhận.
+**Checks:** `rabbitmq-diagnostics check_local_alarms`, free disk, disk I/O, queue leader placement, quorum members, network RTT, blocked connection status, and outbox backlog. Never assume timeouts mean the broker never received the message.
 
-**Hướng xử lý:** backpressure, giảm offered load hoặc tăng dung lượng/consumer capacity theo runbook; không tắt alarm hay purge dữ liệu nghiệp vụ để tạo con số TPS đẹp. Giữ logical event IDs khi retry unknown outcomes.
+**Remediation:** apply backpressure, reduce offered load, or expand storage/consumer capacity per runbook; never disable alarms or purge business data to inflate TPS numbers. Preserve logical event IDs when retrying unknown outcomes.
 
-### 11.7. Mẫu G — Reconnect storm, redelivery và duplicate DB attempts
+### 11.7. Pattern G — Reconnect Storm, Redeliveries, and Duplicate DB Attempts
 
-**Broker:** connections/channels churn tăng, một node vừa rolling restart, redeliveries tăng; queue unacked dao động. **App:** `connection.closed`, `consumer.restarted`, `redelivered=true`, `publish.unknown` và unique constraint duplicate events.
+**Broker:** connection/channel churn spikes, a node underwent rolling restart, redeliveries surge, queue `unacked` oscillates. **App:** `connection.closed`, `consumer.restarted`, `redelivered=true`, `publish.unknown`, and duplicate unique-constraint hits.
 
-**Giả thuyết:** failover/reconnect bình thường nhưng application recovery/retry tạo nhiều attempts hoặc client reconnect về node sai.
+**Hypothesis:** normal failover/reconnect combined with application recovery/retries issuing extra attempts or clients reconnecting unevenly.
 
-**Kiểm tra:** thời điểm deploy/LB drain, connection targets, `eventId` ổn định hay bị tạo mới khi retry, DB idempotency, consumer ACK timing. Quorum queue có thể healthy nhưng duplicate deliveries vẫn là bình thường theo at-least-once semantics.
+**Checks:** deploy/LB drain timing, connection targets, whether `eventId` stays stable or is regenerated on retry, DB idempotency, consumer ACK timing. Even healthy quorum queues naturally exhibit duplicate deliveries under at-least-once semantics.
 
-**Hướng xử lý:** bounded reconnect with jitter, consumer dedup, outbox/attempt ledger, không ack trước business commit và không chạy lại toàn bộ outbox một cách không kiểm soát.
+**Remediation:** bounded reconnect with jitter, consumer deduplication, outbox/attempt ledger, never ACK before business commit, and never replay the whole outbox unchecked.
 
-### 11.8. Mẫu H — Một node healthy, nhưng queue quan trọng thiếu quorum
+### 11.8. Pattern H — Node Healthy, Yet Critical Queue Lacks Quorum
 
-**Broker:** `rabbitmq-diagnostics ping` tới node A thành công, TCP listener mở; `cluster_status` có members offline, queue-specific quorum status thiếu majority/leader. **App:** connections vẫn open nhưng publish confirm pending hoặc consumer không tiến triển.
+**Broker:** `rabbitmq-diagnostics ping` to node A succeeds and TCP listeners stay open; `cluster_status` shows offline members and queue-specific quorum status lacks majority/leader. **App:** connections remain open while publish confirms hang or consumers stall.
 
-**Giả thuyết:** queue unavailable vì voting members/leader/partition, không phải chỉ DNS/auth.
+**Hypothesis:** queue unavailable due to voting members/leader/partition—not merely DNS or auth.
 
-**Kiểm tra:** actual quorum queue members/majority, inter-node connectivity, replica lag, disk alarms và queue type; không dùng tổng cluster node count thay queue membership.
+**Checks:** actual quorum queue members/majority, inter-node connectivity, replica lag, disk alarms, and queue type; never substitute cluster node count for queue membership.
 
-**Hướng xử lý:** kích hoạt cluster recovery playbook, bảo toàn data volumes và members. **Không `force_reset`/`forget_cluster_node` tùy tiện**, vì có thể làm mất thêm dữ liệu.
+**Remediation:** trigger the cluster recovery playbook preserving data volumes and original members. **Never run `force_reset`/`forget_cluster_node` ad hoc**, which risks further data loss.
 
-## 12. Decision tree phân loại nhanh khi “message thất lạc”
+## 12. Quick Triage Decision Tree for "Missing Messages"
 
 ```mermaid
 flowchart TD
-    A["App báo thiếu một event"] --> B{"Outbox/DB source có eventId?"}
-    B -->|Không| C["Điều tra nguồn tạo event, transaction/HTTP path"]
-    B -->|Có| D{"Publish attempt có confirm/return outcome?"}
-    D -->|Unknown| E["Kiểm tra connection, pending confirms, broker alarms; đối soát/retry idempotent"]
-    D -->|Returned| F["So exchange, key, binding, vhost và alternate exchange"]
+    A["App reports missing event"] --> B{"Outbox/DB source has eventId?"}
+    B -->|No| C["Investigate event creation, transaction/HTTP path"]
+    B -->|Yes| D{"Publish attempt has confirm/return outcome?"}
+    D -->|Unknown| E["Check connection, pending confirms, broker alarms; reconcile/idempotent retry"]
+    D -->|Returned| F["Inspect exchange, key, binding, vhost, and alternate exchange"]
     D -->|ACK no return| G{"Queue ingress / consumer metrics?"}
-    G -->|"ready tăng, consumers=0"| H["Listener registration/AMQP auth/queue mismatch"]
-    G -->|"unacked cao"| I["Processing/DB/prefetch/ACK lifecycle"]
-    G -->|"DLQ/expired tăng"| J["TTL/DLX/overflow/rejection"]
-    G -->|"ready=0, unacked=0"| K["Tìm consume.received, DB commit, ACK mode, competing consumer"]
-    E --> L["Kết luận với event ID + broker metrics + business ledger"]
+    G -->|"ready rising, consumers=0"| H["Listener registration/AMQP auth/queue mismatch"]
+    G -->|"unacked high"| I["Processing/DB/prefetch/ACK lifecycle"]
+    G -->|"DLQ/expired rising"| J["TTL/DLX/overflow/rejection"]
+    G -->|"ready=0, unacked=0"| K["Check consume.received, DB commit, ACK mode, competing consumer"]
+    E --> L["Conclude with event ID + broker metrics + business ledger"]
     F --> L
     H --> L
     I --> L
@@ -927,15 +927,15 @@ flowchart TD
     K --> L
 ```
 
-Sơ đồ là **triage**, không chứng minh duy nhất một root cause. Trong một incident có thể cùng lúc thay routing key, làm consumer fail và tạo DLQ spike. Điều tra phải theo từng event class và change window.
+This diagram is for **triage**, not proving a single root cause. A single incident can change a routing key, break a consumer, and trigger a DLQ spike all at once. Investigate per event class and change window.
 
-## 13. Runbook incident theo chứng cứ: từ báo động đến root cause
+## 13. Evidence-Driven Incident Runbook: From Alert to Root Cause
 
-### 13.1. Bước 0 — Xác định mức độ, chủ sở hữu và phạm vi
+### 13.1. Step 0 — Define Severity, Owners, and Scope
 
 ```text
 Incident ID:     RMQ-INC-2026-LAB-014
-Environment:     production/staging (ghi rõ)
+Environment:     production/staging (specify explicitly)
 Cluster / vhost: orders-rmq-a / orders
 Affected flow:   OrderCreated -> Inventory Service
 Exchange / key:  orders.events.x / orders.created
@@ -943,200 +943,200 @@ Target queue:    inventory.order-created.q
 Start window:    2026-11-28T08:00:00Z
 Service owners:  Order Publisher, Inventory Consumer, RabbitMQ SRE
 User impact:     pending inventory reservations / freshness SLA
-Severity / RTO:  theo incident policy
+Severity / RTO:  per incident policy
 ```
 
-Tách **phạm vi business** khỏi phạm vi kỹ thuật: một queue lỗi có thể ảnh hưởng 5.000 đơn/h, nhưng một instance consumer lỗi có thể chỉ ảnh hưởng một phần lưu lượng. Đừng tuyên bố “RabbitMQ cluster down” khi chỉ một queue thiếu consumers.
+Separate **business scope** from technical scope: one broken queue may impact 5,000 orders/hour, whereas one failed consumer instance may affect only part of traffic. Never declare "RabbitMQ cluster down" when a single queue lacks consumers.
 
-### 13.2. Bước 1 — Giữ snapshot read-only trước thay đổi
+### 13.2. Step 1 — Capture Read-Only Snapshots Before Changes
 
-Thu các bằng chứng có timestamp UTC:
+Collect UTC-timestamped evidence:
 
-1. Broker nodes running, resource alarms, partitions và RabbitMQ version.
-2. Queue ready/unacked/consumers tại **đúng vhost/queue**.
-3. Rates publisher valid confirms, returned/NACK/unknown và pending age.
+1. Running broker nodes, resource alarms, partitions, and RabbitMQ version.
+2. Queue ready/unacked/consumers in the **exact vhost/queue**.
+3. Rates of valid publisher confirms, returned/NACK/unknown, and pending age.
 4. Consumer commits/failures, processing p99, DB errors, retries/DLQ.
-5. Topology exchange/binding/policies và thay đổi deploy trong incident window.
-6. Mẫu `eventId` bị ảnh hưởng từ nguồn/outbox để truy cứu per-event.
+5. Exchange/binding/policy topology and deployments during the incident window.
+6. Sample affected `eventId` values from source/outbox for per-event tracing.
 
-Nếu dashboard mất dữ liệu, đánh dấu **telemetry gap** thay vì giả định giá trị 0. Ưu tiên CLI/API read-only. Không tự purge queue hoặc reset cluster để “kéo metrics về bình thường”.
+If dashboards have missing metrics, mark **telemetry gap** instead of assuming zero. Prefer read-only CLI/API checks. Never purge queues or reset the cluster to "make metrics look normal."
 
-### 13.3. Bước 2 — Xây timeline từ ít nhất hai nguồn độc lập
+### 13.3. Step 2 — Build a Timeline from at Least Two Independent Sources
 
-| Mốc | Application evidence | Broker evidence | Mức chắc chắn |
+| Milestone | Application Evidence | Broker Evidence | Confidence Level |
 | --- | --- | --- | --- |
-| Event created | Outbox/DB commit. | Chưa có. | Cao rằng source có event. |
-| Publish called | `publish.attempt` log. | Có thể chưa có. | Cao rằng app đã thử gửi. |
-| Broker accepted | `publish.confirm_ack`. | Publish rate/counters thay đổi. | Cao về confirm nếu callback đáng tin, chưa đủ business routing. |
-| Message routed | Mandatory no-return + contract test; hoặc consume receipt. | Queue ingress/topology. | Mức tùy evidence per-event. |
-| Consumer received | `consume.received` với eventId. | Delivery counters/unacked. | Cao về delivery nếu ID nhất quán. |
-| Business processed | DB row + transaction commit. | Không quan sát trực tiếp. | Cao về business state. |
-| Consumer ACK | `ack_requested` nếu MANUAL hoặc container metrics. | ACK counters. | ACK request không là broker confirmation per delivery. |
+| Event created | Outbox/DB commit. | Not yet present. | High that source holds the event. |
+| Publish called | `publish.attempt` log. | May not yet appear. | High that app attempted send. |
+| Broker accepted | `publish.confirm_ack`. | Publish rate/counters advance. | High on confirm if callback reliable; insufficient for business routing. |
+| Message routed | Mandatory no-return + contract test; or consume receipt. | Queue ingress/topology. | Depends on per-event evidence. |
+| Consumer received | `consume.received` with eventId. | Delivery counters/unacked. | High on delivery if IDs consistent. |
+| Business processed | DB row + transaction commit. | Not directly observable. | High on business state. |
+| Consumer ACK | `ack_requested` (if MANUAL) or container metrics. | ACK counters. | ACK request is not a per-delivery broker confirmation. |
 
-Đánh dấu từng hàng là **observed**, **inferred** hoặc **unknown**. Mỗi mức unknown cần bước thu thập/đối soát, không tự lấp bằng giả định.
+Label every row **observed**, **inferred**, or **unknown**. Each unknown item demands further collection/reconciliation rather than assumptions.
 
-### 13.4. Bước 3 — Đặt các giả thuyết có thể bác bỏ
+### 13.4. Step 3 — Form Falsifiable Hypotheses
 
-Ví dụ alert `messages_ready` tăng:
+Example for rising `messages_ready`:
 
-| Giả thuyết | Dự đoán nếu đúng | Bằng chứng bác bỏ |
+| Hypothesis | Prediction If True | Falsifying Evidence |
 | --- | --- | --- |
-| H1: Consumer offline | Consumers ≈ 0, không có `consume.received` mới. | Consumers vẫn đăng ký và commit rate bình thường. |
-| H2: DB chậm | Unacked/processing duration/DB errors tăng, commit/s giảm. | DB healthy, unacked thấp, consumers không đăng ký. |
-| H3: Publisher tăng tải | Per-queue ingress/s tăng, consumer commit/s tương đối ổn. | Ingress/s không tăng, consumer commit/s giảm. |
-| H4: Retry loop | Redelivery/retry/DLQ rates tăng, event IDs lặp. | Không có retried events và message lineage là mới. |
-| H5: Queue routing đổi | New binding/traffic redistribution, ingress khác queue trước. | Topology không đổi và ingress cùng phân bố. |
+| H1: Consumer offline | Consumers ≈ 0, no new `consume.received`. | Consumers still registered and commit rate normal. |
+| H2: Slow DB | Unacked/processing duration/DB errors rise; commits/s drop. | DB healthy, unacked low, no registered consumers. |
+| H3: Publisher surge | Per-queue ingress/s rises; consumer commits/s relatively steady. | Ingress/s flat while consumer commits/s dropped. |
+| H4: Retry loop | Redelivery/retry/DLQ rates rise; event IDs repeat. | No retried events and incoming lineage is fresh. |
+| H5: Queue routing changed | New binding/traffic shift alters per-queue ingress distribution. | Topology unchanged and ingress distribution unchanged. |
 
-Không thể chứng minh H2 chỉ vì `DB CPU cao` và `ready tăng` cùng lúc; DB CPU có thể tăng vì một workload khác. Cần liên kết connection pool, SQL transaction durations và event IDs đúng consumer.
+You cannot prove H2 solely because `DB CPU is high` while `ready rises`; DB CPU might be spiked by an unrelated workload. Link connection pools, SQL transaction durations, and exact consumer event IDs.
 
-### 13.5. Bước 4 — Test một biến trong staging hoặc canary an toàn
+### 13.5. Step 4 — Test One Variable in Staging or Safe Canary
 
-- Với binding lỗi: publish synthetic `eventId` tới exchange/key theo contract, kiểm tra returned + đúng queue.
-- Với consumer DB lỗi: mô phỏng DB timeout trên integration test, theo dõi `business.failed`, NACK/DLQ, không nuốt exception.
-- Với TTL: đặt TTL ngắn trên **queue lab riêng**, không đổi policy production rồi chờ message mất.
-- Với network: đo DNS/TCP/TLS/AMQP từ **client runtime**, không giả định ping broker là ứng dụng truy cập được.
-- Với quorum: thử failure trong cluster lab đủ replicas, không network-partition production để chứng minh giả thuyết.
+- Wrong binding: publish a synthetic `eventId` to the contracted exchange/key and verify returns + target queue.
+- Consumer DB failure: simulate a DB timeout in an integration test and verify `business.failed`, NACK/DLQ, and no swallowed exceptions.
+- TTL: apply a short TTL on a **dedicated lab queue** rather than modifying a production policy and waiting for messages to vanish.
+- Network: probe DNS/TCP/TLS/AMQP from the **client runtime** rather than assuming pinging the broker means the app can connect.
+- Quorum: test failures in a multi-replica lab cluster; never partition production to prove a hypothesis.
 
-Mỗi test nên có **kết quả mong đợi** và **điều kiện thất bại** định nghĩa trước; không chỉ “chạy lại rồi thấy xanh”.
+Every test needs a **predefined expected result** and **failure criterion**—never just "rerun and hope it turns green."
 
-### 13.6. Bước 5 — Mitigation và điều kiện dừng
+### 13.6. Step 5 — Mitigation and Stop Conditions
 
-| Root cause khả dĩ | Mitigation có kiểm soát | Khi phải STOP / escalate |
+| Likely Root Cause | Controlled Mitigation | When to STOP / Escalate |
 | --- | --- | --- |
-| Consumer offline | Khôi phục listener/credentials/queue name; canary consume. | Reconnect storm, consumer lỗi liên tục, DLQ tăng mạnh. |
-| DB bottleneck | Giảm prefetch/concurrency nếu quá tải, backpressure upstream; tăng DB capacity hợp lệ. | DB commits gần 0, oldest event age vượt SLA. |
-| Routing mismatch | Sửa exchange/key/binding chính xác; test mandatory return. | Fix làm leak data sang queue khác, changed blast radius không rõ. |
-| TTL/DLX sai | Sửa policy có approval và điều tra DLQ/retention. | Event nghiệp vụ bị expired trước deadline hoặc DLQ unavailable. |
-| Auto ACK/premature ACK | Sửa ACK mode/transaction handling, thêm idempotency; replay nguồn. | Có xác nhận mất side effects bắt buộc không thể replay. |
-| Disk alarm/quorum issue | Giảm ingest và khôi phục storage/members theo playbook. | Mất majority/data integrity hoặc alarm không an toàn. |
-| Publish confirms unknown | Giữ outbox pending, retry bounded với stable event ID. | Pending age và error budget vượt ngưỡng. |
+| Consumer offline | Restore listener/credentials/queue name; canary consume. | Reconnect storm, consumer failing continuously, DLQ spiking. |
+| DB bottleneck | Lower prefetch/concurrency if overloaded, upstream backpressure; scale DB safely. | DB commits near 0, oldest event age breaches SLA. |
+| Routing mismatch | Fix exact exchange/key/binding; test mandatory return. | Fix leaks data to another queue or blast radius unclear. |
+| Wrong TTL/DLX | Update policy with approval and inspect DLQ/retention. | Business events expire before deadline or DLQ unavailable. |
+| Auto ACK/premature ACK | Fix ACK mode/transaction handling, add idempotency; replay from source. | Confirmed loss of non-replayable mandatory side effects. |
+| Disk alarm/quorum issue | Reduce ingest and restore storage/members per playbook. | Majority/data integrity lost or alarm unsafe. |
+| Unknown publish confirms | Hold pending in outbox, bounded retries with stable event ID. | Pending age and error budget exceed thresholds. |
 
-**Mitigation có thể làm thay đổi dữ liệu**, nên phải có owner/approval và audit khi ảnh hưởng queue/producers/consumers production. Không dùng lệnh `reset`, `force_reset` hoặc `purge` như phản xạ điều tra.
+**Mitigations can alter state**, requiring an owner, approval, and audit trail whenever touching production queues/producers/consumers. Never run `reset`, `force_reset`, or `purge` as an investigative reflex.
 
-### 13.7. Bước 6 — Đóng incident sau khi nghiệp vụ đã được đối soát
+### 13.7. Step 6 — Close the Incident Only After Business Reconciliation
 
-Điều kiện đóng:
+Closure criteria:
 
-1. Valid publisher confirm success rate và routed messages trở lại baseline.
-2. Consumer committed/s đủ để xử lý ingress, backlog ổn định/giảm.
-3. Oldest pending event age, DLQ, retries và error rates dưới SLO.
-4. Không có customer-facing missing/duplicate business effect chưa được triage.
-5. Event IDs trong incident window đã đối soát với source/outbox/processed-event ledger.
-6. Có timeline root cause, trigger, contributing factors, mitigation, rollback và các telemetry gaps.
+1. Valid publisher confirm success rate and routed messages return to baseline.
+2. Consumer `committed/s` exceeds ingress and backlog stabilizes/drains.
+3. Oldest pending event age, DLQ, retries, and error rates fall below SLO.
+4. No untriaged customer-facing missing or duplicate business effects remain.
+5. Event IDs from the incident window are reconciled against source/outbox/processed-event ledgers.
+6. Report documents root cause, trigger, contributing factors, mitigation, rollback, and telemetry gaps.
 
-**Không đóng incident chỉ vì `messages_ready=0`**. Điều đó có thể là luồng xử lý khỏe hoặc một lỗi autoAck/TTL đã loại hết messages.
+**Never close an incident just because `messages_ready=0`.** That can signify either healthy processing or an `autoAck`/TTL bug draining messages silently.
 
-## 14. Case study định lượng: backlog tăng dù publisher confirm ổn
+## 14. Quantitative Case Study: Backlog Rises Despite Stable Publisher Confirms
 
-Giả sử `inventory.order-created.q` chỉ nhận **một bản cho mỗi event**, chưa có replay/TTL/overflow đáng kể trong cửa sổ đo. Lấy kết quả broker và application theo cùng một khoảng steady-state dài 10 phút:
+Suppose `inventory.order-created.q` receives **one copy per event**, with negligible replay/TTL/overflow during the measurement window. Collect broker and application numbers over the same 10-minute steady-state window:
 
 ```text
-Queue ingress (broker):            2.800 messages/s
-Consumer business commit (app):    2.000 events/s
-Consumer ACK (broker):             gần 2.000 deliveries/s
-Consumer redeliveries:             không đáng kể
-Publisher valid confirms (app):    2.800 events/s
+Queue ingress (broker):            2,800 messages/s
+Consumer business commit (app):    2,000 events/s
+Consumer ACK (broker):             ~2,000 deliveries/s
+Consumer redeliveries:             negligible
+Publisher valid confirms (app):    2,800 events/s
 Consumers registered:              8
-Ready queue trend:                  tăng đều
-DB transaction p99:                850 ms, tăng từ baseline 100 ms
+Ready queue trend:                 rising steadily
+DB transaction p99:                850 ms, up from 100 ms baseline
 ```
 
-Trong các **giả định này**, backlog tăng ròng gần:
+Under **these assumptions**, net backlog growth is approximately:
 
 \[
-\Delta Q \approx (2.800 - 2.000) \times (10 \times 60) = 480.000
+\Delta Q \approx (2,800 - 2,000) \times (10 \times 60) = 480,000
 \]
 
-Điều này chỉ là mô hình xấp xỉ, vì trong thực tế có prefetched unacked, retries, redeliveries, TTL, requeue, fanout và batch processing. Không áp công thức trên khi metrics ở khác scopes.
+This is only an approximate model because real workloads involve prefetched unacked messages, retries, redeliveries, TTL, requeues, fanout, and batch processing. Never apply this formula across mismatched metric scopes.
 
-### 14.1. Kết luận có căn cứ
+### 14.1. Evidence-Based Conclusions
 
-- Publisher valid confirms ổn, nên **chưa có bằng chứng publisher lỗi**.
-- Queue ingress lớn hơn tốc độ commits, nên **downstream không theo kịp** trong cửa sổ đó.
-- DB transaction p99 tăng đồng thời, tạo một **giả thuyết mạnh về DB bottleneck**.
-- Cần kiểm tra DB locks/pool, handler concurrency, unacked age và có phải commit rate bị giới hạn bởi nghiệp vụ khác hay không.
-- Không phải cứ tăng thêm `@RabbitListener` consumers là throughput tăng: nếu DB pool/lock đang đầy, thêm consumers có thể xấu hơn.
+- Valid publisher confirms are steady, so there is **no evidence of a publisher fault**.
+- Queue ingress exceeds commit throughput, so **downstream cannot keep pace** in that window.
+- DB transaction p99 climbed concurrently, forming a **strong hypothesis of a DB bottleneck**.
+- Inspect DB locks/pool, handler concurrency, unacked age, and whether another business process throttles commit rate.
+- Adding more `@RabbitListener` consumers will not automatically boost throughput: if DB pools/locks are saturated, extra consumers make contention worse.
 
-### 14.2. Capacity recovery
+### 14.2. Capacity Recovery
 
-Nếu sau khắc phục DB, consumer có thể commit `3.200 events/s` trong khi publisher tiếp tục tạo `2.800 events/s`, tốc độ xả ròng khoảng:
+If after fixing the DB, consumers commit `3,200 events/s` while publishers keep sending `2,800 events/s`, net drain rate is roughly:
 
 ```text
-3.200 - 2.800 = 400 events/s
-480.000 / 400 = 1.200 s ≈ 20 phút
+3,200 - 2,800 = 400 events/s
+480,000 / 400 = 1,200 s ≈ 20 minutes
 ```
 
-Nếu SLA chỉ cho phép event lag tối đa năm phút, **một sự cố 10 phút có thể còn tác động dài hơn sau khi DB đã khỏe**. Runbook phải có backpressure/capacity headroom và theo dõi oldest event age.
+If the SLA caps event lag at five minutes, **a 10-minute outage will keep impacting freshness long after the DB recovers**. Runbooks need backpressure/capacity headroom and oldest-event-age monitoring.
 
-### 14.3. Không nhầm p99 broker với p99 business
+### 14.3. Do Not Confuse Broker p99 with Business p99
 
-`publish.confirm.latency` đo đến broker confirm; `consumer.processing.duration` đo handler/DB; end-to-end freshness đo từ event creation đến business commit. Ba metric này dùng **mốc bắt đầu/kết thúc khác nhau** và không thể lấy p99 của từng đoạn rồi cộng thành p99 end-to-end một cách chính xác.
+`publish.confirm.latency` ends at broker confirm; `consumer.processing.duration` measures handler/DB work; end-to-end freshness spans event creation to business commit. These three metrics use **different start/end boundaries** and you cannot accurately sum segment p99s into an end-to-end p99.
 
-Muốn báo p99 end-to-end, cần đo trên các events hoàn tất thật, dùng timestamps có quản lý clock skew hoặc event lifecycle record đáng tin. Tránh nhìn p99 publisher nhỏ rồi kết luận event latency nhỏ.
+To report end-to-end p99, measure over completed events using skew-managed timestamps or reliable event lifecycle records. Never cite low publisher p99 to claim end-to-end latency is low.
 
-## 15. Case study: confirm ACK tăng nhưng `business.processed` không tăng
+## 15. Case Study: Confirm ACKs Rise While `business.processed` Stays Flat
 
-Sau release của `Order Service`, topic exchange routing key từ `order.created` đổi thành `orders.created.v2`. Queue Inventory vẫn bind bằng `order.created`.
+After an `Order Service` release, the topic exchange routing key changed from `order.created` to `orders.created.v2`. The Inventory queue remained bound to `order.created`.
 
-| Quan sát | Dữ liệu | Diễn giải |
+| Observation | Data | Interpretation |
 | --- | --- | --- |
-| Publisher attempts | Tăng bình thường. | Có gửi attempts. |
-| Publisher confirms | ACK ~99,99%. | Broker xử lý publish; chưa đủ routing evidence. |
-| Publisher returns | Bắt đầu tăng đúng thời điểm deploy. | Strong evidence messages unroutable theo mandatory. |
-| Inventory queue ready | Không tăng. | Không có backlog ở queue đích; có thể message không vào queue. |
-| Inventory consume.received | Không có event IDs mới. | Không có bằng chứng consumer nhận. |
-| Broker binding | Cũ: `order.created`, khác key mới. | Đã tìm thấy mismatch cụ thể. |
-| Inventory DB | Không có processed-event rows mới. | Business không tiến triển. |
+| Publisher attempts | Normal increase. | Attempts are being dispatched. |
+| Publisher confirms | ACK ~99.99%. | Broker handles publishes; insufficient routing evidence. |
+| Publisher returns | Starts rising at exact deploy time. | Strong evidence messages are unroutable under `mandatory`. |
+| Inventory queue `ready` | Flat. | No backlog on target queue; messages may not be entering it. |
+| Inventory `consume.received` | No new event IDs. | No evidence consumers receive them. |
+| Broker binding | Old: `order.created`, differs from new key. | Specific mismatch found. |
+| Inventory DB | No new processed-event rows. | Business state is stalled. |
 
-**Root cause:** key ở producer và binding ở broker không còn khớp theo exchange semantics, đã được xác minh bằng event test và topology snapshot tại thời điểm lỗi.
+**Root cause:** producer routing key and broker binding no longer match per exchange semantics, verified by synthetic test and topology snapshot from the failure window.
 
-**Mitigation:** cập nhật publisher key hoặc binding đúng contract, thử synthetic event, giữ mandatory returns + correlated confirms; replay những logical events thiếu từ outbox/source. Nếu producer chỉ log `send success` và không bật returns, mất nhiều thời gian hơn để phát hiện sai routing.
+**Mitigation:** align producer key or binding to the approved contract, test a synthetic event, keep mandatory returns + correlated confirms enabled, and replay missing logical events from outbox/source. If a producer only logs `send success` without returns enabled, diagnosing misrouting takes much longer.
 
-### 15.1. Phân biệt correlation và cause ở đây
+### 15.1. Separating Correlation from Cause Here
 
-`publisher confirm ACK` và `business processed=0` chỉ là hai quan sát. **Binding mismatch** được xác định khi có đủ:
+`publisher confirm ACK` and `business processed=0` are merely two correlated observations. **Binding mismatch** is proven only once you confirm all four:
 
-1. Actual exchange type và routing key tại thời điểm publish.
-2. Actual binding key trong cùng vhost ở thời điểm đó.
-3. Mandatory return hoặc test tái hiện trên topology tương ứng.
-4. Consumer không có receipt và DB thiếu commit của affected events.
+1. Actual exchange type and routing key at publish time.
+2. Actual binding key in the same vhost at that time.
+3. Mandatory return or reproduction test against the matching topology.
+4. No consumer receipts and missing DB commits for affected events.
 
-Sửa binding chỉ nên thực hiện theo topology owner/IaC; thêm wildcard `#` vô điều kiện có thể đưa events vào queue không đúng nghiệp vụ hoặc lộ dữ liệu.
+Bindings should only be updated via topology owner/IaC; slapping on a `#` wildcard can silently route events into unintended queues or leak data.
 
-## 16. Case study: log `consumer.received` nhưng DB không có order
+## 16. Case Study: `consumer.received` Logged Yet Order Missing from DB
 
-Broker hiển thị queue ready thấp, unacked gần 0, delivery/ACK throughput bình thường. Inventory code sau rollout:
+Broker displays low queue `ready`, near-zero `unacked`, and normal delivery/ACK throughput. Inventory code after rollout:
 
 ```java
-// ANTI-PATTERN: Spring @RabbitListener với AcknowledgeMode.AUTO
+// ANTI-PATTERN: Spring @RabbitListener with AcknowledgeMode.AUTO
 try {
     inventoryProcessor.commitOnce(eventId, body);
 } catch (Exception error) {
     log.error("Unable to commit, eventId={}", eventId);
 }
-// Method return bình thường => container có thể ACK delivery.
+// Method returns normally => container can ACK the delivery.
 ```
 
-**Bằng chứng:**
+**Evidence:**
 
-- `consume.received` có event ID.
-- DB log có exception/rollback, processed-event row không tồn tại.
-- Listener không throw/reject/NACK; container `AUTO` xem method thành công.
-- Broker ACK counter tăng, queue không còn delivery đó.
+- `consume.received` logs the event ID.
+- DB log shows exception/rollback; no `processed_event` row exists.
+- Listener neither throws nor rejects/NACKs; container `AUTO` treats the call as successful.
+- Broker ACK counter rises and the queue drops the delivery.
 
-**Root cause:** ứng dụng nuốt lỗi handler, làm container ACK sớm so với business commit. Nó không phải RabbitMQ tự làm mất message.
+**Root cause:** application swallowed the handler error, causing premature container ACK before business commit. RabbitMQ did not lose the message on its own.
 
-**Fix:** propagate exception hoặc xử lý terminal failure có kiểm soát, retry budget và DLQ; dùng durable idempotency. Các events đã được ACK mà không commit cần replay từ nguồn nếu còn, vì broker **không còn delivery có thể redeliver**.
+**Fix:** propagate exceptions or handle terminal failures cleanly with retry budgets and DLQ; enforce durable idempotency. Events already ACKed without DB commit must be replayed from source if still retained, as the broker **no longer holds any delivery to redeliver**.
 
-Nếu listener được cấu hình Spring `acknowledge-mode: none` hoặc raw Java `autoAck=true`, broker sẽ tự coi delivery được ACK mà không chờ handler, đó là **một nhánh nguyên nhân khác**. Phải kiểm tra effective configuration chứ không chỉ từ khóa “auto” trong log.
+If the listener instead runs under Spring `acknowledge-mode: none` or raw Java `autoAck=true`, the broker treats deliveries as ACKed immediately upon dispatch—that is a **distinct branch of root cause**. Always check effective configuration rather than relying on the word "auto" in notes.
 
-## 17. Thực hành: dựng một góc quan sát RabbitMQ riêng
+## 17. Practice: Building a Dedicated RabbitMQ Observability Lab
 
-Các thao tác thay đổi dưới đây **chỉ dành cho lab cô lập**. Không dùng broker production để cố tình tạo unroutable messages, xóa consumers, làm chậm DB hoặc gây disk alarm.
+The mutating steps below are **strictly for an isolated lab**. Never intentionally inject unroutable messages, stop consumers, slow down DBs, or trigger disk alarms on a production broker.
 
-### 17.1. Docker Compose tối giản
+### 17.1. Minimal Docker Compose
 
-Ví dụ `compose.yaml`:
+Example `compose.yaml`:
 
 ```yaml
 services:
@@ -1163,29 +1163,29 @@ volumes:
   rabbitmq-lab-data:
 ```
 
-Đây là single-node lab. Không có quorum redundancy, TLS listener hay triển khai production đầy đủ. Tag image minh họa, production nên pin exact version/digest đã thử nghiệm. `RABBITMQ_DEFAULT_USER/PASS/VHOST` chỉ tác động bootstrap theo trạng thái broker/volume; đổi env khi volume đã có dữ liệu không có nghĩa reset credential.
+This is a single-node lab without quorum redundancy, TLS listeners, or production hardening. The image tag is illustrative; production should pin a tested version/digest. `RABBITMQ_DEFAULT_USER/PASS/VHOST` apply during initial bootstrap against an empty volume; changing env vars later against an existing volume does not reset credentials.
 
-### 17.2. Bật Prometheus plugin trong lab nếu chưa có
+### 17.2. Enabling the Prometheus Plugin in the Lab If Needed
 
 ```bash
-# Chỉ chạy sau khi broker lab đã startup và plugin chưa enabled.
+# Run only after the lab broker starts and if the plugin is not yet enabled.
 docker compose exec rabbitmq rabbitmq-plugins list -e
 
-# MUTATING: chỉ dành cho broker lab, không chạy production tùy tiện.
+# MUTATING: strictly for lab brokers; never run casually in production.
 docker compose exec rabbitmq rabbitmq-plugins enable rabbitmq_prometheus
 
-# Trên Docker host, khi plugin listener 15692 hoạt động.
+# On the Docker host when plugin listener 15692 is active.
 curl --fail --silent --show-error \
   http://127.0.0.1:15692/metrics
 ```
 
-Nếu `curl` không kết nối được, kiểm tra plugin enabled, listener port thực tế, Docker port mapping và log broker. Không mở metrics public; bind `127.0.0.1` trong lab chỉ cho host local. Plugin có thể đã được bật bởi image/chart; **không** mặc định rằng lệnh enable luôn cần thiết.
+If `curl` fails to connect, check enabled plugins, actual listener ports, Docker port mappings, and broker logs. Never expose metrics publicly; bind `127.0.0.1` strictly for local host access in the lab. The plugin may already be enabled by your image/chart; **never** assume enabling is always needed.
 
-### 17.3. Topology test
+### 17.3. Test Topology
 
-Chọn các resources độc lập:
+Provision isolated resources:
 
-| Resource | Giá trị |
+| Resource | Value |
 | --- | --- |
 | Vhost | `orders` |
 | Exchange | `diag.orders.events.x` (direct) |
@@ -1196,34 +1196,34 @@ Chọn các resources độc lập:
 | Sample eventId | `evt-observe-101` |
 | Workflow ID | `flow-observe-77` |
 
-Provision bằng Spring `@Bean` fixture, test setup hoặc IaC trong vhost lab. Nếu sử dụng Spring RabbitAdmin để declare, account lab cần `configure`; không đưa quyền admin này sang producer runtime production.
+Provision via Spring `@Bean` fixtures, test setup, or IaC inside the lab vhost. If using Spring `RabbitAdmin` to declare topology, the lab account needs `configure` permissions; do not grant that admin permission to production producer runtimes.
 
-### 17.4. Test A — Consumer tạm dừng, backlog ready tăng
+### 17.4. Test A — Consumer Paused, `Ready` Backlog Grows
 
-1. Không start Inventory consumer; chỉ start broker và publisher.
-2. Publish 100 messages `eventId` khác nhau với binding đúng.
-3. Ghi số `publish.attempt`, confirm outcomes, queue depth/consumers trước và sau.
-4. Xem `rabbitmqctl list_queues -p orders` và Prometheus queue gauges (nếu được export).
-5. Khởi động consumer, ghi `consume.received` và `business.committed`.
-6. Quan sát ready giảm, unacked có thể tăng ngắn hạn và commit/s tăng.
+1. Do not start the Inventory consumer; run only the broker and publisher.
+2. Publish 100 messages with distinct `eventId`s using the matching binding.
+3. Record `publish.attempt`, confirm outcomes, queue depth, and consumers before and after.
+4. Inspect `rabbitmqctl list_queues -p orders` and Prometheus queue gauges (if exported).
+5. Start the consumer and log `consume.received` and `business.committed`.
+6. Watch `ready` fall, `unacked` briefly rise, and `commit/s` climb.
 
-**Kết quả mong đợi:** producer confirms có thể hoạt động khi không có consumer; queue giữ backlog (nếu không TTL/overflow và queue đủ khả dụng). Khi listener chạy, ứng dụng mới bắt đầu commit nghiệp vụ. Đây là bằng chứng **publisher confirm không tương đương consumer processed**.
+**Expected outcome:** producer confirms succeed even with zero consumers; the queue retains the backlog (assuming no TTL/overflow and queue availability). Business commits begin only once the listener runs—proving **publisher confirm does not equal consumer processed**.
 
-### 17.5. Test B — DB chậm, ready thấp nhưng unacked tăng
+### 17.5. Test B — Slow DB, Low `Ready` but Rising `Unacked`
 
-1. Dùng consumer fixture có `prefetch=20` và DB giả lập lỗi/chậm trong lab.
-2. Publish batches 50–200 events, giữ IDs.
-3. Theo dõi `messages_ready`, `messages_unacknowledged`, consumer processing timer và DB commit counter.
-4. Cho DB hồi phục, kiểm tra messages được ACK hoặc DLQ/retry đúng policy.
+1. Run a consumer fixture with `prefetch=20` and a simulated slow/failing lab DB.
+2. Publish batches of 50–200 events while tracking IDs.
+3. Monitor `messages_ready`, `messages_unacknowledged`, consumer processing timer, and DB commit counter.
+4. Restore DB speed and observe messages getting ACKed or routed to DLQ/retry per policy.
 
-**Kết quả mong đợi:** nhiều deliveries chuyển sang unacked ngay cả khi chưa commit; ready có thể giảm mà nghiệp vụ chưa tiến triển. Phân tích phải dùng **cả unacked và app commit logs**, không dùng ready riêng.
+**Expected outcome:** deliveries accumulate in `unacked` before committing; `ready` may stay low while business processing stalls. Analysis must combine **`unacked` and app commit logs**, not `ready` alone.
 
-### 17.6. Test C — Routing sai, confirm vẫn ACK
+### 17.6. Test C — Wrong Routing, Confirm Still ACKs
 
-Trong direct exchange chỉ bind `orders.created`:
+On a direct exchange bound only to `orders.created`:
 
 ```java
-// Mảnh code: publisher đã cấu hình mandatory returns + correlated confirms.
+// Snippet: publisher configured with mandatory returns + correlated confirms.
 String json = "{\"eventType\":\"OrderCreated\",\"test\":true}";
 publisher.publish("evt-observe-routed-101", "flow-observe-77",
         json, "orders.created");
@@ -1231,94 +1231,94 @@ publisher.publish("evt-observe-no-route-101", "flow-observe-77",
         json, "orders.created.v2");
 ```
 
-**Lưu ý kỹ thuật:** ví dụ `ObservedEventPublisher` ở mục 8 nhận `routingKey` làm tham số. Chỉ sử dụng giá trị sai `orders.created.v2` trong **fixture của bài lab** để tạo unroutable outcome; không phát event thử sai định tuyến vào exchange production.
+**Technical note:** `ObservedEventPublisher` from section 8 takes `routingKey` as a parameter. Use the bogus `orders.created.v2` value strictly within the **lab fixture** to force an unroutable outcome; never publish intentionally misrouted test events into a production exchange.
 
-Với key không match, bắt mandatory return và confirm; đối chiếu broker queue ingress và binding. Nếu exchange có alternate exchange/binding khác, kết quả khác dự đoán; dùng topology lab đã khóa.
+For the mismatched key, capture both the mandatory return and the confirm; cross-check broker queue ingress and bindings. If the exchange has an alternate exchange or extra bindings, results differ—keep the lab topology locked down.
 
-### 17.7. Test D — Spring AUTO nhưng exception bị nuốt
+### 17.7. Test D — Spring AUTO Swallowing Exceptions
 
-Tạo một listener lab cố ý catch DB exception rồi return:
+Create a lab listener that intentionally catches a DB exception and returns:
 
 ```java
-// ANTI-PATTERN, chỉ chạy trên dữ liệu lab.
+// ANTI-PATTERN, run strictly on lab data.
 try {
     inventoryProcessor.commitOnce(eventId, body);
 } catch (RuntimeException error) {
     log.error("lab.swallowed_failure eventId={}", eventId);
 }
-// Spring AUTO container có thể ACK dù DB không commit.
+// Spring AUTO container can ACK even though the DB did not commit.
 ```
 
-Ghi queue ACK trends, `consume.received`, `business.failed` và processed-event ledger. Sau đó sửa thành **throw lỗi**, áp retry/DLQ đúng và quan sát khác biệt. Nếu đang dùng Spring `AcknowledgeMode.NONE`, diễn giải sẽ khác vì broker noAck từ đầu.
+Record queue ACK trends, `consume.received`, `business.failed`, and the processed-event ledger. Then fix it to **rethrow the error** with proper retry/DLQ and observe the contrast. If Spring `AcknowledgeMode.NONE` is active instead, interpretation differs because the broker skips ACKs from the start.
 
-### 17.8. Test E — TTL và DLQ
+### 17.8. Test E — TTL and DLQ
 
-Chỉ dùng queue lab đặt message TTL một vài giây và DLX:
+Use a lab-only queue with a few seconds of message TTL and a DLX:
 
-1. Đảm bảo không có consumer trên main queue.
-2. Publish event có `messageId`/event ID ổn định.
-3. Poll queue metrics và DLQ metrics với deadline, không assert cứng đúng mili-giây hết hạn.
-4. Đọc redacted DLQ header `x-death.reason=expired` bằng test consumer được phép.
-5. Giải thích vì sao `main.ready=0` không có nghĩa event chưa từng được broker nhận.
+1. Ensure zero consumers are attached to the main queue.
+2. Publish an event carrying a stable `messageId`/`eventId`.
+3. Poll queue metrics and DLQ metrics with a deadline rather than asserting exact expiration milliseconds.
+4. Read redacted DLQ header `x-death.reason=expired` with an authorized test consumer.
+5. Explain why `main.ready=0` does not imply the broker never received the event.
 
-Nếu DLX/binding sai, expired messages có thể không vào DLQ. Không sử dụng message TTL ngắn trên queue nghiệp vụ thật để “dễ thấy metrics”.
+If DLX/bindings are wrong, expired messages never land in the DLQ. Never set short message TTLs on real business queues merely to "make metrics visible."
 
-### 17.9. Test F — Reconnect và duplicate
+### 17.9. Test F — Reconnect and Duplicates
 
-Trong cluster lab hoặc một integration-test broker riêng:
+In a lab cluster or dedicated integration-test broker:
 
-1. Publisher phát event với stable `eventId`, tạo `attemptId=a1`.
-2. Ngắt connection có kiểm soát khi confirm pending.
-3. Đánh dấu outcome `UNKNOWN`, retry cùng event ID với `attemptId=a2`.
-4. Consumer dùng unique constraint `(consumer,eventId)` để không tạo side effects trùng.
-5. Kiểm tra app logs/outbox/DB và broker redelivery counters; ghi lý do không thể suy từ timeout rằng first attempt chưa được broker nhận.
+1. Publisher sends an event with stable `eventId` and `attemptId=a1`.
+2. Perform a controlled connection drop while confirms are pending.
+3. Mark outcome `UNKNOWN` and retry the same `eventId` with `attemptId=a2`.
+4. Consumer uses unique constraint `(consumer, eventId)` to prevent duplicate side effects.
+5. Inspect app logs/outbox/DB and broker redelivery counters; explain why timeouts do not prove the broker missed the first attempt.
 
-**Không** inject network partition hoặc kill voting members của cluster production. Các kết quả này phải được xác minh ở lab với một protocol/test harness có thể quan sát.
+**Never** inject network partitions or kill voting members of a production cluster. Verify these outcomes in a lab using an observable protocol/test harness.
 
-## 18. Ma trận kiểm thử correlation và điều tra sự cố
+## 18. Incident Correlation & Troubleshooting Test Matrix
 
-Các ca dưới đây cần được kiểm tra trong CI/staging với fixtures nhất quán, không chạy destructive fault injection trên broker có dữ liệu thật.
+Test the cases below in CI/staging with consistent fixtures; never run destructive fault injection on brokers holding real data.
 
-| ID | Điều kiện thử | Broker evidence | App/DB evidence và điều cần chứng minh |
+| ID | Test Condition | Broker Evidence | App/DB Evidence & What Must Be Proven |
 | --- | --- | --- | --- |
-| **T01** | Publish đúng exchange/key/vhost. | Queue ingress/ready hoặc delivery đúng. | Confirm ACK, no returned, event được consumer nhận. |
-| **T02** | Publish tới sai binding key. | Không route vào queue đích. | Return với mandatory; không tính là delivery thành công. |
-| **T03** | Publisher không bật mandatory. | Queue đích không nhận. | Confirm ACK không đủ chứng minh routing. |
-| **T04** | Exchange có alternate exchange. | Message có thể vào fallback queue. | Không kết luận unroutable chỉ từ main queue trống. |
-| **T05** | Producer và consumer khác vhost. | Queue trùng tên nằm vhost khác. | Effective app config và logs xác định mismatch. |
-| **T06** | Consumer process không chạy. | Consumers=0, ready tăng. | Publisher confirm có thể ACK dù business commit=0. |
-| **T07** | Consumer đăng ký sai queue. | Queue cần xử lý consumers=0. | Listener logs/queue name khác contract. |
-| **T08** | DB xử lý chậm, prefetch cao. | Unacked cao, ready thấp/dao động. | Processing p99 tăng, committed/s giảm. |
-| **T09** | DB pool exhausted. | Queue backlog tăng, broker không alarm. | SQL pool/timeout logs xác định downstream bottleneck. |
-| **T10** | Spring AUTO listener throw exception. | NACK/requeue/DLQ tùy config. | Handler failed; không ACK success tự động. |
-| **T11** | Spring AUTO nuốt exception. | ACK/delivery kết thúc, queue trống. | DB không commit; log cảnh báo swallowed exception. |
-| **T12** | Spring NONE/raw Java autoAck=true. | Unacked thường không giữ delivery. | Consumer crash không tự redeliver; business mất. |
-| **T13** | Manual ACK sau DB commit. | Broker ACK may arrive after commit. | Processed-event ledger tồn tại trước ACK request. |
-| **T14** | Crash sau commit trước ACK. | Redelivery có thể xảy ra. | Dedup prevents duplicate business side effect. |
-| **T15** | Producer retry sau unknown confirm. | Có thể có nhiều queue copies/deliveries. | Stable event ID, distinct attempt IDs, idempotency. |
-| **T16** | TTL ngắn, consumer down. | Expired/dead-letter trends và DLQ. | `x-death.reason=expired` khi có DLQ entry. |
-| **T17** | DLX binding sai. | DLQ không tăng như mong đợi. | App/source event reconciliation phát hiện mất đường recovery. |
-| **T18** | Max-length overflow. | Overflow/drop/reject behavior theo policy. | Không nhầm với consumer ACK hoặc TTL. |
-| **T19** | Quorum thiếu majority. | Queue-specific member status degraded. | Pending confirms/consumer stall dù AMQP listener còn mở. |
-| **T20** | Broker disk/memory alarm. | Resource alarm, flow control, publish pressure. | Pending confirm age và outbox lag tăng. |
-| **T21** | Connection/LB failover. | Connections churn, consumers đăng ký lại. | Reconnect logs, unknown confirms/redelivery, idempotency. |
-| **T22** | Node restart làm counter reset. | Counter series reset, scrape gap có thể xảy ra. | Rate query không bị hiểu sai như âm throughput. |
-| **T23** | Metrics series no data. | Prometheus scrape target xuống. | Không coi missing metric là actual zero. |
-| **T24** | App log pipeline trễ. | Broker metrics vẫn đều. | Log ingestion delay khác eventTime, join với window dung sai. |
-| **T25** | Clock skew giữa broker và client. | Timestamps lệch. | Join dựa event ID và monotonic durations, không cộng trừ wall clocks mù. |
-| **T26** | Fanout một publish tới 3 queues. | Enqueue/deliver count lớn hơn publishes. | Không báo loss hoặc duplicate do so sai scopes. |
-| **T27** | Consumer redelivery cùng eventId. | Delivery count tăng hơn successful commits. | DB idempotency/processed ledger giải thích số đếm. |
-| **T28** | Trace sampling bỏ mất event. | Broker và app counters vẫn có. | Không có trace không đồng nghĩa event chưa chạy. |
-| **T29** | Log chứa secret hoặc PII. | Không liên quan broker health. | Redaction test phát hiện và chặn log unsafe. |
-| **T30** | E2E synthetic event sau mitigation. | Queue/confirm/ACK metrics theo contract. | Event được DB commit, retry/DLQ/freshness trong SLO. |
+| **T01** | Publish to exact exchange/key/vhost. | Expected queue ingress/ready or delivery. | Confirm ACK, no return, consumer receives event. |
+| **T02** | Publish with mismatched binding key. | Not routed to target queue. | Returned under `mandatory`; not counted as delivered. |
+| **T03** | Publisher disables `mandatory`. | Target queue receives nothing. | Confirm ACK alone fails to prove routing. |
+| **T04** | Exchange has an alternate exchange. | Message enters fallback queue. | Do not conclude unroutable solely from empty main queue. |
+| **T05** | Producer and consumer on different vhosts. | Same-named queue sits in another vhost. | Effective app config and logs reveal mismatch. |
+| **T06** | Consumer process not running. | `consumers=0`, `ready` rising. | Publisher confirm ACKs even with `business commit=0`. |
+| **T07** | Consumer subscribed to wrong queue. | Target queue shows `consumers=0`. | Listener logs/queue name differ from contract. |
+| **T08** | Slow DB, high prefetch. | High `unacked`, low/fluctuating `ready`. | Processing p99 rises, commits/s drop. |
+| **T09** | DB pool exhausted. | Queue backlog climbs, no broker alarm. | SQL pool/timeout logs pinpoint downstream bottleneck. |
+| **T10** | Spring AUTO listener throws exception. | NACK/requeue/DLQ per config. | Handler failed; no automatic success ACK. |
+| **T11** | Spring AUTO swallows exception. | ACK/delivery finishes, queue empty. | DB lacks commit; warning/error logs show swallowed exception. |
+| **T12** | Spring NONE / raw Java `autoAck=true`. | `unacked` typically stays 0. | Consumer crash loses work without redelivery. |
+| **T13** | Manual ACK after DB commit. | Broker ACK arrives post-commit. | Processed-event ledger exists before ACK call. |
+| **T14** | Crash after commit before ACK. | Redelivery may occur. | Dedup prevents duplicate business side effects. |
+| **T15** | Producer retries after unknown confirm. | Multiple queue copies/deliveries possible. | Stable event ID, distinct attempt IDs, idempotency. |
+| **T16** | Short TTL with consumer down. | Expired/dead-letter trends and DLQ growth. | `x-death.reason=expired` present on DLQ entry. |
+| **T17** | Misconfigured DLX binding. | DLQ stays flat unexpectedly. | App/source reconciliation detects broken recovery path. |
+| **T18** | Max-length overflow. | Overflow/drop/reject behavior per policy. | Not confused with consumer ACK or TTL. |
+| **T19** | Quorum loses majority. | Queue-specific member status degraded. | Pending confirms/consumers stall despite open AMQP listener. |
+| **T20** | Broker disk/memory alarm. | Resource alarm, flow control, publish pressure. | Pending confirm age and outbox lag rise. |
+| **T21** | Connection/LB failover. | Connection churn, consumers re-registering. | Reconnect logs, unknown confirms/redeliveries, idempotency. |
+| **T22** | Node restart resets counters. | Counter series resets, possible scrape gap. | Rate queries are not misread as negative throughput. |
+| **T23** | Metrics series shows no data. | Prometheus scrape target down. | Missing metrics never treated as true zero. |
+| **T24** | App log pipeline delayed. | Broker metrics steady. | Log ingestion delay differs from `eventTime`; join with tolerance window. |
+| **T25** | Clock skew between broker and client. | Timestamps shifted. | Join by event ID and monotonic durations, never naive wall-clock subtraction. |
+| **T26** | Fanout sends 1 publish to 3 queues. | Enqueue/deliver counts exceed publishes. | Do not report loss or duplicates from mismatched scopes. |
+| **T27** | Consumer redelivers same `eventId`. | Deliveries exceed successful commits. | DB idempotency/processed ledger reconciles counts. |
+| **T28** | Trace sampling drops an event. | Broker and app counters still reflect it. | Missing trace does not mean the event never ran. |
+| **T29** | Logs expose secrets or PII. | Unrelated to broker health. | Redaction checks catch and block unsafe logs. |
+| **T30** | E2E synthetic event post-mitigation. | Queue/confirm/ACK metrics match contract. | DB commits event within retry/DLQ/freshness SLOs. |
 
-### 18.1. Tiêu chí PASS phải nằm ở đúng tầng
+### 18.1. PASS Criteria Must Target the Right Layer
 
-Một integration test cho routing không nên chỉ assert `rabbitTemplate.convertAndSend(...)` không ném exception. Cần confirm/return outcome và consumer/queue observation. Một test ACK mode không nên chỉ assert queue ready=0; cần **business commit row** và redelivery behavior khi process crash.
+A routing integration test must not assert merely that `rabbitTemplate.convertAndSend(...)` threw no exception—it needs confirm/return outcomes and consumer/queue verification. An ACK-mode test must not assert only `queue ready=0`; it needs a **committed business row** and crash-recovery redelivery checks.
 
-### 18.2. Poll điều kiện có deadline
+### 18.2. Deadline-Based Condition Polling
 
-Trong bài test async, tránh `Thread.sleep(3000)` rồi suy từ một snapshot. Pseudocode:
+In async tests, avoid `Thread.sleep(3000)` followed by single-snapshot assumptions. Pseudocode:
 
 ```java
 String eventId = UUID.randomUUID().toString();
@@ -1332,18 +1332,18 @@ await()
             .isTrue());
 ```
 
-Đoạn này **không tự biên dịch** nếu thiếu imports, Awaitility/AssertJ, repository, topology và test harness. Nó chỉ minh họa chờ điều kiện có thể quan sát. Phải có assertions riêng cho publisher confirms, returned outcomes và broker/consumer health nếu bài test muốn chứng minh các tầng ấy.
+This snippet **will not compile standalone** without imports, Awaitility/AssertJ, repositories, topology, and a test harness. It simply demonstrates deadline-based condition polling. Separate assertions are still needed for publisher confirms, returned outcomes, and broker/consumer health if testing those layers.
 
-## 19. Đối soát outbox/processed-event ledger với logs và metrics
+## 19. Reconciling Outbox/Processed-Event Ledgers with Logs and Metrics
 
-Khi cần trả lời **“eventId=evt-101 có được xử lý chưa?”**, metrics tổng hợp không đủ; cần truy vấn durable state theo business contract.
+When answering **"was `eventId=evt-101` processed?"**, aggregate metrics cannot help; you must query durable state keyed to the business contract.
 
-### 19.1. Ví dụ ledger của producer và consumer
+### 19.1. Example Producer and Consumer Ledgers
 
-Một ứng dụng có thể có hai bảng:
+An application might maintain two tables:
 
 ```sql
--- Minh họa schema; không phải schema mặc định của RabbitMQ hoặc Spring.
+-- Illustrative schema; not a default RabbitMQ or Spring schema.
 CREATE TABLE outbox_event (
     event_id VARCHAR(120) PRIMARY KEY,
     created_at TIMESTAMP NOT NULL,
@@ -1360,12 +1360,12 @@ CREATE TABLE processed_event (
 );
 ```
 
-`outbox_event.publish_state` không nên nhảy thành `PUBLISHED` chỉ vì gọi gửi xong; phải dựa vào publisher outcome theo business routing contract, và unknown outcomes phải được đối soát/retry idempotent. Bảng `processed_event` phải được ghi cùng transaction với business side effect thích hợp; một record được insert trước khi side effect commit rồi transaction rollback phải không còn.
+`outbox_event.publish_state` must not jump to `PUBLISHED` merely because a send call returned; base it on verified publisher outcomes matching the business routing contract, and reconcile/retry unknowns idempotently. `processed_event` must be written in the exact same transaction as the business side effect so a rolled-back transaction leaves no stale marker.
 
-### 19.2. Tra một event trước khi xem dashboard
+### 19.2. Query One Event Before Reading Dashboards
 
 ```sql
--- Chỉ đọc: ví dụ ứng dụng sở hữu schema này.
+-- Read-only: example assuming the application owns these tables.
 SELECT event_id, created_at, publish_state,
        last_attempt_id, last_publish_at
 FROM outbox_event
@@ -1376,7 +1376,7 @@ FROM processed_event
 WHERE event_id = 'evt-101';
 ```
 
-Nếu outbox có event nhưng processed ledger không có, đó là **bằng chứng thiếu business completion ở consumer đích**, chưa tự nói lý do. Sau đó tìm mọi attempts theo eventId trong logs:
+If the outbox contains the event while the processed ledger does not, that proves **missing business completion at the target consumer**, though not yet why. Next trace every attempt for `eventId` in logs:
 
 ```text
 eventId=evt-101
@@ -1388,142 +1388,142 @@ eventId=evt-101
   -> business.committed
 ```
 
-Nếu outbox publisher retry cùng event ID hai lần, consumer có thể nhận hai deliveries. **Không** sửa bằng cách xóa một attempt trong logs; dùng idempotency và đối soát kết quả DB.
+If the outbox publisher retried the same event ID twice, the consumer can receive two deliveries. **Never** "fix" this by deleting a log attempt; enforce idempotency and verify DB outcomes.
 
-### 19.3. Câu truy vấn log minh họa
+### 19.3. Illustrative Log Queries
 
-Tùy platform (Loki, Elasticsearch, Splunk, OpenSearch), query syntax khác nhau. Một truy vấn Loki-style có thể là:
+Query syntax varies by platform (Loki, Elasticsearch, Splunk, OpenSearch). A Loki-style query looks like:
 
 ```logql
 {service="order-publisher", environment="staging"} |= "evt-101"
 ```
 
-Một truy vấn tương tự ở service consumer:
+And similarly on the consumer service:
 
 ```logql
 {service="inventory-consumer", environment="staging"} |= "evt-101"
 ```
 
-Hai dòng là **ví dụ**, giả định log labels `service` và `environment` đã được ingest, dòng log chứa event ID trong message, user có quyền xem dữ liệu. Với structured logs JSON, nên dùng field queries của nền tảng để giảm false matches. Nếu event IDs bị sampling/redaction, không thể kết luận event thiếu chỉ vì query trả 0 hits.
+These two queries are **examples**, assuming `service` and `environment` labels are indexed, event IDs appear in log messages, and the user is authorized. For JSON structured logs, prefer structured field filters to limit false matches. If event IDs are sampled or redacted, zero hits cannot prove the event never occurred.
 
-### 19.4. Khi nào ledger cũng chưa đủ?
+### 19.4. When Even the Ledger Is Not Enough
 
-- Payment side effect thực hiện qua HTTP ở hệ thống bên ngoài nhưng chưa có idempotency key/reconciliation.
-- Consumer dùng hai databases, một commit thành công còn database thứ hai rollback.
-- Producer publish vào hai exchanges khác nhau theo feature flag mà outbox chỉ ghi một status chung.
-- Event được xử lý bằng batch và chỉ có aggregate success log.
-- Outbox/processed ledger retention ngắn hơn thời gian incident.
+- An external HTTP payment side effect ran without an idempotency key or reconciliation.
+- A consumer writes to two separate databases, one committing and the other rolling back.
+- A producer routes across two exchanges by feature flag while the outbox stores one generic status.
+- Events execute in batches with only aggregate success logging.
+- Outbox/processed ledger retention is shorter than the incident timeline.
 
-Trong các trường hợp đó, cần domain-specific reconciliation hoặc saga state, không hứa “dùng RabbitMQ metrics sẽ tìm lại mọi message đã mất”.
+In these cases, domain-specific reconciliation or saga state is required; never promise "RabbitMQ metrics alone can recover every missing message."
 
-## 20. Các bẫy phân tích dữ liệu cần tránh
+## 20. Data Analysis Pitfalls to Avoid
 
-| Bẫy | Vì sao gây sai | Cách tránh |
+| Pitfall | Why It Misleads | How to Avoid |
 | --- | --- | --- |
-| Coi broker CPU thấp là queue healthy | Queue có thể thiếu consumer, DLX sai hoặc business DB lỗi. | Kết hợp queue metrics, node/queue-specific health và app ledger. |
-| Coi `ready=0` là không có message thất lạc | Message đã delivered/unacked, ACK rồi, expired hoặc route sai. | Xem unacked, DLQ, confirms/returns, consumer commits. |
-| Coi confirm ACK là đã xử lý xong | Confirm thuộc publisher→broker, không phải consumer→DB. | Đọc business commit/processed-event. |
-| Tính loss = publish counter − ACK counter | Fanout, retries, redeliveries và scope khác nhau. | Chuẩn hóa logical event count/topology, dùng ledger per-event. |
-| Tính `increase` trên gauge | Gauge tăng/giảm tự do, không phải cumulative counter. | Dùng gauge trend và các rate hợp lệ của counters. |
-| Dựa vào p99 của successes khi pending tăng | In-flight messages chưa hoàn tất không vào histogram. | Theo dõi pending count/oldest age/timeout. |
-| Ghép timestamp không UTC | Timezone hoặc clock skew tạo timeline giả. | UTC, clock sync và join bằng IDs. |
-| Ghép mọi logs theo `correlationId` | Một workflow có nhiều events/attempts. | Thêm `eventId` và `attemptId`. |
-| Dùng delivery tag làm event ID | Tag chỉ scoped trong channel, có thể lặp lại. | Producer-supplied logical ID ổn định. |
-| Không phân biệt no data và zero | Scrape/exporter down có thể bị dashboard hiển thị 0. | `up`/target health, missing-series alerts. |
-| Nhìn một node rồi suy cả cluster healthy | Quorum queue có voting members/leader cụ thể. | Cluster+queue-specific status và business test. |
-| Nhìn metrics hiện tại để kết luận trạng thái trước rollback | Topology/labels/policies có thể đã đổi. | Lưu snapshots, audit logs và versioned definitions theo incident window. |
-| Nhầm raw AMQP autoAck với Spring AUTO | Cơ chế ACK hoàn toàn khác nhau. | Kiểm tra effective ACK mode và handler exception path. |
-| Dùng Management Get messages để “đọc thử” | Có thể consume/ACK/requeue, thay trạng thái. | Chỉ đọc metrics/metadata, DLQ test có kiểm soát. |
-| Cho event ID vào Prometheus labels | Cardinality tăng mạnh. | Dùng logs/traces/ledger cho IDs; metrics tags hữu hạn. |
-| Mở exporter/Management public để debug | Rò topology/thông tin quản trị. | Private network/VPN, TLS, RBAC/least privilege. |
-| Tự purge queue khi ready lớn | Mất dữ liệu và xóa chứng cứ. | Backpressure, consumer recovery/capacity, replay plan. |
-| Lấy một đồng biến làm nguyên nhân | Deploy cùng lúc có nhiều thay đổi. | Kiểm tra dự đoán có thể bác bỏ bằng event-specific evidence/test. |
+| Treating low broker CPU as healthy queue | Queue may lack consumers, have broken DLX, or hit consumer DB errors. | Combine queue metrics, node/queue health, and app ledgers. |
+| Treating `ready=0` as no lost messages | Messages may be delivered/`unacked`, already ACKed, expired, or misrouted. | Inspect `unacked`, DLQ, confirms/returns, and consumer commits. |
+| Equating confirm ACK with full processing | Confirm covers publisher→broker, not consumer→DB. | Verify business commits/`processed_event`. |
+| Computing loss = publish counter − ACK counter | Fanout, retries, redeliveries, and scopes differ. | Normalize logical event counts/topology and use per-event ledgers. |
+| Applying `increase` to a gauge | Gauges go up and down freely; they are not cumulative counters. | Use gauge trends and valid counter rates. |
+| Relying on success p99 while pending grows | In-flight/stuck attempts never enter success histograms. | Track pending count, oldest pending age, and timeouts. |
+| Joining non-UTC timestamps | Timezone mismatches or clock skew fabricate fake delays. | Standardize on UTC, sync clocks, and join by IDs. |
+| Joining all logs solely by `correlationId` | One workflow spawns multiple events/attempts. | Add `eventId` and `attemptId`. |
+| Using `deliveryTag` as an event ID | Scoped strictly per channel and repeatable across channels. | Use a stable producer-supplied logical ID. |
+| Conflating no data with zero | Down scrape target/exporter may display as 0 on panels. | Monitor `up`/target health and alert on missing series. |
+| Inferring cluster health from one node | Quorum queues depend on specific voting members/leaders. | Check cluster+queue status and business tests. |
+| Reading current metrics to diagnose pre-rollback state | Topology/labels/policies may have changed since. | Preserve incident-window snapshots, audit logs, and definitions. |
+| Confusing raw AMQP `autoAck` with Spring `AUTO` | Completely different ACK timing semantics. | Check effective ACK mode and handler exception paths. |
+| Using Management "Get messages" to peek at prod | May consume/ACK/requeue, mutating queue state. | Read metrics/metadata only; inspect DLQs under controlled rules. |
+| Putting `eventId` into Prometheus labels | Unbounded cardinality explosion. | Keep IDs in logs/traces/ledgers; keep metric labels finite. |
+| Exposing exporter/Management publicly to debug | Leaks topology and admin surfaces. | Restrict to private network/VPN, TLS, RBAC/least privilege. |
+| Purging a queue when `ready` spikes | Destroys data and erases evidence. | Apply backpressure, recover consumer capacity, plan replays. |
+| Treating correlation as causation | A release often bundles multiple simultaneous changes. | Validate falsifiable predictions via per-event evidence/tests. |
 
-### 20.1. Đặt ngưỡng alert theo SLO, không theo một con số máy móc
+### 20.1. Setting Alert Thresholds by SLO Rather Than Rigid Numbers
 
-Một queue best-effort telemetry và một queue thanh toán không thể dùng cùng alarm policy. Ví dụ:
+A best-effort telemetry queue and a payments queue cannot share the same alarm thresholds:
 
-- **Thanh toán/đơn hàng:** valid confirm, no unexpected returned, processing success, oldest unprocessed age, DLQ và duplicate side effect phải được theo dõi nghiêm.
-- **Email thông báo:** có thể chấp nhận eventual processing với backlog tạm thời, nhưng cần giới hạn TTL và theo dõi terminal failures.
-- **Telemetry có thể mất:** có thể lựa chọn autoAck/noAck theo contract; giảm dữ liệu không đồng nghĩa sự cố kinh doanh như payment loss.
+- **Payments/orders:** valid confirms, zero unexpected returns, processing success, oldest unprocessed age, DLQ, and duplicate side effects require tight monitoring.
+- **Notification emails:** temporary backlogs with eventual processing may be acceptable, provided TTL limits and terminal failures are tracked.
+- **Droppable telemetry:** may deliberately use `autoAck`/`noAck` per contract; dropped events do not imply a payment-grade incident.
 
-Các ngưỡng `p99 < 100 ms` hoặc `oldest age < 5 phút` chỉ là ví dụ; đội vận hành phải đặt theo workload và RPO/RTO/SLA của hệ thống thật. Một alert tốt có **hướng xử lý**, không chỉ chứa tên metric.
+Thresholds such as `p99 < 100 ms` or `oldest age < 5 minutes` are illustrative only; operators must tune them to workload RPO/RTO/SLA requirements. Good alerts embed **actionable triage guidance**, not just metric names.
 
-## 21. Checklist production: quan sát đủ để tìm root cause
+## 21. Production Checklist: Observing Enough to Isolate Root Cause
 
-### 21.1. Publisher và broker path
+### 21.1. Publisher and Broker Path
 
-- [ ] Publisher tạo stable `eventId`/`messageId`, attempt ID khác cho mỗi lần publish.
-- [ ] Producer log `publish.attempt`, confirm ACK/NACK, mandatory return và unknown/timeout.
-- [ ] Metrics tách valid ACK/no return khỏi returned, NACK và unknown.
-- [ ] Có publisher confirm p95/p99 **và** pending count/oldest pending age.
-- [ ] Outbox event chỉ được chuyển state theo outcome đã xác minh; retry giữ logical event ID.
-- [ ] Có route contract exchange/type/routing key/binding/vhost theo IaC.
-- [ ] Broker metrics có ready/unacked/consumer count và rates theo queue/vhost hợp lệ.
-- [ ] Metrics/management/CLI phản ánh đúng broker/cluster thực tế, không trộn môi trường.
-- [ ] Không sử dụng metric per-queue chưa được exporter cung cấp mà không xác minh.
-- [ ] Có metrics/alerts disk/memory alarms, cluster/queue quorum, connections/reconnect churn.
+- [ ] Producer generates stable `eventId`/`messageId` and distinct `attemptId` per publish.
+- [ ] Producer logs `publish.attempt`, confirm ACK/NACK, mandatory return, and unknown/timeout.
+- [ ] Metrics separate valid ACK/no-return from returned, NACK, and unknown.
+- [ ] Confirm p95/p99 latency **and** pending count/oldest pending age are tracked.
+- [ ] Outbox rows transition state only on verified outcomes matching the routing contract; retries keep logical event ID.
+- [ ] Exchange/type/routing key/binding/vhost routing contract is captured in IaC.
+- [ ] Broker metrics cover ready/unacked/consumer counts and rates per valid queue/vhost.
+- [ ] Metrics/management/CLI match the exact target cluster/environment without cross-env mixing.
+- [ ] Never rely on unverified per-queue exporter metrics.
+- [ ] Disk/memory alarms, cluster/queue quorum, and connection/reconnect churn are instrumented and alerted.
 
-### 21.2. Consumer và business completion
+### 21.2. Consumer and Business Completion
 
-- [ ] Consumer log `consume.received`, error type, business commit, retry và ACK/NACK request theo framework.
-- [ ] Spring `AcknowledgeMode.AUTO` và AMQP `autoAck=true` được phân biệt đúng.
-- [ ] Listener không nuốt exception khiến container ACK dù DB rollback.
-- [ ] Consumer ACK sau durable processing; redelivery được xử lý bằng idempotency.
-- [ ] Có DB transaction/processed-event ledger đối soát khi cần RPO nghiêm.
-- [ ] Processing p50/p95/p99 và DB error/pool metrics được scrape.
-- [ ] DLQ/expired/redelivered/rate/oldest-age metrics và dead-letter routing có test.
-- [ ] Prefetch/concurrency được ghi trong deployment config, tránh đọc `ready` một mình.
-- [ ] Competing consumers và queue ownership được kiểm tra theo service/vhost.
-- [ ] Synthetic business test có event IDs riêng và không gây side effect production.
+- [ ] Consumer logs `consume.received`, error type, business commit, retry, and framework ACK/NACK calls.
+- [ ] Spring `AcknowledgeMode.AUTO` and raw AMQP `autoAck=true` are properly distinguished.
+- [ ] Listeners do not swallow exceptions causing premature container ACKs after DB rollback.
+- [ ] Consumers ACK strictly after durable processing; redeliveries are handled idempotently.
+- [ ] DB transaction / `processed_event` ledger supports reconciliation under strict RPO.
+- [ ] Processing p50/p95/p99 and DB error/pool metrics are scraped.
+- [ ] DLQ/expired/redelivery rate/oldest-age metrics and dead-letter routing are tested.
+- [ ] Prefetch/concurrency settings are recorded in deployment config rather than interpreting `ready` alone.
+- [ ] Competing consumers and queue ownership are audited per service/vhost.
+- [ ] Synthetic business tests use isolated event IDs with zero production side effects.
 
-### 21.3. Logging, tracing và metric hygiene
+### 21.3. Logging, Tracing, and Metric Hygiene
 
-- [ ] Timestamps UTC ISO 8601, clock skew/scrape lag được theo dõi.
-- [ ] Có event ID/attempt ID/correlation ID/trace ID, xác định scope và semantics riêng.
-- [ ] Một log `sent` không được đặt tên `broker_confirmed` khi chưa có confirm.
-- [ ] Một log `listener.success` không được tuyên bố `broker_ack_confirmed`.
-- [ ] Prometheus labels hữu hạn; không dùng IDs mỗi message làm labels.
-- [ ] Application metrics nêu rõ scope, đơn vị và ý nghĩa counter/gauge/histogram.
-- [ ] Dashboard không hiển thị no data thành zero mà không cảnh báo.
-- [ ] Có nguồn logs trung tâm với quyền và retention theo incident window.
-- [ ] Trace sampling/ingestion gaps không khiến hệ thống tuyên bố “event không xảy ra”.
-- [ ] Secrets, password, Erlang cookie, PII và raw payment payload được redacted.
+- [ ] UTC ISO 8601 timestamps everywhere; clock skew and scrape lag monitored.
+- [ ] `eventId`/`attemptId`/`correlationId`/`traceId` defined with clear scopes and semantics.
+- [ ] A `sent` log is never labeled `broker_confirmed` prior to confirm.
+- [ ] A `listener.success` log is never claimed as `broker_ack_confirmed`.
+- [ ] Prometheus labels remain bounded; per-message IDs are excluded from labels.
+- [ ] Application metrics explicitly document scope, units, and counter/gauge/histogram semantics.
+- [ ] Dashboards never render missing data as zero without alerting.
+- [ ] Centralized log storage retains incident windows under appropriate access control.
+- [ ] Trace sampling/ingestion gaps never cause teams to falsely conclude an event never ran.
+- [ ] Secrets, passwords, Erlang cookies, PII, and raw payment payloads are redacted.
 
-### 21.4. Incident/runbook
+### 21.4. Incident/Runbook Readiness
 
-- [ ] Bắt đầu bằng đọc metrics/topology/audit/logs, không purge/delete/reset.
-- [ ] Ghi rõ environment, cluster/node, vhost/queue/exchange và time window.
-- [ ] Có mẫu timeline phân biệt observed/inferred/unknown.
-- [ ] Có danh sách hypotheses, predicted evidence và phép test có thể bác bỏ.
-- [ ] Nắm sự khác nhau giữa publish confirms, mandatory returns, delivery và DB commit.
-- [ ] Có kịch bản xử lý thiếu consumer, DB chậm, routing mismatch, TTL/DLX, autoAck và quorum.
-- [ ] Mọi mitigation thay đổi policies/topology/ACL/ACK mode đều có owner, approval và rollback.
-- [ ] Có SLO/evidence xác định **khi nào phải STOP hoặc escalate**.
-- [ ] Có outbox/DLQ/replay đối soát, bounded/idempotent, không lặp vô hạn.
-- [ ] Đóng incident bằng business state reconciliation, không bằng một dashboard xanh duy nhất.
+- [ ] Begin by reading metrics/topology/audit/logs—never purge/delete/reset.
+- [ ] Document environment, cluster/node, vhost/queue/exchange, and time window.
+- [ ] Timeline clearly separates observed, inferred, and unknown facts.
+- [ ] Hypotheses include predicted evidence and falsification checks.
+- [ ] Team understands differences among publish confirms, mandatory returns, deliveries, and DB commits.
+- [ ] Playbooks exist for missing consumers, slow DB, routing mismatch, TTL/DLX, autoAck, and quorum loss.
+- [ ] Any mitigation mutating policies/topology/ACL/ACK mode requires an owner, approval, and rollback plan.
+- [ ] Clear SLO/evidence triggers specify **when to STOP or escalate**.
+- [ ] Outbox/DLQ replay reconciliation is bounded and idempotent without infinite loops.
+- [ ] Incident closure requires business state reconciliation, never just a green dashboard.
 
-## 22. Bài tập thực hành và câu hỏi tự đánh giá
+## 22. Practice Exercises and Self-Assessment Questions
 
-### Bài A — Queue ready tăng từ 0 lên 48.000 trong một phút
+### Exercise A — Queue `Ready` Jumps from 0 to 48,000 in One Minute
 
-Bạn có các thông số:
+Given:
 
 ```text
-Queue ingress:                  2.600 messages/s
-Consumer DB committed:         1.800 events/s
-Consumers registered:          6
-Publisher confirms:            ACK rate bình thường
-DB transaction p99:            900 ms (baseline 80 ms)
+Queue ingress:                  2,600 messages/s
+Consumer DB committed:          1,800 events/s
+Consumers registered:           6
+Publisher confirms:             Normal ACK rate
+DB transaction p99:             900 ms (baseline 80 ms)
 ```
 
-Hãy tính backlog tăng lý thuyết trong 60 giây khi giả định một publish tương ứng một queue copy, không có TTL/retry/redelivery đáng kể. Sau đó chỉ ra **ba phép kiểm tra** để chứng minh hay bác bỏ giả thuyết DB bottleneck. Vì sao không thể sửa bằng cách chỉ tăng số publishers?
+Calculate the theoretical 60-second backlog growth assuming one publish equals one queue copy and negligible TTL/retry/redelivery. Then name **three checks** to verify or falsify the DB bottleneck hypothesis. Why will adding publishers not fix this?
 
-**Gợi ý:** `(2.600 - 1.800) × 60 = 48.000`. Đây chỉ là ước lượng dưới giả định đã nêu; backlog thực có thể bị ảnh hưởng bởi unacked, prefetch và queue retention.
+**Hint:** `(2,600 - 1,800) × 60 = 48,000`. This estimate holds strictly under those assumptions; actual backlog also depends on `unacked`, prefetch, and queue retention.
 
-### Bài B — Confirm ACK nhưng Inventory không thấy event
+### Exercise B — Confirm ACKs Succeed Yet Inventory Sees No Events
 
-Producer ghi:
+Producer logs:
 
 ```text
 eventId=evt-202
@@ -1534,111 +1534,111 @@ confirm=ACK
 returned=true
 ```
 
-Broker có direct exchange và binding key `orders.created.v1`. Hãy viết:
+The broker uses a direct exchange bound to `orders.created.v1`. Answer:
 
-1. Kết luận nào đã có bằng chứng?
-2. Lệnh chỉ đọc nào dùng để kiểm tra exchange/binding trong đúng vhost?
-3. Vì sao ACK không phủ định returned outcome?
-4. Phương án fix an toàn và cách replay events bị ảnh hưởng.
-5. Làm thế nào để nhận biết lỗi này trong metrics mà không gắn `eventId` thành Prometheus label?
+1. Which facts are already backed by evidence?
+2. Which read-only command inspects exchange/bindings in the exact vhost?
+3. Why does ACK not negate the `returned` outcome?
+4. What is a safe fix and how do you replay affected events?
+5. How can monitoring detect this fault without putting `eventId` into a Prometheus label?
 
-### Bài C — Queue trống nhưng DB rollback
+### Exercise C — Empty Queue Yet DB Rolled Back
 
-Một consumer Java dùng `basicConsume(queue, true, ...)`. Broker có `ready=0`/`unacked=0`, app log `consume.received`, ngay sau đó `SQLTimeoutException` và không có DB commit.
+A Java consumer uses `basicConsume(queue, true, ...)`. Broker shows `ready=0`/`unacked=0`, while app logs show `consume.received` immediately followed by `SQLTimeoutException` and zero DB commits.
 
-Hãy mô tả:
+Describe:
 
-- ACK mode thực sự là gì và tại sao broker không chờ handler.
-- Vì sao queue snapshot trông giống luồng healthy.
-- Nguồn nào có thể dùng để replay event đã không còn trong queue.
-- Nếu đổi sang Spring `AcknowledgeMode.AUTO` nhưng method catch rồi nuốt exception, nguy cơ còn không?
+- The actual ACK mode and why the broker did not wait for the handler.
+- Why the broker snapshot resembles a healthy flow.
+- Which source can replay the events no longer in the queue.
+- If migrated to Spring `AcknowledgeMode.AUTO` while catching and swallowing the exception, does risk remain?
 
-### Bài D — Đồng hồ lệch 45 giây
+### Exercise D — 45-Second Clock Skew
 
-Broker log một delivery lúc `10:00:00Z`, consumer VM ghi `10:00:44Z` nhưng NTP metrics báo lệch đồng hồ khoảng 45 giây. Một kỹ sư kết luận “RabbitMQ queue delay 44 giây”.
+Broker logs a delivery at `10:00:00Z`, consumer VM logs `10:00:44Z`, and NTP metrics report ~45 seconds of clock skew. An engineer concludes "RabbitMQ queue delay was 44 seconds."
 
-Hãy giải thích vì sao kết luận đó không hợp lệ, những ID nào dùng join, cách đo latency với monotonic time trong cùng process và cách quan sát end-to-end freshness khi có clock skew.
+Explain why that conclusion is invalid, which IDs should join events, how to measure single-process latency monotonically, and how to observe end-to-end freshness despite clock skew.
 
-### Bài E — P99 tốt nhưng producer đang treo
+### Exercise E — Healthy p99 While Producer Hangs
 
-Metrics sau failover:
+Post-failover metrics:
 
 ```text
 Confirm success p99:          25 ms
-Successful confirms/s:       giảm 80%
-Outstanding confirms:        tăng liên tục
-Oldest outstanding age:      25 s
-Unknown/timeout outcomes:    tăng
+Successful confirms/s:        down 80%
+Outstanding confirms:         climbing steadily
+Oldest outstanding age:       25 s
+Unknown/timeout outcomes:     rising
 ```
 
-Tại sao một histogram chỉ ghi **confirmed ACKs** có thể hiển thị p99 tốt? Bạn sẽ bổ sung metrics/logs nào và điều kiện STOP nào nếu event freshness là SLA 10 giây?
+Why can a histogram recording only **confirmed ACKs** look great? Which metrics/logs would you add, and what STOP condition applies if the event freshness SLA is 10 seconds?
 
-### Bài F — Fanout và phép trừ sai
+### Exercise F — Fanout and Invalid Subtraction
 
-Một `fanout exchange` nhận 1.000 logical events, mỗi event tới ba queues. Queue A có một lần redelivery cho 100 events. Kỹ sư thấy tổng deliveries trên ba queues lớn hơn 3.000 rồi ghi nhận “RabbitMQ tự nhân bản sai”.
+A `fanout exchange` receives 1,000 logical events, each routing to three queues. Queue A experiences one redelivery on 100 events. Seeing total deliveries across the three queues exceed 3,000, an engineer logs "RabbitMQ is falsely duplicating messages."
 
-Hãy tính số copies và số deliveries dự kiến trong ví dụ, sau đó giải thích tại sao phải dùng `eventId` và queue-specific facts khi điều tra duplicates.
+Compute expected queue copies and deliveries in this scenario, then explain why per-event `eventId`s and queue-specific facts are essential when investigating duplicates.
 
-**Gợi ý:** có `3.000` queue copies; nếu 100 events ở queue A redeliver thêm một lần, số deliveries được quan sát có thể khoảng `3.100` khi mọi copies đều được giao, trước các khác biệt khác.
+**Hint:** there are `3,000` queue copies; if 100 events on queue A redeliver once, observed deliveries approach `3,100` once all copies are dispatched, assuming no other variations.
 
-### Bài G — Dựng incident timeline
+### Exercise G — Constructing an Incident Timeline
 
-Từ ba hệ thống:
+From three systems:
 
 - Outbox `evt-303`: status `PENDING`.
-- Publisher logs: `attempt a1` rồi `UNKNOWN`, `attempt a2` rồi `ACK_NO_RETURN`.
-- Consumer logs: hai `consume.received` cùng event ID, một lần `redelivered=true`.
-- DB ledger: một row `processed_event(inventory,evt-303)`.
-- Broker: reconnect/connection closures tăng trong cùng cửa sổ.
+- Publisher logs: `attempt a1` then `UNKNOWN`, `attempt a2` then `ACK_NO_RETURN`.
+- Consumer logs: two `consume.received` lines for the same event ID, one with `redelivered=true`.
+- DB ledger: one row `processed_event(inventory, evt-303)`.
+- Broker: spike in reconnects/connection closures during the same window.
 
-Viết bảng timeline có timestamp (giả định UTC), phân biệt quan sát và suy luận. Root cause có thể là failover sau publish/ACK, nhưng cần bằng chứng gì để xác nhận? Vì sao business side effect có thể đúng **một lần** dù RabbitMQ giao message nhiều lần?
+Draft a timestamped timeline (assume UTC) separating observations from inferences. Failover after publish/ACK is a plausible root cause—what extra evidence confirms it? How did the business side effect happen **exactly once** despite multiple RabbitMQ deliveries?
 
-### Bài H — Tạo runbook 15 phút đầu
+### Exercise H — Drafting the First 15-Minute Runbook
 
-Nhóm nhận cảnh báo `inventory backlog > 100.000`, `consumer committed/s` giảm, `DLQ` bắt đầu tăng. Trong 15 phút đầu:
+The team receives alerts: `inventory backlog > 100,000`, `consumer committed/s` dropping, `DLQ` starting to climb. In the first 15 minutes:
 
-1. Ai cần tham gia: RabbitMQ SRE, producer owner hay consumer/DB owner?
-2. Những snapshots, log IDs, PromQL và queue/policy facts nào cần lấy **trước** khi thay đổi?
-3. Hai giả thuyết độc lập nào bạn cần kiểm chứng?
-4. Điều kiện nào buộc tạm giảm ingest hoặc dừng rollout application?
-5. Sau mitigation cần đối soát dữ liệu và business SLIs nào để đóng incident?
+1. Who must join: RabbitMQ SRE, producer owner, or consumer/DB owner?
+2. Which snapshots, log IDs, PromQL queries, and queue/policy facts must be collected **before** changing anything?
+3. Which two independent hypotheses will you test?
+4. What conditions trigger throttling ingest or halting an application rollout?
+5. Post-mitigation, what data reconciliations and business SLIs must pass before closing?
 
-### 22.1. Câu hỏi tự kiểm tra
+### 22.1. Self-Check Questions
 
-1. Metrics của RabbitMQ và `business.transaction.committed` logs khác nhau về mặt chứng cứ thế nào?
-2. Vì sao không có log chưa đủ chứng minh event không xảy ra?
-3. `messages_ready` và `messages_unacknowledged` là gauge hay counter?
-4. Khi nào dùng `rate`, `increase` trong PromQL; vì sao không dùng `increase` cho queue depth gauge?
-5. Vì sao số deliveries có thể lớn hơn publishes trong một fanout workload?
-6. Publisher confirm ACK xác nhận điều gì và không xác nhận điều gì?
-7. Vì sao phải xử lý `basic.return` cùng confirm ACK khi dùng mandatory?
-8. Phân biệt `eventId`, `attemptId`, `correlationId`, `traceId` và `deliveryTag`.
-9. Vì sao một logical event retry phải giữ event ID nhưng có attempt IDs khác?
-10. Khi publisher connection đóng trước confirm, outcome chắc chắn là failed hay unknown?
-11. Vì sao success p99 có thể tốt khi outstanding confirms age tăng?
-12. Queue ready=0 và unacked cao gợi ý điều gì về prefetch/consumer?
-13. Queue ready tăng nhưng consumers=0 nên kiểm tra thành phần nào đầu tiên?
-14. DB transaction duration tăng cùng queue backlog có đủ để kết luận DB là root cause không? Cần thêm gì?
-15. Vì sao Spring `AcknowledgeMode.AUTO` không đồng nghĩa Java Client `autoAck=true`?
-16. Handler nuốt DB exception sẽ tác động thế nào tới container ACK?
-17. Consumer ACK frame có publisher-confirm-style ACK hồi đáp không?
-18. Vì sao DB commit trước ACK vẫn có thể dẫn tới redelivery?
-19. Quorum queue có đủ nodes running ở cluster nhưng thiếu majority ở queue cụ thể được không?
-20. Nếu exporter per-queue metrics bị tắt, dashboard no data phải được đọc thế nào?
-21. Tại sao không đưa `eventId` vào Prometheus labels?
-22. Nếu application clock lệch broker 30 giây, có thể tính cross-host latency bằng trừ timestamps không?
-23. Trong incident TTL, những policy/headers/DLQ facts nào có giá trị nhất?
-24. Vì sao không nên dùng Management “Get messages” để chỉ đọc payload production?
-25. Một outbox row `PUBLISHED` có chứng minh consumer commit không?
-26. Khi các spans bị trace sampling bỏ qua, nên tra nguồn dữ liệu nào?
-27. Một alert `messages_ready=0` có thể vừa là healthy flow vừa là mất business effect như thế nào?
-28. Trong một change cùng lúc đổi binding và ACK mode, nên lập giả thuyết và test thế nào để xác định root cause?
-29. Khi nào mitigation cần backpressure thay vì thêm consumer concurrency?
-30. Những bằng chứng nào mới cho phép đóng incident ở tầng nghiệp vụ?
+1. How do RabbitMQ metrics differ evidentially from `business.transaction.committed` logs?
+2. Why is the absence of a log insufficient to prove an event did not happen?
+3. Are `messages_ready` and `messages_unacknowledged` gauges or counters?
+4. When should `rate` vs. `increase` be used in PromQL, and why shouldn't `increase` be applied to queue depth gauges?
+5. Why can delivery counts exceed publish counts in a fanout workload?
+6. What does a publisher confirm ACK prove, and what does it fail to prove?
+7. Why must `basic.return` be handled alongside confirm ACKs when `mandatory` is enabled?
+8. Distinguish `eventId`, `attemptId`, `correlationId`, `traceId`, and `deliveryTag`.
+9. Why should retrying a logical event preserve `eventId` while changing `attemptId`?
+10. If a publisher connection drops before confirm arrives, is the outcome definitely failed or unknown?
+11. How can success p99 remain low even as outstanding confirm age climbs?
+12. What do `ready=0` and high `unacked` suggest about prefetch/consumers?
+13. When `ready` rises with `consumers=0`, what should you inspect first?
+14. Is rising DB transaction duration paired with queue backlog sufficient to prove DB root cause? What else is required?
+15. Why is Spring `AcknowledgeMode.AUTO` not equivalent to Java Client `autoAck=true`?
+16. How does swallowing a DB exception inside a handler affect container ACK?
+17. Does a consumer ACK frame trigger a publisher-confirm-style ACK response from the broker?
+18. Why can committing to the DB before ACK still lead to redeliveries?
+19. Can a quorum queue lose majority even while the cluster shows plenty of running nodes?
+20. If per-queue exporter metrics are disabled, how must "no data" on a dashboard be interpreted?
+21. Why must `eventId` never be placed in Prometheus labels?
+22. If application clocks skew 30 seconds from the broker, can cross-host latency be computed by subtracting timestamps?
+23. In a TTL incident, which policies/headers/DLQ facts carry the highest diagnostic value?
+24. Why should Management "Get messages" not be used casually just to inspect production payloads?
+25. Does an outbox row marked `PUBLISHED` prove consumer commit?
+26. When trace spans are dropped by sampling, where should you look instead?
+27. How can `messages_ready=0` represent either healthy processing or complete loss of business effects?
+28. When a single deployment changed both a binding and an ACK mode, how do you formulate hypotheses and isolate the root cause?
+29. When should mitigation favor backpressure over adding consumer concurrency?
+30. Which pieces of evidence permit closing an incident at the business layer?
 
-## 23. Tài liệu tham khảo và phạm vi phiên bản
+## 23. References and Version Scope
 
-Các khái niệm metrics, queue type, policies và thư viện khách có thể thay đổi theo RabbitMQ, Spring AMQP và Micrometer versions. Khi triển khai thật, đối chiếu tài liệu của **đúng phiên bản đang chạy**:
+Metrics concepts, queue types, policies, and client libraries evolve across RabbitMQ, Spring AMQP, and Micrometer releases. When implementing in practice, verify documentation for your **exact running versions**:
 
 - RabbitMQ **Monitoring**: https://www.rabbitmq.com/docs/monitoring
 - RabbitMQ **Prometheus and Grafana**: https://www.rabbitmq.com/docs/prometheus
@@ -1652,6 +1652,6 @@ Các khái niệm metrics, queue type, policies và thư viện khách có thể
 - Micrometer **Concepts / Reference**: https://docs.micrometer.io/micrometer/reference/
 - Prometheus **Querying Basics / Functions**: https://prometheus.io/docs/prometheus/latest/querying/
 
-Các URLs là tài liệu để **kiểm tra và áp dụng đúng version**; mọi metric names/label examples, SLO thresholds và code lab trong bài phải được đối chiếu với exporter/framework thực tế. Không copy lệnh điều hành hoặc policy change vào production khi chưa có approval.
+These URLs serve as **version-verified reference documentation**; all example metric names/labels, SLO thresholds, and lab snippets must be validated against your actual exporter/framework. Never copy operational commands or policy mutations into production without approval.
 
-**Tiêu chí hoàn thành:** người học xây được timeline có `eventId`/`attemptId` liên kết outbox, publisher confirms/returns, RabbitMQ exchange/queue metrics, consumer logs và DB commits; đọc đúng gauge/counter/rate/histogram và no data; phân biệt queue ready/unacked, producer success với consumer processing, TTL/DLX với ACK sớm, resource alarms với DB bottleneck, quorum availability với TCP liveness; có PromQL/log/SQL evidence để **đặt và bác bỏ giả thuyết**; triển khai instrumentation Java/Spring AMQP với labels hữu hạn và idempotency; và chỉ kết luận sự cố đã khắc phục khi **business state, publisher outcomes, queue availability và freshness SLO đều được đối soát**. Không có một đồ thị hoặc dòng log riêng lẻ nào thay thế được chứng cứ xuyên suốt luồng message.
+**Completion criteria:** learners can construct timelines keyed by `eventId`/`attemptId` linking outbox state, publisher confirms/returns, RabbitMQ exchange/queue metrics, consumer logs, and DB commits; correctly interpret gauges, counters, rates, histograms, and no-data gaps; distinguish queue ready/unacked, producer confirmation vs. consumer processing, TTL/DLX vs. early ACK, resource alarms vs. DB bottlenecks, and quorum availability vs. TCP liveness; gather PromQL/log/SQL evidence to **formulate and falsify hypotheses**; instrument Java/Spring AMQP with bounded labels and idempotency; and declare an incident resolved only when **business state, publisher outcomes, queue availability, and freshness SLOs are all reconciled**. No single chart or log line replaces end-to-end evidence across the full message flow.

@@ -1,12 +1,12 @@
-# Form không cập nhật model do binding và conversion trong Spring Web Flow
+# Form Fails to Update Model Due to Binding and Conversion in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), dữ liệu người dùng nhập trên một `view-state` phải đi qua nhiều bước trước khi trở thành giá trị của JavaBean: trình duyệt gửi HTTP parameter, Web Flow khôi phục flow execution, binder chọn property được phép cập nhật, conversion service chuyển chuỗi sang kiểu Java, rồi validation kiểm tra dữ liệu. Nếu một mắt xích sai, màn hình có thể vẫn hiển thị giá trị người dùng vừa nhập nhưng model phía server không đổi như mong đợi.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), user input on a `view-state` passes through several stages before updating a JavaBean: the browser sends HTTP parameters, Web Flow restores the flow execution, the binder selects permitted properties, the conversion service converts strings into Java types, and validation checks the data. If any link breaks, the screen may echo back what the user typed while the server-side model remains unchanged.
 
-Bài thuộc chương **Chẩn đoán lỗi** hướng dẫn tìm nguyên nhân khi form không cập nhật model do binding và conversion. Ta sẽ lần theo request, tên field, model của view-state, binder, getter/setter, converter, validation và event; sau đó áp dụng quy trình chẩn đoán cùng bộ test hồi quy cho một form nhiều bước. Ví dụ dùng cấu hình Spring Web Flow XML và JSP; nguyên tắc tương tự áp dụng cho view technology khác nhưng cách render field/error có thể khác.
+Belonging to the **Troubleshooting** chapter, this lesson walks through finding the root cause when a form fails to update the model due to binding and conversion. We trace the request, field names, `view-state` model, binder, getters/setters, converters, validation, and events; then apply a step-by-step diagnostic process and regression tests for a multi-step form. Examples use Spring Web Flow XML and JSP; the same principles apply to other view technologies, though field and error rendering syntax differs.
 
-## 1. Nhìn đúng đường đi của dữ liệu
+## 1. Follow the Exact Data Path
 
-Giả sử flow chỉnh sửa hồ sơ có model `profileForm`. Người dùng nhập tên hiển thị và tuổi, sau đó bấm **Tiếp tục** để xem lại.
+Suppose a profile-editing flow uses model `profileForm`. The user enters a display name and age, then clicks **Continue** to review.
 
 ```mermaid
 sequenceDiagram
@@ -19,35 +19,35 @@ sequenceDiagram
     participant V as Validator
 
     U->>W: POST execution URL + form fields + event
-    W->>E: Khôi phục execution và state hiện tại
-    E->>B: Bind các property được cho phép
-    B->>C: Chuyển chuỗi request sang kiểu Java
-    C-->>B: Giá trị đã chuyển hoặc lỗi conversion
-    B->>M: Gán property qua đường truy cập bean
-    B->>V: Kiểm tra dữ liệu đã bind
+    W->>E: Restore execution and current state
+    E->>B: Bind permitted properties
+    B->>C: Convert request string to Java type
+    C-->>B: Converted value or conversion error
+    B->>M: Set property via bean accessor
+    B->>V: Validate bound data
     V-->>E: MessageContext / validation errors
-    alt Có binding hoặc validation error
-        E-->>U: Render lại view hiện tại với lỗi
-    else Dữ liệu hợp lệ
-        E->>E: Xử lý event và transition
-        E-->>U: Render view-state tiếp theo
+    alt Has binding or validation errors
+        E-->>U: Re-render current view with errors
+    else Valid data
+        E->>E: Process event and transition
+        E-->>U: Render next view-state
     end
 ```
 
-Có thể phân loại sự cố theo bốn câu hỏi:
+Failures fall into four diagnostic questions:
 
-1. **Request có gửi đúng field không?** Nếu thiếu parameter hoặc tên không khớp, binder không có giá trị để gán.
-2. **Field có được binder cho phép không?** Một property không nằm trong binder khai báo có thể bị bỏ qua.
-3. **Giá trị có chuyển được sang kiểu Java không?** Ví dụ `"abc"` không thể chuyển thành `Integer` bằng converter số mặc định.
-4. **Model có thể nhận giá trị và event có đi đúng đường không?** Property thiếu setter, model sai, hoặc transition tắt binding đều làm kết quả khác mong đợi.
+1. **Did the request send the right field?** If the parameter is missing or misnamed, the binder has nothing to assign.
+2. **Does the binder allow the field?** A property omitted from an explicit `<binder>` declaration is ignored.
+3. **Can the value convert to the target Java type?** For example, `"abc"` cannot convert to `Integer` with the default numeric converter.
+4. **Can the model accept the value, and does the event follow the right path?** Missing setters, wrong model references, or transitions with binding disabled all alter the outcome.
 
-Không nên kết luận “model không cập nhật” chỉ từ nội dung HTML sau response. Cần quan sát **request thực gửi, lỗi binding, giá trị model phía server và state hiện tại**.
+Never conclude "the model didn't update" solely from the returned HTML. Observe the **actual outgoing request, binding errors, server-side model state, and active state**.
 
-## 2. Kiểm tra model được khai báo trên view-state
+## 2. Check the Model Declared on `view-state`
 
-Thuộc tính `model` của `view-state` xác định object mà binder sử dụng. Tên này phải trỏ tới biến có trong flow scope hoặc scope mà expression của flow truy cập được.
+The `model` attribute on `view-state` identifies the object the binder targets. That name must point to a variable in flow scope or another scope reachable by flow expressions.
 
-Ví dụ flow:
+Example flow:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -74,28 +74,28 @@ Ví dụ flow:
 </flow>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<var name="profileForm".../>` tạo biến model khi flow khởi chạy.
-- `model="profileForm"` yêu cầu view-state bind dữ liệu vào biến đó.
-- `displayName` và `age` là property của class `ProfileForm`.
-- Event `continue` được xử lý sau bước binding/validation của view-state theo cấu hình transition.
+- `<var name="profileForm".../>` creates the model variable when the flow starts.
+- `model="profileForm"` instructs the `view-state` to bind data into that variable.
+- `displayName` and `age` are properties of `ProfileForm`.
+- Event `continue` runs after the `view-state`'s binding/validation step according to the transition configuration.
 
-Các lỗi cấu hình thường gặp:
+Common configuration pitfalls:
 
-| Cấu hình | Hậu quả có thể gặp | Cách kiểm tra |
+| Configuration | Likely Consequence | How to Check |
 | --- | --- | --- |
-| `model="profile"` nhưng biến tên `profileForm` | Không tìm thấy model theo tên đã khai báo | So tên model với tên biến trong flow |
-| Model được tạo ở một state khác nhưng chưa đi qua state đó | Model chưa tồn tại khi binder chạy | Kiểm tra state khởi tạo và đường đi vào view-state |
-| Model bị gán lại trong `on-render` | Giá trị vừa bind có thể bị thay thế khi render | Kiểm tra action và thời điểm khởi tạo model |
-| Model là `null` | Không có object đích để gán property | Kiểm tra constructor, flow input và kết quả service |
-| View-state dùng nhầm model | Field được gán vào object khác với object mà state sau đọc | Kiểm tra expression ở view và action phía sau |
+| `model="profile"` while variable is named `profileForm` | Declared model cannot be found | Compare `model` attribute with variable names in flow |
+| Model created in another state that was skipped | Model does not exist when binder runs | Check initialization state and path into `view-state` |
+| Model reassigned in `on-render` | Newly bound values get overwritten on render | Check actions and model initialization timing |
+| Model is `null` | No target object to set properties on | Check constructors, flow inputs, and service return values |
+| `view-state` binds to the wrong model | Fields bind to a different object than later states read | Check expressions in downstream views and actions |
 
-Nếu model được tải từ service, hãy tạo hoặc gán nó trước khi view-state cần binding. Không tạo lại model mỗi lần render nếu mục tiêu là giữ giá trị người dùng đã nhập.
+If the model is loaded from a service, create or assign it before the `view-state` needs binding. Never recreate the model on every render if the goal is preserving user input.
 
-## 3. Đối chiếu tên field trong request với property Java
+## 3. Match Request Field Names with Java Properties
 
-Binding cần biết request parameter nào tương ứng với property nào. Tên field HTML, đường dẫn trong Spring form tag và property của model phải nhất quán.
+Binding needs to know which request parameter maps to which property. HTML field names, Spring form tag paths, and model properties must align.
 
 JavaBean:
 
@@ -133,7 +133,7 @@ Binder:
 </binder>
 ```
 
-JSP với Spring form tags:
+JSP with Spring form tags:
 
 ```jsp
 <form:form modelAttribute="profileForm"
@@ -143,48 +143,48 @@ JSP với Spring form tags:
     <form:input path="age" />
     <button type="submit"
             name="_eventId_continue"
-            value="1">Tiếp tục</button>
+            value="1">Continue</button>
 </form:form>
 ```
 
-HTML tương đương ở mức tên field:
+Equivalent plain HTML at the field-name level:
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
     <input type="text" name="displayName" />
     <input type="text" name="age" />
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-Hãy so sánh chính xác:
+Compare accurately:
 
-| Request parameter | Binder property | JavaBean property |
+| Request Parameter | Binder Property | JavaBean Property |
 | --- | --- | --- |
 | `displayName` | `displayName` | `getDisplayName()/setDisplayName(...)` |
 | `age` | `age` | `getAge()/setAge(...)` |
 
-Những khác biệt nhỏ như `display_name`, `displayName`, `profile.displayName` hoặc `profileForm.displayName` không tự động được coi là cùng một property. Binder cần nhận đúng tên/đường dẫn theo cấu hình của view-state.
+Minor differences such as `display_name`, `displayName`, `profile.displayName`, or `profileForm.displayName` do not automatically resolve to the same property. The binder expects the exact name/path configured on the `view-state`.
 
-Với Spring form tags, `path` là đường dẫn tới property; tag sẽ sinh thuộc tính `name` tương ứng. Khi dùng HTML thuần, developer phải tự đặt `name`. Không nhầm thuộc tính `id` (phục vụ label/CSS/JavaScript) với `name` (được gửi trong request).
+With Spring form tags, `path` specifies the property path and generates the matching `name` attribute. With plain HTML, developers must write `name` themselves. Never confuse `id` (used for labels/CSS/JavaScript) with `name` (sent in the request).
 
-## 4. Xem request thực tế bằng Network tab
+## 4. Inspect the Real Request in the Network Tab
 
-Khi model không đổi, bước đầu tiên là xem request trình duyệt gửi, không chỉ nhìn source template.
+When the model stays unchanged, first inspect what the browser actually sent—not only the template source.
 
-Trong DevTools:
+In DevTools:
 
-1. Mở tab **Network**, bật giữ log nếu trang có redirect.
-2. Gửi form bằng nút Tiếp tục.
-3. Chọn request POST tương ứng.
-4. Kiểm tra URL có execution key của flow hiện tại không.
-5. Kiểm tra phần Form Data/Payload có các field mong đợi không.
-6. Kiểm tra event parameter, ví dụ `_eventId_continue`.
-7. Xem response có render lại view-state hiện tại kèm lỗi hay chuyển sang state tiếp theo.
+1. Open the **Network** tab and enable Preserve Log if redirects occur.
+2. Submit the form using Continue.
+3. Select the matching POST request.
+4. Check whether the URL includes the current flow execution key.
+5. Check Form Data/Payload for the expected fields.
+6. Check the event parameter, e.g., `_eventId_continue`.
+7. Check whether the response re-renders the current `view-state` with errors or transitions to the next state.
 
-Ví dụ request tối giản:
+Minimal request example:
 
 ```http
 POST /app/booking?execution=e1s1
@@ -193,22 +193,22 @@ Content-Type: application/x-www-form-urlencoded
 displayName=Lan+Nguyen&age=29&_eventId_continue=1
 ```
 
-Nếu `displayName` không xuất hiện trong payload, binder không thể bind giá trị đó. Nguyên nhân có thể là:
+If `displayName` does not appear in the payload, the binder cannot bind it. Possible causes:
 
-- Input không nằm trong form được submit.
-- Field không có thuộc tính `name`.
-- Input bị `disabled`; trình duyệt không gửi field disabled.
-- JavaScript đã đổi tên, xóa hoặc serialize form không đầy đủ.
-- Field nằm ngoài form hoặc bị component khác thay thế.
-- Checkbox chưa chọn nên không gửi giá trị; cần xử lý trạng thái unchecked theo thiết kế form.
+- The input sits outside the submitted `<form>`.
+- The field lacks a `name` attribute.
+- The input is `disabled`; browsers do not submit disabled fields.
+- JavaScript renamed, cleared, or partially serialized the form.
+- The field sits outside the form or was replaced by another UI component.
+- An unchecked checkbox sends no value; handle unchecked state per your form design.
 
-Thuộc tính `readonly` khác `disabled`: input readonly thường vẫn được gửi, còn input disabled thường không. Dù vậy, không dùng readonly/hidden để bảo vệ dữ liệu nhạy cảm; client có thể sửa request.
+`readonly` differs from `disabled`: `readonly` inputs usually submit, while `disabled` inputs usually do not. Even so, never rely on `readonly` or `hidden` inputs to protect sensitive fields; clients can still forge requests.
 
-## 5. Kiểm tra binder có cho phép property được cập nhật
+## 5. Verify the Binder Allows Updating the Property
 
-Khi khai báo `<binder>`, hãy xem property cần bind có nằm trong danh sách không.
+When `<binder>` is declared, check whether the target property is listed.
 
-Ví dụ binder:
+Example binder:
 
 ```xml
 <binder>
@@ -217,33 +217,33 @@ Ví dụ binder:
 </binder>
 ```
 
-Nếu form gửi thêm `email` nhưng binder không khai báo `email`, property này không được cập nhật qua binder của view-state. Đây thường là hành vi có chủ đích: binder giới hạn các field được phép nhận từ client.
+If the form also sends `email` while `<binder>` omits `email`, that property is not updated through this `view-state` binder. That behavior is usually intentional: `<binder>` restricts which fields may come from the client.
 
-Đối chiếu:
+Cross-check:
 
-| Field gửi từ browser | Có trong binder? | Kết quả cần kiểm tra |
+| Field Sent by Browser | Listed in Binder? | Outcome to Check |
 | --- | --- | --- |
-| `displayName` | Có | Có thể được bind nếu conversion và property access thành công |
-| `age` | Có | Có thể được bind nếu chuỗi chuyển được sang kiểu đích |
-| `email` | Không | Không được cập nhật bởi binder khai báo này |
-| `accountId` | Không | Không nhận giá trị client qua binder |
-| `paid` | Không | Trạng thái thanh toán vẫn do backend quản lý |
+| `displayName` | Yes | Binds if conversion and property access succeed |
+| `age` | Yes | Binds if the string converts to the target type |
+| `email` | No | Not updated by this declared binder |
+| `accountId` | No | Client cannot assign it via binder |
+| `paid` | No | Payment status stays backend-controlled |
 
-Không thêm tất cả property của entity vào binder chỉ để “cho form chạy”. Chỉ bind các trường người dùng có quyền sửa. Với dữ liệu nhạy cảm, dùng form DTO riêng và cập nhật entity qua service có kiểm tra quyền.
+Do not add every entity property to `<binder>` just to "make the form work". Bind only fields the user is authorized to edit. For sensitive data, use a dedicated form DTO and update entities in a service with authorization checks.
 
-Nếu một field hợp lệ bị bỏ qua, kiểm tra binder trước khi viết converter. Converter không thể giúp property chưa được khai báo hoặc bị loại khỏi binding.
+If a legitimate field is skipped, check `<binder>` before writing a custom converter. A converter cannot help a property excluded from binding.
 
-## 6. Property JavaBean phải có đường ghi hợp lệ
+## 6. JavaBean Properties Must Have a Valid Write Path
 
-Spring Binding thường cập nhật JavaBean thông qua property accessor. Kiểm tra các điều kiện:
+Spring Binding updates JavaBeans through a property accessor. Check these conditions:
 
-- Tên property đúng với getter/setter.
-- Có setter tương ứng hoặc property có cơ chế ghi được hỗ trợ.
-- Setter nhận đúng kiểu dữ liệu mà conversion tạo ra.
-- Object trung gian của nested property đã được khởi tạo.
-- Model không bị thay thế sau khi binder gán giá trị.
+- Property name matches getter/setter conventions.
+- A matching setter exists or the property uses a supported write mechanism.
+- The setter accepts the exact type produced by conversion.
+- Intermediate objects on nested property paths are initialized.
+- Nothing replaces the model object after binding writes to it.
 
-Ví dụ sai vì thiếu setter:
+Broken example missing a setter:
 
 ```java
 public class ProfileForm {
@@ -253,11 +253,11 @@ public class ProfileForm {
         return displayName;
     }
 
-    // Thiếu setDisplayName(...)
+    // Missing setDisplayName(...)
 }
 ```
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 public class ProfileForm {
@@ -273,11 +273,11 @@ public class ProfileForm {
 }
 ```
 
-Nếu property có setter nhưng setter tự bỏ qua giá trị, chuẩn hóa về giá trị cũ hoặc ném exception, binder cũng không thể tạo kết quả mong muốn. Đặt breakpoint trong setter để xác nhận nó có được gọi và giá trị nhận được là gì.
+If a setter exists yet ignores the incoming value, normalizes it back to an old value, or throws an exception, binding still cannot produce the expected result. Place a breakpoint inside the setter to confirm whether it is called and what value arrives.
 
-### Nested property
+### Nested Properties
 
-Giả sử form gửi `address.city`. Model cần có đường truy cập hợp lệ:
+Suppose the form submits `address.city`. The model needs a valid traversal path:
 
 ```java
 public class ProfileForm {
@@ -305,24 +305,24 @@ public class AddressForm {
 }
 ```
 
-Nếu `address` là `null`, binder không thể ghi `address.city` cho đến khi object trung gian được khởi tạo hoặc được cung cấp theo cách phù hợp. Kiểm tra cả getter, setter và trạng thái nested object trước khi nghi ngờ conversion.
+If `address` is `null`, the binder cannot write `address.city` until the intermediate object is initialized or supplied appropriately. Verify getters, setters, and nested object initialization before suspecting conversion.
 
-## 7. Conversion: request string phải phù hợp kiểu Java đích
+## 7. Conversion: Request Strings Must Fit the Target Java Type
 
-HTTP form thường gửi dữ liệu dưới dạng chuỗi. Model có thể khai báo `Integer`, `Long`, `BigDecimal`, `LocalDate` hoặc enum. Spring Binding cần converter phù hợp để chuyển giá trị.
+HTML forms transmit text strings. Models may declare `Integer`, `Long`, `BigDecimal`, `LocalDate`, or enums. Spring Binding requires an appropriate converter to transform values.
 
-Ví dụ:
+Examples:
 
-| Request value | Kiểu property | Khả năng |
+| Request Value | Property Type | Outcome |
 | --- | --- | --- |
-| `"29"` | `Integer` | Thường chuyển được |
-| `"abc"` | `Integer` | Lỗi conversion |
-| `"125000"` | `Long` | Thường chuyển được |
-| `"1250.50"` | `BigDecimal` | Phụ thuộc converter/locale |
-| `"2026-12-25"` | `LocalDate` | Cần converter/formatter phù hợp với phiên bản và định dạng |
-| `"EXPRESS"` | `ShippingMethod` | Cần enum converter hoặc converter tương ứng |
+| `"29"` | `Integer` | Normally converts cleanly |
+| `"abc"` | `Integer` | Conversion failure |
+| `"125000"` | `Long` | Normally converts cleanly |
+| `"1250.50"` | `BigDecimal` | Depends on converter/locale |
+| `"2026-12-25"` | `LocalDate` | Requires converter/formatter matching version and pattern |
+| `"EXPRESS"` | `ShippingMethod` | Requires enum converter or matching converter |
 
-Ví dụ lỗi:
+Example error:
 
 ```text
 Failed to convert property value of type 'java.lang.String'
@@ -330,34 +330,34 @@ to required type 'java.lang.Integer' for property 'age';
 nested exception: NumberFormatException
 ```
 
-Lỗi này cho biết binder đã tìm thấy property `age` và thử chuyển chuỗi, nhưng chuỗi không thể chuyển thành `Integer`. Đây khác với trường hợp field không được gửi hoặc property không có setter.
+This error shows the binder found `age` and attempted conversion, yet the string could not parse into an `Integer`. That differs from an unsubmitted field or a missing setter.
 
-Khi gặp conversion error:
+When encountering a conversion error:
 
-1. Ghi nhận **giá trị nguồn** và **kiểu đích** (không ghi dữ liệu cá nhân vào log).
-2. Xác định converter nào đang được dùng.
-3. Kiểm tra định dạng mà view gửi, bao gồm dấu thập phân, dấu phân cách hàng nghìn, timezone và locale.
-4. Xác minh conversion service của **Spring Web Flow** có converter cần thiết; không giả định converter đăng ký riêng cho Spring MVC tự động được dùng ở mọi chỗ trong Web Flow.
-5. Thêm converter/formatter đúng API và cấu hình của phiên bản dự án.
-6. Kiểm thử cả dữ liệu hợp lệ, rỗng và sai định dạng.
+1. Record the **source format** and **target type** (without logging personal user values).
+2. Identify which converter is currently active.
+3. Check the format sent by the view, including decimal separators, thousands separators, timezone, and locale.
+4. Confirm **Spring Web Flow's** own conversion service has the required converter; do not assume a converter registered only for Spring MVC applies everywhere in Web Flow.
+5. Register a converter/formatter matching your project's library version and configuration API.
+6. Test valid, empty, and malformed inputs.
 
-## 8. Kiểm tra ngày tháng, số và enum
+## 8. Checking Dates, Numbers, and Enums
 
-Các loại dữ liệu thường gặp cần quy ước định dạng thống nhất giữa browser và server.
+Common data types require consistent formatting agreements between browser and server.
 
-### Ngày tháng
+### Dates
 
-Nếu model dùng `LocalDate`, form có thể gửi `2026-12-25` từ input ngày. Converter phải hiểu định dạng đó. Nếu view gửi `25/12/2026`, converter cần biết định dạng ngày/tháng/năm và locale tương ứng.
+If the model uses `LocalDate`, the form may send `2026-12-25` from a date input. The converter must understand that pattern. If the view sends `25/12/2026`, the converter needs the matching day/month/year pattern and locale.
 
-Không đổi model thành `String` chỉ để tránh lỗi conversion nếu các bước sau cần ngày để so sánh hoặc tính toán. Hãy chuyển về kiểu miền nghiệp vụ ngay ở ranh giới binding hoặc dùng DTO có định dạng được quy định.
+Do not change the model field to `String` just to dodge conversion errors if downstream steps need dates for comparisons or calculations. Convert to domain types at the binding boundary or use a DTO with an explicit format contract.
 
-### Số thập phân và tiền
+### Decimals and Currency
 
-Với `BigDecimal`, `"1250.50"` và `"1.250,50"` có thể mang ý nghĩa khác nhau tùy locale. Cần chọn một định dạng request nhất quán và xác định converter/formatter. Không dùng `Double` cho tiền chỉ để đơn giản hóa parsing vì sai số biểu diễn số thực có thể ảnh hưởng tính toán.
+For `BigDecimal`, `"1250.50"` and `"1.250,50"` mean different things depending on locale. Enforce one consistent request format and configure the converter/formatter accordingly. Never use `Double` for money merely to simplify parsing, since floating-point rounding errors corrupt financial math.
 
-### Enum
+### Enums
 
-Nếu model khai báo:
+If the model declares:
 
 ```java
 public enum ShippingMethod {
@@ -366,30 +366,30 @@ public enum ShippingMethod {
 }
 ```
 
-thì giá trị request cần khớp quy tắc converter enum. Chuỗi `express` có thể không chuyển được nếu converter dùng tên constant phân biệt chữ hoa/thường. Nếu giao diện hiển thị nhãn dịch như “Giao nhanh”, không gửi nhãn đó trực tiếp làm giá trị enum; hãy gửi mã ổn định như `EXPRESS`.
+the request value must match the enum converter's rules. Lowercase `express` can fail if the converter matches constant names case-sensitively. If the UI displays localized text like "Express Delivery", never submit that display label as the enum value; submit a stable code such as `EXPRESS`.
 
-## 9. Rỗng, thiếu parameter và giá trị mặc định
+## 9. Empty Strings, Missing Parameters, and Default Values
 
-Ba trạng thái này không giống nhau:
+These three states behave differently:
 
-| Request | Ý nghĩa | Điều cần xem |
+| Request | Meaning | What to Check |
 | --- | --- | --- |
-| `age=29` | Có parameter với giá trị cụ thể | Conversion sang kiểu đích |
-| `age=` | Có parameter nhưng chuỗi rỗng | Empty-to-null/conversion và required policy |
-| Không có `age` | Parameter không được gửi | Binder xử lý giá trị vắng mặt và giá trị model hiện có |
-| `age=0` | Có giá trị số 0 | Required không có nghĩa là số phải dương |
+| `age=29` | Parameter present with value | Conversion to target type |
+| `age=` | Parameter present with empty string | Empty-to-null/conversion and required policy |
+| No `age` | Parameter omitted | How binder handles absent parameters vs. existing model value |
+| `age=0` | Numeric zero submitted | Required does not automatically mean positive |
 
-Với kiểu primitive như `int`, không thể gán `null`; kiểu wrapper `Integer` biểu diễn được trạng thái chưa có giá trị. Chọn primitive/wrapper theo nghiệp vụ và kiểm tra cách converter xử lý chuỗi rỗng.
+Primitive types like `int` cannot hold `null`; wrapper `Integer` can represent an unset value. Choose primitives vs. wrappers based on business semantics and verify how your converter handles empty strings.
 
-Nếu field không xuất hiện trong request, binder có thể giữ giá trị cũ của model hoặc không cập nhật property đó; đừng giả định parameter vắng mặt đồng nghĩa với gán null. Với checkbox, cần phân biệt unchecked với missing field và dùng quy ước hidden marker hoặc logic mapping phù hợp của view technology.
+When a field is omitted from the request, the binder may preserve the existing model value rather than clearing it; never assume an omitted parameter sets the property to null. For checkboxes, distinguish unchecked from omitted fields and use hidden markers or your view technology's mapping conventions.
 
-Đối với field bắt buộc, có thể khai báo `required="true"` trong binding. Đây là kiểm tra sự hiện diện/giá trị cần thiết ở tầng binding; nó không thay thế validator kiểm tra số dương, định dạng email hoặc quy tắc nghiệp vụ.
+For mandatory fields, you can set `required="true"` on the binding. That checks presence/requiredness at the binding layer; it does not replace validators enforcing positive numbers, email formats, or domain rules.
 
-## 10. Kiểm tra event, bind và validate trên transition
+## 10. Check Events, `bind`, and `validate` on Transitions
 
-Binding thường được thực hiện khi người dùng gửi event từ view-state. Hãy kiểm tra transition có vô tình tắt binding hoặc validation không.
+Binding normally executes when the user triggers an event from a `view-state`. Check whether a transition unintentionally disables binding or validation.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editProfile"
@@ -411,20 +411,20 @@ Ví dụ:
 </view-state>
 ```
 
-- `bind="true"` cho phép binding được thực hiện cho transition đó.
-- `validate="true"` yêu cầu validation theo cấu hình của view-state.
-- `bind="false"` trên Hủy bỏ qua binding, phù hợp khi người dùng muốn thoát form chưa hoàn tất.
-- Nếu transition dùng `bind="false"` cho event Tiếp tục, dữ liệu mới trên form sẽ không được bind như mong đợi.
+- `bind="true"` enables binding for that transition.
+- `validate="true"` triggers validation according to the `view-state` setup.
+- `bind="false"` on Cancel skips binding, suitable when leaving an incomplete form.
+- Setting `bind="false"` on Continue prevents new form inputs from updating the model.
 
-Nếu muốn vẫn bind nhưng không chạy validation trên một transition đặc biệt, có thể cân nhắc `validate="false"` theo hỗ trợ của phiên bản Web Flow. Không tắt validation cho event xác nhận dữ liệu quan trọng nếu chưa có kiểm tra tương đương ở service.
+If a special transition should bind fields without triggering full validation, consider `validate="false"` as supported by your Web Flow version. Never disable validation on critical confirmation transitions unless equivalent service-layer checks exist.
 
-Event parameter cũng phải đúng. Với JSP/Spring form tag, URL action thường dùng `${flowExecutionUrl}` và nút submit gửi `_eventId_continue`. Nếu request đến sai execution hoặc event ID không khớp transition, flow có thể không đi theo đường dự kiến dù field đã được bind.
+The event parameter must also match. With JSP/Spring form tags, the form action usually uses `${flowExecutionUrl}` and the submit button sends `_eventId_continue`. If the request hits the wrong execution or the event ID mismatches the transition, the flow will not follow the expected path even when fields bind cleanly.
 
-## 11. Model bị ghi đè sau khi binding
+## 11. Model Overwritten After Binding
 
-Một trường hợp khó nhận biết là binder đã gán giá trị đúng, nhưng một action sau đó tạo lại hoặc nạp lại model và ghi đè thay đổi.
+A subtle failure occurs when the binder writes the right values, yet a subsequent action reloads or recreates the model and overwrites them.
 
-Ví dụ cần xem xét:
+Consider this case:
 
 ```xml
 <view-state id="editProfile"
@@ -441,73 +441,73 @@ Ví dụ cần xem xét:
 </view-state>
 ```
 
-Nếu `on-entry` tải lại dữ liệu và gán vào cùng biến model, những giá trị vừa nhập có thể bị thay thế. Cần phân biệt ý định:
+If `on-entry` reloads data into the same model variable, newly submitted edits disappear. Clarify your intent:
 
-- Nếu muốn xem lại dữ liệu người dùng vừa gửi, dùng chính model đã bind.
-- Nếu cần tải dữ liệu khác, lưu vào biến riêng hoặc chỉ merge những trường được phép.
-- Nếu cần kiểm tra dữ liệu mới nhất từ database, so sánh/version và báo xung đột thay vì âm thầm ghi đè.
+- To review what the user just submitted, keep using the bound model directly.
+- To load separate reference data, store it in a different variable or merge only permitted fields.
+- To check for fresher database state, compare versions and report a conflict instead of silently overwriting.
 
-Đặt breakpoint ngay sau binding và ở `on-entry` state tiếp theo để tìm thời điểm giá trị thay đổi. Kiểm tra cả setter và service được gọi trong transition action.
+Set breakpoints right after binding and in the next state's `on-entry` to catch where the value changes. Check setters and any service invoked in transition actions as well.
 
-## 12. Đọc lỗi từ đúng lớp
+## 12. Read Errors from the Right Layer
 
-Các lỗi thường để lại dấu hiệu khác nhau:
+Different failures leave distinct clues:
 
-| Triệu chứng/log | Lớp có khả năng liên quan | Hướng kiểm tra |
+| Symptom / Log | Likely Layer | Investigation Focus |
 | --- | --- | --- |
-| Request không có parameter | HTML/JavaScript/browser | Form, thuộc tính name, disabled, Network payload |
-| Field có trong request nhưng model không đổi | Binder/model mapping | model name, binding property, setter |
-| `NotWritablePropertyException` | Property accessor | Sai tên property, thiếu setter hoặc nested object null |
-| `TypeMismatchException` | Conversion/binding | Kiểu đích, converter, định dạng nguồn |
-| `NumberFormatException` | Parsing số | Giá trị gửi, locale, định dạng |
-| Lỗi ngày tháng | Date conversion | Pattern, timezone, locale, converter |
-| Binding error nhưng view không hiển thị | Error rendering | Error source, message tag và model attribute |
-| Model đúng ngay sau submit nhưng sai ở state sau | Flow action/state lifecycle | `on-entry`, action, service load lại, scope |
-| Không chuyển state khi submit | Event/validation/transition | Event ID, validation errors, bind/validate flags |
-| Field nhạy cảm bị cập nhật | Binder whitelist/security | Property khai báo trong binder và quyền backend |
+| Request lacks parameter | HTML/JavaScript/browser | Form tags, `name` attribute, `disabled`, Network payload |
+| Field in request, model unchanged | Binder/model mapping | Model name, `<binding property>`, setter |
+| `NotWritablePropertyException` | Property accessor | Wrong property name, missing setter, or null nested object |
+| `TypeMismatchException` | Conversion/binding | Target type, converter, source format |
+| `NumberFormatException` | Numeric parsing | Submitted string, locale, format |
+| Date parsing error | Date conversion | Pattern, timezone, locale, converter |
+| Binding error exists, view hides it | Error rendering | Error source, message tags, and `modelAttribute` |
+| Model valid right after submit, wrong in next state | Flow action/state lifecycle | `on-entry`, actions, service reloads, scope |
+| State does not advance on submit | Event/validation/transition | Event ID, validation errors, `bind`/`validate` flags |
+| Sensitive field unexpectedly updated | Binder whitelist/security | Properties listed in `<binder>` and backend authorization |
 
-Đọc exception sâu nhất trong `Caused by`. Ví dụ `TypeMismatchException` có thể bao ngoài `NumberFormatException`; nguyên nhân gốc là chuỗi request không parse được thành kiểu đích.
+Read the deepest exception in `Caused by`. For example, `TypeMismatchException` often wraps `NumberFormatException`; the root cause is that the request string could not parse into the target type.
 
-Không sửa bằng cách bắt mọi exception rồi bỏ qua. Nếu conversion lỗi mà flow vẫn tiếp tục, state sau có thể dùng giá trị cũ hoặc null và tạo ra lỗi nghiệp vụ khó truy tìm hơn.
+Never fix errors by catching and swallowing exceptions. If conversion fails and the flow advances anyway, downstream states operate on stale or null values and cause harder-to-trace business bugs.
 
-## 13. Quy trình chẩn đoán từng bước
+## 13. Step-by-Step Diagnostic Workflow
 
-Áp dụng quy trình này cho một field cụ thể, ví dụ `age`:
+Apply this workflow to one specific field, such as `age`:
 
 ```mermaid
 flowchart TD
-    A["Model không có giá trị mới"] --> B{"Request có field age?"}
-    B -->|Không| C["Kiểm tra form, name, disabled và JavaScript"]
-    B -->|Có| D{"Binder có binding age?"}
-    D -->|Không| E["Điều chỉnh binder whitelist nếu được phép"]
-    D -->|Có| F{"Model đúng và property writable?"}
-    F -->|Không| G["Kiểm tra model name, getter/setter, nested object"]
-    F -->|Có| H{"Conversion thành công?"}
-    H -->|Không| I["Kiểm tra kiểu đích, locale và converter"]
-    H -->|Có| J{"Binding/validation có bị tắt hoặc lỗi?"}
-    J -->|Có| K["Kiểm tra bind/validate và MessageContext"]
-    J -->|Không| L{"Giá trị có bị ghi đè sau đó?"}
-    L -->|Có| M["Kiểm tra on-entry, action và service"]
-    L -->|Không| N["Kiểm tra scope và state sau transition"]
+    A["Model lacks new value"] --> B{"Request has field age?"}
+    B -->|No| C["Check form, name, disabled, and JavaScript"]
+    B -->|Yes| D{"Binder lists age?"}
+    D -->|No| E["Update binder whitelist if permitted"]
+    D -->|Yes| F{"Model valid and property writable?"}
+    F -->|No| G["Check model name, getter/setter, nested object"]
+    F -->|Yes| H{"Conversion succeeds?"}
+    H -->|No| I["Check target type, locale, and converter"]
+    H -->|Yes| J{"Binding/validation disabled or errored?"}
+    J -->|Yes| K["Check bind/validate flags and MessageContext"]
+    J -->|No| L{"Overwritten afterward?"}
+    L -->|Yes| M["Check on-entry, actions, and services"]
+    L -->|No| N["Check scope and state after transition"]
 ```
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. Chọn **một field lỗi**, không sửa đồng thời nhiều field.
-2. Quan sát request payload để xác nhận field có mặt và tên chính xác.
-3. Đối chiếu request parameter với `<binding property="..."/>`.
-4. Xác nhận view-state dùng đúng model và model chưa null.
-5. Kiểm tra JavaBean getter/setter hoặc nested property.
-6. Xem kiểu Java đích và lỗi conversion; thử một giá trị hợp lệ tối giản.
-7. Kiểm tra transition có `bind`/`validate` phù hợp và MessageContext có lỗi không.
-8. Đặt breakpoint sau binding, sau transition action và khi vào state tiếp theo để phát hiện ghi đè.
-9. Thêm regression test tái hiện lỗi trước khi hoàn tất sửa chữa.
+1. Focus on **one failing field**; do not edit multiple fields simultaneously.
+2. Inspect the request payload to confirm the field is present and named accurately.
+3. Compare the request parameter against `<binding property="..."/>`.
+4. Confirm `view-state` uses the right model and the model is non-null.
+5. Check JavaBean getters/setters or nested properties.
+6. Check the target Java type and conversion errors; test with a minimal valid value.
+7. Check `bind`/`validate` settings on the transition and errors in `MessageContext`.
+8. Set breakpoints after binding, after transition actions, and on entry to the next state to catch overwrites.
+9. Add a regression test reproducing the bug before wrapping up the fix.
 
-Quy trình này giúp phân biệt **field không được gửi**, **field bị binder bỏ qua**, **conversion thất bại** và **model bị ghi đè** — bốn nguyên nhân có cách khắc phục khác nhau.
+This sequence separates **field never sent**, **field ignored by binder**, **conversion failed**, and **model overwritten**—four causes requiring completely different fixes.
 
-## 14. Ví dụ đầy đủ: sửa lỗi age không được cập nhật
+## 14. Complete Example: Fixing an `age` Field That Won't Update
 
-Giả sử form gửi `age` dưới dạng chuỗi. Model dùng `Integer`:
+Suppose a form sends `age` as a string while the model uses `Integer`:
 
 ```java
 package com.example.profile;
@@ -566,29 +566,29 @@ JSP:
     <form:errors path="age" />
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Nếu request gửi `age=29`, conversion sang `Integer` thường thành công và setter `setAge(29)` được gọi. Nếu request gửi `age=twenty-nine`, conversion thất bại; Web Flow ghi lỗi binding và view-state được render lại theo luồng xử lý lỗi.
+If the request submits `age=29`, conversion to `Integer` succeeds and `setAge(29)` is invoked. If the request submits `age=twenty-nine`, conversion fails; Web Flow records a binding error and re-renders the `view-state` along the error path.
 
-Nếu `age` không xuất hiện trong request, kiểm tra tên input và việc field có bị disabled hay nằm ngoài form không. Nếu field xuất hiện nhưng không được bind, kiểm tra binder, model và setter. Không cần viết converter tùy chỉnh cho chuỗi số nguyên hợp lệ khi converter mặc định đã xử lý được.
+If `age` is absent from the request, check the input `name`, whether it is `disabled`, or whether it sits outside `<form>`. If the field is present yet remains unbound, check `<binder>`, `model`, and setter. There is no need to write a custom converter for plain integer strings when the default converter already handles them.
 
-## 15. Bảo vệ model và tránh mass assignment
+## 15. Protecting the Model and Preventing Mass Assignment
 
-Một lỗi binding đôi khi là dấu hiệu binder đang cho phép cập nhật quá nhiều property. Nếu form bind trực tiếp vào entity có `accountId`, `role`, `approved` hoặc `paid`, client có thể thử gửi các field đó.
+A binding error sometimes hints that `<binder>` exposes too many properties. Binding directly onto a domain entity carrying `accountId`, `role`, `approved`, or `paid` invites clients to submit those fields.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Dùng form DTO chỉ chứa dữ liệu người dùng được phép sửa.
-- Khai báo rõ binder whitelist cho các property cần nhận.
-- Không tin hidden input, disabled field hoặc dữ liệu hiển thị read-only.
-- Backend xác minh user có quyền sửa bản ghi được chọn.
-- Service chỉ áp dụng các field được phép vào entity.
-- Tính toán giá, trạng thái thanh toán và quyền ở server.
+- Use a form DTO containing only user-editable fields.
+- Declare an explicit `<binder>` whitelist for accepted properties.
+- Never trust hidden inputs, disabled fields, or read-only display values.
+- Verify in the backend that the user is authorized to edit the target record.
+- Copy only permitted fields from the DTO to the entity inside the service.
+- Compute prices, payment states, and permissions server-side.
 
-Ví dụ binder:
+Example binder:
 
 ```xml
 <binder>
@@ -597,41 +597,41 @@ Ví dụ binder:
 </binder>
 ```
 
-Không khai báo `role` hoặc `paid` chỉ để tránh lỗi “unknown field”. Field ngoài hợp đồng form nên được bỏ qua hoặc xử lý theo chính sách an toàn của ứng dụng.
+Never add `role` or `paid` just to suppress an "unknown field" warning. Out-of-contract fields should be ignored or handled per your application's security policy.
 
-## 16. Ma trận kiểm thử hồi quy
+## 16. Regression Test Matrix
 
-Sau khi sửa, kiểm thử nhiều lớp thay vì chỉ xác nhận một giá trị hiển thị đúng.
+After fixing the bug, test across multiple layers rather than checking only one rendered value.
 
-| Kịch bản | Request | Kết quả mong đợi |
+| Scenario | Request | Expected Result |
 | --- | --- | --- |
-| Chuỗi hợp lệ | `age=29` | Model nhận `Integer(29)` |
-| Chuỗi không hợp lệ | `age=abc` | Có binding/conversion error; không đi tiếp như dữ liệu hợp lệ |
-| Field thiếu | Không có `age` | Model giữ trạng thái theo chính sách missing parameter; không giả định thành null |
-| Chuỗi rỗng | `age=` | Xử lý empty/null theo kiểu đích và required policy |
-| Binder không khai báo | Gửi `email` ngoài whitelist | Property không bị cập nhật qua binder |
-| Sai tên property | Gửi `display_name` thay vì `displayName` | Test phát hiện mapping sai |
-| Thiếu setter | Model không có setter phù hợp | Lỗi property access được phát hiện |
-| Nested object null | Gửi `address.city` khi `address` null | Xử lý khởi tạo nested object hoặc báo lỗi có kiểm soát |
-| Field disabled | Browser không gửi field | Xác nhận missing parameter được xử lý đúng |
-| Event Hủy | Gửi `_eventId_cancel` | Binding được bỏ qua nếu transition cấu hình `bind="false"` |
-| Giá trị bị ghi đè | Binding thành công, action sau tải lại model | Test phát hiện state tiếp theo dùng giá trị nào |
-| Field nhạy cảm | Gửi thêm `paid=true` | Backend không nhận cập nhật trái phép |
+| Valid string | `age=29` | Model receives `Integer(29)` |
+| Invalid string | `age=abc` | Binding/conversion error recorded; flow does not advance as valid |
+| Missing field | `age` omitted | Model follows missing-parameter policy; not blindly nulled |
+| Empty string | `age=` | Handled as empty/null per target type and required policy |
+| Field omitted from binder | `email` sent outside whitelist | Property is not updated via binder |
+| Wrong property name | `display_name` sent instead of `displayName` | Test catches mapping mismatch |
+| Missing setter | Model lacks matching setter | Property access error detected |
+| Null nested object | `address.city` sent when `address` is null | Intermediate object initialized or controlled error reported |
+| Disabled field | Browser omits field | Missing-parameter handling verified |
+| Cancel event | `_eventId_cancel` sent | Binding skipped when transition configures `bind="false"` |
+| Overwritten value | Binding succeeds, later action reloads model | Test catches which value the next state sees |
+| Sensitive field | Extra `paid=true` submitted | Backend rejects/ignores unauthorized update |
 
-Trong integration test, nên xác nhận:
+In integration tests, assert:
 
-- Request có parameter và event đúng.
-- Giá trị model ngay sau binding.
-- Binding/validation errors.
-- State cuối sau event.
-- Giá trị trong model ở state kế tiếp.
-- Không có tác dụng phụ ghi database khi binding/conversion thất bại.
+- The request contains the expected parameters and event.
+- Model property values immediately after binding.
+- Binding/validation error messages.
+- Resulting state after the event.
+- Model values inside the next state.
+- Zero database writes when binding/conversion fails.
 
-Nếu test chỉ assert HTML chứa chuỗi vừa nhập, nó chưa chứng minh object phía server đã được cập nhật.
+A test that only checks whether the response HTML contains the submitted string does not prove the server-side object actually updated.
 
-## 17. Bài thực hành: form hiển thị giá trị mới nhưng state sau vẫn thấy giá trị cũ
+## 17. Practice Exercise: Form Shows New Value, Next State Still Shows Old Value
 
-Một flow có model:
+A flow uses this model:
 
 ```java
 public class CustomerForm {
@@ -666,36 +666,36 @@ Form:
 <form method="post" action="${flowExecutionUrl}">
     <input name="loyaltyPoints" value="120" />
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-Người dùng đổi giá trị từ 100 thành 120. Request Network cho thấy `loyaltyPoints=120` đã được gửi, nhưng màn hình `reviewCustomer` vẫn hiển thị 100.
+The user changes the value from 100 to 120. Network tools confirm `loyaltyPoints=120` was submitted, yet `reviewCustomer` still shows 100.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những điều kiện nào cần kiểm tra trước khi kết luận conversion lỗi?
-2. Nếu binder không khai báo `loyaltyPoints`, điều gì xảy ra?
-3. Nếu setter được gọi với `120`, nhưng `on-entry` của state sau tải lại customer từ database, nguyên nhân nằm ở đâu?
-4. Nếu property đổi thành `String` nhưng form gửi `abc`, conversion có còn là nguyên nhân không?
-5. Cần thêm assertion nào để phân biệt lỗi binding với lỗi ghi đè model?
+1. Which conditions must be verified before concluding conversion failed?
+2. If `<binder>` omits `loyaltyPoints`, what happens?
+3. If the setter receives `120`, yet `on-entry` on the next state reloads the customer from the database, where does the root cause lie?
+4. If the property changes to `String` while the form submits `abc`, is conversion still the culprit?
+5. Which assertions distinguish a binding bug from a model-overwrite bug?
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-- Xác nhận view-state dùng đúng model `customer`, binder có property `loyaltyPoints`, JavaBean có setter và transition không tắt binding.
-- Nếu property không nằm trong binder whitelist, request field không được cập nhật vào model qua binder đó.
-- Nếu setter nhận `120` nhưng action `on-entry` tải object mới có giá trị 100 và gán đè, lỗi nằm ở vòng đời/action của flow hoặc logic service.
-- Với property kiểu `String`, `abc` có thể bind trực tiếp; cần xem hợp đồng kiểu đích và validation nghiệp vụ.
-- Đặt assertion ngay sau binding để xác nhận `120`, rồi assertion ở đầu state `reviewCustomer`. Nếu assertion đầu đúng và assertion sau sai, tìm action hoặc model replacement giữa hai điểm.
+- Confirm `editCustomer` uses model `customer`, `<binder>` includes `loyaltyPoints`, the JavaBean has a setter, and the transition does not disable binding.
+- If the property is excluded from the binder whitelist, the request field never updates the model via that binder.
+- If the setter receives `120` yet an `on-entry` action loads a fresh object holding 100 and overwrites the variable, the bug lives in flow lifecycle/actions or service logic.
+- With a `String` property, `abc` binds directly without numeric conversion; check target type contract and business validation instead.
+- Assert `120` immediately after binding and again on entry to `reviewCustomer`. If the first assertion passes and the second fails, look for an action or model replacement between those two points.
 
-**Điểm cần nhớ:** Khi form không cập nhật model, hãy lần theo dữ liệu theo thứ tự **request → binder → property access → conversion → validation → transition → state tiếp theo**. Đối chiếu đúng tên field, model và binder; dùng converter phù hợp với kiểu Java; kiểm tra model có bị ghi đè sau binding hay không. Quan sát request, MessageContext và giá trị model ở các mốc cụ thể sẽ giúp tìm đúng nguyên nhân thay vì sửa ngẫu nhiên ở view hoặc service.
+**Key takeaway:** When a form fails to update the model, trace the data in order: **request → binder → property access → conversion → validation → transition → next state**. Align field names, model names, and binder declarations; configure converters for your target Java types; and verify nothing overwrites the model after binding. Inspecting the request, `MessageContext`, and model values at each checkpoint locates the exact fault instead of guessing in views or services.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 2.5.x Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/views.html)
 - [Spring Web Flow 2.5.x Reference Guide — Binding and Validation](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/views.html)
 - [Spring Binding API — Binding](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/binding/Binding.html)
 - [Spring Binding API — BindingResult](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/binding/BindingResult.html)
 
-Đối chiếu tài liệu của đúng phiên bản Web Flow và conversion service đang dùng, đặc biệt nếu ứng dụng có custom binder, custom converter hoặc view technology riêng.
+Always cross-check documentation for your exact Web Flow and conversion service version, especially when custom binders, custom converters, or specialized view technologies are used.

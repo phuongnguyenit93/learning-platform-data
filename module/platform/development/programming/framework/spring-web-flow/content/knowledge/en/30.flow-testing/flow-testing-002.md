@@ -1,65 +1,65 @@
-# AbstractXmlFlowExecutionTests và hợp đồng lớp kiểm thử
+# AbstractXmlFlowExecutionTests and the Test Class Contract
 
-## 1. Vì sao cần kiểm thử trực tiếp một flow XML?
+## 1. Why Test an XML Flow Directly?
 
-Trong **Spring Web Flow**, luồng đăng ký, đặt hàng hoặc phê duyệt hồ sơ gồm nhiều **state**, **event**, **transition** và có thể gọi **subflow**. Một controller của Spring MVC chỉ xử lý điểm truy cập HTTP; đường đi bên trong hành trình được định nghĩa tại flow. Vì thế, kiểm thử từng service nghiệp vụ hoặc từng controller riêng lẻ chưa đủ để xác nhận toàn bộ nhánh điều hướng.
+In **Spring Web Flow**, a registration, checkout, or application approval journey consists of multiple **states**, **events**, **transitions**, and potentially **subflows**. A Spring MVC controller only handles the HTTP entry point; the paths inside the journey are defined in the flow. Therefore, testing individual business services or controllers in isolation is not enough to verify all navigation branches.
 
-`AbstractXmlFlowExecutionTests` là lớp cơ sở trong package `org.springframework.webflow.test.execution`, dành cho việc **nạp định nghĩa flow từ XML và điều khiển một flow execution trong bài kiểm thử**. Lớp này giúp mô phỏng người dùng khởi chạy flow, gửi event, đi qua các view-state và kết thúc flow mà không cần khởi động trình duyệt hoặc triển khai ứng dụng lên servlet container.
+`AbstractXmlFlowExecutionTests` is a base class in package `org.springframework.webflow.test.execution`, designed for **loading a flow definition from XML and driving a flow execution in a test**. This class lets you simulate a user starting a flow, sending events, stepping through view-states, and ending the flow without starting a browser or deploying the application to a servlet container.
 
-Hợp đồng của một lớp kế thừa gồm ba trách nhiệm:
+The contract of a subclass consists of three responsibilities:
 
-1. **Chỉ định đúng tài nguyên flow XML** cần kiểm tra bằng `getResource(FlowDefinitionResourceFactory)`.
-2. **Chuẩn bị các phụ thuộc mà flow cần**: service, parent flow, subflow hoặc thiết lập mock context khi cần.
-3. **Tạo các trường hợp kiểm thử mô tả đường đi**: khởi chạy bằng `startFlow(...)`, gửi event qua `resumeFlow(...)` và khẳng định state, scope hoặc outcome.
+1. **Specify the exact XML flow resource** to test via `getResource(FlowDefinitionResourceFactory)`.
+2. **Prepare dependencies required by the flow**: services, parent flows, subflows, or mock context setup when needed.
+3. **Create test cases describing paths**: start with `startFlow(...)`, send events via `resumeFlow(...)`, and assert states, scopes, or outcomes.
 
-Đây là trọng tâm của chương **Kiểm thử flow**: xác nhận cơ chế điều hướng và trạng thái của Spring Web Flow để các lỗi trong form binding, validation, quản lý scope/phiên hoặc phục hồi execution được phát hiện tại đúng tầng.
+This is the core of the **Flow Testing** chapter: verifying Spring Web Flow's navigation and state mechanisms so bugs in form binding, validation, scope/session management, or execution recovery are caught at the right layer.
 
-## 2. Hiểu đúng lớp kiểm thử và API thừa kế
+## 2. Understanding the Test Class and Inherited API
 
-`AbstractXmlFlowExecutionTests` thuộc một cây kế thừa có từ các phiên bản Spring Web Flow trước:
+`AbstractXmlFlowExecutionTests` belongs to an inheritance hierarchy from earlier Spring Web Flow versions:
 
 ```text
 junit.framework.TestCase
   └── AbstractFlowExecutionTests
       └── AbstractExternalizedFlowExecutionTests
           └── AbstractXmlFlowExecutionTests
-              └── CheckoutFlowExecutionTests (lớp bạn viết)
+              └── CheckoutFlowExecutionTests (the class you write)
 ```
 
-Điều này có ba hệ quả thiết thực:
+This has three practical consequences:
 
-- **Đây là cơ chế kiểm thử theo JUnit 3**: phương thức kiểm thử kiểu điển hình là `public void testStartFlow()`, và class kế thừa các assertion như `assertEquals(...)`. Chỉ thêm annotation `@Test` của JUnit Jupiter không tự thay đổi hợp đồng lớp cơ sở.
-- `AbstractXmlFlowExecutionTests` biết cách xây dựng flow từ XML, nhưng **bạn vẫn phải triển khai `getResource(...)`** để chỉ ra tệp cụ thể.
-- Các phương thức như `startFlow`, `resumeFlow`, `getFlowScope`, `assertCurrentStateEquals` và `assertFlowExecutionOutcomeEquals` đến từ lớp cha. Bạn gọi chúng trực tiếp trong subclass; không tự viết lại một flow engine trong test.
+- **This is a JUnit 3-style test mechanism**: typical test methods look like `public void testStartFlow()`, and the class inherits assertions like `assertEquals(...)`. Simply adding JUnit Jupiter's `@Test` annotation does not automatically change the base class contract.
+- `AbstractXmlFlowExecutionTests` knows how to build a flow from XML, but **you still must implement `getResource(...)`** to point to the specific file.
+- Methods like `startFlow`, `resumeFlow`, `getFlowScope`, `assertCurrentStateEquals`, and `assertFlowExecutionOutcomeEquals` come from the superclass. You call them directly in the subclass; do not reimplement a flow engine in the test.
 
-Nếu dự án đang chạy kiểm thử bằng **JUnit Platform/JUnit 5**, hãy cấu hình engine có khả năng thực thi các bài test JUnit 3/4 (thường là JUnit Vintage), hoặc dùng chiến lược kiểm thử flow khác tương thích runner đang dùng. Cần kiểm tra dòng Spring Web Flow, JUnit và dependency build thực tế; ví dụ dưới đây dùng phương thức `test...` của JUnit 3 theo API chính thức.
+If the project runs tests using **JUnit Platform/JUnit 5**, configure an engine capable of running JUnit 3/4 tests (typically JUnit Vintage), or use another flow testing strategy compatible with the active runner. Check the actual Spring Web Flow, JUnit, and build dependency versions; the examples below use JUnit 3 `test...` methods per the official API.
 
-| Phương thức/hook | Vai trò trong test | Bắt buộc? |
+| Method / hook | Role in test | Required? |
 | --- | --- | --- |
-| `getResource(FlowDefinitionResourceFactory)` | Trả về tài nguyên XML của flow được kiểm tra | **Có** |
-| `configureFlowBuilderContext(MockFlowBuilderContext)` | Đăng ký stub/mock bean hoặc tùy chỉnh builder context | Chỉ khi flow phụ thuộc thành phần ngoài |
-| `getModelResources(FlowDefinitionResourceFactory)` | Bổ sung tài nguyên flow model cha khi dùng inheritance | Chỉ khi flow có inheritance |
-| `startFlow(ExternalContext)` | Khởi chạy flow với external context giả lập | Dùng trong test đường đi đầy đủ |
-| `startFlow(MutableAttributeMap, ExternalContext)` | Khởi chạy flow và truyền input | Khi flow nhận input |
-| `setCurrentState(String)` | Đặt execution vào state cụ thể để kiểm tra nhánh riêng | Tùy chọn |
-| `resumeFlow(ExternalContext)` | Tiếp tục execution và xử lý event/parameters | Khi kiểm tra transition |
-| `assertCurrentStateEquals(String)` | Xác nhận state hiện tại | Rất nên dùng |
-| `assertFlowExecutionActive()` | Xác nhận execution chưa kết thúc | Khi kỳ vọng còn ở view-state |
-| `assertFlowExecutionEnded()` | Xác nhận execution đã kết thúc | Khi đến end-state |
-| `assertFlowExecutionOutcomeEquals(String)` | Kiểm tra outcome của flow đã kết thúc | Khi đến end-state |
-| `getFlowScope()` / `getRequiredFlowAttribute(...)` | Kiểm tra dữ liệu tồn tại trong phạm vi flow | Khi flow thao tác trên model hoặc biến |
+| `getResource(FlowDefinitionResourceFactory)` | Returns the XML resource of the flow under test | **Yes** |
+| `configureFlowBuilderContext(MockFlowBuilderContext)` | Registers stub/mock beans or customizes the builder context | Only when the flow depends on external components |
+| `getModelResources(FlowDefinitionResourceFactory)` | Supplies parent flow model resources when using inheritance | Only when the flow uses inheritance |
+| `startFlow(ExternalContext)` | Starts the flow with a simulated external context | Used in full-path tests |
+| `startFlow(MutableAttributeMap, ExternalContext)` | Starts the flow and passes input | When the flow accepts input |
+| `setCurrentState(String)` | Places the execution into a specific state to test an isolated branch | Optional |
+| `resumeFlow(ExternalContext)` | Resumes the execution and processes events/parameters | When testing transitions |
+| `assertCurrentStateEquals(String)` | Asserts the current state | Highly recommended |
+| `assertFlowExecutionActive()` | Asserts the execution has not ended | When expecting to remain in a view-state |
+| `assertFlowExecutionEnded()` | Asserts the execution has ended | When reaching an end-state |
+| `assertFlowExecutionOutcomeEquals(String)` | Verifies the outcome of an ended flow | When reaching an end-state |
+| `getFlowScope()` / `getRequiredFlowAttribute(...)` | Inspects data stored in flow scope | When the flow manipulates a model or variables |
 
-Các tên lớp và phương thức trên thuộc API Spring Web Flow; ví dụ Java sử dụng `MockExternalContext` từ package `org.springframework.webflow.test`. Ở các phiên bản mới, API lõi của lớp test vẫn thể hiện cây kế thừa `TestCase`, nên cần lưu ý việc runner thực sự nhận diện test.
+The class and method names above belong to the Spring Web Flow API; the Java examples use `MockExternalContext` from package `org.springframework.webflow.test`. In newer versions, the test class's core API still reflects the `TestCase` hierarchy, so keep runner discovery in mind.
 
-## 3. Thiết kế flow và cấu trúc tài nguyên dành cho kiểm thử
+## 3. Designing the Flow and Resource Layout for Testing
 
-Để học hợp đồng kiểm thử, bắt đầu với một flow nhỏ không phụ thuộc database hay dịch vụ bên ngoài. Giả sử hành trình `checkout` có ba lựa chọn:
+To learn the testing contract, start with a small flow that does not depend on a database or external services. Suppose the `checkout` journey has three choices:
 
-- Từ `cart` nhấn `continue` sẽ sang `review`.
-- Từ `review` nhấn `back` để quay về `cart`; nhấn `submit` để hoàn tất.
-- Từ `cart` nhấn `cancel` để hủy.
+- From `cart`, clicking `continue` moves to `review`.
+- From `review`, clicking `back` returns to `cart`; clicking `submit` completes the flow.
+- From `cart`, clicking `cancel` cancels the flow.
 
-Sơ đồ state:
+State diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -72,7 +72,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Đặt tài nguyên test như sau để `createClassPathResource(..., getClass())` tìm được XML cùng package với lớp kiểm thử:
+Place test resources as follows so `createClassPathResource(..., getClass())` locates the XML in the same package as the test class:
 
 ```text
 src/test/
@@ -107,13 +107,13 @@ src/test/
 </flow>
 ```
 
-Vì cả hai end-state không khai báo view, bài thử tập trung vào outcome thay vì JSP. Bộ test của Web Flow sử dụng cơ chế mock view nên có thể đi qua các view-state mà không cần có tệp `checkout/cart.jsp` hoặc khởi động một `DispatcherServlet`.
+Because neither end-state declares a view, the test focuses on outcomes rather than JSPs. Web Flow's test harness uses a mock view mechanism, allowing it to traverse view-states without needing `checkout/cart.jsp` or starting a `DispatcherServlet`.
 
-Tên ID của state và event phải khớp tuyệt đối giữa flow XML và test. Nếu sửa `on="submit"` thành `on="confirm"`, hợp đồng kiểm thử cũng phải được cập nhật theo hành vi mong muốn.
+State and event IDs must match exactly between the XML flow and the test. If `on="submit"` is changed to `on="confirm"`, the test contract must also be updated to match the intended behavior.
 
-## 4. Lớp kiểm thử hoàn chỉnh
+## 4. Complete Test Class
 
-Ví dụ dưới đây tương ứng với flow ở mục 3, sử dụng **JUnit 3 style** của `AbstractXmlFlowExecutionTests`. Mỗi phương thức `test...` là một kịch bản độc lập; runner JUnit 3 thông thường tạo instance test mới cho từng phương thức.
+The example below corresponds to the flow in section 3, using the **JUnit 3 style** of `AbstractXmlFlowExecutionTests`. Each `test...` method is an independent scenario; a standard JUnit 3 runner creates a new test instance per method.
 
 **`src/test/java/com/example/checkout/CheckoutFlowExecutionTests.java`**:
 
@@ -128,7 +128,7 @@ import org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests;
 public class CheckoutFlowExecutionTests
         extends AbstractXmlFlowExecutionTests {
 
-    // Hợp đồng bắt buộc: cung cấp XML định nghĩa flow đang kiểm tra.
+    // Required contract: provide the XML definition of the flow under test.
     @Override
     protected FlowDefinitionResource getResource(
             FlowDefinitionResourceFactory resourceFactory) {
@@ -196,8 +196,8 @@ public class CheckoutFlowExecutionTests
     }
 
     public void testReviewSubmitInIsolation() {
-        // Chỉ kiểm tra nhánh review → completed.
-        // Không đi qua toàn bộ đường dẫn từ cart.
+        // Only tests the review -> completed branch.
+        // Does not traverse the full path starting from cart.
         setCurrentState("review");
 
         MockExternalContext submit = new MockExternalContext();
@@ -210,33 +210,33 @@ public class CheckoutFlowExecutionTests
 }
 ```
 
-Các test xác nhận **hành vi quan sát được** của flow:
+The tests verify **observable behavior** of the flow:
 
-| Kịch bản | Event gửi vào | Điều kiện xác nhận |
+| Scenario | Dispatched event | Verification condition |
 | --- | --- | --- |
-| Khởi chạy | Không có event | Execution đang active, state là `cart` |
-| Đi tiếp | `continue` tại `cart` | State `review` |
-| Quay lại | `continue` rồi `back` | Trở về `cart`, execution còn active |
-| Hoàn tất | `continue` rồi `submit` | Execution kết thúc với outcome `completed` |
-| Hủy | `cancel` tại `cart` | Execution kết thúc với outcome `cancelled` |
-| Kiểm tra nhánh riêng | Bắt đầu trực tiếp tại `review` rồi `submit` | Outcome `completed` |
+| Start | No event | Execution is active, state is `cart` |
+| Forward | `continue` at `cart` | State is `review` |
+| Back | `continue` then `back` | Returns to `cart`, execution remains active |
+| Complete | `continue` then `submit` | Execution ends with outcome `completed` |
+| Cancel | `cancel` at `cart` | Execution ends with outcome `cancelled` |
+| Isolated branch test | Start directly at `review` then `submit` | Outcome `completed` |
 
-**Vì sao dùng `MockExternalContext.setEventId(...)`?** Method này gắn tên event vào context của request giả lập. Khi gọi `resumeFlow(context)`, engine đọc event và tìm transition tương ứng ở state hiện tại. Cơ chế này phụ thuộc vào mock view factory mà infrastructure test của Web Flow sử dụng để giải mã event. Chỉ gán event lên context không đồng nghĩa transition đã chạy; phải gọi `resumeFlow`.
+**Why use `MockExternalContext.setEventId(...)`?** This method attaches the event name to the simulated request context. When `resumeFlow(context)` is called, the engine reads the event and looks up the matching transition in the current state. This mechanism relies on the mock view factory used by Web Flow's test infrastructure to resolve the event. Merely setting the event on the context does not mean the transition has run; you must call `resumeFlow`.
 
-**Vì sao vẫn cần cả `startFlow` và `setCurrentState`?** `startFlow` kiểm tra đường đi thực tế từ điểm khởi tạo, bao gồm các action `on-start`. `setCurrentState` giúp đi thẳng đến state cần test, nhưng có thể bỏ qua công việc khởi tạo hoặc action của state trước đó; không nên dùng duy nhất kiểu test này để kết luận toàn bộ hành trình hoạt động.
+**Why are both `startFlow` and `setCurrentState` needed?** `startFlow` tests the real path from initialization, including `on-start` actions. `setCurrentState` jumps straight to a target state to test, but can skip initialization or earlier state actions; do not rely solely on this style to conclude the whole journey works.
 
-## 5. Hợp đồng nạp XML: getResource(...)
+## 5. XML Loading Contract: getResource(...)
 
-Trong test dùng classpath, lệnh:
+In classpath-based tests, the call:
 
 ```java
 return resourceFactory.createClassPathResource(
         "checkout-flow.xml", getClass());
 ```
 
-tìm tài nguyên tương đối với package của class test. Ví dụ ở mục 3, `getClass()` nằm trong package `com.example.checkout`, vì vậy file được nạp từ `com/example/checkout/checkout-flow.xml` trên test classpath.
+looks up the resource relative to the test class's package. For example, in section 3, `getClass()` is in package `com.example.checkout`, so the file is loaded from `com/example/checkout/checkout-flow.xml` on the test classpath.
 
-Có thể dùng tài nguyên theo đường dẫn file trong dự án:
+You can also use a file path resource in the project:
 
 ```java
 @Override
@@ -247,25 +247,25 @@ protected FlowDefinitionResource getResource(
 }
 ```
 
-Đây là cách được tài liệu tham khảo Spring Web Flow sử dụng cho flow XML triển khai trong webapp. Tuy nhiên, đường dẫn `src/main/webapp/...` thường phụ thuộc thư mục làm việc của tiến trình test; khi chạy từ IDE, build runner khác hoặc CI, cần kiểm tra vị trí thực tế. Đối với bài tập hoặc flow XML được đóng gói vào test resources, sử dụng classpath thường ổn định hơn.
+This is the approach used in the Spring Web Flow reference documentation for XML flows deployed in a webapp. However, `src/main/webapp/...` paths often depend on the test process's working directory; when running from an IDE, another build runner, or CI, check the actual working directory. For exercises or XML flows packaged in test resources, using the classpath is generally more reliable.
 
-**Một lỗi phổ biến:** đặt file ở `src/test/resources/flows/checkout.xml` nhưng gọi `createClassPathResource("checkout-flow.xml", getClass())`. Hai đường dẫn không trùng nhau. Khi test lỗi “resource not found”, hãy kiểm tra path trên **runtime test classpath**, không suy từ URL HTTP của flow.
+**A common mistake:** placing the file at `src/test/resources/flows/checkout.xml` while calling `createClassPathResource("checkout-flow.xml", getClass())`. The two paths do not match. When a test fails with "resource not found", inspect the path on the **runtime test classpath**, rather than guessing from the flow's HTTP URL.
 
-## 6. Đăng ký bean giả và xác minh hành vi nghiệp vụ
+## 6. Registering Mock Beans and Verifying Business Behavior
 
-Flow thực tế thường gọi service ở `on-start`, `evaluate` hoặc action-state. Nếu không cung cấp bean đúng tên, XML có thể nạp được nhưng execution thất bại khi gặp expression.
+Real flows often call services in `on-start`, `evaluate`, or action-states. Without providing a bean with the matching name, the XML might load, but execution will fail when evaluating the expression.
 
-Ví dụ một flow tính phí giao hàng khi khởi chạy:
+Example of a flow calculating a shipping quote on start:
 
 ```xml
-<!-- Bổ sung bên trong phần tử <flow> của flow phù hợp. -->
+<!-- Add inside the <flow> element of an appropriate flow. -->
 <on-start>
     <evaluate expression="quoteService.currentQuote()"
               result="flowScope.quote"/>
 </on-start>
 ```
 
-Trong subclass test, dùng hook `configureFlowBuilderContext(...)` để thay dependency bên ngoài bằng stub có kết quả cố định:
+In the test subclass, use the `configureFlowBuilderContext(...)` hook to replace external dependencies with a stub returning predictable results:
 
 ```java
 import org.springframework.webflow.test.MockFlowBuilderContext;
@@ -283,7 +283,7 @@ public static final class StubQuoteService {
 }
 ```
 
-Sau đó một test có thể xác nhận:
+A test can then assert:
 
 ```java
 public void testQuoteInitializedOnStart() {
@@ -292,18 +292,18 @@ public void testQuoteInitializedOnStart() {
 }
 ```
 
-**Các snippet của mục 6 là phần mở rộng**: chúng chỉ có ý nghĩa khi XML flow có khai báo `<on-start>` và class test được bổ sung đúng `configureFlowBuilderContext` cùng `StubQuoteService`. Flow XML tối giản ở mục 3 không gọi `quoteService` nên không cần stub.
+**The snippets in section 6 are extensions**: they only apply when the flow XML declares `<on-start>` and the test class is updated with `configureFlowBuilderContext` and `StubQuoteService`. The minimal flow XML in section 3 does not call `quoteService`, so it does not need a stub.
 
-Nguyên tắc xây dựng test double:
+Guidelines for building test doubles:
 
-- Đăng ký tên bean **đúng bằng tên expression trong XML**, ví dụ `quoteService`.
-- Stub trả giá trị ổn định để state/transition dễ dự đoán; mock có thể ghi nhận số lần gọi và tham số.
-- Kiểm tra **đầu ra của hành trình** bên cạnh tương tác với mock, ví dụ `flowScope.quote` và state tiếp theo.
-- Không kết nối database hoặc API thật nếu chỉ muốn kiểm tra sơ đồ điều hướng. Các test tích hợp với hệ thống thật cần phạm vi kiểm thử riêng.
+- Register the bean name **to match the expression name in XML**, e.g., `quoteService`.
+- Stubs return stable values so states/transitions are predictable; mocks can record call counts and arguments.
+- Verify the **outputs of the journey** alongside mock interactions, such as `flowScope.quote` and the next state.
+- Do not connect to real databases or APIs if you only want to verify navigation diagrams. Integration tests against real systems need their own testing scope.
 
-## 7. Truyền input, mô phỏng request và kiểm tra scope
+## 7. Passing Input, Simulating Requests, and Inspecting Scopes
 
-Với flow yêu cầu input, dùng overload `startFlow(input, externalContext)`:
+For flows requiring input, use the `startFlow(input, externalContext)` overload:
 
 ```java
 import org.springframework.binding.collection.LocalAttributeMap;
@@ -322,23 +322,23 @@ public void testStartWithCustomerId() {
 }
 ```
 
-Điều này chỉ minh họa cách truyền input. Để kiểm tra `customerId` xuất hiện trong flow scope, XML còn phải có khai báo input và ánh xạ tương ứng, ví dụ:
+This only demonstrates passing input. To verify `customerId` appears in flow scope, the XML must also have the corresponding input declaration and mapping, for example:
 
 ```xml
-<!-- Đặt trực tiếp bên trong phần tử <flow>. -->
+<!-- Place directly inside the <flow> element. -->
 <input name="customerId" required="false"/>
 <on-start>
     <set name="flowScope.customerId" value="customerId"/>
 </on-start>
 ```
 
-Khi đã nối input vào flow scope, có thể kiểm tra:
+Once the input is wired into flow scope, you can assert:
 
 ```java
 assertEquals("C-100", getRequiredFlowAttribute("customerId"));
 ```
 
-Đừng nhầm **input map** khi bắt đầu flow với **request parameter** của form. Để mô phỏng một postback có dữ liệu, hãy tạo `MockExternalContext` rồi thêm parameter bằng `putRequestParameter(...)` trước khi `resumeFlow(...)`:
+Do not confuse the **input map** at flow startup with **request parameters** from a form. To simulate a postback with data, create a `MockExternalContext` and add parameters with `putRequestParameter(...)` before calling `resumeFlow(...)`:
 
 ```java
 MockExternalContext context = new MockExternalContext();
@@ -347,24 +347,24 @@ context.setEventId("continue");
 resumeFlow(context);
 ```
 
-Lưu ý: Chỉ khi view-state có `model`/binding thích hợp thì parameter `email` mới được gắn vào model; ví dụ flow tối giản ở mục 3 không định nghĩa model. Muốn test form binding và validation, hãy chuẩn bị model, conversion service/validator cùng một view-state có `model="..."`, sau đó kiểm tra state được giữ lại khi có lỗi và được chuyển tiếp khi dữ liệu hợp lệ.
+Note: The `email` parameter is bound to the model only if the view-state has an appropriate `model`/binding; the minimal flow example in section 3 does not define a model. To test form binding and validation, prepare a model, conversion service/validator, and a view-state with `model="..."`, then verify the state is retained on error and transitions forward when data is valid.
 
-| Dữ liệu được kiểm tra | Cách truy cập trong test | Điều cần chú ý |
+| Data under test | How to access in test | What to watch out for |
 | --- | --- | --- |
-| Flow scope | `getFlowScope()`, `getRequiredFlowAttribute("name")` | Tồn tại trong suốt execution của flow |
-| View scope | `getViewScope()`, `getRequiredViewAttribute("name")` | Gắn với view-state tương ứng |
-| Conversation scope | `getConversationScope()`, `getRequiredConversationAttribute("name")` | Có thể dùng chung trong conversation và subflow |
-| Người dùng giả lập | `MockExternalContext.setCurrentUser(...)` | Thể hiện principal cho flow khi cần |
-| Request parameter | `MockExternalContext.putRequestParameter(...)` | Cần binding để ảnh hưởng model |
-| Ajax flag | `MockExternalContext.setAjaxRequest(true)` | Dùng để kiểm tra flow với external context được đánh dấu Ajax |
+| Flow scope | `getFlowScope()`, `getRequiredFlowAttribute("name")` | Persists throughout the flow execution |
+| View scope | `getViewScope()`, `getRequiredViewAttribute("name")` | Tied to the corresponding view-state |
+| Conversation scope | `getConversationScope()`, `getRequiredConversationAttribute("name")` | Can be shared across the conversation and subflows |
+| Simulated user | `MockExternalContext.setCurrentUser(...)` | Represents the principal for the flow when needed |
+| Request parameter | `MockExternalContext.putRequestParameter(...)` | Requires binding to affect the model |
+| Ajax flag | `MockExternalContext.setAjaxRequest(true)` | Used to test the flow with an external context marked as Ajax |
 
-Các scope nói trên khác với field của subclass test. Đưa dữ liệu của người dùng vào `flowScope` hoặc `viewScope` để kiểm tra vòng đời thực tế; không mô phỏng trạng thái nhiều request bằng một field dùng chung khi flow đã có scope tương ứng.
+These scopes differ from fields on the test subclass. Store user data in `flowScope` or `viewScope` to test the real lifecycle; do not simulate multi-request state with a shared field when the flow already has the corresponding scope.
 
-## 8. Kiểm tra parent flow và subflow
+## 8. Testing Parent Flows and Subflows
 
-### 8.1. Flow XML sử dụng inheritance
+### 8.1. Flow XML Using Inheritance
 
-Nếu XML của flow kiểm tra kế thừa một flow model cha, override `getModelResources(...)` để cung cấp tài nguyên tham chiếu:
+If the XML of the flow under test inherits from a parent flow model, override `getModelResources(...)` to provide the referenced resources:
 
 ```java
 @Override
@@ -377,52 +377,52 @@ protected FlowDefinitionResource[] getModelResources(
 }
 ```
 
-File `common-flow.xml` phải có mặt trên classpath tương ứng và chứa những model definitions cần thiết. Hook này **không phải** cách tự động nạp mọi subflow trong ứng dụng; nó phục vụ việc dựng XML flow từ các tài nguyên model có quan hệ kế thừa.
+The `common-flow.xml` file must exist on the corresponding classpath and contain the needed model definitions. This hook is **not** a way to automatically load every subflow in the application; it is used to construct flow XML from model resources that have an inheritance relationship.
 
-### 8.2. Test flow cha gọi subflow
+### 8.2. Testing a Parent Flow Calling a Subflow
 
-Khi flow cha có `<subflow-state subflow="payment">`, có thể đăng ký flow giả vào registry thông qua `getFlowDefinitionRegistry()`, rồi phát event kích hoạt subflow. Cách này phù hợp khi chỉ cần xác minh:
+When a parent flow has `<subflow-state subflow="payment">`, you can register a mock flow into the registry via `getFlowDefinitionRegistry()`, then trigger the event that enters the subflow. This is appropriate when you only need to verify:
 
-1. Flow cha chọn đúng subflow.
-2. Dữ liệu được ánh xạ từ flow cha sang subflow.
-3. Outcome của subflow được nhận và kích hoạt transition quay về flow cha.
+1. The parent flow selects the right subflow.
+2. Data is mapped from the parent flow to the subflow.
+3. The subflow outcome is received and triggers the transition back in the parent flow.
 
-Một flow thực tế có nhiều nhánh thanh toán nên test ít nhất outcome **thành công**, **hủy** và **lỗi** tùy hợp đồng. Test dành riêng cho `payment` kiểm tra logic nội bộ của subflow; test flow cha tập trung vào việc điều phối giữa các flow.
+A real flow with multiple payment branches should test at least **success**, **cancel**, and **error** outcomes per its contract. Tests dedicated to `payment` verify the subflow's internal logic; parent flow tests focus on orchestration between flows.
 
-Nếu chỉ gọi `setCurrentState("review")` và bỏ qua bước thực sự kích hoạt subflow, bạn chưa chứng minh input mapping, output mapping hoặc exception path của lời gọi subflow.
+If you only call `setCurrentState("review")` and skip actually triggering the subflow, you have not proven input mapping, output mapping, or exception paths of the subflow call.
 
-## 9. Tổ chức hợp đồng kiểm thử theo hành vi
+## 9. Organizing the Test Contract by Behavior
 
-Một bộ kiểm thử có ích không chỉ xác nhận state khởi đầu. Nó phải thể hiện **mọi sự kiện và nhánh nghiệp vụ quan trọng**:
+A useful test suite does more than check the starting state. It should express **every important event and business branch**:
 
-| Nhóm kiểm thử | Kịch bản mẫu | Assertion cần có |
+| Test group | Sample scenario | Expected assertion |
 | --- | --- | --- |
-| Start | Khởi chạy flow không có input | State đầu tiên và execution active |
-| Input | Khởi chạy với `customerId` | Dữ liệu được chuyển đến scope hoặc service phù hợp |
-| Transition thuận | `continue` | Sang state kế tiếp |
-| Transition lùi | `back` | Trở về state trước; dữ liệu cần thiết được bảo toàn |
-| Kết thúc thành công | `submit` | Execution ended, outcome đúng |
-| Kết thúc do hủy | `cancel` | Execution ended, outcome hủy |
-| Binding | Gửi field hợp lệ/không hợp lệ | Model có giá trị đúng hoặc có lỗi binding |
-| Validation | Form thiếu field bắt buộc | Giữ đúng state, hiển thị lỗi và không gọi action thành công |
-| Action/service | Event gọi service | Stub được gọi đúng và kết quả được lưu trong scope |
-| Subflow | Thành công/thất bại/hủy | Parent xử lý đúng outcome |
-| Exception/recovery | Service phát sinh lỗi | Flow đi theo exception handler hoặc ứng dụng trả lỗi theo thiết kế |
+| Start | Start flow without input | First state and execution active |
+| Input | Start with `customerId` | Data transferred to the appropriate scope or service |
+| Forward transition | `continue` | Moves to next state |
+| Backward transition | `back` | Returns to previous state; required data preserved |
+| Successful completion | `submit` | Execution ended, correct outcome |
+| Cancellation | `cancel` | Execution ended, cancel outcome |
+| Binding | Submit valid/invalid field | Model has right value or binding error |
+| Validation | Form missing required field | Stays in current state, displays error, does not call success action |
+| Action/service | Event invokes service | Stub called properly and result stored in scope |
+| Subflow | Success/failure/cancel | Parent handles outcome properly |
+| Exception/recovery | Service raises error | Flow follows exception handler or application returns error as designed |
 
-Nên đặt tên test theo **sự kiện và kỳ vọng**, ví dụ `testInvalidEmailStaysAtContact`, thay vì một phương thức dài thực hiện toàn bộ hành trình nhưng chỉ có assertion ở cuối. Test đi trọn hành trình vẫn cần có vì nó phát hiện lỗi khởi tạo, binding và chuyển scope mà việc “nhảy thẳng” bằng `setCurrentState` có thể bỏ sót.
+Name tests after **the event and expectation**, such as `testInvalidEmailStaysAtContact`, rather than one long method traversing the whole journey with assertions only at the end. Full end-to-end journey tests are still needed because they catch initialization, binding, and scope-transfer bugs that "jumping straight" via `setCurrentState` can miss.
 
-Với validation, chỉ assert `assertCurrentStateEquals("contact")` chưa đủ nếu nhiều nguyên nhân khác cũng giữ state. Hãy xác minh thêm lỗi đã được ghi đúng và service nghiệp vụ chưa thực thi, tùy cách model và message context được cấu hình.
+For validation, asserting only `assertCurrentStateEquals("contact")` is insufficient if other causes could also keep the state unchanged. Also verify that the error was recorded properly and the business service did not run, depending on how the model and message context are configured.
 
-## 10. Ranh giới của AbstractXmlFlowExecutionTests
+## 10. Boundaries of AbstractXmlFlowExecutionTests
 
-Lớp này kiểm tra **flow execution** ở tầng engine, cùng các phụ thuộc được giả lập hoặc cấu hình cho flow builder. Nó không tự đảm bảo:
+This class tests **flow execution** at the engine layer, along with dependencies mocked or configured for the flow builder. It does not by itself guarantee:
 
-- URL flow đã được ánh xạ đúng trong `DispatcherServlet` bằng `FlowHandlerMapping`.
-- `FlowHandlerAdapter`, Servlet session và persistence repository trong môi trường deploy hoạt động giống production.
-- JSP/Thymeleaf render HTML, CSRF token được gửi hay JavaScript Ajax cập nhật fragment đúng.
-- Cookie phiên, redirect, back/refresh của trình duyệt hoặc execution key hết hạn được xử lý trong toàn bộ hạ tầng HTTP.
+- Flow URLs are mapped properly in `DispatcherServlet` via `FlowHandlerMapping`.
+- `FlowHandlerAdapter`, Servlet sessions, and persistence repositories behave like production in the deployed environment.
+- JSP/Thymeleaf renders HTML, CSRF tokens are submitted, or Ajax JavaScript updates fragments properly.
+- Session cookies, redirects, browser back/refresh, or expired execution keys are handled across the full HTTP stack.
 
-Do đó nên phân chia:
+Therefore, divide responsibilities as follows:
 
 ```mermaid
 flowchart LR
@@ -431,53 +431,53 @@ flowchart LR
     C --> D["Browser / end-to-end test"]
 ```
 
-**Flow test** phát hiện cấu hình XML, state/event/transition và logic điều phối sai. **MVC integration test** giúp xác nhận handler mapping/adapter, security filter và cách request HTTP được chuyển thành external context. **Browser/E2E test** kiểm tra trang, cookie, URL execution, redirect và hành vi Ajax thực tế.
+**Flow tests** catch bugs in XML configuration, state/event/transition setup, and orchestration logic. **MVC integration tests** verify handler mapping/adapter, security filters, and how HTTP requests are translated into an external context. **Browser/E2E tests** verify pages, cookies, execution URLs, redirects, and real Ajax behavior.
 
-Một test trong `AbstractXmlFlowExecutionTests` có thể chạy hoàn toàn với mock service. Nếu mục tiêu là kiểm tra database transaction hoặc trạng thái phiên thật, cần thêm bài test với hạ tầng phù hợp. Không nên coi passing của tầng engine là bằng chứng hệ thống đã được kiểm thử từ giao diện đến lưu trữ.
+A test in `AbstractXmlFlowExecutionTests` can run completely with mock services. If the goal is to verify database transactions or real session state, add tests using the appropriate infrastructure. Do not treat passing engine-layer tests as proof that the system is tested from UI to storage.
 
-## 11. Những lỗi thường gặp và cách kiểm tra
+## 11. Common Errors and Troubleshooting Checklist
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common cause | Check |
 | --- | --- | --- |
-| `getResource(...)` không tìm thấy file | XML không nằm trong package tương ứng hoặc dùng sai relative path | Kiểm tra `src/test/resources` và test classpath |
-| Test không được runner phát hiện | Runner chỉ chạy Jupiter nhưng class kế thừa `TestCase` | Kích hoạt runner/engine tương thích JUnit 3, kiểm tra tên `test...` |
-| Mở flow đã lỗi khi xử lý expression | Bean service trong XML chưa được đăng ký | Override `configureFlowBuilderContext(...)` và đăng ký đúng tên |
-| `setEventId("continue")` nhưng state không đổi | Event không khớp `on`, chưa `resumeFlow` hoặc bị validation chặn | Kiểm tra XML, binding và event hiện tại |
-| `assertFlowExecutionOutcomeEquals(...)` thất bại | Outcome khác ID end-state hoặc flow chưa kết thúc | Xem `assertFlowExecutionEnded()` và transition đích |
-| Test từ `setCurrentState(...)` pass nhưng đường đi thật lỗi | Bỏ qua `on-start`, input hoặc action của state trước | Bổ sung test `startFlow(...)` và đi trọn hành trình |
-| Thêm request parameter nhưng model không đổi | View-state chưa khai báo `model`/binding hoặc field name không khớp | Kiểm tra flow model, tên thuộc tính và converter |
-| Test subflow báo không tìm thấy flow | Registry trong test chưa có definition cần gọi | Đăng ký mock subflow hoặc dựng registry tương ứng |
-| Validation hoạt động khác production | Validator/conversion services trong mock builder khác runtime | Cấu hình các dịch vụ cần thiết ở test builder và bổ sung integration test |
-| Test bị ảnh hưởng trạng thái của test trước | Chia sẻ mutable stub/static data hoặc execution không được tạo mới | Giữ test độc lập, tạo stub và context theo từng kịch bản |
+| `getResource(...)` cannot find file | XML not in matching package or wrong relative path | Check `src/test/resources` and test classpath |
+| Tests not discovered by runner | Runner only runs Jupiter while class extends `TestCase` | Enable JUnit 3-compatible runner/engine, check `test...` names |
+| Opening flow fails on expression | Service bean in XML is not registered | Override `configureFlowBuilderContext(...)` and register exact name |
+| `setEventId("continue")` does not change state | Event doesn't match `on`, `resumeFlow` not called, or blocked by validation | Check XML, binding, and current event |
+| `assertFlowExecutionOutcomeEquals(...)` fails | Outcome differs from end-state ID or flow hasn't ended | Check `assertFlowExecutionEnded()` and target transition |
+| Test from `setCurrentState(...)` passes but real path fails | Skipped `on-start`, input, or earlier state's action | Add `startFlow(...)` test and traverse full journey |
+| Added request parameter but model didn't change | View-state missing `model`/binding or field name mismatch | Check flow model, property name, and converter |
+| Subflow test reports flow not found | Test registry lacks the target definition | Register a mock subflow or build the corresponding registry |
+| Validation behaves differently from production | Validator/conversion services in mock builder differ from runtime | Configure needed services in test builder and add integration test |
+| Test affected by state from prior test | Shared mutable stub/static data or execution not recreated | Keep tests independent, create stubs and contexts per scenario |
 
-Khi điều tra lỗi, đi theo thứ tự **test discovery → resource XML → builder dependencies → startFlow → event/resumeFlow → assertions**. Thứ tự này giúp phân biệt lỗi của cấu hình test, định nghĩa flow và hành vi nghiệp vụ.
+When investigating failures, follow the order **test discovery → XML resource → builder dependencies → startFlow → event/resumeFlow → assertions**. This sequence helps distinguish test configuration errors, flow definition errors, and business behavior bugs.
 
-## 12. Bài tập tự thực hành
+## 12. Hands-On Exercise
 
-Hãy bổ sung một nhánh `applyCoupon` cho `checkout`:
+Add an `applyCoupon` branch to `checkout`:
 
-1. Từ `cart`, event `applyCoupon` gọi `couponService.validate(code)`. Nếu hợp lệ, lưu mức giảm giá vào `flowScope` và giữ người dùng ở `cart`; nếu không hợp lệ, hiển thị lỗi mà không kết thúc flow.
-2. Dùng `configureFlowBuilderContext(...)` đăng ký một stub `couponService` có kết quả có thể dự đoán.
-3. Viết `testValidCouponKeepsCartAndSetsDiscount` và `testInvalidCouponKeepsCartAndReportsError`, đặt request parameter `code` qua `MockExternalContext`.
-4. Giữ lại các test `continue`, `back`, `submit` và `cancel` để phát hiện sai sót khi thêm nhánh mới.
-5. Viết ít nhất một test đi từ `cart` đến `completed` sau khi áp mã hợp lệ; xác minh service không được gọi lại ngoài số lần mong đợi.
+1. From `cart`, the `applyCoupon` event calls `couponService.validate(code)`. If valid, store the discount in `flowScope` and keep the user in `cart`; if invalid, display an error without ending the flow.
+2. Use `configureFlowBuilderContext(...)` to register a `couponService` stub with predictable results.
+3. Write `testValidCouponKeepsCartAndSetsDiscount` and `testInvalidCouponKeepsCartAndReportsError`, passing the `code` request parameter via `MockExternalContext`.
+4. Keep the `continue`, `back`, `submit`, and `cancel` tests to catch regressions when adding the new branch.
+5. Write at least one test going from `cart` to `completed` after applying a valid code; verify the service is not called more times than expected.
 
-**Tiêu chí hoàn thành:** mỗi nhánh của flow có một sự kiện kích hoạt và một kỳ vọng rõ ràng về state, scope, outcome và tương tác với service. Những test bắt đầu trực tiếp tại một state được bổ sung bởi test chạy thực từ điểm khởi đầu.
+**Completion criteria:** every branch of the flow has a triggering event and a clear expectation on state, scope, outcome, and service interactions. Tests that start directly at a state are complemented by tests that execute from the real start point.
 
-## 13. Điều cần ghi nhớ
+## 13. Key Takeaways
 
-- `AbstractXmlFlowExecutionTests` là lớp kiểm thử XML flow theo hợp đồng kế thừa `junit.framework.TestCase`.
-- `getResource(FlowDefinitionResourceFactory)` là hook bắt buộc để chỉ ra **đúng tài nguyên XML** được kiểm tra.
-- `configureFlowBuilderContext(...)` dùng để khai báo stub/mock service; `getModelResources(...)` dùng khi flow cần model resources từ flow cha.
-- `startFlow(...)` và `resumeFlow(...)` mô phỏng một lần chạy và các event của flow; `MockExternalContext.setEventId(...)` đưa tên event vào request giả lập.
-- `assertCurrentStateEquals(...)`, `assertFlowExecutionActive()`, `assertFlowExecutionEnded()` và `assertFlowExecutionOutcomeEquals(...)` xác nhận hành vi thực tế.
-- `setCurrentState(...)` tiện cho kiểm thử nhánh riêng, nhưng đường đi đầy đủ vẫn phải được kiểm tra qua khởi chạy thật.
-- Các vấn đề servlet, MVC mapping/adapter, rendering, security, session và Ajax cần thêm kiểm thử tích hợp ở tầng phù hợp.
+- `AbstractXmlFlowExecutionTests` is the XML flow test class following the `junit.framework.TestCase` inheritance contract.
+- `getResource(FlowDefinitionResourceFactory)` is the required hook to specify the **exact XML resource** under test.
+- `configureFlowBuilderContext(...)` registers stub/mock services; `getModelResources(...)` supplies model resources from parent flows.
+- `startFlow(...)` and `resumeFlow(...)` simulate a flow run and events; `MockExternalContext.setEventId(...)` attaches the event name to the simulated request.
+- `assertCurrentStateEquals(...)`, `assertFlowExecutionActive()`, `assertFlowExecutionEnded()`, and `assertFlowExecutionOutcomeEquals(...)` verify actual behavior.
+- `setCurrentState(...)` is convenient for testing isolated branches, but full paths must still be tested via real startup.
+- Servlet concerns, MVC mapping/adapter, rendering, security, sessions, and Ajax require additional integration tests at the appropriate layer.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Web Flow Reference Guide – Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#testing-flows): khai báo subclass, flow resource, mock bean, startup, event, subflow.
-- [Javadoc AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): các constructor, hook và lớp cha của test XML.
-- [Javadoc AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html): start/resume, assertions, scope và lifecycle.
-- [Javadoc AbstractExternalizedFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.html): hook đăng ký bean, resource/model/subflow registry.
-- [Javadoc MockExternalContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html): event, request parameter, user, session và Ajax flag.
+- [Spring Web Flow Reference Guide – Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#testing-flows): declaring subclasses, flow resources, mock beans, startup, events, subflows.
+- [Javadoc AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): constructors, hooks, and superclasses for XML tests.
+- [Javadoc AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html): start/resume, assertions, scopes, and lifecycle.
+- [Javadoc AbstractExternalizedFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.html): bean registration hooks, resource/model/subflow registry.
+- [Javadoc MockExternalContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockExternalContext.html): events, request parameters, user, session, and Ajax flag.

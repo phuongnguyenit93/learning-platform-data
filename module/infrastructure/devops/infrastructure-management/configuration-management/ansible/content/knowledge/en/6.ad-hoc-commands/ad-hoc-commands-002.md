@@ -1,60 +1,60 @@
-# Truyền tham số module và đọc kết quả theo từng host
+# Passing Module Arguments and Reading Per-Host Results
 
-Trong Ansible, một **lệnh ad hoc** cho phép chọn một hoặc nhiều máy từ inventory và gọi trực tiếp một module mà chưa cần tạo playbook. Đây là cách nhanh để kiểm tra kết nối, đọc thông tin hệ thống, xác minh cấu hình hoặc thực hiện một thay đổi nhỏ có kiểm soát. Hai kỹ năng quyết định bạn có sử dụng được công cụ này hay không là **truyền đúng tham số cho module** và **đọc đúng kết quả của từng host**.
+In Ansible, an **ad hoc command** lets you select one or more machines from the inventory and invoke a module directly without creating a playbook. It is a fast way to check connectivity, read system information, verify configuration, or make a small controlled change. The two skills that determine whether you can use this tool effectively are **passing module arguments properly** and **reading per-host results accurately**.
 
-Bài học thuộc chương **Lệnh ad hoc** của module tự động hóa cấu hình hạ tầng bằng Ansible. Kiến thức về inventory, SSH, module và kết quả thực thi ở đây sẽ được dùng lại khi viết playbook, áp dụng roles, quản lý bí mật bằng Vault, chạy thử thay đổi và vận hành nhiều máy nhất quán.
+This lesson is part of the **Ad Hoc Commands** chapter in the Ansible infrastructure configuration automation module. The knowledge of inventory, SSH, modules, and execution output here carries over directly to writing playbooks, applying roles, managing secrets with Vault, dry-running changes, and operating multiple machines consistently.
 
-**Sau bài học, bạn có thể:** phân tích cú pháp `ansible`, chọn đúng module và kiểu đối số; đọc các trạng thái `SUCCESS`, `CHANGED`, `FAILED`, `UNREACHABLE`; biết cách giới hạn phạm vi chạy, chẩn đoán lỗi và quyết định khi nào nên chuyển công việc thành playbook.
+**After this lesson, you will be able to:** parse `ansible` syntax, select the right module and argument format; interpret `SUCCESS`, `CHANGED`, `FAILED`, and `UNREACHABLE` statuses; limit execution scope, diagnose failures, and decide when work should move into a playbook.
 
-## 1. Lệnh ad hoc hoạt động như thế nào?
+## 1. How Does an Ad Hoc Command Work?
 
-Lệnh `ansible` dạng ad hoc có dạng:
+An ad hoc `ansible` command takes the form:
 
 ```bash
 ansible -i <inventory> <host-pattern> -m <module> -a '<module-arguments>' [options]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.command -a 'uname -s'
 ```
 
-Hãy đọc lệnh từ trái sang phải:
+Read the command from left to right:
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| `ansible` | Công cụ thực thi tác vụ ad hoc trên các host được chọn | `ansible` |
-| `-i`, `--inventory` | Chỉ định nguồn inventory | `-i inventory.ini` |
-| `<host-pattern>` | Chọn host hoặc group **theo inventory**, không phải đối chiếu với `ansible_host` | `web`, `web01`, `all` |
-| `-m`, `--module-name` | Module thực thi; nên dùng tên đầy đủ FQCN | `-m ansible.builtin.command` |
-| `-a`, `--args` | Chuỗi đối số được truyền cho **module** | `-a 'uname -s'` |
-| Các option khác | Giới hạn host, SSH user, nâng quyền, check mode, mức độ chi tiết | `--limit web01`, `--check`, `-v` |
+| `ansible` | Tool to execute ad hoc tasks on selected hosts | `ansible` |
+| `-i`, `--inventory` | Specify the inventory source | `-i inventory.ini` |
+| `<host-pattern>` | Select hosts or groups **by inventory name**, not matched against `ansible_host` | `web`, `web01`, `all` |
+| `-m`, `--module-name` | Module to execute; prefer FQCN | `-m ansible.builtin.command` |
+| `-a`, `--args` | Argument string passed to the **module** | `-a 'uname -s'` |
+| Other options | Limit hosts, SSH user, privilege escalation, check mode, verbosity | `--limit web01`, `--check`, `-v` |
 
-Trong ví dụ, Ansible lấy các host thuộc nhóm `web` từ inventory, kết nối bằng plugin và thông tin xác thực đã cấu hình, rồi thực thi `ansible.builtin.command` với đối số `uname -s`.
+In the example, Ansible retrieves hosts belonging to the `web` group from the inventory, connects using the configured plugin and credentials, and executes `ansible.builtin.command` with the argument `uname -s`.
 
-Với module không cần tham số, có thể bỏ hẳn `-a`:
+For modules that take no arguments, you can omit `-a` altogether:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.ping
 ```
 
-`ansible.builtin.ping` xác minh Ansible có thể kết nối và chạy module trên host Linux (thường cần Python tương thích trên máy đích). **Nó không gửi gói ICMP như chương trình `ping` của hệ điều hành.**
+`ansible.builtin.ping` verifies that Ansible can connect and execute a module on a Linux host (typically requiring a compatible Python on the target machine). **It does not send ICMP packets like the OS `ping` utility.**
 
-### 1.1. So sánh ad hoc với playbook
+### 1.1. Comparing Ad Hoc Commands with Playbooks
 
-| Lệnh ad hoc | Playbook |
+| Ad Hoc Command | Playbook |
 | --- | --- |
-| Một lời gọi module trên tập host đã chọn, thích hợp kiểm tra nhanh | Có cấu trúc nhiều play và task, phù hợp quy trình cấu hình có thể lặp |
-| Đối số chủ yếu được đưa từ dòng lệnh | Đối số được mô tả trong YAML, dễ đọc và review |
-| Dễ bị quên trong lịch sử thao tác nếu không ghi chép | Có thể lưu vào Git, review và tái sử dụng trong CI |
-| Phù hợp tác vụ kiểm tra, xử lý vận hành ngắn | Phù hợp cấu hình nhiều bước, handlers, roles, điều kiện và triển khai dài hạn |
+| A single module call against selected hosts, suited for quick checks | Structured with multiple plays and tasks, suited for repeatable configuration workflows |
+| Arguments are mostly supplied on the command line | Arguments are defined in YAML, easy to read and review |
+| Easily lost in shell history if not recorded | Can be stored in Git, peer-reviewed, and reused in CI |
+| Suitable for checks and short operational actions | Suitable for multi-step setups, handlers, roles, conditionals, and long-term deployments |
 
-Ad hoc **vẫn gọi module Ansible** nên nhiều module vẫn hỗ trợ tính idempotent. Tuy nhiên, một chuỗi lệnh thủ công dài khó kiểm soát và đánh giá hơn playbook được lưu trong dự án.
+Ad hoc commands **still invoke Ansible modules**, so many modules still support idempotence. However, a long sequence of manual commands is harder to govern and review than a playbook stored in a repository.
 
-## 2. Chuẩn bị inventory và môi trường lab
+## 2. Preparing the Inventory and Lab Environment
 
-Trong các ví dụ, giả sử `inventory.ini` chứa:
+In the examples, assume `inventory.ini` contains:
 
 ```ini
 [web]
@@ -65,16 +65,16 @@ web02 ansible_host=192.0.2.12 ansible_user=deploy
 db01 ansible_host=192.0.2.21 ansible_user=deploy
 ```
 
-Đây là **địa chỉ dành cho tài liệu**, không phải máy thật có thể kết nối trực tiếp. Khi thực hành, thay bằng địa chỉ hoặc DNS của VM lab do bạn quản lý. Các lệnh được trình bày theo cú pháp shell Bash trên Linux, macOS hoặc WSL; cách đặt dấu nháy trong PowerShell có thể khác.
+These are **documentation-only addresses**, not real servers you can connect to directly. When practicing, replace them with the IP addresses or DNS names of lab VMs you manage. Commands are written using Bash shell syntax on Linux, macOS, or WSL; quoting rules in PowerShell may differ.
 
-Các điều kiện trước khi chạy:
+Prerequisites before running:
 
-1. Control node đã có phiên bản Ansible phù hợp và đọc được `inventory.ini`.
-2. Tài khoản `deploy` được phép đăng nhập vào những máy bạn quản lý bằng SSH hoặc cơ chế xác thực được cấu hình.
-3. Các máy Linux đích có Python tương thích với các module thông thường.
-4. Nếu tác vụ cần quyền quản trị, tài khoản phải được cấp quyền sudo/become phù hợp.
+1. The control node has a compatible version of Ansible installed and can read `inventory.ini`.
+2. The `deploy` account is permitted to log in to the machines you manage via SSH or the configured authentication mechanism.
+3. Target Linux machines have a Python version compatible with standard modules.
+4. If a task requires administrative privileges, the account must have appropriate sudo/become permissions.
 
-Kiểm tra inventory **trước khi kết nối**:
+Verify the inventory **before connecting**:
 
 ```bash
 ansible --version
@@ -82,26 +82,26 @@ ansible-inventory -i inventory.ini --graph
 ansible-inventory -i inventory.ini --host web01
 ```
 
-`--graph` cho biết Ansible nạp được nhóm và host nào. `--host web01` hiển thị những biến inventory đã nạp cho host, bao gồm `ansible_host` nếu được khai báo; nó **không chứng minh SSH đang hoạt động**.
+`--graph` shows which groups and hosts Ansible loaded. `--host web01` displays the inventory variables loaded for that host, including `ansible_host` if declared; it **does not prove SSH is working**.
 
-Để hạn chế rủi ro khi mới học, trước tiên chỉ dùng module đọc thông tin trên nhóm `web`, sau đó thực hành thay đổi nhỏ với một VM riêng.
+To minimize risk while learning, start by running read-only modules against the `web` group, then practice small changes on a single dedicated VM.
 
-## 3. Ba cách truyền tham số module
+## 3. Three Ways to Pass Module Arguments
 
-Tùy module, chuỗi sau `-a` có thể là **đối số tự do** (*free-form*), các cặp **`key=value`**, hoặc đối tượng **JSON**. Đọc tài liệu của module để biết kiểu tham số được hỗ trợ và tham số nào bắt buộc.
+Depending on the module, the string after `-a` can be **free-form** arguments, **`key=value`** pairs, or a **JSON** object. Check the module documentation to see which argument formats are supported and which parameters are required.
 
-### 3.1. Đối số tự do (free-form)
+### 3.1. Free-Form Arguments
 
-Các module `ansible.builtin.command`, `ansible.builtin.shell` và `ansible.builtin.raw` hỗ trợ cách truyền dạng lệnh trực tiếp:
+`ansible.builtin.command`, `ansible.builtin.shell`, and `ansible.builtin.raw` support passing a command string directly:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.command -a 'uname -s'
 ansible -i inventory.ini web -m ansible.builtin.command -a 'id -un'
 ```
 
-Ở đây `uname -s` và `id -un` là chuỗi lệnh mà module `command` sẽ chạy. Kết quả lần lượt cho biết loại hệ điều hành và tài khoản thực thi ở máy đích.
+Here, `uname -s` and `id -un` are the command strings executed by `command`. The outputs report the operating system name and the executing user on the target machine, respectively.
 
-**`command` không chạy thông qua shell theo mặc định.** Những cú pháp shell như `|`, `>`, `&&`, glob `*.log` sẽ không hoạt động giống như khi bạn nhập vào Bash. Khi thật sự cần khả năng của shell, dùng `ansible.builtin.shell` một cách có kiểm soát:
+**`command` does not run through a shell by default.** Shell syntax such as `|`, `>`, `&&`, and globs like `*.log` will not work the way they do when typed into Bash. When shell features are genuinely needed, use `ansible.builtin.shell` carefully:
 
 ```bash
 ansible -i inventory.ini web \
@@ -109,11 +109,11 @@ ansible -i inventory.ini web \
   -a 'printf "host=%s\n" "$(hostname)"'
 ```
 
-Chỉ dùng `shell` khi tác vụ cần xử lý shell; tránh ghép dữ liệu không tin cậy trực tiếp vào chuỗi lệnh. Với kiểm tra đơn giản như `hostname` hoặc `uname`, `command` là lựa chọn phù hợp hơn.
+Use `shell` only when the task requires shell processing; avoid interpolating untrusted data directly into the command string. For simple checks like `hostname` or `uname`, `command` is the better choice.
 
-### 3.2. Các cặp `key=value`
+### 3.2. `key=value` Pairs
 
-Nhiều module có các tham số đặt tên rõ ràng, chẳng hạn `path`, `state`, `mode`. Ví dụ chỉ đọc thông tin về một file:
+Many modules accept named parameters such as `path`, `state`, and `mode`. Example of a read-only file check:
 
 ```bash
 ansible -i inventory.ini web \
@@ -121,9 +121,9 @@ ansible -i inventory.ini web \
   -a 'path=/etc/os-release'
 ```
 
-Module `stat` dùng `path` để biết cần kiểm tra file nào và trả về một đối tượng mô tả trạng thái file. Nó không cần thay đổi file.
+The `stat` module uses `path` to know which file to inspect and returns an object describing the file's status. It does not need to modify the file.
 
-Ví dụ tác vụ thay đổi cấu hình:
+Example of a configuration-changing task:
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -132,18 +132,18 @@ ansible -i inventory.ini web01 \
   --check --diff
 ```
 
-Ở đây:
+Here:
 
-- `path=/tmp/ansible-demo`: đường dẫn trên **host đích**, không phải đường dẫn control node.
-- `state=directory`: yêu cầu thư mục tồn tại.
-- `mode=0750`: quyền Unix mong muốn. Với giá trị quyền tệp, giữ dạng chuỗi có số 0 đầu để tránh nhầm kiểu.
-- `--check --diff`: yêu cầu kiểm tra trước khi áp dụng; với `ansible.builtin.file`, chế độ check được hỗ trợ.
+- `path=/tmp/ansible-demo`: path on the **target host**, not on the control node.
+- `state=directory`: ensures the directory exists.
+- `mode=0750`: desired Unix permissions. For file mode values, keep the leading zero as a string representation to avoid numeric type confusion.
+- `--check --diff`: requests a dry-run preview before applying; `ansible.builtin.file` supports check mode.
 
-Vì đây là chế độ `--check`, tác vụ sẽ chỉ dự báo khả năng thay đổi theo khả năng hỗ trợ của module. Bỏ `--check` mới áp dụng thật. Nên giới hạn vào VM thử nghiệm và kiểm tra kết quả trước.
+Because `--check` is specified, the task only predicts potential changes according to the module's check-mode support. Omit `--check` to apply the change for real. Limit this to a test VM and verify the output first.
 
-### 3.3. Đối tượng JSON: rõ kiểu và hỗ trợ giá trị có khoảng trắng
+### 3.3. JSON Objects: Explicit Types and Whitespace Support
 
-Với module có nhiều tham số, JSON giúp biểu diễn tên tham số, chuỗi, số, boolean và đường dẫn có khoảng trắng rõ ràng hơn:
+For modules with multiple parameters, JSON represents parameter names, strings, numbers, booleans, and paths containing spaces more cleanly:
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -152,9 +152,9 @@ ansible -i inventory.ini web01 \
   --check --diff
 ```
 
-JSON ở đây là **một chuỗi** được shell truyền vào `-a`; Ansible phân tích nó thành tham số cho module. Khi dùng Bash, cặp nháy đơn bao quanh JSON giúp giữ nguyên dấu nháy kép bên trong. Trong ví dụ, `"0750"` được cố ý biểu diễn là **string**, còn đường dẫn có khoảng trắng được giữ thành một giá trị.
+Here, JSON is passed as **a single string** by the shell to `-a`; Ansible parses it into module arguments. In Bash, surrounding the JSON with single quotes preserves the double quotes inside. In this example, `"0750"` is intentionally represented as a **string**, and the path with spaces is preserved as a single value.
 
-Một ví dụ JSON chỉ đọc để kiểm tra file:
+A read-only JSON example to inspect a file:
 
 ```bash
 ansible -i inventory.ini web \
@@ -162,29 +162,29 @@ ansible -i inventory.ini web \
   -a '{"path": "/etc/os-release", "get_checksum": false}'
 ```
 
-`false` là kiểu boolean JSON thật. Đối số `get_checksum` yêu cầu không tính checksum của file khi thu thập `stat`.
+`false` is a native JSON boolean. The `get_checksum` argument tells `stat` not to compute a file checksum while gathering metadata.
 
-**Đừng nhầm nơi đặt tham số:** `-a` truyền đối số cho module, còn `-e`/`--extra-vars` truyền biến Ansible có độ ưu tiên cao vào ngữ cảnh thực thi. Ví dụ `-e 'environment_name=dev'` không thay thế `-a 'path=/etc/os-release'` của module `stat`.
+**Do not confuse where arguments go:** `-a` passes arguments to the module, whereas `-e`/`--extra-vars` injects high-precedence Ansible variables into the execution context. For example, `-e 'environment_name=dev'` does not replace `-a 'path=/etc/os-release'` for the `stat` module.
 
-### 3.4. Quy tắc quote và các lỗi thường gặp
+### 3.4. Quoting Rules and Common Mistakes
 
-| Cách nhập | Điều xảy ra | Cách làm tốt hơn |
+| Input | What Happens | Better Approach |
 | --- | --- | --- |
-| `-a path=/etc/os-release` | Shell thường tách thành một đối số; với một từ có thể vẫn chạy, nhưng dễ lỗi khi thêm nhiều cặp | Dùng `-a 'path=/etc/os-release'` |
-| `-a path=/tmp/app config state=directory` | Các khoảng trắng chia thành nhiều đối số shell, phá vỡ lời gọi | Quote toàn bộ sau `-a`, tốt nhất JSON cho đường dẫn có khoảng trắng |
-| `-a 'path=/tmp/app state=directory'` | Hai cặp `key=value` nằm trong một chuỗi, đúng với nhiều module | Phù hợp cho giá trị đơn giản |
-| `-a '{"path": "/tmp/app", "state": "directory"}'` | Một đối tượng JSON làm tham số module | Dễ kiểm soát giá trị phức tạp |
-| `-m ansible.builtin.ping -a 'path=/tmp'` | Truyền tham số không có ý nghĩa với `ping` | Xem tham số thực tế của module; bỏ `-a` khi không cần |
+| `-a path=/etc/os-release` | The shell splits it into one argument; a single token may work, but breaks easily when adding pairs | Use `-a 'path=/etc/os-release'` |
+| `-a path=/tmp/app config state=directory` | Spaces split the string into multiple shell arguments, breaking the invocation | Quote everything after `-a`, ideally JSON for paths with spaces |
+| `-a 'path=/tmp/app state=directory'` | Two `key=value` pairs inside one string, valid for many modules | Suitable for simple values |
+| `-a '{"path": "/tmp/app", "state": "directory"}'` | One JSON object as module parameters | Easy to control complex values |
+| `-m ansible.builtin.ping -a 'path=/tmp'` | Passes an irrelevant parameter to `ping` | Check the module's actual parameters; omit `-a` when unneeded |
 
-Với lệnh ad hoc, **có hai tầng phân tích**: shell trên control node xử lý dấu nháy trước, sau đó Ansible/module xử lý chuỗi tham số nhận được. Vì vậy, lỗi quote đôi khi xuất hiện như lỗi thiếu tham số, lỗi JSON hoặc lệnh chạy sai trên host đích.
+With ad hoc commands, **two parsing layers occur**: the control node shell processes quotes first, and then Ansible/the module parses the resulting argument string. Consequently, quoting mistakes sometimes surface as missing parameter errors, JSON errors, or broken commands on the target host.
 
-Không đặt mật khẩu hoặc API token trực tiếp trên command line: đối số có thể xuất hiện trong shell history, process list hoặc log. Dùng Vault, secret manager và các playbook có biện pháp che log khi tác vụ xử lý bí mật.
+Never put passwords or API tokens directly on the command line: arguments can appear in shell history, process lists, or logs. Use Vault, a secret manager, and playbooks with log-masking controls when tasks handle secrets.
 
-## 4. Đọc kết quả: quan sát từng host, không chỉ dòng cuối
+## 4. Reading Results: Inspect Each Host, Not Just the Last Line
 
-Khi chọn một group như `web`, Ansible chạy module trên nhiều host (có thể song song), vì vậy **mỗi host có kết quả riêng**. Đừng suy ra toàn bộ group thành công chỉ vì một host đã in `SUCCESS`.
+When targeting a group such as `web`, Ansible runs the module across multiple hosts (potentially in parallel), so **each host produces its own result**. Do not assume the entire group succeeded just because one host printed `SUCCESS`.
 
-Ví dụ kết quả **minh họa** khi gọi `ansible.builtin.ping`:
+**Illustrative** example output when running `ansible.builtin.ping`:
 
 ```text
 web01 | SUCCESS => {
@@ -197,40 +197,40 @@ web02 | UNREACHABLE! => {
 }
 ```
 
-Đầu ra chính xác có thể khác tùy phiên bản Ansible và callback xuất kết quả. Điều cần đọc là **tên host** ở đầu khối kết quả, **trạng thái** của host đó và **các trường dữ liệu** mà module trả về.
+Exact output formatting may differ depending on the Ansible version and stdout callback plugin. What matters is reading the **host name** at the top of each result block, that host's **status**, and the **data fields** returned by the module.
 
-| Trạng thái thường thấy | Ý nghĩa | Hướng xử lý |
+| Common Status | Meaning | Next Step |
 | --- | --- | --- |
-| `SUCCESS` hoặc thành công với `changed: false` | Module chạy thành công; không báo thay đổi | Xem dữ liệu chi tiết, ví dụ `ping: pong`, `stat.exists` |
-| `CHANGED` hoặc `changed: true` | Module báo có thay đổi hoặc có lệnh được thực thi | Xác minh thay đổi thực tế; không suy ra chỉ từ nhãn |
-| `FAILED`, `FAILED!` hoặc `failed: true` | Tác vụ lỗi trên host, có thể do tham số, quyền, chương trình hoặc dữ liệu | Đọc `msg`, `rc`, `stderr` và thử lại trên một host |
-| `UNREACHABLE`, `UNREACHABLE!` hoặc `unreachable: true` | Ansible không thiết lập được kết nối/không tới được host ở giai đoạn phù hợp | Kiểm tra endpoint, mạng, SSH, user, key, host key |
-| `SKIPPED` hoặc `skipped: true` (khi xuất hiện) | Task không được thực thi, ví dụ module không hỗ trợ thao tác ở chế độ check | Xem lý do `skip_reason` hoặc `msg` |
+| `SUCCESS` or success with `changed: false` | Module ran successfully; no change reported | Inspect detailed data, e.g., `ping: pong`, `stat.exists` |
+| `CHANGED` or `changed: true` | Module reported a change or executed a command | Verify actual change; do not infer solely from the label |
+| `FAILED`, `FAILED!`, or `failed: true` | Task failed on the host due to parameters, permissions, program, or data | Read `msg`, `rc`, `stderr`, and retry on a single host |
+| `UNREACHABLE`, `UNREACHABLE!`, or `unreachable: true` | Ansible could not connect to/reach the host at the connection stage | Check endpoint, network, SSH, user, key, and host key |
+| `SKIPPED` or `skipped: true` (when shown) | Task was not executed, e.g., module does not support check mode | Check `skip_reason` or `msg` |
 
-Một host **`FAILED`** thường khác **`UNREACHABLE`**: trường hợp đầu Ansible đã đi đến giai đoạn thực thi tác vụ nhưng thất bại; trường hợp sau cần ưu tiên xác minh kết nối. Tuy nhiên lỗi quyền hoặc Python cũng có thể gây ra các trạng thái liên quan tùy bước thất bại, nên luôn đọc thông báo chi tiết.
+A **`FAILED`** host usually differs from **`UNREACHABLE`**: in the former, Ansible reached the task execution stage and failed; in the latter, connectivity must be verified first. However, permission or Python issues can also trigger related statuses depending on where execution fails, so always read the full message.
 
-### 4.1. Những trường cần biết khi đọc kết quả
+### 4.1. Key Fields to Know When Reading Output
 
-Không phải module nào cũng trả về cùng bộ trường. Các trường phổ biến:
+Not every module returns the same set of fields. Common fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `changed` | Boolean do module công bố, cho biết module tin rằng trạng thái đã thay đổi |
-| `failed` | Boolean cho biết tác vụ thất bại, nếu được đưa vào kết quả |
-| `unreachable` | Không thiết lập được kết nối, nếu được đưa vào kết quả |
-| `msg` | Thông báo từ module hoặc hệ thống kết nối, thường là điểm bắt đầu khi chẩn đoán |
-| `rc` | Mã thoát của lệnh; phổ biến ở `command` và `shell` |
-| `stdout` | Nội dung chương trình in ra đầu ra chuẩn |
-| `stderr` | Nội dung chương trình in ra luồng lỗi chuẩn |
-| `stdout_lines` | Nội dung `stdout` tách thành danh sách dòng, nếu module trả về |
-| `stat` | Đối tượng thông tin file từ `ansible.builtin.stat` |
-| `ping` | Giá trị `pong` khi module `ansible.builtin.ping` thành công |
+| `changed` | Boolean reported by the module indicating whether it believes state changed |
+| `failed` | Boolean indicating the task failed, if included in the result |
+| `unreachable` | Connection could not be established, if included in the result |
+| `msg` | Message from the module or connection plugin, usually the starting point for diagnosis |
+| `rc` | Command exit code; common in `command` and `shell` |
+| `stdout` | Content printed by the program to standard output |
+| `stderr` | Content printed by the program to standard error |
+| `stdout_lines` | `stdout` split into a list of lines, if returned by the module |
+| `stat` | File information object from `ansible.builtin.stat` |
+| `ping` | Value `pong` when `ansible.builtin.ping` succeeds |
 
-Với module `command` hoặc `shell`, `rc=0` thường cho biết chương trình kết thúc thành công theo quy ước mã thoát Unix; `rc` khác 0 thường khiến module báo lỗi. Một chương trình có thể vẫn ghi lên `stderr` và trả `rc=0`, nên cần đọc **cả mã thoát lẫn nội dung** theo ngữ cảnh.
+For `command` or `shell`, `rc=0` generally indicates the program exited successfully by Unix exit-code convention; a non-zero `rc` usually causes the module to fail. A program can still write to `stderr` while returning `rc=0`, so read **both the exit code and the text** in context.
 
-### 4.2. `changed: true` không luôn có nghĩa cấu hình đổi
+### 4.2. `changed: true` Does Not Always Mean Configuration Changed
 
-Lệnh đọc thông tin sau thực tế không sửa cấu hình:
+The following read-only command does not actually alter configuration:
 
 ```bash
 ansible -i inventory.ini web \
@@ -238,15 +238,15 @@ ansible -i inventory.ini web \
   -a 'uname -s'
 ```
 
-Tuy vậy, `ansible.builtin.command` thường báo `changed: true` mỗi khi lệnh được thực thi thành công, vì module không tự biết một lệnh tùy ý có thay đổi trạng thái hay không.
+Nevertheless, `ansible.builtin.command` normally reports `changed: true` every time the command executes successfully, because the module cannot know on its own whether an arbitrary command modified state.
 
-Trái lại, các module quản lý trạng thái như `ansible.builtin.file`, `ansible.builtin.package` hoặc `ansible.builtin.service` có cơ chế so sánh trạng thái mong muốn với trạng thái thực tế. Nếu tài nguyên đã đúng, chạy lại thường trả `changed: false`.
+In contrast, state-management modules like `ansible.builtin.file`, `ansible.builtin.package`, or `ansible.builtin.service` compare desired state against actual state. If the resource already matches, re-running normally returns `changed: false`.
 
-**Bài học thực tế:** Với kiểm tra chỉ đọc, ưu tiên module chuyên biệt như `stat` khi phù hợp; nếu dùng `command`, hãy diễn giải `changed` theo đặc tính module, không coi đó là bằng chứng file hoặc dịch vụ thực sự đổi.
+**Practical takeaway:** For read-only checks, prefer dedicated modules like `stat` when appropriate; if using `command`, interpret `changed` according to module semantics rather than treating it as proof that files or services actually changed.
 
-### 4.3. Đọc từng host khi kết quả có nhiều dòng
+### 4.3. Reading Per-Host Output Across Multiple Lines
 
-Ví dụ minh họa cho hai host từ module `command`:
+Illustrative output for two hosts from the `command` module:
 
 ```text
 web01 | CHANGED | rc=0 >>
@@ -256,30 +256,30 @@ web02 | FAILED | rc=1 >>
 some command-specific error
 ```
 
-Lần lượt hãy xác định:
+Determine each fact step by step:
 
-1. Khối `web01` ghi nhận `rc=0`, chương trình in `Linux`; đó là kết quả của **web01**.
-2. Khối `web02` ghi nhận `rc=1`; nhiệm vụ với **web02** thất bại dù web01 thành công.
-3. Vì các host có thể chạy song song, thứ tự khối đầu ra **không nhất thiết** là thứ tự trong inventory.
-4. Không có cơ sở kết luận host `db01` đã được kiểm tra, vì host pattern hiện tại là `web`.
+1. The `web01` block reports `rc=0` and prints `Linux`; that is the result for **web01**.
+2. The `web02` block reports `rc=1`; the task failed on **web02** even though `web01` succeeded.
+3. Because hosts can run in parallel, the order of output blocks **does not necessarily** match the inventory order.
+4. There is no basis to conclude `db01` was checked, because the current host pattern is `web`.
 
-Lệnh ad hoc thường hiển thị kết quả **theo từng host** và không có phần `PLAY RECAP` đầy đủ như đầu ra của một playbook. Muốn đánh giá cả group, cần rà toàn bộ host đã chọn và kết quả của từng host.
+Ad hoc commands typically display output **per host** and do not print a full `PLAY RECAP` like a playbook run. To assess an entire group, review every targeted host and its individual result.
 
-## 5. Thực hành theo ba loại module
+## 5. Hands-On Practice Across Three Module Categories
 
-### 5.1. Kiểm tra kết nối: `ansible.builtin.ping`
+### 5.1. Connectivity Check: `ansible.builtin.ping`
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.ping
 ```
 
-Kết quả mong muốn: với từng host đã kết nối thành công, có `ping: pong` và thường `changed: false`. Nếu host `web02` không tới được thì host `web01` vẫn có thể thành công; hãy xem từng dòng riêng.
+Expected output: for each reachable host, `ping: pong` and typically `changed: false`. If `web02` is unreachable, `web01` can still succeed; inspect each host individually.
 
-Lệnh này không chứng minh tài khoản có quyền sudo hoặc ứng dụng đang hoạt động bình thường; nó chỉ là kiểm tra cơ bản về đường thực thi module.
+This command does not prove the account has sudo privileges or that applications are healthy; it is strictly a basic check of the module execution path.
 
-### 5.2. Đọc dữ liệu: `ansible.builtin.command` và `ansible.builtin.stat`
+### 5.2. Reading Data: `ansible.builtin.command` and `ansible.builtin.stat`
 
-Đọc tên hệ điều hành:
+Read the operating system name:
 
 ```bash
 ansible -i inventory.ini web \
@@ -287,7 +287,7 @@ ansible -i inventory.ini web \
   -a 'uname -s'
 ```
 
-Đọc trạng thái file:
+Read file status:
 
 ```bash
 ansible -i inventory.ini web \
@@ -295,13 +295,13 @@ ansible -i inventory.ini web \
   -a 'path=/etc/os-release'
 ```
 
-Với `stat`, quan sát các trường ví dụ `stat.exists`, `stat.isreg`, `stat.mode`, `stat.size` nếu có. Kết quả có thể khá dài vì module thu thập nhiều thuộc tính; chỉ trích các trường cần thiết khi ghi báo cáo.
+With `stat`, look at fields such as `stat.exists`, `stat.isreg`, `stat.mode`, and `stat.size` if present. Output can be verbose because the module collects many attributes; extract only the relevant fields when documenting results.
 
-**Chú ý:** `stat` xem tệp trên từng **máy đích**, không phải file trên control node. Nếu file không tồn tại, một kết quả thành công với `stat.exists: false` thường có nghĩa **module đã chạy đúng**, nhưng điều kiện nghiệp vụ "file phải tồn tại" chưa được đáp ứng. `SUCCESS` không đồng nghĩa dữ liệu kiểm tra luôn đạt yêu cầu của bạn.
+**Note:** `stat` inspects files on each **target machine**, not on the control node. If the file does not exist, a successful result with `stat.exists: false` normally means **the module ran properly**, but your operational condition ("file must exist") is not met. `SUCCESS` does not automatically mean the inspected state satisfies your requirements.
 
-### 5.3. Khai báo trạng thái: `ansible.builtin.file`
+### 5.3. Declaring State: `ansible.builtin.file`
 
-Tạo thư mục lab `/tmp/ansible-demo` trên đúng một host:
+Create the lab directory `/tmp/ansible-demo` on a single host:
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -310,7 +310,7 @@ ansible -i inventory.ini web01 \
   --check --diff
 ```
 
-Sau khi xem dự báo và xác minh đây là host bạn có quyền thao tác, thực thi thật:
+After reviewing the preview and confirming you have permission to modify this host, execute for real:
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -318,21 +318,21 @@ ansible -i inventory.ini web01 \
   -a 'path=/tmp/ansible-demo state=directory mode=0750'
 ```
 
-Nếu thư mục chưa tồn tại, module sẽ thường báo `changed: true`. Chạy lại cùng lệnh sau khi thư mục đã có đúng trạng thái thì thường báo `changed: false`.
+If the directory did not exist, the module typically reports `changed: true`. Running the exact same command again once the directory is in the desired state typically reports `changed: false`.
 
-Với `state=directory`, đối số `mode` xác định quyền mong muốn; đây là thay đổi hệ thống thật khi không có `--check`. Chỉ thực hành trên host lab và đường dẫn được phép sử dụng.
+With `state=directory`, `mode` specifies the desired permissions; omitting `--check` makes a real system change. Only practice on lab hosts and permitted paths.
 
-## 6. Giới hạn host, lựa chọn quyền và mức độ song song
+## 6. Limiting Hosts, Selecting Privileges, and Controlling Parallelism
 
-### 6.1. Chọn group và thu hẹp bằng `--limit`
+### 6.1. Selecting a Group and Narrowing with `--limit`
 
-Lệnh sau chỉ chọn hai host trong group `web`:
+The following command selects both hosts in the `web` group:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.ping
 ```
 
-Có thể thu hẹp về một host inventory:
+You can narrow it down to a single inventory host:
 
 ```bash
 ansible -i inventory.ini web \
@@ -340,13 +340,13 @@ ansible -i inventory.ini web \
   --limit web01
 ```
 
-`--limit` (viết tắt `-l`) áp dụng bộ lọc bổ sung trên tập host được chọn. Vì thế dùng `--limit web01` có ích khi kiểm tra lỗi hoặc thử một thay đổi trước khi mở rộng sang cả nhóm.
+`--limit` (short `-l`) applies an additional filter on top of the selected host set. Using `--limit web01` is helpful when debugging or testing a change before rolling it out to the whole group.
 
-Hãy nhớ `web01` là **tên host trong inventory**. Nếu inventory định nghĩa `web01 ansible_host=192.0.2.11`, pattern `web01` là tên để chọn host; IP dùng cho kết nối.
+Remember that `web01` is the **inventory hostname**. If the inventory defines `web01 ansible_host=192.0.2.11`, the pattern `web01` selects the host while the IP is used for the connection.
 
-### 6.2. SSH user, khóa và nâng quyền
+### 6.2. SSH User, Key, and Privilege Escalation
 
-Nếu cần chỉ định rõ phương thức kết nối:
+When you need to specify connection details explicitly:
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -355,7 +355,7 @@ ansible -i inventory.ini web01 \
   --private-key ~/.ssh/id_ed25519_ansible
 ```
 
-Khi một module **thực sự cần quyền quản trị**, có thể dùng `--become` (hoặc `-b`):
+When a module **genuinely requires administrative privileges**, use `--become` (or `-b`):
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -364,9 +364,9 @@ ansible -i inventory.ini web01 \
   --become
 ```
 
-Ví dụ cuối chỉ minh họa quyền truy cập tới file được bảo vệ; không cần thực thi trên hệ thống thật để hoàn thành bài lab. `--become` không tự cấp sudo: tài khoản phải được cho phép nâng quyền. Nếu chính sách yêu cầu mật khẩu sudo, công cụ hỗ trợ `--ask-become-pass` (`-K`). Không đặt mật khẩu trực tiếp vào `-a` hay `-e`.
+The final example only illustrates access permissions for a protected file; you do not need to run it on a real system to complete the lab. `--become` does not grant sudo by itself: the account must already be authorized to escalate privileges. If policy requires a sudo password, the tool supports `--ask-become-pass` (`-K`). Never put passwords directly in `-a` or `-e`.
 
-### 6.3. Điều chỉnh số tiến trình song song
+### 6.3. Adjusting Parallel Worker Processes
 
 ```bash
 ansible -i inventory.ini web \
@@ -374,9 +374,9 @@ ansible -i inventory.ini web \
   --forks 2
 ```
 
-`--forks` (`-f`) điều chỉnh số tác vụ host có thể được Ansible xử lý song song. Tăng số forks có thể rút ngắn thời gian khi số lượng host lớn nhưng cũng tăng tải kết nối và hệ thống. Với thao tác thay đổi trạng thái, nên bắt đầu trên ít host và tăng dần theo chính sách triển khai.
+`--forks` (`-f`) controls how many host tasks Ansible can process concurrently. Increasing forks can shorten runtime across many hosts, but also increases connection and system load. For state-changing operations, start with fewer hosts and scale up according to deployment policy.
 
-### 6.4. Hiển thị một dòng và bật log chi tiết
+### 6.4. Single-Line Output and Verbose Logging
 
 ```bash
 ansible -i inventory.ini web \
@@ -385,7 +385,7 @@ ansible -i inventory.ini web \
   --one-line
 ```
 
-`--one-line` (`-o`) giúp thu gọn một số dạng kết quả. Nó phù hợp xem nhanh nhưng có thể làm khó đọc dữ liệu nhiều dòng; khi xử lý lỗi, thường nên dùng output bình thường.
+`--one-line` (`-o`) condenses certain output formats. It is handy for quick scanning but can make multi-line data harder to read; when troubleshooting errors, normal output is usually better.
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -393,37 +393,37 @@ ansible -i inventory.ini web01 \
   -vvv
 ```
 
-Các mức `-v`, `-vv`, `-vvv` giúp thấy thêm chi tiết, nhất là khi kiểm tra đường kết nối SSH, plugin và tham số thực thi. Tránh chia sẻ nguyên vẹn log debug khi chứa dữ liệu nội bộ hoặc bí mật.
+Verbosity levels `-v`, `-vv`, and `-vvv` reveal extra detail, especially when inspecting SSH connections, plugins, and execution parameters. Avoid sharing raw debug logs when they contain internal data or secrets.
 
-## 7. Kiểm tra thay đổi trước khi áp dụng
+## 7. Previewing Changes Before Applying Them
 
-Một quy trình hợp lý với module có thể thay đổi hệ thống:
+A sound workflow for modules that can modify systems:
 
 ```text
-Xác định inventory và group/host mục tiêu
+Identify inventory and target group/host
                 |
                 v
-Kiểm tra thông số module và quyền cần thiết
+Verify module parameters and required privileges
                 |
                 v
-Chạy thử trên một host với --check --diff (nếu hỗ trợ)
+Dry-run on a single host with --check --diff (if supported)
                 |
                 v
-Đọc kết quả theo host, xác nhận hành vi dự kiến
+Read per-host results, confirm expected behavior
                 |
                 v
-Thực thi thật trên host thử nghiệm
+Execute for real on the test host
                 |
                 v
-Kiểm tra lại trạng thái; chỉ sau đó mới mở rộng phạm vi
+Re-verify state; only then expand scope
 ```
 
-Hai option quan trọng:
+Two important options:
 
-- `--check` yêu cầu Ansible dự đoán thay đổi khi module hỗ trợ **check mode**, không áp dụng trạng thái thật theo cơ chế của những module hỗ trợ chế độ này.
-- `--diff` yêu cầu hiển thị khác biệt khi module hỗ trợ **diff mode**; nhiều module không trả về một bản diff chi tiết.
+- `--check` asks Ansible to predict changes when the module supports **check mode**, without applying real state for modules that implement it.
+- `--diff` asks to display differences when the module supports **diff mode**; many modules do not return a detailed diff.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible -i inventory.ini web01 \
@@ -432,29 +432,29 @@ ansible -i inventory.ini web01 \
   --check --diff
 ```
 
-**Giới hạn:** `--check` không bảo đảm mọi loại tác vụ đều được mô phỏng hoàn chỉnh. Ví dụ, `ansible.builtin.command` không thực thi câu lệnh tùy ý trong check mode nếu không có điều kiện phù hợp như `creates`/`removes`; tác vụ có thể bị bỏ qua. Vì vậy, kết quả `SKIPPED` trong check mode không chứng minh một lệnh sẽ thành công khi chạy thật.
+**Limitations:** `--check` does not guarantee every type of task can be fully simulated. For example, `ansible.builtin.command` does not execute arbitrary commands in check mode unless appropriate conditions like `creates`/`removes` are provided; the task may simply be skipped. Therefore, a `SKIPPED` result in check mode does not prove a command will succeed when run for real.
 
-Chế độ `--diff` cũng có thể làm lộ nội dung file khi thay đổi cấu hình. Không dùng diff để công bố secret; với công việc cần bảo vệ đầu ra, nên chuyển sang playbook có kiểm soát log và quản lý bí mật bằng Vault hoặc secret manager.
+`--diff` can also expose file contents when modifying configurations. Do not use diff to print secrets; for sensitive workflows, move to playbooks with log controls and manage secrets with Vault or a secret manager.
 
-## 8. Quy trình chẩn đoán khi một số host thành công, số khác thất bại
+## 8. Diagnostic Workflow When Some Hosts Succeed and Others Fail
 
-Trong nhóm nhiều máy, xử lý theo thứ tự từ **inventory** tới **kết nối**, sau đó mới đến **module**.
+Across multiple machines, troubleshoot in order from **inventory** to **connectivity**, and only then to the **module**.
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra hoặc cách xử lý |
+| Symptom | Possible Cause | Check or Resolution |
 | --- | --- | --- |
-| `Could not match supplied host pattern` hoặc không thấy host | Pattern không khớp tên/group inventory | `ansible-inventory --graph`, kiểm tra `-i`, tên host/group |
-| `UNREACHABLE!`, `Connection timed out` | IP/DNS, route, firewall, VPN hoặc port không phù hợp | Xem `ansible_host`, `ansible_port`; thử SSH từ control node |
-| `Permission denied (publickey)` | Sai SSH user, private key, public key hoặc quyền file `.ssh` | Kiểm tra user/key của đúng host và `ssh -v` |
-| `Host key verification failed` | Host key máy đích chưa được xác minh hoặc thay đổi | Đối chiếu fingerprint với nguồn tin cậy; xử lý theo chính sách SSH |
-| Lỗi thiếu Python khi gọi `ping`/`stat` | Python trên Linux đích không có hoặc interpreter không phù hợp | SSH vào máy đích, kiểm tra Python; cấu hình interpreter khi cần |
-| `FAILED!` kèm lỗi tham số | Module thiếu `path`, sai tên tham số hoặc sai định dạng `-a` | So sánh với tài liệu module; kiểm tra quote/JSON |
-| `FAILED!` với `rc != 0` | Chương trình được chạy trả mã lỗi | Xem `stdout`, `stderr`, quyền và điều kiện của host đó |
-| `Missing sudo password` | Cần nâng quyền nhưng chưa có mật khẩu/chính sách phù hợp | Kiểm tra sudo, `--become`, `-K` theo quyền được cấp |
-| `SUCCESS` nhưng `stat.exists: false` | File được kiểm tra không tồn tại | Phân biệt module chạy thành công với điều kiện nghiệp vụ chưa đạt |
-| `CHANGED` sau lệnh `uname` | Module `command` đánh dấu đã thực thi lệnh | Đọc semantics của module; không tự suy ra hệ thống đã bị sửa |
-| Đầu ra mỗi host không đồng nhất | Host khác nhau về hệ điều hành, quyền, package hoặc biến inventory | Dùng `--limit` để kiểm tra từng host, so sánh biến và điều kiện |
+| `Could not match supplied host pattern` or no hosts found | Pattern does not match inventory host/group names | `ansible-inventory --graph`, check `-i` and host/group names |
+| `UNREACHABLE!`, `Connection timed out` | Incorrect IP/DNS, route, firewall, VPN, or port | Inspect `ansible_host`, `ansible_port`; test SSH from control node |
+| `Permission denied (publickey)` | Wrong SSH user, private key, public key, or `.ssh` file permissions | Check user/key for the specific host and run `ssh -v` |
+| `Host key verification failed` | Target host key is unverified or changed | Verify fingerprint against a trusted source; handle per SSH policy |
+| Missing Python error on `ping`/`stat` | Python missing on target Linux or incompatible interpreter | SSH into target, inspect Python; configure interpreter if needed |
+| `FAILED!` with parameter error | Module missing `path`, wrong parameter name, or bad `-a` format | Compare against module docs; verify quotes/JSON |
+| `FAILED!` with `rc != 0` | Executed program returned a non-zero exit code | Check `stdout`, `stderr`, permissions, and host conditions |
+| `Missing sudo password` | Escalation required without password/passwordless policy | Check sudo config, `--become`, `-K` per granted access |
+| `SUCCESS` but `stat.exists: false` | Inspected file does not exist | Distinguish module execution success from unmet business condition |
+| `CHANGED` after `uname` | `command` module marks command execution as changed | Understand module semantics; do not assume system was modified |
+| Inconsistent output across hosts | Hosts differ in OS, permissions, packages, or inventory vars | Use `--limit` to inspect each host, compare vars and conditions |
 
-Một cách kiểm tra lỗi cụ thể của host `web02`:
+A concrete troubleshooting sequence for host `web02`:
 
 ```bash
 ansible-inventory -i inventory.ini --host web02
@@ -463,49 +463,49 @@ ansible -i inventory.ini web02 -m ansible.builtin.stat \
   -a 'path=/etc/os-release'
 ```
 
-Nếu ping báo `UNREACHABLE`, hãy sửa kết nối trước khi cố điều chỉnh tham số module `stat`. Nếu ping thành công nhưng `stat` lỗi, hãy tập trung vào đối số, quyền file hoặc phiên bản module.
+If `ping` reports `UNREACHABLE`, fix connectivity before trying to tweak `stat` module parameters. If `ping` succeeds but `stat` fails, focus on arguments, file permissions, or module version.
 
-Khi ghi báo cáo kết quả, nên nêu **lệnh đã chạy, inventory/môi trường, tập host được chọn, từng host thành công/thất bại, thay đổi dự kiến và bước kiểm tra lại**. Điều này hữu ích hơn chỉ sao chép một dòng `SUCCESS` vào báo cáo.
+When documenting results, record **the command run, inventory/environment, selected hosts, per-host success/failure, expected changes, and verification steps**. This is far more useful than pasting a single `SUCCESS` line into a report.
 
-## 9. Bài thực hành tổng hợp: hai host web
+## 9. Capstone Practice: Two Web Hosts
 
-Mục tiêu của bài lab là chứng minh bạn có thể truyền tham số và đọc được tình trạng riêng của từng host mà không gây thay đổi ngoài ý muốn.
+The goal of this lab is to demonstrate that you can pass module arguments and inspect individual host status without causing unintended changes.
 
-### Bước 1 — Xác nhận phạm vi inventory
+### Step 1 — Confirm Inventory Scope
 
 ```bash
 ansible-inventory -i inventory.ini --graph
 ```
 
-Kiểm tra nhóm `web` có đúng `web01` và `web02`. Nếu không đúng, sửa file inventory lab trước khi tiếp tục.
+Verify that the `web` group contains `web01` and `web02`. If not, fix your lab inventory file before proceeding.
 
-### Bước 2 — Kiểm tra kết nối hai host
+### Step 2 — Verify Connectivity to Both Hosts
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.ping
 ```
 
-Đọc từng khối kết quả. Ghi lại cho mỗi host: tên inventory, `SUCCESS` hay `UNREACHABLE`, `ping: pong` (nếu có) và thông báo lỗi (nếu có). Không tiếp tục thay đổi trạng thái trên host chưa kết nối được.
+Read every output block. Record for each host: inventory name, `SUCCESS` vs. `UNREACHABLE`, `ping: pong` (if present), and any error message. Do not attempt state changes on unreachable hosts.
 
-### Bước 3 — Truyền tham số dạng `key=value`
+### Step 3 — Pass `key=value` Arguments
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.stat \
   -a 'path=/etc/os-release'
 ```
 
-Với từng host, tìm `stat.exists` và `stat.mode` nếu được trả về. Trả lời: “Module thực thi thành công trên host nào? File có thực sự tồn tại trên host đó không?” Đây là hai câu hỏi khác nhau.
+For each host, inspect `stat.exists` and `stat.mode` if returned. Answer: "On which hosts did the module execute successfully? Does the file actually exist on those hosts?" Those are two distinct questions.
 
-### Bước 4 — Truyền tham số dạng JSON
+### Step 4 — Pass JSON Arguments
 
 ```bash
 ansible -i inventory.ini web01 -m ansible.builtin.stat \
   -a '{"path": "/etc/os-release", "get_checksum": false}'
 ```
 
-So sánh với bước 3: đường dẫn vẫn là `/etc/os-release`, nhưng bạn truyền thêm boolean bằng JSON. Vì đã giới hạn `web01`, không nên có kết quả của `web02`.
+Compare with Step 3: the path is still `/etc/os-release`, but you passed an explicit boolean via JSON. Because `web01` was targeted, no output for `web02` should appear.
 
-### Bước 5 — Dự báo và áp dụng trạng thái trên một host lab
+### Step 5 — Preview and Apply State on One Lab Host
 
 ```bash
 ansible -i inventory.ini web01 -m ansible.builtin.file \
@@ -513,29 +513,29 @@ ansible -i inventory.ini web01 -m ansible.builtin.file \
   --check --diff
 ```
 
-Đọc trạng thái và xác minh thay đổi phù hợp. Sau đó, nếu VM lab được phép sửa đổi, áp dụng:
+Inspect the status and verify the expected change. Then, if the lab VM is cleared for modification, apply it:
 
 ```bash
 ansible -i inventory.ini web01 -m ansible.builtin.file \
   -a 'path=/tmp/ansible-demo state=directory mode=0750'
 ```
 
-Chạy lại cùng lệnh và so sánh `changed`. Nếu trạng thái đã đạt, module có tính idempotent thường trả `changed: false`.
+Re-run the same command and compare `changed`. Once the desired state is reached, an idempotent module typically returns `changed: false`.
 
-### Bước 6 — Kiểm chứng độc lập
+### Step 6 — Independent Verification
 
 ```bash
 ansible -i inventory.ini web01 -m ansible.builtin.stat \
   -a 'path=/tmp/ansible-demo'
 ```
 
-Kết quả `stat.exists: true` và `stat.isdir: true` (nếu các trường xuất hiện) là bằng chứng thư mục hiện tồn tại. Không cần truy cập `web02` trong bước tạo thư mục.
+Results showing `stat.exists: true` and `stat.isdir: true` (if those fields are present) confirm the directory exists. There is no need to touch `web02` during the directory creation step.
 
-**Đầu ra mong đợi:** nhật ký tự ghi có từng dòng cho `web01` và `web02`, phân biệt kiểm tra kết nối, kiểm tra file và thay đổi trạng thái. Bài lab chỉ dùng đường dẫn `/tmp/ansible-demo` trên host thử nghiệm; không thao tác các đường dẫn hệ thống trọng yếu.
+**Expected deliverable:** a self-recorded log with line-by-line notes for `web01` and `web02`, distinguishing connectivity checks, file checks, and state changes. The lab only uses `/tmp/ansible-demo` on a test host; do not modify critical system paths.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-Cho inventory:
+Given the inventory:
 
 ```ini
 [app]
@@ -543,38 +543,37 @@ app-a ansible_host=192.0.2.31 ansible_user=deploy
 app-b ansible_host=192.0.2.32 ansible_user=deploy
 ```
 
-Xét các tình huống sau:
+Consider the following scenarios:
 
-1. Lệnh `ansible -i inventory.ini app -m ansible.builtin.ping` cho `app-a` là `SUCCESS`, `app-b` là `UNREACHABLE`. Bạn có thể nói cả nhóm đã kết nối thành công không?
-2. Lệnh `ansible -i inventory.ini app-a -m ansible.builtin.command -a 'uname -s'` báo `CHANGED`, `rc=0`. Có chắc hệ thống đã bị thay đổi cấu hình không?
-3. Cần kiểm tra file `/etc/os-release` có tồn tại ở `app-a`. Nên dùng module và tham số nào?
-4. Muốn thử tạo thư mục `/tmp/ansible-demo` trên chỉ `app-a` mà chưa áp dụng thay đổi, dùng option nào?
-5. Trong `-a '{"path": "/tmp/app data", "state": "directory"}'`, tại sao JSON thuận tiện hơn việc viết tham số không có quote?
-6. Khi `stat` trả `SUCCESS` nhưng `stat.exists: false`, phải hiểu thế nào?
-7. Khi `ansible.builtin.command` chạy với `--check` và bị `SKIPPED`, có thể kết luận lệnh sẽ thành công nếu chạy thật không?
+1. `ansible -i inventory.ini app -m ansible.builtin.ping` returns `SUCCESS` for `app-a` and `UNREACHABLE` for `app-b`. Can you say the entire group is reachable?
+2. `ansible -i inventory.ini app-a -m ansible.builtin.command -a 'uname -s'` reports `CHANGED`, `rc=0`. Are you sure the system configuration was modified?
+3. You need to verify whether `/etc/os-release` exists on `app-a`. Which module and arguments should you use?
+4. You want to preview creating `/tmp/ansible-demo` only on `app-a` without applying changes. Which option should you use?
+5. In `-a '{"path": "/tmp/app data", "state": "directory"}'`, why is JSON more convenient than unquoted parameters?
+6. When `stat` returns `SUCCESS` but `stat.exists: false`, how should you interpret this?
+7. When `ansible.builtin.command` runs with `--check` and reports `SKIPPED`, can you conclude the command will succeed when executed for real?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. **Không.** Phải đọc độc lập từng host; `app-b` vẫn chưa kết nối được.
-2. **Không.** `command` thường báo `changed: true` khi thực thi, kể cả lệnh chỉ đọc `uname`.
-3. Dùng `ansible.builtin.stat` với `-a 'path=/etc/os-release'`, rồi xem `stat.exists`.
-4. Dùng `--check`; thêm `--diff` khi module hỗ trợ, đồng thời host pattern/`--limit` phải chỉ chọn `app-a`.
-5. JSON giữ nguyên đường dẫn có khoảng trắng, tên tham số và kiểu dữ liệu; shell cũng cần truyền toàn bộ JSON thành một chuỗi cho `-a`.
-6. Module đã chạy và kiểm tra thành công, nhưng file **không tồn tại** trên host đó.
-7. **Không.** `command` có thể không chạy lệnh ở check mode; phải biết giới hạn mô phỏng của module và kiểm chứng theo quy trình.
+1. **No.** Results must be read independently per host; `app-b` is still unreachable.
+2. **No.** `command` normally reports `changed: true` upon execution, even for read-only commands like `uname`.
+3. Use `ansible.builtin.stat` with `-a 'path=/etc/os-release'`, then check `stat.exists`.
+4. Use `--check`; add `--diff` when supported by the module, while ensuring the host pattern/`--limit` selects only `app-a`.
+5. JSON preserves paths with spaces, parameter names, and data types; the shell also needs the entire JSON passed as one string to `-a`.
+6. The module ran and checked successfully, but the file **does not exist** on that host.
+7. **No.** `command` may skip execution in check mode; you must understand module simulation limits and verify through proper testing.
 
-## 11. Checklist trước khi dùng ad hoc trong vận hành
+## 11. Pre-Flight Checklist for Operational Ad Hoc Use
 
-- [ ] Đã xác nhận inventory và host pattern với `ansible-inventory --graph`; biết lệnh sẽ nhắm vào những host nào.
-- [ ] Chọn đúng module, đọc rõ các tham số bắt buộc và hỗ trợ `-a` (free-form, `key=value` hoặc JSON).
-- [ ] Kiểm tra dấu nháy theo shell đang dùng, đặc biệt với đường dẫn có khoảng trắng và chuỗi JSON.
-- [ ] Biết phân biệt `-a` là tham số module và `-e` là biến Ansible.
-- [ ] Đọc trạng thái **theo từng host**, đối chiếu `changed`, `rc`, `stdout`, `stderr`, `msg` hoặc thuộc tính module thực tế.
-- [ ] Không xem `SUCCESS` là bảo đảm điều kiện nghiệp vụ đúng; không xem `CHANGED` của `command` là bằng chứng hệ thống đã đổi.
-- [ ] Khi lỗi, phân biệt host không kết nối được với module thực thi thất bại; dùng `--limit` để cô lập host.
-- [ ] Với tác vụ ghi, bắt đầu ở VM lab, dùng `--check --diff` khi module hỗ trợ và xác minh lại sau khi áp dụng.
-- [ ] Không để secret trong đối số command line hoặc log; chuyển quy trình cần bí mật sang Vault/secret manager và playbook thích hợp.
-- [ ] Nếu cần lặp lại nhiều bước hoặc vận hành trên nhiều host lâu dài, chuyển thao tác thành playbook có kiểm soát phiên bản.
+- [ ] Verified inventory and host pattern with `ansible-inventory --graph`; confirmed which hosts the command will target.
+- [ ] Selected the right module, reviewed required parameters, and checked supported `-a` formats (free-form, `key=value`, or JSON).
+- [ ] Checked quoting rules for the active shell, especially for paths with spaces and JSON strings.
+- [ ] Distinguished `-a` (module arguments) from `-e` (Ansible variables).
+- [ ] Read statuses **per host**, checking `changed`, `rc`, `stdout`, `stderr`, `msg`, or actual module attributes.
+- [ ] Avoided treating `SUCCESS` as proof of a business requirement being met, or `CHANGED` from `command` as proof of system modification.
+- [ ] When troubleshooting, separated unreachable hosts from module execution failures; used `--limit` to isolate hosts.
+- [ ] For write operations, started on a lab VM, used `--check --diff` where supported, and verified state afterward.
+- [ ] Kept secrets out of command-line arguments and logs; moved secret-handling workflows to Vault/secret manager and appropriate playbooks.
+- [ ] Moved repeated multi-step or long-term multi-host operations into version-controlled playbooks.
 
-Truyền tham số chính xác cho module giúp **mỗi host nhận đúng thao tác**, còn đọc đúng các trường kết quả giúp bạn biết **host nào đã thành công, host nào có thay đổi, host nào lỗi và vì sao**. Đây là nền tảng để mở rộng từ lệnh ad hoc sang playbook, roles và quy trình thay đổi hạ tầng an toàn, nhất quán.
-
+Passing accurate arguments ensures **each host receives the intended operation**, and reading result fields properly tells you **which hosts succeeded, which changed, which failed, and why**. This forms the foundation for scaling from ad hoc commands to playbooks, roles, and safe, consistent infrastructure change workflows.

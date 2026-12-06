@@ -1,101 +1,101 @@
-# Định nghĩa công việc, lần chạy và tập dữ liệu đầu vào
+# Defining Jobs, Runs, and Input Datasets
 
-## 1. Vì sao phải phân biệt công việc với lần chạy?
+## 1. Why Must We Distinguish Between a Job and a Run?
 
-Trong **DATA_PROCESSING**, một pipeline thường đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc một nền tảng xử lý dữ liệu. Khi xử lý **theo lô (batch processing)**, pipeline làm việc với một **tập đầu vào có ranh giới** để tạo ra đầu ra cho một kỳ báo cáo, một lần đồng bộ hoặc một đợt xử lý đã xác định.
+In **DATA_PROCESSING**, a pipeline typically reads data, normalizes, filters, transforms, joins, groups, and aggregates using Java Collections, the Stream API, or a data processing platform. When doing **batch processing**, the pipeline works with a **bounded input dataset** to produce output for a defined reporting period, synchronization pass, or processing batch.
 
-Giả sử cửa hàng muốn tổng hợp số đơn và doanh thu theo khu vực **mỗi ngày**. Công thức và logic không thay đổi hằng ngày, nhưng dữ liệu đầu vào và thời điểm thực hiện thay đổi. Đêm 29/11 hệ thống chạy một lần; nếu sink lỗi, nó chạy lại; sau một tuần, nhóm vận hành muốn tính lại số liệu ngày 29/11 khi nhận được một bản sửa dữ liệu nguồn.
+Suppose a store wants to aggregate order count and revenue by region **every day**. The formula and logic do not change daily, but the input data and execution time change. On the night of November 29, the system runs once; if the sink fails, it runs again; a week later, the operations team wants to recompute the figures for November 29 upon receiving a correction to the source data.
 
-Nếu không phân biệt rõ ba khái niệm, rất dễ xảy ra các lỗi sau:
+Without clearly distinguishing these three concepts, the following errors easily occur:
 
-- Gọi một **job** mới chỉ vì cùng một công việc được retry, khiến hệ thống lưu nhiều bản kết quả trùng.
-- Lấy “mọi dòng hiện có lúc job đọc” làm input, nên lần chạy lại nhìn thấy những dòng vừa được bổ sung, dù tên kỳ báo cáo không đổi.
-- Dùng `runId` ngẫu nhiên làm khóa dữ liệu nghiệp vụ; retry lại ghi thêm một bộ kết quả thay vì thay thế kết quả cũ.
-- Giả định job chạy lúc 00:00 thì đầu vào chính là tất cả sự kiện xảy ra trước 00:00, dù dữ liệu có thể đến muộn.
-- Không biết đầu ra được tính từ **snapshot nào**, phiên bản quy tắc nào, hoặc danh mục tham chiếu nào nên không thể đối soát.
+- Calling it a new **job** just because the same work is retried, causing the system to store multiple duplicate result sets.
+- Treating "every row currently present when the job reads" as input, so a rerun sees newly appended rows even though the reporting period name has not changed.
+- Using a random `runId` as the business data key; a retry writes an additional result set instead of replacing the old one.
+- Assuming that a job running at 00:00 has as its input all events occurring before 00:00, even though data may arrive late.
+- Not knowing **which snapshot**, rule version, or reference catalog an output was computed from, making reconciliation impossible.
 
-Để thiết kế batch có thể kiểm chứng, phải định nghĩa tường minh:
+To design verifiable batch processing, we must explicitly define:
 
-1. **Công việc (job definition)**: *phải làm phép xử lý gì*.
-2. **Lần chạy (job run)**: *đã yêu cầu thực hiện công việc ấy cho phạm vi nào*.
-3. **Tập dữ liệu đầu vào (input dataset/snapshot)**: *chính xác dữ liệu nào thuộc phạm vi được xử lý*.
+1. **Job definition**: *what processing operation must be performed*.
+2. **Job run**: *for which scope that job was requested to execute*.
+3. **Input dataset/snapshot**: *exactly which data belongs to the scope being processed*.
 
-Đây là ba đối tượng có **vòng đời và định danh khác nhau**. Chúng liên kết với nhau, nhưng không thể thay thế cho nhau.
+These are three objects with **different lifecycles and identities**. They are linked to one another, but they are not interchangeable.
 
-## 2. Ba đối tượng cốt lõi và quan hệ của chúng
+## 2. The Core Objects and Their Relationships
 
-| Đối tượng | Trả lời câu hỏi | Ví dụ định danh | Nội dung chính |
+| Object | Question Answered | Example Identifier | Main Content |
 | --- | --- | --- | --- |
-| **Job definition** | Công việc xử lý **như thế nào**? | `daily-order-summary@v3` | Bước xử lý, rule version, schema đầu vào/đầu ra, tham số, mục tiêu, điều kiện lỗi |
-| **Logical job run** | Công việc áp dụng cho **kỳ và input nào**? | `orders-2026-11-29-cut-01` | Kỳ nghiệp vụ, snapshot/cut, phiên bản quy tắc, đầu ra dự kiến |
-| **Run attempt** | Một lần **thực thi cụ thể** của logical run diễn ra ra sao? | `attempt-1`, `attempt-2` | Thời gian bắt đầu/kết thúc, trạng thái, worker, lỗi, checkpoint |
-| **Input dataset** | **Những bản ghi nào** được đưa vào? | `orders-snapshot-2026-11-29-01` | Manifest, vị trí nguồn, file/partition, schema, checksum, ranh giới thời gian |
+| **Job definition** | **How** does the job process data? | `daily-order-summary@v3` | Processing steps, rule version, input/output schemas, parameters, target, error conditions |
+| **Logical job run** | For **which period and input** is the job applied? | `orders-2026-11-29-cut-01` | Business period, snapshot/cut, rule version, expected output |
+| **Run attempt** | How does one **specific execution** of a logical run proceed? | `attempt-1`, `attempt-2` | Start/end time, status, worker, error, checkpoint |
+| **Input dataset** | **Which records** are fed in? | `orders-snapshot-2026-11-29-01` | Manifest, source location, files/partitions, schema, checksum, time boundaries |
 
-Một **job definition** có thể được chạy nhiều lần. Một **logical run** có thể phải thử thực thi nhiều lần (*attempts*) vì lỗi kỹ thuật. Một **input dataset** có thể được sử dụng lại khi cần so sánh hai phiên bản thuật toán. Không phải mọi hệ thống orchestration đều dùng cùng tên đối tượng, nên khi thiết kế hãy chọn thuật ngữ nhất quán và ghi nghĩa của từng định danh.
+A **job definition** can be executed many times. A **logical run** may have to be attempted multiple times (*attempts*) due to technical failures. An **input dataset** can be reused when two algorithm versions need to be compared. Not every orchestration system uses the same object names, so when designing, choose consistent terminology and document the meaning of each identifier.
 
 ~~~mermaid
 flowchart TD
-    J["Job definition: logic + rule version"] --> R["Logical run: kỳ + input + tham số"]
-    D["Input snapshot / manifest đã chốt"] --> R
+    J["Job definition: logic + rule version"] --> R["Logical run: period + input + parameters"]
+    D["Frozen input snapshot / manifest"] --> R
     R --> A1["Attempt 1"]
-    R --> A2["Attempt 2 sau lỗi hoặc retry"]
-    A1 --> S1["Kết quả tạm / trạng thái FAILED"]
-    A2 --> S2["Kết quả đã kiểm chứng / COMMITTED"]
-    S2 --> O["Đầu ra công bố theo khóa kết quả ổn định"]
+    R --> A2["Attempt 2 after failure or retry"]
+    A1 --> S1["Temporary result / FAILED status"]
+    A2 --> S2["Verified result / COMMITTED"]
+    S2 --> O["Output published under stable result key"]
 ~~~
 
-**Điểm quan trọng:** attempt 2 không nhất thiết là “một báo cáo mới”. Nếu vẫn cùng logical run, cùng đầu vào và cùng phiên bản quy tắc, nó thường là **thử lại** để hoàn tất kết quả ban đầu.
+**Key point:** attempt 2 is not necessarily "a new report." If it is still the same logical run, the same input, and the same rule version, it is usually a **retry** to complete the original result.
 
-## 3. Job definition: hợp đồng xử lý, không phải một tiến trình đang chạy
+## 3. Job Definition: A Processing Contract, Not a Running Process
 
-Một **job definition** là bản mô tả có thể tái sử dụng về cách biến đổi một tập dữ liệu đầu vào thành đầu ra. Trong chương trình Java đơn giản, nó có thể được mô tả bằng code và cấu hình; trong hệ thống có scheduler, nó thường gắn với một DAG hoặc pipeline gồm nhiều bước.
+A **job definition** is a reusable description of how to transform an input dataset into an output. In a simple Java program, it can be described by code and configuration; in a system with a scheduler, it is usually tied to a DAG or multi-step pipeline.
 
-Ví dụ job **`daily-order-summary`**:
+Example job **`daily-order-summary`**:
 
-1. Đọc các đơn thuộc một kỳ ngày nghiệp vụ và một nguồn/snapshot đã chốt.
-2. Kiểm tra schema, mã đơn, khu vực, tiền tệ và trạng thái.
-3. Chọn **một trạng thái có thẩm quyền trên mỗi orderId** nếu nguồn có nhiều revision.
-4. Bỏ đơn hủy theo chỉ số đã định nghĩa; đưa bản ghi lỗi vào quarantine theo hợp đồng.
-5. Join danh mục khu vực đúng phiên bản hoặc thời điểm hiệu lực.
-6. Nhóm theo region, tính **`sumAmount` và `eligibleOrderCount`**.
-7. Kiểm tra bất biến; ghi ra đầu ra versioned và công bố sau khi hoàn tất.
+1. Read orders belonging to a business date period and a frozen source/snapshot.
+2. Validate schema, order ID, region, currency, and status.
+3. Select **one authoritative status per orderId** if the source has multiple revisions.
+4. Exclude canceled orders according to the defined metric; route invalid records to quarantine per the contract.
+5. Join the region catalog at the exact version or effective time.
+6. Group by region and compute **`sumAmount` and `eligibleOrderCount`**.
+7. Check invariants; write to versioned output and publish after completion.
 
-### 3.1. Các thành phần nên có
+### 3.1. Components That Should Be Included
 
-| Thành phần | Ví dụ | Vì sao quan trọng |
+| Component | Example | Why It Matters |
 | --- | --- | --- |
-| `jobName` | `daily-order-summary` | Định danh chức năng |
-| `jobVersion` / `ruleVersion` | `v3` | Có thể lặp đúng luật cũ |
-| `inputContract` | `order-canonical-v2` | Ràng buộc kiểu, đơn vị, khóa và null |
-| `outputContract` | `region-summary-v1` | Ràng buộc grain và schema đầu ra |
-| `businessTimeZone` | `Asia/Ho_Chi_Minh` | Xác định ranh giới ngày nghiệp vụ |
-| `eligibilityRule` | Valid, không hủy, một orderId một lần | Tử số và mẫu số thống nhất |
-| `referenceVersion` | `regions-v5` | Join dữ liệu tham chiếu có thể tái lập |
-| `errorPolicy` | Quarantine có lý do; lỗi nghiêm trọng thì dừng | Không bỏ bản ghi lỗi im lặng |
-| `resourcePolicy` | Kích thước batch, số worker, giới hạn bộ nhớ | Không làm pipeline quá tải |
-| `publicationPolicy` | Stage → validate → atomic publish/upsert | Tránh đầu ra dở dang hoặc trùng khi retry |
+| `jobName` | `daily-order-summary` | Functional identity |
+| `jobVersion` / `ruleVersion` | `v3` | Allows reproducing the exact old rules |
+| `inputContract` | `order-canonical-v2` | Constrains types, units, keys, and nulls |
+| `outputContract` | `region-summary-v1` | Constrains output grain and schema |
+| `businessTimeZone` | `Asia/Ho_Chi_Minh` | Defines business day boundaries |
+| `eligibilityRule` | Valid, not canceled, once per orderId | Consistent numerator and denominator |
+| `referenceVersion` | `regions-v5` | Reproducible reference data joins |
+| `errorPolicy` | Quarantine with reason; halt on fatal errors | Prevents silently dropping error records |
+| `resourcePolicy` | Batch size, worker count, memory limits | Prevents overloading the pipeline |
+| `publicationPolicy` | Stage → validate → atomic publish/upsert | Avoids partial or duplicate output on retry |
 
-Job definition không nên được ghi lại bằng cách sửa trực tiếp một vài tham số tùy ý cho mỗi attempt mà không lưu lịch sử. Nếu thay điều kiện lọc, cách quy đổi tiền hay cách xử lý đơn hủy, **đó là thay đổi quy tắc**; cần đánh dấu phiên bản và quyết định rõ có backfill các kỳ đã công bố hay không.
+A job definition should not be rewritten by directly tweaking arbitrary parameters per attempt without keeping history. If you change filter conditions, currency conversion rules, or how canceled orders are handled, **that is a rule change**; you must bump the version and decide explicitly whether to backfill previously published periods.
 
-### 3.2. Tham số công việc không phải lúc nào cũng là metadata
+### 3.2. Job Parameters Are Not Always Just Metadata
 
-Tham số có thể thay đổi ngữ nghĩa kết quả:
+Parameters can change result semantics:
 
-- `businessDate` chọn kỳ dữ liệu.
-- `inputSnapshotId` hoặc khoảng offset chọn **tập bản ghi**.
-- `referenceDataVersion` chọn bản danh mục tham chiếu cho join.
-- `roundingMode`, `currency`, `ruleVersion` quyết định phép tính.
-- `regionFilter` có thể thay đổi mẫu số tổng hợp.
+- `businessDate` selects the data period.
+- `inputSnapshotId` or an offset range selects the **set of records**.
+- `referenceDataVersion` selects the reference catalog version for joins.
+- `roundingMode`, `currency`, `ruleVersion` determine the calculation.
+- `regionFilter` can change the aggregation denominator.
 
-Nếu các giá trị này khác nhau, hai lần chạy có thể trả kết quả khác nhau **một cách hợp lệ**. Không được yêu cầu cùng kết quả chỉ vì job name giống nhau.
+If these values differ, two runs can **validly** return different results. Do not expect identical results merely because the job name is the same.
 
-Ngược lại, số worker hoặc kích thước batch thường là **tham số triển khai**, không được làm đổi kết quả nghiệp vụ khi phép xử lý được thiết kế tái lập. Tuy nhiên, sử dụng `double` trong tổng hợp song song có thể tạo sai số khác nhau theo thứ tự gộp; nếu cần kết quả khớp từng đơn vị tiền, nên dùng số học chính xác.
+Conversely, worker count or batch size are usually **deployment parameters** and must not alter business results when processing is designed to be reproducible. However, using `double` in parallel aggregation can produce different rounding errors depending on merge order; if exact unit-level monetary agreement is needed, use exact arithmetic.
 
-## 4. Logical run, attempt và retry
+## 4. Logical Run, Attempt, and Retry
 
-### 4.1. Định danh lần chạy phải có ngữ nghĩa
+### 4.1. Run Identifiers Must Carry Semantics
 
-Một hệ thống có thể gán:
+A system might assign:
 
 ~~~text
 jobName        = daily-order-summary
@@ -108,18 +108,18 @@ logicalRunId   = daily-order-summary/2026-11-29/cut-01/v3
 attemptId      = attempt-02
 ~~~
 
-`logicalRunId` nêu **mục tiêu xử lý**; `attemptId` là định danh **một lần thử**. Một lần thử mới của cùng logical run có thể chạy trên worker khác hoặc lúc khác, nhưng vẫn phải sử dụng đầu vào và quy tắc đã chốt của logical run.
+`logicalRunId` states the **processing target**; `attemptId` identifies **one execution attempt**. A new attempt of the same logical run may run on a different worker or at a different time, but it must still use the frozen input and rules of that logical run.
 
-Không phải mọi hệ thống đều có cấu trúc ID như trên. Điều bắt buộc là xác định:
+Not every system uses the exact ID structure above. What is mandatory is defining:
 
-- Cái gì khiến hai yêu cầu được xem là **cùng logical run**?
-- Khi nào một lần chạy khác phải tạo **logical run mới** (ví dụ đầu vào mới, version luật mới)?
-- Đầu ra được **thay thế/upsert** theo khóa logic nào?
-- Nếu hai attempt cùng chạy, ai được quyền **công bố** kết quả?
+- What makes two requests count as the **same logical run**?
+- When must a different execution create a **new logical run** (for example, new input, new rule version)?
+- Under what logical key is the output **replaced/upserted**?
+- If two attempts run concurrently, who is authorized to **publish** the result?
 
-### 4.2. Vòng đời tham khảo
+### 4.2. Reference Lifecycle
 
-Một lần chạy có thể đi qua những trạng thái:
+A run may transition through these states:
 
 ~~~mermaid
 flowchart LR
@@ -129,75 +129,75 @@ flowchart LR
     V --> C["COMMITTED"]
     R --> F["FAILED"]
     V --> F
-    F --> T["RETRYING / attempt mới"]
+    F --> T["RETRYING / new attempt"]
     T --> R
     R --> X["CANCELLED"]
 ~~~
 
-Đây là **một state machine minh họa**, không phải định dạng bắt buộc. Cần định nghĩa trạng thái nào thuộc **logical run** và trạng thái nào thuộc **attempt**. Ví dụ attempt 1 có thể FAILED, attempt 2 COMMITTED, còn logical run cuối cùng là SUCCEEDED.
+This is an **illustrative state machine**, not a mandatory format. You need to define which states belong to the **logical run** and which belong to the **attempt**. For example, attempt 1 may be FAILED and attempt 2 COMMITTED, while the logical run ultimately becomes SUCCEEDED.
 
-Đặc biệt, trạng thái `RUNNING` hoặc “đã xử lý 100% record” chưa đồng nghĩa dữ liệu đã **công bố bền vững**. Một bước validate output, commit giao dịch hoặc chuyển con trỏ kết quả vẫn có thể chưa hoàn tất.
+In particular, `RUNNING` or "100% of records processed" does not mean the data has been **durably published**. Output validation, transaction commit, or switching the result pointer may still be incomplete.
 
-### 4.3. Retry khác backfill
+### 4.3. Retry Differs from Backfill
 
-| Tình huống | Input và rule | Tên gọi phù hợp | Đầu ra |
+| Scenario | Input and Rules | Appropriate Name | Output |
 | --- | --- | --- | --- |
-| Lỗi network, chạy lại cùng nguồn | **Giống nhau** | Retry cùng logical run | Hoàn tất cùng kết quả kỳ vọng |
-| Tăng số worker rồi chạy lại cùng snapshot | Giống nhau | Rerun/retry kỹ thuật | Kết quả nghiệp vụ tương đương |
-| Nguồn nhận thêm sửa đổi cho ngày cũ | **Input cut mới** | Recompute/backfill | Phiên bản kết quả mới, đối soát phần chênh |
-| Đổi cách lọc đơn hủy | **Rule version mới** | Reprocessing/backfill | Phát hành kết quả theo rule mới |
-| Chạy cho ngày 30/11 | **Kỳ mới** | Logical run mới | Kết quả của kỳ khác |
+| Network error, rerun from same source | **Identical** | Retry of the same logical run | Completes the same expected result |
+| Increase worker count and rerun same snapshot | Identical | Technical rerun/retry | Equivalent business result |
+| Source receives amendments for an old day | **New input cut** | Recompute/backfill | New result version, reconcile delta |
+| Change canceled-order filtering rule | **New rule version** | Reprocessing/backfill | Release result under new rule |
+| Run for November 30 | **New period** | New logical run | Result for a different period |
 
-Nếu một bài kiểm tra hỏi “chạy lại cùng ngày có phải retry không?”, câu trả lời **phụ thuộc snapshot và rule version**. Chỉ cùng ngày chưa đủ xác định cùng lần chạy logic.
+If a test asks "is rerunning the same day a retry?", the answer **depends on the snapshot and rule version**. The same date alone is not enough to establish the same logical run.
 
-## 5. Tập đầu vào: tập có ranh giới, không phải “mọi thứ đang thấy”
+## 5. Input Dataset: A Bounded Set, Not "Everything Currently Visible"
 
-Trong batch, input có thể là file, bảng database, một snapshot object storage, manifest nhiều phân vùng, hoặc khoảng thay đổi của một change log. Điểm chung là cần biết **tập nào được tính**.
+In batch processing, input can be files, a database table, an object storage snapshot, a multi-partition manifest, or a range of changes from a change log. The common requirement is knowing **which set is included**.
 
-### 5.1. Bốn cách đóng ranh giới thường gặp
+### 5.1. Four Common Ways to Bound Input
 
-| Loại đầu vào | Cách chốt phạm vi | Điều kiện quan trọng |
+| Input Type | How Scope Is Frozen | Key Condition |
 | --- | --- | --- |
-| **Snapshot bất biến** | `snapshotId` hoặc phiên bản bảng | Không đổi trong lúc job đọc; có thể truy lại |
-| **Manifest file** | Danh sách file + phiên bản/size/checksum | Không tự nhận file mới ngoài manifest |
-| **Khoảng change log** | `(lastCommitted, highWater]` theo partition/nguồn | Vị trí theo thứ tự commit có thẩm quyền, retention đủ |
-| **Truy vấn theo thời gian** | `[start, end)` kết hợp snapshot/cut | Timestamp có nghĩa đúng; xử lý đến muộn và commit lệch thời gian |
+| **Immutable snapshot** | `snapshotId` or table version | Does not change while the job reads; retrievable later |
+| **File manifest** | File list + version/size/checksum | Does not pick up new files outside the manifest |
+| **Change log range** | `(lastCommitted, highWater]` per partition/source | Position follows authoritative commit order; sufficient retention |
+| **Time-based query** | `[start, end)` combined with snapshot/cut | Timestamp has clear semantics; handles late arrivals and skewed commit times |
 
-Một truy vấn như “`WHERE created_at < NOW()`” có thể cho tập khác nhau giữa hai lần thực thi, dù cùng run ID. Để chạy lại kết quả ổn định, phải **đóng băng thời điểm/cut** hoặc dùng snapshot có thể truy cập được.
+A query like "`WHERE created_at < NOW()`" can yield different sets across two executions, even with the same run ID. To make reruns produce stable results, you must **freeze the point-in-time/cut** or use an accessible snapshot.
 
-### 5.2. Ranh giới thời gian: ngày nghiệp vụ và ngày máy chạy
+### 5.2. Time Boundaries: Business Date vs. Execution Date
 
-Với ngày `2026-11-29` ở múi giờ `Asia/Ho_Chi_Minh`, khoảng ngày nghiệp vụ là:
+For business date `2026-11-29` in timezone `Asia/Ho_Chi_Minh`, the business day interval is:
 
 ~~~text
 [2026-11-29T00:00:00+07:00,
  2026-11-30T00:00:00+07:00)
 ~~~
 
-Khi chuyển các đầu mút này thành `Instant` UTC, ta nhận:
+Converting these endpoints to UTC `Instant` gives:
 
 ~~~text
 [2026-11-28T17:00:00Z,
  2026-11-29T17:00:00Z)
 ~~~
 
-Dùng **khoảng nửa mở** `[start, end)` giúp một sự kiện đúng tại `end` thuộc ngày tiếp theo, không thuộc hai ngày. Nhưng phải chốt trường thời gian đang lọc là **`eventTime`, `createdAt`, `updatedAt` hay `ingestionTime`**. Một event xảy ra trong ngày nhưng được nhận sau giờ chốt có thể không nằm trong snapshot của lần chạy đầu tiên.
+Using a **half-open interval** `[start, end)` ensures an event occurring exactly at `end` belongs to the next day, not both days. However, you must freeze which timestamp field is being filtered: **`eventTime`, `createdAt`, `updatedAt`, or `ingestionTime`**. An event occurring during the day but received after the cutoff may not appear in the snapshot of the first run.
 
-**Ngày job bắt đầu** không tự xác định đầu vào. Một job chạy lúc 02:00 ngày 30/11 có thể tính kỳ 29/11, với snapshot chốt lúc 01:30; nếu nguồn đến muộn sau 01:30, cần chính sách **late-data correction/backfill**.
+**The date the job starts** does not by itself determine the input. A job starting at 02:00 on Nov 30 may compute the Nov 29 period using a snapshot frozen at 01:30; if source data arrives late after 01:30, a **late-data correction/backfill** policy is needed.
 
-### 5.3. Snapshot hay change log?
+### 5.3. Snapshot or Change Log?
 
-- **Snapshot hiện hành:** phù hợp báo cáo “trạng thái đơn tại thời điểm chốt”. Nó có thể chứa một dòng mỗi đơn sau khi chọn revision.
-- **Append-only change log:** phù hợp đồng bộ cập nhật, dựng lịch sử và phát hiện xóa nếu log chứa tombstone/CDC.
-- **Tập sự kiện trong một cửa sổ:** phù hợp đếm sự kiện xảy ra trong kỳ; cần định nghĩa event time, nguồn và chính sách đến muộn.
+- **Current-state snapshot:** suited for reports on "order state as of the cutoff." It can contain one row per order after revision resolution.
+- **Append-only change log:** suited for update synchronization, history reconstruction, and deletion detection if the log contains tombstones/CDC.
+- **Event set within a window:** suited for counting events occurring in a period; requires defining event time, source, and late-data policy.
 
-Nếu báo cáo muốn **giá trị đơn hàng hiện hành**, cộng tất cả event cập nhật trong change log sẽ nhân giá trị của cùng đơn. Phải dựng trạng thái hiện hành (giữ revision có thẩm quyền, xử lý xóa) trước khi tổng hợp. Nếu báo cáo muốn **số lần thay đổi trạng thái**, việc khử trùng theo orderId lại làm mất các sự kiện hợp lệ.
+If the report asks for **current order value**, summing all update events in a change log will multiply the value of the same order. You must materialize current state (keeping the authoritative revision and handling deletes) before aggregating. Conversely, if the report asks for **number of status transitions**, deduplicating by orderId drops valid events.
 
-**Tập đầu vào và grain đầu ra là hai hợp đồng liên quan nhưng không đồng nhất.**
+**The input dataset and the output grain are two related contracts, not identical ones.**
 
-## 6. Manifest: ghi lại chính xác những gì job được phép đọc
+## 6. Manifest: Recording Exactly What the Job Is Allowed to Read
 
-Một manifest có thể chứa danh sách file/partition, checkpoint nguồn, schema version và checksum. Ví dụ mô hình:
+A manifest can contain file/partition lists, source checkpoints, schema version, and checksums. Example model:
 
 ~~~yaml
 input_dataset:
@@ -226,43 +226,43 @@ input_dataset:
   expected_physical_rows: 18000
 ~~~
 
-Các đường dẫn, phiên bản và checksum trên là **giả lập**, không đại diện một nguồn dữ liệu có thật. Manifest cần phù hợp cách hệ thống lưu trữ bảo đảm **immutability**. Chỉ liệt kê đường dẫn không đủ nếu nội dung tại đường dẫn có thể bị ghi đè. Với object storage có versioning, nên dùng object version; với snapshot database, cần snapshot/transaction ID; với change log, cần topic/partition và mốc offset.
+The paths, versions, and checksums above are **illustrative**, not representing a real data source. A manifest must align with how the storage system guarantees **immutability**. Listing paths alone is insufficient if the content at a path can be overwritten. On object storage with versioning, use object versions; with database snapshots, use a snapshot/transaction ID; with change logs, use topic/partition and offset bounds.
 
-### 6.1. Metadata cần ghi để đối soát
+### 6.1. Metadata to Record for Reconciliation
 
-**Tối thiểu cần biết:**
+**At minimum, you need to know:**
 
-1. `snapshotId` hoặc các source positions đã chốt.
-2. Danh tính nguồn và `generation/epoch` nếu có thể xây lại nguồn.
-3. Danh sách phần dữ liệu và khả năng kiểm tra không thay đổi.
-4. Schema version, encoding, định dạng số, đơn vị tiền, thời gian.
-5. Định nghĩa khoảng thời gian và mốc “as of”.
-6. Phiên bản dimension/tham chiếu dùng cho join.
-7. Số dòng/kích thước/chỉ số kiểm tra phù hợp nguồn.
-8. Chính sách dữ liệu lỗi, duplicate, tombstone và bản đến muộn.
+1. `snapshotId` or the frozen source positions.
+2. Source identity and `generation/epoch` if the source can be rebuilt.
+3. The list of data parts and a way to verify immutability.
+4. Schema version, encoding, numeric format, currency unit, and time format.
+5. Definition of the time interval and the "as of" point.
+6. Dimension/reference versions used for joins.
+7. Row counts/sizes/check metrics matching the source.
+8. Policies for invalid data, duplicates, tombstones, and late arrivals.
 
-Nếu nguồn không cho snapshot có thể tái lập, phải **nêu giới hạn tái lập** rõ trong hợp đồng. Không thể đảm bảo hai lần chạy sẽ thấy cùng dữ liệu chỉ bằng cách lưu thời điểm bắt đầu và ghi log.
+If a source cannot provide a reproducible snapshot, **state the reproducibility limitation** explicitly in the contract. You cannot guarantee two runs see the same data just by saving the start time and writing logs.
 
-### 6.2. Nhiều nguồn: phải chốt lát cắt nhất quán
+### 6.2. Multiple Sources: Freeze a Consistent Cut
 
-Một batch có thể join:
+A batch may join:
 
-- Đơn hàng tại một source cut.
-- Bảng khách hàng tại một snapshot khác.
-- Bảng tỷ giá theo ngày hiệu lực.
-- Danh mục khu vực theo phiên bản.
+- Orders at one source cut.
+- The customer table at another snapshot.
+- An exchange rate table by effective date.
+- A region catalog by version.
 
-Nếu retry chỉ giữ snapshot đơn hàng mà đọc khách hàng “mới nhất”, kết quả theo hạng khách hoặc khu vực có thể đổi giữa hai attempt. Input dataset của **toàn pipeline** phải định nghĩa **tập các nguồn và phiên bản** hoặc quy tắc join theo thời điểm hiệu lực, không chỉ ID của file fact chính.
+If a retry keeps only the order snapshot while reading the "latest" customer table, results by customer tier or region can change between attempts. The input dataset of the **entire pipeline** must define the **set of sources and versions** or the effective-time join rules, not just the ID of the main fact file.
 
-Không phải hệ thống nhiều nguồn nào cũng có transaction toàn cục; khi không thể chụp đồng thời, cần chiến lược **as-of join**, versioned reference, hoặc công bố rõ snapshot của từng nguồn và quy tắc nhất quán được chấp nhận.
+Not every multi-source system has global transactions; when simultaneous capture is impossible, you need an **as-of join** strategy, versioned references, or explicit publication of each source's snapshot and accepted consistency rules.
 
-## 7. Ví dụ xuyên suốt: tổng hợp đơn theo khu vực
+## 7. Running Example: Aggregating Orders by Region
 
-Giả sử công việc `daily-order-summary@v1` tổng hợp từ một snapshot đã xác thực rằng **mỗi orderId là một đơn hiện hành duy nhất**. Đơn có trạng thái hủy được giữ trong snapshot để đối soát, nhưng không đóng góp vào doanh thu hợp lệ.
+Suppose job `daily-order-summary@v1` aggregates from a snapshot verified to have **each orderId as a single current order**. Canceled orders are kept in the snapshot for reconciliation, but do not contribute to eligible revenue.
 
-**Tập đầu vào đã chốt**:
+**Frozen input dataset**:
 
-| orderId | region | amount (VND theo ví dụ có scale 2) | status |
+| orderId | region | amount (VND in example with scale 2) | status |
 | --- | --- | ---: | --- |
 | DH01 | HCM | 100.00 | CONFIRMED |
 | DH02 | HCM | 50.00 | CONFIRMED |
@@ -270,34 +270,34 @@ Giả sử công việc `daily-order-summary@v1` tổng hợp từ một snapsho
 | DH04 | HN | 80.00 | CANCELED |
 | DH05 | DN | 0.00 | CONFIRMED |
 
-Cùng một input snapshot gồm **5 đơn**, chỉ **4 đơn đủ điều kiện** để tính doanh thu. Kết quả đúng:
+Out of the same input snapshot of **5 orders**, only **4 orders are eligible** for revenue calculation. Correct result:
 
-| region | Tổng S | Số đơn hợp lệ N | Trung bình S/N |
+| region | Sum S | Eligible Orders N | Average S/N |
 | --- | ---: | ---: | ---: |
 | HCM | 150.00 | 2 | 75.00 |
 | HN | 200.00 | 1 | 200.00 |
 | DN | 0.00 | 1 | 0.00 |
-| **Toàn bộ** | **350.00** | **4** | **87.50** |
+| **Total** | **350.00** | **4** | **87.50** |
 
-Lưu ý **DN có một đơn số tiền bằng 0** nên `count = 1`, khác nhóm không có đơn nào (`count = 0`, trung bình không xác định). Nếu bản ghi DH04 bị hủy, nó không đóng góp vào **cả tổng và số lượng**, chứ không phải trừ tiền khỏi tổng nhưng vẫn giữ nó trong mẫu số.
+Note that **DN has one order with amount 0**, so `count = 1`, unlike a group with no orders (`count = 0`, average undefined). Because record DH04 is canceled, it contributes to **neither sum nor count**, rather than subtracting money from the sum while keeping it in the denominator.
 
-### 7.1. Chạy lần hai có được thay đổi đầu ra?
+### 7.1. Can a Second Run Change the Output?
 
-- **Cùng job definition + cùng snapshot + cùng rule version:** kết quả theo các trường nghiệp vụ phải giống nhau, dù `attemptId` và thời điểm chạy khác.
-- **Snapshot mới nhận bổ sung/sửa DH03:** đó là một tập đầu vào mới; tổng mới có thể khác và cần công bố như **phiên bản kết quả mới**.
-- **Đổi quy tắc loại đơn hủy:** đó là phiên bản tính toán khác; không gọi kết quả mới là kết quả retry cùng hợp đồng.
-- **Tự ý thay số lượng worker:** về nguyên tắc không được làm đổi S và N khi tính bằng số học chính xác và cùng dữ liệu; nếu dùng floating point thì cần định nghĩa mức sai số.
+- **Same job definition + same snapshot + same rule version:** results across business fields must be identical, even if `attemptId` and execution time differ.
+- **New snapshot receiving an addition/amendment to DH03:** that is a new input dataset; the new total may differ and must be published as a **new result version**.
+- **Changing the rule for excluding canceled orders:** that is a different computation version; do not call the new result a retry of the same contract.
+- **Changing worker count arbitrarily:** in principle must not change S and N when using exact arithmetic on the same data; if using floating point, error bounds must be defined.
 
-## 8. Java 17: mô hình hóa job, attempt và input snapshot
+## 8. Java 17: Modeling Jobs, Attempts, and Input Snapshots
 
-Đoạn mã dưới đây tập trung vào **phân chia trách nhiệm**. Nó nhận một `InputSnapshot` chứa dữ liệu hữu hạn, kiểm tra bất biến của snapshot, lọc và tổng hợp qua Java Stream API. Lần chạy tạo `BatchResult` theo dữ liệu nghiệp vụ **không chứa attemptId**, do đó hai attempt trên cùng input/rule tạo kết quả bằng nhau.
+The code below focuses on **separation of responsibilities**. It takes an `InputSnapshot` holding finite data, validates snapshot invariants, and filters and aggregates via the Java Stream API. A run produces a `BatchResult` containing business data **without `attemptId`**, so two attempts on the same input/rules produce equal results.
 
-Giả định:
+Assumptions:
 
-- Input đã được parse thành Java objects, đã chuẩn hóa `region` và loại trừ sự mơ hồ về đơn vị tiền.
-- Trong snapshot này, `orderId` là duy nhất toàn hệ thống; nếu thực tế có nhiều tenant thì phải dùng khóa ghép `(tenantId, orderId)`.
-- Số tiền hợp lệ không âm, scale 2, và có trạng thái `CONFIRMED` hoặc `CANCELED`.
-- Ví dụ **không thực hiện** I/O đến nguồn, storage hay sink và **không giả vờ bảo đảm exactly-once** qua mất điện.
+- Input has already been parsed into Java objects, with `region` normalized and currency ambiguity eliminated.
+- In this snapshot, `orderId` is globally unique; if multiple tenants exist in practice, a composite key `(tenantId, orderId)` must be used.
+- Valid amounts are non-negative, scale 2, with status `CONFIRMED` or `CANCELED`.
+- The example **performs no I/O** to sources, storage, or sinks, and **does not claim to guarantee exactly-once** across power loss.
 
 ~~~java
 import java.math.BigDecimal;
@@ -340,7 +340,7 @@ public final class BatchJobExample {
         }
     }
 
-    // Một logical run có thể có nhiều attemptNumber.
+    // One logical run can have multiple attemptNumbers.
     public record RunAttempt(
             String logicalRunId,
             int attemptNumber,
@@ -409,7 +409,7 @@ public final class BatchJobExample {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(attempt, "attempt");
 
-        // Một attempt không được đổi snapshot của logical run.
+        // An attempt must not change the snapshot of the logical run.
         if (!input.snapshotId().equals(attempt.expectedSnapshotId())) {
             throw new IllegalArgumentException("Wrong input snapshot");
         }
@@ -426,7 +426,7 @@ public final class BatchJobExample {
             clean.add(row);
         }
 
-        // Một bản ghi chỉ đóng góp vào S và N nếu CONFIRMED.
+        // A record only contributes to S and N if CONFIRMED.
         List<Order> eligible = clean.stream()
                 .filter(o -> o.status() == Status.CONFIRMED)
                 .toList();
@@ -486,7 +486,7 @@ public final class BatchJobExample {
         System.out.println(first.equals(retry)); // true
         System.out.println(first.inputCount());   // 5
         System.out.println(first.eligibleCount()); // 4
-        System.out.println(first.byRegion());      // DN/HCM/HN theo khóa
+        System.out.println(first.byRegion());      // DN/HCM/HN sorted by key
 
         Totals all = first.byRegion().values().stream()
                 .reduce(new Totals(BigDecimal.ZERO.setScale(2), 0L),
@@ -500,92 +500,92 @@ public final class BatchJobExample {
 }
 ~~~
 
-### 8.1. Đọc kết quả và giới hạn
+### 8.1. Reading the Result and Limitations
 
-Đoạn mã cho thấy **định nghĩa job** tồn tại độc lập với **số attempt**. Hai attempt có cùng `logicalRunId`, `snapshotId` và rule version sẽ tạo `BatchResult` bằng nhau trong điều kiện dữ liệu/luật cố định. `attemptNumber` vẫn hữu ích để log và theo dõi retry, nhưng không được trộn vào giá trị doanh thu.
+The code shows that the **job definition** exists independently of the **attempt number**. Two attempts with the same `logicalRunId`, `snapshotId`, and rule version produce equal `BatchResult` values under fixed data/rules. `attemptNumber` remains useful for logging and tracking retries, but must not be mixed into revenue figures.
 
-`InputSnapshot` sử dụng `List.copyOf` để tránh caller sửa danh sách qua tham chiếu ban đầu. Đây **không phải** một snapshot nguồn bền vững; nó chỉ là mô phỏng tập đã chốt trong RAM. Trong hệ thống thực, cần manifest, version/checksum và nguồn bất biến.
+`InputSnapshot` uses `List.copyOf` to prevent the caller from mutating the list through the original reference. This is **not** a durable source snapshot; it only simulates a frozen set in RAM. In a real system, you need a manifest, version/checksum, and an immutable source.
 
-Bộ đếm có thể đi qua nhiều worker/partition: `Totals.plus` cộng hai trạng thái tổng và số lượng bằng `BigDecimal` và `Math.addExact`. Việc gộp các nhóm không giao nhau phải cho cùng **giá trị số học** khi không làm tròn giữa chừng. Nếu báo cáo yêu cầu JSON/byte tương đương, cần chuẩn hóa scale/schema đầu ra và thứ tự ghi.
+Counters can cross multiple workers/partitions: `Totals.plus` combines two sum-and-count states using `BigDecimal` and `Math.addExact`. Merging disjoint groups must yield the same **numerical value** when no intermediate rounding occurs. If a report requires JSON/byte equivalence, standardize output scale/schema and write order.
 
-Ví dụ chủ động **từ chối dữ liệu sai hoặc duplicate** để tránh làm sai phép tổng hợp. Hệ thống ingestion thực có thể chuyển bản lỗi vào quarantine, nhưng chỉ được coi là đã giải quyết khi trạng thái lỗi được lưu có dấu vết. Việc giữ bản revision nào phải được xác định ở bước xử lý nguồn, không được để `List` đầu vào tình cờ quyết định.
+The example deliberately **rejects invalid or duplicate data** to prevent corrupting the aggregation. A real ingestion system might move invalid records to quarantine, but should only consider them resolved when the error status is recorded with lineage. Which revision to keep must be determined at the source processing step, not left to the accidental order of an input `List`.
 
-Code chưa tự kiểm tra rằng năm record trong `snapshot` thực sự thuộc `businessDate`; đó là trách nhiệm của khâu tạo snapshot/manifest và xác nhận `eventTime`, `sourceCut` đã được thực hiện đúng. Không thể thay thế kiểm tra provenance này bằng cách truyền một ngày vào `JobDefinition`.
+The code does not itself verify that the five records in `snapshot` truly belong to `businessDate`; that is the responsibility of creating the snapshot/manifest and confirming that `eventTime` and `sourceCut` were properly applied. You cannot replace this provenance check merely by passing a date into `JobDefinition`.
 
-## 9. Thiết kế đọc, xử lý và công bố kết quả cho một run
+## 9. Designing Reading, Processing, and Publishing for a Run
 
-Một batch run đáng tin cậy thường có các pha:
+A reliable batch run typically has these phases:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn job definition và tham số kỳ"] --> B["Đóng băng input snapshot/manifest"]
-    B --> C["Tạo logical run + attempt"]
-    C --> D["Đọc từng part/batch và validate"]
+    A["Select job definition and period parameters"] --> B["Freeze input snapshot/manifest"]
+    B --> C["Create logical run + attempt"]
+    C --> D["Read each part/batch and validate"]
     D --> E["Normalize / dedup / join / aggregate"]
-    E --> F["Ghi staging theo attempt"]
-    F --> G["Đối soát kết quả + kiểm tra chất lượng"]
+    E --> F["Write staging per attempt"]
+    F --> G["Reconcile result + quality checks"]
     G --> H{"PASS?"}
-    H -- "Không" --> I["FAILED / quarantine / sửa nguồn có kiểm soát"]
-    H -- "Có" --> J["Commit / publish đầu ra có khóa ổn định"]
-    I --> K["Retry cùng input hoặc tạo phiên bản input mới"]
+    H -- "No" --> I["FAILED / quarantine / controlled source fix"]
+    H -- "Yes" --> J["Commit / publish output with stable key"]
+    I --> K["Retry same input or create new input version"]
     K --> C
 ~~~
 
-Cần phân biệt **dữ liệu trung gian đã được ghi** và **kết quả đã công bố**. Một consumer đọc báo cáo không nên nhìn thấy nửa số partition đã xong và nửa số partition còn chạy.
+You must distinguish between **intermediate data already written** and **published results**. A consumer reading a report should not see half of the partitions finished and half still running.
 
-### 9.1. Staging và atomic publication
+### 9.1. Staging and Atomic Publication
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Mỗi attempt ghi output vào vùng **staging** riêng, chưa được người dùng coi là kết quả chính thức.
-2. Validate số dòng, tổng tiền, phân nhóm, schema và metadata.
-3. Sau khi PASS, công bố bằng cơ chế nguyên tử phù hợp: transaction, atomic pointer/manifest, snapshot commit hoặc upsert theo khóa kết quả.
-4. Đánh dấu logical run đã thành công và liên kết output với `snapshotId`, `ruleVersion`.
-5. Dọn staging thất bại theo retention đã chốt.
+1. Each attempt writes output into its own **staging** area, not yet considered official results by users.
+2. Validate row counts, monetary totals, groupings, schema, and metadata.
+3. After PASS, publish using an appropriate atomic mechanism: transaction, atomic pointer/manifest, snapshot commit, or upsert by result key.
+4. Mark the logical run as succeeded and link the output to `snapshotId` and `ruleVersion`.
+5. Clean up failed staging according to an established retention policy.
 
-**Không mặc định** lệnh rename file giữa mọi hệ thống lưu trữ là atomic, hoặc ghi một object xong đồng nghĩa cả bộ output nhiều file đã commit. Cần hiểu ngữ nghĩa kho lưu trữ thực tế và cơ chế đọc “chỉ bản đã commit”.
+**Do not assume** file rename is atomic across every storage system, or that finishing writing one object means an entire multi-file output set is committed. You must understand the actual storage semantics and the "read committed only" mechanism.
 
-### 9.2. Khóa idempotency cho đầu ra
+### 9.2. Idempotency Keys for Output
 
-Ví dụ bảng kết quả báo cáo có thể dùng khóa logic:
+For example, a report result table can use the logical key:
 
 ~~~text
 (jobName, businessDate, ruleVersion, snapshotId, region)
 ~~~
 
-Một attempt mới của **cùng logical run** ghi vào cùng khóa đầu ra, thay thế hoặc xác nhận giá trị tương đương, thay vì chèn thêm một dòng chỉ vì có `attemptId` mới. Với backfill tạo snapshot mới, đầu ra có thể có version mới; cần chính sách chọn **bản chính thức đang được hiển thị** để tránh người dùng cộng cả kết quả cũ lẫn mới.
+A new attempt of the **same logical run** writes to the same output key, replacing or confirming the equivalent value, rather than inserting an extra row simply because there is a new `attemptId`. For backfills creating a new snapshot, the output can have a new version; a policy is needed to select the **official displayed version** so users do not sum old and new results together.
 
-`attemptId` vẫn cần lưu trong audit để biết worker nào ghi và thời điểm nào. Nó **không nên** mặc nhiên là khóa phân biệt thực thể kết quả nghiệp vụ.
+`attemptId` still needs to be stored in audit logs to know which worker wrote and when. It **should not** by default be the distinguishing key of a business result entity.
 
-### 9.3. Hai attempt chạy chồng nhau
+### 9.3. Two Overlapping Attempts
 
-Giả sử attempt 1 chậm, bộ điều phối khởi động attempt 2. Attempt 2 hoàn thành trước và công bố kết quả; sau đó attempt 1 mới tiếp tục.
+Suppose attempt 1 is slow and the coordinator starts attempt 2. Attempt 2 finishes first and publishes the result; later, attempt 1 resumes.
 
-Nếu không có **quyền ghi (lease/fencing token)** hoặc kiểm tra phiên bản commit, attempt 1 có thể ghi đè công bố mới. Cần xác định chỉ một attempt hợp lệ được phép commit ở một thời điểm, hoặc cơ chế so sánh phiên bản/phép ghi có điều kiện, tùy kiến trúc.
+Without **write authorization (lease/fencing token)** or commit version checks, attempt 1 could overwrite the newer publication. You must enforce that only one valid attempt is allowed to commit at a time, or use version comparison/conditional writes depending on the architecture.
 
-Không thể giải quyết lỗi này chỉ bằng cách tạo thêm `runId`, bởi hai attempt vẫn có thể cùng tạo ra side effects hoặc cùng ghi vào đầu ra.
+You cannot solve this error merely by generating another `runId`, because two attempts could still both produce side effects or write to the output.
 
-## 10. Checkpoint bên trong batch và khôi phục an toàn
+## 10. In-Batch Checkpoints and Safe Recovery
 
-Batch **không bắt buộc** phải xử lý lại toàn bộ input sau lỗi. Với tập rất lớn, một run có thể tạo checkpoint từng partition hoặc từng chunk. Tuy nhiên, checkpoint phải ghi nhận **phần đầu ra/state đã được commit**, không phải chỉ “đã đọc đến dòng nào”.
+A batch **does not have to** reprocess the entire input after failure. For very large datasets, a run can checkpoint per partition or per chunk. However, a checkpoint must record the **part of output/state that has been committed**, not merely "which row was read up to."
 
-Giả sử input manifest có ba part:
+Suppose an input manifest has three parts:
 
-| Part | Số dòng | Trạng thái |
+| Part | Row Count | Status |
 | --- | ---: | --- |
-| `part-0001` | 10.000 | Đã đọc, xử lý và commit thành công |
-| `part-0002` | 8.000 | Đã xử lý trong RAM, sink chưa commit |
-| `part-0003` | 12.000 | Chưa xử lý |
+| `part-0001` | 10,000 | Read, processed, and committed successfully |
+| `part-0002` | 8,000 | Processed in RAM, sink not yet committed |
+| `part-0003` | 12,000 | Not yet processed |
 
-Sau crash, nếu thiết kế cho phép khôi phục theo part, có thể bỏ qua `part-0001` **chỉ khi** checkpoint/state và kết quả của part đã bền vững. `part-0002` cần xử lý lại hoặc phục hồi theo cơ chế giao dịch phù hợp. `part-0003` chưa thể coi là hoàn thành.
+After a crash, if the design allows per-part recovery, `part-0001` can be skipped **only when** its checkpoint/state and result are durable. `part-0002` needs to be reprocessed or recovered via an appropriate transactional mechanism. `part-0003` cannot be considered complete.
 
-Với phép tổng hợp `sum/count`:
+For `sum/count` aggregations:
 
-- Nếu lưu **tổng từng part** vào staging theo khóa `(logicalRunId, partId)` và có trạng thái commit, có thể merge đúng một lần các part đã hoàn thành.
-- Nếu mỗi lần retry lại **cộng** kết quả của part vào cùng accumulator bền vững mà không biết part đã cộng hay chưa, số liệu sẽ bị nhân đôi.
-- Nếu thay input manifest trong lúc resume, checkpoint của part cũ có thể không còn hợp lệ. Phải gắn checkpoint với **manifest fingerprint/snapshotId**.
+- If **per-part totals** are saved to staging under key `(logicalRunId, partId)` with a commit status, completed parts can be merged exactly once.
+- If each retry **adds** a part's result into the same durable accumulator without knowing whether the part was already added, figures will be doubled.
+- If the input manifest changes during resume, checkpoints from old parts may no longer be valid. Checkpoints must be bound to the **manifest fingerprint/snapshotId**.
 
-Ví dụ cơ chế logic:
+Example logic pattern:
 
 ~~~text
 if partResult(partId, snapshotId, ruleVersion) was COMMITTED:
@@ -601,37 +601,37 @@ after all required parts committed:
     publish logical run
 ~~~
 
-Đây là **mô hình xử lý**, không phải một cơ chế exactly-once tự phát sinh từ việc ghi `if`. Kho lưu state/output phải hỗ trợ điều kiện cập nhật hoặc transaction tương ứng; nếu không, cần thiết kế idempotent sink và xử lý retry.
+This is a **processing model**, not an exactly-once guarantee that arises automatically from writing `if`. The state/output store must support conditional updates or corresponding transactions; otherwise, you need idempotent sinks and retry handling.
 
-## 11. Batch và dữ liệu đến muộn, cập nhật, xóa
+## 11. Batch Processing with Late Data, Updates, and Deletes
 
-“Đã chốt input cho run” **không** đồng nghĩa “dữ liệu nguồn sẽ không bao giờ có thêm thay đổi cho kỳ đó”.
+"Input frozen for the run" does **not** mean "the source data will never receive further changes for that period."
 
-### 11.1. Dữ liệu đến muộn
+### 11.1. Late Data
 
-Một đơn xảy ra lúc 23:55 ngày 29/11 nhưng chỉ vào hệ thống lúc 02:00 ngày 30/11, sau source cut 01:30:
+An order occurs at 23:55 on Nov 29, but enters the system at 02:00 on Nov 30, after the 01:30 source cut:
 
-- Nó **không thuộc snapshot đầu tiên** đã chốt lúc 01:30.
-- Cần chính sách late data: đưa vào một lần backfill, cập nhật phiên bản báo cáo hoặc giữ kết quả tạm rồi chốt sau khoảng trễ.
-- Không được bí mật bổ sung nó vào input của attempt 2 vốn có cùng snapshot ID như attempt 1.
+- It **does not belong to the first snapshot** frozen at 01:30.
+- A late-data policy is needed: include in a backfill run, update the report version, or hold preliminary results and finalize after a delay window.
+- It must not be secretly added into the input of attempt 2 that shares the same snapshot ID as attempt 1.
 
-Một cách làm là công bố `status = PRELIMINARY` khi chưa hết hạn chờ dữ liệu đến muộn, rồi `FINAL` theo luật được duyệt. Nhưng **FINAL cũng là một cam kết nghiệp vụ**, không bảo đảm sự kiện không còn được sửa; hệ thống có thể cần đính chính có phiên bản.
+One approach is publishing `status = PRELIMINARY` while still within the late-data waiting window, and then `FINAL` according to approved rules. Yet **FINAL is also a business commitment**, not a guarantee that events will never be amended again; the system may still need versioned corrections.
 
-### 11.2. Bản sửa đổi và xóa
+### 11.2. Amendments and Deletions
 
-Nếu nguồn có một dòng mỗi đơn hiện hành thì snapshot v2 có thể chứa tiền mới của DH03. Nếu nguồn là CDC change log, phải áp toàn bộ các thay đổi đến source cut để dựng trạng thái, kể cả **tombstone**.
+If the source has one row per current order, snapshot v2 might contain a new amount for DH03. If the source is a CDC change log, all changes up to the source cut must be applied to reconstruct state, including **tombstones**.
 
-Với báo cáo “giá trị đơn hiện hành”:
+For a "current order value" report:
 
-- Bản revision mới thay bản cũ, không cộng thêm toàn bộ số tiền như đơn mới.
-- Tombstone hoặc trạng thái hủy được áp theo luật, không lọc tombstone trước rồi làm “sống lại” bản cũ.
-- Nếu đơn chuyển khu vực, phần đóng góp ở khu vực cũ phải được rút rồi áp sang khu vực mới khi cập nhật kết quả tăng dần.
+- A new revision replaces the old one rather than adding its entire amount as a new order.
+- Tombstones or cancellation statuses are applied per the rules; do not filter out tombstones first and thereby "resurrect" an old version.
+- If an order changes region, the contribution in the old region must be retracted and applied to the new region when updating results incrementally.
 
-Một lần tính lại toàn phần từ **snapshot mới** có thể đơn giản hơn việc áp delta nếu chi phí/độ phức tạp cho phép. Lựa chọn batch toàn phần hay incremental phải dựa vào tính đúng, khả năng tái lập, thời gian xử lý và chi phí tài nguyên.
+A full recomputation from a **new snapshot** can be simpler than applying deltas if cost/complexity permits. Choosing between full batch and incremental must be based on correctness, reproducibility, processing time, and resource cost.
 
-### 11.3. Kết quả có phiên bản
+### 11.3. Versioned Results
 
-Có thể công bố:
+You can publish:
 
 ~~~text
 businessDate=2026-11-29
@@ -646,23 +646,23 @@ status=REVISED
 supersedesVersion=1
 ~~~
 
-Consumer phải biết nên đọc **phiên bản nào**, không cộng hai phiên bản của cùng ngày với nhau. Metadata công bố cần liên kết từ output đến job definition, input snapshot và quyết định điều chỉnh.
+Consumers must know **which version** to read and must not sum two versions of the same day together. Publication metadata should link from the output back to the job definition, input snapshot, and adjustment decision.
 
-## 12. Tổ chức tài nguyên: batch size, bộ nhớ và xử lý song song
+## 12. Resource Organization: Batch Size, Memory, and Parallel Processing
 
-### 12.1. Batch size không đồng nghĩa số dòng cả job
+### 12.1. Batch Size Does Not Equal Total Job Rows
 
-Một job có thể xử lý 10 triệu dòng nhưng **mỗi lần đọc** chỉ 5.000 dòng. Batch size là đơn vị lập lịch/buffer, không phải ranh giới toàn bộ logical input.
+A job may process 10 million rows while reading only 5,000 rows **at a time**. Batch size is a scheduling/buffering unit, not the boundary of the entire logical input.
 
-- Batch nhỏ: ít dữ liệu chờ trong RAM, checkpoint có thể thường xuyên hơn; chi phí gọi sink và điều phối có thể cao.
-- Batch lớn: I/O hiệu quả hơn nhưng tăng RAM, độ trễ chốt và lượng việc phải làm lại sau lỗi.
-- Chunk theo file/partition: hữu ích để phân công worker, nhưng cần tránh **trùng hoặc bỏ sót ranh giới** giữa chunk.
+- Small batches: less data held in RAM, more frequent checkpoints possible; sink call and orchestration overhead can be high.
+- Large batches: more efficient I/O, but increased RAM, commit latency, and rework on failure.
+- File/partition chunks: useful for assigning work to workers, while avoiding **overlap or missed boundaries** between chunks.
 
-Giả sử 5.000 bản ghi, payload trung bình 2 KiB, riêng dữ liệu thô khoảng `5000 × 2 KiB ≈ 9.77 MiB`. RAM thực còn có object overhead, bản sao sau parse/normalize, index, queue và cấu trúc aggregate. Không thể kết luận kích thước heap chỉ từ payload trung bình.
+Suppose 5,000 records have an average payload of 2 KiB; raw data alone is around `5000 × 2 KiB ≈ 9.77 MiB`. Actual RAM also includes object overhead, parsed/normalized copies, indexes, queues, and aggregation structures. You cannot deduce heap size solely from average payload size.
 
-### 12.2. Phân vùng song song
+### 12.2. Parallel Partitioning
 
-Trong xử lý phân tán, mỗi worker có thể xử lý một tập input **không chồng lặp** từ manifest, tạo trạng thái tổng hợp cục bộ, rồi merge.
+In distributed processing, each worker can process a **non-overlapping** subset of input from the manifest, produce local aggregate state, and then merge.
 
 ~~~text
 part A -> (sumHCM=100, countHCM=1)
@@ -670,47 +670,47 @@ part B -> (sumHCM=250, countHCM=2)
 merge  -> (sumHCM=350, countHCM=3)
 ~~~
 
-Điều này đúng nếu các phần không tính trùng đơn, cùng currency/rule version và phép tổng hợp cho phép kết hợp. Với tiền, dùng `BigDecimal` hoặc số nguyên đơn vị nhỏ nhất để tránh sai số không mong muốn khi đổi thứ tự merge. Với `double`, thứ tự cộng thay đổi có thể làm kết quả khác vài bit.
+This is valid if parts do not double-count orders, share the same currency/rule version, and the aggregation operation is associative. For money, use `BigDecimal` or integer minor units to avoid unwanted errors when merge order changes. With `double`, changing addition order can alter the result by a few bits.
 
-**Không phải phép xử lý nào cũng có thể chia tùy ý**. Ví dụ dedup toàn cục theo orderId hoặc join theo tenant cần dữ liệu cùng khóa được phân vùng/đối soát đúng. Nếu mỗi worker tự lấy bản “đầu tiên” theo thứ tự nhận, kết quả có thể phụ thuộc lịch chạy; cần thứ tự nguồn hoặc version có thẩm quyền.
+**Not every operation can be split arbitrarily**. For example, global deduplication by orderId or tenant joins require data with the same key to be partitioned/reconciled properly. If each worker picks the "first" record in arrival order, results can depend on execution scheduling; an authoritative source ordering or version is required.
 
-### 12.3. Backpressure và giới hạn nguồn
+### 12.3. Backpressure and Source Limits
 
-Đọc nguồn nhanh hơn khả năng ghi sink sẽ làm queue/buffer tăng. Dùng bounded queue, giới hạn số batch đang xử lý, giảm tốc reader hoặc spill có kiểm soát. **Không ghi nhận một chunk hoàn tất khi nó chỉ đang chờ trong RAM.**
+Reading from the source faster than the sink can write causes queues/buffers to grow. Use bounded queues, limit in-flight batches, throttle the reader, or spill in a controlled manner. **Do not mark a chunk as completed when it is only sitting in RAM.**
 
-Với batch đọc từ database, cần lưu ý ảnh hưởng lên hệ thống sản xuất: truy vấn quá lớn, index scan, locks, snapshot retention và tải I/O. Một batch “không realtime” vẫn phải có chính sách bảo vệ tài nguyên và khung giờ vận hành phù hợp.
+For batches reading from a database, watch the impact on production systems: oversized queries, index scans, locks, snapshot retention, and I/O load. A "non-realtime" batch still needs resource protection policies and appropriate operational windows.
 
-## 13. Quan sát một lần chạy: metric, log và audit
+## 13. Observing a Run: Metrics, Logs, and Audit
 
-Một hệ thống có thể theo dõi mỗi run/attempt bằng:
+A system can track each run/attempt using:
 
-| Trường hoặc metric | Ý nghĩa |
+| Field or Metric | Meaning |
 | --- | --- |
-| `jobName`, `jobVersion` | Logic xử lý nào được thực thi |
-| `logicalRunId`, `attemptId` | Công việc logic và lần thử cụ thể |
-| `businessDate` / `timeWindow` | Kỳ nghiệp vụ |
-| `snapshotId`, `manifestHash` | Đầu vào đã chốt |
-| `sourceCut` / `offsetRange` | Phạm vi nguồn đã xử lý |
-| `recordsRead`, `bytesRead` | Khối lượng vật lý được đọc |
-| `recordsValid`, `recordsRejected` | Chất lượng đầu vào |
-| `recordsDuplicate`, `recordsEligible` | Khử trùng và số đơn vị quan sát hợp lệ |
-| `partsPlanned`, `partsCommitted` | Tiến độ thực tế theo part |
-| `sumAmount` / `count` / `groupCount` | Bất biến tổng hợp |
-| `sinkCommitId` / `publicationVersion` | Dấu vết bản kết quả được công bố |
-| `runStatus` / `failureStage` | Thành công/thất bại ở bước nào |
-| `duration` / `peakMemory` / `retryCount` | Hiệu năng và độ ổn định |
+| `jobName`, `jobVersion` | Which processing logic was executed |
+| `logicalRunId`, `attemptId` | Logical work and specific attempt |
+| `businessDate` / `timeWindow` | Business period |
+| `snapshotId`, `manifestHash` | Frozen input |
+| `sourceCut` / `offsetRange` | Source scope processed |
+| `recordsRead`, `bytesRead` | Physical volume read |
+| `recordsValid`, `recordsRejected` | Input quality |
+| `recordsDuplicate`, `recordsEligible` | Deduplication and valid observation count |
+| `partsPlanned`, `partsCommitted` | Actual per-part progress |
+| `sumAmount` / `count` / `groupCount` | Aggregation invariants |
+| `sinkCommitId` / `publicationVersion` | Trace of the published result version |
+| `runStatus` / `failureStage` | Success or failure at which step |
+| `duration` / `peakMemory` / `retryCount` | Performance and stability |
 
-**Không chỉ lưu log “run thành công”.** Nếu tổng số tiền trong output sai, cần xác định nó đến từ snapshot nào, bao nhiêu dòng bị loại, phần nào bị replay, có join nhân bản và phiên bản luật/dimension nào được dùng.
+**Do not just log "run succeeded."** If the total monetary amount in output is wrong, you need to determine which snapshot it came from, how many rows were excluded, what was replayed, whether a join multiplied rows, and which rule/dimension version was used.
 
-Có thể theo dõi các bất biến:
+You can track the invariants:
 
 \[
 N_{\mathrm{raw}} = N_{\mathrm{valid}} + N_{\mathrm{rejected}}
 \]
 
-nếu định nghĩa `valid` và `rejected` là hai phân loại **không giao nhau, bao phủ mọi dòng vật lý** sau bước kiểm tra chất lượng. Sau đó, từ tập valid có thể khử duplicate và lọc canceled để có số `eligible`; **không** được coi `N_raw = N_eligible + N_rejected` là đúng khi có bản sao hoặc dòng hợp lệ nhưng bị loại theo nghiệp vụ.
+when `valid` and `rejected` are defined as two **disjoint classifications covering all physical rows** after quality checks. Next, from the valid set you can deduplicate and filter canceled records to get `eligible`; **do not** assume `N_raw = N_eligible + N_rejected` holds when duplicates or valid business-filtered rows exist.
 
-Với bảng ví dụ:
+With the example table:
 
 ~~~text
 inputPhysicalRows=5
@@ -723,49 +723,49 @@ outputRegions=3
 totalAmount=350.00
 ~~~
 
-Nếu file nguồn có bản sao của DH02, số vật lý và số duplicate tăng; nhưng nếu pipeline khử trùng đúng, số đơn đủ điều kiện và kết quả doanh thu **không tăng**.
+If the source file contains a duplicate of DH02, physical rows and duplicate count increase; but if the pipeline deduplicates properly, eligible order count and revenue results **do not increase**.
 
-## 14. Kiểm thử định nghĩa job, run và input
+## 14. Testing Job Definitions, Runs, and Inputs
 
-### 14.1. Ma trận tình huống
+### 14.1. Scenario Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Cùng job, snapshot, rule, nhưng attempt mới | Cùng kết quả nghiệp vụ |
-| Cùng ngày nhưng snapshot mới có sửa đổi | Kết quả có thể đổi; phải ghi version input/output mới |
-| Cùng snapshot nhưng rule version đổi | Được nhận diện là phép tính khác |
-| Thêm file sau khi manifest đã chốt | Không tự đưa file mới vào retry cùng snapshot |
-| File trong manifest bị thay nội dung | Phát hiện object version/checksum không khớp |
-| Không thể truy lại snapshot cũ | Nêu giới hạn replay; không giả vờ kết quả tái lập được |
-| Dòng có eventTime đúng cận end | Thuộc cửa sổ kế tiếp theo quy tắc `[start,end)` |
-| Sự kiện đến muộn sau source cut | Theo chính sách backfill/đính chính, không sửa input cũ âm thầm |
-| Retry khi sink đã ghi nhưng chưa xác nhận | Không tạo duplicate output |
-| Attempt 1 và attempt 2 chạy chồng | Không có attempt cũ ghi đè công bố mới |
-| Worker lỗi giữa hai part | Part đã commit được tái sử dụng an toàn, part chưa commit chạy lại |
-| Thay batch size hoặc worker count | Kết quả theo khóa/grain tương đương |
-| Đơn bị hủy | Không góp vào S hoặc N nếu luật loại đơn hủy |
-| Đơn hợp lệ có amount=0 | Count tăng một, sum không đổi |
-| Join dimension có nhiều phiên bản | Chọn đúng as-of/reference version; không nhân dòng |
-| Khóa orderId trùng ở hai tenant | Không gộp nhầm; dùng khóa ghép nếu cần |
-| Output đã công bố một phần | Reader không xem staging là bản chính thức |
-| Nhóm rỗng | Trung bình không xác định khi count=0 |
-| Checkpoint part không khớp manifest | Từ chối resume sai phạm vi |
+| Same job, snapshot, rule, but new attempt | Same business result |
+| Same day but new snapshot with edits | Result may change; must record new input/output version |
+| Same snapshot but rule version changed | Recognized as a different computation |
+| File added after manifest frozen | Do not automatically pull new file into retry of same snapshot |
+| File in manifest has modified content | Detect object version/checksum mismatch |
+| Old snapshot no longer retrievable | State replay limit; do not pretend result is reproducible |
+| Row with eventTime exactly at end bound | Belongs to next window per `[start,end)` rule |
+| Event arrives late after source cut | Handled via backfill/correction policy, no silent edits to old input |
+| Retry when sink wrote but did not ack | Does not create duplicate output |
+| Attempt 1 and attempt 2 overlap | Old attempt cannot overwrite newer publication |
+| Worker fails between two parts | Committed part safely reused, uncommitted part rerun |
+| Change batch size or worker count | Equivalent result by key/grain |
+| Canceled order | Contributes to neither S nor N if rules exclude canceled orders |
+| Valid order with amount=0 | Count increases by one, sum unchanged |
+| Dimension join has multiple versions | Picks exact as-of/reference version; no row multiplication |
+| Same orderId across two tenants | Does not merge erroneously; use composite key if needed |
+| Partially published output | Readers do not treat staging as official |
+| Empty group | Average undefined when count=0 |
+| Part checkpoint mismatches manifest | Reject resume with wrong scope |
 
-### 14.2. Kiểm thử tính chất
+### 14.2. Property-Based Testing
 
-Với job có các phép tổng hợp có tính kết hợp và dữ liệu không chồng lặp, nên kiểm tra:
+For jobs with associative aggregations and non-overlapping data, verify:
 
-- **Hoán vị:** đảo thứ tự danh sách nguồn không làm đổi kết quả `sum/count` nếu hợp đồng không phụ thuộc thứ tự; trường hợp chọn bản đầu/cuối phải có thứ tự nguồn có thẩm quyền.
-- **Phân lô:** xử lý một lượt toàn tập hoặc chia nhiều chunk rồi gộp trạng thái đúng quy tắc cho cùng kết quả.
-- **Retry:** thực thi lại cùng logical run không làm thay đổi trạng thái công bố hoặc ghi trùng.
-- **Tập nguồn bất biến:** source manifest/checksum không đổi giữa các attempt của cùng run.
-- **Input–output lineage:** mọi dòng kết quả truy được job version, snapshot, kỳ và quy tắc tham chiếu.
-- **Bất biến số lượng:** các dòng hợp lệ, lỗi, khử trùng, bị lọc và được tính có thể đối soát ở từng ranh giới theo grain đã chốt.
+- **Permutation:** shuffling the source list does not change `sum/count` results when the contract is order-independent; where first/last record selection applies, an authoritative source order must exist.
+- **Chunking:** processing the whole dataset in one pass or splitting into chunks and merging state per rules yields the same result.
+- **Retry:** re-executing the same logical run does not alter publication state or write duplicates.
+- **Immutable source dataset:** source manifest/checksum does not change between attempts of the same run.
+- **Input–output lineage:** every result row traces back to job version, snapshot, period, and reference rules.
+- **Count invariants:** valid, error, deduplicated, filtered, and included rows reconcile at each boundary according to the frozen grain.
 
-### 14.3. Kiểm thử minh họa với Java
+### 14.3. Illustrative Java Test
 
 ~~~java
-// Đặt trong phương thức kiểm thử có job và snapshot ở ví dụ phần 8.
+// Placed inside a test method with job and snapshot from the Section 8 example.
 var first = BatchJobExample.execute(
         job, snapshot,
         new BatchJobExample.RunAttempt("run-2026-11-29", 1,
@@ -788,60 +788,60 @@ if (first.byRegion().get("DN").count() != 1L
 }
 ~~~
 
-Đoạn test chỉ kiểm tra **hàm xử lý thuần trong RAM**. Nó không chứng minh transaction, permission, snapshot isolation, commit từ object storage hoặc exactly-once trong hệ phân tán. Với triển khai thật, cần test crash trước/sau sink commit, file nguồn bị thay, mất một part, retry chồng nhau, lỗi dữ liệu đầu vào và quy trình backfill.
+This test only verifies the **pure in-RAM processing function**. It does not prove transactions, permissions, snapshot isolation, object storage commits, or exactly-once behavior in a distributed system. In real deployments, test crashes before/after sink commit, modified source files, lost parts, overlapping retries, invalid input data, and backfill workflows.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-**1. Dùng ngày chạy làm định danh duy nhất của input.** Cùng ngày có nhiều source cut hoặc backfill; cần `snapshotId`/manifest/offset.
+**1. Using execution date as the sole input identifier.** The same day can have multiple source cuts or backfills; use `snapshotId`/manifest/offsets.
 
-**2. Coi attempt ID là khóa kết quả nghiệp vụ.** Retry sinh output trùng; cần khóa publication ổn định theo logical result/version.
+**2. Treating attempt ID as the business result key.** Retries produce duplicate outputs; use a stable publication key by logical result/version.
 
-**3. Ghi mốc đọc ngay khi enqueue.** Buffer chưa commit mà checkpoint đã tiến; crash có thể mất dữ liệu.
+**3. Persisting read offset upon enqueue.** Buffers are not committed yet while the checkpoint advances; a crash can lose data.
 
-**4. Đọc danh mục “mới nhất” trong retry.** Đầu ra đổi dù fact snapshot giữ nguyên; phải chốt reference version hoặc as-of rule.
+**4. Reading the "latest" catalog during retry.** Output changes even though the fact snapshot stayed the same; freeze the reference version or as-of rule.
 
-**5. Cộng mọi revision của một đơn trong batch.** Doanh thu bị phình; phải xác định grain và quy tắc state hiện hành/sự kiện.
+**5. Summing every revision of an order in a batch.** Revenue inflates; define the grain and current-state vs. event rules.
 
-**6. Chỉ đếm số dòng đầu ra.** Tổng số dòng có thể đúng trong khi số tiền hoặc mapping region sai; cần đối soát cả khóa, S, N và lineage.
+**6. Counting only output row count.** Row counts can match while amounts or region mappings are wrong; reconcile keys, S, N, and lineage.
 
-**7. Gộp output của attempt lỗi với attempt mới.** Có thể đếm đôi; staging/commit phải phân biệt bản nháp và bản công bố.
+**7. Merging output from failed and new attempts.** Can double-count; staging/commit must separate drafts from published results.
 
-**8. Không phân biệt batch size với phạm vi logical input.** Đổi batch size không được tự đổi tập dữ liệu được nhận.
+**8. Failing to distinguish batch size from logical input scope.** Changing batch size must never alter the ingested dataset.
 
-**9. Coi `COMPLETED` của scheduler là bằng chứng số liệu đã đúng.** Cần quality gates, invariants và phương pháp công bố có transaction hoặc snapshot hợp lệ.
+**9. Treating scheduler `COMPLETED` as proof that numbers are right.** Quality gates, invariants, and valid transactional or snapshot publication are needed.
 
-**10. Không có chiến lược cho late data và backfill.** Báo cáo lịch sử bị sửa ngầm, không biết vì sao chênh lệch với kỳ đã công bố.
+**10. Having no strategy for late data and backfill.** Historical reports get silently altered, with no explanation for discrepancies against previously published periods.
 
-## 16. Bài thực hành: thiết kế một run cho báo cáo ngày
+## 16. Practical Exercise: Designing a Run for a Daily Report
 
-Một doanh nghiệp muốn tính **giá trị đơn hàng trung bình theo khu vực của ngày 29/11/2026**, múi giờ Việt Nam. Nguồn đơn hàng có revision, nguồn khách hàng có hạng thành viên thay đổi theo thời gian. Job chạy lúc 02:00 ngày 30/11, nhưng ngày 01/12 có thêm một sự kiện đính chính của đơn ngày 29/11.
+A business wants to calculate **average order value by region for November 29, 2026**, Vietnam timezone. The order source has revisions, and the customer source has membership tiers that change over time. The job runs at 02:00 on Nov 30, but on Dec 1 a correction event arrives for a Nov 29 order.
 
-**Câu hỏi 1.** Job definition bao gồm gì? — Quy tắc chọn trạng thái đơn có thẩm quyền, xác định ngày theo `Asia/Ho_Chi_Minh`, điều kiện loại đơn hủy, cách join hạng khách theo phiên bản/as-of, cách nhóm và tính `sum/count`, quy tắc xử lý lỗi và công bố.
+**Question 1.** What does the job definition include? — Rules for selecting the authoritative order status, defining the day in `Asia/Ho_Chi_Minh`, conditions excluding canceled orders, how to join customer tier by version/as-of, grouping and `sum/count` logic, error handling, and publication rules.
 
-**Câu hỏi 2.** Logical run lần đầu cần chốt gì? — `businessDate`, `sourceSnapshot/cut`, schema/rule version, reference version, output contract và tập các nguồn; không chỉ lưu “chạy lúc 02:00”.
+**Question 2.** What must the initial logical run freeze? — `businessDate`, `sourceSnapshot/cut`, schema/rule version, reference version, output contract, and the set of sources; not merely "ran at 02:00."
 
-**Câu hỏi 3.** Attempt 1 bị timeout lúc ghi sink, attempt 2 chạy lại: có nên đọc thêm sự kiện đính chính mới đến ngày 01/12 không? — **Không**, nếu đây là retry của **cùng logical run và cùng input snapshot**. Phải xử lý lại theo input đã chốt. Sự kiện mới thuộc đợt tính lại/backfill có input version mới.
+**Question 3.** Attempt 1 times out while writing to the sink, and attempt 2 retries: should it include the new correction event arriving on Dec 1? — **No**, if this is a retry of the **same logical run and same input snapshot**. It must reprocess the frozen input. The new event belongs to a recomputation/backfill with a new input version.
 
-**Câu hỏi 4.** Nếu attempt 1 ghi được hai trong bốn partition rồi lỗi, làm sao tránh một báo cáo chỉ có hai partition? — Ghi staging theo attempt/partition, đối soát đủ part, và chỉ công bố toàn bộ khi tất cả phần cần thiết đã commit. Có thể tái sử dụng part đã commit theo khóa ổn định nếu storage hỗ trợ.
+**Question 4.** If attempt 1 writes two of four partitions before failing, how do you avoid a report with only two partitions? — Write staging per attempt/partition, reconcile that all parts are present, and publish the whole set only once all required parts have committed. Committed parts can be reused under stable keys if storage supports it.
 
-**Câu hỏi 5.** Một đơn được sửa số tiền từ 100.00 sang 130.00, phải cộng cả hai giá trị khi dựng báo cáo trạng thái hiện hành không? — **Không**. Chọn revision có thẩm quyền tại source cut; snapshot mới có thể thay 100.00 bằng 130.00. Nếu dùng cập nhật tăng dần, cần rút đóng góp cũ trước khi áp mới.
+**Question 5.** An order's amount is amended from 100.00 to 130.00; should both values be summed in a current-state report? — **No**. Pick the authoritative revision as of the source cut; a new snapshot can replace 100.00 with 130.00. If updating incrementally, retract the old contribution before applying the new one.
 
-**Câu hỏi 6.** Tại sao phải lưu cả `sum` và `count` của từng vùng, thay vì chỉ trung bình? — Để đối soát và gộp đúng các phần có số lượng khác nhau; không được lấy trung bình đơn giản của các trung bình partition.
+**Question 6.** Why must both `sum` and `count` be stored per region rather than just the average? — To reconcile and properly merge parts with different counts; never take an unweighted average of partition averages.
 
-**Câu hỏi 7.** Sau backfill có bản báo cáo mới, consumer có được cộng cả kết quả cũ và mới không? — **Không**. Đó là hai phiên bản của **cùng kỳ và mục tiêu nghiệp vụ**; consumer phải chọn phiên bản chính thức theo policy hoặc xem chênh lệch, không xem cả hai là hai kỳ doanh thu.
+**Question 7.** After a backfill produces a new report, can consumers add old and new results together? — **No**. They are two versions of the **same period and business metric**; consumers must pick the official version per policy or view the delta, never treat them as two separate revenue periods.
 
-**Câu hỏi 8.** Job đã ghi đủ file nhưng chưa commit manifest công bố thì `status` nào phản ánh chính xác? — Chưa được coi là **COMMITTED/PUBLISHED** theo mô hình này. Phải hoàn tất validation và bước công bố theo hợp đồng trước khi ghi nhận thành công cho consumer.
+**Question 8.** If the job has written all files but has not yet committed the publication manifest, what `status` accurately reflects this? — It must not be treated as **COMMITTED/PUBLISHED** under this model. Validation and the contract's publication step must finish before recording success for consumers.
 
-## 17. Checklist trước khi đưa batch job vào vận hành
+## 17. Pre-Production Checklist for Batch Jobs
 
-- **Job:** Có định nghĩa input/output contract, rule version, grain, bước lọc/join/tổng hợp và chính sách lỗi?
-- **Run:** Có phân biệt logical run và attempt, chỉ rõ tham số nào tạo run mới?
-- **Input:** Có snapshot/manifest/offset, source generation, ranh giới thời gian, checksum và dữ liệu tham chiếu được chốt?
-- **Replay:** Có thể truy lại input cũ? Nếu không, đã công bố giới hạn tái lập?
-- **Correctness:** Có đối soát physical/valid/duplicate/eligible, tổng và count theo grain?
-- **Resources:** Có batch size, concurrency, bộ nhớ, backpressure và khả năng tiếp tục sau part lỗi?
-- **Publication:** Có staging, quality gate, output key idempotent, commit/version và ngăn attempt cũ công bố sai?
-- **Late data:** Có quy trình đính chính/backfill và quy tắc consumer chọn bản chính thức?
-- **Observability:** Có `jobName`, `logicalRunId`, `attemptId`, `snapshotId`, `ruleVersion`, source cut, log lỗi và trạng thái commit?
+- **Job:** Are input/output contracts, rule version, grain, filter/join/aggregation steps, and error policy defined?
+- **Run:** Are logical run and attempt separated, with clear specification of which parameters create a new run?
+- **Input:** Are snapshot/manifest/offsets, source generation, time boundaries, checksums, and reference data frozen?
+- **Replay:** Can old inputs be retrieved? If not, are reproducibility limits documented?
+- **Correctness:** Are physical/valid/duplicate/eligible counts, sums, and counts reconciled at the grain?
+- **Resources:** Are batch size, concurrency, memory, backpressure, and per-part failure recovery configured?
+- **Publication:** Are staging, quality gates, idempotent output keys, commit/versioning, and stale-attempt fencing in place?
+- **Late data:** Is there a correction/backfill workflow and consumer rule for selecting the official version?
+- **Observability:** Are `jobName`, `logicalRunId`, `attemptId`, `snapshotId`, `ruleVersion`, source cut, error logs, and commit status captured?
 
-**Kết luận:** Trong **xử lý theo lô**, *job definition* mô tả **cách xử lý**, *logical run/attempt* mô tả **một mục tiêu thực hiện và các lần thử**, còn *input dataset/snapshot* quy định **chính xác dữ liệu được xử lý**. Chỉ khi ba đối tượng này được gắn kết bằng định danh, phiên bản và ranh giới commit rõ ràng, pipeline Java Collections/Stream API hoặc hệ thống batch phân tán mới có thể chạy lại, đối soát, khôi phục và công bố kết quả mà không âm thầm bỏ sót hoặc tính trùng dữ liệu.
+**Conclusion:** In **batch processing**, the *job definition* describes **how to process**, the *logical run/attempt* describes **an execution target and its attempts**, and the *input dataset/snapshot* specifies **exactly which data is processed**. Only when these three objects are bound together with clear identities, versions, and commit boundaries can a Java Collections/Stream API pipeline or distributed batch system be rerun, reconciled, recovered, and published without silently dropping or double-counting data.

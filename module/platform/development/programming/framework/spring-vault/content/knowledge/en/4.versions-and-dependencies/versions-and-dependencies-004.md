@@ -1,43 +1,43 @@
-# Dependency `spring-vault-core` và các thành phần tùy chọn
+# The `spring-vault-core` Dependency and Optional Components
 
-Trong module **SPRING_VAULT**, ứng dụng Java sử dụng Spring Vault để truy cập HashiCorp Vault qua `VaultTemplate`, xác thực theo workload và Vault policy; các nghiệp vụ thường gặp gồm KV secrets, token/lease, Transit encryption, PKI, xử lý lỗi và kiểm thử tích hợp. **Câu hỏi về dependency** không dừng ở việc tìm một artifact để ứng dụng biên dịch được: cần biết tính năng nào đã nằm trong Core, tính năng nào cần thư viện tùy chọn, BOM nào kiểm soát phiên bản, và classpath runtime cuối cùng có đúng hay không.
+In the **SPRING_VAULT** module, Java applications use Spring Vault to access HashiCorp Vault via `VaultTemplate`, authenticating by workload identity and Vault policies; common operations include KV secrets, tokens/leases, Transit encryption, PKI, error handling, and integration testing. **Dependency questions** do not stop at finding an artifact that compiles: you need to know which features are built into Core, which require optional libraries, which BOM controls versions, and whether the final runtime classpath is right.
 
-**Chương:** Phiên bản và phụ thuộc. Sau bài này, bạn có thể:
+**Chapter:** Versions and Dependencies. After this lesson, you will be able to:
 
-1. Khai báo `org.springframework.vault:spring-vault-core` trong Maven hoặc Gradle.
-2. Chỉ thêm thư viện cho JSON, reactive, Spring Data repositories, cloud workload authentication, HTTP transport, Spring Cloud Vault, giám sát và kiểm thử khi thực sự sử dụng.
-3. Phân biệt **thư viện Java**, **starter/auto-configuration**, **BOM quản lý phiên bản** và **Vault secrets engine ở phía server**.
-4. Phát hiện xung đột hoặc thiếu optional dependency bằng dependency tree và kiểm thử tích hợp.
+1. Declare `org.springframework.vault:spring-vault-core` in Maven or Gradle.
+2. Add libraries for JSON, reactive, Spring Data repositories, cloud workload authentication, HTTP transports, Spring Cloud Vault, observability, and testing only when actually used.
+3. Distinguish between **Java libraries**, **starters/auto-configuration**, **version-managing BOMs**, and **server-side Vault secrets engines**.
+4. Detect conflicts or missing optional dependencies via the dependency tree and integration tests.
 
-> **Thời điểm đối chiếu: 25/11/2026.** Các ví dụ dùng Spring Vault **4.1.2**, một bản ổn định đã công bố ngày 19/11/2026. Dòng 4.x dựa trên Spring Framework 7 và yêu cầu Java 17 trở lên. Khi dự án đang dùng Spring Framework 6.x/Boot 3.x, phải chọn dòng Spring Vault 3.x phù hợp thay vì sao chép số phiên bản 4.1.2. Kiểm tra lại release notes và BOM trước ngày phát hành sản phẩm.
+> **Reference baseline: 2026-11-25.** Examples use Spring Vault **4.1.2**, a stable release published on 2026-11-19. The 4.x line is based on Spring Framework 7 and requires Java 17 or higher. When a project uses Spring Framework 6.x / Boot 3.x, choose the matching Spring Vault 3.x line rather than copying version 4.1.2. Re-check release notes and BOMs before the product release date.
 
-## 1. Một JAR chính, nhiều lựa chọn tích hợp
+## 1. One Core JAR, Many Integration Choices
 
-Theo hướng dẫn chính thức, artifact cốt lõi là:
+Per official guidance, the core artifact is:
 
 ```text
 org.springframework.vault:spring-vault-core
 ```
 
-Các API Vault thông dụng được đóng trong thư viện này: `VaultOperations`/`VaultTemplate`, `VaultKeyValueOperations`, `VaultTransitOperations`, `VaultPkiOperations`, `ClientAuthentication`, `SessionManager` và các API quản lý vòng đời token/lease. Bạn **không cần tìm thêm** các artifact như `spring-vault-kv`, `spring-vault-transit` hay `spring-vault-pki` chỉ vì muốn dùng những secrets engine tương ứng.
+Common Vault APIs are packaged inside this library: `VaultOperations`/`VaultTemplate`, `VaultKeyValueOperations`, `VaultTransitOperations`, `VaultPkiOperations`, `ClientAuthentication`, `SessionManager`, and token/lease lifecycle APIs. You **do not need to search for separate artifacts** like `spring-vault-kv`, `spring-vault-transit`, or `spring-vault-pki` just to use those secrets engines.
 
-Một cấu hình ứng dụng có thể nhìn theo các lớp:
+An application's configuration can be viewed in layers:
 
 ```text
-Ứng dụng Java
+Java Application
   │
   ├─ spring-vault-core ────────► VaultTemplate, VaultClient, KV, Transit, PKI,
   │                              authentication, token/lease lifecycle
   │      │
-  │      ├─ Jackson 3 hoặc Jackson 2   [chọn JSON mapper]
-  │      ├─ spring-webflux/Reactor     [khi dùng reactive API]
-  │      ├─ spring-data-keyvalue       [khi dùng Vault repositories]
-  │      ├─ AWS/GCP SDK                [một số cơ chế auth theo cloud]
-  │      └─ HTTP client ngoài JDK     [khi cần transport/TLS đặc biệt]
+  │      ├─ Jackson 3 or Jackson 2     [choose JSON mapper]
+  │      ├─ spring-webflux/Reactor     [when using reactive APIs]
+  │      ├─ spring-data-keyvalue       [when using Vault repositories]
+  │      ├─ AWS/GCP SDK                [some cloud auth mechanisms]
+  │      └─ Non-JDK HTTP client        [when special transport/TLS is needed]
   │
-  ├─ Spring Cloud Vault starter       [khi cần Config Data: vault://]
-  ├─ Boot Actuator/Micrometer         [nếu cần quan sát]
-  └─ Testcontainers Vault             [phạm vi test]
+  ├─ Spring Cloud Vault starter        [when Config Data vault:// is needed]
+  ├─ Boot Actuator/Micrometer          [if observability is needed]
+  └─ Testcontainers Vault              [test scope]
                  │
                  ▼
           Vault Server (HTTPS)
@@ -45,32 +45,32 @@ Một cấu hình ứng dụng có thể nhìn theo các lớp:
           + Vault ACL policies
 ```
 
-**Phân biệt “optional” theo nghĩa kỹ thuật:** POM của `spring-vault-core` có thể khai báo một số dependency với cờ `optional=true`. Maven thường **không truyền** chúng đến dự án tiêu thụ chỉ vì dự án thêm Core. Vì vậy một kiểu Java thuộc thư viện tùy chọn có thể tồn tại trong API của Core nhưng không có đủ class để chạy nếu thiếu dependency tương ứng. Cũng có thành phần **độc lập** như Spring Cloud Vault starter hoặc Testcontainers Vault, không phải “module con” của artifact Spring Vault Core.
+**Understanding "optional" in technical terms:** `spring-vault-core`'s POM may declare several dependencies with `optional=true`. Maven normally **does not transitively pass** them to consuming projects just because the project adds Core. Thus, a Java type belonging to an optional library can appear in Core's API while lacking the classes needed to run unless the corresponding dependency is added. There are also **independent components** such as the Spring Cloud Vault starter or Testcontainers Vault, which are not "sub-modules" of the Spring Vault Core artifact.
 
-Nguồn: [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html), [Maven Central – spring-vault-core](https://central.sonatype.com/artifact/org.springframework.vault/spring-vault-core).
+Sources: [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html), [Maven Central – spring-vault-core](https://central.sonatype.com/artifact/org.springframework.vault/spring-vault-core).
 
-## 2. Bảng chọn thành phần theo nhu cầu
+## 2. Component Selection Table by Need
 
-| Nhu cầu | Dependency nên xem xét | Bắt buộc thêm ngoài Core? | Điều kiện thực tế |
+| Need | Dependency to Consider | Required Beyond Core? | Practical Conditions |
 | --- | --- | --- | --- |
-| KV v1/v2, `VaultTemplate`, Transit, PKI, token, lease | `spring-vault-core` | **Không** cần JAR theo engine | Vault server phải bật đúng engine, mount và policy |
-| Serialize/deserialize JSON với Spring Vault 4.x | `tools.jackson.core:jackson-databind` **hoặc** Jackson 2 `com.fasterxml.jackson.core:jackson-databind` | **Có**, nếu chưa có từ ứng dụng/BOM | Ưu tiên Jackson 3 trên Framework 7 |
-| `ReactiveVaultTemplate`, `ReactiveVaultClient` | `org.springframework:spring-webflux` cùng Reactor (được WebFlux kéo theo) | **Có** nếu chưa có WebFlux/Reactor | Dùng reactive HTTP client, không block event loop |
-| `@EnableVaultRepositories`, `CrudRepository` cho KV | `org.springframework.data:spring-data-keyvalue` (và Commons) | **Có** | Repository phụ thuộc Spring Data và nhận diện KV mount |
-| AWS IAM login vào Vault | `com.amazonaws:aws-java-sdk-core` | **Có** với `AwsIamAuthentication` theo tài liệu API | Credential nguồn AWS và Vault role/policy phải hợp lệ |
-| GCP IAM Credentials login | `com.google.cloud:google-cloud-iamcredentials` | **Có** với API IAM Credentials được tài liệu mô tả | Bật IAM Credentials API và quyền ký JWT |
-| HTTP transport tuỳ chọn, pooling/TLS | `org.apache.httpcomponents.client5:httpclient5`, `io.projectreactor.netty:reactor-netty` hoặc Jetty tương ứng | **Không** nếu JDK HTTP client đáp ứng | Đảm bảo lựa chọn HTTP thực sự được dùng |
-| Nạp secrets thành Spring `Environment`/`vault://` | `org.springframework.cloud:spring-cloud-starter-vault-config` | **Có** nếu cần cơ chế Config Data Spring Cloud | Dùng Spring Cloud BOM tương thích với Boot |
-| Quan sát sức khoẻ/metrics cho ứng dụng Boot | `org.springframework.boot:spring-boot-starter-actuator` | **Có** nếu cần Actuator | Chọn metric an toàn, không xuất plaintext secrets |
-| Tích hợp test trên Vault thật trong container | `org.testcontainers:testcontainers-vault` | **Có** trong `test` scope khi dùng Testcontainers | Runtime container và policies thử nghiệm |
+| KV v1/v2, `VaultTemplate`, Transit, PKI, tokens, leases | `spring-vault-core` | **No** per-engine JAR needed | Vault server must enable the right engines, mounts, and policies |
+| JSON serialization/deserialization with Spring Vault 4.x | `tools.jackson.core:jackson-databind` **or** Jackson 2 `com.fasterxml.jackson.core:jackson-databind` | **Yes**, if not already provided by the app/BOM | Prefer Jackson 3 on Framework 7 |
+| `ReactiveVaultTemplate`, `ReactiveVaultClient` | `org.springframework:spring-webflux` with Reactor (pulled in by WebFlux) | **Yes**, if WebFlux/Reactor is not yet present | Uses a reactive HTTP client; do not block the event loop |
+| `@EnableVaultRepositories`, `CrudRepository` for KV | `org.springframework.data:spring-data-keyvalue` (and Commons) | **Yes** | Repositories depend on Spring Data and KV mount discovery |
+| AWS IAM login to Vault | `com.amazonaws:aws-java-sdk-core` | **Yes** for `AwsIamAuthentication` per API docs | AWS source credentials and Vault role/policy must be valid |
+| GCP IAM Credentials login | `com.google.cloud:google-cloud-iamcredentials` | **Yes** for the documented IAM Credentials API | Enable IAM Credentials API and JWT signing permission |
+| Optional HTTP transport, pooling/TLS | `org.apache.httpcomponents.client5:httpclient5`, `io.projectreactor.netty:reactor-netty`, or matching Jetty | **No** if JDK HTTP client suffices | Verify the intended HTTP client is actually used |
+| Loading secrets into Spring `Environment`/`vault://` | `org.springframework.cloud:spring-cloud-starter-vault-config` | **Yes** if Spring Cloud Config Data is needed | Use a Spring Cloud BOM compatible with Boot |
+| Health/metrics observability for Boot apps | `org.springframework.boot:spring-boot-starter-actuator` | **Yes** if Actuator is needed | Choose safe metrics; never expose plaintext secrets |
+| Integration tests against real Vault in a container | `org.testcontainers:testcontainers-vault` | **Yes** in `test` scope when using Testcontainers | Container runtime and test policies |
 
-**Không hiểu sai bảng:** Spring Cloud Vault starter có thể **kéo theo** Spring Vault Core. Không khai báo cả starter và một Core với số phiên bản khác nhau chỉ để có thêm KV/Transit/PKI. Ngược lại, thêm Core đơn thuần **không tự kích hoạt** tính năng `spring.config.import: vault://` của Spring Cloud.
+**Do not misread the table:** the Spring Cloud Vault starter can **pull in** Spring Vault Core. Do not declare both the starter and Core with mismatched versions just to get KV/Transit/PKI. Conversely, adding Core alone **does not automatically enable** Spring Cloud's `spring.config.import: vault://` feature.
 
-## 3. Maven: cấu hình tối thiểu có quản lý phiên bản
+## 3. Maven: Minimal Managed Configuration
 
-### 3.1. Dùng trực tiếp Spring Vault Core trong ứng dụng Spring Boot
+### 3.1. Using Spring Vault Core Directly in a Spring Boot App
 
-Ví dụ POM cho dự án đã chọn **Spring Boot 4.1.3** (thuộc thế hệ Spring Framework 7), dùng Core **4.1.2** và Jackson 3. Khai báo BOM Boot bằng parent giúp thư viện nền như Jackson có số phiên bản nhất quán.
+Example POM for a project already on **Spring Boot 4.1.3** (Spring Framework 7 generation), using Core **4.1.2** and Jackson 3. Declaring the Boot parent BOM keeps baseline libraries like Jackson on consistent versions.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -103,15 +103,15 @@ Ví dụ POM cho dự án đã chọn **Spring Boot 4.1.3** (thuộc thế hệ 
         <dependency>
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <!-- Phiên bản do Spring Boot BOM quản lý -->
+            <!-- Version managed by the Spring Boot BOM -->
         </dependency>
     </dependencies>
 </project>
 ```
 
-Đây là **POM minh hoạ bộ dependency cho thao tác Vault Core**, chưa phải ứng dụng hoàn chỉnh: cần cấu hình bean `VaultTemplate`/`VaultOperations`, `VaultEndpoint`, TLS và phương thức xác thực workload thích hợp. Nếu bỏ parent/BOM Boot, phải chỉ rõ hoặc import quản lý phiên bản cho Jackson, Spring Framework và các dependency khác. Không sao chép một dependency thiếu `<version>` vào POM Maven không có dependency management.
+This is a **POM illustrating the dependency set for Vault Core operations**, not a complete application: you still need beans for `VaultTemplate`/`VaultOperations`, `VaultEndpoint`, TLS, and an appropriate workload authentication method. If you omit the Boot parent/BOM, you must specify or import version management for Jackson, Spring Framework, and other dependencies. Never copy a dependency missing `<version>` into a Maven POM without dependency management.
 
-Ví dụ kiểm tra nghiệp vụ KV sau khi ứng dụng đã có bean `VaultOperations`:
+Example KV operation check once the application has a `VaultOperations` bean:
 
 ```java
 import java.util.Map;
@@ -138,11 +138,11 @@ public class FeatureFlagReader {
 }
 ```
 
-Ở ví dụ, `secret` là **KV mount** và `orders/feature-flags` là path **tương đối** trong mount. `opsForKeyValue(..., KV_2)` thực hiện phần đường dẫn API của KV v2; không tự thêm `secret/data/` vào tham số `get`. Ví dụ không log dữ liệu đọc được và giả định Vault policy đã cho phép đọc đúng path.
+In this example, `secret` is the **KV mount** and `orders/feature-flags` is the **relative** path within the mount. `opsForKeyValue(..., KV_2)` handles the KV v2 API path segment; do not prepend `secret/data/` to the `get` argument. The example does not log the retrieved data and assumes the Vault policy permits reading that exact path.
 
-### 3.2. Không dùng Spring Boot
+### 3.2. Without Spring Boot
 
-Với ứng dụng Spring Framework thuần, ví dụ Maven căn bản có thể khai báo phiên bản trực tiếp:
+For a plain Spring Framework application, a minimal Maven snippet can declare versions directly:
 
 ```xml
 <dependencies>
@@ -159,11 +159,11 @@ Với ứng dụng Spring Framework thuần, ví dụ Maven căn bản có thể
 </dependencies>
 ```
 
-Đây chỉ là **đoạn dependency**. Phiên bản Jackson là ví dụ ở mốc bài viết; cần quản lý phiên bản Spring Framework 7, Spring Web, HTTP client và các mô-đun khác bằng BOM hoặc dependency management thích hợp. Spring Vault không tự động tạo ứng dụng Spring Boot; bạn chủ động khai báo Spring context/configuration để xây `VaultTemplate` và lifecycle manager.
+This is only a **dependency snippet**. The Jackson version is illustrative as of the time of writing; manage Spring Framework 7, Spring Web, the HTTP client, and other modules consistently using a BOM or dependency management. Spring Vault does not create a Spring Boot application automatically; you declare the Spring context/configuration to construct `VaultTemplate` and the lifecycle manager.
 
-## 4. Gradle Kotlin DSL: hai kiểu tích hợp
+## 4. Gradle Kotlin DSL: Two Integration Styles
 
-### 4.1. Core-only với Gradle native BOM
+### 4.1. Core-Only with Gradle Native BOM
 
 ```kotlin
 plugins {
@@ -185,11 +185,11 @@ dependencies {
 }
 ```
 
-`platform(...)` là cơ chế native của Gradle dùng BOM để chọn phiên bản cho những artifact do BOM quản lý; việc import BOM **không tự cài** Spring Boot runtime. Nếu dự án đã dùng Boot plugin và `io.spring.dependency-management`, hãy giữ một chính sách quản lý phiên bản nhất quán, tránh ép khác phiên bản thông qua catalog, constraints hoặc `resolutionStrategy` mà không có căn cứ.
+`platform(...)` is Gradle's native mechanism for using a BOM to choose versions for BOM-managed artifacts; importing the BOM **does not automatically install** the Spring Boot runtime. If the project already uses the Boot plugin and `io.spring.dependency-management`, keep a single consistent version-management policy and avoid forcing different versions through catalogs, constraints, or `resolutionStrategy` without justification.
 
-### 4.2. Spring Cloud Vault trong ứng dụng Spring Boot
+### 4.2. Spring Cloud Vault in a Spring Boot App
 
-Khi ứng dụng cần nạp secret vào `Environment`/Config Data, dùng **Spring Cloud Vault**. Ví dụ chọn Boot **4.2.0** với Spring Cloud release train **2026.0.0**, tương ứng thế hệ Cloud Vault **5.1.x**:
+When the application needs to load secrets into `Environment`/Config Data, use **Spring Cloud Vault**. Example selecting Boot **4.2.0** with Spring Cloud release train **2026.0.0**, corresponding to the Cloud Vault **5.1.x** generation:
 
 ```kotlin
 plugins {
@@ -208,15 +208,15 @@ dependencies {
 }
 ```
 
-Đây là ví dụ dependency của **ứng dụng có Spring Boot**, không phải cấu hình Vault đầy đủ. Trong `application.yml` còn cần `spring.config.import: "vault://"`, địa chỉ Vault, TLS, workload auth và role phù hợp. Ở đây **không ghi phiên bản starter**: Cloud BOM chịu trách nhiệm chọn; cũng không thêm `spring-vault-core` một lần nữa với phiên bản tuỳ ý.
+This is a dependency example for a **Spring Boot application**, not a complete Vault configuration. In `application.yml`, you still need `spring.config.import: "vault://"`, Vault address, TLS, workload auth, and the right role. Notice **no version is written on the starter**: the Cloud BOM handles selecting it, and `spring-vault-core` is not added a second time with an arbitrary version.
 
-Tham khảo: [Spring Cloud Vault Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html), [Spring Cloud – Release train compatibility](https://spring.io/projects/spring-cloud/).
+References: [Spring Cloud Vault Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html), [Spring Cloud – Release train compatibility](https://spring.io/projects/spring-cloud/).
 
-## 5. Các dependency tùy chọn cần hiểu sâu
+## 5. Optional Dependencies to Understand Deeply
 
-### 5.1. Jackson 3 / Jackson 2: hỗ trợ JSON, không phải API Vault riêng
+### 5.1. Jackson 3 / Jackson 2: JSON Support, Not a Separate Vault API
 
-Spring Vault 4.x **không kéo Jackson vào transitively** để ứng dụng tự chọn thế hệ JSON. Cấu hình được khuyến nghị trên Spring Framework 7 là **Jackson 3**:
+Spring Vault 4.x **does not pull Jackson in transitively**, leaving the choice of JSON generation to the application. The recommended setup on Spring Framework 7 is **Jackson 3**:
 
 ```xml
 <dependency>
@@ -225,15 +225,15 @@ Spring Vault 4.x **không kéo Jackson vào transitively** để ứng dụng t�
 </dependency>
 ```
 
-Mẫu này giả định đã có BOM quản lý phiên bản. Nếu hệ thống bắt buộc Jackson 2, cần đánh giá nhóm `com.fasterxml.jackson.core:jackson-databind` cùng các mapper/converter tương ứng; Spring Vault 4.x còn duy trì tương thích với Jackson 2. **Khi Jackson 2 và 3 cùng tồn tại, Spring Vault ưu tiên Jackson 3**, nên các custom serializer, Kotlin module và kiểu domain cần kiểm thử lại.
+This snippet assumes a BOM manages the version. If a system requires Jackson 2, evaluate `com.fasterxml.jackson.core:jackson-databind` together with its matching mappers/converters; Spring Vault 4.x retains Jackson 2 compatibility. **When both Jackson 2 and 3 are present, Spring Vault prefers Jackson 3**, so custom serializers, Kotlin modules, and domain types must be re-tested.
 
-Lỗi thường gặp: ứng dụng có `spring-vault-core` nhưng thiếu thư viện JSON, dẫn đến lỗi chuyển đổi message khi gửi/nhận Vault response. Cũng có thể phát sinh lỗi do Spring Boot BOM quản lý Jackson 3 nhưng ứng dụng ép `jackson-databind` 2.x hoặc một plugin kéo hai dòng với custom module chưa tương thích. Xem `dependency:tree` hoặc `dependencyInsight` để kết luận.
+Common failure: an application has `spring-vault-core` but lacks a JSON library, causing message conversion failures when sending/receiving Vault responses. Errors can also happen when the Spring Boot BOM manages Jackson 3 while the app forces `jackson-databind` 2.x or a plugin pulls in both generations with incompatible custom modules. Inspect `dependency:tree` or `dependencyInsight` to be certain.
 
-Nguồn: [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html).
+Source: [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html).
 
-### 5.2. Reactive: `spring-webflux` và Reactor
+### 5.2. Reactive: `spring-webflux` and Reactor
 
-`spring-vault-core` chứa `ReactiveVaultTemplate`/`ReactiveVaultOperations`, nhưng thực thi reactive dựa vào **Spring WebFlux/WebClient và Project Reactor**. Nếu ứng dụng đã dùng `spring-boot-starter-webflux` thì thường đã có chúng. Nếu ứng dụng chỉ cần reactive client mà không cần khởi chạy web server, có thể chỉ thêm:
+`spring-vault-core` includes `ReactiveVaultTemplate`/`ReactiveVaultOperations`, while reactive execution relies on **Spring WebFlux/WebClient and Project Reactor**. If the application already uses `spring-boot-starter-webflux`, they are usually already present. If the application only needs a reactive client without starting a web server, you can add only:
 
 ```kotlin
 dependencies {
@@ -243,15 +243,15 @@ dependencies {
 }
 ```
 
-Giả định block này nằm trong build đã import BOM Spring tương thích. `spring-webflux` kéo Reactor qua các phụ thuộc của nó; nếu dùng một transport cụ thể như Reactor Netty, bổ sung và cấu hình transport đó. Không bắt buộc chạy Spring WebFlux HTTP server để gọi Vault bằng reactive client.
+This assumes the block sits inside a build that imports a compatible Spring BOM. `spring-webflux` pulls in Reactor via its dependencies; if you use a specific transport like Reactor Netty, add and configure that transport. You do not have to run a Spring WebFlux HTTP server to call Vault with the reactive client.
 
-`ReactiveVaultTemplate` trả về `Mono`/`Flux` và dùng một `ReactiveSessionManager` để tái sử dụng token theo vòng đời; tránh gọi `block()` trong reactive event loop. Kiểm thử cả reauthentication, timeout và cancellation, vì chỉ biên dịch thành công không xác nhận HTTP client và token supplier đã được cấu hình.
+`ReactiveVaultTemplate` returns `Mono`/`Flux` and uses a `ReactiveSessionManager` to reuse tokens across their lifecycle; avoid calling `block()` inside reactive event loops. Test reauthentication, timeouts, and cancellation too, because compiling cleanly does not confirm the HTTP client and token supplier are configured.
 
-Nguồn: [Spring Vault – Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html).
+Source: [Spring Vault – Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html).
 
-### 5.3. Spring Data repositories: `spring-data-keyvalue`
+### 5.3. Spring Data Repositories: `spring-data-keyvalue`
 
-Bạn có thể thao tác KV trực tiếp qua `VaultTemplate` mà **không cần Spring Data**. Chỉ khi muốn interface kiểu `CrudRepository`, mapping entity, truy vấn theo định danh, hãy thêm `spring-data-keyvalue` (cùng `spring-data-commons`, thường đến transitively). Các lớp tích hợp Vault repository đã nằm trong Core; **không có yêu cầu cài một JAR `spring-vault-repositories` riêng**.
+You can work with KV directly via `VaultTemplate` **without Spring Data**. Only when you want a `CrudRepository`-style interface, entity mapping, and ID-based queries should you add `spring-data-keyvalue` (plus `spring-data-commons`, usually brought in transitively). The Vault repository integration classes are already inside Core; **there is no separate `spring-vault-repositories` JAR to install**.
 
 ```xml
 <dependencies>
@@ -263,51 +263,51 @@ Bạn có thể thao tác KV trực tiếp qua `VaultTemplate` mà **không cầ
     <dependency>
         <groupId>org.springframework.data</groupId>
         <artifactId>spring-data-keyvalue</artifactId>
-        <!-- Version từ BOM Spring Data/Spring Boot tương thích -->
+        <!-- Version from compatible Spring Data / Spring Boot BOM -->
     </dependency>
 </dependencies>
 ```
 
-Sau đó kích hoạt repository bằng `@EnableVaultRepositories` và cung cấp bean `VaultTemplate`. Cơ chế repository phát hiện mount qua API `sys/internal/ui/mounts/...` nên phải thiết kế policy để nhận diện được mount; không phải cứ có quyền `read` secret là mọi thao tác repository đều hoạt động. Đối với KV v2, `CrudRepository.delete()` thực hiện xoá logic theo semantics của API versioned KV; **không tương đương destroy vĩnh viễn mọi phiên bản**.
+Then enable repositories with `@EnableVaultRepositories` and provide a `VaultTemplate` bean. Repository mount discovery calls `sys/internal/ui/mounts/...`, so policies must allow mount inspection; having `read` access to secrets alone does not guarantee all repository operations succeed. For KV v2, `CrudRepository.delete()` performs a logical delete following versioned KV API semantics; **it is not equivalent to permanently destroying all versions**.
 
-Không xem Vault repositories như một cơ sở dữ liệu truy vấn tùy ý: KV có semantics và khả năng query hạn chế, nên khi chỉ cần vài secret hạ tầng, `VaultTemplate` đơn giản và dễ kiểm soát hơn.
+Do not treat Vault repositories as an arbitrary query database: KV has limited query semantics, so when you only need a few infrastructure secrets, `VaultTemplate` is simpler and easier to control.
 
-Nguồn: [Spring Vault – Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html).
+Source: [Spring Vault – Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html).
 
-### 5.4. Xác thực workload: SDK bổ sung chỉ cho những cơ chế cần SDK
+### 5.4. Workload Authentication: Add Cloud SDKs Only for Mechanisms That Require Them
 
-Spring Vault Core hỗ trợ nhiều `ClientAuthentication`: AppRole, Kubernetes, JWT, token, cert, AWS, Azure, GCP... Nhưng **hỗ trợ phương thức xác thực trong Core không đồng nghĩa đã mang tất cả SDK cloud**.
+Spring Vault Core supports multiple `ClientAuthentication` mechanisms: AppRole, Kubernetes, JWT, token, cert, AWS, Azure, GCP, etc. However, **support in Core does not mean all cloud SDKs are bundled**.
 
-| Workload/auth method | Nguồn định danh cần có | Dependency bổ sung thường cần |
+| Workload / Auth Method | Identity Source Needed | Extra Dependency Commonly Needed |
 | --- | --- | --- |
-| Kubernetes | ServiceAccount JWT được mount vào pod, Vault Kubernetes role | Thường **không** cần Kubernetes Java client |
-| JWT | Workload-provided JWT/JWT supplier, Vault JWT role | Thường **không** cần SDK cloud |
-| AppRole | Role ID và Secret ID được cấp/unwrap an toàn | Không nhất thiết cần SDK ngoài |
-| AWS IAM | IAM credentials từ metadata/credential provider và chữ ký AWS V4 | `com.amazonaws:aws-java-sdk-core` theo tài liệu `AwsIamAuthentication` |
-| GCP IAM Credentials | Tài khoản có quyền gọi `signJwt`, role Vault GCP | `com.google.cloud:google-cloud-iamcredentials` theo tài liệu `GcpIamCredentialsAuthentication` |
-| TLS certificate | Client cert + private key trong keystore và truststore | Không nhất thiết cần cloud SDK; cần cấu hình SSL |
+| Kubernetes | ServiceAccount JWT mounted in the pod, Vault Kubernetes role | Usually **no** Kubernetes Java client needed |
+| JWT | Workload-provided JWT / JWT supplier, Vault JWT role | Usually **no** cloud SDK needed |
+| AppRole | Provisioned/unwrapped Role ID and Secret ID | Does not necessarily need an external SDK |
+| AWS IAM | IAM credentials from metadata/credential provider and AWS V4 signature | `com.amazonaws:aws-java-sdk-core` per `AwsIamAuthentication` docs |
+| GCP IAM Credentials | Account with `signJwt` permission, Vault GCP role | `com.google.cloud:google-cloud-iamcredentials` per `GcpIamCredentialsAuthentication` docs |
+| TLS certificate | Client cert + private key in keystore and truststore | Does not require a cloud SDK; requires SSL configuration |
 
-Ví dụ chỉ khi chọn **AWS IAM authentication**:
+Example only when choosing **AWS IAM authentication**:
 
 ```xml
 <dependency>
     <groupId>com.amazonaws</groupId>
     <artifactId>aws-java-sdk-core</artifactId>
-    <!-- Version chọn theo dependency management được hỗ trợ -->
+    <!-- Version chosen per supported dependency management -->
 </dependency>
 ```
 
-**Không thêm AWS SDK hoặc GCP SDK nếu chỉ dùng Kubernetes/JWT/AppRole**. Với AWS/GCP, cần xác nhận API auth chính xác theo bản Spring Vault đang dùng, credentials provider, quyền IAM và Vault role; SDK có mặt không thể thay thế Vault ACL. Một số cơ chế chỉ có đường đồng bộ hoặc hạn chế reactive, vì vậy không suy rằng mọi auth implementation hoạt động giống nhau với `ReactiveVaultTemplate`.
+**Do not add the AWS SDK or GCP SDK if you only use Kubernetes/JWT/AppRole.** With AWS/GCP, verify the exact auth API for your Spring Vault version, credential providers, IAM permissions, and Vault role; having the SDK on the classpath never replaces Vault ACLs. Some mechanisms only support synchronous flows or have reactive limitations, so do not assume every auth implementation behaves identically with `ReactiveVaultTemplate`.
 
-Nguồn: [Spring Vault – Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
+Source: [Spring Vault – Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 
-### 5.5. HTTP client: JDK mặc định, transport ngoài khi có nhu cầu
+### 5.5. HTTP Client: JDK Default, External Transports When Needed
 
-Spring Vault 4.1 dùng **JDK `HttpClient`** làm lựa chọn mặc định khi không có HTTP client khác phù hợp. Nếu cần tính năng transport riêng, có thể chọn:
+Spring Vault 4.1 uses **JDK `HttpClient`** as the default option when no other suitable HTTP client is present. If you need specific transport capabilities, you can choose:
 
 ```xml
-<!-- Tuỳ chọn 1: Apache HttpComponents 5, chẳng hạn khi cần
-     SslConfiguration/keystore chuyên biệt -->
+<!-- Option 1: Apache HttpComponents 5, e.g., when specialized
+     SslConfiguration/keystore handling is needed -->
 <dependency>
     <groupId>org.apache.httpcomponents.client5</groupId>
     <artifactId>httpclient5</artifactId>
@@ -315,21 +315,21 @@ Spring Vault 4.1 dùng **JDK `HttpClient`** làm lựa chọn mặc định khi 
 ```
 
 ```kotlin
-// Tuỳ chọn 2: Reactor Netty khi đã theo reactive stack
+// Option 2: Reactor Netty when already on a reactive stack
 dependencies {
     implementation("io.projectreactor.netty:reactor-netty")
 }
 ```
 
-Các ví dụ này **cần BOM** hoặc phiên bản được quản lý phù hợp. Tài liệu Spring Vault còn mô tả Jetty và Apache reactive transport, nhưng không nên thêm toàn bộ transport vào cùng ứng dụng chỉ vì chúng có sẵn. Đặc biệt, tài liệu Spring Vault lưu ý `SslConfiguration` dành riêng cho Vault client chỉ áp dụng khi **Apache HttpComponents** có mặt trên classpath trong cấu hình được mô tả; xác minh client thực tế khi cần mTLS, custom CA, timeout hoặc proxy.
+These examples **require a BOM** or managed versions. Spring Vault docs also describe Jetty and Apache reactive transports, but you should not add every transport to the same app just because they exist. Notably, Spring Vault docs warn that Vault-client-specific `SslConfiguration` only applies when **Apache HttpComponents** is on the classpath in the documented configuration; verify the active client when you need mTLS, custom CAs, timeouts, or proxies.
 
-Không bật **wire logging** cho HTTP client trong môi trường chạy thật nếu không có kiểm soát chặt: header Vault token và body chứa secret có thể bị ghi ra log. Khi nâng từ 3.x, lưu ý Spring Vault 4.0 đã **bỏ hỗ trợ OkHttp**, nên không chỉ thay version mà cần cập nhật request factory nếu đang dùng OkHttp.
+Do not enable **wire logging** for HTTP clients in production without strict controls: Vault token headers and secret-bearing bodies can leak into logs. When upgrading from 3.x, remember Spring Vault 4.0 **dropped OkHttp support**, so bumping the version alone is not enough—you must update the request factory if you used OkHttp.
 
-Nguồn: [Spring Vault – HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html), [Spring Vault 4.0 GA](https://spring.io/blog/2025/11/18/spring-vault-4-0-goes-ga/).
+Sources: [Spring Vault – HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html), [Spring Vault 4.0 GA](https://spring.io/blog/2025/11/18/spring-vault-4-0-goes-ga/).
 
-### 5.6. Spring Cloud Vault starter: dùng khi cần cấu hình ứng dụng
+### 5.6. Spring Cloud Vault Starter: When Application Configuration Is Needed
 
-Core giúp code **chủ động gọi** `VaultTemplate`. Spring Cloud Vault starter dùng **Config Data API** để lấy secret từ Vault đưa vào Spring `Environment` theo application/profile. Với ứng dụng Spring Boot:
+Core lets code **explicitly call** `VaultTemplate`. The Spring Cloud Vault starter uses the **Config Data API** to pull secrets from Vault into Spring `Environment` by application/profile. For a Spring Boot application:
 
 ```xml
 <dependencyManagement>
@@ -352,9 +352,9 @@ Core giúp code **chủ động gọi** `VaultTemplate`. Spring Cloud Vault star
 </dependencies>
 ```
 
-Ví dụ này giả định dự án đã dùng **Boot 4.2.0** và BOM Boot tương ứng. Nếu đang dùng Boot 4.0/4.1, phải tra release train Cloud phù hợp (ví dụ dòng `2025.1.x`), không tự gắn `2026.0.0` theo số mới nhất. Starter có thể tự kéo Core; cần xem dependency tree trước khi thêm hoặc override Core.
+This example assumes the project already uses **Boot 4.2.0** and its matching Boot BOM. If using Boot 4.0/4.1, look up the matching Cloud release train (for example, the `2025.1.x` line) rather than picking `2026.0.0` just because it is the newest. The starter pulls in Core; inspect the dependency tree before adding or overriding Core.
 
-Mẫu `application.yml` minh họa workload Kubernetes:
+Illustrative `application.yml` for a Kubernetes workload:
 
 ```yaml
 spring:
@@ -373,15 +373,15 @@ spring:
         backend: secret
 ```
 
-Tên host, role, mount chỉ là ví dụ. Workload cần ServiceAccount JWT, Vault Kubernetes auth role, Vault policy tối thiểu và kết nối TLS tin cậy. Cấu hình này **không tự thay thế** một tiến trình cập nhật credential động cho JDBC hoặc TLS/PKI sau khi ứng dụng đã khởi động.
+Hostnames, roles, and mounts are illustrative only. The workload needs a ServiceAccount JWT, a Vault Kubernetes auth role, a least-privilege Vault policy, and trusted TLS connectivity. This configuration **does not automatically replace** a dynamic credential rotation process for JDBC or TLS/PKI after the application has started.
 
-Nguồn: [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html), [Spring Cloud Vault – Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
+Sources: [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html), [Spring Cloud Vault – Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
 
-### 5.7. Giám sát và kiểm thử: tách khỏi runtime Core
+### 5.7. Observability and Testing: Keep Separate from Core Runtime
 
-Với Spring Boot, thêm `spring-boot-starter-actuator` khi cần kiểm tra sức khoẻ ứng dụng và gửi metric qua Micrometer; yêu cầu này thuộc **quan sát ứng dụng**, không phải một thành phần bắt buộc để `VaultTemplate` hoạt động. Chọn metric như lỗi xác thực, timeout, lỗi renew/rotation token và lease, thời gian phản hồi, trạng thái kết nối; **không** đưa token, path chứa thông tin nhạy cảm hay giá trị secret vào label, log hoặc trace.
+With Spring Boot, add `spring-boot-starter-actuator` when you need application health checks and Micrometer metrics; this belongs to **application observability**, not a mandatory requirement for `VaultTemplate` to work. Choose metrics such as auth errors, timeouts, token/lease renew and rotation failures, response latency, and connection state; **never** put tokens, sensitive paths, or secret values into labels, logs, or traces.
 
-Nếu muốn integration test với Vault thực thay cho mock, Testcontainers hiện cung cấp module riêng:
+If you want integration tests against a real Vault instead of mocks, Testcontainers provides a dedicated module:
 
 ```xml
 <dependency>
@@ -398,27 +398,27 @@ dependencies {
 }
 ```
 
-Phiên bản trên là ví dụ công bố trong tài liệu Testcontainers tại thời điểm tham chiếu; có thể thay bằng BOM/quản lý test dependency tương thích. Testcontainers **chỉ phục vụ test**, không đưa vào `implementation`/runtime production. Test cần khởi tạo container và bật đúng mount KV/Transit/PKI, xác thực workload giả lập phù hợp, cấp policy tối thiểu; từ đó kiểm tra cả đường thành công và lỗi 403, 404, timeout/lease hết hạn.
+The version above is an example published in Testcontainers docs at the reference date; you may replace it with a compatible BOM/test dependency manager. Testcontainers is **for testing only**—never place it in `implementation`/production runtime. Tests should start the container, enable the right KV/Transit/PKI mounts, configure realistic workload authentication, and grant least-privilege policies, verifying both happy paths and 403, 404, and timeout/lease-expiration cases.
 
-Chỉ mock `VaultOperations` giúp unit test thuật toán nghiệp vụ, **không** chứng minh Vault role, mount path, TLS, KV v1/v2 hoặc phiên bản HTTP client đã đúng.
+Mocking `VaultOperations` only unit-tests business logic; it does **not** prove Vault roles, mount paths, TLS, KV v1/v2, or HTTP client versions are right.
 
-Nguồn: [Testcontainers – HashiCorp Vault module](https://java.testcontainers.org/modules/vault/).
+Source: [Testcontainers – HashiCorp Vault Module](https://java.testcontainers.org/modules/vault/).
 
-## 6. Phân biệt dependency của Java với cấu hình Vault Server
+## 6. Separating Java Dependencies from Vault Server Configuration
 
-Những capability sau **đã nằm trong Spring Vault Core**, nhưng chỉ hoạt động khi Vault server được cấu hình:
+The following capabilities are **already built into Spring Vault Core**, yet only work when the Vault server is configured:
 
-| Capability | API Spring Vault | Cấu hình Vault Server bắt buộc |
+| Capability | Spring Vault API | Required Vault Server Configuration |
 | --- | --- | --- |
-| KV secret | `opsForKeyValue(mount, KV_1/KV_2)`, `opsForVersionedKeyValue(mount)` | Mount KV v1/v2, policy `read`/`create`/`update` tùy thao tác |
-| Transit encrypt/decrypt | `opsForTransit(mount)` | Transit engine, key và policy trên `encrypt/decrypt` |
-| PKI issue/revoke | `opsForPki(mount)` | PKI engine, CA/role, giới hạn TTL/CN, policy cấp/revoke |
-| Token/session lifecycle | `ClientAuthentication`, `SessionManager` | Auth mount, role/workload binding, token policy và TTL |
-| Dynamic secret lease | `SecretLeaseContainer` và các API quản lý | Secret engine cấp lease, policy renew/revoke khi cần |
+| KV secret | `opsForKeyValue(mount, KV_1/KV_2)`, `opsForVersionedKeyValue(mount)` | KV v1/v2 mount, `read`/`create`/`update` policies per operation |
+| Transit encrypt/decrypt | `opsForTransit(mount)` | Transit engine, key, and policies on `encrypt/decrypt` |
+| PKI issue/revoke | `opsForPki(mount)` | PKI engine, CA/role, TTL/CN constraints, issue/revoke policies |
+| Token/session lifecycle | `ClientAuthentication`, `SessionManager` | Auth mount, role/workload binding, token policy and TTL |
+| Dynamic secret lease | `SecretLeaseContainer` and management APIs | Lease-issuing secrets engine, renew/revoke policies as needed |
 
-Ví dụ: thêm `spring-vault-core` **không** tạo Transit key `orders-key` trên Vault server, cũng không cho quyền `update` đối với `transit/encrypt/orders-key`. Tương tự, thêm `spring-cloud-starter-vault-config` không bảo đảm Kubernetes role đã được cấp quyền truy cập KV mount. Chẩn đoán `403 Forbidden` phải bắt đầu từ token/policy/path, không mặc định coi là thiếu JAR.
+For example: adding `spring-vault-core` does **not** create the Transit key `orders-key` on the Vault server, nor does it grant `update` capability on `transit/encrypt/orders-key`. Similarly, adding `spring-cloud-starter-vault-config` does not guarantee the Kubernetes role has access to the KV mount. Diagnosing `403 Forbidden` should start from token/policy/path, not by assuming a missing JAR.
 
-## 7. Kiểm tra dependency tree và phát hiện lỗi
+## 7. Inspecting the Dependency Tree and Catching Errors
 
 **Maven:**
 
@@ -438,48 +438,48 @@ mvn dependency:tree
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-data-keyvalue
 ```
 
-Trên Windows có thể dùng `gradlew.bat`. Kiểm tra cả `compileClasspath` và `runtimeClasspath` khi kết quả khác nhau. `optional`, `exclude`, BOM và dependency override đều có thể làm thư viện được yêu cầu khác thư viện thực tế được nạp.
+On Windows, you can use `gradlew.bat`. Check both `compileClasspath` and `runtimeClasspath` when outputs differ. `optional`, `exclude`, BOMs, and dependency overrides can all cause requested versions to differ from what is actually loaded.
 
-| Triệu chứng | Khả năng liên quan tới dependency | Việc cần kiểm tra |
+| Symptom | Likely Dependency Cause | What to Check |
 | --- | --- | --- |
-| `NoClassDefFoundError` cho Jackson converter/mapper | Thiếu mapper hoặc hai thế hệ Jackson không nhất quán | Cây phụ thuộc JSON, BOM, module custom |
-| Lỗi liên quan `WebClient`/`Mono` | Thiếu `spring-webflux`/Reactor hoặc bị exclude | Runtime classpath reactive và HTTP connector |
-| Lỗi khi bật `@EnableVaultRepositories` | Thiếu Spring Data KeyValue/Commons hoặc không đúng thế hệ | Spring Data BOM; sau đó policy mount discovery |
-| Lỗi loại AWS credentials/GCP IAM | Thiếu SDK/cloud identity hoặc dùng sai API phiên bản | POM optional SDK và cách lấy workload credential |
-| `NoSuchMethodError` trong Spring Framework | Spring Vault 4.x đi cùng Spring Framework 6.x hoặc patch bị ép | `spring-core`, `spring-web`, BOM/Cloud train |
-| Không có bean `VaultTemplate` | Core không tự tạo mọi bean trong mọi kiểu ứng dụng | `@Configuration` thủ công hoặc starter/autoconfiguration |
-| `403` từ Vault khi đọc KV/Transit/PKI | Thường do ACL/auth/namespace, không phải thiếu JAR | Token policies, path, mount và capability |
-| KV trả dữ liệu rỗng/`404` | KV v1/v2 và path API bị nhầm | Mount version, `secret/data/...` và API domain |
+| `NoClassDefFoundError` for Jackson converter/mapper | Missing mapper or inconsistent mixing of two Jackson generations | JSON dependency tree, BOM, custom modules |
+| Errors involving `WebClient`/`Mono` | Missing `spring-webflux`/Reactor or excluded | Reactive runtime classpath and HTTP connector |
+| Errors when enabling `@EnableVaultRepositories` | Missing Spring Data KeyValue/Commons or wrong generation | Spring Data BOM; then mount discovery policy |
+| AWS credentials / GCP IAM class errors | Missing SDK/cloud identity or wrong API version | Optional SDK in POM and workload credential retrieval |
+| `NoSuchMethodError` in Spring Framework | Spring Vault 4.x paired with Spring Framework 6.x or forced patch | `spring-core`, `spring-web`, BOM/Cloud train |
+| Missing `VaultTemplate` bean | Core does not auto-create all beans in every app type | Manual `@Configuration` or starter/auto-configuration |
+| `403` from Vault on KV/Transit/PKI | Usually ACL/auth/namespace, not a missing JAR | Token policies, paths, mounts, and capabilities |
+| KV returns empty data / `404` | KV v1/v2 and API path mismatch | Mount version, `secret/data/...`, and domain API |
 
-Trong Spring Vault **4.0.x/4.1.x**, cần chú ý **CVE-2026-41698** liên quan path traversal qua secret path. Spring đã công bố bản sửa trong **4.0.5 và 4.1.2** ngày **19/11/2026**. Release train/BOM quản lý dependency không bảo đảm Core được resolve về patch đã sửa: kiểm tra classpath cuối cùng và đối chiếu [thông báo bản vá](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/).
+In Spring Vault **4.0.x/4.1.x**, watch out for **CVE-2026-41698** involving path traversal via secret paths. Spring published fixes in **4.0.5 and 4.1.2** on **2026-11-19**. A BOM/release train managing dependencies does not guarantee Core resolves to the patched release: inspect the final classpath and cross-check the [patch announcement](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/).
 
-## 8. Bài tập lựa chọn dependency
+## 8. Dependency Selection Scenarios
 
-**Tình huống A — API Java cần đọc KV v2 và gọi Transit:** chọn `spring-vault-core` cùng Jackson phù hợp và HTTP client mặc định. Tạo bean `VaultOperations`, cấu hình workload auth, ACL KV/Transit và test kết nối. **Không** thêm Spring Data repositories, Cloud Vault starter hay SDK AWS nếu không sử dụng.
+**Scenario A — Java API needing KV v2 reads and Transit calls:** pick `spring-vault-core` with a compatible Jackson and the default HTTP client. Create a `VaultOperations` bean, configure workload auth and KV/Transit ACLs, and test connectivity. **Do not** add Spring Data repositories, the Cloud Vault starter, or the AWS SDK if unused.
 
-**Tình huống B — Spring Boot đọc DB credentials từ Vault khi khởi động:** chọn Cloud Vault starter theo BOM Boot + Cloud, bật Config Data và cấu hình secrets backend. Nếu credential có TTL/lease và cần rotation khi đang chạy, phải thiết kế vòng đời/refresh cụ thể; nạp property một lần không làm mọi connection pool tự nhận mật khẩu mới.
+**Scenario B — Spring Boot reading DB credentials from Vault at startup:** pick the Cloud Vault starter aligned with Boot + Cloud BOMs, enable Config Data, and configure the secrets backend. If credentials carry a TTL/lease and need runtime rotation, design explicit lifecycle/refresh handling; loading properties once does not make every connection pool adopt new passwords automatically.
 
-**Tình huống C — dịch vụ reactive trên Kubernetes:** chọn Core + WebFlux/Reactor và reactive client, xác thực bằng ServiceAccount JWT. Không cần Kubernetes Java SDK chỉ để gửi token đăng nhập Vault; kiểm tra `ReactiveSessionManager` và thời gian hết hạn token.
+**Scenario C — Reactive service on Kubernetes:** pick Core + WebFlux/Reactor and a reactive client, authenticating with the ServiceAccount JWT. You do not need the Kubernetes Java SDK just to send the token to log in to Vault; verify `ReactiveSessionManager` and token expiration.
 
-**Tình huống D — lưu entity dưới dạng KV repository:** chọn Core + Spring Data KeyValue và bật `@EnableVaultRepositories`. Thiết kế policy cho mount discovery, kiểm tra semantics xóa của KV v2; không dùng Vault repository như cơ sở dữ liệu hỗ trợ mọi kiểu truy vấn.
+**Scenario D — Storing entities as a KV repository:** pick Core + Spring Data KeyValue and enable `@EnableVaultRepositories`. Grant policies for mount discovery and verify KV v2 delete semantics; do not use Vault repositories as a general-purpose query database.
 
-**Tình huống E — kiểm thử lỗi Transit/PKI và ACL:** thêm Testcontainers Vault ở **test scope**, bật engines và tạo policy trong container. Kiểm tra trường hợp thành công, thiếu quyền, token hết hạn, TLS/timeout và không xuất secret trong test report.
+**Scenario E — Testing Transit/PKI and ACL errors:** add Testcontainers Vault in **test scope**, enable engines, and create policies inside the container. Test success cases, missing permissions, expired tokens, and TLS/timeouts without exposing secrets in test reports.
 
-## 9. Checklist trước khi chốt bộ phụ thuộc
+## 9. Checklist Before Locking the Dependency Set
 
-- [ ] Java runtime/JDK và Spring Framework tương thích với dòng Spring Vault đã chọn.
-- [ ] `spring-vault-core` có đúng một phiên bản thực sự được resolve; các BOM không kéo về thế hệ khác.
-- [ ] Có Jackson tương thích; biết rõ Jackson 2 hay Jackson 3 đang được dùng.
-- [ ] Chỉ bổ sung WebFlux/Reactor nếu dùng reactive; Spring Data KeyValue nếu dùng repositories; SDK cloud nếu phương thức auth yêu cầu.
-- [ ] Đã quyết định dùng Core trực tiếp hay Cloud Vault starter; nếu dùng Cloud Vault đã chọn đúng Spring Cloud release train.
-- [ ] Đã xác minh HTTP client/TLS/timeout và loại bỏ logging có thể làm lộ secret/token.
-- [ ] Vault mount, role, policy, KV version, Transit key/PKI role và vòng đời token/lease được kiểm thử.
-- [ ] Có unit/integration test đúng phạm vi, trong đó dependency Testcontainers chỉ nằm ở test.
-- [ ] Đã kiểm tra patch bảo mật và cây phụ thuộc cuối cùng trước khi phát hành.
+- [ ] Java runtime/JDK and Spring Framework are compatible with the chosen Spring Vault line.
+- [ ] `spring-vault-core` resolves to a single exact version; no BOM pulls in another generation.
+- [ ] A compatible Jackson library is present; it is clear whether Jackson 2 or Jackson 3 is active.
+- [ ] WebFlux/Reactor is added only if using reactive; Spring Data KeyValue only if using repositories; cloud SDKs only if required by the auth method.
+- [ ] You have decided explicitly between direct Core and the Cloud Vault starter; if using Cloud Vault, the matching Spring Cloud release train is selected.
+- [ ] HTTP client/TLS/timeouts are verified and logging that could expose secrets/tokens is removed.
+- [ ] Vault mounts, roles, policies, KV version, Transit keys/PKI roles, and token/lease lifecycles are tested.
+- [ ] Unit/integration tests are scoped properly, with Testcontainers dependencies strictly in test scope.
+- [ ] Security patches and the final dependency tree are verified before release.
 
-**Ghi nhớ:** `spring-vault-core` là điểm khởi đầu cho API Vault; **JSON/reactive/repositories/cloud SDK/HTTP client** là các lựa chọn theo tính năng; **Spring Cloud Vault** giải quyết import cấu hình; còn **Vault Server + policy** quyết định quyền và hành vi runtime. Cài đủ JAR là điều kiện kỹ thuật ban đầu, kiểm chứng runtime và quyền workload mới xác nhận tích hợp hoạt động.
+**Key takeaway:** `spring-vault-core` is the starting point for Vault APIs; **JSON/reactive/repositories/cloud SDKs/HTTP clients** are feature-driven additions; **Spring Cloud Vault** handles configuration import; and **Vault Server + policies** govern runtime permissions and behavior. Having the right JARs is the initial technical prerequisite; verifying runtime behavior and workload permissions proves the integration works.
 
-### Nguồn tham khảo
+### References
 
 1. [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
 2. [Spring Vault – Getting Started](https://docs.spring.io/spring-vault/reference/introduction/getting-started.html)
@@ -491,4 +491,4 @@ Trong Spring Vault **4.0.x/4.1.x**, cần chú ý **CVE-2026-41698** liên quan 
 8. [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html)
 9. [Spring Cloud – Release Train Compatibility](https://spring.io/projects/spring-cloud/)
 10. [Testcontainers – HashiCorp Vault Module](https://java.testcontainers.org/modules/vault/)
-11. [Spring Vault 4.0.5/4.1.2 – Security Fixes, 19/11/2026](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+11. [Spring Vault 4.0.5/4.1.2 – Security Fixes, 2026-11-19](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)

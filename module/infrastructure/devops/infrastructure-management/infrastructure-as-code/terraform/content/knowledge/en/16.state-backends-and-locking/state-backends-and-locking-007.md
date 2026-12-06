@@ -1,280 +1,280 @@
-# Sử dụng force-unlock chỉ sau khi xác minh không còn tiến trình sở hữu
+# Using force-unlock Only After Verifying No Owning Process Remains
 
-## 1. Vì sao Terraform khóa state?
+## 1. Why Does Terraform Lock State?
 
-Terraform state là dữ liệu dùng để ánh xạ cấu hình với tài nguyên thực tế. Khi hai tiến trình cùng đọc rồi ghi state trong lúc triển khai, một tiến trình có thể ghi đè thông tin mà tiến trình kia vừa cập nhật. Hậu quả có thể là state không còn phản ánh đúng tài nguyên, lần plan tiếp theo đề xuất tạo lại hoặc xóa nhầm đối tượng, hoặc nhóm vận hành mất khả năng quản lý một phần hạ tầng.
+Terraform state is data used to map configuration to real-world resources. When two processes simultaneously read and write state during deployment, one process can overwrite information the other just updated. Consequences can include state no longer accurately reflecting resources, the next plan proposing to recreate or accidentally delete objects, or the operations team losing management control over part of the infrastructure.
 
-Để hạn chế tình huống đó, các backend hỗ trợ locking cho phép Terraform khóa state trong những thao tác cần bảo vệ. Khi một tiến trình đang giữ khóa, tiến trình khác cần chờ hoặc bị từ chối thay vì cùng ghi state.
+To reduce that risk, backends that support locking allow Terraform to lock state during operations requiring protection. When one process holds the lock, another process must wait or be rejected rather than writing state concurrently.
 
-Trong điều kiện bình thường, Terraform tự lấy khóa khi cần và tự giải phóng sau khi thao tác kết thúc. Nếu tiến trình bị dừng bất thường, máy chạy bị mất kết nối hoặc việc giải phóng khóa không hoàn tất, state có thể còn một lock record dù không còn tiến trình thực sự làm việc. Khi đó, `terraform force-unlock` có thể được dùng để gỡ khóa bị bỏ lại.
+Under normal conditions, Terraform acquires the lock automatically when needed and releases it after the operation finishes. If a process terminates abnormally, the runner loses connectivity, or lock release fails to complete, state may retain a lock record even though no process is actually working. In such cases, `terraform force-unlock` can be used to clear an abandoned lock.
 
-Đây là thao tác quản trị nhạy cảm. Chỉ thực hiện sau khi xác minh chắc chắn không còn tiến trình Terraform sở hữu khóa. Nếu tiến trình cũ vẫn đang chạy, gỡ khóa có thể cho phép một tiến trình khác ghi state đồng thời và làm hỏng tính nhất quán của dữ liệu quản lý.
+This is a sensitive administrative operation. Perform it only after verifying with certainty that no Terraform process owns the lock. If the old process is still running, removing the lock can allow another process to write state concurrently and corrupt the consistency of management data.
 
-## 2. Cơ chế state locking hoạt động như thế nào?
+## 2. How Does the State Locking Mechanism Work?
 
-Khi backend hỗ trợ state locking, Terraform yêu cầu backend cấp khóa trước khi thực hiện thao tác cần bảo vệ. Backend lưu hoặc quản lý thông tin khóa để các tiến trình khác biết state đang được sử dụng.
+When a backend supports state locking, Terraform asks the backend to grant a lock before executing an operation needing protection. The backend stores or manages lock details so other processes know state is in use.
 
-Một lock record thường có thể chứa các thông tin như:
+A lock record typically contains fields such as:
 
-- Lock ID: định danh duy nhất của lần khóa.
-- Operation: loại thao tác đang thực hiện, ví dụ plan hoặc apply.
-- Who: thông tin tiến trình hoặc người dùng đã lấy khóa.
-- Created: thời điểm khóa được tạo.
-- Path: vị trí state hoặc đối tượng backend liên quan.
-- Version: phiên bản Terraform CLI tạo khóa.
+- Lock ID: unique identifier of the lock acquisition.
+- Operation: type of operation running, such as plan or apply.
+- Who: information about the process or user that acquired the lock.
+- Created: timestamp when the lock was created.
+- Path: state location or related backend object.
+- Version: Terraform CLI version that created the lock.
 
-Các trường cụ thể và cách backend lưu chúng có thể khác nhau. Thông tin khóa thường xuất hiện trong thông báo lỗi khi một tiến trình khác không thể lấy khóa. Hãy lưu lại Lock ID nguyên vẹn và các chi tiết liên quan để điều tra.
+Specific fields and how backends store them may vary. Lock details usually appear in the error message when another process cannot acquire the lock. Save the complete Lock ID and related details for investigation.
 
-Ví dụ thông báo khóa đang được giữ có thể cho biết thao tác, người sở hữu, thời điểm tạo và Lock ID. Thông tin này giúp xác định tiến trình nào cần được kiểm tra. Thời gian khóa lâu không tự chứng minh khóa đã bị bỏ lại; một apply có thể hợp lệ đang chạy lâu do API cloud hoặc thao tác tạo tài nguyên mất thời gian.
+For example, a held-lock message may indicate the operation, owner, creation timestamp, and Lock ID. This information identifies which process must be inspected. A long lock age does not prove the lock was abandoned; a legitimate apply may run long due to cloud APIs or time-consuming resource creation.
 
-## 3. Khi nào force-unlock là phù hợp?
+## 3. When Is force-unlock Appropriate?
 
-`terraform force-unlock LOCK_ID` gỡ khóa state được xác định bởi Lock ID trong cấu hình backend hiện tại. Trường hợp phù hợp thường là:
+`terraform force-unlock LOCK_ID` clears the state lock identified by the Lock ID in the current backend configuration. Appropriate situations typically include:
 
-- Tiến trình Terraform đã kết thúc bất thường và không còn hoạt động.
-- Máy hoặc runner sở hữu khóa đã bị dừng, mất hoặc bị hủy.
-- CI job đã kết thúc nhưng backend vẫn còn lock record.
-- Người vận hành đã xác minh không còn thao tác plan/apply/state đang chạy trên cùng state.
-- Backend và workspace đích đã được xác nhận chính xác.
+- The Terraform process terminated abnormally and is no longer active.
+- The machine or runner owning the lock was stopped, lost, or terminated.
+- The CI job ended, yet the backend still holds a lock record.
+- Operators verified no plan/apply/state operations are still running against the same state.
+- The target backend and workspace have been confirmed accurately.
 
-Ví dụ, một runner CI bị hủy cưỡng bức khi apply đang chạy. Sau khi xác minh job đã kết thúc, runner không còn tiến trình Terraform và không có người vận hành nào tiếp tục thao tác trên state, lock record vẫn tồn tại. Khi đó có thể cần force-unlock để khôi phục khả năng làm việc.
+For example, a CI runner is forcibly terminated mid-apply. After verifying the job ended, the runner no longer has a Terraform process, and no operator is continuing operations on state, the lock record remains. In that case, `force-unlock` may be required to restore usability.
 
-Force-unlock không phải cách xử lý mặc định cho mọi lỗi khóa. Nếu tiến trình đang chạy, nếu chưa xác định được người sở hữu hoặc nếu chỉ có một cảnh báo timeout, hãy tiếp tục điều tra và chờ thay vì gỡ khóa.
+Force-unlock is not the default response for every lock error. If a process is still running, if the owner has not been identified, or if you only encountered a timeout warning, keep investigating and wait rather than clearing the lock.
 
-## 4. Khi nào tuyệt đối không nên force-unlock?
+## 4. When Must You Absolutely Not force-unlock?
 
-Không gỡ khóa khi có bằng chứng hoặc khả năng hợp lý rằng tiến trình sở hữu vẫn đang hoạt động:
+Do not remove a lock when there is evidence or reasonable possibility that the owning process is still active:
 
-- Pipeline apply vẫn ở trạng thái running hoặc đang chờ thao tác cloud hoàn tất.
-- Một terminal hoặc máy vận hành khác đang chạy Terraform trên cùng backend/workspace.
-- Log cho thấy thao tác vẫn đang gửi yêu cầu đến provider.
-- Người sở hữu khóa chưa xác nhận đã dừng tiến trình.
-- Chỉ vì lock đã tồn tại lâu mà chưa kiểm tra tiến trình.
-- Chưa biết khóa thuộc backend, workspace hoặc state nào.
+- The apply pipeline is still in a running state or waiting for cloud operations to complete.
+- Another terminal or operator workstation is running Terraform against the same backend/workspace.
+- Logs show the operation is still sending requests to providers.
+- The lock owner has not confirmed that the process stopped.
+- Merely because the lock has existed for a long time without checking the process.
+- You do not yet know which backend, workspace, or state the lock belongs to.
 
-Không dùng force-unlock để giải quyết xung đột do nhiều người cùng triển khai. Hãy phối hợp để xác định tiến trình đang giữ khóa, đợi nó hoàn tất hoặc yêu cầu chủ sở hữu dừng theo quy trình. Nếu cần chạy thao tác mới, đợi khóa được tiến trình hiện tại giải phóng tự động.
+Do not use `force-unlock` to resolve conflicts caused by multiple people deploying concurrently. Coordinate to identify the process holding the lock, wait for it to finish, or ask the owner to stop it through proper procedures. To run a new operation, wait for the lock to be released automatically by the current process.
 
-## 5. Quy trình xác minh chủ sở hữu khóa
+## 5. Procedure for Verifying the Lock Owner
 
-Trước khi chạy lệnh gỡ khóa, cần thu thập bằng chứng từ nhiều nguồn. Không chỉ dựa vào tuổi của lock record hoặc tên máy được ghi trong thông báo.
+Before running the unlock command, gather evidence from multiple sources. Do not rely solely on the age of the lock record or the machine name printed in the message.
 
-### 5.1. Xác nhận đúng cấu hình backend và workspace
+### 5.1. Confirm the Exact Backend Configuration and Workspace
 
-Trong thư mục root module dự kiến, kiểm tra cấu hình backend, môi trường và workspace:
+In the intended root module directory, inspect the backend configuration, environment, and workspace:
 
 ```bash
 terraform workspace show
 terraform workspace list
 ```
 
-Đối chiếu workspace với môi trường mục tiêu và quy ước backend của nhóm. Cùng một repository có thể có nhiều backend hoặc nhiều workspace; một lệnh force-unlock chạy nhầm cấu hình có thể tác động đến state khác hoặc không tìm thấy đúng lock.
+Cross-check the workspace against the target environment and the team's backend conventions. A single repository may have multiple backends or workspaces; running `force-unlock` under the wrong configuration can affect a different state or fail to find the right lock.
 
-Không thay đổi backend hoặc workspace trong lúc đang điều tra khóa. Trước tiên cần xác định state nào đang bị khóa và dùng đúng cấu hình đó để kiểm tra.
+Do not change the backend or workspace while investigating a lock. First identify which state is locked and inspect it using that exact configuration.
 
-### 5.2. Kiểm tra pipeline và runner
+### 5.2. Inspect the Pipeline and Runner
 
-Nếu khóa được tạo bởi CI/CD, kiểm tra pipeline run tương ứng:
+If the lock was created by CI/CD, inspect the corresponding pipeline run:
 
-- Job tạo khóa đang running, pending, canceled, failed hay completed?
-- Runner có còn thực thi command Terraform không?
-- Job có đang trong giai đoạn apply, refresh, state migration hoặc post-processing không?
-- Có retry hoặc job khác đang thao tác trên cùng state không?
-- Log cuối cùng cho biết tiến trình đã kết thúc hay chỉ ngừng xuất log?
+- Is the job that created the lock running, pending, canceled, failed, or completed?
+- Is the runner still executing Terraform commands?
+- Is the job in apply, refresh, state migration, or post-processing?
+- Is a retry or another job operating on the same state?
+- Do the latest logs show the process exited or merely stopped emitting output?
 
-Trạng thái job `canceled` hoặc `failed` là một dấu hiệu để điều tra, nhưng vẫn cần xác minh runner và tiến trình con đã kết thúc. Một job có thể bị hủy ở giao diện trong khi tiến trình hoặc runner còn xử lý dở.
+A `canceled` or `failed` job status is a cue to investigate, but you must still verify that the runner and child processes have exited. A job can show as canceled in the UI while the process or runner is still finishing cleanup.
 
-### 5.3. Kiểm tra máy hoặc terminal đã chạy Terraform
+### 5.3. Inspect the Machine or Terminal Running Terraform
 
-Nếu khóa được tạo từ máy của người vận hành, liên hệ chủ sở hữu hoặc kiểm tra phiên làm việc tương ứng:
+If the lock was created from an operator's machine, contact the owner or inspect the corresponding session:
 
-- Terminal có còn lệnh Terraform chạy không?
-- Tiến trình Terraform có còn tồn tại trên máy/runner không?
-- Máy có đang mất kết nối tạm thời hoặc ngủ đông không?
-- Có phiên remote shell, agent hoặc tác vụ tự động khác đang tiếp tục chạy không?
+- Does the terminal still have a Terraform command running?
+- Does the Terraform process still exist on the machine/runner?
+- Did the machine temporarily lose connectivity or go to sleep?
+- Is a remote shell session, agent, or another automated task still running?
 
-Không kết luận tiến trình đã dừng chỉ vì terminal không hiển thị output mới. Terraform có thể đang chờ provider hoặc API phản hồi.
+Do not conclude a process stopped merely because the terminal stopped showing new output. Terraform may be waiting for a provider or API response.
 
-### 5.4. Đối chiếu lock metadata và log
+### 5.4. Cross-Check Lock Metadata and Logs
 
-So sánh Lock ID, người sở hữu, operation, thời điểm tạo và backend path với pipeline/terminal đã xác định. Dùng log backend hoặc hệ thống audit nếu cần. Nếu metadata chỉ đến một runner không còn tồn tại, vẫn phải xác nhận runner đó đã bị kết thúc và không có tiến trình thay thế đang tiếp tục cùng thao tác.
+Compare the Lock ID, owner, operation, creation timestamp, and backend path against the identified pipeline/terminal. Use backend logs or audit systems if needed. If metadata points to a runner that no longer exists, still confirm that runner was terminated and no replacement process resumed the same operation.
 
-Thời điểm tạo khóa chỉ là dữ kiện hỗ trợ. Một thao tác có thể chạy lâu hơn dự kiến; tuổi khóa không phải tiêu chí duy nhất để force-unlock.
+Lock creation time is only supporting evidence. An operation can run longer than expected; lock age is never the sole criterion for `force-unlock`.
 
-## 6. Lệnh terraform force-unlock
+## 6. The terraform force-unlock Command
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 terraform force-unlock LOCK_ID
 ```
 
-Thay `LOCK_ID` bằng đúng định danh lấy từ thông báo khóa hoặc metadata đã xác minh. Terraform thường yêu cầu xác nhận tương tác trước khi gỡ khóa.
+Replace `LOCK_ID` with the exact identifier taken from the lock message or verified metadata. Terraform normally prompts for interactive confirmation before releasing the lock.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 terraform force-unlock 4f2a7b19-8c31-4c22-ae60-123456789abc
 ```
 
-Không tự tạo Lock ID và không sao chép một ID từ state hoặc môi trường khác. Lock ID xác định khóa cụ thể mà Terraform được yêu cầu gỡ.
+Do not invent a Lock ID and do not copy an ID from another state or environment. The Lock ID identifies the specific lock Terraform is instructed to remove.
 
-Tùy chọn `-force` bỏ qua bước xác nhận tương tác:
+The `-force` option skips the interactive confirmation step:
 
 ```bash
 terraform force-unlock -force LOCK_ID
 ```
 
-`-force` không làm cho thao tác an toàn hơn và không thay thế bước xác minh chủ sở hữu. Nó chỉ bỏ qua prompt xác nhận. Chỉ dùng khi quy trình tự động hóa có kiểm soát yêu cầu và tất cả điều kiện xác minh đã được đáp ứng; với thao tác thủ công, nên giữ bước xác nhận để giảm nguy cơ gõ nhầm.
+`-force` does not make the operation safer and does not replace owner verification. It only skips the confirmation prompt. Use it only when controlled automation workflows require it and all verification criteria have been met; for manual operations, keep the confirmation step to reduce typing mistakes.
 
-Lệnh này chỉ gỡ state lock. Nó không sửa cấu hình, không khôi phục state và không tạo/xóa tài nguyên cloud. Sau khi gỡ khóa, tiến trình Terraform mới có thể lấy khóa và tiếp tục thao tác state.
+This command only removes the state lock. It does not fix configuration, restore state, or create/delete cloud resources. After unlocking, a new Terraform process can acquire a lock and resume state operations.
 
-## 7. Hiểu Lock ID và bảo vệ đúng khóa
+## 7. Understanding Lock ID and Protecting the Right Lock
 
-Lock ID là định danh của lần khóa, không phải ID của workspace, resource hay backend. Terraform yêu cầu Lock ID để tránh gỡ nhầm một khóa khác. Nếu ID cung cấp không khớp với khóa hiện tại, lệnh có thể bị từ chối.
+The Lock ID is the identifier of the lock acquisition, not the ID of the workspace, resource, or backend. Terraform requires the Lock ID to avoid accidentally unlocking a different lock. If the supplied ID does not match the current lock, the command may be rejected.
 
-Khi nhận thông báo khóa, ghi lại:
+When receiving a lock message, record:
 
-| Thông tin | Mục đích |
+| Detail | Purpose |
 | --- | --- |
-| Lock ID | Chọn đúng khóa cần xác minh/gỡ |
-| Backend và state path | Xác định đối tượng state |
-| Workspace | Xác định phạm vi môi trường |
-| Operation | Biết tiến trình đang thực hiện loại thao tác nào |
-| Who | Tìm máy, runner hoặc người sở hữu |
-| Created | Đối chiếu thời gian với lịch sử pipeline/terminal |
-| Version | Hỗ trợ điều tra phiên bản CLI tạo khóa |
+| Lock ID | Selects the exact lock to verify/release |
+| Backend and state path | Identifies the state object |
+| Workspace | Identifies the environment scope |
+| Operation | Reveals what kind of operation the process is executing |
+| Who | Locates the machine, runner, or owner |
+| Created | Correlates time with pipeline/terminal history |
+| Version | Assists investigating the CLI version that created the lock |
 
-Không chia sẻ thông tin xác thực backend hoặc dữ liệu nhạy cảm khi gửi lock metadata vào ticket. Chỉ lưu các trường cần thiết để truy vết theo chính sách nội bộ.
+Do not share backend credentials or sensitive data when pasting lock metadata into a ticket. Store only the fields needed for traceability per internal policy.
 
-## 8. Điều gì xảy ra nếu gỡ khóa khi tiến trình vẫn chạy?
+## 8. What Happens If You Unlock While a Process Is Still Running?
 
-Giả sử tiến trình A đang apply và giữ khóa. Người vận hành B thấy thông báo lock, cho rằng khóa cũ và chạy force-unlock. Backend giải phóng khóa dù A vẫn còn hoạt động. Sau đó B chạy một thao tác Terraform khác và lấy được khóa mới.
+Suppose process A is applying and holds the lock. Operator B sees the lock message, assumes the lock is old, and runs `force-unlock`. The backend releases the lock even though A is still active. Then B runs another Terraform operation and acquires a new lock.
 
-Lúc này A và B có thể cùng tác động đến một state hoặc cùng đọc/ghi tài nguyên. Một tiến trình có thể ghi state dựa trên snapshot cũ trong khi tiến trình còn lại đã cập nhật state. Điều đó tạo nguy cơ:
+Now A and B can both affect the same state or read/write resources concurrently. One process might write state based on a stale snapshot while the other already updated state. That creates the risk of:
 
-- State bị ghi đè hoặc mất cập nhật mới.
-- Terraform mất ánh xạ đúng giữa resource address và tài nguyên thực tế.
-- Lần plan tiếp theo đề xuất tạo lại hoặc xóa tài nguyên ngoài ý muốn.
-- Hai lần apply cùng thay đổi một tài nguyên theo các mục tiêu khác nhau.
-- Nhóm vận hành không xác định được thao tác nào là nguồn của state hiện tại.
+- State being overwritten or losing recent updates.
+- Terraform losing accurate mappings between resource addresses and actual resources.
+- The next plan proposing to recreate or delete resources unintentionally.
+- Two applies modifying the same resource toward different goals.
+- The operations team being unable to determine which operation produced the current state.
 
-Đây là lý do cần xác minh không còn tiến trình sở hữu trước khi gỡ khóa. Force-unlock không dừng tiến trình cũ và không tự đồng bộ các lần ghi state.
+This is why you must verify no owning process remains before removing a lock. Force-unlock does not stop the old process and does not serialize state writes automatically.
 
-## 9. Phân biệt force-unlock với các cách xử lý khác
+## 9. Distinguishing force-unlock from Other Responses
 
-| Tình huống | Cách xử lý phù hợp | Vì sao |
+| Situation | Appropriate Response | Why |
 | --- | --- | --- |
-| Tiến trình Terraform vẫn chạy | Chờ hoàn tất hoặc phối hợp với chủ sở hữu | Khóa còn hợp lệ và đang bảo vệ state |
-| Lock contention tạm thời | Chờ hoặc dùng `-lock-timeout` cho lần chạy sau | Không cần gỡ khóa hợp lệ |
-| Runner bị dừng, tiến trình đã kết thúc, lock record còn tồn tại | Xác minh rồi dùng `terraform force-unlock LOCK_ID` | Khóa bị bỏ lại không còn chủ sở hữu |
-| Không xác định được backend/workspace | Dừng và xác minh cấu hình | Tránh gỡ nhầm khóa ở môi trường khác |
-| State có vẻ không nhất quán sau sự cố | Backup, kiểm tra state/plan và quy trình recovery | Gỡ khóa không sửa nội dung state |
-| Nhiều người chạy apply cùng lúc | Điều phối lịch triển khai và phân quyền | Force-unlock không giải quyết xung đột vận hành |
+| Terraform process is still running | Wait for completion or coordinate with owner | The lock is valid and actively protecting state |
+| Temporary lock contention | Wait or use `-lock-timeout` for subsequent runs | No need to remove a valid lock |
+| Runner stopped, process ended, lock record remains | Verify, then run `terraform force-unlock LOCK_ID` | Abandoned lock with no remaining owner |
+| Unsure of backend/workspace | Stop and verify configuration | Avoid removing a lock in another environment |
+| State appears inconsistent after incident | Back up, inspect state/plan, and follow recovery workflow | Removing a lock does not repair state contents |
+| Multiple people running apply simultaneously | Coordinate deployment schedule and permissions | Force-unlock does not solve operational conflicts |
 
-Nếu chỉ muốn chờ khóa được giải phóng, có thể dùng `-lock-timeout` ở lệnh Terraform hỗ trợ tùy chọn này, ví dụ:
+If you only want to wait for a lock to be released, you can use `-lock-timeout` on Terraform commands that support it, for example:
 
 ```bash
 terraform plan -lock-timeout=5m
 ```
 
-Tùy chọn này yêu cầu Terraform chờ tối đa khoảng thời gian chỉ định để lấy khóa. Nó không gỡ khóa và không làm tiến trình đang giữ khóa kết thúc.
+This option tells Terraform to wait up to the specified duration to acquire the lock. It does not remove the lock and does not terminate the lock-holding process.
 
-Không dùng `-lock=false` như cách né lock contention. Tắt locking có thể cho phép các thao tác cạnh tranh ghi cùng state, làm mất lớp bảo vệ quan trọng.
+Do not use `-lock=false` as a way to dodge lock contention. Disabling locking can allow competing operations to write to the same state, removing an essential safeguard.
 
-## 10. Quy trình an toàn trước, trong và sau force-unlock
+## 10. Safe Workflow Before, During, and After force-unlock
 
-### Trước khi gỡ khóa
+### Before Unlocking
 
-1. Dừng các lần chạy Terraform mới trên cùng state.
-2. Xác nhận đúng root module, backend, state path và workspace.
-3. Lấy Lock ID và metadata từ thông báo hoặc backend log.
-4. Xác định pipeline run, runner, terminal hoặc người sở hữu khóa.
-5. Xác nhận tiến trình Terraform đã kết thúc hoàn toàn.
-6. Xác nhận không có tiến trình retry hoặc tiến trình khác đang thao tác cùng state.
-7. Ghi lại lý do cần gỡ khóa và bằng chứng xác minh.
+1. Stop new Terraform runs targeting the same state.
+2. Confirm the exact root module, backend, state path, and workspace.
+3. Capture the Lock ID and metadata from the message or backend logs.
+4. Identify the pipeline run, runner, terminal, or lock owner.
+5. Confirm the Terraform process has exited completely.
+6. Confirm no retry process or other process is operating on the same state.
+7. Document the reason unlocking is needed and the verification evidence.
 
-### Khi gỡ khóa
+### During Unlocking
 
-1. Dùng đúng backend/workspace đã xác minh.
-2. Chạy `terraform force-unlock LOCK_ID`.
-3. Kiểm tra Lock ID được nhập chính xác và đọc prompt xác nhận.
-4. Chỉ xác nhận sau khi đã đối chiếu lại bằng chứng không còn tiến trình sở hữu.
-5. Ghi nhận người thực hiện, thời gian, Lock ID và kết quả.
+1. Use the verified backend/workspace.
+2. Run `terraform force-unlock LOCK_ID`.
+3. Check that the Lock ID is entered accurately and read the confirmation prompt.
+4. Confirm only after double-checking evidence that no owning process remains.
+5. Record the operator, timestamp, Lock ID, and outcome.
 
-### Sau khi gỡ khóa
+### After Unlocking
 
-1. Xác nhận thao tác force-unlock hoàn tất và khóa không còn được giữ.
-2. Kiểm tra không có pipeline hoặc người dùng khác bắt đầu thao tác cùng state ngoài kế hoạch.
-3. Chạy `terraform plan` để đánh giá state và cấu hình hiện tại.
-4. Review các thay đổi bất thường trước khi cho phép apply.
-5. Nếu phát hiện state có vấn đề, dừng triển khai và dùng quy trình backup/recovery phù hợp.
-6. Ghi lại kết quả trong ticket hoặc audit log.
+1. Confirm the `force-unlock` operation completed and the lock is no longer held.
+2. Check that no other pipeline or user has started an unplanned operation on the same state.
+3. Run `terraform plan` to evaluate the current state and configuration.
+4. Review any unusual changes before allowing apply.
+5. If state problems are discovered, halt deployment and follow appropriate backup/recovery procedures.
+6. Document the outcome in the ticket or audit log.
 
-Gỡ khóa thành công không đồng nghĩa state đã đúng. Plan sau đó là bước kiểm tra cần thiết để đánh giá Terraform sẽ làm gì với state hiện tại.
+Successfully removing a lock does not mean state is healthy. A subsequent plan is a necessary check to assess what Terraform will do with the current state.
 
-## 11. Ví dụ tình huống: CI runner bị hủy giữa apply
+## 11. Scenario Example: CI Runner Terminated Mid-Apply
 
-Một pipeline production chạy `terraform apply`. Backend cấp Lock ID `4f2a...` cho runner `deploy-prod-17`. Trong lúc apply, runner bị mất máy do sự cố hạ tầng CI. Một pipeline khác được kích hoạt và nhận thông báo state đang bị khóa.
+A production pipeline runs `terraform apply`. The backend grants Lock ID `4f2a...` to runner `deploy-prod-17`. During the apply, the runner machine is lost due to a CI infrastructure outage. Another pipeline is triggered and receives a message that the state is locked.
 
-Không nên chạy force-unlock ngay khi thấy lỗi. Người vận hành cần:
+Do not run `force-unlock` as soon as the error appears. The operator must:
 
-1. Mở pipeline run đã tạo khóa và xác nhận trạng thái cuối cùng.
-2. Kiểm tra runner `deploy-prod-17` đã bị dừng hoặc bị hủy hoàn toàn.
-3. Xác minh không còn tiến trình Terraform con đang chạy trên runner hoặc máy điều phối.
-4. Kiểm tra log backend và Lock ID có khớp với state/workspace production đang bị khóa không.
-5. Xác nhận không có người vận hành nào đang tiếp tục apply từ một phiên terminal khác.
-6. Ghi lại bằng chứng và xin xác nhận theo quy trình vận hành nếu môi trường yêu cầu phê duyệt.
-7. Chạy `terraform force-unlock 4f2a...` trong đúng cấu hình backend/workspace.
-8. Chạy plan để xem trạng thái hạ tầng sau lần apply bị gián đoạn.
+1. Open the pipeline run that created the lock and confirm its final status.
+2. Verify that runner `deploy-prod-17` has been completely stopped or terminated.
+3. Confirm no child Terraform processes remain running on the runner or orchestrator host.
+4. Check backend logs and confirm the Lock ID matches the locked production state/workspace.
+5. Confirm no operator is continuing the apply from another terminal session.
+6. Record evidence and obtain approval per operational procedures if the environment requires sign-off.
+7. Run `terraform force-unlock 4f2a...` under the right backend/workspace configuration.
+8. Run a plan to inspect infrastructure status after the interrupted apply.
 
-Nếu runner chỉ mất kết nối tạm thời và có thể tiếp tục thao tác, cần chờ hoặc phối hợp khôi phục runner thay vì gỡ khóa. Nếu không xác định được tiến trình có còn hoạt động hay không, trạng thái là chưa đủ bằng chứng để force-unlock.
+If the runner only lost connectivity temporarily and may resume the operation, wait or coordinate runner recovery rather than removing the lock. If it cannot be determined whether the process is still active, there is insufficient evidence to `force-unlock`.
 
-## 12. Audit trail cho thao tác force-unlock
+## 12. Audit Trail for force-unlock Operations
 
-Force-unlock nên được xem là một thao tác quản trị state có thể ảnh hưởng đến toàn bộ quy trình triển khai. Bản ghi audit cần có:
+`force-unlock` should be treated as a state administration operation that can affect the entire deployment workflow. An audit record should include:
 
-- Ticket hoặc incident ID và lý do gỡ khóa.
-- Backend, state path và workspace đã xác minh.
-- Lock ID, operation, người sở hữu và thời điểm tạo khóa.
-- Pipeline run/runner hoặc terminal đã được kiểm tra.
-- Bằng chứng tiến trình sở hữu đã kết thúc.
-- Danh tính người phê duyệt nếu chính sách yêu cầu.
-- Danh tính người thực hiện, thời điểm và kết quả force-unlock.
-- Kết quả plan sau khi gỡ khóa và các bước recovery tiếp theo nếu có.
+- Ticket or incident ID and reason for unlocking.
+- Verified backend, state path, and workspace.
+- Lock ID, operation, owner, and lock creation timestamp.
+- Pipeline run/runner or terminal inspected.
+- Evidence that the owning process exited.
+- Identity of approver if policy requires it.
+- Identity of operator, timestamp, and `force-unlock` result.
+- Post-unlock plan outcome and any subsequent recovery steps taken.
 
-Không ghi credential hoặc nội dung state vào audit record. Nếu cần đính kèm log, hãy kiểm tra và loại bỏ secret trước khi lưu vào hệ thống ticket có nhiều người truy cập.
+Do not record credentials or state contents in audit records. If logs must be attached, inspect and scrub secrets before storing them in widely accessible ticketing systems.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Force-unlock chỉ vì lock tồn tại lâu | Có thể gỡ khóa của apply vẫn chạy | Xác minh tiến trình và runner trước |
-| Chỉ nhìn trạng thái pipeline canceled | Runner hoặc tiến trình con có thể còn hoạt động | Kiểm tra tiến trình thực tế và log cuối cùng |
-| Dùng Lock ID từ thông báo cũ | Có thể nhầm lần khóa hoặc state khác | Lấy và đối chiếu Lock ID hiện tại |
-| Chạy trong sai workspace/backend | Tác động nhầm môi trường hoặc không tìm thấy khóa | Xác nhận backend, path và workspace |
-| Dùng `-force` mà bỏ qua xác minh | Bỏ prompt nhưng không làm thao tác an toàn hơn | Giữ bước xác nhận và tuân thủ quy trình |
-| Dùng `-lock=false` để chạy tiếp | Có thể tạo ghi đồng thời lên state | Chờ khóa hoặc xử lý lock stale đúng quy trình |
-| Nghĩ force-unlock sửa state | State vẫn có thể chưa nhất quán sau sự cố | Chạy plan, kiểm tra backup và recovery nếu cần |
-| Không ghi lại người thực hiện | Mất khả năng truy vết thao tác quản trị | Lưu audit trail cùng ticket/incident |
+| Force-unlocking solely because a lock lasted a long time | Can break the lock of an apply still running | Verify the process and runner first |
+| Looking only at a canceled pipeline status | The runner or child process may still be active | Check actual processes and latest logs |
+| Using a Lock ID from an old message | May target the wrong lock acquisition or different state | Retrieve and verify the current Lock ID |
+| Running in the wrong workspace/backend | Impacts the wrong environment or fails to find the lock | Confirm backend, path, and workspace |
+| Using `-force` to skip verification | Skips prompt without making the operation safer | Retain confirmation step and follow procedure |
+| Using `-lock=false` to keep running | Can cause concurrent writes to state | Wait for lock or handle stale lock properly |
+| Assuming force-unlock fixes state | State can still be inconsistent after an incident | Run plan, check backups, and recover if needed |
+| Not recording who performed the action | Loses administrative traceability | Log audit trail alongside ticket/incident |
 
-## 14. Checklist quyết định có được force-unlock hay không
+## 14. Decision Checklist: Is force-unlock Permitted?
 
-- [ ] Đã xác nhận đúng backend và state path.
-- [ ] Đã xác nhận đúng workspace và môi trường.
-- [ ] Đã lấy đúng Lock ID của khóa hiện tại.
-- [ ] Đã xác định operation và người/runner sở hữu khóa.
-- [ ] Pipeline run đã kết thúc và runner không còn thực thi.
-- [ ] Không còn tiến trình Terraform trên máy/terminal/agent liên quan.
-- [ ] Không có tiến trình retry hoặc người dùng khác đang thao tác cùng state.
-- [ ] Có bằng chứng đủ mạnh rằng lock record bị bỏ lại.
-- [ ] Có ticket hoặc ghi nhận lý do và người chịu trách nhiệm.
-- [ ] Đã hiểu force-unlock chỉ gỡ khóa, không sửa state.
-- [ ] Đã chuẩn bị kiểm tra plan sau khi gỡ khóa.
+- [ ] Confirmed exact backend and state path.
+- [ ] Confirmed exact workspace and environment.
+- [ ] Obtained exact Lock ID of the current lock.
+- [ ] Identified the operation and owning person/runner.
+- [ ] Pipeline run has ended and the runner is no longer executing.
+- [ ] No Terraform processes remain on the relevant machine/terminal/agent.
+- [ ] No retry process or other user is operating on the same state.
+- [ ] Strong evidence confirms the lock record was abandoned.
+- [ ] Ticket or record exists documenting reason and accountable owner.
+- [ ] Understood that `force-unlock` only removes the lock and does not fix state.
+- [ ] Prepared to run a plan check after removing the lock.
 
-Nếu bất kỳ điều kiện quan trọng nào chưa xác minh được, không tiếp tục force-unlock. Hãy giữ nguyên khóa, phối hợp với chủ sở hữu và điều tra thêm.
+If any critical condition cannot be verified, do not proceed with `force-unlock`. Leave the lock intact, coordinate with the owner, and investigate further.
 
-## 15. Kết luận
+## 15. Conclusion
 
-`terraform force-unlock LOCK_ID` dùng để gỡ một state lock bị bỏ lại sau khi tiến trình sở hữu đã kết thúc bất thường. Lệnh này không dừng tiến trình Terraform, không khôi phục state và không thay đổi tài nguyên cloud. Nếu gỡ khóa khi tiến trình cũ vẫn chạy, các thao tác khác có thể ghi state đồng thời và làm mất tính nhất quán.
+`terraform force-unlock LOCK_ID` is used to remove an abandoned state lock after its owning process terminated abnormally. This command does not stop Terraform processes, restore state, or alter cloud resources. If a lock is removed while the old process is still running, other operations can write state concurrently and break consistency.
 
-Trước khi force-unlock, phải xác nhận đúng backend, state path, workspace và Lock ID; kiểm tra pipeline, runner, terminal và tiến trình thực tế; đồng thời ghi lại bằng chứng không còn chủ sở hữu. Sau khi gỡ khóa, chạy plan để đánh giá state và lưu audit trail. Khi chưa thể chứng minh tiến trình đã kết thúc, hãy chờ và điều tra thay vì gỡ khóa.
+Before using `force-unlock`, verify the exact backend, state path, workspace, and Lock ID; inspect the pipeline, runner, terminal, and live processes; and document evidence that no owner remains. After unlocking, run a plan to evaluate state and save an audit trail. Whenever it cannot be proven that the process has ended, wait and investigate rather than clearing the lock.

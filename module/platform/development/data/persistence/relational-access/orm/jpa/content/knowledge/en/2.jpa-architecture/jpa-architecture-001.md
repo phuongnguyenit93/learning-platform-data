@@ -1,48 +1,48 @@
-# Vai trò của `Persistence`, `EntityManagerFactory` và `EntityManager` trong kiến trúc JPA
+# Role of `Persistence`, `EntityManagerFactory`, and `EntityManager` in JPA Architecture
 
-## 1. Ba thành phần nằm ở đâu trong JPA?
+## 1. Where do these three components sit in JPA?
 
-**Jakarta Persistence (JPA)** là đặc tả cho việc ánh xạ đối tượng Java sang dữ liệu quan hệ và quản lý vòng đời của các đối tượng được ánh xạ (entity). Khi lập trình với JPA, ta không trực tiếp viết mã JDBC cho mọi thao tác thêm, đọc, sửa, xóa: ứng dụng thao tác trên entity, còn **JPA provider** (chẳng hạn Hibernate ORM hoặc EclipseLink) thực hiện phần lớn công việc ánh xạ và tương tác với cơ sở dữ liệu.
+**Jakarta Persistence (JPA)** is the specification for mapping Java objects to relational data and managing the lifecycle of mapped objects (entities). When programming with JPA, you do not directly write JDBC code for every insert, read, update, and delete operation: the application operates on entities, while the **JPA provider** (such as Hibernate ORM or EclipseLink) performs most of the mapping and database interaction work.
 
-Ba API thường gặp có nhiệm vụ khác nhau:
+The three commonly encountered APIs have distinct responsibilities:
 
-- **`Persistence`**: điểm khởi tạo JPA theo cách thủ công, chủ yếu trong ứng dụng Java SE. Nó tìm provider thích hợp và tạo `EntityManagerFactory` từ cấu hình của một *persistence unit*.
-- **`EntityManagerFactory`**: nhà máy tạo các `EntityManager`, gắn với cấu hình của một persistence unit. Đây là thành phần tương đối nặng, thường được tạo một lần và dùng lại trong thời gian ứng dụng hoạt động.
-- **`EntityManager`**: giao diện mà mã nghiệp vụ sử dụng để làm việc với entity: `persist`, `find`, `merge`, `remove`, truy vấn và `flush`. Mỗi `EntityManager` gắn với một **persistence context** — vùng quản lý các entity đang ở trạng thái *managed*.
+- **`Persistence`**: the manual bootstrap entry point for JPA, primarily in Java SE applications. It locates an appropriate provider and creates an `EntityManagerFactory` from the configuration of a *persistence unit*.
+- **`EntityManagerFactory`**: the factory that creates `EntityManager` instances, bound to the configuration of a persistence unit. It is a relatively heavyweight component, typically created once and reused for the lifetime of the application.
+- **`EntityManager`**: the interface that business code uses to work with entities: `persist`, `find`, `merge`, `remove`, querying, and `flush`. Each `EntityManager` is associated with a **persistence context** — the region that manages entities in the *managed* state.
 
-Luồng điển hình khi ứng dụng tự khởi tạo JPA:
+Typical flow when an application bootstraps JPA itself:
 
 ```text
-Ứng dụng Java SE
+Java SE Application
     |
     | Persistence.createEntityManagerFactory("catalogPU")
     v
-EntityManagerFactory  (một factory dùng chung cho persistence unit)
+EntityManagerFactory  (one shared factory for the persistence unit)
     |
     | createEntityManager()
     v
-EntityManager         (một phiên làm việc / đơn vị công việc)
+EntityManager         (one working session / unit of work)
     |
-    +-- Persistence Context (quản lý các entity và thay đổi)
+    +-- Persistence Context (manages entities and changes)
     |
     v
-JPA Provider  -->  JDBC / DataSource  -->  Cơ sở dữ liệu quan hệ
+JPA Provider  -->  JDBC / DataSource  -->  Relational Database
 ```
 
-**Phân biệt:** JPA là đặc tả API và hành vi; `Persistence`, `EntityManagerFactory`, `EntityManager` nằm trong API `jakarta.persistence`; Hibernate/EclipseLink là các *provider* triển khai đặc tả đó. Tài liệu JPA cũ có thể dùng tên gói `javax.persistence`, còn các phiên bản Jakarta Persistence hiện đại dùng `jakarta.persistence`.
+**Distinction:** JPA is the specification of APIs and behavior; `Persistence`, `EntityManagerFactory`, and `EntityManager` belong to the `jakarta.persistence` API; Hibernate/EclipseLink are *providers* that implement that specification. Older JPA documentation may use the `javax.persistence` package name, whereas modern Jakarta Persistence versions use `jakarta.persistence`.
 
-## 2. `Persistence`: điểm khởi tạo từ cấu hình
+## 2. `Persistence`: bootstrap entry point from configuration
 
-`jakarta.persistence.Persistence` là lớp tiện ích cung cấp phương thức tĩnh:
+`jakarta.persistence.Persistence` is a utility class that provides a static method:
 
 ```java
 EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("catalogPU");
 ```
 
-Tham số `"catalogPU"` là **tên persistence unit** đã khai báo trong `META-INF/persistence.xml`. Một persistence unit mô tả tập hợp entity cùng các thiết lập dùng để quản lý chúng, chẳng hạn provider, cách quản lý transaction, nguồn kết nối và các thuộc tính JDBC.
+The `"catalogPU"` argument is the **persistence unit name** declared in `META-INF/persistence.xml`. A persistence unit describes a set of entities along with the settings used to manage them, such as the provider, transaction management approach, connection source, and JDBC properties.
 
-Ví dụ cấu hình đơn giản cho ứng dụng Java SE, dùng cơ sở dữ liệu H2 để thực hành:
+Simple configuration example for a Java SE application using an H2 database for practice:
 
 ```xml
 <!-- src/main/resources/META-INF/persistence.xml -->
@@ -65,19 +65,19 @@ Ví dụ cấu hình đơn giản cho ứng dụng Java SE, dùng cơ sở dữ 
 </persistence>
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `catalogPU` là tên mà ứng dụng truyền vào `createEntityManagerFactory`.
-2. `RESOURCE_LOCAL` cho phép ứng dụng tự điều khiển transaction bằng `EntityTransaction`.
-3. `com.example.Product` là lớp entity thuộc persistence unit.
-4. Các thuộc tính JDBC trỏ đến một H2 database trong bộ nhớ. Để chạy ví dụ, project cần thư viện Jakarta Persistence API, **một provider JPA** và **JDBC driver H2** tương thích.
-5. Giá trị `drop-and-create` tạo lại schema, đồng thời xóa dữ liệu cũ nếu có; chỉ thích hợp cho ví dụ hoặc môi trường thử nghiệm, không dùng tùy tiện trên database thực tế.
+1. `catalogPU` is the name the application passes to `createEntityManagerFactory`.
+2. `RESOURCE_LOCAL` allows the application to control transactions itself via `EntityTransaction`.
+3. `com.example.Product` is an entity class belonging to the persistence unit.
+4. The JDBC properties point to an in-memory H2 database. To run the example, the project needs the Jakarta Persistence API library, **a JPA provider**, and a compatible **H2 JDBC driver**.
+5. The value `drop-and-create` recreates the schema and drops existing data if any; it is suitable only for examples or test environments, not for arbitrary use on real databases.
 
-`Persistence` **không lưu entity, không tạo transaction và không thực thi truy vấn**. Nó chỉ tham gia giai đoạn bootstrap để có `EntityManagerFactory`. Trong ứng dụng Jakarta EE hoặc Spring, framework/container thường cấu hình và cung cấp factory hoặc entity manager; mã nghiệp vụ không cần tự gọi `Persistence.createEntityManagerFactory()`.
+`Persistence` **does not save entities, create transactions, or execute queries**. It participates only in the bootstrap phase to obtain an `EntityManagerFactory`. In Jakarta EE or Spring applications, the framework/container typically configures and provides the factory or entity manager; business code does not need to call `Persistence.createEntityManagerFactory()` itself.
 
-## 3. `EntityManagerFactory`: nhà máy dùng chung
+## 3. `EntityManagerFactory`: shared factory
 
-Một `EntityManagerFactory` (EMF) đại diện cho cấu hình JPA đã được khởi tạo của một persistence unit. Provider có thể phải phân tích metadata ánh xạ, chuẩn bị hạ tầng truy cập dữ liệu và khởi tạo các tài nguyên liên quan khi tạo factory. Vì vậy, tạo factory liên tục cho từng truy vấn hoặc từng request là tốn kém.
+An `EntityManagerFactory` (EMF) represents the initialized JPA configuration of a persistence unit. The provider may have to parse mapping metadata, prepare data access infrastructure, and initialize related resources when creating the factory. Therefore, creating a factory repeatedly for every query or every request is expensive.
 
 ```java
 EntityManagerFactory emf =
@@ -86,92 +86,92 @@ EntityManagerFactory emf =
 EntityManager em1 = emf.createEntityManager();
 EntityManager em2 = emf.createEntityManager();
 
-// em1 và em2 có persistence context riêng.
+// em1 and em2 have separate persistence contexts.
 em1.close();
 em2.close();
-emf.close(); // Khi ứng dụng không còn cần factory.
+emf.close(); // When the application no longer needs the factory.
 ```
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-| Khía cạnh | `EntityManagerFactory` |
+| Aspect | `EntityManagerFactory` |
 |---|---|
-| Trách nhiệm chính | Tạo `EntityManager`; cung cấp metadata và dịch vụ ở cấp persistence unit. |
-| Chi phí tạo | Tương đối lớn, nên khởi tạo ít lần và tái sử dụng. |
-| Phạm vi sử dụng | Thường một factory cho một persistence unit trong suốt vòng đời ứng dụng. |
-| An toàn luồng | Theo thiết kế có thể được chia sẻ giữa nhiều luồng. |
-| Kết thúc | `close()` khi đóng ứng dụng hoặc khi factory không còn được sử dụng. |
+| Primary responsibility | Creates `EntityManager` instances; provides metadata and services at the persistence unit level. |
+| Creation cost | Relatively high; should be initialized rarely and reused. |
+| Usage scope | Typically one factory per persistence unit for the lifetime of the application. |
+| Thread safety | Designed to be safely shared across multiple threads. |
+| Termination | `close()` when shutting down the application or when the factory is no longer used. |
 
-**Một factory không đồng nghĩa với một phiên làm việc duy nhất.** Factory được chia sẻ, nhưng những `EntityManager` sinh ra từ đó có thể phục vụ các transaction, request hoặc tác vụ khác nhau. Đóng một `EntityManager` không đóng factory. Ngược lại, sau khi `EntityManagerFactory` bị đóng, ứng dụng không thể tiếp tục dùng nó để tạo entity manager mới.
+**One factory does not mean one single working session.** The factory is shared, while the `EntityManager` instances produced from it can serve different transactions, requests, or tasks. Closing an `EntityManager` does not close the factory. Conversely, after an `EntityManagerFactory` is closed, the application can no longer use it to create new entity managers.
 
-Trong ứng dụng do container quản lý, vòng đời factory thường do container/framework chịu trách nhiệm; lập trình viên không tự đóng tài nguyên đã được container quản lý.
+In container-managed applications, the factory lifecycle is usually managed by the container/framework; developers do not manually close resources that are already managed by the container.
 
-## 4. `EntityManager`: thao tác dữ liệu và persistence context
+## 4. `EntityManager`: data operations and persistence context
 
-`EntityManager` (EM) là đối tượng làm việc trực tiếp với các entity. Một số thao tác điển hình:
+`EntityManager` (EM) is the object that works directly with entities. Some typical operations:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `persist(entity)` | Đưa một entity mới vào trạng thái managed để được chèn vào database khi đồng bộ phù hợp. |
-| `find(EntityClass.class, id)` | Tìm entity theo khóa chính; trả `null` nếu không tìm thấy. |
-| `createQuery(...)` | Tạo truy vấn JPQL hoặc truy vấn kiểu khác được API hỗ trợ. |
-| `merge(detached)` | Sao chép trạng thái của entity detached sang một entity managed và trả về đối tượng managed đó. |
-| `remove(managed)` | Đánh dấu một entity managed để xóa khi đồng bộ. |
-| `flush()` | Đồng bộ các thay đổi đang chờ trong persistence context xuống database, trong phạm vi transaction hiện tại. |
-| `clear()` / `detach(entity)` | Ngừng quản lý toàn bộ / một entity trong persistence context. |
-| `close()` | Kết thúc entity manager do ứng dụng tự tạo và giải phóng tài nguyên liên quan. |
+| `persist(entity)` | Moves a new entity into the managed state so it is inserted into the database upon appropriate synchronization. |
+| `find(EntityClass.class, id)` | Finds an entity by primary key; returns `null` if not found. |
+| `createQuery(...)` | Creates a JPQL query or another query type supported by the API. |
+| `merge(detached)` | Copies the state of a detached entity onto a managed entity and returns that managed object. |
+| `remove(managed)` | Marks a managed entity for deletion upon synchronization. |
+| `flush()` | Synchronizes pending changes in the persistence context to the database within the current transaction. |
+| `clear()` / `detach(entity)` | Stops managing all / a single entity in the persistence context. |
+| `close()` | Ends an application-created entity manager and releases associated resources. |
 
-### 4.1. Persistence context giữ danh tính và theo dõi thay đổi
+### 4.1. Persistence context preserves identity and tracks changes
 
-**Persistence context** là tập hợp các entity đang được một `EntityManager` quản lý. Trong cùng context, với cùng kiểu entity và khóa chính, JPA duy trì một thể hiện Java được quản lý. Vì thế, hai lần tìm cùng bản ghi thường trả về chính **cùng một object**:
+A **persistence context** is the set of entities currently managed by an `EntityManager`. Within the same context, for the same entity type and primary key, JPA maintains a single managed Java instance. Thus, finding the same record twice typically returns the exact **same object**:
 
 ```java
 Product first = em.find(Product.class, 10L);
 Product second = em.find(Product.class, 10L);
-System.out.println(first == second); // true nếu entity tồn tại và cùng context
+System.out.println(first == second); // true if the entity exists and is in the same context
 ```
 
-Đây là cơ chế nhận diện entity và bộ nhớ đệm cấp một (*first-level cache*) gắn với persistence context, **không phải** cache chung cho mọi `EntityManager`. Khi entity đang managed thay đổi, provider theo dõi sự thay đổi đó (*dirty checking*) và có thể phát sinh câu lệnh `UPDATE` lúc flush/commit mà không cần gọi một phương thức `update()` riêng:
+This is the entity identity mechanism and *first-level cache* tied to the persistence context, **not** a cache shared across all `EntityManager` instances. When a managed entity changes, the provider tracks that change (*dirty checking*) and can generate an `UPDATE` statement at flush/commit without needing to call a separate `update()` method:
 
 ```java
 Product product = em.find(Product.class, 10L);
-product.changeName("Bút gel xanh"); // Nếu product đang managed.
-// Với transaction phù hợp, thay đổi sẽ được đồng bộ khi flush/commit.
+product.changeName("Blue gel pen"); // If product is managed.
+// With an appropriate transaction, the change will be synchronized on flush/commit.
 ```
 
-### 4.2. Các trạng thái entity cần biết
+### 4.2. Entity states to know
 
 ```text
 new/transient -- persist() --> managed -- remove() --> removed
       ^                        |
-      |                        | detach(), clear() hoặc đóng context
+      |                        | detach(), clear(), or closing the context
       |                        v
       +                    detached
                              |
-                             | merge() trả về một bản managed
+                             | merge() returns a managed instance
                              v
                           managed
 ```
 
-- **New/transient**: object vừa tạo bằng `new`, chưa được persistence context quản lý.
-- **Managed**: entity thuộc một persistence context đang hoạt động; các thay đổi hợp lệ có thể được đồng bộ xuống database.
-- **Detached**: từng được quản lý nhưng không còn gắn với context đó; sửa object detached tự nó **không** tự động cập nhật database.
-- **Removed**: entity managed được đánh dấu để xóa; thao tác xóa được đồng bộ theo quy tắc của transaction.
+- **New/transient**: an object just created with `new`, not yet managed by a persistence context.
+- **Managed**: an entity belonging to an active persistence context; valid changes can be synchronized to the database.
+- **Detached**: previously managed, but no longer attached to that context; modifying a detached object by itself does **not** automatically update the database.
+- **Removed**: a managed entity marked for deletion; the deletion is synchronized according to transaction rules.
 
-Lưu ý với `merge`: giá trị trả về mới là entity managed. Object đầu vào detached **không trở thành managed chỉ nhờ việc gọi `merge`**:
+Note on `merge`: the returned value is the managed entity. The detached input object **does not become managed simply by calling `merge`**:
 
 ```java
 Product managedCopy = em.merge(detachedProduct);
-// Tiếp tục thay đổi managedCopy nếu muốn JPA theo dõi các chỉnh sửa kế tiếp.
+// Continue modifying managedCopy if you want JPA to track subsequent edits.
 ```
 
-### 4.3. `flush()` và `commit()` khác nhau
+### 4.3. `flush()` and `commit()` are different
 
-`flush()` yêu cầu provider đồng bộ các thao tác đang chờ của persistence context thành SQL trong transaction hiện tại. `commit()` xác nhận transaction; với chế độ phù hợp, commit cũng làm cho các thay đổi đang chờ được flush. **Flush không có nghĩa là dữ liệu đã commit**: transaction vẫn có thể rollback. Thời điểm provider gửi SQL còn chịu ảnh hưởng của chiến lược sinh khóa, flush mode và nhu cầu truy vấn, nên không nên giả định mọi lệnh SQL chỉ xuất hiện đúng tại commit.
+`flush()` asks the provider to synchronize pending operations of the persistence context into SQL within the current transaction. `commit()` confirms the transaction; under the appropriate flush mode, commit also causes pending changes to be flushed. **Flushing does not mean the data is committed**: the transaction can still roll back. When the provider sends SQL is also affected by the ID generation strategy, flush mode, and query requirements, so you should not assume all SQL statements appear strictly at commit time.
 
-## 5. Ví dụ hoàn chỉnh trong Java SE
+## 5. Complete example in Java SE
 
-Giả sử có entity `Product` dùng bảng `products`:
+Suppose there is a `Product` entity mapped to the `products` table:
 
 ```java
 package com.example;
@@ -193,7 +193,7 @@ public class Product {
     @Column(nullable = false)
     private String name;
 
-    protected Product() { } // JPA yêu cầu constructor không tham số.
+    protected Product() { } // JPA requires a no-argument constructor.
 
     public Product(String name) {
         this.name = name;
@@ -213,7 +213,7 @@ public class Product {
 }
 ```
 
-Với file `persistence.xml` ở phần 2 và các dependency tương ứng, ứng dụng có thể tạo factory, mở entity manager, chạy transaction rồi đóng tài nguyên:
+With the `persistence.xml` file from section 2 and the corresponding dependencies, the application can create the factory, open an entity manager, run a transaction, and then close resources:
 
 ```java
 package com.example;
@@ -225,34 +225,34 @@ import jakarta.persistence.Persistence;
 
 public class JpaDemo {
     public static void main(String[] args) {
-        // 1. Khởi tạo một lần từ persistence unit "catalogPU".
+        // 1. Initialize once from persistence unit "catalogPU".
         EntityManagerFactory emf =
                 Persistence.createEntityManagerFactory("catalogPU");
 
         try {
-            // 2. Mỗi đơn vị công việc sử dụng EntityManager riêng.
+            // 2. Each unit of work uses its own EntityManager.
             EntityManager em = emf.createEntityManager();
             try {
                 EntityTransaction tx = em.getTransaction();
                 try {
                     tx.begin();
 
-                    // 3. Entity ban đầu ở trạng thái new.
-                    Product product = new Product("Bút bi");
-                    em.persist(product); // Chuyển sang managed.
+                    // 3. The entity is initially in the new state.
+                    Product product = new Product("Ballpoint pen");
+                    em.persist(product); // Transitions to managed.
 
-                    // 4. Đồng bộ để bảo đảm khóa sinh ra đã có thể sử dụng.
+                    // 4. Synchronize to ensure the generated key is available for use.
                     em.flush();
                     Long id = product.getId();
 
-                    // Cùng persistence context: cùng object managed.
+                    // Same persistence context: same managed object.
                     Product sameProduct = em.find(Product.class, id);
                     System.out.println(product == sameProduct); // true
 
-                    // Dirty checking: không cần câu lệnh UPDATE thủ công.
-                    sameProduct.changeName("Bút gel");
+                    // Dirty checking: no manual UPDATE statement needed.
+                    sameProduct.changeName("Gel pen");
 
-                    // 5. Xác nhận transaction (và flush thay đổi còn chờ).
+                    // 5. Commit the transaction (and flush pending changes).
                     tx.commit();
                 } catch (RuntimeException ex) {
                     if (tx.isActive()) {
@@ -261,26 +261,26 @@ public class JpaDemo {
                     throw ex;
                 }
             } finally {
-                // 6. Giải phóng context của đơn vị công việc.
+                // 6. Release the unit of work's context.
                 em.close();
             }
         } finally {
-            // 7. Đóng factory khi kết thúc ứng dụng.
+            // 7. Close the factory when the application ends.
             emf.close();
         }
     }
 }
 ```
 
-Đọc ví dụ theo ba vai trò: `Persistence` khởi tạo `emf`; `emf` tạo `em`; `em` quản lý `Product` và làm việc bên trong transaction. Sau `em.close()`, các object từng managed trong context này không còn được quản lý bởi context đó. Khi cần xử lý một yêu cầu khác, ứng dụng có thể tạo `EntityManager` mới từ **cùng `EntityManagerFactory`**.
+Reading the example through the three roles: `Persistence` initializes `emf`; `emf` creates `em`; `em` manages `Product` and operates inside a transaction. After `em.close()`, objects that were managed in this context are no longer managed by that context. When another request needs to be handled, the application can create a new `EntityManager` from the **same `EntityManagerFactory`**.
 
-Ví dụ dùng `RESOURCE_LOCAL`, nên mã chủ động gọi `tx.begin()`, `tx.commit()` và `tx.rollback()`. Trong môi trường transaction do container quản lý (`JTA`), cách viết này không còn phù hợp; transaction thường được container/framework điều phối.
+The example uses `RESOURCE_LOCAL`, so the code explicitly calls `tx.begin()`, `tx.commit()`, and `tx.rollback()`. In a container-managed transaction (`JTA`) environment, this style is no longer appropriate; transactions are usually coordinated by the container/framework.
 
-## 6. Trong Jakarta EE hoặc Spring, ai tạo và đóng các thành phần?
+## 6. In Jakarta EE or Spring, who creates and closes the components?
 
-Ở ứng dụng Java SE thuần, ta thường trực tiếp gọi `Persistence.createEntityManagerFactory()`, `emf.createEntityManager()` và `close()` như trên. Với ứng dụng sử dụng dependency injection, việc khởi tạo và quản lý các đối tượng này thường do container/framework đảm nhiệm.
+In plain Java SE applications, you usually call `Persistence.createEntityManagerFactory()`, `emf.createEntityManager()`, and `close()` directly as shown above. In applications using dependency injection, creating and managing these objects is typically handled by the container/framework.
 
-Ví dụ dịch vụ trong Jakarta EE dùng entity manager được container cấp:
+Example of a service in Jakarta EE using a container-provided entity manager:
 
 ```java
 import jakarta.ejb.Stateless;
@@ -305,32 +305,32 @@ public class ProductService {
 }
 ```
 
-Ở ví dụ này, một transaction mặc định của EJB session bean có thể bao quanh lời gọi phương thức nghiệp vụ; entity manager được container quản lý nên ứng dụng không gọi `em.close()` hay `em.getTransaction()` trong các phương thức đó. Persistence unit tương ứng cần được cấu hình phù hợp với cơ chế JTA/container thay vì dùng nguyên cấu hình `RESOURCE_LOCAL` phía trên. Với Spring, thường gặp cách tiêm `EntityManager` bằng `@PersistenceContext` cùng việc quản lý transaction bằng `@Transactional` của Spring.
+In this example, a default EJB session bean transaction can wrap the business method call; the entity manager is container-managed, so the application does not call `em.close()` or `em.getTransaction()` inside those methods. The corresponding persistence unit must be configured appropriately for JTA/container management rather than reusing the `RESOURCE_LOCAL` configuration above verbatim. With Spring, it is common to inject `EntityManager` with `@PersistenceContext` along with managing transactions via Spring's `@Transactional`.
 
-Điểm cần giữ nguyên dù dùng framework nào: factory là tài nguyên có phạm vi rộng và dùng chung; entity manager và persistence context phục vụ công việc có phạm vi hẹp, theo transaction hoặc phạm vi mà container quy định.
+The point that holds regardless of framework: the factory is a broad-scoped, shared resource; the entity manager and persistence context serve narrow-scoped work, tied to a transaction or a scope defined by the container.
 
-## 7. Vòng đời, luồng và transaction: các lỗi dễ gặp
+## 7. Lifecycle, threading, and transactions: common pitfalls
 
-| Tình huống | Vấn đề và cách hiểu đúng |
+| Situation | Issue and proper understanding |
 |---|---|
-| Tạo `EntityManagerFactory` cho mỗi request | Chi phí khởi tạo lớn và có thể làm cạn tài nguyên; dùng lại factory trong phạm vi ứng dụng. |
-| Lưu một `EntityManager` dùng chung cho nhiều luồng | `EntityManager` không được bảo đảm thread-safe; mỗi tác vụ cần phạm vi quản lý riêng hoặc entity manager do framework cung cấp đúng cách. |
-| Gọi `persist()` nhưng không commit một transaction ghi | Trong chế độ `RESOURCE_LOCAL`, không thể xem thay đổi là đã được lưu bền vững nếu transaction chưa commit thành công. |
-| Gọi `flush()` rồi cho rằng transaction đã hoàn tất | Flush đồng bộ SQL trong transaction nhưng không thay thế commit; rollback vẫn có thể hủy thay đổi. |
-| Đổi thuộc tính entity đã detached rồi mong database tự cập nhật | Dirty checking chỉ theo dõi entity managed; cần xử lý trong context thích hợp, có thể dùng `merge()` và làm việc với object nó trả về. |
-| Gọi `remove()` trực tiếp với object detached | `remove()` yêu cầu entity managed; tìm lại entity hoặc đưa trạng thái vào context phù hợp trước khi xóa. |
-| Đóng `EntityManager` quá sớm khi còn cần dữ liệu lazy | Quan hệ hoặc thuộc tính chưa tải có thể không truy cập được sau khi context đóng; thiết kế phạm vi transaction và cách fetch theo nhu cầu. |
-| Tự đóng `EntityManager` được container inject | Vòng đời entity manager đó thuộc container; việc đóng và quản lý transaction phải theo cơ chế của container. |
-| Nhầm tên persistence unit khi bootstrap | `createEntityManagerFactory("...")` phải khớp `name` trong cấu hình; đồng thời classpath phải có provider và các dependency cần thiết. |
+| Creating an `EntityManagerFactory` per request | High initialization cost and can exhaust resources; reuse the factory at application scope. |
+| Storing a shared `EntityManager` across multiple threads | `EntityManager` is not guaranteed thread-safe; each task needs its own management scope or a properly framework-provided entity manager. |
+| Calling `persist()` without committing a write transaction | In `RESOURCE_LOCAL` mode, changes cannot be considered durably persisted if the transaction has not committed successfully. |
+| Calling `flush()` and assuming the transaction is complete | Flush synchronizes SQL within the transaction but does not replace commit; rollback can still undo the changes. |
+| Modifying fields on a detached entity and expecting the database to update automatically | Dirty checking tracks only managed entities; handle within an appropriate context, possibly using `merge()` and working with the object it returns. |
+| Calling `remove()` directly on a detached object | `remove()` requires a managed entity; retrieve the entity again or bring its state into an appropriate context before removing. |
+| Closing `EntityManager` too early when lazy data is still needed | Unloaded relationships or attributes may become inaccessible after the context closes; design transaction boundaries and fetching strategies according to demand. |
+| Manually closing a container-injected `EntityManager` | That entity manager's lifecycle belongs to the container; closing and transaction management must follow the container's mechanisms. |
+| Mismatching the persistence unit name at bootstrap | `createEntityManagerFactory("...")` must match the `name` in the configuration; also, the classpath must include the provider and required dependencies. |
 
-## 8. Đặt các thành phần cạnh nhau
+## 8. Comparing the components side by side
 
-| Câu hỏi | `Persistence` | `EntityManagerFactory` | `EntityManager` |
+| Question | `Persistence` | `EntityManagerFactory` | `EntityManager` |
 |---|---|---|---|
-| Được dùng để làm gì? | Khởi động JPA từ tên persistence unit. | Tạo các entity manager. | Thao tác với entity và persistence context. |
-| Khi nào cần? | Chủ yếu lúc bootstrap Java SE. | Khi ứng dụng cần tạo entity manager. | Trong từng đơn vị công việc/truy cập dữ liệu. |
-| Thời gian sống? | Gọi phương thức tiện ích lúc khởi tạo. | Thường kéo dài đến khi ứng dụng dừng. | Tương đối ngắn; do ứng dụng hoặc container quản lý. |
-| Có chia sẻ giữa các luồng? | Lời gọi phương thức tĩnh lúc bootstrap. | Có thể chia sẻ. | Không chia sẻ một instance tùy tiện giữa các luồng. |
-| Ai phụ trách đóng? | Không có tài nguyên instance cần đóng. | Ứng dụng nếu tự tạo; container nếu được quản lý. | Ứng dụng nếu tự tạo; container nếu được quản lý. |
+| What is it used for? | Bootstrapping JPA from a persistence unit name. | Creating entity managers. | Operating on entities and the persistence context. |
+| When is it needed? | Primarily during Java SE bootstrap. | When the application needs to create entity managers. | Within each unit of work/data access. |
+| Lifetime? | Utility method call at startup. | Usually lasts until application shutdown. | Relatively short; managed by the application or container. |
+| Shared across threads? | Static method call during bootstrap. | Shareable. | Do not arbitrarily share one instance across threads. |
+| Who is responsible for closing? | No instance resource to close. | Application if self-created; container if managed. | Application if self-created; container if managed. |
 
-**Mối quan hệ cốt lõi:** `Persistence` giúp khởi tạo một `EntityManagerFactory`; factory cung cấp những `EntityManager`; mỗi entity manager quản lý một persistence context để làm việc với entity. Nhờ phân chia này, JPA vừa tái sử dụng được hạ tầng truy cập dữ liệu ở cấp ứng dụng, vừa giữ các thay đổi của từng đơn vị công việc trong phạm vi quản lý riêng.
+**Core relationship:** `Persistence` helps initialize an `EntityManagerFactory`; the factory provides `EntityManager` instances; each entity manager manages a persistence context to work with entities. Thanks to this separation, JPA both reuses data access infrastructure at the application level and keeps changes for each unit of work within its own management scope.

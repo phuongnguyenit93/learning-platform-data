@@ -1,70 +1,70 @@
-# Trường giả (pseudo-header) và biểu diễn thông tin yêu cầu trong HTTP/2
+# Pseudo-Headers and Request Representation in HTTP/2
 
-Khi chuyển một ứng dụng từ HTTP/1.1 sang HTTP/2, các endpoint như `GET /v1/products/42` hay `POST /v1/orders` **không đổi ý nghĩa nghiệp vụ**. Nhưng nếu dùng packet capture hoặc công cụ phân tích frame, bạn sẽ không thấy nguyên dòng văn bản `GET /v1/products/42 HTTP/1.1` hay `HTTP/1.1 200 OK` như trong HTTP/1.1. HTTP/2 dùng **khung nhị phân (binary frames)** và các **trường giả (*pseudo-header fields*)** để biểu diễn những thông tin vốn nằm trong request line và status line.
+When migrating an application from HTTP/1.1 to HTTP/2, endpoints like `GET /v1/products/42` or `POST /v1/orders` **do not change business meaning**. However, if you inspect a packet capture or frame analyzer, you will not see literal text lines like `GET /v1/products/42 HTTP/1.1` or `HTTP/1.1 200 OK` as in HTTP/1.1. HTTP/2 uses **binary frames** and **pseudo-header fields** to represent the information previously carried in the request line and status line.
 
-Một HTTP/2 request thông thường sẽ có các trường như `:method`, `:scheme`, `:authority`, `:path`; một HTTP/2 response sẽ có `:status`. Dấu hai chấm ở đầu tên trường **không phải trang trí**: nó đánh dấu một loại field được giao thức HTTP/2 dành riêng, có vị trí và quy tắc sử dụng chặt chẽ hơn các field thông thường như `accept` hay `content-type`.
+A typical HTTP/2 request contains fields such as `:method`, `:scheme`, `:authority`, and `:path`; an HTTP/2 response contains `:status`. The leading colon is **not decorative**: it marks a field type reserved by the HTTP/2 protocol, subject to stricter placement and usage rules than regular fields like `accept` or `content-type`.
 
-Bài học thuộc chương **Kết nối và phiên bản** của module **HTTP request–response fundamentals**. Ta sẽ đi từ URL, method, status, header, body tới cách dựng HTTP/2 message, phân tích request qua proxy, HTTP cache, redirect, content negotiation, lỗi framing/transport và ví dụ thực hành Java/`curl`. Trọng tâm là **đọc đúng thông tin đích và ngữ nghĩa của request, dù cách biểu diễn trên đường truyền đã thay đổi**.
+This lesson belongs to the **Connections and Versions** chapter of the **HTTP request–response fundamentals** module. We will cover URL, method, status, headers, body, building HTTP/2 messages, proxy request parsing, HTTP caching, redirects, content negotiation, framing/transport errors, and hands-on Java/`curl` examples. The focus is **reading the target and semantics of a request accurately, even though its wire representation has changed**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao HTTP/2 **không dùng request line/status line của HTTP/1.1** và pseudo-header thay thế phần nào của chúng.
-2. Đọc đúng `:method`, `:scheme`, `:authority`, `:path`, `:status` và trường đặc biệt `:protocol` trong trường hợp mở rộng phù hợp.
-3. Tách **URI đầy đủ** thành scheme, authority, path và query để tạo HTTP/2 request hợp lệ.
-4. Phân biệt `:authority` với `Host`, hostname dùng trong DNS, hostname TLS SNI và địa chỉ IP/socket.
-5. Nhận biết quy tắc thứ tự, chữ thường, tính bắt buộc, trùng lặp, ngữ cảnh request/response/trailer và các field không hợp lệ.
-6. Hiểu **CONNECT thường** khác **extended CONNECT** và không áp quy tắc GET cho mọi request.
-7. Giải thích pseudo-header nằm trong **HEADERS/CONTINUATION frames**, được mã hóa bằng **HPACK**, nhưng không phải JSON body.
-8. Dùng Java `HttpClient`, `curl` và log/tracing để kiểm tra request mà **không tự đặt pseudo-header như custom header**.
-9. Phân biệt HTTP status `400`/`421`/`404` với **HTTP/2 stream/connection errors** và lỗi truyền tải chưa có response.
-10. Phân tích đúng cache, redirect, content negotiation, proxy mapping và ranh giới tin cậy.
+1. Explain why HTTP/2 **does not use HTTP/1.1 request/status lines** and which parts of them pseudo-headers replace.
+2. Read `:method`, `:scheme`, `:authority`, `:path`, `:status`, and the special `:protocol` field in applicable extensions correctly.
+3. Decompose a **full URI** into scheme, authority, path, and query to construct a valid HTTP/2 request.
+4. Distinguish `:authority` from `Host`, DNS hostnames, TLS SNI hostnames, and IP/socket addresses.
+5. Recognize rules for ordering, lowercase naming, mandatory presence, duplicates, request/response/trailer contexts, and invalid fields.
+6. Understand how **ordinary CONNECT** differs from **extended CONNECT**, without applying GET rules to every request.
+7. Explain that pseudo-headers live in **HEADERS/CONTINUATION frames**, are encoded with **HPACK**, and are not JSON bodies.
+8. Use Java `HttpClient`, `curl`, and logs/tracing to inspect requests **without manually setting pseudo-headers as custom headers**.
+9. Distinguish HTTP statuses `400`/`421`/`404` from **HTTP/2 stream/connection errors** and transport failures lacking a response.
+10. Analyze caching, redirects, content negotiation, proxy mapping, and trust boundaries accurately.
 
-## 2. Hai lớp cần tách: ngữ nghĩa và biểu diễn
+## 2. Two Layers to Separate: Semantics and Representation
 
-HTTP/2 vẫn dùng HTTP semantics cho **tài nguyên, method, status code, header fields và representation body**. Thay đổi lớn là cách tạo thông điệp trên wire.
+HTTP/2 still uses HTTP semantics for **resources, methods, status codes, header fields, and representation bodies**. The major shift is how messages are formed on the wire.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 |
+| Aspect | HTTP/1.1 | HTTP/2 |
 | --- | --- | --- |
-| Request target và method | Dòng `GET /path?x=1 HTTP/1.1`, `Host` | `:method`, `:scheme`, `:authority`, `:path` |
-| Response status | Dòng `HTTP/1.1 200 OK` | `:status = 200` |
-| Header thông thường | Dòng `Accept: application/json` | Field `accept = application/json` trong header block |
-| Cách chuyên chở header | Văn bản với CRLF | HPACK header block trong HEADERS/CONTINUATION frames |
-| Body | Bytes theo framing `Content-Length`, chunked hoặc quy tắc khác | Bytes trong DATA frames, kết thúc theo stream framing |
-| Kết nối | TCP, có thể persistent; pipelining vẫn phải giữ response order | Nhiều streams trên một TCP connection, có thể xen kẽ frames |
-| Tên trường trên wire | Field names không phân biệt hoa/thường theo semantics | Tên field **bắt buộc chữ thường** |
-| Header `Connection`/`Transfer-Encoding: chunked` | Có ý nghĩa riêng trong HTTP/1.1 | Không được mang nguyên dưới dạng HTTP/2 request/response fields |
+| Request target and method | Line `GET /path?x=1 HTTP/1.1`, `Host` | `:method`, `:scheme`, `:authority`, `:path` |
+| Response status | Line `HTTP/1.1 200 OK` | `:status = 200` |
+| Regular headers | Line `Accept: application/json` | Field `accept = application/json` in header block |
+| How headers are carried | Text with CRLF | HPACK header block in HEADERS/CONTINUATION frames |
+| Body | Bytes per `Content-Length`, chunked, or other framing | Bytes in DATA frames, terminated per stream framing |
+| Connection | TCP, optionally persistent; pipelining still enforces response order | Multiple streams over one TCP connection; frames can interleave |
+| Field names on the wire | Case-insensitive per semantics | Field names **must be lowercase** |
+| `Connection`/`Transfer-Encoding: chunked` headers | Have specific meaning in HTTP/1.1 | Must not be carried verbatim as HTTP/2 request/response fields |
 
-Ví dụ cùng một thao tác truy xuất:
+Example of the same retrieval operation:
 
 ```mermaid
 flowchart TB
-    U["URI + HTTP semantics\nGET https://api.example.test/v1/products/42?lang=vi"] --> V{"Biểu diễn ở chặng nào?"}
+    U["URI + HTTP semantics\nGET https://api.example.test/v1/products/42?lang=vi"] --> V{"Representation on which hop?"}
     V --> H1["HTTP/1.1\nGET /v1/products/42?lang=vi HTTP/1.1\nHost: api.example.test"]
     V --> H2["HTTP/2\n:method = GET\n:scheme = https\n:authority = api.example.test\n:path = /v1/products/42?lang=vi"]
-    H1 --> M["Server xử lý cùng tài nguyên/ngữ nghĩa API"]
+    H1 --> M["Server processes same resource/API semantics"]
     H2 --> M
 ```
 
-Sơ đồ cho thấy **một ý nghĩa HTTP có nhiều dạng truyền**. Nó không khẳng định HTTP/1.1 và HTTP/2 cùng dùng một TCP connection, hoặc rằng proxy không rewrite URL.
+The diagram shows **one HTTP meaning having multiple transport forms**. It does not assert that HTTP/1.1 and HTTP/2 share a TCP connection, or that proxies never rewrite URLs.
 
-## 3. Nhìn một HTTP/1.1 request đầy đủ trước khi chuyển đổi
+## 3. Looking at a Complete HTTP/1.1 Request Before Conversion
 
-Giả sử client muốn đọc sản phẩm trong ứng dụng bán hàng:
+Suppose a client wants to read a product in a store application:
 
 ```text
-URL đầy đủ:
+Full URL:
 https://api.example.test:8443/v1/products/42?locale=vi&include=stock
 
 Scheme:    https
 Authority: api.example.test:8443
 Path:      /v1/products/42
 Query:     locale=vi&include=stock
-Fragment:  (không có)
+Fragment:  (none)
 ```
 
-Trong dạng HTTP/1.1 **origin-form** thường gặp:
+In common HTTP/1.1 **origin-form**:
 
 ```http
 GET /v1/products/42?locale=vi&include=stock HTTP/1.1
@@ -75,7 +75,7 @@ User-Agent: LearningHttpClient/1.0
 
 ```
 
-Một server trả:
+A server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -87,39 +87,39 @@ Vary: Accept-Language
 {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-**Cấu trúc cần quan sát:**
+**Structure to observe:**
 
-- **Method `GET`:** client muốn lấy một representation; `GET` là safe và idempotent theo HTTP semantics.
-- **Request target `/v1/products/42?...`:** path và query xác định tài nguyên/biến thể được yêu cầu.
-- **`Host`:** authority HTTP/1.1 cho virtual hosting và định tuyến.
-- **`Accept`/`Accept-Language`:** các header fields thông thường để thương lượng response.
-- **Response status `200`:** thông điệp đã thành công về ngữ nghĩa HTTP.
-- **`Content-Type`, `ETag`, `Vary`:** metadata của representation.
-- **Body JSON:** vẫn là representation của tài nguyên; không phải request line hay frame.
+- **Method `GET`:** the client wants to fetch a representation; `GET` is safe and idempotent per HTTP semantics.
+- **Request target `/v1/products/42?...`:** path and query identify the requested resource/variant.
+- **`Host`:** HTTP/1.1 authority for virtual hosting and routing.
+- **`Accept`/`Accept-Language`:** regular header fields for response negotiation.
+- **Response status `200`:** the message succeeded in HTTP semantics.
+- **`Content-Type`, `ETag`, `Vary`:** representation metadata.
+- **JSON body:** still the resource representation; not a request line or frame.
 
-Nếu chuyển sang HTTP/2, những nội dung có ý nghĩa này vẫn cần được biểu diễn nhất quán, nhưng **không thể copy nguyên textual start line vào HEADERS frame**.
+When moving to HTTP/2, these meaningful elements must still be represented consistently, yet **you cannot copy the literal textual start line into a HEADERS frame**.
 
-## 4. HTTP/2 pseudo-header là gì?
+## 4. What Is an HTTP/2 Pseudo-Header?
 
-**Pseudo-header field** là field có tên bắt đầu bằng ký tự `:` và được HTTP/2 định nghĩa để mang thông tin điều khiển **của HTTP message** mà HTTP/1.x truyền qua request line hoặc status line, cùng một số cơ chế đặc biệt khác.
+A **pseudo-header field** is a field whose name begins with `:` and is defined by HTTP/2 to carry **HTTP message control info** that HTTP/1.x conveys via the request line or status line, along with certain special mechanisms.
 
-### 4.1. Bảng các pseudo-header cơ bản
+### 4.1. Table of Core Pseudo-Headers
 
-| Tên field | Xuất hiện ở | Giá trị ví dụ | Vai trò |
+| Field Name | Appears In | Example Value | Role |
 | --- | --- | --- | --- |
 | `:method` | Request | `GET`, `POST`, `HEAD`, `CONNECT` | HTTP method |
-| `:scheme` | Request thông thường | `https` | Scheme của target URI |
-| `:authority` | Request thông thường; đặc biệt quan trọng với CONNECT | `api.example.test:8443` | Authority của target URI |
-| `:path` | Request thông thường | `/v1/products/42?locale=vi` | Path và query của target URI |
+| `:scheme` | Ordinary request | `https` | Target URI scheme |
+| `:authority` | Ordinary request; especially key for CONNECT | `api.example.test:8443` | Target URI authority |
+| `:path` | Ordinary request | `/v1/products/42?locale=vi` | Target URI path and query |
 | `:status` | Response | `200`, `404`, `304` | HTTP status code |
-| `:protocol` | **Extended CONNECT** khi được hỗ trợ/cho phép | `websocket` | Chỉ định giao thức tạo tunnel mở rộng |
+| `:protocol` | **Extended CONNECT** when supported/permitted | `websocket` | Specifies protocol for extended tunnel |
 
-Không tự nghĩ ra `:userId`, `:token`, `:version` hoặc `:content-type` như pseudo-header của API. **Dấu `:` là không gian tên đặc biệt của giao thức**, không phải cách đặt tên custom metadata.
+Never invent `:userId`, `:token`, `:version`, or `:content-type` as API pseudo-headers. **The `:` prefix is a protocol-reserved namespace**, not a naming style for custom metadata.
 
-### 4.2. Ví dụ header block request HTTP/2
+### 4.2. Example HTTP/2 Request Header Block
 
 ```text
-Request trên stream 1 (biểu diễn logic, không phải wire bytes):
+Request on stream 1 (logical representation, not wire bytes):
 
 :method         GET
 :scheme         https
@@ -130,10 +130,10 @@ accept-language vi
 user-agent      LearningHttpClient/1.0
 ```
 
-Và response:
+And the response:
 
 ```text
-Response trên cùng stream 1:
+Response on the same stream 1:
 
 :status        200
 content-type   application/json; charset=utf-8
@@ -145,62 +145,62 @@ DATA body:
 {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-Cách viết trên là **dạng dễ đọc được giải mã**, không phải các dòng văn bản HTTP/2 gửi nguyên xi qua socket. Thực tế field section được nén **HPACK** rồi đặt vào HEADERS/CONTINUATION frames; JSON body được đặt trong DATA frames.
+This layout is a **decoded readable form**, not text lines sent verbatim over a socket in HTTP/2. In reality, the field section is **HPACK**-compressed and placed inside HEADERS/CONTINUATION frames; the JSON body travels in DATA frames.
 
-### 4.3. Một request HTTP/2 vẫn có headers thông thường
+### 4.3. An HTTP/2 Request Still Has Regular Headers
 
-Những trường như `accept`, `content-type`, `authorization`, `cookie`, `if-none-match`, `cache-control` và `origin` vẫn tồn tại. Chúng **không phải** pseudo-header.
+Fields such as `accept`, `content-type`, `authorization`, `cookie`, `if-none-match`, `cache-control`, and `origin` still exist. They are **not** pseudo-headers.
 
-Sự khác nhau:
+The difference:
 
-- `:method` được HTTP/2 dành riêng để biểu diễn method.
-- `accept` thể hiện kiểu response mà client chấp nhận theo HTTP semantics.
-- `authorization` mang thông tin xác thực theo cơ chế API, nhưng **không cho phép thư viện tự bỏ qua phân quyền**.
-- `cookie` có thể hỗ trợ session; session không đồng nhất với TCP connection hay HTTP/2 stream.
-- `content-type` mô tả media type của body.
-- `content-length` có thể xuất hiện khi hợp lệ, nhưng **không thay** `END_STREAM` trong framing của HTTP/2.
+- `:method` is reserved by HTTP/2 to represent the method.
+- `accept` expresses the response types the client accepts per HTTP semantics.
+- `authorization` carries authentication credentials per API mechanism, yet **does not let libraries skip authorization checks**.
+- `cookie` can support sessions; sessions are not identical to TCP connections or HTTP/2 streams.
+- `content-type` describes the body's media type.
+- `content-length` can appear when valid, but **does not replace** `END_STREAM` in HTTP/2 framing.
 
-## 5. Bốn pseudo-header request thông thường: :method, :scheme, :authority, :path
+## 5. The Four Ordinary Request Pseudo-Headers: :method, :scheme, :authority, :path
 
-### 5.1. :method — tên thao tác HTTP
+### 5.1. :method — HTTP Operation Name
 
-`:method` mang method như `GET`, `POST`, `PUT`, `DELETE`, `HEAD`, `OPTIONS` hoặc `CONNECT`.
+`:method` carries a method like `GET`, `POST`, `PUT`, `DELETE`, `HEAD`, `OPTIONS`, or `CONNECT`.
 
 ```text
 :method = GET
 :path   = /v1/products/42
 ```
 
-Vẫn cùng ngữ nghĩa:
+Same semantics apply:
 
-- `GET` yêu cầu representation, safe và idempotent theo đặc tả.
-- `HEAD` tương tự GET nhưng response **không có body**.
-- `POST` thường có thể tạo hoặc xử lý dữ liệu; **không mặc định idempotent**.
-- `PUT` và `DELETE` idempotent theo intended effect, nhưng implementation vẫn phải đúng.
-- `OPTIONS` có thể dùng để hỏi khả năng; browser CORS preflight là một trường hợp ứng dụng.
+- `GET` requests a representation; safe and idempotent per specification.
+- `HEAD` is like GET except the response **has no body**.
+- `POST` typically creates or processes data; **not idempotent by default**.
+- `PUT` and `DELETE` are idempotent in intended effect, though implementations must still be sound.
+- `OPTIONS` can query capabilities; browser CORS preflight is one use case.
 
-**Không dùng `:method=GET` để truyền dữ liệu như “user = GET”**. Một gateway có thể route theo method, nhưng ý nghĩa của method vẫn do HTTP semantics điều chỉnh.
+**Do not use `:method=GET` to carry arbitrary data like "user = GET".** A gateway can route by method, while method meaning remains governed by HTTP semantics.
 
-### 5.2. :scheme — scheme của target URI
+### 5.2. :scheme — Scheme of the Target URI
 
-`:scheme` thường là `https` hoặc `http`:
+`:scheme` is typically `https` or `http`:
 
 ```text
 :scheme = https
 ```
 
-Nó phản ánh **scheme của target URI**, không phải tên giao thức `h2`, port TCP hay phiên bản HTTP. Các giá trị:
+It reflects the **target URI scheme**, not the protocol name `h2`, TCP port, or HTTP version. Values:
 
-- `https`: target URI dùng HTTPS.
-- `http`: target URI dùng HTTP.
+- `https`: target URI uses HTTPS.
+- `http`: target URI uses HTTP.
 
-**Quan trọng:** `:scheme=https` không tự chứng minh **mọi chặng** về origin đều mã hóa. Một client có thể dùng HTTPS/H2 tới reverse proxy, rồi proxy gọi origin qua HTTP/1.1 trên chặng nội bộ. Proxy phải diễn giải và chuyển tiếp scheme/forwarded metadata theo ranh giới tin cậy.
+**Important:** `:scheme=https` does not by itself prove **every hop** to the origin is encrypted. A client can use HTTPS/H2 to a reverse proxy, and the proxy can call the origin over HTTP/1.1 on an internal hop. Proxies must interpret and forward scheme/forwarded metadata according to trust boundaries.
 
-`:scheme` cũng không thay `Content-Encoding`, TLS certificate validation hay authorization.
+`:scheme` also does not replace `Content-Encoding`, TLS certificate validation, or authorization.
 
-### 5.3. :authority — host và port theo URI authority
+### 5.3. :authority — Host and Port per URI Authority
 
-Ví dụ:
+Examples:
 
 ```text
 :authority = api.example.test
@@ -208,25 +208,25 @@ Ví dụ:
 :authority = [2001:db8::1]:8443
 ```
 
-**Authority** của URI có thể chứa host và port tùy cấu trúc URL. Ví dụ IPv6 literal sử dụng dấu ngoặc vuông. Khi một URL có userinfo, HTTP/2 `:authority` **không được chứa userinfo**. Không nhét `username:password@` vào `:authority`.
+A URI's **authority** may contain host and port depending on URL structure. IPv6 literals use square brackets. If a URL contains userinfo, HTTP/2 `:authority` **must not contain userinfo**. Never put `username:password@` into `:authority`.
 
-Các khái niệm cần tách:
+Concepts to separate:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| URI authority | `api.example.test:8443` | Nhận diện authority của target resource |
-| `:authority` | `api.example.test:8443` | Truyền URI authority trong HTTP/2 request |
-| HTTP/1.1 `Host` | `Host: api.example.test:8443` | Trường về authority trong HTTP/1.1 |
-| DNS hostname | `api.example.test` | Tra địa chỉ mạng; không bao gồm path |
-| TLS SNI hostname | Thường `api.example.test` | Lựa chọn virtual host/certificate ở TLS handshake |
-| Địa chỉ TCP peer | Ví dụ một IP và port thực | Endpoint của connection ở **chặng hiện tại** |
-| Header `X-Forwarded-Host` | Tùy proxy | Metadata được proxy đáng tin thiết lập/chuẩn hóa nếu hệ thống dùng |
+| URI authority | `api.example.test:8443` | Identifies the target resource's authority |
+| `:authority` | `api.example.test:8443` | Carries URI authority in HTTP/2 requests |
+| HTTP/1.1 `Host` | `Host: api.example.test:8443` | Authority field in HTTP/1.1 |
+| DNS hostname | `api.example.test` | Resolves network address; excludes path |
+| TLS SNI hostname | Usually `api.example.test` | Selects virtual host/certificate during TLS handshake |
+| TCP peer address | E.g. an actual IP and port | Connection endpoint on the **current hop** |
+| `X-Forwarded-Host` header | Proxy-dependent | Metadata set/normalized by trusted proxies if used by the system |
 
-**Không tự đồng nhất** tất cả các hàng. DNS có thể trỏ client tới CDN; TLS SNI dùng để chọn chứng chỉ trên một chặng; còn `:authority` giúp HTTP server/gateway xác định target authority của request.
+**Do not blindly equate** all rows. DNS can point clients to a CDN; TLS SNI selects a certificate on one hop; `:authority` helps the HTTP server/gateway identify the request's target authority.
 
-### 5.4. :path — path và query, không chứa fragment
+### 5.4. :path — Path and Query, Excluding Fragment
 
-`:path` trong request thông thường chứa **path** và **query nếu có**:
+`:path` in ordinary requests contains **path** and **query if present**:
 
 ```text
 URL:
@@ -237,20 +237,20 @@ https://api.example.test/v1/products/42?locale=vi&include=stock#section
 :path      = /v1/products/42?locale=vi&include=stock
 ```
 
-Phần **fragment** `#section` thuộc định vị phía client và **không gửi lên HTTP request target**. Không đưa `#section` vào `:path` như một phần request được gửi.
+The **fragment** `#section` is client-side positioning and **is not sent in the HTTP request target**. Never include `#section` in `:path` as part of the transmitted request.
 
-Các quy tắc thực tế:
+Practical rules:
 
-- Với URI có path rỗng, request thông thường phải dùng path thích hợp, thường **`/`**.
-- Query là thành phần của request target sau ký tự `?`, ví dụ `/search?q=http2`.
-- `:path` **không phải URL đầy đủ**; không gắn `https://api.example.test` vào trước nó trong request thông thường.
-- Path và query **nhạy cảm với encoding**; ký tự `%2F` và `/` có thể được ứng dụng/router diễn giải khác nhau theo chính sách.
-- Không tự decode/normalize/re-encode bừa bãi khi proxy chuyển request, vì có thể đổi tài nguyên hoặc tạo bất đồng giữa security filter và router.
-- Trường `:path` phải tuân theo cú pháp hợp lệ; khi không thích hợp, server/gateway phải xử lý request malformed theo giao thức.
+- For a URI with an empty path, an ordinary request must use an appropriate path, typically **`/`**.
+- Query is the component of the request target after `?`, e.g., `/search?q=http2`.
+- `:path` **is not a full URL**; do not prepend `https://api.example.test` to it in ordinary requests.
+- Path and query are **encoding-sensitive**; `%2F` and `/` may be interpreted differently by applications/routers per policy.
+- Do not arbitrarily decode/normalize/re-encode when proxies forward requests, as this can change the resource or create mismatches between security filters and routers.
+- `:path` must follow valid syntax; otherwise servers/gateways must handle malformed requests per protocol.
 
-### 5.5. Trường hợp OPTIONS *
+### 5.5. The OPTIONS * Case
 
-Với request `OPTIONS` áp dụng cho toàn server, dạng HTTP/1.1 có thể dùng request target `*`:
+For an `OPTIONS` request targeting the whole server, HTTP/1.1 can use the `*` request target:
 
 ```http
 OPTIONS * HTTP/1.1
@@ -258,7 +258,7 @@ Host: api.example.test
 
 ```
 
-Trong HTTP/2, trường hợp ấy dùng:
+In HTTP/2, that case uses:
 
 ```text
 :method    = OPTIONS
@@ -267,17 +267,17 @@ Trong HTTP/2, trường hợp ấy dùng:
 :path      = *
 ```
 
-Đây là **ngoại lệ được định nghĩa**, không phải gợi ý sử dụng `:path=*` cho mọi URL. Không đồng nhất `OPTIONS *` với browser CORS preflight thông thường tới một endpoint cụ thể.
+This is a **defined exception**, not an invitation to use `:path=*` for general URLs. Do not confuse `OPTIONS *` with ordinary browser CORS preflights targeting a specific endpoint.
 
-## 6. Dựng target URI từ pseudo-headers
+## 6. Reconstructing the Target URI from Pseudo-Headers
 
-Một client HTTP/2 thông thường có thể xuất phát từ URL:
+An ordinary HTTP/2 client might start from a URL:
 
 ```text
 https://api.example.test:8443/v1/orders/123?include=items
 ```
 
-Chia thành:
+Split into:
 
 ```text
 :scheme    https
@@ -286,9 +286,9 @@ Chia thành:
 :method    GET
 ```
 
-Khi diễn giải target URI, server/gateway dựa trên pseudo-headers và quy tắc protocol, không lấy method hoặc tài nguyên từ TCP port một cách tự phát.
+When interpreting the target URI, the server/gateway relies on pseudo-headers and protocol rules rather than guessing method or resource from the TCP port.
 
-### 6.1. Cách đọc một URI ở mức logic
+### 6.1. Reading a URI Logically
 
 ```mermaid
 flowchart TD
@@ -302,23 +302,23 @@ flowchart TD
     H --> R["Gateway/Origin route + HTTP semantics"]
 ```
 
-`:method` **không phải thành phần của URI** nhưng là một trong các field cần thiết để tạo request đúng ngữ nghĩa.
+`:method` **is not a component of the URI**, yet is one of the required fields to construct a semantically valid request.
 
-### 6.2. URI với default port, nondefault port và IPv6
+### 6.2. URIs with Default Port, Nondefault Port, and IPv6
 
-| URL ban đầu | `:scheme` | `:authority` | `:path` |
+| Original URL | `:scheme` | `:authority` | `:path` |
 | --- | --- | --- | --- |
 | `https://api.example.test/` | `https` | `api.example.test` | `/` |
-| `https://api.example.test:443/v1/p` | `https` | `api.example.test:443` khi URL biểu diễn explicit port | `/v1/p` |
+| `https://api.example.test:443/v1/p` | `https` | `api.example.test:443` when URL explicitly expresses port | `/v1/p` |
 | `https://api.example.test:8443/v1/p?q=1` | `https` | `api.example.test:8443` | `/v1/p?q=1` |
 | `http://api.example.test/search?q=h2` | `http` | `api.example.test` | `/search?q=h2` |
 | `https://[2001:db8::1]:8443/health` | `https` | `[2001:db8::1]:8443` | `/health` |
 
-Về mặt URI equivalence, một stack có thể chuẩn hóa/default-port handling theo quy tắc, nhưng **không nên suy rằng mọi proxy giữ nguyên cách viết authority y hệt client**. Khi debugging, cần phân biệt authority **logic**, authority trên **từng chặng**, và địa chỉ **kết nối thật**.
+Regarding URI equivalence, a stack may normalize/handle default ports per rules, yet **you should not assume every proxy preserves the exact authority spelling sent by the client**. When debugging, separate **logical** authority, **per-hop** authority, and **actual connection** address.
 
-### 6.3. Một URI có query rỗng hay dấu #?
+### 6.3. What About Empty Queries or `#`?
 
-Ví dụ:
+Example:
 
 ```text
 Client URL: https://api.example.test/search?q=a%2Fb#top
@@ -329,13 +329,13 @@ HTTP/2 request fields:
 :authority = api.example.test
 :path      = /search?q=a%2Fb
 
-Không gửi fragment #top.
-Không tự biến a%2Fb thành a/b nếu API/router coi chúng khác nhau.
+Fragment #top is not sent.
+Do not automatically turn a%2Fb into a/b if the API/router treats them differently.
 ```
 
-Việc encode đúng URL là trách nhiệm phối hợp giữa ứng dụng và URI/HTTP library. Nếu nhập user input vào query, hãy dùng API encode tham số phù hợp, **không nối chuỗi tùy tiện** khiến ký tự `&`, `?`, `#` làm đổi cấu trúc.
+Proper URL encoding is a shared responsibility between the application and URI/HTTP libraries. When inserting user input into queries, use proper parameter-encoding APIs; **never concatenate strings arbitrarily** where `&`, `?`, or `#` could alter structure.
 
-## 7. :status trong response HTTP/2
+## 7. :status in HTTP/2 Responses
 
 HTTP/1.1 response status line:
 
@@ -347,10 +347,10 @@ Content-Type: application/json
 {"id":123}
 ```
 
-HTTP/2 mô tả tương ứng:
+Equivalent HTTP/2 description:
 
 ```text
-Response HEADERS trên cùng request stream:
+Response HEADERS on the same request stream:
   :status        = 201
   location       = /v1/orders/123
   content-type   = application/json
@@ -358,16 +358,16 @@ Response HEADERS trên cùng request stream:
 Response DATA:
   {"id":123}
 
-Kết thúc response: END_STREAM theo framing.
+End of response: END_STREAM per framing.
 ```
 
-**`:status` chứa mã trạng thái HTTP ba chữ số**, ví dụ `200`, `201`, `304`, `401`, `404`, `429`, `502`, `504`. Không có reason phrase `OK`/`Created`/`Not Found` như phần văn bản của status line HTTP/1.1.
+**`:status` holds the three-digit HTTP status code**, such as `200`, `201`, `304`, `401`, `404`, `429`, `502`, or `504`. There is no textual reason phrase like `OK`/`Created`/`Not Found` on the wire as in HTTP/1.1 status lines.
 
-**Không dùng pseudo-header `:status` trong request**, và **không dùng `:method` trong response**. Một HTTP/2 message dùng pseudo-headers phù hợp với **loại message** đang mang.
+**Never use pseudo-header `:status` in requests**, and **never use `:method` in responses**. An HTTP/2 message uses pseudo-headers matching the **type of message** it carries.
 
-### 7.1. Response 1xx và final response
+### 7.1. 1xx Responses and Final Response
 
-Một request có thể nhận informational response như `100 Continue` hoặc `103 Early Hints` trước final response.
+A request can receive informational responses such as `100 Continue` or `103 Early Hints` before the final response.
 
 ```mermaid
 sequenceDiagram
@@ -381,26 +381,26 @@ sequenceDiagram
     S-->>C: Stream 1 DATA: JSON + END_STREAM
 ```
 
-Đây là trình tự minh họa một trường hợp server chấp nhận gửi body. `100` là **informational response**, không phải final response; `201` mới là kết quả cuối cho request đó.
+This sequence illustrates a case where the server accepts the body. `100` is an **informational response**, not the final response; `201` is the final outcome for that request.
 
-HTTP/2 **không sử dụng `101 Switching Protocols`** theo cách nâng cấp kết nối của HTTP/1.1. Nếu cần một cơ chế tunnel đặc biệt, hãy dùng CONNECT/extended CONNECT theo các quy tắc phù hợp, không mô phỏng bằng cách tự chèn status `101`.
+HTTP/2 **does not use `101 Switching Protocols`** in the manner of HTTP/1.1 connection upgrades. If a special tunnel mechanism is needed, use CONNECT/extended CONNECT per applicable rules rather than simulating it by inserting status `101`.
 
-### 7.2. Response không có body và HEAD
+### 7.2. Responses Without a Body and HEAD
 
-- Response cho request `HEAD` không mang response body, dù có thể có metadata mô tả representation của GET tương ứng.
-- `204 No Content` và `304 Not Modified` không mang response body.
-- Status `1xx` là informational, không phải final response có JSON body.
-- Với response không mang body, HTTP/2 vẫn cần kết thúc stream đúng framing; không gửi JSON rỗng như một yêu cầu bắt buộc.
+- Responses to `HEAD` requests carry no response body, even though metadata may describe the corresponding GET representation.
+- `204 No Content` and `304 Not Modified` carry no response body.
+- `1xx` statuses are informational, not final responses carrying a JSON body.
+- For bodyless responses, HTTP/2 still terminates the stream per framing; do not send empty JSON as a mandatory placeholder.
 
-**`:status=304` không khiến cache tự có body mới**. Cache cần bản representation đã lưu phù hợp để tái sử dụng sau revalidation.
+**`:status=304` does not make a cache magically have a new body.** The cache needs a valid stored representation to reuse after revalidation.
 
-## 8. Thứ tự và tính hợp lệ của pseudo-header fields
+## 8. Ordering and Validity of Pseudo-Header Fields
 
-Pseudo-header không chỉ là “header bắt đầu bằng dấu hai chấm”. Chúng có những quy tắc chặt chẽ để message có nghĩa thống nhất.
+Pseudo-headers are not merely "headers starting with a colon". They obey strict rules so messages remain unambiguous.
 
-### 8.1. Pseudo-headers phải xuất hiện trước fields thông thường
+### 8.1. Pseudo-Headers Must Appear Before Regular Fields
 
-Đúng về ý tưởng:
+Conceptually correct:
 
 ```text
 :method    GET
@@ -411,7 +411,7 @@ accept     application/json
 user-agent ExampleClient
 ```
 
-Sai:
+Incorrect:
 
 ```text
 accept     application/json
@@ -421,25 +421,25 @@ accept     application/json
 :path      /v1/products/42
 ```
 
-HTTP/2 yêu cầu **pseudo-header fields đứng trước các regular header fields** trong cùng field section. Message có pseudo-header sau regular field được xem là **malformed** theo protocol.
+HTTP/2 requires **pseudo-header fields to precede regular header fields** within the same field section. A message with a pseudo-header after a regular field is considered **malformed** per protocol.
 
-Thứ tự tương đối giữa các pseudo-header được phép có thể khác nhau theo cách encoder xây field section, miễn thỏa quy tắc và các yêu cầu bắt buộc; không nên gắn logic ứng dụng với một thứ tự duy nhất như `:method` luôn byte đầu.
+Relative order among permitted pseudo-headers can vary depending on how the encoder constructs the field section, provided rules and mandatory fields are satisfied; application logic should never assume one fixed order like `:method` always being first byte.
 
-### 8.2. Phải dùng đúng bộ field cho từng loại message
+### 8.2. Correct Field Set Required for Each Message Type
 
-| Loại message | Các pseudo-header dự kiến | Không hợp lệ nếu |
+| Message Type | Expected Pseudo-Headers | Invalid If |
 | --- | --- | --- |
-| GET/POST/PUT/DELETE thông thường | `:method`, `:scheme`, `:path` và authority phù hợp | Thiếu trường bắt buộc, lặp field, dùng `:status` |
-| Response thông thường | `:status` | Có `:method`/`:path` hoặc thiếu `:status` |
-| Header trailers | **Không có pseudo-headers** | Trailer chứa `:status`, `:path`... |
-| CONNECT thường | `:method = CONNECT` và `:authority` dạng host:port | Tự thêm `:scheme`/`:path` như GET |
-| Extended CONNECT hợp lệ | `:method=CONNECT`, `:protocol` và các pseudo-headers được yêu cầu | Chưa thương lượng hỗ trợ, thiếu trường hoặc sai ngữ cảnh |
+| Ordinary GET/POST/PUT/DELETE | `:method`, `:scheme`, `:path`, and appropriate authority | Missing required field, duplicated field, or `:status` present |
+| Ordinary response | `:status` | Contains `:method`/`:path` or missing `:status` |
+| Header trailers | **No pseudo-headers** | Trailer contains `:status`, `:path`... |
+| Ordinary CONNECT | `:method = CONNECT` and `:authority` as host:port | Adding `:scheme`/`:path` like GET |
+| Valid extended CONNECT | `:method=CONNECT`, `:protocol`, and required pseudo-headers | Support not negotiated, missing fields, or wrong context |
 
-**Bắt buộc trong request thường** có các ngoại lệ được định nghĩa (CONNECT là điển hình). Đừng áp bảng GET cho mọi request. Trường `:authority` trong request thông thường nên được dùng để biểu diễn target authority khi có authority, còn các yêu cầu tính hợp lệ cụ thể phụ thuộc loại target URI; không nên coi một request thiếu thông tin authority cần thiết là hợp lệ chỉ nhờ có một header tên tùy ý.
+**"Required in ordinary requests"** has defined exceptions (CONNECT is the classic case). Never apply the GET checklist blindly to every request. `:authority` in ordinary requests should represent the target authority when present, while exact validity rules depend on target URI form; a request missing necessary authority info should not be treated as valid merely because some arbitrary named header is present.
 
-### 8.3. Không được lặp cùng pseudo-header
+### 8.3. Do Not Duplicate the Same Pseudo-Header
 
-Ví dụ sai:
+Invalid example:
 
 ```text
 :method    GET
@@ -449,54 +449,54 @@ Ví dụ sai:
 :path      /v1/orders
 ```
 
-Hai giá trị `:method` gây mâu thuẫn về HTTP method. Đây không phải “hai request trên cùng stream”; nó là **một header block malformed**.
+Two `:method` values create ambiguity over the HTTP method. This is not "two requests on one stream"; it is **a malformed header block**.
 
-### 8.4. Tên field phải chữ thường
+### 8.4. Field Names Must Be Lowercase
 
-HTTP/2 yêu cầu field names dạng lowercase, gồm cả regular fields. Ví dụ:
+HTTP/2 requires field names in lowercase, including regular fields. Example:
 
 ```text
-Hợp lệ về cách đặt tên:
+Valid naming:
   content-type
   accept-language
   :method
   :authority
 
-Không hợp lệ trên wire HTTP/2:
+Invalid on HTTP/2 wire:
   Content-Type
   ACCEPT-LANGUAGE
   :Method
 ```
 
-Trong source code Java, bạn có thể viết `.header("Accept", "application/json")`; HTTP library sẽ biểu diễn theo version thích hợp. Không có nghĩa trên wire HTTP/2 có field name viết hoa.
+In Java source code, you can write `.header("Accept", "application/json")`; the HTTP library encodes it appropriately for the version. That does not mean uppercase field names go on the HTTP/2 wire.
 
-**Giá trị** của header fields không đồng loạt bị ép chữ thường: token method `GET` giữ cách viết tương ứng, và value của `authorization`, ETag hay media parameter phải được diễn giải theo semantics riêng.
+Header **values** are not uniformly forced to lowercase: the `GET` method token preserves its casing, and values of `authorization`, ETags, or media parameters must be interpreted according to their own semantics.
 
-### 8.5. Một pseudo-header sai ngữ cảnh không tự tạo HTTP status
+### 8.5. A Misplaced Pseudo-Header Does Not Automatically Produce an HTTP Status
 
-Một header block malformed có thể dẫn tới **HTTP/2 stream error** theo quy tắc, chứ không nhất thiết server trả một response `400 Bad Request` có body JSON. Sự khác nhau giữa **application rejection** và **protocol error** rất quan trọng; phần chẩn đoán bên dưới sẽ phân tích.
+A malformed header block can trigger an **HTTP/2 stream error** per rules, rather than the server necessarily returning a `400 Bad Request` response with a JSON body. The distinction between **application rejection** and **protocol error** is critical and is analyzed in diagnostics below.
 
-## 9. Header field section, HEADERS frame, HPACK và stream
+## 9. Header Field Section, HEADERS Frame, HPACK, and Stream
 
-Pseudo-header fields **không tồn tại dưới dạng text lines tự do** trên TCP. Chúng được mã hóa cùng regular header fields thành **header block** sử dụng HPACK, rồi truyền trong các HTTP/2 frames.
+Pseudo-header fields **do not exist as free-form text lines** over TCP. They are encoded alongside regular header fields into a **header block** using HPACK and transmitted in HTTP/2 frames.
 
-### 9.1. Một request GET không có body
+### 9.1. A Bodyless GET Request
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Client
     participant S as HTTP/2 Server
 
-    Note over C,S: Một TCP/TLS connection, stream 1
+    Note over C,S: One TCP/TLS connection, stream 1
     C->>S: HEADERS stream 1: pseudo-headers + accept
-    Note over C,S: END_HEADERS, END_STREAM cho request GET không body
+    Note over C,S: END_HEADERS, END_STREAM for bodyless GET request
     S-->>C: HEADERS stream 1: :status=200 + content-type
     S-->>C: DATA stream 1: JSON body + END_STREAM
 ```
 
-Một HEADERS frame có thể mang `END_HEADERS` (header block đủ) và `END_STREAM` (chiều request kết thúc) cùng lúc.
+A single HEADERS frame can carry `END_HEADERS` (header block complete) and `END_STREAM` (request direction finished) simultaneously.
 
-### 9.2. Một request POST có JSON body
+### 9.2. A POST Request with JSON Body
 
 ```mermaid
 sequenceDiagram
@@ -504,36 +504,36 @@ sequenceDiagram
     participant S as HTTP/2 Server
 
     C->>S: HEADERS stream 3: :method=POST, :path=/v1/orders
-    Note over C,S: END_HEADERS, chưa END_STREAM
+    Note over C,S: END_HEADERS, not yet END_STREAM
     C->>S: DATA stream 3: JSON body
     C->>S: DATA stream 3: END_STREAM
     S-->>C: HEADERS stream 3: :status=201, location=...
     S-->>C: DATA stream 3: JSON + END_STREAM
 ```
 
-Các bước DATA có thể được gộp thành một frame cuối; sơ đồ tách riêng để minh họa ý nghĩa. **`END_HEADERS` chỉ báo header block hoàn chỉnh; `END_STREAM` mới báo chiều stream đã kết thúc.**
+DATA steps can be combined into one final frame; the diagram separates them to illustrate meaning. **`END_HEADERS` only marks header block completion; `END_STREAM` marks the end of that stream direction.**
 
-### 9.3. CONTINUATION và header block lớn
+### 9.3. CONTINUATION and Large Header Blocks
 
-Nếu một header block không chứa hết trong một HEADERS frame, nó có thể được tiếp tục bằng **CONTINUATION frames**:
+If a header block does not fit in a single HEADERS frame, it can be continued with **CONTINUATION frames**:
 
 ```text
 Stream 1:
-  HEADERS      (fragment header block, chưa END_HEADERS)
-  CONTINUATION (fragment tiếp theo)
-  CONTINUATION (fragment cuối, END_HEADERS)
+  HEADERS      (header block fragment, not yet END_HEADERS)
+  CONTINUATION (next fragment)
+  CONTINUATION (final fragment, END_HEADERS)
 
-Sau đó mới các frames thích hợp khác.
+Only then may other appropriate frames follow.
 ```
 
-Không được tùy tiện chen DATA của stream khác vào **giữa chuỗi HEADERS/CONTINUATION còn dang dở** theo quy tắc framing. HTTP/2 cho phép nhiều streams xen kẽ, nhưng **header block contiguity** vẫn là giới hạn phải tôn trọng.
+You must not arbitrarily interleave DATA of another stream **in the middle of an incomplete HEADERS/CONTINUATION sequence** per framing rules. HTTP/2 allows streams to interleave, yet **header block contiguity** remains a constraint that must be respected.
 
-### 9.4. HPACK nén metadata, không nén JSON
+### 9.4. HPACK Compresses Metadata, Not JSON
 
-**HPACK** là cơ chế mã hóa/nén header fields của HTTP/2, có thể dùng bảng tĩnh/bảng động và kỹ thuật mã hóa chuỗi. Nó giảm overhead khi nhiều request lặp `:authority`, `accept` hoặc các regular fields.
+**HPACK** is HTTP/2's header field encoding/compression mechanism, using static/dynamic tables and string coding. It reduces overhead when requests repeat `:authority`, `accept`, or regular fields.
 
 ```text
-Thông tin ứng dụng:
+Application info:
   GET /v1/products/42
   Accept: application/json
 
@@ -542,35 +542,35 @@ HTTP/2 field section:
   accept=application/json
 
 HPACK:
-  Header block được mã hóa/nén
+  Header block encoded/compressed
 
 HTTP/2 framing:
-  HEADERS, CONTINUATION (nếu cần)
+  HEADERS, CONTINUATION (if needed)
 
 Body:
-  DATA frames chứa JSON/HTML/PDF/... (không tự gzip vì HPACK)
+  DATA frames containing JSON/HTML/PDF/... (not auto-gzipped by HPACK)
 ```
 
-Cần phân biệt:
+Keep these distinct:
 
-| Cơ chế | Áp dụng | Không thay thế |
+| Mechanism | Applies To | Does Not Replace |
 | --- | --- | --- |
-| **HPACK** | Header fields của HTTP/2 | HTTP cache, content coding body |
+| **HPACK** | HTTP/2 header fields | HTTP cache, body content coding |
 | **`Content-Encoding: gzip`/`br`** | Representation/body | HPACK, TLS |
-| **TLS** | Bảo mật bytes trên chặng kết nối | Authorization tài nguyên |
-| **HTTP cache** | Lưu và dùng lại representation | Dynamic table của HPACK |
-| **Stream ID** | Ghép frames của một HTTP/2 request–response | Request ID xuyên hệ thống, session ID |
+| **TLS** | Securing bytes on connection hop | Resource authorization |
+| **HTTP cache** | Storing and reusing representations | HPACK dynamic table |
+| **Stream ID** | Associating frames of one HTTP/2 request–response | Cross-system request ID, session ID |
 
-**Không log thô bearer token/cookie chỉ để xem HPACK**. Việc nén header chứa secret cần được cấu hình/triển khai có cân nhắc bảo mật; có HPACK không đồng nghĩa thông tin được an toàn nếu đưa vào log.
+**Do not log raw bearer tokens/cookies just to inspect HPACK.** Compressing headers containing secrets requires security-aware encoding policies; HPACK does not make secrets safe if written to logs.
 
-### 9.5. Multiplexing không làm mất pseudo-headers
+### 9.5. Multiplexing Does Not Eliminate Pseudo-Headers
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Client
     participant S as HTTP/2 Server
 
-    Note over C,S: Một TCP/TLS connection
+    Note over C,S: One TCP/TLS connection
     C->>S: Stream 1 HEADERS: :method=GET, :path=/slow
     C->>S: Stream 3 HEADERS: :method=GET, :path=/fast
     S-->>C: Stream 3 HEADERS: :status=200
@@ -579,15 +579,15 @@ sequenceDiagram
     S-->>C: Stream 1 DATA: body + END_STREAM
 ```
 
-Mỗi stream có **header field sections của riêng request/response đó**. Không có một `:method` hay `:authority` chung áp dụng cho toàn bộ TCP connection, dù HPACK dynamic table có thể được tái sử dụng ở ngữ cảnh connection.
+Each stream has **its own request/response header field sections**. There is no shared `:method` or `:authority` applying to the whole TCP connection, even though the HPACK dynamic table may be reused in the connection context.
 
-## 10. CONNECT thường: bộ pseudo-header khác request GET
+## 10. Ordinary CONNECT: Different Pseudo-Header Set from GET
 
-`CONNECT` là một trường hợp đặc biệt quan trọng vì nó dùng HTTP để yêu cầu tạo **tunnel** tới authority đích.
+`CONNECT` is an important special case because it uses HTTP to request establishing a **tunnel** to a destination authority.
 
-### 10.1. HTTP/1.1 CONNECT dùng authority-form target
+### 10.1. HTTP/1.1 CONNECT Uses Authority-Form Target
 
-Ví dụ:
+Example:
 
 ```http
 CONNECT db.example.test:443 HTTP/1.1
@@ -595,38 +595,38 @@ Host: db.example.test:443
 
 ```
 
-`CONNECT` yêu cầu proxy tạo kết nối tới đích; sau response thành công, dữ liệu trao đổi qua tunnel tuân theo cách dùng của tunnel, không còn là request–response HTTP/1.1 thường ở bên trong nếu proxy không giải mã.
+`CONNECT` asks a proxy to establish a connection to the target; after a successful response, bytes exchanged through the tunnel follow tunnel usage, no longer ordinary inner HTTP/1.1 request–responses if the proxy does not decrypt.
 
-### 10.2. HTTP/2 CONNECT thông thường
+### 10.2. Ordinary HTTP/2 CONNECT
 
-Một request CONNECT chuẩn trong HTTP/2 dùng:
+A standard CONNECT request in HTTP/2 uses:
 
 ```text
 :method    = CONNECT
 :authority = db.example.test:443
 
-Không gửi:
+Do not send:
   :scheme
   :path
 ```
 
-Đây là điểm khác hẳn GET/POST thông thường: **CONNECT không đưa `:scheme` và `:path` như một HTTP URI request bình thường**.
+This differs sharply from ordinary GET/POST: **CONNECT does not include `:scheme` and `:path` like a regular HTTP URI request**.
 
-Server/proxy có thể trả:
+The server/proxy may respond:
 
 ```text
 :status = 200
 
-Sau khi tunnel được thiết lập:
-  DATA frames trên stream CONNECT mang bytes của tunnel
-  Các quy tắc stream/flow control tiếp tục áp dụng
+Once tunnel is established:
+  DATA frames on the CONNECT stream carry tunnel bytes
+  Stream/flow-control rules continue to apply
 ```
 
-**Tunnel của HTTP/2 CONNECT nằm trên một stream**, không biến toàn bộ HTTP/2 connection thành một tunnel duy nhất. Các HTTP/2 streams khác có thể tiếp tục tồn tại theo quy tắc và chính sách.
+**An HTTP/2 CONNECT tunnel lives on one stream**, rather than turning the whole HTTP/2 connection into a single tunnel. Other HTTP/2 streams can keep operating per rules and policy.
 
-### 10.3. CONNECT không tự cấp quyền truy cập mọi host/port
+### 10.3. CONNECT Does Not Automatically Grant Access to Every Host/Port
 
-Một forward proxy phải có policy cho phép đích, port, identity, quota và bảo vệ chống truy cập hệ thống nội bộ trái phép. `:authority` trong CONNECT không phải “đường tắt” để bỏ qua kiểm soát truy cập.
+A forward proxy must enforce policies allowing destinations, ports, identities, quotas, and protecting against unauthorized internal network access. `:authority` in CONNECT is not a "shortcut" to bypass access control.
 
 ```mermaid
 sequenceDiagram
@@ -635,23 +635,23 @@ sequenceDiagram
     participant T as Tunnel target
 
     C->>P: Stream 1 HEADERS: :method=CONNECT, :authority=target:443
-    Note over P: Xác thực/quyền, kiểm tra destination policy
-    P->>T: Thiết lập kết nối nếu được phép
+    Note over P: Auth/permission, check destination policy
+    P->>T: Establish connection if permitted
     T-->>P: Connection established
     P-->>C: Stream 1 HEADERS: :status=200
     C->>P: Stream 1 DATA: tunnel bytes
-    P->>T: Chuyển tunnel bytes
-    T-->>P: Tunnel bytes phản hồi
+    P->>T: Forward tunnel bytes
+    T-->>P: Response tunnel bytes
     P-->>C: Stream 1 DATA: tunnel bytes
 ```
 
-Sơ đồ chỉ minh họa **một trường hợp proxy được phép tạo tunnel**; không khẳng định mọi HTTP/2 server đều hỗ trợ CONNECT.
+This diagram illustrates **a case where a proxy is allowed to open a tunnel**; it does not claim every HTTP/2 server supports CONNECT.
 
-## 11. Extended CONNECT và :protocol
+## 11. Extended CONNECT and :protocol
 
-HTTP/2 còn có **extended CONNECT**, được định nghĩa cho những trường hợp cần chỉ rõ giao thức được mở tunnel, ví dụ WebSocket qua HTTP/2.
+HTTP/2 also defines **extended CONNECT** for cases requiring specification of the tunneled protocol, such as WebSocket over HTTP/2.
 
-### 11.1. Ví dụ mô hình WebSocket over HTTP/2
+### 11.1. Model Example: WebSocket over HTTP/2
 
 ```text
 :method    = CONNECT
@@ -662,33 +662,33 @@ HTTP/2 còn có **extended CONNECT**, được định nghĩa cho những trư�
 sec-websocket-protocol = chat.v1
 ```
 
-Trong trường hợp này, khác CONNECT thường, extended CONNECT **sử dụng thêm `:protocol` cùng các pseudo-header tương ứng**. Chúng chỉ hợp lệ khi các điều kiện thương lượng/hỗ trợ của cơ chế mở rộng được đáp ứng.
+In this case, unlike ordinary CONNECT, extended CONNECT **additionally uses `:protocol` alongside the corresponding pseudo-headers**. These are valid only when negotiation/support conditions for the extension mechanism are met.
 
 ### 11.2. SETTINGS_ENABLE_CONNECT_PROTOCOL
 
-Extended CONNECT không phải thứ client được gửi tùy ý tới mọi HTTP/2 server. Cơ chế này dựa trên quảng bá hỗ trợ bằng **`SETTINGS_ENABLE_CONNECT_PROTOCOL`** theo quy tắc. Client chỉ dùng `:protocol` của extended CONNECT sau khi peer đã thông báo hỗ trợ phù hợp.
+Extended CONNECT is not something a client can send arbitrarily to any HTTP/2 server. This mechanism relies on advertising support via **`SETTINGS_ENABLE_CONNECT_PROTOCOL`** per rules. Clients may only use extended CONNECT's `:protocol` after the peer has signaled appropriate support.
 
-Nếu server không hỗ trợ hoặc request sai cấu trúc, client phải xử lý theo protocol/error contract, không “thử giả thành GET” hay tự nhét `Upgrade: websocket` của HTTP/1.1 vào thông điệp HTTP/2.
+If the server does not support it or the request is malformed, the client must follow protocol/error contracts, not "try pretending to be GET" or stuff HTTP/1.1's `Upgrade: websocket` into an HTTP/2 message.
 
-### 11.3. Phân biệt CONNECT thường với extended CONNECT
+### 11.3. Ordinary CONNECT vs Extended CONNECT
 
-| Đặc điểm | CONNECT thông thường | Extended CONNECT |
+| Feature | Ordinary CONNECT | Extended CONNECT |
 | --- | --- | --- |
 | `:method` | `CONNECT` | `CONNECT` |
-| `:authority` | Đích host:port | Authority của target URI |
-| `:scheme` | **Không có** | **Có** theo quy tắc mở rộng |
-| `:path` | **Không có** | **Có** theo quy tắc mở rộng |
-| `:protocol` | **Không có** | **Có**, ví dụ `websocket` |
-| Điều kiện đặc biệt | CONNECT tunnel theo policy | Server đã quảng bá hỗ trợ qua SETTINGS |
-| Dữ liệu sau khi chấp nhận | DATA bytes của tunnel | DATA bytes theo protocol đã mở rộng |
+| `:authority` | Target host:port | Target URI authority |
+| `:scheme` | **Absent** | **Present** per extension rules |
+| `:path` | **Absent** | **Present** per extension rules |
+| `:protocol` | **Absent** | **Present**, e.g., `websocket` |
+| Special condition | CONNECT tunnel per policy | Server advertised support via SETTINGS |
+| Data after acceptance | Tunnel DATA bytes | DATA bytes of the extended protocol |
 
-**Không áp dụng máy móc bộ bốn `:method`/`:scheme`/`:authority`/`:path` cho CONNECT thường**. Đây là một trong những lỗi đọc pseudo-header phổ biến nhất.
+**Never mechanically apply the four-field `:method`/`:scheme`/`:authority`/`:path` set to ordinary CONNECT.** This is one of the most frequent pseudo-header reading mistakes.
 
-## 12. :authority và Host: gần nghĩa nhưng phải xử lý đúng ranh giới
+## 12. :authority and Host: Similar Meaning, Yet Boundaries Must Be Handled Carefully
 
-HTTP/1.1 dùng `Host` trong request. HTTP/2 dùng `:authority` để biểu diễn authority của target URI, nhưng **regular field `host` vẫn có thể xuất hiện** trong những tình huống phù hợp; không nên tuyên bố `host` hoàn toàn bị cấm trong HTTP/2.
+HTTP/1.1 uses `Host` in requests. HTTP/2 uses `:authority` to express the target URI's authority, yet the **regular `host` field can still appear** in applicable scenarios; one should not claim `host` is completely banned in HTTP/2.
 
-### 12.1. Mapping trong request bình thường
+### 12.1. Mapping in Normal Requests
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -697,7 +697,7 @@ Accept: application/json
 
 ```
 
-Sang HTTP/2:
+In HTTP/2:
 
 ```text
 :method    GET
@@ -707,11 +707,11 @@ Sang HTTP/2:
 accept     application/json
 ```
 
-Ở ví dụ này authority của request HTTP/2 được biểu diễn bằng `:authority`; proxy/HTTP stack phải chuyển đổi nhất quán sang `Host` khi gửi chặng HTTP/1.1.
+Here the HTTP/2 request's authority is conveyed by `:authority`; proxies/HTTP stacks must translate consistently to `Host` when sending over an HTTP/1.1 hop.
 
-### 12.2. Khi cả :authority và host xuất hiện
+### 12.2. When Both :authority and host Appear
 
-Giả sử header block như sau:
+Suppose a header block reads:
 
 ```text
 :method    GET
@@ -721,47 +721,47 @@ Giả sử header block như sau:
 host       other.example.test
 ```
 
-Đây là tình huống **mâu thuẫn** có thể gây sai lệch route và rủi ro bảo mật nếu gateway xét `:authority` nhưng origin lại xét `host`.
+This is a **conflicting** situation that can cause routing mismatches and security risks if the gateway checks `:authority` while the origin checks `host`.
 
-Hướng xử lý đúng:
+Proper handling:
 
-1. **Không chọn tùy tiện mỗi nơi một giá trị.**
-2. Ở HTTP/2 request, thành phần nhận phải tuân thủ quy tắc xác định target URI từ pseudo-headers; không dùng regular `host` để thay thế `:authority` một cách mù quáng.
-3. Proxy khi chuyển sang HTTP/1.1 phải **tạo Host phù hợp với target authority mà nó định chuyển tiếp**, xử lý/kiểm tra mâu thuẫn theo policy và tiêu chuẩn.
-4. Khi thấy mismatch bất thường, nên xem đó là tín hiệu cần validate/reject hoặc áp chính sách rõ, không tiếp tục chuyển tiếp một request mơ hồ qua nhiều parser.
-5. Trong reverse proxy có virtual hosts/multi-tenancy, cần xác minh authority này được phép phục vụ trên endpoint hiện tại.
+1. **Do not arbitrarily pick different values at different layers.**
+2. On HTTP/2 requests, the receiver must follow rules deriving target URI from pseudo-headers; do not blindly use regular `host` to override `:authority`.
+3. When translating to HTTP/1.1, a proxy must **produce a `Host` matching the target authority it intends to forward**, validating/handling mismatches per policy and standards.
+4. Treat unusual mismatches as signals to validate/reject or apply explicit policy, never forwarding an ambiguous request through multiple parsers.
+5. In reverse proxies with virtual hosts/multi-tenancy, verify that this authority is allowed to be served on the current endpoint.
 
-**Đừng suy rằng `Host` trong HTTP/1.1 và `:authority` trong HTTP/2 giống hệt mọi byte hoặc có thể hoán đổi tự do qua mọi chặng**; chúng phục vụ thông tin target tương ứng nhưng tuân thủ quy tắc framing/validation riêng.
+**Do not assume HTTP/1.1 `Host` and HTTP/2 `:authority` are byte-for-byte identical or freely interchangeable across hops**; they serve matching target info yet obey their own framing/validation rules.
 
-### 12.3. TLS SNI có thể khác HTTP authority
+### 12.3. TLS SNI Can Differ from HTTP Authority
 
-TLS SNI được gửi khi thiết lập TLS ở chặng bảo mật, còn `:authority` nằm trong HTTP request. Với HTTP/2 có **connection coalescing** khi client được phép dùng một connection đã thiết lập cho nhiều origins theo điều kiện bảo mật/chứng chỉ và policy, các request trên cùng connection có thể có `:authority` khác nhau.
+TLS SNI is sent when establishing TLS on the security hop, whereas `:authority` sits inside the HTTP request. With HTTP/2 **connection coalescing**, when a client is allowed to reuse an established connection for multiple origins meeting security/certificate and policy conditions, requests on the same connection can carry different `:authority` values.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-TCP/TLS connection tới edge X
+TCP/TLS connection to edge X
   Stream 1: :authority = images.example.test
   Stream 3: :authority = api.example.test
 
-Chỉ hợp lệ khi client/server/connection đáp ứng điều kiện
-coalescing và endpoint có thẩm quyền phục vụ cả hai origins.
+Valid only when client/server/connection satisfy coalescing
+conditions and the endpoint is authoritative for both origins.
 ```
 
-**Không mặc định** mọi connection có thể chở requests của hai hostname khác nhau. Nếu một server nhận request cho origin mà nó không sẵn sàng/không có thẩm quyền phục vụ trên connection đó, `421 Misdirected Request` có thể là HTTP response thích hợp.
+**Never assume** any connection can carry requests for two different hostnames. If a server receives a request for an origin it is unready/not authoritative to serve on that connection, `421 Misdirected Request` may be an appropriate HTTP response.
 
-### 12.4. Không dùng IP/socket để phân quyền nghiệp vụ
+### 12.4. Do Not Use IP/Socket for Business Authorization
 
-- IP của TCP peer có thể là CDN/gateway, không phải IP thật của người dùng.
-- `:authority` cho biết HTTP target authority, không phải user identity.
-- Một HTTP/2 connection có thể chở **nhiều HTTP requests**, và proxy connection pool có thể chuyển request của nhiều tenants.
-- Quyền truy cập `/v1/orders/123` phải dựa vào **credential/identity và quyền tài nguyên**, không chỉ dựa vào `:authority` hoặc TCP connection ID.
+- The TCP peer IP may be a CDN/gateway, not the real user's IP.
+- `:authority` identifies the HTTP target authority, not user identity.
+- An HTTP/2 connection can carry **multiple HTTP requests**, and proxy connection pools can forward requests for many tenants.
+- Access to `/v1/orders/123` must rely on **credentials/identity and resource permissions**, never solely on `:authority` or TCP connection ID.
 
-## 13. Proxy chuyển HTTP/1.1 ↔ HTTP/2 như thế nào?
+## 13. How Do Proxies Convert HTTP/1.1 ↔ HTTP/2?
 
-HTTP proxy hoặc API gateway có thể nhận một request bằng HTTP/2 rồi chuyển tiếp bằng HTTP/1.1. Nó phải **dịch cấu trúc giao thức**, không chỉ copy bytes.
+An HTTP proxy or API gateway may receive a request over HTTP/2 and forward it over HTTP/1.1. It must **translate protocol structure**, not merely copy bytes.
 
-### 13.1. Một hành trình nhiều phiên bản
+### 13.1. A Multi-Version Journey
 
 ```mermaid
 sequenceDiagram
@@ -772,50 +772,50 @@ sequenceDiagram
 
     Note over C,E: HTTP/2 (TLS/TCP)
     C->>E: Stream 1 HEADERS: :method=GET, :authority=api.example.test, :path=/v1/products/42
-    Note over E,G: HTTP/2 hoặc HTTP/1.1 theo cấu hình
-    E->>G: Forward request tương đương
-    Note over G,O: HTTP/1.1 (TCP hoặc TLS/TCP)
+    Note over E,G: HTTP/2 or HTTP/1.1 per configuration
+    E->>G: Forward equivalent request
+    Note over G,O: HTTP/1.1 (TCP or TLS/TCP)
     G->>O: GET /v1/products/42 HTTP/1.1 + Host
     O-->>G: HTTP/1.1 200 OK + JSON
-    G-->>E: HTTP response tương ứng
+    G-->>E: Corresponding HTTP response
     E-->>C: Stream 1 HEADERS :status=200 + DATA JSON
 ```
 
-Ở phía client, request nằm trên HTTP/2 stream. Ở origin, nó có thể được nhận dưới dạng HTTP/1.1. **Một request logic có nhiều cách biểu diễn trên các chặng**.
+On the client side, the request is on an HTTP/2 stream. At the origin, it may arrive as HTTP/1.1. **One logical request has multiple representations across hops.**
 
-### 13.2. Bảng chuyển đổi
+### 13.2. Conversion Table
 
-| Thông tin | HTTP/2 → HTTP/1.1 | HTTP/1.1 → HTTP/2 |
+| Information | HTTP/2 → HTTP/1.1 | HTTP/1.1 → HTTP/2 |
 | --- | --- | --- |
-| Method | `:method` → method trong request line | Request method → `:method` |
-| Path/query | `:path` → request target phù hợp | Request target + URI context → `:path` |
-| Scheme | `:scheme`, ngữ cảnh proxy → target URI context | Scheme đích → `:scheme` |
-| Authority | `:authority` → `Host` phù hợp | Target authority/Host → `:authority` |
+| Method | `:method` → method in request line | Request method → `:method` |
+| Path/query | `:path` → appropriate request target | Request target + URI context → `:path` |
+| Scheme | `:scheme`, proxy context → target URI context | Target scheme → `:scheme` |
+| Authority | `:authority` → appropriate `Host` | Target authority/Host → `:authority` |
 | Response status | `:status` → HTTP/1.1 status line | Status code → `:status` |
-| Regular fields | Chuyển theo quy tắc HTTP field semantics | Chuyển thành lowercase names và HPACK fields |
-| Body | DATA frames → Content-Length/chunked/close-delimited framing hợp lệ | HTTP/1.x body → DATA frames + END_STREAM |
-| Connection-specific fields | **Không tạo bừa HTTP/2 fields** | **Loại/chuẩn hóa hop-by-hop** trước khi gửi h2 |
-| Stream/connection error | Proxy quyết định xử lý theo chặng/contract | Không có mapping 1:1 cho mọi lỗi |
+| Regular fields | Translate per HTTP field semantics | Convert to lowercase names and HPACK fields |
+| Body | DATA frames → valid Content-Length/chunked/close-delimited framing | HTTP/1.x body → DATA frames + END_STREAM |
+| Connection-specific fields | **Do not generate bogus HTTP/2 fields** | **Strip/normalize hop-by-hop** before sending h2 |
+| Stream/connection error | Proxy decides handling per hop/contract | No 1:1 mapping for all errors |
 
-**Không được gửi `Connection: keep-alive` hoặc `Transfer-Encoding: chunked` như regular fields HTTP/2**. Chúng là cơ chế dành cho HTTP/1.x hop/framing, không phải metadata end-to-end.
+**Never send `Connection: keep-alive` or `Transfer-Encoding: chunked` as regular HTTP/2 fields.** They are HTTP/1.x hop/framing mechanisms, not end-to-end metadata.
 
-### 13.3. Rewrite nội bộ khác HTTP redirect
+### 13.3. Internal Rewrite Differs from HTTP Redirect
 
-Gateway có thể **rewrite**:
+A gateway can **rewrite**:
 
 ```text
 Client request:
   :authority = api.example.test
   :path      = /public/products/42
 
-Gateway forward tới origin:
+Gateway forwards to origin:
   GET /internal/catalog/42 HTTP/1.1
   Host: catalog.internal.example.test
 ```
 
-Đây là **internal forwarding/rewrite**, client có thể chỉ nhận một final response.
+This is **internal forwarding/rewrite**; the client may receive only one final response.
 
-Ngược lại, gateway trả redirect:
+Conversely, if the gateway returns a redirect:
 
 ```text
 HTTP/2 response:
@@ -823,91 +823,91 @@ HTTP/2 response:
   location = https://api.example.test/v2/products/42
 ```
 
-thì **client quyết định theo `Location` và phát một HTTP request mới**, có thể là một stream mới. Không nhầm hai mô hình.
+then **the client decides to follow `Location` and makes a new HTTP request**, potentially on a new stream. Do not confuse the two models.
 
-### 13.4. Trusted forwarded metadata
+### 13.4. Trusted Forwarded Metadata
 
-Trong hệ thống nhiều proxy, origin có thể cần biết scheme/host gốc để sinh absolute URL/redirect. Những field như `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` được dùng theo cấu hình, nhưng **client internet có thể tự giả mạo field cùng tên**.
+In multi-proxy systems, the origin may need the original scheme/host to generate absolute URLs or redirects. Fields like `Forwarded`, `X-Forwarded-Proto`, and `X-Forwarded-Host` are used per configuration, yet **internet clients can spoof fields with the same names**.
 
-Vì vậy:
+Therefore:
 
-- Chỉ tin proxy thuộc **trusted network/chain** và đã chuẩn hóa/ghi đè forwarded metadata.
-- Không dựa trực tiếp vào forwarded host chưa kiểm soát để tạo redirect, email link hoặc quyền truy cập.
-- Phân biệt **authority public** với **upstream Host** do gateway đặt.
-- Log đủ request ID, route và target origin nhưng **không log secret/credentials thô**.
+- Trust only proxies within a **trusted network/chain** that normalize/overwrite forwarded metadata.
+- Never rely directly on unverified forwarded hosts to construct redirects, email links, or access checks.
+- Distinguish **public authority** from **upstream Host** set by the gateway.
+- Log sufficient request ID, route, and target origin info, while **never logging raw secrets/credentials**.
 
-## 14. Header fields trong HTTP/2: những điểm khác HTTP/1.1
+## 14. Header Fields in HTTP/2: Differences from HTTP/1.1
 
-Ngoài pseudo-headers, HTTP/2 còn có quy tắc liên quan regular fields.
+Besides pseudo-headers, HTTP/2 enforces rules on regular fields.
 
-### 14.1. Tên field lowercase
+### 14.1. Lowercase Field Names
 
 ```text
-Mô tả thường thấy ở API:
+Commonly seen in API docs:
   Content-Type: application/json
   Accept: application/json
   Authorization: Bearer <redacted>
 
-HTTP/2 field names trên wire:
+HTTP/2 field names on the wire:
   content-type
   accept
   authorization
 ```
 
-Tên field lowercase trên wire **không có nghĩa** giá trị cũng phải lowercase. HTTP library sẽ mã hóa/chuyển đổi; lập trình viên ứng dụng chỉ nên dùng API header chuẩn của thư viện.
+Lowercase field names on the wire **do not mean** values must be lowercase too. HTTP libraries encode/convert; application developers should simply use standard library header APIs.
 
-### 14.2. Không dùng Connection, Keep-Alive, Upgrade như HTTP/1.1
+### 14.2. Do Not Use Connection, Keep-Alive, Upgrade Like HTTP/1.1
 
 ```text
-Không đưa các connection-specific fields HTTP/1.x vào h2:
+Do not put HTTP/1.x connection-specific fields into h2:
   connection
   keep-alive
   proxy-connection
   transfer-encoding
   upgrade
 
-Lưu ý ngoại lệ hẹp:
+Note narrow exception:
   te: trailers
 ```
 
-`TE: trailers` có quy tắc cho phép tương ứng, **không cho phép transfer coding chunked** trong HTTP/2.
+`TE: trailers` has specific allowance rules; it **does not permit chunked transfer coding** in HTTP/2.
 
-### 14.3. Cookie có quy tắc biểu diễn riêng
+### 14.3. Cookie Has Dedicated Representation Rules
 
-HTTP/2 có thể **tách một Cookie header thành nhiều cookie fields** khi mã hóa để hỗ trợ header compression; trước khi đưa về môi trường HTTP/1.1/ứng dụng cần khôi phục semantics `Cookie` tương ứng theo quy tắc.
+HTTP/2 can **split a Cookie header into multiple cookie fields** when encoding to improve header compression; before passing to an HTTP/1.1 environment or application, corresponding `Cookie` semantics must be reconstructed per rules.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-HTTP/2 fields có thể gồm:
+HTTP/2 fields may include:
   cookie = theme=dark
   cookie = locale=vi
 
-Giá trị Cookie HTTP/1.1 tương đương về ý tưởng:
+Conceptually equivalent HTTP/1.1 Cookie value:
   Cookie: theme=dark; locale=vi
 ```
 
-**Không tự nối tất cả header fields bằng dấu phẩy**: `Cookie` có quy tắc riêng, cũng như một số field khác. Hãy dùng HTTP stack phù hợp để tránh thay đổi ngữ nghĩa.
+**Never blindly join all header fields with commas**: `Cookie` has special rules, as do certain other fields. Use a proper HTTP stack to avoid altering semantics.
 
-### 14.4. Trailer fields không chứa pseudo-header
+### 14.4. Trailer Fields Must Not Contain Pseudo-Headers
 
-Ứng dụng streaming có thể dùng trailers trong một số trường hợp. HTTP/2 biểu diễn chúng bằng HEADERS frame ở cuối stream theo quy tắc, nhưng **trailer section không được chứa pseudo-headers** như `:status` hay `:path`.
+Streaming applications may use trailers in some cases. HTTP/2 represents them via a HEADERS frame at the end of a stream per rules, yet **the trailer section must not contain pseudo-headers** like `:status` or `:path`.
 
 ```text
-Response ban đầu:
+Initial response:
   HEADERS: :status=200, content-type=application/octet-stream
   DATA: chunks...
 
-Trailers (nếu giao thức/ứng dụng dùng):
+Trailers (if used by protocol/application):
   HEADERS: checksum=... [END_STREAM]
-  Không có :status trong trailers.
+  No :status in trailers.
 ```
 
-HTTP/2 trailer không tạo “response thứ hai”. Nó là một phần bổ sung cho message đang kết thúc.
+An HTTP/2 trailer does not create a "second response". It is an addition to the completing message.
 
-## 15. Cache, ETag, Vary và conditional request vẫn dùng semantics cũ
+## 15. Cache, ETag, Vary, and Conditional Requests Still Use Existing Semantics
 
-Một API sản phẩm có thể trả:
+A product API may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -919,25 +919,25 @@ Vary: Accept-Language
 {"id":42}
 ```
 
-Dù client ↔ CDN là HTTP/2, cache vẫn áp dụng **HTTP caching semantics**. Response HTTP/2 có `:status=200` và regular fields `cache-control`, `etag`, `vary` tương ứng.
+Even though client ↔ CDN uses HTTP/2, caches still enforce **HTTP caching semantics**. The HTTP/2 response carries `:status=200` and corresponding regular fields `cache-control`, `etag`, and `vary`.
 
-### 15.1. Revalidation bằng If-None-Match
+### 15.1. Revalidation with If-None-Match
 
 ```text
-Request HTTP/2 từ cache:
+HTTP/2 request from cache:
   :method       GET
   :scheme       https
   :authority    api.example.test
   :path         /v1/products/42
   if-none-match "product42-v5"
 
-Response nếu biểu diễn chưa đổi:
+Response if representation unchanged:
   :status       304
   etag          "product42-v5"
-  (không có response body)
+  (no response body)
 ```
 
-Một CDN có bản lưu hợp lệ có thể nhận `304` từ origin rồi trả `200` kèm body đã lưu cho client không tự gửi conditional request. Status trên chặng CDN → origin có thể khác status browser thấy.
+A CDN with a valid stored copy can receive `304` from the origin and return `200` with its stored body to a client that did not send a conditional request. The status on the CDN → origin hop can differ from the status the browser sees.
 
 ```mermaid
 sequenceDiagram
@@ -946,29 +946,29 @@ sequenceDiagram
     participant O as Origin
 
     C->>E: Stream 1 GET /v1/products/42
-    Note over E: Có bản lưu stale + ETag
+    Note over E: Has stale stored entry + ETag
     E->>O: GET + If-None-Match
-    O-->>E: 304 Not Modified (không body)
-    E-->>C: Stream 1 :status=200 + DATA từ bản lưu
+    O-->>E: 304 Not Modified (no body)
+    E-->>C: Stream 1 :status=200 + DATA from stored copy
 ```
 
-Không coi HPACK dynamic table là HTTP cache. **HPACK nén metadata**, CDN cache lưu representation theo `Cache-Control`/validator.
+Do not mistake the HPACK dynamic table for an HTTP cache. **HPACK compresses metadata**, while CDN caches store representations according to `Cache-Control`/validators.
 
-### 15.2. Vary và representation theo ngôn ngữ
+### 15.2. Vary and Language-Specific Representations
 
-Nếu client A gửi `accept-language=vi` và B gửi `en` trên hai streams cùng TCP connection, server có thể chọn **hai representation khác nhau**. HTTP cache phải phân biệt đúng các request fields ảnh hưởng variant, ví dụ `Vary: Accept-Language`.
+If client A sends `accept-language=vi` and B sends `en` on two streams of the same TCP connection, the server can select **two different representations**. HTTP caches must distinguish request fields affecting variants, such as `Vary: Accept-Language`.
 
-Pseudo-header `:authority` xác định origin/tài nguyên ở mức URI, còn `accept-language` là regular field phục vụ **content negotiation**. Một connection không có một ngôn ngữ mặc định cho tất cả streams.
+Pseudo-header `:authority` identifies the origin/resource at the URI level, while `accept-language` is a regular field serving **content negotiation**. A connection does not have one default language for all streams.
 
-### 15.3. Cache và dữ liệu riêng tư
+### 15.3. Caching and Private Data
 
-Dữ liệu đơn hàng cá nhân, `/v1/me` và session-specific response không nên được shared cache phát lại cho người khác. Cần chính sách `private`/`no-store`/authorization phù hợp. **HTTP/2 multiplexing không tự làm cache biết dữ liệu nào nhạy cảm**.
+Personal order data, `/v1/me`, and session-specific responses should not be replayed by a shared cache to other users. Appropriate `private`/`no-store`/authorization policies are required. **HTTP/2 multiplexing does not automatically tell caches which data is sensitive.**
 
-## 16. Redirect, content negotiation và status code
+## 16. Redirects, Content Negotiation, and Status Codes
 
-### 16.1. Redirect dùng :status, không phải frame type riêng
+### 16.1. Redirects Use :status, Not a Separate Frame Type
 
-Ví dụ response:
+Example response:
 
 ```text
 Stream 1:
@@ -978,28 +978,28 @@ Stream 1:
   END_STREAM
 ```
 
-Client có thể tiếp tục:
+The client may proceed with:
 
 ```text
-Stream 3 (request HTTP mới):
+Stream 3 (new HTTP request):
   :method    = GET
   :scheme    = https
   :authority = api.example.test
   :path      = /v2/products/42
 ```
 
-Redirect **không biến stream 1 thành stream 3**; đây là request mới sau response `3xx`. Tùy đích và policy, request mới có thể dùng cùng HTTP/2 connection hoặc connection khác.
+A redirect **does not turn stream 1 into stream 3**; it is a new request after a `3xx` response. Depending on target and policy, the new request can use the same HTTP/2 connection or another connection.
 
-Nhắc lại quy tắc:
+Recap of rules:
 
-- `307`/`308`: client tự theo redirect phải giữ method/body.
-- `303`: thường chuyển tới GET ngoại trừ HEAD.
-- `301`/`302`: có lịch sử tương thích về POST ở một số client.
-- Redirect sang hostname mới: phải kiểm tra **authorization/cookie scope**, TLS và nguy cơ chuyển secret sang đích không tin cậy.
+- `307`/`308`: clients auto-following must preserve method/body.
+- `303`: usually transitions to GET except HEAD.
+- `301`/`302`: historical POST compatibility behavior in some clients.
+- Redirecting to a new hostname: verify **authorization/cookie scope**, TLS, and risk of leaking secrets to untrusted targets.
 
-### 16.2. Content negotiation
+### 16.2. Content Negotiation
 
-Một request:
+A request:
 
 ```text
 :method         GET
@@ -1011,7 +1011,7 @@ accept-language vi
 accept-encoding gzip, br
 ```
 
-Response có thể chọn PDF tiếng Việt:
+The response may choose the Vietnamese PDF:
 
 ```text
 :status          200
@@ -1020,162 +1020,162 @@ content-language vi
 vary             accept, accept-language
 ```
 
-Ở đây:
+Here:
 
-- `:method`, `:scheme`, `:authority`, `:path` xác định **request target và thao tác**.
-- `accept`, `accept-language` chọn **representation mong muốn**.
-- `content-type`, `content-language` mô tả **representation thực tế**.
-- `accept-encoding`/`content-encoding` liên quan content coding, **không liên quan HPACK**.
-- Nếu client chỉ chấp nhận media type không được server cung cấp, `406 Not Acceptable` có thể phù hợp.
-- Nếu client gửi request body với media type không hỗ trợ, `415 Unsupported Media Type` có thể phù hợp.
+- `:method`, `:scheme`, `:authority`, `:path` identify the **request target and operation**.
+- `accept`, `accept-language` select the **desired representation**.
+- `content-type`, `content-language` describe the **actual representation**.
+- `accept-encoding`/`content-encoding` concern content coding, **unrelated to HPACK**.
+- If the client only accepts media types the server cannot provide, `406 Not Acceptable` may apply.
+- If the client sends a request body with an unsupported media type, `415 Unsupported Media Type` may apply.
 
-**Không tự tạo `:accept` hoặc `:content-type`**. Chúng là regular fields.
+**Never invent `:accept` or `:content-type`.** They are regular fields.
 
-### 16.3. Các status vẫn giữ ý nghĩa
+### 16.3. Statuses Keep Their Meanings
 
-| Status | Tình huống ví dụ | Liên quan pseudo-header |
+| Status | Example Situation | Related Pseudo-Header |
 | --- | --- | --- |
-| `200 OK` | GET thành công | Response `:status=200` |
-| `201 Created` | Tạo đơn, có `Location` | Response `:status=201` |
-| `204 No Content` | Thành công, không body | `:status=204` và stream kết thúc hợp lệ |
-| `304 Not Modified` | Conditional GET xác thực cache | `:status=304`, không body |
-| `400 Bad Request` | Request sai theo logic HTTP có thể trả 400 | `:status=400` nếu server thực sự gửi response |
-| `401 Unauthorized` | Thiếu credential hợp lệ | `:status=401` và challenge phù hợp |
-| `403 Forbidden` | Không đủ quyền | `:status=403` |
-| `404 Not Found` | Không có route/resource | `:status=404` |
-| `405 Method Not Allowed` | Method không được hỗ trợ ở resource | `:status=405`, field `allow` theo quy tắc |
-| `421 Misdirected Request` | Endpoint không được cấu hình để phục vụ authority/scheme request này | `:status=421` |
-| `429 Too Many Requests` | Vượt quota/rate limit | `:status=429` |
-| `502 Bad Gateway` | Gateway gặp upstream response không hợp lệ | `:status=502` khi có HTTP response |
-| `504 Gateway Timeout` | Gateway chờ upstream quá lâu | `:status=504` khi có HTTP response |
+| `200 OK` | GET succeeded | Response `:status=200` |
+| `201 Created` | Order created, with `Location` | Response `:status=201` |
+| `204 No Content` | Success, no body | `:status=204` and stream ends properly |
+| `304 Not Modified` | Conditional GET validates cache | `:status=304`, no body |
+| `400 Bad Request` | Bad request in HTTP logic eligible for 400 | `:status=400` if server actually sends response |
+| `401 Unauthorized` | Missing valid credentials | `:status=401` and matching challenge |
+| `403 Forbidden` | Insufficient permissions | `:status=403` |
+| `404 Not Found` | No route/resource | `:status=404` |
+| `405 Method Not Allowed` | Method unsupported on resource | `:status=405`, `allow` field per rules |
+| `421 Misdirected Request` | Endpoint not configured to serve this request's authority/scheme | `:status=421` |
+| `429 Too Many Requests` | Quota/rate limit exceeded | `:status=429` |
+| `502 Bad Gateway` | Gateway received invalid upstream response | `:status=502` when HTTP response exists |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream | `:status=504` when HTTP response exists |
 
-**Pseudo-header `:status` truyền status code, không tự quyết định status đó do gateway hay origin tạo**. Cần trace/log theo từng chặng.
+**The `:status` pseudo-header carries the status code; it does not determine whether the gateway or origin produced it.** Per-hop traces/logs are needed.
 
-## 17. Malformed request, protocol error và response error: phân biệt rõ
+## 17. Malformed Requests, Protocol Errors, and Response Errors: Distinguish Clearly
 
-Không phải mọi HTTP/2 request lỗi đều tới controller rồi nhận `400` JSON.
+Not every erroneous HTTP/2 request reaches a controller and receives a JSON `400`.
 
-### 17.1. Ví dụ request không hợp lệ ở tầng HTTP/2
+### 17.1. Examples of Invalid Requests at the HTTP/2 Layer
 
-Các ví dụ sai:
+Invalid examples:
 
 ```text
-(1) Thiếu pseudo-header bắt buộc cho GET:
+(1) Missing required pseudo-header for GET:
   :method=GET, :authority=api.example.test, :path=/x
-  (thiếu :scheme)
+  (missing :scheme)
 
-(2) Pseudo-header đặt sau regular field:
+(2) Pseudo-header placed after regular field:
   accept=application/json
   :method=GET
   :scheme=https
   :authority=api.example.test
   :path=/x
 
-(3) Trùng pseudo-header:
+(3) Duplicate pseudo-header:
   :method=GET
   :method=POST
   :scheme=https
   :authority=api.example.test
   :path=/x
 
-(4) Request có pseudo-header response:
+(4) Request contains response pseudo-header:
   :method=GET
   :status=200
   ...
 
-(5) Field name viết hoa:
+(5) Uppercase field name:
   Accept=application/json
 
-(6) CONNECT thường lại có :scheme và :path như GET:
+(6) Ordinary CONNECT includes :scheme and :path like GET:
   :method=CONNECT
   :authority=target.example.test:443
   :scheme=https
   :path=/
 ```
 
-Các cấu trúc này có thể bị coi là **malformed** theo HTTP/2. Hệ thống cần kiểm tra cú pháp và field constraints ở tầng HTTP runtime/proxy.
+These structures can be treated as **malformed** under HTTP/2. Systems must validate syntax and field constraints at the HTTP runtime/proxy layer.
 
-### 17.2. HTTP/2 stream error không phải :status=400
+### 17.2. An HTTP/2 Stream Error Is Not :status=400
 
-Nếu request sai quy tắc framing/message, peer có thể phát hiện **stream error** và gửi `RST_STREAM` với error code phù hợp (ví dụ `PROTOCOL_ERROR`), thay vì trả một final HTTP response. Một số trường hợp lỗi nghiêm trọng còn có thể dẫn tới **connection error**.
+If a request violates framing/message rules, the peer may detect a **stream error** and send `RST_STREAM` with an appropriate error code (e.g., `PROTOCOL_ERROR`), rather than returning a final HTTP response. Severe errors can even cause a **connection error**.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Client
     participant G as HTTP/2 Gateway
 
-    C->>G: Stream 1 HEADERS malformed (ví dụ pseudo-header sai vị trí)
-    G-->>C: Stream 1 RST_STREAM(PROTOCOL_ERROR) theo quy tắc
-    Note over C: Có thể không có :status và không có JSON body
+    C->>G: Stream 1 HEADERS malformed (e.g. misplaced pseudo-header)
+    G-->>C: Stream 1 RST_STREAM(PROTOCOL_ERROR) per rules
+    Note over C: May have no :status and no JSON body
 ```
 
-**Không khẳng định mọi malformed request luôn được trả `400`.** Hành vi cụ thể phụ thuộc lỗi và chuẩn giao thức; lỗi protocol và HTTP response status là hai kênh tín hiệu khác nhau.
+**Do not claim every malformed request always receives `400`.** Specific behavior depends on the error and protocol rules; protocol errors and HTTP response statuses are two different signaling channels.
 
-### 17.3. Một HTTP response thật vẫn có thể là 400
+### 17.3. A Real HTTP Response Can Still Be 400
 
-Nếu message framing **hợp lệ** nhưng JSON body sai cú pháp, controller/framework có thể trả:
+If message framing is **valid** yet the JSON body has syntax errors, the controller/framework can return:
 
 ```text
-Response trên stream 3:
+Response on stream 3:
   :status      400
   content-type application/problem+json
   DATA         {"title":"Invalid JSON"}
   END_STREAM
 ```
 
-Đây là **HTTP response**. Ngược lại, một `RST_STREAM` do pseudo-header malformed **không tự có `:status=400`**.
+This is an **HTTP response**. Conversely, an `RST_STREAM` due to malformed pseudo-headers **does not carry `:status=400`**.
 
-### 17.4. Lỗi kết nối còn ở tầng thấp hơn
+### 17.4. Connection Errors Occur at an Even Lower Layer
 
-DNS failure, TCP connection refused, TLS certificate error hoặc TCP reset trước khi HTTP response tới client có thể khiến **không có status HTTP**. Không dùng “HTTP status 0” như mã chuẩn để thay lỗi truyền tải; giá trị 0 trong một SDK thường là quy ước nội bộ.
+DNS failures, TCP connection refused, TLS certificate errors, or TCP resets before an HTTP response reaches the client can result in **no HTTP status**. Do not use "HTTP status 0" as a standard code for transport errors; `0` in an SDK is normally an internal convention.
 
 ### 17.5. 421 Misdirected Request
 
-HTTP/2 cho phép một số trường hợp **connection coalescing**. Nếu client gửi request cho `:authority=api.example.test` qua connection mà server thực sự không thể phục vụ authority đó (dù connection TLS có thể đã thiết lập cho hostname khác), `421 Misdirected Request` có thể giúp client nhận biết cần định tuyến lại đúng endpoint.
+HTTP/2 allows **connection coalescing** in certain cases. If a client sends a request for `:authority=api.example.test` over a connection where the server cannot actually serve that authority (even though the TLS connection was established for another hostname), `421 Misdirected Request` informs the client it must route to the right endpoint.
 
-Đừng dùng `421` như cách bỏ qua kiểm tra authority. Nó là **một HTTP response status**, còn việc client có thể retry qua connection khác phải theo chính sách phù hợp, tránh tạo duplicate với các thao tác có side effect.
+Do not use `421` as an excuse to skip authority validation. It is **an HTTP response status**, and whether the client retries on another connection must obey appropriate policies to avoid duplicating requests with side effects.
 
-## 18. Bảo mật: authority, path và ranh giới tin cậy
+## 18. Security: Authority, Path, and Trust Boundaries
 
-Pseudo-headers là thông tin quan trọng cho routing, virtual hosting và security policy. Nếu hai lớp diễn giải khác nhau, có thể phát sinh lỗ hổng.
+Pseudo-headers are vital for routing, virtual hosting, and security policies. If two layers interpret them differently, vulnerabilities can arise.
 
-### 18.1. Mismatch authority/host
+### 18.1. Authority/Host Mismatch
 
-Ví dụ gateway nhận `:authority=public.example.test` nhưng origin phía sau thấy `Host: internal-admin.example.test`. Nếu gateway kiểm tra quyền dựa trên public authority còn origin route theo internal Host, request có thể được xử lý ở nơi không dự kiến.
+For instance, a gateway receives `:authority=public.example.test` while the backend origin sees `Host: internal-admin.example.test`. If the gateway checks permissions against the public authority while the origin routes by the internal Host, a request may execute where unintended.
 
-Biện pháp:
+Mitigations:
 
-- Chính sách **một target authority nhất quán** trên mỗi hop.
-- Kiểm tra/normalize Host, pseudo-headers và route trước khi forward.
-- Reject những request mơ hồ hoặc malformed, không tự “đoán field nào đúng”.
-- Không cho client tự chọn arbitrary upstream host/port từ request.
-- Cấu hình virtual hosts, mTLS/TLS và quyền truy cập nội bộ phù hợp.
+- Policy of **one consistent target authority** per hop.
+- Validate/normalize Host, pseudo-headers, and route before forwarding.
+- Reject ambiguous or malformed requests; never "guess which field is right".
+- Never let clients pick arbitrary upstream hosts/ports from requests.
+- Configure virtual hosts, mTLS/TLS, and internal access controls properly.
 
-### 18.2. Path normalization và URL encoding
+### 18.2. Path Normalization and URL Encoding
 
-Dùng `:path=/files/a%2Fb` khác với `:path=/files/a/b` trong những API có route/authorization phụ thuộc vào dấu phân tách. Các tầng proxy, WAF, routing framework cần có quy tắc thống nhất về percent-encoding, duplicate slash, dot segments và Unicode normalization.
+`:path=/files/a%2Fb` differs from `:path=/files/a/b` in APIs whose routing/authorization depends on separators. Proxy, WAF, and routing framework layers must share consistent rules for percent-encoding, duplicate slashes, dot segments, and Unicode normalization.
 
-Không sửa path bằng phép nối chuỗi không kiểm soát hoặc decode hai lần. Khi xây URL trong Java, dùng URI builder/encoding thích hợp; khi đánh giá security, xác minh **giá trị request target ở cả gateway lẫn origin**.
+Never alter paths via unchecked string concatenation or double decoding. When building URLs in Java, use proper URI builders/encoders; during security reviews, verify the **request target value at both gateway and origin**.
 
-### 18.3. Không đưa secrets vào pseudo-headers hoặc URL
+### 18.3. Never Put Secrets in Pseudo-Headers or URLs
 
-- Không nhét bearer token, password hoặc session ID vào `:path` query hay `:authority`.
-- Không thêm custom pseudo-header kiểu `:jwt`.
-- Dùng `authorization`/cookie theo hợp đồng API và vận chuyển qua TLS phù hợp.
-- Không log nguyên token, cookie, payment data trong HTTP/2 frame dump.
-- Với distributed tracing, request/trace ID là dữ liệu correlation, **không phải credential**.
+- Never put bearer tokens, passwords, or session IDs in `:path` query strings or `:authority`.
+- Never add custom pseudo-headers like `:jwt`.
+- Use `authorization`/cookies per API contract and transport over proper TLS.
+- Never log raw tokens, cookies, or payment data in HTTP/2 frame dumps.
+- In distributed tracing, request/trace IDs are correlation data, **not credentials**.
 
-### 18.4. Header compression không thay input validation
+### 18.4. Header Compression Does Not Replace Input Validation
 
-HPACK có thể nén field section, nhưng **các field sau giải mã vẫn cần được validate**. Giới hạn header sizes, số lượng fields và bộ nhớ cũng quan trọng, tránh request có rất nhiều metadata làm cạn tài nguyên.
+HPACK can compress field sections, yet **decoded fields still require validation**. Bounding header sizes, field counts, and memory is also essential to prevent requests with excessive metadata from exhausting resources.
 
-Không đánh đồng “HPACK decoder chấp nhận bytes” với “request target hợp lệ và user có quyền”.
+Do not equate "HPACK decoder accepted the bytes" with "request target is valid and user is authorized".
 
-## 19. Thực hành Java 17: để HttpClient tạo pseudo-headers
+## 19. Java 17 Practice: Letting HttpClient Generate Pseudo-Headers
 
-`java.net.http.HttpClient` của JDK 17 hỗ trợ HTTP/1.1 và HTTP/2 theo cấu hình/capabilities. Ở code ứng dụng, bạn tạo **URI**, chọn **method** và regular headers; thư viện chịu trách nhiệm **HTTP/2 pseudo-headers**, HPACK, stream IDs và frames.
+JDK 17's `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2 depending on config/capabilities. In application code, you construct the **URI**, pick the **method**, and set regular headers; the library manages **HTTP/2 pseudo-headers**, HPACK, stream IDs, and frames.
 
-### 19.1. GET bằng HttpClient HTTP_2
+### 19.1. GET with HttpClient HTTP_2
 
 ```java
 import java.io.IOException;
@@ -1222,37 +1222,37 @@ public final class Http2PseudoHeaderDemo {
 
         if (response.statusCode() == 200 &&
                 type.startsWith("application/json")) {
-            // Demo nhận chuỗi; production cần JSON parser/validation.
+            // Demo reads string; production needs JSON parser/validation.
             System.out.println(response.body());
         }
     }
 }
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-1. `URI` cung cấp scheme, authority, path và query; thư viện dùng chúng để tạo request target phù hợp.
-2. `.GET()` chọn method; trên HTTP/2 nó được biểu diễn bằng `:method=GET`.
-3. `.header("Accept", ...)` là regular header; thư viện chuyển sang field name lowercase trên h2.
-4. `Version.HTTP_2` biểu thị version mong muốn/ưu tiên theo JDK; **server có thể dùng HTTP/1.1 nếu giao thức thương lượng/config không hỗ trợ h2**.
-5. `response.version()` cho biết version Java client quan sát được; nó **không chứng minh** proxy → origin cũng là HTTP/2.
-6. `response.statusCode()` vẫn là HTTP status semantics; không cần tự lấy `:status` từ bytes.
-7. Host `api.example.test` là địa chỉ minh họa, **không đảm bảo có server thực tế**; thay bằng endpoint cho phép thử.
-8. JDK không tự parse JSON schema thành domain object trong `BodyHandlers.ofString()`.
+1. `URI` provides scheme, authority, path, and query; the library uses them to build the proper request target.
+2. `.GET()` selects the method; over HTTP/2 it is represented as `:method=GET`.
+3. `.header("Accept", ...)` is a regular header; the library emits a lowercase field name on h2.
+4. `Version.HTTP_2` expresses the desired/preferred version per JDK; **the server may use HTTP/1.1 if protocol negotiation/config does not support h2**.
+5. `response.version()` shows the version observed by the Java client; it **does not prove** proxy → origin is also HTTP/2.
+6. `response.statusCode()` remains HTTP status semantics; no manual extraction of `:status` from raw bytes is needed.
+7. Host `api.example.test` is an illustrative address, **not guaranteed to resolve to a live server**; replace with an authorized endpoint.
+8. JDK does not auto-parse JSON schemas into domain objects in `BodyHandlers.ofString()`.
 
-### 19.2. Vì sao không tự gọi .header(":method", "POST")?
+### 19.2. Why Not Manually Call .header(":method", "POST")?
 
-Đây **không** phải cách hợp lệ để chọn HTTP method:
+This is **not** a valid way to choose an HTTP method:
 
 ```java
-// Sai về ý tưởng: pseudo-header là chi tiết giao thức.
-// Không cố đặt nó như một custom header thông thường.
+// Conceptually wrong: pseudo-headers are protocol details.
+// Do not try setting them as ordinary custom headers.
 HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.test/v1/orders"))
     .header(":method", "POST");
 ```
 
-Dùng API chuẩn:
+Use the standard API:
 
 ```java
 String json = "{\"productId\":42,\"quantity\":1}";
@@ -1264,11 +1264,11 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ```
 
-HTTP library tự xử lý pseudo-headers dựa trên `.POST(...)`, URI và regular fields. Không dùng custom `:status` hay `:authority` để điều khiển route trái với API của HTTP stack.
+The HTTP library builds pseudo-headers from `.POST(...)`, the URI, and regular fields. Never use custom `:status` or `:authority` to bypass the HTTP stack's API.
 
-### 19.3. Đọc URI trước khi gửi
+### 19.3. Inspecting URI Parts Before Sending
 
-Trong bài học, kiểm tra các thành phần của URL bằng Java:
+In study exercises, inspect URL components in Java:
 
 ```java
 import java.net.URI;
@@ -1284,17 +1284,17 @@ public class UriPartsDemo {
         System.out.println("rawQuery = " + uri.getRawQuery());
         System.out.println("rawFragment = " + uri.getRawFragment());
 
-        // rawFragment chỉ thuộc URI phía client, không là phần
-        // request target gửi qua HTTP/2.
+        // rawFragment belongs only to the client-side URI, not part of
+        // the request target sent over HTTP/2.
     }
 }
 ```
 
-Phân biệt `getRawPath()` với `getPath()`: API decoded/escaped values có thể khác nhau. Khi kiểm tra cách `:path` được tạo, cần giữ ý nghĩa percent-encoding và **không tự thay chuỗi sau khi encode**.
+Distinguish `getRawPath()` from `getPath()`: decoded vs escaped values can differ. When verifying how `:path` is constructed, preserve percent-encoding semantics and **never mutate strings after encoding**.
 
-### 19.4. Server Spring MVC không cần tự xử lý pseudo-header
+### 19.4. Spring MVC Servers Do Not Manually Handle Pseudo-Headers
 
-Ở Spring Boot 3, Java 17, Spring Web, một controller vẫn thường được map bằng method/path:
+In Spring Boot 3, Java 17, Spring Web, a controller is still normally mapped by method/path:
 
 ```java
 import java.util.Map;
@@ -1315,41 +1315,41 @@ class ProductController {
 }
 ```
 
-**HTTP runtime** xử lý HEADERS frames, HPACK, pseudo-header validation và stream; **Spring MVC** map target/method tới controller; **application service** kiểm tra nghiệp vụ/quyền và tạo representation. Không có annotation `@PseudoHeader` trong ví dụ; controller không cần tự parse `:method` từ socket.
+The **HTTP runtime** handles HEADERS frames, HPACK, pseudo-header validation, and streams; **Spring MVC** maps target/method to the controller; the **application service** validates business logic/permissions and produces the representation. There is no `@PseudoHeader` annotation in the example; controllers do not manually parse `:method` from sockets.
 
-Việc bật HTTP/2 tại server/gateway là vấn đề cấu hình runtime/TLS/ALPN/hạ tầng, **không tự bật chỉ vì controller tồn tại**.
+Enabling HTTP/2 at a server/gateway is a matter of runtime/TLS/ALPN/infrastructure configuration; **it does not turn on automatically just because a controller exists**.
 
-## 20. Thực hành bằng curl và công cụ quan sát
+## 20. Practice with curl and Observation Tools
 
-### 20.1. Xác minh build curl hỗ trợ HTTP/2
+### 20.1. Verify Your curl Build Supports HTTP/2
 
 ```bash
 curl --version
 ```
 
-Kiểm tra danh sách Features có `HTTP2` và thông tin TLS backend. Nếu binary không hỗ trợ, `--http2` có thể báo lỗi từ công cụ; **không kết luận server không hỗ trợ h2**.
+Check the Features list for `HTTP2` and TLS backend details. If the binary lacks support, `--http2` may raise a tool error; **do not conclude the server lacks h2 support**.
 
-### 20.2. So sánh HTTP/1.1 và HTTP/2 trên cùng URL
+### 20.2. Comparing HTTP/1.1 and HTTP/2 on the Same URL
 
 ```bash
-# Host ví dụ: thay bằng endpoint HTTPS thật, được phép kiểm thử.
+# Example host: replace with a real HTTPS endpoint you are authorized to test.
 curl --verbose --http1.1 \
   'https://api.example.test/v1/products/42?locale=vi'
 
 curl --verbose --http2 \
   'https://api.example.test/v1/products/42?locale=vi'
 
-# In kết quả theo chặng client quan sát, nếu curl hỗ trợ biến format.
+# Print result observed on the client hop, if curl supports the format variable.
 curl --silent --show-error --output /dev/null \
   --write-out 'status=%{http_code} version=%{http_version}\n' \
   --http2 'https://api.example.test/v1/products/42?locale=vi'
 ```
 
-Ở HTTPS, `--http2` thường làm curl cố thương lượng `h2` qua TLS ALPN, nhưng version thực tế có thể là HTTP/1.1 tùy peer, proxy/config. Dùng output `%{http_version}` hoặc verbose để **xác minh version thực tế**.
+Over HTTPS, `--http2` typically makes curl try negotiating `h2` via TLS ALPN, yet the actual version may still be HTTP/1.1 depending on peer, proxy, or config. Use `%{http_version}` or verbose output to **verify the actual negotiated version**.
 
-### 20.3. Quan sát pseudo-headers trong công cụ
+### 20.3. Observing Pseudo-Headers in Tools
 
-Một số phiên bản `curl --verbose --http2` hoặc công cụ HTTP/2 chuyên dụng có thể hiển thị các pseudo-headers đã được giải mã:
+Some versions of `curl --verbose --http2` or dedicated HTTP/2 tools can display decoded pseudo-headers:
 
 ```text
 :method: GET
@@ -1359,48 +1359,48 @@ Một số phiên bản `curl --verbose --http2` hoặc công cụ HTTP/2 chuyê
 accept: application/json
 ```
 
-Đây là **dạng log để đọc**, không phải các dòng trên TCP được gửi nguyên xi. Không phải mọi bản curl đều in pseudo-headers theo cùng kiểu; có thể phải dùng trace/HTTP2 debug ở môi trường được phép.
+This is a **human-readable log format**, not text lines sent verbatim over TCP. Not all curl builds print pseudo-headers the same way; traces/HTTP2 debug logging in authorized environments may be needed.
 
-**Không dùng `-H ':method: GET'` để “ép pseudo-header” tùy ý**. `curl` và HTTP library có cách riêng để lập request hợp lệ.
+**Never use `-H ':method: GET'` to arbitrarily "force a pseudo-header".** `curl` and HTTP libraries have their own proper APIs for building valid requests.
 
-### 20.4. HTTP/2 cleartext trong lab
+### 20.4. Cleartext HTTP/2 in Labs
 
-HTTP/2 có khả năng dùng cleartext `h2c` trong môi trường phù hợp. Curl có tùy chọn liên quan `--http2-prior-knowledge` tùy bản build. Chỉ sử dụng khi endpoint lab được cấu hình hỗ trợ; **không ép h2c vào mọi HTTP/1.1 origin** rồi coi lỗi giao thức là server hỏng.
+HTTP/2 supports cleartext `h2c` in applicable environments. Curl offers options like `--http2-prior-knowledge` depending on build. Use it only when a lab endpoint is configured to support it; **never force cleartext h2c against arbitrary HTTP/1.1 origins** and mistake protocol errors for server bugs.
 
-### 20.5. Browser DevTools và nhiều chặng proxy
+### 20.5. Browser DevTools and Multiple Proxy Hops
 
-Trong Network tab, cột Protocol có thể hiện `h2`. Đây thường là chặng **browser ↔ CDN/edge**, không chứng minh **CDN ↔ gateway ↔ origin** đều dùng HTTP/2.
+In the Network tab, the Protocol column may show `h2`. This typically reflects the **browser ↔ CDN/edge** hop, and does not prove **CDN ↔ gateway ↔ origin** all use HTTP/2.
 
-Nếu browser cache hoặc Service Worker đáp ứng một request, không suy rằng origin vừa nhận một stream. Muốn xem upstream, cần **gateway/origin logs hoặc tracing**.
+If the browser cache or a Service Worker fulfills a request, do not assume the origin just received a stream. To inspect upstream, check **gateway/origin logs or tracing**.
 
-### 20.6. Giữ an toàn dữ liệu khi debug
+### 20.6. Keep Data Safe While Debugging
 
-`curl --verbose`/trace có thể lộ Authorization, cookies, token hoặc PII nếu request thật có gửi. Không chia sẻ raw logs chứa secret; nên che body/header nhạy cảm, dùng request ID/trace ID đã chuẩn hóa và chỉ ghi thông tin cần chẩn đoán.
+`curl --verbose`/traces can expose Authorization, cookies, tokens, or PII if real requests carry them. Do not share raw logs containing secrets; mask sensitive headers/bodies, use normalized request/trace IDs, and log only what is needed for diagnostics.
 
-## 21. Checklist phân tích pseudo-header trong production
+## 21. Production Pseudo-Header Analysis Checklist
 
-| Câu hỏi | Kiểm tra ở đâu? | Lưu ý |
+| Question | Where to Check? | Notes |
 | --- | --- | --- |
-| Request có thực sự dùng h2 không? | Client negotiated version/ALPN, edge logs | Đừng suy từ `HTTP_2` cấu hình |
-| Method là gì? | `:method` đã decode / app method | Không nhầm với custom header |
-| Target scheme/authority/path là gì? | `:scheme`, `:authority`, `:path` | Kiểm tra port, query, percent-encoding |
-| Có Host/authority mismatch không? | Gateway/parser logs, proxy config | Không chọn tùy tiện một field |
-| Có pseudo-header sai vị trí/trùng không? | HTTP/2 decoder/runtime | Có thể stream error thay vì 400 |
-| Có dùng CONNECT thường/extended đúng không? | `:method`/`:protocol`, SETTINGS | Không áp quy tắc GET cho CONNECT |
-| Regular fields có lowercase đúng không? | Frame decode | Tránh malformed message |
-| Có copy `Connection`/`Transfer-Encoding` sai không? | Version translation tại proxy | Hop-by-hop fields cần xử lý |
-| Response có `:status` thật không? | Stream response HEADERS | Không suy từ RST_STREAM |
-| Request có kết thúc đúng không? | END_STREAM, DATA/trailers | END_HEADERS không bằng END_STREAM |
-| Proxy có rewrite/redirect không? | Gateway route rules và Location | Redirect tạo request mới |
-| Có cache HIT không? | CDN cache log, Age, policy | Origin có thể không nhận request |
-| Có content negotiation không? | Accept/Content-Type/Vary | Regular fields, không pseudo |
-| Có lỗi transport/TLS không? | TCP/TLS/HTTP2 logs | Có thể chưa có HTTP status |
-| POST đã commit chưa? | Business logs, idempotency store | Không retry vô điều kiện |
-| Có lộ credentials trong log không? | Observability policy | Che sensitive fields |
+| Did the request actually use h2? | Client negotiated version/ALPN, edge logs | Do not assume from `HTTP_2` config |
+| What is the method? | Decoded `:method` / app method | Do not confuse with custom headers |
+| What are target scheme/authority/path? | `:scheme`, `:authority`, `:path` | Check port, query, percent-encoding |
+| Is there a Host/authority mismatch? | Gateway/parser logs, proxy config | Never pick one field arbitrarily |
+| Are any pseudo-headers misplaced or duplicated? | HTTP/2 decoder/runtime | May cause stream error instead of 400 |
+| Are ordinary/extended CONNECT used properly? | `:method`/`:protocol`, SETTINGS | Never apply GET rules to CONNECT |
+| Are regular fields properly lowercase? | Frame decode | Avoid malformed messages |
+| Were `Connection`/`Transfer-Encoding` copied wrongly? | Version translation at proxy | Hop-by-hop fields must be handled |
+| Does the response have a real `:status`? | Stream response HEADERS | Do not guess from RST_STREAM |
+| Did the request end properly? | END_STREAM, DATA/trailers | END_HEADERS does not equal END_STREAM |
+| Did proxy rewrite or redirect? | Gateway route rules and Location | Redirects create new requests |
+| Was there a cache HIT? | CDN cache log, Age, policy | Origin may not have received the request |
+| Was content negotiation used? | Accept/Content-Type/Vary | Regular fields, not pseudo-headers |
+| Was there a transport/TLS error? | TCP/TLS/HTTP2 logs | May lack any HTTP status |
+| Did POST commit already? | Business logs, idempotency store | Do not retry unconditionally |
+| Are credentials leaked in logs? | Observability policy | Mask sensitive fields |
 
-### 21.1. Một tình huống debug tổng hợp
+### 21.1. A Combined Debugging Scenario
 
-Client gọi:
+Client calls:
 
 ```text
 :method       GET
@@ -1411,7 +1411,7 @@ authorization Bearer <redacted>
 accept        application/json
 ```
 
-Gateway forward tới upstream bằng HTTP/1.1:
+Gateway forwards upstream over HTTP/1.1:
 
 ```http
 GET /v1/orders/123 HTTP/1.1
@@ -1421,116 +1421,116 @@ Authorization: Bearer <redacted>
 
 ```
 
-Khi thấy `Host` khác `:authority`, **đừng tự kết luận ngay là lỗi**: gateway có thể có rewrite/route hợp lệ từ public host sang internal service. Cần biết **quy tắc mapping và trust boundary**. Nhưng nếu sự khác biệt do client giả mạo, proxy forward nhầm hoặc hai parser bất đồng, đó là nguy cơ cần xử lý.
+Seeing `Host` differ from `:authority`, **do not jump to calling it a bug**: the gateway may have a valid rewrite/route from the public host to an internal service. Know the **mapping rules and trust boundaries**. However, if the mismatch comes from client spoofing, proxy misrouting, or parser disagreement, it is a real risk to address.
 
-Để xác định status:
+To determine status origin:
 
-- Nếu gateway trả `401` ngay, origin có thể **không nhận** request.
-- Nếu origin trả `404`, gateway có thể chuyển `404` về client trên stream tương ứng.
-- Nếu gateway chờ origin quá hạn, nó có thể tạo `504` trên chặng HTTP/2 dù origin không hề tạo `504`.
-- Nếu stream bị reset do malformed header, client có thể **không nhận `:status` nào cả**.
+- If the gateway returns `401` immediately, the origin may **never receive** the request.
+- If the origin returns `404`, the gateway can forward `404` back to the client on the matching stream.
+- If the gateway waits past its deadline for the origin, it may generate `504` on the HTTP/2 hop even though the origin never emitted `504`.
+- If the stream is reset due to malformed headers, the client may **receive no `:status` at all**.
 
-**Không quy mọi `4xx`/`5xx` về pseudo-header.** Chúng có thể đến từ application, gateway, cache hoặc dependency.
+**Do not blame every `4xx`/`5xx` on pseudo-headers.** They can originate from the application, gateway, cache, or dependencies.
 
-## 22. Các nhầm lẫn phổ biến
+## 22. Common Misconceptions
 
-- **“HTTP/2 gửi nguyên `GET /path HTTP/2.0` trên TCP.”** Không. HTTP/2 dùng pseudo-headers và frames.
-- **“Pseudo-header là regular header có dấu hai chấm để trang trí.”** Không. Nó có quy tắc protocol chặt chẽ.
-- **“`:method` có thể do app đặt qua `.header(":method", ...)`.”** Không. Sử dụng HTTP client API để chọn method.
-- **“`:scheme=https` chứng minh mọi upstream đều HTTPS.”** Không. Proxy có thể terminate TLS và dùng chặng khác.
-- **“`:authority` là IP đang kết nối.”** Không. Nó là authority của target URI.
-- **“`:authority` luôn giống TLS SNI.”** Không tuyệt đối; coalescing/proxy và target origins có thể khác theo điều kiện.
-- **“`:path` phải là URL đầy đủ `https://...`.”** Không. Request thường dùng path+query.
-- **“`:path` chứa fragment `#section`.”** Không. Fragment không được gửi trong HTTP request target.
-- **“HTTP/2 cấm mọi regular field `host` trong mọi trường hợp.”** Không. Nó có thể xuất hiện, nhưng phải xử lý nhất quán với target authority.
-- **“Pseudo-headers xuất hiện ở bất kỳ vị trí nào trong header section.”** Không. Chúng phải đứng trước regular fields.
-- **“Có thể gửi hai `:method` để tạo hai requests.”** Không. Đó là message malformed.
-- **“Trailers có thể gửi `:status` mới để sửa status.”** Không. Pseudo-header không được dùng trong trailers.
-- **“CONNECT chuẩn cần đủ `:scheme` và `:path` như GET.”** Không. CONNECT thường có bộ pseudo-header đặc biệt.
-- **“Extended CONNECT với `:protocol` hoạt động trên mọi server HTTP/2.”** Không. Cần quảng bá hỗ trợ theo SETTINGS và đúng semantics.
-- **“`:protocol=websocket` giống `Upgrade: websocket` HTTP/1.1.”** Không thể copy nguyên quy trình Upgrade/Connection vào HTTP/2.
-- **“`END_HEADERS` nghĩa là không còn body.”** Không. `END_STREAM` điều khiển kết thúc chiều stream.
-- **“HPACK nén JSON.”** Không. HPACK nén header field section; `Content-Encoding` là cơ chế riêng.
-- **“HTTP/2 có multiplexing nên mọi stream độc lập ở transport.”** Không. TCP packet loss vẫn có thể tạo transport HOL.
-- **“`RST_STREAM` có nghĩa server trả HTTP 500.”** Không. Nó là tín hiệu lỗi/hủy stream, có thể không có HTTP response.
-- **“`:status=200` chứng minh body đã truyền đủ.”** Không. Stream có thể bị reset giữa DATA.
-- **“`421` luôn có nghĩa DNS sai.”** Không. Có thể là misdirected request/authority không được phục vụ trên connection tương ứng.
-- **“CORS thay thế authorization của API.”** Không. Browser CORS policy không thay phân quyền tài nguyên.
-- **“Cache biết đúng user chỉ vì `:authority` khác nhau.”** Không. Dữ liệu riêng tư cần cache policy và quyền phù hợp.
-- **“Chỉ cần đổi HTTP/1.1 sang h2 là POST retry an toàn.”** Không. Idempotency phụ thuộc hợp đồng API.
-- **“Client DevTools thấy h2 nghĩa là origin cũng thấy h2.”** Không. Version được chọn theo từng chặng.
+- **"HTTP/2 sends `GET /path HTTP/2.0` verbatim over TCP."** No. HTTP/2 uses pseudo-headers and frames.
+- **"Pseudo-headers are regular headers with a decorative colon."** No. They obey strict protocol rules.
+- **"`:method` can be set by apps via `.header(":method", ...)`."** No. Use the HTTP client API to select the method.
+- **"`:scheme=https` proves all upstreams are HTTPS."** No. Proxies can terminate TLS and use another hop protocol.
+- **"`:authority` is the connected IP address."** No. It is the target URI's authority.
+- **"`:authority` is always identical to TLS SNI."** Not strictly; coalescing/proxies and target origins can differ under certain conditions.
+- **"`:path` must be a full URL `https://...`."** No. Ordinary requests use path+query.
+- **"`:path` includes fragment `#section`."** No. Fragments are never sent in HTTP request targets.
+- **"HTTP/2 forbids all regular `host` fields in every situation."** No. It may appear, yet must be handled consistently with target authority.
+- **"Pseudo-headers can appear anywhere in a header section."** No. They must precede regular fields.
+- **"You can send two `:method` fields to create two requests."** No. That is a malformed message.
+- **"Trailers can send a new `:status` to revise the status."** No. Pseudo-headers are forbidden in trailers.
+- **"Standard CONNECT needs `:scheme` and `:path` like GET."** No. Ordinary CONNECT has its own pseudo-header set.
+- **"Extended CONNECT with `:protocol` works on every HTTP/2 server."** No. Peer support advertised via SETTINGS and proper semantics are required.
+- **"`:protocol=websocket` is the same as HTTP/1.1 `Upgrade: websocket`."** You cannot copy the HTTP/1.1 Upgrade/Connection flow directly into HTTP/2.
+- **"`END_HEADERS` means no body follows."** No. `END_STREAM` controls stream direction completion.
+- **"HPACK compresses JSON."** No. HPACK compresses header field sections; `Content-Encoding` is separate.
+- **"HTTP/2 has multiplexing so all streams are independent at transport."** No. TCP packet loss can still cause transport HOL.
+- **"`RST_STREAM` means the server returned HTTP 500."** No. It is a stream error/abort signal and may carry no HTTP response.
+- **"`:status=200` proves the entire body arrived."** No. The stream can reset mid-DATA.
+- **"`421` always means DNS is wrong."** No. It can indicate a misdirected request / authority not served on that connection.
+- **"CORS replaces API authorization."** No. Browser CORS policy does not replace resource authorization.
+- **"Caches know the right user merely because `:authority` differs."** No. Private data requires proper caching policies and permissions.
+- **"Simply switching HTTP/1.1 to h2 makes POST retries safe."** No. Idempotency depends on API contracts.
+- **"Client DevTools seeing h2 means the origin also sees h2."** No. Versions are selected per hop.
 
-## 23. Tình huống tự kiểm tra
+## 23. Self-Check Scenarios
 
-**Tình huống A.** Client gọi `https://api.example.test:8443/v1/products/42?locale=vi#top` bằng GET qua HTTP/2. Hãy liệt kê `:method`, `:scheme`, `:authority`, `:path`. Fragment có được gửi không?
+**Scenario A.** A client calls `https://api.example.test:8443/v1/products/42?locale=vi#top` via GET over HTTP/2. List `:method`, `:scheme`, `:authority`, and `:path`. Is the fragment sent?
 
-**Tình huống B.** Một HTTP/2 field section ghi `accept=application/json` trước `:method=GET`. Điều gì sai?
+**Scenario B.** An HTTP/2 field section lists `accept=application/json` before `:method=GET`. What is wrong?
 
-**Tình huống C.** Request chứa `:method=GET` và `:method=POST` trong cùng header block. Có phải client gửi hai requests trên một stream không?
+**Scenario C.** A request contains `:method=GET` and `:method=POST` in the same header block. Is the client sending two requests on one stream?
 
-**Tình huống D.** Response có `:status=201` và `location=/v1/orders/123`. Trong HTTP/1.1 tương đương phần nào?
+**Scenario D.** A response has `:status=201` and `location=/v1/orders/123`. What parts of HTTP/1.1 do these correspond to?
 
-**Tình huống E.** Vì sao ứng dụng Java nên gọi `.POST(BodyPublishers.ofString(...))` thay vì `.header(":method", "POST")`?
+**Scenario E.** Why should a Java application call `.POST(BodyPublishers.ofString(...))` instead of `.header(":method", "POST")`?
 
-**Tình huống F.** HTTP/2 GET có HEADERS với `END_HEADERS` nhưng không có `END_STREAM`. Có thể kết luận request đã gửi đủ body/đã kết thúc chiều request chưa?
+**Scenario F.** An HTTP/2 GET has HEADERS with `END_HEADERS` but without `END_STREAM`. Can we conclude the request finished sending its body / ended its request direction?
 
-**Tình huống G.** Một request `OPTIONS *` gửi qua HTTP/2. `:path` có thể là giá trị nào, và vì sao nó không phải GET path thông thường?
+**Scenario G.** An `OPTIONS *` request is sent over HTTP/2. What value can `:path` take, and why is it not an ordinary GET path?
 
-**Tình huống H.** Một client tạo CONNECT thường tới `target.example.test:443`. Cần những pseudo-header nào, và có nên thêm `:scheme`/`:path` không?
+**Scenario H.** A client creates an ordinary CONNECT tunnel to `target.example.test:443`. Which pseudo-headers are needed, and should `:scheme`/`:path` be added?
 
-**Tình huống I.** Một client muốn tạo WebSocket qua extended CONNECT. `:protocol` có thể là gì? Cần điều kiện giao thức nào trước khi dùng?
+**Scenario I.** A client wants to open a WebSocket via extended CONNECT. What might `:protocol` be? What protocol condition is required before using it?
 
-**Tình huống J.** Gateway nhận `:authority=api.example.test` nhưng regular `host=admin.internal.example.test`. Vì sao đây là nguy cơ nếu hai tầng route theo hai giá trị khác nhau?
+**Scenario J.** A gateway receives `:authority=api.example.test` alongside regular `host=admin.internal.example.test`. Why is this dangerous if two layers route on different values?
 
-**Tình huống K.** Browser dùng h2 tới CDN, CDN dùng HTTP/1.1 tới origin. `:authority` và `:path` sẽ chuyển thành những thông tin tương đương nào ở request upstream?
+**Scenario K.** A browser uses h2 to a CDN, and the CDN uses HTTP/1.1 to the origin. Into what equivalent details will `:authority` and `:path` translate on the upstream request?
 
-**Tình huống L.** HTTP/2 request có field `Content-Type` viết hoa trong decoded field list. Theo quy tắc HTTP/2 trên wire, điều gì cần kiểm tra?
+**Scenario L.** An HTTP/2 request has an uppercase `Content-Type` field in a decoded field list. Under HTTP/2 wire rules, what should be checked?
 
-**Tình huống M.** Origin trả `304 Not Modified`. Trong HTTP/2, status được biểu diễn thế nào, và có body JSON không?
+**Scenario M.** An origin returns `304 Not Modified`. In HTTP/2, how is the status represented, and is there a JSON body?
 
-**Tình huống N.** Gateway trả `421 Misdirected Request` cho một stream dù TLS handshake đã thành công. Vì sao TLS thành công vẫn chưa đảm bảo HTTP authority được phục vụ?
+**Scenario N.** A gateway returns `421 Misdirected Request` on a stream even though the TLS handshake succeeded. Why does a successful TLS handshake not guarantee the HTTP authority is served?
 
-**Tình huống O.** Một request chứa pseudo-header `:status=200` dù là request của client. Đó là HTTP 200 hay cấu trúc sai?
+**Scenario O.** A client request contains pseudo-header `:status=200`. Is that HTTP 200 or an invalid structure?
 
-**Tình huống P.** Stream bị `RST_STREAM(PROTOCOL_ERROR)` do pseudo-header sai thứ tự. Client có nhất thiết nhận `:status=400` không?
+**Scenario P.** A stream receives `RST_STREAM(PROTOCOL_ERROR)` due to misordered pseudo-headers. Will the client necessarily receive `:status=400`?
 
-**Tình huống Q.** Client nhận `:status=200` và một phần DATA rồi bị reset trước `END_STREAM`. Có thể coi response hoàn chỉnh không?
+**Scenario Q.** A client receives `:status=200` and partial DATA before a reset prior to `END_STREAM`. Can the response be treated as complete?
 
-**Tình huống R.** Một proxy copy `Connection: keep-alive` và `Transfer-Encoding: chunked` từ HTTP/1.1 upstream vào HTTP/2 HEADERS. Vì sao sai?
+**Scenario R.** A proxy copies `Connection: keep-alive` and `Transfer-Encoding: chunked` from an HTTP/1.1 upstream into HTTP/2 HEADERS. Why is that wrong?
 
-**Tình huống S.** Hai GET có `accept-language=vi` và `en` trên hai streams cùng HTTP/2 connection. Server có thể trả hai ngôn ngữ khác nhau không? Shared cache cần field gì?
+**Scenario S.** Two GETs with `accept-language=vi` and `en` travel on two streams of the same HTTP/2 connection. Can the server return two different languages? What field does a shared cache need?
 
-**Tình huống T.** Một HTTP/2 server muốn gửi thêm checksum trong trailer cuối response. Trailer có được chứa `:status` mới không?
+**Scenario T.** An HTTP/2 server wants to send a checksum in a trailer at the end of a response. May the trailer contain a new `:status`?
 
-**Tình huống U.** Java `response.version()` trả HTTP_2. Có kết luận origin Java sau gateway cũng đang chạy HTTP/2 không?
+**Scenario U.** Java's `response.version()` returns `HTTP_2`. Can we conclude the Java origin behind the gateway also runs HTTP/2?
 
-**Tình huống V.** API POST tạo đơn thành công ở origin nhưng HTTP/2 stream bị reset trước khi response về client. Có được retry POST mà không cần kiểm tra gì không?
+**Scenario V.** An order-creation POST API succeeds at the origin, but the HTTP/2 stream resets before the response reaches the client. May POST be retried without checking anything?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** `:method=GET`, `:scheme=https`, `:authority=api.example.test:8443`, `:path=/v1/products/42?locale=vi`. Fragment `#top` không gửi.
-2. **B:** Pseudo-headers phải đứng trước regular header fields trong cùng field section; message có cấu trúc malformed.
-3. **C:** Không. Trùng pseudo-header trong một header block là malformed, không phải cách gửi hai requests.
-4. **D:** Tương đương status line `HTTP/1.1 201 Created` và regular `Location: /v1/orders/123`.
-5. **E:** HTTP stack phải xây pseudo-headers/framing đúng; app dùng API chọn method/URI/body, không chèn custom pseudo-header.
-6. **F:** Không. `END_HEADERS` chỉ kết thúc header block; `END_STREAM` kết thúc chiều stream theo framing phù hợp.
-7. **G:** `:path=*` trong trường hợp `OPTIONS` áp cho toàn server; đây là ngoại lệ được định nghĩa.
-8. **H:** CONNECT thường dùng `:method=CONNECT` và `:authority=target.example.test:443`; không gửi `:scheme`/`:path` như GET.
-9. **I:** Có thể `:protocol=websocket`, nhưng phải có hỗ trợ extended CONNECT được peer quảng bá qua `SETTINGS_ENABLE_CONNECT_PROTOCOL` và tuân thủ quy tắc.
-10. **J:** Gateway và origin có thể hiểu target khác nhau, gây sai route/bypass policy. Cần validate/mapping authority nhất quán.
-11. **K:** `:method` thành request method, `:path` thành request target/path-query, `:authority` thành Host upstream thích hợp theo route/policy.
-12. **L:** HTTP/2 field names trên wire phải lowercase; tool log có thể hiển thị kiểu thân thiện nhưng decoder/parser phải đảm bảo tính hợp lệ của field thực.
-13. **M:** Response HEADERS có `:status=304`; `304` không có body, cache có thể dùng representation đã lưu.
-14. **N:** TLS xác thực endpoint chặng bảo mật; server chưa chắc được cấu hình phục vụ HTTP target authority/scheme trên connection ấy.
-15. **O:** Sai cấu trúc request. `:status` thuộc response, không phải request từ client.
-16. **P:** Không. Peer có thể báo stream error/RST_STREAM mà không gửi HTTP response status nào.
-17. **Q:** Không. Có status không đảm bảo body/stream hoàn chỉnh; phải xử lý reset/truncated transfer.
-18. **R:** Đây là connection-specific/HTTP/1.1 transfer framing, không hợp lệ để chuyển nguyên sang HTTP/2.
-19. **S:** Có. Mỗi stream có header field riêng; shared cache cần `Vary: Accept-Language` khi ngôn ngữ ảnh hưởng representation.
-20. **T:** Không. Pseudo-header không được dùng trong trailer section.
-21. **U:** Không. Version chỉ phản ánh chặng Java client quan sát; proxy có thể chuyển sang HTTP/1.1.
-22. **V:** Không. POST không idempotent mặc định; phải kiểm tra idempotency key/transaction/đối soát theo hợp đồng API.
+1. **A:** `:method=GET`, `:scheme=https`, `:authority=api.example.test:8443`, `:path=/v1/products/42?locale=vi`. Fragment `#top` is not sent.
+2. **B:** Pseudo-headers must precede regular header fields in the same field section; the message is malformed.
+3. **C:** No. Duplicating a pseudo-header in one header block is malformed, not a way to send two requests.
+4. **D:** Equivalent to status line `HTTP/1.1 201 Created` and regular header `Location: /v1/orders/123`.
+5. **E:** The HTTP stack must construct valid pseudo-headers/framing; apps use the API to choose method/URI/body rather than injecting custom pseudo-headers.
+6. **F:** No. `END_HEADERS` only ends the header block; `END_STREAM` ends the stream direction per framing.
+7. **G:** `:path=*` in the server-wide `OPTIONS` case; this is a defined exception.
+8. **H:** Ordinary CONNECT uses `:method=CONNECT` and `:authority=target.example.test:443`; do not send `:scheme`/`:path` like GET.
+9. **I:** Possibly `:protocol=websocket`, provided peer support for extended CONNECT was advertised via `SETTINGS_ENABLE_CONNECT_PROTOCOL` and rules are followed.
+10. **J:** Gateway and origin may interpret different targets, causing misrouting or policy bypass. Authority must be validated/mapped consistently.
+11. **K:** `:method` becomes request method, `:path` becomes request target/path-query, and `:authority` becomes the appropriate upstream Host per route/policy.
+12. **L:** HTTP/2 wire field names must be lowercase; logging tools may display pretty-cased names, while decoders/parsers must enforce real field validity.
+13. **M:** Response HEADERS carry `:status=304`; `304` has no body, and caches can reuse stored representations.
+14. **N:** TLS authenticates the security-hop endpoint; the server might not be configured to serve that HTTP target authority/scheme on that connection.
+15. **O:** Invalid request structure. `:status` belongs to responses, not client requests.
+16. **P:** No. The peer can signal a stream error/RST_STREAM without sending any HTTP response status.
+17. **Q:** No. Having a status does not guarantee a complete body/stream; resets/truncated transfers must be handled.
+18. **R:** These are HTTP/1.x connection-specific/transfer-framing headers, invalid to carry verbatim into HTTP/2.
+19. **S:** Yes. Each stream has its own header fields; shared caches need `Vary: Accept-Language` when language affects the representation.
+20. **T:** No. Pseudo-headers are forbidden in trailer sections.
+21. **U:** No. The version reflects only the hop observed by the Java client; proxies may switch to HTTP/1.1.
+22. **V:** No. POST is not idempotent by default; check idempotency keys, transactions, or reconciliation per API contract.
 
 ---
 
-**Ghi nhớ:** **Pseudo-header fields của HTTP/2** mang thông tin từng nằm trong **request line/status line của HTTP/1.1**: `:method` xác định thao tác, `:scheme`/`:authority`/`:path` xác định target URI của request thông thường, và `:status` mang response status. Chúng được **HPACK mã hóa trong HEADERS/CONTINUATION frames**, phải tuân thủ vị trí, tên chữ thường, tính hợp lệ và ngữ cảnh; chúng **không phải custom headers**. `CONNECT` thông thường có bộ pseudo-header đặc biệt, còn **extended CONNECT** có `:protocol` khi được peer hỗ trợ. Khi qua proxy, phải map đúng authority/path/method/status và xử lý hop-by-hop fields; khi chẩn đoán lỗi, phân biệt **HTTP status, HTTP/2 protocol/stream error, lỗi transport và kết quả nghiệp vụ**. HTTP/2 đổi **cơ chế truyền**, không đổi ngữ nghĩa URL, cache, redirect, content negotiation hoặc yêu cầu idempotency của API.
+**Remember:** **HTTP/2 pseudo-header fields** carry information formerly found in the **HTTP/1.1 request line/status line**: `:method` specifies the operation, `:scheme`/`:authority`/`:path` specify the target URI of ordinary requests, and `:status` carries the response status. They are **HPACK-encoded inside HEADERS/CONTINUATION frames** and must obey placement, lowercase naming, validity, and context rules; they are **not custom headers**. Ordinary `CONNECT` has a special pseudo-header set, while **extended CONNECT** adds `:protocol` when peer-supported. Across proxies, map authority/path/method/status properly and handle hop-by-hop fields; when diagnosing errors, distinguish **HTTP status, HTTP/2 protocol/stream errors, transport errors, and business outcomes**. HTTP/2 changes the **transport mechanism**, not URL semantics, caching, redirects, content negotiation, or API idempotency requirements.

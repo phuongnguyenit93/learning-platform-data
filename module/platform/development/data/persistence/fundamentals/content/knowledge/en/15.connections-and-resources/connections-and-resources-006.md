@@ -1,93 +1,93 @@
-# Phân biệt thời gian chờ kết nối, chờ truy vấn và chờ giao dịch
+# Distinguishing Connection Wait, Query Wait, and Transaction Wait
 
-Một API Java báo “database timeout” chưa cho biết hệ thống đang gặp lỗi gì. Có thể request **chưa lấy được kết nối từ pool**, đã kết nối nhưng **câu SQL đang đợi khóa**, hoặc nhiều câu SQL riêng lẻ đều nhanh nhưng **giao dịch bị giữ mở quá lâu**. Ba tình huống cần ba cách quan sát, giới hạn thời gian và khắc phục khác nhau.
+A Java API reporting "database timeout" does not tell you what failed in the system. Perhaps the request **failed to obtain a connection from the pool**, connected but the **SQL statement was waiting on a lock**, or individual SQL statements were fast while the **transaction was held open too long**. These three situations require three different ways of observing, bounding time, and remediating.
 
-Bài học thuộc chương **Kết nối và tài nguyên** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu của module là hiểu lưu trữ dữ liệu bền vững trong ứng dụng Java, từ mô hình dữ liệu, truy vấn và chỉ mục đến giao dịch, cô lập, xử lý lỗi kết nối, bảo mật và hiệu năng. Bài này tập trung vào **ranh giới thời gian** và **vòng đời tài nguyên JDBC**, minh họa bằng **HikariCP, PostgreSQL, Spring**. Tên tham số, đơn vị và cách hủy thao tác tùy driver, pool, transaction manager và phiên bản cơ sở dữ liệu; cần kiểm tra hệ thống đang dùng thay vì áp một cấu hình cho mọi nền tảng.
+This lesson belongs to the **Connections and Resources** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The goal of the module is to understand durable data persistence in Java applications—from data modeling, queries, and indexes to transactions, isolation, connection error handling, security, and performance. This lesson focuses on **time boundaries** and **JDBC resource lifecycles**, illustrated with **HikariCP, PostgreSQL, and Spring**. Parameter names, units, and cancellation mechanics vary by driver, pool, transaction manager, and database version; verify your actual stack rather than applying one configuration across every platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chỉ ra điểm bắt đầu và kết thúc của **timeout chờ connection**, **timeout câu truy vấn** và **timeout giao dịch**.
-- Phân biệt **đợi lấy connection từ pool**, **thiết lập kết nối mạng tới DB**, **chờ khóa**, **chờ kết quả SQL** và **connection bị bỏ không trong giao dịch**.
-- Chọn vị trí áp dụng timeout trong **HikariCP**, **JDBC**, **Spring** và **PostgreSQL**.
-- Dự đoán điều gì xảy ra với **transaction đang mở** sau khi một câu SQL hoặc kết nối bị timeout.
-- Thiết kế giới hạn thời gian có tính đến deadline HTTP và xử lý lỗi an toàn trước khi retry.
-- Dùng metrics, log và một số truy vấn chẩn đoán để xác định nguyên nhân thực tế, tránh tăng timeout một cách tùy tiện.
+- Pinpoint the start and end of **connection wait timeout**, **query timeout**, and **transaction timeout**.
+- Distinguish **waiting to acquire a connection from the pool**, **establishing a network connection to the DB**, **waiting on locks**, **waiting for SQL results**, and **connections sitting idle inside a transaction**.
+- Choose where to apply timeouts in **HikariCP**, **JDBC**, **Spring**, and **PostgreSQL**.
+- Predict what happens to an **open transaction** after a SQL statement or connection times out.
+- Design time limits accounting for HTTP deadlines and safe error handling prior to retry.
+- Use metrics, logs, and diagnostic queries to identify real root causes instead of arbitrarily raising timeouts.
 
-## 2. Một request đi qua những giai đoạn nào?
+## 2. What Stages Does a Request Pass Through?
 
-Xét API **POST /orders**: service cần lấy một connection, kiểm tra và trừ tồn kho, ghi đơn hàng, rồi commit.
+Consider the **POST /orders** API: the service must acquire a connection, check and deduct inventory, insert an order, and then commit.
 
 ~~~text
 HTTP request
     |
     v
-[ Chờ pool cấp connection ] ------ timeout lấy connection từ pool
+[ Wait for pool to issue connection ] ------ pool acquisition timeout
     |
     v
-[ Mở TCP/TLS + xác thực ] -------- timeout thiết lập kết nối vật lý
-    |        (nếu pool cần tạo connection mới)
+[ Open TCP/TLS + authenticate ] ----------- physical connect timeout
+    |        (if pool must create new connection)
     v
-[ BEGIN / transaction bắt đầu ]
+[ BEGIN / transaction starts ]
     |
-    +--> [ SQL 1: chờ khóa + thực thi + nhận kết quả ] -- query/statement timeout
+    +--> [ SQL 1: lock wait + execute + receive results ] -- query/statement timeout
     |
-    +--> [ Logic Java / SQL 2 / SQL 3 ... ]
+    +--> [ Java logic / SQL 2 / SQL 3 ... ]
     |
-    +--> [ COMMIT, gồm các bước đồng bộ cần thiết ]
+    +--> [ COMMIT, including required sync steps ]
     |
     v
-[ Đóng hoặc trả connection về pool ]
+[ Close or return connection to pool ]
     |
     v
 HTTP response
 ~~~
 
-Sơ đồ là đường đi **khả dĩ**, không phải mọi request đều mở kết nối mạng mới. Pool thường tái sử dụng connection đã mở; với một số transaction manager, việc lấy connection vật lý có thể diễn ra lúc bắt đầu giao dịch hoặc được trì hoãn tới câu SQL đầu tiên. Cần biết điểm khởi đầu thực tế trước khi đặt timeout.
+This diagram shows a **possible** path; not every request opens a new network connection. Pools normally reuse open connections; with some transaction managers, acquiring a physical connection may happen at transaction start or be deferred until the first SQL statement. Know the actual starting point before setting timeouts.
 
-Ba ngân sách thời gian không nhất thiết bắt đầu cùng lúc:
+The three time budgets do not necessarily start at the same moment:
 
-| Loại | Khoảng thời gian chính | Thường do ai cấu hình? | Khi hết thời gian |
+| Type | Primary time interval | Who usually configures it? | When time expires |
 | --- | --- | --- | --- |
-| **Chờ kết nối từ pool** | Từ lúc mượn connection đến khi pool cấp được | Pool, ví dụ HikariCP **connectionTimeout** | Không mượn được connection đúng hạn; thường chưa chạy câu SQL mới |
-| **Thiết lập kết nối vật lý** | TCP/TLS/đăng nhập khi phải tạo connection | Driver/OS, ví dụ PostgreSQL JDBC **connectTimeout** và các timeout đăng nhập liên quan | Kết nối mới không được tạo; pool có thể tiếp tục chiến lược thử tới giới hạn riêng |
-| **Chờ truy vấn (statement/query)** | Một câu SQL được gửi/thực thi đến khi hoàn tất theo hợp đồng của thành phần giới hạn | JDBC **Statement.setQueryTimeout**, PostgreSQL **statement_timeout** | Câu SQL bị yêu cầu hủy hoặc DB chấm dứt theo cơ chế của nó; transaction có thể cần rollback |
-| **Chờ giao dịch (transaction)** | Một giao dịch từ lúc bắt đầu đến khi kết thúc hoặc vượt deadline | Transaction manager hoặc chính DBMS nếu hỗ trợ | Có thể bị đánh dấu rollback-only, từ chối thao tác hoặc hủy theo cách triển khai; không mặc định ngắt ngay mọi đoạn Java |
+| **Pool connection wait** | From borrowing connection until pool issues one | Pool, e.g., HikariCP **connectionTimeout** | Fails to borrow connection in time; usually no new SQL executed yet |
+| **Physical connection setup** | TCP/TLS/login when creating a connection | Driver/OS, e.g., PostgreSQL JDBC **connectTimeout** and related login timeouts | New connection not created; pool may continue retry strategy up to its own limit |
+| **Query wait (statement/query)** | From SQL submission/execution to completion per limiting component's contract | JDBC **Statement.setQueryTimeout**, PostgreSQL **statement_timeout** | SQL requested to cancel or terminated by DB per its mechanism; transaction may need rollback |
+| **Transaction wait** | A transaction from start until end or deadline exceeded | Transaction manager or DBMS itself if supported | May be marked rollback-only, reject operations, or cancel depending on implementation; does not automatically interrupt arbitrary Java code |
 
-**Timeout chờ khóa** là một giới hạn riêng, chỉ tính lúc câu SQL phải đợi lấy lock; nó là một phần có thể có của thời gian câu truy vấn. **Socket read timeout** và **idle-in-transaction timeout** cũng là những cơ chế riêng, không được gộp tên cho tiện.
+**Lock wait timeout** is a separate limit counting only while SQL waits to acquire a lock; it is a possible sub-interval of query time. **Socket read timeout** and **idle-in-transaction timeout** are also distinct mechanisms—never lump their names together for convenience.
 
-## 3. Timeout chờ kết nối từ pool
+## 3. Pool Connection Wait Timeout
 
-Ứng dụng Java thường dùng **DataSource** với connection pool, ví dụ HikariCP. Pool giữ một số connection vật lý để nhiều request mượn và trả về.
+Java applications typically use a **DataSource** backed by a connection pool such as HikariCP. The pool maintains physical connections for multiple requests to borrow and return.
 
-Giả sử pool có tối đa 10 connection. Cả 10 đang bị những request khác giữ, request thứ 11 gọi **dataSource.getConnection()**. Nó phải đợi một connection được trả lại hoặc được pool cấp, trong giới hạn cấu hình. Trong HikariCP, **connectionTimeout** là **thời gian tối đa client đợi để lấy một connection từ pool**, đơn vị **mili giây**.
+Suppose a pool has at most 10 connections. All 10 are held by other requests when the 11th request calls **dataSource.getConnection()**. It must wait for a connection to be returned or supplied by the pool within the configured limit. In HikariCP, **connectionTimeout** is the **maximum time a client waits to obtain a connection from the pool**, in **milliseconds**.
 
-Ví dụ cấu hình Spring Boot sử dụng HikariCP:
+Example Spring Boot configuration using HikariCP:
 
 ~~~properties
 spring.datasource.hikari.maximum-pool-size=10
 spring.datasource.hikari.connection-timeout=2000
 ~~~
 
-Ở cấu hình này, một request thường không đợi vô hạn trong **getConnection()**: nếu pool không cấp được connection trong giới hạn, nó báo lỗi. Điều đó **không có nghĩa câu SQL được phép chạy tối đa hai giây** và **không có nghĩa mạng tới DB có connect timeout là hai giây**.
+Under this configuration, a request normally will not wait forever inside **getConnection()**: if the pool cannot provide a connection within the limit, it throws an error. This **does not mean a SQL statement can run for at most two seconds**, and **does not mean the network connect timeout to the DB is two seconds**.
 
-### 3.1. Vì sao pool hết connection?
+### 3.1. Why Does a Pool Run Out of Connections?
 
-Các nguyên nhân có thể xảy ra:
+Possible causes:
 
-- Nhiều request đồng thời hơn khả năng phục vụ của pool.
-- Câu SQL chạy lâu hoặc chờ khóa, giữ connection quá lâu.
-- Giao dịch mở khi service đang gọi HTTP API, gửi email hoặc thực hiện công việc ngoài DB.
-- Không đóng **Connection/ResultSet/Statement** đúng cách hoặc framework giữ tài nguyên ngoài phạm vi mong đợi.
-- Database chậm hoặc giới hạn số connection, khiến việc tạo/kiểm tra connection mới bị chậm.
-- Pool được cấu hình quá nhỏ so với lưu lượng **hoặc** quá lớn so với năng lực database.
+- More concurrent requests than the pool's serving capacity.
+- Slow SQL statements or lock waits holding connections too long.
+- Open transactions while the service calls HTTP APIs, sends emails, or does non-DB work.
+- Failing to close **Connection/ResultSet/Statement** properly, or a framework holding resources beyond expected scope.
+- Slow database or connection limit issues slowing down creating/validating new connections.
+- Pool sized too small for traffic **or** too large for database capacity.
 
-Điểm cần nhớ: **pool timeout thường là triệu chứng thiếu connection sẵn dùng**, không tự khẳng định máy database không thể nhận TCP connection. Khi đã có 10 connection đang chờ khóa, tăng pool từ 10 lên 50 có thể làm **nhiều giao dịch cùng tranh khóa hơn**, không khắc phục nguyên nhân.
+Point to remember: **pool timeout is usually a symptom of insufficient available connections**, not proof the database host cannot accept TCP connections. When 10 connections are already blocked on locks, raising the pool from 10 to 50 may simply cause **more transactions to contend for the same locks** without fixing the root cause.
 
-### 3.2. Vòng đời tài nguyên liên quan trực tiếp đến pool timeout
+### 3.2. Resource Lifecycle Directly Tied to Pool Timeouts
 
-Trong JDBC thuần, dùng **try-with-resources**:
+In plain JDBC, use **try-with-resources**:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -97,65 +97,65 @@ try (Connection connection = dataSource.getConnection();
     statement.setLong(1, tenantId);
     try (ResultSet rows = statement.executeQuery()) {
         while (rows.next()) {
-            // Đọc kết quả cần thiết.
+            // Read required results.
         }
     }
-} // Đóng tài nguyên; với pool thường trả logical connection cho pool.
+} // Closes resources; with a pool, usually returns logical connection to pool.
 ~~~
 
-Khi dùng **@Transactional** do Spring quản lý, connection có thể được gắn với transaction hiện tại và được transaction manager trả về pool sau khi kết thúc. Không tự **close()** một connection do framework sở hữu và không mở connection khác bằng **DriverManager** rồi mong nó tham gia transaction hiện có.
+When using Spring-managed **@Transactional**, the connection may be bound to the current transaction and returned to the pool by the transaction manager upon completion. Do not manually **close()** a framework-owned connection, and do not open another connection via **DriverManager** expecting it to join the existing transaction.
 
-Các tên **idleTimeout**, **maxLifetime**, **keepaliveTime**, **validationTimeout**, **leakDetectionThreshold** trong HikariCP không đồng nghĩa **connectionTimeout**:
+Parameter names **idleTimeout**, **maxLifetime**, **keepaliveTime**, **validationTimeout**, and **leakDetectionThreshold** in HikariCP are not synonymous with **connectionTimeout**:
 
-| Tên tham số | Tác dụng khái quát |
+| Parameter name | General purpose |
 | --- | --- |
-| **connectionTimeout** | Giới hạn thời gian đợi mượn connection |
-| **validationTimeout** | Giới hạn kiểm tra kết nối còn dùng được |
-| **idleTimeout** | Điều chỉnh vòng đời connection nhàn rỗi khi pool có thể co lại |
-| **maxLifetime** | Giới hạn tuổi của connection trước khi được thay thế theo chính sách pool; thường không chủ động giết connection đang được sử dụng |
-| **keepaliveTime** | Giúp kiểm tra/giữ kết nối nhàn rỗi theo cơ chế pool |
-| **leakDetectionThreshold** | Chẩn đoán connection bị giữ quá lâu; cảnh báo không tự kết luận chắc chắn có leak |
+| **connectionTimeout** | Limits time spent waiting to borrow a connection |
+| **validationTimeout** | Limits time checking whether a connection is still usable |
+| **idleTimeout** | Governs idle connection lifecycle when the pool can shrink |
+| **maxLifetime** | Caps connection age before replacement per pool policy; normally does not actively kill in-use connections |
+| **keepaliveTime** | Helps check/keep idle connections alive per pool mechanism |
+| **leakDetectionThreshold** | Diagnoses connections held too long; warnings alone do not prove an actual leak |
 
-Không nên tăng **maximumPoolSize** trước khi xem metrics **active, idle, pending**, độ trễ SQL và tình trạng DB.
+Do not increase **maximumPoolSize** before inspecting **active, idle, pending** metrics, SQL latencies, and DB health.
 
-## 4. Timeout kết nối mạng: khác timeout mượn connection
+## 4. Network Connect Timeout vs. Connection Borrow Timeout
 
-Pool có thể phải tạo connection vật lý, nhất là lúc ứng dụng khởi động, connection cũ bị ngắt hoặc tải tăng. Khi đó còn các bước:
+The pool may have to create physical connections, especially at startup, when old connections drop, or when load rises. Those cases add extra steps:
 
 ~~~text
 getConnection()
    |
-   +--> chờ một slot/connection trong pool
+   +--> wait for a slot/connection in the pool
    |
-   +--> nếu pool cần tạo mới:
+   +--> if pool needs to create a new one:
           DNS -> TCP connect -> TLS -> authentication -> session setup
 ~~~
 
-Với PostgreSQL JDBC, **connectTimeout** là tham số cho thao tác kết nối socket, tính bằng **giây**. Ví dụ URL minh họa:
+With PostgreSQL JDBC, **connectTimeout** is a parameter for socket connection establishment, measured in **seconds**. Illustrative URL example:
 
 ~~~text
 jdbc:postgresql://db.example.internal:5432/app?connectTimeout=3
 ~~~
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **HikariCP connectionTimeout=2000** là **2.000 ms chờ pool cấp connection**.
-- **PostgreSQL JDBC connectTimeout=3** là **3 giây cho thiết lập kết nối socket** trong phạm vi driver hỗ trợ.
-- **DataSource/DriverManager loginTimeout** là cơ chế/giới hạn khác liên quan đến việc thiết lập kết nối, mức độ hỗ trợ tùy driver và cách DataSource được tạo.
-- **TCP keepalive**, DNS timeout, TLS handshake và các thành phần mạng khác có thể có quy tắc thời gian riêng. Không suy ra chỉ một tham số connectTimeout kiểm soát mọi bước và mọi cách thử host.
+- **HikariCP connectionTimeout=2000** means **2,000 ms waiting for the pool to grant a connection**.
+- **PostgreSQL JDBC connectTimeout=3** means **3 seconds for socket connection setup** within driver-supported scope.
+- **DataSource/DriverManager loginTimeout** is another mechanism/limit related to connection establishment, with support depending on the driver and how `DataSource` is constructed.
+- **TCP keepalive**, DNS timeouts, TLS handshakes, and other network components may have separate timing rules. Never assume a single `connectTimeout` parameter governs every step and every host retry attempt.
 
-Khi xuất hiện lỗi kết nối, log nên cho biết request đang **chờ pool**, **mở TCP**, **xác thực** hay **đã chạy SQL**. Phân loại sai dễ dẫn tới cách sửa vô ích: tăng query timeout không giúp gì nếu request chưa mượn được connection.
+When connection errors occur, logs should indicate whether the request was **waiting for the pool**, **opening TCP**, **authenticating**, or **already running SQL**. Misclassification leads to futile fixes: increasing query timeout accomplishes nothing if the request never borrowed a connection.
 
-## 5. Timeout truy vấn: thời gian của một statement
+## 5. Query Timeout: Duration of a Single Statement
 
-Sau khi có connection, một câu SQL vẫn có thể chậm vì:
+Once a connection is obtained, a SQL statement can still be slow due to:
 
-1. **Chờ khóa** của transaction khác.
-2. **Quét, join, sort, aggregate** quá nhiều dữ liệu hoặc kế hoạch thực thi không phù hợp.
-3. **Truy cập đĩa/mạng** chậm.
-4. **Trả quá nhiều kết quả** khiến việc truyền và tiêu thụ dữ liệu kéo dài, tùy cơ chế timeout.
+1. **Waiting on locks** held by other transactions.
+2. **Scanning, joining, sorting, or aggregating** too much data or using a poor execution plan.
+3. Slow **disk/network access**.
+4. **Returning too many rows**, prolonging transfer and consumption depending on the timeout mechanism.
 
-Trong JDBC, có thể đặt **Statement.setQueryTimeout(int seconds)** trước khi chạy câu lệnh:
+In JDBC, you can set **Statement.setQueryTimeout(int seconds)** before running the statement:
 
 ~~~java
 String sql = """
@@ -169,53 +169,53 @@ String sql = """
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, tenantId);
-    statement.setQueryTimeout(2); // JDBC: giây, áp dụng cho statement này.
+    statement.setQueryTimeout(2); // JDBC: seconds, applies to this statement.
     try (ResultSet rows = statement.executeQuery()) {
         while (rows.next()) {
-            // Chuyển từng hàng sang đối tượng kết quả.
+            // Map each row to result object.
         }
     }
 }
 ~~~
 
-Theo hợp đồng JDBC, **setQueryTimeout(0)** thường có nghĩa không giới hạn thời gian từ phía thuộc tính này. Việc driver **thực thi, hủy và báo lỗi** khi hết timeout có thể khác nhau. Đây không phải cam kết rằng mọi blocking I/O hoặc toàn bộ đoạn code xử lý ResultSet trong Java luôn bị ngắt sau đúng hai giây.
+Per the JDBC contract, **setQueryTimeout(0)** usually means no time limit enforced by this property. How drivers **implement, cancel, and report errors** on timeout varies. This is not a guarantee that every blocking I/O call or Java `ResultSet`-processing loop is always interrupted after exactly two seconds.
 
-### 5.1. Timeout phía database: PostgreSQL statement_timeout
+### 5.1. Database-Side Timeout: PostgreSQL statement_timeout
 
-PostgreSQL cung cấp **statement_timeout** để giới hạn thời gian câu lệnh ở phía server:
+PostgreSQL provides **statement_timeout** to cap statement execution time on the server side:
 
 ~~~sql
--- Ví dụ trên một phiên thử nghiệm.
+-- Example in a test session.
 SET statement_timeout = '2s';
 
 SELECT pg_sleep(3);
--- PostgreSQL thường hủy câu lệnh do vượt statement_timeout.
+-- PostgreSQL typically cancels the statement for exceeding statement_timeout.
 ~~~
 
-Với một transaction cụ thể, nên giới hạn phạm vi cấu hình:
+For a specific transaction, scope the setting narrowly:
 
 ~~~sql
 BEGIN;
 SET LOCAL statement_timeout = '2s';
 
--- Những statement tiếp theo trong transaction chịu giới hạn đó.
+-- Subsequent statements in this transaction obey that limit.
 SELECT count(*) FROM orders;
 COMMIT;
 ~~~
 
-**SET LOCAL** chỉ có hiệu lực trong transaction hiện tại và trở lại cấu hình trước sau khi transaction kết thúc. Tránh **SET** ở mức session rồi trả connection về pool khi chưa bảo đảm reset; request sau có thể thừa hưởng timeout không mong muốn.
+**SET LOCAL** takes effect only within the current transaction and reverts to the prior setting once the transaction ends. Avoid session-level **SET** before returning a connection to the pool without guaranteed reset; subsequent requests may inherit unwanted timeouts.
 
-**statement_timeout** tính ở phía PostgreSQL theo vòng đời statement được server xử lý; thời điểm bắt đầu và kết thúc có khác biệt kỹ thuật giữa simple query và extended query protocol. Không sử dụng nó như đồng hồ tổng cho toàn bộ request HTTP hoặc cho mọi công việc Java ở giữa các SQL statement.
+**statement_timeout** is measured on the PostgreSQL side over the server's statement lifecycle; exact start and end points have technical differences between the simple query and extended query protocols. Never use it as a master clock for an entire HTTP request or for Java work between SQL statements.
 
-### 5.2. Query timeout và socket timeout không phải một
+### 5.2. Query Timeout and Socket Timeout Are Not the Same
 
-PostgreSQL JDBC cũng có thuộc tính **socketTimeout** (đơn vị giây), có liên quan đến thời gian đợi **đọc dữ liệu trên socket**. Đây là bảo vệ ở tầng I/O mạng; nó không phải công tắc “cho SQL chạy trong N giây rồi hủy an toàn”, và khi kích hoạt có thể khiến connection không thể tiếp tục dùng được.
+PostgreSQL JDBC also has a **socketTimeout** property (in seconds), governing **waiting to read data on the socket**. This is network-layer I/O protection; it is not a switch to "let SQL run for N seconds and cancel safely," and when triggered it can render the connection unusable.
 
-Một statement timeout được server xử lý có thể hủy chính câu SQL mà kết nối vẫn sống; một socket timeout có thể xuất phát từ mạng không truyền được dữ liệu dù server còn đang chạy. Cách xử lý connection và transaction sau lỗi phải dựa trên trạng thái thực tế.
+A server-handled statement timeout can cancel just the SQL statement while keeping the connection alive; a socket timeout can stem from the network failing to deliver packets even while the server is still running. Post-error connection and transaction handling must reflect actual state.
 
-## 6. Lock timeout: một nguyên nhân riêng khiến SQL “đứng”
+## 6. Lock Timeout: A Distinct Reason SQL "Hangs"
 
-Giả sử T1 cập nhật đơn hàng rồi giữ giao dịch mở. T2 cố sửa đúng hàng đó:
+Suppose T1 updates an order and leaves its transaction open. T2 tries to modify that same row:
 
 ~~~text
 T1                              T2
@@ -223,11 +223,11 @@ BEGIN;
 UPDATE orders WHERE id=100;
                                 BEGIN;
                                 UPDATE orders WHERE id=100;
-                                --> chờ lock do T1 giữ
-   ... chưa COMMIT ...
+                                --> waits for lock held by T1
+   ... not COMMITted yet ...
 ~~~
 
-Đối với T2, tổng thời gian statement gồm cả thời gian chờ lock. PostgreSQL có **lock_timeout** để chỉ giới hạn thời gian đợi lấy khóa:
+For T2, total statement duration includes lock wait time. PostgreSQL provides **lock_timeout** to limit only the time spent waiting to acquire a lock:
 
 ~~~sql
 BEGIN;
@@ -241,35 +241,35 @@ WHERE id = 100;
 COMMIT;
 ~~~
 
-Nếu câu UPDATE phải đợi khóa quá **500 ms**, PostgreSQL có thể hủy câu lệnh vì **lock_timeout** trước khi đạt **statement_timeout**. Nếu không chờ khóa mà chỉ chạy chậm, **statement_timeout** mới là giới hạn có ý nghĩa. Thông thường việc đặt **lock_timeout >= statement_timeout** không hữu ích, vì statement timeout có thể xảy ra trước.
+If the UPDATE waits on a lock longer than **500 ms**, PostgreSQL can cancel the statement due to **lock_timeout** before hitting **statement_timeout**. If it is not waiting on locks and merely executes slowly, **statement_timeout** is the meaningful limit. Setting **lock_timeout >= statement_timeout** is usually unhelpful, as `statement_timeout` may fire first.
 
-Trong PostgreSQL, **lock_timeout** không phải “chờ tới khi toàn giao dịch hết khóa” và cũng không phải thông số điều chỉnh timeout khi mượn connection. Một statement có thể phải lấy nhiều khóa; timeout liên quan tới các lượt chờ khóa theo quy tắc của server.
+In PostgreSQL, **lock_timeout** does not mean "wait for the entire transaction to finish holding locks," nor does it tune connection borrow timeout. A single statement may acquire multiple locks; the timeout relates to lock-wait attempts per server rules.
 
-**Phản ứng sau lỗi:** ở PostgreSQL, nếu một statement bên trong giao dịch thất bại, giao dịch thường chuyển sang trạng thái **aborted**. Các statement tiếp theo bị từ chối cho đến khi **ROLLBACK** (hoặc phục hồi phù hợp qua savepoint đã thiết lập). Không bắt lỗi timeout rồi tiếp tục COMMIT như thể không có gì xảy ra.
+**Post-error reaction:** in PostgreSQL, if a statement inside a transaction fails, the transaction usually enters an **aborted** state. Subsequent statements are rejected until **ROLLBACK** (or proper recovery via an established savepoint). Never catch a timeout error and proceed to COMMIT as if nothing happened.
 
-## 7. Timeout giao dịch: ranh giới bao trùm nhiều statement
+## 7. Transaction Timeout: Boundary Spanning Multiple Statements
 
-Một nghiệp vụ đặt hàng cần ba bước:
+An order placement operation requires three steps:
 
 ~~~text
 BEGIN transaction
-    UPDATE inventory             1,2 giây
-    INSERT orders                0,7 giây
-    INSERT order_audit           1,4 giây
+    UPDATE inventory             1.2 seconds
+    INSERT orders                0.7 seconds
+    INSERT order_audit           1.4 seconds
 COMMIT
 ~~~
 
-Nếu mỗi statement có **query timeout = 2 giây**, cả ba câu SQL vẫn có thể thành công; tổng thời gian phần SQL đã là **3,3 giây**, chưa kể thời gian Java, commit hoặc chờ giữa các lệnh. **Giới hạn hai giây trên từng statement không phải giới hạn hai giây cho cả giao dịch.**
+If each statement has **query timeout = 2 seconds**, all three SQL statements can succeed; yet SQL time alone already totals **3.3 seconds**, excluding Java logic, commit, or delays between statements. **A two-second limit per statement is not a two-second limit for the entire transaction.**
 
-**Transaction timeout** nhằm đặt một deadline cho **phạm vi giao dịch**, có thể bao gồm nhiều câu SQL và khoảng thời gian giữa chúng. Tuy vậy, cơ chế thực thi khác nhau:
+**Transaction timeout** aims to set a deadline on the **transaction scope**, which may span multiple SQL statements and intervals between them. However, enforcement mechanisms differ:
 
-- Một **transaction manager** có thể lưu deadline, áp giới hạn còn lại lên các statement, rồi đánh dấu rollback-only hoặc báo lỗi nếu đã quá thời hạn.
-- Một **DBMS** có thể có tham số timeout cho toàn transaction hoặc chỉ cho tình huống **idle trong transaction**; phạm vi và hành vi cắt kết nối tùy hệ.
-- Không nên giả định timeout giao dịch trong framework có khả năng **ngắt ngay một vòng lặp Java đang chạy CPU** hoặc hủy chắc chắn mọi lệnh gọi dịch vụ bên ngoài. Những bước đó cần timeout/cancellation riêng.
+- A **transaction manager** may record a deadline, propagate remaining time to statements, and mark the transaction rollback-only or throw an error once the deadline passes.
+- A **DBMS** may provide a parameter for total transaction duration or only for **idle in transaction**; scope and connection termination behavior vary by engine.
+- Do not assume a framework transaction timeout can **immediately interrupt a CPU-bound Java loop** or reliably cancel external service calls. Those steps require their own timeouts/cancellation.
 
 ### 7.1. Spring @Transactional(timeout = ...)
 
-Với Spring transaction manager phù hợp:
+With an appropriate Spring transaction manager:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -286,13 +286,13 @@ public class OrderService {
     @Transactional(timeout = 5)
     public void placeOrder(long tenantId, long productId, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải > 0");
+            throw new IllegalArgumentException("quantity must be > 0");
         }
 
         int changed = dao.decreaseStockIfAvailable(
                 tenantId, productId, quantity);
         if (changed != 1) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         dao.insertOrder(tenantId, productId, quantity);
@@ -300,79 +300,79 @@ public class OrderService {
 }
 ~~~
 
-Annotation trên yêu cầu deadline **5 giây** cho **transaction mới** được quản lý theo hợp đồng của transaction manager. Nó **không** biến riêng từng SQL thành câu lệnh có query timeout cố định bằng năm giây trong mọi driver, cũng không bảo đảm timer sẽ bất ngờ dừng ngay mọi đoạn Java đang chạy.
+The annotation requests a **5-second** deadline for a **new transaction** managed per the transaction manager's contract. It **does not** turn every individual SQL statement into a fixed five-second query timeout across all drivers, nor does it guarantee a timer will abruptly halt arbitrary running Java code.
 
-Những điểm dễ bỏ sót:
+Points easily overlooked:
 
-- Nếu method tham gia một giao dịch cha đã mở theo propagation **REQUIRED**, timeout của method con thường **không thay deadline** của transaction cha. Cấu hình timeout tại **ranh giới mở transaction thực tế**.
-- Với Spring proxy thông dụng, **self-invocation** như **this.placeOrder(...)** có thể bỏ qua interceptor **@Transactional**.
-- DAO cần tham gia cùng transaction manager; nếu tự mở connection độc lập, giới hạn của transaction cha có thể không bao phủ truy vấn đó.
-- Sau timeout/rollback-only, việc cố commit có thể báo lỗi tại cuối method; tùy manager và hành vi driver, exception có thể xuất hiện khi thực thi statement hoặc khi kết thúc transaction.
-- Timeout không thay thế rollback rule: Spring thường rollback với **RuntimeException**/**Error** theo mặc định; cần xác định cách xử lý checked exception và tránh nuốt lỗi rồi trả kết quả “thành công”.
+- If the method joins an already open parent transaction under **REQUIRED** propagation, the child method's timeout usually **does not override the parent transaction's deadline**. Configure timeout at the **actual transaction-opening boundary**.
+- With standard Spring proxies, **self-invocation** such as **this.placeOrder(...)** can bypass the **@Transactional** interceptor.
+- The DAO must participate in the same transaction manager; if it opens an independent connection, the parent transaction's limit may not cover that query.
+- After timeout/rollback-only, attempting to commit may fail at the end of the method; depending on the manager and driver behavior, exceptions may appear during statement execution or at transaction completion.
+- Timeout does not replace rollback rules: Spring normally rolls back on **RuntimeException**/**Error** by default; define how checked exceptions are handled and avoid swallowing errors and returning "success."
 
-### 7.2. Idle-in-transaction timeout không phải tổng thời gian transaction
+### 7.2. Idle-in-Transaction Timeout Is Not Total Transaction Duration
 
-PostgreSQL có **idle_in_transaction_session_timeout** để kết thúc session **nằm ở trạng thái idle trong một transaction** lâu hơn ngưỡng. Ví dụ:
+PostgreSQL provides **idle_in_transaction_session_timeout** to terminate sessions **remaining idle inside a transaction** longer than a threshold. Example:
 
 ~~~sql
 SET idle_in_transaction_session_timeout = '10s';
 ~~~
 
-Giới hạn này hữu ích khi ứng dụng mở transaction, chạy một câu SELECT rồi **để kết nối chờ không chạy lệnh SQL**. Nó **không** đồng nghĩa “mọi transaction phải hoàn tất trong 10 giây”: một statement đang chạy lâu không được đo như thời gian *idle in transaction*. Khi session bị đóng, transaction chưa commit bị rollback theo cơ chế DB; connection pool phải phát hiện và thay thế connection hỏng.
+This limit helps when an application opens a transaction, executes a SELECT, and then **leaves the connection sitting without running SQL**. It **does not** mean "every transaction must finish within 10 seconds": a long-running active statement is not counted as *idle in transaction* time. When the session is closed, the uncommitted transaction rolls back per DB mechanics; the connection pool must detect and replace the broken connection.
 
-Một số phiên bản hoặc hệ quản trị có tính năng **transaction_timeout** riêng. Trước khi sử dụng, phải kiểm tra phiên bản PostgreSQL thực tế và phạm vi tham số; không coi **idle_in_transaction_session_timeout**, **statement_timeout** và transaction timeout là ba tên gọi tương đương.
+Some versions or DBMSs offer a dedicated **transaction_timeout** feature. Before using it, check your actual PostgreSQL version and parameter scope; never treat **idle_in_transaction_session_timeout**, **statement_timeout**, and transaction timeout as three names for the same thing.
 
-## 8. So sánh trên một tình huống thực tế
+## 8. Comparing Across a Real-World Scenario
 
-Giả sử request tạo đơn hàng từ một service có pool tối đa 20 connection:
+Suppose an order-creation request comes from a service with a max pool of 20 connections:
 
-| Diễn biến | Timeout có khả năng liên quan nhất | Nguyên nhân nên tìm |
+| Event | Most likely timeout involved | Cause to investigate |
 | --- | --- | --- |
-| Request đợi **getConnection()** rồi thất bại | **Pool acquisition timeout** | Pool active/pending, leak, transaction dài, SQL chậm |
-| Pool cố mở connection mới nhưng host DB không trả lời TCP | **Physical connect timeout** | DNS, firewall, route, DB listener, giới hạn kết nối |
-| SQL UPDATE đang chờ hàng bị giao dịch khác khóa | **Lock timeout** hoặc **statement timeout** | Transaction nào đang giữ lock; vì sao commit chậm |
-| SQL SELECT chạy full scan hoặc sort lớn | **Statement/query timeout** | Index, execution plan, dữ liệu và thống kê |
-| SQL đã gửi nhưng client không nhận được dữ liệu qua mạng | **Socket read/network timeout** | Network, driver, server; tính là kết nối còn dùng được không |
-| Ba câu SQL đều hoàn tất nhưng transaction bị giữ mở quá lâu | **Transaction timeout** hoặc **idle-in-transaction timeout** tùy trạng thái | Công việc ngoài DB, logic giữa các câu, ranh giới service |
-| Client timeout khi gửi COMMIT | **Network/commit uncertainty** | Xác định server đã commit hay chưa bằng request ID |
+| Request waits on **getConnection()** then fails | **Pool acquisition timeout** | Pool active/pending, leaks, long transactions, slow SQL |
+| Pool tries opening new connection, DB host does not answer TCP | **Physical connect timeout** | DNS, firewall, routing, DB listener, connection limits |
+| SQL UPDATE waits on a row locked by another transaction | **Lock timeout** or **statement timeout** | Which transaction holds the lock; why it commits slowly |
+| SQL SELECT runs full scan or large sort | **Statement/query timeout** | Indexes, execution plan, data, and statistics |
+| SQL sent, but client receives no data over network | **Socket read/network timeout** | Network, driver, server; determine if connection is still usable |
+| Three SQL statements all finish, yet transaction stays open too long | **Transaction timeout** or **idle-in-transaction timeout** depending on state | Non-DB work, logic between statements, service boundaries |
+| Client times out while sending COMMIT | **Network/commit uncertainty** | Determine whether server committed using request ID |
 
-Ví dụ, cùng lỗi “request quá 5 giây” có thể do **pool wait 4 giây + SQL 1 giây** hoặc **pool wait 0 giây + lock wait 5 giây**. Mở thêm index có thể giúp tình huống SQL full scan, nhưng không giải quyết giao dịch giữ khóa quá lâu; tăng connection pool có thể không giải quyết deadlock hoặc hàng nóng.
+For example, the same "request took over 5 seconds" error could stem from **4s pool wait + 1s SQL** or **0s pool wait + 5s lock wait**. Adding an index may fix a full-scan SQL query, yet will not fix a transaction holding locks too long; enlarging the connection pool will not fix a deadlock or hot-row contention.
 
-## 9. Cách chọn ngân sách thời gian cho API
+## 9. How to Budget Time for an API
 
-Giả sử mục tiêu phục vụ API là **không quá 6 giây** trong trường hợp thông thường và reverse proxy/client có deadline tương ứng. Một bộ giới hạn **minh họa**, cần điều chỉnh bằng số liệu:
+Suppose an API's service target is **at most 6 seconds** under normal conditions and the reverse proxy/client has a matching deadline. An **illustrative** set of limits to adjust with real measurements:
 
 ~~~text
-Deadline HTTP tổng:                       6,0 s
+Total HTTP deadline:                      6.0 s
    |
-   +-- Chờ pool tối đa:                   0,8 s
-   +-- Mở kết nối vật lý:                 có giới hạn riêng theo driver
-   +-- Transaction của nghiệp vụ:        4,0 s
+   +-- Max pool wait:                     0.8 s
+   +-- Open physical connection:          separate driver limit
+   +-- Business transaction:              4.0 s
           |
-          +-- Lock wait mỗi lần:          0,5 s
-          +-- Mỗi SQL statement:          2,0 s
-          +-- Logic và commit:            phần thời gian còn lại
+          +-- Each lock wait:             0.5 s
+          +-- Each SQL statement:         2.0 s
+          +-- Logic and commit:           remaining time
    |
-   +-- Dự phòng serialization, logging, phản hồi HTTP
+   +-- Buffer for serialization, logging, HTTP response
 ~~~
 
-**Các con số là giới hạn lồng nhau, không phải các thời gian cần cộng tất cả**. Một query timeout 2 giây có thể áp nhiều lần trong giao dịch 4 giây; transaction timeout không mặc định ngắt mọi đoạn Java, nên deadline HTTP và timeout các call ngoài DB vẫn phải được quản lý riêng.
+**These numbers are nested limits, not durations to add all together.** A 2-second query timeout may apply multiple times within a 4-second transaction; transaction timeout does not interrupt arbitrary Java code by default, so HTTP deadlines and external-call timeouts must still be managed independently.
 
-Khi thiết kế, nên:
+When designing:
 
-1. Xác định **SLO và deadline end-to-end** của request, sau đó lập ngân sách cho từng chặng có tài nguyên bị giữ.
-2. Đặt **pool acquisition timeout** đủ ngắn để hệ thống fail fast khi pool đã quá tải nhưng không quá thấp so với thời gian mượn/trả thực tế.
-3. Đặt **statement timeout** dựa trên độ trễ truy vấn bình thường và trường hợp tải cao có thể chấp nhận; đo cả p95/p99.
-4. Đặt **lock timeout** khi nghiệp vụ ưu tiên trả lỗi/retry hơn là chờ một khóa quá lâu.
-5. Đặt **transaction timeout** ở service boundary, phù hợp tổng chuỗi thao tác và mức cô lập.
-6. Giữ khoảng dự phòng cho **commit**, phản hồi và xử lý lỗi, tránh để HTTP timeout xảy ra trước lúc DB kết luận giao dịch.
-7. Định nghĩa **retry/backoff/idempotency** cho lỗi có thể hồi phục; không biến một timeout thành cơn bão retry.
+1. Define **end-to-end SLOs and deadlines** for the request, then budget each phase holding resources.
+2. Set **pool acquisition timeout** short enough to fail fast when the pool is overloaded, yet not shorter than realistic borrow/return fluctuations.
+3. Set **statement timeout** based on normal query latency and acceptable high-load cases; measure both p95 and p99.
+4. Set **lock timeout** when the business prefers failing/retrying over waiting long for a lock.
+5. Set **transaction timeout** at the service boundary, matching the full sequence of operations and isolation level.
+6. Leave headroom for **commit**, response, and error handling so HTTP timeout does not trigger right before the DB concludes the transaction.
+7. Define **retry/backoff/idempotency** for recoverable errors; do not turn one timeout into a retry storm.
 
-Các deadline ở nhiều lớp có thể tranh nhau: client có thể bỏ cuộc trước khi JDBC hoặc DB dừng việc đang làm. Cần thiết kế cancellation, transaction cleanup và correlation ID để request bị hủy không giữ connection/khóa vô hạn.
+Deadlines across layers can race: a client may give up before JDBC or the DB stops its work. Design cancellation, transaction cleanup, and correlation IDs so canceled requests do not hold connections/locks indefinitely.
 
-## 10. Chạy một giao dịch JDBC có statement timeout và rollback rõ ràng
+## 10. Running a JDBC Transaction with Statement Timeout and Explicit Rollback
 
-Đoạn sau minh họa **một giao dịch chứa hai bước**, trong đó câu UPDATE được đặt query timeout, và mọi lỗi đều dẫn đến cố gắng rollback. Ví dụ giả định bảng **inventory** và **orders** đã tồn tại, khóa tenant/sản phẩm duy nhất và số lượng phải dương.
+The following snippet illustrates **a transaction containing two steps**, where the UPDATE has a query timeout and any error triggers an attempted rollback. The example assumes **inventory** and **orders** tables exist, unique tenant/product keys, and positive quantity.
 
 ~~~java
 import java.sql.Connection;
@@ -390,7 +390,7 @@ public final class OrderRepository {
     public void createOrder(long tenantId, long productId, int quantity)
             throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -410,7 +410,7 @@ public final class OrderRepository {
                     st.setLong(3, productId);
                     st.setInt(4, quantity);
                     if (st.executeUpdate() != 1) {
-                        throw new IllegalStateException("Không đủ tồn kho");
+                        throw new IllegalStateException("Insufficient stock");
                     }
                 }
 
@@ -440,15 +440,15 @@ public final class OrderRepository {
 }
 ~~~
 
-**Đọc đúng giới hạn ví dụ:** đây là **hai statement có setQueryTimeout(2)**, không phải một transaction được đảm bảo kết thúc sau hai giây hoặc bốn giây. Muốn giới hạn toàn giao dịch, dùng transaction manager và/hoặc tính năng của DBMS phù hợp. Với connection từ pool, đoạn code sở hữu connection cho lời gọi này và đóng nó khi kết thúc; nếu một framework đã sở hữu connection, phải để framework điều phối.
+**Read the example's boundaries accurately:** these are **two statements each with `setQueryTimeout(2)`**, not a transaction guaranteed to finish after two or four seconds. To cap the whole transaction, use a transaction manager and/or appropriate DBMS features. With pooled connections, this code owns the connection for this call and closes it when done; if a framework owns the connection, let the framework coordinate it.
 
-Nếu timeout xảy ra bên trong PostgreSQL transaction, rollback là bước quan trọng trước khi trả connection về pool. Khi **rollback cũng thất bại**, connection có thể không còn đáng tin cậy; không cố dùng nó cho truy vấn tiếp theo. Pool phải phát hiện và loại bỏ/khôi phục kết nối theo khả năng của mình.
+If a timeout occurs inside a PostgreSQL transaction, rollback is crucial before returning the connection to the pool. When **rollback also fails**, the connection may no longer be trustworthy; do not try reusing it for the next query. The pool must detect and discard/recover the connection according to its capabilities.
 
-**Không retry mù quáng** cả phương thức **createOrder()** sau khi lỗi kết nối xảy ra tại **commit()**: server có thể đã commit và phản hồi bị mất. Nghiệp vụ đặt hàng cần thêm **request_id**/idempotency key và unique constraint để xác minh trạng thái trước khi thực hiện lại.
+**Do not blindly retry** the entire **createOrder()** method after a connection error during **commit()**: the server may have committed while the response was lost. Order creation needs a **request_id**/idempotency key and unique constraint to verify status before retrying.
 
-## 11. Quy tắc timeout khi dùng Spring, JPA và ORM
+## 11. Timeout Rules When Using Spring, JPA, and ORMs
 
-Một ứng dụng Spring thường có nhiều lớp cấu hình:
+A Spring application typically has multiple configuration layers:
 
 ~~~text
 HTTP client/reverse proxy deadline
@@ -464,79 +464,79 @@ PostgreSQL JDBC driver
 PostgreSQL server statement_timeout, lock_timeout, ...
 ~~~
 
-Không có một thuộc tính duy nhất ở trên tự bao phủ và chấm dứt chắc chắn mọi giai đoạn bên dưới. Ví dụ:
+No single property above automatically covers and deterministically terminates every layer underneath. For example:
 
-- **@Transactional(timeout = 5)** gắn với giao dịch được transaction manager quản lý. Khả năng truyền thời gian còn lại xuống SQL tùy **Spring JDBC/JPA**, transaction manager và các API tham gia.
-- **JPA query timeout hint** (ví dụ **jakarta.persistence.query.timeout**, tính bằng mili giây theo JPA) có phạm vi truy vấn và mức hỗ trợ tùy provider/driver; cần xác minh bản dịch cuối cùng tới JDBC hoặc DB.
-- **JdbcTemplate.setQueryTimeout(...)** đặt giới hạn cho các statement mà template tạo theo hợp đồng Spring/JDBC; khi có transaction timeout, Spring có thể áp thời gian còn lại phù hợp lên statement.
-- **HikariCP connectionTimeout** chỉ điều phối việc mượn connection, không phải thời gian chạy query JPA.
-- **PostgreSQL statement_timeout** chạy ở DB và có thể chặn những statement gửi từ các client khác, nếu thiết lập ở phạm vi database/role/session. Với pool, tránh session setting rò từ request này sang request khác.
+- **@Transactional(timeout = 5)** binds to the transaction managed by the transaction manager. Whether remaining time propagates down to SQL depends on **Spring JDBC/JPA**, the transaction manager, and participating APIs.
+- **JPA query timeout hint** (such as **jakarta.persistence.query.timeout**, in milliseconds per JPA) is query-scoped, with support depending on provider/driver; verify the final translation to JDBC or DB.
+- **JdbcTemplate.setQueryTimeout(...)** sets limits on statements created by the template per Spring/JDBC contract; when a transaction timeout exists, Spring may apply the remaining time appropriately to statements.
+- **HikariCP connectionTimeout** governs only borrowing a connection, not JPA query execution duration.
+- **PostgreSQL statement_timeout** runs in the DB and can block statements from other clients if set at the database/role/session level. With pools, avoid session settings leaking from one request to the next.
 
-Khi đọc cấu hình Spring, luôn kiểm tra **đường thực thi thực tế**: lời gọi có đi qua proxy @Transactional không, DAO có dùng đúng DataSource/EntityManager tham gia giao dịch không, và log SQL có được gửi tới DB trước thời điểm deadline không?
+When reviewing Spring configurations, always check the **actual execution path**: does the call go through the `@Transactional` proxy, does the DAO use the right `DataSource`/`EntityManager` participating in the transaction, and is SQL flushed to the DB before the deadline?
 
-### 11.1. Timeout không tự động chuyển thành HTTP 504
+### 11.1. Timeouts Do Not Automatically Become HTTP 504
 
-Một timeout của pool, JDBC hoặc DB thường phát sinh **exception ở tầng persistence**. Service/controller cần chuyển thành phản hồi API phù hợp với hợp đồng sản phẩm, ghi nhận trace và có chính sách retry ở phía client. HTTP **504 Gateway Timeout** thường là quyết định của gateway/proxy khi không nhận phản hồi kịp, không phải mã mặc định của mọi lỗi SQL timeout.
+A pool, JDBC, or DB timeout normally raises a **persistence-layer exception**. The service/controller must translate it into an API response matching the product contract, log traces, and enforce client retry policies. HTTP **504 Gateway Timeout** is typically a gateway/proxy decision when no timely response arrives, not the default status code for every SQL timeout.
 
-## 12. Timeout khác cancellation và rollback
+## 12. Timeout vs. Cancellation and Rollback
 
-Các khái niệm này liên quan nhưng không đồng nhất:
+These concepts are related yet distinct:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Timeout** | Đã vượt ngưỡng thời gian mà một tầng cho phép |
-| **Cancellation** | Một thành phần yêu cầu hủy câu SQL hoặc tác vụ |
-| **Rollback** | Hủy các thay đổi chưa commit thuộc một transaction |
-| **Connection close / invalidate** | Đóng hoặc loại bỏ phiên kết nối, có thể khiến transaction chưa commit bị hủy |
-| **HTTP request canceled** | Client/gateway ngừng chờ; DB có thể vẫn đang xử lý nếu không được truyền tín hiệu hủy |
+| **Timeout** | A layer's permitted time threshold has been exceeded |
+| **Cancellation** | A component requests aborting a SQL statement or task |
+| **Rollback** | Undoing uncommitted changes belonging to a transaction |
+| **Connection close / invalidate** | Closing or discarding a connection session, which may abort uncommitted transactions |
+| **HTTP request canceled** | Client/gateway stopped waiting; DB may still be processing unless cancellation is propagated |
 
-Ví dụ PostgreSQL báo lỗi **statement timeout**, câu SQL đang chạy bị hủy. Nếu bên trong transaction, transaction thường ở trạng thái aborted và phải rollback. Việc client HTTP ngừng nhận phản hồi không tự bảo đảm câu SQL và transaction đã bị dừng; ứng dụng phải có cơ chế đóng vòng đời tài nguyên phù hợp.
+For example, when PostgreSQL raises a **statement timeout** error, the running SQL statement is canceled. If inside a transaction, the transaction usually enters an aborted state and must roll back. The HTTP client disconnecting does not automatically guarantee SQL and transactions stopped; the application must properly manage resource lifecycle cleanup.
 
-Khi một **socket timeout** khiến client không biết trạng thái kết nối, phải thận trọng với transaction đã gửi commit. Nếu mất kết nối **trước khi bắt đầu transaction**, chưa có thay đổi nghiệp vụ nào để rollback; nếu lỗi ở **thời điểm COMMIT**, kết quả có thể chưa rõ từ phía client.
+When a **socket timeout** leaves the client ignorant of connection state, be cautious with transactions that have already sent commit. If connection dropped **before starting the transaction**, no business changes exist to roll back; if the error happened at **COMMIT time**, the outcome may be unknown from the client's perspective.
 
-## 13. Phân loại lỗi trước khi retry
+## 13. Classify Errors Before Retrying
 
-Không phải mọi timeout đều nên được xử lý bằng “thử lại ngay”:
+Not every timeout should be handled by "retrying immediately":
 
-| Lỗi/tình huống | Điều đã biết | Cách phản ứng phù hợp |
+| Error/situation | What is known | Appropriate reaction |
 | --- | --- | --- |
-| Pool acquisition timeout trước khi chạy SQL | Request chưa mượn được connection để thực hiện thao tác mới | Fail fast, backpressure, điều chỉnh tải/pool, retry có jitter nếu phù hợp |
-| Connect timeout khi tạo connection mới | Không kết nối tới DB thành công | Kiểm tra mạng/DB, retry có giới hạn và circuit breaker |
-| PostgreSQL **statement_timeout** | Statement bị server hủy theo timeout | Rollback transaction đang lỗi, tối ưu truy vấn hoặc chọn timeout hợp lý; chỉ retry nếu an toàn |
-| PostgreSQL **lock_timeout** | Không lấy được lock đúng hạn | Tìm transaction giữ lock, giảm thời gian giữ khóa; retry có backoff nếu nghiệp vụ cho phép |
-| Transaction timeout/rollback-only | Unit of work không đạt thời gian cho phép | Kết thúc/rollback, xem phạm vi transaction và các bước kéo dài |
-| Mất kết nối trong lúc COMMIT | Client không chắc server đã commit hay chưa | Đối soát qua request ID, unique constraint, idempotency trước khi retry |
-| Deadlock/serialization failure | Hệ quản trị có thể hủy một transaction để bảo vệ tính đúng đắn | Retry **toàn bộ transaction** với giới hạn và backoff |
+| Pool acquisition timeout before running SQL | Request did not borrow a connection to run the new operation | Fail fast, apply backpressure, tune load/pool, retry with jitter if suitable |
+| Connect timeout creating new connection | Failed to connect to DB | Check network/DB, bounded retry and circuit breaker |
+| PostgreSQL **statement_timeout** | Statement canceled by server per timeout | Rollback failed transaction, optimize query or pick sensible timeout; retry only if safe |
+| PostgreSQL **lock_timeout** | Failed to acquire lock in time | Find lock-holding transaction, shorten lock hold duration; retry with backoff if business permits |
+| Transaction timeout/rollback-only | Unit of work missed allowed duration | Finish/rollback, inspect transaction scope and prolonging steps |
+| Connection lost during COMMIT | Client unsure whether server committed | Reconcile via request ID, unique constraint, idempotency before retrying |
+| Deadlock/serialization failure | DBMS aborted one transaction to preserve correctness | Retry **entire transaction** with limits and backoff |
 
-Trong PostgreSQL, một số SQLSTATE hữu ích khi chẩn đoán gồm **57014** (query canceled, có thể từ statement timeout hoặc cancellation), **55P03** (lock not available, có thể liên quan lock timeout), **40001** (serialization failure), **40P01** (deadlock detected). Không suy nguyên nhân chỉ từ một mã khi có nhiều cách kích hoạt; đọc cả message, metadata, log server và trace tương ứng.
+In PostgreSQL, helpful SQLSTATE codes for diagnosis include **57014** (query canceled, possibly from statement timeout or cancellation), **55P03** (lock not available, possibly lock timeout), **40001** (serialization failure), and **40P01** (deadlock detected). Never infer root cause from a single code when multiple triggers exist; read the message, metadata, server logs, and corresponding traces.
 
-Nếu transaction đang giữ nhiều bước nghiệp vụ, retry một câu UPDATE cuối cùng trong transaction đã abort **không** phải cách phục hồi đúng. Cần khởi tạo transaction mới, đọc lại trạng thái liên quan và xử lý tác dụng phụ ngoài DB bằng cơ chế idempotent hoặc outbox thích hợp.
+If a transaction holds multiple business steps, retrying only the final UPDATE inside an already aborted transaction is **not** valid recovery. Start a fresh transaction, re-read relevant state, and handle external side effects via idempotent mechanisms or an appropriate outbox.
 
-## 14. Quan sát đúng tín hiệu của pool và database
+## 14. Observe the Right Pool and Database Signals
 
-Để tìm nguyên nhân gốc, ghi nhận độ trễ từng chặng:
+To find the root cause, record per-stage latencies:
 
 ~~~text
 request_latency
   pool_acquire_latency
   sql_execute_latency
-    lock_wait_latency (nếu đo được)
+    lock_wait_latency (if measurable)
     db_execution/IO
   transaction_duration
   response_latency
 ~~~
 
-Các chỉ số có ý nghĩa:
+Meaningful metrics:
 
-- **Pool:** số connection **active/idle/pending**, thời gian mượn, timeout cấp connection, số connection được tạo/đóng, cảnh báo giữ connection lâu.
-- **JDBC/ORM:** độ trễ từng câu SQL, số lần retry, số hàng đọc/trả về, statement bị hủy và exception.
-- **Transaction:** thời gian từ BEGIN đến COMMIT/ROLLBACK, số giao dịch idle, giao dịch bị rollback do timeout, tỷ lệ deadlock và serialization failure.
-- **Database:** lock wait, wait event, thống kê statement, bloat/IO khi có giao dịch dài, số connection hiện tại và giới hạn cấu hình.
-- **HTTP:** deadline, cancellation và thời gian còn lại khi bắt đầu truy cập DB.
+- **Pool:** **active/idle/pending** connection counts, borrow wait time, connection acquisition timeouts, connections created/closed, long-hold warnings.
+- **JDBC/ORM:** per-SQL latency, retry counts, rows read/returned, canceled statements, and exceptions.
+- **Transaction:** duration from BEGIN to COMMIT/ROLLBACK, idle transactions, transactions rolled back due to timeout, deadlock and serialization failure rates.
+- **Database:** lock waits, wait events, statement statistics, bloat/IO from long transactions, current connections vs. configured limits.
+- **HTTP:** deadline, cancellation, and remaining budget when DB access begins.
 
-### 14.1. Ví dụ chẩn đoán PostgreSQL
+### 14.1. PostgreSQL Diagnostic Examples
 
-Trên môi trường có quyền quan sát phù hợp:
+In an environment with appropriate monitoring privileges:
 
 ~~~sql
 SELECT pid,
@@ -550,9 +550,9 @@ WHERE datname = current_database()
 ORDER BY xact_start NULLS LAST;
 ~~~
 
-Trường **state = 'idle in transaction'** có thể chỉ một connection đang giữ transaction mở dù không chạy SQL. **wait_event_type = 'Lock'** giúp nhận biết một số trường hợp đang chờ lock. **query_age** và **transaction_age** dùng mốc khác nhau; không coi mọi dòng có query_age lớn là câu SQL đang chạy liên tục vì **query_start** còn có ý nghĩa theo trạng thái session.
+The field **state = 'idle in transaction'** can indicate a connection holding an open transaction without running SQL. **wait_event_type = 'Lock'** helps identify certain lock-wait situations. **query_age** and **transaction_age** use different start timestamps; do not treat every row with a large `query_age` as a continuously running SQL query, since **query_start** also depends on session state.
 
-Xem PID nào đang chờ và PID nào chặn (hàm PostgreSQL trả mảng PID blocker):
+Inspect which PIDs are waiting and which PIDs are blocking (PostgreSQL function returning an array of blocker PIDs):
 
 ~~~sql
 SELECT pid,
@@ -564,91 +564,91 @@ FROM pg_stat_activity
 WHERE wait_event_type = 'Lock';
 ~~~
 
-Không nên tự động **terminate backend** chỉ dựa trên một snapshot thống kê. Cần xác định transaction chủ sở hữu, yêu cầu nghiệp vụ liên quan và tác động của việc hủy.
+Never automatically **terminate backends** based solely on one statistics snapshot. Identify the owning transaction, related business request, and impact of termination first.
 
-### 14.2. Đừng ghi dữ liệu nhạy cảm vào log timeout
+### 14.2. Do Not Log Sensitive Data in Timeout Logs
 
-Log nên có **request ID, transaction/correlation ID, loại timeout, giai đoạn xảy ra, độ trễ và mã lỗi**. Việc log toàn bộ SQL cùng tham số có thể làm lộ định danh khách hàng, token hoặc dữ liệu cá nhân; cần dùng log chuẩn hóa, che dữ liệu nhạy cảm và giới hạn quyền truy cập.
+Logs should contain **request ID, transaction/correlation ID, timeout type, stage where it occurred, latency, and error code**. Logging full SQL with parameters can expose customer IDs, tokens, or personal data; use structured logging, mask sensitive data, and restrict access.
 
-## 15. Bảng quyết định nhanh để xử lý sự cố
+## 15. Quick Decision Table for Troubleshooting
 
-| Triệu chứng ban đầu | Câu hỏi đầu tiên | Hướng điều tra tiếp |
+| Initial symptom | First question | Next investigation step |
 | --- | --- | --- |
-| “Connection is not available, request timed out” từ Hikari | Có connection nào active quá lâu không? | Metrics pool, code không trả connection, transaction dài |
-| Lỗi khi ứng dụng vừa khởi động | DB host/port/DNS/auth có hoạt động không? | Driver connect/login, giới hạn kết nối, mạng |
-| SELECT thường nhanh nhưng thỉnh thoảng đứng | Có lock, I/O hoặc kế hoạch truy vấn khác không? | pg_stat_activity, wait event, EXPLAIN phù hợp |
-| UPDATE bị hủy sau 500 ms | Có đặt lock_timeout không? | Transaction giữ khóa, thứ tự cập nhật, độ dài transaction |
-| Nhiều SQL đều nhanh nhưng service timeout | Transaction chờ gì giữa các statement? | Logging theo bước, API bên ngoài, CPU, @Transactional boundary |
-| API báo lỗi nhưng bản ghi đã tạo | Lỗi có xảy ra đúng lúc nhận kết quả COMMIT không? | Trạng thái request ID, idempotency, tránh thực hiện lại |
-| Hết connection khi tải tăng | Pool bận vì query/lock hay vì cấu hình? | Số active/pending, tài nguyên DB, backpressure |
+| "Connection is not available, request timed out" from Hikari | Are any connections active for too long? | Pool metrics, unclosed connections, long transactions |
+| Error right at application startup | Are DB host/port/DNS/auth working? | Driver connect/login, connection limits, network |
+| SELECT usually fast, occasionally hangs | Are there locks, I/O spikes, or plan changes? | `pg_stat_activity`, wait events, appropriate `EXPLAIN` |
+| UPDATE canceled after 500 ms | Is `lock_timeout` configured? | Lock-holding transactions, update ordering, transaction duration |
+| Several SQL statements are fast, yet service times out | What is the transaction waiting on between statements? | Step-by-step logging, external APIs, CPU, `@Transactional` boundaries |
+| API returned error, yet record was created | Did the error occur right when receiving the COMMIT response? | Request ID status, idempotency, prevent re-execution |
+| Out of connections under higher load | Is pool busy due to queries/locks or sizing? | Active/pending counts, DB resources, backpressure |
 
-## 16. Các lỗi thiết kế cần tránh
+## 16. Design Mistakes to Avoid
 
-1. **Dùng một từ “connection timeout” cho hai thứ khác nhau.** Thời gian mượn connection từ HikariCP là mili giây, còn PostgreSQL JDBC **connectTimeout** thường là giây và áp dụng cho socket connect.
-2. **Tăng query timeout để sửa pool exhausted.** Nếu request chưa chạy SQL, tăng query timeout chỉ có thể khiến những request đang giữ connection lâu hơn.
-3. **Cho rằng mọi timeout là do truy vấn không có index.** Câu SQL có thể đang chờ khóa, session bị mất mạng hoặc transaction bị để idle.
-4. **Coi ba statement timeout 2 giây như transaction timeout 2 giây.** Các statement có thể chạy lần lượt; thời gian transaction còn bao gồm logic Java và commit.
-5. **Dùng idle-in-transaction timeout để hạn chế tổng thời gian chạy transaction.** Nó chỉ xử lý khoảng idle bên trong một transaction theo quy tắc server.
-6. **Nuốt exception rồi cố commit sau statement timeout.** PostgreSQL thường cần rollback transaction bị abort.
-7. **Cấu hình SET statement_timeout ở session nhưng không reset trước khi trả connection về pool.** Request sau có thể nhận giới hạn còn sót lại.
-8. **Đặt @Transactional(timeout) trên method gọi nội bộ rồi mặc định có tác dụng.** Với Spring proxy thường gặp, self-invocation bỏ qua interceptor.
-9. **Retry giao dịch sau lỗi commit chưa rõ trạng thái mà không có idempotency.** Có nguy cơ tạo đơn, chuyển tiền hoặc gửi sự kiện hai lần.
-10. **Tăng kích thước pool theo lưu lượng mà không xét giới hạn DB.** Quá nhiều connection có thể tăng tranh chấp và dùng thêm bộ nhớ trên server.
-11. **Giữ giao dịch mở trong lúc gọi API ngoài hoặc chờ người dùng.** Pool bị chiếm và khóa tồn tại lâu; cần thiết kế ranh giới giao dịch ngắn.
-12. **Đặt timeout HTTP ngắn hơn đường commit cần thiết mà không có đối soát.** Client bỏ cuộc không có nghĩa DB rollback.
+1. **Using one phrase "connection timeout" for two different things.** HikariCP borrow wait is in milliseconds, while PostgreSQL JDBC **connectTimeout** is usually in seconds and applies to socket connect.
+2. **Raising query timeout to fix pool exhaustion.** If requests never ran SQL, raising query timeout only lets existing holders keep connections even longer.
+3. **Assuming every timeout is a missing index.** The SQL statement may be waiting on a lock, the session may have lost network connectivity, or the transaction may have been left idle.
+4. **Treating three 2-second statement timeouts as a 2-second transaction timeout.** Statements can run sequentially; transaction time also includes Java logic and commit.
+5. **Using idle-in-transaction timeout to cap total transaction runtime.** It only governs idle intervals inside a transaction per server rules.
+6. **Swallowing exceptions and trying to commit after statement timeout.** PostgreSQL typically requires rolling back an aborted transaction.
+7. **Running session-level `SET statement_timeout` without resetting before returning connection to pool.** Subsequent requests may inherit leftover limits.
+8. **Placing `@Transactional(timeout)` on an internal method and assuming it applies.** Under common Spring proxies, self-invocation bypasses the interceptor.
+9. **Retrying a transaction after an unknown commit error without idempotency.** Risks creating orders, transferring funds, or emitting events twice.
+10. **Scaling pool size with traffic without considering DB limits.** Too many connections increase contention and server memory usage.
+11. **Holding transactions open while calling external APIs or waiting for users.** Occupies pool slots and holds locks too long; design short transaction boundaries.
+12. **Setting HTTP timeouts shorter than required commit paths without reconciliation.** The client giving up does not mean the DB rolled back.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1. Đợi pool hay đợi database?
+### Exercise 1. Waiting on Pool or Waiting on Database?
 
-HikariCP có **maximumPoolSize=5**, cả năm connection đang được request khác sử dụng. Request thứ sáu đợi **getConnection()** trong hai giây rồi lỗi. Loại timeout nào đã xảy ra? Có nên tăng **statement_timeout** trên PostgreSQL để sửa ngay không?
+HikariCP has **maximumPoolSize=5**, and all five connections are in use by other requests. A sixth request waits on **getConnection()** for two seconds and fails. Which timeout occurred? Should you raise **statement_timeout** on PostgreSQL to fix it right away?
 
-**Gợi ý:** Đó là **pool acquisition timeout**, chưa đủ bằng chứng request đã chạy SQL. Kiểm tra active/pending, connection bị giữ lâu, query/transaction latency trước khi điều chỉnh pool. Tăng statement timeout không giải quyết việc mượn connection và có thể làm tình hình tệ hơn.
+**Hint:** That is a **pool acquisition timeout**, with no evidence the request ran SQL. Check active/pending counts, long-held connections, and query/transaction latencies before tuning the pool. Increasing statement timeout does not solve borrowing a connection and can make things worse.
 
-### Bài 2. Ba truy vấn đều dưới ngưỡng
+### Exercise 2. Three Queries All Below Threshold
 
-Một transaction chạy SQL A mất 1,8 giây, SQL B mất 1,5 giây và SQL C mất 1,7 giây. Mỗi statement được đặt query timeout 2 giây. Có thể khẳng định toàn transaction luôn dưới hai giây không?
+A transaction runs SQL A taking 1.8 s, SQL B taking 1.5 s, and SQL C taking 1.7 s. Each statement has a 2-second query timeout. Can you guarantee the entire transaction always finishes under two seconds?
 
-**Gợi ý:** **Không**. Riêng tổng thời gian SQL đã là 5 giây, chưa tính logic Java và commit. Cần transaction timeout hoặc deadline ở tầng service nếu có yêu cầu giới hạn toàn đơn vị nghiệp vụ.
+**Hint:** **No**. SQL execution alone totals 5 seconds, excluding Java logic and commit. You need a transaction timeout or service-layer deadline if bounding the entire business unit of work is required.
 
-### Bài 3. Chờ khóa
+### Exercise 3. Lock Wait
 
-T1 mở transaction, UPDATE hàng 10, chờ 20 giây mới COMMIT. T2 UPDATE cùng hàng với **lock_timeout='500ms'**, **statement_timeout='5s'**. T2 nhiều khả năng gặp timeout nào trước?
+T1 opens a transaction, UPDATEs row 10, and waits 20 seconds before COMMIT. T2 UPDATEs the same row with **lock_timeout='500ms'** and **statement_timeout='5s'**. Which timeout is T2 more likely to hit first?
 
-**Gợi ý:** Nếu T2 phải đợi lock, **lock_timeout** 500 ms thường xảy ra trước statement timeout 5 giây. Cần tìm và rút ngắn giao dịch T1, không chỉ tăng ngưỡng của T2.
+**Hint:** If T2 must wait on the lock, the 500 ms **lock_timeout** normally triggers before the 5-second statement timeout. Find and shorten T1 rather than just raising T2's thresholds.
 
-### Bài 4. Spring transaction timeout
+### Exercise 4. Spring Transaction Timeout
 
-Một service **@Transactional(timeout=5)** gọi phương thức DAO mất 1 giây, sau đó gọi HTTP API ngoài mất 10 giây. Có thể tin rằng transaction manager chắc chắn ngắt lệnh HTTP ngay giây thứ năm không?
+A **@Transactional(timeout=5)** service calls a DAO method taking 1 second, then calls an external HTTP API taking 10 seconds. Can you trust the transaction manager to definitely abort the HTTP call right at second five?
 
-**Gợi ý:** **Không**. Transaction timeout không phải timer có khả năng ngắt mọi đoạn code Java hay HTTP call. Đặt timeout riêng cho HTTP client và hạn chế thực hiện call ngoài DB trong transaction.
+**Hint:** **No**. Transaction timeout is not a timer capable of interrupting arbitrary Java code or HTTP calls. Set dedicated timeouts on the HTTP client and avoid non-DB external calls inside transactions.
 
-### Bài 5. Statement lỗi trong PostgreSQL
+### Exercise 5. Statement Error in PostgreSQL
 
-Trong transaction T1, một SELECT bị PostgreSQL hủy do **statement_timeout**. Ứng dụng catch SQLException rồi chạy INSERT tiếp, sau đó COMMIT. Vì sao cách này sai?
+Inside transaction T1, a SELECT is canceled by PostgreSQL due to **statement_timeout**. The application catches `SQLException`, runs an INSERT next, and then COMMITs. Why is this wrong?
 
-**Gợi ý:** Trong PostgreSQL, lỗi câu lệnh thường khiến transaction ở trạng thái aborted. Phải rollback hoặc xử lý bằng savepoint đã tạo hợp lệ; không tiếp tục như transaction vẫn bình thường.
+**Hint:** In PostgreSQL, a statement error normally puts the transaction in an aborted state. You must rollback or recover via a validly created savepoint; never continue as if the transaction were still healthy.
 
-### Bài 6. Timeout khi commit
+### Exercise 6. Timeout During Commit
 
-Ứng dụng gửi COMMIT cho việc thanh toán, mạng đứt và HTTP client nhận lỗi. Có nên chạy lại toàn bộ giao dịch ngay?
+The application sends COMMIT for a payment, the network drops, and the HTTP client receives an error. Should you immediately re-run the entire transaction?
 
-**Gợi ý:** **Không** nếu chưa có cơ chế đảm bảo không lặp. DB có thể đã commit. Cần request ID duy nhất, unique constraint, kiểm tra trạng thái và chiến lược retry an toàn.
+**Hint:** **No**, unless a mechanism prevents duplicates. The DB may have committed. You need a unique request ID, unique constraints, status verification, and a safe retry strategy.
 
-### Bài 7. Phân biệt idle timeout
+### Exercise 7. Distinguishing Idle Timeout
 
-Một transaction PostgreSQL mở 30 giây, trong đó câu SQL đầu chạy 25 giây và sau đó session idle 5 giây. Nếu chỉ bật **idle_in_transaction_session_timeout='10s'**, có chắc session bị ngắt ở giây thứ 10 kể từ BEGIN không?
+A PostgreSQL transaction stays open 30 seconds, where the first SQL statement runs 25 seconds and then the session sits idle for 5 seconds. If only **idle_in_transaction_session_timeout='10s'** is enabled, is the session guaranteed to be killed at second 10 from BEGIN?
 
-**Gợi ý:** **Không**. Tham số này đo khoảng **idle trong transaction** theo quy tắc server; thời gian câu SQL đang chạy không được tính như idle. Cần một cơ chế giới hạn toàn transaction khác nếu đó là mục tiêu.
+**Hint:** **No**. This parameter measures **idle intervals inside a transaction** per server rules; active SQL execution time is not counted as idle. You need a separate mechanism to bound total transaction duration if that is the goal.
 
-### Bài 8. Thiết kế ngân sách
+### Exercise 8. Budget Design
 
-API có deadline 4 giây, nhưng pool timeout 10 giây và statement timeout 15 giây. Điều gì có thể xảy ra khi client bỏ cuộc?
+An API has a 4-second deadline, yet pool timeout is 10 seconds and statement timeout is 15 seconds. What can happen when the client gives up?
 
-**Gợi ý:** DB hoặc service có thể tiếp tục giữ connection, chạy SQL hoặc transaction sau khi client đã ngừng chờ. Nên thiết kế timeout từng giai đoạn ngắn hơn deadline phù hợp, truyền cancellation nếu có thể, và xử lý trường hợp commit không rõ kết quả.
+**Hint:** The DB or service may keep holding the connection, executing SQL, or running the transaction after the client has stopped waiting. Design per-stage timeouts shorter than the appropriate deadline, propagate cancellation where possible, and handle uncertain commit outcomes.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Timeout kết nối** trả lời “ứng dụng có lấy/mở được connection đúng hạn không?”. **Timeout truy vấn** trả lời “một câu SQL có hoàn thành đúng hạn không?”. **Timeout giao dịch** trả lời “toàn bộ đơn vị công việc nhiều bước có được kết thúc trong thời gian cho phép không?”. Ba ranh giới này liên quan đến nhau nhưng **khác phạm vi, khác thời điểm bắt đầu, khác tầng cấu hình và khác cách xử lý lỗi**.
+**Connection timeout** answers "could the application acquire/open a connection in time?". **Query timeout** answers "did one SQL statement finish in time?". **Transaction timeout** answers "did the entire multi-step unit of work conclude within allowed time?". These three boundaries relate to one another, yet **differ in scope, start time, configuration layer, and error handling**.
 
-Khi thiết kế tầng persistence Java, hãy quan sát **pool wait, network connect, lock wait, statement execution, transaction duration và HTTP deadline** như những tín hiệu riêng. Dùng timeout để giới hạn việc chiếm tài nguyên và trả lỗi đúng lúc; sau lỗi phải **rollback/đóng tài nguyên đúng cách**, xác định trạng thái giao dịch khi commit không chắc chắn và chỉ retry khi an toàn. Độ tin cậy đến từ ranh giới tài nguyên rõ ràng, số đo thực tế và các bất biến nghiệp vụ được bảo vệ, chứ không chỉ từ một con số timeout lớn hơn.
+When designing the Java persistence layer, observe **pool wait, network connect, lock wait, statement execution, transaction duration, and HTTP deadline** as distinct signals. Use timeouts to bound resource occupation and fail cleanly; after an error, **rollback/close resources properly**, resolve transaction status when commit is uncertain, and retry only when safe. Reliability comes from clear resource boundaries, real measurements, and protected business invariants—not simply from larger timeout numbers.

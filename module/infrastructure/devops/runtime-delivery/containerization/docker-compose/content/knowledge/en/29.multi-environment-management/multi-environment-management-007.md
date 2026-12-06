@@ -1,55 +1,55 @@
-# Quản lý Docker context từ xa và xác minh máy nhận lệnh
+# Managing Remote Docker Contexts and Verifying the Target Machine
 
-Một lệnh `docker compose up -d` có thể trông hoàn toàn bình thường trên laptop, nhưng container, network và volume mới lại được tạo trên **một Docker Engine khác** qua SSH hoặc TCP. Nếu phiên shell đang chọn nhầm Docker context, bạn có thể vô tình tạo stack thử nghiệm trên máy production, dùng sai volume, mở cổng ở một máy chủ không mong muốn hoặc gọi `docker compose down --volumes` vào project chứa dữ liệu quan trọng.
+A `docker compose up -d` command can look completely normal on a laptop, yet create new containers, networks, and volumes on **a different Docker Engine** over SSH or TCP. If a shell session has the wrong Docker context selected, you can accidentally spin up a test stack on a production server, attach the wrong volume, expose ports on an unintended host, or run `docker compose down --volumes` against a project holding critical data.
 
-Nguyên nhân không nằm ở cú pháp Compose: **Docker CLI là client**, còn **Docker daemon/Engine là nơi tạo và vận hành container**. Context lưu thông tin kết nối đến daemon. Khi làm việc với nhiều môi trường — laptop, máy QA, runner CI, máy triển khai — phải biết **lệnh thực sự được gửi tới daemon nào**, không suy từ tên thư mục, tên Compose project hay prompt của terminal.
+The cause does not lie in Compose syntax: **Docker CLI is a client**, while the **Docker daemon/Engine is where containers are created and run**. A context stores connection information to a daemon. When working across multiple environments — laptop, QA machine, CI runner, deployment host — you must know **which daemon actually receives the command**, rather than guessing from directory names, Compose project names, or terminal prompts.
 
-Bài thuộc chương **Quản lý nhiều môi trường** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là quản lý context từ xa một cách an toàn, chọn endpoint rõ ràng cho từng lệnh Compose, đối chiếu danh tính daemon trước thao tác ghi, nhận diện khác biệt giữa đường dẫn phía client và server, và thực hành một lab hai service không mở host port hay bind mount. Các nguyên tắc này áp dụng khi dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo với service, network, volume, biến môi trường, healthcheck, secrets và phụ thuộc.
+This lesson belongs to the **Multi-environment Management** chapter of the **DEVOPS_DOCKER_COMPOSE** module. Its goal is to manage remote contexts safely, choose explicit endpoints per Compose command, verify daemon identity before write operations, distinguish client-side vs. server-side paths, and practice a two-service lab without opening host ports or bind mounts. These principles apply when building reproducible development or integration-testing stacks with services, networks, volumes, environment variables, healthchecks, secrets, and dependencies.
 
-> **Ranh giới bài học:** Tất cả địa chỉ `qa-docker.example.internal`, người dùng `deploy`, project `qa-ctxdemo01` và mã daemon trong ví dụ đều là **giá trị minh họa**, phải thay bằng thông tin của máy **được phép dùng cho test**. Chỉ chạy lệnh tạo/xóa tài nguyên sau khi người quản trị xác nhận đúng máy. STEP 4 chỉ viết tài liệu; chưa thực hiện kết nối SSH hay chạy Docker trên bất kỳ máy nào.
+> **Lesson boundary:** All addresses like `qa-docker.example.internal`, user `deploy`, project `qa-ctxdemo01`, and daemon IDs in examples are **illustrative values** that must be replaced with details of a machine **authorized for testing**. Run resource-creating/deleting commands only after an administrator confirms the exact machine. STEP 4 only writes documentation; no SSH connections or Docker commands are executed on any machine here.
 
-## 1. Docker context điều khiển đích lệnh, không điều khiển thư mục hiện tại
+## 1. Docker Context Controls the Command Target, Not the Current Directory
 
-Nhìn đường đi thực tế:
+Look at the actual flow:
 
 ```text
-          Máy chạy Docker CLI / Compose plugin
+          Machine running Docker CLI / Compose plugin
           ┌─────────────────────────────────────┐
           │ shell, compose.yaml, .env, source   │
           │ local Docker contexts & SSH config  │
           └──────────────────┬──────────────────┘
                              │
-                 Chọn context/endpoint
+                 Select context/endpoint
                              │
             ┌────────────────┴─────────────────┐
             ▼                                  ▼
-  local Engine qua socket            remote Engine qua SSH
-     laptop / VM                        máy QA hoặc CI
+  local Engine via socket            remote Engine via SSH
+     laptop / VM                        QA or CI host
             │                                  │
             ▼                                  ▼
     local containers,                     remote containers,
     networks, volumes                     networks, volumes
 ```
 
-**Docker context** là cấu hình client để gọi một Docker endpoint, có thể là socket local hoặc endpoint từ xa. Context thường có tên, thông tin endpoint và metadata/kết nối liên quan. Context **không** phải Compose project, Docker network, Kubernetes namespace hoặc “một thư mục chứa dữ liệu”.
+A **Docker context** is client configuration for reaching a Docker endpoint, whether a local socket or a remote endpoint. A context typically carries a name, endpoint details, and connection metadata. A context is **not** a Compose project, a Docker network, a Kubernetes namespace, or "a folder holding data."
 
-**Compose project** là nhóm tài nguyên Compose quản lý **trên daemon đã chọn**. Cùng một project name `myapp` có thể tồn tại trên hai daemon khác nhau mà không liên quan đến nhau. Ngược lại, trên **cùng một daemon**, hai người dùng context khác tên nhưng cùng trỏ tới endpoint thật **có thể thao tác trên cùng một project `myapp`**.
+A **Compose project** is a group of Compose-managed resources **on the selected daemon**. The same project name `myapp` can exist on two different daemons completely independently. Conversely, on **the same daemon**, two people using differently named contexts that point to the same underlying endpoint **operate on the very same `myapp` project**.
 
-| Thành phần | Quyết định điều gì? | Không được suy ra |
+| Component | What does it decide? | Do not infer |
 | --- | --- | --- |
-| `docker context` | Endpoint Docker CLI sẽ dùng | Không bảo đảm endpoint là máy test chỉ vì context tên `qa` |
-| `docker --context qa-ssh ...` | Chọn context tường minh cho **lệnh này** | Không tự thay context mặc định của các lệnh sau |
-| `docker context use qa-ssh` | Đổi context mặc định được chọn ở phía client | Không chuyển container hoặc volume giữa các daemon |
-| `docker compose -p app-qa` | Tên project của tài nguyên **trên daemon hiện hành** | Không tạo hàng rào giữa máy production và máy test |
-| `-f compose.qa.yaml` | Tập Compose file và định nghĩa service được nạp | Không quyết định Docker Engine nhận lệnh |
-| `.env` hoặc `--env-file` | Giá trị để Compose nội suy/cấu hình container | Không phải bằng chứng về endpoint đang kết nối |
-| `docker compose ls` | Các project được nhận diện trên daemon đích | Không hiển thị project trên daemon khác |
+| `docker context` | Endpoint Docker CLI will use | Does not guarantee the endpoint is a test host just because context is named `qa` |
+| `docker --context qa-ssh ...` | Explicitly selects context for **this command** | Does not change the default context for subsequent commands |
+| `docker context use qa-ssh` | Changes the default context selected client-side | Does not move containers or volumes between daemons |
+| `docker compose -p app-qa` | Project name for resources **on the active daemon** | Does not build a barrier between production and test hosts |
+| `-f compose.qa.yaml` | Compose file set and service definitions loaded | Does not determine which Docker Engine receives the command |
+| `.env` or `--env-file` | Values for Compose interpolation/container config | Not proof of which endpoint is connected |
+| `docker compose ls` | Projects recognized on the target daemon | Does not list projects on other daemons |
 
-**Câu hỏi an toàn phải trả lời trước `up`/`down`:** “Docker daemon thực tế đang nhận lệnh có đúng là daemon đã được phê duyệt không?” Sau đó mới hỏi “Compose project, file, volume và secrets có đúng không?”.
+**Safety question to answer before `up`/`down`:** "Is the actual Docker daemon receiving this command the approved daemon?" Only afterward ask "Are the Compose project, files, volumes, and secrets right?"
 
-## 2. Liệt kê, đọc và chọn context mà không tạo container
+## 2. Listing, Reading, and Selecting Contexts Without Creating Containers
 
-Những lệnh đầu tiên nên là **đọc thông tin**, không phải thay đổi tài nguyên:
+The first commands should be **read-only inspection**, not resource mutation:
 
 ```bash
 docker context ls
@@ -57,42 +57,42 @@ docker context show
 docker context inspect qa-ssh
 ```
 
-`docker context ls` liệt kê các context client hiện có; dấu `*` trong bảng thường cho biết context đang được chọn mặc định theo điều kiện CLI hiện tại. `docker context show` hiển thị tên context đang được sử dụng. `docker context inspect qa-ssh` đọc metadata của context có tên `qa-ssh`; nếu chưa tạo, lệnh sẽ báo không tìm thấy.
+`docker context ls` lists available client contexts; `*` in the table usually indicates the currently active default context under CLI rules. `docker context show` prints the active context name. `docker context inspect qa-ssh` reads metadata for the context named `qa-ssh`; if not yet created, it reports not found.
 
-Để lấy **chỉ endpoint đã cấu hình**, tránh xuất toàn bộ metadata nếu không cần:
+To extract **only the configured endpoint**, avoiding full metadata output when unnecessary:
 
 ```bash
 docker context inspect qa-ssh \
   --format '{{.Endpoints.docker.Host}}'
 ```
 
-Đầu ra của một context SSH có thể có dạng:
+Output for an SSH context looks like:
 
 ```text
 ssh://deploy@qa-docker.example.internal
 ```
 
-Đây là **endpoint lưu trong cấu hình phía client**, chưa chứng minh nó đang truy cập một daemon thật hoặc một máy đáng tin cậy. Máy chủ có thể bị thay DNS, đổi SSH host key, thay daemon hoặc người vận hành có thể sửa context để nó trỏ tới host khác.
+This is the **endpoint stored in client-side configuration**; it does not yet prove it reaches a real daemon or a trusted host. DNS could change, SSH host keys could change, the daemon could change, or someone could edit the context to point elsewhere.
 
-### `docker context use` và `docker --context` khác nhau ra sao?
+### How do `docker context use` and `docker --context` differ?
 
 ```bash
-# Đổi context mặc định cho các lệnh sau đó.
+# Change the default context for subsequent commands.
 docker context use qa-ssh
 docker context show
 
-# Nhắm context CHỈ cho lệnh bên dưới, không cần đổi mặc định.
+# Target the context ONLY for the command below, without changing defaults.
 docker --context qa-ssh info
 docker --context qa-ssh compose ls --all
 ```
 
-Trong một môi trường dễ gây nhầm lẫn, **ưu tiên cờ toàn cục `docker --context <name> ...` trong mỗi lệnh**. Nó giúp dòng lệnh tự ghi rõ mục tiêu và giảm việc bạn quên context mặc định vẫn đang là production sau khi làm việc xong. Cờ `--context` là tùy chọn của **Docker CLI** và được đặt trước subcommand `compose` như cú pháp trên.
+In error-prone environments, **prefer the global flag `docker --context <name> ...` on each command**. It keeps the target self-documenting on the command line and reduces the risk of forgetting your default context is still production after finishing work. `--context` is a **Docker CLI** option placed before the `compose` subcommand as shown above.
 
-Nếu đã dùng `docker context use` để thay mặc định, cần **nhớ giá trị mặc định cũ** và khôi phục đúng tên ấy sau khi làm việc, không mặc định rằng context `default` chắc chắn trỏ đến laptop của bạn. Trong script CI có nhiều job, tránh đổi default context của một user dùng chung; truyền context tường minh thường dễ kiểm toán hơn.
+If you used `docker context use` to switch defaults, **remember the previous default** and restore that exact name afterward — never assume `default` always points to your laptop. In multi-job CI scripts, avoid mutating a shared user's default context; passing the context explicitly is far easier to audit.
 
-### Các biến môi trường có thể gây nhầm đích
+### Environment variables that can misdirect the target
 
-Docker CLI còn có những nguồn cấu hình như:
+Docker CLI also reads configuration sources such as:
 
 ```text
 DOCKER_HOST
@@ -104,9 +104,9 @@ COMPOSE_FILE
 COMPOSE_PROFILES
 ```
 
-`DOCKER_HOST` có thể chọn Docker endpoint trực tiếp; `DOCKER_CONTEXT` có thể chọn một context theo tên. Chúng tương tác với context mặc định và cờ CLI theo quy tắc ưu tiên của Docker. Khi bạn truyền `docker --context qa-ssh ...`, cờ tường minh chọn context cho chính lệnh đó; tuy nhiên trong CI nên **phát hiện và loại bỏ những override môi trường không được phê duyệt** để người đọc script không phải đoán.
+`DOCKER_HOST` can select a Docker endpoint directly; `DOCKER_CONTEXT` can select a context by name. They interact with the default context and CLI flags per Docker precedence rules. Passing `docker --context qa-ssh ...` explicitly selects the context for that command; however, in CI, **detect and reject unapproved environment overrides** so script readers never have to guess.
 
-Ví dụ kiểm tra biến trong Bash mà không in toàn bộ môi trường chứa secrets:
+Example checking variables in Bash without dumping the whole secret-bearing environment:
 
 ```bash
 printf 'DOCKER_HOST is set: %s\n' "${DOCKER_HOST:+yes}"
@@ -114,31 +114,31 @@ printf 'DOCKER_CONTEXT is set: %s\n' "${DOCKER_CONTEXT:+yes}"
 docker context show
 ```
 
-Biến rỗng được in thành khoảng trống; nếu cần báo trạng thái chính xác, script guard ở phần sau sẽ kiểm tra cả hai biến. Không dùng `printenv` không giới hạn trong CI public vì có thể làm lộ token và password.
+Unset variables print blank; to report exact status, the guard script later checks both variables. Never run unrestricted `printenv` in public CI, as it can leak tokens and passwords.
 
-## 3. Tạo Docker context SSH tới một máy từ xa được phép
+## 3. Creating an SSH Docker Context to an Authorized Remote Machine
 
-Docker hỗ trợ truy cập daemon qua SSH, thường thuận tiện hơn việc tự mở Docker API trên một cổng TCP công khai. **Điều kiện trước khi tạo context:** bạn đã có máy QA được phép điều khiển, tài khoản SSH có quyền cần thiết, host key đã được xác minh từ nguồn tin cậy, và Docker Engine đang hoạt động ở máy đích.
+Docker supports accessing a daemon over SSH, which is usually far safer than exposing the Docker API on a public TCP port. **Prerequisites before creating a context:** you have an authorized QA machine, an SSH account with necessary permissions, a host key verified from a trusted source, and a running Docker Engine on the target machine.
 
-Trên máy client:
+On the client machine:
 
 ```bash
 docker context create qa-ssh \
   --docker "host=ssh://deploy@qa-docker.example.internal"
 ```
 
-Lệnh trên **tạo metadata context ở client**; nó không tự sao chép ứng dụng, volume hay image lên máy chủ. Khi dùng context qua SSH, Docker CLI sẽ kết nối bằng SSH tới remote host và giao tiếp với Docker Engine của host đó. Remote host cần cấu hình Docker/SSH tương thích và tài khoản `deploy` phải có quyền truy cập daemon.
+This command **creates context metadata on the client**; it does not copy applications, volumes, or images to the server. When using an SSH context, Docker CLI connects over SSH to the remote host and talks to that host's Docker Engine. The remote host needs compatible Docker/SSH setup and the `deploy` account must have daemon access.
 
-Đọc lại endpoint:
+Verify the stored endpoint:
 
 ```bash
 docker context inspect qa-ssh \
   --format '{{.Endpoints.docker.Host}}'
 ```
 
-### Xác minh SSH host key trước khi tin đích
+### Verify the SSH host key before trusting the target
 
-Không dùng các mẹo như `StrictHostKeyChecking=no` chỉ để bỏ qua cảnh báo. Host key cần được ghim trong `known_hosts` hoặc kiểm chứng bằng cơ chế quản lý SSH đã được tổ chức chấp thuận. Một kiểm tra không thay đổi dữ liệu:
+Never use shortcuts like `StrictHostKeyChecking=no` just to bypass warnings. Host keys must be pinned in `known_hosts` or verified through an organization-approved SSH management mechanism. A non-mutating check:
 
 ```bash
 ssh -o StrictHostKeyChecking=yes \
@@ -148,40 +148,40 @@ ssh -o StrictHostKeyChecking=yes \
     'hostname'
 ```
 
-Lệnh trên in hostname từ SSH server nếu xác thực thành công; **hostname chỉ là tín hiệu tham khảo**, không phải bằng chứng tuyệt đối rằng Docker daemon được kết nối tiếp theo chính là daemon dự kiến. Hãy kết hợp SSH host key, endpoint được phê duyệt và thông tin trả về từ chính Docker Engine.
+This prints the hostname from the SSH server if authentication succeeds; **hostname is only a reference signal**, not absolute proof that the Docker daemon reached next is the expected daemon. Combine SSH host keys, approved endpoints, and information returned directly by the Docker Engine.
 
-Nếu báo host key thay đổi, **không tự xóa entry known_hosts** để lệnh chạy. Dừng lại và xác minh đây là thay máy có kế hoạch hay rủi ro chuyển hướng kết nối.
+If a host key change is reported, **never blindly delete the `known_hosts` entry** to make the command succeed. Stop and verify whether a planned server replacement occurred or if a connection-redirection risk exists.
 
-### Quyền Docker trên remote host là quyền mạnh
+### Remote Docker permissions are high-privilege permissions
 
-Người dùng có thể điều khiển Docker daemon thường có khả năng tạo container với mounts/privileges nguy hiểm, có thể tương đương quyền quản trị cao trên host. Việc thêm user vào nhóm `docker` **không** phải thao tác cấp quyền nhỏ. Sử dụng tài khoản triển khai riêng, giới hạn SSH key, phân quyền theo môi trường, log/audit và remote daemon test tách khỏi production.
+Users able to control a Docker daemon can typically create containers with dangerous mounts/privileges equivalent to root-level host administration. Adding a user to the `docker` group is **not** a minor permission grant. Use dedicated deployment accounts, restricted SSH keys, per-environment access control, logging/auditing, and keep remote test daemons separate from production.
 
-Không đưa private SSH key vào Compose YAML, container image hay repository. Không copy thư mục Docker context/certificates qua kênh công khai: một context dùng mTLS có thể mang metadata hoặc vật liệu xác thực nhạy cảm khi được export.
+Never place private SSH keys into Compose YAML, container images, or repositories. Never share Docker context/certificate directories over public channels: an mTLS context can carry sensitive metadata or authentication material when exported.
 
-## 4. Không mở Docker API không mã hóa chỉ để truy cập từ xa
+## 4. Never Expose an Unencrypted Docker API Just for Remote Access
 
-Một số tài liệu cũ dùng:
+Some older guides show:
 
 ```text
 tcp://some-host:2375
 ```
 
-Đây là ví dụ **đích TCP không được bảo vệ**, **không phải lệnh để làm theo**. Docker Engine API có quyền rất mạnh; để lộ endpoint không TLS/không xác thực có thể cho người khác kiểm soát container, filesystem và host.
+This is an example of an **unprotected TCP endpoint**, **not a command to follow**. The Docker Engine API wields immense power; exposing an endpoint without TLS/auth allows anyone to control containers, filesystems, and the host.
 
-Các lựa chọn an toàn hơn cần phù hợp chính sách:
+Safer, policy-compliant options:
 
-| Cách kết nối | Bản chất | Điều cần xác minh |
+| Connection method | Nature | What must be verified |
 | --- | --- | --- |
-| Local Unix socket | Client gọi daemon local qua socket | Quyền socket, đúng context và đúng daemon/VM |
-| `ssh://user@host` | Docker CLI đi qua SSH đến Engine từ xa | Host key, SSH identity, user/daemon permissions, endpoint đã phê duyệt |
-| TCP với TLS hai chiều (mTLS) | Client và daemon xác thực bằng certificate, dùng kết nối mã hóa | CA đáng tin, server identity, client cert/key, cổng/firewall và vòng đời rotation |
-| TCP không TLS/không auth | Docker API qua mạng mở | **Không dùng** cho remote daemon thật |
+| Local Unix socket | Client calls local daemon over socket | Socket permissions, exact context, exact daemon/VM |
+| `ssh://user@host` | Docker CLI tunnels over SSH to remote Engine | Host key, SSH identity, user/daemon permissions, approved endpoint |
+| TCP with mutual TLS (mTLS) | Client and daemon authenticate via certificates over encrypted link | Trusted CA, server identity, client cert/key, port/firewall, rotation lifecycle |
+| Unauthenticated/unencrypted TCP | Docker API over open network | **Never use** for real remote daemons |
 
-Nếu tổ chức triển khai Docker API qua TLS trên cổng `2376`, dùng cơ chế context/cert của Docker đã được cấu hình đúng và chặn truy cập mạng không cần thiết. Đừng tự giảm `TLS_VERIFY`, dùng CA không tin cậy hay gửi client private key qua chat/ticket. Trong bài này, **SSH context** là ví dụ chính để tránh thao tác mở cổng Docker API.
+If your organization deploys Docker API over TLS on port `2376`, use properly configured Docker contexts/certs and block unnecessary network access. Never lower `TLS_VERIFY`, use untrusted CAs, or send client private keys via chat/tickets. In this lesson, **SSH context** is the primary example to avoid opening Docker API ports.
 
-## 5. Đọc danh tính Docker daemon thật trước khi gửi lệnh ghi
+## 5. Reading Real Docker Daemon Identity Before Sending Write Commands
 
-`docker context inspect` chỉ đọc **bản ghi cấu hình endpoint**; muốn biết máy Docker thực sự phản hồi, phải **gọi endpoint đó** bằng lệnh đọc:
+`docker context inspect` reads only **the client-side endpoint record**; to learn which Docker machine actually responds, **query that endpoint** with read commands:
 
 ```bash
 docker --context qa-ssh version
@@ -190,39 +190,39 @@ docker --context qa-ssh info \
   --format 'name={{.Name}} id={{.ID}} server={{.ServerVersion}} root={{.DockerRootDir}}'
 ```
 
-Các trường có ý nghĩa:
+Meaningful fields:
 
-- `Name`: tên mà Docker daemon báo về; hữu ích để đối chiếu với inventory, nhưng hostname có thể đổi hoặc trùng.
-- `ID`: định danh daemon/Engine được trả bởi `docker info`; có thể dùng làm một **tín hiệu so sánh với inventory được phê duyệt**, nhưng không phải chứng chỉ mật mã và có thể thay khi Engine được cài/khởi tạo lại.
-- `ServerVersion`: phiên bản Docker Engine đang nhận lệnh; khác với phiên bản Docker CLI chạy trên laptop.
-- `DockerRootDir`: data-root của **daemon đích**, thường trên filesystem của máy từ xa; không phải thư mục project trên client.
+- `Name`: name reported by the Docker daemon; useful for matching against inventory, though hostnames can change or collide.
+- `ID`: daemon/Engine identifier returned by `docker info`; useful as **a comparison signal against approved inventory**, though not a cryptographic certificate and can change if the Engine is reinstalled/reinitialized.
+- `ServerVersion`: version of the Docker Engine receiving commands; distinct from the Docker CLI version on your laptop.
+- `DockerRootDir`: data-root of the **target daemon**, typically on the remote machine's filesystem, not the client's project directory.
 
-Nếu môi trường/phiên bản không xuất field dự kiến, **không tự đoán giá trị đúng** rồi cho chạy lệnh ghi; dùng `docker --context qa-ssh info` và kiểm tra một định danh khác đã được quản trị phê duyệt. Giá trị hợp lệ được lưu **độc lập** trong inventory, secret/policy của CI hoặc quy trình cấp máy QA, không lấy chính output lần kiểm tra hiện tại làm “expected”.
+If an environment/version does not output an expected field, **do not guess the right value** and proceed with writes; inspect `docker --context qa-ssh info` and check another admin-approved identifier. Expected values are stored **independently** in inventory, CI secrets/policies, or QA host provisioning records — never take the current query's own output as "expected."
 
-### Đối chiếu nhiều dấu hiệu, không chỉ tên context
+### Cross-check multiple signals, not just context name
 
 ```text
-Tên context qa-ssh?                  → Chưa đủ
-Endpoint == ssh://deploy@QA-host?    → Tốt hơn
-SSH host key đã được kiểm chứng?     → Bảo đảm tuyến SSH đúng chính sách
-Docker Engine ID == inventory QA?   → Xác nhận thêm daemon đang đáp ứng
-Project/volume đã được kiểm duyệt?  → Bảo vệ tài nguyên của lệnh Compose
-Credential không có quyền prod?     → Giảm thiểu hậu quả nếu còn sai sót
+Context name qa-ssh?                 → Insufficient
+Endpoint == ssh://deploy@QA-host?    → Better
+SSH host key verified?               → Ensures SSH route meets policy
+Docker Engine ID == QA inventory?    → Further confirms responding daemon
+Project/volumes audited?             → Protects resources targeted by Compose
+Credentials lack prod permissions?   → Limits blast radius if mistakes remain
 ```
 
-Một remote Docker host có thể chạy nhiều Compose projects khác nhau. **Đúng daemon vẫn chưa có nghĩa đúng project**. Trước khi thay đổi container hoặc dữ liệu, kiểm tra cả tên project, network/volume đang dùng, secrets và đường dẫn bind mount.
+A remote Docker host can run many different Compose projects. **Right daemon still does not guarantee right project.** Before altering containers or data, also verify project name, active networks/volumes, secrets, and bind mount paths.
 
-## 6. Guard fail-closed cho CI: chưa xác minh đúng remote thì không chạy `up`
+## 6. Fail-Closed CI Guard: Never Run `up` Until Remote Identity Is Verified
 
-Một pipeline có thể yêu cầu ba giá trị từ cấu hình CI **được bảo vệ**:
+A pipeline can require three values from **protected** CI configuration:
 
 ```text
 APPROVED_CONTEXT=qa-ssh
 APPROVED_ENDPOINT=ssh://deploy@qa-docker.example.internal
-APPROVED_DAEMON_ID=<ID đã được kiểm chứng độc lập và lưu trong inventory>
+APPROVED_DAEMON_ID=<ID verified independently and stored in inventory>
 ```
 
-Thêm một mã duy nhất `TEST_RUN_ID`, ví dụ `ctxdemo01`, để tạo project test `qa-ctxdemo01`. Các giá trị **không** được lấy từ input pull request hoặc một file có thể bị người không được phép sửa tùy ý. Đoạn Bash sau chỉ kiểm tra **đích đến và tạo tên project**, chưa tạo container:
+Add a unique `TEST_RUN_ID`, such as `ctxdemo01`, to form test project `qa-ctxdemo01`. Values **must not** come from pull-request inputs or files editable by unauthorized users. The Bash snippet below only checks **the target and builds the project name**, without creating containers:
 
 ```bash
 set -eu
@@ -262,25 +262,25 @@ project="qa-$TEST_RUN_ID"
 printf 'Verified context=%s project=%s\n' "$APPROVED_CONTEXT" "$project"
 ```
 
-**Những điều kiện bổ sung bắt buộc khi dùng guard thật:**
+**Additional mandatory conditions for real guards:**
 
-1. Danh tính SSH host/certificate phải được xác minh ở tầng kết nối trước khi Docker Engine trả lời.
-2. `APPROVED_ENDPOINT` và `APPROVED_DAEMON_ID` là giá trị từ **inventory đáng tin**, không phải tự điền bằng cách sao chép output của endpoint vừa kết nối trong cùng job.
-3. Nếu daemon ID thay do cài đặt lại có kế hoạch, **dừng việc deploy và cập nhật inventory bằng quy trình phê duyệt**, không tự cho phép mọi ID.
-4. `TEST_RUN_ID` phải **duy nhất trên daemon đó** và gắn với quyền sở hữu của job; kiểm tra tên hợp lệ là cần nhưng không thay yêu cầu uniqueness.
-5. Guard phải chạy **trước** `compose up`, `run`, `down`, `volume rm` hay lệnh khác có side effect. Nếu một bước thất bại, pipeline dừng và không “fallback” sang context mặc định.
+1. SSH host/certificate identity must be verified at the connection layer before Docker Engine responds.
+2. `APPROVED_ENDPOINT` and `APPROVED_DAEMON_ID` come from **trusted inventory**, never auto-populated by copying output from the endpoint just connected in the same job.
+3. If the daemon ID changes due to a planned reinstallation, **halt deployment and update inventory through an approval process**, never whitelist arbitrary IDs.
+4. `TEST_RUN_ID` must be **unique on that daemon** and bound to job ownership; valid-character checks are necessary yet do not guarantee uniqueness.
+5. The guard must run **before** `compose up`, `run`, `down`, `volume rm`, or any side-effecting command. If any step fails, halt the pipeline and never "fall back" to the default context.
 
-**Giới hạn:** Một chương trình có quyền sửa SSH identity, Docker context, inventory và pipeline đều có thể phá nhiều hàng rào. Với yêu cầu phân tách production/test nghiêm ngặt, cần credential test không thể quản trị production, runner/daemon riêng và network/authorization policy độc lập; một đoạn Bash **không đủ** trở thành biện pháp bảo mật duy nhất.
+**Limitation:** Code capable of modifying SSH identities, Docker contexts, inventory, and pipelines can bypass many guardrails. For strict production/test separation, use test credentials incapable of administering production, separate runners/daemons, and independent network/authorization policies; a Bash script **cannot** serve as the sole security control.
 
-## 7. Lab từ xa ít rủi ro: hai service, không bind mount, không host port
+## 7. Low-Risk Remote Lab: Two Services, No Bind Mounts, No Host Ports
 
-Để quan sát đích lệnh mà không làm ảnh hưởng service thật, lab dùng một Compose file nhỏ và một **project QA duy nhất**. Service `app` là Alpine container dài hạn có healthcheck và named volume; `smoke` là one-off client thuộc profile `tools`, đọc marker từ cùng volume.
+To observe command targeting without affecting real services, the lab uses one small Compose file and a **unique QA project**. Service `app` is a long-lived Alpine container with a healthcheck and named volume; `smoke` is a one-off client in the `tools` profile that reads a marker from the same volume.
 
-**Yêu cầu:** Docker daemon QA đã được phép sử dụng và xác minh theo phần 5–6; Docker Compose V2 ở máy client; mạng/SSH hoạt động; remote Engine có thể pull image `alpine:3.20` hoặc đã cache sẵn. **Không chạy lab này trên daemon production**, kể cả khi project có tiền tố `qa`.
+**Requirements:** QA Docker daemon authorized and verified per sections 5–6; Docker Compose V2 on the client machine; working network/SSH; remote Engine able to pull `alpine:3.20` or already cached. **Never run this lab on a production daemon**, even if the project has prefix `qa`.
 
-### Bước 1 — Chuẩn bị `compose.remote.yaml` ở **máy chạy CLI**
+### Step 1 — Prepare `compose.remote.yaml` on **the CLI machine**
 
-Tạo một thư mục thử nghiệm riêng trên máy client, lưu file:
+Create a separate test directory on the client machine and save:
 
 ```yaml
 services:
@@ -334,17 +334,17 @@ volumes:
   app_data: {}
 ```
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- **Không có `ports`**: lab không mở host port trên remote, tránh nhầm `localhost` giữa laptop và máy QA.
-- **Không có bind mount `./path:/path`**: không phụ thuộc vào việc một thư mục client có tồn tại ở remote host.
-- **Named volume `app_data`** được tạo **trên daemon QA** khi stack chạy ở đó. Dữ liệu không tự truyền về laptop.
-- **`TARGET_TAG`** được truyền vào container. Trong command YAML viết `$$TARGET_TAG` để Compose để lại ký tự `$` cho shell **trong container**; viết chỉ `$TARGET_TAG` có thể khiến Compose nội suy từ môi trường laptop trước khi tạo container.
-- **Healthcheck** chỉ đọc marker, không ghi dữ liệu; nó không phải một phép thử nghiệp vụ hoàn chỉnh.
-- **`smoke` có profile `tools`** và được gọi trực tiếp bằng `docker compose run --rm smoke`. Service không tự chạy trong baseline `up -d`, và one-off container bị xóa khi lệnh kết thúc.
-- **`qa_net.internal: true`** giới hạn kết nối ngoài của network theo cơ chế Engine; không xem nó như firewall tuyệt đối nếu container còn network/đường truy cập khác. Lab không cấp Docker socket hay credentials cloud.
+- **No `ports`**: the lab opens no host ports on the remote machine, avoiding `localhost` confusion between laptop and QA host.
+- **No `./path:/path` bind mounts**: avoids depending on whether a client folder exists on the remote host.
+- **Named volume `app_data`** is created **on the QA daemon** when the stack runs there. Data does not transfer back to the laptop.
+- **`TARGET_TAG`** is passed into the container. The YAML command writes `$$TARGET_TAG` so Compose leaves `$` for the **in-container** shell; writing `$TARGET_TAG` alone could cause Compose to interpolate from the laptop environment before creating the container.
+- **Healthcheck** only reads the marker without writing data; it is not a full business test.
+- **`smoke` has profile `tools`** and is invoked directly via `docker compose run --rm smoke`. It does not auto-run during baseline `up -d`, and the one-off container is removed on completion.
+- **`qa_net.internal: true`** restricts external network egress per Engine mechanics; do not treat it as an absolute firewall if containers have other networks/paths. The lab grants no Docker socket or cloud credentials.
 
-### Bước 2 — Xác minh remote trước khi chạy lệnh tạo tài nguyên
+### Step 2 — Verify the remote target before running resource-creating commands
 
 ```bash
 docker context inspect qa-ssh \
@@ -357,11 +357,11 @@ docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml config --quiet
 ```
 
-Chỉ chạy phần còn lại nếu endpoint/ID khớp **máy QA đã phê duyệt**. `config --quiet` xác nhận Compose model có thể được đọc từ file **trên client**, nhưng **không chứng minh** đích remote an toàn; bước gọi `docker --context qa-ssh info` mới thực sự yêu cầu daemon đích phản hồi.
+Proceed with the remaining steps only if endpoint/ID match **the approved QA machine**. `config --quiet` confirms the Compose model parses from the file **on the client**, yet **does not prove** the remote target is safe; calling `docker --context qa-ssh info` is what actually requires the target daemon to respond.
 
-Tên `qa-ctxdemo01` là ví dụ. Trên shared QA daemon, thay bằng tên project **duy nhất thuộc lần thực hành** để không đụng tài nguyên của người khác. Không chạy `up` nếu project name đó đã thuộc một người/job khác.
+`qa-ctxdemo01` is an example name. On a shared QA daemon, substitute a **unique project name owned by this exercise** so you never collide with others' resources. Never run `up` if that project name already belongs to another person or job.
 
-### Bước 3 — Dựng service app trên daemon từ xa
+### Step 3 — Bring up the `app` service on the remote daemon
 
 ```bash
 docker --context qa-ssh compose -p qa-ctxdemo01 \
@@ -371,33 +371,33 @@ docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml ps -a
 ```
 
-Kỳ vọng trên daemon QA có một container `app` chạy, sau các lần healthcheck thành công trở thành `healthy`. `smoke` chưa được chạy. Không có cổng nào được publish trên host vì Compose file không có `ports`.
+Expect an `app` container running on the QA daemon, becoming `healthy` after passing healthchecks. `smoke` has not run. No ports are published on the host because the Compose file defines no `ports`.
 
-Đọc log qua cùng context:
+Read logs using the same context:
 
 ```bash
 docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml logs --tail=30 app
 ```
 
-Kỳ vọng thấy dòng `APP_STARTED` nếu command chạy tới bước đó. `logs` được trả về **trên máy đang dùng CLI** qua kết nối Docker, nhưng nguồn log là container đang chạy **trên daemon QA**.
+Expect to see `APP_STARTED` once the command reaches that line. `logs` streams back **to the CLI machine** over the Docker connection, yet the log source is the container running **on the QA daemon**.
 
-### Bước 4 — Chạy smoke one-off và kiểm tra named volume
+### Step 4 — Run one-off smoke and inspect the named volume
 
 ```bash
 docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml run --rm -T smoke
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 PASS: marker read from remote named volume
 ```
 
-Điều này cho biết one-off `smoke` đọc được marker mà `app` ghi vào named volume trong **cùng Compose project và cùng daemon đích**. Nó không chứng minh laptop có file `/data/target-marker` hoặc một daemon khác có dữ liệu tương tự.
+This shows one-off `smoke` read the marker written by `app` into the named volume within **the same Compose project on the same target daemon**. It does not imply the laptop has `/data/target-marker` or that another daemon holds similar data.
 
-Kiểm tra trực tiếp từ container `app` còn chạy:
+Inspect directly from the still-running `app` container:
 
 ```bash
 docker --context qa-ssh compose -p qa-ctxdemo01 \
@@ -408,26 +408,26 @@ docker --context qa-ssh volume inspect \
   qa-ctxdemo01_app_data
 ```
 
-Kỳ vọng file trả `qa-context-lab`; named volume có tên dự kiến `qa-ctxdemo01_app_data` theo quy tắc mặc định. Dùng `docker --context qa-ssh volume inspect` để nhìn volume **ở remote**. Nếu dùng `docker volume inspect` không chỉ định context và default đang là laptop, bạn có thể thấy “No such volume” rồi kết luận sai rằng dữ liệu mất.
+Expect the file to return `qa-context-lab`; the named volume is expected to be named `qa-ctxdemo01_app_data` under default rules. Use `docker --context qa-ssh volume inspect` to view the volume **on the remote host**. Running `docker volume inspect` without a context when default points to your laptop may report "No such volume" and mislead you into thinking data was lost.
 
-### Bước 5 — Đối chiếu với daemon khác theo cách chỉ đọc
+### Step 5 — Compare against another daemon read-only
 
-Chỉ khi bạn biết rõ context local được phê duyệt (ví dụ `default` thật sự trỏ tới Engine local trên máy mình), có thể so sánh:
+Only when you know an approved local context (for example `default` genuinely points to the local Engine on your machine), you can compare:
 
 ```bash
 docker --context qa-ssh compose ls --all
 docker --context qa-ssh volume ls
 
-# Chỉ là ví dụ: context default KHÔNG luôn là local.
+# Example only: the default context is NOT always local.
 docker --context default compose ls --all
 docker --context default volume ls
 ```
 
-Project và volume trên hai daemon có thể khác hoàn toàn; đây là hành vi đúng. **Không dùng lệnh tạo hoặc xóa ở context `default` chỉ để so sánh**. Việc một Docker context không hiển thị resource không có nghĩa resource ở một daemon khác đã bị xóa.
+Projects and volumes on the two daemons can differ completely; that is expected behavior. **Never run create or delete commands on `default` just to compare.** One Docker context not showing a resource does not mean a resource on another daemon was deleted.
 
-### Bước 6 — Dọn **đúng project trên đúng remote**, giữ volume nếu cần
+### Step 6 — Clean up **the right project on the right remote**, keeping volumes if needed
 
-Chỉ khi đã xác minh lại context QA, project `qa-ctxdemo01` thuộc bài lab và không có dữ liệu cần bảo vệ:
+Only after re-confirming the QA context, that `qa-ctxdemo01` belongs to this lab, and no data needs protection:
 
 ```bash
 docker --context qa-ssh compose -p qa-ctxdemo01 \
@@ -437,20 +437,20 @@ docker --context qa-ssh volume inspect \
   qa-ctxdemo01_app_data
 ```
 
-`down` thông thường gỡ container và network thuộc project, **không mặc định xóa named volume**. Nếu volume đã không còn cần thiết, việc xóa cần một quyết định riêng sau khi kiểm kê ownership; **không** dùng `docker volume prune`, `docker system prune` hoặc `down --volumes` trên shared daemon để “dọn cho nhanh”.
+Regular `down` removes project containers and networks without **deleting named volumes by default**. If the volume is no longer needed, deleting it requires a separate decision after auditing ownership; **never** run `docker volume prune`, `docker system prune`, or `down --volumes` on a shared daemon to "clean up quickly."
 
-**Không nhầm dọn context với dọn stack:** `docker context rm qa-ssh` chỉ xóa bản ghi context **trên client**, **không dừng hay xóa container/volume trên remote Engine**. Đừng xóa context trước khi đã xác minh việc cleanup cần thiết trên máy đích.
+**Do not confuse removing a context with cleaning up a stack:** `docker context rm qa-ssh` deletes only the context entry **on the client**; it **does not stop or remove containers/volumes on the remote Engine**. Never remove a context before verifying necessary cleanup on the target host.
 
-## 8. Xác minh container thực thuộc đúng daemon và project
+## 8. Verifying Actual Containers Belong to the Right Daemon and Project
 
-Để tránh thao tác nhầm một container tên giống nhau, dùng **labels và ID trên endpoint đã chọn**:
+To avoid acting on a similarly named container, use **labels and IDs on the chosen endpoint**:
 
 ```bash
 docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml ps -a -q app
 ```
 
-Lấy `CONTAINER_ID` thực rồi:
+Grab the actual `CONTAINER_ID`, then:
 
 ```bash
 docker --context qa-ssh inspect CONTAINER_ID \
@@ -466,38 +466,38 @@ docker --context qa-ssh inspect CONTAINER_ID \
   --format '{{json .Mounts}}'
 ```
 
-`CONTAINER_ID` là placeholder; không chạy nguyên văn. Các labels mong đợi của app lab là `com.docker.compose.project=qa-ctxdemo01` và `com.docker.compose.service=app`. `.Mounts` sẽ chỉ ra named volume đang gắn vào `/data` trong **container được quản lý bởi remote daemon**.
+`CONTAINER_ID` is a placeholder; do not run literally. Expected labels for the lab app are `com.docker.compose.project=qa-ctxdemo01` and `com.docker.compose.service=app`. `.Mounts` will show the named volume attached to `/data` inside **the container managed by the remote daemon**.
 
-Nên đối chiếu theo nhiều lớp:
+Verify across multiple layers:
 
-| Bằng chứng | Kiểm tra được gì? | Hạn chế |
+| Evidence | What does it check? | Limitation |
 | --- | --- | --- |
-| `context inspect` endpoint | Cấu hình host/protocol phía client | Không xác minh daemon thật đang phản hồi |
-| `docker --context qa-ssh info` | Daemon thật, ID/name/server version | ID không phải chứng chỉ bảo mật; vẫn cần SSH/TLS identity |
-| `compose -p ... ps -a` | Container thuộc project trên daemon đích | Không chứng minh đủ quyền/đúng dữ liệu app |
-| `docker inspect` labels | Project/service của container cụ thể | Labels không tự bảo vệ dữ liệu khỏi thao tác sai quyền |
-| `docker inspect .Mounts` | Mount type/source/destination thật | Đường dẫn nguồn thuộc daemon, không nhất thiết ở client |
-| `exec`/`run` smoke | Hệ quả runtime và volume của stack test | Không thay cho kiểm tra bảo mật hay egress production |
+| `context inspect` endpoint | Client-side host/protocol config | Does not prove the real daemon is responding |
+| `docker --context qa-ssh info` | Real daemon, ID/name/server version | ID is not a security certificate; SSH/TLS identity still needed |
+| `compose -p ... ps -a` | Containers in project on target daemon | Does not prove permissions or right app data |
+| `docker inspect` labels | Project/service of specific container | Labels do not protect data from unauthorized operations |
+| `docker inspect .Mounts` | Actual mount type/source/destination | Source paths belong to the daemon, not necessarily the client |
+| `exec`/`run` smoke | Runtime and volume effects of test stack | Does not replace security checks or production egress tests |
 
-Tránh hard-code container name/ID trong automation: container có thể được recreate, ID thay đổi, service scale thành nhiều replica, và project name khác nhau giữa các job. Lấy ID theo context + project + service hiện tại; khi có nhiều replica phải xác minh toàn bộ, không chỉ ID đầu tiên.
+Avoid hardcoding container names/IDs in automation: containers get recreated, IDs change, services scale to multiple replicas, and project names vary per job. Resolve IDs dynamically by current context + project + service; when scaled to multiple replicas, check all of them, not only the first ID.
 
-## 9. Đường dẫn client và server: nơi dễ xảy ra lỗi nhất với remote Compose
+## 9. Client vs. Server Paths: Where Remote Compose Fails Most Often
 
-Khi chạy Docker Compose với context từ xa, **không phải mọi đường dẫn xuất hiện trong file đều được xử lý trên cùng một máy**.
+When running Docker Compose against a remote context, **not every path in the file is processed on the same machine**.
 
-### Compose YAML, `.env` và build context
+### Compose YAML, `.env`, and build context
 
-- `-f compose.remote.yaml`: Compose plugin thường đọc file từ **máy chạy CLI**. Tệp này không tự tồn tại ở remote host chỉ vì lệnh `up` thành công.
-- `.env`, `--env-file` và `env_file:`: Compose sử dụng các nguồn cấu hình theo ngữ nghĩa và đường dẫn ở phía client để nội suy/cấp environment. **Không nhầm** nội dung biến môi trường trong container với file `.env` trên remote.
-- `build.context: ./api`: khi dùng build backend tương thích, build context được lấy từ **source ở client** rồi gửi qua cơ chế build tới builder/Engine đích. Image tạo ra thuộc image store của builder/daemon liên quan, **không mặc định xuất hiện trên laptop và mọi daemon khác**. Với buildx driver và output khác nhau, cần kiểm tra image được load/push vào đâu.
-- `volumes: [app_data:/data]`: named volume không có host path tương đối; nó được quản lý bởi **daemon đích**. Đây là một lựa chọn tốt cho lab remote.
+- `-f compose.remote.yaml`: Compose plugin usually reads the file from **the CLI machine**. The file does not automatically exist on the remote host just because `up` succeeded.
+- `.env`, `--env-file`, and `env_file:`: Compose reads these configuration sources client-side per its semantics to interpolate/supply environment variables. **Do not confuse** container environment variables with an `.env` file sitting on the remote host.
+- `build.context: ./api`: with a compatible build backend, the build context is taken from **client source** and sent via the build mechanism to the target builder/Engine. The resulting image lives in the image store of the relevant builder/daemon, **not automatically on your laptop or every other daemon**. With buildx drivers and different outputs, verify where images are loaded or pushed.
+- `volumes: [app_data:/data]`: named volumes have no relative host path; they are managed by **the target daemon**. This is a solid choice for remote labs.
 
-### Bind mount: source là filesystem của Docker daemon
+### Bind mounts: source is the Docker daemon's filesystem
 
-Đoạn Compose:
+Compose snippet:
 
 ```yaml
-# KHÔNG sao chép máy móc vào remote deployment.
+# DO NOT blindly copy into remote deployments.
 services:
   app:
     image: alpine:3.20
@@ -505,44 +505,44 @@ services:
       - ./uploads:/data/uploads
 ```
 
-**Không có nghĩa thư mục `./uploads` ở laptop sẽ tự được chuyển vào remote container.** Với bind mount, Docker Engine cần một **source có thể truy cập trên host chạy daemon**. Cách Compose xử lý đường dẫn tương đối và remote platform có thể khiến cấu hình bị từ chối, hoặc đường dẫn đã resolve không tồn tại/không đúng trên host đích. Với short syntax, một số trường hợp còn tạo thư mục host ngoài ý muốn.
+**This does not mean `./uploads` on your laptop is uploaded into the remote container.** For bind mounts, Docker Engine needs a **source accessible on the host running the daemon**. How Compose resolves relative paths and remote platforms can cause the config to be rejected, or the resolved path to be missing/wrong on the target host. With short syntax, some setups even create unintended host directories.
 
-Với deployment từ xa:
+For remote deployments:
 
-1. Ưu tiên **named volume**, object storage hoặc dịch vụ dữ liệu có lifecycle rõ khi phù hợp.
-2. Nếu bắt buộc bind mount, dùng **đường dẫn tuyệt đối đã được cấp và xác minh trên remote host**, đúng user/SELinux/permission và backup; không dựa vào thư mục local của developer.
-3. Dùng long syntax và kiểm soát `bind.create_host_path` khi Compose hỗ trợ để tránh tạo nhầm source.
-4. Xác minh `docker --context ... inspect ... --format '{{json .Mounts}}'` sau khi tạo container, không chỉ xem YAML.
-5. Không bind mount Docker socket, thư mục dữ liệu database thật hoặc secret production vào container test.
+1. Prefer **named volumes**, object storage, or data services with clear lifecycles when appropriate.
+2. When bind mounts are mandatory, use **an absolute path provisioned and verified on the remote host**, with right user/SELinux/permissions and backups; never rely on a developer's local folder.
+3. Use long syntax and control `bind.create_host_path` when supported by Compose to prevent accidental directory creation.
+4. Verify `docker --context ... inspect ... --format '{{json .Mounts}}'` after creating containers, not just YAML.
+5. Never bind mount the Docker socket, real database directories, or production secrets into test containers.
 
-### Secrets/configs dạng file cũng cần kiểm chứng kỹ
+### File-based secrets/configs also need careful verification
 
-`secrets: ... file: ./secret.txt` và `configs: ... file: ...` có hành vi triển khai phụ thuộc Compose backend/platform và cách file được cấp cho container. **Không mặc định file secret ở laptop đã được chuyển an toàn tới remote Engine**, cũng không mặc định path host ở remote là giống client. Cần kiểm tra cơ chế cung cấp secret thực tế của nền tảng, quyền file nguồn/đích và cách phân phối credentials.
+`secrets: ... file: ./secret.txt` and `configs: ... file: ...` behave depending on the Compose backend/platform and how files are delivered to containers. **Never assume a secret file on a laptop is securely transferred to a remote Engine**, nor that remote host paths match the client. Verify the platform's actual secret delivery mechanism, source/target file permissions, and credential distribution workflow.
 
-Với hệ thống production, ưu tiên secret manager/secret store của hạ tầng đã được phê duyệt; không in password vào `docker compose config`, build arguments hoặc SSH command/log. File-based secrets trong môi trường local/remote không tự bảo đảm mã hóa at-rest hoặc rotation.
+For production systems, prefer an approved infrastructure secret manager/secret store; never print passwords in `docker compose config`, build arguments, or SSH commands/logs. File-based secrets in local/remote setups do not automatically guarantee at-rest encryption or rotation.
 
-### Host port là port của **máy Docker daemon đích**
+### Host ports belong to **the target Docker daemon host**
 
-Nếu một service remote khai báo:
+If a remote service declares:
 
 ```yaml
 ports:
   - "127.0.0.1:18080:8080"
 ```
 
-thì `127.0.0.1:18080` được bind theo khả năng của **remote Docker host**, **không** phải laptop đang chạy CLI. `curl http://127.0.0.1:18080` trên laptop thường không tới remote service. Muốn truy cập an toàn, cần VPN/ingress được phép, hoặc SSH local port forwarding được cấu hình và kiểm soát:
+then `127.0.0.1:18080` binds on **the remote Docker host** per its capabilities, **not** on the laptop running the CLI. `curl http://127.0.0.1:18080` on the laptop normally does not reach the remote service. For secure access, use an authorized VPN/ingress, or configured and controlled SSH local port forwarding:
 
 ```bash
-# Ví dụ SSH tunnel được phép, chạy ở máy client.
+# Example authorized SSH tunnel run on the client machine.
 ssh -N -L 18080:127.0.0.1:18080 \
   deploy@qa-docker.example.internal
 ```
 
-Tunnel này chỉ minh họa cách client có thể truy cập **remote loopback** khi dịch vụ remote thật sự publish port đó. **Lab ở phần 7 không có `ports` nên không có endpoint để tunnel.** Không mở cổng Docker daemon `2375` hoặc vô hiệu hóa host firewall để sửa lỗi truy cập ứng dụng.
+This tunnel only illustrates how a client can reach **remote loopback** when the remote service actually publishes that port. **The lab in section 7 defines no `ports`, so there is no endpoint to tunnel.** Never open Docker daemon port `2375` or disable host firewalls to work around app access errors.
 
-## 10. Context, project và profile: ba chiều độc lập
+## 10. Context, Project, and Profile: Three Independent Dimensions
 
-Một bộ lệnh có thể chọn cùng cấu hình nhưng ba đích vận hành khác nhau:
+A set of commands can select the same configuration across three distinct operational targets:
 
 ```bash
 docker --context dev-ssh compose \
@@ -555,83 +555,83 @@ docker --context prod-ssh compose \
   -p storefront-prod -f compose.yaml up -d
 ```
 
-Các tên chỉ minh họa cú pháp; **không chạy các lệnh deploy production này chỉ để thử**. Trong vận hành thật cần phê duyệt, kiểm kê daemon, secrets, đường dẫn, policy và kế hoạch rollback riêng. Một file `compose.yaml` giống nhau không có nghĩa đủ an toàn để dùng nguyên xi ở dev, QA và production.
+These names only illustrate syntax; **never run production deploy commands just to test**. Real operations require approvals, daemon inventories, secrets, paths, policies, and dedicated rollback plans. The same `compose.yaml` file does not imply it is safe to run verbatim across dev, QA, and production.
 
-| Câu hỏi | Thứ quyết định |
+| Question | What determines it |
 | --- | --- |
-| Tài nguyên Docker được tạo trên máy nào? | **Context/endpoint** chọn cho lệnh |
-| Các container, network và volume thuộc nhóm nào trên máy đó? | **Compose project name** |
-| Những service tùy chọn nào tham gia khi chạy `up`? | **Profiles** và service được target |
-| Biến môi trường, image, mounts cuối cùng là gì? | **Tập `-f`/env/Compose model** |
-| Container đã thật sự chạy, healthy, truy cập DB đúng không? | **Quan sát runtime, healthcheck, smoke test** |
+| Which machine gets Docker resources created on it? | **Context/endpoint** selected for the command |
+| Which group do containers, networks, and volumes belong to on that machine? | **Compose project name** |
+| Which optional services join when running `up`? | **Profiles** and targeted services |
+| What are the final environment variables, images, and mounts? | **`-f` set / env / Compose model** |
+| Are containers truly running, healthy, and hitting the right DB? | **Runtime inspection, healthchecks, smoke tests** |
 
-Một service dưới `profiles: [debug]` vẫn chạy trên **daemon của context hiện hành** khi được target trực tiếp; profile không đổi Docker endpoint. Tương tự, `-p storefront-qa` **không có tác dụng** nếu bạn vô tình đang kết nối `prod-ssh` và đã được phép tạo tài nguyên ở đó.
+A service under `profiles: [debug]` still runs on **the active context's daemon** when targeted directly; profiles do not change Docker endpoints. Similarly, `-p storefront-qa` **has no protective effect** if you accidentally connect to `prod-ssh` with permission to create resources there.
 
-Không dùng `container_name` cố định khi cần nhiều project/replica vì dễ đụng tên trên **cùng daemon**. Resource có `external: true` hoặc tên cố định còn có thể **chia sẻ giữa các project** trên daemon đích; project prefix không phải ranh giới bảo mật đầy đủ.
+Never use a fixed `container_name` when multiple projects/replicas are needed, as names collide on **the same daemon**. Resources with `external: true` or fixed names can also be **shared across projects** on the target daemon; project prefixes are not a complete security boundary.
 
-## 11. Quản lý đời sống context và thay đổi hạ tầng
+## 11. Managing Context Lifecycles and Infrastructure Changes
 
-Một context từ xa cũng cần quản trị giống endpoint hạ tầng:
+Remote contexts also require management like infrastructure endpoints:
 
-### Tạo, cập nhật và kiểm tra
+### Creating, updating, and inspecting
 
 ```bash
-# Tạo context lần đầu khi endpoint QA đã được phê duyệt.
+# Create context initially once QA endpoint is approved.
 docker context create qa-ssh \
   --docker "host=ssh://deploy@qa-docker.example.internal"
 
-# Xem endpoint/metadata lưu ở client.
+# Inspect endpoint/metadata stored on client.
 docker context inspect qa-ssh
 
-# Cập nhật endpoint CHỈ khi có thay đổi máy chủ được phê duyệt.
+# Update endpoint ONLY upon an approved server change.
 docker context update qa-ssh \
   --docker "host=ssh://deploy@qa-new.example.internal"
 ```
 
-**Không** cập nhật context để trỏ tới một host khác mà vẫn giữ nguyên giả định “context qa-ssh = máy cũ”. Sau thay đổi cần xác minh lại SSH host key, Docker daemon ID/name, project ownership, path, network, secrets và inventory.
+**Never** update a context to point to another host while keeping the assumption "context `qa-ssh` = old machine." After changes, re-verify SSH host keys, Docker daemon ID/name, project ownership, paths, networks, secrets, and inventory.
 
-### Xóa context client không xóa remote workload
+### Removing a client context does not remove remote workloads
 
 ```bash
 docker context rm qa-ssh
 ```
 
-Lệnh này chỉ xóa cấu hình context **ở phía client**, và có thể không cho xóa context đang active hoặc các context đặc biệt. Nó **không thay thế `docker compose down`**, không xóa remote network/volume/container. Nếu một người khác vẫn có context/endpoint tới cùng daemon, họ vẫn có thể quản lý những tài nguyên đó theo quyền của mình.
+This deletes only context config **client-side**, and may refuse to remove an active or special context. It **does not replace `docker compose down`** and deletes no remote networks/volumes/containers. Anyone else holding a context/endpoint to that daemon can still manage those resources per their permissions.
 
-Không export hoặc đưa Docker context/certificates và private key lên Git hay ticket công khai. Khi SSH credential bị thu hồi hoặc server đổi, inventory/host key và CI secrets cũng phải được cập nhật đúng quy trình. Tên context không phải một bản ghi có tính xác thực bất biến.
+Never export or commit Docker contexts/certificates and private keys into Git or public tickets. When SSH credentials are revoked or servers change, update inventory/host keys and CI secrets properly. A context name is not an immutable authentication record.
 
-## 12. Quy trình vận hành an toàn cho multi-environment CI/CD
+## 12. Safe Operational Workflow for Multi-Environment CI/CD
 
-Một pipeline triển khai/test có thể dùng thứ tự:
+A deployment/test pipeline can follow this sequence:
 
 ```text
-1. Xác định môi trường đích từ cấu hình CI đáng tin
+1. Determine target environment from trusted CI config
    ↓
-2. Lấy endpoint/SSH identity/daemon ID đã phê duyệt
+2. Retrieve approved endpoint/SSH identity/daemon ID
    ↓
-3. Fail-closed nếu có DOCKER_HOST/DOCKER_CONTEXT lạ
+3. Fail closed if unexpected DOCKER_HOST/DOCKER_CONTEXT is set
    ↓
 4. docker context inspect + docker --context ... info (read-only)
    ↓
-5. Rà soát Compose file, overrides, profiles, secrets,
-   volumes, bind mounts, ports và project name
+5. Audit Compose files, overrides, profiles, secrets,
+   volumes, bind mounts, ports, and project name
    ↓
 6. docker --context ... compose -p ... config --quiet
    ↓
 7. docker --context ... compose -p ... up -d
    ↓
-8. ps -a / logs / health / smoke test từ đúng daemon
+8. ps -a / logs / health / smoke tests on the right daemon
    ↓
-9. Ghi nhận context, daemon ID, project, image, kết quả
+9. Record context, daemon ID, project, image, results
    ↓
-10. Cleanup có phạm vi; không prune/volume rm toàn daemon
+10. Scoped cleanup; never daemon-wide prune/volume rm
 ```
 
-Với CI test, nên sử dụng **daemon hoặc VM riêng theo job/environment** để credential của test không có quyền đến production. Nếu bắt buộc dùng shared remote QA daemon, project và volume phải có ID riêng theo job, tránh host port cố định và external resources không được kiểm soát. Khi dùng port/public endpoint, phải có danh tính mạng và kiểm tra ingress riêng.
+For CI tests, prefer **a dedicated daemon or VM per job/environment** so test credentials have zero access to production. If forced to share a remote QA daemon, isolate project and volume IDs per job, and avoid fixed host ports and uncontrolled external resources. When exposing ports/public endpoints, enforce network identity and separate ingress checks.
 
-### Phần lệnh minh họa sau guard
+### Illustrative commands after guard passes
 
-Giả sử script guard phần 6 đã tạo biến `project`, còn `APPROVED_CONTEXT`, `APPROVED_DAEMON_ID` đã được xác minh:
+Assuming the guard script from section 6 produced `project`, with `APPROVED_CONTEXT` and `APPROVED_DAEMON_ID` verified:
 
 ```bash
 file="compose.remote.yaml"
@@ -649,99 +649,99 @@ docker --context "$APPROVED_CONTEXT" compose \
   -p "$project" -f "$file" run --rm -T smoke
 ```
 
-Đây là khung thao tác **chỉ áp dụng sau khi đích được phê duyệt**; nó không tự kiểm tra thêm quyền sở hữu của project/tài nguyên có sẵn, và không tự bảo đảm smoke test là business test hoàn chỉnh. Trong pipeline thật cần giới hạn thời gian chờ, kiểm tra exit code, thu logs khi fail, tránh in env/secrets, xác nhận không có volume/port dùng chung với project khác và phê duyệt cleanup.
+This operational template applies **only after the target is approved**; it does not check ownership of pre-existing projects/resources itself, nor guarantee the smoke test is a complete business test. Real pipelines must enforce timeouts, check exit codes, capture logs on failure, avoid printing env/secrets, ensure no volumes/ports are shared with other projects, and authorize cleanup.
 
-### Ghi nhận bằng chứng mà không lộ secrets
+### Recording evidence without leaking secrets
 
-Một bản ghi vận hành tối thiểu nên có: job/run ID, người yêu cầu, môi trường, **context name + endpoint đã phê duyệt**, daemon ID/name (nếu chính sách cho phép), Compose project name, commit/image digest, trạng thái `ps`, healthcheck và kết quả smoke test. Không lưu private SSH key, client TLS key, nội dung secret hay toàn bộ `docker inspect .Config.Env` vào log công khai.
+A minimal operational log should include: job/run ID, requester, environment, **approved context name + endpoint**, daemon ID/name (if policy allows), Compose project name, commit/image digest, `ps` status, healthcheck, and smoke test results. Never store private SSH keys, client TLS keys, secret contents, or full `docker inspect .Config.Env` in public logs.
 
-Việc truy xuất `docker compose config` đầy đủ đôi khi tiết lộ biến đã nội suy và đường dẫn nhạy cảm; ưu tiên `config --quiet` và những truy vấn metadata có chọn lọc. Nếu cần phục vụ audit, dùng kho lưu log được bảo vệ và cơ chế redaction.
+Fetching full `docker compose config` can occasionally expose interpolated variables and sensitive paths; prefer `config --quiet` and selective metadata queries. When needed for auditing, use protected log storage with redaction mechanisms.
 
-## 13. Chẩn đoán các sự cố thường gặp với Docker context từ xa
+## 13. Troubleshooting Common Remote Docker Context Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa có kiểm soát |
+| Symptom | Possible cause | Controlled verification/fix |
 | --- | --- | --- |
-| `docker compose ps` trống trên laptop, nhưng ứng dụng vẫn chạy ở QA | Lệnh đang dùng context local khác daemon QA | `docker context show` rồi `docker --context qa-ssh compose -p ... ps -a`. |
-| `context inspect` có endpoint đúng nhưng `info` trả daemon khác mong đợi | DNS/host thay đổi, endpoint/context bị sửa hoặc daemon được cài lại | Dừng thao tác ghi, đối chiếu SSH host key và inventory, xin xác minh quản trị. |
-| SSH báo `Host key verification failed` | Host key chưa được tin cậy hoặc đã đổi | Kiểm chứng fingerprint qua kênh tin cậy; không tắt host key checking. |
-| SSH login được nhưng Docker báo permission denied | User không có quyền truy cập Docker socket/daemon | Kiểm tra quyền từ quản trị máy đích; không tùy tiện cấp docker group/root. |
-| SSH transport không chạy Docker command từ xa | Máy đích thiếu Docker CLI/Engine, PATH hoặc SSH policy không cho lệnh cần thiết | Kiểm tra khả năng Docker trên remote host và cấu hình user/SSH được hỗ trợ. |
-| TCP context báo lỗi certificate/TLS | CA, server name hoặc cert client không khớp/hết hạn | Xác minh PKI và rotation; không chuyển sang cổng `2375` để né TLS. |
-| `compose config --quiet` PASS nhưng `up` triển khai sai máy | Config validate Compose file, không xác minh daemon ID | Bắt buộc `docker --context ... info`/guard trước side effects. |
-| `./data:/data` hoạt động local nhưng không thấy file remote | Bind mount source thuộc remote daemon, không được tự copy từ laptop | Dùng named volume hoặc path remote tuyệt đối đã kiểm chứng; xem `inspect .Mounts`. |
-| `env_file` đọc được nhưng bind mount `./config` lỗi | Environment file và bind source có đường xử lý client/server khác nhau | Phân biệt input Compose từ client với source Docker Engine trên remote host. |
-| `docker build` xong nhưng máy local không có image | Build dùng remote builder/daemon hoặc output riêng | Xem builder/image store và `docker --context ... image ls`. |
-| `curl localhost:18080` trên laptop không gọi được app remote | `ports` publish ở remote host | Kiểm tra bind IP remote, firewall, ingress hoặc tunnel được phê duyệt. |
-| Context `default` cũng thấy remote volume | `default` có thể trỏ cùng remote daemon hoặc tài nguyên được đặt tên giống nhau | So sánh endpoint và daemon ID cho từng context; không đoán “default=local”. |
-| Hai context tên khác nhau đều chỉnh được cùng service | Cùng trỏ tới một Docker Engine/project | So sánh `info .ID`, endpoint, project labels; phối hợp ownership. |
-| Remote DB trống sau deploy cùng Compose file | Volume/project/daemon khác, PGDATA sai hoặc cluster mới | Kiểm tra Docker context, project, `.Mounts` và volume trước khi chạy migration hoặc xóa dữ liệu. |
-| `down` xong nhưng volume còn | `down` mặc định không xóa named volume | Hành vi bình thường; chỉ xóa khi có phê duyệt và đúng scope. |
-| `context rm` rồi container vẫn chạy | Xóa context chỉ xóa metadata client | Kết nối lại đúng daemon/ủy quyền và quản lý stack qua Compose có scope. |
-| CI chọn đúng context nhưng làm hỏng production | Context đó trỏ prod, có quyền production hoặc Compose dùng external endpoint/resource | Cần environment isolation, kiểm tra endpoint/ID, quyền tối thiểu, policy và audit. |
+| `docker compose ps` empty on laptop, yet app still runs in QA | Command uses local context instead of QA daemon | `docker context show` then `docker --context qa-ssh compose -p ... ps -a`. |
+| `context inspect` shows right endpoint yet `info` returns unexpected daemon | DNS/host changed, endpoint/context altered, or daemon reinstalled | Halt writes, verify SSH host key and inventory, ask admin confirmation. |
+| SSH reports `Host key verification failed` | Host key untrusted or changed | Verify fingerprint via trusted channel; never disable host key checking. |
+| SSH login succeeds yet Docker reports permission denied | User lacks access to Docker socket/daemon | Check permissions with target host admin; never casually grant docker group/root. |
+| SSH transport fails to execute remote Docker command | Target host lacks Docker CLI/Engine, PATH, or SSH policy blocks command | Check Docker capability on remote host and supported user/SSH configuration. |
+| TCP context reports certificate/TLS error | CA, server name, or client cert mismatch/expired | Verify PKI and rotation; never switch to port `2375` to bypass TLS. |
+| `compose config --quiet` PASSES yet `up` deploys to wrong host | `config` validates Compose files, does not verify daemon ID | Require `docker --context ... info`/guard before side effects. |
+| `./data:/data` works locally yet remote files missing | Bind mount source belongs to remote daemon, not auto-copied from laptop | Use named volume or verified remote absolute path; check `inspect .Mounts`. |
+| `env_file` readable yet `./config` bind mount fails | Env files and bind sources differ in client/server handling | Distinguish Compose client inputs from Docker Engine sources on remote host. |
+| `docker build` finishes yet local machine lacks image | Build used remote builder/daemon or separate output | Check builder/image store and `docker --context ... image ls`. |
+| `curl localhost:18080` on laptop fails to reach remote app | `ports` published on remote host | Check remote bind IP, firewall, ingress, or approved tunnel. |
+| `default` context also sees remote volume | `default` may point to the same remote daemon or similarly named resources | Compare endpoint and daemon ID per context; never guess "`default`=local". |
+| Two differently named contexts modify the same service | Both point to the same Docker Engine/project | Compare `info .ID`, endpoints, project labels; coordinate ownership. |
+| Remote DB empty after deploying same Compose file | Different volume/project/daemon, wrong `PGDATA`, or fresh cluster | Check Docker context, project, `.Mounts`, and volumes before migrating or deleting data. |
+| `down` completes yet volume remains | `down` keeps named volumes by default | Normal behavior; delete only with approval and exact scope. |
+| `context rm` done yet containers keep running | Removing context removes client metadata only | Reconnect via authorized daemon and manage stack with scoped Compose commands. |
+| CI picks right context yet breaks production | That context points to prod, has prod rights, or Compose uses external endpoints/resources | Enforce environment isolation, verify endpoint/ID, least privilege, policies, and audits. |
 
-### Quy trình thu hẹp lỗi trong năm bước
+### Five-step issue isolation workflow
 
 ```bash
-# 1. Xem context/endpoint đang được nhắm trong script.
+# 1. Inspect the context/endpoint targeted by the script.
 docker context inspect qa-ssh --format '{{.Endpoints.docker.Host}}'
 
-# 2. Hỏi trực tiếp daemon đó; đối chiếu ID với inventory.
+# 2. Query that daemon directly; match ID against inventory.
 docker --context qa-ssh info \
   --format 'name={{.Name}} id={{.ID}}'
 
-# 3. Chỉ đọc các project trên đúng daemon.
+# 3. Read only projects on that exact daemon.
 docker --context qa-ssh compose ls --all
 
-# 4. Xem đúng project và service.
+# 4. Inspect the exact project and service.
 docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml ps -a
 
-# 5. Thu log có phạm vi; không in environment/secrets.
+# 5. Collect scoped logs; never print environments/secrets.
 docker --context qa-ssh compose -p qa-ctxdemo01 \
   -f compose.remote.yaml logs --tail=40 app
 ```
 
-Nếu không vượt qua bước xác minh daemon ID, **không chạy `up`, `down`, `exec` có lệnh ghi hoặc `volume rm`** để “thử xem có sửa được không”. Khi có nghi vấn đã chạy nhầm production, dừng side effects, giữ log và thông báo nhóm sở hữu; không tự dọn/xóa tài nguyên để che dấu vết.
+If daemon ID verification fails, **never run `up`, `down`, write-capable `exec`, or `volume rm`** to "see if it fixes it." If accidental production execution is suspected, halt side effects, preserve logs, and notify the owning team; never delete resources to cover traces.
 
-## 14. Checklist trước khi gửi lệnh Compose tới remote Engine
+## 14. Checklist Before Sending Compose Commands to a Remote Engine
 
-- [ ] Biết Docker CLI chạy ở đâu, Docker daemon thực sự ở đâu và cách hai phía kết nối.
-- [ ] Đã có quyền thao tác với **đúng remote host được phê duyệt**; không dùng daemon production làm sân chơi lab.
-- [ ] Đã kiểm tra context endpoint, xác thực SSH host key/TLS certificate và danh tính daemon từ nguồn độc lập.
-- [ ] Không dựa vào **tên context** hay `docker context show` đơn lẻ để khẳng định máy nhận lệnh.
-- [ ] Ưu tiên `docker --context <approved-context> ...` tường minh thay vì đổi default context rồi quên khôi phục.
-- [ ] Không có `DOCKER_HOST`/`DOCKER_CONTEXT` override ngoài dự kiến; CI dùng guard fail-closed.
-- [ ] Đã chọn đúng `-p`, `-f`, profile, biến môi trường và Compose model hiệu lực.
-- [ ] Project name là duy nhất theo môi trường/job; không trùng project có dữ liệu của người khác trên daemon đó.
-- [ ] Không có `container_name` hoặc host port cố định gây xung đột ngoài ý muốn.
-- [ ] Volume/network `external`, bind mounts và source path đã được review trên **daemon host**, không chỉ laptop.
-- [ ] Không giả định `.env`, Dockerfile build context, bind mount và file secrets cùng cơ chế truyền file.
-- [ ] Không mở Docker API TCP không TLS; Docker SSH/mTLS credentials được bảo vệ.
-- [ ] Biết published ports nằm trên **remote host**, không phải localhost của CLI.
-- [ ] Sau deploy đã kiểm tra `ps -a`, logs, healthcheck, labels, mounts và smoke test trên đúng context.
-- [ ] Cleanup giới hạn đúng project và được phép xóa; không chạy prune toàn daemon hoặc `down --volumes` khi có dữ liệu cần giữ.
-- [ ] Có bằng chứng audit không lộ secret và quy trình ngăn/ứng phó nếu xác minh đích thất bại.
+- [ ] Know where Docker CLI runs, where the Docker daemon actually lives, and how both sides connect.
+- [ ] Authorized to operate on **the exact approved remote host**; never use a production daemon as a lab playground.
+- [ ] Verified context endpoint, SSH host key/TLS certificate, and daemon identity from an independent source.
+- [ ] Do not rely on **context name** or `docker context show` alone to prove which machine receives commands.
+- [ ] Prefer explicit `docker --context <approved-context> ...` over changing default context and forgetting to restore it.
+- [ ] No unexpected `DOCKER_HOST`/`DOCKER_CONTEXT` overrides; CI uses a fail-closed guard.
+- [ ] Selected exact `-p`, `-f`, profiles, environment variables, and effective Compose model.
+- [ ] Project name is unique per environment/job; does not collide with another user's data on that daemon.
+- [ ] No fixed `container_name` or host port causing unintended conflicts.
+- [ ] `external` volumes/networks, bind mounts, and source paths reviewed on the **daemon host**, not just the laptop.
+- [ ] Do not assume `.env`, Dockerfile build context, bind mounts, and secret files share the same file-transfer mechanics.
+- [ ] Unencrypted TCP Docker API disabled; Docker SSH/mTLS credentials protected.
+- [ ] Know published ports reside on **the remote host**, not CLI localhost.
+- [ ] Verified `ps -a`, logs, healthchecks, labels, mounts, and smoke tests on the right context post-deploy.
+- [ ] Cleanup scoped strictly to the permitted project; never run daemon-wide prune or `down --volumes` when data must be kept.
+- [ ] Audit trail leaves out secrets, with response procedures if target verification fails.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1:** Bạn đang đứng trong thư mục `project-qa` trên laptop và chạy `docker compose up -d`. Container chắc chắn nằm trên laptop không? **Không.** Phải kiểm tra Docker endpoint thực sự qua context/override; thư mục hiện tại không quyết định daemon nhận lệnh.
+**Question 1:** You are inside `project-qa` on your laptop and run `docker compose up -d`. Are the containers guaranteed to run on your laptop? **No.** Check the actual Docker endpoint via context/overrides; current directory does not dictate which daemon receives commands.
 
-**Câu 2:** `docker context inspect qa-ssh` trả `ssh://deploy@qa-docker.example.internal`. Có thể kết luận daemon QA đúng tuyệt đối không? **Chưa.** Đây chỉ là cấu hình client; xác minh SSH host key và `docker --context qa-ssh info`, đối chiếu daemon ID/endpoint với inventory độc lập.
+**Question 2:** `docker context inspect qa-ssh` returns `ssh://deploy@qa-docker.example.internal`. Can you conclude the QA daemon is definitely right? **Not yet.** That is only client config; verify the SSH host key and `docker --context qa-ssh info`, matching daemon ID/endpoint against independent inventory.
 
-**Câu 3:** Cùng `-p shop` trên hai context khác nhau có chắc đụng tài nguyên không? **Không nếu hai context thực sự trỏ hai daemon riêng**; nhưng **có thể đụng** nếu chúng là hai tên cho cùng một daemon. Cần so endpoint và daemon identity.
+**Question 3:** Does the same `-p shop` across two differently named contexts always collide on resources? **No if both contexts genuinely target separate daemons**; yet **yes it can collide** if both are aliases for the same daemon. Compare endpoints and daemon identities.
 
-**Câu 4:** File `compose.yaml` nằm trên laptop, có bind mount `./uploads:/data`. Docker có tự gửi thư mục `./uploads` lên remote Engine không? **Không.** Source bind mount thuộc filesystem mà daemon có thể truy cập; cần remote path hợp lệ hoặc chuyển sang named volume/dịch vụ lưu trữ phù hợp.
+**Question 4:** `compose.yaml` sits on your laptop with bind mount `./uploads:/data`. Does Docker automatically upload `./uploads` to the remote Engine? **No.** Bind mount sources belong to a filesystem accessible by the daemon; use a valid remote path or switch to named volumes/suitable storage services.
 
-**Câu 5:** Remote Compose publish `127.0.0.1:18080:8080`. Vì sao `curl http://127.0.0.1:18080` trên laptop thất bại? **Vì port được bind tại loopback của remote Docker host**, không phải loopback laptop. Dùng kênh truy cập được phê duyệt như SSH tunnel nếu có nhu cầu.
+**Question 5:** Remote Compose publishes `127.0.0.1:18080:8080`. Why does `curl http://127.0.0.1:18080` fail on the laptop? **Because the port is bound on the remote Docker host's loopback**, not the laptop's loopback. Use an approved access channel such as an SSH tunnel if needed.
 
-**Câu 6:** Chạy `docker context rm qa-ssh` có dừng container ở máy QA không? **Không.** Lệnh chỉ xóa metadata context ở client; remote stack vẫn có vòng đời riêng.
+**Question 6:** Does running `docker context rm qa-ssh` stop containers on the QA machine? **No.** It deletes only client-side context metadata; the remote stack keeps its own lifecycle.
 
-**Câu 7:** Tại sao `docker compose config --quiet` PASS vẫn chưa đủ để chạy `up` an toàn? **Vì lệnh này xác nhận model hợp lệ, không xác minh danh tính Docker daemon, quyền truy cập, external volumes hay endpoint ứng dụng đang trỏ tới production.**
+**Question 7:** Why is a passing `docker compose config --quiet` insufficient for running `up` safely? **Because it validates the model, not Docker daemon identity, permissions, external volumes, or whether app endpoints point to production.**
 
-**Câu 8:** Khi dùng SSH context, tại sao không nên tắt `StrictHostKeyChecking` để tăng tính tiện lợi? **Vì có thể mất kiểm chứng danh tính SSH server**, làm tăng nguy cơ kết nối nhầm host hoặc bị chuyển hướng kết nối.
+**Question 8:** When using an SSH context, why should `StrictHostKeyChecking` not be disabled for convenience? **Because it removes SSH server identity verification**, increasing the risk of connecting to the wrong host or connection redirection.
 
-**Câu 9:** Một pipeline đã kiểm tra tên context `qa`, nhưng giá trị `DOCKER_HOST` không được kiểm soát. Rủi ro là gì? **Docker endpoint hiệu lực có thể không giống thứ người viết script tưởng**, tùy nguồn cấu hình/cờ; dùng flag context tường minh và guard kiểm tra override, endpoint/daemon ID.
+**Question 9:** A pipeline checks context name `qa`, yet leaves `DOCKER_HOST` unchecked. What is the risk? **The effective Docker endpoint may differ from what the script author assumed**, depending on config/flag precedence; use explicit context flags plus guards checking overrides and endpoint/daemon ID.
 
-**Câu 10:** Sau `docker --context qa-ssh compose down`, project không còn xuất hiện nhưng named volume vẫn tồn tại. Điều này có bình thường không? **Có.** `down` mặc định không xóa named volume; mọi lệnh inspect/xóa volume cần nhắm đúng daemon và project, không tự suy dữ liệu đã mất.
+**Question 10:** After `docker --context qa-ssh compose down`, the project disappears yet the named volume still exists. Is that normal? **Yes.** `down` preserves named volumes by default; inspect/delete volume commands must target the exact daemon and project rather than assuming data vanished.
 
-**Kết luận:** Quản lý Docker context từ xa không dừng ở việc đặt tên `dev`, `qa` hay `prod`; việc quan trọng nhất là **xác minh chính xác Docker daemon nào sẽ nhận lệnh**. Hãy dùng `docker --context ...` tường minh, đối chiếu endpoint/SSH identity/daemon ID với inventory đáng tin, sau đó kiểm tra Compose project, đường dẫn mount, volume, ports, secrets và kết quả chạy thực trên **máy đích**. Phân biệt filesystem phía client với tài nguyên phía daemon và giữ cleanup đúng phạm vi sẽ giúp môi trường phát triển, QA và CI có thể tái tạo mà không vô tình thay đổi hoặc xóa dữ liệu của môi trường thật.
+**Conclusion:** Managing remote Docker contexts goes far beyond naming them `dev`, `qa`, or `prod`; what matters most is **verifying the exact Docker daemon that will receive commands**. Use explicit `docker --context ...`, match endpoints/SSH identities/daemon IDs against trusted inventory, and inspect Compose projects, mount paths, volumes, ports, secrets, and live results on **the target machine**. Separating the client filesystem from daemon-side resources and keeping cleanup strictly scoped ensures development, QA, and CI stay reproducible without accidentally modifying or deleting real environment data.

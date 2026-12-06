@@ -1,49 +1,49 @@
-# ORM tự động hóa những gì và ứng dụng vẫn phải chịu trách nhiệm điều gì?
+# What Does ORM Automate and What Must the Application Still Be Responsible For?
 
-Trong ứng dụng Java làm việc với cơ sở dữ liệu quan hệ, **ORM (Object–Relational Mapping)** giúp chuyển đổi giữa mô hình đối tượng và dữ liệu trong các bảng. Hibernate là một ORM phổ biến, đồng thời là một triển khai của **Jakarta Persistence (JPA)**. Nhờ ORM, lập trình viên ít phải tự viết mã JDBC lặp lại để tạo đối tượng, gán tham số SQL, đọc `ResultSet` và theo dõi các thay đổi của đối tượng.
+In Java applications working with relational databases, **ORM (Object–Relational Mapping)** translates between the object model and data stored in tables. Hibernate is a popular ORM as well as an implementation of **Jakarta Persistence (JPA)**. Thanks to ORM, developers write far less repetitive JDBC boilerplate to instantiate objects, bind SQL parameters, read `ResultSet`, and track object modifications.
 
-Tuy nhiên, câu “Hibernate tự lưu dữ liệu” chỉ đúng ở **cấp độ cơ chế lưu trữ**. ORM không biết một đơn hàng có được phép xác nhận hay không, người dùng có quyền xem dữ liệu nào, thao tác nào phải nằm trong cùng giao dịch, hoặc một truy vấn có đủ nhanh trong sản xuất hay không. Các quyết định đó vẫn thuộc về ứng dụng và hệ quản trị cơ sở dữ liệu.
+However, the statement "Hibernate saves data automatically" is accurate only at the **storage-mechanism level**. An ORM does not know whether an order is eligible for confirmation, which data a user is authorized to view, which operations belong in the same transaction, or whether a query will be fast enough in production. Those decisions remain the responsibility of the application and the database management system.
 
-## 1. Ranh giới trách nhiệm: ai quyết định, ai thực thi?
+## 1. Boundary of responsibilities: who decides, who executes?
 
-Một luồng xử lý thường có dạng:
+A typical processing flow looks like this:
 
 ```mermaid
 flowchart LR
-    A["API / Use case"] --> B["Quy tắc nghiệp vụ<br/>và ranh giới giao dịch"]
+    A["API / Use case"] --> B["Business rules<br/>and transaction boundaries"]
     B --> C["Repository / EntityManager"]
     C --> D["Hibernate ORM"]
     D --> E["JDBC / Driver"]
-    E --> F[("Cơ sở dữ liệu quan hệ")]
+    E --> F[("Relational database")]
 ```
 
-- **Ứng dụng** quyết định thao tác nào hợp lệ, ai được phép thực hiện, dữ liệu phải nhất quán theo quy tắc nào và cần đọc/ghi bao nhiêu dữ liệu.
-- **Hibernate** dựa trên cấu hình mapping và trạng thái entity để thực hiện thao tác truy cập dữ liệu: tạo SQL, bind tham số, chuyển hàng dữ liệu thành đối tượng, theo dõi thay đổi và đồng bộ khi cần.
-- **Cơ sở dữ liệu** thực thi SQL, khóa, ràng buộc, giao dịch, chỉ mục và kế hoạch truy vấn theo khả năng của engine.
+- **The application** decides which operations are valid, who is authorized to perform them, what rules keep data consistent, and how much data needs to be read or written.
+- **Hibernate** uses the mapping configuration and entity state to perform data-access mechanics: generating SQL, binding parameters, turning rows into objects, tracking changes, and synchronizing when needed.
+- **The database** executes SQL, locks, constraints, transactions, indexes, and query plans according to the engine's capabilities.
 
-Bảng sau là ranh giới thường gặp:
+The table below outlines common boundaries:
 
-| Vấn đề | ORM có thể tự động hóa | Ứng dụng vẫn phải quyết định |
+| Concern | What ORM can automate | What the application must still decide |
 |---|---|---|
-| Ánh xạ dữ liệu | Đọc `@Entity`, `@Column`, `@Id` và chuyển kiểu Java ↔ SQL | Bảng, cột, khóa, kiểu dữ liệu, quan hệ nào phản ánh đúng miền nghiệp vụ |
-| Đọc/ghi | Sinh nhiều câu lệnh `SELECT`, `INSERT`, `UPDATE`, `DELETE` và gán tham số | Khi nào đọc/ghi, điều kiện lọc, quyền truy cập, phạm vi dữ liệu |
-| Thay đổi đối tượng | Theo dõi entity đang được quản lý và phát hiện trường bị sửa | Thay đổi nào hợp lệ, bất biến nghiệp vụ nào phải giữ |
-| Quan hệ | Dựa trên mapping để đồng bộ khóa ngoại, tải quan hệ, cascade | Chủ sở hữu quan hệ, phạm vi cascade, chính sách xóa và fetch |
-| Giao dịch | Tham gia giao dịch do ứng dụng/transaction manager mở; flush các thay đổi | Ranh giới, isolation, retry, xử lý lỗi và tác động ngoài DB |
-| Đồng thời | Hỗ trợ kiểm tra version/lock khi được cấu hình và sử dụng | Cách giải quyết xung đột, chống ghi đè, bảo đảm tồn kho/số dư |
-| Hiệu năng | Có persistence context, tùy chọn batching/cache/fetch | Chỉ mục, phân trang, N+1, số lượng truy vấn, SLA, đo đạc |
-| Schema | Có công cụ tạo/kiểm tra schema theo cấu hình | Thiết kế schema, migration, tương thích dữ liệu và triển khai |
-| Bảo mật | Bind tham số trong các truy vấn ORM đúng cách | Xác thực, phân quyền theo bản ghi/tenant, dữ liệu nhạy cảm |
+| Data mapping | Reading `@Entity`, `@Column`, `@Id` and converting Java ↔ SQL types | Which tables, columns, keys, data types, and relationships accurately model the domain |
+| Reads/writes | Generating routine `SELECT`, `INSERT`, `UPDATE`, `DELETE` and binding parameters | When to read/write, filter criteria, access control, data scope |
+| Object mutations | Tracking managed entities and detecting modified fields | Which modifications are valid and which business invariants must hold |
+| Relationships | Synchronizing foreign keys, loading associations, cascading per mapping | Relationship ownership, cascade scope, deletion and fetch policies |
+| Transactions | Joining transactions opened by the app/transaction manager; flushing changes | Boundaries, isolation, retries, error handling, external side effects |
+| Concurrency | Supporting version/lock checks when configured and used | Conflict resolution, preventing lost updates, safeguarding inventory/balances |
+| Performance | Persistence context, optional batching/caching/fetching | Indexes, pagination, N+1, query counts, SLAs, profiling |
+| Schema | Providing schema generation/validation tools per configuration | Schema design, migrations, data compatibility, deployment |
+| Security | Properly binding parameters in ORM queries | Authentication, record/tenant authorization, sensitive data protection |
 
-**Quy tắc thực hành:** giao cho ORM các thao tác cơ học có thể suy ra từ mapping; giữ các quyết định phụ thuộc ý nghĩa nghiệp vụ trong code ứng dụng và các ràng buộc bền vững tại database.
+**Rule of thumb:** delegate to the ORM mechanical tasks derivable from mappings; keep decisions rooted in business meaning in application code and durable invariants in the database.
 
-## 2. Những việc Hibernate thực sự tự động hóa
+## 2. What Hibernate genuinely automates
 
-### 2.1. Ánh xạ đối tượng thành hàng dữ liệu
+### 2.1. Mapping objects to table rows
 
-Với metadata như `@Entity`, `@Table`, `@Column`, `@Id`, `@Enumerated`, `@Embedded` và mapping quan hệ, Hibernate biết cách biến dữ liệu của bảng thành một entity Java và ngược lại.
+Using metadata such as `@Entity`, `@Table`, `@Column`, `@Id`, `@Enumerated`, `@Embedded`, and relationship mappings, Hibernate knows how to turn a table row into a Java entity and vice versa.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```java
 @Entity
@@ -63,15 +63,15 @@ class Product {
 }
 ```
 
-Mapping cho biết entity dùng bảng `products`, thuộc tính `sku` ánh xạ sang cột `sku`, còn `price` dùng kiểu số thập phân có độ chính xác và thang đo đã khai báo. Khi đọc hàng dữ liệu, Hibernate khởi tạo entity và gán thuộc tính theo mapping.
+The mapping specifies that the entity uses the `products` table, property `sku` maps to column `sku`, and `price` uses a decimal type with the declared precision and scale. When reading rows, Hibernate instantiates the entity and populates its fields according to the mapping.
 
-Nhưng Hibernate **không thể suy ra** mã SKU có phải duy nhất toàn hệ thống hay không, giá có được âm hay không, sử dụng đơn vị tiền nào hoặc có cần ghi lại lịch sử giá hay không. `nullable = false` là metadata mapping và có thể ảnh hưởng đến DDL được sinh ra; nó không thay thế việc thiết kế constraint và quy tắc kiểm tra dữ liệu một cách có chủ đích.
+However, Hibernate **cannot infer** whether SKU codes must be globally unique, whether prices can be negative, which currency is used, or whether price history must be retained. `nullable = false` is mapping metadata that can influence generated DDL; it does not replace intentional constraint design and validation rules.
 
-Chiến lược sinh ID cũng là lựa chọn của ứng dụng: `IDENTITY`, `SEQUENCE` và các chiến lược khác có điều kiện hỗ trợ và đặc tính hiệu năng khác nhau theo database. ORM thực thi chiến lược đã chọn, không tự chọn khóa định danh phù hợp mọi hệ thống.
+The ID generation strategy is also an application choice: `IDENTITY`, `SEQUENCE`, and other strategies differ in database support and performance characteristics. The ORM executes the chosen strategy; it does not automatically choose the optimal identifier for every system.
 
-### 2.2. Tạo SQL, bind tham số, đọc kết quả
+### 2.2. Generating SQL, binding parameters, reading results
 
-Thay vì tự viết code `PreparedStatement` và gán từng trường từ `ResultSet`, ứng dụng có thể dùng:
+Instead of manually writing `PreparedStatement` code and extracting every field from a `ResultSet`, the application can write:
 
 ```java
 Product product = entityManager.find(Product.class, productId);
@@ -79,9 +79,9 @@ entityManager.persist(newProduct);
 entityManager.remove(product);
 ```
 
-Hibernate sinh những SQL cần thiết theo mapping, trạng thái đối tượng và dialect của database. Câu lệnh được sinh ra phụ thuộc ngữ cảnh; không nên hiểu rằng mỗi lời gọi Java luôn tương ứng ngay với đúng một câu lệnh SQL.
+Hibernate generates the required SQL based on mappings, object state, and the database dialect. Generated statements depend on context; do not assume each Java call always corresponds immediately to exactly one SQL statement.
 
-Trong JPQL/HQL, ứng dụng vẫn phải định nghĩa truy vấn, ví dụ:
+In JPQL/HQL, the application still defines the query, for example:
 
 ```java
 List<Product> products = entityManager.createQuery(
@@ -90,20 +90,20 @@ List<Product> products = entityManager.createQuery(
     .getResultList();
 ```
 
-`:sku` là tham số được bind an toàn theo cơ chế query API. Khả năng bind tham số **không đồng nghĩa** ORM tự kiểm soát được người dùng có quyền đọc SKU đó. Đồng thời, việc tự ghép chuỗi từ input vào HQL/SQL, đặc biệt cho tên cột, tên bảng hoặc mệnh đề động, vẫn có thể tạo lỗ hổng nếu không kiểm soát.
+`:sku` is safely bound through the query API mechanism. Parameter binding **does not mean** the ORM verifies whether the user is allowed to read that SKU. Likewise, manually concatenating user input into HQL/SQL—especially for column names, table names, or dynamic clauses—can still introduce vulnerabilities if left unchecked.
 
-### 2.3. Quản lý vòng đời và phát hiện thay đổi (dirty checking)
+### 2.3. Lifecycle management and dirty checking
 
-Bên trong một **persistence context**, Hibernate theo dõi các entity đang ở trạng thái *managed*. Cách hiểu cơ bản về vòng đời:
+Inside a **persistence context**, Hibernate tracks entities in the *managed* state. Basic lifecycle overview:
 
-| Trạng thái | Ý nghĩa | Hệ quả quan trọng |
+| State | Meaning | Key consequence |
 |---|---|---|
-| New/transient | Đối tượng Java chưa được gắn vào persistence context | Chỉ `new` không làm dữ liệu xuất hiện trong database |
-| Managed | Đối tượng được persistence context quản lý | Sửa thuộc tính có thể được ghi xuống DB khi flush |
-| Detached | Đối tượng từng managed nhưng không còn thuộc context hiện tại | Sửa detached entity không tự được đồng bộ |
-| Removed | Entity managed được đánh dấu để xóa | SQL xóa được thực hiện khi đồng bộ theo quy tắc của ORM |
+| New/transient | Java object not yet attached to a persistence context | Simply calling `new` does not put data into the database |
+| Managed | Object managed by a persistence context | Field modifications can be written to the DB upon flush |
+| Detached | Object that was once managed but no longer belongs to the current context | Modifying a detached entity is not automatically synchronized |
+| Removed | Managed entity marked for deletion | Delete SQL executes upon synchronization per ORM rules |
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -112,24 +112,24 @@ public void changePrice(Long id, BigDecimal newPrice) {
     if (product == null) {
         throw new NoSuchElementException("Product not found");
     }
-    product.changePrice(newPrice); // Phương thức kiểm tra quy tắc giá.
-    // Không cần gọi update(product) cho managed entity.
+    product.changePrice(newPrice); // Method enforcing pricing rules.
+    // No need to call update(product) on a managed entity.
 }
 ```
 
-Ở đây, transaction manager mở giao dịch; `find` trả về entity managed; Hibernate phát hiện thuộc tính đổi; khi flush, nó có thể sinh `UPDATE` tương ứng. Chúng ta vẫn phải tự định nghĩa `changePrice` để kiểm tra giá hợp lệ.
+Here, the transaction manager opens a transaction; `find` returns a managed entity; Hibernate detects the changed property; on flush, it can emit the corresponding `UPDATE`. We still have to write `changePrice` ourselves to enforce valid prices.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Dirty checking**: phát hiện trạng thái đã thay đổi của managed entity.
-- **Flush**: đồng bộ những thay đổi cần thiết từ persistence context thành SQL gửi tới database; có thể xảy ra trước commit hoặc trước một số truy vấn, tùy flush mode và tình huống.
-- **Commit**: kết thúc giao dịch thành công, khiến các thay đổi được xác nhận theo cơ chế của database. **Flush không phải commit**; một thay đổi đã flush vẫn có thể bị rollback.
+- **Dirty checking**: detecting modified state on managed entities.
+- **Flush**: synchronizing pending changes from the persistence context into SQL sent to the database; this can occur before commit or before certain queries, depending on flush mode and context.
+- **Commit**: successfully ending the transaction so changes are confirmed per database guarantees. **Flush is not commit**; a flushed change can still be rolled back.
 
-`merge(detachedEntity)` cũng không có nghĩa “gắn lại chính đối tượng cũ”: API trả về phiên bản managed tương ứng sau khi chép trạng thái. Việc merge toàn bộ entity lấy từ input người dùng dễ gây ghi đè trường không được phép; nên tải entity hiện tại và cập nhật rõ từng thuộc tính được phép.
+`merge(detachedEntity)` likewise does not mean "reattach the exact old object": the API returns the corresponding managed copy after copying state over. Merging an entire entity constructed from user input easily overwrites disallowed fields; prefer loading the current entity and explicitly updating only allowed properties.
 
-### 2.4. Đồng bộ quan hệ theo mapping
+### 2.4. Synchronizing relationships per mapping
 
-Hibernate có thể theo dõi `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany` và thực thi khóa ngoại, bảng nối hoặc cascade theo cấu hình.
+Hibernate can track `@ManyToOne`, `@OneToMany`, `@OneToOne`, and `@ManyToMany` and manage foreign keys, join tables, or cascades as configured.
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -137,45 +137,45 @@ Hibernate có thể theo dõi `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToM
 private Customer customer;
 ```
 
-Ở ví dụ này, entity đang chứa quan hệ tới `Customer` qua cột `customer_id`. Khi đọc, Hibernate có thể trì hoãn việc tải `Customer` đến khi thuộc tính được truy cập, trong những điều kiện được hỗ trợ.
+In this example, the entity holds an association to `Customer` via the `customer_id` column. On read, Hibernate can defer loading `Customer` until the property is accessed, under supported conditions.
 
-Ứng dụng cần quyết định:
+The application must decide:
 
-- Quan hệ nào thật sự tồn tại trong miền nghiệp vụ; đâu là phía sở hữu quan hệ cần cập nhật.
-- Xóa một đối tượng có được phép xóa đối tượng liên quan không. `CascadeType.REMOVE` và `orphanRemoval = true` có thể khiến dữ liệu bị xóa theo quan hệ; chỉ cấu hình khi đó là ý nghĩa nghiệp vụ mong muốn.
-- Dữ liệu nào cần tải cho use case hiện tại. `LAZY` có thể giảm tải ban đầu, nhưng đọc quan hệ lặp lại có thể tạo N+1 query; `EAGER` cũng không bảo đảm có một truy vấn tối ưu.
-- Khi nào phải cập nhật cả hai phía của quan hệ hai chiều trong mô hình Java để giữ đồ thị đối tượng nhất quán.
+- Which relationships truly exist in the domain; which side is the owning side that must be updated.
+- Whether deleting one object is allowed to delete related objects. `CascadeType.REMOVE` and `orphanRemoval = true` can cause related data to be deleted; configure them only when that matches the intended business semantics.
+- Which data must be loaded for the current use case. `LAZY` can reduce initial load, yet repeated access to relationships can cause N+1 queries; `EAGER` also does not guarantee a single optimal query.
+- When both sides of a bidirectional relationship must be updated in the Java model to keep the object graph consistent.
 
-### 2.5. Hỗ trợ giao dịch, khóa, cache và tối ưu truy cập — nếu sử dụng đúng
+### 2.5. Transaction, locking, caching, and access optimizations — when used properly
 
-Hibernate tích hợp với cơ chế giao dịch và có những hỗ trợ như `@Version` để optimistic locking, locking API, batch DML, first-level cache trong persistence context và tùy chọn cache cấp hai. Một số khả năng cần **bật/cấu hình hoặc gọi rõ ràng**; không nên coi là hiệu năng hay tính nhất quán tự có.
+Hibernate integrates with transaction mechanisms and provides support such as `@Version` for optimistic locking, locking APIs, batch DML, a first-level cache in the persistence context, and an optional second-level cache. Several capabilities must be **explicitly enabled, configured, or invoked**; do not treat them as automatic performance or consistency guarantees.
 
-Persistence context giữ identity của entity managed trong phạm vi của nó: cùng một entity theo khóa định danh thường được biểu diễn bởi cùng một đối tượng managed. Điều này hữu ích cho tính nhất quán của một đơn vị công việc, nhưng không phải cache toàn hệ thống và không bảo đảm dữ liệu luôn mới trước các thay đổi từ giao dịch khác.
+The persistence context preserves managed entity identity within its scope: the same entity by identifier is generally represented by the same managed object. This aids consistency within a unit of work, but it is not a system-wide cache and does not keep data fresh against changes committed by other transactions.
 
-Việc generate/update schema cũng là một công cụ có cấu hình, phù hợp một số tình huống phát triển hoặc thử nghiệm. ORM không tự thiết kế chiến lược migration an toàn cho môi trường sản xuất.
+Schema generation/updating is also a configurable tool suitable for certain development or testing scenarios. The ORM does not design safe migration strategies for production environments.
 
-## 3. Những quyết định ứng dụng không thể giao cho ORM
+## 3. Decisions the application cannot delegate to the ORM
 
-### 3.1. Quy tắc nghiệp vụ và bất biến dữ liệu
+### 3.1. Business rules and data invariants
 
-ORM thấy thuộc tính đổi từ `DRAFT` sang `CONFIRMED`; nó không biết có cần thanh toán thành công, đủ hàng trong kho hoặc xác nhận của quản trị viên trước khi chuyển trạng thái hay không.
+The ORM sees an attribute change from `DRAFT` to `CONFIRMED`; it does not know whether successful payment, sufficient inventory, or administrator approval is required before transitioning states.
 
-Những điều như sau phải được phát biểu rõ:
+Rules such as these must be stated explicitly:
 
-- Đơn hàng chỉ được xác nhận khi đang ở trạng thái nháp.
-- Số lượng mua phải lớn hơn 0; số dư không được giảm dưới giới hạn được phép.
-- Người dùng chỉ hủy được đơn theo điều kiện cụ thể.
-- Giá trị tiền tệ phải dùng đơn vị và quy tắc làm tròn đúng.
+- An order may only be confirmed while in draft status.
+- Purchase quantity must exceed 0; an account balance cannot drop below the allowed limit.
+- Users may cancel an order only under specific conditions.
+- Monetary values must follow proper currency units and rounding rules.
 
-Có thể đặt quy tắc trong entity/domain service, application service và thêm constraint ở database nếu biểu đạt được. Đừng chỉ dùng setter cho tất cả trường rồi hy vọng ORM “xác thực” ý nghĩa của trạng thái mới.
+Rules can live in entities/domain services and application services, backed by database constraints where expressible. Do not expose setters for every field and hope the ORM will "validate" the semantics of the new state.
 
-### 3.2. Ranh giới giao dịch và mức nhất quán
+### 3.2. Transaction boundaries and consistency level
 
-Ứng dụng quyết định toàn bộ thao tác nào phải *cùng thành công hoặc cùng thất bại*.
+The application decides which full set of operations must *succeed together or fail together*.
 
-Giả sử chuyển tiền giữa hai tài khoản: việc trừ tài khoản A và cộng tài khoản B cần ràng buộc nhất quán phù hợp. Hibernate có thể flush cả hai `UPDATE`, nhưng chính ứng dụng phải mở một giao dịch bao trùm, xử lý lỗi, cân nhắc isolation/lock và thiết kế để không ghi đè khi có hai giao dịch đồng thời.
+Consider transferring funds between two accounts: debiting account A and crediting account B require an appropriate consistency boundary. Hibernate can flush both `UPDATE` statements, but the application must open an enclosing transaction, handle errors, consider isolation/locks, and prevent lost updates under concurrent transactions.
 
-Trong Spring, `@Transactional` trên một phương thức application service thường đánh dấu ranh giới giao dịch, ví dụ:
+In Spring, `@Transactional` on an application service method typically marks the transaction boundary, for example:
 
 ```java
 @Transactional
@@ -188,76 +188,76 @@ public void transfer(Long fromId, Long toId, BigDecimal amount) {
 }
 ```
 
-Đây chỉ là **phác thảo**, chưa phải chức năng chuyển tiền hoàn chỉnh: phải kiểm tra số tiền và quyền truy cập, xử lý tài khoản không tồn tại, khóa/đồng thời, mức isolation, thứ tự khóa, lỗi và lịch sử giao dịch. Chỉ hai lời gọi `debit/credit` không bảo đảm tránh double spending dưới mọi điều kiện đồng thời.
+This is only a **sketch**, not a complete funds-transfer feature: you must validate amounts and permissions, handle missing accounts, concurrency/locking, isolation levels, lock ordering, failures, and ledger/transaction history. Calling `debit`/`credit` alone does not prevent double spending under all concurrency conditions.
 
-Lưu ý trong mô hình Spring dùng proxy, gọi nội bộ từ phương thức này sang phương thức khác trên cùng đối tượng có thể không đi qua interceptor `@Transactional` như mong muốn. Ranh giới thực tế cần được xác nhận ở tầng ứng dụng.
+Note that in Spring's proxy-based model, internal self-calls from one method to another on the same object may bypass the `@Transactional` interceptor as expected. Actual boundaries must be verified at the application layer.
 
-ORM cũng không tự tạo giao dịch nguyên tử giữa một database và một dịch vụ bên ngoài. Nếu vừa ghi đơn hàng vừa gửi email, gọi cổng thanh toán hoặc publish event, cần lựa chọn cơ chế phù hợp: outbox, idempotency, retry có kiểm soát, hoặc saga khi quy trình chạy qua nhiều dịch vụ. Đưa một HTTP call vào phương thức `@Transactional` không biến HTTP call thành một phần có thể rollback của giao dịch database.
+The ORM also does not create atomic transactions spanning a database and an external service. If an operation both writes an order and sends an email, calls a payment gateway, or publishes an event, choose an appropriate pattern: outbox, idempotency, controlled retries, or sagas across multiple services. Placing an HTTP call inside a `@Transactional` method does not make that HTTP call roll back with the database transaction.
 
-### 3.3. Constraint, schema và migration
+### 3.3. Constraints, schema, and migrations
 
-Các annotation mô tả mapping, nhưng **database phải bảo vệ những bất biến có thể áp dụng ở cấp dữ liệu**, nhất là khi có nhiều luồng ghi hoặc nhiều ứng dụng cùng truy cập:
+Annotations describe mappings, while **the database must enforce invariants expressible at the data layer**, especially when multiple writers or multiple applications share access:
 
-- `PRIMARY KEY` bảo đảm định danh bản ghi.
-- `FOREIGN KEY` bảo vệ tham chiếu.
-- `UNIQUE` bảo đảm tính duy nhất đúng phạm vi; nếu hệ thống nhiều tenant, khóa duy nhất có thể cần gồm `tenant_id`.
-- `NOT NULL` và `CHECK` bảo vệ điều kiện mà database có thể kiểm tra.
+- `PRIMARY KEY` guarantees record identity.
+- `FOREIGN KEY` protects referential integrity.
+- `UNIQUE` enforces uniqueness within the right scope; in multi-tenant systems, unique keys may need to include `tenant_id`.
+- `NOT NULL` and `CHECK` guard conditions verifiable by the database.
 
-Ví dụ, kiểm tra “email chưa tồn tại” ở Java rồi mới insert vẫn có race condition: hai request có thể cùng vượt qua kiểm tra. Ràng buộc `UNIQUE` trên database mới đóng vai trò bảo vệ cuối cùng; ứng dụng phải bắt lỗi trùng và trả thông báo phù hợp.
+For example, checking in Java that "email does not exist yet" before inserting still suffers from a race condition: two concurrent requests can both pass the check. A `UNIQUE` constraint on the database serves as the final safeguard; the application must catch the duplicate error and return an appropriate message.
 
-Ứng dụng còn phải quyết định dùng migration có kiểm soát (ví dụ Flyway hoặc Liquibase), thứ tự deploy, backfill dữ liệu, thay đổi schema tương thích với phiên bản ứng dụng cũ và cách rollback. Không nên tùy tiện cho ORM cập nhật cấu trúc database production trong mỗi lần khởi động.
+The application must also decide on controlled migrations (e.g., Flyway or Liquibase), deployment ordering, data backfills, backward-compatible schema changes for older app versions, and rollback plans. Never let the ORM mutate production database structures arbitrarily on every startup.
 
-### 3.4. Quyền truy cập, dữ liệu theo tenant và riêng tư
+### 3.4. Access control, tenant data, and privacy
 
-ORM có thể đọc `PurchaseOrder` với ID đã cho, nhưng **ID hợp lệ không có nghĩa người gọi được phép truy cập**. Phải quyết định và thực thi quy tắc owner/role/tenant.
+The ORM can read a `PurchaseOrder` for a given ID, yet **a valid ID does not mean the caller is authorized to access it**. Owner/role/tenant rules must be decided and enforced.
 
-Một truy vấn có điều kiện `where o.id = :id` có thể đúng cú pháp nhưng vẫn làm lộ đơn của khách hàng khác. Ứng dụng có thể dùng điều kiện `ownerId/tenantId` ngay trong query, kết hợp kiểm tra quyền trong service và cơ chế bảo vệ của database khi phù hợp. Cần kiểm soát nhất quán mọi con đường truy cập, kể cả batch job và native query.
+A query filtering `where o.id = :id` can be syntactically valid while still leaking another customer's order. Applications can include `ownerId/tenantId` conditions directly in queries, paired with service-layer authorization checks and database-level protections where appropriate. Enforce this consistently across all access paths, including batch jobs and native queries.
 
-Việc mã hóa trường nhạy cảm, ẩn dữ liệu trong log, lưu vết truy cập, thời hạn giữ dữ liệu và chính sách xóa là các quyết định thiết kế riêng. Dirty checking không tự tạo audit trail đáp ứng yêu cầu nghiệp vụ.
+Encrypting sensitive fields, redacting logs, audit logging, retention periods, and deletion policies are separate design decisions. Dirty checking does not automatically produce a compliant business audit trail.
 
-### 3.5. Fetch plan, truy vấn và hiệu năng
+### 3.5. Fetch plans, queries, and performance
 
-ORM không biết màn hình danh sách cần 20 dòng tóm tắt hay màn hình chi tiết cần đầy đủ quan hệ. Nếu tải collection lazy cho từng phần tử của danh sách, ứng dụng có thể gặp **N+1 query**:
+The ORM does not know whether a list screen needs 20 summary rows or a detail screen needs full associations. Loading a lazy collection for each element of a list can cause **N+1 queries**:
 
 ```sql
--- Một câu truy vấn lấy N đơn hàng
+-- One query fetching N orders
 SELECT * FROM purchase_orders WHERE owner_id = ?;
 
--- Sau đó mỗi lần truy cập danh sách item của một đơn hàng
+-- Then on each access to an order's items list
 SELECT * FROM order_items WHERE order_id = ?;
 SELECT * FROM order_items WHERE order_id = ?;
--- ... có thể lặp N lần
+-- ... potentially repeated N times
 ```
 
-N+1 không luôn xảy ra, nhưng có thể xuất hiện khi cách truy cập thuộc tính phối hợp không phù hợp với mapping/query. Phương án giải quyết tùy use case: `JOIN FETCH`/entity graph cho dữ liệu cần thiết, batch fetching, query theo projection/DTO hoặc truy vấn riêng theo lô. Không phải cứ chuyển toàn bộ quan hệ sang `EAGER` là tốt.
+N+1 does not always happen, yet it occurs when property access patterns clash with mappings/queries. Solutions depend on the use case: `JOIN FETCH`/entity graphs for needed data, batch fetching, projection/DTO queries, or separate batch queries. Simply switching every relationship to `EAGER` is rarely good.
 
-Ứng dụng cũng phải chọn:
+The application must also decide:
 
-- Giới hạn kích thước kết quả, phân trang, sắp xếp ổn định và chiến lược lọc.
-- Chỉ mục cho các mẫu `WHERE`/`JOIN`/`ORDER BY` thường xuyên.
-- Số truy vấn chấp nhận được, kích thước kết quả, memory của persistence context và chính sách batching.
-- Chỗ nào phù hợp JPQL/HQL, native SQL, projection hoặc truy cập dữ liệu khác.
-- Cách đọc SQL thực tế, execution plan, latency và các chỉ số trong production.
+- Result size limits, pagination, stable ordering, and filtering strategies.
+- Indexes tailored to frequent `WHERE`/`JOIN`/`ORDER BY` patterns.
+- Acceptable query counts, payload sizes, persistence context memory footprint, and batching policies.
+- Where JPQL/HQL, native SQL, projections, or other data-access tools fit best.
+- How to inspect actual SQL, execution plans, latency, and production metrics.
 
-Cẩn trọng khi fetch join một collection rồi phân trang: kết quả hàng SQL bị nhân theo số phần tử liên quan, khiến pagination khó đúng và có thể dẫn đến xử lý trong bộ nhớ hoặc cảnh báo tùy cấu hình/phiên bản. Thường nên phân trang ID của entity gốc rồi fetch dữ liệu chi tiết cho nhóm ID đó, hoặc dùng projection theo nhu cầu.
+Exercise caution when fetch-joining a collection alongside pagination: SQL rows multiply by the number of related child elements, breaking exact pagination and potentially triggering in-memory pagination or warnings depending on configuration/version. Usually it is better to paginate the root entity's IDs first and then fetch detailed data for those IDs, or use a targeted projection.
 
-### 3.6. Đồng thời và xử lý xung đột
+### 3.6. Concurrency and conflict handling
 
-`@Version` cho phép Hibernate thực hiện **optimistic locking** trên entity được cấu hình. Khi hai giao dịch cùng đọc version và cùng sửa bản ghi, một giao dịch có thể thất bại lúc đồng bộ vì version đã thay đổi. ORM giúp *phát hiện* xung đột; ứng dụng quyết định thông báo cho người dùng, tải lại để sửa hay retry có điều kiện.
+`@Version` enables Hibernate to perform **optimistic locking** on configured entities. When two transactions read the same version and update the record, one can fail at synchronization time because the version has changed. The ORM helps *detect* the conflict; the application decides whether to inform the user, reload and re-apply, or conditionally retry.
 
-Nhưng `@Version` không tự giải quyết mọi race condition, đặc biệt các phép kiểm tra tổng hợp qua nhiều hàng, cập nhật tồn kho, phân bổ tài nguyên duy nhất hoặc thay đổi từ bulk SQL không tuân theo cơ chế version. Khi cần, phải thiết kế transaction isolation, pessimistic lock, atomic update với điều kiện, constraint hoặc thuật toán đồng bộ phù hợp.
+However, `@Version` does not resolve every race condition—especially multi-row aggregate checks, inventory decrements, unique resource allocation, or bulk SQL updates that bypass version checks. Where necessary, design transaction isolation, pessimistic locks, conditional atomic updates, constraints, or suitable synchronization algorithms.
 
-### 3.7. Xóa, lưu lịch sử và vòng đời dữ liệu
+### 3.7. Deletion, history retention, and data lifecycle
 
-`entityManager.remove(entity)` có thể tạo SQL xóa, nhưng ORM không biết bản ghi nào phải được lưu giữ vì hóa đơn, đối soát hay quy định retention. Quyết định hard delete, soft delete, archive, cascade, audit và khôi phục dữ liệu thuộc về hệ thống.
+`entityManager.remove(entity)` can emit delete SQL, but the ORM does not know which records must be retained for invoicing, reconciliation, or regulatory retention. Decisions around hard delete, soft delete, archiving, cascades, auditing, and restoration belong to the system.
 
-Ví dụ, cascade remove từ khách hàng sang lịch sử giao dịch có thể hợp lệ về mapping nhưng gây mất dữ liệu nghiêm trọng về nghiệp vụ. Chỉ dùng cascade/orphan removal sau khi xác định rõ quan hệ sở hữu và vòng đời của từng loại entity.
+For instance, cascading deletes from a customer to transaction history may be valid as a mapping yet cause catastrophic business data loss. Only enable cascade/orphan removal after clearly establishing ownership and lifecycles for each entity type.
 
-## 4. Ví dụ xuyên suốt: xác nhận đơn hàng
+## 4. End-to-end example: confirming an order
 
-Xét một use case: người dùng đăng nhập xác nhận đơn hàng của chính mình; đơn chỉ được chuyển từ `DRAFT` sang `CONFIRMED`. Ví dụ dùng **Jakarta Persistence + Hibernate + Spring transaction** để làm rõ ranh giới.
+Consider a use case: an authenticated user confirms their own order; the order may only transition from `DRAFT` to `CONFIRMED`. This example uses **Jakarta Persistence + Hibernate + Spring transactions** to highlight the boundaries.
 
-### 4.1. Entity giữ bất biến nghiệp vụ, ORM giữ mapping
+### 4.1. Entity holds business invariants, ORM holds mapping
 
 ```java
 import jakarta.persistence.*;
@@ -281,7 +281,7 @@ public class PurchaseOrder {
     private long version;
 
     protected PurchaseOrder() {
-        // Constructor cho ORM.
+        // Constructor for ORM.
     }
 
     public PurchaseOrder(String ownerId) {
@@ -315,15 +315,15 @@ enum OrderStatus {
 }
 ```
 
-Vai trò từng phần:
+Role of each part:
 
-- `@Entity`, `@Table`, `@Id`, `@GeneratedValue`, `@Column`, `@Enumerated`: metadata để Hibernate ánh xạ và ghi/đọc entity.
-- `@Version`: yêu cầu kiểm tra phiên bản khi cập nhật managed entity theo cơ chế optimistic locking.
-- `confirm()`: quy tắc nghiệp vụ *chỉ đơn nháp mới được xác nhận*, do chính ứng dụng viết. Hibernate không tự phát minh quy tắc này.
-- `ownerId`: dữ liệu cần để kiểm tra quyền; chỉ khai báo cột chưa làm xuất hiện cơ chế phân quyền.
-- `OrderStatus` lưu kiểu `STRING` giúp dữ liệu dễ đọc hơn cách lưu ordinal, nhưng việc đổi tên giá trị enum vẫn cần tính đến dữ liệu đang lưu và migration.
+- `@Entity`, `@Table`, `@Id`, `@GeneratedValue`, `@Column`, `@Enumerated`: metadata allowing Hibernate to map, read, and write the entity.
+- `@Version`: requires a version check when updating the managed entity under optimistic locking.
+- `confirm()`: business rule *only draft orders may be confirmed*, authored by the application. Hibernate does not invent this rule.
+- `ownerId`: data needed for authorization checks; declaring the column alone does not create authorization enforcement.
+- Storing `OrderStatus` as `STRING` keeps data more readable than ordinal storage, though renaming enum values still requires accounting for existing rows and migrations.
 
-### 4.2. Application service chọn giao dịch và kiểm tra quyền
+### 4.2. Application service sets transaction and checks authorization
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -360,23 +360,23 @@ public class OrderApplicationService {
         }
 
         order.confirm();
-        // Không cần gọi save/update: order là managed.
+        // No need to call save/update: order is managed.
     }
 }
 ```
 
-Trong ví dụ này, `authenticatedUserId` phải do tầng xác thực đáng tin cậy cung cấp, **không lấy nguyên từ request body**. Dự án thực tế cũng cần xác định cách ẩn thông tin tồn tại của đơn khác người dùng, ghi audit và xử lý lỗi thành HTTP response phù hợp.
+In this example, `authenticatedUserId` must come from a trusted authentication layer, **never taken raw from the request body**. Real projects also need to decide how to avoid leaking existence of other users' orders, record audit logs, and map errors to appropriate HTTP responses.
 
-Diễn tiến của `confirm`:
+Execution steps of `confirm`:
 
-1. **Spring transaction manager** mở giao dịch cho phương thức được gọi qua proxy.
-2. **Hibernate** truy xuất `purchase_orders` theo ID (hoặc dùng entity đang có trong persistence context).
-3. **Ứng dụng** kiểm tra bản ghi tồn tại và có thuộc người dùng hiện tại không.
-4. **Entity** thực thi điều kiện chuyển trạng thái.
-5. **Hibernate** phát hiện `status` đổi và tạo SQL cập nhật khi flush.
-6. **Database** thực thi cập nhật theo điều kiện version và các constraint; transaction manager commit hoặc rollback theo kết quả.
+1. **Spring transaction manager** opens a transaction for the proxied method call.
+2. **Hibernate** fetches `purchase_orders` by ID (or returns the entity already in the persistence context).
+3. **The application** verifies the record exists and belongs to the current user.
+4. **The entity** enforces the state transition condition.
+5. **Hibernate** detects `status` changed and generates update SQL upon flush.
+6. **The database** executes the update checking version and constraints; the transaction manager commits or rolls back based on the outcome.
 
-SQL dưới đây chỉ mô tả cơ chế thường gặp, **không phải câu SQL cố định Hibernate luôn sinh ra**:
+The SQL below illustrates the typical mechanism, **not a fixed SQL statement Hibernate always emits**:
 
 ```sql
 UPDATE purchase_orders
@@ -384,76 +384,76 @@ SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu version cũ không còn khớp, optimistic locking báo xung đột. Ứng dụng phải quyết định xử lý xung đột này; không nên retry mù quáng những thao tác có tác động ngoài database.
+If the prior version no longer matches, optimistic locking reports a conflict. The application must decide how to handle that conflict; never blindly retry operations that have side effects outside the database.
 
-Trong `createDraft`, chiến lược `IDENTITY` có thể khiến Hibernate phải thực hiện insert sớm để lấy ID. Đây là ví dụ cho thấy thời điểm phát SQL phụ thuộc chiến lược sinh ID và vòng đời entity; không thể mặc định tất cả insert luôn đợi tới commit.
+In `createDraft`, the `IDENTITY` strategy may require Hibernate to insert early to obtain the generated ID. This shows that SQL emission timing depends on the ID strategy and entity lifecycle; never assume all inserts always wait until commit.
 
-### 4.3. Cần thêm gì trước khi xem đây là tính năng production?
+### 4.3. What else is needed before calling this production-ready?
 
-Dù ví dụ đã thể hiện mapping, dirty checking, transaction và optimistic locking, một tính năng đơn hàng thật còn cần quyết định điều kiện thanh toán, số lượng tồn kho, ràng buộc dữ liệu, cách tạo mã đơn, phân quyền theo tenant, idempotency của yêu cầu lặp, event sau commit, index, observability và kiểm thử cạnh tranh.
+Although the example demonstrates mapping, dirty checking, transactions, and optimistic locking, a real order feature also requires defining payment checks, inventory counts, data constraints, order code generation, tenant isolation, request idempotency, post-commit events, indexes, observability, and concurrency testing.
 
-Những yêu cầu đó không mâu thuẫn với ORM; đó chính là phần ứng dụng phải định nghĩa để ORM thực hiện đúng ý định.
+Those requirements do not conflict with ORM; they are precisely what the application must define so the ORM carries out the intended behavior.
 
-## 5. Những nhầm lẫn thường gặp khi giao quá nhiều trách nhiệm cho ORM
+## 5. Common misconceptions when delegating too much to ORM
 
-### “Có annotation rồi, database sẽ luôn đúng”
+### "With annotations in place, the database will always be right"
 
-Annotation chỉ cung cấp metadata. Nếu schema thực tế thiếu constraint, có luồng native SQL ghi ngoài Hibernate hoặc migration sai, dữ liệu vẫn có thể không hợp lệ. Validation ở Java cải thiện phản hồi lỗi; constraint ở database bảo vệ tính toàn vẹn khi nhiều luồng ghi cùng lúc. Cần thiết kế cả hai theo trách nhiệm riêng.
+Annotations only supply metadata. If the actual schema lacks constraints, native SQL writes outside Hibernate, or a migration is flawed, data can still become invalid. Java validation improves error feedback; database constraints protect integrity across concurrent writers. Both should be designed according to their respective responsibilities.
 
-### “Gọi `save` là đã commit”
+### "Calling `save` means it is committed"
 
-`persist`/`save` thường thay đổi trạng thái trong persistence context; thời điểm phát SQL và commit là các sự kiện khác nhau. Một số thao tác có thể phát SQL sớm, nhưng nếu transaction rollback thì dữ liệu không được xác nhận. Hãy dựa vào transaction boundary thực tế thay vì suy diễn từ tên method.
+`persist`/`save` typically mutates state inside the persistence context; SQL emission and commit are separate events. Some operations may emit SQL early, yet if the transaction rolls back, data is never confirmed. Rely on actual transaction boundaries rather than inferring from method names.
 
-### “Đối tượng Java thay đổi thì database tự thay đổi”
+### "Changing a Java object automatically changes the database"
 
-Dirty checking áp dụng cho **managed entity** trong persistence context thích hợp. Đối tượng mới, DTO, entity detached hoặc một object được xây từ JSON không tự được đồng bộ. Ngược lại, bulk update JPQL/SQL có thể bỏ qua trạng thái các entity đang managed, nên cần chủ động xử lý đồng bộ persistence context nếu dùng kiểu cập nhật này.
+Dirty checking applies to **managed entities** inside an appropriate persistence context. New objects, DTOs, detached entities, or objects deserialized from JSON are not automatically synchronized. Conversely, bulk JPQL/SQL updates can bypass managed entity state in memory, requiring proactive synchronization of the persistence context when using such updates.
 
-### “ORM sẽ tự chọn truy vấn nhanh nhất”
+### "The ORM will automatically pick the fastest query"
 
-Hibernate sinh SQL dựa trên mapping và câu query, nhưng có thể tạo nhiều round-trip, join dư dữ liệu hoặc tải collection không cần thiết. ORM không thay thế được thiết kế index, hiểu kế hoạch thực thi, chọn fetch plan và đo hiệu năng thực tế.
+Hibernate generates SQL from mappings and queries, yet it can produce extra round-trips, oversized joins, or unneeded collection loads. ORM cannot replace index design, execution plan analysis, fetch plan selection, and real performance measurement.
 
-### “`LAZY` lúc nào cũng tốt” hoặc “`EAGER` lúc nào cũng tốt”
+### "`LAZY` is always good" or "`EAGER` is always good"
 
-`LAZY` giúp trì hoãn đọc, nhưng truy cập quan hệ ngoài persistence context phù hợp có thể gây lỗi lazy initialization; truy cập trong vòng lặp có thể phát sinh N+1. `EAGER` làm tăng dữ liệu tải mặc định và cũng có thể sinh nhiều truy vấn. Nên chọn fetch plan theo từng use case. Ví dụ, truy vấn danh sách thường phù hợp DTO/projection, còn màn hình chi tiết cần quan hệ cụ thể.
+`LAZY` defers loading, though accessing relationships outside an appropriate persistence context can trigger lazy initialization errors, and accessing them in loops can trigger N+1 queries. `EAGER` inflates default payloads and can still emit multiple queries. Choose fetch plans per use case. For instance, list queries typically suit DTOs/projections, while detail screens load specific relationships.
 
-### “Cascade giúp khỏi phải nghĩ về vòng đời dữ liệu”
+### "Cascading removes the need to think about data lifecycles"
 
-Cascade là **quy tắc lan truyền thao tác** mà chính ứng dụng khai báo. `CascadeType.ALL` không phải lựa chọn mặc định an toàn: nó gồm cả remove, có thể đi ngược quy tắc lưu lịch sử. Chọn cascade dựa trên aggregate và chính sách xóa được định nghĩa rõ.
+Cascade is a **propagation rule** declared by the application itself. `CascadeType.ALL` is not a safe default: it includes remove, which can violate history retention rules. Choose cascades based on clearly defined aggregates and deletion policies.
 
-### “`@Version` giải quyết mọi xung đột”
+### "`@Version` solves all conflicts"
 
-Optimistic locking chủ yếu phát hiện ghi đè trên entity có version khi thao tác đi qua cơ chế phù hợp. Nó không tự kiểm tra mọi bất biến liên hàng hoặc nghiệp vụ đa giao dịch. Phải kết hợp transaction, constraint và cơ chế đồng thời theo loại xung đột.
+Optimistic locking mainly detects lost updates on a versioned entity when operations go through the proper mechanism. It does not automatically validate cross-row invariants or multi-transaction business rules. Combine transactions, constraints, and concurrency strategies suited to each conflict type.
 
-### “Đã dùng ORM thì không cần biết SQL”
+### "Once using ORM, you don't need to know SQL"
 
-Đọc hiểu SQL vẫn cần thiết để phân tích truy vấn chậm, số câu query, index, lock, deadlock và sự khác biệt giữa các database. Người dùng ORM giỏi hiểu cả mô hình đối tượng **lẫn** mô hình quan hệ.
+Reading and understanding SQL remains essential for diagnosing slow queries, query counts, indexes, locks, deadlocks, and database differences. Skilled ORM users understand both the object model **and** the relational model.
 
-## 6. Cách phân chia trách nhiệm cho một use case mới
+## 6. How to divide responsibilities for a new use case
 
-Khi chuẩn bị triển khai một chức năng có lưu trữ, có thể suy nghĩ theo trình tự sau:
+When preparing to implement a feature with persistence, walk through this sequence:
 
-1. **Định nghĩa kết quả nghiệp vụ**: ai được thực hiện, điều kiện trước/sau, lỗi nào phải trả, điều gì không bao giờ được vi phạm.
-2. **Thiết kế dữ liệu và constraint**: entity, khóa, quan hệ, tính duy nhất, phạm vi tenant, kiểu dữ liệu và migration.
-3. **Chọn giao dịch và chiến lược đồng thời**: thay đổi nào phải nguyên tử, cần optimistic hay pessimistic lock, lỗi xung đột được xử lý ra sao.
-4. **Chọn mapping phù hợp**: ID strategy, quan hệ, cascade, ownership, các converter và lifecycle.
-5. **Thiết kế đường đọc**: query, projection, fetch plan, pagination, index và số SQL dự kiến.
-6. **Ủy quyền việc cơ học cho Hibernate**: mapping hàng ↔ entity, parameter binding, persistence context, dirty checking và SQL DML.
-7. **Xác định hành vi bên ngoài transaction**: thông báo, thanh toán, phát sự kiện, retry và idempotency nếu có.
+1. **Define business outcomes**: who may execute it, preconditions/postconditions, which errors to return, and what must never be violated.
+2. **Design data and constraints**: entities, keys, relationships, uniqueness, tenant scope, data types, and migrations.
+3. **Choose transactions and concurrency strategy**: which changes must be atomic, whether optimistic or pessimistic locking is needed, and how conflicts are handled.
+4. **Choose appropriate mappings**: ID strategy, relationships, cascades, ownership, converters, and lifecycle hooks.
+5. **Design read paths**: queries, projections, fetch plans, pagination, indexes, and expected SQL counts.
+6. **Delegate mechanical work to Hibernate**: row ↔ entity mapping, parameter binding, persistence context, dirty checking, and DML SQL.
+7. **Define out-of-transaction behavior**: notifications, payments, event publishing, retries, and idempotency if applicable.
 
-Thí dụ cụ thể:
+Concrete examples:
 
-| Yêu cầu | Nơi quyết định/chịu trách nhiệm chủ yếu |
+| Requirement | Primary decision/responsibility owner |
 |---|---|
-| “Chỉ chủ đơn hàng được xác nhận đơn” | Authentication/authorization và application service |
-| “Đơn đã xác nhận không được chuyển về nháp” | Domain invariant; thêm bảo vệ dữ liệu khi phù hợp |
-| “Trạng thái sửa được ghi xuống bảng” | Hibernate dirty checking + SQL trong transaction |
-| “Không để hai yêu cầu ghi đè thay đổi của nhau” | Chiến lược concurrency ứng dụng chọn; Hibernate hỗ trợ `@Version` |
-| “Mã đơn không trùng” | Thiết kế khóa duy nhất + constraint trong database; ứng dụng xử lý lỗi |
-| “Danh sách 20 đơn tải nhanh” | Query/projection, pagination, index, đo lường; Hibernate thực thi |
-| “Thông báo không bị mất khi commit thành công” | Thiết kế tích hợp đáng tin cậy, chẳng hạn transactional outbox |
+| "Only the order owner can confirm the order" | Authentication/authorization and application service |
+| "Confirmed orders cannot revert to draft" | Domain invariant; backed by data safeguards where suitable |
+| "Modified status is written to the table" | Hibernate dirty checking + SQL inside transaction |
+| "Prevent two requests from overwriting each other's changes" | Concurrency strategy chosen by application; Hibernate assists with `@Version` |
+| "Order codes must be unique" | Unique key design + database constraint; application handles errors |
+| "20-order list loads quickly" | Query/projection, pagination, indexes, measurement; Hibernate executes |
+| "Notification is never lost after successful commit" | Reliable integration design, such as transactional outbox |
 
-## 7. Kết luận
+## 7. Conclusion
 
-Hibernate tự động hóa phần lớn công việc **chuyển trạng thái đối tượng Java thành thao tác lưu trữ quan hệ**: mapping, sinh và thực thi SQL, quản lý entity, dirty checking, đồng bộ quan hệ và các cơ chế hỗ trợ giao dịch, khóa, cache khi sử dụng phù hợp. Nhờ đó, ứng dụng không phải lặp lại hàng trăm đoạn JDBC.
+Hibernate automates most of the work of **translating Java object state into relational storage operations**: mappings, SQL generation and execution, entity tracking, dirty checking, relationship synchronization, and transaction, locking, and caching support when used appropriately. As a result, applications avoid repeating hundreds of JDBC boilerplate blocks.
 
-Đổi lại, ứng dụng phải tiếp tục sở hữu các quyết định làm nên tính đúng đắn của hệ thống: **nghiệp vụ, phân quyền, nhất quán giao dịch, mô hình dữ liệu, constraint, migration, chiến lược đọc dữ liệu, concurrency và hiệu năng**. Dùng ORM hiệu quả là biết phần việc nào có thể để framework thực thi và phần việc nào bắt buộc phải được xác định rõ trước khi ORM chạm vào database.
+In return, the application must continue owning the decisions that make the system correct: **business rules, authorization, transaction consistency, data modeling, constraints, migrations, read strategies, concurrency, and performance**. Using ORM effectively means knowing what work the framework can execute and what decisions must be explicitly settled before the ORM ever touches the database.

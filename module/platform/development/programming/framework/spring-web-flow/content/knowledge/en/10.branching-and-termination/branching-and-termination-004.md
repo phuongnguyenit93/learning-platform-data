@@ -1,62 +1,62 @@
-# Lựa chọn decision-state hay action-state theo trách nhiệm
+# Choosing `decision-state` vs. `action-state` by Responsibility
 
-## 1. Vấn đề: cùng rẽ nhánh nhưng không cùng trách nhiệm
+## 1. The Problem: Both Branch, Yet Different Responsibilities
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một hành trình web nhiều bước được mô hình hóa bằng **state**, **event**, **transition** và **subflow** thay vì để logic điều hướng rải rác trong controller. Trong chương **Rẽ nhánh và kết thúc**, hai loại state dễ gây nhầm lẫn nhất là `decision-state` và `action-state`.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a multi-step web journey is modeled using **states**, **events**, **transitions**, and **subflows** rather than scattering navigation logic across controllers. In the **Branching and Termination** chapter, the two state types most easily confused are `decision-state` and `action-state`.
 
-Giả sử người dùng gửi form đăng ký dịch vụ. Ứng dụng phải quyết định:
+Suppose a user submits a service registration form. The application must decide:
 
-- Nếu đã có thông tin định danh hợp lệ, đi tới bước xem lại.
-- Nếu cần thêm giấy tờ, mở bước bổ sung hồ sơ.
-- Khi bấm **Xác nhận**, gọi service để ghi nhận đăng ký và chuyển tới màn hình hoàn tất.
-- Nếu service không thành công, hiển thị lỗi phù hợp mà không tạo bản ghi trùng.
+- If valid identity information is already present, go to the review step.
+- If additional documents are needed, open the document supplement step.
+- When clicking **Confirm**, call a service to record the registration and transition to the completion screen.
+- If the service does not succeed, display an appropriate error without creating a duplicate record.
 
-Cả hai loại state đều có thể dẫn đến state kế tiếp, nhưng mục đích thiết kế khác nhau:
+Both state types can lead to a next state, but their design purposes differ:
 
-- **`decision-state`:** diễn đạt **quy tắc chọn đường đi**, thường là một phép kiểm tra điều kiện đơn giản, chỉ đọc dữ liệu hiện có.
-- **`action-state`:** **thực thi một hay nhiều action** rồi phản ứng với **event kết quả** của action đó, ví dụ gọi service, chuẩn bị dữ liệu, thực hiện command hoặc nhận trạng thái nghiệp vụ.
+- **`decision-state`:** expresses **a rule for picking a path**, typically a simple conditional check that only reads existing data.
+- **`action-state`:** **executes one or more actions** and then reacts to the **outcome event** of those actions, such as calling a service, preparing data, executing a command, or receiving a business status.
 
-> **Quy tắc thực hành:** Nếu câu hỏi chính là “**nên đi nhánh nào dựa trên dữ liệu đã có?**”, hãy cân nhắc `decision-state`. Nếu câu hỏi chính là “**cần thực hiện công việc gì rồi mới biết kết quả để đi tiếp?**”, hãy cân nhắc `action-state`.
+> **Practical rule:** If the primary question is "**which branch should be taken based on existing data?**", consider `decision-state`. If the primary question is "**what work needs to be performed before knowing the outcome to proceed?**", consider `action-state`.
 
-Đây là **quy ước thiết kế**, không phải giới hạn kỹ thuật tuyệt đối: `action-state` vẫn có thể gọi một phương thức Boolean thuần để chọn `yes/no`. Tuy vậy, dùng đúng state theo trách nhiệm giúp flow dễ đọc, dễ kiểm thử, ít side effect ngoài ý muốn và dễ phục hồi khi lỗi.
+This is a **design convention**, not an absolute technical limitation: an `action-state` can still call a pure Boolean method to pick `yes/no`. Nevertheless, using the right state for its responsibility makes flows easier to read, easier to test, less prone to unintended side effects, and easier to recover on failure.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cơ chế `<decision-state>` với `<if test="..." then="..." else="..."/>`.
-2. Giải thích `<action-state>`, `<evaluate>` và transition dựa trên event kết quả.
-3. Đọc đúng mapping từ `Boolean`, `String`, `Enum` và các kiểu kết quả khác.
-4. Tách bước **thực hiện** khỏi bước **quyết định** trong cùng một flow.
-5. Áp dụng form binding, validation, flow scope, exception handling và end-state đúng vị trí.
-6. Chọn cách kiểm thử nhằm tránh lỗi chọn sai nhánh và thực thi nghiệp vụ lặp lại.
+1. Explain the mechanism of `<decision-state>` with `<if test="..." then="..." else="..."/>`.
+2. Explain `<action-state>`, `<evaluate>`, and transitions based on outcome events.
+3. Read the mapping from `Boolean`, `String`, `Enum`, and other return types accurately.
+4. Separate the **execution** step from the **decision** step within the same flow.
+5. Apply form binding, validation, flow scope, exception handling, and `end-state` in the right places.
+6. Choose testing strategies to avoid wrong-branch errors and repeated business execution.
 
-## 2. Bản đồ điều hướng của một flow
+## 2. Navigation Map of a Flow
 
 ```mermaid
 flowchart TD
-    V["view-state: nhập thông tin"] -->|"event continue, form hợp lệ"| D{"decision-state: cần giao hàng?"}
-    D -->|"true"| A["action-state: tính phí giao hàng"]
-    D -->|"false"| R["view-state: xem lại"]
+    V["view-state: enter info"] -->|"event continue, valid form"| D{"decision-state: delivery needed?"}
+    D -->|"true"| A["action-state: calculate shipping fee"]
+    D -->|"false"| R["view-state: review"]
     A -->|"success"| R
-    R -->|"event confirm"| S["action-state: ghi đơn hàng"]
+    R -->|"event confirm"| S["action-state: save order"]
     S -->|"success"| E["end-state: completed"]
     R -->|"event back"| V
     V -->|"event cancel"| C["end-state: cancelled"]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- `view-state` **render UI và tạm dừng** flow để chờ event của người dùng.
-- `decision-state` đọc điều kiện rồi chuyển sang một state khác **không tự render form**.
-- `action-state` thực thi action rồi chuyển state theo outcome **không tự render form**.
-- `end-state` kết thúc flow, trả outcome cho handler hoặc flow gọi nó dưới dạng subflow.
+- `view-state` **renders the UI and pauses** the flow to wait for a user event.
+- `decision-state` reads a condition and transitions to another state **without rendering a form itself**.
+- `action-state` executes an action and transitions by outcome **without rendering a form itself**.
+- `end-state` terminates the flow and returns an outcome to the handler or to a parent flow calling it as a subflow.
 
-Một HTTP request có thể đi xuyên qua **nhiều** decision/action states trước khi tạm dừng tại view-state hoặc kết thúc. Không nên hiểu “mỗi state tương ứng một trang” hay “mỗi state tương ứng một request”.
+A single HTTP request can pass through **multiple** decision/action states before pausing at a `view-state` or terminating. Do not assume "one state equals one page" or "one state equals one request."
 
-## 3. decision-state: chỉ cần quyết định đi nhánh nào
+## 3. `decision-state`: Only Deciding Which Branch to Take
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <decision-state id="routeDelivery">
@@ -66,32 +66,32 @@ Cú pháp cơ bản:
 </decision-state>
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Chức năng |
+| Attribute | Function |
 | --- | --- |
-| `id` của `decision-state` | Tên state cho các transition khác trỏ tới |
-| `test` | Biểu thức trả giá trị Boolean để xét nhánh |
-| `then` | State đích khi điều kiện đúng |
-| `else` | State đích khi điều kiện sai |
+| `id` of `decision-state` | State name for other transitions to point to |
+| `test` | Expression returning a Boolean value to evaluate branches |
+| `then` | Target state when the condition is true |
+| `else` | Target state when the condition is false |
 
-Trong ví dụ, `checkoutDraft` là model của flow, và `requiresDelivery()` là một phương thức thuộc model. Nếu trả `true`, Web Flow vào `prepareDelivery`; nếu `false`, đi thẳng tới `reviewOrder`.
+In the example, `checkoutDraft` is the flow model, and `requiresDelivery()` is a method on the model. If it returns `true`, Web Flow enters `prepareDelivery`; if `false`, it goes straight to `reviewOrder`.
 
-Cơ chế này thích hợp khi dữ liệu cần ra quyết định **đã sẵn có** và việc kiểm tra có thể thực hiện tức thời.
+This mechanism fits when the data needed for the decision **is already available** and the check can be performed instantaneously.
 
-### 3.1. Ưu điểm của decision-state
+### 3.1. Advantages of `decision-state`
 
-- Biểu thức điều kiện được thể hiện **trực tiếp** trong XML: người đọc nhìn thấy ngay nhánh `then` và `else`.
-- Không phải tự quy đổi `true` thành một tên event `yes` rồi viết hai `transition`.
-- Tách việc lựa chọn đường đi khỏi form/view, action nghiệp vụ và dữ liệu request.
-- Một state có thể được dùng làm điểm phân luồng chung sau nhiều nguồn vào.
+- The conditional expression is shown **directly** in XML: readers immediately see the `then` and `else` branches.
+- No need to mentally translate `true` into a `yes` event name and write two `<transition>` elements.
+- Separates path selection from form/view, business actions, and request data.
+- A single state can serve as a shared routing point after multiple entry paths.
 
-### 3.2. Điều kiện nên thuần và ít tốn kém
+### 3.2. Conditions Should Be Pure and Inexpensive
 
-Một phương thức được gọi trong `test` có thể về kỹ thuật thực hiện I/O, gửi email hoặc ghi database, nhưng đây là **mùi thiết kế không tốt**:
+A method called in `test` can technically perform I/O, send emails, or write to a database, but that is a **bad design smell**:
 
 ```xml
-<!-- Tránh: predicate có side effect và tên hàm đánh lừa người đọc. -->
+<!-- Avoid: predicate with side effects and a misleading method name. -->
 <decision-state id="routePayment">
     <if test="paymentService.chargeCardAndReturnSuccess(draft)"
         then="finished"
@@ -99,9 +99,9 @@ Một phương thức được gọi trong `test` có thể về kỹ thuật th
 </decision-state>
 ```
 
-Vấn đề không phải Web Flow cấm expression gọi service; vấn đề là “kiểm tra điều kiện” lại có **tác dụng phụ**. Nếu flow được thử lại hay snapshot cũ được khôi phục, operation có thể chạy lại mà người bảo trì không nhận ra.
+The issue is not that Web Flow forbids expressions from calling services; the issue is that a "condition check" has **side effects**. If the flow is retried or an old snapshot is restored, the operation can run again without maintainers noticing.
 
-Nên chọn:
+Prefer:
 
 ```xml
 <action-state id="chargePayment">
@@ -111,11 +111,11 @@ Nên chọn:
 </action-state>
 ```
 
-Ví dụ này giả định phương thức `charge` trả về enum có các hằng `APPROVED` và `DECLINED`. Trong dự án thật vẫn phải xử lý timeout, exception, trạng thái chưa xác định và idempotency.
+This example assumes `charge` returns an enum with constants `APPROVED` and `DECLINED`. In a real project, you must still handle timeouts, exceptions, undetermined statuses, and idempotency.
 
-### 3.3. Khi có nhiều hơn hai nhánh
+### 3.3. When There Are More Than Two Branches
 
-Cách dễ kiểm thử là chia thành nhiều decision states nhỏ, mỗi state thể hiện một câu hỏi:
+A testable approach is splitting into small decision states, each representing one question:
 
 ```xml
 <decision-state id="checkAccount">
@@ -131,11 +131,11 @@ Cách dễ kiểm thử là chia thành nhiều decision states nhỏ, mỗi sta
 </decision-state>
 ```
 
-Lợi ích là mỗi điều kiện có tên, câu hỏi và đích rành mạch. Khi số nhánh nhiều hoặc logic phức tạp, có thể chuyển quy tắc sang một **domain service** trả về kết quả kiểu enum, rồi dùng `action-state` để dispatch theo outcome, hoặc tính result rồi dùng các decision-state riêng.
+The benefit is that each condition has a clear name, question, and target. When there are many branches or complex logic, you can move the rules into a **domain service** returning an enum result, and then use `action-state` to dispatch by outcome, or compute the result and use separate decision-states.
 
-## 4. action-state: thực hiện action rồi chọn transition
+## 4. `action-state`: Execute an Action, Then Select a Transition
 
-Cú pháp thông dụng:
+Common syntax:
 
 ```xml
 <action-state id="calculateDeliveryFee">
@@ -145,24 +145,24 @@ Cú pháp thông dụng:
 </action-state>
 ```
 
-Ở đây có **hai kết quả khác nhau**:
+Here there are **two distinct results**:
 
-1. **Dữ liệu kết quả:** `deliveryService.quote(...)` trả về DTO, được lưu tại `flowScope.deliveryQuote` nhờ `result`.
-2. **Event điều hướng:** outcome của action được Web Flow chuyển thành event, rồi so với `<transition on="...">`. Với kết quả DTO thông thường, event là `success`.
+1. **Result data:** `deliveryService.quote(...)` returns a DTO, stored in `flowScope.deliveryQuote` via `result`.
+2. **Navigation event:** the action's outcome is converted by Web Flow into an event and matched against `<transition on="...">`. For a regular DTO return value, the event is `success`.
 
-`action-state` không phải trang UI; nó chạy action khi được đi vào và tìm transition phù hợp. Thao tác có thể là phép tính thuần, truy vấn dữ liệu, gửi command nghiệp vụ hoặc gọi một integration service.
+An `action-state` is not a UI page; it runs actions when entered and looks for a matching transition. The operation may be a pure calculation, a data query, a business command, or an integration service call.
 
-### 4.1. Các trường hợp thích hợp với action-state
+### 4.1. Cases Well Suited for `action-state`
 
-- Cần gọi `orderService.submit(...)` để ghi đơn, rồi tùy kết quả đi tiếp.
-- Cần đọc dữ liệu từ API hoặc database và lưu kết quả vào `flowScope`.
-- Cần tính giá, kiểm tra hạn mức bằng service rồi sử dụng DTO kết quả ở view kế tiếp.
-- Cần thực thi một action rồi chọn nhánh theo trạng thái trả về `Enum`/`String`/`Boolean`.
-- Cần tách một thao tác nghiệp vụ rõ ràng để log, đo thời gian và kiểm thử độc lập.
+- Calling `orderService.submit(...)` to save an order and proceeding based on the result.
+- Reading data from an API or database and storing the result in `flowScope`.
+- Calculating prices or checking limits via a service and using the resulting DTO in the next view.
+- Executing an action and branching on the returned `Enum`/`String`/`Boolean` status.
+- Isolating a clear business operation for logging, timing, and independent testing.
 
-### 4.2. Action-state có thể xử lý điều kiện Boolean
+### 4.2. `action-state` Can Handle Boolean Conditions
 
-Ví dụ từ tài liệu Spring Web Flow:
+Example from the Spring Web Flow documentation:
 
 ```xml
 <action-state id="moreAnswersNeeded">
@@ -172,9 +172,9 @@ Ví dụ từ tài liệu Spring Web Flow:
 </action-state>
 ```
 
-Nếu `moreAnswersNeeded()` trả về `true`, event là `yes`; nếu trả về `false`, event là `no`.
+If `moreAnswersNeeded()` returns `true`, the event is `yes`; if `false`, the event is `no`.
 
-Cùng ý tưởng có thể diễn đạt ngắn gọn hơn bằng `decision-state`:
+The same idea can be expressed more concisely with `decision-state`:
 
 ```xml
 <decision-state id="moreAnswersNeeded">
@@ -184,39 +184,39 @@ Cùng ý tưởng có thể diễn đạt ngắn gọn hơn bằng `decision-sta
 </decision-state>
 ```
 
-**Hai cấu hình có thể đạt cùng kết quả điều hướng.** Nếu không cần lưu kết quả hay làm thêm công việc, `decision-state` thường cho thấy mục đích “đang quyết định” rõ hơn. Nếu action trả về nhiều outcome hoặc phải lưu dữ liệu, `action-state` có thể phù hợp hơn.
+**Both configurations can achieve the same navigation result.** If you do not need to store a result or perform extra work, `decision-state` usually communicates the "making a decision" intent more clearly. If the action returns multiple outcomes or needs to store data, `action-state` may fit better.
 
-## 5. So sánh theo trách nhiệm, không chỉ theo cú pháp
+## 5. Comparing by Responsibility, Not Just Syntax
 
-| Tiêu chí | `decision-state` | `action-state` |
+| Criterion | `decision-state` | `action-state` |
 | --- | --- | --- |
-| Ý định chính | Chọn nhánh | Thực thi action rồi xử lý outcome |
-| Cú pháp trung tâm | `<if test="..." then="..." else="..."/>` | `<evaluate .../>` và `<transition on="...">` |
-| Đầu vào thường gặp | Boolean condition từ state/model sẵn có | Service/POJO action và context |
-| Kết quả chuyển state | Theo điều kiện `true/false` | Theo event ID của action |
-| Lưu DTO trả về vào scope | Không phải trọng tâm | Rất tự nhiên qua `result="flowScope.x"` |
-| Gọi database hoặc external service | Có thể về kỹ thuật nhưng nên tránh trong predicate | Đúng vị trí khi cần thao tác thật |
-| Cần xử lý nhiều trạng thái `Enum` | Phải biến đổi thành nhiều điều kiện | Có thể map enum thành các transition |
-| Side effect | Nên không có | Có thể có, nhưng phải quản lý idempotency |
-| Mức dễ đọc | Cao cho một câu hỏi Boolean | Cao cho một hành động có kết quả |
-| Dễ kiểm thử | Test true/false → đích | Mock action outcome, dữ liệu và side effect |
-| Có render giao diện? | Không | Không |
-| Có tự kết thúc flow? | Không; phải chuyển tới `end-state` | Không; phải chuyển tới `end-state` |
+| Primary intent | Choose a branch | Execute an action, then handle its outcome |
+| Core syntax | `<if test="..." then="..." else="..."/>` | `<evaluate .../>` and `<transition on="...">` |
+| Typical input | Boolean condition from existing state/model | Service/POJO action and context |
+| State transition result | Based on `true/false` condition | Based on the action's event ID |
+| Storing returned DTO in scope | Not the focus | Natural via `result="flowScope.x"` |
+| Calling database or external service | Technically possible, but avoid in predicates | Right place when real operations are needed |
+| Handling multiple `Enum` states | Must convert into multiple conditions | Can map enum values directly to transitions |
+| Side effects | Should have none | May have side effects, must manage idempotency |
+| Readability | High for a single Boolean question | High for an action with outcomes |
+| Testability | Test true/false → target | Mock action outcome, data, and side effects |
+| Renders a UI? | No | No |
+| Ends flow automatically? | No; must transition to an `end-state` | No; must transition to an `end-state` |
 
-**Không có quy tắc “decision-state nhanh hơn action-state”.** Chi phí đáng kể thường đến từ expression/service, database và network, không phải tên loại state. Lựa chọn nên dựa vào trách nhiệm, observability, tính dễ đọc và khả năng kiểm thử.
+**There is no rule that "`decision-state` is faster than `action-state`."** Significant cost usually comes from expressions/services, databases, and networks, not the state type name. Base your choice on responsibility, observability, readability, and testability.
 
-## 6. Hiểu đúng event mapping của action-state
+## 6. Understanding Event Mapping in `action-state`
 
-Một action thường gọi phương thức Java thông qua `<evaluate>`. Web Flow chuyển kết quả của action thành một `Event` để so với các `transition`.
+An action typically invokes a Java method via `<evaluate>`. Web Flow converts the action's result into an `Event` to match against `transition` elements.
 
-| Kiểu kết quả Java | Event ID thông dụng | Ví dụ |
+| Java Return Type | Common Event ID | Example |
 | --- | --- | --- |
-| `String` | Nội dung chuỗi | `"approved"` → `on="approved"` |
-| `Boolean` | `yes` cho `true`, `no` cho `false` | `true` → `on="yes"` |
-| `Enum` | Tên hằng enum | `APPROVED` → `on="APPROVED"` |
-| Kiểu khác, ví dụ DTO | `success` | `OrderReceipt` → `on="success"` |
+| `String` | The string content | `"approved"` → `on="approved"` |
+| `Boolean` | `yes` for `true`, `no` for `false` | `true` → `on="yes"` |
+| `Enum` | Enum constant name | `APPROVED` → `on="APPROVED"` |
+| Other types, e.g., DTO | `success` | `OrderReceipt` → `on="success"` |
 
-Ví dụ theo trạng thái enum:
+Enum status example:
 
 ```java
 package com.example.checkout;
@@ -237,21 +237,21 @@ public enum EligibilityStatus {
 </action-state>
 ```
 
-Ở đây `assess` cần có hợp đồng trả về `EligibilityStatus` (hoặc kết quả được ánh xạ thành event tương ứng). Nếu đổi enum constant trong Java, các `on` trong XML cũng phải được cập nhật.
+Here, `assess` must adhere to a contract returning `EligibilityStatus` (or a result mapped to the corresponding events). If an enum constant changes in Java, the `on` attributes in XML must be updated too.
 
-### 6.1. Event kết quả không phải exception
+### 6.1. Outcome Events Are Not Exceptions
 
-Nếu `eligibilityService.assess(draft)` ném `SQLException` hoặc exception mạng, framework **không mặc nhiên chuyển nó thành event `error`**. Một transition `on="error"` chỉ hoạt động khi action có kết quả event `error` theo hợp đồng hoặc exception handler tương ứng đã xử lý để tạo outcome phù hợp.
+If `eligibilityService.assess(draft)` throws a `SQLException` or network exception, the framework **does not automatically turn it into an `error` event**. A transition `on="error"` only triggers when the action produces an `error` event by contract or an exception handler handles it to produce a matching outcome.
 
-Phân biệt:
+Distinguish:
 
-- **Outcome dự kiến:** hồ sơ không đủ điều kiện → có thể trả `REJECTED`.
-- **Lỗi kỹ thuật:** database không truy cập được → exception cần log, retry/rollback/handler phù hợp.
-- **Form không hợp lệ:** validation báo lỗi ở `view-state`, thường giữ nguyên view chứ chưa đến bước `checkEligibility`.
+- **Expected outcome:** application is ineligible → can return `REJECTED`.
+- **Technical error:** database unreachable → exception needs logging, retry/rollback/appropriate handler.
+- **Invalid form:** validation reports errors in `view-state`, usually staying on the view before ever reaching `checkEligibility`.
 
-### 6.2. Chuỗi nhiều action trong action-state
+### 6.2. Chaining Multiple Actions Inside `action-state`
 
-`action-state` có thể chứa nhiều action. Theo tài liệu Spring Web Flow, engine thực hiện chúng theo thứ tự và sau **mỗi action** kiểm tra outcome có khớp một transition hay không. Khi có transition khớp, engine rời state và **những action phía sau không tiếp tục chạy**.
+An `action-state` can contain multiple actions. Per the Spring Web Flow documentation, the engine executes them in order and after **each action** checks whether the outcome matches a transition. When a transition matches, the engine leaves the state and **subsequent actions do not run**.
 
 ```xml
 <action-state id="prepareData">
@@ -267,33 +267,33 @@ Phân biệt:
 </action-state>
 ```
 
-`name` trên từng action có thể được dùng để định danh outcome với tên đủ điều kiện, ví dụ `loadOptions.success`. Ví dụ giả định `normalize` thành công và không có transition bắt event của nó; engine tiếp tục chạy action thứ hai.
+`name` on each action can be used to qualify the outcome with a scoped name, such as `loadOptions.success`. The example assumes `normalize` succeeds and no transition catches its event; the engine proceeds to run the second action.
 
-Đây là dạng **Chain of Responsibility**, không phải pipeline luôn chạy hết mọi action. Khi công việc có side effect cần thực hiện cùng một transaction, thường nên gom chúng vào **một service method** có hợp đồng rõ ràng thay vì phụ thuộc chuỗi action XML dài.
+This behaves like **Chain of Responsibility**, not a pipeline that always runs every action. When work with side effects must execute within one transaction, it is usually better to group it into **a single service method** with a clear contract rather than relying on a long XML action chain.
 
-## 7. Bốn câu hỏi quyết định chọn state
+## 7. Four Questions to Decide on a State
 
-Trước khi thêm state, hãy trả lời:
+Before adding a state, answer:
 
-1. **Chỉ cần kiểm tra dữ liệu đã có?** Ưu tiên `decision-state` với Boolean condition thuần.
-2. **Cần gọi một operation để tạo/thay đổi dữ liệu?** Dùng `action-state` hoặc action ở transition phù hợp.
-3. **Cần lưu DTO rồi dựa vào thuộc tính của DTO để rẽ nhánh?** Kết hợp `action-state` để tính/lưu và `decision-state` để quyết định.
-4. **Chỉ cần chuyển trang khi người dùng bấm nút?** Có thể dùng trực tiếp `view-state` cùng `transition on="event"`, không cần thêm state trung gian.
+1. **Only need to check existing data?** Prefer `decision-state` with a pure Boolean condition.
+2. **Need to invoke an operation to create/modify data?** Use `action-state` or an action on the appropriate transition.
+3. **Need to store a DTO and then branch on a property of that DTO?** Combine `action-state` to compute/store and `decision-state` to decide.
+4. **Only need to switch pages when the user clicks a button?** Use `view-state` directly with `transition on="event"`, without adding an intermediate state.
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu mới"] --> B{"Có phải xử lý event từ form?"}
-    B -->|"Có, chỉ điều hướng"| V["view-state transition"]
-    B -->|"Không / sau transition"| C{"Cần gọi operation hoặc ghi result?"}
-    C -->|"Không, chỉ Boolean"| D["decision-state"]
-    C -->|"Có"| E{"Có cần phân nhánh theo DTO?"}
-    E -->|"Không, dùng action outcome"| F["action-state"]
-    E -->|"Có"| G["action-state → decision-state"]
+    A["New requirement"] --> B{"Handling a form event?"}
+    B -->|"Yes, navigation only"| V["view-state transition"]
+    B -->|"No / after transition"| C{"Need to run an operation or store a result?"}
+    C -->|"No, Boolean only"| D["decision-state"]
+    C -->|"Yes"| E{"Need to branch on a DTO?"}
+    E -->|"No, use action outcome"| F["action-state"]
+    E -->|"Yes"| G["action-state → decision-state"]
 ```
 
-Đây là một **decision aid**, không phải luật bắt buộc của parser. Có thể chọn kiến trúc khác khi domain logic phức tạp, nhưng lựa chọn phải có lý do rõ và được test.
+This is a **decision aid**, not a parser-enforced rule. You may choose a different architecture when domain logic is complex, as long as the choice has a clear rationale and is tested.
 
-### 7.1. Ví dụ chỉ cần rẽ nhánh
+### 7.1. Example Requiring Only Branching
 
 ```xml
 <view-state id="choosePlan" model="draft">
@@ -307,9 +307,9 @@ flowchart TD
 </decision-state>
 ```
 
-Đây là tình huống phù hợp với `decision-state` vì không cần gọi service có side effect và chỉ đọc một thuộc tính của model đã được bind/validate.
+This is a good fit for `decision-state` because no service with side effects needs to be called and it only reads a property of a bound/validated model.
 
-### 7.2. Ví dụ cần làm công việc
+### 7.2. Example Requiring Work to Be Done
 
 ```xml
 <action-state id="reserveInventory">
@@ -319,21 +319,21 @@ flowchart TD
 </action-state>
 ```
 
-Ở đây `reserve(...)` cần trả enum `RESERVED`/`OUT_OF_STOCK` hoặc kết quả được chuyển thành event tương ứng. Đó là một **operation nghiệp vụ**, không nên giấu trong `<if test="...">`.
+Here `reserve(...)` must return the `RESERVED`/`OUT_OF_STOCK` enum or a result converted to the corresponding event. That is a **business operation**, not something to hide inside `<if test="...">`.
 
-`operationKey` là mã idempotency nghiệp vụ do server tạo, không phải Web Flow execution key.
+`operationKey` is a server-generated business idempotency key, not a Web Flow execution key.
 
-## 8. Ví dụ hoàn chỉnh: checkout có cả decision và action
+## 8. Complete Example: Checkout with Both Decision and Action
 
-Giả sử ứng dụng bán hàng hỗ trợ **nhận tại cửa hàng** hoặc **giao hàng**. Khi người dùng gửi giỏ hàng:
+Suppose an e-commerce application supports **store pickup** or **delivery**. When the user submits the cart:
 
-- Nếu cần giao hàng, tính báo giá giao hàng và lưu vào `flowScope`.
-- Nếu nhận tại cửa hàng, bỏ qua bước tính phí giao hàng.
-- Người dùng xem lại toàn bộ thông tin.
-- Khi xác nhận, service tạo đơn và trả receipt, sau đó kết thúc flow.
-- Có thể quay lại sửa draft trước khi xác nhận.
+- If delivery is needed, calculate a delivery quote and store it in `flowScope`.
+- If store pickup is chosen, skip the delivery fee calculation step.
+- The user reviews all information.
+- Upon confirmation, a service creates the order and returns a receipt, then ends the flow.
+- The user can go back and edit the draft before confirming.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -350,7 +350,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-### 8.1. XML flow definition
+### 8.1. XML Flow Definition
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -360,11 +360,11 @@ stateDiagram-v2
           http://www.springframework.org/schema/webflow
           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- DTO của từng flow execution. -->
+    <!-- Per-execution DTO. -->
     <var name="draft" class="com.example.checkout.CheckoutDraft" />
 
     <on-start>
-        <!-- Key nghiệp vụ ổn định trong cùng ý định tạo đơn. -->
+        <!-- Business key stable across the same order-creation intent. -->
         <evaluate expression="checkoutService.createOperationKey()"
                   result="flowScope.operationKey" />
     </on-start>
@@ -374,14 +374,14 @@ stateDiagram-v2
         <transition on="cancel" to="cancelled" bind="false" />
     </view-state>
 
-    <!-- Quy tắc chọn nhánh: không tự thực hiện ghi đơn. -->
+    <!-- Branching rule: does not write the order itself. -->
     <decision-state id="routeDelivery">
         <if test="draft.requiresDelivery()"
             then="calculateDeliveryQuote"
             else="review" />
     </decision-state>
 
-    <!-- Tạo dữ liệu phục vụ bước xem lại. -->
+    <!-- Produces data for the review step. -->
     <action-state id="calculateDeliveryQuote">
         <evaluate expression="deliveryService.quote(draft)"
                   result="flowScope.deliveryQuote" />
@@ -394,7 +394,7 @@ stateDiagram-v2
                     history="invalidate" />
     </view-state>
 
-    <!-- Operation có side effect: phải idempotent. -->
+    <!-- Operation with side effects: must be idempotent. -->
     <action-state id="submitOrder">
         <evaluate expression="orderService.submit(draft, operationKey)"
                   result="flowScope.receipt" />
@@ -406,11 +406,11 @@ stateDiagram-v2
 </flow>
 ```
 
-Các bean `checkoutService`, `deliveryService` và `orderService` phải tồn tại trong Spring application context. `CheckoutDraft` là một JavaBean của ứng dụng, có thuộc tính cần thiết cho form binding, validation và phương thức `requiresDelivery()`.
+The beans `checkoutService`, `deliveryService`, and `orderService` must exist in the Spring application context. `CheckoutDraft` is an application JavaBean with the properties required for form binding, validation, and the `requiresDelivery()` method.
 
-**Giới hạn minh họa:** `finished` ở đây chỉ cho thấy điểm kết thúc state machine; cấu hình trang receipt, redirect sau khi hoàn tất và nghiệp vụ thật cần được xây dựng riêng. Giá/khuyến mại phải được service kiểm tra lại lúc submit; không tin một `deliveryQuote` hay tổng tiền do client gửi.
+**Scope of illustration:** `finished` here only marks the end of the state machine; configuring the receipt page, post-completion redirect, and real business logic must be built separately. Prices/promotions must be re-verified by the service at submission time; never trust a client-submitted `deliveryQuote` or total amount.
 
-### 8.2. Java domain model và service hỗ trợ
+### 8.2. Java Domain Model and Supporting Service
 
 ```java
 package com.example.checkout;
@@ -420,7 +420,7 @@ import java.io.Serializable;
 public class CheckoutDraft implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    private String deliveryMethod; // "DELIVERY" hoặc "PICKUP"
+    private String deliveryMethod; // "DELIVERY" or "PICKUP"
     private String recipientName;
 
     public boolean requiresDelivery() {
@@ -445,7 +445,7 @@ public class CheckoutDraft implements Serializable {
 }
 ```
 
-Đây là model rút gọn để minh họa định tuyến. Trong ứng dụng thật nên dùng enum được bind qua converter, constraint phù hợp, kiểm tra dữ liệu hợp lệ và chỉ chấp nhận các lựa chọn được server hỗ trợ.
+This is a simplified model to illustrate routing. In a real application, use an enum bound via a converter, apply appropriate constraints, validate input data, and accept only server-supported options.
 
 ```java
 package com.example.checkout;
@@ -457,32 +457,32 @@ import org.springframework.stereotype.Service;
 public class DeliveryService {
 
     public DeliveryQuote quote(CheckoutDraft draft) {
-        // Ví dụ minh họa, cần công thức định giá thật.
+        // Illustrative example; real pricing formula required.
         return new DeliveryQuote(new BigDecimal("30000"));
     }
 }
 ```
 
-`DeliveryQuote` là DTO do ứng dụng định nghĩa, ví dụ có thuộc tính `fee` kiểu `BigDecimal`, getter và khả năng serialization nếu repository cần snapshot. `orderService.submit(...)` cần được hiện thực bằng transaction/idempotency phù hợp; không phải API có sẵn của Web Flow.
+`DeliveryQuote` is an application-defined DTO, for example having a `BigDecimal` property `fee`, a getter, and serializability if the repository requires snapshots. `orderService.submit(...)` must be implemented with appropriate transactions/idempotency; it is not a built-in Web Flow API.
 
-### 8.3. Điều gì xảy ra khi người dùng đổi phương thức nhận hàng?
+### 8.3. What Happens When the User Changes the Delivery Method?
 
-Nếu người dùng đã chọn **giao hàng**, `flowScope.deliveryQuote` được tạo. Khi quay lại `cart` và đổi thành **nhận tại cửa hàng**, flow bỏ qua `calculateDeliveryQuote`. **Giá trị quote cũ vẫn có thể còn trong flowScope**; `decision-state` không tự xóa nó.
+If the user initially selected **delivery**, `flowScope.deliveryQuote` is created. When they go back to `cart` and switch to **store pickup**, the flow skips `calculateDeliveryQuote`. **The old quote value may still remain in `flowScope`**; `decision-state` does not clear it automatically.
 
-Đó là lý do:
+That is why:
 
-- View `review` phải dựa vào `draft.requiresDelivery()` khi hiển thị phí.
-- Service submit phải tự tính/kiểm tra phí thực tế thay vì mặc nhiên tin `deliveryQuote` cũ.
-- Nếu muốn loại bỏ dữ liệu dư, thêm một bước cập nhật/clear quote rõ ràng, chẳng hạn trong action hoặc transition với đúng scope.
-- Viết test cho đường **giao hàng → quay lại → nhận tại cửa hàng**.
+- The `review` view must rely on `draft.requiresDelivery()` when displaying fees.
+- The submit service must calculate/verify the actual fee itself instead of blindly trusting a stale `deliveryQuote`.
+- If you want to remove leftover data, add an explicit step to update/clear the quote, such as in an action or transition with the proper scope.
+- Write a test for the path **delivery → back → store pickup**.
 
-Đây là ví dụ cho thấy `decision-state` chỉ chọn nhánh; **quản lý tính nhất quán của dữ liệu** vẫn thuộc action/service/model.
+This example shows that `decision-state` only selects a branch; **managing data consistency** still belongs to actions, services, and models.
 
-## 9. Mẫu kết hợp: thực hiện trước, quyết định sau
+## 9. Combined Pattern: Execute First, Decide Later
 
-Có những quyết định không thể đưa ra từ dữ liệu đã có vì phải gọi một service bên ngoài. Ví dụ: đánh giá điều kiện đăng ký dựa trên thông tin hiện tại của tài khoản.
+Some decisions cannot be made from existing data because an external service must be called. For example: evaluating registration eligibility based on current account information.
 
-Thay vì giấu service call bên trong `test`, tách làm hai bước:
+Instead of hiding the service call inside `test`, split it into two steps:
 
 ```xml
 <action-state id="loadEligibility">
@@ -498,17 +498,17 @@ Thay vì giấu service call bên trong `test`, tách làm hai bước:
 </decision-state>
 ```
 
-Mô hình này có ba lợi ích:
+This pattern has three benefits:
 
-1. `loadEligibility` thể hiện rõ nơi gọi external service và nơi lưu dữ liệu.
-2. `routeEligibility` chỉ đọc kết quả đã được tính, không có side effect.
-3. Khi test, có thể kiểm tra độc lập: service có được gọi đúng một lần không, và với `approved=true/false` thì đi đâu.
+1. `loadEligibility` clearly shows where the external service is called and where data is stored.
+2. `routeEligibility` only reads the computed result, with no side effects.
+3. In tests, you can verify independently: was the service called exactly once, and where does `approved=true/false` route?
 
-**Chú ý:** Nếu `eligibilityService.assess(...)` trả về DTO, event action thường là `success`; lỗi kỹ thuật có exception riêng và cần đường xử lý riêng. `assessment.approved` là một property Boolean mà DTO phải cung cấp.
+**Note:** If `eligibilityService.assess(...)` returns a DTO, the action event is typically `success`; technical errors throw separate exceptions and need separate handling paths. `assessment.approved` is a Boolean property that the DTO must provide.
 
-### Khi nào không cần tách hai state?
+### When Is Splitting into Two States Unnecessary?
 
-Nếu action trả enum `APPROVED`/`REJECTED` và **không cần lưu DTO**, một `action-state` với hai transition có thể rõ ràng hơn:
+If the action returns an `APPROVED`/`REJECTED` enum and **you do not need to store a DTO**, a single `action-state` with two transitions can be clearer:
 
 ```xml
 <action-state id="assessEligibility">
@@ -518,26 +518,26 @@ Nếu action trả enum `APPROVED`/`REJECTED` và **không cần lưu DTO**, m�
 </action-state>
 ```
 
-Không nên thêm `decision-state` chỉ vì muốn “đúng mẫu” khi nó không làm nội dung rõ hơn.
+Do not add a `decision-state` just to follow a "pattern" when it adds no clarity.
 
-## 10. View-state, form binding và validation đứng ở đâu?
+## 10. Where Do `view-state`, Form Binding, and Validation Fit?
 
-Một lỗi kiến trúc thường gặp là chuyển tới `decision-state` trước khi **dữ liệu form được bind và validate**. Nếu `test` đọc model cũ hoặc model chưa hợp lệ, nhánh có thể sai.
+A common architectural mistake is transitioning to a `decision-state` before **form data is bound and validated**. If `test` reads a stale or invalid model, the branch can be wrong.
 
-Giả sử người dùng chọn một phương thức giao hàng trong form. Quy trình chuẩn thường là:
+Suppose the user selects a delivery method in a form. The standard flow is usually:
 
 ```text
 User POST event=next
     → view-state cart: bind field deliveryMethod
     → validate draft
-    → nếu hợp lệ: transition tới routeDelivery
-    → decision-state đọc draft.requiresDelivery()
-    → action-state tính quote hoặc đi tới review
+    → if valid: transition to routeDelivery
+    → decision-state reads draft.requiresDelivery()
+    → action-state calculates quote or goes to review
 ```
 
-Nếu binding/validation thất bại, Web Flow thường **giữ tại view-state** và hiển thị lỗi. `routeDelivery` và `calculateDeliveryQuote` chưa nhất thiết được thực thi.
+If binding/validation fails, Web Flow typically **stays on the `view-state`** and displays errors. `routeDelivery` and `calculateDeliveryQuote` are not necessarily executed yet.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="cart" model="draft">
@@ -550,30 +550,30 @@ Ví dụ:
 </view-state>
 ```
 
-`bind="false"` trên transition `cancel` giúp việc hủy không bị chặn bởi dữ liệu nhập sai. Nếu người dùng có event `back`, có thể dùng `validate="false"` tùy yêu cầu nghiệp vụ.
+`bind="false"` on the `cancel` transition keeps cancellation from being blocked by invalid input. If the user has a `back` event, you can use `validate="false"` depending on business requirements.
 
-**Decision/action-state không phải chỗ thay thế toàn bộ validator.** Domain service có thể kiểm tra quy tắc nghiệp vụ tại lúc submit; form validation thông thường nên ở state tương ứng để trả lỗi cho người dùng.
+**Decision/action-states are not a replacement for all validators.** A domain service may enforce business rules at submission time; routine form validation belongs on the corresponding state to return errors to the user.
 
-## 11. Scope, execution và tính đúng đắn dữ liệu
+## 11. Scopes, Execution, and Data Correctness
 
-Với flow nhiều bước, chọn scope quyết định dữ liệu có sẵn ở state nào:
+In a multi-step flow, scope selection determines which states have access to which data:
 
-| Scope | Vòng đời | Ví dụ |
+| Scope | Lifecycle | Example |
 | --- | --- | --- |
-| `requestScope` | Một request | Dữ liệu tạm chỉ phục vụ một lần xử lý |
-| `viewScope` | View-state hiện tại | Danh sách option nạp cho trang |
-| `flashScope` | Dữ liệu ngắn hạn qua render theo quy tắc Web Flow | Thông báo thành công/thất bại |
-| `flowScope` | Trong flow hiện tại | `draft`, `assessment`, `deliveryQuote` |
-| `conversationScope` | Qua root flow và các subflow trong conversation | Context dùng chung các quy trình con |
+| `requestScope` | A single request | Temporary data for one processing cycle |
+| `viewScope` | Current `view-state` | List of options loaded for a page |
+| `flashScope` | Short-lived data across renders per Web Flow rules | Success/failure flash messages |
+| `flowScope` | Within the current flow | `draft`, `assessment`, `deliveryQuote` |
+| `conversationScope` | Across root flow and subflows in the conversation | Context shared across sub-processes |
 
-`action-state` có thể gán kết quả:
+An `action-state` can assign a result:
 
 ```xml
 <evaluate expression="deliveryService.quote(draft)"
           result="flowScope.deliveryQuote" />
 ```
 
-`decision-state` sau đó có thể đọc dữ liệu này:
+A `decision-state` can then read this data:
 
 ```xml
 <decision-state id="checkQuote">
@@ -583,19 +583,19 @@ Với flow nhiều bước, chọn scope quyết định dữ liệu có sẵn �
 </decision-state>
 ```
 
-Ví dụ giả định `DeliveryQuote` có property `fee` kiểu `BigDecimal` và đối tượng đã được tạo trước khi vào state `checkQuote`. Nếu `deliveryQuote` bằng `null` hoặc chưa có, expression có thể lỗi; cần bảo đảm các đường vào state có đủ dữ liệu.
+This example assumes `DeliveryQuote` has a `BigDecimal` property `fee` and the object was created before entering `checkQuote`. If `deliveryQuote` is `null` or missing, the expression may fail; ensure every path into the state provides the required data.
 
-**Không đặt state riêng của người dùng vào singleton Spring bean.** Service nên stateless hoặc kiểm soát trạng thái phù hợp; dữ liệu mỗi execution ở Web Flow scope hoặc persistence nghiệp vụ. Nếu repository snapshot/serialize execution, DTO cần kích thước hợp lý và tương thích với cơ chế lưu trữ.
+**Do not store per-user state in singleton Spring beans.** Services should be stateless or manage state safely; per-execution data belongs in Web Flow scopes or business persistence. If the repository snapshots/serializes executions, DTOs must be reasonably sized and compatible with the storage mechanism.
 
-## 12. Rẽ nhánh lỗi: outcome nghiệp vụ không phải exception
+## 12. Error Branching: Business Outcomes Are Not Exceptions
 
-Một action `paymentService.charge(...)` có thể đưa ra ba loại kết quả:
+An action `paymentService.charge(...)` can produce three kinds of results:
 
-- **Thành công:** thanh toán được xác nhận.
-- **Bị từ chối theo nghiệp vụ:** không đủ hạn mức, phương thức thanh toán bị chặn.
-- **Lỗi hệ thống:** timeout, kết nối gián đoạn, backend không phản hồi.
+- **Success:** payment confirmed.
+- **Business rejection:** insufficient limit, blocked payment method.
+- **System error:** timeout, interrupted connection, unresponsive backend.
 
-Chỉ nên mô tả hai loại đầu như các **outcome nghiệp vụ có chủ đích**, chẳng hạn `APPROVED` và `DECLINED`. Timeout không có nghĩa thanh toán thất bại: provider có thể đã xử lý thành công nhưng response bị mất.
+Only the first two should be modeled as **intentional business outcomes**, such as `APPROVED` and `DECLINED`. A timeout does not mean payment failed: the provider may have processed it successfully while the response was lost.
 
 ```xml
 <action-state id="authorizePayment">
@@ -605,11 +605,11 @@ Chỉ nên mô tả hai loại đầu như các **outcome nghiệp vụ có ch�
 </action-state>
 ```
 
-Nếu service có thể trả `PENDING`, phải xử lý thêm outcome này hoặc một cơ chế phục hồi cụ thể. Khi service ném exception, cần exception handler, retry có điều kiện hoặc màn hình thông báo kiểm tra trạng thái giao dịch.
+If the service can return `PENDING`, you must also handle that outcome or a concrete recovery mechanism. When the service throws an exception, you need an exception handler, conditional retry, or a screen instructing the user to check transaction status.
 
-### 12.1. Vì sao không gọi payment trong decision-state?
+### 12.1. Why Not Call Payment Inside `decision-state`?
 
-Một đoạn như:
+A snippet like:
 
 ```xml
 <decision-state id="shouldFinish">
@@ -619,13 +619,13 @@ Một đoạn như:
 </decision-state>
 ```
 
-có thể khiến người đọc nghĩ `authorize` là predicate không có tác dụng phụ, trong khi thực tế nó gọi cổng thanh toán. Việc gọi lại state, khôi phục snapshot hoặc retry có thể gây phát sinh lệnh mới nếu service không idempotent.
+can mislead readers into thinking `authorize` is a side-effect-free predicate, when in reality it calls a payment gateway. Re-entering the state, restoring a snapshot, or retrying can trigger a new charge if the service is not idempotent.
 
-**Đưa operation vào action-state để diễn tả đúng ý định**, rồi giải quyết concurrency/idempotency tại service/database/gateway. Bản thân action-state **không** tự bảo đảm exactly-once.
+**Place operations in an `action-state` to express intent accurately**, and handle concurrency/idempotency at the service/database/gateway level. `action-state` itself **does not** guarantee exactly-once execution.
 
-### 12.2. Có thể dùng decision-state cho lỗi được chuẩn hóa
+### 12.2. Using `decision-state` for Normalized Errors
 
-Nếu action đã trả về một `PaymentAssessment` không có side effect ở bước sau, decision-state đọc kết quả để chọn nhánh là hợp lý:
+If an action returns a `PaymentAssessment` with no side effects in the subsequent step, having a `decision-state` read the result to pick a branch is reasonable:
 
 ```xml
 <action-state id="loadPaymentAssessment">
@@ -641,11 +641,11 @@ Nếu action đã trả về một `PaymentAssessment` không có side effect �
 </decision-state>
 ```
 
-Không dùng tên `approved` để khẳng định tiền đã được trừ; đó chỉ là một nhận định về khả năng thanh toán khi chưa gọi lệnh thu tiền.
+Do not use the name `approved` to claim money has already been charged; it is only an assessment of payment eligibility before a charge command is issued.
 
-## 13. End-state, subflow và việc kết thúc hành trình
+## 13. `end-state`, Subflows, and Ending the Journey
 
-Cả `decision-state` và `action-state` đều **không tự động kết thúc flow**. Muốn hoàn tất hành trình, chuyển tới một `end-state`:
+Neither `decision-state` nor `action-state` **automatically terminates a flow**. To finish the journey, transition to an `end-state`:
 
 ```xml
 <decision-state id="hasMoreQuestions">
@@ -657,7 +657,7 @@ Cả `decision-state` và `action-state` đều **không tự động kết thú
 <end-state id="finished" />
 ```
 
-Khi đạt `finished`, flow kết thúc và trả outcome. Nếu flow đang chạy như **subflow**, outcome có thể được flow cha xử lý qua transition ở `subflow-state`:
+Upon reaching `finished`, the flow ends and returns an outcome. If the flow is running as a **subflow**, the outcome can be handled by the parent flow via transitions on `subflow-state`:
 
 ```xml
 <subflow-state id="collectAddress" subflow="addressFlow">
@@ -666,17 +666,17 @@ Khi đạt `finished`, flow kết thúc và trả outcome. Nếu flow đang ch�
 </subflow-state>
 ```
 
-Ở đây `addressSaved` và `cancelled` là các outcome của flow `addressFlow`, không phải Boolean test của `decision-state` cấp cha.
+Here `addressSaved` and `cancelled` are outcomes of `addressFlow`, not Boolean tests of a parent-level `decision-state`.
 
-Không để view có tên `finished` mà không có `end-state` tương ứng nếu chủ đích là **kết thúc execution**. Để render trang thành công sau khi flow end, cần thiết kế phù hợp với handler, redirect/outcome và dữ liệu nghiệp vụ bền vững; không trông đợi `flowScope` của execution đã kết thúc vẫn tồn tại mãi.
+Do not leave a view named `finished` without a corresponding `end-state` if the intent is to **terminate the execution**. To render a success page after the flow ends, design accordingly with handlers, redirects/outcomes, and durable business data; do not expect `flowScope` of a terminated execution to persist forever.
 
-## 14. Tích hợp Spring MVC: nơi nhận event không phải nơi quyết định route
+## 14. Spring MVC Integration: Where Events Arrive Is Not Where Routes Are Decided
 
-Một request HTTP đến flow qua `DispatcherServlet` thường được `FlowHandlerMapping` và `FlowHandlerAdapter` đưa vào `FlowExecutor`. Executor khôi phục hoặc khởi chạy một `FlowExecution`, còn **definition** quyết định đường đi qua decision/action states.
+An HTTP request reaches the flow through `DispatcherServlet`, typically routed into `FlowExecutor` by `FlowHandlerMapping` and `FlowHandlerAdapter`. The executor resumes or launches a `FlowExecution`, while the **definition** decides the path through decision/action states.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant MVC as Spring MVC
     participant WF as Web Flow executor
     participant V as view-state
@@ -687,66 +687,66 @@ sequenceDiagram
     U->>MVC: POST event=next
     MVC->>WF: resume execution
     WF->>V: bind / validate form
-    V->>D: transition tới routeDelivery
+    V->>D: transition to routeDelivery
     D->>D: requiresDelivery?
-    alt Cần giao hàng
+    alt Delivery needed
         D->>A: calculateDeliveryQuote
         A->>S: quote(draft)
         S-->>A: DeliveryQuote
         A->>WF: flowScope.deliveryQuote, success
-    else Không giao hàng
+    else No delivery
         D->>WF: review
     end
     WF-->>MVC: view-state review
-    MVC-->>U: render hoặc redirect tới review
+    MVC-->>U: render or redirect to review
 ```
 
-**Không cần tạo một Spring MVC `@PostMapping` riêng cho từng `decision-state`.** Các state trung gian thuộc nội bộ Web Flow; HTTP mapping chỉ định entry point/flow handler. Điều này là một lợi ích chính của framework khi xây dựng wizard nhiều bước.
+**You do not need a separate Spring MVC `@PostMapping` for each `decision-state`.** Intermediate states are internal to Web Flow; HTTP mappings specify entry points/flow handlers. This is a major benefit of the framework when building multi-step wizards.
 
-### Khi nào phải kiểm tra request/phiên?
+### When Must Requests/Sessions Be Checked?
 
-- Người dùng gửi event không tồn tại ở state hiện hành.
-- Dùng execution key cũ sau browser Back/Refresh.
-- Session hết hạn trước khi action hoặc decision chạy.
-- Hai tab cùng submit event `confirm`.
+- The user sends an event that does not exist in the current state.
+- An old execution key is used after browser Back/Refresh.
+- The session expires before an action or decision runs.
+- Two tabs submit the `confirm` event simultaneously.
 
-Trong những tình huống này, route có thể không được thực thi như dự kiến hoặc service có thể bị gọi lại. Cần test repository/history policy và bảo vệ operation nghiệp vụ; đổi `decision-state` sang `action-state` **không tự chữa** vấn đề session/concurrency.
+In these scenarios, routing may not run as expected or a service may be called again. Test repository/history policies and protect business operations; switching `decision-state` to `action-state` **does not fix** session/concurrency issues by itself.
 
-## 15. Kiểm thử theo trách nhiệm
+## 15. Testing by Responsibility
 
-### 15.1. Test decision-state
+### 15.1. Testing `decision-state`
 
-Ví dụ với `routeDelivery`, các ca kiểm thử cần thiết:
+For `routeDelivery`, the necessary test cases:
 
-| Dữ liệu `draft` | Điều kiện | State mong đợi |
+| `draft` Data | Condition | Expected State |
 | --- | --- | --- |
 | `deliveryMethod=DELIVERY` | `requiresDelivery() = true` | `calculateDeliveryQuote` |
 | `deliveryMethod=PICKUP` | `requiresDelivery() = false` | `review` |
-| Dữ liệu thiếu/không hợp lệ | Validation ở `cart` không thành công | Giữ `cart` và hiển thị lỗi |
-| Model bị thay đổi sau khi quay lại | Điều kiện được đánh giá từ dữ liệu mới | Nhánh tương ứng với dữ liệu mới |
+| Missing/invalid data | Validation in `cart` fails | Stays on `cart` and shows errors |
+| Model changed after going back | Condition re-evaluated from new data | Branch matching new data |
 
-Với predicate thuần, test domain method `requiresDelivery()` riêng sẽ nhanh và ổn định. Test Web Flow cần xác nhận transition thật để phát hiện sai `then/else` hoặc sai state ID.
+For pure predicates, unit-testing the domain method `requiresDelivery()` separately is fast and stable. Web Flow tests should verify actual transitions to catch wrong `then/else` or wrong state IDs.
 
-### 15.2. Test action-state
+### 15.2. Testing `action-state`
 
-Với `calculateDeliveryQuote` và `submitOrder`:
+For `calculateDeliveryQuote` and `submitOrder`:
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Service trả DTO | `result` lưu đúng đối tượng ở `flowScope` |
-| Service trả Enum | `transition on` khớp tên enum |
-| Service trả `Boolean` | Route dùng `yes/no`, không nhầm `true/false` |
-| Service ném exception | Không bị biến thành event `error` ngoài ý muốn |
-| Service tạo dữ liệu | Chỉ ghi một lần cho cùng operation key dù event bị retry |
-| Action có nhiều bước | Chạy đúng thứ tự và dừng khi outcome khớp transition |
-| Execution snapshot cũ | Side effect không bị lặp khi resume/retry |
+| Service returns DTO | `result` stores the right object in `flowScope` |
+| Service returns Enum | `transition on` matches enum name |
+| Service returns `Boolean` | Route uses `yes/no`, not mistakenly `true/false` |
+| Service throws exception | Does not unexpectedly turn into an `error` event |
+| Service creates data | Writes only once per operation key even if event is retried |
+| Action has multiple steps | Runs in order and stops when an outcome matches a transition |
+| Old execution snapshot | Side effects do not repeat on resume/retry |
 
-Dùng test support của Spring Web Flow phù hợp phiên bản (ví dụ các lớp kiểm thử flow XML) để bắt đầu flow, phát event và assert current state. Mock service để chủ động trả outcome, đồng thời có integration test với repository và database cho các thao tác có side effect.
+Use the version-appropriate Spring Web Flow testing support (such as XML flow test classes) to start the flow, signal events, and assert the current state. Mock services to return controlled outcomes, while also having integration tests with repositories and a database for operations with side effects.
 
-Pseudo-code mục tiêu kiểm thử:
+Test-goal pseudocode:
 
 ```java
-// Pseudocode: flowTestHarness là fixture do dự án dựng.
+// Pseudocode: flowTestHarness is a project-built fixture.
 flowTestHarness.startFlow("checkout", validDraft);
 
 flowTestHarness.signalEvent("next");
@@ -754,69 +754,69 @@ flowTestHarness.assertCurrentState("review");
 flowTestHarness.assertFlowScopeContains("deliveryQuote");
 ```
 
-Đây là **mã giả minh họa** vì các phương thức `flowTestHarness` không phải API Spring Web Flow có sẵn. Hãy dùng test fixture thực của version đang chạy hoặc `RequestContext`/`FlowExecution` được test support cung cấp.
+This is **illustrative pseudocode** because `flowTestHarness` methods are not built-in Spring Web Flow APIs. Use the real test fixture of your running version or `RequestContext`/`FlowExecution` provided by test support.
 
-### 15.3. Test chuỗi end-to-end
+### 15.3. End-to-End Sequence Testing
 
-Với checkout, kiểm tra ít nhất:
+For checkout, test at least:
 
-1. Mở flow, submit `next` hợp lệ, rẽ nhánh không giao hàng đến `review`.
-2. Chọn giao hàng, tính quote một lần và hiển thị ở `review`.
-3. Quay lại đổi loại nhận hàng, chắc chắn không sử dụng quote cũ như dữ liệu bắt buộc.
-4. Submit dữ liệu sai, bảo đảm chưa tới decision/action-state và chưa ghi đơn.
-5. Xác nhận từ `review`, tạo đơn rồi kết thúc ở `finished`.
-6. Cố gửi lại cùng event hoặc dùng key cũ, service không tạo đơn trùng.
-7. Service mất mạng hoặc timeout, UI có đường phục hồi và không gọi lại lệnh bất chấp trạng thái chưa rõ.
-8. Flow chạy như subflow, outcome kết thúc được parent xử lý đúng.
+1. Start the flow, submit valid `next`, branch without delivery to `review`.
+2. Choose delivery, calculate quote once, and display it on `review`.
+3. Go back and change delivery method, ensuring the stale quote is not used as required data.
+4. Submit invalid data, ensuring it does not reach decision/action-states and does not save an order.
+5. Confirm from `review`, create the order, and terminate at `finished`.
+6. Try resending the same event or using an old key; verify the service does not create duplicate orders.
+7. Simulate network loss or timeout in the service; verify the UI has a recovery path and does not blindly retry an uncertain state.
+8. Run the flow as a subflow and verify the parent handles the end outcome properly.
 
-## 16. Sai lầm thường gặp và cách sửa
+## 16. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Thiết kế nên cân nhắc |
+| Mistake | Consequence | Design to Consider |
 | --- | --- | --- |
-| Dùng `decision-state` để thu tiền | Side effect bị giấu trong condition | `action-state` gọi service idempotent |
-| Dùng `action-state` chỉ để kiểm tra `isBusiness()` | Cấu hình dài, phải map `yes/no` | `decision-state` với `if/else` |
-| Mong action trả `Boolean true` sẽ kích hoạt `on="success"` | Không có transition tương ứng | Dùng `on="yes"` hoặc đổi kiểu kết quả |
-| Mong DTO trả về dùng làm event ID | Không hiểu mapping `success` | Gán DTO vào scope, dùng `on="success"` |
-| Viết `on="error"` và nghĩ bắt được mọi exception | Lỗi vẫn có thể propagate | Exception handler/contract outcome rõ |
-| Gọi service có side effect trong `if test` | Rủi ro retry tạo tác dụng phụ lặp | Tách action và operation idempotency |
-| Đọc property chưa được bind/validate | Chọn sai nhánh | Đặt decision sau view transition hợp lệ |
-| Truy cập `viewScope` từ action-state | Scope không tồn tại theo vòng đời mong đợi | Ghi `flowScope` hoặc nạp ở view-state |
-| Nhầm `end-state` với view-state | Execution không kết thúc như mong muốn | Chuyển rõ tới `end-state` |
-| Nhiều action trong action-state nhưng nghĩ tất cả luôn chạy | Một action outcome có thể kết thúc chain sớm | Test thứ tự, gom transaction vào service |
-| Dựa vào execution key để chống duplicate | Key có thể đổi giữa snapshot/flow | Dùng operation key riêng, unique constraint |
-| Copy XML 2.x vào dự án Jakarta/Spring 6 | Xung đột API và cấu hình | Kiểm tra version/chữ ký API/XSD đúng dự án |
+| Using `decision-state` to charge payment | Side effects hidden inside condition | `action-state` calling an idempotent service |
+| Using `action-state` just to check `isBusiness()` | Verbose config, must map `yes/no` | `decision-state` with `if/else` |
+| Expecting an action returning `Boolean true` to trigger `on="success"` | No matching transition | Use `on="yes"` or change return type |
+| Expecting a returned DTO to act as the event ID | Misunderstands `success` mapping | Assign DTO to scope, use `on="success"` |
+| Writing `on="error"` expecting to catch all exceptions | Errors can still propagate | Exception handler / explicit outcome contract |
+| Calling a service with side effects in `if test` | Risk of retries repeating side effects | Separate action and operation idempotency |
+| Reading an unbound/unvalidated property | Picks wrong branch | Place decision after a valid view transition |
+| Accessing `viewScope` from an `action-state` | Scope does not exist with expected lifecycle | Write to `flowScope` or load in `view-state` |
+| Confusing `end-state` with `view-state` | Execution does not terminate as intended | Transition explicitly to `end-state` |
+| Multiple actions in `action-state` expecting all always run | An action outcome can end the chain early | Test order, group transaction in service |
+| Relying on execution key to prevent duplicates | Key can change across snapshots/flows | Use dedicated operation key and unique constraint |
+| Copying 2.x XML into a Jakarta/Spring 6 project | API and config conflicts | Check version, API signatures, and XSD for the project |
 
-## 17. Checklist lựa chọn và bài tập
+## 17. Selection Checklist and Exercises
 
-Trước khi commit một state mới:
+Before committing a new state:
 
-1. Viết một câu mô tả trách nhiệm, ví dụ “**quyết định có cần giao hàng**” hoặc “**tạo đơn và nhận receipt**”.
-2. Xác định input đã có hay phải gọi service mới có.
-3. Nếu chỉ là Boolean decision thuần, ưu tiên `decision-state`.
-4. Nếu cần thực hiện một action hoặc lưu giá trị trả về, ưu tiên `action-state`.
-5. Nếu action tạo DTO và route theo DTO, xem xét tách **action → decision**.
-6. Xác nhận mapping từ kiểu giá trị Java sang event ID khi dùng action-state.
-7. Phân biệt outcome nghiệp vụ với exception kỹ thuật.
-8. Kiểm tra binding/validation trước khi route; dùng scope phù hợp cho dữ liệu trung gian.
-9. Đưa thao tác có side effect vào service với transaction, authorization và idempotency.
-10. Test cả đường hợp lệ, không hợp lệ, retry, browser history và kết thúc flow.
+1. Write a one-sentence responsibility description, e.g., "**decide whether delivery is needed**" or "**create order and receive receipt**".
+2. Determine whether inputs already exist or require calling a service.
+3. If it is purely a Boolean decision, prefer `decision-state`.
+4. If an action must be executed or a return value stored, prefer `action-state`.
+5. If an action produces a DTO and you route on that DTO, consider splitting **action → decision**.
+6. Verify the mapping from Java return type to event ID when using `action-state`.
+7. Distinguish business outcomes from technical exceptions.
+8. Verify binding/validation before routing; use the appropriate scope for intermediate data.
+9. Place operations with side effects in services with transactions, authorization, and idempotency.
+10. Test valid paths, invalid paths, retries, browser history, and flow termination.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Khi nào `decision-state` diễn đạt ý định tốt hơn `action-state` dù cả hai đều có thể kiểm tra Boolean?
-2. `<if test="draft.requiresDelivery()" then="A" else="B"/>` có tương đương một `action-state` nhận Boolean và hai transition `yes/no` không?
-3. Vì sao không nên gọi `paymentService.charge(...)` trực tiếp trong `test`?
-4. Nếu action trả `Enum APPROVED`, phải dùng `on="APPROVED"` hay `on="success"`?
-5. Nếu action trả `DeliveryQuote` và cần hiển thị ở view tiếp theo, cần cấu hình `result` thế nào?
-6. Một action-state gồm hai `evaluate` có luôn chạy cả hai không?
-7. Khi nào nên tách `loadEligibility` và `routeEligibility` thành hai states?
-8. Binding lỗi tại `cart` có thể làm `routeDelivery` chưa được thực thi không?
-9. Vì sao `flowScope.deliveryQuote` có thể trở nên lỗi thời khi người dùng quay lại sửa lựa chọn?
-10. Nếu service ném exception, Web Flow có tự tạo event `error` không?
-11. Sự khác nhau giữa chuyển tới `end-state` và chuyển tới `view-state` có ID tên gần giống nhau?
-12. Cần kiểm thử điều gì khi một event có side effect bị gửi lại từ browser history?
+1. When does `decision-state` communicate intent better than `action-state`, even though both can check a Boolean?
+2. Is `<if test="draft.requiresDelivery()" then="A" else="B"/>` equivalent to an `action-state` receiving a Boolean with two `yes/no` transitions?
+3. Why should you not call `paymentService.charge(...)` directly inside `test`?
+4. If an action returns `Enum APPROVED`, should you use `on="APPROVED"` or `on="success"`?
+5. If an action returns `DeliveryQuote` and it needs to be displayed in the next view, how should `result` be configured?
+6. Does an `action-state` with two `evaluate` elements always run both?
+7. When should `loadEligibility` and `routeEligibility` be split into two states?
+8. Can a binding error on `cart` prevent `routeDelivery` from executing?
+9. Why can `flowScope.deliveryQuote` become stale when a user goes back and edits their selection?
+10. If a service throws an exception, does Web Flow automatically generate an `error` event?
+11. What is the difference between transitioning to an `end-state` versus transitioning to a `view-state` with a similar ID name?
+12. What must be tested when an event with side effects is resubmitted from browser history?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.0 Reference Guide — Executing Actions](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_executing_actions)
 - [Spring Web Flow 3.0.0 Reference Guide — Defining Action States](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_defining_action_states)
@@ -825,4 +825,4 @@ Trước khi commit một state mới:
 - [Spring Web Flow 3.0.1 Javadoc — DecisionState](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/DecisionState.html)
 - [Spring Web Flow 3.0.1 Javadoc — ActionState](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/ActionState.html)
 
-Các ví dụ minh họa kiến trúc và cú pháp phổ biến của Spring Web Flow 3.x. Trước khi đưa vào ứng dụng thực tế, cần kiểm tra dependency, phiên bản Spring Framework/Web Flow, XSD, view resolver, Bean Validation, repository và các API nghiệp vụ cụ thể của dự án.
+These examples illustrate common Spring Web Flow 3.x architecture and syntax. Before using them in a real application, verify your project's dependencies, Spring Framework/Web Flow versions, XSD, view resolver, Bean Validation, repositories, and specific business APIs.

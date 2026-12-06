@@ -1,92 +1,92 @@
-# Ví dụ xuyên suốt: tra cứu sản phẩm và gửi yêu cầu đặt hàng
+# End-to-End Example: Looking Up a Product and Submitting an Order Request
 
-## 1. Bức tranh tổng thể: một lượt mua hàng đi qua những hệ thống nào?
+## 1. The Big Picture: Which Systems Does a Purchase Flow Pass Through?
 
-Một khách hàng mở ứng dụng bán hàng, tìm một cuốn sổ tay mã `NOTE-42`, xem giá và số lượng còn lại, sau đó đặt mua hai cuốn. Ở phía sau giao diện có thể là nhiều dịch vụ:
+A customer opens a retail app, searches for a notebook with SKU `NOTE-42`, checks the price and remaining quantity, and then orders two notebooks. Behind the UI there may be multiple services:
 
-- **Ứng dụng khách (client):** nhận thao tác người dùng, gửi HTTP request, hiển thị HTTP response.
-- **Dịch vụ sản phẩm:** quản lý thông tin, giá hiển thị và dữ liệu tồn kho phục vụ tra cứu.
-- **Dịch vụ đơn hàng:** kiểm tra điều kiện đặt hàng, xác nhận giá và khả năng đáp ứng, rồi tạo đơn hàng.
-- **API gateway/reverse proxy (nếu có):** nhận request từ bên ngoài và định tuyến tới dịch vụ liên quan.
+- **Client application:** receives user actions, sends HTTP requests, displays HTTP responses.
+- **Product service:** manages product details, display prices, and inventory data for lookup.
+- **Order service:** validates order conditions, confirms price and availability, and creates the order.
+- **API gateway / reverse proxy (if present):** receives external requests and routes them to the relevant service.
 
-Không nhất thiết mọi hệ thống đều có chung cơ sở dữ liệu hoặc cùng công nghệ triển khai. HTTP cho chúng một giao diện giao tiếp thống nhất: **URL xác định đích, method diễn đạt ý định, header và body mang dữ liệu, status code cùng response mô tả kết quả**.
+Every system does not necessarily share the same database or implementation technology. HTTP gives them a unified communication interface: **the URL identifies the destination, the method expresses intent, headers and body carry data, and the status code along with the response describes the result**.
 
-Trong bài này, ta đi qua **một kịch bản duy nhất từ lúc tra cứu đến khi nhận kết quả đặt hàng**, đồng thời quan sát các tình huống dữ liệu đã cache, chuyển hướng, sai định dạng, lỗi server và mất kết nối. Những endpoint, ID, dữ liệu và token sau đây hoàn toàn **giả định**, dùng để hiểu hành vi HTTP; chúng không đại diện cho một API đang hoạt động.
+In this lesson, we walk through **a single scenario from product lookup to receiving the order result**, while also observing cached data, redirects, malformed payloads, server errors, and connection drops. The following endpoints, IDs, data, and tokens are completely **hypothetical**, used to understand HTTP behavior; they do not represent a live API.
 
-### Hợp đồng API giả định
+### Hypothetical API Contract
 
-| Nhu cầu | Method và endpoint | Thành công thường gặp |
+| Need | Method and endpoint | Typical success |
 |---|---|---|
-| Tra cứu sổ tay | `GET /v1/products/NOTE-42?currency=VND` | `200 OK` kèm dữ liệu sản phẩm |
-| Tạo đơn mua hai cuốn | `POST /v1/orders` | `201 Created` kèm ID và trạng thái đơn |
-| Tra cứu đơn sau khi tạo | `GET /v1/orders/ord_1842` | `200 OK` kèm trạng thái mới nhất |
-| Kiểm tra lại dữ liệu đã lưu | `GET /v1/products/NOTE-42` kèm `If-None-Match` | `200 OK` với bản mới hoặc `304 Not Modified` |
+| Look up the notebook | `GET /v1/products/NOTE-42?currency=VND` | `200 OK` with product data |
+| Create an order for two notebooks | `POST /v1/orders` | `201 Created` with order ID and status |
+| Look up the order after creation | `GET /v1/orders/ord_1842` | `200 OK` with latest status |
+| Revalidate stored data | `GET /v1/products/NOTE-42` with `If-None-Match` | `200 OK` with fresh copy or `304 Not Modified` |
 
-Giả định tên máy chủ API là `api.shop.example` và scheme là `https`. Miền `.example` được dành cho tài liệu; **không thử gọi các lệnh mẫu rồi kỳ vọng có server thật**.
+Assume the API hostname is `api.shop.example` and the scheme is `https`. The `.example` domain is reserved for documentation; **do not try calling the sample commands expecting a real server**.
 
-## 2. Bản đồ hành trình request–response
+## 2. Request–Response Journey Map
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Khách hàng
-    participant C as Ứng dụng (client)
+    actor U as Customer
+    participant C as App (client)
     participant G as API Gateway
-    participant P as Dịch vụ sản phẩm
-    participant O as Dịch vụ đơn hàng
-    U->>C: Mở trang sổ tay NOTE-42
+    participant P as Product service
+    participant O as Order service
+    U->>C: Open NOTE-42 notebook page
     C->>G: GET /v1/products/NOTE-42
-    G->>P: Chuyển tiếp request đọc
-    P-->>G: 200 OK + giá và tồn khả dụng
-    G-->>C: 200 OK + JSON sản phẩm
-    C-->>U: Hiển thị sản phẩm
-    U->>C: Đặt mua 2 cuốn
+    G->>P: Forward read request
+    P-->>G: 200 OK + price and available stock
+    G-->>C: 200 OK + product JSON
+    C-->>U: Display product
+    U->>C: Order 2 notebooks
     C->>G: POST /v1/orders + JSON + Idempotency-Key
-    G->>O: Chuyển tiếp request tạo đơn
-    Note over O: Xác thực, kiểm tra giá và số lượng hiện tại
-    alt Đáp ứng điều kiện đặt hàng
-        O-->>G: 201 Created + ID đơn hàng
-        G-->>C: 201 Created + JSON đơn
-        C-->>U: Hiển thị đơn đã tạo
-    else Không đủ hàng
-        O-->>G: 409 Conflict + chi tiết
+    G->>O: Forward order creation request
+    Note over O: Authenticate, verify current price and quantity
+    alt Order conditions met
+        O-->>G: 201 Created + order ID
+        G-->>C: 201 Created + order JSON
+        C-->>U: Display created order
+    else Insufficient stock
+        O-->>G: 409 Conflict + details
         G-->>C: 409 Conflict
-        C-->>U: Đề nghị điều chỉnh số lượng
+        C-->>U: Suggest adjusting quantity
     end
 ```
 
-Điểm quan trọng nằm ở **ranh giới giữa hai lượt gọi**:
+The key point lies at the **boundary between the two calls**:
 
-1. Lượt `GET` cung cấp **dữ liệu để hiển thị**. Giá và số lượng nhìn thấy là thông tin tại thời điểm server hoặc cache cung cấp representation đó.
-2. Lượt `POST` yêu cầu **thay đổi trạng thái nghiệp vụ**. Dịch vụ đơn hàng phải kiểm tra lại điều kiện đặt hàng; không được tin tuyệt đối vào số lượng mà giao diện đã đọc từ trước.
+1. The `GET` call provides **data for display**. The price and quantity shown are information at the time the server or cache provided that representation.
+2. The `POST` call requests a **business state change**. The order service must re-verify order conditions; it must not blindly trust the quantity the UI read earlier.
 
-Hai response không phải một giao dịch nguyên tử. Nếu một khách hàng khác mua hết hàng giữa hai lượt gọi, `POST` có thể thất bại dù `GET` trước đó trả `200`.
+The two responses are not an atomic transaction. If another customer buys up the remaining stock between the two calls, `POST` can fail even though the earlier `GET` returned `200`.
 
-## 3. Bước 1 — client định vị tài nguyên qua URL
+## 3. Step 1 — Client Locates the Resource via URL
 
-Địa chỉ tra cứu đầy đủ:
+Full lookup address:
 
 ```text
 https://api.shop.example:443/v1/products/NOTE-42?currency=VND
 ```
 
-Phân tích từng thành phần:
+Breaking down each component:
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 |---|---|---|
-| Scheme | `https` | Dùng HTTP trên kết nối được bảo vệ bằng TLS. |
-| Host | `api.shop.example` | Tên máy chủ của dịch vụ/gateway. |
-| Port | `443` | Cổng HTTPS thông dụng; có thể bỏ khỏi URL vì là mặc định. |
-| Path | `/v1/products/NOTE-42` | Xác định sản phẩm cần tra cứu theo hợp đồng API. |
-| Query | `currency=VND` | Yêu cầu định dạng hoặc đơn vị giá mong muốn. |
+| Scheme | `https` | Uses HTTP over a TLS-protected connection. |
+| Host | `api.shop.example` | Hostname of the service/gateway. |
+| Port | `443` | Standard HTTPS port; can be omitted from the URL since it is the default. |
+| Path | `/v1/products/NOTE-42` | Identifies the product to look up per the API contract. |
+| Query | `currency=VND` | Requests the desired price format or currency unit. |
 
-URL có thể có thêm fragment như `#details` khi xuất hiện trong ứng dụng web, nhưng **fragment không được gửi trong HTTP request**. Query có thể đi vào log, trình duyệt và cache key; không đặt mật khẩu hoặc access token trong query.
+A URL may also include a fragment such as `#details` when appearing in a web app, but **the fragment is not sent in the HTTP request**. The query can end up in logs, browser history, and cache keys; do not put passwords or access tokens in the query.
 
-Khi client gọi URL trên, môi trường mạng có thể cần tra DNS, thiết lập hoặc tái dùng kết nối, thương lượng TLS, rồi gửi thông điệp HTTP. DNS không phải bản thân HTTP; HTTPS là HTTP được bảo vệ qua TLS/QUIC, không phải một method mới.
+When the client calls the URL above, the network environment may need to look up DNS, establish or reuse a connection, negotiate TLS, and then send the HTTP message. DNS is not HTTP itself; HTTPS is HTTP protected via TLS/QUIC, not a new method.
 
-## 4. Bước 2 — đọc request tra cứu sản phẩm
+## 4. Step 2 — Reading the Product Lookup Request
 
-Thông điệp HTTP/1.1 sau là ví dụ ở dạng văn bản, với body không tồn tại:
+The following HTTP/1.1 message is a text-form example with no body:
 
 ```http
 GET /v1/products/NOTE-42?currency=VND HTTP/1.1
@@ -95,21 +95,21 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Khi truyền thật trên HTTP/1.1, từng dòng header kết thúc bằng CRLF và phần header được phân cách với body bằng một dòng trống. Ở ví dụ này, `GET` **không có body**. Thư viện HTTP còn có thể thêm `User-Agent`, `Accept-Encoding` hoặc các header khác.
+When transmitted over real HTTP/1.1, each header line ends with CRLF and the headers are separated from the body by a blank line. In this example, `GET` **has no body**. HTTP libraries may also add `User-Agent`, `Accept-Encoding`, or other headers.
 
-**Vì sao dùng `GET`?** Client muốn **đọc representation** của một tài nguyên. Về ngữ nghĩa HTTP, `GET` là *safe* (không chủ ý yêu cầu thay đổi trạng thái nghiệp vụ) và *idempotent* (lặp lại cùng ý định không phát sinh thêm tác động nghiệp vụ). Điều này không cấm server ghi log hoặc thống kê lượt xem.
+**Why use `GET`?** The client wants to **read a representation** of a resource. Under HTTP semantics, `GET` is *safe* (does not intentionally request a business state change) and *idempotent* (repeating the same intent does not incur additional business side effects). This does not forbid the server from logging or counting views.
 
-**Các header đang nói gì?**
+**What are the headers saying?**
 
-- `Host` xác định máy chủ đích trong HTTP/1.1.
-- `Accept: application/json` cho biết client muốn nhận JSON. Đây **không phải** kiểu dữ liệu mà client đang gửi.
-- `Authorization: Bearer ...` truyền credential theo hợp đồng bảo mật. Ví dụ có token giả; một API sản phẩm công khai có thể không cần header này.
+- `Host` identifies the target host in HTTP/1.1.
+- `Accept: application/json` indicates the client wants to receive JSON. This is **not** the data type the client is sending.
+- `Authorization: Bearer ...` passes credentials per the security contract. The example has a placeholder token; a public product API may not require this header.
 
-Nếu bỏ `Authorization` với API yêu cầu đăng nhập, server có thể trả `401 Unauthorized`. Có xác thực nhưng không có quyền xem tài nguyên có thể dẫn đến `403 Forbidden`. Hai trường hợp này khác nhau, dù cả hai đều nằm trong nhóm `4xx`.
+Omitting `Authorization` on an API that requires login may cause the server to return `401 Unauthorized`. Being authenticated without permission to view the resource may lead to `403 Forbidden`. These two cases differ even though both are in the `4xx` group.
 
-## 5. Bước 3 — server trả dữ liệu sản phẩm
+## 5. Step 3 — Server Returns Product Data
 
-Giả sử sản phẩm vẫn được bán, server trả:
+Suppose the product is still for sale; the server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -121,29 +121,29 @@ Content-Length: 94
 {"sku":"NOTE-42","name":"So tay A5","price":120000,"currency":"VND","available":3,"version":7}
 ```
 
-Trong ví dụ này, body chỉ dùng ký tự ASCII, dài đúng **94 byte UTF-8**, phù hợp với `Content-Length: 94`. Ở HTTP/1.1, `Content-Length` diễn tả số byte nội dung truyền trong thông điệp khi không dùng kiểu đóng khung khác. Trên HTTP/2 và HTTP/3, cấu trúc truyền tải dùng frame nhị phân nên không có status line văn bản trên dây như ví dụ.
+In this example, the body uses only ASCII characters and is exactly **94 UTF-8 bytes** long, matching `Content-Length: 94`. In HTTP/1.1, `Content-Length` expresses the number of content bytes transferred in the message when no other framing is used. Over HTTP/2 and HTTP/3, the transport structure uses binary frames so there is no text status line on the wire like in the example.
 
-Đọc response theo từng lớp:
+Reading the response layer by layer:
 
-| Dữ liệu | Giải thích | Client nên làm gì? |
+| Data | Explanation | What should the client do? |
 |---|---|---|
-| `200 OK` | Request đọc được xử lý thành công theo HTTP. | Tiếp tục kiểm tra headers và body. |
-| `Content-Type: application/json` | Representation đang gửi là JSON. | Parse JSON bằng thư viện phù hợp. |
-| `Cache-Control: private, max-age=20` | Cho phép cache riêng tư sử dụng bản này tối đa 20 giây khi còn fresh. | Không đưa vào shared cache; tôn trọng hạn dùng. |
-| `ETag: "note42-v7"` | Mã nhận diện phiên bản representation. | Lưu để có thể xác thực lại cache. |
-| `price: 120000`, `currency: VND` | Giá hiển thị theo dữ liệu server vừa trả. | Hiển thị 120.000 VND mỗi cuốn. |
-| `available: 3` | Số lượng khả dụng tại thời điểm representation được tạo. | Hiển thị số lượng, nhưng không xem là giữ hàng. |
-| `version: 7` | Phiên bản dữ liệu giả định trong API. | Chỉ dùng theo ý nghĩa mà hợp đồng API định nghĩa. |
+| `200 OK` | The read request was processed successfully per HTTP. | Continue inspecting headers and body. |
+| `Content-Type: application/json` | The representation being sent is JSON. | Parse JSON using an appropriate library. |
+| `Cache-Control: private, max-age=20` | Allows a private cache to use this copy for up to 20 seconds while still fresh. | Do not store in a shared cache; respect expiration. |
+| `ETag: "note42-v7"` | Version identifier of the representation. | Store so the cache can be revalidated. |
+| `price: 120000`, `currency: VND` | Display price per the data the server just returned. | Display 120,000 VND per notebook. |
+| `available: 3` | Available quantity at the moment the representation was generated. | Display quantity, but do not treat it as reserved stock. |
+| `version: 7` | Hypothetical data version in the API. | Use only according to the meaning defined by the API contract. |
 
-Với hai cuốn, client có thể **ước tính** `2 × 120000 = 240000 VND`. Tuy nhiên, giá cuối cùng, thuế, phí vận chuyển, khuyến mãi và điều kiện mua phải do phía xử lý đơn hàng xác nhận. Không cho phép client tự tuyên bố một mức tổng tiền có thẩm quyền.
+For two notebooks, the client can **estimate** `2 × 120000 = 240000 VND`. However, the final price, taxes, shipping fee, promotions, and purchase conditions must be confirmed by the order-processing side. Never allow the client to assert an authoritative total amount.
 
-### Vì sao đọc thành công không đồng nghĩa đặt hàng sẽ thành công?
+### Why Does a Successful Read Not Mean Ordering Will Succeed?
 
-Giả sử khách A vừa xem `available: 3` nhưng khách B đã đặt mua hai cuốn. Khi A gửi yêu cầu đặt hai cuốn, số lượng thực tế có thể chỉ còn một. Đây là khoảng cách thời gian giữa **đọc dữ liệu** và **thay đổi trạng thái**. Mô hình request–response giúp hai hệ thống trao đổi kết quả rõ ràng nhưng không khóa dữ liệu chỉ vì một `GET` đã diễn ra.
+Suppose customer A just saw `available: 3` while customer B already ordered two notebooks. When A submits a request to order two notebooks, the actual remaining quantity may only be one. This is the time gap between **reading data** and **changing state**. The request–response model lets two systems exchange clear results, but does not lock data simply because a `GET` occurred.
 
-## 6. Bước 4 — client gửi yêu cầu tạo đơn hàng
+## 6. Step 4 — Client Sends an Order Creation Request
 
-Khách chọn số lượng `2`. Client phát sinh một yêu cầu mới:
+The customer selects quantity `2`. The client issues a new request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -157,40 +157,40 @@ Content-Length: 58
 {"sku":"NOTE-42","quantity":2,"shippingMethod":"standard"}
 ```
 
-Body JSON trong ví dụ dài **58 byte UTF-8**. Các thuộc tính địa chỉ, người nhận hoặc phương thức thanh toán thực tế có thể được bổ sung theo hợp đồng API, nhưng bài học cố ý dùng dữ liệu không nhạy cảm.
+The JSON body in the example is **58 UTF-8 bytes** long. Address, recipient, or payment method properties can be added in practice per the API contract, though this lesson intentionally uses non-sensitive data.
 
-Phân biệt rõ các phần:
+Distinguish the parts clearly:
 
-- `POST` yêu cầu tài nguyên `/v1/orders` xử lý dữ liệu gửi lên, ở đây là **tạo đơn**.
-- `Content-Type: application/json` thông báo **request body gửi đi** là JSON.
-- `Accept: application/json` nêu **response client mong muốn** là JSON.
-- `Idempotency-Key` là header theo **quy ước riêng của API giả định**, nhằm nhận diện cùng một ý định tạo đơn nếu client phải gửi lại. Header này **không tự có tác dụng** nếu server không triển khai cơ chế lưu và khử trùng lặp.
-- `Content-Length` tính bằng **byte**, không phải số ký tự hiển thị. Với Unicode tiếng Việt có dấu, byte UTF-8 có thể nhiều hơn số ký tự.
+- `POST` asks the `/v1/orders` resource to process the submitted data—here, **creating an order**.
+- `Content-Type: application/json` informs that the **outgoing request body** is JSON.
+- `Accept: application/json` states that the **desired response** is JSON.
+- `Idempotency-Key` is a header following a **custom convention of the hypothetical API**, intended to identify the same order-creation intent if the client must resend. This header **has no effect on its own** unless the server implements a storage and deduplication mechanism.
+- `Content-Length` is measured in **bytes**, not displayed character count. With accented Vietnamese Unicode characters, UTF-8 byte count can exceed the character count.
 
-**Tại sao không gửi cả `price: 120000` như giá cuối?** Client có thể gửi một giá ước tính để so sánh nếu hợp đồng cần, nhưng **server phải tự xác định giá được chấp nhận và kiểm tra tồn kho tại thời điểm tạo đơn**. Tin hoàn toàn vào giá hoặc tồn kho do client cung cấp là sai về nghiệp vụ và bảo mật.
+**Why not also send `price: 120000` as the final price?** The client may send an estimated price for comparison if the contract requires it, but **the server must determine the accepted price and check inventory at order creation time**. Blindly trusting client-provided price or inventory is wrong from both a business and security standpoint.
 
-### Server có thể phải thực hiện nhiều bước nội bộ
+### The Server May Have to Perform Multiple Internal Steps
 
 ```mermaid
 flowchart TD
-    A[Nhận POST tạo đơn] --> B{Token và quyền hợp lệ?}
-    B -- Không --> C[401 hoặc 403]
-    B -- Có --> D{JSON hợp lệ theo schema?}
-    D -- Không --> E[400 hoặc 422]
-    D -- Có --> F{Cùng Idempotency-Key đã được xử lý?}
-    F -- Có --> G[Trả kết quả đã ghi nhận theo hợp đồng]
-    F -- Chưa --> H[Đọc giá và kiểm tra khả năng đáp ứng]
-    H --> I{Đủ hàng và quy tắc nghiệp vụ hợp lệ?}
-    I -- Không --> J[409 Conflict với lỗi nghiệp vụ]
-    I -- Có --> K[Tạo đơn, ghi nhận khóa chống lặp]
-    K --> L[201 Created và ID đơn]
+    A[Receive POST create order] --> B{Valid token and permissions?}
+    B -- No --> C[401 or 403]
+    B -- Yes --> D{JSON valid per schema?}
+    D -- No --> E[400 or 422]
+    D -- Yes --> F{Same Idempotency-Key already processed?}
+    F -- Yes --> G[Return recorded result per contract]
+    F -- No --> H[Read price and check availability]
+    H --> I{Sufficient stock and valid business rules?}
+    I -- No --> J[409 Conflict with business error]
+    I -- Yes --> K[Create order, record deduplication key]
+    K --> L[201 Created and order ID]
 ```
 
-Sơ đồ thể hiện **một lựa chọn thiết kế API**. Cách phân loại `400`, `409` và `422`, chính sách khóa chống lặp và thời điểm giữ tồn kho phải được mô tả chính xác trong hợp đồng thực tế. Những thao tác ghi cần đảm bảo tính nhất quán bằng thiết kế dữ liệu và giao dịch phù hợp; HTTP không tự cung cấp transaction xuyên các dịch vụ.
+The diagram shows **one API design choice**. How `400`, `409`, and `422` are categorized, the deduplication key policy, and when inventory is reserved must be specified accurately in the actual contract. Write operations must guarantee consistency through proper data and transaction design; HTTP does not automatically provide cross-service transactions.
 
-## 7. Bước 5 — đọc response khi tạo đơn thành công
+## 7. Step 5 — Reading the Response on Successful Order Creation
 
-Giả sử phía đơn hàng chấp nhận hai cuốn với đơn giá `120000 VND` và tạo mã đơn `ord_1842`:
+Suppose the order side accepts two notebooks at unit price `120000 VND` and creates order ID `ord_1842`:
 
 ```http
 HTTP/1.1 201 Created
@@ -202,23 +202,23 @@ Content-Length: 124
 {"id":"ord_1842","status":"pending_payment","sku":"NOTE-42","quantity":2,"unitPrice":120000,"total":240000,"currency":"VND"}
 ```
 
-Trong ví dụ, response JSON có độ dài **124 byte UTF-8**. Client nên đọc ít nhất ba nhóm thông tin:
+In the example, the response JSON has a length of **124 UTF-8 bytes**. The client should read at least three groups of information:
 
-1. **Status `201 Created`:** server thông báo đã tạo tài nguyên đơn hàng.
-2. **Header `Location`:** cung cấp URI của tài nguyên mới (ở đây là đường dẫn tương đối theo cùng origin).
-3. **Body:** có ID đơn, số lượng, đơn giá và trạng thái `pending_payment`.
+1. **Status `201 Created`:** the server announces that the order resource has been created.
+2. **`Location` header:** provides the URI of the new resource (here, a relative path on the same origin).
+3. **Body:** contains order ID, quantity, unit price, and status `pending_payment`.
 
-**`201 Created` không có nghĩa đơn đã thanh toán hoặc đã giao thành công.** Tài nguyên đơn đã được tạo, còn `status: pending_payment` diễn đạt trạng thái **nghiệp vụ**. Client cần hiển thị đúng: “Đã tạo đơn, đang chờ thanh toán”, không biến nó thành “Thanh toán thành công”.
+**`201 Created` does not mean the order has been paid or delivered successfully.** The order resource has been created, while `status: pending_payment` expresses the **business** state. The client must display accurately: "Order created, awaiting payment", rather than turning it into "Payment successful".
 
-Client có thể dùng `GET /v1/orders/ord_1842` để hỏi trạng thái về sau. Việc đọc được đơn hàng phụ thuộc vào quyền của người gọi; ID đoán được không được trở thành cách vượt qua phân quyền.
+The client can use `GET /v1/orders/ord_1842` to query status later. Whether the order can be read depends on the caller's permissions; a guessable ID must never become a way to bypass authorization.
 
-### Nếu xử lý đơn mất nhiều thời gian
+### If Order Processing Takes a Long Time
 
-Một thiết kế khác có thể nhận yêu cầu tạo đơn và trả `202 Accepted` kèm `jobId` hoặc `statusUrl`. Khi đó server **chỉ xác nhận đã tiếp nhận để xử lý**, chưa bảo đảm đơn hàng cuối cùng đã được tạo. Client cần thăm dò endpoint trạng thái hoặc nhận callback/webhook theo hợp đồng. Đây vẫn là mô hình nhiều lượt HTTP request–response, với công việc dài được tách khỏi thời gian chờ của lời gọi đầu tiên.
+Another design could accept the order request and return `202 Accepted` along with a `jobId` or `statusUrl`. In that case, the server **only confirms it has accepted the request for processing**, without yet guaranteeing the final order was created. The client needs to poll the status endpoint or receive a callback/webhook per contract. This is still a multi-exchange HTTP request–response model, with long work decoupled from the wait time of the first call.
 
-## 8. Lỗi nghiệp vụ: còn một sản phẩm nhưng khách đặt hai
+## 8. Business Error: One Item Left but Customer Orders Two
 
-Giả sử tồn kho đã giảm xuống còn một ngay trước khi server nhận `POST`. Thay vì tạo đơn, hợp đồng API ví dụ trả:
+Suppose inventory dropped to one right before the server received `POST`. Instead of creating an order, the example API contract returns:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -229,40 +229,40 @@ Content-Length: 74
 {"type":"out_of_stock","message":"Only 1 item is available","available":1}
 ```
 
-Đây là JSON dài **74 byte UTF-8**. `409 Conflict` thể hiện yêu cầu xung đột với trạng thái hiện tại của tài nguyên theo thiết kế API. Server không tạo đơn trong tình huống giả định này; client nên cập nhật số lượng và hỏi người dùng có muốn chọn lại hay không.
+This is **74 UTF-8 bytes** of JSON. `409 Conflict` indicates the request conflicts with the resource's current state per the API design. The server does not create an order in this hypothetical scenario; the client should update the quantity and ask the user whether they want to re-select.
 
-Không phải mọi lỗi đều nên trả `409`. Dưới đây là các tình huống khác nhau trong chính luồng tra cứu/đặt hàng:
+Not every error should return `409`. Below are different scenarios within the same lookup/ordering flow:
 
-| Tình huống | Status có thể dùng | Client nên hiểu thế nào? |
+| Scenario | Possible status | How should the client interpret it? |
 |---|---|---|
-| Path sản phẩm không tồn tại | `404 Not Found` | Không tìm thấy sản phẩm theo API. |
-| Method không được hỗ trợ ở endpoint | `405 Method Not Allowed` | Method không hợp lệ cho tài nguyên, kiểm tra `Allow`. |
-| Thiếu/sai token | `401 Unauthorized` | Cần xác thực hợp lệ theo cơ chế API. |
-| Có token nhưng không có quyền | `403 Forbidden` | Người dùng không được phép thực hiện thao tác. |
-| JSON sai cú pháp | `400 Bad Request` | Sửa định dạng request. |
-| JSON đúng cú pháp nhưng `quantity: -2` vi phạm quy tắc | `422 Unprocessable Content`, nếu hợp đồng chọn mã này | Sửa dữ liệu nghiệp vụ, không gửi lặp y nguyên. |
-| Kiểu dữ liệu request `text/plain` nhưng API chỉ nhận JSON | `415 Unsupported Media Type` | Sửa `Content-Type` và body. |
-| Client yêu cầu kiểu response server không thể cung cấp | `406 Not Acceptable` | Điều chỉnh `Accept` hoặc dùng endpoint thích hợp. |
-| Đặt hàng xung đột với số lượng hiện có | `409 Conflict` theo API ví dụ | Tải lại số lượng/đổi giỏ hàng. |
-| Quá giới hạn tần suất | `429 Too Many Requests` | Chờ theo `Retry-After` nếu có và điều tiết request. |
-| Lỗi nội bộ | `500 Internal Server Error` | Thông báo tạm lỗi, kiểm tra cách retry an toàn. |
-| Dịch vụ tạm ngừng hoặc quá tải | `503 Service Unavailable` | Áp dụng retry có kiểm soát theo hợp đồng. |
-| Gateway chờ upstream quá lâu | `504 Gateway Timeout` | Gateway đã gửi response lỗi; kết quả nghiệp vụ upstream vẫn có thể chưa rõ. |
+| Product path does not exist | `404 Not Found` | Product not found per API. |
+| Method not supported on endpoint | `405 Method Not Allowed` | Method invalid for resource; check `Allow`. |
+| Missing/invalid token | `401 Unauthorized` | Valid authentication required per API mechanism. |
+| Valid token but lacks permission | `403 Forbidden` | User is not permitted to perform the operation. |
+| Malformed JSON syntax | `400 Bad Request` | Fix request format. |
+| Syntactically valid JSON but `quantity: -2` violates rules | `422 Unprocessable Content`, if chosen by contract | Fix business data; do not resend identically. |
+| Request media type is `text/plain` but API accepts only JSON | `415 Unsupported Media Type` | Fix `Content-Type` and body. |
+| Client requests a response type the server cannot provide | `406 Not Acceptable` | Adjust `Accept` or use an appropriate endpoint. |
+| Order conflicts with available quantity | `409 Conflict` per example API | Reload quantity / update cart. |
+| Rate limit exceeded | `429 Too Many Requests` | Wait per `Retry-After` if present and throttle requests. |
+| Internal error | `500 Internal Server Error` | Report temporary error; evaluate safe retry. |
+| Service temporarily down or overloaded | `503 Service Unavailable` | Apply controlled retry per contract. |
+| Gateway waited too long for upstream | `504 Gateway Timeout` | Gateway sent an error response; upstream business outcome may still be unknown. |
 
-**Cần tách lỗi HTTP khỏi lỗi nghiệp vụ:** status cho biết nhóm kết quả của giao tiếp, body cung cấp lý do cụ thể theo schema. Một số API trả `200` nhưng bên trong có `success: false`; khi đọc API thực tế phải tuân theo hợp đồng, nhưng việc dùng status code đúng ngữ nghĩa giúp hệ thống dễ tích hợp hơn.
+**Separate HTTP errors from business errors:** the status indicates the communication result category, while the body gives the specific reason per schema. Some APIs return `200` with `success: false` inside; when reading a real API you must follow its contract, though using semantically accurate status codes makes systems easier to integrate.
 
-## 9. Cache: vì sao sản phẩm có thể hiển thị thông tin cũ?
+## 9. Caching: Why Can a Product Show Stale Information?
 
-Tra cứu sản phẩm thường được gọi nhiều lần. Cache giúp giảm độ trễ nhưng tạo câu hỏi quan trọng: **dữ liệu được trả có còn mới không?**
+Product lookup is often called many times. Caching reduces latency but raises a crucial question: **is the returned data still fresh?**
 
-Ở bước 3, response dùng:
+In step 3, the response used:
 
 ```http
 Cache-Control: private, max-age=20
 ETag: "note42-v7"
 ```
 
-Điều này cho phép một cache **riêng tư** tái sử dụng response khi nó còn fresh trong 20 giây theo chính sách cache áp dụng. Khi muốn xác thực bản đã lưu, client/cache có thể gửi conditional request:
+This allows a **private** cache to reuse the response while it remains fresh within 20 seconds under the applicable caching policy. When needing to revalidate the stored copy, the client/cache can send a conditional request:
 
 ```http
 GET /v1/products/NOTE-42?currency=VND HTTP/1.1
@@ -271,7 +271,7 @@ Accept: application/json
 If-None-Match: "note42-v7"
 ```
 
-Nếu representation hiện tại vẫn khớp ETag, server có thể trả:
+If the current representation still matches the ETag, the server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -279,112 +279,112 @@ ETag: "note42-v7"
 Cache-Control: private, max-age=20
 ```
 
-`304 Not Modified` **không chứa response body**; client/cache dùng lại body đã lưu. Nếu sản phẩm thay đổi, server có thể trả `200 OK` với JSON và ETag mới. Lưu ý:
+`304 Not Modified` **contains no response body**; the client/cache reuses the stored body. If the product changed, the server may return `200 OK` with new JSON and a new ETag. Note:
 
-- `Cache-Control: no-store` là chỉ thị không lưu response; `no-cache` **không cấm lưu**, mà yêu cầu xác thực lại trước khi tái sử dụng.
-- Dữ liệu có thông tin người dùng hoặc token cần được đánh giá chính sách cache cẩn thận; `private` ngăn shared cache lưu response.
-- Cache mô tả độ tươi của **representation**, không cấp quyền giữ hàng. Hệ thống phải kiểm tra lại giá và tồn kho trong `POST /orders`.
-- `304` thuộc nhóm `3xx` nhưng **không phải chỉ thị chuyển người dùng sang URL khác**.
+- `Cache-Control: no-store` is a directive not to store the response; `no-cache` **does not forbid storing**, but requires revalidation before reuse.
+- Data containing user info or tokens needs careful cache policy evaluation; `private` prevents shared caches from storing the response.
+- Caching describes the freshness of a **representation**, not a right to hold inventory. The system must re-verify price and inventory during `POST /orders`.
+- `304` is in the `3xx` group but **is not a directive redirecting the user to a different URL**.
 
-Nếu cùng một URL có nhiều ngôn ngữ hoặc media type, response có thể dùng `Vary: Accept-Language` hoặc `Vary: Accept` để cache phân biệt các biến thể tương ứng. Không nên gửi `Vary` cho một header nếu server không thực sự dùng nó để lựa chọn representation.
+If the same URL has multiple languages or media types, the response can use `Vary: Accept-Language` or `Vary: Accept` so caches distinguish the corresponding variants. Do not send `Vary` for a header if the server does not actually use it to select the representation.
 
-## 10. Content negotiation: gửi một kiểu, muốn nhận một kiểu
+## 10. Content Negotiation: Sending One Type, Wanting to Receive Another
 
-Trong request đặt hàng:
+In the order request:
 
 ```http
 Content-Type: application/json
 Accept: application/json
 ```
 
-Hai header dễ nhầm nhưng làm hai việc khác nhau:
+Two easily confused headers do two different jobs:
 
-- **`Content-Type`** mô tả media type của **body đang gửi**: client tạo đơn gửi JSON; server tạo đơn trả JSON cũng khai báo `Content-Type` của **response**.
-- **`Accept`** biểu thị những media type **client muốn nhận** trong response. Nếu API hỗ trợ cả JSON và XML, `Accept` có thể giúp chọn representation.
+- **`Content-Type`** describes the media type of the **body being sent**: the order-creating client sends JSON; the order-creating server returning JSON also declares the `Content-Type` of the **response**.
+- **`Accept`** expresses the media types **the client wants to receive** in the response. If the API supports both JSON and XML, `Accept` can help select the representation.
 
-Giả sử client gửi `Content-Type: text/plain` nhưng body là JSON và server chỉ hỗ trợ JSON. Server có thể từ chối bằng `415`. Nếu client gửi `Accept: application/xml` nhưng server không thể trả XML, phản hồi `406` có thể phù hợp. Đối với ngôn ngữ, `Accept-Language: vi` là ngôn ngữ ưu tiên; `Content-Language: vi` mô tả ngôn ngữ đã được chọn. Đối với nén dữ liệu, `Accept-Encoding`/`Content-Encoding` cho biết cách mã hóa nội dung như `gzip` hoặc `br`.
+Suppose the client sends `Content-Type: text/plain` while the body is JSON and the server only supports JSON. The server may reject with `415`. If the client sends `Accept: application/xml` while the server cannot return XML, a `406` response may be appropriate. For language, `Accept-Language: vi` is the preferred language; `Content-Language: vi` describes the chosen language. For compression, `Accept-Encoding`/`Content-Encoding` indicates acceptable/applied content encodings such as `gzip` or `br`.
 
-Các header này giúp hai hệ thống thỏa thuận representation mà không phải luôn tạo một endpoint riêng cho từng định dạng.
+These headers allow two systems to negotiate representations without always creating a separate endpoint for every format.
 
-## 11. Redirect: nếu endpoint chuyển địa chỉ thì chuyện gì xảy ra?
+## 11. Redirects: What Happens If an Endpoint Moves Address?
 
-Giả sử API di chuyển một endpoint đọc sang phiên bản mới:
+Suppose the API moves a read endpoint to a new version:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
 Location: https://api.shop.example/v2/products/NOTE-42?currency=VND
 ```
 
-Client có thể theo `Location` theo cấu hình thư viện. Các mã cần phân biệt:
+The client may follow `Location` according to library configuration. Codes to distinguish:
 
-| Status | Ý nghĩa | Với yêu cầu tạo đơn `POST` |
+| Status | Meaning | For an order-creation `POST` request |
 |---|---|---|
-| `301 Moved Permanently` | Đích đã chuyển lâu dài. | Một số client theo hành vi lịch sử có thể đổi `POST` thành `GET`. |
-| `302 Found` | Đích chuyển tạm thời. | Một số client theo hành vi lịch sử có thể đổi `POST` thành `GET`. |
-| `303 See Other` | Xem một tài nguyên kết quả khác. | Thông thường chuyển sang `GET` (hoặc `HEAD` nếu phù hợp). |
-| `307 Temporary Redirect` | Chuyển tạm, giữ method và body. | Vẫn `POST` với body ban đầu. |
-| `308 Permanent Redirect` | Chuyển lâu dài, giữ method và body. | Vẫn `POST` với body ban đầu. |
-| `304 Not Modified` | Bản cache vẫn hợp lệ. | Không phải chuyển URL. |
+| `301 Moved Permanently` | Target moved permanently. | Some clients with historical behavior may change `POST` to `GET`. |
+| `302 Found` | Target moved temporarily. | Some clients with historical behavior may change `POST` to `GET`. |
+| `303 See Other` | View a different result resource. | Normally switches to `GET` (or `HEAD` if appropriate). |
+| `307 Temporary Redirect` | Temporary move, preserves method and body. | Remains `POST` with original body. |
+| `308 Permanent Redirect` | Permanent move, preserves method and body. | Remains `POST` with original body. |
+| `304 Not Modified` | Cached copy is still valid. | Not a URL redirect. |
 
-Đối với `POST /orders`, không nên dựa vào một redirect mơ hồ để đoán server có nhận/lưu đơn trước khi đổi đường hay chưa. Cần biết client tự theo redirect hay không, method/body có được giữ không, và có được phép chuyển header xác thực tới host mới không. **Không chuyển token hoặc cookie nhạy cảm sang host không đáng tin cậy.**
+For `POST /orders`, do not rely on an ambiguous redirect to guess whether the server received/saved the order before redirecting. You must know whether the client follows redirects automatically, whether method/body are preserved, and whether forwarding auth headers to the new host is permitted. **Never forward sensitive tokens or cookies to an untrusted host.**
 
-## 12. Lỗi truyền tải và timeout: lúc nào chưa biết đơn đã được tạo?
+## 12. Transport Errors and Timeouts: When Is It Still Unknown Whether the Order Was Created?
 
-Một cú `POST` có thể tạo đơn thành công nhưng response bị mất. Đây là rủi ro lớn nhất nếu client cứ bấm “thử lại” mà không kiểm tra:
+A `POST` call can create the order successfully yet lose the response. This is the biggest risk if the client blindly clicks "retry" without checking:
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
-    participant O as Dịch vụ đơn hàng
+    participant O as Order service
     C->>O: POST /v1/orders, Idempotency-Key: checkout-a8f1
-    Note over O: Tạo ord_1842 và ghi nhận khóa
-    O--xC: 201 Created bị mất trên đường truyền
-    Note over C: Timeout: chưa biết tạo đơn thành công hay chưa
-    C->>O: GET /v1/orders hoặc tra cứu theo mã yêu cầu
-    O-->>C: Thấy đơn đã tạo (theo hợp đồng API)
-    Note over C: Không tạo một đơn khác
+    Note over O: Create ord_1842 and record key
+    O--xC: 201 Created lost in transit
+    Note over C: Timeout: unsure if order creation succeeded
+    C->>O: GET /v1/orders or look up by request ID
+    O-->>C: Sees order already created (per API contract)
+    Note over C: Do not create another order
 ```
 
-Những loại lỗi cần tách biệt:
+Error types to keep separate:
 
-| Loại | Dấu hiệu phía client | Kết luận có thể đưa ra |
+| Type | Client-side symptom | Conclusion that can be drawn |
 |---|---|---|
-| DNS không phân giải, TLS certificate không hợp lệ, không mở được kết nối | Thông báo lỗi mạng, **không có HTTP status**. | Không có response HTTP để phân tích; kiểm tra kết nối và cấu hình. |
-| Request đã gửi nhưng client hết thời gian chờ | Timeout, có thể **không có HTTP response**. | Không thể kết luận server đã hay chưa tạo đơn. |
-| Gateway trả `504` | Có HTTP response với status `504`. | Gateway hết thời gian chờ upstream; kết quả xử lý phía upstream có thể chưa rõ. |
-| Server trả `503` | Có HTTP response với status `503`. | Dịch vụ đang không sẵn sàng theo thông báo server/gateway. |
-| Server trả `409` | Có response lỗi nghiệp vụ. | Request xung đột với trạng thái hiện tại theo API. |
+| Unresolvable DNS, invalid TLS certificate, cannot open connection | Network error message, **no HTTP status**. | No HTTP response to inspect; check connectivity and configuration. |
+| Request sent but client timed out waiting | Timeout, possibly **no HTTP response**. | Cannot conclude whether the server created the order or not. |
+| Gateway returns `504` | HTTP response received with status `504`. | Gateway timed out waiting for upstream; upstream outcome may still be unknown. |
+| Server returns `503` | HTTP response received with status `503`. | Service is unavailable as reported by server/gateway. |
+| Server returns `409` | Business error response received. | Request conflicts with current state per API. |
 
-**Cách retry có kiểm soát:**
+**How to retry in a controlled way:**
 
-1. Đặt timeout cho kết nối và thời gian chờ request hợp lý với trải nghiệm và nghiệp vụ; đo để biết giai đoạn nào chậm.
-2. Phân loại lỗi có thể retry. `GET` thường có thể được gửi lại; `POST` tạo đơn cần cơ chế chống tạo trùng theo hợp đồng. Không retry vô hạn vì gây bão request.
-3. Nếu API hỗ trợ, dùng **cùng `Idempotency-Key` và cùng nội dung yêu cầu** khi gửi lại cùng ý định. Không dùng lại khóa cho một đơn khác. Phạm vi và thời gian hiệu lực của khóa phụ thuộc API.
-4. Nếu kết quả vẫn mơ hồ, tra cứu bằng mã tương quan hoặc ID nghiệp vụ. Exponential backoff kèm jitter hữu ích khi có nhiều client gặp sự cố cùng lúc.
-5. Ghi mã request/trace, endpoint, method, status và thời gian thực hiện; không ghi nguyên access token, mật khẩu hoặc dữ liệu thanh toán vào log.
+1. Set connection and request-wait timeouts appropriate to UX and business needs; measure to know which stage is slow.
+2. Classify retryable errors. `GET` can usually be resent; order-creating `POST` requires a deduplication mechanism per contract. Never retry infinitely, as that causes request storms.
+3. If supported by the API, use the **same `Idempotency-Key` and same request payload** when resending the same intent. Do not reuse a key for a different order. Scope and expiration of the key depend on the API.
+4. If the outcome remains ambiguous, look up by correlation ID or business ID. Exponential backoff with jitter helps when many clients experience an outage at once.
+5. Log request/trace ID, endpoint, method, status, and duration; never write raw access tokens, passwords, or payment data to logs.
 
-`Idempotency-Key` chỉ phát huy tác dụng khi server có cơ chế lưu kết quả và thực thi đúng quy tắc khử trùng lặp. HTTP **không tự bảo đảm** một yêu cầu thanh toán, đặt hàng hoặc giữ chỗ được thực hiện đúng một lần.
+`Idempotency-Key` only works when the server implements result storage and enforces deduplication rules. HTTP **does not automatically guarantee** that a payment, order, or reservation request is executed exactly once.
 
-## 13. Phiên bản HTTP và kết nối trong cùng kịch bản
+## 13. HTTP Versions and Connections in the Same Scenario
 
-Các ví dụ trên dùng biểu diễn văn bản của **HTTP/1.1** để dễ đọc. Nếu cùng API được gọi bằng HTTP/2 hoặc HTTP/3, URL, method, header, body và status vẫn có cùng **ngữ nghĩa HTTP**, nhưng cách mã hóa và truyền tải khác:
+The examples above use **HTTP/1.1** text representation for readability. If the same API is called using HTTP/2 or HTTP/3, the URL, method, headers, body, and status retain the same **HTTP semantics**, while encoding and transport differ:
 
-| Phiên bản | Truyền tải | Ý nghĩa khi tra cứu/đặt hàng |
+| Version | Transport | Meaning during lookup/ordering |
 |---|---|---|
-| HTTP/1.1 | Trên TCP; HTTPS thêm TLS. Kết nối có thể tái sử dụng. | Client không nhất thiết mở TCP/TLS mới cho mỗi `GET`/`POST`. |
-| HTTP/2 | Frame nhị phân, nén header, nhiều stream trên một kết nối TCP. | Có thể thực hiện nhiều lời gọi đồng thời trên một kết nối; các stream được phân biệt rõ. |
-| HTTP/3 | Chạy trên QUIC/UDP, tích hợp TLS 1.3, nhiều stream. | Giảm việc một stream làm các stream khác bị chặn do mất gói ở tầng truyền tải. |
+| HTTP/1.1 | Over TCP; HTTPS adds TLS. Connections can be reused. | The client does not necessarily open a new TCP/TLS connection for each `GET`/`POST`. |
+| HTTP/2 | Binary framing, header compression, multiple streams on one TCP connection. | Multiple calls can run concurrently on one connection; streams are clearly distinguished. |
+| HTTP/3 | Runs over QUIC/UDP, built-in TLS 1.3, multiple streams. | Reduces one stream blocking other streams due to transport-layer packet loss. |
 
-Trong hầu hết ứng dụng, HTTP client tự thương lượng phiên bản được hỗ trợ. Không mã hóa cứng logic nghiệp vụ dựa vào việc response có “status line văn bản” vì HTTP/2 và HTTP/3 không truyền thông điệp theo định dạng đó. Vẫn phải thiết kế retry, timeout, xác thực, cache và xử lý status ở cấp ứng dụng.
+In most applications, the HTTP client negotiates the supported version automatically. Do not hardcode business logic assuming responses have a "text status line", because HTTP/2 and HTTP/3 do not transmit messages in that format. Retries, timeouts, authentication, caching, and status handling must still be designed at the application level.
 
-Kết nối mạng cũng **không phải phiên nghiệp vụ**. Việc một TCP/QUIC connection tồn tại lâu không đồng nghĩa các request tạo thành một giao dịch đặt hàng duy nhất. HTTP có ngữ nghĩa *stateless*: trạng thái đơn được lưu trong hệ thống nghiệp vụ, còn request tiếp theo phải mang đủ ngữ cảnh, như token và ID đơn, để server định tuyến và xử lý.
+A network connection is also **not a business session**. A long-lived TCP/QUIC connection does not mean requests form a single ordering transaction. HTTP has *stateless* semantics: order state is stored in the business system, while subsequent requests must carry sufficient context, such as tokens and order IDs, for the server to route and process them.
 
-## 14. Thực hành với curl: quan sát từng request và response
+## 14. Practice with curl: Observing Each Request and Response
 
-Các lệnh dưới đây minh họa cách thử một API tương tự. **`api.shop.example` là địa chỉ giả định**; muốn chạy thật phải thay bằng host API do hệ thống cung cấp. `<access-token>` cũng là placeholder, không phải credential hợp lệ.
+The commands below illustrate how to test a similar API. **`api.shop.example` is a hypothetical address**; to actually run them, replace it with an API host provided by your system. `<access-token>` is also a placeholder, not a valid credential.
 
-### 14.1. Tra cứu sản phẩm và in cả status/header
+### 14.1. Look Up a Product and Print Both Status and Headers
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/NOTE-42?currency=VND' \
@@ -392,9 +392,9 @@ curl -i 'https://api.shop.example/v1/products/NOTE-42?currency=VND' \
   -H 'Authorization: Bearer <access-token>'
 ```
 
-`-i` yêu cầu `curl` in response header cùng body để bạn thấy `200`, `Content-Type`, `Cache-Control` và `ETag`. Nếu cần xem việc thiết lập kết nối, phiên bản giao thức và redirect, dùng `-v`; chú ý output verbose có thể chứa header nhạy cảm, phải che trước khi chia sẻ.
+`-i` tells `curl` to print response headers along with the body so you see `200`, `Content-Type`, `Cache-Control`, and `ETag`. If you need to inspect connection setup, protocol version, and redirects, use `-v`; note that verbose output may contain sensitive headers that must be masked before sharing.
 
-### 14.2. Xác thực lại bản cache bằng ETag
+### 14.2. Revalidate a Cached Copy with ETag
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/NOTE-42?currency=VND' \
@@ -402,9 +402,9 @@ curl -i 'https://api.shop.example/v1/products/NOTE-42?currency=VND' \
   -H 'If-None-Match: "note42-v7"'
 ```
 
-Nếu bản hiện tại không thay đổi, có thể nhận `304` **không có body**. Nếu đã đổi, có thể nhận `200` và bản JSON mới. Kết quả thật còn phụ thuộc chính sách cache của API.
+If the current copy has not changed, you may receive `304` **with no body**. If it has changed, you may receive `200` and a fresh JSON copy. Actual results also depend on the API's caching policy.
 
-### 14.3. Gửi JSON đặt hàng
+### 14.3. Send JSON to Place an Order
 
 ```bash
 curl -i 'https://api.shop.example/v1/orders' \
@@ -415,9 +415,9 @@ curl -i 'https://api.shop.example/v1/orders' \
   --data '{"sku":"NOTE-42","quantity":2,"shippingMethod":"standard"}'
 ```
 
-`--data` mặc định khiến `curl` dùng `POST`, và `curl` tự đặt thông tin độ dài body khi cần. Hãy nhìn `201`, `Location` và body khi thành công; nếu thấy `409`, đọc chi tiết lỗi thay vì gửi lại y nguyên. Trên Windows PowerShell, có thể gọi `curl.exe` để tránh nhầm với alias của Windows PowerShell cũ.
+`--data` makes `curl` default to `POST`, and `curl` sets body length info as needed. Look at `201`, `Location`, and the body on success; if you see `409`, read the error details instead of resending identically. On Windows PowerShell, you can invoke `curl.exe` to avoid confusion with the legacy Windows PowerShell alias.
 
-### 14.4. Quan sát status và thời gian
+### 14.4. Observe Status and Timing
 
 ```bash
 curl -sS -o /dev/null \
@@ -425,15 +425,15 @@ curl -sS -o /dev/null \
   'https://api.shop.example/v1/products/NOTE-42?currency=VND'
 ```
 
-Khi lỗi DNS/kết nối làm client **không nhận response**, `curl` có thể in `HTTP=000`; đó là ký hiệu công cụ đo, **không phải status code HTTP**. Lệnh dùng `/dev/null` trên môi trường Unix; trên PowerShell có thể thay cách bỏ output theo hệ điều hành.
+When a DNS/connection error prevents the client from **receiving a response**, `curl` may print `HTTP=000`; that is a tool indicator, **not an HTTP status code**. The command uses `/dev/null` on Unix environments; on PowerShell you can swap how output is discarded according to the OS.
 
-### Khi cần kiểm tra redirect
+### When Checking Redirects
 
-Mặc định `curl` không tự theo mọi redirect. Tùy chọn `-L` cho phép theo `Location`, nhưng trước khi thêm vào request `POST` có token, phải hiểu tác động lên method/body và đích mới. Không tắt kiểm tra TLS bằng `-k` chỉ để “cho request chạy” trong môi trường thật.
+By default, `curl` does not automatically follow every redirect. The `-L` option allows following `Location`, but before adding it to a `POST` request with a token, you must understand its impact on method/body and the new target. Never disable TLS verification with `-k` just to "make the request work" in real environments.
 
-## 15. Thực hành trong Java với HttpClient
+## 15. Practice in Java with HttpClient
 
-Từ Java 11, `java.net.http.HttpClient` có thể gửi HTTP request và đọc status/header/body trực tiếp. Ví dụ sau cố ý tập trung vào **cách quan sát response**, không triển khai một ứng dụng thương mại hoàn chỉnh:
+Since Java 11, `java.net.http.HttpClient` can send HTTP requests and read status/headers/body directly. The following example intentionally focuses on **how to observe the response**, not on implementing a full commercial application:
 
 ```java
 import java.net.URI;
@@ -467,33 +467,33 @@ public class ProductLookup {
 }
 ```
 
-Nếu server trả `404` hoặc `503`, Java `HttpClient` thông thường vẫn trả một đối tượng `HttpResponse` để chương trình kiểm tra `statusCode()`. Nếu DNS, TLS hoặc kết nối lỗi, lời gọi có thể ném exception thay vì trả một HTTP status. Ứng dụng thật cần xử lý hai nhóm kết quả **riêng biệt**, quản lý token an toàn, parse/validate JSON và không in dữ liệu nhạy cảm ra log.
+If the server returns `404` or `503`, Java `HttpClient` normally still returns an `HttpResponse` object for the program to inspect `statusCode()`. If DNS, TLS, or connection fails, the call may throw an exception instead of returning an HTTP status. Real applications need to handle both result groups **separately**, manage tokens securely, parse/validate JSON, and avoid printing sensitive data to logs.
 
-Để gửi `POST`, client có thể dùng `HttpRequest.BodyPublishers.ofString(json)` cùng các header `Content-Type`, `Authorization` và `Idempotency-Key` theo hợp đồng. Khi quyết định retry, hãy xét method và cơ chế chống tạo trùng, không chỉ bắt exception rồi gửi lại.
+To send `POST`, the client can use `HttpRequest.BodyPublishers.ofString(json)` along with `Content-Type`, `Authorization`, and `Idempotency-Key` headers per contract. When deciding to retry, evaluate the method and deduplication mechanism rather than just catching exceptions and resending.
 
-## 16. Tổng hợp tình huống: client biết chắc điều gì?
+## 16. Scenario Summary: What Does the Client Know for Sure?
 
-| Điều client nhìn thấy | Kết luận đúng | Quyết định tiếp theo |
+| What the client observes | Correct conclusion | Next decision |
 |---|---|---|
-| `GET` trả `200`, `available=3` | Có một representation báo còn 3 cuốn. | Hiển thị, nhưng kiểm tra lại ở bước tạo đơn. |
-| `GET` trả `304` | Representation đã cache còn hợp lệ với điều kiện xác thực. | Dùng lại body cũ; không parse body của `304`. |
-| `POST` trả `201`, ID `ord_1842` | Server thông báo đã tạo đơn. | Lưu ID, hiển thị trạng thái nghiệp vụ `pending_payment`. |
-| `POST` trả `202` và mã tác vụ | Server đã tiếp nhận xử lý. | Theo dõi tác vụ, chưa báo đơn hoàn thành. |
-| `POST` trả `409` | Xung đột với trạng thái hiện tại theo hợp đồng API. | Tải lại số lượng, cho khách điều chỉnh giỏ. |
-| `POST` trả `415` | Định dạng dữ liệu gửi lên không được hỗ trợ. | Sửa `Content-Type` và body. |
-| Request bị timeout trước khi có response | Chưa biết request đã đến hoặc đã được xử lý chưa. | Tra cứu kết quả; retry `POST` chỉ khi chống lặp đã được thiết kế. |
-| Gateway trả `504` | Đã nhận HTTP response lỗi từ gateway. | Theo dõi kết quả upstream; retry theo chính sách an toàn. |
+| `GET` returns `200`, `available=3` | There is a representation reporting 3 notebooks left. | Display, but re-verify at order creation step. |
+| `GET` returns `304` | Cached representation is still valid against validation condition. | Reuse old body; do not parse a body from `304`. |
+| `POST` returns `201`, ID `ord_1842` | Server reports the order was created. | Save ID, display business status `pending_payment`. |
+| `POST` returns `202` and job ID | Server accepted request for processing. | Track job; do not report order completed yet. |
+| `POST` returns `409` | Conflicts with current state per API contract. | Reload quantity, let customer adjust cart. |
+| `POST` returns `415` | Submitted data format is not supported. | Fix `Content-Type` and body. |
+| Request times out before receiving a response | Unknown whether request arrived or was processed. | Query result; retry `POST` only when deduplication is designed. |
+| Gateway returns `504` | Received HTTP error response from gateway. | Check upstream outcome; retry per safe policy. |
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-1. Vì sao `GET /products/NOTE-42` thành công vẫn không đảm bảo `POST /orders` thành công?
-2. Khách đặt hai cuốn, giá hiển thị là 120.000 VND/cuốn. Bên nào phải quyết định giá được chấp nhận khi tạo đơn?
-3. `Content-Type` và `Accept` trong request tạo đơn khác nhau ở điểm nào?
-4. Khi server trả `304 Not Modified`, client lấy dữ liệu sản phẩm từ đâu?
-5. Một `POST` đã tạo đơn nhưng response `201` bị mất; hành động nào có thể khiến tạo đơn trùng?
-6. Vì sao `HTTP=000` của `curl` không phải status HTTP?
-7. `201 Created` đi với `status: pending_payment` có nghĩa đã thanh toán thành công chưa?
+1. Why does a successful `GET /products/NOTE-42` not guarantee `POST /orders` will succeed?
+2. A customer orders two notebooks; the displayed price is 120,000 VND/notebook. Which side must decide the accepted price when creating the order?
+3. How do `Content-Type` and `Accept` differ in an order creation request?
+4. When the server returns `304 Not Modified`, where does the client get the product data from?
+5. A `POST` created an order, but the `201` response was lost; what action could cause a duplicate order?
+6. Why is `curl`'s `HTTP=000` not an HTTP status?
+7. Does `201 Created` paired with `status: pending_payment` mean payment succeeded?
 
-**Gợi ý đối chiếu:** (1) Tồn kho/giá có thể thay đổi giữa hai lượt gọi. (2) Server đơn hàng. (3) Kiểu body gửi đi và kiểu response mong muốn. (4) Từ bản đã cache. (5) Gửi lại `POST` mà không kiểm tra và không có cơ chế khử trùng lặp. (6) Đây là cách `curl` biểu thị chưa nhận mã HTTP. (7) Chưa; tài nguyên đơn đã tạo nhưng trạng thái nghiệp vụ còn chờ thanh toán.
+**Reference answers:** (1) Inventory/price can change between the two calls. (2) The order server. (3) Outgoing body type vs. desired response type. (4) From the cached copy. (5) Resending `POST` without checking and without a deduplication mechanism. (6) It is how `curl` indicates no HTTP code was received. (7) No; the order resource was created, but its business status is still awaiting payment.
 
-**Điều cần ghi nhớ:** với hai thao tác rất quen thuộc là **tra cứu sản phẩm** và **gửi yêu cầu đặt hàng**, ta đã đi qua toàn bộ hành trình **URL → kết nối → request method/header/body → xử lý server → response status/header/body → diễn giải kết quả**. Cache, redirect, content negotiation, HTTP/1.1–3 và lỗi truyền tải có thể làm thay đổi những gì client nhìn thấy. Tích hợp đúng đòi hỏi hiểu từng thông điệp **và** biết giới hạn của nó: response HTTP xác nhận một sự kiện giao tiếp, còn tính nhất quán dữ liệu, chống tạo đơn trùng và trạng thái thanh toán là trách nhiệm của thiết kế nghiệp vụ.
+**Key takeaway:** through two very familiar operations—**looking up a product** and **submitting an order request**—we walked through the entire journey **URL → connection → request method/header/body → server processing → response status/header/body → result interpretation**. Caching, redirects, content negotiation, HTTP/1.1–3, and transport errors can alter what the client observes. Proper integration requires understanding each message **and** knowing its limits: an HTTP response confirms a communication event, whereas data consistency, duplicate-order prevention, and payment state are responsibilities of business design.

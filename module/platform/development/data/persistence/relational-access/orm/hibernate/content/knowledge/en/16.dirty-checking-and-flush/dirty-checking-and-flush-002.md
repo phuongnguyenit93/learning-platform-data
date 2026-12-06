@@ -1,14 +1,14 @@
-# So sánh ảnh trạng thái với theo dõi thay đổi bằng bytecode enhancement trong Hibernate
+# Snapshot Comparison vs. Bytecode Enhancement Dirty Tracking in Hibernate
 
-Khi một entity đang được quản lý bởi Hibernate `Session` hoặc Jakarta Persistence `EntityManager`, ứng dụng có thể sửa thuộc tính Java mà không trực tiếp viết SQL `UPDATE`. Đến lúc **flush**, Hibernate phải xác định đối tượng nào đã thay đổi, thuộc tính nào cần đồng bộ và có phải phát DML hay không. Công việc này gọi là **dirty checking**.
+When an entity is managed by a Hibernate `Session` or Jakarta Persistence `EntityManager`, the application can modify Java attributes without directly writing SQL `UPDATE` statements. At **flush** time, Hibernate must determine which objects have changed, which attributes need to be synchronized, and whether DML must be issued. This work is called **dirty checking**.
 
-Có hai cách quan trọng để nhận biết thay đổi: **so sánh trạng thái hiện tại với ảnh trạng thái được lưu (snapshot-based dirty checking)** và **theo dõi thao tác thay đổi trong bytecode của entity đã được enhancement (inline dirty tracking)**. Hai cách có mục đích giống nhau nhưng khác vị trí phát hiện thay đổi, chi phí và giới hạn khi giá trị là một đối tượng mutable.
+There are two important ways to recognize changes: **comparing current state against stored state snapshots (snapshot-based dirty checking)** and **tracking modifications inside enhanced entity bytecode (inline dirty tracking)**. Both share the same goal, but they differ in where changes are detected, their cost, and their limitations when values are mutable objects.
 
-Bài này xét Hibernate ORM 6.x trong ngữ cảnh kiến trúc Dirty Checking và Flush. API enhancement, chi tiết tối ưu nội bộ và SQL phát sinh có thể thay đổi theo phiên bản Hibernate, mapping, JDBC driver và `Dialect`. Các tính năng khác của bytecode enhancement như lazy attribute loading và association management là những chức năng riêng, không tự đồng nghĩa với bật dirty tracking.
+This article examines Hibernate ORM 6.x in the context of Dirty Checking and Flush architecture. Enhancement APIs, internal optimization details, and generated SQL may vary across Hibernate versions, mappings, JDBC drivers, and `Dialect`s. Other bytecode enhancement features such as lazy attribute loading and association management are separate capabilities and do not automatically mean dirty tracking is enabled.
 
-## 1. Vì sao Hibernate cần dirty checking?
+## 1. Why does Hibernate need dirty checking?
 
-Giả sử một ứng dụng quản lý đơn hàng:
+Suppose an order management application has:
 
 ~~~java
 import jakarta.persistence.*;
@@ -47,7 +47,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Khi entity được tải trong transaction:
+When the entity is loaded in a transaction:
 
 ~~~java
 PurchaseOrder order =
@@ -55,103 +55,103 @@ PurchaseOrder order =
 
 order.markPaid();
 
-// Khi flush, Hibernate quyết định có cần SQL UPDATE.
+// At flush, Hibernate decides whether a SQL UPDATE is needed.
 entityManager.flush();
 ~~~
 
-`markPaid()` chỉ gán field Java. Hibernate phải biết `status` đã thay đổi, liệu `totalAmount` có thay đổi không, có phải tăng `version` không và cần tạo SQL nào.
+`markPaid()` only assigns a Java field. Hibernate must know that `status` changed, whether `totalAmount` changed, whether `version` must be incremented, and what SQL needs to be generated.
 
 ~~~mermaid
 flowchart TD
-    A[Entity được tải vào Persistence Context] --> B[Application thay đổi field]
+    A[Entity loaded into Persistence Context] --> B[Application modifies field]
     B --> C[Flush]
-    C --> D{Có dirty state?}
-    D -- Không --> E[Không tạo entity UPDATE]
-    D -- Có --> F[Xác định thuộc tính thay đổi]
-    F --> G[Lập update action và SQL DML]
-    G --> H[DB thực thi trong transaction]
-    H --> I[Commit hoặc rollback]
+    C --> D{Is there dirty state?}
+    D -- No --> E[Do not generate entity UPDATE]
+    D -- Yes --> F[Identify modified attributes]
+    F --> G[Schedule update action and SQL DML]
+    G --> H[DB executes within transaction]
+    H --> I[Commit or rollback]
 ~~~
 
-Sơ đồ là luồng khái niệm: flush còn xử lý insert, delete, collection actions và những thao tác ORM khác. **Flush khác commit**: SQL đã được thực thi trong transaction vẫn có thể bị rollback.
+The diagram shows a conceptual flow: flush also handles inserts, deletes, collection actions, and other ORM operations. **Flush differs from commit**: SQL executed inside a transaction can still be rolled back.
 
-## 2. Dirty checking dựa trên snapshot hoạt động thế nào?
+## 2. How does snapshot-based dirty checking work?
 
-### 2.1. Loaded state và trạng thái hiện tại
+### 2.1. Loaded state and current state
 
-Khi Hibernate tải một managed entity, nó thường giữ **loaded state**: thông tin các giá trị đã đọc hoặc đồng bộ, được tổ chức theo metadata ánh xạ. Tại flush, Hibernate có thể so sánh trạng thái hiện tại với ảnh này để xác định field dirty.
+When Hibernate loads a managed entity, it usually retains **loaded state**: information about the values read or synchronized, organized according to mapping metadata. At flush, Hibernate can compare current state against this snapshot to identify dirty fields.
 
 ~~~text
-Thời điểm tải (Book/Order id=42):
+At load time (Order id=42):
 
 Database          Managed object        Loaded snapshot
 status = NEW      status = NEW          status = NEW
 total = 250.00    total = 250.00        total = 250.00
 version = 3       version = 3           version = 3
 
-Ứng dụng gọi order.markPaid():
+Application calls order.markPaid():
 
 Managed object        Loaded snapshot
 status = PAID         status = NEW
 total = 250.00        total = 250.00
 
-Tại flush:
+At flush:
 status: PAID != NEW       → dirty
 total: 250.00 == 250.00   → unchanged
 ~~~
 
-Ảnh trạng thái **không nhất thiết là một entity Java được clone đầy đủ**. Hibernate giữ state phục vụ việc so sánh theo metadata và hệ thống kiểu. Với giá trị mutable, cơ chế snapshot/deep copy phải phản ánh đúng mutability để phát hiện thay đổi của nội dung bên trong.
+The state snapshot **is not necessarily a full cloned Java entity**. Hibernate stores state for comparison according to metadata and the type system. For mutable values, the snapshot/deep-copy mechanism must accurately reflect mutability to detect changes to internal content.
 
-### 2.2. Các bước so sánh
+### 2.2. Comparison steps
 
-Trong mô hình đơn giản, Hibernate:
+In a simplified model, Hibernate:
 
-1. Duyệt những entity và collection có thể cần được xử lý trong persistence context.
-2. Đọc trạng thái của các thuộc tính cần kiểm tra.
-3. So sánh từng giá trị phù hợp với loaded state hoặc dùng một cơ chế dirty detection khác đã có.
-4. Dựa trên Java/JDBC type, converter, equality và mutability metadata để xác định dirty attributes.
-5. Tạo entity update action nếu cần, phối hợp versioning, cascade, lifecycle và collection actions.
-6. Gửi DML qua JDBC khi flush, rồi cập nhật trạng thái quản lý theo vòng đời tương ứng.
+1. Traverses the entities and collections that may need processing in the persistence context.
+2. Reads the state of the attributes to be checked.
+3. Compares each appropriate value with the loaded state or uses an existing dirty detection mechanism.
+4. Uses Java/JDBC types, converters, equality, and mutability metadata to determine dirty attributes.
+5. Creates an entity update action if needed, coordinating versioning, cascades, lifecycle, and collection actions.
+6. Sends DML over JDBC at flush, then updates management state per the corresponding lifecycle.
 
-Chi phí so sánh có thể tăng khi context giữ nhiều entity với nhiều thuộc tính. Tuy vậy, đây không phải một vòng lặp bắt buộc quét mọi field trong mọi trường hợp: Hibernate có tối ưu cho entity immutable/read-only, dirty flags, collection, loại mapping và trạng thái đã biết.
+Comparison cost can grow when the context holds many entities with many attributes. However, this is not an obligatory loop scanning every field in every case: Hibernate optimizes for immutable/read-only entities, dirty flags, collections, mapping types, and known states.
 
-### 2.3. So sánh theo ngữ nghĩa type
+### 2.3. Comparison by type semantics
 
 ~~~java
 order.changeTotal(new BigDecimal("375.00"));
 ~~~
 
-`BigDecimal` bất biến. Hibernate xét giá trị theo mapping type tương ứng, chứ không nhất thiết chỉ kiểm tra hai object có cùng tham chiếu Java hay không. Hai instance `BigDecimal` khác nhau có thể được coi là bằng nhau cho mục đích dirty checking theo semantics của kiểu.
+`BigDecimal` is immutable. Hibernate evaluates values according to the corresponding mapping type rather than necessarily checking whether two objects share the same Java reference. Two distinct `BigDecimal` instances may be considered equal for dirty checking under the type's semantics.
 
-Cần hiểu rằng **setter được gọi không đồng nghĩa luôn có UPDATE**. Nếu giá trị mới không khác giá trị snapshot theo cách Hibernate xác định equality, entity có thể vẫn được coi là unchanged.
+Note that **a setter being called does not always mean an UPDATE**. If the new value does not differ from the snapshot according to how Hibernate determines equality, the entity may still be considered unchanged.
 
-### 2.4. Ưu điểm và giới hạn
+### 2.4. Advantages and limitations
 
-Ưu điểm của snapshot comparison là không yêu cầu entity class được instrument. Nó còn có thể nhận biết một số thay đổi **tại chỗ** trong object mutable nếu snapshot/type mapping hỗ trợ sao chép và so sánh đúng.
+The advantage of snapshot comparison is that it does not require entity classes to be instrumented. It can also detect certain **in-place** changes inside mutable objects if the snapshot/type mapping supports proper copying and comparison.
 
-Đổi lại, loaded snapshots có chi phí bộ nhớ, và flush có thể tốn CPU để kiểm tra các thuộc tính ngay cả khi application chỉ sửa một phần nhỏ. Khi số lượng managed entities rất lớn, phải xem xét cả kích thước persistence context, không chỉ thời gian chạy phép so sánh.
+On the other hand, loaded snapshots have memory overhead, and flush may spend CPU checking attributes even when the application modifies only a small portion. When the number of managed entities is very large, you must consider the size of the persistence context, not just comparison runtime.
 
-## 3. Inline dirty tracking nhờ bytecode enhancement
+## 3. Inline dirty tracking via bytecode enhancement
 
-**Bytecode enhancement** là quá trình chỉnh sửa bytecode của lớp entity sau khi biên dịch hoặc khi load class trong một môi trường có hỗ trợ. Hibernate thêm logic để entity ghi nhận thay đổi. Khi bật **inline dirty tracking**, Hibernate có thể hỏi một enhanced entity xem những thuộc tính nào đã được đánh dấu thay đổi, thay vì luôn phải tìm khác biệt bằng cách so sánh từng thuộc tính.
+**Bytecode enhancement** is the process of modifying an entity class's bytecode after compilation or during class loading in a supported environment. Hibernate injects logic so the entity records its own changes. When **inline dirty tracking** is enabled, Hibernate can ask an enhanced entity which attributes have been marked modified, instead of always having to find differences by comparing every attribute.
 
 ~~~mermaid
 flowchart LR
-    A[Java entity source] --> B[Biên dịch .class]
+    A[Java entity source] --> B[Compile .class]
     B --> C[Hibernate enhancer]
     C --> D[Enhanced entity bytecode]
-    D --> E[Gán thuộc tính]
-    E --> F[Đánh dấu field dirty]
-    F --> G[Flush đọc tracking information]
+    D --> E[Assign attribute]
+    E --> F[Mark field dirty]
+    F --> G[Flush reads tracking information]
     G --> H[Update actions / SQL]
 ~~~
 
-### 3.1. Ví dụ khái niệm về instrumentation
+### 3.1. Conceptual instrumentation example
 
-Đoạn sau là **pseudocode**, chỉ giải thích ý tưởng. Nó không phải API công khai cần tự viết vào entity:
+The following is **pseudocode**, illustrating the idea only. It is not a public API to write manually into entities:
 
 ~~~java
-// PSEUDOCODE - không copy thành entity production.
+// PSEUDOCODE - do not copy into production entities.
 class EnhancedOrderConcept {
     private String status;
     private Set<String> dirtyFields = new HashSet<>();
@@ -167,45 +167,45 @@ class EnhancedOrderConcept {
 }
 ~~~
 
-Trong Hibernate thật, enhancer có thể thêm interface/hook nội bộ, interceptor và những phương thức có tên riêng; cơ chế dữ liệu và việc reset tracker thay đổi theo phiên bản. Ứng dụng viết `order.markPaid()` như bình thường, còn bytecode đã instrument nhận biết field write tương ứng.
+In real Hibernate, the enhancer may add internal interfaces/hooks, interceptors, and specially named methods; data structures and tracker reset behavior vary by version. The application writes `order.markPaid()` as usual, while the instrumented bytecode detects the corresponding field write.
 
-### 3.2. So sánh hai cách nhận biết thay đổi
+### 3.2. Comparing the two ways of detecting changes
 
-| Khía cạnh | Snapshot-based checking | Enhanced inline dirty tracking |
+| Aspect | Snapshot-based checking | Enhanced inline dirty tracking |
 | --- | --- | --- |
-| Tín hiệu chính | Khác biệt giữa loaded state và current state | Thông tin thay đổi do enhanced entity ghi nhận khi field được ghi |
-| Thời điểm xác định | Chủ yếu khi flush/dirty check | Có tín hiệu ngay trong lúc thao tác field được instrument, flush sử dụng thông tin ấy |
-| Phụ thuộc build/load | Không cần enhancement cho use case bình thường | Bytecode phải thực sự được enhancement phù hợp |
-| Nhiều field, rất ít thay đổi | Có thể tốn chi phí so sánh | Có thể giảm số phép so sánh cần thực hiện |
-| Mutable value sửa tại chỗ | Có thể phát hiện nếu snapshot và mutability đúng | **Không bảo đảm** thay đổi nội bộ không qua field write sẽ được ghi nhận |
-| Collection | Cần collection state/snapshot riêng | Vẫn cần collection handling riêng |
-| Chi phí assignment | Thường không có dirty instrumentation | Thêm overhead nhỏ cho thao tác được instrument |
-| Snapshot trong bộ nhớ | Thường giữ loaded state | **Không bảo đảm** loại bỏ mọi snapshot/loaded state |
-| Chọn cột trong SQL UPDATE | Dựa vào dirty information + mapping/update strategy | Vẫn dựa vào dirty information + mapping/update strategy |
-| Optimistic locking | Kết hợp `@Version`/locking | Kết hợp `@Version`/locking giống vậy |
+| Primary signal | Difference between loaded state and current state | Change information recorded by enhanced entity when a field is written |
+| Detection timing | Primarily during flush/dirty check | Signaled immediately during instrumented field operations; flush uses that info |
+| Build/load dependency | No enhancement needed for normal use cases | Bytecode must actually be properly enhanced |
+| Many fields, very few changes | May incur comparison overhead | Can reduce the number of comparisons needed |
+| Mutable value modified in place | Detectable if snapshot and mutability are correct | **Not guaranteed** that internal edits bypassing field writes are recorded |
+| Collections | Needs separate collection state/snapshot | Still needs separate collection handling |
+| Assignment cost | Normally no dirty instrumentation | Adds minor overhead to instrumented operations |
+| Snapshot in memory | Normally retains loaded state | **Not guaranteed** to eliminate all snapshots/loaded state |
+| Column selection in SQL UPDATE | Based on dirty info + mapping/update strategy | Still based on dirty info + mapping/update strategy |
+| Optimistic locking | Combined with `@Version`/locking | Combined with `@Version`/locking in the same way |
 
-Hai cơ chế không nhất thiết loại trừ nhau tuyệt đối. Hibernate có thể cần snapshot, type descriptors hoặc các phương án bổ sung tùy entity state và kiểu thuộc tính dù class đã enhanced.
+The two mechanisms are not necessarily mutually exclusive. Hibernate may still need snapshots, type descriptors, or fallback mechanisms depending on entity state and attribute types even when the class is enhanced.
 
-### 3.3. Đổi chi phí lúc flush thành chi phí lúc gán field
+### 3.3. Trading flush-time cost for field-assignment cost
 
-Snapshot checking có thể dành nhiều thời gian ở flush để kiểm tra trạng thái. Inline tracking thêm việc ghi nhận thay đổi khi field được gán, từ đó giảm một số công việc diff tại flush.
+Snapshot checking may spend significant time at flush inspecting state. Inline tracking adds change recording when a field is assigned, thereby reducing some diffing work at flush.
 
-Nếu một transaction tải hàng nghìn entity và chỉ sửa vài field, hướng thứ hai **có tiềm năng** tiết kiệm CPU. Ngược lại, nếu hàng triệu phép ghi field diễn ra trên entity đã enhanced, các tracker cũng có chi phí. SQL I/O, lock contention, snapshot còn cần thiết và persistence context traversal vẫn tồn tại; không thể kết luận enhancement luôn nhanh hơn chỉ từ cách mô tả.
+If a transaction loads thousands of entities and modifies only a few fields, the second approach **has the potential** to save CPU. Conversely, if millions of field writes occur on enhanced entities, the trackers themselves also have cost. SQL I/O, lock contention, still-needed snapshots, and persistence context traversal remain; enhancement cannot be assumed to always be faster from description alone.
 
-## 4. Tại sao thuộc tính mutable là tình huống đặc biệt?
+## 4. Why are mutable attributes a special case?
 
-Khác biệt sâu nhất xuất hiện khi object thay đổi **mà field trong entity không được gán lại**.
+The deepest difference emerges when an object changes **without the field in the entity being reassigned**.
 
-### 4.1. `Date#setTime()` không phải gán field entity
+### 4.1. `Date#setTime()` is not an entity field assignment
 
-Giả sử entity có:
+Suppose an entity has:
 
 ~~~java
 import java.util.Date;
 import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 
-// Trong @Entity:
+// Inside @Entity:
 @Temporal(TemporalType.TIMESTAMP)
 private Date reviewedAt;
 
@@ -214,23 +214,23 @@ public Date getReviewedAt() {
 }
 ~~~
 
-Application viết:
+The application writes:
 
 ~~~java
 Date date = order.getReviewedAt();
 date.setTime(date.getTime() + 86_400_000L);
 ~~~
 
-Ở đây không có lệnh `order.reviewedAt = ...`. Một tracker chỉ ghi nhận thao tác **field assignment** không tự thấy mutation bên trong `Date`. Trong khi đó, snapshot checker có thể phát hiện timestamp khác nếu type metadata và cơ chế deep copy đúng.
+Here there is no `order.reviewedAt = ...` statement. A tracker that only records **field assignment** operations will not automatically see an internal mutation inside `Date`. Meanwhile, a snapshot checker can detect the different timestamp if type metadata and deep-copying are correct.
 
-**Không suy ra** “cứ bật enhancement thì Hibernate sẽ bỏ sót mọi mutable type”. Cách Hibernate xử lý mutable values, type comparators và fallback có thể khác theo phiên bản/mapping. Điều chắc chắn là **theo dõi field write không đủ để bảo đảm nhìn thấy mọi thay đổi nội bộ của object**.
+**Do not conclude** that "enabling enhancement means Hibernate misses every mutable type". How Hibernate handles mutable values, type comparators, and fallbacks can vary by version/mapping. What is certain is that **tracking field writes alone is insufficient to guarantee visibility of every internal object mutation**.
 
-### 4.2. Ưu tiên kiểu bất biến khi hợp lý
+### 4.2. Prefer immutable types when appropriate
 
 ~~~java
 import java.time.Instant;
 
-// Trong @Entity:
+// Inside @Entity:
 private Instant reviewedAt;
 
 public void rescheduleReview(Instant newTime) {
@@ -238,7 +238,7 @@ public void rescheduleReview(Instant newTime) {
 }
 ~~~
 
-`Instant` bất biến: ứng dụng thay cả giá trị field nên ý định cập nhật rõ ràng, thuận lợi cho tracker và snapshot. Với `Date`, có thể gán object mới và dùng defensive copy:
+`Instant` is immutable: the application replaces the whole field value, making update intent explicit and friendly to both trackers and snapshots. With `Date`, you can assign a new object and use defensive copies:
 
 ~~~java
 public void rescheduleReview(Date newValue) {
@@ -254,46 +254,46 @@ public Date getReviewedAt() {
 }
 ~~~
 
-Cách này còn tránh code ngoài entity giữ tham chiếu tới object mutable nội bộ rồi sửa vào lúc khó kiểm soát.
+This also prevents code outside the entity from holding a reference to an internal mutable object and mutating it unpredictably.
 
-### 4.3. Mảng byte và JSON mutable
+### 4.3. Byte arrays and mutable JSON
 
 ~~~java
 import java.util.Map;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-// Trong @Entity:
+// Inside @Entity:
 private byte[] checksum;
 
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> attributes;
 ~~~
 
-Những thay đổi:
+These edits:
 
 ~~~java
 entity.getChecksum()[0] = 7;
 entity.getAttributes().put("priority", "HIGH");
 ~~~
 
-thay đổi phần tử mảng hoặc `Map`. Chúng không nhất thiết tạo phép gán mới cho field `checksum`/`attributes`, nên không thể chỉ dựa vào field-write tracker.
+mutate elements of an array or `Map`. They do not necessarily produce a new assignment to the `checksum`/`attributes` fields, so you cannot rely solely on a field-write tracker.
 
-Với JSON/custom type, cần quan tâm JavaType, mutability, equality, serialization và snapshot/deep copy. Nếu snapshot chỉ giữ cùng tham chiếu mutable object đã bị sửa, nó cũng có thể không còn một “giá trị cũ” độc lập để so sánh chính xác. Cấu hình type đúng quan trọng hơn giả định một annotation có thể tự phát hiện toàn bộ mọi mutation.
+With JSON/custom types, pay attention to `JavaType`, mutability, equality, serialization, and snapshots/deep copies. If a snapshot holds the exact same reference to the mutated object, both "before" and "after" may change together, losing the ability to compare accurately. Proper type configuration matters more than assuming a single annotation can automatically detect all mutations.
 
-### 4.4. Collection không chỉ là basic field
+### 4.4. Collections are more than basic fields
 
-Với `@OneToMany` hoặc `@ElementCollection`, Hibernate thường quản lý **PersistentCollection wrapper**, snapshot/membership và actions riêng:
+With `@OneToMany` or `@ElementCollection`, Hibernate usually manages a **PersistentCollection wrapper**, membership snapshots, and separate actions:
 
 ~~~java
 order.getItems().add(new OrderItem(...));
 ~~~
 
-Đây là mutation của collection chứ không chỉ là `order.items = ...`. Bytecode enhancement dirty tracking của entity không thay thế collection dirty checking, cascade, orphan removal, join table hoặc foreign key updates.
+This is a collection mutation, not just `order.items = ...`. Entity bytecode-enhanced dirty tracking does not replace collection dirty checking, cascades, orphan removal, join tables, or foreign key updates.
 
-Nếu gọi `order.getItems().get(0).setQuantity(4)`, thay đổi thuộc về entity `OrderItem`, và `OrderItem` có dirty checking của riêng nó. Với `@Embeddable` được sửa nội bộ, cũng cần hiểu cách Hibernate xử lý composite value và enhancement theo phiên bản.
+If you call `order.getItems().get(0).setQuantity(4)`, the change belongs to the `OrderItem` entity, and `OrderItem` has its own dirty checking. For an internally mutated `@Embeddable`, you must also understand how Hibernate handles composite values and enhancement by version.
 
-## 5. Chuỗi xử lý flush trong hai cách
+## 5. Flush processing sequence in both approaches
 
 ### 5.1. Snapshot comparison
 
@@ -333,50 +333,50 @@ Determine update actions
 Execute SQL within transaction
 ~~~
 
-Cả hai vẫn phụ thuộc persistence context, transaction, action queue và flush mode.
+Both still depend on the persistence context, transaction, action queue, and flush mode.
 
 ~~~java
 entityManager.getTransaction().begin();
 PurchaseOrder order =
         entityManager.find(PurchaseOrder.class, 42L);
 
-order.markPaid();          // Thay trạng thái Java.
-entityManager.flush();     // Có thể thực thi UPDATE.
+order.markPaid();          // Changes Java state.
+entityManager.flush();     // May execute UPDATE.
 entityManager.getTransaction().commit();
 ~~~
 
-**Setter không tự gửi SQL ngay.** `flush()` thực hiện đồng bộ SQL nhưng **chưa commit**; transaction có thể rollback. Trong `FlushModeType.AUTO`, Hibernate có thể tự flush trước một số query hoặc lúc commit tùy quy tắc và provider. `FlushModeType.COMMIT` hay flush mode riêng của Hibernate làm thay đổi thời điểm và ngữ nghĩa tương ứng; enhancement không thay thế flush mode.
+**Setters do not send SQL immediately by themselves.** `flush()` synchronizes SQL but **does not commit**; the transaction can still roll back. Under `FlushModeType.AUTO`, Hibernate may auto-flush before certain queries or at commit depending on rules and provider. `FlushModeType.COMMIT` or Hibernate-specific flush modes alter timing and semantics accordingly; enhancement does not replace flush modes.
 
-### 5.3. Flush xử lý nhiều thứ hơn entity fields
+### 5.3. Flush handles more than entity fields
 
-Trong cùng một flush, Hibernate còn có thể phải xử lý:
+Within the same flush, Hibernate may also have to process:
 
-- Entity insert/delete, generated identifiers và generated values.
-- Collection add/remove/update, orphan removal và association ownership.
-- Cascading, lifecycle callback và interceptor.
-- Optimistic locking bằng `@Version` và các kiểu lock khác.
-- JDBC batching, SQL ordering và DB constraints.
-- Các loại giá trị được converter hay custom type xử lý đặc biệt.
+- Entity inserts/deletes, generated identifiers, and generated values.
+- Collection add/remove/update, orphan removal, and association ownership.
+- Cascading, lifecycle callbacks, and interceptors.
+- Optimistic locking via `@Version` and other lock types.
+- JDBC batching, SQL ordering, and DB constraints.
+- Values handled specially by converters or custom types.
 
-Do đó ngay cả khi enhanced tracker không báo property nào dirty, Hibernate vẫn cần xử lý những công việc khác trong persistence context.
+Therefore even when an enhanced tracker reports no dirty properties, Hibernate still needs to handle other work in the persistence context.
 
-## 6. Dirty tracking khác `@DynamicUpdate`
+## 6. Dirty tracking differs from `@DynamicUpdate`
 
-Cần phân biệt:
+Distinguish between:
 
-1. **Dirty detection:** Hibernate biết entity/field nào được thay đổi.
-2. **Update SQL strategy:** Hibernate quyết định trong `UPDATE SET` có những cột nào.
+1. **Dirty detection:** Hibernate knows which entity/fields were modified.
+2. **Update SQL strategy:** Hibernate decides which columns appear in `UPDATE SET`.
 
-Mặc định một entity update có thể sử dụng **static SQL** gồm nhiều cột updateable, ngay cả khi chỉ một property khác:
+By default, an entity update may use **static SQL** including many updatable columns, even if only one property differs:
 
 ~~~sql
--- Minh họa, không cam kết SQL chính xác của mọi mapping:
+-- Illustrative, not promising exact SQL for every mapping:
 update purchase_orders
 set status = ?, total_amount = ?, version = ?
 where id = ? and version = ?;
 ~~~
 
-Nếu bật `@DynamicUpdate`:
+If `@DynamicUpdate` is enabled:
 
 ~~~java
 import org.hibernate.annotations.DynamicUpdate;
@@ -385,32 +385,32 @@ import org.hibernate.annotations.DynamicUpdate;
 @Table(name = "purchase_orders")
 @DynamicUpdate
 public class PurchaseOrder {
-    // Các field tương tự ví dụ.
+    // Fields similar to example.
 }
 ~~~
 
-Hibernate có thể tạo dạng SQL chỉ cập nhật những cột cần thiết cùng version:
+Hibernate may generate SQL that updates only the required columns along with the version:
 
 ~~~sql
--- Minh họa khi chỉ status dirty:
+-- Illustrative when only status is dirty:
 update purchase_orders
 set status = ?, version = ?
 where id = ? and version = ?;
 ~~~
 
-`@DynamicUpdate` **không bật bytecode enhancement**. Snapshot checking vẫn có thể xác định dirty fields để tạo dynamic update; enhanced tracking cũng có thể hoạt động dù không dùng dynamic update. SQL động có thể giảm số cột ghi nhưng tạo nhiều biến thể statement, ảnh hưởng statement cache, batching và chi phí tạo SQL. Lựa chọn phụ thuộc workload.
+`@DynamicUpdate` **does not enable bytecode enhancement**. Snapshot checking can still identify dirty fields to generate dynamic updates; enhanced tracking can also work without dynamic updates. Dynamic SQL can reduce the number of columns written, but creates more statement variants, affecting statement caches, batching, and SQL generation cost. The choice depends on workload.
 
-### 6.1. `@Version` giải quyết vấn đề khác
+### 6.1. `@Version` solves a different problem
 
-`@Version` hỗ trợ optimistic locking **giữa các transaction**. Nếu transaction A và B tải cùng entity version=3, A cập nhật thành version=4, thì update B với điều kiện version=3 có thể thất bại và Hibernate báo conflict.
+`@Version` supports optimistic locking **across transactions**. If transactions A and B load the same entity with version=3, and A updates it to version=4, then B's update with `version=3` can fail and Hibernate reports a conflict.
 
-Snapshot/inline tracker chỉ nói **cái gì đổi trong một context**. Chúng không tự ngăn lost update giữa hai persistence context; cần optimistic/pessimistic locking, isolation và conflict policy.
+Snapshot/inline trackers only tell **what changed within a single context**. They do not by themselves prevent lost updates across two persistence contexts; optimistic/pessimistic locking, isolation, and a conflict policy are required.
 
-## 7. Cấu hình bytecode enhancement
+## 7. Configuring bytecode enhancement
 
-### 7.1. Build-time enhancement với Maven
+### 7.1. Build-time enhancement with Maven
 
-Một cách triển khai là dùng `hibernate-enhance-maven-plugin` cùng phiên bản Hibernate phù hợp. Ví dụ cấu hình phiên bản minh họa **6.6.0.Final**:
+One approach is using `hibernate-enhance-maven-plugin` matching the Hibernate version. Example configuration with illustrative version **6.6.0.Final**:
 
 ~~~xml
 <build>
@@ -434,62 +434,62 @@ Một cách triển khai là dùng `hibernate-enhance-maven-plugin` cùng phiên
 </build>
 ~~~
 
-Khi áp dụng dự án thật, dùng **đúng version** phù hợp với Hibernate ORM runtime thay vì sao chép số version minh họa. Plugin goal, thuộc tính mặc định và cách kích hoạt enhancement có thể khác giữa Hibernate 5, 6, 7. Tài liệu phiên bản của Hibernate và lifecycle build phải được đối chiếu trước khi tích hợp.
+When applying to a real project, use the **exact version** matching your Hibernate ORM runtime instead of copying the illustrative version number. Plugin goals, default properties, and activation flags can differ between Hibernate 5, 6, and 7. Check Hibernate's version documentation and build lifecycle before integrating.
 
-Build-time enhancement làm biến đổi `.class` trong quy trình build. Không cần tự chèn các phương thức tracker nội bộ vào source Java.
+Build-time enhancement transforms `.class` files during the build process. There is no need to manually insert internal tracker methods into Java source.
 
-### 7.2. Gradle và runtime enhancement
+### 7.2. Gradle and runtime enhancement
 
-Hibernate có Gradle plugin/tích hợp enhancement trong những dòng phiên bản hỗ trợ. Cú pháp Groovy DSL và Kotlin DSL không giống nhau; module nào chứa entity thì module đó phải được xử lý thích hợp. Ngoài build-time, một số môi trường có thể dùng load-time enhancement/java agent, nhưng phụ thuộc class loader, thời điểm load class và container integration.
+Hibernate provides Gradle enhancement plugins/integrations in supported version lines. Groovy DSL and Kotlin DSL syntax differ; whichever module contains entities must be processed appropriately. Besides build-time, some environments can use load-time enhancement/Java agents, depending on class loaders, class-loading timing, and container integration.
 
-Những điểm cần hiểu:
+Key points to verify:
 
-- Build có thực sự chạy enhancer cho entity class sẽ được deploy không?
-- Artifact runtime có phải artifact đã được enhancement không?
-- Có công cụ khác cũng biến đổi bytecode (weaving, framework, test runner) không?
-- Tính năng dirty tracking có được bật theo cấu hình và version không?
-- Tính năng lazy attribute loading/association management có cần thiết và được bật riêng không?
-- Entity có những mutable types hoặc custom mapping cần đặc biệt thận trọng không?
+- Does the build actually run the enhancer on the entity classes that will be deployed?
+- Is the runtime artifact truly the enhanced artifact?
+- Are other tools also transforming bytecode (weaving, frameworks, test runners)?
+- Is dirty tracking enabled per the configuration and version?
+- Are lazy attribute loading / association management needed and enabled separately?
+- Do entities contain mutable types or custom mappings requiring extra caution?
 
-**Enhancement không làm `Session`/`EntityManager` thread-safe**. Chúng vẫn phải được sử dụng theo ranh giới unit of work thích hợp, không chia sẻ một session giữa nhiều thread.
+**Enhancement does not make `Session`/`EntityManager` thread-safe.** They must still be used within proper unit-of-work boundaries, without sharing a single session across multiple threads.
 
-## 8. Chi phí CPU và memory: khi nào có lợi?
+## 8. CPU and memory cost: when is it beneficial?
 
-Một mô hình đơn giản: nếu persistence context có `n` entity, mỗi entity có `p` property, việc so sánh mọi property một cách ngây thơ có thể tương đương `O(n × p)` phép xem xét. Nếu chỉ `k` field writes được ghi nhận, inline tracking có thể tránh phần lớn phép so sánh thuộc tính khi `k` nhỏ hơn nhiều `n × p`.
+A simple model: if a persistence context has `n` entities, each with `p` properties, naively comparing every property can correspond to `O(n × p)` inspections. If only `k` field writes are recorded, inline tracking can avoid most attribute comparisons when `k` is much smaller than `n × p`.
 
-Đó chỉ là **ước lượng giải thích cơ chế**, không phải độ phức tạp cố định của Hibernate: entity state, type descriptors, collection checking, snapshots, callback và các tối ưu có thể thay đổi công việc thực tế.
+That is only an **explanatory estimate of the mechanism**, not a fixed complexity for Hibernate: entity state, type descriptors, collection checking, snapshots, callbacks, and optimizations can alter actual work.
 
-| Tình huống | Nhận xét |
+| Scenario | Observation |
 | --- | --- |
-| Một transaction tải 2–5 entity đơn giản | Snapshot thường đủ tốt; lợi ích enhancement có thể nhỏ |
-| Một transaction có rất nhiều managed entities, nhưng ít thay đổi | Enhanced tracking có tiềm năng giảm CPU time cho property diff |
-| Batch sửa hầu hết entity | SQL/JDBC và lock có thể là nút thắt chính; tracker không thay thế batching |
-| Entity có nhiều mutable value bị sửa tại chỗ | Cần chính sách type/mutability đúng; enhancement một mình không đảm bảo phát hiện |
-| Entity thường immutable/read-only | Hibernate có thể tránh một phần dirty checking bằng mapping và session read-only |
-| Collection lớn có nhiều thay đổi | Collection snapshots/actions vẫn đáng kể |
-| Đối tượng sống lâu qua nhiều transaction | Cần xử lý stale state và memory, enhancement không giải quyết tất cả |
-| Mục tiêu giảm lượng cột `UPDATE` | Xem `@DynamicUpdate` và truy vấn thực tế, không chỉ dirty tracker |
+| A transaction loads 2–5 simple entities | Snapshots are usually good enough; enhancement benefit may be small |
+| A transaction has very many managed entities, with few changes | Enhanced tracking has potential to reduce CPU time for property diffing |
+| A batch modifies most entities | SQL/JDBC and locks may be the main bottleneck; tracking does not replace batching |
+| Entities have many mutable values modified in place | Needs proper type/mutability policy; enhancement alone does not guarantee detection |
+| Entities are mostly immutable/read-only | Hibernate can avoid part of dirty checking via mapping and read-only sessions |
+| Large collections with many modifications | Collection snapshots/actions remain significant |
+| Long-lived objects spanning multiple transactions | Must handle stale state and memory; enhancement does not solve everything |
+| Goal is reducing `UPDATE` column count | Look at `@DynamicUpdate` and actual queries, not just the dirty tracker |
 
-### 8.1. Có còn loaded snapshot sau enhancement không?
+### 8.1. Are loaded snapshots still present after enhancement?
 
-Không nên khẳng định enhancement xóa hết loaded state. Hibernate có thể cần thông tin trước đó cho optimistic locking, state comparisons, collection snapshots, converter, callback và các nhánh xử lý khác. Mức giảm bộ nhớ phụ thuộc loại entity, mapping và phiên bản.
+Do not claim that enhancement removes all loaded state. Hibernate may still need prior state for optimistic locking, state comparisons, collection snapshots, converters, callbacks, and other processing branches. Memory reduction depends on entity type, mapping, and version.
 
-Khi cân nhắc tối ưu, đo **heap allocations, memory footprint, CPU của flush, số SQL statements và DB latency**. Hai cơ chế dirty checking có thể sinh ra **cùng một SQL**, nên chỉ đếm số `UPDATE` là không đủ để so hiệu năng.
+When considering optimization, measure **heap allocations, memory footprint, flush CPU, number of SQL statements, and DB latency**. Both dirty checking mechanisms can emit the **exact same SQL**, so merely counting `UPDATE`s is not enough to compare performance.
 
-### 8.2. Cẩn thận với việc “setter chạy là dirty”
+### 8.2. Be careful with "setter ran means dirty"
 
-Với snapshot, nếu setter được gọi nhưng giá trị vẫn bằng trạng thái cũ, Hibernate có thể coi property là unchanged. Với enhanced tracker, chính sách đánh dấu khi ghi cùng giá trị có thể phụ thuộc instrumentation/version; không giả định mọi setter call luôn tạo `UPDATE`.
+With snapshots, if a setter is called but the value still equals the old state, Hibernate can treat the property as unchanged. With an enhanced tracker, whether writing the same value marks it dirty can depend on instrumentation/version; do not assume every setter call always generates an `UPDATE`.
 
 ~~~java
-// Nếu status vốn là "PAID":
+// If status was already "PAID":
 order.markPaid();
 ~~~
 
-Câu lệnh này không đủ để chứng minh đã có thay đổi database. Phải xét type semantics, tracker behavior, read-only mapping và update scheduling.
+This statement alone does not prove a database change occurred. One must consider type semantics, tracker behavior, read-only mapping, and update scheduling.
 
-## 9. Entity lifecycle: managed, detached và merge
+## 9. Entity lifecycle: managed, detached, and merge
 
-Dirty tracking không tự lưu entity khi nó đã rời persistence context.
+Dirty tracking does not automatically save an entity once it has left the persistence context.
 
 ~~~java
 PurchaseOrder detached;
@@ -498,55 +498,55 @@ try (Session session = sessionFactory.openSession()) {
     detached = session.get(PurchaseOrder.class, 42L);
 }
 
-detached.markPaid();  // Chỉ thay đổi Java object đã detached.
+detached.markPaid();  // Only modifies a detached Java object.
 ~~~
 
-Cho dù class đã enhanced, entity `detached` không còn session quản lý để flush. Trong context mới, có thể tải một entity managed rồi áp dụng command:
+Even if the class is enhanced, the `detached` entity no longer has a managing session to flush. In a new context, you can load a managed entity and apply the command:
 
 ~~~java
 PurchaseOrder managed = em.find(PurchaseOrder.class, 42L);
 managed.markPaid();
 ~~~
 
-Hoặc dùng `merge` khi đúng với nhu cầu nghiệp vụ:
+Or use `merge` when appropriate for the business need:
 
 ~~~java
 PurchaseOrder managed = em.merge(detached);
 ~~~
 
-`merge` trả **managed instance** nhận state đã copy; tham số `detached` vẫn detached. Không phụ thuộc tracker của detached entity để tự đồng bộ với database hay thay thế việc quản lý concurrency.
+`merge` returns a **managed instance** receiving the copied state; the `detached` argument remains detached. Do not rely on a detached entity's tracker to automatically synchronize with the database or replace concurrency management.
 
-Các API dễ nhầm:
+Easily confused APIs:
 
-| API | Tác dụng chính |
+| API | Primary effect |
 | --- | --- |
-| `flush()` | Đồng bộ pending DML xuống DB trong transaction |
-| `clear()` | Detach toàn bộ managed entities; pending changes chưa flush có thể không còn được đồng bộ |
-| `detach(entity)` | Bỏ quản lý một entity |
-| `refresh(entity)` | Nạp lại state của managed entity từ DB; có thể ghi đè thay đổi local |
-| `close()` | Kết thúc session/entity manager và context của nó |
-| `merge(detached)` | Copy state sang một managed instance và trả instance đó |
+| `flush()` | Synchronizes pending DML to the DB within the transaction |
+| `clear()` | Detaches all managed entities; unflushed pending changes may no longer be synchronized |
+| `detach(entity)` | Stops managing one entity |
+| `refresh(entity)` | Reloads managed entity state from the DB; may overwrite local changes |
+| `close()` | Closes the session/entity manager and its context |
+| `merge(detached)` | Copies state to a managed instance and returns that instance |
 
-Bytecode enhancement không thay đổi các hợp đồng vòng đời cơ bản này.
+Bytecode enhancement does not alter these fundamental lifecycle contracts.
 
-## 10. Không phải mọi field dirty đều được ghi vào database
+## 10. Not every dirty field is written to the database
 
-Một số tình huống khiến thay đổi không tạo `UPDATE` như mong đợi:
+Several situations prevent a change from producing an expected `UPDATE`:
 
-- Entity không còn managed (đã `detach`, `clear` hoặc session đã đóng).
-- Thuộc tính có `@Column(updatable = false)`.
-- Entity được khai báo immutable/read-only theo mapping hoặc session.
-- Giá trị mới được type semantics coi là tương đương snapshot.
-- Thay đổi tại chỗ trong mutable value không được tracking/type xử lý đúng.
-- Flush mode và transaction chưa đồng bộ tại thời điểm quan sát.
-- Application thay field rồi thay lại giá trị cũ trước flush.
-- Lỗi transaction khiến DML bị rollback.
+- The entity is no longer managed (`detach`, `clear`, or closed session).
+- The attribute has `@Column(updatable = false)`.
+- The entity is declared immutable/read-only via mapping or session.
+- The new value is considered equivalent to the snapshot by type semantics.
+- In-place modification in a mutable value is not handled properly by tracking/types.
+- Flush mode and transaction have not synchronized at the point of observation.
+- The application changed the field and then changed it back to the old value before flush.
+- A transaction failure caused DML to roll back.
 
-`@Immutable` và chế độ read-only có thể làm Hibernate tránh một số dirty checking/updates theo ngữ nghĩa tương ứng. Chúng không phải “phiên bản nhanh hơn của enhancement”; hãy dùng khi domain thật sự không cho phép cập nhật entity.
+`@Immutable` and read-only mode allow Hibernate to skip certain dirty checks/updates according to their semantics. They are not "faster versions of enhancement"; use them when the domain genuinely forbids updating the entity.
 
-### 10.1. DB-side triggers, native SQL và bulk HQL
+### 10.1. DB-side triggers, native SQL, and bulk HQL
 
-Nếu một trigger trong DB cập nhật cột khác, hay ứng dụng chạy native SQL/bulk HQL bypass state transitions của managed entity, persistence context có thể giữ state cũ.
+If a DB trigger updates another column, or the application executes native SQL/bulk HQL bypassing managed entity state transitions, the persistence context may hold stale state.
 
 ~~~java
 em.createMutationQuery(
@@ -556,45 +556,45 @@ em.createMutationQuery(
     .executeUpdate();
 ~~~
 
-Bulk DML không giống thao tác trên từng managed entity: nó có thể bỏ qua một số dirty checking/callback/optimistic locking semantics per entity và không tự làm mới mọi object managed hiện có. Cần quản lý `flush`/`clear`/`refresh` và transaction theo yêu cầu.
+Bulk DML is not like operating on individual managed entities: it can bypass per-entity dirty checking/callbacks/optimistic locking semantics and does not automatically refresh existing managed objects. Manage `flush`/`clear`/`refresh` and transactions as needed.
 
-Enhanced inline tracking chỉ ghi nhận những thay đổi qua những đường mà enhanced entity quan sát được; nó không tự phát hiện thay đổi do trigger hay một dịch vụ khác thực hiện trong database.
+Enhanced inline tracking only records changes along paths observable by the enhanced entity; it does not automatically detect changes made by triggers or another service in the database.
 
-## 11. Dirty tracking với association và collection
+## 11. Dirty tracking with associations and collections
 
-Giả sử:
+Suppose:
 
 ~~~java
-// Trong Order entity:
+// Inside Order entity:
 @OneToMany(mappedBy = "order",
            cascade = CascadeType.ALL,
            orphanRemoval = true)
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Các thao tác khác nhau đòi hỏi cơ chế khác nhau:
+Different operations require different mechanisms:
 
-| Thao tác | Thực thể/trạng thái liên quan |
+| Operation | Involved entity/state |
 | --- | --- |
-| `order.setStatus("PAID")` | Basic property của `Order` |
-| `order.getItems().add(item)` | Membership của managed collection; cascade/association |
-| `order.getItems().remove(item)` | Collection dirty state, có thể orphan removal |
-| `item.setQuantity(5)` | Basic property của entity `OrderItem` |
-| `order.setItems(newList)` | Thay collection reference; wrapper/ownership cần được xử lý đúng |
+| `order.setStatus("PAID")` | Basic property of `Order` |
+| `order.getItems().add(item)` | Managed collection membership; cascade/association |
+| `order.getItems().remove(item)` | Collection dirty state, possibly orphan removal |
+| `item.setQuantity(5)` | Basic property of `OrderItem` entity |
+| `order.setItems(newList)` | Replacing collection reference; wrapper/ownership must be handled properly |
 
-Inline tracking của `Order.status` không thay thế collection snapshots và action queue. Nếu một relationship là hai chiều, cần đồng bộ owning side trong Java theo mapping. Bytecode enhancement có một chức năng *association management* riêng ở một số phiên bản, nhưng đó không phải dirty tracking.
+Inline tracking of `Order.status` does not replace collection snapshots and the action queue. If a relationship is bidirectional, keep the owning side synchronized in Java per the mapping. Bytecode enhancement has a separate *association management* feature in some versions, but that is not dirty tracking.
 
-## 12. Custom type và `MutabilityPlan`
+## 12. Custom types and `MutabilityPlan`
 
-Với custom basic type, Hibernate cần biết:
+For a custom basic type, Hibernate needs to know:
 
-1. Ngữ nghĩa bằng nhau của Java value.
-2. Giá trị là immutable hay mutable.
-3. Cách copy/snapshot nếu mutable.
-4. Cách bind/extract JDBC hoặc converter.
-5. Hành vi với `null`, dirty checking và cached state.
+1. Equality semantics of the Java value.
+2. Whether the value is immutable or mutable.
+3. How to copy/snapshot if mutable.
+4. How to bind/extract via JDBC or converter.
+5. Behavior with `null`, dirty checking, and cached state.
 
-Một value object bất biến thường dễ quản lý hơn:
+An immutable value object is usually easier to manage:
 
 ~~~java
 public record Money(
@@ -603,7 +603,7 @@ public record Money(
 ) {}
 ~~~
 
-Nếu `Money` được lưu bằng `@Embeddable` hoặc mapping phù hợp, thay nguyên value object là một thao tác rõ ràng. Ngược lại, một custom `MutableSettings` tự thay đổi `Map` nội bộ có thể không phát sinh field assignment trên entity.
+If `Money` is stored via `@Embeddable` or an appropriate mapping, replacing the whole value object is an explicit operation. By contrast, a custom `MutableSettings` mutating an internal `Map` may not trigger a field assignment on the entity.
 
 ~~~java
 public final class MutableSettings {
@@ -615,11 +615,11 @@ public final class MutableSettings {
 }
 ~~~
 
-Ví dụ giả định có imports `java.util.Map` và `java.util.HashMap`. Nếu dùng custom `JavaType`/`JdbcType`/`UserType`, phải xác định `MutabilityPlan` và equality đúng với domain. Một snapshot chỉ giữ cùng reference tới mutable object có thể khiến cả “trước” và “sau” đổi cùng lúc, làm mất khả năng so sánh.
+This example assumes imports for `java.util.Map` and `java.util.HashMap`. When using a custom `JavaType`/`JdbcType`/`UserType`, define `MutabilityPlan` and equality to match the domain. A snapshot holding the same reference to a mutable object can cause both "before" and "after" to change together, breaking comparison.
 
-## 13. Quan sát SQL và phân tích hiện tượng
+## 13. Observing SQL and analyzing symptoms
 
-Trong môi trường phát triển, Hibernate 6 thường sử dụng logger `org.hibernate.SQL` ở mức DEBUG để xem statement, và `org.hibernate.orm.jdbc.bind` ở mức TRACE để điều tra tham số khi thật sự cần. Cấu hình logger cụ thể tùy Spring Boot/Logback/Log4j; bind trace có thể lộ dữ liệu nhạy cảm, nên không bật tùy tiện trong production.
+In development, Hibernate 6 typically uses logger `org.hibernate.SQL` at DEBUG level to view statements, and `org.hibernate.orm.jdbc.bind` at TRACE level to inspect parameters when genuinely needed. Specific logger configuration depends on Spring Boot/Logback/Log4j; bind tracing can expose sensitive data, so do not enable it casually in production.
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, 42L);
@@ -630,58 +630,58 @@ order.changeTotal(new BigDecimal("390.00"));
 em.flush();
 ~~~
 
-Quan sát thực tế: số `UPDATE`, cột `SET`, thời điểm flush, thay đổi `version`, có `@DynamicUpdate` không, collection nào khác bị đồng bộ, driver và transaction behavior. **Một SQL UPDATE hợp lý không đủ chứng minh bytecode enhancement đã được bật** vì snapshot checker cũng có thể tạo đúng SQL đó.
+Practical observations: number of `UPDATE`s, `SET` columns, flush timing, `version` changes, whether `@DynamicUpdate` is present, which collections are synchronized, driver, and transaction behavior. **A reasonable SQL UPDATE alone does not prove bytecode enhancement is enabled**, because the snapshot checker can produce that exact same SQL.
 
-| Hiện tượng | Cách lý giải cần xem xét |
+| Symptom | Explanations to investigate |
 | --- | --- |
-| Setter được gọi nhưng không có SQL | Giá trị bằng snapshot; entity detached/read-only; flush chưa xảy ra; cột không updateable |
-| Có SQL update nhiều cột dù chỉ sửa một field | Static update SQL hoặc các thuộc tính/version khác cùng được ghi |
-| Sửa `Map` JSON bằng `put` nhưng không có DML | Mutable type, snapshot/deep copy và field-write tracking cần được hiểu |
-| Update collection dù parent field không được gán | PersistentCollection ghi nhận membership change |
-| Entity đã được enhanced nhưng flush vẫn tốn thời gian | Collection, action queue, snapshots, JDBC, lock hoặc DB I/O vẫn có chi phí |
-| Sau bulk update, `find` trả dữ liệu cũ | First-level cache còn managed state, bulk DML không tự refresh |
-| Hai transaction ghi đè nhau | Cần optimistic/pessimistic locking, không phải đổi dirty checking |
-| Thay đổi object detached không được ghi | Không có persistence context quản lý object ở thời điểm flush |
+| Setter called but no SQL | Value matches snapshot; entity detached/read-only; flush has not occurred; column not updatable |
+| Multi-column SQL update despite modifying one field | Static update SQL or other attributes/version written together |
+| Modified JSON `Map` with `put` but no DML | Mutable type, snapshot/deep copy, and field-write tracking need review |
+| Collection updated even though parent field was not reassigned | `PersistentCollection` recorded membership change |
+| Entity is enhanced yet flush still takes time | Collections, action queue, snapshots, JDBC, locks, or DB I/O still have cost |
+| After bulk update, `find` returns stale data | First-level cache retains managed state; bulk DML does not auto-refresh |
+| Two transactions overwrite each other | Need optimistic/pessimistic locking, not changing dirty checking |
+| Changes to detached object are not written | No persistence context managing the object at flush time |
 
-## 14. Lựa chọn trong các tình huống ứng dụng
+## 14. Choices in application scenarios
 
-### 14.1. REST CRUD ngắn
+### 14.1. Short REST CRUD
 
-Một service tải vài entity, thay một số field rồi commit thường hoạt động tốt với dirty checking mặc định. Không cần bắt buộc enhancement để ORM cập nhật đúng. Nếu performance profiling không cho thấy chi phí dirty checking đáng kể, hãy ưu tiên code/domain rõ ràng và transaction scope gọn.
+A service loading a few entities, modifying several fields, and committing usually works well with default dirty checking. Enhancement is not mandatory for the ORM to update properly. If performance profiling does not show significant dirty checking overhead, prioritize clear code/domain and concise transaction scope.
 
-### 14.2. Batch lớn có rất nhiều managed entities
+### 14.2. Large batches with many managed entities
 
-Enhanced tracking có thể hữu ích khi entity nhiều field nhưng ít field thay đổi, tuy vậy **flush/clear theo chunk**, transaction boundary, ID generator và JDBC batching vẫn là những yếu tố chính. Giữ 100.000 entity trong một persistence context có thể gây memory pressure ngay cả khi bật enhancement.
+Enhanced tracking can be helpful when entities have many fields but few change, though **chunked flush/clear**, transaction boundaries, ID generators, and JDBC batching remain the primary factors. Keeping 100,000 entities in one persistence context can cause memory pressure even with enhancement enabled.
 
-### 14.3. Ứng dụng có nhiều mutable values
+### 14.3. Applications with many mutable values
 
-`Date`, mảng, `Map` JSON hoặc custom mutable type cần chủ động thiết kế equality, snapshot và cách sửa state. Ưu tiên immutable value object và thay bằng giá trị mới nếu phù hợp. Không dựa duy nhất vào field-write tracker.
+`Date`, arrays, JSON `Map`s, or custom mutable types require deliberate design of equality, snapshots, and state modification. Prefer immutable value objects and replacing with a new value when suitable. Do not rely solely on a field-write tracker.
 
-### 14.4. Muốn SQL chỉ cập nhật cột thay đổi
+### 14.4. Wanting SQL to update only modified columns
 
-Xem xét `@DynamicUpdate`, cột updateable, `@Version` và các SQL log thực tế. Bytecode tracking giúp phát hiện field thay đổi nhưng không tự bảo đảm `UPDATE` chỉ ghi đúng một cột. Đo chi phí SQL động và lợi ích trên DBMS thực tế.
+Consider `@DynamicUpdate`, updatable columns, `@Version`, and actual SQL logs. Bytecode tracking helps detect changed fields but does not by itself guarantee an `UPDATE` writes only a single column. Measure dynamic SQL cost vs. benefit on the real DBMS.
 
-### 14.5. Hệ thống có nhiều thread và transaction
+### 14.5. Multi-threaded and multi-transaction systems
 
-Mỗi đơn vị công việc cần session/transaction phù hợp; enhanced entity không an toàn để chia sẻ mutable state tùy tiện giữa nhiều thread. `@Version` và locking giải quyết xung đột transaction; first-level cache chỉ quản lý entity identity trong context của nó.
+Each unit of work needs its own appropriate session/transaction; enhanced entities are not safe for arbitrary mutable state sharing across threads. `@Version` and locking resolve transaction conflicts; the first-level cache only manages entity identity within its own context.
 
-## 15. Câu hỏi tự suy luận
+## 15. Self-reflection questions
 
-1. Một entity có 60 thuộc tính nhưng chỉ một setter được gọi. Vì sao snapshot checking có thể so sánh nhiều giá trị hơn inline tracking?
-2. Entity giữ `Date reviewedAt`; gọi `reviewedAt.setTime(...)` mà không gán lại field. Vì sao field-write tracker có thể không thấy thay đổi này?
-3. Có `@DynamicUpdate` mà không bật enhancement, Hibernate có thể xác định dirty fields để tạo SQL động không?
-4. Với `@ElementCollection List<String> tags`, gọi `tags.add("new")`. Vì sao không chỉ là một basic field assignment?
-5. Sau `flush()` rồi `rollback()`, dữ liệu có được coi là đã commit không?
-6. Entity được enhancement nhưng đã detached. Sửa nó có tự làm session khác ghi DB không?
-7. Hai transaction đều sửa `PurchaseOrder#42`. Vì sao dirty tracking không thay thế `@Version`?
-8. Nếu hai phương pháp tạo SQL giống hệt nhau, cần thêm metric nào để so hiệu năng của chúng?
+1. An entity has 60 attributes, yet only one setter is called. Why might snapshot checking compare more values than inline tracking?
+2. An entity holds `Date reviewedAt`; `reviewedAt.setTime(...)` is called without reassigning the field. Why might a field-write tracker miss this change?
+3. With `@DynamicUpdate` and without enhancement, can Hibernate identify dirty fields to generate dynamic SQL?
+4. With `@ElementCollection List<String> tags`, calling `tags.add("new")`. Why is this not just a basic field assignment?
+5. After `flush()` followed by `rollback()`, is the data considered committed?
+6. An entity is enhanced but detached. Does modifying it cause another session to write to the DB automatically?
+7. Two transactions both modify `PurchaseOrder#42`. Why doesn't dirty tracking replace `@Version`?
+8. If both approaches generate identical SQL, what additional metrics are needed to compare their performance?
 
-**Gợi ý:** (1) so sánh ảnh xét old/current, inline tracking có dirty attribute set; (2) không ghi field của entity; (3) có, dynamic SQL khác cơ chế detection; (4) Hibernate quản lý collection state riêng; (5) không; (6) không; (7) concurrency khác local dirty state; (8) CPU của flush, allocations/heap, thời gian transaction và database I/O.
+**Hints:** (1) snapshot comparison checks old/current, inline tracking has a dirty attribute set; (2) no entity field write occurred; (3) yes, dynamic SQL is separate from the detection mechanism; (4) Hibernate manages collection state separately; (5) no; (6) no; (7) concurrency differs from local dirty state; (8) flush CPU, allocations/heap, transaction duration, and database I/O.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): các phần về dirty checking, bytecode enhancement, persistence context, flush và mutable values.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn hướng dẫn enhancer/plugin và migration guide theo đúng phiên bản Hibernate đang chạy.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): các hợp đồng entity state, `EntityManager`, `flush`, managed/detached lifecycle và transactions.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): sections on dirty checking, bytecode enhancement, persistence context, flush, and mutable values.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): select the enhancer/plugin guide and migration guide for the exact Hibernate version in use.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): contracts for entity state, `EntityManager`, `flush`, managed/detached lifecycle, and transactions.
 
-**Điểm cần ghi nhớ:** snapshot-based dirty checking so sánh **trạng thái trước và sau**; bytecode-enhanced inline tracking ghi nhận **những thay đổi mà bytecode được instrument có thể quan sát**. Với giá trị mutable, collection và custom type, Hibernate còn cần những cơ chế type/snapshot riêng. Dù dùng cách nào, flush vẫn quyết định lúc đồng bộ SQL; commit/rollback quyết định transaction; optimistic locking xử lý xung đột giữa các giao dịch độc lập.
+**Key takeaway:** snapshot-based dirty checking compares **before and after state**; bytecode-enhanced inline tracking records **changes observable by instrumented bytecode**. For mutable values, collections, and custom types, Hibernate also needs dedicated type/snapshot mechanisms. Regardless of the mechanism used, flush determines when SQL is synchronized; commit/rollback determines the transaction; optimistic locking handles conflicts across independent transactions.

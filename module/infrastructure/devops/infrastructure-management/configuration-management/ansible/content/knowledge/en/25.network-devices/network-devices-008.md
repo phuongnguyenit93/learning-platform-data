@@ -1,80 +1,80 @@
-# Thiết kế kiểm tra trước, sau và phục hồi cấu hình mạng bằng Ansible
+# Designing Pre-Checks, Post-Checks, and Network Configuration Recovery with Ansible
 
-Thay một dòng cấu hình trên switch hoặc router có thể làm mất kết nối quản trị, ảnh hưởng định tuyến, gián đoạn VLAN hoặc khiến hàng loạt ứng dụng không truy cập được. Vì vậy, triển khai cấu hình mạng cần nhiều hơn một playbook chỉ gửi lệnh cấu hình: người vận hành phải biết **trạng thái trước thay đổi**, **điều kiện để được phép thay**, **kết quả cần đạt sau thay đổi** và **cách phục hồi khi kết quả không đạt**.
+Changing a single line of configuration on a switch or router can drop management connectivity, disrupt routing, break VLANs, or cut off access for large numbers of applications. Therefore, network configuration deployment requires more than a playbook that merely pushes commands: operators must know the **pre-change state**, **prerequisites authorizing the change**, **expected post-change outcomes**, and **how to recover if checks fail**.
 
-Bài học thuộc chương **Thiết bị mạng** của module tự động hóa cấu hình hạ tầng bằng Ansible. Các kỹ năng về inventory, kết nối, playbook, module, biến Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi trước khi chạy được kết hợp thành một quy trình thay đổi mạng an toàn, có thể kiểm chứng và vận hành nhất quán trên nhiều thiết bị.
+This lesson belongs to the **Network Devices** chapter of the Ansible infrastructure configuration automation module. Skills in inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, and pre-change validation combine into a safe, verifiable network change workflow that runs consistently across multiple devices.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế **pre-check** để xác thực thiết bị, trạng thái mạng và điều kiện triển khai trước khi gửi cấu hình.
-- Xác định **post-check** gồm cả xác nhận cấu hình và kiểm tra trạng thái hoạt động thực tế.
-- Lưu baseline, bản sao lưu, diff, kết quả kiểm tra và thông tin thay đổi để phục vụ kiểm toán và khôi phục.
-- Xây dựng một playbook Ansible có điều kiện dừng, áp dụng theo từng thiết bị và thử rollback khi post-check thất bại.
-- Phân biệt **rollback tự động bằng lệnh đảo ngược**, **khôi phục từ backup** và **cơ chế commit-confirm/rollback bản địa** của thiết bị.
-- Nhận biết giới hạn của `--check`, `--diff`, `block/rescue` và kết nối quản trị khi thay đổi mạng.
+- Design **pre-checks** to validate devices, network state, and deployment prerequisites before sending configuration.
+- Define **post-checks** covering both configuration verification and live operational state checks.
+- Store baselines, backups, diffs, check outputs, and change metadata for auditing and recovery.
+- Build an Ansible playbook with stop conditions, per-device execution, and rollback attempts when post-checks fail.
+- Distinguish **automated rollback via inverse commands**, **restoring from backup**, and **platform-native commit-confirm/rollback mechanisms**.
+- Recognize the limitations of `--check`, `--diff`, `block/rescue`, and management connectivity during network changes.
 
-## 2. Ba giai đoạn của một lần thay đổi mạng
+## 2. Three Phases of a Network Change
 
-| Giai đoạn | Câu hỏi phải trả lời | Kết quả mong đợi |
+| Phase | Questions to Answer | Expected Outcome |
 | --- | --- | --- |
-| **Pre-check** | Đúng thiết bị chưa? Baseline có đúng không? Mạng có đủ khỏe để thay không? Có đường phục hồi không? | Cho phép thay đổi hoặc dừng với lý do rõ ràng |
-| **Apply** | Chính xác dòng/đối tượng cấu hình nào cần đổi? Thiết bị nào chạy trước? | Thay đổi nhỏ, có giới hạn phạm vi và bản ghi thao tác |
-| **Post-check** | Cấu hình đã đúng mong muốn chưa? Kết nối, giao thức và luồng nghiệp vụ có bình thường không? | Xác nhận đạt; nếu không, ngừng rollout và kích hoạt phục hồi |
+| **Pre-check** | Right device? Correct baseline? Network healthy enough to change? Recovery path ready? | Approve change or halt with a clear reason |
+| **Apply** | Which exact config lines/objects change? Which device runs first? | Small, bounded change with execution records |
+| **Post-check** | Does config match desired state? Are connectivity, protocols, and business flows normal? | Confirm pass; otherwise halt rollout and trigger recovery |
 
-Luồng tổng thể:
+Overall flow:
 
 ~~~text
- Inventory + change request + biến đã duyệt
+ Inventory + change request + approved variables
                       |
                       v
-            Kiểm tra quyền/kết nối
+         Verify permissions/connectivity
                       |
                       v
-            Thu thập baseline mạng
+           Gather network baseline
                       |
              +--------+--------+
-             | Điều kiện đạt?  |
+             | Checks pass?    |
              +--------+--------+
                    /       \
-                Không       Có
-                 |          |
-                 v          v
-             Dừng      Sao lưu + diff
-                            |
-                            v
-                    Thay đổi có giới hạn
-                            |
-                            v
-                     Kiểm tra sau
-                       /       \
-                     Đạt       Không đạt
+                 No         Yes
+                 |           |
+                 v           v
+               Stop     Backup + diff
+                             |
+                             v
+                      Bounded change
+                             |
+                             v
+                        Post-check
+                       /          \
+                     Pass         Fail
                       |            |
                       v            v
-                Ghi kết quả     Dừng rollout
-                và tiếp tục     Phục hồi/rollback
-                                      |
-                                      v
-                               Kiểm tra phục hồi
-                               + báo sự cố nếu cần
+               Record result   Halt rollout
+               and continue   Recover/rollback
+                                    |
+                                    v
+                             Verify recovery
+                           + escalate if needed
 ~~~
 
-**Nguyên tắc:** Không dùng cùng một phép kiểm tra cho mọi thay đổi. Nếu sửa mô tả interface, cần xác nhận đúng interface và mô tả; nếu sửa BGP neighbor, phải kiểm tra neighbor, route, khả năng hội tụ và luồng dịch vụ qua tuyến đó. Một thay đổi được Ansible báo `changed: true` không đồng nghĩa mạng hoạt động tốt.
+**Principle:** Never use the exact same check for every change. When editing an interface description, verify the right interface and description; when editing a BGP neighbor, verify neighbors, routes, convergence, and service traffic across that path. A playbook task returning `changed: true` does not mean the network is healthy.
 
-## 3. Thiết kế pre-check: biết rõ mình sắp thay cái gì
+## 3. Designing Pre-Checks: Know Exactly What You Are About to Change
 
-### 3.1. Kiểm tra đích và phạm vi
+### 3.1. Target and Scope Validation
 
-Trước khi thao tác, cần xác nhận:
+Before making changes, confirm:
 
-- Thiết bị, địa chỉ quản trị, môi trường và nhóm inventory phù hợp với yêu cầu thay đổi.
-- Đúng nền tảng/OS và phiên bản firmware mà module cấu hình hỗ trợ.
-- Đúng interface, VRF, VLAN, routing process hoặc chính sách cần chỉnh; không nhầm tên interface giữa các model.
-- Còn quyền truy cập quản trị và cửa sổ bảo trì; nhóm ứng cứu có đường truy cập out-of-band/console khi cần.
-- Không có một change khác đang chạy trên cùng thiết bị hoặc cùng đối tượng cấu hình.
+- Device, management IP, environment, and inventory group match the change request.
+- Platform/OS and firmware version are supported by the configuration module.
+- Target interface, VRF, VLAN, routing process, or policy is exact; never confuse interface naming across hardware models.
+- Administrative access and maintenance window remain valid; responders have out-of-band/console access ready if needed.
+- No conflicting change is running concurrently on the same device or configuration object.
 
-Ví dụ kiểm tra phạm vi inventory:
+Example inventory scope check:
 
 ~~~bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -82,62 +82,62 @@ ansible-playbook -i inventories/staging/hosts.yml playbooks/change-interface.yml
   --limit edge_lab --list-hosts
 ~~~
 
-`--list-hosts` giúp nhìn danh sách host sẽ bị tác động. Dùng `--limit` và batch nhỏ để tránh triển khai nhầm toàn bộ thiết bị. Tên nhóm `edge_lab` và các đường dẫn trên là minh họa, không phải hệ thống thực.
+`--list-hosts` shows which hosts will be affected. Use `--limit` and small batches to avoid accidentally deploying across the entire fleet. The group name `edge_lab` and paths above are illustrative, not a live system.
 
-### 3.2. Thu thập baseline cấu hình
+### 3.2. Gathering Configuration Baseline
 
-Pre-check nên đọc phần cấu hình liên quan và xác nhận **giá trị đang có** trước khi ghi giá trị mới. Ví dụ:
+Pre-checks should read the relevant configuration and verify **current values** before writing new ones. For example:
 
-| Loại thay đổi | Cần biết trước |
+| Change Type | What to Know Beforehand |
 | --- | --- |
-| Mô tả interface | Tên interface và description hiện hành |
-| Thay VLAN access | Switchport mode, VLAN cũ, trunk/port-channel và phụ thuộc |
-| Thay ACL | Vị trí áp dụng, thứ tự rule, traffic cần cho phép/từ chối |
-| Thay định tuyến | Route hiện hành, next-hop, VRF, metric và tuyến dự phòng |
-| Thay BGP/OSPF | Trạng thái neighbor, prefix cần nhận/quảng bá, failover path |
-| Thay quản trị SSH/AAA | Đường kết nối đang dùng và đường quản trị dự phòng |
+| Interface description | Interface name and current description |
+| Access VLAN change | Switchport mode, old VLAN, trunk/port-channel, and dependencies |
+| ACL change | Attachment point, rule order, traffic to permit/deny |
+| Routing change | Current routes, next-hop, VRF, metric, and backup paths |
+| BGP/OSPF change | Neighbor state, expected/advertised prefixes, failover path |
+| SSH/AAA admin change | Active connection path and backup management path |
 
-Nếu baseline thực tế khác kế hoạch, **dừng** để điều tra drift. Không tiếp tục chỉ vì câu lệnh cấu hình vẫn hợp lệ về cú pháp.
+If the live baseline diverges from the plan, **stop** and investigate drift. Never proceed simply because the configuration commands are syntactically valid.
 
-### 3.3. Thu thập trạng thái hoạt động
+### 3.3. Gathering Operational State
 
-Cấu hình đúng không đủ. Một thiết bị có thể đang mất một đường dự phòng trước khi thay, nên một thay đổi nhỏ có thể làm đứt kết nối hoàn toàn. Baseline hoạt động cần đo những chỉ số có ý nghĩa:
+Valid configuration alone is not enough. A device might already be running without redundancy prior to the change, meaning a minor edit could cause a total outage. Operational baselines should measure meaningful indicators:
 
-- Interface đang `up/down`, tốc độ, lỗi CRC, discard, trạng thái port-channel.
-- Số lượng neighbor BGP/OSPF/IS-IS và những neighbor quan trọng đang ổn định.
-- Route hoặc prefix quan trọng tồn tại trong đúng VRF, next-hop không bất thường.
-- Ping/TCP probe hoặc kiểm tra luồng ứng dụng từ **đúng điểm quan sát**, không chỉ từ switch đến chính nó.
-- Trạng thái HA, VRRP/HSRP, đường dự phòng và năng lực phục vụ nếu một node tạm ngừng.
-- Các cảnh báo monitoring đã có trước thay đổi, để tránh quy lỗi cũ cho lần triển khai mới.
+- Interface `up/down` status, speed, CRC errors, discards, and port-channel state.
+- BGP/OSPF/IS-IS neighbor counts and stability of critical peers.
+- Key routes/prefixes present in the right VRF with expected next hops.
+- Ping/TCP probes or application-flow tests from the **right vantage point**, not just from the switch to itself.
+- HA, VRRP/HSRP status, redundant paths, and capacity to handle traffic if one node temporarily drains.
+- Pre-existing monitoring alerts, so old issues are not blamed on the new deployment.
 
-Không nên so sánh hai lệnh `show` theo từng byte một cách máy móc: uptime, counter, thứ tự và dữ liệu động có thể thay đổi bình thường. Hãy so sánh **các trường và bất biến quan trọng**, với ngưỡng cho phép đã thống nhất.
+Avoid naive byte-for-byte comparisons of two `show` outputs: uptime, counters, ordering, and dynamic fields naturally vary. Compare **key fields and critical invariants** against agreed thresholds.
 
-### 3.4. Lập bảng điều kiện «go / no-go»
+### 3.4. Defining a "Go / No-Go" Criteria Table
 
-| Điều kiện | Go | No-go |
+| Criterion | Go | No-go |
 | --- | --- | --- |
-| Inventory khớp change request | Đúng thiết bị, đúng interface/VRF | Khác model, interface không tồn tại |
-| Baseline khớp giả định | Giá trị cũ đúng như thiết kế | Có drift chưa được giải thích |
-| Đường quản trị | SSH/API hoạt động, có OOB khi cần | Thay đổi có nguy cơ khóa quyền mà không có cứu hộ |
-| Tình trạng mạng | Neighbor/route/HA trong ngưỡng | Mất dự phòng hoặc lỗi nghiêm trọng có sẵn |
-| Bản sao lưu và kế hoạch phục hồi | Đã lưu, có thể sử dụng, người xử lý sẵn sàng | Backup chưa tồn tại hoặc chưa có phương pháp khôi phục |
-| Cửa sổ, phê duyệt, liên lạc | Đúng lịch, có người giám sát | Chưa đủ điều kiện vận hành |
+| Inventory matches change request | Right device, right interface/VRF | Wrong model, interface does not exist |
+| Baseline matches assumptions | Existing values match design | Unexplained drift detected |
+| Management path | SSH/API healthy, OOB ready if needed | Risk of lockout with no rescue path |
+| Network health | Neighbors/routes/HA within thresholds | Redundancy lost or pre-existing critical faults |
+| Backup and recovery plan | Saved, usable, responder ready | No backup or untested recovery procedure |
+| Window, approval, communication | Within schedule, operator watching | Operational prerequisites incomplete |
 
-Điều kiện này có thể chuyển thành `ansible.builtin.assert`, kiểm tra API giám sát hoặc gate trong pipeline CI/CD. Những điều kiện chưa tự động hóa được vẫn cần người có trách nhiệm xác nhận trước khi triển khai.
+These checks can be expressed via `ansible.builtin.assert`, monitoring API queries, or CI/CD pipeline gates. Criteria that cannot yet be automated still require sign-off by a responsible operator before rollout.
 
-## 4. Kết nối và collections trong Ansible Network
+## 4. Connections and Collections in Ansible Network
 
-Thiết bị mạng thường không vận hành như Linux Server có Python qua SSH. Ansible có các connection plugin thích hợp:
+Network devices do not behave like Linux servers running Python over SSH. Ansible provides dedicated connection plugins:
 
-| Kết nối | Sử dụng khi | Ví dụ |
+| Connection | Use When | Examples |
 | --- | --- | --- |
-| `ansible.netcommon.network_cli` | Thiết bị có CLI qua SSH được network platform plugin hỗ trợ | Router/switch Cisco IOS/IOS XE, một số nền tảng CLI |
-| `ansible.netcommon.netconf` | Thiết bị hỗ trợ NETCONF, cấu trúc cấu hình tương ứng | Nhiều thiết bị Junos và nền tảng hỗ trợ NETCONF |
-| `ansible.netcommon.httpapi` | Thiết bị/API quản trị qua HTTP(S) phù hợp collection | Một số nền tảng network OS/API |
+| `ansible.netcommon.network_cli` | Device exposes CLI over SSH supported by a network platform plugin | Cisco IOS/IOS XE routers/switches, various CLI platforms |
+| `ansible.netcommon.netconf` | Device supports NETCONF with matching config structure | Many Junos devices and NETCONF platforms |
+| `ansible.netcommon.httpapi` | Device/management API over HTTP(S) supported by collection | Selected network OS/API platforms |
 
-Module cấu hình và cách lấy facts mang tính **vendor-specific**. Ví dụ `cisco.ios.ios_config`, `cisco.ios.ios_command` và `cisco.ios.ios_facts` thuộc collection `cisco.ios`; thiết bị Junos hoặc Arista EOS dùng collection và module riêng. Không chép lệnh IOS sang nền tảng khác khi chưa xác minh cú pháp, đặc biệt với thao tác rollback.
+Configuration modules and fact gathering are **vendor-specific**. For example, `cisco.ios.ios_config`, `cisco.ios.ios_command`, and `cisco.ios.ios_facts` belong to `cisco.ios`; Junos or Arista EOS use their own collections and modules. Never copy IOS commands to another platform without verifying syntax—especially for rollback operations.
 
-### 4.1. Inventory ví dụ cho lab Cisco IOS
+### 4.1. Example Inventory for Lab Cisco IOS
 
 ~~~yaml
 # inventories/staging/hosts.yml
@@ -154,12 +154,12 @@ all:
         ansible_user: automation
         ansible_become: true
         ansible_become_method: enable
-        # ansible_password và ansible_become_password lấy từ Vault/secret manager
+        # ansible_password and ansible_become_password sourced from Vault/secret manager
 ~~~
 
-Địa chỉ `192.0.2.10` và hostname `.invalid` chỉ dùng cho tài liệu; phải thay bằng thiết bị lab được phép. `enable` phụ thuộc chính sách quyền thực tế; không phải thiết bị nào cũng cần hoặc hỗ trợ cùng cơ chế. Nên cấp tài khoản đủ quyền cho chính tác vụ dự kiến, tránh dùng tài khoản chia sẻ quyền rộng.
+`192.0.2.10` and the `.invalid` hostname are documentation placeholders; replace them with authorized lab devices. `enable` depends on actual privilege policies; not every device needs or supports the same mechanism. Grant accounts least privilege sufficient for the planned tasks rather than sharing overly broad accounts.
 
-Phụ thuộc phía controller/Execution Environment:
+Controller / Execution Environment dependencies:
 
 ~~~yaml
 # requirements.yml
@@ -175,30 +175,30 @@ ansible-doc -t module cisco.ios.ios_command
 ansible-doc -t module cisco.ios.ios_config
 ~~~
 
-Với playbook sản xuất, cần chọn và khóa phiên bản collection đã được kiểm thử trong EE. Thư viện kết nối và các tiện ích controller cũng phải có trong môi trường chạy Ansible; cài collection đơn thuần không tự cấu hình SSH, AAA hoặc giao thức quản trị trên thiết bị.
+For production playbooks, select and pin tested collection versions inside your EE. Connection libraries and controller tools must also be present in the Ansible runtime; installing a collection alone does not configure SSH, AAA, or management protocols on devices.
 
-## 5. Thiết kế post-check: xác nhận cấu hình *và* hoạt động
+## 5. Designing Post-Checks: Verify Configuration *and* Operations
 
-Sau thay đổi, tối thiểu cần hai tầng kiểm tra:
+After applying changes, verify at least two layers:
 
-1. **Configuration check:** lệnh/đối tượng đã được ghi vào đúng interface, VRF, ACL hay routing process chưa? Có vô tình sửa cấu hình ngoài phạm vi không?
-2. **Operational check:** interface/neighbor/route/dịch vụ có còn đúng trạng thái kỳ vọng không? Luồng traffic và hệ thống giám sát có cho thấy tác động bất thường không?
+1. **Configuration check:** were commands/objects written to the exact interface, VRF, ACL, or routing process? Was anything outside scope touched accidentally?
+2. **Operational check:** do interfaces/neighbors/routes/services hold expected states? Do live traffic flows and monitoring show normal behavior?
 
-Bảng ví dụ:
+Example table:
 
-| Thay đổi | Configuration post-check | Operational post-check |
+| Change | Configuration Post-Check | Operational Post-Check |
 | --- | --- | --- |
-| Đổi description interface | Description mới ở đúng interface | Interface và kết nối quan trọng không suy giảm |
-| Đổi VLAN access | VLAN/mode đúng tại cổng, trunk phù hợp | MAC học được, client có kết nối đúng VLAN |
-| Thay ACL | Rule đúng thứ tự, áp dụng đúng hướng | Luồng được cho phép còn thông, luồng bị chặn thực sự bị chặn |
-| Thay static route | Prefix/next-hop/VRF đúng | Route được chọn và traffic đi qua đúng path |
-| Thay BGP neighbor | Neighbor config và policy phù hợp | Session Established, prefix và reachability trong ngưỡng |
-| Thay management ACL | ACL đúng scope và địa chỉ | Vẫn quản trị được từ đường chính và đường dự phòng |
+| Interface description update | New description on exact interface | Interface and critical links show no degradation |
+| Access VLAN change | Correct VLAN/mode on port, matching trunk | MAC learning works; client connects on right VLAN |
+| ACL change | Rules in right order, applied in right direction | Permitted traffic passes; denied traffic is blocked |
+| Static route change | Right prefix/next-hop/VRF | Route selected and traffic traverses expected path |
+| BGP neighbor change | Matching neighbor config and policy | Session Established; prefixes and reachability within thresholds |
+| Management ACL change | Correct ACL scope and addresses | Management works from primary and backup paths |
 
-Ví dụ tiêu chí định lượng cần quyết định **trước** khi thay:
+Example quantitative criteria defined **before** making changes:
 
 ~~~yaml
-# Minh họa dữ liệu kiểm tra tự thiết kế cho pipeline; không phải schema module có sẵn
+# Illustrates custom check criteria for a pipeline; not a built-in module schema
 change_checks:
   required_bgp_neighbors:
     - "192.0.2.1"
@@ -209,50 +209,50 @@ change_checks:
   management_ssh_must_remain_reachable: true
 ~~~
 
-Đây là **mô hình yêu cầu**, chưa phải cấu hình tự động được `ios_command` hiểu trực tiếp. Người triển khai phải viết task thu thập, parse và `assert` hoặc tích hợp API monitoring để đánh giá từng tiêu chí. Không coi việc thấy từ `up` hoặc `Established` ở bất kỳ dòng output nào là bằng chứng đủ cho đúng interface/neighbor.
+This is a **requirements model**, not configuration directly understood by `ios_command`. Implementers must write collection, parsing, and `assert` tasks or integrate monitoring APIs to evaluate each criterion. Never treat seeing `up` or `Established` anywhere in command output as proof for a specific interface or neighbor.
 
-## 6. Sao lưu và ghi lại bằng chứng thay đổi
+## 6. Backing Up and Recording Change Evidence
 
-Trước khi gửi cấu hình, cần tạo bản sao lưu đáng tin cậy. Với thiết bị IOS và collection hỗ trợ, module `cisco.ios.ios_config` có thể sao lưu cấu hình đang chạy:
+Before sending configuration, capture a reliable backup. On IOS with a supporting collection, `cisco.ios.ios_config` can back up the running configuration:
 
 ~~~yaml
-- name: Sao lưu running-config trước thay đổi
+- name: Back up running-config before change
   cisco.ios.ios_config:
     backup: true
   register: ios_backup
 ~~~
 
-Backup được ghi ở phía **controller** hoặc môi trường thực thi của Ansible theo cơ chế của module. Thông tin đường dẫn bản backup có thể được trả trong kết quả task; cần lưu và liên kết với change ID, hostname, thời điểm, version, người phê duyệt và kế hoạch phục hồi.
+The backup is saved on the **controller** or Ansible execution environment per module behavior. Its file path is returned in the task result; retain and link it with the change ID, hostname, timestamp, version, approver, and recovery plan.
 
-**Chú ý:** bản sao `running-config` có thể chứa chuỗi nhạy cảm, community, account, key material hoặc giá trị mã hóa/được che tùy nền tảng. Phải kiểm soát quyền truy cập, thời hạn lưu giữ, mã hóa bản backup khi cần và tránh đẩy toàn bộ plaintext lên Git/log. Không mặc định backup do Ansible tạo có thể khôi phục nguyên vẹn trên mọi dòng thiết bị.
+**Caution:** a `running-config` backup may contain sensitive strings, communities, accounts, key material, or masked/encrypted values depending on platform. Enforce access controls, retention limits, encryption at rest when required, and never push plaintext configs to Git or logs. Never assume an Ansible backup can be restored verbatim across all device models.
 
-Một bộ bằng chứng tốt gồm:
+A solid evidence package includes:
 
-- **Trước:** change ID, danh sách thiết bị, cấu hình liên quan, baseline vận hành, bản backup, thời điểm đo.
-- **Trong:** lệnh/cấu hình dự kiến, diff, số host đã xử lý, kết quả từng task, lỗi và người trực.
-- **Sau:** cấu hình đã áp dụng, kết quả kiểm tra hoạt động, số liệu monitoring và quyết định duy trì/rollback.
-- **Phục hồi:** version hoặc snapshot đã khôi phục, kiểm tra sau phục hồi và trạng thái cuối cùng.
+- **Before:** change ID, device list, relevant config, operational baseline, backup file, measurement timestamp.
+- **During:** intended commands/config, diffs, host count processed, per-task results, errors, and operator on duty.
+- **After:** applied config, operational check results, monitoring metrics, and keep/rollback decision.
+- **Recovery:** restored version or snapshot, post-recovery checks, and final state.
 
-Ghi log cấu trúc và kết quả kiểm tra có chọn lọc; tuyệt đối không xuất mật khẩu quản trị hoặc tệp cấu hình chứa bí mật ra log CI công khai.
+Log structured summaries and check results selectively; never dump admin passwords or secret-bearing configs into public CI logs.
 
-## 7. Ví dụ hoàn chỉnh: đổi description trên một interface Cisco IOS
+## 7. Complete Example: Updating a Description on a Cisco IOS Interface
 
-Ta dùng **thay đổi ít ảnh hưởng** là chỉnh description của interface trong một lab. Bản thật có thể cần kiểm tra định tuyến, VLAN hoặc ACL sâu hơn; mẫu này nhấn mạnh cách **kiểm tra trước, áp dụng, kiểm tra sau và thử hoàn nguyên**.
+We use a **low-impact change**—editing an interface description in a lab. Real deployments may require deeper checks on routing, VLANs, or ACLs; this sample emphasizes **pre-check, apply, post-check, and rollback attempt**.
 
-Giả định đã được xác minh trước bằng CLI:
+Assumptions verified beforehand via CLI:
 
-- Thiết bị tương thích `cisco.ios`, giao thức `network_cli` hoạt động.
-- Interface `GigabitEthernet1` tồn tại, hiện có description `WAN-PRIMARY-OLD`.
-- Mục tiêu mới là `WAN-PRIMARY-NEW`, không đổi IP, shutdown, VLAN hoặc chính sách khác.
-- Thiết bị có thể thực thi lệnh `show running-config interface GigabitEthernet1`; cú pháp `show` khác nhau theo IOS/model phải được kiểm tra tại lab.
-- Đã có người giám sát và phương án truy cập khác nếu kết nối quản trị gặp sự cố.
+- Device supports `cisco.ios` and `network_cli` works.
+- Interface `GigabitEthernet1` exists with current description `WAN-PRIMARY-OLD`.
+- Target description is `WAN-PRIMARY-NEW`, changing no IPs, shutdown state, VLANs, or policies.
+- Device supports `show running-config interface GigabitEthernet1`; `show` syntax differences across IOS/models must be verified in the lab.
+- An operator is watching with an alternate access path ready if management connectivity fails.
 
-### 7.1. Playbook mẫu
+### 7.1. Sample Playbook
 
 ~~~yaml
 # playbooks/change-interface.yml
 ---
-- name: Pre-check, đổi description và xác minh
+- name: Pre-check, update description, and verify
   hosts: edge_lab
   gather_facts: false
   serial: 1
@@ -264,79 +264,79 @@ Giả định đã được xác minh trước bằng CLI:
     desired_description: WAN-PRIMARY-NEW
 
   tasks:
-    - name: Đọc cấu hình và trạng thái interface trước thay đổi
+    - name: Read interface config and status before change
       cisco.ios.ios_command:
         commands:
           - "show running-config interface {{ managed_interface }}"
           - "show ip interface brief"
       register: before_state
 
-    - name: Dừng nếu trạng thái trước khác kế hoạch
+    - name: Stop if pre-state differs from plan
       ansible.builtin.assert:
         that:
           - >-
             ("description " ~ expected_old_description) in before_state.stdout[0]
           - managed_interface in before_state.stdout[1]
-        fail_msg: "Baseline interface không khớp, dừng để kiểm tra drift"
+        fail_msg: "Interface baseline mismatch; halting to inspect drift"
 
-    - name: Sao lưu running-config trước khi ghi
+    - name: Back up running-config before writing
       cisco.ios.ios_config:
         backup: true
       register: before_backup
       when: not ansible_check_mode
 
-    - name: Áp dụng, post-check và phục hồi nếu cần
+    - name: Apply, post-check, and recover if needed
       when: not ansible_check_mode
       block:
-        - name: Cập nhật description interface
+        - name: Update interface description
           cisco.ios.ios_config:
             parents: "interface {{ managed_interface }}"
             lines:
               - "description {{ desired_description }}"
             match: line
 
-        - name: Đọc lại cấu hình và trạng thái interface
+        - name: Re-read interface config and status
           cisco.ios.ios_command:
             commands:
               - "show running-config interface {{ managed_interface }}"
               - "show ip interface brief"
           register: after_state
 
-        - name: Xác nhận description đích và interface còn được liệt kê
+        - name: Verify target description and interface presence
           ansible.builtin.assert:
             that:
               - >-
                 ("description " ~ desired_description) in after_state.stdout[0]
               - managed_interface in after_state.stdout[1]
-            fail_msg: "Post-check không đạt; yêu cầu phục hồi"
+            fail_msg: "Post-check failed; initiating recovery"
 
       rescue:
-        - name: Đảo ngược thay đổi description theo baseline đã xác minh
+        - name: Revert description change using verified baseline
           cisco.ios.ios_config:
             parents: "interface {{ managed_interface }}"
             lines:
               - "description {{ expected_old_description }}"
             match: line
 
-        - name: Đọc lại cấu hình sau phục hồi
+        - name: Re-read configuration after recovery
           cisco.ios.ios_command:
             commands:
               - "show running-config interface {{ managed_interface }}"
           register: restored_state
 
-        - name: Xác nhận description cũ đã trở lại
+        - name: Confirm old description is restored
           ansible.builtin.assert:
             that:
               - >-
                 ("description " ~ expected_old_description) in restored_state.stdout[0]
-            fail_msg: "Phục hồi chưa được xác nhận; cần can thiệp trực tiếp"
+            fail_msg: "Recovery unconfirmed; manual intervention required"
 
-        - name: Báo thất bại để dừng rollout dù đã phục hồi
+        - name: Fail to halt rollout even after recovery
           ansible.builtin.fail:
-            msg: "Post-check lỗi; đã thử phục hồi description và dừng rollout"
+            msg: "Post-check failed; attempted description recovery and halted rollout"
 ~~~
 
-Lệnh xem trước phạm vi và cú pháp:
+Commands to preview scope and syntax:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -345,143 +345,143 @@ ansible-playbook -i inventories/staging/hosts.yml \
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/change-interface.yml --syntax-check
 
-# Check mode chỉ đọc baseline trong mẫu này; block ghi cấu hình bị bỏ qua
+# Check mode only reads baseline in this sample; config-writing block is skipped
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/change-interface.yml --check
 ~~~
 
-Chỉ khi đã xác nhận mọi điều kiện và dùng inventory lab được phép, chạy playbook thông thường từ môi trường Ansible có nguồn credentials phù hợp.
+Only after verifying all prerequisites and using an authorized lab inventory should you run the playbook normally from an Ansible environment with appropriate credentials.
 
-### 7.2. Vì sao mẫu được chia như vậy?
+### 7.2. Why Is the Sample Structured This Way?
 
-1. **Đọc và so baseline trước:** chỉ cho phép chạy nếu description cũ đúng giả định. Nếu ai đó đã thay giao diện, playbook dừng để tránh ghi đè drift chưa hiểu rõ.
-2. **Backup trước apply:** giữ bằng chứng để tham khảo và phục hồi. Backup không tự được áp dụng khi lỗi.
-3. **`serial: 1`:** xử lý tuần tự từng thiết bị; giới hạn ảnh hưởng khi một host gặp vấn đề.
-4. **Áp dụng bằng `ios_config`:** ghi đúng nhánh interface và một dòng description, tránh sử dụng `shell` với chuỗi lệnh chung.
-5. **Post-check rõ ràng:** xác minh mô tả mới có mặt. Lệnh `show ip interface brief` cung cấp quan sát bổ sung, nhưng phép assert trong bài **chỉ xác minh interface được liệt kê**, chưa chứng minh trạng thái line protocol hay reachability.
-6. **`block/rescue`:** nếu task trong block báo `failed`, Ansible thử gửi lệnh đảo ngược rồi kiểm tra lại cấu hình.
-7. **`ansible.builtin.fail` trong rescue:** dù phục hồi xong, playbook vẫn được đánh dấu thất bại để những thiết bị tiếp theo không tiếp tục triển khai mà không có đánh giá nguyên nhân.
+1. **Read and verify baseline first:** proceeds only if the old description matches assumptions. If someone already changed the interface, the playbook halts to avoid overwriting unexplained drift.
+2. **Backup before apply:** keeps evidence for reference and recovery. Backups are not auto-applied on failure.
+3. **`serial: 1`:** processes one device sequentially, limiting impact if one host runs into trouble.
+4. **Apply via `ios_config`:** writes inside the exact interface block and one description line instead of using `shell` with raw command strings.
+5. **Explicit post-check:** confirms the new description is present. `show ip interface brief` gives extra visibility, though the assertion here **only checks the interface is listed**, not line-protocol status or reachability.
+6. **`block/rescue`:** if any task in the block fails, Ansible attempts to push the inverse command and re-verify configuration.
+7. **`ansible.builtin.fail` in rescue:** even after recovery succeeds, the playbook fails explicitly so subsequent devices do not proceed without root-cause review.
 
-**Các giới hạn cần hiểu chính xác:**
+**Limitations to understand accurately:**
 
-- Mẫu giả định description cũ **đã biết chính xác**. Nếu interface vốn không có description, rollback tương ứng có thể là `no description`; không được áp dụng mặc định `WAN-PRIMARY-OLD` lên mọi thiết bị.
-- Tìm chuỗi trong output `show` chỉ phù hợp mục tiêu minh họa. Trong hệ thống thật, nên phân tích cấu trúc dòng cấu hình/thu thập resource facts và kiểm tra đúng interface, tránh khớp nhầm substring.
-- `rescue` chỉ hữu ích khi Ansible còn thực thi được các task phục hồi. Mất kết nối quản trị có thể khiến task không thể chạy hoặc lỗi unreachable không đi qua `rescue` theo cách lỗi task thông thường.
-- `ios_config` ở ví dụ thay **running-config**. Việc ghi vào startup-config là quyết định riêng sau post-check, không nên tự lưu một trạng thái chưa được xác minh. Đồng thời, khôi phục running-config không tự hoàn nguyên dữ liệu traffic đã mất.
-- `--check` trong mẫu này **không chạy block apply/post-check**, vì điều kiện `not ansible_check_mode`. Đây là phép kiểm tra sơ bộ, không phải mô phỏng đầy đủ. Hỗ trợ check/diff thực tế còn phụ thuộc module và phiên bản collection.
+- The sample assumes the old description is **known precisely**. If the interface originally had no description, rollback would be `no description`; never hardcode `WAN-PRIMARY-OLD` across arbitrary devices.
+- Substring matching on `show` output is for demonstration only. In production, parse structured configuration lines or gather resource facts and validate the exact interface to avoid false substring matches.
+- `rescue` only works while Ansible can still execute recovery tasks. Losing management connectivity can prevent tasks from running, and `unreachable` errors behave differently from standard task failures in `rescue`.
+- `ios_config` in this example modifies **running-config**. Saving to `startup-config` is a separate post-check decision; never persist unverified changes. Moreover, reverting running-config does not restore already dropped traffic.
+- `--check` in this sample **skips the apply/post-check block** because of `not ansible_check_mode`. This is a preliminary check, not a full simulation. Actual check/diff support depends on module and collection version.
 
-## 8. Từ mô tả interface đến post-check mạng thật
+## 8. From Interface Descriptions to Real Network Post-Checks
 
-Khi thay đổi ảnh hưởng traffic, post-check nên có **cổng kiểm soát nghiệp vụ và topology** thay cho kiểm tra chuỗi đơn giản.
+When changes impact traffic, post-checks need **business and topology gates** instead of simple string matching.
 
-Ví dụ với thay đổi BGP, định nghĩa mục tiêu:
+For example, for a BGP change, define targets:
 
 ~~~text
 Pre-check:
   neighbor A: Established
   neighbor B: Established
-  prefix P: có trong routing table
-  management SSH: truy cập được
-  failover path: đạt
+  prefix P: present in routing table
+  management SSH: reachable
+  failover path: healthy
 
 Apply:
-  thay policy đúng neighbor/AFI
+  update policy on exact neighbor/AFI
 
 Post-check:
-  neighbor A/B: Established sau thời gian hội tụ cho phép
-  prefix P: xuất hiện trong đúng VRF với next-hop phù hợp
-  probe từ client/network monitoring: đạt
-  critical alerts mới: không có
+  neighbor A/B: Established within allowed convergence window
+  prefix P: present in exact VRF with expected next-hop
+  probe from client/network monitoring: passing
+  new critical alerts: zero
 ~~~
 
-Để tự động hóa, cần chọn công cụ đọc dữ liệu đáng tin:
+To automate this, pick reliable data sources:
 
-- Dùng module `*_facts` và các resource module khi nền tảng hỗ trợ structured facts phù hợp.
-- Với CLI `show`, sử dụng parser có kiểm thử hoặc biểu thức khớp cụ thể cho từng OS/firmware, không dựa vào từ khóa xuất hiện bất kỳ đâu trong output.
-- Dùng API/telemetry từ hệ thống quan sát để kiểm tra từ nhiều điểm mạng và phát hiện lỗi ngoài tầm nhìn của router.
-- Dùng `retries` và `delay` có giới hạn cho trạng thái cần hội tụ; không đợi vô hạn khi giao thức không lên.
-- Định nghĩa rõ **ngưỡng được phép** và loại trừ trường hợp đo sai do nhiễu, mất monitoring hoặc counter đang reset.
+- Use `*_facts` and resource modules where the platform provides suitable structured facts.
+- For CLI `show` commands, use tested parsers or OS/firmware-specific patterns rather than matching keywords anywhere in output.
+- Query observability APIs/telemetry to check from multiple network vantage points and catch failures invisible from the router itself.
+- Use bounded `retries` and `delay` for protocol convergence; never wait indefinitely if a protocol refuses to come up.
+- Define clear **acceptable thresholds** and rule out measurement artifacts caused by noise, monitoring outages, or resetting counters.
 
-Một thiết kế có thể chấp nhận BGP hội tụ trong một khoảng thời gian đã định nhưng phải dừng ngay nếu mất đường quản trị hoặc một tuyến trọng yếu. Với ACL, phải có cả kiểm tra traffic **được phép** và traffic **bị chặn** ở đúng điểm quan sát.
+A design might allow BGP a bounded convergence window while halting immediately if management reachability or a critical route drops. For ACLs, test both **permitted** and **denied** traffic from the proper vantage points.
 
-## 9. Ba cách phục hồi cấu hình mạng
+## 9. Three Approaches to Network Configuration Recovery
 
-| Phương án | Khi phù hợp | Ưu điểm | Rủi ro/giới hạn |
+| Approach | Best Suited When | Advantages | Risks / Limitations |
 | --- | --- | --- | --- |
-| **Lệnh đảo ngược** | Thay đổi nhỏ, có baseline chính xác | Nhanh, phạm vi hẹp | Cần giữ phiên CLI; có thể không đủ cho thay đổi phức tạp |
-| **Khôi phục từ snapshot/backup** | Thay đổi nhiều dòng, cần trở lại cấu hình đã biết | Có điểm tham chiếu rõ | Cú pháp restore khác theo nền tảng; backup có thể chứa dữ liệu cũ hoặc phụ thuộc phiên bản OS |
-| **Commit confirmed / rollback bản địa** | Thiết bị hỗ trợ transaction và tự quay lui khi chưa xác nhận | Giảm rủi ro tự khóa kết nối quản trị | Không phải OS nào cũng hỗ trợ; cần kiểm tra thời hạn, checkpoint và hành vi commit trên đúng model |
+| **Inverse commands** | Small changes with an exact baseline | Fast, narrow scope | Requires live CLI session; may fall short for complex changes |
+| **Restore from snapshot/backup** | Multi-line changes needing return to known config | Clear reference point | Restore syntax varies by platform; backups may carry stale data or OS-version coupling |
+| **Commit confirmed / native rollback** | Device supports transactions and auto-reverts if unconfirmed | Reduces management-lockout risk | Not available on every OS; timers, checkpoints, and commit semantics vary by model |
 
-### 9.1. Lệnh đảo ngược theo đúng baseline
+### 9.1. Inverse Commands Matching the Baseline
 
-Ví dụ đã đổi `description WAN-PRIMARY-OLD` thành `description WAN-PRIMARY-NEW` thì lệnh đảo ngược phù hợp là đặt lại giá trị cũ tại **chính interface đó**. Nếu thay ACL, không thể mặc định chỉ chạy `no ip access-group ...`: còn phải xét thứ tự rule, attachment và chính sách an ninh hiện hành.
+If you changed `description WAN-PRIMARY-OLD` to `description WAN-PRIMARY-NEW`, the inverse command restores the old value on **that exact interface**. For an ACL edit, you cannot blindly run `no ip access-group ...`: you must account for rule order, attachments, and active security policy.
 
-Lệnh đảo ngược phải được **soạn và thử trong lab trước**. Thay đổi càng rộng, càng cần rollback script hoặc cách khôi phục do nền tảng hỗ trợ với cơ chế xác nhận.
+Inverse commands must be **authored and lab-tested beforehand**. The broader the change, the more you need a tested rollback script or platform-native recovery mechanism with confirmation.
 
-### 9.2. Khôi phục bằng backup
+### 9.2. Restoring from Backup
 
-Ansible tạo backup nhưng **không tự biết cách phục hồi an toàn** từ một tệp snapshot tùy ý. Với IOS, cơ chế lưu `running-config`, `startup-config`, archive/replace có giới hạn và cú pháp riêng theo phiên bản. Không nạp toàn bộ bản sao bằng cách nối các dòng `configure terminal` mà chưa kiểm tra khả năng thay thế/xóa lệnh cũ.
+Ansible creates backups, yet **does not automatically know how to restore safely** from an arbitrary snapshot file. On IOS, `running-config`, `startup-config`, and archive/replace mechanisms have version-specific limits and syntax. Never replay an entire backup by feeding lines into `configure terminal` without verifying how old lines are replaced or removed.
 
-Quy trình tổng quát:
+General procedure:
 
-1. Xác định snapshot đúng của thiết bị, thời điểm và change ID.
-2. Chọn cách restore được nhà sản xuất hỗ trợ; thử trên thiết bị cùng platform và phiên bản OS.
-3. Xác định tác động đến quản trị, giao thức định tuyến, ACL, user và những thay đổi độc lập diễn ra sau snapshot.
-4. Khôi phục qua đường còn hoạt động hoặc OOB/console; bảo đảm có người trực.
-5. Kiểm tra lại cấu hình **và** mạng sau restore. Chỉ xác nhận hoàn tất khi tiêu chí sức khỏe đã phục hồi.
+1. Locate the exact snapshot matching the device, timestamp, and change ID.
+2. Choose a vendor-supported restore mechanism; test on an identical platform and OS version.
+3. Assess impacts on management, routing protocols, ACLs, users, and any independent edits made after the snapshot.
+4. Restore over a working path or OOB/console with an operator on hand.
+5. Re-verify configuration **and** network health after restore. Mark recovery complete only after health criteria return to normal.
 
-### 9.3. Commit confirmed và phương án cứu hộ
+### 9.3. Commit Confirmed and Rescue Channels
 
-Một số nền tảng như Junos có cơ chế **commit confirmed**: nếu cấu hình chưa được xác nhận trong khoảng thời gian quy định, thiết bị có thể tự động quay về trạng thái trước đó. Đây là giải pháp hữu ích khi sửa management plane. Nhưng không được suy ra thiết bị IOS, NX-OS hoặc mọi router đều có cơ chế tương đương.
+Some platforms like Junos provide **commit confirmed**: if a configuration is not confirmed within a configured window, the device automatically reverts to the previous state. This is especially valuable when modifying the management plane. Never assume IOS, NX-OS, or every router offers an identical mechanism.
 
-Ngay cả khi thiết bị có rollback bản địa, vẫn cần kiểm tra tuyến quản trị dự phòng, console hoặc out-of-band, bởi sự cố phần cứng, firmware, mạng trung gian và lỗi AAA có thể vượt ngoài khả năng xử lý bằng playbook.
+Even when a device has native rollback, keep backup management paths, console, or out-of-band access verified—hardware failures, firmware bugs, transit issues, and AAA outages can exceed what playbooks alone can handle.
 
-## 10. Kết quả kiểm tra là gate của rollout
+## 10. Check Results Act as Rollout Gates
 
-Không nên triển khai 50 thiết bị rồi mới nhìn dashboard. Một quy trình an toàn thường có:
+Never deploy across 50 devices before checking a dashboard. A safe rollout sequence typically follows:
 
 ~~~text
-1. Lab / thiết bị mô phỏng
-2. Một thiết bị canary ít rủi ro
-3. Kiểm tra cấu hình + tuyến/traffic + giám sát
-4. Một nhóm nhỏ thiết bị
-5. Kiểm tra lần nữa
-6. Mở rộng rollout theo kế hoạch đã được duyệt
+1. Lab / simulated device
+2. One low-risk canary device
+3. Verify config + routing/traffic + monitoring
+4. Small batch of devices
+5. Verify again
+6. Expand rollout per approved plan
 ~~~
 
-Với Ansible:
+With Ansible:
 
-- `serial: 1` hoặc batch cố định giảm số thiết bị thay đổi đồng thời.
-- `any_errors_fatal: true` giúp dừng các batch còn lại khi lỗi task không được xử lý thành công; nếu `rescue` nuốt lỗi, phải phát tín hiệu fail rõ ràng khi post-check không đạt.
-- `--limit` thu hẹp phạm vi, `--list-hosts` xác minh thiết bị mục tiêu trước khi chạy.
-- Các task chỉ đọc trạng thái nên chạy trước; các task cấu hình nằm sau gate.
-- Rollback là một nhánh có điều kiện, **không phải cam kết** rằng Ansible sẽ luôn sửa được thiết bị mất kết nối.
+- `serial: 1` or fixed batch sizes reduce simultaneous device changes.
+- `any_errors_fatal: true` halts remaining batches on unhandled failures; if `rescue` catches an error, explicitly `fail` whenever post-checks fail.
+- `--limit` narrows scope and `--list-hosts` confirms targets before execution.
+- Read-only verification tasks run first; configuration tasks sit behind the gate.
+- Rollback is a conditional branch, **not a guarantee** that Ansible can always fix an unreachable device.
 
-Thiết kế có HA cần biết cặp thiết bị nào không được cập nhật cùng lúc. `serial: 1` chỉ giới hạn số host trong batch, chưa đủ thay thế thông tin topology, thứ tự role active/standby hoặc drain traffic.
+HA architectures must ensure redundant pairs are never updated simultaneously. `serial: 1` only caps batch size; it does not replace topology awareness, active/standby ordering, or traffic draining.
 
-## 11. Khi nào lưu cấu hình vào bộ nhớ bền vững?
+## 11. When Should Configuration Be Saved to Persistent Memory?
 
-Trên nhiều thiết bị IOS có khác biệt giữa:
+Many IOS devices distinguish between:
 
-- **Running configuration:** trạng thái đang hoạt động.
-- **Startup configuration:** trạng thái dùng sau reboot.
+- **Running configuration:** active runtime state.
+- **Startup configuration:** state loaded after reboot.
 
-Nếu ghi startup quá sớm, bản cấu hình lỗi có thể tồn tại sau khi reboot; nếu không lưu sau khi xác nhận, thay đổi tốt có thể mất khi thiết bị khởi động lại. Cần quy định rõ **điểm lưu cấu hình** trong kế hoạch thay đổi.
+Saving to startup too early risks making broken configuration survive a reboot; failing to save after verification risks losing valid changes on reboot. Explicitly define **when to persist configuration** in the change plan.
 
-Với IOS, `cisco.ios.ios_config` có tham số `save_when` để điều khiển việc lưu tùy điều kiện:
+On IOS, `cisco.ios.ios_config` offers `save_when` to control conditional saving:
 
 ~~~yaml
-# Ví dụ sử dụng trong một bước riêng, sau khi kiểm tra đã đạt
-- name: Lưu cấu hình đã được phê duyệt trên IOS
+# Example run in a separate step after verification passes
+- name: Save approved configuration on IOS
   cisco.ios.ios_config:
     save_when: modified
 ~~~
 
-`save_when: modified` có thể lưu running-config khi nó khác startup-config, kể cả chênh lệch từ thay đổi độc lập trước đó. Vì vậy phải kiểm soát drift, lịch thay đổi khác và chính sách quản trị cấu hình trước khi dùng. Lệnh mẫu này không nằm trong playbook `block/rescue` ở mục 7 để tránh việc vô tình lưu một thay đổi chưa qua kiểm tra vận hành.
+`save_when: modified` saves running-config whenever it differs from startup-config—including unrelated drift from prior manual edits. Control drift, concurrent changes, and config governance policies before using it. This task is omitted from the `block/rescue` playbook in section 7 to avoid persisting unverified state.
 
-## 12. Check mode, diff mode và những bằng chứng chưa đủ
+## 12. Check Mode, Diff Mode, and Insufficient Evidence
 
-### 12.1. Kiểm tra cú pháp và danh sách thiết bị
+### 12.1. Syntax Checks and Host Listing
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/change-interface.yml \
@@ -490,93 +490,93 @@ ansible-playbook -i inventories/staging/hosts.yml playbooks/change-interface.yml
   --list-hosts
 ~~~
 
-Các lệnh trên giúp giảm lỗi sơ đẳng, nhưng không chứng minh kết nối được thiết bị hoặc mạng sẽ hội tụ.
+These catch basic mistakes, but neither prove device connectivity nor guarantee network convergence.
 
-### 12.2. `--check` và `--diff`
+### 12.2. `--check` and `--diff`
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/change-interface.yml \
   --check --diff
 ~~~
 
-Support cho check/diff mode khác nhau giữa module, OS và kiểu cấu hình. Một số network resource module có khả năng dự đoán thay đổi từ trạng thái đang có; lệnh CLI khác có thể không mô phỏng chính xác. Trong ví dụ mục 7, điều kiện `not ansible_check_mode` bỏ qua toàn bộ apply/postcheck, nên không được coi lần chạy `--check` là kiểm thử rollback.
+Check/diff support varies across modules, OSes, and configuration styles. Some network resource modules predict changes against live state, while arbitrary CLI commands may not simulate accurately. In section 7's example, `not ansible_check_mode` skips the entire apply/post-check block, so a `--check` run does not test rollback logic.
 
-Ngoài ra, output diff cấu hình mạng có thể chứa dòng nhạy cảm. Hãy bảo vệ artifact/log và chỉ xuất các trường cần kiểm tra. Với lệnh cấu hình có nguy cơ cắt kết nối, thử ở lab/canary với đường cứu hộ vẫn là bắt buộc.
+Additionally, network config diffs may contain sensitive lines. Protect artifacts/logs and output only fields needed for review. For commands risking disconnection, testing in lab/canary with a rescue path remains mandatory.
 
-### 12.3. Phân biệt kết quả Ansible và sức khỏe mạng
+### 12.3. Distinguishing Ansible Task Status from Network Health
 
-| Tín hiệu | Có thể kết luận | Không đủ để kết luận |
+| Signal | What You Can Conclude | What You Cannot Conclude |
 | --- | --- | --- |
-| Task `ios_config` thành công | Thiết bị chấp nhận bước cấu hình theo module | Giao thức/traffic đã đúng |
-| Diff khớp dự kiến | Dòng cấu hình liên quan có thay đổi | Không có lỗi tác động ngoài phạm vi |
-| Interface hiển thị `up` | Lớp liên kết vật lý/logic báo hoạt động | Ứng dụng end-to-end không lỗi |
-| BGP neighbor Established | Quan hệ BGP đã thiết lập | Tất cả prefix/policy và đường truyền ứng dụng đều đúng |
-| Ping từ controller đạt | Một đường ICMP thông đến đích | Mọi luồng từ client và mọi VRF đều hoạt động |
-| Rollback task báo thành công | Lệnh phục hồi được Ansible thực thi | Toàn bộ trạng thái đã trở về như trước |
+| `ios_config` task succeeds | Device accepted the config step per module | Protocols or traffic are healthy |
+| Diff matches expectations | Target config lines changed | No unintended side effects elsewhere |
+| Interface shows `up` | Physical/logical link layer reports up | End-to-end applications work cleanly |
+| BGP neighbor Established | BGP session is up | All prefixes, policies, and traffic paths are correct |
+| Ping from controller succeeds | One ICMP path reaches target | All client flows and all VRFs work |
+| Rollback task succeeds | Ansible executed recovery commands | Entire device/network state returned to normal |
 
-## 13. Xử lý sự cố khi pre/post-check hoặc rollback thất bại
+## 13. Troubleshooting When Pre-Checks, Post-Checks, or Rollback Fail
 
-| Biểu hiện | Khả năng nguyên nhân | Cách tiếp cận |
+| Symptom | Possible Cause | Approach |
 | --- | --- | --- |
-| Không kết nối `network_cli` | SSH, AAA, ACL, inventory, quyền enable, host key | Kiểm tra đúng mạng quản trị, tài khoản, quyền, và đường OOB |
-| «Could not resolve module/action» | Collection/FQCN sai hoặc thiếu trong EE | Xem `requirements.yml`, `ansible-galaxy collection list`, `ansible-doc` |
-| Pre-check báo drift | Cấu hình khác baseline trong change request | Dừng, xác minh trạng thái thật và chỉnh kế hoạch |
-| Lệnh `show` bị từ chối | Sai cú pháp với model/IOS version hoặc thiếu quyền | Thử đọc trên lab, đối chiếu CLI chính xác |
-| Cấu hình ghi thành công nhưng post-check không đạt | Ngữ nghĩa cấu hình, delay hội tụ, phụ thuộc mạng, parser sai | Kiểm tra trạng thái cụ thể và ngưỡng hội tụ, dừng rollout |
-| Thiết bị unreachable sau thay đổi | Management path bị ảnh hưởng | Kích hoạt OOB/console hoặc cơ chế rollback bản địa |
-| `rescue` không phục hồi | CLI mất, lỗi không kích hoạt rescue, rollback command sai | Xử lý thủ công theo runbook; xác minh lại toàn bộ trạng thái |
-| Backup không sử dụng được | Sai snapshot, sai platform/OS, thông tin khôi phục thiếu | Kiểm tra metadata, thử restore được hỗ trợ trước khi tin cậy |
-| Sau reboot cấu hình trở lại cũ | Chưa lưu startup-config | Kiểm tra quy trình save sau post-check |
-| Sau rollback route vẫn sai | Đã đổi trạng thái động hoặc restore chưa toàn diện | Kiểm tra neighbor, route, FIB, traffic và những thay đổi đồng thời |
+| `network_cli` fails to connect | SSH, AAA, ACL, inventory, enable rights, host key | Check management network, account, privileges, and OOB path |
+| "Could not resolve module/action" | Wrong or missing collection/FQCN in EE | Check `requirements.yml`, `ansible-galaxy collection list`, `ansible-doc` |
+| Pre-check reports drift | Live config differs from change request baseline | Stop, verify real state, and revise plan |
+| `show` command rejected | Wrong syntax for model/IOS version or insufficient privileges | Test read command in lab and verify exact CLI syntax |
+| Config applied yet post-check fails | Config semantics, convergence delay, network dependency, bad parser | Inspect specific state and convergence thresholds; halt rollout |
+| Device unreachable after change | Management path impacted | Use OOB/console or platform-native rollback |
+| `rescue` fails to recover | CLI lost, failure bypassed rescue, wrong rollback command | Recover manually via runbook; re-verify full state |
+| Backup unusable | Wrong snapshot, wrong platform/OS, missing restore details | Check metadata and test supported restore method beforehand |
+| Config reverts after reboot | Startup-config not saved | Verify post-check save step |
+| Routes remain broken after rollback | Dynamic state changed or incomplete restore | Inspect neighbors, routes, FIB, traffic, and concurrent changes |
 
-**Điều tra theo chứng cứ:** xác định device, thời điểm, lệnh/đối tượng, kết quả pre-check, post-check, diff và đường phục hồi. Tránh sửa thủ công để «cho nhanh» rồi không cập nhật playbook hoặc nguồn cấu hình, bởi thao tác đó tạo drift và khiến lần chạy sau khó dự đoán.
+**Evidence-driven investigation:** capture device, timestamp, commands/objects, pre-check/post-check results, diffs, and recovery path. Avoid "quick manual fixes" without updating playbooks or sources of truth, as that introduces drift and makes future runs unpredictable.
 
-## 14. Áp dụng cho hệ thống nhiều thiết bị
+## 14. Scaling to Multi-Device Environments
 
-Giả sử đội mạng chuẩn bị thay ACL quản trị trên 12 switch ở ba địa điểm. Có hai nguy cơ: ACL mới có thể khóa chính phiên SSH mà Ansible đang dùng; cùng lúc thay tất cả switch có thể khiến đội vận hành mất đường cứu hộ.
+Suppose a network team prepares to update a management ACL across 12 switches in three sites. Two risks stand out: the new ACL could lock out the SSH session Ansible is using; updating all switches together could cut off all rescue access simultaneously.
 
-Một kế hoạch phù hợp:
+A sound plan:
 
-1. Chốt nguồn sự thật của ACL cũ/mới, tập IP quản trị hợp lệ và đường OOB. Kiểm tra syntax và thứ tự rule trên lab.
-2. Thu thập pre-check từng switch: ACL hiện hành, quyền quản trị, kết nối từ controller và từ mạng cứu hộ, cảnh báo hoạt động.
-3. Sao lưu running-config cùng change ID; xác minh có thể khôi phục theo cơ chế được OS hỗ trợ.
-4. Thực thi canary trên một switch có đường console/OOB sẵn sàng. Nếu thiết bị hỗ trợ confirmed commit/timer rollback, dùng cơ chế đó theo runbook đã kiểm thử.
-5. Sau apply, kiểm tra cả khả năng SSH từ IP cho phép và khả năng ngăn truy cập từ IP không cho phép; xác nhận telemetry và các dịch vụ đi qua switch vẫn hoạt động.
-6. Nếu đạt, triển khai theo batch đã xét topology/HA; nếu không đạt, dừng và phục hồi. Ghi lại trạng thái cuối của từng switch.
-7. Chỉ lưu cấu hình bền vững sau kiểm tra và theo chính sách vận hành. Review bằng chứng, cập nhật source of truth và kết thúc change.
+1. Lock down the source of truth for old/new ACLs, allowed management IPs, and OOB paths. Validate syntax and rule order in a lab.
+2. Run pre-checks on every switch: current ACLs, admin access, connectivity from both controller and rescue network, and active alerts.
+3. Back up running-config tagged with change ID; verify OS-supported restore procedures.
+4. Run a canary on one switch with console/OOB ready. If the platform supports confirmed commit/rollback timers, use them per tested runbook.
+5. After apply, test both SSH access from allowed IPs and blocking from disallowed IPs; confirm telemetry and transit services remain healthy.
+6. If checks pass, roll out in topology/HA-aware batches; if checks fail, stop and recover. Record final state per switch.
+7. Save persistently only after verification and per operational policy. Review evidence, update the source of truth, and close the change.
 
-Vì cấu hình mạng có thể tác động trên diện rộng ngay tức thì, **bản backup, kịch bản rollback và người có khả năng xử lý qua OOB** cần sẵn sàng trước lần apply đầu tiên.
+Because network changes can have immediate wide-area impact, **backups, rollback procedures, and OOB-capable operators** must be ready before the very first apply.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-1. **Viết bộ tiêu chí:** chọn một thay đổi VLAN access hoặc interface description; liệt kê ít nhất năm pre-check và năm post-check, phân biệt cấu hình với trạng thái hoạt động.
-2. **Thử gate baseline:** trên router/switch lab, cố ý đặt description khác `expected_old_description` rồi chạy phần pre-check của playbook. Xác nhận playbook dừng trước apply.
-3. **Chạy rollback logic:** trên thiết bị giả lập hoặc lab có OOB, tạo một điều kiện post-check thử nghiệm không đạt và quan sát `block/rescue`. Xác minh playbook được đánh dấu thất bại dù lệnh đảo ngược chạy được.
-4. **Xây dựng backup metadata:** xác định nơi lưu snapshot, hostname, timestamp, change ID, checksum và chính sách truy cập để có thể truy vết mà không lộ secret.
-5. **Kiểm tra định tuyến:** thay một thuộc tính route ở lab; lập điều kiện kiểm tra route/neighbor từ structured facts hoặc parser phù hợp với platform. Thêm timeout và ngưỡng hội tụ.
-6. **Thiết kế rollout:** với một cặp thiết bị HA và sáu switch access, xây thứ tự canary/batch, điều kiện dừng và quy trình rollback khi mất kết nối quản trị.
-7. **Phân tích giới hạn:** giải thích tại sao `--syntax-check`, `--check --diff`, task `changed: true` và `rescue` riêng lẻ đều chưa đủ để tuyên bố thay đổi mạng an toàn.
+1. **Write check criteria:** choose an access VLAN or interface description change; list at least five pre-checks and five post-checks, separating configuration checks from operational checks.
+2. **Test the baseline gate:** on a lab router/switch, intentionally set a description different from `expected_old_description` and run the pre-check portion of the playbook. Confirm execution halts before apply.
+3. **Exercise rollback logic:** on a simulator or lab with OOB, trigger a failing post-check condition and observe `block/rescue`. Verify the playbook still reports failure even when inverse commands succeed.
+4. **Design backup metadata:** specify snapshot storage paths, hostname, timestamp, change ID, checksum, and access policies to support auditing without exposing secrets.
+5. **Routing verification:** modify a lab route attribute; build checks verifying routes/neighbors using structured facts or a platform-appropriate parser, including bounded timeouts and convergence thresholds.
+6. **Design a rollout:** given one HA pair and six access switches, define canary/batch ordering, stop gates, and a rollback plan if management connectivity drops.
+7. **Analyze limitations:** explain why `--syntax-check`, `--check --diff`, `changed: true`, and `rescue` individually fail to guarantee a safe network change.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-**Hỏi:** Tại sao cần pre-check ngay cả khi đã có một playbook Ansible idempotent?
+**Q:** Why are pre-checks needed even when an Ansible playbook is idempotent?
 
-**Đáp:** Idempotency giúp hội tụ về trạng thái mong muốn, nhưng không chứng minh thiết bị đang có baseline đúng kế hoạch hoặc mạng đủ khỏe để thay. Pre-check bảo vệ trước drift, nhầm đối tượng và sự cố có sẵn.
+**A:** Idempotency converges toward a target state, yet does not verify the device matches the planned baseline or that the network is healthy enough to modify. Pre-checks guard against drift, wrong targets, and pre-existing faults.
 
-**Hỏi:** Có thể lấy post-check bằng cách chỉ so cấu hình trước/sau không?
+**Q:** Can post-checks rely solely on comparing before/after configuration?
 
-**Đáp:** Không đủ. Một cấu hình hợp lệ có thể gây mất route, neighbor, VLAN hoặc traffic. Post-check cần kiểm tra trạng thái vận hành và luồng quan trọng từ các điểm quan sát thích hợp.
+**A:** No. Valid syntax can still break routes, neighbors, VLANs, or live traffic. Post-checks must verify operational state and critical flows from appropriate vantage points.
 
-**Hỏi:** Có backup thì `rescue` luôn khôi phục được cấu hình?
+**Q:** Having a backup means `rescue` can always restore configuration, right?
 
-**Đáp:** Không. Backup chỉ là dữ liệu tham chiếu; phục hồi cần cơ chế phù hợp thiết bị và kết nối quản trị còn hoạt động. Trường hợp mất kết nối có thể cần OOB, console hoặc rollback bản địa.
+**A:** No. A backup is reference data; restoration requires a device-compatible mechanism and a working management connection. Connectivity loss may require OOB, console, or native platform rollback.
 
-**Hỏi:** Vì sao cần `any_errors_fatal: true` và vẫn gọi `fail` sau khi rollback thành công?
+**Q:** Why use `any_errors_fatal: true` and still call `fail` after a successful rollback?
 
-**Đáp:** `rescue` xử lý lỗi ban đầu có thể khiến play tiếp tục. Gọi `fail` tạo kết quả thất bại rõ ràng để dừng rollout và yêu cầu đánh giá nguyên nhân.
+**A:** `rescue` handles the initial failure, which would otherwise allow the play to continue. Calling `fail` forces an explicit failure status to stop the rollout and require root-cause investigation.
 
-**Hỏi:** Khi nào nên lưu running-config vào startup-config?
+**Q:** When should `running-config` be saved to `startup-config`?
 
-**Đáp:** Khi thay đổi đã qua kiểm tra và được phép ghi bền vững theo chính sách. Lưu sớm có thể lưu cấu hình lỗi; lưu muộn hoặc quên lưu có thể mất thay đổi sau reboot.
+**A:** After changes pass verification and persistence is authorized by policy. Saving too early persists broken configs; saving too late or forgetting loses changes upon reboot.
 
-**Ghi nhớ:** Một thay đổi mạng đáng tin cậy phải có **baseline đúng trước thay đổi**, **cấu hình đích rõ ràng**, **post-check chứng minh hoạt động**, **đường phục hồi đã kiểm thử** và **quy trình dừng/ghi nhận khi có lỗi**. Ansible giúp thực hiện các bước nhất quán trên nhiều thiết bị, nhưng cần kết hợp hiểu biết topology, quản trị truy cập, monitoring và cơ chế rollback thật của từng nền tảng.
+**Key takeaway:** A reliable network change combines a **verified pre-change baseline**, **explicit target configuration**, **post-checks proving live operation**, a **tested recovery path**, and **failure stop/logging controls**. Ansible executes these steps consistently across many devices, paired with solid knowledge of topology, access management, monitoring, and each platform's real rollback mechanisms.

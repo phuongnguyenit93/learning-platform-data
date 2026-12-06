@@ -1,23 +1,23 @@
-# Danh sách, kiểu liệt kê, kiểu số và dữ liệu ngày giờ trong lớp JAXB được sinh
+# Lists, Enumerations, Numeric Types, and Date/Time Data in Generated JAXB Classes
 
-## 1. Bối cảnh trong quy trình SOAP contract-first
+## 1. Context in the Contract-First SOAP Workflow
 
-Trong **Spring Web Services (Spring-WS)**, một dịch vụ SOAP theo hướng **contract-first** thường được xây dựng theo luồng **XSD/WSDL → sinh lớp Java bằng JAXB/XJC → triển khai `@Endpoint` hoặc SOAP client → marshal/unmarshal XML**. Việc chọn kiểu dữ liệu trong XSD ảnh hưởng trực tiếp đến API Java được sinh và khả năng trao đổi thông tin chính xác với hệ thống đối tác.
+In **Spring Web Services (Spring-WS)**, a **contract-first** SOAP service typically follows the flow **XSD/WSDL → generate Java classes with JAXB/XJC → implement `@Endpoint` or SOAP client → marshal/unmarshal XML**. The data types chosen in the XSD directly affect the generated Java API and the ability to exchange data accurately with partner systems.
 
-Một trường đơn giản như `quantity` có thể được sinh thành `int` hoặc `BigInteger` tùy kiểu XSD. Một phần tử lặp `line` có thể thành `List<InvoiceLineType>`, một tập giá trị `status` có thể thành `enum`, còn `xs:dateTime` thường thành `XMLGregorianCalendar` thay vì `LocalDateTime`. Nếu không hiểu các quy tắc này, lập trình viên dễ gặp lỗi làm tròn tiền, sai múi giờ, mất thông tin phần tử vắng mặt hoặc gửi danh sách XML sai cấu trúc.
+A simple field such as `quantity` can generate as `int` or `BigInteger` depending on the XSD type. A repeating element `line` can become `List<InvoiceLineType>`, a `status` value set can become an `enum`, and `xs:dateTime` normally becomes `XMLGregorianCalendar` instead of `LocalDateTime`. Without understanding these rules, developers easily run into monetary rounding errors, timezone shifts, lost absent-element semantics, or malformed XML lists.
 
-Bài học thuộc chương **Sinh mã JAXB**, tập trung vào bốn nhóm thường có trong hợp đồng doanh nghiệp:
+This lesson belongs to the **JAXB Code Generation** chapter and focuses on four groups common in enterprise contracts:
 
-- **Danh sách**: `minOccurs`, `maxOccurs` và cách thao tác với getter `List`.
-- **Kiểu liệt kê**: `xs:enumeration`, Java enum và khả năng tương thích khi thêm trạng thái.
-- **Kiểu số**: ánh xạ số nguyên, số thập phân, độ chính xác, giới hạn dữ liệu.
-- **Ngày giờ**: `xs:date`, `xs:time`, `xs:dateTime`, múi giờ và chuyển đổi sang Java Time API.
+- **Lists**: `minOccurs`, `maxOccurs`, and working with `List` getters.
+- **Enumerations**: `xs:enumeration`, Java enums, and compatibility when adding statuses.
+- **Numeric types**: integer and decimal mappings, precision, and value bounds.
+- **Dates and times**: `xs:date`, `xs:time`, `xs:dateTime`, timezones, and converting to the Java Time API.
 
-Cuối bài, chúng ta kết nối các loại dữ liệu đó với **JAXB marshalling, endpoint Spring-WS và kiểm thử XSD/WSDL**. Các tên lớp và phương thức do XJC tạo ra trong ví dụ là **minh họa theo ánh xạ JAXB thông dụng**; mã chính xác phải được đối chiếu với output của công cụ, phiên bản JAXB và các binding customization đang dùng.
+At the end, we tie those data types to **JAXB marshalling, Spring-WS endpoints, and XSD/WSDL testing**. The XJC-generated class and method names in the examples are **illustrations of common JAXB mappings**; exact code must be verified against the output of your toolchain, JAXB version, and binding customizations.
 
-## 2. XSD mẫu: yêu cầu tạo hóa đơn
+## 2. Sample XSD: Invoice Creation Request
 
-Giả sử hợp đồng SOAP yêu cầu gửi mã hóa đơn, trạng thái, thời điểm phát hành, ngày đến hạn, nhiều dòng hàng và tổng tiền. Ta định nghĩa:
+Suppose a SOAP contract requires sending an invoice ID, status, issue timestamp, due date, multiple line items, and a total amount. We define:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -68,19 +68,19 @@ Giả sử hợp đồng SOAP yêu cầu gửi mã hóa đơn, trạng thái, th
 </xs:schema>
 ~~~
 
-Đọc từng ràng buộc trước khi sinh mã:
+Read each constraint before generating code:
 
-| Trường XSD | Ý nghĩa hợp đồng | Java thường được sinh |
+| XSD Field | Contract Meaning | Typically Generated Java |
 | --- | --- | --- |
-| `invoiceId: xs:string` | Một mã hóa đơn bắt buộc | `String` |
-| `status: InvoiceStatusType` | Một trong ba trạng thái | `InvoiceStatusType` enum |
-| `issuedAt: xs:dateTime` | Ngày giờ phát hành | `XMLGregorianCalendar` |
-| `dueDate: xs:date, minOccurs=0` | Ngày đến hạn tùy chọn | `XMLGregorianCalendar` có thể null |
-| `line: InvoiceLineType, maxOccurs=unbounded` | Một hoặc nhiều dòng hàng | `List<InvoiceLineType>` |
-| `quantity: xs:positiveInteger` | Số nguyên dương không giới hạn ở 32 bit theo XSD | `BigInteger` |
-| `unitPrice / totalAmount: MoneyType` | Số thập phân với giới hạn chữ số | `BigDecimal` |
+| `invoiceId: xs:string` | One required invoice ID | `String` |
+| `status: InvoiceStatusType` | One of three statuses | `InvoiceStatusType` enum |
+| `issuedAt: xs:dateTime` | Issue date and time | `XMLGregorianCalendar` |
+| `dueDate: xs:date, minOccurs=0` | Optional due date | Nullable `XMLGregorianCalendar` |
+| `line: InvoiceLineType, maxOccurs=unbounded` | One or more line items | `List<InvoiceLineType>` |
+| `quantity: xs:positiveInteger` | Positive integer unbounded by 32 bits per XSD | `BigInteger` |
+| `unitPrice / totalAmount: MoneyType` | Decimal with digit limits | `BigDecimal` |
 
-Ví dụ XML hợp lệ về cấu trúc và dữ liệu:
+Structurally and data-valid XML example:
 
 ~~~xml
 <inv:CreateInvoiceRequest
@@ -103,15 +103,15 @@ Ví dụ XML hợp lệ về cấu trúc và dữ liệu:
 </inv:CreateInvoiceRequest>
 ~~~
 
-Thứ tự các phần tử phải theo `xs:sequence`; `line` có thể lặp nhưng `totalAmount` phải đứng sau toàn bộ các dòng hàng. XML trên là **payload thuộc SOAP Body**, chưa bao gồm lớp vỏ SOAP Envelope. Chỉ khi toàn bộ thông điệp được đóng gói đúng phiên bản SOAP và gửi tới endpoint hợp lệ thì nó mới là một request SOAP hoàn chỉnh.
+Element order must follow `xs:sequence`; `line` may repeat, while `totalAmount` must follow all line items. The XML above is the **SOAP Body payload**, excluding the SOAP Envelope wrapper. Only when wrapped according to the right SOAP version and sent to a valid endpoint does it become a complete SOAP request.
 
-## 3. Từ XSD sang cấu trúc Java: điều gì là quy ước, điều gì là hợp đồng?
+## 3. From XSD to Java Structure: What Is Convention vs. Contract?
 
-JAXB là cơ chế ánh xạ XML ↔ Java. Công cụ **XJC** hoặc plugin sử dụng XJC đọc schema để sinh class, enum, `ObjectFactory` và các annotation. Spring-WS có thể dùng những lớp này trong `@RequestPayload`, `@ResponsePayload` hoặc qua `Jaxb2Marshaller` và `WebServiceTemplate`.
+JAXB is the XML ↔ Java mapping mechanism. **XJC** or an XJC-backed plugin reads the schema to generate classes, enums, `ObjectFactory`, and annotations. Spring-WS can consume those classes in `@RequestPayload`, `@ResponsePayload`, or via `Jaxb2Marshaller` and `WebServiceTemplate`.
 
 ~~~mermaid
 flowchart TD
-    A["XSD: maxOccurs / enumeration / decimal / dateTime"] --> B["XJC hoặc JAXB code generation"]
+    A["XSD: maxOccurs / enumeration / decimal / dateTime"] --> B["XJC or JAXB code generation"]
     B --> C["Java: List / enum / BigDecimal / XMLGregorianCalendar"]
     C --> D["JAXB marshaller / unmarshaller"]
     D <--> E["SOAP Body XML"]
@@ -120,25 +120,25 @@ flowchart TD
     G --> E
 ~~~
 
-Phân biệt:
+Distinguish clearly:
 
-- **XSD** định nghĩa dữ liệu hợp lệ trên dây; đối tác không cần biết lớp Java nội bộ của bạn.
-- **JAXB code generation** chọn cách biểu diễn hợp đồng trong Java. Một số chi tiết thay đổi theo phiên bản, compiler option và file binding.
-- **JAXB marshalling/unmarshalling** thực hiện chuyển đổi XML ↔ object. Thao tác này **không mặc nhiên xác thực đầy đủ mọi facet XSD** nếu không bật schema validation.
-- **Spring-WS** nhận/gửi thông điệp SOAP và chọn endpoint; nó không biến một `BigDecimal` sai giá trị nghiệp vụ thành hợp lệ.
+- **XSD** defines valid data on the wire; partners do not need to know your internal Java classes.
+- **JAXB code generation** chooses how the contract is represented in Java. Some details vary by version, compiler flags, and binding files.
+- **JAXB marshalling/unmarshalling** converts XML ↔ objects. It **does not automatically enforce all XSD facets** unless schema validation is enabled.
+- **Spring-WS** receives/sends SOAP messages and selects endpoints; it does not make a business-invalid `BigDecimal` valid.
 
-Khi dự án dùng Spring hiện đại, thường gặp API annotation `jakarta.xml.bind.annotation.*`; các dự án cũ có thể dùng `javax.xml.bind.annotation.*`. Tuy nhiên `BigDecimal` và `BigInteger` luôn thuộc `java.math`, còn `XMLGregorianCalendar` thuộc **`javax.xml.datatype`**, kể cả khi annotation JAXB là `jakarta.xml.bind.*`.
+In modern Spring projects, you typically see `jakarta.xml.bind.annotation.*` annotations; legacy projects may use `javax.xml.bind.annotation.*`. However, `BigDecimal` and `BigInteger` always reside in `java.math`, while `XMLGregorianCalendar` resides in **`javax.xml.datatype`**, even when JAXB annotations use `jakarta.xml.bind.*`.
 
-## 4. Phần tử lặp `maxOccurs` được sinh thành `List<T>`
+## 4. Repeating Elements with `maxOccurs` Generate `List<T>`
 
-Đây là khai báo then chốt của XSD mẫu:
+Here is the key declaration in the sample XSD:
 
 ~~~xml
 <xs:element name="line" type="tns:InvoiceLineType"
             minOccurs="1" maxOccurs="unbounded"/>
 ~~~
 
-`maxOccurs="unbounded"` cho phép nhiều phần tử `line` xuất hiện liên tiếp. Với ánh xạ mặc định phổ biến, XJC sinh một thuộc tính có kiểu danh sách:
+`maxOccurs="unbounded"` allows multiple consecutive `line` elements. Under standard default bindings, XJC generates a list-typed property:
 
 ~~~java
 @XmlElement(name = "line", required = true)
@@ -152,9 +152,9 @@ public List<InvoiceLineType> getLine() {
 }
 ~~~
 
-Đoạn trên minh họa cấu trúc getter sinh tự động; các `import`, annotation cụ thể và tên thuộc tính thực tế có thể thay đổi. **Nhiều lớp JAXB được sinh chỉ có getter cho danh sách, không có setter `setLine(List<...>)`.** Getter trả về **danh sách sống (live list)**: thêm/xóa phần tử trên danh sách đó làm thay đổi object sẽ được marshal.
+This snippet illustrates the auto-generated getter shape; exact imports, annotations, and property names may vary. **Many generated JAXB classes expose only a getter for lists, with no `setLine(List<...>)` setter.** The getter returns a **live list**: adding or removing elements on that list mutates the object to be marshalled.
 
-### 4.1. Thêm phần tử đúng cách
+### 4.1. Adding Elements Properly
 
 ~~~java
 CreateInvoiceRequest request = new CreateInvoiceRequest();
@@ -173,7 +173,7 @@ request.getLine().add(first);
 request.getLine().add(second);
 ~~~
 
-Hai lần `add` thường được marshal thành hai phần tử cùng tên trong XML:
+Two `add` calls normally marshal into two elements with the same name in XML:
 
 ~~~xml
 <inv:line>
@@ -188,41 +188,41 @@ Hai lần `add` thường được marshal thành hai phần tử cùng tên tro
 </inv:line>
 ~~~
 
-Đoạn XML này được trích từ phần bên trong `CreateInvoiceRequest`, nên khai báo prefix `inv` nằm ở phần tử cha như ví dụ mục 2.
+This XML excerpt comes from inside `CreateInvoiceRequest`, so the `inv` prefix declaration sits on the parent element as shown in Section 2.
 
-**Không nên viết `request.setLine(lines)` nếu class thực tế không có setter.** Để thay toàn bộ nội dung, có thể dùng `request.getLine().clear()` rồi `addAll(newLines)`. Đó là thao tác trực tiếp lên trạng thái của object.
+**Do not write `request.setLine(lines)` if the generated class has no setter.** To replace the entire list contents, use `request.getLine().clear()` followed by `addAll(newLines)`, mutating the object state directly.
 
-### 4.2. Danh sách trống khác danh sách bắt buộc có ít nhất một phần tử
+### 4.2. An Empty List Differs from a List Requiring at Least One Element
 
-Trong XSD mẫu, `minOccurs="1"` nghĩa là **phải có ít nhất một `line`**. Tuy nhiên getter Java vẫn có thể tạo ra một `ArrayList` rỗng:
+In the sample XSD, `minOccurs="1"` means **at least one `line` must appear**. Yet the Java getter can still return an empty `ArrayList`:
 
 ~~~java
 List<InvoiceLineType> lines = request.getLine();
-System.out.println(lines.isEmpty()); // true khi chưa thêm dòng nào
+System.out.println(lines.isEmpty()); // true before any line is added
 ~~~
 
-Điều này **không chứng minh object hợp lệ theo XSD**. Nếu marshal object mà không bật validation, JAXB có thể tạo XML thiếu `line`; bộ xác thực schema sẽ từ chối XML đó. Vì vậy các ràng buộc `minOccurs`/`maxOccurs` phải được kiểm tra ở tầng XML validation hoặc bằng validation nghiệp vụ nhất quán.
+That **does not mean the object is valid against the XSD**. If you marshal the object without validation enabled, JAXB can emit XML missing `line`; a schema validator will reject that XML. Thus `minOccurs`/`maxOccurs` constraints must be verified at the XML validation layer or via consistent business validation.
 
-Với `maxOccurs="3"`, schema cho tối đa ba dòng; ánh xạ `List<T>` thông thường **không tự giới hạn kích thước list khi gọi `add`**. Dùng XSD validator để phát hiện phần tử thứ tư, hoặc kiểm tra trước khi gửi.
+With `maxOccurs="3"`, the schema permits at most three lines; a standard `List<T>` mapping **does not enforce size limits when calling `add`**. Use an XSD validator to catch a fourth element, or validate before sending.
 
-### 4.3. Không có phần tử và danh sách rỗng
+### 4.3. Absent Elements vs. Empty Lists
 
-Với `minOccurs="0"`, payload có thể không chứa bất kỳ phần tử `line` nào. Trong object JAXB sinh mặc định, trường list ban đầu có thể là `null` nhưng getter sẽ tạo list rỗng; sau unmarshal, cũng thường chỉ quan sát được danh sách không có phần tử.
+With `minOccurs="0"`, a payload may contain zero `line` elements. In default generated JAXB objects, the backing list field may start as `null`, though the getter allocates an empty list; after unmarshalling, you also normally observe an empty list.
 
-Nếu hợp đồng cần phân biệt **không gửi danh sách** với **gửi một phần tử danh sách rỗng**, bạn phải thiết kế cấu trúc khác, chẳng hạn wrapper element có thể vắng mặt hoặc nillable. Một live list đơn thuần không tự mang đủ ngữ nghĩa ba trạng thái absent/empty/nil.
+If the contract needs to distinguish **omitting the list** from **sending an empty list container element**, you must model a different structure, such as an optional or nillable wrapper element. A bare live list alone does not carry absent/empty/nil three-state semantics.
 
-## 5. `maxOccurs="unbounded"` khác `xs:list`
+## 5. `maxOccurs="unbounded"` Differs from `xs:list`
 
-XSD có **hai khái niệm dễ trùng tên** nhưng tạo XML rất khác:
+XSD has **two similar-sounding concepts** that produce very different XML:
 
-### 5.1. Nhiều phần tử cùng tên
+### 5.1. Multiple Elements with the Same Name
 
 ~~~xml
 <xs:element name="code" type="xs:string"
             minOccurs="0" maxOccurs="unbounded"/>
 ~~~
 
-XML tương ứng:
+Corresponding XML:
 
 ~~~xml
 <inv:code>A</inv:code>
@@ -230,9 +230,9 @@ XML tương ứng:
 <inv:code>C</inv:code>
 ~~~
 
-Đây là **ba node phần tử**; JAXB thường dùng `List<String>`.
+These are **three element nodes**; JAXB typically generates `List<String>`.
 
-### 5.2. Một phần tử mang kiểu `xs:list`
+### 5.2. A Single Element of Type `xs:list`
 
 ~~~xml
 <xs:simpleType name="CodeListType">
@@ -242,27 +242,27 @@ XML tương ứng:
 <xs:element name="codes" type="tns:CodeListType"/>
 ~~~
 
-XML có dạng:
+The XML looks like:
 
 ~~~xml
 <inv:codes>A B C</inv:codes>
 ~~~
 
-Đây là **một node phần tử duy nhất**, có nội dung lexical là các mục phân tách bằng khoảng trắng theo quy tắc của XSD list type. JAXB cũng có thể ánh xạ thành `List<String>`, nhưng thường đi kèm ý tưởng `@XmlList` và **cách biểu diễn XML khác**. Không được thay `xs:list` và `maxOccurs="unbounded"` cho nhau chỉ vì cùng thấy `List` trong Java.
+This is **one single element node**, whose lexical text contains whitespace-separated items per XSD list rules. JAXB may also map this to `List<String>`, usually paired with `@XmlList` and a **different XML representation**. Never swap `xs:list` and `maxOccurs="unbounded"` just because both look like `List` in Java.
 
-| Khía cạnh | Phần tử lặp `maxOccurs` | Simple type `xs:list` |
+| Aspect | Repeating Element (`maxOccurs`) | Simple Type (`xs:list`) |
 | --- | --- | --- |
-| XML | Nhiều phần tử cùng tên | Một phần tử có danh sách lexical |
-| Java thường gặp | `List<T>` | `List<T>` với ánh xạ list value |
-| Chứa complex type làm mỗi mục? | Có | Không, item type của `xs:list` là simple type |
-| Thứ tự | Theo thứ tự xuất hiện các node | Theo thứ tự token trong chuỗi |
-| Cách validate | Số phần tử, kiểu của từng phần tử | Số item, kiểu lexical của từng item và facet |
+| XML | Multiple elements with the same name | One element containing a lexical list |
+| Typical Java | `List<T>` | `List<T>` with list-value mapping |
+| Can contain complex types as items? | Yes | No, the item type of `xs:list` must be a simple type |
+| Ordering | Order of element nodes | Order of whitespace-delimited tokens |
+| Validation | Element count and each element's type | Item count, lexical type per item, and facets |
 
-Trong các SOAP contract doanh nghiệp, danh sách đối tượng thường dùng **phần tử lặp** hoặc wrapper chứa phần tử lặp để cấu trúc rõ ràng.
+In enterprise SOAP contracts, object lists normally use **repeating elements** or a wrapper element holding repeating elements for structural clarity.
 
-## 6. Kiểu liệt kê `xs:enumeration` thành Java `enum`
+## 6. Enumerations: `xs:enumeration` to Java `enum`
 
-XSD mẫu định nghĩa:
+The sample XSD defines:
 
 ~~~xml
 <xs:simpleType name="InvoiceStatusType">
@@ -274,7 +274,7 @@ XSD mẫu định nghĩa:
 </xs:simpleType>
 ~~~
 
-Đây là danh sách **giá trị lexical được phép trên XML**, không phải Java source code. Một ánh xạ JAXB thường sinh enum tương tự:
+This lists **allowed lexical values on XML**, not Java source code. A JAXB mapping typically generates an enum resembling:
 
 ~~~java
 @XmlType(name = "InvoiceStatusType")
@@ -310,62 +310,62 @@ public enum InvoiceStatusType {
 }
 ~~~
 
-Đây là **mẫu minh họa**; XJC có thể tạo annotation, tên hằng và helper khác. Không nên sửa trực tiếp enum được sinh nếu project tái sinh code trong build, vì thay đổi thủ công có thể bị ghi đè.
+This is an **illustrative pattern**; XJC may emit different annotations, constant names, and helpers. Never edit generated enums directly when the project regenerates code during builds, as manual edits will be overwritten.
 
-### 6.1. Dùng enum thay vì chuỗi tự do
+### 6.1. Using Enums Instead of Free-Form Strings
 
 ~~~java
 CreateInvoiceRequest request = new CreateInvoiceRequest();
 request.setStatus(InvoiceStatusType.SUBMITTED);
 ~~~
 
-Khi marshal, trạng thái được biểu diễn theo giá trị XML đã định nghĩa:
+When marshalled, the status serializes to its defined XML value:
 
 ~~~xml
 <inv:status>SUBMITTED</inv:status>
 ~~~
 
-Nếu giá trị XML có dấu gạch nối, dấu cách hoặc cách viết không hợp lệ cho Java identifier, compiler có thể sinh một tên Java khác và dùng `@XmlEnumValue` để giữ đúng lexical value. **Tên hằng Java và giá trị XML không được giả định là giống nhau trong mọi trường hợp.**
+If an XML value contains hyphens, spaces, or characters invalid in Java identifiers, the compiler may generate a different Java constant name and use `@XmlEnumValue` to preserve the XML lexical value. **Never assume Java constant names always equal the XML values.**
 
-### 6.2. Thêm enum mới có thể phá vỡ client cũ
+### 6.2. Adding New Enum Values Can Break Legacy Clients
 
-Nếu phía server bổ sung `CANCELLED` vào schema và trả:
+Suppose the server adds `CANCELLED` to the schema and returns:
 
 ~~~xml
 <inv:status>CANCELLED</inv:status>
 ~~~
 
-Một client có enum cũ chỉ biết `DRAFT`/`SUBMITTED`/`PAID` có thể không xử lý được. Với schema validation, giá trị mới bị từ chối theo XSD cũ. Nếu không validation, biểu hiện khi JAXB unmarshal có thể tùy implementation và code sinh; không nên kỳ vọng mặc định sẽ có enum `UNKNOWN`.
+An older client whose enum knows only `DRAFT`/`SUBMITTED`/`PAID` may fail to handle it. Under schema validation, the new value is rejected by the old XSD. Without validation, JAXB unmarshalling behavior depends on the implementation and generated code; do not expect an automatic `UNKNOWN` fallback constant.
 
-Trong thiết kế hợp đồng:
+In contract design:
 
-- Thảo luận khả năng tiến hóa enum với đối tác ngay từ đầu.
-- Nếu tập trạng thái thực sự mở, cân nhắc sử dụng `xs:string` kèm tài liệu mã giá trị/định nghĩa mở rộng thay vì `xs:enumeration` đóng.
-- Khi bắt buộc thay đổi tập giá trị enum đóng, đánh giá versioning, khả năng sinh lại JAXB client và test tương thích.
-- Không gán một trạng thái không nhận diện được thành `PAID` hoặc `SUCCESS` để bỏ qua lỗi; điều đó làm sai nghiệp vụ.
+- Discuss enum evolution with partners upfront.
+- If the status set is genuinely open, consider `xs:string` with documented code values or an extensible structure rather than a closed `xs:enumeration`.
+- When a closed enum must change, evaluate versioning, client JAXB regeneration, and compatibility testing.
+- Never map an unrecognized status to `PAID` or `SUCCESS` to swallow errors; that corrupts business semantics.
 
-## 7. Kiểu số trong XSD và Java
+## 7. Numeric Types in XSD and Java
 
-Đặc biệt trong thanh toán, kế toán và dữ liệu đo lường, không nên chỉ chọn kiểu Java vì nó “đủ lớn” trong một vài ví dụ. Kiểu dữ liệu XSD xác định miền giá trị mà đối tác có quyền gửi.
+Especially in payments, accounting, and measurement data, never pick a Java type merely because it looks "big enough" for a few examples. XSD types define the range of values partners are permitted to send.
 
-### 7.1. Ánh xạ thông dụng
+### 7.1. Common Mappings
 
-| Kiểu XSD | Java thường gặp | Ghi chú |
+| XSD Type | Common Java Type | Notes |
 | --- | --- | --- |
-| `xs:byte` | `byte` / `Byte` | Số nguyên 8 bit có dấu |
-| `xs:short` | `short` / `Short` | Số nguyên 16 bit có dấu |
-| `xs:int` | `int` / `Integer` | Số nguyên 32 bit có dấu |
-| `xs:long` | `long` / `Long` | Số nguyên 64 bit có dấu |
-| `xs:integer` | `BigInteger` | Số nguyên với miền không giới hạn theo precision cố định của Java primitive |
-| `xs:positiveInteger`, `xs:nonNegativeInteger` | `BigInteger` | Có ràng buộc dấu theo XSD |
-| `xs:decimal` | `BigDecimal` | Thập phân chính xác, thường dùng cho tiền |
-| `xs:float` | `float` / `Float` | Số dấu phẩy động độ chính xác đơn |
-| `xs:double` | `double` / `Double` | Số dấu phẩy động độ chính xác kép |
-| `xs:unsignedInt` | `long` / `Long` | Cần phạm vi lớn hơn signed int |
+| `xs:byte` | `byte` / `Byte` | 8-bit signed integer |
+| `xs:short` | `short` / `Short` | 16-bit signed integer |
+| `xs:int` | `int` / `Integer` | 32-bit signed integer |
+| `xs:long` | `long` / `Long` | 64-bit signed integer |
+| `xs:integer` | `BigInteger` | Arbitrary-precision integer not bounded by fixed Java primitives |
+| `xs:positiveInteger`, `xs:nonNegativeInteger` | `BigInteger` | Sign-constrained by XSD |
+| `xs:decimal` | `BigDecimal` | Exact decimal, commonly used for money |
+| `xs:float` | `float` / `Float` | Single-precision floating point |
+| `xs:double` | `double` / `Double` | Double-precision floating point |
+| `xs:unsignedInt` | `long` / `Long` | Requires wider range than signed 32-bit `int` |
 
-Các kiểu nguyên thủy hay wrapper phụ thuộc **`minOccurs`, `nillable`, binding và compiler**. Với trường bắt buộc, một công cụ có thể dùng primitive; với trường tùy chọn, thường cần wrapper để biểu diễn giá trị không xuất hiện. Đây là bảng ánh xạ thông dụng, **không phải cam kết rằng mọi plugin sẽ sinh đúng một kiểu Java cố định**.
+Whether primitives or wrapper types are used depends on **`minOccurs`, `nillable`, bindings, and compiler**. For required fields, tools may use primitives; for optional fields, wrappers are typically needed to represent absence. This table shows common mappings, **not a guarantee that every plugin generates one fixed Java type**.
 
-### 7.2. Vì sao tiền nên dùng `BigDecimal`?
+### 7.2. Why Should Money Use `BigDecimal`?
 
 Schema:
 
@@ -379,7 +379,7 @@ Schema:
 </xs:simpleType>
 ~~~
 
-Với mapping mặc định thường gặp, Java sinh:
+Under typical default mappings, Java generates:
 
 ~~~java
 protected BigDecimal totalAmount;
@@ -389,7 +389,7 @@ public BigDecimal getTotalAmount() {
 }
 ~~~
 
-`BigDecimal` mô tả thập phân theo giá trị chính xác, trong khi `double` là biểu diễn nhị phân xấp xỉ. Ví dụ:
+`BigDecimal` represents decimal values exactly, whereas `double` is a binary floating-point approximation. Example:
 
 ~~~java
 BigDecimal unitPrice = new BigDecimal("159.90");
@@ -401,17 +401,17 @@ BigDecimal lineAmount = unitPrice.multiply(
 System.out.println(lineAmount); // 319.80
 ~~~
 
-**Nên tạo số tiền từ chuỗi thập phân hoặc nguồn giá trị đã có độ chính xác phù hợp**, không dùng `new BigDecimal(0.1)` khi muốn biểu diễn chính xác số thập phân `0.1`. Nếu phải chia, cần chỉ định quy tắc làm tròn cụ thể để tránh `ArithmeticException` khi kết quả thập phân vô hạn:
+**Construct monetary values from decimal strings or exact value sources**, never via `new BigDecimal(0.1)` when representing exact `0.1`. When division is needed, specify an explicit rounding rule to prevent `ArithmeticException` on non-terminating decimals:
 
 ~~~java
 BigDecimal average = new BigDecimal("10.00")
         .divide(new BigDecimal("3"), 2, RoundingMode.HALF_UP);
-// 3.33 — quy tắc làm tròn chỉ là ví dụ.
+// 3.33 — rounding rule is illustrative only.
 ~~~
 
-Quy tắc `HALF_UP` trong ví dụ **không phải mặc định áp dụng cho mọi nghiệp vụ**. Hệ thống tài chính phải dùng scale, precision và rounding được quy định bởi hợp đồng và quy tắc nghiệp vụ.
+The `HALF_UP` rule in the example is **not a universal default for all business domains**. Financial systems must apply the scale, precision, and rounding rules specified by the contract and business requirements.
 
-### 7.3. `equals` và `compareTo` của `BigDecimal`
+### 7.3. `BigDecimal` `equals` vs. `compareTo`
 
 ~~~java
 BigDecimal a = new BigDecimal("10.0");
@@ -421,72 +421,72 @@ System.out.println(a.equals(b));    // false
 System.out.println(a.compareTo(b)); // 0
 ~~~
 
-`equals` xét cả biểu diễn scale; `compareTo` so sánh giá trị số. Khi so sánh tiền theo giá trị, thường dùng `compareTo`. Nếu hệ thống cần giữ đúng số chữ số thập phân biểu diễn, phải quyết định riêng chính sách scale và serialization.
+`equals` compares both value and scale; `compareTo` compares numeric value. When comparing monetary values numerically, prefer `compareTo`. If the system must preserve an exact number of trailing decimal places, define explicit scale and serialization rules.
 
-### 7.4. XSD facet không tự trở thành Java validation
+### 7.4. XSD Facets Do Not Automatically Become Java Validation
 
-Với `MoneyType`, các facet `totalDigits="15"`, `fractionDigits="2"` và `minInclusive="0"` có tác dụng khi **xác thực XML với schema**.
+For `MoneyType`, `totalDigits="15"`, `fractionDigits="2"`, and `minInclusive="0"` take effect during **XML schema validation**.
 
 ~~~java
 request.setTotalAmount(new BigDecimal("-1.234"));
 ~~~
 
-Object Java trên vẫn có thể được tạo dù vi phạm ràng buộc XSD. **JAXB marshalling mặc định không bảo đảm toàn bộ facet được kiểm tra**, nên cần bật schema validation ở client/server hoặc kiểm tra nghiệp vụ trước khi gửi.
+This Java object can still be instantiated even though it violates XSD constraints. **Default JAXB marshalling does not guarantee all facets are checked**, so enable schema validation on client/server or validate in business logic before sending.
 
-XML cho `xs:decimal` dùng dấu chấm làm dấu thập phân, ví dụ `159.90`; không dùng dấu phẩy ngăn hàng nghìn hoặc định dạng địa phương như `1.599,90`. Phép ghi `1E2` theo kiểu số mũ không phải lexical representation hợp lệ cho `xs:decimal` thông thường; số mũ thuộc miền biểu diễn số dấu phẩy động.
+XML `xs:decimal` uses a period as the decimal separator, e.g., `159.90`; never use thousands separators or locale formats like `1.599,90`. Scientific notation such as `1E2` is not valid lexical representation for `xs:decimal`; exponents belong to floating-point types.
 
-### 7.5. Số nguyên lớn, âm, số không và overflow
+### 7.5. Large Integers, Negatives, Zero, and Overflow
 
-Trong schema mẫu, `quantity` dùng `xs:positiveInteger`, nên số `0` và số âm không hợp lệ theo XSD. Vì JAXB có thể dùng `BigInteger`, code phải viết:
+In the sample schema, `quantity` uses `xs:positiveInteger`, making `0` and negative numbers invalid per XSD. Because JAXB may map it to `BigInteger`, code writes:
 
 ~~~java
 line.setQuantity(new BigInteger("2"));
 ~~~
 
-Không ép `BigInteger` về `int` bằng `intValue()` nếu chưa kiểm tra giới hạn, vì có thể mất thông tin. Khi thực sự cần `int`, dùng:
+Never narrow `BigInteger` to `int` via `intValue()` without bounds checking, as silent overflow/truncation can occur. When an `int` is genuinely needed, use:
 
 ~~~java
 int quantity = line.getQuantity().intValueExact();
 ~~~
 
-`intValueExact()` phát sinh `ArithmeticException` nếu giá trị ngoài phạm vi `int`. Với nghiệp vụ có giới hạn số lượng thực tế, hãy khai báo `maxInclusive` hoặc kiểu XSD phù hợp để client/server cùng xác thực được, thay vì dựa vào giới hạn ngầm của Java.
+`intValueExact()` throws `ArithmeticException` if the value exceeds `int` range. When business rules impose realistic upper bounds on quantities, declare `maxInclusive` or an appropriate XSD type so both client and server can validate against the contract rather than relying on implicit Java limits.
 
-## 8. XSD ngày, giờ và timestamp
+## 8. XSD Dates, Times, and Timestamps
 
-Các kiểu thời gian thường gặp:
+Common temporal types:
 
-| Kiểu XSD | XML hợp lệ minh họa | Java JAXB thường gặp |
+| XSD Type | Illustrative Valid XML | Common JAXB Java Type |
 | --- | --- | --- |
-| `xs:date` | `2026-12-27` hoặc có offset tùy hợp đồng | `XMLGregorianCalendar` |
+| `xs:date` | `2026-12-27` or with offset per contract | `XMLGregorianCalendar` |
 | `xs:time` | `09:30:00+07:00` | `XMLGregorianCalendar` |
 | `xs:dateTime` | `2026-11-27T09:30:00+07:00` | `XMLGregorianCalendar` |
 | `xs:gYearMonth` | `2026-11` | `XMLGregorianCalendar` |
 | `xs:duration` | `P2DT3H` | `javax.xml.datatype.Duration` |
 
-JAXB mặc định thường ánh xạ các kiểu lịch XML sang **`javax.xml.datatype.XMLGregorianCalendar`**. Đây là lớp do Java XML Datatype API cung cấp, hỗ trợ các thành phần và quy tắc lexical của XML Schema, kể cả các trường hợp **không khai báo timezone**.
+By default, JAXB commonly maps XML calendar types to **`javax.xml.datatype.XMLGregorianCalendar`**. Provided by the Java XML Datatype API, it supports XML Schema lexical components and rules, including cases **without a timezone**.
 
-Phần lớn lập trình Java nghiệp vụ hiện đại thích `LocalDate`, `LocalDateTime`, `OffsetDateTime` hoặc `Instant`. Tuy nhiên, các kiểu Java Time API không phải ánh xạ mặc định bắt buộc của XJC cho XSD date/time. Nếu muốn dùng chúng trực tiếp, cần xác định **binding customization/`XmlAdapter`** và quy tắc timezone, không chỉ đổi tên kiểu trường.
+Modern business Java code usually prefers `LocalDate`, `LocalDateTime`, `OffsetDateTime`, or `Instant`. However, Java Time API types are not the required default XJC mapping for XSD date/time fields. Using them directly requires defining a **binding customization / `XmlAdapter`** and timezone conventions—not simply renaming field types.
 
-### 8.1. `xs:dateTime` có và không có timezone
+### 8.1. `xs:dateTime` With and Without a Timezone
 
-Hai giá trị:
+Two values:
 
 ~~~xml
 <inv:issuedAt>2026-11-27T09:30:00+07:00</inv:issuedAt>
 <inv:issuedAt>2026-11-27T02:30:00Z</inv:issuedAt>
 ~~~
 
-Mỗi ví dụ là một cách biểu diễn **đơn lẻ** của `issuedAt`; nếu XSD quy định `maxOccurs=1` thì không được gửi đồng thời hai phần tử như vậy.
+Each example shows a **single** representation of `issuedAt`; with `maxOccurs=1`, both cannot appear together in one request.
 
-Hai giá trị trên đại diện **cùng một thời điểm**. `+07:00` là UTC offset; `Z` là UTC. Nhưng:
+Both represent the **exact same instant**. `+07:00` is a UTC offset; `Z` means UTC. By contrast:
 
 ~~~xml
 <inv:issuedAt>2026-11-27T09:30:00</inv:issuedAt>
 ~~~
 
-không kèm timezone. Với `xs:dateTime` của XML Schema 1.0/1.1, có những giá trị hợp lệ không có offset, nên **không thể tự coi chúng là UTC hoặc giờ địa phương của server**. Nếu hợp đồng yêu cầu thời điểm tuyệt đối, hãy quy định rõ rằng offset/timezone phải có, và thiết kế cách xác thực quy ước đó; không chỉ dựa vào kiểu `xs:dateTime` thông thường.
+carries no timezone. In XML Schema 1.0/1.1, timezone-less `xs:dateTime` values are valid, so **you cannot safely assume they mean UTC or the server's local timezone**. If a contract requires absolute instants, explicitly mandate that an offset/timezone be present and enforce that rule—do not rely on bare `xs:dateTime` alone.
 
-### 8.2. Tạo `XMLGregorianCalendar` từ giá trị lexical
+### 8.2. Creating `XMLGregorianCalendar` from a Lexical String
 
 ~~~java
 import javax.xml.datatype.DatatypeFactory;
@@ -500,18 +500,18 @@ XMLGregorianCalendar issuedAt =
 request.setIssuedAt(issuedAt);
 ~~~
 
-Chuỗi truyền vào tuân thủ lexical form của `xs:dateTime` với offset. `XMLGregorianCalendar` có thể xuất lại bằng:
+The passed string adheres to `xs:dateTime` lexical format with an offset. `XMLGregorianCalendar` formats back via:
 
 ~~~java
 String xmlValue = issuedAt.toXMLFormat();
 // 2026-11-27T09:30:00+07:00
 ~~~
 
-Khi dùng công cụ JAXB để marshal, annotation kiểu schema và context phải đúng để nó viết phần tử `issuedAt` theo dạng `xs:dateTime`. Không nên tự biến timestamp thành chuỗi theo định dạng UI như `27/11/2026 09:30`.
+When marshalling with JAXB, ensure schema type annotations and context are intact so `issuedAt` is written as `xs:dateTime`. Never format timestamps into UI strings like `27/11/2026 09:30`.
 
-### 8.3. Kết nối với Java Time API
+### 8.3. Bridging to the Java Time API
 
-Nếu XML timestamp **có offset**, có thể chuyển lexical representation sang `OffsetDateTime`:
+If an XML timestamp **has an offset**, you can parse its lexical string into `OffsetDateTime`:
 
 ~~~java
 import java.time.OffsetDateTime;
@@ -520,15 +520,15 @@ String wireValue = issuedAt.toXMLFormat();
 OffsetDateTime businessTime = OffsetDateTime.parse(wireValue);
 ~~~
 
-Ví dụ này áp dụng cho một giá trị `xs:dateTime` hoàn chỉnh có offset như `2026-11-27T09:30:00+07:00`. Không dùng nó cho `xs:date` hay `xs:time` đơn lẻ, và không giả định một `dateTime` không timezone luôn parse được dưới dạng `OffsetDateTime`.
+This applies to a complete `xs:dateTime` with an offset such as `2026-11-27T09:30:00+07:00`. Do not use it for standalone `xs:date` or `xs:time`, and never assume a timezone-less `dateTime` parses as `OffsetDateTime`.
 
-Nếu chỉ cần thời điểm tuyệt đối:
+When only the absolute instant is needed:
 
 ~~~java
 Instant instant = businessTime.toInstant();
 ~~~
 
-Khi chuyển ngược từ một `OffsetDateTime` sang `XMLGregorianCalendar`, có thể dùng:
+To convert back from `OffsetDateTime` to `XMLGregorianCalendar`:
 
 ~~~java
 String lexical = businessTime.toString();
@@ -537,34 +537,34 @@ XMLGregorianCalendar xmlDateTime =
                 .newXMLGregorianCalendar(lexical);
 ~~~
 
-Trong ứng dụng thực tế, cần xác nhận serialization đối với fractional seconds, timezone và độ chính xác theo hợp đồng. Nếu dùng `LocalDateTime`, hãy xác định timezone/offset nghiệp vụ trước khi chuyển thành `Instant`; bản thân `LocalDateTime` **không chứa timezone**.
+In real applications, confirm serialization behavior for fractional seconds, timezone formatting, and contract precision. If using `LocalDateTime`, apply the agreed business timezone/offset before converting to `Instant`; `LocalDateTime` itself **carries no timezone**.
 
-### 8.4. Ngày thuần túy không đồng nghĩa timestamp
+### 8.4. Calendar Dates Are Not Timestamps
 
-`xs:date` như:
+An `xs:date` such as:
 
 ~~~xml
 <inv:dueDate>2026-12-27</inv:dueDate>
 ~~~
 
-thường biểu diễn **ngày lịch**, chẳng hạn ngày đến hạn thanh toán. Với dữ liệu kiểu này, `LocalDate` thích hợp ở tầng nghiệp vụ hơn một `Instant` nếu hợp đồng không đề cập thời điểm trong ngày. Đừng tự thêm `00:00:00Z` để chuyển thành timestamp vì có thể thay đổi ngày khi hiển thị ở múi giờ khác.
+usually denotes a **calendar date**, such as a payment due date. In business logic, `LocalDate` fits better than `Instant` when the contract has no time-of-day component. Never append `00:00:00Z` to turn it into a timestamp, as rendering in another timezone can shift the calendar date by a day.
 
-Đối với giá trị `xs:date` có timezone, cần quyết định xem timezone có ý nghĩa nghiệp vụ hay không trước khi chỉ giữ `LocalDate`; việc bỏ offset có thể làm mất thông tin của payload gốc.
+If an `xs:date` includes a timezone offset, decide whether the offset is meaningful to business rules before discarding it into a plain `LocalDate`; dropping an offset can lose information from the original payload.
 
-### 8.5. Các tình huống thời gian cần thử nghiệm
+### 8.5. Temporal Edge Cases to Test
 
-- Timestamp có `Z` và có `+07:00`, xác minh hai giá trị tương đương về instant.
-- Timestamp **không có offset**, đảm bảo không bị tự chuyển thành UTC hoặc timezone máy chủ.
-- Giây thập phân, ví dụ `2026-11-27T09:30:00.123+07:00`.
-- Ngày 29/02 ở năm nhuận, ngày không hợp lệ và thời điểm qua ranh giới ngày.
-- Dịch vụ chạy ở máy chủ timezone khác hoặc qua hệ thống đối tác dùng UTC.
-- Hệ thống có **DST** (giờ mùa hè) và nghiệp vụ đòi chuyển giữa zone ID với offset.
+- Timestamps with `Z` and `+07:00`, verifying instant equivalence.
+- Timestamps **without an offset**, ensuring they are not silently coerced to UTC or the host timezone.
+- Fractional seconds, e.g., `2026-11-27T09:30:00.123+07:00`.
+- Leap day Feb 29 in leap years, invalid dates, and midnight date rollovers.
+- Services running on servers in a different timezone or calling UTC-based partners.
+- Systems observing **DST** (Daylight Saving Time) where business rules convert between zone IDs and offsets.
 
-Với tích hợp liên quốc gia, nên phân biệt rõ **instant**, **offset** và **time zone region** (ví dụ `Asia/Ho_Chi_Minh`). XML dateTime có offset không tự mang một zone ID với quy tắc DST lịch sử.
+In cross-region integrations, distinguish **instant**, **offset**, and **time zone region** (e.g., `Asia/Ho_Chi_Minh`). An XML `dateTime` with an offset does not carry a region ID with historical DST rules.
 
-## 9. Một đoạn Java dựng request đầy đủ
+## 9. Complete Java Snippet Building a Request
 
-Giả sử XJC đã sinh các kiểu `CreateInvoiceRequest`, `InvoiceLineType` và `InvoiceStatusType` đúng với schema mục 2, mã gọi có thể có dạng:
+Assuming XJC generated `CreateInvoiceRequest`, `InvoiceLineType`, and `InvoiceStatusType` matching Section 2's schema, caller code may look like:
 
 ~~~java
 import java.math.BigDecimal;
@@ -597,22 +597,22 @@ request.getLine().add(line2);
 request.setTotalAmount(new BigDecimal("399.80"));
 ~~~
 
-Đoạn code minh họa cách sử dụng API của **lớp được sinh**:
+This snippet demonstrates using the **generated classes' API**:
 
-- `getLine().add(...)` cập nhật live list.
-- `InvoiceStatusType.SUBMITTED` ánh xạ lexical enum value trong schema.
-- `BigInteger` phù hợp `xs:positiveInteger`.
-- `BigDecimal` giữ độ chính xác thập phân của tiền.
-- `XMLGregorianCalendar` được tạo với timezone rõ ràng cho `issuedAt`; `dueDate` không bị gán múi giờ bất kỳ.
+- `getLine().add(...)` mutates the live list.
+- `InvoiceStatusType.SUBMITTED` maps to the schema's lexical enum value.
+- `BigInteger` matches `xs:positiveInteger`.
+- `BigDecimal` preserves decimal precision for money.
+- `XMLGregorianCalendar` is constructed with an explicit timezone for `issuedAt`; `dueDate` has no arbitrary timezone attached.
 
-Với global element và cách sinh lớp cụ thể, JAXB root có thể được biểu diễn bởi `@XmlRootElement` hoặc cần wrapper `JAXBElement<CreateInvoiceRequest>` từ `ObjectFactory`. Hãy kiểm tra mã XJC thực tế; không mặc định mọi lớp `CreateInvoiceRequest` đều có `@XmlRootElement`.
+Depending on global element structure and class generation, the JAXB root may be represented by `@XmlRootElement` or require a `JAXBElement<CreateInvoiceRequest>` wrapper from `ObjectFactory`. Inspect your actual XJC output rather than assuming every `CreateInvoiceRequest` class has `@XmlRootElement`.
 
-## 10. Phần tử tùy chọn, `nillable` và Java `null`
+## 10. Optional Elements, `nillable`, and Java `null`
 
-Ba cách biểu diễn XML dưới đây có thể mang ý nghĩa nghiệp vụ khác nhau:
+These three XML representations can have distinct business meanings:
 
 ~~~xml
-<!-- Không xuất hiện phần tử dueDate -->
+<!-- dueDate element omitted -->
 ~~~
 
 ~~~xml
@@ -625,29 +625,29 @@ Ba cách biểu diễn XML dưới đây có thể mang ý nghĩa nghiệp vụ 
     xsi:nil="true"/>
 ~~~
 
-Với `xs:date`, phần tử rỗng `<inv:dueDate/>` **không hợp lệ theo kiểu dữ liệu** (nếu không có một cơ chế default hợp lệ đặc biệt). Trong XSD mẫu, `dueDate` có `minOccurs="0"` nhưng **không** có `nillable="true"`, nên bỏ hẳn phần tử là hợp lệ; gửi `xsi:nil="true"` thì không hợp lệ.
+For `xs:date`, an empty element `<inv:dueDate/>` is **datatype-invalid** (absent a special valid default mechanism). In the sample XSD, `dueDate` has `minOccurs="0"` **without** `nillable="true"`, so omitting the element is valid while sending `xsi:nil="true"` is invalid.
 
-Nếu hợp đồng muốn phân biệt “không gửi” với “gửi nil”, khai báo:
+If the contract must distinguish "omitted" from "explicitly nil", declare:
 
 ~~~xml
 <xs:element name="dueDate" type="xs:date"
             minOccurs="0" nillable="true"/>
 ~~~
 
-JAXB có thể biểu diễn trường vừa optional vừa nillable bằng `JAXBElement<XMLGregorianCalendar>` hoặc cơ chế annotation/binding tương đương để giữ thông tin **có xuất hiện phần tử không**. Một property Java chỉ có giá trị `null` có thể không đủ để phân biệt absent với nil. Với danh sách `List<T>`, vấn đề tương tự có thể xuất hiện khi cần biểu diễn trạng thái của wrapper chứa danh sách.
+JAXB can represent an element that is both optional and nillable via `JAXBElement<XMLGregorianCalendar>` or an equivalent binding to preserve **element presence**. A plain nullable Java property cannot distinguish absent from nil. With `List<T>`, a similar issue occurs if you must distinguish the state of a list wrapper element.
 
-| Trạng thái XML | Cần lưu ý trong JAXB |
+| XML State | JAXB Consideration |
 | --- | --- |
-| Không có phần tử | Java property có thể null hoặc list rỗng; tùy mapping |
-| Có một giá trị hợp lệ | Java property mang giá trị đã ánh xạ |
-| Có `xsi:nil="true"` | Chỉ hợp lệ nếu XSD cho `nillable=true`; có thể cần wrapper để giữ trạng thái |
-| Có phần tử rỗng | Có thể hợp lệ với `xs:string`, thường không hợp lệ với kiểu số/ngày |
+| Element absent | Java property may be `null` or an empty list, depending on mapping |
+| Valid value present | Java property holds the mapped value |
+| `xsi:nil="true"` present | Valid only if XSD sets `nillable=true`; may require a wrapper to preserve state |
+| Empty element present | Valid for `xs:string`, typically invalid for numeric/date types |
 
-Đừng dùng `null` như một định nghĩa chung cho mọi trường hợp mà không xem XSD và XML marshalling thực tế.
+Never treat `null` as a universal catch-all without checking the XSD and actual marshalled XML.
 
-## 11. Đưa các lớp JAXB sinh ra vào Spring-WS
+## 11. Using Generated JAXB Classes in Spring-WS
 
-Trong Spring-WS, endpoint có thể nhận request object đã được JAXB unmarshal khi các adapter/argument resolver thích hợp được cấu hình:
+In Spring-WS, an endpoint can receive JAXB-unmarshalled request objects once appropriate adapters/argument resolvers are configured:
 
 ~~~java
 @Endpoint
@@ -671,9 +671,9 @@ public class InvoiceEndpoint {
 }
 ~~~
 
-`CreateInvoiceResponse` và `InvoiceService` chỉ là **các kiểu ứng dụng giả định** trong đoạn endpoint này; schema mẫu mục 2 chưa định nghĩa response nên một implementation hoàn chỉnh phải **bổ sung response element/type vào XSD/WSDL** rồi sinh lại lớp tương ứng. Ngoài ra, lớp request thực tế có thể được sinh với một dạng wrapper/annotation khác, nên signature endpoint cũng cần chỉnh theo mã JAXB sinh ra.
+`CreateInvoiceResponse` and `InvoiceService` are **assumed application types** in this endpoint snippet; Section 2's sample schema did not define a response, so a complete implementation must **add the response element/type to the XSD/WSDL** and regenerate classes. Furthermore, actual generated request classes may use a wrapper or different annotations, requiring matching adjustments to the endpoint signature.
 
-Ở phía SOAP client, `Jaxb2Marshaller` có thể chuyển object thành payload XML để `WebServiceTemplate` gửi đi:
+On the SOAP client side, `Jaxb2Marshaller` converts objects into XML payloads for `WebServiceTemplate` to send:
 
 ~~~java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
@@ -684,19 +684,19 @@ WebServiceTemplate template = new WebServiceTemplate();
 template.setMarshaller(marshaller);
 template.setUnmarshaller(marshaller);
 
-// request là object được tạo ở mục 9.
+// request is the object built in Section 9.
 Object response = template.marshalSendAndReceive(
         "https://partner.example.test/ws/invoices",
         request);
 ~~~
 
-`example.invoice.ws.schema` là **package minh họa** chứa lớp JAXB do XJC sinh; `https://partner.example.test/ws/invoices` là URL giả định. Một ứng dụng thực tế còn phải cấu hình đúng SOAP version, WSDL action, HTTP sender, timeout, TLS và WS-Security theo hợp đồng. Nếu JAXB root cần `JAXBElement`, truyền wrapper tạo bởi `ObjectFactory` thay vì truyền bean không có root element.
+`example.invoice.ws.schema` is an **illustrative package** containing XJC-generated JAXB classes; `https://partner.example.test/ws/invoices` is a placeholder URL. A production client must also configure the right SOAP version, WSDL action, HTTP sender, timeouts, TLS, and WS-Security per the contract. If the JAXB root requires `JAXBElement`, pass the wrapper created by `ObjectFactory` instead of an unannotated bean.
 
-**Marshaller không thay thế validation.** Với contract-first, nên xác thực SOAP payload theo XSD ở client, endpoint hoặc cả hai nơi tùy chính sách. Spring-WS có thể dùng `PayloadValidatingInterceptor` cho validation trong chuỗi xử lý; không mặc định tính năng này đã bật chỉ vì có `@Endpoint` hoặc đã sinh Java từ XSD.
+**A marshaller does not replace validation.** In contract-first services, validate SOAP payloads against XSD at the client, endpoint, or both per policy. Spring-WS provides `PayloadValidatingInterceptor` for pipeline validation; never assume validation is active merely because `@Endpoint` or XSD-generated Java classes are present.
 
-## 12. Kiểm thử round-trip và tương thích XML
+## 12. Round-Trip and XML Compatibility Testing
 
-Trong tích hợp doanh nghiệp, cần kiểm tra **XML thực tế** hơn là chỉ assert giá trị object Java. Một round-trip hữu ích gồm:
+In enterprise integration, inspect **actual XML** rather than only asserting Java field values. A useful round-trip flow:
 
 ~~~mermaid
 flowchart LR
@@ -704,34 +704,34 @@ flowchart LR
     B --> C["SOAP payload XML"]
     C --> D["XSD validation"]
     D --> E["JAXB unmarshal"]
-    E --> F["Java object so sánh ngữ nghĩa"]
+    E --> F["Semantically compare Java object"]
 ~~~
 
-Với schema mục 2, hãy có các test sau:
+For Section 2's schema, include these test cases:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected Result |
 | --- | --- |
-| `line` có một mục | Hợp lệ vì `minOccurs=1` |
-| `line` có hai mục | JAXB tạo hai node `line` đúng thứ tự |
-| `line` rỗng | XSD validation từ chối vì thiếu phần tử bắt buộc |
-| Một mục có `quantity=0` | XSD từ chối do `xs:positiveInteger` |
-| `status=SUBMITTED` | JAXB đọc/ghi đúng enum và lexical value |
-| `status=CANCELLED` theo schema cũ | XSD từ chối; client không được tự bỏ qua một giá trị lạ |
-| `unitPrice=159.90` | Đọc/ghi bằng `BigDecimal`, không đổi sang số thực nhị phân |
-| `totalAmount=-1` | XSD từ chối do `minInclusive=0` |
-| Quá `totalDigits` hoặc `fractionDigits` | XSD từ chối theo facet |
-| `issuedAt` có `Z` / `+07:00` | Bảo toàn ý nghĩa instant sau chuyển đổi phù hợp |
-| `issuedAt` không timezone | Không tự áp mặc định UTC khi nghiệp vụ chưa quyết định |
-| `dueDate` bỏ hẳn | Hợp lệ theo `minOccurs=0` |
-| `dueDate xsi:nil=true` | Không hợp lệ theo schema hiện tại |
-| SOAP request với QName root sai | Spring-WS mapping/validator phát hiện sai |
-| Marshal → validate → unmarshal | Không mất phần tử, thứ tự, giá trị và ý nghĩa theo contract |
+| `line` with one item | Valid per `minOccurs=1` |
+| `line` with two items | JAXB emits two `line` nodes in order |
+| Empty `line` list | XSD validation rejects missing required element |
+| Item with `quantity=0` | XSD rejects per `xs:positiveInteger` |
+| `status=SUBMITTED` | JAXB reads/writes enum and lexical value accurately |
+| `status=CANCELLED` against old schema | XSD rejects; client must not silently ignore unknown values |
+| `unitPrice=159.90` | Read/written via `BigDecimal` with no binary float conversion |
+| `totalAmount=-1` | XSD rejects per `minInclusive=0` |
+| Exceeds `totalDigits` or `fractionDigits` | XSD rejects per facet |
+| `issuedAt` with `Z` / `+07:00` | Preserves instant semantics after proper conversion |
+| `issuedAt` without timezone | Not silently coerced to UTC before business decision |
+| `dueDate` omitted | Valid per `minOccurs=0` |
+| `dueDate xsi:nil=true` | Invalid under current schema |
+| SOAP request with wrong root QName | Spring-WS mapping/validator catches the mismatch |
+| Marshal → validate → unmarshal | No loss of elements, order, values, or contract semantics |
 
-Khi so sánh XML, **không so khớp prefix một cách cứng nhắc**: `inv:line` và `ns2:line` có thể là cùng expanded name nếu cùng namespace URI. Cần kiểm tra namespace, local name, kiểu dữ liệu và cấu trúc. Cũng đừng so sánh các giá trị ngày giờ khác offset bằng chuỗi đơn thuần khi ý nghĩa nghiệp vụ cần so sánh **instant**.
+When comparing XML, **do not match prefixes rigidly**: `inv:line` and `ns2:line` share the same expanded name if bound to the same namespace URI. Check namespaces, local names, data types, and structure. Also avoid plain string comparisons on timestamps with different offsets when business logic compares **instants**.
 
-### 12.1. Ví dụ bật schema validation khi dùng JAXB trực tiếp
+### 12.1. Example Enabling Schema Validation Directly in JAXB
 
-Với một JAXB `Unmarshaller`, có thể gắn schema:
+On a JAXB `Unmarshaller`, attach a `Schema`:
 
 ~~~java
 SchemaFactory schemaFactory = SchemaFactory.newInstance(
@@ -745,48 +745,48 @@ Unmarshaller unmarshaller = context.createUnmarshaller();
 unmarshaller.setSchema(schema);
 ~~~
 
-Đoạn minh họa giả định các lớp `SchemaFactory`, `Schema`, `XMLConstants`, `File`, `JAXBContext` và `Unmarshaller` đã được import; đường dẫn XSD phải được thay bằng đường dẫn resource thực tế khi đóng gói ứng dụng. API JAXB `JAXBContext`/`Unmarshaller` sử dụng package `jakarta.xml.bind` hoặc `javax.xml.bind` theo thế hệ runtime, còn `javax.xml.validation` và `javax.xml.XMLConstants` vẫn là các API Java XML tiêu chuẩn.
+This snippet assumes `SchemaFactory`, `Schema`, `XMLConstants`, `File`, `JAXBContext`, and `Unmarshaller` are imported; replace the XSD file path with an actual packaged resource lookup in production. `JAXBContext`/`Unmarshaller` use `jakarta.xml.bind` or `javax.xml.bind` depending on the runtime generation, while `javax.xml.validation` and `javax.xml.XMLConstants` remain standard Java XML APIs.
 
-Trong ứng dụng đóng gói thành JAR/WAR, nên lấy XSD qua classpath/resource thay vì dựa vào đường dẫn file source chỉ tồn tại lúc phát triển. Khi dùng `SchemaFactory`, giới hạn external entity/schema access phù hợp môi trường để tránh tải tài nguyên bên ngoài không mong muốn.
+In JAR/WAR deployments, load XSDs from the classpath/resources rather than source file paths that exist only during development. On `SchemaFactory`, restrict external entity/schema access appropriately to prevent untrusted external resource loading.
 
-## 13. Những lỗi phát sinh phổ biến
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không có `setLine(List<...>)` | XJC sinh live list getter | Dùng `getLine().add(...)` hoặc `addAll(...)` |
-| Gửi list rỗng nhưng XSD yêu cầu ít nhất một mục | `minOccurs=1` không được kiểm tra khi tạo object | Validate XSD hoặc kiểm tra kích thước trước marshal |
-| XML ra một chuỗi `A B C` thay vì ba node `code` | Dùng `xs:list` thay vì repeated element | Sửa đúng mô hình schema, sinh lại Java |
-| Không parse được enum mới | Client chỉ có enum cũ | Kiểm tra thay đổi hợp đồng và versioning |
-| `BigDecimal.equals` cho false dù số tiền tương đương | Scale khác nhau | So sánh bằng `compareTo` nếu cần so giá trị số |
-| Số thập phân có sai số sau tính toán | Chuyển trung gian sang `double` hoặc tạo BigDecimal từ double | Giữ `BigDecimal` xuyên suốt |
-| Số lớn thành âm hoặc bị cắt | Ép `BigInteger` sang `int`/`long` sai cách | Dùng kiểu phù hợp hoặc `intValueExact`/`longValueExact` |
-| Timestamp lệch vài giờ | Tự thêm timezone hoặc mặc định timezone server | Giữ offset, dùng `OffsetDateTime`/`Instant` khi có offset |
-| `xs:date` thành ngày hôm trước | Biến ngày lịch thành instant rồi đổi múi giờ | Dùng `LocalDate` cho nghiệp vụ ngày lịch |
-| `XMLGregorianCalendar` xuất hiện trong class Jakarta | Nhầm rằng mọi `javax.*` đều phải đổi sang `jakarta.*` | Giữ `javax.xml.datatype`; đổi đúng JAXB annotations/API |
-| Marshal được object nhưng XSD từ chối | Facet, order, minOccurs hoặc nillable sai | Bật XSD validation và sửa object/contract |
-| Server không chọn endpoint | QName root sai dù tên Java class giống nhau | Kiểm tra `@PayloadRoot`, namespace URI và SOAP Body |
+| No `setLine(List<...>)` method | XJC generated a live-list getter | Use `getLine().add(...)` or `addAll(...)` |
+| Sent empty list though XSD requires at least one item | `minOccurs=1` is not enforced during object construction | Enable XSD validation or check size before marshalling |
+| XML emits a single string `A B C` instead of three `code` nodes | Schema uses `xs:list` instead of repeating element | Fix schema modeling and regenerate Java |
+| Cannot parse new enum value | Client only has older enum definition | Review contract change and versioning |
+| `BigDecimal.equals` returns false for equal amounts | Different scales | Use `compareTo` for numeric equality |
+| Decimal precision drift after math | Intermediate conversion to `double` or `new BigDecimal(double)` | Keep `BigDecimal` throughout |
+| Large number turns negative or truncates | Unsafe `BigInteger` narrowing to `int`/`long` | Use larger type or `intValueExact`/`longValueExact` |
+| Timestamp shifted by hours | Arbitrary timezone added or server timezone assumed | Preserve offset; use `OffsetDateTime`/`Instant` when offset exists |
+| `xs:date` shifts to previous day | Calendar date turned into instant and converted across timezones | Use `LocalDate` for calendar-date business logic |
+| `XMLGregorianCalendar` appears in a Jakarta class | Mistaken belief that every `javax.*` package moves to `jakarta.*` | Keep `javax.xml.datatype`; update only JAXB API/annotations |
+| Object marshals yet XSD rejects it | Invalid facet, element order, `minOccurs`, or `nillable` | Enable XSD validation and fix object or contract |
+| Server fails to select endpoint | Wrong root QName despite matching Java class name | Inspect `@PayloadRoot`, namespace URI, and SOAP Body |
 
-## 14. Thực hành có hướng dẫn
+## 14. Guided Hands-On Exercise
 
-Hãy mở rộng schema hóa đơn và code sinh của bạn với các yêu cầu:
+Extend your invoice schema and generated code to satisfy these requirements:
 
-1. Thêm `currency` có kiểu liệt kê `VND`, `USD`, `EUR`; xem class enum được sinh ra và giá trị XML tương ứng.
-2. Thay `line` từ `maxOccurs="unbounded"` sang `maxOccurs="5"`; xác định xem API Java có thay đổi không, rồi xác minh trường hợp sáu dòng bằng schema validation.
-3. Đặt `totalAmount=399.80` bằng `BigDecimal` và kiểm tra phép so sánh với `399.8` bằng `equals` và `compareTo`.
-4. Thử `quantity` bằng số vượt `Integer.MAX_VALUE`; so sánh hành vi `BigInteger` với phép ép sang `int`.
-5. Dựng `issuedAt` có offset `+07:00` rồi chuyển sang `Instant`; kiểm tra tương đương với giá trị có `Z`.
-6. Bỏ `dueDate`, sau đó gửi `xsi:nil="true"`; giải thích khác biệt theo `minOccurs` và `nillable` của schema.
-7. Dùng JAXB marshal request, chạy validator XSD, rồi unmarshal lại; so sánh ý nghĩa nghiệp vụ của các trường.
-8. Đặt request trong SOAP Body và kiểm tra QName gốc khớp `@PayloadRoot` của Spring-WS. Nếu dùng WSDL công bố, xác nhận request message tham chiếu đúng global element.
+1. Add a `currency` element with an enumeration of `VND`, `USD`, `EUR`; inspect the generated enum class and XML output.
+2. Change `line` from `maxOccurs="unbounded"` to `maxOccurs="5"`; observe whether the Java API changes, then verify a six-line payload with schema validation.
+3. Set `totalAmount=399.80` using `BigDecimal` and compare it against `399.8` using both `equals` and `compareTo`.
+4. Test `quantity` with a value exceeding `Integer.MAX_VALUE`; compare `BigInteger` behavior against narrowing to `int`.
+5. Build `issuedAt` with offset `+07:00` and convert it to `Instant`; verify equivalence with the `Z` representation.
+6. Omit `dueDate`, then test sending `xsi:nil="true"`; explain the difference using `minOccurs` and `nillable` in the schema.
+7. Marshal the request with JAXB, run the XSD validator, and unmarshal back; verify business semantics across all fields.
+8. Wrap the request inside a SOAP Body and check that the root QName matches Spring-WS `@PayloadRoot`. If using a published WSDL, verify the request message references the exact global element.
 
-**Tiêu chí hoàn thành:** các lớp sinh ra xử lý danh sách, enum, số và ngày giờ theo đúng XML contract; hệ thống phát hiện dữ liệu vi phạm schema; các phép tính thập phân và chuyển đổi timezone không làm sai nghĩa dữ liệu.
+**Completion criteria:** generated classes handle lists, enums, numbers, and dates/times according to the XML contract; invalid payloads are caught by schema validation; decimal arithmetic and timezone conversions preserve exact business meaning.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- `maxOccurs>1` hoặc `unbounded` thường dẫn đến **live list `List<T>`** trong JAXB; `getLine().add(...)` là cách thao tác phổ biến. `minOccurs` vẫn phải được kiểm tra bằng schema hoặc logic riêng.
-- **Nhiều phần tử lặp** khác **`xs:list`**: một bên là nhiều XML nodes, bên kia là một giá trị lexical chứa nhiều mục.
-- `xs:enumeration` thường thành **Java enum**; giá trị XML có thể khác tên hằng Java. Thêm enum mới cần đánh giá tương thích client.
-- `xs:decimal` thường thành **`BigDecimal`**, `xs:integer` và các biến thể lớn thường thành **`BigInteger`**. Không dùng `double` cho phép tính tiền cần chính xác.
-- `xs:date`, `xs:time` và `xs:dateTime` thường thành **`XMLGregorianCalendar`**. Phải phân biệt ngày lịch, timestamp có offset và giá trị không timezone.
-- **JAXB object hợp lệ về kiểu Java chưa chắc hợp lệ theo XSD**. Bật validation để kiểm tra facet, minOccurs/maxOccurs, enum và kiểu lexical.
-- Trong **Spring-WS contract-first**, giữ nhất quán XSD, WSDL, lớp JAXB được sinh, SOAP Body, `@Endpoint`/`WebServiceTemplate` và chính sách SOAP Fault/bảo mật để tích hợp doanh nghiệp ổn định.
+- `maxOccurs>1` or `unbounded` normally produces a **live `List<T>`** in JAXB; `getLine().add(...)` is the standard way to populate it. `minOccurs` still requires schema validation or explicit checks.
+- **Repeating elements** differ from **`xs:list`**: one produces multiple XML nodes, while the other produces one lexical string of whitespace-separated items.
+- `xs:enumeration` typically generates a **Java enum**; XML lexical values may differ from Java constant names. Adding enum values requires client compatibility analysis.
+- `xs:decimal` typically maps to **`BigDecimal`**, while `xs:integer` and its large subtypes map to **`BigInteger`**. Never use `double` for exact monetary math.
+- `xs:date`, `xs:time`, and `xs:dateTime` typically map to **`XMLGregorianCalendar`**. Distinguish calendar dates, offset timestamps, and timezone-less values.
+- **A Java-type-valid JAXB object is not necessarily XSD-valid**. Enable validation to enforce facets, `minOccurs`/`maxOccurs`, enums, and lexical formats.
+- In **contract-first Spring-WS**, keep XSD, WSDL, generated JAXB classes, SOAP Bodies, `@Endpoint`/`WebServiceTemplate`, and SOAP Fault/security policies aligned for reliable enterprise integration.

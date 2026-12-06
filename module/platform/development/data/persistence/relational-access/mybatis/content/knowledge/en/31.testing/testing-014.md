@@ -1,38 +1,38 @@
-# Kiểm tra khác biệt giữa rollback trong test và hành vi commit thực tế
+# Checking Differences Between Test Rollbacks and Real Commit Behavior
 
-Một integration test được bao quanh bởi transaction rồi rollback giúp cô lập dữ liệu và giữ bộ test dễ chạy lại. Tuy nhiên, test đó không tự chứng minh ứng dụng commit được trong môi trường thật.
+An integration test wrapped in a transaction that rolls back isolates data and keeps suites easy to re-run. However, that test does not automatically prove the application commits successfully in real environments.
 
-Với MyBatis, một câu lệnh có thể mới được xếp batch, một constraint có thể chỉ được kiểm tra khi commit, cache có vòng đời theo transaction, còn công việc `AFTER_COMMIT` có thể chưa bao giờ chạy trong test rollback. Transaction do framework test tạo còn có thể che việc service thực tế chưa có ranh giới transaction đúng.
+With MyBatis, a statement might only be queued in a batch, a constraint might be checked only at commit, caches follow transaction lifecycles, and `AFTER_COMMIT` callbacks never fire in rollback tests. A framework-managed test transaction can also conceal that a service lacks a proper transaction boundary of its own.
 
-Cần phân biệt việc SQL chạy trong transaction kiểm thử với việc một use case hoàn tất transaction của chính nó và công bố dữ liệu thành công.
+Distinguish SQL running inside a test transaction from a use case completing its own transaction and publishing data cleanly.
 
-## 1. Có nhiều ranh giới khác nhau
+## 1. There are several distinct boundaries
 
 ```text
-Gọi phương thức Mapper
-    → SQL được chuẩn bị hoặc xếp batch
-    → SQL được thực thi/flush
-    → logic service kết thúc
-    → transaction manager commit
-    → các công việc sau commit
-    → transaction/connection khác quan sát dữ liệu.
+Mapper method call
+    → SQL prepared or queued in batch
+    → SQL executed/flushed
+    → service logic returns
+    → transaction manager commits
+    → post-commit work runs
+    → other transactions/connections observe data.
 ```
 
-Không phải ứng dụng nào cũng có đủ các bước tách biệt, nhưng không nên mặc định tất cả xảy ra tại lúc một mapper method trả về.
+Not every application has every step separated, yet you should never assume all of them happen the moment a mapper method returns.
 
-| Điều được quan sát | Chứng minh được | Chưa tự chứng minh |
+| Observation | What it proves | What it does not prove on its own |
 |---|---|---|
-| Mapper trả bình thường | Lời gọi chưa báo lỗi tại điểm đó | SQL đã chạy nếu dùng batch; transaction đã commit |
-| Query trong cùng transaction thấy dữ liệu | Transaction đọc được thay đổi của mình theo cấu hình | Transaction khác thấy được dữ liệu |
-| Test rollback không có lỗi | Các bước đã chạy trong kịch bản rollback không lỗi | Commit và deferred constraint thành công |
-| Service trả bình thường khi có transaction test bên ngoài | Logic method đã hoàn tất trong transaction ngoài | Service tự mở/hoàn tất transaction đúng ở production |
-| Connection độc lập đọc sau khi use case kết thúc | Dữ liệu đã được công bố ở database theo kịch bản | Mọi callback hoặc tích hợp ngoài đã hoàn tất |
+| Mapper returns normally | Call raised no error at that point | SQL ran if using batch; transaction committed |
+| Query in same transaction sees data | Transaction sees its own changes per config | Other transactions can see the data |
+| Rollback test passes without error | Steps ran cleanly within rollback scenario | Commit and deferred constraints succeed |
+| Service returns under outer test transaction | Method logic completed inside outer transaction | Service opens/completes its own transaction properly in production |
+| Independent connection reads after use case | Data published in database per scenario | All callbacks or external integrations completed |
 
-Một test tốt chọn ranh giới đúng với điều nó tuyên bố kiểm chứng.
+A good test chooses the boundary matching what it claims to verify.
 
-## 2. Transaction kiểm thử có thể che lỗi ranh giới service
+## 2. Test transactions can mask missing service boundaries
 
-Xét:
+Consider:
 
 ```java
 @SpringBootTest
@@ -44,22 +44,22 @@ class OrderServiceTest {
     @Test
     void createsOrder() {
         service.create(...);
-        // Đọc và assert trong cùng transaction kiểm thử.
+        // Read and assert inside the same test transaction.
     }
 }
 ```
 
-Nếu service dùng propagation thông thường, nó có thể tham gia transaction do test mở. Kết thúc test, framework rollback transaction đó.
+If the service uses standard propagation, it can join the transaction opened by the test. When the test ends, the framework rolls that transaction back.
 
-Ngay cả khi service bị thiếu cấu hình transaction mà production cần, những thao tác trong test vẫn có thể cùng nằm trong transaction bên ngoài. Test không phát hiện được rằng production có thể commit từng phần.
+Even if the service is missing transaction configuration required in production, operations inside the test still share the outer transaction. The test fails to catch that production could commit partially.
 
-Đây không phải lý do bỏ mọi transactional test. Nó chỉ cho thấy test đang chứng minh hành vi bên trong một transaction đã có, khác với việc chứng minh service sở hữu ranh giới transaction của use case.
+This is not a reason to abandon transactional tests. It simply shows those tests verify behavior inside an existing transaction, which differs from proving the service owns the use case's transaction boundary.
 
-Muốn kiểm tra ranh giới thật, cần một kịch bản không có transaction test bao ngoài đang thay service thực hiện trách nhiệm đó.
+To verify the real boundary, use a scenario with no outer test transaction performing that job on the service's behalf.
 
-## 3. Ví dụ constraint được kiểm tra tại commit
+## 3. Example of a constraint checked at commit
 
-Ví dụ sau dùng PostgreSQL và một foreign key được khai báo trì hoãn:
+The following example uses PostgreSQL and a foreign key declared deferrable:
 
 ```sql
 CREATE TABLE commit_test_customer (
@@ -76,7 +76,7 @@ CREATE TABLE commit_test_order (
 );
 ```
 
-Không phải mọi constraint đều có hành vi này. Ví dụ cố ý chọn một constraint có thể được kiểm tra ở ranh giới transaction để làm rõ khoảng trống của test rollback.
+Not all constraints behave this way. This example intentionally uses a constraint checked at the transaction boundary to highlight what rollback tests miss.
 
 Mapper:
 
@@ -104,7 +104,7 @@ XML:
 </mapper>
 ```
 
-Service Spring:
+Spring service:
 
 ```java
 @Service
@@ -122,11 +122,11 @@ public class CommitOrderService {
 }
 ```
 
-Giả sử customer 404 không tồn tại. Câu INSERT có thể chưa ném lỗi ngay vì constraint được trì hoãn. Nếu transaction bị rollback trước commit, điều kiện thất bại ở commit không được kiểm tra như một lần commit thật.
+Suppose customer 404 does not exist. The INSERT may not fail immediately because the constraint is deferred. If the transaction rolls back before commit, the commit-time failure condition is never tested like a real commit.
 
-## 4. Một test rollback có thể pass nhưng không đủ bằng chứng
+## 4. A passing rollback test can still give insufficient proof
 
-Đoạn dưới đây cố ý minh họa một test có phạm vi yếu đối với yêu cầu commit:
+The snippet below intentionally illustrates a weak test relative to commit requirements:
 
 ```java
 @SpringBootTest
@@ -142,13 +142,13 @@ class DeferredConstraintRollbackTest {
 }
 ```
 
-Với fixture đã mô tả và cấu hình trì hoãn đúng, method có thể hoàn tất trong transaction test. Sau đó test rollback. Điều này không có nghĩa đơn hàng 900 có thể commit với customer không tồn tại.
+With the fixture described and proper deferral setup, the method can complete inside the test transaction, which then rolls back. That does not mean order 900 can commit with a non-existent customer.
 
-Nếu thay database bằng một engine khác, thay constraint hoặc thay thời điểm flush, lỗi có thể xuất hiện sớm hơn. Vì vậy, ví dụ cần được kiểm chứng trên database và cấu hình mà ứng dụng dựa vào, không coi deferred behavior là đặc tính chung của mọi hệ thống SQL.
+If you switch database engines, change the constraint, or alter flush timing, the error may surface earlier. Therefore, verify this behavior on the database and configuration the application relies on rather than assuming deferred checks behave identically across all SQL engines.
 
-## 5. Kiểm tra commit bằng use case không có transaction test bao ngoài
+## 5. Test commits by running the use case without an outer test transaction
 
-Một test thật cần gọi bean Spring đã được quản lý để transaction advice của service hoạt động. Trong ví dụ sau, lớp test không có `@Transactional` bao ngoài.
+A real test must invoke the Spring-managed bean so the service's transaction advice applies. In the example below, the test class has no outer `@Transactional`.
 
 ```java
 @SpringBootTest
@@ -190,11 +190,11 @@ class CommitOrderServiceIntegrationTest {
 }
 ```
 
-SQLSTATE `23503` là kỳ vọng của lỗi foreign key PostgreSQL trong kịch bản này. Loại wrapper exception có thể phụ thuộc transaction manager và tích hợp, nên test vừa kiểm tra thất bại ở lời gọi use case vừa xác nhận nguyên nhân database, thay vì chỉ chấp nhận một lỗi bất kỳ.
+SQLSTATE `23503` is the expected PostgreSQL foreign-key violation in this scenario. The outer exception wrapper can depend on transaction manager and integration layers, so the test verifies both failure at the use-case call and the underlying database cause rather than accepting any arbitrary error.
 
-Fixture phải bảo đảm customer 404 và order 900 chưa tồn tại. Test cần chạy trong database kiểm thử biệt lập và có quy trình dọn dữ liệu riêng, bởi không còn rollback mặc định bao toàn test.
+Fixtures must ensure customer 404 and order 900 do not already exist. Tests must run against an isolated test database with dedicated cleanup, since automatic full-test rollback is no longer active.
 
-Trong một test thành công riêng, tạo customer hợp lệ rồi gọi service:
+In a separate success test, insert a valid customer and invoke the service:
 
 ```java
 jdbc.update("INSERT INTO commit_test_customer (id) VALUES (?)", 1L);
@@ -211,204 +211,204 @@ assertEquals(
 );
 ```
 
-Đọc bằng JDBC ngoài transaction đã kết thúc giúp tránh local cache của MyBatis và quan sát dữ liệu được công bố. Connection có thể được pool tái sử dụng về mặt vật lý; điều quan trọng là phép đọc không còn nằm trong transaction đã tạo dữ liệu.
+Reading via JDBC outside the completed transaction avoids MyBatis local caching and observes published data. The pool may physically reuse connections; what matters is that the read no longer sits inside the transaction that created the data.
 
-## 6. Commit xảy ra ngoài thân method transactional
+## 6. Commit happens outside the transactional method body
 
-Với cơ chế proxy Spring thông thường:
+In standard Spring proxy setups:
 
 ```text
 Caller
-    → Transaction advice bắt đầu hoặc tham gia transaction
-        → Thân service chạy
-        → Thân service trả về
-    → Transaction advice commit nếu đây là ranh giới cần hoàn tất
-    → Caller nhận kết quả hoặc lỗi commit.
+    → Transaction advice starts or joins transaction
+        → Service body executes
+        → Service body returns
+    → Transaction advice commits if this is the completion boundary
+    → Caller receives return value or commit error.
 ```
 
-Một log trong thân service như “đã tạo thành công” có thể được ghi trước commit. Với deferred constraint hoặc lỗi commit, use case vẫn có thể thất bại sau log đó.
+A log inside the service body like "created successfully" can execute before commit. With deferred constraints or commit failures, the use case can still fail after that log line.
 
-Tương tự, `try/catch` chỉ quanh mapper call bên trong method không nhất thiết bắt được lỗi phát sinh khi transaction advice commit sau khi method đã trả về. Cách phân loại lỗi cần xem đúng ranh giới, không ép mọi lỗi database xuất hiện ngay tại câu INSERT.
+Similarly, a `try/catch` wrapping only the mapper call inside the method will not catch errors thrown when transaction advice commits after the method returns. Error classification must account for the real boundary rather than assuming every database failure surfaces at the INSERT statement.
 
-Nếu tự khởi tạo service bằng `new`, gọi nội bộ một method trên chính object hoặc dùng một đường không đi qua proxy cần thiết, annotation có thể không tạo hành vi mà test tưởng đang kiểm tra. Test boundary phải dùng đúng đường gọi của ứng dụng.
+If you instantiate the service with `new`, self-invoke a method on `this`, or bypass the required proxy, annotations may not produce the behavior the test assumes it checks. Boundary tests must follow the application's real call path.
 
-## 7. Dùng TestTransaction, Commit và Rollback theo đúng mục tiêu
+## 7. Use TestTransaction, Commit, and Rollback according to your goal
 
-Spring Test cung cấp các cơ chế quản lý transaction kiểm thử. Chúng hữu ích nhưng có phạm vi bằng chứng khác nhau.
+Spring Test provides mechanisms for managing test transactions. They are useful, yet offer different scopes of proof.
 
 ### TestTransaction
 
-Trong một test-managed transaction đang active, có thể chủ động kết thúc theo hướng commit:
+Inside an active test-managed transaction, you can explicitly end it with a commit:
 
 ```java
 TestTransaction.flagForCommit();
 TestTransaction.end();
 ```
 
-Sau khi kết thúc, test có thể quan sát dữ liệu từ một transaction/connection khác. Nếu muốn kiểm tra lỗi phát sinh tại commit của transaction test, có thể đặt assertion quanh chính bước kết thúc phù hợp.
+After ending it, the test can observe data from another transaction/connection. To assert on errors raised when the test transaction commits, place assertions around the ending step itself.
 
-Tuy nhiên, service có thể vẫn đang tham gia transaction ngoài do test mở. Kịch bản này chứng minh các statement và hiệu ứng commit của transaction đó, chưa đủ để chứng minh service tự thiết lập ranh giới đúng khi không có caller transaction.
+However, the service may still have joined an outer test transaction. That scenario proves the statements and commit effects of that transaction, not yet that the service establishes its own boundary cleanly with no caller transaction.
 
-### @Commit hoặc @Rollback(false)
+### @Commit or @Rollback(false)
 
-Các annotation này có thể làm framework commit transaction test khi kết thúc. Commit có thể diễn ra sau thân method test, nên assertion quanh `service.create(...)` bên trong test không nhất thiết bắt được lỗi commit tại thời điểm đó.
+These annotations instruct the framework to commit the test transaction on completion. Because commit can occur after the test method body returns, assertions around `service.create(...)` inside the test method will not catch commit-time errors.
 
-Có thể dùng `@AfterTransaction` hoặc một cách quan sát phù hợp cho kết quả sau transaction, nhưng phải xác định rõ lúc nào commit xảy ra và lúc nào dữ liệu được kiểm tra.
+You can use `@AfterTransaction` or another post-transaction observation hook, provided you know exactly when commit runs and when data is inspected.
 
-### Dọn dữ liệu đã commit
+### Clean up committed data
 
-Sau khi chọn commit, dữ liệu không còn được rollback tự động theo mô hình ban đầu. Cần cleanup, schema/database biệt lập hoặc chiến lược fixture khác có thể tái lập.
+Once committing, data is no longer automatically rolled back under the original model. You need cleanup, isolated schemas/databases, or another reproducible fixture strategy.
 
-Không commit test vào database được người dùng hoặc test suite không liên quan đang sử dụng. Phạm vi môi trường kiểm thử là một phần của thiết kế test.
+Never commit test data into a database used by humans or unrelated test suites. Test environment isolation is part of test design.
 
-## 8. Batch: flush và commit là hai bước khác nhau
+## 8. Batches: flush and commit are two separate steps
 
-Với `ExecutorType.BATCH`, mapper có thể xếp lệnh vào batch. SQL và một số lỗi có thể chỉ xuất hiện khi batch được flush.
+With `ExecutorType.BATCH`, mappers queue statements into batches. SQL and some errors may surface only when the batch flushes.
 
 ```text
 Mapper call
-    → xếp lệnh
-    → flushStatements / flush trước commit
+    → enqueue statement
+    → flushStatements / pre-commit flush
     → driver executeBatch
     → database commit
 ```
 
-Một rollback có thể bỏ những lệnh chưa flush, khiến test chưa từng thực thi chính SQL mà nó nghĩ đã kiểm tra.
+A rollback can discard un-flushed statements, meaning the test never even executed the SQL it thought it tested.
 
-Nếu mục tiêu là chứng minh SQL batch hợp lệ, cần một bước thực thi batch theo cấu hình. Nếu mục tiêu là chứng minh transaction hoàn tất, vẫn cần commit thật sau đó. Flush không làm dữ liệu tự trở thành đã commit.
+To prove batch SQL is valid, execute the batch flush per configuration. To prove the transaction completes, still run a real commit afterward. Flushing does not make changes committed.
 
-MyBatis không dùng cơ chế dirty checking giống một ORM quản lý entity. Cần hiểu các API và vòng đời batch thật của MyBatis thay vì thêm một lời gọi “flush” theo thói quen từ framework khác.
+MyBatis does not use dirty checking like entity-managing ORMs. Understand MyBatis's actual batch APIs and lifecycles instead of calling "flush" out of habit from other frameworks.
 
-Với MyBatis-Spring, transaction manager và synchronization của tích hợp điều phối các bước phù hợp. Không gọi commit thủ công trên `SqlSessionTemplate` như thể đó là một session JDBC tự quản lý.
+With MyBatis-Spring, the transaction manager and integration synchronization orchestrate steps appropriately. Never call commit manually on `SqlSessionTemplate` as if it were an unmanaged JDBC session.
 
-## 9. Rollback-only có thể chỉ lộ ở cuối use case
+## 9. Rollback-only can surface only at the end of the use case
 
-Một method transactional bên trong có thể đánh dấu transaction chung là rollback-only khi gặp lỗi. Method bên ngoài bắt exception rồi tiếp tục không có nghĩa transaction đã trở lại trạng thái có thể commit.
+An inner transactional method can mark a shared transaction rollback-only upon failure. An outer method catching the exception and continuing does not restore the transaction to a committable state.
 
-Ở ranh giới kết thúc, hệ thống có thể báo một lỗi như `UnexpectedRollbackException` theo cấu hình và đường thực thi. Một test luôn rollback bên ngoài có thể không kiểm tra đúng đường commit đó.
+At the outer completion boundary, the system may raise an error such as `UnexpectedRollbackException` depending on configuration and execution flow. A test that always rolls back externally may miss that commit-time failure path.
 
-Kịch bản cần xác định:
+Scenarios should identify:
 
-- Lỗi ở đâu và method nào là transactional qua proxy.
-- Các method dùng chung transaction hay tạo transaction mới.
-- Exception nào bị bắt.
-- Caller cuối cùng nhận thành công hay lỗi khi transaction hoàn tất.
-- Dữ liệu nào thực sự được commit.
+- Where the error occurs and which methods are transactional via proxies.
+- Whether methods share a transaction or open a new one.
+- Which exceptions are caught.
+- Whether the caller ultimately sees success or failure when the transaction ends.
+- Which data actually committed.
 
-Không xem việc service không ném lỗi trong thân method là bằng chứng rằng mọi cập nhật đã được lưu.
+Never treat the absence of an exception inside a service method body as proof that all updates persisted.
 
-## 10. AFTER_COMMIT, cache và outbox không được chứng minh bằng rollback test
+## 10. AFTER_COMMIT, caches, and outboxes are not proved by rollback tests
 
-### Transactional event
+### Transactional events
 
-Một listener cấu hình `AFTER_COMMIT` có mục tiêu chạy sau commit thành công. Test rollback thông thường không kích hoạt chính đường thành công đó.
+A listener configured for `AFTER_COMMIT` is meant to run only after a successful commit. Standard rollback tests never exercise that success path.
 
-Cần test riêng để xác nhận:
+Dedicated tests should confirm:
 
-- Event được publish trong đúng transaction.
-- Listener chỉ chạy theo hợp đồng commit.
-- Rollback không tạo hiệu ứng bị cấm.
-- Lỗi hoặc retry của công việc sau commit được xử lý theo thiết kế.
+- The event is published inside the right transaction.
+- The listener runs only per the commit contract.
+- Rollbacks never trigger forbidden side effects.
+- Post-commit errors or retries are handled as designed.
 
-Nếu listener ghi dữ liệu mới, nó cần ranh giới giao dịch phù hợp; không mặc định mọi thao tác sau commit vẫn thuộc một transaction có thể ghi và commit như lúc trước.
+If the listener writes new data, it needs an appropriate transaction boundary of its own; never assume post-commit callbacks still share an active writable transaction like before.
 
 ### Cache
 
-Giá trị pending hoặc invalidation cache có thể hoàn tất theo commit/rollback. Test chỉ đọc dữ liệu trong cùng session không kiểm tra việc session khác nhận cache mới hay bị cache cũ che.
+Pending cache entries or invalidations finalize on commit/rollback. A test reading only inside the same session does not check whether other sessions receive fresh cache entries or stale data.
 
-Cần quan sát từ session mới và, khi cần, đếm SQL thật để phân biệt database với cache. Nếu commit database thất bại, cũng cần kiểm chứng cache không tạo ra kết quả trái với hợp đồng ứng dụng.
+Observe from a fresh session and, where needed, count real SQL queries to distinguish database hits from cache hits. If database commit fails, also verify caching does not produce results violating the application contract.
 
 ### Outbox
 
-Nếu use case ghi outbox cùng dữ liệu nghiệp vụ, rollback test có thể chứng minh hai bản ghi cùng bị hủy. Một commit test cần chứng minh cả hai được công bố để tác vụ phát sự kiện đọc được.
+If a use case writes an outbox record alongside business data, rollback tests can prove both records cancel together. A commit test must prove both become visible to the event-relay process.
 
-Thao tác gửi email, HTTP hoặc các hiệu ứng ngoài database không tự rollback cùng một transaction JDBC. Test nên dùng điểm quan sát hoặc đối tượng thay thế phù hợp cho hiệu ứng đó, rồi kiểm tra thời điểm thực hiện theo thiết kế.
+Sending emails, HTTP calls, or other non-database effects do not automatically roll back with a JDBC transaction. Tests should use observable hooks or appropriate doubles for external effects, verifying execution timing per design.
 
-## 11. Sequence và ID không nhất thiết được trả lại sau rollback
+## 11. Sequences and IDs do not necessarily revert on rollback
 
-Không nên giả định rollback đưa mọi thành phần của database về trạng thái số học ban đầu. Bộ sinh ID hoặc sequence có thể vẫn tiến lên sau một giao dịch bị hủy, tùy cơ chế database.
+Do not assume rollback returns every part of the database to its prior arithmetic state. ID generators or sequences can stay advanced after an aborted transaction depending on database mechanics.
 
-Vì vậy:
+Therefore:
 
-- Đừng yêu cầu ID liên tiếp không có khoảng trống nếu sản phẩm không có hợp đồng đó.
-- Đừng hardcode “ID tiếp theo phải bằng 1” chỉ vì test trước đã rollback.
-- Kiểm tra generated key có được gán đúng và liên kết đúng đối tượng, thay vì dựa vào một giá trị tuần tự tình cờ.
+- Never require gap-free sequential IDs unless the product explicitly enforces that contract.
+- Never hardcode "the next ID must be 1" just because an earlier test rolled back.
+- Verify generated keys are assigned accurately and linked to the right objects rather than relying on incidental sequential numbers.
 
-Các counter nghiệp vụ cần liên tục hoặc yêu cầu pháp lý riêng không thể được suy ra chỉ từ lựa chọn auto-increment/sequence. Chúng cần thiết kế và kiểm chứng riêng theo yêu cầu hệ thống.
+Business counters requiring strict continuity or legal sequencing cannot be derived merely from auto-increment/sequence choices. They need dedicated design and verification per system requirements.
 
-## 12. Transaction test không tự lan sang thread hoặc HTTP server
+## 12. Test transactions do not propagate automatically to separate threads or HTTP servers
 
-### HTTP thật
+### Real HTTP
 
-Với test khởi động server trên một cổng và gửi HTTP request, request thường chạy ở thread server. Transaction gắn với thread test không tự bao quanh transaction của request đó.
+In tests booting a server on a port and sending HTTP requests, requests typically run on server threads. A transaction bound to the test thread does not wrap the request's transaction.
 
-Request có thể commit dữ liệu dù test method sau đó rollback transaction riêng của nó. Cần kiểm tra trạng thái đã công bố và cleanup theo mô hình end-to-end, không dựa vào annotation của test để hủy dữ liệu phía server.
+Requests can commit data even when the test method later rolls back its own thread's transaction. Verify published state and clean up in an end-to-end style instead of relying on test annotations to undo server-side writes.
 
-### Async và executor
+### Async and executors
 
-Tác vụ ở thread khác không mặc định tham gia transaction thread hiện tại. Cần kiểm tra cách truyền ngữ cảnh và ranh giới transaction của chính tác vụ.
+Tasks running on other threads do not join the current thread's transaction by default. Verify context propagation and the task's own transaction boundaries.
 
-### Timeout chạy bằng thread khác
+### Timeouts running on another thread
 
-Một cơ chế timeout kiểu preemptive có thể thực thi phần test ở thread khác. Nếu test dựa vào transaction gắn với thread, cần hiểu ảnh hưởng này thay vì coi mọi assertion vẫn nằm trong transaction ban đầu.
+Preemptive timeout mechanisms can execute test code on a separate thread. If tests rely on thread-bound transactions, understand that interaction rather than assuming assertions still run inside the initial transaction.
 
-Những khác biệt này có thể làm test để lại dữ liệu hoặc, ngược lại, khiến test đang quan sát một transaction khác mà không nhận ra.
+These differences can leave orphaned data behind—or conversely make a test observe a different transaction without realizing it.
 
-## 13. Quan sát commit từ bên ngoài transaction cần kiểm tra
+## 13. Observe commits from outside the transaction under test
 
-Một quy trình kiểm chứng rõ ràng:
+A clear verification flow:
 
 ```mermaid
 sequenceDiagram
-    participant T as Test không có transaction ngoài
-    participant S as Service qua proxy
+    participant T as Test without outer transaction
+    participant S as Proxied service
     participant DB as Database
-    participant O as Quan sát độc lập
-    T->>S: Gọi use case
-    S->>DB: Bắt đầu transaction và thực thi SQL
-    S->>DB: Commit hoặc rollback
-    S-->>T: Trả kết quả hoặc lỗi cuối cùng
-    T->>O: Đọc trạng thái sau use case
-    O->>DB: Query trong đơn vị giao dịch khác
-    DB-->>O: Dữ liệu đã công bố
-    O-->>T: Kết quả để assert
+    participant O as Independent observer
+    T->>S: Invoke use case
+    S->>DB: Start transaction and execute SQL
+    S->>DB: Commit or roll back
+    S-->>T: Return final result or error
+    T->>O: Read post-use-case state
+    O->>DB: Query in separate transaction unit
+    DB-->>O: Published data
+    O-->>T: Result for assertions
 ```
 
-Điểm quan sát có thể là JDBC trực tiếp, một transaction mới hoặc một API đọc phù hợp. Nếu dùng Mapper, cần xem local cache và second-level cache có thể ảnh hưởng quan sát không.
+The observer can be direct JDBC, a fresh transaction, or an appropriate read API. When using Mappers, check whether local cache and second-level cache could influence observations.
 
-Test đồng thời cần có các điểm đồng bộ để biết writer đã commit trước khi reader kiểm tra. Không dùng một khoảng sleep tùy ý thay cho điều kiện hoàn tất rõ ràng.
+Concurrency tests need explicit synchronization points so the reader knows the writer committed before inspecting. Never replace clear completion signals with arbitrary sleeps.
 
-Khi hệ thống có replica hoặc cơ chế nhất quán trễ, reader cần được định tuyến và kỳ vọng theo đúng hợp đồng. Một test đọc từ replica chưa cập nhật có thể đang kiểm tra độ trễ sao chép, không phải việc transaction ghi có commit hay không.
+When the system uses replicas or eventual consistency, configure readers and expectations per contract. Reading from an un-updated replica tests replication lag, not whether the write transaction committed.
 
-## 14. Chọn một tập commit test có ý nghĩa
+## 14. Pick a meaningful set of commit tests
 
-Không cần đổi mọi test thành commit test. Có thể dùng rollback test cho nhiều trường hợp mapping, SQL cơ bản và dữ liệu fixture, đồng thời bổ sung commit test ở các vùng rủi ro:
+You do not need to turn every test into a commit test. Keep rollback tests for most mapping, basic SQL, and fixture cases, while adding commit tests in high-risk areas:
 
-| Rủi ro | Kịch bản commit nên có |
+| Risk | Commit scenarios to include |
 |---|---|
-| Deferred constraint | Lỗi được phát hiện tại ranh giới use case và dữ liệu không được công bố |
-| Transaction service | Nhiều ghi thành công cùng commit; lỗi giữa chừng rollback theo hợp đồng |
-| Batch | SQL được flush và kết quả commit/rollback đúng |
-| Rollback-only | Caller nhận đúng lỗi cuối cùng, không báo thành công giả |
-| AFTER_COMMIT | Hiệu ứng chạy đúng khi commit và không chạy theo đường rollback |
-| Cache liên phiên | Reader mới thấy dữ liệu đúng sau cập nhật đã commit |
-| Outbox | Dữ liệu nghiệp vụ và outbox cùng được công bố |
-| HTTP/async | Transaction thật của tác vụ được kiểm tra, dữ liệu được cleanup rõ |
+| Deferred constraints | Error surfaces at use-case boundary and no data publishes |
+| Service transactions | Multiple writes commit together; mid-way error rolls back per contract |
+| Batching | SQL flushes and commit/rollback outcomes are right |
+| Rollback-only | Caller receives final failure rather than false success |
+| AFTER_COMMIT | Effects fire on commit and stay silent on rollback |
+| Cross-session cache | Fresh readers see updated values after committed writes |
+| Outbox | Business data and outbox rows publish atomically |
+| HTTP/async | Real task transactions are verified, with explicit data cleanup |
 
-Các test cần dùng database và driver đủ phù hợp với đặc tính đang kiểm tra. Một engine không có cùng deferred constraint hoặc ngữ nghĩa giao dịch không chứng minh được hành vi của engine đích.
+Tests must use a database and driver matching the feature under test. An engine lacking the same deferred constraints or transaction semantics cannot prove target-engine behavior.
 
-## 15. Cách diễn đạt kết quả kiểm thử
+## 15. How to state test results accurately
 
-Nên phân biệt:
+Distinguish:
 
 ```text
-Đã chạy statement và kiểm tra dữ liệu bên trong transaction rollback.
+Executed statements and verified data inside a rolled-back transaction.
 
-Đã gọi use case qua transaction boundary thật và quan sát dữ liệu sau commit.
+Invoked use case across real transaction boundary and observed post-commit data.
 
-Đã kiểm tra hiệu ứng sau commit hoặc trạng thái sau commit failure.
+Verified post-commit side effects or state after commit failure.
 ```
 
-Ba tuyên bố này khác nhau về bằng chứng. Một test rollback có thể rất hữu ích, nhưng không nên được dùng để khẳng định những bước nó chưa từng thực thi.
+These three claims carry different weight as evidence. A rollback test can be very valuable, yet must never be cited as proof for steps it never executed.
 
-Với MyBatis, hãy đặt rõ thời điểm mapper chạy, batch flush, transaction manager hoàn tất và session khác quan sát dữ liệu. Khi test đi qua đúng các ranh giới đó, kết quả pass mới phản ánh được hành vi commit mà ứng dụng cần trong thực tế.
+With MyBatis, pin down when mappers run, batches flush, the transaction manager completes, and separate sessions observe data. Only when tests cross those exact boundaries do passing results reflect the commit behavior the application depends on in production.

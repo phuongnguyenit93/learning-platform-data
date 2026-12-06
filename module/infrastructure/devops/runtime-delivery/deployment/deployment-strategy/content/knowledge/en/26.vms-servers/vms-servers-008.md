@@ -1,149 +1,149 @@
-# Xử lý máy không liên lạc được và trạng thái triển khai không đồng nhất
+# Handling Unreachable Machines and Inconsistent Deployment States
 
-> **Chương:** Máy ảo và máy chủ  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** VMs and Servers  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk; practice traffic shifting, health checking, release observation, data compatibility, and rollback on Kubernetes or cloud.
 
-Một máy ảo (VM) có thể được ghi nhận là `Running` trên cloud hoặc hypervisor nhưng vẫn không SSH/RDP được. Một máy chủ có thể ping được nhưng deployment agent đã mất kết nối, ứng dụng không nhận traffic hoặc đang chạy phiên bản cũ. Trong một đợt phát hành nhiều máy, một số máy có thể cập nhật thành công, một số máy đang xử lý, một số máy mất liên lạc và số còn lại báo trạng thái không rõ. Nếu coi trạng thái điều phối là bằng chứng đầy đủ về runtime, đội vận hành có thể vô tình đưa máy lỗi trở lại load balancer hoặc chạy lại thao tác phá hủy trên máy vẫn đang hoạt động.
+A virtual machine (VM) may show as `Running` in the cloud console or hypervisor yet still be unreachable over SSH/RDP. A server may respond to ping while its deployment agent has lost connectivity, the application is not receiving traffic, or it is running an old version. During a multi-machine release, some machines may update successfully, some may still be in progress, some may become unreachable, and others may report unknown status. Treating orchestrator status as complete runtime proof can cause operations to accidentally return a broken machine to the load balancer or re-run destructive operations on a live host.
 
-Bài học này trình bày cách phân loại sự cố theo từng lớp, thu thập bằng chứng ngoài băng (out-of-band), xác định trạng thái thực của từng máy và khôi phục một fleet đang ở nhiều phiên bản khác nhau. Quy trình ưu tiên xác định phạm vi, cô lập máy không đáng tin cậy, bảo vệ dữ liệu và chỉ tiếp tục rollout khi có bằng chứng sức khỏe rõ ràng.
+This lesson explains how to triage failures layer by layer, gather out-of-band evidence, determine each machine's true state, and recover a fleet split across multiple versions. The workflow prioritizes scoping the blast radius, isolating untrusted machines, protecting data, and resuming rollouts only with clear health evidence.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trạng thái power/instance, host health, guest OS, management agent và application health.
-- Chẩn đoán máy không liên lạc được theo lớp mạng, hệ điều hành, agent và ứng dụng.
-- Dùng console/serial console và công cụ quản trị cloud/hypervisor khi SSH/RDP thất bại.
-- Phân biệt lỗi một máy với lỗi subnet, zone, region hoặc toàn bộ control plane.
-- Xác định máy nào đã nhận release, máy nào đang chạy, máy nào chưa xác minh được.
-- Tạm dừng rollout, drain hoặc quarantine máy lỗi và bảo vệ quorum/stateful workload.
-- Chọn rollback, roll-forward hoặc rebuild dựa trên bằng chứng và khả năng tương thích.
-- Đồng bộ lại trạng thái desired/runtime sau khi máy kết nối trở lại.
-- Xây dựng runbook, telemetry và diễn tập sự cố fleet không đồng nhất.
+- Distinguish power/instance state, host health, guest OS, management agent, and application health.
+- Diagnose unreachable machines across network, OS, agent, and application layers.
+- Use console/serial console and cloud/hypervisor admin tools when SSH/RDP fails.
+- Distinguish single-machine failures from subnet, zone, region, or control-plane outages.
+- Determine which machines received the release, which are running, and which are unverified.
+- Pause rollouts, drain or quarantine failing machines, and protect quorum/stateful workloads.
+- Choose rollback, roll-forward, or rebuild based on evidence and compatibility.
+- Reconcile desired/runtime state once machines reconnect.
+- Build runbooks, telemetry, and incident drills for inconsistent fleets.
 
-## 1. Phân biệt các lớp trạng thái của một máy
+## 1. Distinguishing the State Layers of a Machine
 
-Không có một tín hiệu duy nhất đủ để kết luận máy khỏe. Một VM có thể đang chạy ở lớp hypervisor nhưng guest OS bị treo; guest OS hoạt động nhưng management agent không gửi heartbeat; agent kết nối tốt nhưng ứng dụng bị lỗi. Cần xem các lớp độc lập.
+No single signal suffices to declare a machine healthy. A VM can be running at the hypervisor layer while its guest OS is hung; the guest OS may run while the management agent stops sending heartbeats; the agent may connect fine while the application crashes. Inspect layers independently.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ bằng chứng | Điều chưa thể kết luận |
+| Layer | Question to Answer | Example Evidence | What Cannot Be Concluded Yet |
 |---|---|---|---|
-| Cloud/control plane | VM tồn tại, đúng NIC/disk và power state nào? | Instance state, operation history, scheduled event | Guest OS đã boot hoặc ứng dụng khỏe |
-| Host/hypervisor | Hạ tầng vật lý và virtual network có vấn đề không? | Provider host check, hypervisor event, host maintenance | Ứng dụng bên trong guest nhận traffic |
-| Guest OS | Kernel/Windows có hoạt động và có route không? | Serial console, boot log, OS event log, process | Deployment agent và ứng dụng đã sẵn sàng |
-| Network access | Đường từ client/bastion tới cổng quản trị có thông không? | DNS, route, firewall, flow log, TCP probe | Máy không ping được chắc chắn đã tắt |
-| Management/deployment agent | Agent có heartbeat và thực thi job không? | Last check-in, agent service, job execution log | Artifact đã chạy đúng hoặc app đã healthy |
-| Application | Service có nhận traffic và đáp ứng nghiệp vụ không? | Health endpoint, load balancer backend, SLI, synthetic test | Tất cả máy trong fleet đều cùng phiên bản |
-| Release inventory | Máy đang chạy artifact/config revision nào? | Runtime-reported version, process metadata, deployment record | Một job báo success đồng nghĩa mọi máy đã được xác minh |
+| Cloud/control plane | Does the VM exist with the right NICs/disks and power state? | Instance state, operation history, scheduled events | That the guest OS booted or the app is healthy |
+| Host/hypervisor | Are physical infrastructure and virtual networking healthy? | Provider host checks, hypervisor events, host maintenance | That the app inside the guest receives traffic |
+| Guest OS | Are kernel/Windows alive and routes configured? | Serial console, boot logs, OS event logs, processes | That deployment agents and apps are ready |
+| Network access | Is the path from client/bastion to admin ports open? | DNS, routes, firewalls, flow logs, TCP probes | That an unpingable machine is necessarily powered off |
+| Management/deployment agent | Does the agent send heartbeats and execute jobs? | Last check-in, agent service, job execution logs | That the artifact runs properly or the app is healthy |
+| Application | Does the service accept traffic and pass business checks? | Health endpoints, load balancer backends, SLIs, synthetic tests | That all machines in the fleet run the same version |
+| Release inventory | Which artifact/config revision is the machine running? | Runtime-reported version, process metadata, deployment records | That a job reporting success verified every machine |
 
-### 1.1. Các trạng thái thường bị nhầm
+### 1.1. Commonly Confused States
 
-- **Running/Started:** nền tảng báo VM đã được bật hoặc đang hoạt động.
-- **Reachable:** một đường mạng cụ thể tới máy hoặc cổng cụ thể hoạt động.
-- **Managed:** management agent có thể nhận lệnh hoặc gửi heartbeat.
-- **Ready:** máy/ứng dụng đạt điều kiện nhận traffic theo health check.
-- **Healthy:** tập hợp các kiểm tra kỹ thuật và nghiệp vụ đang đạt ngưỡng.
-- **Deployed:** artifact/release đã được cài hoặc process đã nạp phiên bản đó.
-- **Verified:** có bằng chứng runtime cho thấy máy đang chạy đúng release/config cần thiết.
+- **Running/Started:** the platform reports the VM is powered on or active.
+- **Reachable:** a specific network path to a machine or port works.
+- **Managed:** the management agent can receive commands or send heartbeats.
+- **Ready:** the machine/application meets criteria to receive traffic per health checks.
+- **Healthy:** the suite of technical and business checks is passing within thresholds.
+- **Deployed:** the artifact/release was installed or loaded by the process.
+- **Verified:** runtime evidence confirms the machine runs the exact expected release/config.
 
-Một VM có thể `Running` nhưng `Unreachable`; một VM `Reachable` nhưng `NotReady`; một deployment job có thể `Succeeded` trong khi một số target không gửi kết quả xác minh. Trong báo cáo, ghi đúng từng trạng thái thay vì gộp tất cả thành “server up”.
+A VM can be `Running` yet `Unreachable`; `Reachable` yet `NotReady`; a deployment job can report `Succeeded` while some targets failed to report verification results. Reports should record exact states rather than lumping everything into "server up".
 
-### 1.2. Không dùng ping làm health check duy nhất
+### 1.2. Never Use Ping as the Sole Health Check
 
-ICMP có thể bị chặn bởi network policy, firewall hoặc provider. Ping thất bại chỉ cho biết ICMP echo không nhận được phản hồi theo đường kiểm tra đó. Máy vẫn có thể phục vụ HTTPS hoặc SSH. Ngược lại, ping thành công chỉ chứng minh ICMP phản hồi, không chứng minh port ứng dụng mở hoặc request nghiệp vụ thành công.
+ICMP may be blocked by network policies, firewalls, or providers. A failed ping only indicates ICMP echo received no reply along that probe path; the machine may still serve HTTPS or SSH. Conversely, a successful ping proves only ICMP reachability—not that application ports are listening or business requests succeed.
 
-Kiểm tra đúng giao thức và port cần thiết: TCP 22 cho SSH, 3389 cho RDP, 5985/5986 cho WinRM, hoặc port ứng dụng/load balancer. Với service HTTP, kiểm tra endpoint và response semantics; một HTTP 200 từ trang tĩnh không chứng minh luồng nghiệp vụ chính hoạt động.
+Probe the required protocol and port: TCP 22 for SSH, 3389 for RDP, 5985/5986 for WinRM, or application/load balancer ports. For HTTP services, verify the endpoint and response semantics; an HTTP 200 from a static page does not prove core business flows work.
 
-## 2. Xác định phạm vi trước khi sửa
+## 2. Scope the Problem Before Fixing
 
-Khi có cảnh báo máy không liên lạc được hoặc release không đồng nhất, bắt đầu bằng việc xác định phạm vi. Một máy lỗi đơn lẻ có thể là guest OS; hàng loạt máy trong cùng subnet có thể là route, firewall hoặc NAT; nhiều zone cùng lỗi có thể liên quan control plane hoặc một dependency dùng chung.
+When alerted about unreachable machines or version drift, start by scoping impact. A single failing machine points toward guest OS; multiple machines in one subnet point toward routes, firewalls, or NAT; multi-zone failures suggest control plane or shared dependency outages.
 
-### 2.1. Câu hỏi phân loại ban đầu
+### 2.1. Initial Triage Questions
 
-1. Có bao nhiêu máy bị ảnh hưởng và tỷ lệ trong fleet là bao nhiêu?
-2. Máy thuộc cùng subnet, security group, VLAN, zone, region hay image family không?
-3. Sự cố bắt đầu trước, trong hay sau một release/infra change?
-4. Cloud console/hypervisor báo power state và health check gì?
-5. Máy còn phục vụ qua load balancer hoặc kết nối hiện hữu không?
-6. Chỉ management agent mất heartbeat hay cả SSH/RDP và application port đều mất?
-7. Máy có dữ liệu local, volume attach, quorum membership hoặc vai trò stateful không?
-8. Có thay đổi route, DNS, firewall, certificate, IAM, image, kernel hoặc agent gần đây không?
+1. How many machines are affected and what fraction of the fleet is impacted?
+2. Do affected machines share a subnet, security group, VLAN, zone, region, or image family?
+3. Did the issue start before, during, or after a release/infrastructure change?
+4. What do cloud console/hypervisor power states and health checks report?
+5. Are machines still serving via the load balancer or existing connections?
+6. Did only the management agent lose heartbeat, or did SSH/RDP and app ports also drop?
+7. Do the machines hold local data, attached volumes, quorum membership, or stateful roles?
+8. Were routes, DNS, firewalls, certificates, IAM, images, kernels, or agents changed recently?
 
-### 2.2. Chia nhóm target theo bằng chứng
+### 2.2. Group Targets by Evidence
 
-| Nhóm | Dấu hiệu | Hành động ban đầu |
+| Group | Symptoms | Initial Action |
 |---|---|---|
-| A — Healthy và verified | Quản trị được, app health đạt, release ID đúng | Tiếp tục phục vụ nếu SLO và policy cho phép |
-| B — Reachable nhưng unhealthy | SSH/RDP được, OS chạy nhưng app/probe lỗi | Drain traffic, điều tra guest/app, giữ bằng chứng |
-| C — Agent-only failure | App/OS vẫn hoạt động nhưng deployment agent mất heartbeat | Không coi máy là đã deploy; dùng kênh quản trị khác để xác minh |
-| D — Network unreachable | Không kết nối được qua các port dự kiến | Kiểm tra network path và out-of-band console |
-| E — OS/instance unhealthy | Boot failure, kernel panic, disk error hoặc provider host check fail | Cô lập; thu thập boot/serial/provider evidence; lập phương án phục hồi |
-| F — Unknown state | Telemetry thiếu, kết quả job mâu thuẫn hoặc máy có thể vẫn chạy | Đưa ra khỏi traffic/rollout target cho tới khi xác minh |
+| A — Healthy and verified | Manageable, app health passes, release ID matches | Keep serving if SLOs and policies allow |
+| B — Reachable but unhealthy | SSH/RDP works, OS runs, yet app/probes fail | Drain traffic, investigate guest/app, preserve evidence |
+| C — Agent-only failure | App/OS still operate, yet deployment agent lost heartbeat | Do not mark deployed; verify via alternate admin channel |
+| D — Network unreachable | Cannot connect on expected ports | Inspect network paths and out-of-band console |
+| E — OS/instance unhealthy | Boot failure, kernel panic, disk errors, or host check failure | Isolate; collect boot/serial/provider evidence; plan recovery |
+| F — Unknown state | Missing telemetry, conflicting job outputs, or machine may still run | Remove from traffic/rollout targets until verified |
 
-Không gán nhóm chỉ từ một tín hiệu. Ghi thời điểm, nguồn dữ liệu và mức tin cậy của mỗi kết luận.
+Never assign a group from a single signal. Log timestamps, data sources, and confidence levels for every determination.
 
-### 2.3. Xác định thay đổi tương quan
+### 2.3. Identify Correlated Changes
 
-Đối chiếu timeline của deployment với:
+Correlate the deployment timeline against:
 
-- Thay đổi image/AMI/template hoặc bản vá OS.
-- Thay đổi network route, firewall, security group, NACL, VLAN hoặc DNS.
-- Certificate, SSH key, IAM role, service account hoặc secret rotation.
-- Agent upgrade, policy update, endpoint protection hoặc EDR.
-- Kernel/driver update, disk resize, filesystem change.
-- Autoscaling, host maintenance, zone event hoặc quota exhaustion.
+- Image/AMI/template or OS patch updates.
+- Network routes, firewalls, security groups, NACLs, VLANs, or DNS changes.
+- Certificate, SSH key, IAM role, service account, or secret rotations.
+- Agent upgrades, policy updates, endpoint protection, or EDR changes.
+- Kernel/driver updates, disk resizes, or filesystem changes.
+- Autoscaling, host maintenance, zone events, or quota exhaustion.
 
-Tương quan thời gian giúp ưu tiên giả thuyết, nhưng chưa chứng minh nguyên nhân. Kiểm tra log/event và so sánh máy cùng cấu hình nhưng không bị ảnh hưởng.
+Time correlation prioritizes hypotheses, not proof. Inspect logs/events and compare against unaffected machines with identical configurations.
 
-## 3. Kiểm tra từ ngoài vào trong
+## 3. Inspecting Outside-In
 
-Đi từ lớp quan sát được mà không cần truy cập guest tới lớp bên trong. Cách này giúp tránh thay đổi máy khi chưa biết sự cố nằm ở đâu.
+Move from externally observable layers without touching the guest toward internal layers. This avoids altering machine state before knowing where the fault lies.
 
-### 3.1. Cloud hoặc hypervisor control plane
+### 3.1. Cloud or Hypervisor Control Plane
 
-Xác minh:
+Verify:
 
-- Instance ID, project/account, region/zone và trạng thái power.
-- NIC, private/public IP, subnet, route table và attached security policy.
-- Boot disk/data disk có attach đúng và trạng thái volume ra sao.
-- Operation gần nhất: start, stop, resize, redeploy, snapshot, migration.
-- Provider health check, host maintenance, scheduled event hoặc quota error.
-- Serial/boot diagnostics và guest agent status nếu nền tảng cung cấp.
+- Instance ID, project/account, region/zone, and power state.
+- NICs, private/public IPs, subnets, route tables, and attached security policies.
+- Boot/data disk attachments and volume states.
+- Recent operations: start, stop, resize, redeploy, snapshot, migration.
+- Provider health checks, host maintenance, scheduled events, or quota errors.
+- Serial/boot diagnostics and guest agent status if provided by the platform.
 
-Nếu control plane đang xử lý một operation dài, không gửi lệnh start/stop/rebuild trùng lặp khi chưa xác nhận operation trước đã hoàn tất. Ghi operation ID và trạng thái cuối cùng.
+If the control plane has a long-running operation in flight, do not send duplicate start/stop/rebuild commands before confirming the prior operation finished. Record the operation ID and final status.
 
-### 3.2. DNS và định tuyến
+### 3.2. DNS and Routing
 
-Kiểm tra tên máy có phân giải về IP dự kiến không, TTL có khiến client giữ IP cũ không, route từ client/bastion tới subnet có tồn tại không và return route có đúng không. Với kết nối qua VPN, peering hoặc transit gateway, kiểm tra cả hai chiều.
+Verify hostnames resolve to expected IPs, check whether TTLs cause clients to hold stale IPs, confirm routes exist from client/bastion to the subnet, and verify return routes. Across VPNs, peering, or transit gateways, verify both directions.
 
-Các câu hỏi hữu ích:
+Helpful checks:
 
-- DNS record có vừa đổi trong release không?
-- Private DNS zone có được liên kết với đúng VPC/VNet không?
-- Route tới subnet/peer có bị thay thế hoặc mất propagation không?
-- NAT gateway, VPN tunnel hoặc gateway có lỗi không?
-- Network ACL có cho phép cả chiều đi và chiều về không?
+- Did a DNS record change during the release?
+- Is the private DNS zone associated with the right VPC/VNet?
+- Was a subnet/peer route replaced or lost propagation?
+- Are NAT gateways, VPN tunnels, or gateways failing?
+- Do Network ACLs permit both ingress and egress/return paths?
 
-### 3.3. Firewall và security policy
+### 3.3. Firewalls and Security Policies
 
-Kiểm tra rule ở mọi lớp có thể áp dụng:
+Check rules at every applicable layer:
 
-- Cloud security group/firewall policy.
-- Subnet ACL hoặc network policy.
-- Host firewall trong Linux/Windows.
-- Bastion, VPN, proxy hoặc endpoint security agent.
-- Load balancer listener và backend health policy.
+- Cloud security groups/firewall policies.
+- Subnet ACLs or network policies.
+- Host firewalls on Linux/Windows.
+- Bastions, VPNs, proxies, or endpoint security agents.
+- Load balancer listeners and backend health policies.
 
-Một rule ingress mở port nhưng egress/return path bị chặn vẫn có thể làm kết nối timeout. Phân biệt `connection refused` (thường có phản hồi từ host nhưng không có listener hoặc bị reject) với timeout (có thể bị drop, route lỗi hoặc host không phản hồi). Đây là dấu hiệu định hướng, không phải kết luận tuyệt đối.
+An ingress rule opening a port with a blocked egress/return path still causes timeouts. Distinguish `connection refused` (usually a host response with no listener or explicit reject) from timeouts (dropped packets, broken routes, or unresponsive host). Use these as directional clues rather than absolute conclusions.
 
-### 3.4. TCP và application endpoint
+### 3.4. TCP and Application Endpoints
 
-Kiểm tra port từ đúng network vantage point. Probe từ laptop bên ngoài có thể khác kết quả từ bastion hoặc cùng subnet với load balancer. So sánh ít nhất một nguồn đang hoạt động và một nguồn bị lỗi.
+Probe ports from the appropriate network vantage point. Probing from an external laptop differs from probing from a bastion or the load balancer's subnet. Compare at least one working source against a failing one.
 
-Với HTTP(S), kiểm tra DNS, TCP handshake, TLS handshake, certificate validity/SAN, HTTP status và response body/contract. Nếu TLS lỗi, không vô hiệu hóa xác minh certificate trong production để “làm cho probe xanh”; tìm nguyên nhân chain, hostname, expiry hoặc clock.
+For HTTP(S), check DNS, TCP handshake, TLS handshake, certificate validity/SANs, HTTP status, and response body/contract. If TLS fails, never disable certificate verification in production to "turn probes green"; trace the chain, hostname, expiry, or clock issue.
 
-## 4. Chẩn đoán Linux guest OS
+## 4. Diagnosing Linux Guest OS
 
-Khi có SSH, serial console hoặc kênh quản trị khác, thu thập dữ liệu trước khi restart service hoặc reboot. Nếu máy không có console access, chuyển sang phần out-of-band và provider diagnostics.
+Once SSH, serial console, or another admin channel works, collect diagnostics before restarting services or rebooting. If console access is unavailable, use out-of-band channels and provider diagnostics.
 
-### 4.1. Tình trạng boot và kernel
+### 4.1. Boot and Kernel Status
 
 ```bash
 uptime
@@ -154,9 +154,9 @@ journalctl -b -p warning..alert --no-pager
 dmesg -T | tail -n 100
 ```
 
-Tìm dấu hiệu boot loop, kernel panic, OOM kill, filesystem error, driver failure hoặc service phụ thuộc không khởi động. `uptime` cao không chứng minh hệ thống khỏe; nó chỉ cho biết thời gian chạy và load average.
+Look for boot loops, kernel panics, OOM kills, filesystem errors, driver failures, or failed dependent services. High `uptime` does not prove health; it reports only run duration and load averages.
 
-### 4.2. CPU, memory, disk và inode
+### 4.2. CPU, Memory, Disk, and Inodes
 
 ```bash
 free -h
@@ -166,9 +166,9 @@ top -b -n 1 | head -n 30
 ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head
 ```
 
-Disk hoặc inode đầy có thể khiến SSH login, logging, package manager, agent và ứng dụng cùng lỗi. Memory pressure có thể kích hoạt OOM killer; CPU saturation có thể làm SSH/agent timeout dù network vẫn thông. Đối chiếu metric theo thời gian với lúc bắt đầu sự cố.
+Full disks or exhausted inodes break SSH logins, logging, package managers, agents, and apps alike. Memory pressure triggers the OOM killer; CPU saturation causes SSH/agent timeouts despite intact networking. Align resource metrics on a timeline against incident onset.
 
-### 4.3. Interface, route và listener
+### 4.3. Interfaces, Routes, and Listeners
 
 ```bash
 ip addr
@@ -178,9 +178,9 @@ ss -lntp
 ss -s
 ```
 
-Xác minh NIC có đúng địa chỉ, default route có tồn tại, route policy không đổi và service đang listen trên địa chỉ/port cần thiết. Một daemon chỉ bind `127.0.0.1` sẽ không nhận kết nối từ mạng dù process đang chạy.
+Verify NIC addresses, default routes, unchanged routing policies, and services listening on expected addresses/ports. A daemon bound only to `127.0.0.1` will reject network traffic even while running.
 
-### 4.4. SSH và management agent
+### 4.4. SSH and Management Agents
 
 ```bash
 systemctl status sshd --no-pager
@@ -188,33 +188,33 @@ journalctl -u sshd -b --no-pager | tail -n 100
 systemctl --type=service --state=running | grep -Ei 'agent|guest|cloud|deploy|config'
 ```
 
-Tên service agent phụ thuộc image và nền tảng. Xác định đúng tên service từ inventory/image documentation hoặc package list của máy. Kiểm tra agent có chạy, có lỗi certificate/credential, DNS, clock skew, proxy hoặc endpoint outbound bị chặn không.
+Agent service names depend on image and platform. Look up exact names in inventory/image docs or installed packages. Check if the agent runs, or hits certificate/credential errors, DNS, clock skew, proxies, or blocked outbound endpoints.
 
-Không copy private key, token hoặc nội dung secret vào ticket/log. Khi cần xác minh credential, dùng metadata, fingerprint an toàn hoặc quy trình secret manager.
+Never copy private keys, tokens, or secret contents into tickets/logs. Use metadata, safe fingerprints, or secret manager workflows to verify credentials.
 
-### 4.5. Clock và certificate
+### 4.5. Clocks and Certificates
 
 ```bash
 timedatectl status
 date -u
 ```
 
-Clock lệch có thể làm TLS, Kerberos, signed request, token expiry và log correlation lỗi. Kiểm tra NTP/time sync và certificate chain, expiry, SAN. Không sửa đồng hồ thủ công khi chưa biết cơ chế time sync của nền tảng.
+Clock skew breaks TLS, Kerberos, signed requests, token expiration, and log correlation. Check NTP/time sync alongside certificate chains, expiry, and SANs. Never adjust clocks manually without understanding the platform's time sync mechanism.
 
-### 4.6. Cloud-init và boot configuration
+### 4.6. Cloud-Init and Boot Configuration
 
 ```bash
 cloud-init status --long
 journalctl -u cloud-init -b --no-pager
 ```
 
-Nếu image khởi tạo bằng cloud-init, kiểm tra user-data, package install, network config và script boot. Một script lỗi có thể làm agent hoặc service chưa được cài. Không chạy lại toàn bộ user-data một cách mù quáng: script có thể không idempotent và lặp thao tác tạo user, disk, credential hoặc data migration.
+If initialized via `cloud-init`, inspect user-data, package installs, network config, and boot scripts. A failed script can leave agents or services uninstalled. Never blindly re-run all user-data: non-idempotent scripts can duplicate users, disks, credentials, or data migrations.
 
-## 5. Chẩn đoán Windows guest OS
+## 5. Diagnosing Windows Guest OS
 
-Khi có RDP, WinRM hoặc console, thu thập trạng thái trước khi restart. Nếu RDP không vào được, kiểm tra WinRM/serial/console và provider diagnostics theo quyền được cấp.
+When RDP, WinRM, or console is available, gather state before restarting. If RDP fails, check WinRM/serial/console and provider diagnostics per granted permissions.
 
-### 5.1. Network và route
+### 5.1. Network and Routes
 
 ```powershell
 Get-NetIPConfiguration
@@ -224,9 +224,9 @@ Test-NetConnection -ComputerName <target-host> -Port 3389
 Test-NetConnection -ComputerName <target-host> -Port 5986
 ```
 
-Thay `<target-host>` bằng hostname/IP thực tế. Kiểm tra địa chỉ, gateway, DNS, route và profile firewall. Port 3389 thường dùng cho RDP; 5986 thường dùng cho WinRM qua HTTPS. Kết quả `TcpTestSucceeded` chỉ xác nhận kết nối TCP tới port đó từ máy chạy lệnh.
+Replace `<target-host>` with the actual hostname/IP. Check addresses, gateways, DNS, routes, and firewall profiles. Port 3389 is standard for RDP; 5986 for WinRM over HTTPS. `TcpTestSucceeded` confirms only TCP connectivity from the source machine.
 
-### 5.2. Service và event log
+### 5.2. Services and Event Logs
 
 ```powershell
 Get-Service | Where-Object {$_.Status -ne 'Running'}
@@ -234,9 +234,9 @@ Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2,3} -MaxEvents 100
 Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2,3} -MaxEvents 100
 ```
 
-Tìm service startup failure, disk/NTFS error, service control timeout, driver failure, reboot bất thường và application exception. Không giả định mọi service không chạy đều là lỗi; một số service được cấu hình Manual hoặc Trigger Start.
+Look for service startup failures, disk/NTFS errors, service control timeouts, driver failures, unexpected reboots, and application exceptions. Do not assume every stopped service is broken; some use Manual or Trigger Start.
 
-### 5.3. Disk, memory và OS details
+### 5.3. Disk, Memory, and OS Details
 
 ```powershell
 Get-Volume
@@ -244,356 +244,356 @@ Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,LastBootUp
 Get-Process | Sort-Object CPU -Descending | Select-Object -First 15
 ```
 
-Kiểm tra volume gần đầy, boot time thay đổi, process chiếm CPU/memory và event liên quan paging/OOM. Với hệ thống có nhiều volume hoặc mount point, xác minh đúng volume chứa log, temp, pagefile và application data.
+Check near-full volumes, unexpected boot times, high CPU/memory processes, and paging/OOM events. On systems with multiple volumes or mount points, verify which volume hosts logs, temp files, pagefiles, and application data.
 
-### 5.4. RDP/WinRM và deployment agent
+### 5.4. RDP/WinRM and Deployment Agents
 
-Kiểm tra service tương ứng, listener, certificate và firewall. Nếu RDP lỗi nhưng WinRM còn hoạt động, có thể dùng kênh quản trị được phê duyệt để thu thập dữ liệu. Nếu cả hai lỗi, dùng console hoặc công cụ quản lý ngoài băng.
+Inspect the corresponding services, listeners, certificates, and firewalls. If RDP fails while WinRM works, gather diagnostics over the approved admin channel. If both fail, use the console or out-of-band management tools.
 
-Không bật RDP/WinRM rộng ra Internet để khắc phục nhanh. Dùng bastion/VPN, giới hạn source IP, xác thực mạnh và audit session.
+Never open RDP/WinRM broadly to the Internet for a quick fix. Use bastions/VPNs, restricted source IPs, strong authentication, and session auditing.
 
-## 6. Khi không SSH/RDP được: out-of-band recovery
+## 6. When SSH/RDP Fails: Out-of-Band Recovery
 
-Out-of-band là kênh quản trị không phụ thuộc đường truy cập ứng dụng thông thường. Tùy cloud/hypervisor, kênh có thể là serial console, boot diagnostics, VM screenshot, hypervisor console, rescue mode hoặc management service dùng control plane.
+Out-of-band refers to administrative channels independent of normal application access paths. Depending on the cloud/hypervisor, this includes serial consoles, boot diagnostics, VM screenshots, hypervisor consoles, rescue mode, or control-plane management services.
 
-### 6.1. Quy trình an toàn
+### 6.1. Safe Procedure
 
-1. Xác minh đúng instance ID, environment, zone và owner.
-2. Ghi lại power state, NIC, disk attachment, provider health và operation đang chạy.
-3. Kiểm tra scheduled maintenance/host event hoặc platform incident.
-4. Mở console/serial log và xác định boot state.
-5. Chụp/ghi nhận lỗi màn hình, kernel, bootloader hoặc Windows recovery.
-6. Nếu cần rescue disk, xác minh volume snapshot/backup policy và bảo toàn original disk.
-7. Chỉ thay đổi boot/network/disk sau khi đã có phương án khôi phục và owner phê duyệt theo runbook.
-8. Sau khi guest hoạt động, xác minh network, agent, application và release ID độc lập.
+1. Confirm exact instance ID, environment, zone, and owner.
+2. Record power state, NICs, disk attachments, provider health, and active operations.
+3. Check for scheduled maintenance/host events or platform incidents.
+4. Open console/serial logs and identify boot state.
+5. Capture/record screen errors, kernel panics, bootloader issues, or Windows recovery screens.
+6. If a rescue disk is needed, verify volume snapshot/backup policies and preserve the original disk.
+7. Modify boot/network/disk settings only with a recovery plan and owner approval per runbook.
+8. Once the guest recovers, independently verify networking, agents, application, and release ID.
 
-### 6.2. Những hành động cần tránh khi trạng thái chưa rõ
+### 6.2. Actions to Avoid When State Is Uncertain
 
-- Không reboot hàng loạt chỉ vì ping/SSH timeout.
-- Không detach data disk khi chưa xác minh máy cũ đã dừng ghi.
-- Không attach cùng một filesystem read-write vào hai VM trừ khi storage/application được thiết kế rõ cho multi-attach và fencing.
-- Không restore snapshot lên cùng địa chỉ dịch vụ trong khi instance cũ có thể vẫn ghi dữ liệu.
-- Không xóa/recreate instance trước khi xác định dữ liệu local, ephemeral disk, identity và network dependency.
-- Không đổi firewall/security group rộng cho toàn fleet để sửa một máy.
+- Never mass-reboot machines simply due to ping/SSH timeouts.
+- Never detach data disks before confirming the old machine stopped writing.
+- Never attach the same read-write filesystem to two VMs unless storage/applications are explicitly built for multi-attach and fencing.
+- Never restore a snapshot to the same service address while the old instance might still write data.
+- Never delete/recreate instances before checking local data, ephemeral disks, identities, and network dependencies.
+- Never widen firewall/security group rules fleet-wide to fix one machine.
 
-### 6.3. Fencing và split-brain
+### 6.3. Fencing and Split-Brain
 
-Với database, broker hoặc clustered service, một VM mất liên lạc không có nghĩa process đã dừng. Nếu node cũ vẫn chạy nhưng bị partition khỏi cluster, tạo một node thay thế cùng identity có thể gây split-brain hoặc ghi đồng thời.
+For databases, brokers, or clustered services, an unreachable VM does not mean the process stopped. If an old node keeps running while network-partitioned from the cluster, launching a replacement with the same identity can cause split-brain or concurrent writes.
 
-Trước khi failover:
+Before failover:
 
-- Xác định node còn quyền ghi hay không.
-- Dùng fencing mechanism được hệ thống hỗ trợ: revoke lease, power fence, storage reservation, cluster membership hoặc cloud instance isolation.
-- Kiểm tra quorum và replication lag.
-- Xác minh node cũ đã bị cô lập khỏi write path trước khi promote node thay thế.
-- Ghi epoch/term/leader identity theo cơ chế của ứng dụng nếu có.
+- Determine whether the node still holds write authority.
+- Use a supported fencing mechanism: lease revocation, power fencing, storage reservations, cluster membership removal, or cloud instance isolation.
+- Check quorum and replication lag.
+- Confirm the old node is isolated from the write path before promoting a replacement.
+- Record epoch/term/leader identity per application mechanism if available.
 
-Không dùng “đã timeout” làm bằng chứng fencing. Với stateful workload, tuân theo runbook của database/cluster cụ thể.
+Never treat "timed out" as proof of fencing. For stateful workloads, follow the specific database/cluster runbook.
 
-## 7. Kiểm tra deployment agent và trạng thái release
+## 7. Inspecting Deployment Agents and Release State
 
-Deployment agent là một lớp trung gian. Agent offline có thể khiến orchestrator không nhận được kết quả, trong khi application vẫn chạy. Agent online cũng không chứng minh artifact đã được kích hoạt thành công.
+The deployment agent is an intermediary layer. An offline agent can prevent the orchestrator from receiving results while the application keeps running. Conversely, an online agent does not prove the artifact activated properly.
 
-### 7.1. Các trạng thái cần lưu riêng
+### 7.1. States to Track Separately
 
-Một target inventory nên theo dõi tối thiểu:
+A target inventory should track at minimum:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Target ID | ID ổn định của VM/server, không chỉ hostname có thể đổi |
-| Desired release | Release ID/artifact digest dự kiến |
-| Observed release | Release ID/artifact digest được runtime xác nhận |
-| Config revision | Cấu hình thực tế mà service đã nạp |
-| Agent heartbeat | Thời điểm check-in gần nhất và agent version |
+| Target ID | Stable VM/server ID, not solely a mutable hostname |
+| Desired release | Intended release ID/artifact digest |
+| Observed release | Release ID/artifact digest confirmed by runtime |
+| Config revision | Actual configuration loaded by the service |
+| Agent heartbeat | Latest check-in timestamp and agent version |
 | Job state | Queued/running/succeeded/failed/timed out/unknown |
-| OS/instance state | Power, boot và guest health |
-| App health | Probe, load balancer và SLI |
-| Traffic state | In service, draining, quarantined hoặc disabled |
-| Verification time | Lúc xác minh cuối và nguồn bằng chứng |
+| OS/instance state | Power, boot, and guest health |
+| App health | Probes, load balancer state, and SLIs |
+| Traffic state | In service, draining, quarantined, or disabled |
+| Verification time | Last verification timestamp and evidence source |
 
-Không ghi `deployed=true` nếu chỉ biết job đã được gửi. Tách `command accepted`, `job executed`, `process restarted`, `runtime version verified` và `application healthy`.
+Never record `deployed=true` simply because a job was dispatched. Separate `command accepted`, `job executed`, `process restarted`, `runtime version verified`, and `application healthy`.
 
-### 7.2. Phân biệt timeout với failure
+### 7.2. Distinguishing Timeout from Failure
 
-Nếu agent không trả lời trong timeout, trạng thái đúng thường là `unknown` hoặc `timed_out`, không tự động là `failed` hay `succeeded`. Agent có thể mất mạng sau khi đã thực hiện một phần thao tác. Trước khi retry, cần kiểm tra idempotency và runtime state để tránh chạy lại migration, rotate key, delete directory hoặc restart không cần thiết.
+If an agent fails to respond within the timeout, the accurate state is `unknown` or `timed_out`, not automatically `failed` or `succeeded`. The agent may have dropped off the network mid-operation. Before retrying, verify idempotency and runtime state to avoid re-running migrations, rotating keys, deleting directories, or triggering unnecessary restarts.
 
-### 7.3. Kiểm tra runtime version
+### 7.3. Verifying Runtime Version
 
-Ưu tiên version metadata do process cung cấp, chẳng hạn:
+Prefer version metadata reported directly by the running process, such as:
 
-- Release ID và image/package digest.
+- Release ID and image/package digest.
 - Build/source commit.
 - Config revision.
 - Startup timestamp/process start time.
 - Deployment campaign ID.
 
-So sánh với orchestrator desired state và artifact registry. Không chỉ dựa vào file version text nếu file đó có thể được cập nhật trước khi process nạp binary mới.
+Compare against the orchestrator's desired state and artifact registry. Never rely solely on a text version file that could update before the process loads the new binary.
 
-### 7.4. Agent version và compatibility
+### 7.4. Agent Version and Compatibility
 
-Agent có thể mất khả năng tương thích với control plane sau một lần nâng cấp. Kiểm tra protocol/API version, certificate, token expiry, endpoint, proxy và policy. Duy trì kênh out-of-band để quản trị khi agent upgrade lỗi.
+An agent can lose control-plane compatibility after an upgrade. Check protocol/API versions, certificates, token expiry, endpoints, proxies, and policies. Maintain out-of-band admin channels in case an agent upgrade fails.
 
-## 8. Xử lý fleet ở trạng thái triển khai không đồng nhất
+## 8. Handling a Fleet in Inconsistent Deployment States
 
-Giả sử một release cập nhật 20 máy: 12 máy đã xác minh v2, 3 máy báo job timeout, 2 máy đang chạy v1 nhưng app vẫn healthy, 2 máy Pending do network và 1 máy không boot được. Không nên báo toàn bộ fleet đã thành công hoặc chạy lại cùng một lệnh trên cả 20 máy.
+Suppose a release updates 20 machines: 12 verified v2, 3 reported job timeout, 2 remain on healthy v1, 2 are Pending due to networking, and 1 failed to boot. Do not declare the fleet successful or blindly re-run the same command across all 20 machines.
 
-### 8.1. Dừng mở rộng blast radius
+### 8.1. Halt Blast Radius Expansion
 
-- Pause rollout và ngăn promotion sang batch/zone tiếp theo.
-- Giữ target inventory tại thời điểm pause.
-- Tắt auto-retry với thao tác chưa được chứng minh idempotent.
-- Giữ các máy đã verified phục vụ nếu SLO và compatibility cho phép.
-- Drain/quarantine máy unhealthy hoặc unknown khỏi load balancer.
-- Xác định release/config/schema có thể chạy đồng thời hay không.
+- Pause the rollout and block promotion to the next batch/zone.
+- Snapshot the target inventory at pause time.
+- Disable auto-retries for operations not proven idempotent.
+- Keep verified machines serving if SLOs and compatibility allow.
+- Drain/quarantine unhealthy or unknown machines from the load balancer.
+- Confirm whether releases/configs/schemas can run concurrently.
 
-### 8.2. Chia nhóm theo observed state
+### 8.2. Group by Observed State
 
-| Nhóm | Trạng thái | Xử lý |
+| Group | State | Handling |
 |---|---|---|
-| Verified new | Đang chạy v2 và app health đạt | Giữ phục vụ, theo dõi metric và dependency |
-| Verified old | Đang chạy v1, vẫn healthy | Giữ hoặc drain tùy compatibility/security và release policy |
-| Partial/unknown | Job timeout, agent mất liên lạc, chưa biết process version | Quarantine nếu không chứng minh được health/version; xác minh runtime trước retry |
-| Failed but reachable | Máy truy cập được nhưng install/startup lỗi | Giữ ngoài traffic, thu thập logs, sửa hoặc rollback theo runbook |
-| Unreachable | Không quản trị được, runtime state chưa rõ | Không đánh dấu hoàn tất; dùng out-of-band, giữ traffic disabled nếu health không xác nhận |
-| Fenced/rebuild candidate | OS/hardware/disk corruption hoặc state không an toàn | Chỉ rebuild/failover sau khi xác minh fencing và data recovery plan |
+| Verified new | Running v2 and app health passes | Keep serving; monitor metrics and dependencies |
+| Verified old | Running v1, still healthy | Keep or drain depending on compatibility/security and release policy |
+| Partial/unknown | Job timeout, lost agent contact, unknown process version | Quarantine if health/version cannot be proven; inspect runtime before retry |
+| Failed but reachable | Accessible machine, yet install/startup failed | Keep out of traffic; gather logs; fix or roll back per runbook |
+| Unreachable | Unmanageable, runtime state unclear | Do not mark complete; use out-of-band; keep traffic disabled if health unconfirmed |
+| Fenced/rebuild candidate | OS/hardware/disk corruption or unsafe state | Rebuild/fail over only after verifying fencing and data recovery plan |
 
-### 8.3. Xác định có thể chạy nhiều version cùng lúc không
+### 8.3. Determine Whether Mixed Versions Can Coexist
 
-Rolling deployment trên VM thường có giai đoạn v1 và v2 chạy song song. Điều này chỉ an toàn khi:
+Rolling deployments on VMs normally involve a phase where v1 and v2 run concurrently. This is safe only when:
 
-- API/message contract tương thích ngược trong khoảng rollout.
-- Database schema hỗ trợ cả hai version.
-- Session/cache format và encryption key tương thích.
-- Shared file/config không bị ghi đè theo kiểu phá hủy.
-- Job/worker không xử lý cùng một message hoặc schedule trùng lặp ngoài ý muốn.
-- Load balancer có thể phân biệt health và version.
+- API/message contracts remain backward-compatible during the rollout.
+- Database schemas support both versions.
+- Session/cache formats and encryption keys are compatible.
+- Shared files/configs are not destructively overwritten.
+- Jobs/workers do not double-process messages or schedules unexpectedly.
+- Load balancers can distinguish health and version.
 
-Nếu không tương thích, pause toàn bộ rollout và chọn maintenance/cutover hoặc migration theo expand-contract. Không ép fleet hội tụ bằng cách xóa ngay phiên bản cũ khi dữ liệu hoặc schema đã đổi.
+If incompatible, pause the entire rollout and use a controlled maintenance/cutover or expand-contract migration. Never force fleet convergence by immediately deleting the old version once data or schemas have diverged.
 
-### 8.4. Máy unreachable có thể vẫn đang nhận traffic
+### 8.4. Unreachable Machines May Still Receive Traffic
 
-Một máy có thể mất SSH do port quản trị bị chặn nhưng vẫn nhận traffic từ load balancer. Trước khi kết luận unreachable đồng nghĩa out of service, kiểm tra backend health và request telemetry. Nếu không thể xác minh app health, chủ động drain/quarantine bằng control plane của load balancer theo policy và ghi lại thời điểm.
+A machine may lose SSH due to blocked management ports while continuing to serve load balancer traffic. Before assuming unreachable equals out of service, inspect backend health and request telemetry. If app health cannot be verified, proactively drain/quarantine it via the load balancer control plane per policy and log the timestamp.
 
-Không xóa target khỏi inventory: cần giữ ID, release mong muốn và trạng thái chưa xác minh để khi máy trở lại có thể reconcile đúng.
+Never delete targets from inventory: preserve their IDs, desired releases, and unverified status so they can be reconciled accurately upon reconnection.
 
-## 9. Drain, quarantine và khôi phục traffic
+## 9. Draining, Quarantining, and Restoring Traffic
 
-### 9.1. Drain trước khi sửa máy
+### 9.1. Drain Before Repairing a Machine
 
-Với stateless service, drain máy lỗi khỏi load balancer để ngừng request mới và cho request hiện tại hoàn tất trong giới hạn. Kiểm tra connection draining, sticky session, WebSocket/gRPC và background job. Một backend `unhealthy` theo probe có thể tự bị loại, nhưng cần xác nhận chính sách health check thực tế.
+For stateless services, drain failing machines from the load balancer to stop new requests and let existing ones finish within limits. Check connection draining, sticky sessions, WebSockets/gRPC, and background jobs. Probes marking a backend `unhealthy` may auto-eject it, but verify actual health check policies.
 
 ### 9.2. Quarantine
 
-Quarantine nghĩa là máy không được tham gia traffic hoặc rollout cho tới khi đáp ứng điều kiện xác minh. Có thể dùng target group disable, maintenance flag, network isolation hoặc inventory state. Với stateful workload, quarantine phải phối hợp fencing và cluster membership; không cắt network tùy tiện nếu cluster cần quorum để phục hồi.
+Quarantine means a machine cannot participate in traffic or rollouts until verification criteria pass. This can use target group disabling, maintenance flags, network isolation, or inventory state. For stateful workloads, quarantine must coordinate with fencing and cluster membership; never sever networking arbitrarily if the cluster needs quorum to recover.
 
-### 9.3. Điều kiện đưa máy trở lại
+### 9.3. Criteria for Returning a Machine to Service
 
-Chỉ rejoin khi:
+Rejoin only when:
 
-- Instance/guest OS ổn định và không có boot/storage error.
-- Network path và management agent được xác minh.
-- Artifact digest/release ID và config revision đúng mục tiêu.
-- Secret/certificate còn hợp lệ và không bị revoke.
-- Database/schema/message contract tương thích.
-- Application readiness, synthetic test và business SLI đạt.
-- Máy không còn bị fencing/quarantine theo trạng thái control plane.
-- Health check/load balancer đã cập nhật đúng target.
+- Instance/guest OS is stable with no boot/storage errors.
+- Network paths and management agent are verified.
+- Artifact digest/release ID and config revision match targets.
+- Secrets/certificates are valid and unrevoked.
+- Database/schema/message contracts are compatible.
+- Application readiness, synthetic tests, and business SLIs pass.
+- Control-plane fencing/quarantine flags are cleared.
+- Health checks/load balancer reflect the updated target.
 
-Không chỉ bật lại instance rồi tự động cho nhận traffic. Dùng một bước admission/rejoin có kiểm soát.
+Never power a machine back on and allow traffic automatically. Use a controlled admission/rejoin gate.
 
-## 10. Chọn rollback, roll-forward hay rebuild
+## 10. Choosing Rollback, Roll-Forward, or Rebuild
 
-### 10.1. Rollback application
+### 10.1. Application Rollback
 
-Rollback về artifact trước nếu:
+Roll back to the previous artifact if:
 
-- Phiên bản trước vẫn tương thích schema/data/config hiện tại.
-- Artifact và config cũ còn được giữ và xác minh nguồn.
-- Secret/certificate cũ chưa bị revoke hoặc compromise.
-- Side effect của version mới có thể được xử lý.
-- Tất cả máy được rollback có thể được điều phối và xác minh.
+- The previous version remains compatible with current schemas/data/configs.
+- Old artifacts and configs remain retained and source-verified.
+- Old secrets/certificates are not revoked or compromised.
+- Side effects from the new version can be handled.
+- All rolled-back machines can be orchestrated and verified.
 
-Nếu một số máy unreachable, đừng ghi nhận rollback hoàn tất trên toàn fleet. Đánh dấu chúng unknown/quarantined và reconcile khi kết nối trở lại.
+If some machines remain unreachable, do not mark fleet rollback complete. Mark them unknown/quarantined and reconcile once connectivity returns.
 
-### 10.2. Roll-forward
+### 10.2. Roll-Forward
 
-Roll-forward phù hợp khi phiên bản cũ không còn tương thích với schema hoặc dữ liệu mới, hoặc khi sửa lỗi bằng release mới ít rủi ro hơn việc đảo ngược. Cần kiểm tra binary mới có tương thích với máy đã cập nhật và máy còn ở version cũ trong thời gian chuyển tiếp.
+Roll-forward fits when the old version is incompatible with new schemas or data, or when shipping a fixed release carries less risk than reverting. Verify the new binary is compatible with both updated and old-version machines during the transition.
 
 ### 10.3. Rebuild VM
 
-Rebuild khi OS/image bị hỏng, drift nghiêm trọng hoặc không thể phục hồi đáng tin cậy. Trước khi thay instance:
+Rebuild when OS/images suffer corruption, severe drift, or unreliable recovery. Before replacing an instance:
 
-- Xác định disk nào ephemeral và disk nào chứa dữ liệu cần giữ.
-- Lưu log/forensic evidence nếu cần điều tra.
-- Xác minh instance cũ đã dừng hoặc bị fencing.
-- Bảo toàn identity, DNS, IP, IAM role, certificates và attached storage theo policy.
-- Tạo từ image đã được kiểm chứng và cấu hình declarative.
-- Restore/mount data theo runbook.
-- Đăng ký target mới và xác minh release trước khi nhận traffic.
+- Identify ephemeral disks versus disks holding data to preserve.
+- Save logs/forensic evidence if investigation is needed.
+- Confirm the old instance stopped or is fenced.
+- Preserve identity, DNS, IPs, IAM roles, certificates, and attached storage per policy.
+- Provision from a verified image and declarative configuration.
+- Restore/mount data per runbook.
+- Register the new target and verify the release before accepting traffic.
 
-Rebuild VM không thay thế database restore. Snapshot VM cũng không nhất thiết là backup ứng dụng nhất quán; dữ liệu database cần backup/PITR và kiểm tra khả năng phục hồi riêng.
+Rebuilding a VM does not replace database restoration. VM snapshots are not necessarily application-consistent backups; databases require separate backup/PITR and restore testing.
 
-### 10.4. Ma trận quyết định
+### 10.4. Decision Matrix
 
-| Bằng chứng | Hướng xử lý ưu tiên | Điều kiện |
+| Evidence | Preferred Action | Conditions |
 |---|---|---|
-| App lỗi sau release, OS và agent khỏe | Rollback hoặc roll-forward | Đã xác minh compatibility và side effects |
-| Agent offline nhưng app healthy/version đúng | Khôi phục agent sau khi giữ service an toàn | Có out-of-band access và agent trust hợp lệ |
-| Network policy chặn cổng quản trị | Sửa rule đúng scope | Xác nhận app path và return route; review security |
+| App fails post-release; OS and agent healthy | Rollback or roll-forward | Compatibility and side effects verified |
+| Agent offline, yet app healthy/version accurate | Restore agent after keeping service safe | Out-of-band access and valid agent trust exist |
+| Network policy blocks admin ports | Fix appropriately scoped rules | Verify app paths and return routes; security review |
 | OS boot/disk corruption | Rescue/rebuild | Data preserved, old writer fenced |
-| Instance state unknown, có thể còn ghi | Fencing trước failover | Quorum/storage policy được tuân thủ |
-| Secret/certificate compromise | Rotate/revoke và roll-forward nếu cần | Không rollback về credential bị lộ |
-| Schema không tương thích version cũ | Roll-forward/compatibility migration | Có plan cho toàn bộ mixed fleet |
+| Instance state unknown, may still write | Fence before failover | Quorum/storage policies respected |
+| Secret/certificate compromise | Rotate/revoke and roll-forward if needed | Never roll back to leaked credentials |
+| Schema incompatible with old version | Roll-forward/compatibility migration | Plan covers the entire mixed fleet |
 
-## 11. Runbook sự cố: VM không liên lạc được trong rollout
+## 11. Incident Runbook: Unreachable VM During Rollout
 
-Runbook mẫu cho on-call/release owner. Điều chỉnh theo cloud, hypervisor, OS và service thực tế.
+Sample runbook for on-call/release owners. Adapt to actual cloud, hypervisor, OS, and service specifics.
 
 ### 11.1. Containment
 
-1. Ghi incident ID, release ID, target ID, thời điểm và người điều phối.
-2. Pause rollout; chặn promotion tới batch tiếp theo.
-3. Xác định target bị ảnh hưởng và trạng thái traffic hiện tại.
-4. Drain/quarantine target không chứng minh được app health.
-5. Giữ lại deployment job/log/agent heartbeat và provider operation history.
-6. Nếu stateful, xác định fencing/quorum trước mọi thao tác stop/start/failover.
+1. Record incident ID, release ID, target ID, timestamp, and incident commander.
+2. Pause rollout; block promotion to subsequent batches.
+3. Identify affected targets and current traffic state.
+4. Drain/quarantine targets that cannot prove app health.
+5. Preserve deployment jobs/logs/agent heartbeats and provider operation history.
+6. If stateful, verify fencing/quorum before any stop/start/failover.
 
-### 11.2. Triage theo lớp
+### 11.2. Layered Triage
 
-1. Kiểm tra instance/power/host health và scheduled event.
-2. Kiểm tra DNS, route, security policy, firewall và TCP port từ đúng vantage point.
-3. Kiểm tra load balancer backend health và application telemetry.
-4. Dùng serial/console/rescue để kiểm tra guest OS nếu cần.
-5. Kiểm tra disk, memory, CPU, boot log, OS service và clock.
-6. Kiểm tra deployment agent, heartbeat, job state và credential expiry.
-7. Đọc runtime release/config metadata và so với desired state.
+1. Inspect instance/power/host health and scheduled events.
+2. Inspect DNS, routes, security policies, firewalls, and TCP ports from the right vantage point.
+3. Check load balancer backend health and application telemetry.
+4. Use serial/console/rescue to inspect the guest OS if needed.
+5. Inspect disk, memory, CPU, boot logs, OS services, and clocks.
+6. Inspect deployment agent, heartbeats, job states, and credential expiry.
+7. Read runtime release/config metadata and compare against desired state.
 
-### 11.3. Quyết định phục hồi
+### 11.3. Recovery Decision
 
-- **Network-only:** sửa đúng route/rule, kiểm tra hai chiều, xác nhận không mở rộng quyền quá mức.
-- **Agent-only:** khôi phục agent qua kênh an toàn; xác minh job/runtime state trước khi retry.
-- **Application failure:** giữ máy ngoài traffic, rollback/roll-forward theo compatibility.
-- **OS failure:** dùng console/rescue, bảo toàn dữ liệu và quyết định rebuild.
-- **Stateful unknown:** fence trước khi promote node thay thế hoặc attach volume.
+- **Network-only:** fix targeted routes/rules, verify bidirectional connectivity, ensure permissions are not over-broadened.
+- **Agent-only:** restore agent via secure channel; check job/runtime state before retrying.
+- **Application failure:** keep machine out of traffic; roll back/roll forward per compatibility.
+- **OS failure:** use console/rescue, preserve data, and decide on rebuild.
+- **Stateful unknown:** fence before promoting replacement nodes or attaching volumes.
 
-### 11.4. Verification và đóng sự cố
+### 11.4. Verification and Closure
 
-1. Kiểm tra guest OS, network và agent heartbeat.
-2. Xác minh release ID/artifact digest/config revision tại runtime.
-3. Kiểm tra application readiness và synthetic transaction.
-4. Kiểm tra load balancer backend và traffic distribution.
-5. Theo dõi error/latency, queue lag, database connection và business outcome.
-6. Chỉ đưa target trở lại fleet sau admission/rejoin gate.
-7. Đối chiếu inventory: target verified, failed, unknown và quarantined.
-8. Ghi root cause, timeline, action, evidence và follow-up.
+1. Verify guest OS, network, and agent heartbeats.
+2. Confirm runtime release ID/artifact digest/config revision.
+3. Verify application readiness and synthetic transactions.
+4. Check load balancer backends and traffic distribution.
+5. Monitor errors/latency, queue lag, database connections, and business outcomes.
+6. Rejoin targets to the fleet only after passing admission/rejoin gates.
+7. Reconcile inventory: verified, failed, unknown, and quarantined targets.
+8. Document root cause, timeline, actions, evidence, and follow-ups.
 
-## 12. Ví dụ: fleet có nhiều version sau khi agent mất kết nối
+## 12. Example: Multi-Version Fleet After Agent Disconnect
 
-Một release `orders-api-v18` triển khai tới 30 VM theo batch 5. Sau batch thứ ba, 10 máy đã xác minh v18, 5 máy chạy v17 và healthy, 5 máy agent timeout, 5 máy báo startup failure, 5 máy chưa nhận lệnh. Cùng lúc, dashboard orchestrator chỉ hiển thị `Deploying`.
+A release `orders-api-v18` deploys to 30 VMs in batches of 5. After batch three, 10 machines verify v18, 5 run healthy v17, 5 report agent timeouts, 5 report startup failures, and 5 have not received commands yet. Meanwhile, the orchestrator dashboard simply displays `Deploying`.
 
-Quy trình xử lý:
+Resolution workflow:
 
-1. Pause release để không đưa thêm target vào trạng thái không đồng nhất.
-2. Đối chiếu target inventory theo VM ID, không chỉ hostname.
-3. Kiểm tra app health/load balancer của 10 máy v18 và 5 máy v17.
-4. Drain 5 máy startup failure; thu thập service logs và disk/CPU evidence.
-5. Với 5 máy agent timeout, kiểm tra SSH/console và runtime version. Nếu v18 đã chạy và app healthy, ghi nhận verified sau khi agent được phục hồi; nếu chưa rõ, giữ unknown/quarantine.
-6. Với 5 máy chưa nhận lệnh, giữ v17 nếu v17 còn tương thích và policy cho phép.
-7. Kiểm tra schema/message compatibility giữa v17 và v18. Nếu tương thích, có thể phục hồi theo batch nhỏ; nếu không, chọn migration/cutover có kiểm soát.
-8. Sửa nguyên nhân agent/startup, thử trên một máy canary.
-9. Tiếp tục rollout theo batch khi health gate đạt; hoặc rollback v18 nếu có lỗi release và compatibility cho phép.
-10. Sau cùng, đối chiếu cả 30 target: release, config, agent, OS, app health và traffic state.
+1. Pause the release to prevent more targets from entering inconsistent states.
+2. Reconcile target inventory by VM ID, not merely hostname.
+3. Verify app/load balancer health for the 10 v18 machines and 5 v17 machines.
+4. Drain the 5 startup-failure machines; gather service logs and disk/CPU evidence.
+5. For the 5 agent-timeout machines, check SSH/console and runtime version. If v18 is running and healthy, record verified once the agent recovers; if unclear, keep unknown/quarantined.
+6. For the 5 uncommanded machines, retain v17 if compatible and permitted by policy.
+7. Verify schema/message compatibility between v17 and v18. If compatible, recover in small batches; if not, execute a controlled migration/cutover.
+8. Fix the root cause of agent/startup failures and test on one canary machine.
+9. Resume batch rollout once health gates pass; or roll back v18 if release defects exist and compatibility permits.
+10. Finally, reconcile all 30 targets: release, config, agent, OS, app health, and traffic state.
 
-Không kết luận deployment thành công chỉ vì 10 máy v18 khỏe hoặc pipeline kết thúc. Trạng thái fleet chỉ hoàn tất khi tất cả target nằm trong một trạng thái được chấp nhận và có bằng chứng rõ ràng; target unknown phải được xử lý hoặc ghi nhận ngoại lệ có owner.
+Never declare deployment successful simply because 10 v18 machines are healthy or the pipeline exited. Fleet state is complete only when every target resides in an accepted state with clear evidence; unknown targets must be resolved or logged as owned exceptions.
 
-## 13. Observability và inventory cho fleet
+## 13. Fleet Observability and Inventory
 
-### 13.1. Heartbeat không thay thế health
+### 13.1. Heartbeat Does Not Replace Health
 
-Agent heartbeat nên chứa target ID, agent version, timestamp, last job ID và trạng thái kết nối. Nhưng heartbeat chỉ cho biết agent có thể gửi tín hiệu; app health cần được thu thập riêng từ load balancer, process hoặc synthetic test.
+Agent heartbeats should include target ID, agent version, timestamp, last job ID, and connection state. Yet heartbeats prove only that the agent can send signals; app health must be collected independently via load balancers, processes, or synthetic tests.
 
-### 13.2. Telemetry tối thiểu
+### 13.2. Minimum Telemetry
 
-- Số target theo desired/observed release.
-- Tỷ lệ `verified`, `failed`, `unknown`, `quarantined`.
-- Agent heartbeat age và job timeout rate.
-- OS boot failure, reboot count, disk pressure và resource saturation.
-- Backend health và traffic share theo version/zone.
-- Application error rate, latency, throughput và business success.
-- Deployment batch duration và thời gian phục hồi target.
-- Release/config revision và change correlation.
+- Target counts by desired/observed release.
+- Ratios of `verified`, `failed`, `unknown`, `quarantined`.
+- Agent heartbeat age and job timeout rate.
+- OS boot failures, reboot counts, disk pressure, and resource saturation.
+- Backend health and traffic share by version/zone.
+- Application error rates, latency, throughput, and business success.
+- Deployment batch duration and target recovery time.
+- Release/config revisions and change correlations.
 
-### 13.3. Cardinality và dữ liệu nhạy cảm
+### 13.3. Cardinality and Sensitive Data
 
-Không đưa mọi target ID/hostname vào metric label nếu fleet lớn, vì cardinality cao có thể làm hệ thống monitoring quá tải. Dùng aggregate metric cho dashboard; truy vấn chi tiết bằng inventory/log/tracing có quyền truy cập. Không ghi private key, token, password, full environment hoặc secret value trong log agent.
+Do not place every target ID/hostname into metric labels on large fleets, as high cardinality can overload monitoring backends. Use aggregate metrics on dashboards and drill down via authorized inventory/logs/traces. Never log private keys, tokens, passwords, full environments, or secret values in agent logs.
 
-### 13.4. Alert có hành động
+### 13.4. Actionable Alerts
 
-Alert nên nêu scope và hành động rõ:
+Alerts should state scope and actions clearly:
 
-- Tỷ lệ agent heartbeat stale vượt ngưỡng theo zone.
-- Nhiều target cùng subnet mất SSH/RDP.
-- Deployment batch có target `unknown` quá thời hạn.
-- Backend healthy count xuống dưới capacity tối thiểu.
-- Fleet đang có version mix ngoài compatibility window.
-- VM không boot hoặc disk pressure vượt ngưỡng.
+- Stale agent heartbeat ratio exceeding threshold by zone.
+- Multiple targets in one subnet losing SSH/RDP.
+- Deployment batch holding `unknown` targets past deadline.
+- Healthy backend count dropping below minimum capacity.
+- Fleet carrying mixed versions outside the compatibility window.
+- VMs failing to boot or disk pressure exceeding thresholds.
 
-Tránh alert chỉ ghi “server down” mà không nêu target, source, port, last-known-good và release correlation.
+Avoid alerts saying merely "server down" without target, source, port, last-known-good state, and release correlation.
 
-## 14. Phòng ngừa sự cố tái diễn
+## 14. Preventing Recurrence
 
-### 14.1. Out-of-band access luôn sẵn sàng
+### 14.1. Always-Ready Out-of-Band Access
 
-- Duy trì serial/console hoặc rescue path theo nền tảng.
-- Kiểm thử quyền truy cập và quy trình break-glass định kỳ.
-- Có bastion/VPN và quản lý certificate/SSH key có vòng đời rõ.
-- Lưu boot diagnostics và provider operation log đủ lâu.
+- Maintain platform serial/console or rescue paths.
+- Periodically test access permissions and break-glass procedures.
+- Maintain bastions/VPNs and lifecycle-managed certificates/SSH keys.
+- Retain boot diagnostics and provider operation logs long enough.
 
-### 14.2. Agent và OS baseline
+### 14.2. Agent and OS Baselines
 
-- Pin và kiểm tra agent version tương thích control plane.
-- Theo dõi heartbeat, certificate expiry và outbound dependency.
-- Test upgrade agent trên canary trước fleet.
-- Duy trì disk/log headroom và patch window.
-- Kiểm tra cloud-init/configuration script có idempotency.
-- Quản lý image, driver và kernel update bằng staged rollout.
+- Pin and test agent compatibility with the control plane.
+- Monitor heartbeats, certificate expiry, and outbound dependencies.
+- Test agent upgrades on canary targets before the fleet.
+- Maintain disk/log headroom and patch windows.
+- Ensure cloud-init/configuration scripts are idempotent.
+- Manage image, driver, and kernel updates via staged rollouts.
 
-### 14.3. Release control
+### 14.3. Release Controls
 
-- Triển khai theo batch/zone và giới hạn blast radius.
-- Có preflight network, disk, OS, agent và application check.
-- Pin artifact digest và config revision.
-- Tách job accepted, job executed, runtime verified và app healthy.
-- Có timeout policy phân biệt transient, failed và unknown.
-- Dừng rollout tự động khi tỷ lệ unknown/failure vượt ngưỡng.
-- Giữ release trước và compatibility window đủ cho rollback.
+- Deploy by batch/zone and cap blast radius.
+- Run preflight network, disk, OS, agent, and application checks.
+- Pin artifact digests and config revisions.
+- Separate job accepted, job executed, runtime verified, and app healthy.
+- Enforce timeout policies distinguishing transient, failed, and unknown.
+- Auto-pause rollouts when unknown/failure ratios breach thresholds.
+- Retain prior releases and compatibility windows long enough for rollback.
 
-### 14.4. Data protection
+### 14.4. Data Protection
 
-- Backup database bằng cơ chế application-consistent/PITR phù hợp.
-- Kiểm thử restore, không chỉ kiểm tra backup job thành công.
-- Có fencing cho stateful failover.
-- Phân biệt ephemeral disk và persistent data disk.
-- Không dùng VM snapshot như bằng chứng duy nhất về khả năng phục hồi database.
+- Back up databases using appropriate application-consistent/PITR mechanisms.
+- Test restores rather than checking only backup job success.
+- Enforce fencing for stateful failovers.
+- Separate ephemeral disks from persistent data disks.
+- Never treat VM snapshots as sole proof of database recoverability.
 
-## 15. Bài thực hành: điều tra một fleet không đồng nhất
+## 15. Lab Exercise: Investigating an Inconsistent Fleet
 
-Thực hiện trên lab cloud/hypervisor hoặc tập máy ảo giả lập. Không thao tác production. Chuẩn bị tối thiểu 4 VM/target có quyền quản trị riêng.
+Run in a cloud/hypervisor lab or simulated VM set. Never touch production. Prepare at least 4 VMs/targets with separate administrative access.
 
-1. **Baseline.** Ghi VM ID, IP, zone, OS, agent version, app version và health state.
-2. **Network failure.** Chặn có kiểm soát một cổng quản trị từ subnet lab; kiểm tra ping, TCP probe, app port và load balancer backend.
-3. **Agent failure.** Dừng deployment agent trên một VM nhưng giữ application chạy; quan sát sự khác nhau giữa heartbeat và app health.
-4. **Application failure.** Làm service không listen hoặc readiness fail trên một VM; giữ OS/agent reachable.
-5. **OS/resource failure.** Làm đầy filesystem thử nghiệm hoặc giới hạn resource trong lab; đọc log và phân loại nguyên nhân.
-6. **Partial release.** Triển khai v2 cho một phần target; cố ý để một target unknown và một target startup failure.
-7. **Containment.** Pause rollout, drain/quarantine target không verified và giữ inventory.
-8. **Triage.** Thu thập control-plane, network, OS, agent và application evidence theo từng target.
-9. **Recovery.** Sửa network/agent/app hoặc rebuild target lab; xác minh runtime release/config.
-10. **Rejoin.** Đưa từng target trở lại load balancer sau health/admission gate.
-11. **Reconcile.** Đối chiếu desired release với observed release cho mọi target.
-12. **Report.** Viết timeline, nguyên nhân, bằng chứng, quyết định rollback/roll-forward/rebuild và kết quả SLI.
+1. **Baseline.** Record VM IDs, IPs, zones, OS, agent version, app version, and health states.
+2. **Network failure.** Controlledly block an admin port from the lab subnet; test ping, TCP probes, app ports, and load balancer backends.
+3. **Agent failure.** Stop the deployment agent on one VM while keeping the app running; observe the divergence between heartbeat and app health.
+4. **Application failure.** Stop the service from listening or fail readiness on one VM; keep OS/agent reachable.
+5. **OS/resource failure.** Fill a test filesystem or constrain resources in the lab; inspect logs and classify the cause.
+6. **Partial release.** Deploy v2 to a subset of targets; intentionally leave one target unknown and one with a startup failure.
+7. **Containment.** Pause rollout, drain/quarantine unverified targets, and preserve inventory.
+8. **Triage.** Collect control-plane, network, OS, agent, and application evidence per target.
+9. **Recovery.** Repair network/agent/app or rebuild the lab target; verify runtime release/config.
+10. **Rejoin.** Return each target to the load balancer via health/admission gates.
+11. **Reconcile.** Reconcile desired release against observed release across all targets.
+12. **Report.** Document timeline, root causes, evidence, rollback/roll-forward/rebuild decisions, and SLI results.
 
-Bảng ghi nhận:
+Tracking table:
 
 | Target ID | VM/OS state | Network/port | Agent heartbeat | Observed release | App health | Traffic state | Action/evidence |
 |---|---|---|---|---|---|---|---|
@@ -602,26 +602,26 @@ Bảng ghi nhận:
 | vm-c | … | … | … | … | … | … | … |
 | vm-d | … | … | … | … | … | … | … |
 
-**Tiêu chí hoàn thành:** người học phân biệt được ít nhất bốn kiểu lỗi khác nhau dù cùng biểu hiện “không liên lạc được”; xác định target đã deploy/unknown bằng runtime evidence; ngăn target unhealthy nhận traffic; phục hồi agent/OS/app theo đúng lớp; và đưa fleet về trạng thái được chấp nhận mà không làm mất dữ liệu hoặc tạo split-brain.
+**Completion criteria:** learners distinguish at least four distinct failure types behind the same "unreachable" symptom; identify deployed/unknown targets using runtime evidence; prevent unhealthy targets from taking traffic; recover agent/OS/app at the proper layer; and bring the fleet to an acceptable state without data loss or split-brain.
 
-## 16. Checklist khi VM mất liên lạc hoặc rollout không đồng nhất
+## 16. Checklist for Unreachable VMs or Inconsistent Rollouts
 
-- [ ] Xác định incident ID, target ID, release ID, scope và timeline.
-- [ ] Kiểm tra power/instance state, host health và provider operation.
-- [ ] Kiểm tra DNS, route hai chiều, firewall/security policy và TCP port từ đúng network vantage point.
-- [ ] Không dùng ping làm health check duy nhất.
-- [ ] Kiểm tra load balancer/backend health và application SLI riêng.
-- [ ] Dùng serial/console/rescue khi SSH/RDP không hoạt động.
-- [ ] Thu thập boot, OS, disk, memory, CPU và clock evidence.
-- [ ] Kiểm tra deployment agent heartbeat/job state và credential/certificate.
-- [ ] Xác minh runtime artifact digest, release ID và config revision.
-- [ ] Pause rollout khi blast radius hoặc trạng thái target chưa rõ.
-- [ ] Drain/quarantine target unhealthy/unknown theo policy.
-- [ ] Xác định compatibility giữa các version, schema, message và secret.
-- [ ] Fencing node cũ trước failover/attach storage cho stateful workload.
-- [ ] Chọn rollback, roll-forward hoặc rebuild dựa trên bằng chứng.
-- [ ] Không retry thao tác không idempotent khi chưa xác minh trạng thái thực tế.
-- [ ] Chỉ rejoin sau khi OS, agent, release và application health được xác nhận.
-- [ ] Đối chiếu inventory và lưu audit/evidence trước khi đóng incident.
+- [ ] Record incident ID, target ID, release ID, scope, and timeline.
+- [ ] Check power/instance state, host health, and provider operations.
+- [ ] Check DNS, bidirectional routes, firewalls/security policies, and TCP ports from the right network vantage point.
+- [ ] Never rely on ping as the sole health check.
+- [ ] Check load balancer/backend health and application SLIs separately.
+- [ ] Use serial/console/rescue when SSH/RDP fails.
+- [ ] Gather boot, OS, disk, memory, CPU, and clock evidence.
+- [ ] Check deployment agent heartbeat/job state and credentials/certificates.
+- [ ] Verify runtime artifact digest, release ID, and config revision.
+- [ ] Pause rollout when blast radius or target state is unclear.
+- [ ] Drain/quarantine unhealthy/unknown targets per policy.
+- [ ] Verify compatibility across versions, schemas, messages, and secrets.
+- [ ] Fence old nodes before failover/attaching storage for stateful workloads.
+- [ ] Choose rollback, roll-forward, or rebuild based on evidence.
+- [ ] Never retry non-idempotent operations without verifying actual state.
+- [ ] Rejoin only after confirming OS, agent, release, and application health.
+- [ ] Reconcile inventory and archive audits/evidence before closing the incident.
 
-**Nguyên tắc vận hành:** trạng thái `Running`, heartbeat của agent, kết nối SSH/RDP và health của ứng dụng là những tín hiệu khác nhau. Khi fleet ở nhiều phiên bản hoặc một số máy mất liên lạc, hãy pause rollout, phân loại từng target, giữ máy không xác minh được ngoài traffic, bảo vệ stateful data bằng fencing và chỉ đánh dấu hoàn tất khi runtime release cùng application health đã được kiểm chứng.
+**Operational principle:** `Running` status, agent heartbeats, SSH/RDP connectivity, and application health are distinct signals. When a fleet spans multiple versions or machines become unreachable, pause the rollout, classify every target, keep unverified machines out of traffic, protect stateful data with fencing, and mark completion only once runtime releases and application health are verified.

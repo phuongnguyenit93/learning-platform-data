@@ -1,72 +1,72 @@
-# Thêm broker và chuyển replica có kiểm soát
+# Adding Brokers and Controlled Replica Movement
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn mở rộng Kafka cluster bằng cách thêm broker mới, sau đó phân phối lại replica theo từng đợt có kiểm soát để cải thiện dung lượng, khả năng song song và cân bằng tải.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. This lesson guides you through scaling a Kafka cluster by adding new brokers and then redistributing replicas in controlled batches to improve capacity, parallelism, and load balance.
 
-Thêm một broker chỉ làm cluster có thêm năng lực lưu trữ và xử lý request. Kafka không tự động chuyển toàn bộ replica cũ sang broker mới ngay khi broker tham gia cluster. Muốn sử dụng dung lượng mới, người vận hành cần lập kế hoạch partition reassignment, giữ nguyên replication factor theo mục tiêu, theo dõi ISR và throttle tốc độ sao chép. Một đợt mở rộng tốt phải kết thúc với replica phân bố hợp lý, không có partition offline, ISR ổn định và client vẫn đáp ứng SLO.
+Adding a broker only gives the cluster additional storage and request-processing capacity. Kafka does not automatically move existing replicas onto the new broker as soon as it joins the cluster. To utilize the new capacity, operators must plan partition reassignments, maintain the target replication factor, monitor ISR, and throttle replication rates. A successful expansion must conclude with well-balanced replica placement, zero offline partitions, stable ISR, and clients meeting their SLOs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết khi nào cần thêm broker và khi nào cần xử lý bottleneck khác.
-- Phân biệt broker, partition, replica, leader, follower và ISR.
-- Giải thích vì sao thêm broker không tự cân bằng dữ liệu hiện có.
-- Kiểm tra cluster health và capacity trước khi mở rộng.
-- Chuẩn bị broker mới với node identity, listener, storage, rack và security phù hợp.
-- Phân biệt broker-only node với combined broker/controller trong KRaft.
-- Khởi động broker mới và xác minh broker đã đăng ký trong cluster.
-- Tạo kế hoạch replica reassignment từ danh sách topic và broker mục tiêu.
-- Thực hiện reassignment theo từng batch với replication throttle.
-- Theo dõi ISR, under-replicated partition, disk, network và request latency.
-- Kiểm tra leader distribution và rack awareness sau reassignment.
-- Xử lý reassignment bị chậm, lỗi hoặc broker mất kết nối.
-- Lập kế hoạch rollback và chỉ loại bỏ broker cũ khi đã di chuyển hết replica.
-- Viết runbook mở rộng cluster có thể lặp lại và kiểm toán.
+- Recognize when adding brokers is needed versus when to address another bottleneck.
+- Distinguish brokers, partitions, replicas, leaders, followers, and ISR.
+- Explain why adding a broker does not automatically rebalance existing data.
+- Check cluster health and capacity before scaling out.
+- Prepare a new broker with appropriate node identity, listeners, storage, rack, and security.
+- Distinguish broker-only nodes from combined broker/controller nodes in KRaft.
+- Start a new broker and verify it has registered in the cluster.
+- Generate a replica reassignment plan from target topics and brokers.
+- Execute reassignments in batches with replication throttling.
+- Monitor ISR, under-replicated partitions, disk, network, and request latency.
+- Verify leader distribution and rack awareness after reassignment.
+- Handle slow or failed reassignments and disconnected brokers.
+- Plan rollbacks and decommission old brokers only after all replicas have been moved.
+- Write a repeatable, auditable cluster expansion runbook.
 
-## 2. Khi nào nên thêm broker?
+## 2. When Should You Add a Broker?
 
-Thêm broker phù hợp khi cluster thiếu capacity bền vững hoặc cần tăng khả năng phân phối partition. Tuy nhiên, không phải mọi vấn đề hiệu năng đều giải quyết bằng cách thêm broker.
+Adding a broker is appropriate when the cluster faces sustained capacity shortages or needs broader partition distribution. However, not every performance problem is solved by adding brokers.
 
-Các tín hiệu có thể cho thấy cần mở rộng:
+Signals that may indicate a need to scale out:
 
-- Disk usage trên các broker tiến gần ngưỡng vận hành.
-- Ingress/egress network cao kéo dài trên một số broker hoặc rack.
-- CPU và request handler saturation xuất hiện đồng thời với throughput tăng.
-- Replica placement không còn đủ headroom để chịu broker failure hoặc reassignment.
-- Partition leader hoặc replica bị tập trung quá nhiều trên một nhóm broker.
-- Consumer/producer workload tăng và cluster không còn dư năng lực.
-- Cần thêm fault domain hoặc rack để đáp ứng yêu cầu availability.
+- Disk usage on brokers approaching operational thresholds.
+- Sustained high ingress/egress network usage on specific brokers or racks.
+- CPU and request handler saturation occurring alongside growing throughput.
+- Insufficient headroom in replica placement to tolerate broker failures or reassignments.
+- Partition leaders or replicas overly concentrated on a subset of brokers.
+- Growing consumer/producer workloads with no remaining cluster headroom.
+- Need for additional fault domains or racks to meet availability requirements.
 
-Trước khi quyết định, loại trừ các nguyên nhân khác:
+Before deciding, rule out other causes:
 
-| Triệu chứng | Có thể cần xử lý trước khi thêm broker |
+| Symptom | May need attention before adding brokers |
 |---|---|
-| Một partition nóng, các broker khác nhàn | Key skew, partition design hoặc hot key |
-| Consumer lag tăng nhưng broker còn nhiều headroom | Consumer code, downstream database/API hoặc concurrency |
-| Producer p99 tăng do batch/serialization | Producer config, compression hoặc client CPU |
-| Một broker đầy disk do replica placement lệch | Reassignment có thể đủ, chưa chắc cần tăng tổng số broker |
-| Network cao do nhiều consumer group | Consumer traffic pattern, compression hoặc network sizing |
-| Request latency tăng do GC hoặc CPU serialization | JVM, heap, compression codec và workload |
-| ISR thường xuyên shrink | Disk/network instability, broker health hoặc replica fetcher |
+| One hot partition while other brokers are idle | Key skew, partition design, or hot keys |
+| Consumer lag growing while brokers have ample headroom | Consumer code, downstream database/API, or concurrency |
+| Producer p99 rising due to batching/serialization | Producer config, compression, or client CPU |
+| One broker filling disk due to skewed replica placement | Reassignment may suffice without adding more brokers |
+| High network usage from many consumer groups | Consumer traffic pattern, compression, or network sizing |
+| Request latency rising due to GC or serialization CPU | JVM, heap, compression codec, and workload |
+| Frequent ISR shrinks | Disk/network instability, broker health, or replica fetchers |
 
-Không thêm broker chỉ để che một bottleneck trong ứng dụng. Broker mới cũng tạo thêm chi phí vận hành, monitoring, security, patching và capacity planning.
+Do not add brokers just to mask an application bottleneck. New brokers also add operational overhead for monitoring, security, patching, and capacity planning.
 
-## 3. Các khái niệm cần nắm
+## 3. Essential Concepts
 
-Một topic được chia thành partition. Mỗi partition có một bản sao leader và có thể có nhiều follower replica theo replication factor.
+A topic is divided into partitions. Each partition has one leader replica and may have multiple follower replicas according to its replication factor.
 
-- **Broker:** một Kafka server tham gia cluster và lưu trữ hoặc phục vụ partition replica.
-- **Partition:** đơn vị lưu trữ log, ordering và phân phối tải.
-- **Replica:** bản sao của một partition trên một broker.
-- **Leader replica:** replica nhận produce request và phục vụ read theo cấu hình.
-- **Follower replica:** replica fetch dữ liệu từ leader để đồng bộ.
-- **ISR:** tập replica đang đồng bộ đủ điều kiện được xem là in-sync.
-- **Replication factor (RF):** số replica được cấu hình cho mỗi partition.
-- **Preferred replica:** replica đứng đầu danh sách replica assignment, thường là ứng viên leader ưu tiên.
-- **Partition reassignment:** thay đổi danh sách broker giữ replica của partition.
-- **Rack awareness:** phân phối replica qua các rack hoặc fault domain để giảm rủi ro mất nhiều replica cùng lúc.
+- **Broker:** a Kafka server participating in the cluster that stores or serves partition replicas.
+- **Partition:** the unit of log storage, ordering, and load distribution.
+- **Replica:** a copy of a partition on a broker.
+- **Leader replica:** the replica receiving produce requests and serving reads per configuration.
+- **Follower replica:** a replica fetching data from the leader to stay synchronized.
+- **ISR:** the set of replicas synchronized closely enough to be considered in-sync.
+- **Replication factor (RF):** the number of replicas configured for each partition.
+- **Preferred replica:** the first replica in the replica assignment list, typically the preferred leader candidate.
+- **Partition reassignment:** changing the list of brokers holding replicas for a partition.
+- **Rack awareness:** distributing replicas across racks or fault domains to reduce the risk of losing multiple replicas simultaneously.
 
-Ví dụ một partition có RF=3:
+Example of a partition with RF=3:
 
 ~~~text
 Topic orders, partition 0
@@ -75,155 +75,155 @@ Topic orders, partition 0
   ISR: broker 1, broker 2, broker 3
 ~~~
 
-Sau khi thêm broker 4, partition trên vẫn có thể nằm nguyên trên broker 1, 2 và 3. Broker 4 chưa giữ replica nào cho partition này cho đến khi có reassignment.
+After adding broker 4, this partition can still remain on brokers 1, 2, and 3. Broker 4 holds no replicas for this partition until a reassignment occurs.
 
-### 3.1. RF, min.insync.replicas và ISR
+### 3.1. RF, min.insync.replicas, and ISR
 
-Replication factor xác định số replica được gán, còn ISR phản ánh replica đang theo kịp leader. Hai giá trị này không giống nhau.
+Replication factor defines the assigned number of replicas, whereas ISR reflects replicas currently keeping up with the leader. These two values are not the same.
 
-Ví dụ:
+Example:
 
 - RF=3.
 - min.insync.replicas=2.
 - acks=all.
 
-Trong điều kiện bình thường, producer yêu cầu acknowledgement từ toàn bộ ISR hiện tại và broker chỉ chấp nhận ghi khi số ISR đáp ứng min.insync.replicas. Nếu ISR giảm dưới ngưỡng, produce request có thể thất bại thay vì xác nhận một write không đạt durability policy.
+Under normal conditions, the producer requires acknowledgements from the entire current ISR, and the broker accepts writes only when ISR count meets min.insync.replicas. If ISR drops below the threshold, produce requests may fail instead of acknowledging a write that does not meet the durability policy.
 
-Không giảm min.insync.replicas hoặc đổi acks chỉ để reassignment chạy nhanh hơn. Mở rộng cluster không phải lý do để hạ yêu cầu durability.
+Do not lower min.insync.replicas or change acks just to make reassignment run faster. Scaling the cluster is no reason to relax durability requirements.
 
-### 3.2. Reassignment không đồng nghĩa tăng partition count
+### 3.2. Reassignment does not mean increasing partition count
 
-Reassignment đổi broker giữ replica của các partition hiện có. Nó không tự tạo partition mới và không đổi key-to-partition mapping.
+Reassignment changes which brokers store replicas of existing partitions. It does not create new partitions and does not alter key-to-partition mapping.
 
-Tăng partition count là một thay đổi khác. Với keyed records, tăng partition có thể làm key được route sang partition khác trong tương lai và ảnh hưởng ordering theo key. Chỉ tăng partition khi có thiết kế riêng và đánh giá tương thích consumer.
+Increasing partition count is a different change. For keyed records, adding partitions can route keys to different partitions in the future and affect key-based ordering. Only increase partitions with a dedicated design and consumer compatibility review.
 
-## 4. Mở rộng cluster theo từng giai đoạn
+## 4. Phased Cluster Expansion
 
-Một quy trình an toàn có thể chia thành năm giai đoạn:
+A safe workflow can be divided into five phases:
 
 ~~~mermaid
 flowchart TD
-    A[Đo capacity và xác định mục tiêu] --> B[Chuẩn bị broker mới]
-    B --> C[Join cluster và xác minh health]
-    C --> D[Lập kế hoạch replica reassignment]
-    D --> E[Execute theo batch và throttle]
-    E --> F[Verify ISR, disk, leader và client SLO]
-    F --> G{Cluster ổn định?}
-    G -->|No| H[Pause/rollback theo runbook]
-    G -->|Yes| I[Đóng change và cập nhật inventory]
+    A[Measure capacity and define target] --> B[Prepare new broker]
+    B --> C[Join cluster and verify health]
+    C --> D[Plan replica reassignment]
+    D --> E[Execute in batches with throttle]
+    E --> F[Verify ISR, disk, leader, and client SLO]
+    F --> G{Cluster stable?}
+    G -->|No| H[Pause/rollback per runbook]
+    G -->|Yes| I[Close change and update inventory]
 ~~~
 
-Không gộp thêm broker, đổi replication factor, tăng partition count và thay security config vào cùng một change nếu không cần thiết. Tách thay đổi giúp xác định nguyên nhân khi có sự cố và giảm phạm vi rollback.
+Do not bundle adding brokers, changing replication factors, increasing partition counts, and modifying security configs into the same change unless necessary. Separating changes makes root-cause identification easier during incidents and limits rollback scope.
 
-## 5. Preflight: kiểm tra cluster trước khi thêm broker
+## 5. Preflight: Checking the Cluster Before Adding Brokers
 
-Trước khi thay đổi, lưu lại trạng thái cluster và xác nhận cluster đang khỏe.
+Before making changes, capture cluster state and confirm the cluster is healthy.
 
-### 5.1. Kiểm tra broker và topic
+### 5.1. Checking brokers and topics
 
-Liệt kê topic:
+List topics:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server broker-1.internal:9092 --list
 ~~~
 
-Mô tả topic quan trọng:
+Describe critical topics:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server broker-1.internal:9092 --describe --topic orders
 ~~~
 
-Kiểm tra partition unavailable và under-replicated nếu phiên bản CLI hỗ trợ:
+Check unavailable and under-replicated partitions if supported by the CLI version:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server broker-1.internal:9092 --describe --unavailable-partitions
 kafka-topics.sh --bootstrap-server broker-1.internal:9092 --describe --under-replicated-partitions
 ~~~
 
-Ghi nhận:
+Record:
 
-- Broker ID và trạng thái từng broker.
-- Số partition leader/replica trên mỗi broker.
-- Replication factor theo topic.
-- ISR size và partition đang under-replicated.
-- Offline partition.
-- Disk usage theo log directory.
-- Consumer lag, produce/fetch latency và throughput.
-- Controller quorum health nếu cluster dùng KRaft.
+- Broker IDs and individual broker status.
+- Partition leader/replica counts per broker.
+- Replication factor per topic.
+- ISR sizes and under-replicated partitions.
+- Offline partitions.
+- Disk usage per log directory.
+- Consumer lag, produce/fetch latency, and throughput.
+- Controller quorum health if the cluster uses KRaft.
 
-Không bắt đầu reassignment quy mô lớn khi cluster đang có offline partition, ISR liên tục shrink hoặc disk gần đầy. Khôi phục health hiện tại trước để không cộng thêm replication traffic vào một cluster đã suy yếu.
+Do not start a large-scale reassignment while the cluster has offline partitions, continuous ISR shrinks, or nearly full disks. Restore current health first so you do not add replication traffic to an already degraded cluster.
 
-### 5.2. Kiểm tra KRaft quorum
+### 5.2. Checking the KRaft quorum
 
-KRaft controller quorum chịu trách nhiệm quản lý metadata. Trước khi thêm broker, xác minh quorum đang có leader và metadata replication ổn định.
+The KRaft controller quorum manages cluster metadata. Before adding a broker, verify the quorum has a leader and stable metadata replication.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kafka-metadata-quorum.sh --bootstrap-server broker-1.internal:9092 describe --status
 ~~~
 
-Có thể kiểm tra thêm replication state nếu CLI của phiên bản hỗ trợ:
+You can also inspect replication state if supported by the CLI version:
 
 ~~~bash
 kafka-metadata-quorum.sh --bootstrap-server broker-1.internal:9092 describe --replication
 ~~~
 
-Tên option và output có thể khác giữa các phiên bản Kafka. Dùng CLI đi kèm đúng bản phân phối đang chạy. Không thêm broker ứng dụng bằng cách tự ý sửa membership controller quorum.
+Option names and output may vary across Kafka versions. Use the CLI bundled with the running distribution. Do not add an application broker by manually altering controller quorum membership.
 
-### 5.3. Lưu snapshot trước thay đổi
+### 5.3. Saving a pre-change snapshot
 
-Trước khi reassignment:
+Before reassignment:
 
-- Xuất topic list và topic descriptions.
-- Lưu replica assignment hiện tại.
-- Lưu broker ID, rack, listener và log directory.
-- Lưu ACL và dynamic broker/topic config liên quan.
-- Lưu replication factor và min ISR của topic quan trọng.
-- Lưu baseline metrics và consumer lag.
-- Ghi change ticket, owner và rollback decision point.
+- Export topic lists and topic descriptions.
+- Save current replica assignments.
+- Record broker IDs, racks, listeners, and log directories.
+- Save related ACLs and dynamic broker/topic configs.
+- Record replication factors and min ISR for critical topics.
+- Save baseline metrics and consumer lag.
+- Record change ticket, owner, and rollback decision points.
 
-Snapshot assignment là cơ sở để so sánh và tạo kế hoạch quay lui. Bảo vệ file snapshot vì nó chứa cấu trúc nội bộ của cluster.
+The assignment snapshot serves as the basis for comparison and building a rollback plan. Protect snapshot files because they contain internal cluster topology.
 
-## 6. Lập kế hoạch capacity và placement
+## 6. Capacity and Placement Planning
 
-Thêm broker chỉ có ý nghĩa khi broker mới có đủ tài nguyên và placement được thiết kế đúng.
+Adding a broker only helps when the new broker has sufficient resources and placement is properly designed.
 
-### 6.1. Capacity của broker mới
+### 6.1. New broker capacity
 
-Ước lượng:
+Estimate:
 
-- CPU cho request handling, TLS, compression và replica fetch.
-- RAM và OS page cache cho workload đọc/ghi.
-- Disk capacity cho replica, retention, compaction và recovery headroom.
-- Disk throughput và IOPS.
-- Network bandwidth cho client traffic và inter-broker replication.
-- File descriptor, socket, thread và process limit.
-- Năng lực rack/switch và cross-rack bandwidth.
+- CPU for request handling, TLS, compression, and replica fetching.
+- RAM and OS page cache for read/write workloads.
+- Disk capacity for replicas, retention, compaction, and recovery headroom.
+- Disk throughput and IOPS.
+- Network bandwidth for client traffic and inter-broker replication.
+- File descriptor, socket, thread, and process limits.
+- Rack/switch capacity and cross-rack bandwidth.
 
-Không lấy dung lượng disk danh nghĩa làm capacity sử dụng được. Cần chừa headroom cho segment growth, log retention, replica movement, broker failure và bảo trì.
+Do not treat nominal disk capacity as usable capacity. Leave headroom for segment growth, log retention, replica movement, broker failures, and maintenance.
 
-### 6.2. Cân bằng theo replica count và dung lượng
+### 6.2. Balancing by replica count and storage size
 
-Replica count là chỉ báo đơn giản nhưng không đủ. Hai partition có thể có kích thước khác nhau rất lớn.
+Replica count is a simple indicator but insufficient. Two partitions can differ vastly in size.
 
-Nên so sánh:
+Compare:
 
-- Số replica trên mỗi broker.
-- Tổng log bytes trên mỗi broker.
-- Leader count và leader bytes.
+- Replica count per broker.
+- Total log bytes per broker.
+- Leader count and leader bytes.
 - Ingress/egress bytes.
-- Disk utilization và disk latency.
+- Disk utilization and disk latency.
 - Partition size distribution.
-- Số replica trên từng rack.
+- Replica count per rack.
 
-Một broker có ít replica nhưng giữ các partition rất lớn vẫn có thể quá tải. Mục tiêu là cân bằng tài nguyên và fault domain, không phải làm cho replica count bằng nhau tuyệt đối.
+A broker with few replicas holding very large partitions can still be overloaded. The goal is balancing resources and fault domains, not achieving strictly identical replica counts.
 
 ### 6.3. Rack awareness
 
-Nếu cluster dùng nhiều rack hoặc availability zone, cấu hình broker.rack chính xác trên broker mới. Replica của cùng partition nên được phân phối qua các fault domain khác nhau khi số rack và topology cho phép.
+If the cluster spans multiple racks or availability zones, configure `broker.rack` accurately on the new broker. Replicas of the same partition should be spread across distinct fault domains whenever rack count and topology allow.
 
-Ví dụ:
+Example:
 
 ~~~text
 broker 1 -> rack-a
@@ -234,33 +234,33 @@ broker 5 -> rack-b
 broker 6 -> rack-c
 ~~~
 
-Khi reassignment, kiểm tra replica của cùng partition không bị dồn vào cùng rack. Nếu broker.rack thiếu hoặc sai, rack-aware assignment có thể không đạt mục tiêu resilience.
+During reassignment, verify replicas of the same partition are not concentrated on the same rack. If `broker.rack` is missing or wrong, rack-aware assignment may fail to achieve resilience goals.
 
-## 7. Chuẩn bị broker mới
+## 7. Preparing the New Broker
 
-Broker mới cần cấu hình tương thích với cluster hiện tại. Không sao chép nguyên thư mục dữ liệu từ broker khác hoặc dùng lại broker identity.
+The new broker needs a configuration compatible with the existing cluster. Never copy the data directory verbatim from another broker or reuse a broker identity.
 
-### 7.1. Broker ID phải duy nhất
+### 7.1. Broker ID must be unique
 
-Trong KRaft, node.id xác định identity của Kafka server. Mỗi node phải có ID duy nhất trong cluster.
+In KRaft, `node.id` identifies a Kafka server. Each node must have a unique ID within the cluster.
 
-Ví dụ cluster đã có node.id 1, 2, 3; broker mới dùng node.id 4. Không dùng lại ID của broker đã tồn tại hoặc chỉ đổi hostname mà giữ identity cũ.
+For example, if the cluster already has `node.id` 1, 2, and 3, the new broker uses `node.id` 4. Do not reuse an existing broker's ID or change only the hostname while keeping an old identity.
 
-### 7.2. Broker-only và combined role trong KRaft
+### 7.2. Broker-only and combined roles in KRaft
 
-KRaft hỗ trợ các vai trò server khác nhau:
+KRaft supports different server roles:
 
-- Broker-only: process.roles=broker.
-- Controller-only: process.roles=controller.
-- Combined: process.roles=broker,controller.
+- Broker-only: `process.roles=broker`.
+- Controller-only: `process.roles=controller`.
+- Combined: `process.roles=broker,controller`.
 
-Trong production, dedicated controller quorum và broker-only nodes thường giúp tách tài nguyên control plane khỏi data plane. Nếu cluster hiện tại dùng dedicated controllers, hãy thêm broker-only node theo đúng mô hình đó; không biến broker mới thành controller chỉ để join cluster.
+In production, a dedicated controller quorum and broker-only nodes typically isolate control plane resources from data plane resources. If the existing cluster uses dedicated controllers, add a broker-only node following that model; do not turn the new broker into a controller just to join the cluster.
 
-Nếu cluster hiện tại dùng combined role, broker mới cần theo đúng deployment pattern và capacity policy đã chọn. Việc thêm một controller làm thay đổi membership quorum, là một quy trình riêng và không được thực hiện như một bước thêm broker thông thường.
+If the existing cluster uses combined roles, the new broker must follow the chosen deployment pattern and capacity policy. Adding a controller alters quorum membership, which is a separate procedure and must not be done as a routine broker-addition step.
 
-### 7.3. Cấu hình broker-only mẫu
+### 7.3. Sample broker-only configuration
 
-Ví dụ minh họa cho broker-only node trong cluster KRaft dùng static controller quorum:
+Illustrative example for a broker-only node in a KRaft cluster using a static controller quorum:
 
 ~~~properties
 process.roles=broker
@@ -279,147 +279,147 @@ broker.rack=rack-b
 log.dirs=/var/lib/kafka/data-1,/var/lib/kafka/data-2
 ~~~
 
-Đây là khung minh họa. Hãy dùng đúng quorum mode, listener names, protocol map, authentication, authorizer, principal mapping, log directory và broker defaults của cluster hiện tại.
+This is an illustrative skeleton. Use the exact quorum mode, listener names, protocol maps, authentication, authorizer, principal mappings, log directories, and broker defaults of your existing cluster.
 
-Với dynamic controller quorum, dùng cấu hình bootstrap và quy trình format tương ứng của đúng phiên bản Kafka. Không đổi một cluster static quorum sang dynamic quorum trong lúc thêm broker.
+For dynamic controller quorums, use the bootstrap configuration and formatting procedure for your Kafka version. Do not convert a static-quorum cluster to dynamic quorum while adding a broker.
 
 ### 7.4. advertised.listeners
 
-Client bootstrap tới một broker, sau đó nhận metadata chứa địa chỉ broker. Vì vậy advertised.listeners phải công bố hostname/port mà client trong network zone tương ứng có thể truy cập.
+Clients bootstrap to one broker and then receive metadata containing broker addresses. Therefore `advertised.listeners` must advertise hostnames/ports reachable by clients in the respective network zones.
 
-Kiểm tra:
+Verify:
 
-- DNS resolve từ client subnet.
-- Firewall cho client listener.
-- Inter-broker listener chỉ mở cho broker.
-- Controller listener chỉ mở cho broker/controller.
-- Certificate SAN khớp hostname được quảng bá.
-- Không quảng bá controller endpoint cho producer/consumer.
+- DNS resolution from client subnets.
+- Firewall rules for client listeners.
+- Inter-broker listener open only to brokers.
+- Controller listener open only to brokers/controllers.
+- Certificate SANs matching advertised hostnames.
+- Controller endpoints not advertised to producers/consumers.
 
-Sai advertised.listeners có thể khiến broker khởi động thành công nhưng client không thể kết nối sau bootstrap.
+An incorrect `advertised.listeners` setting can allow the broker to start successfully while preventing clients from connecting after bootstrap.
 
 ### 7.5. Security identity
 
-Broker mới phải có identity tương thích:
+The new broker must have a compatible identity:
 
-- TLS certificate và trust chain.
-- SASL mechanism hoặc mTLS principal.
+- TLS certificates and trust chain.
+- SASL mechanisms or mTLS principals.
 - Broker-to-broker authentication.
-- ACL/authorizer config.
-- Secret provider và file permission.
-- JMX/metrics endpoint được bảo vệ.
+- ACL/authorizer configuration.
+- Secret providers and file permissions.
+- Protected JMX/metrics endpoints.
 
-Không dùng credential producer/consumer cho inter-broker traffic. Xác minh principal mapping để broker mới được nhận diện đúng trong các hoạt động nội bộ.
+Do not use producer/consumer credentials for inter-broker traffic. Verify principal mappings so the new broker is recognized properly in internal operations.
 
-### 7.6. Storage và filesystem
+### 7.6. Storage and filesystem
 
-Trên broker mới:
+On the new broker:
 
-- Tạo log directory riêng và gán owner/group đúng.
-- Kiểm tra mount, filesystem, I/O scheduler và dung lượng.
-- Kiểm tra permission, inode và file descriptor limit.
-- Xác nhận disk không dùng chung với log/backup gây contention.
-- Cấu hình log.dirs đúng với volume đã mount.
-- Không trỏ log.dirs vào thư mục có dữ liệu Kafka cũ không rõ nguồn gốc.
+- Create dedicated log directories with proper owner/group.
+- Check mounts, filesystems, I/O schedulers, and capacity.
+- Check permissions, inodes, and file descriptor limits.
+- Confirm disks are not shared with logs/backups causing contention.
+- Configure `log.dirs` to match mounted volumes.
+- Never point `log.dirs` to directories containing leftover Kafka data of unknown origin.
 
-Nếu dùng KRaft storage formatting, chỉ format các log directory mới, rỗng, theo đúng cluster ID và quy trình của quorum mode. Không chạy format lên data directory của broker đang tồn tại. Không tự tạo cluster ID mới khi gia nhập cluster hiện hữu.
+If using KRaft storage formatting, format only the new, empty log directories using the exact cluster ID and procedure for the quorum mode. Do not run format on existing brokers' data directories. Do not generate a new cluster ID when joining an existing cluster.
 
-## 8. Khởi động và xác minh broker mới
+## 8. Starting and Verifying the New Broker
 
-Sau khi cấu hình, triển khai binary/version tương thích, certificate, secret và service unit/container manifest. Khởi động broker theo quy trình của nền tảng.
+Once configured, deploy compatible binaries/versions, certificates, secrets, and service units/container manifests. Start the broker according to your platform's procedure.
 
-### 8.1. Kiểm tra log khởi động
+### 8.1. Checking startup logs
 
-Xác nhận:
+Confirm:
 
-- Process không crash hoặc restart loop.
-- Broker kết nối được controller quorum.
-- Registration hoàn tất.
-- Listener bind đúng địa chỉ/port.
-- Authentication nội bộ thành công.
-- Log directory mở được.
-- Không có lỗi cluster ID hoặc node ID.
-- Không có lỗi certificate, authorization hoặc protocol mismatch.
+- The process is not crashing or in a restart loop.
+- The broker connects to the controller quorum.
+- Registration completes.
+- Listeners bind to the expected addresses/ports.
+- Internal authentication succeeds.
+- Log directories open cleanly.
+- No cluster ID or node ID errors occur.
+- No certificate, authorization, or protocol mismatch errors occur.
 
-Không tiếp tục reassignment nếu broker mới chưa ổn định.
+Do not proceed to reassignment if the new broker is not yet stable.
 
-### 8.2. Xác minh broker được cluster nhận diện
+### 8.2. Verifying cluster recognition of the broker
 
-Dùng CLI/API phù hợp phiên bản. Ví dụ kiểm tra broker API versions:
+Use the version-appropriate CLI/API. For example, check broker API versions:
 
 ~~~bash
 kafka-broker-api-versions.sh --bootstrap-server broker-4.internal:9092
 ~~~
 
-Có thể dùng AdminClient.describeCluster để xem node đang được controller công bố. Ngoài ra, kiểm tra broker metrics và log để xác nhận registration.
+You can use `AdminClient.describeCluster` to inspect nodes advertised by the controller. Additionally, check broker metrics and logs to confirm registration.
 
-Broker mới tham gia cluster chưa đồng nghĩa đã nhận replica. Sau khi join, số replica trên broker có thể bằng 0 cho đến khi reassignment được thực hiện.
+A new broker joining the cluster does not mean it has received replicas. After joining, the replica count on the broker can remain 0 until reassignment is executed.
 
 ### 8.3. Smoke test
 
-Trước khi chuyển replica:
+Before moving replicas:
 
-1. Xác nhận broker mới xuất hiện trong cluster metadata.
-2. Kiểm tra client listener và inter-broker listener.
-3. Kiểm tra TLS/SASL và principal.
-4. Kiểm tra rack và log directory.
-5. Kiểm tra disk/network/CPU baseline.
-6. Kiểm tra controller quorum vẫn khỏe.
-7. Xác nhận broker không có lỗi nghiêm trọng trong log.
-8. Không tạo topic thử nghiệm trên production nếu chưa được phép theo change plan.
+1. Confirm the new broker appears in cluster metadata.
+2. Check client listeners and inter-broker listeners.
+3. Verify TLS/SASL and principals.
+4. Check rack and log directories.
+5. Check disk/network/CPU baseline.
+6. Verify the controller quorum remains healthy.
+7. Confirm no severe errors in broker logs.
+8. Do not create test topics in production unless authorized by the change plan.
 
-## 9. Lập kế hoạch replica reassignment
+## 9. Planning Replica Reassignment
 
-Reassignment xác định broker nào sẽ lưu replica cho từng topic partition. Cần xem xét đồng thời durability, rack, disk, network và leader placement.
+Reassignment defines which brokers store replicas for each topic partition. You must consider durability, rack placement, disk, network, and leader placement simultaneously.
 
-### 9.1. Chọn phạm vi di chuyển
+### 9.1. Selecting migration scope
 
-Không cần chuyển mọi partition trong một lần. Chia theo:
+You do not have to move every partition at once. Segment by:
 
-- Topic hoặc nhóm topic.
-- Kích thước partition.
-- Mức độ quan trọng.
-- Tải hiện tại.
+- Topic or topic group.
+- Partition size.
+- Criticality.
+- Current load.
 - Rack/fault domain.
-- Dung lượng broker nguồn và đích.
+- Source and destination broker capacity.
 
-Có thể bắt đầu bằng một nhóm nhỏ, quan sát tác động, rồi mới mở rộng batch.
+Start with a small batch, observe the impact, and then expand to subsequent batches.
 
-### 9.2. Giữ nguyên replication factor
+### 9.2. Preserving replication factor
 
-Ví dụ partition đang có RF=3:
+Example partition with RF=3:
 
 ~~~text
-Trước:
+Before:
   replicas = [1, 2, 3]
 
-Sau:
+After:
   replicas = [1, 4, 3]
 ~~~
 
-Số replica vẫn là 3. Chỉ thay broker giữ một replica. Nếu mục tiêu là tăng RF, đó là thay đổi durability và storage riêng; không trộn vào reassignment chỉ nhằm phân tải.
+The replica count stays 3. Only the broker holding one replica changes. If your goal is increasing RF, that is a separate durability and storage change; do not mix it into a reassignment intended only to balance load.
 
-### 9.3. Kiểm tra ràng buộc placement
+### 9.3. Checking placement constraints
 
-Với từng partition:
+For each partition:
 
-- Replica list không chứa broker ID trùng nhau.
-- Mọi broker ID đều tồn tại và online.
-- Replica phân tán theo rack khi có thể.
-- Broker đích đủ disk/network headroom.
-- Không làm mất khả năng đạt min ISR khi một broker/rack gặp sự cố.
-- Broker mới không nhận quá nhiều replica lớn cùng lúc.
-- Leader placement không dồn quá tải vào một broker.
+- The replica list contains no duplicate broker IDs.
+- All broker IDs exist and are online.
+- Replicas are distributed across racks when possible.
+- Destination brokers have sufficient disk/network headroom.
+- Failure of one broker/rack will not break min ISR capability.
+- The new broker does not receive too many large replicas at once.
+- Leader placement does not overload a single broker.
 
-Một assignment có replica count cân bằng nhưng tất cả replica cùng rack vẫn không đáp ứng rack resilience.
+An assignment with balanced replica counts but all replicas in the same rack still fails rack resilience.
 
-## 10. Tạo reassignment plan bằng CLI
+## 10. Generating a Reassignment Plan with CLI
 
-Kafka cung cấp kafka-reassign-partitions.sh để generate, execute và verify replica reassignment.
+Kafka provides `kafka-reassign-partitions.sh` to generate, execute, and verify replica reassignments.
 
-### 10.1. Chuẩn bị danh sách topic
+### 10.1. Preparing the topic list
 
-Tạo file topics-to-move.json:
+Create `topics-to-move.json`:
 
 ~~~json
 {
@@ -431,33 +431,33 @@ Tạo file topics-to-move.json:
 }
 ~~~
 
-Chỉ liệt kê topic thuộc phạm vi change. Kiểm tra topic nội bộ, topic có yêu cầu placement đặc biệt và topic được quản lý bởi hệ thống khác trước khi đưa vào kế hoạch.
+List only topics within the change scope. Check internal topics, topics with special placement requirements, and topics managed by other systems before including them in the plan.
 
-### 10.2. Generate đề xuất
+### 10.2. Generating a proposal
 
-Ví dụ cluster có broker 1, 2, 3 và broker mới 4:
+Suppose the cluster has brokers 1, 2, 3 and new broker 4:
 
 ~~~bash
 kafka-reassign-partitions.sh --bootstrap-server broker-1.internal:9092 --topics-to-move-json-file topics-to-move.json --broker-list "1,2,3,4" --generate
 ~~~
 
-CLI in ra current assignment và proposed assignment. Lưu proposed assignment thành file riêng, ví dụ reassignment-batch-01.json. Không execute ngay output chưa review.
+The CLI prints the current assignment and a proposed assignment. Save the proposed assignment to a separate file, such as `reassignment-batch-01.json`. Do not execute unreviewed output immediately.
 
-### 10.3. Review proposed assignment
+### 10.3. Reviewing the proposed assignment
 
-Kiểm tra:
+Verify:
 
-- Mỗi topic partition có đúng replication factor mong muốn.
-- Replica list không trùng broker.
-- Broker 4 nhận lượng dữ liệu phù hợp.
-- Replica không vi phạm rack placement.
-- Disk headroom của broker đích đủ.
-- Leader count và leader bytes sau thay đổi không bị lệch quá mức.
-- Topic critical vẫn có đủ replica ở fault domain độc lập.
+- Each topic partition has the intended replication factor.
+- Replica lists contain no duplicate brokers.
+- Broker 4 receives an appropriate amount of data.
+- Replicas do not violate rack placement.
+- Destination broker disk headroom is sufficient.
+- Post-change leader counts and leader bytes are not excessively skewed.
+- Critical topics retain enough replicas in independent fault domains.
 
-Generate chỉ tạo một đề xuất. Người vận hành cần review và có thể chỉnh file JSON theo kế hoạch đã phê duyệt.
+`--generate` only produces a proposal. Operators must review and may edit the JSON file to match the approved plan.
 
-### 10.4. Ví dụ reassignment JSON
+### 10.4. Example reassignment JSON
 
 ~~~json
 {
@@ -477,430 +477,429 @@ Generate chỉ tạo một đề xuất. Người vận hành cần review và c
 }
 ~~~
 
-Ví dụ giữ RF=3 cho cả hai partition. Thứ tự broker trong replicas list có ý nghĩa đối với preferred replica. Nếu cần chỉ định log directory, một số phiên bản hỗ trợ trường log_dirs; kiểm tra schema CLI hiện tại trước khi thêm trường này.
+The example preserves RF=3 for both partitions. The order of brokers in the `replicas` list determines the preferred replica. If specifying log directories, some versions support a `log_dirs` field; check your CLI schema before adding it.
 
-## 11. Execute reassignment có kiểm soát
+## 11. Executing Reassignment in a Controlled Manner
 
-Reassignment làm follower mới copy dữ liệu từ leader. Tùy kích thước partition và năng lực disk/network, quá trình này có thể tạo tải đáng kể.
+Reassignment causes new followers to copy data from leaders. Depending on partition size and disk/network capacity, this can generate substantial load.
 
-### 11.1. Bắt đầu với throttle
+### 11.1. Starting with a throttle
 
-Ví dụ chạy batch với replication throttle 50 MiB/s:
+Example running a batch with a 50 MiB/s replication throttle:
 
 ~~~bash
 kafka-reassign-partitions.sh --bootstrap-server broker-1.internal:9092 --reassignment-json-file reassignment-batch-01.json --execute --throttle 52428800
 ~~~
 
-Giá trị throttle cần được chọn theo capacity thực tế và đơn vị mà CLI phiên bản đó sử dụng. Xác nhận bằng help của CLI đi kèm cluster. Không mặc định 50 MiB/s phù hợp mọi môi trường.
+Choose throttle values based on actual capacity and the units used by your CLI version. Confirm via the `--help` output of the CLI bundled with your cluster. Never assume 50 MiB/s fits every environment.
 
-Throttle thấp làm reassignment lâu hơn; throttle cao có thể cạnh tranh disk/network với producer, consumer và replication traffic hiện hữu. Chọn mức khởi đầu thận trọng rồi điều chỉnh dựa trên metrics.
+A low throttle lengthens reassignment; a high throttle can contend for disk/network with producers, consumers, and existing replication traffic. Start conservatively and adjust based on metrics.
 
-### 11.2. Chia batch
+### 11.2. Splitting into batches
 
-Một runbook có thể:
+A runbook can:
 
-1. Di chuyển một nhóm partition nhỏ.
-2. Theo dõi ISR, disk, network và client latency.
-3. Chờ batch hoàn tất.
-4. Xác nhận broker mới nhận replica ổn định.
-5. Mở rộng sang batch kế tiếp.
+1. Move a small group of partitions.
+2. Monitor ISR, disk, network, and client latency.
+3. Wait for the batch to complete.
+4. Confirm the new broker holds replicas stably.
+5. Proceed to the next batch.
 
-Không chạy đồng thời nhiều reassignment lớn nếu chưa hiểu giới hạn network, disk và replica fetcher. Nhiều partition cùng copy có thể tạo I/O burst và làm giảm throughput của workload chính.
+Do not run multiple large reassignments concurrently without understanding network, disk, and replica fetcher limits. Many partitions copying simultaneously can create I/O bursts and degrade primary workload throughput.
 
-### 11.3. Theo dõi tiến độ
+### 11.3. Monitoring progress
 
-Dùng verify:
+Use `--verify`:
 
 ~~~bash
 kafka-reassign-partitions.sh --bootstrap-server broker-1.internal:9092 --reassignment-json-file reassignment-batch-01.json --verify
 ~~~
 
-Theo dõi thêm:
+Also monitor:
 
 - UnderReplicatedPartitions.
 - UnderMinIsrPartitionCount.
 - OfflinePartitionsCount.
-- IsrShrinksPerSec và IsrExpandsPerSec.
+- IsrShrinksPerSec and IsrExpandsPerSec.
 - ReplicaFetcherManager lag.
-- Disk bytes, disk latency và disk queue depth.
-- Network throughput và retransmission.
+- Disk bytes, disk latency, and disk queue depth.
+- Network throughput and retransmissions.
 - Produce/fetch request latency.
-- Consumer lag và end-to-end latency.
+- Consumer lag and end-to-end latency.
 
-Nếu ISR shrink liên tục hoặc client SLO xấu đi, giảm throttle hoặc dừng mở rộng batch để điều tra.
+If ISR shrinks continuously or client SLOs degrade, reduce the throttle or pause expanding batches to investigate.
 
-## 12. Kiểm tra kết quả reassignment
+## 12. Verifying Reassignment Results
 
-Khi verify cho biết reassignment hoàn tất, vẫn cần xác nhận trạng thái thực tế.
+When `--verify` reports reassignment complete, you still need to confirm actual state.
 
-### 12.1. Kiểm tra partition assignment
+### 12.1. Checking partition assignments
 
 ~~~bash
 kafka-topics.sh --bootstrap-server broker-1.internal:9092 --describe --topic orders
 ~~~
 
-Kiểm tra replica list, leader và ISR. Xác nhận broker mới thực sự giữ replica cho partition đã chọn và RF không thay đổi ngoài dự kiến.
+Check the replica list, leader, and ISR. Confirm the new broker actually holds replicas for the selected partitions and that RF did not change unexpectedly.
 
-### 12.2. Kiểm tra log directory
+### 12.2. Checking log directories
 
-Có thể dùng kafka-log-dirs.sh để xem replica và kích thước log theo broker:
+You can use `kafka-log-dirs.sh` to inspect replicas and log sizes per broker:
 
 ~~~bash
 kafka-log-dirs.sh --bootstrap-server broker-1.internal:9092 --describe --broker-list "1,2,3,4" --topic-list "orders"
 ~~~
 
-Cú pháp option có thể thay đổi theo phiên bản. Đọc help của CLI đi kèm cluster và đối chiếu output theo broker/log directory.
+Option syntax may vary by version. Read the `--help` of the CLI bundled with your cluster and cross-check output per broker/log directory.
 
-### 12.3. Kiểm tra ISR và min ISR
+### 12.3. Checking ISR and min ISR
 
-Với topic quan trọng:
+For critical topics:
 
-- ISR đạt replication policy mong muốn.
-- Không có partition offline.
-- Không có under-replicated partition kéo dài.
-- Không có partition dưới min ISR.
-- Producer với acks=all vẫn hoạt động theo durability policy.
-- Consumer fetch latency và lag trở lại baseline.
+- ISR meets the desired replication policy.
+- Zero offline partitions.
+- No prolonged under-replicated partitions.
+- No partitions below min ISR.
+- Producers with `acks=all` operate per durability policy.
+- Consumer fetch latency and lag return to baseline.
 
-Reassignment hoàn tất không có nghĩa mọi replica đã bền vững nếu broker mới còn lỗi disk hoặc liên tục rời ISR.
+Reassignment completion does not guarantee every replica is durable if the new broker has disk errors or keeps dropping out of ISR.
 
-## 13. Cân bằng leader sau khi di chuyển replica
+## 13. Balancing Leaders After Moving Replicas
 
-Reassignment thay đổi replica placement và có thể ảnh hưởng leader placement. Một cluster có replica bytes cân bằng nhưng leader traffic vẫn tập trung vào vài broker.
+Reassignment alters replica placement and can affect leader placement. A cluster may have balanced replica bytes while leader traffic remains concentrated on a few brokers.
 
-Kiểm tra:
+Check:
 
-- Leader count mỗi broker.
+- Leader count per broker.
 - Leader bytes/s.
-- Produce request/s.
-- Fetch request/s.
-- CPU/network theo broker.
+- Produce requests/s.
+- Fetch requests/s.
+- CPU/network per broker.
 - Preferred replica assignment.
 
-Nếu cần đưa leader về preferred replica, thực hiện preferred leader election sau khi replica và ISR đã ổn định. Ví dụ:
+If leaders need to return to preferred replicas, run a preferred leader election after replicas and ISR have stabilized. Example:
 
 ~~~bash
 kafka-leader-election.sh --bootstrap-server broker-1.internal:9092 --election-type preferred --all-topic-partitions
 ~~~
 
-Đây là thao tác riêng có thể làm thay đổi leader và tạo thêm traffic. Không chạy đồng loạt trong lúc reassignment hoặc khi ISR chưa ổn định. Có thể chọn phạm vi topic/partition cụ thể nếu CLI phiên bản hỗ trợ.
+This is a separate operation that can change leaders and generate additional traffic. Do not run it en masse during reassignment or while ISR is unstable. You can scope it to specific topics/partitions if supported by your CLI version.
 
-Không cố cân bằng leader bằng cách chuyển liên tục giữa các broker. Mục tiêu là phân phối request và bytes phù hợp, đồng thời giữ leader placement ổn định.
+Do not try to balance leaders by moving them back and forth repeatedly. The goal is distributing requests and bytes appropriately while keeping leader placement stable.
 
-## 14. Theo dõi trong và sau mở rộng
+## 14. Monitoring During and After Expansion
 
-Một bảng theo dõi nên có baseline, ngưỡng cảnh báo và người chịu trách nhiệm.
+A monitoring dashboard should define baselines, alert thresholds, and owners.
 
-| Nhóm | Chỉ số | Mục tiêu quan sát |
+| Group | Signal | Observation target |
 |---|---|---|
-| Cluster health | OfflinePartitionsCount | Bằng 0 |
-| Replication | UnderReplicatedPartitions | Trở về 0 sau batch |
-| Durability | UnderMinIsrPartitionCount | Bằng 0 |
-| ISR | ISR shrink/expand | Không dao động kéo dài |
-| Broker load | CPU, heap, GC, request handler idle | Còn headroom |
-| Disk | Used bytes, IOPS, latency, queue depth | Không chạm ngưỡng |
-| Network | Ingress/egress, packet drop, retransmit | Không gây nghẽn |
-| Leader | Leader count/bytes theo broker | Không tập trung bất thường |
-| Client | Produce/fetch p95/p99 | Trong SLO |
-| Consumer | Lag và end-to-end processing age | Không tăng kéo dài |
-| KRaft | Quorum leader, voter lag và metadata replication | Ổn định |
+| Cluster health | OfflinePartitionsCount | Equal to 0 |
+| Replication | UnderReplicatedPartitions | Returns to 0 after batch |
+| Durability | UnderMinIsrPartitionCount | Equal to 0 |
+| ISR | ISR shrink/expand | No sustained oscillation |
+| Broker load | CPU, heap, GC, request handler idle | Headroom remaining |
+| Disk | Used bytes, IOPS, latency, queue depth | Below thresholds |
+| Network | Ingress/egress, packet drops, retransmits | No congestion |
+| Leader | Leader count/bytes per broker | No abnormal concentration |
+| Client | Produce/fetch p95/p99 | Within SLO |
+| Consumer | Lag and end-to-end processing age | No sustained growth |
+| KRaft | Quorum leader, voter lag, and metadata replication | Stable |
 
-Một số metric có tên khác theo exporter và phiên bản. Chuẩn hóa dashboard theo JMX source/exporter đang dùng.
+Some metrics have different names depending on the exporter and version. Standardize dashboards around the JMX sources/exporters in use.
 
-### 14.1. Dừng hoặc giảm tốc khi nào?
+### 14.1. When to pause or slow down
 
-Tạm dừng nhận thêm batch hoặc hạ throttle khi:
+Pause adding further batches or lower the throttle when:
 
-- ISR shrink tăng liên tục.
-- Under-replicated partition tăng thay vì giảm.
-- Broker đích có disk latency/queue depth cao.
-- Produce p99 hoặc consumer lag vượt SLO.
-- Network saturation hoặc packet loss xuất hiện.
-- Controller quorum hoặc broker registration bất ổn.
-- Disk headroom của broker đích không còn đủ.
+- ISR shrinks increase continuously.
+- Under-replicated partitions grow instead of decreasing.
+- Destination brokers show high disk latency/queue depth.
+- Produce p99 or consumer lag breaches SLO.
+- Network saturation or packet loss occurs.
+- Controller quorum or broker registration becomes unstable.
+- Destination broker disk headroom is no longer sufficient.
 
-Không chờ tới khi partition offline mới hành động. Chỉ số leading indicator như disk queue, replica lag và request queue giúp can thiệp sớm hơn.
+Do not wait for partitions to go offline before acting. Leading indicators such as disk queue, replica lag, and request queue enable earlier intervention.
 
-## 15. Xử lý reassignment bị chậm hoặc thất bại
+## 15. Handling Slow or Failed Reassignments
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Broker mới không xuất hiện | Sai node.id, cluster ID, listener hoặc controller connection | Kiểm tra config, registration và broker log |
-| Broker join nhưng không có replica | Chưa chạy reassignment hoặc topic không nằm trong scope | Kiểm tra plan và assignment |
-| Reassignment chạy rất chậm | Throttle thấp, disk/network bottleneck hoặc partition lớn | Kiểm tra replica lag và tăng throttle có kiểm soát |
-| ISR shrink | Follower không theo kịp leader, disk/network lỗi | Giảm batch, điều tra broker/follower |
-| Disk broker mới tăng nhanh | Plan đưa quá nhiều replica hoặc retention lớn | Dừng batch tiếp theo và tính lại capacity |
-| Produce latency tăng | Replication traffic cạnh tranh request | Hạ throttle và giảm concurrency reassignment |
-| Consumer lag tăng | Broker fetch bị chậm hoặc downstream chịu tải | Kiểm tra fetch latency và downstream |
-| Rack placement sai | broker.rack thiếu/sai hoặc plan không hợp lệ | Sửa inventory và reassignment plan |
-| Verify báo còn ongoing | Replica chưa catch up hoặc broker không ổn định | Kiểm tra ISR, replica fetcher và disk |
-| Leader lệch sau reassignment | Preferred replica distribution hoặc election chưa phù hợp | Đánh giá leader bytes và election có chọn lọc |
-| Controller quorum bất ổn | Network hoặc controller issue độc lập | Dừng change và khôi phục quorum health |
-| Reassignment timeout | CLI mất response hoặc cluster đang bận | Kiểm tra trạng thái thực tế trước khi retry |
+| New broker does not appear | Wrong node.id, cluster ID, listener, or controller connection | Check configs, registration, and broker logs |
+| Broker joined but has no replicas | Reassignment not run or topic outside scope | Check plan and assignments |
+| Reassignment runs very slowly | Low throttle, disk/network bottleneck, or large partitions | Check replica lag and raise throttle cautiously |
+| ISR shrink | Follower falling behind leader, disk/network error | Reduce batch size, investigate broker/follower |
+| New broker disk fills quickly | Plan moved too many replicas or high retention | Stop next batch and recalculate capacity |
+| Produce latency increases | Replication traffic competing with client requests | Lower throttle and reduce reassignment concurrency |
+| Consumer lag increases | Broker fetch slowed or downstream loaded | Check fetch latency and downstream systems |
+| Incorrect rack placement | Missing/wrong `broker.rack` or invalid plan | Fix inventory and reassignment plan |
+| Verify reports still ongoing | Replicas have not caught up or broker unstable | Check ISR, replica fetchers, and disk |
+| Leader skew after reassignment | Preferred replica distribution or election not aligned | Evaluate leader bytes and run selective election |
+| Controller quorum unstable | Independent network or controller issue | Stop change and restore quorum health |
+| Reassignment timeout | CLI lost response or cluster busy | Check actual state before retrying |
 
-### 15.1. Timeout không có nghĩa request chưa chạy
+### 15.1. Timeout does not mean the request did not run
 
-Nếu CLI mất kết nối sau khi gửi execute, reassignment có thể đã được controller chấp nhận. Trước khi chạy lại:
+If the CLI disconnects after sending `--execute`, the controller may already have accepted the reassignment. Before re-running:
 
-1. Chạy verify với đúng file reassignment.
-2. Kiểm tra partition assignment hiện tại.
-3. Kiểm tra broker log và controller state.
-4. Xác định reassignment đang chạy, đã hoàn tất hay thất bại.
-5. Chỉ gửi lại sau khi hiểu trạng thái hiện tại.
+1. Run `--verify` with the exact reassignment file.
+2. Check current partition assignments.
+3. Check broker logs and controller state.
+4. Determine whether the reassignment is running, finished, or failed.
+5. Resubmit only after understanding the current state.
 
-Không lặp execute mù quáng khi chưa biết request trước có được áp dụng hay không.
+Do not blindly repeat `--execute` without knowing whether the previous request was applied.
 
-## 16. Rollback và xử lý broker mới gặp sự cố
+## 16. Rollback and Handling New Broker Failures
 
-Rollback phải dựa trên snapshot assignment và trạng thái thực tế, không chỉ dựa vào file plan ban đầu.
+Rollback must be based on the assignment snapshot and actual state, not solely on the initial plan file.
 
-### 16.1. Trước khi execute
+### 16.1. Before executing
 
-Nếu plan chưa được execute, có thể sửa hoặc bỏ file plan mà không ảnh hưởng cluster. Xác minh chưa có reassignment nào đang chạy.
+If the plan has not been executed yet, you can modify or discard the plan file with no cluster impact. Verify no other reassignment is running.
 
-### 16.2. Trong khi reassignment đang chạy
+### 16.2. While reassignment is running
 
-Nếu phát hiện tải xấu hoặc broker mới không ổn định:
+If adverse load or instability on the new broker is detected:
 
-- Dừng mở rộng sang batch tiếp theo.
-- Giảm throttle nếu cần.
-- Thu thập trạng thái reassignment và ISR.
-- Xác định replica nào đã copy xong và replica nào đang catch up.
-- Chọn tiếp tục, điều chỉnh plan hoặc chuyển ngược dựa trên trạng thái thực tế.
+- Stop expanding to subsequent batches.
+- Lower the throttle if needed.
+- Gather reassignment status and ISR state.
+- Identify which replicas finished copying and which are catching up.
+- Choose to continue, adjust the plan, or reverse based on actual state.
 
-Không xóa log directory hoặc tắt broker tùy tiện trong khi broker đang giữ replica cần thiết.
+Do not arbitrarily delete log directories or shut down brokers while they hold needed replicas.
 
-### 16.3. Reassign ngược về assignment cũ
+### 16.3. Reassigning back to the old assignment
 
-Nếu cần quay lui, dùng snapshot assignment đã lưu để tạo reassignment ngược. Thực hiện theo batch và throttle như một lần di chuyển mới.
+If you must revert, use the saved assignment snapshot to create a reverse reassignment. Execute it in batches with throttling just like a new move.
 
-Quay lui cũng tạo replication traffic và có thể làm client latency tăng. Không mặc định rollback luôn nhanh hoặc không rủi ro.
+Reverting also generates replication traffic and can raise client latency. Never assume rollback is always fast or risk-free.
 
-### 16.4. Broker mới mất kết nối
+### 16.4. New broker loses connectivity
 
-Nếu broker mới mất kết nối sau khi nhận replica:
+If the new broker disconnects after receiving replicas:
 
-- Kiểm tra broker process, disk, network và controller registration.
-- Xác định partition bị under-replicated hoặc dưới min ISR.
-- Không xóa replica assignment ngay nếu broker có thể phục hồi nhanh.
-- Khôi phục broker hoặc chuyển replica sang broker khác theo plan được kiểm soát.
-- Xác minh ISR và durability trước khi tiếp tục.
+- Check broker process, disk, network, and controller registration.
+- Identify under-replicated or under-min-ISR partitions.
+- Do not remove replica assignments immediately if the broker can recover quickly.
+- Restore the broker or move replicas to other brokers under a controlled plan.
+- Verify ISR and durability before proceeding.
 
-Nếu broker mới đã được đưa vào replica set, cluster có thể phụ thuộc vào broker đó để duy trì RF. Tắt broker không đồng nghĩa replica tự chuyển sang nơi khác ngay lập tức.
+Once the new broker is included in a replica set, the cluster may rely on it to maintain RF. Shutting down the broker does not immediately move replicas elsewhere.
 
-## 17. Khi nào được phép loại bỏ broker?
+## 17. When Is Decommissioning a Broker Allowed?
 
-Bài học tập trung vào thêm broker, nhưng một số đợt mở rộng có thể đi kèm thay thế broker cũ. Chỉ loại bỏ broker cũ khi đã di chuyển toàn bộ replica và xác minh không còn resource phụ thuộc.
+This lesson focuses on adding brokers, though some expansions accompany replacing old brokers. Remove an old broker only after all replicas have been moved off and zero dependent resources remain.
 
-Checklist trước khi decommission:
+Checklist before decommissioning:
 
-1. Không còn partition replica trên broker cần loại bỏ.
-2. Không còn leader trên broker đó.
-3. Reassignment verify hoàn tất.
-4. ISR và min ISR ổn định.
-5. Không còn log directory chứa replica đang được sử dụng.
-6. Broker không còn là dependency của connector/client config.
-7. Broker không thuộc controller quorum nếu chưa có quy trình riêng cho controller.
-8. Inventory, monitoring và automation đã cập nhật.
-9. Có rollback hoặc restore path nếu phát hiện replica còn sót.
-10. Có change approval và cửa sổ bảo trì.
+1. Zero partition replicas remain on the broker to be removed.
+2. Zero leaders remain on that broker.
+3. Reassignment `--verify` is complete.
+4. ISR and min ISR are stable.
+5. No log directories hold active replicas in use.
+6. The broker is no longer referenced in connector/client configs.
+7. The broker is not part of the controller quorum unless following a separate controller procedure.
+8. Inventory, monitoring, and automation are updated.
+9. A rollback or restore path exists if leftover replicas are discovered.
+10. Change approval and maintenance window are in place.
 
-Dùng kafka-log-dirs và topic descriptions để xác nhận. Không chỉ dựa vào việc broker process đã dừng hoặc không còn nhận client request.
+Use `kafka-log-dirs` and topic descriptions to confirm. Do not rely solely on the broker process being stopped or no longer serving client requests.
 
-## 18. Runbook mở rộng cluster mẫu
+## 18. Sample Cluster Expansion Runbook
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-- Xác định mục tiêu capacity và broker ID mới.
-- Xác nhận cluster health, KRaft quorum và baseline SLO.
-- Kiểm tra rack, disk, network và security.
-- Lưu snapshot replica assignment.
-- Chuẩn bị config, certificate, secret và log directory.
-- Xác định batch size, throttle và abort threshold.
+- Define capacity goals and new broker IDs.
+- Confirm cluster health, KRaft quorum, and baseline SLOs.
+- Verify rack, disk, network, and security settings.
+- Save a snapshot of replica assignments.
+- Prepare configs, certificates, secrets, and log directories.
+- Define batch size, throttle, and abort thresholds.
 
-### Giai đoạn B — Join broker
+### Phase B — Join Broker
 
-- Triển khai binary tương thích.
-- Format chỉ log directory mới theo quy trình KRaft hiện hữu.
-- Khởi động broker.
-- Xác minh registration, listener, rack và storage.
-- Theo dõi broker health trước khi reassignment.
+- Deploy compatible binaries.
+- Format only the new log directories per existing KRaft procedure.
+- Start the broker.
+- Verify registration, listeners, rack, and storage.
+- Monitor broker health before reassignment.
 
-### Giai đoạn C — Reassignment
+### Phase C — Reassignment
 
-- Tạo topics-to-move JSON.
-- Generate proposed assignment.
-- Review RF, rack, disk và leader placement.
-- Execute batch nhỏ với throttle.
-- Theo dõi ISR, disk, network, latency và lag.
-- Verify xong batch trước khi chuyển batch tiếp.
+- Create `topics-to-move` JSON.
+- Generate the proposed assignment.
+- Review RF, rack, disk, and leader placement.
+- Execute a small batch with throttling.
+- Monitor ISR, disk, network, latency, and lag.
+- Verify batch completion before moving to the next batch.
 
-### Giai đoạn D — Hoàn tất
+### Phase D — Completion
 
-- Kiểm tra replica assignment và log directory.
-- Kiểm tra ISR, under-replicated và offline partition.
-- Kiểm tra leader distribution.
-- Đánh giá client SLO và capacity headroom.
-- Cập nhật inventory, dashboard và runbook.
-- Đóng change khi trạng thái ổn định qua khoảng quan sát đã định.
+- Inspect replica assignments and log directories.
+- Check ISR, under-replicated, and offline partitions.
+- Check leader distribution.
+- Evaluate client SLOs and capacity headroom.
+- Update inventory, dashboards, and runbooks.
+- Close the change once stable through the defined observation window.
 
-## 19. Checklist production
+## 19. Production Checklist
 
-Trước khi thêm broker:
+Before adding a broker:
 
-1. Có lý do capacity được hỗ trợ bởi metrics và workload forecast.
-2. Cluster hiện tại khỏe, không có offline partition hoặc ISR instability.
-3. KRaft quorum có leader và metadata replication ổn định.
-4. Broker ID/node.id mới là duy nhất.
-5. Quorum mode và process.roles phù hợp cluster hiện tại.
-6. Listener, advertised.listeners, DNS và certificate SAN chính xác.
-7. TLS/SASL, principal mapping và authorizer được cấu hình.
-8. broker.rack phản ánh đúng fault domain.
-9. Disk, mount, permission, IOPS và network đã được kiểm tra.
-10. Storage formatting chỉ chạy trên log directory mới, rỗng.
-11. Có baseline và snapshot assignment trước change.
-12. Có owner, approval, maintenance window và rollback decision point.
+1. Capacity rationale supported by metrics and workload forecasts.
+2. Current cluster healthy, zero offline partitions or ISR instability.
+3. KRaft quorum has a leader and stable metadata replication.
+4. New broker ID/`node.id` is unique.
+5. Quorum mode and `process.roles` match the existing cluster.
+6. Listeners, `advertised.listeners`, DNS, and certificate SANs are accurate.
+7. TLS/SASL, principal mappings, and authorizer configured.
+8. `broker.rack` accurately reflects the fault domain.
+9. Disks, mounts, permissions, IOPS, and network verified.
+10. Storage formatting run only on new, empty log directories.
+11. Baseline and pre-change assignment snapshot captured.
+12. Owner, approval, maintenance window, and rollback decision points defined.
 
-Trước khi reassignment:
+Before reassignment:
 
-13. Chỉ chọn topic/partition nằm trong scope.
-14. Giữ đúng replication factor theo mục tiêu.
-15. Replica list không trùng broker và tuân thủ rack placement.
-16. Broker đích có đủ disk/network headroom.
-17. Batch size và throttle đã được xác định.
-18. Có dashboard ISR, disk, network, latency và consumer lag.
-19. Có kế hoạch xử lý timeout và broker failure.
-20. Có snapshot để tạo reassignment ngược.
+13. Only in-scope topics/partitions selected.
+14. Target replication factor preserved.
+15. Replica lists contain no duplicate brokers and obey rack placement.
+16. Destination brokers have sufficient disk/network headroom.
+17. Batch size and throttle defined.
+18. Dashboards ready for ISR, disk, network, latency, and consumer lag.
+19. Timeout and broker failure handling plan ready.
+20. Snapshot available to construct a reverse reassignment.
 
-Sau reassignment:
+After reassignment:
 
-21. Verify cho biết reassignment hoàn tất.
-22. Replica assignment và log directory khớp plan.
-23. ISR ổn định và không có under-replicated/offline partition.
-24. Không có partition dưới min ISR.
-25. Leader distribution hợp lý.
-26. Producer/consumer SLO trở lại baseline.
-27. Broker mới có capacity headroom.
-28. Inventory, alert và runbook được cập nhật.
+21. Verify confirms reassignment complete.
+22. Replica assignments and log directories match the plan.
+23. ISR stable with zero under-replicated/offline partitions.
+24. No partitions below min ISR.
+25. Reasonable leader distribution.
+26. Producer/consumer SLOs back to baseline.
+27. New broker retains capacity headroom.
+28. Inventory, alerts, and runbooks updated.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài 1: Thêm broker-only node trong KRaft lab
+### Exercise 1: Add a broker-only node in a KRaft lab
 
-1. Dựng cluster KRaft với controller quorum hiện có.
-2. Chuẩn bị broker-only node có node.id mới.
-3. Cấu hình controller connection, client/internal listener và rack.
-4. Chuẩn bị log directory mới, rỗng.
-5. Format theo cluster ID và quorum mode của lab.
-6. Khởi động broker.
-7. Xác minh broker registration và metadata.
-8. Giải thích vì sao không thay đổi controller quorum membership khi chỉ thêm broker-only node.
+1. Stand up a KRaft cluster with an existing controller quorum.
+2. Prepare a broker-only node with a new `node.id`.
+3. Configure controller connection, client/internal listeners, and rack.
+4. Prepare new, empty log directories.
+5. Format using the lab's cluster ID and quorum mode.
+6. Start the broker.
+7. Verify broker registration and metadata.
+8. Explain why controller quorum membership is unchanged when adding only a broker-only node.
 
-### Bài 2: Generate reassignment plan
+### Exercise 2: Generate a reassignment plan
 
-1. Tạo topic orders-lab có nhiều partition và RF=3.
-2. Lưu assignment hiện tại.
-3. Tạo topics-to-move.json.
-4. Chạy generate với broker mới nằm trong broker list.
-5. Review proposed JSON.
-6. Kiểm tra RF, rack và broker load.
-7. Chỉnh assignment để tránh dồn partition lớn vào một broker.
+1. Create topic `orders-lab` with multiple partitions and RF=3.
+2. Save the current assignment.
+3. Create `topics-to-move.json`.
+4. Run `--generate` with the new broker included in the broker list.
+5. Review the proposed JSON.
+6. Check RF, rack, and broker load.
+7. Edit the assignment to avoid concentrating large partitions on a single broker.
 
-### Bài 3: Execute có throttle
+### Exercise 3: Execute with throttling
 
-1. Chọn một batch nhỏ.
-2. Execute với throttle thấp trong môi trường lab.
-3. Theo dõi reassignment progress.
-4. Quan sát ISR và replica fetcher lag.
-5. Thử tăng throttle khi cluster còn headroom.
-6. So sánh throughput và latency trước/sau.
-7. Verify batch hoàn tất.
+1. Select a small batch.
+2. Execute with a low throttle in the lab environment.
+3. Track reassignment progress.
+4. Observe ISR and replica fetcher lag.
+5. Try raising the throttle while the cluster has headroom.
+6. Compare before/after throughput and latency.
+7. Verify batch completion.
 
-### Bài 4: Mô phỏng broker mới gặp sự cố
+### Exercise 4: Simulate a new broker failure
 
-1. Bắt đầu reassignment một nhóm partition.
-2. Trong lab, làm broker mới mất kết nối.
-3. Quan sát under-replicated partition và ISR.
-4. Xác định partition nào bị ảnh hưởng.
-5. Khôi phục broker hoặc tạo reassignment ngược.
-6. Xác minh ISR và min ISR trở lại bình thường.
-7. Ghi lại quyết định rollback.
+1. Start reassigning a group of partitions.
+2. In the lab, disconnect the new broker.
+3. Observe under-replicated partitions and ISR.
+4. Identify affected partitions.
+5. Restore the broker or create a reverse reassignment.
+6. Verify ISR and min ISR return to normal.
+7. Document the rollback decision.
 
-### Bài 5: Đánh giá leader và rack placement
+### Exercise 5: Evaluate leader and rack placement
 
-1. Tạo broker trên ba rack.
-2. Tạo topic RF=3.
-3. Kiểm tra replica placement.
-4. Thực hiện reassignment có rack-aware assignment.
-5. Kiểm tra leader count và leader bytes.
-6. Chạy preferred leader election có chọn lọc nếu cần.
-7. Xác nhận không làm mất ISR hoặc vi phạm durability.
+1. Set up brokers across three racks.
+2. Create a topic with RF=3.
+3. Inspect replica placement.
+4. Execute a rack-aware reassignment.
+5. Check leader count and leader bytes.
+6. Run selective preferred leader election if needed.
+7. Confirm no ISR loss or durability violation occurred.
 
-### Bài 6: Viết runbook
+### Exercise 6: Write a runbook
 
-1. Ghi preflight command và metrics.
-2. Ghi broker config checklist.
-3. Ghi generate/execute/verify command.
-4. Đặt batch size và throttle.
-5. Định nghĩa ngưỡng dừng.
-6. Viết quy trình xử lý timeout và broker failure.
-7. Viết rollback bằng snapshot assignment.
-8. Định nghĩa tiêu chí đóng change.
+1. Document preflight commands and metrics.
+2. Document the broker config checklist.
+3. Document generate/execute/verify commands.
+4. Define batch size and throttle.
+5. Define stop thresholds.
+6. Write timeout and broker failure procedures.
+7. Write rollback steps using the assignment snapshot.
+8. Define change closure criteria.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Khi nào nên thêm broker thay vì chỉ tối ưu producer/consumer?
-2. Vì sao thêm broker không tự chuyển replica hiện có?
-3. Broker, partition, replica, leader và ISR khác nhau thế nào?
-4. RF=3 và min.insync.replicas=2 có ý nghĩa gì khi dùng acks=all?
-5. Reassignment khác tăng partition count như thế nào?
-6. Vì sao node.id phải duy nhất?
-7. Broker-only và combined broker/controller trong KRaft khác nhau ra sao?
-8. Vì sao không nên tự ý thêm controller khi chỉ muốn thêm broker?
-9. advertised.listeners ảnh hưởng kết nối client sau bootstrap thế nào?
-10. broker.rack ảnh hưởng replica placement ra sao?
-11. Vì sao cần snapshot assignment trước reassignment?
-12. File topics-to-move.json dùng để làm gì?
-13. Generate và execute có vai trò khác nhau như thế nào?
-14. Vì sao cần review proposed assignment trước khi execute?
-15. Throttle ảnh hưởng replication và client latency ra sao?
-16. Những metric nào cho biết reassignment đang gây áp lực lên cluster?
-17. Khi CLI timeout sau execute, vì sao không nên gửi lại ngay?
-18. Khi nào cần preferred leader election?
-19. Cần xác minh gì trước khi decommission broker cũ?
-20. Rollback reassignment có thể tạo ra những chi phí và rủi ro nào?
+1. When should you add a broker rather than only tuning producers/consumers?
+2. Why does adding a broker not automatically move existing replicas?
+3. How do broker, partition, replica, leader, and ISR differ?
+4. What do RF=3 and `min.insync.replicas=2` mean when using `acks=all`?
+5. How does reassignment differ from increasing partition count?
+6. Why must `node.id` be unique?
+7. How do broker-only and combined broker/controller nodes differ in KRaft?
+8. Why should you not add a controller when you only want to add a broker?
+9. How does `advertised.listeners` affect client connections after bootstrap?
+10. How does `broker.rack` affect replica placement?
+11. Why do you need an assignment snapshot before reassignment?
+12. What is `topics-to-move.json` used for?
+13. How do generate and execute differ in role?
+14. Why must the proposed assignment be reviewed before executing?
+15. How does throttling affect replication and client latency?
+16. Which metrics show that reassignment is putting pressure on the cluster?
+17. When the CLI times out after execute, why should you not immediately resubmit?
+18. When is preferred leader election needed?
+19. What must be verified before decommissioning an old broker?
+20. What costs and risks can a reassignment rollback incur?
 
-## Kết luận
+## Conclusion
 
-Mở rộng Kafka cluster cần tách thành hai việc: đưa broker mới vào cluster và chuyển replica sang broker đó. Broker mới phải có identity duy nhất, cấu hình KRaft đúng mô hình, listener/security phù hợp, rack chính xác và storage đã chuẩn bị. Sau khi broker được controller nhận diện, người vận hành mới lập kế hoạch reassignment cho từng nhóm topic/partition.
+Scaling a Kafka cluster requires separating two tasks: bringing the new broker into the cluster and moving replicas onto that broker. The new broker must have a unique identity, a KRaft configuration matching the cluster model, appropriate listeners/security, an accurate rack, and prepared storage. Once the broker is recognized by the controller, operators plan reassignments for selected topic/partition groups.
 
-Reassignment cần giữ replication factor theo mục tiêu, tôn trọng rack awareness, giới hạn tốc độ bằng throttle và theo dõi ISR, disk, network, request latency cùng consumer lag. Chỉ chuyển sang batch tiếp theo khi batch hiện tại ổn định. Nếu timeout hoặc broker lỗi, kiểm tra trạng thái thực tế trước khi retry hoặc rollback bằng snapshot assignment.
+Reassignment must preserve the target replication factor, respect rack awareness, cap speed with throttling, and monitor ISR, disk, network, request latency, and consumer lag. Advance to the next batch only when the current batch is stable. If a timeout or broker error occurs, inspect actual state before retrying or rolling back with the assignment snapshot.
 
-Một đợt mở rộng chỉ hoàn tất khi replica placement đúng plan, ISR ổn định, không có partition offline/under-replicated kéo dài, leader traffic được phân phối hợp lý và client SLO vẫn đạt. Hãy cập nhật inventory, monitoring và runbook để cluster mới có thể vận hành lâu dài.
+An expansion is complete only when replica placement matches the plan, ISR is stable, zero prolonged offline/under-replicated partitions exist, leader traffic is reasonably distributed, and client SLOs remain met. Update inventory, monitoring, and runbooks so the expanded cluster can be operated reliably long-term.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Broker | Kafka server lưu và phục vụ partition replica. |
-| Broker ID / node.id | Định danh duy nhất của Kafka server trong cluster. |
-| Partition | Đơn vị log, ordering và phân phối tải. |
-| Replica | Bản sao partition trên một broker. |
-| Leader replica | Replica nhận produce request và phục vụ read theo cấu hình. |
-| Follower replica | Replica fetch dữ liệu từ leader. |
-| ISR | Tập replica đang đồng bộ đủ điều kiện. |
-| Replication factor | Số replica được gán cho mỗi partition. |
-| min.insync.replicas | Số ISR tối thiểu cần có để chấp nhận write theo durability policy. |
-| Reassignment | Thay đổi danh sách broker giữ replica của partition. |
-| Rack awareness | Phân phối replica qua các rack/fault domain. |
-| broker.rack | Thuộc tính xác định rack của broker. |
-| advertised.listeners | Địa chỉ broker công bố cho client qua metadata. |
-| KRaft | Kiến trúc Kafka quản lý metadata bằng controller quorum. |
-| Broker-only | Server chỉ chạy vai trò broker trong KRaft. |
-| Combined role | Server chạy cả broker và controller role. |
-| Throttle | Giới hạn tốc độ replication/reassignment để bảo vệ workload. |
-| Under-replicated partition | Partition có replica chưa theo kịp hoặc thiếu trạng thái ISR mong muốn. |
-| Offline partition | Partition hiện không có leader khả dụng. |
-| Preferred replica | Replica đứng đầu assignment, thường là leader ưu tiên. |
-| Headroom | Năng lực tài nguyên còn dự phòng cho tải tăng và phục hồi. |
-
+| Broker | A Kafka server that stores and serves partition replicas. |
+| Broker ID / node.id | Unique identifier of a Kafka server within the cluster. |
+| Partition | Unit of log storage, ordering, and load distribution. |
+| Replica | Copy of a partition on a broker. |
+| Leader replica | Replica receiving produce requests and serving reads per configuration. |
+| Follower replica | Replica fetching data from the leader. |
+| ISR | Set of eligible in-sync replicas. |
+| Replication factor | Number of replicas assigned to each partition. |
+| min.insync.replicas | Minimum ISR count needed to accept writes per durability policy. |
+| Reassignment | Changing the list of brokers holding replicas of a partition. |
+| Rack awareness | Distributing replicas across racks/fault domains. |
+| broker.rack | Property identifying a broker's rack. |
+| advertised.listeners | Broker addresses advertised to clients via metadata. |
+| KRaft | Kafka architecture managing metadata via a controller quorum. |
+| Broker-only | Server running only the broker role in KRaft. |
+| Combined role | Server running both broker and controller roles. |
+| Throttle | Rate limit on replication/reassignment to protect workloads. |
+| Under-replicated partition | Partition whose replicas have not caught up or lack desired ISR state. |
+| Offline partition | Partition currently lacking an available leader. |
+| Preferred replica | First replica in the assignment list, typically the preferred leader. |
+| Headroom | Reserve resource capacity for traffic spikes and recovery. |

@@ -1,25 +1,25 @@
-# Trình tự REQUEST_RESPONSE, PAYLOAD, COMPLETE và ERROR
+# Sequence of REQUEST_RESPONSE, PAYLOAD, COMPLETE, and ERROR
 
-RSocket dùng tương tác **request-response** khi bên gọi gửi một request và mong đợi tối đa một response. Trên wire, bên gọi mở tương tác bằng frame `REQUEST_RESPONSE`. Nếu xử lý thành công, bên nhận trả về frame `PAYLOAD`; cờ `COMPLETE` trong frame này đánh dấu tương tác đã kết thúc. Nếu xử lý thất bại, bên nhận gửi frame `ERROR` trên cùng stream ID.
+RSocket uses the **request-response** interaction when the caller sends one request and expects at most one response. On the wire, the caller opens the interaction with a `REQUEST_RESPONSE` frame. If processing succeeds, the receiver returns a `PAYLOAD` frame; the `COMPLETE` flag in this frame marks that the interaction has ended. If processing fails, the receiver sends an `ERROR` frame on the same stream ID.
 
-Trong mô hình reactive của Java, request-response thường được biểu diễn bằng `Mono<T>`: publisher có thể phát tối đa một giá trị rồi hoàn tất, hoàn tất mà không có giá trị, hoặc kết thúc bằng lỗi. Hiểu cách các tín hiệu đó được ánh xạ thành frame giúp đọc log, xử lý timeout và thiết kế API RSocket chính xác.
+In Java's reactive model, request-response is typically represented by `Mono<T>`: a publisher that can emit at most one value and complete, complete without a value, or terminate with an error. Understanding how those signals map to frames helps in reading logs, handling timeouts, and designing RSocket APIs accurately.
 
-## 1. Bốn khái niệm trong vòng đời request-response
+## 1. Four concepts in the request-response lifecycle
 
-| Tên | Vai trò | Hướng truyền thường gặp |
+| Name | Role | Typical direction |
 |---|---|---|
-| `REQUEST_RESPONSE` | Frame mở đầu tương tác, mang payload request gồm data và metadata tùy chọn. | Requester → Responder |
-| `PAYLOAD` | Frame mang payload response. Với request-response, response có tối đa một payload. | Responder → Requester |
-| `COMPLETE` | Cờ trong frame `PAYLOAD`, báo rằng stream đã hoàn tất. Đây không phải một frame type độc lập. | Đi cùng `PAYLOAD` |
-| `ERROR` | Frame terminal báo lỗi của stream, chứa mã lỗi và thông điệp lỗi. | Responder → Requester |
+| `REQUEST_RESPONSE` | Frame that opens the interaction, carrying the request payload with data and optional metadata. | Requester → Responder |
+| `PAYLOAD` | Frame carrying the response payload. For request-response, the response has at most one payload. | Responder → Requester |
+| `COMPLETE` | Flag inside the `PAYLOAD` frame indicating the stream has completed. This is not a standalone frame type. | Accompanies `PAYLOAD` |
+| `ERROR` | Terminal frame signaling a stream error, containing an error code and error message. | Responder → Requester |
 
-`REQUEST_RESPONSE` và `PAYLOAD` là hai loại frame khác nhau. Request ban đầu không phải là một `PAYLOAD` response. Sau khi nhận request, responder xử lý nghiệp vụ và gửi `PAYLOAD` để trả kết quả. Nếu có lỗi, responder gửi `ERROR` thay cho response thành công.
+`REQUEST_RESPONSE` and `PAYLOAD` are two different frame types. The initial request is not a `PAYLOAD` response. After receiving the request, the responder executes business logic and sends a `PAYLOAD` to return the result. If an error occurs, the responder sends `ERROR` instead of a successful response.
 
-`COMPLETE` thường được nhắc cùng `PAYLOAD` vì nó là một cờ điều khiển nằm trong header của frame `PAYLOAD`. Không có frame type tên `COMPLETE` riêng trong trình tự request-response.
+`COMPLETE` is often mentioned alongside `PAYLOAD` because it is a control flag in the header of the `PAYLOAD` frame. There is no separate frame type named `COMPLETE` in the request-response sequence.
 
-## 2. Trình tự thành công: REQUEST_RESPONSE → PAYLOAD + COMPLETE
+## 2. Success sequence: REQUEST_RESPONSE → PAYLOAD + COMPLETE
 
-Giả sử client yêu cầu báo giá mới nhất của mã `ACME`:
+Suppose the client requests the latest quote for symbol `ACME`:
 
 ```text
 Requester (Client)                       Responder (Server)
@@ -28,59 +28,59 @@ Requester (Client)                       Responder (Server)
        | data={"symbol":"ACME"}                |
        |---------------------------------------->|
        |                                         |
-       |                          xử lý request  |
+       |                          process request|
        |                                         |
        | PAYLOAD, streamId=1                     |
        | flags: NEXT=1, COMPLETE=1               |
        | data={"symbol":"ACME","price":42.5}  |
        |<----------------------------------------|
        |                                         |
-       | stream kết thúc                         |
+       | stream ends                             |
 ```
 
-Các bước diễn ra như sau:
+The steps unfold as follows:
 
-1. Requester tạo một tương tác mới và cấp stream ID theo quy tắc của kết nối. Nếu requester là phía khởi tạo kết nối, ID thường thuộc dãy số lẻ; nếu server chủ động mở tương tác, ID thuộc dãy số chẵn.
-2. Requester gửi `REQUEST_RESPONSE` cùng payload request. Payload có thể chứa data và metadata, chẳng hạn route metadata để Spring định tuyến đến handler.
-3. Responder nhận frame, giải mã payload và gọi logic nghiệp vụ.
-4. Khi có kết quả, responder gửi một frame `PAYLOAD` với cờ `NEXT` và `COMPLETE` được bật. `NEXT` cho biết frame mang một phần tử; `COMPLETE` cho biết không còn phần tử nào tiếp theo trong tương tác này.
-5. Requester nhận payload, phát giá trị cho subscriber và kết thúc `Mono` bằng tín hiệu hoàn tất.
+1. The requester creates a new interaction and assigns a stream ID according to the connection's rules. If the requester is the connection initiator, IDs usually belong to the odd sequence; if the server proactively opens an interaction, IDs belong to the even sequence.
+2. The requester sends `REQUEST_RESPONSE` along with the request payload. The payload may contain data and metadata, such as route metadata for Spring to route to a handler.
+3. The responder receives the frame, decodes the payload, and invokes the business logic.
+4. Once a result is ready, the responder sends a `PAYLOAD` frame with the `NEXT` and `COMPLETE` flags enabled. `NEXT` indicates the frame carries an element; `COMPLETE` indicates there are no more elements in this interaction.
+5. The requester receives the payload, emits the value to the subscriber, and terminates the `Mono` with a completion signal.
 
-Response dùng **cùng stream ID** với frame `REQUEST_RESPONSE`. Responder không cấp một stream ID mới cho response, bởi response là phần còn lại của tương tác đã được requester mở.
+The response uses the **same stream ID** as the `REQUEST_RESPONSE` frame. The responder does not allocate a new stream ID for the response, because the response is the remainder of the interaction already opened by the requester.
 
-Request-response chỉ có tối đa một response nên không cần frame `REQUEST_N` để yêu cầu thêm phần tử như request-stream. Nhu cầu nhận một response đã nằm trong chính kiểu tương tác `REQUEST_RESPONSE`.
+Because request-response has at most one response, it does not need a `REQUEST_N` frame to request additional elements like request-stream does. The demand for one response is already inherent in the `REQUEST_RESPONSE` interaction type itself.
 
-## 3. PAYLOAD và cờ NEXT, COMPLETE
+## 3. PAYLOAD and the NEXT, COMPLETE flags
 
-Frame `PAYLOAD` có thể mang data, metadata hoặc cả hai. Các cờ trong header cho biết frame có mang phần tử mới hay kết thúc stream:
+A `PAYLOAD` frame can carry data, metadata, or both. The flags in the header indicate whether the frame carries a new element or ends the stream:
 
-| NEXT | COMPLETE | Ý nghĩa |
+| NEXT | COMPLETE | Meaning |
 |---:|---:|---|
-| `1` | `1` | Có một payload mới và stream kết thúc sau payload này. Đây là dạng response thành công phổ biến của request-response. |
-| `1` | `0` | Có payload mới nhưng stream vẫn tiếp tục. Trạng thái này thường gặp ở request-stream hoặc request-channel, không phải response thông thường của request-response. |
-| `0` | `1` | Stream hoàn tất mà không phát payload mới. Có thể dùng để biểu diễn kết quả rỗng. |
-| `0` | `0` | Không có phần tử mới và cũng không có tín hiệu hoàn tất; không phải một frame terminal hữu ích cho response request-response. |
+| `1` | `1` | There is a new payload and the stream ends after this payload. This is the common successful response form for request-response. |
+| `1` | `0` | There is a new payload, but the stream continues. This state is common in request-stream or request-channel, not a normal request-response reply. |
+| `0` | `1` | The stream completes without emitting a new payload. Can be used to represent an empty result. |
+| `0` | `0` | Neither a new element nor a completion signal; not a useful terminal frame for a request-response reply. |
 
-Với request-response, requester mong đợi tối đa một phần tử. Nếu responder có kết quả, `PAYLOAD` thường mang cả `NEXT` và `COMPLETE`. Nếu publisher phía responder hoàn tất mà không phát giá trị, tầng giao thức có thể báo hoàn tất mà không có `NEXT`; khi đó requester nhận một `Mono` rỗng.
+For request-response, the requester expects at most one element. If the responder has a result, `PAYLOAD` typically carries both `NEXT` and `COMPLETE`. If the responder-side publisher completes without emitting a value, the protocol layer can signal completion without `NEXT`; the requester then receives an empty `Mono`.
 
-Trong Reactor, ba trạng thái này tương ứng với ba kết quả khác nhau:
+In Reactor, these three states correspond to three different outcomes:
 
 ```java
-// Một giá trị rồi hoàn tất.
+// One value then complete.
 Mono<Quote> found = Mono.just(new Quote("ACME", 42.5));
 
-// Không có giá trị nhưng hoàn tất bình thường.
+// No value, but completes normally.
 Mono<Quote> missing = Mono.empty();
 
-// Kết thúc bằng lỗi.
+// Terminates with an error.
 Mono<Quote> failed = Mono.error(new QuoteServiceException("Price unavailable"));
 ```
 
-`Mono.empty()` không đồng nghĩa với lỗi. Nếu nghiệp vụ cần phân biệt “không tìm thấy” với “request thất bại”, hãy quyết định rõ nên trả kết quả rỗng, một response DTO có trạng thái nghiệp vụ, hay một lỗi giao thức.
+`Mono.empty()` does not mean an error. If the business logic needs to distinguish "not found" from "request failed", explicitly decide whether to return an empty result, a response DTO with a business status, or a protocol error.
 
-## 4. Trình tự lỗi: REQUEST_RESPONSE → ERROR
+## 4. Error sequence: REQUEST_RESPONSE → ERROR
 
-Nếu responder không thể xử lý request, nó có thể kết thúc stream bằng frame `ERROR`:
+If the responder cannot process the request, it can terminate the stream with an `ERROR` frame:
 
 ```text
 Requester (Client)                       Responder (Server)
@@ -89,37 +89,37 @@ Requester (Client)                       Responder (Server)
        | data={"symbol":"UNKNOWN"}             |
        |---------------------------------------->|
        |                                         |
-       |                          xử lý request  |
-       |                          phát hiện lỗi  |
+       |                          process request|
+       |                          error detected |
        |                                         |
        | ERROR, streamId=3                       |
        | code=APPLICATION_ERROR                  |
        | message="Unknown symbol"               |
        |<----------------------------------------|
        |                                         |
-       | stream kết thúc bằng onError            |
+       | stream terminates with onError          |
 ```
 
-Frame `ERROR` mang mã lỗi và thông điệp mô tả. Với lỗi của một request-response cụ thể, `ERROR` dùng stream ID của request đã gây ra lỗi. Khi requester nhận được frame này, `Mono` kết thúc bằng `onError`; không có response `PAYLOAD` thành công theo sau trên cùng stream.
+The `ERROR` frame carries an error code and a descriptive message. For an error on a specific request-response, `ERROR` uses the stream ID of the request that caused the error. When the requester receives this frame, the `Mono` terminates with `onError`; no successful `PAYLOAD` response follows on the same stream.
 
-Một số mã lỗi thường gặp trong RSocket:
+Some common error codes in RSocket:
 
-| Mã lỗi | Ý nghĩa khái quát |
+| Error code | General meaning |
 |---|---|
-| `APPLICATION_ERROR` | Ứng dụng hoặc handler gặp lỗi khi xử lý tương tác. |
-| `REJECTED` | Request bị peer từ chối, ví dụ do chính sách hoặc giới hạn tiếp nhận. |
-| `CANCELED` | Tương tác bị hủy. |
-| `INVALID` | Frame hoặc nội dung tương tác không hợp lệ. |
-| `CONNECTION_ERROR` | Lỗi ở phạm vi kết nối. |
-| `CONNECTION_CLOSE` | Kết nối được đóng. |
+| `APPLICATION_ERROR` | The application or handler encountered an error while processing the interaction. |
+| `REJECTED` | The request was rejected by the peer, e.g., due to policy or admission limits. |
+| `CANCELED` | The interaction was cancelled. |
+| `INVALID` | The frame or interaction content is invalid. |
+| `CONNECTION_ERROR` | An error at the connection scope. |
+| `CONNECTION_CLOSE` | The connection is being closed. |
 
-Phải đọc cả loại frame và stream ID để xác định phạm vi lỗi. `ERROR` có stream ID khác `0` thường là lỗi của stream tương ứng; `ERROR` với stream ID `0` báo lỗi ở cấp kết nối và có thể ảnh hưởng nhiều tương tác đang chạy trên kết nối đó.
+You must read both the frame type and the stream ID to determine the error scope. An `ERROR` with a non-zero stream ID usually applies to that corresponding stream; an `ERROR` with stream ID `0` reports a connection-level error and may affect multiple interactions running on that connection.
 
-## 5. Phân biệt lỗi giao thức và lỗi nghiệp vụ trong response
+## 5. Distinguishing protocol errors from business errors in the response
 
-Không phải mọi kết quả nghiệp vụ không mong muốn đều cần trở thành frame `ERROR`. Ví dụ, “không có báo giá cho mã này” có thể là một kết quả hợp lệ của truy vấn. Ứng dụng có thể chọn một trong hai cách:
+Not every unexpected business outcome needs to become an `ERROR` frame. For example, "no quote available for this symbol" can be a valid query outcome. The application can choose one of two approaches:
 
-**Cách 1: Trả response mô tả kết quả nghiệp vụ**
+**Approach 1: Return a response describing the business outcome**
 
 ```java
 public record QuoteResult(
@@ -132,22 +132,22 @@ Mono<QuoteResult> result = Mono.just(
     new QuoteResult(false, null, "UNKNOWN_SYMBOL"));
 ```
 
-Requester nhận được một response bình thường; stream hoàn tất thành công. Caller đọc `found` hoặc `reason` để quyết định bước nghiệp vụ tiếp theo.
+The requester receives a normal response; the stream completes successfully. The caller reads `found` or `reason` to decide the next business step.
 
-**Cách 2: Kết thúc tương tác bằng lỗi**
+**Approach 2: Terminate the interaction with an error**
 
 ```java
 Mono<Quote> result = Mono.error(
     new QuoteNotFoundException("Unknown symbol"));
 ```
 
-Lỗi được truyền qua chuỗi reactive. Với Spring RSocket, lỗi thoát khỏi handler có thể được framework ánh xạ thành frame `ERROR` để peer nhận lỗi của tương tác.
+The error propagates through the reactive chain. With Spring RSocket, an error escaping the handler can be mapped by the framework into an `ERROR` frame so the peer receives the interaction error.
 
-Chọn response nghiệp vụ khi đó là một kết quả dự kiến mà client cần xử lý như một phần của luồng bình thường. Dùng lỗi khi request không thể được xử lý theo hợp đồng đã thống nhất, chẳng hạn dữ liệu đầu vào sai, không được phép hoặc dịch vụ phụ thuộc gặp sự cố. Hợp đồng API cần nhất quán để client không phải đoán một trạng thái có thể xuất hiện dưới cả response thành công lẫn lỗi giao thức.
+Choose a business response when it is an expected outcome that the client should handle as part of the normal flow. Use an error when the request cannot be processed according to the agreed contract, such as invalid input data, unauthorized access, or a failing dependency. The API contract should be consistent so the client does not have to guess whether a state might appear as both a successful response and a protocol error.
 
-## 6. Triển khai request-response với Spring RSocket
+## 6. Implementing request-response with Spring RSocket
 
-Ở phía server, handler thường trả về `Mono<T>`. Spring kết nối publisher này với tương tác RSocket đến và quản lý việc subscribe theo vòng đời request:
+On the server side, a handler typically returns `Mono<T>`. Spring connects this publisher to the incoming RSocket interaction and manages subscribing according to the request lifecycle:
 
 ```java
 @Controller
@@ -166,9 +166,9 @@ public class QuoteController {
 }
 ```
 
-Nếu `quoteService.findLatest(...)` phát một `Quote`, Spring gửi response payload và hoàn tất tương tác. Nếu publisher rỗng, tương tác hoàn tất mà không có phần tử. Nếu publisher phát lỗi, framework xử lý lỗi theo cơ chế RSocket của nó và gửi tín hiệu lỗi về requester.
+If `quoteService.findLatest(...)` emits a `Quote`, Spring sends the response payload and completes the interaction. If the publisher is empty, the interaction completes without an element. If the publisher emits an error, the framework handles the error using its RSocket mechanism and sends an error signal back to the requester.
 
-Ở phía client, `RSocketRequester` xây dựng request-response publisher:
+On the client side, `RSocketRequester` builds the request-response publisher:
 
 ```java
 public Mono<Quote> findLatest(String symbol) {
@@ -179,11 +179,11 @@ public Mono<Quote> findLatest(String symbol) {
 }
 ```
 
-`retrieveMono(Quote.class)` biểu diễn response tối đa một đối tượng `Quote`. Khi publisher được subscribe, requester thực hiện tương tác và nhận response hoặc lỗi. Nếu phương thức service trả `Mono` cho controller hoặc caller reactive, hãy để framework/caller quản lý subscription; tránh gọi `subscribe()` thủ công bên trong service vì khi đó lỗi và cancellation có thể tách khỏi vòng đời của request bên ngoài.
+`retrieveMono(Quote.class)` represents a response of at most one `Quote` object. When the publisher is subscribed to, the requester executes the interaction and receives a response or an error. If a service method returns a `Mono` to a controller or reactive caller, let the framework/caller manage the subscription; avoid calling `subscribe()` manually inside the service because doing so can detach errors and cancellation from the outer request's lifecycle.
 
-### Xử lý lỗi ở phía client
+### Client-side error handling
 
-Client có thể chuyển lỗi giao thức thành lỗi miền ứng dụng hoặc áp dụng fallback:
+The client can translate protocol errors into application domain errors or apply a fallback:
 
 ```java
 Mono<Quote> quote = requester
@@ -194,7 +194,7 @@ Mono<Quote> quote = requester
         "Cannot retrieve quote", error));
 ```
 
-Nếu cần fallback, hãy chỉ xử lý những lỗi mà ứng dụng có thể phục hồi:
+If a fallback is needed, handle only errors from which the application can recover:
 
 ```java
 Mono<Quote> quote = requester
@@ -204,11 +204,11 @@ Mono<Quote> quote = requester
     .onErrorResume(TimeoutException.class, error -> quoteCache.find("ACME"));
 ```
 
-Không nên biến mọi lỗi thành `Mono.empty()` một cách mặc định. Cách đó có thể làm mất khác biệt giữa “không có dữ liệu”, “peer từ chối request”, “kết nối hỏng” và “server gặp lỗi”.
+Do not turn all errors into `Mono.empty()` by default. That approach loses the distinction between "no data", "peer rejected the request", "broken connection", and "server encountered an error".
 
-## 7. Hủy request-response và timeout
+## 7. Cancelling request-response and timeouts
 
-Requester có thể không còn cần kết quả trước khi responder trả lời, ví dụ người dùng rời màn hình hoặc request vượt quá thời gian chờ. Khi subscription bị hủy, RSocket có thể gửi frame `CANCEL` trên stream ID của tương tác đang chạy để báo cho peer dừng công việc nếu có thể.
+The requester may no longer need the result before the responder replies, for example when a user leaves a screen or the request exceeds the wait timeout. When the subscription is cancelled, RSocket can send a `CANCEL` frame on the active interaction's stream ID to tell the peer to stop work if possible.
 
 ```java
 Mono<Quote> quote = requester
@@ -218,13 +218,13 @@ Mono<Quote> quote = requester
     .timeout(Duration.ofSeconds(2));
 ```
 
-Nếu timeout xảy ra trước khi có response, operator `timeout` phát lỗi timeout ở phía client và hủy subscription upstream. Tín hiệu hủy có thể được truyền tới RSocket để dừng tương tác. Tuy nhiên, nếu server đã hoàn tất xử lý hoặc response đang trên đường truyền, cancellation có thể đến quá muộn; ứng dụng không nên giả định rằng timeout ở client đồng nghĩa nghiệp vụ phía server chắc chắn chưa xảy ra.
+If a timeout occurs before a response arrives, the `timeout` operator emits a timeout error on the client side and cancels the upstream subscription. The cancellation signal can be propagated to RSocket to stop the interaction. However, if the server has already finished processing or the response is already in flight, cancellation may arrive too late; the application should not assume that a client-side timeout means the server-side business logic definitely did not run.
 
-Điều này đặc biệt quan trọng với request có side effect như tạo đơn hàng hoặc ghi giao dịch. Nếu client retry sau timeout, server có thể đã xử lý request đầu tiên nhưng response bị mất. Hãy cân nhắc idempotency key hoặc mã yêu cầu duy nhất ở tầng nghiệp vụ để tránh thực hiện side effect hai lần.
+This is especially important for requests with side effects, such as creating an order or recording a transaction. If the client retries after a timeout, the server may have already processed the first request while the response was lost. Consider using an idempotency key or unique request ID at the business layer to avoid executing side effects twice.
 
-## 8. Thứ tự frame và stream ID khi đọc log
+## 8. Frame ordering and stream IDs when reading logs
 
-Stream ID được cấp bởi endpoint mở tương tác. Response và lỗi của tương tác đó dùng lại ID ban đầu:
+The stream ID is assigned by the endpoint that opens the interaction. The response and error for that interaction reuse the initial ID:
 
 ```text
 Client                                  Server
@@ -235,18 +235,18 @@ Client                                  Server
   |                                       |
 ```
 
-Nếu server chủ động mở request-response hướng đến client, server cấp ID thuộc dãy của server (thường là số chẵn). Client trả `PAYLOAD` hoặc `ERROR` trên chính ID đó. Parity cho biết bên khởi tạo stream, không cho biết bên gửi frame response.
+If the server proactively opens a request-response toward the client, the server assigns an ID from the server's sequence (usually even numbers). The client returns `PAYLOAD` or `ERROR` on that exact ID. Parity indicates which side initiated the stream, not which side sent the response frame.
 
-Khi xem log, hãy kiểm tra theo trình tự:
+When inspecting logs, check in the following order:
 
-1. Tìm frame `REQUEST_RESPONSE` và ghi lại stream ID.
-2. Xác định endpoint gửi request và payload đầu vào.
-3. Tìm frame terminal cùng stream ID: `PAYLOAD` có `COMPLETE` hoặc `ERROR`.
-4. Nếu là `PAYLOAD`, kiểm tra cờ `NEXT` để biết response có mang giá trị hay chỉ hoàn tất rỗng.
-5. Nếu là `ERROR`, đọc error code và message; kiểm tra ID `0` hay ID của stream để xác định phạm vi.
-6. Nếu không có frame terminal, kiểm tra timeout, cancellation, lỗi transport và trạng thái kết nối.
+1. Find the `REQUEST_RESPONSE` frame and note the stream ID.
+2. Identify the endpoint that sent the request and the input payload.
+3. Find the terminal frame with the same stream ID: `PAYLOAD` with `COMPLETE`, or `ERROR`.
+4. If it is `PAYLOAD`, check the `NEXT` flag to see whether the response carries a value or just completes empty.
+5. If it is `ERROR`, read the error code and message; check whether the ID is `0` or the stream's ID to determine scope.
+6. If there is no terminal frame, check timeouts, cancellation, transport errors, and connection state.
 
-Ví dụ log:
+Log example:
 
 ```text
 C -> S  REQUEST_RESPONSE  stream=1  route=quotes.latest
@@ -259,11 +259,11 @@ C -> S  REQUEST_RESPONSE  stream=5  route=quotes.latest
 C -> S  CANCEL            stream=5
 ```
 
-Trong ví dụ, stream `1` hoàn tất thành công; stream `3` kết thúc bằng lỗi; stream `5` bị requester hủy trước khi nhận kết quả. Mỗi tương tác có một stream ID riêng và không dùng chung ID của tương tác khác.
+In this example, stream `1` completes successfully; stream `3` terminates with an error; stream `5` is cancelled by the requester before receiving a result. Each interaction has its own stream ID and does not share the ID of another interaction.
 
-## 9. Kiểm thử kết quả và lỗi
+## 9. Testing results and errors
 
-Ở tầng ứng dụng, `StepVerifier` giúp kiểm tra ba kết quả chính của `Mono`: có giá trị rồi hoàn tất, hoàn tất rỗng và kết thúc bằng lỗi.
+At the application layer, `StepVerifier` helps verify the three main outcomes of `Mono`: emitting a value and completing, completing empty, and terminating with an error.
 
 ```java
 StepVerifier.create(quoteService.findLatest("ACME"))
@@ -271,14 +271,14 @@ StepVerifier.create(quoteService.findLatest("ACME"))
     .verifyComplete();
 ```
 
-Kiểm tra trường hợp rỗng:
+Testing the empty case:
 
 ```java
 StepVerifier.create(quoteService.findLatest("MISSING"))
     .verifyComplete();
 ```
 
-Kiểm tra lỗi:
+Testing an error:
 
 ```java
 StepVerifier.create(quoteService.findLatest("INVALID"))
@@ -286,21 +286,21 @@ StepVerifier.create(quoteService.findLatest("INVALID"))
     .verify();
 ```
 
-Các kiểm thử này xác minh ngữ nghĩa reactive của service. Để kiểm tra việc ánh xạ sang frame RSocket, cần có kiểm thử tích hợp client-server: gửi request qua requester thật, xác minh response DTO, xác minh lỗi được nhận ở client và kiểm tra cancellation/timeout khi nghiệp vụ mất thời gian. Log frame hoặc packet capture có thể bổ sung bằng chứng về `REQUEST_RESPONSE`, `PAYLOAD`, cờ `COMPLETE` và `ERROR`.
+These tests verify the reactive semantics of the service. To test the mapping to RSocket frames, client-server integration tests are needed: send a request through a real requester, verify the response DTO, verify errors received on the client, and test cancellation/timeout when business logic takes time. Frame logs or packet captures can provide additional evidence of `REQUEST_RESPONSE`, `PAYLOAD`, the `COMPLETE` flag, and `ERROR`.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Cách hiểu hoặc cách làm sai | Hệ quả | Cách xử lý |
+| Misconception or bad practice | Consequence | How to handle it |
 |---|---|---|
-| Nghĩ `COMPLETE` là một frame type độc lập. | Đọc sai trình tự frame và log. | Xem `COMPLETE` là cờ trong frame `PAYLOAD`. |
-| Cho rằng response dùng stream ID mới. | Không ghép được response với request ban đầu. | Dùng cùng stream ID cho `REQUEST_RESPONSE`, `PAYLOAD` và `ERROR` của tương tác. |
-| Nghĩ request-response cần `REQUEST_N`. | Nhầm với cơ chế điều tiết của request-stream/request-channel. | Request-response vốn chỉ có tối đa một response nên không cần yêu cầu thêm phần tử. |
-| Coi `Mono.empty()` là lỗi. | Client xử lý sai trường hợp không có kết quả. | Phân biệt hoàn tất rỗng với `onError`; xác định hợp đồng API cho trường hợp không tìm thấy. |
-| Chuyển mọi exception thành response thành công. | Client không thể phân biệt lỗi xử lý với kết quả nghiệp vụ bình thường. | Chọn rõ response DTO hoặc lỗi giao thức theo hợp đồng. |
-| Gọi `subscribe()` bên trong handler/service. | Subscription tách khỏi vòng đời request, lỗi và cancellation của caller. | Trả `Mono` cho Spring hoặc ghép các tác vụ bằng operator reactive. |
-| Retry request có side effect mà không có idempotency. | Một thao tác có thể được thực hiện nhiều lần sau timeout hoặc mất response. | Dùng idempotency key và thiết kế thao tác có thể retry an toàn. |
-| Xem timeout là bằng chứng server chưa xử lý. | Client có thể retry trong khi request đầu tiên đã được thực hiện. | Coi timeout là trạng thái không chắc chắn; đối soát bằng mã yêu cầu hoặc idempotency key. |
+| Thinking `COMPLETE` is a standalone frame type. | Misreading frame sequences and logs. | Treat `COMPLETE` as a flag inside the `PAYLOAD` frame. |
+| Assuming the response uses a new stream ID. | Cannot correlate responses with the original request. | Use the same stream ID for `REQUEST_RESPONSE`, `PAYLOAD`, and `ERROR` of an interaction. |
+| Thinking request-response needs `REQUEST_N`. | Confusing it with the backpressure mechanism of request-stream/request-channel. | Request-response inherently has at most one response, so there is no need to request more elements. |
+| Treating `Mono.empty()` as an error. | Client mishandles the no-result case. | Distinguish empty completion from `onError`; define the API contract for the not-found case. |
+| Turning every exception into a successful response. | Client cannot distinguish processing errors from normal business outcomes. | Explicitly choose between a response DTO or a protocol error per the contract. |
+| Calling `subscribe()` inside a handler/service. | The subscription is detached from the caller's request, error, and cancellation lifecycle. | Return `Mono` to Spring or compose tasks using reactive operators. |
+| Retrying requests with side effects without idempotency. | An operation may be executed multiple times after a timeout or lost response. | Use an idempotency key and design operations to be safely retryable. |
+| Treating timeout as proof the server did not process the request. | The client may retry while the first request was already executed. | Treat timeout as an uncertain state; reconcile using a request ID or idempotency key. |
 
-## Kết luận
+## Conclusion
 
-Trong RSocket request-response, `REQUEST_RESPONSE` mở một tương tác và mang request payload. Khi thành công, responder trả một `PAYLOAD` trên cùng stream ID; cờ `NEXT` cho biết có response value và `COMPLETE` đánh dấu kết thúc. Khi thất bại, responder gửi `ERROR` trên stream đó để requester nhận `onError`. Ở Spring RSocket, `Mono` là biểu diễn tự nhiên cho ba kết quả: có một giá trị, hoàn tất rỗng hoặc lỗi. Nắm rõ sự khác nhau giữa payload, completion, error và cancellation giúp thiết kế hợp đồng API, xử lý timeout và chẩn đoán tương tác hai chiều đáng tin cậy.
+In RSocket request-response, `REQUEST_RESPONSE` opens an interaction and carries the request payload. On success, the responder returns a `PAYLOAD` on the same stream ID; the `NEXT` flag indicates a response value is present and `COMPLETE` marks the end. On failure, the responder sends `ERROR` on that stream so the requester receives `onError`. In Spring RSocket, `Mono` is the natural representation for the three outcomes: having one value, completing empty, or failing with an error. Understanding the differences between payload, completion, error, and cancellation helps design API contracts, handle timeouts, and diagnose bidirectional interactions reliably.

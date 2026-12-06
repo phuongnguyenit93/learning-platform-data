@@ -1,71 +1,71 @@
-# Tích hợp apply hoặc công cụ triển khai vào pipeline với quyền tối thiểu
+# Integrating Apply or Deployment Tools into Pipelines with Least Privilege
 
-## 1. Vì sao pipeline triển khai phải được xem là một chủ thể có quyền?
+## 1. Why Must a Deployment Pipeline Be Treated as a Privileged Principal?
 
-Trong Kubernetes, pipeline CI/CD không chỉ sao chép file YAML. Khi chạy `kubectl apply`, `helm upgrade` hoặc để một GitOps controller đồng bộ manifests, hệ thống đang gửi yêu cầu thay đổi **trạng thái mong muốn** đến API server. Các controller sau đó tạo Pod, cập nhật Deployment, nối Service, cấp volume và duy trì workload theo khai báo. Vì vậy, credential của pipeline có thể trở thành một đường truy cập rất mạnh vào cluster.
+In Kubernetes, a CI/CD pipeline does more than copy YAML files. When running `kubectl apply`, `helm upgrade`, or triggering a GitOps controller to sync manifests, the system submits changes to the **desired state** at the API server. Controllers then create Pods, update Deployments, wire Services, provision volumes, and run workloads as declared. Consequently, pipeline credentials become a high-impact entry point into the cluster.
 
-Một lỗi thường gặp là cấp kubeconfig của quản trị viên `cluster-admin` cho runner vì “dễ triển khai”. Khi runner, repository, dependency hoặc token bị chiếm quyền, bên tấn công có thể sửa tài nguyên ngoài phạm vi ứng dụng, đọc Secret hoặc thay chính sách bảo mật. Ngay cả quyền `patch deployments` trong một namespace cũng cần đánh giá: người nắm quyền đó có thể sửa Pod template để chạy image khác hoặc dùng ServiceAccount khác trong cùng namespace nếu không có policy bổ sung.
+A common mistake is handing a `cluster-admin` kubeconfig to CI runners "to make deployment easy." If a runner, repository, dependency, or token is compromised, an attacker can modify resources outside the application's scope, read Secrets, or alter security policies. Even granting `patch deployments` in a single namespace demands scrutiny: anyone holding that permission can modify a Pod template to run arbitrary images or attach a different ServiceAccount within that namespace unless additional policies block it.
 
-**Mục tiêu bài học:** thiết kế một luồng từ Git/CI tới Kubernetes trong đó danh tính, namespace, loại tài nguyên và thao tác được giới hạn theo nhu cầu; kiểm tra manifests trước khi áp dụng; quan sát rollout và phục hồi lỗi; đồng thời lưu bằng chứng ai đã triển khai thay đổi nào.
+**Lesson goal:** design a flow from Git/CI to Kubernetes where identity, namespace, resource types, and verbs are scoped strictly to actual needs; validate manifests before applying; observe rollouts and recover from errors; and record audit evidence of who deployed which change.
 
-Ví dụ xuyên suốt: nhóm sở hữu ứng dụng `shop-web` cần cập nhật một Deployment trong namespace `shop-prod`. Pipeline không được phép sửa RBAC, Secret, CRD hoặc tài nguyên toàn cluster. Một runner trong cluster dùng ServiceAccount `deploy-bot` thuộc namespace `ci-agents`; một pipeline ở ngoài cluster có thể dùng mô hình danh tính ngắn hạn tương đương qua cơ chế xác thực mà tổ chức đã cấu hình.
+Running example: the team owning `shop-web` needs to update a Deployment in namespace `shop-prod`. The pipeline must not modify RBAC, Secrets, CRDs, or cluster-wide resources. An in-cluster runner uses ServiceAccount `deploy-bot` in namespace `ci-agents`; an out-of-cluster pipeline can use an equivalent short-lived identity model via an authentication mechanism configured by the organization.
 
-## 2. Tách rõ các thành phần trong đường triển khai
+## 2. Separating Components in the Deployment Path
 
 ~~~mermaid
 flowchart LR
-    A["Git: mã nguồn và manifest"] -->|"Pull request / review"| B["CI: build, test, scan"]
+    A["Git: source code and manifests"] -->|"Pull request / review"| B["CI: build, test, scan"]
     B --> C["Artifact registry: image digest"]
-    B --> D["Deploy job: xác thực ngắn hạn"]
-    D -->|"API request theo RBAC"| E["Kubernetes API server"]
-    E -->|"Admission / policy"| F["Trạng thái mong muốn"]
+    B --> D["Deploy job: short-lived auth"]
+    D -->|"API requests per RBAC"| E["Kubernetes API server"]
+    E -->|"Admission / policy"| F["Desired state"]
     F --> G["Deployment controller / scheduler / kubelet"]
-    G --> H["Pod mới Ready và nhận traffic"]
-    E --> I["Audit, event, rollout status"]
+    G --> H["New Pods Ready and serving traffic"]
+    E --> I["Audit, events, rollout status"]
 ~~~
 
-Một số trách nhiệm cần được tách:
+Responsibilities should be separated:
 
-| Chủ thể | Công việc hợp lý | Những quyền không nên cấp mặc định |
+| Principal | Appropriate Responsibilities | Permissions Never Granted by Default |
 | --- | --- | --- |
-| **Build job** | Test, build, ký và đẩy image/artifact. | Credential truy cập production Kubernetes API. |
-| **Manifest validation job** | Render Helm/Kustomize, kiểm tra schema/policy và thay đổi dự kiến. | Quyền thay đổi cluster; một số phép server dry-run chỉ cần danh tính quyền thấp. |
-| **Deploy job** | Áp manifests của ứng dụng đã được duyệt vào namespace đích. | `cluster-admin`, sửa CRD, Namespace, RoleBinding hoặc Secret không liên quan. |
-| **Kubernetes workload** | Xử lý nghiệp vụ sau khi được triển khai. | Dùng chính ServiceAccount của pipeline; token API khi ứng dụng không cần. |
-| **Platform bootstrap job** | Cài CRD, controller, namespace, RBAC, admission, CSI/CNI. | Chạy cùng credential/cùng tần suất với deploy ứng dụng thông thường. |
-| **GitOps controller** | Đồng bộ đối tượng từ repo/revision được chỉ định. | Tự động có quyền toàn cluster chỉ vì nó là GitOps. |
+| **Build job** | Test, build, sign, and push images/artifacts. | Credentials accessing the production Kubernetes API. |
+| **Manifest validation job** | Render Helm/Kustomize, check schemas/policies, preview diffs. | Cluster mutation rights; server dry-runs need only minimal-privilege identities if used. |
+| **Deploy job** | Apply approved application manifests to target namespace. | `cluster-admin`, editing CRDs, Namespaces, RoleBindings, or unrelated Secrets. |
+| **Kubernetes workload** | Serve business logic once deployed. | Sharing the pipeline's ServiceAccount; mounting API tokens when not needed. |
+| **Platform bootstrap job** | Install CRDs, controllers, namespaces, RBAC, admission, CSI/CNI. | Running with the same credentials or frequency as routine app deploys. |
+| **GitOps controller** | Sync objects from designated repo/revision. | Automatic cluster-wide admin rights simply for being GitOps. |
 
-Trong pipeline có nhiều môi trường, nên tách **staging** và **production** bằng danh tính, namespace hoặc cluster, secrets/credential, gate duyệt và chính sách truy cập riêng. Không dùng cùng một credential mạnh cho tất cả.
+In multi-environment pipelines, separate **staging** and **production** with distinct identities, namespaces or clusters, secrets/credentials, approval gates, and access policies. Never share one powerful credential across all environments.
 
-## 3. Thiết kế quyền từ “những lệnh cần chạy”
+## 3. Designing Permissions from "Required Operations"
 
-Trước khi viết Role, hãy lập danh sách **API groups, resources, verbs, namespace** mà mỗi bước cần dùng. Ví dụ pipeline chỉ cập nhật Deployment `shop-web`:
+Before writing a Role, list the **API groups, resources, verbs, and namespaces** each step genuinely requires. For example, a pipeline updating only Deployment `shop-web`:
 
-| Thao tác pipeline | API resource | Quyền thường cần |
+| Pipeline Operation | API Resource | Typically Required Permissions |
 | --- | --- | --- |
-| Đọc Deployment trước khi so sánh | `apps/deployments` | `get` |
-| Dựng Deployment lần đầu | `apps/deployments` | `create` |
-| `kubectl apply --server-side` trên Deployment đã có | `apps/deployments` | `patch` |
-| `kubectl rollout status deployment/shop-web` | `apps/deployments` | `get`, `watch` (có thể `list` tùy công cụ). |
-| Quan sát Pod khi cần chẩn đoán | `core/pods` | `get`, `list`, `watch` (tùy mức cho phép). |
-| Cập nhật ConfigMap hoặc Service nếu manifest chứa chúng | `core/configmaps`, `core/services` | `get`, `create`, `patch` và quyền đọc cần thiết. |
-| `helm upgrade` chart có CRD, RBAC, Secret | Nhiều resource khác nhau | **Không thể coi là deployment-only**; cần rà từng manifest được chart render. |
+| Read Deployment before diffing | `apps/deployments` | `get` |
+| Create Deployment initially | `apps/deployments` | `create` |
+| `kubectl apply --server-side` on existing Deployment | `apps/deployments` | `patch` |
+| `kubectl rollout status deployment/shop-web` | `apps/deployments` | `get`, `watch` (possibly `list` depending on tool) |
+| Inspect Pods during diagnostics | `core/pods` | `get`, `list`, `watch` (per policy) |
+| Update ConfigMap or Service if included in manifests | `core/configmaps`, `core/services` | `get`, `create`, `patch`, and needed read verbs |
+| `helm upgrade` chart containing CRDs, RBAC, Secrets | Multiple resource types | **Cannot be treated as deployment-only**; audit every rendered manifest |
 
-Các công cụ triển khai có thể sử dụng thêm `update`, `delete`, `watch` hoặc resource phụ tùy lệnh, phiên bản và chart. Hãy kiểm chứng quyền bằng chính job thật trong môi trường thử nghiệm, không đoán rồi cấp wildcard `*`.
+Deployment tools may invoke extra verbs like `update`, `delete`, `watch`, or auxiliary resources depending on command flags, client versions, and charts. Verify permissions by testing the actual job in a non-prod environment rather than guessing and granting wildcard `*`.
 
-**RBAC không có deny rule.** Quyền cuối cùng là hợp của mọi RoleBinding/ClusterRoleBinding khớp danh tính, bao gồm cả nhóm mà danh tính thuộc về. Một Role trông có vẻ chặt chẽ vẫn không giới hạn được tài khoản nếu tài khoản còn binding rộng ở nơi khác.
+**RBAC has no deny rules.** Effective permissions are the union of every RoleBinding/ClusterRoleBinding matching the identity, including groups it belongs to. A seemingly tight Role fails to restrict an account if a broader binding exists elsewhere.
 
-### 3.1. Không hiểu nhầm `resourceNames`
+### 3.1. Do Not Misunderstand `resourceNames`
 
-Có thể dùng `resourceNames: ["shop-web"]` để giới hạn một số thao tác trên tài nguyên có tên như `get` hoặc `patch`. Nhưng **không thể giới hạn `create` bằng `resourceNames`** theo tên đối tượng do request create chưa có URL chỉ định tên đã tồn tại. Với `list`/`watch`, còn có yêu cầu về field selector phù hợp.
+You can use `resourceNames: ["shop-web"]` to restrict operations like `get` or `patch` on named existing resources. However, **you cannot restrict `create` with `resourceNames`** because create requests target the collection URL without an existing named resource path. `list`/`watch` also carry specific field-selector considerations.
 
-Nếu pipeline cần **tạo** Deployment mới, không được dựa vào `resourceNames` để khẳng định nó chỉ tạo được `shop-web`. Giới hạn rủi ro bằng namespace riêng, chính sách admission cho tên/image/ServiceAccount/Pod security và giới hạn người được sửa pipeline. Khi có yêu cầu rất chặt, có thể bootstrap tài nguyên qua platform job, sau đó cấp quyền patch theo tên cho deploy job và thử các lệnh cụ thể.
+If a pipeline needs to **create** a new Deployment, do not rely on `resourceNames` to guarantee it can only create `shop-web`. Contain risk with dedicated namespaces, admission policies governing names/images/ServiceAccounts/Pod security, and strict controls over who can edit pipeline definitions. Where strictest isolation is required, bootstrap resources via a platform job and grant the deploy job `patch` only on the named resource, testing exact commands.
 
-## 4. Ví dụ RBAC theo namespace cho deploy job
+## 4. Namespace-Scoped RBAC Example for a Deploy Job
 
-Giả sử platform team đã tạo hai namespace `ci-agents` và `shop-prod`. Runner trong cluster dùng ServiceAccount `deploy-bot` ở `ci-agents`, còn Deployment ứng dụng thuộc `shop-prod`.
+Suppose the platform team created namespaces `ci-agents` and `shop-prod`. An in-cluster runner uses ServiceAccount `deploy-bot` in `ci-agents`, while the application Deployment resides in `shop-prod`.
 
-Manifest dưới đây là **bootstrap do nhóm platform áp một lần**. Nó chỉ cấp quyền quản lý Deployment và đọc trạng thái Pod trong namespace đích; không cấp quyền đọc Secret, sửa RBAC hoặc thay đổi resource ở namespace khác.
+The manifest below is a **one-time platform bootstrap**. It grants permission solely to manage Deployments and read Pod status in the target namespace—never reading Secrets, editing RBAC, or touching other namespaces.
 
 ~~~yaml
 apiVersion: v1
@@ -102,25 +102,25 @@ roleRef:
   name: shop-web-deployer
 ~~~
 
-Điểm cần nhớ:
+Key takeaways:
 
-- RoleBinding nằm trong **`shop-prod`**, nên quyền Role áp dụng cho tài nguyên namespaced tại đó dù subject ServiceAccount ở `ci-agents`.
-- `create` cho phép tạo **Deployment khác tên** trong `shop-prod`. Nếu có yêu cầu chỉ `shop-web`, cần admission policy hoặc phương án bootstrap rồi chỉ patch theo resourceName.
-- `get/list/watch pods` chỉ hữu ích nếu job cần quan sát Pod; có thể bỏ nhóm quyền này nếu job chỉ gọi `rollout status` và không cần chẩn đoán Pod.
-- **Không có quyền `update deployments/status`**: status do các controller ghi, pipeline chỉ khai báo `spec`.
-- **Không có quyền `secrets`, `roles`, `rolebindings`, `serviceaccounts`, `namespaces`**. Pipeline không được tự cài bộ quyền cho chính mình.
-- Đây chỉ là kiểm soát API. Sửa Pod template có thể dẫn đến chạy code trong namespace và truy cập dữ liệu được mount cho Pod. Cần thêm policy chặn Pod đặc quyền, image không được phép và ServiceAccount quá mạnh.
+- The RoleBinding lives in **`shop-prod`**, scoping Role permissions strictly to namespaced resources there even though the subject ServiceAccount lives in `ci-agents`.
+- `create` allows creating **Deployments of any name** inside `shop-prod`. If strict single-name enforcement is needed, pair with an admission policy or bootstrap the Deployment first and grant `patch` with `resourceNames`.
+- `get/list/watch pods` is useful only if the job inspects Pods; omit it if the job only checks `rollout status` without Pod diagnostics.
+- **No `update deployments/status` permission:** status is written by controllers; pipelines only declare `spec`.
+- **No permissions on `secrets`, `roles`, `rolebindings`, `serviceaccounts`, or `namespaces`.** A pipeline must never be able to escalate or rewrite its own permissions.
+- This is API-level control only. Modifying a Pod template can execute code inside the namespace and access volumes/tokens mounted into Pods. Add policies blocking privileged Pods, untrusted images, and overly powerful ServiceAccounts.
 
-Nếu runner nằm ngoài cluster, ServiceAccount này không tự tạo ra “login OIDC” cho runner. Cần chọn cơ chế xác thực bên ngoài mà cluster hỗ trợ, hoặc dùng một broker có quyền thích hợp cấp credential **ngắn hạn và ràng buộc danh tính** cho job; không chia sẻ token lâu dài trong biến môi trường của mọi pipeline.
+If the runner runs outside the cluster, this ServiceAccount does not automatically provide "OIDC login" for the runner. Configure an external authentication mechanism supported by the cluster, or use an authorized broker issuing **short-lived, identity-bound** credentials per job; never share long-lived tokens in environment variables across pipelines.
 
-## 5. Tách danh tính triển khai và danh tính chạy ứng dụng
+## 5. Separating Deployment Identity from Workload Runtime Identity
 
-Một Deployment có **hai khái niệm danh tính**:
+A Deployment involves **two distinct identity concepts**:
 
-1. **Danh tính deployer** gửi `apply` tới API server và được kiểm tra RBAC theo yêu cầu API đó.
-2. **ServiceAccount của Pod** do `spec.template.spec.serviceAccountName` chỉ định và mang quyền mà container có thể sử dụng khi chạy.
+1. **Deployer identity:** sends `apply` requests to the API server and is authorized by RBAC for those API calls.
+2. **Pod ServiceAccount:** set by `spec.template.spec.serviceAccountName`, defining permissions containers can exercise at runtime.
 
-Ví dụ Deployment khai báo quyền của Pod riêng biệt:
+Example Deployment explicitly declaring its separate runtime identity:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -167,79 +167,79 @@ spec:
               memory: 512Mi
 ~~~
 
-**Đây là mẫu cần hoàn thiện**: thay digest bằng giá trị SHA-256 hợp lệ của image đã xây dựng; ứng dụng thật phải có endpoint `/ready`. ServiceAccount `shop-runtime` cần được platform bootstrap trước khi tạo Pod. Nếu ứng dụng không gọi Kubernetes API thì `automountServiceAccountToken: false` giúp tránh mount token API không cần thiết. Nếu dùng workload identity/CSI secrets hoặc cơ chế đòi hỏi token, cần thiết kế token projected theo nhu cầu thực tế, không tắt vô điều kiện.
+**This template requires completion**: replace the placeholder digest with a valid SHA-256 digest of a built image; the real app must implement `/ready`. ServiceAccount `shop-runtime` must be bootstrapped by platform before Pod creation. If the app does not call the Kubernetes API, `automountServiceAccountToken: false` avoids mounting unnecessary API tokens. If workload identity, CSI secrets, or integrations require a token, configure projected tokens per actual requirements rather than disabling unconditionally.
 
-**Quyền `patch deployments` không ngăn deployer sửa `serviceAccountName` trong Pod template.** Nếu trong namespace có ServiceAccount giàu đặc quyền, deployer có thể thử dùng nó. Do đó phải giới hạn quyền của mọi ServiceAccount trong namespace và dùng policy xác thực Pod/namespace để kiểm soát serviceAccountName, privilege escalation, hostPath/hostNetwork, securityContext, image source và secret volumes khi cần.
+**Granting `patch deployments` does not prevent a deployer from changing `serviceAccountName` in the Pod template.** If any overly privileged ServiceAccount exists in the namespace, a compromised deployer might attempt to attach it. Restrict every ServiceAccount in the namespace and enforce Pod/namespace admission policies governing `serviceAccountName`, privilege escalation, `hostPath`/`hostNetwork`, `securityContext`, image sources, and Secret volumes where needed.
 
-## 6. Credential ngắn hạn và cách runner kết nối cluster
+## 6. Short-Lived Credentials and How Runners Connect to the Cluster
 
-Một job không thể áp manifest nếu không được API server **xác thực**. Thiết kế xác thực quan trọng không kém Role.
+A job cannot apply manifests unless the API server **authenticates** it. Authentication design is just as critical as RBAC Roles.
 
-| Mô hình | Cách hoạt động | Điều cần xác minh |
+| Model | How It Works | What to Verify |
 | --- | --- | --- |
-| **Runner là Pod trong cluster** | Pod dùng ServiceAccount chuyên dụng; token projected được gắn vào Pod theo cấu hình workload. | Job chạy đúng SA, token có audience/TTL phù hợp, node/runner cô lập, RBAC đúng namespace. |
-| **Runner ngoài cluster có identity federation** | CI nhận danh tính ngắn hạn từ IdP/OIDC; cơ chế xác thực cluster hoặc broker ánh xạ claim tới user/group/SA được phép. | Issuer, audience, subject, repo/branch/environment claim, lifetime, TLS; Kubernetes API phải được cấu hình tin cậy luồng này. |
-| **Managed cluster IAM integration** | CI nhận quyền cloud ngắn hạn rồi kết nối API theo cơ chế IAM/identity của nhà cung cấp. | Vai trò cloud, mapping đến Kubernetes principal, network endpoint, không cấp quyền cloud vượt nhu cầu. |
-| **Broker cấp TokenRequest** | Thành phần tin cậy tạo token ServiceAccount có thời hạn, dùng cho một job cụ thể. | Chỉ broker được quyền tạo token, TTL/audience/bound object nếu cần, phân quyền và thu hồi khả thi. |
-| **Client certificate/kubeconfig cố định** | Credential được lưu và luân chuyển vào CI. | Rủi ro sao chép, rotation và thu hồi; chỉ chọn nếu không có cơ chế ngắn hạn phù hợp. |
+| **In-cluster runner Pod** | Pod uses a dedicated ServiceAccount; projected token mounted per workload config. | Job runs under right SA, token audience/TTL scoped, runner nodes isolated, namespace RBAC exact. |
+| **Out-of-cluster runner with identity federation** | CI obtains short-lived identity from IdP/OIDC; cluster auth or broker maps claims to allowed user/group/SA. | Issuer, audience, subject, repo/branch/env claims, lifetime, TLS; cluster API must explicitly trust this flow. |
+| **Managed cluster IAM integration** | CI assumes short-lived cloud IAM role and connects via cloud provider identity mapping. | Cloud role, mapping to Kubernetes principal, network endpoint, no excess cloud permissions. |
+| **TokenRequest broker** | Trusted component mints time-bounded ServiceAccount tokens scoped to a specific job. | Only broker can request tokens, TTL/audience/bound objects enforced, auditing and revocation supported. |
+| **Static client cert / kubeconfig** | Credentials stored and rotated in CI secrets. | Copy/leak risk, rotation burden, revocation lag; use only when short-lived options are unavailable. |
 
-Không phải mọi cluster tự động tin cậy JWT OIDC của mọi nhà cung cấp CI. Cần có **authentication configuration** tương thích hoặc broker/identity integration cụ thể; không thể chỉ đưa một JWT bất kỳ vào `KUBECONFIG` rồi mong Kubernetes chấp nhận.
+Not every cluster automatically trusts OIDC JWTs from arbitrary CI providers. Compatible **authentication configuration** or a dedicated broker/identity integration is required; you cannot drop an arbitrary JWT into `KUBECONFIG` and expect Kubernetes to accept it.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Lưu credential trong kho bí mật của pipeline theo quyền truy cập tối thiểu, ưu tiên token được cấp **cho từng job** rồi hết hạn sau job.
-- Không ghi kubeconfig thô, Bearer token, private key hay `kubectl config view --raw` vào log/artifact.
-- Tránh sử dụng `--insecure-skip-tls-verify`; quản lý CA và SAN của API endpoint chính xác.
-- Hạn chế runner tiếp cận production network; tách trusted runner khỏi pipeline có thể chạy code từ pull request chưa được kiểm duyệt.
-- Bảo vệ workflow definition, môi trường production, approval, branch và artifact; token ngắn hạn không có ích nếu ai cũng có thể kích hoạt job production.
-- Audit danh tính thực được API server nhìn thấy, không chỉ tên CI job ở log. Một token ServiceAccount dùng chung cho mọi release làm việc truy vết cá nhân kém chính xác; bổ sung metadata được kiểm chứng qua hệ CI/audit.
+- Store credentials in pipeline secret stores with minimal access, preferring **per-job** tokens that expire promptly after execution.
+- Never print raw kubeconfigs, Bearer tokens, private keys, or `kubectl config view --raw` into logs or artifacts.
+- Avoid `--insecure-skip-tls-verify`; configure API endpoint CA certificates and SANs accurately.
+- Restrict runner network reachability to production; isolate trusted runners from pipelines executing code from unreviewed pull requests.
+- Protect workflow definitions, production environment settings, approvals, branches, and artifacts; short-lived tokens help little if anyone can trigger a production job.
+- Audit the actual identity seen by the API server, not just the CI job name in build logs. When runners share a ServiceAccount, bind CI run metadata securely for traceability rather than relying on spoofable self-reported labels.
 
-## 7. Pipeline an toàn gồm những bước nào?
+## 7. Steps in a Secure Deployment Pipeline
 
-Một pipeline tham khảo:
+Reference pipeline:
 
 ~~~mermaid
 flowchart TD
     A["Commit / pull request"] --> B["Test, SAST, build image"]
-    B --> C["Ký/pin digest, xuất manifest artifact"]
+    B --> C["Sign/pin digest, emit manifest artifact"]
     C --> D["Schema + policy + render validation"]
-    D --> E["Approval/release gate cho production"]
-    E --> F["Nhận identity ngắn hạn và xác minh target"]
-    F --> G["Server dry-run và diff"]
-    G --> H["Apply hoặc Helm/GitOps sync"]
-    H --> I["Chờ rollout, smoke test, đo SLO"]
-    I --> J{"Đạt tiêu chí?"}
-    J -->|"Có"| K["Ghi audit, release metadata"]
-    J -->|"Không"| L["Dừng rollout, điều tra hoặc khôi phục"]
+    D --> E["Production approval / release gate"]
+    E --> F["Obtain short-lived identity and verify target"]
+    F --> G["Server dry-run and diff"]
+    G --> H["Apply or Helm/GitOps sync"]
+    H --> I["Wait for rollout, smoke test, measure SLOs"]
+    I --> J{"Criteria met?"}
+    J -->|"Yes"| K["Record audit & release metadata"]
+    J -->|"No"| L["Halt rollout, investigate or roll back"]
 ~~~
 
-### 7.1. Validate sớm ở CI, nhưng không xem lint là xác nhận cluster
+### 7.1. Validate Early in CI, Never Treat Lint as Cluster Proof
 
-Các bước kiểm tra trước khi truy cập production:
+Checks before touching production:
 
-1. **Build và test** ứng dụng; đưa image vào registry có quyền ghi tách biệt với quyền Kubernetes.
-2. **Pin image digest** hoặc cơ chế artifact immutability; ghi commit SHA, version, SBOM/signature nếu tổ chức yêu cầu.
-3. **Render manifests** bằng `kubectl kustomize`, `helm template` hoặc công cụ tương đương với values đúng môi trường. Kiểm tra **kết quả cuối cùng**, vì chart/overlay có thể sinh thêm resource ngoài dự tính.
-4. **Validate schema và policy** bằng công cụ tương thích API Kubernetes đích; kiểm tra Pod Security, resource requests, liveness/readiness, image policy, namespace, RBAC thay đổi, Secret plaintext và các trường bị deprecated.
-5. **Xem diff** và duyệt thay đổi có tác động lớn: tăng quyền, xóa resource, thay Service selector, PVC, HPA, Ingress, PDB và số replicas.
+1. **Build and test** the application; push images to a registry whose write credentials are separate from Kubernetes permissions.
+2. **Pin image digests** or immutable artifact IDs; record commit SHA, version, SBOM, and signatures as required.
+3. **Render manifests** via `kubectl kustomize`, `helm template`, or equivalent using target environment values. Inspect the **final output**, since charts/overlays can emit unexpected resources.
+4. **Validate schemas and policies** with tools aligned to the target Kubernetes API; check Pod Security, resource requests, liveness/readiness probes, image policies, namespaces, RBAC edits, plaintext Secrets, and deprecated APIs.
+5. **Inspect diffs** and require review for high-impact changes: elevated permissions, resource deletions, Service selector edits, PVCs, HPAs, Ingresses, PDBs, and replica changes.
 
-Lệnh **client-side dry-run** hoặc render offline chỉ chứng minh mức cú pháp/khai báo mà client biết; nó không chạy đầy đủ admission của API server đích. **Server-side dry-run** gửi request đến API server và cần quyền phù hợp, nhưng vẫn không đảm bảo image pull thành công, Pod scheduling, PVC binding hoặc rollout đạt SLO.
+**Client-side dry-run** or offline rendering checks only syntax/schemas known to the client; it does not execute target API server admission. **Server-side dry-run** reaches the API server and needs matching permissions, yet still does not prove images pull, Pods schedule, PVCs bind, or rollouts meet SLOs.
 
-### 7.2. Cố định mục tiêu triển khai
+### 7.2. Locking Down the Deployment Target
 
-Trong deploy job, xác minh đầy đủ:
+Inside the deploy job, explicitly verify:
 
-- **Cluster endpoint / context**: đúng production hay staging, CA hợp lệ.
-- **Namespace**: đúng giá trị cho release; không để script “rơi” về `default`.
-- **Artifact**: image digest/manifest revision đến từ build được duyệt, không lấy tag mutable từ nguồn không kiểm soát.
-- **Danh tính**: kết quả RBAC thực đúng mức cần, kiểm tra các thao tác không nên được phép.
-- **Giới hạn đồng thời**: tránh hai job đồng thời áp hai phiên bản lên cùng Deployment; thiết lập khóa môi trường/concurrency control của CI.
+- **Cluster endpoint / context:** confirmed production vs. staging, valid CA.
+- **Namespace:** exact release target; never let scripts fall back to `default`.
+- **Artifact:** image digest and manifest revision originate from an approved build, never mutable tags from unverified sources.
+- **Identity:** effective RBAC matches least privilege; verify disallowed operations remain denied.
+- **Concurrency lock:** prevent two concurrent jobs from applying competing revisions to the same Deployment via CI environment locks/concurrency controls.
 
-Nếu pipeline dùng `kubectl` với context đã chuẩn bị sẵn, luôn dùng `--context` và `--namespace` tường minh. Với runner trong cluster dùng in-cluster credentials, có thể không có named context trong kubeconfig; khi đó phải xác minh API server/namespace bằng cơ chế phù hợp, không ép dùng `current-context` khi không tồn tại.
+If using `kubectl` with pre-configured contexts, always pass explicit `--context` and `--namespace`. For in-cluster runners using in-cluster credentials, there may be no named context in kubeconfig; verify the API server and namespace via appropriate checks instead of failing on a nonexistent `current-context`.
 
-## 8. Ví dụ Bash cho deploy job với server-side apply
+## 8. Bash Example for a Deploy Job Using Server-Side Apply
 
-Ví dụ dưới giả định job đã có **kubeconfig ngắn hạn hợp lệ**, `kubectl` tương thích cluster, manifest `manifests/shop-web-deployment.yaml` được build job xuất ra, và context `shop-prod-deployer` tồn tại. Runner ở ngoài cluster đã được cấu hình đường TLS/API; script **không cấp credential**.
+This example assumes the job already holds a **valid short-lived kubeconfig**, cluster-compatible `kubectl`, `manifests/shop-web-deployment.yaml` emitted by the build job, and context `shop-prod-deployer`. External runners already have TLS/API reachability configured; the script **does not provision credentials**.
 
 ~~~bash
 #!/usr/bin/env bash
@@ -250,19 +250,19 @@ TARGET_NAMESPACE="shop-prod"
 MANIFEST="manifests/shop-web-deployment.yaml"
 FIELD_MANAGER="ci-shop-web"
 
-# Xác nhận context và namespace, luôn chỉ rõ đích ở mọi lệnh.
+# Confirm context and namespace; specify target explicitly in every command.
 current_context="$(kubectl config current-context)"
 test "$current_context" = "$EXPECTED_CONTEXT"
 test "$(kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" auth can-i get deployments.apps)" = "yes"
 test "$(kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" auth can-i create deployments.apps)" = "yes"
 test "$(kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" auth can-i patch deployments.apps)" = "yes"
 
-# Server-side dry-run: kiểm tra API/admission, không lưu object.
+# Server-side dry-run: validates API/admission without persisting objects.
 kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" \
   apply --server-side --dry-run=server --field-manager="$FIELD_MANAGER" \
   -f "$MANIFEST"
 
-# kubectl diff: exit 1 có nghĩa có sự khác biệt, không phải lỗi hạ tầng.
+# kubectl diff: exit 1 indicates differences exist, not an infrastructure failure.
 set +e
 kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" \
   diff --server-side --field-manager="$FIELD_MANAGER" -f "$MANIFEST"
@@ -273,25 +273,25 @@ if [ "$diff_rc" -gt 1 ]; then
   exit "$diff_rc"
 fi
 
-# Áp đúng manifest đã xác minh; không tự force ghi đè manager khác.
+# Apply verified manifest; never force-overwrite another manager silently.
 kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" \
   apply --server-side --field-manager="$FIELD_MANAGER" -f "$MANIFEST"
 
-# Chờ Deployment controller đưa replica mới tới trạng thái available.
+# Wait for Deployment controller to make updated replicas available.
 kubectl --context="$EXPECTED_CONTEXT" -n "$TARGET_NAMESPACE" \
   rollout status deployment/shop-web --timeout=5m
 ~~~
 
-**Lưu ý về script:**
+**Script notes:**
 
-- Đây là ví dụ **Bash**, không phải PowerShell. Dòng `set -euo pipefail` và xử lý `diff_rc=1` quan trọng để pipeline không dừng chỉ vì có khác biệt hợp lệ.
-- `kubectl auth can-i` trả lời “yes/no”; vì vậy script dùng `test` để **dừng ngay nếu kết quả khác `yes`**. Không coi việc lệnh chỉ in `no` ra màn hình là kiểm tra đã đạt.
-- Một số phiên bản client hỗ trợ tập cờ `kubectl diff/apply` khác nhau; kiểm tra `kubectl diff --help` và `kubectl apply --help` theo phiên bản được dùng, đặc biệt các cờ server-side/field-manager.
-- `kubectl apply --server-side` dùng **Server-Side Apply (SSA)** và field ownership. Khi có xung đột field với manager khác, lệnh có thể trả `409 Conflict`; cần xem ai đang quản lý field, sửa nguồn khai báo hoặc quy trình bàn giao. **Không tự thêm `--force-conflicts`** trong job.
-- `rollout status` cho biết Deployment đã đạt điều kiện controller mong đợi, không thay thế smoke test qua Service/Ingress, kiểm tra dữ liệu hoặc metric lỗi/latency.
-- Trong ví dụ, manifest đã có `metadata.namespace: shop-prod`. Với nhiều resource, phải kiểm tra namespace trong tất cả manifests: cờ `-n` không ngăn được một file có `metadata.namespace` khác chỉ vì job muốn triển khai tới `shop-prod`. RBAC scope sẽ chặn ghi trái namespace, nhưng CI cũng nên validate manifest ngay từ đầu.
+- This is a **Bash** example, not PowerShell. `set -euo pipefail` and explicit handling of `diff_rc=1` prevent pipelines from aborting on legitimate diffs.
+- `kubectl auth can-i` prints "yes/no"; the script uses `test` to **fail immediately if not `yes`**. Never treat a command merely printing `no` as a passing check.
+- Client versions vary in flag support across `kubectl diff/apply`; verify `kubectl diff --help` and `kubectl apply --help` for your pinned version, especially server-side/field-manager flags.
+- `kubectl apply --server-side` uses **Server-Side Apply (SSA)** and field ownership. If another manager owns a conflicting field, apply returns `409 Conflict`; inspect who owns the field, fix the declarative source, or coordinate handover. **Never blindly add `--force-conflicts`** in automated jobs.
+- `rollout status` confirms controller rollout criteria, not end-to-end smoke tests across Service/Ingress, data checks, or error/latency metrics.
+- In this example, the manifest declares `metadata.namespace: shop-prod`. For multi-resource files, verify namespaces across all manifests: `-n` will not prevent a resource carrying a different `metadata.namespace` from targeting the wrong namespace if RBAC allowed it. CI should reject namespace mismatches early.
 
-**Có thể bổ sung kiểm tra các quyền nguy hiểm phải bị từ chối**, đồng thời xác minh endpoint API đã allowlist và artifact bất biến. Ví dụ:
+**Add negative checks verifying dangerous permissions are denied**, while ensuring API endpoints are allowlisted and artifacts immutable. For example:
 
 ~~~bash
 set -euo pipefail
@@ -307,96 +307,96 @@ for action in get create patch; do
   }
 done
 
-# Những quyền nguy hiểm không được có ở chính danh tính đang deploy:
+# Dangerous permissions must be absent on the deploy identity itself:
 test "$(kubectl --context="$TARGET_CONTEXT" -n "$TARGET_NS" \
   auth can-i get secrets)" = "no"
 test "$(kubectl --context="$TARGET_CONTEXT" -n "$TARGET_NS" \
   auth can-i create rolebindings.rbac.authorization.k8s.io)" = "no"
 ~~~
 
-Các truy vấn trên kiểm tra quyền **của chính credential đang chạy job**. Dùng `--as` để giả danh ServiceAccount khác cần quyền `impersonate` và không nên cấp cho pipeline chỉ để kiểm thử.
+These queries check permissions **of the credential actually running the job**. Using `--as` to impersonate another ServiceAccount requires `impersonate` rights, which should not be granted to a deploy pipeline solely for testing.
 
-## 9. Server-Side Apply, Helm và GitOps khác nhau ở đâu?
+## 9. How Server-Side Apply, Helm, and GitOps Differ
 
-Có ba cách phổ biến để chuyển manifest thành trạng thái mong muốn. Chọn một cách quản lý cho cùng đối tượng nhằm tránh ghi đè chéo.
+Three common mechanisms turn manifests into desired state. Pick one primary manager per object to avoid cross-tool overwrites.
 
-| Cách | Cơ chế | Lưu ý quyền và vận hành |
+| Approach | Mechanism | Permission and Operational Notes |
 | --- | --- | --- |
-| **`kubectl apply --server-side`** | API server hợp nhất trường dựa trên field manager và `managedFields`. | Cần các verb cho tài nguyên áp dụng; quản lý conflict giữa field manager và không tùy tiện `force-conflicts`. |
-| **Helm** | Chart + values tạo nhiều manifest; `helm upgrade --install` quản lý revision release. | Quyền cần cho **mọi resource chart sinh ra**, bao gồm Secret/ServiceAccount/Role/CRD nếu có; review `helm template` trước. |
-| **GitOps** (Argo CD/Flux) | Controller trong cluster theo dõi revision Git/OCI rồi đồng bộ và báo drift. | Người kích hoạt sync có thể chỉ cần quyền trên GitOps API, nhưng **ServiceAccount của controller** vẫn cần RBAC đúng tài nguyên/namespace. |
+| **`kubectl apply --server-side`** | API server merges fields by field manager and `managedFields`. | Needs verbs for applied resources; resolve manager conflicts deliberately without casual `--force-conflicts`. |
+| **Helm** | Chart + values produce manifests; `helm upgrade --install` tracks release revisions. | Needs permissions for **every rendered resource**, including Secrets/ServiceAccounts/Roles/CRDs; review `helm template` first. |
+| **GitOps** (Argo CD / Flux) | In-cluster controller watches Git/OCI revisions and reconciles drift. | Humans triggering sync may only need GitOps API access, yet the **controller's ServiceAccount** still needs scoped RBAC per resource/namespace. |
 
-### 9.1. Helm cần kiểm kê toàn bộ output
+### 9.1. Helm Requires Auditing Full Rendered Output
 
-Ví dụ render một chart ứng dụng:
+Rendering an application chart:
 
 ~~~bash
 helm template shop-web ./charts/shop-web   --namespace shop-prod   -f values/production.yaml
 ~~~
 
-Chạy render không thay cluster nhưng có thể sinh Secret, RBAC hoặc resource cluster-scoped. Không cấp quyền cho deploy job dựa trên mỗi lệnh `helm upgrade` mà chưa xem output. Với chart có CRD cần cài trước hoặc nâng cấp theo quy trình riêng, nên tách platform job được kiểm soát khỏi app deploy job.
+Rendering does not touch the cluster, yet may reveal Secrets, RBAC, or cluster-scoped resources. Never grant deploy-job permissions based on `helm upgrade` alone without inspecting output. If a chart embeds CRDs requiring pre-install or special upgrade steps, separate a controlled platform job from the app deploy job.
 
-Một lệnh dạng `helm upgrade --install shop-web ... --wait --timeout 5m` có thể chờ các tài nguyên theo cơ chế Helm. `--atomic` (khi phiên bản Helm hỗ trợ) yêu cầu rollback khi upgrade lỗi và dọn cài đặt thất bại tương ứng, nhưng **không đảo ngược mọi tác động ngoài cluster, database migration hoặc dữ liệu đã ghi**. Chuẩn bị khôi phục phải độc lập với option đó.
+`helm upgrade --install shop-web ... --wait --timeout 5m` waits for resources per Helm semantics. `--atomic` (where supported) rolls back failed upgrades and cleans up failed installs, yet **never reverts out-of-cluster changes, database migrations, or persisted data**. Maintain independent recovery plans.
 
-### 9.2. GitOps cũng cần RBAC tối thiểu
+### 9.2. GitOps Also Requires Least-Privilege RBAC
 
-GitOps không mặc nhiên an toàn chỉ vì cluster tự pull Git. Một controller có `cluster-admin` vẫn bị ảnh hưởng nếu repository/revision nguồn hoặc cấu hình controller bị thay đổi trái phép.
+GitOps is not automatically secure merely because the cluster pulls from Git. A controller holding `cluster-admin` remains exposed if source repositories, revisions, or controller configs are compromised.
 
-Các biện pháp cần có:
+Essential safeguards:
 
-- Giới hạn repository, branch/tag/digest và môi trường/namespace đích mà một Application/Kustomization được phép quản lý.
-- Cấp ServiceAccount của reconciler chỉ đúng groups/resources/verbs cần thiết, tách platform và ứng dụng.
-- Bảo vệ các thay đổi `Application`, `AppProject`, `Kustomization`, Git source và policy đồng bộ; kiểm tra việc ai được phép đổi destination/repo.
-- Bật cảnh báo drift/failed reconciliation, ghi revision đã đồng bộ, theo dõi sức khỏe Deployment và SLO ngoài trạng thái controller.
-- Không để `kubectl apply` thủ công và GitOps đồng thời quản lý cùng field mà không có quy ước ownership; nếu hotfix, phải đưa về Git và theo dõi field-manager conflict.
+- Restrict which repositories, branches/tags/digests, and target clusters/namespaces an Application/Kustomization may manage.
+- Grant the reconciler ServiceAccount only required groups/resources/verbs, separating platform and application scopes.
+- Protect changes to `Application`, `AppProject`, `Kustomization`, Git sources, and sync policies; govern who can alter destinations or source repos.
+- Alert on drift and failed reconciliations, log synced revisions, and monitor Deployment health and SLOs beyond controller status.
+- Never let manual `kubectl apply` and GitOps simultaneously manage the same fields without ownership rules; reconcile hotfixes back to Git and resolve field-manager conflicts.
 
-## 10. Điều gì làm “quyền tối thiểu” thực sự có hiệu lực?
+## 10. What Makes "Least Privilege" Actually Effective?
 
-### 10.1. RBAC là cần thiết nhưng chưa đủ
+### 10.1. RBAC Is Necessary, Not Sufficient
 
-Kubernetes RBAC giới hạn **API verb/resource**. Nó không đủ để đảm bảo mọi Pod do deployer tạo là an toàn. Ví dụ một danh tính có quyền `create deployments` có thể cố tạo Pod dùng image không tin cậy, mount ServiceAccount hay Secret đã tồn tại, sử dụng cấu hình host access nếu không bị admission chặn.
+Kubernetes RBAC restricts **API verbs and resources**. It alone cannot guarantee every Pod created by a deployer is safe. For instance, an identity holding `create deployments` could attempt to launch untrusted images, attach existing ServiceAccounts or Secrets, or request host access unless admission blocks it.
 
-Vì vậy cần các lớp:
+Defense-in-depth layers include:
 
-- **Namespace riêng** cho workload và tách dữ liệu theo mức tin cậy.
-- **Pod Security Admission** và chính sách admission phù hợp để hạn chế privileged, host namespaces/volumes, Linux capabilities, allowPrivilegeEscalation và cấu hình nguy hiểm.
-- **Quy tắc cho image và ServiceAccount** theo namespace/team: registry được phép, digest/signature nếu cần, tài khoản runtime ít quyền.
-- **NetworkPolicy** và kiểm soát egress theo CNI thực tế để hạn chế kết nối đến endpoint nhạy cảm; không giả định NetworkPolicy chặn mọi đường hostNetwork hoặc cloud metadata trong mọi cluster.
-- **Secret manager/workload identity** với phân quyền riêng; không để workload tự động đọc mọi Secret trong namespace.
-- **ResourceQuota, LimitRange và policy tài nguyên** để tránh pipeline tạo workload chiếm toàn bộ node.
-- **Admission webhook/ValidatingAdmissionPolicy** được thiết kế đủ khả dụng, không tự chặn bootstrap khi controller bị lỗi.
+- **Dedicated namespaces** isolating workloads and data by trust level.
+- **Pod Security Admission** and admission policies blocking privileged containers, host namespaces/volumes, Linux capabilities, `allowPrivilegeEscalation`, and unsafe specs.
+- **Image and ServiceAccount rules** per namespace/team: allowed registries, digests/signatures where needed, minimal runtime accounts.
+- **NetworkPolicy** and egress controls matching actual CNI enforcement to block sensitive endpoints; do not assume NetworkPolicy blocks every `hostNetwork` or cloud metadata path in all clusters.
+- **Secret managers / workload identity** with separate authorization; prevent workloads from reading all Secrets in a namespace automatically.
+- **ResourceQuota, LimitRange, and resource policies** preventing runaway pipeline workloads from exhausting nodes.
+- **Admission webhooks / ValidatingAdmissionPolicy** designed for high availability so broken hooks do not block cluster bootstrap.
 
-Một nguyên tắc thực tế: quyền triển khai trong namespace nên được xem là quyền **có thể chạy workload trong namespace đó**. Hãy thiết kế mức độ tin cậy, Secret và ServiceAccount của namespace tương ứng.
+Practical rule: permission to deploy into a namespace effectively means permission to **execute workloads inside that namespace**. Design the namespace's trust boundary, Secrets, and ServiceAccounts accordingly.
 
-### 10.2. Không trao quyền đặc biệt cho pipeline ứng dụng
+### 10.2. Never Grant Sensitive Privileges to Application Pipelines
 
-Những verb và resource cần bảo vệ chặt:
+Verbs and resources requiring strict protection:
 
-| Quyền | Vì sao nhạy cảm |
+| Permission | Why Sensitive |
 | --- | --- |
-| `cluster-admin`, `*` trên mọi resource | Cho phép thay đổi và đọc rộng toàn cluster. |
-| `create/patch rolebindings`, `clusterrolebindings` | Có thể mở rộng quyền thông qua ràng buộc vai trò nếu điều kiện hệ thống cho phép. |
-| `escalate`, `bind`, `impersonate` | Liên quan trực tiếp đến tăng hoặc mượn danh tính/quyền khác. |
-| `get/list/watch secrets` | Có thể lấy credential của ứng dụng/dịch vụ khác. |
-| `create serviceaccounts/token` | Có thể yêu cầu token đại diện cho ServiceAccount. |
-| `pods/exec`, `pods/attach` | Có thể truy cập tiến trình/dữ liệu trong Pod. |
-| `pods/portforward` | Có thể mở đường kết nối đến dịch vụ nội bộ. |
-| `delete` hoặc `patch` trên Storage/PVC, CRD, admission webhook | Có thể gây mất dữ liệu hoặc thay đổi chính sách cho nhiều ứng dụng. |
+| `cluster-admin`, `*` across resources | Allows broad reading and mutation cluster-wide. |
+| `create/patch rolebindings`, `clusterrolebindings` | Can expand privileges through role bindings if system conditions permit. |
+| `escalate`, `bind`, `impersonate` | Directly enables privilege escalation or acting as another identity. |
+| `get/list/watch secrets` | Can read credentials belonging to other apps/services. |
+| `create serviceaccounts/token` | Can mint tokens impersonating ServiceAccounts. |
+| `pods/exec`, `pods/attach` | Can access running processes and in-memory/mounted data inside Pods. |
+| `pods/portforward` | Can open tunnels directly to internal services. |
+| `delete` or `patch` on Storage/PVCs, CRDs, admission webhooks | Can cause data loss or weaken policies across multiple apps. |
 
-RBAC built-in có kiểm soát tăng quyền cho một số thao tác Role/Binding, nhưng không biến quyền cập nhật workload thành vô hại. Khi pipeline chỉ cần apply một Deployment, không vì lý do tiện lợi mà trao quyền sửa Secret, ServiceAccount, RoleBinding hoặc CRD.
+Built-in RBAC includes escalation checks on Role/Binding operations, yet does not make workload-write access harmless. When a pipeline only applies a Deployment, never grant write access to Secrets, ServiceAccounts, RoleBindings, or CRDs out of convenience.
 
-## 11. Kiểm thử quyền bằng kịch bản cho phép và bị từ chối
+## 11. Testing Permissions with Allowed and Denied Scenarios
 
-Một bài kiểm tra tốt phải có cả **trường hợp được phép** lẫn **trường hợp phải bị từ chối**. Chạy bằng đúng identity mà deploy job sẽ dùng; việc kiểm tra bằng tài khoản admin sẽ cho kết luận sai.
+Effective permission tests cover both **operations that must succeed** and **operations that must be denied**. Run tests as the exact identity the deploy job uses; testing as an admin yields misleading confidence.
 
 ~~~bash
-# Quyền cần có trong shop-prod
+# Permissions required in shop-prod
 kubectl -n shop-prod auth can-i get deployments.apps
 kubectl -n shop-prod auth can-i create deployments.apps
 kubectl -n shop-prod auth can-i patch deployments.apps
 kubectl -n shop-prod auth can-i watch deployments.apps
 
-# Quyền không nên có
+# Permissions that must be absent
 kubectl -n shop-prod auth can-i get secrets
 kubectl -n shop-prod auth can-i create rolebindings.rbac.authorization.k8s.io
 kubectl -n shop-prod auth can-i delete deployments.apps
@@ -404,36 +404,36 @@ kubectl -n team-payments auth can-i patch deployments.apps
 kubectl auth can-i create clusterroles.rbac.authorization.k8s.io
 ~~~
 
-Kết quả kỳ vọng theo Role mẫu: nhóm đầu `yes`; nhóm sau `no`, **giả sử không có binding khác trao thêm quyền**. Lệnh `auth can-i` tự nó chỉ kiểm tra quyền, không thực hiện hành động ghi. Nếu dùng `kubectl auth can-i --list`, kết quả giúp quan sát tổng quan nhưng không thay thế từng phép thử verb/resource/namespace cụ thể.
+Expected output with the sample Role: `yes` for the first group; `no` for the second, **assuming no extra bindings grant broader access**. `auth can-i` only checks permissions without mutating objects. `kubectl auth can-i --list` gives an overview but does not replace explicit per-verb/resource/namespace checks.
 
-Kiểm thử thêm qua API admission:
+Extend testing through API admission:
 
-1. Apply Deployment hợp lệ trong namespace được phép: **thành công**.
-2. Apply Deployment chứa cấu hình bị policy chặn (ví dụ privileged container): **bị từ chối** kèm lý do.
-3. Apply Deployment ở namespace khác: **Forbidden** do RBAC.
-4. Apply RoleBinding hoặc Secret: **Forbidden** do RBAC.
-5. Apply manifest có cấu hình ServiceAccount/image không được phép: **bị chặn** theo admission policy.
-6. Chạy rollout và smoke test với ứng dụng được phép: **Pod Ready, Service phục vụ và metric ổn định**.
+1. Apply a valid Deployment in the permitted namespace: **succeeds**.
+2. Apply a Deployment violating policy (e.g., privileged container): **rejected** with explicit reason.
+3. Apply a Deployment in another namespace: **Forbidden** by RBAC.
+4. Apply a RoleBinding or Secret: **Forbidden** by RBAC.
+5. Apply a manifest referencing a disallowed ServiceAccount/image: **blocked** by admission policy.
+6. Run rollout and smoke tests with an allowed app: **Pods Ready, Service serving, metrics stable**.
 
-Đừng dùng tài nguyên thật chứa dữ liệu production để “thử quyền từ chối”. Dùng manifests vô hại trên môi trường thử nghiệm hoặc cơ chế server-side dry-run tương ứng.
+Never test denied operations against real production data resources. Use harmless test manifests in non-prod environments or appropriate server-side dry-runs.
 
-## 12. Rollout, theo dõi và phục hồi khi pipeline thất bại
+## 12. Rollout, Monitoring, and Recovery When Pipelines Fail
 
-### 12.1. Phân biệt lỗi deploy và lỗi workload
+### 12.1. Distinguishing Deploy Errors from Workload Errors
 
-| Triệu chứng | Lớp cần kiểm tra | Bước xử lý ưu tiên |
+| Symptom | Layer to Inspect | Priority Action |
 | --- | --- | --- |
-| `Unauthorized` (401) | Authentication | Token hết hạn, OIDC/issuer/audience, kubeconfig sai. |
-| `Forbidden` (403) | RBAC/admission authorization | Danh tính, verbs, namespace, RoleBinding; không tự cấp cluster-admin. |
-| `no matches for kind` | API discovery/CRD | Resource API chưa được cài hoặc GVK/version không còn phục vụ. |
-| `admission webhook ... failed` | Admission/webhook | Service endpoint, TLS, CA, timeout, policy và log webhook. |
-| `field manager conflict` | SSA ownership | Manager đang sở hữu field, bản Git thực tế, cách bàn giao ownership. |
-| `ImagePullBackOff` | Registry/credentials/network | Digest/image tồn tại, imagePullSecret/identity, node egress. |
-| Pod `Pending` | Scheduler/quota/storage | Requests, node capacity, taint/affinity, PVC, quota. |
-| Deployment không `Available` | Readiness/startup/runtime | Probe, app logs, minReadySeconds, maxSurge/Unavailable và node resources. |
-| Rollout báo thành công nhưng HTTP 5xx tăng | Ứng dụng/traffic | Smoke test, canary, SLO, dependency, gateway/Service routing. |
+| `Unauthorized` (401) | Authentication | Expired token, OIDC issuer/audience mismatch, wrong kubeconfig. |
+| `Forbidden` (403) | RBAC / admission authorization | Identity, verbs, namespace, RoleBinding; never blindly grant `cluster-admin`. |
+| `no matches for kind` | API discovery / CRD | Resource API not installed or GVK/version no longer served. |
+| `admission webhook ... failed` | Admission / webhook | Service endpoints, TLS, CA, timeout, webhook policy and logs. |
+| `field manager conflict` | SSA ownership | Inspect field owner, Git source, and ownership handover plan. |
+| `ImagePullBackOff` | Registry / credentials / network | Verify digest/image exists, `imagePullSecret`/identity, node egress. |
+| Pod `Pending` | Scheduler / quota / storage | Requests, node capacity, taints/affinity, PVCs, quotas. |
+| Deployment not `Available` | Readiness / startup / runtime | Probes, app logs, `minReadySeconds`, `maxSurge`/`maxUnavailable`, node resources. |
+| Rollout succeeds yet HTTP 5xx rises | Application / traffic | Smoke tests, canary, SLOs, dependencies, Gateway/Service routing. |
 
-Quan sát:
+Observation commands:
 
 ~~~bash
 kubectl -n shop-prod get deployment shop-web
@@ -442,68 +442,68 @@ kubectl -n shop-prod get pods -l app=shop-web -o wide
 kubectl -n shop-prod get events --sort-by=.lastTimestamp
 ~~~
 
-Những lệnh cuối cần quyền đọc `events` hoặc tài nguyên liên quan nếu được chạy bằng deploy-bot; Role tối giản ở trên không cấp quyền `events`. Có thể giao bước chẩn đoán sâu cho danh tính trực ca riêng, thay vì tăng quyền cho job áp manifests.
+The last command requires read access to `events` or related resources if executed by `deploy-bot`; the minimal Role above omits `events`. Delegate deeper diagnostics to a dedicated on-call identity rather than inflating the manifest-apply job's privileges.
 
-### 12.2. Khôi phục theo nguồn khai báo
+### 12.2. Recovering from the Declarative Source
 
-Với workflow Git-centric, phương án dễ kiểm toán là **revert commit hoặc chọn lại revision artifact đã biết tốt**, sau đó chạy cùng pipeline đã kiểm soát. Lệnh `kubectl rollout undo deployment/shop-web` có thể hữu ích khi Deployment còn revision history và có quyền `patch`, nhưng thay đổi tại cluster có thể bị pipeline/GitOps của revision mới ghi đè ở lần đồng bộ tiếp theo. Sau khôi phục phải đồng bộ lại Git/source of truth.
+In Git-centric workflows, the most auditable recovery path is **reverting the commit or re-selecting a known-good artifact revision**, then running the standard controlled pipeline. `kubectl rollout undo deployment/shop-web` can help when revision history remains and `patch` is permitted, though cluster-only changes risk being overwritten on the next pipeline/GitOps sync. Always synchronize recovery back to Git/source of truth.
 
-Không có rollback tự động nào đảm bảo đảo ngược database migration, message đã xử lý hoặc các tác động ngoài cluster. Với ứng dụng stateful cần kế hoạch backward compatibility, backup và kiểm tra dữ liệu riêng.
+No automated rollback undoes database migrations, processed queue messages, or out-of-cluster side effects. Stateful applications need backward compatibility, backups, and dedicated data checks.
 
-**Tiêu chí hoàn thành:** API tiếp nhận manifest hợp lệ, Deployment available, smoke test qua Service/Ingress và SLO đạt, không có drift ngoài ý muốn, audit ghi đúng identity và revision.
+**Completion criteria:** API accepts valid manifest, Deployment is Available, smoke tests through Service/Ingress and SLOs pass, no unintended drift exists, and audit logs capture accurate identity and revision.
 
-## 13. Phát hành có bằng chứng và khả năng truy vết
+## 13. Releasing with Evidence and Traceability
 
-Một release record tối thiểu nên có:
+A minimal release record should capture:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Repository/commit | `shop-web`, commit SHA được duyệt |
-| Image | Digest bất biến của artifact đã build/test |
-| Manifest source | Đường dẫn overlay/chart và version/values checksum |
-| Cluster/namespace | Context/cluster identifier được xác minh, `shop-prod` |
-| Identity | Principal/ServiceAccount thật mà API server thấy |
-| CI run | ID job, người/phê duyệt theo hệ CI, thời điểm |
-| Hành động | `apply --server-side` hoặc Helm/GitOps sync và revision |
-| Kết quả | Diff đã review, rollout, smoke test, metric SLO |
-| Phục hồi | Last known-good revision và runbook rollback |
+| Repository / commit | `shop-web`, approved commit SHA |
+| Image | Immutable digest of built/tested artifact |
+| Manifest source | Overlay/chart path and version/values checksum |
+| Cluster / namespace | Verified cluster identifier/context, `shop-prod` |
+| Identity | Actual principal/ServiceAccount observed by API server |
+| CI run | Job ID, CI approver, timestamp |
+| Action | `apply --server-side` or Helm/GitOps sync and revision |
+| Outcome | Reviewed diff, rollout, smoke test, SLO metrics |
+| Recovery | Last known-good revision and rollback runbook |
 
-Audit event của Kubernetes có thể ghi request user/verb/resource/namespace/response theo policy. Dữ liệu từ CI, image registry, Git history và audit cần liên kết bằng revision/identity; không để token hoặc nội dung Secret lọt vào release record. Nếu runner chia sẻ chung ServiceAccount, xác định thêm cách ràng buộc CI run với audit mà không chỉ dựa vào nhãn tự khai báo có thể bị giả mạo.
+Kubernetes audit events can log request user, verb, resource, namespace, and response per audit policy. Link CI, registry, Git history, and cluster audit logs by revision/identity without ever leaking tokens or Secret payloads into release records. If runners share a ServiceAccount, bind CI run identifiers via trusted mechanisms rather than spoofable self-declared labels.
 
-Trong môi trường regulated hoặc rủi ro cao, có thể áp dụng approval cho production, verified commit/signature, artifact attestation, image policy, giới hạn giờ phát hành, change window và quyền break-glass được giám sát. Chọn mức kiểm soát theo mức độ rủi ro; điều cơ bản vẫn là **deployer chỉ có quyền phù hợp với manifests được phép triển khai**.
+In regulated or high-risk environments, enforce production approvals, signed commits/artifacts, artifact attestations, image policies, change windows, and monitored break-glass access. Tune controls to risk; the baseline remains **deployers hold only permissions required by approved manifests**.
 
-## 14. Bài thực hành: thu nhỏ quyền của một pipeline đang dùng cluster-admin
+## 14. Lab Exercise: Shrinking Permissions of a Pipeline Using `cluster-admin`
 
-**Bối cảnh:** pipeline hiện tại dùng một kubeconfig chung có quyền `cluster-admin`. Trên thực tế, mỗi lần phát hành chỉ cần cập nhật `Deployment/shop-web` trong `shop-prod`, xem trạng thái rollout và gửi smoke test từ bên ngoài. Thỉnh thoảng team muốn cập nhật cả `ConfigMap/shop-settings`; không cần sửa Secret hay RBAC.
+**Context:** an existing pipeline uses a shared `cluster-admin` kubeconfig. In reality, each release only updates `Deployment/shop-web` in `shop-prod`, monitors rollout status, and sends external smoke tests. Occasionally the team updates `ConfigMap/shop-settings`; it never needs to edit Secrets or RBAC.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. **Kiểm kê manifest** thực sự áp dụng: render chart/Kustomize và phân loại tài nguyên theo API group, namespace và verbs.
-2. **Tạo danh tính riêng** cho deploy job; chọn credential ngắn hạn hoặc in-cluster projected ServiceAccount theo cách cluster hỗ trợ.
-3. **Viết Role/RoleBinding** chỉ cho `deployments` và (nếu quy trình cần) `configmaps` trong `shop-prod`; tách quyền bootstrap namespace/SA/RoleBinding cho platform.
-4. **Thử các request**: apply Deployment/ConfigMap được phép; get Secret, tạo RoleBinding và patch Deployment ở namespace khác phải bị từ chối. Thử policy Pod không cho tạo container đặc quyền.
-5. **Cập nhật deploy script**: validate đúng context/namespace, kiểm tra `can-i`, server dry-run/diff, apply, rollout status, smoke test; dùng image digest và field manager ổn định.
-6. **Xử lý một lần triển khai lỗi**: giả lập image không kéo được hoặc readiness fail, thu thập events/log bằng danh tính trực ca phù hợp, revert revision qua pipeline, đối chiếu Git và trạng thái thực.
+1. **Inventory manifests** actually applied: render the chart/Kustomize output and classify resources by API group, namespace, and verbs.
+2. **Create a dedicated identity** for the deploy job; pick short-lived credentials or in-cluster projected ServiceAccount tokens supported by the cluster.
+3. **Author Role/RoleBinding** scoped strictly to `deployments` and (if needed) `configmaps` in `shop-prod`; separate namespace/SA/RoleBinding bootstrap to platform.
+4. **Test requests:** applying allowed Deployment/ConfigMap succeeds; reading Secrets, creating RoleBindings, and patching Deployments in other namespaces are rejected. Test Pod policies rejecting privileged containers.
+5. **Update deploy script:** validate context/namespace, assert `can-i`, run server dry-run/diff, apply, check `rollout status`, run smoke tests; use image digests and a stable field manager.
+6. **Handle a failed deployment:** simulate an unpullable image or failing readiness probe, gather events/logs using a separate on-call identity, revert the revision through the pipeline, and reconcile Git with live state.
 
-**Tiêu chí đánh giá:** người học chứng minh được request hợp lệ thành công, request vượt quyền bị API từ chối, credential không xuất hiện trong CI logs, trạng thái sau rollout được đo và có thể quay về revision đã biết tốt.
+**Evaluation criteria:** learner proves valid requests succeed, over-privileged requests are rejected by the API, no credentials appear in CI logs, post-rollout health is measured, and reverting to a known-good revision works cleanly.
 
-**Tình huống mở rộng:** team muốn thêm `ServiceAccount`, `Secret`, `ClusterRole` và `CRD` vào cùng Helm chart. Đừng lập tức thêm `*` vào Role; hãy tách chart/platform release, xác định owner và phạm vi thao tác, kiểm tra nhu cầu quyền thật, thiết kế policy và quy trình phê duyệt riêng cho quyền cao.
+**Extension scenario:** the team wants to add `ServiceAccount`, `Secret`, `ClusterRole`, and `CRD` into the same Helm chart. Do not blindly add `*` to the Role; separate platform/CRD charts, clarify owners and scopes, verify actual permission needs, and establish separate approval workflows for elevated privileges.
 
-## 15. Checklist triển khai cho nhóm vận hành
+## 15. Operational Implementation Checklist
 
-- [ ] Manifest/chart/render output đã được kiểm tra đúng API version, namespace và loại tài nguyên.
-- [ ] Image/artifact được kiểm thử, pin digest hoặc áp chính sách immutability phù hợp.
-- [ ] Build job không dùng Kubernetes production credential.
-- [ ] Deploy job có danh tính riêng, credential ngắn hạn, đường API/TLS đáng tin cậy.
-- [ ] RBAC có phạm vi namespace và verbs/resources tối thiểu; không có binding khác mở rộng quyền ngoài dự tính.
-- [ ] Đã kiểm tra cả thao tác `can-i` phải **yes** và thao tác phải **no** bằng danh tính thật.
-- [ ] Chính sách admission/Pod Security bảo vệ Pod template, ServiceAccount, image và Secret/volume.
-- [ ] Nhóm platform quản lý namespace, RBAC, CRD, admission và tài nguyên cluster-scoped riêng khỏi app deploy.
-- [ ] Pipeline cố định target/context/namespace và kiểm tra drift giữa manifest với release được duyệt.
-- [ ] Có server-side dry-run, diff, field manager ổn định và xử lý conflict có kiểm soát.
-- [ ] Pipeline kiểm tra rollout, smoke test, SLO và có điều kiện dừng phát hành.
-- [ ] Có source of truth, audit liên kết commit/digest/identity/CI run và kế hoạch khôi phục.
-- [ ] Runner, workflow, Git branch, approval và kho bí mật được bảo vệ theo mức rủi ro production.
-- [ ] Không dùng `--force-conflicts`, `kubectl apply --prune` hoặc quyền xóa rộng như đường tắt khi chưa đánh giá tác động.
+- [ ] Rendered manifests/charts validated for API versions, namespaces, and resource types.
+- [ ] Images/artifacts tested and pinned by digest or equivalent immutability policy.
+- [ ] Build jobs have zero access to production Kubernetes credentials.
+- [ ] Deploy jobs use dedicated identities, short-lived credentials, and verified API/TLS endpoints.
+- [ ] RBAC is namespace-scoped with minimal verbs/resources; no extra bindings silently widen access.
+- [ ] Both positive (`yes`) and negative (`no`) `can-i` checks verified using the real deploy identity.
+- [ ] Admission / Pod Security policies guard Pod templates, ServiceAccounts, images, and Secrets/volumes.
+- [ ] Platform manages namespaces, RBAC, CRDs, admission, and cluster-scoped resources separately from app deploys.
+- [ ] Pipeline validates target/context/namespace and checks drift against approved releases.
+- [ ] Server-side dry-run, diff, stable field manager, and controlled conflict handling are in place.
+- [ ] Pipeline verifies rollout, smoke tests, SLOs, and abort conditions.
+- [ ] Source of truth, audit linking commit/digest/identity/CI run, and recovery plans exist.
+- [ ] Runners, workflows, Git branches, approvals, and secret stores are protected commensurate with production risk.
+- [ ] `--force-conflicts`, `kubectl apply --prune`, or broad delete permissions are never used as shortcuts without impact evaluation.
 
-**Ghi nhớ:** tích hợp công cụ triển khai vào pipeline là một **luồng thay đổi trạng thái mong muốn có quyền**. Thiết kế an toàn bắt đầu từ manifests thật, suy ra verb/resource/namespace cần thiết, gán danh tính có vòng đời ngắn, kiểm thử cả quyền được phép và quyền bị từ chối, rồi xác minh rollout bằng tín hiệu ứng dụng. Kubernetes RBAC là điểm xuất phát; admission policy, phân tách danh tính, bảo vệ nguồn Git và khả năng phục hồi làm cho nguyên tắc **quyền tối thiểu** có hiệu lực trong vận hành.
+**Key takeaway:** integrating deployment tools into a pipeline establishes a **privileged path for mutating desired state**. Safe design starts from concrete rendered manifests, derives minimal verbs/resources/namespaces, assigns short-lived identities, verifies both allowed and denied actions, and confirms rollouts via application signals. Kubernetes RBAC is the starting line; admission policies, identity separation, Git source protection, and tested recovery turn **least privilege** into operational reality.

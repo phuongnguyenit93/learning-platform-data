@@ -1,82 +1,82 @@
-# Đồng bộ thay đổi giữa các luồng trong ứng dụng
+# Synchronizing Changes Across Application Threads
 
-Ứng dụng Java chạy lâu dài thường có nhiều luồng cùng đọc cấu hình, gọi cơ sở dữ liệu, gửi HTTP request hoặc thực hiện tác vụ nền. Trong khi đó, **Spring Vault** có thể nhận credential mới từ HashiCorp Vault bất kỳ lúc nào thông qua **secret rotation**. Nếu một luồng cập nhật username/password còn những luồng khác tiếp tục đọc dữ liệu cũ, ứng dụng dễ gặp lỗi xác thực ngẫu nhiên, cập nhật không đồng nhất hoặc làm gián đoạn giao dịch đang chạy.
+Long-running Java applications typically have multiple threads concurrently reading configuration, querying databases, sending HTTP requests, or running background tasks. Meanwhile, **Spring Vault** can receive new credentials from HashiCorp Vault at any time via **secret rotation**. If one thread updates the username/password while other threads keep reading old data, the application easily suffers sporadic authentication errors, inconsistent updates, or interrupted active transactions.
 
-Bài học trong chương **Xoay vòng trong ứng dụng** giải thích cách **đồng bộ việc công bố thay đổi giữa các luồng** khi Spring Vault thông báo đã lấy một phiên bản secret mới. Đây là vấn đề của cả hai phía: **Vault/`SecretLeaseContainer` cấp secret và phát sự kiện; ứng dụng Java phải công bố và sử dụng phiên bản mới một cách an toàn**.
+This lesson in the **Application Rotation** chapter explains how to **synchronize publishing changes across threads** when Spring Vault notifies that a new secret version was fetched. This is a two-sided problem: **Vault/`SecretLeaseContainer` issues secrets and emits events; the Java application must publish and consume the new version safely**.
 
-Ví dụ xuyên suốt là dịch vụ Java dùng database credentials động tại `database/creds/reporting`. Các nguyên tắc tương tự áp dụng khi thay token gọi một API, cập nhật TLS certificate/private key hoặc đổi cấu hình nhạy cảm đọc qua `VaultTemplate`. Chúng gắn với phạm vi module **SPRING_VAULT**: xác thực workload, policy, vòng đời token và lease, xử lý lỗi, giám sát và kiểm thử tích hợp.
+The running example is a Java service using dynamic database credentials at `database/creds/reporting`. Similar principles apply when replacing an API token, updating a TLS certificate/private key, or changing sensitive config read via `VaultTemplate`. These tie into the **SPRING_VAULT** module scope: workload authentication, policies, token and lease lifecycles, error handling, monitoring, and integration testing.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **rotation xảy ra tại Vault**, **nhận sự kiện tại Spring Vault** và **áp dụng secret mới vào thành phần đang chạy**.
-2. Giải thích vì sao cập nhật hai field `username`/`password` độc lập có thể tạo ra một cặp không hợp lệ ngay cả khi mỗi field được khai báo `volatile`.
-3. Dùng **immutable snapshot + `AtomicReference`** để công bố nhiều giá trị secret như một trạng thái nhất quán.
-4. Hiểu vai trò của `SecretLeaseContainer`, `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent` và `SecretLeaseExpiredEvent` trong luồng đa luồng.
-5. Thiết kế việc đổi **connection pool** có bước kiểm tra trước khi chuyển, giữ an toàn cho giao dịch đang chạy và không làm nghẽn luồng xử lý lease.
-6. Xử lý những race condition phổ biến: sự kiện đến chậm, rotation liên tiếp, credential hết hạn, shutdown và rollback.
-7. Viết kiểm thử concurrency và tích hợp dựa trên hành vi thực sự thay vì chỉ kiểm tra field đã được gán.
+1. Distinguish **rotation occurring in Vault**, **receiving events in Spring Vault**, and **applying the new secret to running components**.
+2. Explain why updating `username`/`password` fields independently can produce an invalid pair even when each field is declared `volatile`.
+3. Use an **immutable snapshot + `AtomicReference`** to publish multiple secret values as a single consistent state.
+4. Understand the roles of `SecretLeaseContainer`, `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, and `SecretLeaseExpiredEvent` in multi-threaded flows.
+5. Design **connection pool** swaps with pre-cutover verification, protecting in-flight transactions without blocking lease-handling threads.
+6. Handle common race conditions: late events, consecutive rotations, expired credentials, shutdown, and rollback.
+7. Write concurrency and integration tests based on real behavior rather than merely asserting that a field was assigned.
 
-## 2. Ba tầng trạng thái phải đồng bộ
+## 2. Three State Layers That Must Stay Synchronized
 
-Hãy hình dung dịch vụ đang dùng credential `A`. Vault cấp credential `B` sau khi lease của `A` đi đến giới hạn. Có ít nhất ba tầng trạng thái:
+Imagine a service currently using credential `A`. Vault issues credential `B` after `A`'s lease hits its limit. There are at least three state layers:
 
-| Tầng | Ai quản lý? | Điều gì thay đổi? | Rủi ro nếu bỏ qua |
+| Layer | Who Manages It? | What Changes? | Risk If Neglected |
 | --- | --- | --- | --- |
-| **Nguồn secret** | Vault | Credential và lease từ `A` sang `B` | `A` hết hạn/bị revoke |
-| **Trạng thái trong JVM** | Spring Vault và code ứng dụng | Thread xử lý event nhận `B` và công bố dữ liệu mới | Thread khác tiếp tục đọc `A` hoặc đọc cặp giá trị bị trộn |
-| **Tài nguyên đang sử dụng** | Connection pool, HTTP client, TLS context... | Các kết nối/request mới sử dụng `B` | Đã công bố `B` nhưng pool vẫn tạo kết nối bằng `A` |
+| **Secret source** | Vault | Credential and lease move from `A` to `B` | `A` expires/is revoked |
+| **State inside the JVM** | Spring Vault and application code | Event-handling thread receives `B` and publishes new data | Other threads keep reading `A` or read a mixed value pair |
+| **Active resources** | Connection pool, HTTP client, TLS context, etc. | New connections/requests use `B` | `B` is published yet the pool still builds connections with `A` |
 
-**Thành công của `SecretLeaseRotatedEvent` chỉ chứng minh Spring Vault đã lấy secret mới.** Nó không chứng minh mọi DataSource, JDBC connection, HTTP client hay giao dịch trong ứng dụng đã đổi sang secret đó.
+**A successful `SecretLeaseRotatedEvent` only proves Spring Vault fetched the new secret.** It does not prove every DataSource, JDBC connection, HTTP client, or transaction in the application has switched to that secret.
 
 ```mermaid
 flowchart LR
-    V["Vault cấp credential B"] --> L["SecretLeaseContainer<br/>phát event"]
-    L --> P["Rotation handler<br/>kiểm tra dữ liệu"]
-    P --> N["Tạo snapshot hoặc resource B"]
-    N --> T{"Kiểm tra B thành công?"}
-    T -- Có --> A["Atomic publish / swap"]
-    T -- Không --> E["Giữ trạng thái an toàn<br/>và cảnh báo"]
+    V["Vault issues credential B"] --> L["SecretLeaseContainer<br/>emits event"]
+    L --> P["Rotation handler<br/>validates data"]
+    P --> N["Build snapshot or resource B"]
+    N --> T{"Probe B succeeded?"}
+    T -- Yes --> A["Atomic publish / swap"]
+    T -- No --> E["Keep safe state<br/>and alert"]
     A --> R1["Request thread 1"]
     A --> R2["Request thread 2"]
     A --> R3["Background worker"]
 ```
 
-Điểm công bố phải rõ ràng. Khi người đọc đi vào một thao tác, họ cần lấy **một phiên bản** và nhất quán dùng phiên bản đó trong toàn thao tác, hoặc nắm một handle đến tài nguyên đã được chuẩn bị tương ứng.
+The publication point must be unambiguous. When a reader enters an operation, it must grab **one version** and use that version consistently throughout the operation, or hold a handle to a correspondingly prepared resource.
 
-## 3. Sự kiện rotation đến từ luồng nào?
+## 3. Which Thread Do Rotation Events Arrive On?
 
-`SecretLeaseContainer` thực hiện lấy secret, renew lease và rotate theo `RequestedSecret`. Theo tài liệu Spring Vault, **event có thể được phát từ luồng khởi động container hoặc từ worker thread nền** dùng cho việc renew/rotate; không có bảo đảm callback sẽ chạy trên luồng đang xử lý request HTTP của ứng dụng.
+`SecretLeaseContainer` fetches secrets, renews leases, and rotates per `RequestedSecret`. According to Spring Vault documentation, **events may be emitted on the container startup thread or on a background worker thread** used for renewals/rotations; there is no guarantee callbacks run on the application's HTTP request threads.
 
-Thứ tự phổ biến:
+Typical sequence:
 
-1. Ứng dụng đăng ký `RequestedSecret.rotating("database/creds/reporting")` và listener.
-2. Container bắt đầu: lấy credential đầu tiên, phát `SecretLeaseCreatedEvent`.
-3. Luồng request đọc credential hiện hành để sử dụng.
-4. Container renew lease. `AfterSecretLeaseRenewedEvent` thông báo TTL được gia hạn, **không phải credential đã đổi**.
-5. Lease cũ hết hạn; container lấy credential mới và phát `SecretLeaseRotatedEvent`.
-6. Listener chuyển credential mới vào thành phần dùng nó; các luồng request tiếp tục hoạt động.
+1. The application registers `RequestedSecret.rotating("database/creds/reporting")` and listeners.
+2. The container starts: fetches the initial credential and emits `SecretLeaseCreatedEvent`.
+3. Request threads read the current credential to use.
+4. The container renews the lease. `AfterSecretLeaseRenewedEvent` reports the TTL was extended, **not that credentials changed**.
+5. The old lease expires; the container fetches a new credential and emits `SecretLeaseRotatedEvent`.
+6. The listener delivers the new credential to its consumer; request threads continue operating.
 
-### Các loại event và tác động đến consumer
+### Event Types and Consumer Impact
 
-| Spring Vault event | Ý nghĩa | Xử lý gợi ý |
+| Spring Vault Event | Meaning | Suggested Handling |
 | --- | --- | --- |
-| `SecretLeaseCreatedEvent` | Nhận secret lần đầu | Công bố initial snapshot/tài nguyên |
-| `SecretLeaseRotatedEvent` | Nhận secret mới do rotation | Kiểm tra và thay snapshot/tài nguyên |
-| `AfterSecretLeaseRenewedEvent` | Lease hiện tại được renew | Cập nhật TTL/metric, **giữ credential** |
-| `SecretLeaseExpiredEvent` | Lease được xác định đã hết hạn | Không tiếp tục cho request mới dùng credential của lease đó |
-| `SecretNotFoundEvent` | Không tìm thấy secret | Readiness/alert tùy phụ thuộc |
-| `SecretLeaseErrorEvent` | Lỗi gọi Vault hoặc renew/fetch | Phân loại, backoff, cảnh báo, không log secret |
+| `SecretLeaseCreatedEvent` | Initial secret received | Publish initial snapshot/resource |
+| `SecretLeaseRotatedEvent` | New secret received due to rotation | Verify and replace snapshot/resource |
+| `AfterSecretLeaseRenewedEvent` | Current lease renewed | Update TTL/metrics, **keep credential** |
+| `SecretLeaseExpiredEvent` | Lease determined to have expired | Stop letting new requests use that lease's credential |
+| `SecretNotFoundEvent` | Secret not found | Readiness/alert depending on dependency |
+| `SecretLeaseErrorEvent` | Error calling Vault or renewing/fetching | Classify, backoff, alert, never log secrets |
 
-**`SecretLeaseRotatedEvent` kế thừa `SecretLeaseCreatedEvent`.** Nếu kiểm tra kiểu bằng `instanceof`, phải đặt nhánh `RotatedEvent` trước `CreatedEvent` khi cần phân biệt initial load và rotation. Hoặc dùng nhánh `CreatedEvent` để xử lý cả hai một cách chủ đích và đặt metric riêng cho rotation.
+**`SecretLeaseRotatedEvent` extends `SecretLeaseCreatedEvent`.** When checking types with `instanceof`, place the `RotatedEvent` branch before `CreatedEvent` if you need to distinguish initial load from rotation. Or use a `CreatedEvent` branch to intentionally handle both while tracking separate rotation metrics.
 
-## 4. Lỗi concurrency điển hình: cập nhật hai field riêng lẻ
+## 4. Classic Concurrency Bug: Updating Two Fields Separately
 
-Giả sử ứng dụng giữ credential trong hai field:
+Suppose an application stores credentials in two fields:
 
 ```java
-// Ví dụ sai: mỗi trường có visibility nhưng cả cặp không atomic.
+// Wrong example: each field has visibility, yet the pair is not atomic.
 final class UnsafeCredentials {
     volatile String username = "user-A";
     volatile String password = "pass-A";
@@ -88,7 +88,7 @@ final class UnsafeCredentials {
 }
 ```
 
-Khi `Thread Rotation` ghi `user-B` trước rồi `pass-B` sau, `Thread Request` có thể xen giữa:
+When `Thread Rotation` writes `user-B` first and `pass-B` second, `Thread Request` can interleave:
 
 ```mermaid
 sequenceDiagram
@@ -98,37 +98,37 @@ sequenceDiagram
     W->>S: username = "user-B"
     R->>S: read username → "user-B"
     R->>S: read password → "pass-A"
-    Note over R: Ghép sai cặp B/A
+    Note over R: Mismatched pair B/A
     W->>S: password = "pass-B"
 ```
 
-Mỗi thao tác ghi/đọc reference đều đơn lẻ, nhưng **không có atomicity của cả bộ username/password**. `volatile` bảo đảm một số quy tắc visibility/happens-before theo Java Memory Model, **không biến hai field thành một giao dịch**.
+Each individual reference write/read is atomic, yet **the username/password pair has no combined atomicity**. `volatile` guarantees certain visibility/happens-before rules under the Java Memory Model, **not turning two fields into a transaction**.
 
-Các biến thể khác cũng thường sai:
+Other variants are also commonly wrong:
 
-- Giữ dữ liệu trong `HashMap`/`Properties` rồi sửa nhiều key từ thread khác mà không có synchronization.
-- Dùng `ConcurrentHashMap` rồi cập nhật `username` và `password` bằng hai lệnh `put`. Map an toàn ở cấp thao tác, **không an toàn ở cấp nhiều key**.
-- Thay hai giá trị riêng của `@ConfigurationProperties` và cho rằng mọi bean đã tự cập nhật.
-- Tạo snapshot từ một mutable map nhưng giữ nguyên tham chiếu map đó, để code khác sửa sau khi “publish”.
-- Đọc username/password ở **hai thời điểm khác nhau** trong cùng một request thay vì nắm một snapshot duy nhất.
+- Holding data in a `HashMap`/`Properties` and mutating multiple keys from another thread without synchronization.
+- Using `ConcurrentHashMap` and updating `username` and `password` with two `put` calls. The map is thread-safe per operation, **not across multiple keys**.
+- Updating two separate properties on `@ConfigurationProperties` and assuming all beans automatically updated.
+- Building a snapshot from a mutable map while retaining a reference to that map so other code mutates it after "publishing."
+- Reading username/password at **two different times** within the same request instead of holding a single snapshot.
 
-## 5. Cách 1: immutable snapshot và `AtomicReference`
+## 5. Approach 1: Immutable Snapshot and `AtomicReference`
 
-Khi một nghiệp vụ chỉ cần **đọc một bộ giá trị cùng nhau** (ví dụ username, password, endpoint, token, version), mô hình đơn giản và dễ kiểm chứng là:
+When business logic only needs to **read a coherent set of values together** (e.g., username, password, endpoint, token, version), a simple and verifiable pattern is:
 
-1. Tạo một object **bất biến** chứa toàn bộ giá trị cần dùng.
-2. Kiểm tra tính hợp lệ của object mới **trước khi công bố**.
-3. Thay một tham chiếu duy nhất bằng `AtomicReference.set(...)` hoặc `compareAndSet(...)`.
-4. Mỗi reader gọi `get()` **một lần**, dùng object vừa nhận cho toàn bộ thao tác.
+1. Create an **immutable** object holding all required values.
+2. Validate the new object **before publishing**.
+3. Swap a single reference via `AtomicReference.set(...)` or `compareAndSet(...)`.
+4. Each reader calls `get()` **once**, using the retrieved object for the entire operation.
 
-### Ví dụ Java 17+
+### Java 17+ Example
 
 ```java
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
-// Object không có setter. Một snapshot chứa trọn bộ giá trị đồng bộ.
+// Object with no setters. One snapshot holds a complete synchronized set.
 record CredentialSnapshot(
         String username,
         String password,
@@ -140,7 +140,7 @@ record CredentialSnapshot(
         Objects.requireNonNull(password);
         Objects.requireNonNull(leaseId);
         if (username.isBlank() || password.isBlank()) {
-            throw new IllegalArgumentException("Credential thiếu trường");
+            throw new IllegalArgumentException("Credential missing fields");
         }
     }
 }
@@ -149,7 +149,7 @@ final class CredentialStore {
     private final AtomicReference<CredentialSnapshot> active =
             new AtomicReference<>();
 
-    // Giả định MỘT writer tuần tự; các reader có thể chạy đồng thời.
+    // Assumes ONE sequential writer; readers may run concurrently.
     private long lastGeneration;
 
     public synchronized void publish(
@@ -161,20 +161,20 @@ final class CredentialStore {
                 Objects.requireNonNull(leaseId),
                 ++lastGeneration);
 
-        // Điểm công bố atomic, tạo quan hệ happens-before cho reader.
+        // Atomic publication point, establishing happens-before for readers.
         active.set(next);
     }
 
     public CredentialSnapshot current() {
-        CredentialSnapshot snapshot = active.get(); // CHỈ đọc một lần
+        CredentialSnapshot snapshot = active.get(); // Read ONCE only
         if (snapshot == null) {
             throw new IllegalStateException(
-                    "Chưa có credential hợp lệ; từ chối request");
+                    "No valid credentials yet; rejecting request");
         }
         return snapshot;
     }
 
-    // Chỉ vô hiệu hóa credential nếu event expiry thuộc đúng lease hiện hành.
+    // Invalidate credentials only if the expiry event matches the active lease.
     public void expireIfCurrent(String expiredLeaseId) {
         if (expiredLeaseId == null || expiredLeaseId.isBlank()) {
             return;
@@ -187,9 +187,9 @@ final class CredentialStore {
 }
 ```
 
-**Chú ý:** `lastGeneration` chỉ tăng khi một publisher đã có quyền ghi gọi `publish`; `synchronized` làm các lần publish tuần tự. Nếu nhiều event đến **không theo thứ tự thực của Vault**, generation này chỉ biểu thị **thứ tự nhận/áp dụng**, không tự xác nhận credential nào thực sự mới hơn. Phần xử lý sự kiện đến trễ ở mục sau sẽ giải thích cách hạn chế tác động.
+**Note:** `lastGeneration` increments only when an authorized writer calls `publish`; `synchronized` serializes `publish` calls. If multiple events arrive **out of Vault's true order**, this generation only represents **arrival/application order**, not which credential is genuinely newer in Vault. The late-event section below explains how to limit that impact.
 
-### Reader dùng snapshot đúng cách
+### Readers Using the Snapshot Properly
 
 ```java
 CredentialSnapshot credential = store.current();
@@ -197,42 +197,42 @@ CredentialSnapshot credential = store.current();
 String username = credential.username();
 String password = credential.password();
 
-// Chuyển cả hai giá trị của CÙNG credential vào thao tác nghiệp vụ.
-// Ví dụ: credentialsForRequest(username, password);
+// Pass both values from the SAME credential into the business operation.
+// Example: credentialsForRequest(username, password);
 ```
 
-Không viết:
+Do not write:
 
 ```java
-// Sai: có thể lấy username từ phiên bản A và password từ phiên bản B.
+// Wrong: may read username from version A and password from version B.
 String username = store.current().username();
 String password = store.current().password();
 ```
 
-`AtomicReference` giải quyết **coherent publication giữa các luồng**, không bảo đảm credential còn hợp lệ ở hệ thống đích suốt thời gian request. Nếu Vault revoke lease ngay sau khi reader lấy snapshot, server database vẫn có thể từ chối đăng nhập; ứng dụng phải xử lý lỗi và readiness phù hợp.
+`AtomicReference` solves **coherent publication across threads**, not guaranteeing that credentials remain valid on the target system for the entire request duration. If Vault revokes the lease right after a reader grabs a snapshot, the database server may still reject login; the application must handle errors and readiness appropriately.
 
-### Tại sao `record` giúp ích?
+### Why Does `record` Help?
 
-`record` trong Java 17 tạo nhóm field `final`, không có setter và phù hợp để giữ dữ liệu liên quan trong một object. Có thể dùng một class `final` với các field `final` ở Java cũ hơn. Đừng thêm mutable `byte[]`, `char[]` hoặc `Map` mà không bảo vệ/copy; sự bất biến của reference không ngăn sửa phần tử của mảng.
+A Java 17 `record` creates `final` fields without setters and fits grouping related data into a single object. You can use a `final` class with `final` fields in older Java versions. Do not include mutable `byte[]`, `char[]`, or `Map` fields without defensive copying; reference immutability does not stop array element mutation.
 
-Ví dụ dùng `String` cho mật khẩu vì nhiều API JDBC nhận `String`, nhưng nó ở heap dưới dạng immutable string và không thể xóa sạch chủ động. Hạn chế vòng đời snapshot, không log hoặc in `record.toString()`, tránh lưu lại tham chiếu cũ ngoài nhu cầu thực tế.
+The example uses `String` for the password because many JDBC APIs take `String`, though it lives on the heap as an immutable string and cannot be proactively zeroed. Limit snapshot lifetimes, never log or print `record.toString()`, and avoid retaining stale references longer than necessary.
 
-## 6. `volatile`, lock và CAS: dùng công cụ nào?
+## 6. `volatile`, Locks, and CAS: Which Tool Should You Use?
 
-| Công cụ Java | Đảm bảo | Khi phù hợp | Giới hạn |
+| Java Tool | Guarantee | When Appropriate | Limitations |
 | --- | --- | --- | --- |
-| `volatile CredentialSnapshot` | Công bố một reference và visibility | Một writer, một snapshot bất biến | Không có CAS cho cập nhật cạnh tranh |
-| `AtomicReference<CredentialSnapshot>` | Atomic `get/set/CAS` trên một reference | Đa reader, một hoặc nhiều writer có kiểm soát | Không tự đồng bộ side effects bên ngoài |
-| `synchronized` | Mutual exclusion và visibility | Nhiều bước cần cùng critical section | Tránh khóa giữ lâu khi gọi Vault/DB |
-| `ReentrantReadWriteLock` | Đọc song song, ghi độc quyền | Nhiều trường mutable buộc cập nhật cùng lock | Dễ gây nghẽn/độ phức tạp hơn immutable state |
-| `ConcurrentHashMap` | An toàn với thao tác trên từng key | Cache độc lập theo key | Không bảo đảm hai key thuộc cùng thế hệ |
-| `ExecutorService` một luồng | Tuần tự hóa tác vụ được gửi vào executor | Áp dụng sự kiện/chuẩn bị pool theo một thứ tự do app kiểm soát | Không tự biết event nào mới hơn nếu đầu vào đã đảo thứ tự |
+| `volatile CredentialSnapshot` | Publishes one reference and ensures visibility | Single writer, immutable snapshot | No CAS for contending updates |
+| `AtomicReference<CredentialSnapshot>` | Atomic `get/set/CAS` on one reference | Multiple readers, one or controlled multiple writers | Does not synchronize external side effects |
+| `synchronized` | Mutual exclusion and visibility | Multi-step updates needing a critical section | Avoid holding locks across slow Vault/DB calls |
+| `ReentrantReadWriteLock` | Parallel reads, exclusive writes | Multiple mutable fields forced to update under one lock | Prone to contention/higher complexity than immutable state |
+| `ConcurrentHashMap` | Thread-safe per-key operations | Independent per-key cache | Does not guarantee two keys belong to the same generation |
+| Single-threaded `ExecutorService` | Serializes tasks submitted to the executor | Applying events/preparing pools in app-controlled order | Cannot tell which event is newer if inputs arrived out of order |
 
-Với bộ credential gồm nhiều trường, **`AtomicReference` chứa snapshot bất biến** thường là lựa chọn dễ đọc. Nếu phải thay cả connection pool và các resource bên ngoài, atomic reference chỉ là **bước chuyển giao pointer**; cần thêm quy trình prepare/health check/drain.
+For multi-field credential sets, an **`AtomicReference` holding an immutable snapshot** is usually the most readable choice. When swapping an entire connection pool and external resources, the atomic reference is only the **pointer-handoff step**; you still need a prepare/health-check/drain workflow.
 
-## 7. Nối `SecretLeaseContainer` với `CredentialStore`
+## 7. Wiring `SecretLeaseContainer` to `CredentialStore`
 
-Spring Vault có `RequestedSecret.rotating(path)` và `SecretLeaseContainer` để nhận dynamic secret. Ví dụ dưới đây cho thấy listener chỉ công bố một **snapshot hợp lệ** và không tự thao tác pool/database trong callback.
+Spring Vault uses `RequestedSecret.rotating(path)` and `SecretLeaseContainer` to receive dynamic secrets. The example below shows a listener that only publishes a **valid snapshot** and never touches pools/databases directly inside the callback.
 
 ```java
 import java.util.Map;
@@ -261,10 +261,10 @@ public final class LeaseWiring {
                 }
 
                 if (event instanceof SecretLeaseRotatedEvent rotated) {
-                    // Rotation kế thừa CreatedEvent; xử lý nhánh này trước.
+                    // Rotation extends CreatedEvent; handle this branch first.
                     install(rotated);
                 } else if (event instanceof SecretLeaseCreatedEvent created) {
-                    // Lần cấp đầu tiên.
+                    // Initial issuance.
                     install(created);
                 } else if (event instanceof SecretLeaseExpiredEvent expired) {
                     if (expired.getLease() != null) {
@@ -272,16 +272,16 @@ public final class LeaseWiring {
                                 expired.getLease().getLeaseId());
                     }
                 } else if (event instanceof AfterSecretLeaseRenewedEvent) {
-                    // Chỉ ghi metrics TTL, không thay username/password.
+                    // Record TTL metrics only; do not change username/password.
                 }
             }
 
             private void install(SecretLeaseCreatedEvent event) {
                 if (event.getLease() == null ||
                         !event.getLease().hasLeaseId()) {
-                    throw new IllegalStateException("Thiếu lease ID");
+                    throw new IllegalStateException("Missing lease ID");
                 }
-                // publish() chuẩn hóa và kiểm tra dữ liệu, không lưu Map mutable.
+                // publish() normalizes and validates data; never retains mutable Map.
                 store.publish(event.getSecrets(),
                         event.getLease().getLeaseId());
             }
@@ -289,8 +289,8 @@ public final class LeaseWiring {
             @Override
             public void onLeaseError(
                     SecretLeaseEvent event, Exception error) {
-                // Metric + cảnh báo đã lọc thông tin nhạy cảm.
-                // Không log response có username/password hay token.
+                // Sanitized metrics + alerts.
+                // Never log responses containing username/password or tokens.
             }
         });
 
@@ -302,28 +302,28 @@ public final class LeaseWiring {
 }
 ```
 
-Đoạn ví dụ dùng cú pháp `instanceof` có pattern variable của Java 17+. Thư viện Spring Vault cần được cấu hình thành một bean quản lý lifecycle hoặc tạo thủ công có `afterPropertiesSet()`/`start()`/`stop()` theo đúng ứng dụng. **Đăng ký listener trước khi start** vì sự kiện cấp secret lần đầu có thể xuất hiện ngay trong quá trình khởi động.
+The snippet uses Java 17+ `instanceof` pattern variables. Spring Vault should be configured as a lifecycle-managed bean or manually driven via `afterPropertiesSet()`/`start()`/`stop()` as fits the application. **Register listeners before starting** because the initial secret-issuance event can fire during startup itself.
 
-**Giới hạn của ví dụ:** `install(...)` là thao tác nhẹ trong callback, không tạo pool. Nếu một implementation cần truy vấn database, xây TLS context, kiểm thử network hoặc đợi resource, hãy tách công việc nặng sang worker riêng theo mục tiếp theo. Khi dùng Spring Cloud Vault auto-configuration, kiểm tra container đã tồn tại trước khi dựng thêm.
+**Example limitation:** `install(...)` is lightweight inside the callback and does not create pools. If an implementation must query a database, build a TLS context, probe networks, or wait on resources, offload heavy work to a dedicated worker per the next section. When using Spring Cloud Vault auto-configuration, check if a container already exists before creating another.
 
-## 8. Callback lease không phải nơi làm việc nặng
+## 8. Lease Callbacks Are No Place for Heavy Work
 
-Vì callback có thể chạy trên luồng khởi động hoặc worker thread của container, nếu listener trực tiếp:
+Because callbacks may execute on the startup thread or the container's worker thread, if a listener directly:
 
-- Tạo connection pool mất hàng giây;
-- Chờ toàn bộ request đang chạy hoàn tất;
-- Gọi HTTP request đến service khác;
-- Chờ một lock mà request thread cũng đang giữ;
-- Ghi hàng nghìn log hoặc chờ retry vô hạn;
+- Builds a connection pool taking seconds;
+- Waits for all in-flight requests to finish;
+- Makes HTTP calls to another service;
+- Waits on a lock also held by request threads;
+- Writes thousands of logs or runs unbounded retries;
 
-thì có thể làm chậm việc xử lý lease tiếp theo, gây deadlock, vượt TTL hoặc làm quá trình khởi động bị kẹt.
+it can delay subsequent lease operations, cause deadlocks, overrun TTLs, or stall startup.
 
-### Mẫu thiết kế: listener nhẹ, reconciler một luồng
+### Design Pattern: Lightweight Listener, Single-Threaded Reconciler
 
 ```mermaid
 flowchart LR
-    L["Vault lease event<br/>callback"] --> Q["Hàng đợi có giới hạn"]
-    Q --> W["Một reconciler worker"]
+    L["Vault lease event<br/>callback"] --> Q["Bounded queue"]
+    Q --> W["Single reconciler worker"]
     W --> B["Prepare credential/resource B"]
     B --> V{"Health check"}
     V -- PASS --> P["Atomic swap"]
@@ -331,98 +331,98 @@ flowchart LR
     P --> D["Drain resource A"]
 ```
 
-Nên tổ chức:
+Recommended structure:
 
-1. Listener **xác thực event thuộc đúng `RequestedSecret`**, lấy một bản dữ liệu cần thiết, không log secret.
-2. Chuyển yêu cầu áp dụng thay đổi sang **executor một luồng** hoặc hàng đợi có giới hạn; xử lý lỗi khi queue đầy thay vì làm mất event âm thầm.
-3. Worker **chuẩn bị trước** resource mới. Ví dụ mở pool mới, chạy lệnh test connection có timeout ngắn.
-4. Nếu pass, **công bố một handle mới atomically**; request mới sử dụng handle mới.
-5. Cho request đã lấy handle cũ hoàn thành trong khoảng thời gian có kiểm soát; drain/đóng resource cũ khi an toàn.
+1. The listener **verifies the event matches the right `RequestedSecret`**, extracts required fields, and never logs secrets.
+2. Enqueue the update request onto a **single-threaded executor** or bounded queue; handle queue-full failures rather than silently dropping events.
+3. The worker **pre-builds** the new resource—for example, opening the new pool and running a short-timeout probe query.
+4. If it passes, **atomically publish a new handle**; new requests use the new handle.
+5. Let requests already holding the old handle finish within a controlled window; drain/close the old resource when safe.
 
-Hàng đợi một luồng giúp thực thi tuần tự, nhưng không phải phép màu chống event sai thứ tự. Có thể nhận một thông báo lease đã hết hạn **sau** khi credential mới được công bố. Do đó cần kiểm tra `lease ID`/generation để không vô hiệu hóa credential mới bằng thông báo của lease cũ.
+A single-threaded queue ensures sequential execution, but is no magic shield against out-of-order events. An expiration notification for an old lease can still arrive **after** a new credential was published. Always verify `lease ID`/generation so stale lease notices never invalidate newer credentials.
 
-### Không phụ thuộc vào tính “exactly once”
+### Do Not Depend on "Exactly Once" Delivery
 
-Trong hệ thống thực tế, có thể có event được gửi lại, xử lý chậm hoặc callback chạy trong lúc shutdown. Thiết kế handler theo hướng **idempotent**:
+In real systems, events can be re-delivered, processed slowly, or fire during shutdown. Design handlers to be **idempotent**:
 
-- Nhận hai lần yêu cầu áp dụng cùng một lease ID không tạo hai pool mới nếu trạng thái đã là lease đó.
-- Một event expiry của lease `L1` không xóa trạng thái của lease `L2`.
-- Một task áp dụng credential B đã bị thay thế bởi C không được publish B sau C.
-- Retry có giới hạn và backoff; lỗi khi đồng bộ phải có metric/readiness phản ánh.
+- Receiving two requests to apply the same lease ID does not build two new pools if state already matches that lease.
+- An expiry event for lease `L1` never clears state for lease `L2`.
+- A task applying credential B that has already been superseded by C must never publish B after C.
+- Use bounded retries with backoff; synchronization failures must be reflected in metrics and readiness.
 
-Với các pipeline thật sự đa nguồn, nên có **một coordinator** quyết định thế hệ nào là mới hơn dựa trên trạng thái lease/Vault hoặc chuỗi sự kiện tin cậy, chứ không dùng thời điểm một thread hoàn tất tác vụ làm nguồn thứ tự.
+For truly multi-source pipelines, have **one coordinator** determine which generation is newer based on trusted Vault/lease state or sequence numbers, rather than relying on whichever thread finished first.
 
-## 9. Race condition đến chậm: expiry cũ xóa credential mới
+## 9. Late-Arrival Race Condition: Old Expiry Deletes New Credential
 
-Ví dụ:
+Example:
 
 ```text
-t0: app dùng credential A với lease L1
-t1: Vault cấp credential B, lease L2
-t2: app publish B
-t3: callback SecretLeaseExpiredEvent(L1) được xử lý muộn
-t4: app xóa "current" bất kể lease ID => B biến mất (BUG)
+t0: app uses credential A with lease L1
+t1: Vault issues credential B, lease L2
+t2: app publishes B
+t3: callback SecretLeaseExpiredEvent(L1) is processed late
+t4: app clears "current" regardless of lease ID => B disappears (BUG)
 ```
 
-Giải pháp là **gắn danh tính lease với snapshot** và chỉ hủy nếu đúng phiên bản đang hoạt động:
+The fix is to **bind lease identity into the snapshot** and clear only if the active version matches:
 
 ```java
-// store chứa AtomicReference<CredentialSnapshot> active
+// store holds AtomicReference<CredentialSnapshot> active
 store.expireIfCurrent("database/creds/reporting/<old-lease-id>");
-// Nếu active đang giữ lease mới L2, lambda giữ nguyên snapshot.
+// If active holds the newer lease L2, the lambda preserves the snapshot.
 ```
 
-Một lỗi khác xảy ra khi **hai luồng chuẩn bị tài nguyên**:
+Another bug occurs when **two threads prepare resources concurrently**:
 
 ```text
-Thread 1: nhận B, bắt đầu tạo pool B (rất chậm)
-Thread 2: nhận C, tạo pool C nhanh và publish C
-Thread 1: hoàn tất B sau cùng và publish B (BUG: quay về phiên bản cũ)
+Thread 1: receives B, starts building pool B (very slow)
+Thread 2: receives C, builds pool C quickly and publishes C
+Thread 1: finishes B last and publishes B (BUG: reverts to older version)
 ```
 
-Chặn bằng một coordinator tuần tự, hoặc phiên bản **monotonic** có CAS cho phép publish chỉ khi candidate **mới hơn trạng thái hiện hành theo thứ tự nguồn đáng tin cậy**. Không gán generation theo thời điểm task chạy xong; đó là thứ tự hoàn tất bất định.
+Prevent this with a sequential coordinator, or a **monotonic** version with CAS that permits publishing only when the candidate is **newer than active state according to a trusted source order**. Never assign generation numbers based on when a task finishes; completion order is nondeterministic.
 
-### So sánh nhanh `set` và `compareAndSet`
+### Quick Comparison: `set` vs. `compareAndSet`
 
 ```java
-// set: phù hợp khi chỉ có một publisher đã sắp xếp thứ tự.
+// set: suitable when only a single ordered publisher exists.
 active.set(newSnapshot);
 
-// compareAndSet: dùng khi chỉ chấp nhận thay thế trạng thái đúng kỳ vọng.
+// compareAndSet: use when replacing only from an expected prior state.
 CredentialSnapshot expected = active.get();
 boolean installed = active.compareAndSet(expected, newSnapshot);
-// Nếu false, phải đọc lại và quyết định có nên áp dụng hay hủy candidate.
+// If false, re-read and decide whether to apply or discard the candidate.
 ```
 
-**CAS đơn độc không bảo đảm phiên bản mới hơn.** Nó chỉ bảo đảm không có writer khác thay `expected` giữa lúc kiểm tra và công bố; logic nghiệp vụ vẫn phải đối chiếu thế hệ/lease.
+**CAS alone does not guarantee a newer version.** It only guarantees no other writer changed `expected` between checking and publishing; business logic must still compare generations/leases.
 
-## 10. Thay connection pool an toàn
+## 10. Swapping a Connection Pool Safely
 
-Với HikariCP, một pool chứa nhiều JDBC connection được tạo từ credential tại các thời điểm khác nhau. Việc cập nhật hai field trong `HikariDataSource` không tương đương thay ngay mọi connection.
+With HikariCP, a pool contains multiple JDBC connections created from credentials at various points in time. Updating two fields on `HikariDataSource` is not equivalent to replacing every connection immediately.
 
-Tài liệu HikariCP nêu rằng thay `username`/`password` lúc runtime ảnh hưởng **chỉ đến connection mới**, và cách thay qua runtime configuration áp dụng với một số chế độ tạo connection dựa trên `DataSource`. Vì vậy:
+HikariCP documentation states that changing `username`/`password` at runtime affects **only new connections**, and runtime configuration updates apply to certain `DataSource`-based connection modes. Therefore:
 
-- Connection đang được giao cho transaction **không tự động xác thực lại** với credential mới.
-- Một transaction đang chạy có thể vẫn cần connection cũ cho đến commit/rollback.
-- Gán username rồi gán password theo hai bước có cửa sổ tạo connection với **cặp không khớp** nếu pool cho phép cập nhật runtime.
-- Nếu Vault revoke credential cũ, các kết nối mới dùng A có thể thất bại ngay cả khi connection cũ đang tồn tại.
+- Connections already checked out to transactions **do not automatically re-authenticate** with new credentials.
+- An active transaction may still need the old connection until commit/rollback.
+- Setting username and then password in two steps creates a window that can open connections with a **mismatched pair** if the pool supports runtime updates.
+- If Vault revokes old credentials, new connections using A can fail even while old connections linger.
 
-### Mô hình chuẩn bị rồi chuyển (prepare → validate → publish → drain)
+### Prepare-Then-Switch Model (prepare → validate → publish → drain)
 
-| Pha | Việc làm | Điều kiện chuyển bước |
+| Phase | Action | Transition Condition |
 | --- | --- | --- |
-| **Prepare** | Nhận credential B, tạo pool B độc lập | Không làm thay đổi pool A hiện hành |
-| **Validate** | Mở một connection thử bằng B, kiểm tra timeout/cấu hình | Thử thành công và resource sẵn sàng |
-| **Publish** | Đổi atomic reference từ handle A sang handle B | Request mới luôn nhìn một handle hoàn chỉnh |
-| **Drain** | Cho request đã mượn A hoàn thành trong giới hạn | Không đóng A giữa giao dịch đang sử dụng |
-| **Retire** | Đóng pool A, giải phóng resource và ghi metric | Không còn borrower hợp lệ hoặc đã qua deadline cưỡng chế |
+| **Prepare** | Receive credential B, build an independent pool B | Leaves active pool A untouched |
+| **Validate** | Open a test connection with B, verify timeout/config | Probe succeeds and resource is ready |
+| **Publish** | Swap atomic reference from handle A to handle B | New requests always see a complete handle |
+| **Drain** | Let requests already holding A finish within bounds | Never close A mid-transaction |
+| **Retire** | Close pool A, release resources, and record metrics | No valid borrowers remain or forced deadline passed |
 
 ```mermaid
 sequenceDiagram
     participant V as Vault
     participant W as Rotation worker
-    participant R1 as Request cũ
-    participant R2 as Request mới
+    participant R1 as Old request
+    participant R2 as New request
     participant P as Pool router
     V-->>W: Credential B
     R1->>P: Acquire pool A
@@ -430,109 +430,109 @@ sequenceDiagram
     W->>P: Atomic swap A → B
     R2->>P: Acquire pool B
     R1-->>P: Commit / release A
-    P->>P: Drain và đóng pool A
+    P->>P: Drain and close pool A
 ```
 
-**Lưu ý thiết kế quan trọng:** `AtomicReference<HikariDataSource>.getAndSet(B)` chỉ đổi pointer, **không bảo vệ các request vừa đọc pointer A khỏi việc A bị close ngay sau đó**. Muốn tránh race, router cần:
+**Critical design note:** `AtomicReference<HikariDataSource>.getAndSet(B)` only swaps the pointer; **it does not protect requests that just read pointer A from A being closed immediately afterward**. To avoid that race, the router needs:
 
-- Cơ chế `acquire()/release()` có **reference count** hoặc quản lý các phiên giao dịch đang mượn pool.
-- Đánh dấu pool cũ `retired` trước khi nhận borrower mới, nhưng vẫn giữ nó mở cho borrower đã vào.
-- Thời hạn drain và quy trình cưỡng chế phù hợp với timeout giao dịch, tránh giữ pool cũ vô thời hạn.
-- Giải quyết race giữa `acquire` và `retire` dưới cùng một cơ chế đồng bộ (lock/CAS/handle).
+- An `acquire()/release()` mechanism with **reference counting** or tracking active transaction sessions borrowing the pool.
+- Marking the old pool `retired` before accepting new borrowers, while keeping it open for borrowers already inside.
+- A drain deadline and enforcement procedure aligned with transaction timeouts, avoiding holding the old pool indefinitely.
+- Resolving races between `acquire` and `retire` under a single synchronization mechanism (lock/CAS/handle).
 
-Một giải pháp đơn giản nhưng có downtime là tạm dừng request mới, đợi mọi giao dịch cũ hoàn thành rồi tạo/thay pool; lựa chọn này có thể phù hợp với ứng dụng nội bộ, batch hoặc dịch vụ có tải nhỏ. Nếu cần zero-downtime, phải có **overlap credential** ở backend hoặc chiến lược chuyển đổi phù hợp; `RequestedSecret.rotating(...)` tự nó **không bảo đảm overlap**.
+A simpler approach with brief downtime pauses new requests, waits for all old transactions to finish, and then rebuilds/swaps the pool; this can fit internal apps, batch jobs, or low-traffic services. When zero downtime is required, you need **backend credential overlap** or an appropriate cutover strategy; `RequestedSecret.rotating(...)` itself **does not guarantee overlap**.
 
-## 11. Không phải dependency nào cũng dùng pool
+## 11. Not Every Dependency Uses a Pool
 
-### Đối với HTTP API token
+### For HTTP API Tokens
 
-Khi client xây header `Authorization` cho từng request, có thể đọc **một snapshot token bất biến** ngay khi tạo request. Không lưu token trong một HTTP client chỉ được khởi tạo duy nhất nếu muốn tự động thay token. Lưu ý token có thể hết hạn sau khi snapshot được lấy; xử lý 401 và retry theo chính sách, không in bearer token.
+When a client builds an `Authorization` header per request, it can read **an immutable token snapshot** right when constructing the request. Do not bake the token into an HTTP client initialized once if you expect automatic token replacement. Note that a token can still expire after the snapshot is read; handle 401 and retry per policy without logging bearer tokens.
 
-### Đối với Vault KV v2 tĩnh
+### For Static Vault KV v2
 
-Ứng dụng đọc một property từ `VaultTemplate` và cache nó trong field immutable lúc khởi động sẽ **không tự động refresh** chỉ vì bản ghi KV v2 được thay. Cần một cơ chế cập nhật được thiết kế riêng (polling, tín hiệu từ hệ thống triển khai, Spring Cloud Vault refresh...) rồi công bố snapshot. Không giả định KV v2 static secret có dynamic renewable lease như Database secrets engine.
+An application reading a property from `VaultTemplate` and caching it in an immutable field at startup **does not automatically refresh** simply because a KV v2 entry changed. You need an explicitly designed update mechanism (polling, deployment orchestrator signals, Spring Cloud Vault refresh, etc.) to publish a new snapshot. Do not assume KV v2 static secrets have dynamic renewable leases like the Database secrets engine.
 
-### Đối với certificate và private key
+### For Certificates and Private Keys
 
-Chứng thư và private key là **một bundle phải đồng bộ với nhau**, giống username/password. Không thay private key trước rồi thay certificate sau trên hai biến độc lập. Chuẩn bị key/cert/trust material cùng nhau, tạo TLS context mới và chuyển context/connection phù hợp. Những TLS connection đã bắt tay trước đó không nhất thiết tự nhận certificate mới; cần đánh giá việc thiết lập lại kết nối.
+A certificate and private key are **one bundle that must stay synchronized**, just like username/password. Never replace the private key first and the certificate afterward across two independent variables. Prepare key/cert/trust material together, build a new TLS context, and swap contexts/connections cleanly. Previously handshaken TLS connections do not necessarily pick up the new certificate automatically; evaluate re-establishing connections.
 
-### Đối với Transit encryption
+### For Transit Encryption
 
-Vault Transit thực hiện encryption/decryption qua Vault API; kết quả không phải một database password cần đổi giữa thread theo lease. Tuy nhiên nếu ứng dụng local-cache metadata về key, chính sách rotate phiên bản khóa hoặc dữ liệu nhạy cảm khác, vẫn cần công bố một snapshot nhất quán.
+Vault Transit performs encryption/decryption via the Vault API; the result is not a database password needing cross-thread lease rotation. However, if the application caches key metadata, key-version rotation policies, or other sensitive data locally, still publish a consistent snapshot.
 
-## 12. TTL và hết hạn: atomic publish chưa đủ
+## 12. TTL and Expiration: Atomic Publishing Is Not Enough
 
-Ứng dụng có thể công bố credential B atomically nhưng B vẫn hết hạn ngay sau đó. Vì vậy thiết kế phải kết hợp:
+An application can publish credential B atomically, yet B can still expire soon afterward. Design must combine:
 
-- **Lease ID** để biết event thuộc credential hiện tại hay đã cũ.
-- **Lease TTL** và thời điểm quan sát để cảnh báo sắp hết hạn, đồng thời tránh coi thời điểm nội bộ là cam kết tuyệt đối của Vault.
-- **Readiness gate**: thiếu credential hợp lệ thì từ chối traffic mới thay vì tiếp tục dùng một password đã bị revoke.
-- **Retry/backoff**: xử lý lỗi mạng tạm thời có giới hạn; phân biệt lỗi không thể renew, lỗi permission, credential sai.
-- **Session/token lifecycle**: Vault login token cũng có TTL, policies và có thể bị thu hồi. Lease của secret động có thể bị revoke khi token mẹ hết hiệu lực.
-- **Cleanup**: shutdown phải giải phóng connection pool, scheduler, executor và tránh một callback muộn publish lại resource đã dừng.
+- **Lease ID** to know whether an event belongs to the current credential or an older one.
+- **Lease TTL** and observation timestamp to warn before expiry, without treating local time as a hard Vault guarantee.
+- **Readiness gate**: without valid credentials, reject new traffic rather than keeping a revoked password.
+- **Retry/backoff**: handle transient network errors within bounds; separate non-renewable leases, permission errors, and bad credentials.
+- **Session/token lifecycle**: the Vault login token also has TTL, policies, and revocation risk. Dynamic secret leases can be revoked when their parent token expires.
+- **Cleanup**: shutdown must release connection pools, schedulers, and executors and prevent a late callback from re-publishing stopped resources.
 
-`SecretLeaseContainer` có thể phát `SecretLeaseExpiredEvent` **sau thời điểm lease thực tế hết hạn** bởi Vault không đẩy sự kiện tự động đến client; container phát hiện qua tương tác và lịch nội bộ. Vì vậy **không được xem event là bảo đảm chính xác tuyệt đối về thời điểm hiệu lực**.
+`SecretLeaseContainer` can emit `SecretLeaseExpiredEvent` **after actual lease expiration** because Vault does not push automatic events to clients; the container detects expiration via interactions and internal scheduling. Never treat the event as an exact real-time guarantee of validity.
 
-Một quyết định vận hành cần ghi rõ: khi credential A hết hạn mà chuẩn bị B thất bại, có cho request mới chạy không? Với database credential đã bị revoke, thông thường cần **fail closed** cho request mới cần credential, trả lỗi phụ thuộc tạm thời/readiness false và tiếp tục phục hồi có kiểm soát. Cứ giữ credential A để “đảm bảo availability” có thể chỉ tạo thêm lỗi đăng nhập và che giấu sự cố.
+One operational decision must be explicit: if credential A expires and preparing B fails, are new requests allowed to run? For revoked database credentials, normally **fail closed** for new credential-dependent requests, return temporary dependency errors/readiness false, and recover cleanly. Keeping credential A alive "for availability" often just generates more login failures and hides the outage.
 
-## 13. Khởi động và dừng: tránh mất event đầu tiên
+## 13. Startup and Shutdown: Avoiding Losing the Initial Event
 
-Tại thời điểm ứng dụng khởi động, container có thể lấy secret và phát `SecretLeaseCreatedEvent` trước khi một số bean/request handler sẵn sàng. Cần đặt thứ tự rõ ràng:
+At startup, the container may fetch the secret and emit `SecretLeaseCreatedEvent` before some beans/request handlers are ready. Enforce a clear order:
 
-1. Khởi tạo `CredentialStore`/pool coordinator.
-2. Đăng ký listener **trước** `container.start()`.
-3. Bắt đầu `SecretLeaseContainer` và chỉ bật readiness khi credential đầu tiên đã được kiểm chứng, tài nguyên đích sẵn sàng.
-4. Khi rotation, cập nhật resource trong một quy trình có trạng thái rõ ràng, không đổi bean phụ thuộc từng field.
-5. Khi shutdown, ngăn nhận request mới, dừng reconciler/lease container theo thứ tự phù hợp và drain các resource đang dùng.
+1. Initialize `CredentialStore`/pool coordinator.
+2. Register listeners **before** `container.start()`.
+3. Start `SecretLeaseContainer` and enable readiness only after the initial credential is verified and target resources are ready.
+4. On rotation, update resources inside a stateful workflow rather than mutating dependent bean fields piecemeal.
+5. On shutdown, stop accepting new requests, stop the reconciler/lease container in proper order, and drain active resources.
 
-Spring Vault có `ManagedSecret.rotating(...)` trong các bản mới để nối quá trình lấy secret và callback cập nhật thành phần ứng dụng. Đây là abstraction hữu ích nhưng callback vẫn phải **thread-safe, idempotent** và tính tới tài nguyên đang dùng; `ManagedSecret` không biến việc đóng connection pool thành an toàn một cách tự động.
+Spring Vault includes `ManagedSecret.rotating(...)` in recent versions to wire secret retrieval to application update callbacks. This is a helpful abstraction, yet callbacks must still be **thread-safe, idempotent**, and mindful of active resources; `ManagedSecret` does not automatically make closing a connection pool safe.
 
-## 14. Quan sát và kiểm soát sự cố
+## 14. Observability and Incident Control
 
-Không log password, Vault token, certificate private key, JWT hoặc toàn bộ `event.getSecrets()`. Ghi nhận metric/trace có kiểm soát:
+Never log passwords, Vault tokens, certificate private keys, JWTs, or full `event.getSecrets()`. Record controlled metrics/traces:
 
-| Metric hoặc trạng thái | Ý nghĩa | Khi nào cảnh báo? |
+| Metric or State | Meaning | When to Alert? |
 | --- | --- | --- |
-| `secret_rotation_received_total` | Số event nhận được theo path/loại | Event bất thường, lặp nhiều |
-| `secret_rotation_applied_total` | Số lần resource mới đã publish thành công | Nhận event nhưng không áp dụng được |
-| `secret_rotation_prepare_failures_total` | Lỗi validate pool/HTTP/TLS mới | Bất kỳ lỗi kéo dài hoặc liên tục |
-| `active_lease_remaining_seconds` | Thời gian lease được ước lượng từ metadata | Sắp hết hạn mà chưa renew/rotate |
-| `retired_pool_active_borrowers` | Số request còn dùng pool cũ | Không drain được sau deadline |
-| `vault_authentication_errors_total` | Lỗi login/renew Vault token | Mất session, credential secrets bị ảnh hưởng |
-| `readiness_state` | Có thể phục vụ request với credential hợp lệ? | Chuyển thành không sẵn sàng |
+| `secret_rotation_received_total` | Events received by path/type | Unusual or repetitive bursts |
+| `secret_rotation_applied_total` | Successful new resource publications | Events arriving without successful application |
+| `secret_rotation_prepare_failures_total` | Failures validating new pool/HTTP/TLS | Any sustained or repeated failures |
+| `active_lease_remaining_seconds` | Estimated lease time from metadata | Approaching expiry without renew/rotate |
+| `retired_pool_active_borrowers` | Requests still using the old pool | Fails to drain past deadline |
+| `vault_authentication_errors_total` | Vault token login/renew failures | Lost session impacting secret credentials |
+| `readiness_state` | Can requests be served with valid credentials? | Transitions to unready |
 
-`lease ID` và event source có thể mang thông tin vận hành; hạn chế dùng chúng làm label metric có cardinality cao. Nếu cần correlation giữa old/new generation, dùng ID nội bộ không chứa password; giữ lease ID đầy đủ trong log bảo vệ nếu chính sách cho phép.
+`lease ID` and event sources carry operational details; avoid using them as high-cardinality metric labels. For correlating old/new generations, use internal IDs free of passwords; keep full lease IDs only in protected logs if policy permits.
 
-### Quy trình ứng phó một rotation thất bại
+### Incident Playbook for a Failed Rotation
 
-1. Phân biệt **Vault không cấp B**, **đã cấp B nhưng B không connect được**, hay **đã connect được nhưng publish/drain lỗi**.
-2. Đọc trạng thái active generation/lease và lease TTL, tránh quyết định chỉ dựa vào timestamp của một callback.
-3. Nếu B chưa được publish, giữ A **chỉ khi A còn hợp lệ**; nếu A đã hết hạn, chuyển readiness theo hướng an toàn.
-4. Nếu B đã publish, không rollback vô điều kiện sang A vì A có thể đã bị revoke.
-5. Kiểm tra transaction đang chạy, pool cũ còn borrowers, lỗi authentication và số lần retry trước khi cho traffic bình thường trở lại.
+1. Distinguish **Vault failed to issue B**, **B issued but fails to connect**, or **connected but publish/drain failed**.
+2. Inspect active generation/lease state and lease TTL rather than making decisions from a single callback timestamp.
+3. If B is not published yet, keep A **only while A remains valid**; if A expired, transition readiness to a safe state.
+4. If B is already published, never unconditionally roll back to A since A may already be revoked.
+5. Check active transactions, remaining old-pool borrowers, authentication errors, and retry counts before resuming normal traffic.
 
-## 15. Kiểm thử concurrency và tích hợp
+## 15. Concurrency and Integration Testing
 
-Các bài kiểm thử nên mô phỏng nhiều reader thật, một hoặc nhiều writer theo thiết kế, đồng thời kiểm chứng hành vi của Vault và phụ thuộc bên ngoài.
+Tests should simulate real concurrent readers, one or more writers matching the design, and verify Vault plus external dependency behavior.
 
-| Ca | Thao tác | Kỳ vọng |
+| Case | Action | Expected Behavior |
 | --- | --- | --- |
-| 1. Startup | Chưa nhận event secret đầu | `current()` báo chưa sẵn sàng, không dùng credential rỗng |
-| 2. Initial load | `SecretLeaseCreatedEvent` chứa A | Mọi reader nhận cả `username A/password A` |
-| 3. Publish atomic | Hàng trăm reader đọc khi writer đổi A ↔ B | Không reader nào nhận cặp username B/password A |
-| 4. Renew lease | `AfterSecretLeaseRenewedEvent` | Không thay credential hoặc tạo pool không cần thiết |
-| 5. Rotation | Event có B, validation pass | Các request mới dùng B sau điểm publish |
-| 6. Prepare pool fail | B sai hoặc DB unavailable | Không publish B; readiness phù hợp TTL của A |
-| 7. Expiry muộn | Active đang L2, nhận expiry L1 | Không xóa hoặc đóng L2 |
-| 8. Rotation cạnh tranh | Apply B chậm, C nhanh | Không để B publish lại sau C |
-| 9. Transaction cũ | Transaction giữ handle A khi swap B | Không close A trước khi borrower hoàn thành |
-| 10. Pool drain timeout | Transaction treo | Có deadline, metric và chính sách cưỡng chế |
-| 11. Token bị revoke | Vault token phát hành credential bị mất hiệu lực | Lease phụ thuộc được xử lý, không chấp nhận secret giả là mới |
-| 12. Callback sau shutdown | Container/executor đang dừng | Không mở pool mới hoặc publish vào resource đã đóng |
-| 13. Failed retry | Vault tạm timeout | Bounded retry/backoff, không log secret và không lặp vô hạn |
-| 14. Multiple replicas | Hai instance dùng hai lease động | Mỗi JVM tự đồng bộ riêng; không chia sẻ state RAM |
+| 1. Startup | No initial secret event yet | `current()` reports unready; never uses blank credentials |
+| 2. Initial load | `SecretLeaseCreatedEvent` with A | All readers see both `username A/password A` |
+| 3. Atomic publish | Hundreds of readers while writer swaps A ↔ B | Zero readers observe `username B/password A` |
+| 4. Renew lease | `AfterSecretLeaseRenewedEvent` | Does not swap credentials or rebuild pools unnecessarily |
+| 5. Rotation | Event carries B, validation passes | New requests use B after the publish point |
+| 6. Pool prepare fails | Bad B or DB unavailable | Does not publish B; readiness tracks A's remaining TTL |
+| 7. Late expiry | Active is L2, receives L1 expiry | Does not clear or close L2 |
+| 8. Competing rotations | Apply B slowly, C fast | Never lets B overwrite C afterward |
+| 9. Old transaction | Transaction holds handle A during swap to B | Does not close A before borrower finishes |
+| 10. Pool drain timeout | Hung transaction | Enforces deadline, metrics, and forced cleanup policy |
+| 11. Token revoked | Issuing Vault token invalidated | Dependent leases handled; never accepts fake stale secret as new |
+| 12. Post-shutdown callback | Container/executor stopping | Does not open new pools or publish to closed resources |
+| 13. Failed retry | Transient Vault timeout | Bounded retry/backoff, no secret logging, no infinite loops |
+| 14. Multiple replicas | Two instances with two dynamic leases | Each JVM synchronizes independently; no shared RAM state |
 
-### Pseudocode kiểm tra tính nhất quán snapshot
+### Pseudocode for Testing Snapshot Consistency
 
 ```text
 store.publish({username: "user-0", password: "pass-0"}, "lease-0")
@@ -545,58 +545,58 @@ writer:
 
 each reader:
   repeat 10000 times:
-    snapshot = store.current() // một get duy nhất
+    snapshot = store.current() // single get
     u = suffix(snapshot.username)
     p = suffix(snapshot.password)
-    assert u == p             // không bao giờ bị trộn phiên bản
+    assert u == p             // never mixes versions
 
 join all threads
 assert no assertion failed
 ```
 
-Đây là **pseudocode**, không phải test Java hoàn chỉnh. Kiểm thử thật nên dùng `ExecutorService`, `CountDownLatch`, `Future.get()` để thu lỗi từ worker threads; chạy nhiều lịch giao thoa khác nhau. Cần thêm **integration test** với Vault test server và database test để kiểm tra TTL, revoke, ACL, retry và pool cutover – test atomic field không thể chứng minh hệ thống bên ngoài đã thay credential đúng.
+This is **pseudocode**, not a complete Java test. Real tests should use `ExecutorService`, `CountDownLatch`, and `Future.get()` to surface worker thread failures across varied interleavings. Add **integration tests** with a test Vault server and test database to check TTLs, revocations, ACLs, retries, and real pool cutover—testing atomic fields alone cannot prove external systems accepted the credential change.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-**Sai lầm 1 — Dùng hai `volatile` là đủ.** Mỗi field có visibility nhưng không bảo đảm toàn bộ tổ hợp nhất quán. Dùng snapshot bất biến hoặc khóa bảo vệ cả hai.
+**Pitfall 1 — Two `volatile` fields are enough.** Each field has visibility, yet the combined pair lacks consistency. Use an immutable snapshot or a lock guarding both.
 
-**Sai lầm 2 — Đọc `AtomicReference.get()` nhiều lần trong cùng request.** Hai lần có thể trả hai generation khác nhau; đọc một lần rồi tái sử dụng cùng snapshot.
+**Pitfall 2 — Calling `AtomicReference.get()` multiple times in one request.** Two calls can return two different generations; read once and reuse that snapshot.
 
-**Sai lầm 3 — Xử lý `SecretLeaseRotatedEvent` chỉ bằng cách đổi password.** Vault có thể thay cả username/password, lease ID và metadata. Phải coi secret là một **bộ giá trị**.
+**Pitfall 3 — Handling `SecretLeaseRotatedEvent` by changing only the password.** Vault can change username/password, lease ID, and metadata together. Treat the secret as a **bundle of values**.
 
-**Sai lầm 4 — Đóng pool cũ ngay sau `getAndSet`.** Các giao dịch đã chọn pool cũ có thể đang chạy; cần quản lý borrower/retire.
+**Pitfall 4 — Closing the old pool immediately after `getAndSet`.** Transactions that already selected the old pool may still be running; track borrowers/retirement.
 
-**Sai lầm 5 — Đặt công việc I/O lâu trong callback lease.** Callback có thể chạy trên scheduler/luồng khởi động; tách việc chuẩn bị resource ra reconciler.
+**Pitfall 5 — Running slow I/O inside lease callbacks.** Callbacks can run on the scheduler or startup thread; offload resource preparation to a reconciler.
 
-**Sai lầm 6 — Coi mỗi event là mới hơn event trước.** Expiry event của lease cũ hoặc tác vụ apply chậm có thể xuất hiện sau rotation mới. Kiểm tra lease ID và thứ tự nguồn.
+**Pitfall 6 — Assuming every event is newer than the last.** Old-lease expiry events or slow apply tasks can surface after a newer rotation. Check lease IDs and source ordering.
 
-**Sai lầm 7 — Dùng một `AtomicReference` để đồng bộ nhiều JVM.** Nó chỉ đồng bộ **trong một tiến trình Java**. Mỗi replica nhận secret/lease riêng và phải tự xử lý cập nhật; điều phối liên tiến trình cần cơ chế khác.
+**Pitfall 7 — Using an `AtomicReference` to synchronize multiple JVMs.** It synchronizes **within a single Java process only**. Each replica gets its own secret/lease and must update itself; cross-process coordination needs a different mechanism.
 
-**Sai lầm 8 — Coi readiness bằng “đã từng có secret”.** Credential có thể hết TTL/revoke; readiness cần phản ánh tính sử dụng được hiện tại và kết nối thật với dependency.
+**Pitfall 8 — Equating readiness with "ever saw a secret."** Credentials can expire or be revoked; readiness must reflect current usability and real connectivity to dependencies.
 
-## 17. Quy tắc thiết kế cho dự án thực tế
+## 17. Design Rules for Production Projects
 
-| Câu hỏi | Nguyên tắc áp dụng |
+| Question | Rule to Apply |
 | --- | --- |
-| Ai là chủ sở hữu sự thay đổi? | Vault phát hành giá trị; một coordinator trong JVM quyết định khi nào publish |
-| Giá trị nào phải đi cùng nhau? | Gom username/password, token/metadata, certificate/private key thành một snapshot |
-| Reader thấy trạng thái gì? | Một snapshot/handle được công bố atomically |
-| Khi nào tài nguyên mới được dùng? | Chỉ sau khi đã chuẩn bị và kiểm tra đạt yêu cầu |
-| Khi nào hủy tài nguyên cũ? | Sau khi không còn borrower, hoặc theo deadline và chính sách an toàn |
-| Nếu event bị trễ/đảo thứ tự? | So sánh lease ID, generation tin cậy và bỏ qua event stale |
-| Nếu rotation thất bại? | Alert, bounded retry, readiness phù hợp; không sử dụng secret đã revoke |
-| Khi kiểm thử cần nhìn gì? | Không có mixed version; chuyển pool/connection thật, lease và ACL hợp lệ |
+| Who owns the change? | Vault issues values; one coordinator inside the JVM decides when to publish |
+| Which values must travel together? | Bundle username/password, token/metadata, and certificate/private key into one snapshot |
+| What do readers see? | An atomically published snapshot/handle |
+| When is the new resource used? | Only after it is prepared and passes checks |
+| When is the old resource destroyed? | Once zero borrowers remain, or at the deadline per safety policy |
+| What if events arrive late/out of order? | Compare lease IDs and trusted generations; discard stale events |
+| What if rotation fails? | Alert, bounded retry, accurate readiness; never use revoked secrets |
+| What should tests inspect? | Zero mixed versions; real pool/connection cutover, valid leases, and ACLs |
 
-**Kết luận thực hành:** `SecretLeaseContainer` chỉ cung cấp cơ chế nhận/renew/rotate và thông báo secret. **Java Memory Model và tài nguyên của ứng dụng** quyết định việc thay secret đó có được quan sát nhất quán và an toàn bởi các luồng đang chạy hay không. Với dữ liệu thuần, dùng snapshot bất biến và `AtomicReference`; với resource nặng như connection pool hoặc TLS context, thêm **prepare → validate → atomic publish → drain**. Cần nối chúng với vòng đời Vault token/lease, quan sát lỗi và kiểm thử concurrency để đảm bảo rotation thực sự có hiệu lực.
+**Practical conclusion:** `SecretLeaseContainer` only supplies the mechanism to fetch/renew/rotate and notify on secrets. **The Java Memory Model and application resources** determine whether that change is observed consistently and safely by running threads. For plain data, use immutable snapshots and `AtomicReference`; for heavy resources like connection pools or TLS contexts, add **prepare → validate → atomic publish → drain**. Tie them to Vault token/lease lifecycles, monitor errors, and run concurrency tests to ensure rotation genuinely works.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault – Credentials Rotation: SecretLeaseContainer, Events, ManagedSecret](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
-- [Spring Vault – SecretLeaseContainer API và hành vi callback](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)
+- [Spring Vault – SecretLeaseContainer API and callback behavior](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)
 - [Spring Vault – SecretLeaseEvent API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/event/SecretLeaseEvent.html)
 - [Spring Vault – SecretLeaseCreatedEvent API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/event/SecretLeaseCreatedEvent.html)
 - [Spring Vault – SecretLeaseRotatedEvent API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/event/SecretLeaseRotatedEvent.html)
 - [Spring Vault – Lease API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/domain/Lease.html)
 - [HikariCP – Runtime username/password changes (HikariConfigMXBean)](https://javadoc.io/static/com.zaxxer/HikariCP/7.1.0/com/zaxxer/hikari/HikariConfigMXBean.html)
 - [Java Platform – AtomicReference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html)
-- [HashiCorp Vault – Lease, renew và revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HashiCorp Vault – Lease, renew, and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)

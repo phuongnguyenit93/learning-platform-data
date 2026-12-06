@@ -1,166 +1,166 @@
-# Vai trò của software catalog trong tìm kiếm và hiểu hệ thống
+# The Role of the Software Catalog in Discovery and System Comprehension
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích software catalog là gì và vì sao nó là thành phần nền tảng của **Internal Developer Platform (IDP)**.
-2. Dùng catalog để trả lời ba nhóm câu hỏi: **tìm ở đâu**, **hệ thống hoạt động như thế nào** và **cần liên hệ hoặc thực hiện hành động gì**.
-3. Phân biệt software catalog với service registry, CMDB, kho mã nguồn và cổng tài liệu.
-4. Xác định các loại thực thể, quan hệ và metadata cần thiết để một catalog hữu ích, đáng tin cậy.
-5. Mô tả cách đưa catalog vào quy trình phát triển, vận hành và đo lường trải nghiệm nhà phát triển.
+1. Explain what a software catalog is and why it is a foundational component of an **Internal Developer Platform (IDP)**.
+2. Use the catalog to answer three groups of questions: **where to find something**, **how the system works**, and **whom to contact or what action to take**.
+3. Distinguish a software catalog from a service registry, a CMDB, a source code repository, and a documentation portal.
+4. Identify the entity types, relationships, and metadata needed for a useful, trustworthy catalog.
+5. Describe how to integrate the catalog into development, operations, and developer experience measurement workflows.
 
-## 1. Vấn đề: hệ thống có nhiều dịch vụ nhưng thiếu bản đồ chung
+## 1. The Problem: Many Services, No Shared Map
 
-Một tổ chức có hàng trăm repository, workload Kubernetes, API, cơ sở dữ liệu, pipeline và dashboard. Dữ liệu về chúng thường nằm rải rác ở Git, wiki, hệ thống CI/CD, công cụ giám sát, hạ tầng đám mây và trong trí nhớ của các nhóm.
+An organization has hundreds of repositories, Kubernetes workloads, APIs, databases, pipelines, and dashboards. Data about them is often scattered across Git, wikis, CI/CD systems, monitoring tools, cloud infrastructure, and team members' heads.
 
-Khi tiếp nhận một yêu cầu, lập trình viên thường phải tự tìm câu trả lời:
+When taking on a request, developers often have to find the answers themselves:
 
-- Dịch vụ nào xử lý chức năng này? Tên repository có giống tên dịch vụ đang chạy không?
-- Ai sở hữu dịch vụ? Tìm ai khi có sự cố hoặc cần thay đổi hợp đồng API?
-- Dịch vụ thuộc hệ thống nghiệp vụ nào, phụ thuộc vào API hoặc tài nguyên nào?
-- Tài liệu kiến trúc, runbook, dashboard, pipeline triển khai nằm ở đâu?
-- Dịch vụ đang trong giai đoạn thử nghiệm, production hay đã ngừng sử dụng?
+- Which service handles this feature? Does the repository name match the running service name?
+- Who owns the service? Whom do I contact during an incident or when an API contract needs to change?
+- Which business system does the service belong to, and which APIs or resources does it depend on?
+- Where are the architecture documentation, runbook, dashboard, and deployment pipeline?
+- Is the service experimental, in production, or deprecated?
 
-Nếu mỗi câu hỏi dẫn đến một lần hỏi đồng nghiệp, tra nhiều công cụ hoặc đọc mã nguồn từ đầu, chi phí hiểu hệ thống tăng theo số lượng dịch vụ và số lượng nhóm. Điều này đặc biệt rõ khi onboarding, xử lý sự cố, thay đổi hệ thống hoặc chuyển giao trách nhiệm.
+If every question leads to asking colleagues, checking multiple tools, or reading source code from scratch, the cost of understanding the system grows with the number of services and teams. This becomes especially acute during onboarding, incident response, system changes, or ownership handovers.
 
-**Software catalog** giải quyết vấn đề bằng cách cung cấp **một điểm tra cứu thống nhất về các thành phần phần mềm, metadata và mối quan hệ giữa chúng**. Catalog giúp con người và công cụ tìm đúng thực thể, hiểu ngữ cảnh và đi tới công cụ hành động tương ứng.
+A **software catalog** solves this problem by providing **a unified lookup point for software components, metadata, and the relationships between them**. The catalog helps people and tools find the right entity, understand its context, and navigate to the corresponding tool to take action.
 
-Trong mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, catalog là một phần của tư duy **thiết kế IDP như sản phẩm nội bộ**: lập trình viên cần tự tìm hiểu dịch vụ, tự tạo dịch vụ mới, yêu cầu tài nguyên và triển khai theo các lộ trình chuẩn với chính sách bảo vệ rõ ràng. Catalog là nền tảng thông tin để những khả năng self-service đó dễ tìm, dễ dùng và an toàn hơn.
+In the **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** module, the catalog is part of the mindset of **designing the IDP as an internal product**: developers need to discover services on their own, create new services, request resources, and deploy along standard golden paths with clear guardrails. The catalog is the information foundation that makes those self-service capabilities easier to find, easier to use, and safer.
 
-## 2. Software catalog là gì?
+## 2. What Is a Software Catalog?
 
-Software catalog là **danh mục có cấu trúc** của các thực thể phần mềm mà tổ chức cần quản lý và khám phá. Mỗi thực thể có danh tính ổn định, loại, mô tả, chủ sở hữu, trạng thái vòng đời, liên kết vận hành và quan hệ với các thực thể khác.
+A software catalog is a **structured directory** of the software entities an organization needs to manage and discover. Each entity has a stable identity, kind/type, description, owner, lifecycle state, operational links, and relationships to other entities.
 
-Không nên hiểu catalog chỉ là một danh sách tên service. Một bản ghi có giá trị phải đặt service vào bối cảnh: nó phục vụ hệ thống nào, cung cấp API nào, sử dụng tài nguyên nào, ai chịu trách nhiệm và tìm bằng chứng ở đâu.
+A catalog should not be understood merely as a list of service names. A valuable record puts a service in context: which system it serves, which APIs it provides, which resources it uses, who is accountable, and where to find evidence.
 
-| Khái niệm | Trả lời câu hỏi nào? | Vai trò điển hình |
+| Concept | Question It Answers | Typical Role |
 |---|---|---|
-| **Software catalog** | Có những thành phần nào, ai sở hữu, chúng liên quan nhau ra sao? | Tra cứu thực thể, liên kết và ngữ cảnh kỹ thuật |
-| **Service registry / service discovery** | Instance/endpoint nào hiện có để ứng dụng gọi tới? | Khám phá địa chỉ dịch vụ khi chạy; thường cập nhật theo runtime |
-| **CMDB / asset inventory** | Có những tài sản hoặc configuration item nào, quan hệ quản lý ra sao? | Kiểm kê, kiểm soát thay đổi, phục vụ IT operations |
-| **Kho mã nguồn (Git)** | Mã nguồn và lịch sử thay đổi ở đâu? | Nguồn mã, phiên bản, review; không tự diễn đạt toàn bộ topology |
-| **Cổng tài liệu (wiki/docs)** | Quy trình, thiết kế, hướng dẫn được viết ở đâu? | Nội dung giải thích; thường thiếu mô hình thực thể và quan hệ chuẩn hóa |
+| **Software catalog** | What components exist, who owns them, and how are they related? | Looking up entities, links, and technical context |
+| **Service registry / service discovery** | Which instances/endpoints are currently available for an application to call? | Discovering service addresses at runtime; usually updated from runtime state |
+| **CMDB / asset inventory** | What assets or configuration items exist, and what are their management relationships? | Asset inventory, change control, supporting IT operations |
+| **Source code repository (Git)** | Where are the source code and change history? | Codebase, versioning, reviews; does not express the full topology by itself |
+| **Documentation portal (wiki/docs)** | Where are processes, designs, and guides written? | Explanatory content; often lacks standardized entity and relationship models |
 
-Các hệ thống này **bổ sung** cho nhau. Catalog thường hiển thị liên kết tới Git, dashboard, CMDB, tài liệu, pipeline và công cụ runtime; nó không cần sao chép toàn bộ dữ liệu từ các nguồn đó.
+These systems **complement** one another. A catalog typically displays links to Git, dashboards, the CMDB, documentation, pipelines, and runtime tools; it does not need to duplicate all data from those sources.
 
-### Software catalog và service catalog trong IDP
+### Software Catalog and Service Catalog in an IDP
 
-Hai thuật ngữ đôi khi được dùng gần nghĩa, nhưng có thể có trọng tâm khác nhau:
+The two terms are sometimes used interchangeably, but they can have different emphases:
 
-- **Software catalog** lập bản đồ những thứ tổ chức đang xây dựng và vận hành: component, API, system, resource, team, dependency.
-- **Service catalog của nền tảng** mô tả những khả năng nền tảng cung cấp cho người dùng: tạo service từ template, cấp database, tạo môi trường, yêu cầu quyền truy cập, cấu hình pipeline.
+- A **software catalog** maps what the organization builds and operates: components, APIs, systems, resources, teams, and dependencies.
+- A **platform service catalog** describes the capabilities the platform offers to users: creating a service from a template, provisioning a database, creating an environment, requesting access, or configuring a pipeline.
 
-Trong một IDP hoàn chỉnh, người dùng có thể **tìm một service đã tồn tại** trong software catalog, hoặc **chọn một khả năng self-service** để tạo service mới. Service mới sau khi được tạo nên được đăng ký vào software catalog bằng luồng tự động.
+In a complete IDP, users can **find an existing service** in the software catalog, or **choose a self-service capability** to create a new service. Once created, the new service should be registered into the software catalog through an automated flow.
 
-## 3. Ba giá trị chính: tìm kiếm, hiểu hệ thống, thực hiện hành động
+## 3. Three Core Values: Discovery, Comprehension, and Navigation
 
-| Nhu cầu | Câu hỏi của người dùng | Catalog cần cung cấp |
+| Need | User's Question | What the Catalog Must Provide |
 |---|---|---|
-| **Tìm kiếm (discoverability)** | “Service nào xử lý đơn hàng?” | Tên, mô tả, từ khóa, miền nghiệp vụ, bộ lọc, API cung cấp |
-| **Hiểu hệ thống (comprehension)** | “Service này là gì, phụ thuộc vào đâu, có ảnh hưởng tới ai?” | System, owner, vòng đời, dependency, sơ đồ quan hệ, docs, runbook |
-| **Định hướng hành động (navigation)** | “Tôi triển khai, kiểm tra lỗi hoặc yêu cầu thay đổi ở đâu?” | Liên kết đến repository, CI/CD, dashboard, runbook, API spec, workflow IDP |
+| **Discoverability** | "Which service handles orders?" | Name, description, keywords, business domain, filters, provided APIs |
+| **Comprehension** | "What is this service, what does it depend on, and who is affected by it?" | System, owner, lifecycle, dependencies, relationship diagram, docs, runbook |
+| **Navigation** | "Where do I deploy, investigate errors, or request a change?" | Links to repository, CI/CD, dashboard, runbook, API spec, IDP workflows |
 
-### 3.1. Tìm kiếm: từ tên kỹ thuật tới mục đích nghiệp vụ
+### 3.1. Discovery: From Technical Names to Business Purpose
 
-Một developer mới có thể biết thuật ngữ nghiệp vụ “checkout” nhưng không biết repository có tên “order-command-svc”. Catalog tốt cho phép tìm theo **mô tả, tên gần đúng, tag, hệ thống nghiệp vụ, team sở hữu hoặc API**. Trải nghiệm tìm kiếm thường gồm:
+A new developer might know the business term "checkout" without knowing the repository is named `order-command-svc`. A good catalog allows searching by **description, fuzzy name, tag, business system, owning team, or API**. The search experience typically includes:
 
-- Kết quả theo tên và mô tả; hỗ trợ từ khóa liên quan, bí danh hoặc thuật ngữ nghiệp vụ nếu có cấu hình.
-- Bộ lọc theo loại thực thể, team, domain/system, vòng đời, môi trường hoặc công nghệ.
-- Kết quả có ngữ cảnh ngắn: thực thể làm gì, do ai sở hữu, đang ở vòng đời nào.
-- Trang chi tiết có đường dẫn rõ ràng tới tài liệu và công cụ liên quan.
+- Results matching name and description; supporting related keywords, aliases, or business terms if configured.
+- Filters by entity kind, team, domain/system, lifecycle, environment, or technology.
+- Results with brief context: what the entity does, who owns it, and its current lifecycle stage.
+- Detail pages with clear paths to related documentation and tools.
 
-Ví dụ, truy vấn “thanh toán” có thể dẫn tới system thương mại, API checkout, service xử lý giao dịch và nhóm phụ trách. Khả năng tìm kiếm phụ thuộc mạnh vào **chất lượng mô tả và quy ước metadata**, không chỉ vào bộ máy search.
+For example, searching for "payment" can lead to the commerce system, the checkout API, the transaction processing service, and the responsible team. Searchability depends heavily on **description quality and metadata conventions**, not just the search engine itself.
 
-### 3.2. Hiểu hệ thống: chuyển danh sách thành bản đồ quan hệ
+### 3.2. System Comprehension: Turning a List into a Relationship Map
 
-Một catalog cần biểu diễn hệ thống thành **đồ thị thực thể**: một system chứa nhiều component, component cung cấp/tiêu thụ API, phụ thuộc vào component hoặc resource khác, và được một nhóm sở hữu.
+A catalog should represent the system as an **entity graph**: a system contains multiple components, components provide/consume APIs, depend on other components or resources, and are owned by a group.
 
 ~~~mermaid
 flowchart LR
-    D[Developer] -->|Tìm kiếm| C[Software catalog]
+    D[Developer] -->|Search| C[Software catalog]
     C --> S[System: Commerce]
     S --> A[Component: checkout-api]
     A -->|dependsOn| P[Component: pricing-api]
     A -->|dependsOn| R[Resource: orders-db]
     A -->|providesApi| API[API: checkout]
     A -->|ownedBy| T[Team: checkout-team]
-    A -->|liên kết| O[Docs / Runbook / CI-CD / Dashboard]
+    A -->|links| O[Docs / Runbook / CI-CD / Dashboard]
 ~~~
 
-Sơ đồ là ví dụ đơn giản hóa. Trong thực tế, quan hệ có thể được khai báo từ metadata, suy ra từ nguồn tích hợp hoặc tổng hợp từ nhiều nguồn. Chúng cần được kiểm chứng, nhất là khi dùng cho phân tích tác động.
+This diagram is a simplified example. In practice, relationships can be declared in metadata, inferred from integrated sources, or aggregated from multiple systems. They must be verified, especially when used for impact analysis.
 
-**Tình huống vận hành:** dashboard báo tỷ lệ lỗi HTTP 5xx tăng ở checkout-api. Từ trang component trong catalog, người trực ca có thể:
+**Operational scenario:** A dashboard alerts that the HTTP 5xx error rate is rising on `checkout-api`. From the component page in the catalog, the on-call engineer can:
 
-1. Xác định nhóm sở hữu và kênh liên lạc trực ca.
-2. Mở runbook, dashboard và log đã gắn với component.
-3. Xem các dependency như pricing-api và orders-db để khoanh vùng nguyên nhân.
-4. Tìm API do component cung cấp và những consumer đã được ghi nhận nhằm ước lượng phạm vi ảnh hưởng.
-5. Mở repository và pipeline liên quan để xem thay đổi gần đây hoặc thực hiện rollback theo quy trình được cấp quyền.
+1. Identify the owning team and on-call contact channel.
+2. Open the runbook, dashboard, and logs linked to the component.
+3. Inspect dependencies such as `pricing-api` and `orders-db` to narrow down the root cause.
+4. Find APIs provided by the component and recorded consumers to estimate the blast radius.
+5. Open the associated repository and pipeline to review recent changes or execute a rollback through an authorized process.
 
-Catalog giúp rút ngắn thời gian **định vị thông tin và người chịu trách nhiệm**. Nó không tự bảo đảm rằng mọi dependency đã được khai báo hoặc mọi liên kết đều còn đúng.
+The catalog helps shorten the time to **locate information and accountable owners**. It does not guarantee by itself that all dependencies have been declared or that every link is still accurate.
 
-### 3.3. Định hướng hành động: điểm vào của trải nghiệm IDP
+### 3.3. Navigation: The Entry Point of the IDP Experience
 
-Từ một trang service, developer có thể chuyển tới:
+From a service page, a developer can navigate to:
 
-- **Tạo mới:** template chuẩn đã được nền tảng duyệt (golden path), tự tạo repository, CI/CD và catalog descriptor.
-- **Thay đổi:** pull request, tài liệu hợp đồng API, quy trình review, hướng dẫn migration.
-- **Triển khai:** pipeline hoặc workflow triển khai tương ứng môi trường; kiểm tra chính sách và quyền truy cập.
-- **Vận hành:** logs, traces, metrics, alert, SLO, runbook, kênh hỗ trợ.
-- **Cấp tài nguyên:** workflow yêu cầu database, queue, secret hoặc môi trường theo guardrail của nền tảng.
+- **Create new:** standard platform-approved templates (golden paths) that automatically create the repository, CI/CD, and catalog descriptor.
+- **Change:** pull requests, API contract docs, review workflows, and migration guides.
+- **Deploy:** deployment pipelines or workflows per environment; policy and access checks.
+- **Operate:** logs, traces, metrics, alerts, SLOs, runbooks, and support channels.
+- **Provision resources:** workflows to request a database, queue, secret, or environment within platform guardrails.
 
-Catalog **chỉ là điểm định hướng và nguồn ngữ cảnh**; việc cấp quyền hay thực thi deploy vẫn phải do hệ thống identity, policy và workflow có thẩm quyền kiểm soát. Việc nhìn thấy một nút hành động không mặc nhiên cấp phép thực hiện nút đó.
+The catalog **is only a navigation hub and context source**; granting permissions or executing deployments must still be controlled by authoritative identity, policy, and workflow systems. Seeing an action button does not implicitly grant permission to execute that action.
 
-## 4. Mô hình dữ liệu làm nên giá trị của catalog
+## 4. The Data Model That Makes a Catalog Valuable
 
-Mô hình có thể khác nhau giữa các sản phẩm. Ví dụ, Backstage mô tả các entity như Component, API, Resource, System, Domain, Group và User. Giá trị cốt lõi nằm ở việc **mỗi entity có định danh rõ và quan hệ có ngữ nghĩa**, không phụ thuộc tên công cụ.
+The model can vary across products. For example, Backstage models entities such as Component, API, Resource, System, Domain, Group, and User. The core value lies in **each entity having a clear identity and semantic relationships**, independent of the tool name.
 
-| Thực thể | Ý nghĩa | Ví dụ |
+| Entity | Meaning | Example |
 |---|---|---|
-| **Component** | Đơn vị phần mềm phát triển/triển khai độc lập hoặc có trách nhiệm kỹ thuật riêng | checkout-api, pricing-worker |
-| **API** | Hợp đồng giao tiếp được cung cấp hoặc tiêu thụ | checkout-public-api |
-| **Resource** | Tài nguyên hạ tầng được phần mềm dùng | orders-db, payment-queue |
-| **System** | Tập hợp component/resource tạo thành một khả năng lớn | commerce |
-| **Domain** | Phạm vi nghiệp vụ hoặc kỹ thuật bao gồm nhiều system | retail |
-| **Group / User** | Nhóm hoặc cá nhân được gắn vai trò sở hữu | checkout-team |
-| **Template** | Khuôn tạo thành phần mới qua self-service | nodejs-service-template |
+| **Component** | An independently developed/deployed software unit or one with a distinct technical responsibility | `checkout-api`, `pricing-worker` |
+| **API** | A communication contract that is provided or consumed | `checkout-public-api` |
+| **Resource** | An infrastructure resource used by software | `orders-db`, `payment-queue` |
+| **System** | A collection of components/resources forming a larger capability | `commerce` |
+| **Domain** | A business or technical scope encompassing multiple systems | `retail` |
+| **Group / User** | A team or individual assigned an ownership role | `checkout-team` |
+| **Template** | A blueprint for creating a new component via self-service | `nodejs-service-template` |
 
-Các quan hệ thường gặp:
+Common relationships:
 
-- **partOf / hasPart:** component thuộc system nào.
-- **ownedBy / ownerOf:** ai có trách nhiệm duy trì metadata, hỗ trợ thay đổi và xử lý sự cố.
-- **providesApi / apiProvidedBy; consumesApi / apiConsumedBy:** ranh giới hợp đồng giữa các hệ thống.
-- **dependsOn / dependencyOf:** component phụ thuộc vào component hoặc resource nào.
+- **partOf / hasPart:** which system a component belongs to.
+- **ownedBy / ownerOf:** who is responsible for maintaining metadata, supporting changes, and handling incidents.
+- **providesApi / apiProvidedBy; consumesApi / apiConsumedBy:** contract boundaries between systems.
+- **dependsOn / dependencyOf:** which components or resources a component depends on.
 
-Nên phân biệt **owner** với “người commit gần nhất”. Owner là đầu mối chịu trách nhiệm được tổ chức xác nhận, lý tưởng là một nhóm ổn định. Ngoài owner, tổ chức có thể duy trì các vai trò khác như reviewer bảo mật, on-call hoặc business contact.
+Distinguish the **owner** from the "most recent committer." The owner is an organizationally confirmed point of accountability, ideally a stable team/group. Beyond the primary owner, an organization can maintain other roles such as security reviewer, on-call responder, or business contact.
 
-### Bộ metadata tối thiểu cho một component
+### Minimum Metadata Set for a Component
 
-| Trường | Vì sao cần? | Quy tắc chất lượng đề xuất |
+| Field | Why Is It Needed? | Recommended Quality Rule |
 |---|---|---|
-| ID ổn định, loại, namespace | Tránh nhầm hai thực thể cùng tên | Duy nhất theo loại/namespace; chuẩn hóa chữ và ký tự |
-| Tên hiển thị, mô tả, từ khóa | Giúp tìm theo mục đích chứ không chỉ theo mã | Mô tả rõ component phục vụ việc gì |
-| Owner | Người dùng biết hỏi ai | Tham chiếu đến nhóm có thật; không để owner “unknown” lâu dài |
-| System/domain | Đặt component vào ngữ cảnh | Tham chiếu đúng system; có quy tắc khi chưa phân loại |
-| Lifecycle | Phân biệt experimental, production, deprecated | Giá trị có bộ từ vựng thống nhất |
-| Repository và tài liệu | Điều hướng tới bằng chứng, hướng dẫn | URL hợp lệ, được kiểm tra định kỳ |
-| Runbook, dashboard, pipeline | Hỗ trợ xử lý sự cố và triển khai | Bắt buộc theo mức độ quan trọng, ví dụ service production |
-| API và dependency | Hiểu quan hệ, phân tích tác động | Quan hệ có nguồn gốc và được cập nhật |
-| Thời điểm/nguồn đồng bộ | Đánh giá độ tin cậy | Hiển thị nguồn và độ mới phù hợp với từng trường |
+| Stable ID, kind, namespace | Avoid confusing two entities with the same name | Unique per kind/namespace; standardized casing and characters |
+| Display name, description, keywords | Enable searching by purpose rather than just code name | Clearly describes what the component does |
+| Owner | Users know whom to ask | References a real group; do not leave owner as "unknown" long-term |
+| System/domain | Places the component in context | References a valid system; have a rule for unclassified items |
+| Lifecycle | Distinguishes experimental, production, deprecated | Values come from a standardized vocabulary |
+| Repository and documentation | Navigates to evidence and guides | Valid URLs, checked periodically |
+| Runbook, dashboard, pipeline | Supports incident response and deployment | Required based on criticality, e.g., production services |
+| APIs and dependencies | Understand relationships and impact analysis | Relationships have provenance and are kept updated |
+| Sync timestamp/source | Assess trustworthiness | Display source and freshness appropriate to each field |
 
-Không phải mọi tổ chức đều cần tất cả metadata ngay từ đầu. Nên bắt đầu với **ít trường nhưng chính xác và được sử dụng thật**, rồi thêm các trường theo câu hỏi thực tế của người dùng.
+Not every organization needs all metadata from day one. Start with **a small set of fields that are accurate and genuinely used**, then add fields driven by real user questions.
 
-## 5. Ví dụ khai báo thực thể theo mô hình Backstage
+## 5. Example Entity Declarations Using the Backstage Model
 
-Ví dụ dưới đây minh họa cách một catalog có thể mô hình hóa một system, một component và API mà component cung cấp. Đây là dữ liệu mẫu; tên nhóm, link và dependency phải được thay bằng dữ liệu thực khi áp dụng.
+The example below illustrates how a catalog can model a system, a component, and the API that the component provides. This is sample data; group names, links, and dependencies must be replaced with real data in practice.
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: commerce
-  description: Hệ thống phục vụ hành trình đặt hàng
+  description: System serving the order placement journey
 spec:
   owner: group:default/commerce-team
 ---
@@ -168,13 +168,13 @@ apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: checkout-api
-  description: Xác thực giỏ hàng và tạo đơn đặt hàng
+  description: Validates shopping cart and creates orders
   tags: [checkout, commerce]
   annotations:
     github.com/project-slug: example-org/checkout-api
   links:
     - url: https://example.org/runbooks/checkout-api
-      title: Runbook checkout
+      title: Checkout Runbook
 spec:
   type: service
   lifecycle: production
@@ -190,7 +190,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: checkout-public-api
-  description: Hợp đồng API công khai cho checkout
+  description: Public API contract for checkout
 spec:
   type: openapi
   lifecycle: production
@@ -200,146 +200,146 @@ spec:
     $text: https://example.org/openapi/checkout.yaml
 ~~~
 
-Khi ingest các khai báo tương thích, catalog có thể dựng các trang thực thể và quan hệ:
+When ingesting compatible declarations, the catalog can build entity pages and relationships:
 
-- Component **checkout-api** thuộc system **commerce**, có owner là **checkout-team**.
-- Component cung cấp **checkout-public-api** và khai báo phụ thuộc vào **pricing-api** cùng **orders-db**.
-- Người dùng có thể mở runbook, tìm mã nguồn hoặc theo quan hệ để khám phá các thực thể khác.
+- Component **checkout-api** belongs to system **commerce**, with owner **checkout-team**.
+- The component provides **checkout-public-api** and declares dependencies on **pricing-api** and **orders-db**.
+- Users can open the runbook, locate source code, or follow relationships to explore other entities.
 
-Trong cú pháp tham chiếu thực thể kiểu Backstage, một ref có thể gồm **kind:namespace/name**. Các giá trị rút gọn như **commerce** hoặc **checkout-public-api** được giải quyết theo quy tắc mặc định của trường tương ứng. Những thực thể được tham chiếu (group, pricing-api, orders-db, v.v.) cần được đăng ký hoặc được nguồn tích hợp tạo ra thì trang liên kết mới đầy đủ.
+In Backstage-style entity reference syntax, a ref can include **kind:namespace/name**. Shorthand values like **commerce** or **checkout-public-api** are resolved according to the default rules of the corresponding field. Referenced entities (group, `pricing-api`, `orders-db`, etc.) must be registered or created by an integrated source for the linked pages to be complete.
 
-**Lưu ý:** Việc khai báo một dependency trong YAML chỉ thể hiện điều người duy trì khai báo. Nó không thay thế kiểm chứng bằng telemetry, discovery thực tế hoặc phân tích luồng gọi. Một dependency không xuất hiện trong catalog chưa có nghĩa là nó không tồn tại.
+**Note:** Declaring a dependency in YAML only reflects what the maintainer declared. It does not replace verification via telemetry, actual service discovery, or call-flow analysis. A dependency absent from the catalog does not mean it does not exist.
 
-### Metadata đến từ đâu?
+### Where Does Metadata Come From?
 
-Có hai cách thường được kết hợp:
+Two approaches are commonly combined:
 
-**Khai báo cùng mã nguồn (catalog-as-code).** File descriptor nằm trong repository, thay đổi qua pull request, được review cùng với thay đổi service. Cách này phù hợp với owner, mô tả, tài liệu và quan hệ do nhóm phát triển hiểu rõ.
+**Declared alongside source code (catalog-as-code).** Descriptor files live in the repository, change via pull requests, and are reviewed alongside service changes. This fits owner, description, documentation, and relationships well understood by the development team.
 
-**Đồng bộ tự động (discovery / ingestion).** Bộ tích hợp đọc thông tin từ Git, Kubernetes, cloud, IaC, CI/CD, API registry hoặc monitoring rồi ánh xạ thành entity và metadata. Cách này phù hợp với thông tin được công cụ khác quản lý và thay đổi thường xuyên.
+**Automated synchronization (discovery / ingestion).** Integrators read information from Git, Kubernetes, cloud, IaC, CI/CD, API registries, or monitoring and map it into entities and metadata. This fits information managed by other tools that changes frequently.
 
-Trong cả hai trường hợp cần quyết định **nguồn nào có thẩm quyền cho từng trường**. Ví dụ, owner có thể được khai báo và duyệt trong Git; trạng thái workload được lấy từ Kubernetes; thông tin lịch trực ca được lấy từ hệ thống on-call. Nếu hai nguồn mâu thuẫn, quy tắc ưu tiên cần rõ ràng, có thể truy vết và hiển thị thời điểm cập nhật.
+In both cases, you must decide **which source is authoritative for each field**. For example, the owner can be declared and approved in Git; workload state comes from Kubernetes; on-call schedule information comes from the on-call system. If two sources conflict, precedence rules must be clear, traceable, and display the last updated timestamp.
 
-## 6. Từ dữ liệu thô tới trải nghiệm tìm kiếm đáng tin
+## 6. From Raw Data to a Trustworthy Search Experience
 
-Một catalog vận hành tốt thường có luồng:
+A well-operated catalog typically follows this flow:
 
 ~~~mermaid
 flowchart LR
-    A[Git / IaC / Cloud / K8s / CI-CD] --> B[Ingest & đồng bộ]
-    B --> C[Chuẩn hóa định danh & metadata]
-    C --> D[Kiểm tra schema / owner / liên kết]
-    D --> E[Đồ thị entity và chỉ mục tìm kiếm]
-    E --> F[Trang catalog / API]
+    A[Git / IaC / Cloud / K8s / CI-CD] --> B[Ingest & sync]
+    B --> C[Normalize identities & metadata]
+    C --> D[Validate schema / owner / links]
+    D --> E[Entity graph and search index]
+    E --> F[Catalog pages / API]
     F --> G[Developer / SRE / Template / Workflow]
-    G -. Phản hồi dữ liệu sai .-> C
+    G -. Report inaccurate data .-> C
 ~~~
 
-### 6.1. Chuẩn hóa danh tính
+### 6.1. Identity Normalization
 
-Đặt quy ước tên cho component, system, namespace và team. Liên kết nhiều alias về cùng một thực thể khi cần. Không đồng nhất repository, workload và component một cách máy móc: một repo có thể chứa nhiều service; một service có thể có nhiều deployment hoặc nhiều repo.
+Establish naming conventions for components, systems, namespaces, and teams. Link multiple aliases to the same entity when needed. Do not mechanically equate repository, workload, and component: one repo may contain multiple services; one service may have multiple deployments or multiple repos.
 
-### 6.2. Kiểm tra chất lượng tại nguồn
+### 6.2. Quality Checks at the Source
 
-Có thể kiểm tra descriptor trong CI: đúng schema, owner tồn tại, system hợp lệ, URL đúng định dạng, lifecycle nằm trong tập giá trị cho phép. Với service production, có thể áp dụng quy tắc yêu cầu runbook và dashboard. Nên phân biệt **lỗi chặn đăng ký** với **cảnh báo chất lượng** để quá trình áp dụng không bị bế tắc.
+Descriptors can be validated in CI: valid schema, existing owner, valid system, well-formed URLs, lifecycle within the allowed value set. For production services, rules requiring a runbook and dashboard can be applied. Distinguish **blocking registration errors** from **quality warnings** so adoption does not stall.
 
-### 6.3. Tìm kiếm có ngữ cảnh
+### 6.3. Contextual Search
 
-Chỉ mục nên bao phủ tên, mô tả, tag, alias và quan hệ đã được phép hiển thị. Xếp hạng có thể ưu tiên khớp tên chính xác, sau đó tới mô tả và tag. Bộ lọc giúp người dùng thu hẹp kết quả theo team, system hoặc lifecycle. Trên trang kết quả, hiển thị ngắn gọn owner, mô tả và trạng thái là cách giảm số lần nhấp vô ích.
+The index should cover names, descriptions, tags, aliases, and authorized relationships. Ranking can prioritize exact name matches, followed by descriptions and tags. Filters help users narrow results by team, system, or lifecycle. On the results page, concisely displaying owner, description, and status reduces wasted clicks.
 
-### 6.4. Làm mới và xử lý thực thể biến mất
+### 6.4. Refreshing and Handling Disappearing Entities
 
-Theo dõi thời điểm đồng bộ, lỗi ingestion và đường dẫn hỏng. Khi repository bị xóa hoặc workload biến mất, không nên xóa entity ngay nếu điều đó làm mất lịch sử ownership, tài liệu và quan hệ. Có thể dùng trạng thái deprecated/archived, thời gian chờ hoặc quy trình xác nhận trước khi retire thực thể.
+Track sync timestamps, ingestion errors, and broken links. When a repository is deleted or a workload disappears, do not delete the entity immediately if doing so loses ownership history, documentation, and relationships. Use a deprecated/archived state, a grace period, or a confirmation workflow before retiring an entity.
 
-### 6.5. Quyền truy cập
+### 6.5. Access Control
 
-Catalog có thể chứa metadata nhạy cảm về kiến trúc, vị trí tài nguyên và đường dẫn vận hành. Cần áp dụng quyền đọc theo vai trò và phân loại dữ liệu, đồng thời giữ bí mật, khóa API, mật khẩu và token ở hệ thống quản lý secret chuyên dụng. Kết quả tìm kiếm, API catalog và plugin tích hợp phải tuân theo cùng chính sách hiển thị. Các hành động tạo tài nguyên hoặc triển khai phải được kiểm tra quyền riêng ở hệ thống thực thi.
+The catalog may contain sensitive metadata about architecture, resource locations, and operational paths. Apply role-based read permissions and data classification, and keep secrets, API keys, passwords, and tokens in a dedicated secret management system. Search results, catalog APIs, and integrated plugins must enforce the same visibility policies. Actions that create resources or deploy must be separately authorized in the execution systems.
 
-## 7. Catalog trong hành trình của developer
+## 7. The Catalog in the Developer Journey
 
-Hãy xét một developer được giao thêm chức năng khuyến mãi cho checkout:
+Consider a developer tasked with adding a promotions feature to checkout:
 
-| Bước | Tương tác với catalog | Giá trị |
+| Step | Catalog Interaction | Value |
 |---|---|---|
-| 1. Khám phá | Tìm “checkout”, lọc theo system commerce | Không cần biết tên repository trước |
-| 2. Xác định đầu mối | Xem owner và nhóm phụ trách | Hỏi đúng người khi cần làm rõ |
-| 3. Hiểu ranh giới | Xem API, pricing-api, orders-db và tài liệu kiến trúc | Biết nơi cần sửa và ảnh hưởng có thể có |
-| 4. Thực hiện | Mở repository, tài liệu contributor và pipeline phù hợp | Giảm thời gian chuyển qua nhiều hệ thống |
-| 5. Vận hành | Mở SLO, dashboard, runbook khi kiểm thử và triển khai | Có ngữ cảnh để đánh giá thay đổi |
-| 6. Duy trì tri thức | Cập nhật metadata/API/dependency qua PR hoặc integration | Người đến sau tiếp cận thông tin mới |
+| 1. Discover | Search "checkout", filter by system `commerce` | No need to know the repository name upfront |
+| 2. Identify contacts | View owner and responsible group | Ask the right people when clarification is needed |
+| 3. Understand boundaries | Inspect APIs, `pricing-api`, `orders-db`, and architecture docs | Know where to edit and potential impacts |
+| 4. Implement | Open the appropriate repository, contributor docs, and pipeline | Reduce context switching across tools |
+| 5. Operate | Open SLOs, dashboards, and runbooks during testing and deployment | Have context to evaluate changes |
+| 6. Maintain knowledge | Update metadata/APIs/dependencies via PR or integration | Future teammates access up-to-date information |
 
-Khi developer cần **tạo một service hoàn toàn mới**, hành trình có thể bắt đầu từ template chuẩn của IDP. Quy trình scaffold tạo repository, pipeline, policy mặc định và catalog descriptor. Sau đó entity được ingest và xuất hiện trong tìm kiếm. Nhờ vậy catalog trở thành một phần của **vòng đời service**, không chỉ là công việc nhập liệu thủ công sau khi triển khai.
+When a developer needs to **create a brand-new service**, the journey can start from a standard IDP template. The scaffolding workflow creates the repository, pipeline, default policies, and catalog descriptor. The entity is then ingested and appears in search. Thus, the catalog becomes part of the **service lifecycle**, not just manual data entry after deployment.
 
-Một trải nghiệm tốt cần cho phép developer phát hiện metadata sai, biết ai có quyền sửa và có lối đi ngắn để đóng góp bản sửa. Nếu họ gặp thông tin lỗi thời nhưng không biết cách sửa, độ tin cậy của catalog sẽ nhanh chóng giảm.
+A good experience should let developers spot incorrect metadata, know who has permission to fix it, and have a short path to contribute a fix. If they encounter stale information with no way to fix it, trust in the catalog erodes quickly.
 
-## 8. Những sai lầm thường gặp và cách xử lý
+## 8. Common Pitfalls and How to Address Them
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Chỉ liệt kê tên service | Tìm được tên nhưng không hiểu hệ thống | Bổ sung owner, mô tả, system, lifecycle và liên kết |
-| Nhập liệu một lần rồi bỏ mặc | Owner, URL, dependency nhanh chóng lỗi thời | Catalog-as-code, ingestion định kỳ, cảnh báo dữ liệu cũ |
-| Mỗi hệ thống đặt tên một kiểu | Trùng entity, tìm kiếm khó, quan hệ đứt | Quy tắc identity và canonical reference |
-| Cố gắng bao phủ mọi thứ ngay từ đầu | Metadata nhiều nhưng thiếu chính xác | Bắt đầu từ service quan trọng và câu hỏi cần trả lời |
-| Xem quan hệ khai báo như topology thời gian thực | Phân tích tác động có thể thiếu chính xác | Hiển thị provenance và đối chiếu với telemetry |
-| Không có owner cho chính catalog | Không ai chịu trách nhiệm về chất lượng và tích hợp | Giao product owner/platform team, quy định hỗ trợ và SLA |
-| Dùng quyền xem catalog làm quyền thao tác production | Có nguy cơ vượt quyền | Tách policy đọc metadata và policy thực thi hành động |
-| Đo số entity mà bỏ qua trải nghiệm | Catalog lớn nhưng developer vẫn không tìm được gì | Đo thành công tác vụ, thời gian tìm owner, liên kết hữu ích |
+| Listing only service names | Can find a name but cannot understand the system | Add owner, description, system, lifecycle, and links |
+| Entering data once and abandoning it | Owner, URLs, and dependencies quickly go stale | Catalog-as-code, scheduled ingestion, stale-data alerts |
+| Each system uses different naming | Duplicate entities, poor search, broken relations | Identity rules and canonical references |
+| Trying to cover everything upfront | Lots of metadata but low accuracy | Start with critical services and the questions that need answers |
+| Treating declared relations as real-time topology | Impact analysis may be inaccurate | Display provenance and cross-check with telemetry |
+| No owner for the catalog itself | Nobody accountable for data quality and integrations | Assign a product owner/platform team, define support and SLAs |
+| Treating catalog read access as production action access | Risk of privilege escalation | Separate metadata read policies from action execution policies |
+| Measuring entity count while ignoring UX | Large catalog yet developers still cannot find anything | Measure task success, time to find owner, link usefulness |
 
-## 9. Đo hiệu quả dưới góc nhìn sản phẩm IDP
+## 9. Measuring Effectiveness from an IDP Product Perspective
 
-Vì IDP là **sản phẩm nội bộ**, chỉ số cần phản ánh khả năng giải quyết công việc của developer. Một số thước đo hữu ích:
+Because the IDP is an **internal product**, metrics must reflect how well it helps developers get work done. Useful measures include:
 
-| Chỉ số | Cách định nghĩa thực tế | Ý nghĩa |
+| Metric | Practical Definition | Meaning |
 |---|---|---|
-| **Độ bao phủ catalog** | Số service đang hoạt động trong phạm vi đã đăng ký / tổng số service đang hoạt động đã xác định từ inventory gốc | Catalog đã phản ánh bao nhiêu hệ thống thực tế? |
-| **Độ đầy đủ metadata** | Tỷ lệ entity có owner, mô tả, lifecycle và liên kết bắt buộc theo loại | Người dùng có đủ thông tin để hiểu và hành động? |
-| **Độ mới của dữ liệu** | Tỷ lệ entity được xác minh/đồng bộ trong khoảng thời gian quy định theo loại nguồn | Mức đáng tin của thông tin |
-| **Thời gian tìm owner** | Trung vị thời gian từ lúc bắt đầu tìm đến khi xác định được nhóm chịu trách nhiệm | Hiệu quả tình huống onboarding/sự cố |
-| **Tỷ lệ hoàn thành tìm kiếm** | Tỷ lệ phiên tìm kiếm dẫn tới thực thể hoặc hành động có ích, đo qua tác vụ và phản hồi người dùng | Chất lượng tìm kiếm thực tế |
-| **Liên kết lỗi và ref không giải quyết được** | Tỷ lệ URL hỏng hoặc reference không tìm thấy đích | Mức toàn vẹn của catalog |
-| **Mức sử dụng và hài lòng** | Người dùng hoạt động, phản hồi của developer, khảo sát theo tác vụ | Catalog có giúp ích cho người dùng hay không? |
+| **Catalog coverage** | Registered active in-scope services / total active services identified from an independent inventory | How much of the real system does the catalog reflect? |
+| **Metadata completeness** | Share of entities with owner, description, lifecycle, and required links by kind | Do users have enough info to understand and act? |
+| **Data freshness** | Share of entities verified/synced within the policy window per source type | How trustworthy is the information? |
+| **Time to find owner** | Median time from starting a search to identifying the accountable group | Onboarding and incident effectiveness |
+| **Search task completion rate** | Share of search sessions leading to a useful entity or action, measured via tasks and user feedback | Actual search quality |
+| **Broken links and unresolved refs** | Share of broken URLs or unresolvable references | Catalog integrity |
+| **Adoption and satisfaction** | Active users, developer feedback, task-based surveys | Is the catalog actually helping users? |
 
-**Ví dụ tính độ bao phủ:** nếu inventory độc lập xác định 120 service production đang hoạt động và catalog có 102 service tương ứng, độ bao phủ là **102 / 120 = 85%**. Mẫu số phải có quy tắc rõ: định nghĩa thế nào là “service đang hoạt động”, có tính job/batch, shared library hoặc môi trường thử nghiệm hay không. Nếu chỉ lấy mẫu số từ chính catalog, tỷ lệ có thể đẹp nhưng vô nghĩa.
+**Coverage example:** If an independent inventory identifies 120 active production services and the catalog has 102 corresponding services, coverage is **102 / 120 = 85%**. The denominator must have clear rules: how "active service" is defined, and whether jobs/batches, shared libraries, or test environments are counted. Taking the denominator only from the catalog itself yields a flattering but meaningless percentage.
 
-Không nên dùng số lượt xem trang hay số entity làm KPI duy nhất. Nhiều lượt xem có thể là dấu hiệu người dùng phải tìm lại nhiều lần. Kết hợp telemetry sản phẩm với khảo sát ngắn theo tác vụ, chẳng hạn: “Bạn đã xác định đúng owner chưa?” hoặc “Thông tin dependency có giúp giải quyết yêu cầu không?”.
+Do not use page views or entity counts as the sole KPI. High page views can mean users have to search repeatedly. Combine product telemetry with short task-based surveys, such as: "Did you identify the right owner?" or "Did the dependency info help resolve your task?"
 
-## 10. Lộ trình triển khai vừa đủ trong một tổ chức
+## 10. A Pragmatic Rollout Roadmap for an Organization
 
-Một cách tiếp cận thực dụng:
+A practical approach:
 
-1. **Chọn nhóm người dùng và tình huống ưu tiên.** Ví dụ: developer mới tìm service và SRE tìm owner khi có sự cố.
-2. **Xác lập mô hình dữ liệu cốt lõi.** Bắt đầu từ Component, System, Group, API và Resource; quy định identity, owner và lifecycle.
-3. **Chọn nguồn và trách nhiệm quản trị từng trường.** Ưu tiên dữ liệu có sẵn từ SCM, CI/CD hoặc nền tảng hạ tầng; dùng khai báo trong repo cho dữ liệu do team sở hữu.
-4. **Triển khai pilot trên một vài system có nhu cầu cao.** Kiểm tra tìm kiếm, navigation, quyền truy cập, metadata và phản hồi người dùng trong tình huống thật.
-5. **Tích hợp golden path.** Service mới từ template tự có descriptor, owner, liên kết pipeline và tài liệu mặc định; quy trình CI kiểm tra hợp lệ.
-6. **Đo chất lượng và mở rộng.** Theo dõi coverage, thời gian tìm owner, lỗi ingestion, ref hỏng và mức hoàn thành tác vụ trước khi mở rộng toàn tổ chức.
+1. **Pick priority user groups and scenarios.** For example: new developers discovering services and SREs finding owners during incidents.
+2. **Establish the core data model.** Start with Component, System, Group, API, and Resource; define identity, owner, and lifecycle.
+3. **Choose sources and governance responsibilities per field.** Prefer existing data from SCM, CI/CD, or infrastructure platforms; use in-repo declarations for team-owned data.
+4. **Run a pilot on a few high-need systems.** Test search, navigation, access control, metadata, and user feedback in real scenarios.
+5. **Integrate into golden paths.** New services from templates automatically include descriptors, owners, pipeline links, and default docs; CI validates them.
+6. **Measure quality and expand.** Track coverage, time to find owner, ingestion errors, broken refs, and task completion before rolling out org-wide.
 
-Đội platform cần có người chịu trách nhiệm sản phẩm catalog: nghiên cứu nhu cầu, thiết kế quy ước, vận hành pipeline dữ liệu, hỗ trợ nhóm phát triển và quyết định trade-off giữa chất lượng, chi phí duy trì và mức độ tự động hóa.
+The platform team needs someone acting as product owner for the catalog: researching user needs, designing conventions, operating data pipelines, supporting development teams, and making trade-offs between data quality, maintenance cost, and automation depth.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercise
 
-**Bối cảnh:** Tổ chức có ba component: web-checkout, checkout-api và pricing-api; một resource orders-db; hai nhóm web-team và commerce-team. Người mới chỉ biết từ khóa “đặt hàng”.
+**Context:** An organization has three components: `web-checkout`, `checkout-api`, and `pricing-api`; one resource `orders-db`; and two teams `web-team` and `commerce-team`. A newcomer only knows the keyword "order placement" ("đặt hàng").
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đề xuất metadata tối thiểu để developer tìm đúng checkout-api qua từ khóa nghiệp vụ.
-2. Vẽ hoặc liệt kê các quan hệ để thể hiện web-checkout sử dụng API của checkout-api; checkout-api phụ thuộc pricing-api và orders-db.
-3. Xác định những liên kết cần có để người trực ca xử lý lỗi 5xx của checkout-api.
-4. Nêu cách kiểm tra metadata không bị lỗi thời sau khi checkout-api đổi nhóm sở hữu.
-5. Chọn hai chỉ số giúp xác minh catalog thực sự giảm công sức tìm kiếm.
+1. Propose minimum metadata so the developer finds `checkout-api` using business keywords.
+2. Diagram or list the relationships showing `web-checkout` consumes an API of `checkout-api`, and `checkout-api` depends on `pricing-api` and `orders-db`.
+3. Identify the links needed for an on-call engineer troubleshooting 5xx errors on `checkout-api`.
+4. Explain how to verify metadata does not go stale after `checkout-api` changes owning teams.
+5. Choose two metrics to verify that the catalog genuinely reduces search effort.
 
-**Gợi ý lời giải:** Mô tả checkout-api có từ “đặt hàng” và “checkout”, gắn system commerce, owner commerce-team, lifecycle và link repo/docs. Khai báo API do checkout-api cung cấp và web-checkout tiêu thụ; dùng quan hệ dependsOn cho pricing-api và orders-db. Trang service nên có dashboard, log, runbook, on-call và pipeline. Owner nên có nguồn chuẩn, kiểm tra CI hoặc đồng bộ tổ chức; đo thời gian tìm owner cùng tỷ lệ hoàn thành tác vụ tìm kiếm.
+**Suggested Solution:** Include keywords like "order placement" and "checkout" in the `checkout-api` description, attach system `commerce`, owner `commerce-team`, lifecycle, and repo/docs links. Declare the API provided by `checkout-api` and consumed by `web-checkout`; use `dependsOn` relations for `pricing-api` and `orders-db`. The service page should include dashboard, logs, runbook, on-call, and pipeline links. Owner should have an authoritative source, CI validation, or org directory sync; measure time to find owner alongside search task completion rate.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao một danh sách repository có thể chưa đủ để gọi là software catalog hữu ích?
-2. Phân biệt một dependency được khai báo trong catalog với một kết nối thực tế quan sát từ telemetry.
-3. Nếu owner trong Git khác owner trong hệ thống on-call, catalog cần có cơ chế gì để xử lý?
-4. Tại sao hành động “Deploy” hiển thị trong IDP vẫn phải kiểm tra quyền ở hệ thống CI/CD hoặc deployment?
-5. Nếu độ bao phủ catalog đạt 100% nhưng developer vẫn mất nhiều thời gian tìm service, bạn nên kiểm tra những yếu tố nào?
+1. Why is a list of repositories insufficient to be considered a useful software catalog?
+2. Distinguish a dependency declared in the catalog from an actual connection observed in telemetry.
+3. If the owner in Git differs from the owner in the on-call system, what mechanism does the catalog need to handle it?
+4. Why must a "Deploy" action displayed in the IDP still verify permissions in the CI/CD or deployment system?
+5. If catalog coverage reaches 100% yet developers still spend a lot of time finding a service, what factors should you investigate?
 
-## Kết luận
+## Conclusion
 
-Software catalog giúp biến tập hợp service, API, tài nguyên và nhóm vốn phân tán thành một **bản đồ có thể tìm kiếm, có người chịu trách nhiệm và có liên kết hành động**. Giá trị lớn nhất không nằm ở số bản ghi, mà ở khả năng giúp developer tìm đúng thành phần, hiểu quan hệ hệ thống và tiếp tục công việc một cách thuận tiện.
+A software catalog turns a scattered collection of services, APIs, resources, and teams into a **searchable map with accountable owners and actionable links**. Its greatest value lies not in record count, but in enabling developers to find the right component, understand system relationships, and continue their work smoothly.
 
-Trong Internal Developer Platform, catalog là lớp tri thức liên kết **service catalog, template, self-service API, policy và vận hành nền tảng**. Để giữ giá trị lâu dài, tổ chức phải xem metadata là dữ liệu sản phẩm có owner, nguồn chuẩn, vòng đời cập nhật và chỉ số trải nghiệm người dùng rõ ràng.
+In an Internal Developer Platform, the catalog is the knowledge layer connecting the **service catalog, templates, self-service APIs, policies, and platform operations**. To sustain long-term value, an organization must treat metadata as product data with clear owners, authoritative sources, update lifecycles, and user experience metrics.

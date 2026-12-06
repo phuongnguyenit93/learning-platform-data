@@ -1,34 +1,34 @@
-# Fragment và phần URL không được gửi trong yêu cầu HTTP thông thường
+# Fragments and URL Parts Not Sent in Standard HTTP Requests
 
-Khi đọc tài liệu trực tuyến, bạn có thể gặp hai liên kết:
+When reading online documentation, you may come across two links:
 
 ~~~text
 https://docs.example.com/http/guide.html#request
 https://docs.example.com/http/guide.html#response
 ~~~
 
-Hai địa chỉ đưa người dùng đến những phần khác nhau của tài liệu. Nhưng nếu browser cần tải tài liệu từ server, **hai URL này thường tạo cùng một HTTP request target**: **/http/guide.html**. Phần đứng sau dấu **#** được gọi là **fragment**. Nó giúp phần mềm phía client xác định vị trí hoặc nội dung con bên trong tài nguyên đã nhận, chứ không tự động trở thành tham số gửi cho HTTP server.
+The two addresses take the user to different sections of the document. However, if a browser needs to fetch the document from the server, **both URLs normally produce the exact same HTTP request target**: **/http/guide.html**. The part after **#** is called the **fragment**. It helps client-side software locate a position or sub-content inside the received resource, rather than automatically becoming a parameter sent to the HTTP server.
 
-Bài học thuộc chương **Địa chỉ và URL** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Chúng ta sẽ theo dõi fragment qua URL, HTTP request-response, browser navigation, redirect, Java, cache và những tình huống debug thường gặp. Cần hiểu cả phần **không truyền đi** lẫn các ngoại lệ thực tế: JavaScript có thể *chủ động* gửi dữ liệu fragment trong một request khác, nhưng đó không phải hành vi mặc định của việc tạo HTTP request từ URL.
+This lesson belongs to the **Addresses and URLs** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. We will trace fragments through URLs, HTTP request-response, browser navigation, redirects, Java, caches, and common debugging scenarios. It is important to understand both what is **not transmitted** and real-world exceptions: JavaScript can *deliberately* send fragment data in another request, but that is not the default behavior when constructing an HTTP request from a URL.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Xác định fragment và phân biệt nó với **path**, **query** và HTTP request body.
-- Giải thích vì sao **#intro** không xuất hiện trong request line HTTP/1.1 hoặc pseudo-header **:path** của HTTP/2/HTTP/3.
-- Mô tả việc browser xử lý fragment trong HTML, SPA hash routing và các loại representation khác.
-- Phân biệt fragment được *kế thừa* trong một số HTTP redirect với fragment *gửi đến server*.
-- Hiểu tác động của fragment đối với cache, log, referrer và dữ liệu nhạy cảm.
-- Đọc fragment bằng Java, mã hóa đúng dấu **#** nếu cần nó làm dữ liệu, và giải các tình huống thực hành.
+- Identify a fragment and distinguish it from **path**, **query**, and the HTTP request body.
+- Explain why **#intro** does not appear in an HTTP/1.1 request line or in the HTTP/2/HTTP/3 **:path** pseudo-header.
+- Describe how browsers handle fragments in HTML, SPA hash routing, and other representation types.
+- Distinguish fragments *inherited* in some HTTP redirects from fragments *sent to the server*.
+- Understand the impact of fragments on caching, logs, referrers, and sensitive data.
+- Read fragments in Java, properly encode **#** when needed as data, and solve practical exercises.
 
-## 1. Vị trí của fragment trong cấu trúc URL
+## 1. Where is the fragment in URL structure?
 
-Với HTTP(S), URL phổ biến có dạng:
+For HTTP(S), a common URL has the form:
 
 ~~~text
 scheme://authority/path?query#fragment
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 https://docs.example.com:8443/guide/http.html?lang=vi#headers
@@ -41,29 +41,29 @@ query     = lang=vi
 fragment  = headers
 ~~~
 
-Các phần giữ vai trò khác nhau:
+Each part plays a different role:
 
-| Thành phần | Vị trí | Vai trò trong giao tiếp HTTP |
+| Component | Position | Role in HTTP communication |
 |---|---|---|
-| **Scheme** | Trước dấu hai chấm đầu URL | Chọn HTTP hay HTTPS và cơ chế kết nối tương ứng |
-| **Authority** | Sau **//**, trước path | Chứa host và port tùy chọn, hỗ trợ chọn đích |
-| **Path** | Sau authority, trước query/fragment | Xác định mục tiêu yêu cầu |
-| **Query** | Sau dấu **?**, trước **#** | Bổ sung dữ liệu cho mục tiêu yêu cầu |
-| **Fragment** | Sau dấu **#** | Hướng dẫn xử lý tham chiếu bên trong biểu diễn ở phía client |
+| **Scheme** | Before the first colon of the URL | Selects HTTP or HTTPS and the corresponding connection mechanism |
+| **Authority** | After **//**, before path | Contains host and optional port, supporting target selection |
+| **Path** | After authority, before query/fragment | Identifies the request target |
+| **Query** | After **?**, before **#** | Supplements data for the request target |
+| **Fragment** | After **#** | Guides client-side reference processing inside the representation |
 
-**Ký tự # là dấu phân cách**, không phải một phần của tên fragment. Nếu URL là **https://example.com/page#section-2** thì fragment có giá trị **section-2**, không phải **#section-2**.
+**The # character is a delimiter**, not part of the fragment name. If the URL is **https://example.com/page#section-2**, the fragment value is **section-2**, not **#section-2**.
 
-### Fragment có bắt buộc phải có không?
+### Is a fragment mandatory?
 
-Không. Một URL HTTP(S) có thể không có fragment, có fragment không rỗng hoặc có fragment rỗng:
+No. An HTTP(S) URL may have no fragment, a non-empty fragment, or an empty fragment:
 
 ~~~text
-https://example.com/page        -> không có fragment
-https://example.com/page#       -> có fragment rỗng
-https://example.com/page#intro  -> fragment là "intro"
+https://example.com/page        -> no fragment
+https://example.com/page#       -> has an empty fragment
+https://example.com/page#intro  -> fragment is "intro"
 ~~~
 
-**Không có fragment** và **fragment rỗng** là hai cấu trúc URI khác nhau về mặt cú pháp, mặc dù ứng dụng có thể xử lý giống nhau. Cũng cần phân biệt dấu **#** của fragment với dấu **?** của query:
+**No fragment** and an **empty fragment** are syntactically two distinct URI structures, although applications may handle them identically. Also distinguish the **#** of a fragment from the **?** of a query:
 
 ~~~text
 https://example.com/search?q=java#result-1
@@ -73,27 +73,27 @@ https://example.com/search?q=java#result-1
 
 https://example.com/page#section?tab=one
    path: /page
-   query: không có
+   query: none
    fragment: section?tab=one
 ~~~
 
-Ở URL thứ hai, dấu **?** xuất hiện **sau khi fragment đã bắt đầu**, nên nó thuộc nội dung fragment, không mở query mới.
+In the second URL, **?** appears **after the fragment has already started**, so it belongs to the fragment content and does not open a new query.
 
-## 2. Tại sao fragment không được đưa vào HTTP request target?
+## 2. Why is the fragment not included in the HTTP request target?
 
-Theo mô hình URI, fragment là thành phần giúp tham chiếu một **phần thứ cấp** (*secondary resource*) của tài nguyên chính. Để lấy representation qua HTTP, client trước hết xác định **target URI không có fragment**. Sau đó, phần mềm sử dụng fragment và nội dung/kiểu biểu diễn đã nhận để điều hướng hoặc chọn nội dung con phù hợp.
+In the URI model, a fragment is a component that references a **secondary resource** within the primary resource. To retrieve a representation over HTTP, the client first determines the **target URI without the fragment**. Afterward, software uses the fragment along with the received content/representation type to navigate or select the relevant sub-content.
 
-Xét:
+Consider:
 
 ~~~text
-URL người dùng mở:
+URL opened by user:
 https://docs.example.com/guide.html?lang=vi#security
 
-Target URI cho HTTP:
+Target URI for HTTP:
 https://docs.example.com/guide.html?lang=vi
 ~~~
 
-Trong trường hợp kết nối trực tiếp origin server bằng HTTP/1.1, request có thể là:
+When connecting directly to an origin server over HTTP/1.1, the request might be:
 
 ~~~http
 GET /guide.html?lang=vi HTTP/1.1
@@ -101,27 +101,27 @@ Host: docs.example.com
 Accept: text/html
 ~~~
 
-Bạn **không** thấy **#security** trong request line. Browser có thể dùng nó sau khi nhận và xử lý HTML.
+You do **not** see **#security** in the request line. The browser can use it after receiving and processing the HTML.
 
-### Những gì vẫn được gửi
+### What is still sent
 
-Đừng nhầm quy tắc “fragment không được gửi” với “mọi thứ sau hostname đều không được gửi”. **Path và query vẫn là một phần của HTTP target**:
+Do not confuse the rule “fragments are not sent” with “nothing after the hostname is sent.” **Path and query remain part of the HTTP target**:
 
 ~~~text
 https://api.example.com/books/42?include=author#summary
 
-Phần liên quan đến HTTP target:
+Part relevant to HTTP target:
 /books/42?include=author
 
-Phần không nằm trong HTTP target:
+Part not in HTTP target:
 #summary
 ~~~
 
-Trong URL trên, **include=author** vẫn có thể ảnh hưởng server và response; **summary** không trở thành một tham số HTTP chỉ vì nó xuất hiện trong URL.
+In the URL above, **include=author** can still affect the server and response; **summary** does not become an HTTP parameter just because it appears in the URL.
 
-### Fragment có bị loại ở cả HTTP/2 và HTTP/3 không?
+### Is the fragment omitted in HTTP/2 and HTTP/3 as well?
 
-Có. Ví dụ thông điệp logic HTTP/2 cho cùng URL:
+Yes. Example logical HTTP/2 message for the same URL:
 
 ~~~http
 :method: GET
@@ -131,65 +131,65 @@ Có. Ví dụ thông điệp logic HTTP/2 cho cùng URL:
 accept: application/json
 ~~~
 
-Pseudo-header **:path** chứa path và query, **không** chứa fragment. HTTP/3 áp dụng ngữ nghĩa HTTP tương ứng dù vận chuyển qua QUIC. Với HTTP/1.1 khi dùng forward proxy và dạng request target absolute-form, URL tuyệt đối xuất hiện trong request line cũng **không mang fragment**.
+The **:path** pseudo-header contains path and query, **not** the fragment. HTTP/3 applies corresponding HTTP semantics even though transported over QUIC. In HTTP/1.1 when using a forward proxy and the absolute-form request target, the absolute URL in the request line also **carries no fragment**.
 
-> Quy tắc tổng quát: **HTTP request target định danh tài nguyên chính để yêu cầu server xử lý; fragment thuộc tham chiếu phía client, không tự động được đưa vào request target ở bất kỳ phiên bản HTTP thông thường nào.**
+> General rule: **The HTTP request target identifies the primary resource for the server to process; the fragment is a client-side reference and is not automatically placed into the request target in any standard HTTP version.**
 
-## 3. Fragment hoạt động thế nào trong tài liệu HTML?
+## 3. How do fragments work in HTML documents?
 
-Một cách sử dụng quen thuộc là liên kết đến phần tử HTML theo **id**.
+A familiar use is linking to an HTML element by **id**.
 
-Giả sử tài liệu tại **https://docs.example.com/guide.html** có nội dung:
+Suppose a document at **https://docs.example.com/guide.html** has the content:
 
 ~~~html
-<h1>Hướng dẫn HTTP</h1>
+<h1>HTTP Guide</h1>
 <h2 id="request">HTTP Request</h2>
-<p>Client gửi method, target, headers và body nếu có.</p>
+<p>The client sends method, target, headers, and body if present.</p>
 
 <h2 id="response">HTTP Response</h2>
-<p>Server trả status, headers và body nếu có.</p>
+<p>The server returns status, headers, and body if present.</p>
 
-<a href="#response">Đến phần response</a>
+<a href="#response">Go to response section</a>
 ~~~
 
-Khi người dùng mở:
+When the user opens:
 
 ~~~text
 https://docs.example.com/guide.html#response
 ~~~
 
-browser có thể định vị và cuộn đến phần tử **id="response"** sau khi tải và phân tích tài liệu. HTTP server không cần nhận chuỗi **response** để phục vụ trang HTML; cùng một representation có thể có rất nhiều vị trí fragment.
+the browser can locate and scroll to the element **id="response"** after downloading and parsing the document. The HTTP server does not need to receive the string **response** to serve the HTML page; the same representation can have many fragment targets.
 
-### Điều hướng fragment trong cùng tài liệu
+### Fragment navigation within the same document
 
-Nếu trang **/guide.html** đã được tải và người dùng chọn liên kết **#request** rồi **#response**, trình duyệt thường có thể:
+If **/guide.html** is already loaded and the user selects the link **#request** and then **#response**, the browser can normally:
 
-1. Giữ nguyên document đang hiển thị.
-2. Cập nhật fragment trong URL trên thanh địa chỉ và lịch sử điều hướng phù hợp.
-3. Cuộn hoặc cập nhật vị trí đích trong document.
-4. Không cần gửi một HTTP GET mới **chỉ vì fragment thay đổi**.
+1. Keep the currently displayed document.
+2. Update the fragment in the address bar URL and navigation history accordingly.
+3. Scroll or update the target position inside the document.
+4. Avoid sending a new HTTP GET **solely because the fragment changed**.
 
-Không nên diễn đạt “mọi lần đổi fragment đều tuyệt đối không có network traffic”. Trình duyệt có thể tải tài nguyên khác theo hành vi của trang, và JavaScript có thể gọi API khi hash thay đổi. **Quy tắc chắc chắn ở cấp giao thức** là fragment không được tự động chép vào HTTP request target.
+Do not say “every fragment change produces zero network traffic.” The browser may load other resources per page behavior, and JavaScript may call APIs when the hash changes. **The solid protocol-level rule** is that the fragment is not automatically copied into the HTTP request target.
 
-### Fragment không nhất thiết phải trùng id
+### Fragments do not have to match an existing id
 
-Nếu URL là **/guide.html#missing-section** nhưng tài liệu không có đích tương ứng, HTTP GET vẫn có thể thành công với **200 OK**. Client chỉ có thể không tìm được vị trí cần cuộn; server không tự động trả **404** vì thiếu một phần tử HTML có id phù hợp.
+If the URL is **/guide.html#missing-section** and the document lacks a matching target, the HTTP GET can still succeed with **200 OK**. The client simply cannot find a position to scroll to; the server does not automatically return **404** because an HTML element with a matching id is missing.
 
-Một số cơ chế khác của HTML có thể xác định đích điều hướng hoặc điều kiện nhắm mục tiêu theo đặc tả, nên **id là ví dụ phổ biến**, không phải cách diễn giải bắt buộc cho mọi fragment thuộc mọi loại tài liệu.
+Other HTML mechanisms can also define navigation targets or target matching per specification, so **id is a common example**, not the mandatory interpretation for every fragment across all document types.
 
-## 4. Ngữ nghĩa fragment phụ thuộc representation
+## 4. Fragment semantics depend on the representation
 
-Fragment được định nghĩa trong ngữ cảnh của tài nguyên/representation được truy cập. Nó **không mặc định** có nghĩa là “cuộn tới phần tử HTML có id”.
+A fragment is defined in the context of the accessed resource/representation. It does **not by default** mean “scroll to an HTML element with an id.”
 
-| Dạng tài nguyên | Cách fragment có thể được diễn giải |
+| Resource type | How a fragment may be interpreted |
 |---|---|
-| **HTML** | Vị trí/đích trong tài liệu, thường theo id |
-| **SVG** | Định danh hoặc cách hiển thị một phần nội dung SVG theo quy tắc liên quan |
-| **Tài liệu PDF** | Một số trình xem PDF hỗ trợ tham số điều hướng như trang, vị trí, mức zoom; hành vi tùy phần mềm |
-| **Media** | Một số user agent/định dạng hỗ trợ Media Fragments, chẳng hạn định vị theo thời gian |
-| **SPA** | Ứng dụng JavaScript có thể tự diễn giải fragment như trạng thái điều hướng |
+| **HTML** | Position/target inside the document, typically by id |
+| **SVG** | Identifier or view specification for a portion of SVG content per relevant rules |
+| **PDF document** | Some PDF viewers support navigation parameters such as page, position, zoom level; behavior depends on software |
+| **Media** | Some user agents/formats support Media Fragments, such as time-based positioning |
+| **SPA** | A JavaScript application can interpret the fragment as navigation state on its own |
 
-Ví dụ mang tính minh họa:
+Illustrative examples:
 
 ~~~text
 https://docs.example.com/guide.html#examples
@@ -197,11 +197,11 @@ https://static.example.com/manual.pdf#page=12
 https://media.example.com/lesson.mp4#t=30
 ~~~
 
-**#page=12** và **#t=30** chỉ có ý nghĩa nếu trình xem/loại media hỗ trợ cách diễn giải tương ứng. HTTP server không đương nhiên nhận **page=12** hay **t=30** làm query parameter. Một trình phát media có thể chủ động gửi các **Range requests** để lấy vùng dữ liệu cần thiết, nhưng những request đó được xây riêng; fragment không trở thành một phần của request target.
+**#page=12** and **#t=30** only have meaning if the viewer/media type supports the corresponding interpretation. The HTTP server does not automatically receive **page=12** or **t=30** as query parameters. A media player may actively send **Range requests** to fetch needed byte ranges, but those requests are constructed separately; the fragment does not become part of the request target.
 
-### Content negotiation có liên quan không?
+### Is content negotiation related?
 
-Có, theo nghĩa **cách diễn giải fragment phụ thuộc biểu diễn được chọn**, còn việc chọn biểu diễn có thể dựa vào **Accept**, **Accept-Language** hoặc quy tắc của ứng dụng:
+Yes, in the sense that **fragment interpretation depends on the selected representation**, and representation selection can depend on **Accept**, **Accept-Language**, or application rules:
 
 ~~~http
 GET /guide HTTP/1.1
@@ -210,57 +210,57 @@ Accept: text/html
 Accept-Language: vi
 ~~~
 
-Server có thể trả HTML tiếng Việt hoặc một biểu diễn khác theo khả năng của nó. **#overview** trong URL ban đầu không được HTTP gửi tự động để tham gia content negotiation. Client giải nghĩa fragment với representation mà nó thực sự nhận được.
+The server may return Vietnamese HTML or another representation depending on its capabilities. **#overview** in the original URL is not automatically sent by HTTP to participate in content negotiation. The client interprets the fragment against the representation it actually receives.
 
-Không nên giả định một fragment luôn có cùng ý nghĩa qua mọi media type: quy tắc xử lý trong một tài liệu HTML có thể không phù hợp với JSON hay một biểu diễn khác.
+Do not assume a fragment always has the same meaning across all media types: processing rules in an HTML document may not apply to JSON or another representation.
 
-## 5. Fragment và query: giống hình thức, khác vị trí và đường đi
+## 5. Fragment and query: similar appearance, different placement and path
 
-So sánh hai URL:
+Compare two URLs:
 
 ~~~text
 A. https://example.com/search?q=http
 B. https://example.com/search#q=http
 ~~~
 
-Chúng khác nhau về ý nghĩa HTTP:
+They differ in HTTP meaning:
 
-| Đặc điểm | A: query **?q=http** | B: fragment **#q=http** |
+| Characteristic | A: query **?q=http** | B: fragment **#q=http** |
 |---|---|---|
-| Vị trí | Sau dấu **?**, trước **#** nếu có | Sau dấu **#** |
+| Position | After **?**, before **#** if any | After **#** |
 | HTTP request target | **/search?q=http** | **/search** |
-| Server nhận tham số tìm kiếm tự động? | Có thể, nếu server hỗ trợ quy ước query | **Không** |
-| Có thể thay đổi URL trong browser? | Có | Có |
-| Có thể được JavaScript đọc? | Có | Có |
-| Tác động trực tiếp đến khóa cache HTTP thông thường? | Có thể, vì target URI thay đổi | Không, vì fragment không thuộc target URI |
+| Server receives search parameter automatically? | Yes, if server supports query convention | **No** |
+| Can change URL in browser? | Yes | Yes |
+| Can be read by JavaScript? | Yes | Yes |
+| Directly affects standard HTTP cache key? | Yes, because target URI changes | No, because fragment is not part of target URI |
 
-### Dấu ? sau # không tạo query HTTP
+### A ? after # does not create an HTTP query
 
 ~~~text
 https://app.example.com/#/orders/42?tab=history
 ~~~
 
-Ở đây:
+Here:
 
 ~~~text
 HTTP path:   /
-HTTP query:  không có
+HTTP query:  none
 Fragment:    /orders/42?tab=history
 ~~~
 
-Đoạn **?tab=history** là một phần của fragment do ứng dụng client xử lý. Ngược lại:
+The **?tab=history** segment is part of the fragment handled by the client application. Conversely:
 
 ~~~text
 https://app.example.com/?lang=vi#/orders/42
 ~~~
 
-có **HTTP query lang=vi**, còn **/orders/42** nằm trong fragment.
+has **HTTP query lang=vi**, while **/orders/42** lies inside the fragment.
 
-Đây là bẫy phổ biến khi xem log gateway: bạn thấy URL trong browser có vẻ chứa **/orders/42**, nhưng request đầu tiên trên server vẫn chỉ là **GET /**.
+This is a common trap when reading gateway logs: you see a URL in the browser that appears to contain **/orders/42**, yet the first request on the server is still only **GET /**.
 
-## 6. SPA hash routing: dùng fragment để điều hướng trên client
+## 6. SPA hash routing: using the fragment for client-side navigation
 
-Một số single-page application (SPA) dùng fragment làm nơi lưu route giao diện:
+Some single-page applications (SPAs) use the fragment to store UI routes:
 
 ~~~text
 https://app.example.com/#/dashboard
@@ -268,7 +268,7 @@ https://app.example.com/#/orders/42
 https://app.example.com/#/orders/42?tab=payments
 ~~~
 
-Khi tải ứng dụng từ server, browser có thể gửi:
+When loading the app from the server, the browser may send:
 
 ~~~http
 GET / HTTP/1.1
@@ -276,7 +276,7 @@ Host: app.example.com
 Accept: text/html
 ~~~
 
-Sau đó JavaScript đọc phần fragment và quyết định màn hình nào cần hiển thị. Ứng dụng có thể dùng một HTTP API riêng:
+JavaScript then reads the fragment and decides which screen to render. The application may use a separate HTTP API:
 
 ~~~http
 GET /api/orders/42 HTTP/1.1
@@ -284,24 +284,24 @@ Host: app.example.com
 Accept: application/json
 ~~~
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-1. Fragment **#/orders/42** không được gửi tự động trong request lấy HTML.
-2. JavaScript **đã đọc fragment** và **chủ động tạo** request API tới **/api/orders/42**.
-3. Request API thứ hai có path riêng do ứng dụng xây dựng; không phải bằng chứng fragment ban đầu được truyền trong request target đầu tiên.
+1. The fragment **#/orders/42** was not sent automatically in the request fetching the HTML.
+2. JavaScript **read the fragment** and **explicitly made** an API request to **/api/orders/42**.
+3. The second API request has its own path constructed by the application; it is not proof that the original fragment was transmitted in the first request target.
 
-### Hash routing và history routing
+### Hash routing and history routing
 
-| Cách điều hướng | URL ví dụ | Request tới server khi tải trực tiếp |
+| Navigation style | Example URL | Request to server on direct page load |
 |---|---|---|
-| **Hash routing** | **https://app.example.com/#/orders/42** | Thông thường target path là **/** |
-| **History/path routing** | **https://app.example.com/orders/42** | Target path là **/orders/42** |
+| **Hash routing** | **https://app.example.com/#/orders/42** | Normally target path is **/** |
+| **History/path routing** | **https://app.example.com/orders/42** | Target path is **/orders/42** |
 
-Với history routing, server hoặc gateway thường cần được cấu hình trả ứng dụng web cho những path tương ứng khi người dùng tải trực tiếp trang. Với hash routing, phần route nằm ở fragment và không được gửi trong HTTP request đầu tiên. Hai cách có khác biệt rõ ràng đối với log, cấu hình server và deep link.
+With history routing, the server or gateway usually needs configuration to return the web app for matching paths when users load pages directly. With hash routing, the route portion sits in the fragment and is not sent in the initial HTTP request. The two approaches have clear differences for logs, server configuration, and deep linking.
 
-### Sự kiện hashchange
+### The hashchange event
 
-Trong browser, có thể quan sát sự thay đổi của fragment:
+In browsers, fragment changes can be observed:
 
 ~~~javascript
 window.addEventListener("hashchange", () => {
@@ -309,21 +309,21 @@ window.addEventListener("hashchange", () => {
 });
 ~~~
 
-Đây là code chạy **ở client**, không phải code server. Việc xử lý **hashchange** không tự đồng nghĩa với việc phát sinh HTTP request mới; hành vi phát sinh request hay không phụ thuộc logic mà ứng dụng viết.
+This code runs **on the client**, not on the server. Handling **hashchange** does not automatically imply generating a new HTTP request; whether requests are triggered depends on the logic the application writes.
 
-## 7. Fragment và HTTP redirect: một ngoại lệ dễ hiểu nhầm
+## 7. Fragment and HTTP redirect: an easily misunderstood exception
 
-Server **có thể gửi URL chứa fragment trong response**, ví dụ trong header **Location** của redirect. Điều đó khác với việc fragment được gửi **từ client lên server** như một phần của request target.
+A server **can send a URL containing a fragment in a response**, such as in a redirect's **Location** header. That is different from a fragment being sent **from client to server** as part of the request target.
 
-### 7.1. Location có fragment tường minh
+### 7.1. Location with an explicit fragment
 
-Giả sử client truy cập:
+Suppose a client visits:
 
 ~~~text
 https://docs.example.com/old#intro
 ~~~
 
-Server có thể trả response:
+The server may return a response:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -331,98 +331,98 @@ Location: /new#overview
 Content-Length: 0
 ~~~
 
-User agent theo redirect sẽ giải Location thành URL tương ứng, với fragment **overview** (nếu cơ chế điều hướng hỗ trợ). Request mới đến server dùng target **/new**, không mang **#overview**.
+A user agent following the redirect resolves Location to the corresponding URL with fragment **overview** (if the navigation mechanism supports it). The new request to the server uses target **/new**, without carrying **#overview**.
 
-### 7.2. Location không có fragment có thể kế thừa fragment cũ
+### 7.2. Location without a fragment can inherit the old fragment
 
-Trong ngữ nghĩa redirect HTTP, nếu giá trị **Location** của một response 3xx **không có thành phần fragment**, user agent xử lý redirect như thể nó kế thừa fragment từ URI reference ban đầu đã dẫn tới request, nếu reference đó có fragment.
+In HTTP redirect semantics, if the **Location** value of a 3xx response **has no fragment component**, the user agent processes the redirect as inheriting the fragment from the original URI reference that triggered the request, if that reference had a fragment.
 
-Ví dụ:
+Example:
 
 ~~~text
-URL ban đầu người dùng mở:
+Initial URL opened by user:
 https://docs.example.com/old#intro
 
-Server phản hồi:
+Server responds:
 HTTP/1.1 308 Permanent Redirect
 Location: /new
 
-URL sau redirect ở phía user agent:
+URL after redirect on user agent:
 https://docs.example.com/new#intro
 
-HTTP request target tiếp theo:
+Next HTTP request target:
 /new
 ~~~
 
-**Server không cần biết fragment intro** để xảy ra hành vi kế thừa này: nó chỉ gửi **Location: /new**. Client giữ ngữ cảnh fragment của hành trình điều hướng.
+**The server does not need to know the fragment intro** for this inheritance behavior to occur: it only sends **Location: /new**. The client preserves the fragment context of the navigation flow.
 
-### 7.3. Fragment rỗng tường minh khác không có fragment
+### 7.3. Explicit empty fragment differs from missing fragment
 
 ~~~text
-Location: /new    -> không có fragment; có thể kế thừa fragment cũ
-Location: /new#   -> có fragment rỗng; không kế thừa fragment cũ
-Location: /new#x  -> dùng fragment x
+Location: /new    -> no fragment; may inherit old fragment
+Location: /new#   -> has empty fragment; does not inherit old fragment
+Location: /new#x  -> uses fragment x
 ~~~
 
-Sự khác biệt nhỏ ở ký tự **#** có thể ảnh hưởng hành vi điều hướng, mặc dù request target HTTP tới **/new** vẫn không bao gồm fragment.
+A tiny difference at the **#** character can affect navigation behavior, even though the HTTP request target to **/new** still omits the fragment.
 
-### 7.4. Redirect có thể thay path/query và sinh request mới
+### 7.4. Redirects can change path/query and generate a new request
 
-Fragment không đi vào request target, nhưng redirect có thể thay đổi tài nguyên HTTP đích:
+Fragments do not enter the request target, but redirects can change the target HTTP resource:
 
 ~~~text
-URL gốc: https://example.com/old?lang=vi#intro
+Original URL: https://example.com/old?lang=vi#intro
 Location: /new?lang=en
-URL mới: https://example.com/new?lang=en#intro
-HTTP request target mới: /new?lang=en
+New URL: https://example.com/new?lang=en#intro
+New HTTP request target: /new?lang=en
 ~~~
 
-Phần **lang=en** trong query của Location được gửi theo request mới; **intro** vẫn là fragment phía client. HTTP 301/302/303/307/308 còn có quy tắc riêng về method và việc theo redirect, không thể chỉ nhìn fragment để suy method cuối.
+The **lang=en** portion in Location's query is sent with the new request; **intro** remains a client-side fragment. HTTP 301/302/303/307/308 also have specific rules regarding methods and following redirects; you cannot infer the final method from the fragment alone.
 
-## 8. Fragment tác động thế nào đến HTTP cache?
+## 8. How do fragments affect HTTP caching?
 
-Theo ngữ nghĩa HTTP caching, khóa cache chính thường dựa trên **method** cùng **target URI**, có thể thêm các trường request header cho biến thể theo **Vary**. Vì fragment không là thành phần của HTTP target URI, hai URL khác nhau chỉ ở fragment có thể dùng chung response được cache cho tài nguyên chính.
+Under HTTP caching semantics, the primary cache key is typically based on **method** and **target URI**, optionally adding request header fields for variants per **Vary**. Because a fragment is not a component of the HTTP target URI, two URLs differing only in fragment can share a cached response for the primary resource.
 
 ~~~text
 https://docs.example.com/guide.html#intro
 https://docs.example.com/guide.html#examples
 ~~~
 
-Nếu chúng dẫn đến cùng target HTTP **/guide.html**, cache có thể tái sử dụng cùng representation theo các quy tắc cache hiện hành. Điều đó không bảo đảm không có request nào khác xảy ra: JavaScript, tài nguyên phụ, revalidation, cache directives hoặc ứng dụng có thể dẫn tới hành vi mạng riêng.
+If they lead to the same HTTP target **/guide.html**, the cache may reuse the same representation according to current cache rules. That does not guarantee no other requests occur: JavaScript, subresources, revalidation, cache directives, or application behavior may create separate network traffic.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 https://docs.example.com/guide.html?lang=vi#intro
 https://docs.example.com/guide.html?lang=en#intro
 ~~~
 
-có **query khác nhau**, vì vậy target URI khác nhau. Hai response có thể khác về nội dung, cache key và các header liên quan. **Fragment intro giống nhau** không làm hai request HTTP trở thành một target.
+have **different queries**, and therefore different target URIs. The two responses may differ in content, cache key, and related headers. **Having the same intro fragment** does not merge two HTTP requests into one target.
 
-### Fragment không tạo 404 từ server khi không tìm thấy đích HTML
+### Fragments do not cause a server 404 when an HTML target is missing
 
-Giả sử server trả cùng trang HTML với status **200 OK**. Một link **#details** không có phần tử tương ứng không làm status response biến thành 404. Việc tìm và cuộn đến phần tử là nhiệm vụ phía client; nếu ứng dụng JavaScript muốn hiển thị thông báo “không tìm thấy section”, đó là logic giao diện riêng.
+Suppose the server returns the same HTML page with status **200 OK**. A link **#details** with no matching element does not turn the response status into 404. Finding and scrolling to the element is client-side work; if a JavaScript app wants to display a “section not found” notice, that is separate UI logic.
 
-## 9. Fragment có xuất hiện trong log, Referer hay công cụ mạng không?
+## 9. Do fragments appear in logs, Referer, or network tools?
 
-Cần xác định rõ **log ở đâu**:
+Specify clearly **where the log is**:
 
-- **Access log HTTP server/gateway:** theo request target thông thường, không thấy fragment vì nó không được gửi trong target.
-- **Thanh địa chỉ, lịch sử browser, bookmark, ảnh chụp màn hình:** có thể chứa fragment.
-- **JavaScript phía client:** có thể đọc **location.hash** hoặc phân tích URL đầy đủ mà nó có quyền truy cập.
-- **Analytics/telemetry phía client:** nếu ứng dụng chủ động thu thập full URL, fragment có thể bị ghi nhận.
-- **Một HTTP request khác do ứng dụng chủ động tạo:** có thể chứa dữ liệu *lấy từ fragment* trong query, body hoặc header do code quyết định.
+- **HTTP server/gateway access logs:** based on standard request targets, fragments do not appear because they are not sent in the target.
+- **Address bar, browser history, bookmarks, screenshots:** can contain fragments.
+- **Client-side JavaScript:** can read **location.hash** or parse full URLs to which it has access.
+- **Client-side analytics/telemetry:** if the application explicitly collects the full URL, the fragment may be recorded.
+- **Another HTTP request explicitly made by the application:** can carry data *read from the fragment* in query, body, or headers per code logic.
 
-### Referer có tự gửi fragment không?
+### Does Referer send fragments automatically?
 
-Trong mô hình referrer của web, **fragment không được đưa vào giá trị Referer thông thường**. Browser cũng áp dụng **Referrer-Policy** để giới hạn những phần URL và trường hợp gửi referrer. Không nên dùng sự vắng mặt của fragment trong Referer để kết luận fragment không bao giờ bị lộ bằng bất kỳ con đường nào.
+In the web referrer model, **fragments are not included in standard Referer values**. Browsers also apply **Referrer-Policy** to restrict which URL parts and cases send a referrer. Do not use the absence of a fragment in Referer to conclude that a fragment can never leak through any path.
 
-Ví dụ một trang JavaScript có thể cố ý gửi nội dung hash lên API:
+For example, a JavaScript page could intentionally send hash content to an API:
 
 ~~~javascript
 const fragment = window.location.hash.slice(1);
 
-// Ví dụ minh họa: ứng dụng CHỦ ĐỘNG gửi dữ liệu đọc từ fragment.
+// Illustrative example: application DELIBERATELY sends data read from fragment.
 fetch("/api/navigation", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -430,77 +430,77 @@ fetch("/api/navigation", {
 });
 ~~~
 
-Ở đây server có thể nhận dữ liệu fragment trong **request body của một request mới**, vì **ứng dụng tự gửi**; quy tắc HTTP về việc loại bỏ fragment khỏi request target ban đầu không bị thay đổi.
+Here the server can receive fragment data inside the **request body of a new request**, because the **application sent it itself**; the HTTP rule omitting fragments from the initial request target has not changed.
 
-### Có nên để access token hoặc mật khẩu trong fragment?
+### Should access tokens or passwords be put in fragments?
 
-**Không nên coi fragment là nơi lưu bí mật an toàn.** Dù không tự được gửi trong HTTP request target, nó vẫn có thể bị truy cập bởi code client, lưu trong lịch sử, ghi vào telemetry, xuất hiện trong ảnh chụp màn hình hoặc bị chuyển tiếp bằng logic ứng dụng.
+**Do not treat fragments as a secure place to store secrets.** Even though they are not automatically sent in the HTTP request target, they can still be accessed by client code, saved in history, logged in telemetry, captured in screenshots, or forwarded by application logic.
 
-Một số luồng xác thực web trong lịch sử từng đưa token vào fragment, nhưng điều đó không làm fragment trở thành vùng lưu trữ bí mật có thể tin cậy. Với ứng dụng hiện đại, cần dùng luồng xác thực được khuyến nghị và bảo vệ token theo mô hình đe dọa cụ thể.
+Some historical web authentication flows placed tokens in fragments, yet that does not make fragments a trustworthy secret-storage area. For modern applications, use recommended authentication flows and protect tokens according to your specific threat model.
 
-## 10. Dấu # là dữ liệu thì phải xử lý thế nào?
+## 10. How to handle # when it is data
 
-Giả sử người dùng cần tìm đúng từ khóa:
+Suppose a user needs to search for the exact keyword:
 
 ~~~text
 C# HTTP
 ~~~
 
-Nếu ghép trực tiếp:
+If concatenated directly:
 
 ~~~text
 https://example.com/search?q=C# HTTP
 ~~~
 
-thì dấu **#** bắt đầu fragment; **q=C** là phần query còn ** HTTP** sau dấu # nằm trong fragment (chưa kể dấu cách thô không hợp lệ theo cú pháp URI chuẩn). Server không nhận được từ khóa như ý định.
+then **#** starts the fragment; **q=C** becomes the query while ** HTTP** after # falls inside the fragment (not to mention raw spaces are invalid in standard URI syntax). The server does not receive the intended keyword.
 
-Cách phù hợp khi giá trị query được mã hóa theo UTF-8 là:
+The appropriate way when the query value is UTF-8 encoded is:
 
 ~~~text
 https://example.com/search?q=C%23%20HTTP
 ~~~
 
-Tương tự, nếu **#** là một ký tự dữ liệu trong **path segment**:
+Similarly, if **#** is a data character inside a **path segment**:
 
 ~~~text
-Ý định: tên tài nguyên a#b
-Path có thể mã hóa: /files/a%23b
+Intent: resource name a#b
+Path may encode as: /files/a%23b
 ~~~
 
-### Mã hóa %23 không mở fragment
+### Encoded %23 does not open a fragment
 
 ~~~text
 https://example.com/search?q=a%23b
 ~~~
 
-Trong URL này, **%23** nằm **trong query** như dữ liệu được percent-encode. Nó không được parse thành dấu **#** phân cách trước khi xác định ranh giới thành phần. Khi server giải mã giá trị **q**, nó có thể nhận **a#b** theo quy ước query tương ứng.
+In this URL, **%23** sits **inside the query** as percent-encoded data. It is not parsed as a **#** delimiter before component boundaries are determined. When the server decodes the **q** value, it can receive **a#b** per the corresponding query convention.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 https://example.com/search?q=a#b
 ~~~
 
-có query **q=a** và fragment **b**.
+has query **q=a** and fragment **b**.
 
-### Không tự encode hoặc decode toàn bộ URL
+### Do not encode or decode an entire URL blindly
 
-Percent-encoding phải phù hợp với **ngữ cảnh thành phần** (path segment, query value, fragment value...). Nếu encode cả chuỗi **https://...**, bạn có thể làm biến mất ranh giới scheme/path/query. Nếu decode quá sớm các ký tự reserved, giá trị dữ liệu có thể bị hiểu lại thành dấu phân cách.
+Percent-encoding must match the **component context** (path segment, query value, fragment value, etc.). If you encode the whole **https://...** string, you can erase scheme/path/query boundaries. If you decode reserved characters too early, data values can be reinterpreted as delimiters.
 
-Ví dụ trong query dạng form:
+Example in form-style query:
 
 ~~~text
-Giá trị: a#b & c
+Value:   a#b & c
 Encoded: a%23b+%26+c
 ~~~
 
-Dấu **+** trong form encoding biểu diễn dấu cách; trong cú pháp URI tổng quát, **+** không tự động có nghĩa là dấu cách. Java hoặc framework cần giải mã theo đúng quy ước của API.
+The **+** in form encoding represents a space; in general URI syntax, **+** does not automatically mean a space. Java or the framework must decode according to the API's exact convention.
 
-## 11. Đọc fragment bằng Java, không nhầm nó với query
+## 11. Reading fragments in Java without confusing them with queries
 
-Java cung cấp **java.net.URI** để parse các thành phần URL mà không cần tạo kết nối mạng.
+Java provides **java.net.URI** to parse URL components without creating a network connection.
 
-### 11.1. getFragment và getRawFragment
+### 11.1. getFragment and getRawFragment
 
 ~~~java
 import java.net.URI;
@@ -521,7 +521,7 @@ public class FragmentDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Scheme: https
@@ -532,9 +532,9 @@ Fragment: request
 Raw fragment: request
 ~~~
 
-**getFragment()** trả nội dung fragment đã được giải mã, **getRawFragment()** giữ lại dạng percent-encoded. Nếu URI không có fragment, cả hai có thể trả **null**; nếu có dấu # mà không có nội dung sau đó, fragment là chuỗi rỗng.
+**getFragment()** returns the decoded fragment content; **getRawFragment()** preserves the percent-encoded form. If the URI has no fragment, both may return **null**; if `#` is present with nothing after it, the fragment is an empty string.
 
-### 11.2. Phân biệt # trong query và fragment
+### 11.2. Distinguishing # in query and fragment
 
 ~~~java
 import java.net.URI;
@@ -549,9 +549,9 @@ System.out.println(b.getRawQuery());     // q=a
 System.out.println(b.getRawFragment());  // b
 ~~~
 
-**Lưu ý:** **getQuery()** trả query đã giải mã, không tự tách thành map tham số. Để parse các cặp key/value, cần làm việc theo đúng quy tắc của query format; tách query *sau khi decode* có thể nhầm **%26** đã giải mã thành **&** của dữ liệu với dấu phân cách thật.
+**Note:** **getQuery()** returns the decoded query without splitting it into a parameter map. To parse key/value pairs, follow the query format's exact rules; splitting the query *after decoding* can confuse a decoded **%26** literal **&** with a real delimiter.
 
-### 11.3. Resolve fragment-only reference
+### 11.3. Resolving a fragment-only reference
 
 ~~~java
 import java.net.URI;
@@ -565,11 +565,11 @@ System.out.println(next);
 // https://docs.example.com/guide.html?lang=vi#examples
 ~~~
 
-Kết quả giữ scheme, authority, path và query của base, đồng thời thay fragment bằng **examples**.
+The result keeps scheme, authority, path, and query from the base while replacing the fragment with **examples**.
 
-### 11.4. Đọc fragment không phải gửi HTTP request
+### 11.4. Reading a fragment is not sending an HTTP request
 
-Các ví dụ Java trên chỉ parse/resolve URI; **không tạo kết nối mạng**. Khi dùng **HttpClient** để gọi endpoint, target HTTP nên được xác định theo URL **không gồm fragment**, còn phần fragment (nếu ứng dụng có giao diện) được xử lý ở client.
+The Java examples above only parse/resolve URIs; **they make no network connection**. When using **HttpClient** to call an endpoint, the HTTP target should be defined from the URL **without the fragment**, while the fragment (if the application has a UI) is handled client-side.
 
 ~~~java
 import java.net.URI;
@@ -587,189 +587,189 @@ System.out.println(request.uri());
 // https://docs.example.com/guide.html?lang=vi
 ~~~
 
-Đoạn code chỉ xây dựng **HttpRequest**, không gửi request. HTTP method và headers không phải thành phần của fragment, cũng không phụ thuộc vào việc browser muốn cuộn tới mục nào.
+This snippet only constructs an **HttpRequest**; it does not send it. HTTP method and headers are not part of the fragment, nor do they depend on which section the browser wants to scroll to.
 
-## 12. Lỗi thường gặp khi phân tích fragment
+## 12. Common mistakes when analyzing fragments
 
-| Hiện tượng | Cách hiểu sai thường gặp | Hướng kiểm tra đúng |
+| Symptom | Common misconception | Correct check |
 |---|---|---|
-| Server log không thấy **#intro** | “Proxy đã xóa mất tham số” | Fragment vốn không nằm trong HTTP request target |
-| URL đổi từ **#a** sang **#b** nhưng không thấy GET | “Browser bỏ qua click” | Điều hướng cùng document có thể cập nhật fragment không cần fetch mới |
-| Link **#section** không cuộn tới đâu | “HTTP 404 vì section không tồn tại” | Kiểm tra DOM, id, fragment processing của browser |
-| API nhận **q=C** thay vì **q=C#** | “Server cắt bớt query” | Dấu # dữ liệu phải encode thành **%23** |
-| Browser hiển thị **#/orders/42**, server chỉ log **GET /** | “Gateway làm sai route” | Đây có thể là hash routing ở client |
-| Sau redirect URL vẫn có **#intro** | “Server đã biết và trả lại intro” | Có thể do quy tắc kế thừa fragment khi Location không có fragment |
-| Đổi fragment nhưng dữ liệu UI khác | “Server dùng fragment làm cache key” | Kiểm tra JavaScript có chủ động gọi API/cập nhật state không |
-| Fragment chứa token bị lộ qua log client | “Fragment luôn bí mật vì không gửi HTTP” | Kiểm tra client scripts, telemetry và lịch sử |
+| Server log does not show **#intro** | “The proxy stripped the parameter” | Fragments are not included in the HTTP request target |
+| URL changes from **#a** to **#b** with no GET | “Browser ignored the click” | Same-document navigation can update the fragment without a new fetch |
+| Link **#section** does not scroll anywhere | “HTTP 404 because the section doesn't exist” | Check DOM, id, and browser fragment processing |
+| API receives **q=C** instead of **q=C#** | “Server truncated the query” | A literal # in data must be encoded as **%23** |
+| Browser shows **#/orders/42**, server only logs **GET /** | “Gateway misrouted it” | This may be client-side hash routing |
+| After redirect, URL still has **#intro** | “The server knew about and returned intro” | May be due to fragment inheritance when Location has no fragment |
+| Changing fragment updates UI data | “Server uses fragment as cache key” | Check whether JavaScript actively calls APIs or updates state |
+| Fragment containing token leaks in client logs | “Fragments are always secret because not sent over HTTP” | Check client scripts, telemetry, and history |
 
-### Quy trình debug có hệ thống
+### Systematic debugging workflow
 
-1. **Parse URL chính xác:** phân biệt path, query, fragment; không tự tách theo dấu # sau khi đã percent-decode.
-2. **Xác định HTTP target:** bỏ fragment khỏi request target; giữ lại path và query.
-3. **Đọc Network panel hoặc log HTTP:** kiểm tra method, target URI, headers, response status và body; không mong đợi fragment trong request line.
-4. **Kiểm tra browser/client:** với HTML, kiểm tra đích trong DOM; với SPA, kiểm tra hash router và code xử lý **hashchange**.
-5. **Nếu có redirect:** kiểm tra từng status 3xx, header Location và fragment kế thừa/ghi đè.
-6. **Nếu có HTTP cache:** phân biệt thay đổi query (đổi target URI) với thay đổi fragment (không đổi HTTP target).
-7. **Nếu có dữ liệu nhạy cảm:** kiểm tra các luồng JavaScript, telemetry, bookmark và lịch sử, không chỉ access log server.
+1. **Parse the URL accurately:** distinguish path, query, and fragment; do not split on `#` after percent-decoding.
+2. **Determine the HTTP target:** strip the fragment from the request target; keep path and query.
+3. **Read the Network panel or HTTP logs:** inspect method, target URI, headers, response status, and body; do not expect the fragment in the request line.
+4. **Check browser/client:** for HTML, check targets in the DOM; for SPAs, check the hash router and **hashchange** handlers.
+5. **If redirects occur:** check each 3xx status, Location header, and inherited/overridden fragment.
+6. **If HTTP caching is involved:** distinguish query changes (change target URI) from fragment changes (do not change HTTP target).
+7. **If sensitive data is involved:** check JavaScript flows, telemetry, bookmarks, and history, not just server access logs.
 
-## 13. Bài tập có đáp án
+## 13. Exercises with answers
 
-### Bài 1 — Xác định fragment
+### Exercise 1 — Identifying the fragment
 
-Cho URL:
+Given the URL:
 
 ~~~text
 https://example.com:9443/docs/http.html?lang=vi#status-codes
 ~~~
 
-Hãy nêu path, query, fragment và port.
+State the path, query, fragment, and port.
 
-**Đáp án:** Path là **/docs/http.html**; query là **lang=vi**; fragment là **status-codes**; port là **9443**. Fragment không phải phần query hay path.
+**Answer:** Path is **/docs/http.html**; query is **lang=vi**; fragment is **status-codes**; port is **9443**. The fragment is not part of the query or path.
 
-### Bài 2 — Viết HTTP/1.1 request đúng
+### Exercise 2 — Writing the right HTTP/1.1 request
 
-URL người dùng:
+User URL:
 
 ~~~text
 https://api.example.com/books/42?include=author#reviews
 ~~~
 
-Hãy viết request line GET và header Host khi gọi trực tiếp origin server.
+Write the GET request line and Host header when calling the origin server directly.
 
-**Đáp án:**
+**Answer:**
 
 ~~~http
 GET /books/42?include=author HTTP/1.1
 Host: api.example.com
 ~~~
 
-Không gửi **#reviews** trong request target.
+Do not send **#reviews** in the request target.
 
-### Bài 3 — Hai fragment có tạo hai HTTP target không?
+### Exercise 3 — Do two fragments create two HTTP targets?
 
-So sánh:
+Compare:
 
 ~~~text
 https://docs.example.com/guide.html#request
 https://docs.example.com/guide.html#response
 ~~~
 
-**Đáp án:** Không. Cả hai có cùng HTTP target URI **https://docs.example.com/guide.html**. Sự khác biệt fragment có thể ảnh hưởng điều hướng phía client.
+**Answer:** No. Both have the same HTTP target URI **https://docs.example.com/guide.html**. The fragment difference can affect client-side navigation.
 
-### Bài 4 — Query hay fragment?
+### Exercise 4 — Query or fragment?
 
-Cho:
+Given:
 
 ~~~text
 https://example.com/search#q=java?page=2
 ~~~
 
-Query HTTP là gì?
+What is the HTTP query?
 
-**Đáp án:** **Không có query HTTP.** Toàn bộ **q=java?page=2** là fragment vì xuất hiện sau dấu **#**. HTTP request target là **/search**.
+**Answer:** **There is no HTTP query.** All of **q=java?page=2** is the fragment because it appears after **#**. The HTTP request target is **/search**.
 
-### Bài 5 — Encode dấu # trong giá trị tìm kiếm
+### Exercise 5 — Encoding # in a search value
 
-Muốn gửi giá trị **C#** trong tham số **q** của **/search**, URL nào đúng?
+To send the value **C#** in parameter **q** of **/search**, which URL is right?
 
 ~~~text
 A. /search?q=C#
 B. /search?q=C%23
 ~~~
 
-**Đáp án:** **B**, vì **%23** là dấu # dữ liệu trong query. Trong A, dấu # mở fragment.
+**Answer:** **B**, because **%23** is literal # data in the query. In A, # opens a fragment.
 
-### Bài 6 — HTML không tìm thấy id
+### Exercise 6 — HTML id not found
 
-Browser mở **https://example.com/page.html#missing**, server trả **200 OK**, nhưng trang không có phần tử id **missing**. Server có phải đổi status thành **404** không?
+Browser opens **https://example.com/page.html#missing**, server returns **200 OK**, yet the page has no element with id **missing**. Must the server change the status to **404**?
 
-**Đáp án:** Không. Server đã trả representation của **/page.html**; việc định vị phần tử trong representation được xử lý phía browser. HTTP response không tự đổi status vì fragment không có đích trong HTML.
+**Answer:** No. The server already returned the representation of **/page.html**; locating an element inside the representation is handled browser-side. The HTTP response does not change status because a fragment has no target in HTML.
 
-### Bài 7 — SPA hash routing
+### Exercise 7 — SPA hash routing
 
-Người dùng mở:
+A user opens:
 
 ~~~text
 https://app.example.com/#/orders/42?tab=items
 ~~~
 
-Nếu server phục vụ SPA tại path **/**, request tải trang ban đầu thường có path/query nào?
+If the server serves the SPA at path **/**, what path/query does the initial page-load request typically have?
 
-**Đáp án:** HTTP path **/**, query **không có**. Phần **/orders/42?tab=items** là fragment mà router phía client có thể đọc và dùng để tạo request API riêng.
+**Answer:** HTTP path **/**, query **none**. The **/orders/42?tab=items** part is a fragment that the client-side router can read and use to issue separate API requests.
 
-### Bài 8 — Fragment kế thừa sau redirect
+### Exercise 8 — Inherited fragment after redirect
 
-Người dùng mở **https://example.com/old#intro**. Server trả **308 Permanent Redirect**, **Location: /new**. URL cuối cùng trong user agent theo quy tắc kế thừa fragment là gì?
+A user opens **https://example.com/old#intro**. Server returns **308 Permanent Redirect**, **Location: /new**. What is the final URL in the user agent per fragment inheritance rules?
 
-**Đáp án:** **https://example.com/new#intro**. Request target tiếp theo đến server là **/new**, không có fragment.
+**Answer:** **https://example.com/new#intro**. The next request target to the server is **/new**, with no fragment.
 
-### Bài 9 — Location có fragment rỗng
+### Exercise 9 — Location with an empty fragment
 
-Giữ ví dụ Bài 8, nhưng server trả **Location: /new#**. Fragment **intro** có được kế thừa không?
+Keep Exercise 8's setup, but the server returns **Location: /new#**. Is fragment **intro** inherited?
 
-**Đáp án:** **Không.** Location có thành phần fragment rỗng tường minh, khác với việc thiếu fragment. URL đích có fragment rỗng; request HTTP vẫn không truyền fragment.
+**Answer:** **No.** Location has an explicit empty fragment component, which differs from omitting a fragment. The destination URL has an empty fragment; the HTTP request still transmits no fragment.
 
-### Bài 10 — Fragment và HTTP cache
+### Exercise 10 — Fragment and HTTP cache
 
-Một cache đã giữ response cho **GET /manual.html**. Người dùng mở **/manual.html#chapter-1** rồi **/manual.html#chapter-2**. Chỉ khác fragment có bắt buộc tạo hai cache entry HTTP khác nhau không?
+A cache already holds a response for **GET /manual.html**. A user opens **/manual.html#chapter-1** and then **/manual.html#chapter-2**. Does differing only in fragment force two separate HTTP cache entries?
 
-**Đáp án:** **Không.** Target URI của hai yêu cầu HTTP là như nhau; fragment không tham gia target URI/cache key chính. Việc browser tải lại hay gọi API khác còn phụ thuộc cache directives và code client.
+**Answer:** **No.** The target URI of the two HTTP requests is identical; the fragment does not participate in the primary target URI/cache key. Whether the browser reloads or makes other API calls also depends on cache directives and client code.
 
-### Bài 11 — Java đọc fragment được nhưng server không thấy
+### Exercise 11 — Java can read the fragment, yet the server does not see it
 
-Java chạy:
+Java runs:
 
 ~~~java
 URI uri = URI.create("https://example.com/page#intro");
 System.out.println(uri.getFragment()); // intro
 ~~~
 
-Điều này có chứng minh HTTP server đã nhận **intro** không?
+Does this prove the HTTP server received **intro**?
 
-**Đáp án:** **Không.** **getFragment()** chỉ phân tích chuỗi URI đang nằm trong bộ nhớ Java, không gửi request. Fragment không tự trở thành HTTP request target.
+**Answer:** **No.** **getFragment()** only parses a URI string sitting in Java memory without sending a request. The fragment does not become part of the HTTP request target.
 
-### Bài 12 — Fragment có tuyệt đối không thể tới server?
+### Exercise 12 — Is it impossible for a fragment to ever reach the server?
 
-Một SPA đọc **location.hash** rồi gửi giá trị đó bằng **fetch("/api/state", { method: "POST", body: ... })**. Backend có thể đọc giá trị fragment không?
+An SPA reads **location.hash** and then sends that value via **fetch("/api/state", { method: "POST", body: ... })**. Can the backend read the fragment value?
 
-**Đáp án:** **Có thể**, nhưng **chỉ vì ứng dụng đã chủ động đưa dữ liệu đọc từ fragment vào body của request khác**. Đây không phải hành vi mặc định của giao thức khi browser truy cập URL ban đầu.
+**Answer:** **Yes, it can**, but **only because the application deliberately placed data read from the fragment into the body of another request**. This is not default protocol behavior when a browser accesses the initial URL.
 
-### Bài 13 — Query khác, fragment giống
+### Exercise 13 — Different query, same fragment
 
-So sánh:
+Compare:
 
 ~~~text
 https://example.com/guide?lang=vi#intro
 https://example.com/guide?lang=en#intro
 ~~~
 
-Hai URL có cùng HTTP target URI không?
+Do both URLs have the same HTTP target URI?
 
-**Đáp án:** **Không.** Query **lang=vi** và **lang=en** khác nhau nên target URI khác; fragment **intro** giống nhau không thay đổi kết luận.
+**Answer:** **No.** Queries **lang=vi** and **lang=en** differ, so the target URIs differ; sharing the same fragment **intro** does not change this conclusion.
 
-## 14. Tóm tắt
+## 14. Summary
 
-Đọc URL từ trái sang phải:
+Read the URL from left to right:
 
 ~~~text
 https://docs.example.com/guide.html?lang=vi#summary
         └── host ──┘ └── path ─┘ └query┘ └fragment┘
 
 HTTP request target: /guide.html?lang=vi
-Xử lý ở client:     #summary
+Client-handled:      #summary
 ~~~
 
-**Fragment là thành phần sau dấu # dùng để tham chiếu nội dung con hoặc trạng thái điều hướng phía client.** Nó **không được tự động gửi trong HTTP request target**, dù browser có thể hiển thị nó trên thanh địa chỉ. Trong HTML, fragment thường định vị một phần tử; trong SPA, code JavaScript có thể dùng nó làm route; trong những media khác, cách giải nghĩa còn phụ thuộc loại biểu diễn và trình xem.
+**The fragment is the component after # used to reference sub-content or client-side navigation state.** It is **not automatically sent in the HTTP request target**, even though the browser may display it in the address bar. In HTML, a fragment typically locates an element; in SPAs, JavaScript code can use it as a route; in other media, interpretation depends on representation type and viewer.
 
-Khi phân tích HTTP request-response, hãy tách rõ **path/query** (dùng cho target URI, routing, caching và xử lý server) với **fragment** (không tự đi vào request target). Tuy nhiên, không xem fragment là nơi lưu bí mật: code client có thể đọc và chủ động gửi nó đi. Với redirect, fragment có thể được ghi đè hoặc kế thừa theo Location mà server không hề nhận fragment ở request ban đầu.
+When analyzing HTTP request-response, clearly separate **path/query** (used for target URI, routing, caching, and server processing) from **fragment** (not automatically entered into the request target). However, do not treat fragments as secret storage: client code can read and explicitly transmit them. With redirects, fragments can be overridden or inherited per Location even though the server never received the fragment in the initial request.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986), mục 3.5 về fragment và các phần về URI reference.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), các phần về target URI và redirection/Location.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112), các dạng request target.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), pseudo-headers gồm **:path**.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), quy tắc cache key.
-- [HTML Living Standard](https://html.spec.whatwg.org/), xử lý fragment và điều hướng tài liệu.
-- [MDN — URI fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment): fragment trong URL và browser.
-- [Java SE API — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): phương thức **getFragment()**, **getRawFragment()** và **resolve()**.
+- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986), Section 3.5 on fragments and sections on URI references.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), sections on target URI and redirection/Location.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112), request target forms.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), pseudo-headers including **:path**.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), cache key rules.
+- [HTML Living Standard](https://html.spec.whatwg.org/), fragment processing and document navigation.
+- [MDN — URI fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment): fragments in URLs and browsers.
+- [Java SE API — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): **getFragment()**, **getRawFragment()**, and **resolve()** methods.

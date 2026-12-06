@@ -1,97 +1,97 @@
-# Khôi phục trạng thái kết nối trước khi trả quyền sử dụng trong JDBC
+# Restoring Connection State Before Returning Ownership in JDBC
 
-Trong ứng dụng Java dùng **JDBC**, một `Connection` không chỉ giữ đường truyền tới cơ sở dữ liệu. Nó còn mang **trạng thái phiên làm việc**: `autoCommit`, transaction đang mở, mức cô lập, chế độ chỉ đọc, schema/catalog đang chọn và những thiết lập khác. Nếu một đoạn mã mượn kết nối từ `DataSource`, thay đổi trạng thái rồi trả kết nối về pool mà không dọn dẹp, yêu cầu tiếp theo có thể nhận lại một phiên với trạng thái ngoài dự kiến.
+In Java applications using **JDBC**, a `Connection` does more than hold a transport channel to the database. It also carries **session state**: `autoCommit`, open transactions, isolation level, read-only mode, selected schema/catalog, and other settings. If a piece of code borrows a connection from a `DataSource`, modifies its state, and returns the connection to the pool without cleaning up, the next request may receive a session in an unexpected state.
 
-Bài học thuộc chương **Giao dịch cơ bản**, tập trung vào trách nhiệm của đoạn mã **sở hữu quyền sử dụng kết nối**: xác định ranh giới transaction, thực hiện `commit()` hoặc `rollback()`, khôi phục những thuộc tính đã thay đổi và gọi `close()` đúng lúc. Đây là nền tảng để triển khai CRUD, xử lý lỗi và transaction bằng các API chuẩn `java.sql` và `javax.sql.DataSource`.
+This lesson belongs to the **Basic Transactions** chapter and focuses on the responsibilities of code that **owns connection usage rights**: defining the transaction boundary, calling `commit()` or `rollback()`, restoring modified properties, and calling `close()` at the right time. This is the foundation for implementing CRUD, error handling, and transactions using standard `java.sql` and `javax.sql.DataSource` APIs.
 
-## 1. Kết nối được mượn không phải kết nối mới tinh
+## 1. A borrowed connection is not a brand-new connection
 
-Với một `DataSource` có connection pool, mỗi lần gọi `getConnection()` thường nhận một **kết nối logic** trỏ tới một kết nối vật lý có thể đã phục vụ yêu cầu trước đó. Tùy cấu hình pool, `close()` trên kết nối logic sẽ **trả quyền sử dụng về pool** để yêu cầu khác mượn tiếp, thay vì đóng ngay kết nối vật lý.
+With a pooled `DataSource`, each `getConnection()` call typically returns a **logical connection** pointing to a physical connection that may already have served a previous request. Depending on pool configuration, calling `close()` on the logical connection **returns usage ownership to the pool** so another request can borrow it next, rather than immediately closing the physical connection.
 
 ```text
-Yêu cầu A
+Request A
    │
    ▼
 dataSource.getConnection()
-   │  Mượn Connection từ pool
+   │  Borrow Connection from pool
    ▼
-Thực hiện SQL / transaction
+Execute SQL / transaction
    │
-   ├─ Kết thúc transaction: commit hoặc rollback
-   ├─ Khôi phục trạng thái đã thay đổi
+   ├─ End transaction: commit or rollback
+   ├─ Restore modified state
    ▼
 connection.close()
-   │  Trả quyền sử dụng
+   │  Return ownership
    ▼
-Pool ──────────────► Yêu cầu B mượn kết nối tiếp theo
+Pool ──────────────► Request B borrows connection next
 ```
 
-Giả sử yêu cầu A đặt `setAutoCommit(false)` rồi đóng kết nối mà không kết thúc transaction hoặc không phục hồi `autoCommit`. Yêu cầu B có thể gặp lỗi, chờ khóa, không thấy dữ liệu được commit như kỳ vọng hoặc thực thi SQL dưới chế độ transaction không mong muốn. Pool tốt thường có biện pháp làm sạch trạng thái, nhưng **không nên coi cơ chế đó là lý do để bỏ qua trách nhiệm của mã sử dụng JDBC**.
+Suppose request A calls `setAutoCommit(false)` and then closes the connection without ending the transaction or restoring `autoCommit`. Request B could encounter errors, block waiting on locks, fail to see expected committed data, or execute SQL under an unintended transaction mode. A good pool usually has state-cleanup mechanisms, but **do not treat those mechanisms as an excuse to ignore the responsibilities of JDBC caller code**.
 
-Với `DriverManager.getConnection(...)` không có pool, `close()` thường đóng kết nối vật lý. Việc rollback và đóng đúng lúc vẫn quan trọng: nó giải phóng tài nguyên, khóa và đảm bảo hành vi khi gặp lỗi.
+With unpooled `DriverManager.getConnection(...)`, `close()` typically closes the physical connection. Rolling back and closing promptly still matter: they release resources and locks and ensure predictable behavior on failure.
 
-## 2. Những trạng thái nào có thể rò rỉ sang lần sử dụng tiếp?
+## 2. Which states can leak to the next usage?
 
-| Thuộc tính hoặc tài nguyên | API JDBC tiêu biểu | Tác động nếu để sai trạng thái |
+| Property or resource | Typical JDBC API | Impact if left in wrong state |
 | --- | --- | --- |
-| Transaction chưa kết thúc | `commit()`, `rollback()` | Có thể còn thay đổi chưa commit và khóa đang giữ; hành vi khi `close()` phụ thuộc driver/pool. |
-| Chế độ auto-commit | `getAutoCommit()`, `setAutoCommit(boolean)` | Các câu SQL về sau có thể không được commit tự động hoặc có ranh giới transaction khác dự kiến. |
-| Chế độ chỉ đọc | `isReadOnly()`, `setReadOnly(boolean)` | Thao tác ghi về sau có thể bị từ chối, hoặc tối ưu hóa của driver/server khác đi; đây không phải cơ chế phân quyền bảo mật. |
-| Mức cô lập | `getTransactionIsolation()`, `setTransactionIsolation(int)` | Yêu cầu sau có thể quan sát tính nhất quán và hiện tượng khóa khác dự kiến. |
-| Catalog hoặc schema | `getCatalog()`/`setCatalog()`, `getSchema()`/`setSchema()` | Câu SQL không ghi đầy đủ schema có thể đọc/ghi sang phạm vi dữ liệu khác. |
-| Cách giữ cursor khi commit | `getHoldability()`, `setHoldability(int)` | Vòng đời `ResultSet` có thể thay đổi; không phải driver nào cũng hỗ trợ mọi chế độ. |
-| Thuộc tính phiên khác | `setClientInfo()`, `setNetworkTimeout()`, SQL `SET ...`, role, bảng tạm | Có thể còn các thiết lập đặc thù mà `setAutoCommit(true)` không thể xóa. |
+| Unfinished transaction | `commit()`, `rollback()` | Uncommitted changes and held locks may remain; behavior on `close()` depends on driver/pool. |
+| Auto-commit mode | `getAutoCommit()`, `setAutoCommit(boolean)` | Later SQL statements may not auto-commit or may have an unexpected transaction boundary. |
+| Read-only mode | `isReadOnly()`, `setReadOnly(boolean)` | Later writes may be rejected, or driver/server optimizations may differ; this is not a security permission mechanism. |
+| Isolation level | `getTransactionIsolation()`, `setTransactionIsolation(int)` | Subsequent requests may observe unexpected consistency and locking behavior. |
+| Catalog or schema | `getCatalog()`/`setCatalog()`, `getSchema()`/`setSchema()` | Unqualified SQL statements may read/write in a different data scope. |
+| Cursor holdability on commit | `getHoldability()`, `setHoldability(int)` | `ResultSet` lifecycle may change; not all drivers support every mode. |
+| Other session attributes | `setClientInfo()`, `setNetworkTimeout()`, SQL `SET ...`, role, temp tables | Specific settings may persist that `setAutoCommit(true)` cannot clear. |
 
-**Không cần lưu và đặt lại mọi thuộc tính ở mọi phương thức.** Hãy ghi nhận **những gì phương thức thực sự sửa**, trạng thái ban đầu của chúng và trách nhiệm làm sạch tương ứng. Ví dụ: nếu không bao giờ thay đổi schema hay mức cô lập, không có lý do để mỗi CRUD đơn giản đều gọi `setSchema()` hoặc `setTransactionIsolation()`.
+**You do not need to save and reset every property in every method.** Record **only what the method actually modifies**, its initial state, and the corresponding cleanup responsibility. For example, if you never change schema or isolation level, there is no reason for every simple CRUD method to call `setSchema()` or `setTransactionIsolation()`.
 
-Một số thông số là gợi ý dành cho server hoặc có hỗ trợ tùy driver. Cơ chế reset của pool cũng khác nhau. Khi dùng session SQL như `SET ROLE`, thay đổi múi giờ, biến session hoặc bảng tạm, cần giải pháp dọn dẹp theo hệ quản trị và pool đang triển khai; các setter chuẩn của JDBC không bao quát hết.
+Some settings are server hints or driver-dependent. Pool reset mechanisms also vary. When using session SQL like `SET ROLE`, changing timezones, session variables, or temporary tables, you need cleanup tailored to the DBMS and pool in use; standard JDBC setters do not cover everything.
 
-## 3. Quy tắc quan trọng nhất: kết thúc transaction trước khi phục hồi `autoCommit`
+## 3. Most important rule: finish the transaction before restoring `autoCommit`
 
-Theo hợp đồng JDBC, nếu gọi `setAutoCommit(...)` làm **thay đổi giá trị của `autoCommit` khi đang có transaction**, transaction hiện tại sẽ được **commit**. Do đó, một cách dọn dẹp tưởng như vô hại có thể biến lỗi nghiệp vụ thành dữ liệu được ghi ngoài ý muốn:
+According to the JDBC contract, if calling `setAutoCommit(...)` **changes the value of `autoCommit` while a transaction is active**, the current transaction will be **committed**. Therefore, seemingly harmless cleanup can turn a business failure into unintentionally persisted data:
 
 ```java
 connection.setAutoCommit(false);
-// Thực thi một số câu INSERT / UPDATE...
+// Execute several INSERT / UPDATE statements...
 
-// Sai: nếu transaction vẫn đang hoạt động, chuyển sang true
-// có thể COMMIT cả các thay đổi chưa được rollback.
+// Wrong: if a transaction is still active, switching to true
+// may COMMIT changes that were not rolled back.
 connection.setAutoCommit(true);
 ```
 
-Thứ tự cần giữ là:
+The order to preserve is:
 
 ```text
-Mượn kết nối, ghi nhận trạng thái ban đầu
+Borrow connection, record initial state
                   │
                   ▼
-      Bắt đầu transaction có chủ đích
+      Start transaction intentionally
                   │
-             Thực thi SQL
+             Execute SQL
               /         \
-          Thành công    Có lỗi
-             │            │
-          commit()      rollback()
+          Success      Error
+             │           │
+          commit()   rollback()
               \         /
                   ▼
-       Transaction đã kết thúc
+        Transaction has ended
                   │
                   ▼
-     Phục hồi autoCommit / các thuộc tính đã sửa
+     Restore autoCommit / modified properties
                   │
                   ▼
-            close() kết nối
+            close() connection
 ```
 
-Chú ý ba điểm:
+Note three points:
 
-1. `Connection.close()` **không thay thế** việc chủ động `rollback()` hoặc `commit()`. Đóng kết nối khi transaction còn hoạt động có hành vi phụ thuộc triển khai; ứng dụng nên xác định rõ kết quả transaction.
-2. Sau `rollback()`, các thay đổi chưa commit của transaction được hoàn tác theo khả năng của cơ sở dữ liệu; điều này không bảo đảm mọi giá trị sequence/identity đã cấp phát sẽ được tái sử dụng.
-3. Nếu `rollback()` **thất bại**, không được mặc nhiên gọi `setAutoCommit(true)` vì transaction có thể vẫn đang hoạt động và sẽ bị commit. Phải coi trạng thái kết nối là **không chắc chắn** và yêu cầu pool loại bỏ hoặc vô hiệu hóa kết nối theo cơ chế mà pool hỗ trợ.
+1. `Connection.close()` **does not replace** explicitly calling `rollback()` or `commit()`. Closing a connection while a transaction is active has implementation-dependent behavior; the application should determine the transaction outcome explicitly.
+2. After `rollback()`, uncommitted changes of the transaction are undone within database capabilities; this does not guarantee that allocated sequence/identity values will be reused.
+3. If `rollback()` **fails**, do not reflexively call `setAutoCommit(true)` because the transaction may still be active and could get committed. Treat the connection state as **uncertain** and ask the pool to discard or invalidate the connection via whatever mechanism the pool supports.
 
-## 4. Ví dụ thực tế: chuyển tiền và khôi phục `autoCommit`
+## 4. Practical example: money transfer and restoring `autoCommit`
 
-Giả sử có bảng `bank_accounts`:
+Suppose there is a `bank_accounts` table:
 
 ```sql
 CREATE TABLE bank_accounts (
@@ -100,9 +100,9 @@ CREATE TABLE bank_accounts (
 );
 ```
 
-Chuyển tiền giữa hai tài khoản là nghiệp vụ có **hai lệnh `UPDATE` phải thành công hoặc thất bại cùng nhau**. Nếu trừ tiền thành công nhưng cộng tiền thất bại, transaction phải rollback.
+Transferring money between two accounts is a business operation with **two `UPDATE` statements that must succeed or fail together**. If debiting succeeds but crediting fails, the transaction must roll back.
 
-Ví dụ dưới đây dùng `DataSource`, `PreparedStatement`, `BigDecimal` và một `Connection` cho toàn bộ giao dịch. Điều kiện `balance >= ?` ngăn trừ tiền khi số dư không đủ; trong hệ thống tài chính thật cần thêm yêu cầu kiểm soát đồng thời, kiểm toán và quy tắc nghiệp vụ phù hợp.
+The example below uses `DataSource`, `PreparedStatement`, `BigDecimal`, and a single `Connection` for the entire transaction. The condition `balance >= ?` prevents deducting money when balance is insufficient; real financial systems also require concurrency control, auditing, and appropriate business rules.
 
 ```java
 import javax.sql.DataSource;
@@ -127,9 +127,9 @@ public final class TransferService {
         try (Connection connection = dataSource.getConnection()) {
             boolean originalAutoCommit = connection.getAutoCommit();
 
-            // Phương thức này sở hữu transaction của kết nối mượn từ pool.
-            // Nếu có transaction do thành phần khác quản lý, phải dùng API
-            // của transaction manager đó thay vì tự commit/rollback.
+            // This method owns the transaction of the connection borrowed from the pool.
+            // If another component manages a transaction, use that transaction
+            // manager's API instead of calling commit/rollback directly.
             if (!originalAutoCommit) {
                 throw new SQLException(
                         "Expected an idle connection with autoCommit=true");
@@ -189,8 +189,8 @@ public final class TransferService {
                 throw failure;
 
             } finally {
-                // Chỉ bật lại autoCommit khi commit hoặc rollback
-                // đã được xác nhận thành công.
+                // Re-enable autoCommit only when commit or rollback
+                // has been confirmed successful.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(originalAutoCommit);
@@ -208,27 +208,27 @@ public final class TransferService {
 }
 ```
 
-Ví dụ gọi:
+Example call:
 
 ```java
 transferService.transfer(10L, 20L, new BigDecimal("250.00"));
 ```
 
-**Diễn giải vòng đời:**
+**Lifecycle explanation:**
 
-- **Trước khi đổi trạng thái:** lưu giá trị `getAutoCommit()`. Vì phương thức tự quản lý transaction trên một kết nối mượn mới, ví dụ chủ động yêu cầu trạng thái ban đầu là `true`. Một kết nối có `autoCommit=false` có thể thuộc transaction khác; không thể tùy tiện nhận quyền `commit()` của nó.
-- **Khi bắt đầu:** gọi `setAutoCommit(false)` và đánh dấu `transactionStarted`. Cả hai lệnh cập nhật dùng **cùng `Connection`**, nên tham gia một transaction.
-- **Khi thành công:** `commit()` thành công thì đánh dấu `transactionEnded=true` và khôi phục `autoCommit` như ban đầu.
-- **Khi lỗi:** cố gắng `rollback()`; chỉ xem transaction đã kết thúc khi lời gọi thành công. `getSuppressed()` cho phép giữ thông tin về lỗi rollback/khôi phục mà không làm mất ngoại lệ nghiệp vụ đầu tiên.
-- **Khi rời phương thức:** `try-with-resources` gọi `close()`, nên kết nối được giải phóng hoặc trả về pool theo cơ chế `DataSource`. Không trả `ResultSet` hoặc `PreparedStatement` còn mở cho tầng gọi.
+- **Before changing state:** save `getAutoCommit()`. Because the method manages its own transaction on a freshly borrowed connection, the example proactively requires the initial state to be `true`. A connection with `autoCommit=false` may belong to another transaction; you cannot arbitrarily take over its `commit()` ownership.
+- **At start:** call `setAutoCommit(false)` and mark `transactionStarted`. Both updates use the **same `Connection`**, so they participate in one transaction.
+- **On success:** when `commit()` succeeds, mark `transactionEnded=true` and restore `autoCommit` to its original value.
+- **On error:** attempt `rollback()`; consider the transaction ended only when the call succeeds. `getSuppressed()` preserves rollback/restoration failures without losing the first business exception.
+- **On leaving the method:** `try-with-resources` calls `close()`, releasing the connection or returning it to the pool per `DataSource` behavior. Never return open `ResultSet` or `PreparedStatement` objects to the caller.
 
-Ví dụ này **không tuyên bố rằng rollback lỗi vẫn có thể phục hồi kết nối**. Nếu `rollback()` thất bại, mã sẽ bỏ qua `setAutoCommit(true)` để tránh commit ngoài ý muốn. Tuy nhiên, `close()` có thể đi qua proxy của pool; một hệ thống sản phẩm cần cấu hình pool để **loại bỏ/vô hiệu hóa** kết nối có transaction không rõ trạng thái thay vì tái sử dụng nó. Cơ chế này phụ thuộc thư viện connection pool và không thể thể hiện chung bằng một lời gọi JDBC tương thích mọi pool.
+This example **does not claim that a failed rollback can still recover the connection**. If `rollback()` fails, the code skips `setAutoCommit(true)` to avoid accidental commit. However, `close()` may pass through the pool's proxy; a production system must configure the pool to **evict/invalidate** connections with unknown transaction state rather than reusing them. That mechanism depends on the connection pool library and cannot be expressed generically with a single JDBC call across all pools.
 
-Một lưu ý nữa: nếu `commit()` ném `SQLException` do lỗi mạng, ứng dụng có thể không xác định được server đã commit hay chưa. Thử `rollback()` là bước dọn dẹp hợp lý, nhưng **không chứng minh** nghiệp vụ chưa được ghi. Với thao tác có tác động kinh doanh, cần cách đối soát hoặc khóa idempotency theo thiết kế riêng.
+Another note: if `commit()` throws `SQLException` due to a network error, the application may not be able to determine whether the server committed or not. Attempting `rollback()` is a reasonable cleanup step, but **does not prove** the business operation was not recorded. For operations with business impact, reconciliation or an idempotency key is required by design.
 
-## 5. Khi thay đổi nhiều thuộc tính: ghi nhận và phục hồi đúng phần mình sửa
+## 5. When changing multiple properties: record and restore only what you modified
 
-Một số nghiệp vụ cần đọc nhiều dữ liệu với mức cô lập nhất định, bật chế độ chỉ đọc hoặc thay schema. Lúc này, phương thức phải lưu trạng thái gốc **trước khi thay đổi**:
+Some operations need to read large amounts of data at a specific isolation level, enable read-only mode, or switch schemas. In that case, the method must save the original state **before making changes**:
 
 ```java
 boolean oldAutoCommit = connection.getAutoCommit();
@@ -237,146 +237,146 @@ int oldIsolation = connection.getTransactionIsolation();
 String oldSchema = connection.getSchema();
 ```
 
-Ví dụ một luồng xử lý độc lập có thể yêu cầu:
+For example, an independent processing flow might require:
 
 ```java
-// Đặt những thuộc tính này trước khi bắt đầu transaction,
-// theo khả năng hỗ trợ của hệ quản trị và JDBC driver.
+// Set these properties before starting the transaction,
+// as supported by the DBMS and JDBC driver.
 connection.setReadOnly(true);
 connection.setTransactionIsolation(
         Connection.TRANSACTION_REPEATABLE_READ);
 connection.setSchema("reporting");
 connection.setAutoCommit(false);
 
-// Thực thi các truy vấn, sau đó commit() hoặc rollback()
-// transaction thành công trước khi phục hồi trạng thái.
+// Execute queries, then commit() or rollback()
+// the transaction successfully before restoring state.
 ```
 
-Sau khi transaction đã **chắc chắn kết thúc**, cần phục hồi các thuộc tính đã sửa, chẳng hạn:
+Once the transaction has **definitely ended**, restore the modified properties, for example:
 
 ```java
-// Minh họa bước cleanup, chỉ chạy khi transaction không còn hoạt động.
+// Illustrative cleanup step, run only when the transaction is no longer active.
 connection.setAutoCommit(oldAutoCommit);
 connection.setTransactionIsolation(oldIsolation);
 connection.setReadOnly(oldReadOnly);
 connection.setSchema(oldSchema);
 ```
 
-Đây là các **đoạn minh họa thứ tự thao tác**, không phải một phương thức có thể copy nguyên xi để xử lý mọi lỗi. Trong mã thực tế, mỗi setter ở bước phục hồi có thể ném `SQLException`; cần cố gắng dọn dẹp các thuộc tính còn lại và báo đầy đủ lỗi thay vì dừng sau setter đầu tiên. Đặt lại `setSchema(null)` hoặc một giá trị schema cụ thể chỉ khi driver và chính sách pool hỗ trợ. Việc chuyển schema, read-only hoặc isolation **khi transaction đang mở** có thể bị cấm hoặc có ngữ nghĩa khác giữa các hệ quản trị; hãy cấu hình trước khi bắt đầu transaction và khôi phục sau khi kết thúc.
+These are **snippets illustrating operation order**, not a copy-paste method handling every failure. In real code, each setter during restoration can throw `SQLException`; you should try to clean up the remaining properties and report errors fully rather than stopping after the first setter. Reset `setSchema(null)` or a specific schema only if supported by the driver and pool policy. Changing schema, read-only, or isolation **while a transaction is open** may be forbidden or have different semantics across DBMSs; configure them before starting the transaction and restore them after it finishes.
 
-Phương thức chỉ đọc được thiết kế tốt thường **không thay đổi thuộc tính nào nếu không cần thiết**. Ví dụ: nếu `DataSource` đã cung cấp kết nối với cấu hình phù hợp, không nên gọi lại `setTransactionIsolation(...)` trên mọi lần `SELECT` vì có thể phát sinh round trip hoặc thay đổi hành vi khóa.
+A well-designed read-only method usually **changes no properties unless necessary**. For example, if `DataSource` already provides connections with the desired configuration, avoid calling `setTransactionIsolation(...)` on every `SELECT` because it can incur extra round trips or alter locking behavior.
 
-### Vì sao thứ tự phục hồi và lỗi setter quan trọng?
+### Why do restoration order and setter failures matter?
 
-| Sự kiện | Cách xử lý |
+| Event | How to handle |
 | --- | --- |
-| `rollback()` thành công | Transaction kết thúc; có thể phục hồi `autoCommit` và các thuộc tính đã thay đổi. |
-| `commit()` thành công | Transaction kết thúc; có thể phục hồi trạng thái. |
-| `rollback()` thất bại | Trạng thái transaction không rõ; **không** chuyển `autoCommit` sang `true` theo thói quen; phải loại bỏ kết nối nghi vấn. |
-| Một setter phục hồi thất bại | Coi kết nối chưa được phục hồi đầy đủ; ghi nhận ngoại lệ và yêu cầu pool vô hiệu hóa theo cách tương ứng. |
-| Kết nối đã bị hỏng | Việc gọi getter/setter có thể tiếp tục thất bại; tránh kỳ vọng mọi bước cleanup đều thành công. |
-| Thành phần khác sở hữu transaction | Không tự `commit()`, `rollback()` hay khôi phục thuộc tính ngoài hợp đồng của bên sở hữu. |
+| `rollback()` succeeds | Transaction ended; `autoCommit` and modified properties can be restored. |
+| `commit()` succeeds | Transaction ended; state can be restored. |
+| `rollback()` fails | Transaction state unknown; **do not** habitually switch `autoCommit` to `true`; must discard the suspect connection. |
+| A restoration setter fails | Consider the connection incompletely restored; record the exception and ask the pool to invalidate appropriately. |
+| Connection is already broken | Subsequent getter/setter calls may continue failing; do not expect all cleanup steps to succeed. |
+| Another component owns the transaction | Do not call `commit()`, `rollback()`, or restore properties outside the owner's contract. |
 
-## 6. Phân biệt việc của ứng dụng, transaction manager và connection pool
+## 6. Distinguishing the roles of application, transaction manager, and connection pool
 
-Ba thành phần có trách nhiệm khác nhau:
+These three components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| **Mã JDBC trực tiếp** | Gán tham số, thực thi SQL, xác định phạm vi transaction mà nó sở hữu, đóng tài nguyên và phục hồi trạng thái nó sửa. |
-| **Transaction manager** (nếu sử dụng) | Quyết định commit/rollback và ranh giới transaction cho nhiều lệnh hoặc repository. |
-| **Connection pool** | Quản lý vòng đời kết nối vật lý, cho mượn/trả lại, kiểm tra hợp lệ và có thể reset một số thuộc tính hoặc loại bỏ kết nối lỗi. |
+| **Direct JDBC code** | Bind parameters, execute SQL, define the scope of transactions it owns, close resources, and restore properties it modified. |
+| **Transaction manager** (if used) | Decide commit/rollback and transaction boundaries across multiple statements or repositories. |
+| **Connection pool** | Manage physical connection lifecycle, lend/return connections, validate health, and optionally reset certain attributes or evict broken connections. |
 
-**Không để hai thành phần cùng tự ý sở hữu transaction.** Nếu ứng dụng đang dùng transaction manager của framework, một repository thường nhận kết nối gắn với transaction hiện tại, và **không được tự ý** gọi `setAutoCommit(true)`, `commit()` hoặc `rollback()`. Bài này áp dụng trực tiếp cho mã JDBC **tự quản lý transaction** và các trường hợp lập trình viên có trách nhiệm trả lại trạng thái kết nối mượn.
+**Do not let two components independently take ownership of the transaction.** If the application uses a framework transaction manager, a repository typically receives a connection bound to the current transaction and **must not arbitrarily** call `setAutoCommit(true)`, `commit()`, or `rollback()`. This lesson applies directly to **self-managed transaction** JDBC code and situations where the developer is responsible for returning borrowed connection state.
 
-Khi pool hỗ trợ reset `autoCommit`, read-only, isolation hoặc schema, nên cấu hình và kiểm chứng tính năng đó như **lớp bảo vệ bổ sung**. Không giả định pool nào cũng reset mọi câu lệnh phiên SQL, role, biến session, bảng tạm hoặc đối tượng LOB. Nếu thuộc tính quan trọng không thể khôi phục, kết nối không nên được đưa trở lại phục vụ yêu cầu khác.
+When a pool supports resetting `autoCommit`, read-only, isolation, or schema, configure and verify that feature as an **additional safeguard**. Do not assume every pool resets all SQL session statements, roles, session variables, temporary tables, or LOB objects. If a critical property cannot be restored, the connection should not be returned to serve other requests.
 
-Một điểm dễ nhầm: `Connection.setReadOnly(true)` chỉ là gợi ý hoặc chế độ do cơ sở dữ liệu áp dụng tùy trường hợp; nó **không thay thế** quyền `SELECT`/`INSERT`/`UPDATE` ở hệ quản trị. Không dựa vào thuộc tính này để cách ly tenant hoặc thực thi phân quyền.
+One common misconception: `Connection.setReadOnly(true)` is only a hint or mode applied by the database depending on the case; it **does not replace** `SELECT`/`INSERT`/`UPDATE` privileges in the DBMS. Never rely on this property for tenant isolation or access control enforcement.
 
-## 7. Các lỗi phổ biến khi trả kết nối
+## 7. Common mistakes when returning connections
 
-### Lỗi 1: Chỉ gọi `close()` sau một chuỗi cập nhật
+### Mistake 1: Calling only `close()` after a sequence of updates
 
 ```java
 connection.setAutoCommit(false);
 debit.executeUpdate();
 credit.executeUpdate();
-connection.close(); // Thiếu commit/rollback và phục hồi trạng thái.
+connection.close(); // Missing commit/rollback and state restoration.
 ```
 
-Nếu `Connection` do pool cung cấp, hành vi khi đóng lúc có transaction đang mở phụ thuộc pool và driver. Cần kết thúc transaction rõ ràng trước khi trả lại kết nối.
+If `Connection` comes from a pool, behavior when closing with an open transaction depends on the pool and driver. Always finish the transaction explicitly before returning the connection.
 
-### Lỗi 2: Phục hồi `autoCommit` trước khi rollback
+### Mistake 2: Restoring `autoCommit` before rolling back
 
 ```java
 try {
     connection.setAutoCommit(false);
     update.executeUpdate();
 } catch (SQLException error) {
-    connection.setAutoCommit(true); // Có thể commit thao tác đã chạy.
-    connection.rollback();           // Quá muộn.
+    connection.setAutoCommit(true); // May commit the executed operation.
+    connection.rollback();           // Too late.
 }
 ```
 
-Thứ tự cần là **rollback trước, sau đó mới phục hồi `autoCommit`** nếu rollback thành công.
+The required order is **rollback first, then restore `autoCommit`** if rollback succeeded.
 
-### Lỗi 3: Làm mất lỗi gốc trong `finally`
+### Mistake 3: Losing the original error inside `finally`
 
 ```java
 try {
     connection.setAutoCommit(false);
-    // Thực thi SQL có thể ném SQLException.
+    // Execute SQL that may throw SQLException.
 } finally {
-    connection.setAutoCommit(true); // Nếu câu này lỗi, có thể che lỗi SQL gốc.
+    connection.setAutoCommit(true); // If this fails, it may mask the original SQL error.
 }
 ```
 
-Khi rollback hoặc phục hồi cũng ném lỗi, ứng dụng nên lưu lỗi bổ sung bằng `Throwable.addSuppressed(...)` hoặc cơ chế tổng hợp lỗi tương đương. `try-with-resources` tự động gắn một số lỗi `close()` thành suppressed exception nếu đã có lỗi chính, nhưng **không tự xử lý** những ngoại lệ phát sinh bên trong `finally` do ta viết.
+When rollback or restoration also throws an error, the application should preserve the additional error using `Throwable.addSuppressed(...)` or an equivalent error-aggregation mechanism. `try-with-resources` automatically attaches `close()` errors as suppressed exceptions when a primary error exists, but **does not automatically handle** exceptions thrown inside a `finally` block you write yourself.
 
-### Lỗi 4: Thay schema mà quên trả lại
+### Mistake 4: Changing schema and forgetting to restore it
 
 ```java
 connection.setSchema("tenant_a");
 // ... query ...
-// Quên khôi phục schema hoặc hủy kết nối nếu không thể phục hồi.
+// Forgot to restore schema or discard the connection if restoration fails.
 ```
 
-Yêu cầu sau có thể chạy câu SQL không ghi rõ tên schema dưới phạm vi khác. Trong hệ thống nhiều tenant, đây là lỗi nghiêm trọng. Lưu schema ban đầu, khôi phục khi transaction đã kết thúc và kiểm tra chính sách reset/eviction của pool.
+The next request might run SQL without explicit schema names in the wrong scope. In a multi-tenant system, this is a serious bug. Save the initial schema, restore it once the transaction ends, and verify the pool's reset/eviction policy.
 
-### Lỗi 5: Tự commit khi đang tham gia transaction của bên gọi
+### Mistake 5: Committing on your own while participating in the caller's transaction
 
-Một phương thức repository nhận `Connection` từ tầng nghiệp vụ không nên tự gọi `commit()` nếu bên gọi đang gộp nhiều repository trong một transaction. Thông thường quy định rõ hợp đồng: **phương thức tự mượn kết nối thì tự quản lý** transaction của nó, còn phương thức **nhận kết nối do bên ngoài sở hữu** thì để bên ngoài quyết định ranh giới transaction.
+A repository method receiving a `Connection` from the business layer must not call `commit()` on its own if the caller is grouping multiple repositories into one transaction. Usually a clear contract is defined: **a method that borrows a connection itself manages** its own transaction, whereas a method that **receives an externally owned connection** leaves transaction boundaries to the caller.
 
-## 8. Thực hành kiểm chứng với connection pool
+## 8. Hands-on verification with a connection pool
 
-Có thể tự xây dựng kịch bản nhỏ trên cơ sở dữ liệu thử nghiệm:
+You can build a small test scenario on a test database:
 
-1. Tạo bảng `accounts(id, balance)` và dùng `DataSource` có pool, cấu hình số kết nối nhỏ để dễ quan sát việc tái sử dụng.
-2. Đọc `getAutoCommit()` trước khi chạy nghiệp vụ; thử transaction thành công với hai `UPDATE`, kiểm tra cả hai thay đổi đã commit.
-3. Chủ động làm câu `UPDATE` thứ hai thất bại; xác nhận sau `rollback()`, số dư của cả hai tài khoản không đổi và trạng thái `autoCommit` được phục hồi trước khi `close()`.
-4. Mượn kết nối ở lượt tiếp theo và xem `getAutoCommit()`, `isReadOnly()`, `getTransactionIsolation()`; không suy diễn rằng đó là **cùng một kết nối vật lý** nếu pool không cung cấp bằng chứng.
-5. Thử đổi read-only hoặc isolation trong một scope độc lập, sau đó phục hồi. Quan sát hành vi bằng driver và pool thực tế; không đổi thuộc tính trong transaction đang mở nếu driver không cho phép.
-6. Mô phỏng lỗi rollback hoặc mất kết nối trong môi trường thử nghiệm và kiểm tra cơ chế pool dùng để loại bỏ kết nối không rõ trạng thái. Không gây lỗi cố ý trên kết nối chứa dữ liệu quan trọng.
+1. Create an `accounts(id, balance)` table and use a pooled `DataSource`, configured with a small pool size so reuse is easy to observe.
+2. Read `getAutoCommit()` before running the business operation; test a successful transaction with two `UPDATE`s and verify both changes committed.
+3. Intentionally make the second `UPDATE` fail; verify after `rollback()` that both account balances are unchanged and `autoCommit` is restored before `close()`.
+4. Borrow a connection on the next turn and inspect `getAutoCommit()`, `isReadOnly()`, and `getTransactionIsolation()`; do not assume it is the **same physical connection** unless the pool provides proof.
+5. Try toggling read-only or isolation in a standalone scope, then restore it. Observe behavior with the real driver and pool; do not change properties mid-transaction if the driver forbids it.
+6. Simulate a rollback error or connection loss in a test environment and inspect the pool's mechanism for evicting connections in an unknown state. Never inject intentional failures on connections holding important data.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Hai lệnh `UPDATE` thành công | `commit()` được gọi; số dư cập nhật; `autoCommit` được phục hồi. |
-| Lệnh thứ hai lỗi | `rollback()` được gọi; không ghi một nửa giao dịch; trạng thái được phục hồi khi rollback thành công. |
-| Lỗi xảy ra ngay khi bắt đầu transaction | Báo lỗi; không giả định trạng thái kết nối đã sạch nếu setter thay đổi dở dang. |
-| Phục hồi `autoCommit` thất bại | Lỗi không bị nuốt; kết nối được coi là nghi vấn và cần bị loại bỏ theo cơ chế pool. |
-| `rollback()` thất bại | Không gọi `setAutoCommit(true)` chỉ để dọn dẹp; điều tra kết quả giao dịch và loại bỏ kết nối nghi vấn. |
-| Repository nhận kết nối từ transaction manager | Repository không thay đổi quyền sở hữu transaction của bên gọi. |
+| Both `UPDATE` statements succeed | `commit()` is called; balances update; `autoCommit` is restored. |
+| Second statement fails | `rollback()` is called; no half-transaction persisted; state restored upon successful rollback. |
+| Error occurs right at transaction start | Reports error; do not assume connection state is clean if setters ran partially. |
+| Restoring `autoCommit` fails | Error is not swallowed; connection is treated as suspect and must be evicted per pool mechanism. |
+| `rollback()` fails | Do not call `setAutoCommit(true)` just to clean up; investigate transaction outcome and evict suspect connection. |
+| Repository receives connection from transaction manager | Repository does not alter the caller's transaction ownership. |
 
-## 9. Checklist cho phương thức JDBC tự quản lý transaction
+## 9. Checklist for self-managed JDBC transaction methods
 
-- Xác định rõ **ai sở hữu kết nối và ai sở hữu transaction** trước khi gọi `setAutoCommit(false)`.
-- Ghi nhận giá trị ban đầu của những thuộc tính sẽ sửa, đặc biệt `autoCommit`.
-- Dùng **cùng một `Connection`** cho mọi lệnh SQL thuộc transaction.
-- Khi hoàn thành, gọi `commit()`; khi có lỗi, cố gắng `rollback()` và giữ lỗi chính cùng lỗi dọn dẹp bổ sung.
-- Chỉ khôi phục `autoCommit` và các thiết lập khác sau khi transaction đã kết thúc; không commit ngầm trong cleanup.
-- Nếu rollback hoặc phục hồi trạng thái thất bại, đánh dấu kết nối không an toàn để tái sử dụng và xử lý theo khả năng của pool.
-- Đóng `ResultSet`, `PreparedStatement` và kết nối bằng `try-with-resources`; không dùng kết nối sau khi đã trả quyền sử dụng.
+- Clearly determine **who owns the connection and who owns the transaction** before calling `setAutoCommit(false)`.
+- Record initial values of properties to be modified, especially `autoCommit`.
+- Use the **same `Connection`** for every SQL statement in the transaction.
+- Upon completion, call `commit()`; on error, attempt `rollback()` and preserve both the primary error and supplementary cleanup errors.
+- Restore `autoCommit` and other settings only after the transaction has ended; never implicitly commit during cleanup.
+- If rollback or state restoration fails, treat the connection as unsafe for reuse and handle according to pool capabilities.
+- Close `ResultSet`, `PreparedStatement`, and connection via `try-with-resources`; never use a connection after returning ownership.
 
-**Ghi nhớ:** với JDBC, `close()` là bước trả tài nguyên, còn **kết thúc transaction và khôi phục trạng thái** là những trách nhiệm riêng. Một phương thức đáng tin cậy phải biết mình đã thay đổi những gì, kết thúc thành công hoặc hoàn tác giao dịch trước khi phục hồi, và không đưa kết nối có trạng thái không rõ ràng trở lại phục vụ yêu cầu tiếp theo.
+**Remember:** in JDBC, `close()` is the resource-return step, while **ending the transaction and restoring state** are separate responsibilities. A reliable method must know what it modified, successfully finish or undo the transaction before restoring, and never return a connection in an unclear state to serve the next request.

@@ -1,91 +1,91 @@
-# Quan sát HTTP bằng công cụ Network của trình duyệt
+# Observing HTTP with the Browser's Network Tool
 
-Một trang web hiển thị thông báo “Không tải được dữ liệu” không có nghĩa là server đã trả HTTP ~500~. Request có thể không được gửi, bị chặn bởi CORS, bị hủy giữa chừng, nhận trang đăng nhập ~200 text/html~ thay vì JSON, hoặc đã hoàn thành từ cache. **Network** trong công cụ dành cho nhà phát triển của trình duyệt giúp quan sát các request và response mà trình duyệt xử lý, từ đó phân biệt lỗi giao thức, truyền tải, cấu hình và logic ứng dụng.
+A web page displaying "Failed to load data" does not mean the server returned HTTP `500`. The request might never have been sent, might have been blocked by CORS, canceled midway, answered with a `200 text/html` login page instead of JSON, or fulfilled from cache. The **Network** tab in browser Developer Tools lets you inspect the requests and responses handled by the browser, distinguishing protocol, transport, configuration, and application logic issues.
 
-Bài thuộc chương **Quan sát và chẩn đoán** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mục tiêu là thực hành theo dõi hành trình HTTP request–response qua URL, method, status code, headers, body, phiên bản HTTP, kết nối; đồng thời đọc đúng cache, redirect, content negotiation và các sự cố truyền tải trên trình duyệt. Các địa chỉ ~example.test~ và dữ liệu log trong bài đều là ví dụ minh họa.
+This lesson belongs to the **Observability and Diagnostics** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The goal is to practice tracing the HTTP request–response journey via URL, method, status code, headers, body, HTTP version, and connections, while accurately reading caching, redirects, content negotiation, and transport failures in the browser. All `example.test` addresses and log samples in this lesson are illustrative examples.
 
-## 1. Chụp đúng phiên làm việc trước khi phân tích
+## 1. Capture the Right Session Before Analyzing
 
-Ở Chrome hoặc Microsoft Edge, mở Developer Tools bằng ~F12~ hoặc ~Ctrl+Shift+I~ (trên macOS thường dùng ~Cmd+Option+I~), chọn tab **Network**. Với Firefox, cũng có tab Network trong Developer Tools. Safari cần bật công cụ dành cho nhà phát triển trong phần cài đặt tương ứng trước khi mở Web Inspector. Tên nút, vị trí và số cột có thể khác theo trình duyệt và phiên bản, nhưng quy trình quan sát vẫn giống nhau.
+In Chrome or Microsoft Edge, open Developer Tools with `F12` or `Ctrl+Shift+I` (on macOS, typically `Cmd+Option+I`) and select the **Network** tab. Firefox also provides a Network tab in Developer Tools. Safari requires enabling developer tools in its settings before opening Web Inspector. Button names, positions, and columns may vary by browser and version, but the observation workflow remains the same.
 
-1. **Mở Network trước khi tái hiện lỗi.** Kiểm tra nút ghi nhận (record) đang bật. Các request xảy ra trước khi Network bắt đầu thu thập có thể không có đủ thông tin.
-2. **Dọn bản ghi cũ**, rồi thực hiện một thao tác cụ thể: tải trang, bấm nút “Lưu”, tìm kiếm hoặc đăng nhập. Ghi lại thời điểm và kết quả hiển thị.
-3. **Bật Preserve log** khi thao tác dẫn đến điều hướng, đăng nhập, redirect hoặc trang mới. Nếu không, danh sách request có thể bị xóa khi chuyển trang.
-4. **Để cache ở trạng thái bình thường trong lần đo đầu.** Sau đó, có thể thử thêm một lượt với **Disable cache** để so sánh. Tùy trình duyệt, tùy chọn này có hiệu lực khi DevTools đang mở; nó không loại trừ mọi cơ chế cache, chẳng hạn service worker.
-5. **Kiểm soát điều kiện thử:** cùng tài khoản, URL, query, phương thức, kết nối, cache và thời gian chờ. Nếu bật Network throttling hoặc giả lập offline, hãy ghi rõ; nếu không thì trả về cấu hình bình thường trước khi kết luận.
+1. **Open Network before reproducing the error.** Verify the recording button is active. Requests fired before Network starts capturing may lack complete details.
+2. **Clear old records**, then perform a single specific action: load the page, click "Save", search, or sign in. Note the timestamp and visible UI result.
+3. **Enable Preserve log** when the action triggers navigation, login, redirects, or a new page. Otherwise, the request list may be cleared on page transitions.
+4. **Leave caching in its normal state on the first pass.** Afterward, you can run another pass with **Disable cache** for comparison. Depending on the browser, this option only applies while DevTools is open and does not bypass every caching mechanism, such as service workers.
+5. **Control test conditions:** same account, URL, query, method, connection, cache state, and wait time. If Network throttling or offline simulation is enabled, document it explicitly; otherwise restore normal settings before drawing conclusions.
 
-Đừng bật hàng loạt chế độ mô phỏng rồi mặc định kết quả phản ánh người dùng thực. **Hard reload**, tab ẩn danh, tắt cache, chặn service worker hoặc sử dụng tài khoản khác đều có thể làm thay đổi hành trình request.
+Do not enable multiple emulation modes and assume the results represent real users. **Hard reload**, incognito tabs, disabling cache, bypassing service workers, or using a different account can all alter the request path.
 
-### Phân biệt ba thời gian
+### Distinguish Three Time Intervals
 
-- **Thời gian tương tác người dùng:** từ khi bấm nút đến khi giao diện hiển thị kết quả; gồm cả JavaScript và render.
-- **Thời gian request trong Network:** từ lúc trình duyệt bắt đầu xử lý request đến lúc request hoàn tất hoặc lỗi, theo phạm vi công cụ.
-- **Thời gian xử lý phía server:** phần do server/gateway ghi nhận; không mặc định bằng TTFB hoặc tổng thời gian client thấy.
+- **User interaction time:** from clicking the button until the UI displays the result; includes JavaScript and rendering.
+- **Request time in Network:** from when the browser begins processing the request until the request completes or fails, within the tool's scope.
+- **Server-side processing time:** the portion recorded by the server/gateway; do not equate it with TTFB or total client-observed time.
 
-Để điều tra chậm, cần biết đang đo khoảng nào trước khi so sánh các con số.
+When investigating slowness, clarify which interval is being measured before comparing numbers.
 
-## 2. Đọc bảng Network: mỗi dòng trả lời điều gì?
+## 2. Reading the Network Table: What Each Column Answers
 
-Sau khi thực hiện thao tác, Network hiển thị danh sách resource: document HTML, stylesheet, script, image, font, API request, WebSocket và những loại khác. Có thể lọc theo **Fetch/XHR**, **Doc**, **JS**, **CSS**, **Img** hoặc nhập từ khóa URL; chọn **All** khi cần tìm request bị bỏ sót. Các bộ lọc này là cách trình bày của DevTools, không phải nhóm status HTTP chính thức.
+After performing an action, Network lists resources: HTML documents, stylesheets, scripts, images, fonts, API requests, WebSockets, and others. You can filter by **Fetch/XHR**, **Doc**, **JS**, **CSS**, **Img**, or enter a URL substring; choose **All** when looking for missing requests. These filters are DevTools presentation categories, not official HTTP status groups.
 
-| Cột thường gặp | Cách đọc | Sai lầm cần tránh |
+| Common column | How to read it | Pitfalls to avoid |
 |---|---|---|
-| **Name / URL** | Tên resource, path hoặc toàn URL | Hai dòng cùng tên vẫn có thể khác query, method hoặc host |
-| **Status** | Status HTTP (~200~, ~304~, ~404~, ~500~) hoặc trạng thái của browser (canceled, blocked...) | Dòng “failed” không nhất thiết đã nhận một HTTP status |
-| **Type** | Document, fetch, xhr, script, image, websocket... | Type do công cụ suy ra, không thay thế ~Content-Type~ |
-| **Initiator / Cause** | Điều gì kích hoạt request: parser HTML, script, redirect, stack call... | Initiator là nguồn kích hoạt ở client, không phải origin server xử lý |
-| **Size / Transferred** | Dung lượng truyền hoặc nguồn cache theo công cụ | Kích thước nén trên đường truyền khác kích thước tài nguyên sau giải nén |
-| **Time / Duration** | Thời gian thực hiện request | Không tự đồng nhất với thời gian server xử lý |
-| **Waterfall** | Trục thời gian các request so với nhau | Các request chạy song song không thể cộng duration để ra tổng trang |
+| **Name / URL** | Resource name, path, or full URL | Two rows with the same name can still differ in query, method, or host |
+| **Status** | HTTP status (`200`, `304`, `404`, `500`) or browser state (canceled, blocked...) | A "failed" row did not necessarily receive an HTTP status |
+| **Type** | Document, fetch, xhr, script, image, websocket... | Tool-inferred type; does not replace `Content-Type` |
+| **Initiator / Cause** | What triggered the request: HTML parser, script, redirect, call stack... | Initiator is the client-side trigger, not the origin server handling it |
+| **Size / Transferred** | Transferred size or cache source as reported by the tool | Compressed size on the wire differs from decoded resource size |
+| **Time / Duration** | Time taken to execute the request | Do not equate directly with server processing time |
+| **Waterfall** | Timeline of requests relative to one another | Parallel request durations cannot be summed to get total page load time |
 
-Một dòng có thể đại diện cho một request; tuy nhiên trình duyệt có thể hiển thị redirect chain theo nhiều dòng hoặc gộp thông tin redirect trong chi tiết request. Để biết đã có bao nhiêu chặng HTTP thực sự, kiểm tra URL, status, ~Location~, **Redirects/Timing** và danh sách request liên quan.
+One row typically represents one request; however, browsers may display a redirect chain across multiple rows or group redirect details inside a single request view. To see how many actual HTTP hops occurred, inspect URL, status, `Location`, **Redirects/Timing**, and related requests.
 
-### Chọn đúng request trong hàng trăm dòng
+### Selecting the Right Request Among Hundreds of Rows
 
-Giả sử người dùng bấm “Xem đơn hàng”, ứng dụng gọi ~GET /api/orders?page=1~. Thử lọc bằng ~orders~, sau đó xác nhận **method**, **host**, **query**, **Initiator** và thời điểm bấm nút. Nếu bảng có nhiều request cùng path (polling, retry, prefetch), phải chọn đúng lượt gây ra vấn đề. Sự trùng tên file không bảo đảm đó là cùng một HTTP request.
+Suppose a user clicks "View orders" and the app calls `GET /api/orders?page=1`. Filter by `orders`, then verify **method**, **host**, **query**, **Initiator**, and the click timestamp. If the table shows multiple requests with the same path (polling, retries, prefetch), select the exact attempt that caused the issue. Identical resource names do not guarantee they are the same HTTP request.
 
-## 3. Đọc chi tiết Headers, Payload, Preview, Response
+## 3. Reading Headers, Payload, Preview, and Response Details
 
-Nhấp vào một request để xem các tab. Tên và cách bố trí có thể khác giữa Chrome, Edge, Firefox và Safari.
+Click a request to view its detail tabs. Tab names and layouts vary across Chrome, Edge, Firefox, and Safari.
 
-### General: URL, method, status và kết nối
+### General: URL, Method, Status, and Connection
 
-Thông tin thường thấy gồm:
+Commonly displayed information includes:
 
-- **Request URL:** URL đích mà trình duyệt dùng cho request này. Đọc cả scheme (~http~ hay ~https~), host, port, path, query.
-- **Request Method:** ~GET~, ~POST~, ~PUT~, ~PATCH~, ~DELETE~, ~OPTIONS~, ~HEAD~... Method quyết định ngữ nghĩa request và ảnh hưởng cache, preflight, redirect.
-- **Status Code:** mã response của chặng đang được xem, nếu có response HTTP. Không dùng status của request cuối để suy ra status của các chặng redirect trước.
-- **Remote Address:** địa chỉ peer mà kết nối quan sát được hướng tới, khi trình duyệt cung cấp. Có thể đó là IP CDN, proxy hoặc gateway, không phải IP máy ứng dụng origin.
-- **Protocol:** có thể hiện ~http/1.1~, ~h2~ hoặc ~h3~. HTTP/2/3 truyền header bằng cơ chế nhị phân/stream và không sử dụng status line văn bản giống bản minh họa HTTP/1.1.
+- **Request URL:** the target URL the browser used for this request. Check scheme (`http` vs `https`), host, port, path, and query.
+- **Request Method:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `HEAD`, etc. Method determines request semantics and affects caching, preflight, and redirects.
+- **Status Code:** the response code for the inspected hop, if an HTTP response was received. Do not use the final request's status to infer the status of earlier redirect hops.
+- **Remote Address:** the peer IP address observed for the connection, when provided by the browser. This may be a CDN, proxy, or gateway IP, not the origin application server's IP.
+- **Protocol:** may show `http/1.1`, `h2`, or `h3`. HTTP/2 and HTTP/3 transmit headers via binary frames/streams and do not use text status lines like HTTP/1.1 examples.
 
-Ví dụ, request trên trình duyệt dùng HTTP/2 có thể được DevTools trình bày dưới dạng các trường ~:method~, ~:scheme~, ~:authority~, ~:path~ (pseudo-headers). Đây không phải các dòng header HTTP/1.1 thông thường; giao diện DevTools đã diễn giải từ giao thức thực.
+For instance, a browser request over HTTP/2 may be displayed in DevTools with `:method`, `:scheme`, `:authority`, `:path` (pseudo-headers). These are not literal HTTP/1.1 header lines; the DevTools UI renders them from the underlying protocol.
 
-### Request Headers: client đã gửi gì?
+### Request Headers: What Did the Client Send?
 
-Các header có ích cho chẩn đoán:
+Diagnostic headers of interest:
 
-| Header request | Câu hỏi gợi ra |
+| Request header | Questions it raises |
 |---|---|
-| ~Accept~ | Client ưu tiên kiểu nội dung nào, chẳng hạn ~application/json~? |
-| ~Accept-Language~ | Server có chọn bản tiếng Việt hay tiếng Anh không? |
-| ~Accept-Encoding~ | Client hỗ trợ nén ~gzip~, ~br~ hoặc định dạng khác không? |
-| ~Content-Type~ | Nếu có body, body được khai báo là JSON, form hay multipart? |
-| ~Authorization~ | Có cơ chế xác thực sử dụng header hay không? **Không sao chép giá trị token ra log công khai.** |
-| ~Cookie~ | Browser có gửi cookie phù hợp domain/path/policy không? |
-| ~If-None-Match~ / ~If-Modified-Since~ | Request có đang xác thực lại cache không? |
-| ~Origin~ | Request có đưa thông tin origin để phục vụ CORS không? |
-| ~Referer~ / ~Sec-Fetch-*~ | Gợi ý bối cảnh request; không phải bằng chứng xác thực định danh người dùng |
+| `Accept` | What content type does the client prefer, e.g., `application/json`? |
+| `Accept-Language` | Did the server choose the Vietnamese or English variant? |
+| `Accept-Encoding` | Does the client support `gzip`, `br`, or other compression formats? |
+| `Content-Type` | If a body is present, is it declared as JSON, form, or multipart? |
+| `Authorization` | Is header-based authentication present? **Never copy token values into public logs.** |
+| `Cookie` | Did the browser send cookies matching domain/path/policy? |
+| `If-None-Match` / `If-Modified-Since` | Is the request revalidating a cached entry? |
+| `Origin` | Does the request include origin info for CORS? |
+| `Referer` / `Sec-Fetch-*` | Hints at request context; not proof of authenticated user identity |
 
-**Lưu ý:** một vài header do browser tự thêm; DevTools đôi khi hiển thị “Provisional headers are shown”, nghĩa là thông tin request hiện ra có thể chưa phản ánh hoàn toàn những gì đã được gửi lên mạng. Ví dụ request bị chặn trước khi truyền có thể không có bộ header wire đầy đủ. Ngoài ra, header hoặc cookie có thể bị ẩn/redact ở giao diện, do quyền truy cập và chính sách bảo mật.
+**Note:** some headers are added automatically by the browser; DevTools sometimes displays "Provisional headers are shown," meaning the shown request info may not reflect everything actually sent on the wire. For example, a request blocked before transmission may lack a full wire header set. Furthermore, headers or cookies may be hidden/redacted in the UI due to permissions and security policies.
 
-### Payload: body và query khác nhau thế nào?
+### Payload: How Body and Query Differ
 
-- **Query String Parameters:** đến từ phần ~?key=value~ trong URL; không phải request body.
-- **Request Payload:** thường chứa JSON hoặc dữ liệu khác ở body (ví dụ ~POST~, ~PUT~, ~PATCH~).
-- **Form Data:** có thể là ~application/x-www-form-urlencoded~ hoặc ~multipart/form-data~, tùy cách gửi.
-- **Response/Preview:** hiển thị response body hoặc bản được render/parse để dễ xem. Preview là cách DevTools trình bày dữ liệu, không phải một response HTTP mới.
+- **Query String Parameters:** come from the `?key=value` part of the URL; not the request body.
+- **Request Payload:** typically holds JSON or other body data (e.g., `POST`, `PUT`, `PATCH`).
+- **Form Data:** may be `application/x-www-form-urlencoded` or `multipart/form-data`, depending on how it was sent.
+- **Response/Preview:** shows the response body or a parsed/rendered view for readability. Preview is a DevTools presentation feature, not a separate HTTP response.
 
-Ví dụ minh họa theo biểu diễn HTTP/1.1 để dễ đọc:
+Illustrative example rendered in HTTP/1.1 notation for readability:
 
 ~~~http
 POST /api/orders?source=web HTTP/1.1
@@ -97,9 +97,9 @@ Content-Length: 39
 {"sku":"BOOK-01","quantity":2,"gift":0}
 ~~~
 
-Ở đây ~source=web~ là query parameter; JSON là **request body**. Khi xem Network, kiểm tra cả hai vùng. Đừng mặc định GET luôn có một body có ý nghĩa hoặc backend luôn xử lý body GET giống nhau: ngữ nghĩa body cho GET không được định nghĩa chung để ứng dụng dựa vào.
+Here `source=web` is a query parameter; the JSON is the **request body**. When inspecting Network, check both areas. Do not assume `GET` always carries a meaningful body or that backends handle `GET` bodies uniformly: `GET` body semantics are not generally defined for applications to rely on.
 
-Response tương ứng có thể là:
+A corresponding response might be:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -110,25 +110,25 @@ Cache-Control: no-store
 {"id":8472,"status":"created"}
 ~~~
 
-~201 Created~ với ~Location~ trỏ đến tài nguyên mới **không phải** redirect. Kết quả HTTP ở đây là ~201~; browser sẽ không tự động chuyển sang URL trong ~Location~ như với một response ~303~ hợp lệ.
+`201 Created` with `Location` pointing to the new resource is **not** a redirect. The HTTP outcome here is `201`; the browser will not automatically navigate to the URL in `Location` as it would for a valid `303` response.
 
-## 4. Đọc thời gian trong Waterfall và Timing
+## 4. Reading Timings in Waterfall and Timing
 
-Waterfall thể hiện các request diễn ra tuần tự hay song song; tab **Timing** (hoặc phần tương đương) chia thời gian của từng request thành các pha. Một số tên pha và độ chính xác phụ thuộc trình duyệt, giao thức và cách đo.
+The Waterfall shows whether requests ran sequentially or in parallel; the **Timing** tab (or equivalent) breaks down each request's duration into phases. Exact phase names and precision depend on the browser, protocol, and measurement approach.
 
-| Pha | Ý nghĩa khi quan sát | Nghi vấn nếu kéo dài |
+| Phase | Meaning when observed | Suspect if prolonged |
 |---|---|---|
-| **Queueing / Stalled / Blocked** | Trình duyệt chờ được phép gửi hoặc chờ tài nguyên/kết nối | Ưu tiên request, giới hạn connection, main thread, proxy, scheduling |
-| **DNS lookup** | Phân giải hostname | DNS resolver, mạng, cache DNS |
-| **Initial connection** | Thiết lập kết nối vận chuyển, ví dụ TCP cho HTTP/1.1 hoặc HTTP/2 thông dụng | RTT cao, packet loss, nhiều kết nối mới |
-| **SSL / TLS** | Handshake bảo mật, nếu có thể tách riêng | Chi phí thiết lập kết nối, mạng, vấn đề chứng chỉ |
-| **Request sent** | Truyền request headers và body | Upload lớn, uplink chậm hoặc buffering |
-| **Waiting / TTFB** | Từ sau khi gửi request đến lúc nhận byte đầu của response theo cách công cụ đo | Proxy queue, server xử lý, upstream, mạng, cache MISS |
-| **Content Download** | Thời gian nhận response body | Body lớn, băng thông download, stream từ server chậm |
+| **Queueing / Stalled / Blocked** | Browser waiting for permission to send or waiting for a resource/connection | Request priority, connection limits, main thread, proxy, scheduling |
+| **DNS lookup** | Resolving hostname | DNS resolver, network, DNS cache |
+| **Initial connection** | Establishing transport connection, e.g., TCP for typical HTTP/1.1 or HTTP/2 | High RTT, packet loss, frequent new connections |
+| **SSL / TLS** | Security handshake, when broken out separately | Connection setup cost, network, certificate issues |
+| **Request sent** | Transmitting request headers and body | Large upload, slow uplink, or buffering |
+| **Waiting / TTFB** | From after sending the request until receiving the first byte of the response as measured by the tool | Proxy queue, server processing, upstream, network, cache MISS |
+| **Content Download** | Time spent receiving the response body | Large body, download bandwidth, slow server streaming |
 
-**TTFB (Time to First Byte)** là thời gian nhìn từ browser, không phải số đo riêng của ứng dụng. TTFB có thể gồm đường mạng, gateway, hàng đợi và logic server. Khi HTTP/2 ghép nhiều stream hoặc HTTP/3 chạy trên QUIC, các pha thiết lập kết nối không nhất thiết xuất hiện như trên HTTP/1.1; việc một pha bằng 0 có thể chỉ là do **tái sử dụng kết nối**, không phải lỗi.
+**TTFB (Time to First Byte)** is measured from the browser's perspective, not an application-only metric. TTFB can include network transit, gateways, queues, and server logic. When HTTP/2 multiplexes streams or HTTP/3 runs over QUIC, connection setup phases do not necessarily appear as in HTTP/1.1; a zero-duration phase may simply reflect **connection reuse**, not an error.
 
-Ví dụ giả định một request lạnh với các pha không chồng lấn:
+Hypothetical example of a cold request with non-overlapping phases:
 
 ~~~text
 Queue / stalled        20 ms
@@ -139,48 +139,48 @@ Request sent           10 ms
 Waiting / TTFB        350 ms
 Content download       80 ms
 --------------------------------
-Tổng                  640 ms
+Total                 640 ms
 ~~~
 
-Nếu chỉ nhìn **350 ms waiting** rồi kết luận “server chạy 350 ms” là không chính xác. Muốn chia nhỏ, đối chiếu số đo gateway và application trace của **cùng request**. Tương tự, không cộng các duration của các request chạy song song để suy ra tổng thời gian trang tải.
+Seeing **350 ms waiting** and concluding "the server ran for 350 ms" is inaccurate. To break it down further, correlate gateway measurements and application traces for the **same request**. Likewise, do not sum durations of parallel requests to derive total page load time.
 
-### Xác nhận client chậm hay render chậm
+### Confirming Slow Client vs. Slow Rendering
 
-Trường hợp Network cho thấy API hoàn tất trong 120 ms nhưng giao diện hiện dữ liệu sau hai giây, cần xem tab **Performance**/JavaScript profiling, công việc parse/transform JSON, state updates hoặc render. Network giải thích các request; nó không tự chứng minh phần nào trong UI code đã làm chậm tương tác sau khi response nhận xong.
+If Network shows the API completed in 120 ms yet the UI takes two seconds to display the data, inspect the **Performance** tab/JavaScript profiling, JSON parsing/transformation, state updates, or rendering. Network explains the requests; it does not prove which part of UI code delayed interaction after the response arrived.
 
-## 5. Phân tích status, cache và redirect
+## 5. Analyzing Status, Cache, and Redirects
 
-Cần đọc **status + headers + body + đường đi** để biết điều gì thật sự xảy ra.
+You must read **status + headers + body + path** together to understand what actually happened.
 
-### Những status thường gây nhầm
+### Commonly Misinterpreted Status Codes
 
-| Dấu hiệu | Cách diễn giải |
+| Signal | Interpretation |
 |---|---|
-| ~200 OK~ | Request thành công ở mức HTTP; không bảo đảm body đúng định dạng ứng dụng mong đợi |
-| ~201 Created~ | Tài nguyên đã tạo; ~Location~ nếu có thường chỉ URI tài nguyên, không phải lệnh redirect |
-| ~204 No Content~ | Thành công nhưng không có response body; JSON parser không nên ép parse một body rỗng |
-| ~301/302~ | Có thể dẫn tới request mới; với POST, nhiều client/browser có thể đổi thành GET |
-| ~303 See Other~ | Sau POST, client đi theo bằng GET tới URI được chỉ định (ngoại lệ chi tiết với HEAD) |
-| ~307/308~ | Nếu đi theo redirect, client giữ method và body của request theo quy định |
-| ~304 Not Modified~ | Cache revalidation: phản hồi 304 không chứa representation body mới; không phải redirect |
-| ~401/403~ | Vấn đề xác thực hoặc quyền; cần xem nơi phát status và body giải thích |
-| ~429~ | Có thể bị rate limit; kiểm tra ~Retry-After~ và policy |
-| ~502/503/504~ | Thường liên quan proxy/gateway hoặc upstream; xác nhận bằng gateway/error log |
+| `200 OK` | Request succeeded at the HTTP level; does not guarantee the body matches the format the app expects |
+| `201 Created` | Resource created; `Location`, if present, typically indicates the resource URI rather than a redirect instruction |
+| `204 No Content` | Success with no response body; JSON parsers should not attempt to parse an empty body |
+| `301/302` | May trigger a new request; for `POST`, many clients/browsers switch to `GET` |
+| `303 See Other` | After `POST`, client follows with `GET` to the target URI (with specific exception for `HEAD`) |
+| `307/308` | When following the redirect, the client preserves the request method and body as specified |
+| `304 Not Modified` | Cache revalidation: a `304` response carries no new representation body; not a redirect |
+| `401/403` | Authentication or authorization issue; check which component emitted the status and any explanatory body |
+| `429` | Likely rate-limited; inspect `Retry-After` and policy |
+| `502/503/504` | Usually proxy/gateway or upstream related; confirm via gateway/error logs |
 
-### Phân biệt nguồn cache
+### Identifying Cache Sources
 
-Ở cột Size/Transferred hoặc chi tiết request, DevTools có thể hiển thị **from memory cache**, **from disk cache**, **service worker** hoặc status cache khác. Cần xem thêm:
+In the Size/Transferred column or request details, DevTools may display **from memory cache**, **from disk cache**, **service worker**, or other cache statuses. Also inspect:
 
-- ~Cache-Control~: ~max-age~, ~no-store~, ~no-cache~, ~private~ và các directive khác ảnh hưởng khả năng lưu, sử dụng hoặc xác thực lại cache.
-- ~ETag~ / ~If-None-Match~ và ~Last-Modified~ / ~If-Modified-Since~: dùng để kiểm tra bản lưu còn hợp lệ; server có thể trả ~304~.
-- ~Vary~: các request khác ~Accept-Encoding~ hoặc ~Accept-Language~ có thể được chọn representation/cache entry khác.
-- ~Age~ và ~Cache-Status~ (nếu có): có thể gợi ý response được phục vụ từ cache tầng trung gian như CDN.
+- `Cache-Control`: `max-age`, `no-store`, `no-cache`, `private`, and other directives governing storage, reuse, or revalidation.
+- `ETag` / `If-None-Match` and `Last-Modified` / `If-Modified-Since`: used to validate whether a stored entry is still valid; the server may reply `304`.
+- `Vary`: requests differing in `Accept-Encoding` or `Accept-Language` may select different representations or cache entries.
+- `Age` and `Cache-Status` (if present): can suggest the response was served from an intermediary cache such as a CDN.
 
-**Cache của browser, service worker và CDN là các lớp khác nhau.** Bật “Disable cache” trong DevTools có thể làm browser không dùng HTTP cache thông thường, nhưng không chứng minh mọi request đi thẳng đến origin: service worker hoặc CDN vẫn có thể can thiệp.
+**Browser cache, service worker, and CDN are distinct layers.** Enabling "Disable cache" in DevTools can stop the browser from using its regular HTTP cache, but it does not guarantee every request reaches the origin: service workers or CDNs can still intercept or serve responses.
 
-### Đọc chuỗi redirect thay vì chỉ đọc status cuối
+### Reading the Redirect Chain Instead of Only the Final Status
 
-Giả sử thao tác bắt đầu ở:
+Suppose an interaction starts at:
 
 ~~~text
 GET http://shop.example.test/cart
@@ -191,33 +191,33 @@ GET https://login.example.test/signin
   -> 200 Content-Type: text/html
 ~~~
 
-Response cuối ~200~ là **trang đăng nhập**. Không được mô tả rằng ~GET /cart~ đã trả nội dung giỏ hàng thành công. Bật **Preserve log**, đọc ~Location~ và URL của từng request; có thể dùng HAR khi giao diện chỉ hiển thị một phần chuỗi.
+The final `200` response is the **login page**. You must not report that `GET /cart` returned the shopping cart successfully. Enable **Preserve log**, read `Location` and the URL of each request, and use HAR export if the UI only displays part of the chain.
 
-Một trình duyệt Chromium đôi lúc hiển thị ~307 Internal Redirect~ vì HSTS/HTTPS upgrade. Đây có thể là chuyển hướng **nội bộ phía browser**, không phải response ~307~ thực được server gửi trên mạng. Để xác minh, xem chi tiết lý do trong DevTools và log ở proxy/edge.
+Chromium browsers sometimes display `307 Internal Redirect` due to HSTS/HTTPS upgrades. This can be a **browser-internal redirect**, not an actual `307` response sent over the network by the server. To verify, inspect the reason details in DevTools and proxy/edge logs.
 
-## 6. Quan sát content negotiation và kích thước body
+## 6. Observing Content Negotiation and Body Size
 
-HTTP sử dụng request/response headers để thương lượng và mô tả representation. Khi thấy dữ liệu khác kỳ vọng, hãy kiểm tra **header cả hai phía**:
+HTTP uses request and response headers to negotiate and describe representations. When data differs from expectations, inspect **headers on both sides**:
 
-| Client gửi | Server trả | Điều cần xác minh |
+| Client sent | Server returned | What to verify |
 |---|---|---|
-| ~Accept: application/json~ | ~Content-Type: text/html~ | Server hoặc redirect có trả trang HTML đăng nhập/lỗi thay JSON không? |
-| ~Accept-Language: vi~ | ~Content-Language: en~ (nếu có) | Server có lựa chọn ngôn ngữ theo yêu cầu, chính sách hoặc tài khoản không? |
-| ~Accept-Encoding: gzip, br~ | ~Content-Encoding: br~ | Response đã được nén; byte transfer khác kích thước JSON giải nén |
-| ~If-None-Match: "v7"~ | ~304 Not Modified~ | Browser có dùng representation trong cache để hoàn thành thao tác không? |
-| ~Range: bytes=0-1023~ | ~206 Partial Content~ | Server có trả phần nội dung mong muốn kèm ~Content-Range~ không? |
+| `Accept: application/json` | `Content-Type: text/html` | Did the server or a redirect return a login/error HTML page instead of JSON? |
+| `Accept-Language: vi` | `Content-Language: en` (if present) | Did the server pick a language based on request, policy, or account settings? |
+| `Accept-Encoding: gzip, br` | `Content-Encoding: br` | Response is compressed; wire transfer bytes differ from decoded JSON size |
+| `If-None-Match: "v7"` | `304 Not Modified` | Did the browser fulfill the operation using its cached representation? |
+| `Range: bytes=0-1023` | `206 Partial Content` | Did the server return the requested byte slice with `Content-Range`? |
 
-~Content-Type~ mô tả media type của representation. ~Accept~ là sở thích hoặc ràng buộc do client đưa ra; server không phải lúc nào cũng trả đúng kiểu ưu tiên: có thể trả representation khác hoặc ~406 Not Acceptable~ trong những trường hợp không đáp ứng. ~Content-Encoding~ như ~gzip~ hoặc ~br~ mô tả cách mã hóa nội dung trên đường truyền; không được lấy kích thước response được giải nén làm số byte thực tải qua mạng.
+`Content-Type` describes the representation's media type. `Accept` expresses client preferences or constraints; the server is not always required to return the top preference—it may return another representation or `406 Not Acceptable` if it cannot satisfy the request. `Content-Encoding` such as `gzip` or `br` describes how the content is encoded on the wire; never treat the decompressed response size as the actual bytes transferred over the network.
 
-Trong browser, phân biệt **Transferred size**, **Resource size/decoded size** và thời gian download khi công cụ cung cấp. ~Content-Length~ nếu có cũng có phạm vi riêng (độ dài body được truyền ở tầng HTTP tương ứng, có thể đã nén); một số response streaming hoặc HTTP/2/3 không cần cung cấp ~Content-Length~. Không suy luận băng thông chỉ bằng cách lấy “số ký tự JSON chia thời gian” khi không biết nén, framing và kích thước thực truyền.
+In the browser, distinguish **Transferred size**, **Resource size/decoded size**, and download time as reported by the tool. `Content-Length`, if present, also has its own scope (the body length transferred at that HTTP layer, possibly compressed); streaming responses or HTTP/2/3 responses do not always include `Content-Length`. Do not estimate bandwidth by dividing "JSON character count by time" without knowing compression, framing, and actual wire bytes.
 
-## 7. Điều tra CORS, preflight và lỗi trình duyệt chặn
+## 7. Investigating CORS, Preflight, and Browser-Blocked Requests
 
-Một request từ JavaScript có thể **không truy cập được response**, dù server hoặc gateway đã trả một status hợp lệ. DevTools và browser console cần được xem cùng nhau.
+A JavaScript request may **fail to access the response** even though the server or gateway returned a valid status. DevTools Network and Console must be inspected together.
 
-### Preflight ~OPTIONS~ xuất hiện khi nào?
+### When Does an `OPTIONS` Preflight Appear?
 
-Với nhiều yêu cầu cross-origin không thuộc nhóm request CORS đơn giản, browser gửi **preflight** bằng ~OPTIONS~ trước request chính để kiểm tra method và headers được phép.
+For many cross-origin requests that do not qualify as simple CORS requests, the browser sends an `OPTIONS` **preflight** before the main request to check allowed methods and headers.
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -227,7 +227,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Một response cho phép minh họa:
+An illustrative allowed response:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -237,33 +237,33 @@ Access-Control-Allow-Headers: authorization, content-type
 Access-Control-Max-Age: 600
 ~~~
 
-Sau khi preflight hợp lệ theo chính sách của browser, request ~POST~ chính mới được gửi; nếu preflight thất bại, **POST có thể không được gửi**. Khi kiểm tra, hãy lọc cả ~OPTIONS~ và ~POST~; đừng ghi nhận một ~204~ của OPTIONS rồi tưởng API POST đã thành công.
+Once the preflight passes according to browser policy, the main `POST` request is sent; if the preflight fails, **the `POST` may never be sent**. When inspecting, filter for both `OPTIONS` and `POST`; do not see a `204` on `OPTIONS` and assume the `POST` API succeeded.
 
-Với request dùng credential như cookie, response thực còn cần cấu hình CORS phù hợp, ví dụ ~Access-Control-Allow-Credentials: true~ và ~Access-Control-Allow-Origin~ cụ thể thay vì ~*~ trong trường hợp dùng credential. CORS không thay thế xác thực hay kiểm tra quyền ở server.
+For credentialed requests (such as cookies), the actual response also needs matching CORS headers—e.g., `Access-Control-Allow-Credentials: true` and a specific `Access-Control-Allow-Origin` rather than `*` when credentials are used. CORS does not replace server-side authentication or authorization checks.
 
-### Khi Network thấy response nhưng JavaScript vẫn báo lỗi
+### When Network Shows a Response but JavaScript Still Errors
 
-- Một response ~200~ cross-origin có thể đến browser nhưng không được JavaScript đọc nếu response thiếu header CORS hợp lệ.
-- Một cookie có thể không được gửi do ~SameSite~, ~Secure~, domain/path, chính sách third-party cookies hoặc cấu hình ~credentials~ của ~fetch~; xem bảng **Cookies** hoặc vấn đề bị chặn do browser giải thích.
-- Request có thể bị chặn vì mixed content (HTTPS gọi tài nguyên HTTP không an toàn), Content Security Policy (CSP), chứng chỉ TLS, DNS hoặc extension.
-- Nếu request bị hủy (~canceled~) vì điều hướng, ~AbortController~ hoặc người dùng rời trang, có thể **không có HTTP response cuối** để phân tích.
-- Service worker có thể chặn request, trả response dựng sẵn, hoặc phục vụ offline. Kiểm tra nguồn response và phần Application/Service Workers khi nghi ngờ.
+- A cross-origin `200` response may reach the browser yet remain unreadable to JavaScript if valid CORS headers are missing.
+- Cookies may be withheld due to `SameSite`, `Secure`, domain/path, third-party cookie policies, or `fetch`'s `credentials` option; inspect the **Cookies** tab or browser-reported block reasons.
+- A request may be blocked due to mixed content (HTTPS loading insecure HTTP resources), Content Security Policy (CSP), TLS certificates, DNS, or browser extensions.
+- If a request is `canceled` due to navigation, `AbortController`, or leaving the page, there may be **no final HTTP response** to inspect.
+- A service worker may intercept the request, return a synthetic response, or serve offline content. Check the response source and Application/Service Workers when suspected.
 
-**Console** thường cho lý do chính sách trình duyệt, còn **Network** giúp xác định request nào đã thực sự được gửi/nhận và có status/body nào. Một HTTP status ~403~ do server trả khác về bản chất với việc browser chặn request trước khi có response.
+The **Console** usually states the browser policy reason, while **Network** shows which requests were actually sent/received and with what status/body. A server-returned HTTP `403` is fundamentally different from the browser blocking a request before any response arrives.
 
-## 8. Nối dữ liệu Network với gateway và log ứng dụng
+## 8. Linking Network Data with Gateway and Application Logs
 
-Network rất hữu ích để biết **client đã nhìn thấy gì**, nhưng không tự cho biết chính xác function, service hay database nào tạo response cuối, đặc biệt khi request đi qua CDN hoặc gateway.
+Network is invaluable for seeing **what the client observed**, but it does not by itself tell you which function, service, or database produced the final response—especially behind a CDN or gateway.
 
-Thông tin nên thu thập cho một request đáng ngờ:
+Information to collect for a suspect request:
 
-1. **Định danh request:** URL, method, timestamp, status, protocol, remote address (nếu có), request initiator và các request liên quan.
-2. **Kết quả đã nhận:** final URL, ~Content-Type~, status, redirect chain, body/trích yếu lỗi, response headers; ghi rõ cache hay service worker khi thấy tín hiệu.
-3. **Thời gian:** Queue, DNS, connect, TLS, request sent, TTFB, download và tổng request theo DevTools. Với nhiều chặng redirect, đo riêng từng chặng.
-4. **Correlation:** ~X-Request-ID~ hoặc header ID do hệ thống cung cấp; có thể đối chiếu với gateway access log và application log. Không coi một ID do client tự gửi là bằng chứng tin cậy nếu gateway không chuẩn hóa.
-5. **Server-Timing:** nếu server trả ~Server-Timing: app;dur=140, db;dur=90~, thông số giúp phân rã một số công việc. Hai duration có thể lồng nhau, nên không tự cộng thành 230 ms.
+1. **Request identity:** URL, method, timestamp, status, protocol, remote address (if shown), initiator, and related requests.
+2. **Received outcome:** final URL, `Content-Type`, status, redirect chain, error/body summary, response headers; explicitly note cache or service worker indicators if seen.
+3. **Timing:** Queue, DNS, connect, TLS, request sent, TTFB, download, and total request time per DevTools. For redirects, record each hop separately.
+4. **Correlation:** `X-Request-ID` or system-provided ID header to cross-reference gateway and application access logs. Do not treat a client-supplied ID as trustworthy proof unless normalized by the gateway.
+5. **Server-Timing:** if the server returns `Server-Timing: app;dur=140, db;dur=90`, it helps break down some internal work. Durations can be nested, so do not sum them automatically to 230 ms.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -272,15 +272,15 @@ X-Request-ID: req-7e21
 Server-Timing: app;dur=140, db;dur=90
 ~~~
 
-Giả sử DevTools báo TTFB ~420 ms~, còn ~app;dur=140~. **280 ms chênh lệch không đủ chứng minh đó là độ trễ mạng**: còn có proxy, queue, request upload, thời gian công bố server metric và khác biệt phạm vi đo. Cần log tại các hop và trace của ~req-7e21~ để xác định.
+Suppose DevTools reports `420 ms` TTFB, while `app;dur=140`. **The 280 ms difference is not enough to prove it is network latency**: it also includes proxies, queues, request upload, server metric reporting time, and measurement scope differences. Inspect per-hop logs and traces for `req-7e21` to determine the cause.
 
-Nếu dùng JavaScript Resource Timing API, lưu ý các trường timing chi tiết của **cross-origin resources** thường bị hạn chế nếu server không cho phép qua ~Timing-Allow-Origin~. Ngược lại, DevTools có thể hiển thị nhiều chi tiết phục vụ gỡ lỗi hơn những gì script JavaScript trên trang được phép đọc. Không suy ra khả năng truy cập của ứng dụng chỉ từ những gì DevTools cho thấy.
+When using the JavaScript Resource Timing API, note that detailed timing fields for **cross-origin resources** are often restricted unless the server permits them via `Timing-Allow-Origin`. By contrast, DevTools can display more debugging details than page JavaScript is allowed to read. Do not infer application-accessible data from what DevTools shows.
 
-## 9. Ba bài thực hành có hướng điều tra
+## 9. Three Guided Investigation Labs
 
-### Thực hành A — API ~200~ nhưng giao diện lỗi khi parse JSON
+### Lab A — API Returns `200` but UI Fails Parsing JSON
 
-**Quan sát giả định:**
+**Hypothetical observation:**
 
 ~~~text
 Request URL: https://shop.example.test/api/profile
@@ -291,11 +291,11 @@ Content-Type: text/html
 Response: <html>...Sign in...</html>
 ~~~
 
-**Cách đọc:** Status ~200~ mô tả trang đăng nhập ở URL cuối, còn thao tác ban đầu đang mong hồ sơ JSON. Bật Preserve log để tìm ~302~ chuyển hướng từ ~api/profile~ và xem các cookie được gửi. Nếu là ~fetch~ cross-origin, kiểm tra thêm CORS vì script có thể không đọc được HTML dù Network thấy request. **Kết luận kiểm chứng được:** HTTP trả response trang đăng nhập; phần cần điều tra tiếp là auth/redirect flow, không phải mặc định JSON parser bị hỏng.
+**How to read it:** The `200` status describes the login page at the final URL, whereas the original call expected JSON profile data. Enable Preserve log to find the `302` redirect from `api/profile` and inspect sent cookies. If this is a cross-origin `fetch`, also check CORS because scripts may be unable to read the HTML even though Network shows the request. **Verifiable conclusion:** HTTP returned a login page response; investigate the auth/redirect flow rather than assuming the JSON parser is broken.
 
-### Thực hành B — Request chậm, server log báo nhanh
+### Lab B — Slow Request, Fast Server Log
 
-**Quan sát giả định:**
+**Hypothetical observation:**
 
 ~~~text
 Network:
@@ -310,67 +310,67 @@ Application log:
   handler_ms=110
 ~~~
 
-**Cách đọc:** Handler ~110 ms~ không phủ toàn bộ thời gian client chờ. Xem từng hop gateway, upstream retry, network round-trip, upload, log thời gian queue và cách metric được đo. Có thể thử lại trên kết nối tái sử dụng, cùng vùng mạng và cùng trạng thái cache để phân biệt ảnh hưởng thiết lập kết nối. Tránh tuyên bố ~700 - 110 = 590 ms~ đều là network latency.
+**How to read it:** The `110 ms` handler does not cover everything the client waited for. Check each gateway hop, upstream retries, network round-trips, upload time, queue logs, and how the metric is measured. Re-test on a reused connection, same network region, and same cache state to isolate connection setup effects. Avoid claiming `700 - 110 = 590 ms` is all network latency.
 
-### Thực hành C — Browser gửi ~OPTIONS~ nhưng không có ~POST~
+### Lab C — Browser Sends `OPTIONS` but No `POST`
 
-**Quan sát giả định:**
+**Hypothetical observation:**
 
 ~~~text
 OPTIONS https://api.example.test/orders 403
-POST    https://api.example.test/orders (không xuất hiện)
+POST    https://api.example.test/orders (does not appear)
 Console: CORS preflight failure
 ~~~
 
-**Cách đọc:** Preflight bị từ chối nên browser không gửi POST chính. So sánh ~Origin~, ~Access-Control-Request-Method~, ~Access-Control-Request-Headers~ và response OPTIONS; kiểm tra rule ở gateway/CORS middleware. Không tạo kết luận “POST /orders trả 403”, vì request POST chưa diễn ra.
+**How to read it:** The preflight was rejected, so the browser never sent the main POST. Compare `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`, and the OPTIONS response; inspect gateway/CORS middleware rules. Do not conclude "POST /orders returned 403," because the POST request never occurred.
 
-## 10. Dùng Network hiệu quả mà không lộ dữ liệu
+## 10. Using Network Effectively Without Leaking Data
 
-DevTools có thể hỗ trợ **Copy as cURL**, **Copy request headers**, **Copy response** và **Save all as HAR with content**. Các chức năng hữu ích khi tái hiện vấn đề hoặc gửi bằng chứng, nhưng cần cân nhắc an toàn:
+DevTools supports **Copy as cURL**, **Copy request headers**, **Copy response**, and **Save all as HAR with content**. These features are helpful for reproducing issues or sharing evidence, but require security care:
 
-- HAR có thể chứa URL/query, nội dung body, header ~Authorization~, ~Cookie~, ~Set-Cookie~, session ID và dữ liệu cá nhân. **Ẩn/xóa dữ liệu nhạy cảm trước khi gửi**, kể cả trong ảnh chụp.
-- “Copy as cURL” thường sao chép cả headers/cookie; không chạy trên hệ thống không tin cậy hoặc đăng công khai.
-- Thử request thay đổi trạng thái như ~POST~, ~PATCH~, ~DELETE~ chỉ trên môi trường và dữ liệu được phép. “Replay” có thể tạo đơn hàng/giao dịch lặp nếu API thiếu idempotency.
-- Thao tác “Disable cache”, xóa storage, tắt service worker hoặc chỉnh header thay đổi điều kiện gốc; ghi lại mọi thay đổi để biết kết quả nào đại diện cho người dùng thực.
-- Log network và header có thể phản ánh dữ liệu do client tự cung cấp; không tin ~X-Forwarded-For~, ~User-Agent~ hay request ID như danh tính đã xác thực.
+- HAR files can contain URLs/queries, bodies, `Authorization`, `Cookie`, `Set-Cookie`, session IDs, and personal data. **Mask/remove sensitive data before sharing**, including in screenshots.
+- "Copy as cURL" often copies headers and cookies; do not run it on untrusted systems or post it publicly.
+- Test state-changing requests such as `POST`, `PATCH`, and `DELETE` only in authorized environments with test data. "Replay" can create duplicate orders/transactions if the API lacks idempotency.
+- Actions like "Disable cache", clearing storage, unregistering service workers, or editing headers alter baseline conditions; document every change so you know which results reflect real users.
+- Network logs and headers can reflect client-supplied data; do not trust `X-Forwarded-For`, `User-Agent`, or request IDs as authenticated identity.
 
-### Checklist chẩn đoán ngắn
+### Short Diagnostic Checklist
 
-| Cần xác minh | Câu hỏi |
+| What to verify | Questions |
 |---|---|
-| **Đúng request?** | Host, path, query, method và thời điểm có trùng thao tác lỗi không? |
-| **Đã gửi trên mạng?** | Có status HTTP, bị cache/service worker trả về, hay bị browser chặn/hủy? |
-| **Có redirect?** | Mỗi ~3xx~ dẫn tới URL/method nào và response cuối là gì? |
-| **Status và body có khớp?** | ~200~ có phải JSON mong đợi hay HTML đăng nhập? ~204~ có body để parse không? |
-| **Headers phù hợp?** | ~Content-Type~, ~Accept~, ~Content-Encoding~, CORS, cookie, conditional cache? |
-| **Chậm ở pha nào?** | Queue, DNS/connect, upload, TTFB hay download? |
-| **Đúng nguồn response?** | Browser cache, service worker, CDN, gateway hay upstream? Có log/trace xác nhận không? |
-| **Có thể tái hiện?** | Cùng tài khoản, trạng thái cache, kết nối, URL, điều kiện mạng và hành động? |
+| **Right request?** | Do host, path, query, method, and timestamp match the failing action? |
+| **Sent on the network?** | Is there an HTTP status, was it returned by cache/service worker, or blocked/canceled by the browser? |
+| **Any redirects?** | Which URL/method did each `3xx` lead to, and what was the final response? |
+| **Status and body match?** | Is `200` the expected JSON or login HTML? Does `204` have a body to parse? |
+| **Appropriate headers?** | `Content-Type`, `Accept`, `Content-Encoding`, CORS, cookies, conditional cache headers? |
+| **Which phase is slow?** | Queue, DNS/connect, upload, TTFB, or download? |
+| **True response source?** | Browser cache, service worker, CDN, gateway, or upstream? Confirmed by logs/traces? |
+| **Reproducible?** | Same account, cache state, connection, URL, network conditions, and action? |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Network cho thấy request ~GET /api/me~ có status cuối ~200~, ~Content-Type: text/html~ và final URL ~https://login.example.test/signin~. Có được kết luận API trả JSON thành công không?
+**Question 1.** Network shows `GET /api/me` with final status `200`, `Content-Type: text/html`, and final URL `https://login.example.test/signin`. Can we conclude the API returned JSON successfully?
 
-**Đáp án:** Không. Status ~200~ thuộc response cuối của trang đăng nhập. Cần đọc redirect chain và lý do auth, không đánh đồng status thành công của trang login với kết quả nghiệp vụ ~GET /api/me~.
+**Answer:** No. Status `200` belongs to the final login page response. Inspect the redirect chain and auth reason instead of equating the login page's success status with the functional outcome of `GET /api/me`.
 
-**Câu 2.** Browser hiển thị request ~OPTIONS /api/orders~ trả ~403~ và không có POST sau đó. Có thể nói server ứng dụng đã xử lý POST thất bại không?
+**Question 2.** The browser shows `OPTIONS /api/orders` returning `403` and no `POST` afterward. Can we say the application server failed while processing the POST?
 
-**Đáp án:** Chưa. Preflight bị từ chối nên POST có thể chưa được gửi. Kiểm tra CORS/gateway trên request OPTIONS và log tương ứng.
+**Answer:** No. Because the preflight was rejected, the POST was likely never sent. Check CORS/gateway configuration on the OPTIONS request and corresponding logs.
 
-**Câu 3.** Cột Size ghi ~(from disk cache)~; có bắt buộc origin vừa xử lý request đó không?
+**Question 3.** The Size column says `(from disk cache)`; did the origin necessarily just process that request?
 
-**Đáp án:** Không. Browser có thể dùng bản lưu, không cần gửi request mới tới origin ở lượt này. Để khẳng định đường đi, xem timing, headers, trạng thái cache và request thực.
+**Answer:** No. The browser may have used a stored copy without sending a new request to the origin on this pass. To verify the path, inspect timing, headers, cache state, and actual requests sent.
 
-**Câu 4.** Timing có ~Waiting (TTFB) = 800 ms~ và backend metric ~handler = 120 ms~. Có thể xác nhận ngay mạng mất 680 ms không?
+**Question 4.** Timing shows `Waiting (TTFB) = 800 ms` and backend metric `handler = 120 ms`. Can we immediately confirm the network took 680 ms?
 
-**Đáp án:** Không. Còn có đường đi qua proxy/gateway, queue, upload, phụ thuộc và ranh giới đo khác nhau. Cần đối chiếu log/trace của cùng request.
+**Answer:** No. That gap can also include proxy/gateway traversal, queueing, upload, dependencies, and differing measurement boundaries. Correlate logs/traces for the same request.
 
-**Câu 5.** Network thấy ~200 OK~ từ API khác origin nhưng ~fetch~ vẫn báo CORS error. Mâu thuẫn không?
+**Question 5.** Network shows `200 OK` from a cross-origin API yet `fetch` still throws a CORS error. Is that a contradiction?
 
-**Đáp án:** Không. HTTP response có thể đã tới browser, nhưng JavaScript không được đọc response vì chính sách CORS. Đọc console, response headers CORS và thiết lập credentials.
+**Answer:** No. The HTTP response can arrive at the browser, yet JavaScript is barred from reading it due to CORS policy. Inspect the Console, CORS response headers, and credentials configuration.
 
-**Câu 6.** Vì sao ~Content-Length~ hoặc kích thước JSON trong Preview không phải lúc nào cũng bằng số byte được tải từ mạng?
+**Question 6.** Why doesn't `Content-Length` or the JSON size in Preview always match the bytes downloaded over the network?
 
-**Đáp án:** Compression, encoding, cache, transfer framing và cách DevTools đo khiến transferred size khác decoded resource size. Cần đọc ~Content-Encoding~ và chọn đúng chỉ số.
+**Answer:** Compression, encoding, caching, transfer framing, and how DevTools measures cause transferred size to differ from decoded resource size. Check `Content-Encoding` and choose the right metric.
 
-**Ghi nhớ:** Network giúp ta khôi phục những gì **trình duyệt thực sự yêu cầu, nhận, chặn hoặc phục vụ từ cache**. Hãy luôn nối **URL + method + status + headers + body + timing + redirect/cache state** của đúng request; khi cần xác định backend nào xử lý và vì sao chậm, sử dụng thêm gateway log, application log và distributed tracing.
+**Key takeaway:** Network lets us reconstruct what **the browser actually requested, received, blocked, or served from cache**. Always connect **URL + method + status + headers + body + timing + redirect/cache state** for the exact request; when you need to verify which backend handled it and why it was slow, bring in gateway logs, application logs, and distributed tracing.

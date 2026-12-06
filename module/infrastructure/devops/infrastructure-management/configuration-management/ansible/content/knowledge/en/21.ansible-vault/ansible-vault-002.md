@@ -1,33 +1,33 @@
-# Mã hóa cả tệp hoặc một giá trị bằng encrypt_string
+# Encrypting Entire Files or Individual Values with encrypt_string
 
-Khi quản lý nhiều máy bằng Ansible, playbook thường cần mật khẩu cơ sở dữ liệu, token API, khóa truy cập dịch vụ hoặc các tham số chứa thông tin nhạy cảm. Nếu ghi thẳng những giá trị này vào **inventory**, **group_vars**, **host_vars** hay **roles**, người đọc kho mã nguồn có thể lấy được bí mật ngay cả khi không có quyền truy cập máy chủ. **Ansible Vault** cho phép mã hóa dữ liệu được lưu cùng cấu hình và giải mã khi Ansible thực thi với mật khẩu hoặc nguồn khóa hợp lệ.
+When managing multiple machines with Ansible, playbooks often require database passwords, API tokens, service access keys, or parameters containing sensitive information. If these values are written directly into **inventory**, **group_vars**, **host_vars**, or **roles**, anyone with read access to the source repository can obtain the secrets even without server access. **Ansible Vault** allows encrypting data stored alongside configurations and decrypting it when Ansible executes with a valid password or key source.
 
-Có hai cách tổ chức dữ liệu mã hóa thường gặp:
+There are two common ways to organize encrypted data:
 
-- **Mã hóa toàn bộ tệp** bằng **ansible-vault encrypt**: thích hợp khi hầu hết nội dung của một tệp là nhạy cảm hoặc muốn che toàn bộ cấu trúc của tệp.
-- **Mã hóa một giá trị** bằng **ansible-vault encrypt_string**: thích hợp khi chỉ vài trường bí mật cần mã hóa, còn tên biến và cấu hình thông thường vẫn cần đọc, review và sửa dễ dàng.
+- **Encrypting an entire file** with **ansible-vault encrypt**: suitable when most of a file's contents are sensitive or when you want to hide the entire structure of the file.
+- **Encrypting a single value** with **ansible-vault encrypt_string**: suitable when only a few secret fields need encryption, while variable names and regular configuration still need to be easy to read, review, and edit.
 
-Bài thuộc chương **Ansible Vault** của module quản lý cấu hình hạ tầng bằng Ansible. Các ví dụ kết hợp Vault với inventory, biến YAML/Jinja2, playbook, roles, kiểm tra trước khi chạy và vận hành nhất quán trên nhiều máy.
+This lesson belongs to the **Ansible Vault** chapter of the infrastructure configuration management with Ansible module. The examples combine Vault with inventories, YAML/Jinja2 variables, playbooks, roles, pre-run checks, and consistent multi-machine operations.
 
-> **Phạm vi bảo vệ:** Vault mã hóa nội dung *khi lưu trữ* trong file hoặc repository. Khi playbook chạy, Ansible phải giải mã để dùng giá trị. Vault không tự che bí mật trong log, kết quả module, file đích, biến môi trường hoặc output từ lệnh khác.
+> **Protection scope:** Vault encrypts contents *at rest* in files or repositories. When a playbook runs, Ansible must decrypt values to use them. Vault does not automatically mask secrets in logs, module results, destination files, environment variables, or output from other commands.
 
-## 1. Chọn cách mã hóa nào?
+## 1. Which Encryption Approach Should You Choose?
 
-| Tiêu chí | Mã hóa toàn bộ tệp | Mã hóa một giá trị bằng encrypt_string |
+| Criterion | Whole-File Encryption | Single-Value Encryption with encrypt_string |
 | --- | --- | --- |
-| Lệnh chính | **ansible-vault encrypt path/to/file.yml** | **ansible-vault encrypt_string --name ten_bien** hoặc **--stdin-name ten_bien** |
-| Kết quả | File chứa dữ liệu mã hóa, bắt đầu bằng header Vault | Một cặp khóa YAML có giá trị dạng **!vault** và khối ciphertext |
-| Mức độ hiển thị khi review | Không thấy tên biến và cấu trúc YAML bên trong | Vẫn thấy tên biến, các trường không mã hóa và vị trí bí mật |
-| Phù hợp | File secrets riêng, credential bundle, dữ liệu nhạy cảm gần như toàn bộ | File group_vars/host_vars có cả cấu hình công khai lẫn một vài secrets |
-| Cách dùng trong playbook | Ansible đọc và giải mã file khi được nạp qua cơ chế hỗ trợ Vault | Ansible giải mã scalar **!vault** khi giá trị được sử dụng |
-| Bảo trì | Thường dùng **ansible-vault edit/view/rekey** để quản lý | Sửa các trường thường như YAML; khi đổi bí mật phải tạo lại khối **!vault** |
-| Rủi ro cần kiểm soát | Dễ che hết thay đổi nội dung trong Git diff | Có thể lộ bí mật ở phần YAML không được mã hóa hoặc trong comment |
+| Main command | **ansible-vault encrypt path/to/file.yml** | **ansible-vault encrypt_string --name var_name** or **--stdin-name var_name** |
+| Result | A file containing encrypted data, starting with a Vault header | A YAML key-value pair with a **!vault** tag and a ciphertext block |
+| Visibility during review | Variable names and internal YAML structure are hidden | Variable names, unencrypted fields, and secret locations remain visible |
+| Best suited for | Dedicated secrets files, credential bundles, mostly sensitive data | `group_vars`/`host_vars` files containing both public config and a few secrets |
+| Usage in playbooks | Ansible reads and decrypts the file when loaded via Vault-aware mechanisms | Ansible decrypts the **!vault** scalar when the value is used |
+| Maintenance | Typically managed with **ansible-vault edit/view/rekey** | Edit regular fields as YAML; when changing a secret, regenerate the **!vault** block |
+| Risks to control | Easy to obscure all content changes in Git diffs | Secrets may be exposed in unencrypted YAML parts or comments |
 
-Không có lựa chọn nào mặc định “an toàn hơn” trong mọi tình huống. Quyết định phụ thuộc vào ranh giới dữ liệu nhạy cảm, cách nhóm kiểm tra thay đổi, số lượng biến, quy trình quản lý khóa và nhu cầu vận hành.
+Neither option is inherently “more secure” in every situation. The decision depends on sensitive data boundaries, how the team reviews changes, the number of variables, key management workflows, and operational needs.
 
-## 2. Chuẩn bị mô hình ví dụ
+## 2. Preparing the Example Model
 
-Giả sử cần triển khai cấu hình cho nhóm máy **app**. Ứng dụng có một mật khẩu cơ sở dữ liệu mang tên biến **vault_app_db_password**. Cây thư mục project có thể như sau:
+Suppose you need to deploy configuration for the **app** host group. The application has a database password named **vault_app_db_password**. The project directory tree might look like this:
 
 ~~~text
 ansible-project/
@@ -40,7 +40,7 @@ ansible-project/
         └── vault.yml
 ~~~
 
-Inventory minh họa:
+Illustrative inventory:
 
 ~~~ini
 [prod:children]
@@ -51,67 +51,67 @@ app01 ansible_host=192.0.2.21 ansible_user=deploy
 app02 ansible_host=192.0.2.22 ansible_user=deploy
 ~~~
 
-Các địa chỉ **192.0.2.x** chỉ dùng trong tài liệu; hãy thay bằng thông tin kết nối thật. Trong ví dụ này, **app** là nhóm con của **prod**, nên host ở nhóm **app** cũng thuộc **prod**. Ansible có thể tự tìm các file hợp lệ trong **group_vars/prod/** khi inventory/playbook được tổ chức đúng đường dẫn.
+The **192.0.2.x** addresses are for documentation only; replace them with real connection details. In this example, **app** is a child group of **prod**, so hosts in **app** also belong to **prod**. Ansible can automatically locate valid files in **group_vars/prod/** when the inventory and playbook follow the right directory layout.
 
-Ví dụ dùng tên biến tiền tố **vault_** để phân biệt dữ liệu bí mật với cấu hình thông thường; đây là quy ước đặt tên, **không phải cơ chế bảo mật**. Người đọc nên giữ tên biến nhất quán giữa file Vault, playbook và role dùng giá trị đó.
+The example uses the **vault_** variable prefix to distinguish secret data from regular configuration; this is a naming convention, **not a security mechanism**. Keep variable names consistent across Vault files, playbooks, and roles that consume those values.
 
-### Hai thành phần mật khẩu khác nhau
+### Two Distinct Password Components
 
-- **Mật khẩu Vault**: cho phép Ansible giải mã ciphertext; không phải mật khẩu đăng nhập ứng dụng.
-- **Mật khẩu ứng dụng/cơ sở dữ liệu**: chính là nội dung bí mật được mã hóa rồi truyền cho task/module ở thời điểm cần dùng.
+- **Vault password**: allows Ansible to decrypt ciphertext; it is not the application login password.
+- **Application/database password**: the actual secret content that is encrypted and passed to tasks/modules when needed.
 
-Nếu mật khẩu Vault bị tiết lộ cùng file ciphertext, dữ liệu bên trong có nguy cơ bị giải mã. Cần bảo vệ cả file mã hóa, quyền truy cập repository và nguồn cung cấp khóa.
+If the Vault password is exposed alongside the ciphertext file, the data inside is at risk of decryption. Both encrypted files, repository access permissions, and key provisioning sources must be protected.
 
-## 3. Cách 1: mã hóa toàn bộ file YAML với ansible-vault encrypt
+## 3. Approach 1: Encrypting an Entire YAML File with ansible-vault encrypt
 
-Giả sử tạo file **group_vars/prod/vault.yml** ban đầu:
+Suppose you initially create **group_vars/prod/vault.yml**:
 
 ~~~yaml
-# group_vars/prod/vault.yml — chỉ dùng tạm thời trước khi mã hóa
+# group_vars/prod/vault.yml — temporary use only before encryption
 ---
 vault_app_db_password: "DEMO_ONLY_REPLACE_ME"
 vault_app_api_token: "DEMO_TOKEN_ONLY"
 ~~~
 
-Đây là các giá trị giả để học. Trong công việc thật, đừng commit tệp chứa mật khẩu chưa mã hóa và tránh để plaintext tồn tại trong bản sao lưu, terminal history hoặc công cụ đồng bộ.
+These are dummy values for learning. In real work, do not commit files containing unencrypted passwords and avoid leaving plaintext in backups, terminal history, or sync tools.
 
-Tại thư mục project, chạy:
+From the project directory, run:
 
 ~~~bash
 ansible-vault encrypt group_vars/prod/vault.yml --vault-id prod@prompt
 ~~~
 
-Lệnh yêu cầu mật khẩu Vault từ terminal và **ghi đè nội dung file bằng bản mã hóa**. Sau khi mã hóa, nội dung file không còn là YAML ở dạng đọc trực tiếp; đầu file sẽ có dạng tương tự:
+The command prompts for a Vault password from the terminal and **overwrites the file contents with the encrypted version**. After encryption, the file is no longer directly readable YAML; the top of the file will look similar to:
 
 ~~~text
 $ANSIBLE_VAULT;1.2;AES256;prod
-<những dòng ciphertext do Ansible Vault sinh ra>
+<lines of ciphertext generated by Ansible Vault>
 ~~~
 
-Dòng trong ngoặc nhọn là ký hiệu minh họa, **không phải ciphertext hợp lệ**. Không chép ví dụ này thay kết quả lệnh mã hóa.
+The line in angle brackets is an illustrative placeholder, **not valid ciphertext**. Do not copy this example in place of actual command output.
 
-**--vault-id prod@prompt** yêu cầu nguồn mật khẩu tương tác và gắn định danh Vault **prod** vào dữ liệu mã hóa. Khi dùng định danh này, phiên bản format Vault được ghi vào header có thể kèm nhãn **prod**. Định danh là một nhãn hỗ trợ lựa chọn khóa, **không phải ranh giới phân quyền độc lập**: chính khả năng nắm được mật khẩu giải mã mới quyết định quyền đọc dữ liệu.
+**--vault-id prod@prompt** requests an interactive password source and attaches the Vault identifier **prod** to the encrypted data. When using this identifier, the Vault format version written in the header can include the **prod** label. The identifier is a label to assist with key selection, **not an independent authorization boundary**: possessing the decryption password is what determines read access to the data.
 
-### Kiểm tra, xem và sửa file đã mã hóa
+### Checking, Viewing, and Editing Encrypted Files
 
 ~~~bash
-# Xem plaintext tại terminal mà không ghi file đã giải mã ra đĩa
+# View plaintext in the terminal without writing a decrypted file to disk
 ansible-vault view group_vars/prod/vault.yml --vault-id prod@prompt
 
-# Mở trình soạn thảo qua Ansible Vault rồi lưu lại ở dạng mã hóa
+# Open an editor via Ansible Vault and save back in encrypted form
 ansible-vault edit group_vars/prod/vault.yml --vault-id prod@prompt
 ~~~
 
-**view** đưa nội dung giải mã lên màn hình: màn hình chia sẻ, session recording và log terminal đều có thể làm lộ giá trị. **edit** tạo môi trường soạn thảo bản rõ trong quá trình chỉnh sửa; cần chú ý trình soạn thảo, thư mục tạm, swap file, backup và quyền truy cập trên control node.
+**view** prints decrypted content to the screen: screen sharing, session recording, and terminal logs can all expose the values. **edit** creates a temporary plaintext editing environment during modification; pay attention to the editor, temporary directories, swap files, backups, and permissions on the control node.
 
-Khi muốn ngừng mã hóa file, **ansible-vault decrypt** sẽ ghi bản rõ ra file. Đó là thay đổi nhạy cảm, nên chỉ dùng trong quy trình được kiểm soát; để đọc thông thường, ưu tiên **view** hoặc **edit**.
+When you want to stop encrypting a file, **ansible-vault decrypt** writes plaintext back to the file. That is a sensitive change, so only use it in a controlled workflow; for routine reading, prefer **view** or **edit**.
 
-### Sử dụng file đã mã hóa trong playbook
+### Using the Encrypted File in a Playbook
 
 ~~~yaml
 # site.yml
 ---
-- name: Cấu hình ứng dụng trên nhóm app
+- name: Configure application on the app group
   hosts: app
   become: true
   gather_facts: false
@@ -120,7 +120,7 @@ Khi muốn ngừng mã hóa file, **ansible-vault decrypt** sẽ ghi bản rõ r
     - group_vars/prod/vault.yml
 
   tasks:
-    - name: Tạo thư mục cấu hình
+    - name: Create configuration directory
       ansible.builtin.file:
         path: /etc/example-app
         state: directory
@@ -128,7 +128,7 @@ Khi muốn ngừng mã hóa file, **ansible-vault decrypt** sẽ ghi bản rõ r
         group: root
         mode: '0700'
 
-    - name: Triển khai cấu hình ứng dụng
+    - name: Deploy application configuration
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/example-app/app.conf
@@ -138,14 +138,14 @@ Khi muốn ngừng mã hóa file, **ansible-vault decrypt** sẽ ghi bản rõ r
       no_log: true
 ~~~
 
-Template minh họa:
+Illustrative template:
 
 ~~~jinja2
 # templates/app.conf.j2
 db_password={{ vault_app_db_password }}
 ~~~
 
-Chạy playbook và cung cấp khóa Vault:
+Run the playbook and supply the Vault key:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml \
@@ -153,25 +153,25 @@ ansible-playbook -i inventory.ini site.yml \
   --limit app01
 ~~~
 
-**vars_files** bảo đảm file bí mật được nạp theo đường dẫn minh họa. Nếu sử dụng khả năng tự nạp **group_vars/prod/**, không nhất thiết cần thêm **vars_files**, nhưng nên chọn một cách tổ chức rõ ràng và tránh định nghĩa trùng tên biến giữa nhiều nguồn.
+**vars_files** ensures the secret file is loaded from the illustrated path. If relying on automatic loading of **group_vars/prod/**, adding **vars_files** is not strictly necessary, though you should choose one clear organizational pattern and avoid defining the same variable name across multiple sources.
 
-**no_log: true** hạn chế Ansible hiển thị dữ liệu của task triển khai cấu hình. Quyền **mode: '0600'** bảo vệ file cấu hình trên managed node ở mức file permission. Tuy nhiên, file đích chứa mật khẩu **dạng bản rõ** vì ứng dụng cần đọc nó; hãy kiểm soát quyền hệ điều hành, backup, chính sách truy cập và vòng đời của secret.
+**no_log: true** restricts Ansible from displaying data for the configuration deployment task. **mode: '0600'** protects the configuration file on the managed node at the file-permission level. However, the destination file contains the password **in plaintext** because the application needs to read it; control OS permissions, backups, access policies, and the secret's lifecycle.
 
-## 4. Cách 2: mã hóa một scalar với ansible-vault encrypt_string
+## 4. Approach 2: Encrypting a Scalar with ansible-vault encrypt_string
 
-Trong thực tế, file group_vars có thể chứa rất nhiều cấu hình không nhạy cảm:
+In practice, a `group_vars` file can contain plenty of non-sensitive configuration:
 
 ~~~yaml
 ---
 app_port: 8080
 app_environment: production
 app_log_level: info
-# Chỉ riêng mật khẩu cần mã hóa.
+# Only the password needs encryption.
 ~~~
 
-Thay vì mã hóa toàn bộ file, có thể tạo một giá trị YAML dùng tag **!vault**. Lệnh **ansible-vault encrypt_string** hỗ trợ đầu vào chuỗi và có thể in ra một cặp khóa YAML sẵn để dán vào file cấu hình.
+Instead of encrypting the entire file, you can create a YAML value using the **!vault** tag. The **ansible-vault encrypt_string** command accepts string input and can print a YAML key-value pair ready to paste into the configuration file.
 
-### 4.1. Ví dụ giá trị giả có thể nhập trực tiếp
+### 4.1. Dummy Value Example Entered Directly
 
 ~~~bash
 ansible-vault encrypt_string \
@@ -180,24 +180,24 @@ ansible-vault encrypt_string \
   'DEMO_ONLY_NOT_A_SECRET'
 ~~~
 
-Giá trị **DEMO_ONLY_NOT_A_SECRET** là dữ liệu giả. **Không truyền mật khẩu thật trực tiếp trong đối số dòng lệnh** vì chúng có thể xuất hiện trong shell history, process listing, log thu thập lệnh hoặc công cụ giám sát.
+The value **DEMO_ONLY_NOT_A_SECRET** is dummy data. **Do not pass real passwords directly in command-line arguments**, as they can appear in shell history, process listings, command-capture logs, or monitoring tools.
 
-Đầu ra sẽ có **cấu trúc** tương tự:
+The output will have a **structure** similar to:
 
 ~~~yaml
 vault_app_db_password: !vault |
           $ANSIBLE_VAULT;1.2;AES256;prod
-          <ciphertext-do-cong-cu-sinh-ra>
+          <tool-generated-ciphertext>
 ~~~
 
-Đây chỉ là sơ đồ cấu trúc, **không chạy được** vì placeholder không phải ciphertext thật. Khi thực hành, phải dùng **nguyên vẹn đầu ra thật** mà lệnh tạo ra, bao gồm khoảng thụt đầu dòng YAML và các dòng bản mã.
+This is only a structural diagram and **cannot be executed** because the placeholder is not real ciphertext. When practicing, use the **exact real output** generated by the command, including YAML indentation and ciphertext lines.
 
-### 4.2. Không đặt bí mật trong command history
+### 4.2. Avoiding Secrets in Command History
 
-Trong shell Bash, có thể đọc bí mật ẩn ký tự, sau đó gửi trực tiếp qua stdin:
+In a Bash shell, you can read a secret with masked input and pipe it directly via stdin:
 
 ~~~bash
-read -r -s -p "Nhập bí mật ứng dụng: " APP_SECRET
+read -r -s -p "Enter application secret: " APP_SECRET
 printf '\n'
 printf '%s' "$APP_SECRET" | ansible-vault encrypt_string \
   --vault-id prod@prompt \
@@ -205,68 +205,68 @@ printf '%s' "$APP_SECRET" | ansible-vault encrypt_string \
 unset APP_SECRET
 ~~~
 
-Giải thích:
+Explanation:
 
-- **read -r -s** đọc bí mật từ terminal mà không hiển thị ký tự nhập.
-- **printf '%s'** gửi chính xác chuỗi, không tự thêm ký tự xuống dòng vào cuối giá trị. Dùng **echo** có thể tạo thêm newline, ảnh hưởng đến password/token.
-- **--stdin-name vault_app_db_password** đọc chuỗi từ stdin và đặt tên cho khóa YAML ở đầu ra.
-- **unset APP_SECRET** xóa shell variable sau khi sử dụng; không bảo đảm xóa được mọi bản sao trong bộ nhớ hệ điều hành.
+- **read -r -s** reads the secret from the terminal without echoing characters.
+- **printf '%s'** sends the exact string without automatically appending a trailing newline. Using **echo** can add a newline, affecting passwords/tokens.
+- **--stdin-name vault_app_db_password** reads the string from stdin and names the YAML key in the output.
+- **unset APP_SECRET** removes the shell variable after use; it does not guarantee erasing all copies from OS memory.
 
-Cách nhập này giảm nguy cơ lộ bí mật qua đối số lệnh nhưng không biến shell thông thường thành kho lưu bí mật tuyệt đối. Trên CI, nên dùng nguồn secret được quản lý và truyền cho bước mã hóa qua cơ chế an toàn của nền tảng.
+This input method reduces the risk of exposing secrets via command arguments, though it does not turn a regular shell into an absolute secret vault. On CI, use a managed secret source and pass it to the encryption step via the platform's secure mechanism.
 
-Một biến thể tương tác là:
+An interactive variant is:
 
 ~~~bash
 ansible-vault encrypt_string --vault-id prod@prompt \
   --stdin-name vault_app_db_password
 ~~~
 
-Khi đó lệnh đọc từ stdin cho đến EOF. Cách gửi EOF phụ thuộc shell/terminal (trên Unix thường là **Ctrl+D**). Cần lưu ý việc nhập trực tiếp có thể hiện ký tự lên terminal nếu terminal không được đặt ở chế độ ẩn.
+Here the command reads from stdin until EOF. How EOF is sent depends on the shell/terminal (on Unix, usually **Ctrl+D**). Note that typing directly may echo characters to the terminal if the terminal is not set to hidden mode.
 
-### 4.3. Dán ciphertext vào YAML và giữ nguyên phần cấu hình công khai
+### 4.3. Pasting Ciphertext into YAML While Keeping Public Configuration Readable
 
-Sau khi chạy **encrypt_string**, dán đầu ra thật vào **group_vars/prod/main.yml**:
+After running **encrypt_string**, paste the real output into **group_vars/prod/main.yml**:
 
 ~~~yaml
 ---
 app_port: 8080
 app_environment: production
 
-# Dán toàn bộ cặp khóa sinh ra bởi encrypt_string vào đây:
+# Paste the full key-value pair generated by encrypt_string here:
 # vault_app_db_password: !vault |
 #           $ANSIBLE_VAULT;1.2;AES256;prod
-#           ...ciphertext thực tế...
+#           ...actual ciphertext...
 ~~~
 
-Trong ví dụ trên, các dòng bắt đầu bằng **#** chỉ là chú thích minh họa vị trí. Phải thay chúng bằng **giá trị thật do lệnh sinh ra**; một tệp chỉ có comment sẽ không tạo biến **vault_app_db_password**.
+In the example above, lines starting with **#** are only comments illustrating placement. Replace them with the **actual value generated by the command**; a file containing only comments will not define the **vault_app_db_password** variable.
 
-Sau khi dán, file vẫn là YAML đọc được:
+After pasting, the file remains readable YAML:
 
-- **app_port** và **app_environment** ở dạng bản rõ.
-- **vault_app_db_password** là scalar có tag **!vault**.
-- Bản mã được đặt trong block scalar YAML bắt đầu bằng dấu **|**.
+- **app_port** and **app_environment** are in plaintext.
+- **vault_app_db_password** is a scalar tagged with **!vault**.
+- The ciphertext is placed inside a YAML block scalar starting with **|**.
 
-Giữ nguyên tag **!vault**, dấu **|**, indentation và các dòng ciphertext. Nếu thụt dòng sai, YAML có thể lỗi parse hoặc Ansible không nhận đúng bản mã.
+Preserve the **!vault** tag, the **|** symbol, the indentation, and the ciphertext lines. Incorrect indentation can cause YAML parse errors or prevent Ansible from recognizing the ciphertext properly.
 
-**Điểm khác biệt thiết yếu:** với **encrypt_string**, chỉ phần giá trị được mã hóa; tên biến **vault_app_db_password** vẫn hiện trong Git diff. Không đưa tên tài khoản đặc biệt nhạy cảm, token thật hoặc phần bí mật khác vào key, comment hay biến không mã hóa.
+**Essential difference:** with **encrypt_string**, only the value portion is encrypted; the variable name **vault_app_db_password** remains visible in Git diffs. Do not place especially sensitive account names, real tokens, or other secrets in keys, comments, or unencrypted variables.
 
-### 4.4. Sử dụng biến !vault trong task hoặc role
+### 4.4. Using a !vault Variable in Tasks or Roles
 
-Khi Ansible nạp YAML chứa **!vault** bằng cơ chế hỗ trợ Vault và nhận đúng mật khẩu, task có thể dùng biến như các biến thông thường:
+When Ansible loads YAML containing **!vault** through a Vault-aware mechanism and receives the correct password, tasks can use the variable like any normal variable:
 
 ~~~yaml
 ---
-- name: Dùng mật khẩu từ biến mã hóa
+- name: Use password from encrypted variable
   hosts: app
   become: true
   tasks:
-    - name: Bảo đảm thư mục cấu hình tồn tại
+    - name: Ensure configuration directory exists
       ansible.builtin.file:
         path: /etc/example-app
         state: directory
         mode: '0700'
 
-    - name: Ghi credential cho ứng dụng
+    - name: Write credential for application
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/example-app/app.conf
@@ -274,34 +274,34 @@ Khi Ansible nạp YAML chứa **!vault** bằng cơ chế hỗ trợ Vault và n
       no_log: true
 ~~~
 
-Nếu file chứa scalar **!vault** nằm ở **group_vars/prod/main.yml**, Ansible có thể tự nạp biến đó cho host thuộc nhóm **prod**. Task triển khai không cần biết giá trị được mã hóa theo kiểu toàn bộ file hay scalar; nó tham chiếu **vault_app_db_password**.
+If the file containing the **!vault** scalar is at **group_vars/prod/main.yml**, Ansible can automatically load that variable for hosts belonging to the **prod** group. The deployment task does not need to know whether the value was encrypted at the file level or scalar level; it simply references **vault_app_db_password**.
 
-Chạy với cùng định danh Vault:
+Run with the same Vault identifier:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml \
   --vault-id prod@prompt --limit app01
 ~~~
 
-**Lưu ý:** ví dụ dùng file **group_vars/prod/main.yml** ở đây là phương án *thay thế* cho cách mã hóa toàn bộ file ở mục 3. Không nên đồng thời định nghĩa **vault_app_db_password** ở hai file của cùng nhóm, vì thứ tự nạp và precedence có thể khiến một giá trị ghi đè giá trị khác. Hãy chọn một nơi định nghĩa duy nhất cho mỗi secret.
+**Note:** using **group_vars/prod/main.yml** here is an *alternative* to encrypting the whole file in section 3. Do not define **vault_app_db_password** simultaneously in both files of the same group, because load order and precedence can cause one value to override the other. Choose a single definition location for each secret.
 
-## 5. Vault ID, nguồn khóa và phạm vi môi trường
+## 5. Vault ID, Key Sources, and Environment Scope
 
-Với một hệ thống có môi trường **dev**, **staging** và **prod**, nên tránh dùng chung một khóa Vault cho tất cả dữ liệu nhạy cảm nếu chính sách truy cập yêu cầu tách biệt. Có thể đặt nhãn và cung cấp các nguồn mật khẩu khác nhau:
+In a system with **dev**, **staging**, and **prod** environments, avoid sharing one Vault key across all sensitive data if access policy requires separation. You can assign labels and supply different password sources:
 
 ~~~bash
-# Ví dụ mã hóa một file thuộc môi trường dev
+# Example encrypting a file belonging to the dev environment
 ansible-vault encrypt group_vars/dev/vault.yml \
   --vault-id dev@prompt
 
-# Ví dụ mã hóa một file thuộc môi trường prod
+# Example encrypting a file belonging to the prod environment
 ansible-vault encrypt group_vars/prod/vault.yml \
   --vault-id prod@prompt
 ~~~
 
-Những đường dẫn là minh họa; chúng phải tồn tại và chứa YAML hợp lệ trước khi chạy lệnh **encrypt**.
+These paths are illustrative; they must exist and contain valid YAML before running the **encrypt** command.
 
-Khi chạy playbook cần đọc nhiều nhóm secret, có thể cung cấp nhiều Vault ID:
+When running a playbook that needs to read multiple secret groups, multiple Vault IDs can be supplied:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml \
@@ -309,130 +309,130 @@ ansible-playbook -i inventory.ini site.yml \
   --vault-id prod@prompt
 ~~~
 
-Nhãn **dev**, **prod** giúp Ansible ưu tiên nguồn khóa phù hợp theo header Vault và giúp người vận hành hiểu nguồn khóa nào được dùng. **Đừng xem nhãn là biện pháp cách ly bảo mật**: tùy cấu hình, Ansible có thể thử các mật khẩu khả dụng để giải mã dữ liệu. Biện pháp phân quyền thực sự nằm ở việc **quản lý riêng các mật khẩu và người/hệ thống được phép nhận chúng**.
+The **dev** and **prod** labels help Ansible prioritize matching key sources according to the Vault header and help operators understand which key source is being used. **Do not treat labels as a security isolation measure**: depending on configuration, Ansible may try available passwords to decrypt data. Real access control lies in **managing passwords separately and controlling which people/systems are permitted to receive them**.
 
-Ansible còn hỗ trợ nguồn khóa dạng file hoặc script thay vì luôn nhập tương tác, ví dụ **--vault-id prod@/path/to/vault-password-source**. Tệp/script chứa hoặc cung cấp khóa phải có quyền truy cập chặt chẽ, không commit vào Git, không để lọt vào log hoặc artifact CI. Đối với tự động hóa, tích hợp một secret manager phù hợp thường giúp cấp phát, thu hồi và kiểm toán quyền truy cập tốt hơn.
+Ansible also supports file or script key sources instead of always prompting interactively, for example **--vault-id prod@/path/to/vault-password-source**. The file/script containing or providing the key must have strict access permissions, never be committed to Git, and never leak into logs or CI artifacts. For automation, integrating an appropriate secret manager generally provides better provisioning, revocation, and access auditing.
 
-### Nếu quên khóa hoặc không có quyền truy cập
+### If a Key Is Forgotten or Access Is Unavailable
 
-Vault **không có cơ chế giải mã hợp lệ mà không có khóa thích hợp**. Không nên giải quyết bằng cách ghi mật khẩu Vault vào playbook. Trường hợp mất khóa phải xử lý theo chính sách sao lưu và quản lý bí mật của tổ chức; nếu nghi khóa lộ, cần thay khóa và cân nhắc **xoay vòng chính các credential ứng dụng** đã được bảo vệ.
+Vault **has no legitimate decryption mechanism without the appropriate key**. Do not work around this by putting the Vault password into a playbook. Lost keys must be handled according to the organization's backup and secret management policies; if key compromise is suspected, rotate the key and consider **rotating the underlying application credentials** that were protected.
 
-## 6. Khi cần chỉnh sửa, xoay vòng và chuyển cách tổ chức
+## 6. When You Need to Edit, Rotate, or Change Organization
 
-### Tệp được mã hóa toàn bộ
+### Whole-File Encrypted Files
 
-Dùng **view** để xem có kiểm soát, **edit** để chỉnh và lưu mã hóa. Khi cần thay khóa mã hóa, dùng **ansible-vault rekey** với nguồn khóa cũ và mới phù hợp. Việc đổi mật khẩu Vault (mã hóa lại ciphertext) **không tự đổi mật khẩu cơ sở dữ liệu hoặc token bên trong**.
+Use **view** for controlled inspection, and **edit** to modify and re-save encrypted. When changing the encryption key, use **ansible-vault rekey** with appropriate old and new key sources. Changing the Vault password (re-encrypting ciphertext) **does not automatically change database passwords or tokens inside**.
 
-Không sửa trực tiếp dòng ciphertext bằng trình soạn thảo thông thường vì thay một ký tự có thể khiến dữ liệu không thể giải mã.
+Do not edit ciphertext lines directly in a normal text editor because changing a single character can render the data undecryptable.
 
-### Một giá trị mã hóa bằng encrypt_string
+### Single Values Encrypted with encrypt_string
 
-Để đổi mật khẩu ứng dụng:
+To rotate an application password:
 
-1. Cập nhật credential ở dịch vụ/secret manager nguồn theo quy trình.
-2. Chạy lại **ansible-vault encrypt_string** với giá trị mới và Vault ID phù hợp.
-3. Thay toàn bộ khối **!vault** của biến tương ứng trong YAML bằng đầu ra mới.
-4. Kiểm tra YAML, triển khai trên phạm vi nhỏ và xác minh ứng dụng nhận đúng credential.
-5. Thu hồi credential cũ sau khi xác nhận migration hoàn thành.
+1. Update the credential in the source service/secret manager following your procedure.
+2. Re-run **ansible-vault encrypt_string** with the new value and appropriate Vault ID.
+3. Replace the entire **!vault** block of the corresponding variable in YAML with the new output.
+4. Validate YAML, deploy on a small scope, and verify the application picks up the new credential.
+5. Revoke the old credential after confirming migration completion.
 
-Nếu chỉ sửa các trường như **app_port** hoặc **app_environment**, không cần tạo lại ciphertext của **vault_app_db_password**. Đây là lợi ích lớn của mã hóa từng giá trị khi thường xuyên review cấu hình không nhạy cảm.
+If you only edit fields like **app_port** or **app_environment**, there is no need to regenerate the ciphertext for **vault_app_db_password**. This is a major advantage of per-value encryption when non-sensitive configuration is reviewed frequently.
 
-### So sánh thay đổi qua Git
+### Reviewing Changes via Git
 
-Với file Vault toàn phần, Git thường chỉ hiển thị ciphertext đổi; không thể review giá trị bí mật như diff YAML thông thường. Với **!vault**, các thay đổi của biến công khai vẫn có thể review độc lập, nhưng thay đổi ciphertext không tiết lộ nội dung bên trong. Cần có quy trình review secret riêng (ai thay, lý do, version, xác nhận ứng dụng đã đổi khóa), không yêu cầu đưa plaintext vào pull request.
+With whole-file Vault files, Git usually only shows changed ciphertext; secret values cannot be reviewed like a normal YAML diff. With **!vault**, changes to public variables can still be reviewed independently, while ciphertext changes do not reveal inner contents. A dedicated secret review process is required (who changed it, why, version, confirmation that the application rotated the key), without asking for plaintext in pull requests.
 
-Nếu một bí mật **đã từng được commit ở dạng bản rõ**, mã hóa lại file hiện tại **không xóa được bản rõ trong lịch sử Git** hoặc bản sao đã đồng bộ. Phải xem secret đó có nguy cơ bị lộ, xoay vòng credential và xử lý lịch sử/bản sao theo quy trình ứng cứu phù hợp.
+If a secret **was ever committed in plaintext**, encrypting the current file **does not remove the plaintext from Git history** or synced copies. That secret must be treated as potentially exposed; rotate the credential and handle history/copies per appropriate incident response procedures.
 
-## 7. Kiểm tra trước khi áp dụng trên nhiều máy
+## 7. Pre-Run Checks Before Applying Across Multiple Machines
 
-Vault chỉ đảm nhận việc giải mã, không thay thế những bước kiểm tra Ansible bình thường. Với playbook dùng các file Vault, áp dụng quy trình kiểm soát phạm vi:
+Vault only handles decryption; it does not replace standard Ansible checks. For playbooks using Vault files, follow a scope-control workflow:
 
 ~~~bash
-# Kiểm tra playbook cùng nguồn khóa cần thiết
+# Validate playbook together with the required key source
 ansible-playbook -i inventory.ini site.yml \
   --vault-id prod@prompt --syntax-check
 
-# Xác định host đích, không triển khai thay đổi
+# Identify target hosts without deploying changes
 ansible-playbook -i inventory.ini site.yml \
   --vault-id prod@prompt --limit app01 --list-hosts
 
-# Thử mô phỏng trên một host trước khi chạy thật
+# Dry-run on one host before actual execution
 ansible-playbook -i inventory.ini site.yml \
   --vault-id prod@prompt --limit app01 --check
 
-# Sau khi xác minh phạm vi, chạy thật trên một host
+# After verifying scope, run against one host
 ansible-playbook -i inventory.ini site.yml \
   --vault-id prod@prompt --limit app01
 ~~~
 
-**--syntax-check** phát hiện một số lỗi cú pháp/cấu trúc; không xác nhận ứng dụng kết nối được cơ sở dữ liệu. **--check** giúp dự đoán thay đổi khi module hỗ trợ, nhưng không luôn mô phỏng đầy đủ các bước tạo file hoặc command. Nếu kết hợp **--diff**, phải xem xét dữ liệu cấu hình có chứa secret; **no_log: true** ở task nhạy cảm giúp giảm nguy cơ lộ thông tin, song vẫn cần cấu hình logging an toàn.
+**--syntax-check** catches certain syntax/structural errors; it does not verify that the application can connect to the database. **--check** predicts changes when modules support it, but does not always fully simulate file creation or command steps. If combined with **--diff**, review whether configuration data contains secrets; **no_log: true** on sensitive tasks reduces information exposure, though secure logging configuration is still required.
 
-Lưu ý liên hệ với roles và collections:
+Notes regarding roles and collections:
 
-- Role chỉ nên yêu cầu **tên biến** và mô tả cách truyền secret trong README; tránh đóng cứng password/token trong **defaults/main.yml**, templates hoặc code.
-- Khi nhiều host dùng chung biến nhóm, **group_vars** giúp áp dụng nhất quán. Nếu mỗi host dùng credential riêng, cân nhắc **host_vars** hoặc một nguồn secret manager có cơ chế lấy bí mật theo host.
-- Nếu playbook dùng **--tags** hoặc **--skip-tags**, task xử lý secret vẫn bị ảnh hưởng bởi bộ lọc tag; mã hóa không làm task được chạy tự động.
-- Vai trò của Vault kết thúc ở bước bảo vệ dữ liệu lưu trữ và cung cấp plaintext hợp lệ cho Ansible. Quyền trên file đích, lịch sử backup, secret trong process và chính sách network vẫn phải được quản lý riêng.
+- Roles should only require **variable names** and document how to pass secrets in README; avoid hardcoding passwords/tokens in **defaults/main.yml**, templates, or code.
+- When multiple hosts share group variables, **group_vars** ensures consistent application. If each host uses its own credential, consider **host_vars** or a secret manager capable of fetching per-host secrets.
+- If a playbook uses **--tags** or **--skip-tags**, tasks handling secrets are still affected by tag filtering; encryption does not make a task run automatically.
+- Vault's role ends at protecting stored data and supplying valid plaintext to Ansible. Permissions on destination files, backup history, secrets in processes, and network policies must still be managed separately.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Ansible báo thiếu mật khẩu để giải mã dữ liệu Vault | Chưa truyền **--vault-id** hoặc **--ask-vault-pass** theo cách phù hợp | Truyền nguồn khóa đúng với file được nạp. |
-| Có nguồn mật khẩu nhưng giải mã thất bại | Mật khẩu sai, file hỏng hoặc không trùng dữ liệu đã mã hóa | Xác nhận Vault ID, mật khẩu, nguồn khóa và tính toàn vẹn file. |
-| YAML lỗi ngay sau khi dán kết quả **encrypt_string** | Thiếu **!vault**, sai indentation hoặc cắt mất dòng ciphertext | Dán đầy đủ đầu ra lệnh và kiểm tra cấu trúc YAML. |
-| Biến không tồn tại khi task chạy | Đặt file sai **group_vars/host_vars**, sai tên group hoặc quên nạp bằng **vars_files** | Kiểm tra inventory, đường dẫn biến và tên tham chiếu trong playbook. |
-| Secret đổi nhưng ứng dụng vẫn dùng giá trị cũ | Có nhiều nguồn biến trùng tên hoặc dịch vụ chưa đọc lại cấu hình | Kiểm tra variable precedence, handlers và cơ chế reload/restart. |
-| Ciphertext có nhãn **prod** nhưng vẫn giải mã được bằng khóa ở nguồn khác | Vault ID chủ yếu là nhãn gợi ý chọn khóa | Tách khóa thực sự và kiểm soát quyền cấp phát, không dựa vào nhãn. |
-| Log/diff hiển thị mật khẩu sau khi triển khai | Vault không tự ẩn plaintext sau giải mã | Dùng **no_log**, giới hạn thông tin log và bảo vệ file đích. |
-| Vẫn tìm thấy password trong Git history | Bí mật đã được commit trước khi mã hóa | Xoay vòng credential và xử lý dấu vết theo quy trình bảo mật. |
-| Mật khẩu có ký tự xuống dòng ngoài ý muốn | Dùng **echo** hoặc nhập stdin chứa newline | Chú ý byte đầu vào; **printf '%s'** tránh thêm newline cuối. |
+| Ansible reports missing password to decrypt Vault data | Did not pass **--vault-id** or **--ask-vault-pass** appropriately | Pass the right key source for the loaded file. |
+| Password source provided, but decryption fails | Wrong password, corrupted file, or mismatch with encrypted data | Verify Vault ID, password, key source, and file integrity. |
+| YAML error immediately after pasting **encrypt_string** output | Missing **!vault**, wrong indentation, or truncated ciphertext lines | Paste the full command output and check YAML structure. |
+| Variable undefined when task runs | File placed in wrong **group_vars/host_vars**, wrong group name, or omitted from **vars_files** | Check inventory, variable path, and reference name in playbook. |
+| Secret changed, yet application still uses old value | Multiple variable sources share the same name or service has not reloaded config | Check variable precedence, handlers, and reload/restart mechanisms. |
+| Ciphertext labeled **prod** still decrypts using a key from another source | Vault ID is mainly a hint for key selection | Separate actual keys and control distribution permissions rather than relying on labels. |
+| Logs/diffs display password after deployment | Vault does not automatically hide plaintext after decryption | Use **no_log**, restrict logged information, and protect destination files. |
+| Password still found in Git history | Secret was committed before encryption | Rotate the credential and handle traces per security procedures. |
+| Password has unintended trailing newline | Used **echo** or stdin input included a newline | Pay attention to input bytes; **printf '%s'** avoids adding a trailing newline. |
 
-### Vì sao không nên kiểm tra bằng debug?
+### Why You Should Not Verify Using Debug
 
-Lệnh sau có thể làm lộ giá trị giải mã vào đầu ra playbook:
+The following task can expose decrypted values in playbook output:
 
 ~~~yaml
-# KHÔNG dùng với credential thật:
-- name: In bí mật ra log
+# DO NOT use with real credentials:
+- name: Print secret to log
   ansible.builtin.debug:
     var: vault_app_db_password
 ~~~
 
-Để xác minh một secret đã được nạp, hãy kiểm tra **kết quả của thao tác sử dụng secret** (ví dụ dịch vụ xác thực thành công) qua task có **no_log** hoặc kiểm tra hậu điều kiện không in secret. Việc ghi lại bí mật để “debug cho nhanh” làm vô hiệu hóa lợi ích bảo vệ lưu trữ của Vault.
+To verify a secret was loaded, check the **outcome of an operation using the secret** (for instance, successful service authentication) via a task with **no_log** or a postcondition check that does not print the secret. Logging a secret for “quick debugging” negates the at-rest protection benefit of Vault.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-### Bài 1 — Chọn phạm vi mã hóa
+### Exercise 1 — Choosing Encryption Scope
 
-Một nhóm có file YAML gồm **http_port**, **log_level**, **database_password** và **api_token**. Hãy chọn giữa mã hóa toàn tệp và **encrypt_string** cho hai tình huống: nhóm thường xuyên review cổng/log level; hoặc toàn bộ file là bundle credential không cần review tên trường. Giải thích đánh đổi về khả năng đọc Git diff.
+A team has a YAML file containing **http_port**, **log_level**, **database_password**, and **api_token**. Choose between whole-file encryption and **encrypt_string** for two scenarios: the team frequently reviews ports/log levels; or the entire file is a credential bundle where field names need no review. Explain the Git diff readability trade-offs.
 
-### Bài 2 — Tạo và sử dụng file Vault
+### Exercise 2 — Creating and Using a Vault File
 
-Tạo một project thử nghiệm với inventory localhost và file **vars/secrets.yml** chứa một **giá trị giả**. Mã hóa file bằng **ansible-vault encrypt**, nạp qua **vars_files** rồi gọi một task kiểm tra không in giá trị ra log. Xác nhận điều gì xảy ra nếu bỏ tham số cung cấp Vault ID.
+Create a test project with a localhost inventory and a **vars/secrets.yml** file containing a **dummy value**. Encrypt the file using **ansible-vault encrypt**, load it via **vars_files**, and run a check task that does not print the value to logs. Verify what happens if the Vault ID parameter is omitted.
 
-### Bài 3 — Mã hóa một scalar
+### Exercise 3 — Encrypting a Scalar
 
-Sử dụng **encrypt_string --stdin-name** tạo biến **vault_service_token** từ giá trị giả. Dán kết quả vào YAML cùng biến thông thường **service_port**. Kiểm tra YAML còn đọc được và **service_port** vẫn hiện rõ, trong khi token không hiển thị plaintext.
+Use **encrypt_string --stdin-name** to create the variable **vault_service_token** from a dummy value. Paste the result into YAML alongside a regular variable **service_port**. Verify that the YAML remains readable and **service_port** is still visible in plaintext, while the token does not show plaintext.
 
-### Bài 4 — Phát hiện rủi ro lộ bí mật
+### Exercise 4 — Spotting Secret Exposure Risks
 
-Xem xét chuỗi lệnh sau:
+Examine the following command:
 
 ~~~bash
 ansible-vault encrypt_string --name api_token 'REAL_SECRET_SHOULD_NOT_BE_HERE'
 ~~~
 
-Hãy chỉ ra các kênh có thể làm lộ giá trị và viết lại quy trình bằng stdin, prompt hoặc cơ chế truyền secret của CI. Giải thích vì sao vẫn phải kiểm soát output/log sau khi giải mã.
+Identify the channels that could expose the value and rewrite the workflow using stdin, prompt, or a CI secret-passing mechanism. Explain why output/logs must still be controlled after decryption.
 
-### Bài 5 — Vận hành hai môi trường
+### Exercise 5 — Operating Two Environments
 
-Tạo **dev** và **prod** với Vault ID riêng. Thiết kế vị trí file, tên biến, nguồn khóa và lệnh chạy cho một host mỗi môi trường. Nêu cách ngăn người không được cấp quyền production sử dụng khóa production, kể cả khi họ đọc được ciphertext trong repository.
+Create **dev** and **prod** with separate Vault IDs. Design file locations, variable names, key sources, and run commands for one host per environment. State how to prevent unauthorized users from using the production key even if they can read the ciphertext in the repository.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- Dùng **ansible-vault encrypt** khi muốn mã hóa toàn bộ file; dùng **ansible-vault encrypt_string** khi cần giữ YAML dễ đọc và chỉ mã hóa một số scalar.
-- Với **encrypt_string**, phải giữ nguyên đầu ra **!vault |** cùng toàn bộ ciphertext; với file mã hóa toàn phần, dùng **view/edit** để đọc hoặc sửa thông qua Vault.
-- Chạy playbook với **--vault-id** hoặc nguồn mật khẩu tương ứng để Ansible giải mã dữ liệu trước khi module sử dụng.
-- Phân biệt **mật khẩu Vault** và **credential ứng dụng**; thay khóa mã hóa không đồng nghĩa đổi credential bên trong.
-- Vault bảo vệ dữ liệu lúc lưu trữ. Vẫn phải kiểm soát **no_log**, quyền file đích, quản lý khóa, Git history, CI và việc phân phối bí mật khi vận hành nhiều máy.
+- Use **ansible-vault encrypt** when you want to encrypt an entire file; use **ansible-vault encrypt_string** when you need to keep YAML readable and only encrypt specific scalars.
+- With **encrypt_string**, preserve the **!vault |** output along with all ciphertext; with whole-file encryption, use **view/edit** to read or modify through Vault.
+- Run playbooks with **--vault-id** or a corresponding password source so Ansible decrypts data before modules use it.
+- Distinguish between the **Vault password** and **application credentials**; rotating the encryption key does not rotate credentials inside.
+- Vault protects data at rest. You must still control **no_log**, destination file permissions, key management, Git history, CI, and secret distribution across multi-machine operations.

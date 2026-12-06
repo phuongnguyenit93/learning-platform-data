@@ -1,47 +1,47 @@
-# Phân trang theo độ lệch hoặc theo con trỏ tùy khả năng của kho
+# Offset vs. Cursor Pagination Based on Store Capabilities
 
-## 1. Vì sao phân trang là quyết định về truy vấn và mô hình dữ liệu?
+## 1. Why Pagination Is Both a Query and a Data Modeling Decision
 
-Một API Java trả danh sách có thể bắt đầu bằng ý tưởng đơn giản: lấy tất cả kết quả rồi cắt thành từng nhóm 20 bản ghi. Khi tập dữ liệu tăng lên hàng triệu đối tượng, cách làm này gây tốn bộ nhớ, truyền tải không cần thiết, độ trễ cao và có thể bỏ qua cơ chế chỉ mục của cơ sở dữ liệu. Ngay cả khi đã đẩy `LIMIT` xuống kho, lựa chọn cách đi tới trang tiếp theo cũng có ảnh hưởng lớn.
+A Java API returning a list might start with a simple idea: fetch all results and slice them into chunks of 20 records. When the dataset grows to millions of objects, this approach wastes memory, causes unnecessary network transfer, increases latency, and bypasses database indexing mechanisms. Even after pushing `LIMIT` down to the store, choosing how to advance to the next page has a major impact.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta khảo sát truy cập NoSQL từ Java tới **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column) và **Neo4j** (graph). Các kho này có mô hình sắp xếp, phân vùng, chỉ mục và API phân trang khác nhau. Vì thế, câu hỏi đúng là:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we examine NoSQL access from Java to **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column), and **Neo4j** (graph). These stores differ in ordering, partitioning, indexing, and pagination APIs. Therefore, the right question is:
 
-> Ứng dụng cần duyệt dữ liệu theo thứ tự và độ nhất quán nào, ở quy mô nào, và kho hiện tại hỗ trợ cơ chế lấy trang nào hiệu quả?
+> In what order and consistency, at what scale, does the application need to iterate data, and which paging mechanism does the current store support efficiently?
 
-Bài học thuộc chương **Truy vấn và chỉ mục**, tập trung vào hai nhóm kỹ thuật:
+This lesson in the **Queries and Indexes** chapter focuses on two families of techniques:
 
-- **Phân trang theo độ lệch** (*offset pagination*): chọn trang qua số bản ghi cần bỏ qua.
-- **Phân trang theo con trỏ** (*cursor pagination*): chọn trang tiếp theo từ vị trí đã xác định; có thể dùng khóa sắp xếp (*keyset*) hoặc trạng thái phân trang do driver/kho cung cấp.
+- **Offset pagination**: select a page by the number of records to skip.
+- **Cursor pagination**: select the next page from an identified position; this can use sort keys (*keyset*) or a pagination state supplied by the driver/store.
 
-Hai từ **cursor** và **keyset** có liên quan nhưng không đồng nghĩa. Keyset dùng giá trị khóa của bản ghi cuối làm ranh giới; **opaque paging state** do Cassandra driver cung cấp là một loại con trỏ khác. Cách triển khai phải phụ thuộc mô hình kho và cam kết của ứng dụng.
+The terms **cursor** and **keyset** are related but not synonymous. Keyset uses the key values of the last record as a boundary; an **opaque paging state** returned by the Cassandra driver is a different kind of cursor. Implementation must match the store's model and the application's guarantees.
 
-Sau bài này, bạn có thể thiết kế hợp đồng phân trang Java, viết truy vấn phù hợp với từng kho, xử lý bản ghi được thêm/xóa/sửa giữa các trang, bảo vệ token con trỏ và kiểm thử tính đúng đắn cùng hiệu năng.
+After this lesson, you will be able to design Java pagination contracts, write store-appropriate queries, handle records inserted/deleted/updated between pages, secure cursor tokens, and test both correctness and performance.
 
-## 2. Chốt hợp đồng nghiệp vụ trước khi chọn kiểu phân trang
+## 2. Lock Down the Business Contract Before Choosing a Pagination Style
 
-Giả sử khách hàng muốn xem lịch sử đơn hàng. Một hợp đồng chưa đầy đủ là “trả danh sách đơn theo trang”. Hợp đồng có thể viết chính xác hơn:
+Suppose a customer wants to view order history. An incomplete contract is “return paginated orders”. A more exact contract can be written as:
 
-> Với `customerId` đã được xác thực, trả tối đa 20 đơn mới nhất theo `createdAt` giảm dần; nếu bằng thời gian, phân xử bằng `orderId` duy nhất. Mỗi phần tử gồm mã đơn, thời điểm và trạng thái. API cung cấp khả năng đi tới trang tiếp theo. Không được hiển thị đơn của khách khác.
+> For an authenticated `customerId`, return up to 20 newest orders ordered by `createdAt` descending; break ties with unique `orderId`. Each item contains order code, timestamp, and status. The API provides a way to move to the next page. Orders belonging to other customers must never be exposed.
 
-Trước khi thiết kế, cần làm rõ thêm:
+Before designing, clarify further:
 
-| Câu hỏi | Ví dụ quyết định |
+| Question | Example Decision |
 | --- | --- |
-| Người dùng muốn làm gì? | Cuộn tiếp lịch sử; hoặc nhảy thẳng đến trang 25 |
-| Có cần tổng số trang không? | Không với infinite scroll; có thể cần với báo cáo cố định |
-| Khóa sắp xếp có ổn định không? | `createdAt` không thay đổi sau khi tạo; `orderId` là duy nhất |
-| Có bộ lọc nào? | `customerId`, trạng thái, khoảng ngày; phải giữ nguyên giữa các trang |
-| Dữ liệu có thay đổi khi đang xem không? | Có thể có đơn mới; cần chính sách rõ khi thay đổi |
-| Phạm vi dữ liệu | Một khách hàng, một tenant, một phân vùng hay nhiều phân vùng |
-| Độ mới/nhất quán | Danh sách mới theo thời gian thực hay ảnh chụp nhất quán một thời điểm |
-| Kích thước trang tối đa | Ví dụ 100 mục; giá trị minh họa, cần đo tải thực |
-| Quyền hạn | Cursor không được cho phép xem dữ liệu tenant/người khác |
+| What does the user want to do? | Scroll further in history; or jump straight to page 25 |
+| Is a total page count needed? | No for infinite scroll; possibly yes for fixed reports |
+| Are sort keys immutable/stable? | `createdAt` never changes after creation; `orderId` is unique |
+| Which filters apply? | `customerId`, status, date range; must remain identical across pages |
+| Can data mutate while browsing? | New orders may arrive; define clear policy for mutations |
+| Data scope | One customer, one tenant, one partition, or multiple partitions |
+| Freshness / consistency | Live updated list or consistent point-in-time snapshot |
+| Maximum page size | E.g., 100 items; illustrative bound, must measure real load |
+| Authorization | Cursors must never allow reading another tenant's/user's data |
 
-**Một kết quả phân trang đúng phải thỏa cả lọc, thứ tự, quyền truy cập và giới hạn**, không chỉ có đúng số phần tử.
+**A correct paginated result must satisfy filtering, ordering, access control, and limits**, not just return the expected number of elements.
 
-## 3. Offset pagination: tính dễ dùng và chi phí
+## 3. Offset Pagination: Ease of Use and Cost
 
-Ý tưởng:
+Concept:
 
 ```text
 pageSize = 20
@@ -52,61 +52,61 @@ pageNumber = 3  -> offset = 40
 offset = (pageNumber - 1) * pageSize
 ```
 
-Với kho hỗ trợ cú pháp tương ứng, ta có thể viết `OFFSET 40 LIMIT 20`, `SKIP 40 LIMIT 20` hoặc phương thức `skip(40).limit(20)`.
+On stores supporting corresponding syntax, you can write `OFFSET 40 LIMIT 20`, `SKIP 40 LIMIT 20`, or `skip(40).limit(20)`.
 
-### 3.1. Khi nào offset phù hợp?
+### 3.1. When Is Offset Appropriate?
 
-Offset thường tiện khi:
+Offset is often convenient when:
 
-- Người dùng cần nhảy tới số trang cụ thể.
-- Kết quả tương đối nhỏ, gần như tĩnh, hoặc đã được materialize để duyệt.
-- Số trang được giới hạn; độ sâu tối đa chấp nhận được đã được đo.
-- Kho thực sự hỗ trợ offset và có kế hoạch truy vấn đủ hiệu quả.
+- Users need to jump to specific page numbers.
+- Results are relatively small, nearly static, or already materialized for browsing.
+- Page count is capped; maximum acceptable depth has been measured.
+- The store genuinely supports offset with an efficient query plan.
 
-Truy vấn theo độ lệch dễ mô tả: trang 4 có 20 mục sẽ bắt đầu từ vị trí 60 trong danh sách đã sắp xếp. Nhưng **độ lệch không phải địa chỉ vật lý của bản ghi**. Để tìm mục ở vị trí 60.000, kho thường phải đi qua hoặc xác định một lượng lớn mục đứng trước nó, kể cả khi có index hỗ trợ sort.
+Offset queries are easy to describe: page 4 of 20 items starts at position 60 in the sorted list. However, **an offset is not a physical record address**. To locate item 60,000, the store typically must walk past or identify a huge number of preceding items, even when an index supports sorting.
 
-### 3.2. Độ trễ trang sâu có thể tăng
+### 3.2. Deep-Page Latency Can Grow
 
-Giả sử có danh sách theo thời gian:
+Consider a chronological list:
 
 ```text
 ORDER BY createdAt DESC, orderId DESC
 LIMIT 20 OFFSET 100000
 ```
 
-Trong nhiều kế hoạch thực thi, kho phải duyệt một phần lớn dữ liệu hợp lệ trước khi trả 20 phần tử cần thiết. Chỉ mục giúp tránh sort/quét không cần thiết, nhưng **không làm offset lớn trở thành miễn phí**. Chi phí thực tế phụ thuộc query planner, filter, số bản ghi, storage engine, cache và hệ thống.
+In many execution plans, the store must traverse a large portion of matching data before emitting the 20 needed items. Indexes avoid unnecessary sorting/full scans, yet **do not make huge offsets free**. Real cost depends on the query planner, filters, record count, storage engine, cache, and system load.
 
-Không nên kết luận `OFFSET` có độ phức tạp cố định cho mọi sản phẩm. Điều cần đo là **số phần tử/khóa phải duyệt, độ trễ và tài nguyên khi độ sâu tăng**.
+Do not assume `OFFSET` has fixed complexity across every product. What must be measured is **entries/keys traversed, latency, and resource usage as depth grows**.
 
-### 3.3. Dữ liệu thay đổi khiến vị trí bị dịch
+### 3.3. Mutating Data Shifts Positions
 
-Giả sử dữ liệu sắp giảm dần theo thời gian:
-
-```text
-Trang 1 (offset 0, limit 3): A, B, C
-Trang 2 dự kiến:             D, E, F
-```
-
-Ngay sau khi trang 1 được trả, có bản ghi mới `X` xuất hiện trước `A`:
+Suppose data is sorted descending by time:
 
 ```text
-Danh sách mới: X, A, B, C, D, E, F
-Trang 2 (offset 3, limit 3): C, D, E
+Page 1 (offset 0, limit 3): A, B, C
+Expected Page 2:            D, E, F
 ```
 
-`C` bị lặp và `F` bị đẩy sang trang sau. Nếu bản ghi phía trước bị xóa, một bản ghi chưa đọc có thể bị bỏ sót.
+Right after Page 1 is returned, a new record `X` is inserted ahead of `A`:
 
-Offset không tạo ảnh chụp dữ liệu nhất quán giữa các HTTP request. Muốn các trang phản ánh một snapshot thực sự, cần thiết kế cơ chế snapshot/phiên đọc và đánh đổi tài nguyên phù hợp; không thể suy ra tính chất đó từ `OFFSET`.
+```text
+New list: X, A, B, C, D, E, F
+Page 2 (offset 3, limit 3): C, D, E
+```
 
-## 4. Keyset pagination: đi tiếp từ khóa của phần tử cuối
+`C` is duplicated and `F` is pushed to the following page. If a preceding record is deleted, an unread record can be skipped.
 
-Keyset sử dụng vị trí trong **thứ tự xác định**, thay vì đếm số phần tử phải bỏ qua. Với thứ tự:
+Offset does not create a consistent snapshot across HTTP requests. If pages must reflect a true snapshot, design a snapshot/read-session mechanism and evaluate its resource trade-offs; do not infer snapshot behavior from `OFFSET`.
+
+## 4. Keyset Pagination: Resuming from the Last Item's Key
+
+Keyset uses a position in a **deterministic ordering**, rather than counting items to skip. With ordering:
 
 ```text
 ORDER BY createdAt DESC, orderId DESC
 ```
 
-Trang đầu lấy 3 mục:
+Page 1 fetches 3 items:
 
 | createdAt | orderId |
 | --- | --- |
@@ -114,7 +114,7 @@ Trang đầu lấy 3 mục:
 | 10:02 | O-102 |
 | 10:01 | O-101 |
 
-Cursor trang tiếp có thể mang ranh giới `(10:01, O-101)`. Với thứ tự **giảm dần cả hai khóa**, điều kiện lấy các mục phía sau là:
+The next-page cursor carries boundary `(10:01, O-101)`. With **both keys descending**, the condition for subsequent items is:
 
 ```text
 createdAt < lastCreatedAt
@@ -124,39 +124,39 @@ OR (
 )
 ```
 
-Kết hợp điều kiện này với **cùng bộ lọc và cùng thứ tự**, cộng `LIMIT` để lấy trang tiếp theo. Mô hình đó gọi là **keyset/seek pagination**.
+Combine this condition with **the same filters and same ordering**, plus `LIMIT` to fetch the next page. That model is called **keyset/seek pagination**.
 
-### 4.1. Tại sao cần khóa phụ duy nhất?
+### 4.1. Why Is a Unique Tie-Breaker Key Needed?
 
-Nếu chỉ `ORDER BY createdAt DESC` thì hai đơn có cùng timestamp không có thứ tự xác định trong phạm vi timestamp đó. Một lần query có thể trả A trước B, lần khác B trước A; cursor dựa vào riêng `createdAt` có thể bỏ sót các phần tử cùng thời điểm.
+With only `ORDER BY createdAt DESC`, two orders sharing a timestamp have no deterministic ordering relative to each other. One query run may return A before B, another B before A; a cursor carrying only `createdAt` can skip items sharing that timestamp.
 
-Khi thêm `orderId` là khóa phụ duy nhất:
+Adding unique `orderId` as a tie-breaker:
 
 ```text
 ORDER BY createdAt DESC, orderId DESC
 ```
 
-ta có thứ tự toàn phần, miễn là các giá trị có cách so sánh ổn định. **Cursor phải mang đủ các thành phần khóa sắp xếp**. Khi chọn thứ tự khác nhau giữa các trường (ví dụ thời gian giảm dần, ID tăng dần), các phép so sánh cũng phải điều chỉnh tương ứng.
+establishes a total order, provided values compare consistently. **The cursor must carry every sort key component.** When mixing sort directions across fields (e.g., time descending, ID ascending), adjust comparison operators accordingly.
 
-Chọn trường thời gian có độ phân giải nhất quán với cách lưu của kho, ví dụ BSON Date thường có độ phân giải mili giây; dữ liệu từ Java `Instant` có thể có nanosecond. Token phải dùng đúng giá trị đã được lưu/đọc ra, tránh so sánh bằng giá trị đã bị làm tròn khác nhau.
+Choose a timestamp field whose precision matches store persistence, e.g., BSON Date typically has millisecond resolution while Java `Instant` can have nanoseconds. Tokens must preserve the exact stored/read value to avoid mismatches from differing rounding.
 
-### 4.2. Keyset giải quyết được gì, và chưa giải quyết gì?
+### 4.2. What Keyset Solves, and What It Does Not
 
-Keyset thường hiệu quả khi có chỉ mục hoặc trật tự lưu trữ hỗ trợ điều kiện ranh giới. Thêm mục mới **phía trước ranh giới** sẽ ít ảnh hưởng đến việc tiếp tục đi xuống danh sách: truy vấn trang sau vẫn bắt đầu ở khóa cuối đã thấy.
+Keyset is usually efficient when an index or storage order supports the boundary predicate. Inserting new items **ahead of the boundary** barely disturbs continuing downward: the next page query still resumes after the last seen key.
 
-Tuy nhiên:
+However:
 
-- Bản ghi bị **xóa** có thể biến mất khỏi kết quả; keyset không khôi phục dữ liệu đã xóa.
-- Bản ghi bị **thay đổi trường sắp xếp** có thể chuyển qua ranh giới, gây lặp/bỏ sót.
-- Bản ghi mới được chèn **phía sau ranh giới** có thể xuất hiện trong trang sau nếu nó thỏa điều kiện.
-- Keyset không mặc nhiên cung cấp snapshot của toàn bộ tập kết quả.
-- Đi **ngẫu nhiên tới trang 57** khó hơn offset nếu không có chuỗi cursor hoặc cấu trúc điều hướng bổ sung.
+- **Deleted** records vanish from results; keyset does not restore deleted items.
+- Records whose **sort key is modified** can cross the boundary, causing duplicates or skips.
+- New records inserted **after the boundary** can appear on subsequent pages if they satisfy predicates.
+- Keyset does not inherently provide a snapshot of the whole result set.
+- Jumping **arbitrarily to page 57** is harder than offset without a chain of cursors or extra navigation structures.
 
-Vì vậy, nên ưu tiên khóa sắp xếp **bất biến** như thời điểm tạo, kết hợp một ID duy nhất, khi nghiệp vụ cho phép. Nếu bắt buộc sắp theo `updatedAt` hoặc điểm xếp hạng thay đổi liên tục, cần giải thích rõ mức nhất quán mà người dùng nhận được, hoặc thiết kế snapshot/materialized result.
+Therefore, prefer **immutable** sort keys such as creation time paired with a unique ID whenever business rules permit. If sorting by continuously mutating fields like `updatedAt` or dynamic scores is mandatory, state the consistency guarantees clearly to users or design snapshots/materialized results.
 
-### 4.3. Keyset và opaque paging state là hai thứ khác nhau
+### 4.3. Keyset and Opaque Paging State Are Different Things
 
-Một cursor ứng dụng kiểu keyset có thể biểu diễn:
+A keyset application cursor can be represented as:
 
 ```json
 {
@@ -166,20 +166,20 @@ Một cursor ứng dụng kiểu keyset có thể biểu diễn:
 }
 ```
 
-Đây là cấu trúc logic **trước khi ký và mã hóa token**, không nên công khai thẳng nếu có thông tin nhạy cảm hoặc dễ bị chỉnh sửa.
+This is the logical structure **before signing and encoding the token**; do not expose it raw if it leaks sensitive details or invites tampering.
 
-Một cursor khác có thể là **paging state nhị phân do driver trả về**, chứa vị trí đọc nội bộ cho query. Ứng dụng có thể gửi lại trạng thái đó theo các giới hạn driver. Không thể coi paging state của một sản phẩm là `lastOrderId` rồi dùng trên sản phẩm khác.
+A different cursor is a **binary paging state returned by a driver**, holding an internal read position for a query. The application can pass that state back within driver constraints. You cannot treat one product's paging state like `lastOrderId` and reuse it on another product.
 
-## 5. Thiết kế hợp đồng phân trang cho API Java
+## 5. Designing a Pagination Contract for a Java API
 
-Một endpoint dùng cursor có thể nhận:
+A cursor-based endpoint can accept:
 
 ```text
 GET /customers/{customerId}/orders?limit=20
 GET /customers/{customerId}/orders?limit=20&cursor=<opaque-token>
 ```
 
-Phản hồi:
+Response:
 
 ```json
 {
@@ -192,7 +192,7 @@ Phản hồi:
 }
 ```
 
-Một contract Java có thể như sau:
+A Java contract can look like:
 
 ```java
 import java.time.Instant;
@@ -225,44 +225,44 @@ interface CustomerOrderHistory {
 }
 ```
 
-Hợp đồng trên minh họa một API có `hasNext` và `nextCursor` đi cùng nhau. Một số hệ thống có thể không xác định chính xác `hasNext` khi chưa chạy thêm truy vấn; khi đó cần chọn mô hình phản hồi khác, không tạo giá trị đoán.
+The contract above illustrates an API pairing `hasNext` and `nextCursor`. Some systems cannot determine `hasNext` accurately without running another query; in those cases pick another response model instead of guessing.
 
-Trường `authenticatedCustomerId` phải được xác định từ ngữ cảnh quyền truy cập đáng tin cậy hoặc đối chiếu với user đang đăng nhập. **Không lấy tenant/customerId từ cursor làm nguồn xác thực**.
+`authenticatedCustomerId` must come from a trusted authorization context or be verified against the logged-in user. **Never trust tenant/customerId from a cursor as the source of authorization.**
 
-### 5.1. Nội dung cursor ứng dụng và cách bảo vệ
+### 5.1. Application Cursor Contents and Protection
 
-Một token keyset thực tế nên ràng buộc:
+A practical keyset token should bind:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Phiên bản token | Cho phép nâng cấp định dạng/thuật toán |
-| Khóa ranh giới | `lastCreatedAt`, `lastOrderId` |
-| Phạm vi truy cập | Tenant/customer được xác thực, không cho chuyển token giữa người dùng |
-| Bộ lọc và thứ tự | Tránh dùng cursor tạo với `status=paid` cho `status=cancelled` |
-| Page size hoặc quy tắc thay đổi size | Xác định cách dùng token với giới hạn mới |
-| Thời điểm phát hành/hết hạn | Hạn chế token cũ khi schema/index hoặc chính sách thay đổi |
-| ID phiên snapshot nếu có | Chỉ dùng khi hệ thống thực sự duy trì snapshot tương ứng |
+| Token version | Allows upgrading format/algorithms |
+| Boundary keys | `lastCreatedAt`, `lastOrderId` |
+| Access scope | Authenticated tenant/customer, preventing cross-user token reuse |
+| Filter and sort order | Prevents reusing a `status=paid` cursor for `status=cancelled` |
+| Page size or resize rules | Defines how tokens behave with new limits |
+| Issued/expiration timestamps | Retires old tokens when schema/indexes or policies change |
+| Snapshot session ID (if any) | Only used when the system actually maintains a corresponding snapshot |
 
-Nên dùng dạng opaque được **ký bằng HMAC hoặc cơ chế xác thực toàn vẹn tương đương**, lưu bí mật ở phía server. Base64 chỉ là phép mã hóa biểu diễn, không ngăn người dùng sửa nội dung. Nếu token chứa thông tin nhạy cảm mà việc đọc được là vấn đề, cần mã hóa bảo mật hoặc thay token thành ID tham chiếu tới trạng thái server.
+Use an opaque format **signed with HMAC or an equivalent integrity check**, keeping keys server-side. Base64 is merely representation encoding; it does not prevent user tampering. If a token contains sensitive data whose disclosure is a risk, encrypt it or replace it with an ID referencing server-side state.
 
-Khi nhận token, phải xác minh chữ ký, phiên bản, hạn dùng, bộ lọc, quyền truy cập và giới hạn kích thước **trước khi** sử dụng ranh giới trong truy vấn. Lỗi cursor nên là lỗi đầu vào rõ ràng (thường 400), còn token hết hạn có thể dùng mã lỗi phù hợp với hợp đồng API đã công bố. Không đưa chuỗi query hoặc CQL/Cypher thô do client cung cấp vào driver.
+Upon receiving a token, verify signature, version, expiration, filters, access scope, and size limits **before** applying the boundary in a query. Invalid cursors should produce clear input errors (typically 400), while expired tokens can return an error code matching the published API contract. Never pass raw client-supplied query strings or CQL/Cypher into drivers.
 
-### 5.2. Chiến lược xác định có trang sau
+### 5.2. Strategy to Detect a Next Page
 
-Ở những kho và truy vấn cho phép lấy `limit + 1` kết quả với chi phí phù hợp:
+On stores and queries where fetching `limit + 1` results is cost-appropriate:
 
-1. Query tối đa `limit + 1` phần tử.
-2. Nếu nhận nhiều hơn `limit` thì đặt `hasNext=true`.
-3. Trả đúng `limit` phần tử đầu; token mới lấy từ **phần tử cuối đã trả**, không phải phần tử dư.
-4. Nếu số phần tử trả được ít hơn hoặc bằng `limit`, không phát token trang sau.
+1. Query up to `limit + 1` items.
+2. If more than `limit` items arrive, set `hasNext=true`.
+3. Return only the first `limit` items; build the new token from the **last returned item**, not the extra probe item.
+4. If returned count is less than or equal to `limit`, do not emit a next-page token.
 
-Riêng **Cassandra driver paging**, số hàng của một page do driver trả về và sự tồn tại của paging state có quy tắc riêng; không mặc định áp dụng y nguyên phương thức `limit + 1` rồi suy `hasNext` giống MongoDB. Cần dựa vào `hasMorePages` và cơ chế paging state của driver.
+Specifically for **Cassandra driver paging**, page row counts returned by the driver and the existence of paging state follow their own rules; do not blindly apply `limit + 1` to infer `hasNext` the same way as MongoDB. Rely on the driver's `hasMorePages` and paging state mechanism.
 
-## 6. MongoDB: skip/limit so với điều kiện seek
+## 6. MongoDB: `skip/limit` vs. Seek Conditions
 
-MongoDB cung cấp `skip()` và `limit()` cho offset, đồng thời có thể dùng bộ lọc range trên các khóa có chỉ mục để thực hiện keyset.
+MongoDB provides `skip()` and `limit()` for offsets, and supports range predicates on indexed keys for keyset pagination.
 
-Giả sử mỗi document đơn hàng có `customerId`, `createdAt` (BSON Date), `orderId` (chuỗi duy nhất trong phạm vi phù hợp). Mẫu truy vấn thường dùng:
+Assume each order document has `customerId`, `createdAt` (BSON Date), and `orderId` (unique string within appropriate scope). Common query pattern:
 
 ```javascript
 db.orders.createIndex({
@@ -272,7 +272,7 @@ db.orders.createIndex({
 });
 ```
 
-### 6.1. Offset cho trang đầu và trang sâu
+### 6.1. Offset for Early vs. Deep Pages
 
 ```javascript
 db.orders.find(
@@ -283,28 +283,28 @@ db.orders.find(
  .limit(20);
 ```
 
-Để phục vụ yêu cầu này, MongoDB có thể phải đi qua nhiều entry của index/kết quả phù hợp trước khi trả 20 document cuối cùng. Khi offset lớn, hãy đo bằng `explain("executionStats")` cùng dữ liệu đại diện. Không kết luận chi phí từ số `limit` nhỏ.
+To serve this, MongoDB may walk past many index entries/matching results before returning the final 20 documents. For large offsets, measure with `explain("executionStats")` on representative data. Do not infer low cost from a small `limit`.
 
-### 6.2. Keyset với khóa thứ tự có tính phân biệt
+### 6.2. Keyset with Discriminating Sort Keys
 
-Trang đầu:
+First page:
 
 ```javascript
 db.orders.find(
   { customerId: "C-100" },
   { _id: 0, orderId: 1, createdAt: 1, status: 1 }
 ).sort({ createdAt: -1, orderId: -1 })
- .limit(21); // pageSize 20 + 1 để biết còn trang sau
+ .limit(21); // pageSize 20 + 1 to detect if a next page exists
 ```
 
-Giả sử phần tử cuối **được trả cho người dùng** có:
+Suppose the last item **returned to the user** has:
 
 ```text
 lastCreatedAt = 2026-11-29T09:15:00.000Z
 lastOrderId   = O-0101
 ```
 
-Truy vấn trang sau dùng cùng bộ lọc và thêm điều kiện so sánh theo cặp:
+The next-page query keeps the same filters and adds the paired comparison:
 
 ```javascript
 const lastTime = ISODate("2026-11-29T09:15:00.000Z");
@@ -320,80 +320,79 @@ db.orders.find({
   .limit(21);
 ```
 
-**Lưu ý:** truy vấn cho ví dụ này dựa trên thứ tự giảm dần của cả hai trường. Cần đánh giá query plan thực tế để biết bộ lọc `$or` có sử dụng index hiệu quả không, đặc biệt ở khối lượng và độ chọn lọc khác nhau. Khóa sắp xếp phải có kiểu thống nhất; nếu `createdAt` có giá trị thiếu/null/mixed type, thứ tự có thể không giống kỳ vọng của ứng dụng.
+**Note:** this example relies on descending order for both fields. Check the actual execution plan to confirm whether `$or` uses the index effectively, especially across varying volumes and selectivities. Sort keys must have uniform types; missing/null/mixed types in `createdAt` can break expected ordering.
 
-Nếu sắp theo `_id` kiểu `ObjectId`, token và code phải dùng chính kiểu đó khi tạo filter, tránh coi ObjectId và chuỗi có cùng thứ tự so sánh. Ngoài ra, ObjectId không nên được xem là đồng hồ chính xác hay bằng chứng có thứ tự tạo toàn cục trong mọi trường hợp.
+When sorting by `_id` of type `ObjectId`, tokens and code must preserve that exact type when building filters—do not assume string representations compare identically to `ObjectId`. Also, `ObjectId` should not be treated as an exact clock or strict proof of global creation order in every scenario.
 
-### 6.3. Bảo vệ scope và độ mới
+### 6.3. Enforcing Scope and Freshness
 
-Query trang hai **phải** lặp lại mọi bộ lọc của trang đầu, nhất là tenant/customer và quyền truy cập. Cursor không phải bằng chứng sở hữu.
+Page-two queries **must** repeat every page-one filter, especially tenant/customer and access permissions. A cursor is not proof of ownership.
 
-Mỗi request có thể đọc một trạng thái dữ liệu khác thời điểm. Keyset giảm việc lặp do có bản ghi mới phía trước nhưng **không cung cấp snapshot tuyệt đối**. Nếu yêu cầu một báo cáo đúng tại cùng thời điểm, hãy đánh giá cơ chế snapshot/phiên đọc hoặc kết quả xuất cố định theo nhu cầu, thời gian giữ và chi phí tương ứng.
+Each request may observe data at a different point in time. Keyset prevents duplicates from new records ahead of the cursor, but **does not provide an absolute snapshot**. If a report must reflect one exact point in time, evaluate snapshots/read sessions or frozen export results based on requirements, retention, and cost.
 
-## 7. Redis: phân trang theo vị trí trong cấu trúc dữ liệu
+## 7. Redis: Positional Pagination in Data Structures
 
-Redis là kho key-value, không có `SELECT ... OFFSET` tổng quát trên tất cả key như một cơ sở dữ liệu quan hệ. Phân trang phụ thuộc cấu trúc dữ liệu và yêu cầu nghiệp vụ.
+Redis is a key-value store with no universal `SELECT ... OFFSET` across all keys like a relational database. Pagination depends on the chosen data structure and business rules.
 
-| Cấu trúc | Cách có thể duyệt | Giới hạn |
+| Structure | How It Can Be Traversed | Limitations |
 | --- | --- | --- |
-| List | `LRANGE key start stop` | Theo vị trí; truy cập offset sâu có thể tốn chi phí, thay đổi list gây dịch vị trí |
-| Sorted set | `ZRANGE` theo index hoặc `BYSCORE`/`BYLEX` | Có thứ tự nhưng phải xử lý score trùng, cursor và việc chèn/xóa |
-| Stream | `XRANGE` / `XREVRANGE` theo stream ID | Phù hợp lịch sử có thứ tự ID; cần xử lý retention và ranh giới trang |
-| Keyspace | `SCAN` với cursor | Duyệt từng phần keyspace; **không bảo đảm ảnh chụp ổn định hoặc trang kết quả cố định** |
+| List | `LRANGE key start stop` | Positional; deep offsets can be costly, list mutations shift indices |
+| Sorted set | `ZRANGE` by index or `BYSCORE`/`BYLEX` | Ordered, but must handle tied scores, cursors, and inserts/deletes |
+| Stream | `XRANGE` / `XREVRANGE` by stream ID | Suits ID-ordered history; must handle retention and page boundaries |
+| Keyspace | `SCAN` with cursor | Iterates keyspace chunks; **no stable snapshot or fixed page guarantees** |
 
-### 7.1. Không dùng SCAN như API trang 1, 2, 3
+### 7.1. Do Not Use SCAN as a Page 1, 2, 3 API
 
-`SCAN` dùng cursor nội bộ để lặp trên keyspace, thường phục vụ tác vụ quản trị hoặc quét tăng dần. Nó có thể trả 0 phần tử trong một bước, có thể thấy phần tử lặp và hành vi khi bộ khóa thay đổi trong quá trình quét có những giới hạn nhất định.
+`SCAN` uses an internal cursor to iterate the keyspace, typically for admin tasks or incremental sweeps. It can return 0 items in a step, can emit duplicates, and carries specific guarantees/limits when keys mutate during iteration.
 
-Tham số `COUNT` là gợi ý lượng công việc, **không cam kết đúng N bản ghi**. Vì vậy, không nên xây dựng màn hình “20 sản phẩm mới nhất theo trang” bằng cách quét `SCAN` rồi mong có thứ tự thời gian và không trùng. Nếu nghiệp vụ cần thứ tự, phải chọn **cấu trúc dữ liệu/chỉ mục** thực sự lưu hoặc hỗ trợ thứ tự đó.
+`COUNT` is a work hint, **not a promise of exactly N records**. Therefore, do not build a “20 newest products per page” screen using `SCAN` expecting chronological order and no duplicates. When business rules require order, pick a **data structure/index** that actually stores or maintains that order.
 
-### 7.2. Sorted set: theo rank hay theo khóa sắp xếp?
+### 7.2. Sorted Set: By Rank or By Sort Key?
 
-Giả sử dùng `ZSET` lưu sự kiện mới nhất theo timestamp. Cách theo vị trí:
+Suppose a `ZSET` stores recent events by timestamp. Positional access:
 
 ```redis
 ZRANGE feed:customer-100 0 19 REV
 ZRANGE feed:customer-100 20 39 REV
 ```
 
-Khi thêm thành viên mới có score lớn nhất, vị trí các thành viên còn lại đổi giống offset pagination. Ở trang sâu, hiệu năng phụ thuộc lệnh và cách Redis duyệt cấu trúc; hãy đo thay vì coi độ lệch là không tốn kém.
+Inserting a new member with a larger score shifts the ranks of existing members just like offset pagination. On deep pages, performance depends on the command and how Redis traverses the structure; measure rather than assuming offsets are free.
 
-Có thể dùng truy vấn `BYSCORE` cho sự kiện trước một mốc:
+You can use `BYSCORE` for events before a cutoff:
 
 ```redis
 ZRANGE feed:customer-100 +inf -inf BYSCORE REV LIMIT 0 20
 ```
 
-Nhưng nếu nhiều thành viên có **cùng score**, con trỏ chỉ mang score rồi đặt điều kiện `score < lastScore` sẽ **bỏ qua các thành viên chưa đọc có cùng score**. Cần một cơ chế phân xử ổn định: score có thứ tự duy nhất theo dữ liệu, member có khóa tie-break và cách đọc đầy đủ nhóm cùng score, hoặc mô hình lưu khác.
+However, if multiple members share the **same score**, a score-only cursor using `score < lastScore` will **skip unread members sharing that score**. Choose a deterministic tie-breaker: unique scores per data model, composite members with tie-breaking and full same-score group reads, or another storage model.
 
-Một cách khác là lưu các member dưới dạng khóa lexicographic gồm timestamp fixed-width và ID duy nhất, **mọi member có cùng score**, rồi dùng phạm vi `BYLEX`. Chẳng hạn, member `1732871700000:event-42`; `ZRANGE` với `BYLEX REV` có thể tiếp tục bằng bound loại trừ theo chính member cuối. Cách này đòi quy ước encoding và so sánh byte chính xác, và cần đo chi phí cập nhật index.
+Another option is encoding members as lexicographic keys combining a fixed-width timestamp and unique ID, giving **all members the same score**, and using `BYLEX` ranges. For example, member `1732871700000:event-42`; `ZRANGE` with `BYLEX REV` can resume using an exclusive upper bound on the last member. This requires strict encoding conventions, byte-level comparison alignment, and measuring index update cost.
 
-### 7.3. Redis Streams: phân trang theo ID
+### 7.3. Redis Streams: Pagination by ID
 
-Nếu lịch sử được lưu dạng stream, có thể lấy sự kiện mới trước:
+When history is stored in a stream, fetch newest first:
 
 ```redis
 XREVRANGE shipment:events:100 + - COUNT 20
 ```
 
-Stream ID cung cấp điểm tiếp tục cho thao tác đọc theo ID; lần đọc sau cần dùng ranh giới loại trừ hoặc xử lý không trả lại ID cuối, theo cú pháp phiên bản Redis đang dùng. Stream có thể bị `XTRIM` hoặc xóa entry, vì vậy cursor cũ không bảo đảm bản ghi còn tồn tại. Cần quy định thời hạn lưu, cách xử lý cửa sổ trống và trách nhiệm của API khi lịch sử đã bị cắt.
+Stream IDs provide continuation points for ID-based reads; subsequent reads must use exclusive boundaries or handle excluding the last ID per your Redis version's syntax. Streams can be trimmed via `XTRIM` or have entries deleted, so old cursors do not guarantee records still exist. Define retention windows, empty-window handling, and API behavior when history has been trimmed.
 
-**Đừng nhầm stream ID với thời gian nghiệp vụ xảy ra sự kiện.** Sự kiện đến muộn có thể có stream ID mới nhưng `occurredAt` cũ. Nếu yêu cầu sắp theo thời gian xảy ra thực tế, cần thiết kế index hoặc quy tắc riêng.
+**Do not confuse stream IDs with business event occurrence time.** Late-arriving events get newer stream IDs despite older `occurredAt` timestamps. If business order requires actual occurrence time, build an appropriate index or rule.
 
-### 7.4. Cache không thay thế nguồn phân trang có thẩm quyền
+### 7.4. Caches Do Not Replace Authoritative Pagination Sources
 
-Một danh sách lấy từ Redis cache có thể hết hạn hoặc bị evict giữa hai lần tải trang. Khi cursor được phát từ dữ liệu cache, phải biết điều gì xảy ra nếu key biến mất: truy vấn lại nguồn chính, khởi tạo từ đầu hay trả thông báo cursor hết hiệu lực. Không được tự tiếp tục tại vị trí ngẫu nhiên rồi tuyên bố không trùng/bỏ sót.
+A list served from a Redis cache can expire or be evicted between page loads. When issuing cursors from cached data, define what happens if the key vanishes: requery the source of truth, restart from the beginning, or return an expired-cursor error. Never jump to an arbitrary position and claim zero skips/duplicates.
 
+## 8. Cassandra: Pagination via Query-Bound Paging State
 
-## 8. Cassandra: phân trang bằng paging state gắn với truy vấn
+Cassandra has no general SQL-equivalent `OFFSET N` mechanism. The standard way to read many rows is **pagination supported by the CQL protocol and Java driver**. The driver receives a page of data along with a state enabling query continuation.
 
-Cassandra không có cơ chế `OFFSET N` tổng quát tương đương SQL. Cách phổ biến khi đọc nhiều hàng là dùng **phân trang do CQL protocol và Java driver hỗ trợ**. Driver nhận một trang dữ liệu kèm trạng thái cho phép tiếp tục truy vấn.
+Crucially: paging state only continues an already-valid query. It does not make a partition-less read efficient and does not create global order across partitions.
 
-Điểm quan trọng: paging state chỉ giúp tiếp tục một truy vấn đã hợp lệ. Nó không biến thao tác đọc thiếu partition key thành truy vấn hiệu quả và không tạo ra thứ tự toàn cục trên mọi partition.
+### 8.1. Table Design Driven by Read Pattern
 
-### 8.1. Thiết kế bảng theo mẫu đọc
-
-Giả sử màn hình hiển thị lịch sử sự kiện của một thiết bị **trong một ngày**, theo thời gian giảm dần:
+Suppose a screen displays a device's event history **for one day**, newest first:
 
 ```sql
 CREATE TABLE device_events_by_day (
@@ -407,7 +406,7 @@ CREATE TABLE device_events_by_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-`(device_id, day_bucket)` là partition key; `occurred_at` và `event_id` là clustering columns. `event_id` cần duy nhất trong phạm vi làm tie-breaker. Truy vấn:
+`(device_id, day_bucket)` is the partition key; `occurred_at` and `event_id` are clustering columns. `event_id` must be unique within scope as a tie-breaker. Query:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -416,9 +415,9 @@ WHERE device_id = ?
   AND day_bucket = ?;
 ```
 
-Thứ tự giảm dần theo clustering đã được xác định trong bảng. Nếu cần xem dữ liệu qua nhiều ngày, ứng dụng phải thiết kế cách đi qua các bucket và thứ tự tổng hợp. Không thể chỉ đưa paging state của một partition vào truy vấn ngày khác để tạo “trang kế tiếp toàn cục”.
+Descending clustering order is built into the table. To browse across multiple days, the application must design bucket traversal and merge ordering. You cannot simply hand one partition's paging state to another day's query for a “global next page”.
 
-### 8.2. Luồng phân trang qua Java driver
+### 8.2. Pagination Flow via Java Driver
 
 ```mermaid
 sequenceDiagram
@@ -427,7 +426,7 @@ sequenceDiagram
     participant Cluster as Cassandra cluster
     API->>Driver: Prepared query + page size
     Driver->>Cluster: Execute
-    Cluster-->>Driver: Rows + paging state nếu có
+    Cluster-->>Driver: Rows + paging state if any
     Driver-->>API: Current page
     API->>Driver: Same query + next paging state
     Driver->>Cluster: Continue
@@ -435,37 +434,37 @@ sequenceDiagram
     Driver-->>API: Next rows
 ```
 
-Ở Java driver, những API như `AsyncResultSet.currentPage()`, `hasMorePages()`, `fetchNextPage()` và `ExecutionInfo.getPagingState()` có thể được dùng tùy phiên bản và cách tổ chức truy vấn. Cần đối chiếu chữ ký cụ thể với phiên bản driver đang sử dụng.
+In the Java driver, APIs like `AsyncResultSet.currentPage()`, `hasMorePages()`, `fetchNextPage()`, and `ExecutionInfo.getPagingState()` are used depending on driver version and query structure. Check exact signatures against your driver version.
 
-Một adapter có thể thực hiện:
+An adapter workflow:
 
 ```text
-1. Xác thực caller và giới hạn pageSize.
-2. Bind cùng câu truy vấn, cùng deviceId, dayBucket và điều kiện lọc.
-3. Nếu có cursor, xác minh tính toàn vẹn, scope và query fingerprint.
-4. Đưa paging state đã xác minh vào statement tương ứng.
-5. Fetch một trang, ánh xạ dữ liệu và xử lý lỗi.
-6. Nếu driver báo còn trang, ký/đóng gói paging state mới.
-7. Trả items, nextCursor hoặc null.
+1. Authenticate caller and enforce pageSize bounds.
+2. Bind the exact same query, deviceId, dayBucket, and filter predicates.
+3. If a cursor is present, verify integrity, scope, and query fingerprint.
+4. Attach the verified paging state to the statement.
+5. Fetch one page, map records, and handle errors.
+6. If the driver reports more pages, sign/wrap the new paging state.
+7. Return items and nextCursor or null.
 ```
 
-**Paging state không tương đương số trang.** Không thể nhảy thẳng tới trang 50 từ con số 50 nếu không có cấu trúc tra cứu hoặc các trạng thái tiếp tục trung gian. Đừng xây offset giả bằng cách đọc bỏ 49 trang ở phía server ứng dụng.
+**Paging state is not a page number.** You cannot jump straight to page 50 from the integer 50 without a lookup structure or intermediate continuation states. Never simulate offsets by discarding 49 pages on the application server.
 
-Driver page size không nhất thiết đảm bảo API nhận chính xác N phần tử trong mọi điều kiện; logic ứng dụng phải tuân theo hợp đồng response, giới hạn bộ nhớ và cách driver phân trang thực tế.
+Driver page size does not guarantee the API always gets exactly N items under all conditions; application logic must obey response contracts, memory bounds, and driver paging mechanics.
 
-### 8.3. Các giới hạn của paging state
+### 8.3. Limitations of Paging State
 
-- Không dùng lại token với query, partition key hoặc bộ lọc đã thay đổi.
-- Token gắn với ngữ nghĩa phân trang của driver/protocol; định dạng có thể không phù hợp để ứng dụng tự phân tích hoặc sửa đổi.
-- Không công khai paging state như token tin cậy nếu chưa có ràng buộc quyền truy cập, thời hạn, query fingerprint và kiểm tra toàn vẹn.
-- Thay đổi schema/cấu hình/phiên bản có thể khiến token cũ không dùng được. API cần thông báo rõ trường hợp phải bắt đầu lại.
-- Paging không mặc nhiên tạo snapshot. Bản ghi mới, TTL hoặc xóa dữ liệu giữa các lần đọc vẫn có thể ảnh hưởng tập kết quả.
+- Never reuse a token with a changed query, partition key, or filters.
+- Tokens reflect driver/protocol pagination internals; their format is unsuitable for manual parsing or tampering by the application.
+- Never expose raw paging state as a trusted token without access-scope binding, expiration, query fingerprinting, and integrity checks.
+- Schema/configuration/version upgrades can invalidate old tokens. APIs should clearly signal when restarts are required.
+- Paging does not automatically create a snapshot. New writes, TTLs, or deletes between reads can still affect results.
 
-Cassandra phù hợp khi truy vấn bám partition và clustering order. Nếu nghiệp vụ cần “trang 200 của toàn bộ sự kiện có trạng thái ERROR”, hãy đánh giá mô hình đọc khác hoặc công cụ tìm kiếm/phân tích phù hợp trước khi dùng paging để che chi phí quét.
+Cassandra shines when queries align with partition keys and clustering order. If business requirements demand “page 200 of all ERROR events system-wide”, evaluate another read model or search/analytics engine rather than hiding full-scan costs behind paging.
 
-## 9. Neo4j: SKIP/LIMIT, keyset và giới hạn duyệt đồ thị
+## 9. Neo4j: SKIP/LIMIT, Keyset, and Graph Traversal Limits
 
-Với danh sách node có thuộc tính được sắp xếp, Neo4j hỗ trợ `SKIP` và `LIMIT`:
+For lists of nodes with ordered properties, Neo4j supports `SKIP` and `LIMIT`:
 
 ```cypher
 MATCH (p:Post)
@@ -476,9 +475,9 @@ SKIP $offset
 LIMIT $limit
 ```
 
-`ORDER BY` cần thể hiện thứ tự xác định. `SKIP` sâu có thể làm tăng lượng kết quả trung gian; kiểm tra plan với dữ liệu lớn.
+`ORDER BY` must express deterministic order. Deep `SKIP` values can inflate intermediate result sets; inspect plans on large datasets.
 
-### 9.1. Keyset cho danh sách node
+### 9.1. Keyset for Node Lists
 
 ```cypher
 MATCH (p:Post)
@@ -495,18 +494,18 @@ ORDER BY createdAt DESC, postId DESC
 LIMIT $limit
 ```
 
-Giả sử `postId` là khóa nghiệp vụ duy nhất, không đổi, và `createdAt` có kiểu thời gian nhất quán. Khi query được gọi nhiều, có thể đánh giá composite range index:
+Assume `postId` is a unique, immutable business key and `createdAt` has a consistent temporal type. When frequently queried, evaluate a composite range index:
 
 ```cypher
 CREATE RANGE INDEX post_tenant_time_id IF NOT EXISTS
 FOR (p:Post) ON (p.tenantId, p.createdAt, p.postId);
 ```
 
-Không suy rằng chỉ mục luôn được dùng chỉ vì đã tạo. Dùng `EXPLAIN` và `PROFILE` để kiểm tra plan, số db hits, dữ liệu trung gian, sort và chi phí thực tế.
+Do not assume an index is always used simply because it exists. Use `EXPLAIN` and `PROFILE` to inspect plans, db hits, intermediate rows, sorting, and actual cost.
 
-### 9.2. Path pagination không giống node pagination
+### 9.2. Path Pagination Is Different from Node Pagination
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH path =
@@ -515,34 +514,34 @@ RETURN path
 LIMIT $limit
 ```
 
-Không có `ORDER BY`, thứ tự kết quả không có cam kết ổn định. Quan trọng hơn, một node đích có thể được tìm bằng nhiều đường đi, số path có thể tăng rất nhanh theo độ sâu và độ phân nhánh.
+Without `ORDER BY`, result order carries no stability guarantee. More importantly, one target node can be reached via multiple paths, so path counts can explode with depth and branching factor.
 
-Muốn phân trang đường đi phải xác định:
+To paginate paths, determine:
 
-- **Đơn vị kết quả** là node đích hay đường đi?
-- Có cho phép các đường đi khác nhau cùng dẫn đến một node không?
-- Thứ tự kết quả dựa vào số bước, chi phí, thời gian hay tập ID cạnh?
-- Có giới hạn độ sâu, số cạnh được duyệt, thời gian và tổng số kết quả không?
-- Nếu graph thay đổi giữa các request, có cần snapshot/materialized result không?
+- Is the **unit of result** the target node or the path?
+- Are multiple distinct paths to the same node allowed?
+- Does ordering depend on hop count, cost, time, or edge ID sets?
+- Are depth, traversed edges, time, and total results bounded?
+- If the graph changes between requests, is a snapshot/materialized result needed?
 
-Keyset theo riêng `other.id` không đủ nếu nhiều path có cùng node đích. Khi tập kết quả đòi hỏi thứ tự ổn định nhưng chi phí duyệt lớn, một phương án là tính trước kết quả có giới hạn và cấp token tham chiếu tới tập đó trong thời gian nhất định. Phương án này tăng chi phí lưu trạng thái và cần chính sách hết hạn.
+Keyset on `other.id` alone fails when multiple paths lead to the same node. When results demand deterministic ordering alongside expensive traversal, one option is precomputing a bounded result set and issuing a token referencing it for a limited duration. This increases state storage cost and requires expiration policies.
 
-## 10. Chọn cơ chế theo kho và kiểu truy vấn
+## 10. Choosing a Mechanism by Store and Query Pattern
 
-| Mẫu truy cập | Offset / theo vị trí | Con trỏ phù hợp | Lưu ý |
+| Access Pattern | Offset / Positional | Suitable Cursor | Caveats |
 | --- | --- | --- | --- |
-| MongoDB danh sách document theo thời gian | `skip().limit()` | Keyset theo khóa sort | Index ghép, tie-breaker, chi phí trang sâu |
-| Redis List/Sorted Set | `LRANGE` / `ZRANGE` theo rank | Sorted Set theo score/lex; Stream theo ID | Trùng score, cập nhật thứ tự, TTL |
-| Redis quét keyspace | Không có trang số có thứ tự | `SCAN` chỉ là cursor quét | Không có snapshot, có thể trùng và số mục mỗi bước thay đổi |
-| Cassandra đọc một partition | Không có offset tổng quát | Paging state của driver | Query, partition key, phiên bản và token phải tương thích |
-| Neo4j danh sách node | `SKIP` / `LIMIT` | Keyset theo property | Sort xác định, index và query plan |
-| Neo4j duyệt đường đi | `SKIP` có thể đắt và thiếu ổn định | Continuation riêng hoặc materialized result | Path uniqueness, độ sâu và độ phân nhánh |
+| MongoDB chronological documents | `skip().limit()` | Keyset on sort keys | Compound index, tie-breaker, deep-page cost |
+| Redis List/Sorted Set | `LRANGE` / `ZRANGE` by rank | Sorted Set by score/lex; Stream by ID | Score ties, rank shifts, TTL |
+| Redis keyspace scan | No ordered numbered pages | `SCAN` is a scan cursor only | No snapshot, duplicates, varying step sizes |
+| Cassandra single-partition read | No general offset | Driver paging state | Query, partition key, version, and token compatibility |
+| Neo4j node list | `SKIP` / `LIMIT` | Keyset on properties | Deterministic sort, indexes, query plan |
+| Neo4j path traversal | `SKIP` can be costly and unstable | Custom continuation or materialized result | Path uniqueness, depth, branching factor |
 
-Mỗi lựa chọn cần chứng minh bằng **đường truy vấn thật**, không phải tên lệnh. Một kho hỗ trợ lệnh `LIMIT` không có nghĩa nó cung cấp API phân trang tùy ý với độ trễ thấp.
+Every choice must be proven against **real query paths**, not command names. A store supporting `LIMIT` does not mean it provides low-latency arbitrary pagination.
 
-## 11. Java: giữ chi tiết phân trang trong adapter
+## 11. Java: Keeping Pagination Details Inside Adapters
 
-Thay vì để controller tạo BSON/CQL/Cypher, tầng ứng dụng có thể mô tả nhu cầu “lấy tiếp lịch sử đơn của khách”:
+Rather than letting controllers construct BSON/CQL/Cypher, the application layer can express “fetch next customer order history”:
 
 ```java
 import java.time.Instant;
@@ -550,7 +549,7 @@ import java.time.Instant;
 record OrderSeek(Instant createdAt, String orderId) {}
 
 interface OrderCursorCodec {
-    // Xác minh chữ ký, thời hạn, phạm vi và filter.
+    // Verify signature, expiration, scope, and filters.
     OrderSeek decodeAndVerify(
         String opaqueToken,
         String authenticatedCustomerId,
@@ -565,9 +564,9 @@ interface OrderCursorCodec {
 }
 ```
 
-`OrderCursorCodec` chỉ là hợp đồng; lớp triển khai phải dùng HMAC hoặc cơ chế bảo vệ toàn vẹn đáng tin cậy, khóa bí mật do server quản lý và chính sách xử lý token sai/hết hạn. Không coi việc gọi `Base64` là xác minh bảo mật.
+`OrderCursorCodec` is just the contract; the implementation must use HMAC or a reliable integrity mechanism, server-managed secrets, and policies for invalid/expired tokens. Never treat `Base64` encoding as security verification.
 
-### 11.1. Ví dụ lõi keyset bằng MongoDB Java driver
+### 11.1. Keyset Core Example Using MongoDB Java Driver
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -620,90 +619,90 @@ final class MongoOrderPageReader {
 }
 ```
 
-Đoạn code minh họa **truy vấn**, chưa phải repository hoàn chỉnh. Tầng bao ngoài phải xác thực khách hàng; giải mã và xác minh cursor; ràng buộc bộ lọc; ánh xạ Document; cắt phần tử thứ `pageSize + 1`; lấy cursor mới từ **bản ghi cuối thực sự trả cho người dùng**; và xử lý timeout/metrics.
+This code illustrates the **query**, not a complete repository. The outer layer must authenticate the customer; decode and verify the cursor; enforce filter bindings; map Documents; trim the `(pageSize + 1)`th probe element; derive the next cursor from the **last item actually returned to the user**; and handle timeouts/metrics.
 
-Cần bảo đảm kiểu thời gian mà Java đưa vào BSON đúng độ phân giải của giá trị đã lưu. Nếu dùng `_id` dạng ObjectId làm tie-breaker, phải sử dụng đúng kiểu khi so sánh, không coi chuỗi biểu diễn của ObjectId là một khóa có thứ tự tương đương trong mọi trường hợp.
+Ensure the timestamp type Java passes to BSON matches stored resolution. If using `ObjectId` `_id` as tie-breaker, keep the `ObjectId` type in comparisons instead of treating string hex representations as universally equivalent sort keys.
 
-### 11.2. Không ép mọi kho vào findAll(offset, limit)
+### 11.2. Do Not Force Every Store into `findAll(offset, limit)`
 
-Một abstraction `findAll(offset, limit)` chung nghe tiện nhưng có thể ép:
+A generic `findAll(offset, limit)` abstraction sounds convenient yet can force:
 
-- Cassandra đọc bỏ hàng loạt trang trước.
-- Redis dùng `SCAN` như danh sách có thứ tự dù không có thứ tự.
-- Neo4j mở rộng rất nhiều đường đi rồi mới bỏ kết quả.
-- MongoDB đi qua nhiều index entries chỉ để phục vụ một trang sâu.
+- Cassandra to read and discard batches of prior pages.
+- Redis to abuse `SCAN` as an ordered list despite having no order.
+- Neo4j to expand huge paths only to discard results.
+- MongoDB to skip past huge numbers of index entries for deep pages.
 
-Port nên thể hiện **khả năng nghiệp vụ**. Một hệ thống cần nhảy trang số trên dữ liệu nhỏ có thể dùng offset; một hệ thống cuộn vô hạn trên tập lớn có thể dùng cursor; một truy vấn Cassandra nên dùng driver paging. Thống nhất kiểu response khi hợp lý nhưng không giấu những bảo đảm và chi phí khác nhau.
+Ports should reflect **business capabilities**. A system needing page jumping on small data can use offset; infinite scrolling on large sets can use cursors; a Cassandra query should use driver paging. Unify response shapes where helpful without hiding differing guarantees and costs.
 
-## 12. Dữ liệu thay đổi giữa các trang: bảo đảm nào thực sự có?
+## 12. Mutating Data Between Pages: Which Guarantees Actually Exist?
 
-Các request lấy trang thường diễn ra ở các thời điểm khác nhau, đôi khi từ những replica khác nhau.
+Page requests occur at different points in time, sometimes hitting different replicas.
 
-### 12.1. Thêm hoặc xóa bản ghi
+### 12.1. Inserts or Deletes
 
-Với offset, thêm bản ghi phía trước ranh giới làm các vị trí dịch và có thể lặp kết quả. Keyset theo khóa bất biến thường ít gặp lỗi này hơn khi bản ghi mới nằm **phía trước** ranh giới.
+With offset, inserts ahead of the boundary shift positions and cause duplicate results. Keyset on immutable keys largely avoids this when new records land **ahead** of the boundary.
 
-Nếu bản ghi neo đã bị xóa, cursor keyset lưu đủ giá trị khóa vẫn có thể tiếp tục từ khóa cũ. Nếu token chỉ lưu ID rồi truy vấn lại bản ghi neo để tìm thời gian, nó có thể thất bại khi ID không còn.
+If the anchor record gets deleted, a keyset cursor carrying the full key values can still resume from the old boundary. If a token stored only an ID and had to query the anchor record for its timestamp, it breaks once the ID disappears.
 
-### 12.2. Thay đổi trường dùng để sort
+### 12.2. Modifying Sort Keys
 
-Một bản ghi đã trả ở trang đầu có `score=100`, sau đó giảm xuống 60. Nếu thứ tự trang sau theo `score`, nó có thể xuất hiện lần nữa. Bản ghi chưa trả ở trang sau nhưng tăng score vượt ranh giới có thể bị bỏ sót. Keyset không tự giải quyết vì dữ liệu đã đổi vị trí.
+A record returned on page 1 with `score=100` later drops to `60`. If subsequent pages sort by `score`, it can appear again. An unseen record on later pages whose score rises past the boundary can be skipped. Keyset alone cannot prevent this because the item moved across positions.
 
-Các phương án tùy nghiệp vụ:
+Options depending on business rules:
 
-- Dùng khóa sắp xếp không đổi, như `createdAt` và ID.
-- Chấp nhận danh sách sống, thông báo có dữ liệu mới và cho tải lại.
-- Giữ snapshot hoặc tập kết quả materialized có TTL khi cần lặp lại chính xác.
-- Dùng quy trình xuất/đối soát có snapshot hoặc checkpoint rõ ràng khi bắt buộc duyệt toàn bộ không trùng, không sót.
+- Use immutable sort keys such as `createdAt` and ID.
+- Accept live lists, notify users of new updates, and offer refresh.
+- Persist a TTL-bounded snapshot or materialized result set when strict repeatability is needed.
+- Use export/reconciliation workflows with explicit snapshots or checkpoints when full, duplicate-free, skip-free traversal is mandatory.
 
-### 12.3. Replication lag và mức nhất quán
+### 12.3. Replication Lag and Consistency Levels
 
-Đọc từ replica/cache có thể thấy dữ liệu cũ hơn lần đọc trước:
+Reading from replicas/caches can observe older data than the prior read:
 
-- MongoDB: xem xét `readPreference`, `readConcern` và session.
-- Cassandra: consistency level và query theo partition; paging state không tự cung cấp snapshot.
-- Redis: cache/replica có thể chậm hơn nguồn có thẩm quyền.
-- Neo4j: routing, giao dịch và bookmark cần phù hợp với yêu cầu đọc sau ghi.
+- MongoDB: review `readPreference`, `readConcern`, and sessions.
+- Cassandra: consistency level and partition-scoped queries; paging state does not provide snapshots.
+- Redis: caches/replicas can lag behind the authoritative source.
+- Neo4j: routing, transactions, and bookmarks must align with read-after-write needs.
 
-Không tuyên bố “cursor bảo đảm không trùng và không sót” nếu chưa nêu điều kiện: tập dữ liệu tĩnh hoặc snapshot phù hợp, sort key bất biến, tie-breaker duy nhất, bộ lọc không đổi và không có lỗi/di chuyển dữ liệu ảnh hưởng kết quả.
+Never claim “cursors guarantee zero duplicates and zero skips” without stating the prerequisites: static dataset or fitting snapshot, immutable sort keys, unique tie-breakers, unchanged filters, and no errors/data moves affecting results.
 
-## 13. Tổng số bản ghi, nhảy trang và điều hướng ngược
+## 13. Total Record Counts, Page Jumping, and Backward Navigation
 
-Một giao diện infinite scroll thường chỉ cần `items`, `hasNext` và `nextCursor`. Không bắt buộc phải có `totalElements` và `totalPages`.
+An infinite-scroll UI typically needs only `items`, `hasNext`, and `nextCursor`. `totalElements` and `totalPages` are not mandatory.
 
-- **MongoDB:** `countDocuments()` theo bộ lọc là thao tác riêng, có thể đáng kể về chi phí.
-- **Redis:** `ZCARD` đếm thành viên của một sorted set, nhưng không thay thế việc đếm theo filter tùy ý trên nhiều key.
-- **Cassandra:** đếm dữ liệu qua nhiều partition có thể rất đắt; không thực hiện `COUNT(*)` toàn kho cho mỗi page.
-- **Neo4j:** `count(*)` phụ thuộc query/graph và có thể phải xử lý nhiều kết quả trung gian.
+- **MongoDB:** filtered `countDocuments()` is a separate query that can carry notable cost.
+- **Redis:** `ZCARD` counts members of one sorted set, not arbitrary multi-key filters.
+- **Cassandra:** counting across many partitions can be very expensive; never run cluster-wide `COUNT(*)` per page.
+- **Neo4j:** `count(*)` depends on the query/graph and may process many intermediate rows.
 
-Nếu UI cần “trang 5/40”, có thể chấp nhận count gần đúng, cập nhật theo đợt hoặc tập kết quả đã materialize; phải nói rõ nếu count không chính xác theo thời điểm.
+If UI requires “page 5/40”, consider approximate counts, periodically updated counts, or materialized result sets; explicitly clarify when counts are not point-in-time exact.
 
-Keyset vẫn có thể hỗ trợ quay lại trang trước. Với thứ tự giảm dần, muốn lấy các phần tử **trước khóa đầu trang** thường dùng điều kiện so sánh ngược và truy vấn theo thứ tự đảo, rồi đảo lại thứ tự hiển thị. Cần định nghĩa `nextCursor`/`previousCursor` riêng và kiểm thử trường hợp dữ liệu đổi; không nên dùng cùng dấu so sánh cho hai hướng mà không kiểm tra.
+Keyset can still support backward navigation. For descending order, getting items **before the page's first key** usually reverses comparison operators and sort direction, then reverses the returned list for display. Define separate `nextCursor`/`previousCursor` contracts and test under mutating data; never reuse the same comparison sign for both directions without testing.
 
-## 14. Kiểm thử phân trang theo hợp đồng
+## 14. Contract Testing Pagination
 
-Một test chỉ xem “trả 20 phần tử” chưa đủ. Cần kiểm tra tính đúng đắn, quyền truy cập, dữ liệu biến đổi và hiệu năng:
+A test verifying only “returns 20 items” is insufficient. Verify correctness, access control, mutating data, and performance:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Assert |
 | --- | --- |
-| Dữ liệu tĩnh qua nhiều trang | Không lặp, không sót, đúng thứ tự |
-| Nhiều bản ghi cùng timestamp | Tie-breaker giữ đầy đủ kết quả |
-| Trang cuối | Không phát cursor tiếp khi hết dữ liệu |
-| Đổi filter | Cursor cũ không dùng cho bộ lọc khác |
-| Đổi tenant/user | Cursor không mở quyền đọc chéo |
-| Sửa token/hết hạn | Lỗi rõ ràng và không chạy query trái scope |
-| Chèn/xóa trước ranh giới | Hành vi đúng theo chính sách danh sách sống |
-| Sửa sort key | Xác nhận hạn chế hoặc snapshot đã công bố |
-| Timeout khi lấy trang | Không biến lỗi thành trang rỗng |
-| Offset 0, 1.000, 100.000 | Đo độ trễ và lượng dữ liệu/entry phải duyệt |
-| Cassandra token | State gắn đúng partition và query |
-| Redis TTL/SCAN | Không giả định thứ tự, snapshot hoặc kết quả cố định |
-| Neo4j path | Giới hạn độ sâu, số cạnh và thời gian duyệt |
+| Static data across multiple pages | No duplicates, no skips, exact order |
+| Multiple records sharing timestamps | Tie-breaker preserves all results |
+| Final page | Emits no next cursor once data ends |
+| Changed filter | Old cursor rejected for a different filter |
+| Changed tenant/user | Cursor grants no cross-scope read access |
+| Tampered/expired token | Clear error and no out-of-scope query executed |
+| Insert/delete ahead of boundary | Behavior matches live-list policy |
+| Edited sort key | Confirm documented limitation or snapshot behavior |
+| Timeout during page fetch | Errors are not masked as empty pages |
+| Offsets 0, 1,000, 100,000 | Measure latency and records/entries traversed |
+| Cassandra token | State bound strictly to matching partition and query |
+| Redis TTL/SCAN | No assumptions of order, snapshot, or fixed result count |
+| Neo4j paths | Bounded depth, edge counts, and traversal duration |
 
-### 14.1. Ví dụ tập dữ liệu nhỏ chứng minh tie-breaker
+### 14.1. Small Dataset Example Proving Tie-Breakers
 
 ```text
-Dữ liệu (createdAt DESC, orderId DESC):
+Data (createdAt DESC, orderId DESC):
 (10:03, O-005)
 (10:02, O-004)
 (10:02, O-003)
@@ -711,41 +710,41 @@ Dữ liệu (createdAt DESC, orderId DESC):
 (10:00, O-001)
 
 limit = 2:
-Trang 1: O-005, O-004
-Trang 2: O-003, O-002
-Trang 3: O-001
+Page 1: O-005, O-004
+Page 2: O-003, O-002
+Page 3: O-001
 ```
 
-Nếu token trang 2 chỉ lưu `lastCreatedAt=10:02` và truy vấn `createdAt < 10:02`, `O-003` sẽ bị bỏ qua. Cursor phải lưu cặp `(10:02, O-004)` và dùng điều kiện so sánh tương ứng.
+If page 2's token stored only `lastCreatedAt=10:02` and queried `createdAt < 10:02`, `O-003` would be skipped. The cursor must store `(10:02, O-004)` and apply the matching paired comparison.
 
-### 14.2. Đo bằng tải đại diện
+### 14.2. Measuring Under Representative Load
 
-Đo thời gian đầu cuối `p50/p95/p99`, tỷ lệ lỗi/timeout/retry, số bản ghi hoặc entry được đọc, I/O, CPU/RAM, số round-trip, kích thước dữ liệu truyền về và tác động khi dữ liệu đang được ghi. Thử cả trang đầu và trang sâu, tập dữ liệu lệch, khóa nóng, timestamp trùng và token cũ.
+Measure end-to-end `p50/p95/p99`, error/timeout/retry rates, records or entries read, I/O, CPU/RAM, round trips, returned payload size, and impact under concurrent writes. Test both first and deep pages, skewed datasets, hot keys, tied timestamps, and stale tokens.
 
-Với MongoDB quan sát `explain`; Neo4j dùng `PROFILE`; Cassandra xem partition, paging và consistency; Redis cần kiểm tra chính xác ngữ nghĩa `SCAN`, Sorted Set hoặc Stream. Ghi phiên bản driver, schema/index, kích thước dataset và cấu hình để người khác có thể tái hiện.
+In MongoDB inspect `explain`; in Neo4j use `PROFILE`; in Cassandra track partitions, paging, and consistency; in Redis verify exact `SCAN`, Sorted Set, or Stream semantics. Record driver versions, schemas/indexes, dataset sizes, and configurations so results are reproducible.
 
-## 15. Bài thực hành và tiêu chí lựa chọn
+## 15. Hands-On Exercise and Selection Criteria
 
-Một ứng dụng giao vận cần:
+A logistics application needs:
 
-1. **MongoDB:** hiển thị 20 đơn mới nhất của khách, có filter trạng thái.
-2. **Redis:** hiển thị 30 sự kiện gần đây trong feed có TTL, nhiều sự kiện có thể cùng millisecond.
-3. **Cassandra:** liệt kê sự kiện quét theo `deviceId` và ngày, với hàng triệu sự kiện/ngày.
-4. **Neo4j:** xem danh sách kho hoạt động theo tên và khám phá tối đa 50 đường nối hai kho qua không quá 4 bước.
+1. **MongoDB:** display a customer's 20 newest orders, filtered by status.
+2. **Redis:** display the 30 recent events in a TTL-expiring feed where multiple events can share a millisecond.
+3. **Cassandra:** list scan events by `deviceId` and day, with millions of events/day.
+4. **Neo4j:** list active warehouses by name and explore up to 50 routes connecting two warehouses within at most 4 hops.
 
-Hãy xác định cho mỗi màn hình: đơn vị kết quả, khóa lọc, khóa sort, tie-breaker, phạm vi quyền truy cập, offset hay cursor phù hợp, cách biết có trang sau, dữ liệu đổi giữa các request và cách trả lỗi.
+Specify for each screen: result unit, filter keys, sort keys, tie-breaker, access-control scope, offset vs. suitable cursor, how next-page existence is detected, mutating-data behavior, and error responses.
 
-**Gợi ý kiểm chứng:** mô tả truy vấn trang đầu/trang sau ở MongoDB, chọn mô hình Redis Sorted Set hoặc Stream thay cho SCAN, thiết kế partition/paging state của Cassandra và tách node pagination khỏi graph-path pagination trong Neo4j. Tạo test dữ liệu tĩnh, đồng timestamp, token sai quyền, token hết hạn, timeout và trang sâu.
+**Verification hints:** write page-1/next-page MongoDB queries, choose Redis Sorted Set or Stream over SCAN, design Cassandra partitions/paging state, and separate Neo4j node pagination from graph-path pagination. Write tests for static data, tied timestamps, unauthorized tokens, expired tokens, timeouts, and deep pages.
 
-Một checklist triển khai tối thiểu:
+A minimal implementation checklist:
 
-1. Sort có thứ tự xác định và tie-breaker duy nhất.
-2. Filter, quyền và tenant được xác minh lại tại mỗi lần gọi.
-3. Page size, độ sâu offset, traversal depth và thời hạn được giới hạn.
-4. Cursor được ký/xác minh, có phiên bản, expiry và ràng buộc query.
-5. Cơ chế phân trang đúng với khả năng kho, không giả lập offset bằng full scan.
-6. Quy tắc dữ liệu thêm/xóa/sửa và mức nhất quán được công bố.
-7. Hành vi khi cursor sai/hết hạn hoặc kho timeout được xác định.
-8. Có integration tests và benchmark với dữ liệu đại diện, gồm trang sâu.
+1. Sort order is deterministic with a unique tie-breaker.
+2. Filters, permissions, and tenant scope are re-verified on every call.
+3. Page size, offset depth, traversal depth, and deadlines are bounded.
+4. Cursors are signed/verified, versioned, expired, and query-bound.
+5. Pagination matches store capabilities without emulating offsets via full scans.
+6. Insert/delete/update semantics and consistency levels are explicitly documented.
+7. Behavior on invalid/expired cursors or store timeouts is defined.
+8. Integration tests and benchmarks run on representative data, including deep pages.
 
-**Nguyên tắc trung tâm:** offset thuận tiện khi dữ liệu nhỏ hoặc cần số trang và chi phí được kiểm soát; keyset phù hợp khi duyệt theo thứ tự ổn định có index; paging state của Cassandra là cơ chế tiếp tục gắn với query. Chọn cách phân trang từ yêu cầu nghiệp vụ và đường truy cập của kho, không từ cú pháp quen thuộc.
+**Core principle:** offset is convenient when datasets are small or page numbers are required with controlled cost; keyset fits indexed traversal along stable ordering; Cassandra paging state is a query-bound continuation mechanism. Choose pagination based on business requirements and store access paths, not syntactic familiarity.

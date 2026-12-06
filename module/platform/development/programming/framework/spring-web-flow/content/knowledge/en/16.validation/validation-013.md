@@ -1,59 +1,59 @@
-# Kiểm tra lại quy tắc nghiệp vụ tại thời điểm xác nhận cuối
+# Revalidating Business Rules at Final Confirmation
 
-Trong chương **Kiểm tra dữ liệu**, bài này giải thích vì sao ứng dụng phải kiểm tra lại các quy tắc nghiệp vụ ngay khi người dùng xác nhận bước cuối của một hành trình Spring Web Flow. Ở các bước trước, flow có thể đã kiểm tra định dạng, trường bắt buộc, lựa chọn và điều kiện ban đầu. Nhưng trong lúc người dùng đọc lại thông tin hoặc chờ xác nhận, dữ liệu trong hệ thống vẫn có thể thay đổi.
+In the **Data Validation** chapter, this lesson explains why an application must re-verify business rules right when the user confirms the final step of a Spring Web Flow journey. Earlier steps may have checked formats, required fields, selections, and initial conditions. Yet while the user reviews details or waits to confirm, system state can still change.
 
-Với module **SPRING_WEB_FLOW**, các state, event, transition và subflow mô hình hóa hành trình nhiều bước; form binding và validation giúp thu thập dữ liệu. Bước xác nhận cuối cần bảo đảm dữ liệu vẫn hợp lệ, người dùng vẫn có quyền, tài nguyên vẫn còn và thao tác chỉ được ghi nhận một lần. Đây là ranh giới giữa dữ liệu người dùng đã nhập và một thay đổi nghiệp vụ được hệ thống chấp nhận.
+With the **SPRING_WEB_FLOW** module, states, events, transitions, and subflows model multi-step journeys; form binding and validation gather input. The final confirmation step must ensure data remains valid, the user still has permission, resources remain available, and the operation is recorded at most once. This is the boundary between user-entered data and an accepted business state change.
 
-## 1. Vì sao kiểm tra ở bước trước chưa đủ?
+## 1. Why aren't checks on earlier steps enough?
 
-Giả sử người dùng đặt một chỗ cho chuyến đi. Ở bước chọn chỗ, hệ thống hiển thị còn 3 chỗ và giá là 1.200.000 đồng. Người dùng chuyển sang màn hình xem lại rồi để tab mở trong vài phút. Trong thời gian đó, người khác có thể đặt chỗ cuối cùng, giá có thể thay đổi, chương trình ưu đãi có thể hết hạn hoặc quyền của người dùng có thể bị thu hồi.
+Suppose a user books a seat for a trip. On the selection step, the system shows 3 seats remaining at a price of 1,200,000 VND. The user advances to the review screen and leaves the tab open for a few minutes. Meanwhile, someone else may book the last seat, the price may change, a promotion may expire, or the user's permissions may be revoked.
 
-Kết quả validation trước đó chỉ phản ánh dữ liệu tại thời điểm kiểm tra. Nó không bảo đảm rằng điều kiện vẫn đúng ở thời điểm xác nhận. Nếu ứng dụng chỉ tin giá trị đã lưu trong form hoặc `flowScope`, có thể tạo đặt chỗ vượt tồn kho, tính sai giá hoặc chấp nhận một hành động không còn hợp lệ.
+Earlier validation results reflect data only at the time they ran. They do not guarantee those conditions still hold at confirmation time. If the application blindly trusts values kept in the form or `flowScope`, it can overbook inventory, miscalculate prices, or accept an action that is no longer permitted.
 
-Đây là vấn đề **time-of-check to time-of-use (TOCTOU)**: điều kiện được kiểm tra ở một thời điểm, nhưng tài nguyên được sử dụng ở thời điểm khác. Khoảng thời gian giữa hai thời điểm càng dài, khả năng dữ liệu thay đổi càng lớn.
+This is the **time-of-check to time-of-use (TOCTOU)** problem: a condition is checked at one moment, while the resource is consumed at another. The longer the gap between those moments, the greater the chance data has changed.
 
-## 2. Phân biệt validation của biểu mẫu và kiểm tra nghiệp vụ cuối
+## 2. Distinguishing form validation from final business checks
 
-Validation biểu mẫu thường kiểm tra dữ liệu người dùng nhập có đúng định dạng và đầy đủ hay không. Kiểm tra nghiệp vụ cuối xác minh dữ liệu đó có còn được phép thực hiện trong trạng thái hệ thống hiện tại hay không.
+Form validation typically verifies whether user-entered data is well-formed and complete. Final business checks verify whether the operation is still permitted under current system state.
 
-| Loại kiểm tra | Câu hỏi cần trả lời | Ví dụ |
+| Check type | Question to answer | Example |
 |---|---|---|
-| Kiểu và định dạng | Giá trị có thể chuyển đổi và đúng định dạng không? | Ngày hợp lệ, số lượng là số nguyên. |
-| Validation biểu mẫu | Các trường bắt buộc và giới hạn có được đáp ứng không? | Tên người nhận không rỗng, ghi chú không vượt độ dài. |
-| Quy tắc nghiệp vụ | Dữ liệu có thỏa điều kiện của nghiệp vụ không? | Số lượng không vượt hạn mức, ngày khởi hành còn mở bán. |
-| Kiểm tra quyền | Người dùng hiện tại có thể xác nhận tài nguyên này không? | Người dùng được phép đặt hoặc sửa hồ sơ này. |
-| Kiểm tra đồng thời | Điều kiện có còn đúng khi ghi nhận không? | Tồn kho vẫn đủ khi transaction cập nhật. |
-| Idempotency | Request lặp có tạo tác động thứ hai không? | Double-click không tạo hai đơn. |
+| Type and format | Can the value be converted and formatted properly? | Valid date, integer quantity. |
+| Form validation | Are required fields and limits met? | Recipient name non-blank, note within length limit. |
+| Business rules | Does the data satisfy business conditions? | Quantity within limit, departure date still open for sale. |
+| Authorization | Can the current user confirm this resource? | User is permitted to book or modify this record. |
+| Concurrency check | Does the condition still hold when persisting? | Inventory remains sufficient during the update transaction. |
+| Idempotency | Will a duplicate request create a second side effect? | Double-clicking does not create two orders. |
 
-Các lớp kiểm tra bổ sung cho nhau. `@NotNull`, `@Size` hoặc validator của flow không thể chứng minh tồn kho còn đủ. Kiểm tra quyền khi mở flow không thay thế việc kiểm tra quyền khi xác nhận. Một kết quả truy vấn “còn chỗ” cũng không bảo đảm hai request đồng thời đều có thể giữ cùng chỗ.
+These layers complement one another. `@NotNull`, `@Size`, or a flow validator cannot prove inventory remains available. Checking permissions when opening a flow does not replace checking permissions at confirmation. Even a query showing "seats available" does not guarantee two concurrent requests can both claim the same seat.
 
-## 3. Dùng màn hình review làm điểm xác nhận ý định
+## 3. Using the review screen as the intent confirmation point
 
-Trong một flow nhiều bước, màn hình review cho người dùng xem lại dữ liệu và gửi event cuối, chẳng hạn `confirm`. Event này thể hiện ý định thực hiện nghiệp vụ. Khi nhận event, flow gọi service xác nhận; service tải lại dữ liệu có thẩm quyền và thực hiện các kiểm tra trong transaction.
+In a multi-step flow, the review screen lets the user inspect details and submit a final event, such as `confirm`. This event expresses intent to execute the business operation. Upon receiving it, the flow invokes the confirmation service; the service reloads authoritative data and runs checks inside a transaction.
 
 ```mermaid
 flowchart TD
-    A["Người dùng hoàn tất form"] --> B["Validation đầu vào"]
-    B --> C["Màn hình review"]
-    C --> D["Người dùng gửi event confirm"]
-    D --> E["Service mở transaction"]
-    E --> F["Tải lại tài nguyên và kiểm tra quyền"]
-    F --> G["Kiểm tra trạng thái, hạn mức và thời hạn"]
-    G --> H["Tính lại giá và kiểm tra tồn kho"]
-    H --> I{"Điều kiện còn hợp lệ?"}
-    I -- "Không" --> J["Trả lỗi hoặc yêu cầu review lại"]
-    I -- "Có" --> K["Ghi nhận bằng cơ chế đồng thời an toàn"]
-    K --> L["Lưu kết quả và mã chống lặp"]
-    L --> M["Kết thúc flow / hiển thị xác nhận"]
+    A["User completes form"] --> B["Input validation"]
+    B --> C["Review screen"]
+    C --> D["User sends confirm event"]
+    D --> E["Service opens transaction"]
+    E --> F["Reload resources and check permissions"]
+    F --> G["Check status, limits, and deadlines"]
+    G --> H["Recalculate price and check inventory"]
+    H --> I{"Conditions still valid?"}
+    I -- "No" --> J["Return error or ask to re-review"]
+    I -- "Yes" --> K["Record using concurrency-safe mechanism"]
+    K --> L["Persist result and duplicate-prevention key"]
+    L --> M["End flow / show confirmation"]
 ```
 
-Không thực hiện thao tác ghi dữ liệu chỉ vì người dùng mở hoặc render màn hình review. Việc tải lại bản tóm tắt có thể diễn ra nhiều lần; thao tác tạo đơn, giữ chỗ, trừ tiền hoặc phát hành vé phải gắn với event xác nhận rõ ràng.
+Never perform data writes merely because the user opened or rendered the review screen. Summary rendering can repeat multiple times; creating orders, reserving seats, charging payment, or issuing tickets must be bound to an explicit confirmation event.
 
-## 4. Đặt lần kiểm tra cuối ở service nghiệp vụ
+## 4. Placing the final check in the business service
 
-Flow nên điều phối state và event. Quy tắc cuối cùng cần nằm trong service/domain layer để mọi đường gọi đều được bảo vệ, kể cả khi request được gửi trực tiếp hoặc service được gọi từ một flow khác.
+The flow should orchestrate states and events. Final rules belong in the service/domain layer so every call path is protected, including direct requests or calls from another flow.
 
-Ví dụ flow XML dưới đây gọi service khi người dùng gửi event `confirm`:
+The flow XML below calls the service when the user sends `confirm`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -104,32 +104,32 @@ Ví dụ flow XML dưới đây gọi service khi người dùng gửi event `co
 </flow>
 ```
 
-Đoạn XML minh họa flow nhận `bookingId`, tạo `confirmationKey` phía server và gọi service từ event `confirm`. `currentActor.userId` phải đến từ principal đã xác thực, không phải input của trình duyệt. `acceptedQuoteVersion` là phiên bản báo giá mà người dùng đang chấp nhận; service phải tra cứu và xác minh phiên bản đó ở server, không tin một giá trị tiền do trình duyệt gửi lên. Không dựa vào tổng tiền, chủ sở hữu hoặc trạng thái được gửi từ trình duyệt. Nếu người dùng phải chấp nhận báo giá mới, hiển thị báo giá và phiên bản mới, chờ event confirm rõ ràng rồi tạo confirmation key mới cho lần xác nhận điều kiện mới.
+This XML illustrates a flow accepting `bookingId`, generating a `confirmationKey` server-side, and invoking the service on `confirm`. `currentActor.userId` must come from the authenticated principal, never from browser input. `acceptedQuoteVersion` is the quote version the user accepted; the service must look up and verify that version on the server rather than trusting a monetary amount sent by the browser. Never rely on totals, owners, or statuses sent from the browser. If the user must accept an updated quote, render the new quote and version, wait for an explicit confirm event, and generate a new confirmation key for confirming the new terms.
 
-Với nghiệp vụ cần phản hồi “giá thay đổi, vui lòng xem lại”, có thể để service trả về một kết quả có phân loại, sau đó flow chuyển sang màn hình review mới. Với lỗi không thể tiếp tục như hết hạn hoặc hết chỗ, ánh xạ ngoại lệ nghiệp vụ sang state giải thích phù hợp. Không nuốt ngoại lệ rồi chuyển sang end-state thành công.
+For scenarios needing a "price changed, please review" response, the service can return a categorized outcome so the flow routes to an updated review screen. For unrecoverable failures like expiration or sold-out inventory, map business exceptions to explanatory end states. Never swallow exceptions and transition to a success end-state.
 
-## 5. Những quy tắc cần kiểm tra lại
+## 5. Rules to revalidate
 
-Các kiểm tra cụ thể tùy nghiệp vụ, nhưng thường bao gồm:
+Exact checks depend on the domain, and commonly include:
 
-| Nhóm | Kiểm tra tại thời điểm xác nhận |
+| Category | Check at confirmation time |
 |---|---|
-| Danh tính và quyền | Actor hiện tại vẫn đăng nhập và có quyền thực hiện hành động trên đúng tài nguyên. |
-| Trạng thái bản ghi | Đơn vẫn ở trạng thái cho phép xác nhận; chưa bị hủy, đóng hoặc xác nhận bởi một yêu cầu khác. |
-| Thời hạn | Phiên đặt chỗ, báo giá, mã ưu đãi hoặc thời gian giữ chỗ chưa hết hạn. |
-| Tài nguyên | Số lượng, chỗ trống, hạn mức hoặc quota vẫn đủ. |
-| Giá và ưu đãi | Giá được tính lại từ dữ liệu server; ưu đãi vẫn áp dụng và không vượt điều kiện. |
-| Quan hệ dữ liệu | Tài khoản, địa chỉ, phương thức giao hàng hoặc đối tượng liên quan vẫn hợp lệ. |
-| Quy tắc chuyển trạng thái | Actor được phép thực hiện chuyển đổi hiện tại theo state machine của domain. |
-| Chống xử lý lặp | Cùng một yêu cầu xác nhận không tạo thêm đơn, giao dịch hoặc thông báo. |
+| Identity and permissions | The current actor is still signed in and authorized to act on this exact resource. |
+| Record status | The record is still in a confirmable state; not cancelled, closed, or confirmed by another request. |
+| Expiration | Booking session, quote, promo code, or hold window has not expired. |
+| Resources | Quantities, seats, limits, or quotas remain sufficient. |
+| Pricing and promotions | Prices are recalculated from server data; promotions still apply within limits. |
+| Data relationships | Account, address, delivery method, or linked objects remain valid. |
+| State transition rules | The actor is permitted to execute this transition under the domain state machine. |
+| Duplicate prevention | Replaying the same confirmation request does not create extra orders, transactions, or notifications. |
 
-Chỉ kiểm tra những điều kiện có ý nghĩa với nghiệp vụ. Ví dụ, nếu giá được khóa theo một báo giá có thời hạn, service cần xác minh báo giá đó còn hiệu lực thay vì luôn tự ý đổi giá. Nếu giá thay đổi, phải yêu cầu người dùng chấp nhận mức giá mới trước khi thu tiền.
+Verify conditions that carry real business meaning. For instance, if price is locked by a time-limited quote, the service should verify the quote is still valid rather than arbitrarily changing prices. If the price changed, require the user to accept the new amount before charging.
 
-## 6. Tải lại dữ liệu có thẩm quyền thay vì tin flow model
+## 6. Reloading authoritative data instead of trusting the flow model
 
-`flowScope` hữu ích để giữ dữ liệu qua nhiều state, nhưng nó có thể đã cũ. Nên lưu định danh và dữ liệu nhập cần thiết trong flow, rồi tải lại entity hoặc dữ liệu chuẩn từ repository/service khi xác nhận.
+`flowScope` is useful for retaining data across states, yet it can become stale. Store identifiers and necessary user choices in the flow, then reload entities or authoritative data from repositories/services upon confirmation.
 
-Ví dụ, form có thể giữ `bookingId`, ngày và lựa chọn người dùng. Khi xác nhận, service tải booking từ cơ sở dữ liệu, xác minh actor, lấy giá hiện tại và kiểm tra tình trạng chỗ. Các trường như `ownerId`, `status`, `unitPrice` hoặc `availableQuantity` không nên được coi là có thẩm quyền chỉ vì chúng xuất hiện trong form.
+For example, the form can hold `bookingId`, dates, and user selections. On confirmation, the service loads the booking from the database, verifies the actor, fetches current pricing, and checks seat availability. Fields like `ownerId`, `status`, `unitPrice`, or `availableQuantity` should never be treated as authoritative just because they appear in a form.
 
 ```java
 import java.util.UUID;
@@ -142,13 +142,13 @@ public record BookingConfirmationCommand(
 }
 ```
 
-Command chỉ chứa dữ liệu cần thiết để diễn đạt ý định xác nhận. Actor nên được lấy từ principal đã xác thực ở phía server hoặc truyền vào service từ một nguồn tin cậy. Không đưa `actorId` lấy từ hidden field vào command rồi dùng nó để quyết định quyền.
+The command contains only data needed to express confirmation intent. The actor should come from the server-side authenticated principal or be passed from a trusted source. Never place an `actorId` from a hidden field into the command and use it to make authorization decisions.
 
-## 7. Thực hiện kiểm tra và ghi nhận trong transaction
+## 7. Validating and persisting within a transaction
 
-Để tránh khoảng cách giữa kiểm tra và ghi nhận, đặt các bước đọc trạng thái, kiểm tra điều kiện và cập nhật dữ liệu trong một transaction phù hợp. Cách khóa phụ thuộc vào mô hình dữ liệu và mức độ tranh chấp.
+To close the gap between checking and persisting, place state reads, condition checks, and data updates inside a single appropriate transaction. Locking strategy depends on your data model and contention level.
 
-Ví dụ service dưới đây là khung triển khai cho một nghiệp vụ xác nhận đặt chỗ:
+The service below provides an implementation skeleton for booking confirmation:
 
 ```java
 import java.time.Clock;
@@ -214,103 +214,103 @@ public class BookingConfirmationService {
 }
 ```
 
-Các repository và domain method trong ví dụ là thành phần minh họa cần triển khai theo mô hình dữ liệu của ứng dụng. `findByIdForUpdate` biểu thị truy vấn khóa bản ghi trong transaction; có thể dùng pessimistic lock khi cần tuần tự hóa thao tác trên cùng bản ghi. Nếu dùng optimistic locking, thêm trường phiên bản như `@Version` và xử lý xung đột khi cập nhật.
+The repositories and domain methods in the example are illustrative components to implement per your application's data model. `findByIdForUpdate` represents querying with a lock inside the transaction; pessimistic locking works when serializing operations on the same record. With optimistic locking, add a version field such as `@Version` and handle update conflicts.
 
-`reserveWithinTransaction` phải bảo đảm không cấp vượt số lượng. Với tồn kho, có thể dùng cập nhật có điều kiện ở cơ sở dữ liệu, ví dụ chỉ giảm số lượng khi `available_quantity >= requested_quantity`, rồi xác nhận đúng một hàng đã được cập nhật. Chỉ đọc số lượng trước rồi ghi sau mà không có khóa hoặc điều kiện nguyên tử vẫn có thể bị race condition.
+`reserveWithinTransaction` must ensure quantities are never over-allocated. For inventory, use a conditional database update—for example, decrementing only when `available_quantity >= requested_quantity` and verifying one row was updated. Reading the count first and writing later without locks or atomic conditions still leaves room for race conditions.
 
-Không giữ khóa cơ sở dữ liệu trong suốt thời gian người dùng điền form và đọc màn hình review. Transaction chỉ nên bao quanh lần xác nhận cuối; khóa dài theo thời gian người dùng suy nghĩ sẽ làm nghẽn hệ thống.
+Do not hold database locks while the user fills out forms or reads the review screen. Transactions should wrap only the final confirmation; holding locks across user think time stalls the system.
 
-## 8. Xử lý khi giá hoặc điều kiện đã thay đổi
+## 8. Handling changed prices or conditions
 
-Không phải mọi thay đổi đều cần từ chối chung chung. Hãy phân loại kết quả để flow có thể hướng dẫn người dùng:
+Not every change requires a generic rejection. Categorize outcomes so the flow can guide the user:
 
-- **Giá thay đổi:** trả báo giá mới và chuyển về màn hình review. Người dùng phải chấp nhận giá mới trước khi hệ thống thu tiền hoặc xác nhận.
-- **Hết chỗ hoặc hết hạn mức:** thông báo tài nguyên không còn khả dụng và cho phép chọn phương án khác nếu nghiệp vụ hỗ trợ.
-- **Hết thời hạn:** yêu cầu bắt đầu lại hoặc tạo báo giá/giữ chỗ mới.
-- **Trạng thái đã được xử lý:** trả kết quả hiện có nếu đó là cùng yêu cầu xác nhận; nếu trạng thái không tương thích, giải thích rằng hành động không thể thực hiện.
-- **Quyền đã thay đổi:** từ chối thao tác, không hiển thị dữ liệu hoặc chi tiết mà actor không còn quyền truy cập.
+- **Price changed:** return the updated quote and route back to the review screen. The user must accept the new price before payment or confirmation proceeds.
+- **Sold out or quota exceeded:** notify that the resource is unavailable and allow picking another option if business rules support it.
+- **Expired:** instruct the user to restart or generate a fresh quote/hold.
+- **Already processed:** return the existing result if it came from the same confirmation request; if the state is incompatible, explain that the action cannot be performed.
+- **Permissions changed:** reject the operation without exposing data or details the actor can no longer access.
 
-Khi trả về màn hình review mới, cần hiển thị rõ phần thay đổi và yêu cầu một event xác nhận mới. Không tự động tiếp tục giao dịch với giá hoặc điều kiện mới mà người dùng chưa chấp nhận.
+When returning to an updated review screen, clearly highlight what changed and require a fresh confirmation event. Never silently proceed with new prices or terms the user has not accepted.
 
-## 9. Chống xác nhận trùng bằng idempotency
+## 9. Preventing duplicate confirmations with idempotency
 
-Người dùng có thể bấm nút nhiều lần, trình duyệt gửi lại POST, mạng timeout khiến client retry hoặc flow tiếp tục một request cũ. Service cần nhận một `confirmationKey` duy nhất do server tạo cho ý định xác nhận và dùng nó để nhận diện request lặp.
+Users may click buttons multiple times, browsers may replay POSTs, network timeouts may trigger client retries, or flows may resume stale requests. The service should accept a unique server-generated `confirmationKey` per confirmation intent and use it to detect duplicate requests.
 
-Bảng lưu xác nhận nên có ràng buộc unique trên `confirmation_key`. Nếu cùng key đã được xử lý, service trả lại kết quả đã lưu. Khi hai request đồng thời cùng dùng key, ràng buộc unique ở cơ sở dữ liệu là hàng rào cuối cùng; chỉ kiểm tra bằng câu query trước khi insert không đủ để tránh race condition. Cần xử lý xung đột unique và đọc lại kết quả đã tạo trong transaction phù hợp.
+The confirmations table should enforce a unique constraint on `confirmation_key`. If the same key was already processed, the service returns the saved result. When two concurrent requests submit the same key, the database unique constraint is the final safeguard; checking with a SELECT before inserting is insufficient under race conditions. Handle unique constraint conflicts and reload the existing record within an appropriate transaction.
 
-Không dùng flow execution key làm idempotency key nghiệp vụ. Một flow execution là định danh điều hướng của SWF, còn confirmation key đại diện cho một ý định xác nhận trong domain. Hai flow khác nhau vẫn có thể đại diện cho cùng một yêu cầu nghiệp vụ.
+Do not use the flow execution key as a business idempotency key. A flow execution key is SWF's navigation identifier, whereas a confirmation key represents one confirmation intent in the domain. Two distinct flow executions can still represent the same business request.
 
-Với thanh toán, email hoặc tích hợp bên ngoài, không giả định transaction cơ sở dữ liệu có thể rollback tác động của hệ thống khác. Ghi nhận ý định gửi sự kiện trong cùng transaction bằng outbox, sau đó worker xử lý và retry bằng idempotency key tương ứng. Với quy trình gồm nhiều dịch vụ, dùng trạng thái pending/confirmed/failed và cơ chế bù trừ phù hợp thay vì giữ transaction phân tán kéo dài.
+For payments, emails, or external integrations, do not assume a database transaction can roll back side effects in external systems. Record event emission intent in the same transaction using an outbox, then let a worker process and retry with the corresponding idempotency key. For multi-service workflows, use `pending`/`confirmed`/`failed` states and compensation rather than long-lived distributed transactions.
 
-## 10. Đưa kết quả kiểm tra trở lại flow
+## 10. Returning check results back to the flow
 
-Service nên trả một kết quả có ý nghĩa nghiệp vụ hoặc ném ngoại lệ domain cụ thể. Flow dùng kết quả đó để chọn state phù hợp:
+The service should return a domain-meaningful outcome or throw a specific domain exception. The flow uses that outcome to choose the next state:
 
-| Kết quả service | Hành vi của flow |
+| Service outcome | Flow behavior |
 |---|---|
-| Xác nhận thành công | Chuyển đến end-state hoặc màn hình xác nhận. |
-| Cần người dùng xác nhận lại | Hiển thị báo giá/trạng thái mới và chờ event confirm mới. |
-| Hết chỗ hoặc hết quota | Chuyển đến màn hình không khả dụng hoặc quay lại bước chọn. |
-| Hết hạn | Hướng dẫn khởi tạo lại flow hoặc lấy báo giá mới. |
-| Không có quyền | Dừng flow an toàn và trả phản hồi phù hợp. |
-| Xung đột đồng thời | Đọc lại kết quả hoặc thông báo tài nguyên vừa thay đổi. |
+| Confirmation succeeded | Transition to end-state or confirmation screen. |
+| User reconfirmation required | Display new quote/status and wait for a new `confirm` event. |
+| Out of stock or quota exceeded | Transition to unavailable screen or back to selection step. |
+| Expired | Guide user to restart flow or fetch a new quote. |
+| Unauthorized | Stop flow safely and return appropriate response. |
+| Concurrency conflict | Reload result or notify that the resource just changed. |
 
-Có thể ánh xạ ngoại lệ nghiệp vụ cụ thể sang state lỗi bằng cơ chế exception transition của flow, hoặc xử lý ở tầng điều phối tương ứng. Chỉ ánh xạ các ngoại lệ đã hiểu rõ; không bắt tất cả `Exception` rồi đưa người dùng về review như thể chưa có gì xảy ra. Nếu không biết transaction đã commit hay chưa, cần tra cứu bằng confirmation key trước khi thử lại command.
+You can map specific business exceptions to error states via flow exception transitions, or handle them in the orchestration layer. Map only well-understood exceptions; never catch all `Exception`s and bounce the user back to review as if nothing happened. When uncertain whether a transaction committed, query by `confirmationKey` before retrying the command.
 
-## 11. Kiểm thử xác nhận cuối
+## 11. Testing final confirmation
 
-Kiểm thử phải mô phỏng dữ liệu thay đổi sau bước validation ban đầu, đồng thời xác minh số lần ghi nhận:
+Tests must simulate state changes occurring after initial validation while verifying write counts:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Dữ liệu vẫn hợp lệ khi confirm | Tạo đúng một xác nhận. |
-| Tồn kho giảm sau khi người dùng mở review | Không cấp vượt tồn kho; yêu cầu chọn lại hoặc báo hết chỗ. |
-| Giá thay đổi trước confirm | Không tự thu tiền; trả báo giá mới để người dùng chấp nhận. |
-| Booking hết hạn | Từ chối xác nhận và hướng dẫn tạo yêu cầu mới. |
-| Quyền bị thu hồi sau khi mở flow | Service từ chối ở lần confirm. |
-| Hai người cùng xác nhận tài nguyên cuối | Chỉ một request thành công theo cơ chế khóa/cập nhật nguyên tử. |
-| Double-click hoặc retry cùng key | Chỉ có một xác nhận; request sau nhận kết quả đã lưu. |
-| Retry bằng key mới cho cùng booking đã xác nhận | Domain state ngăn tạo xác nhận thứ hai. |
-| Lỗi khi gửi email/thanh toán bên ngoài | Trạng thái outbox/pending cho phép retry có kiểm soát. |
+| Data still valid on confirm | Creates exactly one confirmation. |
+| Inventory drops after user opens review | Does not over-allocate; prompts re-selection or reports sold out. |
+| Price changes before confirm | Does not charge automatically; returns updated quote for acceptance. |
+| Booking expired | Rejects confirmation and instructs creating a new request. |
+| Permissions revoked after opening flow | Service rejects at confirm time. |
+| Two users confirm the last resource concurrently | Only one request succeeds via locking/atomic update. |
+| Double-click or retry with same key | Only one confirmation created; subsequent requests get stored result. |
+| Retry with new key for already-confirmed booking | Domain state prevents creating a second confirmation. |
+| Failure sending external email/payment | Outbox/pending state enables controlled retries. |
 
-Các lớp kiểm thử nên gồm:
+Test layers should include:
 
-1. Unit test cho domain rule: trạng thái nào được xác nhận, điều kiện hết hạn, giá và hạn mức.
-2. Service integration test với cơ sở dữ liệu thật hoặc môi trường test tương đương để kiểm tra transaction, unique constraint và locking.
-3. Test đồng thời cho hai request tranh cùng một tài nguyên hoặc confirmation key.
-4. Flow execution test để xác nhận event `confirm` gọi service và chuyển đúng state theo kết quả.
-5. MockMvc/integration test cho request lặp, session hết hạn và việc quay lại màn hình review.
-6. Test outbox hoặc adapter bên ngoài để bảo đảm retry không gửi tác động trùng.
+1. Unit tests for domain rules: confirmable states, expiration checks, pricing, and limits.
+2. Service integration tests against a real database or equivalent test environment to verify transactions, unique constraints, and locking.
+3. Concurrency tests where two requests contend for the same resource or confirmation key.
+4. Flow execution tests verifying that `confirm` invokes the service and routes to the right state per outcome.
+5. `MockMvc`/integration tests for duplicate requests, expired sessions, and returning to the review screen.
+6. Outbox or external adapter tests ensuring retries do not trigger duplicate side effects.
 
-Không chỉ mock service rồi kiểm tra transition thành công. Cần có ít nhất các test tích hợp chứng minh ràng buộc dữ liệu thực sự bảo vệ trước cạnh tranh và retry.
+Do not merely mock the service and assert the happy-path transition. Include integration tests proving data constraints genuinely protect against contention and retries.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ validate khi người dùng nhập form | Điều kiện có thể đã thay đổi trước lúc confirm. | Kiểm tra lại trong service tại thời điểm ghi. |
-| Tin giá và số lượng trong `flowScope` | Dữ liệu có thể cũ hoặc bị sửa từ request. | Tải lại/tính lại từ nguồn server. |
-| Kiểm tra tồn kho rồi insert mà không khóa | Hai request có thể cùng thấy một chỗ còn trống. | Dùng khóa hoặc cập nhật có điều kiện nguyên tử. |
-| Giữ transaction trong toàn bộ hành trình | Khóa lâu, tốn connection và dễ nghẽn. | Chỉ mở transaction trong lần xác nhận cuối. |
-| Chỉ disable nút confirm ở giao diện | Request lặp hoặc request trực tiếp vẫn có thể đến server. | Idempotency ở service và unique constraint. |
-| Tự động chấp nhận giá mới | Người dùng chưa đồng ý điều kiện mới. | Hiển thị lại và yêu cầu xác nhận mới. |
-| Gửi email/thanh toán trước khi commit | Giao dịch ngoài có thể thành công dù DB rollback. | Outbox hoặc quy trình trạng thái/bù trừ. |
-| Bắt mọi ngoại lệ và hiển thị thành công | Che giấu lỗi và trạng thái giao dịch không rõ ràng. | Phân loại lỗi; tra cứu kết quả bằng confirmation key khi retry. |
+| Validating only during form entry | Conditions may have changed before confirm. | Revalidate inside the service at write time. |
+| Trusting prices and quantities in `flowScope` | Data may be stale or tampered via requests. | Reload/recompute from server sources. |
+| Checking stock then inserting without locking | Two requests can see the same last slot available. | Use locks or conditional atomic updates. |
+| Holding transactions across the entire journey | Long locks exhaust connections and cause contention. | Open transactions only during final confirmation. |
+| Disabling the confirm button only in the UI | Replayed or direct requests still reach the server. | Enforce service-level idempotency and unique constraints. |
+| Auto-accepting updated prices | User never agreed to new terms. | Re-display and require new confirmation. |
+| Sending emails/payments before commit | External side effects succeed even if DB rolls back. | Use outbox or stateful/compensation workflows. |
+| Catching all exceptions and showing success | Masks errors and leaves transaction status ambiguous. | Classify errors; check outcome via confirmation key on retry. |
 
-## 13. Checklist trước khi phát hành hành trình
+## 13. Pre-release journey checklist
 
-- [ ] Các bước trước chỉ kiểm tra dữ liệu đầu vào và hướng dẫn người dùng; không được xem là phê duyệt cuối.
-- [ ] Event `confirm` gọi service/domain operation chuyên trách.
-- [ ] Service tải lại tài nguyên và actor từ nguồn có thẩm quyền.
-- [ ] Quyền, trạng thái, thời hạn, hạn mức và các quan hệ liên quan được kiểm tra lại.
-- [ ] Giá và điều kiện được tính lại; thay đổi quan trọng cần người dùng chấp nhận.
-- [ ] Kiểm tra và ghi nhận được bảo vệ bởi transaction cùng locking/constraint phù hợp.
-- [ ] Có idempotency key và ràng buộc unique để chống request lặp.
-- [ ] Không giữ khóa hoặc transaction trong lúc người dùng đọc và nhập liệu.
-- [ ] Tác động bên ngoài dùng outbox hoặc cơ chế retry/bù trừ an toàn.
-- [ ] Flow ánh xạ kết quả và lỗi nghiệp vụ sang state rõ ràng.
-- [ ] Có test tích hợp cho dữ liệu thay đổi, request đồng thời và retry.
+- [ ] Earlier steps validate inputs and guide users only; they are never treated as final approval.
+- [ ] The `confirm` event calls a dedicated service/domain operation.
+- [ ] The service reloads resources and the actor from authoritative sources.
+- [ ] Permissions, status, expiration, limits, and related associations are rechecked.
+- [ ] Prices and terms are recalculated; material changes require user acceptance.
+- [ ] Checks and writes are protected by transactions plus appropriate locking/constraints.
+- [ ] Idempotency keys and unique constraints guard against duplicate requests.
+- [ ] No locks or transactions are held while users read or enter data.
+- [ ] External side effects use an outbox or safe retry/compensation mechanisms.
+- [ ] The flow maps business outcomes and errors to explicit states.
+- [ ] Integration tests cover changed state, concurrent requests, and retries.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Kiểm tra ở các bước nhập liệu giúp phát hiện lỗi sớm, nhưng chỉ lần xác nhận cuối mới có thể quyết định nghiệp vụ có được ghi nhận hay không. Tại thời điểm đó, service cần tải lại dữ liệu có thẩm quyền, xác minh actor và quyền, kiểm tra trạng thái, thời hạn, giá và tài nguyên trong transaction, đồng thời chống request lặp. Khi điều kiện thay đổi, flow phải đưa người dùng về bước review hoặc thông báo lỗi phù hợp để họ đưa ra quyết định mới. Cách thiết kế này giúp hành trình Spring Web Flow giữ được tính đúng đắn ngay cả khi nhiều người dùng thao tác đồng thời hoặc request được gửi lại.
+Input-step checks catch mistakes early, yet only final confirmation decides whether the business operation is recorded. At that point, the service must reload authoritative data, verify the actor and permissions, check status, expiration, pricing, and resources inside a transaction, and guard against duplicate requests. When conditions change, the flow must return the user to review or present a clear error so they can make a new decision. This design keeps Spring Web Flow journeys accurate even under concurrent users and retried requests.

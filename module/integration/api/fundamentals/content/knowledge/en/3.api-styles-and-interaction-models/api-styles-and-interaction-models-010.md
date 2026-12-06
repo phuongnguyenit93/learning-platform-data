@@ -1,79 +1,79 @@
-# SOAP và WSDL ở mức khái niệm về thông điệp và hợp đồng dịch vụ
+# SOAP and WSDL at the Conceptual Level of Messages and Service Contracts
 
-## 1. SOAP và WSDL giải quyết vấn đề gì trong tích hợp hệ thống?
+## 1. What Problem Do SOAP and WSDL Solve in System Integration?
 
-Giả sử một doanh nghiệp cần cho hệ thống bán hàng tra cứu trạng thái đơn hàng ở hệ thống vận chuyển. Hai bên có thể xây dựng API với một thao tác tên **GetOrder**. Nhưng nếu chỉ thống nhất tên thao tác, còn rất nhiều câu hỏi chưa được giải đáp:
+Suppose an enterprise needs its sales system to query order status from a shipping system. Both teams could build an API with an operation named **GetOrder**. Yet agreeing on an operation name alone leaves many critical questions unanswered:
 
-- Client phải gửi thông điệp có cấu trúc nào?
-- Tên phần tử, kiểu dữ liệu, trường bắt buộc và thứ tự trường được quy định ở đâu?
-- Địa chỉ dịch vụ và cơ chế truyền thông điệp được mô tả thế nào?
-- Khi không tìm thấy đơn hàng, hệ thống trả lỗi theo cấu trúc nào?
-- Một hệ thống viết bằng Java có thể gọi đúng dịch vụ được viết bằng .NET hay ngược lại không?
-- Các bên xác thực, ký thông điệp, bảo vệ dữ liệu, xử lý timeout và tương thích phiên bản ra sao?
+- What structure must the client send in its message?
+- Where are element names, data types, required fields, and element order specified?
+- How are the service address and message transport mechanism described?
+- When an order is not found, what error structure does the system return?
+- Can a system written in Java accurately call a service written in .NET, and vice versa?
+- How do both sides authenticate, sign messages, protect data, handle timeouts, and maintain version compatibility?
 
-Trong nhóm **các kiểu API và mô hình tương tác**, SOAP và WSDL đưa ra một cách tiếp cận thường gặp trong tích hợp doanh nghiệp: **trao đổi thông điệp có cấu trúc XML theo một hợp đồng dịch vụ được mô tả rõ**.
+Within **API styles and interaction models**, SOAP and WSDL provide a classic approach widely seen in enterprise integration: **exchanging structured XML messages governed by an explicit machine-readable service contract**.
 
-- **SOAP (Simple Object Access Protocol, tên lịch sử)** là một giao thức/khung trao đổi thông điệp dựa trên XML. SOAP định nghĩa cấu trúc thông điệp, cơ chế mở rộng bằng header và cách biểu diễn lỗi ở mức SOAP.
-- **WSDL (Web Services Description Language)** là ngôn ngữ mô tả dịch vụ máy có thể đọc được: dịch vụ có thao tác nào, thông điệp đầu vào/đầu ra ra sao, dùng kiểu dữ liệu gì, được liên kết với giao thức nào và có thể gọi ở địa chỉ nào.
-- **XML Schema (XSD)** mô tả cấu trúc và ràng buộc dữ liệu XML được dùng trong các thông điệp.
+- **SOAP (Simple Object Access Protocol, historical name)** is an XML-based messaging protocol/framework. SOAP defines message structure, header extensibility, and SOAP-level error representation.
+- **WSDL (Web Services Description Language)** is a machine-readable service description language specifying which operations a service exposes, their input/output messages, data types, protocol bindings, and network endpoints.
+- **XML Schema (XSD)** describes the structure and data constraints of XML elements carried inside messages.
 
-Ba thành phần này có quan hệ nhưng **không đồng nghĩa**. SOAP là một **cách biểu diễn và trao đổi thông điệp**; WSDL là **tài liệu hợp đồng**; XSD là **mô tả dữ liệu** của các phần tử XML. Một SOAP message có thể tồn tại mà không có WSDL; WSDL có thể mô tả binding không phải SOAP. Trong thực tế, SOAP + WSDL + XSD là một tổ hợp phổ biến.
+These three are related but **not synonymous**. SOAP is a **message format and exchange framework**; WSDL is a **contract document**; XSD is the **data schema** for XML elements. A SOAP message can exist without WSDL, and WSDL can describe non-SOAP bindings. In practice, SOAP + WSDL + XSD is a standard pairing.
 
-**Mục tiêu bài học:** đọc được một SOAP Envelope, hiểu các thành phần chính của WSDL, theo dõi request-response và SOAP Fault, phân biệt các lựa chọn binding/phong cách thông điệp, và nhận diện các yêu cầu về bảo mật, độ tin cậy, hiệu năng, khả năng tương thích trước khi ký hợp đồng tích hợp.
+**Lesson objectives:** read a SOAP Envelope, understand the main parts of WSDL, trace request–response and SOAP Faults, distinguish binding/message-style options, and identify security, reliability, performance, and compatibility requirements before committing to an integration contract.
 
-## 2. Bức tranh tổng thể: từ hợp đồng đến thông điệp
+## 2. The Big Picture: From Contract to Message
 
-Đường đi ở mức khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu nghiệp vụ: tra cứu đơn hàng"] --> B["Hợp đồng WSDL"]
+    A["Business need: order lookup"] --> B["WSDL contract"]
     B --> C["Operations / Messages"]
     B --> D["XML Schema (XSD)"]
     B --> E["Binding + Endpoint"]
-    C --> F["Client/SDK tạo SOAP request"]
+    C --> F["Client/SDK builds SOAP request"]
     D --> F
     E --> F
-    F --> G["Gửi XML qua transport được thỏa thuận"]
-    G --> H["Server nhận và kiểm tra thông điệp"]
-    H --> I{"Xử lý thành công?"}
-    I -->|Có| J["SOAP response / dữ liệu kết quả"]
-    I -->|Không| K["SOAP Fault hoặc lỗi tầng truyền"]
+    F --> G["Send XML over agreed transport"]
+    G --> H["Server receives and validates message"]
+    H --> I{"Processing succeeded?"}
+    I -->|Yes| J["SOAP response / result payload"]
+    I -->|No| K["SOAP Fault or transport-layer error"]
 ~~~
 
-**WSDL không phải thông điệp được gửi trong mỗi request.** Một bên thường nhận WSDL/XSD lúc tích hợp, dùng chúng để viết client hoặc sinh proxy/SDK, rồi gửi SOAP message theo cấu trúc đã thỏa thuận.
+**WSDL is not sent inside every request.** Integrators typically obtain the WSDL/XSD during integration, use them to implement a client or generate a proxy/SDK, and then exchange SOAP messages conforming to the agreed structure.
 
-Cũng cần tách **hợp đồng về cấu trúc** khỏi **hành vi nghiệp vụ và vận hành**. WSDL có thể mô tả một thao tác nhận mã đơn hàng và trả trạng thái, nhưng thường không tự đảm bảo SLA, số request/giây, phương án retry, xử lý trùng lặp, phân quyền từng đơn hoặc cách thức phát hành phiên bản. Các bên phải công bố thêm những điều đó.
+It is also essential to separate **structural contracts** from **business and operational behavior**. WSDL can describe an operation accepting an order ID and returning a status, yet usually does not specify SLAs, requests-per-second quotas, retry policies, duplicate protection, per-order authorization, or version rollout rules. Both parties must publish those explicitly.
 
-## 3. SOAP message có những phần nào?
+## 3. What Are the Parts of a SOAP Message?
 
-Một SOAP message được biểu diễn bằng XML. Các phần chính:
+A SOAP message is encoded as XML. Its core parts are:
 
-| Thành phần | Vai trò | Bắt buộc? |
+| Part | Role | Required? |
 | --- | --- | --- |
-| **Envelope** | Phần tử gốc, xác định đây là SOAP message và phiên bản SOAP thông qua namespace | Có |
-| **Header** | Chứa metadata cho xử lý thông điệp, chẳng hạn bảo mật, định tuyến, correlation, giao dịch theo quy ước mở rộng | Không; có thể không xuất hiện |
-| **Body** | Chứa nội dung nghiệp vụ hoặc SOAP Fault | Có |
-| **Fault** | Phần tử lỗi được định nghĩa bởi SOAP; nằm trong Body theo cấu trúc của phiên bản SOAP | Có khi thông điệp là SOAP Fault |
+| **Envelope** | Root element identifying the document as a SOAP message and declaring the SOAP version via its namespace | Yes |
+| **Header** | Holds processing metadata such as security, routing, correlation, or transaction extensions | Optional; may be omitted |
+| **Body** | Holds business payload or a SOAP Fault | Yes |
+| **Fault** | SOAP-defined error element; placed inside Body following the SOAP version's structure | Required when the message is a SOAP Fault |
 
-Cấu trúc ý niệm:
+Conceptual structure:
 
 ~~~xml
 <soap:Envelope xmlns:soap="SOAP_ENVELOPE_NAMESPACE">
   <soap:Header>
-    <!-- Các khối header tùy hợp đồng -->
+    <!-- Contract-defined header blocks -->
   </soap:Header>
   <soap:Body>
-    <!-- Thông điệp nghiệp vụ hoặc SOAP Fault -->
+    <!-- Business message or SOAP Fault -->
   </soap:Body>
 </soap:Envelope>
 ~~~
 
-Đoạn trên là **sơ đồ cấu trúc**, chưa phải XML SOAP hợp lệ để gửi, vì **SOAP_ENVELOPE_NAMESPACE** chỉ là chỗ giữ chỗ. Một ví dụ đầy đủ với namespace thật sẽ xuất hiện ở phần 5.
+This is a **structural skeleton**, not valid SOAP XML ready to send, since **SOAP_ENVELOPE_NAMESPACE** is merely a placeholder. A complete example with real namespaces appears in Section 5.
 
-### 3.1. Envelope xác định phiên bản SOAP
+### 3.1. Envelope Identifies the SOAP Version
 
-Hai URI namespace quan trọng:
+Two key namespace URIs:
 
 ~~~text
 SOAP 1.1 Envelope:
@@ -83,11 +83,11 @@ SOAP 1.2 Envelope:
 http://www.w3.org/2003/05/soap-envelope
 ~~~
 
-Hai URI **khác nhau**. Không thể chỉ thay Content-Type mà giữ nguyên Envelope và mặc định server sẽ hiểu đúng phiên bản. Nếu client gửi Envelope không phù hợp với phiên bản mà endpoint hỗ trợ, việc xử lý có thể thất bại ngay trước khi đi vào nghiệp vụ.
+These two URIs **differ**. You cannot simply swap `Content-Type` while keeping the same Envelope and assume the server will accept the other version. If a client sends an Envelope mismatched with the endpoint's supported version, processing can fail before reaching business logic.
 
-### 3.2. Header mang ý nghĩa xử lý, không chỉ là “thông tin thêm”
+### 3.2. Header Carries Processing Semantics, Not Merely "Extra Info"
 
-SOAP Header có thể chứa các khối được định danh bằng namespace riêng. Ví dụ:
+A SOAP Header can hold blocks identified by distinct namespaces. Example:
 
 ~~~xml
 <soapenv:Header
@@ -97,18 +97,18 @@ SOAP Header có thể chứa các khối được định danh bằng namespace 
 </soapenv:Header>
 ~~~
 
-**CorrelationId** trong ví dụ là một quy ước ứng dụng giúp đối chiếu request qua nhiều dịch vụ; SOAP không bắt buộc các hệ thống phải dùng tên này.
+**CorrelationId** here is an application convention for correlating requests across services; SOAP does not require systems to use this name.
 
-SOAP có cơ chế như **mustUnderstand** để đánh dấu các khối header mà bên nhận được nhắm tới phải hiểu và xử lý theo quy định của phiên bản SOAP. Nếu một khối bắt buộc không được hiểu, bên nhận có thể cần phản hồi SOAP Fault thay vì bỏ qua. Vì vậy việc thêm một header bắt buộc có thể ảnh hưởng tương thích của client/server cũ.
+SOAP provides mechanisms such as **mustUnderstand** to mark header blocks that the targeted receiver must understand and process under the SOAP version's rules. If a mandatory block is not understood, the receiver may need to return a SOAP Fault instead of ignoring it. Consequently, adding a mandatory header can break compatibility with older clients or servers.
 
-Không nhầm **SOAP Header** với **HTTP header**. Ví dụ:
+Never confuse a **SOAP Header** with an **HTTP header**:
 
-- **SOAP Header** là XML nằm **trong Envelope**, có thể được bảo vệ bằng tiêu chuẩn bảo mật mức thông điệp.
-- **HTTP Header** nằm ở lớp truyền HTTP, gồm **Content-Type**, **Authorization**, **SOAPAction** với SOAP 1.1 HTTP binding, v.v.
+- **SOAP Header** is XML **inside the Envelope**, which can be protected by message-level security standards.
+- **HTTP Header** sits at the HTTP transport layer—such as **Content-Type**, **Authorization**, and **SOAPAction** in SOAP 1.1 HTTP binding.
 
-### 3.3. Body chứa nội dung nghiệp vụ
+### 3.3. Body Carries the Business Payload
 
-Trong cách dùng SOAP theo phong cách **document/literal**, Body chứa các phần tử XML ứng dụng theo schema được công bố. Ví dụ thao tác **GetOrder** dùng phần tử **GetOrderRequest**:
+In **document/literal** SOAP usage, the Body holds application XML elements governed by a published schema. For example, the **GetOrder** operation carries **GetOrderRequest**:
 
 ~~~xml
 <soapenv:Body
@@ -120,11 +120,11 @@ Trong cách dùng SOAP theo phong cách **document/literal**, Body chứa các p
 </soapenv:Body>
 ~~~
 
-Tên **GetOrderRequest**, namespace **urn:example:order:v1** và cấu trúc trường là **quy ước của dịch vụ ví dụ**, không phải phần tử cố định do SOAP tự định nghĩa. SOAP cung cấp Envelope/Body; XSD và hợp đồng dịch vụ quy định nội dung nghiệp vụ nằm trong Body.
+The name **GetOrderRequest**, namespace **urn:example:order:v1**, and field layout are **conventions of this example service**, not built-in SOAP elements. SOAP provides Envelope/Body; XSD and the service contract define the business elements inside Body.
 
-## 4. XML Namespace: tên đầy đủ của phần tử quan trọng hơn tiền tố
+## 4. XML Namespaces: Qualified Element Names Matter More Than Prefixes
 
-XML Namespace giúp phân biệt các phần tử có cùng tên địa phương nhưng thuộc các bộ từ vựng khác nhau.
+XML Namespaces distinguish elements sharing the same local name across different vocabularies.
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:order:v1">
@@ -132,36 +132,36 @@ XML Namespace giúp phân biệt các phần tử có cùng tên địa phương
 </ord:GetOrderRequest>
 ~~~
 
-Về ý nghĩa namespace, phần tử gốc được nhận diện bằng cặp:
+Under namespace semantics, the root element is identified by the pair:
 
 ~~~text
 {urn:example:order:v1}GetOrderRequest
 ~~~
 
-Tiền tố **ord** có thể đổi thành **o** nếu vẫn trỏ đến cùng URI namespace. Vì vậy hai tài liệu chỉ khác tên tiền tố có thể tương đương về tên phần tử.
+The prefix **ord** could change to **o** and still resolve to the exact same namespace URI. Thus two XML documents differing only in prefix names can represent identical element names.
 
-Ngược lại, đổi URI namespace từ **urn:example:order:v1** sang **urn:example:order:v2** tạo ra tên phần tử khác theo XML Namespace dù tên địa phương vẫn là **GetOrderRequest**. Đây là một lý do phổ biến khiến client SOAP báo **không nhận ra operation** hoặc **không deserialize được request** dù nhìn XML thấy “giống nhau”.
+Conversely, changing the namespace URI from **urn:example:order:v1** to **urn:example:order:v2** creates a completely different XML element name even though the local name stays **GetOrderRequest**. This is a common reason SOAP endpoints report **unrecognized operation** or **deserialization failure** even when XML looks "identical" at a glance.
 
-Cần kiểm tra đủ **namespace URI, tên phần tử, cấu trúc lồng nhau và kiểu dữ liệu**, không chỉ nhìn thấy chữ **GetOrderRequest**.
+Always verify **namespace URI, element name, nesting structure, and data types**—not just seeing the text **GetOrderRequest**.
 
-## 5. Ví dụ xuyên suốt: tra cứu một đơn hàng bằng SOAP 1.1
+## 5. End-to-End Example: Looking Up an Order Using SOAP 1.1
 
-Giả sử hệ thống A cần gọi dịch vụ tra cứu trạng thái đơn hàng của hệ thống B.
+Suppose system A needs to call system B's order-status lookup service.
 
-**Hợp đồng nghiệp vụ ví dụ:**
+**Illustrative business contract:**
 
-| Thuộc tính | Quy ước |
+| Property | Convention |
 | --- | --- |
-| Tên thao tác | **GetOrder** |
-| Request | Một trường **orderId** kiểu chuỗi, bắt buộc và không rỗng |
+| Operation name | **GetOrder** |
+| Request | Required non-empty string field **orderId** |
 | Response | **orderId**, **status**, **amountMinorUnits** |
-| Ý nghĩa **amountMinorUnits** | Số đơn vị tiền nhỏ nhất dạng chuỗi thập phân để tránh mất chính xác số nguyên lớn ở một số nền tảng |
-| Lỗi nghiệp vụ | **ORDER_NOT_FOUND** trả dưới dạng SOAP Fault, theo hợp đồng ví dụ |
-| Giao thức biểu diễn | **SOAP 1.1**, phong cách **document/literal** |
-| Vận chuyển ví dụ | **HTTP POST qua HTTPS** |
-| Địa chỉ ví dụ | **https://api.example.com/soap/orders** |
+| Meaning of **amountMinorUnits** | Count of smallest currency units as a decimal string to avoid precision loss in large integers across platforms |
+| Business error | **ORDER_NOT_FOUND** returned as a SOAP Fault per example contract |
+| Message style | **SOAP 1.1**, **document/literal** style |
+| Example transport | **HTTP POST over HTTPS** |
+| Example address | **https://api.example.com/soap/orders** |
 
-### 5.1. Request: một SOAP Envelope qua HTTP
+### 5.1. Request: A SOAP Envelope Over HTTP
 
 ~~~http
 POST /soap/orders HTTP/1.1
@@ -185,20 +185,20 @@ SOAPAction: "urn:example:order:v1/GetOrder"
 </soapenv:Envelope>
 ~~~
 
-Chú giải theo lớp:
+Layer-by-layer breakdown:
 
-1. **POST /soap/orders** là địa chỉ tiếp nhận của endpoint ví dụ, không phải tên operation. SOAP không bắt buộc mỗi operation phải có một URL riêng.
-2. **Content-Type: text/xml** thường dùng với SOAP 1.1 trên HTTP.
-3. **SOAPAction** là header của SOAP 1.1 HTTP binding; giá trị được hợp đồng binding thỏa thuận để mô tả ý định của request.
-4. **soapenv:Envelope** xác định SOAP 1.1.
-5. **meta:CorrelationId** là metadata ứng dụng tùy chọn trong ví dụ; WSDL minh họa ở phần sau mô tả thông điệp nghiệp vụ, chưa khai báo yêu cầu bắt buộc về header này.
-6. **ord:GetOrderRequest** và **ord:orderId** là phần tử nghiệp vụ tuân theo XSD.
+1. **POST /soap/orders** is the example endpoint address, not the operation name. SOAP does not require each operation to have its own URL.
+2. **Content-Type: text/xml** is typically used for SOAP 1.1 over HTTP.
+3. **SOAPAction** is a SOAP 1.1 HTTP binding header whose value is defined by the binding contract to indicate request intent.
+4. **soapenv:Envelope** identifies SOAP 1.1.
+5. **meta:CorrelationId** is optional application metadata in this example; the sample WSDL shown later describes the business payload and does not declare a formal `soap:header` requirement for this header.
+6. **ord:GetOrderRequest** and **ord:orderId** are business elements governed by XSD.
 
-Mối liên hệ giữa **operation** và nội dung Body phụ thuộc WSDL/binding. Ở ví dụ này, operation tên **GetOrder**, còn phần tử Body được định nghĩa là **GetOrderRequest**. Không nên giả định mọi dịch vụ SOAP đều dùng tên operation làm tên phần tử Body.
+The mapping between an **operation** and Body elements comes from the WSDL/binding. Here the operation is **GetOrder** while the Body element is **GetOrderRequest**. Never assume every SOAP service names the Body element identically to the operation.
 
-Các mẫu HTTP trong bài lược bỏ header xác định độ dài/phân khung thông điệp như **Content-Length** hoặc **Transfer-Encoding** để tập trung vào SOAP. Khi triển khai thật, HTTP client và server vẫn phải tuân theo quy tắc framing của phiên bản HTTP được sử dụng.
+HTTP snippets in this lesson omit message-framing headers such as **Content-Length** or **Transfer-Encoding** to focus on SOAP. Real HTTP clients and servers must still follow framing rules for the HTTP version in use.
 
-### 5.2. Response thành công
+### 5.2. Success Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -218,55 +218,55 @@ Content-Type: text/xml; charset=utf-8
 </soapenv:Envelope>
 ~~~
 
-Ở đây **GetOrderResponse** là phần tử được mô tả trong hợp đồng. Giá trị **125000** là **nội dung văn bản của phần tử XML**, không tự có kiểu integer chỉ vì chứa chữ số. XSD và logic nghiệp vụ mới xác định liệu đây là chuỗi số thập phân, giá trị tiền hay dữ liệu khác.
+Here **GetOrderResponse** is the element defined by the contract. The value **125000** is **XML element text**, not automatically an integer merely because it contains digits. XSD and business rules specify whether it represents a decimal-digit string, monetary amount, or other data.
 
-**SOAP vẫn có response ở tầng HTTP**, nhưng client cần đọc **Body XML** để biết kết quả nghiệp vụ. Không được coi HTTP **200** là bằng chứng rằng mọi trường nghiệp vụ đều hợp lệ; vẫn phải kiểm tra schema, trường bắt buộc và các ràng buộc theo hợp đồng.
+**SOAP still receives HTTP responses**, yet the client must inspect the **XML Body** for business outcomes. Never treat HTTP **200** as proof every business field is valid; validate against schemas, required fields, and contract constraints.
 
-## 6. WSDL mô tả dịch vụ như thế nào?
+## 6. How Does WSDL Describe a Service?
 
-Ở mức khái niệm, một tài liệu **WSDL 1.1** ghép nhiều lớp mô tả:
+Conceptually, a **WSDL 1.1** document connects several layers of description:
 
-| Thành phần WSDL 1.1 | Trả lời câu hỏi nào? | Ví dụ |
+| WSDL 1.1 Component | Question Answered | Example |
 | --- | --- | --- |
-| **types** | Những phần tử/kiểu dữ liệu nào được trao đổi? | **GetOrderRequest**, **GetOrderResponse** trong XSD |
-| **message** | Một thông điệp đầu vào/đầu ra gồm các phần nào? | **GetOrderInput**, **GetOrderOutput** |
-| **portType** | Dịch vụ cung cấp những operation logic nào? | **GetOrder** |
-| **binding** | Operation logic được ánh xạ sang giao thức và cách biểu diễn nào? | SOAP 1.1 document/literal qua HTTP |
-| **service** | Nhóm các cổng dịch vụ có thể truy cập | **OrderLookupService** |
-| **port** | Một endpoint cụ thể, tham chiếu binding | **OrderLookupPort** |
-| **soap:address** | Địa chỉ URL của port khi dùng SOAP HTTP binding | **https://api.example.com/soap/orders** |
+| **types** | Which XML elements/data types are exchanged? | **GetOrderRequest**, **GetOrderResponse** in XSD |
+| **message** | What parts make up an input or output message? | **GetOrderInput**, **GetOrderOutput** |
+| **portType** | Which logical operations does the service expose? | **GetOrder** |
+| **binding** | How are logical operations mapped to a protocol and encoding? | SOAP 1.1 document/literal over HTTP |
+| **service** | Group of reachable service ports | **OrderLookupService** |
+| **port** | Concrete endpoint referencing a binding | **OrderLookupPort** |
+| **soap:address** | URL of the port for a SOAP HTTP binding | **https://api.example.com/soap/orders** |
 
-Có thể hình dung:
+Visualized as a flow:
 
 ~~~mermaid
 flowchart TD
     T["types (XSD): GetOrderRequest / Response"] --> M["message: GetOrderInput / Output"]
     M --> P["portType: GetOrder"]
     P --> B["binding: SOAP 1.1 / document / literal"]
-    B --> S["service + port: endpoint HTTPS"]
-    S --> C["Client gọi thông điệp đúng cấu trúc"]
+    B --> S["service + port: HTTPS endpoint"]
+    S --> C["Client sends properly structured messages"]
 ~~~
 
-Đây là cách diễn đạt **WSDL 1.1**. Trong **WSDL 2.0**, cấu trúc và thuật ngữ thay đổi, chẳng hạn **interface** và **endpoint** thay vì giữ nguyên toàn bộ tên thành phần WSDL 1.1. Các dự án thực tế vẫn thường gặp WSDL 1.1, nên phải biết **dịch vụ dùng phiên bản WSDL nào** trước khi cấu hình công cụ.
+This reflects **WSDL 1.1**. In **WSDL 2.0**, terminology and structure change—for example, using **interface** and **endpoint** rather than keeping all WSDL 1.1 element names. Real projects still frequently encounter WSDL 1.1, so verify **which WSDL version a service uses** before configuring tooling.
 
-### 6.1. “Hợp đồng trừu tượng” và “cách kết nối cụ thể”
+### 6.1. "Abstract Contract" vs. "Concrete Binding"
 
-Hai lớp tư duy quan trọng:
+Two vital mental layers:
 
-- **Abstract contract:** có operation nào, request/response và fault nào, kiểu dữ liệu gì.
-- **Concrete binding:** thông điệp được đặt vào SOAP theo cách nào, dùng phiên bản giao thức nào, chuyển qua transport nào, gửi tới địa chỉ nào.
+- **Abstract contract:** what operations exist, their input/output/fault messages, and their data types.
+- **Concrete binding:** how messages sit inside SOAP, which SOAP version is used, which transport carries them, and which endpoint URL receives them.
 
-Tách hai lớp này giúp cùng một mô hình nghiệp vụ có thể có cách liên kết khác nhau. Nhưng **đổi binding hoặc endpoint không tự động biến mọi client thành tương thích**; client phải hỗ trợ đúng phiên bản SOAP, transport, chính sách bảo mật và quy định triển khai.
+Separating these layers allows one business interface to support multiple bindings. Still, **changing a binding or endpoint does not automatically keep clients compatible**; clients must support the exact SOAP version, transport, security policy, and deployment setup.
 
-### 6.2. WSDL không thay thế tài liệu nghiệp vụ
+### 6.2. WSDL Does Not Replace Business Documentation
 
-Một WSDL có thể định nghĩa **status** là **xsd:string**, nhưng vẫn chưa nói liệu các giá trị hợp lệ là **NEW**, **PAID**, **CANCELLED** hay các trường hợp khác nếu schema chưa giới hạn chúng. Nó cũng không tự mô tả chính sách phân quyền, quota, thời hạn lưu dữ liệu, cơ chế retry hoặc trách nhiệm hỗ trợ.
+A WSDL may define **status** as **xsd:string** without clarifying whether valid values are **NEW**, **PAID**, **CANCELLED**, or others unless restricted in the schema. Nor does it document authorization rules, quotas, data retention, retry behavior, or support SLAs.
 
-Vì thế, nên phát hành WSDL/XSD cùng với **mô tả ngữ nghĩa nghiệp vụ, quy tắc lỗi, yêu cầu xác thực, SLO, phiên bản và ví dụ thông điệp**.
+Therefore, always ship WSDL/XSD alongside **business semantics, error rules, authentication requirements, SLOs, versioning policies, and sample messages**.
 
-## 7. Ví dụ WSDL 1.1: liên kết operation, XSD và endpoint
+## 7. WSDL 1.1 Example: Connecting Operation, XSD, and Endpoint
 
-Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal** cho dịch vụ GetOrder. Đây là minh họa giáo dục với namespace và endpoint giả định; các thành phần cốt lõi được trình bày trong một tài liệu.
+The example below is a **WSDL 1.1 contract using SOAP 1.1 document/literal** for the GetOrder service. It is an educational example with illustrative namespaces and endpoints, presenting all core components in one document.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -278,7 +278,7 @@ Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal*
     xmlns:xsd="http://www.w3.org/2001/XMLSchema"
     xmlns:tns="urn:example:order:v1">
 
-  <!-- 1. Cấu trúc dữ liệu XML -->
+  <!-- 1. XML Data Structures -->
   <wsdl:types>
     <xsd:schema
         targetNamespace="urn:example:order:v1"
@@ -313,7 +313,7 @@ Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal*
     </xsd:schema>
   </wsdl:types>
 
-  <!-- 2. Những thông điệp được sử dụng -->
+  <!-- 2. Messages Exchanged -->
   <wsdl:message name="GetOrderInput">
     <wsdl:part name="parameters" element="tns:GetOrderRequest"/>
   </wsdl:message>
@@ -326,7 +326,7 @@ Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal*
     <wsdl:part name="fault" element="tns:OrderFault"/>
   </wsdl:message>
 
-  <!-- 3. Operation ở mức logic -->
+  <!-- 3. Logical Operations -->
   <wsdl:portType name="OrderLookupPortType">
     <wsdl:operation name="GetOrder">
       <wsdl:input message="tns:GetOrderInput"/>
@@ -336,7 +336,7 @@ Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal*
     </wsdl:operation>
   </wsdl:portType>
 
-  <!-- 4. Liên kết operation với SOAP 1.1 qua HTTP -->
+  <!-- 4. Binding Operations to SOAP 1.1 over HTTP -->
   <wsdl:binding name="OrderLookupSoap11Binding"
                 type="tns:OrderLookupPortType">
     <soap:binding
@@ -357,7 +357,7 @@ Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal*
     </wsdl:operation>
   </wsdl:binding>
 
-  <!-- 5. Địa chỉ cung cấp dịch vụ -->
+  <!-- 5. Service Endpoint Address -->
   <wsdl:service name="OrderLookupService">
     <wsdl:port name="OrderLookupPort"
                binding="tns:OrderLookupSoap11Binding">
@@ -367,27 +367,27 @@ Ví dụ sau là một hợp đồng **WSDL 1.1 dùng SOAP 1.1 document/literal*
 </wsdl:definitions>
 ~~~
 
-### 7.1. Đọc từng đoạn theo luồng gọi API
+### 7.1. Reading Each Section Along the Call Flow
 
-1. **types:** XSD khai báo ba phần tử gốc **GetOrderRequest**, **GetOrderResponse**, **OrderFault**.
-2. **message:** các thông điệp tham chiếu phần tử XSD. Với cách dùng document/literal ở ví dụ này, mỗi message có một **part** trỏ tới một phần tử.
-3. **portType:** operation **GetOrder** nhận **GetOrderInput**, trả **GetOrderOutput**, và có thể trả **OrderLookupFault**.
-4. **binding:** SOAP 1.1 sử dụng cách biểu diễn **document/literal**; **soapAction** liên kết với thao tác trong HTTP binding.
-5. **service/port:** cho biết endpoint HTTPS và binding mà client dùng để gọi.
+1. **types:** XSD declares three root elements: **GetOrderRequest**, **GetOrderResponse**, and **OrderFault**.
+2. **message:** messages reference XSD elements. In this document/literal pattern, each message has one **part** pointing to one element.
+3. **portType:** operation **GetOrder** takes **GetOrderInput**, returns **GetOrderOutput**, and can raise **OrderLookupFault**.
+4. **binding:** SOAP 1.1 uses **document/literal** style; **soapAction** maps the operation in the HTTP binding.
+5. **service/port:** states the HTTPS endpoint and binding clients call.
 
-Khi client được sinh từ WSDL, một công cụ có thể tạo hàm gần như **getOrder(orderId)** rồi tự tạo XML. Nhưng kiểu ngôn ngữ, tên hàm và cách ánh xạ exception cụ thể **phụ thuộc công cụ và phiên bản**. Không nên xem tên hàm do SDK sinh ra là tiêu chuẩn SOAP.
+When generating a client from WSDL, tooling may produce a method like **getOrder(orderId)** and build the XML automatically. However, exact language types, method names, and exception mappings **depend on the tool and version**. Never mistake generated SDK function names for the SOAP standard itself.
 
-### 7.2. Những chi tiết cố ý để đơn giản
+### 7.2. Details Intentionally Kept Simple
 
-WSDL mẫu dùng **xsd:string** cho status và amountMinorUnits. Trong sản phẩm thật, nên có XSD restrictions hoặc validation bổ sung về **tập trạng thái hợp lệ**, **định dạng số nguyên thập phân**, **độ dài**, **miền giá trị** và **đơn vị tiền**.
+The sample WSDL uses **xsd:string** for status and amountMinorUnits. Production contracts should add XSD restrictions or explicit validation covering **allowed status enums**, **decimal-integer format**, **lengths**, **value bounds**, and **currency units**.
 
-Tương tự, **CorrelationId** trong SOAP Header ở phần 5 chỉ là metadata minh họa và **chưa được mô tả trong WSDL binding bằng phần tử soap:header**; không được giả định mã máy sinh từ WSDL sẽ tự yêu cầu hoặc tự truyền header đó.
+Likewise, **CorrelationId** in the SOAP Header from Section 5 is illustrative metadata **not declared in the WSDL binding via `soap:header`**; do not expect code generated from this WSDL to require or emit that header automatically.
 
-WSDL cũng có thể **import nhiều tài liệu XSD/WSDL** thay vì khai báo chung một file. Khi tích hợp, các đường dẫn import phải được phân phối ổn định và truy cập được theo môi trường của client.
+WSDL documents can also **import external XSD/WSDL files** instead of inlining everything. During integration, ensure imported paths remain stably hosted and reachable from the client's network environment.
 
-## 8. SOAP Fault: hợp đồng lỗi ở mức thông điệp
+## 8. SOAP Fault: Message-Level Error Contract
 
-Khi thao tác thất bại, SOAP cung cấp cấu trúc lỗi riêng gọi là **Fault**. Với **SOAP 1.1**, một lỗi có thể có dạng:
+When an operation fails, SOAP defines a dedicated error structure called a **Fault**. In **SOAP 1.1**, an error looks like:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -400,11 +400,11 @@ Content-Type: text/xml; charset=utf-8
   <soapenv:Body>
     <soapenv:Fault>
       <faultcode>soapenv:Client</faultcode>
-      <faultstring>Không tìm thấy đơn hàng</faultstring>
+      <faultstring>Order not found</faultstring>
       <detail>
         <ord:OrderFault>
           <ord:code>ORDER_NOT_FOUND</ord:code>
-          <ord:message>Không tồn tại orderId ord_42.</ord:message>
+          <ord:message>OrderId ord_42 does not exist.</ord:message>
         </ord:OrderFault>
       </detail>
     </soapenv:Fault>
@@ -412,20 +412,20 @@ Content-Type: text/xml; charset=utf-8
 </soapenv:Envelope>
 ~~~
 
-Các trường chính của **SOAP 1.1 Fault**:
+Core **SOAP 1.1 Fault** fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **faultcode** | Phân loại lỗi SOAP ở mức giao thức/xử lý, ví dụ **Client**, **Server**, **MustUnderstand**, **VersionMismatch** |
-| **faultstring** | Mô tả lỗi để con người đọc |
-| **faultactor** | Thành phần tùy chọn chỉ tác nhân liên quan tới lỗi |
-| **detail** | Chi tiết lỗi gắn với quá trình xử lý Body, có thể chứa phần tử lỗi nghiệp vụ theo XSD |
+| **faultcode** | Protocol/processing fault classification, e.g., **Client**, **Server**, **MustUnderstand**, **VersionMismatch** |
+| **faultstring** | Human-readable error description |
+| **faultactor** | Optional element identifying the actor that caused the fault |
+| **detail** | Details specific to Body processing, which may hold service-defined XSD business fault elements |
 
-Trong ví dụ, mã **ORDER_NOT_FOUND** là mã nghiệp vụ do dịch vụ định nghĩa, **không phải faultcode tiêu chuẩn của SOAP**. Ở SOAP 1.1 qua HTTP, lỗi xử lý SOAP thường đi với **HTTP 500** và body là SOAP Fault. Tuy nhiên, những lỗi HTTP trước tầng SOAP như lỗi xác thực tại gateway, thiếu tài nguyên endpoint hoặc lỗi transport có thể **không chứa SOAP Envelope**. Hợp đồng phải công bố chính sách xử lý để client không mù quáng parse mọi response lỗi thành SOAP Fault.
+In the example, **ORDER_NOT_FOUND** is a service-defined business code, **not a standard SOAP faultcode**. Over HTTP in SOAP 1.1, SOAP processing faults normally accompany **HTTP 500** with a SOAP Fault body. However, HTTP errors occurring before the SOAP layer—such as gateway auth failures, missing endpoints, or transport errors—may **carry no SOAP Envelope**. Contracts must clarify this so clients do not blindly try to parse every HTTP error response as a SOAP Fault.
 
-### 8.1. SOAP 1.2 có cấu trúc Fault khác
+### 8.1. SOAP 1.2 Uses a Different Fault Structure
 
-SOAP 1.2 dùng các thành phần như **Code**, **Reason**, **Node**, **Role** và **Detail**. Ví dụ rút gọn:
+SOAP 1.2 uses elements such as **Code**, **Reason**, **Node**, **Role**, and **Detail**. Abbreviated example:
 
 ~~~xml
 <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope">
@@ -435,38 +435,38 @@ SOAP 1.2 dùng các thành phần như **Code**, **Reason**, **Node**, **Role** 
         <env:Value>env:Sender</env:Value>
       </env:Code>
       <env:Reason>
-        <env:Text xml:lang="vi">Yêu cầu không hợp lệ</env:Text>
+        <env:Text xml:lang="en">Invalid request</env:Text>
       </env:Reason>
     </env:Fault>
   </env:Body>
 </env:Envelope>
 ~~~
 
-Không dùng cấu trúc **faultcode/faultstring** của SOAP 1.1 cho một Envelope SOAP 1.2. Bộ client phải xác định đúng phiên bản SOAP khi xử lý lỗi. Mã **Sender** và **Receiver** trong SOAP 1.2 cũng không trùng tên với **Client** và **Server** của SOAP 1.1.
+Never put SOAP 1.1 **faultcode/faultstring** elements inside a SOAP 1.2 Envelope. Client stacks must match the SOAP version when parsing faults. Also note that **Sender** and **Receiver** in SOAP 1.2 do not share the same names as **Client** and **Server** in SOAP 1.1.
 
-### 8.2. Nhóm lỗi nào cần được mô tả?
+### 8.2. Which Error Categories Must Be Documented?
 
-Với một API SOAP tích hợp, ít nhất cần phân biệt:
+For an integrated SOAP API, distinguish at minimum:
 
-- **Lỗi cấu trúc/thông điệp:** thiếu phần tử bắt buộc, sai kiểu hoặc namespace, Envelope không phù hợp phiên bản.
-- **Lỗi nghiệp vụ:** mã đơn hàng không tồn tại, trạng thái không cho phép thao tác, vượt giới hạn.
-- **Lỗi xác thực/phân quyền:** chứng thực không hợp lệ, chữ ký/tiêu đề bắt buộc không hợp lệ, client không có quyền.
-- **Lỗi hạ tầng:** timeout, kết nối bị đóng, dịch vụ phụ thuộc ngừng hoạt động, gateway trả lỗi mà không có SOAP Fault.
-- **Lỗi do đồng thời:** phiên bản dữ liệu đã thay đổi trước khi cập nhật, cần cơ chế phát hiện xung đột.
+- **Structural/message errors:** missing required elements, wrong types or namespaces, mismatched Envelope version.
+- **Business errors:** unknown order ID, disallowed state transition, limit exceeded.
+- **Authentication/authorization errors:** invalid credentials, invalid signatures/mandatory headers, insufficient permissions.
+- **Infrastructure errors:** timeouts, closed connections, unavailable dependencies, gateway errors lacking SOAP Faults.
+- **Concurrency errors:** resource version changed before update, requiring conflict detection.
 
-**Không xử lý tất cả các lỗi bằng retry.** Retry lại một request thiếu trường bắt buộc thường không giúp gì. Với lệnh ghi, timeout có thể xảy ra sau khi server đã thực hiện thao tác; client cần quy tắc idempotency hoặc tra cứu trạng thái trước khi thử lại.
+**Do not treat every error with a retry.** Retrying a request missing a required element will not fix it. For write operations, a timeout can happen after the server executed the action; clients need idempotency rules or status lookup before retrying.
 
-## 9. Phân biệt SOAP 1.1 và SOAP 1.2 khi làm việc qua HTTP
+## 9. Distinguishing SOAP 1.1 and SOAP 1.2 Over HTTP
 
-| Tiêu chí | SOAP 1.1 | SOAP 1.2 |
+| Criterion | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
 | Envelope namespace | **http://schemas.xmlsoap.org/soap/envelope/** | **http://www.w3.org/2003/05/soap-envelope** |
-| HTTP Content-Type thường dùng | **text/xml** | **application/soap+xml** |
-| Action trong HTTP binding | Thường qua header **SOAPAction** | Có thể qua tham số **action** của **application/soap+xml** |
-| Fault | **faultcode**, **faultstring**, **detail** | **Code**, **Reason**, **Detail** và các thành phần khác |
-| Bộ mô tả binding WSDL ví dụ | Extension SOAP 1.1 trong WSDL 1.1 | Cần extension/binding tương ứng SOAP 1.2 |
+| Typical HTTP Content-Type | **text/xml** | **application/soap+xml** |
+| Action in HTTP binding | Usually via **SOAPAction** header | Can use the **action** parameter on **application/soap+xml** |
+| Fault structure | **faultcode**, **faultstring**, **detail** | **Code**, **Reason**, **Detail**, and related elements |
+| Example WSDL binding extension | SOAP 1.1 extension in WSDL 1.1 | Requires corresponding SOAP 1.2 extension/binding |
 
-Ví dụ HTTP với SOAP 1.2:
+HTTP example with SOAP 1.2:
 
 ~~~http
 POST /soap/orders HTTP/1.1
@@ -485,29 +485,29 @@ Content-Type: application/soap+xml; charset=utf-8; action="urn:example:order:v1/
 </env:Envelope>
 ~~~
 
-Ví dụ SOAP 1.2 này **không thuộc binding SOAP 1.1 trong WSDL phần 7**; muốn hỗ trợ cả hai phiên bản, dịch vụ cần thỏa thuận và công bố binding/endpoint phù hợp. Không nên thử đổi header và namespace tùy tiện với một dịch vụ chỉ công bố một phiên bản.
+This SOAP 1.2 example **does not match the SOAP 1.1 binding in Section 7's WSDL**; to support both versions, a service must agree on and publish separate matching bindings/endpoints. Never tweak headers and namespaces arbitrarily against a service publishing only one version.
 
-## 10. Document/literal, RPC và ý nghĩa của “kiểu SOAP”
+## 10. Document/Literal, RPC, and What "SOAP Style" Means
 
-Nói “dịch vụ SOAP” vẫn chưa đủ để biết chính xác Body có dạng gì. Một số lựa chọn trong WSDL/SOAP binding:
+Saying "it's a SOAP service" still does not specify exact Body structure. Common WSDL/SOAP binding options include:
 
-| Phong cách | Ý tưởng | Điều cần chú ý |
+| Style | Concept | What to Watch |
 | --- | --- | --- |
-| **Document/literal** | Nội dung Body là phần tử XML ứng dụng được mô tả trực tiếp theo schema | Phổ biến để đạt khả năng tương tác tốt giữa các nền tảng; đọc đúng phần tử gốc và namespace |
-| **RPC/literal** | Body thể hiện lời gọi theo quy tắc RPC, các tham số/lệnh được ánh xạ theo binding | Có thể phù hợp dịch vụ cũ; phải tuân thủ quy tắc ánh xạ RPC |
-| **RPC/encoded** | Dùng mô hình mã hóa SOAP encoding lịch sử | Dễ gây khác biệt giữa công cụ, ít được khuyến nghị cho tích hợp mới |
+| **Document/literal** | Body holds application XML elements described directly by XSD | Widely used for cross-platform interoperability; verify exact root element and namespace |
+| **RPC/literal** | Body represents an RPC call where parameters/operations map per binding rules | Seen in older services; must follow RPC mapping conventions |
+| **RPC/encoded** | Uses historical SOAP encoding model | Prone to tooling incompatibilities; rarely recommended for new integrations |
 
-**Document/literal** được dùng trong ví dụ để nhấn mạnh thông điệp là **tài liệu XML có schema**, không phải “một lệnh hàm Java được chuyển nguyên xi” trên mạng.
+**Document/literal** is used in our examples to emphasize that messages are **schema-validated XML documents**, not "a raw serialized Java method call" sent over the wire.
 
-Trong nhiều hệ thống, lập trình viên vẫn gọi SOAP thông qua một proxy trông giống lời gọi hàm. Nhưng **trải nghiệm gọi hàm do SDK tạo** khác với **định dạng thông điệp thật được gửi trên wire**.
+In many codebases, developers still call SOAP via a proxy resembling a local function call. Yet **the SDK's function-call ergonomics** differ from **the actual wire message format**.
 
-SOAP thường được dùng cho kiểu tương tác request-response, nhưng mô hình thông điệp và WSDL còn hỗ trợ các kiểu trao đổi khác tùy phiên bản/binding. Đừng mặc định mọi operation SOAP đều là một HTTP POST đồng bộ trả dữ liệu ngay. Hợp đồng cần nêu cơ chế phản hồi, thời hạn xử lý và điều kiện hoàn tất.
+SOAP is commonly used for request–response, though its messaging model and WSDL support other exchange patterns depending on version and binding. Never assume every SOAP operation is a synchronous HTTP POST returning final data immediately. Contracts must specify response mechanics, deadlines, and completion criteria.
 
-## 11. XSD biểu diễn trường bắt buộc, null và danh sách ra sao?
+## 11. How XSD Expresses Required Fields, Nulls, and Lists
 
-Vì thông điệp SOAP là XML, cấu trúc dữ liệu thường được ràng buộc bằng XSD thay vì JSON Schema.
+Because SOAP messages are XML, data structures are typically constrained with XSD rather than JSON Schema.
 
-Ví dụ một khai báo phần tử **note** cục bộ đặt bên trong **xsd:sequence** của một kiểu phức hợp:
+Example local declaration of element **note** inside an **xsd:sequence** of a complex type:
 
 ~~~xml
 <xsd:element name="note"
@@ -517,237 +517,237 @@ Ví dụ một khai báo phần tử **note** cục bộ đặt bên trong **xsd
              xmlns:xsd="http://www.w3.org/2001/XMLSchema"/>
 ~~~
 
-Hai thuộc tính này **khác nhau**:
+These two attributes **mean different things**:
 
-- **minOccurs="0"**: phần tử có thể **không xuất hiện** trong cấu trúc cha.
-- **nillable="true"**: phần tử có thể **xuất hiện với xsi:nil="true"** để thể hiện giá trị nil theo XSD.
+- **minOccurs="0":** the element may be **omitted** from its parent element.
+- **nillable="true":** the element may **appear with `xsi:nil="true"`** to represent a nil value in XSD.
 
-Ba trạng thái cần phân biệt:
+Distinguish three distinct states:
 
 ~~~xml
-<!-- A. Không có phần tử note trong phần tử cha -->
+<!-- A. Element note is absent from parent -->
 <ord:UpdateOrder xmlns:ord="urn:example:order:v1"/>
 
-<!-- B. note xuất hiện với nil -->
+<!-- B. note is present with nil -->
 <ord:UpdateOrder
     xmlns:ord="urn:example:order:v1"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ord:note xsi:nil="true"/>
 </ord:UpdateOrder>
 
-<!-- C. note xuất hiện nhưng là chuỗi rỗng -->
+<!-- C. note is present as an empty string -->
 <ord:UpdateOrder xmlns:ord="urn:example:order:v1">
   <ord:note/>
 </ord:UpdateOrder>
 ~~~
 
-Với kiểu **xsd:string**, trường hợp C biểu diễn chuỗi rỗng nếu schema và ứng dụng cho phép. **xsi:nil="true"** không đồng nghĩa với phần tử rỗng. Còn với cập nhật một phần, việc thiếu trường mang nghĩa “giữ nguyên” hay “dùng mặc định” là **quy tắc nghiệp vụ**, không thể suy ra chỉ từ **minOccurs**.
+For **xsd:string**, Case C represents an empty string if schema and application permit. **`xsi:nil="true"`** is not synonymous with an empty element. And for partial updates, whether omitting a field means "leave unchanged" or "reset to default" is a **business rule**, not something deduced from **minOccurs** alone.
 
-Với danh sách, XSD có thể dùng **maxOccurs="unbounded"** hoặc một số giới hạn cụ thể để mô tả số lần phần tử được lặp. Một tập không có phần tử cần được mô tả rõ bằng **minOccurs="0"** hoặc cấu trúc bao ngoài tương ứng. Khi thiết kế tích hợp, nên ghi ý nghĩa của danh sách rỗng và khả năng gửi từng phần tử nil.
+For lists, XSD uses **maxOccurs="unbounded"** or a finite cap to specify element repetition. Empty collections must be modeled clearly with **minOccurs="0"** or an appropriate wrapper element. When designing integrations, document the meaning of empty lists and whether individual elements may be nil.
 
-### 11.1. Kiểu dữ liệu giữa nhiều ngôn ngữ
+### 11.1. Data Types Across Languages
 
-Những trường dễ sai khi ánh xạ XSD sang các runtime:
+Fields prone to cross-runtime bugs when mapping XSD:
 
-| Kiểu/ý nghĩa | Rủi ro tích hợp | Cách giảm rủi ro |
+| Type / Concept | Integration Risk | Mitigation |
 | --- | --- | --- |
-| **xsd:dateTime** | Khác cách xử lý timezone, phần giây và giá trị thiếu offset | Chốt quy tắc timezone, độ chính xác và định dạng |
-| **xsd:decimal** | Client có thể đổi thành số thực nhị phân và mất chính xác | Dùng decimal chính xác, kiểm tra precision/scale |
-| **xsd:integer**, **xsd:long** | Tràn kiểu hoặc mất chính xác khi qua JavaScript Number | Xác định miền, chọn kiểu số nguyên chính xác, kiểm thử ranh giới |
-| **xsd:boolean** | Parser/SDK có thể quy đổi qua kiểu riêng, không nên dùng chuỗi tự do | Tuân thủ lexical space XSD và schema |
-| **xsd:string** cho ID | Tự chuẩn hóa hoặc ép số làm mất số 0 đầu | Xem ID là chuỗi opaque khi hợp đồng định nghĩa vậy |
-| Phần tử tùy chọn hoặc nillable | DTO có thể làm mất phân biệt thiếu/nil/rỗng | Sử dụng kiểu bao trạng thái hoặc kiểm tra sự hiện diện |
+| **xsd:dateTime** | Differing handling of time zones, fractional seconds, and missing offsets | Standardize time zone rules, precision, and formatting |
+| **xsd:decimal** | Clients converting to binary floating-point lose precision | Use exact decimal types; verify precision/scale |
+| **xsd:integer**, **xsd:long** | Overflow or precision loss when parsed into JavaScript Number | Specify bounds, use exact integer/string types, test boundary values |
+| **xsd:boolean** | Parsers/SDKs may coerce differently; avoid free-form strings | Adhere to XSD lexical space and schema |
+| **xsd:string** for IDs | Normalizing or casting to numbers strips leading zeros | Treat IDs as opaque strings whenever the contract defines them so |
+| Optional or nillable elements | DTOs may collapse absent vs. nil vs. empty | Use presence-aware types or explicit presence flags |
 
-Nếu dùng **xsd:decimal** cho tiền, cần xác nhận đơn vị, scale, cách làm tròn và mức lớn tối đa. Có schema đúng kiểu chưa đủ nếu một tầng trung gian làm mất độ chính xác khi parse.
+When using **xsd:decimal** for money, confirm units, scale, rounding rules, and max bounds. Having a typed schema is insufficient if an intermediary truncates precision during parsing.
 
-## 12. WS-* mở rộng SOAP ở những nhu cầu nào?
+## 12. Which Integration Needs Do WS-* Standards Address?
 
-Một hệ sinh thái các chuẩn thường được gọi là **WS-\*** được sử dụng với SOAP/WSDL để giải quyết những nhu cầu tích hợp doanh nghiệp như bảo mật thông điệp, định tuyến, bảo đảm gửi nhận, chính sách và giao dịch.
+An ecosystem of specifications commonly called **WS-\*** extends SOAP/WSDL for enterprise needs including message-level security, routing, reliable delivery, policy advertisement, and transactions.
 
-| Nhóm | Mục đích khái niệm | Điều không nên giả định |
+| Specification | Conceptual Purpose | What Not to Assume |
 | --- | --- | --- |
-| **WS-Security** | Đưa thông tin bảo mật vào SOAP Header, có thể hỗ trợ chữ ký số, mã hóa mức thông điệp và token theo cấu hình | Có SOAP không có nghĩa là đã được ký hoặc mã hóa |
-| **WS-Addressing** | Mô tả địa chỉ logic, hành động và thông tin định tuyến thông điệp | Không tự có cơ chế tương quan thông điệp nếu các bên chưa thống nhất |
-| **WS-ReliableMessaging** | Cơ chế hỗ trợ trao đổi thông điệp tin cậy theo giao thức được triển khai | Không bảo đảm nghiệp vụ không xử lý trùng nếu không thiết kế idempotency |
-| **WS-Policy** | Diễn đạt và gắn các yêu cầu/chính sách cho dịch vụ theo cấu hình công bố | WSDL trần không tự trình bày mọi chính sách vận hành |
-| **WS-AtomicTransaction** | Phối hợp một số trường hợp giao dịch phân tán | Không nên dùng chỉ vì “cần rollback”; độ phức tạp và hỗ trợ các bên rất quan trọng |
+| **WS-Security** | Places security metadata in SOAP Headers, supporting digital signatures, message encryption, and tokens per configuration | Using SOAP does not imply messages are signed or encrypted |
+| **WS-Addressing** | Encodes logical endpoint addresses, actions, and routing metadata in messages | Does not automatically correlate messages unless both sides follow agreed rules |
+| **WS-ReliableMessaging** | Protocol-level reliable message delivery across configured endpoints | Does not guarantee business-level duplicate freedom without idempotency design |
+| **WS-Policy** | Expresses and attaches service requirements/policies per published configuration | Plain WSDL alone does not expose every operational policy |
+| **WS-AtomicTransaction** | Coordinates certain distributed transaction scenarios | Never enable just because you "want rollback"; complexity and mutual support matter greatly |
 
-Cần phân biệt **chuẩn có tồn tại** với **đối tác thực sự đã triển khai, bật tính năng và cấu hình tương thích**. Hai dịch vụ đều “dùng SOAP” không có nghĩa chúng hỗ trợ cùng tập WS-*.
+Always distinguish **a standard existing** from **a partner actually deploying, enabling, and configuring compatible profiles**. Two services both "using SOAP" do not necessarily support the same WS-* suite.
 
-### 12.1. Transport security và message security
+### 12.1. Transport Security vs. Message Security
 
-- **TLS/HTTPS** bảo vệ kênh truyền giữa hai điểm kết nối TLS. Nếu có gateway giải mã TLS rồi chuyển tiếp, cần xem xét điểm chấm dứt TLS và các đoạn tiếp theo.
-- **Message-level security** có thể bảo vệ nội dung được ký/mã hóa ngay trong thông điệp SOAP theo những cơ chế như WS-Security, tùy phần được bảo vệ và thiết kế khóa/chứng thư.
-- **Xác thực/phân quyền** vẫn là trách nhiệm của hệ thống: xác thực một client không tự chứng minh client đó được xem mọi đơn hàng.
+- **TLS/HTTPS** protects the transport channel between two TLS endpoints. If a gateway terminates TLS and forwards plaintext internally, inspect the TLS termination boundary and downstream hops.
+- **Message-level security** protects signed or encrypted portions inside the SOAP message itself via mechanisms like WS-Security, depending on protected parts and key/certificate design.
+- **Authentication and authorization** remain system responsibilities: authenticating a client never automatically authorizes it to access every order.
 
-Chữ ký XML, canonicalization, timestamp và chứng thư số là lĩnh vực có nhiều chi tiết dễ sai; nên dùng thư viện/protocol stack đã được kiểm chứng thay vì tự triển khai cơ chế bảo mật SOAP.
+XML signatures, canonicalization, timestamps, and X.509 certificates have many subtle failure modes; use vetted libraries/protocol stacks rather than rolling custom SOAP security code.
 
-## 13. Độ tin cậy, hiệu năng và vận hành dịch vụ SOAP
+## 13. Reliability, Performance, and Operating SOAP Services
 
-### 13.1. SOAP có thể dùng HTTP nhưng không chỉ là HTTP
+### 13.1. SOAP Often Uses HTTP, Yet Is Not Just HTTP
 
-SOAP có thể được liên kết với các transport khác nhau. Tuy nhiên, kịch bản tích hợp phổ biến là **SOAP trên HTTP(S)**. Trong trường hợp này cần xem xét cả hai lớp:
+SOAP can bind to multiple transports, though **SOAP over HTTP(S)** is the most common integration scenario. In that case, evaluate both layers:
 
-- **HTTP:** kết nối, timeout, status code, header, proxy, kích thước body.
-- **SOAP:** Envelope/Body, Header, Fault, operation, namespace, schema và ngữ nghĩa nghiệp vụ.
+- **HTTP:** connections, timeouts, status codes, headers, proxies, body size limits.
+- **SOAP:** Envelope/Body, Header, Fault, operation, namespaces, schemas, and business semantics.
 
-Một client không nên cố parse SOAP Fault khi gateway đã trả HTML lỗi 502 hay kết nối bị reset giữa chừng. Ngược lại, một response có SOAP Fault phải được xử lý theo quy tắc SOAP ngay cả khi HTTP transport hoàn tất.
+A client must not try to parse a SOAP Fault when a gateway returns an HTML 502 error or resets the connection mid-flight. Conversely, a response carrying a SOAP Fault must be handled per SOAP rules even when the HTTP transport succeeded.
 
-### 13.2. Timeout và retry
+### 13.2. Timeouts and Retries
 
-Một lời gọi SOAP có thể đi qua client → gateway → service → database/đối tác. Cần xác định:
+A SOAP call may traverse client → gateway → service → database/partner. Specify:
 
-- Timeout kết nối và timeout chờ response của từng lớp.
-- Có xử lý đồng bộ hay trả xác nhận rồi xử lý bất đồng bộ?
-- Client có retry khi gặp timeout/503 không; giới hạn số lần và backoff thế nào?
-- Với thao tác **ghi**, có **requestId, idempotency key** hoặc cách đối chiếu để tránh tạo bản ghi trùng không?
-- Khi thông điệp nhận hai lần, server có bảo đảm xử lý theo quy tắc nhất quán không?
+- Connection and response-wait timeouts at each layer.
+- Synchronous completion vs. immediate acceptance followed by asynchronous processing.
+- Whether clients retry on timeout/503, plus max attempts and backoff.
+- For **write** operations, whether **requestId, idempotency keys**, or reconciliation lookup prevent duplicate records.
+- Whether duplicate deliveries produce consistent results on the server.
 
-Một HTTP timeout **không đủ để kết luận nghiệp vụ chưa hoàn thành**. Nếu client tự retry thao tác tạo đơn hàng mà không có quy tắc chống trùng, có thể tạo hai đơn. Các cơ chế truyền thông điệp tin cậy chỉ là một phần của lời giải, không thay thế kiểm tra idempotency ở nghiệp vụ.
+An HTTP timeout **does not prove the business action did not occur**. Retrying an order-creation call without duplicate protection can create two orders. Reliable-messaging protocols solve only part of the problem and never replace business idempotency checks.
 
-### 13.3. Kích thước XML và chi phí xử lý
+### 13.3. XML Size and Processing Overhead
 
-XML thường dài hơn biểu diễn JSON tương đương vì có thẻ mở/đóng và namespace, nhưng **chi phí thực tế phải đo trên dữ liệu đại diện**, không lấy một hệ số cố định. Những điểm cần khảo sát:
+XML is typically more verbose than equivalent JSON due to opening/closing tags and namespaces, though **actual cost must be measured on representative payloads** rather than guessed with a fixed multiplier. Examine:
 
-- Kích thước SOAP Envelope, phần tử lồng nhau, danh sách và phần Header bảo mật.
-- Chi phí parse XML, validate XSD, tạo đối tượng SDK và serialize response.
-- Chi phí ký/xác minh chữ ký và mã hóa/giải mã nếu dùng WS-Security.
-- Kích thước file/tệp đính kèm; nếu truyền dữ liệu nhị phân lớn, có thể cân nhắc **MTOM/XOP** theo hỗ trợ của các bên thay vì nhúng base64 rất lớn vào Body.
-- Giới hạn request body, độ sâu XML, số phần tử, timeout, concurrency, quota và khả năng nén nếu các bên hỗ trợ.
+- SOAP Envelope size, nested elements, large lists, and security Headers.
+- Cost of XML parsing, XSD validation, SDK object hydration, and response serialization.
+- Overhead of signing/verifying and encrypting/decrypting when WS-Security is active.
+- Attachment sizes; for large binaries, consider **MTOM/XOP** if supported by both sides instead of embedding huge base64 blobs in Body.
+- Limits on body size, XML depth, element count, timeouts, concurrency, quotas, and HTTP compression if supported.
 
-**Không tự biến việc gọi SOAP đồng bộ thành kênh truyền file không giới hạn.** Với export nhiều GB, có thể cần job bất đồng bộ và cơ chế tải tệp riêng kèm hợp đồng rõ về kích thước, tính toàn vẹn và phân quyền.
+**Do not turn synchronous SOAP calls into an unbounded file-transfer channel.** For multi-gigabyte exports, use an asynchronous job and dedicated file download contract with size limits, integrity checks, and authorization.
 
-### 13.4. An toàn khi xử lý XML
+### 13.4. Safe XML Processing
 
-Các SOAP server cần dùng XML parser an toàn, đặc biệt là cấu hình chặn hoặc kiểm soát **external entities/DTD** không cần thiết để giảm nguy cơ XXE và cạn tài nguyên. Cần áp dụng giới hạn tài nguyên với tài liệu lồng quá sâu, thực thể mở rộng, thông điệp quá dài hoặc cấu trúc bất thường theo khả năng của parser.
+SOAP servers must configure XML parsers safely—specifically disabling or strictly controlling unnecessary **external entities/DTDs** to mitigate XXE and resource-exhaustion attacks. Enforce parser limits on nesting depth, entity expansion, message length, and malformed structures.
 
-Không đưa credential, token hoặc toàn bộ SOAP Header chứa dữ liệu nhạy cảm vào log một cách mặc định. Nên ghi metadata được kiểm soát: operation, correlationId, thời gian, mã Fault và kích thước payload.
+Never log credentials, tokens, or full SOAP Headers containing secrets by default. Log controlled metadata: operation, correlationId, duration, Fault code, and payload size.
 
-## 14. Khả năng tương thích và phiên bản hợp đồng WSDL
+## 14. Compatibility and Versioning of WSDL Contracts
 
-### 14.1. Vì sao thay đổi schema có thể làm client cũ lỗi?
+### 14.1. Why Schema Changes Break Older Clients
 
-Một proxy được sinh từ WSDL/XSD có thể dựa chặt vào **tên phần tử**, **namespace**, **kiểu dữ liệu**, **sự xuất hiện** và **thứ tự phần tử** nếu dùng **xsd:sequence**. Một thay đổi tưởng nhỏ như đổi **orderId** thành **id**, đổi namespace, thay đổi phần tử bắt buộc hoặc chuyển SOAP 1.1 sang SOAP 1.2 có thể làm client cũ không deserialize được.
+Proxies generated from WSDL/XSD often bind tightly to **element names**, **namespaces**, **data types**, **occurrence**, and **element order** when using **xsd:sequence**. Seemingly minor changes—like renaming **orderId** to **id**, changing a namespace, turning optional elements required, or switching from SOAP 1.1 to SOAP 1.2—can break deserialization in older clients.
 
-| Thay đổi | Nguy cơ |
+| Change | Risk |
 | --- | --- |
-| Đổi tên operation hoặc phần tử | Client cũ gửi tên không còn hợp lệ |
-| Đổi **targetNamespace** | QName của phần tử/operation không khớp |
-| Đổi từ tùy chọn sang bắt buộc | Request cũ thiếu trường và không còn hợp lệ |
-| Đổi kiểu chuỗi sang số | Parser/SDK cũ không đọc được hoặc mất chính xác |
-| Thêm phần tử vào **xsd:sequence** | Một số client/schema validator cũ có thể từ chối hoặc bỏ qua |
-| Đổi SOAP binding hoặc URL | Client cũ có thể gửi Envelope/header tới sai endpoint |
-| Thêm header **mustUnderstand** bắt buộc | Bên nhận cũ có thể trả Fault vì không hiểu header |
+| Rename operation or element | Old clients send names that are no longer valid |
+| Change **targetNamespace** | Element/operation QNames no longer match |
+| Change optional to required | Older requests omit the field and fail validation |
+| Change string type to numeric | Older parsers/SDKs fail or lose precision |
+| Add element to **xsd:sequence** | Some older clients/schema validators reject or ignore unexpected positions |
+| Change SOAP binding or URL | Old clients send mismatched Envelopes/headers or hit wrong endpoints |
+| Add mandatory **mustUnderstand** header | Older receivers return Faults because they do not recognize the header |
 
-Đánh giá tương thích phải dựa trên **WSDL/XSD và các client thật**, không kết luận “thêm trường chắc chắn tương thích” cho mọi SOAP stack.
+Evaluate compatibility against **actual WSDL/XSD contracts and real client stacks**, rather than assuming "adding a field is always safe" across all SOAP toolkits.
 
-### 14.2. Nguyên tắc quản lý phiên bản
+### 14.2. Versioning Principles
 
-1. **Quản lý WSDL/XSD như artifact hợp đồng có phiên bản.** Xác định nguồn phát hành đáng tin cậy, đường dẫn import và thời gian tồn tại của tài liệu.
-2. **Tách thay đổi tương thích và phá vỡ tương thích.** Với thay đổi phá vỡ, cân nhắc namespace/binding/endpoint hoặc phiên bản dịch vụ mới theo chính sách.
-3. **Thông báo thay đổi schema và chính sách lỗi.** Client cần thời gian cập nhật proxy, mapping và kiểm thử.
-4. **Duy trì ví dụ SOAP request/response/Fault theo phiên bản.** Đừng chỉ cung cấp WSDL mà không có mẫu kiểm tra thực tế.
-5. **Kiểm thử với SDK và runtime khác nhau.** Java, .NET, hệ thống cũ và công cụ tích hợp có thể xử lý optional/nillable, namespace, dateTime hoặc fault khác nhau.
+1. **Manage WSDL/XSD as versioned contract artifacts.** Establish an authoritative publication source, import URLs, and lifecycle windows.
+2. **Separate compatible from breaking changes.** For breaking changes, consider a new namespace, binding, endpoint, or service version per policy.
+3. **Announce schema and error-policy changes early.** Clients need lead time to regenerate proxies, update mappings, and re-test.
+4. **Maintain versioned sample SOAP requests/responses/Faults.** Never publish bare WSDL without real test fixtures.
+5. **Test across diverse SDKs and runtimes.** Java, .NET, legacy stacks, and integration middleware handle optional/nillable fields, namespaces, dateTime, and faults differently.
 
-WSDL giúp xác định một hợp đồng máy có thể đọc, nhưng **không tự đảm bảo versioning hoặc backward compatibility**.
+WSDL provides a machine-readable contract, yet **does not automatically guarantee versioning or backward compatibility**.
 
-## 15. SOAP/WSDL và REST/JSON: chọn theo nhu cầu tích hợp
+## 15. SOAP/WSDL vs. REST/JSON: Choosing by Integration Need
 
-SOAP/WSDL và REST/JSON đại diện cho những cách tổ chức hợp đồng và tương tác thường gặp, nhưng **không nên gộp “REST = HTTP/JSON” thành định nghĩa tuyệt đối**. REST là một phong cách kiến trúc; JSON là một định dạng dữ liệu, còn SOAP là giao thức thông điệp với các quy tắc riêng. Việc lựa chọn phải căn cứ vào đối tác, năng lực hệ thống và yêu cầu vận hành.
+SOAP/WSDL and REST/JSON represent common ways to structure contracts and interactions, though **you should never reduce "REST = HTTP/JSON" to an absolute definition**. REST is an architectural style, JSON is a data format, and SOAP is a messaging protocol with its own rules. Base choices on partners, system capabilities, and operational needs.
 
-| Tiêu chí | SOAP + WSDL | API tài nguyên dùng HTTP/JSON (thường gặp) |
+| Criterion | SOAP + WSDL | Resource API with HTTP/JSON (Common) |
 | --- | --- | --- |
-| Trọng tâm mô hình | Thao tác dịch vụ và thông điệp có cấu trúc | Tài nguyên và các phương thức HTTP |
-| Hợp đồng máy đọc | WSDL/XSD | Thường dùng OpenAPI/JSON Schema |
-| Dữ liệu trên wire | XML SOAP Envelope | Thường là JSON, không bắt buộc duy nhất |
-| Lỗi | SOAP Fault và lỗi transport | HTTP status và body lỗi do API quy định |
-| Bảo mật nâng cao | Có hệ chuẩn WS-* cho message-level security khi được hỗ trợ | Thường dùng TLS, OAuth/OIDC, mTLS và cơ chế phù hợp hệ sinh thái |
-| Công cụ | Proxy/SDK sinh từ WSDL, hệ thống enterprise lâu đời | SDK, HTTP client, trình duyệt, hạ tầng web phổ biến |
-| Rủi ro tích hợp | Namespace, binding, XSD, WS-* và khả năng tương thích SOAP stack | Versioning schema, HTTP semantics, pagination, error contract, consistency |
+| Modeling focus | Service operations and structured messages | Resources and HTTP methods |
+| Machine-readable contract | WSDL/XSD | Typically OpenAPI/JSON Schema |
+| Wire payload | XML SOAP Envelope | Usually JSON, though not restricted to JSON |
+| Errors | SOAP Faults and transport errors | API-defined HTTP statuses and error bodies |
+| Advanced security | Mature WS-* suite for message-level security when enabled | Usually TLS, OAuth/OIDC, mTLS, and ecosystem mechanisms |
+| Tooling | Proxies/SDKs generated from WSDL; longstanding enterprise stacks | SDKs, HTTP clients, browsers, pervasive web tooling |
+| Integration risks | Namespaces, bindings, XSD, WS-*, and SOAP stack quirks | Schema versioning, HTTP semantics, pagination, error contracts, consistency |
 
-**SOAP/WSDL thường là lựa chọn hợp lý** khi phải tích hợp với đối tác đã cung cấp WSDL, cần tuân thủ hợp đồng và cơ chế bảo mật ở mức thông điệp được tiêu chuẩn hóa, hoặc làm việc với hệ sinh thái enterprise có sẵn SOAP stack.
+**SOAP/WSDL is often a sound choice** when integrating with partners who already expose WSDL, when standardized message-level security contracts are required, or within enterprise ecosystems built on SOAP tooling.
 
-**API HTTP/JSON** thường thuận tiện cho tích hợp web/mobile hoặc dịch vụ mới khi yêu cầu không đòi SOAP/WS-* và các bên muốn mô hình tài nguyên đơn giản. Không có lựa chọn nào tự bảo đảm an toàn, nhanh hoặc đáng tin cậy hơn nếu không được thiết kế và kiểm thử đúng.
+**HTTP/JSON APIs** are typically convenient for web/mobile apps or new services where WS-* is unnecessary and teams prefer lightweight resource models. Neither choice automatically guarantees security, speed, or reliability without careful design and testing.
 
-Nếu doanh nghiệp cần nối một dịch vụ SOAP hiện hữu với hệ thống dùng REST/JSON, có thể dùng **adapter/gateway**. Adapter phải giữ đúng ý nghĩa dữ liệu và lỗi: ánh xạ SOAP Fault sang lỗi API có mã rõ ràng, bảo toàn ID lớn, phân biệt trường thiếu/nil/rỗng, truyền correlation và áp dụng retry/idempotency thích hợp.
+When an enterprise must bridge an existing SOAP service to a REST/JSON system, use an **adapter/gateway**. The adapter must preserve data and error semantics: map SOAP Faults to clear API error codes, preserve large IDs, distinguish absent/nil/empty fields, propagate correlation IDs, and enforce appropriate retry/idempotency rules.
 
-## 16. Checklist đọc một WSDL do đối tác cung cấp
+## 16. Checklist for Reading a Partner-Provided WSDL
 
-Khi nhận WSDL/XSD của đối tác, người thiết kế tích hợp nên kiểm tra theo thứ tự:
+When handed a partner's WSDL/XSD, inspect in order:
 
-1. **Phiên bản WSDL và SOAP:** WSDL 1.1 hay 2.0, SOAP 1.1 hay 1.2, binding và transport cụ thể?
-2. **Service/endpoint:** endpoint thử nghiệm/sản xuất là gì, URL có cần thay theo môi trường, dùng HTTPS hay mTLS?
-3. **Operations:** operation nào đáp ứng nghiệp vụ, có input, output, fault nào; request-response hay kiểu trao đổi khác?
-4. **XML Schema:** element root, namespace URI, tên trường, thứ tự, loại dữ liệu, minOccurs, maxOccurs, nillable, enum?
-5. **HTTP/Binding:** Content-Type, SOAPAction hoặc action, timeout, endpoint routing và giới hạn kích thước?
-6. **SOAP Header và chính sách:** Header nào bắt buộc, mustUnderstand, chứng thư, chữ ký, timestamp, token?
-7. **Lỗi:** những SOAP Fault nào có schema/mã ổn định; có lỗi HTTP ngoài SOAP; client retry khi nào?
-8. **Độ tin cậy:** idempotency của thao tác ghi, retry, xử lý duplicate, thứ tự, phương án đối soát?
-9. **Hiệu năng:** tải dự kiến, số request/giây, kích thước XML, batch, quota, p95/p99 latency, SLO?
-10. **Phiên bản và bảo trì:** cách thông báo thay đổi, vòng đời WSDL/XSD, kế hoạch chuyển client và kiểm thử tương thích?
-11. **Khả năng quan sát:** correlationId, log redaction, mã lỗi, tracing qua gateway và đối tác?
-12. **An toàn dữ liệu:** phân quyền theo tài nguyên, XML parser an toàn, kiểm soát thông tin nhạy cảm và tệp đính kèm?
+1. **WSDL and SOAP versions:** WSDL 1.1 or 2.0, SOAP 1.1 or 1.2, exact binding and transport?
+2. **Service/endpoint:** test and production URLs, environment differences, HTTPS vs. mTLS?
+3. **Operations:** which operations meet business needs, what are inputs/outputs/faults, request–response or another MEP?
+4. **XML Schema:** root elements, namespace URIs, field names, sequence order, data types, minOccurs, maxOccurs, nillable, enums?
+5. **HTTP/Binding:** Content-Type, SOAPAction or action parameter, timeouts, routing, size caps?
+6. **SOAP Headers and policies:** mandatory headers, mustUnderstand, certificates, signatures, timestamps, tokens?
+7. **Errors:** which SOAP Faults have stable schemas/codes; which HTTP errors occur outside SOAP; when may clients retry?
+8. **Reliability:** write idempotency, retries, duplicate handling, ordering, reconciliation methods?
+9. **Performance:** expected load, RPS, XML size, batching, quotas, p95/p99 latency, SLOs?
+10. **Versioning and maintenance:** change notifications, WSDL/XSD lifecycle, client migration plans, compatibility tests?
+11. **Observability:** correlationId, log redaction, error codes, tracing across gateways and partners?
+12. **Data security:** resource authorization, safe XML parser settings, sensitive data and attachment controls?
 
-Đừng coi câu “đã có WSDL” là đủ để vận hành tích hợp thành công. WSDL là **nền tảng cấu trúc**, còn các ràng buộc vận hành và dữ liệu phải được chốt cùng hợp đồng.
+Never assume "we have the WSDL" means integration will succeed smoothly. WSDL is the **structural foundation**; operational and data constraints must still be locked down in the contract.
 
-## 17. Ma trận kiểm thử cơ bản trước khi tích hợp
+## 17. Basic Pre-Integration Test Matrix
 
-Giả sử dùng operation **GetOrder** của ví dụ. Những kiểm thử sau nên chạy trên môi trường thử nghiệm có cấu hình giống hợp đồng:
+Using the example **GetOrder** operation, run these tests in a staging environment matching the contract configuration:
 
-| # | Trường hợp | Điều cần xác nhận |
+| # | Test Case | What to Verify |
 | --- | --- | --- |
-| 1 | SOAP 1.1 request hợp lệ với **orderId** đã tồn tại | Body response khớp **GetOrderResponse**; dữ liệu đúng |
-| 2 | **orderId** không tồn tại | Nhận SOAP Fault nghiệp vụ có **ORDER_NOT_FOUND** đúng cấu trúc |
-| 3 | Thiếu phần tử **orderId** | Lỗi schema/validation theo hợp đồng |
-| 4 | **orderId** rỗng | Hành vi đúng ràng buộc nghiệp vụ đã công bố; schema cơ bản ví dụ cần bổ sung ràng buộc |
-| 5 | Namespace request sai **urn:example:order:v1** | Không được lặng lẽ hiểu như phần tử đúng nếu QName khác |
-| 6 | Gửi Envelope SOAP 1.2 đến endpoint chỉ hỗ trợ SOAP 1.1 | Lỗi version/binding rõ ràng |
-| 7 | Gửi **SOAPAction** không đúng hợp đồng SOAP 1.1 | Định tuyến/xử lý theo chính sách đã công bố |
-| 8 | Thiếu hoặc sai credential/chữ ký nếu bắt buộc | Bị từ chối; không tiết lộ dữ liệu |
-| 9 | Gửi Header có **mustUnderstand** phù hợp nhưng bên nhận không hỗ trợ | Fault phù hợp quy tắc xử lý header |
-| 10 | Response có **amountMinorUnits** rất lớn | Client bảo toàn chữ số/đơn vị, không làm tròn |
-| 11 | Response có trường **nillable** / tùy chọn | Client phân biệt absent, nil và rỗng đúng nghiệp vụ |
-| 12 | SOAP Fault có trường **detail** | SDK ánh xạ được lỗi nghiệp vụ hoặc cho phép truy xuất Fault nguyên vẹn |
-| 13 | Server chậm rồi client timeout | Không giả định nghiệp vụ chưa xử lý; có quy trình retry/đối soát |
-| 14 | Tải đỉnh với XML/WS-Security như sản xuất | p95/p99 và CPU/memory phù hợp mục tiêu |
-| 15 | Đổi namespace hoặc thêm phần tử trong phiên bản thử | Biết rõ client cũ xử lý ra sao; phát hiện thay đổi phá vỡ tương thích |
-| 16 | Gateway trả HTTP 502 không có Envelope | Client nhận biết lỗi transport và không cố parse như SOAP Fault |
-| 17 | Request XML quá lớn hoặc chứa external entity | Bị chặn theo giới hạn và chính sách parser an toàn |
-| 18 | Hai request ghi cùng nội dung sau retry (nếu có operation ghi) | Không gây tác dụng phụ trùng trái với hợp đồng idempotency |
+| 1 | Valid SOAP 1.1 request for an existing **orderId** | Response Body matches **GetOrderResponse** with accurate values |
+| 2 | Non-existent **orderId** | Receives structured business SOAP Fault containing **ORDER_NOT_FOUND** |
+| 3 | Missing **orderId** element | Schema/validation error per contract |
+| 4 | Empty **orderId** | Matches published business constraints; basic example schema needs added restriction |
+| 5 | Wrong request namespace instead of **urn:example:order:v1** | Not silently accepted as valid when QName differs |
+| 6 | Send SOAP 1.2 Envelope to a SOAP 1.1-only endpoint | Clear version/binding error |
+| 7 | Send invalid **SOAPAction** under SOAP 1.1 contract | Routing/rejection matches published policy |
+| 8 | Missing or invalid credentials/signature when required | Rejected without leaking data |
+| 9 | Send Header with **mustUnderstand** unsupported by receiver | Fault conforming to header-processing rules |
+| 10 | Response with very large **amountMinorUnits** | Client preserves digits/units without rounding |
+| 11 | Response with **nillable** / optional elements | Client distinguishes absent, nil, and empty per business rules |
+| 12 | SOAP Fault with **detail** element | SDK maps business error cleanly or exposes intact Fault details |
+| 13 | Server stalls and client times out | Client does not assume operation never ran; executes retry/reconciliation flow |
+| 14 | Peak load with production-like XML and WS-Security | p95/p99 and CPU/memory meet targets |
+| 15 | Namespace change or element addition in staging version | Observe impact on old clients; catch breaking changes |
+| 16 | Gateway returns HTTP 502 with no Envelope | Client recognizes transport error and avoids parsing as SOAP Fault |
+| 17 | Oversized XML request or external entity payload | Blocked by size limits and safe parser policy |
+| 18 | Repeated write request after retry (if write ops exist) | No duplicate side effects violating idempotency contract |
 
-Không cần biến các trường hợp minh họa thành một bộ thử cố định áp dụng cho mọi dịch vụ. Các kiểm thử thực tế phải được điều chỉnh dựa trên **WSDL, XSD, chính sách bảo mật, lỗi, quota và ý nghĩa nghiệp vụ** cụ thể của đối tác.
+Do not treat this illustrative matrix as a rigid checklist for every service. Tailor real test suites to the partner's specific **WSDL, XSD, security policy, errors, quotas, and business semantics**.
 
-## 18. Bài tập: đọc hợp đồng mà không nhầm các lớp
+## 18. Exercise: Reading a Contract Without Mixing Up Layers
 
-Một nhóm nhận được mô tả sau từ đối tác:
+A team receives these details from a partner:
 
-- Có operation **GetOrder**.
-- SOAP 1.1 document/literal qua HTTPS.
-- Binding yêu cầu **SOAPAction: "urn:example:order:v1/GetOrder"**.
-- Request là **GetOrderRequest** với **orderId** kiểu string.
-- Khi không tìm thấy dữ liệu, server trả SOAP Fault.
-- Client dùng SDK được sinh từ WSDL.
+- Exposes operation **GetOrder**.
+- SOAP 1.1 document/literal over HTTPS.
+- Binding requires **SOAPAction: "urn:example:order:v1/GetOrder"**.
+- Request is **GetOrderRequest** with string **orderId**.
+- When not found, server returns a SOAP Fault.
+- Client uses a WSDL-generated SDK.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Tên **GetOrder** và **GetOrderRequest** có nhất thiết phải giống nhau không?
-2. Thay tiền tố XML **ord** thành **order** nhưng giữ nguyên namespace URI có đổi tên phần tử về mặt XML không?
-3. Client có thể chỉ nhìn HTTP 200 để kết luận nghiệp vụ đã thành công không?
-4. Khi server trả HTTP 502 với body HTML, client có nên parse như SOAP Fault không?
-5. Đổi từ SOAP 1.1 sang SOAP 1.2 chỉ bằng cách đổi Content-Type có đủ không?
-6. WSDL có tự giải thích mức quota 100 RPS, retry và thời hạn timeout không?
-7. Trường **orderId** có nhiều chữ số nhưng là định danh: có nên tự chuyển sang số nguyên 64 bit/Number ở tất cả client không?
+1. Must **GetOrder** and **GetOrderRequest** have the exact same name?
+2. Does changing XML prefix **ord** to **order** while keeping the same namespace URI alter the XML element name?
+3. Can the client inspect only HTTP 200 to conclude the business call succeeded?
+4. When the server returns HTTP 502 with an HTML body, should the client parse it as a SOAP Fault?
+5. Is switching from SOAP 1.1 to SOAP 1.2 just by changing `Content-Type` sufficient?
+6. Does WSDL itself define a 100 RPS quota, retries, and timeout limits?
+7. If **orderId** contains many digits yet is an identifier, should all clients cast it to a 64-bit integer or JS Number?
 
-**Gợi ý đối chiếu:** (1) Không; tên operation và tên phần tử Body do binding/schema quy định. (2) Không; tên mở rộng theo namespace vẫn giống. (3) Không; còn phải kiểm tra nội dung response và nghiệp vụ. (4) Không; đó có thể là lỗi gateway/transport. (5) Không; cần namespace Envelope và binding tương ứng. (6) Không; phải có tài liệu/chính sách vận hành bổ sung. (7) Không; nếu ID là chuỗi opaque thì phải giữ nguyên.
+**Suggested answers:** (1) No; operation names and Body element names are governed separately by binding/schema. (2) No; the namespace-qualified QName remains identical. (3) No; inspect response content and business outcome. (4) No; that is a gateway/transport error. (5) No; matching Envelope namespace and binding are required. (6) No; operational policies must be documented separately. (7) No; if an ID is an opaque string, preserve it as a string.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **SOAP** là khung trao đổi thông điệp XML với **Envelope**, **Header** tùy chọn, **Body** và **Fault**. **WSDL** mô tả hợp đồng dịch vụ; **XSD** mô tả kiểu và cấu trúc XML.
-- Trong **WSDL 1.1**, hãy đọc theo mối liên hệ **types → message → portType → binding → service/port**. Tên operation, phần tử XML và endpoint là các lớp khác nhau.
-- **SOAP 1.1 và SOAP 1.2** khác Envelope namespace, HTTP Content-Type thường dùng và cấu trúc Fault. Client cần phù hợp với phiên bản/binding mà dịch vụ công bố.
-- **XML Namespace** là phần quan trọng của danh tính phần tử; thay namespace có thể là thay đổi phá vỡ tương thích.
-- **Fault** là lỗi ở mức thông điệp SOAP; lỗi kết nối/gateway hoặc xác thực ở lớp HTTP có thể không chứa SOAP Fault.
-- **WSDL/XSD chưa đủ** để định nghĩa ngữ nghĩa nghiệp vụ, bảo mật, quota, timeout, idempotency, SLO và versioning. Các yêu cầu này phải được thỏa thuận và kiểm thử.
-- **Tích hợp thành công** là khi mọi nền tảng hiểu nhất quán cả cấu trúc thông điệp lẫn hành vi dịch vụ; việc sinh được một proxy từ WSDL mới là bước khởi đầu.
+- **SOAP** is an XML messaging framework with **Envelope**, optional **Header**, **Body**, and **Fault**. **WSDL** describes the service contract; **XSD** defines XML types and structures.
+- In **WSDL 1.1**, read along the chain **types → message → portType → binding → service/port**. Operation names, XML elements, and endpoints belong to distinct layers.
+- **SOAP 1.1 and SOAP 1.2** differ in Envelope namespaces, typical HTTP Content-Type, and Fault layouts. Clients must match the version/binding published by the service.
+- **XML Namespaces** form part of an element's identity; changing a namespace can be a breaking change.
+- **Fault** represents a SOAP message-level error; gateway, network, or HTTP auth failures may not include a SOAP Fault.
+- **WSDL/XSD alone is insufficient** to specify business semantics, security, quotas, timeouts, idempotency, SLOs, and versioning. These must be agreed upon and tested.
+- **Successful integration** occurs when all platforms share consistent message structures and service behavior; generating a proxy from WSDL is only the starting line.
 
-Khi đọc SOAP và WSDL theo các lớp **thông điệp – hợp đồng – kiểu dữ liệu – binding – endpoint – vận hành**, người thiết kế API có thể thảo luận với bên tích hợp một cách chính xác hơn, phát hiện sớm rủi ro tương thích và chọn đúng mô hình tương tác cho nhu cầu thực tế.
+By reading SOAP and WSDL across the layers of **message – contract – data types – binding – endpoint – operations**, an API designer can collaborate accurately with integrators, catch compatibility risks early, and choose the right interaction model for real-world needs.

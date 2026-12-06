@@ -1,43 +1,43 @@
-# Tạo mạng riêng và kết nối hoặc ngắt kết nối container
+# Creating Custom Networks and Connecting or Disconnecting Containers
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Container thường cần trao đổi dữ liệu với các container khác: web server gọi API, API truy cập database, worker nhận việc từ message broker hoặc một công cụ kiểm thử gọi dịch vụ nội bộ. Nếu tất cả container đều dùng mạng mặc định mà không có cấu trúc rõ ràng, việc phân chia phạm vi giao tiếp, đặt tên dịch vụ và kiểm soát quyền truy cập sẽ khó quản lý.
+Containers frequently need to exchange data with other containers: a web server calls an API, an API accesses a database, a worker pulls jobs from a message broker, or a testing tool calls an internal service. If all containers use the default network without a clear structure, segmenting communication scopes, naming services, and controlling access become difficult to manage.
 
-Docker và Podman cho phép tạo **mạng riêng do người dùng quản lý** (user-defined network), sau đó gắn container vào mạng khi tạo hoặc kết nối/ngắt kết nối một container đang tồn tại. Với Docker user-defined bridge network, các container trong cùng mạng có thể phân giải tên container hoặc network alias qua DNS tích hợp của engine và giao tiếp bằng cổng dịch vụ bên trong container.
+Docker and Podman allow creating **user-defined networks**, then attaching containers to a network at creation time or connecting/disconnecting an existing container. With a Docker user-defined bridge network, containers on the same network can resolve container names or network aliases via the engine's embedded DNS and communicate over internal container service ports.
 
-Mạng riêng tạo ra ranh giới giao tiếp ở lớp mạng. Container chỉ tham gia những mạng được gắn vào nó; hai container ở hai mạng riêng biệt thường không thể giao tiếp trực tiếp qua các địa chỉ nội bộ của mạng kia nếu không có một đường kết nối được cấu hình. Một container có thể tham gia nhiều mạng, ví dụ API nối với mạng frontend và mạng backend để làm cầu nối giữa web và database.
+A custom network establishes a communication boundary at the network layer. A container only participates in the networks attached to it; two containers on separate networks generally cannot communicate directly via the internal addresses of the other network unless a connection path is configured. A single container can join multiple networks—for example, an API attached to both a frontend network and a backend network to bridge the web tier and the database.
 
-Bài học thuộc chương **Mạng container, DNS và công bố dịch vụ** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Container Networking, DNS, and Service Publishing** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của user-defined network và network namespace.
-- Tạo, kiểm tra và xóa mạng riêng bằng Docker hoặc Podman.
-- Phân biệt default bridge với user-defined bridge network.
-- Kết nối container mới vào mạng khi tạo container.
-- Kết nối hoặc ngắt kết nối container đang chạy mà không cần tạo lại container.
-- Sử dụng container name và network alias để phân giải DNS trong mạng.
-- Hiểu subnet, gateway, IPAM, địa chỉ động và địa chỉ tĩnh.
-- Phân chia frontend/backend network để giới hạn phạm vi giao tiếp.
-- Phân biệt giao tiếp container-to-container với publish port ra host.
-- Chẩn đoán lỗi DNS, route, bind address và network membership.
+- Explain the roles of user-defined networks and network namespaces.
+- Create, inspect, and remove custom networks using Docker or Podman.
+- Distinguish the default bridge from a user-defined bridge network.
+- Attach a new container to a network at creation time.
+- Connect or disconnect a running container without recreating the container.
+- Use container names and network aliases for DNS resolution within a network.
+- Understand subnets, gateways, IPAM, dynamic addresses, and static addresses.
+- Separate frontend and backend networks to restrict communication scope.
+- Distinguish container-to-container communication from publishing ports to the host.
+- Diagnose DNS, routing, bind address, and network membership errors.
 
-## Mạng riêng và network namespace
+## Custom Networks and Network Namespaces
 
-### Network namespace là ranh giới mạng của container
+### A Network Namespace Is a Container's Network Boundary
 
-Trên Linux, network namespace cung cấp một góc nhìn mạng riêng cho tiến trình. Một network namespace có thể có:
+On Linux, a network namespace provides an isolated network view for processes. A network namespace can have:
 
-- Network interface riêng, chẳng hạn loopback và interface Ethernet eth0.
-- Địa chỉ IPv4/IPv6 và bảng định tuyến riêng.
-- Bảng neighbor/ARP và cấu hình mạng riêng.
-- Socket và port namespace riêng.
-- Quy tắc firewall và một số cấu hình mạng riêng.
+- Its own network interfaces, such as loopback and the Ethernet interface eth0.
+- Its own IPv4/IPv6 addresses and routing table.
+- Its own neighbor/ARP table and network settings.
+- Its own socket and port namespace.
+- Its own firewall rules and certain network parameters.
 
-Container thường được khởi chạy trong network namespace do runtime chuẩn bị. Các interface của container được kết nối với network driver, ví dụ bridge trên host. Container engine quản lý endpoint và cấu hình địa chỉ để các container tham gia cùng mạng có thể trao đổi dữ liệu.
+A container is typically launched inside a network namespace prepared by the runtime. The container's interfaces are connected to a network driver, such as a bridge on the host. The container engine manages endpoints and address configuration so containers on the same network can exchange data.
 
-Mô hình đơn giản:
+Simplified model:
 
     Host
     |
@@ -51,70 +51,70 @@ Mô hình đơn giản:
            |
            +-- veth <--> eth0 [Container Database]
 
-Mỗi container có network namespace riêng, nhưng các namespace được kết nối thông qua bridge network do engine quản lý. Việc cùng tham gia một bridge cho phép các endpoint liên lạc theo chính sách và cấu hình của network đó.
+Each container has its own network namespace, while the namespaces are linked through bridge networks managed by the engine. Participating in the same bridge allows endpoints to communicate according to that network's policies and configuration.
 
-### User-defined network là gì?
+### What Is a User-Defined Network?
 
-User-defined network là mạng do người vận hành tạo và đặt tên thay vì chỉ sử dụng mạng mặc định được engine tạo sẵn. Với Docker, driver bridge là lựa chọn phổ biến cho các container chạy trên cùng một Docker host:
+A user-defined network is a network created and named by the operator rather than relying solely on the default network pre-created by the engine. With Docker, the bridge driver is a common choice for containers running on the same Docker host:
 
     docker network create app-net
 
-Mạng này có tên app-net. Khi tạo container với tùy chọn network app-net, engine gắn endpoint của container vào mạng đó.
+This network is named app-net. When creating a container with the network option app-net, the engine attaches the container's endpoint to that network.
 
-User-defined network giúp:
+User-defined networks help to:
 
-- Nhóm các container thuộc cùng một ứng dụng hoặc môi trường.
-- Phân giải tên container và alias bằng DNS tích hợp trên user-defined network.
-- Tách các nhóm container khỏi những mạng không cần thiết.
-- Quản lý subnet, gateway, IP range và một số tùy chọn mạng.
-- Kết nối hoặc ngắt kết nối container theo vòng đời mà không phải tạo lại container.
+- Group containers belonging to the same application or environment.
+- Resolve container names and aliases via embedded DNS on the user-defined network.
+- Isolate groups of containers from unnecessary networks.
+- Manage subnets, gateways, IP ranges, and selected network options.
+- Connect or disconnect containers across their lifecycle without recreating them.
 
-Network bridge do Docker tạo trên một host thường chỉ có phạm vi trên daemon/host đó. Để kết nối workload qua nhiều Docker host, cần cơ chế khác như overlay network trong Swarm hoặc hệ thống mạng của nền tảng điều phối. Tạo bridge network cùng tên trên hai host không làm chúng tự động trở thành một mạng chung.
+A bridge network created by Docker on a host normally has scope limited to that daemon/host. To connect workloads across multiple Docker hosts, a different mechanism such as an overlay network in Swarm or an orchestration platform's networking is needed. Creating bridge networks with the same name on two hosts does not automatically join them into one shared network.
 
-## Default bridge và user-defined bridge
+## Default Bridge vs. User-Defined Bridge
 
-Docker thường có mạng bridge mặc định tên bridge. Container không chỉ định network thường được gắn vào mạng mặc định này, tùy cấu hình daemon và cách chạy.
+Docker typically includes a default bridge network named bridge. Containers created without specifying a network are usually attached to this default network, depending on daemon configuration and runtime flags.
 
-User-defined bridge có một số ưu điểm quan trọng:
+User-defined bridges offer several important advantages:
 
-| Khả năng | Default bridge | User-defined bridge |
+| Capability | Default bridge | User-defined bridge |
 |---|---|---|
-| Được tạo sẵn | Có | Người dùng tạo |
-| DNS theo tên container | Hạn chế theo cơ chế legacy; thường cần cấu hình bổ sung | Có DNS tích hợp cho tên và alias trên mạng |
-| Phân nhóm ứng dụng | Ít linh hoạt hơn | Có thể tạo nhiều mạng theo chức năng |
-| Cấu hình subnet/gateway | Dựa vào cấu hình daemon mặc định | Có thể khai báo riêng khi tạo |
-| Kết nối container đang chạy | Có thể thao tác với network nếu phù hợp | Hỗ trợ connect/disconnect rõ ràng |
-| Cô lập nhóm dịch vụ | Khó quản lý theo từng ứng dụng | Dễ tách frontend, backend và data |
+| Pre-created | Yes | User-created |
+| DNS by container name | Limited legacy mechanism; usually requires extra configuration | Built-in DNS for names and aliases on the network |
+| Application grouping | Less flexible | Multiple networks can be created by function |
+| Subnet/gateway config | Relies on default daemon settings | Can be declared individually at creation time |
+| Attaching running containers | Can manipulate network if applicable | Explicit connect/disconnect support |
+| Service group isolation | Hard to manage per application | Easy to separate frontend, backend, and data |
 
-Với ứng dụng nhiều container, nên tạo user-defined network để service discovery theo tên và phân chia phạm vi giao tiếp rõ ràng.
+For multi-container applications, create user-defined networks for name-based service discovery and clear communication boundaries.
 
-Không nên nhầm default bridge với host network. Bridge tạo mạng ảo riêng và kết nối container qua bridge trên host. Host network cho container dùng network namespace của host trên Linux, làm thay đổi mức cô lập và cách xử lý port.
+Do not confuse the default bridge with the host network. Bridge creates a separate virtual network and connects containers via a bridge on the host. Host network places the container in the host's network namespace on Linux, changing isolation levels and port handling.
 
-## Tạo mạng riêng bằng Docker
+## Creating Custom Networks with Docker
 
-### Tạo bridge network cơ bản
+### Create a Basic Bridge Network
 
-Cú pháp:
+Syntax:
 
     docker network create [OPTIONS] NETWORK
 
-Tạo mạng:
+Create a network:
 
     docker network create app-net
 
-Nếu không chỉ định driver, Docker thường dùng bridge cho network cục bộ trên Linux. Kiểm tra danh sách:
+If no driver is specified, Docker typically uses bridge for local networks on Linux. Check the list:
 
     docker network ls
 
-Xem chi tiết:
+Inspect details:
 
     docker network inspect app-net
 
-Output inspect có thể cho biết driver, scope, subnet, gateway, tùy chọn IPAM và danh sách container endpoint đang tham gia mạng.
+The inspect output shows the driver, scope, subnet, gateway, IPAM options, and the list of container endpoints currently attached to the network.
 
-### Khai báo subnet và gateway
+### Specify Subnet and Gateway
 
-Có thể chỉ định dải địa chỉ:
+You can specify an address range:
 
     docker network create \
       --driver bridge \
@@ -122,21 +122,21 @@ Có thể chỉ định dải địa chỉ:
       --gateway 172.28.0.1 \
       app-net
 
-Docker IPAM cấp địa chỉ cho endpoint container từ subnet này. Gateway thường là địa chỉ bridge mà container dùng để gửi traffic ra khỏi subnet, theo cấu hình driver.
+Docker IPAM allocates addresses for container endpoints from this subnet. The gateway is typically the bridge address the container uses to send traffic outside the subnet, per the driver configuration.
 
-Chọn subnet cần tránh trùng với:
+When choosing a subnet, avoid overlapping with:
 
-- Mạng LAN của host.
-- VPN đang kết nối.
-- Mạng Docker hoặc Podman khác.
-- Dải mạng trong cloud/VPC.
-- Mạng của Kubernetes hoặc các môi trường lab khác.
+- The host's LAN.
+- Active VPNs.
+- Other Docker or Podman networks.
+- Cloud/VPC address ranges.
+- Kubernetes networks or other lab environments.
 
-Nếu subnet trùng, route có thể trở nên mơ hồ hoặc lưu lượng đi sai đường. Không sao chép một dải IP ví dụ vào môi trường thật mà chưa kiểm tra route hiện có.
+If subnets overlap, routes can become ambiguous or traffic may take the wrong path. Do not copy an example IP range into a real environment without checking existing routes first.
 
-### Giới hạn IP range cấp phát
+### Restrict the Allocated IP Range
 
-Có thể tạo subnet lớn nhưng giới hạn vùng IP dành cho container:
+You can create a large subnet while restricting the IP pool assigned to containers:
 
     docker network create \
       --driver bridge \
@@ -145,36 +145,36 @@ Có thể tạo subnet lớn nhưng giới hạn vùng IP dành cho container:
       --gateway 172.28.0.1 \
       app-net
 
-IP range là vùng IPAM dùng để cấp phát endpoint theo cấu hình. Việc chỉ định IP tĩnh cho container cần nằm trong subnet hợp lệ và không xung đột với endpoint khác.
+The IP range is the IPAM pool used for endpoint allocation as configured. Any static IP specified for a container must lie within a valid subnet and not conflict with another endpoint.
 
-### Mạng internal
+### Internal Networks
 
-Có thể tạo mạng internal:
+You can create an internal network:
 
     docker network create --internal backend-net
 
-Tùy chọn internal giới hạn kết nối ra ngoài mạng theo hành vi của driver, phù hợp với một số mạng backend chỉ cần giao tiếp nội bộ. Nó không thay thế firewall, xác thực ở tầng ứng dụng hoặc chính sách bảo mật toàn hệ thống.
+The internal option restricts external connectivity outside the network according to driver behavior, making it suitable for backend networks that only require internal communication. It does not replace firewalls, application-layer authentication, or system-wide security policies.
 
-Nếu một container cần vừa tham gia mạng internal để truy cập database vừa tham gia mạng khác để nhận traffic từ frontend, có thể gắn container đó vào cả hai mạng. Cần thiết kế đường đi và quyền giao tiếp có chủ đích.
+If a container needs both to join an internal network to access a database and to join another network to receive traffic from the frontend, that container can be attached to both networks. Routing and communication permissions must be designed intentionally.
 
-## Kết nối container vào mạng khi tạo
+## Connecting Containers to a Network at Creation Time
 
-### Chọn network lúc docker run
+### Select a Network During docker run
 
-Tạo API trong mạng riêng:
+Create an API on a custom network:
 
     docker run -d \
       --name api \
       --network app-net \
       nginx:alpine
 
-Container api được gắn vào app-net ngay khi tạo. Nếu image chạy web server ở cổng 80, container khác trên cùng mạng có thể truy cập http://api:80 nếu server lắng nghe trên địa chỉ phù hợp.
+Container api is attached to app-net upon creation. If the image runs a web server on port 80, other containers on the same network can reach http://api:80 provided the server listens on the appropriate address.
 
-Không cần publish host port chỉ để container khác trong cùng network giao tiếp với API.
+There is no need to publish a host port solely for other containers on the same network to communicate with the API.
 
-### Đặt network alias
+### Set a Network Alias
 
-Có thể thêm alias cho endpoint:
+You can add an alias to an endpoint:
 
     docker run -d \
       --name api-v2 \
@@ -182,71 +182,71 @@ Có thể thêm alias cho endpoint:
       --network-alias api \
       nginx:alpine
 
-Trong mạng app-net, alias api có thể được dùng để phân giải đến endpoint của container. Alias có phạm vi theo network; một container có thể có alias khác nhau trên các network khác nhau.
+Within app-net, the alias api can be used to resolve to the container's endpoint. Aliases are scoped to a network; a single container can have different aliases on different networks.
 
-Tên container và alias là cơ chế service discovery tiện lợi, nhưng không phải địa chỉ IP cố định. Nếu container được thay thế hoặc endpoint thay đổi, DNS cập nhật theo trạng thái network của engine. Ứng dụng client nên xử lý reconnect và DNS refresh phù hợp, thay vì giả định IP luôn cố định.
+Container names and aliases provide convenient service discovery, not fixed IP addresses. If a container is replaced or its endpoint changes, DNS updates according to the engine's network state. Client applications should handle reconnects and DNS refreshes appropriately rather than assuming IPs never change.
 
-### Kết nối container client
+### Connect a Client Container
 
-Chạy một container client trên cùng mạng:
+Run a client container on the same network:
 
     docker run --rm \
       --network app-net \
       alpine:3.20 \
       wget -qO- http://api
 
-Lệnh wget gọi service theo tên api. Alpine có BusyBox wget trong image cơ bản; nếu image hoặc phiên bản khác không có công cụ này, dùng một image client có curl/wget phù hợp.
+The wget command calls the service by the name api. Alpine includes BusyBox wget in the base image; if another image or version lacks this utility, use a client image with curl/wget available.
 
-Nếu container client phân giải tên và nhận được response, điều đó xác nhận đường giao tiếp container-to-container trong mạng đang hoạt động ở thời điểm kiểm tra.
+If the client container resolves the name and receives a response, that confirms container-to-container communication on the network is working at the time of the test.
 
-## Kết nối container đang chạy bằng docker network connect
+## Connecting a Running Container with docker network connect
 
-Không phải lúc nào cũng cần xóa và tạo lại container để gắn nó vào một network khác. Docker cho phép kết nối endpoint của container hiện có:
+You do not always need to delete and recreate a container to attach it to another network. Docker allows connecting an existing container's endpoint:
 
     docker network connect NETWORK CONTAINER
 
-Ví dụ:
+Example:
 
     docker run -d --name worker alpine:3.20 sleep 3600
 
-Container worker được tạo theo network mặc định của Docker. Sau đó gắn worker vào app-net:
+Container worker is created on Docker's default network. Then attach worker to app-net:
 
     docker network connect app-net worker
 
-Container worker hiện có thể tham gia app-net đồng thời vẫn giữ kết nối với network trước đó nếu network đó chưa bị ngắt.
+Container worker now participates in app-net while retaining its connection to the previous network unless that network was disconnected.
 
-Kiểm tra:
+Inspect:
 
     docker network inspect app-net
     docker inspect worker
 
-Trong output inspect của container, phần NetworkSettings.Networks cho biết các network mà container đang tham gia, địa chỉ endpoint và thông tin alias.
+In the container's inspect output, the NetworkSettings.Networks section shows which networks the container participates in, endpoint addresses, and alias details.
 
-### Kết nối với alias
+### Connect with an Alias
 
-Có thể chỉ định alias khi kết nối:
+You can specify an alias when connecting:
 
     docker network connect \
       --alias background-worker \
       app-net \
       worker
 
-Các container khác trong app-net có thể phân giải alias background-worker theo DNS của network. Alias chỉ có ý nghĩa trên network được gắn vào; không tự động xuất hiện trên mọi mạng mà worker tham gia.
+Other containers on app-net can resolve the alias background-worker via the network's DNS. The alias applies only to the attached network; it does not automatically appear on every network worker participates in.
 
-### Đặt IP tĩnh khi kết nối
+### Assign a Static IP When Connecting
 
-Nếu network có subnet phù hợp, có thể yêu cầu IP cụ thể:
+If the network has a suitable subnet, you can request a specific IP:
 
     docker network connect \
       --ip 172.28.5.10 \
       app-net \
       worker
 
-Chỉ dùng IP nằm trong subnet và vùng cấp phát phù hợp, chưa được endpoint khác sử dụng. IP tĩnh có thể hữu ích với hệ thống legacy cần địa chỉ ổn định, nhưng thường nên ưu tiên DNS name/alias để tránh phụ thuộc địa chỉ.
+Use only an IP within the valid subnet and allocation range that is not already used by another endpoint. Static IPs can help with legacy systems requiring stable addresses, though DNS names/aliases are usually preferred to avoid address coupling.
 
-### Một container tham gia nhiều network
+### One Container Participating in Multiple Networks
 
-Ví dụ kiến trúc:
+Example architecture:
 
     frontend-net
        |
@@ -258,55 +258,55 @@ Ví dụ kiến trúc:
                        |
                        +-- database
 
-API tham gia cả frontend-net và backend-net. Web chỉ tham gia frontend-net; database chỉ tham gia backend-net. Cách phân chia này giảm phạm vi kết nối trực tiếp: web không cần tham gia mạng database nếu chỉ API truy cập dữ liệu.
+API participates in both frontend-net and backend-net. Web participates only in frontend-net; database participates only in backend-net. This segmentation reduces direct connectivity scope: web does not need to join the database network if only the API accesses data.
 
-Một container có nhiều interface cần được cấu hình route và bind address phù hợp. Không nên mặc định mọi traffic sẽ đi qua interface mà ứng dụng mong muốn; kiểm tra route trong network namespace khi có nhiều mạng.
+A container with multiple interfaces needs appropriate route and bind address configuration. Do not assume all traffic will flow through the interface the application expects; check routes inside the network namespace when attached to multiple networks.
 
-## Ngắt kết nối container khỏi mạng
+## Disconnecting a Container from a Network
 
-### Dùng docker network disconnect
+### Using docker network disconnect
 
-Cú pháp:
+Syntax:
 
     docker network disconnect NETWORK CONTAINER
 
-Ví dụ ngắt worker khỏi app-net:
+Example disconnecting worker from app-net:
 
     docker network disconnect app-net worker
 
-Container vẫn tồn tại và tiến trình bên trong vẫn chạy nếu nó còn một network khác hoặc không phụ thuộc network vừa ngắt. Network endpoint, IP và khả năng phân giải tên trên app-net bị loại bỏ.
+The container remains present and internal processes keep running if it still has another network or does not depend on the disconnected network. The network endpoint, IP, and name resolution on app-net are removed.
 
-Ngắt kết nối khỏi network không giống stop container. Nó không yêu cầu tiến trình chính kết thúc và không xóa filesystem hay container.
+Disconnecting from a network is not the same as stopping a container. It does not require the main process to exit and does not delete the filesystem or container.
 
-Có thể dùng tùy chọn -f để buộc ngắt trong một số trường hợp:
+The -f option can be used to force disconnection in certain cases:
 
     docker network disconnect -f app-net worker
 
-Chỉ dùng force khi hiểu trạng thái endpoint và lý do thao tác bình thường không thực hiện được.
+Only use force when you understand the endpoint state and why a normal disconnect cannot proceed.
 
-### Điều gì xảy ra với kết nối đang mở?
+### What Happens to Open Connections?
 
-Khi endpoint bị ngắt khỏi network, các kết nối mạng qua endpoint đó bị gián đoạn. Ứng dụng có thể nhận lỗi socket, timeout hoặc sự kiện connection reset tùy trạng thái và driver. Các kết nối mới đến endpoint qua network đã ngắt không còn được thiết lập.
+When an endpoint is disconnected from a network, network connections over that endpoint are interrupted. Applications may receive socket errors, timeouts, or connection reset events depending on state and driver. New connections to that endpoint over the disconnected network can no longer be established.
 
-Nếu container vẫn tham gia network khác, nó có thể tiếp tục giao tiếp qua các network còn lại. Ứng dụng cần xử lý lỗi kết nối và khôi phục session nếu workload yêu cầu.
+If the container still participates in another network, it can continue communicating over the remaining networks. Applications need to handle connection errors and restore sessions if required by the workload.
 
-### Xóa network sau khi ngắt endpoint
+### Removing a Network After Disconnecting Endpoints
 
-Một network chỉ có thể được xóa khi không còn endpoint container gắn vào. Trình tự thường dùng:
+A network can only be deleted when no container endpoints remain attached to it. Typical sequence:
 
     docker network disconnect app-net api
     docker network disconnect app-net worker
     docker network rm app-net
 
-Nếu endpoint vẫn tồn tại, docker network rm có thể báo network đang được sử dụng. Không cần xóa container chỉ để xóa network; có thể ngắt từng endpoint trước.
+If endpoints still exist, docker network rm may report that the network is in use. You do not need to delete containers solely to remove a network; disconnect each endpoint first.
 
-docker network prune xóa các network không còn được sử dụng theo điều kiện của engine. Đây là thao tác dọn dẹp diện rộng, nên chỉ dùng khi đã kiểm tra những network sẽ bị xóa.
+docker network prune deletes unused networks according to engine conditions. This is a broad cleanup operation, so use it only after verifying which networks will be removed.
 
-## DNS và service discovery trong user-defined network
+## DNS and Service Discovery in User-Defined Networks
 
-Docker cung cấp DNS tích hợp cho user-defined network. Container có thể dùng tên container hoặc alias để kết nối thay vì lưu IP động.
+Docker provides built-in DNS for user-defined networks. Containers can use container names or aliases to connect instead of storing dynamic IPs.
 
-Ví dụ:
+Example:
 
     docker network create app-net
 
@@ -321,39 +321,39 @@ Ví dụ:
       alpine:3.20 \
       sh -c 'getent hosts database; getent hosts db'
 
-Kết quả phân giải phụ thuộc DNS và công cụ có trong image. Một số image tối giản không có getent; có thể kiểm tra bằng nslookup nếu cài công cụ DNS phù hợp hoặc thử kết nối ứng dụng trực tiếp.
+Resolution results depend on DNS and the tools installed in the image. Some minimal images do not include getent; you can check with nslookup if suitable DNS tools are installed or test the application connection directly.
 
-Tên DNS trong network không phải cơ chế xác thực. Bất kỳ container nào được phép tham gia network có thể có khả năng kết nối đến các port mà service lắng nghe. Vẫn cần xác thực, TLS, firewall và chính sách truy cập ở tầng ứng dụng khi dữ liệu yêu cầu bảo vệ.
+DNS names in a network are not an authentication mechanism. Any container permitted to join the network may be able to connect to ports a service listens on. Authentication, TLS, firewalls, and application-layer access policies are still required when data needs protection.
 
-### Alias có phạm vi theo network
+### Aliases Are Scoped to the Network
 
-Một service có thể có alias api trong frontend-net và alias internal-api trong backend-net. Client chỉ phân giải alias theo network mà nó cùng tham gia.
+A service can have the alias api on frontend-net and the alias internal-api on backend-net. Clients resolve aliases only within the networks they share.
 
-Nếu nhiều endpoint dùng chung alias trên cùng network, kết quả phân giải có thể trả nhiều địa chỉ hoặc thay đổi theo trạng thái endpoint. Không dùng alias trùng lặp nếu ứng dụng kỳ vọng một địa chỉ duy nhất.
+If multiple endpoints share the same alias on the same network, resolution may return multiple addresses or vary with endpoint state. Do not reuse duplicate aliases if the application expects a single unique address.
 
-### DNS cache ở client
+### Client-Side DNS Caching
 
-Client runtime có thể cache DNS theo TTL hoặc theo cách triển khai riêng. Khi container được recreate hoặc endpoint đổi IP, client giữ kết quả cũ có thể tiếp tục kết nối sai địa chỉ. Ứng dụng nên có chính sách DNS refresh, retry có backoff và tái tạo connection pool khi cần.
+Client runtimes may cache DNS results according to TTL or implementation details. When a container is recreated or an endpoint changes IP, a client holding stale cached results may keep connecting to the old address. Applications should implement appropriate DNS refresh policies, retries with backoff, and connection pool recycling when needed.
 
-## Phân biệt network connect với publish port
+## Distinguishing network connect from Port Publishing
 
-Kết nối container vào cùng network không tự publish cổng ra host. Hai thao tác giải quyết hai luồng traffic khác nhau.
+Connecting containers to the same network does not automatically publish ports to the host. The two operations address two different traffic flows.
 
-| Nhu cầu | Cách thực hiện |
+| Need | How to accomplish |
 |---|---|
-| Container A gọi container B cùng user-defined network | Gắn cả hai vào network và gọi bằng tên/alias cùng container port |
-| Host gọi service trong container | Publish port bằng -p HOST_PORT:CONTAINER_PORT hoặc cơ chế tương ứng |
-| Container chỉ cần truy cập backend nội bộ | Gắn container vào backend network, thường không publish host port |
-| Chỉ cho phép host truy cập qua loopback | Publish host port trên 127.0.0.1 |
-| Cho phép service ở nhiều network giao tiếp có chủ đích | Gắn endpoint vào nhiều network và cấu hình route/service phù hợp |
+| Container A calls container B on the same user-defined network | Attach both to the network and call by name/alias and container port |
+| Host calls a service in a container | Publish the port using -p HOST_PORT:CONTAINER_PORT or equivalent |
+| Container only needs to access an internal backend | Attach container to backend network, typically without publishing host ports |
+| Allow host access only via loopback | Publish host port on 127.0.0.1 |
+| Allow services on multiple networks to communicate intentionally | Attach endpoints to multiple networks and configure routes/services appropriately |
 
-Ví dụ, API và database cùng ở backend-net có thể giao tiếp qua database:5432. Nếu chỉ API cần truy cập database, không cần publish 5432 ra host. Việc publish database port có thể mở rộng phạm vi tiếp xúc và cần được cân nhắc theo yêu cầu vận hành.
+For example, an API and database on backend-net can communicate via database:5432. If only the API needs database access, there is no need to publish 5432 to the host. Publishing the database port widens the exposure surface and should be weighed against operational requirements.
 
-Ứng dụng phải lắng nghe trên địa chỉ phù hợp bên trong container. Nếu database chỉ bind 127.0.0.1 trong network namespace của nó, API ở container khác không thể kết nối đến socket loopback đó dù hai container cùng network.
+Applications must listen on the right address inside the container. If the database binds only to 127.0.0.1 inside its own network namespace, an API in another container cannot connect to that loopback socket even when both containers share a network.
 
-## Phân chia mạng để giới hạn giao tiếp
+## Segmenting Networks to Limit Communication
 
-Có thể dùng nhiều network để tách nhóm chức năng:
+Multiple networks can be used to separate functional groups:
 
     Internet / Host
          |
@@ -370,32 +370,32 @@ Có thể dùng nhiều network để tách nhóm chức năng:
                 +-- database
                 +-- cache
 
-Trong sơ đồ, web và api cùng frontend-net. API và database/cache cùng backend-net. Database không cần tham gia frontend-net nếu không có yêu cầu cụ thể.
+In the diagram, web and api share frontend-net. API and database/cache share backend-net. The database does not need to join frontend-net unless specifically required.
 
-Ví dụ tạo hai network:
+Example creating two networks:
 
     docker network create frontend-net
     docker network create --internal backend-net
 
-Tạo database ở backend:
+Create the database on backend:
 
     docker run -d \
       --name database \
       --network backend-net \
       postgres:16
 
-Tạo API tham gia backend trước:
+Create the API on backend first:
 
     docker run -d \
       --name api \
       --network backend-net \
       my-api:1.0
 
-Sau đó kết nối API vào frontend:
+Then connect the API to frontend:
 
     docker network connect frontend-net api
 
-Web chỉ tham gia frontend:
+Web joins only frontend:
 
     docker run -d \
       --name web \
@@ -403,46 +403,46 @@ Web chỉ tham gia frontend:
       -p 8080:80 \
       nginx:alpine
 
-Mô hình này thể hiện việc API có hai endpoint mạng còn database chỉ có backend endpoint. Cấu hình thật cần bổ sung environment, secret, health check, persistent volume và chính sách truy cập phù hợp cho từng service.
+This model shows the API having two network endpoints while the database has only a backend endpoint. Real configurations need additional environment variables, secrets, health checks, persistent volumes, and appropriate access policies per service.
 
-### Network internal
+### Internal Networks
 
-backend-net được tạo với tùy chọn internal, giới hạn kết nối ra ngoài mạng theo cơ chế của driver. Điều này hữu ích cho database hoặc service chỉ cần giao tiếp với các container cùng mạng. Tuy nhiên, cần kiểm tra hành vi cụ thể của engine và host; internal network không phải thay thế cho firewall hoặc xác thực database.
+backend-net is created with the internal option, restricting external connectivity per the driver's mechanism. This is useful for databases or services that only need to communicate with containers on the same network. However, verify the exact engine and host behavior; an internal network is not a substitute for firewalls or database authentication.
 
-## Quản lý mạng bằng Podman
+## Managing Networks with Podman
 
-Podman cung cấp các lệnh tương tự:
+Podman provides similar commands:
 
     podman network create app-net
     podman network ls
     podman network inspect app-net
 
-Tạo container trên mạng:
+Create a container on a network:
 
     podman run -d \
       --name api \
       --network app-net \
       docker.io/library/nginx:alpine
 
-Kết nối container đang chạy:
+Connect a running container:
 
     podman network connect app-net worker
 
-Ngắt kết nối:
+Disconnect:
 
     podman network disconnect app-net worker
 
-Xóa mạng khi không còn endpoint:
+Remove a network when no endpoints remain:
 
     podman network rm app-net
 
-Podman hỗ trợ nhiều backend và chế độ chạy rootless/rootful. Hành vi bridge, DNS, port forwarding và khả năng gắn mạng có thể khác theo phiên bản, hệ điều hành và network backend như Netavark. Hãy dùng podman network inspect và tài liệu của phiên bản đang cài để xác nhận driver, subnet, DNS và endpoint thực tế.
+Podman supports multiple backends as well as rootless and rootful modes. Bridge, DNS, port forwarding, and attachment behavior can differ by version, operating system, and network backend such as Netavark. Use podman network inspect and documentation for your installed version to confirm actual drivers, subnets, DNS, and endpoints.
 
-Trong môi trường rootless, user có thể có network stack và storage riêng. Network do user rootless tạo không nhất thiết giống network do Podman chạy rootful quản lý.
+In rootless environments, users can have separate network stacks and storage. Networks created by a rootless user are not necessarily identical to networks managed by rootful Podman.
 
-## Docker Compose và khai báo network
+## Docker Compose and Network Declarations
 
-Với Docker Compose, có thể khai báo network ở cấp project:
+With Docker Compose, networks can be declared at the project level:
 
     services:
       web:
@@ -470,105 +470,105 @@ Với Docker Compose, có thể khai báo network ở cấp project:
         driver: bridge
         internal: true
 
-Compose tạo network theo project và gắn service vào các network được liệt kê. Service có thể phân giải nhau bằng tên service trên network chung. Trong ví dụ, api có mặt ở cả frontend và backend; database chỉ ở backend.
+Compose creates project-scoped networks and attaches services to their listed networks. Services can resolve each other by service name on shared networks. In the example, api is present on both frontend and backend; database is only on backend.
 
-Không cần dùng IP tĩnh trong Compose cho các service thông thường. DNS theo service name cho phép Compose thay container endpoint mà client vẫn dùng tên ổn định.
+Static IPs are unnecessary in Compose for normal services. Service-name DNS allows Compose to replace container endpoints while clients keep using stable names.
 
-Khi chạy:
+When running:
 
     docker compose up -d
     docker compose ps
     docker compose down
 
-Compose tạo, kiểm tra và dọn các tài nguyên thuộc project theo cấu hình. docker compose down có thể xóa network do Compose tạo nếu network không được cấu hình external và không còn được sử dụng theo quy tắc của Compose. Hãy đọc cấu hình trước khi dọn trong môi trường chia sẻ.
+Compose creates, inspects, and cleans up project resources per configuration. docker compose down can remove networks created by Compose if they are not marked external and are no longer used under Compose rules. Review the configuration before cleaning up in shared environments.
 
-## Các lựa chọn driver và phạm vi mạng
+## Driver Choices and Network Scope
 
 ### Bridge
 
-Bridge phù hợp với container trên cùng một Docker host. Nó kết nối các endpoint container qua bridge ảo trên host và có thể cung cấp NAT/port publishing cho traffic ra ngoài hoặc vào từ host theo cấu hình.
+Bridge suits containers on the same Docker host. It connects container endpoints via a virtual bridge on the host and can provide NAT/port publishing for outbound traffic or inbound traffic from the host as configured.
 
-User-defined bridge thường là lựa chọn mặc định tốt cho ứng dụng nhiều container chạy trên một host.
+A user-defined bridge is usually a good default for multi-container applications running on one host.
 
 ### Overlay
 
-Overlay network được dùng cho kết nối container qua nhiều Docker host trong các môi trường hỗ trợ như Swarm. Nó cần cấu hình control plane và data path phù hợp. Tạo bridge network cục bộ trên mỗi host không tạo được kết nối multi-host tương đương.
+Overlay networks connect containers across multiple Docker hosts in supported environments such as Swarm. They require an appropriate control plane and data path configuration. Creating local bridge networks with the same name on each host does not provide equivalent multi-host connectivity.
 
 ### Host
 
-Host network cho container dùng network namespace của host trên Linux. Cách này bỏ qua một phần cô lập mạng của container và thường không dùng -p theo cơ chế bridge. Chỉ chọn khi workload có lý do rõ ràng cần host networking.
+Host networking gives the container the host's network namespace on Linux. This bypasses part of container network isolation and generally does not use -p in the bridge manner. Choose it only when a workload has a clear need for host networking.
 
 ### None
 
-Network mode none không gắn container vào mạng thông thường; loopback vẫn có thể tồn tại nhưng không có endpoint bridge mặc định. Phù hợp với workload không cần network hoặc cần kiểm soát kết nối ở cách khác.
+Network mode none does not attach the container to regular networks; loopback can still exist, but there is no default bridge endpoint. Suitable for workloads needing no network or needing connectivity controlled differently.
 
-Việc chọn driver cần dựa trên topology, phạm vi host, yêu cầu bảo mật, khả năng của nền tảng và cách vận hành. Không nên dùng overlay hoặc host chỉ vì tên driver nghe phù hợp; hãy xác định nhu cầu giao tiếp thực tế.
+Driver selection should be based on topology, host scope, security requirements, platform capabilities, and operations. Do not choose overlay or host simply because the driver name sounds appropriate; identify actual communication needs.
 
-## Chẩn đoán lỗi kết nối và DNS
+## Diagnosing Connectivity and DNS Errors
 
-### Kiểm tra network tồn tại
+### Check That the Network Exists
 
     docker network ls
     docker network inspect app-net
 
-Xác nhận network có đúng tên, driver, subnet và endpoint hay không. Nếu network không tồn tại, container có thể được tạo trên network khác hoặc lệnh connect thất bại.
+Confirm the network has the expected name, driver, subnet, and endpoints. If the network does not exist, the container may have been created on a different network or the connect command failed.
 
-### Kiểm tra container có tham gia network
+### Check Whether Containers Participate in the Network
 
     docker inspect api
     docker inspect worker
 
-Tìm phần NetworkSettings.Networks và xác nhận cả hai container có endpoint trên cùng network. Một container có thể tham gia nhiều network; kiểm tra đúng network name.
+Find the NetworkSettings.Networks section and verify both containers have endpoints on the same network. A container can participate in multiple networks; check the right network name.
 
-### Kiểm tra DNS
+### Check DNS
 
-Từ container client cùng network:
+From a client container on the same network:
 
     docker exec worker getent hosts api
 
-Nếu image không có getent, dùng công cụ DNS có sẵn hoặc chạy một container debug trên cùng network. Kiểm tra alias, tên container và network membership. DNS tích hợp user-defined bridge không áp dụng giống nhau trên default bridge legacy.
+If the image lacks getent, use available DNS tools or run a debug container on the same network. Verify aliases, container names, and network membership. Embedded DNS of user-defined bridges does not behave identically on the legacy default bridge.
 
-### Kiểm tra port và bind address
+### Check Ports and Bind Addresses
 
-DNS phân giải đúng chưa đủ để chứng minh ứng dụng đang lắng nghe. Kiểm tra socket trong container server:
+Successful DNS resolution alone does not prove an application is listening. Inspect sockets inside the server container:
 
     docker exec api ss -lntp
 
-Xác nhận port, protocol và bind address. Nếu service chỉ bind 127.0.0.1, container khác không thể kết nối đến IP endpoint của service.
+Verify the port, protocol, and bind address. If the service binds only to 127.0.0.1, another container cannot connect to that service's endpoint IP.
 
-### Kiểm tra route và subnet
+### Check Routes and Subnets
 
     docker exec worker ip addr
     docker exec worker ip route
 
-Nếu image không có iproute2, dùng container debug phù hợp hoặc kiểm tra endpoint từ host. Đảm bảo subnet không trùng với route khác và gateway đúng.
+If the image lacks iproute2, use a suitable debug container or inspect endpoints from the host. Ensure subnets do not overlap other routes and that the gateway is correct.
 
-### Kiểm tra logs và trạng thái ứng dụng
+### Check Logs and Application State
 
     docker ps
     docker logs api
     docker inspect api
 
-Container có thể đang chạy nhưng ứng dụng chưa sẵn sàng, đang crash loop hoặc lắng nghe port khác. Kiểm tra log và health status nếu có cấu hình health check.
+A container may be running while the application is not yet ready, crash-looping, or listening on a different port. Check logs and health status if a health check is configured.
 
-### Bảng lỗi thường gặp
+### Common Errors Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Container không resolve được tên service | Không cùng user-defined network, sai alias hoặc DNS/backend lỗi | docker network inspect, kiểm tra DNS |
-| Resolve được tên nhưng connection refused | Service không lắng nghe, sai port hoặc bind loopback | ss -lntp, log ứng dụng |
-| Container A truy cập được B nhưng host không truy cập được | Chưa publish port hoặc host binding/firewall không phù hợp | docker port, docker inspect, firewall |
-| Connect báo network không tồn tại | Sai tên network hoặc network chưa được tạo | docker network ls |
-| Disconnect báo endpoint không thuộc network | Nhầm container hoặc network | docker inspect, docker network inspect |
-| Không xóa được network | Vẫn còn container endpoint đang gắn | Liệt kê endpoint, disconnect hoặc remove container |
-| IP container thay đổi sau recreate | IPAM cấp địa chỉ động | Dùng DNS name/alias thay cho IP cố định |
-| Hai host không liên lạc qua bridge cùng tên | Bridge network chỉ có phạm vi host/daemon | Dùng overlay hoặc giải pháp multi-host phù hợp |
+| Container cannot resolve service name | Not on same user-defined network, wrong alias, or DNS/backend issue | docker network inspect, check DNS |
+| Name resolves but connection refused | Service not listening, wrong port, or bound to loopback | ss -lntp, application logs |
+| Container A reaches B, but host cannot | Port not published or incompatible host binding/firewall | docker port, docker inspect, firewall |
+| Connect reports network does not exist | Wrong network name or network not yet created | docker network ls |
+| Disconnect reports endpoint not in network | Wrong container or network | docker inspect, docker network inspect |
+| Cannot delete network | Container endpoints are still attached | List endpoints, disconnect or remove containers |
+| Container IP changes after recreate | IPAM assigns dynamic addresses | Use DNS names/aliases instead of fixed IPs |
+| Two hosts cannot communicate over identically named bridges | Bridge networks are scoped to a single host/daemon | Use overlay or an appropriate multi-host solution |
 
-## Bài thực hành tổng hợp
+## Comprehensive Hands-On Lab
 
-Mục tiêu là tạo network riêng, chạy API và client, kết nối một container đang chạy vào mạng rồi ngắt kết nối và quan sát thay đổi.
+The goal is to create a custom network, run an API and a client, connect a running container to the network, then disconnect it and observe the changes.
 
-### Bước 1: Tạo mạng riêng
+### Step 1: Create a Custom Network
 
     docker network create \
       --driver bridge \
@@ -576,13 +576,13 @@ Mục tiêu là tạo network riêng, chạy API và client, kết nối một c
       --gateway 172.29.0.1 \
       app-lab
 
-Kiểm tra:
+Inspect:
 
     docker network inspect app-lab
 
-Nếu dải 172.29.0.0/16 trùng với mạng đang dùng trong máy, chọn một subnet riêng khác trước khi chạy lab.
+If range 172.29.0.0/16 conflicts with an existing network on the machine, pick a different private subnet before running the lab.
 
-### Bước 2: Chạy API trong network riêng
+### Step 2: Run the API on the Custom Network
 
     docker run -d \
       --name api-lab \
@@ -590,86 +590,86 @@ Nếu dải 172.29.0.0/16 trùng với mạng đang dùng trong máy, chọn m�
       --network-alias api \
       nginx:alpine
 
-API được gắn vào app-lab và có alias api. Nginx lắng nghe cổng 80 trong container.
+The API is attached to app-lab and given the alias api. Nginx listens on port 80 inside the container.
 
-### Bước 3: Kiểm tra từ client cùng network
+### Step 3: Test from a Client on the Same Network
 
     docker run --rm \
       --network app-lab \
       alpine:3.20 \
       wget -qO- http://api
 
-Client phân giải api bằng DNS của user-defined network và gửi request đến cổng 80 của Nginx. Không cần publish host port để thực hiện phép thử này.
+The client resolves api using the user-defined network's DNS and sends a request to Nginx's port 80. Publishing a host port is not needed for this test.
 
-### Bước 4: Tạo worker trên network mặc định
+### Step 4: Create a Worker on the Default Network
 
     docker run -d \
       --name worker-lab \
       alpine:3.20 \
       sleep 3600
 
-Worker được tạo mà không chỉ định app-lab nên ban đầu dùng network mặc định theo cấu hình Docker.
+The worker is created without specifying app-lab, so it initially uses Docker's default network according to configuration.
 
-Kiểm tra network:
+Inspect networks:
 
     docker inspect worker-lab
 
-### Bước 5: Kết nối worker vào app-lab
+### Step 5: Connect the Worker to app-lab
 
     docker network connect \
       --alias worker \
       app-lab \
       worker-lab
 
-Kiểm tra endpoint:
+Inspect endpoints:
 
     docker network inspect app-lab
     docker inspect worker-lab
 
-Thử truy cập API từ worker:
+Try reaching the API from the worker:
 
     docker exec worker-lab wget -qO- http://api
 
-Worker hiện có thể phân giải api và kết nối đến Nginx qua app-lab.
+The worker can now resolve api and connect to Nginx over app-lab.
 
-### Bước 6: Ngắt worker khỏi app-lab
+### Step 6: Disconnect the Worker from app-lab
 
     docker network disconnect app-lab worker-lab
 
-Kiểm tra lại:
+Check again:
 
     docker inspect worker-lab
     docker network inspect app-lab
 
-Worker vẫn chạy, nhưng endpoint trên app-lab đã bị loại bỏ. Nó không còn dùng DNS và đường kết nối của app-lab. Nếu worker vẫn tham gia network khác, nó tiếp tục có kết nối qua network đó.
+The worker continues running, but its endpoint on app-lab has been removed. It no longer has access to app-lab's DNS and connectivity path. If the worker still participates in another network, it retains connectivity over that network.
 
-### Bước 7: Dọn dẹp
+### Step 7: Clean Up
 
     docker rm -f worker-lab
     docker rm -f api-lab
     docker network rm app-lab
 
-Xóa container trước để giải phóng endpoint, sau đó mới xóa network. Nếu network vẫn được sử dụng, engine sẽ từ chối xóa.
+Remove containers first to release endpoints, then remove the network. If a network is still in use, the engine refuses to delete it.
 
-## Nguyên tắc thiết kế mạng container
+## Container Network Design Principles
 
-- Tạo user-defined network riêng cho từng ứng dụng hoặc nhóm dịch vụ có cùng nhu cầu giao tiếp.
-- Chỉ gắn container vào network mà nó cần.
-- Dùng tên service hoặc network alias thay cho IP động.
-- Chỉ dùng IP tĩnh khi có yêu cầu rõ ràng và đã quản lý IPAM.
-- Không publish port chỉ để container trong cùng network giao tiếp với nhau.
-- Giới hạn host binding và firewall theo phạm vi truy cập cần thiết.
-- Tách frontend, backend và data network khi cần giảm phạm vi giao tiếp.
-- Không coi DNS name là cơ chế xác thực; vẫn cần authentication và TLS.
-- Kiểm tra subnet để tránh xung đột với LAN, VPN, cloud và các network khác.
-- Dùng overlay hoặc giải pháp multi-host khi cần kết nối qua nhiều host.
-- Khi ngắt endpoint, bảo đảm ứng dụng có retry/reconnect phù hợp.
-- Trước khi xóa network, xác nhận endpoint và workload không còn phụ thuộc vào nó.
+- Create dedicated user-defined networks for each application or group of services sharing communication needs.
+- Attach containers only to the networks they require.
+- Use service names or network aliases instead of dynamic IPs.
+- Use static IPs only when explicitly required and with managed IPAM.
+- Do not publish ports solely for containers on the same network to communicate with each other.
+- Restrict host bindings and firewalls to the required access scope.
+- Separate frontend, backend, and data networks when reducing communication scope is needed.
+- Do not treat DNS names as an authentication mechanism; authentication and TLS are still required.
+- Verify subnets to avoid conflicts with LANs, VPNs, cloud networks, and other networks.
+- Use overlay or multi-host solutions when connectivity across multiple hosts is required.
+- When disconnecting endpoints, ensure applications implement appropriate retry/reconnect logic.
+- Before deleting a network, confirm no endpoints or workloads still depend on it.
 
-## Ghi nhớ
+## Key Takeaways
 
-User-defined network tạo phạm vi giao tiếp có tên và cấu hình rõ ràng cho các container. Trên Docker user-defined bridge, DNS tích hợp cho phép container trong cùng mạng dùng tên hoặc alias để kết nối. Một container có thể được gắn vào network ngay khi tạo bằng tùy chọn network hoặc được thêm vào mạng đang tồn tại bằng docker network connect.
+User-defined networks provide named and explicitly configured communication scopes for containers. On a Docker user-defined bridge, built-in DNS lets containers on the same network connect using names or aliases. A container can be attached to a network at creation time via the network option or added to an existing network using docker network connect.
 
-docker network disconnect loại bỏ endpoint khỏi network nhưng không dừng container. Network chỉ xóa được khi không còn endpoint sử dụng. Một container tham gia nhiều network có thể kết nối các nhóm dịch vụ theo kiến trúc frontend/backend, vì vậy cần kiểm soát membership để giảm phạm vi giao tiếp.
+docker network disconnect removes an endpoint from a network without stopping the container. A network can only be removed when no endpoints remain attached. A container participating in multiple networks can connect service groups in a frontend/backend architecture, so membership must be controlled to limit communication scope.
 
-Kết nối container-to-container dùng tên/alias và container port; publish port bằng -p là nhu cầu riêng để host hoặc client bên ngoài truy cập. Khi chẩn đoán, kiểm tra network, endpoint, DNS, bind address, port, route và trạng thái ứng dụng. Thiết kế mạng theo nguyên tắc chỉ kết nối những service cần thiết và không dựa vào IP động khi DNS name có thể đáp ứng.
+Container-to-container connectivity uses names/aliases and container ports; publishing ports with -p is a separate requirement for host or external client access. When diagnosing issues, check networks, endpoints, DNS, bind addresses, ports, routes, and application status. Design networks on the principle of connecting only the services that need it and avoiding dynamic IPs whenever DNS names can serve the purpose.

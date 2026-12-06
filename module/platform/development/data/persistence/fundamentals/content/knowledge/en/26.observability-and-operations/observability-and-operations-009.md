@@ -1,112 +1,112 @@
-# Lập hướng dẫn xử lý hết kết nối, hết dung lượng và dữ liệu sai lệch
+# Writing Runbooks for Connection Exhaustion, Disk Full, and Data Drift
 
-## 1. Vì sao cần runbook thay vì chỉ có cảnh báo?
+## 1. Why Runbooks Matter Beyond Raw Alerts
 
-Ứng dụng Java có thể đang hoạt động bình thường rồi đột ngột xuất hiện hàng loạt lỗi: request chờ kết nối PostgreSQL đến timeout, database báo không còn chỗ ghi WAL, hoặc khách hàng nhìn thấy tổng tiền đơn hàng không khớp với các dòng hàng. Ba biểu hiện này đều thuộc **sự cố persistence**, nhưng nguyên nhân và hành động an toàn rất khác nhau.
+A Java application may be running normally when errors suddenly cascade: requests time out waiting for PostgreSQL connections, the database fails to write WAL due to no disk space, or customers see order totals mismatching line items. All three are **persistence incidents**, yet their root causes and safe mitigations differ sharply.
 
-Nếu chỉ thấy thông báo “database lỗi” rồi tự động tăng connection pool, xóa file để lấy dung lượng hoặc sửa dữ liệu theo cảm tính, người vận hành có thể làm tình trạng tệ hơn:
+If an operator reacts to a generic "database error" by blindly enlarging connection pools, deleting files to reclaim disk, or patching rows on instinct, they can worsen the outage:
 
-- Tăng pool khi PostgreSQL đã hết connection làm số tiến trình DB và mức tranh chấp tăng.
-- Xóa tệp trong `pg_wal` để lấy chỗ có thể làm database không thể phục hồi.
-- Chạy `UPDATE` sửa hàng loạt khi chưa xác định nguồn dữ liệu có thẩm quyền có thể xóa bằng chứng hoặc ghi đè giao dịch đúng.
-- Restart không có kế hoạch có thể làm mất trace, hủy transaction đang hoạt động và khiến nhiều instance cùng reconnect.
+- Enlarging pools when PostgreSQL is already out of connections increases DB process overhead and contention.
+- Deleting files in `pg_wal` to free space can render the database unrecoverable.
+- Running bulk `UPDATE` fixes before identifying the authoritative data source can erase evidence or overwrite valid transactions.
+- Unplanned restarts wipe traces, abort active transactions, and trigger cluster-wide reconnect storms.
 
-**Runbook** là một hướng dẫn có thể thực hiện và kiểm chứng trong sự cố: phát hiện, phân loại, giữ an toàn, chẩn đoán, giảm tác động, khôi phục, xác minh và bàn giao. Nó ghi rõ **điều kiện quyết định** chứ không chỉ liệt kê câu lệnh.
+A **runbook** is an actionable, verifiable incident guide covering detection, triage, safety containment, diagnosis, mitigation, recovery, verification, and handoff. It specifies **decision criteria**, not just a list of commands.
 
-Bài này thuộc chương **Quan sát và vận hành** của **DATA_PERSISTENCE_FUNDAMENTALS**. Nội dung gắn với ranh giới persistence trong Java, lỗi kết nối, transaction và isolation, chỉ mục, durability/WAL, dữ liệu phân tán, bảo mật, sao lưu và hiệu năng. Ví dụ chủ yếu dùng PostgreSQL, JDBC, Spring Boot và HikariCP; một số thao tác phụ thuộc DBMS, phiên bản và quyền vận hành.
+This lesson belongs to the **Observability and Operations** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, connecting Java persistence boundaries, connection failures, transactions and isolation, indexes, durability/WAL, distributed data, security, backups, and performance. Examples focus on PostgreSQL, JDBC, Spring Boot, and HikariCP; exact procedures vary by DBMS, version, and operator privileges.
 
-> **Mục tiêu:** Khi gặp **hết kết nối**, **hết dung lượng** hoặc **dữ liệu sai lệch**, người học xác định được trạng thái đáng tin, chọn biện pháp giảm tác động có điều kiện, tránh thao tác phá hủy và biết khi nào thực sự có thể tuyên bố dịch vụ đã phục hồi.
+> **Goal:** When facing **connection exhaustion**, **disk exhaustion**, or **data drift/corruption**, you will establish trustworthy system state, choose conditional mitigations, avoid destructive shortcuts, and know what proves full recovery.
 
-## 2. Cấu trúc bắt buộc của một runbook persistence
+## 2. Mandatory Structure of a Persistence Runbook
 
-Một runbook hữu dụng cần được viết trước sự cố và diễn tập trên môi trường được phép:
+Effective runbooks are written before incidents and rehearsed in authorized environments:
 
-| Mục | Câu hỏi cần trả lời | Ví dụ |
+| Section | Question answered | Example |
 | --- | --- | --- |
-| **Triệu chứng và kích hoạt** | Alert hay lỗi nào đủ để mở sự cố? | Pool pending tăng, SQLSTATE `53300`, disk còn rất ít |
-| **Phạm vi** | Ảnh hưởng API, tenant, node, vùng nào? | Chỉ read replica hay cả primary ghi |
-| **Bằng chứng ban đầu** | Giữ lại chỉ số/log/trace gì trước khi can thiệp? | Pool active, `pg_stat_activity`, WAL lag |
-| **An toàn và quyền** | Ai được phép làm thao tác có tác động? | DBA/on-call phê duyệt kill session, storage resize, repair |
-| **Điều kiện phân nhánh** | Bằng chứng nào chọn phương án A hoặc B? | Pool cạn nhưng DB còn slot hay DB đã hết slot |
-| **Giảm tác động** | Cách nào giảm lỗi nhanh mà không mất dữ liệu? | Giảm concurrency, pause job, định tuyến failover hợp lệ |
-| **Khôi phục căn nguyên** | Làm gì để lỗi không tái diễn? | Sửa leak, giới hạn truy vấn, giải quyết WAL retention |
-| **Tiêu chí xác minh** | Thế nào là ổn định trở lại? | Kết nối thành công, ghi/đọc đúng, backlog giảm |
-| **Rollback và leo thang** | Nếu biện pháp thất bại thì sao? | Hoàn tác config, chuyển sang incident commander/DBA |
-| **Theo dõi sau sự cố** | Ai chịu trách nhiệm và thời hạn nào? | Điều tra truy vấn, bổ sung alert và diễn tập |
+| **Symptoms & triggers** | Which alert or error opens the incident? | Pool pending climbing, SQLSTATE `53300`, disk critically low |
+| **Scope** | Which APIs, tenants, nodes, or regions are affected? | Read replicas only vs. primary writes |
+| **Initial evidence** | Which metrics, logs, and traces must be preserved first? | Pool active, `pg_stat_activity`, WAL lag |
+| **Safety & authorization** | Who is authorized to run high-impact actions? | DBA/on-call approval for session kill, storage resize, data repair |
+| **Branching criteria** | What evidence selects Option A vs. Option B? | Pool full while DB has free slots vs. DB out of slots |
+| **Mitigation** | How to reduce impact quickly without losing data? | Shed concurrency, pause jobs, execute valid failover routing |
+| **Root-cause remediation** | How to stop recurrence? | Fix connection leaks, bound queries, resolve WAL retention |
+| **Verification criteria** | What proves stability returned? | Connections succeed, reads/writes accurate, backlogs draining |
+| **Rollback & escalation** | What if mitigation fails? | Revert config, escalate to Incident Commander / DBA |
+| **Post-incident follow-up** | Who owns follow-up actions and deadlines? | Query tuning, new alerts, recovery drills |
 
-Không nên để người vận hành phải tự suy đoán “xóa gì”, “restart dịch vụ nào” hoặc “lấy dữ liệu từ đâu”. Các câu lệnh đọc ở phần sau là **gợi ý chẩn đoán**; thao tác làm thay đổi dữ liệu hay tính sẵn sàng cần áp dụng theo quyền và runbook đã được kiểm chứng, không tự động chạy trên production.
+Never leave responders guessing "what to delete", "which service to restart", or "which store is authoritative". Read-only queries below are **diagnostic aids**; any action altering data or availability requires proper authorization and tested runbooks—never run them impulsively on production.
 
-## 3. Quy trình 5 phút đầu: an toàn trước, tối ưu sau
+## 3. The First 5 Minutes: Safety First, Optimization Second
 
 ```mermaid
 flowchart TD
-    A["Alert hoặc khách hàng báo lỗi"] --> B["Xác nhận môi trường, node, phạm vi"]
-    B --> C["Ghi timestamp, incident ID, metrics/logs"]
-    C --> D{"Biểu hiện chính?"}
+    A["Alert or customer error report"] --> B["Confirm environment, node, scope"]
+    B --> C["Record timestamp, incident ID, metrics/logs"]
+    C --> D{"Primary symptom?"}
     D --> E["Connection timeout / too many clients"]
     D --> F["No space / WAL / temp / volume"]
-    D --> G["Dữ liệu không khớp / thiếu / stale"]
-    E --> H["Runbook kết nối"]
-    F --> I["Runbook dung lượng"]
-    G --> J["Runbook sai lệch"]
-    H --> K["Giảm tác động + giữ dữ liệu"]
+    D --> G["Mismatched / missing / stale data"]
+    E --> H["Connection runbook"]
+    F --> I["Storage runbook"]
+    G --> J["Data-drift runbook"]
+    H --> K["Mitigate impact + protect data"]
     I --> K
     J --> K
-    K --> L["Kiểm chứng DB, API, hậu điều kiện"]
-    L --> M["Theo dõi ổn định, postmortem"]
+    K --> L["Verify DB, API, postconditions"]
+    L --> M["Monitor stability, postmortem"]
 ```
 
-Ngay khi xác nhận sự cố:
+Immediately upon confirming an incident:
 
-1. **Đặt incident ID và mốc thời gian** có múi giờ rõ ràng; ghi phiên bản ứng dụng, bản deploy/migration gần nhất, primary/replica đang liên quan.
-2. **Xác định hệ có thẩm quyền:** lỗi xuất hiện tại Java pool, proxy/connection broker hay chính PostgreSQL? Dữ liệu sai đọc từ cache, replica hay primary?
-3. **Giữ bằng chứng:** snapshot dashboard theo thời gian, log đã che thông tin nhạy cảm, error codes, query fingerprints, transaction/operation IDs, trạng thái replication, backup/WAL. Không chỉnh sửa/xóa bằng chứng trước khi có bản lưu phù hợp.
-4. **Khoanh miền tác động:** một API, một tenant, toàn bộ thao tác ghi hay chỉ màn hình đọc? Một node đĩa đầy hay toàn cluster?
-5. **Giảm lưu lượng gây hại bằng biện pháp có thể đảo ngược:** giới hạn retry, pause import/background worker, chuyển UI sang read-only nếu được phê duyệt; không để hệ thống liên tục gửi ghi lỗi.
-6. **Chỉ chọn hành động khi có dấu hiệu:** đừng tăng `max_connections`, xóa WAL, reset cluster hoặc repair dữ liệu theo lời đồn.
+1. **Assign an incident ID and explicit timezone timestamps**; record application versions, recent deploys/migrations, and active primary/replicas.
+2. **Identify the authoritative layer:** Are failures at the Java pool, proxy/pooler, or PostgreSQL itself? Are wrong reads coming from cache, replica, or primary?
+3. **Preserve evidence:** snapshot dashboards over time, sanitized logs, error codes, query fingerprints, transaction/operation IDs, and replication/backup/WAL states. Never destroy evidence before archiving safely.
+4. **Contain blast radius:** Is it one API, one tenant, all writes, or read views only? One disk volume or the entire cluster?
+5. **Shed harmful load reversibly:** cap retries, pause imports/background workers, or switch UIs to read-only if approved so failing writes stop piling up.
+6. **Act only on evidence:** never raise `max_connections`, delete WAL, reset clusters, or run data repairs based on rumors.
 
-Nếu có dấu hiệu **mất dữ liệu, hỏng file vật lý hoặc ghi không nhất quán**, ưu tiên bảo toàn bằng chứng và các nguồn phục hồi trước khi thử các thao tác tác động rộng. Với tình huống hết dung lượng khẩn cấp, quyết định cũng phải tính tới khả năng database cần thêm chỗ để thực hiện recovery/checkpoint.
+If there are signs of **data loss, physical corruption, or inconsistent writes**, prioritize preserving evidence and recovery sources before wide interventions. In urgent disk-full incidents, also remember the DB may need temporary space just to run recovery or checkpoints.
 
-## 4. Phân biệt ba nhóm sự cố qua dấu hiệu
+## 4. Separating the Three Incident Classes by Symptoms
 
-| Triệu chứng | Ví dụ tín hiệu | Chẩn đoán sơ bộ | Không nên kết luận vội |
+| Symptom | Example signals | Preliminary diagnosis | Do not jump to conclusion |
 | --- | --- | --- | --- |
-| **Hết kết nối** | Hikari chờ connection timeout, SQLSTATE `53300` | Pool cạn, DB hết slot, proxy giới hạn, network | Tăng pool sẽ giải quyết |
-| **Hết dung lượng** | “No space left on device”, SQLSTATE `53100`, WAL/archive tăng | Volume/inode/quota đầy, WAL retention, temp files, tăng dữ liệu | Xóa `pg_wal` là an toàn |
-| **Dữ liệu sai lệch** | API báo đơn thiếu, tổng tiền sai, số liệu cache khác DB | Replica lag, cache stale, ghi chưa commit, migration/dual write lỗi, dữ liệu thật sai | Chỉ cần retry SELECT hoặc sửa ngay hàng DB |
+| **Connection exhaustion** | Hikari borrow timeouts, SQLSTATE `53300` | Pool saturated, DB out of slots, proxy cap, network issue | Enlarging the pool will fix it |
+| **Disk exhaustion** | "No space left on device", SQLSTATE `53100`, growing WAL/archive | Volume/inode/quota full, WAL retention, temp files, data growth | Deleting `pg_wal` is safe |
+| **Data drift / mismatch** | Missing orders, wrong totals, cache diverges from DB | Replica lag, stale cache, uncommitted writes, migration/dual-write bug, source corruption | Simply retry `SELECT` or patch DB rows immediately |
 
-Các mã lỗi chỉ là **dấu hiệu theo ngữ cảnh**, không là phép chẩn đoán hoàn chỉnh:
+Error codes are **contextual clues**, not complete diagnoses:
 
-- PostgreSQL `53300` (`too_many_connections`) chỉ rõ server từ chối do giới hạn kết nối ở thời điểm đó.
-- `53100` (`disk_full`) là lỗi thiếu chỗ trên thiết bị liên quan một thao tác; cũng có thể có lỗi quota/tệp/hệ thống khác.
-- Các SQLSTATE lớp `08` mô tả vấn đề kết nối nói chung; không chứng minh DB đã hết slot.
-- Timeout lấy kết nối từ HikariCP có thể xảy ra khi pool **đang có đầy connection bận**, ngay cả khi PostgreSQL vẫn còn nhiều connection trống.
-- `40001` (serialization failure) hoặc `40P01` (deadlock) không phải thông báo “hết kết nối”; chúng cần quy tắc retry toàn transaction phù hợp.
+- PostgreSQL `53300` (`too_many_connections`) confirms the server rejected a connection due to slot limits at that moment.
+- `53100` (`disk_full`) flags insufficient space during an operation; quota or filesystem errors may also arise.
+- Class `08` SQLSTATEs denote general connection failures—they do not prove DB slots are full.
+- HikariCP borrow timeouts happen whenever the pool's existing connections are all busy, even when PostgreSQL has plenty of free slots.
+- `40001` (`serialization_failure`) or `40P01` (`deadlock_detected`) are not connection exhaustion errors; they call for full-transaction retry policies.
 
-## 5. Thiết lập quan sát ở ba tầng: Java, database và hạ tầng
+## 5. Three-Layer Observability: Java, Database, and Infrastructure
 
-Một alert tốt cho persistence cần liên hệ **request ↔ pool ↔ session DB ↔ storage**.
+Effective persistence alerting connects **request ↔ pool ↔ DB session ↔ storage**.
 
-| Tầng | Chỉ số/trace nên quan sát | Tác dụng |
+| Layer | Metrics / traces to observe | Purpose |
 | --- | --- | --- |
-| Java API | Error rate theo endpoint, p50/p95/p99, retry, request concurrency | Xác định người dùng và đường đi bị ảnh hưởng |
-| HikariCP | Active, idle, total, pending, acquire time, timeout count | Phân biệt pool bận, pool leak và DB/network |
-| PostgreSQL sessions | `numbackends`, `pg_stat_activity`, state, wait event, tuổi transaction | Phát hiện phiên dài, query chậm và nhóm client chiếm slot |
-| PostgreSQL locks | Blocked sessions, blockers, lock wait | Phát hiện connection bị giữ vì khóa |
-| PostgreSQL storage | Dung lượng volume, inode, WAL, temp, tốc độ tăng | Tìm nguyên nhân chiếm chỗ thay vì xóa ngẫu nhiên |
-| PostgreSQL replication | Send/write/flush/replay LSN, slot retention, archive failures | Phân biệt lag và WAL bị giữ |
-| Data correctness | Chênh lệch invariant, cache version, outbox backlog, error từ batch/migration | Phát hiện sai dữ liệu và độ trễ đồng bộ |
-| Recovery | Backup/restore drill, RPO/RTO, khả năng truy cập WAL | Quyết định mức rủi ro trước khi sửa/hủy |
+| Java API | Per-endpoint error rate, p50/p95/p99, retries, request concurrency | Identify impacted users and paths |
+| HikariCP | Active, idle, total, pending, acquire time, timeout count | Separate busy pools, leaks, and DB/network faults |
+| PostgreSQL sessions | `numbackends`, `pg_stat_activity`, state, wait events, transaction age | Spot long sessions, slow queries, and slot consumers |
+| PostgreSQL locks | Blocked sessions, blockers, lock waits | Spot connections held behind locks |
+| PostgreSQL storage | Volume space, inodes, WAL, temp usage, growth rate | Find what consumes space instead of deleting blindly |
+| PostgreSQL replication | Send/write/flush/replay LSNs, slot retention, archive failures | Separate lag from WAL retention |
+| Data correctness | Invariant mismatches, cache versions, outbox backlogs, batch errors | Catch wrong data and sync lag |
+| Recovery | Backup/restore drills, RPO/RTO, WAL accessibility | Gauge risk before destructive fixes |
 
-Các tên metric Hikari/Micrometer thay đổi theo registry, phiên bản và chuẩn xuất. Ví dụ thường gặp là `hikaricp.connections.active`, `hikaricp.connections.pending` hoặc tên được biến đổi khi xuất Prometheus; hãy xác nhận tên thực trong ứng dụng thay vì tạo alert trên tên đoán.
+Hikari/Micrometer metric names vary by registry, version, and exporter conventions (e.g., `hikaricp.connections.active`, `hikaricp.connections.pending`, or Prometheus underscore variants). Verify exact exported names in your application rather than alerting on guessed names.
 
-**Không gắn `userId`, `orderId` hoặc SQL text đầy đủ làm label metric** vì tạo cardinality rất cao và có thể lộ dữ liệu. Dùng service, pool, role, endpoint/mẫu query được chuẩn hóa, nhóm SQLSTATE và zone; lưu ID chi tiết trong trace/log có giới hạn quyền.
+**Never use `userId`, `orderId`, or full SQL text as metric labels**—they explode cardinality and leak data. Stick to service, pool, role, normalized endpoints/query shapes, SQLSTATE classes, and zones; store specific IDs in access-controlled traces and logs.
 
-## 6. Runbook A — Hết kết nối: bắt đầu từ pool hay PostgreSQL?
+## 6. Runbook A — Connection Exhaustion: Pool or PostgreSQL?
 
-### A1. Nhận diện và phân loại
+### A1. Identify and Classify
 
-Triệu chứng phía Java có thể là:
+Java-side symptoms may include:
 
 ```text
 SQLTransientConnectionException:
@@ -117,15 +117,15 @@ PostgreSQL server log:
   FATAL: sorry, too many clients already
 ```
 
-Hai thông báo có thể xuất hiện cùng lúc, nhưng cũng có thể **chỉ có một**. Vì vậy runbook đầu tiên kiểm tra:
+Both messages can appear together, or **only one**. Start by checking:
 
-1. Số connection đang được dùng, rảnh và đang chờ tại **từng instance Java**.
-2. Timeout lấy connection khác gì timeout thực thi SQL và timeout kết nối TCP.
-3. PostgreSQL còn slot theo cấu hình hay đã chạm giới hạn dành cho loại role này?
-4. Có query chậm, transaction mở lâu, connection leak hoặc burst traffic không?
-5. Lỗi có trùng thời điểm deploy, scale-out, migration hay batch job không?
+1. Borrowed, idle, and pending connection counts on **each Java instance**.
+2. Whether timeouts are pool acquisition timeouts, SQL execution timeouts, or TCP connect timeouts.
+3. Whether PostgreSQL still has configured slots or hit limits for that role.
+4. Whether slow queries, long open transactions, leaks, or traffic bursts are present.
+5. Whether errors coincide with deploys, scale-outs, migrations, or batch jobs.
 
-### A2. Kiểm tra giới hạn server và hoạt động session (chỉ đọc)
+### A2. Check Server Limits and Session Activity (Read-Only)
 
 ```sql
 SHOW max_connections;
@@ -146,11 +146,11 @@ GROUP BY application_name, usename, state
 ORDER BY sessions DESC;
 ```
 
-`max_connections` không phải số slot ứng dụng được phép dùng hết; PostgreSQL dành một số slot cho các vai trò đặc biệt/khôi phục quản trị và ở phiên bản mới có thể có thêm `reserved_connections`. Ngoài ra còn có backend nội bộ và giới hạn ngoài DB (proxy/service provider). **Không trừ các chỉ số theo một công thức cố định cho mọi phiên bản** mà chưa đọc cấu hình thực tế.
+Applications cannot safely consume all of `max_connections`; PostgreSQL reserves slots for superusers/admin recovery and newer versions add `reserved_connections`. Internal backgrounds and proxy/provider caps also apply. **Never subtract fixed numbers blindly across versions** without reading actual server settings.
 
-`pg_stat_activity` thường cho thấy số session và trạng thái, nhưng quyền xem nội dung truy vấn/session của role khác có thể bị giới hạn. Dùng role quan sát phù hợp, không cấp superuser rộng chỉ để có một dashboard.
+While `pg_stat_activity` lists sessions and states, visibility into other roles' queries may be restricted. Use an appropriately scoped monitoring role—never grant broad superuser just for dashboards.
 
-### A3. Tìm transaction lâu và query đang chờ
+### A3. Locate Long Transactions and Waiting Queries
 
 ```sql
 SELECT pid,
@@ -169,60 +169,60 @@ ORDER BY xact_start NULLS LAST, query_start NULLS LAST
 LIMIT 50;
 ```
 
-Một session `idle in transaction` giữ transaction/snapshot và có thể giữ lock, làm VACUUM bị cản trở và khiến pool connection lâu được giải phóng. Tuy nhiên trạng thái `idle` không tự là lỗi: Hikari có thể giữ kết nối rảnh để tái sử dụng. **Không tiêu diệt mọi session idle** nếu pool đang hoạt động đúng.
+An `idle in transaction` session holds snapshots and possibly locks, impeding VACUUM and tying up pool connections. Conversely, `idle` alone is not a bug: Hikari keeps idle connections warm for reuse. **Never kill all `idle` sessions** while the pool works normally.
 
-`query_age` khi session không active có thể biểu thị thời gian từ câu query gần nhất, không đồng nghĩa query đang chạy lâu. Muốn tìm truy vấn chậm đang thực thi, lọc `state = 'active'` và kết hợp `wait_event`, query fingerprints, CPU/I/O, lock graph.
+Remember `query_age` on non-active sessions reflects time since the last query started, not an actively running slow query. To find slow running SQL, filter `state = 'active'` and inspect `wait_event`, query fingerprints, CPU/I/O, and lock graphs.
 
-### A4. Nhận biết các nhánh nguyên nhân
+### A4. Branch by Root Cause
 
-| Bằng chứng | Nguyên nhân có khả năng | Cách giảm tác động hợp lý |
+| Evidence | Likely cause | Appropriate mitigation |
 | --- | --- | --- |
-| Hikari `active ≈ maximumPoolSize`, `pending > 0`; DB còn slot | Query/transaction quá lâu hoặc pool không đủ so với concurrency | Giới hạn request/job, tìm span SQL lâu, đóng connection đúng; cân nhắc điều chỉnh pool theo ngân sách |
-| Hikari `total` chưa đạt max nhưng tạo connection thất bại; PostgreSQL báo `53300` | Database hết slot hoặc proxy giới hạn | Giảm tổng pool/instance, ngừng job ít quan trọng, kiểm tra client tăng bất thường |
-| Rất nhiều `idle in transaction` cùng application name | Code giữ transaction mở hoặc lỗi lifecycle | Xác định request/batch, sửa đường giữ transaction; xử lý từng session có phê duyệt |
-| Nhiều active query chờ lock cùng blocker | Lock contention, DDL chờ khóa, transaction dài | Xem blocker, dừng/rollback tác vụ gốc nếu an toàn; không chỉ tăng pool |
-| Pool tăng sau deploy/scale-out | Mỗi instance mở pool mới; tổng connection tăng theo số instance | Xác định số pool × instances + worker + headroom |
-| Pool pending tăng nhưng DB không có session tương ứng | Network, proxy, auth, TLS, DNS, failover, DB không nhận connect | Kiểm tra log/connectivity, không tự suy kết nối cạn |
+| Hikari `active ≈ maximumPoolSize`, `pending > 0`; DB has free slots | Queries/transactions held too long or pool undersized for concurrency | Shed request/job concurrency, find long SQL spans, fix unclosed connections; tune pool within budget |
+| Hikari `total` below max while connection creation fails; DB reports `53300` | DB out of slots or proxy cap hit | Trim pool sizes/instances, pause low-priority jobs, find rogue client spikes |
+| Many `idle in transaction` sessions from one app | Code leaving transactions open or broken lifecycle | Trace request/batch paths, fix transaction scope; terminate individual sessions only with approval |
+| Many active queries waiting on locks with shared blocker | Lock contention, DDL waiting on locks, long transactions | Inspect blocker, abort/roll back root blocker if safe; do not just enlarge pool |
+| Connections jump after deploy/scale-out | Every new pod opens a pool; total climbs with instances | Calculate pools × instances + workers + headroom |
+| Pool pending rises while DB shows no matching sessions | Network, proxy, auth, TLS, DNS, failover, DB refusing connections | Inspect logs and connectivity rather than assuming slot exhaustion |
 
-**Đánh giá ngân sách connection:** với 6 instance API, mỗi pool tối đa 20 thì **riêng API có thể dùng tới 120 connections**; cộng scheduler, consumer, migration, DBA và monitoring. Không để tổng cấu hình tiến sát `max_connections` đến mức không còn chỗ cho khôi phục hay thao tác quản trị. Phân bổ headroom theo các giới hạn thực tế của cluster.
+**Evaluate the full connection budget:** 6 API instances at max 20 connections can consume **120 connections from the API alone**, before schedulers, consumers, migrations, DBAs, and monitoring. Never push total configured capacity right up against `max_connections` with zero admin headroom.
 
-### A5. Hành động giảm tác động theo mức an toàn
+### A5. Safe Mitigation Order
 
-Thứ tự ưu tiên thường hợp lý:
+Preferred sequence:
 
-1. **Giảm nguồn tải gây hại:** giới hạn concurrency, pause import/report nặng, đặt retry budget và backoff có jitter; tránh mọi instance reconnect cùng lúc.
-2. **Khôi phục đường đọc/ghi có kiểm soát:** đảm bảo router trỏ đúng primary sau failover, kiểm tra pool không giữ connection cũ bị chết; reset/recycle pool theo quy trình đã kiểm thử, không restart toàn bộ instance đồng thời.
-3. **Xử lý transaction bị treo theo PID cụ thể:** nhận diện owner, tuổi, query, lock, rủi ro rollback. Có thể dùng cancel query hoặc terminate session khi được phê duyệt; thao tác này **có thể làm transaction rollback, hủy công việc và ảnh hưởng client**.
-4. **Sửa nguyên nhân mã nguồn:** connection leak, gọi DB trong vòng lặp, HTTP call trong transaction, pool cấu hình quá lớn, thiếu timeout hoặc transaction không đóng.
-5. **Điều chỉnh giới hạn nếu có cơ sở:** tăng pool/`max_connections` không phải cứu cánh; phải đo RAM mỗi backend, CPU, lock và ngân sách connection. Một số cấu hình cần restart DB và có thể gây downtime.
+1. **Shed harmful load:** cap concurrency, pause heavy imports/reports, enforce retry budgets with jittered backoff, and avoid synchronized reconnect storms.
+2. **Restore routing safely:** verify routers target the true primary post-failover, drain/recycle stale dead connections cleanly per tested procedures without restarting every pod simultaneously.
+3. **Handle specific stuck transactions by PID:** confirm owner, age, query, locks, and rollback cost. Use query cancel or session termination only with approval, noting it **rolls back the transaction, aborts work, and impacts callers**.
+4. **Fix code root causes:** connection leaks, DB calls in loops, HTTP calls inside transactions, oversized pools, missing timeouts, or unclosed transactions.
+5. **Adjust limits only with evidence:** enlarging pools or `max_connections` is not a cure-all; account for per-backend RAM, CPU, lock contention, and total budget (and note DB restarts may be required).
 
-**Cấm thao tác mù:** không chạy hàng loạt `pg_terminate_backend` theo trạng thái “idle” hay tăng `max_connections` vô hạn. Khi cần chặn một query thực sự gây hại, ghi PID, application name, owner, tác động dự kiến, người phê duyệt và hậu kiểm.
+**Prohibited blind actions:** never bulk-run `pg_terminate_backend` on "idle" sessions or raise `max_connections` arbitrarily. Whenever intervening on a blocking query, log PID, `application_name`, owner, expected impact, approver, and post-action verification.
 
-### A6. Kiểm chứng đã phục hồi
+### A6. Recovery Verification
 
-- Tỷ lệ timeout lấy connection giảm về mức chấp nhận trong **một khoảng quan sát đủ dài**, không chỉ một request thành công.
-- `pending` ổn định, pool active/idle hợp lý, không có xu hướng tăng không giới hạn.
-- Số DB client connections có headroom cho cả tác vụ quản trị; không xuất hiện `53300` mới.
-- API ghi/đọc bằng một operation ID thử nghiệm hợp lệ, transaction commit đúng, không có retry trùng.
-- Query latency và lock wait trở về ngưỡng, các job tạm dừng được mở lại từng bước.
+- Connection borrow timeouts return to acceptable levels across a **sustained observation window**, not a single successful call.
+- `pending` stabilizes, active/idle pools look healthy, and no unbounded upward trend remains.
+- DB client connection counts leave admin headroom; no new `53300` errors occur.
+- Test valid read/write calls with synthetic probe operation IDs, confirming clean commits and no duplicate retries.
+- Query latency and lock waits normalize; paused jobs resume gradually.
 
-## 7. Ví dụ Java: giữ connection trong ranh giới ngắn
+## 7. Java Example: Keeping Connection Leases Short
 
-Một nguyên nhân phổ biến của pool exhaustion là lấy connection rồi giữ trong lúc gọi HTTP, xử lý file hoặc chờ queue. Ví dụ **không nên làm**:
+A frequent cause of pool exhaustion is holding a connection during HTTP calls, file I/O, or queue waits. **Anti-pattern:**
 
 ```java
-// MINH HỌA LỖI: giữ connection trong lúc gọi hệ thống ngoài.
+// BUG ILLUSTRATION: holding connection across an external call.
 try (java.sql.Connection c = dataSource.getConnection()) {
     c.setAutoCommit(false);
     updateOrder(c, orderId);
-    paymentClient.callRemoteProvider(orderId); // Có thể treo nhiều giây.
+    paymentClient.callRemoteProvider(orderId); // Can stall for seconds.
     c.commit();
 }
 ```
 
-Nếu remote provider chậm, transaction giữ connection và có thể giữ lock. Khi nhiều request cùng tới, pool bị chiếm hết. Ngoài ra, `commit` DB không đồng bộ nguyên tử với một thao tác ngoài hệ thống.
+If the remote provider slows down, the transaction holds the connection and any acquired locks, exhausting the pool under concurrent traffic. Moreover, DB `commit` is not atomic with the external side effect.
 
-Một thiết kế tốt hơn thường phân tách transaction DB với side effect thông qua **outbox**:
+A cleaner design decouples DB transactions from external side effects via an **outbox**:
 
 ```mermaid
 sequenceDiagram
@@ -230,18 +230,18 @@ sequenceDiagram
     participant D as Database
     participant W as Outbox worker
     participant P as External service
-    A->>D: BEGIN; ghi order + outbox
-    A->>D: COMMIT; trả connection
+    A->>D: BEGIN; write order + outbox
+    A->>D: COMMIT; release connection
     D-->>A: Commit result
-    W->>D: Lấy event đã commit
-    W->>P: Gửi với idempotency key
-    P-->>W: Xác nhận
-    W->>D: Đánh dấu processed / retry nếu cần
+    W->>D: Fetch committed event
+    W->>P: Send with idempotency key
+    P-->>W: Acknowledged
+    W->>D: Mark processed / retry if needed
 ```
 
-Outbox cần retry/idempotency và cơ chế xử lý event trùng; nó không tự bảo đảm gửi đúng một lần xuyên DB và mạng. Dù vậy, nó giúp giảm thời gian giữ connection của request và cho phép quản lý hậu quả của giao dịch với hệ ngoài có chủ đích.
+Outboxes still require retries, idempotency, and duplicate handling—they do not deliver magic exactly-once semantics across DB and network. Still, they keep request connection hold times short and make external side-effect handling explicit.
 
-Ví dụ sử dụng JDBC an toàn về lifecycle:
+Safe JDBC resource lifecycle example:
 
 ```java
 import java.sql.Connection;
@@ -278,11 +278,11 @@ public final class OrderStatusRepository {
 }
 ```
 
-Đoạn này minh họa **try-with-resources** để trả connection về pool sau câu lệnh. Với JDBC auto-commit mặc định, một `UPDATE` đơn thường được commit theo cấu hình connection; trong ứng dụng thực, cần ranh giới transaction đúng nếu còn outbox hoặc nhiều bảng liên quan. Không dùng đoạn mã ngắn này thay cho use case transaction hoàn chỉnh.
+This demonstrates **`try-with-resources`** returning the connection right after execution. Under default JDBC auto-commit, one `UPDATE` commits immediately; real multi-table or outbox use cases need explicit transaction boundaries. Never treat this snippet as a full transactional service.
 
-## 8. Cấu hình HikariCP: timeout không phải chỉ số sức khỏe duy nhất
+## 8. HikariCP Configuration: Timeouts Are Not the Only Health Metric
 
-Ví dụ cấu hình Spring Boot mang tính minh họa:
+Illustrative Spring Boot configuration:
 
 ```properties
 spring.datasource.hikari.maximum-pool-size=12
@@ -292,50 +292,50 @@ spring.datasource.hikari.validation-timeout=1000
 spring.datasource.hikari.max-lifetime=1800000
 ```
 
-Không sao chép các giá trị này sang production mà không đo đạc. Cần tính tổng số instance, connection limit của DB/proxy, workload và tài nguyên. `max-lifetime` cần phối hợp với timeout đóng connection của network/proxy/DB và có thể có các yếu tố cấu hình khác; `connection-timeout` là thời gian chờ **lấy connection từ pool**, không phải timeout của mọi câu SQL.
+Do not copy these numbers directly to production without measurement. Account for total instances, DB/proxy limits, workload, and resources. `max-lifetime` must stay shorter than network/proxy/DB idle connection drops; `connection-timeout` caps waiting **to borrow a connection from the pool**, not SQL runtime.
 
-Những loại timeout cần phân biệt:
+Timeouts to keep distinct:
 
-| Timeout/giới hạn | Phạm vi | Hệ quả |
+| Timeout / limit | Scope | Consequence |
 | --- | --- | --- |
-| Pool acquisition timeout | Đợi có `Connection` | Request không lấy được connection, chưa chắc SQL đã chạy |
-| Connect/socket timeout | Thiết lập kết nối/truyền dữ liệu | Có thể xuất hiện khi DB/network/failover lỗi |
-| PostgreSQL `statement_timeout` | Thời gian thực thi statement theo cấu hình | Statement bị hủy; transaction có thể phải rollback |
-| PostgreSQL `lock_timeout` | Thời gian chờ lấy khóa | Giảm nguy cơ DDL/query chờ khóa quá lâu |
-| `idle_in_transaction_session_timeout` | Session giữ transaction nhưng không làm việc | Có thể cắt session và rollback transaction còn mở |
-| Tổng deadline request | Thời gian API có thể chờ | Cần phối hợp mọi tầng để tránh request hết hạn nhưng DB vẫn xử lý |
+| Pool acquisition timeout | Waiting for a `Connection` | Request failed to borrow a connection; SQL may not have run |
+| Connect / socket timeout | Establishing connection / reading response | Appears on DB/network/failover issues |
+| PostgreSQL `statement_timeout` | Statement execution limit | Statement canceled; transaction may require rollback |
+| PostgreSQL `lock_timeout` | Lock wait limit | Prevents DDL/queries from blocking forever on locks |
+| `idle_in_transaction_session_timeout` | Session idle with open transaction | Server terminates session and rolls back open transaction |
+| Overall request deadline | End-to-end API budget | Must align across layers so DB doesn't keep mutating long after caller gave up |
 
-Timeout không thay thế cleanup: code vẫn phải đóng tài nguyên, ngừng retry không giới hạn và xử lý **commit outcome chưa rõ** khi mất phản hồi sau `COMMIT`.
+Timeouts never replace cleanup: close resources, bound retries, and handle **unknown commit outcomes** whenever responses drop after `COMMIT`.
 
-## 9. Runbook B — Hết dung lượng: phân biệt data, WAL, temp và backup
+## 9. Runbook B — Disk Exhaustion: Separate Data, WAL, Temp, and Backups
 
-### B1. Nhận diện nơi thực sự đầy
+### B1. Identify What Actually Filled
 
-“Disk full” có thể là nhiều điều khác nhau:
+"Disk full" can mean any of several things:
 
-- Volume chứa bảng/index (`PGDATA` hoặc tablespace) không còn block trống.
-- Volume chứa `pg_wal` đầy do WAL tăng nhanh hoặc bị giữ quá lâu.
-- Volume log/temporary files đầy; truy vấn sort/hash lớn tạo nhiều temp file.
-- Kho lưu WAL archive/backup đầy hoặc không ghi được, làm queue lưu trữ/phục hồi bị ảnh hưởng.
-- **Hết inode** dù vẫn còn byte trống.
-- Quota hoặc giới hạn dịch vụ managed database đã chạm ngưỡng, không nhất thiết do filesystem local thật sự hết.
+- The volume hosting tables/indexes (`PGDATA` or a tablespace) is out of blocks.
+- The volume hosting `pg_wal` filled from WAL spikes or retention.
+- The log/temp volume filled from huge sorts or hashes.
+- The WAL archive or backup destination is full or unwritable, backing up recovery queues.
+- **Inodes exhausted** despite free bytes remaining.
+- A managed DB service quota or storage cap was hit even if local filesystems aren't literally 100%.
 
-Lúc cảnh báo xuất hiện, ghi rõ **thiết bị/volume/quota nào**, mức sử dụng, tốc độ tăng, thời điểm dự kiến chạm giới hạn, tác vụ vừa chạy, và database có còn nhận ghi hay không.
+Record **which device/volume/quota**, current usage, growth rate, time to full, recent jobs, and whether the DB still accepts writes.
 
-Trên máy Linux tự quản lý, các lệnh **chỉ đọc** có thể hỗ trợ:
+On self-managed Linux hosts, **read-only** checks:
 
 ```bash
-# Chỉ kiểm tra trên host/namespace được phép; đường dẫn tùy triển khai.
+# Check only on authorized hosts/namespaces; paths vary by setup.
 df -h
 df -i
 
-# Xem các thư mục lớn khi đã xác minh đường dẫn và quyền:
+# Inspect large directories once paths and permissions are verified:
 du -sh /var/lib/postgresql/* 2>/dev/null
 ```
 
-Với PostgreSQL managed service, thay bằng dashboard dung lượng, storage metrics và công cụ được nhà cung cấp hỗ trợ. **Không tự thao tác file bên trong data directory của dịch vụ quản lý**.
+On managed PostgreSQL services, use provider storage dashboards and supported tools. **Never tamper directly with files inside a managed data directory.**
 
-### B2. Quan sát kích thước database và bảng (SQL đọc)
+### B2. Inspect Database and Table Sizes (Read-Only SQL)
 
 ```sql
 SELECT current_database() AS database_name,
@@ -354,9 +354,9 @@ ORDER BY pg_total_relation_size(c.oid) DESC
 LIMIT 20;
 ```
 
-`pg_database_size` không đại diện đầy đủ cho mọi dữ liệu cluster/volume, ví dụ WAL và log hệ thống có thể nằm ngoài phần dữ liệu database được đo. Một database nhỏ không chứng minh `pg_wal` còn chỗ. Quan sát kích thước trong SQL cần kết hợp thông tin volume.
+`pg_database_size` does not cover everything on the cluster/volume; WAL and system logs may live outside that database measurement. A small database size never guarantees `pg_wal` has space. Always pair SQL sizes with volume metrics.
 
-### B3. Kiểm tra WAL archiving và replication slot
+### B3. Inspect WAL Archiving and Replication Slots
 
 ```sql
 SELECT archived_count,
@@ -379,19 +379,19 @@ SELECT slot_name,
 FROM pg_replication_slots;
 ```
 
-Giá trị `approximate_retained_wal` là **chênh lệch LSN tham khảo trên primary**, không phải phép đo chính xác số byte file WAL riêng do từng slot giữ. Các slot dùng chung đoạn WAL, checkpoint, archive, cơ chế recycle, giới hạn retention và các chính sách khác đều ảnh hưởng dung lượng thực tế. Không cộng số byte “retained” của mọi slot để ra tổng WAL trên đĩa.
+`approximate_retained_wal` is an **indicative primary LSN delta**, not an exact disk-byte attribution per slot. Shared WAL segments, checkpoints, archiving, recycling, retention limits, and policies all affect actual disk usage. Never sum "retained" bytes across all slots to estimate WAL disk footprint.
 
-Các câu hỏi điều tra:
+Diagnostic questions:
 
-1. `archive_command` có thất bại liên tục không? Kho đích có đủ dung lượng và quyền ghi không?
-2. Có replication slot **inactive** nhưng `restart_lsn` rất cũ không?
-3. Replica có bị lag do network, I/O, replay hoặc đang dừng không?
-4. Có tác vụ nhập dữ liệu/backfill/index làm WAL tăng đột biến không?
-5. Có logical replication/CDC subscriber không còn tiêu thụ, khiến slot giữ log?
+1. Is `archive_command` failing repeatedly? Does the target have space and write permissions?
+2. Are there **inactive** replication slots with very old `restart_lsn`?
+3. Are replicas lagging due to network, I/O, replay, or downtime?
+4. Did a bulk import, backfill, or index build spike WAL generation?
+5. Has a logical replication or CDC subscriber stopped consuming, pinning WAL?
 
-**Không drop slot bừa**: slot có thể bảo vệ follower/CDC; xóa slot có thể khiến consumer **không còn log để bắt kịp**, cần tái đồng bộ hoặc mất khả năng phục hồi theo kế hoạch. Tương tự, không tự tắt archiving để “nhanh giải phóng WAL” khi chưa chấp nhận hệ quả RPO/PITR.
+**Never drop slots impulsively:** slots protect followers and CDC pipelines; dropping one can leave consumers **unable to catch up**, requiring full resynchronization or breaking recovery plans. Likewise, never turn off archiving just to "free WAL quickly" without accepting the RPO/PITR consequences.
 
-### B4. Phân biệt temp file, log và dữ liệu phình to
+### B4. Separate Temp Files, Logs, and Data Bloat
 
 ```sql
 SELECT datname,
@@ -407,62 +407,62 @@ SHOW work_mem;
 SHOW maintenance_work_mem;
 ```
 
-`temp_bytes` là thống kê tích lũy kể từ `stats_reset`, **không phải số byte temp file đang tồn tại ngay lúc này**. Muốn biết vấn đề tức thời, kết hợp host/provider storage metrics, query plan, logging temp file (nếu đã cấu hình phù hợp) và các câu query đang chạy.
+`temp_bytes` accumulates since `stats_reset`; it **is not live temp-file disk usage**. Catch live spikes via host/provider storage metrics, query plans, temp-file logging (if configured), and active queries.
 
-Đừng tăng `work_mem` hàng loạt chỉ vì một truy vấn sort chậm. Nó có thể được dùng cho **nhiều thao tác trong cùng query và nhiều query đồng thời**, khiến tổng memory tăng mạnh. `VACUUM FULL` hoặc rebuild index có thể yêu cầu **thêm** dung lượng và khóa mạnh; không phải giải pháp đầu tiên khi volume gần như đầy.
+Do not raise `work_mem` broadly because one sort spilled—it applies **per operator across concurrent queries**, risking OOM. Note also that `VACUUM FULL` or index rebuilds require **extra** free space and heavy locks, making them poor first moves when a volume is nearly 100% full.
 
-### B5. Giảm tác động khi disk sắp hết
+### B5. Mitigating When Disk Approaches Exhaustion
 
-Ưu tiên theo mức độ an toàn, quyền và bằng chứng:
+Order by safety, authorization, and evidence:
 
-1. **Ngừng nguồn tăng trưởng không thiết yếu**: pause bulk import, job tạo report/temp lớn, batch backfill hoặc consumer nếu việc tạm dừng không làm mất dữ liệu và đã xét backlog.
-2. **Khôi phục dung lượng bằng hạ tầng được hỗ trợ**: tăng dung lượng volume/quota hoặc chuyển workload qua topology dự phòng có kiểm chứng; phải bảo đảm nhà cung cấp hỗ trợ resize online và cân nhắc hiệu năng/cost.
-3. **Giải quyết nguyên nhân retention**: phục hồi WAL archive, sửa kết nối replica/CDC, cho subscriber bắt kịp; không xóa log cần cho PITR/recovery.
-4. **Dọn những dữ liệu không thuộc DB và được chứng minh an toàn** theo retention, ví dụ file tạm của một job đã kết thúc nằm ngoài `PGDATA`; cần xác minh owner và quyền.
-5. **Thực hiện retention/archive/partition management đúng quy trình** sau khi có backup/approval, tránh drop bảng/partition chứa dữ liệu cần giữ.
-6. **Theo dõi liên tục**: free bytes, WAL tăng hay giảm, archive success, replica lag, transaction failure và tốc độ khôi phục.
+1. **Halt non-essential growth:** pause bulk imports, heavy temp-spilling reports, backfills, or non-critical writers if safe and backlog impact is understood.
+2. **Add storage via supported infrastructure workflows:** expand volume/quota or fail over via verified topology, confirming online resize support and I/O/cost implications.
+3. **Fix retention root causes:** restore WAL archiving, reconnect replicas/CDC, and let subscribers catch up—never wipe logs needed for PITR/recovery.
+4. **Clean verified safe non-DB files:** e.g., orphaned temp outputs outside `PGDATA` from finished jobs after verifying ownership and permissions.
+5. **Execute approved retention/archive/partition drops:** only with backups and approvals, never dropping partitions holding active required data.
+6. **Monitor continuously:** free bytes, WAL growth/drain, archive successes, replica lag, transaction failures, and recovery speed.
 
-**Tuyệt đối không xóa thủ công file trong `pg_wal`, data files, control files hoặc tệp tablespace đang dùng để lấy chỗ**. Việc này có thể khiến PostgreSQL không khởi động hoặc phục hồi được. Với lỗi hết dung lượng nghiêm trọng, hãy leo thang DBA/storage on-call; hành động đúng phụ thuộc cách đặt volume và trạng thái WAL/checkpoint.
+**Absolutely never manually delete files in `pg_wal`, data directories, control files, or active tablespaces.** Doing so can render PostgreSQL unstartable or unrecoverable. In critical disk-full events, escalate to DBA/storage on-call; proper recovery depends on volume layout and WAL/checkpoint state.
 
-### B6. Kiểm chứng khi đã có chỗ
+### B6. Verification Once Space Is Restored
 
-- Volume còn headroom đủ cho **đỉnh tải dự kiến**, không chỉ trống vài MB trong vài giây.
-- WAL archiving hoạt động lại và backlog đã giảm/ổn định; retention không còn tăng không kiểm soát.
-- Replica/CDC bắt kịp theo hợp đồng, không có slot mới bị bỏ mặc.
-- Transaction ghi test thành công; DB có thể checkpoint/flush và restart/recover theo quy trình kiểm thử.
-- Kiểm tra backup/PITR vẫn đạt mục tiêu sau các thay đổi archive/slot.
-- Tỷ lệ lỗi `53100` và lỗi ghi giảm, các job chỉ mở lại theo thứ tự có kiểm soát.
+- Volume headroom suffices for **expected peak bursts**, not just a few megabytes for a few seconds.
+- WAL archiving runs cleanly and backlogs have drained/stabilized; retention is back under control.
+- Replicas/CDC have caught up per contract with no orphaned slots left behind.
+- Test write transactions succeed; DB checkpoints/flushes cleanly and passes restart/recovery expectations.
+- Confirm backup/PITR still meets targets after any archive or slot changes.
+- `53100` and write errors drop; paused jobs resume in controlled stages.
 
-## 10. Runbook C — Dữ liệu sai lệch: trước hết tìm nguồn có thẩm quyền
+## 10. Runbook C — Data Drift: Find the Authoritative Source First
 
-“Sai lệch” có nhiều loại:
+"Drift" or mismatch takes many forms:
 
-| Loại | Ví dụ | Bản chất |
+| Type | Example | Underlying nature |
 | --- | --- | --- |
-| **Read replica lag** | POST đơn thành công, GET từ replica trả 404 | Bản sao đọc chưa apply commit |
-| **Cache stale** | DB giá mới nhưng Redis vẫn có giá cũ | Bản sao dữ liệu cache chưa invalidate/refresh đúng |
-| **Projection/CDC lag** | Bảng nghiệp vụ đúng, search index/outbox-derived view thiếu bản ghi | Pipeline cập nhật bất đồng bộ chưa bắt kịp |
-| **Commit outcome chưa rõ** | Kết nối đứt sau `COMMIT`, client retry bằng ID mới | Có thể tạo hai thao tác cùng ý định |
-| **Lỗi nghiệp vụ đã commit** | Tổng đơn không khớp dòng hàng, thiếu FK do đường ghi sai | Dữ liệu nguồn thực sự không thỏa bất biến |
-| **Migration/backfill lỗi** | Một phần tenant được chuyển schema, phần khác chưa | Không tương thích mã/schema/dữ liệu lịch sử |
-| **Hỏng dữ liệu vật lý** | Checksum/page read error, không đọc được bảng | Cần điều tra storage/backup/recovery, không chỉ UPDATE |
+| **Read replica lag** | `POST` order succeeds, `GET` from replica returns 404 | Read replica has not replayed the commit yet |
+| **Stale cache** | DB holds new price, Redis still serves old price | Cache invalidation/refresh missed or delayed |
+| **Projection / CDC lag** | Primary tables right, search index or outbox view misses rows | Async sync pipeline is behind |
+| **Uncertain commit outcome** | Connection dropped after `COMMIT`; client retried with new ID | May have created two operations for one intent |
+| **Committed business bug** | Order total mismatches lines, missing FK from broken write path | Source data actually violates invariants |
+| **Failed migration / backfill** | Some tenants migrated to new schema, others didn't | Code, schema, and historical data mismatch |
+| **Physical corruption** | Checksum/page read error, table unreadable | Storage/backup/recovery incident, not fixed by `UPDATE` |
 
-Không dùng cùng một biện pháp cho tất cả. **Đọc lại primary** có thể giải thích replica lag, nhưng không sửa tổng tiền thật đã được ghi sai. **Invalidate Redis** sửa stale cache, nhưng không khôi phục một hàng đã bị xóa khỏi primary.
+Never apply the same fix to every type. **Reading from primary** explains replica lag, yet fixes nothing if a total was written wrong. **Invalidating Redis** clears stale cache, yet does not restore a deleted primary row.
 
-### C1. Đặt câu hỏi theo thứ tự
+### C1. Ask Questions in Order
 
-1. **Hợp đồng dữ liệu là gì?** Bất biến nào được cho là bị vi phạm: hàng thiếu, tiền sai, status không hợp lệ, cache chậm?
-2. **Nguồn đáng tin ở đâu?** Primary, ledger, log giao dịch, object storage, hệ thanh toán, backup/PITR hay dữ liệu đầu vào được ký/xác minh?
-3. **Bản đọc hiện tại đến từ đâu?** Primary, replica nào, cache key/version nào, search index nào?
-4. **Sai lệch xảy ra từ khi nào?** Sau deploy, migration, restore/failover, thay đổi read routing, consumer ngừng?
-5. **Có giao dịch mới đang sửa cùng dữ liệu không?** Nếu có, cần cách lấy snapshot/lock/version phù hợp để không chẩn đoán từ ảnh dữ liệu lẫn nhiều thời điểm.
-6. **Phạm vi là bao nhiêu?** Một operation ID, một tenant, một partition, mọi request hay chỉ một aggregate?
+1. **What is the data contract?** Which invariant is reportedly broken: missing row, wrong total, invalid state, or stale cache?
+2. **Where is the authoritative source?** Primary DB, ledger, transaction log, object store, payment provider, backup/PITR, or signed inputs?
+3. **Where was the mismatched read served from?** Primary, which replica, which cache key/version, or which search index?
+4. **When did drift start?** After a deploy, migration, restore/failover, routing change, or stopped consumer?
+5. **Are live transactions still mutating the same data?** If so, use snapshots, locks, or versioning so you don't diagnose from mixed timestamps.
+6. **What is the blast radius?** One operation ID, one tenant, one partition, all requests, or one aggregate?
 
-Khi chưa xác định nguồn có thẩm quyền, **không chạy script repair hàng loạt**. Trước hết chặn đường ghi lỗi mới theo cách có thể đảo ngược và lưu bằng chứng.
+Until the authoritative source is confirmed, **never run bulk repair scripts**. First halt ongoing bad writes reversibly and preserve evidence.
 
-### C2. Tìm hiểu lag của PostgreSQL replica
+### C2. Checking PostgreSQL Replica Lag
 
-Trên primary:
+On primary:
 
 ```sql
 SELECT application_name,
@@ -475,7 +475,7 @@ SELECT application_name,
 FROM pg_stat_replication;
 ```
 
-Trên standby:
+On standby:
 
 ```sql
 SELECT pg_is_in_recovery(),
@@ -484,25 +484,25 @@ SELECT pg_is_in_recovery(),
        pg_last_xact_replay_timestamp();
 ```
 
-Phân biệt **receive/write/flush/replay**: đã nhận WAL chưa chắc đã apply để `SELECT` thấy dữ liệu. `pg_last_xact_replay_timestamp()` là thời điểm replay transaction gần nhất và có thể cũ khi primary không có giao dịch mới; không coi chênh lệch hiện tại với timestamp đó luôn là “số giây lag thực”.
+Distinguish **receive/write/flush/replay**: receiving WAL does not make rows visible to `SELECT` until replayed. `pg_last_xact_replay_timestamp()` reflects the last replayed transaction and looks old whenever primary has no new writes—never assume `now() - timestamp` always equals real lag.
 
-Nếu yêu cầu **read-your-writes**, định tuyến đọc tới primary hiện tại hoặc chờ replica đạt commit watermark/LSN phù hợp nếu nền tảng hỗ trợ. Không tăng isolation level trên một replica chưa bắt kịp rồi mong kết quả tự mới hơn.
+For **read-your-writes**, route reads to the current primary or wait for a replica watermark/LSN if supported. Raising isolation level on a lagging replica will never make stale data fresher.
 
-### C3. Kiểm tra cache/projection/outbox
+### C3. Inspecting Caches, Projections, and Outbox
 
-Với một bản ghi sai lệch:
+For a mismatched record:
 
-- So sánh **business ID + tenant + version** giữa primary và cache, không chỉ giá trị một field.
-- Kiểm tra mốc DB commit, event outbox đã commit, thời điểm event được xử lý, số lần retry và dead-letter.
-- Xác minh invalidation/refresh chỉ dựa trên dữ liệu đã commit; event cũ đến muộn không được ghi đè dữ liệu mới nếu dùng cache put.
-- Xác định cache key phụ thuộc: detail, list, negative cache, search view; xóa một key chi tiết có thể chưa đủ.
-- Nếu có version fence, kiểm tra thao tác compare-and-set ở cache là **nguyên tử** và không tự nhận một entry cũ sau evict.
+- Compare **business ID + tenant + version** between primary and cache, not just one field value.
+- Check DB commit time, committed outbox event, delivery time, retry count, and dead-letter queues.
+- Ensure invalidation/refreshes run only from committed data; late old events must never overwrite newer entries in cache-put flows.
+- Check dependent cache keys: detail views, list views, negative caches, and search views—evicting one detail key may miss derived keys.
+- When using version fences, ensure cache compare-and-set is **atomic** and cannot re-accept stale entries after eviction.
 
-**Outbox có thể làm mất tín hiệu đồng bộ ít khả năng hơn qua crash**, nhưng xử lý bất đồng bộ vẫn có delay. Đừng báo dữ liệu nguồn hỏng chỉ vì read model chưa bắt kịp trong một khoảng đã được hợp đồng cho phép.
+**Outboxes improve crash-safe propagation**, yet async processing still has delay. Do not declare source corruption simply because a read model lags within its contractual freshness window.
 
-## 11. Ví dụ kiểm tra dữ liệu nguồn bằng SQL bất biến
+## 11. Example: Checking Source Data with SQL Invariant Queries
 
-Giả sử hệ thống đặt hàng có hai bảng trong **môi trường kiểm thử**:
+Suppose an order system uses two tables in a **test environment**:
 
 ```sql
 CREATE TABLE ops_orders (
@@ -526,9 +526,9 @@ CREATE TABLE ops_order_lines (
 );
 ```
 
-**Giả định nghiệp vụ riêng của ví dụ:** `ops_orders.total` bằng tổng `quantity × unit_price` của dòng hàng; không có thuế, phí vận chuyển, giảm giá hay hoàn tiền. Trong hệ thống thật, phải viết đúng công thức nghiệp vụ (bao gồm discount, tax, rounding, currency và trạng thái refund) trước khi dùng truy vấn để kết luận dữ liệu sai.
+**Example-specific business assumption:** `ops_orders.total` equals the sum of `quantity × unit_price` across lines, with no taxes, shipping, discounts, or refunds. Production invariant checks must capture the full business formula (discounts, taxes, rounding, currencies, and refunds) before declaring mismatches.
 
-Truy vấn chỉ đọc để tìm đơn lệch:
+Read-only query to find mismatched orders:
 
 ```sql
 WITH line_totals AS (
@@ -552,32 +552,32 @@ ORDER BY o.tenant_id, o.id
 LIMIT 100;
 ```
 
-**Phạm vi truy vấn:** ví dụ này quét/tổng hợp toàn bộ bảng con; trên production lớn, cần lọc tenant/khoảng thời gian/ID và đánh giá plan để không gây thêm sự cố hiệu năng. Một phép so ở hai statement/nguồn khác nhau có thể nhìn thấy hai snapshot khác thời điểm. Khi cần một điểm so nhất quán, dùng một transaction snapshot thích hợp và xác định rõ nguồn đọc.
+**Query scope warning:** this scans and aggregates the entire child table; in large production tables, filter by tenant, time range, or IDs and check query plans to avoid inducing a performance incident. Also, comparisons across separate statements/sources can read inconsistent snapshots—use a single transaction snapshot and clear source routing when consistency matters.
 
-Đừng tự `UPDATE total = calculated_total` cho mọi dòng chênh chỉ vì SQL trả kết quả. Có thể **dòng hàng mới bị ghi sai**, còn total đúng theo ledger đã xác nhận. Repair phải dựa trên một nguồn đối soát có thẩm quyền và quyết định nghiệp vụ.
+Never blindly run `UPDATE total = calculated_total` on every row returned. The **line items might be wrong**, while `total` matches the confirmed payment ledger. Repairs must follow the authoritative source and business sign-off.
 
-### Phân biệt sai logic và vi phạm constraint
+### Distinguishing Logic Bugs from Constraint Violations
 
-Một bảng có `CHECK (total >= 0)` vẫn có thể lưu tổng `100` trong khi các dòng cộng lại `120`: mỗi hàng tự nó hợp lệ, nhưng **bất biến xuyên nhiều hàng** bị sai. Constraint thông thường trên từng hàng không tự bảo vệ mọi aggregate nhiều bảng.
+A table with `CHECK (total >= 0)` can still hold `total = 100` while lines sum to `120`: every row passes its local constraint, yet the **cross-row invariant** fails. Single-row constraints cannot enforce arbitrary multi-table aggregates.
 
-Nếu một use case cần giữ total đúng, cân nhắc tính trong một transaction có đồng bộ thích hợp, dùng cập nhật có điều kiện/khóa, hoặc thiết kế mô hình tính total từ source. Việc kiểm thử đồng thời và hậu kiểm đối soát giúp phát hiện những bất biến mà schema chưa diễn đạt đầy đủ.
+Where totals must stay strictly synchronized, maintain them inside a properly synchronized transaction, use conditional updates/locks, or compute from source records. Concurrency tests and periodic reconciliation catch invariants that schemas alone cannot express.
 
-## 12. Quy trình sửa dữ liệu: đóng băng phạm vi nhỏ, đối soát rồi mới ghi
+## 12. Data Repair Workflow: Freeze Narrowly, Reconcile, Then Write
 
-Một **repair script** cần có **bằng chứng và cơ chế đảo ngược/khôi phục**:
+Any **repair script** needs **evidence and a reversibility/recovery plan**:
 
-1. **Dừng nguồn sai lệch tiếp diễn**: tạm dừng worker/migration/version lỗi, chặn một hành vi ghi cụ thể; không tự ngắt toàn dịch vụ nếu có lựa chọn giảm phạm vi.
-2. **Chụp bằng chứng**: operation ID, tenant, bản ghi trước sửa, WAL/log liên quan, nguồn đối soát, bản backup; ghi lý do và người phê duyệt.
-3. **Xác định expected state** từ nghiệp vụ/ledger/nguồn đáng tin, không từ bản cache hoặc replica còn stale.
-4. **Dry-run**: SELECT đúng những ID sẽ sửa, số hàng, version hiện tại, dữ liệu liên quan; chạy ở môi trường test/restore nếu có thể.
-5. **Giao dịch repair**: giới hạn bằng khóa nghiệp vụ/tenant/version; không ghi đè khi concurrent writer đã thay đổi row.
-6. **Đối chiếu hậu điều kiện**: kiểm tra tổng tiền/bất biến/row count sau commit, cả read path và projection cần refresh.
-7. **Theo dõi và ghi audit**: sửa gì, bởi ai, lúc nào, vì sao, backup nào, kết quả nào; có phương án hoàn tác hoặc khôi phục có chọn lọc.
+1. **Stop ongoing drift:** pause the buggy worker, migration, or release, or disable the specific broken write path without taking down healthy services unnecessarily.
+2. **Snapshot evidence:** operation IDs, tenants, before-images, WAL/logs, authoritative sources, and backups; record justification and approver.
+3. **Compute expected state** from the authoritative business/ledger source—never from caches or lagging replicas.
+4. **Dry-run:** `SELECT` exact target IDs, row counts, current versions, and related rows; validate in a test or restored lab environment first whenever possible.
+5. **Transactional repair:** scope tightly by business key, tenant, and `version`; never overwrite rows modified by a concurrent writer.
+6. **Verify postconditions:** confirm totals, invariants, row counts, read paths, and derived projections after commit.
+7. **Monitor and audit:** log what changed, by whom, when, why, which backup exists, and outcomes, retaining a rollback or selective recovery path.
 
-Ví dụ **minh họa cú pháp**, tuyệt đối không dùng các tham số giả để thay đổi production:
+Illustrative **syntax example**—never use placeholder parameters to alter production blindly:
 
 ```sql
--- Trên môi trường diễn tập riêng, sau khi giá trị đã được đối soát.
+-- In an isolated rehearsal environment, after values are reconciled.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '10s';
@@ -596,234 +596,234 @@ WHERE tenant_id = :approved_tenant_id
   AND version = :expected_version
 RETURNING tenant_id, id, total, version;
 
--- Chỉ COMMIT khi đúng 1 hàng, đúng giá trị, đúng giao dịch,
--- và đã xác định không làm lệch hệ khác.
--- Nếu không đạt điều kiện: ROLLBACK.
+-- COMMIT only if exactly 1 row matches, values are verified,
+-- and downstream consistency is confirmed.
+-- Otherwise: ROLLBACK.
 COMMIT;
 ```
 
-Các placeholder `:...` biểu thị **named parameters** của công cụ/thư viện, không phải cú pháp nguyên gốc của `psql`; khi dùng JDBC `PreparedStatement` phải chuyển thành `?` và bind từng giá trị. Câu `COMMIT` trong mẫu **chỉ dành cho diễn tập sau khi kiểm chứng**, không thể thay thế sự phê duyệt kỹ thuật và nghiệp vụ trong tình huống thật.
+`:...` placeholders denote **named parameters** from client tools, not native `psql` syntax; in JDBC `PreparedStatement`, convert them to `?` and bind safely. The `COMMIT` above is **only for verified rehearsal** and never replaces engineering and business approval in real incidents.
 
-Nếu `UPDATE` trả 0 hàng, có thể version đã thay đổi; không được bỏ điều kiện version để “ép script chạy được”. Nếu DB commit xong rồi ứng dụng mất kết nối, outcome sửa có thể chưa rõ; tra cứu theo audit/operation ID trước khi retry một thao tác có side effect.
+If `UPDATE` affects 0 rows, another writer changed `version`; never remove the version check just to "make the script succeed". If the connection drops on `COMMIT`, treat the repair outcome as uncertain and verify via audit/operation ID before retrying side-effecting writes.
 
-## 13. Sự cố dữ liệu sau deploy, migration hoặc failover
+## 13. Data Incidents After Deploys, Migrations, or Failovers
 
-Ba dấu hiệu thường bị nhầm:
+Three frequently confused failure modes:
 
-**Sai schema hoặc migration chưa đồng bộ.** Bản Java mới đọc cột chưa tồn tại hoặc viết enum không hợp lệ. SQLSTATE có thể là lỗi cú pháp/column/constraint, không đồng nghĩa database đã mất hàng. Cần kiểm tra migration version thực, rolling deploy, writer cũ và tương thích expand–migrate–contract.
+**Schema mismatch or unsynchronized migration.** New Java code queries a missing column or writes an unrecognized enum. SQLSTATE reports syntax, column, or constraint errors—not lost rows. Check actual migration versions, rolling deploy states, old writers, and expand–migrate–contract compatibility.
 
-**Failover với replication bất đồng bộ.** Primary cũ đã ACK một số transaction mà replica được promote chưa có. Bản ghi trên leader mới “biến mất” không nhất thiết do query sai; cần đối chiếu operation IDs đã ACK, WAL/LSN/timeline và cam kết RPO. **Không tự đưa primary cũ trở lại nhận ghi** nếu nó có thể chứa lịch sử phân nhánh — cần quy trình fencing/rejoin và reconciliation.
+**Failover under asynchronous replication.** The old primary ACKed transactions that the promoted replica hadn't received yet. Records "vanishing" on the new leader aren't necessarily query bugs; reconcile ACKed operation IDs, WAL/LSN/timelines, and RPO policies. **Never bring the old primary back to accept writes** if its history may have diverged—follow strict fencing, rejoin, and reconciliation procedures.
 
-**Cache hoặc replica vẫn nhìn snapshot cũ.** DB primary đúng nhưng GET qua read replica/cache trả phiên bản thấp hơn. Dùng route có bảo đảm độ mới/read-your-writes thay vì chạy repair lên bảng đang đúng.
+**Caches or replicas serving older snapshots.** Primary holds current data while `GET` through a replica or cache returns older versions. Fix read routing to enforce freshness/read-your-writes rather than running repairs against an already-correct primary.
 
-Khi có **lỗi storage vật lý**, như page corruption, không dùng script UPDATE để chữa các file hỏng. Cần DBA/storage incident, giữ log/backup và áp dụng quy trình phục hồi được DBMS hỗ trợ; replica có thể sao chép sai lệch logic nhưng không tự là bản backup lịch sử.
+For **physical storage corruption**, such as page checksum errors, never try to fix corrupted files with `UPDATE` scripts. Open a DBA/storage incident, preserve logs and backups, and follow DBMS-supported recovery procedures; replicas can mirror logical mistakes and cannot replace historical backups.
 
-## 14. Bảng quyết định nhanh theo mức độ tác động
+## 14. Quick Decision Table by Impact Severity
 
-| Quan sát | Tác động nguy hiểm nhất | Hành động đầu tiên | Không nên làm |
+| Observation | Highest risk | First action | Do NOT do |
 | --- | --- | --- | --- |
-| Pool pending tăng, PostgreSQL còn slot | Request timeout do connection lâu được giải phóng | Giới hạn tải, tìm query/transaction giữ connection | Tăng pool vô điều kiện |
-| PostgreSQL `53300` toàn cluster | Không còn slot nhận kết nối | Giảm số client/batch, bảo toàn slot quản trị | Restart đồng loạt mọi app |
-| WAL volume gần 100% | DB có thể ngừng ghi/checkpoint | Phân biệt archive lag/slot/ghi đột biến, bổ sung capacity an toàn | Xóa file `pg_wal` |
-| Kho backup/archive đầy | PITR/RPO có nguy cơ suy giảm | Khôi phục archive và retention theo chính sách | Xóa bản lưu/log chưa biết phụ thuộc |
-| Replica trả dữ liệu cũ | Người dùng thấy sai dù source đúng | Đọc primary hoặc chờ watermark, kiểm tra lag | Sửa primary theo replica |
-| Outbox consumer chậm | Projection/search/cache stale | Kiểm tra backlog, worker retry, poison message | Phát lại toàn bộ event không có dedup |
-| Tổng tiền thực sự sai | Hệ nghiệp vụ thiếu nhất quán | Cô lập đường ghi lỗi, đối soát nguồn | Update tất cả bằng phép tính vội |
-| Có dấu hiệu file corruption | Có thể mất dữ liệu bền vững | Giữ bằng chứng, đánh giá backup/restore và node | Chạy xóa/rebuild thiếu kế hoạch |
+| Pool pending rising, PostgreSQL has free slots | Request timeouts from long-held connections | Shed load, find long queries/transactions | Enlarge pool blindly |
+| PostgreSQL `53300` cluster-wide | No slots left for new connections | Reduce clients/batches, protect admin slots | Restart all pods simultaneously |
+| WAL volume near 100% | DB stops writes and checkpoints | Distinguish archive lag, slots, or write spikes; expand capacity safely | Delete `pg_wal` files |
+| Backup/archive store full | PITR and RPO endangered | Restore archiving and clean only policy-verified items | Delete backups/logs with unknown dependencies |
+| Replica serves stale data | Users see old state despite accurate primary | Route reads to primary or wait for watermark; fix lag | Overwrite primary from replica |
+| Outbox consumer lagging | Stale projections, search, or caches | Inspect backlog, worker retries, poison messages | Replay all events without deduplication |
+| Source totals genuinely wrong | Core business ledger inconsistent | Isolate broken write path, reconcile authoritative source | Patch all rows with hasty scripts |
+| Signs of file corruption | Permanent durable data loss | Preserve evidence, evaluate backups/restore and node | Run unplanned deletes or rebuilds |
 
-Một hệ có thể gặp **nhiều nhóm cùng lúc**: WAL đầy làm transaction thất bại, API retry gây cạn connection, rồi cache hiển thị trạng thái cũ. Incident commander phải ưu tiên **nguyên nhân gốc và tính toàn vẹn dữ liệu**, không chỉ xử lý từng alert độc lập.
+Systems often suffer **compounding failures**: full WAL breaks transactions, API retries exhaust connection pools, and stale caches mislead users. The Incident Commander must prioritize **root causes and data integrity** instead of treating alerts in isolation.
 
-## 15. Mẫu giao tiếp sự cố: rõ phạm vi, mức tin cậy và tác động
+## 15. Incident Communication Template: Clear Scope, Confidence, and Impact
 
-Trong incident, thông báo cần phân biệt điều **đã xác minh** và điều **đang nghi ngờ**. Một mẫu nội bộ:
+Incident updates must separate **verified facts** from **working hypotheses**. Internal template:
 
 ```text
 Incident ID: DB-2026-11-22-001
-Mức độ: [SEV được định nghĩa theo quy trình]
-Bắt đầu/phát hiện: [timestamp + timezone]
-Ảnh hưởng: [service/tenant/endpoint/đọc/ghi, tỷ lệ lỗi]
-Tình trạng dữ liệu: [chưa rõ / đã xác minh nguyên vẹn / có sai lệch]
-Điều đã quan sát: [pool, disk, WAL/LSN, SQLSTATE, trace]
-Giả thuyết đang kiểm chứng: [nêu bằng chứng và độ tin cậy]
-Biện pháp đã áp dụng: [owner, mốc thời gian, phạm vi]
-Hành động tiếp theo: [điều kiện kích hoạt, chủ sở hữu]
-Rủi ro còn lại: [ACK chưa rõ, replication lag, backlog, RPO]
-Lần cập nhật tiếp theo: [theo chính sách incident]
+Severity: [Process-defined SEV]
+Start / detected: [timestamp + timezone]
+Impact: [affected services/tenants/endpoints/reads/writes, error rate]
+Data integrity status: [unknown / verified intact / confirmed drift]
+Observations: [pool, disk, WAL/LSN, SQLSTATE, traces]
+Active hypotheses: [supporting evidence and confidence]
+Mitigations applied: [owner, timestamp, scope]
+Next steps: [trigger conditions, owner]
+Residual risks: [unknown ACKs, replication lag, backlog, RPO]
+Next update: [per incident cadence]
 ```
 
-**Không đưa password, connection string chứa secret, dữ liệu khách hàng, full SQL với payload hoặc dump production vào kênh incident rộng**. Giữ liên kết tới telemetry có kiểm soát quyền thay vì sao chép bí mật.
+**Never paste passwords, connection strings with secrets, customer data, full SQL payloads, or production dumps into broad incident channels.** Link to access-controlled telemetry instead.
 
-Với người dùng cuối, không hứa “không mất dữ liệu” khi chưa đối chiếu các commit đã được ACK và phạm vi lỗi. Nếu còn sai lệch, nêu rõ nhóm thao tác/khung thời gian có thể bị ảnh hưởng và quy trình kiểm chứng hoặc đối soát đang được thực hiện.
+For external users, never promise "zero data loss" until ACKed commits and failure boundaries are reconciled. When drift remains, state clearly which operations/timeframes are affected and what reconciliation is underway.
 
-## 16. Kiểm chứng phục hồi: không chỉ thấy dashboard xanh
+## 16. Recovery Verification: Beyond a Green Dashboard
 
-Sau biện pháp xử lý, cần kiểm tra **cả tính sẵn sàng lẫn tính đúng đắn**:
+After mitigation, verify **both availability and correctness**:
 
-| Lớp | Hậu điều kiện cần xác minh |
+| Layer | Postconditions to verify |
 | --- | --- |
-| Java API | Error rate và latency ổn định qua cửa sổ quan sát; không có retry storm |
-| Pool | Active/idle/pending trong ngân sách, không rò rỉ connection hoặc tạo pool tăng mãi |
-| PostgreSQL | Ghi/đọc, transaction commit, checkpoint/WAL archive và locks hoạt động bình thường |
-| Storage | Headroom đủ cho cao điểm, tốc độ tăng WAL/data được kiểm soát |
-| Replication | Replica và CDC theo kịp hợp đồng độ mới; không có slot vô chủ mới |
-| Data | Invariant trên sample và phạm vi ảnh hưởng, operation IDs, thứ tự version, không mất bản ghi đã cam kết ngoài RPO được phê duyệt |
-| Downstream | Outbox queue, search/cache, audit và side effect được đối soát |
-| Recovery | Backup/restore/PITR vẫn khả dụng và được thử theo lịch |
+| Java API | Error rate and latency stable over observation window; no retry storms |
+| Pool | Active/idle/pending within budget; no leaks or runaway pool churn |
+| PostgreSQL | Reads/writes, commits, checkpoints/WAL archiving, and locks normal |
+| Storage | Enough headroom for peak load; WAL/data growth controlled |
+| Replication | Replicas and CDC meet freshness contracts; no abandoned slots |
+| Data | Invariants pass on samples and affected scope, operation IDs/versions intact, no committed losses past RPO |
+| Downstream | Outbox queues, search/caches, audits, and side effects reconciled |
+| Recovery | Backups, restores, and PITR remain operational on schedule |
 
-**Một request `SELECT 1` thành công chưa đủ** để kết luận đã sửa hết kết nối, hết dung lượng hoặc dữ liệu sai lệch. Nên có synthetic transaction dùng dữ liệu thử riêng (chỉ trong môi trường/đường vận hành được phê duyệt) và xác minh write-after-read, rollback hoặc read-your-writes theo hợp đồng.
+**A single `SELECT 1` passing is never sufficient** to declare connection exhaustion, disk exhaustion, or data drift resolved. Run synthetic probes using dedicated test data (only on approved paths/environments) verifying read-after-write, rollback, or read-your-writes per contract.
 
-Việc mở lại các worker/job đã pause cần theo đợt với rate limit. Nếu bật tất cả cùng lúc, DB có thể lại cạn connection hoặc WAL tăng khiến disk full tái diễn ngay.
+Re-enable paused workers/jobs in throttled waves. Turning everything back on simultaneously can re-exhaust connections or spike WAL right back to disk full.
 
-## 17. Khôi phục an toàn từ backup khi không thể sửa tại chỗ
+## 17. Safe Backup Recovery When In-Place Repair Isn't Possible
 
-Khi dữ liệu nguồn đã bị xóa/sửa sai rộng hoặc hỏng vật lý, không phải lúc nào `UPDATE` repair cũng phù hợp. Cần đánh giá:
+When source data is broadly corrupted or deleted, `UPDATE` repairs may not suffice. Evaluate:
 
-1. **Backup có độc lập với replica đang phục vụ không?** Replica có thể đã sao chép chính lệnh xóa sai.
-2. **Khôi phục tới mốc nào?** Base backup, chuỗi WAL và recovery target có đủ không?
-3. **Giao dịch hợp lệ sau recovery target thì sao?** PITR về trước lỗi có thể làm mất cả các thay đổi hợp lệ sau đó.
-4. **Có thể restore riêng và sửa có chọn lọc không?** Đối với vài hàng, lấy nguồn từ bản restore cách ly rồi áp sửa theo transaction có thể tốt hơn thay toàn DB.
-5. **Đối tác ngoài DB đã nhận gì?** Thanh toán, email, object storage và queue không tự rollback theo database.
-6. **Thời gian thực tế có đáp ứng RTO/RPO?** Phải dựa vào restore drill đã đo, không dựa vào trạng thái “backup succeeded”.
+1. **Is the backup isolated from serving replicas?** Replicas may have mirrored the bad delete.
+2. **Which recovery point?** Are the base backup, WAL chain, and target timestamp complete?
+3. **What about valid writes after the recovery point?** Rolling back the entire DB via PITR discards valid later writes too.
+4. **Can you restore into an isolated instance and merge selectively?** For targeted rows, extracting from an isolated restore and applying transactionally beats wiping the whole DB.
+5. **What did external partners already receive?** Payments, emails, object storage, and queues do not roll back with the DB.
+6. **Do real timings meet RTO/RPO?** Rely on measured restore drills, not "backup job succeeded" statuses.
 
-Không thực hiện `pg_restore --clean`, promote replica hay áp WAL replay vào production một cách thử nghiệm. Đây là các thao tác có rủi ro cao; cần lựa chọn đã được kiểm chứng với owner và phương án phục hồi.
+Never run `pg_restore --clean`, replica promotions, or WAL replays experimentally in production. High-risk recoveries require verified runbooks, owners, and fallback paths.
 
-## 18. Diễn tập runbook trên môi trường cô lập
+## 18. Rehearsing Runbooks in Isolated Environments
 
-Những kịch bản sau dành cho **sandbox PostgreSQL/Testcontainers** và dữ liệu giả, không tự ý gây lỗi hoặc dừng node production.
+These drills target **sandbox PostgreSQL / Testcontainers** with synthetic data—never inject faults into production arbitrarily.
 
-### Kịch bản 1 — Cạn pool do transaction giữ lâu
+### Scenario 1 — Pool Exhaustion from Long Transactions
 
-Tạo ứng dụng test với pool nhỏ và một số request giữ transaction lâu có kiểm soát. Quan sát Hikari `active/pending/acquire time`, `pg_stat_activity` và lock waits. Xác minh test phân biệt được pool cạn và `max_connections` server. Thử giới hạn concurrency, rút ngắn transaction, đảm bảo connection trả pool; đo thời gian phục hồi.
+Configure a small pool and controlled long-holding requests. Observe Hikari `active/pending/acquire time`, `pg_stat_activity`, and lock waits. Confirm the runbook distinguishes pool exhaustion from server `max_connections`. Apply concurrency limits, shorten transactions, confirm returns, and time recovery.
 
-### Kịch bản 2 — Giới hạn connection của DB
+### Scenario 2 — DB Connection Limit
 
-Trên PostgreSQL test có `max_connections` theo ngân sách an toàn, mô phỏng nhiều client hơn giới hạn được cấp. Xác minh SQLSTATE và log, headroom quản trị, kết quả của giảm số pool. **Không thử tăng số connection tới giới hạn trên database dùng chung**.
+Configure test PostgreSQL with a safe low `max_connections` and drive more clients than allowed. Verify SQLSTATEs, logs, admin headroom, and effect of lowering pool sizes. **Never stress-test connection limits on shared databases.**
 
-### Kịch bản 3 — WAL bị giữ bởi replica/slot chậm
+### Scenario 3 — WAL Retained by Lagging Replica/Slot
 
-Trong môi trường có thể hủy, tạo WAL có kiểm soát và mô phỏng consumer/replica ngừng tiến. Quan sát `restart_lsn`, archive lag, volume. Khôi phục consumer và xác minh backlog giảm; không thử xóa file `pg_wal`. Thử quy trình khi subscriber không thể bắt kịp và cần tái đồng bộ sau quyết định quản trị.
+In a disposable environment, generate controlled WAL and pause a consumer/replica. Watch `restart_lsn`, archive lag, and volume footprint. Resume the consumer and watch backlogs drain without touching `pg_wal`. Also rehearse resync procedures if a subscriber falls permanently behind.
 
-### Kịch bản 4 — Temp/dữ liệu tăng bất thường
+### Scenario 4 — Abnormal Temp/Data Growth
 
-Chạy một job tải lớn trên dữ liệu test có giới hạn, quan sát temp metrics, kích thước database, p95 latency và pool. Kiểm tra biện pháp pause job, tối ưu query/plan, giới hạn workload và scale storage được hỗ trợ.
+Run a heavy bounded job on test data; observe temp metrics, DB size, p95 latency, and pools. Practice pausing the job, optimizing the query plan, throttling load, and resizing storage cleanly.
 
-### Kịch bản 5 — Cache/replica hiển thị sai nhưng primary đúng
+### Scenario 5 — Cache/Replica Stale While Primary Is Correct
 
-Commit bản ghi v8 trên primary rồi cố tình giữ replica/cache ở v7 trong sandbox. Gọi GET theo hai đường; kiểm tra runbook biết phân biệt stale read với data corruption, dùng read-your-writes/fence và không chạy UPDATE sai trên primary.
+Commit v8 on primary while holding replica/cache at v7 in sandbox. Call `GET` across both paths; verify the runbook distinguishes stale reads from data corruption, applies read-your-writes/fencing, and avoids corrupting the primary.
 
-### Kịch bản 6 — Sai lệch aggregate thật
+### Scenario 6 — Genuine Aggregate Drift
 
-Trên schema `ops_orders` thử nghiệm, tạo một trạng thái không khớp công thức nghiệp vụ trong transaction được phép. Chạy truy vấn đối soát, xác định phạm vi, thực hành dry-run repair theo version, audit và verify. Thử thêm concurrent writer làm version đổi trước repair; script phải **từ chối ghi đè**.
+In a test `ops_orders` schema, introduce a deliberate formula mismatch in a controlled transaction. Run reconciliation queries, scope impact, test dry-run versioned repair, audit, and verify. Introduce a concurrent writer updating `version` mid-repair to confirm the script **refuses to overwrite**.
 
-### Kịch bản 7 — Kết quả commit chưa rõ khi failover
+### Scenario 7 — Uncertain Commit Outcome During Failover
 
-Mô phỏng mất kết nối ở ranh giới commit trong môi trường cô lập; bảo đảm client không retry với operation ID mới. Tra cứu trạng thái theo source có thẩm quyền rồi retry idempotent khi được phép, đối chiếu số thao tác đã commit và đọc từ replica theo hợp đồng.
+Simulate a connection drop at commit boundary in an isolated setup; ensure the client does not retry with a fresh operation ID. Reconcile state from the authoritative source, execute an idempotent retry only if safe, and verify counts and replica reads per contract.
 
-Sau mỗi buổi diễn tập, ghi **dữ liệu trước–sau**, SQLSTATE, thời gian phát hiện, hành động, người quyết định, RPO/RTO đo được, sai sót và điều chỉnh runbook. Kết quả PASS chỉ có ý nghĩa khi test thực sự kiểm chứng được các hậu điều kiện đã định.
+After every drill, record **before-and-after metrics**, SQLSTATEs, detection time, actions, decision-makers, measured RPO/RTO, gaps, and runbook updates. A PASS counts only when postconditions are genuinely verified.
 
-## 19. Phòng ngừa: từ sự cố đơn lẻ đến kiểm soát chủ động
+## 19. Prevention: From Isolated Fires to Proactive Controls
 
-| Rủi ro | Kiểm soát phòng ngừa | Tín hiệu cảnh báo sớm |
+| Risk | Preventive control | Early warning signal |
 | --- | --- | --- |
-| Connection leak | Try-with-resources, review transaction, leak detection có giới hạn, test tải | Pool active tăng không trở về, pending dương lâu |
-| Retry storm sau failover | Exponential backoff/jitter, budget/circuit breaker, idempotency key | Connection attempts và duplicate requests tăng |
-| Query/lock quá lâu | Query timeout, index/plan, transaction ngắn, quan sát blocker | xact age, lock wait, p99 tăng |
-| WAL retention | Archiving monitor, replica/CDC lag alert, slot lifecycle owner | Restart LSN đứng, WAL volume tăng nhanh |
-| Temp files lớn | Query plan/index, pagination, workload limit, monitoring | Temp bytes/rate, spill và disk pressure |
-| Dữ liệu nghiệp vụ sai | Constraint, transaction, unique ID, invariant test, reconciliation | Chênh lệch tổng hợp và constraint errors |
-| Cache/projection stale | Outbox, version fencing, bounded lag/TTL, read-your-writes | Version gap, oldest event age |
-| Restore không dùng được | Backup ngoài miền lỗi, WAL retention, restore drill | Thất bại archive, thiếu backup, restore time vượt RTO |
+| Connection leaks | `try-with-resources`, transaction audits, bounded leak detection, load tests | Pool active trending up permanently, sustained pending > 0 |
+| Post-failover retry storms | Exponential backoff + jitter, retry budgets/circuit breakers, idempotency keys | Spiking connection attempts and duplicate requests |
+| Long queries / locks | Query timeouts, indexes/plans, short transactions, blocker tracking | Rising `xact_age`, lock waits, p99 |
+| WAL retention | Archiver monitoring, replica/CDC lag alerts, slot ownership | Frozen `restart_lsn`, rapid WAL volume growth |
+| Large temp files | Query plans/indexes, pagination, concurrency caps, monitoring | Rising temp bytes/rate, spills, disk pressure |
+| Corrupted business data | Constraints, transactions, unique IDs, invariant tests, reconciliation | Aggregate mismatches and constraint errors |
+| Stale caches / projections | Outbox, version fencing, bounded lag/TTL, read-your-writes | Version gaps, rising oldest-event age |
+| Unusable backups | Off-domain backups, WAL retention, restore drills | Archive failures, missing backups, restore time > RTO |
 
-Nhiều chỉ số có thể được dùng làm alert với **ngưỡng theo tải và SLO của hệ thống**, không có một phần trăm chung cho mọi cluster. Alert disk còn 20% có thể quá muộn khi WAL tăng hàng chục GB mỗi phút; ngược lại một DB nhỏ có tốc độ tăng thấp có thể đủ thời gian chuẩn bị. Nên kết hợp **headroom, tốc độ thay đổi và dự báo thời gian tới ngưỡng**, tránh chỉ giám sát phần trăm tĩnh.
+Calibrate alert thresholds to **real load and SLOs** rather than universal percentages. A "20% disk free" alert fires too late when WAL grows tens of GB per minute, yet leaves plenty of time on a tiny slow-growing DB. Combine **headroom, rate of change, and time-to-threshold forecasts** rather than static percentages alone.
 
-## 20. Checklist một trang cho người trực vận hành
+## 20. One-Page On-Call Operator Checklist
 
-**Trước khi chạm vào hệ thống:** đã xác định node/role/region đúng, lưu incident ID, timestamp, phiên bản deploy và bằng chứng chưa? Có tài khoản đúng quyền và kênh leo thang?
+**Before touching anything:** Did you confirm the right node/role/region and save the incident ID, timestamps, deploy version, and evidence? Do you have proper permissions and escalation contacts?
 
-**Nếu hết kết nối:** Hikari pending/active ra sao? PostgreSQL báo `53300` hay chỉ timeout? Session nào giữ transaction/lock? Tổng pool của tất cả instance cộng job có vượt ngân sách? Có thể giảm concurrency trước không?
+**If connections are exhausted:** What are Hikari pending/active? Is PostgreSQL throwing `53300` or just pool timeouts? Which sessions hold transactions/locks? Does total pools across all instances plus jobs exceed budget? Can you shed concurrency first?
 
-**Nếu hết dung lượng:** volume nào đầy? Hết block, inode hay quota? WAL archive và replication slot có lag? Có thể tăng capacity hoặc pause nguồn tăng trưởng an toàn không? Đã tránh xóa WAL/data file, drop slot hay VACUUM FULL tùy tiện chưa?
+**If disk is full:** Which mount/volume is full? Blocks, inodes, or quota? Are WAL archives or replication slots lagging? Can you expand capacity or pause growth safely? Have you avoided deleting WAL/data files, dropping slots, or running `VACUUM FULL` blindly?
 
-**Nếu dữ liệu sai:** nguồn đọc đang là primary, replica hay cache? Có commit outcome chưa rõ? Dữ liệu nguồn thực sự sai hay projection lag? Bất biến nào bị phá, phạm vi nào bị ảnh hưởng, có backup/snapshot và audit trước khi repair chưa?
+**If data is mismatched:** Are reads coming from primary, replica, or cache? Are there unknown commit outcomes? Is source data wrong or is a projection lagging? Which invariant failed, what is the scope, and do you have snapshots/backups and audits before repairing?
 
-**Trước khi công bố phục hồi:** đã ghi/đọc thử đúng hợp đồng, không còn retry storm, backlog/lag giảm, invariant đạt, backup/PITR còn dùng được, job mở lại theo đợt và dashboard ổn định qua khoảng thời gian quan sát?
+**Before declaring recovery:** Did synthetic read/write probes pass per contract? Have retry storms stopped, backlogs/lags drained, invariants passed, backups/PITR remained healthy, jobs resumed in waves, and dashboards stayed steady across an observation window?
 
-**Sau sự cố:** ai cập nhật runbook, sửa code/config, bổ sung cảnh báo, diễn tập lần sau và chịu trách nhiệm theo dõi các giao dịch có outcome chưa rõ?
+**After the incident:** Who updates the runbook, fixes code/config, adds missing alerts, schedules the next drill, and tracks unresolved uncertain commits?
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-1. **“Hikari timeout nghĩa là `max_connections` PostgreSQL đã đầy.”** Có thể chỉ là pool không có connection rảnh do query/transaction lâu.
-2. **“Tăng maximumPoolSize sẽ luôn giúp request nhanh hơn.”** Có thể làm DB quá tải hoặc vượt ngân sách connection tổng.
-3. **“Mọi session `idle` đều là connection leak.”** Pool khỏe mạnh thường giữ session rảnh để tái sử dụng.
-4. **“Kill mọi session lâu là an toàn.”** Có thể rollback transaction quan trọng, mất bằng chứng và tạo retry storm.
-5. **“Disk full thì xóa file `pg_wal`.”** Có thể phá khả năng recovery và tính toàn vẹn.
-6. **“Slot inactive chắc chắn vô dụng.”** Có thể thuộc CDC/follower cần log để bắt kịp; xóa cần đánh giá hậu quả.
-7. **“`pg_database_size` bằng tổng chỗ DB đang chiếm trên volume.”** WAL, log, temp và metadata có thể nằm ngoài phép đo.
-8. **“`pg_stat_database.temp_bytes` là kích thước temp file hiện tại.”** Đây là thống kê tích lũy theo khoảng từ reset.
-9. **“Replica trả 404 nên bản ghi đã rollback.”** Replica có thể chưa replay commit từ primary.
-10. **“Cache sai thì sửa giá ở DB.”** Phải xác minh nguồn có thẩm quyền và version trước.
-11. **“Constraint không báo lỗi nên dữ liệu chắc đúng.”** Bất biến xuyên nhiều hàng/hệ có thể vẫn sai.
-12. **“Chạy repair không có WHERE/version để đảm bảo đủ hàng được sửa.”** Có thể ghi đè thay đổi hợp lệ và làm sai lệch rộng hơn.
-13. **“Có backup thành công thì PITR chắc chắn dùng được.”** Có thể thiếu WAL/khóa/restore test.
-14. **“Ứng dụng trả 200 một lần là đã phục hồi.”** Cần đo ổn định, error rate, backlog và tính đúng đắn sau sự cố.
-15. **“Dữ liệu sau failover chỉ là chuyện của DBA.”** Java cần hiểu commit outcome chưa rõ, idempotency và read-your-writes.
-16. **“Alert nhiều thì nên xóa bớt dashboard.”** Cần gom tín hiệu theo triệu chứng và nguyên nhân, không loại bỏ telemetry thiết yếu.
+1. **"Hikari timeouts mean PostgreSQL `max_connections` is full."** Pools often exhaust locally due to slow queries or long transactions.
+2. **"Raising `maximumPoolSize` always speeds up requests."** It can overload the DB or exceed total connection budgets.
+3. **"Every `idle` session is a connection leak."** Healthy pools intentionally keep idle connections open for reuse.
+4. **"Killing every long session is safe."** It can roll back vital transactions, erase evidence, and trigger retry storms.
+5. **"When disk fills, delete `pg_wal` files."** This destroys crash recovery and data integrity.
+6. **"Inactive slots are useless."** They may belong to CDC/followers needing WAL to catch up; assess impact first.
+7. **"`pg_database_size` equals total disk used on the volume."** WAL, logs, temp files, and metadata can sit outside it.
+8. **"`pg_stat_database.temp_bytes` is current temp disk usage."** It is a cumulative counter since stats reset.
+9. **"Replica returned 404 so the record rolled back."** The replica may simply lag behind primary commit replay.
+10. **"Cache is wrong, so update the price in the DB."** Always verify the authoritative source and version first.
+11. **"No constraint errors means data is valid."** Cross-row and cross-table invariants can still break silently.
+12. **"Run repairs without `WHERE`/version checks to ensure all rows update."** This overwrites concurrent valid changes and widens corruption.
+13. **"Backup job succeeded means PITR works."** Missing WAL, keys, or untested restores can still break recovery.
+14. **"App returned HTTP 200 once, so we're recovered."** Measure sustained stability, error rates, backlogs, and correctness.
+15. **"Post-failover data consistency is purely the DBA's job."** Java code must handle unknown commits, idempotency, and read-your-writes.
+16. **"Too many alerts means delete dashboards."** Group alerts around symptoms and causes without stripping essential telemetry.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Hikari `pending=30`, `active=12`, `maximumPoolSize=12`; PostgreSQL vẫn còn rất nhiều slot. Nên tăng `max_connections` DB ngay không? Cần kiểm tra gì?
+**Question 1.** Hikari shows `pending=30`, `active=12`, `maximumPoolSize=12`, while PostgreSQL still has plenty of free slots. Should you raise DB `max_connections` immediately? What should you check?
 
-**Câu 2.** Sáu instance Java cấu hình pool tối đa 20, chưa kể job và admin. Vì sao phải xét tổng ngân sách trước khi tăng pool?
+**Question 2.** Six Java instances each configure a max pool of 20, excluding jobs and admin sessions. Why check the cluster-wide budget before raising pool sizes?
 
-**Câu 3.** `pg_stat_activity` có nhiều session `idle` và vài session `idle in transaction` nhiều phút. Vì sao hai nhóm không được xử lý giống nhau?
+**Question 3.** `pg_stat_activity` shows many `idle` sessions alongside several `idle in transaction` sessions sitting open for minutes. Why must these two groups be treated differently?
 
-**Câu 4.** Query bị khóa lâu khiến pool hết connection. Đội đề xuất tăng pool gấp bốn lần. Vấn đề gốc có thể là gì?
+**Question 4.** Slow locked queries exhaust the pool, and the team proposes quadrupling pool size. What is likely the real problem?
 
-**Câu 5.** Volume `pg_wal` đầy; một replication slot không active và `restart_lsn` rất cũ. Có nên drop slot ngay? Vì sao?
+**Question 5.** The `pg_wal` volume is full; an inactive replication slot has an old `restart_lsn`. Should you drop the slot immediately? Why or why not?
 
-**Câu 6.** `pg_stat_database.temp_bytes` hiển thị 500 GB nhưng volume temp hiện còn nhiều chỗ. Hai thông tin có mâu thuẫn không?
+**Question 6.** `pg_stat_database.temp_bytes` reads 500 GB, while the temp volume shows plenty of free space. Do these facts contradict each other?
 
-**Câu 7.** Hệ thống phát hiện `archive_command` thất bại kéo dài. Ngoài ổ đĩa, cam kết nào liên quan cần kiểm tra?
+**Question 7.** `archive_command` has been failing persistently. Besides disk space, what commitment must you evaluate?
 
-**Câu 8.** API vừa commit đơn O42 trên primary nhưng GET qua replica trả 404. Điều gì cần kiểm chứng trước khi sửa đơn trong DB?
+**Question 8.** The API just committed order O42 on primary, yet `GET` via a replica returns 404. What must you verify before modifying DB rows?
 
-**Câu 9.** Redis có giá sản phẩm v7, primary có v8. Tại sao script `UPDATE price = value_in_redis` là nguy hiểm?
+**Question 9.** Redis holds product price v7 while primary holds v8. Why is running `UPDATE price = value_in_redis` dangerous?
 
-**Câu 10.** Một đơn có `total=100` nhưng tổng dòng hàng `120`. Vì sao không được sửa mọi `total` thành tổng dòng hàng một cách tự động?
+**Question 10.** An order shows `total=100` while line items sum to `120`. Why shouldn't an automated script overwrite every `total` with the line sum?
 
-**Câu 11.** Script repair có điều kiện `WHERE version=8` trả 0 hàng. Lập trình viên muốn xóa điều kiện version. Có nên làm không?
+**Question 11.** A repair script with `WHERE version=8` updates 0 rows. A developer wants to drop the version predicate. Should you allow it?
 
-**Câu 12.** JDBC ném lỗi kết nối ngay sau khi gửi `COMMIT`. Có thể kết luận chắc transaction rollback không?
+**Question 12.** JDBC throws a connection error immediately after sending `COMMIT`. Can we conclude the transaction definitely rolled back?
 
-**Câu 13.** Hết dung lượng đã được giải quyết, `SELECT 1` trả thành công, nhưng WAL archiving vẫn lỗi và replica lag tăng. Có thể đóng incident chưa?
+**Question 13.** Disk exhaustion is fixed and `SELECT 1` succeeds, yet WAL archiving still fails and replica lag keeps climbing. Can the incident be closed?
 
-**Câu 14.** Khi primary mất, replica được promote theo replication bất đồng bộ thiếu một vài operation ID đã được client ACK. Đây là dạng sai lệch nào? Cần đối soát gì?
+**Question 14.** When primary dies, an async-promoted replica lacks several operation IDs already ACKed to clients. What failure mode is this, and what must be reconciled?
 
-**Câu 15.** Một runbook bảo “nếu disk đầy thì xóa file lớn nhất”. Vì sao đây không phải hướng dẫn vận hành an toàn?
+**Question 15.** A runbook instructs: "If disk fills, delete the largest file." Why is that unsafe?
 
-**Câu 16.** Sau sửa lỗi, API trở lại bình thường nhưng outbox backlog còn tăng và search index thiếu dữ liệu. Những hậu điều kiện nào chưa đạt?
+**Question 16.** After mitigation, APIs look normal while outbox backlogs grow and search indexes miss records. Which postconditions remain unmet?
 
-**Gợi ý trả lời:**
+**Answer Hints:**
 
-1. **Không.** Pool có thể cạn do query/transaction giữ connection, chờ lock hoặc leak; kiểm tra spans, `pg_stat_activity`, lifecycle rồi mới cân đối pool.
-2. API có thể dùng tới **120 connections**; còn job, worker, admin và headroom. Tăng đồng loạt có thể vượt giới hạn hoặc tài nguyên DB.
-3. Session idle là kết nối rảnh bình thường; idle in transaction có thể giữ snapshot/lock, cần điều tra owner, tuổi và tác động.
-4. Lock contention/transaction dài; nhiều connection hơn có thể tạo thêm waiter thay vì giải quyết blocker.
-5. **Không tự drop.** Phải xác định owner/CDC/replica và hậu quả mất WAL; ưu tiên phục hồi consumer hoặc tái đồng bộ có kế hoạch.
-6. **Không.** `temp_bytes` là giá trị tích lũy từ lúc reset thống kê, không phải disk usage hiện thời.
-7. Tính đầy đủ của WAL archive, PITR/RPO, retention, khả năng recovery và replica/slot backlog.
-8. Xác định nguồn đọc và replica lag, đối chiếu primary/commit token; không repair một hàng đang đúng.
-9. Redis có thể stale; làm vậy ghi đè trạng thái mới hơn bằng bản cũ.
-10. Công thức có thể thiếu thuế, phí, khuyến mãi, refund hoặc dòng hàng mới sai; phải đối soát nguồn và quy tắc nghiệp vụ.
-11. **Không.** Có thể có concurrent writer; phải đọc lại trạng thái, điều tra thay đổi rồi lập quyết định sửa mới.
-12. **Không.** Server có thể đã commit nhưng phản hồi mất; cần operation ID ổn định và kiểm tra nguồn có thẩm quyền trước retry.
-13. **Chưa.** Durability/PITR và read consistency vẫn có nguy cơ; xác minh archive/replica và thời gian ổn định.
-14. Mất commit đã ACK qua failover bất đồng bộ; đối chiếu operation IDs, log/timeline, side effect ngoài DB và RPO.
-15. Không biết file có phải WAL/data, còn được tham chiếu hay cần để restore; xóa có thể làm DB không khôi phục.
-16. Projection chưa đồng bộ và công việc nền có thể còn lỗi; cần giảm backlog, xác minh event và read model đạt hợp đồng.
+1. **No.** The pool is likely exhausted by slow queries, lock waits, or leaked/long-held connections; inspect spans, `pg_stat_activity`, and lifecycles before tuning pool size.
+2. APIs alone can claim **120 connections**, plus jobs, workers, admin, and headroom. Enlarging pools together can exceed DB limits or compute capacity.
+3. `idle` sessions are normal warm pool connections; `idle in transaction` can hold snapshots and locks—investigate owners, ages, and impact.
+4. Lock contention or long transactions; adding connections only piles up more waiters without clearing the blocker.
+5. **Do not drop blindly.** Identify the owner (CDC/replica) and WAL-loss consequences; prioritize restoring the consumer or planning a controlled resync.
+6. **No.** `temp_bytes` is cumulative since stats reset, not current live disk occupancy.
+7. WAL archive completeness, PITR/RPO commitments, retention, recoverability, and replica/slot backlogs.
+8. Identify read source and replica lag, check primary/commit tokens, and never "repair" an already accurate primary row.
+9. Redis may be stale; overwriting primary destroys newer state.
+10. Formulas may omit taxes, fees, discounts, or refunds, or the line items themselves may be wrong; reconcile against authoritative sources and business rules.
+11. **No.** A concurrent writer may have updated the row; re-read state, investigate changes, and issue a freshly verified repair.
+12. **No.** The server may have committed while the ACK dropped; use stable operation IDs and verify against the authoritative source before retrying.
+13. **Not yet.** Durability/PITR and read consistency remain at risk; verify archiving, replicas, and sustained stability.
+14. Lost ACKed commits across async failover; reconcile operation IDs, logs/timelines, external side effects, and RPO.
+15. The largest file could be WAL or active data needed for integrity and recovery; deleting it can destroy the database.
+16. Downstream projections are out of sync and background workers may still be broken; drain backlogs and verify event/read-model contracts.
 
-## Kết luận
+## Conclusion
 
-Một sự cố persistence phải được xử lý theo **bằng chứng và thứ tự an toàn**. **Hết kết nối** đòi phân biệt cạn pool với cạn slot DB, query lâu và retry storm. **Hết dung lượng** đòi tìm đúng data/WAL/temp/archive/quota và bảo vệ các file phục hồi thay vì xóa tùy tiện. **Dữ liệu sai lệch** đòi xác định nguồn có thẩm quyền, phân biệt replica/cache lag với dữ liệu nguồn sai, đối soát và repair theo transaction/version có kiểm chứng.
+Persistence incidents must be handled with **evidence and safety ordering**. **Connection exhaustion** separates local pool exhaustion from DB slot exhaustion, slow queries, and retry storms. **Disk exhaustion** isolates data, WAL, temp, archives, and quotas while protecting recovery files from reckless deletion. **Data drift** locates the authoritative source, distinguishes replica/cache lag from genuine source corruption, and executes reconciled, version-guarded transactional repairs.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, một runbook đáng tin liên kết **Java connection lifecycle, transaction, PostgreSQL metrics, replication, constraint, cache/outbox, backup/PITR, quyền vận hành và tiêu chí phục hồi rõ ràng**. Thành công không phải chỉ làm alert tắt hoặc một truy vấn chạy lại; thành công là đưa dịch vụ về trạng thái **phục vụ được, dữ liệu đúng, có headroom, có bằng chứng và có kế hoạch ngăn sự cố lặp lại**.
+In **DATA_PERSISTENCE_FUNDAMENTALS**, reliable runbooks tie together **Java connection lifecycles, transactions, PostgreSQL metrics, replication, constraints, caches/outboxes, backups/PITR, operational permissions, and explicit recovery criteria**. Success is not silencing an alert or watching one query pass—it is restoring the service to a **healthy, data-accurate state with capacity headroom, audit evidence, and safeguards against recurrence**.

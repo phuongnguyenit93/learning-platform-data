@@ -1,44 +1,44 @@
-# Kiểm thử client bằng mock server và thông điệp HTTP thực tế
+# Testing Clients with Mock Servers and Actual HTTP Messages
 
-## 1. Đừng nhầm mock một phương thức Java với kiểm thử một lời gọi REST
+## 1. Do not confuse mocking a Java method with testing a REST call
 
-Giả sử `OrderService` dùng Java HTTP client gọi Inventory API để tra cứu tồn kho. Một unit test kiểu:
+Suppose `OrderService` uses a Java HTTP client to call Inventory API for stock lookup. A unit test like:
 
 ```java
 when(inventoryGateway.available("sku-7")).thenReturn(3);
 assertEquals(3, orderService.checkStock("sku-7"));
 ```
 
-kiểm tra **logic của service sử dụng client**, nhưng **không xác nhận** `InventoryGateway` tạo đúng URI, HTTP method, query, media type, bearer token, JSON body hoặc xử lý `404`/`429`. Một bug như gửi `GET /items/sku-7?limit=0` thay cho `GET /items/sku-7` sẽ không xuất hiện, vì gateway đã bị mock hoàn toàn.
+tests **the logic of the service calling the client**, yet **does not verify** that `InventoryGateway` builds the right URI, HTTP method, query, media type, bearer token, JSON body, or handles `404`/`429`. A bug such as sending `GET /items/sku-7?limit=0` instead of `GET /items/sku-7` will never surface, because the gateway was mocked away entirely.
 
-Với một **mock HTTP server**, client thật vẫn chạy serialization, URI building, filter/interceptor, HTTP codec và transport; chỉ dịch vụ ở đầu kia được thay bằng server kiểm thử có response dự đoán được. Từ đó ta có thể đọc yêu cầu mà client **thực sự tạo ra**.
+With a **mock HTTP server**, the real client still runs serialization, URI building, filters/interceptors, HTTP codecs, and transport; only the remote service is replaced by a test server returning predictable responses. This lets you inspect the requests the client **actually produces**.
 
 ```mermaid
 flowchart LR
-    T[Test JUnit] --> C[Java HTTP client thật]
-    C --> H[HTTP request thực hoặc request adapter]
+    T[JUnit test] --> C[Real Java HTTP client]
+    C --> H[Real HTTP request or request adapter]
     H --> M[Mock server / stub]
     M -->|HTTP status + headers + body| C
-    C --> A[Assert kết quả và lỗi]
+    C --> A[Assert results and errors]
     T --> A
 ```
 
-Bài thuộc chương **Client Java** trong module **INTEGRATION_API_REST**: học thiết kế REST theo resource/URI, HTTP methods/status, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring. **Mục tiêu:** xác định đúng tầng kiểm thử; khẳng định request HTTP và response theo hợp đồng; giả lập sự cố một cách quyết định; bảo vệ credential và idempotency; xây test tin cậy cho cả `RestClient`, `WebClient` hoặc JDK `HttpClient`.
+This lesson belongs to the **Java Clients** chapter of module **INTEGRATION_API_REST**: learning REST design by resource/URI, HTTP methods/statuses, data contracts, pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and Java/Spring testing. **Objectives:** choose the right testing layer; assert HTTP requests and responses against contracts; inject faults deterministically; safeguard credentials and idempotency; and build reliable tests for `RestClient`, `WebClient`, or JDK `HttpClient`.
 
-### 1.1. Bốn cấp kiểm thử và phạm vi bằng chứng
+### 1.1. Four testing levels and scope of evidence
 
-| Cấp | Thành phần thật | Phần được thay | Có thể chứng minh |
+| Level | Real components | Replaced component | What it can prove |
 | --- | --- | --- | --- |
-| Unit test service | Logic nghiệp vụ gọi gateway | Mock interface gateway | Business decision của caller; **không** xác minh HTTP |
-| `MockRestServiceServer` | Spring `RestClient`/message converter/request factory giả lập | Transport bị mock, không socket mạng | Method/URI/headers/body, mapping status, DTO |
-| Mock **HTTP server trên loopback** | Client, encoder, network stack và HTTP request/response | Server upstream bên ngoài | Tương tác HTTP trên wire, timeout, stream, redirect, retry |
-| Provider contract / môi trường tích hợp | Client và API thực hoặc provider verification | Dữ liệu/điều kiện được kiểm soát | Mức tương thích giữa hai bên, auth/proxy/TLS theo môi trường |
+| Service unit test | Business logic calling gateway | Mocked gateway interface | Caller's business decisions; **does not** verify HTTP |
+| `MockRestServiceServer` | Spring `RestClient`/message converters/mocked request factory | Transport mocked, no network sockets | Method/URI/headers/body, status mapping, DTOs |
+| Mock **HTTP server on loopback** | Client, encoders, network stack, and HTTP request/response | External upstream server | Wire-level HTTP interaction, timeouts, streams, redirects, retries |
+| Provider contract / integration environment | Real client and API or provider verification | Controlled data/conditions | Two-party compatibility, environment auth/proxy/TLS |
 
-Mock server tạo lỗi hiếm một cách ổn định nhưng không chứng minh provider production thực sự hỗ trợ schema, TLS và network policy; integration test bổ sung bằng chứng đó.
+Mock servers reproduce rare failures deterministically, yet cannot prove the production provider actually honors the schema, TLS, or network policies; integration tests supply that proof.
 
-### 1.2. Hợp đồng ví dụ xuyên suốt
+### 1.2. Running example contract
 
-Inventory API của ứng dụng mẫu:
+Inventory API of the sample application:
 
 ```http
 GET /api/inventory/sku-7?warehouse=hn-1 HTTP/1.1
@@ -57,7 +57,7 @@ Cache-Control: private, max-age=30
 {"sku":"sku-7","warehouse":"hn-1","available":3}
 ```
 
-Trường hợp không tồn tại:
+Not-found case:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -71,26 +71,26 @@ Content-Type: application/problem+json
 }
 ```
 
-Client phải giữ ý nghĩa HTTP: `404` **khác** timeout kết nối; `401` **khác** không có hàng; `503` có thể retry theo điều kiện; header `ETag` và `If-None-Match` chỉ dùng theo đúng validator của representation. Test tốt kiểm tra cả đường thành công, lỗi có cấu trúc và một số phản hồi bất thường.
+The client must preserve HTTP semantics: `404` **differs** from a connection timeout; `401` **differs** from out of stock; `503` may retry conditionally; `ETag` and `If-None-Match` apply strictly per representation validator. Good tests cover happy paths, structured errors, and malformed responses.
 
-## 2. Kiểm tra ý nghĩa request, không khóa chặt chi tiết không cam kết
+## 2. Assert request semantics, not unguaranteed details
 
-Một kiểm thử HTTP có giá trị cần đặt assertions ở đúng nơi:
+A valuable HTTP test places assertions in the right spots:
 
-| Vùng của thông điệp | Nên assert | Không nên khóa chặt |
+| Message region | Should assert | Should not over-constrain |
 | --- | --- | --- |
-| Method và target | `GET`, path `/api/inventory/sku-7`, query `warehouse=hn-1` | Thứ tự tham số query nếu API không yêu cầu |
-| Headers | `Accept`, `Authorization` đúng request, `Idempotency-Key` khi cần | Thứ tự/kiểu chữ của header name (HTTP case-insensitive) |
-| Request body | `Content-Type`, JSON parse được và có các trường quan trọng | Khoảng trắng, thứ tự field JSON nếu không thuộc contract |
-| Response | Status, media type, body/DTO, error code | Chuỗi raw HTTP tuyệt đối bao gồm framing |
-| Transport | Timeout, reconnect/retry, giải phóng stream/connection | `Content-Length` vs chunked khi client tự chọn và server chấp nhận cả hai |
-| Bảo mật | Không chuyển token sang host khác, không log bí mật, ngăn SSRF | Giá trị token thật hoặc credential ghi cứng trong test |
+| Method and target | `GET`, path `/api/inventory/sku-7`, query `warehouse=hn-1` | Query parameter order unless API requires it |
+| Headers | `Accept`, per-request `Authorization`, `Idempotency-Key` when needed | Header ordering or casing (HTTP names are case-insensitive) |
+| Request body | `Content-Type`, valid JSON containing required fields | Whitespace or JSON property order unless part of contract |
+| Response | Status, media type, body/DTO, error code | Exact raw HTTP byte framing |
+| Transport | Timeouts, reconnect/retry, stream/connection release | `Content-Length` vs. chunked when client chooses and server accepts both |
+| Security | No token forwarding to foreign hosts, no secret logging, SSRF blocked | Real tokens or hardcoded credentials in tests |
 
-HTTP/2 có pseudo-headers/binary framing khác HTTP/1.1; test thông thường nên kiểm tra **semantics của method, target, headers và body**, không so chuỗi bytes nguyên xi.
+HTTP/2 uses pseudo-headers and binary framing distinct from HTTP/1.1; ordinary tests should verify **method, target, headers, and body semantics** rather than comparing raw byte strings verbatim.
 
-### 2.1. URI encoding và dữ liệu không đáng tin
+### 2.1. URI encoding and untrusted data
 
-Nếu SKU có dấu cách hoặc ký tự đặc biệt, client phải dùng URI builder phù hợp thay vì nối chuỗi:
+When SKUs contain spaces or special characters, the client must use a proper URI builder rather than string concatenation:
 
 ```java
 client.get()
@@ -99,13 +99,13 @@ client.get()
       .body(InventoryItem.class);
 ```
 
-Test các giá trị `sku-7`, `sku/A`, `sku 7`, dấu tiếng Việt, ký tự `?`, `&`, `#` theo chính sách URI; bảo đảm giá trị biến được encode đúng, không vô tình biến thành thêm path segment hoặc query parameter. URI encode **không thay thế kiểm tra input** hay chống SSRF: base URL phải được cấu hình từ nguồn đáng tin, không từ URL tự do do client cuối gửi.
+Test values like `sku-7`, `sku/A`, `sku 7`, Vietnamese diacritics, and `?`, `&`, `#` per URI policy; verify variables are encoded properly rather than turning into extra path segments or query parameters. URI encoding **does not replace input validation** or SSRF defense: base URLs must come from trusted configuration, never free-form URLs sent by end clients.
 
-## 3. Spring RestClient và MockRestServiceServer: test hợp đồng không mở socket
+## 3. Spring RestClient and MockRestServiceServer: testing contracts without sockets
 
-Ví dụ dùng **Java 17, Spring Framework 6.1+ / Spring Boot 3.2+, JUnit 5 và spring-test**. Cùng một `RestClient` được xây một lần, mỗi lần gọi có token riêng. Client chỉ xử lý JSON `200` và phân biệt `404` với lỗi kết nối; không tự retry một kết quả chưa rõ.
+Example using **Java 17, Spring Framework 6.1+ / Spring Boot 3.2+, JUnit 5, and spring-test**. One `RestClient` is built once, with separate tokens per call. The client handles `200` JSON and distinguishes `404` from connection errors; it never auto-retries uncertain outcomes.
 
-### 3.1. Client thật cần kiểm thử
+### 3.1. Real client under test
 
 ```java
 package example.inventory.client;
@@ -150,15 +150,15 @@ public class InventoryRestGateway {
             if (e.getStatusCode().value() == 404) {
                 throw new InventoryNotFoundException(sku, e);
             }
-            throw e; // Caller quyết định chính sách cho status khác.
+            throw e; // Caller decides policy for other statuses.
         }
     }
 }
 ```
 
-`RestClient.Builder.baseUrl(...)` được cấu hình ở composition root (Spring bean hoặc test); gateway không nhận URL tùy ý từ người dùng. Những DTO cần validation nghiệp vụ sâu hơn phải có kiểm tra tương ứng; `available` âm, currency không hợp lệ hoặc JSON không đúng schema không được coi là kết quả tốt chỉ vì parse được.
+`RestClient.Builder.baseUrl(...)` is configured at the composition root (Spring bean or test); the gateway never accepts arbitrary URLs from users. DTOs needing deeper business validation must check invariants explicitly; negative `available`, invalid currencies, or off-schema JSON must not pass as valid merely because they parsed.
 
-### 3.2. Mock server chứng minh URI, header, JSON và xử lý 404
+### 3.2. Mock server proving URI, headers, JSON, and 404 handling
 
 ```java
 package example.inventory.client;
@@ -229,11 +229,11 @@ class InventoryRestGatewayTest {
 }
 ```
 
-`server.verify()` bảo đảm những tương tác đã khai báo được thực hiện; việc gọi một method Java giả mà không tạo request sẽ không thỏa expectation. Nên tạo **builder mới cho từng test** để tránh state chia sẻ. `MockRestServiceServer` chặn request trước transport, nên không chứng minh TLS, DNS, connection pool, redirect thật hay việc ứng dụng dùng HTTP/1.1 so với HTTP/2.
+`server.verify()` ensures declared expectations were actually executed; calling a stub Java method without sending a request will fail verification. Create a **fresh builder per test** to avoid shared state. `MockRestServiceServer` intercepts requests before transport, so it does not prove TLS, DNS, connection pooling, real redirects, or HTTP/1.1 vs. HTTP/2 behavior.
 
-### 3.3. Kiểm tra body của request ghi dữ liệu
+### 3.3. Checking mutating request bodies
 
-Khi client phát `POST /api/reservations`, cần assert **method, content type, idempotency header và JSON fields**:
+When the client sends `POST /api/reservations`, assert **method, content type, idempotency header, and JSON fields**:
 
 ```java
 server.expect(requestTo("https://inventory.example.test/api/reservations"))
@@ -249,15 +249,15 @@ server.expect(requestTo("https://inventory.example.test/api/reservations"))
         MediaType.APPLICATION_JSON));
 ```
 
-Đoạn này là **expectation minh họa**, dùng trong test sau khi đã tạo builder, server và method gateway phát POST tương ứng. `content().json(...)` so cấu trúc JSON, không áp đặt whitespace hoặc thứ tự thuộc tính. Nếu contract yêu cầu field `quantity` kiểu số nguyên, test nên bổ sung trường hợp invalid type, missing required field và mapping `400/422` theo API thực tế. Không test `POST` chỉ bằng cách assert nó đã trả `200`.
+This is an **illustrative expectation**, used in a test after creating the builder, server, and gateway method issuing the POST. `content().json(...)` compares JSON structure without enforcing whitespace or property order. If the contract requires `quantity` as an integer, add tests for invalid types, missing required fields, and `400/422` mapping per the actual API. Never test `POST` merely by asserting it returned `200`.
 
-## 4. JDK HttpClient: mock server chạy HTTP thật trên loopback
+## 4. JDK HttpClient: mock server running real HTTP on loopback
 
-`java.net.http.HttpClient` không tích hợp `MockRestServiceServer` của Spring. Có thể dùng **WireMock, OkHttp MockWebServer** hoặc **`com.sun.net.httpserver.HttpServer` của JDK** để tạo một HTTP endpoint thực trong tiến trình test. Khác với mock response adapter, cách này đi qua socket, HTTP parser/encoder và client transport.
+`java.net.http.HttpClient` does not integrate with Spring's `MockRestServiceServer`. Use **WireMock, OkHttp MockWebServer**, or the JDK's **`com.sun.net.httpserver.HttpServer`** to spin up a real in-process HTTP endpoint during tests. Unlike mock response adapters, this exercises sockets, HTTP parsers/encoders, and client transport.
 
-### 4.1. Kiểm tra HTTP thực tế bằng `HttpServer` của JDK 17
+### 4.1. Testing real HTTP with JDK 17 `HttpServer`
 
-Ví dụ JUnit 5 tự chạy server trên **port động** của địa chỉ loopback; không gọi dịch vụ bên ngoài. Đây là bài kiểm tra integration nhỏ, không phải server production.
+JUnit 5 example running a server on an **ephemeral loopback port**; makes no external calls. This is a small integration test, not a production server.
 
 ```java
 package example.inventory.client;
@@ -348,19 +348,19 @@ class JdkHttpClientWireTest {
 }
 ```
 
-`HttpServer` xử lý **HTTP thật** trên loopback. Port `0` tránh xung đột CI; `@AfterEach` dừng socket. JDK 17 không có API đóng `HttpClient` như JDK mới; custom executor vẫn phải được shutdown bởi owner.
+`HttpServer` speaks **real HTTP** over loopback. Port `0` avoids CI port conflicts; `@AfterEach` closes the socket. JDK 17 lacks newer JDKs' `HttpClient` close API; custom executors must still be shut down by their owner.
 
-Loopback HTTP không chứng minh TLS, HTTP/2, proxy hay DNS; test HTTPS phải dùng trust store test rõ ràng, **không** trust-all. Dự án Java module system cần cấu hình module `jdk.httpserver`.
+Loopback HTTP does not prove TLS, HTTP/2, proxies, or DNS; HTTPS tests must use an explicit test trust store, **never** trust-all. Projects using the Java module system must require module `jdk.httpserver`.
 
-### 4.2. Kiểm tra request body đã được gửi thật
+### 4.2. Verifying the actual request body sent
 
-Với `POST`, mock server đọc `exchange.getRequestBody()` **có giới hạn bytes**, parse JSON rồi kiểm tra fields thực gửi; test upload phải kiểm tra multipart boundary, part names và bytes thay vì chỉ kích thước.
+For `POST`, the mock server reads `exchange.getRequestBody()` **with a byte limit**, parses JSON, and asserts the actual fields sent; upload tests must check multipart boundaries, part names, and bytes rather than length alone.
 
-Với streaming, server trả chunk; client dùng `BodyHandlers.ofInputStream()` và đóng stream kể cả khi lỗi. Đo pool gauges để phát hiện connection leak.
+For streaming, have the server send chunks; the client uses `BodyHandlers.ofInputStream()` and closes the stream even on errors. Monitor pool gauges to catch connection leaks.
 
-## 5. Spring WebClient và mock HTTP server
+## 5. Spring WebClient and mock HTTP servers
 
-`WebClient` là client HTTP reactive; `WebTestClient` chủ yếu dùng kiểm tra **endpoint server WebFlux**. Để kiểm tra **request ra ngoài từ WebClient**, dùng mock HTTP server ở loopback hoặc một adapter chuyên dụng có hỗ trợ client. Ví dụ dưới đây dùng **OkHttp MockWebServer 4.x** như một dependency chỉ dành cho test; với version khác cần kiểm tra lại package/API.
+`WebClient` is a reactive HTTP client; `WebTestClient` is primarily for testing **WebFlux server endpoints**. To test **outbound requests from WebClient**, use a loopback mock HTTP server or an appropriate client-side adapter. The example below uses **OkHttp MockWebServer 4.x** as a test-only dependency; check packages/APIs for other versions.
 
 ### 5.1. WebClient + MockWebServer + StepVerifier
 
@@ -432,11 +432,11 @@ class InventoryWebClientContractTest {
 }
 ```
 
-`enqueue` chỉ cung cấp response; phải **assert `RecordedRequest`** cho target, method, headers và body. `StepVerifier` kiểm tra signals, không thay HTTP assertions; không `.block()` trên event loop.
+`enqueue` only queues responses; you must **assert `RecordedRequest`** for target, method, headers, and body. `StepVerifier` verifies signals, not HTTP assertions; never call `.block()` on the event loop.
 
-### 5.2. Các lỗi response phải được test như tín hiệu HTTP
+### 5.2. Response errors must be tested as HTTP signals
 
-Khi mock server trả:
+When the mock server returns:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -446,15 +446,15 @@ Content-Type: application/problem+json
 {"status":503,"code":"UPSTREAM_UNAVAILABLE"}
 ```
 
-`WebClient.retrieve()` mặc định chuyển `4xx/5xx` thành lỗi `WebClientResponseException`; client có thể map lỗi bằng `onStatus`/`exchangeToMono`. Test nên assert **loại lỗi, mã HTTP, retry policy và số request đã gửi**, thay vì chỉ assert `expectError()` chung chung. Ví dụ `503` chỉ retry nếu hợp đồng/method cho phép, có giới hạn số lần và tổng deadline; `401`/`403` không nên retry như lỗi mạng.
+`WebClient.retrieve()` converts `4xx/5xx` into `WebClientResponseException` errors by default; clients can map them via `onStatus`/`exchangeToMono`. Tests should assert **exception type, HTTP code, retry policy, and sent request count**, rather than a vague `expectError()`. For instance, `503` retries only when permitted by contract/method, bounded by attempts and overall deadline; `401`/`403` must not retry like network glitches.
 
-## 6. Kiểm thử security: token, host đích và thông tin nhạy cảm
+## 6. Security testing: tokens, target hosts, and sensitive data
 
-Mock HTTP server cần cho thấy **đúng credential được đưa vào đúng request**, nhưng không được làm test trở thành nơi lưu bí mật.
+Mock HTTP servers must demonstrate that the **right credential goes onto the right request**, without turning tests into secret stores.
 
-### 6.1. Cùng một client, hai danh tính khác nhau
+### 6.1. One client, two distinct identities
 
-Test quan trọng không chỉ gửi một token. Nó phải sử dụng **cùng `RestClient`/gateway** cho hai request liên tiếp rồi kiểm tra từng header:
+A critical test does not send just a single token. It uses the **same `RestClient`/gateway** for consecutive calls and inspects each header:
 
 ```java
 RestClient.Builder builder = RestClient.builder()
@@ -477,48 +477,48 @@ gateway.get("sku-7", "hn-1", "token-user-B");
 server.verify();
 ```
 
-Đoạn trên dùng các static imports/JUnit fixture ở mục 3 và là **đoạn bổ sung vào test**, không phải một file Java độc lập. Trong ứng dụng đa tenant còn cần test **hai lời gọi đồng thời**, vì một `defaultHeader` hoặc biến mutable trong singleton có thể gây race mà test tuần tự không phát hiện.
+This snippet reuses the static imports/JUnit fixture from section 3 and is an **addition to the test class**, not a standalone Java file. Multi-tenant apps must also test **two concurrent calls**, because a `defaultHeader` or mutable singleton field can cause race conditions missed by sequential tests.
 
-### 6.2. Kiểm thử redirect và SSRF
+### 6.2. Testing redirects and SSRF
 
-- Cấu hình host đích từ allowlist tin cậy, test input kiểu `http://127.0.0.1/`, địa chỉ metadata nội bộ, path chứa `..` hoặc URL có `@` không thể biến thành đích mới.
-- Nếu upstream trả `302 Location: https://other.example.test/collect`, test chính sách client: **không** tự chuyển bearer token/API key sang host khác. Với API không cần redirect, dùng `Redirect.NEVER` hoặc chính sách tương đương.
-- HTTPS production phải xác minh certificate/hostname. Test với server HTTPS và trust store kiểm soát riêng, **không dùng** trust-all TLS hoặc bỏ hostname verification.
-- Khi test `401/403`, không log raw `Authorization`, cookies, JWT claims, body có PII, signed URL hay một response lỗi chứa bí mật. Test có thể assert bằng token **giả**, còn log/trace chỉ ghi route template, status và correlation ID.
+- Configure target hosts from a trusted allowlist; test inputs like `http://127.0.0.1/`, internal metadata addresses, paths containing `..`, or URLs with `@` to ensure they cannot select a new target.
+- If upstream returns `302 Location: https://other.example.test/collect`, test the client policy: **never** forward bearer tokens/API keys to another host. For APIs needing no redirects, use `Redirect.NEVER` or equivalent.
+- Production HTTPS must verify certificates/hostnames. Test with an HTTPS server and controlled test trust store—**never** use trust-all TLS or disable hostname verification.
+- When testing `401/403`, never log raw `Authorization`, cookies, JWT claims, PII bodies, signed URLs, or error bodies containing secrets. Tests can assert **synthetic** tokens, while logs/traces record only route template, status, and correlation ID.
 
-Mock HTTP server **không quyết định authorization** thay server thật. Nó có thể chứng minh client gửi token đúng cơ chế, nhưng chưa chứng minh token có audience/scope hợp lệ hoặc tenant được phép đọc tài nguyên. Cần test riêng với security/provider contract thật khi có khả năng.
+A mock HTTP server **cannot make authorization decisions** on behalf of a real server. It proves the client sends tokens properly, yet cannot prove a token carries valid audience/scope or that a tenant owns the resource. Run dedicated tests against real security/provider contracts where possible.
 
-## 7. Fault injection: lỗi mạng và HTTP phải có test quyết định
+## 7. Fault injection: network and HTTP errors require deterministic tests
 
-### 7.1. Ma trận test lỗi
+### 7.1. Failure test matrix
 
-| Tình huống mock | Điều nên assert |
+| Mock scenario | What to assert |
 | --- | --- |
-| `200` + JSON hợp lệ | URI, headers, DTO, giá trị nghiệp vụ |
-| `200` + JSON lỗi schema/Content-Type không phù hợp | Client báo parse/contract error, không dùng dữ liệu rỗng như thành công |
-| `204 No Content` | Không đọc body JSON khi hợp đồng cho phép vắng body |
-| `400`/`422` | Validation error được ánh xạ; không retry |
-| `401`/`403` | Phân biệt authentication/authorization; không retry vô hạn |
-| `404` + Problem Details | Không nhầm thành socket timeout hay inventory bằng 0 |
-| `409`/`412` | Không tự retry một xung đột nghiệp vụ hoặc ETag cũ |
-| `429`/`503` + `Retry-After` | Retry hữu hạn nếu hợp đồng cho phép; đo số lần request |
-| Server chậm hơn deadline | Hết hạn đúng ngân sách, giải phóng request/response |
-| Socket đóng giữa body hoặc JSON bị cắt | Parse/download lỗi, không trả kết quả thành công một phần |
-| Redirect sang host khác | Không làm lộ token hoặc tự truy cập host ngoài chính sách |
-| Response body rất lớn | Bị chặn bởi giới hạn bytes/buffer, không làm cạn heap |
-| Hai yêu cầu song song | Không trộn headers/token/idempotency key giữa lời gọi |
+| `200` + valid JSON | URI, headers, DTO, business values |
+| `200` + schema-invalid JSON / wrong Content-Type | Client reports parse/contract error, never returns empty data as success |
+| `204 No Content` | Does not read JSON body when contract permits bodyless response |
+| `400`/`422` | Validation error mapped; no retry |
+| `401`/`403` | Authentication vs. authorization distinguished; no infinite retry |
+| `404` + Problem Details | Not confused with socket timeout or zero inventory |
+| `409`/`412` | Does not auto-retry business conflicts or stale ETags |
+| `429`/`503` + `Retry-After` | Finite retry if contract allows; assert exact request count |
+| Server slower than deadline | Expires within budget, releases request/response |
+| Socket closes mid-body or truncated JSON | Parse/download fails, no partial success returned |
+| Redirect to another host | Does not leak tokens or auto-visit off-policy hosts |
+| Oversized response body | Blocked by byte/buffer cap, no heap exhaustion |
+| Two parallel requests | Headers/tokens/idempotency keys never mix between calls |
 
-Test cần tách **connect, pool-acquire, read và total timeout**. Với JDK `BodyHandlers.ofInputStream`, nhận headers/stream không chứng minh body đã đọc xong đúng deadline.
+Tests must separate **connect, pool-acquire, read, and total timeouts**. With JDK `BodyHandlers.ofInputStream`, receiving headers/stream does not prove the body finishes reading within the deadline.
 
-### 7.2. Tránh flaky test khi giả lập delay
+### 7.2. Avoiding flaky tests when simulating delays
 
-Ưu tiên **barrier/latch, delay có cấu hình hoặc socket policy** thay vì dựa vào `Thread.sleep(100)` dễ flaky. Chọn timeout có biên an toàn cho CI.
+Prefer **barriers/latches, configurable delays, or socket policies** instead of `Thread.sleep(100)`, which easily flakes. Pick timeout margins safe for CI.
 
-Khi client dùng Reactor `retryWhen`, kiểm tra **số request thực nhận trên mock server**, không chỉ `StepVerifier` cuối cùng trả kết quả. Dùng virtual time để kiểm tra **backoff operator thuần** khi thích hợp, nhưng không thay thế kiểm thử network thực: virtual clock không điều khiển DNS, TCP hay socket server.
+When clients use Reactor `retryWhen`, assert the **actual request count received by the mock server**, not merely `StepVerifier`'s final output. Use virtual time to test **pure backoff operators** where appropriate, without replacing real network testing: a virtual clock does not drive DNS, TCP, or socket servers.
 
-### 7.3. Retry sau timeout là câu hỏi nghiệp vụ
+### 7.3. Retrying after timeout is a business question
 
-Ví dụ một request tạo lệnh giữ tồn kho:
+Example request reserving inventory:
 
 ```http
 POST /api/reservations HTTP/1.1
@@ -528,25 +528,25 @@ Idempotency-Key: intent-789
 {"sku":"sku-7","quantity":2}
 ```
 
-Mock server có thể **ghi nhận lệnh rồi ngắt kết nối trước response**, sau đó nhận retry. Test cần chứng minh client giữ **cùng `Idempotency-Key`, payload và scope**; nếu được phép retry, không biến một ý định thành hai lệnh mới. Nhưng **mock server chỉ chứng minh client gửi đúng retry**, không thể một mình chứng minh provider thật đã dedup và commit đúng một lần. Cần provider contract/integration tests cho unique constraint, replay, status query và kết quả chưa chắc chắn.
+A mock server can **record the command, drop the connection before responding**, and then receive the retry. Tests must prove the client preserves the **exact `Idempotency-Key`, payload, and scope**; if retries are allowed, one intent never spawns two commands. However, **a mock server only proves the client sends the right retry**—it alone cannot prove the real provider deduplicates and commits once. Add provider contract/integration tests covering unique constraints, replay, status queries, and uncertain outcomes.
 
-Đừng coi lỗi socket là bằng chứng server chưa xử lý request. Phản hồi `504` cũng không phải kết luận operation thất bại. Với lệnh có side effect, cần tra cứu trạng thái hoặc retry theo **hợp đồng idempotency** đã công bố.
+Never treat a socket error as proof the server did not process a request. Neither does `504` prove the operation failed. For side-effecting commands, query status or retry per the published **idempotency contract**.
 
-## 8. Kết nối mock test với OpenAPI và provider contract
+## 8. Connecting mock tests to OpenAPI and provider contracts
 
-Một mock server luôn trả đúng body bạn đã `enqueue` có thể khiến client test “xanh” ngay cả khi provider thật đã đổi từ `totalMinor` sang `amount`. Cần ba lớp bằng chứng:
+A mock server returning whatever body you `enqueue` can keep client tests "green" even after the real provider renames `totalMinor` to `amount`. Three layers of evidence are needed:
 
-1. **Đặc tả OpenAPI**: client expectations và response fixture dựa vào status, request/response schema, required fields, media type, auth requirements và error code đã được phê duyệt.
-2. **Consumer/provider contract verification**: có thể dùng Pact, Spring Cloud Contract hoặc phương án tương đương để provider xác nhận có thể trả response mà consumer còn được hỗ trợ mong đợi.
-3. **Integration/staging test**: kiểm chứng TLS, DNS, gateway headers, auth policy, connection pooling và các behavior không được mock phản ánh đầy đủ.
+1. **OpenAPI specification**: client expectations and response fixtures are grounded in approved statuses, request/response schemas, required fields, media types, auth requirements, and error codes.
+2. **Consumer/provider contract verification**: use Pact, Spring Cloud Contract, or equivalents so the provider verifies it can emit the responses expected by still-supported consumers.
+3. **Integration/staging tests**: verify TLS, DNS, gateway headers, auth policies, connection pooling, and behaviors not fully captured by mocks.
 
-Khi có breaking change, không âm thầm sửa response fixture trong client test cho hợp với server mới. Đầu tiên kiểm tra client nào còn dùng field/status cũ; lập kế hoạch version hoặc chuyển đổi, rồi thay fixtures và assertions khi có bằng chứng đã xử lý tác động.
+When a breaking change occurs, never quietly edit client test fixtures to match the new server. First check which clients still depend on the old field/status; plan versioning or migration, then update fixtures and assertions once impact is handled.
 
-Trong CI, dùng **loopback và port động**, fixture/server mới cho từng test, timeout hữu hạn và shutdown qua `@AfterEach`; không phụ thuộc Internet hoặc credential thật. Dùng JSON matcher thay vì so whitespace, và kiểm tra pool metrics sau các ca timeout. Version hóa fixtures theo baseline của consumer **đang được hỗ trợ**.
+In CI, use **loopback and dynamic ports**, fresh fixtures/servers per test, finite timeouts, and `@AfterEach` shutdown; never depend on the Internet or real credentials. Use JSON matchers rather than whitespace comparisons, and check pool metrics after timeout tests. Version fixtures against **currently supported** consumer baselines.
 
-## 9. Bài tập: một client “pass unit test” nhưng sai HTTP
+## 9. Exercise: a client that "passes unit tests" yet breaks HTTP
 
-**Bối cảnh:** `ReservationGateway` dùng `WebClient` gửi:
+**Context:** `ReservationGateway` uses `WebClient` to send:
 
 ```http
 POST /api/reservations HTTP/1.1
@@ -557,27 +557,26 @@ Idempotency-Key: intent-42
 {"sku":"sku-7","quantity":2}
 ```
 
-Client hiện tại tạo lại idempotency key sau mỗi timeout, dùng `defaultHeader` chứa token của user đầu tiên, và coi mọi `404` là số lượng tồn bằng `0`.
+The current client regenerates its idempotency key after every timeout, puts the first user's token in `defaultHeader`, and treats every `404` as stock quantity `0`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Thiết kế mock server assertions cho **method, URL, content type, auth, key và JSON body**.
-2. Viết trường hợp `201 Created` có `Location: /api/reservations/res-42` và phản hồi JSON hợp lệ.
-3. Giả lập `404 application/problem+json`, `503 Retry-After: 2`, và mất response sau khi server nhận `POST`. Client phải phản ứng ra sao?
-4. Dùng hai user gọi cùng singleton client; chứng minh token không bị trộn. Nêu thêm một test auth/scope ở provider thật mà mock client không thay thế được.
-5. Giải thích vì sao `StepVerifier.expectNextCount(1)` mà không xem `RecordedRequest` **chưa đủ** để khẳng định HTTP client đúng.
+1. Design mock server assertions for **method, URL, content type, auth, key, and JSON body**.
+2. Write a `201 Created` case with `Location: /api/reservations/res-42` and a valid JSON response.
+3. Simulate `404 application/problem+json`, `503 Retry-After: 2`, and a dropped response after the server accepts `POST`. How should the client react?
+4. Have two users call the same singleton client; prove tokens do not mix. Name one real-provider auth/scope test that client mocks cannot replace.
+5. Explain why `StepVerifier.expectNextCount(1)` without inspecting `RecordedRequest` is **insufficient** to prove the HTTP client is right.
 
-**Hướng giải:** response/mock được xếp hàng theo từng request, assertions kiểm tra `POST`, path, JSON fields, `Authorization` và **`Idempotency-Key` ổn định**. Với `201`, kiểm tra `Location` và DTO; `404` phải ánh xạ đúng lỗi tài nguyên, không tự diễn giải thành hết hàng. Với `503`, retry chỉ khi được hợp đồng cho phép, giới hạn số lần và deadline, tuân thủ `Retry-After`. Mất response sau commit là **UNKNOWN**: cùng key/payload và tra cứu operation/replay. Token được gắn từng lời gọi; mock chỉ kiểm tra header đã gửi, còn provider phải xác minh chữ ký/audience/scope/tenant.
+**Solution guide:** responses/mocks are queued per request; assertions verify `POST`, path, JSON fields, `Authorization`, and a **stable `Idempotency-Key`**. On `201`, check `Location` and DTO; `404` must map to a resource error rather than out-of-stock. On `503`, retry only if allowed by contract within attempt and deadline limits, honoring `Retry-After`. Dropped response after commit is **UNKNOWN**: reuse key/payload and query operation/replay. Tokens attach per call; mocks only check sent headers, whereas providers must verify signatures/audience/scope/tenant.
 
-## 10. Checklist và kết luận
+## 10. Checklist and conclusion
 
-- [ ] Không chỉ mock gateway: có test **client thật phát request HTTP** hoặc request adapter Spring.
-- [ ] Assert target URI, method, query, headers cần thiết, media type và cấu trúc JSON.
-- [ ] Kiểm tra `200/201/204`, các nhóm lỗi `4xx/5xx`, `Problem Details`, timeout và response bị cắt.
-- [ ] Token/key theo từng request, không tiết lộ credential qua redirect, logs hoặc singleton mutable state.
-- [ ] Retry hữu hạn, không thay idempotency key/payload sau timeout; biết giới hạn của mock server.
-- [ ] Đóng response stream và server test, giới hạn port/connection/timer; CI ổn định.
-- [ ] Có provider contract verification và integration tests cho TLS/auth/gateway khi cần.
+- [ ] Do not mock only the gateway: include tests where the **real client sends HTTP requests** or exercises the Spring request adapter.
+- [ ] Assert target URI, method, query, required headers, media type, and JSON structure.
+- [ ] Cover `200/201/204`, `4xx/5xx` groups, `Problem Details`, timeouts, and truncated responses.
+- [ ] Scope tokens/keys per request; never leak credentials via redirects, logs, or mutable singleton state.
+- [ ] Bound retries, preserve idempotency key/payload after timeouts, and recognize mock server limits.
+- [ ] Close response streams and test servers, bound ports/connections/timers, and keep CI deterministic.
+- [ ] Add provider contract verification and integration tests for TLS/auth/gateways where needed.
 
-**Ghi nhớ:** mock một method Java chỉ kiểm thử người **sử dụng** client; mock HTTP server cho phép kiểm thử **thông điệp mà client thực sự gửi và nhận**. `MockRestServiceServer` tốt cho hợp đồng Spring nhanh; server loopback như `MockWebServer` hay JDK `HttpServer` giúp kiểm tra transport thực. Kết hợp với provider verification để tránh tạo một bộ test hoàn hảo chỉ trên dữ liệu giả.
-
+**Remember:** mocking a Java method only tests the client's **caller**; a mock HTTP server lets you test the **messages the client actually sends and receives**. `MockRestServiceServer` is great for fast Spring contract checks; loopback servers like `MockWebServer` or JDK `HttpServer` test real transport. Pair them with provider verification to avoid a green test suite built entirely on fake data.

@@ -1,10 +1,10 @@
-# Criteria API cho truy vấn được xây dựng bằng mã Java trong Hibernate
+# Criteria API for Queries Built with Java Code in Hibernate
 
-Trong ứng dụng Hibernate/Jakarta Persistence, rất nhiều truy vấn có cấu trúc cố định: lấy đơn hàng theo mã, tìm khách hàng theo email, đếm các đơn đã thanh toán. Với các tình huống đó, JPQL hoặc HQL dạng chuỗi thường dễ viết và dễ đọc. Nhưng một màn hình tìm kiếm nâng cao có thể có hàng chục tiêu chí tùy chọn: tên khách hàng, khoảng thời gian, tổng tiền tối thiểu/tối đa, trạng thái đơn, phương thức sắp xếp và phân trang. Việc ghép chuỗi HQL thủ công trong những tình huống như vậy dễ dẫn tới lỗi dấu cách, ngoặc, đặt tên tham số hoặc logic `AND/OR`.
+In Hibernate/Jakarta Persistence applications, many queries have a fixed structure: fetching an order by ID, finding a customer by email, counting paid orders. For those scenarios, string-based JPQL or HQL is usually easy to write and read. However, an advanced search screen can have dozens of optional criteria: customer name, date range, minimum/maximum total amount, order status, sort order, and pagination. Manually concatenating HQL strings in such situations easily leads to errors with whitespace, parentheses, parameter naming, or `AND/OR` logic.
 
-**Jakarta Persistence Criteria API** cho phép biểu diễn câu truy vấn bằng **các đối tượng Java** thay vì một chuỗi truy vấn hoàn chỉnh. Hibernate là JPA provider sẽ tiếp nhận cây biểu thức Criteria, diễn giải mapping entity và sinh SQL cho Dialect cơ sở dữ liệu đang dùng.
+**Jakarta Persistence Criteria API** allows representing a query using **Java objects** instead of a complete query string. Hibernate, as the JPA provider, receives the Criteria expression tree, interprets the entity mappings, and generates SQL for the configured database Dialect.
 
-Một truy vấn Criteria điển hình:
+A typical Criteria query:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -22,7 +22,7 @@ List<PurchaseOrder> results =
         entityManager.createQuery(cq).getResultList();
 ```
 
-Đây là cách diễn đạt tương đương về ý tưởng với JPQL:
+This is conceptually equivalent to JPQL:
 
 ```jpql
 select o
@@ -31,11 +31,11 @@ where o.status = :status
 order by o.createdAt desc
 ```
 
-Criteria API không phải một database engine khác. Nó là **cách xây dựng truy vấn có cấu trúc**; sau cùng Hibernate vẫn biên dịch thành SQL. Bài học này đi từ ví dụ cơ bản tới truy vấn động, phép nối, DTO projection, aggregate, subquery, phân trang, bulk update/delete, type-safe metamodel và các giới hạn cần lưu ý trong hệ thống thực tế.
+The Criteria API is not a different database engine. It is a **way of building structured queries**; ultimately, Hibernate still compiles it to SQL. This lesson progresses from basic examples to dynamic queries, joins, DTO projections, aggregates, subqueries, pagination, bulk update/delete, type-safe metamodel, and important limitations in real-world systems.
 
-## 1. Khi nào nên dùng Criteria API?
+## 1. When Should You Use the Criteria API?
 
-Một API tìm kiếm đơn hàng nhận yêu cầu như sau:
+An order search API receives a request like this:
 
 ```text
 GET /orders
@@ -50,7 +50,7 @@ GET /orders
     &size=20
 ```
 
-Người dùng có thể bỏ qua bất kỳ tham số nào. Tùy tổ hợp, câu `WHERE` phải thay đổi. Criteria API phù hợp vì ứng dụng có thể thêm `Predicate` theo điều kiện:
+The user can omit any parameter. Depending on the combination, the `WHERE` clause must change. The Criteria API fits well because the application can conditionally add `Predicate` instances:
 
 ```java
 List<Predicate> conditions = new ArrayList<>();
@@ -68,23 +68,23 @@ if (minTotal != null) {
 cq.where(conditions.toArray(Predicate[]::new));
 ```
 
-Ưu điểm là không phải nối những đoạn văn bản `" and ..."` và nhớ gắn ngoặc cho từng biểu thức.
+The advantage is not having to concatenate `" and ..."` text fragments and track parentheses for every expression.
 
-### 1.1. So sánh các lựa chọn
+### 1.1. Comparing the Options
 
-| Cách truy vấn | Điểm mạnh | Cần cân nhắc |
+| Query Approach | Strengths | Considerations |
 |---|---|---|
-| JPQL/HQL dạng chuỗi | Ngắn gọn cho query ổn định; dễ nhìn toàn bộ logic | Nhiều tiêu chí động có thể khiến việc ghép chuỗi phức tạp |
-| Criteria API | Tạo query theo nhánh Java; tái sử dụng builder/predicate; hỗ trợ static metamodel | Code thường dài; các bước tạo cây query khó đọc nếu không tách hàm |
-| Spring Data Specifications | Đóng gói các predicate Criteria có thể kết hợp | Cần Spring Data JPA; query count, fetch và pagination vẫn phải hiểu |
-| Derived query methods | Rất ngắn cho tiêu chí đơn giản | Tên method dài, khó diễn tả biểu thức phức tạp |
-| Native SQL | Tận dụng tính năng vendor-specific và optimizer hint | Giảm portability; mapping kết quả, đồng bộ context và bảo mật cần rõ |
+| String-based JPQL/HQL | Concise for stable queries; easy to see full logic | Many dynamic criteria can make string concatenation complex |
+| Criteria API | Builds queries via Java branches; reusable builders/predicates; supports static metamodel | Code is often verbose; query tree construction steps can be hard to read without helper methods |
+| Spring Data Specifications | Encapsulates composable Criteria predicates | Requires Spring Data JPA; count queries, fetching, and pagination still must be understood |
+| Derived query methods | Very short for simple criteria | Long method names, difficult to express complex expressions |
+| Native SQL | Leverages vendor-specific features and optimizer hints | Reduces portability; result mapping, context synchronization, and security must be explicit |
 
-Không phải cứ có hai điều kiện lọc là bắt buộc dùng Criteria. Chọn công cụ có chi phí bảo trì phù hợp với **mức độ biến đổi của câu truy vấn**.
+Having two filter conditions does not automatically require Criteria. Choose the tool whose maintenance cost matches **how much the query varies**.
 
-## 2. Mô hình entity dùng xuyên suốt bài
+## 2. Entity Model Used Throughout the Lesson
 
-Giả sử ứng dụng bán hàng có khách hàng và đơn hàng. Bảng SQL minh họa:
+Suppose a sales application has customers and orders. Illustrative SQL tables:
 
 ```sql
 CREATE TABLE customer (
@@ -106,7 +106,7 @@ CREATE INDEX idx_order_status_created
     ON purchase_order(status, created_at);
 ```
 
-Mô hình Java sử dụng Jakarta Persistence:
+Java model using Jakarta Persistence:
 
 ```java
 import jakarta.persistence.*;
@@ -174,9 +174,9 @@ public class PurchaseOrder {
 }
 ```
 
-Ví dụ có thể đặt các class trong file riêng, với `public enum` và `public class` theo quy tắc Java. Những snippet về Criteria ở các phần sau giả định đã có `EntityManager entityManager` được quản lý đúng lifecycle và transaction khi cần.
+In practice, classes can be placed in separate files, with `public enum` and `public class` following Java rules. The Criteria snippets in later sections assume an `EntityManager entityManager` managed with the proper lifecycle and transaction when needed.
 
-### 2.1. Mối liên hệ entity và bảng
+### 2.1. Entity and Table Relationships
 
 ```mermaid
 erDiagram
@@ -195,30 +195,30 @@ erDiagram
     }
 ```
 
-Criteria biểu diễn `root.get("totalAmount")` theo **tên thuộc tính Java**, không dùng tên cột `total_amount`. Hibernate kết hợp mapping để biết cột SQL tương ứng.
+Criteria expresses `root.get("totalAmount")` using the **Java attribute name**, not the `total_amount` column name. Hibernate combines this with the mapping to determine the corresponding SQL column.
 
-## 3. Các thành phần chính của Criteria API
+## 3. Core Components of the Criteria API
 
-Những kiểu cần nắm:
+Types to know:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `CriteriaBuilder` | Factory tạo query, predicate, biểu thức, phép toán và aggregate |
-| `CriteriaQuery<T>` | Cây query SELECT cùng kiểu kết quả `T` |
-| `Root<X>` | Root entity xuất hiện trong `FROM` |
-| `Path<X>` | Đường dẫn đến thuộc tính persistent |
-| `Expression<T>` | Giá trị/biểu thức có kiểu để dùng trong phép toán |
-| `Predicate` | Biểu thức điều kiện Boolean |
-| `Join<Z, X>` | Association join từ entity `Z` sang `X` |
-| `Fetch<Z, X>` | Yêu cầu fetch association, không nhất thiết là join để lọc |
-| `Selection<T>` | Biểu thức xuất hiện ở `SELECT` |
-| `Order` | `ORDER BY` tăng/giảm |
-| `Subquery<T>` | Truy vấn lồng bên trong query khác |
-| `CriteriaUpdate<T>` | Bulk UPDATE bằng cây Criteria |
-| `CriteriaDelete<T>` | Bulk DELETE bằng cây Criteria |
-| `TypedQuery<T>` | Truy vấn có thể bind parameter và thực thi để nhận kết quả `T` |
+| `CriteriaBuilder` | Factory for creating queries, predicates, expressions, operations, and aggregates |
+| `CriteriaQuery<T>` | SELECT query tree with result type `T` |
+| `Root<X>` | Root entity appearing in `FROM` |
+| `Path<X>` | Path to a persistent attribute |
+| `Expression<T>` | Typed value/expression usable in operations |
+| `Predicate` | Boolean conditional expression |
+| `Join<Z, X>` | Association join from entity `Z` to `X` |
+| `Fetch<Z, X>` | Request to fetch an association, not necessarily a join for filtering |
+| `Selection<T>` | Expression appearing in `SELECT` |
+| `Order` | Ascending/descending `ORDER BY` specification |
+| `Subquery<T>` | Nested query inside another query |
+| `CriteriaUpdate<T>` | Bulk UPDATE via a Criteria tree |
+| `CriteriaDelete<T>` | Bulk DELETE via a Criteria tree |
+| `TypedQuery<T>` | Query capable of binding parameters and executing to return results of type `T` |
 
-Hãy nhìn luồng xử lý:
+Look at the processing flow:
 
 ```mermaid
 flowchart LR
@@ -231,11 +231,11 @@ flowchart LR
     G --> H["Entity / DTO / Tuple results"]
 ```
 
-**Criteria API tạo ra một abstract query**, không phải một câu SQL đã được thực thi. Lệnh `entityManager.createQuery(criteria)` tạo object truy vấn; lệnh `getResultList()`, `getSingleResult()` hoặc `executeUpdate()` mới thực thi theo đường tương ứng.
+**The Criteria API builds an abstract query**, not an already-executed SQL statement. Calling `entityManager.createQuery(criteria)` creates the query object; calling `getResultList()`, `getSingleResult()`, or `executeUpdate()` executes it along the corresponding path.
 
-## 4. Truy vấn SELECT đơn giản bằng `CriteriaQuery`
+## 4. Simple SELECT Queries with `CriteriaQuery`
 
-Lấy đơn hàng theo trạng thái:
+Fetch orders by status:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -260,16 +260,16 @@ TypedQuery<PurchaseOrder> typedQuery =
 List<PurchaseOrder> orders = typedQuery.getResultList();
 ```
 
-Các bước:
+Steps:
 
-1. Lấy `CriteriaBuilder` từ `EntityManager`.
-2. Tạo `CriteriaQuery<PurchaseOrder>`, xác định kiểu kết quả.
-3. Thêm root `PurchaseOrder` từ `FROM`.
-4. Chọn root, đặt điều kiện `status = PAID`.
-5. Chuyển cây Criteria thành `TypedQuery`.
-6. Thực thi và nhận các entity managed trong persistence context hiện tại.
+1. Obtain `CriteriaBuilder` from `EntityManager`.
+2. Create `CriteriaQuery<PurchaseOrder>`, specifying the result type.
+3. Add the `PurchaseOrder` root in `FROM`.
+4. Select the root and set the condition `status = PAID`.
+5. Convert the Criteria tree into a `TypedQuery`.
+6. Execute and receive managed entities in the current persistence context.
 
-SQL minh họa có thể tương đương:
+Illustrative equivalent SQL:
 
 ```sql
 SELECT o.id, o.customer_id, o.status,
@@ -278,22 +278,22 @@ FROM purchase_order o
 WHERE o.status = ?;
 ```
 
-SQL cuối cùng tùy dialect, mapping, fetch plan và Hibernate version.
+The final SQL depends on the dialect, mapping, fetch plan, and Hibernate version.
 
-### 4.1. Đường dẫn thuộc tính `Path`
+### 4.1. Attribute Paths `Path`
 
 ```java
 Path<OrderStatus> status = order.get("status");
 Path<BigDecimal> total = order.get("totalAmount");
 ```
 
-Phương thức `get(String)` nhận **tên persistent attribute trong entity**, không phải tên cột SQL. Lỗi chính tả như `"total_amount"` thay cho `"totalAmount"` có thể chỉ được phát hiện khi query được build/biên dịch ở runtime. Static metamodel ở phần sau giúp giảm rủi ro này.
+The `get(String)` method accepts the **persistent attribute name in the entity**, not the SQL column name. Typos such as `"total_amount"` instead of `"totalAmount"` might only be detected when the query is built/compiled at runtime. The static metamodel covered later helps reduce this risk.
 
-## 5. Các loại điều kiện với `CriteriaBuilder`
+## 5. Types of Conditions with `CriteriaBuilder`
 
-Criteria API cung cấp nhiều phép toán.
+The Criteria API provides many operations.
 
-### 5.1. Bằng, khác và NULL
+### 5.1. Equality, Inequality, and NULL
 
 ```java
 Predicate isPaid =
@@ -306,11 +306,11 @@ Predicate noCustomerName =
     cb.isNull(order.get("customer").get("fullName"));
 ```
 
-Ví dụ `isNull` ở trên chủ yếu minh họa API; mapping thực tế yêu cầu customer và tên customer không null. Không nên kỳ vọng query đó có kết quả hợp lệ trong schema đã mô tả.
+The `isNull` example above primarily illustrates the API; the actual mapping requires customer and customer name to be non-null. You should not expect that query to yield valid results in the described schema.
 
-**Không dùng `cb.equal(path, null)` để thay cho `IS NULL`** khi muốn biểu đạt null semantics có chủ đích. SQL `= NULL` không tương đương `IS NULL`. Dùng `cb.isNull(path)` hoặc `cb.isNotNull(path)`.
+**Do not use `cb.equal(path, null)` as a substitute for `IS NULL`** when you want intentional null semantics. SQL `= NULL` is not equivalent to `IS NULL`. Use `cb.isNull(path)` or `cb.isNotNull(path)`.
 
-### 5.2. So sánh số và ngày giờ
+### 5.2. Numeric and Date/Time Comparisons
 
 ```java
 Predicate minTotal = cb.greaterThanOrEqualTo(
@@ -324,9 +324,9 @@ Predicate beforeDate = cb.lessThan(
 );
 ```
 
-Có thể dùng `lessThanOrEqualTo`, `greaterThan` và `between` theo điều kiện nghiệp vụ. Chú ý tính bao gồm của ranh giới thời gian.
+You can use `lessThanOrEqualTo`, `greaterThan`, and `between` depending on business rules. Pay attention to the inclusivity of time boundaries.
 
-### 5.3. Kết hợp AND, OR và NOT
+### 5.3. Combining AND, OR, and NOT
 
 ```java
 Predicate paid = cb.equal(
@@ -347,21 +347,21 @@ Predicate expensive = cb.greaterThan(
 query.where(cb.and(activeStatus, expensive));
 ```
 
-Ý nghĩa:
+Meaning:
 
 ```text
 (status = PAID OR status = SHIPPED)
 AND totalAmount > 1000000
 ```
 
-Dùng cấu trúc `cb.and`/`cb.or` để thể hiện thứ tự logic thay vì nối chuỗi và lo dấu ngoặc.
+Use `cb.and`/`cb.or` structuring to express logical precedence instead of concatenating strings and worrying about parentheses.
 
-### 5.4. `conjunction()` và `disjunction()`
+### 5.4. `conjunction()` and `disjunction()`
 
-- `cb.conjunction()` là predicate đúng khi không có điều kiện con, hữu ích để bắt đầu chuỗi `AND` động.
-- `cb.disjunction()` là predicate sai khi không có điều kiện con, hữu ích cho một nhánh `OR` động mà trường hợp trống phải không khớp gì.
+- `cb.conjunction()` is a predicate that evaluates to true when it has no child conditions, useful for starting a dynamic `AND` chain.
+- `cb.disjunction()` is a predicate that evaluates to false when it has no child conditions, useful for a dynamic `OR` branch where the empty case should match nothing.
 
-Ví dụ:
+Example:
 
 ```java
 Predicate all = cb.conjunction();
@@ -381,11 +381,11 @@ if (minTotal != null) {
 }
 ```
 
-Với nhiều filter, dùng `List<Predicate>` thường dễ nhìn và dễ kiểm thử hơn so với lồng nhiều lần `cb.and`.
+With many filters, using a `List<Predicate>` is usually easier to read and test than deeply nesting `cb.and`.
 
-## 6. Xây dựng truy vấn động từ các filter tùy chọn
+## 6. Building Dynamic Queries from Optional Filters
 
-Giả sử request đã được parse/validate thành kiểu Java:
+Suppose the request has already been parsed/validated into a Java type:
 
 ```java
 public record OrderSearch(
@@ -399,7 +399,7 @@ public record OrderSearch(
 ) {}
 ```
 
-Có thể viết một hàm tìm kiếm:
+You can write a search method:
 
 ```java
 public List<PurchaseOrder> search(
@@ -502,7 +502,7 @@ private static String escapeLike(String value) {
 }
 ```
 
-Các import liên quan:
+Related imports:
 
 ```java
 import jakarta.persistence.criteria.Join;
@@ -512,22 +512,22 @@ import java.util.ArrayList;
 import java.util.Locale;
 ```
 
-Các lưu ý trong ví dụ:
+Notes on the example:
 
-- Chỉ thêm predicate khi filter được cung cấp.
-- Giá trị `status` là enum hợp lệ, không ghép thành HQL text.
-- `toExclusive` là ranh giới trên không bao gồm; phù hợp với khoảng thời gian `[from, to)`.
-- Dùng `Locale.ROOT` để lowercase phía Java ổn định hơn so với phụ thuộc locale người dùng.
-- `escapeLike` ngăn ký tự `%` và `_` từ input trở thành wildcard ngoài ý định; `'!'` là escape character dùng với `CriteriaBuilder.like`.
-- Sắp xếp thêm `id` làm tie-breaker để phân trang có thứ tự xác định.
-- Giới hạn page size và kiểm tra overflow thay vì cho phép offset lớn không kiểm soát.
-- Code chưa làm gì với `customerName` khi không có giá trị, nên không tạo join không cần thiết.
+- Predicates are only added when the filter is provided.
+- The `status` value is a valid enum, not concatenated into HQL text.
+- `toExclusive` is an exclusive upper bound; suitable for `[from, to)` time intervals.
+- Using `Locale.ROOT` makes Java-side lowercasing consistent instead of depending on the user's locale.
+- `escapeLike` prevents `%` and `_` characters from the input from acting as unintended wildcards; `'!'` is the escape character used with `CriteriaBuilder.like`.
+- Adding `id` as a tie-breaker in sorting makes pagination order deterministic.
+- Caps page size and checks for overflow instead of allowing uncontrolled large offsets.
+- The code does nothing with `customerName` when absent, avoiding unnecessary joins.
 
-**Đây là ví dụ xây dựng truy vấn động, không phải service hoàn chỉnh.** Ứng dụng thực tế còn cần validate `minTotal <= maxTotal`, múi giờ, quyền truy cập dữ liệu và error handling.
+**This is an example of building a dynamic query, not a complete service.** A real-world application also needs validation for `minTotal <= maxTotal`, timezones, data access permissions, and error handling.
 
-### 6.1. Vì sao dùng khoảng thời gian nửa mở?
+### 6.1. Why Use Half-Open Time Intervals?
 
-Nếu muốn lọc các đơn từ ngày 01/01 đến hết ngày 31/01, thay vì dùng `23:59:59.999` với độ chính xác có thể khác ở database, chuyển thành:
+If you want to filter orders from January 1st through the end of January 31st, instead of using `23:59:59.999` whose precision may differ in the database, convert to:
 
 ```java
 LocalDateTime fromInclusive =
@@ -537,27 +537,27 @@ LocalDateTime toExclusive =
     LocalDate.of(2026, 2, 1).atStartOfDay();
 ```
 
-Rồi dùng `createdAt >= from` và `createdAt < to`. Cách này thường dễ lý giải hơn khi field có độ chính xác microsecond/nanosecond hoặc khi database rounding timestamp.
+Then use `createdAt >= from` and `createdAt < to`. This approach is usually easier to reason about when fields have microsecond/nanosecond precision or when the database rounds timestamps.
 
-Nếu dữ liệu lưu timezone-aware, phải chuẩn hóa các giá trị từ request sang múi giờ/instant nhất quán trước khi áp dụng filter.
+If data is stored timezone-aware, request values must be normalized to a consistent timezone/instant before applying the filter.
 
-## 7. Không có filter thì `where` xử lý thế nào?
+## 7. How Does `where` Behave When There Are No Filters?
 
-Nếu `predicates` trống:
+If `predicates` is empty:
 
 ```java
 cq.where(predicates.toArray(Predicate[]::new));
 ```
 
-Theo API Criteria, gọi `where` với tập predicate rỗng loại bỏ những restriction trước đó. Khi query mới vừa tạo, nó tương đương không giới hạn hàng bởi `WHERE`.
+According to the Criteria API, calling `where` with an empty predicate set removes previous restrictions. On a newly created query, it corresponds to not restricting rows via `WHERE`.
 
-Vì vậy cần hiểu yêu cầu nghiệp vụ:
+Therefore, you must understand the business requirements:
 
-- Một API tìm kiếm công khai có thể không được phép trả **mọi** đơn hàng khi người dùng bỏ hết filter.
-- Một trang admin có thể chấp nhận trả trang đầu của mọi đơn, nhưng phải có pagination và authorization.
-- Với hệ thống multi-tenant, predicate theo tenant phải được áp dụng bất kể input có filter hay không.
+- A public search API might not be allowed to return **every** order when the user leaves all filters blank.
+- An admin page might allow returning the first page of all orders, provided pagination and authorization are enforced.
+- In a multi-tenant system, the tenant predicate must be applied regardless of whether the input has filters.
 
-Không chỉ dựa vào filter từ client cho authorization. Ví dụ:
+Do not rely solely on client-supplied filters for authorization. For example:
 
 ```java
 predicates.add(cb.equal(
@@ -566,11 +566,11 @@ predicates.add(cb.equal(
 ));
 ```
 
-Dòng trên giả định entity Customer có mapped attribute `tenantId` nếu ứng dụng thiết kế multi-tenant. **Đây là quy tắc phải được kiểm soát ở server**, không phải chỉ thêm khi client gửi tenantId.
+The line above assumes the Customer entity has a mapped `tenantId` attribute if the application is designed for multi-tenancy. **This is a rule that must be enforced on the server**, not merely added when the client sends a tenantId.
 
-## 8. ParameterExpression và parameter binding
+## 8. ParameterExpression and Parameter Binding
 
-Criteria API cho phép dùng literal hoặc `ParameterExpression<T>`. Với những query cần tái sử dụng ý tưởng hoặc truyền tham số tường minh, parameter object giúp chỉ rõ kiểu:
+The Criteria API allows using literals or `ParameterExpression<T>`. For queries whose structure you want to conceptualize as reusable or where parameters should be passed explicitly, parameter objects make types explicit:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -592,24 +592,24 @@ List<PurchaseOrder> results =
                  .getResultList();
 ```
 
-Lợi ích:
+Benefits:
 
-- Không phải chèn giá trị request trực tiếp vào text HQL/SQL.
-- Kiểu tham số được thể hiện rõ.
-- Phân tách cấu trúc query với dữ liệu thực thi.
-- Giảm rủi ro injection liên quan giá trị nhập khi sử dụng bind đúng.
+- No need to embed request values directly into HQL/SQL text.
+- Parameter types are explicitly declared.
+- Separates query structure from execution data.
+- Reduces value-related injection risks when bound properly.
 
-Nhưng **Criteria API không tự bảo vệ mọi hình thức injection hoặc misuse**. Nếu cho phép client chỉ định trực tiếp tên field/function hoặc SQL fragment do ứng dụng dùng để xây cây, vẫn phải whitelist và kiểm tra quyền.
+However, **the Criteria API does not automatically protect against all forms of injection or misuse**. If you allow clients to directly specify field/function names or SQL fragments used by the application to build the tree, you still need whitelisting and authorization checks.
 
-### 8.1. Có thể tái sử dụng CriteriaQuery giữa request không?
+### 8.1. Can a CriteriaQuery Be Reused Across Requests?
 
-Không nên coi một `CriteriaQuery`/`Root`/`Predicate` là template mutable thread-safe để chia sẻ toàn ứng dụng. Đơn giản nhất là xây query mới cho mỗi request/operation, dùng các helper thuần để tạo predicate.
+Do not treat a `CriteriaQuery`/`Root`/`Predicate` as a thread-safe mutable template to share application-wide. The simplest approach is to construct a new query per request/operation, using pure helpers to create predicates.
 
-`CriteriaBuilder` có thể lấy từ EntityManager/EntityManagerFactory theo API tương ứng; tuy nhiên không chia sẻ `EntityManager` giữa các thread. Ranh giới an toàn vẫn là transaction/persistence context được framework quản lý.
+`CriteriaBuilder` can be obtained from EntityManager/EntityManagerFactory via the respective API; however, do not share an `EntityManager` across threads. The safe boundary remains the transaction/persistence context managed by the framework.
 
-## 9. Join association bằng Criteria
+## 9. Joining Associations with Criteria
 
-Để tìm order theo tên khách hàng, phải truy cập association `PurchaseOrder.customer`.
+To search orders by customer name, you must access the `PurchaseOrder.customer` association.
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -632,7 +632,7 @@ List<PurchaseOrder> results =
     entityManager.createQuery(cq).getResultList();
 ```
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ```sql
 SELECT o.*
@@ -641,28 +641,28 @@ JOIN customer c ON c.id = o.customer_id
 WHERE LOWER(c.full_name) LIKE '%an%';
 ```
 
-Ở đây `Join<PurchaseOrder, Customer>` biểu diễn association từ order sang customer. Khi truy cập bằng mapping, Hibernate quyết định join condition từ khóa ngoại; ứng dụng không cần ghép `o.customer_id = c.id` bằng chuỗi.
+Here `Join<PurchaseOrder, Customer>` represents the association from order to customer. When accessed via the mapping, Hibernate determines the join condition from the foreign key; the application does not need to concatenate `o.customer_id = c.id` as a string.
 
-### 9.1. Inner join và left join
+### 9.1. Inner Join vs. Left Join
 
-`JoinType.INNER` yêu cầu có association khớp; `JoinType.LEFT` có thể giữ root ngay cả khi association không tồn tại.
+`JoinType.INNER` requires a matching association; `JoinType.LEFT` can retain the root even when the association does not exist.
 
 ```java
 Join<PurchaseOrder, Customer> customer =
     order.join("customer", JoinType.LEFT);
 ```
 
-Tuy nhiên, nếu sau đó đặt điều kiện ở `WHERE` như:
+However, if you subsequently place a condition in `WHERE` like:
 
 ```java
 cq.where(cb.equal(customer.get("fullName"), "An"));
 ```
 
-thì các root không có customer sẽ bị loại vì predicate không khớp với NULL của outer join. Nhiều trường hợp `LEFT JOIN` kết hợp `WHERE` thực tế có kết quả như inner join đối với điều kiện trên bảng bên phải.
+then roots without a customer will be excluded because the predicate does not match the NULL produced by the outer join. In many cases, `LEFT JOIN` combined with `WHERE` effectively produces inner-join-like results for conditions on the right-hand table.
 
-### 9.2. `join.on(...)` khác `where(...)`
+### 9.2. `join.on(...)` vs. `where(...)`
 
-Nếu muốn giữ root và chỉ giới hạn những hàng association được join, dùng `on` khi phù hợp:
+If you want to keep the root and only restrict which joined association rows match, use `on` where appropriate:
 
 ```java
 Join<Customer, PurchaseOrder> orders =
@@ -673,7 +673,7 @@ orders.on(
 );
 ```
 
-Ví dụ đếm số đơn PAID của mọi customer, kể cả customer không có đơn paid:
+Example counting PAID orders for every customer, including customers with no paid orders:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -693,11 +693,11 @@ cq.multiselect(
 cq.groupBy(c.get("id"));
 ```
 
-Điều kiện `status = PAID` nằm ở `ON`, nên customer không có order PAID vẫn xuất hiện với count bằng 0. Nếu chuyển điều kiện ấy thành `WHERE` mà không xử lý thêm, các customer không có order khớp có thể biến mất.
+The `status = PAID` condition is in `ON`, so customers without a PAID order still appear with a count of 0. If you move that condition into `WHERE` without special handling, customers without matching orders can disappear.
 
-## 10. Join collection và hiện tượng trùng root
+## 10. Collection Joins and Root Duplication
 
-Nếu query root `Customer` rồi join collection `orders`:
+If you query root `Customer` and join the `orders` collection:
 
 ```java
 CriteriaQuery<Customer> cq =
@@ -712,27 +712,27 @@ cq.select(customer)
   .where(cb.equal(order.get("status"), OrderStatus.PAID));
 ```
 
-Một customer có ba order PAID có thể tạo ba hàng SQL trong phép join. Tùy query và Hibernate version, danh sách kết quả root có thể được xử lý duplicate theo các quy tắc khác nhau.
+A customer with three PAID orders can produce three SQL rows in the join. Depending on the query and Hibernate version, duplicate root results may be handled according to different rules.
 
-Khi muốn một customer duy nhất trong kết quả logic:
+When you want each customer once in the logical result:
 
 ```java
 cq.select(customer).distinct(true);
 ```
 
-Nhưng `distinct(true)` không loại bỏ chi phí join và SQL rows trước khi deduplicate. Nếu chỉ cần biết customer có order PAID hay không, `EXISTS` subquery có thể diễn đạt tốt hơn và tránh nhân hàng root.
+However, `distinct(true)` does not eliminate the cost of the join and SQL rows prior to deduplication. If you only need to know whether a customer has a PAID order, an `EXISTS` subquery can express this better and avoid multiplying root rows.
 
-### 10.1. Không tạo join lặp một cách vô tình
+### 10.1. Avoid Accidentally Creating Duplicate Joins
 
-Nếu các helper filter mỗi lần gọi `root.join("orders")` mà không phối hợp, query có thể chứa nhiều join đến cùng collection, tạo tích số hàng ngoài ý định.
+If filter helpers each call `root.join("orders")` without coordinating, the query can end up with multiple joins to the same collection, creating an unintended row multiplication.
 
-Khi nhiều predicate phụ thuộc cùng association, có thể tạo join một lần rồi truyền `Join` vào helper hoặc dùng hàm quản lý join phù hợp. Đừng kết luận mọi join trùng alias sẽ tự được Hibernate loại bỏ.
+When multiple predicates depend on the same association, you can create the join once and pass the `Join` to helpers or use an appropriate join-management helper. Do not assume all duplicate joins will automatically be eliminated by Hibernate.
 
-## 11. `fetch(...)` khác `join(...)`
+## 11. `fetch(...)` vs. `join(...)`
 
-`join` xây association để lọc/nhóm/sắp xếp. `fetch` yêu cầu dữ liệu association được tải cùng root theo fetch plan.
+`join` builds an association for filtering/grouping/sorting. `fetch` requests that association data be loaded along with the root as part of the fetch plan.
 
-Ví dụ lấy order cùng customer để xây DTO từ managed entity:
+Example fetching orders with their customers to build DTOs from managed entities:
 
 ```java
 CriteriaQuery<PurchaseOrder> cq =
@@ -749,11 +749,11 @@ List<PurchaseOrder> orders =
     entityManager.createQuery(cq).getResultList();
 ```
 
-API `Fetch` không phải `Join` để truy cập attribute trong `WHERE`. Không nên cast `Fetch` thành `Join` chỉ vì một provider tình cờ cho phép. Nếu vừa cần filter vừa fetch, có thể thiết kế query tương ứng với join và fetch rõ ràng, hoặc dùng EntityGraph cho fetch plan và join cho predicate.
+The `Fetch` API is not a `Join` for accessing attributes in `WHERE`. Do not cast `Fetch` to `Join` just because a provider happens to allow it. If you need both filtering and fetching, design the query with explicit joins and fetches, or use an `EntityGraph` for the fetch plan and a join for the predicate.
 
-### 11.1. Fetch to-one và fetch collection có chi phí khác nhau
+### 11.1. To-One Fetching vs. Collection Fetching Have Different Costs
 
-Fetch `order.customer` là to-one và thường không nhân số root theo cardinality quan hệ. Fetch `customer.orders` là to-many và có thể nhân hàng SQL.
+Fetching `order.customer` is to-one and normally does not multiply root rows by relationship cardinality. Fetching `customer.orders` is to-many and can multiply SQL rows.
 
 ```java
 Root<Customer> customer = cq.from(Customer.class);
@@ -761,9 +761,9 @@ customer.fetch("orders", JoinType.LEFT);
 cq.select(customer).distinct(true);
 ```
 
-Nếu một customer có 100 order, SQL join có thể trả 100 hàng cho một root. Với nhiều collection cùng fetch, số hàng có thể tăng theo tích cardinality.
+If a customer has 100 orders, the SQL join can return 100 rows for a single root. With multiple fetched collections, row counts can grow by the product of cardinalities.
 
-### 11.2. Phân trang với collection fetch cần đặc biệt cẩn thận
+### 11.2. Pagination with Collection Fetching Requires Special Care
 
 ```java
 cq.select(customer);
@@ -775,11 +775,11 @@ List<Customer> page =
                  .getResultList();
 ```
 
-Cần xem Hibernate version, Dialect và SQL thực tế. Pagination theo root cùng fetch join collection có thể tạo vấn đề: SQL rows không tương đương root rows, provider có thể phải xử lý trong bộ nhớ hoặc sử dụng cơ chế đặc biệt tùy version/DBMS.
+You need to check the Hibernate version, Dialect, and actual SQL. Paginating roots alongside a collection fetch join can cause problems: SQL rows do not correspond 1-to-1 to root rows, so the provider might have to process pagination in memory or use version/DBMS-specific mechanisms.
 
-Một hướng phổ biến là **lấy trang root ID trước, sau đó fetch association cho nhóm ID ấy**. Với collection rất lớn, query/paginate child riêng thay vì eager-fetch toàn bộ.
+A common approach is to **fetch the page of root IDs first, then fetch associations for that group of IDs**. For very large collections, query/paginate children separately rather than eager-fetching everything.
 
-## 12. Sắp xếp an toàn với `orderBy`
+## 12. Safe Sorting with `orderBy`
 
 ```java
 cq.orderBy(
@@ -788,14 +788,14 @@ cq.orderBy(
 );
 ```
 
-Có thể đổi `asc`/`desc` theo request, nhưng không để input tùy ý trở thành tên property:
+You can toggle `asc`/`desc` based on the request, but do not let arbitrary input become a property name:
 
 ```java
 String requestedSort = request.sort();
-Path<?> field = order.get(requestedSort); // Không nên dùng bừa bãi.
+Path<?> field = order.get(requestedSort); // Do not use indiscriminately.
 ```
 
-Dù đây không phải chuỗi SQL được nối trực tiếp, user vẫn có thể yêu cầu field không tồn tại, association bất ngờ hoặc cột tốn chi phí. Hãy whitelist field được phép sort.
+Even though this is not raw SQL string concatenation, a user could still request a nonexistent field, an unexpected association, or an expensive column. Whitelist allowed sort fields.
 
 ```java
 String sortField = switch (requestedSort) {
@@ -815,11 +815,11 @@ jakarta.persistence.criteria.Order direction =
 cq.orderBy(direction, cb.desc(order.get("id")));
 ```
 
-Ngoài whitelist, xác định semantics khi sắp xếp trên NULL và collation. Các DBMS có thể có thứ tự NULL khác nhau nếu không chỉ rõ; trong Criteria chuẩn, một số tùy chọn nâng cao có thể cần API provider hoặc biểu thức `CASE`.
+Beyond whitelisting, define the semantics for sorting NULLs and collation. DBMSs can order NULLs differently unless specified; in standard Criteria, some advanced options may require provider APIs or a `CASE` expression.
 
-## 13. SELECT một thuộc tính thay vì entity
+## 13. SELECT a Single Attribute Instead of an Entity
 
-Nếu chỉ cần mã ID, không cần load entity:
+If you only need IDs, there is no need to load entities:
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -831,13 +831,13 @@ List<Long> ids =
     entityManager.createQuery(cq).getResultList();
 ```
 
-Projection scalar thường không tạo managed `PurchaseOrder` instance đầy đủ. Điều này hữu ích cho báo cáo hoặc các bước lấy ID trước khi fetch chi tiết.
+Scalar projections typically do not create full managed `PurchaseOrder` instances. This is useful for reports or for retrieving IDs before fetching details.
 
-Đừng sử dụng `CriteriaQuery<PurchaseOrder>` nếu `SELECT` chỉ trả `Long`; kiểu query và selection phải tương thích.
+Do not use `CriteriaQuery<PurchaseOrder>` if `SELECT` only returns `Long`; the query type and selection must be compatible.
 
-## 14. `Tuple` và nhiều cột kết quả
+## 14. `Tuple` and Multiple Result Columns
 
-`Tuple` phù hợp khi một query cần nhiều trường nhưng chưa cần DTO riêng:
+`Tuple` fits when a query needs several fields without creating a dedicated DTO yet:
 
 ```java
 import jakarta.persistence.Tuple;
@@ -861,13 +861,13 @@ for (Tuple row : rows) {
 }
 ```
 
-Alias giúp truy cập kết quả rõ nghĩa hơn so với `row[0]`/`row[1]`. Tuy nhiên, alias là chuỗi và có thể đổi khi refactor; DTO có constructor rõ ràng thường phù hợp hơn cho API lâu dài.
+Aliases make accessing results clearer than `row[0]`/`row[1]`. However, aliases are strings and can drift during refactoring; a DTO with an explicit constructor is usually better for long-lived APIs.
 
-## 15. DTO projection với `cb.construct`
+## 15. DTO Projection with `cb.construct`
 
-Một endpoint danh sách đơn hàng chỉ cần ID, tổng tiền và tên khách hàng. Không cần tạo cả graph entity.
+An order list endpoint only needs ID, total amount, and customer name. There is no need to build an entire entity graph.
 
-Định nghĩa DTO:
+Define the DTO:
 
 ```java
 public record OrderRow(
@@ -898,24 +898,24 @@ List<OrderRow> rows =
     entityManager.createQuery(cq).getResultList();
 ```
 
-`cb.construct` yêu cầu kiểu/ thứ tự các expression khớp constructor có thể truy cập của DTO. Hibernate sẽ materialize kết quả tương ứng; DTO không trở thành managed entity.
+`cb.construct` requires the types/order of the expressions to match an accessible constructor on the DTO. Hibernate materializes the corresponding results; the DTO does not become a managed entity.
 
-### 15.1. DTO khác entity fetch ở điều gì?
+### 15.1. How Does a DTO Differ from an Entity Fetch?
 
-| Tiêu chí | Entity result | DTO/record result |
+| Criterion | Entity Result | DTO/Record Result |
 |---|---|---|
-| Được persistence context quản lý | Có, khi là entity managed | Không |
-| Dirty checking trên object trả về | Có cho managed entity | Không |
-| Có thể lazy-load association | Có thể | Không tự động như entity |
-| Chọn chính xác cột cần thiết | Phụ thuộc query/fetch plan | Có thể rõ ràng qua projection |
-| Thích hợp API đọc | Cần cẩn thận với lazy/serialization | Thường rõ hợp đồng dữ liệu |
-| Thích hợp sửa entity rồi flush | Có | Không |
+| Managed by persistence context | Yes, when it is a managed entity | No |
+| Dirty checking on returned object | Yes, for managed entities | No |
+| Can lazy-load associations | Possible | Not automatic like an entity |
+| Selects exact needed columns | Depends on query/fetch plan | Can be explicit via projection |
+| Suitable for read APIs | Requires care with lazy/serialization | Usually provides a clear data contract |
+| Suitable for modifying entity then flushing | Yes | No |
 
-Không cần tránh entity mọi lúc. Nhưng nếu use case chỉ đọc vài cột để hiển thị, projection có thể giảm overhead và làm response ổn định hơn.
+You do not need to avoid entities everywhere. However, if a use case only reads a few columns for display, projection can reduce overhead and make responses more predictable.
 
-## 16. Aggregate: `count`, `sum`, `avg`, `groupBy`, `having`
+## 16. Aggregates: `count`, `sum`, `avg`, `groupBy`, `having`
 
-Đếm tất cả đơn đã thanh toán:
+Count all paid orders:
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -928,7 +928,7 @@ Long count =
     entityManager.createQuery(cq).getSingleResult();
 ```
 
-`count` trả kết quả kiểu `Long` theo Jakarta Persistence. Đối với tổng tiền, dùng biểu thức `BigDecimal`:
+`count` returns a `Long` per Jakarta Persistence. For total amount, use a `BigDecimal` expression:
 
 ```java
 CriteriaQuery<BigDecimal> cq =
@@ -942,9 +942,9 @@ BigDecimal sum = entityManager.createQuery(cq)
     .getSingleResult();
 ```
 
-Nếu không có hàng nào được tính tổng, SQL `SUM` có thể trả `NULL`. Nếu API muốn 0, dùng `cb.coalesce` hoặc xử lý kết quả null có chủ đích.
+If no rows are summed, SQL `SUM` can return `NULL`. If the API wants 0, use `cb.coalesce` or explicitly handle the null result.
 
-### 16.1. Group by khách hàng
+### 16.1. Group By Customer
 
 DTO:
 
@@ -998,18 +998,18 @@ List<CustomerSales> sales =
     entityManager.createQuery(cq).getResultList();
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `where` lọc **trước** khi nhóm.
-- `groupBy` tạo nhóm theo khóa.
-- `having` lọc **sau** khi aggregate.
-- `orderBy` quyết định thứ tự cuối.
+- `where` filters **before** grouping.
+- `groupBy` forms groups by key.
+- `having` filters **after** aggregation.
+- `orderBy` determines the final order.
 
-Các DBMS có quy tắc strict về những expression xuất hiện trong SELECT/HAVING/ORDER BY cùng GROUP BY. Hãy chạy trên DBMS đích để xác minh SQL thực tế.
+DBMSs have strict rules about which expressions may appear in SELECT/HAVING/ORDER BY alongside GROUP BY. Run on your target DBMS to verify the actual SQL.
 
-## 17. Subquery với `EXISTS`
+## 17. Subqueries with `EXISTS`
 
-Tình huống: lấy khách hàng **có ít nhất một đơn PAID**. Thay vì join collection rồi distinct, có thể dùng subquery:
+Scenario: retrieve customers **who have at least one PAID order**. Instead of joining a collection and applying distinct, you can use a subquery:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -1044,7 +1044,7 @@ List<Customer> customers =
     entityManager.createQuery(cq).getResultList();
 ```
 
-SQL logic:
+Logical SQL:
 
 ```sql
 SELECT c.*
@@ -1057,27 +1057,27 @@ WHERE EXISTS (
 );
 ```
 
-Ưu điểm là `EXISTS` diễn đạt điều kiện tồn tại, không buộc tạo một dòng kết quả cho mỗi order khớp trước khi deduplicate root.
+The advantage is that `EXISTS` expresses an existence condition without forcing a result row per matching order before deduplicating roots.
 
-### 17.1. Khi nào dùng `NOT EXISTS`?
+### 17.1. When to Use `NOT EXISTS`?
 
-Lấy customer chưa từng có đơn PAID:
+Retrieve customers who have never had a PAID order:
 
 ```java
 cq.where(cb.not(cb.exists(paidOrderExists)));
 ```
 
-Có thể dùng `cb.not` hoặc API phủ định tương đương. Với NULL và outer join, `NOT EXISTS` thường dễ biểu đạt đúng ý định hơn một phép left join kết hợp điều kiện `IS NULL` phức tạp. Nhưng vẫn cần đo execution plan trên dữ liệu thật.
+You can use `cb.not` or an equivalent negation API. With NULLs and outer joins, `NOT EXISTS` often expresses the intent more cleanly than a left join combined with complex `IS NULL` conditions. Still, you should inspect the execution plan on real data.
 
-### 17.2. `correlate` là lựa chọn khác cho correlated subquery
+### 17.2. `correlate` Is Another Option for Correlated Subqueries
 
-Criteria API còn có các overload `subquery.correlate(...)` để liên hệ một root/join của outer query với subquery. Cách này hữu ích khi muốn viết biểu thức correlated chính thức trong Criteria model.
+The Criteria API also has `subquery.correlate(...)` overloads to tie an outer query root/join to a subquery. This is useful when you want to write formal correlated expressions in the Criteria model.
 
-Đối với ví dụ đơn giản ở trên, việc so sánh `subOrder.customer.id` với `customer.id` đã diễn đạt quan hệ tương quan. Khi viết subquery phức tạp, cần xác minh root và join nào thuộc query nào; không mang một `Predicate`/`Path` từ query hoàn toàn độc lập sang query khác.
+For the simple example above, comparing `subOrder.customer.id` with `customer.id` already expresses the correlation. When writing complex subqueries, verify which root and join belong to which query; do not carry a `Predicate`/`Path` from a completely independent query into another.
 
-## 18. `IN`, danh sách filter và trường hợp rỗng
+## 18. `IN`, Filter Lists, and the Empty Case
 
-Lọc nhiều trạng thái:
+Filtering multiple statuses:
 
 ```java
 List<OrderStatus> statuses =
@@ -1087,7 +1087,7 @@ Predicate allowed =
     order.get("status").in(statuses);
 ```
 
-Hoặc dùng `CriteriaBuilder.In` để xây từng giá trị:
+Or use `CriteriaBuilder.In` to add values one by one:
 
 ```java
 CriteriaBuilder.In<OrderStatus> allowed =
@@ -1098,34 +1098,34 @@ for (OrderStatus value : statuses) {
 }
 ```
 
-Đặc biệt chú ý **danh sách rỗng**. Không nên để một mảng rỗng trôi vào `IN ()` rồi đoán Hibernate/Dialect sẽ dịch giống nhau ở mọi version. Hãy quyết định nghiệp vụ trước:
+Pay special attention to **empty lists**. Do not let an empty collection slip into `IN ()` and guess that Hibernate/Dialects will translate it identically across all versions. Decide the business rule upfront:
 
-- Rỗng nghĩa là **không lọc**: bỏ qua predicate.
-- Rỗng nghĩa là **không có status được phép**: dùng `cb.disjunction()` để không trả hàng.
-- Rỗng là input không hợp lệ: trả lỗi validation.
+- Empty means **no filter**: skip the predicate.
+- Empty means **no allowed statuses**: use `cb.disjunction()` to return no rows.
+- Empty is invalid input: return a validation error.
 
-Ví dụ:
+Example:
 
 ```java
 if (statuses == null) {
-    // Không áp dụng filter.
+    // Do not apply filter.
 } else if (statuses.isEmpty()) {
-    predicates.add(cb.disjunction()); // Không match row nào.
+    predicates.add(cb.disjunction()); // Match no rows.
 } else {
     predicates.add(order.get("status").in(statuses));
 }
 ```
 
-Với danh sách quá lớn, DBMS có thể giới hạn số bind parameter trong `IN`; cân nhắc batching/temporary table/strategy khác theo platform.
+For very large lists, DBMSs may limit the number of bind parameters in `IN`; consider batching, temporary tables, or other strategies depending on the platform.
 
-## 19. Phân trang: query dữ liệu và query đếm phải tách riêng
+## 19. Pagination: Data Query and Count Query Must Be Separate
 
-Khi trả một trang kết quả kèm `totalElements`, thường cần:
+When returning a page of results along with `totalElements`, you usually need:
 
-1. Query lấy trang dữ liệu.
-2. Query `COUNT` tính tổng số bản ghi thỏa filter.
+1. A query to fetch the page of data.
+2. A `COUNT` query to compute the total matching records.
 
-Ví dụ data query:
+Example data query:
 
 ```java
 CriteriaQuery<PurchaseOrder> dataQuery =
@@ -1168,20 +1168,20 @@ Long total = entityManager.createQuery(countQuery)
     .getSingleResult();
 ```
 
-### 19.1. Không tái sử dụng `Root` hoặc `Predicate` giữa hai query độc lập
+### 19.1. Do Not Reuse `Root` or `Predicate` Across Two Independent Queries
 
-Một sai lầm:
+A common mistake:
 
 ```java
 Predicate p = cb.equal(dataRoot.get("status"), OrderStatus.PAID);
 
-// Không dùng p trực tiếp với countQuery có countRoot khác!
+// Do not reuse p directly with countQuery that has a different countRoot!
 countQuery.where(p);
 ```
 
-`Predicate`/`Path` gắn với cấu trúc root/query mà nó được tạo ra. Reuse trong query khác có thể gây lỗi semantic/sql table group hoặc alias trong Hibernate. Hãy viết helper để **xây lại predicate với root của query mới**.
+A `Predicate`/`Path` is bound to the root/query structure in which it was created. Reusing it in another query can cause semantic/SQL table group or alias errors in Hibernate. Write a helper to **rebuild predicates against the new query's root**.
 
-Ví dụ:
+Example:
 
 ```java
 static List<Predicate> statusPredicates(
@@ -1199,13 +1199,13 @@ static List<Predicate> statusPredicates(
 }
 ```
 
-Gọi helper một lần với `dataRoot` và một lần với `countRoot`.
+Call the helper once with `dataRoot` and once with `countRoot`.
 
-### 19.2. Count khi query có to-many join
+### 19.2. Counting When a Query Has a To-Many Join
 
-Nếu data query join `customer.orders` hoặc các association to-many và một root tạo nhiều hàng, `cb.count(root)` có thể đếm các hàng join chứ không phải số root duy nhất.
+If the data query joins `customer.orders` or other to-many associations and one root produces multiple rows, `cb.count(root)` may count joined rows rather than unique roots.
 
-Khi semantics cần đếm root khác nhau:
+When semantics require counting distinct roots:
 
 ```java
 countQuery.select(
@@ -1213,26 +1213,26 @@ countQuery.select(
 );
 ```
 
-Tuy nhiên, không được sao chép mọi fetch join sang count query. Fetch join trong count thường vô nghĩa hoặc gây lỗi vì root owner không được select như entity. Thiết kế count query riêng theo mục đích và cùng filter logic, không có phần fetch dữ liệu hiển thị.
+However, never copy every fetch join into the count query. A fetch join in a count query is usually meaningless or causes an error because the owner root is not selected as an entity. Design the count query separately for its purpose with the same filter logic, without display fetch plans.
 
-### 19.3. Count với group by không còn đơn giản là một Long
+### 19.3. Counting with GROUP BY Is No Longer a Simple Long
 
-Nếu data query group by customer và có having, query count tổng số **nhóm** có thể cần query khác hoặc subquery/wrapping phù hợp. `cb.count(root)` đơn giản có thể không trả số nhóm như API mong muốn.
+If the data query groups by customer and has a `HAVING` clause, counting the total number of **groups** may require a different query or an appropriate subquery/wrapping. A plain `cb.count(root)` may not return the number of groups expected by the API.
 
-Đừng giả định mọi CriteriaQuery đều có thể biến thành count bằng cách đổi mỗi `select`.
+Do not assume every `CriteriaQuery` can be turned into a count query simply by swapping `select`.
 
-## 20. Offset pagination và keyset pagination
+## 20. Offset Pagination and Keyset Pagination
 
-`setFirstResult`/`setMaxResults` là cách phân trang truyền thống:
+`setFirstResult`/`setMaxResults` is the traditional way to paginate:
 
 ```java
 typedQuery.setFirstResult(page * size);
 typedQuery.setMaxResults(size);
 ```
 
-Với offset lớn, database có thể phải bỏ qua nhiều hàng, làm truy vấn chậm. Keyset pagination (seek method) có thể phù hợp với danh sách có khóa sắp xếp ổn định.
+At large offsets, the database may have to skip many rows, making the query slow. Keyset pagination (seek method) can be well suited for lists with a stable sort key.
 
-Ví dụ order theo `createdAt DESC, id DESC` và lấy trang tiếp theo sau cặp khóa `(lastCreatedAt, lastId)`:
+Example ordering by `createdAt DESC, id DESC` and fetching the next page after the key pair `(lastCreatedAt, lastId)`:
 
 ```java
 Predicate older = cb.lessThan(
@@ -1258,13 +1258,13 @@ List<PurchaseOrder> next =
                  .getResultList();
 ```
 
-Nếu còn filter trạng thái, tenant hoặc customer, cần thêm chúng vào `cb.and(...)` với predicate seek. Ví dụ `where` ở trên chỉ minh họa phần seek; gọi `where` lần nữa trên cùng query thay cho logic đã xây có thể thay thế restriction trước đó.
+If there are additional filters for status, tenant, or customer, combine them with `cb.and(...)` alongside the seek predicate. The `where` call above only illustrates the seek portion; calling `where` again on the same query replaces previously built restrictions.
 
-Keyset pagination yêu cầu thứ tự ổn định và xử lý rõ duplicate sort keys. Nó không cho phép nhảy tới trang số 100 theo cách offset thông thường nhưng thường tối ưu hơn cho feed lớn.
+Keyset pagination requires a stable sort order and explicit handling of duplicate sort keys. It does not support jumping directly to page 100 like offset pagination, but it is often far more optimal for large feeds.
 
-## 21. `CriteriaUpdate`: bulk UPDATE bằng Criteria
+## 21. `CriteriaUpdate`: Bulk UPDATE via Criteria
 
-Ngoài SELECT, JPA có `CriteriaUpdate<T>` để thực hiện bulk update trực tiếp ở database:
+Beyond SELECT, JPA has `CriteriaUpdate<T>` to perform bulk updates directly in the database:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -1287,9 +1287,9 @@ int affected =
     entityManager.createQuery(update).executeUpdate();
 ```
 
-Biến `cutoff` là mốc `LocalDateTime` đã được tính/validate trong service.
+The `cutoff` variable is a `LocalDateTime` threshold computed/validated in the service.
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ```sql
 UPDATE purchase_order
@@ -1298,25 +1298,25 @@ WHERE status = 'CANCELLED'
   AND created_at < ?;
 ```
 
-### 21.1. Bulk update khác sửa managed entity
+### 21.1. Bulk Update Differs from Modifying Managed Entities
 
-`CriteriaUpdate` là **bulk DML**. Nó không đi qua dirty checking theo từng managed entity như gọi setter trên object rồi flush. Hệ quả:
+`CriteriaUpdate` is **bulk DML**. It does not go through per-entity dirty checking like calling a setter on an object and flushing. Consequences:
 
-- Managed entities đã load có thể trở thành **stale**.
-- Lifecycle callbacks của từng entity không được xử lý như thao tác cập nhật entity thường.
-- Không tự giả định `@Version` được kiểm tra/tăng cho từng row như update managed entity.
-- Cascade/relationship semantics không giống thao tác trên entity.
-- Việc cập nhật trực tiếp nhiều hàng có thể bỏ qua quy tắc nghiệp vụ nằm trong setter/domain method.
+- Already-loaded managed entities can become **stale**.
+- Per-entity lifecycle callbacks are not executed as they are in regular entity updates.
+- Do not assume `@Version` is checked/incremented per row like a managed entity update.
+- Cascade/relationship semantics do not behave like operations on entities.
+- Updating many rows directly can bypass business rules located in setters/domain methods.
 
-Ví dụ nếu một `PurchaseOrder` đã nằm trong persistence context với `status = CANCELLED`, sau bulk update object Java có thể vẫn giữ `CANCELLED` dù database đã đổi thành `ARCHIVED`.
+For example, if a `PurchaseOrder` is already in the persistence context with `status = CANCELLED`, after the bulk update the Java object may still hold `CANCELLED` even though the database has changed to `ARCHIVED`.
 
-Khi cần, hãy `flush` pending state trước bulk operation, rồi `clear`/`refresh` phù hợp sau bulk operation. Nhưng `clear` sẽ detach mọi managed entity và có thể làm mất pending changes chưa flush; phải kiểm soát transaction.
+When necessary, `flush` pending state before the bulk operation, then `clear`/`refresh` appropriately afterward. Remember that `clear` detaches all managed entities and can discard unflushed pending changes; control the transaction carefully.
 
-### 21.2. Vấn đề optimistic locking
+### 21.2. Optimistic Locking Considerations
 
-Nếu bảng dùng `@Version`, không coi CriteriaUpdate là cách thay thế cho update managed entity khi nghiệp vụ yêu cầu kiểm tra expected version. Một bulk update cần thiết kế điều kiện version và cách tăng version tường minh nếu muốn giữ cùng protocol; hoặc dùng thao tác entity bình thường. Cũng cần kiểm tra số hàng `affected` đúng kỳ vọng.
+If the table uses `@Version`, do not treat `CriteriaUpdate` as a drop-in replacement for updating managed entities when business logic requires checking the expected version. A bulk update must explicitly include the version condition and increment logic if it needs to preserve the same protocol, or else use normal entity operations. Also check that the `affected` row count matches expectations.
 
-## 22. `CriteriaDelete`: bulk DELETE
+## 22. `CriteriaDelete`: Bulk DELETE
 
 ```java
 CriteriaDelete<PurchaseOrder> delete =
@@ -1336,21 +1336,21 @@ int deletedRows =
     entityManager.createQuery(delete).executeUpdate();
 ```
 
-Điểm cần nhớ:
+Key points:
 
-- Bulk delete thực hiện DML trực tiếp.
-- Không tự chạy cascade remove/orphanRemoval và lifecycle callback của từng managed entity như khi gọi `entityManager.remove` trên từng object.
-- Database foreign key vẫn có hiệu lực; có thể cần kế hoạch xóa child trước hoặc DB-level cascade nếu schema được thiết kế vậy.
-- Persistence context có thể chứa instance đã bị xóa ở database và cần đồng bộ/clear phù hợp.
-- Phải chạy trong transaction ghi đúng phạm vi.
+- Bulk delete executes DML directly.
+- Does not automatically run cascade remove/orphanRemoval or per-entity lifecycle callbacks as `entityManager.remove` does on each object.
+- Database foreign keys still apply; you may need a plan to delete children first or use DB-level cascade if the schema is designed that way.
+- The persistence context may still hold instances deleted in the database and require appropriate synchronization/clearing.
+- Must run inside a properly scoped write transaction.
 
-Nếu hệ thống dùng soft delete hoặc audit, không dùng CriteriaDelete bừa bãi làm mất dữ liệu ngoài quy trình đã thiết kế.
+If the system uses soft delete or auditing, do not use `CriteriaDelete` carelessly and lose data outside the designed workflow.
 
-## 23. Criteria API và type-safe static metamodel
+## 23. Criteria API and Type-Safe Static Metamodel
 
-Dùng `root.get("createdAt")` có nhược điểm: tên thuộc tính là chuỗi, đổi tên Java field nhưng quên sửa chuỗi có thể gây lỗi runtime.
+Using `root.get("createdAt")` has a drawback: the attribute name is a string, so renaming the Java field while forgetting to update the string can cause runtime errors.
 
-Jakarta Persistence cung cấp **static metamodel** được tạo bằng annotation processing. Với entity `PurchaseOrder`, processor có thể sinh class tương tự:
+Jakarta Persistence provides a **static metamodel** generated via annotation processing. For the `PurchaseOrder` entity, the processor can generate a class similar to:
 
 ```java
 @StaticMetamodel(PurchaseOrder.class)
@@ -1365,9 +1365,9 @@ public abstract class PurchaseOrder_ {
 }
 ```
 
-Đây là minh họa cấu trúc class generated, **không phải file nên viết tay**. Processor sinh mã theo entity mapping.
+This illustrates the structure of the generated class, **not a file to write by hand**. The processor generates code based on entity mappings.
 
-Truy vấn sử dụng metamodel:
+Query using the metamodel:
 
 ```java
 Root<PurchaseOrder> order = cq.from(PurchaseOrder.class);
@@ -1381,28 +1381,28 @@ cq.where(paid)
   .orderBy(cb.desc(order.get(PurchaseOrder_.createdAt)));
 ```
 
-Lợi ích:
+Benefits:
 
-- IDE hỗ trợ autocomplete.
-- Nhiều lỗi rename/type được phát hiện lúc compile.
-- Hạn chế chuỗi magic trong query.
-- Generic type của path rõ hơn.
+- IDE autocomplete support.
+- Many rename/type errors are caught at compile time.
+- Reduces magic strings in queries.
+- Clearer generic types for paths.
 
-### 23.1. Cấu hình processor cần đúng namespace
+### 23.1. Processor Configuration Must Match the Namespace
 
-Với Jakarta Persistence, metamodel processor phải tương thích với `jakarta.persistence.*` thay vì các project cũ còn dùng `javax.persistence.*`. Hibernate cung cấp annotation processor tương ứng theo version; tên artifact/plugin có thể khác giữa các series, do đó cần xem tài liệu chính thức của **phiên bản Hibernate đang chạy**.
+With Jakarta Persistence, the metamodel processor must be compatible with `jakarta.persistence.*` rather than legacy projects still using `javax.persistence.*`. Hibernate provides corresponding annotation processors per version; artifact/plugin names can vary across series, so check the official documentation for the **Hibernate version you are running**.
 
-Không dùng lẫn source code `javax.persistence` của Hibernate/JPA cũ với dependencies `jakarta.persistence` hiện đại rồi giả định annotation processing vẫn hoạt động.
+Do not mix legacy Hibernate/JPA `javax.persistence` source code with modern `jakarta.persistence` dependencies and assume annotation processing will work.
 
-### 23.2. Metamodel không làm query tự động nhanh hơn
+### 23.2. The Metamodel Does Not Automatically Make Queries Faster
 
-Type-safe metamodel giúp compile-time safety và maintainability. Nó **không thay đổi bản chất SQL**, execution plan hoặc số hàng được database xử lý. Hai query có cùng logic nhưng một bên dùng string path, bên kia dùng `PurchaseOrder_.status` thường có SQL tương đương.
+The static metamodel provides compile-time safety and maintainability. It **does not change the nature of the SQL**, the execution plan, or the number of rows processed by the database. Two queries with identical logic—one using string paths, the other using `PurchaseOrder_.status`—generally produce equivalent SQL.
 
-## 24. Tái sử dụng predicate mà không ràng buộc sai query
+## 24. Reusing Predicates Without Binding to the Wrong Query
 
-Với nhiều màn hình tìm kiếm, nên tách **cấu trúc filter** khỏi **CriteriaQuery instance**.
+For multiple search screens, separate **filter construction** from the **`CriteriaQuery` instance**.
 
-Ví dụ helper:
+Helper example:
 
 ```java
 static List<Predicate> buildOrderFilters(
@@ -1436,7 +1436,7 @@ static List<Predicate> buildOrderFilters(
 }
 ```
 
-Khi build data query:
+When building the data query:
 
 ```java
 List<Predicate> dataFilters =
@@ -1444,7 +1444,7 @@ List<Predicate> dataFilters =
 dataQuery.where(dataFilters.toArray(Predicate[]::new));
 ```
 
-Khi build count query:
+When building the count query:
 
 ```java
 List<Predicate> countFilters =
@@ -1452,25 +1452,25 @@ List<Predicate> countFilters =
 countQuery.where(countFilters.toArray(Predicate[]::new));
 ```
 
-Mỗi lần gọi tạo predicate **mới gắn với root mới**. Đây là cách tái sử dụng logic mà không chia sẻ object Criteria phụ thuộc query.
+Each invocation creates **fresh predicates bound to the new root**. This is how you reuse logic without sharing query-dependent Criteria objects.
 
-### 24.1. Builder helper không nên vô tình thêm join/fetch
+### 24.1. Builder Helpers Should Not Accidentally Add Joins/Fetches
 
-Nếu một helper vừa thêm predicate vừa `fetch` collection hoặc `orderBy`, dùng lại nó cho count query có thể gây lỗi hoặc count sai. Tách trách nhiệm:
+If a single helper both adds predicates and performs collection `fetch` or `orderBy`, reusing it for the count query can cause errors or incorrect counts. Separate responsibilities:
 
-- Filter builder: tạo predicate và các join cần cho lọc.
+- Filter builder: creates predicates and joins needed for filtering.
 - Data query builder: selection, fetch plan, sorting, pagination.
-- Count query builder: aggregate count, không fetch collection.
+- Count query builder: aggregate count, no collection fetching.
 - Projection builder: DTO fields.
-- Authorization/tenant guard: điều kiện bắt buộc cho mọi đường truy cập.
+- Authorization/tenant guard: mandatory conditions on every access path.
 
-Không cố tạo một hàm chung điều khiển tất cả truy vấn bằng hàng chục cờ Boolean.
+Do not try to build one all-purpose function controlling every query via a dozen Boolean flags.
 
 ## 25. Spring Data JPA Specification
 
-Nếu ứng dụng dùng Spring Data JPA, interface `Specification<T>` là lớp trừu tượng tiện lợi trên Criteria API.
+If the application uses Spring Data JPA, the `Specification<T>` interface provides a convenient abstraction over the Criteria API.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.jpa.domain.Specification;
@@ -1514,7 +1514,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Specification<PurchaseOrder> spec =
@@ -1525,25 +1525,25 @@ Page<PurchaseOrder> page =
     repository.findAll(spec, pageable);
 ```
 
-API tiện ích như `Specification.where(...)` và cách chaining có thể thay đổi/deprecate giữa các phiên bản Spring Data; hãy dùng cú pháp của version thực tế. Đây là **API Spring Data**, không phải một phần của chuẩn Jakarta Persistence.
+Utility APIs like `Specification.where(...)` and chaining methods can change or be deprecated across Spring Data versions; use the syntax for your actual version. This is a **Spring Data API**, not part of the Jakarta Persistence standard.
 
-### 25.1. Count query và fetch trong Specifications
+### 25.1. Count Queries and Fetches in Specifications
 
-Spring Data có thể tạo query đếm để phân trang. Nếu Specification thêm collection fetch join vô điều kiện:
+Spring Data can generate a count query for pagination. If a Specification unconditionally adds a collection fetch join:
 
 ```java
 root.fetch("orders", JoinType.LEFT);
 ```
 
-nó có thể phá count query vì count không select owner như entity hoặc do join làm nhân hàng. Cần tách fetch plan khỏi filter, chọn API hỗ trợ count specification riêng nếu phiên bản cung cấp, hoặc viết custom repository query.
+it can break the count query because the count query does not select the owner as an entity or because the join multiplies rows. Separate the fetch plan from filters, choose an API supporting a separate count specification if your version provides one, or write a custom repository query.
 
-Đừng sửa bằng cách cast `Fetch` sang `Join` và dựa vào behavior riêng của provider nếu có lựa chọn API rõ ràng hơn.
+Do not work around this by casting `Fetch` to `Join` and relying on provider-specific behavior when clearer API options exist.
 
-## 26. Criteria API và HQL động: nên chọn cách nào?
+## 26. Criteria API vs. Dynamic HQL: Which Should You Choose?
 
-Criteria làm mạnh ở khả năng **lắp ráp truy vấn** từ các biểu thức Java. HQL lại thường đọc được như một câu truy vấn hoàn chỉnh.
+Criteria shines at **assembling queries** from Java expressions. HQL, on the other hand, often reads like a complete query.
 
-Ví dụ HQL ngắn:
+Short HQL example:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -1556,90 +1556,90 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Đoạn này ít mã hơn Criteria tương ứng. Nếu use case chỉ có một vài query ổn định, HQL có thể dễ bảo trì hơn.
+This is less code than the equivalent Criteria. If a use case only has a few stable queries, HQL can be easier to maintain.
 
-Khi có 15 filter tùy chọn, nhiều nhánh điều kiện, query dựng theo quyền hoặc bộ tìm kiếm do người dùng cấu hình, Criteria/Specification có lợi thế hơn.
+When there are 15 optional filters, multiple conditional branches, permission-driven queries, or user-configured search criteria, Criteria/Specifications have the edge.
 
-Một lựa chọn trung gian là duy trì các template HQL được thiết kế sẵn, chỉ chọn template dựa trên biến thể yêu cầu và bind parameters. Không nhất thiết dùng Criteria cho mọi câu SELECT.
+A middle-ground option is maintaining pre-designed HQL templates, selecting a template based on the request variant and binding parameters. You do not have to use Criteria for every SELECT statement.
 
-## 27. Criteria API có type safety tới đâu?
+## 27. How Type-Safe Is the Criteria API Really?
 
-Tên gọi *type-safe query construction* dễ tạo cảm giác mọi lỗi đều được compiler bắt trước.
+The phrase *type-safe query construction* easily creates the impression that the compiler catches every mistake upfront.
 
-Thực tế có nhiều cấp độ:
+In reality, there are multiple levels:
 
-- `CriteriaQuery<OrderRow>` giúp thể hiện kiểu kết quả mong muốn.
-- `Root<PurchaseOrder>` cho compiler biết root entity.
-- `Path<BigDecimal>` giúp phép so sánh/aggregate đúng kiểu hơn.
-- Static metamodel `PurchaseOrder_.totalAmount` giảm rủi ro sai tên property.
-- Dùng `get("totalAmount")` vẫn có chuỗi tên field, lỗi có thể chỉ xuất hiện lúc runtime.
-- `cb.construct(...)` có thể lỗi nếu constructor/argument types không tương thích.
-- Một biểu thức/hàm có thể được Hibernate chấp nhận nhưng database từ chối vì Dialect/SQL capability.
+- `CriteriaQuery<OrderRow>` expresses the desired result type.
+- `Root<PurchaseOrder>` informs the compiler of the root entity.
+- `Path<BigDecimal>` helps keep comparisons/aggregates properly typed.
+- Static metamodel `PurchaseOrder_.totalAmount` reduces property-name typos.
+- Using `get("totalAmount")` still relies on a string field name, so errors may only appear at runtime.
+- `cb.construct(...)` can fail if constructor/argument types are incompatible.
+- An expression/function can be accepted by Hibernate yet rejected by the database due to Dialect/SQL capabilities.
 
-Vì vậy **type-safe không thay thế integration test**. Nó giúp kiểm soát một số lỗi ở compile time, chứ không biến mọi câu query thành kết quả đúng đã được chứng minh.
+Therefore, **type safety does not replace integration tests**. It helps enforce some checks at compile time, rather than guaranteeing every query is proven correct.
 
-## 28. Criteria API không loại bỏ rủi ro hiệu năng
+## 28. The Criteria API Does Not Eliminate Performance Risks
 
-Criteria chỉ thay cách *viết* truy vấn. Nó không tự tối ưu mọi phép join, aggregate, subquery hoặc fetch.
+Criteria only changes how a query is *written*. It does not automatically optimize joins, aggregates, subqueries, or fetches.
 
-Một số rủi ro cần kiểm tra:
+Risks to check:
 
-1. **N+1**: query root trả entity LAZY, rồi mapper đọc association của từng entity.
-2. **Join multiplication**: fetch nhiều collection, SQL trả số hàng gấp nhiều lần số root.
-3. **Count query chậm**: `COUNT(*)` có thể phải scan nhiều row/index entry dù chỉ trả một giá trị.
-4. **Offset lớn**: database phải bỏ qua nhiều hàng.
-5. **Lower/LIKE search**: `lower(column)` hoặc wildcard đầu chuỗi có thể làm index thường khó được sử dụng.
-6. **Dynamic OR quá rộng**: nhiều điều kiện `OR` có thể ảnh hưởng optimizer.
-7. **Subquery tương quan**: có thể gây work lặp lại tùy DBMS và execution plan.
-8. **Fetch không cần thiết**: entity graph lớn nhưng API chỉ trả vài trường.
-9. **Bộ lọc thiếu tenant/authorization**: vấn đề bảo mật nghiêm trọng, không chỉ hiệu năng.
-10. **Vòng lặp dựng Criteria sai**: tạo join trùng hoặc ghi đè `where`/`orderBy` nhiều lần.
+1. **N+1**: the root query returns LAZY entities, and then a mapper reads each entity's associations.
+2. **Join multiplication**: fetching multiple collections causes SQL to return many times more rows than roots.
+3. **Slow count queries**: `COUNT(*)` may scan many rows/index entries even though it returns a single value.
+4. **Large offsets**: the database has to skip many rows.
+5. **Lower/LIKE searches**: `lower(column)` or leading wildcards can make normal indexes hard to use.
+6. **Overly broad dynamic ORs**: many `OR` conditions can degrade optimizer choices.
+7. **Correlated subqueries**: can cause repeated work depending on the DBMS and execution plan.
+8. **Unnecessary fetching**: loading large entity graphs when the API only returns a few fields.
+9. **Missing tenant/authorization filters**: a serious security issue, not merely a performance one.
+10. **Incorrect Criteria construction loops**: creating duplicate joins or overwriting `where`/`orderBy` multiple times.
 
-Cần quan sát:
+What to observe:
 
-- Số SQL statement thực thi.
-- SQL được Hibernate sinh ra.
-- Số hàng trả về và số hàng database xử lý.
-- Kích thước ResultSet/DTO.
-- Execution plan và index.
-- Latency theo request, đặc biệt p95.
-- Tình trạng cache, flush và transaction.
+- Number of SQL statements executed.
+- SQL generated by Hibernate.
+- Rows returned and rows processed by the database.
+- ResultSet/DTO size.
+- Execution plans and indexes.
+- Per-request latency, especially p95.
+- Cache, flush, and transaction state.
 
-Đừng kết luận query Criteria tốt hơn HQL chỉ vì nó được xây bằng Java.
+Do not assume a Criteria query is better than HQL simply because it is constructed in Java.
 
-## 29. Criteria, flush và transaction
+## 29. Criteria, Flush, and Transactions
 
-Criteria SELECT thường chạy trong persistence context hiện tại, còn flush behavior phụ thuộc flush mode. Ví dụ:
+Criteria SELECTs normally run inside the current persistence context, and flush behavior depends on the flush mode. For example:
 
 ```java
 PurchaseOrder order =
     entityManager.find(PurchaseOrder.class, 9001L);
 
-// Giả sử entity có domain method đổi status.
+// Suppose the entity has a domain method changing status.
 order.markPaid();
 
-// Một CriteriaQuery đếm các order PAID.
+// A CriteriaQuery counting PAID orders.
 Long count = entityManager.createQuery(countQuery)
     .getSingleResult();
 ```
 
-Nếu Hibernate dùng flush mode `AUTO` và query ảnh hưởng tới bảng có thay đổi pending, Hibernate có thể flush trước query để đáp ứng semantics cần thiết. Với `COMMIT`, tác động của state chưa flush lên query có thể khác.
+If Hibernate uses flush mode `AUTO` and the query touches a table with pending changes, Hibernate may flush before the query to satisfy required semantics. With `COMMIT`, the effect of unflushed state on the query can differ.
 
-Quan trọng:
+Important points:
 
-- Criteria API không làm biến mất khái niệm dirty checking.
-- `getResultList()` không có nghĩa transaction đã commit.
-- `CriteriaUpdate`/`CriteriaDelete` có thể làm managed state stale.
-- `EntityManager` không được dùng đồng thời giữa nhiều thread.
-- Transaction isolation và locking vẫn do DBMS/transaction manager quyết định.
+- The Criteria API does not eliminate dirty checking.
+- `getResultList()` does not mean the transaction has committed.
+- `CriteriaUpdate`/`CriteriaDelete` can leave managed state stale.
+- `EntityManager` must not be used concurrently across threads.
+- Transaction isolation and locking remain governed by the DBMS/transaction manager.
 
-Khi business logic cần query phụ thuộc trạng thái vừa sửa, hãy xác định flush boundary; không đổ lỗi cho Criteria khi kết quả khác do chưa đồng bộ SQL.
+When business logic depends on a query seeing recently modified state, define the flush boundary explicitly; do not blame Criteria when results differ due to unsynchronized SQL.
 
-## 30. Kiểm thử Criteria query có điều kiện động
+## 30. Testing Dynamic Criteria Queries
 
-Một integration test tốt cần kiểm tra những tổ hợp filter, không chỉ một trường hợp “đủ tham số”.
+A good integration test must cover filter combinations, not just a single "all parameters provided" case.
 
-Ví dụ fixture:
+Example fixture:
 
 | ID | Customer | Status | Total | Created |
 |---|---|---|---:|---|
@@ -1648,33 +1648,33 @@ Ví dụ fixture:
 | 3 | An | SHIPPED | 900.000 | 2026-01-12 |
 | 4 | Cường | PAID | 1.200.000 | 2026-02-01 |
 
-Nên có tests cho:
+Tests should cover:
 
-- Không có filter: trả trang hợp lệ, có giới hạn.
-- Chỉ có status.
-- Một min/max total.
-- Khoảng thời gian nửa mở và boundary.
-- Customer name có `%`, `_`, dấu escape `!`.
-- Hai predicate `OR` kết hợp với `AND`.
-- Join to-one không làm mất root ngoài mong muốn.
-- Join to-many có distinct hoặc exists phù hợp.
-- Page offset và sort tie-breaker.
-- Count query có cùng filter logic.
-- Empty `IN` list theo rule nghiệp vụ.
+- No filters: returns a valid, bounded page.
+- Status only.
+- One of min/max total.
+- Half-open time intervals and boundaries.
+- Customer name containing `%`, `_`, and escape char `!`.
+- Two `OR` predicates combined with `AND`.
+- To-one join not unexpectedly dropping roots.
+- To-many join with appropriate `distinct` or `exists`.
+- Page offset and sort tie-breaker.
+- Count query sharing the same filter logic.
+- Empty `IN` list per business rules.
 - NULL semantics.
 - DTO constructor/type mapping.
-- Bulk update/delete và stale managed entity.
-- Quyền tenant/authorization bắt buộc.
+- Bulk update/delete and stale managed entities.
+- Mandatory tenant/authorization permissions.
 
-### 30.1. Integration test trên DBMS mục tiêu
+### 30.1. Integration Testing on the Target DBMS
 
-Đừng chỉ test builder method bằng mock rồi kết luận query chạy được. Hibernate vẫn phải dịch cây Criteria sang SQL và DBMS phải thực thi được.
+Do not only test builder methods with mocks and conclude the query works. Hibernate still has to translate the Criteria tree to SQL and the DBMS has to execute it.
 
-Với tính năng đặc thù như custom function, tuple comparison, JSON hoặc pagination phức tạp, nên test trên cùng DBMS family/version production, chẳng hạn qua Testcontainers. H2 có thể hữu ích cho test đơn giản nhưng không chứng minh mọi SQL Dialect production đều tương thích.
+For specific features like custom functions, tuple comparisons, JSON, or complex pagination, test against the same DBMS family/version used in production—for instance via Testcontainers. H2 can help for simple tests, but it does not prove compatibility with every production SQL Dialect.
 
-### 30.2. Quan sát SQL và số hàng
+### 30.2. Observing SQL and Row Counts
 
-Bật SQL logging hoặc instrumentation trong môi trường test:
+Enable SQL logging or instrumentation in the test environment:
 
 ```properties
 hibernate.show_sql=true
@@ -1682,19 +1682,19 @@ hibernate.format_sql=true
 hibernate.generate_statistics=true
 ```
 
-Có thể dùng `Statistics` hoặc JDBC proxy để đếm statement. Tuy nhiên, số statement không phản ánh toàn bộ chi phí; kiểm tra rows scanned/returned và execution plan khi tối ưu query lớn.
+You can use `Statistics` or a JDBC proxy to count statements. However, statement count does not reflect the full cost; inspect rows scanned/returned and execution plans when optimizing large queries.
 
-## 31. Bài thực hành A — Bộ lọc đơn hàng tùy chọn
+## 31. Practice Exercise A — Optional Order Filters
 
-**Yêu cầu:** Viết method trả danh sách order thỏa các filter:
+**Requirement:** Write a method returning orders matching these filters:
 
-- `status` tùy chọn.
-- `minTotal` tùy chọn.
-- `fromInclusive` và `toExclusive` tùy chọn.
-- Sắp xếp theo `createdAt DESC, id DESC`.
-- Chỉ lấy tối đa 50 đơn mỗi trang.
+- Optional `status`.
+- Optional `minTotal`.
+- Optional `fromInclusive` and `toExclusive`.
+- Sorted by `createdAt DESC, id DESC`.
+- Return at most 50 orders per page.
 
-Khung code:
+Code skeleton:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1705,7 +1705,7 @@ Root<PurchaseOrder> root =
 
 List<Predicate> p = new ArrayList<>();
 
-// TODO: thêm predicate theo từng filter.
+// TODO: add predicates for each filter.
 
 cq.select(root)
   .where(p.toArray(Predicate[]::new))
@@ -1715,31 +1715,31 @@ cq.select(root)
   );
 ```
 
-**Gợi ý giải:** Dùng `cb.equal` cho status, `cb.greaterThanOrEqualTo` cho tổng tối thiểu và mốc bắt đầu, `cb.lessThan` cho mốc kết thúc. Chỉ thêm điều kiện nếu giá trị không null. Dùng `setFirstResult`/`setMaxResults` sau khi validate page/size.
+**Solution hint:** Use `cb.equal` for status, `cb.greaterThanOrEqualTo` for minimum total and start timestamp, and `cb.lessThan` for end timestamp. Only add conditions when values are non-null. Apply `setFirstResult`/`setMaxResults` after validating page/size.
 
-**Câu hỏi mở rộng:** Nếu người dùng gửi `minTotal > maxTotal`, bạn nên trả query không có kết quả hay trả lỗi validation? Hãy chọn một hợp đồng API rõ ràng thay vì ngầm tạo query vô nghĩa.
+**Extension question:** If the user sends `minTotal > maxTotal`, should you return a query with no results or a validation error? Choose an explicit API contract instead of silently running a nonsensical query.
 
-## 32. Bài thực hành B — Tìm khách hàng có đơn PAID
+## 32. Practice Exercise B — Finding Customers with PAID Orders
 
-**Yêu cầu:** Trả mỗi customer đúng một lần nếu customer có ít nhất một đơn PAID.
+**Requirement:** Return each customer exactly once if the customer has at least one PAID order.
 
-Hai cách:
+Two approaches:
 
-1. Join `Customer.orders`, lọc status, rồi `distinct(true)`.
-2. Dùng `EXISTS` subquery.
+1. Join `Customer.orders`, filter status, then apply `distinct(true)`.
+2. Use an `EXISTS` subquery.
 
-**Câu hỏi:**
+**Questions:**
 
-- Vì sao join to-many có thể tạo nhiều hàng SQL cho một customer?
-- `distinct(true)` có làm giảm lượng công việc join trước deduplication không?
-- Khi nào `EXISTS` diễn đạt ý định nghiệp vụ rõ hơn?
-- Nếu cần cả tên customer và số đơn PAID, có nên dùng `groupBy`/`count` không?
+- Why can a to-many join produce multiple SQL rows for a single customer?
+- Does `distinct(true)` reduce the join work done prior to deduplication?
+- When does `EXISTS` express business intent more clearly?
+- If you need both customer name and PAID order count, should you use `groupBy`/`count`?
 
-**Gợi ý giải:** Dùng `EXISTS` khi chỉ cần kiểm tra tồn tại; dùng aggregate `COUNT` khi cần số lượng. Nếu cần cả root entity và collection child, chọn fetch plan riêng và đánh giá cardinality.
+**Solution hint:** Use `EXISTS` when you only need an existence check; use aggregate `COUNT` when you need a count. If you need both the root entity and its child collection, choose a separate fetch plan and evaluate cardinality.
 
-## 33. Bài thực hành C — Trang kết quả và số lượng tổng
+## 33. Practice Exercise C — Result Page and Total Count
 
-Giả sử API trả:
+Suppose the API returns:
 
 ```json
 {
@@ -1750,22 +1750,22 @@ Giả sử API trả:
 }
 ```
 
-**Yêu cầu:** Viết hai CriteriaQuery: một lấy trang order, một tính total theo cùng filter.
+**Requirement:** Write two `CriteriaQuery` instances: one to fetch the page of orders, one to compute the total using the same filters.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có thể dùng cùng `Root` ở hai query không?
-2. Vì sao không nên fetch collection ở count query?
-3. Khi data query join to-many, `count(root)` có thể sai như thế nào?
-4. Làm sao để các filter luôn đồng nhất?
+1. Can the same `Root` be used across both queries?
+2. Why should you not fetch collections in the count query?
+3. When the data query joins a to-many association, how can `count(root)` be wrong?
+4. How do you keep filters consistent?
 
-**Gợi ý giải:** Tạo root riêng cho mỗi query. Gọi helper tạo `Predicate` mới theo root. Count dùng `countDistinct(id)` khi semantics cần đếm root duy nhất và join to-many có thể nhân hàng.
+**Solution hint:** Create a separate root per query. Call a helper to build fresh `Predicate` instances for each root. Use `countDistinct(id)` in the count query when semantics require counting unique roots and a to-many join can multiply rows.
 
-## 34. Bài thực hành D — Thực thi bulk update
+## 34. Practice Exercise D — Executing a Bulk Update
 
-**Yêu cầu:** Chuyển đơn `CANCELLED` tạo trước `cutoff` thành `ARCHIVED`.
+**Requirement:** Transition `CANCELLED` orders created before `cutoff` to `ARCHIVED`.
 
-Dùng:
+Using:
 
 ```java
 CriteriaUpdate<PurchaseOrder> update =
@@ -1786,51 +1786,51 @@ update.where(
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-- Tại sao cần transaction ghi?
-- `affected` nghĩa là gì?
-- Managed entity đã load trước đó có tự đổi status trong bộ nhớ không?
-- Có tự tăng `@Version` và chạy lifecycle callbacks như entity update bình thường không?
-- Nếu có pending changes trong context, khi nào cần flush/clear?
+- Why is a write transaction required?
+- What does `affected` mean?
+- Do previously loaded managed entities automatically update their status in memory?
+- Does this automatically increment `@Version` and run lifecycle callbacks like normal entity updates?
+- If there are pending changes in the context, when should you flush/clear?
 
-**Gợi ý giải:** Bulk update là DML trực tiếp; kiểm tra số hàng và chủ động đồng bộ persistence context. Không mặc định nó có cùng version/callback semantics như thay đổi managed entity.
+**Solution hint:** Bulk update is direct DML; check the affected row count and proactively synchronize the persistence context. Do not assume it has the same version/callback semantics as modifying managed entities.
 
-## 35. Những sai lầm thường gặp và cách tránh
+## 35. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Vì sao có vấn đề | Cách xử lý |
+| Mistake | Why It Is a Problem | How to Fix It |
 |---|---|---|
-| Dùng tên cột SQL trong `root.get` | Criteria dùng persistent attribute Java | Dùng `totalAmount` thay vì `total_amount` |
-| Không phân biệt `CriteriaQuery<T>` và kiểu SELECT | Có thể lỗi type mapping | Kiểu query khớp entity/DTO/scalar |
-| Reuse `Predicate` giữa data/count query | Predicate gắn với root/query ban đầu | Tạo lại qua helper |
-| Dùng `cb.equal(path, null)` cho null | Không biểu đạt rõ `IS NULL` | `cb.isNull`/`cb.isNotNull` |
-| Gọi `where` nhiều lần và nghĩ nó tự cộng dồn | Lệnh sau có thể thay restriction trước | Gom predicates bằng `AND/OR` |
-| Trộn `AND/OR` không có nhóm | Sai logic filter | Dùng `cb.and(cb.or(...), ...)` |
-| Thêm fetch join collection vào count query | Count sai hoặc lỗi owner không được select | Tách fetch plan khỏi count |
-| Sort theo field bất kỳ từ request | Lỗi runtime hoặc dùng field ngoài phạm vi | Whitelist sort keys |
-| Xem `distinct` là chữa mọi join multiplication | SQL rows vẫn có thể rất lớn | Dùng `EXISTS`/projection/fetch phù hợp |
-| `IN` rỗng mà không định nghĩa semantics | SQL/vendor behavior có thể khác | Rỗng = bỏ lọc, false hoặc validation |
-| Bulk DML rồi dùng managed object cũ | Persistence context có state stale | Flush/clear/refresh có chủ đích |
-| Tin Criteria tự ngăn SQL injection hoàn toàn | Dynamic identifiers/functions vẫn có thể không an toàn | Bind values, whitelist structure |
-| Cho phép truy vấn không filter trên dữ liệu nhạy cảm | Có thể lộ quá nhiều dữ liệu | Bắt buộc predicate quyền/tenant + pagination |
-| Dùng Criteria cho mọi query cố định | Code dài và khó đọc | Dùng JPQL/HQL khi phù hợp |
-| Chỉ test trên H2 | Không bảo đảm SQL Dialect production | Integration test DBMS mục tiêu |
+| Using SQL column names in `root.get` | Criteria uses Java persistent attributes | Use `totalAmount` instead of `total_amount` |
+| Confusing `CriteriaQuery<T>` and SELECT type | Can cause type mapping errors | Match query type to entity/DTO/scalar |
+| Reusing `Predicate` between data/count queries | Predicates are tied to the original root/query | Rebuild via a helper |
+| Using `cb.equal(path, null)` for null | Does not clearly express `IS NULL` | `cb.isNull`/`cb.isNotNull` |
+| Calling `where` multiple times expecting accumulation | Later calls can replace prior restrictions | Combine predicates via `AND/OR` |
+| Mixing `AND/OR` without grouping | Wrong filter logic | Use `cb.and(cb.or(...), ...)` |
+| Adding collection fetch join to count query | Wrong count or error when owner is not selected | Separate fetch plan from count |
+| Sorting by arbitrary request fields | Runtime error or out-of-scope fields | Whitelist sort keys |
+| Treating `distinct` as a fix for all join multiplication | SQL row count can still be huge | Use `EXISTS`/projection/appropriate fetch |
+| Empty `IN` without defined semantics | SQL/vendor behavior can differ | Empty = skip filter, false, or validation error |
+| Bulk DML then using stale managed objects | Persistence context holds stale state | Intentionally flush/clear/refresh |
+| Believing Criteria prevents all SQL injection automatically | Dynamic identifiers/functions can still be unsafe | Bind values, whitelist structure |
+| Allowing unfiltered queries on sensitive data | Can expose excessive data | Enforce permission/tenant predicates + pagination |
+| Using Criteria for every fixed query | Verbose and hard to read | Use JPQL/HQL where appropriate |
+| Testing only on H2 | Does not guarantee production SQL Dialect | Integration test on target DBMS |
 
-## 36. Tổng kết
+## 36. Summary
 
-**Criteria API là công cụ xây dựng cây truy vấn bằng mã Java**: bắt đầu với `CriteriaBuilder`, tạo `CriteriaQuery` và `Root`, thêm `Predicate`, `Join`, `Selection`, `Order`, rồi thực thi qua `EntityManager.createQuery(...)`. Giá trị chính của nó nằm ở **truy vấn động có cấu trúc**, đặc biệt khi filter, sort và projection thay đổi theo request.
+**The Criteria API is a tool for building query trees with Java code**: start with `CriteriaBuilder`, create `CriteriaQuery` and `Root`, add `Predicate`, `Join`, `Selection`, `Order`, and then execute via `EntityManager.createQuery(...)`. Its primary value lies in **structured dynamic queries**, especially when filters, sorting, and projections vary by request.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Phân biệt tên attribute Java với tên cột SQL.
-2. Xây `Predicate` theo dữ liệu đã validate; kết hợp `AND/OR` rõ ràng.
-3. Dùng bind parameter và whitelist field được phép sort/filter.
-4. Tách data query, count query và fetch plan; không tái sử dụng `Root`/`Predicate` qua các query độc lập.
-5. Cẩn thận với to-many joins, duplicate roots và collection fetch pagination.
-6. Dùng DTO projection nếu chỉ cần dữ liệu đọc, `EXISTS` nếu chỉ kiểm tra tồn tại và aggregate nếu cần thống kê.
-7. Hiểu bulk `CriteriaUpdate`/`CriteriaDelete` bỏ qua nhiều semantics quản lý entity thông thường và có thể làm context stale.
-8. Dùng static metamodel khi muốn nâng mức type safety, nhưng vẫn cần integration test.
-9. Đo SQL, số hàng, latency và execution plan; Criteria không tự làm query tối ưu.
-10. Bảo vệ transaction, tenant và authorization ở server, không coi filter client là cơ chế bảo mật.
+1. Distinguish Java attribute names from SQL column names.
+2. Build `Predicate` instances from validated data; combine `AND/OR` explicitly.
+3. Use bound parameters and whitelist filterable/sortable fields.
+4. Separate the data query, count query, and fetch plan; never reuse `Root`/`Predicate` across independent queries.
+5. Watch out for to-many joins, duplicate roots, and collection fetch pagination.
+6. Use DTO projections when only read data is needed, `EXISTS` for existence checks, and aggregates for summaries.
+7. Understand that bulk `CriteriaUpdate`/`CriteriaDelete` bypasses many normal entity-management semantics and can leave the context stale.
+8. Use the static metamodel when you want stronger compile-time safety, while still relying on integration tests.
+9. Measure SQL, row counts, latency, and execution plans; Criteria does not automatically optimize queries.
+10. Enforce transactions, tenancy, and authorization on the server—never treat client filters as a security mechanism.
 
-Khi một chức năng tìm kiếm thực sự có nhiều tổ hợp điều kiện, Criteria API giúp biến câu truy vấn thành những thành phần Java có thể xây dựng, tái sử dụng và kiểm thử. Khi truy vấn đơn giản, JPQL/HQL vẫn có thể rõ ràng hơn. Chọn đúng mức trừu tượng và luôn xác minh SQL sinh ra để cân bằng tính đúng đắn, khả năng bảo trì và hiệu năng Hibernate.
+When a search feature genuinely involves many combinations of conditions, the Criteria API helps turn queries into composable, reusable, and testable Java components. When queries are simple, JPQL/HQL can still be clearer. Choose the right level of abstraction and always verify generated SQL to balance correctness, maintainability, and Hibernate performance.

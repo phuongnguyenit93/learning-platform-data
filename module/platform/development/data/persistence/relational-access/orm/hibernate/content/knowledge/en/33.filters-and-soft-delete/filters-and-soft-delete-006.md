@@ -1,71 +1,71 @@
-# Phân biệt xóa mềm với tùy chỉnh lệnh xóa bằng `@SQLDelete` trong Hibernate
+# Distinguishing Soft Delete from Custom Delete SQL with `@SQLDelete` in Hibernate
 
-## 1. Vấn đề: “xóa” không luôn đồng nghĩa với xóa hàng khỏi database
+## 1. The Problem: "Delete" Does Not Always Mean Removing the Row from the Database
 
-Trong một hệ thống thương mại điện tử, người dùng nhấn **Xóa tài khoản**, nhưng đội vận hành vẫn cần dữ liệu để giải quyết giao dịch đang xử lý, điều tra sự cố hoặc phục hồi nhầm lẫn. Một ứng dụng quản lý tài liệu có thể yêu cầu tài liệu không xuất hiện ở màn hình mặc định nhưng chưa được phép biến mất vật lý. Hai yêu cầu này thường dẫn đến mô hình **xóa mềm** (*soft delete*).
+In an e-commerce system, a user clicks **Delete Account**, yet the operations team still needs the data to resolve in-flight transactions, investigate incidents, or recover from mistakes. A document management application may require documents to vanish from default screens without being physically erased. Both requirements commonly lead to a **soft delete** model.
 
-Tuy nhiên, trong Hibernate có annotation `@SQLDelete`. Vì tên chứa chữ “Delete”, nhiều người nhầm rằng chỉ cần thêm `@SQLDelete` là ứng dụng tự có đầy đủ chức năng soft delete, bao gồm ẩn bản ghi, phục hồi, lọc quan hệ, phân quyền và xử lý bulk delete.
+However, Hibernate has an annotation named `@SQLDelete`. Because its name contains "Delete", many assume adding `@SQLDelete` automatically gives the application complete soft-delete functionality, including hiding records, restoration, filtering relationships, authorization, and handling bulk deletes.
 
-**Đây là hai khái niệm khác nhau:**
+**These are two different concepts:**
 
-- **Xóa mềm (soft delete)** là một **chính sách dữ liệu/nghiệp vụ**: không xóa vật lý bản ghi; thay vào đó đánh dấu bản ghi không còn hoạt động, định nghĩa bản ghi nào hiển thị, có thể khôi phục không và dữ liệu liên quan được xử lý thế nào.
-- **`@SQLDelete`** là một **cơ chế tùy chỉnh SQL của Hibernate**: thay câu SQL được Hibernate phát ra khi xóa một entity/collection row theo vòng đời ORM bằng câu SQL do lập trình viên cung cấp. SQL đó *có thể* là `UPDATE deleted = true`, nhưng cũng có thể là câu lệnh khác hoặc stored procedure. Annotation này tự nó không tạo một soft-delete policy hoàn chỉnh.
+- **Soft delete** is a **data/business policy**: do not physically remove records; instead mark them inactive, define which records are visible, whether they can be restored, and how related data is handled.
+- **`@SQLDelete`** is a **Hibernate SQL customization mechanism**: it replaces the SQL statement emitted by Hibernate when deleting an entity/collection row through the ORM lifecycle with developer-supplied SQL. That SQL *can* be `UPDATE deleted = true`, or it can be a different statement or stored procedure. By itself, this annotation does not create a complete soft-delete policy.
 
-Ví dụ ý tưởng:
+Conceptual illustration:
 
 ```text
-Người dùng nhấn “Xóa”
+User clicks "Delete"
 
               |
               v
       EntityManager.remove()
               |
-              +---- Không tùy chỉnh
+              +---- Without customization
               |       DELETE FROM accounts WHERE id = ?
-              |       -> hàng biến mất vật lý
+              |       -> row disappears physically
               |
-              +---- Có @SQLDelete custom SQL
+              +---- With @SQLDelete custom SQL
                       UPDATE accounts SET deleted = true WHERE id = ?
-                      -> hàng vẫn còn trong DB
-                      -> nhưng query có tự ẩn hàng đó không? CHƯA CHẮC
+                      -> row stays in DB
+                      -> yet do queries hide it automatically? NOT NECESSARILY
 ```
 
-Trong Hibernate 6.4 trở lên, có thêm `@SoftDelete` cung cấp hỗ trợ xóa mềm trực tiếp và thường nên được ưu tiên cho use case thông thường. Bài này tập trung **phân biệt ý nghĩa, phạm vi và giới hạn** của các cách tiếp cận ấy, đặc biệt khi tích hợp với bộ lọc.
+In Hibernate 6.4 and above, `@SoftDelete` was added to provide direct soft-delete support and should usually be preferred for common use cases. This lesson focuses on **distinguishing the meaning, scope, and limitations** of these approaches, especially when combined with filters.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **physical delete**, **soft delete**, **`@SQLDelete`** và **`@SoftDelete`**.
-2. Mô tả chính xác `EntityManager.remove()`/`Session.remove()` dẫn đến SQL gì theo mapping.
-3. Dùng `@SQLDelete` kết hợp `@SQLRestriction` (hoặc bộ lọc phù hợp) để triển khai soft delete kiểu legacy.
-4. Hiểu vì sao **chỉ có `@SQLDelete` là chưa đủ để ẩn row** khỏi truy vấn.
-5. Biết giới hạn của `@Where` cũ, `@SQLRestriction` tĩnh, `@Filter` động và native SQL.
-6. Dùng `@SoftDelete` trong Hibernate 6.4+ khi phù hợp, hiểu chiến lược `DELETED` và `ACTIVE`.
-7. Xử lý `@Version`, kiểm tra affected row count, transaction, khôi phục và xóa vĩnh viễn.
-8. Nhận diện bẫy với Spring Data JPA bulk deletes, cascade, association, unique index, cache và audit.
-9. Xây integration test quan sát SQL và hành vi đọc/xóa/khôi phục.
+1. Explain the differences among **physical delete**, **soft delete**, **`@SQLDelete`**, and **`@SoftDelete`**.
+2. Describe accurately what SQL `EntityManager.remove()`/`Session.remove()` emits depending on the mapping.
+3. Combine `@SQLDelete` with `@SQLRestriction` (or an appropriate filter) to implement legacy-style soft delete.
+4. Understand why **`@SQLDelete` alone is not enough to hide rows** from queries.
+5. Know the limits of legacy `@Where`, static `@SQLRestriction`, dynamic `@Filter`, and native SQL.
+6. Use `@SoftDelete` in Hibernate 6.4+ when appropriate, understanding the `DELETED` and `ACTIVE` strategies.
+7. Handle `@Version`, affected row count verification, transactions, restoration, and permanent purge.
+8. Spot pitfalls with Spring Data JPA bulk deletes, cascades, associations, unique indexes, caching, and auditing.
+9. Build integration tests observing SQL and read/delete/restore behavior.
 
-## 2. Từ vựng nền tảng: physical delete, soft delete, tombstone, custom SQL
+## 2. Core Vocabulary: Physical Delete, Soft Delete, Tombstone, Custom SQL
 
-### 2.1. Physical delete
+### 2.1. Physical Delete
 
 ```sql
 DELETE FROM customer_accounts WHERE id = 101;
 ```
 
-Bản ghi không còn trong bảng `customer_accounts` sau commit. Các foreign keys, ON DELETE rules, triggers và transaction constraints quyết định các side effects.
+The record is gone from `customer_accounts` after commit. Foreign keys, `ON DELETE` rules, triggers, and transaction constraints determine side effects.
 
-Trong JPA, thao tác thông thường:
+In JPA, the standard operation:
 
 ```java
 CustomerAccount account = em.find(CustomerAccount.class, 101L);
 em.remove(account);
 ```
 
-khi không có soft-delete mapping hoặc custom SQL khác, thường dẫn đến physical DELETE.
+without a soft-delete mapping or custom SQL override, normally emits a physical DELETE.
 
-### 2.2. Soft delete
+### 2.2. Soft Delete
 
 ```sql
 UPDATE customer_accounts
@@ -73,27 +73,27 @@ SET deleted = true
 WHERE id = 101;
 ```
 
-Bản ghi vẫn có mặt trong database nhưng có trạng thái ngừng hoạt động. Application cần quyết định:
+The record remains in the database in an inactive state. The application must decide:
 
-- Các truy vấn mặc định có loại `deleted = true` không?
-- Admin hoặc audit viewer có được xem bản ghi đã xóa không?
-- Khi người dùng muốn khôi phục thì làm gì?
-- Unique constraints xử lý bản ghi đã xóa ra sao?
-- Quan hệ FK/collection có ẩn child và parent đúng không?
-- Xóa sau bao lâu thì purge thực sự?
-- Có cần `deleted_at` và `deleted_by` không?
+- Do default queries exclude `deleted = true`?
+- Can admins or audit viewers inspect deleted records?
+- What happens when a user wants to restore?
+- How do unique constraints handle deleted records?
+- Do FK/collection relations hide children and parents appropriately?
+- How long after deletion does permanent purge run?
+- Are `deleted_at` and `deleted_by` needed?
 
-Không có một annotation nào thay thế được toàn bộ chính sách nghiệp vụ ấy.
+No single annotation replaces that entire business policy.
 
 ### 2.3. Tombstone
 
-Một **tombstone** là dấu hiệu bản ghi đã bị xóa logic, ví dụ `deleted = true` hoặc `deleted_at IS NOT NULL`. Có thể dùng để đồng bộ với hệ thống khác, giữ thông tin truy vết và ngăn xuất hiện trong read model mặc định.
+A **tombstone** is a marker indicating a record has been logically deleted, such as `deleted = true` or `deleted_at IS NOT NULL`. It can be used to synchronize external systems, retain audit traceability, and keep records out of default read models.
 
-Tombstone chỉ là một representation. Nó không nhất thiết giải quyết thời gian xóa, lý do xóa, phân quyền hoặc storage retention.
+A tombstone is only a representation. It does not inherently solve deletion timestamps, deletion reasons, authorization, or storage retention.
 
-### 2.4. Custom delete SQL
+### 2.4. Custom Delete SQL
 
-`@SQLDelete` cho phép thay một lệnh DELETE do Hibernate chuẩn bị bằng SQL khác:
+`@SQLDelete` lets you swap the DELETE statement prepared by Hibernate for custom SQL:
 
 ```java
 @SQLDelete(
@@ -101,34 +101,34 @@ Tombstone chỉ là một representation. Nó không nhất thiết giải quy�
 )
 ```
 
-Đây là **cơ chế SQL**, không phải tuyên bố business semantics. Nếu SQL là:
+This is a **SQL mechanism**, not a declaration of business semantics. If the SQL is:
 
 ```sql
 DELETE FROM customer_accounts WHERE id = ?;
 ```
 
-thì nó vẫn là physical delete dù được khai báo qua `@SQLDelete`.
+then it is still a physical delete even though declared via `@SQLDelete`.
 
-## 3. So sánh nhanh: mục tiêu và cơ chế
+## 3. Quick Comparison: Goals and Mechanisms
 
-| Tiêu chí | Physical delete mặc định | Soft delete tự quản lý | `@SQLDelete` | Hibernate `@SoftDelete` |
+| Criterion | Default physical delete | Self-managed soft delete | `@SQLDelete` | Hibernate `@SoftDelete` |
 |---|---|---|---|---|
-| Bản chất | Hành vi xóa vật lý | Chính sách dữ liệu/nghiệp vụ | Tùy chỉnh SQL khi ORM xóa | Mapping soft delete tích hợp |
-| Lệnh DB thường gặp | `DELETE` | `UPDATE` cờ hoặc timestamp | Do lập trình viên tự viết | Hibernate tạo theo mapping indicator |
-| Bản ghi còn trong bảng chính | Không | Có | Tùy SQL đã khai báo | Có |
-| Tự động ẩn trong truy vấn | Không liên quan | Phải thiết kế riêng | **Không** | Có hỗ trợ trực tiếp trong ORM |
-| Hỗ trợ `EntityManager.remove` | Có | Tùy triển khai | Có, dùng custom statement | Có, theo soft-delete semantics |
-| Khôi phục | Không có row để khôi phục | Phải thiết kế | Phải thiết kế | Không mặc định là API restore toàn diện |
-| SQL handwritten | Không | Có thể có | **Có** | Thường không cần |
-| Phụ thuộc Hibernate | JPA portable | Tùy thiết kế | Có | Có, Hibernate 6.4+ |
-| Kiểm soát delete timestamp/actor tùy biến | Cần cơ chế riêng | Linh hoạt | Có thể dùng custom SQL, nhưng bind parameters bị giới hạn | Cần thiết kế bổ sung |
-| Bulk HQL/native SQL | Thao tác khác per-entity remove | Tùy đường ghi | Không nên giả định callback custom SQL được dùng | Kiểm tra semantics/version cho bulk operations |
+| Nature | Physical removal behavior | Data/business policy | Customize SQL on ORM removal | Built-in soft-delete mapping |
+| Typical DB statement | `DELETE` | `UPDATE` flag or timestamp | Handwritten by developer | Generated by Hibernate from mapping indicator |
+| Row stays in main table | No | Yes | Depends on declared SQL | Yes |
+| Auto-hidden in queries | N/A | Must design separately | **No** | Built-in ORM support |
+| Supports `EntityManager.remove` | Yes | Depends on implementation | Yes, via custom statement | Yes, via soft-delete semantics |
+| Restoration | No row left to restore | Must be designed | Must be designed | Not a built-in full restore API by default |
+| Handwritten SQL | No | Possibly | **Yes** | Usually unnecessary |
+| Hibernate dependency | JPA portable | Depends on design | Yes | Yes, Hibernate 6.4+ |
+| Custom delete timestamp/actor tracking | Separate mechanism needed | Flexible | Can use custom SQL, though bind params are limited | Extra design needed |
+| Bulk HQL/native SQL | Separate path from per-entity remove | Depends on write path | Never assume custom SQL callback applies | Check version/semantics for bulk ops |
 
-**Kết luận sơ bộ:** nếu cần xóa mềm thuần túy ở Hibernate 6.4+, cân nhắc `@SoftDelete`. Nếu phải tùy chỉnh câu delete statement trong một ứng dụng đang dùng mapping legacy hoặc database-specific, `@SQLDelete` có ích nhưng phải phối hợp với read filtering và các quy tắc khác.
+**Preliminary conclusion:** for straightforward soft delete on Hibernate 6.4+, consider `@SoftDelete`. If you must customize the delete statement in a legacy mapping or database-specific setup, `@SQLDelete` helps, but must be paired with read filtering and other rules.
 
-## 4. Mô hình ví dụ: tài khoản khách hàng
+## 4. Example Model: Customer Accounts
 
-Giả sử có bảng:
+Suppose we have the table:
 
 ```sql
 CREATE TABLE customer_accounts (
@@ -139,7 +139,7 @@ CREATE TABLE customer_accounts (
 );
 ```
 
-Hai trạng thái:
+Two states:
 
 | ID | email | display_name | deleted |
 |---:|---|---|---|
@@ -147,9 +147,9 @@ Hai trạng thái:
 | 102 | binh@example.test | Trần Bình | false |
 | 103 | cu@example.test | Lê Cũ | true |
 
-Ứng dụng mặc định chỉ hiển thị 101 và 102. Admin có thể cần xem 103. Một service khác có thể cần xóa vĩnh viễn các bản ghi đã quá thời hạn retention. Tất cả đều sử dụng cùng một database, nhưng **không có nghĩa cùng một đường truy vấn**.
+By default, the application displays only 101 and 102. Admins may need to view 103. Another service may permanently purge records past retention. All operate on the same database, yet **do not share the same query path**.
 
-### 4.1. Entity cơ bản trước khi soft delete
+### 4.1. Basic Entity Before Soft Delete
 
 ```java
 package com.example.account;
@@ -177,17 +177,17 @@ public class CustomerAccount {
 }
 ```
 
-Nếu gọi `em.remove(account)` với mapping này, Hibernate thường phát:
+Calling `em.remove(account)` with this mapping causes Hibernate to normally emit:
 
 ```sql
 DELETE FROM customer_accounts WHERE id = ?;
 ```
 
-Bây giờ ta sẽ thay hành vi delete SQL, rồi xem phần nào của soft-delete policy vẫn chưa được xử lý.
+Now we will swap the delete SQL behavior and see which parts of a soft-delete policy remain unhandled.
 
-## 5. Cách legacy: `@SQLDelete` chỉ thay câu SQL khi remove entity
+## 5. Legacy Approach: `@SQLDelete` Only Replaces the SQL on Entity Removal
 
-### 5.1. Ánh xạ custom delete
+### 5.1. Custom Delete Mapping
 
 ```java
 import jakarta.persistence.*;
@@ -214,46 +214,46 @@ public class CustomerAccount {
 
     protected CustomerAccount() {}
 
-    // getters và domain operations...
+    // getters and domain operations...
 }
 ```
 
-Khi entity được quản lý bởi Hibernate và bị xóa qua ORM lifecycle:
+When an entity is managed by Hibernate and removed through the ORM lifecycle:
 
 ```java
 CustomerAccount account = em.find(CustomerAccount.class, 101L);
 em.remove(account);
 ```
 
-Hibernate sử dụng câu SQL custom:
+Hibernate uses the custom SQL statement:
 
 ```sql
 UPDATE customer_accounts SET deleted = true WHERE id = ?;
 ```
 
-Thay vì physical DELETE, hàng 101 còn trong bảng với `deleted = true`.
+Instead of physical DELETE, row 101 stays in the table with `deleted = true`.
 
-### 5.2. `@SQLDelete` dùng cho DELETE event, không phải mọi UPDATE
+### 5.2. `@SQLDelete` Applies to DELETE Events, Not Arbitrary UPDATEs
 
-Annotation này không thay đổi logic INSERT hoặc UPDATE thông thường:
+This annotation does not alter normal INSERT or UPDATE logic:
 
 ```java
-account.changeDisplayName("Tên mới");
+account.changeDisplayName("New Name");
 ```
 
-vẫn là thay đổi entity do dirty checking và Hibernate phát UPDATE theo mapping. `@SQLDelete` chỉ định lệnh custom **thay cho lệnh xóa** trong các thao tác mà Hibernate giải quyết qua cơ chế đó.
+remains a dirty-checked entity change for which Hibernate emits a standard UPDATE per the mapping. `@SQLDelete` only specifies a custom statement **in place of the delete statement** on operations Hibernate resolves through that mechanism.
 
-Cũng đừng nhầm với:
+Also do not confuse it with:
 
-- `@SQLInsert`: thay SQL INSERT do Hibernate tạo.
-- `@SQLUpdate`: thay SQL UPDATE do Hibernate tạo.
-- `@SQLSelect`: tùy chỉnh select-by-id trong các trường hợp mapping hỗ trợ.
-- `@SQLRestriction`: thêm predicate tĩnh cho SQL SELECT/association loading.
-- `@SoftDelete`: soft-delete indicator mapping tích hợp trong Hibernate 6.4+.
+- `@SQLInsert`: overrides the SQL INSERT generated by Hibernate.
+- `@SQLUpdate`: overrides the SQL UPDATE generated by Hibernate.
+- `@SQLSelect`: customizes select-by-id where supported by the mapping.
+- `@SQLRestriction`: adds a static predicate to SQL SELECT/association loads.
+- `@SoftDelete`: built-in soft-delete indicator mapping in Hibernate 6.4+.
 
-### 5.3. Nhược điểm rõ nhất: query vẫn có thể thấy bản ghi đã xóa
+### 5.3. Most Obvious Limitation: Queries Can Still See Deleted Records
 
-Chỉ với `@SQLDelete`:
+With `@SQLDelete` alone:
 
 ```java
 List<CustomerAccount> accounts = em.createQuery(
@@ -263,38 +263,38 @@ List<CustomerAccount> accounts = em.createQuery(
     .getResultList();
 ```
 
-HQL này **không tự hiểu** rằng `deleted = true` phải bị ẩn. Kết quả có thể chứa cả bản ghi 103, 101 sau khi xóa mềm.
+this HQL **does not automatically know** that `deleted = true` should be hidden. Results can include 103 as well as 101 after soft deletion.
 
-`@SQLDelete` không phải bộ lọc truy vấn. Đây là khác biệt quan trọng nhất của bài.
+`@SQLDelete` is not a query filter. This is the single most important distinction in this lesson.
 
-### 5.4. Hibernate vẫn coi entity là “removed”
+### 5.4. Hibernate Still Treats the Entity as "Removed"
 
-Sau `em.remove(account)`, entity được xử lý theo lifecycle **removed** dù câu SQL custom thực chất là UPDATE. Sau flush/commit, application không nên tiếp tục dùng cùng object như một entity managed bình thường hoặc trông đợi field `deleted` trong object tự được cập nhật chỉ vì SQL custom đã sửa database.
+After `em.remove(account)`, the entity undergoes the **removed** lifecycle even though the custom SQL actually runs an UPDATE. After flush/commit, the application should not continue using that same object as an ordinary managed entity or expect the `deleted` field on the Java object to update automatically just because custom SQL updated the database.
 
-Nếu cần trả response về trạng thái đã xóa, nên tạo DTO từ identity/kết quả nghiệp vụ đã biết. Không nên dựa vào `account.isDeleted()` của instance vừa bị remove để chứng minh flag DB đã đổi.
+If you need to return a response confirming deletion status, construct a DTO from the known identity/business outcome. Never rely on `account.isDeleted()` on the just-removed instance to verify the DB flag flipped.
 
-### 5.5. Cần default hợp lệ khi INSERT
+### 5.5. Need Valid Defaults on INSERT
 
-Nếu đã thêm cột `deleted BOOLEAN NOT NULL`, các row mới phải có giá trị mặc định hợp lệ. Có thể khai báo:
+Once `deleted BOOLEAN NOT NULL` is added, new rows must receive a valid default value. You can declare:
 
 ```java
 @Column(name = "deleted", nullable = false)
 private boolean deleted = false;
 ```
 
-và/hoặc schema có default:
+and/or a schema default:
 
 ```sql
 deleted BOOLEAN NOT NULL DEFAULT FALSE
 ```
 
-Cần đảm bảo cột tồn tại và dữ liệu lịch sử đã được backfill trước khi code mới tham chiếu nó. Nếu database đang có NULL, predicate `deleted = false` sẽ **không** trả về những rows NULL vì logic SQL ba giá trị.
+Ensure the column exists and historical data is backfilled before new code references it. If the database contains NULLs, a predicate `deleted = false` will **not** return NULL rows under SQL three-valued logic.
 
-## 6. Hoàn thiện cách legacy bằng `@SQLRestriction`
+## 6. Completing the Legacy Approach with `@SQLRestriction`
 
-Trong Hibernate 6.3+, `@SQLRestriction` áp một mệnh đề SQL **tĩnh**, tự động bổ sung vào các SQL mà Hibernate sinh để load entity hoặc collection trong phạm vi mapping.
+In Hibernate 6.3+, `@SQLRestriction` applies a **static** SQL clause automatically appended to SQL Hibernate generates when loading entities or collections within that mapping scope.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -326,18 +326,18 @@ public class CustomerAccount {
 }
 ```
 
-Bây giờ Hibernate có hai chỉ dẫn riêng:
+Now Hibernate has two separate instructions:
 
-1. `@SQLDelete`: khi thực hiện entity removal, dùng `UPDATE deleted = true ...`.
-2. `@SQLRestriction`: khi load entity qua SQL được Hibernate sinh trong phạm vi mapping, thêm predicate `deleted = false`.
+1. `@SQLDelete`: when performing entity removal, run `UPDATE deleted = true ...`.
+2. `@SQLRestriction`: when loading the entity via Hibernate-generated SQL in that mapping scope, append `deleted = false`.
 
-### 6.1. SQL minh họa
+### 6.1. Illustrative SQL
 
 ```java
 CustomerAccount a = em.find(CustomerAccount.class, 101L);
 ```
 
-Hibernate có thể tạo SQL tương đương:
+Hibernate can generate equivalent SQL:
 
 ```sql
 SELECT a.id, a.email, a.display_name, a.deleted
@@ -346,7 +346,7 @@ WHERE a.id = ?
   AND a.deleted = false;
 ```
 
-Với HQL:
+For HQL:
 
 ```hql
 select a
@@ -354,7 +354,7 @@ from CustomerAccount a
 order by a.id
 ```
 
-Hibernate cũng có thể áp restriction vào SQL:
+Hibernate can likewise apply the restriction to the SQL:
 
 ```sql
 SELECT a.id, a.email, a.display_name, a.deleted
@@ -363,38 +363,38 @@ WHERE a.deleted = false
 ORDER BY a.id;
 ```
 
-**Lưu ý:** SQL chính xác, alias injection và vị trí predicate phụ thuộc query/mapping/dialect. `@SQLRestriction` nhận **một SQL fragment theo tên cột**, không phải HQL property expression. Với joined tables, phải xác nhận fragment áp vào đúng table.
+**Note:** Exact SQL, alias injection, and predicate placement depend on query, mapping, and dialect. `@SQLRestriction` accepts **a SQL fragment using column names**, not an HQL property expression. With joined tables, verify the fragment applies to the intended table.
 
-### 6.2. Vì sao vẫn không phải một giải pháp đầy đủ?
+### 6.2. Why Is This Still Not a Complete Solution?
 
-Bộ đôi `@SQLDelete + @SQLRestriction` giải quyết **một số** yêu cầu phổ biến:
+The `@SQLDelete + @SQLRestriction` pair solves **several** common requirements:
 
-- JPA remove -> cập nhật cờ xóa.
-- Các truy vấn ORM load CustomerAccount mặc định ẩn row đã xóa.
+- JPA remove -> updates deletion flag.
+- ORM queries loading `CustomerAccount` hide deleted rows by default.
 
-Nhưng chưa tự giải quyết:
+However, it does not automatically solve:
 
-- Xem bản ghi đã xóa ở màn hình quản trị.
-- Khôi phục flag từ true về false.
-- Xóa vĩnh viễn sau thời hạn retention.
-- Dữ liệu liên kết, cascade và FK tới row đã xóa.
-- Unique constraint khi tạo lại email.
+- Viewing deleted records in an admin screen.
+- Restoring the flag from true back to false.
+- Permanent purging after retention expires.
+- Related records, cascades, and FKs pointing to deleted rows.
+- Unique constraints when recreating an email.
 - Bulk HQL/SQL mutations.
-- Actor/timestamp/reason cho thao tác xóa.
-- Các đường đọc ngoài Hibernate.
-- Authorization, cache và audit history.
+- Deletion actor/timestamp/reason metadata.
+- Read paths outside Hibernate.
+- Authorization, caching, and audit history.
 
-Đây là lý do nên phân biệt **kỹ thuật thay SQL** với **soft-delete policy của toàn hệ thống**.
+This is why we separate **SQL-replacement techniques** from a **system-wide soft-delete policy**.
 
-### 6.3. Restriction tĩnh không thể tắt trong một Session
+### 6.3. Static Restrictions Cannot Be Disabled Within a Session
 
-`@SQLRestriction("deleted = false")` là restriction gắn ở mapping. Nó **không** có tham số và **không thể disable động** theo từng request. Đó có thể là ưu điểm cho read path thông thường nhưng là giới hạn rõ ràng khi admin muốn “include deleted”.
+`@SQLRestriction("deleted = false")` is a mapping-level restriction. It takes **no** parameters and **cannot be dynamically disabled** per request. That can be an advantage for normal read paths, yet is a clear limitation when admins need "include deleted".
 
-Nếu cần cả default active-only và admin including-deleted, phải thiết kế đường đọc riêng. Không giả định rằng `session.disableFilter(...)` có thể vô hiệu hóa `@SQLRestriction` vì chúng là hai cơ chế khác nhau.
+If both default active-only and admin include-deleted views are required, design a separate read path. Never assume `session.disableFilter(...)` can turn off `@SQLRestriction`, as they are two distinct mechanisms.
 
-## 7. `@Where` cũ và thay thế trong Hibernate mới
+## 7. Legacy `@Where` and Its Replacement in Newer Hibernate
 
-Nhiều bài hướng dẫn trên Internet dùng:
+Many online tutorials use:
 
 ```java
 @Entity
@@ -405,28 +405,28 @@ public class CustomerAccount {
 }
 ```
 
-Cách này rất phổ biến trong các ứng dụng Hibernate đời trước. Tuy nhiên:
+This was widespread in older Hibernate applications. However:
 
-- `org.hibernate.annotations.Where` **đã deprecated từ Hibernate 6.3**.
-- Trong Hibernate 6.3/6.6, annotation được khuyến nghị thay thế là `@SQLRestriction`.
-- `@Where`/`@SQLRestriction` đều là SQL predicate tĩnh, không có dynamic parameters và không thể disable tại runtime.
-- `@Where` không nên là lựa chọn mặc định cho code Hibernate mới khi có giải pháp được hỗ trợ tốt hơn.
+- `org.hibernate.annotations.Where` **was deprecated in Hibernate 6.3**.
+- In Hibernate 6.3/6.6, the recommended replacement is `@SQLRestriction`.
+- Both `@Where` and `@SQLRestriction` are static SQL predicates, lacking dynamic parameters and runtime disabling.
+- `@Where` should not be the default choice in new Hibernate code when better-supported solutions exist.
 
-Đối với dự án đang chạy Hibernate 5.x/6.2, cần theo API thực tế của phiên bản đó. Đừng copy `@SQLRestriction` vào một phiên bản chưa hỗ trợ.
+For projects running Hibernate 5.x/6.2, follow the API actually available in that version. Never copy `@SQLRestriction` into an unsupported version.
 
-### 7.1. Đừng dùng @Where trong ví dụ của Hibernate 6.6 như thể đây là API mới
+### 7.1. Do Not Treat `@Where` in Hibernate 6.6 Examples as a New API
 
-Các bài cũ có thể vẫn chạy với `@Where`, nhưng lifecycle và giới hạn của nó không thay đổi: annotation chỉ giải quyết **read restriction**, không tự làm delete SQL thành UPDATE. Muốn soft delete legacy vẫn cần custom delete logic hoặc service logic ở phía write.
+Older setups may still run with `@Where`, yet its lifecycle and limitations remain unchanged: the annotation only handles **read restrictions** and does not convert delete SQL into UPDATEs. Legacy soft delete still needs custom delete SQL or write-side service logic.
 
-### 7.2. Không có predicate nào thay quyền truy cập
+### 7.2. No Predicate Replaces Access Control
 
-`@SQLRestriction("deleted = false")` chỉ ẩn tombstone; nó không chứng minh người dùng có quyền xem mọi hàng còn active. Điều kiện tenant/ownership/permission phải được thực thi theo security architecture. Không dùng nó để thay thế row-level authorization.
+`@SQLRestriction("deleted = false")` only hides tombstones; it does not prove the user is authorized to view all active rows. Tenant/ownership/permission conditions must be enforced by the security architecture. Never use it in place of row-level authorization.
 
-## 8. Hibernate 6.4+: `@SoftDelete` là tính năng soft delete chính thức
+## 8. Hibernate 6.4+: `@SoftDelete` Is the Official Soft-Delete Feature
 
-Hibernate ORM 6.4 bổ sung `@SoftDelete`, hỗ trợ soft-delete indicator cho entity và một số collection-table mappings. Khác với `@SQLDelete`, annotation này biểu đạt **ngữ nghĩa soft delete trực tiếp** để Hibernate điều phối SQL mutation và restriction trong ORM.
+Hibernate ORM 6.4 added `@SoftDelete`, supporting soft-delete indicators for entities and certain collection-table mappings. Unlike `@SQLDelete`, this annotation expresses **soft-delete semantics directly** so Hibernate coordinates both SQL mutations and ORM restrictions.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 import jakarta.persistence.*;
@@ -454,24 +454,24 @@ public class CustomerAccount {
 }
 ```
 
-Hibernate hiểu rằng row được “xóa” bằng cách thay trạng thái indicator, và các load/query mapping cần coi row đã xóa là không hoạt động.
+Hibernate understands that a row is "deleted" by flipping the indicator state, and load/query mappings must treat deleted rows as inactive.
 
-**Không cần khai báo đồng thời `@SQLDelete` và `@SQLRestriction` chỉ để tạo soft-delete đơn giản khi đã dùng `@SoftDelete`.** Hãy để mapping soft-delete chính thức điều phối hành vi, thay vì chồng nhiều cơ chế cạnh tranh trên cùng entity.
+**Do not declare `@SQLDelete` and `@SQLRestriction` concurrently just to achieve basic soft delete when already using `@SoftDelete`.** Let the official soft-delete mapping coordinate behavior instead of stacking competing mechanisms on the same entity.
 
 ### 8.1. `SoftDeleteType.DELETED`
 
-Ý nghĩa của indicator:
+Indicator meaning:
 
 | DB value | Semantics |
 |---|---|
-| `deleted = false` | Row đang tồn tại logic |
-| `deleted = true` | Row đã xóa mềm |
+| `deleted = false` | Row logically exists |
+| `deleted = true` | Row is soft-deleted |
 
-Default column name cho chiến lược này là `deleted` khi không ghi đè `columnName`.
+The default column name for this strategy is `deleted` when `columnName` is not overridden.
 
 ### 8.2. `SoftDeleteType.ACTIVE`
 
-Một số schema có cột `active` thay vì `deleted`:
+Some schemas have an `active` column instead of `deleted`:
 
 ```java
 @Entity
@@ -486,20 +486,20 @@ public class CustomerAccount {
 }
 ```
 
-Ở chiến lược ACTIVE:
+Under the ACTIVE strategy:
 
 | DB value | Semantics |
 |---|---|
-| `active = true` | Row đang hoạt động |
-| `active = false` | Row bị ẩn/xóa mềm |
+| `active = true` | Row is active |
+| `active = false` | Row is hidden/soft-deleted |
 
-Hai chiến lược dùng **ngược nghĩa** cho cùng giá trị Boolean. Không đổi từ DELETED sang ACTIVE mà không migration dữ liệu.
+The two strategies assign **opposite meanings** to the same Boolean value. Never switch from DELETED to ACTIVE without migrating data.
 
-### 8.3. Converter cho representation không phải BOOLEAN
+### 8.3. Converters for Non-BOOLEAN Representations
 
-Một database có thể lưu `'Y'/'N'` hoặc `0/1`. `@SoftDelete` có thể dùng AttributeConverter để map giữa boolean indicator và kiểu lưu trong DB.
+A database may store `'Y'/'N'` or `0/1`. `@SoftDelete` can use an `AttributeConverter` to map between the boolean indicator and the DB storage type.
 
-Ví dụ:
+Example:
 
 ```java
 import org.hibernate.type.YesNoConverter;
@@ -516,45 +516,45 @@ public class CustomerAccount {
 }
 ```
 
-Với converter YesNo: ý nghĩa boolean `true` và `false` được đổi thành `'Y'` và `'N'`; chiến lược DELETED quyết định boolean nào có nghĩa đã xóa. Không viết converter đảo ngược hai lần vì Hibernate đã áp dụng `SoftDeleteType` cho semantics.
+With `YesNoConverter`: boolean `true` and `false` convert to `'Y'` and `'N'`; the `DELETED` strategy determines which boolean means deleted. Do not write a converter that inverts twice, because Hibernate already applies `SoftDeleteType` semantics.
 
-Converter phải không trả null cho indicator. Cần thống nhất converter, column type, constraints và dữ liệu cũ.
+Converters must not return null for the indicator. Align the converter, column type, constraints, and existing data.
 
-### 8.4. Indicator có thể được Hibernate quản lý nội bộ
+### 8.4. The Indicator Can Be Managed Internally by Hibernate
 
-Khi dùng `@SoftDelete` ở cấp entity, không nhất thiết khai báo thêm field Java:
+When using `@SoftDelete` at the entity level, you do not need to declare a Java field:
 
 ```java
 @Column(name = "deleted")
 private boolean deleted;
 ```
 
-Nếu mapping trùng cột với soft-delete indicator nội bộ, có thể gặp conflict hoặc semantics khó hiểu. Khi cần hiển thị trạng thái xóa cho admin, chọn query/read model phù hợp thay vì tự ý tạo một cột mutable trùng mapping mà không kiểm tra provider.
+Mapping a duplicate writable column alongside the internal soft-delete indicator can trigger conflicts or confusing semantics. When deletion status must be shown to admins, pick an appropriate query/read model instead of arbitrarily adding a mutable duplicate mapping without verifying provider support.
 
-### 8.5. Giới hạn của @SoftDelete
+### 8.5. Limitations of `@SoftDelete`
 
-`@SoftDelete` giúp xử lý mutation/filtering cho soft-delete mapping thường gặp, nhưng **không tự là một quy trình nghiệp vụ hoàn chỉnh**:
+`@SoftDelete` handles mutation/filtering for common soft-delete mappings, yet **is not a complete business workflow on its own**:
 
-- Không tự cung cấp API “restore”/“undelete” nghiệp vụ với authorization.
-- Không quyết định khi nào purge vật lý.
-- Không biết ai xóa, lý do xóa hoặc retention policy nếu bạn chưa thiết kế.
-- Không thay index/unique constraints.
-- Không bảo đảm các SQL ngoài Hibernate tuân thủ chính sách.
-- Không giải quyết mọi association cascade/archival rule cho domain.
-- Không tự cung cấp history theo thời gian như Envers.
+- Does not provide an authorized business "restore"/"undelete" API.
+- Does not decide when to physically purge.
+- Does not record who deleted, why, or retention policies unless designed separately.
+- Does not replace indexes/unique constraints.
+- Does not guarantee SQL outside Hibernate obeys the policy.
+- Does not solve every association cascade/archival rule in the domain.
+- Does not provide point-in-time history like Envers.
 
-Với Hibernate 6.4+, đây thường là lựa chọn nên ưu tiên cho **xóa mềm đơn giản theo Boolean indicator**.
+On Hibernate 6.4+, it is usually the preferred option for **straightforward Boolean-indicator soft deletion**.
 
-## 9. Vậy khi nào vẫn cần `@SQLDelete`?
+## 9. So When Is `@SQLDelete` Still Needed?
 
-`@SQLDelete` hữu ích khi:
+`@SQLDelete` is useful when:
 
-1. Dự án dùng phiên bản Hibernate chưa hỗ trợ `@SoftDelete`.
-2. Delete operation cần SQL đặc thù với predicate bổ sung, stored procedure hoặc cấu trúc database legacy.
-3. Có các yêu cầu SQL ngoài phạm vi soft-delete indicator đơn giản mà annotation tích hợp không biểu diễn trực tiếp.
-4. Cần giữ mapping legacy ổn định trong thời gian migrate sang Hibernate mới.
+1. The project runs a Hibernate version that does not yet support `@SoftDelete`.
+2. Deletion needs custom SQL with extra predicates, stored procedures, or legacy database structures.
+3. SQL requirements fall outside simple indicator soft deletion that the built-in annotation cannot express directly.
+4. Keeping a legacy mapping stable while migrating to a newer Hibernate version.
 
-Ví dụ một câu SQL có conditional guard:
+Example with a conditional SQL guard:
 
 ```java
 @SQLDelete(
@@ -566,7 +566,7 @@ Ví dụ một câu SQL có conditional guard:
 )
 ```
 
-Hoặc custom SQL physical delete theo cấu hình database:
+Or custom SQL physical deletion per database configuration:
 
 ```java
 @SQLDelete(
@@ -574,13 +574,13 @@ Hoặc custom SQL physical delete theo cấu hình database:
 )
 ```
 
-Ví dụ thứ hai minh chứng rằng **`@SQLDelete` không mang ngữ nghĩa soft delete bắt buộc**.
+The second example proves that **`@SQLDelete` carries no mandatory soft-delete semantics**.
 
-### 9.1. Mức tùy biến vẫn có ràng buộc
+### 9.1. Customization Still Has Constraints
 
-`@SQLDelete` **không** nhận arbitrary named parameters như một query HQL. Câu SQL phải có đúng số vị trí JDBC `?` mà Hibernate dự kiến cho delete mapping, theo thứ tự do Hibernate xác định.
+`@SQLDelete` **does not** accept arbitrary named parameters like an HQL query. The SQL must contain the exact number of JDBC `?` positional placeholders Hibernate expects for the delete mapping, in Hibernate's expected order.
 
-Không viết:
+Do not write:
 
 ```java
 @SQLDelete(
@@ -588,11 +588,11 @@ Không viết:
 )
 ```
 
-rồi giả định Hibernate tự bind `:currentUser` như HQL. Muốn ghi `deleted_by` từ security principal cần thiết kế riêng: service-level update, session-scoped DB variables đã kiểm soát, audit listener, trigger, custom event integration hoặc cơ chế khác phù hợp.
+assuming Hibernate binds `:currentUser` like HQL. Recording `deleted_by` from a security principal requires separate design: service-level updates, controlled session-scoped DB variables, audit listeners, triggers, custom event integration, or other fitting mechanisms.
 
-### 9.2. SQL có thể dùng biểu thức DB
+### 9.2. SQL Can Use Database Expressions
 
-Có thể muốn lưu thời điểm xóa:
+You may want to store deletion timestamps:
 
 ```java
 @SQLDelete(
@@ -605,17 +605,17 @@ Có thể muốn lưu thời điểm xóa:
 )
 ```
 
-Về SQL, điều này khả thi nếu cột tồn tại và dialect hỗ trợ syntax. Nhưng mapping `deletedAt` trong Java object vừa bị remove **không tự đồng bộ lại** với thời điểm DB đã ghi. Cần xác định mục tiêu audit và query admin riêng.
+In SQL terms, this works if the column exists and the dialect supports the syntax. However, a `deletedAt` field on the just-removed Java object **does not automatically sync** with the timestamp written by the DB. Define auditing and admin query goals separately.
 
-### 9.3. Không bỏ qua ảnh hưởng khác của customized SQL
+### 9.3. Do Not Overlook Other Side Effects of Custom SQL
 
-Custom SQL có thể phá optimistic locking hoặc khiến affected row count sai nếu thiếu WHERE đúng; có thể mâu thuẫn với trigger, multi-tenancy, partition key hoặc secondary tables. Mỗi `@SQLDelete` nên có integration test dùng database/dialect thực tế.
+Custom SQL can break optimistic locking or produce unexpected affected row counts without proper WHERE clauses; it can conflict with triggers, multi-tenancy, partition keys, or secondary tables. Every `@SQLDelete` needs integration tests against the actual database/dialect.
 
-## 10. `@SQLDelete` với `@Version` và optimistic locking
+## 10. `@SQLDelete` with `@Version` and Optimistic Locking
 
-Đây là một điểm dễ sai kỹ thuật.
+This is an easy technical pitfall.
 
-Giả sử entity có:
+Suppose an entity has:
 
 ```java
 @Entity
@@ -644,18 +644,18 @@ public class Document {
 }
 ```
 
-Khi entity có `@Version`, Hibernate thường kỳ vọng các JDBC placeholders của custom delete theo thứ tự:
+When an entity has `@Version`, Hibernate normally expects custom delete JDBC placeholders in this order:
 
 1. Primary key column(s).
 2. Version column.
 
-Ở ví dụ: `id = ?` rồi `version = ?`. Nếu dùng composite ID, phải biết chính xác thứ tự các cột identifier theo mapping. **Không tự đoán số lượng hoặc vị trí placeholder** trên entity có partition key, secondary tables hay mapping đặc thù.
+Here: `id = ?` then `version = ?`. With composite IDs, you must know the exact identifier column ordering per the mapping. **Never guess placeholder counts or positions** on entities with partition keys, secondary tables, or specialized mappings.
 
-### 10.1. Vì sao WHERE version quan trọng?
+### 10.1. Why Does `WHERE version` Matter?
 
-Nếu transaction A và B cùng đọc Document#101 ở version 4, rồi A sửa thành version 5, B không nên “xóa mềm” dựa trên stale version 4 mà không phát hiện conflict.
+If transactions A and B both read Document#101 at version 4, and A updates it to version 5, B must not "soft-delete" based on stale version 4 without detecting the conflict.
 
-SQL có guard:
+Guarded SQL:
 
 ```sql
 UPDATE documents
@@ -663,11 +663,11 @@ SET deleted = true, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-sẽ ảnh hưởng 0 row khi version không còn khớp. Nhưng Hibernate chỉ biết đây là conflict nếu **cơ chế xác minh kết quả update** được cấu hình phù hợp và dialect/driver báo affected row count đáng tin.
+affects 0 rows when the version no longer matches. However, Hibernate only detects this conflict if **update result verification** is configured appropriately and the dialect/driver reports affected row counts reliably.
 
-### 10.2. Kiểm tra số row được tác động
+### 10.2. Verifying Affected Row Counts
 
-Trong Hibernate 6.5/6.6, `@SQLDelete` có thuộc tính `verify` với `Expectation.RowCount`:
+In Hibernate 6.5/6.6, `@SQLDelete` provides the `verify` attribute with `Expectation.RowCount`:
 
 ```java
 import org.hibernate.jdbc.Expectation;
@@ -693,23 +693,23 @@ public class Document {
 }
 ```
 
-`Expectation.RowCount` yêu cầu số affected rows phù hợp. Khi SQL không tác động bản ghi vì version cũ hoặc đã bị xóa trước đó, ứng dụng có thể nhận failure/stale state thay vì tưởng thành công.
+`Expectation.RowCount` requires the expected number of affected rows. When SQL affects 0 rows because the version was stale or the row was already deleted, the application gets a failure/stale-state exception rather than falsely assuming success.
 
-**Lưu ý version:** `verify` là API Hibernate-specific; `check`/`ResultCheckStyle` trong các ví dụ cũ đã deprecated ở Hibernate 6.5. Chọn API theo phiên bản đang chạy.
+**Version note:** `verify` is a Hibernate-specific API; `check`/`ResultCheckStyle` seen in older examples was deprecated in Hibernate 6.5. Pick the API matching your running version.
 
-### 10.3. Có nên tự tăng version trong custom UPDATE?
+### 10.3. Should Custom UPDATE Increment Version Manually?
 
-Đoạn `version = version + 1` biểu diễn một cách duy trì monotonic version trên row thực tế, nhưng cần xác nhận với kiểu version và cơ chế mapping. Không viết phép cộng cho một version type không hỗ trợ số học. Nếu version dùng timestamp hoặc logic tùy biến, cần SQL/strategy khác.
+Writing `version = version + 1` illustrates maintaining a monotonic version on the actual row, but must be verified against the version type and mapping mechanism. Never write arithmetic addition for version types that do not support it. Timestamp or custom version strategies require different SQL/handling.
 
-### 10.4. `@Version` không thay uniqueness và authorization
+### 10.4. `@Version` Does Not Replace Uniqueness or Authorization
 
-Optimistic locking chỉ kiểm soát concurrent updates trên một row. Nó không tự kiểm soát quyền xóa document hoặc ngăn hai active rows có cùng email. Những điều đó cần business validation và DB constraints riêng.
+Optimistic locking only coordinates concurrent updates on a single row. It does not check permissions to delete a document or prevent two active rows from sharing an email. Those require business validation and separate DB constraints.
 
-## 11. Hai con đường khác: soft delete qua service thay vì `@SQLDelete`
+## 11. Alternative Path: Soft Delete via Service Instead of `@SQLDelete`
 
-Không phải hệ thống nào cũng muốn `em.remove(entity)` có nghĩa là UPDATE.
+Not every system wants `em.remove(entity)` to mean UPDATE.
 
-Một cách biểu diễn rõ business rule:
+A clear way to model the business rule explicitly:
 
 ```java
 @Entity
@@ -759,53 +759,53 @@ public void deactivate(Long id, Instant now) {
 }
 ```
 
-Đây là **entity UPDATE thông thường** do dirty checking, không phải `remove` và không cần `@SQLDelete`. Nếu muốn các truy vấn mặc định loại deleted rows, cần tự thêm WHERE/filter/repository policy phù hợp.
+This is a **standard dirty-checked entity UPDATE**, not `remove`, and requires no `@SQLDelete`. If default queries should exclude deleted rows, add appropriate WHERE clauses, filters, or repository policies explicitly.
 
-### 11.1. Ưu điểm
+### 11.1. Pros
 
-- Có thể mô hình hóa `deletedAt`, `deletedBy`, `reason`, status transitions.
-- Dễ định nghĩa `restore()` như một transition hợp lệ.
-- `@Version` hoạt động như managed entity update thông thường.
-- Entity vẫn managed sau `softDelete()` trong transaction.
-- Envers (nếu bật) có thể nhận đây là entity MOD thay vì REMOVE event.
+- Can cleanly model `deletedAt`, `deletedBy`, `reason`, and status transitions.
+- Easy to define `restore()` as a valid transition.
+- `@Version` works like any managed entity update.
+- The entity stays managed after `softDelete()` within the transaction.
+- Envers (if enabled) records this as an entity `MOD` rather than a `REMOVE` event.
 
-### 11.2. Nhược điểm
+### 11.2. Cons
 
-- Những caller vẫn có thể gọi `repository.delete(...)`/`em.remove(...)` và tạo physical delete nếu không có mapping/cơ chế bảo vệ.
-- Mọi read paths phải lọc đúng status.
-- Cần thống nhất API repository, security và các write paths.
-- Nếu dùng `@SQLRestriction` tĩnh che bản ghi, chính cùng entity mapping có thể khó load bản ghi đã xóa để restore.
+- Callers could still invoke `repository.delete(...)`/`em.remove(...)` and cause physical deletion unless guarded by mapping or policy.
+- Every read path must filter the status properly.
+- Requires consistency across repository APIs, security, and write paths.
+- If a static `@SQLRestriction` hides deleted records, loading a deleted record through the same entity mapping to restore it becomes difficult.
 
-Vì vậy service-level soft delete phù hợp khi domain cần **trạng thái xóa như một nghiệp vụ rõ ràng**, nhưng phải chặn các đường xóa vật lý ngoài ý muốn.
+Thus service-level soft delete fits when the domain treats **deletion state as an explicit business workflow**, provided accidental physical deletes are prevented.
 
-### 11.3. Không trộn remove và softDelete bừa bãi
+### 11.3. Do Not Mix `remove` and `softDelete` Carelessly
 
-Đừng vừa gọi:
+Never call both:
 
 ```java
 account.softDelete(Instant.now());
 em.remove(account);
 ```
 
-mà không chủ động định nghĩa muốn Hibernate chạy UPDATE do dirty checking hay custom `@SQLDelete`. State transitions và SQL có thể chồng chéo; audit/history cũng khó suy luận. Chọn một chiến lược write rõ cho từng use case.
+without deliberately defining whether Hibernate should run a dirty-checked UPDATE or custom `@SQLDelete`. State transitions and SQL can overlap; audit history also becomes confusing. Pick one clear write strategy per use case.
 
-## 12. Bộ lọc tĩnh `@SQLRestriction` và bộ lọc động `@Filter`
+## 12. Static `@SQLRestriction` vs Dynamic `@Filter`
 
-Nếu mục tiêu read model là “mặc định chỉ thấy active, nhưng admin có thể xem deleted”, restriction tĩnh là một công cụ có giới hạn.
+If the read-model goal is "show only active by default, yet admins can view deleted", static restrictions have limits.
 
-### 12.1. `@SQLRestriction` luôn áp dụng
+### 12.1. `@SQLRestriction` Always Applies
 
 ```java
 @SQLRestriction("deleted = false")
 ```
 
-Ưu điểm: an toàn cho những use case không bao giờ muốn thấy deleted row qua entity mapping.
+Advantage: safe for use cases that must never expose deleted rows through that entity mapping.
 
-Hạn chế: không thể enable/disable hoặc bind parameter theo request.
+Limitation: cannot be enabled/disabled or parameterized per request.
 
-### 12.2. `@Filter` là dynamic Hibernate filter
+### 12.2. `@Filter` Is a Dynamic Hibernate Filter
 
-Ví dụ với Hibernate `@FilterDef` và `@Filter`:
+Example with Hibernate `@FilterDef` and `@Filter`:
 
 ```java
 import org.hibernate.annotations.Filter;
@@ -825,7 +825,7 @@ public class CustomerAccount {
 }
 ```
 
-Trong service:
+In a service:
 
 ```java
 Session session = em.unwrap(Session.class);
@@ -842,45 +842,43 @@ try {
 }
 ```
 
-Filter là **Session-scoped**. Khi không bật, truy vấn có thể bao gồm deleted rows. Vì vậy nếu hệ thống đòi mặc định không thấy deleted, chỉ dùng `@Filter` bật bằng tay ở một vài service có thể để lọt dữ liệu.
+Filters are **Session-scoped**. When disabled, queries can include deleted rows. Therefore, if the system requires hiding deleted records by default, relying solely on manually enabling `@Filter` in a few services risks leaking data.
 
-### 12.3. Cẩn thận với `findById` và direct loads
+### 12.3. Watch Out for `findById` and Direct Loads
 
-Không giả định mọi filter runtime tự áp vào tất cả các đường load-by-key và association trong mọi Hibernate version. Cần integration tests cụ thể cho:
+Do not assume every runtime filter automatically applies to all load-by-key and association paths across all Hibernate versions. Write explicit integration tests for:
 
 - `EntityManager.find`/`Session.get`.
 - HQL/Criteria list queries.
-- To-one lazy associations.
+- Lazy to-one associations.
 - To-many collections.
-- L2-cache hits hoặc entity đã managed trong L1.
-- Tình huống filter được bật sau khi entity đã tải.
+- L2-cache hits or entities already managed in L1.
+- Enabling a filter after an entity was already loaded.
 
-Một filter bật sau không tự xóa object đã managed. Nếu bảo mật/tenant isolation phụ thuộc filter, cần thiết kế cơ chế mạnh hơn, không chỉ hy vọng Session filter luôn được bật đúng.
+Enabling a filter late does not evict already-managed objects. If security/tenant isolation depends on filters, build stronger enforcement rather than merely hoping Session filters are always turned on properly.
 
-### 12.4. Không dùng cả restriction tĩnh và filter để “cho admin xem deleted”
+### 12.4. Do Not Combine Static Restriction with Filter Expecting "Admin Sees Deleted"
 
-Nếu entity đã có `@SQLRestriction("deleted = false")`, bật hay tắt `@Filter` không xóa restriction tĩnh. Admin vẫn khó load deleted rows qua cùng entity mapping.
+If an entity already carries `@SQLRestriction("deleted = false")`, enabling or disabling `@Filter` does not remove the static restriction. Admins will still struggle to load deleted rows through that same entity mapping.
 
-Các lựa chọn include-deleted cần được thiết kế riêng: admin/native read query, entity mapping khác được phân quyền, hoặc mô hình status service có khả năng query đủ trạng thái.
+Include-deleted options must be designed explicitly: an authorized admin/native read query, a separate entity mapping, or a status-based service model able to query all states.
 
-### 12.5. Khi nào chọn loại nào?
+### 12.5. When to Choose Which?
 
-| Yêu cầu | Gợi ý |
+| Requirement | Recommendation |
 |---|---|
-| Mọi load qua ORM phải ẩn deleted | `@SoftDelete` mới hoặc restriction tĩnh phù hợp |
-| Có phiên bản ORM cũ; muốn legacy soft delete | `@SQLDelete` + restriction/filter được kiểm thử |
-| Admin cần xem cả active/deleted | Read model riêng, API/SQL có authorization; hoặc dynamic filter được thiết kế mặc định an toàn |
-| Filter thay đổi theo request/tenant | `@Filter` là công cụ kỹ thuật, nhưng phải kiểm soát scope và load paths |
-| Hệ thống ghi và restore rõ trạng thái | Service-managed status + repository policies |
-| Cần database-level bảo đảm mọi client | DB security/views/triggers/constraints theo yêu cầu, không chỉ Hibernate annotations |
+| All ORM loads must hide deleted rows | Newer `@SoftDelete` or fitting static restriction |
+| Legacy ORM version; want legacy soft delete | `@SQLDelete` + tested restriction/filter |
+| Admin needs both active and deleted | Dedicated read model, authorized API/SQL; or dynamic filter defaulting safely |
+| Filter varies by request/tenant | `@Filter` is a technical tool, but control scope and load paths strictly |
+| System tracks explicit states and restores | Service-managed status + repository policies |
+| Database-level guarantee across all clients | DB security/views/triggers/constraints as needed, not just Hibernate annotations |
 
+## 13. Relation to `@SQLJoinTableRestriction` and Collections
 
+An entity can be hidden properly in root queries yet still pose issues across associations.
 
-## 13. Liên hệ với `@SQLJoinTableRestriction` và các collection
-
-Một entity có thể được ẩn đúng ở truy vấn root nhưng vẫn có vấn đề với các association.
-
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -893,15 +891,15 @@ public class Project {
 }
 ```
 
-`Task` có cột `deleted`. Màn hình Project chỉ nên hiển thị tasks chưa bị xóa mềm.
+`Task` has a `deleted` column. The Project screen should only display non-deleted tasks.
 
-### 13.1. Predicate trên target entity
+### 13.1. Predicate on the Target Entity
 
-Với `Task` được map cùng `@SQLRestriction("deleted = false")`, Hibernate có thể thêm restriction vào SQL load Task/association trong phạm vi hỗ trợ. Cần xác nhận generated SQL khi load collection, nhất là với mappings đặc thù và cache.
+With `Task` mapped with `@SQLRestriction("deleted = false")`, Hibernate can add the restriction to SQL loading Task/associations within supported scopes. Verify generated SQL when loading the collection, especially with specialized mappings and caching.
 
-### 13.2. Predicate trên collection
+### 13.2. Predicate on the Collection
 
-Một restriction đặt ở collection role:
+A restriction placed on the collection role:
 
 ```java
 @OneToMany(mappedBy = "project")
@@ -909,15 +907,15 @@ Một restriction đặt ở collection role:
 private List<Task> tasks;
 ```
 
-có thể dùng khi chỉ muốn giới hạn association ở riêng collection đó. Annotation nhận **SQL fragment**, nên tên cột phải đúng với target table SQL được Hibernate tạo.
+can be used when limiting the association solely on that collection. The annotation accepts a **SQL fragment**, so column names must match the target table SQL generated by Hibernate.
 
-**Không nhầm:** đặt restriction trên collection không tự làm delete child thành UPDATE. Cần write policy cho Task riêng.
+**Do not confuse:** placing a restriction on a collection does not turn child deletions into UPDATEs. Task needs its own write policy.
 
-### 13.3. ManyToMany join table cũng có trạng thái
+### 13.3. ManyToMany Join Tables Also Carry Status
 
-Nếu join table chứa cột `active` để thể hiện liên kết bị thu hồi, có thể dùng `@SQLJoinTableRestriction` cho **bản thân join table**, khác với restriction cho target entity.
+If a join table has an `active` column indicating revoked links, `@SQLJoinTableRestriction` can target **the join table itself**, separate from target entity restrictions.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @ManyToMany
@@ -926,17 +924,17 @@ Ví dụ ý tưởng:
 private Set<User> members;
 ```
 
-Câu SQL sẽ phụ thuộc mapping, dialect và naming strategy. Nếu join table không có cột `active`, annotation này không làm nó tự xuất hiện.
+Generated SQL depends on mapping, dialect, and naming strategy. If the join table lacks an `active` column, this annotation will not conjure it into existence.
 
-### 13.4. Xóa mềm association không đồng nghĩa xóa mềm entity
+### 13.4. Soft-Deleting an Association Does Not Mean Soft-Deleting the Entity
 
-Khi xóa một membership ở join table, business có thể muốn đánh dấu liên kết không active nhưng giữ cả User và Team. Đó là soft delete của **association row**, không phải User entity.
+When removing a membership in a join table, business rules may want to mark the link inactive while keeping both User and Team. That is soft deletion of the **association row**, not the User entity.
 
-Với nhiều metadata như join time, role, deletedAt, deletedBy, thường nên mô hình hóa join table thành **entity riêng** (`Membership`) thay vì `@ManyToMany` thuần. Khi đó lifecycle, unique index, audit và restore rõ ràng hơn.
+With richer metadata such as join time, role, `deletedAt`, and `deletedBy`, it is usually better to model the join table as a **dedicated entity** (`Membership`) instead of a plain `@ManyToMany`. That makes lifecycles, unique indexes, auditing, and restoration far clearer.
 
-## 14. Cascade REMOVE và orphanRemoval: bẫy quan trọng
+## 14. Cascade REMOVE and `orphanRemoval`: Major Pitfalls
 
-Một parent có children:
+A parent with children:
 
 ```java
 @OneToMany(
@@ -947,60 +945,60 @@ Một parent có children:
 private List<OrderLine> lines;
 ```
 
-Nếu parent được xóa mềm, câu hỏi: children có bị xóa logic theo không? Không thể trả lời chỉ bằng việc nhìn `@SQLDelete` của parent.
+If the parent is soft-deleted, the question arises: are children logically deleted as well? You cannot answer that simply by reading `@SQLDelete` on the parent.
 
-### 14.1. CascadeType.REMOVE
+### 14.1. `CascadeType.REMOVE`
 
-Khi `em.remove(parent)`, Hibernate có thể cascade REMOVE tới child entities, tùy mapping. Nếu child không có soft-delete mechanism, child có thể bị physical DELETE ngay cả khi parent chỉ bị soft-deleted.
+Upon `em.remove(parent)`, Hibernate may cascade `REMOVE` to child entities depending on mapping. If the child lacks a soft-delete mechanism, children can be physically DELETED even though the parent was only soft-deleted.
 
-Nếu business muốn giữ tất cả child records, phải kiểm tra cascade rules và soft-delete mapping cho child. Không tự bật CascadeType.REMOVE trên mọi quan hệ vì cho rằng “cascade sẽ chỉ đổi deleted flag”.
+If the business requires retaining all child records, verify cascade rules and soft-delete mappings on children. Never enable `CascadeType.REMOVE` across every relation assuming "cascading will only flip the deleted flag".
 
-### 14.2. orphanRemoval
+### 14.2. `orphanRemoval`
 
-`orphanRemoval = true` có thể khiến Hibernate xóa child entity khi bị loại khỏi collection. Nếu child có custom `@SQLDelete`, đường entity delete có thể đi qua custom SQL; nhưng vẫn cần kiểm tra SQL thực tế, join-table actions và collection semantics.
+`orphanRemoval = true` causes Hibernate to remove a child entity when removed from the collection. If the child has a custom `@SQLDelete`, the entity delete path may invoke custom SQL; still, inspect actual SQL, join-table actions, and collection semantics.
 
-Thao tác:
+The operation:
 
 ```java
 order.getLines().remove(line);
 ```
 
-khác về domain với “xóa mềm cả Order”. Bạn có thể muốn child thành orphan rồi physical delete, hoặc muốn giữ child để audit. Cần xác định quy tắc, không dùng một annotation cho tất cả.
+differs in domain meaning from "soft-delete the whole Order". You might want an orphaned child physically deleted, or preserved for audit. Define the rule explicitly rather than expecting one annotation to handle everything.
 
-### 14.3. DB ON DELETE CASCADE không chạy với UPDATE flag
+### 14.3. DB `ON DELETE CASCADE` Does Not Run on Flag UPDATEs
 
-`ON DELETE CASCADE` là rule khi parent row **bị DELETE vật lý**. Soft delete bằng:
+`ON DELETE CASCADE` triggers only when a parent row is **physically DELETED**. Soft-deleting via:
 
 ```sql
 UPDATE orders SET deleted = true WHERE id = ?;
 ```
 
-không kích hoạt hành vi ON DELETE CASCADE do **không có physical DELETE**.
+does not trigger `ON DELETE CASCADE` because **no physical DELETE occurred**.
 
-Nếu business đòi “xóa mềm parent thì child cũng bị ẩn”, cần application policy, child flag, query filter theo parent status hoặc DB trigger chuyên biệt. Không dựa vào database cascade DELETE.
+If business logic demands "soft-deleting the parent hides children too", enforce it via application policy, child flags, query filters on parent status, or dedicated DB triggers—never rely on database cascade DELETE.
 
-### 14.4. To-one tham chiếu tới row bị ẩn
+### 14.4. To-One References to Hidden Rows
 
-Giả sử OrderLine giữ FK tới Product#101 và Product#101 đã deleted. Nếu entity Product có restriction tự ẩn, việc load `line.getProduct()` có thể gặp tình huống target không tìm thấy theo mapping.
+Suppose OrderLine holds an FK to Product#101 and Product#101 is deleted. If Product has a hiding restriction, loading `line.getProduct()` can encounter a missing target per the mapping.
 
-Tùy Hibernate version, mapping và fetch style, biểu hiện có thể là null, proxy không khởi tạo được hoặc exception. Với quan hệ bắt buộc, đây là một bài toán domain: lịch sử đơn hàng vẫn cần tên sản phẩm đã bán dù catalog item đã bị ẩn.
+Depending on Hibernate version, mapping, and fetch style, this can surface as null, an uninitializable proxy, or an exception. For mandatory relations, this is a domain design problem: historical order lines still need the sold product's name even after the catalog item is hidden.
 
-Cách giải thường là lưu snapshot (SKU, name, price tại thời điểm đặt hàng) trong OrderLine hoặc sử dụng read model lịch sử riêng, không phụ thuộc việc load Product đã bị soft-delete.
+The standard solution is storing a snapshot (SKU, name, price at order time) in OrderLine or using a dedicated historical read model rather than relying on loading soft-deleted Products.
 
-## 15. Bulk HQL/JPQL DELETE có nhất thiết đi qua `@SQLDelete` không?
+## 15. Does Bulk HQL/JPQL DELETE Necessarily Go Through `@SQLDelete`?
 
-Không. Đây là một bẫy phổ biến.
+No. This is a very common trap.
 
-### 15.1. Entity remove và bulk delete khác nhau
+### 15.1. Entity Remove vs Bulk Delete
 
-Đường entity lifecycle:
+Entity lifecycle path:
 
 ```java
 CustomerAccount account = em.find(CustomerAccount.class, id);
 em.remove(account);
 ```
 
-Hibernate có entity instance và xử lý removal theo persistence context. `@SQLDelete` được thiết kế cho đường này.
+Hibernate holds the entity instance and handles removal via the persistence context. `@SQLDelete` is designed for this path.
 
 Bulk HQL mutation:
 
@@ -1012,11 +1010,11 @@ int count = em.createQuery(
     .executeUpdate();
 ```
 
-là thao tác **bulk mutation trực tiếp** ở database. Nó không load từng CustomerAccount rồi gọi `em.remove`. Vì vậy **đừng giả định custom `@SQLDelete` được áp cho từng row**. SQL có thể là physical DELETE hoặc được dịch bởi những cơ chế mapping khác theo phiên bản. Điều bắt buộc là phải xác minh generated SQL và semantics của bulk delete trong stack thực tế.
+is a **direct bulk mutation** at the database. It does not load each CustomerAccount and call `em.remove`. Therefore, **never assume custom `@SQLDelete` runs per row**. The SQL can be a physical DELETE or be translated by other mapping mechanisms depending on version. You must verify generated SQL and bulk delete semantics in your actual stack.
 
-### 15.2. Spring Data JPA batch delete variants
+### 15.2. Spring Data JPA Batch Delete Variants
 
-Các method có tên tương tự:
+Similarly named methods:
 
 ```java
 repository.delete(entity);
@@ -1025,30 +1023,30 @@ repository.deleteAllInBatch();
 repository.deleteAllByIdInBatch(ids);
 ```
 
-không nhất thiết có cùng con đường thực thi:
+do not necessarily follow the same execution path:
 
-- Các delete method dùng `EntityManager.remove` trên managed entities thường đi qua lifecycle như trên.
-- Batch/bulk delete methods của Spring Data JPA có thể tạo JPQL bulk DML và bỏ qua per-entity lifecycle/cascade.
-- `@Modifying @Query("delete from ...")` rõ ràng là bulk delete.
-- Delete semantics có thể khác giữa Spring Data versions và các repository overrides/customizations.
+- Delete methods invoking `EntityManager.remove` on managed entities go through the entity lifecycle described above.
+- Spring Data JPA batch/bulk delete methods can generate bulk JPQL DML, bypassing per-entity lifecycles and cascades.
+- `@Modifying @Query("delete from ...")` is explicitly a bulk delete.
+- Delete semantics can vary across Spring Data versions and custom repository overrides.
 
-Với hệ thống cần bảo toàn soft-delete policy, hãy **cấm/kiểm tra các đường bulk delete không chủ ý**, không dựa vào tên method chứa chữ `delete`.
+In systems that must uphold soft-delete policy, **ban or audit unintentional bulk delete paths** instead of trusting method names containing `delete`.
 
-### 15.3. Hibernate @SoftDelete và HQL mutation
+### 15.3. Hibernate `@SoftDelete` and HQL Mutations
 
-Hibernate 6.4+ tích hợp soft-delete semantics sâu hơn mapping legacy, nhưng hành vi của từng dạng bulk HQL mutation vẫn cần kiểm tra ở phiên bản cụ thể; đừng biến một ví dụ `delete from Entity` thành bằng chứng mọi ORM/native write path đều an toàn.
+Hibernate 6.4+ integrates soft-delete semantics more deeply than legacy mappings, yet exact behavior across different bulk HQL mutation forms must still be verified on your specific version; never treat one `delete from Entity` example as proof every ORM/native write path is safe.
 
-Một integration test cần assert:
+An integration test must assert:
 
-1. Bảng chính còn row hay không.
-2. Cờ deleted đã đổi đúng hay chưa.
-3. L2/query cache còn nhất quán không.
-4. Bản ghi child và FK có bị ảnh hưởng ngoài ý muốn không.
-5. Audit/history có ghi đúng nghiệp vụ không.
+1. Whether the row remains in the main table.
+2. Whether the deleted flag flipped properly.
+3. Whether L2/query caches stay consistent.
+4. Whether child records and FKs were unexpectedly affected.
+5. Whether audit/history recorded the business event properly.
 
-### 15.4. HQL UPDATE flag thủ công cũng cần lưu ý
+### 15.4. Manual HQL Flag UPDATEs Also Require Caution
 
-Một bulk HQL UPDATE:
+A bulk HQL UPDATE:
 
 ```hql
 update CustomerAccount a
@@ -1056,13 +1054,13 @@ set a.deleted = true
 where a.id in :ids
 ```
 
-có thể có nghĩa khác `remove` tùy cách mapping, và bypass dirty checking/per-entity callbacks. Nếu entity dùng `@SQLRestriction` hoặc `@SoftDelete` nội bộ, update restrictions/indicator mapping có thể khác dự kiến.
+can behave differently from `remove` depending on mapping, and bypasses dirty checking and per-entity callbacks. If the entity uses `@SQLRestriction` or internal `@SoftDelete`, update restrictions or indicator mappings may behave unexpectedly.
 
-Đừng sửa bulk query dựa trên ví dụ chung mà không kiểm tra SQL và cache semantics; đặc biệt không sửa indicator nội bộ `@SoftDelete` bằng HQL khi field Java không được mapped như property.
+Never write bulk queries from generic examples without verifying SQL and cache semantics; in particular, never update an internal `@SoftDelete` indicator via HQL when the Java field is not mapped as a property.
 
-## 16. Native SQL, JDBC và external writers
+## 16. Native SQL, JDBC, and External Writers
 
-`@SQLDelete` là annotation của Hibernate. Các thao tác:
+`@SQLDelete` is a Hibernate annotation. Operations like:
 
 ```java
 jdbcTemplate.update(
@@ -1071,15 +1069,15 @@ jdbcTemplate.update(
 );
 ```
 
-hoặc:
+or:
 
 ```sql
 DELETE FROM customer_accounts WHERE id = 101;
 ```
 
-do DBA, ETL, stored procedure hay ứng dụng khác chạy **không đi qua `@SQLDelete`**.
+executed by DBAs, ETLs, stored procedures, or other apps **do not pass through `@SQLDelete`**.
 
-Tương tự, Hibernate native SQL:
+Likewise, Hibernate native SQL:
 
 ```java
 em.createNativeQuery(
@@ -1089,22 +1087,22 @@ em.createNativeQuery(
     .executeUpdate();
 ```
 
-thực thi SQL do bạn chỉ định; nó không được tự viết lại thành custom `@SQLDelete` trên entity.
+executes the SQL you wrote; it is not rewritten into the entity's custom `@SQLDelete`.
 
-### 16.1. Chính sách xóa mềm toàn hệ thống cần thống nhất write paths
+### 16.1. System-Wide Soft-Delete Policies Require Unified Write Paths
 
-Nếu có nhiều service cùng ghi bảng, cần cân nhắc:
+When multiple services write to the same table, consider:
 
-- Database privileges: không cấp DELETE tùy ý cho application user không được phép hard-delete.
-- Chỉ cho phép write qua API/service đã kiểm tra quyền.
-- Database trigger hoặc stored procedure khi cần bắt buộc giữ tombstone.
-- Định nghĩa retention/purge job được cấp quyền riêng.
-- Monitoring để phát hiện physical deletes ngoài dự kiến.
-- CDC/replication nếu các hệ thống cần biết trạng thái xóa.
+- Database privileges: withhold `DELETE` from application users not authorized to hard-delete.
+- Allow writes only through authorized APIs/services.
+- Database triggers or stored procedures if preserving tombstones must be enforced.
+- Dedicated privileged retention/purge jobs.
+- Monitoring to detect unexpected physical deletes.
+- CDC/replication when downstream systems need deletion state.
 
-Chỉ có annotation trong một microservice không thể bắt mọi ứng dụng khác tuân theo.
+Annotations in one microservice cannot compel other applications to comply.
 
-### 16.2. Native SELECT cũng bỏ qua read restriction
+### 16.2. Native SELECTs Also Bypass Read Restrictions
 
 ```java
 em.createNativeQuery(
@@ -1112,41 +1110,41 @@ em.createNativeQuery(
 );
 ```
 
-không tự được Hibernate thêm `WHERE deleted = false` chỉ vì entity có `@SQLRestriction`, đặc biệt khi kết quả không được ánh xạ qua query generation cho entity. Phải tự thêm điều kiện phù hợp hoặc dùng DB view/policy riêng.
+does not automatically gain `WHERE deleted = false` just because the entity carries `@SQLRestriction`, especially when results are not routed through entity query generation. Add explicit conditions or use dedicated DB views/policies.
 
-Với các SQL báo cáo/ETL, nên nêu rõ “active-only” hay “include deleted” trong query contract.
+For reporting/ETL SQL, explicitly document "active-only" vs "include deleted" in the query contract.
 
-## 17. Khôi phục bản ghi đã xóa mềm
+## 17. Restoring Soft-Deleted Records
 
-Khả năng **undelete/restore** thường là một yêu cầu nghiệp vụ riêng với xóa mềm. Điều kiện khôi phục có thể gồm:
+The ability to **undelete/restore** is often a distinct business requirement alongside soft delete. Restoration preconditions may include:
 
-- Có quyền admin.
-- Bản ghi chưa vượt thời gian purge.
-- Không có active row khác chiếm email/SKU duy nhất.
-- Owner/tenant vẫn tồn tại.
-- Trạng thái các child records còn hợp lệ.
-- Không vi phạm business workflow.
+- Admin permission.
+- Record has not passed the purge window.
+- No other active row occupies the unique email/SKU.
+- Owner/tenant still exists.
+- Child records remain in valid states.
+- No business workflow violations.
 
-### 17.1. Vì sao không thể đơn giản gọi `em.find` rồi set false khi có restriction?
+### 17.1. Why Can You Not Simply Call `em.find` and Set False Under a Restriction?
 
-Với:
+With:
 
 ```java
 @SQLRestriction("deleted = false")
 ```
 
-bản ghi deleted bị loại khỏi ORM loads thông thường. `em.find(CustomerAccount.class, id)` có thể trả null dù row vẫn tồn tại trong DB. Vì thế method:
+deleted records are excluded from normal ORM loads. `em.find(CustomerAccount.class, id)` can return null even though the row exists in the DB. Thus:
 
 ```java
 CustomerAccount a = em.find(CustomerAccount.class, id);
 a.setDeleted(false);
 ```
 
-không phải một đường restore đáng tin trên mapping đã ẩn tombstone.
+is not a reliable restore path on mappings that hide tombstones.
 
-### 17.2. Restore trong service quản trị riêng
+### 17.2. Restoring in a Dedicated Admin Service
 
-Có thể dùng native SQL trong transaction:
+You can run native SQL inside a transaction:
 
 ```java
 @Transactional
@@ -1161,16 +1159,16 @@ public boolean restore(Long id) {
         .setParameter("id", id)
         .executeUpdate();
 
-    em.clear(); // Bỏ managed state cũ trong context hiện tại.
+    em.clear(); // Drop stale managed state in current context.
     return affected == 1;
 }
 ```
 
-Đây chỉ là ví dụ **cơ chế SQL**, chưa đủ authorization/constraints/cache consistency. Khi dùng JDBC hoặc native SQL, cần xem Hibernate synchronization/eviction cho L2/query cache và transaction timing; `em.clear()` **chỉ xử lý L1**, không làm L2 tự hết stale.
+This only shows the **SQL mechanism**, without authorization, constraints, or full cache consistency. When using JDBC or native SQL, address Hibernate L2/query cache synchronization/eviction and transaction timing; `em.clear()` **only clears L1**, leaving L2 stale if enabled.
 
-### 17.3. Restore trên versioned entity
+### 17.3. Restoring Versioned Entities
 
-Nếu row có `version`, một restore cần guard chống race và có thể tăng version:
+If the row has a `version`, restoration needs a race guard and may increment version:
 
 ```sql
 UPDATE customer_accounts
@@ -1180,43 +1178,43 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-`:expected_version` phải lấy từ một nguồn được xác thực theo workflow admin; không tin client có quyền khôi phục chỉ vì đoán được version. Kiểm tra affected rows và phản hồi conflict phù hợp.
+`:expected_version` must come from an authenticated admin workflow source; never trust a client claiming restore rights just by guessing a version. Check affected row counts and surface conflicts properly.
 
-### 17.4. @SoftDelete không tự đồng nghĩa có restore API
+### 17.4. `@SoftDelete` Does Not Automatically Provide a Restore API
 
-Mapping `@SoftDelete` thường làm Hibernate ẩn entity đã xóa; vì thế việc restore có thể cần read/write path tách biệt với entity mapping bình thường. Với các miền nghiệp vụ restore thường xuyên, đôi khi **trạng thái nghiệp vụ được quản lý bằng managed entity UPDATE** dễ kiểm soát hơn soft-delete hidden mapping.
+`@SoftDelete` mappings instruct Hibernate to hide deleted entities; therefore restoration may need a read/write path separate from the normal entity mapping. In domains with frequent restores, **business status managed via entity UPDATEs** is sometimes easier to control than a hidden soft-delete mapping.
 
-### 17.5. Khôi phục child/parent không đơn giản là đổi một flag
+### 17.5. Restoring Children/Parents Is Not Simply Flipping One Flag
 
-Nếu Order đã soft-delete mà các OrderLine cũng bị đánh dấu deleted, khôi phục Order có nên khôi phục mọi line? Nếu line đã bị xóa độc lập trước khi parent bị xóa, không nên khôi phục nhầm line đó.
+If an Order was soft-deleted and its OrderLines were marked deleted too, should restoring the Order restore every line? If a line was deleted independently before the parent was deleted, restoring it accidentally would be wrong.
 
-Cần phân biệt:
+Distinguish between:
 
-- Line bị xóa do parent cascade soft delete.
-- Line bị người dùng xóa trước đó.
-- Line bị purge hẳn.
-- Dữ liệu referenced đã biến mất.
-- Business status đã thay đổi sau khi xóa.
+- Lines deleted via parent cascade soft delete.
+- Lines deleted earlier by a user.
+- Lines already permanently purged.
+- Referenced data that disappeared.
+- Business status changes occurring after deletion.
 
-Một schema chỉ có `deleted BOOLEAN` không lưu đủ nguyên nhân để quyết định tự động. Có thể cần deletion group ID, snapshot hoặc events để phục hồi đúng.
+A schema with only `deleted BOOLEAN` lacks enough context to decide automatically. You may need a deletion group ID, snapshots, or events to restore accurately.
 
-## 18. Hard delete/purge sau retention
+## 18. Hard Delete/Purge After Retention
 
-Soft delete thường là trạng thái tạm thời hoặc dành cho lưu trữ dài hạn; database vẫn giữ row và indexes. Nếu retention cho phép, có thể cần purge vĩnh viễn.
+Soft delete is often temporary or for mid-term retention; the database still retains rows and indexes. Once retention allows, permanent purging may be required.
 
-### 18.1. Purge là operation khác remove trên soft-deleted entity
+### 18.1. Purging Differs from `remove` on a Soft-Deleted Entity
 
-Nếu Hibernate mapping đã có `@SQLDelete`, gọi:
+If the Hibernate mapping has `@SQLDelete`, calling:
 
 ```java
 em.remove(account);
 ```
 
-không phải cách chắc chắn để hard-delete, bởi ORM sẽ dùng custom UPDATE thay vì DELETE. Với `@SQLRestriction`, row đã deleted cũng không tải được qua normal entity load để gọi remove lần thứ hai.
+will not physically delete it, because the ORM runs the custom UPDATE instead of DELETE. And with `@SQLRestriction`, deleted rows cannot even be loaded via normal entity loads to invoke remove a second time.
 
-Purge nên là một **service/job riêng** được phân quyền, dùng SQL/DB API rõ ràng và biết các foreign keys, retention constraints, legal holds.
+Purging should be a **separate authorized service/job** using explicit SQL/DB APIs aware of foreign keys, retention rules, and legal holds.
 
-### 18.2. Ví dụ SQL purge có guard
+### 18.2. Guarded Purge SQL Example
 
 ```sql
 DELETE FROM customer_accounts
@@ -1225,35 +1223,35 @@ WHERE deleted = true
   AND legal_hold = false;
 ```
 
-Đây là SQL minh họa; schema phải có các cột `deleted_at` và `legal_hold` mới dùng được. Trên bảng lớn, nên purge theo batch/partition, có monitoring, tránh một DELETE khổng lồ giữ lock và tạo WAL/redo đột biến.
+This is illustrative SQL; the schema must actually have `deleted_at` and `legal_hold`. On large tables, purge in batches/partitions with monitoring to avoid massive DELETEs holding locks and spiking WAL/redo.
 
-### 18.3. Không dùng soft delete làm giải pháp compliance mặc định
+### 18.3. Do Not Use Soft Delete as a Default Compliance Solution
 
-Có dữ liệu nhạy cảm bị xóa “trên UI” nhưng vẫn nằm ở DB, backups, audit tables hoặc replicas. Cần retention, right-to-erasure, anonymization và quyền truy cập theo quy định áp dụng. `@SQLDelete` không tự xóa PII khỏi hệ thống.
+Sensitive data deleted "in the UI" still sits in the DB, backups, audit tables, and replicas. Address retention, right-to-erasure, anonymization, and access controls under applicable regulations. `@SQLDelete` does not erase PII from your systems.
 
-## 19. Unique constraints: xóa mềm nhưng không tạo lại được email?
+## 19. Unique Constraints: Soft-Deleted, Yet Email Cannot Be Recreated?
 
-Giả sử schema có:
+Suppose the schema has:
 
 ```sql
 ALTER TABLE customer_accounts
 ADD CONSTRAINT uq_customer_email UNIQUE (email);
 ```
 
-Tài khoản `an@example.test` bị soft-delete; row vẫn còn trong table, nên người khác có thể không tạo được tài khoản mới với cùng email.
+Account `an@example.test` is soft-deleted; the row stays in the table, preventing anyone from registering a new account with the same email.
 
-### 19.1. Định nghĩa lại business uniqueness
+### 19.1. Redefine Business Uniqueness
 
-Có hai chính sách khác nhau:
+There are two distinct policies:
 
-1. **Email duy nhất vĩnh viễn**, kể cả tài khoản đã xóa. Giữ UNIQUE(email) có thể đúng.
-2. **Email chỉ duy nhất giữa active accounts**. Cần index/constraint áp dụng riêng active rows.
+1. **Email permanently unique**, including deleted accounts. Keeping `UNIQUE(email)` may be intentional.
+2. **Email unique only among active accounts**. Requires an index/constraint scoped strictly to active rows.
 
-Chọn theo nghiệp vụ, không tự thay constraint chỉ vì có soft delete.
+Choose based on business policy rather than changing constraints automatically just because soft delete is used.
 
-### 19.2. Partial unique index trên PostgreSQL
+### 19.2. Partial Unique Index on PostgreSQL
 
-Nếu uniqueness chỉ cần trên active rows:
+If uniqueness applies only to active rows:
 
 ```sql
 CREATE UNIQUE INDEX uq_customer_email_active
@@ -1261,33 +1259,33 @@ ON customer_accounts (lower(email))
 WHERE deleted = false;
 ```
 
-Đây là **PostgreSQL-specific**. Cần đồng bộ cách chuẩn hóa email (lowercase, trimming, collation) với business rule và queries. Với database khác, dùng cơ chế filtered index, generated column hoặc cấu trúc tương đương được hỗ trợ.
+This is **PostgreSQL-specific**. Align email normalization (lowercasing, trimming, collation) with business rules and queries. On other databases, use supported filtered indexes, generated columns, or equivalent constructs.
 
-Không mặc định một `UNIQUE(email, deleted)` là thay thế hoàn hảo: nó có thể chỉ cho phép **một** deleted row của cùng email trong khi lịch sử có thể có nhiều tài khoản đã xóa.
+Never assume `UNIQUE(email, deleted)` is a drop-in replacement: it permits at most **one** deleted row per email, whereas history may accumulate multiple deleted accounts.
 
-### 19.3. Restore có thể vi phạm unique index
+### 19.3. Restoration Can Violate the Unique Index
 
-Khi tài khoản A bị xóa, tài khoản B mới có cùng email được tạo, rồi admin khôi phục A: việc đặt `deleted = false` trên A sẽ vi phạm unique index active-only.
+When account A is deleted, a new account B is created with the same email, and an admin restores A: setting `deleted = false` on A violates the active-only unique index.
 
-Restore phải có workflow giải quyết conflict, có thể đổi email, hợp nhất account hoặc từ chối restore. Đây là vấn đề business, không phải bug Hibernate.
+Restoration needs a conflict-resolution workflow—changing email, merging accounts, or rejecting the restore. This is a business requirement, not a Hibernate bug.
 
-### 19.4. Foreign keys vẫn nhìn thấy soft-deleted rows
+### 19.4. Foreign Keys Still See Soft-Deleted Rows
 
-FK trên database vẫn hợp lệ vì row chưa bị DELETE. Điều này giúp giữ order history, nhưng có thể tạo khác biệt giữa **tính tồn tại vật lý** và **khả năng load qua ORM** khi restriction ẩn target. Cần thiết kế read model lịch sử phù hợp.
+Database FKs remain valid because rows are not DELETED. That preserves order history, yet creates a mismatch between **physical existence** and **ORM loadability** when restrictions hide targets. Design historical read models accordingly.
 
-## 20. Cache L1, L2 và query cache khi xóa mềm
+## 20. L1, L2, and Query Caches Under Soft Delete
 
-### 20.1. L1 cache
+### 20.1. L1 Cache
 
-Khi entity đã được load trong một `EntityManager`, persistence context giữ managed instance. Sau khi Session khác soft-delete và commit, entity trong L1 cũ **không tự biến mất** chỉ vì database flag đã đổi hoặc L2 đã invalidated.
+Once an entity is loaded in an `EntityManager`, the persistence context holds the managed instance. After another Session soft-deletes and commits, the entity in the old L1 **does not automatically disappear** just because the database flag changed or L2 was invalidated.
 
-`em.clear()`/`em.refresh()`/mở context mới có semantics khác nhau. `refresh` có thể không phù hợp nếu entity đã bị soft-deleted và bị restriction loại khỏi load.
+`em.clear()`/`em.refresh()`/opening a new context have different semantics. `refresh` may fail or misbehave if the entity was soft-deleted and excluded by restrictions.
 
-### 20.2. L2 cache và query cache
+### 20.2. L2 Cache and Query Cache
 
-Một JPA `remove` được Hibernate quản lý thường kích hoạt cơ chế cache eviction/update phù hợp với entity lifecycle. Nhưng nếu custom `@SQLDelete` là một UPDATE thực tế, cache provider vẫn cần không phục vụ lại state như thể entity còn active.
+A Hibernate-managed JPA `remove` normally triggers cache eviction/updates matching the entity lifecycle. When custom `@SQLDelete` executes an UPDATE underneath, ensure the cache provider stops serving the entity as active.
 
-Trên những đường ghi thủ công:
+On manual write paths:
 
 ```java
 jdbcTemplate.update(
@@ -1296,21 +1294,21 @@ jdbcTemplate.update(
 );
 ```
 
-Hibernate không tự biết mutation. L2 entity region hoặc query result cache có thể stale. Cần transaction-aware invalidation và kiểm chứng bằng Session mới.
+Hibernate does not know about the mutation. L2 entity regions or query result caches can go stale. Implement transaction-aware invalidation and test with a fresh Session.
 
-### 20.3. Hibernate query cache không phải business search index
+### 20.3. Hibernate Query Cache Is Not a Business Search Index
 
-Một query cache result “active accounts” có thể cần invalidation khi row chuyển từ active sang deleted. Nhưng Elasticsearch, Redis app cache, CDN, API response cache hoặc các read models ngoài Hibernate **không tự được Hibernate cập nhật**.
+A cached query result for "active accounts" needs invalidation when a row flips from active to deleted. However, Elasticsearch, Redis app caches, CDNs, API response caches, and external read models **are not updated automatically by Hibernate**.
 
-Nếu xóa mềm phải biến account khỏi search trong vài giây, cần event/CDC/invalidation tích hợp riêng và xác định SLA freshness.
+If soft deletion must remove an account from search within seconds, build dedicated event/CDC/invalidation integration and define freshness SLAs.
 
-### 20.4. Đừng dùng caching để che thiếu restriction
+### 20.4. Never Use Caching to Mask Missing Restrictions
 
-Nếu query active-only chỉ nhờ một entity đã được L2 cache theo cách nào đó, sau cache miss có thể xuất hiện row deleted. Filtering phải được mô hình hóa rõ, không phụ thuộc một trạng thái cache may mắn.
+If an active-only query only seemed to omit deleted rows because of L2 cache state, a cache miss later will expose deleted rows. Filtering must be explicitly modeled rather than relying on lucky cache state.
 
-## 21. Auditing và `@SQLDelete`: soft delete chưa phải lịch sử
+## 21. Auditing and `@SQLDelete`: Soft Delete Is Not History
 
-Nếu cần biết **ai xóa, khi nào, vì sao** thì chỉ có `deleted = true` là chưa đủ. Có thể thêm:
+If you must know **who deleted, when, and why**, `deleted = true` alone is not enough. You can add:
 
 ```sql
 deleted_at TIMESTAMP NULL,
@@ -1318,23 +1316,23 @@ deleted_by VARCHAR(100) NULL,
 delete_reason VARCHAR(500) NULL
 ```
 
-Nhưng cách lấy và ghi metadata phải được thiết kế riêng.
+Yet capturing and writing that metadata must be designed explicitly.
 
-### 21.1. Envers nhìn thấy entity remove hay managed update?
+### 21.1. Does Envers See an Entity Remove or a Managed Update?
 
-Hibernate Envers (`@Audited`) nhận entity events. Nếu bạn dùng `em.remove(entity)` và `@SQLDelete` biến SQL thành UPDATE, Envers có thể coi thao tác là **entity removal** theo event lifecycle, chứ không mặc định là một business MOD do flag chuyển false→true.
+Hibernate Envers (`@Audited`) listens to entity events. If you call `em.remove(entity)` and `@SQLDelete` turns the SQL into an UPDATE, Envers can treat the operation as an **entity removal** under the event lifecycle rather than a business `MOD` flipping a flag from false to true.
 
-Nếu bạn dùng service-managed flag update trên managed entity, Envers thường nhận một entity modification. Vì vậy history representation có thể khác nhau dù DB row cuối cùng giống nhau.
+If you use a service-managed flag update on a managed entity, Envers normally records an entity modification. Thus history representation can differ even when the final DB row looks identical.
 
-**Không suy luận từ tên REVTYPE/đường SQL một cách tuyệt đối**; viết integration test trên mapping/version thực tế.
+**Never infer REVTYPE/SQL behavior by guessing**; write integration tests on your actual mapping and version.
 
-### 21.2. Bulk/native SQL bypass per-entity audit
+### 21.2. Bulk/Native SQL Bypasses Per-Entity Auditing
 
-Một `DELETE FROM Entity` HQL bulk hoặc raw SQL UPDATE không tự tạo đầy đủ Envers audit rows như cập nhật từng managed entity. Nếu audit là yêu cầu bắt buộc, phải thiết kế toàn bộ write paths.
+Bulk HQL `DELETE FROM Entity` or raw SQL UPDATEs do not automatically emit full Envers audit revisions like updating individual managed entities. If auditing is mandatory, design every write path accordingly.
 
-### 21.3. `@PreRemove` không tự cập nhật đầy đủ cột
+### 21.3. `@PreRemove` Does Not Automatically Populate Extra Columns
 
-Có thể muốn:
+You might attempt:
 
 ```java
 @PreRemove
@@ -1343,13 +1341,13 @@ void markDeleted() {
 }
 ```
 
-Nhưng callback PRE_REMOVE nằm trong lifecycle removal; nếu custom SQL chỉ có `SET deleted = true` thì Hibernate **không tự thêm** `deleted_at` vào câu SQL. Thay đổi field Java trong callback không đảm bảo giá trị đó được persist theo cách bạn kỳ vọng.
+However, `PRE_REMOVE` fires during the removal lifecycle; if custom SQL only says `SET deleted = true`, Hibernate **does not automatically append** `deleted_at` to that SQL. Mutating a Java field in the callback does not guarantee it persists as expected.
 
-Muốn cột deleted_at chính xác, hãy dùng SQL cụ thể, DB function, hoặc domain service UPDATE tùy thiết kế. Test giá trị DB sau commit, không chỉ assert object Java.
+To populate `deleted_at` accurately, use explicit SQL, DB functions, or a domain service UPDATE as designed. Verify DB values after commit rather than just asserting the Java object.
 
-## 22. Multi-tenancy, quyền truy cập và tính đúng đắn của custom SQL
+## 22. Multi-Tenancy, Access Control, and Custom SQL Correctness
 
-Nếu bảng có tenant ID:
+If the table includes a tenant ID:
 
 ```sql
 CREATE TABLE customer_accounts (
@@ -1361,11 +1359,11 @@ CREATE TABLE customer_accounts (
 );
 ```
 
-thì mọi query và mutation phải tôn trọng tenant isolation.
+every query and mutation must respect tenant isolation.
 
-### 22.1. Custom SQL phải khớp identifier mapping
+### 22.1. Custom SQL Must Match the Identifier Mapping
 
-Nếu PK là composite `(tenant_id, id)`, custom `@SQLDelete` thường cần đủ placeholders cho identifier columns và đúng thứ tự Hibernate kỳ vọng. Không dùng:
+If the PK is composite `(tenant_id, id)`, custom `@SQLDelete` usually needs placeholders for all identifier columns in the exact order Hibernate expects. Never blindly write:
 
 ```java
 @SQLDelete(
@@ -1373,17 +1371,17 @@ Nếu PK là composite `(tenant_id, id)`, custom `@SQLDelete` thường cần đ
 )
 ```
 
-một cách máy móc khi entity ID bao gồm tenant_id hoặc có partition key constraints. Có thể update nhầm hoặc làm affected rows khác dự kiến.
+when the entity ID includes `tenant_id` or partition keys. Doing so can update the wrong rows or mismatch expected affected counts.
 
-### 22.2. Security không chỉ là predicate trong @SQLRestriction
+### 22.2. Security Is Not Just a Predicate in `@SQLRestriction`
 
-`@SQLRestriction("deleted = false")` không chặn tenant A nhìn tenant B. Cần row-level security, Hibernate multitenancy/filter phù hợp, repository predicates và authorization.
+`@SQLRestriction("deleted = false")` does not stop tenant A from viewing tenant B. You need row-level security, proper Hibernate multi-tenancy/filters, repository predicates, and authorization.
 
-Tương tự, không cho client gửi arbitrary SQL sort/filter để “include deleted”; API admin phải được phân quyền rõ.
+Likewise, never allow clients to pass arbitrary SQL sort/filter parameters to "include deleted"; admin APIs require explicit authorization.
 
-### 22.3. Tenant-aware native admin operations
+### 22.3. Tenant-Aware Native Admin Operations
 
-Restore/purge SQL nên có tenant constraint ngay trong WHERE:
+Restore/purge SQL should include tenant constraints right in the WHERE clause:
 
 ```sql
 UPDATE customer_accounts
@@ -1393,15 +1391,15 @@ WHERE tenant_id = :tenantId
   AND deleted = true;
 ```
 
-Đây là cách biểu diễn business guard trong SQL, nhưng application vẫn phải xác thực `tenantId` từ security context đáng tin và kiểm tra affected row count. Nếu database có RLS, phải cấu hình DB role/session correctly.
+This expresses a business guard in SQL, while the application must still obtain `tenantId` from a trusted security context and check affected row counts. If the database uses RLS, configure DB roles/sessions properly.
 
-### 22.4. SQLDelete với RowCount verification
+### 22.4. `@SQLDelete` with RowCount Verification
 
-Một custom SQL có guard `AND deleted=false` có thể tác động 0 row khi xóa lại tombstone hoặc khi row đã được transaction khác sửa/xóa. Nếu không kiểm tra affected row count, caller có thể tưởng thao tác xóa thành công. Cân nhắc `verify = Expectation.RowCount.class` trong Hibernate 6.5+ khi phù hợp.
+Custom SQL guarded by `AND deleted=false` affects 0 rows when deleting an already-tombstoned row or one modified/deleted concurrently. Without checking affected row counts, callers may assume deletion succeeded. Consider `verify = Expectation.RowCount.class` in Hibernate 6.5+ where appropriate.
 
-## 23. Thời điểm transaction và concurrency
+## 23. Transaction Timing and Concurrency
 
-### 23.1. Remove chưa chắc đã chạy SQL ngay
+### 23.1. `remove` Does Not Always Run SQL Immediately
 
 ```java
 @Transactional
@@ -1409,106 +1407,106 @@ public void delete(Long id) {
     CustomerAccount a = em.find(CustomerAccount.class, id);
     em.remove(a);
 
-    // Hibernate có thể thực thi UPDATE custom ở flush/commit.
+    // Hibernate may execute the custom UPDATE at flush/commit.
 }
 ```
 
-`remove` thay trạng thái entity trong persistence context. SQL custom có thể được gửi khi flush theo action queue, tùy generator/mapping/flush mode.
+`remove` changes entity state in the persistence context. Custom SQL can be sent at flush time via the action queue depending on generators, mappings, and flush mode.
 
-### 23.2. Flush không phải commit
+### 23.2. Flush Is Not Commit
 
 ```java
 em.remove(a);
 em.flush();
 ```
 
-SQL có thể đã được thực thi trong transaction, nhưng nếu transaction rollback, trạng thái row DB phải trở về theo semantics database transactional. Không được coi “đã gọi flush” là deletion event đã commit.
+SQL may have executed inside the transaction, yet if the transaction rolls back, the DB row reverts per transactional database semantics. Never treat "called flush" as a committed deletion event.
 
-### 23.3. Two concurrent deletes
+### 23.3. Two Concurrent Deletes
 
-Hai requests cùng soft-delete một row:
+Two concurrent requests soft-deleting the same row:
 
-- Nếu custom SQL `SET deleted=true WHERE id=?`, cả hai có thể ghi lại cùng trạng thái và không phát hiện conflict.
-- Nếu SQL có `AND deleted=false` và RowCount verification, request thứ hai có thể bị coi là stale/missing.
-- Nếu có `@Version` trong WHERE, một transaction có thể nhận optimistic locking failure.
-- Nếu business yêu cầu idempotent DELETE, “xóa lần hai” có thể là thành công về mặt API dù DB row đã deleted; cơ chế báo status code là quyết định service layer.
+- With `SET deleted=true WHERE id=?`, both may overwrite the same state without detecting any conflict.
+- With `AND deleted=false` and RowCount verification, the second request may fail as stale/missing.
+- With `@Version` in WHERE, one transaction may receive an optimistic locking failure.
+- If business rules want idempotent DELETE, a "second delete" may be considered API-level success even if the DB row is already deleted; status codes are a service-layer decision.
 
-Không mặc định `Expectation.RowCount` là lựa chọn duy nhất; nó phù hợp khi muốn nhận biết stale/duplicate operations, nhưng business có thể chọn semantics idempotent và xử lý 0 affected rows theo cách khác.
+Do not assume `Expectation.RowCount` is always mandatory; it fits when stale/duplicate calls should fail, whereas idempotent APIs handle 0 affected rows differently.
 
-### 23.4. Concurrent restore và create cùng email
+### 23.4. Concurrent Restore and Create with the Same Email
 
-Với partial unique index, database uniqueness là lớp cuối cùng để ngăn hai active accounts cùng email. Dù application đã check “email còn trống”, một transaction khác có thể tạo record mới trước khi restore commit. Phải xử lý unique constraint violation, transaction rollback và retry/conflict response.
+With a partial unique index, database uniqueness is the final line of defense preventing two active accounts with the same email. Even if the app checked "email available", another transaction can insert a new record before restore commits. Handle unique constraint violations, rollbacks, and retry/conflict responses properly.
 
-### 23.5. Delete với ongoing background job
+### 23.5. Deletion During an In-Flight Background Job
 
-Worker có thể đã load account trước khi nó bị soft-delete. Nếu nó vẫn dùng managed instance lâu hoặc dữ liệu đã cache, job có thể tiếp tục xử lý account không còn active. Cần boundary, version/token/active check và side-effect policy phù hợp với nghiệp vụ, không chỉ ẩn row ở API.
+A worker may have loaded an account before it was soft-deleted. If it keeps a long-lived managed instance or cached data, the job could keep processing an inactive account. Enforce boundaries, version/token/active checks, and side-effect policies rather than merely hiding the row in APIs.
 
-## 24. Chuyển từ xóa vật lý sang xóa mềm trên production
+## 24. Migrating from Physical Delete to Soft Delete in Production
 
-Đây là schema và behavior migration, không phải thay một annotation rồi deploy.
+This is a schema and behavioral migration, not swapping one annotation and deploying.
 
-### 24.1. Pha 1: kiểm kê
+### 24.1. Phase 1: Inventory
 
-Xác định:
+Identify:
 
-- Các entity cần soft-delete.
-- Những `remove`/delete Spring Data repository calls.
-- Bulk DML, native SQL, JDBC jobs, ETL và external writers.
-- Cascade và `orphanRemoval`.
-- FK/unique constraints, index, queries, admin/search/cache.
-- Retention/compliance và rollback requirements.
+- Entities needing soft delete.
+- All `remove`/Spring Data repository delete calls.
+- Bulk DML, native SQL, JDBC jobs, ETLs, and external writers.
+- Cascades and `orphanRemoval`.
+- FK/unique constraints, indexes, queries, admin/search/caches.
+- Retention/compliance and rollback requirements.
 
-### 24.2. Pha 2: mở rộng schema
+### 24.2. Phase 2: Schema Expansion
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 ALTER TABLE customer_accounts
 ADD COLUMN deleted BOOLEAN NOT NULL DEFAULT FALSE;
 ```
 
-Trên bảng rất lớn và nhiều database versions, DDL có thể có lock/rewrite implications. Có thể cần staged nullable column + backfill + NOT NULL constraint validation thay vì một thao tác trực tiếp; chọn theo DB/dialect thực tế.
+On very large tables and across database versions, DDL can trigger locking or table rewrites. You may need a staged nullable column + backfill + `NOT NULL` constraint validation rather than a single statement; tailor to your actual DB/dialect.
 
-Nếu dùng `@SQLDelete` với `deleted_at`, thêm cột và indexes cần thiết. Nếu dùng `@SoftDelete`, bảo đảm indicator column có type/default/values tương thích với strategy.
+If using `@SQLDelete` with `deleted_at`, add the required columns and indexes. If using `@SoftDelete`, ensure the indicator column type/default/values match the strategy.
 
-### 24.3. Pha 3: triển khai write/read policy
+### 24.3. Phase 3: Roll Out Write/Read Policies
 
-Chọn một trong các hướng:
+Pick one approach:
 
-**A — Hibernate 6.4+:** `@SoftDelete` tích hợp.
+**A — Modern Hibernate 6.4+:** built-in `@SoftDelete`.
 
-**B — Hibernate legacy:** `@SQLDelete` + `@SQLRestriction`/`@Where` hoặc filter phù hợp với version, kèm read/admin paths.
+**B — Legacy Hibernate:** `@SQLDelete` + version-compatible `@SQLRestriction`/`@Where` or filter, plus dedicated read/admin paths.
 
-**C — Business status:** service-managed update `deleted/deletedAt` + repository query policy rõ.
+**C — Business status:** service-managed updates to `deleted`/`deletedAt` + explicit repository query policies.
 
-Không “mix and match” tất cả annotations khi không hiểu precedence và mapping ownership.
+Never mix and match all annotations without understanding precedence and mapping ownership.
 
-### 24.4. Pha 4: dữ liệu cũ và read paths
+### 24.4. Phase 4: Legacy Data and Read Paths
 
-Nếu các row cũ mặc định active, backfill `deleted=false`. Thêm index hỗ trợ active-only queries. Kiểm tra null semantics và unique constraints. Đảm bảo các HQL/named/native queries, reports và search indexes đều hiểu chính sách mới.
+If existing rows default to active, backfill `deleted=false`. Add indexes supporting active-only queries. Verify null semantics and unique constraints. Ensure all HQL/named/native queries, reports, and search indexes respect the new policy.
 
-### 24.5. Pha 5: mixed-version deployment
+### 24.5. Phase 5: Mixed-Version Deployment
 
-Nếu node cũ vẫn physical DELETE trong rolling deployment, một số requests có thể tiếp tục xóa thật khi node mới đã soft-delete. Nếu yêu cầu không được mất dữ liệu, cần chặn old delete paths trước hoặc dùng database-level protection/cutover.
+If older nodes still issue physical DELETEs during a rolling deployment, some requests can physically erase rows while newer nodes soft-delete. If zero data loss is required, block old delete paths first or enforce DB-level protection/cutover.
 
-Rollback code cũng có thể khiến app cũ không hiểu indicator mới. Không coi schema additive là bằng chứng mọi writer cũ đã an toàn.
+Code rollbacks can also leave older versions unaware of the new indicator. Never treat an additive schema change as proof older writers are safe.
 
-### 24.6. Pha 6: kiểm thử và theo dõi
+### 24.6. Phase 6: Verification and Monitoring
 
-Cần đo:
+Measure:
 
-- Số row bị physical DELETE sau cutover.
-- Số row có deleted=true.
-- API active-only query counts.
+- Rows physically DELETED after cutover.
+- Rows with `deleted=true`.
+- Active-only API query counts.
 - Delete success/failure/stale row counts.
 - Soft-deleted child/parent consistency.
-- Restore conflicts và purge job behavior.
+- Restore conflicts and purge job behavior.
 - Cache/search freshness.
-- Query latency và index selectivity.
+- Query latency and index selectivity.
 
-## 25. Thử nghiệm trực tiếp với hai mapping
+## 25. Direct Experiment with Both Mappings
 
-### 25.1. Schema khởi đầu
+### 25.1. Initial Schema
 
 ```sql
 CREATE TABLE notes (
@@ -1519,11 +1517,11 @@ CREATE TABLE notes (
 
 INSERT INTO notes (id, title, deleted)
 VALUES
-  (1, 'Ghi chú A', FALSE),
-  (2, 'Ghi chú B', FALSE);
+  (1, 'Note A', FALSE),
+  (2, 'Note B', FALSE);
 ```
 
-### 25.2. Mapping kiểu legacy
+### 25.2. Legacy-Style Mapping
 
 ```java
 @Entity
@@ -1551,7 +1549,7 @@ public class Note {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import jakarta.persistence.*;
@@ -1560,11 +1558,11 @@ import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.jdbc.Expectation;
 ```
 
-Trên Hibernate 6.5+, ví dụ `verify` tương thích với annotation API. Với phiên bản cũ hơn, hãy tham khảo API tương ứng.
+On Hibernate 6.5+, the `verify` example matches the annotation API. On older versions, consult the matching API.
 
-### 25.3. Các bước quan sát
+### 25.3. Observation Steps
 
-Bên trong transaction:
+Inside a transaction:
 
 ```java
 Note note = em.find(Note.class, 1L);
@@ -1572,26 +1570,26 @@ em.remove(note);
 em.flush();
 ```
 
-SQL kỳ vọng về semantics:
+Semantically expected SQL:
 
 ```sql
 UPDATE notes SET deleted = true WHERE id = ?;
 ```
 
-Sau commit, query database trực tiếp:
+After commit, query the database directly:
 
 ```sql
 SELECT id, title, deleted FROM notes ORDER BY id;
 ```
 
-Kết quả:
+Result:
 
 | id | title | deleted |
 |---:|---|---|
-| 1 | Ghi chú A | true |
-| 2 | Ghi chú B | false |
+| 1 | Note A | true |
+| 2 | Note B | false |
 
-Nhưng:
+However:
 
 ```java
 List<Note> notes = em.createQuery(
@@ -1601,25 +1599,25 @@ List<Note> notes = em.createQuery(
     .getResultList();
 ```
 
-trong EntityManager mới có thể chỉ trả Note#2 vì SQL restriction loại Note#1.
+in a fresh EntityManager returns only Note#2 because the SQL restriction excludes Note#1.
 
-### 25.4. Thử bỏ @SQLRestriction
+### 25.4. Try Removing `@SQLRestriction`
 
-Nếu xóa `@SQLRestriction` khỏi mapping, giữ nguyên custom SQL và chạy lại:
+If you remove `@SQLRestriction` from the mapping while keeping custom SQL and re-run:
 
-- `remove` vẫn cập nhật `deleted=true`.
-- `from Note` có thể trả cả row 1 và 2.
-- Điều này chứng minh **`@SQLDelete` chỉ điều chỉnh delete statement, không tự ẩn bản ghi**.
+- `remove` still updates `deleted=true`.
+- `from Note` can return both rows 1 and 2.
+- This proves **`@SQLDelete` only alters the delete statement; it does not hide records automatically**.
 
-### 25.5. Thử chỉ giữ @SQLRestriction
+### 25.5. Try Keeping Only `@SQLRestriction`
 
-Nếu có restriction nhưng **không có `@SQLDelete`**, `em.remove(note)` thường phát physical DELETE. Query chỉ thấy active rows nhưng database đã mất row 1.
+With the restriction but **no `@SQLDelete`**, `em.remove(note)` typically emits a physical DELETE. Queries see only active rows, yet row 1 is gone from the database.
 
-Điều này chứng minh **read restriction cũng không tự tạo soft-delete write behavior**.
+This proves **read restrictions do not create soft-delete write behavior either**.
 
-### 25.6. Thử @SoftDelete thay hai annotations
+### 25.6. Try `@SoftDelete` Replacing Both Annotations
 
-Trên Hibernate 6.4+, có thể dùng mapping mới:
+On Hibernate 6.4+, you can use the newer mapping:
 
 ```java
 @Entity
@@ -1635,13 +1633,13 @@ public class Note {
 }
 ```
 
-Không khai báo cùng `@SQLDelete`/`@SQLRestriction` trên entity này chỉ để lặp lại hành vi. Test `remove` và HQL/`find` active-only; quan sát SQL và semantics thực tế của version được dùng.
+Do not declare `@SQLDelete`/`@SQLRestriction` alongside it on this entity just to repeat the behavior. Test `remove` and active-only HQL/`find`, inspecting the actual SQL and semantics of your version.
 
-## 26. Integration test trong Spring Boot
+## 26. Integration Testing in Spring Boot
 
-Một integration test nên chạy trên database phù hợp với production dialect và transaction thực sự được commit. Mục tiêu không chỉ assert “repository không tìm thấy entity” mà còn xác minh row **vẫn còn vật lý**.
+An integration test should run against a database matching the production dialect with real committed transactions. The goal is not just asserting "repository cannot find entity" but confirming the row **still physically exists**.
 
-### 26.1. Dùng TransactionTemplate để tách transaction
+### 26.1. Using `TransactionTemplate` to Separate Transactions
 
 ```java
 @SpringBootTest
@@ -1674,16 +1672,16 @@ class NoteSoftDeleteIT {
             ).getSingleResult()
         );
 
-        // Kiểu JDBC có thể là Boolean, số hoặc representation
-        // khác tùy database; chuyển theo dialect phù hợp.
+        // JDBC type may be Boolean, numeric, or another representation
+        // depending on database; convert per matching dialect.
         assertThat(raw).isNotNull();
     }
 }
 ```
 
-Ví dụ này giả định fixture Note#1 tồn tại từ trước, mapping đã cấu hình, và test sử dụng AssertJ/JUnit imports. **Không** đặt một outer `@Transactional` trên test method nếu mục tiêu là kiểm tra state **sau commit** mà test framework sẽ rollback cuối test.
+This example assumes fixture Note#1 already exists, mappings are configured, and AssertJ/JUnit imports are present. **Do not** place an outer `@Transactional` on the test method when testing **post-commit** state, because the test framework rolls it back at the end of the test.
 
-Để chứng minh physical row còn, nên thêm một native count query:
+To verify the physical row remains, add a native count query:
 
 ```java
 Number count = (Number) em.createNativeQuery(
@@ -1693,34 +1691,34 @@ Number count = (Number) em.createNativeQuery(
 assertThat(count.longValue()).isEqualTo(1L);
 ```
 
-Đọc `deleted` cần assert giá trị đúng theo representation của dialect (BOOLEAN vs 0/1/CHAR). Không hard-code cast `(Boolean) raw` nếu database test chưa xác nhận.
+Checking `deleted` should assert the dialect's exact representation (`BOOLEAN` vs `0/1`/`CHAR`). Do not hard-code `(Boolean) raw` casts without verifying the test database's return type.
 
-### 26.2. Những ca test không thể thiếu
+### 26.2. Essential Test Cases
 
-| Kịch bản | Cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| `persist` entity mới | Indicator mặc định active |
-| `remove` entity | Row còn vật lý, indicator đổi |
-| HQL list query | Row deleted không xuất hiện khi filter policy yêu cầu |
-| `em.find` với deleted ID | Không trả entity như active theo mapping phù hợp |
-| Native SELECT | Không tự áp restriction nếu query không do ORM tạo |
-| HQL bulk delete | Không phá soft-delete policy ngoài ý muốn |
-| Spring Data deleteAllInBatch | Có bypass lifecycle không |
-| To-one association tới deleted target | Semantics rõ ràng, không làm detail page lỗi bất ngờ |
-| To-many collection | Chỉ member hợp lệ xuất hiện |
-| Unique key reuse | Constraint phản ánh active-only uniqueness nếu business yêu cầu |
-| Restore | Có quyền, guard version, xử lý unique conflict |
+| `persist` new entity | Indicator defaults to active |
+| `remove` entity | Row remains physically, indicator flips |
+| HQL list query | Deleted rows absent when filter policy requires |
+| `em.find` with deleted ID | Does not return entity as active per mapping |
+| Native SELECT | Does not auto-apply ORM restriction |
+| HQL bulk delete | Does not silently violate soft-delete policy |
+| Spring Data `deleteAllInBatch` | Whether it bypasses lifecycle |
+| To-one association to deleted target | Clear semantics, no unexpected detail-page crash |
+| To-many collection | Only valid members appear |
+| Unique key reuse | Constraint enforces active-only uniqueness if business wants it |
+| Restore | Authorized, version-guarded, handles unique conflict |
 | Concurrent delete | Row count/version/idempotency policy |
-| Transaction rollback | DB và audit không commit state xóa thất bại |
-| L2/query cache | Session mới không đọc stale state |
-| External JDBC delete/update | Có monitoring/invalidation/protection |
-| Multi-tenant | Tenant A không tác động row Tenant B |
+| Transaction rollback | DB and audit do not commit failed deletion state |
+| L2/query cache | Fresh Session does not read stale state |
+| External JDBC delete/update | Monitoring/invalidation/protection works |
+| Multi-tenant | Tenant A cannot affect Tenant B rows |
 
-### 26.3. Kiểm tra SQL thật, không chỉ return value
+### 26.3. Inspect Real SQL, Not Just Return Values
 
-`repository.findById(id).isEmpty()` không đủ để chứng minh soft delete: physical DELETE cũng trả kết quả đó. Hãy đọc raw SQL table sau commit, đo câu DML được phát và assert đúng policy.
+`repository.findById(id).isEmpty()` is not enough to prove soft delete: physical DELETE gives the same return value. Inspect raw SQL tables after commit, check emitted DML, and assert the policy directly.
 
-Có thể bật:
+You can enable:
 
 ```properties
 spring.jpa.show-sql=true
@@ -1728,26 +1726,26 @@ spring.jpa.properties.hibernate.format_sql=true
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Không bật bind-parameter logging nhạy cảm trong production một cách vô điều kiện.
+Never enable sensitive bind-parameter logging unconditionally in production.
 
-## 27. Hiệu năng của soft delete
+## 27. Soft Delete Performance
 
-### 27.1. Tích lũy tombstones
+### 27.1. Accumulating Tombstones
 
-Physical DELETE làm giảm số rows trong bảng; soft delete giữ các rows đã xóa. Sau nhiều năm, số tombstones có thể lớn hơn active rows, ảnh hưởng:
+Physical DELETE shrinks row counts; soft delete retains deleted rows. Over years, tombstones can outnumber active rows, impacting:
 
-- Kích thước bảng và indexes.
-- Query execution plans và statistics.
+- Table and index sizes.
+- Query execution plans and statistics.
 - Backup/restore/replication costs.
-- Scan/sort trên nhiều deleted rows.
-- Vacuum/maintenance và partition strategy.
-- Unique index và storage retention.
+- Scans/sorts across numerous deleted rows.
+- Vacuum/maintenance and partitioning strategies.
+- Unique indexes and storage retention.
 
-`@SQLDelete` không xóa tác động này. Nó chỉ thay dạng mutation.
+`@SQLDelete` does not eliminate these impacts. It only changes the mutation form.
 
-### 27.2. Index cho active-only queries
+### 27.2. Indexes for Active-Only Queries
 
-Nếu ứng dụng thường truy vấn:
+If the application regularly runs:
 
 ```sql
 SELECT *
@@ -1756,188 +1754,188 @@ WHERE deleted = false
   AND email = ?;
 ```
 
-có thể cân nhắc index theo pattern, ví dụ PostgreSQL partial index active-only, hoặc composite index tương thích với dialect. Index lựa chọn phụ thuộc tỷ lệ active/deleted, selectivity và số lượng writes.
+consider pattern-matched indexes such as a PostgreSQL active-only partial index or dialect-compatible composite index. Index choice depends on active/deleted ratio, selectivity, and write volume.
 
-### 27.3. UPDATE thường không miễn phí
+### 27.3. UPDATEs Are Not Free
 
-Soft delete là UPDATE; nó vẫn ghi WAL/redo, update indexes (nếu cột indexed), có row locking và có thể tạo bloat theo MVCC. Không cho rằng soft delete rẻ hơn physical DELETE trong mọi trường hợp.
+Soft delete is an UPDATE; it still writes WAL/redo, updates indexes (if indexed columns change), acquires row locks, and can generate MVCC bloat. Never assume soft delete is cheaper than physical DELETE in all cases.
 
-### 27.4. Query filter cũng có chi phí
+### 27.4. Query Filters Also Have Costs
 
-Thêm `deleted = false` có thể giúp optimizer loại rows sớm nếu có index thích hợp, nhưng có thể làm những composite predicates, joins và query plan phức tạp hơn. Hãy đo p95 latency, plan, row counts thay vì chỉ nhìn số dòng SQL.
+Adding `deleted = false` can help the optimizer filter rows early when indexed well, yet can complicate composite predicates, joins, and query plans. Measure p95 latency, plans, and row counts rather than judging by SQL line count.
 
-### 27.5. Retention có thể cần partition/archival
+### 27.5. Retention May Require Partitioning/Archival
 
-Nếu hệ thống buộc giữ dữ liệu xóa mềm trong 90 ngày rồi purge, một job theo batches có thể thích hợp. Nếu audit/retention vài năm, cân nhắc archive table/storage và tách active data khỏi historical data, nhưng điều đó là kiến trúc dữ liệu riêng, không còn chỉ là `@SQLDelete`.
+If soft-deleted rows must stay for 90 days before purging, a batched job may fit. If auditing/retention spans years, consider archive tables/storage separating active data from historical data—which is a broader data architecture concern beyond `@SQLDelete`.
 
-## 28. Bảng lỗi thường gặp và hướng giải quyết
+## 28. Common Pitfalls and Solutions
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical cause | Solution |
 |---|---|---|
-| Đã thêm `@SQLDelete` nhưng list API vẫn thấy deleted | Chưa có read restriction/query policy | Thêm `@SQLRestriction`/`@SoftDelete` hoặc WHERE có chủ đích |
-| `remove` vẫn xóa vật lý | Annotation đặt sai, query dùng bulk/native path hoặc mapping khác | Kiểm tra ORM lifecycle và SQL thật |
-| `@SQLRestriction` nhưng row đã biến mất khỏi DB | Chỉ lọc đọc, vẫn dùng physical DELETE | Tạo đúng write semantics |
-| Admin không xem được row đã xóa | Restriction tĩnh không disable được | Read path riêng có authorization |
-| Restore `em.find` trả null | ORM filter ẩn tombstone | Admin-native/status path được thiết kế |
-| Xóa lần hai tạo stale exception | Guard `deleted=false` + RowCount | Xác định idempotent vs conflict semantics |
-| `@Version` không còn bảo vệ custom delete | SQL thiếu version predicate/verification | Thêm đúng placeholders/row-count handling |
-| INSERT fail vì deleted NULL | Column NOT NULL không default/mapping | Backfill/default nhất quán |
-| Không tạo lại được email | Unique index vẫn áp trên deleted rows | Định nghĩa active-only uniqueness nếu nghiệp vụ muốn |
-| Khôi phục fail unique | Có active row cùng email | Business conflict workflow |
-| Child bị xóa vật lý khi parent soft-delete | Cascade child khác parent mapping | Review REMOVE/orphanRemoval/child policy |
-| Order detail lỗi khi Product đã xóa | Filter ẩn target FK vẫn còn | Snapshot hoặc historical read model |
-| `@Filter` lúc có lúc không | Session filter chưa enable đúng scope | Centralize policy, test direct loads |
-| Native report có tombstones | Restriction ORM không áp cho native SQL | Viết WHERE rõ hoặc DB view/policy |
-| Spring Data `deleteAllInBatch` hard-delete | Bulk DML bypass custom remove path | Cấm/đổi API, integration test |
-| Search index vẫn thấy account deleted | Cache/search bên ngoài Hibernate stale | CDC/event-driven invalidation |
-| Restore không thấy state mới | L1/L2/query cache còn stale | Clear/evict/transaction synchronization |
-| Envers ghi DEL trong khi DB UPDATE flag | ORM lifecycle vẫn là removal | Kiểm tra audit semantics; dùng domain UPDATE nếu muốn MOD |
-| Old node tiếp tục physical DELETE | Rolling deploy chưa rút hết writer cũ | Cutover/migration plan có bảo vệ |
-| Hibernate boot lỗi annotation không tồn tại | Version ORM không hỗ trợ `@SQLRestriction`/`@SoftDelete` | Kiểm tra version và import |
-| Custom SQL lỗi bind parameters | Số/thứ tự `?` không khớp mapping | Đọc JavaDoc và test SQL đối với ID/version/secondary table |
+| Added `@SQLDelete` yet list API still shows deleted | Missing read restriction/query policy | Add `@SQLRestriction`/`@SoftDelete` or intentional WHERE |
+| `remove` still physically deletes | Misplaced annotation, bulk/native path, or other mapping | Check ORM lifecycle and actual SQL |
+| `@SQLRestriction` present yet row vanished from DB | Read filtering only, physical DELETE still used | Implement proper write semantics |
+| Admin cannot view deleted rows | Static restriction cannot be disabled | Separate authorized read path |
+| Restore `em.find` returns null | ORM filter hides tombstones | Dedicated admin-native/status path |
+| Second delete throws stale exception | `deleted=false` guard + RowCount | Define idempotent vs conflict semantics |
+| `@Version` no longer guards custom delete | SQL lacks version predicate/verification | Add proper placeholders/row-count checks |
+| INSERT fails due to NULL `deleted` | Non-null column lacks default/mapping | Consistent backfill and defaults |
+| Cannot recreate email | Unique index still covers deleted rows | Define active-only uniqueness if desired |
+| Restore fails unique check | Active row already uses the email | Business conflict resolution workflow |
+| Children physically deleted when parent soft-deleted | Child cascade differs from parent mapping | Review REMOVE/`orphanRemoval`/child policy |
+| Order detail fails when Product deleted | Filter hides target FK still present | Snapshot or historical read model |
+| `@Filter` works inconsistently | Session filter not enabled in right scope | Centralize policy; test direct loads |
+| Native reports contain tombstones | ORM restriction skips native SQL | Write explicit WHERE or DB view/policy |
+| Spring Data `deleteAllInBatch` hard-deletes | Bulk DML bypasses custom remove path | Ban/swap API; integration test |
+| Search index still shows deleted account | External caches/search out of sync | CDC/event-driven invalidation |
+| Restore does not show new state | L1/L2/query cache stale | Clear/evict/sync caches |
+| Envers logs DEL while DB updates flag | ORM lifecycle is still removal | Check audit semantics; use domain UPDATE for MOD |
+| Old nodes keep physically deleting | Rolling deploy still has old writers | Protected cutover/migration plan |
+| Hibernate fails boot on missing annotation | ORM version lacks `@SQLRestriction`/`@SoftDelete` | Verify version and imports |
+| Custom SQL bind parameter error | Count/order of `?` mismatches mapping | Check Javadoc and test SQL for ID/version/secondary table |
 
-## 29. Cách chọn giải pháp theo nhu cầu
+## 29. Choosing the Right Solution for Your Needs
 
-### Trường hợp A — Hibernate mới, xóa mềm Boolean đơn giản
+### Case A — Modern Hibernate, Simple Boolean Soft Delete
 
-**Ưu tiên `@SoftDelete`** trên entity khi đang chạy Hibernate 6.4+ và mapping phù hợp. Đây là soft-delete abstraction tích hợp, tránh phải ghép tự tay SQL + filter.
+**Prefer `@SoftDelete`** on the entity when running Hibernate 6.4+ and the mapping fits. It is the built-in soft-delete abstraction, avoiding manual SQL + filter wiring.
 
-### Trường hợp B — Hệ thống legacy Hibernate 5/6.2, muốn giữ API `delete()`
+### Case B — Legacy Hibernate 5/6.2, Wanting to Keep `delete()` API
 
-Dùng `@SQLDelete` và read restriction tương thích với phiên bản, cộng tests cho cascade, restore, bulk deletes và caches. Khi nâng Hibernate, đánh giá migration sang `@SoftDelete`.
+Use `@SQLDelete` and a version-compatible read restriction, plus tests for cascades, restores, bulk deletes, and caches. When upgrading Hibernate, evaluate migrating to `@SoftDelete`.
 
-### Trường hợp C — Cần trạng thái lifecycle phong phú, deletedBy, deletedAt, restore thường xuyên
+### Case C — Rich Lifecycle States, `deletedBy`, `deletedAt`, Frequent Restores
 
-Cân nhắc status field được thay đổi bằng **domain service UPDATE** thay vì mượn `remove` làm thao tác nghiệp vụ. Tách physical purge thành operation riêng. Dùng repository predicates/view/filter rõ để không leak deleted rows.
+Consider a status field updated via **domain service UPDATE** rather than repurposing `remove`. Keep physical purge as a separate operation. Use explicit repository predicates/views/filters to prevent leaking deleted rows.
 
-### Trường hợp D — Nhiều writers ngoài Hibernate
+### Case D — Multiple Writers Outside Hibernate
 
-Chỉ annotation ORM có thể không đủ. Cân nhắc DB-level policies/triggers/CDC, một write API thống nhất hoặc refactor để mọi writer tuân thủ lifecycle.
+ORM annotations alone are insufficient. Consider DB-level policies/triggers/CDC, a unified write API, or refactoring writers to obey one lifecycle.
 
-### Trường hợp E — Cần lịch sử đầy đủ, bất biến, compliance
+### Case E — Full, Immutable Compliance History Needed
 
-Soft delete không thay audit trail. Phối hợp Envers hoặc giải pháp lịch sử riêng và retention/permission/immutability controls. Không lưu secrets trong tombstone/audit ngoài yêu cầu.
+Soft delete does not replace an audit trail. Pair with Envers or a dedicated history solution plus retention/permission/immutability controls. Do not store unnecessary secrets in tombstones or audit records.
 
-### Trường hợp F — Có các parent-child associations phức tạp
+### Case F — Complex Parent-Child Associations
 
-Thiết kế từng aggregate: xóa parent làm child ẩn theo hay child phải tồn tại độc lập? Historical references dùng snapshot hay entity? Không dựa duy nhất vào một annotation cho toàn bộ graph.
+Design per aggregate: does deleting a parent hide children or do children live independently? Should historical references use snapshots or entities? Never rely on one annotation across the whole graph.
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-**Bài 1 — Phân biệt khái niệm.** Giải thích vì sao `@SQLDelete(sql="DELETE ...")` không phải soft delete và `@SQLRestriction` không tự làm DELETE thành UPDATE.
+**Exercise 1 — Conceptual distinction.** Explain why `@SQLDelete(sql="DELETE ...")` is not soft delete and why `@SQLRestriction` does not turn DELETE into UPDATE.
 
-**Bài 2 — Legacy mapping.** Tạo entity Note với `@SQLDelete UPDATE deleted=true`, chạy `remove`, rồi SELECT raw table để chứng minh row còn.
+**Exercise 2 — Legacy mapping.** Create entity `Note` with `@SQLDelete UPDATE deleted=true`, call `remove`, then `SELECT` the raw table to verify the row remains.
 
-**Bài 3 — Thiếu restriction.** Bỏ `@SQLRestriction` và chạy HQL list. Quan sát deleted row xuất hiện lại.
+**Exercise 3 — Missing restriction.** Remove `@SQLRestriction` and run an HQL list query. Observe deleted rows reappearing.
 
-**Bài 4 — Thiếu SQLDelete.** Giữ restriction nhưng bỏ custom SQL. Chạy `remove` và quan sát physical deletion.
+**Exercise 4 — Missing SQLDelete.** Keep the restriction but remove custom SQL. Run `remove` and observe physical deletion.
 
-**Bài 5 — SoftDelete tích hợp.** Dùng Hibernate 6.4+ và `@SoftDelete(strategy=DELETED)`; so SQL/mapping với legacy approach.
+**Exercise 5 — Built-in SoftDelete.** Use Hibernate 6.4+ and `@SoftDelete(strategy=DELETED)`; compare SQL/mappings with the legacy approach.
 
-**Bài 6 — ACTIVE strategy.** Dùng cột `active`, đặt `SoftDeleteType.ACTIVE`, kiểm tra ý nghĩa true/false.
+**Exercise 6 — `ACTIVE` strategy.** Use an `active` column, set `SoftDeleteType.ACTIVE`, and verify true/false semantics.
 
-**Bài 7 — @Version.** Thêm optimistic version, custom SQL có `WHERE id=? AND version=?` và xác minh RowCount trên concurrent delete.
+**Exercise 7 — `@Version`.** Add optimistic locking, custom SQL with `WHERE id=? AND version=?`, and verify RowCount on concurrent deletes.
 
-**Bài 8 — @Filter.** Bật/tắt Session filter, test list query và load-by-id. Giải thích vì sao Session scope cần được quản lý chặt.
+**Exercise 8 — `@Filter`.** Toggle a Session filter, test list queries and load-by-id. Explain why Session scope must be tightly controlled.
 
-**Bài 9 — Restore.** Dùng admin service SQL restore với authorization và concurrency guard; thử restore twice.
+**Exercise 9 — Restore.** Build an admin SQL restore service with authorization and concurrency guards; test restoring twice.
 
-**Bài 10 — Unique email.** Tạo partial unique index active-only (trên PostgreSQL), kiểm tra tạo account mới sau soft delete và conflict khi restore account cũ.
+**Exercise 10 — Unique email.** Create an active-only partial unique index (on PostgreSQL), verify recreating an account after soft delete and hitting a conflict when restoring the old account.
 
-**Bài 11 — Cascade.** Parent Order có child OrderLine. So hành vi khi child cũng có soft-delete mapping và khi child không có.
+**Exercise 11 — Cascade.** Parent Order has child OrderLine. Compare behavior when the child also has a soft-delete mapping vs when it does not.
 
-**Bài 12 — Historical FK.** OrderLine tham chiếu Product đã soft-deleted, thiết kế DTO hiển thị tên sản phẩm lịch sử mà không cần load Product ẩn.
+**Exercise 12 — Historical FK.** OrderLine references a soft-deleted Product; design a DTO displaying the historical product name without loading the hidden Product.
 
-**Bài 13 — Bulk JPQL.** So `em.remove(entity)` với `delete from Entity` và Spring Data `deleteAllInBatch`. Đọc raw SQL và row counts.
+**Exercise 13 — Bulk JPQL.** Compare `em.remove(entity)` with `delete from Entity` and Spring Data `deleteAllInBatch`. Inspect raw SQL and row counts.
 
-**Bài 14 — Native SQL.** Dùng JdbcTemplate physical DELETE trong môi trường test để chứng minh Hibernate annotations không áp dụng.
+**Exercise 14 — Native SQL.** Run a `JdbcTemplate` physical DELETE in a test environment to prove Hibernate annotations do not intercept it.
 
-**Bài 15 — Cache.** Warm L2/query cache rồi soft-delete qua ORM và qua raw JDBC. Kiểm tra Session mới, query results và invalidation.
+**Exercise 15 — Caching.** Warm L2/query caches, then soft-delete via ORM and via raw JDBC. Check a fresh Session, query results, and invalidation.
 
-**Bài 16 — Auditing.** Kết hợp Envers; xem cách REMOVE event + custom UPDATE được phản ánh trong history so với service-managed UPDATE.
+**Exercise 16 — Auditing.** Integrate Envers; inspect how a `REMOVE` event + custom UPDATE is recorded in history compared to a service-managed UPDATE.
 
-**Bài 17 — Migration.** Thêm deleted column vào bảng lớn, backfill, chuẩn bị index/constraints, rollout nodes cũ mới, lập plan rollback.
+**Exercise 17 — Migration.** Add a deleted column to a large table, backfill, prepare indexes/constraints, roll out across old/new nodes, and write a rollback plan.
 
-**Bài 18 — Retention.** Thiết kế một purge job chỉ xóa row deleted đủ tuổi, không vi phạm legal hold và không bỏ qua FK.
+**Exercise 18 — Retention.** Design a purge job deleting only aged deleted rows while respecting legal holds and FKs.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**1. Soft delete là gì?**
+**1. What is soft delete?**
 
-Chính sách giữ row trong database nhưng đánh dấu không còn hoạt động để hệ thống xử lý như đã xóa theo nghiệp vụ.
+A policy keeping rows in the database while marking them inactive so the system treats them as deleted in business logic.
 
-**2. `@SQLDelete` làm gì?**
+**2. What does `@SQLDelete` do?**
 
-Thay câu SQL khi Hibernate xóa entity/collection row qua đường ORM lifecycle bằng câu SQL tự khai báo.
+Replaces the SQL statement emitted when Hibernate deletes an entity/collection row through the ORM lifecycle with developer-supplied SQL.
 
-**3. Chỉ thêm `@SQLDelete` là đủ soft delete không?**
+**3. Is adding `@SQLDelete` alone enough for soft delete?**
 
-Không. Nó không tự lọc kết quả đọc, không tạo restore workflow, không giải quyết unique constraints, cascade hoặc bulk/native writes.
+No. It does not filter reads, build restore workflows, or handle unique constraints, cascades, or bulk/native writes.
 
-**4. `@SQLRestriction` làm gì?**
+**4. What does `@SQLRestriction` do?**
 
-Áp SQL predicate tĩnh cho các SQL được Hibernate sinh ở entity/collection mapping phù hợp. Nó không thể disable hoặc parameterize tại runtime.
+Applies a static SQL predicate to Hibernate-generated SQL for applicable entity/collection mappings. It cannot be disabled or parameterized at runtime.
 
-**5. `@Where` có còn là lựa chọn chính trong Hibernate 6.6 không?**
+**5. Is `@Where` still the primary choice in Hibernate 6.6?**
 
-Không. `@Where` deprecated từ Hibernate 6.3; dùng `@SQLRestriction` hoặc `@SoftDelete` khi phù hợp.
+No. `@Where` was deprecated in Hibernate 6.3; use `@SQLRestriction` or `@SoftDelete` where appropriate.
 
-**6. Hibernate 6.4 giới thiệu annotation nào cho soft delete?**
+**6. Which annotation did Hibernate 6.4 introduce for soft delete?**
 
 `@SoftDelete`.
 
-**7. DELETED và ACTIVE khác nhau ở đâu?**
+**7. How do `DELETED` and `ACTIVE` differ?**
 
-DELETED: true nghĩa đã xóa. ACTIVE: true nghĩa đang hoạt động.
+`DELETED`: true means deleted. `ACTIVE`: true means active.
 
-**8. `EntityManager.remove` với `@SQLDelete` custom UPDATE có vẫn làm entity removed trong L1 không?**
+**8. Does `EntityManager.remove` with a custom `@SQLDelete` UPDATE still mark the entity removed in L1?**
 
-Có theo lifecycle ORM; custom SQL không biến entity thành managed active object sau remove.
+Yes, per the ORM lifecycle; custom SQL does not keep an entity managed as active after remove.
 
-**9. `@SQLDelete` có tự áp cho `delete from Entity` HQL bulk không?**
+**9. Does `@SQLDelete` automatically apply to bulk HQL `delete from Entity`?**
 
-Không nên giả định; bulk mutation không gọi `remove` trên từng entity. Phải kiểm tra generated SQL và thiết kế write policy.
+Never assume so; bulk mutations do not call `remove` per entity. Inspect generated SQL and design write policies explicitly.
 
-**10. Admin muốn restore row bị `@SQLRestriction` ẩn phải làm gì?**
+**10. What must an admin do to restore a row hidden by `@SQLRestriction`?**
 
-Dùng admin write/read path được phân quyền và không phụ thuộc normal entity load đã bị restriction loại, ví dụ native SQL có guard.
+Use an authorized admin write/read path that does not depend on normal entity loads blocked by the restriction, such as guarded native SQL.
 
-**11. Vì sao email unique có thể bị chặn sau soft delete?**
+**11. Why can unique emails be blocked after soft delete?**
 
-Row cũ vẫn tồn tại nên UNIQUE(email) tiếp tục áp dụng. Cần chọn uniqueness policy và index tương ứng.
+The old row stays present, so `UNIQUE(email)` still enforces uniqueness. Pick an active-only uniqueness policy and matching index.
 
-**12. Xóa mềm parent có tự kích hoạt DB ON DELETE CASCADE không?**
+**12. Does soft-deleting a parent trigger DB `ON DELETE CASCADE`?**
 
-Không, vì DB không nhận physical DELETE trên parent.
+No, because the DB never receives a physical DELETE on the parent.
 
-**13. `@Version` có cần quan tâm trong custom SQL delete không?**
+**13. Must `@Version` be handled in custom delete SQL?**
 
-Có. SQL placeholders và version predicate phải khớp mapping; cần kiểm tra affected row count/optimistic conflict.
+Yes. SQL placeholders and version predicates must match the mapping; verify affected row counts/optimistic conflicts.
 
-**14. `em.clear()` có sửa mọi cache stale không?**
+**14. Does `em.clear()` fix all stale caches?**
 
-Không. Nó bỏ L1; L2/query cache và các cache ngoài Hibernate vẫn cần xử lý riêng.
+No. It clears L1; L2/query caches and external caches still need separate handling.
 
-**15. Soft delete có tự ghi lịch sử, actor, lý do xóa không?**
+**15. Does soft delete automatically record history, actor, and deletion reason?**
 
-Không. Những yêu cầu này cần metadata, Envers hoặc business audit riêng.
+No. Those require dedicated metadata, Envers, or business auditing.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-- **Soft delete** là chính sách giữ row và đánh dấu đã xóa; **`@SQLDelete` chỉ tùy chỉnh DELETE SQL** của Hibernate.
-- `@SQLDelete` có thể chạy `UPDATE ... SET deleted=true` nhưng **không tự làm kết quả SELECT ẩn tombstones**.
-- Với legacy mapping, `@SQLDelete` thường đi kèm `@SQLRestriction` hoặc giải pháp filter thích hợp. `@Where` là annotation cũ đã deprecated.
-- Hibernate 6.4+ có `@SoftDelete` hỗ trợ soft delete ở cấp ORM, thường phù hợp hơn cách ghép thủ công cho use case Boolean indicator.
-- `@SQLRestriction` là SQL predicate tĩnh, không thể tắt; `@Filter` động theo Session nhưng dễ có lỗ hổng nếu quên enable hoặc không test mọi load path.
-- `@SQLDelete` phải có đúng `?` placeholders theo Hibernate mapping; với `@Version`, ID thường đứng trước version. Dùng `verify = Expectation.RowCount.class` khi cần phát hiện stale/zero-row operations.
-- `EntityManager.remove` khác HQL bulk DELETE, native SQL và JDBC; các đường ngoài ORM entity lifecycle không tự dùng custom delete statement.
-- Restore và hard purge là hai use cases riêng, cần transaction, authorization, constraint và cache handling.
-- Soft-deleted rows vẫn chịu UNIQUE/FK constraints và chiếm storage/index; thiết kế uniqueness active-only và retention ngay từ đầu.
-- Xóa mềm parent không kích hoạt DB `ON DELETE CASCADE`; cascade/orphanRemoval của Hibernate và các relation filters cần được kiểm chứng.
-- Envers/audit history, actor/reason, multi-tenant isolation và distributed cache freshness không tự được giải quyết chỉ bằng một annotation.
-- **Đọc generated SQL và kiểm tra database row sau commit**; một query không tìm thấy entity chưa chứng minh row được xóa mềm thay vì xóa vật lý.
+- **Soft delete** is a policy keeping rows marked deleted; **`@SQLDelete` only customizes Hibernate's DELETE SQL**.
+- `@SQLDelete` can execute `UPDATE ... SET deleted=true` yet **does not automatically make SELECT queries hide tombstones**.
+- In legacy mappings, `@SQLDelete` is typically paired with `@SQLRestriction` or an appropriate filter. `@Where` is a deprecated legacy annotation.
+- Hibernate 6.4+ provides `@SoftDelete` for ORM-level soft delete, usually better suited than manual combinations for Boolean-indicator use cases.
+- `@SQLRestriction` is a static, non-toggleable SQL predicate; `@Filter` is dynamic per Session but easy to leak if forgotten or untested on all load paths.
+- `@SQLDelete` must have exact `?` placeholders matching Hibernate's mapping; with `@Version`, IDs typically precede version. Use `verify = Expectation.RowCount.class` when stale/zero-row detection is required.
+- `EntityManager.remove` differs from HQL bulk DELETE, native SQL, and JDBC; paths outside the ORM entity lifecycle do not automatically invoke custom delete statements.
+- Restoration and hard purge are separate use cases needing proper transactions, authorization, constraints, and cache invalidation.
+- Soft-deleted rows still participate in UNIQUE/FK constraints and consume storage/index space; design active-only uniqueness and retention upfront.
+- Soft-deleting a parent never triggers DB `ON DELETE CASCADE`; Hibernate cascades/`orphanRemoval` and relation filters must be verified.
+- Envers/audit history, actor/reason tracking, multi-tenant isolation, and distributed cache freshness are not solved automatically by one annotation.
+- **Inspect generated SQL and check raw database rows after commit**; a query returning nothing does not prove a row was soft-deleted rather than physically deleted.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — Soft Delete](https://docs.hibernate.org/orm/6.6/userguide/html_single/#soft-delete)
 - [Hibernate ORM 6.6 JavaDoc — `@SQLDelete`](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/SQLDelete.html)
@@ -1950,4 +1948,3 @@ Không. Những yêu cầu này cần metadata, Envers hoặc business audit ri�
 - [Spring Data JPA Reference — JPA Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 - [Jakarta Persistence Specification 3.1](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [PostgreSQL Documentation — CREATE INDEX](https://www.postgresql.org/docs/current/sql-createindex.html)
-

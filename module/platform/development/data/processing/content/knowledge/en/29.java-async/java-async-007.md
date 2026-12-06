@@ -1,41 +1,41 @@
-# Truyền Executor tường minh cho công việc cần giới hạn tài nguyên
+# Passing Explicit Executors for Resource-Bounded Work
 
-## 1. Tại sao cần chọn Executor thay vì để Java tự quyết định?
+## 1. Why Choose an Executor Instead of Letting Java Decide?
 
-Trong module **DATA_PROCESSING**, một pipeline thường đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm rồi tổng hợp kết quả bằng **Java Collections và Stream API**. Khi chuyển các giai đoạn sang xử lý bất đồng bộ, hệ thống cần quyết định **công việc chạy ở đâu**, **bao nhiêu công việc được chạy cùng lúc** và **điều gì xảy ra khi quá tải**.
+In the **DATA_PROCESSING** module, a pipeline typically reads data, normalizes, filters, transforms, joins, groups, and aggregates results using **Java Collections and the Stream API**. When moving stages to asynchronous execution, the system must decide **where work runs**, **how many tasks run concurrently**, and **what happens under overload**.
 
-Java cho phép viết:
+Java allows writing:
 
 ```java
 CompletableFuture<Result> future =
         CompletableFuture.supplyAsync(() -> calculate());
 ```
 
-Không truyền `Executor`, tác vụ bất đồng bộ thường chạy trên `ForkJoinPool.commonPool()`. Đây là vùng tài nguyên dùng chung trong tiến trình. Nếu `calculate()` đọc tệp lớn, gọi HTTP blocking hoặc tính toán rất nặng, tác vụ có thể cạnh tranh với công việc khác và khiến việc đo đạc, cô lập tải trở nên khó khăn. Tùy cấu hình môi trường, Java có thể dùng cơ chế dự phòng khác thay vì common pool; không nên xây dựng hợp đồng tài nguyên dựa trên mặc định này.
+Without passing an `Executor`, asynchronous tasks usually run on `ForkJoinPool.commonPool()`. This is a shared process-wide resource pool. If `calculate()` reads large files, makes blocking HTTP calls, or performs heavy computations, it can contend with unrelated work, making measurement and load isolation difficult. Depending on runtime configuration, Java may use a different fallback mechanism instead of the common pool; never build a resource contract on this default.
 
-Khi **truyền Executor tường minh**, ta thể hiện ngay trong mã: “giai đoạn này được phép dùng bao nhiêu thread và chờ trong hàng đợi như thế nào”. Đây là kỹ thuật nền tảng để điều tiết tải trong pipeline batch, giảm ảnh hưởng chéo giữa các tác vụ và làm rõ trách nhiệm quản lý vòng đời.
+By **passing an explicit `Executor`**, you declare directly in code: "how many threads this stage may use and how tasks queue." This is a foundational technique for load control in batch pipelines, reducing cross-task interference, and clarifying lifecycle ownership.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu `Executor`, `ExecutorService` và `ThreadPoolExecutor` khác nhau ở điểm nào.
-2. Chọn chính xác các overload có tham số `Executor` trong `CompletableFuture`.
-3. Thiết lập giới hạn thread, hàng đợi và hành vi khi từ chối công việc.
-4. Tách nhóm thread cho I/O blocking và cho tính toán CPU; giới hạn thêm số yêu cầu đang xử lý nếu cần.
-5. Xử lý quá tải, ngoại lệ, hủy, timeout, shutdown và kiểm chứng kết quả pipeline.
+1. Distinguish `Executor`, `ExecutorService`, and `ThreadPoolExecutor`.
+2. Choose the exact overloads accepting an `Executor` in `CompletableFuture`.
+3. Configure thread bounds, queue capacities, and rejection behaviors.
+4. Separate thread pools for blocking I/O and CPU computation; bound in-flight requests further when needed.
+5. Handle overload, exceptions, cancellation, timeouts, shutdown, and pipeline result verification.
 
-## 2. Phân biệt ba thành phần quản lý thực thi
+## 2. Distinguishing Three Execution Management Components
 
-| Thành phần | Vai trò | Điều cần nhớ |
+| Component | Role | Key Point |
 | --- | --- | --- |
-| `Executor` | Hợp đồng tối thiểu `execute(Runnable)` để giao công việc | Không quy định cụ thể có bao nhiêu thread, queue hay vòng đời |
-| `ExecutorService` | Mở rộng `Executor` với `submit`, `shutdown`, `awaitTermination`, ... | Phù hợp với nhóm worker cần tạo, sử dụng và đóng có kiểm soát |
-| `ThreadPoolExecutor` | Hiện thực cho phép cấu hình `corePoolSize`, `maximumPoolSize`, queue, thread factory, chính sách từ chối | Hữu ích khi cần giới hạn chính xác số thread và dung lượng queue |
+| `Executor` | Minimal `execute(Runnable)` contract to submit work | Specifies nothing about thread count, queue, or lifecycle |
+| `ExecutorService` | Extends `Executor` with `submit`, `shutdown`, `awaitTermination`, ... | Suitable for worker pools that must be created, used, and shut down cleanly |
+| `ThreadPoolExecutor` | Implementation configuring `corePoolSize`, `maximumPoolSize`, queue, thread factory, and rejection policy | Useful when exact thread bounds and queue capacities are needed |
 
-Một `Executor` là **cách thực thi**, không tự biểu diễn số yêu cầu HTTP đồng thời, số kết nối DB hay dung lượng bộ nhớ. Ví dụ một request có thể gửi đi theo API HTTP non-blocking rồi chờ kết quả mà không chiếm thread thường xuyên; giới hạn 4 thread callback **không đồng nghĩa** chỉ có 4 request được gửi đi. Muốn giới hạn tài nguyên bên ngoài, còn cần connection pool, semaphore, rate limiter hoặc cơ chế điều phối tương ứng.
+An `Executor` defines **how callbacks execute**, not the number of concurrent HTTP requests, database connections, or memory usage. For example, an async non-blocking HTTP API may dispatch requests and wait for responses without holding a thread continuously; limiting callback threads to 4 **does not mean** only 4 requests are in flight. To bound external resources, combine executors with connection pools, semaphores, rate limiters, or appropriate coordination.
 
-## 3. Các phương thức CompletableFuture nhận Executor tường minh
+## 3. `CompletableFuture` Methods Accepting an Explicit Executor
 
 ```java
 Executor ioExecutor = ...;
@@ -48,21 +48,21 @@ CompletableFuture<Output> processed =
         source.thenApplyAsync(input -> compute(input), cpuExecutor);
 ```
 
-Các nhóm API đáng chú ý:
+Key API methods:
 
-| API | Cách dùng với Executor |
+| API | Usage with Executor |
 | --- | --- |
-| `supplyAsync(supplier, executor)` | Lập lịch một hàm tạo kết quả |
-| `runAsync(runnable, executor)` | Lập lịch công việc không trả giá trị |
-| `thenApplyAsync(fn, executor)` | Chuyển kết quả sang bước tính toán trên executor đã chọn |
-| `thenAcceptAsync(consumer, executor)` | Tiêu thụ kết quả, không trả giá trị |
-| `thenRunAsync(action, executor)` | Chạy bước tiếp theo không dùng giá trị trước |
-| `thenComposeAsync(fn, executor)` | Lập lịch hàm trả về một stage mới và nối vào pipeline |
-| `thenCombineAsync(other, fn, executor)` | Kết hợp hai stage khi cả hai hoàn thành, lập lịch hàm kết hợp trên executor |
-| `handleAsync(fn, executor)` | Xử lý cả thành công và lỗi trên executor đã chọn |
-| `whenCompleteAsync(action, executor)` | Chạy callback quan sát kết quả hoặc lỗi trên executor đã chọn |
+| `supplyAsync(supplier, executor)` | Schedules a value-producing function |
+| `runAsync(runnable, executor)` | Schedules a task that returns no value |
+| `thenApplyAsync(fn, executor)` | Passes the result to a transformation step on the chosen executor |
+| `thenAcceptAsync(consumer, executor)` | Consumes the result without returning a value |
+| `thenRunAsync(action, executor)` | Runs a follow-up action without using the previous value |
+| `thenComposeAsync(fn, executor)` | Schedules the function that creates and flattens a new stage into the pipeline |
+| `thenCombineAsync(other, fn, executor)` | Combines two stages once both complete, scheduling the combiner on the executor |
+| `handleAsync(fn, executor)` | Handles both success and failure on the chosen executor |
+| `whenCompleteAsync(action, executor)` | Runs the observation callback for result or error on the chosen executor |
 
-**Phân biệt `thenApply` và `thenApplyAsync`:**
+**Distinguishing `thenApply` and `thenApplyAsync`:**
 
 ```java
 CompletableFuture<Parsed> a =
@@ -72,17 +72,17 @@ CompletableFuture<Parsed> b =
         readFuture.thenApplyAsync(raw -> parse(raw), cpuExecutor);
 ```
 
-Với `thenApply`, callback có thể chạy ngay trên thread vừa hoàn tất giai đoạn trước hoặc thread đang đăng ký callback. Nếu đó là thread I/O, phép `parse` nặng có thể giữ thread I/O lâu hơn dự kiến. `thenApplyAsync(..., cpuExecutor)` diễn đạt rõ yêu cầu **lập lịch bước parse trên CPU executor**.
+With `thenApply`, the callback may run directly on the thread that completed the previous stage or the thread registering the callback. If that is an I/O thread, heavy `parse` work can tie up the I/O thread longer than intended. `thenApplyAsync(..., cpuExecutor)` explicitly expresses **scheduling the parse step on the CPU executor**.
 
-Ngược lại, các callback rất ngắn chỉ để ghi số đếm hoặc chuyển trạng thái đôi khi dùng biến thể không có hậu tố `Async` là hợp lý. Không phải mọi bước đều cần chuyển thread. Tuy nhiên, nếu cần **cô lập tài nguyên và dự đoán nơi chạy**, hãy nêu `Executor` ngay tại ranh giới của bước tốn tài nguyên.
+Conversely, tiny callbacks that only increment counters or switch status often fit the non-`Async` variant. Not every step needs a thread switch. However, when **resource isolation and predictable execution placement** matter, specify the `Executor` right at the boundary of the resource-intensive step.
 
-> **Cần nhớ:** `thenComposeAsync` kiểm soát nơi thực thi *hàm tạo stage tiếp theo*, nhưng công việc bất đồng bộ bên trong stage đó vẫn phụ thuộc vào executor/client mà chính stage đó sử dụng.
+> **Remember:** `thenComposeAsync` controls where the *stage-creating function* executes, while the asynchronous work inside the returned stage still depends on whichever executor/client that inner stage uses.
 
-## 4. Executor giới hạn thread và queue
+## 4. Executors with Bounded Threads and Queues
 
-`Executors.newFixedThreadPool(4)` giới hạn 4 worker thread nhưng sử dụng hàng đợi công việc không giới hạn dung lượng ở mức cấu hình API. Nếu liên tục nộp việc nhanh hơn khả năng xử lý, bộ nhớ có thể tăng dù số thread vẫn là 4.
+`Executors.newFixedThreadPool(4)` limits workers to 4 threads, yet uses an unbounded task queue at the API level. Submitting work faster than workers drain can grow memory usage continuously while thread count stays at 4.
 
-Để **giới hạn cả số thread lẫn số công việc chờ**, dùng `ThreadPoolExecutor` với hàng đợi hữu hạn:
+To **bound both thread count and queued tasks**, use `ThreadPoolExecutor` with a bounded queue:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -111,22 +111,22 @@ public static ExecutorService newBoundedExecutor(
 }
 ```
 
-Ví dụ `newBoundedExecutor("io", 4, 16)` cho tối đa 4 tác vụ **đang thực thi** trong pool và tối đa 16 tác vụ **xếp hàng chờ**. Nếu cả hai đều kín, `AbortPolicy` sẽ từ chối yêu cầu mới bằng `RejectedExecutionException`. Chính sách này giúp phát hiện quá tải để hệ thống điều tiết nguồn vào.
+For example, `newBoundedExecutor("io", 4, 16)` permits at most 4 **running** tasks in the pool and at most 16 **waiting** tasks in the queue. When both fill up, `AbortPolicy` rejects new submissions with `RejectedExecutionException`. This signals overload so the system can throttle input intake.
 
-### Vì sao các chính sách từ chối quan trọng?
+### Why Rejection Policies Matter
 
-| Chính sách | Hành vi | Hệ quả vận hành |
+| Policy | Behavior | Operational Consequence |
 | --- | --- | --- |
-| `AbortPolicy` | Ném `RejectedExecutionException` | Phù hợp khi phải báo rõ lỗi quá tải cho tầng gọi |
-| `CallerRunsPolicy` | Thread nộp công việc tự chạy tác vụ khi pool còn hoạt động và không nhận thêm được | Có thể làm chậm nguồn nộp việc, nhưng nguy hiểm nếu thread đó là event loop, UI hoặc thread phải phản hồi nhanh |
-| `DiscardPolicy` | Bỏ công việc bị từ chối mà không báo lỗi | Dễ gây mất dữ liệu; không thích hợp cho pipeline cần kiểm chứng đầy đủ |
-| `DiscardOldestPolicy` | Loại công việc cũ nhất trong queue rồi thử lại | Có thể mất tác vụ trước; cần hợp đồng nghiệp vụ đặc biệt rõ |
+| `AbortPolicy` | Throws `RejectedExecutionException` | Appropriate when overload must be reported explicitly to callers |
+| `CallerRunsPolicy` | Submitting thread executes the task itself when the pool is running and saturated | Slows down fast producers, yet dangerous if the caller is an event loop, UI thread, or latency-sensitive handler |
+| `DiscardPolicy` | Silently drops rejected tasks without error | Causes silent data loss; unsuitable for pipelines requiring complete verification |
+| `DiscardOldestPolicy` | Drops the oldest queued task and retries submission | Can lose earlier tasks; requires very explicit business contracts |
 
-Với `CompletableFuture`, các chính sách **bỏ việc âm thầm** đặc biệt nguy hiểm: stage có thể không được chạy để hoàn tất kết quả như mong đợi. Đối với xử lý dữ liệu, thường ưu tiên **từ chối có thể quan sát** hoặc chủ động chặn/giảm nhịp ở tầng nhận việc.
+With `CompletableFuture`, **silent discard** policies are especially dangerous: downstream stages may never execute to complete expected results. For data processing, prefer **observable rejection** or active blocking/throttling at the intake layer.
 
-## 5. Ví dụ Java 11: truyền rõ I/O Executor và CPU Executor
+## 5. Java 11 Example: Passing Explicit I/O and CPU Executors
 
-Giả sử tệp `sales.csv` chứa dữ liệu:
+Suppose `sales.csv` contains:
 
 ```csv
 region,amount
@@ -136,7 +136,7 @@ HN,250000
 DN,45000
 ```
 
-Nhiệm vụ là đọc file (giai đoạn có thể **chờ I/O**) rồi chuẩn hóa khu vực, cộng doanh thu (giai đoạn **thiên về CPU**). Code sau là một chương trình **Java 11+**, tự chứa, có thể đưa vào một file `ExplicitExecutorDemo.java` để chạy:
+The job reads the file (potentially **I/O-waiting**) and then normalizes regions and sums revenue (**CPU-bound**). The code below is a self-contained **Java 11+** program that can be placed in `ExplicitExecutorDemo.java` and run:
 
 ```java
 import java.io.IOException;
@@ -182,7 +182,7 @@ public final class ExplicitExecutorDemo {
                         return Files.readAllLines(path, StandardCharsets.UTF_8);
                     } catch (IOException ex) {
                         throw new UncheckedIOException(
-                                "Không đọc được file " + path, ex);
+                                "Cannot read file " + path, ex);
                     }
                 }, ioExecutor);
 
@@ -205,7 +205,7 @@ public final class ExplicitExecutorDemo {
             String[] fields = value.split(",", -1);
             if (fields.length != 2 || fields[0].trim().isEmpty()) {
                 throw new IllegalArgumentException(
-                        "Dòng dữ liệu không hợp lệ: " + line);
+                        "Invalid data line: " + line);
             }
 
             String region = fields[0].trim().toUpperCase(Locale.ROOT);
@@ -216,10 +216,10 @@ public final class ExplicitExecutorDemo {
     }
 
     private static void stop(ExecutorService pool) {
-        pool.shutdown(); // Không nhận thêm tác vụ mới.
+        pool.shutdown(); // Stop accepting new tasks.
         try {
             if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                pool.shutdownNow(); // Cố gắng ngắt tác vụ còn chạy.
+                pool.shutdownNow(); // Attempt to interrupt running tasks.
             }
         } catch (InterruptedException ex) {
             pool.shutdownNow();
@@ -229,7 +229,7 @@ public final class ExplicitExecutorDemo {
 
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            System.out.println("Cách chạy: java ExplicitExecutorDemo sales.csv");
+            System.out.println("Usage: java ExplicitExecutorDemo sales.csv");
             return;
         }
 
@@ -242,7 +242,7 @@ public final class ExplicitExecutorDemo {
             CompletableFuture<Map<String, Long>> future =
                     processFile(Paths.get(args[0]), ioPool, cpuPool);
 
-            // Chờ ở ranh giới ngoài cùng của ứng dụng batch.
+            // Wait at the outermost boundary of the batch application.
             Map<String, Long> result = future.get(30, TimeUnit.SECONDS);
             System.out.println(new TreeMap<>(result));
             // {DN=45000, HCM=80000, HN=370000}
@@ -254,39 +254,39 @@ public final class ExplicitExecutorDemo {
 }
 ```
 
-### Phân tích luồng thực thi
+### Execution Flow Analysis
 
-1. `supplyAsync(..., ioExecutor)` đặt công việc đọc trên pool `io`. `Files.readAllLines` là lời gọi blocking dù API ngoài trả `CompletableFuture`.
-2. `thenApplyAsync(..., cpuExecutor)` đặt việc chuẩn hóa và tổng hợp trên pool `cpu` sau khi đọc thành công. Nếu bước đọc lỗi, phần tổng hợp không chạy.
-3. `Math.addExact` giúp phát hiện tràn số `long` thay vì trả tổng sai một cách âm thầm.
-4. `get(30, TimeUnit.SECONDS)` có thể chặn **thread `main`**; điều này được chấp nhận ở ranh giới cuối của ví dụ batch, nhưng không nên đưa `get()` vào chính worker rồi đợi tác vụ con.
-5. Hai pool được đóng trong `finally`. Lệnh `shutdownNow()` là yêu cầu ngắt với nỗ lực tốt nhất, không bảo đảm mọi thao tác I/O bị ngắt ngay.
+1. `supplyAsync(..., ioExecutor)` schedules reading on the `io` pool. `Files.readAllLines` is blocking even though the outer API returns a `CompletableFuture`.
+2. `thenApplyAsync(..., cpuExecutor)` places normalization and aggregation on the `cpu` pool once reading succeeds. If reading fails, aggregation does not run.
+3. `Math.addExact` detects `long` overflow instead of silently returning wrapped totals.
+4. `get(30, TimeUnit.SECONDS)` can block the **`main` thread**; this is acceptable at the final boundary of a batch example, yet never call `get()` inside a worker to await a child task.
+5. Both pools are shut down in `finally`. `shutdownNow()` makes a best-effort interrupt request and does not guarantee immediate cancellation of all I/O.
 
-Ở ví dụ này, đọc cả file giúp tập trung vào cách truyền executor. Với file lớn, `Files.readAllLines` có thể chiếm nhiều bộ nhớ; cần chuyển sang đọc theo **batch nhỏ** và giới hạn số batch đang chờ tính toán. Chỉ giới hạn thread/queue chưa đủ nếu mỗi tác vụ giữ một đối tượng trung gian rất lớn.
+In this example, reading the whole file keeps the focus on passing executors. For large files, `Files.readAllLines` consumes too much memory; switch to reading in **small batches** and bounding the number of batches awaiting computation. Limiting threads and queues alone is insufficient if each task retains huge intermediate objects.
 
-### Sơ đồ các vùng tài nguyên
+### Resource Zone Diagram
 
 ```mermaid
 flowchart LR
-    A["Nguồn file / yêu cầu"] --> B["I/O pool<br/>4 worker; queue 16"]
-    B --> C["Đọc dữ liệu blocking"]
-    C --> D["CompletableFuture hoàn tất"]
-    D --> E["CPU pool<br/>workers gần số lõi; queue 32"]
-    E --> F["Chuẩn hóa, lọc, grouping/tổng hợp"]
-    F --> G["Kết quả hoặc lỗi"]
-    B -. "Queue đầy" .-> H["RejectedExecutionException"]
-    E -. "Queue đầy" .-> H
+    A["File source / request"] --> B["I/O pool<br/>4 workers; queue 16"]
+    B --> C["Blocking data read"]
+    C --> D["CompletableFuture completes"]
+    D --> E["CPU pool<br/>workers ~ cores; queue 32"]
+    E --> F["Normalize, filter, grouping/aggregate"]
+    F --> G["Result or error"]
+    B -. "Queue full" .-> H["RejectedExecutionException"]
+    E -. "Queue full" .-> H
 ```
 
-Trong pipeline thực tế, kết quả có thể được thu thập bằng `Collectors.groupingBy(..., Collectors.summingLong(...))` khi dữ liệu đã ở bộ nhớ, nhưng phép `collect()` vẫn cần chạy trên vùng thực thi dành cho CPU nếu việc tổng hợp nặng.
+In real pipelines, results may be collected using `Collectors.groupingBy(..., Collectors.summingLong(...))` once in memory, yet `collect()` itself should still execute on the CPU zone if the aggregation is heavy.
 
-## 6. Hai loại giới hạn: thread pool và công việc đang xử lý
+## 6. Two Distinct Bounds: Thread Pools and In-Flight Work
 
-Một nhầm lẫn thường gặp là xem `newFixedThreadPool(4)` như giới hạn tổng cộng 4 yêu cầu đang chờ. Trên thực tế có thể có 4 yêu cầu đang chạy và **rất nhiều** yêu cầu vẫn đang xếp hàng.
+A common misconception is treating `newFixedThreadPool(4)` as capping total pending work at 4 requests. In reality, 4 requests can be executing while **vastly more** sit queued.
 
-Giả sử mỗi pipeline đọc file rồi tạo `List<String>` lớn và chờ CPU pool. Lúc này cần giới hạn **số pipeline đang hoạt động** (*in-flight*), không chỉ số thread của từng pool.
+Suppose each pipeline reads a file, creates a large `List<String>`, and awaits the CPU pool. You must bound **the number of active (*in-flight*) pipelines**, not only per-pool thread counts.
 
-Một cách đơn giản trong chương trình batch với **nguồn điều phối đồng bộ** là dùng `Semaphore`:
+A simple approach in a batch program with a **synchronous coordinator loop** uses `Semaphore`:
 
 ```java
 import java.nio.file.Path;
@@ -297,13 +297,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 
-// Giả sử processFile(...) là phương thức ở ví dụ mục 5.
-// files là List<Path> hữu hạn, hai executor đã được tạo trước.
+// Assumes processFile(...) is defined as in Section 5.
+// files is a finite List<Path>, and both executors are already created.
 Semaphore permits = new Semaphore(8);
 List<CompletableFuture<Map<String, Long>>> futures = new ArrayList<>();
 
 for (Path path : files) {
-    permits.acquire(); // Chờ ở thread điều phối, trước khi tạo thêm việc.
+    permits.acquire(); // Wait on coordinator thread before creating more work.
     try {
         CompletableFuture<Map<String, Long>> task =
                 processFile(path, ioPool, cpuPool);
@@ -317,42 +317,42 @@ for (Path path : files) {
 
 CompletableFuture<Void> all = CompletableFuture.allOf(
         futures.toArray(new CompletableFuture<?>[0]));
-all.join(); // Chỉ ở ranh giới điều phối sau khi đã nộp việc.
+all.join(); // Only at the coordinator boundary after submission.
 ```
 
-Đoạn minh họa này đặt trần **8 pipeline chưa hoàn thành**. Khi một pipeline kết thúc, callback trả lại một quyền; vòng lặp có thể nộp file kế tiếp. `whenComplete` được dùng để dọn dẹp quyền ngay cả khi Future kết thúc với lỗi.
+This snippet caps **incomplete pipelines at 8**. When a pipeline finishes, its callback releases a permit so the loop can submit the next file. `whenComplete` guarantees permit release even when the Future completes with an error.
 
-Giới hạn này đặc biệt có ích khi mỗi pipeline giữ nhiều dữ liệu trong bộ nhớ hoặc sử dụng connection. Nhưng `Semaphore(8)` **không thay thế** giới hạn connection của database, không điều tiết tốc độ theo giây và không xử lý phân tán giữa nhiều tiến trình. Nếu đọc từ API hoặc DB, hãy phối hợp thêm connection pool, rate limit hoặc tín hiệu backpressure từ nguồn.
+This bound is especially valuable when each pipeline retains substantial memory or holds connections. Still, `Semaphore(8)` **does not replace** database connection limits, per-second rate limits, or distributed coordination across processes. When reading from APIs or DBs, pair it with connection pools, rate limiters, or upstream backpressure signals.
 
-**Giới hạn của đoạn mã:** nếu một tác vụ bị kẹt vĩnh viễn, quyền `Semaphore` có thể không được trả và thread điều phối vẫn chờ. Cần timeout thực sự ở tầng I/O, giám sát tác vụ kẹt và phương án dừng batch. Với hệ thống server có event loop, không được gọi `acquire()` chặn trên event loop; hãy dùng cơ chế giới hạn bất đồng bộ hoặc điều phối ở thread phù hợp.
+**Limitation of this snippet:** if a task hangs forever, its `Semaphore` permit might never be released and the coordinator thread stalls. You need real timeouts at the I/O layer, stuck-task monitoring, and a batch cancellation strategy. On event-loop servers, never call blocking `acquire()` on the event loop; use non-blocking admission or coordinate on an appropriate thread.
 
-## 7. Vì sao không dùng Executor mặc định cho mọi bước?
+## 7. Why Not Use the Default Executor for Every Step?
 
-So sánh hai cách:
+Compare two styles:
 
 ```java
-// Thiếu khả năng kiểm soát nơi chạy.
+// Lacks control over execution placement.
 CompletableFuture<Summary> accidental =
         CompletableFuture.supplyAsync(() -> readFromDatabase())
                 .thenApplyAsync(rows -> summarize(rows));
 
-// Có hợp đồng tài nguyên rõ ràng.
+// Explicit resource contract.
 CompletableFuture<Summary> deliberate =
         CompletableFuture.supplyAsync(
                 () -> readFromDatabase(), ioExecutor)
                 .thenApplyAsync(rows -> summarize(rows), cpuExecutor);
 ```
 
-Ở cách đầu, cả hai bước đều dựa vào executor mặc định cho các stage bất đồng bộ; tác vụ đọc DB blocking có thể chiếm worker mà các công việc khác đang cần. Ở cách thứ hai, ta có thể thay đổi độc lập số thread, queue, cách xử lý quá tải và metrics cho mỗi vùng.
+In the first style, both steps share the default executor for async stages; blocking DB reads can occupy workers needed elsewhere. In the second, you can independently tune threads, queues, overload handling, and metrics for each zone.
 
-`readFromDatabase` và `summarize` chỉ là tên hàm tượng trưng trong đoạn so sánh này; ví dụ đầy đủ có thể chạy nằm ở mục 5.
+`readFromDatabase` and `summarize` are symbolic names in this comparison; a runnable complete example is in Section 5.
 
-Một ngoại lệ cần cân nhắc: nếu đang dùng **API I/O không chặn** (chẳng hạn HTTP client trả Future mà không giữ một worker trong suốt lúc chờ mạng), việc ném một lambda gọi API đó sang ioPool có thể không tạo ra giới hạn yêu cầu như mong muốn. Hãy điều khiển đồng thời ở chính client hoặc trước khi gửi yêu cầu, rồi chuyển **bước xử lý phản hồi tốn CPU** sang cpuPool:
+One nuance to note: when using **non-blocking I/O APIs** (such as an async HTTP client returning a Future without holding a worker thread during network wait), offloading the initiation lambda onto `ioPool` may not bound request concurrency as expected. Bound concurrency at the client or before dispatching the request, and shift **CPU-intensive response parsing** onto `cpuPool`:
 
 ```java
-// client.sendAsync(...) thực hiện I/O bất đồng bộ thực sự.
-// Tùy ứng dụng, giới hạn số request bằng semaphore/rate limiter
-// trước khi gọi client.sendAsync(...).
+// client.sendAsync(...) performs truly asynchronous I/O.
+// Per application needs, bound request count via semaphore/rate limiter
+// before calling client.sendAsync(...).
 CompletableFuture<Parsed> parsed =
         client.sendAsync(request, bodyHandler)
                 .thenApplyAsync(
@@ -361,25 +361,25 @@ CompletableFuture<Parsed> parsed =
                 );
 ```
 
-Ở đây `client`, `request`, `bodyHandler` và `parseBody` là các thành phần giả định của ví dụ tích hợp; chúng phải được khởi tạo theo API HTTP của dự án.
+Here `client`, `request`, `bodyHandler`, and `parseBody` are illustrative integration components initialized per the project's HTTP API.
 
-## 8. Xử lý quá tải và lỗi từ Executor
+## 8. Handling Overload and Executor Failures
 
-### 8.1. RejectedExecutionException có thể xuất hiện ở nhiều thời điểm
+### 8.1. `RejectedExecutionException` Can Occur at Different Times
 
-Với `AbortPolicy`, nếu pool đầy hoặc đã shutdown, việc nộp tác vụ có thể bị từ chối:
+Under `AbortPolicy`, if a pool is saturated or shut down, task submission can be rejected:
 
 ```java
 try {
     CompletableFuture<Map<String, Long>> task =
             processFile(path, ioPool, cpuPool);
-    // Sử dụng task hoặc đưa vào danh sách chờ kết quả.
+    // Use task or add to list awaiting results.
 } catch (java.util.concurrent.RejectedExecutionException ex) {
-    System.err.println("Quá tải khi tiếp nhận file: " + path);
+    System.err.println("Overloaded while accepting file: " + path);
 }
 ```
 
-Cần nhớ: từ chối ngay khi gọi `supplyAsync` có thể xảy ra **đồng bộ**, nhưng việc nộp một stage `thenApplyAsync` có thể diễn ra **sau đó**, khi stage trước vừa hoàn thành. Trong trường hợp sau, Future đầu ra có thể hoàn thành với lỗi. Vì vậy, chỉ bọc lời gọi tạo Future trong `try/catch` là **chưa đủ**.
+Remember: rejection during `supplyAsync` happens **synchronously**, whereas submitting a `thenApplyAsync` stage happens **later**, after the preceding stage finishes. In that delayed case, the output Future completes exceptionally. Therefore, wrapping only Future creation in `try/catch` is **not enough**.
 
 ```java
 CompletableFuture<Map<String, Long>> task =
@@ -387,26 +387,26 @@ CompletableFuture<Map<String, Long>> task =
 
 task.whenComplete((result, error) -> {
     if (error != null) {
-        System.err.println("Không thể xử lý file " + path
+        System.err.println("Failed to process file " + path
                 + ": " + error);
     }
 });
 ```
 
-Đối với hệ thống cần bảo toàn dữ liệu, hãy quyết định rõ khi nào **tạm dừng nguồn nhận việc**, khi nào **retry có giới hạn**, khi nào **đưa công việc sang hàng đợi bền vững** và khi nào **báo thất bại**. Không được coi một tác vụ bị từ chối là đã xử lý thành công.
+For systems requiring data preservation, define explicitly when to **pause intake**, **retry with bounds**, **route work to a durable queue**, or **fail explicitly**. Never treat a rejected task as successfully processed.
 
-### 8.2. Không biến mọi lỗi thành kết quả rỗng
+### 8.2. Never Turn Every Failure into an Empty Result
 
 ```java
-// Nguy hiểm nếu tạo báo cáo tài chính:
+// Dangerous for financial reporting:
 CompletableFuture<Map<String, Long>> silent =
         processFile(path, ioPool, cpuPool)
                 .exceptionally(error -> java.util.Collections.emptyMap());
 ```
 
-Một map rỗng có thể có nghĩa “file không có bản ghi” hoặc “file chưa từng được xử lý”. Nếu không phân biệt, tổng hợp cuối cùng sẽ thiếu dữ liệu mà trông vẫn hợp lệ. Có thể dùng kiểu kết quả chứa trạng thái thành công, số bản ghi lỗi và danh sách file thất bại hoặc truyền ngoại lệ cho tầng điều phối để quyết định.
+An empty map can mean "the file had zero records" or "the file was never processed." Without distinguishing them, final totals miss data while looking valid. Use a result object tracking success status, error counts, and failed files, or propagate exceptions to the coordinator.
 
-### 8.3. Timeout không bảo đảm dừng tác vụ nền
+### 8.3. Timeouts Do Not Guarantee Stopping Background Tasks
 
 ```java
 // Java 9+
@@ -415,38 +415,38 @@ CompletableFuture<Map<String, Long>> timed =
                 .orTimeout(10, TimeUnit.SECONDS);
 ```
 
-`orTimeout` hoàn tất Future với lỗi nếu quá hạn, nhưng không bảo đảm hủy lời gọi I/O blocking hoặc ngắt worker tương ứng. Với DB và HTTP, cần **timeout thực tế của client/query**; với file, cần quản lý reader/stream và cách thoát khi có yêu cầu dừng. Tương tự, `CompletableFuture.cancel(true)` không bảo đảm interrupt được tác vụ đã khởi chạy trong pool.
+`orTimeout` completes the Future exceptionally on expiry, yet does not guarantee cancelling blocking I/O or interrupting the worker. For DB and HTTP, configure **real client/query timeouts**; for files, manage reader/stream closing and stop checks. Likewise, `CompletableFuture.cancel(true)` does not guarantee interrupting tasks already running in the pool.
 
-### 8.4. Tránh deadlock do chờ cùng pool
+### 8.4. Avoid Deadlocks from Waiting on the Same Pool
 
 ```java
-// Nguy cơ deadlock với pool chỉ có một thread:
+// Deadlock risk on a single-thread pool:
 pool.submit(() -> {
     java.util.concurrent.Future<Integer> inner =
             pool.submit(() -> 42);
-    return inner.get(); // Worker duy nhất chờ chính công việc xếp hàng sau.
+    return inner.get(); // Sole worker waits on work queued behind it.
 });
 ```
 
-Đoạn mã mang tính cảnh báo và giả định `pool` là `ExecutorService` một worker. Thiết kế đúng là **biểu diễn phụ thuộc bằng các stage**, tránh để worker chặn khi đợi tác vụ được nộp vào chính pool của nó. Nếu bắt buộc dùng blocking `get()`, cần xác định thread chờ và khả năng chạy của công việc được chờ.
+This warning snippet assumes `pool` is a single-worker `ExecutorService`. The right design **expresses dependencies via stages**, avoiding blocking workers waiting on tasks submitted to their own pool. If blocking `get()` is unavoidable, ensure the waiting thread and awaited task cannot starve each other.
 
-## 9. Quản lý vòng đời Executor
+## 9. Managing Executor Lifecycles
 
-Executor thường được tạo ở **phạm vi dịch vụ hoặc một batch**, rồi tái sử dụng cho nhiều công việc. Tạo pool mới cho mỗi bản ghi hoặc mỗi request có thể dẫn đến quá nhiều thread, queue và tài nguyên khó kiểm soát.
+Executors are typically created at the **service or batch job scope** and reused across many tasks. Creating a fresh pool per record or request causes excessive threads, queues, and uncontrolled resource churn.
 
-### Khi ứng dụng batch kết thúc
+### When a Batch Application Exits
 
-Quy trình cơ bản:
+Standard sequence:
 
-1. Ngừng nhận hoặc nộp thêm công việc.
-2. Theo dõi các Future đang xử lý, chờ chúng hoàn thành hoặc báo lỗi rõ ràng.
-3. Gọi `shutdown()` để từ chối công việc mới và cho phép hoàn tất việc đã nhận.
-4. Dùng `awaitTermination(timeout, unit)` để chờ có giới hạn; nếu quá hạn, có thể gọi `shutdownNow()` và xử lý những tác vụ chưa hoàn thành.
-5. Đóng kết nối, tệp và client theo hợp đồng tài nguyên của chúng.
+1. Stop accepting or submitting new work.
+2. Track in-flight Futures, waiting for completion or recording failures explicitly.
+3. Call `shutdown()` to reject new submissions while letting accepted tasks finish.
+4. Use `awaitTermination(timeout, unit)` for a bounded wait; on expiration, consider `shutdownNow()` and reconcile unfinished tasks.
+5. Close connections, files, and clients per their resource contracts.
 
-Một bẫy khi phối hợp nhiều executor là **đóng CPU pool quá sớm**: một Future ở I/O pool chưa hoàn thành vẫn có thể cần nộp bước `thenApplyAsync` vào CPU pool. Khi CPU pool đã shutdown, bước này sẽ bị từ chối. Vì vậy, trong dịch vụ thực, cần có tầng điều phối biết các pipeline đã hoàn thành hoặc bị hủy trước khi đóng các pool phụ thuộc.
+A subtle trap when coordinating multiple executors is **shutting down the CPU pool too early**: a still-running I/O Future might attempt to submit its `thenApplyAsync` continuation to the CPU pool. If the CPU pool is already shut down, that stage is rejected. Thus, in real services, the orchestrator must know pipelines have finished or been cancelled before shutting down downstream pools.
 
-### Cách dừng mẫu
+### Standard Shutdown Helper
 
 ```java
 static void shutdownGracefully(ExecutorService executor) {
@@ -462,14 +462,14 @@ static void shutdownGracefully(ExecutorService executor) {
 }
 ```
 
-Trong Java 21+, một số executor hỗ trợ cú pháp `try-with-resources` vì `ExecutorService` kế thừa `AutoCloseable`. Với Java 11 như ví dụ chính, hãy sử dụng `shutdown()` / `awaitTermination()` rõ ràng.
+In Java 21+, `ExecutorService` extends `AutoCloseable`, supporting `try-with-resources`. On Java 11 as in our main example, call `shutdown()` / `awaitTermination()` explicitly.
 
-## 10. Đặc điểm Java 21: virtual threads và giới hạn tài nguyên
+## 10. Java 21 Specifics: Virtual Threads and Resource Limits
 
-Virtual threads phù hợp với nhiều tác vụ I/O blocking, nhưng **`Executors.newVirtualThreadPerTaskExecutor()` không giới hạn số tác vụ được nhận theo một pool cố định**:
+Virtual threads suit high-concurrency blocking I/O, yet **`Executors.newVirtualThreadPerTaskExecutor()` does not bound submitted task counts like a fixed pool**:
 
 ```java
-// Java 21+, phù hợp khi thao tác chủ yếu chờ I/O.
+// Java 21+, suitable when operations mainly wait on I/O.
 try (var executor = java.util.concurrent.Executors
         .newVirtualThreadPerTaskExecutor()) {
     var future = executor.submit(() -> blockingDatabaseQuery());
@@ -477,26 +477,26 @@ try (var executor = java.util.concurrent.Executors
 }
 ```
 
-`blockingDatabaseQuery()` là hàm minh họa. Virtual threads giảm chi phí duy trì một platform thread cho mỗi công việc chờ, nhưng không làm tăng số kết nối DB, băng thông mạng hoặc dung lượng bộ nhớ. Để bảo vệ DB có 8 kết nối, vẫn cần giới hạn request đang truy vấn (chẳng hạn connection pool hay `Semaphore(8)`).
+`blockingDatabaseQuery()` is an illustrative stub. Virtual threads avoid keeping an OS platform thread idle per waiting task, yet do not increase database connections, network bandwidth, or memory. To protect a DB limited to 8 connections, still bound active queries (e.g., connection pool or `Semaphore(8)`).
 
-Không nên dùng virtual threads để “tăng tốc” phép tính toán CPU nặng: số lõi máy vẫn hữu hạn. Khi cần điều phối mức song song cho phép biến đổi hoặc gom nhóm lớn, vẫn phải đặt giới hạn theo CPU hoặc dùng một executor tính toán thích hợp.
+Do not use virtual threads to "speed up" heavy CPU computations: physical core counts remain fixed. When orchestrating parallelism for large transforms or groupings, still cap concurrency by CPU or use a dedicated compute executor.
 
-## 11. Kiểm chứng giới hạn và đo hiệu năng
+## 11. Verifying Bounds and Measuring Performance
 
-Muốn biết việc truyền Executor tường minh đã giải quyết vấn đề gì, cần kiểm tra cả hiệu năng **và tính đúng đắn**.
+To confirm explicit executors solved the right problem, verify both performance **and correctness**.
 
-| Điều cần đo | Câu hỏi kiểm chứng |
+| What to Measure | Verification Question |
 | --- | --- |
-| `activeCount` | Có bao nhiêu thread trong `ThreadPoolExecutor` đang thực thi? |
-| `getQueue().size()` | Hàng đợi có tăng liên tục, chạm ngưỡng thường xuyên không? |
-| Rejection count | Có tác vụ bị từ chối? Chúng được retry, báo lỗi hay xử lý theo chính sách nào? |
-| Throughput | Mỗi giây hoàn thành bao nhiêu file hoặc bản ghi? |
-| Latency p95/p99 | Tác vụ chờ queue bao lâu, xử lý I/O/CPU bao lâu? |
-| CPU, heap, GC | Tăng thread có gây tranh CPU hoặc giữ quá nhiều dữ liệu trung gian? |
-| Connection/rate limit | Nguồn DB/API có bị quá nhiều kết nối hoặc giới hạn tốc độ? |
-| Độ đúng đầu ra | Tổng theo khu vực, số dòng lỗi và danh sách file thiếu có khớp dữ liệu gốc? |
+| `activeCount` | How many threads in `ThreadPoolExecutor` are actively executing? |
+| `getQueue().size()` | Does the queue grow continuously or hit its cap frequently? |
+| Rejection count | Are tasks being rejected? Are they retried, errored, or handled by policy? |
+| Throughput | How many files or records complete per second? |
+| Latency p95/p99 | How long do tasks wait in queue vs. run I/O/CPU? |
+| CPU, heap, GC | Does adding threads cause CPU contention or retain excessive intermediate data? |
+| Connection/rate limits | Are DB/API targets hitting connection exhaustion or rate limits? |
+| Output correctness | Do regional totals, error line counts, and missing file lists match source data? |
 
-Với `ThreadPoolExecutor`, có thể lấy số liệu nhanh:
+With `ThreadPoolExecutor`, quick snapshots are available:
 
 ```java
 ThreadPoolExecutor pool = (ThreadPoolExecutor) ioPool;
@@ -505,26 +505,26 @@ System.out.println("queued = " + pool.getQueue().size());
 System.out.println("completed = " + pool.getCompletedTaskCount());
 ```
 
-Đây là các chỉ số mang tính **ảnh chụp tức thời**, không thay thế hệ thống metrics chuyên dụng. Khi đo, cần phân biệt thời gian chờ queue, thời gian I/O và thời gian CPU; nếu chỉ nhìn tổng latency, khó biết nút thắt ở đâu.
+These numbers are **instantaneous snapshots**, not a substitute for proper metrics systems. Separate queue wait time, I/O time, and CPU time when measuring; looking only at total latency hides where the bottleneck lies.
 
-Ví dụ dữ liệu mục 5 phải cho tổng `HN = 370000`, `HCM = 80000`, `DN = 45000`. Kết quả không được thay đổi khi điều chỉnh số worker. Đối chiếu cả tình huống file thiếu, dòng lỗi, số tiền vượt giới hạn, queue đầy và một giai đoạn thất bại.
+The sample dataset in Section 5 must produce `HN = 370000`, `HCM = 80000`, `DN = 45000`. Results must stay invariant when changing worker counts. Also verify missing files, malformed lines, overflowing amounts, full queues, and single-stage failures.
 
-### Ghi chú về batch, streaming và phân tán
+### Notes on Batch, Streaming, and Distributed Systems
 
-- **Batch:** giới hạn số file/batch đang nạp, số worker tính toán và bộ nhớ giữ bản ghi; ghi rõ file nào thành công hoặc thất bại trước khi kết sổ kết quả.
-- **Streaming:** nguồn có thể liên tục đến; cần backpressure, giới hạn state, window và chính sách sự kiện trễ. Một Executor hữu hạn **không tự tạo ra** cơ chế streaming có cửa sổ và trạng thái.
-- **Phân tán:** mỗi node có executor riêng; tổng giới hạn từ nhiều node có thể vượt khả năng DB/API dùng chung. Cần giới hạn ở tầng dùng chung hoặc cơ chế điều phối phân tán, đồng thời xử lý retry, duplicate, idempotency và kiểm chứng đầu ra.
+- **Batch:** bound active files/batches, compute workers, and record memory; record which files succeeded or failed before finalizing results.
+- **Streaming:** inputs arrive continuously; backpressure, bounded state, windows, and late-event policies are needed. A bounded `Executor` **does not automatically create** windowed stateful streaming.
+- **Distributed:** every node has its own executors; aggregate limits across nodes can overwhelm shared DBs/APIs. Enforce shared-layer quotas or distributed coordination, alongside retries, deduplication, idempotency, and output verification.
 
-Trong các pipeline có **join**, việc một nguồn chậm có thể làm dữ liệu trung gian tích tụ ở giai đoạn ghép. Cần giới hạn cả lượng dữ liệu đang chờ đối tác join, không chỉ số thread chạy hàm join.
+In pipelines with **joins**, one slow source can cause intermediate data to accumulate while awaiting its join partner. Bound the volume of records awaiting joins, not merely the threads running the join function.
 
-## 12. Quy tắc ra quyết định nhanh
+## 12. Quick Decision Rules
 
-1. **Xác định công việc cần giới hạn:** tính toán CPU, đọc I/O blocking, gọi API non-blocking hay truy cập DB.
-2. **Chọn Executor phù hợp:** dùng pool riêng cho nhóm tài nguyên khác nhau; truyền tường minh vào `supplyAsync` và các stage `...Async(..., executor)` tốn tài nguyên.
-3. **Thiết lập queue hữu hạn:** với `ThreadPoolExecutor`, kiểm soát dung lượng và chính sách khi đầy.
-4. **Giới hạn in-flight ở tầng nguồn:** dùng semaphore/connection pool/rate limiter khi pool thread không đủ để bảo vệ tài nguyên.
-5. **Chọn cách báo quá tải:** từ chối có thể quan sát, tạm dừng tiếp nhận hoặc retry có giới hạn theo nghiệp vụ; không âm thầm bỏ dữ liệu.
-6. **Bảo đảm vòng đời:** hoàn tất các stage còn phụ thuộc executor trước khi shutdown; giải phóng I/O và dọn dẹp tài nguyên.
-7. **Đo và kiểm chứng:** theo dõi thời gian chờ queue, throughput, p95/p99, tài nguyên và đối chiếu kết quả tổng hợp.
+1. **Identify work needing bounds:** CPU compute, blocking I/O reads, non-blocking APIs, or DB access.
+2. **Choose matching Executors:** separate pools for distinct resource domains; pass them explicitly to `supplyAsync` and resource-intensive `...Async(..., executor)` stages.
+3. **Configure bounded queues:** with `ThreadPoolExecutor`, bound capacity and define full-queue policy.
+4. **Bound in-flight work at the source:** use semaphores, connection pools, or rate limiters when thread pools alone cannot protect downstream resources.
+5. **Handle overload explicitly:** observable rejection, intake pause, or budgeted retries per business rules; never silently drop data.
+6. **Protect lifecycles:** wait for stages depending on an executor before shutting it down; release I/O and clean up resources.
+7. **Measure and verify:** monitor queue wait times, throughput, p95/p99, resource utilization, and reconcile aggregated outputs.
 
-**Ghi nhớ:** truyền `Executor` tường minh cho biết **công việc được chạy trên tài nguyên nào**. Muốn giới hạn tải thật sự, cần đồng thời kiểm soát **thread, queue, số pipeline đang hoạt động và tài nguyên bên ngoài**. Sự phân tách này giúp pipeline xử lý dữ liệu ổn định, dễ theo dõi và phát hiện lỗi khi mở rộng khối lượng công việc.
+**Key takeaway:** passing an explicit `Executor` declares **which resource pool runs each piece of work**. Achieving genuine load control requires bounding **threads, queues, active pipelines, and external resources** together. That separation keeps data pipelines stable, observable, and easy to diagnose as workload scales.

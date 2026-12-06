@@ -1,30 +1,30 @@
-# Xóa bằng truy vấn hàng loạt không giống xóa từng thực thể
+# Bulk Query Deletion Is Not the Same as Per-Entity Deletion
 
-Trong Hibernate ORM, có hai cách phổ biến để xóa dữ liệu:
+In Hibernate ORM, there are two common ways to delete data:
 
-1. **Xóa từng entity qua persistence context**, bằng `EntityManager.remove(entity)` hoặc `Session.remove(entity)`.
-2. **Xóa hàng loạt bằng JPQL/HQL hoặc SQL**, ví dụ `delete from Customer c where c.status = :status`.
+1. **Deleting each entity through the persistence context**, via `EntityManager.remove(entity)` or `Session.remove(entity)`.
+2. **Bulk deleting via JPQL/HQL or SQL**, e.g. `delete from Customer c where c.status = :status`.
 
-Hai cách có thể làm biến mất những hàng giống nhau khỏi database, nhưng **không có cùng semantics ở tầng ORM**. Xóa từng entity đi qua vòng đời entity: Hibernate biết object nào bị xóa, áp dụng cascade mapping, xử lý orphan removal, lifecycle callbacks và trạng thái managed. Bulk delete chủ yếu là một thao tác set-based trực tiếp lên database; nó không tải từng entity và không chạy toàn bộ vòng đời tương ứng cho từng object.
+Both approaches can make the same rows vanish from the database, yet **they do not have the same semantics at the ORM layer**. Per-entity deletion goes through the entity lifecycle: Hibernate knows which object is being removed, applies cascade mappings, handles orphan removal, lifecycle callbacks, and managed state. Bulk deletion is primarily a set-based operation directly against the database; it does not load each entity and does not run the full per-object lifecycle.
 
-Khác biệt này ảnh hưởng đến:
+This difference affects:
 
-- `CascadeType.REMOVE` và `orphanRemoval`.
-- `@PreRemove`, `@PostRemove`, entity listeners và auditing.
-- Persistence context/first-level cache sau khi xóa.
-- Optimistic locking bằng `@Version`.
-- Database foreign keys và `ON DELETE CASCADE`.
-- Hibernate second-level/query cache.
-- Số câu SQL, JDBC batching và hiệu năng.
-- Soft delete, bulk update và xử lý dữ liệu theo lô.
+- `CascadeType.REMOVE` and `orphanRemoval`.
+- `@PreRemove`, `@PostRemove`, entity listeners, and auditing.
+- Persistence context/first-level cache after deletion.
+- Optimistic locking with `@Version`.
+- Database foreign keys and `ON DELETE CASCADE`.
+- Hibernate second-level/query caches.
+- SQL statement counts, JDBC batching, and performance.
+- Soft delete, bulk updates, and chunked data processing.
 
-Một câu JPQL DELETE ngắn có thể xóa hàng triệu rows rất nhanh, nhưng nếu ứng dụng dựa vào callback, cascade, audit hoặc state của entity đang managed, bulk delete có thể phá vỡ những giả định đó. Ngược lại, xóa từng entity có đầy đủ ngữ nghĩa ORM nhưng có thể tốn bộ nhớ và round trips hơn khi xử lý khối lượng lớn.
+A short JPQL DELETE can remove millions of rows very quickly, yet if the application relies on callbacks, cascades, audits, or managed entity state, bulk delete can break those assumptions. Conversely, per-entity deletion provides full ORM semantics, yet can consume more memory and round-trips at large scale.
 
-Bài học phân tích hai con đường này từ góc nhìn JPA, Hibernate và database, kèm ví dụ Java/SQL, cách xử lý persistence context và hướng lựa chọn theo nghiệp vụ.
+This lesson analyzes both paths from the perspectives of JPA, Hibernate, and the database, with Java/SQL examples, persistence context handling, and guidance on choosing by business requirements.
 
-## 1. Hai kiểu xóa: entity lifecycle và set-based DML
+## 1. Two Deletion Styles: Entity Lifecycle vs. Set-Based DML
 
-Giả sử hệ thống quản lý khách hàng:
+Suppose a system manages customers:
 
 ```java
 @Entity
@@ -51,9 +51,9 @@ public class Customer {
 }
 ```
 
-Ta muốn xóa khách hàng có trạng thái `INACTIVE`.
+We want to delete customers with status `INACTIVE`.
 
-### Cách A: tải entity rồi remove từng instance
+### Approach A: load entities and remove each instance
 
 ```java
 List<Customer> customers = entityManager.createQuery("""
@@ -69,9 +69,9 @@ for (Customer customer : customers) {
 }
 ```
 
-Mỗi customer được đưa vào persistence context, sau đó chuyển sang trạng thái removed. Hibernate xử lý cascade mapping và các bước entity lifecycle tương ứng.
+Each customer is brought into the persistence context, then transitioned to removed state. Hibernate handles cascade mappings and corresponding entity lifecycle steps.
 
-### Cách B: bulk JPQL DELETE
+### Approach B: bulk JPQL DELETE
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -82,31 +82,31 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Hibernate dịch bulk query thành SQL DML phù hợp Dialect. Database xóa tập rows đáp ứng điều kiện. Hibernate **không cần tạo một Java Customer object cho mỗi hàng**.
+Hibernate translates the bulk query into SQL DML matching the Dialect. The database deletes the set of rows matching the predicate. Hibernate **does not need to instantiate a Java Customer object for each row**.
 
-### Khác biệt cốt lõi
+### Core differences
 
-| Khía cạnh | Xóa từng entity | Bulk JPQL/HQL DELETE |
+| Aspect | Per-entity deletion | Bulk JPQL/HQL DELETE |
 |---|---|---|
-| Cách thực hiện | Tải/nhận entity managed, gọi remove | Một thao tác DML trên tập dữ liệu |
-| Entity lifecycle | Có | Không chạy từng entity lifecycle |
-| Cascade JPA REMOVE | Có theo mapping | Không tự áp dụng |
-| orphanRemoval | Có trong thao tác quan hệ phù hợp | Không tự áp dụng |
-| Entity callbacks | Có theo lifecycle | Không gọi cho từng row |
-| First-level cache | Hibernate quản lý trạng thái từng entity | Không tự đồng bộ các object đang managed |
-| Optimistic locking | Có thể dùng version predicate/check | Bulk DML bỏ qua cơ chế optimistic locking tự động |
-| SQL | Có thể nhiều DELETE; có thể JDBC batch | Thường set-based; có thể nhiều SQL cho mapping nhiều bảng |
-| Bộ nhớ ORM | Có thể tải nhiều entity | Thường thấp hơn |
-| Audit dựa trên entity events | Có cơ hội chạy theo lifecycle | Không được giả định sẽ chạy |
-| Phù hợp | Nghiệp vụ cần cascade/callback/state | Xóa nhiều hàng theo điều kiện đơn giản, có kiểm soát |
+| How it runs | Load/obtain managed entity, call remove | A set-based DML operation |
+| Entity lifecycle | Yes | Does not run per-entity lifecycle |
+| JPA REMOVE cascade | Yes, per mapping | Not applied automatically |
+| orphanRemoval | Yes, in appropriate relationship ops | Not applied automatically |
+| Entity callbacks | Yes, per lifecycle | Not invoked per row |
+| First-level cache | Hibernate manages each entity's state | Does not automatically sync managed objects |
+| Optimistic locking | Can use version predicates/checks | Bulk DML bypasses automatic optimistic locking |
+| SQL | Possibly many DELETEs; can use JDBC batching | Usually set-based; possibly multiple SQLs for multi-table mappings |
+| ORM memory | Can load many entities | Usually lower |
+| Audits based on entity events | Has opportunity to run per lifecycle | Must not be assumed to run |
+| Suitable for | Business ops needing cascade/callbacks/state | Deleting many rows by simple conditions, under control |
 
-**Bulk delete không phải là “vòng lặp remove được Hibernate tối ưu tự động”.** Đây là hai cơ chế khác nhau.
+**Bulk delete is not "a remove loop automatically optimized by Hibernate."** These are two different mechanisms.
 
-## 2. Xóa từng entity bằng `remove()`
+## 2. Deleting Individual Entities with `remove()`
 
-Trong JPA, `EntityManager.remove(entity)` đánh dấu một entity managed để xóa. SQL DELETE thường được thực thi khi persistence context flush, theo action ordering và transaction hiện tại.
+In JPA, `EntityManager.remove(entity)` marks a managed entity for deletion. SQL DELETE is normally executed when the persistence context flushes, following action ordering and the current transaction.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -122,30 +122,30 @@ public void deleteCustomer(Long customerId) {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- Entity cần ở trạng thái managed theo contract JPA.
-- Nếu không tìm thấy hàng, `find` trả null và method không gọi remove.
-- `remove` không nhất thiết gửi DELETE ngay tại dòng gọi; Hibernate thường lên lịch thao tác và thực thi khi flush.
-- Transaction commit xác nhận thao tác; rollback có thể hoàn tác SQL đã chạy.
-- Entity được đánh dấu removed trong persistence context; ứng dụng không nên tiếp tục coi nó là một entity bình thường.
+- The entity must be in managed state per the JPA contract.
+- If no row is found, `find` returns null and the method does not call remove.
+- `remove` does not necessarily send DELETE immediately on that call line; Hibernate usually schedules the action and executes on flush.
+- Transaction commit confirms the operation; rollback can undo executed SQL.
+- The entity is marked removed in the persistence context; the application should not continue treating it as a normal entity.
 
-Nếu có association với `cascade = CascadeType.REMOVE` hoặc `CascadeType.ALL`, việc xóa parent có thể lan tới child theo mapping.
+If associations have `cascade = CascadeType.REMOVE` or `CascadeType.ALL`, deleting the parent can propagate to children per the mapping.
 
-### Detached entity không thể remove tùy ý bằng JPA
+### Detached entities cannot be arbitrarily removed via JPA
 
-Ví dụ object được tải từ Session đã đóng:
+For example, an object loaded from a closed Session:
 
 ```java
 Customer detached = obtainCustomerFromPreviousSession();
 
-// JPA EntityManager.remove yêu cầu entity managed.
+// JPA EntityManager.remove requires a managed entity.
 entityManager.remove(detached);
 ```
 
-Thao tác này không phải cách reattach entity. JPA yêu cầu entity đưa vào `remove` phải managed; detached input thường dẫn đến `IllegalArgumentException`.
+This operation is not a way to reattach an entity. JPA requires the entity passed to `remove` to be managed; detached inputs normally result in `IllegalArgumentException`.
 
-Cách rõ ràng hơn là tải managed entity trong transaction hiện tại:
+A clearer way is loading the managed entity inside the current transaction:
 
 ```java
 Customer managed = entityManager.find(Customer.class, detached.getId());
@@ -155,11 +155,11 @@ if (managed != null) {
 }
 ```
 
-Có thể dùng `merge` rồi remove kết quả trong một số trường hợp, nhưng merge sao chép state detached vào managed instance; nếu mục tiêu chỉ là xóa theo ID, tải entity managed là cách dễ hiểu và ít nguy cơ copy state cũ hơn.
+Using `merge` and then removing the result is possible in some cases, yet merge copies detached state into a managed instance; if the goal is simply deleting by ID, loading the managed entity is easier to understand and carries less risk of copying stale state.
 
-## 3. Cascade REMOVE và orphanRemoval trong entity deletion
+## 3. Cascade REMOVE and orphanRemoval in Entity Deletion
 
-Giả sử Customer sở hữu các PurchaseOrder:
+Suppose Customer owns `PurchaseOrder`s:
 
 ```java
 @Entity
@@ -176,25 +176,25 @@ class Customer {
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 entityManager.remove(customer);
 ```
 
-JPA/Hibernate áp dụng cascade REMOVE tới các association được mapping. Điều này có nghĩa child entities liên quan có thể được đưa vào lifecycle remove theo cascade.
+JPA/Hibernate applies REMOVE cascade to mapped associations. That means related child entities can be brought into the remove lifecycle via cascade.
 
-**Cascade REMOVE là quy tắc ở tầng entity operation.** Nó không phải một câu lệnh database tự động áp dụng cho mọi cách xóa parent.
+**Cascade REMOVE is a rule at the entity-operation layer.** It is not an automatic database command applying to every way of deleting a parent.
 
-### `CascadeType.ALL` bao gồm gì?
+### What does `CascadeType.ALL` include?
 
-`CascadeType.ALL` là nhóm cascade gồm các thao tác lifecycle như `PERSIST`, `MERGE`, `REMOVE`, `REFRESH` và `DETACH`. Vì ALL bao gồm REMOVE, xóa parent có thể lan tới child nếu association được cấu hình ALL.
+`CascadeType.ALL` is a cascade group covering lifecycle operations such as `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`. Because ALL includes REMOVE, deleting a parent can propagate to children if the association is configured with ALL.
 
-### orphanRemoval khác Cascade REMOVE
+### orphanRemoval differs from Cascade REMOVE
 
-`orphanRemoval = true` diễn đạt rằng child entity bị loại khỏi association sở hữu theo semantics của mapping sẽ được xóa khi flush.
+`orphanRemoval = true` expresses that a child entity removed from its owning association under the mapping's semantics will be deleted on flush.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -205,19 +205,19 @@ Ví dụ:
 private List<PurchaseOrder> orders = new ArrayList<>();
 ```
 
-Khi ứng dụng bỏ một order khỏi collection theo cách quản lý quan hệ đúng:
+When the application removes an order from the collection through proper relationship management:
 
 ```java
 customer.removeOrder(order);
 ```
 
-Hibernate có thể lên lịch xóa order bị orphan. Đây là hành vi phát sinh từ **thay đổi relationship state trong persistence context**.
+Hibernate can schedule deleting the orphaned order. This behavior arises from **changing relationship state inside the persistence context**.
 
-Bulk DELETE không duyệt từng Customer để xóa từng Order theo orphanRemoval. Nó không thực hiện chuỗi thao tác Java collection tương ứng.
+Bulk DELETE does not iterate over each Customer to delete each Order via orphanRemoval. It does not execute the corresponding sequence of Java collection operations.
 
-## 4. Bulk DELETE bằng JPQL/HQL
+## 4. Bulk DELETE via JPQL/HQL
 
-JPQL có cú pháp DELETE theo entity type:
+JPQL has a DELETE syntax by entity type:
 
 ```java
 int count = entityManager.createQuery("""
@@ -228,31 +228,31 @@ int count = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-HQL của Hibernate cũng hỗ trợ bulk mutation. Trong trường hợp đơn giản, SQL có thể tương tự:
+Hibernate's HQL also supports bulk mutations. In simple cases, the SQL may resemble:
 
 ```sql
 delete from customers
 where status = ?;
 ```
 
-Điểm khác:
+Differences:
 
-- Hibernate không tải từng Customer trước khi xóa.
-- Không gọi `EntityManager.remove` cho từng entity.
-- Không chạy cascade REMOVE qua Java association mapping.
-- Không gọi `@PreRemove` hoặc `@PostRemove` cho từng entity bị tác động.
-- Persistence context không tự cập nhật để phản ánh từng hàng đã bị xóa.
-- Optimistic locking không tự được thực hiện như từng managed entity delete.
+- Hibernate does not load each Customer before deleting.
+- Does not call `EntityManager.remove` per entity.
+- Does not run REMOVE cascade across Java association mappings.
+- Does not invoke `@PreRemove` or `@PostRemove` for each affected entity.
+- The persistence context does not automatically update to reflect each deleted row.
+- Optimistic locking is not performed automatically like per-managed-entity deletes.
 
-### Giá trị trả về của `executeUpdate()`
+### Return value of `executeUpdate()`
 
-`executeUpdate()` trả số entity được cập nhật/xóa theo semantics của JPA/provider. Với mapping nhiều bảng hoặc inheritance, số câu SQL và số physical rows có thể khác số entity được tính ở API.
+`executeUpdate()` returns the number of entities updated/deleted per JPA/provider semantics. With multi-table mappings or inheritance, the number of SQL statements and physical rows may differ from the entity count reported by the API.
 
-Không dùng số lượng physical rows trong log database để tự suy ra số entity bị ảnh hưởng trong mọi mapping. Nếu nghiệp vụ cần xác định chính xác danh sách IDs đã xóa, hãy thiết kế query/select/returning strategy riêng; một bulk DELETE đơn giản không trả về toàn bộ entity đã bị xóa.
+Do not use physical row counts in database logs to automatically infer affected entity counts across all mappings. If business logic needs the exact list of deleted IDs, design a dedicated query/select/returning strategy; a simple bulk DELETE does not return all deleted entities.
 
-### Transaction là bắt buộc
+### Transactions are mandatory
 
-Bulk DML cần transaction theo JPA contract:
+Bulk DML requires a transaction per the JPA contract:
 
 ```java
 @Transactional
@@ -266,13 +266,13 @@ public int deleteInactiveCustomers() {
 }
 ```
 
-Nếu gọi bulk DML không có transaction phù hợp, provider có thể ném `TransactionRequiredException`. Trong Spring, đặt transaction ở service hoặc method repository theo ranh giới nghiệp vụ.
+If calling bulk DML without an appropriate transaction, the provider may throw `TransactionRequiredException`. In Spring, place transactions on services or repository methods per business boundaries.
 
-## 5. Bulk DELETE không chạy cascade REMOVE
+## 5. Bulk DELETE Does Not Run Cascade REMOVE
 
-Đây là khác biệt quan trọng nhất nếu entity có quan hệ.
+This is the most important difference when entities have relationships.
 
-Giả sử:
+Suppose:
 
 ```java
 @OneToMany(
@@ -282,14 +282,14 @@ Giả sử:
 private List<PurchaseOrder> orders;
 ```
 
-Xóa từng entity:
+Per-entity deletion:
 
 ```java
 Customer customer = entityManager.find(Customer.class, id);
 entityManager.remove(customer);
 ```
 
-Có thể kích hoạt cascade remove đến orders theo mapping.
+Can trigger remove cascade to orders per the mapping.
 
 Bulk delete:
 
@@ -300,29 +300,29 @@ entityManager.createQuery("""
     """).executeUpdate();
 ```
 
-**Không chạy cascade REMOVE qua association mapping**. Hibernate không tạo từng Customer managed rồi gọi remove, nên child entities không được đưa qua lifecycle cascade chỉ vì query xóa parent.
+**Does not run REMOVE cascade across association mappings**. Hibernate does not instantiate each managed Customer and call remove, so child entities are not pushed through lifecycle cascades merely because a query deleted the parent.
 
-### Nếu database có foreign key thì sao?
+### What if the database has foreign keys?
 
-Giả sử bảng orders có:
+Suppose the orders table has:
 
 ```sql
 foreign key (customer_id)
 references customers(id)
 ```
 
-Nếu FK không có database cascade và child rows còn tồn tại, DELETE parent có thể thất bại do constraint.
+If the FK lacks database cascade and child rows still exist, deleting the parent can fail due to the constraint.
 
-Có hai cách xử lý phổ biến:
+Two common resolutions:
 
-1. Xóa child rows trước rồi xóa parent, bằng query/batch phù hợp.
-2. Thiết kế FK với `ON DELETE CASCADE` nếu semantics database-side cascade phù hợp.
+1. Delete child rows first, then delete the parent, using appropriate queries/batches.
+2. Design the FK with `ON DELETE CASCADE` if database-side cascade semantics fit.
 
-Nhưng database cascade không tương đương JPA cascade. Đây là hai cơ chế ở hai tầng khác nhau.
+However, database cascade is not equivalent to JPA cascade. They are two mechanisms at two different layers.
 
-## 6. Database `ON DELETE CASCADE` vẫn chạy khi bulk DELETE
+## 6. Database `ON DELETE CASCADE` Still Runs During Bulk DELETE
 
-Ví dụ DDL:
+DDL example:
 
 ```sql
 create table customers (
@@ -340,38 +340,38 @@ create table purchase_orders (
 );
 ```
 
-Khi chạy:
+When running:
 
 ```sql
 delete from customers
 where status = 'INACTIVE';
 ```
 
-DBMS có thể tự xóa các rows `purchase_orders` liên quan theo FK action. Điều này xảy ra **ở tầng database**, không phải do Hibernate đi qua cascade REMOVE.
+the DBMS can automatically delete related `purchase_orders` rows per the FK action. This happens **at the database layer**, not because Hibernate traversed REMOVE cascade.
 
-Hệ quả:
+Consequences:
 
-- Child rows bị xóa, nhưng child Java objects có thể vẫn đang managed/stale trong persistence context.
-- `@PreRemove` của PurchaseOrder không tự được gọi cho từng child do database cascade.
-- Entity listeners/audit dựa trên ORM lifecycle không tự nhận sự kiện từng child.
-- Hibernate L2 cache cần được xử lý đúng; database-side cascade có thể xóa rows mà ORM không quan sát từng entity.
-- Các trigger database vẫn có thể chạy theo DDL/DBMS semantics.
+- Child rows are deleted, yet child Java objects may remain managed/stale in the persistence context.
+- `PurchaseOrder`'s `@PreRemove` is not automatically invoked per child due to database cascade.
+- ORM lifecycle-based entity listeners/audits do not automatically receive per-child events.
+- Hibernate L2 caches must be handled properly; database-side cascade can delete rows without the ORM observing individual entities.
+- Database triggers can still fire per DDL/DBMS semantics.
 
-### So sánh cascade
+### Cascade comparison
 
-| Cơ chế | Nơi thực thi | Khi gọi remove parent | Khi bulk DELETE parent |
+| Mechanism | Execution layer | On parent `remove` | On bulk parent `DELETE` |
 |---|---|---|---|
-| `CascadeType.REMOVE` | JPA/Hibernate entity lifecycle | Có theo mapping | Không tự chạy |
-| `orphanRemoval` | JPA/Hibernate relationship lifecycle | Có trong tình huống orphan phù hợp | Không tự chạy |
-| FK `ON DELETE CASCADE` | Database | Có nếu DELETE parent thực sự được gửi và FK cấu hình | Có |
-| Database trigger | Database | Có theo trigger definition | Có theo trigger definition |
-| Hibernate `@OnDelete` | Hibernate mapping/DDL integration | Có thể cấu hình DB cascade theo version/mapping | DB action vẫn do FK thực thi nếu đã tồn tại |
+| `CascadeType.REMOVE` | JPA/Hibernate entity lifecycle | Yes, per mapping | Does not auto-run |
+| `orphanRemoval` | JPA/Hibernate relationship lifecycle | Yes, in eligible orphan cases | Does not auto-run |
+| FK `ON DELETE CASCADE` | Database | Yes, if parent DELETE actually executes and FK is configured | Yes |
+| Database trigger | Database | Yes, per trigger definition | Yes, per trigger definition |
+| Hibernate `@OnDelete` | Hibernate mapping/DDL integration | Can configure DB cascade per version/mapping | DB action still executed by FK if present |
 
-`@OnDelete` là Hibernate-specific mapping để làm việc với database-side cascade ở các mapping phù hợp. Nó không biến database cascade thành JPA entity callback cascade.
+`@OnDelete` is a Hibernate-specific mapping for working with database-side cascades on eligible mappings. It does not turn database cascade into JPA entity callback cascade.
 
-## 7. Bulk DELETE bỏ qua entity lifecycle callbacks
+## 7. Bulk DELETE Bypasses Entity Lifecycle Callbacks
 
-Xét entity:
+Consider an entity:
 
 ```java
 @Entity
@@ -383,17 +383,17 @@ class Customer {
 
     @PreRemove
     void beforeDelete() {
-        // Kiểm tra rule hoặc ghi thông tin trước khi xóa.
+        // Check rules or record info before deletion.
     }
 
     @PostRemove
     void afterDelete() {
-        // Side effect theo lifecycle.
+        // Lifecycle side effect.
     }
 }
 ```
 
-Hoặc listener:
+Or a listener:
 
 ```java
 public class CustomerListener {
@@ -405,9 +405,9 @@ public class CustomerListener {
 }
 ```
 
-Khi xóa một managed entity bằng `remove`, callback lifecycle phù hợp có thể được gọi.
+When deleting a managed entity via `remove`, corresponding lifecycle callbacks can be invoked.
 
-Khi chạy bulk JPQL/HQL DELETE:
+When running bulk JPQL/HQL DELETE:
 
 ```java
 entityManager.createQuery("""
@@ -416,33 +416,33 @@ entityManager.createQuery("""
     """).executeUpdate();
 ```
 
-Hibernate không tạo và xóa từng object, nên **không gọi callback cho mỗi entity bị xóa**.
+Hibernate does not instantiate and remove each object, so it **does not invoke callbacks for each deleted entity**.
 
-### Những loại logic không nên đặt duy nhất trong callback nếu có bulk path
+### Logic that should not live solely in callbacks if a bulk path exists
 
-- Ghi audit record bắt buộc.
-- Phát domain event.
-- Thu hồi tài nguyên bên ngoài.
-- Cập nhật aggregate khác.
-- Gửi notification.
-- Tính toán số liệu nghiệp vụ.
-- Thực hiện authorization dựa trên từng entity.
+- Writing mandatory audit records.
+- Publishing domain events.
+- Revoking external resources.
+- Updating other aggregates.
+- Sending notifications.
+- Computing business metrics.
+- Performing per-entity authorization.
 
-Nếu ứng dụng có cả đường xóa đơn và đường bulk, logic chỉ đặt trong `@PreRemove` sẽ không được thực thi cho bulk path.
+If the application has both single-delete and bulk paths, logic placed solely in `@PreRemove` will not execute on the bulk path.
 
-### Phương án thay thế
+### Alternatives
 
-- Ghi audit bằng database trigger khi phù hợp.
-- Ghi audit rows bằng một bulk INSERT/SELECT trong cùng transaction.
-- Tạo explicit command/service để ghi audit và thực hiện bulk DML.
-- Dùng outbox pattern nếu cần phát sự kiện bền vững sau commit.
-- Nếu mỗi entity cần validation/callback phức tạp, dùng entity-by-entity deletion.
+- Record audits via database triggers where appropriate.
+- Write audit rows via a bulk INSERT/SELECT in the same transaction.
+- Create explicit commands/services to record audits and execute bulk DML.
+- Use the outbox pattern if durable post-commit event publishing is required.
+- If each entity needs complex validation/callbacks, use entity-by-entity deletion.
 
-Không cố “gọi thủ công `@PreRemove`” bằng cách tự invoke callback trong code bulk; cách đó không tái tạo đầy đủ entity lifecycle semantics.
+Do not try to "manually call `@PreRemove`" by invoking callback methods in bulk code; that does not reproduce full entity lifecycle semantics.
 
-## 8. Bulk DELETE và optimistic locking
+## 8. Bulk DELETE and Optimistic Locking
 
-Entity có version:
+A versioned entity:
 
 ```java
 @Entity
@@ -458,7 +458,7 @@ class Customer {
 }
 ```
 
-Khi xóa từng managed entity, Hibernate có thể tạo DELETE với version predicate:
+When deleting each managed entity, Hibernate can generate a DELETE with a version predicate:
 
 ```sql
 delete from customers
@@ -466,7 +466,7 @@ where id = ?
   and version = ?;
 ```
 
-Nếu row đã bị thay đổi bởi transaction khác, row count không như mong đợi có thể khiến Hibernate phát hiện stale state/optimistic lock failure.
+If another transaction modified the row, an unexpected row count can cause Hibernate to detect stale state/optimistic lock failure.
 
 Bulk DELETE:
 
@@ -479,11 +479,11 @@ entityManager.createQuery("""
     .executeUpdate();
 ```
 
-**Không tự áp dụng optimistic version checks cho từng entity** như lifecycle delete. Query xóa mọi hàng thỏa predicate tại thời điểm DB thực thi, không kiểm tra từng version mà Hibernate từng load.
+**Does not automatically apply per-entity optimistic version checks** like lifecycle deletes. The query deletes every row matching the predicate at DB execution time, without checking individual versions previously loaded by Hibernate.
 
-### Nếu cần version condition cho bulk delete
+### If a version condition is needed for bulk delete
 
-Có thể đưa version predicate vào query nếu use case có một ID và expected version cụ thể:
+A version predicate can be included in the query if the use case has a specific ID and expected version:
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -497,20 +497,20 @@ int deleted = entityManager.createQuery("""
 
 if (deleted != 1) {
     throw new OptimisticLockException(
-        "Customer đã thay đổi hoặc không tồn tại"
+        "Customer changed or does not exist"
     );
 }
 ```
 
-Đây là **kiểm tra concurrency do ứng dụng chủ động viết**. Nó không khiến bulk DELETE tự động có đầy đủ optimistic locking semantics của entity lifecycle. Cần kiểm tra transaction, row count và exception mapping.
+This is an **application-written concurrency check**. It does not give bulk DELETE full entity-lifecycle optimistic locking semantics. Verify transactions, row counts, and exception mapping.
 
-### Version của các entity khác
+### Versions of other entities
 
-Bulk DELETE parent có thể làm database cascade xóa child rows, nhưng Hibernate không tự chạy từng child version check. Nếu child rows có version và nghiệp vụ yêu cầu xác nhận version riêng từng child, DB cascade/bulk delete không thực hiện quy tắc đó thay ORM.
+Bulk deleting a parent can cause database cascade to delete child rows, yet Hibernate does not automatically run per-child version checks. If child rows carry versions and business rules require validating each child's version individually, DB cascade/bulk delete does not enforce that rule for the ORM.
 
-## 9. Bulk DELETE không đồng bộ persistence context
+## 9. Bulk DELETE Does Not Synchronize the Persistence Context
 
-Giả sử persistence context đã load Customer#42:
+Suppose the persistence context has loaded Customer#42:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
@@ -523,30 +523,30 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Bulk DML tác động trực tiếp database. **Object `customer` đang managed không tự biến thành removed hoặc detached**, và persistence context không được tự đồng bộ theo từng hàng.
+Bulk DML directly affects the database. **The managed `customer` object does not automatically turn removed or detached**, and the persistence context is not automatically synchronized row-by-row.
 
-Do đó có thể gặp tình huống:
+Thus, you can encounter:
 
 ```java
-System.out.println(entityManager.contains(customer)); // có thể true
-System.out.println(customer.getStatus()); // vẫn đọc state cũ
+System.out.println(entityManager.contains(customer)); // may be true
+System.out.println(customer.getStatus()); // still reads old state
 ```
 
-Dù row database đã bị xóa, object Java vẫn còn trong memory và có thể còn thuộc persistence context.
+Even though the database row is deleted, the Java object remains in memory and may still belong to the persistence context.
 
-Đây là nguồn gốc của stale state.
+This is the root cause of stale state.
 
-### Hậu quả khi tiếp tục dùng object
+### Consequences of continuing to use the object
 
-Nếu code sửa `customer` sau bulk DELETE rồi flush, Hibernate có thể cố UPDATE một row không còn tồn tại. Tùy version mapping và row-count expectation, có thể phát sinh stale state/optimistic locking exception.
+If code modifies `customer` after bulk DELETE and flushes, Hibernate may try to UPDATE a row that no longer exists. Depending on version mappings and row-count expectations, a stale state/optimistic locking exception can occur.
 
-Nếu ứng dụng chỉ đọc getter, nó có thể tiếp tục thấy dữ liệu cũ trong object và đưa dữ liệu không còn tồn tại ra response.
+If the application only calls getters, it can keep reading old data from the object and return nonexistent data in a response.
 
-**Sau bulk DML, phải có chiến lược xử lý persistence context** trước khi tiếp tục sử dụng các entity có khả năng bị ảnh hưởng.
+**After bulk DML, you must have a strategy for handling the persistence context** before continuing to use potentially affected entities.
 
-## 10. `flush` trước bulk, `clear` sau bulk
+## 10. `flush` Before Bulk, `clear` After Bulk
 
-Một pattern thường dùng:
+A common pattern:
 
 ```java
 @Transactional
@@ -566,16 +566,16 @@ public int deleteInactiveCustomers() {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `flush()` đồng bộ các thay đổi managed đang chờ xuống DB trước khi bulk DML chạy.
-2. `executeUpdate()` thực hiện thao tác set-based.
-3. `clear()` detach toàn bộ managed entities trong persistence context hiện tại, loại bỏ stale references do bulk DML gây ra.
-4. Transaction vẫn tiếp tục cho đến commit/rollback.
+1. `flush()` synchronizes pending managed changes down to the DB before bulk DML runs.
+2. `executeUpdate()` executes the set-based operation.
+3. `clear()` detaches all managed entities in the current persistence context, eliminating stale references caused by bulk DML.
+4. The transaction continues until commit/rollback.
 
-### Vì sao cần flush trước clear?
+### Why flush before clear?
 
-Nếu clear trước khi flush:
+If clearing before flushing:
 
 ```java
 customer.setStatus("INACTIVE");
@@ -586,33 +586,33 @@ entityManager.createQuery("""
     """).executeUpdate();
 ```
 
-Thay đổi `setStatus` có thể chưa được ghi xuống DB vì entity bị detach trước khi Hibernate đồng bộ. Bulk query sẽ nhìn dữ liệu database theo transaction hiện tại, không nhất thiết nhìn state Java vừa bị clear.
+The `setStatus` change may not have been written to the DB because the entity was detached before Hibernate synchronized. The bulk query sees database data as of the current transaction, not necessarily Java state that was just cleared.
 
-Pattern an toàn khi có pending changes:
+Safe pattern when pending changes exist:
 
 ```java
 entityManager.flush();
 entityManager.clear();
 ```
 
-Nhưng với bulk DML, cần cân nhắc flush/clear đúng phạm vi và thứ tự. Thông thường: flush pending changes, chạy bulk operation, rồi clear hoặc refresh phần managed state có liên quan.
+With bulk DML, consider exact flush/clear scope and order. Normally: flush pending changes, execute the bulk operation, then clear or refresh relevant managed state.
 
-### Clear có phạm vi rộng
+### Clear has broad scope
 
-`entityManager.clear()` detach **tất cả** entities đang managed trong persistence context, không chỉ Customer. Nếu service đã load Order, Product hoặc User và còn thay đổi chưa flush, clear có thể làm mất những thay đổi chưa được đồng bộ đó.
+`entityManager.clear()` detaches **all** managed entities in the persistence context, not just Customer. If a service loaded Order, Product, or User with unflushed changes, clear can discard those unsynchronized changes.
 
-Vì vậy:
+Therefore:
 
-- Dùng `flush` trước nếu những thay đổi cần lưu.
-- Tránh gọi clear ẩn trong helper/repository dùng chung mà caller không biết.
-- Có thể tách bulk operation vào một transaction/persistence context riêng.
-- Nếu chỉ có một số managed entities bị ảnh hưởng và bạn giữ reference tới chúng, cân nhắc detach/refresh chọn lọc, nhưng JPA không có API “detach mọi entity theo predicate” đơn giản.
+- Use `flush` beforehand if those changes must be saved.
+- Avoid hiding clear inside shared helpers/repositories unbeknownst to callers.
+- Consider isolating bulk operations in a separate transaction/persistence context.
+- If only a few managed entities are affected and you hold references to them, consider selective detach/refresh, though JPA lacks a simple "detach all entities by predicate" API.
 
-## 11. Auto-flush trước bulk query
+## 11. Auto-Flush Before Bulk Queries
 
-Hibernate có flush modes; với `AUTO`, provider có thể flush các thay đổi liên quan trước khi thực thi query để query nhìn thấy state phù hợp.
+Hibernate has flush modes; with `AUTO`, the provider may flush relevant changes before executing a query so the query observes consistent state.
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
@@ -624,15 +624,15 @@ int deleted = entityManager.createQuery("""
     """).executeUpdate();
 ```
 
-Tùy flush mode và query spaces, Hibernate có thể tự flush trước bulk query. Nhưng **đừng dựa vào một giả định không được kiểm chứng** nếu correctness của operation phụ thuộc thứ tự đó.
+Depending on flush mode and query spaces, Hibernate may auto-flush before the bulk query. However, **do not rely on an unverified assumption** if operation correctness depends on that ordering.
 
-Gọi `flush()` tường minh khi cần làm rõ unit of work và dễ đọc code. Sau bulk query, xử lý stale persistence context bằng clear/refresh phù hợp.
+Call `flush()` explicitly when clarifying the unit of work and improving readability. After the bulk query, handle the stale persistence context with appropriate clear/refresh.
 
-Với flush mode khác `AUTO` hoặc các cấu hình Hibernate native, thời điểm flush có thể khác. Integration tests cần kiểm tra chính xác.
+With flush modes other than `AUTO` or native Hibernate configurations, flush timing can differ. Integration tests must verify exact behavior.
 
-## 12. JPQL bulk delete không thực hiện orphanRemoval
+## 12. JPQL Bulk Delete Does Not Execute orphanRemoval
 
-Xét quan hệ:
+Consider the relationship:
 
 ```java
 @OneToMany(
@@ -643,16 +643,16 @@ Xét quan hệ:
 private List<PurchaseOrder> orders;
 ```
 
-Nếu xóa một Customer qua entity lifecycle:
+If deleting a Customer through the entity lifecycle:
 
 ```java
 Customer customer = entityManager.find(Customer.class, id);
 entityManager.remove(customer);
 ```
 
-Hibernate có thể cascade remove tới orders theo mapping. orphanRemoval còn có semantics khi child bị loại khỏi relationship.
+Hibernate can remove-cascade to orders per the mapping. orphanRemoval also carries semantics when a child is removed from the relationship.
 
-Nhưng bulk delete:
+However, bulk delete:
 
 ```java
 entityManager.createQuery("""
@@ -661,11 +661,11 @@ entityManager.createQuery("""
     """).executeUpdate();
 ```
 
-không tải Customer và không thao tác collection `orders`. Nó không chạy orphanRemoval.
+does not load Customer and does not manipulate the `orders` collection. It does not run orphanRemoval.
 
-### Nếu muốn xóa cả parent lẫn child bằng bulk
+### If both parent and children must be deleted via bulk
 
-Có thể thực hiện hai bulk DELETE theo thứ tự:
+Two ordered bulk DELETEs can be executed:
 
 ```java
 entityManager.flush();
@@ -691,21 +691,21 @@ int deletedCustomers = entityManager.createQuery("""
 entityManager.clear();
 ```
 
-Ví dụ dùng subquery để chọn IDs thay vì join trực tiếp trong target DELETE. Cần kiểm tra JPQL grammar/provider thực, thứ tự FK, transaction và dữ liệu concurrent. Nếu PurchaseOrder còn có child entities khác, phải xử lý chúng trước theo FK. Nếu có database ON DELETE CASCADE, có thể không cần câu xóa child riêng.
+The example uses a subquery to select IDs rather than joining directly in the target DELETE. Verify actual JPQL grammar/provider support, FK ordering, transactions, and concurrent data. If `PurchaseOrder` has other child entities, handle them first per FKs. If database `ON DELETE CASCADE` exists, a separate child delete statement may be unnecessary.
 
-## 13. Giới hạn cú pháp JPQL bulk DML
+## 13. Syntax Limits of JPQL Bulk DML
 
-JPQL bulk UPDATE/DELETE không có đầy đủ khả năng của một SELECT thông thường:
+JPQL bulk UPDATE/DELETE does not have the full capabilities of a regular SELECT:
 
-- Target là một entity abstract schema type, không phải tên bảng vật lý.
-- Bulk DELETE không trả về entity objects.
-- Không chạy lifecycle callbacks/cascade như entity operations.
-- Không thể viết một JOIN tùy ý trực tiếp trong target DELETE như SQL có thể làm; subquery có thể được dùng trong WHERE theo grammar.
-- Bulk operations có semantics polymorphic: query nhắm tới entity type có thể áp dụng cho các subtype theo hierarchy.
-- Bulk DML không đồng bộ persistence context.
-- Optimistic locking không tự được thực hiện cho từng entity.
+- The target is an entity abstract schema type, not a physical table name.
+- Bulk DELETE does not return entity objects.
+- Does not run lifecycle callbacks/cascades like entity operations.
+- Cannot write arbitrary JOINs directly in the target DELETE as SQL may allow; subqueries can be used in WHERE per grammar.
+- Bulk operations have polymorphic semantics: queries targeting an entity type can apply to subtypes in a hierarchy.
+- Bulk DML does not synchronize the persistence context.
+- Optimistic locking is not automatically enforced per entity.
 
-Ví dụ subquery:
+Subquery example:
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -720,17 +720,17 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-SQL cụ thể do Hibernate/Dialect sinh có thể khác nhau. Đối với query phức tạp, kiểm tra SQL thực và execution plan trên DBMS đích.
+Exact SQL generated by Hibernate/Dialect may vary. For complex queries, inspect actual SQL and execution plans on the target DBMS.
 
-## 14. Inheritance làm bulk delete phức tạp hơn
+## 14. Inheritance Makes Bulk Delete More Complex
 
-Entity inheritance có thể ánh xạ thành một hoặc nhiều bảng:
+Entity inheritance can map to one or multiple tables:
 
-- `SINGLE_TABLE`: nhiều subtype nằm chung một bảng.
-- `JOINED`: bảng root và các bảng subclass.
-- `TABLE_PER_CLASS`: mỗi concrete class có bảng riêng.
+- `SINGLE_TABLE`: multiple subtypes share one table.
+- `JOINED`: root table and subclass tables.
+- `TABLE_PER_CLASS`: each concrete class has its own table.
 
-Khi chạy:
+When running:
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -741,14 +741,14 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Hibernate phải xóa đúng dữ liệu của các concrete entity theo mapping. Với `JOINED`, có thể phải xóa rows ở các bảng con và bảng cha theo thứ tự phù hợp. Với `TABLE_PER_CLASS`, query polymorphic có thể liên quan nhiều bảng concrete.
+Hibernate must delete data across concrete entities per the mapping. With `JOINED`, it may need to delete rows from subclass tables and the parent table in the right order. With `TABLE_PER_CLASS`, polymorphic queries can touch multiple concrete tables.
 
-**Một bulk JPQL DELETE không đảm bảo luôn là một SQL DELETE duy nhất.** Hibernate có thể dùng temporary ID table, CTE, nhiều DELETE statements hoặc chiến lược bulk mutation khác tùy Dialect/version.
+**A single bulk JPQL DELETE does not guarantee a single SQL DELETE.** Hibernate may use temporary ID tables, CTEs, multiple DELETE statements, or another bulk mutation strategy depending on Dialect/version.
 
-Ví dụ SQL khái niệm cho JOINED:
+Conceptual SQL for JOINED:
 
 ```sql
--- Pseudocode mô tả thứ tự cần thiết:
+-- Pseudocode describing required order:
 delete from card_payments
 where id in (...);
 
@@ -759,17 +759,17 @@ delete from payments
 where id in (...);
 ```
 
-Không dùng đoạn SQL trên như output cố định của Hibernate. Mục đích là thấy một entity-level bulk delete có thể trở thành nhiều physical table mutations.
+Do not treat the SQL above as fixed Hibernate output. The point is seeing how one entity-level bulk delete can turn into multiple physical table mutations.
 
-### Rủi ro khi đổi inheritance strategy
+### Risks when changing inheritance strategies
 
-Một query HQL vẫn có thể giữ nguyên trong source khi mapping đổi từ SINGLE_TABLE sang JOINED/TABLE_PER_CLASS, nhưng số câu SQL, lock footprint, temp table usage và execution plan có thể thay đổi lớn. Benchmark và integration tests phải được chạy lại sau thay đổi mapping.
+An HQL query can remain unchanged in source code when a mapping changes from `SINGLE_TABLE` to `JOINED`/`TABLE_PER_CLASS`, yet SQL counts, lock footprints, temporary table usage, and execution plans can change dramatically. Benchmarks and integration tests must be rerun after mapping changes.
 
-## 15. `@SQLDelete` và soft delete có làm bulk DELETE giống remove không?
+## 15. Do `@SQLDelete` and Soft Delete Make Bulk DELETE Behave Like remove?
 
-Hibernate có extension cho custom delete SQL, ví dụ `@SQLDelete`, thường dùng trong mapping để thay câu DELETE của entity lifecycle bằng một câu SQL tùy biến.
+Hibernate has extensions for custom delete SQL, such as `@SQLDelete`, often used in mappings to replace the entity-lifecycle DELETE statement with custom SQL.
 
-Ý tưởng:
+Idea:
 
 ```java
 @Entity
@@ -789,13 +789,13 @@ class Document {
 }
 ```
 
-Đây là mapping Hibernate-specific và SQL minh họa. Nếu entity có `@Version`, thứ tự placeholders, version predicate và row-count expectation phải được cấu hình đúng theo mapping/version.
+This is a Hibernate-specific mapping and illustrative SQL. If the entity has `@Version`, placeholder ordering, version predicates, and row-count expectations must be configured accurately for your mapping/version.
 
-**Không mặc định bulk JPQL DELETE sẽ chạy custom SQLDelete cho từng entity.** Bulk mutation có đường thực thi khác entity-by-entity. Behavior của `@SoftDelete` trong các Hibernate versions mới cũng có thể có xử lý riêng; cần xem tài liệu version cụ thể và test SQL thực.
+**Do not assume bulk JPQL DELETE runs custom SQLDelete per entity.** Bulk mutations follow a different execution path from entity-by-entity operations. Behavior of `@SoftDelete` in newer Hibernate versions can also have specific handling; check version-specific documentation and test actual SQL.
 
-### Nếu muốn bulk soft delete
+### If bulk soft delete is needed
 
-Có thể biểu diễn nghiệp vụ bằng bulk UPDATE:
+Express the business operation with a bulk UPDATE:
 
 ```java
 int affected = entityManager.createQuery("""
@@ -808,48 +808,48 @@ int affected = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Đây là UPDATE set-based, không phải DELETE. Nó vẫn:
+This is a set-based UPDATE, not a DELETE. It still:
 
-- Bỏ qua per-entity lifecycle callbacks.
-- Không tự đồng bộ managed entities.
-- Không tự chạy cascade REMOVE/orphanRemoval.
-- Không tự cập nhật audit fields/version theo entity lifecycle nếu không thiết kế rõ.
-- Cần kiểm tra filter/restriction và cache.
+- Bypasses per-entity lifecycle callbacks.
+- Does not auto-sync managed entities.
+- Does not auto-run REMOVE/orphanRemoval cascades.
+- Does not auto-update audit fields/versions per entity lifecycle unless explicitly designed.
+- Requires checking filters/restrictions and caches.
 
-Nếu soft delete là yêu cầu trung tâm, cần một chiến lược thống nhất cho single delete, bulk delete, native SQL và mọi write path.
+If soft delete is a core requirement, establish a unified strategy across single deletes, bulk deletes, native SQL, and all write paths.
 
-## 16. Bulk DELETE và auditing
+## 16. Bulk DELETE and Auditing
 
-Nhiều ứng dụng dùng lifecycle callback hoặc framework auditing để ghi lại ai xóa bản ghi, khi nào và vì sao.
+Many applications use lifecycle callbacks or auditing frameworks to record who deleted a record, when, and why.
 
-Ví dụ:
+Example:
 
 ```java
 @PreRemove
 void auditDelete() {
-    // Ghi nhận thông tin trước khi xóa.
+    // Record info before deletion.
 }
 ```
 
-Bulk DELETE không gọi callback này cho từng entity. Tương tự, các listener dựa trên Hibernate entity events không nhận một event remove bình thường cho từng row mà bulk DML tác động.
+Bulk DELETE does not call this callback per entity. Similarly, listeners based on Hibernate entity events do not receive normal per-row remove events for bulk DML.
 
-### Envers và bulk operations
+### Envers and bulk operations
 
-Hibernate Envers dựa trên event/lifecycle integration để ghi audit revisions cho entity changes. **Không giả định bulk HQL/JPQL DML được audit như hàng loạt entity operations**; bulk operations thường không tạo đầy đủ revision records như từng entity mutation. Nếu audit là yêu cầu bắt buộc, cần dùng cơ chế phù hợp đã được kiểm chứng cho phiên bản Envers/Hibernate, hoặc ghi audit rõ ràng qua DB trigger/bulk audit statement/service.
+Hibernate Envers relies on event/lifecycle integration to record audit revisions for entity changes. **Do not assume bulk HQL/JPQL DML is audited like a series of entity operations**; bulk operations typically do not generate full revision records like individual entity mutations. If auditing is mandatory, use a mechanism verified for your Envers/Hibernate version, or record audits explicitly via DB triggers/bulk audit statements/services.
 
-### Một số lựa chọn audit cho bulk delete
+### Audit options for bulk delete
 
-- **Database trigger:** audit mọi đường ghi ở DB, kể cả JDBC/native SQL; phải xem performance và schema ownership.
-- **Audit table qua INSERT ... SELECT:** lưu ID/metadata trước khi xóa, trong cùng transaction nếu DB hỗ trợ và query phù hợp.
-- **Outbox:** ghi event rows theo tập IDs/operation metadata rồi publish sau commit.
-- **Entity-by-entity remove:** nếu cần đầy đủ callback và audit theo từng entity.
-- **Explicit audit command:** ghi nhận thao tác nghiệp vụ ở service trước/sau bulk DML.
+- **Database trigger:** audits all DB write paths, including JDBC/native SQL; evaluate performance and schema ownership.
+- **Audit table via `INSERT ... SELECT`:** saves IDs/metadata before deletion inside the same transaction if DB supports it and queries fit.
+- **Outbox:** writes event rows by ID set/operation metadata and publishes after commit.
+- **Entity-by-entity remove:** when full per-entity callbacks and audits are needed.
+- **Explicit audit command:** records the business operation in the service before/after bulk DML.
 
-Không gửi event ra hệ thống ngoài trước commit mà không có idempotency/outbox, vì transaction có thể rollback sau khi event đã được phát.
+Do not send events to external systems before commit without idempotency/outbox, because transactions can roll back after the event is emitted.
 
-## 17. Bulk DELETE và Spring Data JPA
+## 17. Bulk DELETE and Spring Data JPA
 
-Spring Data JPA cung cấp annotation `@Modifying` để đánh dấu repository query là DML:
+Spring Data JPA provides `@Modifying` to mark a repository query as DML:
 
 ```java
 public interface CustomerRepository
@@ -864,11 +864,11 @@ public interface CustomerRepository
 }
 ```
 
-Method này thực hiện bulk delete. Nó không có semantics như gọi `repository.delete(customer)` trên từng entity.
+This method executes a bulk delete. It does not share semantics with calling `repository.delete(customer)` per entity.
 
-### `clearAutomatically` và `flushAutomatically`
+### `clearAutomatically` and `flushAutomatically`
 
-Spring Data JPA cho phép cấu hình:
+Spring Data JPA allows configuring:
 
 ```java
 @Modifying(
@@ -882,12 +882,12 @@ Spring Data JPA cho phép cấu hình:
 int deleteByStatus(@Param("status") String status);
 ```
 
-- `flushAutomatically = true` yêu cầu flush persistence context trước khi thực hiện modifying query.
-- `clearAutomatically = true` yêu cầu clear persistence context sau khi query.
-- Hai thuộc tính này mặc định thường là `false`.
-- `clearAutomatically` có phạm vi toàn bộ persistence context hiện tại, không chỉ các Customer bị xóa.
+- `flushAutomatically = true` requests flushing the persistence context before executing the modifying query.
+- `clearAutomatically = true` requests clearing the persistence context after the query.
+- Both attributes usually default to `false`.
+- `clearAutomatically` scopes to the entire current persistence context, not just deleted Customers.
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -906,31 +906,31 @@ public class CustomerCleanupService {
 }
 ```
 
-Annotation `@Modifying` không thay thế transaction boundary. Cần bảo đảm method chạy trong transaction phù hợp; nếu framework cấu hình transaction ở repository/service, hiểu rõ phạm vi đó.
+`@Modifying` does not replace transaction boundaries. Ensure the method runs inside an appropriate transaction; if the framework configures transactions on repositories/services, understand those boundaries clearly.
 
-### Cẩn thận khi dùng clearAutomatically
+### Caution when using clearAutomatically
 
-Nếu persistence context đang quản lý Order, User hoặc entity khác có pending changes, clear tự động sẽ detach cả chúng. `flushAutomatically` giúp đồng bộ các thay đổi trước query, nhưng không làm clear trở thành thao tác chỉ giới hạn cho Customer.
+If the persistence context manages Order, User, or other entities with pending changes, auto-clear detaches them too. `flushAutomatically` helps synchronize changes before the query, yet does not restrict clear to only Customer.
 
-Nếu method repository được gọi từ một service lớn, hãy tài liệu hóa side effect persistence-context hoặc cô lập bulk operation vào một unit of work riêng.
+If the repository method is called from a large service, document persistence-context side effects or isolate bulk operations in a separate unit of work.
 
-## 18. Spring Data: `deleteAll()` và `deleteAllInBatch()` không giống nhau
+## 18. Spring Data: `deleteAll()` and `deleteAllInBatch()` Are Not the Same
 
-Tên method dễ gây nhầm:
+Method names are easily confused:
 
-- `delete(entity)`: xóa một entity theo lifecycle qua EntityManager.
-- `deleteAll(Iterable<T>)`: thường đi qua việc xóa từng entity theo repository implementation.
-- `deleteAll()`: trong các implementation phổ biến có thể tải entities rồi xóa từng entity.
-- `deleteAllInBatch()`: thực hiện bulk delete.
-- `deleteAllByIdInBatch(ids)`: thực hiện bulk delete theo danh sách IDs trong các phiên bản hỗ trợ.
+- `delete(entity)`: deletes one entity via EntityManager lifecycle.
+- `deleteAll(Iterable<T>)`: usually loops over deleting each entity per repository implementation.
+- `deleteAll()`: in common implementations, can load entities and delete each entity.
+- `deleteAllInBatch()`: executes bulk delete.
+- `deleteAllByIdInBatch(ids)`: executes bulk delete by ID list in supported versions.
 
-Chi tiết implementation có thể thay đổi giữa Spring Data JPA versions. **Đọc implementation/tài liệu đúng version dự án** trước khi dựa vào số query hoặc lifecycle semantics.
+Implementation details can change across Spring Data JPA versions. **Read the implementation/docs for your exact project version** before relying on query counts or lifecycle semantics.
 
-Nếu cần cascade REMOVE, callback và auditing, tránh chọn method có hậu tố `InBatch` chỉ vì tên nghe nhanh hơn. Batch method có thể bỏ qua entity lifecycle tương tự bulk DML.
+If REMOVE cascade, callbacks, and auditing are required, avoid methods suffixed with `InBatch` just because the name sounds faster. Batch methods can bypass entity lifecycles similarly to bulk DML.
 
-## 19. Bulk DELETE có thể nhanh hơn ở đâu?
+## 19. Where Can Bulk DELETE Be Faster?
 
-Giả sử cần xóa 100.000 log rows đã hết hạn.
+Suppose 100,000 expired log rows must be deleted.
 
 ### Entity-by-entity
 
@@ -947,14 +947,14 @@ for (ActivityLog log : logs) {
 }
 ```
 
-Chi phí có thể gồm:
+Costs can include:
 
-- SELECT tải entity instances.
-- Memory cho persistence context và snapshots.
+- SELECT loading entity instances.
+- Memory for persistence context and snapshots.
 - Entity lifecycle/callback/cascade processing.
-- DELETE statements theo entity hoặc nhóm.
-- JDBC batching nếu mapping/configuration cho phép.
-- Dirty checking và action queue.
+- DELETE statements per entity or group.
+- JDBC batching if mapping/configuration permits.
+- Dirty checking and action queue overhead.
 
 ### Bulk DELETE
 
@@ -967,27 +967,27 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Chi phí có thể chỉ gồm một câu SQL set-based (hoặc chiến lược nhiều statement theo mapping/dialect), không cần hydrate 100.000 Java objects.
+Cost can be a single set-based SQL statement (or multi-statement strategy per mapping/dialect), without hydrating 100,000 Java objects.
 
-### Vì sao bulk thường hiệu quả hơn?
+### Why is bulk usually more efficient?
 
-Database tối ưu thao tác theo tập dữ liệu, tránh truyền hàng trăm nghìn IDs/objects qua JDBC và tránh ORM lifecycle overhead khi không cần.
+Databases optimize set-based operations, avoiding transferring hundreds of thousands of IDs/objects over JDBC and avoiding ORM lifecycle overhead when unneeded.
 
-Nhưng không có nghĩa bulk delete luôn rẻ:
+However, bulk delete is not always cheap:
 
-- Predicate thiếu index có thể scan nhiều dữ liệu.
-- Delete nhiều rows tạo nhiều WAL/redo/undo logs.
-- FK checks, triggers và cascades DB vẫn có chi phí.
-- Một transaction khổng lồ có thể giữ locks lâu, gây replication lag hoặc bloat.
-- Multi-table inheritance có thể cần temporary tables/CTE và nhiều statements.
-- Query cache/second-level cache cleanup có thể tốn chi phí.
-- Bulk operation có thể làm persistence context stale.
+- Unindexed predicates can scan massive amounts of data.
+- Deleting many rows generates large WAL/redo/undo logs.
+- FK checks, triggers, and DB cascades still incur cost.
+- One giant transaction can hold locks long, causing replication lag or bloat.
+- Multi-table inheritance may need temporary tables/CTEs and multiple statements.
+- Query cache/second-level cache cleanup can be costly.
+- Bulk operations can leave the persistence context stale.
 
-## 20. Xóa từng entity vẫn có thể dùng JDBC batching
+## 20. Per-Entity Deletion Can Still Use JDBC Batching
 
-Không nên so sánh “bulk = một query” với “entity remove = 100.000 round trips” như thể không có tối ưu trung gian.
+Do not compare "bulk = one query" against "entity remove = 100,000 round-trips" as if no middle ground existed.
 
-Hibernate có JDBC batching:
+Hibernate supports JDBC batching:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -996,34 +996,34 @@ hibernate.order_updates=true
 hibernate.order_deletes=true
 ```
 
-Các option hỗ trợ và tên property cần xác nhận theo Hibernate version; Hibernate có khả năng ordering/batching cho một số mutation actions. Khi xóa nhiều entity cùng loại, Hibernate có thể gom các DELETE có cùng SQL shape thành batch tùy cấu hình, driver và mapping.
+Supported options and property names must be verified for your Hibernate version; Hibernate can order/batch certain mutation actions. When deleting many entities of the same type, Hibernate can group DELETEs with the same SQL shape into batches depending on configuration, driver, and mapping.
 
-Tuy vậy, entity-by-entity vẫn phải thực hiện các semantics ORM:
+Still, entity-by-entity must perform ORM semantics:
 
-- Cascade.
-- Callback/listener.
-- Version check.
+- Cascades.
+- Callbacks/listeners.
+- Version checks.
 - Lifecycle action planning.
-- Có thể cần tải entity trước.
+- Possibly loading entities beforehand.
 
-Batching giảm round trips nhưng **không biến entity removal thành bulk JPQL semantics**, cũng không loại bỏ chi phí hydrate/managed state.
+Batching reduces round-trips, yet **does not turn entity removal into bulk JPQL semantics**, nor does it eliminate hydration/managed-state costs.
 
-### So sánh thực tế
+### Practical comparison
 
-| Tiêu chí | Remove từng entity + JDBC batch | Bulk DML |
+| Criterion | Per-entity remove + JDBC batch | Bulk DML |
 |---|---|---|
-| Hydrate entity | Thường có | Không cần |
-| Callback/cascade ORM | Có theo mapping | Không |
-| Version check từng entity | Có thể | Không tự động |
-| Batch statements | Có nếu cùng SQL shape và cấu hình | Một statement set-based thường không cần JDBC batch; multi-table strategy có thể khác |
-| Memory | Có thể cao nếu không clear theo batch | Thường thấp hơn |
-| SQL count | Có thể nhiều nhưng batched | Thường ít hơn |
-| Audit từng entity | Có cơ hội | Cần cơ chế khác |
-| Relationship semantics | ORM-managed | Phải tự đảm bảo qua SQL/FK |
+| Hydrate entities | Usually yes | Not needed |
+| ORM callbacks/cascades | Yes, per mapping | No |
+| Per-entity version checks | Possible | Not automatic |
+| Batch statements | Yes, if same SQL shape and configured | Set-based single statement usually needs no JDBC batch; multi-table strategies may differ |
+| Memory | Can be high unless cleared in batches | Usually lower |
+| SQL count | Potentially many, though batched | Usually fewer |
+| Per-entity audit | Has opportunity | Requires another mechanism |
+| Relationship semantics | ORM-managed | Must be ensured via SQL/FKs |
 
-## 21. Xử lý số lượng lớn mà vẫn cần entity lifecycle
+## 21. Processing Large Volumes While Still Requiring Entity Lifecycle
 
-Nếu cần cascade, callback hoặc version checking nhưng có hàng trăm nghìn entities, có thể xử lý từng chunk:
+If cascades, callbacks, or version checking are required across hundreds of thousands of entities, process in chunks:
 
 ```java
 int batchSize = 100;
@@ -1071,24 +1071,24 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Đây là code khung. Transaction strategy, dữ liệu mới được thêm trong lúc chạy và rollback semantics cần thiết kế. Nếu mỗi chunk commit riêng, thao tác không còn atomic toàn bộ; cần idempotency và khả năng resume.
+This is skeleton code. Transaction strategy, newly inserted data during execution, and rollback semantics must be designed. If committing each chunk individually, the operation is no longer atomic as a whole; idempotency and resumability are needed.
 
-Một lỗi phổ biến là dùng offset pagination trên tập dữ liệu đang bị xóa. Sau khi xóa chunk đầu, vị trí offset của rows còn lại thay đổi, dễ bỏ sót dữ liệu. Keyset theo ID như ví dụ trên thường dễ kiểm soát hơn, nếu điều kiện và thứ tự khóa ổn định.
+A common mistake is using offset pagination on a dataset actively being deleted. After deleting the first chunk, offsets of remaining rows shift, easily skipping data. Keyset pagination by ID as shown above is usually easier to control, provided conditions and key ordering are stable.
 
-### Clear sau mỗi chunk
+### Clear after each chunk
 
-Sau flush/clear:
+After flush/clear:
 
-- Các entities trong chunk đã được xử lý và trở thành detached.
-- Persistence context được giải phóng managed state.
-- Những Java references còn giữ ở list/biến có thể vẫn tồn tại đến khi scope kết thúc/GC.
-- Transaction hiện tại vẫn tiếp tục nếu chưa commit.
+- Entities in the chunk have been processed and become detached.
+- The persistence context is freed of managed state.
+- Java references still held in lists/variables may stay alive until scope exits/GC.
+- The current transaction continues until commit.
 
-Đây là cách giữ semantics entity lifecycle với bộ nhớ có giới hạn, đổi lại vẫn tốn chi phí tải entity và callback.
+This keeps entity lifecycle semantics within bounded memory, at the cost of entity loading and callbacks.
 
-## 22. Bulk DELETE theo IDs và giới hạn parameter
+## 22. Bulk DELETE by IDs and Parameter Limits
 
-Một cách thường dùng là lấy IDs rồi xóa theo nhóm:
+A common pattern is fetching IDs and deleting in groups:
 
 ```java
 List<Long> ids = ...;
@@ -1101,20 +1101,20 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Cách này có thể hữu ích khi đã chọn tập ID theo điều kiện phức tạp hoặc muốn xử lý theo chunk. Nhưng lưu ý:
+This helps when IDs are selected via complex criteria or processed in chunks. However, note:
 
-- DBMS có giới hạn số bind parameters trong một statement.
-- Danh sách lớn có thể cần chia batch.
-- Empty list trong `IN` có semantics/provider differences; xử lý trước khi chạy.
-- Query plan có thể thay đổi theo kích thước danh sách.
-- Rows có thể đã bị xóa/cập nhật bởi transaction khác trước khi câu DELETE chạy.
-- Bulk delete theo IDs vẫn bỏ qua entity lifecycle và version check tự động.
+- DBMSs limit the number of bind parameters per statement.
+- Large lists may need batching.
+- Empty lists in `IN` have provider/dialect differences; guard before running.
+- Query plans may change with list size.
+- Rows may be deleted/updated by another transaction before the DELETE runs.
+- Bulk delete by IDs still bypasses entity lifecycles and automatic version checks.
 
-Với hàng triệu IDs, cân nhắc temporary table, staging table, join delete native SQL hoặc DB-specific bulk strategy thay vì bind danh sách quá lớn.
+For millions of IDs, consider temporary tables, staging tables, native SQL join deletes, or DB-specific bulk strategies instead of binding overly large lists.
 
-## 23. Database constraints quyết định thứ tự xóa
+## 23. Database Constraints Dictate Deletion Order
 
-Nếu bảng con có FK không cascade:
+If a child table has an un-cascaded FK:
 
 ```sql
 alter table purchase_orders
@@ -1123,14 +1123,14 @@ foreign key (customer_id)
 references customers(id);
 ```
 
-Xóa Customer trước khi xóa PurchaseOrder có thể bị DB từ chối:
+Deleting Customer before PurchaseOrder can be rejected by the DB:
 
 ```sql
 delete from customers where status = 'INACTIVE';
--- Có thể lỗi FK nếu còn purchase_orders tham chiếu.
+-- Possible FK error if purchase_orders still reference them.
 ```
 
-Bulk delete cần đảm bảo thứ tự:
+Bulk delete must enforce order:
 
 ```sql
 delete from purchase_orders
@@ -1144,43 +1144,43 @@ delete from customers
 where status = 'INACTIVE';
 ```
 
-Câu SQL trên mang tính minh họa; cú pháp subquery/optimizer và lock behavior tùy DBMS. Cả hai câu cần chạy trong transaction nếu yêu cầu all-or-nothing.
+The SQL above is illustrative; subquery syntax/optimizer plans and locking depend on the DBMS. Both statements must run in a transaction if all-or-nothing is required.
 
-### FK cascade có thể đơn giản hơn
+### FK cascade can simplify things
 
-Nếu domain cho phép child rows bị xóa vật lý cùng parent, FK `ON DELETE CASCADE` có thể giảm số câu SQL ở ứng dụng và bảo vệ mọi đường ghi. Nhưng nếu child cần audit callback, giữ lại lịch sử hoặc có lifecycle độc lập, DB cascade có thể không phù hợp.
+If the domain allows child rows to be physically deleted alongside the parent, FK `ON DELETE CASCADE` can reduce SQL statements in the application and protect all write paths. However, if children need audit callbacks, history retention, or independent lifecycles, DB cascade may be unsuitable.
 
-### RESTRICT/NO ACTION là một bảo vệ hữu ích
+### RESTRICT/NO ACTION is a useful safeguard
 
-Nếu child không được phép tồn tại độc lập hoặc phải được xử lý theo quy trình nghiệp vụ, FK restrict giúp database ngăn parent bị xóa sai. Đừng bỏ constraint chỉ để bulk delete chạy qua.
+If children must not exist independently or must be processed by a business workflow, FK restrict lets the database prevent invalid parent deletion. Do not drop constraints just to push bulk deletes through.
 
-## 24. Bulk DELETE và second-level/query cache
+## 24. Bulk DELETE and Second-Level/Query Caches
 
-Hibernate có thể sử dụng:
+Hibernate may use:
 
-- First-level cache/persistence context theo Session.
-- Second-level entity/collection cache theo SessionFactory.
-- Query cache nếu bật.
+- First-level cache/persistence context per Session.
+- Second-level entity/collection caches per SessionFactory.
+- Query cache if enabled.
 
-Bulk HQL/JPQL tác động trực tiếp database, nhưng Hibernate biết một số query spaces/tables liên quan để thực hiện cache cleanup/invalidation theo cơ chế provider. **Phạm vi và cách invalidation phụ thuộc Hibernate version, cache provider, mapping và loại query.**
+Bulk HQL/JPQL affects the database directly, yet Hibernate knows some related query spaces/tables to perform cache cleanup/invalidation per provider mechanisms. **Scope and invalidation behavior depend on Hibernate version, cache provider, mappings, and query type.**
 
-Điều chắc chắn cần ghi nhớ:
+Things to keep in mind:
 
-- First-level persistence context không tự đồng bộ entity instances đã load.
-- Không giả định mọi object/collection ở L1 sẽ tự chuyển thành removed.
-- Native SQL có thể không cung cấp đủ metadata query spaces cho Hibernate; cache synchronization cần được cấu hình rõ.
-- Database-side cascade có thể xóa rows ở bảng khác mà ORM không quan sát từng entity.
-- Query cache/entity cache behavior phải được kiểm chứng nếu bulk/native delete chạy trong hệ thống có L2 cache.
+- The first-level persistence context does not auto-sync already-loaded entity instances.
+- Do not assume objects/collections in L1 automatically turn removed.
+- Native SQL may not supply sufficient query space metadata to Hibernate; cache synchronization must be configured explicitly.
+- Database-side cascade can delete rows in other tables without the ORM observing individual entities.
+- Query/entity cache behavior must be verified if bulk/native deletes run in a system with L2 cache enabled.
 
-### Native query và synchronized query spaces
+### Native queries and synchronized query spaces
 
-Với Hibernate native API, một native mutation query có thể khai báo synchronized entity/query spaces bằng API phù hợp, để provider biết bảng nào bị ảnh hưởng cho flush/cache cleanup. Nếu không, cân nhắc flush và cache eviction thủ công theo contract Hibernate version.
+With Hibernate native APIs, a native mutation query can declare synchronized entity/query spaces via the appropriate API so the provider knows which tables are affected for flushing/cache cleanup. Otherwise, consider manual flushing and cache eviction per your Hibernate version contract.
 
-Không dùng `EntityManager.clear()` như một lệnh xóa L2 cache; nó chỉ dọn persistence context hiện tại.
+Do not use `EntityManager.clear()` as a command to clear L2 cache; it only clears the current persistence context.
 
-## 25. Native SQL DELETE khác bulk JPQL ở đâu?
+## 25. Where Does Native SQL DELETE Differ from Bulk JPQL?
 
-JPQL/HQL bulk DML vẫn đi qua Hibernate query translator, nên Hibernate hiểu entity type và một phần query spaces/mapping. Native SQL:
+JPQL/HQL bulk DML still passes through Hibernate's query translator, so Hibernate understands entity types and some query spaces/mappings. Native SQL:
 
 ```java
 int deleted = entityManager.createNativeQuery("""
@@ -1191,24 +1191,24 @@ int deleted = entityManager.createNativeQuery("""
     .executeUpdate();
 ```
 
-đi thẳng theo SQL do ứng dụng cung cấp. Lợi ích:
+goes straight through using application-supplied SQL. Benefits:
 
-- Dùng cú pháp DBMS-specific.
-- Có thể tận dụng CTE, RETURNING, hints hoặc chiến lược riêng.
-- Kiểm soát trực tiếp schema/table/column.
-- Có thể phù hợp với dữ liệu lớn hoặc query optimizer cụ thể.
+- Uses DBMS-specific syntax.
+- Can leverage CTEs, RETURNING, hints, or specialized strategies.
+- Direct control over schemas/tables/columns.
+- Can suit large datasets or specific query optimizers.
 
-Nhưng trách nhiệm tăng lên:
+However, responsibilities increase:
 
-- SQL phụ thuộc DBMS.
-- Không có cascade entity lifecycle.
-- Không gọi entity callbacks.
-- Persistence context có thể stale.
-- Hibernate có thể cần metadata query spaces/synchronization.
-- Cache invalidation và transaction phải được quản lý.
-- DDL/column naming không tự theo entity mapping nếu mapping đổi.
+- SQL is DBMS-dependent.
+- No entity lifecycle cascades.
+- No entity callbacks invoked.
+- Persistence context can become stale.
+- Hibernate may need query space/synchronization metadata.
+- Cache invalidation and transactions must be managed.
+- DDL/column naming does not automatically follow entity mapping changes.
 
-### Ví dụ PostgreSQL DELETE ... RETURNING
+### PostgreSQL DELETE ... RETURNING example
 
 ```sql
 delete from activity_logs
@@ -1216,13 +1216,13 @@ where created_at < ?
 returning id;
 ```
 
-PostgreSQL hỗ trợ `RETURNING`; DB khác có cú pháp/khả năng khác. JPA native mutation API chuẩn không cung cấp một contract portable cho mọi dạng result-returning DML. Nếu cần IDs bị xóa, dùng Hibernate native API/driver cụ thể hoặc thiết kế select + delete có transaction phù hợp.
+PostgreSQL supports `RETURNING`; other DBs have different syntax/capabilities. Standard JPA native mutation APIs do not provide a portable contract for all forms of result-returning DML. If deleted IDs are needed, use Hibernate native/driver-specific APIs or design a select + delete inside an appropriate transaction.
 
-## 26. Bulk delete và filters/restrictions
+## 26. Bulk Delete and Filters/Restrictions
 
-Entity có thể sử dụng Hibernate-specific restrictions/filters hoặc các cơ chế soft-delete. Không nên mặc định điều kiện áp dụng cho SELECT cũng tự động bảo vệ mọi bulk DELETE.
+Entities may use Hibernate-specific restrictions/filters or soft-delete mechanisms. Do not assume conditions applied to SELECTs automatically protect every bulk DELETE.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 @Entity
@@ -1234,9 +1234,9 @@ class Document {
 }
 ```
 
-`@SQLRestriction` là restriction SQL cố định trong các đường tải entity phù hợp. Bulk HQL/JPQL, native SQL, loader và custom SQL có thể có semantics khác tùy Hibernate version và query translation.
+`@SQLRestriction` is a static SQL restriction on eligible entity loading paths. Bulk HQL/JPQL, native SQL, loaders, and custom SQL can have different semantics depending on Hibernate version and query translation.
 
-Nếu query bulk xóa theo tenant hoặc trạng thái active, hãy viết **predicate rõ ràng trong chính DML** và kiểm tra SQL thực:
+If a bulk query deletes by tenant or active status, write **explicit predicates in the DML itself** and inspect the actual SQL:
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -1250,17 +1250,17 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Không coi entity filter/restriction là authorization duy nhất. Với tenant isolation, dùng tenant-aware query/service policy và cơ chế bảo vệ DB phù hợp; native SQL phải tự áp dụng predicate.
+Do not treat entity filters/restrictions as sole authorization. For tenant isolation, use tenant-aware query/service policies and appropriate DB protections; native SQL must apply predicates manually.
 
-## 27. Inheritance làm bulk delete phức tạp hơn
+## 27. Inheritance Makes Bulk Delete More Complex
 
-Entity inheritance có thể ánh xạ thành một hoặc nhiều bảng:
+Entity inheritance can map to one or multiple tables:
 
-- `SINGLE_TABLE`: nhiều subtype nằm chung một bảng.
-- `JOINED`: bảng root và các bảng subclass.
-- `TABLE_PER_CLASS`: mỗi concrete class có bảng riêng.
+- `SINGLE_TABLE`: multiple subtypes share one table.
+- `JOINED`: root table and subclass tables.
+- `TABLE_PER_CLASS`: each concrete class has its own table.
 
-Khi chạy:
+When running:
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -1271,14 +1271,14 @@ int deleted = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Hibernate phải xóa đúng dữ liệu của các concrete entity theo mapping. Với `JOINED`, có thể phải xóa rows ở các bảng con và bảng cha theo thứ tự phù hợp. Với `TABLE_PER_CLASS`, query polymorphic có thể liên quan nhiều bảng concrete.
+Hibernate must delete data across concrete entities per the mapping. With `JOINED`, it may need to delete rows from subclass tables and the parent table in the right order. With `TABLE_PER_CLASS`, polymorphic queries can touch multiple concrete tables.
 
-**Một bulk JPQL DELETE không đảm bảo luôn là một SQL DELETE duy nhất.** Hibernate có thể dùng temporary ID table, CTE, nhiều DELETE statements hoặc chiến lược bulk mutation khác tùy Dialect/version.
+**A single bulk JPQL DELETE does not guarantee a single SQL DELETE.** Hibernate may use temporary ID tables, CTEs, multiple DELETE statements, or another bulk mutation strategy depending on Dialect/version.
 
-Ví dụ SQL khái niệm cho JOINED:
+Conceptual SQL for JOINED:
 
 ```sql
--- Pseudocode mô tả thứ tự cần thiết:
+-- Pseudocode describing required order:
 delete from card_payments
 where id in (...);
 
@@ -1289,11 +1289,11 @@ delete from payments
 where id in (...);
 ```
 
-Không dùng đoạn SQL trên như output cố định của Hibernate. Mục đích là thấy một entity-level bulk delete có thể trở thành nhiều physical table mutations.
+Do not treat the SQL above as fixed Hibernate output. The point is seeing how one entity-level bulk delete can turn into multiple physical table mutations.
 
-## 28. Soft delete và bulk operation: quyết định riêng
+## 28. Soft Delete and Bulk Operations: A Separate Decision
 
-Nếu dữ liệu phải giữ lại vì audit/compliance, xóa vật lý không phù hợp. Có thể dùng cột:
+If data must be kept for audit/compliance, physical deletion is inappropriate. A column can be used:
 
 ```sql
 alter table customers
@@ -1313,9 +1313,9 @@ class Customer {
 }
 ```
 
-Xóa từng entity có thể dùng Hibernate soft delete mapping hoặc custom lifecycle update theo ORM support.
+Per-entity deletion can use Hibernate soft-delete mappings or custom lifecycle updates per ORM support.
 
-Bulk soft delete có thể là:
+Bulk soft delete might be:
 
 ```java
 int changed = entityManager.createQuery("""
@@ -1329,28 +1329,28 @@ int changed = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Đây là bulk UPDATE; nó không chạy callback remove/cascade. Nếu cần soft-delete child records, phải thiết kế cascade logic riêng bằng query, DB trigger hoặc entity lifecycle.
+This is a bulk UPDATE; it does not run remove callbacks or cascades. If child records must also be soft-deleted, design separate cascade logic via queries, DB triggers, or entity lifecycles.
 
-### Unique constraint và soft delete
+### Unique constraints and soft delete
 
-Nếu `email` có unique constraint toàn bảng, một Customer đã soft-deleted vẫn giữ email. Muốn tái sử dụng email có thể cần partial unique index (nếu DBMS hỗ trợ) hoặc thiết kế key khác. Bulk soft delete không tự giải quyết uniqueness.
+If `email` has a table-wide unique constraint, a soft-deleted Customer still holds that email. Reusing emails may require a partial unique index (if supported by DBMS) or a different key design. Bulk soft delete does not automatically solve uniqueness.
 
-### Audit và restore
+### Audit and restore
 
-Cần xác định:
-- Ai thực hiện soft delete?
-- Khi nào?
-- Có lý do xóa?
-- Có thể restore không?
-- Child entities có bị soft-delete theo không?
-- Unique keys được xử lý ra sao?
-- Bulk operation có ghi audit cho từng ID hay chỉ một operation-level event?
+Determine:
+- Who performed the soft delete?
+- When?
+- What is the deletion reason?
+- Can it be restored?
+- Are child entities soft-deleted along with it?
+- How are unique keys handled?
+- Does the bulk operation record an audit per ID or one operation-level event?
 
-Nếu cần audit từng row, tạo audit data trong cùng transaction bằng cơ chế rõ ràng.
+If per-row auditing is needed, create audit data inside the same transaction via an explicit mechanism.
 
-## 29. Delete theo batch: một transaction hay nhiều transaction?
+## 29. Batched Deletion: One Transaction or Multiple Transactions?
 
-Khi xóa hàng triệu rows, một bulk DELETE duy nhất có thể giữ locks và transaction log lớn trong thời gian dài. Có thể chia thành các chunk bằng query phù hợp DBMS, ví dụ lấy một nhóm IDs theo keyset rồi xóa:
+When deleting millions of rows, a single bulk DELETE can hold locks and large transaction logs for a long time. It can be split into chunks via DBMS-appropriate queries—for example, selecting a group of IDs by keyset and deleting:
 
 ```sql
 delete from activity_logs
@@ -1364,39 +1364,39 @@ where id in (
 );
 ```
 
-Đây là SQL minh họa; cú pháp giới hạn rows trong subquery khác giữa DBMS. Một chiến lược khác là lấy IDs bằng SELECT rồi bulk delete theo từng nhóm.
+This is illustrative SQL; subquery row-limiting syntax varies across DBMSs. Another strategy is selecting IDs and bulk deleting per group.
 
-### Một transaction cho tất cả chunks
+### One transaction for all chunks
 
-Ưu điểm:
-- Atomicity toàn bộ nếu transaction commit.
-- Lỗi ở chunk sau có thể rollback cả operation.
+Pros:
+- Overall atomicity if the transaction commits.
+- Errors in a later chunk can roll back the whole operation.
 
-Nhược điểm:
-- Transaction dài.
-- Lock/log/undo retention cao.
-- Connection bị giữ lâu.
-- Replication/cleanup có thể bị ảnh hưởng.
+Cons:
+- Long transactions.
+- High lock/log/undo retention.
+- Connections held long.
+- Replication/cleanup can be impacted.
 
-### Một transaction cho mỗi chunk
+### One transaction per chunk
 
-Ưu điểm:
-- Giảm thời gian giữ lock và lượng dữ liệu pending trong một transaction.
-- Có thể retry/resume từng chunk.
-- Dễ giới hạn load.
+Pros:
+- Reduces lock duration and pending data volume per transaction.
+- Can retry/resume per chunk.
+- Easy to throttle load.
 
-Nhược điểm:
-- Không còn atomicity toàn bộ.
-- Nếu lỗi giữa chừng, một phần dữ liệu đã xóa.
-- Cần checkpoint, idempotency và monitoring tiến trình.
+Cons:
+- Loses overall atomicity.
+- On mid-run errors, part of the data is already deleted.
+- Requires checkpointing, idempotency, and progress monitoring.
 
-Chọn dựa trên nghiệp vụ. Nếu cleanup có thể chạy lại an toàn, chunk commit riêng thường là ứng viên tốt. Nếu yêu cầu “hoặc xóa tất cả hoặc không xóa gì”, transaction lớn hoặc chiến lược staging/partitioning phù hợp hơn.
+Choose based on business requirements. If cleanup can safely re-run, per-chunk commits are usually good candidates. If rules demand "delete all or delete nothing," a single large transaction or staging/partitioning strategies fit better.
 
-## 30. Partitioning/retention có thể tốt hơn DELETE hàng triệu rows
+## 30. Partitioning/Retention Can Beat Deleting Millions of Rows
 
-Với bảng event/log theo thời gian, nếu DBMS hỗ trợ partitioning và dữ liệu hết hạn theo partition, **drop/detach partition** có thể hiệu quả hơn DELETE từng row.
+For time-based event/log tables, if the DBMS supports partitioning and data expires by partition, **dropping/detaching partitions** can be far more efficient than deleting rows individually.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
 activity_logs
@@ -1406,13 +1406,13 @@ activity_logs
   └── partition_2026_04
 ```
 
-Khi retention hết hạn, có thể detach/drop partition cũ theo DBMS. Điều này là DDL/administrative operation, không phải entity lifecycle delete; có thể có locking, FK, index và replication implications riêng.
+When retention expires, old partitions can be detached/dropped per DBMS capabilities. This is a DDL/administrative operation, not entity-lifecycle deletion; it carries its own locking, FK, index, and replication implications.
 
-Hibernate không tự biến `delete from ActivityLog` thành drop partition. Đây là một chiến lược database-level cần migration/operations rõ.
+Hibernate does not automatically turn `delete from ActivityLog` into dropping a partition. This is a database-level strategy requiring explicit migrations/operations.
 
-## 31. Một mẫu entity-by-entity delete có cascade
+## 31. An Entity-by-Entity Delete Pattern with Cascade
 
-Ví dụ muốn xóa Customer cùng orders, đồng thời chạy callbacks/audit:
+Example deleting Customer with orders while running callbacks/audits:
 
 ```java
 @Transactional
@@ -1430,13 +1430,13 @@ public void deleteCustomerWithOrders(Long customerId) {
 }
 ```
 
-Giả định mapping có cascade REMOVE đúng với domain và FK schema không mâu thuẫn. Khi flush, Hibernate xử lý lifecycle/cascade và phát SQL theo thứ tự phù hợp.
+Assumes the mapping has REMOVE cascade matching the domain and DB FK schemas do not conflict. On flush, Hibernate handles lifecycles/cascades and emits SQL in an appropriate order.
 
-Nếu cần audit child, callback có thể được gọi theo lifecycle; nhưng callback không phải nơi tốt để thực hiện HTTP calls hoặc side effects không thể rollback. Ghi audit/outbox trong transaction thường đáng tin cậy hơn.
+If child auditing is needed, callbacks can fire per lifecycle; yet callbacks are poor places for HTTP calls or non-rollbackable side effects. Writing audit/outbox records inside the transaction is usually more reliable.
 
-## 32. Một mẫu bulk delete có child rows
+## 32. A Bulk Delete Pattern with Child Rows
 
-Nếu domain cho phép xóa vật lý nhiều Customer và orders, có thể viết rõ thứ tự:
+If the domain permits physically deleting multiple Customers and orders, ordering can be written explicitly:
 
 ```java
 @Transactional
@@ -1467,13 +1467,13 @@ public int deleteInactiveCustomers() {
 }
 ```
 
-Đoạn này minh họa thứ tự FK và stale context. Cần kiểm tra JPQL grammar/provider thực, indexes và dữ liệu concurrent. Nếu PurchaseOrder còn có child entities khác, phải xử lý chúng trước theo FK. Nếu có database ON DELETE CASCADE, có thể không cần câu xóa child riêng.
+This illustrates FK ordering and stale context handling. Check actual JPQL grammar/provider support, indexes, and concurrent data. If `PurchaseOrder` has other child entities, process them first per FKs. If database `ON DELETE CASCADE` exists, a separate child delete statement may be unnecessary.
 
-Nếu cần audit, thêm audit operation phù hợp; không trông chờ callbacks.
+If auditing is needed, add appropriate audit operations; do not expect callbacks.
 
-## 33. Bulk delete và audit/event theo tập IDs
+## 33. Bulk Delete and Per-ID Audits/Events
 
-Nếu cần audit cho từng row nhưng muốn tránh hydrate entity, có thể dùng một thao tác audit set-based trong cùng transaction. Một cách DB-specific:
+If per-row auditing is needed while avoiding entity hydration, a set-based audit operation can run in the same transaction. A DB-specific approach:
 
 ```sql
 insert into customer_delete_audit (
@@ -1492,41 +1492,41 @@ delete from customers
 where status = 'INACTIVE';
 ```
 
-Hai câu phải chạy trong cùng transaction để audit và delete nhất quán. Cú pháp thời gian và SQL dialect có thể khác nhau. Nếu cần child audit, phải đưa child IDs vào cùng chiến lược.
+Both statements must run in the same transaction so audit and delete stay consistent. Timestamp syntax and SQL dialects may vary. If child audits are needed, include child IDs in the same strategy.
 
-### Đừng phát event trước commit
+### Do not publish events before commit
 
-Nếu service gửi message “Customer deleted” ra broker rồi database transaction rollback, hệ thống ngoài sẽ tin một sự kiện chưa xảy ra. Dùng outbox:
+If a service sends a "Customer deleted" message to a broker and the database transaction rolls back, external systems will believe an event occurred when it did not. Use an outbox:
 
-1. Ghi audit/outbox rows cùng transaction.
-2. Bulk delete.
+1. Write audit/outbox rows in the same transaction.
+2. Execute bulk delete.
 3. Commit.
-4. Publisher đọc outbox và gửi event.
-5. Consumer xử lý idempotent.
+4. Publisher reads outbox and sends events.
+5. Consumer processes idempotently.
 
-Bulk DML không tự tạo domain event cho từng entity; application phải định nghĩa event contract.
+Bulk DML does not automatically generate per-entity domain events; the application must define event contracts.
 
-## 34. Bulk delete và database triggers
+## 34. Bulk Delete and Database Triggers
 
-Bulk SQL vẫn chạy qua DBMS, nên các trigger database được định nghĩa phù hợp có thể chạy theo semantics của DBMS.
+Bulk SQL still executes via the DBMS, so properly defined database triggers can fire per DBMS semantics.
 
-Điều này khác callback Hibernate:
+This differs from Hibernate callbacks:
 
-| Cơ chế | Entity remove | Bulk JPQL/HQL | Native SQL/JDBC |
+| Mechanism | Entity remove | Bulk JPQL/HQL | Native SQL/JDBC |
 |---|---|---|---|
-| JPA `@PreRemove` | Có | Không | Không |
-| Hibernate entity event listener | Có theo lifecycle | Không phải per-entity event | Không |
-| DB DELETE trigger | Có nếu SQL DELETE được phát | Có nếu câu DELETE chạm bảng | Có |
-| FK ON DELETE CASCADE | Có nếu parent DELETE thực sự xảy ra | Có | Có |
-| Java service audit | Tùy code gọi | Phải gọi riêng | Phải gọi riêng |
+| JPA `@PreRemove` | Yes | No | No |
+| Hibernate entity event listener | Yes, per lifecycle | Not per-entity events | No |
+| DB DELETE trigger | Yes, if SQL DELETE runs | Yes, if DELETE touches table | Yes |
+| FK ON DELETE CASCADE | Yes, if parent DELETE actually runs | Yes | Yes |
+| Java service audit | Depends on calling code | Must call explicitly | Must call explicitly |
 
-Nếu cần audit mọi đường ghi bất kể writer nào, database trigger có thể phù hợp hơn callback. Nhưng trigger có thể làm side effects khó quan sát trong Java, ảnh hưởng throughput và tăng phụ thuộc DBMS.
+If auditing every write path regardless of writer is required, database triggers may fit better than callbacks. However, triggers can make side effects hard to observe in Java, affect throughput, and increase DBMS coupling.
 
-## 35. Lưu ý về SQL ordering và FK constraints
+## 35. Notes on SQL Ordering and FK Constraints
 
-Hibernate entity remove thường lên lịch các actions và có thể sắp xếp thứ tự DELETE theo mapping/dependency để tránh vi phạm FK. Với bulk DML, ứng dụng tự viết các thao tác set-based và phải bảo đảm thứ tự phù hợp với schema.
+Hibernate entity remove normally schedules actions and can sort DELETEs by mapping/dependencies to avoid FK violations. With bulk DML, the application writes set-based operations itself and must ensure ordering complies with the schema.
 
-Ví dụ:
+Example:
 
 ```text
 Customer
@@ -1534,7 +1534,7 @@ Customer
         └── OrderLine
 ```
 
-Nếu không có DB cascade:
+Without DB cascade:
 
 ```sql
 delete from order_lines
@@ -1547,15 +1547,15 @@ delete from customers
 where status = 'INACTIVE';
 ```
 
-Nếu xóa parent trước, DB có thể báo FK violation. Đừng dựa vào thứ tự các JPQL bulk statements tự được Hibernate sắp xếp như entity action queue; chúng được thực thi theo thứ tự query mà ứng dụng gọi.
+If deleting parent first, the DB may raise an FK violation. Do not rely on JPQL bulk statement order being automatically re-sorted by Hibernate like an entity action queue; they execute in the order the application invokes the queries.
 
-## 36. Xóa entity có version và bulk delete theo version
+## 36. Deleting Versioned Entities and Bulk Delete with Version
 
-Khi entity removal qua ORM, versioned entity thường có điều kiện version trong DELETE để phát hiện stale state.
+During ORM entity removal, versioned entities normally include a version predicate in DELETE to detect stale state.
 
-Bulk delete bỏ qua cơ chế đó. Nếu cần bảo vệ một tập ID theo version đã đọc, có thể dùng query theo cặp ID/version, nhưng JPQL bulk query không tự cung cấp một danh sách tuple portable đơn giản cho mọi use case.
+Bulk delete bypasses that mechanism. If a set of IDs must be protected by previously read versions, queries can filter by ID/version pairs, though JPQL bulk queries do not offer a simple portable tuple-list construct for all use cases.
 
-Một pattern cho một entity:
+A pattern for a single entity:
 
 ```java
 int deleted = entityManager.createQuery("""
@@ -1572,17 +1572,17 @@ if (deleted == 0) {
 }
 ```
 
-Nếu xóa nhiều entities và cần optimistic validation từng row, entity-by-entity removal có thể phù hợp hơn. Hoặc dùng staging table chứa IDs + expected versions rồi native SQL join/delete theo DBMS. Chọn theo yêu cầu consistency.
+If deleting multiple entities requiring per-row optimistic validation, entity-by-entity removal may fit better. Or use a staging table holding IDs + expected versions and a native SQL join/delete per DBMS. Choose according to consistency requirements.
 
-## 37. Bulk delete và security/tenant boundaries
+## 37. Bulk Delete and Security/Tenant Boundaries
 
-Một câu query:
+A query like:
 
 ```java
 delete from Customer c where c.status = 'INACTIVE'
 ```
 
-có thể quá rộng nếu hệ thống multi-tenant. Hãy luôn đưa tenant scope vào predicate khi đó là invariant:
+can be overly broad in a multi-tenant system. Always include tenant scope in the predicate when it is an invariant:
 
 ```java
 delete from Customer c
@@ -1590,22 +1590,22 @@ where c.tenantId = :tenantId
   and c.status = :status
 ```
 
-Không dựa duy nhất vào filter đang được bật trong Session để bảo vệ bulk DML. Kiểm tra SQL thực và các đường native SQL. Nếu DB hỗ trợ row-level security và ứng dụng dùng nó, xác minh policy hoạt động trong cùng connection/session context.
+Do not rely solely on filters enabled in the Session to protect bulk DML. Inspect actual SQL and native SQL paths. If the DB supports row-level security and the application uses it, verify policies apply within the exact connection/session context.
 
-Với destructive operation, cân nhắc:
-- Preview/count trước khi delete.
-- Audit operation-level metadata.
-- Giới hạn batch size.
-- Transaction boundary rõ.
-- Tenant predicate bắt buộc.
-- Dry-run/approval theo yêu cầu vận hành.
-- Khả năng resume/rollback phù hợp.
+For destructive operations, consider:
+- Preview/count before deleting.
+- Operation-level audit metadata.
+- Batch size limits.
+- Clear transaction boundaries.
+- Mandatory tenant predicates.
+- Dry-run/approval per operational requirements.
+- Appropriate resume/rollback capability.
 
-Những biện pháp này bảo vệ nghiệp vụ, không thay thế database constraints.
+These measures protect business logic; they do not replace database constraints.
 
-## 38. Kiểm thử: xác minh bulk delete bỏ qua callbacks/cascade
+## 38. Testing: Verifying Bulk Delete Bypasses Callbacks/Cascades
 
-Một integration test có thể tạo Customer cùng Order, rồi gọi bulk DELETE và kiểm tra:
+An integration test can create a Customer with an Order, run a bulk DELETE, and check:
 
 ```java
 @Test
@@ -1627,21 +1627,21 @@ void bulkDeleteDoesNotRunEntityRemoveCascade() {
         tx.commit();
     }
 
-    // Nếu FK không cascade, DB có thể đã từ chối delete
-    // vì Order vẫn tồn tại. Nếu DB cascade, kiểm tra row
-    // Order đã bị xóa bởi database nhưng callback ORM
-    // của child không được gọi.
+    // If FK does not cascade, DB may have rejected delete
+    // because Order still exists. If DB cascades, verify Order row
+    // was deleted by database while child ORM callbacks
+    // were not invoked.
 }
 ```
 
-Test nên có hai biến thể schema:
+Tests should cover two schema variants:
 
-1. FK không cascade: bulk delete parent phải bị FK ngăn nếu còn child.
-2. FK ON DELETE CASCADE: parent và child rows có thể bị DB xóa, nhưng không chạy JPA lifecycle callbacks từng child.
+1. Un-cascaded FK: bulk deleting parent must be blocked by FK if children remain.
+2. FK `ON DELETE CASCADE`: parent and child rows may be deleted by the DB, without running per-child JPA lifecycle callbacks.
 
-Không dùng H2 nếu cần chứng minh đúng semantics của DBMS production; chạy trên database thực hoặc Testcontainers cùng engine/version.
+Do not use H2 if you need to prove exact production DBMS semantics; run against a real database or Testcontainers with matching engine/version.
 
-## 39. Kiểm thử persistence context sau bulk delete
+## 39. Testing Persistence Context After Bulk Delete
 
 ```java
 @Test
@@ -1662,7 +1662,7 @@ void bulkDeleteLeavesLoadedEntityStateUnsynchronized() {
 
         assertEquals(1, deleted);
 
-        // Bulk DML không đồng bộ object đang managed.
+        // Bulk DML does not synchronize managed objects.
         assertTrue(em.contains(customer));
 
         em.clear();
@@ -1673,13 +1673,13 @@ void bulkDeleteLeavesLoadedEntityStateUnsynchronized() {
 }
 ```
 
-Test này minh họa sự khác nhau giữa DB state và persistence-context state. Cần đảm bảo entity #42 tồn tại và test transaction cleanup đúng.
+This test illustrates the divergence between DB state and persistence-context state. Ensure entity #42 exists and test transaction cleanup is proper.
 
-Một biến thể kiểm tra stale object: trước clear, getter vẫn có thể trả giá trị đã load; sau clear, object vẫn đọc được vì Java reference còn tồn tại. Mở EntityManager mới và query lại sẽ không tìm thấy row.
+A variant checking stale objects: before clear, getters may still return loaded values; after clear, the object can still be read because the Java reference remains. Opening a new EntityManager and querying will not find the row.
 
-## 40. Kiểm thử lifecycle callback và version
+## 40. Testing Lifecycle Callbacks and Versions
 
-Ví dụ listener:
+Listener example:
 
 ```java
 public class DeleteCounterListener {
@@ -1692,177 +1692,177 @@ public class DeleteCounterListener {
 }
 ```
 
-Test nên:
+Tests should:
 
 1. Reset counter.
-2. Tạo một entity.
-3. Gọi `remove(managedEntity)` và flush/commit; xác nhận callback được gọi theo lifecycle.
-4. Tạo nhiều entity khác.
-5. Chạy bulk JPQL DELETE; xác nhận callback counter không tăng tương ứng với số row bị xóa.
+2. Create an entity.
+3. Call `remove(managedEntity)` and flush/commit; verify callback fired per lifecycle.
+4. Create multiple other entities.
+5. Run bulk JPQL DELETE; verify callback counter did not increment proportionally to deleted rows.
 
-Trong code thực, không dùng static mutable counter trong parallel tests nếu không cô lập. Dùng test listener/instrumentation phù hợp.
+In real code, do not use a static mutable counter in parallel tests without isolation. Use an appropriate test listener/instrumentation.
 
-Đối với version, mở hai transaction độc lập: transaction A đọc entity version 3; transaction B cập nhật và commit version 4; transaction A remove entity managed cũ. Entity remove thông thường có thể phát hiện stale version, trong khi bulk DELETE theo ID không tự kiểm tra version 3. Đây là khác biệt concurrency cần có test riêng.
+For versions, open two independent transactions: transaction A reads entity version 3; transaction B updates and commits version 4; transaction A removes the stale managed entity. Normal entity remove can detect the stale version, whereas bulk DELETE by ID does not check version 3 automatically. This concurrency difference deserves its own test.
 
-## 41. SQL logging và kiểm tra số statements
+## 41. SQL Logging and Inspecting Statement Counts
 
-Để hiểu Hibernate đang thực hiện cách xóa nào, bật SQL logging trong môi trường test:
+To see which deletion style Hibernate executes, enable SQL logging in tests:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Tên logger bind có thể khác theo Hibernate version. Tránh ghi bind values nhạy cảm trên production.
+Bind logger names may differ by Hibernate version. Avoid logging sensitive bind values in production.
 
-Quan sát:
+Observe:
 
-- Entity remove có SELECT trước DELETE hay không.
-- Cascade có phát DELETE child trước parent không.
-- Bulk query được dịch thành bao nhiêu statements.
-- Inheritance có dùng temporary table/CTE hay nhiều DELETE không.
-- Có auto-flush trước bulk query không.
-- Có UPDATE version hay audit SQL nào khác không.
-- Native SQL có được đồng bộ query spaces/cache như mong muốn không.
+- Whether entity remove issues a SELECT before DELETE.
+- Whether cascade emits child DELETEs before parent DELETE.
+- How many statements a bulk query translates into.
+- Whether inheritance uses temporary tables/CTEs or multiple DELETEs.
+- Whether auto-flush happens before bulk queries.
+- Whether version UPDATEs or other audit SQL appear.
+- Whether native SQL synchronizes query spaces/caches as intended.
 
-Hibernate `StatementInspector` có thể capture SQL text, nhưng không tự cung cấp bind values, batch execution count hoặc database execution plan. Để đo batching, dùng JDBC/driver metrics hoặc datasource proxy/observability tool phù hợp.
+Hibernate `StatementInspector` can capture SQL text, yet does not provide bind values, batch execution counts, or database execution plans on its own. To measure batching, use JDBC/driver metrics or an appropriate datasource proxy/observability tool.
 
-## 42. Bảng quyết định: nên dùng cách xóa nào?
+## 42. Decision Table: Which Deletion Approach Should You Use?
 
-| Nhu cầu | Cách thường phù hợp | Lý do |
+| Need | Usually appropriate approach | Reason |
 |---|---|---|
-| Xóa một entity theo nghiệp vụ | Load managed + `remove` | Lifecycle/cascade/callback |
-| Xóa parent cùng child theo JPA cascade | `remove` + cascade mapping | ORM quản lý graph |
-| Xóa child khi bị loại khỏi association | `orphanRemoval` | Relationship lifecycle |
-| Xóa hàng trăm nghìn log đơn giản | Bulk DELETE theo predicate | Set-based, ít hydrate |
-| Xóa theo retention policy và có FK cascade DB | Bulk DELETE + DB cascade | Database thực hiện quan hệ |
-| Cần callback/audit cho từng entity | Entity-by-entity | Bulk bỏ qua callbacks |
-| Cần optimistic version check từng row | Entity remove hoặc query có version predicate rõ | Bulk không tự kiểm tra version |
-| Cần xóa mềm hàng loạt | Bulk UPDATE hoặc soft-delete strategy được kiểm thử | Không tạo entity lifecycle per row |
-| Cần xóa theo DB-specific CTE/RETURNING | Native SQL | Kiểm soát SQL trực tiếp |
-| Xóa hàng triệu rows theo thời gian | Chunk/partition retention | Giới hạn transaction/log/lock |
-| Spring Data `deleteAllInBatch()` | Chỉ khi chấp nhận bulk semantics | Không tương đương từng `delete()` |
+| Delete an entity per business rules | Load managed + `remove` | Lifecycle/cascade/callbacks |
+| Delete parent with children via JPA cascade | `remove` + cascade mapping | ORM manages graph |
+| Delete child when removed from association | `orphanRemoval` | Relationship lifecycle |
+| Delete hundreds of thousands of simple logs | Bulk DELETE by predicate | Set-based, minimal hydration |
+| Delete per retention policy with DB FK cascade | Bulk DELETE + DB cascade | Database enforces relationships |
+| Require per-entity callbacks/audits | Entity-by-entity | Bulk skips callbacks |
+| Require per-row optimistic version checks | Entity remove or query with explicit version predicate | Bulk does not auto-check versions |
+| Require bulk soft delete | Bulk UPDATE or tested soft-delete strategy | Avoids per-row entity lifecycle |
+| Require DB-specific CTE/RETURNING delete | Native SQL | Direct SQL control |
+| Delete millions of rows over time | Chunk/partition retention | Bounds transactions/logs/locks |
+| Spring Data `deleteAllInBatch()` | Only when bulk semantics are acceptable | Not equivalent to individual `delete()` |
 
-Một quy tắc thực dụng: **nếu mỗi entity có hành vi nghiệp vụ riêng khi bị xóa, hãy dùng entity lifecycle; nếu thao tác chỉ là biến đổi tập dữ liệu và DB có thể thực thi an toàn bằng một DML, cân nhắc bulk**.
+A pragmatic rule: **if each entity has its own business behavior upon deletion, use entity lifecycle; if the operation is purely a set-based data transformation and the DB can execute it safely in DML, consider bulk**.
 
-## 43. Các lỗi phổ biến
+## 43. Common Misconceptions
 
-### “Bulk delete tự chạy CascadeType.REMOVE”
+### "Bulk delete automatically runs CascadeType.REMOVE"
 
-Không. Cascade JPA là entity lifecycle semantics. Bulk DML bỏ qua quá trình remove từng entity. FK ON DELETE CASCADE là cơ chế database khác.
+No. JPA cascade is entity lifecycle semantics. Bulk DML bypasses per-entity removal. FK `ON DELETE CASCADE` is a separate database mechanism.
 
-### “orphanRemoval sẽ xóa child khi bulk xóa parent”
+### "orphanRemoval will delete children when bulk deleting the parent"
 
-Không. orphanRemoval dựa trên thay đổi quan hệ trong persistence context; bulk query không thao tác từng collection.
+No. `orphanRemoval` relies on relationship mutations inside the persistence context; bulk queries do not manipulate collections.
 
-### “@PreRemove vẫn được gọi cho mỗi row”
+### "@PreRemove still runs for every row"
 
-Không. Bulk JPQL/HQL không hydrate và remove từng entity, nên không gọi entity lifecycle callback cho từng hàng.
+No. Bulk JPQL/HQL does not hydrate and remove each entity, so per-row entity lifecycle callbacks do not run.
 
-### “Bulk delete tự xóa object khỏi persistence context”
+### "Bulk delete automatically removes objects from the persistence context"
 
-Không. Managed objects có thể còn đó và stale. Clear/refresh/đơn vị làm việc riêng là cần thiết.
+No. Managed objects can stay behind and go stale. Clear/refresh/separate units of work are needed.
 
-### “@Version vẫn tự kiểm tra khi bulk delete”
+### "@Version still checks automatically during bulk delete"
 
-Không. Bulk DML bỏ qua optimistic locking tự động theo entity lifecycle. Nếu cần, thêm điều kiện version hoặc dùng entity remove.
+No. Bulk DML bypasses automatic entity-lifecycle optimistic locking. Add version predicates or use entity remove if needed.
 
-### “Một JPQL DELETE luôn là một SQL DELETE”
+### "One JPQL DELETE is always one SQL DELETE"
 
-Không. Inheritance/multi-table mapping và Dialect có thể cần nhiều statements/temporary tables/CTE.
+No. Inheritance/multi-table mappings and Dialects may require multiple statements/temporary tables/CTEs.
 
-### “DB ON DELETE CASCADE giống CascadeType.REMOVE”
+### "DB ON DELETE CASCADE is the same as CascadeType.REMOVE"
 
-Không. DB cascade không gọi Java callbacks và không tự đồng bộ managed objects/cache.
+No. DB cascade does not invoke Java callbacks and does not automatically synchronize managed objects/caches.
 
-### “flush() đã commit”
+### "flush() means committed"
 
-Không. Flush gửi SQL trong transaction; commit mới xác nhận giao dịch.
+No. Flush sends SQL inside the transaction; commit confirms the transaction.
 
-### “clear() chỉ detach những Customer vừa bị xóa”
+### "clear() only detaches the Customers just deleted"
 
-Không. Clear detach toàn bộ managed entities trong persistence context.
+No. Clear detaches all managed entities in the persistence context.
 
-### “Spring Data deleteAllInBatch giống deleteAll”
+### "Spring Data deleteAllInBatch is the same as deleteAll"
 
-Không nhất thiết. Batch methods dùng bulk DML và bỏ qua entity lifecycle semantics.
+Not necessarily. Batch methods use bulk DML and bypass entity lifecycle semantics.
 
-### “Bulk DELETE nhanh hơn trong mọi trường hợp”
+### "Bulk DELETE is faster in every case"
 
-Không. FK checks, triggers, indexes, locks, transaction logs, cache cleanup và multi-table inheritance có thể tạo chi phí đáng kể.
+No. FK checks, triggers, indexes, locks, transaction logs, cache cleanup, and multi-table inheritance can add substantial cost.
 
-### “Bulk soft delete vẫn gọi @SQLDelete cho từng entity”
+### "Bulk soft delete still runs @SQLDelete per entity"
 
-Không được mặc định như vậy. Bulk mutation có đường thực thi khác; phải kiểm tra version/provider và SQL thực.
+Do not assume this. Bulk mutations follow a different execution path; verify provider version and actual SQL.
 
-## 44. Checklist trước khi chuyển entity remove thành bulk delete
+## 44. Checklist Before Converting Entity Remove to Bulk Delete
 
-Trước khi thay vòng lặp `remove` bằng bulk DML, hãy trả lời:
+Before replacing a `remove` loop with bulk DML, answer:
 
-1. Có association nào dựa vào `CascadeType.REMOVE` không?
-2. Có child nào được xóa qua `orphanRemoval` không?
-3. Có `@PreRemove`, `@PostRemove` hoặc listener thực hiện logic nghiệp vụ không?
-4. Có audit/Envers/Spring Data auditing cần một record cho mỗi entity không?
-5. Có event/outbox/notification nào được phát từ lifecycle không?
-6. FK schema có cho phép xóa parent trực tiếp không?
-7. Có DB `ON DELETE CASCADE` và nó có đúng domain semantics không?
-8. Có entity đang managed trong persistence context bị bulk tác động không?
-9. Có pending changes cần flush trước bulk không?
-10. Sau bulk có cần clear/refresh không?
-11. Có yêu cầu optimistic locking/version check không?
-12. Có soft-delete/custom SQLDelete mapping không?
-13. Entity inheritance có nhiều bảng không?
-14. Có tenant/security predicate rõ ràng trong DML không?
-15. SQL có index và query plan phù hợp không?
-16. Transaction có quá lớn hoặc giữ lock quá lâu không?
-17. Có cần chunking, checkpoint và retry không?
-18. Native SQL có cần cache synchronization/eviction không?
-19. Test đã chạy trên DBMS/version thực chưa?
-20. Nếu bulk operation thất bại giữa chừng, rollback/recovery có đúng không?
+1. Are any associations relying on `CascadeType.REMOVE`?
+2. Are any children deleted via `orphanRemoval`?
+3. Do `@PreRemove`, `@PostRemove`, or listeners perform business logic?
+4. Do audits/Envers/Spring Data auditing need one record per entity?
+5. Are events/outbox records/notifications emitted from lifecycle?
+6. Do schema FKs allow deleting the parent directly?
+7. Is DB `ON DELETE CASCADE` present, and does it match domain semantics?
+8. Are managed entities in the persistence context affected by the bulk op?
+9. Are there pending changes to flush before bulk?
+10. Is clear/refresh needed after bulk?
+11. Are optimistic locking/version checks required?
+12. Are soft-delete/custom `@SQLDelete` mappings present?
+13. Does entity inheritance span multiple tables?
+14. Are tenant/security predicates explicit in the DML?
+15. Does the SQL have proper indexes and query plans?
+16. Is the transaction too large or holding locks too long?
+17. Are chunking, checkpointing, and retries needed?
+18. Does native SQL need cache synchronization/eviction?
+19. Have tests run against the real DBMS/version?
+20. If the bulk operation fails midway, are rollback/recovery behaviors right?
 
-## 45. Quy trình triển khai một bulk delete an toàn
+## 45. Process for Implementing a Safe Bulk Delete
 
 ```mermaid
 flowchart TD
-    A["Xác định tập entity cần xóa"] --> B["Kiểm tra cascade, callback, audit, version"]
-    B --> C{"Có cần entity lifecycle từng row?"}
-    C -->|Có| D["Entity remove theo chunk\nflush + clear"]
-    C -->|Không| E["Thiết kế bulk JPQL/HQL/SQL"]
-    E --> F["Kiểm tra FK, DB cascade,\nindexes và tenant predicate"]
+    A["Identify entity set to delete"] --> B["Check cascades, callbacks, audits, versions"]
+    B --> C{"Need per-row entity lifecycle?"}
+    C -->|Yes| D["Entity remove in chunks\nflush + clear"]
+    C -->|No| E["Design bulk JPQL/HQL/SQL"]
+    E --> F["Check FKs, DB cascades,\nindexes, and tenant predicates"]
     F --> G["Flush pending managed changes"]
-    G --> H["Execute bulk DML trong transaction"]
-    H --> I["Kiểm tra affected count / DB errors"]
-    I --> J["Clear hoặc refresh persistence context"]
-    J --> K["Commit và phát outbox sau commit"]
-    D --> L["Commit/rollback theo batch policy"]
-    K --> M["Integration test trên DBMS thật"]
+    G --> H["Execute bulk DML in transaction"]
+    H --> I["Check affected count / DB errors"]
+    I --> J["Clear or refresh persistence context"]
+    J --> K["Commit and publish outbox after commit"]
+    D --> L["Commit/rollback per batch policy"]
+    K --> M["Integration tests on real DBMS"]
     L --> M
 ```
 
-Trình tự triển khai khuyến nghị:
+Recommended implementation sequence:
 
-**Thiết kế nghiệp vụ:** xác định xóa vật lý hay soft delete, child lifecycle, audit, event và concurrency.
+**Business design:** determine hard vs. soft delete, child lifecycles, audits, events, and concurrency.
 
-**Thiết kế dữ liệu:** kiểm tra FK, cascade DB, unique/check constraints, indexes và inheritance schema.
+**Data design:** verify FKs, DB cascades, unique/check constraints, indexes, and inheritance schemas.
 
-**Thiết kế query:** dùng predicate rõ, bind parameters, tenant scope và batch/chunk strategy.
+**Query design:** use explicit predicates, bind parameters, tenant scopes, and batch/chunk strategies.
 
-**Quản lý persistence context:** flush pending work trước bulk nếu cần, clear/refresh sau bulk theo phạm vi tác động.
+**Persistence context management:** flush pending work before bulk if needed, clear/refresh after bulk by impact scope.
 
-**Quản lý transaction:** quyết định atomic toàn bộ hay commit từng chunk; xác định retry và idempotency.
+**Transaction management:** decide between whole-operation atomicity vs. per-chunk commits; define retries and idempotency.
 
-**Kiểm thử:** kiểm tra callbacks/cascade không chạy với bulk, DB cascade có chạy, stale state được xử lý, version semantics và execution plan.
+**Testing:** verify callbacks/cascades do not run on bulk, DB cascades do run, stale state is handled, version semantics, and execution plans.
 
-## 46. Tổng kết: cùng xóa một hàng nhưng không cùng vòng đời
+## 46. Summary: Same Row Deleted, Different Lifecycles
 
-Giả sử hai đoạn code:
+Suppose two snippets:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 entityManager.remove(customer);
 ```
 
-và:
+and:
 
 ```java
 entityManager.createQuery("""
@@ -1872,37 +1872,37 @@ entityManager.createQuery("""
     .executeUpdate();
 ```
 
-có thể cùng làm row `customers.id = 42` biến mất khỏi database. Nhưng con đường ORM rất khác nhau.
+can both make row `customers.id = 42` disappear from the database. Yet their ORM paths differ greatly.
 
-**Xóa từng entity:**
+**Per-entity deletion:**
 
-- Entity được quản lý và chuyển sang removed state.
-- Cascade REMOVE/orphanRemoval được áp dụng theo mapping.
-- Entity callbacks/listeners có thể chạy.
-- Version checking và lifecycle semantics được xử lý theo provider.
-- Hibernate quản lý trạng thái entity trong persistence context.
-- Có thể tốn chi phí tải entity, callback và nhiều mutations.
+- Entity is managed and transitioned to removed state.
+- REMOVE cascade/orphanRemoval are applied per mapping.
+- Entity callbacks/listeners can run.
+- Version checking and lifecycle semantics are handled by the provider.
+- Hibernate manages entity state in the persistence context.
+- Can incur costs for loading entities, callbacks, and multiple mutations.
 
 **Bulk DELETE:**
 
-- Database xử lý một tập rows theo predicate.
-- Không chạy từng entity lifecycle/cascade/callback.
-- Không tự kiểm tra version từng entity.
-- Persistence context không tự đồng bộ; managed objects có thể stale.
-- DB FK cascade và triggers vẫn chạy theo schema.
-- Có thể giảm đáng kể chi phí ORM/hydration, nhưng cần chú ý SQL shape, index, transaction và cache.
+- Database processes a set of rows by predicate.
+- Does not run per-entity lifecycle/cascade/callbacks.
+- Does not automatically check per-entity versions.
+- Persistence context does not auto-sync; managed objects can go stale.
+- DB FK cascades and triggers still run per schema.
+- Can substantially reduce ORM/hydration overhead, yet requires attention to SQL shape, indexes, transactions, and caches.
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **`remove(entity)` và bulk DELETE là hai semantics khác nhau**, không chỉ là hai cú pháp.
-2. **CascadeType.REMOVE và orphanRemoval không tự chạy trong bulk DML.**
-3. **DB ON DELETE CASCADE vẫn có thể chạy**, nhưng không gọi entity callbacks của Hibernate.
-4. **Bulk DML bỏ qua optimistic locking tự động**; nếu cần version condition, phải thiết kế rõ.
-5. **Persistence context không tự đồng bộ sau bulk**; flush trước, clear/refresh sau theo phạm vi.
-6. **Clear ảnh hưởng toàn bộ context**, không chỉ entity bị xóa, và có thể bỏ pending changes chưa flush.
-7. **Inheritance/multi-table mapping có thể tạo nhiều SQL statements**, dù source chỉ có một JPQL DELETE.
-8. **Spring Data deleteAllInBatch() là bulk semantics**, không tương đương xóa từng entity.
-9. **Audit, event, soft delete và security** cần được xử lý riêng nếu bulk path bỏ qua lifecycle logic.
-10. **Bulk thường phù hợp với cleanup set-based**, còn entity remove phù hợp khi từng entity có hành vi nghiệp vụ riêng.
+1. **`remove(entity)` and bulk DELETE have different semantics**, not merely different syntax.
+2. **CascadeType.REMOVE and orphanRemoval do not auto-run in bulk DML.**
+3. **DB ON DELETE CASCADE can still run**, yet does not invoke Hibernate entity callbacks.
+4. **Bulk DML bypasses automatic optimistic locking**; if version conditions are needed, design them explicitly.
+5. **The persistence context does not auto-sync after bulk**; flush before, clear/refresh after per scope.
+6. **Clear affects the entire context**, not just deleted entities, and can discard unflushed pending changes.
+7. **Inheritance/multi-table mappings can produce multiple SQL statements**, even from a single JPQL DELETE.
+8. **Spring Data `deleteAllInBatch()` has bulk semantics**, not equivalent to deleting entities individually.
+9. **Audits, events, soft deletes, and security** must be handled separately if the bulk path skips lifecycle logic.
+10. **Bulk usually suits set-based cleanup**, whereas entity remove suits cases where each entity has individual business behavior on deletion.
 
-Lựa chọn đúng không dựa trên số dòng code ngắn hơn. Hãy bắt đầu từ **ngữ nghĩa xóa của domain**, xác định những side effects và invariants cần bảo vệ, rồi chọn entity lifecycle hoặc bulk DML với transaction, database constraints và persistence-context handling tương ứng.
+The right choice is not about fewer lines of code. Start from **the domain's deletion semantics**, identify side effects and invariants to protect, and then choose entity lifecycle or bulk DML with matching transaction, database constraint, and persistence-context handling.

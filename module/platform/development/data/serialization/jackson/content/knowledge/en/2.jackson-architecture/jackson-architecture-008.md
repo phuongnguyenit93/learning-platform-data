@@ -1,36 +1,36 @@
-# Phân biệt tính năng lõi và phần mở rộng theo định dạng
+# Distinguishing Core Features from Format-Specific Extensions
 
-Jackson thường được giới thiệu như thư viện xử lý JSON cho Java. Tuy nhiên, hệ sinh thái Jackson còn có các module cho những định dạng dữ liệu khác như YAML, XML, CSV hoặc các định dạng nhị phân. Để hiểu cách mở rộng này, cần phân biệt **năng lực xử lý dữ liệu lõi** với **module hỗ trợ một định dạng cụ thể**.
+Jackson is often introduced as a JSON processing library for Java. However, the Jackson ecosystem also includes modules for other data formats such as YAML, XML, CSV, or binary formats. To understand this extensibility, it is necessary to distinguish **core data-processing capabilities** from **modules supporting a specific format**.
 
-Phần lõi cung cấp cơ chế đọc, ghi và ánh xạ dữ liệu. Module theo định dạng cung cấp cách đọc hoặc ghi biểu diễn cụ thể, chẳng hạn YAML hay XML, để cơ chế ánh xạ có thể làm việc với định dạng đó. Nhờ cách tổ chức này, ứng dụng có thể tái sử dụng mô hình Java và nhiều quy tắc ánh xạ mà không phải tự viết lại toàn bộ logic cho từng định dạng.
+The core provides mechanisms for reading, writing, and mapping data. Format-specific modules provide ways to read or write a particular representation, such as YAML or XML, so the mapping mechanism can work with that format. Thanks to this organization, applications can reuse Java models and many mapping rules without rewriting all logic from scratch for each format.
 
-## 1. Vì sao Jackson có phần lõi và phần mở rộng?
+## 1. Why Does Jackson Have a Core and Extensions?
 
-Một ứng dụng Java có thể cần trao đổi dữ liệu trong nhiều tình huống:
+A Java application may need to exchange data in many situations:
 
-- REST API trao đổi JSON với trình duyệt hoặc ứng dụng di động.
-- Công cụ vận hành đọc cấu hình YAML.
-- Hệ thống tích hợp cũ trao đổi XML.
-- Quy trình nhập/xuất dữ liệu dạng bảng dùng CSV.
-- Hai dịch vụ cần một biểu diễn nhị phân gọn hơn văn bản.
+- A REST API exchanging JSON with browsers or mobile apps.
+- Operations tools reading YAML configuration.
+- Legacy integrations exchanging XML.
+- Tabular data import/export pipelines using CSV.
+- Two services needing a more compact binary representation than text.
 
-Các định dạng này có cú pháp và quy tắc biểu diễn khác nhau. JSON tổ chức dữ liệu bằng object và array; XML có element, attribute và namespace; CSV biểu diễn dữ liệu dạng hàng và cột; YAML có cú pháp cấu trúc thân thiện với cấu hình; Smile và CBOR là các định dạng nhị phân.
+These formats have different syntax and representation rules. JSON organizes data with objects and arrays; XML has elements, attributes, and namespaces; CSV represents data as rows and columns; YAML has configuration-friendly structural syntax; Smile and CBOR are binary formats.
 
-Nếu mỗi định dạng buộc ứng dụng phải tự viết một cơ chế chuyển đổi object riêng, code sẽ lặp lại nhiều phần như xác định property, chuyển kiểu dữ liệu, tạo object và xử lý lỗi. Jackson tách phần ánh xạ dùng chung khỏi phần xử lý cú pháp riêng của từng định dạng để giảm sự lặp lại đó.
+If every format forced applications to write their own object-conversion engine, code would duplicate many parts such as property discovery, data type conversion, object instantiation, and error handling. Jackson separates shared mapping logic from format-specific syntax handling to reduce that duplication.
 
-## 2. Phần lõi của Jackson đảm nhiệm việc gì?
+## 2. What Does Jackson's Core Handle?
 
-Trong cách tổ chức Jackson 2.x thường gặp, ba artifact nền tảng có vai trò như sau:
+In the common Jackson 2.x organization, the three foundational artifacts have the following roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `jackson-core` | Cung cấp nền tảng streaming để đọc và ghi JSON qua parser, generator và token. |
-| `jackson-annotations` | Cung cấp metadata như `@JsonProperty`, `@JsonIgnore`, `@JsonCreator` để mô tả quy tắc liên hệ giữa kiểu Java và dữ liệu. |
-| `jackson-databind` | Ánh xạ dữ liệu với kiểu Java qua `ObjectMapper`, tree model `JsonNode`, serializer và deserializer. |
+| `jackson-core` | Provides the streaming foundation for reading and writing JSON via parsers, generators, and tokens. |
+| `jackson-annotations` | Provides metadata such as `@JsonProperty`, `@JsonIgnore`, `@JsonCreator` to describe rules linking Java types and data. |
+| `jackson-databind` | Maps data with Java types via `ObjectMapper`, the `JsonNode` tree model, serializers, and deserializers. |
 
-JSON là định dạng được hỗ trợ trực tiếp bởi core mặc định. Với ứng dụng thông thường, bạn có thể dùng `ObjectMapper` để chuyển object Java sang JSON và ngược lại mà không cần tự điều khiển token.
+JSON is the format directly supported by the default core. For typical applications, you can use `ObjectMapper` to convert Java objects to JSON and back without controlling tokens manually.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,29 +54,29 @@ public class JsonExample {
 }
 ```
 
-`ObjectMapper` là API cấp cao. Nó sử dụng cơ chế đọc/ghi JSON của core và cơ chế ánh xạ của databind. Nếu cần kiểm soát thấp hơn, ứng dụng có thể sử dụng trực tiếp `JsonParser` và `JsonGenerator` từ `jackson-core`.
+`ObjectMapper` is the high-level API. It uses core's JSON read/write mechanisms and databind's mapping mechanisms. If lower-level control is needed, the application can use `JsonParser` and `JsonGenerator` directly from `jackson-core`.
 
-## 3. Phần mở rộng theo định dạng là gì?
+## 3. What Are Format-Specific Extensions?
 
-Phần mở rộng theo định dạng thường được cung cấp qua các module có tên `jackson-dataformat-*`. Những module này bổ sung parser/generator hoặc factory phù hợp với cú pháp của định dạng tương ứng. Databind có thể sử dụng các thành phần đó để ánh xạ dữ liệu với kiểu Java.
+Format-specific extensions are typically provided via modules named `jackson-dataformat-*`. These modules supply parsers/generators or factories matching the syntax of the corresponding format. Databind can use those components to map data with Java types.
 
-Một số module thường gặp:
+Some common modules:
 
-| Định dạng | Artifact trong Jackson 2.x | API thường gặp | Đặc điểm dữ liệu |
+| Format | Artifact in Jackson 2.x | Common APIs | Data Characteristics |
 | --- | --- | --- | --- |
-| YAML | `jackson-dataformat-yaml` | `YAMLMapper`, `YAMLFactory` | Cấu trúc dữ liệu dễ đọc, thường dùng cho cấu hình. |
-| XML | `jackson-dataformat-xml` | `XmlMapper`, `XmlFactory` | Có element, attribute, namespace và các quy tắc XML riêng. |
-| CSV | `jackson-dataformat-csv` | `CsvMapper`, `CsvSchema` | Dữ liệu dạng bảng, thường cần schema để mô tả cột và header. |
-| Smile | `jackson-dataformat-smile` | `SmileFactory` | Biểu diễn nhị phân theo mô hình dữ liệu tương tự JSON. |
-| CBOR | `jackson-dataformat-cbor` | `CBORFactory` | Định dạng nhị phân có cấu trúc, phù hợp với một số hệ thống trao đổi dữ liệu. |
+| YAML | `jackson-dataformat-yaml` | `YAMLMapper`, `YAMLFactory` | Human-readable data structure, commonly used for configuration. |
+| XML | `jackson-dataformat-xml` | `XmlMapper`, `XmlFactory` | Has elements, attributes, namespaces, and XML-specific rules. |
+| CSV | `jackson-dataformat-csv` | `CsvMapper`, `CsvSchema` | Tabular data, usually requires a schema to describe columns and headers. |
+| Smile | `jackson-dataformat-smile` | `SmileFactory` | Binary representation following a data model similar to JSON. |
+| CBOR | `jackson-dataformat-cbor` | `CBORFactory` | Structured binary format suited for certain data-exchange systems. |
 
-Tên class cụ thể và khả năng của từng module phụ thuộc phiên bản. Các ví dụ trong bài dùng cách API phổ biến của dòng Jackson 2.x; khi triển khai, hãy theo phiên bản được dependency management của dự án quản lý.
+Exact class names and capabilities of each module depend on the version. Examples in this article use the common APIs of the Jackson 2.x line; when implementing, follow the version managed by your project's dependency management.
 
-Phần mở rộng không làm cho mọi định dạng trở nên giống hệt JSON. Nó cung cấp cầu nối để Jackson xử lý cú pháp của định dạng đó. Những đặc trưng riêng của XML, CSV hoặc định dạng nhị phân vẫn cần được hiểu và cấu hình phù hợp.
+Extensions do not make every format behave identically to JSON. They provide a bridge for Jackson to handle that format's syntax. The distinct traits of XML, CSV, or binary formats still need to be understood and configured appropriately.
 
-## 4. Ví dụ: dùng cùng mô hình Java với YAML
+## 4. Example: Using the Same Java Model with YAML
 
-Giả sử ứng dụng có record:
+Suppose an application has a record:
 
 ```java
 import java.math.BigDecimal;
@@ -84,7 +84,7 @@ import java.math.BigDecimal;
 public record Product(String code, BigDecimal price) {}
 ```
 
-Với module YAML, ứng dụng có thể dùng `YAMLMapper` để ghi và đọc dữ liệu:
+With the YAML module, the application can use `YAMLMapper` to write and read data:
 
 ```java
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -106,9 +106,9 @@ public class YamlExample {
 }
 ```
 
-Ý tưởng ánh xạ vẫn quen thuộc: object Java được chuyển thành biểu diễn dữ liệu và có thể được đọc lại thành `Product`. Điểm khác biệt nằm ở mapper/factory xử lý định dạng YAML. Ứng dụng cần thêm module `jackson-dataformat-yaml` vào dependency để sử dụng `YAMLMapper`.
+The mapping idea remains familiar: a Java object is converted into a data representation and can be read back as a `Product`. The difference lies in the mapper/factory handling the YAML format. The application needs to add the `jackson-dataformat-yaml` module to its dependencies to use `YAMLMapper`.
 
-Nếu dùng Gradle và dự án đã quản lý phiên bản Jackson bằng BOM hoặc dependency management, khai báo có thể ở dạng:
+If using Gradle and the project already manages Jackson versions with a BOM or dependency management, the declaration can take the form:
 
 ```groovy
 dependencies {
@@ -116,13 +116,13 @@ dependencies {
 }
 ```
 
-Nếu dự án không quản lý phiên bản tập trung, cần khai báo phiên bản tương thích với các artifact Jackson còn lại. Không nên tùy tiện ghép các phiên bản khác dòng vì có thể dẫn đến lỗi tương thích ở runtime hoặc khi biên dịch.
+If the project does not manage versions centrally, you must declare a version compatible with the remaining Jackson artifacts. Do not mix versions from different release lines arbitrarily, as this can cause compatibility errors at runtime or compile time.
 
-## 5. Các định dạng khác có đặc điểm riêng
+## 5. Other Formats Have Their Own Characteristics
 
-### 5.1. XML: có cấu trúc riêng ngoài object và array
+### 5.1. XML: Has Specific Structures Beyond Objects and Arrays
 
-`jackson-dataformat-xml` cung cấp `XmlMapper` để ánh xạ XML với kiểu Java. Cách gọi ở mức khái quát tương tự:
+`jackson-dataformat-xml` provides `XmlMapper` to map XML with Java types. High-level invocation looks similar:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -133,13 +133,13 @@ String xml = mapper.writeValueAsString(product);
 Product restored = mapper.readValue(xml, Product.class);
 ```
 
-Tuy nhiên, XML có nhiều khái niệm không tương đương trực tiếp với JSON, như attribute, namespace, element lặp và mixed content. Vì vậy, khi làm việc với XML, có thể cần annotation hoặc cấu hình riêng để quyết định property Java được biểu diễn thành element hay attribute, tên element là gì và cách xử lý danh sách phần tử.
+However, XML has many concepts that do not correspond directly to JSON, such as attributes, namespaces, repeated elements, and mixed content. Therefore, when working with XML, you may need specific annotations or configuration to decide whether a Java property is represented as an element or attribute, what the element name is, and how element lists are handled.
 
-Không nên giả định rằng cùng một DTO sẽ tự động tạo ra cấu trúc XML đúng với hợp đồng của một hệ thống bên ngoài. Cần kiểm tra XML thực tế và đối chiếu với schema hoặc tài liệu tích hợp của bên nhận.
+Do not assume that the same DTO will automatically produce an XML structure matching an external system's contract. Inspect the actual XML and verify it against the recipient's schema or integration specification.
 
-### 5.2. CSV: dữ liệu dạng hàng và cột
+### 5.2. CSV: Row-and-Column Data
 
-CSV phù hợp với dữ liệu bảng, chẳng hạn danh sách sản phẩm có các cột `code` và `price`. `CsvMapper` kết hợp với `CsvSchema` để mô tả cấu trúc bảng:
+CSV fits tabular data, such as a product list with `code` and `price` columns. `CsvMapper` works with `CsvSchema` to describe the table structure:
 
 ```java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -154,11 +154,11 @@ Product restored = mapper.readerFor(Product.class)
         .readValue(csv);
 ```
 
-Schema giúp xác định cột và cách xử lý header. CSV không có cấu trúc lồng nhau phong phú như JSON hoặc XML. Nếu mô hình Java chứa object con, danh sách hoặc dữ liệu phức tạp, bạn phải quyết định cách làm phẳng chúng thành cột hoặc chọn định dạng khác phù hợp hơn.
+The schema helps define columns and header handling. CSV does not have rich nested structures like JSON or XML. If the Java model contains nested objects, lists, or complex data, you must decide how to flatten them into columns or choose a more suitable format.
 
-### 5.3. Smile và CBOR: dữ liệu nhị phân
+### 5.3. Smile and CBOR: Binary Data
 
-Smile và CBOR biểu diễn dữ liệu dưới dạng nhị phân thay vì văn bản JSON dễ đọc. Với một format factory tương ứng, ứng dụng có thể sử dụng databind để ánh xạ object:
+Smile and CBOR represent data in binary form rather than human-readable JSON text. With a matching format factory, the application can use databind to map objects:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -170,26 +170,26 @@ byte[] payload = mapper.writeValueAsBytes(product);
 Product restored = mapper.readValue(payload, Product.class);
 ```
 
-Các định dạng nhị phân có thể hữu ích khi hai đầu giao tiếp đều hỗ trợ cùng định dạng và cần đặc tính phù hợp về kích thước hoặc hiệu quả xử lý. Đổi lại, payload không thuận tiện để đọc trực tiếp bằng mắt hoặc chỉnh sửa bằng trình soạn thảo văn bản thông thường.
+Binary formats can be useful when both communicating endpoints support the same format and require suitable size or processing efficiency characteristics. In return, payloads are not convenient to read directly by eye or edit with standard text editors.
 
-Việc chọn Smile hay CBOR cần dựa trên khả năng tương thích của hệ thống nhận, yêu cầu vận hành, công cụ quan sát và kết quả đo đạc thực tế. Không nên mặc định định dạng nhị phân luôn nhanh hơn hoặc nhỏ hơn trong mọi tình huống.
+Choosing Smile or CBOR should be based on the receiving system's compatibility, operational requirements, observability tooling, and actual benchmark measurements. Do not assume a binary format is always faster or smaller in every scenario.
 
-## 6. Phân biệt dataformat module với datatype module
+## 6. Distinguishing Dataformat Modules from Datatype Modules
 
-Một điểm dễ nhầm là không phải mọi module mở rộng của Jackson đều bổ sung định dạng dữ liệu mới.
+A common point of confusion is that not every Jackson extension module adds a new data format.
 
-**Dataformat module** bổ sung cách đọc/ghi một định dạng bên ngoài, ví dụ YAML, XML, CSV, Smile hoặc CBOR. Nó thay đổi hoặc bổ sung cách dữ liệu được biểu diễn trên đường truyền hay trong tệp.
+**Dataformat modules** add support for reading/writing an external format, such as YAML, XML, CSV, Smile, or CBOR. They change or add how data is represented on the wire or in files.
 
-**Datatype module** bổ sung khả năng xử lý một số kiểu Java trong quá trình ánh xạ. Ví dụ:
+**Datatype modules** add support for handling specific Java types during mapping. For example:
 
-| Module | Hỗ trợ thêm | Có tạo định dạng trao đổi mới không? |
+| Module | Added Support | Does It Create a New Exchange Format? |
 | --- | --- | --- |
-| `jackson-datatype-jsr310` | Các kiểu ngày giờ trong Java Time như `LocalDate`, `Instant`, `LocalDateTime`. | Không. Nó bổ sung cách ánh xạ kiểu Java. |
-| `jackson-datatype-jdk8` | Một số kiểu trong Java 8 như `Optional`. | Không. Nó bổ sung hỗ trợ kiểu Java. |
-| `jackson-dataformat-yaml` | Đọc và ghi YAML. | Có. Nó bổ sung một định dạng dữ liệu. |
-| `jackson-dataformat-xml` | Đọc và ghi XML. | Có. Nó bổ sung một định dạng dữ liệu. |
+| `jackson-datatype-jsr310` | Java Time date/time types such as `LocalDate`, `Instant`, `LocalDateTime`. | No. It adds Java type mapping rules. |
+| `jackson-datatype-jdk8` | Certain Java 8 types such as `Optional`. | No. It adds Java type support. |
+| `jackson-dataformat-yaml` | Reading and writing YAML. | Yes. It adds a data format. |
+| `jackson-dataformat-xml` | Reading and writing XML. | Yes. It adds a data format. |
 
-Ví dụ, `JavaTimeModule` giúp databind xử lý `LocalDate` hoặc `Instant`. Sau khi đăng ký module phù hợp, kiểu ngày giờ đó vẫn có thể được biểu diễn trong JSON; ứng dụng không vì thế chuyển sang một định dạng mới.
+For example, `JavaTimeModule` helps databind handle `LocalDate` or `Instant`. After registering the appropriate module, that date/time type can still be represented in JSON; the application does not switch to a new format because of it.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -199,42 +199,42 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JavaTimeModule());
 ```
 
-Tùy cấu hình và môi trường framework, một số module có thể được tự động phát hiện hoặc đăng ký. Khi cần kết quả ổn định, hãy kiểm tra cấu hình `ObjectMapper` thực tế thay vì giả định module trên classpath chắc chắn đã được áp dụng.
+Depending on configuration and the framework environment, some modules may be auto-discovered or registered automatically. When deterministic results are needed, inspect the actual `ObjectMapper` configuration rather than assuming a module on the classpath has definitely been applied.
 
-## 7. Chọn định dạng theo hợp đồng dữ liệu
+## 7. Choosing a Format Based on the Data Contract
 
-Không nên chọn định dạng chỉ vì Jackson có module hỗ trợ. Định dạng phải phù hợp với hệ thống nhận, mục đích sử dụng và hợp đồng dữ liệu.
+Do not choose a format solely because Jackson has a module supporting it. The format must fit the receiving system, intended usage, and data contract.
 
-| Tiêu chí | JSON | YAML | XML | CSV | Smile / CBOR |
+| Criterion | JSON | YAML | XML | CSV | Smile / CBOR |
 | --- | --- | --- | --- | --- | --- |
-| Dễ đọc bằng mắt | Tốt | Tốt | Có thể dài và nhiều thẻ | Tốt với bảng đơn giản | Thấp vì là nhị phân |
-| Cấu trúc lồng nhau | Tốt | Tốt | Tốt, theo mô hình XML | Hạn chế | Tốt |
-| Phù hợp dữ liệu dạng bảng | Có thể dùng array/object | Có thể dùng list/map | Có thể nhưng thường dài | Rất phù hợp | Có thể |
-| Hỗ trợ rộng trong web API | Rất phổ biến | Ít phổ biến hơn | Phụ thuộc hệ thống tích hợp | Thường dùng cho import/export | Cần hai phía hỗ trợ |
-| Nhu cầu schema/quy tắc riêng | Theo hợp đồng JSON | Theo quy tắc YAML | Thường cần chú ý namespace/schema | Cần xác định cột và kiểu | Theo hợp đồng của hệ thống |
+| Human readability | Good | Good | Can be verbose with many tags | Good for simple tables | Low because it is binary |
+| Nested structures | Good | Good | Good, per XML model | Limited | Good |
+| Fit for tabular data | Can use array/object | Can use list/map | Possible but often verbose | Very suitable | Possible |
+| Wide support in web APIs | Very common | Less common | Depends on integrated systems | Often used for import/export | Requires support on both sides |
+| Schema/custom rule needs | Per JSON contract | Per YAML rules | Often needs attention to namespaces/schemas | Needs column and type definitions | Per system contract |
 
-JSON thường là lựa chọn mặc định hợp lý cho REST API mới vì mức độ hỗ trợ rộng. YAML phù hợp với nhiều tệp cấu hình. XML thường xuất hiện trong tích hợp hệ thống đã có hợp đồng XML hoặc cần các đặc trưng XML. CSV phù hợp cho nhập/xuất bảng tính. Smile/CBOR chỉ nên chọn khi cả hai phía có khả năng hỗ trợ và lợi ích được xác nhận.
+JSON is usually a sensible default for new REST APIs due to broad support. YAML fits many configuration files. XML often appears in integrations with existing XML contracts or needing XML features. CSV fits spreadsheet import/export. Smile/CBOR should only be chosen when both sides support them and the benefits are verified.
 
-## 8. Lưu ý khi tích hợp với Spring Boot
+## 8. Notes When Integrating with Spring Boot
 
-Trong ứng dụng Spring Boot Web, `ObjectMapper` thường được framework cấu hình và sử dụng thông qua HTTP message converter để đọc request hoặc ghi response JSON. Nếu muốn endpoint hỗ trợ XML, YAML hay một media type khác, việc thêm dependency định dạng có thể là một phần cần thiết, nhưng chưa chắc đã đủ.
+In Spring Boot Web applications, `ObjectMapper` is typically configured by the framework and used via HTTP message converters to read requests or write JSON responses. If you want endpoints to support XML, YAML, or another media type, adding the dataformat dependency may be a necessary part, but is not necessarily sufficient.
 
-Bạn còn phải xem xét:
+You also need to consider:
 
-- HTTP message converter tương ứng có được đăng ký hay không.
-- `Content-Type` và `Accept` của request/response có phù hợp không.
-- Cấu trúc thực tế có khớp hợp đồng mà client mong đợi không.
-- `ObjectMapper` hoặc mapper chuyên biệt có dùng đúng module và cấu hình không.
-- Kiểu Java, ngày giờ, enum, null và collection có được biểu diễn nhất quán không.
+- Whether the corresponding HTTP message converter is registered.
+- Whether the request/response `Content-Type` and `Accept` headers match.
+- Whether the actual structure matches the contract expected by clients.
+- Whether `ObjectMapper` or the specialized mapper uses the right modules and configuration.
+- Whether Java types, dates/times, enums, nulls, and collections are represented consistently.
 
-Một ứng dụng dùng `ObjectMapper` cho JSON không tự động biến mọi endpoint thành endpoint hỗ trợ mọi định dạng Jackson có thể đọc. Khả năng hỗ trợ ở tầng HTTP còn phụ thuộc converter và content negotiation của framework.
+An application using `ObjectMapper` for JSON does not automatically turn every endpoint into one supporting every format Jackson can read. Support at the HTTP layer also depends on the framework's converters and content negotiation.
 
-## 9. Cách ghi nhớ kiến trúc
+## 9. How to Remember the Architecture
 
-- **Lõi xử lý:** cung cấp parser/generator và cơ chế ánh xạ dữ liệu ở mức Java.
-- **Phần mở rộng theo định dạng:** bổ sung cách đọc/ghi YAML, XML, CSV hoặc định dạng khác.
-- **Phần mở rộng theo kiểu Java:** bổ sung hỗ trợ cho kiểu như `LocalDate`, `Instant` hoặc `Optional` mà không tạo định dạng trao đổi mới.
-- **Annotation:** khai báo metadata; cơ chế ánh xạ đọc metadata đó và áp dụng quy tắc.
-- **Mapper:** là điểm vào cấp cao giúp ứng dụng làm việc với object Java thay vì tự xử lý token.
+- **Core processing:** provides parsers/generators and Java-level data mapping mechanisms.
+- **Format-specific extensions:** add reading/writing support for YAML, XML, CSV, or other formats.
+- **Java-type extensions:** add support for types such as `LocalDate`, `Instant`, or `Optional` without creating a new exchange format.
+- **Annotations:** declare metadata; the mapping mechanism reads that metadata and applies rules.
+- **Mapper:** the high-level entry point allowing applications to work with Java objects rather than handling tokens manually.
 
-Khi cần một định dạng mới, hãy tìm dataformat module phù hợp và kiểm tra mapper/factory mà module cung cấp. Khi định dạng đã đúng nhưng một kiểu Java chưa được ánh xạ như mong muốn, hãy xem xét datatype module hoặc serializer/deserializer. Khi chỉ cần đổi tên hoặc điều khiển một property, annotation hay cấu hình databind thường là nơi phù hợp hơn.
+When a new format is needed, look for the matching dataformat module and check the mapper/factory it provides. When the format is right but a Java type is not mapped as desired, check datatype modules or custom serializers/deserializers. When you only need to rename or control a property, annotations or databind configuration are usually the more suitable place.

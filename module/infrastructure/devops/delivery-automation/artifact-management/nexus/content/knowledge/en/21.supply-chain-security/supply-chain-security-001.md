@@ -1,146 +1,146 @@
-# Xác định mức tin cậy của nguồn artifact và tài khoản xuất bản
+# Determining Trust Levels of Artifact Sources and Publishing Accounts
 
-> **Chương:** Chuỗi cung ứng  
+> **Chapter:** Supply Chain  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Đánh giá nguồn artifact, danh tính publisher và đường đi của artifact trong Sonatype Nexus Repository; thiết kế trust policy cho hosted/proxy/group, CI/CD, chữ ký, provenance, digest, quyền, phê duyệt và ứng phó sự cố.
+> **Scope:** Evaluating artifact sources, publisher identities, and artifact flow in Sonatype Nexus Repository; designing trust policies for hosted/proxy/group, CI/CD, signatures, provenance, digests, permissions, approvals, and incident response.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt độ tin cậy của nguồn artifact, danh tính publisher và tính toàn vẹn của bytes.
-2. Xác định nguồn trực tiếp và nguồn gián tiếp qua hosted, proxy, group.
-3. Đánh giá publisher dựa trên danh tính, quyền, pipeline, source revision và bằng chứng build.
-4. Xác minh artifact bằng digest, chữ ký, provenance và SBOM theo policy.
-5. Thiết kế trust boundary giữa upstream, CI candidate, hosted release và consumer.
-6. Giới hạn tài khoản xuất bản bằng role, token, repository scope và phê duyệt.
-7. Tránh dependency confusion, namespace collision, tag overwrite và artifact substitution.
-8. Ghi lại quyết định tin cậy và phản ứng khi publisher, token, upstream hoặc artifact bị nghi xâm phạm.
+1. Distinguish between the trustworthiness of an artifact source, publisher identity, and byte integrity.
+2. Identify direct and indirect sources through hosted, proxy, and group repositories.
+3. Evaluate publishers based on identity, permissions, pipeline, source revision, and build evidence.
+4. Verify artifacts using digests, signatures, provenance, and SBOM according to policy.
+5. Design trust boundaries between upstream, CI candidate, hosted release, and consumer.
+6. Restrict publishing accounts using roles, tokens, repository scope, and approvals.
+7. Prevent dependency confusion, namespace collision, tag overwrite, and artifact substitution.
+8. Record trust decisions and respond when a publisher, token, upstream, or artifact is suspected of compromise.
 
-**Nguyên tắc:** một artifact chỉ đáng tin khi nguồn, publisher, quy trình tạo và nội dung đều có bằng chứng phù hợp. Repository lưu trữ thành công chỉ chứng minh Nexus đã nhận bytes; nó không tự chứng minh bytes an toàn hoặc do đúng tổ chức tạo ra.
+**Principle:** an artifact is trustworthy only when its source, publisher, creation process, and content all have appropriate evidence. Successful repository storage only proves that Nexus received the bytes; it does not prove that the bytes are safe or were produced by the right organization.
 
-## 2. Ba câu hỏi khi đánh giá artifact
+## 2. Three Questions When Evaluating an Artifact
 
-Khi nhận package, image, chart hoặc file từ Nexus, trả lời ba câu hỏi độc lập:
+When receiving a package, image, chart, or file from Nexus, answer three independent questions:
 
-| Câu hỏi | Điều cần xác minh | Bằng chứng điển hình |
+| Question | What to Verify | Typical Evidence |
 |---|---|---|
-| Artifact đến từ đâu? | Repository, upstream, namespace, path và lịch sử phân phối | Repository configuration, proxy remote URL, component path, audit/log |
-| Ai đã xuất bản? | User/service account, pipeline, identity và quyền lúc upload | Publisher identity, token owner, CI run, approval, audit event |
-| Nội dung có đúng và nguyên vẹn? | Bytes, version, source revision và quy trình build | Digest/checksum, signature, provenance, SBOM, test/scan result |
+| Where did the artifact come from? | Repository, upstream, namespace, path, and distribution history | Repository configuration, proxy remote URL, component path, audit/log |
+| Who published it? | User/service account, pipeline, identity, and permissions at upload time | Publisher identity, token owner, CI run, approval, audit event |
+| Is the content accurate and intact? | Bytes, version, source revision, and build process | Digest/checksum, signature, provenance, SBOM, test/scan result |
 
-Không dùng một bằng chứng thay cho tất cả. TLS bảo vệ kênh truyền tới endpoint; nó không chứng minh người upload được phép phát hành package. Digest nhận diện bytes; nó không chứng minh ai tạo bytes. Chữ ký chứng minh một identity ký nội dung theo key đã xác minh; nó không tự chứng minh code hoặc build process an toàn.
+Do not use one piece of evidence as a substitute for all others. TLS protects the transport channel to the endpoint; it does not prove that the uploader was authorized to release the package. A digest identifies bytes; it does not prove who created the bytes. A signature proves that an identity signed the content with a verified key; it does not by itself prove that the code or build process is safe.
 
 ```mermaid
 flowchart TD
-  A["Artifact được yêu cầu"] --> B["Nguồn và repository"]
+  A["Artifact requested"] --> B["Source and repository"]
   B --> C["Publisher identity"]
   C --> D["Build provenance"]
-  D --> E["Digest và signature"]
-  E --> F["SBOM, scan và policy"]
-  F --> G{"Đủ bằng chứng và đạt policy?"}
-  G -->|Có| H["Approve và promote"]
-  G -->|Không| I["Quarantine / reject / investigate"]
-  H --> J["Consumer deploy đúng digest"]
+  D --> E["Digest and signature"]
+  E --> F["SBOM, scan, and policy"]
+  F --> G{"Sufficient evidence and policy passed?"}
+  G -->|Yes| H["Approve and promote"]
+  G -->|No| I["Quarantine / reject / investigate"]
+  H --> J["Consumer deploys exact digest"]
 ```
 
-## 3. Lập bản đồ nguồn artifact trong Nexus
+## 3. Mapping Artifact Sources in Nexus
 
-Nexus có thể lưu artifact do tổ chức publish và proxy nội dung từ upstream. Group tạo một endpoint đọc hợp nhất nhiều member. Điều này tiện cho client, nhưng consumer cần biết nội dung thực tế đến từ đâu.
+Nexus can store artifacts published by the organization and proxy content from upstream. A group creates a unified read endpoint spanning multiple members. This is convenient for clients, but consumers need to know where the content actually originates.
 
-### 3.1. Hosted repository
+### 3.1. Hosted Repository
 
-Hosted là nơi tổ chức publish artifact:
-- Maven/npm package nội bộ.
-- Docker/OCI image do CI build.
-- Helm chart do platform team phát hành.
-- Raw binary, tài liệu, checksum và release bundle.
+Hosted is where the organization publishes artifacts:
+- Internal Maven/npm packages.
+- Docker/OCI images built by CI.
+- Helm charts released by the platform team.
+- Raw binaries, documentation, checksums, and release bundles.
 
-Hosted thể hiện nơi bytes được lưu, nhưng không tự xác thực source commit hoặc publisher có quyền hợp lệ. Với hosted release, liên kết upload event với service account, pipeline run, approval và digest.
+Hosted indicates where bytes are stored, but it does not automatically verify the source commit or whether the publisher had valid authorization. For hosted releases, link the upload event with the service account, pipeline run, approval, and digest.
 
-### 3.2. Proxy repository
+### 3.2. Proxy Repository
 
-Proxy fetch artifact từ remote repository và cache lại:
-- Remote URL xác định upstream được tin cậy.
-- Credential upstream quyết định Nexus có thể truy cập nguồn riêng hay không.
-- Cache age và negative cache ảnh hưởng thời điểm kiểm tra lại.
-- Upstream có thể thay đổi nội dung dưới cùng tên/version nếu không có policy bất biến.
+Proxy fetches artifacts from a remote repository and caches them:
+- The remote URL defines the trusted upstream.
+- Upstream credentials determine whether Nexus can access private sources.
+- Cache age and negative cache affect when revalidation occurs.
+- Upstream can change content under the same name/version if there is no immutability policy.
 
-Proxy không tự biến upstream thành nguồn đáng tin chỉ vì đã cache thành công. Đánh giá upstream owner, TLS, namespace, signing/provenance, release process và cách xử lý khi nguồn bị xâm phạm.
+A proxy does not automatically make an upstream a trusted source simply because caching succeeded. Evaluate the upstream owner, TLS, namespace, signing/provenance, release process, and how compromises at the source are handled.
 
-### 3.3. Group repository
+### 3.3. Group Repository
 
-Group cho consumer một URL đọc nhiều hosted/proxy member. Khi cùng tên/path/version tồn tại ở nhiều member, thứ tự và quy tắc của format có thể ảnh hưởng kết quả. Consumer chỉ nhìn group URL có thể không nhận ra artifact đến từ hosted nội bộ hay proxy upstream.
+A group provides consumers with a single URL to read multiple hosted/proxy members. When the same name/path/version exists in multiple members, the order and format-specific rules can affect the result. A consumer looking only at the group URL may not realize whether an artifact came from an internal hosted repository or an upstream proxy.
 
-Do đó:
-- Ghi lại group member order.
-- Dùng namespace riêng cho nội bộ và vendor.
-- Không để private package name trùng public namespace chưa được kiểm soát.
-- Xác minh component/repository nguồn khi điều tra.
-- Chỉ thêm member vào group production sau review.
+Therefore:
+- Document the group member order.
+- Use separate namespaces for internal and vendor packages.
+- Do not let private package names collide with uncontrolled public namespaces.
+- Verify the source component/repository during investigations.
+- Only add members to a production group after review.
 
-### 3.4. Bản đồ nguồn và mức tin cậy
+### 3.4. Source Mapping and Trust Levels
 
-| Nguồn | Rủi ro chính | Bằng chứng cần có |
+| Source | Primary Risk | Required Evidence |
 |---|---|---|
-| Hosted release do CI nội bộ publish | CI hoặc credential bị chiếm | Pipeline identity, approval, provenance, signature |
-| Hosted do người dùng upload thủ công | Sai người, thiếu review, không tái lập | Owner, ticket/change, checksum, approval |
-| Proxy public upstream | Package bị chiếm, namespace giả, upstream thay đổi | Remote URL, publisher identity upstream, signature/digest |
-| Proxy private vendor | Credential/tenant/endpoint sai | Vendor account, TLS, token scope, contract/source |
-| Group | Member collision hoặc nguồn ngoài dự kiến | Member order, component origin, policy |
-| Raw file chia sẻ thủ công | Không có package metadata và lineage | Manifest, hash, signature, uploader và path policy |
+| Hosted release published by internal CI | Compromised CI or credentials | Pipeline identity, approval, provenance, signature |
+| Hosted manually uploaded by user | Wrong person, lack of review, non-reproducible | Owner, ticket/change, checksum, approval |
+| Public upstream proxy | Hijacked package, spoofed namespace, upstream change | Remote URL, upstream publisher identity, signature/digest |
+| Private vendor proxy | Wrong credentials/tenant/endpoint | Vendor account, TLS, token scope, contract/source |
+| Group | Member collision or unexpected source | Member order, component origin, policy |
+| Manually shared raw file | No package metadata or lineage | Manifest, hash, signature, uploader, and path policy |
 
-Mức tin cậy phụ thuộc bằng chứng và mục đích sử dụng. Artifact đủ tin cậy cho môi trường thử nghiệm chưa chắc đủ điều kiện vào production.
+Trust levels depend on evidence and intended use. An artifact trustworthy enough for a test environment is not necessarily qualified for production.
 
-## 4. Xác minh danh tính publisher
+## 4. Verifying Publisher Identity
 
-### 4.1. User cá nhân và service account
+### 4.1. Individual Users and Service Accounts
 
-Tách danh tính theo mục đích:
-- **Con người:** review, phê duyệt hoặc upload có kiểm soát.
-- **CI publisher:** pipeline publish vào hosted repository cụ thể.
-- **CI consumer:** pipeline chỉ resolve/pull artifact.
-- **Proxy credential:** Nexus dùng để truy cập upstream riêng.
-- **Repository administrator:** cấu hình repository, quyền và member.
-- **Security administrator:** quản lý user, realm, role và token.
+Separate identities by purpose:
+- **Humans:** review, approve, or perform controlled uploads.
+- **CI publisher:** pipeline that publishes to a specific hosted repository.
+- **CI consumer:** pipeline that only resolves/pulls artifacts.
+- **Proxy credential:** used by Nexus to access private upstreams.
+- **Repository administrator:** configures repositories, permissions, and members.
+- **Security administrator:** manages users, realms, roles, and tokens.
 
-Không dùng chung tài khoản admin cho build jobs. Không dùng token có cả read, add, edit, delete nếu pipeline chỉ cần add. Danh tính riêng giúp truy ngược upload event và thu hồi đúng credential.
+Do not share an admin account for build jobs. Do not use a token with read, add, edit, and delete if the pipeline only needs add. Separate identities help trace upload events and revoke the exact affected credential.
 
-### 4.2. Cần xác minh gì về tài khoản?
+### 4.2. What Should Be Verified About an Account?
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Attribute | Verification Question |
 |---|---|
-| Owner | Ai chịu trách nhiệm cho user/service account? |
-| Purpose | Account phục vụ pipeline hoặc thao tác nào? |
-| Repository scope | Được ghi vào hosted nào? |
-| Privileges | Có browse/read/add/edit/delete/admin nào? |
-| Credential | Password/token/realm nào được dùng? |
-| Lifetime | Token có hạn, rotation và revoke process không? |
-| Source network | Pipeline chạy ở runner/identity nào? |
-| Audit | Có log liên kết principal với upload không? |
+| Owner | Who is accountable for the user/service account? |
+| Purpose | Which pipeline or operation does the account serve? |
+| Repository scope | Which hosted repositories can it write to? |
+| Privileges | Does it have browse/read/add/edit/delete/admin? |
+| Credential | Which password/token/realm is used? |
+| Lifetime | Does the token have expiration, rotation, and a revocation process? |
+| Source network | Which runner/identity does the pipeline execute on? |
+| Audit | Are there logs linking the principal to the upload? |
 
-Username có tên giống pipeline không phải bằng chứng đủ. Xác minh account record, owner, role assignment, token lifecycle và job identity.
+A username resembling a pipeline name is not sufficient proof. Verify the account record, owner, role assignments, token lifecycle, and job identity.
 
-### 4.3. Tách reader và publisher
+### 4.3. Separating Readers and Publishers
 
-| Account | Quyền nên có | Quyền thường không cần |
+| Account | Recommended Permissions | Permissions Usually Not Needed |
 |---|---|---|
-| build-resolver | Read trên group cần resolve | Add/delete/admin |
-| image-publisher | Add trên docker-hosted; read nếu inspect | Delete/admin |
-| maven-publisher | Add trên maven-releases | Delete toàn repository |
-| docs-publisher | Add trên raw-docs | Quản trị repository |
-| repository-admin | Quản lý repository theo change | Dùng làm CI credential |
+| build-resolver | Read on required resolution groups | Add/delete/admin |
+| image-publisher | Add on docker-hosted; read if inspecting | Delete/admin |
+| maven-publisher | Add on maven-releases | Delete across entire repository |
+| docs-publisher | Add on raw-docs | Repository administration |
+| repository-admin | Manage repositories per change process | Use as CI credential |
 
-Đặt quyền theo repository cụ thể. Định kỳ rà soát role/group membership và kiểm tra quyền hiệu lực có rộng hơn nhu cầu không.
+Assign permissions per specific repository. Periodically review role/group memberships and check whether effective permissions are broader than necessary.
 
-## 5. Trust boundary giữa các giai đoạn phát hành
+## 5. Trust Boundaries Across Release Stages
 
-Không đưa artifact từ nguồn mới vào production chỉ bằng một lần upload. Chia luồng thành các giai đoạn với policy riêng:
+Do not move an artifact from a new source into production with a single upload. Split the flow into stages with separate policies:
 
 ```mermaid
 flowchart LR
-  U["Upstream / source"] --> P["Proxy hoặc source checkout"]
-  P --> C["CI build candidate"]
+  U["Upstream / source"] --> P["Proxy or source checkout"]
+  P --> C["CI builds candidate"]
   C --> T["Candidate hosted"]
   T --> V["Verify: tests, scan, SBOM, provenance"]
   V --> A{"Approval"}
@@ -150,265 +150,265 @@ flowchart LR
   G --> D["Deploy by digest/version"]
 ```
 
-### 5.1. Candidate repository
+### 5.1. Candidate Repository
 
-Candidate chứa artifact mới build nhưng chưa được phát hành:
-- Chỉ CI publisher tương ứng có add.
-- QA/security/release approver có quyền đọc cần thiết.
-- Consumer production không resolve candidate.
-- Artifact gắn build ID và source revision.
-- Không tái sử dụng tag/path nếu policy không cho phép.
+Candidate holds newly built but unreleased artifacts:
+- Only the corresponding CI publisher has add permissions.
+- QA/security/release approvers have necessary read permissions.
+- Production consumers do not resolve from candidate.
+- Artifacts are tagged with build ID and source revision.
+- Tags/paths are not reused unless policy allows it.
 
-### 5.2. Release repository
+### 5.2. Release Repository
 
-Release hosted chỉ chứa artifact đã qua quality gate:
-- Publisher promotion identity riêng.
-- Promotion cần approval hoặc policy gate.
-- Release version/path không bị ghi đè.
-- Consumer production chỉ đọc endpoint đã duyệt.
-- Digest và evidence được lưu trước khi mở cho consumer.
+Release hosted contains only artifacts that passed quality gates:
+- Separate promotion publisher identity.
+- Promotion requires approval or a policy gate.
+- Release versions/paths cannot be overwritten.
+- Production consumers read only from approved endpoints.
+- Digests and evidence are stored before opening access to consumers.
 
-Nexus repository không tự tạo đầy đủ separation of duties. Dùng CI workflow, repository privileges, approval system và audit để bảo đảm người tạo artifact không thể âm thầm tự phê duyệt và phát hành nếu policy yêu cầu two-person control.
+Nexus repositories do not automatically enforce full separation of duties. Use CI workflows, repository privileges, approval systems, and audits to ensure the artifact creator cannot silently self-approve and release if policy requires two-person control.
 
-### 5.3. Promotion cùng nội dung
+### 5.3. Promoting the Exact Same Content
 
-Nếu build lại artifact sau QA, nội dung có thể khác dù source tag/version giống nhau. Ưu tiên promote đúng artifact đã test:
+If an artifact is rebuilt after QA, the content may differ even if the source tag/version is identical. Prefer promoting the exact artifact that was tested:
 
 1. Push candidate.
 2. Resolve digest/checksum.
-3. Test và scan đúng digest.
-4. Lưu approval gắn digest.
-5. Promote/copy theo workflow đã xác minh.
-6. Đọc lại release artifact và so digest.
-7. Consumer deploy digest đã phê duyệt.
+3. Test and scan the exact digest.
+4. Store approval bound to the digest.
+5. Promote/copy via a verified workflow.
+6. Read back the release artifact and compare digests.
+7. Consumer deploys the approved digest.
 
-Với Maven/npm/Helm/Raw, có thể dùng version/path và checksum. Với Docker/OCI, ghi manifest/index digest và platform digests. Không giả định mọi format có cùng cơ chế promote hoặc write policy.
+For Maven/npm/Helm/Raw, version/path and checksums can be used. For Docker/OCI, record the manifest/index digest and platform digests. Do not assume every format shares the same promotion mechanism or write policy.
 
-## 6. Bằng chứng nguồn gốc và tính toàn vẹn
+## 6. Provenance and Integrity Evidence
 
-### 6.1. Digest và checksum
+### 6.1. Digests and Checksums
 
-Digest hoặc checksum giúp xác minh bytes không đổi:
-- SHA-256 của file archive.
+Digests or checksums verify that bytes have not changed:
+- SHA-256 of archive files.
 - OCI manifest/index digest.
-- Maven/npm package checksum.
-- Hash của Helm chart archive.
-- Hash file Raw và release manifest.
+- Maven/npm package checksums.
+- Hash of Helm chart archives.
+- Hashes of Raw files and release manifests.
 
-So hash sau readback hoặc qua endpoint consumer. Ghi rõ object được hash: archive, manifest, image index hay layer. Hai digest khác loại không cần bằng nhau.
+Compare hashes after readback or via the consumer endpoint. Clearly specify what object is hashed: archive, manifest, image index, or layer. Two different types of digests do not need to match.
 
-Checksum được tải cùng file từ cùng nguồn có thể bị thay đồng thời. Checksum hữu ích để phát hiện lỗi truyền/lưu, nhưng cần signature hoặc nguồn độc lập đáng tin để xác thực publisher.
+A checksum downloaded alongside a file from the same source can be replaced simultaneously. Checksums are useful for detecting transmission/storage errors, but a signature or independent trusted source is required to authenticate the publisher.
 
-### 6.2. Chữ ký
+### 6.2. Signatures
 
-Signature liên kết artifact digest với signing identity:
-- Xác minh chữ ký bằng trusted public key hoặc trust root.
-- Kiểm tra signer identity/key ID và trạng thái key.
-- Xác minh signature subject đúng digest của artifact cần dùng.
-- Từ chối chữ ký không rõ nguồn hoặc không đạt policy.
-- Có quy trình thu hồi/rotation key và xử lý key compromise.
+A signature binds an artifact digest to a signing identity:
+- Verify the signature using a trusted public key or trust root.
+- Check the signer identity/key ID and key status.
+- Verify that the signature subject matches the exact digest of the artifact being consumed.
+- Reject signatures from unknown sources or failing policy.
+- Maintain a key revocation/rotation and key compromise response process.
 
-Chữ ký không đảm bảo artifact không có lỗ hổng. Nó cung cấp bằng chứng một key đã ký nội dung được chỉ định; policy quyết định key đó có được tin cậy cho sản phẩm/repository/production hay không.
+A signature does not guarantee an artifact has no vulnerabilities. It provides evidence that a key signed the specified content; policy determines whether that key is trusted for the product/repository/production.
 
-### 6.3. Provenance/attestation
+### 6.3. Provenance/Attestation
 
-Provenance mô tả artifact được tạo ra như thế nào:
-- Source repository và commit.
+Provenance describes how an artifact was created:
+- Source repository and commit.
 - Build platform/builder identity.
 - Build invocation/parameters.
 - Dependencies/base image.
-- Pipeline run và workflow.
+- Pipeline run and workflow.
 - Subject digest.
-- Timestamp và signer/issuer.
+- Timestamp and signer/issuer.
 
-Consumer xác minh provenance theo policy: source repo có được phép không, branch/tag hợp lệ không, builder có trusted identity không, workflow có được duyệt không, dependency có bị cấm không và subject digest có trùng artifact đang cài không.
+Consumers verify provenance against policy: whether the source repo is allowed, whether the branch/tag is valid, whether the builder has a trusted identity, whether the workflow is approved, whether any dependencies are banned, and whether the subject digest matches the artifact being installed.
 
-Không coi JSON provenance tồn tại là bằng chứng đáng tin nếu chưa xác minh signature, issuer, subject và predicate.
+Do not treat the mere existence of provenance JSON as trustworthy evidence without verifying the signature, issuer, subject, and predicate.
 
 ### 6.4. SBOM
 
-SBOM liệt kê thành phần phần mềm:
-- Package và version.
+An SBOM lists software components:
+- Package and version.
 - Ecosystem/source.
-- Dependency relationship.
-- License metadata nếu được thu thập.
+- Dependency relationships.
+- License metadata if collected.
 - Vulnerability matching context.
 
-SBOM hỗ trợ inventory và risk analysis nhưng không chứng minh publisher. Liên kết SBOM với digest cụ thể; nếu image/package thay đổi, cần tạo hoặc đánh giá SBOM cho digest mới.
+An SBOM supports inventory and risk analysis but does not prove the publisher. Bind the SBOM to a specific digest; if the image/package changes, generate or evaluate an SBOM for the new digest.
 
-## 7. Đánh giá upstream và proxy
+## 7. Evaluating Upstreams and Proxies
 
-### 7.1. Allowlist upstream
+### 7.1. Upstream Allowlist
 
-Xây dựng danh sách upstream đã review:
+Maintain a list of reviewed upstreams:
 - Canonical HTTPS URL.
-- Chủ sở hữu/vendor.
-- Format và namespace được phép.
-- Cơ chế authentication.
+- Owner/vendor.
+- Allowed formats and namespaces.
+- Authentication mechanism.
 - TLS trust chain.
 - Signing/provenance policy.
 - Contact/security advisory channel.
-- Cache và retention expectations.
+- Cache and retention expectations.
 
-Không cho người dùng tự tạo proxy đến URL tùy ý nếu điều đó có thể mở lối SSRF, rò rỉ credential hoặc tải artifact không kiểm soát.
+Do not allow users to create proxies to arbitrary URLs if doing so could open paths for SSRF, credential leakage, or uncontrolled artifact downloads.
 
-### 7.2. Namespace và dependency confusion
+### 7.2. Namespaces and Dependency Confusion
 
-Dependency confusion xảy ra khi hệ thống resolve package từ nguồn không mong muốn do tên package, priority hoặc configuration. Ví dụ private package company-auth vô tình được resolve từ public registry có package cùng tên.
+Dependency confusion occurs when a system resolves a package from an unintended source due to package name, priority, or configuration. For example, a private package `company-auth` is unintentionally resolved from a public registry containing a package with the same name.
 
-Giảm rủi ro:
-1. Dùng namespace/scope riêng cho package nội bộ.
-2. Dùng repository group có member order được kiểm soát.
-3. Cấu hình package manager dùng registry nội bộ cho namespace private.
-4. Không trộn private/public namespace mơ hồ.
-5. Pin version và lockfile.
-6. Kiểm tra package origin khi resolve.
-7. Chặn publisher không được phép publish vào namespace nội bộ.
+Reduce risk:
+1. Use dedicated namespaces/scopes for internal packages.
+2. Use repository groups with controlled member order.
+3. Configure package managers to use the internal registry for private namespaces.
+4. Do not mix ambiguous private/public namespaces.
+5. Pin versions and lockfiles.
+6. Check package origin during resolution.
+7. Block unauthorized publishers from publishing into internal namespaces.
 
-Với Maven, quản lý groupId và repository policy; với npm, scope registry; với Docker, namespace/path; với Helm, chart name/repository; với Raw, path prefix. Quy tắc khác nhau theo ecosystem.
+For Maven, manage `groupId` and repository policies; for npm, scope registries; for Docker, namespace/path; for Helm, chart name/repository; for Raw, path prefixes. Rules vary by ecosystem.
 
-### 7.3. Kiểm soát cache
+### 7.3. Cache Controls
 
-Proxy cache tăng khả năng sẵn có và giảm tải upstream, nhưng có thể giữ artifact cũ:
-- Theo dõi cache age và remote status.
-- Negative cache có thể giữ 404 trong TTL.
-- Khi upstream bị xâm phạm, xác định package/version/path và cache đã phân phối.
-- Invalidation không thu hồi bytes đã tải về consumer.
-- Ghi remote URL và thời điểm artifact được cache/phát hiện.
+Proxy caching improves availability and reduces upstream load, but can retain outdated artifacts:
+- Monitor cache age and remote status.
+- Negative cache may hold 404 responses for the TTL duration.
+- When an upstream is compromised, identify the affected package/version/path and which caches distributed it.
+- Invalidation does not revoke bytes already downloaded by consumers.
+- Record the remote URL and when the artifact was cached/discovered.
 
-Nếu upstream thay bytes dưới cùng version, so digest và kiểm tra policy redeploy/immutability. Không tự động chấp nhận bản thay thế vì version string không đổi.
+If an upstream changes bytes under the same version, compare digests and check redeploy/immutability policies. Do not automatically accept replacements just because the version string did not change.
 
-## 8. Xác minh theo loại artifact
+## 8. Verification by Artifact Type
 
-| Format | Định danh nên ghi | Kiểm tra nguồn/publisher |
+| Format | Identifiers to Record | Source/Publisher Checks |
 |---|---|---|
-| Maven | groupId:artifactId:version, file hash | POM/source, repository origin, signer/provenance nếu có |
+| Maven | groupId:artifactId:version, file hash | POM/source, repository origin, signer/provenance if available |
 | npm | package name/version, tarball integrity | Scope/registry, lockfile integrity, publisher token |
-| Docker/OCI | image reference và manifest/index digest | Registry namespace, publisher, signature/attestation, SBOM |
-| Helm | chart name/version, archive hash hoặc OCI digest | Chart source, provenance/signature, dependencies |
+| Docker/OCI | image reference and manifest/index digest | Registry namespace, publisher, signature/attestation, SBOM |
+| Helm | chart name/version, archive hash or OCI digest | Chart source, provenance/signature, dependencies |
 | Raw | Path, filename, SHA-256 | Uploader, release manifest, signature, approval |
 | Generic ZIP | Version/path, archive hash | Build record, signed manifest, source revision |
 
-Không có một lệnh xác minh duy nhất dùng cho mọi format. Dùng client và cơ chế integrity phù hợp, nhưng giữ release evidence schema chung.
+There is no single verification command for all formats. Use the appropriate client and integrity mechanisms, while keeping a unified release evidence schema.
 
 ### 8.1. Docker/OCI
 
-Với image, tag là tên tham chiếu có thể đổi; digest xác định manifest hoặc image index. Ghi registry/repository/tag, index digest nếu đa kiến trúc, child manifest digests theo platform, publisher identity, pipeline run, signature/provenance/SBOM subject digest và digest trong deployment/runtime.
+For images, a tag is a mutable reference name; a digest identifies the manifest or image index. Record registry/repository/tag, index digest if multi-architecture, child manifest digests per platform, publisher identity, pipeline run, signature/provenance/SBOM subject digests, and the digest in deployment/runtime.
 
-Production nên pin digest đã duyệt thay vì chỉ dùng mutable tag.
+Production should pin approved digests instead of relying solely on mutable tags.
 
-### 8.2. Maven và npm
+### 8.2. Maven and npm
 
-Maven coordinates và npm name/version chỉ định package logical; không tự chứng minh package do publisher mong muốn tạo. Dùng repository origin, POM/package metadata, lockfile integrity, build evidence và policy nguồn. Tách publisher credentials khỏi read-only credentials.
+Maven coordinates and npm name/version specify a logical package; they do not prove the package was created by the intended publisher. Use repository origin, POM/package metadata, lockfile integrity, build evidence, and source policies. Separate publisher credentials from read-only credentials.
 
-npm lockfile integrity giúp xác minh tarball bytes theo lockfile; lockfile cần review và bảo vệ trong source control. Không cập nhật lockfile tự động từ nguồn chưa được duyệt trong pipeline release.
+npm lockfile integrity verifies tarball bytes against the lockfile; lockfiles must be reviewed and protected in source control. Do not automatically update lockfiles from unapproved sources in release pipelines.
 
-### 8.3. Helm và Raw
+### 8.3. Helm and Raw
 
-Helm chart cần xác minh chart version, dependencies, package hash và provenance/signature phù hợp. Với OCI chart, phân biệt archive hash với OCI manifest digest.
+Helm charts require verifying the chart version, dependencies, package hash, and appropriate provenance/signatures. For OCI charts, distinguish the archive hash from the OCI manifest digest.
 
-Raw file không có package metadata tự động. Dùng versioned path, release manifest, SHA-256 và signature; xác minh uploader, approval và direct/group endpoint. Nếu nhiều file thuộc một release, manifest liệt kê path, size và hash từng file.
+Raw files lack automatic package metadata. Use versioned paths, release manifests, SHA-256, and signatures; verify the uploader, approval, and direct/group endpoints. If multiple files belong to a release, the manifest should list the path, size, and hash of each file.
 
-## 9. Quyền xuất bản và separation of duties
+## 9. Publishing Permissions and Separation of Duties
 
-| Role | Quyền | Không nên có mặc định |
+| Role | Permissions | Should Not Have by Default |
 |---|---|---|
-| Artifact consumer | Browse/read group/repository được phép | Add/edit/delete |
-| CI candidate publisher | Add vào candidate hosted | Release approval, admin |
-| Release promoter | Đọc candidate, promote/publish release | Quản lý user/realm |
-| Repository administrator | Tạo/sửa repository, member và config | Dùng làm build token |
-| Security administrator | Quản lý identity/roles/realm | Publish artifact thường ngày |
-| Cleanup operator | Chạy cleanup được ủy quyền | Publish rộng |
+| Artifact consumer | Browse/read approved groups/repositories | Add/edit/delete |
+| CI candidate publisher | Add to candidate hosted | Release approval, admin |
+| Release promoter | Read candidate, promote/publish release | User/realm management |
+| Repository administrator | Create/edit repositories, members, and config | Used as a build token |
+| Security administrator | Manage identities/roles/realms | Routine artifact publishing |
+| Cleanup operator | Run authorized cleanup | Broad publishing |
 
-Một số quy trình yêu cầu two-person approval: một principal build/publish candidate, principal khác phê duyệt promote. Nếu cùng token/job có thể tạo, duyệt và phát hành, separation of duties chỉ tồn tại trên giấy.
+Some processes require two-person approval: one principal builds/publishes the candidate, another approves promotion. If the same token/job can create, approve, and release, separation of duties exists only on paper.
 
-### 9.1. Review publisher
+### 9.1. Publisher Review
 
-Trước khi cấp publisher:
-- Xác nhận owner và mục đích.
-- Gắn role vào repository cụ thể.
-- Giới hạn namespace/path nếu hỗ trợ.
-- Cấp token riêng, scope nhỏ, expiration/rotation.
-- Lưu pipeline identity và runner trust.
-- Test upload vào đúng hosted; từ chối hosted khác.
-- Test publisher không thể delete hoặc thay config nếu không cần.
+Before granting publisher access:
+- Confirm owner and purpose.
+- Bind roles to specific repositories.
+- Restrict namespaces/paths if supported.
+- Issue dedicated tokens with narrow scope and expiration/rotation.
+- Record pipeline identity and runner trust.
+- Test uploading to the intended hosted repository; verify denial on other hosted repositories.
+- Test that the publisher cannot delete or modify configuration unless required.
 
-### 9.2. Bảo vệ credential
+### 9.2. Credential Protection
 
-- Lưu trong secret manager của CI.
-- Không để trong source, Docker image, chart values, Raw artifact hoặc build log.
-- Không dùng credential cá nhân lâu dài cho automation.
-- Rotate theo policy và sau incident.
-- Revoke token khi runner/job/user nghỉ.
-- Theo dõi lần sử dụng ngoài lịch hoặc network bất thường.
-- Không bật anonymous write.
+- Store credentials in the CI secret manager.
+- Do not store them in source code, Docker images, chart values, Raw artifacts, or build logs.
+- Do not use long-lived personal credentials for automation.
+- Rotate per policy and after incidents.
+- Revoke tokens when a runner/job/user is decommissioned.
+- Monitor for off-schedule usage or anomalous networks.
+- Do not enable anonymous writes.
 
-Nếu token bị lộ, giả định mọi artifact được publish bằng token trong thời gian bị lộ có thể bị ảnh hưởng cho tới khi điều tra xong.
+If a token is exposed, assume all artifacts published using that token during the exposure window may be affected until investigation concludes.
 
-## 10. Trust policy: accept, quarantine hay reject
+## 10. Trust Policy: Accept, Quarantine, or Reject
 
-| Điều kiện | Quyết định ví dụ |
+| Condition | Example Decision |
 |---|---|
-| Repository/namespace allowlist, publisher hợp lệ, digest và signature đúng, provenance đạt policy | Accept/Promote |
-| Nguồn hợp lệ nhưng thiếu SBOM hoặc approval | Hold/Quarantine để hoàn thiện evidence |
-| Signature sai hoặc subject digest không trùng | Reject |
-| Publisher không được cấp quyền cho repository | Reject và điều tra |
-| Version/path bị ghi đè ngoài policy | Quarantine, so digest và audit |
-| Upstream không xác định hoặc có cảnh báo compromise | Stop consumption, investigate |
-| Vulnerability vượt ngưỡng policy | Reject hoặc exception có owner/expiry |
-| Provenance có source/builder không được phép | Reject |
+| Repository/namespace allowlist, valid publisher, matching digest and signature, compliant provenance | Accept/Promote |
+| Valid source but missing SBOM or approval | Hold/Quarantine to complete evidence |
+| Invalid signature or mismatched subject digest | Reject |
+| Unauthorized publisher for the repository | Reject and investigate |
+| Version/path overwritten outside policy | Quarantine, compare digests, and audit |
+| Unknown upstream or compromise alert | Stop consumption, investigate |
+| Vulnerabilities exceeding policy threshold | Reject or exception with owner/expiry |
+| Provenance shows unauthorized source/builder | Reject |
 
-Đừng dùng trust score tùy ý nếu không có model được tổ chức phê duyệt. Bắt đầu bằng hard gates, sau đó bổ sung risk score nếu có dữ liệu và owner chịu trách nhiệm.
+Do not use arbitrary trust scores without an organization-approved model. Start with hard gates, then add risk scoring when data and accountable owners are in place.
 
-### 10.1. Ví dụ policy production
+### 10.1. Example Production Policy
 
-Artifact chỉ được promote khi:
-1. Đến từ candidate hosted được chỉ định.
-2. Publisher là service account CI đã allowlist.
-3. Build run tham chiếu commit/tag đã duyệt.
-4. Digest trong release record trùng digest đọc từ Nexus.
-5. Signature/attestation hợp lệ và signer được tin cậy.
-6. SBOM được tạo và scan đạt policy.
-7. Unit/integration/security tests đạt.
-8. Có approval theo release workflow.
-9. Path/version không vi phạm immutable release policy.
-10. Evidence được lưu theo retention/audit requirement.
+An artifact is promoted only when:
+1. It comes from the designated candidate hosted repository.
+2. The publisher is an allowlisted CI service account.
+3. The build run references an approved commit/tag.
+4. The digest in the release record matches the digest read from Nexus.
+5. Signature/attestation is valid and the signer is trusted.
+6. SBOM is generated and scans pass policy.
+7. Unit/integration/security tests pass.
+8. Approval exists per the release workflow.
+9. Path/version does not violate immutable release policy.
+10. Evidence is stored per retention/audit requirements.
 
-## 11. Điều tra khi nguồn hoặc publisher bị nghi xâm phạm
+## 11. Investigating Suspected Source or Publisher Compromise
 
-### 11.1. Tín hiệu cần chú ý
+### 11.1. Warning Signals
 
-- Publisher token được dùng ngoài runner/network thường lệ.
-- Cùng version/tag xuất hiện digest mới.
-- Package metadata/source revision không khớp release record.
-- Signature signer lạ, invalid hoặc key bị revoke.
-- Proxy remote URL/member order thay đổi bất ngờ.
-- Artifact có tên tương tự package nội bộ.
-- Group trả bytes khác giữa thời điểm hoặc endpoint.
-- Publisher có delete/admin không cần thiết.
-- Pipeline run không có trong hệ thống CI hoặc không có approval.
+- Publisher token used outside normal runners/networks.
+- New digest appears under the same version/tag.
+- Package metadata/source revision does not match the release record.
+- Unknown signer, invalid signature, or revoked key.
+- Unexpected changes to proxy remote URL or member order.
+- Artifact with a name similar to an internal package.
+- Group returns different bytes across time or endpoints.
+- Publisher holds unnecessary delete/admin permissions.
+- Pipeline run does not exist in the CI system or lacks approval.
 
-### 11.2. Quy trình phản ứng
+### 11.2. Response Procedure
 
-1. **Contain:** disable/revoke credential nghi vấn; tạm dừng publish/promote.
-2. **Scope:** xác định user, token, repository, path, version, digest, thời điểm và consumer ảnh hưởng.
-3. **Preserve:** lưu audit/request log, CI run, repository config, manifest, signature và checksum.
-4. **Compare:** so digest với release record, backup, bản đã ký và consumer runtime.
-5. **Quarantine:** ngăn consumer mới tải artifact nghi vấn bằng policy/repository workflow phù hợp.
-6. **Notify:** liên hệ owner, security và team dùng artifact theo incident process.
-7. **Recover:** rebuild từ source/build environment sạch; publish version/digest mới sau kiểm chứng.
-8. **Review:** tìm root cause, rotate keys/tokens, điều chỉnh role/selector/allowlist/retention.
-9. **Document:** lưu timeline, versions ảnh hưởng, remediation và evidence.
+1. **Contain:** disable/revoke suspected credentials; pause publishing/promotion.
+2. **Scope:** identify affected user, token, repository, path, version, digest, timestamps, and consumers.
+3. **Preserve:** retain audit/request logs, CI runs, repository configs, manifests, signatures, and checksums.
+4. **Compare:** compare digests against release records, backups, signed copies, and consumer runtimes.
+5. **Quarantine:** block new consumers from downloading suspected artifacts using appropriate policies/repository workflows.
+6. **Notify:** contact owners, security, and artifact-consuming teams per the incident process.
+7. **Recover:** rebuild from clean source/build environment; publish new version/digest after verification.
+8. **Review:** identify root cause, rotate keys/tokens, adjust roles/selectors/allowlists/retention.
+9. **Document:** record timeline, affected versions, remediation, and evidence.
 
-Không chỉ xóa package nghi vấn. Xóa có thể phá chứng cứ và không thu hồi các bản đã tải về. Preserve evidence trước cleanup và xác định cách chặn consumer.
+Do not simply delete the suspected package. Deletion can destroy evidence and does not recall copies already downloaded. Preserve evidence before cleanup and determine how to block consumers.
 
-### 11.3. Bảng phạm vi ảnh hưởng
+### 11.3. Impact Scope Table
 
-Ghi artifact coordinates/path và digest; repository/member nguồn; publisher principal và token ID (không ghi secret); CI run/commit; first/last seen time; signature/provenance/SBOM status; consumer/deployment reference; containment action và owner.
+Record artifact coordinates/path and digest; source repository/member; publisher principal and token ID (do not log secrets); CI run/commit; first/last seen timestamps; signature/provenance/SBOM status; consumer/deployment references; containment actions and owner.
 
-## 12. Release evidence record
+## 12. Release Evidence Record
 
-Mẫu evidence chung:
+General evidence example:
 
 ```yaml
 artifact:
@@ -449,18 +449,18 @@ distribution:
   promoted_at: "2026-11-30T10:30:00Z"
 ```
 
-Đây là schema minh họa, không phải cấu trúc API bắt buộc của Nexus. Không lưu token/password/private key. Với Maven/npm/Helm/Raw, thay fields bằng coordinates/path và loại digest phù hợp. Ghi rõ digest áp dụng cho archive, OCI manifest, index hay file riêng.
+This is an illustrative schema, not a mandatory Nexus API structure. Do not store tokens/passwords/private keys. For Maven/npm/Helm/Raw, replace fields with appropriate coordinates/paths and digest types. Clearly state whether the digest applies to an archive, OCI manifest, index, or individual file.
 
-## 13. Kết hợp Nexus với CI/CD
+## 13. Combining Nexus with CI/CD
 
-Nexus là điểm lưu trữ/phân phối artifact; trust controls cần phối hợp:
-- Source control: branch protection, signed commit/tag nếu policy yêu cầu.
-- CI: trusted runner, protected variables, isolated build, pinned inputs.
-- Artifact build: reproducible build khi khả thi, provenance và SBOM.
-- Signing: key/workload identity được quản lý.
-- Nexus: repository isolation, RBAC, proxy allowlist, hosted release policy, audit.
-- CD: verify signature/provenance/digest trước deploy.
-- Runtime: pin digest và ghi deployment evidence.
+Nexus is an artifact storage/distribution point; trust controls must work across systems:
+- Source control: branch protection, signed commits/tags if required by policy.
+- CI: trusted runners, protected variables, isolated builds, pinned inputs.
+- Artifact build: reproducible builds where feasible, provenance, and SBOM.
+- Signing: managed keys/workload identities.
+- Nexus: repository isolation, RBAC, proxy allowlist, hosted release policy, auditing.
+- CD: verify signature/provenance/digest before deploying.
+- Runtime: pin digests and record deployment evidence.
 
 ```mermaid
 sequenceDiagram
@@ -484,107 +484,107 @@ sequenceDiagram
   CD->>CD: Verify digest and deploy
 ```
 
-### 13.1. CI pipeline controls
+### 13.1. CI Pipeline Controls
 
-- Dùng protected branch/tag và review.
-- Pin action/plugin/container image của build tool theo version/digest nếu nền tảng hỗ trợ.
-- Không chạy release secret trên untrusted pull request/fork.
-- Dùng workload identity/short-lived token nếu có.
-- Giới hạn publisher vào candidate/release hosted tương ứng.
-- Tạo artifact một lần và promote cùng bytes.
-- Fail nếu digest, signature, provenance hoặc SBOM không đạt.
-- Lưu log/evidence ngoài vòng đời ngắn của runner.
+- Use protected branches/tags and reviews.
+- Pin build tool actions/plugins/container images by version/digest if supported by the platform.
+- Never run release secrets on untrusted pull requests/forks.
+- Use workload identity/short-lived tokens where available.
+- Restrict publishers to the corresponding candidate/release hosted repository.
+- Build the artifact once and promote the exact same bytes.
+- Fail if digest, signature, provenance, or SBOM checks fail.
+- Store logs/evidence outside short-lived runner lifecycles.
 
-### 13.2. CD controls
+### 13.2. CD Controls
 
-- Chỉ resolve từ consumer group/repository approved.
-- Pin digest đối với OCI image.
-- Với package khác, pin coordinates/version và kiểm tra checksum/signature.
-- Verify evidence trước deployment.
-- Ghi artifact identity vào deployment record.
-- Có rollback version/digest còn lưu.
-- Không lấy artifact production từ public upstream trực tiếp nếu policy yêu cầu đi qua Nexus.
+- Resolve only from approved consumer groups/repositories.
+- Pin digests for OCI images.
+- For other packages, pin coordinates/versions and check checksums/signatures.
+- Verify evidence before deployment.
+- Record the artifact identity in the deployment record.
+- Maintain a retained rollback version/digest.
+- Do not pull production artifacts directly from public upstreams if policy requires routing through Nexus.
 
-## 14. Lab: truy vết một image từ source đến production
+## 14. Lab: Tracing an Image from Source to Production
 
-**Bối cảnh:** nhóm phát hành billing-api qua Nexus. Mục tiêu là xác minh nguồn và publisher, không chỉ kiểm tra image pull được.
+**Scenario:** a team releases `billing-api` through Nexus. The goal is to verify the source and publisher, not just check whether the image can be pulled.
 
-### Phần A — chuẩn bị
+### Part A — Preparation
 
-1. Tạo hosted candidate và hosted release trong Nexus lab.
-2. Tạo CI publisher chỉ có add vào candidate.
-3. Tạo consumer chỉ có read qua group.
-4. Tạo release approver riêng.
-5. Ghi remote/proxy/group configuration và role assignments.
+1. Create hosted candidate and hosted release repositories in the Nexus lab.
+2. Create a CI publisher with add-only permissions to candidate.
+3. Create a consumer with read-only access via group.
+4. Create a separate release approver.
+5. Record the remote/proxy/group configuration and role assignments.
 
-### Phần B — publish candidate
+### Part B — Publish Candidate
 
-1. Checkout commit test cố định.
-2. Build image và chạy tests.
-3. Push candidate với tag có build ID.
-4. Lấy index/manifest digest.
-5. Tạo SBOM/provenance/signature hoặc evidence lab tương ứng.
-6. Ghi publisher principal, pipeline run và source commit.
+1. Check out a fixed test commit.
+2. Build the image and run tests.
+3. Push candidate with a tag containing the build ID.
+4. Obtain the index/manifest digest.
+5. Generate the SBOM/provenance/signature or corresponding lab evidence.
+6. Record the publisher principal, pipeline run, and source commit.
 
-### Phần C — verification
+### Part C — Verification
 
-1. Đối chiếu source commit trong provenance.
-2. Xác minh signer identity và signature subject digest.
-3. Xác minh SBOM gắn với digest.
-4. Kiểm tra scan/test gate.
-5. Thử thay digest trong release record và xác nhận policy không approve.
-6. Thử consumer pull candidate và xác nhận bị từ chối nếu policy không cho phép.
+1. Cross-check the source commit in provenance.
+2. Verify the signer identity and signature subject digest.
+3. Verify the SBOM bound to the digest.
+4. Check scan/test gates.
+5. Attempt to alter the digest in the release record and confirm policy denies approval.
+6. Attempt a consumer pull from candidate and confirm denial if disallowed by policy.
 
-### Phần D — approve và release
+### Part D — Approve and Release
 
-1. Approver xác nhận exact digest.
-2. Promote cùng artifact tới release hosted theo workflow đã cấu hình.
-3. Đọc lại release artifact và so digest.
-4. Consumer pull bằng group endpoint.
-5. Deploy lab bằng digest đã duyệt.
-6. Ghi runtime image identity, approval và rollback digest.
+1. Approver confirms the exact digest.
+2. Promote the exact same artifact to the release hosted repository per the configured workflow.
+3. Read back the release artifact and compare digests.
+4. Consumer pulls via the group endpoint.
+5. Deploy to the lab using the approved digest.
+6. Record the runtime image identity, approval, and rollback digest.
 
-### Phần E — mô phỏng compromise
+### Part E — Simulate Compromise
 
-1. Dùng lab publisher thử push lại tag cũ hoặc publish từ account không đúng.
-2. Quan sát role/policy có chặn không.
-3. Giả lập signature không hợp lệ hoặc provenance source không allowlist.
-4. Xác nhận artifact bị giữ/reject.
-5. Ghi quy trình revoke token, preserve logs và quarantine.
+1. Use the lab publisher to try overwriting an old tag or publishing from the wrong account.
+2. Observe whether roles/policies block it.
+3. Simulate an invalid signature or non-allowlisted provenance source.
+4. Confirm the artifact is held/rejected.
+5. Document the procedure to revoke tokens, preserve logs, and quarantine.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao upload thành công vào Nexus không chứng minh artifact đáng tin?
-2. Nguồn artifact khác publisher identity thế nào?
-3. Digest chứng minh điều gì và không chứng minh điều gì?
-4. Signature gắn với signer identity như thế nào?
-5. Vì sao cần xác minh signature subject digest?
-6. Provenance nên chứa thông tin nào?
-7. SBOM hỗ trợ trust ra sao và giới hạn ở đâu?
-8. Hosted, proxy và group tạo trust boundary khác nhau thế nào?
-9. Vì sao group member order và namespace collision cần review?
-10. Dependency confusion xảy ra trong tình huống nào?
-11. Vì sao CI reader và publisher nên dùng credential riêng?
-12. Khi nào tách candidate hosted và release hosted?
-13. Promotion cùng digest khác build lại sau QA ở điểm nào?
-14. Vì sao checksum tải cùng artifact không đủ xác thực publisher?
-15. Nếu upstream thay bytes dưới cùng version, cần kiểm tra gì?
-16. Dấu hiệu nào cho thấy publisher token bị lạm dụng?
-17. Tại sao không xóa ngay artifact nghi vấn trước khi lưu evidence?
-18. Release evidence nên liên kết source, publisher và artifact ra sao?
+1. Why does a successful upload to Nexus not prove an artifact is trustworthy?
+2. How does artifact source differ from publisher identity?
+3. What does a digest prove, and what does it not prove?
+4. How is a signature tied to a signer identity?
+5. Why is it necessary to verify the signature subject digest?
+6. What information should provenance contain?
+7. How does an SBOM support trust, and where are its limits?
+8. How do hosted, proxy, and group repositories establish different trust boundaries?
+9. Why do group member order and namespace collisions require review?
+10. In what situations does dependency confusion occur?
+11. Why should CI readers and publishers use separate credentials?
+12. When should candidate hosted and release hosted repositories be separated?
+13. How does promoting the same digest differ from rebuilding after QA?
+14. Why is a checksum downloaded alongside an artifact insufficient to authenticate the publisher?
+15. If an upstream changes bytes under the same version, what must be checked?
+16. What signals indicate a publisher token may have been abused?
+17. Why shouldn't a suspected artifact be deleted immediately before saving evidence?
+18. How should release evidence link source, publisher, and artifact?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-1. [NIST SP 800-204D — Strategies for the Integration of Software Supply Chain Security in DevSecOps CI/CD Pipelines](https://csrc.nist.gov/pubs/sp/800/204/d/final) — kiểm soát chuỗi cung ứng trong CI/CD.
-2. [SLSA — Supply-chain Levels for Software Artifacts](https://slsa.dev/spec/) — provenance và mức bảo đảm build.
-3. [in-toto Attestation Framework](https://github.com/in-toto/attestation) — định dạng attestation và subject.
-4. [Sigstore Cosign](https://docs.sigstore.dev/cosign/) — ký và xác minh container/artifact.
-5. [OpenSSF Scorecard](https://scorecard.dev/) — tín hiệu đánh giá security posture của source projects.
-6. [OCI Distribution Specification](https://specs.opencontainers.org/distribution-spec/) — registry API, manifests, blobs và digest.
-7. [OCI Image Specification](https://github.com/opencontainers/image-spec) — image manifest, descriptors và image index.
-8. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group và repository behavior.
-9. [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html) — kiểm soát quyền truy cập repository.
-10. [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html) — giới hạn nội dung theo format/path.
-11. [Sonatype — Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — authentication với Docker registry trong Nexus.
+1. [NIST SP 800-204D — Strategies for the Integration of Software Supply Chain Security in DevSecOps CI/CD Pipelines](https://csrc.nist.gov/pubs/sp/800/204/d/final) — supply chain controls in CI/CD.
+2. [SLSA — Supply-chain Levels for Software Artifacts](https://slsa.dev/spec/) — provenance and build assurance levels.
+3. [in-toto Attestation Framework](https://github.com/in-toto/attestation) — attestation format and subjects.
+4. [Sigstore Cosign](https://docs.sigstore.dev/cosign/) — signing and verifying containers/artifacts.
+5. [OpenSSF Scorecard](https://scorecard.dev/) — signals for evaluating security posture of source projects.
+6. [OCI Distribution Specification](https://specs.opencontainers.org/distribution-spec/) — registry API, manifests, blobs, and digests.
+7. [OCI Image Specification](https://github.com/opencontainers/image-spec) — image manifests, descriptors, and image indexes.
+8. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group and repository behavior.
+9. [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html) — repository access controls.
+10. [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html) — restricting content by format/path.
+11. [Sonatype — Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — authentication with Docker registries in Nexus.
 
-> **Tiêu chí hoàn thành:** người học truy được artifact về repository, upstream, publisher và pipeline; xác minh digest/signature/provenance/SBOM theo policy; tách candidate khỏi release; giới hạn publisher bằng role/token; xử lý namespace/cache và ghi đầy đủ release evidence trước production deployment.
+> **Completion Criteria:** learners can trace an artifact back to its repository, upstream, publisher, and pipeline; verify digests/signatures/provenance/SBOM per policy; separate candidates from releases; restrict publishers via roles/tokens; handle namespaces/caches; and record complete release evidence before production deployment.

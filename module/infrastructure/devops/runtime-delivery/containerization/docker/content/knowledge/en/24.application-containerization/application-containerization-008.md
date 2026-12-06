@@ -1,61 +1,61 @@
-# Tác vụ nền, lịch chạy và xử lý công việc khi container dừng
+# Background Tasks, Schedules, and Job Handling on Container Stop
 
-Một ứng dụng container hóa thường không chỉ nhận HTTP requests. Nó còn gửi email theo hàng đợi, tạo báo cáo PDF, xử lý ảnh, đồng bộ dữ liệu, quét hạn thanh toán, thực hiện công việc định kỳ hoặc chạy migration một lần. Những tác vụ đó **không có cùng vòng đời** với HTTP server. Nếu không phân biệt chúng, khi triển khai hay dừng container có thể xuất hiện các lỗi khó thấy: job bị cắt giữa chừng, gửi email hai lần, cron chạy ba lần sau khi scale, hàng đợi được ACK quá sớm, hoặc một tiến trình nền chết nhưng container vẫn báo `running`.
+Containerized applications do far more than answer HTTP requests. They send queued emails, render PDF reports, process images, synchronize data, scan payment expirations, run periodic tasks, or execute one-off migrations. These workloads **do not share the same lifecycle** as an HTTP server. Failing to separate them causes subtle bugs during deploys or container stops: interrupted jobs, duplicate emails, cron jobs firing three times after scaling, premature queue ACKs, or dead background processes inside containers still reporting `running`.
 
-Trong chương **Container hóa ứng dụng** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, bài này tập trung thiết kế và vận hành **background workers**, **scheduled jobs** và **one-off jobs** trên Docker Engine/Compose. Nội dung kết nối kiến trúc image/container, Dockerfile, BuildKit, networking, volumes, healthcheck, giới hạn tài nguyên và bảo mật với các yêu cầu quan trọng: **khởi động đúng, tiếp nhận công việc an toàn, dừng mềm, khôi phục và không xử lý trùng ngoài ý muốn**.
+In the **Application Containerization** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, this lesson focuses on designing and operating **background workers**, **scheduled jobs**, and **one-off jobs** on Docker Engine and Compose. It connects image/container architecture, Dockerfiles, BuildKit, networking, volumes, healthchecks, resource limits, and security to critical operational requirements: **clean startup, safe job claiming, graceful shutdown, recovery, and duplicate prevention**.
 
-**Nguyên tắc cốt lõi:** Docker quản lý vòng đời **container/process**, không tự bảo đảm tính chính xác của **mỗi công việc nghiệp vụ**. Ứng dụng và hệ thống hàng đợi/scheduler phải cùng định nghĩa khi nào một job được nhận, hoàn thành, ghi nhận và được phép chạy lại.
+**Core principle:** Docker manages the lifecycle of **containers and processes**—it does not guarantee the correctness of **business jobs**. Applications and queues/schedulers must jointly define when a job is claimed, completed, acknowledged, and safely retried.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP service**, **background worker**, **scheduler**, **one-off job** và **batch container**.
-2. Chọn đúng mô hình tiến trình: một trách nhiệm chính/container; phân biệt `CMD`, `ENTRYPOINT`, `docker compose up`, `run` và `exec`.
-3. Mô tả luồng xử lý tín hiệu `SIGTERM` → ngừng nhận job mới → hoàn tất/nhả job đang xử lý → thoát trước grace period.
-4. Giải thích khác biệt giữa `docker stop`, `docker kill`, restart policy, healthcheck và ứng dụng tự khởi chạy lại.
-5. Nhận biết nguy cơ từ `sh -c "worker &"`, PID 1, signal forwarding và zombie processes; sử dụng exec form hoặc `init: true` khi thích hợp.
-6. Thiết kế ACK/lease, visibility timeout, retry/backoff, idempotency key và dead-letter policy theo semantics của queue.
-7. Phân biệt lịch chạy **bên ngoài Docker** (host cron/CI/scheduler) với cron chạy **bên trong một container**, cùng tác động khi scale nhiều replicas.
-8. Thực hành lab Python + SQLite volume tự chứa: enqueue, xử lý, dừng mềm, khởi động lại và khôi phục job bị bỏ dở.
-9. Quan sát logs, exit code, OOM, trạng thái health, mức sử dụng CPU/RAM và dữ liệu bền mà không để lộ secret.
-10. Xác định giới hạn của lab và chọn công cụ phù hợp cho production nhiều nodes, database hoặc message broker thực tế.
+1. Distinguish **HTTP services**, **background workers**, **schedulers**, **one-off jobs**, and **batch containers**.
+2. Pick the right process model: one primary responsibility per container; distinguish `CMD`, `ENTRYPOINT`, `docker compose up`, `run`, and `exec`.
+3. Describe the shutdown sequence `SIGTERM` → stop claiming new jobs → finish or release in-flight jobs → exit before the grace period expires.
+4. Explain differences among `docker stop`, `docker kill`, restart policies, healthchecks, and application-level self-recovery.
+5. Recognize pitfalls with `sh -c "worker &"`, PID 1, signal forwarding, and zombie processes; apply exec form or `init: true` where appropriate.
+6. Design ACKs/leases, visibility timeouts, retry/backoff, idempotency keys, and dead-letter policies aligned with queue semantics.
+7. Contrast scheduling **outside Docker** (host cron/CI/scheduler) with cron **inside a container**, including multi-replica scaling impact.
+8. Run a self-contained Python + SQLite volume lab: enqueue, process, stop gracefully, restart, and recover interrupted jobs.
+9. Inspect logs, exit codes, OOM events, health status, CPU/RAM usage, and durable state without leaking secrets.
+10. Identify lab limitations and pick appropriate tooling for multi-node production databases and message brokers.
 
-## 1. Phân loại công việc trước khi viết Dockerfile
+## 1. Classify Workloads Before Writing a Dockerfile
 
-| Loại công việc | Điểm kích hoạt | Vòng đời mong muốn | Ví dụ |
+| Workload Type | Trigger | Expected Lifecycle | Examples |
 | --- | --- | --- | --- |
-| **HTTP/API server** | Client gửi request | Chạy lâu dài, phục vụ đồng thời | REST API, website |
-| **Background worker** | Queue có job hoặc cơ chế nhận task | Chạy lâu dài, chờ job mới | Gửi email, resize ảnh |
-| **Scheduled job** | Đến lịch do scheduler xác định | Thường chạy một lần rồi thoát | Tổng hợp số liệu mỗi giờ |
-| **One-off job** | Operator/pipeline gọi có chủ đích | Chạy xong và trả exit code | Database migration, import |
-| **Batch job** | File/dữ liệu đầu vào hoặc job ticket | Kết thúc sau một lô xử lý | ETL, xuất báo cáo hàng ngày |
-| **Event consumer** | Dòng sự kiện từ broker | Chạy lâu dài với offset/ACK | Kafka/RabbitMQ consumer |
+| **HTTP/API server** | Incoming client request | Long-running, concurrent serving | REST API, website |
+| **Background worker** | Queued jobs or task polling | Long-running, waiting for new jobs | Email delivery, image resizing |
+| **Scheduled job** | Time trigger from a scheduler | Usually runs once and exits | Hourly data aggregation |
+| **One-off job** | Intentional operator/pipeline trigger | Runs to completion and exits with status | Database migration, one-time import |
+| **Batch job** | Input dataset or job ticket | Exits after finishing batch | ETL, daily report export |
+| **Event consumer** | Stream of broker events | Long-running with offsets/ACKs | Kafka/RabbitMQ consumer |
 
-Một ứng dụng có thể chứa cùng mã nguồn nhưng chạy ở **nhiều role**, ví dụ web và worker dùng chung image nhưng `command` khác nhau. Điều quan trọng là process chính, scaling, healthcheck và shutdown của từng role có hành vi đúng.
+One codebase can run across **multiple roles**, such as web and worker sharing an image while overriding `command`. What matters is ensuring each role's main process, scaling behavior, healthcheck, and shutdown semantics match its job.
 
-### 1.1. Quyết định có nên chạy một job trong HTTP request?
+### 1.1. Should a Job Run Inside an HTTP Request?
 
-Ví dụ người dùng gửi yêu cầu tạo file báo cáo lớn:
+Suppose a user requests a large report:
 
 ~~~text
 POST /reports
     |
-    +-- phương án đồng bộ: request chờ render 2 phút rồi tải PDF
+    +-- synchronous option: request blocks 2 minutes rendering PDF
     |
-    '-- phương án bất đồng bộ:
-          tạo job + trả 202 và job_id
+    '-- asynchronous option:
+          create job + return 202 and job_id
                     |
                 queue/worker
                     |
-             cập nhật trạng thái
+              update status
                     |
           GET /reports/{job_id}
 ~~~
 
-Mô hình bất đồng bộ thường thích hợp khi công việc tốn thời gian, có thể retry, cần giới hạn concurrency hoặc có khả năng chạy lâu hơn HTTP/proxy timeout. Nhưng không nên tự dùng queue chỉ vì gọi một hàm trong code là “async”: phải có **lưu trạng thái job**, cách theo dõi tiến độ, ngữ nghĩa lỗi và thời hạn giữ kết quả.
+Asynchronous execution fits heavy tasks that tolerate retries, need concurrency caps, or risk exceeding HTTP/proxy timeouts. Never adopt a queue merely because an in-process function is "async": you need **durable job state**, progress tracking, error semantics, and result retention policies.
 
-### 1.2. Các thành phần nên tách theo trách nhiệm
+### 1.2. Separating Components by Responsibility
 
 ~~~mermaid
 flowchart LR
@@ -66,83 +66,83 @@ flowchart LR
     Q -->|"claim / lease"| W2["Worker replica B"]
     W1 --> D[("Database / object storage")]
     W2 --> D
-    W1 -->|"ACK/commit result"| Q
-    W2 -->|"ACK/commit result"| Q
+    W1 -->|"ACK / commit result"| Q
+    W2 -->|"ACK / commit result"| Q
     O["Observability"] -.-> A
     O -.-> S
     O -.-> W1
     O -.-> W2
 ~~~
 
-Trong production, queue có thể là RabbitMQ, SQS, Kafka, Redis Streams, PostgreSQL-backed jobs hoặc nền tảng job queue chuyên dụng. Mỗi công nghệ có **ACK, visibility, retry, order và delivery semantics khác nhau**. Mô hình trên là kiến trúc logic, không khẳng định Docker Compose tự sinh queue hoặc scheduler.
+In production, queues may use RabbitMQ, SQS, Kafka, Redis Streams, PostgreSQL-backed tables, or dedicated job systems, each with **distinct ACK, visibility, retry, ordering, and delivery semantics**. This logical architecture does not imply Docker Compose creates queues or schedulers automatically.
 
-### 1.3. Một container không nhất thiết là một job
+### 1.3. One Container Does Not Equal One Job
 
-- Một **worker container lâu dài** có thể xử lý hàng nghìn jobs, từng job có trạng thái riêng.
-- Một **one-off container** có thể làm đúng một batch rồi exit; exit code là kết quả ở mức process/container.
-- Một **scheduler container** có thể chỉ phát job tickets vào queue, không tự xử lý.
+- A **long-running worker container** processes thousands of jobs, each tracking its own state.
+- A **one-off container** executes a single batch and exits; its exit code reflects that container-level run.
+- A **scheduler container** emits job tickets into a queue without executing business work itself.
 
-Nếu một job thất bại nhưng worker process còn chạy, Docker có thể vẫn cho container trạng thái `running` hoặc `healthy`. Ngược lại, worker thoát code 0 chỉ nói rằng process hoàn tất theo logic của nó, **không chứng minh giao dịch đã được commit đúng nơi**. Cần mô hình trạng thái job riêng.
+If one job fails while the worker process stays alive, Docker still reports the container `running` or `healthy`. Conversely, a worker exiting 0 shows the process followed its exit path—it **does not prove transactions committed properly**. Track job states explicitly.
 
-## 2. Vòng đời container không bằng vòng đời công việc
+## 2. Container Lifecycle Is Not Job Lifecycle
 
-Docker Engine giám sát tiến trình chính (PID 1 theo namespace), các processes khác trong container có thể là con hoặc phụ thuộc vào nó. Khi process chính thoát, container chấm dứt; việc một subprocess nào đó còn sống không đủ để giữ container chạy đúng nghĩa.
+Docker Engine monitors the main process (PID 1 in its namespace); other processes inside are children or dependents. When the main process exits, the container stops—lingering child processes will not keep a container properly alive.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Pending: Job được enqueue
-    Pending --> Claimed: Worker claim/lease
-    Claimed --> Processing: Bắt đầu xử lý
-    Processing --> Completed: Kết quả commit và ACK
-    Processing --> Retryable: Lỗi tạm thời / worker chết
-    Retryable --> Pending: Backoff hoặc lease hết hạn
-    Processing --> Failed: Lỗi vĩnh viễn / đạt max attempts
-    Failed --> DeadLetter: Quy trình điều tra riêng
+    [*] --> Pending: Job enqueued
+    Pending --> Claimed: Worker claims/leases
+    Claimed --> Processing: Starts processing
+    Processing --> Completed: Result committed and ACKed
+    Processing --> Retryable: Transient error / worker killed
+    Retryable --> Pending: Backoff or lease expired
+    Processing --> Failed: Permanent error / max attempts reached
+    Failed --> DeadLetter: Dedicated triage workflow
     Completed --> [*]
 ~~~
 
-Trạng thái job trong sơ đồ là **hợp đồng ứng dụng/hệ thống queue**, không phải trạng thái mặc định của Docker Engine. Trong Docker, trạng thái container thường là `created`, `running`, `exited`, `restarting`, kèm health `starting`/`healthy`/`unhealthy` nếu có HEALTHCHECK.
+These job states form an **application/queue contract**, not built-in Docker Engine states. Docker container states are `created`, `running`, `exited`, and `restarting`, paired with `starting`/`healthy`/`unhealthy` when a `HEALTHCHECK` exists.
 
-| Sự kiện | Docker đảm nhiệm | Ứng dụng/queue phải đảm nhiệm |
+| Event | Docker Handles | Application / Queue Must Handle |
 | --- | --- | --- |
-| Tạo và khởi động worker container | Tạo namespaces, mounts, process | Kết nối queue, kiểm tra config |
-| Job được enqueue | Không biết nội dung job | Ghi durable record / gửi message |
-| Worker nhận job | Không cấp lease nghiệp vụ | Claim/ACK theo transaction/queue semantics |
-| `docker stop` | Gửi tín hiệu và đợi rồi cưỡng bức dừng khi hết hạn | Dừng nhận, drain, checkpoint hoặc nhả lease |
-| Worker crash/OOM | Thấy process/container exit | Retry/reclaim job chưa ACK |
-| `restart: unless-stopped` | Có thể khởi động lại container theo policy | Tránh chạy trùng side effects khi job chạy lại |
-| Tăng `--scale worker=3` | Tạo nhiều containers | Concurrency control, idempotency và capacity |
+| Create and start worker container | Namespaces, mounts, process spawn | Connect to queue, validate config |
+| Job enqueued | Unaware of job contents | Persist durable record / publish message |
+| Worker receives job | Grants no business lease | Claim/ACK via queue or transaction semantics |
+| `docker stop` | Sends stop signal, waits, then force-kills on timeout | Stop claiming, drain, checkpoint, or release lease |
+| Worker crashes / OOMs | Sees process/container exit | Retry/reclaim un-ACKed jobs |
+| `restart: unless-stopped` | Restarts container per policy | Prevent duplicate side effects when re-running |
+| Scaling `--scale worker=3` | Spawns multiple containers | Concurrency control, idempotency, capacity limits |
 
-### 2.1. PID 1 và shell wrapper
+### 2.1. PID 1 and Shell Wrappers
 
-Dockerfile nên dùng exec form cho tiến trình chính:
+Dockerfiles should use exec form for the main process:
 
 ~~~dockerfile
 CMD ["python", "-u", "/app/worker.py"]
 ~~~
 
-Ví dụ dễ sai:
+Fragile pattern:
 
 ~~~dockerfile
 CMD sh -c "python /app/worker.py & wait"
 ~~~
 
-Khi dùng shell hoặc một supervisor không forward tín hiệu đúng, Docker gửi `SIGTERM` cho PID 1 nhưng **worker thực** có thể không nhận, hoặc shell có thể exit trước khi job được dọn. Dấu `&` đưa worker vào background trong shell; Docker không tự coi đó là service chính.
+When a shell or wrapper fails to forward signals properly, Docker sends `SIGTERM` to PID 1 while the **actual worker** misses it, or the shell exits before cleanup completes. `&` backgrounds the worker in the shell so Docker stops tracking it directly.
 
-**Cách phù hợp:** chạy process chính ở foreground, dùng exec-form hoặc entrypoint thực hiện `exec worker` nếu cần shell; chỉ chạy nhiều processes trong một container khi có lý do và supervisor được cấu hình nhận signal/reap child đúng.
+**Recommended:** run the main process in the foreground using exec form or an entrypoint ending with `exec worker` when shell setup is needed; run multiple processes in one container only when justified with a proper signal-forwarding, child-reaping supervisor.
 
 ~~~sh
 #!/bin/sh
 set -eu
-# Thực hiện setup ngắn, không làm việc nền hoặc nuốt lỗi.
+# Perform brief setup; never background work or swallow errors.
 exec python -u /app/worker.py
 ~~~
 
-Tệp entrypoint ở ví dụ phải có quyền thực thi và đường dẫn hợp lệ trong image. `exec` thay shell bằng process worker, giúp tín hiệu đi tới worker thay vì mắc lại ở shell trung gian.
+The entrypoint file must be executable and placed at a valid image path. `exec` replaces the shell process with the worker so signals reach the worker directly instead of getting trapped in the shell.
 
-### 2.2. init: true giúp gì và không giúp gì?
+### 2.2. What Does `init: true` Help With—and What Does It Not?
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -151,11 +151,11 @@ services:
     init: true
 ~~~
 
-Với Engine hỗ trợ, `init: true` chạy một init process nhẹ (ví dụ Tini trong setup thông dụng) ở PID 1 để forward signals và reap zombie children. Nhưng nó **không** tự lưu job, gia hạn lease, rollback giao dịch hoặc biết một task đã gửi email chưa. Ứng dụng vẫn phải xử lý tín hiệu và giới hạn thời gian dừng.
+Where supported by the Engine, `init: true` places a lightweight init (such as Tini) at PID 1 to forward signals and reap zombie child processes. However, it **does not** save job state, renew leases, roll back transactions, or know whether an email was already sent. Applications must still handle signals and bounded shutdowns.
 
-### 2.3. Chỉ định trách nhiệm rõ giữa web và worker
+### 2.3. Separating Web and Worker Responsibilities Explicitly
 
-Nếu image dùng chung mã nguồn:
+When sharing source code and images:
 
 ~~~yaml
 services:
@@ -168,11 +168,11 @@ services:
     command: ["python", "-m", "myapp.worker"]
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải một image sẵn có để chạy. Hai services có thể chia sẻ image build một lần bằng BuildKit/multi-stage, nhưng có **lifecycle, scaling, resource budgets và log streams riêng**. Không đặt worker queue vào cron ngầm chạy ở mọi web replica nếu muốn kiểm soát concurrency.
+This is an **illustrative structure**, not a prebuilt runnable image. Both services share a single BuildKit/multi-stage build artifact while retaining **independent lifecycles, scaling, resource budgets, and log streams**. Never run hidden worker crons inside every web replica if concurrency must stay controlled.
 
-## 3. Dừng container: SIGTERM, grace period và SIGKILL
+## 3. Stopping Containers: `SIGTERM`, Grace Period, and `SIGKILL`
 
-Trong trường hợp thông thường, `docker stop` gửi một tín hiệu dừng mềm (mặc định `SIGTERM`, có thể thay bằng `STOPSIGNAL` của image hoặc `stop_signal` trong Compose), đợi một khoảng rồi gửi `SIGKILL` nếu process vẫn chưa kết thúc.
+Normally, `docker stop` sends a soft stop signal (default `SIGTERM`, customizable via `STOPSIGNAL` or `stop_signal`), waits for a grace period, and sends **`SIGKILL`** if the process has not exited.
 
 ~~~mermaid
 sequenceDiagram
@@ -181,31 +181,31 @@ sequenceDiagram
     participant W as Worker PID 1
     participant Q as Queue / job store
     O->>E: docker stop / compose stop
-    E->>W: SIGTERM (mặc định)
+    E->>W: SIGTERM (default)
     W->>W: Set draining=true
-    W->>Q: Không claim jobs mới
-    W->>W: Chờ job đang chạy hoàn tất hoặc checkpoint
-    W->>Q: Commit kết quả + ACK / nhả lease
-    W-->>E: Exit trước stop_grace_period
-    Note over E,W: Nếu quá hạn, Engine cưỡng bức SIGKILL
+    W->>Q: Stop claiming new jobs
+    W->>W: Wait for current job or checkpoint
+    W->>Q: Commit result + ACK / release lease
+    W-->>E: Exit before stop_grace_period
+    Note over E,W: On timeout, Engine sends SIGKILL
 ~~~
 
-### 3.1. Các trạng thái cần xử lý khi nhận SIGTERM
+### 3.1. Shutdown Steps on Receiving `SIGTERM`
 
-Một worker robust có thể thực hiện:
+A resilient worker typically:
 
-1. **Chuyển sang draining**: không lấy job mới từ queue, không nhận request phụ mới.
-2. **Thông báo readiness** phù hợp: tạm ngừng nhận traffic/đăng ký consumer mới theo cơ chế đang dùng.
-3. **Hoàn thành job đang chạy** nếu thời gian còn đủ; hoặc checkpoint, trả message, release lock/lease theo khả năng queue.
-4. **Commit side effect và ACK đúng thứ tự** theo semantics hệ thống.
-5. Đóng connection pool và flush log một cách có giới hạn.
-6. Thoát với exit code được thiết kế, trước khi Engine buộc dừng.
+1. **Enters draining mode:** stops pulling new jobs from the queue or accepting new side tasks.
+2. **Updates readiness:** pauses traffic/consumer registration per platform conventions.
+3. **Finishes the active job** if within budget—or checkpoints, nacks/requeues, or releases the lock/lease per queue features.
+4. **Commits side effects and ACKs in safe order** matching delivery semantics.
+5. Closes connection pools and flushes logs within bounded time.
+6. Exits with an intentional code before the Engine forces termination.
 
-Không có một trình tự commit/ACK phổ quát cho mọi broker và loại side effect. Với nhiều queue kiểu at-least-once, nguyên tắc quan trọng là **không ACK job trước khi kết quả bền đã được ghi nhận**, trừ khi nghiệp vụ chấp nhận mất job theo semantics cụ thể.
+No single commit/ACK sequence fits every broker and external side effect. For at-least-once queues, the golden rule is **never ACK a job before durable results are committed**, unless business rules explicitly accept dropping jobs.
 
-### 3.2. Thời hạn dừng là hữu hạn
+### 3.2. Stop Deadlines Are Finite
 
-Compose cho phép:
+Compose allows:
 
 ~~~yaml
 services:
@@ -215,151 +215,151 @@ services:
     stop_grace_period: 30s
 ~~~
 
-Đây là **mẫu cấu hình**. `stop_grace_period` là thời gian Docker/Compose cho process dừng mềm trước khi cưỡng bức, không phải bảo đảm job luôn kết thúc trong 30 giây. Nếu worker có job dài 5 phút, phải thiết kế checkpoint/resume, job cancellation hoặc lease-based recovery thay vì chỉ tăng grace period vô hạn.
+This is a **configuration pattern**. `stop_grace_period` is how long Docker/Compose waits before forcing termination, not a guarantee that jobs finish in 30 seconds. If a worker runs 5-minute jobs, add checkpoint/resume, cooperative cancellation, or lease recovery rather than stretching grace periods indefinitely.
 
-Với `docker stop` CLI, timeout cũng có thể được chỉ định bằng tùy chọn phù hợp, ví dụ:
+With the `docker stop` CLI, pass a timeout flag as needed:
 
 ~~~bash
 docker stop --timeout 20 WORKER_CONTAINER
 ~~~
 
-`WORKER_CONTAINER` chỉ là placeholder. Không chạy lệnh trên container production nếu chưa có quyền và kế hoạch drain. Quy tắc mặc định về timeout có thể khác theo hệ điều hành/container backend, nên khi cần chính xác hãy đặt giá trị rõ và đo kết quả.
+`WORKER_CONTAINER` is a placeholder. Never run stop commands on production containers without authorization and a drain plan. Default timeouts vary across OSes and container backends, so set explicit values and measure actual behavior when timing matters.
 
-### 3.3. SIGKILL không thể được xử lý bởi ứng dụng
+### 3.3. `SIGKILL` Cannot Be Caught by Applications
 
-`SIGKILL` hoặc OOM kill khiến process kết thúc ngay; không có callback cleanup đáng tin cậy. Cúp điện hoặc Docker host crash cũng không cho cơ hội drain. Vì vậy **bền vững của job không thể chỉ dựa vào handler SIGTERM**.
+`SIGKILL` and OOM kills terminate processes immediately without running cleanup callbacks. Power loss or Docker host crashes likewise bypass draining. Therefore **job durability cannot rely solely on `SIGTERM` handlers**.
 
-Các biện pháp bổ trợ:
+Pair graceful shutdown with:
 
-- Durable queue hoặc job store thay vì chỉ giữ task trong RAM.
-- Lease/visibility timeout để job chưa ACK có thể được giao lại.
-- Idempotency keys để xử lý lại không tạo side effects trùng.
-- Database transaction/outbox khi phối hợp nhiều writes và events.
-- Số lần retry tối đa, backoff/jitter và dead-letter queue.
-- Monitoring stuck jobs, lease expired, retry storms.
+- A durable queue or job store rather than in-RAM queues.
+- Leases/visibility timeouts so un-ACKed jobs get reassigned.
+- Idempotency keys so retries do not duplicate side effects.
+- Database transactions/outbox patterns when coordinating DB writes and events.
+- Max retry limits, backoff/jitter, and dead-letter queues.
+- Monitoring for stuck jobs, expired leases, and retry storms.
 
-### 3.4. Những lệnh dễ bị nhầm
+### 3.4. Commonly Misunderstood Commands and Settings
 
-| Lệnh/cấu hình | Hành vi thường gặp | Có đảm bảo job đã xử lý đúng không? |
+| Command / Setting | Typical Behavior | Guarantees Job Correctness? |
 | --- | --- | --- |
-| `docker stop` | Gửi tín hiệu dừng mềm rồi kill nếu quá hạn | Không |
-| `docker kill` (mặc định) | Gửi `SIGKILL` ngay | Không, có thể mất cơ hội cleanup |
-| `docker compose stop worker` | Dừng các container worker của project theo logic Compose | Không |
-| `docker compose down` | Dừng/xóa containers và networks của project | Không; cần bảo vệ dữ liệu/lease |
-| `docker restart` | Dừng và khởi động lại container | Không tự khôi phục job/ACK |
-| `restart: unless-stopped` | Restart khi process dừng theo policy, trừ trạng thái stopped do người dùng | Không tự ACK/retry |
-| `HEALTHCHECK` | Engine ghi nhận trạng thái healthy/unhealthy | Không tự restart khi unhealthy |
+| `docker stop` | Sends stop signal then kills on timeout | No |
+| `docker kill` (default) | Sends `SIGKILL` immediately | No; skips cleanup |
+| `docker compose stop worker` | Stops project worker containers per Compose logic | No |
+| `docker compose down` | Stops/removes project containers and networks | No; protect data and leases |
+| `docker restart` | Stops and restarts the container | Does not recover jobs/ACKs automatically |
+| `restart: unless-stopped` | Restarts stopped processes unless manually stopped | Does not ACK or deduplicate retries |
+| `HEALTHCHECK` | Records `healthy`/`unhealthy` status | Does not auto-restart unhealthy containers |
 
-Một healthcheck chỉ xác nhận worker hiện đang đủ khả năng hoạt động theo contract đã định nghĩa. Nó **không phải** cơ chế tạo job, scheduler hay trình quản lý ACK của message broker.
+A healthcheck merely confirms the worker appears capable of running per its contract. It is **not** a job producer, scheduler, or broker ACK manager.
 
-## 4. Lịch chạy: cron ở đâu và ai chịu trách nhiệm kích hoạt?
+## 4. Scheduling: Where Does Cron Live and Who Triggers It?
 
-Docker Engine **không tự biến một service Compose thành cron job**. Trong Compose, `restart` chỉ mô tả hành vi đối với vòng đời process/container, không có cú pháp chung kiểu “chạy mỗi thứ Hai lúc 03:00” với ngữ nghĩa scheduler đầy đủ.
+Docker Engine **does not turn a Compose service into a cron job**. In Compose, `restart` governs process restarts, not calendar schedules like "run every Monday at 03:00" with full scheduler semantics.
 
-Một lịch chạy cần trả lời:
+Any schedule design must answer:
 
-- Ai là **nguồn sự thật** về lịch? Host cron, systemd timer, CI scheduler, Kubernetes CronJob, ứng dụng scheduler hay dịch vụ quản lý cloud?
-- Mỗi mốc lịch phát sinh **một job** hay **một container job**?
-- Nếu scheduler chạy trùng hoặc node restart, làm sao ngăn double enqueue?
-- Nếu kỳ chạy bị bỏ lỡ do downtime, có chạy bù (catch-up) không?
-- Múi giờ, DST, giờ lệch/đồng bộ NTP và lịch lễ được xử lý như thế nào?
-- Một phiên chạy dài hơn chu kỳ kế tiếp thì **skip, queue hay chạy song song**?
+- Who is the **source of truth**? Host cron, systemd timer, CI scheduler, Kubernetes CronJob, an app scheduler, or a cloud scheduler?
+- Does each tick emit **one job record** or spawn **one job container**?
+- If a scheduler duplicates or a node restarts, what stops double enqueueing?
+- If a run is missed during downtime, should it catch up?
+- How are timezones, DST transitions, NTP clock skew, and holidays handled?
+- If a run outlasts the next interval, should the next tick **skip, queue, or overlap**?
 
-### 4.1. Các mẫu thường gặp
+### 4.1. Common Scheduling Patterns
 
-| Mẫu | Cách dùng | Ưu điểm | Hạn chế |
+| Pattern | Usage | Pros | Limitations |
 | --- | --- | --- | --- |
-| **Host cron gọi `docker compose run --rm`** | Mỗi tick tạo one-off container | Đơn giản trên một host | Phụ thuộc host, Docker CLI permissions, overlap/missed run |
-| **systemd timer gọi Compose** | Tạo one-off job theo timer | Có logs/quản lý service host, tùy cấu hình có persistent timer | Phụ thuộc OS/systemd |
-| **CI scheduled pipeline** | Chạy job image theo lịch trong pipeline | Gắn với version/audit CI | CI runner downtime, credentials, hạn mức |
-| **Scheduler service duy nhất** | Process scheduler phát job vào queue | Tùy biến lịch/nghiệp vụ | Cần HA/leader election và lưu trạng thái lịch |
-| **Cron daemon trong container** | Daemon cron kích hoạt tasks bên trong container | Đóng gói runtime schedule cùng image | Signal/log/overlap/singleton và timezone khó hơn |
-| **Job platform (CronJob/cloud scheduler)** | Scheduler tạo jobs theo policy nền tảng | Concurrency/retry/TTL theo hệ thống | Phụ thuộc platform và semantics cụ thể |
+| **Host cron invoking `docker compose run --rm`** | Spawns one-off container per tick | Simple on a single host | Single-host bound, Docker CLI perms, overlap/missed runs |
+| **systemd timer invoking Compose** | Spawns one-off job on timer | Host service logs, optional `Persistent=` catch-up | OS/systemd dependent |
+| **CI scheduled pipeline** | Runs versioned image on CI schedule | Tied to version/CI audit logs | CI runner downtime, credentials, quotas |
+| **Singleton scheduler service** | Scheduler process enqueues into queue | Custom business/schedule logic | Needs HA/leader election and durable schedule state |
+| **Cron daemon inside container** | Container cron triggers local tasks | Bundles schedule with image | Harder signals, logs, overlap control, singleton enforcement, TZ |
+| **Job platform (CronJob/cloud scheduler)** | Platform manages job runs per policy | Built-in concurrency/retry/TTL controls | Platform lock-in and semantics |
 
-Không có mẫu nào tự bảo đảm **exactly-once side effect**. Với công việc tạo hóa đơn hoặc chuyển tiền, phải xử lý transaction/idempotency ở tầng nghiệp vụ, không chỉ dựa vào cron chạy đúng phút.
+No pattern automatically yields **exactly-once side effects**. For billing or payouts, enforce transactions and idempotency at the business layer rather than assuming cron fires once per minute cleanly.
 
-### 4.2. Dùng one-off container cho tác vụ định kỳ
+### 4.2. Using One-Off Containers for Periodic Tasks
 
-Một mẫu lệnh được scheduler bên ngoài gọi:
+Pattern invoked by an external scheduler:
 
 ~~~bash
 docker compose -f /srv/app/compose.yaml -p batch-prod run --rm --no-deps -T worker python /app/tasks.py enqueue-slot
 ~~~
 
-Đây là **mẫu đường dẫn và service**: file `/srv/app/compose.yaml`, image, script, mount/credentials cần tồn tại thật. `--no-deps` ngăn `run` tự khởi động dependencies do Compose mô tả; chỉ dùng khi backend/queue cần thiết đã được vận hành và bạn muốn fail rõ nếu chúng unavailable.
+This uses **illustrative paths and services**: `/srv/app/compose.yaml`, the image, script, mounts, and credentials must actually exist. `--no-deps` skips starting Compose dependencies; use it only when the required backend/queue is already running and you want clear failure if unavailable.
 
-Lệnh `docker compose run` tạo **container một lần**, thực hiện lệnh rồi kết thúc; `--rm` dọn container kết thúc, nhưng dữ liệu phải được ghi **ra nguồn bền** (DB/object storage/queue) mới tồn tại qua vòng đời đó. Điều hành bằng lệnh này **khác** với `docker compose up -d` dùng cho workers hoạt động liên tục.
+`docker compose run` spawns a **one-off container**, executes the command, and exits; `--rm` cleans up the container afterward, so outputs must go to **durable storage** (DB/object storage/queue). This differs fundamentally from `docker compose up -d` for continuous workers.
 
-Trong host crontab (chỉ là ví dụ):
+Illustrative host crontab entry:
 
 ~~~crontab
 */5 * * * * /usr/bin/docker compose -f /srv/app/compose.yaml -p batch-prod run --rm --no-deps -T worker python /app/tasks.py enqueue-slot
 ~~~
 
-Đừng sao chép nguyên crontab nếu Docker CLI không nằm ở `/usr/bin/docker` hoặc user chạy cron không có quyền Docker Engine. Cần thêm cơ chế ghi log, timeout, no-overlap/locking nếu task có thể chạy quá năm phút. **Quyền điều khiển Docker daemon rất nhạy cảm**; không cấp quyền này rộng rãi cho một cron user không tin cậy.
+Do not copy verbatim if `docker` sits outside `/usr/bin/docker` or the cron user lacks Docker Engine rights. Add logging, timeouts, and overlap/lock guards if tasks can exceed five minutes. **Docker daemon privileges are root-equivalent** on rootful Engines; never grant them lightly to untrusted cron accounts.
 
-### 4.3. Cron bên trong container: được nhưng cần hiểu giới hạn
+### 4.3. Cron Inside a Container: Possible, with Clear Limits
 
-Một số hệ thống chạy cron daemon như process chính của container:
+Some setups run a cron daemon as the container's main process:
 
 ~~~dockerfile
-# Ví dụ mang tính kiến trúc, không phải Dockerfile độc lập.
-# Cron cần được cài và cron schedule được tạo trong image.
+# Architectural illustration, not a standalone Dockerfile.
+# Cron must be installed and schedule files added in the image.
 CMD ["crond", "-f", "-l", "8"]
 ~~~
 
-`crond` và các flags phụ thuộc distro/implementation (BusyBox, Debian cron, cronie). Cần bảo đảm command thực sự tồn tại, ghi logs ra stdout/stderr hoặc hệ thống logging phù hợp, xử lý signal và có chính sách job concurrency.
+`crond` flags vary across BusyBox, Debian cron, and cronie. Ensure the binary exists, forward logs to stdout/stderr, handle signals, and guard job concurrency.
 
-**Vấn đề khi scale:** nếu `docker compose up --scale scheduler=3` và mỗi scheduler có cùng crontab, **cả ba** có thể phát cùng một job ở cùng phút. Với tác vụ phải chạy một lần, cần một scheduler duy nhất hoặc leader-election/distributed lock và idempotent enqueue. Việc không có published ports không giải quyết trùng lịch.
+**Scaling pitfall:** if `docker compose up --scale scheduler=3` runs three containers with identical crontabs, **all three** fire at the same minute. For once-per-schedule jobs, use a single scheduler or leader election/distributed locks plus idempotent enqueueing. Omitting published ports does not stop duplicate schedules.
 
-### 4.4. Timezone, DST, missed schedules
+### 4.4. Timezones, DST, and Missed Schedules
 
-Một lịch `0 2 * * *` có thể xảy ra **0, 1 hoặc 2 lần** vào ngày chuyển giờ mùa hè ở một số timezone; một máy chạy UTC khác máy local. Đừng lấy giờ hiện tại của một container làm lịch chuẩn nếu công việc liên quan thời hạn thanh toán hoặc báo cáo pháp lý.
+A `0 2 * * *` schedule can fire **0, 1, or 2 times** on Daylight Saving Time changeover days in some timezones, and local time diverges from UTC. Never trust an arbitrary container's local clock for billing cutoffs or regulatory reports.
 
-Nguyên tắc:
+Guidelines:
 
-1. Ghi timezone sử dụng (ví dụ UTC) và cách quy đổi giờ nghiệp vụ.
-2. Định nghĩa kỳ chạy bằng **slot ID** hoặc business date rõ ràng.
-3. Khi kích hoạt trùng một slot, lưu job với **unique key**, coi enqueue trùng là idempotent.
-4. Quy định có chạy bù cho slot bị bỏ lỡ không; nếu có, giới hạn backlog và thứ tự.
-5. Dùng thời gian từ một nguồn đáng tin cậy khi cần phân tán; tránh dựa vào clock cục bộ sai lệch.
+1. Standardize schedule clocks (e.g., UTC) and convert business rules explicitly.
+2. Identify each period by an explicit **slot ID** or business date.
+3. Enforce a **unique key** on enqueued jobs so duplicate triggers become idempotent no-ops.
+4. Decide whether missed slots catch up; if so, cap backlogs and ordering.
+5. Use reliable time sources in distributed setups instead of skewed local clocks.
 
-Trong lab bên dưới, một slot 5 phút được gắn ID dựa trên Unix epoch bucket. Đây là cách **minh họa chống enqueue trùng**; nó không tự trở thành lịch chạy bảo đảm ở production.
+In the lab below, a 5-minute slot gets an ID from Unix epoch buckets—**illustrating duplicate-enqueue prevention**, not guaranteeing production scheduling SLA.
 
-## 5. Queue semantics: ACK, lease và nguy cơ xử lý trùng
+## 5. Queue Semantics: ACKs, Leases, and Duplicate Processing Risks
 
-Khi worker nhận một message/job, phải xác định hệ thống phân phối công việc bảo đảm điều gì. Một số hệ thống giao **at-most-once**, nhiều hệ thống phổ biến theo hướng **at-least-once**, còn các tuyên bố exactly-once thường có phạm vi hẹp (ví dụ commit transaction ở trong một broker/DB) chứ không bảo đảm mọi side effect ở hệ thống ngoài.
+Whenever a worker pulls a job, clarify the delivery guarantee. Some queues offer **at-most-once**, most popular brokers offer **at-least-once**, and "exactly-once" claims normally apply strictly within one broker/DB transaction—not across external APIs.
 
-### 5.1. ACK trước hay sau side effect?
+### 5.1. ACK Before or After Side Effects?
 
-Giả sử một job gửi email:
+Consider an email-sending job:
 
 ~~~mermaid
 sequenceDiagram
     participant Q as Durable queue
     participant W as Worker
     participant E as Email provider
-    Q->>W: Giao job J
-    W->>E: Gửi email
-    E-->>W: Provider chấp nhận
-    W-xQ: Crash trước ACK
-    Note over Q: Job J chưa được ACK
+    Q->>W: Deliver job J
+    W->>E: Send email
+    E-->>W: Provider accepts
+    W-xQ: Crash before ACK
+    Note over Q: Job J remains un-ACKed
     Q->>W: Redeliver J
-    W->>E: Gửi lại nếu thiếu dedupe
+    W->>E: Resends without deduplication
 ~~~
 
-Nếu **ACK trước khi gửi**, crash sau ACK có thể khiến email **không bao giờ gửi**. Nếu **ACK sau khi gửi**, crash giữa gửi và ACK có thể khiến email được gửi **hai lần**. Docker restart policy không giải quyết được cửa sổ bất định này.
+If you **ACK before sending**, crashing after ACK **loses the email**. If you **ACK after sending**, crashing between send and ACK **sends the email twice**. Docker restart policies cannot eliminate this uncertainty window.
 
-Giải pháp tùy nghiệp vụ:
+Mitigations by use case:
 
-- Dùng **idempotency key** để một lệnh nghiệp vụ chỉ được áp dụng một lần ở nơi có thể kiểm soát.
-- Dùng transactional outbox khi cần phối hợp ghi DB và phát event.
-- Với external provider, tận dụng request idempotency API khi provider hỗ trợ; nếu không, thiết kế dedupe hoặc xử lý trường hợp “không biết đã thực hiện chưa”.
-- Chấp nhận rõ semantics at-least-once, giám sát duplicates, thử nghiệm crash ở từng ranh giới.
+- Attach an **idempotency key** so business operations apply at most once wherever controllable.
+- Use a transactional outbox to coordinate DB commits and event emission.
+- Use external provider idempotency headers where supported; otherwise build deduplication or explicit reconciliation for "uncertain outcome" states.
+- Embrace at-least-once semantics, monitor duplicates, and crash-test every boundary.
 
-### 5.2. Lease/visibility timeout
+### 5.2. Leases / Visibility Timeouts
 
-Một queue có thể **ẩn job khỏi consumers khác** trong thời gian worker xử lý:
+Queues can **hide in-flight jobs from other consumers** while a worker processes them:
 
 ~~~text
 pending --claim--> processing(owner=A, lease_until=T)
@@ -367,28 +367,28 @@ pending --claim--> processing(owner=A, lease_until=T)
                      |-- worker dies --> lease expires --> pending/reclaim
 ~~~
 
-Nếu worker chết do `SIGKILL` hay host crash, lease đến hạn sẽ cho phép job được giao lại. Để tránh **hai workers cùng xử lý** khi một job hợp lệ chạy quá thời hạn lease, cần **gia hạn lease/heartbeat** và kiểm tra **owner hoặc fencing token** khi commit.
+If a worker dies from `SIGKILL` or host crash, lease expiration allows another worker to reclaim the job. To prevent **two workers running concurrently** when a valid job outlasts its lease, implement **lease renewal/heartbeats** and validate **owner or fencing tokens** at commit time.
 
-Một lease cố định 30 giây **không an toàn** cho job có thể chạy 5 phút nếu có nhiều workers. Một worker cũ vẫn có thể ghi side effect sau khi bị coi lease-expired; kiểm tra owner tại bảng job chỉ ngăn một số updates của job store, **không ngăn mọi side effect ngoài DB**.
+A fixed 30-second lease is **unsafe** for 5-minute jobs under multiple workers. An old worker could still execute external side effects after its lease expired; checking owner in the job table blocks stale job-store updates, **not external side effects**.
 
-### 5.3. Retry, backoff và dead-letter
+### 5.3. Retries, Backoff, and Dead-Letter Queues
 
-Không retry mọi lỗi như nhau:
+Never retry all errors identically:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Examples | Handling |
 | --- | --- | --- |
-| **Tạm thời** | Broker mất kết nối ngắn, HTTP 503 | Retry có backoff và jitter |
-| **Giới hạn tốc độ** | HTTP 429 | Tôn trọng Retry-After/quota, giảm concurrency |
-| **Lỗi dữ liệu vĩnh viễn** | Payload sai schema, thiếu trường bắt buộc | Không lặp vô hạn; đưa DLQ/điều tra |
-| **Lỗi authorization** | Token không đủ quyền | Không spam retries khi chưa sửa quyền |
-| **Kết quả bất định** | Timeout sau khi gửi request thanh toán | Tra cứu trạng thái/idempotency key trước retry |
-| **Worker bị SIGKILL** | Đang xử lý chưa ACK | Reclaim sau lease, chống side effect trùng |
+| **Transient** | Brief broker blip, HTTP 503 | Retry with exponential backoff and jitter |
+| **Rate limited** | HTTP 429 | Honor `Retry-After`/quotas; lower concurrency |
+| **Permanent data error** | Malformed payload, missing required field | Do not loop forever; send to DLQ and alert |
+| **Authorization error** | Insufficient token scopes | Halt retries until permissions are fixed |
+| **Uncertain outcome** | Timeout after submitting payment | Query status/idempotency key before retrying |
+| **Worker `SIGKILL`** | Interrupted mid-job before ACK | Reclaim on lease expiry; guard side effects |
 
-Đặt **max attempts**, retry budget, delay/backoff, dead-letter retention và khả năng replay theo policy. Poison message không được khiến worker crash liên tục và khóa toàn bộ queue.
+Define **max attempts**, retry budgets, backoff ceilings, DLQ retention, and replay tools. Poison messages must never crash-loop workers or stall the entire queue.
 
-### 5.4. Định danh job theo ý nghĩa nghiệp vụ
+### 5.4. Business-Meaningful Job Identifiers
 
-Ví dụ:
+Examples:
 
 ~~~text
 report:customer-123:2026-11
@@ -396,11 +396,11 @@ invoice:order-456:v2
 daily-sync:tenant-789:2026-11-30
 ~~~
 
-Các ID trên chỉ là ví dụ tổng quát, **không** chứa dữ liệu bí mật. Unique key cần gắn với “một thao tác nghiệp vụ không được lặp” theo yêu cầu, không chỉ dựa vào random UUID khi có thể phát lại cùng yêu cầu. Dùng job ID cố định cho một slot không chứng minh kết quả cuối luôn exactly-once nếu side effect nằm ở hệ thống khác.
+These IDs are generic samples containing **no secrets**. Unique keys should match "one non-repeatable business action," not random UUIDs generated on every retryable submission. Fixed job IDs prevent duplicate enqueue records, though they do not guarantee exactly-once external side effects without downstream deduplication.
 
-## 6. Scale workers: tăng song song nhưng không nhân cron
+## 6. Scaling Workers: Increase Concurrency Without Multiplying Cron
 
-Với một worker service không có `container_name` hoặc published host port cố định:
+For a worker service lacking `container_name` or fixed host ports:
 
 ~~~yaml
 services:
@@ -410,51 +410,51 @@ services:
     restart: unless-stopped
 ~~~
 
-Có thể yêu cầu:
+You can scale:
 
 ~~~bash
 docker compose -p example-app up -d --scale worker=3
 ~~~
 
-**Chỉ là cấu trúc minh họa:** image `example/worker:1` cần tồn tại; queue backend và handler phải được triển khai đúng. Nếu cùng message có thể được nhiều workers thấy, queue phải hỗ trợ **atomic claim/consumer group** hoặc lock/transaction tương đương.
+**Illustrative structure only:** `example/worker:1` must exist, and queue handlers must be concurrency-safe. When multiple workers read one queue, the queue must enforce **atomic claims/consumer groups** or transactional locks.
 
-### 6.1. Ba workers và một scheduler là hai con số khác nhau
+### 6.1. Three Workers and One Scheduler Are Different Counts
 
 ~~~mermaid
 flowchart TB
-    S["Một scheduler duy nhất\nhoặc elected leader"] -->|"enqueue theo slot"| Q[("Queue / job store")]
+    S["Single scheduler\nor elected leader"] -->|"enqueue per slot"| Q[("Queue / job store")]
     Q --> W1["worker-1"]
     Q --> W2["worker-2"]
     Q --> W3["worker-3"]
 ~~~
 
-Bạn có thể tăng workers để giải quyết backlog nhưng vẫn giữ **một nơi phát job theo lịch**. Nếu scale luôn scheduler lên ba mà không có leader election, cả ba có thể enqueue trùng. Unique job ID/DB constraint giúp chống trùng, nhưng không thay thế quản trị lịch và khả năng catch-up.
+Scale workers to clear backlogs while keeping **one scheduled emitter**. Scaling a non-coordinated scheduler to three causes duplicate emissions. Unique job IDs/DB constraints block duplicate rows, yet do not replace proper schedule governance and catch-up control.
 
-### 6.2. Tài nguyên và giới hạn phụ thuộc
+### 6.2. Resource and Downstream Limits
 
-Một worker có 10 threads và DB connection pool 20; tăng lên 8 replicas có thể tạo tổng cộng **80 threads và tới 160 DB connections**. Số lượng phù hợp phải căn cứ CPU/RAM/IOPS, limits của database, rate limit API ngoài và thời gian xử lý mỗi job.
+A worker running 10 threads with a 20-connection DB pool scaled to 8 replicas creates **80 threads and up to 160 DB connections**. Size replicas against CPU/RAM/IOPS, DB connection ceilings, third-party API rate limits, and per-job duration.
 
-Nên theo dõi queue depth, oldest-job age, jobs completed/failed per minute, retries, dead-letter count, active leases, CPU, memory, network và downstream latency. Chỉ thấy `docker compose ps` hiển thị ba containers không chứng minh queue đang được giải phóng nhanh hơn.
+Monitor queue depth, oldest-job age, completed/failed rates, retries, DLQ depth, active leases, CPU, memory, network, and downstream latency. Seeing three `Up` rows in `docker compose ps` does not prove backlog is draining faster.
 
-### 6.3. Healthcheck riêng cho worker
+### 6.3. Worker-Specific Healthchecks
 
-Worker không có HTTP listener không cần tạo web server chỉ để có một `/healthz` bề ngoài. Có thể dùng tiến trình/probe kiểm tra consumer loop hoặc heartbeat mới, nhưng:
+A worker without an HTTP listener should not spin up a dummy web server solely for `/healthz`. Probe the consumer loop or heartbeat freshness instead, keeping in mind:
 
-- Queue trống **không phải** worker unhealthy.
-- Một job hợp lệ chạy lâu không phải worker stuck.
-- Kiểm tra PID có thể báo khỏe khi consumer thread bị deadlock.
-- Một queue mất kết nối ngắn có thể cần retry/backoff, không phải restart toàn bộ fleet.
-- HEALTHCHECK `unhealthy` không tự restart container trong Docker Engine thông thường.
+- An empty queue **does not mean** the worker is unhealthy.
+- A long legitimate job does not mean the worker is stuck.
+- Checking only PID existence misses deadlocked consumer threads.
+- Brief queue disconnects warrant retry/backoff rather than restarting the whole fleet.
+- Standalone Docker Engine does not restart `unhealthy` containers automatically.
 
-Với batch one-off, **exit code và job result** thường có ý nghĩa hơn container health status định kỳ.
+For one-off batch containers, **exit codes and job outputs** carry more meaning than periodic healthchecks.
 
-## 7. Lab tự chứa: một worker với durable job store và graceful shutdown
+## 7. Self-Contained Lab: Worker with Durable Job Store and Graceful Shutdown
 
-Lab này sử dụng **Python standard library** (`sqlite3`, `signal`, `time`) và **named volume** trên **một Docker Engine**. Nó mô phỏng một durable job store đơn giản để quan sát vòng đời: `pending` → `processing` → `done`, cùng cơ chế owner/lease và trùng ID.
+This lab uses the **Python standard library** (`sqlite3`, `signal`, `time`) and a **named volume** on **one Docker Engine**. It simulates a durable job store moving through `pending` → `processing` → `done` with owner/lease tracking and duplicate-ID protection.
 
-**Phạm vi an toàn:** lab không gửi email, không gọi Internet trong bước xử lý, không publish host port, không dùng database thật và không ghi thông tin nhạy cảm. Các “side effects” chỉ là log và cập nhật SQLite. **Không dùng mã lab làm production job queue**: thiếu renewal của lease, dead-letter queue, authentication, retry policy đầy đủ, multi-host storage và xử lý external side effects.
+**Safety scope:** the lab sends no emails, makes no outbound Internet calls, publishes no host ports, uses no real DB, and writes no sensitive data. "Side effects" are solely console logs and SQLite updates. **Never use this lab code as a production job queue**: it lacks continuous lease renewal, dead-letter queues, auth, full retry policies, multi-host storage, and external side-effect coordination.
 
-Tạo thư mục riêng:
+Create an isolated directory:
 
 ~~~text
 container-worker-lab/
@@ -464,9 +464,9 @@ container-worker-lab/
 └── .dockerignore
 ~~~
 
-### 7.1. Tạo tasks.py — mã vòng đời jobs
+### 7.1. Create `tasks.py` — Job Lifecycle Script
 
-Đoạn mã hoàn chỉnh:
+Full script:
 
 ~~~python
 import os
@@ -612,7 +612,7 @@ def work():
             continue
 
         print("job started", job_id, flush=True)
-        # Chỉ mô phỏng một công việc; không có side effect bên ngoài.
+        # Simulates work; no external side effects.
         time.sleep(WORK_SECONDS)
         if complete(owner, job_id):
             print("job completed", job_id, flush=True)
@@ -630,7 +630,7 @@ def main():
     if command == "add" and len(sys.argv) == 3:
         add(sys.argv[2])
     elif command == "enqueue-slot" and len(sys.argv) == 2:
-        # Một ID chung cho mỗi khung 5 phút UTC theo Unix epoch.
+        # One shared ID per 5-minute UTC Unix epoch bucket.
         add("scheduled-" + str(int(time.time()) // 300))
     elif command == "list" and len(sys.argv) == 2:
         list_jobs()
@@ -644,19 +644,19 @@ if __name__ == "__main__":
     main()
 ~~~
 
-**Cách đọc mã:**
+**Code notes:**
 
-- `setup()` tạo bảng **nếu chưa có**, dùng unique primary key `id` để ngăn *enqueue trùng cùng ID*.
-- `claim()` dùng `BEGIN IMMEDIATE` của SQLite để **chọn và cập nhật một job trong transaction**, tránh hai worker bình thường claim cùng record tại cùng thời điểm.
-- Job được đánh `processing` với `owner` và `lease_until`. Nếu worker biến mất, một lượt `claim` sau khi lease hết hạn có thể nhận lại job.
-- `complete()` chỉ ghi `done` khi caller còn là **owner hiện hành** và lease chưa hết; đây là kiểm soát job-store, **không** phải bảo đảm exactly-once cho side effects bên ngoài.
-- `handle_term()` chỉ đặt cờ, **không xử lý phức tạp trong signal handler**. Worker ngừng claim job mới và hoàn tất job đang làm trước khi thoát.
-- `WORK_SECONDS` phải nhỏ hơn `LEASE_SECONDS` trong demo; nếu chạy quá lease, công việc có thể bị nhận lại và owner cũ không được ACK. Production cần renewal/fencing phù hợp.
-- `enqueue-slot` tạo một ID ổn định cho mỗi khung năm phút, giúp hai lần gọi trong cùng slot không tạo hai bản ghi.
+- `setup()` creates the table if absent, using unique primary key `id` to prevent *duplicate-ID enqueues*.
+- `claim()` uses SQLite `BEGIN IMMEDIATE` to **select and claim a job atomically**, keeping concurrent local workers from claiming the same row simultaneously.
+- Jobs enter `processing` with `owner` and `lease_until`. If a worker vanishes, a subsequent `claim` after lease expiry reclaims the job.
+- `complete()` transitions to `done` only while the caller remains **current owner** with an active lease; this guards the job store, **not** external side effects.
+- `handle_term()` sets a flag without doing complex work inside the signal handler. The worker stops claiming new jobs and finishes its active job before exiting.
+- `WORK_SECONDS` must remain shorter than `LEASE_SECONDS` in this demo; outliving the lease allows another worker to reclaim it and rejects the stale owner's ACK. Production needs lease renewal and fencing tokens.
+- `enqueue-slot` builds a deterministic ID per 5-minute bucket so repeated triggers in the same window do not create duplicate rows.
 
-**Giới hạn quan trọng:** đây là cơ chế at-least-once **minh họa**, dùng đồng hồ host/Unix epoch và SQLite trên một filesystem. Nó không có cấp phát lease liên tục, không xử lý hoàn chỉnh crash của scheduler, dead-letter, backoff, transactional outbox, multi-node queue, mã hóa dữ liệu hoặc job cancellation. Không dùng kết quả chạy lab để tuyên bố cơ chế đã đạt exactly-once processing.
+**Key limitations:** this is an **illustrative** at-least-once pattern using host Unix clocks and single-filesystem SQLite. It omits lease renewal, scheduler crash recovery, DLQs, backoff, outbox transactions, multi-node queues, encryption, and job cancellation. Never cite lab results as proof of production exactly-once processing.
 
-### 7.2. Dockerfile dùng một process chính
+### 7.2. Dockerfile with a Single Main Process
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -667,9 +667,9 @@ COPY tasks.py /app/tasks.py
 CMD ["python", "-u", "/app/tasks.py", "work"]
 ~~~
 
-Image chỉ chứa Python stdlib và script. Không cần `curl`, SSH hoặc package manager để xử lý jobs. Không có `EXPOSE`/published port vì worker **không phục vụ HTTP**.
+The image holds only Python stdlib and the script—no `curl`, SSH, or package manager needed, and no `EXPOSE`/published port because the worker **does not serve HTTP**.
 
-Vì lab dùng named volume mới ở `/data` và chưa có bước cấp quyền sở hữu, ví dụ cố ý sử dụng user mặc định của base image để tránh lỗi quyền khi tạo SQLite lần đầu. **Đây không phải cấu hình production đã harden**: production cần user không phải root, cấp quyền volume/UID/GID rõ ràng, root filesystem read-only khi phù hợp, resource limits, pin image digest và policy secrets/network. Không dùng `--privileged` để chữa lỗi quyền volume.
+Because the lab uses a fresh named volume at `/data` without an ownership-prep step, it intentionally leaves the base image's default user to avoid first-time SQLite write permission failures. **This is not production-hardened**: production needs a non-root user, explicit volume UID/GID permissions, read-only rootfs where feasible, resource limits, pinned digests, and secret/network policies. Never use `--privileged` to bypass volume permissions.
 
 `.dockerignore`:
 
@@ -686,9 +686,9 @@ __pycache__/
 logs/
 ~~~
 
-Không đưa credential hay file database phát sinh từ host vào build context. Các file job-state của lab sẽ nằm trong named volume lúc runtime, không được bake vào image.
+Keep credentials and host-generated database files out of the build context. Lab job state lives inside the named volume at runtime rather than baked into the image.
 
-### 7.3. Compose file cho worker và named volume
+### 7.3. Compose File for Worker and Named Volume
 
 ~~~yaml
 services:
@@ -711,15 +711,15 @@ volumes:
   jobs-data:
 ~~~
 
-Các giá trị cố ý phối hợp: công việc demo mất khoảng **8 giây**, thời gian dừng mềm **15 giây**, lease **30 giây**. Trong lab, khi nhận SIGTERM giữa một job 8 giây, worker thường có đủ thời gian hoàn tất và ACK trước khi hết grace period. Không áp dụng phép so sánh này cho công việc thực có thời gian xử lý không giới hạn.
+Parameters are coordinated intentionally: demo work takes **8 seconds**, stop grace is **15 seconds**, and leases last **30 seconds**. Receiving `SIGTERM` mid-8-second job normally leaves time to finish and ACK before the grace period expires. Do not generalize these numbers to unbounded production jobs.
 
-`restart: unless-stopped` giúp worker được khởi động lại khi process tự thoát hoặc gặp lỗi theo restart policy, **không** tạo backup cho SQLite hoặc xử lý việc ACK/trùng job. Lệnh dừng thủ công không nên bị hiểu là yêu cầu restart worker ngay.
+`restart: unless-stopped` restarts crashed workers per policy, **without** backing up SQLite or handling ACKs/duplicates. Manual stops should not trigger immediate restarts.
 
-**Dữ liệu:** `jobs-data` là một named volume được Compose quản lý; khi container bị recreate, dữ liệu trong volume có thể tồn tại độc lập. Không dùng `docker compose down -v` khi muốn giữ trạng thái jobs. SQLite shared trên một Docker host trong lab **không phải** HA DB hoặc distributed broker.
+**Data:** `jobs-data` is a Compose-managed named volume surviving container recreation independently. Never pass `docker compose down -v` when keeping job state. Shared SQLite on one Docker host is **not** an HA database or distributed broker.
 
-### 7.4. Build image và enqueue một job trước khi worker chạy
+### 7.4. Build the Image and Enqueue a Job Before Starting the Worker
 
-Trong thư mục `container-worker-lab`:
+Inside `container-worker-lab`:
 
 ~~~bash
 docker compose -p worker-lab config
@@ -728,18 +728,18 @@ docker compose -p worker-lab run --rm -T worker python /app/tasks.py add demo-00
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py list
 ~~~
 
-Kỳ vọng ban đầu:
+Expected initial output:
 
 ~~~text
 enqueued demo-001
 demo-001 pending 0 None 0
 ~~~
 
-Đây là **output minh họa**; cột `lease_until` ban đầu bằng 0. Lệnh `run` thực hiện một tác vụ CLI rồi tạo **container ngắn hạn**, không khởi động worker chạy vòng lặp lâu dài trong cấu hình `command` mặc định của service.
+This is **illustrative output**; `lease_until` starts at `0`. `run` spawns a **short-lived container** for the CLI task instead of launching the long-running default `work` command.
 
-Vì tệp SQLite nằm trên named volume, container của lệnh `run` đầu tiên có thể bị xóa sau khi kết thúc mà bản ghi job vẫn tồn tại. Tệp database không nằm trong image hoặc writable layer của container tạm.
+Because the SQLite file sits in the named volume, removing the temporary `run` container leaves the job record intact outside the image and writable layer.
 
-### 7.5. Bắt đầu worker lâu dài
+### 7.5. Start the Long-Running Worker
 
 ~~~bash
 docker compose -p worker-lab up -d worker
@@ -747,59 +747,59 @@ docker compose -p worker-lab ps
 docker compose -p worker-lab logs --tail 40 worker
 ~~~
 
-Worker khởi động, claim `demo-001`, đợi khoảng `WORK_SECONDS=8` rồi commit `done`. Quan sát sau khi job có đủ thời gian hoàn thành:
+The worker boots, claims `demo-001`, sleeps ~`WORK_SECONDS=8`, and commits `done`. Inspect once enough time has elapsed:
 
 ~~~bash
 docker compose -p worker-lab exec -T worker python /app/tasks.py list
 docker compose -p worker-lab logs --tail 80 worker
 ~~~
 
-Kết quả thường có:
+Expected row:
 
 ~~~text
 demo-001 done 1 None 0
 ~~~
 
-`attempts=1` nghĩa là đã được claim một lần trong lab. Nó không có nghĩa một email bên ngoài đã được gửi exactly once; chương trình không thực hiện side effect ngoài SQLite.
+`attempts=1` shows one claim inside the lab—not proof an external email sent exactly once, as the script executes no external side effects.
 
-### 7.6. Thử duplicate enqueue
+### 7.6. Test Duplicate Enqueue
 
 ~~~bash
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py add demo-001
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py list
 ~~~
 
-Kỳ vọng in `already exists demo-001`. Unique primary key của SQLite giúp **không tạo hai records có cùng id**. Nó không tự ngăn hai HTTP API requests khác ID cùng tạo một nghiệp vụ trùng; idempotency key phải theo **ý nghĩa nghiệp vụ**.
+Expected: `already exists demo-001`. SQLite's primary key prevents **creating two rows with the same ID**. It does not stop two HTTP requests with different IDs from repeating one business action; idempotency keys must capture **business intent**.
 
-### 7.7. Thử SIGTERM trong lúc xử lý job
+### 7.7. Test `SIGTERM` Mid-Job
 
-Dùng **hai terminal** cùng thư mục lab. Trong terminal thứ nhất:
+Open **two terminals** in the lab folder. In Terminal 1:
 
 ~~~bash
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py add demo-stop
 docker compose -p worker-lab logs --follow worker
 ~~~
 
-Khi log xuất hiện `job started demo-stop` (trong khoảng tám giây xử lý), ở terminal thứ hai:
+As soon as `job started demo-stop` appears (during the ~8-second processing window), run in Terminal 2:
 
 ~~~bash
 docker compose -p worker-lab stop worker
 ~~~
 
-Quan sát terminal thứ nhất: worker có thể log `SIGTERM: stop claiming; finish current job`, sau đó `job completed demo-stop` và `worker stopped gracefully`. Nếu thao tác quá chậm, job có thể đã hoàn tất trước khi bạn gửi SIGTERM; đó không phải lỗi, hãy thử với một ID khác.
+Watch Terminal 1: the worker logs `SIGTERM: stop claiming; finish current job`, then `job completed demo-stop`, and `worker stopped gracefully`. If you ran stop too late after completion, retry with a fresh job ID.
 
-Trong lab này, `stop_grace_period: 15s` lớn hơn một công việc giả lập tám giây nên worker **thường** hoàn tất trước khi bị cưỡng bức dừng. Đây chỉ là ví dụ có điều kiện; host bị tải nặng hoặc signal không được forward đúng có thể cho kết quả khác.
+Here `stop_grace_period: 15s` exceeds the 8-second job, so the worker **usually** finishes before forced termination. Heavy host load or missing signal forwarding can alter real outcomes.
 
-Kiểm tra sau stop:
+Verify after stop:
 
 ~~~bash
 docker compose -p worker-lab ps -a
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py list
 ~~~
 
-Đừng gộp việc dừng worker với dừng database hoặc xóa volume trong cùng thao tác: cần giữ job store để kiểm tra kết quả và khôi phục.
+Never combine stopping the worker with deleting the database or volume when you still need to inspect job outcomes and recovery.
 
-### 7.8. Bắt đầu lại sau khi dừng mềm
+### 7.8. Restart After Graceful Stop
 
 ~~~bash
 docker compose -p worker-lab up -d worker
@@ -807,20 +807,20 @@ docker compose -p worker-lab logs --tail 40 worker
 docker compose -p worker-lab exec -T worker python /app/tasks.py list
 ~~~
 
-Các job `done` không được `claim()` chọn lại vì truy vấn chỉ xét `pending` hoặc `processing` có lease hết hạn. Lý do là **trạng thái bền** trong SQLite, không phải vì Docker nhớ job nào “đã hoàn thành”.
+Jobs marked `done` are not re-selected by `claim()`, which queries only `pending` or expired `processing` rows—because of **durable SQLite state**, not Docker remembering completed tasks.
 
-### 7.9. Tuỳ chọn nâng cao: mô phỏng bị SIGKILL
+### 7.9. Optional Advanced Step: Simulating `SIGKILL`
 
-**Chỉ áp dụng cho project `worker-lab` tự tạo trong lab.** Không gửi `SIGKILL` tới worker production nếu chưa có kế hoạch khôi phục.
+**Run strictly against your self-created `worker-lab` project.** Never send `SIGKILL` to production workers without a recovery plan.
 
-Ở terminal thứ nhất:
+In Terminal 1:
 
 ~~~bash
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py add demo-kill
 docker compose -p worker-lab logs --follow worker
 ~~~
 
-Ngay khi thấy `job started demo-kill`, ở terminal thứ hai:
+Right as `job started demo-kill` prints, run in Terminal 2:
 
 ~~~bash
 docker compose -p worker-lab kill -s SIGKILL worker
@@ -828,9 +828,9 @@ docker compose -p worker-lab ps -a
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py list
 ~~~
 
-Tùy restart policy/Engine và thời điểm quan sát, worker có thể được khởi động lại hoặc ở trạng thái đã dừng. Job chưa hoàn thành thường còn `processing` cùng `owner` và `lease_until`. Ngay sau SIGKILL, **không nhất thiết** được claim lại vì lease chưa hết.
+Depending on restart policy, Engine, and timing, the worker may restart or remain stopped. The interrupted job stays `processing` with `owner` and `lease_until`. Immediately after `SIGKILL`, it **will not be reclaimed yet** until the lease expires.
 
-Sau khi **lease của job đó thực sự hết hạn** (xem timestamp epoch trong `list`) và worker đã chạy trở lại:
+Once that **job's lease timestamp has expired** (check the epoch integer in `list`) and the worker is running again:
 
 ~~~bash
 docker compose -p worker-lab up -d worker
@@ -838,11 +838,11 @@ docker compose -p worker-lab logs --tail 100 worker
 docker compose -p worker-lab exec -T worker python /app/tasks.py list
 ~~~
 
-Worker có thể reclaim job và `attempts` tăng từ 1 lên 2. Nếu log chỉ thấy một lần claim vì job đã kịp hoàn thành trước khi kill, hãy thử lại với ID mới và gửi tín hiệu sớm hơn.
+The worker reclaims the job and increments `attempts` from 1 to 2. If the job finished before `SIGKILL` landed, retry with a new ID and kill sooner.
 
-**Điểm quan trọng:** lab không gửi thông tin ra bên ngoài nên reprocessing không gây trùng email/thanh toán. Một worker production phải có **idempotency, fencing/lease renewal và kiểm soát side effects**, không thể chỉ copy đoạn SQLite này.
+**Crucial note:** because the lab triggers no external side effects, reprocessing causes no duplicate emails or charges. Production workers require **idempotency, fencing/lease renewal, and side-effect guards** rather than copying this SQLite script verbatim.
 
-### 7.10. Thử scheduled slot và chống enqueue trùng
+### 7.10. Test Scheduled Slot Deduplication
 
 ~~~bash
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py enqueue-slot
@@ -850,55 +850,55 @@ docker compose -p worker-lab run --rm -T worker python /app/tasks.py enqueue-slo
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py list
 ~~~
 
-Nếu hai lệnh được gọi trong **cùng khung 5 phút UTC theo Unix epoch**, lệnh thứ hai thường in `already exists scheduled-...`. Nếu qua ranh giới slot, chúng tạo hai ID khác nhau — đó là hành vi đúng theo phép chia thời gian.
+When both commands execute inside **the same 5-minute UTC epoch bucket**, the second prints `already exists scheduled-...`. Crossing a bucket boundary produces two distinct IDs as expected.
 
-Đây là mẫu chống **duplicate enqueue trong cùng slot**, không tự xử lý missed schedules. Một scheduler production cần đánh dấu slot đã phát, quét bù sau downtime và giới hạn backlog theo chính sách riêng.
+This illustrates **duplicate-enqueue protection per slot**, not missed-schedule catch-up. Production schedulers track emitted slots, scan missed windows after downtime, and bound catch-up backlogs per policy.
 
-### 7.11. Dọn container nhưng giữ dữ liệu bền
+### 7.11. Remove Containers While Preserving Durable Data
 
 ~~~bash
 docker compose -p worker-lab down
 docker volume ls
 ~~~
 
-`down` thông thường xóa containers và network của project nhưng **không tự xóa named volume** `jobs-data`. Có thể thử tạo lại worker hoặc chạy một lệnh `run ... list` để thấy bản ghi vẫn tồn tại.
+Default `down` deletes project containers and networks **without removing named volume** `jobs-data`. Recreating the worker or running `run ... list` still sees stored rows.
 
-Nếu bạn **thực sự muốn xóa dữ liệu của lab**, chỉ thực hiện sau khi đã xác minh chính xác project và volume, không dùng lệnh xóa tổng quát:
+When you **genuinely want to erase all lab data**, verify the exact project and volume first rather than running broad cleanup commands:
 
 ~~~bash
-# CHỈ dành cho lab, xóa vĩnh viễn named volume thuộc project này.
+# LAB ONLY: permanently deletes this project's named volumes.
 docker compose -p worker-lab down -v
 ~~~
 
-**Cảnh báo:** `down -v` có thể xóa named volumes được khai báo của project; trên production nó có thể xóa dữ liệu không thể khôi phục nếu thiếu backup. Không thực hiện chỉ để “khởi động lại job”, không dùng `docker system prune --volumes` trên Engine dùng chung.
+**Warning:** `down -v` deletes declared project named volumes; in production without backups, it destroys data irreversibly. Never run it just to "reset a job," and never run `docker system prune --volumes` on shared Engines.
 
-## 8. Đọc đúng kết quả lab: điều gì được chứng minh?
+## 8. Reading Lab Results Accurately: What Was Actually Proven?
 
-| Thử nghiệm | Điều lab chứng minh | Điều **không** được chứng minh |
+| Test | What the Lab Proved | What It **Did Not** Prove |
 | --- | --- | --- |
-| Enqueue rồi xóa one-off container | Job record tồn tại trên named volume | Named volume là HA storage nhiều nodes |
-| Gửi SIGTERM giữa job 8 giây | Worker có thể drain job trong grace | Mọi job bất kỳ luôn hoàn tất trước shutdown |
-| Gửi SIGKILL giữa job | Job chưa ACK có thể reclaim khi lease hết | Side effects bên ngoài exactly once |
-| Gọi add cùng ID hai lần | Unique key ngăn tạo record trùng ID | Mọi thao tác cùng nghiệp vụ đều được dedupe |
-| Enqueue-slot hai lần | Slot ID giúp chống phát job trùng slot | Scheduler sẽ không bỏ lỡ lịch |
-| `docker compose up` sau `down` | Container mới thấy dữ liệu trên volume | Docker Compose tự backup/replicate volume |
-| `restart: unless-stopped` | Worker process có thể được khởi động lại | Queue ACK, compensation hoặc retry nghiệp vụ tự có |
+| Enqueue then delete one-off container | Job record persists in named volume | Named volume provides multi-node HA storage |
+| Send `SIGTERM` mid-8s job | Worker can drain within grace period | Any arbitrary job always finishes before shutdown |
+| Send `SIGKILL` mid-job | Un-ACKed job can reclaim after lease expires | External side effects execute exactly once |
+| Call `add` twice with same ID | Unique key blocks duplicate ID rows | Every business-level duplicate request is deduplicated |
+| Call `enqueue-slot` twice | Slot ID blocks duplicate emissions in one slot | Scheduler never misses intervals |
+| `docker compose up` after `down` | Fresh container sees existing volume data | Docker Compose auto-backs up or replicates volumes |
+| `restart: unless-stopped` | Worker process restarts per policy | Queue ACK, compensation, or business retries happen automatically |
 
-### 8.1. Vì sao không scale worker SQLite lab lên nhiều host?
+### 8.1. Why Not Scale the SQLite Worker Lab Across Multiple Hosts?
 
-SQLite là database nhúng trên một filesystem và có cơ chế locking/transactions phù hợp cho một số mẫu concurrent local access. Nhưng **named volume local của Docker Engine không phải shared/distributed storage** trên nhiều nodes. Driver/network filesystem có thể có semantics locking khác nhau; không dùng một file SQLite qua nhiều máy bằng cách mount tùy tiện rồi kỳ vọng nó hoạt động như message broker phân tán.
+SQLite is an embedded single-filesystem database using local locking/transactions. **Docker Engine local named volumes are not multi-node shared/distributed storage.** Network filesystems also alter lock semantics; never share one SQLite file across hosts expecting a distributed message broker.
 
-Với nhiều replicas và production, dùng backend queue/DB có giao thức, ACK/transaction, retry/visibility semantics và HA phù hợp. Sau đó thử crash recovery, duplicate delivery, network partition và failover theo công nghệ được chọn.
+For multi-replica production workloads, choose a proper queue or DB with defined wire protocols, atomic ACK/transactions, retry/visibility guarantees, and HA—then test crash recovery, redelivery, partitions, and failover against that technology.
 
-### 8.2. Vì sao lease owner check vẫn chưa đủ?
+### 8.2. Why Owner Checks on Leases Are Still Not Enough
 
-Một worker cũ có thể thực hiện side effect bên ngoài (ví dụ đã chuyển khoản) **trước khi** gọi `complete()`. Nếu lease hết hạn và một worker mới xử lý cùng job, hai side effects có thể đã xảy ra dù SQLite từ chối ACK của owner cũ.
+A slow old worker may already have executed an external side effect (such as a bank transfer) **before** calling `complete()`. If its lease expired and a second worker ran the job, two side effects occur even though SQLite rejects the stale owner's ACK.
 
-Đó là lý do production cần idempotency keys **ở nơi phát sinh side effect**, transaction/outbox hoặc cơ chế dedupe mạnh tại provider, kết hợp fencing token/ownership kiểm soát những writes có thể bị worker cũ thực hiện. Không được tuyên bố “có lease nghĩa là exactly once”.
+Production systems therefore require **idempotency keys at the side-effect target**, transactional outbox / provider dedupe APIs, and fencing tokens guarding stale writers. Never claim "having a lease guarantees exactly-once execution."
 
-## 9. Chọn cách chạy tác vụ trong Docker Compose
+## 9. Choosing How to Run Tasks in Docker Compose
 
-### 9.1. Worker lâu dài: up -d
+### 9.1. Long-Running Workers: `up -d`
 
 ~~~bash
 docker compose -p worker-lab up -d worker
@@ -906,21 +906,21 @@ docker compose -p worker-lab ps
 docker compose -p worker-lab logs --tail 100 worker
 ~~~
 
-Thích hợp với worker cần liên tục đọc queue. Nếu container dừng bất ngờ, restart policy có thể giúp khởi động lại process; việc phục hồi jobs phụ thuộc queue/job store. Các biến môi trường hoặc file cấu hình cập nhật **không tự xuất hiện** trong process đang chạy, cần kế hoạch recreate đúng và safe drain.
+Fits continuous queue consumers. On crashes, restart policies revive the process while the queue/job store recovers jobs. Updated env vars or config files **do not take effect automatically** in running processes—plan controlled recreation and safe draining.
 
-### 9.2. One-off job: run --rm
+### 9.2. One-Off Jobs: `run --rm`
 
 ~~~bash
 docker compose -p worker-lab run --rm -T worker python /app/tasks.py add one-off-01
 ~~~
 
-Một container mới chạy command được truyền vào thay command mặc định của service. Nếu command trả exit code khác 0, scheduler/CI phải ghi nhận **job command failed**; không coi `--rm` là bảo đảm thành công.
+Spawns a fresh container running the override command instead of the default worker loop. If it exits nonzero, CI/schedulers must treat it as **job failed**; `--rm` does not imply success.
 
-**Không** dùng `docker compose exec worker ...` nếu mục tiêu là chạy one-off độc lập không phụ thuộc worker đã chạy. `exec` chỉ chạy được khi container đích đang running và gắn với vòng đời container đó; `run` phù hợp hơn khi cần scheduler tạo một tác vụ riêng. Tuy vậy, `exec` hữu ích để chẩn đoán hoặc gọi command quản trị đã được kiểm soát.
+**Avoid `docker compose exec worker ...`** for independent one-off jobs: `exec` requires a running target container and shares its lifecycle, whereas `run` creates an isolated task container. Keep `exec` for diagnostics or controlled admin tasks.
 
-### 9.3. Khởi tạo database/migration: one-off có checkpoint
+### 9.3. Database Initialization / Migrations: Checkpointed One-Off
 
-Ví dụ mô hình:
+Pattern:
 
 ~~~yaml
 services:
@@ -934,13 +934,13 @@ services:
     command: ["./app", "serve"]
 ~~~
 
-Đây là cấu hình **minh họa**. Migrations phải được thực hiện bởi một tác vụ **được điều phối**, có thể idempotent hoặc có migration history/lock; không lặp trong mỗi replica của `api`. `restart: "no"` không ngăn operator/CI gọi migration hai lần, nên migration vẫn phải chịu được retry theo yêu cầu.
+**Illustrative** configuration. Migrations must run as a **coordinated, idempotent/locked/versioned** release step rather than inside every `api` replica. `restart: "no"` stops endless container restarts, yet operators/CI could still invoke `migrate` twice, so migrations must still handle locks and re-runs safely.
 
-Compose có thể mô tả `depends_on: condition: service_completed_successfully` khi phiên bản CLI hỗ trợ, để một service đợi job init hoàn thành. Nhưng **đợi thành công khi startup** không đồng nghĩa migration được điều phối an toàn qua mọi deploy/rollback hay bảo đảm schema tương thích với phiên bản app cũ. Cần runbook và kiểm soát concurrency.
+Compose `depends_on: condition: service_completed_successfully` (where supported) waits for an init job during startup, yet **does not coordinate concurrent pipelines** across deploys or guarantee backward compatibility with older app replicas.
 
-### 9.4. Vì sao không chỉ thêm sleep infinity?
+### 9.4. Why Not Just Run `sleep infinity`?
 
-Đôi khi người phát triển viết:
+Developers sometimes write:
 
 ~~~yaml
 services:
@@ -949,87 +949,87 @@ services:
     command: ["sleep", "infinity"]
 ~~~
 
-để giữ container sống, rồi gọi `docker compose exec batch ./task` từ bên ngoài. Đây có thể hữu ích cho **môi trường debug**, nhưng thường là thiết kế sai cho **production scheduled job**:
+to keep a container alive and invoke `docker compose exec batch ./task` externally. While handy for **debugging**, it is poor design for **production scheduled jobs**:
 
-- PID 1 không phản ánh tiến độ/thành công của task thật.
-- Task chết nhưng container vẫn `running`.
-- Restart policy chỉ thấy `sleep`, không biết task đã thất bại.
-- Khi `down`, tác vụ `exec` có thể bị cắt không có contract riêng.
+- PID 1 reflects neither task progress nor success.
+- If the task crashes, the container stays `running`.
+- Restart policies watch `sleep`, unaware of task failures.
+- `docker compose down` can sever `exec` tasks without graceful contracts.
 
-Ưu tiên một **one-off container cho từng batch**, trả exit code và kết quả có thể kiểm tra, hoặc một worker process thực sự làm PID 1 cho queue consumer lâu dài.
+Prefer **one-off containers per batch** returning clean exit codes, or a true worker process acting as PID 1 for continuous consumers.
 
-## 10. Chiến lược dừng mềm theo loại tác vụ
+## 10. Graceful Stop Strategies by Workload Type
 
-Không phải mọi tác vụ đều cần “đợi hoàn thành bằng mọi giá”. Hãy phân loại:
+Not every job must "finish at all costs." Match strategy to workload:
 
-| Loại tác vụ | Khi SIGTERM | Nếu hết grace |
+| Task Type | On `SIGTERM` | If Grace Expires |
 | --- | --- | --- |
-| Job ngắn, idempotent | Ngừng claim, hoàn tất, ACK | Retry từ queue nếu chưa ACK |
-| Upload/resize lớn | Checkpoint/ghi phần có thể tiếp tục | Xóa partial artifact hoặc resume theo marker |
-| Transaction DB | Commit nếu đã hoàn tất hoặc rollback an toàn | DB transaction cleanup/rollback theo driver |
-| HTTP request worker | Ngừng nhận request mới, drain active requests | Client retry; dùng idempotency cho side effects |
-| Email/SMS provider call | Ghi idempotency key/trạng thái provider | Tra cứu kết quả trước khi gửi lại |
-| Streaming consumer | Ngừng poll, xử lý/commit offsets theo semantics broker | Redelivery từ offset/lease chưa commit |
-| Cron scheduler | Ngừng phát job mới, lưu trạng thái lịch nếu có | Reconcile/missed slots từ durable schedule |
+| Short idempotent job | Stop claiming, finish, ACK | Queue redelivers if un-ACKed |
+| Large upload / video transcode | Checkpoint resumable progress | Discard partial output or resume from marker |
+| DB transaction | Commit if complete, else roll back cleanly | DB aborts/rolls back per driver |
+| HTTP request worker | Stop accepting, drain active requests | Client retries; idempotency guards writes |
+| Email / SMS provider call | Record idempotency key / provider status | Query provider status before resending |
+| Streaming consumer | Stop polling, process/commit offsets per broker rules | Redeliver from last committed offset |
+| Cron scheduler | Stop emitting new jobs; persist schedule state | Reconcile missed slots from durable state |
 
-### 10.1. Thứ tự graceful drain nên kiểm chứng
+### 10.1. Verifiable Graceful Drain Order
 
 ~~~mermaid
 flowchart TD
-    A["SIGTERM nhận được"] --> B["draining=true / readiness giảm"]
-    B --> C["Ngừng poll hoặc claim job mới"]
-    C --> D{"Có job đang chạy?"}
-    D -->|Không| H["Flush log, đóng kết nối, exit"]
-    D -->|Có| E{"Job kết thúc kịp grace?"}
-    E -->|Có| F["Commit bền/ACK có xác minh"]
+    A["SIGTERM received"] --> B["draining=true / readiness drops"]
+    B --> C["Stop polling or claiming new jobs"]
+    C --> D{"Any job in flight?"}
+    D -->|No| H["Flush logs, close connections, exit"]
+    D -->|Yes| E{"Finishes within grace?"}
+    E -->|Yes| F["Durable commit / verified ACK"]
     F --> H
-    E -->|Không| G["Checkpoint/nhả lease hoặc chấp nhận reclaim theo policy"]
+    E -->|No| G["Checkpoint / release lease or accept reclaim per policy"]
     G --> H
 ~~~
 
-Không phải mọi broker đều cho phép “nhả lease” ngay; một số hệ thống chỉ redeliver sau visibility timeout. Đừng ép xóa một message khỏi queue khi job chưa commit kết quả. Và không xử lý SIGTERM bằng một thao tác `exit(0)` ngay lập tức nếu có công việc đang chạy cần được lưu.
+Not all brokers let workers "release a lease" immediately; some wait out visibility timeouts. Never delete a queue message before committing results, and never answer `SIGTERM` with an immediate `exit(0)` while work remains unpersisted.
 
-### 10.2. Dừng thật và restart policy
+### 10.2. Intentional Stops and Restart Policies
 
-Một số người thấy `restart: always`/`unless-stopped` rồi cho rằng “bất kỳ lý do nào container dừng thì Docker luôn tạo lại worker”. Restart policy có quy tắc riêng với **manual stop**, thời điểm policy có hiệu lực và daemon restart. Phải thử theo Engine/Compose version thực tế và kiểm tra `docker events`/`docker compose ps`.
+Some assume `restart: always` or `unless-stopped` restarts containers unconditionally in every scenario. Policies have specific semantics for **manual stops**, daemon restarts, and exit handling; test against your actual Engine/Compose version and inspect `docker events` and `docker compose ps`.
 
-Nếu worker chủ động thoát `0` khi queue đang rỗng nhưng mục tiêu là chạy **liên tục**, restart policy có thể gây vòng start/exit. Ngược lại, nếu worker được thiết kế là một **batch kết thúc bình thường**, đừng đặt restart policy khiến batch lặp mãi sau khi exit 0.
+If a continuous worker exits `0` whenever the queue is empty, restart policies create a rapid start/exit loop. Conversely, if a **batch job** is meant to finish and exit `0`, never attach a restart policy that reruns it endlessly.
 
-### 10.3. Dừng quá nhanh là một lỗi cấu hình, không chỉ là lỗi code
+### 10.3. Premature Killing Is Often a Configuration Bug, Not Just Code
 
-Ví dụ app cần khoảng 45 giây để hoàn thành công việc hiện tại, nhưng Compose đặt:
+If a job takes ~45 seconds yet Compose sets:
 
 ~~~yaml
 stop_grace_period: 5s
 ~~~
 
-Container thường sẽ bị cưỡng bức trước khi worker kịp hoàn tất. Nếu job không có checkpoint/retry, dữ liệu có thể mất. Nhưng không nên chỉ tăng grace period thành một giờ khi shutdown ảnh hưởng rollout/host maintenance. Hãy giảm kích thước job, chia subtasks, hỗ trợ cooperative cancellation, gia hạn lease và đặt grace theo đo lường có giới hạn.
+Docker will kill mid-flight workers almost every stop. Without checkpoints/retries, work breaks. Yet setting a one-hour grace period stalls rollouts and host maintenance. Break up oversized jobs, add checkpoints, support cooperative cancellation, renew leases, and set measured, bounded grace periods.
 
-## 11. Observability: xem job, worker và scheduler như ba đối tượng khác nhau
+## 11. Observability: Monitor Jobs, Workers, and Schedulers Separately
 
-Một dashboard chỉ có `container running`/`CPU` sẽ không đủ để biết hệ thống xử lý công việc tốt. Nên theo dõi ở ba tầng:
+A dashboard showing only `container running` and CPU cannot tell whether jobs succeed. Monitor three layers:
 
-**Tầng container**
+**Container layer**
 
-- Số replicas running/restarting/exited, PID 1 exit code, `OOMKilled`, health status nếu có.
+- Replicas running/restarting/exited, PID 1 exit codes, `OOMKilled`, health status.
 - CPU, memory, file descriptors, disk usage, network reachability.
-- SIGTERM arrival, shutdown duration, signal forwarding, stop grace timeout.
+- `SIGTERM` arrival, shutdown duration, signal forwarding, grace-period timeouts.
 
-**Tầng worker**
+**Worker layer**
 
-- Worker identity, số tasks đang xử lý, thời gian idle, thời gian xử lý.
-- Lỗi kết nối queue, lease renewal, ACK failures, pool saturation.
-- Số worker đang draining và số lần worker bị kill trong khi còn active job.
+- Worker identity, active task count, idle time, processing duration.
+- Queue connection errors, lease renewals, ACK failures, pool saturation.
+- Workers currently draining and kills occurring mid-job.
 
-**Tầng job/scheduler**
+**Job / scheduler layer**
 
-- Queue depth và **tuổi của job cũ nhất**, không chỉ số lượng pending.
-- Jobs completed/failed/retried trên đơn vị thời gian, p95/p99 processing latency.
-- Lease expired, attempts, poison messages, dead-letter count.
-- Các kỳ lịch đã chạy, bị bỏ lỡ, được chạy bù và số duplicate enqueue.
-- Tính đúng đắn của side effects và duplicate suppression.
+- Queue depth and **age of oldest pending job** (not count alone).
+- Completed/failed/retried rates and p95/p99 job latency.
+- Expired leases, attempt counts, poison messages, DLQ depth.
+- Scheduled ticks fired, missed, caught up, and duplicate enqueues blocked.
+- Side-effect correctness and duplicate suppression.
 
-### 11.1. Lệnh Docker cơ bản khi điều tra
+### 11.1. Basic Docker Diagnostic Commands
 
 ~~~bash
 docker compose -p worker-lab ps -a
@@ -1038,188 +1038,188 @@ docker stats --no-stream
 docker compose -p worker-lab ps -q worker
 ~~~
 
-Nếu có container ID, có thể:
+With a real container ID:
 
 ~~~bash
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' CONTAINER_ID
 ~~~
 
-Thay `CONTAINER_ID` bằng ID **thật** trong project. Không chạy một lệnh kill/remove khi bạn chỉ định điều tra.
+Replace `CONTAINER_ID` with the real project container ID. Avoid running kill/remove commands while still investigating.
 
-### 11.2. Vì sao log cần job ID và attempt?
+### 11.2. Why Logs Should Include Job ID and Attempt
 
-Một log dạng:
+Logs formatted as:
 
 ~~~text
 job_id=demo-001 attempt=2 owner=worker-abc event=started
 job_id=demo-001 attempt=2 owner=worker-abc event=completed
 ~~~
 
-hữu ích hơn chỉ ghi `done`. Nó giúp phân biệt job chạy lần đầu, chạy lại do crash, hoặc hai workers xử lý song song do lease expired. Trong production cần correlation/request ID, trace across API → queue → worker → dependency, **không log toàn bộ payload có dữ liệu cá nhân hoặc access token**.
+far outperform a bare `done`. They distinguish first runs from crash retries or overlapping stale owners after lease expiry. In production, propagate correlation/request IDs across API → queue → worker → downstream dependencies while **never logging PII payloads or access tokens**.
 
-### 11.3. Timeout và backpressure
+### 11.3. Timeouts and Backpressure
 
-Nếu queue tăng mãi nhưng CPU worker thấp, có thể worker chờ database/API, timeout dài hoặc connection pool nhỏ. Nếu CPU worker 100% mà queue tăng, cần đo throughput và tối ưu trước khi tăng replicas. Nếu downstream rate limited, scale workers quá nhiều có thể gây retry storm.
+If backlogs climb while worker CPU stays low, workers may be blocked on slow DBs/APIs, oversized timeouts, or tiny connection pools. If worker CPU hits 100% as queues grow, profile throughput before scaling blindly. If downstream APIs rate-limit you, adding more workers triggers retry storms.
 
-Nguyên tắc backpressure:
+Backpressure principles:
 
-1. Có giới hạn concurrency theo worker và tổng fleet.
-2. Có retry budget và backoff/jitter.
-3. Có cơ chế tạm ngừng nhận jobs khi không đủ tài nguyên.
-4. Đo age of oldest job và yêu cầu SLA, không chỉ CPU utilization.
-5. Có phương án giảm rate producer hoặc ưu tiên jobs khẩn cấp khi backlog lớn.
+1. Cap concurrency per worker and across the fleet.
+2. Enforce retry budgets plus exponential backoff with jitter.
+3. Pause claiming new jobs when local resources saturate.
+4. Track oldest-job age against SLAs rather than CPU utilization alone.
+5. Throttle producers or prioritize urgent jobs during backlog spikes.
 
-## 12. Bảo mật khi triển khai tác vụ nền
+## 12. Security When Running Background Workloads
 
-Worker thường có quyền chạm tới dữ liệu nhạy cảm, database, file storage hoặc third-party APIs. Việc không publish HTTP port **không tự khiến worker an toàn**.
+Workers routinely hold credentials for sensitive databases, file storage, or external APIs. Having no HTTP port **does not make a worker safe**.
 
-### 12.1. Chỉ cấp quyền cần thiết
+### 12.1. Grant Only Necessary Privileges
 
-- Dùng user không phải root nếu có thể; cấp sở hữu/permissions cho mounted volumes trước khi chạy.
-- Không mount `/var/run/docker.sock` cho worker nếu không thật sự cần điều khiển Engine; quyền Docker API rất nhạy cảm.
-- Chỉ gắn worker vào network cần để kết nối queue/database, không phải mọi network của project.
-- Không publish database/queue admin ports lên host chỉ để worker kết nối; dùng service DNS và container ports trong user-defined network.
-- Đặt resource limits thích hợp để một job lỗi không làm nghẽn toàn host.
-- Kiểm soát egress/allowlists/TLS theo yêu cầu khi worker gọi external provider.
+- Run non-root whenever possible; provision mounted volume ownership before boot.
+- Never mount `/var/run/docker.sock` unless managing the Engine is truly required; Docker API access is host-critical.
+- Attach workers only to networks needed for queues/DBs, not every network in the project.
+- Never publish DB/queue admin ports to the host just for workers; use service DNS and container ports on user-defined bridges.
+- Enforce resource limits so one runaway job cannot starve the host.
+- Restrict egress, allowlists, and TLS validation when calling external providers.
 
-### 12.2. Secrets phải được xử lý riêng
+### 12.2. Handle Secrets Separately
 
-Không đưa token vào Dockerfile `ARG`/`ENV`, CLI command, tên job, log hoặc ảnh build. Với Docker Compose, cân nhắc `secrets:`/secret manager và file permissions theo runtime, không coi `.env` là kho bí mật an toàn.
+Never put tokens in Dockerfile `ARG`/`ENV`, CLI arguments, job names, logs, or built layers. In Compose, use `secrets:` / secret managers with tight runtime permissions rather than treating `.env` as a secure vault.
 
-Khi một API key bị lộ qua logs/history, cần thu hồi/rotate credential và đánh giá phạm vi, không chỉ xóa một dòng khỏi Git.
+When an API key leaks into logs or Git history, revoke and rotate it immediately and assess blast radius rather than merely deleting a line.
 
-### 12.3. Chống job payload injection
+### 12.3. Prevent Job Payload Injection
 
-Nếu job store nhận dữ liệu từ người dùng, validate schema và types, giới hạn kích thước payload, không nối payload thành lệnh shell kiểu:
+Validate schemas, types, and sizes on user-supplied job payloads, and never concatenate untrusted fields into shell commands like:
 
 ~~~python
-# KHÔNG AN TOÀN: shell command nhận trực tiếp dữ liệu người dùng.
+# UNSAFE: passes user-controlled filename directly to a shell.
 os.system("convert " + user_supplied_filename)
 ~~~
 
-Thay vào đó dùng API thư viện hoặc `subprocess.run([...], shell=False)` với allowlist, đường dẫn được xác thực và sandbox theo chính sách. Worker thường chạy ngoài request/response nên việc khai thác có thể âm thầm; cần audit logs, hạn mức và cập nhật dependencies.
+Use native library APIs or `subprocess.run([...], shell=False)` with strict allowlists, canonicalized paths, and sandboxing. Because workers run asynchronously outside HTTP request traces, exploits can go unnoticed without audit logs, quotas, and patched dependencies.
 
-### 12.4. Tăng worker replicas làm tăng phạm vi credential
+### 12.4. Scaling Replicas Expands Credential Exposure
 
-Nếu mọi replica dùng cùng secret, số processes có quyền truy cập secret cũng tăng. Khi cần identity riêng từng workload, dùng cơ chế cấp phát danh tính dịch vụ của hạ tầng phù hợp, không tự tạo “credential theo container index” dựa vào tên Compose sinh ra. Tránh để một scheduler có quyền khởi tạo container tùy ý trên production host nếu chỉ cần enqueue jobs.
+Sharing one secret across replicas increases the number of processes holding that credential. Use platform workload identities where distinct per-workload credentials are required rather than inventing per-index credentials from Compose container names. Never grant a scheduler broad permissions to spawn arbitrary host containers when it only needs to enqueue tickets.
 
-### 12.5. Image supply chain vẫn quan trọng
+### 12.5. Supply-Chain Hygiene Still Applies
 
-Pin image reference/digest theo policy, dùng multi-stage/BuildKit phù hợp, tránh copy secret vào layer, scan vulnerability/SBOM, quản lý provenance và thực hiện smoke tests đúng final runtime image. Worker không có HTTP listener vẫn có thể mang dependency lỗi thời hoặc rò credential qua môi trường.
+Pin image digests per policy, use multi-stage builds/BuildKit cleanly, keep secrets out of layers, scan for CVEs/SBOMs, track provenance, and smoke-test final runtime images. Portless workers can still harbor vulnerable dependencies or leaked env credentials.
 
-## 13. Chẩn đoán lỗi tác vụ nền, lịch và shutdown
+## 13. Troubleshooting Workers, Schedules, and Shutdowns
 
-| Triệu chứng | Giả thuyết ưu tiên | Bằng chứng cần xem | Hướng xử lý |
+| Symptom | First Hypotheses | Evidence to Inspect | Resolution |
 | --- | --- | --- | --- |
-| Worker không xử lý job nào | Sai queue name, config, network, consumer loop | Logs, queue depth, DNS, env | Sửa kết nối/consumer; thử một job giả |
-| Container `running` nhưng queue không giảm | Worker bị kẹt, dependency chậm, concurrency thấp | Job start/end metrics, pool, tracing | Tìm bottleneck, timeout, backpressure |
-| Container restart liên tục | PID 1 exit/crash/OOM, restart policy | `ps -a`, `logs`, ExitCode/OOMKilled | Sửa root cause, không che bằng restart loop |
-| Container không thoát khi `stop` | Signal không tới worker, job không huỷ được, shell wrapper | Process tree, logs SIGTERM, grace config | Dùng exec form/init, drain và deadline |
-| Job mất sau khi restart | Chỉ giữ task trong RAM/writable layer | Queue/DB persistence, volume mount | Durable job store, ACK đúng thời điểm |
-| Job chạy hai lần | At-least-once redelivery, lease hết hạn, scheduler trùng | ID/attempt/owner, broker logs | Idempotency, lease renewal, fencing |
-| Job `processing` mãi | Worker chết, lease không hết, không có sweeper | Lease timestamp, worker heartbeat | Reclaim theo policy, cảnh báo stuck |
-| Cả ba replicas chạy cùng cron | Scheduler nằm trong từng replica | Crontab, số replica, log từng instance | Singleton scheduler/leader + unique slot |
-| Lịch chạy bị bỏ lỡ | Host/CI downtime, timezone, cron misconfig | Scheduler logs, missed-slot table | Catch-up policy và lịch bền |
-| One-off job liên tục chạy lại | `restart`/scheduler gọi trùng, exit policy sai | Scheduler invocation, container events | Tách one-off, kiểm soát retry |
-| Queue backlog tăng sau khi scale | Downstream bão hòa, rate limit, contention | DB connections, 429, p95 latency | Pool/rate budgets, backpressure |
-| `SIGKILL` khiến trùng side effects | ACK sau external effect, redelivery | Provider request ID, job attempts | Dedupe tại hệ thống đích, outbox |
-| Named volume vẫn có dữ liệu sau `down` | Đó là hành vi bền có chủ đích | `docker volume ls`, Compose volumes | Giữ/backup; đừng `down -v` tùy tiện |
-| Worker thiếu quyền ghi `/data` | UID/GID không khớp volume | Error permission denied, mount owner | Provision quyền đúng; không dùng privileged |
-| `HEALTHCHECK` healthy nhưng job bị kẹt | Probe chỉ kiểm tra PID hoặc DB kết nối | Probe command, job progress metrics | Đổi health contract, thêm stuck job alarm |
+| Worker processes zero jobs | Wrong queue name, config, network, or poll loop | Logs, queue depth, DNS, env | Fix connectivity/consumer; test synthetic job |
+| Container `running`, backlog stays flat | Deadlocked worker, slow dependency, low concurrency | Job start/end metrics, pools, traces | Fix bottleneck, timeouts, backpressure |
+| Container crash-loops | PID 1 crash/OOM + restart policy | `ps -a`, `logs`, `ExitCode`/`OOMKilled` | Fix root cause rather than hiding behind restarts |
+| Container hangs on `stop` until killed | Shell swallowed signal, uninterruptible job, bad wrapper | Process tree, `SIGTERM` logs, grace config | Use exec form/init, draining, deadlines |
+| Jobs vanish on restart | Stored only in RAM or writable layer | Queue/DB durability, volume mounts | Use durable job store and proper ACKs |
+| Jobs execute twice | At-least-once redelivery, short lease, duplicate cron | Job ID/attempt/owner, broker logs | Add idempotency, lease renewal, fencing |
+| Job stays `processing` forever | Worker died, lease never expires, missing sweeper | Lease timestamps, worker heartbeats | Reclaim per policy; alert on stuck jobs |
+| All three replicas run the same cron | Cron embedded in each replica | Crontabs, replica count, per-instance logs | Single scheduler/leader + unique slot keys |
+| Scheduled runs skipped | Host/CI downtime, timezone/DST, cron typo | Scheduler logs, missed-slot ledger | Define catch-up policy and durable schedule |
+| One-off job reruns repeatedly | Wrong restart policy, double CI/scheduler trigger | Scheduler invocations, container events | Separate one-off runs and control retries |
+| Backlog worsens after scaling workers | Downstream saturated, HTTP 429s, DB lock contention | DB connections, 429 metrics, p95 latency | Bound pools/rate limits, apply backpressure |
+| `SIGKILL` duplicates side effects | ACK after external call + redelivery | Provider request IDs, attempt counts | Deduplicate at target system / outbox |
+| Named volume still holds data after `down` | Intentional persistent storage behavior | `docker volume ls`, Compose `volumes` | Keep/back up; avoid casual `down -v` |
+| Worker hits `permission denied` on `/data` | Non-root UID/GID mismatches volume owner | Logs, mount owner/mode | Provision permissions properly; avoid `--privileged` |
+| `HEALTHCHECK` healthy while jobs stall | Probe checks only PID or DB ping | Probe command, job progress metrics | Fix health contract; alert on stuck jobs |
 
-### 13.1. Quy trình chẩn đoán theo tầng
+### 13.1. Layered Troubleshooting Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Job chưa hoàn tất"] --> B{"Có durable job record/message?"}
-    B -->|Không| C["Producer/transaction/enqueue failed"]
-    B -->|Có| D{"Có worker running?"}
-    D -->|Không| E["ps, logs, exit, OOM, restart policy"]
-    D -->|Có| F{"Job được claim/leased?"}
-    F -->|Không| G["Queue config, network, permissions, pool"]
-    F -->|Có| H{"Worker có tiến triển?"}
-    H -->|Không| I["Dependency, deadlock, timeout, resource"]
-    H -->|Có| J{"Kết quả commit/ACK?"}
-    J -->|Không| K["Transaction, provider state, retry semantics"]
-    J -->|Có| L["Kiểm tra đúng nghiệp vụ, không chỉ exit code"]
+    A["Job did not complete"] --> B{"Durable job record/message exists?"}
+    B -->|No| C["Producer / transaction / enqueue failed"]
+    B -->|Yes| D{"Worker running?"}
+    D -->|No| E["ps, logs, exit code, OOM, restart policy"]
+    D -->|Yes| F{"Job claimed / leased?"}
+    F -->|No| G["Queue config, network, permissions, pools"]
+    F -->|Yes| H{"Worker making progress?"}
+    H -->|No| I["Dependencies, deadlocks, timeouts, resources"]
+    H -->|Yes| J{"Result committed / ACKed?"}
+    J -->|No| K["Transactions, provider state, retry rules"]
+    J -->|Yes| L["Verify business outcome, not just exit code"]
 ~~~
 
-Đây là thứ tự điều tra **đã có bằng chứng**. Không vội scale workers chỉ vì backlog lớn nếu lỗi thực nằm ở database bị khóa, secret hết hạn hoặc rate limit của external API.
+Follow evidence strictly. Never scale workers just because backlogs grow if the real bottleneck is DB locking, expired secrets, or upstream rate limits.
 
-### 13.2. Điều tra khi SIGTERM không đến worker
+### 13.2. Investigating Why `SIGTERM` Never Reached the Worker
 
-Kiểm tra Dockerfile:
+Check the Dockerfile:
 
 ~~~dockerfile
-# Ưu tiên:
+# Preferred:
 CMD ["python", "-u", "/app/worker.py"]
 ~~~
 
-So với shell:
+Versus shell form:
 
 ~~~dockerfile
-# Dễ gây vấn đề signal nếu shell không forward:
+# Risky for signals if shell drops forwarding:
 CMD python -u /app/worker.py
 ~~~
 
-Không phải mọi shell form đều luôn sai, nhưng PID 1 thường là shell và hành vi forwarding có thể khác mong muốn. Nếu cần setup ở entrypoint shell, dùng `exec` cho tiến trình chính. Với nhiều child processes, cân nhắc `init: true` và supervisor đúng.
+Not every shell fails identically, yet PID 1 becomes a shell with unpredictable forwarding. If setup shell logic is required, end with `exec` to replace the shell with the worker; for multi-child containers, evaluate `init: true` or a proper supervisor.
 
-### 13.3. Khi log báo "permission denied" sau khi chuyển non-root
+### 13.3. Fixing `permission denied` After Switching to Non-Root
 
-Một lỗi phổ biến là Dockerfile đặt `USER 10001:10001`, còn named volume `/data` được tạo/khôi phục với owner root và không cho phép UID đó ghi. Cách khắc phục đúng là **provision ownership/permissions** của volume qua deployment step, init container/service được cấp quyền có kiểm soát hoặc storage driver có hỗ trợ, rồi chạy worker dưới UID không phải root.
+Common pitfall: adding `USER 10001:10001` to the Dockerfile while `/data`'s named volume remains owned by root without write bits for 10001. Fix it by **provisioning volume ownership/permissions** during deployment, via a controlled init step or storage driver options, then running the worker non-root.
 
-Không chuyển sang `chmod 777` hoặc `--privileged` chỉ vì tiện. Trên Docker Desktop/Windows/macOS, ownership/mount semantics có thể khác Engine Linux trực tiếp; phải thử trên backend tương đồng production.
+Never jump to `chmod 777` or `--privileged`. On Docker Desktop (Windows/macOS), mount ownership semantics differ from native Linux Engines—test on production-like backends.
 
-### 13.4. Khi healthcheck unhealthy nhưng worker vẫn chạy
+### 13.4. When Healthchecks Turn Unhealthy While Workers Run Normally
 
-Docker Engine **không tự restart** container chỉ vì trạng thái unhealthy. Nếu probe xác minh “queue có backlog = 0” thì worker sẽ unhealthy bất cứ khi nào hệ thống có nhiều jobs — **định nghĩa health sai**. Probe nên đo khả năng consumer tiếp tục tiến triển, còn backlog là **metric** để alert/scale riêng.
+Docker Engine **does not auto-restart** `unhealthy` containers. If a probe marks the worker unhealthy whenever queue depth > 0, **the health contract is broken**. Healthchecks should verify the consumer loop stays alive and responsive, while queue backlog drives separate metrics/alerts/autoscaling.
 
-### 13.5. Khi lệnh cron thành công nhưng không có kết quả
+### 13.5. When a Cron Command Exits 0 Yet Produces No Results
 
-Kiểm tra ít nhất bốn bước:
+Check four stages:
 
-1. Scheduler **có thật sự gọi** command (timestamp, exit code, stderr) không?
-2. Command có **enqueue được durable job** (có record/message và idempotency key) không?
-3. Worker có **claim/ACK job** và ghi kết quả bền không?
-4. Người dùng/consumer có đọc đúng trạng thái kết quả không?
+1. Did the scheduler **actually invoke** the command (timestamp, exit code, stderr)?
+2. Did the command **persist a durable job** with an idempotency key?
+3. Did a worker **claim, execute, commit, and ACK** the job?
+4. Is the consumer/UI reading the updated output state?
 
-Một lệnh `docker compose run --rm` exit code 0 của **producer** chỉ nói enqueue command hoàn tất; công việc được xử lý bất đồng bộ **chưa chắc đã hoàn thành**.
+An exit code 0 from a **producer** `docker compose run --rm` proves only that enqueueing finished—asynchronous execution **may still be queued or failing**.
 
-## 14. Thiết kế triển khai nhiều môi trường
+## 14. Designing Multi-Environment Deployments
 
 ### 14.1. Development
 
-- Một worker replica, queue giả/test DB, jobs ID không chứa thông tin nhạy cảm.
-- Lịch chạy có thể được kích hoạt thủ công để quan sát rõ từng lần.
-- Dùng log stdout/stderr và dữ liệu test có thể xoá.
-- Kiểm tra SIGTERM trong lúc job đang chạy, SIGKILL/timeout và retry.
-- Không dừng Engine/host dùng chung để mô phỏng crash nếu không có quyền.
+- Single worker replica, local test queue/DB, synthetic job IDs with zero sensitive data.
+- Schedules triggered manually for step-by-step observation.
+- Logs on stdout/stderr with disposable test data.
+- Test `SIGTERM` mid-job, `SIGKILL`/timeouts, and retries.
+- Never stop shared Engines/hosts to simulate crashes without permission.
 
-### 14.2. CI / Integration tests
+### 14.2. CI / Integration Tests
 
-- Test một one-off job trả exit code đúng khi thành công/thất bại.
-- Test idempotent enqueue cùng key từ hai producers đồng thời.
-- Test worker redelivery khi bị kill trước ACK và sau side effect đã commit.
-- Test backlog, lease expiry, retry budget, DLQ và ordering theo backend thực.
-- Kiểm tra Compose `config`, mount paths, secrets, runtime UID và signal forwarding trên final image.
-- Không lưu thông tin nhạy cảm trong logs/artifacts CI.
+- Verify one-off jobs return accurate exit codes on success and failure.
+- Test concurrent idempotent enqueues with matching keys.
+- Test redelivery after kills both pre-ACK and post-commit.
+- Test backlogs, lease expiration, retry caps, DLQs, and ordering against real backends.
+- Verify Compose `config`, mount targets, secrets, runtime UID, and `SIGTERM` delivery on the final image.
+- Keep sensitive data out of CI logs and artifacts.
 
 ### 14.3. Production
 
-- Chọn durable broker/DB được vận hành có backup/HA khi cần.
-- Đặt queue/topic names, identity, TLS, permissions và quotas theo môi trường.
-- Phân tách scheduler khỏi workers; có leader election nếu scheduler chạy nhiều replicas.
-- Dùng rollout/drain có deadline, không xem `up --scale` trên một host là HA.
-- Giới hạn concurrency theo database, provider, I/O, CPU/RAM và job priority.
-- Có alert cho oldest-job age, poison messages, stuck leases và missed schedules.
-- Có runbook replay/DLQ, idempotency và điều tra trạng thái không chắc chắn.
-- Có rollback cho code, nhưng cũng có kế hoạch tương thích schema/payload khi jobs cũ còn tồn đọng.
+- Use a durable, operated broker/DB with backups and HA as required.
+- Isolate queue/topic names, identities, TLS, permissions, and quotas per environment.
+- Separate schedulers from workers; enforce leader election if schedulers run multi-replica.
+- Perform bounded draining rollouts; never confuse single-host `up --scale` with HA.
+- Cap concurrency against DBs, external providers, I/O, CPU/RAM, and job priority.
+- Alert on oldest-job age, poison messages, stuck leases, and missed schedules.
+- Maintain runbooks for DLQ replay, idempotency checks, and uncertain-state triage.
+- Support code rollbacks while maintaining backward/forward schema/payload compatibility for queued jobs.
 
-### 14.4. Tương thích payload khi rolling deploy
+### 14.4. Payload Compatibility During Rolling Deploys
 
-Một vấn đề thường bị bỏ qua: khi deploy image worker mới, **queue còn jobs được tạo bởi API phiên bản cũ**. Worker mới phải hiểu payload schema cũ hoặc có migration/upcasting. Ngược lại, trong rolling deploy, API mới có thể enqueue payload mà worker cũ chưa đọc được.
+Often overlooked: when deploying a new worker image, **older API instances may still have enqueued jobs using the previous schema**. New workers must parse legacy payloads (or upcast them), and during rolling deploys old workers might briefly see payloads from newer APIs.
 
-Nên version payload:
+Version job payloads explicitly:
 
 ~~~json
 {
@@ -1232,11 +1232,11 @@ Nên version payload:
 }
 ~~~
 
-Đây là **dữ liệu giả**. Trong hệ thống thật, cần schema validation, backward/forward compatibility policy, TTL, DLQ/replay, giới hạn kích thước và tách secrets khỏi payload.
+This is **synthetic sample data**. Production requires schema validation, backward/forward compatibility policies, TTLs, DLQ replay, payload size caps, and zero secrets inside payloads.
 
-### 14.5. Multi-stage builds và command theo role
+### 14.5. Multi-Stage Builds and Per-Role Commands
 
-Có thể build một image gồm application binary, rồi chạy với command role khác nhau:
+Build one binary/image and launch per role:
 
 ~~~yaml
 services:
@@ -1251,130 +1251,130 @@ services:
     command: ["/app", "schedule"]
 ~~~
 
-Ví dụ trên chỉ thể hiện **kiến trúc**, không phải image tồn tại thật; chuỗi `example/app:sha256-pinned` cũng không phải cú pháp pin image digest thực tế. Khi pin digest, dùng dạng `repository@sha256:<digest-hex>` theo registry/image thực và bảo đảm multi-platform compatibility.
+This illustrates **architecture only**—neither `example/app:sha256-pinned` nor that literal tag syntax represents a real registry digest pin. Real digest pins take the form `repository@sha256:<digest-hex>` verified for multi-platform compatibility.
 
-Không dùng cùng `restart`/`healthcheck` cho mọi role nếu hành vi khác nhau; one-off batch nên trả exit code, scheduler cần chính sách phát job theo slot, worker cần drain/ACK, còn API cần readiness theo HTTP contract.
+Avoid identical `restart` and `healthcheck` settings across distinct roles: one-off batches rely on exit codes, schedulers follow slot rules, workers need drain/ACK handling, and APIs follow HTTP readiness contracts.
 
-## 15. Bài tập và tình huống ứng dụng
+## 15. Practice Scenarios and Exercises
 
-### Bài A — Phân loại ba loại process
+### Exercise A — Classifying Three Process Types
 
-Một ứng dụng thương mại điện tử có web API, xử lý ảnh upload, báo cáo doanh thu mỗi đêm và migration khi deploy.
+An e-commerce app includes a web API, image-upload processing, nightly revenue reports, and deployment migrations.
 
-1. Xác định thành phần nào chạy lâu dài, thành phần nào chạy theo job, thành phần nào nên chạy một lần.
-2. Phác thảo service `api`, `worker` và cơ chế scheduler trong Compose.
-3. Giải thích tại sao không đặt cron gửi báo cáo trong **mỗi web replica**.
-4. Xác định dữ liệu nào cần nằm ngoài container writable layer.
-5. Nêu các sự kiện nào phải dùng idempotency key.
+1. Classify which parts are long-running, queued/scheduled jobs, or one-off tasks.
+2. Sketch `api`, `worker`, and scheduler mechanisms in Compose.
+3. Explain why nightly report cron must not run inside **every web replica**.
+4. Identify which data belongs outside the container writable layer.
+5. List operations requiring idempotency keys.
 
-### Bài B — Dừng mềm worker đang xử lý
+### Exercise B — Gracefully Stopping an Active Worker
 
-Theo lab phần 7:
+Using Section 7's lab:
 
-1. Enqueue `demo-stop` và chờ worker log `job started`.
-2. Gửi `docker compose stop worker` trong khoảng xử lý.
-3. Ghi log SIGTERM/finish/exit và so sánh với cấu hình `stop_grace_period`.
-4. Kiểm tra `tasks.py list` sau stop, xác định job đã `done` hay còn `processing`.
-5. Nêu cách xử lý nếu job có thể chạy 20 phút nhưng grace chỉ 30 giây.
+1. Enqueue `demo-stop` and watch logs for `job started`.
+2. Run `docker compose stop worker` mid-execution.
+3. Record `SIGTERM`/completion/exit logs and compare against `stop_grace_period`.
+4. Run `tasks.py list` afterward to verify whether the job is `done` or `processing`.
+5. Design a solution if a job can run 20 minutes while stop grace is 30 seconds.
 
-**Câu hỏi:** vì sao không gọi `exit(0)` ngay trong signal handler để “dừng nhanh”?
+**Question:** why not call `exit(0)` immediately inside the signal handler to "stop faster"?
 
-### Bài C — Bị SIGKILL và redelivery
+### Exercise C — `SIGKILL` and Redelivery
 
-1. Enqueue một ID mới, bắt đầu xử lý, kill **đúng container lab** bằng SIGKILL.
-2. Kiểm tra record `processing`, `owner`, `lease_until`.
-3. Dự đoán khi lease chưa hết hạn và khi đã hết hạn.
-4. Khởi động worker lại; xem `attempts` của record.
-5. Giải thích vì sao SQLite có unique `id` vẫn không bảo đảm không gửi email hai lần nếu worker thật gửi email trước ACK.
-6. Nêu điều kiện cần để một lease owner cũ không được phép ghi side effect sau khi lease đã bị thay.
+1. Enqueue a fresh ID, wait for processing to begin, and send `SIGKILL` strictly to the lab container.
+2. Inspect `processing`, `owner`, and `lease_until`.
+3. Predict what happens before versus after lease expiration.
+4. Restart the worker and check `attempts`.
+5. Explain why SQLite's unique `id` alone cannot prevent duplicate emails if real emails send prior to ACK.
+6. Specify what guarantees a stale lease owner cannot commit side effects after lease reassignment.
 
-### Bài D — Thiết kế lịch chạy mỗi năm phút
+### Exercise D — Designing a Five-Minute Scheduled Job
 
-Một job thu thập số liệu được chạy theo lịch:
+A metrics job runs every five minutes:
 
-1. Chọn cron host, CI scheduler, container cron hay một scheduler service. Giải thích tradeoff.
-2. Định nghĩa slot ID ổn định cho từng kỳ năm phút (UTC/epoch bucket).
-3. Nếu scheduler gọi cùng slot ba lần, phải làm gì để chỉ có một record job?
-4. Nếu host downtime 17 phút, có cần chạy bù ba hoặc bốn slots không? Nêu quy tắc nghiệp vụ thay vì đoán.
-5. Nếu job chạy 9 phút nhưng lịch mỗi 5 phút, chọn **skip/queue/parallel** và giải thích.
-6. Thiết kế cảnh báo khi một slot không được phát hoặc quá lâu chưa completed.
+1. Compare host cron, CI scheduler, container cron, and a dedicated scheduler service; explain trade-offs.
+2. Define a deterministic slot ID per 5-minute UTC epoch bucket.
+3. If the scheduler fires three times for one slot, how do you enforce a single job record?
+4. After a 17-minute host outage, should it backfill three or four missed slots? Base the answer on business policy rather than guessing.
+5. If a run takes 9 minutes on a 5-minute schedule, choose **skip, queue, or parallel** and justify.
+6. Design alerts for missed slots or stalled completions.
 
-### Bài E — Scale worker queue
+### Exercise E — Scaling Worker Queues
 
-Giả sử ba workers cùng đọc 500 jobs:
+Three workers read 500 jobs:
 
-- Vì sao cần atomic claim/consumer-group semantics?
-- Vì sao không đặt `container_name: worker-fixed` rồi yêu cầu `--scale worker=3`?
-- Với job gửi email 3 phút, lease 30 giây gây nguy cơ gì?
-- Database cho tối đa 100 connections, mỗi worker dùng pool 25: còn được scale tối đa bao nhiêu trước khi tính những client khác?
-- Nếu provider trả HTTP 429, tăng worker replicas có giúp không?
-- Vì sao queue depth và oldest-job age cần được theo dõi cùng nhau?
+- Why are atomic claims or consumer-group semantics mandatory?
+- Why does setting `container_name: worker-fixed` break `--scale worker=3`?
+- With 3-minute email jobs and a 30-second lease, what fails?
+- If the database allows 100 max connections and each worker opens a 25-connection pool, what is the scaling ceiling before accounting for other clients?
+- If an external provider returns HTTP 429, will adding more worker replicas help?
+- Why track queue depth and oldest-job age together?
 
-### Bài F — Mổ xẻ một sự cố deployment
+### Exercise F — Deployment Incident Post-Mortem
 
-Giả sử:
+Timeline:
 
 ~~~text
-12:00  CI deploy web+worker: version B
-12:01  Hai worker replicas nhận cùng job report-01
-12:02  Hệ thống gửi báo cáo hai lần
-12:03  Worker cũ SIGKILL khi đang chờ ACK
-12:04  Worker mới nhận lại job report-01
+12:00  CI deploys web+worker version B
+12:01  Two worker replicas process the same job report-01
+12:02  System sends report twice
+12:03  Old worker receives SIGKILL while awaiting ACK
+12:04  New worker reclaims report-01
 ~~~
 
-Hãy đề xuất cách thu thập bằng chứng: producer job ID, consumer owner/attempt, broker delivery flags, provider request ID, ACK/commit timestamps, tín hiệu shutdown và deployment event. Sau đó lập kế hoạch sửa **idempotency ở side effect**, lease renewal, draining/rollout và retry policies.
+Plan evidence collection across producer job IDs, consumer owners/attempts, broker delivery flags, provider request IDs, ACK/commit timestamps, shutdown signals, and deployment events. Then design fixes for **side-effect idempotency**, lease renewal, draining/rollout windows, and retry policies.
 
-**Không** sửa chỉ bằng cách tắt toàn bộ retry hoặc tăng lease lên một ngày nếu job bị crash: cách đó có thể làm jobs mắc kẹt lâu hơn.
+**Never** "fix" duplicates simply by disabling retries altogether or stretching leases to 24 hours on crashes—that leaves crashed jobs stuck far too long.
 
-### Bài G — Kiểm thử batch one-off
+### Exercise G — Testing One-Off Batches
 
-Một lệnh migration phải chạy đúng một lần trong mỗi release:
+A migration command must run once per release:
 
-1. Vì sao gọi `docker compose run --rm migrate` phù hợp hơn đưa migration vào mỗi `web` replica?
-2. Nếu CI retry job sau timeout, làm sao chứng minh migration đã/đang chạy?
-3. Tại sao `restart: "no"` vẫn không bảo đảm exactly-once execution?
-4. Cần log/exit code/migration history/lock transaction nào?
-5. Khi rollback app image, cần làm gì nếu schema đã được migrate?
+1. Why is `docker compose run --rm migrate` safer than running migrations inside every `web` replica?
+2. If CI retries after a timeout, how do you prove whether the migration already ran or is still running?
+3. Why doesn't `restart: "no"` alone guarantee exactly-once execution?
+4. What logs, exit codes, migration history, and transaction locks are needed?
+5. When rolling back the app image, what must happen if the schema already migrated?
 
-## 16. Checklist khi review tác vụ nền
+## 16. Background Workload Review Checklist
 
-| Hạng mục | Câu hỏi cần trả lời | Bằng chứng |
+| Item | Question to Answer | Evidence |
 | --- | --- | --- |
-| Vai trò process | Web, worker, scheduler hay one-off? | `CMD`/`ENTRYPOINT`, Compose services |
-| PID 1 | Có nhận và forward signal đúng? | SIGTERM lab, logs/process tree |
-| Shutdown | Có ngừng claim và drain active job? | Draining logs, stop_grace_period |
-| Kill/crash | SIGKILL/OOM xảy ra thì job được recover? | Lease expiry test |
-| Persistence | Job store/queue bền ngoài container? | Volume/broker, backup policy |
-| ACK/commit | Commit side effect và ACK ở đâu? | Transaction traces |
-| Idempotency | Job duplicate có gây side effect trùng? | Replay test, unique key/provider idempotency |
-| Retry | Backoff/jitter, max attempts, DLQ? | Queue config, tests |
-| Scheduling | Ai phát lịch, timezone/missed slots? | Scheduler run history |
-| Scaling | N workers có atomic claim và capacity? | Queue concurrency tests, resource metrics |
-| Health | Worker rỗng queue vẫn được coi healthy đúng nghĩa? | Probe contract |
-| Image/security | Non-root, secret, pinned image, scan? | Dockerfile/build audit |
-| Storage | UID/GID, backup, concurrent writes? | Mount config, restore tests |
-| Observability | Có job ID/attempt/latency/oldest age? | Metrics/log dashboard |
-| Rollout | Payload cũ/mới tương thích và graceful drain? | Integration tests/runbook |
-| Recovery | Có thể replay/DLQ/compensate? | Incident drill |
+| Process role | Web, worker, scheduler, or one-off? | `CMD`/`ENTRYPOINT`, Compose services |
+| PID 1 | Receives and forwards signals properly? | `SIGTERM` lab, logs, process tree |
+| Shutdown | Stops claiming and drains active work? | Draining logs, `stop_grace_period` |
+| Kill / crash | Do jobs recover after `SIGKILL`/OOM? | Lease-expiry tests |
+| Persistence | Does job store/queue live outside containers? | Volumes/broker, backup policy |
+| ACK / commit | Where are side effects committed vs. ACKed? | Transaction traces |
+| Idempotency | Do duplicate deliveries repeat side effects? | Replay tests, unique keys, provider idempotency |
+| Retries | Backoff/jitter, max attempts, DLQ configured? | Queue config and tests |
+| Scheduling | Clear emitter, timezone, missed-slot handling? | Scheduler run history |
+| Scaling | Do N workers claim atomically within capacity? | Concurrency tests, resource metrics |
+| Health | Does an empty queue stay healthy properly? | Probe contract |
+| Image / security | Non-root, secrets, pinned images, scans? | Dockerfile and build audits |
+| Storage | UID/GID, backups, concurrent write safety? | Mount configs, restore tests |
+| Observability | Job ID, attempt, latency, oldest age tracked? | Metrics and log dashboards |
+| Rollout | Old/new payload compatibility and draining? | Integration tests and runbooks |
+| Recovery | Can operators replay, inspect DLQ, compensate? | Incident drills |
 
-## 17. Tóm tắt kiến thức
+## 17. Knowledge Summary
 
-| Phát biểu | Kết luận |
+| Statement | Verdict |
 | --- | --- |
-| Container `running` đồng nghĩa mọi background jobs đang được xử lý đúng | **Sai** |
-| Lệnh `docker stop` cho ứng dụng cơ hội xử lý SIGTERM trước khi bị kill | **Đúng trong điều kiện được cấu hình**, nhưng deadline hữu hạn |
-| SIGKILL có thể được bắt để chạy cleanup | **Sai** |
-| Restart policy của Docker tự ghi ACK và khôi phục job | **Sai** |
-| Có queue durable là đủ bảo đảm không xử lý job hai lần | **Sai** |
-| Unique job ID giúp tránh enqueue trùng theo cùng idempotency key | **Đúng**, nhưng không tự bảo vệ side effects ngoài |
-| Scale ba cron containers khiến lịch chạy đúng một lần | **Sai**, có thể phát trùng |
-| Job dài hơn lease cần heartbeat/renewal và fencing phù hợp | **Đúng** |
-| Named volume tồn tại độc lập với writable layer của container | **Đúng**, theo lifecycle và tùy chọn xóa volume |
-| One-off job thường cần exit code và job result rõ ràng | **Đúng** |
+| Container `running` guarantees background jobs are processing properly | **False** |
+| `docker stop` gives apps a chance to handle `SIGTERM` before kill | **True when configured**, within a finite deadline |
+| `SIGKILL` can be caught to run cleanup code | **False** |
+| Docker restart policies handle queue ACKs and job recovery | **False** |
+| Using a durable queue alone prevents duplicate job execution | **False** |
+| Unique job IDs prevent duplicate enqueues for one idempotency key | **True**, yet do not guard external side effects alone |
+| Scaling three cron containers runs schedules once | **False**; can emit duplicates |
+| Jobs outliving leases need heartbeats/renewal and fencing | **True** |
+| Named volumes outlive container writable layers | **True**, per lifecycle and volume-removal flags |
+| One-off jobs rely on clear exit codes and durable results | **True** |
 
-**Kết luận:** Docker giúp đóng gói và quản lý process, nhưng độ tin cậy của tác vụ nền phụ thuộc vào **phân tách web/worker/scheduler**, **dữ liệu job bền**, **ACK/lease/idempotency**, **SIGTERM có drain**, cùng khả năng phục hồi sau **SIGKILL/host crash**. Khi chạy trong Docker Compose, dùng `up -d` cho worker lâu dài, `run --rm` cho tác vụ một lần, lịch từ scheduler có quản lý và không scale cron một cách mù quáng. Kiểm tra kết quả ở **tầng job và tác động nghiệp vụ**, không chỉ ở trạng thái container.
+**Conclusion:** Docker packages and supervises processes, while reliable background processing depends on **separating web/worker/scheduler roles**, **durable job storage**, **proper ACK/lease/idempotency contracts**, **`SIGTERM` draining**, and **recovery from `SIGKILL`/host crashes**. In Docker Compose, use `up -d` for continuous workers, `run --rm` for one-off tasks, governed scheduling without blindly scaling cron, and verification at the **job and business-outcome layer**—not container status alone.
 
-### Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker: Multi-container applications](https://docs.docker.com/get-started/docker-concepts/running-containers/multi-container-applications/)
 - [Dockerfile reference: CMD, ENTRYPOINT, STOPSIGNAL](https://docs.docker.com/reference/dockerfile/)
@@ -1391,8 +1391,3 @@ Một lệnh migration phải chạy đúng một lần trong mỗi release:
 - [Docker: Build secrets](https://docs.docker.com/build/building/secrets/)
 - [Python: sqlite3 transactions](https://docs.python.org/3/library/sqlite3.html)
 - [Python: signal handling](https://docs.python.org/3/library/signal.html)
-
-
-
-
-

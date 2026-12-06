@@ -1,216 +1,216 @@
-# Dọn tài nguyên không còn được khai báo với phạm vi được kiểm chứng
+# Pruning Undeclared Resources with a Verified Scope
 
-## 1. Bài toán: xóa đúng phần không còn được quản lý
+## 1. The Problem: Deleting Only What Is No Longer Managed
 
-Trong Kubernetes, một manifest thể hiện **trạng thái mong muốn** của một hoặc nhiều tài nguyên. Khi đổi cấu hình Deployment, Service, ConfigMap, RBAC hoặc custom resource, nhóm vận hành thường cập nhật manifest rồi áp dụng lại. Tuy nhiên, **bỏ một đối tượng khỏi file YAML không đồng nghĩa Kubernetes sẽ tự xóa đối tượng đang tồn tại**. Chẳng hạn, ta xóa `old-settings` khỏi thư mục manifest nhưng ConfigMap đó vẫn còn trong cluster sau một lần `kubectl apply -f` thông thường.
+In Kubernetes, manifests declare the **desired state** of one or more resources. When updating Deployments, Services, ConfigMaps, RBAC, or custom resources, operations teams edit manifests and re-apply them. However, **removing an object from a YAML file does not mean Kubernetes automatically deletes the live object**. For example, removing `old-settings` from a manifest directory leaves that ConfigMap running in the cluster after a standard `kubectl apply -f`.
 
-Việc dọn những tài nguyên đã biến mất khỏi tập khai báo thường được gọi là **prune**. Làm đúng giúp tránh tài nguyên rác, dịch vụ cũ tiếp tục phục vụ traffic, quyền RBAC không cần thiết hoặc chi phí tài nguyên tồn đọng. Làm sai có thể xóa nhầm dữ liệu, xóa resource được hệ thống khác quản lý hoặc gây gián đoạn production.
+Cleaning up resources that have disappeared from the declarative set is commonly called **pruning**. Done properly, it prevents orphaned clutter, stale services serving traffic, lingering RBAC permissions, or wasted capacity. Done carelessly, it can wipe out persistent data, delete resources owned by another system, or cause production outages.
 
-Bài học thuộc module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Module tìm hiểu việc điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC, autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **nguyên tắc trạng thái mong muốn và vận hành an toàn**. Trong chương **Quản lý manifest**, bài này tập trung vào cách kiểm chứng **phạm vi sở hữu** trước khi xóa đối tượng không còn nằm trong desired state.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. The module covers orchestrating Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, practicing safe deployment, updates, monitoring, and troubleshooting under **desired-state and safe-operations principles**. Within the **Manifest Management** chapter, this lesson focuses on verifying **ownership scope** before deleting objects absent from desired state.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **không còn khai báo**, **không thuộc quyền quản lý**, **được tạo gián tiếp** và **được giữ lại có chủ đích**.
-- Xác định tập dọn bằng **cluster/context, namespace, loại tài nguyên, identity và owner**, tránh chọn quá rộng.
-- Lập chênh lệch giữa tập đối tượng đã render từ manifest và tập đối tượng đang chạy; lập kế hoạch xóa có thể review.
-- Phân tích tác động của `ownerReferences`, finalizer, xóa dây chuyền, PVC/PV, CRD và tài nguyên dùng chung.
-- Lựa chọn xử lý thích hợp với `kubectl`, Kustomize, Helm, Argo CD hoặc Flux mà không cho nhiều hệ thống cùng tranh quyền xóa.
-- Thực hiện một vòng dọn thử có kiểm soát, xác minh sau xóa và có phương án khôi phục.
+- Distinguish **no longer declared**, **not under your management**, **created indirectly**, and **intentionally retained**.
+- Narrow a prune scope by **cluster/context, namespace, resource kind, identity, and owner**, avoiding overly broad selectors.
+- Compute the difference between rendered manifests and live cluster objects to build a reviewable deletion plan.
+- Analyze impacts of `ownerReferences`, finalizers, cascading deletion, PVCs/PVs, CRDs, and shared resources.
+- Choose safe workflows across `kubectl`, Kustomize, Helm, Argo CD, and Flux without multiple systems fighting over deletion rights.
+- Execute a controlled dry-run cleanup, verify post-deletion state, and maintain recovery options.
 
-## 2. Hiểu đúng khái niệm “không còn được khai báo”
+## 2. Understanding "No Longer Declared" Properly
 
-Giả sử triển khai một ứng dụng từ Git. Lần trước bộ manifest có ba ConfigMap và một Deployment; lần này chỉ còn hai ConfigMap và Deployment. Kubernetes không thể tự biết ConfigMap bị bỏ là “rác” nếu không có **sổ quản lý** hoặc quy tắc rõ ràng xác định tài nguyên nào thuộc đúng bộ manifest đó.
+Suppose an application deploys from Git. Previously, manifests declared three ConfigMaps and one Deployment; now only two ConfigMaps and the Deployment remain. Kubernetes cannot automatically know the omitted ConfigMap is "garbage" without an **inventory** or explicit rule defining which resources belong to that exact manifest set.
 
-Dữ liệu cần phân biệt:
+Categories to distinguish:
 
-| Khái niệm | Ý nghĩa | Hành động phù hợp |
+| Concept | Meaning | Appropriate Action |
 | --- | --- | --- |
-| **Desired set** | Tập đối tượng được khai báo trong đầu ra render của phiên bản Git/chart/kustomization đang áp dụng | Xem là những đối tượng cần tồn tại |
-| **Managed set / inventory** | Tập đối tượng mà đúng công cụ/ứng dụng này có trách nhiệm quản lý | Dùng làm ranh giới xét prune |
-| **Live set** | Đối tượng thực tế đang tồn tại trong cluster, theo phạm vi truy vấn | Cần so sánh với desired và owner |
-| **Stale candidate** | Đối tượng thuộc managed set nhưng đã vắng khỏi desired set | Điều tra và đưa vào kế hoạch dọn |
-| **Unmanaged object** | Đối tượng không thuộc inventory/owner của đợt triển khai này | Không được xóa chỉ vì không thấy trong Git |
-| **Protected/retained object** | Đối tượng được yêu cầu giữ lại do dữ liệu, chính sách, chuyển giao quyền sở hữu | Không prune đến khi giải quyết điều kiện giữ |
+| **Desired set** | Objects emitted by rendering the target Git/chart/kustomization revision | Treat as objects that must exist |
+| **Managed set / inventory** | Objects this specific tool/application is responsible for managing | Defines the eligibility boundary for pruning |
+| **Live set** | Objects currently existing in the cluster within the queried scope | Compare against desired set and owner |
+| **Stale candidate** | Objects in the managed set that are absent from the desired set | Investigate and include in cleanup plan |
+| **Unmanaged object** | Objects outside this deployment's inventory/ownership | Never delete simply because they are missing from Git |
+| **Protected / retained object** | Objects kept intentionally for data, policy, or ownership transfer | Do not prune until retention conditions are resolved |
 
-Về lý thuyết, tập ứng viên có thể biểu diễn:
+Conceptually, candidates can be expressed as:
 
 \[
 \text{Candidates} = (\text{Live} \cap \text{Managed}) \setminus \text{Desired}
 \]
 
-Nhưng **Candidates không phải danh sách được phép xóa ngay**. Sau phép trừ tập hợp cần thêm bước kiểm chứng phụ thuộc, chính sách giữ lại, ranh giới môi trường, chuyển giao quản lý, backup và quyền phê duyệt.
+Yet **Candidates are not a list approved for immediate deletion**. After set subtraction, verify dependencies, retention policies, environment boundaries, ownership handovers, backups, and approvals.
 
-### Identity chính xác của một tài nguyên
+### Exact Identity of a Resource
 
-Không dùng tên thuần túy để đối chiếu. Identity tối thiểu gồm:
+Never match by name alone. Minimum identity includes:
 
-- **Cluster/context**: cùng tên `frontend` có thể xuất hiện ở staging và production.
-- **API group, kind/resource**: `Deployment/frontend` khác `Service/frontend`.
-- **Namespace** nếu resource là namespaced.
-- **Tên đối tượng** `metadata.name`.
-- **Owner/nguồn quản lý**: release Helm, ứng dụng GitOps, inventory áp dụng hoặc label/annotation đã thiết kế.
+- **Cluster / context:** the same name `frontend` can exist in both staging and production.
+- **API group, kind / resource:** `Deployment/frontend` differs from `Service/frontend`.
+- **Namespace** for namespaced resources.
+- **Object name** `metadata.name`.
+- **Owner / management source:** Helm release, GitOps application, apply inventory, or designed labels/annotations.
 
-Trong thực tế thường chuẩn hóa ID như:
+In practice, normalize identity as:
 
 `(cluster, group, kind, namespace, name)`
 
-Khi kiểm tra đối tượng có thể đã bị xóa rồi tạo lại cùng tên, `metadata.uid` giúp phát hiện **identity của instance đã đổi**. Không lấy thông tin từ một thời điểm cũ rồi xóa đối tượng mới tái tạo mà không xác nhận lại UID, owner và `resourceVersion` gần lúc thao tác.
+When checking whether an object was deleted and recreated with the same name, `metadata.uid` reveals **whether the object instance identity changed**. Never use stale snapshot data to delete a newly recreated object without verifying UID, owner, and `resourceVersion` right before acting.
 
-## 3. Vì sao phạm vi prune cần được kiểm chứng?
+## 3. Why Must Prune Scope Be Verified?
 
-Một lệnh chọn tài nguyên quá rộng có thể coi mọi đối tượng không có trong manifest hiện tại là phần cần xóa. Kubernetes không tự nhận biết “đây là dữ liệu của nhóm khác” nếu cơ chế prune được cấp quyền và chọn chúng vào phạm vi.
+An overly broad selector can treat every object absent from the current manifest as garbage to delete. Kubernetes does not automatically know "this belongs to another team's data" if the pruning mechanism holds permissions and selects it.
 
-Phạm vi nên được làm rõ theo **năm chiều**:
+Define scope explicitly across **five dimensions**:
 
-| Chiều | Câu hỏi trước khi dọn | Ví dụ về ranh giới |
+| Dimension | Pre-Cleanup Question | Scope Boundary Example |
 | --- | --- | --- |
-| **Cluster và môi trường** | `kubectl` đang trỏ tới cluster nào? Có namespace production nào dùng context này không? | `context=staging-west` |
-| **Namespace** | Chỉ một namespace hay nhiều namespace? Resource nào là cluster-scoped? | `namespace=prune-lab` |
-| **GVK/loại resource** | Có xóa Service/ConfigMap/RBAC/PVC hay chỉ resource vô trạng thái? | Chỉ `core/v1/ConfigMap` |
-| **Nguồn sở hữu/inventory** | Đối tượng thuộc release/app/kustomization/owner nào? | Một tập manifest gắn label cùng inventory |
-| **Phiên bản mong muốn** | Render từ commit, values, overlay và CRD version chính xác nào? | Commit Git được pin, overlay staging |
+| **Cluster and environment** | Which cluster is `kubectl` targeting? Do production namespaces share this context? | `context=staging-west` |
+| **Namespace** | Single namespace or multiple? Are any resources cluster-scoped? | `namespace=prune-lab` |
+| **GVK / resource type** | Will this prune Services/ConfigMaps/RBAC/PVCs, or only stateless configs? | `core/v1/ConfigMap` only |
+| **Ownership / inventory source** | Which release/app/kustomization/owner owns these objects? | Manifest set sharing one inventory |
+| **Desired revision** | Rendered from which exact Git commit, values, overlay, and CRD version? | Pinned Git commit, staging overlay |
 
-Một điều kiện như `-l app=web` thường **chưa đủ**: label có thể được nhiều ứng dụng hoặc công cụ gán, có thể bị thay đổi, hoặc resource mới không còn label. Nên kết hợp **inventory của công cụ** với namespace, GVK, nhãn sở hữu cụ thể, thông tin nguồn Git/Helm và danh sách đối tượng thực tế.
+A condition like `-l app=web` alone is **insufficient**: labels may be shared across multiple apps or tools, modified manually, or omitted on newer resources. Combine **tool inventory** with namespace, GVK, explicit ownership labels, Git/Helm source metadata, and live inspection.
 
-### Sơ đồ quyết định
+### Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Đối tượng tồn tại nhưng vắng manifest hiện tại"] --> B{"Đúng cluster, namespace, GVK?"}
-    B -->|Không| X["Loại khỏi phạm vi"]
-    B -->|Có| C{"Có bằng chứng thuộc cùng owner/inventory?"}
-    C -->|Không hoặc chưa rõ| Y["Điều tra / chuyển giao ownership"]
-    C -->|Có| D{"Đang được tham chiếu, bảo vệ hoặc giữ lại?"}
-    D -->|Có| Z["Dừng và xử lý phụ thuộc/chính sách"]
-    D -->|Không| E{"Có bản preview, approval và recovery?"}
-    E -->|Không| P["Hoàn thiện kế hoạch"]
-    E -->|Có| F["Xóa trong phạm vi hẹp"]
-    F --> G["Kiểm tra trạng thái ứng dụng, sự kiện, drift"]
+    A["Object exists live yet absent from current manifest"] --> B{"Matches cluster, namespace, GVK?"}
+    B -->|No| X["Exclude from scope"]
+    B -->|Yes| C{"Evidence of same owner/inventory?"}
+    C -->|No or unclear| Y["Investigate / transfer ownership"]
+    C -->|Yes| D{"Referenced, protected, or retained?"}
+    D -->|Yes| Z["Stop and resolve dependencies/policies"]
+    D -->|No| E{"Preview, approval, and recovery ready?"}
+    E -->|No| P["Complete cleanup plan"]
+    E -->|Yes| F["Delete within narrow scope"]
+    F --> G["Verify app health, Events, and drift"]
 ~~~
 
-Điểm cần nhớ: “không thấy trong manifest” chỉ kích hoạt **điều tra**, chưa đủ để xác định quyền sở hữu hoặc an toàn xóa.
+Remember: "absent from manifest" triggers **investigation**, never immediate proof of ownership or safe deletion.
 
-## 4. Phân biệt các cơ chế quản lý manifest
+## 4. Comparing Manifest Management Mechanisms
 
-Không có một lệnh prune phù hợp mọi môi trường. Công cụ quản lý và cách ghi nhận inventory quyết định hành vi.
+No single prune command fits every environment. Your management tool and inventory tracking dictate behavior.
 
-| Cơ chế | Khi bỏ đối tượng khỏi nguồn khai báo | Nguyên tắc an toàn |
+| Mechanism | When an Object Leaves Declarative Source | Safety Principle |
 | --- | --- | --- |
-| `kubectl apply -f/-k` thông thường | Chủ yếu tạo/cập nhật đối tượng còn được khai báo; **không mặc nhiên xóa** đối tượng đã bỏ | Có bước prune riêng khi cần |
-| `kubectl apply --prune` | Có thể xóa đối tượng phù hợp tiêu chí prune nhưng không còn ở tập input; tùy phiên bản/cơ chế inventory | Thu hẹp selector, namespace, GVK; kiểm tra tính năng/flag trên client–server cụ thể |
-| Inventory/ApplySet của `kubectl` | Có thể ghi nhận nhóm đối tượng thuộc một apply set để prune theo set | Xác nhận tính sẵn có, trạng thái tính năng và format theo phiên bản `kubectl` |
-| **Kustomize** | Render một tập manifest, không tự quyết định vòng đời đối tượng đã bị bỏ | Phụ thuộc cách apply/GitOps gọi Kustomize và prune |
-| **Helm** | Quản lý object theo release qua install/upgrade/uninstall và metadata release | Sửa chart/release theo lifecycle Helm; không áp prune không phối hợp |
-| **Argo CD / Flux** | So sánh trạng thái Git với live state và có cơ chế prune do cấu hình controller quyết định | Rà soát cấu hình prune, resource exclusions, ownership, policy, approval |
+| Plain `kubectl apply -f/-k` | Creates/updates declared objects; **does not delete** omitted objects by default | Run a separate, explicit cleanup step when needed |
+| `kubectl apply --prune` | Can delete objects matching prune filters that are absent from inputs, per CLI version/inventory | Narrow selector, namespace, and GVK; verify exact client–server flags |
+| `kubectl` Inventory / ApplySet | Tracks applied object sets to prune per set | Verify availability, feature maturity, and format in your `kubectl` version |
+| **Kustomize** | Renders manifests only; does not manage lifecycle of omitted objects | Depends on how apply or GitOps invokes Kustomize and handles pruning |
+| **Helm** | Tracks objects per release via install/upgrade/uninstall and release metadata | Modify charts/releases via Helm lifecycle; avoid uncoordinated external pruning |
+| **Argo CD / Flux** | Compares Git desired state with live state and prunes per controller config | Audit prune settings, resource exclusions, ownership, policies, and approvals |
 
-Cần phân biệt hai câu:
+Distinguish two statements:
 
-- **“Đối tượng không có trong đầu ra render”**: nhận định từ Git, chart, Kustomize, generator.
-- **“Đối tượng phải bị xóa”**: quyết định vòng đời của hệ thống quản lý có trách nhiệm đối với đối tượng đó.
+- **"The object is absent from rendered output":** an observation from Git, chart, Kustomize, or generators.
+- **"The object should be deleted":** a lifecycle decision belonging to the system responsible for that object.
 
-Không dùng `kubectl delete` hoặc `kubectl apply --prune` để “giúp” một release Helm/ứng dụng GitOps đang quản lý đối tượng, trừ khi có kế hoạch chuyển giao ownership rõ ràng. Hai cơ chế cùng quản lý có thể tạo vòng lặp: một bên xóa, bên kia reconcile tạo lại.
+Never run `kubectl delete` or `kubectl apply --prune` to "help" an active Helm release or GitOps application manage its objects without an explicit ownership handover plan. Two managers fighting over the same objects create loops: one deletes while the other reconciles and recreates.
 
-### Sự khác nhau giữa label và inventory
+### Differences Between Labels and Inventory
 
-- **Label** là dấu hiệu dễ truy vấn, hữu ích để thu hẹp phạm vi. Nhưng label không tự chứng minh nguồn khai báo ban đầu; người có quyền sửa metadata có thể thay đổi nó.
-- **Inventory** (ví dụ release metadata, danh sách resource GitOps hoặc ApplySet) gắn đối tượng với một đơn vị quản lý. Inventory vẫn có thể sai khi thay tên ứng dụng, thay cluster, restore dữ liệu hoặc chuyển công cụ.
-- **OwnerReference** là quan hệ sở hữu Kubernetes phục vụ garbage collection; nó không đồng nhất với “được quản lý bởi GitOps app X”. Một Service do chart quản lý thường không có ownerReference trỏ đến đối tượng Helm release theo nghĩa Kubernetes GC.
+- **Labels** are convenient query markers for narrowing scope. However, labels do not prove original source ownership; anyone permitted to edit metadata can change them.
+- **Inventory** (release metadata, GitOps resource tracking lists, or ApplySets) binds objects to a management unit. Inventory can still become stale across app renames, cluster switches, restores, or tool migrations.
+- **OwnerReference** is Kubernetes' parent–child link for garbage collection; it is not equivalent to "managed by GitOps app X." A chart-managed Service typically has no `ownerReference` pointing to a Helm release object for Kubernetes GC.
 
-Để đánh giá đúng, kết hợp nhiều nguồn thay vì dùng một nhãn hoặc một tên file làm chân lý duy nhất.
+Corroborate across multiple signals rather than treating one label or filename as absolute truth.
 
-## 5. Kiểm kê và dựng kế hoạch dọn trước khi thực hiện
+## 5. Inventorying and Building a Cleanup Plan Before Acting
 
-Trước tiên chốt **đúng cluster và namespace** rồi thu thập tài nguyên hiện có. Ví dụ sau chỉ dùng namespace bài tập `prune-lab`; các tên tài nguyên và label đều giả định.
+First lock **the target cluster and namespace** and inventory live resources. Examples below use practice namespace `prune-lab`; resource names and labels are hypothetical.
 
 ~~~bash
-# Chỉ đọc hiện trạng; xác nhận context trước mọi thay đổi.
+# Read-only inspection; verify context before any change.
 kubectl config current-context
 kubectl cluster-info
 kubectl get namespaces
 kubectl -n prune-lab get deployments,services,configmaps -o wide
 
-# Kiểm tra label thuộc phạm vi bài thực hành.
+# Inspect labels matching the practice scope.
 kubectl -n prune-lab get configmaps \
   -l 'app.kubernetes.io/part-of=sample-api,training.example.com/owner=manifest' \
   -o wide
 
-# Xem metadata, ownerReference, finalizer và UID của ứng viên.
+# Inspect metadata, ownerReference, finalizers, and UID of candidate.
 kubectl -n prune-lab get configmap app-settings-v0 -o yaml
 
-# Xác định một loại resource thuộc namespace hay cluster scope.
+# Verify whether a resource kind is namespaced or cluster-scoped.
 kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ~~~
 
-Nếu namespace hoặc ConfigMap ví dụ không tồn tại thì đó là dữ liệu bài tập chưa được tạo; **không tạo/xóa tài nguyên production để làm cho ví dụ chạy được**. Khi xuất YAML hoặc JSON, tránh đưa Secret, dữ liệu cấu hình nhạy cảm hay token vào ticket công khai.
+If the sample namespace or ConfigMap does not exist, those practice fixtures simply have not been created yet; **never create or delete production resources just to make examples run**. When exporting YAML/JSON, keep Secrets, sensitive configs, and tokens out of public tickets.
 
-### Render desired set đúng cách
+### Rendering the Desired Set Accurately
 
-Nguồn Git có thể gồm Kustomize overlay, Helm template, plugin và hệ thống parameterization. Cùng một code nhưng khác environment/value có thể tạo resource khác. Ví dụ Kustomize:
+Git sources may involve Kustomize overlays, Helm templates, plugins, and parameterization. Identical code with different environments or values yields different resources. Kustomize example:
 
 ~~~bash
-# Chạy ở thư mục repo chứa overlay hợp lệ:
+# Run in repository containing a valid overlay:
 kubectl kustomize ./overlays/prune-lab
 
-# Xem các thay đổi tạo/cập nhật so với trạng thái hiện tại.
+# Preview creates/updates compared to current state.
 kubectl -n prune-lab diff -k ./overlays/prune-lab
 ~~~
 
-`kubectl diff` thường trả exit code **1 khi có khác biệt**, 0 khi không khác và một mã lỗi khác khi xử lý thất bại; pipeline cần phân biệt điều này. **Diff của apply không tự là kế hoạch xóa đầy đủ các đối tượng bị bỏ**, vì tập nào được prune còn phụ thuộc inventory, scope và cơ chế triển khai. Cần có **danh sách dự kiến DELETE riêng**.
+`kubectl diff` typically returns exit code **1 when differences exist**, 0 when identical, and >1 on failures; pipelines must distinguish these. **An apply diff alone is not a complete deletion plan for omitted objects**, because pruning depends on inventory, scope, and tooling. Generate a **separate explicit `DELETE` candidate list**.
 
-Nếu dùng Helm, render manifest dựa trên chart/version và values đang deploy hoặc chuẩn bị deploy, rồi đối chiếu release ownership/upgrade plan. Nếu dùng GitOps, lấy desired set và live resource inventory từ chính GitOps controller, không thay việc render của GitOps bằng một thư mục YAML chưa được xác minh cùng tham số.
+With Helm, render manifests from the deployed or target chart version and values, then check release ownership/upgrade plans. With GitOps, inspect the desired set and live inventory reported by the GitOps controller itself rather than substituting an unverified local YAML folder.
 
-### Mẫu bảng ứng viên để review
+### Candidate Table Template for Review
 
-| Identity | Trạng thái desired | Nguồn sở hữu | Phụ thuộc | Rủi ro | Quyết định |
+| Identity | Desired Status | Ownership Source | Dependencies | Risk | Decision |
 | --- | --- | --- | --- | --- | --- |
-| `prune-lab/ConfigMap/app-settings-v0` | Không còn khai báo | Manifest inventory `sample-api` | Kiểm tra mount/env reference | Thấp nếu không còn Pod tham chiếu | Chờ xác minh |
-| `prune-lab/Service/old-web` | Không còn khai báo | Ứng dụng GitOps A | Traffic/DNS bên ngoài | Có thể gián đoạn | Chờ xác nhận chủ dịch vụ |
-| `prune-lab/PVC/orders-data` | Không còn khai báo | Chưa rõ | Dữ liệu lâu dài | Rất cao | **Không tự prune** |
-| `cluster/CRD/widgets.example.com` | Không thấy trong overlay | Thành phần cài đặt toàn cluster | Nhiều custom resources | Rất cao | **Ngoài phạm vi** |
+| `prune-lab/ConfigMap/app-settings-v0` | Undeclared | Manifest inventory `sample-api` | Check mount/env references | Low if zero Pods reference it | Pending verification |
+| `prune-lab/Service/old-web` | Undeclared | GitOps Application A | External traffic / DNS | Potential outage | Pending service owner confirmation |
+| `prune-lab/PVC/orders-data` | Undeclared | Unclear | Persistent data | Very high | **Do not auto-prune** |
+| `cluster/CRD/widgets.example.com` | Absent from overlay | Cluster-wide platform install | Multiple custom resources | Very high | **Out of scope** |
 
-Bảng này chỉ có giá trị khi kèm commit, thời điểm kiểm kê, context và bằng chứng thực tế. Tên `old-web` hoặc hậu tố `-v0` tự nó **không chứng minh đối tượng đã hết dùng**.
+This table is trustworthy only when paired with the commit hash, inventory timestamp, context, and live evidence. A name like `old-web` or suffix `-v0` **never proves an object is unused**.
 
-## 6. Những phụ thuộc phải xem trước khi xóa
+## 6. Dependencies to Check Before Deleting
 
-Các tác động thường không thể nhìn ra từ chính YAML của đối tượng sắp xóa.
+Impacts often cannot be seen from the candidate object's own YAML.
 
-### Service và networking
+### Services and Networking
 
-Xóa Service có thể làm mất endpoint ổn định, ảnh hưởng DNS, Ingress/Gateway, NetworkPolicy liên quan hoặc client bên ngoài. Một Service không được tham chiếu trực tiếp trong manifest khác vẫn có thể được gọi qua tên DNS từ ứng dụng khác. Kiểm tra hệ thống quan sát, owner và kế hoạch chuyển traffic.
+Deleting a Service removes a stable endpoint, impacting DNS, Ingress/Gateway, related NetworkPolicies, and external clients. A Service unreferenced in other manifests may still be called by DNS name from another application. Check observability telemetry, service owners, and traffic cutover plans.
 
-### ConfigMap và Secret
+### ConfigMaps and Secrets
 
-Một ConfigMap/Secret cũ có thể còn được tham chiếu qua `envFrom`, `valueFrom`, volume projection hoặc một controller/operator. Kiểm tra Deployment, StatefulSet, DaemonSet, CronJob, Pod đang chạy và job theo lịch. Với biến môi trường, dữ liệu đã inject vào container đang chạy có thể còn tạm thời, nhưng Pod mới có thể không khởi động được khi nguồn bị xóa.
+An older ConfigMap/Secret may still be referenced via `envFrom`, `valueFrom`, projected volumes, or controllers/operators. Check Deployments, StatefulSets, DaemonSets, CronJobs, running Pods, and scheduled jobs. With env vars, already-running containers may keep cached values temporarily, yet new Pods will fail to start once the referenced object disappears.
 
-### PVC, PV và storage backend
+### PVCs, PVs, and Storage Backends
 
-Xóa PVC có thể kích hoạt xóa PV/backend volume tùy `persistentVolumeReclaimPolicy` và storage controller. Đừng giả định `Retain` hoặc backup tồn tại nếu chưa kiểm tra; xóa PVC đang sử dụng còn chịu cơ chế bảo vệ tài nguyên và trạng thái phụ thuộc. Đối với dữ liệu dài hạn, nên có chính sách backup, xác thực restore và yêu cầu owner phê duyệt riêng.
+Deleting a PVC can trigger deletion of its underlying PV and cloud/storage volume depending on `persistentVolumeReclaimPolicy` and the storage controller. Never assume `Retain` or backups exist without checking; deleting in-use PVCs is also governed by storage protection finalizers. Persistent data requires backup policies, verified restores, and explicit data-owner approval.
 
-### CRD, Namespace và tài nguyên cluster-scoped
+### CRDs, Namespaces, and Cluster-Scoped Resources
 
-Xóa **CRD** có thể làm toàn bộ custom resource thuộc CRD đó bị xóa; xóa **Namespace** kéo theo xóa tài nguyên namespaced bên trong. Các hành động này không nằm trong phạm vi prune ứng dụng thông thường. RBAC ClusterRole/ClusterRoleBinding, webhook, APIService, StorageClass và CRD có thể đang phục vụ nhiều nhóm khác nhau.
+Deleting a **CRD** cascade-deletes every custom resource of that kind; deleting a **Namespace** deletes all namespaced resources inside it. Neither belongs in routine application-level pruning. ClusterRoles, ClusterRoleBindings, webhooks, APIServices, StorageClasses, and CRDs often serve multiple teams simultaneously.
 
-### Owner references, finalizers và garbage collection
+### OwnerReferences, Finalizers, and Garbage Collection
 
-Kubernetes garbage collector có thể xóa dependent objects khi xóa owner theo chính sách propagation/ownerReferences; foreground/background/orphan cho kết quả khác nhau. **Finalizer** có thể giữ tài nguyên ở trạng thái `Terminating` để controller làm cleanup. Không tự gỡ finalizer để “xóa cho xong” vì có thể bỏ qua cleanup, để lại tài nguyên đám mây hoặc dữ liệu sai lệch.
+Kubernetes garbage collection deletes dependent objects when an owner is removed based on propagation policy (`foreground`/`background`/`orphan`) and `ownerReferences`. **Finalizers** hold deleted objects in `Terminating` while controllers clean up external state. Never strip finalizers merely to "force deletion through," as doing so skips cleanup and leaks cloud resources or corrupts state.
 
-### Stateful workload, PDB và autoscaling
+### Stateful Workloads, PDBs, and Autoscaling
 
-Dọn một Deployment/StatefulSet không có trong Git có thể làm mất workload chủ chốt. PDB bảo vệ một số voluntary disruptions thông qua Eviction API; **không phải bảo vệ chung khỏi mọi lệnh xóa controller, Pod hay resource khác**. Kiểm tra trạng thái HPA, Service selector, rollout và replicas trước khi dọn.
+Pruning a Deployment or StatefulSet missing from Git wipes out live workloads. PDBs protect voluntary Pod disruptions through the Eviction API; **they do not stop direct deletion of controllers, Pods, or other resources**. Check HPA, Service selectors, rollouts, and replicas before cleaning up.
 
-## 7. Một bài thực hành an toàn với hai ConfigMap
+## 7. Safe Lab Walkthrough with Two ConfigMaps
 
-Giả sử namespace `prune-lab` có hai ConfigMap trước đây do cùng một bộ manifest quản lý:
+Suppose namespace `prune-lab` contains two ConfigMaps previously managed by the same manifest set:
 
-- `app-settings-current` vẫn nằm trong desired set mới.
-- `app-settings-v0` là ứng viên không còn trong desired set.
+- `app-settings-current` remains in the new desired set.
+- `app-settings-v0` is a candidate absent from the desired set.
 
-Cả hai có label `app.kubernetes.io/part-of=sample-api` và `training.example.com/owner=manifest`, nhưng chỉ ConfigMap `app-settings-v0` được xác nhận không còn Pod, controller hay job tham chiếu. **Đây là tình huống giả lập trong môi trường lab**, không phải lời khuyên xóa tài nguyên chỉ vì tên có hậu tố `v0`.
+Both carry `app.kubernetes.io/part-of=sample-api` and `training.example.com/owner=manifest`, yet only `app-settings-v0` is verified to have zero referencing Pods, controllers, or jobs. **This is a simulated lab scenario**, not advice to delete resources merely because they end in `v0`.
 
-### 7.1. Manifest desired hiện tại
+### 7.1. Current Desired Manifest
 
-Tạo thư mục `overlays/prune-lab` theo cấu trúc Kustomize có `kustomization.yaml` và manifest ConfigMap. Ví dụ đầu ra manifest gồm:
+Create `overlays/prune-lab` as a Kustomize structure with `kustomization.yaml` and the ConfigMap manifest:
 
 ~~~yaml
 apiVersion: v1
@@ -226,7 +226,7 @@ data:
   FEATURE_ENABLED: "true"
 ~~~
 
-File `kustomization.yaml` tham khảo:
+Reference `kustomization.yaml`:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -235,22 +235,22 @@ resources:
   - app-settings-current.yaml
 ~~~
 
-Khi render, expected set trong phạm vi ConfigMap của bài tập chỉ có:
+When rendered, the expected set within this exercise's ConfigMap scope contains only:
 
 ~~~text
 (prune-lab, core/v1, ConfigMap, app-settings-current)
 ~~~
 
-Giả định live managed set gồm:
+Assume the live managed set holds:
 
 ~~~text
 (prune-lab, core/v1, ConfigMap, app-settings-current)
 (prune-lab, core/v1, ConfigMap, app-settings-v0)
 ~~~
 
-Tập ứng viên là `app-settings-v0`, nhưng nhóm vận hành phải kiểm tra lại các điều kiện của mục 6 trước khi phê duyệt.
+The candidate is `app-settings-v0`, yet operators must still verify Section 6 checks before approving deletion.
 
-### 7.2. Xác minh trạng thái thực tế
+### 7.2. Verify Actual State
 
 ~~~bash
 kubectl config current-context
@@ -261,31 +261,31 @@ kubectl -n prune-lab get cm \
 
 kubectl -n prune-lab get configmap app-settings-v0 -o yaml
 
-# Kiểm kê workload có thể đang tham chiếu ConfigMap.
+# Inventory workloads that might reference the ConfigMap.
 kubectl -n prune-lab get deployments,statefulsets,daemonsets,cronjobs -o yaml
 kubectl -n prune-lab get pods -o yaml
 ~~~
 
-Bản kiểm kê workload cần được kiểm tra trường `volumes[].configMap`, `envFrom[].configMapRef`, `env[].valueFrom.configMapKeyRef` và tham chiếu được tạo qua controller/operator. Có thể dùng parser hoặc công cụ quản trị để tìm chính xác; không dựa duy nhất vào `grep` chuỗi tên, vì có các liên kết bên ngoài API Kubernetes hoặc qua config động.
+Inspect `volumes[].configMap`, `envFrom[].configMapRef`, `env[].valueFrom.configMapKeyRef`, and controller/operator-driven references. Use structured queries or tooling for precision; never rely solely on `grep` over names, as external APIs or dynamic configs may still depend on the object.
 
-Ghi lại UID và thời điểm của `app-settings-v0` trong kế hoạch. Xác minh với chủ ứng dụng rằng ConfigMap cũ không dùng trong thời gian rollback, cronjob hay quy trình bảo trì.
+Record the UID and timestamp of `app-settings-v0` in your plan. Confirm with the application owner that the older ConfigMap is not needed for rollbacks, cronjobs, or maintenance scripts.
 
-### 7.3. Preview hành động xóa chính xác
+### 7.3. Preview the Exact Deletion Action
 
-Sau khi có bằng chứng đúng owner, đúng identity và không có phụ thuộc, sử dụng dry-run của thao tác **cụ thể**:
+With confirmed ownership, identity, and zero dependencies, run a dry-run on the **specific** action:
 
 ~~~bash
 kubectl -n prune-lab delete configmap app-settings-v0 \
   --dry-run=server -o name
 ~~~
 
-`--dry-run=server` yêu cầu API server xử lý request ở chế độ thử khi được hỗ trợ; nó không xóa bền vững object. Kết quả dry-run **không chứng minh** phụ thuộc nghiệp vụ đã an toàn, không giữ khóa tài nguyên và không loại trừ race giữa preview với lúc xóa. Nếu dry-run bị từ chối do quyền hoặc admission webhook, điều tra nguyên nhân; không bỏ qua kiểm soát để thử xóa thật.
+`--dry-run=server` asks the API server to process the request in dry-run mode where supported without persisting the deletion. Dry-run **does not prove** business dependencies are safe, does not lock the resource, and does not prevent races between preview and actual deletion. If dry-run is rejected by RBAC or an admission webhook, investigate why—never bypass controls to attempt a live delete.
 
-Để thực hành đầy đủ, cần đối chiếu lại UID, nhãn, owner và tình trạng ứng dụng ngay trước khi thao tác. Trên hệ thống có công cụ chuyên dụng, có thể dùng precondition theo UID/resourceVersion để chống xóa nhầm resource vừa được tái tạo cùng tên.
+For thorough safety, re-verify UID, labels, owner, and application health right before executing. Specialized tools can enforce UID/`resourceVersion` preconditions so a newly recreated same-named object is never deleted accidentally.
 
-### 7.4. Thực hiện sau review và kiểm chứng
+### 7.4. Execute After Review and Verify
 
-Chỉ trong **namespace lab** và sau khi danh sách xóa được phê duyệt:
+Only inside the **lab namespace** and once the deletion list is approved:
 
 ~~~bash
 kubectl -n prune-lab delete configmap app-settings-v0
@@ -295,52 +295,52 @@ kubectl -n prune-lab get pods
 kubectl -n prune-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Kỳ vọng: ConfigMap cũ báo `NotFound`, ConfigMap hiện hành còn nguyên, workload không có Pod mới lỗi vì thiếu ConfigMap, và trạng thái ứng dụng không thoái hóa. Với hệ thống thật, có thể cần smoke test, metrics và log trong một khoảng quan sát.
+Expected: the old ConfigMap returns `NotFound`, the current ConfigMap stays intact, workloads show zero new Pods failing due to missing ConfigMaps, and application health does not degrade. In real systems, continue checking smoke tests, metrics, and logs over an observation window.
 
-**Không tiếp tục các bước xóa** nếu thông tin inventory bị mâu thuẫn, application owner chưa xác nhận hoặc ứng viên có Secret/PVC/CRD/Namespace hay resource được nhiều hệ thống sử dụng.
+**Abort deletion immediately** if inventory records conflict, the application owner has not confirmed, or candidates involve Secrets, PVCs, CRDs, Namespaces, or shared cross-team resources.
 
-## 8. Prune tự động bằng kubectl: hiểu tham số trước khi bật
+## 8. Automatic Pruning with `kubectl`: Understand Parameters Before Enabling
 
-`kubectl apply --prune` là cơ chế dọn đối tượng bị coi là không còn trong input apply theo điều kiện chọn và hỗ trợ của phiên bản kubectl. Tùy phiên bản, tính năng và cách xác định inventory/ApplySet có thể khác nhau. Vì cơ chế này **có thể xóa nhiều đối tượng trong một lần**, phải đọc help/tài liệu đúng với client–server đang dùng và thử trên staging trước.
+`kubectl apply --prune` cleans up objects deemed absent from apply inputs using selected filters supported by your `kubectl` version. Behavior, flags, and inventory/ApplySet support vary by version. Because this flag **can delete many objects in a single command**, read help/docs for your exact client–server pair and test in staging first.
 
-Ví dụ minh họa cấu trúc lệnh có selector và allowlist GVK (chỉ tham khảo khi các flag được phiên bản của bạn hỗ trợ):
+Illustrative command structure showing selector and GVK allowlist (use only when supported by your CLI version):
 
 ~~~bash
 kubectl apply --help
 
-# Minh họa ONLY trong môi trường lab sau khi đã chốt danh sách DELETE.
+# Illustrative ONLY in a lab environment after locking the DELETE list.
 kubectl -n prune-lab apply -k ./overlays/prune-lab \
   --prune \
   -l 'app.kubernetes.io/part-of=sample-api,training.example.com/owner=manifest' \
   --prune-allowlist=core/v1/ConfigMap
 ~~~
 
-Các thành phần phải được xác nhận trước khi dùng:
+Components to verify beforehand:
 
-1. `-n prune-lab` giới hạn hành động namespaced vào namespace cụ thể trong ví dụ; resource cluster-scoped phải kiểm soát riêng.
-2. `-l ...` xác định tập tài nguyên phù hợp selector. Phải kiểm tra live objects được chọn và tránh label chia sẻ với ứng dụng khác.
-3. `--prune-allowlist=core/v1/ConfigMap` giới hạn loại tài nguyên mà phiên bản CLI xem xét prune. Một số phiên bản thay đổi giao diện/tính năng; **không sao chép flag trước khi kiểm tra phiên bản**.
-4. `-k ./overlays/prune-lab` cung cấp desired set đã render. Overlay rỗng do lỗi path, build hoặc cấu hình nhầm có thể dẫn đến tác động nghiêm trọng khi prune.
-5. Tài nguyên phải có **identity và ownership đúng**; selector/allowlist không phải hàng rào an toàn tuyệt đối nếu inventory bị sai.
+1. `-n prune-lab` scopes namespaced actions to one namespace in this example; cluster-scoped resources require separate governance.
+2. `-l ...` selects candidate resources matching the label selector. Inspect live matched objects and never use labels shared with other apps.
+3. `--prune-allowlist=core/v1/ConfigMap` restricts which resource kinds this CLI considers for pruning. Flag names and behavior change across versions; **never copy flags blindly without checking your version**.
+4. `-k ./overlays/prune-lab` supplies the rendered desired set. An empty overlay due to a path typo, build bug, or misconfiguration can cause catastrophic pruning.
+5. Resources must hold **accurate identity and ownership**; selectors and allowlists cannot save you if inventory boundaries are wrong.
 
-Nếu hệ thống hỗ trợ **ApplySet-based pruning**, nên tìm hiểu rõ cách khai báo apply set, đối tượng chứa inventory và cơ chế chuyển đổi từ prune kiểu selector trước khi triển khai. Không bật đồng thời hai cơ chế quản lý cho cùng một tập đối tượng nếu chưa kiểm tra hành vi. Đặc biệt, **không suy rằng `kubectl diff` hoặc `kubectl apply --dry-run=server` luôn cung cấp danh sách đầy đủ những đối tượng sẽ bị prune**: cần một bước review deletion plan từ inventory/prune controller và xác minh riêng các mục dự kiến xóa.
+If your environment uses **ApplySet-based pruning**, learn how ApplySets are declared, where inventory objects live, and how to migrate away from label-selector pruning safely. Never enable two pruning mechanisms over the same object set without verifying interactions. In particular, **never assume `kubectl diff` or `kubectl apply --dry-run=server` always lists every object that will be pruned**: maintain a dedicated deletion-plan review step from your inventory/prune controller.
 
-### Rủi ro “đầu vào trống”
+### The "Empty Input" Hazard
 
-Một CI/CD job có thể render ra **zero resources** do lỗi template, sai thư mục, thiếu giá trị hoặc mất quyền đọc repo. Nếu lập tức prune theo inventory trước đó, công cụ có thể coi toàn bộ tập cũ là obsolete. Vì vậy nên có guardrail:
+A CI/CD job can accidentally render **zero resources** due to a template bug, wrong working directory, missing values, or lost repo read access. If pruning runs immediately against the previous inventory, it may treat the entire application as obsolete. Enforce guardrails:
 
-- Chặn job khi render thất bại, số resource bằng 0 hoặc thấp bất thường mà không có thay đổi được phê duyệt.
-- So sánh số lượng resource và các loại quan trọng giữa commit trước và sau.
-- Yêu cầu approval riêng khi kế hoạch có nhiều `DELETE`, xóa Service, RBAC quan trọng, đối tượng cluster-scoped hoặc dữ liệu lâu dài.
-- Không cho pipeline prune khi không xác định được đúng cluster/context, quyền owner, inventory ID hoặc environment.
+- Abort the job if rendering fails, returns zero resources, or drops abnormally without an approved deletion PR.
+- Compare resource counts and critical kinds between prior and current commits.
+- Require explicit human approval whenever a plan contains bulk `DELETE`s, Services, critical RBAC, cluster-scoped objects, or stateful storage.
+- Block pipeline pruning whenever cluster/context, owner, inventory ID, or environment cannot be verified.
 
-## 9. Prune trong GitOps: Argo CD, Flux và quyền sở hữu
+## 9. Pruning in GitOps: Argo CD, Flux, and Ownership
 
-Với GitOps, nguồn khai báo được controller theo dõi liên tục. Khi cấu hình cho phép prune, resource vắng khỏi Git/inventory có thể tự động bị xóa sau một lần đồng bộ. Do đó, **đưa một file ra khỏi Git có thể trở thành hành động xóa ở cluster** nếu policy đang bật.
+In GitOps, controllers watch declarative sources continuously. When pruning is enabled, resources disappearing from Git/inventory are deleted automatically on sync. Consequently, **removing a file from Git becomes a live cluster deletion** when policy enables pruning.
 
 ### Argo CD
 
-Argo CD có thể chạy đồng bộ thủ công hoặc tự động; việc tự prune phụ thuộc cấu hình sync policy và guardrails. Ví dụ một phần `spec.syncPolicy` có thể có dạng:
+Argo CD supports manual or automated syncing; auto-pruning depends on `syncPolicy` and guardrails. Illustrative snippet of `spec.syncPolicy`:
 
 ~~~yaml
 syncPolicy:
@@ -350,17 +350,17 @@ syncPolicy:
     allowEmpty: false
 ~~~
 
-Đây chỉ là đoạn cấu hình minh họa, **không phải Application hoàn chỉnh**. Ý nghĩa vận hành:
+This is an illustrative snippet, **not a complete Application**. Operational meaning:
 
-- `prune: true` cho phép tự động xóa những resource mà app quản lý khi chúng không còn trong desired manifests, theo các quy tắc của Argo CD.
-- `allowEmpty: false` giúp tránh một số trường hợp tự sync về tập trống; **không thay thế kiểm tra số lượng và quyền sở hữu** khi generator sinh kết quả sai.
-- Các lựa chọn như `Prune=false` hoặc `Prune=confirm` ở mức resource và thứ tự prune cần được kiểm tra theo phiên bản/cấu hình Argo CD của tổ chức.
+- `prune: true` lets Argo CD automatically delete managed resources omitted from desired manifests per Argo CD rules.
+- `allowEmpty: false` guards against some cases of syncing to an empty set; **it does not replace resource-count and ownership checks** when a generator emits bad partial output.
+- Resource-level options like `Prune=false` or `Prune=confirm` and prune ordering must be checked against your organization's Argo CD version and configuration.
 
-Trước khi bật auto-prune: xem diff/sync preview của **đúng Application**, danh sách resource được theo dõi, tracking method, resource shared với ứng dụng khác, quyền project/destination, nhãn/annotation bảo vệ, finalizer Application và phương án rollback. Đối tượng đang được một Application khác sở hữu là tín hiệu cần giải quyết ownership, không phải lý do cưỡng ép xóa.
+Before enabling auto-prune: inspect the sync/diff preview of **the exact Application**, tracked resource list, tracking method, cross-app shared objects, Project/destination restrictions, protection labels/annotations, Application finalizers, and rollback plan. An object owned by another Application indicates an ownership issue to resolve, not something to force-delete.
 
 ### Flux
 
-Flux `Kustomization` có cấu hình `spec.prune` quyết định việc garbage collect các resource không còn trong inventory của Kustomization đó. Ví dụ một phần spec:
+Flux `Kustomization` uses `spec.prune` to garbage-collect resources no longer in that Kustomization's inventory. Partial spec example:
 
 ~~~yaml
 spec:
@@ -372,163 +372,162 @@ spec:
     name: platform-config
 ~~~
 
-Đây là ví dụ một phần của `Kustomization`, chưa có `apiVersion`/`kind`/`metadata`. Khi thay đường dẫn, tên Kustomization, cấu trúc source hoặc phân tách các module, cần lập kế hoạch **chuyển giao ownership** để không để bản cũ prune resource ngay lúc bản mới còn đang dùng. Có thể cần tạm kiểm soát prune, phân chia inventory và xác minh trạng thái reconcile trước khi bật lại theo hướng dẫn Flux cho phiên bản triển khai.
+This is a partial `Kustomization` spec omitting `apiVersion`/`kind`/`metadata`. When changing paths, Kustomization names, source layouts, or splitting modules, plan an **ownership handover** so an old Kustomization does not prune resources still needed by the new one. Follow Flux version docs to control pruning temporarily, split inventories, and verify reconciliation before re-enabling.
 
-Cả Argo CD và Flux đều có cơ chế giữ lại/bảo vệ tài nguyên theo cấu hình, annotation hoặc policy tương ứng; dùng đúng tài liệu phiên bản đang cài thay vì mặc định mọi trường hợp đều giống nhau.
+Both Argo CD and Flux offer resource retention/protection annotations and policies; consult docs for your exact installed version instead of assuming uniform behavior.
 
 ### Helm
 
-Helm quản lý resources trong một **release**. Đừng dùng nhãn của chart để thu gom rồi prune thủ công các đối tượng Helm quản lý. Khi loại resource khỏi chart, việc xóa hoặc giữ lại phụ thuộc vào lifecycle upgrade, tính chất resource và hook/annotation, như `helm.sh/resource-policy: keep`. Việc gỡ CRD, hook Job hoặc tài nguyên đã tách ra ngoài chart cần quy trình riêng theo tài liệu Helm.
+Helm manages resources inside a **release**. Never gather chart labels to manually prune Helm-managed objects. When removing a resource from a chart, deletion or retention depends on upgrade lifecycle, resource semantics, and annotations such as `helm.sh/resource-policy: keep`. Removing CRDs, hook Jobs, or extracted resources requires dedicated procedures per Helm documentation.
 
-Trước khi đổi chart, cần đối chiếu `helm get manifest`/release metadata, chart version, values và các resource đang được chủ release khác sử dụng. Với Helm, triển khai thay đổi qua quy trình release của Helm và kiểm tra tác động; không dùng `kubectl delete` để “khớp Git” theo cách khiến release metadata mất đồng bộ.
+Before modifying charts, inspect `helm get manifest`/release metadata, chart version, values, and resources shared with other releases. Apply changes through Helm's release workflow and inspect impacts; never run `kubectl delete` to "match Git" in a way that desynchronizes Helm release metadata.
 
-## 10. Chuyển giao ownership khi thay công cụ hoặc cấu trúc Git
+## 10. Transferring Ownership When Changing Tools or Git Layouts
 
-Một nguyên nhân phổ biến của prune nhầm là **chuyển resource giữa các bộ khai báo**:
+A frequent cause of accidental pruning is **moving resources across declarative sets**:
 
-- Chuyển một ConfigMap từ Argo CD Application A sang Application B.
-- Tách một Flux Kustomization lớn thành nhiều Kustomization nhỏ.
-- Chuyển từ `kubectl apply` thủ công sang Helm.
-- Đổi tên namespace, tên release hoặc label nhận diện inventory.
-- Di chuyển manifest tới thư mục khác mà pipeline cũ vẫn auto-prune.
+- Moving a ConfigMap from Argo CD Application A to Application B.
+- Splitting a large Flux Kustomization into smaller Kustomizations.
+- Migrating from manual `kubectl apply` to Helm.
+- Renaming a namespace, release name, or inventory label.
+- Moving manifests to another folder while the old pipeline still auto-prunes.
 
-Không thể chỉ sửa file ở nơi mới rồi xóa nơi cũ. Nếu controller A vẫn có quyền xóa resource và nhìn thấy nó vắng khỏi desired set của A, resource có thể bị xóa dù controller B đang cần nó.
+You cannot simply copy the file to the new location and delete it from the old one. If controller A still has delete rights and sees the object absent from A's desired set, it may delete the resource even while controller B depends on it.
 
-### Quy trình chuyển giao đề xuất
+### Recommended Handover Procedure
 
-1. **Ghi owner hiện tại và owner đích**, liệt kê chính xác identity của toàn bộ resource được chuyển.
-2. **Kiểm tra cách công cụ đích nhận ownership**: tracking labels/annotations, release metadata, adoption/import semantics, policy chống shared resource và thứ tự reconcile.
-3. **Đặt rào chắn với quyền prune của owner cũ** trong thời gian chuyển giao bằng cơ chế được công cụ hỗ trợ; đừng mặc định “tắt app” sẽ bảo vệ inventory.
-4. **Chuyển quản lý từng nhóm nhỏ**, kiểm tra owner mới reconcile đúng mà không xóa/tạo lại resource có state hoặc phá traffic.
-5. **Xác nhận owner cũ đã ngừng theo dõi hoặc ngừng có quyền xóa** resource chuyển giao, rồi mới khôi phục prune cho phần còn lại.
-6. **Thử lại drift, rollout và recovery** để bảo đảm một đối tượng có đúng một nguồn quản lý chủ đạo.
+1. **Document current owner and target owner**, listing exact identities of every resource being transferred.
+2. **Verify how the destination tool adopts ownership:** tracking labels/annotations, release metadata, adoption/import semantics, shared-resource policies, and reconcile order.
+3. **Guard against pruning by the old owner** during handover using tool-supported mechanisms; never assume "deleting the app" protects inventory safely.
+4. **Migrate in small batches**, confirming the new owner reconciles cleanly without recreating stateful resources or disrupting traffic.
+5. **Confirm the old owner stopped tracking or lost delete rights** on transferred objects before re-enabling pruning for remaining resources.
+6. **Test drift, rollouts, and recovery** to verify each object has exactly one primary manager.
 
-Quy trình cụ thể phụ thuộc Helm/Argo/Flux, loại tài nguyên và chính sách của cluster. Nếu resource có PVC hoặc dữ liệu không thể tái tạo, cần plan bảo toàn dữ liệu và kiểm thử trước khi chuyển.
+Exact steps depend on Helm/Argo/Flux, resource types, and cluster policies. For PVCs or irreplaceable data, establish data protection plans and test beforehand.
 
-## 11. Phân quyền, phê duyệt và lưu dấu vết dọn dẹp
+## 11. Permissions, Approvals, and Cleanup Audit Trails
 
-Quyền `delete` trong RBAC là quyền thay đổi trực tiếp; đừng cấp `cluster-admin` cho pipeline chỉ để có thể prune. Một quy trình dọn an toàn cần quyền tương ứng đúng scope, resource và API group. Quyền `list/watch` có thể cần để xây inventory; quyền `get` và `delete` dùng theo đối tượng hoặc phạm vi đã chốt. Với công cụ GitOps, phân biệt quyền của người sửa Git, người phê duyệt thay đổi và ServiceAccount của controller trong cluster.
+RBAC `delete` is a destructive mutation permission; never grant `cluster-admin` to a pipeline merely to enable pruning. Safe cleanup requires scoped permissions matching exact namespaces, resources, and API groups. `list/watch` may be needed to construct inventory, while `get` and `delete` operate within the approved scope. In GitOps, separate permissions across Git authors, PR approvers, and the in-cluster controller ServiceAccount.
 
-Một kế hoạch dọn có thể lưu trong pull request/change ticket với:
+Record cleanup plans inside pull requests or change tickets with:
 
-| Trường | Nội dung cần review |
+| Field | What Reviewers Must Check |
 | --- | --- |
-| Tập khai báo | Repo, commit hash, overlay/chart/release/values và version generator |
-| Phạm vi | Context/cluster, namespace, GVK/allowlist, selector và inventory owner |
-| Kế hoạch xóa | Danh sách **từng đối tượng** với namespace, kind, name, UID/owner nếu cần |
-| Bằng chứng vắng desired state | Render output và diff so với phiên bản trước |
-| Phụ thuộc | Ingress/DNS, Pod reference, ownerReferences, finalizers, PVC/backup, consumers |
-| Quyền và người phê duyệt | ServiceAccount/controller, quyền `delete`, owner nghiệp vụ |
-| Dữ liệu/khôi phục | Backup, retention, quy trình recreate/restore và giới hạn mất dữ liệu |
-| Thực thi và quan sát | Maintenance window, canary hoặc chia nhỏ batch, smoke test, metrics, alert |
-| Kết quả | Thời gian, người thực hiện, object đã xóa, trạng thái sau xóa và link bằng chứng |
+| Declarative source | Repo, commit hash, overlay/chart/release/values, generator versions |
+| Scope | Context/cluster, namespace, GVK/allowlist, selectors, inventory owner |
+| Deletion plan | **Per-object** list with namespace, kind, name, and UID/owner as needed |
+| Proof of absence | Rendered output and diff against prior revision |
+| Dependencies | Ingress/DNS, Pod refs, `ownerReferences`, finalizers, PVCs/backups, consumers |
+| Permissions & approvers | ServiceAccount/controller, `delete` rights, business owner |
+| Data / recovery | Backups, retention, recreate/restore plan, data-loss bounds |
+| Execution & monitoring | Maintenance window, canary/batching, smoke tests, metrics, alerts |
+| Outcome | Timestamp, actor, deleted objects, post-delete state, evidence links |
 
-**Nguyên tắc phê duyệt:** thay đổi gây xóa resource phải được review dựa trên **danh sách dự kiến DELETE**, không chỉ trên diff source YAML. Một PR chỉ thể hiện việc xóa vài dòng manifest có thể có tác động lớn hơn dự tính.
+**Approval rule:** changes that delete resources must be reviewed against **the explicit `DELETE` plan**, not merely a source YAML diff. A PR deleting just a few lines of YAML can carry a massive blast radius.
 
-### Kiểm tra kết quả sau prune
+### Verifying State After Pruning
 
-Sau khi công cụ quản lý đã hoàn tất sync/apply/delete:
+Once the management tool finishes syncing/applying/deleting:
 
 ~~~bash
-# Ví dụ trong namespace staging/lab.
+# Example in staging/lab namespace.
 kubectl -n prune-lab get deployments,services,configmaps
 kubectl -n prune-lab get pods -o wide
 kubectl -n prune-lab get events --sort-by=.lastTimestamp
 
-# Kiểm tra lại danh sách resource còn được quản lý.
+# Re-check remaining managed resources.
 kubectl -n prune-lab get configmaps \
   -l 'app.kubernetes.io/part-of=sample-api,training.example.com/owner=manifest'
 ~~~
 
-Chỉ những đối tượng được duyệt mới biến mất; những đối tượng còn trong desired state phải tồn tại và ở trạng thái tốt. Ngoài `kubectl get`, phải kiểm tra endpoint ứng dụng, DNS, lỗi 5xx, tác vụ theo lịch, tỷ lệ lỗi của controller và dữ liệu dự kiến được giữ. Cần kiểm tra lại GitOps sync health để phát hiện vòng lặp **xóa rồi tái tạo**.
+Only approved objects should be gone; everything remaining in desired state must stay intact and healthy. Beyond `kubectl get`, check application endpoints, DNS, 5xx rates, scheduled jobs, controller error rates, and retained data. Verify GitOps sync health to catch **delete-then-recreate** loops.
 
-Nếu thấy tác động ngoài dự kiến, dừng batch tiếp theo, giữ log/audit, kích hoạt kế hoạch khôi phục và tìm nguyên nhân chọn nhầm scope. **Khôi phục file YAML chưa chắc đủ**: Secret, PVC/PV, data volume, ID tài nguyên, external IP hoặc tài nguyên cloud có thể cần quy trình phục hồi riêng.
+If unexpected impact occurs, halt subsequent batches, preserve logs/audits, trigger recovery plans, and identify why the scope misfired. **Restoring YAML files is not always enough:** Secrets, PVCs/PVs, data volumes, resource IDs, external IPs, and cloud resources may require separate restoration steps.
 
-## 12. Những tình huống dễ dẫn đến xóa nhầm
+## 12. Scenarios That Commonly Cause Accidental Deletion
 
-| Tình huống | Vì sao nguy hiểm | Cách xử lý |
+| Scenario | Why Dangerous | Mitigation |
 | --- | --- | --- |
-| Đổi `kubectl context` nhưng quên kiểm tra | Cùng selector chạy trên cluster khác | Xác nhận cluster/context và quyền trước mỗi lần dọn |
-| Selector chỉ là `app=web` | Có thể chọn tài nguyên nhiều nhóm cùng gắn label | Thu hẹp bằng inventory, namespace, GVK và owner |
-| Render đầu vào rỗng do lỗi template | Prune có thể coi nhiều đối tượng là stale | Chặn nguồn rỗng/bất thường, dừng sync và review |
-| Mất label quản lý trong bản manifest mới | Resource có thể thoát selector hoặc inventory sai lệch | Xác minh identity, nhãn, owner; xử lý chuyển ownership |
-| Quét tất cả namespace hoặc cluster-scoped | Đụng RBAC, CRD, Namespace, Service dùng chung | Chỉ xét phạm vi được phê duyệt, allowlist hẹp |
-| Xóa PVC vì file YAML bị bỏ | Có thể mất volume/backend data | Kiểm tra retention, backup, chủ dữ liệu và restore |
-| Bỏ manifest CRD | Có thể làm mất toàn bộ CRs của CRD | Tách lifecycle CRD và yêu cầu phê duyệt riêng |
-| Xóa controller cha | Garbage collection có thể xóa các object phụ thuộc | Phân tích ownerReferences, propagation và finalizers |
-| Hai GitOps apps quản lý cùng object | Một app prune, app khác lập tức tạo lại | Thống nhất owner và chuyển giao có kiểm soát |
-| Chỉ dùng `kubectl diff` làm deletion plan | Không chắc hiển thị đủ tài nguyên prune dự kiến | Xuất inventory live–desired và danh sách DELETE |
-| Xóa Service cũ khi chuyển traffic | Client/DNS/Ingress chưa chuyển hết có thể lỗi | Xác minh consumer, traffic, thời gian deprecation |
-| Xóa hàng loạt không có recovery | Không phục hồi được resource/dữ liệu như trước | Backup, review, chia batch và kiểm thử restore |
+| Switched `kubectl context` without checking | Same selector runs against the wrong cluster | Verify cluster/context and permissions before every cleanup |
+| Selector is just `app=web` | Matches resources from other teams sharing that label | Narrow via inventory, namespace, GVK, and owner |
+| Template bug renders empty output | Pruning treats entire app as stale | Block empty/anomalous renders; halt sync and review |
+| Management label dropped in new manifest | Resource escapes selector or confuses inventory | Verify identities, labels, owners; plan handovers |
+| Scanning all namespaces or cluster scope | Touches shared RBAC, CRDs, Namespaces, Services | Restrict strictly to approved scope and tight allowlists |
+| Deleting PVC because YAML was removed | Destroys volumes and backend data | Check retention, backups, data owners, and restores |
+| Removing a CRD manifest | Cascade-deletes every CR of that CRD | Separate CRD lifecycles with explicit approvals |
+| Deleting a parent controller | Garbage collection wipes dependent objects | Check `ownerReferences`, propagation, and finalizers |
+| Two GitOps apps manage the same object | One prunes while the other recreates immediately | Unify single owner and execute controlled handover |
+| Relying on `kubectl diff` as deletion plan | May omit objects scheduled for pruning | Export live-vs-desired inventory and explicit `DELETE` list |
+| Deleting old Service mid-cutover | Clients/DNS/Ingress still hitting old name fail | Verify consumers, traffic drains, and deprecation windows |
+| Bulk deletion without recovery plan | Cannot restore resources or data cleanly | Back up, review, batch, and test restores beforehand |
 
-## 13. Bài thực hành: lập kế hoạch dọn trước khi bật prune
+## 13. Lab Exercise: Building a Cleanup Plan Before Enabling Prune
 
-Dùng namespace bài tập `prune-lab` hoặc staging riêng; **không chạy các lệnh xóa minh họa trên production**. Bài tập có thể thực hiện ở chế độ phân tích, không nhất thiết phải bật prune tự động.
+Use practice namespace `prune-lab` or a dedicated staging environment; **never run illustrative delete commands in production**. You can complete this exercise analytically without turning on automated pruning.
 
-### Đề bài
+### Scenario Prompt
 
-Trạng thái mong muốn ở commit mới gồm:
+Desired state in the new commit includes:
 
 - `ConfigMap/app-settings-current`.
 - `Deployment/sample-api`.
 - `Service/sample-api`.
 
-Trong cluster hiện tại có thêm:
+Live in the cluster right now are also:
 
-- `ConfigMap/app-settings-v0`, còn label của cùng bộ manifest.
-- `Service/shared-metrics` do đội observability tạo, có một label chung `app=sample-api`.
-- `PVC/sample-api-data`, owner chưa được xác minh.
+- `ConfigMap/app-settings-v0`, still carrying labels from the same manifest set.
+- `Service/shared-metrics` created by the observability team, sharing one common label `app=sample-api`.
+- `PVC/sample-api-data`, with an unverified owner.
 
-### Các bước
+### Steps
 
-1. Ghi context, namespace, thời điểm UTC, Git commit, overlay/values, công cụ quản lý và owner.
-2. Render desired set; liệt kê chính xác identity của từng object được khai báo.
-3. Lấy live set theo scope **cố định**; ghi inventory owner và UID, sau đó lập tập ứng viên.
-4. Đối chiếu thông tin ứng viên với nhãn, GitOps/Helm ownership, ownerReferences và consumer.
-5. Đưa `app-settings-v0` vào **chờ xác minh**; loại `shared-metrics` vì khác owner; đánh dấu `sample-api-data` **chặn dọn** do là PVC có dữ liệu và chưa rõ owner.
-6. Kiểm tra Pod/Deployment/CronJob có tham chiếu `app-settings-v0` hay không; lấy xác nhận chủ ứng dụng.
-7. Lập lệnh dry-run cho đối tượng chính xác và ghi expected output; review danh sách DELETE với một người khác.
-8. Khi đã đủ bằng chứng, thực hiện xóa ConfigMap cũ trong lab; quan sát Pod mới, log ứng dụng và số object còn lại.
-9. Đề xuất guardrail cho pipeline nếu muốn chuyển sang prune tự động: selector/inventory, allowlist, chặn render rỗng, phê duyệt các DELETE rủi ro, cảnh báo.
-10. Nộp biên bản nêu rõ “đã xóa”, “giữ lại” và “chưa được phép xóa”, với lý do và bằng chứng.
+1. Record context, namespace, UTC timestamp, Git commit, overlay/values, management tool, and owner.
+2. Render the desired set; list the exact identity of every declared object.
+3. Query the live set within **a fixed scope**; record inventory owners and UIDs, then derive the candidate set.
+4. Cross-check candidates against labels, GitOps/Helm ownership, `ownerReferences`, and live consumers.
+5. Mark `app-settings-v0` as **pending verification**; exclude `shared-metrics` due to distinct owner; mark `sample-api-data` as **blocked from pruning** because it is a stateful PVC with an unverified owner.
+6. Check whether any Pod, Deployment, or CronJob references `app-settings-v0`; obtain application owner confirmation.
+7. Draft the exact dry-run command for the verified target and record expected output; peer-review the `DELETE` list.
+8. Once evidence is complete, delete the old ConfigMap in the lab; monitor new Pods, application logs, and remaining objects.
+9. Propose CI/pipeline guardrails before enabling automated pruning: selector/inventory scoping, allowlists, empty-render blocking, approvals for risky `DELETE`s, and alerts.
+10. Submit a brief report listing "deleted," "retained," and "prohibited from deletion" with rationale and evidence.
 
-### Tiêu chí đạt
+### Evaluation Criteria
 
-| Nội dung | Yêu cầu |
+| Criterion | Requirement |
 | --- | --- |
-| Phạm vi được kiểm chứng | Context, namespace, GVK, owner và version desired set xác định rõ |
-| Danh sách DELETE | Chỉ gồm tài nguyên có đủ bằng chứng và đã xét phụ thuộc |
-| Không vượt scope | Không xóa `shared-metrics` hay PVC chưa xác minh |
-| Preview | Có lệnh dry-run cụ thể, không chỉ `kubectl diff` |
-| Kiểm tra sau xóa | Desired resources vẫn tồn tại, ứng dụng hoạt động, không reconcile lại object cũ |
-| Recovery | Biết cách tái tạo ConfigMap và giới hạn khôi phục của các loại resource khác |
-| Audit | Có biên bản/phê duyệt cho từng hành động có khả năng xóa |
+| Verified scope | Context, namespace, GVK, owner, and desired revision explicitly defined |
+| `DELETE` list | Contains only objects backed by evidence and dependency checks |
+| Stayed in scope | Did not delete `shared-metrics` or the unverified PVC |
+| Preview | Explicit object dry-run command used, not `kubectl diff` alone |
+| Post-delete check | Desired resources intact, app healthy, no re-creation of old object |
+| Recovery | Knows how to recreate the ConfigMap and recovery limits for stateful kinds |
+| Audit | Documented record and approval for every destructive action |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao xóa `ConfigMap` khỏi file manifest rồi chạy `kubectl apply` thông thường có thể vẫn thấy ConfigMap trong cluster?
-2. Sự khác nhau giữa **live set**, **desired set**, **managed inventory** và **stale candidate** là gì?
-3. Tại sao label selector một mình chưa đủ để chứng minh đối tượng do pipeline hiện tại sở hữu?
-4. Trước khi prune, cần kiểm chứng những chiều phạm vi nào? Vì sao tên object không đủ để đối chiếu?
-5. Điều gì có thể xảy ra nếu Kustomize hoặc Helm render ra tập rỗng do cấu hình nhầm và GitOps đang bật auto-prune?
-6. Vì sao xóa một PVC có thể nguy hiểm hơn xóa một ConfigMap không dùng nữa? Reclaim policy và backup liên quan thế nào?
-7. Một resource đang được Argo CD Application A quản lý cần chuyển sang B. Vì sao không nên xóa manifest ở A ngay lập tức?
-8. `kubectl diff` có luôn là bản kế hoạch đầy đủ những đối tượng sẽ bị prune không? Cần thêm bằng chứng nào?
-9. Khi controller có finalizer hoặc ownerReferences, thao tác xóa có thể ảnh hưởng những đối tượng nào?
-10. Nếu sau prune thấy GitOps tạo lại resource vừa xóa, cần điều tra ownership/desired state như thế nào?
+1. Why can removing a `ConfigMap` from a manifest file and running ordinary `kubectl apply` leave that ConfigMap running in the cluster?
+2. What is the difference between **live set**, **desired set**, **managed inventory**, and **stale candidate**?
+3. Why is a label selector alone insufficient to prove an object belongs to the current pipeline?
+4. Which scope dimensions must be verified before pruning? Why are object names alone insufficient for matching?
+5. What happens if Kustomize or Helm renders an empty set due to a misconfiguration while GitOps auto-prune is enabled?
+6. Why is deleting a PVC riskier than deleting an unused ConfigMap? How do reclaim policies and backups relate?
+7. A resource managed by Argo CD Application A needs to move to B. Why shouldn't you immediately delete the manifest from A?
+8. Does `kubectl diff` always serve as a complete deletion plan of objects to be pruned? What extra evidence is required?
+9. When controllers use finalizers or `ownerReferences`, which objects can a deletion affect?
+10. If GitOps recreates a resource right after you pruned it, how do you investigate ownership and desired state?
 
-## 15. Tài liệu tham khảo và nguyên tắc áp dụng
+## 15. References and Operational Principles
 
-- [Kubernetes: Declarative Management of Kubernetes Objects Using Configuration Files](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/) — declarative apply và lưu ý liên quan đến prune.
-- [Kubernetes: kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/) — các flag, cơ chế apply và tùy chọn prune của phiên bản tài liệu.
-- [Kubernetes: Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) — render/áp dụng manifest từ overlays.
-- [Kubernetes: Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/) — ownerReferences và garbage collection.
-- [Kubernetes: Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — lifecycle PVC/PV và reclaim policy.
-- [Argo CD: Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/) — auto sync, prune và các giới hạn.
-- [Flux: Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/) — inventory và garbage collection.
-- [Helm: Chart Tips and Tricks](https://helm.sh/docs/howto/charts_tips_and_tricks/) — các quy tắc tài nguyên, lifecycle và policy giữ lại.
+- [Kubernetes: Declarative Management of Kubernetes Objects Using Configuration Files](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/) — declarative apply and pruning notes.
+- [Kubernetes: kubectl apply](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/) — version-specific flags, apply mechanics, and prune options.
+- [Kubernetes: Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) — rendering and applying manifests from overlays.
+- [Kubernetes: Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/) — `ownerReferences` and garbage collection.
+- [Kubernetes: Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PVC/PV lifecycles and reclaim policies.
+- [Argo CD: Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/) — auto sync, pruning, and limitations.
+- [Flux: Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/) — inventory tracking and garbage collection.
+- [Helm: Chart Tips and Tricks](https://helm.sh/docs/howto/charts_tips_and_tricks/) — resource rules, lifecycles, and retention policies.
 
-Hành vi chính xác của `kubectl --prune`, ApplySet, Argo CD, Flux và Helm có thể thay đổi theo phiên bản. Khi thiết kế pipeline thật, hãy kiểm tra tài liệu đúng **phiên bản client/controller được triển khai**, xác nhận quyền RBAC và chạy kiểm thử trên staging.
+Exact behavior of `kubectl --prune`, ApplySet, Argo CD, Flux, and Helm varies across versions. When building real pipelines, verify documentation for **your exact deployed client and controller versions**, confirm RBAC scopes, and test in staging.
 
-**Điểm cần ghi nhớ:** Một resource chỉ nên được dọn khi đã chứng minh **nó thuộc đúng đơn vị quản lý, không còn trong desired state đã render, không cần giữ vì dữ liệu/phụ thuộc, và nằm trong danh sách DELETE được kiểm chứng**. Prune an toàn là một quyết định vòng đời dựa trên inventory và bằng chứng, không phải phép xóa hàng loạt tất cả những gì “không tìm thấy trong YAML”.
-
+**Key takeaway:** A resource should be pruned only after proving **it belongs to the exact management unit, is absent from rendered desired state, is not needed for data or dependencies, and appears on a reviewed `DELETE` list**. Safe pruning is an inventory- and evidence-driven lifecycle decision—never bulk deletion of everything "missing from YAML."

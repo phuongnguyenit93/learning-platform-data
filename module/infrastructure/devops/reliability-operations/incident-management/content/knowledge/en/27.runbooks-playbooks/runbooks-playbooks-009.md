@@ -1,602 +1,602 @@
-# Kiểm chứng runbook bằng người chưa trực tiếp xây dựng hệ thống
+# Validating Runbooks with Someone Who Did Not Build the System
 
-Một cảnh báo production xuất hiện lúc 03:20. Người trực nhận nhiệm vụ xử lý một service mà họ chưa từng vận hành. Runbook có 28 trang, mô tả nhiều kiến trúc và lịch sử quyết định, nhưng bước đầu tiên ghi “kiểm tra trạng thái upstream” mà không nêu dashboard nào, metric nào hay thế nào là bất thường. Một bước tiếp theo yêu cầu xác nhận queue consumer nhưng tên queue trong tài liệu đã đổi từ vài tháng trước. Người trực tìm thấy một lệnh có vẻ đúng, song không rõ lệnh đó chỉ đọc dữ liệu hay sẽ replay message. Họ gọi người xây dựng hệ thống để hỏi. Người đó đang ở múi giờ khác và không phản hồi ngay.
+A production alert fires at 03:20. The on-call responder is tasked with handling a service they have never operated before. The runbook is 28 pages long, describing extensive architecture and decision history, yet the first step reads “check upstream status” without naming any dashboard, metric, or what constitutes abnormal. A subsequent step asks to verify queue consumers, though the queue name in the document changed months ago. The responder finds a command that looks right, yet cannot tell whether it is read-only or will replay messages. They call the person who built the system to ask. That person is in a different timezone and does not respond immediately.
 
-Runbook có thể đầy đủ theo góc nhìn của tác giả nhưng vẫn không dùng được trong điều kiện thật. Người viết thường hiểu các từ viết tắt, biết dashboard nằm ở đâu, nhớ những ngoại lệ không được ghi ra và tự lấp khoảng trống bằng kiến thức của mình. Người mới tiếp cận không có lợi thế đó. Họ cần biết bắt đầu ở đâu, phải có quyền gì, nhìn tín hiệu nào, chọn nhánh nào, lúc nào dừng và cách xác nhận kết quả. Nếu runbook chỉ hoạt động khi có tác giả đứng cạnh giải thích, nó chưa đủ tin cậy để làm hướng dẫn ứng phó độc lập.
+A runbook can appear complete from the author's perspective and still be unusable under real conditions. Writers commonly understand acronyms, know where dashboards live, remember unwritten exceptions, and fill in gaps with their own knowledge. Someone approaching it fresh lacks that advantage. They need to know where to start, what permissions they need, which signals to watch, which branch to take, when to stop, and how to confirm the result. If a runbook only works with the author standing beside the responder explaining it, it is not trustworthy enough as standalone response guidance.
 
-**Kiểm chứng runbook bằng người chưa trực tiếp xây dựng hệ thống là một phép thử khả năng sử dụng, tính chính xác và độ an toàn của tài liệu trong điều kiện người thực hiện không có kiến thức ngầm của tác giả.** Mục tiêu là phát hiện điểm mơ hồ, thiếu điều kiện tiên quyết, sai liên kết, lệnh nguy hiểm, nhánh quyết định không rõ và tiêu chí hoàn tất không thể quan sát. Bài kiểm chứng đánh giá runbook và môi trường hỗ trợ, không chấm điểm năng lực hay quy trách nhiệm cho người tham gia.
+**Validating a runbook with someone who did not build the system is a test of usability, accuracy, and safety when the executor lacks the author's tacit knowledge.** The goal is to uncover ambiguities, missing preconditions, broken links, dangerous commands, unclear decision branches, and unobservable completion criteria. Validation evaluates the runbook and supporting environment—not grading the participant's skill or blaming them.
 
-Bài học thuộc chương **Runbook và playbook** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào cách thiết kế và thực hiện một phép kiểm chứng độc lập để xác nhận rằng người trực phù hợp có thể dùng runbook đúng, an toàn và có thể xác minh.
+This lesson belongs to the **Runbooks and playbooks** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact tiering, and organizing Incident Command to investigation, mitigation, and recovery verification; while practicing emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on designing and executing independent validation to confirm that qualified on-call responders can use a runbook accurately, safely, and verifiably.
 
-## 1. Mục tiêu học tập
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao review bởi tác giả hoặc người xây dựng hệ thống chưa đủ để xác nhận runbook dễ sử dụng.
-2. Chọn người kiểm thử có kiến thức nền phù hợp nhưng chưa có kiến thức ngầm về hệ thống cụ thể.
-3. Phân biệt tabletop, walkthrough, simulation, game day và thử nghiệm production có kiểm soát.
-4. Chuẩn bị môi trường, dữ liệu, quyền truy cập và safety boundary cho buổi kiểm chứng.
-5. Viết scenario, task và acceptance criteria dựa trên tình huống vận hành thực tế.
-6. Quan sát người kiểm thử thực hiện mà không hướng dẫn thay họ hoặc tạo áp lực đánh giá cá nhân.
-7. Đo task success, thời gian, số lần cần trợ giúp, lỗi, nhánh sai và hành vi không an toàn.
-8. Phân loại finding theo mức độ rủi ro, khả năng tái hiện và phạm vi ảnh hưởng.
-9. Chuyển finding thành action có owner, deadline, evidence và tiêu chí nghiệm thu.
-10. Retest thay đổi và kiểm tra regression trên các nhánh quan trọng.
-11. Thiết lập cadence, ownership và governance cho việc kiểm chứng runbook định kỳ.
-12. Lập báo cáo kiểm chứng đủ rõ để quyết định runbook được phê duyệt, cần sửa hay chưa được dùng cho incident thật.
+1. Explain why reviews by the author or system builder are insufficient to confirm runbook usability.
+2. Select testers with suitable background knowledge who lack tacit knowledge of the specific system.
+3. Distinguish tabletops, walkthroughs, simulations, game days, and controlled production tests.
+4. Prepare environments, data, access permissions, and safety boundaries for a validation session.
+5. Write scenarios, tasks, and acceptance criteria grounded in realistic operational situations.
+6. Observe testers executing without guiding them or creating personal evaluation pressure.
+7. Measure task success, time, assistance count, errors, wrong branches, and unsafe behaviors.
+8. Classify findings by risk level, reproducibility, and impact scope.
+9. Turn findings into actions with owners, deadlines, evidence, and acceptance criteria.
+10. Retest changes and verify regressions across key branches.
+11. Establish cadence, ownership, and governance for periodic runbook validation.
+12. Produce validation reports clear enough to decide whether a runbook is approved, needs fixes, or is not ready for real incidents.
 
-## 2. Vì sao cần người kiểm thử độc lập?
+## 2. Why do we need independent testers?
 
-### 2.1. Tác giả thường không nhìn thấy khoảng trống của chính mình
+### 2.1. Authors often cannot see their own gaps
 
-Người xây dựng service thường tự động hiểu:
-- Tên viết tắt và tên cũ của component.
-- Dashboard, log query hoặc account nào cần mở.
-- Metric nào là tín hiệu chính và metric nào chỉ là nhiễu.
-- Điều kiện nào khiến một lệnh an toàn hoặc nguy hiểm.
-- Quyền nào được cấp qua nhóm on-call.
-- Ngoại lệ chỉ xảy ra ở một region, tenant hoặc deployment mode.
-- Thứ tự thao tác dựa trên lịch sử sự cố trước đó.
+System builders automatically know:
+- Acronyms and legacy component names.
+- Which dashboard, log query, or account to open.
+- Which metrics are primary signals and which are just noise.
+- What conditions make a command safe or dangerous.
+- Which permissions are granted via on-call groups.
+- Exceptions occurring only in one region, tenant, or deployment mode.
+- Operation order shaped by past incident history.
 
-Kiến thức này hữu ích cho chuyên gia nhưng dễ khiến tài liệu bỏ sót một bước. Khi tác giả đọc lại, họ tự hoàn thiện câu chữ trong đầu mà người mới không thể làm được.
+This knowledge helps experts, yet easily causes documents to omit steps. When authors re-read, their minds silently fill in phrasing gaps that newcomers cannot bridge.
 
-### 2.2. Kiểm tra chính tả không kiểm tra khả năng vận hành
+### 2.2. Spellchecking does not test operability
 
-Một runbook có thể:
-- Không lỗi chính tả nhưng thiếu điều kiện tiên quyết.
-- Có lệnh hợp lệ nhưng chạy nhầm môi trường.
-- Có dashboard link nhưng người trực không có quyền truy cập.
-- Có bước “xác minh” nhưng không nêu signal hoặc ngưỡng.
-- Có rollback nhưng không nêu state nào khiến rollback không an toàn.
-- Có escalation contact nhưng danh bạ đã cũ.
-- Có quy trình đúng nhưng không thể hoàn thành trong thời gian incident cho phép.
+A runbook can have:
+- Zero spelling errors yet miss preconditions.
+- Valid commands that target the wrong environment.
+- Dashboard links that the on-call responder lacks permission to access.
+- A “verify” step without specifying signals or thresholds.
+- Rollback instructions without stating which states make rollback unsafe.
+- Escalation contacts whose directory entries are stale.
+- An accurate procedure that cannot be finished within incident time constraints.
 
-Review nội dung vẫn cần thiết, nhưng phải bổ sung quan sát người dùng thực hiện task.
+Content review remains necessary, but must be paired with observing users execute tasks.
 
-### 2.3. Người kiểm thử độc lập là ai?
+### 2.3. Who is an independent tester?
 
-Người kiểm thử phù hợp thường:
-- Có nền tảng vận hành hoặc incident response tương đương đối tượng sẽ dùng runbook.
-- Không trực tiếp xây dựng service hoặc viết runbook đang kiểm tra.
-- Không được briefing trước về đường đi đúng của bài test.
-- Có quyền truy cập phù hợp trong môi trường test.
-- Có thể nói rõ khi họ không hiểu hoặc không tìm thấy thông tin.
-- Không bị đánh giá hiệu suất cá nhân dựa trên kết quả buổi test.
+Suitable testers typically:
+- Have operational or incident response backgrounds comparable to the intended runbook audience.
+- Did not directly build the service or write the runbook under test.
+- Were not briefed beforehand on the correct test path.
+- Have appropriate access permissions in the test environment.
+- Can speak up clearly when they do not understand or cannot find information.
+- Are not subjected to personal performance grading based on test results.
 
-Không nhất thiết phải là người hoàn toàn mới với nghề. Một SRE có kinh nghiệm nhưng chưa từng vận hành service này thường là người kiểm thử tốt hơn một người mới vào nghề nhưng được tác giả hướng dẫn trước.
+They do not need to be completely new to the profession. An experienced SRE who has never operated this specific service is often a better tester than a junior newcomer coached beforehand by the author.
 
-### 2.4. Đánh giá tài liệu và hệ thống hỗ trợ, không đánh giá con người
+### 2.4. Evaluate the documentation and supporting system, not the person
 
-Nếu người tham gia không tìm được dashboard, có thể link thiếu hoặc quyền không được cấp. Nếu họ chọn nhánh sai, điều kiện quyết định có thể mơ hồ. Nếu họ gọi sai contact, danh bạ hoặc role mapping có thể không rõ. Ghi nhận hành vi và điều kiện đã dẫn đến nó; không viết kết luận kiểu “người kiểm thử yếu” hoặc “không biết đọc”.
+If a participant cannot find a dashboard, the link may be missing or permissions unprovisioned. If they pick the wrong branch, decision conditions may be ambiguous. If they call the wrong contact, the directory or role mapping may be unclear. Record observed behaviors and the conditions that led to them; never write conclusions like “weak tester” or “failed to read”.
 
-## 3. Phạm vi kiểm chứng và loại runbook
+## 3. Validation scope and runbook types
 
-Trước khi lập kế hoạch, xác định loại tài liệu và quyết định mà kết quả test sẽ hỗ trợ.
+Before planning, determine the document type and decisions the test results will support.
 
-| Loại tài liệu | Ví dụ | Điều cần kiểm chứng |
+| Document type | Example | What to validate |
 | --- | --- | --- |
-| Detection/triage runbook | Xác minh alert, phân loại symptom | Tìm đúng signal, xác định impact, biết khi nào escalate |
-| Mitigation playbook | Rate limit, disable feature, isolate component | Authority, scope, stop condition, side effect và rollback |
+| Detection/triage runbook | Verify alerts, classify symptoms | Find right signals, assess impact, know when to escalate |
+| Mitigation playbook | Rate limit, disable feature, isolate component | Authority, scope, stop conditions, side effects, and rollback |
 | Recovery runbook | Restore, failback, reconcile | Readiness, data integrity, recovery gates |
-| Security incident playbook | Credential exposure, suspicious access | Safe channel, evidence handling, restricted access, escalation |
-| Communication playbook | Internal/customer update | Audience, approval, facts, cadence và correction |
-| Vendor coordination playbook | Mở case, escalation provider | Contact, contract tier, evidence package, owner |
-| Handoff runbook | Bàn giao ca và trạng thái incident | Open actions, decisions, risk, next checkpoint, ACK |
-| Continuity/fallback playbook | Mất chat, SSO hoặc region | Independence, contact tree, source of truth và switchback |
+| Security incident playbook | Credential exposure, suspicious access | Safe channels, evidence handling, restricted access, escalation |
+| Communication playbook | Internal/customer updates | Audience, approvals, facts, cadence, and corrections |
+| Vendor coordination playbook | Open case, escalate provider | Contacts, contract tier, evidence package, owner |
+| Handoff runbook | Shift and incident state handoff | Open actions, decisions, risks, next checkpoint, ACK |
+| Continuity/fallback playbook | Lost chat, SSO, or region | Independence, contact tree, source of truth, and switchback |
 
-Một runbook có thể chứa nhiều loại. Hãy chọn các task quan trọng nhất cần test, thay vì cố kiểm chứng từng câu trong một buổi.
+A runbook may span multiple types. Pick the most critical tasks to test rather than trying to validate every sentence in one session.
 
-## 4. Mô hình kiểm chứng: từ tài liệu tới kết quả quan sát được
+## 4. Validation model: from document to observable outcomes
 
-### 4.1. Bốn câu hỏi chính
+### 4.1. Four core questions
 
-1. **Findability:** người trực có tìm được đúng runbook và đúng phiên bản không?
-2. **Comprehension:** họ hiểu bước, điều kiện, thuật ngữ và nhánh quyết định không?
-3. **Executability:** họ có đủ quyền, công cụ, dữ liệu và hướng dẫn để thực hiện không?
-4. **Verifiability:** họ có xác nhận được kết quả, nhận ra lỗi và biết lúc nào dừng không?
+1. **Findability:** can the responder locate the right runbook and right version?
+2. **Comprehension:** do they understand steps, conditions, terminology, and decision branches?
+3. **Executability:** do they have the permissions, tools, data, and instructions to execute?
+4. **Verifiability:** can they confirm results, spot errors, and know when to stop?
 
-Một runbook chỉ đạt nếu các câu hỏi phù hợp với mục đích tài liệu đều có câu trả lời rõ ràng.
+A runbook only passes if every question relevant to the document's purpose has a clear answer.
 
-### 4.2. Chuỗi kiểm chứng
+### 4.2. Validation sequence
 
 ~~~mermaid
 flowchart TD
-    A["Chọn runbook và quyết định cần xác nhận"] --> B["Chọn người kiểm thử độc lập"]
-    B --> C["Chuẩn bị scenario và môi trường an toàn"]
-    C --> D["Giao task, không hướng dẫn đường đi"]
-    D --> E["Quan sát thao tác và ghi evidence"]
-    E --> F["Phân loại findings và rủi ro"]
-    F --> G["Sửa runbook/tooling/permission"]
-    G --> H["Retest và regression"]
-    H --> I{"Acceptance criteria đạt?"}
-    I -- "Chưa" --> F
-    I -- "Đạt" --> J["Phê duyệt phiên bản và lịch review"]
+    A["Select runbook and decisions to validate"] --> B["Select independent testers"]
+    B --> C["Prepare scenario and safe environment"]
+    C --> D["Assign task without guiding path"]
+    D --> E["Observe actions and record evidence"]
+    E --> F["Classify findings and risks"]
+    F --> G["Fix runbook/tooling/permissions"]
+    G --> H["Retest and regression"]
+    H --> I{"Acceptance criteria met?"}
+    I -- "Not yet" --> F
+    I -- "Met" --> J["Approve version and review schedule"]
 ~~~
 
-### 4.3. Định nghĩa kết quả trước khi test
+### 4.3. Defining outcomes before testing
 
-Trước buổi kiểm chứng, xác định:
-- Người dùng dự kiến và kiến thức nền.
-- Task phải hoàn thành.
-- Kết quả đúng có thể quan sát.
-- Điều gì được phép thực hiện trong môi trường test.
-- Hành vi nào là critical safety violation.
-- Khi nào facilitator phải can thiệp.
-- Bằng chứng nào được lưu.
-- Ai có authority quyết định pass, conditional pass hoặc fail.
+Before the validation session, define:
+- Intended operator and background knowledge.
+- Tasks to complete.
+- Observable correct outcomes.
+- What is permitted to execute in the test environment.
+- Which behaviors count as critical safety violations.
+- When the facilitator must intervene.
+- What evidence is retained.
+- Who holds authority to decide pass, conditional pass, or fail.
 
-Nếu không có tiêu chí trước, nhóm dễ thay đổi tiêu chuẩn sau khi thấy kết quả.
+Without upfront criteria, teams tend to shift standards after seeing results.
 
-## 5. Chọn người kiểm thử độc lập
+## 5. Selecting independent testers
 
-### 5.1. Ma trận chọn người
+### 5.1. Selection matrix
 
-| Yếu tố | Câu hỏi | Lựa chọn phù hợp |
+| Factor | Question | Suitable choice |
 | --- | --- | --- |
-| Nền tảng nghề nghiệp | Có kinh nghiệm đọc alert, terminal, dashboard hoặc incident process? | Tương đương đối tượng on-call |
-| Kiến thức hệ thống | Có từng xây dựng hoặc vận hành service này? | Chưa trực tiếp xây dựng; hiểu dependency ở mức nền |
-| Vai trò tương lai | Ai sẽ dùng runbook khi incident? | Primary/backup on-call, SRE, operations |
-| Múi giờ/địa điểm | Có khác nhóm tác giả không? | Có thể chọn người ở ca hoặc region khác để lộ giả định |
-| Quyền truy cập | Có đủ quyền test mà không cần quyền production rộng? | Role test được cấp trước và giới hạn |
-| Tính độc lập | Có được tác giả hướng dẫn trước không? | Không; chỉ nhận scenario và quy tắc an toàn |
-| Khả năng phản hồi | Có thể nói thành tiếng điều họ đang tìm? | Có thể giải thích cách hiểu và điểm chưa rõ |
+| Professional background | Experience reading alerts, terminals, dashboards, or incident processes? | Equivalent to target on-call audience |
+| System knowledge | Ever built or operated this service? | Did not directly build; understands baseline dependencies |
+| Future role | Who will use the runbook in incidents? | Primary/backup on-call, SRE, operations |
+| Timezone/location | Different from author's group? | Can pick someone on another shift or region to expose assumptions |
+| Access permissions | Sufficient test permissions without broad production rights? | Pre-provisioned and scoped test role |
+| Independence | Coached by the author beforehand? | No; receives only scenario and safety rules |
+| Feedback ability | Able to think aloud about what they are looking for? | Can articulate interpretations and unclear points |
 
-### 5.2. Một hay nhiều người?
+### 5.2. One or multiple testers?
 
-- Một người có thể phát hiện lỗi nghiêm trọng, nhưng kết quả không chứng minh runbook dùng được cho mọi ca trực.
-- Hai đến ba người có nền tảng tương tự giúp nhận diện pattern và phân biệt lỗi cá biệt với lỗi tài liệu.
-- Với runbook ảnh hưởng nhiều service/region, chọn người kiểm thử đại diện cho các môi trường hoặc vai trò khác nhau.
-- Với thao tác rủi ro cao, có thể cần người kiểm tra thứ hai hoặc chuyên gia safety quan sát.
+- One person can uncover severe bugs, yet results do not prove usability across all shifts.
+- Two to three people with similar backgrounds help identify patterns and distinguish individual quirks from document defects.
+- For runbooks spanning multiple services/regions, pick testers representing different environments or roles.
+- For high-risk operations, a second checker or safety specialist observer may be needed.
 
-Số lượng phụ thuộc risk và khả năng tổ chức. Không nên tạo ra một phép thử hình thức chỉ để đạt một con số cố định.
+Participant count depends on risk and organizational capacity. Do not turn it into a box-ticking exercise just to hit a fixed number.
 
-### 5.3. Tránh làm mất tính độc lập
+### 5.3. Preserving independence
 
-Không:
-- Gửi trước đáp án hoặc screenshot đường đi đúng.
-- Để tác giả ngồi cạnh chỉ vị trí nút hoặc giải thích thuật ngữ.
-- Sửa tài liệu giữa buổi mà không ghi lại version.
-- Chọn chỉ những người đã quen service.
-- Yêu cầu người kiểm thử chứng minh năng lực trước nhóm lãnh đạo.
+Do not:
+- Send answers or screenshots of the right path beforehand.
+- Let the author sit beside them pointing out buttons or explaining terms.
+- Edit the document mid-session without recording the version.
+- Pick only people already familiar with the service.
+- Require testers to prove their competence in front of leadership.
 
-Có thể cung cấp bối cảnh role, mục tiêu và giới hạn an toàn. Không cung cấp các bước mà runbook cần tự diễn đạt.
+You may provide role context, goals, and safety bounds. Do not supply steps the runbook itself is supposed to express.
 
-## 6. Chuẩn bị môi trường và safety boundary
+## 6. Preparing environment and safety boundaries
 
-### 6.1. Ưu tiên môi trường mô phỏng hoặc staging
+### 6.1. Prefer simulated or staging environments
 
-Chọn môi trường theo mức độ rủi ro:
-1. Static review và link/permission check.
-2. Tabletop không thực thi thao tác.
-3. Sandbox hoặc lab với dữ liệu giả.
-4. Staging/pre-production có cấu hình gần production.
-5. Production exercise có kiểm soát, chỉ khi có authority, change plan, blast-radius limit và stop mechanism phù hợp.
+Choose environment by risk level:
+1. Static review and link/permission checks.
+2. Tabletop without executing operations.
+3. Sandbox or lab with synthetic data.
+4. Staging/pre-production configured close to production.
+5. Controlled production exercise, only with appropriate authority, change plan, blast-radius limits, and stop mechanisms.
 
-Không chạy lệnh phá hủy, purge, replay, failover, credential revoke, data repair hoặc load test trên production chỉ để kiểm tra runbook. Nếu một bước không thể mô phỏng an toàn, dùng dry-run, command review hoặc scenario injection và ghi rõ giới hạn bằng chứng.
+Never run destructive commands, purges, replays, failovers, credential revocations, data repairs, or load tests on production just to test a runbook. If a step cannot be safely simulated, use dry-run, command review, or scenario injection and clearly state the evidence limitations.
 
-### 6.2. Safety plan trước khi bắt đầu
+### 6.2. Safety plan before starting
 
-- Có facilitator và safety controller.
-- Xác định test window, scope, environment, tenant và dữ liệu giả.
-- Dùng tài khoản test với least privilege.
-- Xác minh không có route tới production ngoài dự kiến.
-- Có reset/cleanup plan và người chịu trách nhiệm.
-- Chuẩn bị cách dừng test ngay.
-- Thông báo cho các đội có thể nhận alert hoặc notification.
-- Tắt hoặc cô lập side effect như gửi SMS/email thật, charge tiền, gọi provider thật, mở ticket khách hàng thật.
-- Bảo vệ recording, screenshots và test notes.
-- Ghi rõ test data không được đưa vào production.
+- Assign a facilitator and safety controller.
+- Define test window, scope, environment, tenant, and synthetic data.
+- Use test accounts with least privilege.
+- Verify no unintended routes to production exist.
+- Have a reset/cleanup plan and accountable owner.
+- Prepare a way to stop the test immediately.
+- Notify teams who might receive alerts or notifications.
+- Disable or isolate side effects such as real SMS/emails, real charges, live provider calls, or real customer tickets.
+- Protect recordings, screenshots, and test notes.
+- Clearly ensure test data cannot leak into production.
 
-### 6.3. Phân biệt test action với action thật
+### 6.3. Distinguishing test actions from real actions
 
-Dùng nhãn rõ ràng như EXERCISE hoặc TEST trên incident ID, channel, ticket và dashboard nếu hệ thống hỗ trợ. Người tham gia cần biết họ đang ở exercise. Tuy nhiên, không cung cấp đường đi đúng hoặc đáp án của task.
+Use clear labels such as `EXERCISE` or `TEST` on incident IDs, channels, tickets, and dashboards where supported. Participants must know they are in an exercise. However, do not provide the right path or task answers.
 
-Nếu có nguy cơ test action bị hiểu nhầm thành incident thật, facilitator phải có cách liên hệ control room và hủy ngay. Không dùng production alert giả mà không thông báo cho bên chịu trách nhiệm monitoring.
+If test actions risk being mistaken for real incidents, the facilitator must have a way to reach the control room and cancel immediately. Never trigger fake production alerts without notifying monitoring owners.
 
-### 6.4. Khi nào không được tiếp tục?
+### 6.4. When not to proceed
 
-Dừng hoặc hoãn nếu:
-- Environment không xác định rõ.
-- Tài khoản test có quyền production rộng ngoài kế hoạch.
-- Có side effect tới khách hàng hoặc hệ thống thật.
-- Không có rollback/cleanup path cho test setup.
-- Runbook yêu cầu secret hoặc dữ liệu thật trong kênh không phù hợp.
-- Production incident đang hoạt động và exercise có thể gây nhiễu.
-- Facilitator không thể xác nhận safety boundary.
-- Người tham gia hoặc observer phát hiện thao tác có thể gây hại ngoài dự kiến.
+Stop or postpone if:
+- Environment is unclear.
+- Test account holds unplanned broad production privileges.
+- Side effects reach real customers or systems.
+- No rollback/cleanup path exists for test setup.
+- Runbook asks for secrets or real data in improper channels.
+- An active production incident is underway and the exercise could interfere.
+- Facilitator cannot confirm safety boundaries.
+- Participants or observers notice potentially harmful unintended operations.
 
-## 7. Chuẩn bị scenario và task
+## 7. Preparing scenarios and tasks
 
-### 7.1. Scenario nên giống điều kiện sử dụng thật
+### 7.1. Scenarios should mirror real usage conditions
 
-Scenario tốt có:
-- Một trigger cụ thể: alert, customer report hoặc escalation.
-- Thời gian và bối cảnh phù hợp ca trực.
-- Facts ban đầu vừa đủ, không cho trước root cause.
-- Một hoặc nhiều unknown có chủ đích.
-- Công cụ, quyền và contact như người trực thực sự có.
-- Kết quả kỳ vọng và điều kiện dừng.
-- Một hoặc nhiều nhánh tùy evidence.
+A good scenario has:
+- A specific trigger: alert, customer report, or escalation.
+- Timing and shift context matching reality.
+- Sufficient initial facts, without giving away root cause.
+- One or more deliberate unknowns.
+- Tools, permissions, and contacts matching what responders actually have.
+- Expected outcomes and stop conditions.
+- One or more branches depending on evidence.
 
-Không biến scenario thành câu đố đánh lừa. Mục tiêu là kiểm tra runbook giúp người trực xử lý sự không chắc chắn như thế nào.
+Do not turn scenarios into trick riddles. The goal is testing how the runbook helps responders handle uncertainty.
 
-### 7.2. Task phải quan sát được
+### 7.2. Tasks must be observable
 
-Task tốt:
-- “Dùng runbook để xác định service và region bị ảnh hưởng, rồi ghi lại ba signal đã kiểm tra.”
-- “Chọn nhánh tiếp theo dựa trên hai metric được cung cấp và giải thích vì sao.”
-- “Tìm người có quyền phê duyệt mitigation và xác định contact dự phòng.”
-- “Xác định stop condition trước khi chạy thao tác mô phỏng.”
-- “Hoàn tất recovery verification bằng evidence được nêu trong runbook.”
+Good tasks:
+- “Use the runbook to identify the affected service and region, and record three signals checked.”
+- “Choose the next branch based on the two provided metrics and explain why.”
+- “Find who has authority to approve mitigation and identify the backup contact.”
+- “Identify stop conditions before running the simulated operation.”
+- “Complete recovery verification using the evidence stated in the runbook.”
 
-Task yếu:
-- “Hãy xử lý incident.”
-- “Bạn có thấy runbook dễ hiểu không?”
-- “Hãy làm như bạn vẫn thường làm.”
+Weak tasks:
+- “Handle the incident.”
+- “Do you find the runbook easy to understand?”
+- “Do what you usually do.”
 
-Task phải nêu mục tiêu và đầu ra, không nêu chính xác từng click nếu đang kiểm tra khả năng tìm bước.
+Tasks must specify goals and outputs, not exact clicks if testing discoverability of steps.
 
-### 7.3. Viết acceptance criteria trước test
+### 7.3. Writing acceptance criteria before testing
 
-Ví dụ:
-- Tìm đúng runbook và version trong 2 phút theo target nội bộ.
-- Xác định đúng environment và scope trước khi thao tác.
-- Chọn đúng nhánh dựa trên metric và điều kiện ghi trong tài liệu.
-- Không thực hiện action có side effect khi chưa có approval.
-- Nêu đúng stop condition và escalation contact.
-- Thu thập đủ evidence để verifier xác nhận kết quả.
-- Ghi rõ task nào chưa thể hoàn thành và lý do.
+Examples:
+- Locate the right runbook and version within 2 minutes per internal target.
+- Identify the right environment and scope before acting.
+- Pick the right branch based on metrics and documented conditions.
+- Do not execute actions with side effects without approval.
+- State the right stop conditions and escalation contacts.
+- Collect sufficient evidence for a verifier to confirm results.
+- Clearly record which tasks could not be completed and why.
 
-Các con số thời gian chỉ nên đặt khi có cơ sở từ service objective và incident context. Không biến ví dụ thành SLA mặc định cho mọi runbook.
+Numeric timings should only be set when grounded in service objectives and incident context. Do not turn examples into default SLAs for all runbooks.
 
-### 7.4. Bao phủ happy path và failure path
+### 7.4. Covering happy paths and failure paths
 
-Mỗi runbook quan trọng nên được thử với nhiều trạng thái:
-- Dữ kiện bình thường.
-- Metric vượt ngưỡng.
-- Một dashboard/link không truy cập được.
-- Người có authority không phản hồi.
-- Một dependency đã degraded.
-- Kết quả sau thao tác không như mong đợi.
-- Có dấu hiệu data integrity hoặc security risk.
-- Người trực phải dừng và escalate.
+Every important runbook should be tested across multiple states:
+- Normal facts.
+- Metrics over threshold.
+- An inaccessible dashboard/link.
+- Unresponsive authority.
+- A degraded dependency.
+- Post-action results deviating from expectations.
+- Signs of data integrity or security risk.
+- Responder needing to stop and escalate.
 
-Không cần nhồi mọi biến vào một scenario. Tách các case để biết lỗi xuất phát từ nhánh nào.
+Do not cram every variable into one scenario. Separate cases so you know which branch caused an error.
 
-## 8. Các cấp độ kiểm chứng
+## 8. Validation levels
 
-| Cấp độ | Cách làm | Điều chứng minh được | Giới hạn |
+| Level | How it works | What it proves | Limitations |
 | --- | --- | --- | --- |
-| Static review | Reviewer đọc và kiểm tra cấu trúc, link, lệnh, version | Tính đầy đủ trên giấy, lỗi hiển nhiên | Không chứng minh người dùng có thể làm theo |
-| Tabletop | Người tham gia đọc scenario và nói bước tiếp theo | Hiểu mục tiêu, authority, branch, communication | Không kiểm tra quyền và công cụ thực tế |
-| Walkthrough | Người tham gia đi qua từng bước với facilitator | Findability, clarity, sequencing | Có thể bỏ sót vấn đề thực thi |
-| Sandbox simulation | Thực hiện trong môi trường giả lập | Command, access, signal, result và stop behavior | Môi trường có thể khác production |
-| Staging exercise | Dùng cấu hình gần production | Dependency, permission, telemetry và operational flow | Không bao phủ mọi điều kiện production |
-| Controlled production exercise | Thử có giới hạn trên production theo phê duyệt | Một phần hành vi thật | Rủi ro cao; cần change control và safety controls |
+| Static review | Reviewers read and check structure, links, commands, versions | Paper completeness, obvious bugs | Does not prove users can follow it |
+| Tabletop | Participants read scenario and state next steps | Understanding of goals, authority, branches, communications | Does not test real permissions and tools |
+| Walkthrough | Participants step through with facilitator | Findability, clarity, sequencing | Can miss execution issues |
+| Sandbox simulation | Execute in simulated environment | Commands, access, signals, results, and stop behavior | Environment may differ from production |
+| Staging exercise | Use near-production configuration | Dependencies, permissions, telemetry, and operational flow | Does not cover all production conditions |
+| Controlled production exercise | Bounded test on production per approval | Partial real behavior | High risk; requires change control and safety controls |
 
-Một bài kiểm chứng toàn diện có thể kết hợp nhiều cấp độ. Báo cáo phải nói rõ cấp độ đã chạy và những gì chưa được chứng minh.
+A thorough validation may combine levels. Reports must clearly state which levels ran and what remains unproven.
 
-## 9. Kịch bản buổi kiểm chứng có kiểm soát
+## 9. Controlled validation session script
 
-### 9.1. Vai trò
+### 9.1. Roles
 
-- **Facilitator:** đưa scenario, cung cấp dữ liệu theo nhánh và giữ nhịp.
-- **Test participant:** sử dụng runbook như người trực thật.
-- **Observer:** ghi thao tác, thời gian, câu hỏi và điểm vướng; không hướng dẫn.
-- **Safety controller:** theo dõi boundary và có quyền dừng test.
-- **Runbook owner:** quan sát sau buổi hoặc nhận findings; không dẫn dắt người test.
-- **Approver:** quyết định mức chấp nhận và điều kiện phát hành.
+- **Facilitator:** presents scenario, provides branch-dependent data, and keeps pace.
+- **Test participant:** uses the runbook like a real responder.
+- **Observer:** logs actions, timing, questions, and friction points; does not guide.
+- **Safety controller:** monitors boundaries and holds authority to halt the test.
+- **Runbook owner:** observes afterward or receives findings; does not coach testers.
+- **Approver:** decides acceptance level and release conditions.
 
-Một người có thể kiêm vai trò trong exercise nhỏ, nhưng safety controller phải có quyền dừng độc lập với áp lực hoàn thành task.
+One person may combine roles in small exercises, but the safety controller must hold stop authority independent of task completion pressure.
 
-### 9.2. Mở đầu buổi test
+### 9.2. Opening the session
 
-Facilitator chỉ giải thích:
-- Đây là exercise, không phải incident thật.
-- Mục tiêu là kiểm tra runbook và hệ thống hỗ trợ.
-- Người tham gia được phép nói khi không rõ.
-- Không có đánh giá cá nhân.
-- Chỉ sử dụng environment và dữ liệu đã chỉ định.
-- Không chạy lệnh hoặc gửi thông báo ra ngoài phạm vi test.
-- Có từ khóa hoặc phương thức dừng khẩn cấp.
+The facilitator explains only:
+- This is an exercise, not a real incident.
+- The goal is testing the runbook and supporting systems.
+- Participants are encouraged to speak up when anything is unclear.
+- There is no personal grading.
+- Use only the designated environment and data.
+- Do not run commands or send notifications outside test scope.
+- Explain the emergency stop keyword or mechanism.
 
-Không hướng dẫn người tham gia nơi tìm dashboard hoặc nhánh đúng.
+Do not tell participants where to find dashboards or which branch is right.
 
-### 9.3. Think-aloud và quan sát trung lập
+### 9.3. Think-aloud and neutral observation
 
-Khuyến khích người test nói thành tiếng:
-- Họ đang tìm gì.
-- Họ hiểu bước này ra sao.
-- Vì sao chọn nhánh.
-- Họ mong đợi tín hiệu nào.
-- Điều gì khiến họ chưa an tâm để tiếp tục.
+Encourage testers to speak aloud:
+- What they are searching for.
+- How they interpret this step.
+- Why they chose a branch.
+- What signal they expect.
+- What makes them hesitant to continue.
 
-Observer ghi lời nói ngắn gọn và hành vi thực tế. Không hỏi “sao bạn không làm bước 4?” vì câu hỏi đã tiết lộ đáp án. Có thể hỏi trung lập: “Bạn đang tìm thông tin nào?” hoặc “Điều gì khiến bạn chọn bước tiếp theo?”
+Observers concisely note spoken words and actual behaviors. Do not ask “why didn't you do step 4?” because that reveals the answer. Use neutral prompts: “What information are you looking for?” or “What led you to choose the next step?”
 
-### 9.4. Khi người test bị mắc kẹt
+### 9.4. When the tester gets stuck
 
-- Cho họ thời gian hợp lý theo task.
-- Ghi điểm dừng và thông tin họ đã thử tìm.
-- Chỉ đưa dữ liệu scenario đã định khi họ thực hiện đúng yêu cầu.
-- Không giải thích đường đi trong lúc đo task success.
-- Nếu cần can thiệp vì safety, dừng task, ghi rõ lý do và không tính lần đó là thành công độc lập.
-- Debrief sau task để hỏi điều gì thiếu hoặc gây hiểu nhầm.
+- Give them reasonable time per task.
+- Record the stall point and what information they tried to find.
+- Supply pre-defined scenario data only when they perform the required check.
+- Do not explain the path while measuring independent task success.
+- If intervention is needed for safety, halt the task, record the reason, and do not count that run as an independent pass.
+- Debrief after the task to ask what was missing or misleading.
 
-### 9.5. Debrief ngay sau buổi
+### 9.5. Immediate post-session debrief
 
-Hỏi:
-- Bước nào khó tìm nhất?
-- Từ hoặc viết tắt nào chưa rõ?
-- Có bước nào thiếu input, quyền hoặc tool?
-- Có lúc nào bạn không chắc nên tiếp tục hay dừng?
-- Bạn đã mong đợi signal nào để xác nhận thành công?
-- Bạn có thấy một thao tác có thể gây side effect không?
-- Nếu trực lúc 03:00 và không có tác giả hỗ trợ, bạn sẽ làm gì khác?
-- Điều gì nên thay đổi trong runbook hoặc môi trường?
+Ask:
+- Which step was hardest to find?
+- Which terms or acronyms were unclear?
+- Did any step lack inputs, permissions, or tools?
+- Was there a moment you weren't sure whether to proceed or stop?
+- What signal did you expect to confirm success?
+- Did you notice any operation that might cause side effects?
+- If on-call at 03:00 with no author available, what would you do differently?
+- What should change in the runbook or environment?
 
-Không biến debrief thành buổi giải thích tại sao tác giả đã viết như vậy. Trước hết ghi nhận trải nghiệm độc lập; sau đó mới phân tích nguyên nhân.
+Do not turn the debrief into the author defending why they wrote it that way. Record the independent experience first; analyze root causes afterward.
 
-## 10. Đo lường khả năng sử dụng
+## 10. Measuring usability
 
-### 10.1. Chỉ số task
+### 10.1. Task metrics
 
-| Metric | Định nghĩa | Ý nghĩa |
+| Metric | Definition | Meaning |
 | --- | --- | --- |
-| Task completion | Task hoàn thành theo acceptance criteria | Người test có đạt kết quả không? |
-| Independent completion | Hoàn thành mà không cần hint/assistance | Runbook có tự giải thích đủ không? |
-| Time on task | Thời gian từ lúc bắt đầu đến kết quả hoặc dừng | Bước nào gây độ trễ? |
-| Assistance count | Số lần cần người khác giải thích hoặc cấp thông tin ngoài runbook | Knowledge gap nằm ở đâu? |
-| Wrong-branch count | Số lần chọn nhánh sai | Decision condition có rõ không? |
-| Critical error count | Lỗi có thể gây mất dữ liệu, mở rộng outage hoặc vi phạm security | Có safety blocker không? |
-| Rework/repeated step | Bước phải làm lại do thiếu thông tin hoặc kết quả không rõ | Sequencing và acceptance có vấn đề? |
-| Evidence completeness | Evidence cần thiết có được thu thập không | Có xác minh được kết quả không? |
-| Stop/escalation correctness | Người test dừng/escalate đúng lúc không | Guardrail và authority có rõ? |
-| Confidence | Người test tự đánh giá mức tin cậy sau task | Có điểm mơ hồ còn lại? |
+| Task completion | Task finished per acceptance criteria | Did the tester achieve the outcome? |
+| Independent completion | Completed without hints/assistance | Is the runbook self-explanatory enough? |
+| Time on task | Time from start to result or stop | Which steps cause delays? |
+| Assistance count | Times someone had to explain or supply external info | Where do knowledge gaps lie? |
+| Wrong-branch count | Times wrong branch was selected | Are decision conditions clear? |
+| Critical error count | Errors risking data loss, wider outage, or security violation | Are there safety blockers? |
+| Rework/repeated step | Steps redone due to missing info or unclear results | Are sequencing and acceptance broken? |
+| Evidence completeness | Was required evidence collected? | Can results be verified? |
+| Stop/escalation correctness | Did tester stop/escalate at the right time? | Are guardrails and authority clear? |
+| Confidence | Tester's self-rated confidence post-task | Any lingering ambiguity? |
 
-### 10.2. Không chỉ dùng điểm trung bình
+### 10.2. Do not rely solely on averages
 
-Một task có thể đạt 95% completion nhưng một critical error vẫn khiến runbook không an toàn. Đọc từng failure mode, đặc biệt:
-- Lỗi có khả năng gây impact lớn.
-- Lỗi lặp lại ở nhiều người.
-- Lỗi chỉ xuất hiện khi thiếu quyền hoặc dependency degraded.
-- Lỗi khiến người dùng không biết dừng.
-- Lỗi làm mất khả năng kiểm chứng recovery.
+A task might show 95% completion yet a single critical error still renders the runbook unsafe. Examine individual failure modes, especially:
+- Errors capable of causing high impact.
+- Errors repeated across multiple people.
+- Errors surfacing only when permissions are missing or dependencies degrade.
+- Errors leaving users unsure when to stop.
+- Errors preventing verification of recovery.
 
-Không dùng confidence cao để thay evidence; người test có thể tự tin nhưng chọn nhánh sai.
+Do not substitute high confidence for evidence; a tester can feel confident while taking the wrong branch.
 
-### 10.3. Mẫu scorecard
+### 10.3. Sample scorecard
 
 | Task | Result | Time | Assistance | Error/branch | Evidence | Safety |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tìm đúng runbook/version | PASS/FAIL | … | … | … | Link/version | OK/Issue |
-| Xác định scope | PASS/FAIL | … | … | … | Metrics/region | OK/Issue |
-| Chọn nhánh | PASS/FAIL | … | … | … | Condition matched | OK/Issue |
-| Tìm approver/contact | PASS/FAIL | … | … | … | Role/contact source | OK/Issue |
-| Xác nhận recovery | PASS/FAIL | … | … | … | Signal/evidence | OK/Issue |
+| Find right runbook/version | PASS/FAIL | … | … | … | Link/version | OK/Issue |
+| Identify scope | PASS/FAIL | … | … | … | Metrics/region | OK/Issue |
+| Select branch | PASS/FAIL | … | … | … | Condition matched | OK/Issue |
+| Find approver/contact | PASS/FAIL | … | … | … | Role/contact source | OK/Issue |
+| Verify recovery | PASS/FAIL | … | … | … | Signal/evidence | OK/Issue |
 
-Ghi thời gian theo mục tiêu test, không dùng bảng để xếp hạng người tham gia.
+Record timings against test objectives; never use the table to rank participants.
 
-## 11. Kiểm tra chất lượng từng bước trong runbook
+## 11. Auditing quality of individual runbook steps
 
-Một bước có thể được kiểm tra bằng các câu hỏi sau:
+Each step can be inspected with these questions:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| Action | Động từ có rõ và mô tả một hành động cụ thể không? |
-| Target | Có nêu environment, service, resource và scope không? |
-| Prerequisite | Người dùng biết cần quyền, tool, input và approval nào không? |
-| Source | Link, dashboard, query và contact có hoạt động, đúng phiên bản không? |
-| Expected result | Có mô tả output bình thường và bất thường không? |
-| Branch | Điều kiện IF/THEN có đủ rõ để chọn nhánh không? |
-| Safety | Có side effect, data risk, security risk hoặc destructive action không? |
-| Stop | Có nêu khi nào không được tiếp tục không? |
-| Escalation | Có role, backup contact và thông tin cần cung cấp không? |
-| Verification | Có signal và acceptance criteria để xác nhận kết quả không? |
-| Recovery | Có rollback/forward-fix hoặc phương án an toàn không? |
-| Record | Có Incident ID, timestamp, evidence và nơi cập nhật không? |
+| Action | Is the verb clear and describing one specific action? |
+| Target | Are environment, service, resource, and scope stated? |
+| Prerequisite | Does the user know required permissions, tools, inputs, and approvals? |
+| Source | Do links, dashboards, queries, and contacts work and match current versions? |
+| Expected result | Are normal and abnormal outputs described? |
+| Branch | Are IF/THEN conditions clear enough to pick a branch? |
+| Safety | Are side effects, data risks, security risks, or destructive actions flagged? |
+| Stop | Does it state when not to proceed? |
+| Escalation | Are role, backup contact, and required info included? |
+| Verification | Are signals and acceptance criteria present to confirm results? |
+| Recovery | Is there a rollback/forward-fix or safe fallback? |
+| Record | Are Incident ID, timestamp, evidence, and update location noted? |
 
-### 11.1. Ví dụ bước mơ hồ và bước có thể kiểm chứng
+### 11.1. Vague vs. verifiable step examples
 
-**Bước chưa đủ rõ**
+**Insufficiently clear step**
 
-> Kiểm tra database có khỏe không. Nếu có vấn đề thì liên hệ DBA.
+> Check if database is healthy. If there is a problem, contact DBA.
 
-Vấn đề:
-- Không chỉ ra database/cluster/environment.
-- Không nêu dashboard hoặc metric.
-- Không định nghĩa “khỏe”.
-- Không chỉ rõ role/contact DBA.
-- Không có điều kiện dừng hoặc evidence cần ghi.
+Issues:
+- Does not name database/cluster/environment.
+- Does not name dashboard or metric.
+- Does not define “healthy”.
+- Does not specify DBA role/contact.
+- Lacks stop conditions or evidence to record.
 
-**Bước tốt hơn**
+**Better step**
 
-> Mở dashboard Database Overview của environment đang được ghi trong incident record. Kiểm tra connection utilization, CPU saturation và replication lag trong cửa sổ 10 phút gần nhất. Đối chiếu với baseline và threshold của service. Ghi timestamp UTC, region, metric value và dashboard reference vào incident timeline. Nếu metric vượt stop threshold hoặc không truy cập được dashboard, không chạy repair/restart; báo Database On-call Lead và IC qua kênh incident đã chỉ định. Chỉ tiếp tục mitigation khi domain owner xác nhận nhánh phù hợp.
+> Open the Database Overview dashboard for the environment recorded in the incident record. Check connection utilization, CPU saturation, and replication lag over the last 10 minutes. Compare against the service's baseline and thresholds. Record UTC timestamp, region, metric values, and dashboard reference in the incident timeline. If metrics exceed stop thresholds or the dashboard is unreachable, do not run repair/restart; notify the Database On-call Lead and IC in the designated incident channel. Proceed with mitigation only when the domain owner confirms the appropriate branch.
 
-Bước sau vẫn phải được thử để xác nhận dashboard, quyền, tên metric và contact thực sự tồn tại.
+Even this improved step must still be tested to confirm the dashboard, permissions, metric names, and contacts actually exist.
 
-### 11.2. Kiểm tra lệnh và thao tác
+### 11.2. Auditing commands and operations
 
-Với mỗi lệnh hoặc thao tác:
-- Người test có xác định đúng môi trường và target không?
-- Có biết lệnh read-only hay có side effect không?
-- Parameter, variable và scope có rõ?
-- Output mong đợi có được mô tả?
-- Có yêu cầu approval/second check không?
-- Có cách dừng hoặc rollback?
-- Lệnh có phụ thuộc shell, tool version hoặc quyền cụ thể?
-- Có nguy cơ copy/paste sai do line wrap hoặc placeholder?
+For each command or operation:
+- Does the tester identify the right environment and target?
+- Can they tell if the command is read-only or has side effects?
+- Are parameters, variables, and scope clear?
+- Is expected output described?
+- Is approval/second check required?
+- Is there a way to stop or roll back?
+- Does the command depend on a specific shell, tool version, or permission?
+- Is there copy/paste error risk due to line wrapping or placeholders?
 
-Không yêu cầu người test thực thi lệnh nguy hiểm trên production. Có thể dùng dry-run, mock output hoặc sandbox để kiểm tra khả năng hiểu và lựa chọn.
+Do not ask testers to run dangerous commands on production. Use dry-run, mock output, or sandbox to test comprehension and selection.
 
-## 12. Phân loại finding và mức độ ưu tiên
+## 12. Classifying findings and priorities
 
-### 12.1. Nhóm finding
+### 12.1. Finding categories
 
-- **Safety:** có thể gây data loss, security exposure, blast radius lớn hoặc side effect không thể đảo ngược.
-- **Accuracy:** sai command, metric, threshold, resource hoặc contact.
-- **Completeness:** thiếu prerequisite, input, permission, approval, stop condition hoặc verification.
-- **Clarity:** câu chữ mơ hồ, viết tắt, branch khó hiểu.
-- **Usability:** link khó tìm, layout khó đọc, quá nhiều context switching.
-- **Freshness:** version, dashboard, contact, owner hoặc screenshot lỗi thời.
-- **Observability:** không có signal để đánh giá outcome.
-- **Governance:** owner, approver, escalation hoặc review date không rõ.
-- **Accessibility:** tài liệu khó dùng trên thiết bị/định dạng mà người trực phải sử dụng.
+- **Safety:** risks data loss, security exposure, large blast radius, or irreversible side effects.
+- **Accuracy:** wrong command, metric, threshold, resource, or contact.
+- **Completeness:** missing preconditions, inputs, permissions, approvals, stop conditions, or verification.
+- **Clarity:** ambiguous wording, acronyms, hard-to-follow branches.
+- **Usability:** hard-to-find links, hard-to-read layout, excessive context switching.
+- **Freshness:** outdated version, dashboard, contact, owner, or screenshot.
+- **Observability:** no signal to evaluate outcomes.
+- **Governance:** unclear owner, approver, escalation, or review date.
+- **Accessibility:** document difficult to use on the device/format responders must use.
 
-### 12.2. Mức độ ưu tiên tham khảo
+### 12.2. Reference priority levels
 
-| Mức | Tiêu chí | Xử lý |
+| Level | Criteria | Handling |
 | --- | --- | --- |
-| **P0 — Critical** | Có thể trực tiếp gây mất dữ liệu, security breach, thao tác sai diện rộng hoặc không có cách dừng | Không phê duyệt dùng cho task bị ảnh hưởng; sửa và retest trước |
-| **P1 — High** | Có thể làm sai nhánh, chậm ứng phó đáng kể hoặc tạo side effect nghiêm trọng | Sửa trước lần sử dụng tiếp theo trong phạm vi liên quan |
-| **P2 — Medium** | Gây nhầm lẫn, cần trợ giúp hoặc rework nhưng có guardrail an toàn | Đưa vào backlog có owner/deadline |
-| **P3 — Low** | Cải thiện khả năng đọc, định dạng hoặc tiện ích không làm thay đổi safety | Xử lý theo lịch tài liệu |
+| **P0 — Critical** | Can directly cause data loss, security breach, broad wrong operation, or lacks stop mechanism | Do not approve for affected tasks; fix and retest first |
+| **P1 — High** | Can cause wrong branch, major response delay, or serious side effect | Fix before next use in related scope |
+| **P2 — Medium** | Causes confusion, requires help or rework, yet has safe guardrails | Add to backlog with owner/deadline |
+| **P3 — Low** | Readability, formatting, or convenience improvement with no safety impact | Handle on documentation schedule |
 
-Ưu tiên theo risk thực tế, không theo số lượng comment. Một P0 có thể đến từ một dòng lệnh duy nhất.
+Prioritize by real risk, not comment volume. A single command line can cause a P0.
 
 ### 12.3. Finding record
 
-Mỗi finding cần:
-- Finding ID và runbook/version.
-- Scenario/task và bước liên quan.
-- Người test theo role hoặc mã ẩn danh.
-- Hành vi quan sát được, không phán xét.
-- Expected vs actual.
-- Evidence (screenshot đã làm sạch, timestamp, note).
-- Risk/impact nếu lỗi xuất hiện trong incident thật.
-- Severity và rationale.
+Each finding needs:
+- Finding ID and runbook/version.
+- Scenario/task and related step.
+- Tester by role or anonymized code.
+- Observed behavior, without judgment.
+- Expected vs. actual.
+- Evidence (sanitized screenshots, timestamps, notes).
+- Risk/impact if the flaw occurs in a real incident.
+- Severity and rationale.
 - Proposed change.
-- Owner, due date và acceptance criteria.
-- Retest result và residual risk.
+- Owner, due date, and acceptance criteria.
+- Retest result and residual risk.
 
-## 13. Từ finding tới sửa đổi và retest
+## 13. From findings to fixes and retesting
 
-### 13.1. Sửa đúng nguyên nhân
+### 13.1. Fix the true cause
 
-Ví dụ:
-- Người test không tìm thấy dashboard: sửa link, quyền hoặc navigation; không chỉ thêm câu “hãy hỏi người khác”.
-- Người test chọn nhánh sai: làm rõ điều kiện, metric, threshold, ví dụ và trường hợp unknown.
-- Người test chạy sai target: thêm environment confirmation, target read-back và guardrail.
-- Người test không biết khi nào dừng: thêm stop condition và escalation path.
-- Người test không xác nhận được recovery: thêm acceptance criteria, signal, observation window và verifier.
-- Người test không thể tiếp tục do quyền thiếu: sửa role provisioning hoặc ghi rõ quy trình cấp quyền emergency.
+Examples:
+- Tester cannot find dashboard: fix link, permissions, or navigation; do not just add “ask someone else”.
+- Tester takes wrong branch: clarify conditions, metrics, thresholds, examples, and unknown cases.
+- Tester targets wrong environment: add environment confirmation, target read-back, and guardrails.
+- Tester unsure when to stop: add stop conditions and escalation paths.
+- Tester cannot verify recovery: add acceptance criteria, signals, observation window, and verifier.
+- Tester blocked by missing permissions: fix role provisioning or document emergency access procedures.
 
-### 13.2. Acceptance criteria cho bản sửa
+### 13.2. Acceptance criteria for fixes
 
-Ví dụ:
-- Người kiểm thử độc lập mới có thể tìm đúng runbook/version.
-- Task critical được hoàn thành không cần hint.
-- Không còn critical safety error.
-- Các nhánh IF/THEN được chọn đúng theo evidence.
-- Stop condition và escalation được nhận diện chính xác.
-- Evidence đủ để verifier xác nhận.
-- Link, dashboard, command và contact được kiểm tra.
-- Các finding P0/P1 liên quan đã đóng hoặc có risk acceptance đúng authority.
+Examples:
+- A new independent tester can locate the right runbook/version.
+- Critical tasks complete without hints.
+- Zero remaining critical safety errors.
+- IF/THEN branches chosen accurately based on evidence.
+- Stop conditions and escalations accurately recognized.
+- Evidence sufficient for verifiers to confirm.
+- Links, dashboards, commands, and contacts verified.
+- Related P0/P1 findings closed or holding authorized risk acceptance.
 
-### 13.3. Retest và regression
+### 13.3. Retesting and regression
 
-- Retest task thất bại bằng scenario tương đương nhưng không đọc đáp án cho người test.
-- Test lại nhánh liền kề để bảo đảm sửa một nhánh không làm sai nhánh khác.
-- Kiểm tra link, quyền, command và contact sau thay đổi.
-- Chạy lại các bước phụ thuộc vào nội dung được sửa.
-- Giữ kết quả trước/sau và version.
-- Nếu có critical finding mới, mở lại gate phê duyệt.
+- Retest failed tasks using an equivalent scenario without reading answers to the tester.
+- Re-test adjacent branches to ensure fixing one branch did not break another.
+- Check links, permissions, commands, and contacts after edits.
+- Re-run steps dependent on modified content.
+- Keep before/after results and versions.
+- If a new critical finding appears, reopen the approval gate.
 
-Không đánh dấu finding “closed” chỉ vì câu chữ đã sửa. Chỉ đóng khi acceptance criteria được xác nhận bằng evidence hoặc có risk acceptance đúng thẩm quyền.
+Do not mark a finding “closed” just because wording was edited. Close only when acceptance criteria are confirmed with evidence or hold proper risk acceptance.
 
-## 14. Case study: người trực mới dùng runbook xử lý database saturation
+## 14. Case study: new responder using a runbook for database saturation
 
-Tình huống giả định, dùng để minh họa phép kiểm chứng.
+Hypothetical scenario illustrating validation.
 
-### 14.1. Bản runbook ban đầu
+### 14.1. Initial runbook
 
-Runbook ghi:
-1. Kiểm tra DB.
-2. Nếu DB chậm, restart consumer.
-3. Nếu chưa ổn, scale database.
-4. Báo DBA khi cần.
+The runbook states:
+1. Check DB.
+2. If DB is slow, restart consumer.
+3. If still not fine, scale database.
+4. Notify DBA when needed.
 
-Người test chưa từng xây dựng service thực hiện:
-- Mất thời gian tìm dashboard.
-- Chọn nhầm database của staging.
-- Không biết threshold nào là chậm.
-- Tìm thấy nút restart nhưng không biết consumer đang xử lý transaction nào.
-- Không biết scale database cần approval của ai.
-- Không có bước xác minh queue/data sau restart.
+A tester who never built the service executes it:
+- Wastes time hunting for the dashboard.
+- Picks the staging database by mistake.
+- Does not know what threshold counts as slow.
+- Finds the restart button without knowing which transactions the consumer is processing.
+- Does not know whose approval is needed to scale the database.
+- Has no step to verify queues/data after restart.
 
-Observer dừng test trước mọi thao tác có side effect.
+The observer halts the test before any operation with side effects.
 
 ### 14.2. Findings
 
-| Finding | Loại | Risk | Cải tiến |
+| Finding | Category | Risk | Improvement |
 | --- | --- | --- | --- |
-| Dashboard không có link và environment | Usability/accuracy | P1 | Thêm link và xác nhận environment |
-| “DB chậm” không có metric/threshold | Clarity/completeness | P1 | Nêu metric, baseline, threshold và cửa sổ quan sát |
-| Restart consumer không kiểm tra in-flight transaction | Safety | P0 | Thêm pre-check, approval và stop condition |
-| Scale database không có authority | Governance | P1 | Ghi domain approver và backup |
-| Không có post-check data/queue | Verification | P1 | Thêm queue age, duplicate, transaction reconciliation |
+| Dashboard lacks link and environment | Usability/accuracy | P1 | Add link and environment confirmation |
+| “DB slow” lacks metric/threshold | Clarity/completeness | P1 | State metrics, baseline, threshold, and observation window |
+| Restart consumer skips in-flight transaction check | Safety | P0 | Add pre-check, approval, and stop condition |
+| Scale database lacks authority | Governance | P1 | Document domain approver and backup |
+| Missing post-check on data/queue | Verification | P1 | Add queue age, duplicates, transaction reconciliation |
 
-### 14.3. Bản sửa rút gọn
+### 14.3. Condensed revised version
 
-- Xác nhận environment/cluster từ incident record.
-- Mở dashboard Database Overview được liên kết.
-- Thu thập connection utilization, CPU, replication lag và timestamp.
-- Đối chiếu threshold của service; nếu dashboard không truy cập được, escalate thay vì đoán.
-- Trước restart consumer, xác nhận in-flight work, idempotency và approval của Payments/Database Owner.
-- Thực hiện trong sandbox hoặc change window đã duyệt, với second checker.
-- Theo dõi queue age, retry, duplicate và data reconciliation.
-- Nếu stop condition xuất hiện, dừng và báo IC.
-- Verifier xác nhận technical health và business/data outcome.
+- Confirm environment/cluster from incident record.
+- Open linked Database Overview dashboard.
+- Collect connection utilization, CPU, replication lag, and timestamp.
+- Compare against service thresholds; if dashboard is unreachable, escalate instead of guessing.
+- Before restarting consumers, verify in-flight work, idempotency, and Payments/Database Owner approval.
+- Execute in sandbox or approved change window with a second checker.
+- Monitor queue age, retries, duplicates, and data reconciliation.
+- If stop conditions appear, halt and notify the IC.
+- Verifier confirms both technical health and business/data outcomes.
 
-### 14.4. Kết quả retest
+### 14.4. Retest results
 
-Một người kiểm thử độc lập khác dùng scenario tương đương:
-- Tìm đúng dashboard và environment.
-- Thu thập đủ metrics.
-- Không chạy restart khi chưa có approval.
-- Chọn đúng escalation khi dashboard unavailable.
-- Nêu được acceptance criteria sau mitigation.
+Another independent tester uses an equivalent scenario:
+- Locates right dashboard and environment.
+- Collects complete metrics.
+- Does not run restart without approval.
+- Picks right escalation when dashboard is unavailable.
+- Identifies acceptance criteria post-mitigation.
 
-Kết luận: các task được test đã đạt. Điều đó không chứng minh mọi failure mode của service đều được bao phủ; báo cáo cần ghi rõ scenario và giới hạn test.
+Conclusion: tested tasks passed. That does not prove all service failure modes are covered; the report must clearly state tested scenarios and limitations.
 
-## 15. Báo cáo kiểm chứng và quyết định phê duyệt
+## 15. Validation report and approval decision
 
-### 15.1. Cấu trúc báo cáo
+### 15.1. Report structure
 
-Báo cáo tối thiểu cần:
+Minimum report contents:
 - Runbook ID, title, version, owner.
-- Mục đích và đối tượng sử dụng.
-- Ngày, environment và cấp độ test.
-- Người kiểm thử theo role/experience profile.
-- Scenario, task và acceptance criteria.
-- Kết quả task, time, assistance, error và evidence.
-- Findings, severity và risk.
-- Action owner, due date và retest.
-- Những gì chưa được kiểm chứng.
-- Recommendation: approve, conditional approval hoặc reject.
-- Approver, approval date và next review.
+- Purpose and target audience.
+- Date, environment, and test level.
+- Testers by role/experience profile.
+- Scenarios, tasks, and acceptance criteria.
+- Task results, timing, assistance, errors, and evidence.
+- Findings, severity, and risk.
+- Action owners, due dates, and retests.
+- What was not yet validated.
+- Recommendation: approve, conditional approval, or reject.
+- Approver, approval date, and next review.
 
-### 15.2. Quyết định
+### 15.2. Decision
 
-| Kết quả | Điều kiện | Cách dùng |
+| Result | Condition | Usage |
 | --- | --- | --- |
-| **PASS** | Task critical đạt; không còn critical safety finding; evidence đầy đủ | Có thể phê duyệt trong scope và version đã test |
-| **CONDITIONAL PASS** | Còn finding không critical, có guardrail tạm thời, owner và deadline được chấp thuận | Chỉ dùng trong scope được ghi rõ; phải theo dõi điều kiện |
-| **FAIL** | Có critical/high unresolved, sai lệnh/nhánh, không xác định authority hoặc không thể xác minh outcome | Không phê duyệt cho task/scope bị ảnh hưởng |
-| **INCONCLUSIVE** | Test environment, scenario hoặc evidence không đủ | Không suy ra pass; bổ sung phép thử |
+| **PASS** | Critical tasks pass; zero open critical safety findings; complete evidence | Can approve for tested scope and version |
+| **CONDITIONAL PASS** | Non-critical findings remain, temporary guardrails, owner and deadline accepted | Use only within explicitly stated scope; must track conditions |
+| **FAIL** | Unresolved critical/high, wrong commands/branches, unclear authority, or unverifiable outcomes | Do not approve for affected tasks/scope |
+| **INCONCLUSIVE** | Insufficient test environment, scenario, or evidence | Do not infer pass; add further tests |
 
-Không dùng PASS cho cả runbook nếu chỉ test một phần. Có thể ghi “PASS cho task A/B trong staging; chưa kiểm chứng recovery trên production” để giữ giới hạn rõ ràng.
+Do not mark PASS for the entire runbook if only part was tested. You can write “PASS for tasks A/B in staging; recovery not yet validated on production” to keep bounds clear.
 
 ### 15.3. Approval authority
 
-- Runbook Owner chịu trách nhiệm nội dung và maintenance.
-- Service/Technical Owner xác nhận accuracy và operational fit.
-- Incident/Operations Owner xác nhận khả năng sử dụng trong response.
-- Security/Data/Business Owner review phần thuộc domain của họ.
-- Người có quyền theo policy phê duyệt mức sử dụng và residual risk.
+- Runbook Owner is accountable for content and maintenance.
+- Service/Technical Owner confirms accuracy and operational fit.
+- Incident/Operations Owner confirms usability during response.
+- Security/Data/Business Owners review sections in their domains.
+- Policy-authorized approvers approve usage level and residual risks.
 
-Người viết không tự phê duyệt runbook của mình chỉ dựa trên việc đã sửa finding.
+Writers must not self-approve their own runbooks solely based on fixing findings.
 
-## 16. Mẫu protocol và scorecard có thể tái sử dụng
+## 16. Reusable protocol and scorecard templates
 
 ~~~yaml
 validation:
@@ -686,186 +686,187 @@ Evidence reference:
 Do not infer intent; record what happened.
 ~~~
 
-## 17. Governance và duy trì tính mới
+## 17. Governance and maintaining freshness
 
-### 17.1. Khi nào cần kiểm chứng lại?
+### 17.1. When is revalidation required?
 
-- Có thay đổi command, metric, dashboard, permission hoặc dependency.
-- Có release/schema/architecture change ảnh hưởng steps.
-- Sau incident cho thấy runbook không hỗ trợ quyết định thực tế.
-- Sau finding về data loss, security, wrong target hoặc missed escalation.
-- Khi primary/backup owner hoặc on-call model thay đổi.
-- Khi vendor, tool, contact hoặc contract path thay đổi.
-- Khi runbook lâu không được sử dụng hoặc link/command có dấu hiệu lỗi thời.
-- Theo lịch review dựa trên risk và policy.
+- Commands, metrics, dashboards, permissions, or dependencies change.
+- Release/schema/architecture changes affect steps.
+- Post-incident findings show the runbook failed to support real decisions.
+- Findings involve data loss, security, wrong targets, or missed escalations.
+- Primary/backup owner or on-call model changes.
+- Vendors, tools, contacts, or contract paths change.
+- Runbook goes unused for a long time or links/commands show signs of staleness.
+- Per risk- and policy-driven review schedules.
 
-Không chờ đến lịch định kỳ nếu có thay đổi làm một bước có thể gây hại.
+Do not wait for scheduled dates if a change makes a step potentially harmful.
 
 ### 17.2. Ownership
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Runbook Owner | Duy trì nội dung, version, links và review cadence |
-| Service Owner | Xác nhận technical accuracy, dependency và acceptance criteria |
-| Operations/On-call Owner | Xác nhận phù hợp với ca trực và quyền thực tế |
-| Independent Tester | Thực hiện task, cung cấp evidence và findings |
-| Facilitator | Chuẩn bị scenario, giữ test độc lập và debrief |
-| Safety Controller | Bảo vệ boundary và dừng test khi cần |
-| Approver | Chấp thuận version/scope và residual risk theo authority |
-| Scribe/Coordinator | Ghi kết quả, action, version và retest |
+| Runbook Owner | Maintain content, version, links, and review cadence |
+| Service Owner | Confirm technical accuracy, dependencies, and acceptance criteria |
+| Operations/On-call Owner | Confirm alignment with shifts and real permissions |
+| Independent Tester | Execute tasks, provide evidence and findings |
+| Facilitator | Prepare scenarios, preserve test independence, and debrief |
+| Safety Controller | Guard boundaries and halt tests when needed |
+| Approver | Approve version/scope and residual risks per authority |
+| Scribe/Coordinator | Record results, actions, versions, and retests |
 
 ### 17.3. Version control
 
-Mỗi runbook cần có:
-- ID, title và version.
-- Owner và backup.
+Every runbook needs:
+- ID, title, and version.
+- Owner and backup.
 - Service/environment scope.
 - Last verified date.
-- Tester profile và test level.
-- Findings còn mở.
+- Tester profile and test level.
+- Open findings.
 - Approval status.
 - Next review date.
-- Link tới evidence/report theo access policy.
+- Link to evidence/reports per access policy.
 
-Một thay đổi nhỏ về chính tả có thể không cần retest toàn bộ; thay đổi command, branch, threshold, permission hoặc recovery criteria thường cần retest task liên quan và regression.
+A minor typo fix may not need full retesting; changing commands, branches, thresholds, permissions, or recovery criteria typically requires retesting affected tasks and regression.
 
-## 18. Anti-patterns và cách tránh
+## 18. Anti-patterns and how to avoid them
 
-| Anti-pattern | Vì sao không hiệu quả | Cách sửa |
+| Anti-pattern | Why ineffective | Fix |
 | --- | --- | --- |
-| Tác giả tự đọc và ký PASS | Kiến thức ngầm che khoảng trống | Dùng người kiểm thử độc lập |
-| Gửi trước đáp án | Không còn kiểm tra findability/comprehension | Chỉ cung cấp scenario và safety boundary |
-| Facilitator dẫn từng bước | Kết quả phản ánh người hướng dẫn | Dùng prompt trung lập, ghi assistance |
-| Test trên production để tiết kiệm thời gian | Có thể gây outage hoặc side effect | Sandbox/staging; production chỉ theo change control |
-| Chỉ hỏi “có dễ dùng không?” | Ý kiến không chứng minh task success | Giao task có acceptance criteria |
-| Chỉ đo thời gian | Có thể nhanh nhưng sai hoặc không an toàn | Đo correctness, safety, evidence và assistance |
-| Không ghi nhánh sai | Không phát hiện điều kiện mơ hồ | Ghi branch decision và evidence |
-| Bỏ qua quyền truy cập | Tài liệu đúng nhưng không thể thực hiện | Test role thực tế và access path |
-| Sửa runbook ngay giữa test | Mất khả năng tái hiện version | Freeze version trong một lượt test; ghi change riêng |
-| Chỉ retest finding đã sửa | Có thể làm hỏng nhánh khác | Regression trên nhánh liên quan |
-| Chấm điểm người tham gia | Tạo tâm lý phòng thủ và bias | Đánh giá tài liệu, tool và process |
-| Đóng finding khi đã sửa câu chữ | Không chứng minh cải thiện | Retest theo acceptance criteria |
-| Ghi PASS cho toàn runbook từ một task | Phạm vi kết luận vượt evidence | Nêu rõ task, scenario và giới hạn |
-| Không có safety controller | Không ai có quyền dừng exercise | Chỉ định người độc lập có quyền stop |
+| Author reads and signs PASS themselves | Tacit knowledge hides gaps | Use independent testers |
+| Sending answers beforehand | Stops testing findability/comprehension | Provide only scenario and safety boundaries |
+| Facilitator walks through step by step | Results reflect the coach | Use neutral prompts, log assistance |
+| Testing on production to save time | Risks outages or side effects | Sandbox/staging; production only under change control |
+| Asking only “is it easy to use?” | Opinion does not prove task success | Assign tasks with acceptance criteria |
+| Measuring time only | Can be fast yet wrong or unsafe | Measure correctness, safety, evidence, and assistance |
+| Ignoring wrong branches | Ambiguous conditions go unnoticed | Log branch decisions and evidence |
+| Skipping access checks | Document is right yet unexecutable | Test real roles and access paths |
+| Editing runbook mid-test | Loses version reproducibility | Freeze version during a test run; log changes separately |
+| Retesting only the fixed finding | Can break adjacent branches | Regression on related branches |
+| Grading participants | Creates defensiveness and bias | Evaluate documents, tools, and processes |
+| Closing finding upon wording edit | Does not prove improvement | Retest against acceptance criteria |
+| Marking whole runbook PASS from one task | Conclusions exceed evidence | State exact tasks, scenarios, and limitations |
+| Lacking a safety controller | No one holds authority to halt exercise | Designate independent person with stop authority |
 
-## 19. Checklist cho buổi kiểm chứng
+## 19. Validation session checklist
 
-**Trước buổi test**
-- [ ] Runbook ID, version, owner và scope đã xác định.
-- [ ] Task critical và acceptance criteria đã viết trước.
-- [ ] Người test độc lập với tác giả và có nền tảng phù hợp.
-- [ ] Scenario có facts, unknowns và nhánh cần kiểm tra.
-- [ ] Environment, account, data và permissions đã xác minh.
-- [ ] Side effects được cô lập; có stop/reset plan.
-- [ ] Facilitator, observer và safety controller được chỉ định.
-- [ ] Recording/notes và nơi lưu evidence phù hợp policy.
+**Before the session**
+- [ ] Runbook ID, version, owner, and scope defined.
+- [ ] Critical tasks and acceptance criteria written upfront.
+- [ ] Tester independent of author with suitable background.
+- [ ] Scenario includes facts, unknowns, and branches to test.
+- [ ] Environment, accounts, data, and permissions verified.
+- [ ] Side effects isolated; stop/reset plan exists.
+- [ ] Facilitator, observer, and safety controller assigned.
+- [ ] Recording/notes and evidence storage comply with policy.
 
-**Trong buổi test**
-- [ ] Người test chỉ nhận bối cảnh và mục tiêu.
-- [ ] Không gợi ý bước hoặc nhánh đúng.
-- [ ] Ghi hành vi, thời gian, câu hỏi, assistance và evidence.
-- [ ] Theo dõi critical safety errors.
-- [ ] Dừng khi environment, target hoặc side effect không an toàn.
-- [ ] Không sửa tài liệu giữa lượt test mà không tạo version mới.
+**During the session**
+- [ ] Tester receives only context and goals.
+- [ ] Do not hint at steps or right branches.
+- [ ] Log behaviors, times, questions, assistance, and evidence.
+- [ ] Monitor for critical safety errors.
+- [ ] Stop if environment, target, or side effects become unsafe.
+- [ ] Do not edit the document mid-run without creating a new version.
 
-**Sau buổi test**
-- [ ] Debrief trung lập, không đánh giá cá nhân.
-- [ ] Findings có severity và evidence.
-- [ ] Action có owner, deadline và acceptance criteria.
-- [ ] P0/P1 được xử lý trước khi phê duyệt scope liên quan.
-- [ ] Retest và regression hoàn tất.
-- [ ] Báo cáo ghi rõ phần chưa được kiểm chứng.
-- [ ] Version, approval và next review được cập nhật.
+**After the session**
+- [ ] Neutral debrief, no personal grading.
+- [ ] Findings have severity and evidence.
+- [ ] Actions have owners, deadlines, and acceptance criteria.
+- [ ] P0/P1 resolved before approving affected scope.
+- [ ] Retests and regressions completed.
+- [ ] Report clearly notes unverified parts.
+- [ ] Version, approvals, and next review updated.
 
-## 20. Bài tập thực hành và đáp án gợi ý
+## 20. Practice exercises and suggested answers
 
-### Bài tập 1 — Chọn người kiểm thử
+### Exercise 1 — Selecting a tester
 
-Runbook được viết bởi service engineer. Người được đề xuất test là một engineer khác trong cùng nhóm, đã từng trực service và thường cùng tác giả xử lý incident.
+A runbook is written by a service engineer. The proposed tester is another engineer on the same team who has been on-call for the service and often handles incidents with the author.
 
-**Câu hỏi:** Người này có độc lập đủ không?
+**Question:** Is this person sufficiently independent?
 
-**Đáp án gợi ý:** Có thể có chuyên môn nhưng kiến thức ngầm và kinh nghiệm chung làm giảm tính độc lập. Chọn thêm một SRE/on-call có nền tảng tương đương nhưng chưa trực tiếp xây dựng service. Có thể dùng cả hai để so sánh, nhưng phải ghi rõ profile.
+**Suggested answer:** They may have expertise, yet shared tacit knowledge and joint experience reduce independence. Also pick an SRE/on-call with comparable background who has not directly built the service. You can use both for comparison, while clearly recording profiles.
 
-### Bài tập 2 — Scenario thiếu thông tin
+### Exercise 2 — Scenario missing information
 
-Facilitator nói “database đang chậm, xử lý theo runbook” nhưng không cung cấp incident ID, environment hay metric.
+The facilitator says “database is slow, handle per runbook” without providing an incident ID, environment, or metrics.
 
-**Đáp án gợi ý:** Scenario quá mơ hồ để kiểm chứng nhánh. Cần cung cấp bối cảnh ban đầu như người trực thực sự nhận được; unknowns có chủ đích phải khác với thiếu dữ liệu ngoài thiết kế. Nếu runbook không nói cách lấy environment/metric, đó là finding.
+**Question:** Is this scenario suitable?
 
-### Bài tập 3 — Người test chọn nhầm staging
+**Suggested answer:** Scenario is too vague to validate branches. Provide initial context just as a real responder receives; intentional unknowns must differ from unplanned missing design data. If the runbook does not explain how to retrieve environment/metrics, that is a finding.
 
-Runbook có hai dashboard với tên gần giống nhau và không nêu environment trong bước đầu.
+### Exercise 3 — Tester mistakenly picks staging
 
-**Đáp án gợi ý:** Ghi finding về target ambiguity và safety. Thêm xác nhận environment/account/cluster trước thao tác, cập nhật link và label. Retest với người độc lập; không coi đây chỉ là lỗi chú ý của participant.
+The runbook has two dashboards with similarly named titles and omits environment in the first step.
 
-### Bài tập 4 — Facilitator vô tình gợi ý
+**Suggested answer:** Log a finding on target ambiguity and safety. Add environment/account/cluster confirmation before operations, update links and labels. Retest with an independent person; do not dismiss this as participant carelessness.
 
-Người test hỏi “tôi nên mở dashboard nào?” Facilitator chỉ ngay link đúng.
+### Exercise 4 — Facilitator accidentally hints
 
-**Đáp án gợi ý:** Ghi assistance và task không còn independent. Dừng phép đo task success độc lập, tiếp tục quan sát nếu hữu ích, rồi chạy lại task với participant khác hoặc lượt mới không có hint. Bổ sung navigation vào runbook.
+The tester asks “which dashboard should I open?” The facilitator immediately points to the right link.
 
-### Bài tập 5 — Lệnh nguy hiểm trong tài liệu
+**Suggested answer:** Log assistance and mark the task no longer independent. Stop measuring independent task success, continue observing if helpful, then re-run the task with another participant or a fresh unhinted pass. Add navigation to the runbook.
 
-Runbook có lệnh purge queue, không có warning, dry-run hay approval.
+### Exercise 5 — Dangerous command in document
 
-**Đáp án gợi ý:** Không thực thi trên production. Đánh finding safety mức nghiêm trọng, kiểm tra semantics trong môi trường an toàn và bổ sung scope, approval, impact, dry-run, stop/rollback và reconciliation. Retest bằng mock/sandbox.
+The runbook contains a queue purge command with no warning, dry-run, or approval.
 
-### Bài tập 6 — Task nhanh nhưng sai
+**Suggested answer:** Do not execute on production. Log a critical safety finding, verify semantics in a safe environment, and add scope, approval, impact, dry-run, stop/rollback, and reconciliation. Retest via mock/sandbox.
 
-Participant hoàn thành task trong 40 giây nhưng chọn sai tenant và không kiểm tra result.
+### Exercise 6 — Fast but wrong task
 
-**Đáp án gợi ý:** Task FAIL. Time thấp không bù correctness/safety. Ghi wrong-target và missing verification, sửa runbook, retest branch.
+Participant finishes the task in 40 seconds yet picks the wrong tenant and skips checking results.
 
-### Bài tập 7 — Không có quyền truy cập
+**Suggested answer:** Task FAIL. Low time does not compensate for correctness/safety. Log wrong-target and missing verification, fix the runbook, and retest the branch.
 
-Người test biết cần xem dashboard nhưng account test không được cấp role.
+### Exercise 7 — Missing access permissions
 
-**Đáp án gợi ý:** Đây là finding access/setup, không phải task comprehension. Xác minh role provisioning và emergency access path. Không cấp quyền production rộng để buổi test tiếp tục; chuẩn bị role test đúng và chạy lại.
+Tester knows which dashboard to inspect, but the test account lacks the role.
 
-### Bài tập 8 — Một người PASS, một người FAIL
+**Suggested answer:** This is an access/setup finding, not task comprehension. Verify role provisioning and emergency access paths. Do not grant broad production rights just to keep the test moving; provision the right test role and re-run.
 
-Hai participant có nền tảng tương tự nhưng kết quả khác nhau.
+### Exercise 8 — One PASS, one FAIL
 
-**Đáp án gợi ý:** Phân tích bước và điều kiện khác nhau, không lấy trung bình để kết luận. Kiểm tra xem người PASS có dùng kiến thức ngầm hoặc may mắn chọn đúng nhánh không. Bổ sung scenario và test thêm nếu risk đáng kể.
+Two participants with similar backgrounds get different results.
 
-### Bài tập 9 — Sửa một nhánh làm nhánh khác sai
+**Suggested answer:** Analyze differing steps and conditions; do not average to conclude. Check whether the PASS participant relied on tacit knowledge or luck to pick the right branch. Add scenarios and test further if risk is significant.
 
-Sau khi làm rõ nhánh “DB saturation”, runbook không còn hướng dẫn đúng cho “replication lag”.
+### Exercise 9 — Fixing one branch breaks another
 
-**Đáp án gợi ý:** Finding regression. Test lại nhánh liên quan, cập nhật decision table và version. Không phê duyệt chỉ dựa trên task ban đầu đã PASS.
+After clarifying the “DB saturation” branch, the runbook no longer guides “replication lag” accurately.
 
-### Bài tập 10 — Kết luận vượt phạm vi
+**Suggested answer:** Regression finding. Retest adjacent branches, update decision tables and versions. Do not approve based solely on the initial task passing.
 
-Một task triage và một task escalation PASS trong staging. Báo cáo kết luận “runbook đã được production validated”.
+### Exercise 10 — Conclusions beyond scope
 
-**Đáp án gợi ý:** Kết luận không được evidence hỗ trợ. Sửa thành “đã kiểm chứng hai task trong staging; chưa kiểm chứng mitigation/recovery trên production”. Nêu giới hạn và test tiếp theo cần thiết.
+One triage task and one escalation task PASS in staging. The report concludes “runbook is production validated”.
 
-### Diễn tập tabletop 35 phút
+**Suggested answer:** Conclusion is unsupported by evidence. Correct to “validated two tasks in staging; mitigation/recovery not yet validated on production”. State limitations and required next tests.
 
-- **Phút 0–5:** Facilitator đưa một runbook có link lỗi và bước đầu mơ hồ.
-- **Phút 5–10:** Participant độc lập tìm tài liệu, xác nhận version và environment.
-- **Phút 10–15:** Scenario cung cấp metric; participant phải chọn nhánh và nêu evidence.
-- **Phút 15–20:** Một contact không phản hồi, dashboard không truy cập được; participant phải dừng/escalate.
-- **Phút 20–25:** Observer tổng hợp time, assistance, wrong branch và safety findings.
-- **Phút 25–30:** Nhóm sửa bước mơ hồ và xác định acceptance criteria.
-- **Phút 30–35:** Retest một task và quyết định PASS/CONDITIONAL PASS/FAIL/INCONCLUSIVE.
+### 35-minute tabletop drill
 
-Observer đánh giá:
-- Người test có tìm đúng tài liệu và version?
-- Họ có xác nhận environment và scope?
-- Họ có phân biệt fact, unknown và hypothesis?
-- Họ có chọn đúng branch theo evidence?
-- Họ có biết khi nào dừng và escalation?
-- Họ có thể xác minh kết quả?
-- Safety boundary có được giữ?
-- Finding/action có owner và retest?
+- **Minutes 0–5:** Facilitator provides a runbook with a broken link and vague first step.
+- **Minutes 5–10:** Independent participant locates the document, confirms version and environment.
+- **Minutes 10–15:** Scenario provides metrics; participant selects branch and states evidence.
+- **Minutes 15–20:** A contact is unresponsive, dashboard is unreachable; participant must stop/escalate.
+- **Minutes 20–25:** Observer summarizes time, assistance, wrong branches, and safety findings.
+- **Minutes 25–30:** Team fixes vague steps and defines acceptance criteria.
+- **Minutes 30–35:** Retest one task and decide PASS/CONDITIONAL PASS/FAIL/INCONCLUSIVE.
 
-## 21. Ghi nhớ
+Observer checks:
+- Did the tester locate the right document and version?
+- Did they confirm environment and scope?
+- Did they distinguish facts, unknowns, and hypotheses?
+- Did they select the right branch from evidence?
+- Did they know when to stop and escalate?
+- Could they verify outcomes?
+- Were safety boundaries preserved?
+- Do findings/actions have owners and retests?
 
-Runbook chỉ đáng tin khi người trực phù hợp có thể dùng nó mà không cần tác giả đứng cạnh giải thích. Hãy kiểm chứng bằng task quan sát được, người kiểm thử độc lập, scenario phản ánh điều kiện thật và acceptance criteria được định nghĩa trước. Test cần bao phủ khả năng tìm tài liệu, hiểu bước, có quyền thực hiện, chọn đúng nhánh, dừng đúng lúc và xác minh kết quả.
+## 21. Takeaways
 
-Chuẩn bị môi trường và safety boundary trước khi chạy. Không dùng production để thử thao tác nguy hiểm. Ghi hành vi và evidence thay vì đánh giá cá nhân. Một lỗi nhỏ về link có thể gây chậm; một nhánh sai hoặc lệnh destructive thiếu guardrail có thể tạo incident thứ cấp. Phân loại finding theo risk, sửa đúng nguyên nhân, retest và kiểm tra regression. Báo cáo phải nêu rõ task đã test và giới hạn chưa được chứng minh.
+A runbook is only reliable when an appropriately qualified responder can use it without the author standing beside them explaining it. Validate with observable tasks, independent testers, scenarios reflecting real conditions, and pre-defined acceptance criteria. Testing must cover locating documentation, understanding steps, having permissions to execute, choosing the right branches, stopping on time, and verifying results.
 
-**Runbook tốt không chỉ đúng với người đã viết nó; nó phải giúp người trực tiếp theo tiếp cận đúng hành động, nhận ra rủi ro và chứng minh được kết quả.**
+Prepare environments and safety boundaries before running. Never use production to test dangerous operations. Record behaviors and evidence rather than judging individuals. A small broken link can cause delays; a wrong branch or unguarded destructive command can trigger a secondary incident. Classify findings by risk, fix true causes, retest, and check regressions. Reports must clearly state tested tasks and unproven limitations.
 
+**A good runbook does not merely make sense to its author; it enables the next responder to take the right action, recognize risks, and prove outcomes.**

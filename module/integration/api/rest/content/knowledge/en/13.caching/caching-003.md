@@ -1,26 +1,26 @@
-# Cache-Control: max-age, s-maxage, public và private
+# Cache-Control: max-age, s-maxage, public, and private
 
-Một REST API trả danh sách sản phẩm cho hàng nghìn khách hàng. Mỗi lần tải trang đều truy vấn cùng dữ liệu catalog, khiến database và ứng dụng chịu tải không cần thiết. Nhóm phát triển thêm **Cache-Control: public, max-age=300** để browser và CDN tái sử dụng response. Hiệu năng cải thiện, nhưng ngay sau đó nhóm nhận thấy API thông tin tài khoản cũng trả dữ liệu qua shared cache vì đã sao chép cùng cấu hình. Một người đăng nhập có nguy cơ nhận nội dung của người khác.
+A REST API serves a product catalog to thousands of customers. Every page load queries the same catalog data, placing unnecessary load on the database and application. The team adds **Cache-Control: public, max-age=300** so browsers and the CDN reuse responses. Performance improves, but soon the team notices the account info API also serves data through the shared cache because the same configuration was copied over. A logged-in user risks receiving someone else's content.
 
-Vấn đề không phải **có nên cache REST API hay không**, mà là **ai được phép lưu response, lưu bao lâu, dùng lại cho request nào và khi nào phải xác minh dữ liệu còn đúng**. Các directive **max-age**, **s-maxage**, **public** và **private** trong HTTP Cache-Control là công cụ cốt lõi để diễn đạt những quyết định đó.
+The question is not **whether a REST API should be cached**, but **who may store the response, for how long, for which requests it may be reused, and when data accuracy must be re-verified**. The **max-age**, **s-maxage**, **public**, and **private** directives in HTTP Cache-Control are the core tools for expressing these decisions.
 
-Bài học thuộc chương **Bộ nhớ đệm** của module **INTEGRATION_API_REST**. Nội dung bám theo HTTP Semantics và HTTP Caching (đặc biệt **RFC 9110 và RFC 9111**), kết hợp thiết kế URI/resource, trạng thái HTTP, ETag, phân quyền, Spring Boot và kiểm thử đường đi qua browser, reverse proxy, CDN và origin.
+This lesson belongs to the **Caching** chapter of the **INTEGRATION_API_REST** module. It follows HTTP Semantics and HTTP Caching (specifically **RFC 9110 and RFC 9111**), integrating URI/resource design, HTTP status codes, ETags, authorization, Spring Boot, and path testing across browsers, reverse proxies, CDNs, and the origin.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **private cache** như browser cache với **shared cache** như proxy/CDN, cùng các điều kiện lưu và sử dụng lại HTTP response.
-2. Giải thích độc lập **max-age**, **s-maxage**, **public**, **private** và cách chúng kết hợp.
-3. Tính độ tươi từ các giá trị minh họa của **Date**, **Age** và freshness lifetime; không nhầm TTL với dữ liệu bảo đảm đúng mãi.
-4. Thiết kế header cho catalog công khai, dữ liệu theo ngôn ngữ, tài nguyên riêng của người dùng, trạng thái đơn hàng và nội dung bất biến.
-5. Phân biệt **no-cache**, **no-store**, **must-revalidate**, **ETag/If-None-Match** và phản hồi **304 Not Modified** với các directive chính.
-6. Triển khai và kiểm thử Cache-Control bằng **Java/Spring** trong trường hợp có browser và CDN.
-7. Nhận diện nguy cơ **rò dữ liệu xuyên người dùng/tenant**, cache key không đầy đủ, stale data và cấu hình cache khác nhau giữa các tầng.
+1. Distinguish **private caches** such as browser caches from **shared caches** such as proxies/CDNs, along with the conditions for storing and reusing HTTP responses.
+2. Independently explain **max-age**, **s-maxage**, **public**, **private**, and how they combine.
+3. Calculate freshness from illustrative values of **Date**, **Age**, and freshness lifetime; avoid mistaking TTL for a guarantee that data stays valid forever.
+4. Design headers for public catalogs, localized data, user-private resources, order status, and immutable content.
+5. Distinguish **no-cache**, **no-store**, **must-revalidate**, **ETag/If-None-Match**, and **304 Not Modified** responses from the core directives.
+6. Implement and test Cache-Control in **Java/Spring** across browser and CDN scenarios.
+7. Identify risks of **cross-user/tenant data leaks**, incomplete cache keys, stale data, and mismatched cache configurations across tiers.
 
-## 2. Cache hoạt động ở những tầng nào?
+## 2. Which Layers Does Caching Operate On?
 
-HTTP cache là thành phần **lưu một response có thể lưu trữ** để dùng cho một request tương đương về sau khi điều kiện cho phép. Trong REST API, một request có thể đi qua nhiều cache với chính sách khác nhau.
+An HTTP cache is a component that **stores a storable response** for reuse on equivalent subsequent requests when conditions permit. In a REST API, a request can traverse multiple caches with different policies.
 
 ~~~mermaid
 flowchart LR
@@ -29,26 +29,26 @@ flowchart LR
     C --> P["Reverse proxy / API gateway"]
     P --> A["Spring REST API"]
     A --> D[("Database")]
-    C -.->|"Cache hit hợp lệ"| U
+    C -.->|"Valid cache hit"| U
     A -.->|"Response + Cache-Control"| C
 ~~~
 
-Sơ đồ mang tính logic. Một cache hit ở browser có thể **không gửi request ra Internet**; một cache hit ở CDN có thể **không chạm tới origin**. Các ứng dụng mobile cũng có thể dùng thư viện HTTP cache riêng; không phải mọi client tự động cache giống browser.
+The diagram is logical. A browser cache hit may **send no request over the Internet**; a CDN cache hit may **never touch the origin**. Mobile apps may also use separate HTTP caching libraries; not every client caches automatically like a browser.
 
-### 2.1. Hai loại cache liên quan trực tiếp đến bài
+### 2.1. Two Cache Types Directly Relevant to This Lesson
 
-| Loại cache | Ví dụ | Đặc điểm tin cậy |
+| Cache Type | Examples | Trust Characteristics |
 |---|---|---|
-| **Private cache** | Browser HTTP cache, cache riêng dành cho một người dùng | Phục vụ một người dùng hoặc ngữ cảnh riêng; có thể lưu nội dung không dành cho shared cache nếu chính sách cho phép |
-| **Shared cache** | CDN, forward proxy chung, reverse proxy cache cho nhiều người dùng | Có thể phục vụ nhiều client; phải bảo vệ việc phân biệt dữ liệu và tuân thủ các hạn chế lưu trữ/reuse |
+| **Private cache** | Browser HTTP cache, single-user dedicated cache | Serves a single user or private context; may store content unsuitable for shared caches if policy permits |
+| **Shared cache** | CDN, shared forward proxy, multi-user reverse proxy cache | May serve multiple clients; must preserve data isolation and obey storage/reuse restrictions |
 
-Một CDN có chức năng bảo vệ dữ liệu theo người dùng **không tự trở thành private cache chỉ vì có authentication**. Nó vẫn có thể là shared cache theo nghĩa HTTP nếu một kho cache được sử dụng cho nhiều client. Điều quan trọng là phạm vi lưu/trả response và các quy tắc RFC tương ứng.
+A CDN with per-user data protection features **does not automatically become a private cache merely because authentication exists**. It remains a shared cache in the HTTP sense if one cache store serves multiple clients. What matters is the storage/serving scope and the corresponding RFC rules.
 
-### 2.2. Request nào có thể tái sử dụng response?
+### 2.2. Which Requests Can Reuse a Response?
 
-Khóa cache cơ bản liên quan đến **request method** và **target URI**. Các request header được nêu trong **Vary** có thể bổ sung chiều phân biệt biểu diễn.
+The primary cache key involves the **request method** and **target URI**. Request headers listed in **Vary** can add representation-distinguishing dimensions.
 
-Ví dụ:
+For example:
 
 ~~~http
 GET /v1/products?category=camera HTTP/1.1
@@ -57,59 +57,59 @@ Accept: application/json
 Accept-Language: vi
 ~~~
 
-URI **/v1/products?category=camera** khác URI **/v1/products?category=laptop**. Nếu dữ liệu phụ thuộc ngôn ngữ, response có thể cần **Vary: Accept-Language**. Nếu dữ liệu phụ thuộc tài khoản hoặc tenant, chỉ thêm một tham số hay Vary tùy tiện **không đủ bảo đảm** cache phân tách đúng theo chính sách bảo mật.
+The URI `/v1/products?category=camera` differs from `/v1/products?category=laptop`. If data depends on language, the response may need **Vary: Accept-Language**. If data depends on account or tenant, arbitrarily adding a parameter or Vary **does not guarantee** the cache isolates data according to security policy.
 
-**Lưu ý:** các implementation có thể dùng cache key/phân vùng tùy biến ở CDN. Cấu hình nhà cung cấp có thể bỏ qua query, chỉ chọn một số cookie hoặc thay hành vi của origin. Vì thế phải kiểm thử **cache key hiệu dụng** của sản phẩm đang triển khai, không suy đoán từ một header đơn lẻ.
+**Note:** implementations may use custom cache keys/partitioning at the CDN. Provider settings might ignore queries, select specific cookies, or alter origin behavior. Therefore, test the **effective cache key** of the deployed product rather than guessing from a single header.
 
-## 3. Bốn directive quan trọng nhất
+## 3. The Four Most Important Directives
 
-Cache-Control là một HTTP field chứa các **cache directives**. Ở response, chúng biểu đạt điều kiện lưu, thời gian tươi và phạm vi cache được dùng. Ở request cũng có các directive riêng; cần phân biệt cùng tên nhưng vai trò khác nhau.
+Cache-Control is an HTTP field containing **cache directives**. In responses, they express storage conditions, freshness duration, and cache scope. Requests also have their own directives; distinguish identical names serving different roles.
 
-| Response directive | Tác dụng chính | Đối tượng liên quan | Điều **không** được suy ra |
+| Response Directive | Primary Effect | Target Audience | What Must **Not** Be Inferred |
 |---|---|---|---|
-| **max-age=N** | Freshness lifetime tối đa **N giây** cho response theo quy tắc cache | Private và shared cache nếu không bị directive khác ghi đè | Không phải bảo đảm backend không đổi trong N giây |
-| **s-maxage=N** | Freshness lifetime **N giây dành cho shared cache**, ghi đè max-age/Expires tại shared cache | Shared cache | Không áp dụng cho browser/private cache như một TTL riêng |
-| **public** | Khẳng định response được phép lưu trong shared cache, kể cả một số trường hợp thông thường bị hạn chế | Đặc biệt shared cache | Không có nghĩa dữ liệu thực sự công khai hoặc không cần phân quyền |
-| **private** | Response không được shared cache lưu nếu không có field qualifier; private cache vẫn có thể lưu khi điều kiện khác cho phép | Shared/private cache | Không có nghĩa mã hóa dữ liệu hoặc buộc browser không lưu |
+| **max-age=N** | Freshness lifetime of at most **N seconds** for the response per cache rules | Private and shared caches unless overridden by another directive | Not a guarantee the backend stays unchanged for N seconds |
+| **s-maxage=N** | Freshness lifetime of **N seconds for shared caches**, overriding max-age/Expires at shared caches | Shared caches | Does not apply to browsers/private caches as a separate TTL |
+| **public** | Affirms the response may be stored in shared caches, including some normally restricted cases | Primarily shared caches | Does not mean data is truly public or requires no authorization |
+| **private** | Response must not be stored by shared caches if unqualified; private caches may still store when other conditions allow | Shared/private caches | Does not mean data is encrypted or forces browsers not to store |
 
-Đọc bốn directive như **hai câu hỏi tách biệt**:
+Read these four directives as **two separate questions**:
 
-1. **Ai có thể lưu/tái sử dụng?** → public, private và những quy tắc HTTP khác.
-2. **Một bản đã lưu còn fresh bao lâu?** → max-age, s-maxage, Age, validation và chính sách khác.
+1. **Who can store/reuse?** → public, private, and other HTTP rules.
+2. **How long does a stored copy remain fresh?** → max-age, s-maxage, Age, validation, and other policies.
 
-### 3.1. Các header mẫu
+### 3.1. Sample Headers
 
 ~~~http
 Cache-Control: public, max-age=60, s-maxage=300
 ~~~
 
-Ý định: response được phép dùng trong shared cache; browser nhận freshness lifetime 60 giây, shared cache nhận freshness lifetime 300 giây (nếu các điều kiện lưu/tái sử dụng khác cho phép).
+Intent: the response is allowed in shared caches; the browser receives a 60-second freshness lifetime, and shared caches receive a 300-second freshness lifetime (if other storage/reuse conditions allow).
 
 ~~~http
 Cache-Control: private, max-age=30
 ~~~
 
-Ý định: shared cache **không lưu** response; private cache có thể giữ response fresh tối đa 30 giây theo quy tắc HTTP caching.
+Intent: shared caches **must not store** the response; private caches may keep it fresh for up to 30 seconds under HTTP caching rules.
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-Ý định: các cache tuân chuẩn **không được lưu** nội dung request/response thuộc phạm vi directive; phù hợp với nhiều response nhạy cảm.
+Intent: compliant caches **must not store** request/response content covered by the directive; suitable for many sensitive responses.
 
-### 3.2. Cú pháp và đơn vị
+### 3.2. Syntax and Units
 
-Giá trị của **max-age** và **s-maxage** là số giây không âm (delta-seconds). Ví dụ:
+The values of **max-age** and **s-maxage** are non-negative integers in seconds (delta-seconds). For example:
 
-- **max-age=0**: freshness lifetime bằng 0; thường khiến cache phải xác minh trước khi tái sử dụng một response đã có tuổi.
-- **max-age=60**: freshness lifetime 60 giây.
-- **s-maxage=600**: shared cache có freshness lifetime 600 giây.
+- **max-age=0**: freshness lifetime of 0; typically causes caches to validate before reusing an aged response.
+- **max-age=60**: 60-second freshness lifetime.
+- **s-maxage=600**: shared caches have a 600-second freshness lifetime.
 
-Không dùng **max-age=5m**, **s-maxage="1 hour"** hoặc một giá trị không đúng cú pháp để chỉ thời gian. Đừng tự chọn TTL từ cảm giác; hãy dựa vào mức chịu dữ liệu cũ của nghiệp vụ, tần suất đổi và phương án invalidation.
+Never use `max-age=5m`, `s-maxage="1 hour"`, or syntactically invalid values for duration. Never pick TTLs by gut feeling; base them on business stale-data tolerance, change frequency, and invalidation plans.
 
-## 4. max-age: một response được xem là fresh trong bao lâu?
+## 4. max-age: How Long Is a Response Considered Fresh?
 
-Ở response:
+In a response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -120,25 +120,25 @@ Content-Type: application/json
 {"id":"p-42","name":"Camera A","price":1200000}
 ~~~
 
-**max-age=120** quy định freshness lifetime 120 giây. Một cache tuân chuẩn có thể tái sử dụng response khi nó còn **fresh** và đáp ứng các điều kiện khác (method, URI, Vary, authorization, v.v.).
+**max-age=120** specifies a 120-second freshness lifetime. A compliant cache may reuse the response while it remains **fresh** and meets other conditions (method, URI, Vary, authorization, etc.).
 
-### 4.1. Fresh không đồng nghĩa chắc chắn đúng theo dữ liệu mới nhất
+### 4.1. Fresh Does Not Guarantee Accuracy Against the Latest Data
 
-Nếu giá sản phẩm đổi sau 30 giây nhưng cache đã lưu response **max-age=120**, cache có thể tiếp tục trả giá cũ trong phần thời gian còn fresh. Cấu hình đó phản ánh **mức chấp nhận dữ liệu cũ**, chứ không khiến database giữ nguyên giá.
+If a product price changes after 30 seconds while a cache holds a **max-age=120** response, the cache may keep serving the old price for the rest of its fresh window. That configuration reflects **tolerance for stale data**, it does not keep the database price frozen.
 
-Nếu giá cuối cùng phải đúng tuyệt đối tại checkout, không được tin giá đã cache ở trang catalog. Hãy **kiểm tra lại giá và điều kiện bán** tại bước giao dịch theo hợp đồng nghiệp vụ.
+If the final price must be strictly accurate at checkout, never trust cached catalog prices. **Re-verify prices and sales terms** at the transaction step per business contracts.
 
-### 4.2. Freshness lifetime và current age
+### 4.2. Freshness Lifetime and Current Age
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
-\text{fresh nếu } \text{current\_age} < \text{freshness\_lifetime}.
+\text{fresh if } \text{current\_age} < \text{freshness\_lifetime}.
 \]
 
-**current_age** không chỉ tính từ lúc browser nhận response. HTTP cache có cách tính tuổi từ thời gian xử lý, chênh lệch Date, thời gian resident và đặc biệt header **Age** do cache trung gian đưa ra. Để làm bài tập, có thể dùng Age và thời gian trôi qua như một xấp xỉ khi mọi đồng hồ hợp lý.
+**current_age** is not measured solely from when the browser received the response. HTTP caches compute age from processing time, Date offset, resident time, and especially the **Age** header provided by intermediate caches. For exercises, you can use Age and elapsed time as an approximation when clocks are reasonable.
 
-Giả sử:
+Suppose:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -146,13 +146,13 @@ Cache-Control: public, max-age=120
 Age: 80
 ~~~
 
-Response đã có tuổi xấp xỉ **80 giây** khi client nhận nó; ở thời điểm đó, thời gian fresh còn khoảng **40 giây**, không phải được bắt đầu lại 120 giây từ lúc nhận. Khi 40 giây trôi qua, response có thể trở thành stale và cần revalidation hoặc fetch mới theo chính sách.
+The response already has an approximate age of **80 seconds** when the client receives it; at that moment, remaining freshness is roughly **40 seconds**, rather than restarting a fresh 120 seconds upon arrival. Once 40 seconds pass, the response becomes stale and requires revalidation or a fresh fetch per policy.
 
-**Age** biểu thị tuổi ước lượng của response theo cơ chế HTTP caching; không dùng Age làm đồng hồ tuyệt đối để chứng minh dữ liệu backend đã đổi hay chưa.
+**Age** represents the response's estimated age under HTTP caching; never treat Age as an absolute clock proving whether backend data has changed.
 
-### 4.3. max-age của request khác max-age của response
+### 4.3. Request max-age Differs from Response max-age
 
-Client có thể gửi:
+A client can send:
 
 ~~~http
 GET /v1/products/p-42 HTTP/1.1
@@ -160,31 +160,31 @@ Host: api.example.test
 Cache-Control: max-age=0
 ~~~
 
-Đây là **request directive**, nêu giới hạn freshness mà client chấp nhận từ cache. Nó không đặt TTL của response được tạo ở origin. Với một response đã có tuổi, **max-age=0** thường dẫn đến revalidation; nhưng muốn yêu cầu cache xác minh response trước khi sử dụng dù còn fresh thì **Cache-Control: no-cache** là chỉ dẫn trực tiếp hơn.
+This is a **request directive**, stating the freshness limit the client accepts from a cache. It does not set the TTL of responses generated at the origin. For an already aged response, **max-age=0** typically triggers revalidation; however, to instruct a cache to validate a response before using it even while fresh, **Cache-Control: no-cache** is the more direct signal.
 
-**Cache-Control: max-age=0** cũng **không đồng nghĩa** không lưu dữ liệu. Nó khác với response **no-store**.
+**Cache-Control: max-age=0** also **does not mean** do not store data. It differs from a **no-store** response.
 
-### 4.4. max-age không ghi đè mọi điều kiện
+### 4.4. max-age Does Not Override Every Condition
 
-Một response có:
+A response with:
 
 ~~~http
 Cache-Control: private, max-age=3600
 ~~~
 
-không được shared cache lưu chỉ vì max-age lớn. Một response có:
+is not stored by shared caches simply because max-age is large. A response with:
 
 ~~~http
 Cache-Control: no-store, max-age=3600
 ~~~
 
-không trở thành response được lưu vì có max-age; **no-store** hạn chế lưu trữ. Hãy tránh cấu hình directive mâu thuẫn, thừa hoặc khiến người vận hành hiểu sai chính sách.
+does not become storable because max-age is present; **no-store** restricts storage. Avoid configuring conflicting or redundant directives that mislead operators about the policy.
 
-## 5. s-maxage: điều chỉnh freshness riêng cho shared cache
+## 5. s-maxage: Adjusting Freshness Specifically for Shared Caches
 
-**s-maxage** là response directive dành cho **shared cache**. Nó ghi đè **max-age** hoặc **Expires** khi shared cache xác định freshness lifetime. Private cache như browser không dùng s-maxage để ghi đè max-age.
+**s-maxage** is a response directive for **shared caches**. It overrides **max-age** or **Expires** when a shared cache determines freshness lifetime. Private caches like browsers do not use s-maxage to override max-age.
 
-Ví dụ:
+For example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -194,15 +194,15 @@ Content-Type: application/json
 {"items":[{"id":"p-42","name":"Camera A"}]}
 ~~~
 
-Ý định:
+Intent:
 
-- **Browser/private cache:** freshness lifetime **60 giây** do max-age.
-- **CDN/shared cache:** freshness lifetime **300 giây** do s-maxage.
-- **Origin:** có thể tránh nhiều request từ CDN trong 300 giây nếu cache hit, key đúng và không có chính sách khác yêu cầu revalidation.
+- **Browser/private cache:** **60-second** freshness lifetime from max-age.
+- **CDN/shared cache:** **300-second** freshness lifetime from s-maxage.
+- **Origin:** can avoid repeated CDN requests for 300 seconds if cache hits occur, keys are right, and no other policy forces revalidation.
 
-### 5.1. Điều quan trọng: Age đi tiếp xuống browser
+### 5.1. Crucial Detail: Age Propagates Downstream to the Browser
 
-Giả sử CDN đã giữ response **250 giây** và trả nó cho browser mới:
+Suppose the CDN held the response for **250 seconds** and returns it to a new browser:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -210,28 +210,28 @@ Cache-Control: public, max-age=60, s-maxage=300
 Age: 250
 ~~~
 
-Với shared cache, response còn fresh vì 250 < 300. Nhưng với browser/private cache, freshness lifetime do **max-age=60**; cùng response đó **đã stale** theo tuổi mà browser thấy. Browser có thể cần revalidation cho lần sử dụng sau. Vì vậy, **“CDN giữ fresh 5 phút, browser giữ 1 phút” không có nghĩa một browser luôn được thêm 1 phút fresh mới sau mọi CDN hit**.
+For the shared cache, the response is still fresh because 250 < 300. For the browser/private cache, however, freshness lifetime is governed by **max-age=60**; that same response **is already stale** according to the age the browser sees. The browser may need to revalidate on subsequent use. Thus, **"CDN caches fresh for 5 minutes, browser caches for 1 minute" does not mean a browser always gets a fresh 1-minute window after every CDN hit**.
 
-Đây là một chi tiết quan trọng khi thiết kế nhiều lớp cache: cùng một response có thể fresh ở tầng này nhưng stale ở tầng khác do cách chọn freshness lifetime.
+This is an important nuance in multi-tier caching: the same response can be fresh at one tier yet stale at another due to how freshness lifetimes are chosen.
 
-### 5.2. s-maxage còn ảnh hưởng cách xử lý response đã stale
+### 5.2. s-maxage Also Affects Handling of Stale Responses
 
-Theo RFC 9111, **s-maxage** đối với shared cache cũng mang ý nghĩa ràng buộc về **revalidation khi stale**, tương tự tinh thần proxy-revalidate. Shared cache không tự do phục vụ response stale chỉ vì origin tạm thời không liên hệ được, trừ những điều kiện cụ thể được quy tắc HTTP và các extension hợp lệ cho phép.
+Per RFC 9111, **s-maxage** also imposes a **revalidation-when-stale** constraint on shared caches, similar in spirit to proxy-revalidate. A shared cache is not free to serve a stale response simply because the origin is temporarily unreachable, except under specific conditions allowed by HTTP rules and valid extensions.
 
-Nếu muốn phục vụ dữ liệu cũ có kiểm soát trong lúc làm mới hoặc khi origin lỗi, phải thiết kế rõ các directive như **stale-while-revalidate** hoặc **stale-if-error** và xác minh hỗ trợ thực tế. **s-maxage tự nó không có nghĩa “được trả stale thêm N giây”.**
+If you want controlled stale serving during refresh or origin errors, explicitly design directives such as **stale-while-revalidate** or **stale-if-error** and verify real-world support. **s-maxage by itself does not mean "allowed to serve stale for N extra seconds".**
 
-### 5.3. Khi nào dùng s-maxage?
+### 5.3. When to Use s-maxage?
 
-- Catalog công khai mà CDN có thể giữ lâu hơn browser theo chính sách.
-- Nội dung tin tức/danh mục có thể chấp nhận refresh khác nhau tại edge và browser.
-- Dịch vụ có nhiều người đọc chung một representation và muốn giảm tải origin.
-- Trường hợp có thể invalidation/purge CDN khi thay đổi dữ liệu quan trọng.
+- Public catalogs where the CDN can retain responses longer than browsers by policy.
+- News/directory content where edge and browser refresh tolerances differ.
+- Services with many readers sharing one representation aiming to reduce origin load.
+- Cases where the CDN can be invalidated/purged upon critical data changes.
 
-Không dùng s-maxage như cách vô hiệu hóa các yêu cầu phân quyền. **Shared cache chỉ an toàn khi nội dung thật sự có thể được chia sẻ cho các request tương đương**, và mọi chiều phân biệt nội dung đã được kiểm chứng.
+Never use s-maxage to bypass authorization requirements. **Shared caches are safe only when content can genuinely be shared across equivalent requests**, and all content-varying dimensions are verified.
 
-## 6. public: cho phép lưu vào shared cache, không phải tuyên bố dữ liệu không nhạy cảm
+## 6. public: Permitting Shared Cache Storage, Not Declaring Data Non-Sensitive
 
-**public** là response directive cho biết response **được phép lưu bởi shared cache**, ngay cả trong một số tình huống HTTP thông thường không cho phép shared cache lưu, ví dụ response cho request có **Authorization** khi không có directive cho phép đặc biệt.
+**public** is a response directive indicating the response **may be stored by shared caches**, even in certain HTTP situations where shared caches are normally disallowed, such as responses to requests with **Authorization** lacking special permitting directives.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -241,65 +241,65 @@ Content-Type: application/json
 {"category":"camera","items":[{"id":"p-42"}]}
 ~~~
 
-Với một catalog giống nhau cho mọi người, **public** có thể hợp lý. Tuy nhiên, public **không mã hóa dữ liệu**, **không thay kiểm soát quyền**, **không buộc cache chắc chắn lưu** và **không tự đặt TTL cụ thể**. Cache vẫn cần điều kiện lưu/tái sử dụng phù hợp, và các directive khác có thể hạn chế lưu.
+For a catalog identical to everyone, **public** may make sense. However, public **does not encrypt data**, **does not replace access control**, **does not force caches to store**, and **does not set a specific TTL**. Caches still need appropriate storage/reuse conditions, and other directives may restrict storage.
 
-### 6.1. public khác với việc tài nguyên có URL công khai
+### 6.1. public Differs from Having a Public URL
 
-Một URL như **/v1/products/p-42** có thể trả:
+A URL such as `/v1/products/p-42` could return:
 
-- Tên, ảnh và mô tả sản phẩm giống nhau cho mọi khách → ứng viên cho public cache.
-- Giá riêng theo hợp đồng của doanh nghiệp → **không được** coi là public chỉ vì cùng URI.
-- Số lượng tồn theo cửa hàng được phép xem → cần định nghĩa cache key/TTL theo cửa hàng và tính nhạy cảm.
-- Mức giảm giá riêng sau đăng nhập → cần xem xét private hoặc no-store.
+- Product name, image, and description identical for all customers → candidate for public caching.
+- Custom enterprise contract pricing → **must not** be marked public just because it shares the URI.
+- Inventory levels per permitted store → requires defining cache key/TTL by store and sensitivity.
+- Personalized post-login discounts → requires considering private or no-store.
 
-**Quyết định cache dựa trên tính chia sẻ của representation**, không dựa duy nhất vào phương thức GET hay việc endpoint không có chữ “private” trong đường dẫn.
+**Cache decisions depend on how shareable the representation is**, not solely on the GET method or the absence of the word "private" in the path.
 
-### 6.2. Đặc biệt cẩn thận với Authorization
+### 6.2. Be Especially Careful with Authorization
 
-Theo các quy tắc HTTP caching, shared cache bị hạn chế sử dụng/lưu response cho request có **Authorization**, trừ những trường hợp response có directive cho phép một cách rõ ràng, ví dụ **public**, **s-maxage** hoặc **must-revalidate** theo các điều kiện tiêu chuẩn.
+Under HTTP caching rules, shared caches are restricted from using/storing responses to requests carrying **Authorization**, unless the response has an explicitly permitting directive such as **public**, **s-maxage**, or **must-revalidate** per standard conditions.
 
-Vì vậy:
+Therefore:
 
 ~~~http
 GET /v1/me/profile HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-không được trả:
+must never return:
 
 ~~~http
 Cache-Control: public, max-age=300
 ~~~
 
-chỉ để “cache cho nhanh”. Directive này có thể **mở đường cho shared cache lưu dữ liệu đã được xác thực**. Nếu representation là profile cá nhân, chọn **Cache-Control: no-store** hoặc một chính sách private có thể kiểm chứng, và làm rõ yêu cầu bảo mật. **Không giả định cứ có Authorization thì header public trở nên vô hại**.
+just to "cache faster". This directive can **open the door for shared caches to store authenticated data**. If the representation is a personal profile, choose **Cache-Control: no-store** or a verifiable private policy, and clarify security requirements. **Never assume that having Authorization makes a public header harmless.**
 
-Ngay cả response có cookie/Set-Cookie cũng cần phân tích riêng. **Set-Cookie tự nó không phải một bảo đảm phổ quát rằng shared cache sẽ không lưu response**. Một cấu hình public thiếu thận trọng có thể dẫn đến rò response hoặc metadata giữa người dùng nếu cache key và điều kiện tái sử dụng không đúng.
+Even responses with cookies/Set-Cookie require separate analysis. **Set-Cookie by itself is not a universal guarantee that shared caches will refuse to store a response.** Careless `public` configurations can leak responses or metadata across users if cache keys and reuse conditions are wrong.
 
-### 6.3. public có bắt buộc đi kèm max-age?
+### 6.3. Must public Always Accompany max-age?
 
-Không. public diễn đạt **khả năng lưu trong shared cache**, còn freshness có thể được xác định bằng các nguồn khác theo RFC. Ví dụ response có thể có Expires, s-maxage hoặc các cơ chế freshness khác.
+No. `public` expresses **shared cache storability**, while freshness can come from other RFC-defined sources. For example, a response could use Expires, s-maxage, or other freshness mechanisms.
 
-Tuy nhiên, với REST API muốn hành vi nhất quán và đo được, thường nên đưa **freshness lifetime rõ ràng**, ví dụ:
+However, for REST APIs seeking consistent and measurable behavior, it is usually best to include an **explicit freshness lifetime**, for instance:
 
 ~~~http
 Cache-Control: public, max-age=60, s-maxage=300
 ~~~
 
-Nếu bỏ TTL và dựa vào heuristic freshness, browser/CDN có thể xử lý khác mong muốn. Một số status response được phép cache theo mặc định, nhưng **public không có nghĩa mọi response đều fresh**.
+Omitting TTL and relying on heuristic freshness may cause browsers/CDNs to behave unexpectedly. Certain status codes are cacheable by default, yet **public does not mean every response is fresh**.
 
-### 6.4. public không ghi đè no-store
+### 6.4. public Does Not Override no-store
 
-Đừng gửi:
+Never send:
 
 ~~~http
 Cache-Control: public, no-store
 ~~~
 
-với kỳ vọng public sẽ thắng hoặc no-store chỉ áp dụng ở browser. Đó là cấu hình mâu thuẫn về ý định. Các cache tuân chuẩn phải tôn trọng hạn chế **no-store**. Cần chọn một chính sách nhất quán cho resource và kiểm thử trên đường CDN thực tế.
+expecting `public` to win or `no-store` to apply only to browsers. That configuration expresses conflicting intents. Compliant caches must honor the **no-store** restriction. Pick one consistent policy per resource and test along the actual CDN path.
 
-## 7. private: cấm shared cache lưu, nhưng vẫn có thể cho browser lưu
+## 7. private: Forbids Shared Cache Storage, Yet Still Allows Browsers to Store
 
-Một response có:
+A response with:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -309,69 +309,69 @@ Content-Type: application/json
 {"theme":"dark","itemsPerPage":20}
 ~~~
 
-phù hợp với dữ liệu tùy chọn giao diện dành cho **một người dùng** nếu tổ chức chấp nhận lưu ngắn hạn ở private cache. **Shared cache không được lưu response** khi private không có qualifier; browser/private cache có thể lưu và tái sử dụng theo những quy tắc khác.
+suits UI preference data for **a single user** if the organization accepts short-term storage in a private cache. **Shared caches must not store the response** when `private` is unqualified; browsers/private caches may store and reuse it under other applicable rules.
 
-### 7.1. private không đồng nghĩa no-store
+### 7.1. private Is Not Synonymous with no-store
 
-| Chính sách | Shared cache | Private cache | Trường hợp nên cân nhắc |
+| Policy | Shared Cache | Private Cache | When to Consider |
 |---|---|---|---|
-| **private, max-age=30** | Không được lưu response | Có thể lưu fresh khoảng 30 giây | Preferences ít nhạy cảm, được chấp nhận lưu cục bộ |
-| **private, no-cache** | Không được lưu response | Có thể lưu nhưng phải revalidate trước mỗi lần sử dụng | Dữ liệu riêng cần xác minh trạng thái liên tục và cho phép lưu |
-| **no-store** | Không được lưu | Không được lưu | Token, dữ liệu nhạy cảm, thông tin giao dịch cần hạn chế lưu |
+| **private, max-age=30** | Must not store response | May store fresh for ~30 seconds | Low-sensitivity preferences where local storage is acceptable |
+| **private, no-cache** | Must not store response | May store, but must revalidate before each use | Private data needing constant state verification while allowing storage |
+| **no-store** | Must not store | Must not store | Tokens, sensitive data, transaction info requiring restricted storage |
 
-**Cache-Control: private** không có nghĩa “dữ liệu được mã hóa”, “không ai ngoài chủ tài khoản đọc được” hoặc “xóa sau khi đăng xuất”. Browser cache có thể vẫn chứa response nếu TTL còn hiệu lực và chính sách cho phép. Nếu threat model yêu cầu **không lưu ở HTTP cache**, dùng **no-store**.
+**Cache-Control: private** does not mean "data is encrypted", "nobody besides the account owner can read it", or "deleted upon logout". Browser caches may retain the response while TTL is valid and policy allows. If the threat model requires **no HTTP cache storage**, use **no-store**.
 
-### 7.2. Quyền và tuổi thọ dữ liệu
+### 7.2. Permissions and Data Lifetime
 
-Giả sử một API trả danh sách địa chỉ giao hàng với:
+Suppose an API returns a shipping address list with:
 
 ~~~http
 Cache-Control: private, max-age=3600
 ~~~
 
-Sau khi user đăng xuất, browser có thể còn bản đã lưu trong phạm vi private cache. Các hệ thống cần chính sách về logout, thiết bị dùng chung, dữ liệu trên ổ đĩa và khả năng lưu từ các tầng khác. Đặt **private** đơn độc không giải quyết yêu cầu xóa dữ liệu nhạy cảm khỏi mọi loại storage.
+After the user logs out, the browser may still retain the stored copy within the private cache scope. Systems need policies covering logout, shared devices, disk storage, and storage across other layers. Setting **private** alone does not solve clearing sensitive data from all storage types.
 
-Đối với số dư, token, thông tin thanh toán hoặc hồ sơ rất nhạy cảm, **no-store** thường là lựa chọn dễ bảo vệ hơn, dù có thể làm tăng số request tới origin.
+For balances, tokens, payment details, or highly sensitive profiles, **no-store** is typically easier to defend, even if it increases origin request volume.
 
-### 7.3. Qualified private: một trường hợp nâng cao
+### 7.3. Qualified private: An Advanced Case
 
-HTTP hỗ trợ biến thể **private** với danh sách tên trường trong response, ví dụ về mặt cú pháp:
+HTTP supports a **private** variant with a list of response field names, syntactically e.g.:
 
 ~~~http
 Cache-Control: private="Set-Cookie", max-age=60
 ~~~
 
-Ý nghĩa được chuẩn hóa là cho phép shared cache lưu phần response trong những điều kiện nhất định **sau khi loại trừ các header field được liệt kê**, thay vì cấm lưu toàn bộ representation. Nhưng dạng **qualified private** không được hỗ trợ nhất quán bởi mọi cache/proxy và rất dễ cấu hình sai.
+Its standardized meaning is to allow shared caches to store parts of the response under specific conditions **after stripping the listed header fields**, rather than forbidding storage of the entire representation. However, **qualified private** is not consistently supported across caches/proxies and is very error-prone.
 
-Đối với REST API cho nhiều client/CDN, **ưu tiên private không qualifier hoặc no-store** khi cần bảo vệ dữ liệu riêng; đừng dựa vào qualified private để bảo vệ thông tin nhạy cảm nếu chưa chứng minh được hỗ trợ end-to-end.
+For REST APIs serving diverse clients/CDNs, **prefer unqualified private or no-store** when protecting private data; do not rely on qualified private to safeguard sensitive data without verified end-to-end support.
 
-### 7.4. Có nên kết hợp public và private?
+### 7.4. Should public and private Be Combined?
 
-Không nên. Ví dụ:
+No. For example:
 
 ~~~http
 Cache-Control: public, private, max-age=60
 ~~~
 
-thể hiện hai ý định đối nghịch về shared storage. Tránh kiểu cấu hình này; thay bằng chính sách rõ ràng theo từng resource, sự kiện xác thực hoặc dạng representation.
+expresses two contradictory intents regarding shared storage. Avoid this configuration; instead set explicit policies per resource, authentication state, or representation form.
 
-## 8. Đặt bốn directive cạnh nhau trong những tình huống thực tế
+## 8. Comparing the Four Directives in Practical Scenarios
 
-| Response | Browser/private cache | CDN/shared cache | Nhận xét |
+| Response | Browser/Private Cache | CDN/Shared Cache | Commentary |
 |---|---|---|---|
-| **Cache-Control: max-age=60** | Có thể lưu/dùng trong 60s | Có thể lưu/dùng nếu các điều kiện khác cho phép | Không tự xử lý rủi ro theo người dùng |
-| **Cache-Control: s-maxage=300** | Không lấy 300s làm TTL riêng; có thể cần freshness khác | 300s nếu lưu/tái sử dụng được | Shared cache có chính sách freshness rõ |
-| **Cache-Control: public, max-age=60** | Có thể dùng 60s | Có thể dùng 60s | Phù hợp nội dung có thể chia sẻ |
-| **Cache-Control: public, max-age=60, s-maxage=300** | 60s theo tuổi response | 300s theo tuổi response | Age có thể khiến browser thấy stale ngay sau CDN hit |
-| **Cache-Control: private, max-age=60** | Có thể dùng 60s | Không được lưu toàn bộ response | Phù hợp một số dữ liệu riêng ít nhạy cảm |
-| **Cache-Control: private, no-cache** | Lưu nhưng phải xác minh trước khi dùng lại | Không được lưu | Cần phân biệt với no-store |
-| **Cache-Control: no-store** | Không được lưu | Không được lưu | Lựa chọn bảo vệ dữ liệu mạnh hơn |
+| **Cache-Control: max-age=60** | May store/use for 60s | May store/use if other conditions allow | Does not address per-user risk by itself |
+| **Cache-Control: s-maxage=300** | Does not adopt 300s as its own TTL; may need different freshness | 300s if storable/reusable | Shared cache has explicit freshness policy |
+| **Cache-Control: public, max-age=60** | May use 60s | May use 60s | Fits shareable content |
+| **Cache-Control: public, max-age=60, s-maxage=300** | 60s based on response age | 300s based on response age | Age may make browser see response as stale right after CDN hit |
+| **Cache-Control: private, max-age=60** | May use 60s | Must not store entire response | Fits low-sensitivity private data |
+| **Cache-Control: private, no-cache** | Stores, must verify before reuse | Must not store | Distinguish from no-store |
+| **Cache-Control: no-store** | Must not store | Must not store | Stronger data protection choice |
 
-Bảng mô tả **ý định theo chuẩn**, không khẳng định browser nào cũng bật cache, CDN nào cũng lưu, hay một response cụ thể chắc chắn đủ điều kiện reuse. Một response có thể không lưu được do phương thức, status, Authorization, Vary, policy khác hoặc do cache implementation không hỗ trợ.
+The table describes **standard intent**; it does not assert every browser enables caching, every CDN stores responses, or a given response is guaranteed eligible for reuse. A response might not be stored due to method, status, Authorization, Vary, other policies, or cache implementation limitations.
 
-### 8.1. Bốn cấu hình theo độ nhạy
+### 8.1. Four Configurations by Sensitivity
 
-**Nội dung công khai tương đối ổn định**
+**Relatively stable public content**
 
 ~~~http
 GET /v1/categories HTTP/1.1
@@ -381,7 +381,7 @@ Cache-Control: public, max-age=300, s-maxage=900
 Content-Type: application/json
 ~~~
 
-**Thông tin catalog cần browser làm mới nhanh hơn CDN**
+**Catalog info where browsers should refresh faster than the CDN**
 
 ~~~http
 GET /v1/products?category=camera HTTP/1.1
@@ -392,7 +392,7 @@ Vary: Accept-Language
 Content-Type: application/json
 ~~~
 
-**Tùy chọn cá nhân không quá nhạy cảm**
+**Low-sensitivity personal preferences**
 
 ~~~http
 GET /v1/me/display-preferences HTTP/1.1
@@ -403,7 +403,7 @@ Cache-Control: private, max-age=30
 Content-Type: application/json
 ~~~
 
-**Trạng thái giao dịch cá nhân**
+**Personal transaction status**
 
 ~~~http
 GET /v1/me/orders/o-918 HTTP/1.1
@@ -414,43 +414,43 @@ Cache-Control: no-store
 Content-Type: application/json
 ~~~
 
-Các response đầu vào/output chỉ là **minh họa phần header**; không phải thông điệp HTTP hoàn chỉnh để gửi qua dây. TTL đề xuất cần được nghiệp vụ duyệt và đo trong môi trường thực tế. Không sao chép các mức 30/180/300/900 giây sang một hệ thống khác mà chưa đánh giá stale-data budget.
+Input/output responses only **illustrate the headers**; they are not complete HTTP wire messages. Proposed TTLs must be approved by business stakeholders and measured in real environments. Never copy 30/180/300/900-second values to another system without evaluating its stale-data budget.
 
-## 9. no-cache, no-store, Expires, must-revalidate và Age có liên quan thế nào?
+## 9. How Do no-cache, no-store, Expires, must-revalidate, and Age Relate?
 
-Để hiểu bốn directive chính, cần phân biệt chúng với những cơ chế thường đi cùng.
+To fully grasp the four main directives, distinguish them from accompanying mechanisms.
 
-### 9.1. no-cache không có nghĩa không lưu
+### 9.1. no-cache Does Not Mean Do Not Store
 
 ~~~http
 Cache-Control: no-cache
 ~~~
 
-Theo ngữ nghĩa response, cache có thể **lưu** nhưng không được dùng bản đã lưu để đáp ứng request tiếp theo **nếu chưa xác minh thành công với origin**. Cách hiểu đúng là **revalidate before reuse**, không phải “bỏ hẳn cache”.
+Per response semantics, caches may **store** the response, but must not reuse the stored copy for subsequent requests **without successful validation with the origin**. The right reading is **revalidate before reuse**, not "skip caching altogether".
 
-Điều này có ích cho nội dung có thể dùng ETag để tránh truyền lại body lớn khi không thay đổi.
+This helps when using ETags to avoid re-transmitting large bodies when unchanged.
 
-### 9.2. no-store không đồng nghĩa xóa mọi dấu vết
+### 9.2. no-store Does Not Mean Erasing All Traces
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-Chỉ dẫn các HTTP cache tuân chuẩn không lưu dữ liệu thuộc phạm vi directive. Nhưng no-store **không phải một công nghệ xóa dữ liệu đã từng bị lưu trước đó**, không bảo đảm proxy sai chuẩn không giữ log, cũng không ngăn ứng dụng cố ý ghi dữ liệu ở database hoặc các storage khác.
+Instructs compliant HTTP caches not to store data covered by the directive. Yet no-store **is not a technology that wipes previously stored copies**, does not guarantee non-compliant proxies refrain from logging, and does not stop applications from intentionally writing data to databases or other stores.
 
-Nếu response chứa dữ liệu nhạy cảm, cần kiểm soát thêm **logging, analytics, browser storage riêng của ứng dụng, proxy và quyền truy cập**.
+For sensitive responses, also control **logging, analytics, app-managed browser storage, proxies, and access permissions**.
 
-### 9.3. must-revalidate và trường hợp stale
+### 9.3. must-revalidate and Stale Handling
 
 ~~~http
 Cache-Control: max-age=60, must-revalidate
 ~~~
 
-Sau khi stale, cache không được sử dụng response cũ để đáp ứng request mà chưa revalidation thành công theo quy tắc áp dụng. Điều này có thể khiến request thất bại khi origin không liên lạc được, thay vì phục vụ dữ liệu cũ.
+Once stale, a cache must not use the old response to fulfill requests without successful revalidation per applicable rules. This can cause requests to fail if the origin is unreachable, rather than serving stale data.
 
-**must-revalidate** là ràng buộc quan trọng cho trường hợp không được trả stale tùy ý. Đối với **shared cache**, **s-maxage** có tác dụng liên quan tới proxy-revalidate khi response stale. Tuy nhiên, khả năng phục vụ stale còn chịu các directive mở rộng hợp lệ và các ngoại lệ cụ thể; không mặc định mọi cache đều giống nhau.
+**must-revalidate** is an important constraint when stale responses must never be served arbitrarily. For **shared caches**, **s-maxage** carries proxy-revalidate-like semantics when stale. Still, stale serving depends on valid extension directives and specific exceptions; do not assume all caches behave identically.
 
-### 9.4. Expires và Date
+### 9.4. Expires and Date
 
 ~~~http
 HTTP/1.1 200 OK
@@ -458,30 +458,30 @@ Date: Wed, 18 Nov 2026 10:00:00 GMT
 Expires: Wed, 18 Nov 2026 10:05:00 GMT
 ~~~
 
-**Expires** chỉ thời điểm hết fresh bằng HTTP-date. Khi response có **max-age** hợp lệ, max-age thường được ưu tiên hơn Expires khi tính freshness; shared cache ưu tiên **s-maxage** khi có. Dùng delta-seconds thường rõ ràng hơn khi các hệ thống có đồng hồ khác nhau.
+**Expires** gives the freshness expiration time as an HTTP-date. When a response has a valid **max-age**, max-age generally takes precedence over Expires in freshness calculation; shared caches prioritize **s-maxage** when present. Delta-seconds are usually clearer when systems have differing clocks.
 
-### 9.5. Age và revalidation
+### 9.5. Age and Revalidation
 
-**Age** do cache trung gian cung cấp để thể hiện tuổi ước lượng của response. Khi cache revalidate thành công hoặc nhận response mới, các header và tuổi được cập nhật theo quy tắc HTTP. Không nên đo TTL chỉ bằng “bao lâu rồi kể từ lần browser nhận body” nếu có CDN đứng giữa.
+**Age** is provided by intermediate caches to represent the estimated age of the response. When a cache revalidates successfully or receives a new response, headers and age are updated per HTTP rules. Do not measure TTL simply as "how long since the browser received the body" if a CDN sits in between.
 
-### 9.6. Header request và response đều có Cache-Control
+### 9.6. Both Requests and Responses Can Carry Cache-Control
 
-| Ví dụ | Chiều | Ý nghĩa |
+| Example | Direction | Meaning |
 |---|---|---|
-| **Cache-Control: max-age=60** | Response | Freshness lifetime tối đa 60 giây |
-| **Cache-Control: max-age=0** | Request | Client chỉ chấp nhận response có độ tuổi phù hợp mức 0, thường cần xác minh |
-| **Cache-Control: no-cache** | Request | Yêu cầu cache xác minh lại trước khi đáp ứng bằng bản lưu |
-| **Cache-Control: no-store** | Request | Chỉ dẫn cache không lưu request và response tương ứng |
-| **Cache-Control: private** | Response | Shared cache không lưu response nguyên vẹn |
-| **Cache-Control: s-maxage=300** | Response | Shared cache có lifetime riêng 300 giây |
+| **Cache-Control: max-age=60** | Response | Freshness lifetime of at most 60 seconds |
+| **Cache-Control: max-age=0** | Request | Client only accepts responses meeting age 0, typically requiring validation |
+| **Cache-Control: no-cache** | Request | Asks cache to revalidate stored copy before using it |
+| **Cache-Control: no-store** | Request | Instructs cache not to store request and corresponding response |
+| **Cache-Control: private** | Response | Shared caches must not store complete response |
+| **Cache-Control: s-maxage=300** | Response | Shared caches have a 300-second lifetime |
 
-**Không dùng request Cache-Control để thay thế chính sách của origin**. Ví dụ một SPA gửi request no-store không có nghĩa API backend đã cấu hình response an toàn cho mọi client khác. Origin cần trả header response phù hợp với bản chất dữ liệu.
+**Never use request Cache-Control as a substitute for origin policies.** For instance, an SPA sending no-store requests does not mean the backend API exposes safe responses to all other clients. The origin must return response headers matching the data's nature.
 
-## 10. Revalidation: ETag, If-None-Match và 304 Not Modified
+## 10. Revalidation: ETag, If-None-Match, and 304 Not Modified
 
-Một response hết thời gian fresh không nhất thiết phải tải lại toàn bộ JSON. HTTP cho phép cache **xác minh bản đang có còn phù hợp** với origin thông qua validator như **ETag** hoặc **Last-Modified**.
+A response whose freshness expired does not necessarily require re-downloading the entire JSON. HTTP allows caches to **verify whether their held copy is still valid** with the origin via validators such as **ETag** or **Last-Modified**.
 
-### 10.1. Vòng đời một GET có ETag
+### 10.1. Lifecycle of a GET with ETag
 
 ~~~mermaid
 sequenceDiagram
@@ -492,16 +492,16 @@ sequenceDiagram
     E->>O: GET /v1/products/p-42
     O-->>E: 200 + ETag "product-v7" + max-age=60
     E-->>C: 200 + ETag + Cache-Control
-    Note over C,E: Bản response trở thành stale theo freshness policy
+    Note over C,E: Response becomes stale per freshness policy
     C->>E: GET /v1/products/p-42 (conditional)
     E->>O: If-None-Match: "product-v7"
     O-->>E: 304 Not Modified
-    E-->>C: Reuse representation theo chính sách được cập nhật
+    E-->>C: Reuse representation per updated policy
 ~~~
 
-Sơ đồ rút gọn: một browser và CDN có thể thực hiện revalidation ở các tầng khác nhau; không phải lúc nào cả hai cũng gửi conditional request đến origin. Khi server trả 304 cho một conditional request đúng, nó cho biết representation liên quan **không thay đổi theo validator**, để cache có thể cập nhật stored response theo các quy tắc của HTTP caching.
+Simplified diagram: a browser and a CDN may perform revalidation at different tiers; both do not always send conditional requests to the origin. When the server returns 304 to a valid conditional request, it indicates the relevant representation **has not changed according to the validator**, allowing the cache to update its stored response per HTTP caching rules.
 
-Một trao đổi HTTP điển hình:
+Typical HTTP exchange:
 
 ~~~http
 GET /v1/products/p-42 HTTP/1.1
@@ -519,47 +519,47 @@ Vary: Accept-Language
 
 ~~~
 
-**304 không có response content**. Cache có thể kết hợp metadata mới với representation đã lưu để trả cho ứng dụng mà không tải lại toàn bộ body. Nếu chưa có bản lưu phù hợp, 304 tự nó không phải một bản JSON sản phẩm để client hiển thị.
+**304 has no response content.** The cache can merge updated metadata with the stored representation to respond to the application without re-downloading the full body. Without a matching stored copy, 304 alone is not a product JSON payload a client can display.
 
-### 10.2. Strong ETag và weak ETag
+### 10.2. Strong ETag vs. Weak ETag
 
-- **Strong ETag** như **"product-v7"** phù hợp với xác minh có yêu cầu mạnh về thay đổi byte representation.
-- **Weak ETag** như **W/"product-v7"** cho phép so sánh yếu cho các biểu diễn được xem là tương đương về mặt ngữ nghĩa trong điều kiện áp dụng.
-- **If-None-Match** trong conditional GET áp dụng phép so sánh yếu theo HTTP; **If-Match** trong điều kiện ghi thường dùng so sánh mạnh.
+- **Strong ETag** like `"product-v7"` suits validations requiring strict byte-level representation change detection.
+- **Weak ETag** like `W/"product-v7"` allows weak comparison for representations considered semantically equivalent under applicable conditions.
+- **If-None-Match** in conditional GET applies weak comparison per HTTP; **If-Match** in write preconditions typically uses strong comparison.
 
-Nếu ứng dụng dùng ETag để điều kiện cập nhật resource, không nên tái sử dụng một weak validator như một cơ chế bảo vệ optimistic locking mạnh mà không hiểu đúng điều kiện HTTP. Cache validation và concurrency control là hai use case liên quan nhưng khác mục tiêu.
+If an application uses ETags for conditional resource updates, do not reuse a weak validator as strong optimistic locking protection without understanding HTTP requirements. Cache validation and concurrency control are related use cases with different goals.
 
-### 10.3. ETag phải tương ứng với variant
+### 10.3. ETag Must Correspond to the Variant
 
-Giả sử JSON sản phẩm thay đổi theo **Accept-Language**:
+Suppose product JSON varies by **Accept-Language**:
 
 ~~~http
 Vary: Accept-Language
 ~~~
 
-Nếu tiếng Việt và tiếng Anh tạo ra các byte representation khác nhau, thiết kế ETag phải phù hợp với **biểu diễn được chọn** và quy tắc validator, tránh báo “không thay đổi” cho một variant thực tế khác.
+If Vietnamese and English yield different byte representations, ETag design must reflect the **selected representation** and validator rules, avoiding falsely reporting "unchanged" for a different variant.
 
-Nếu origin cũng nén payload theo Accept-Encoding, cache có thể lưu nhiều phiên bản mã hóa nội dung. Tạo ETag và xử lý revalidation phải phù hợp với từng biểu diễn/encoding; không suy một version database duy nhất luôn đủ để làm strong ETag cho mọi dạng byte trên dây.
+If the origin also compresses payloads per Accept-Encoding, caches may store multiple content-coded versions. ETag generation and revalidation must align with each representation/encoding; do not assume a single database version always suffices as a strong ETag for all wire byte variants.
 
-### 10.4. max-age không thay thế invalidation
+### 10.4. max-age Does Not Replace Invalidation
 
-Khi cập nhật sản phẩm, có một số chiến lược:
+When updating a product, several strategies exist:
 
-1. **TTL ngắn:** chấp nhận dữ liệu cũ trong một cửa sổ nhỏ rồi kiểm tra lại.
-2. **Revalidation:** dùng ETag/Last-Modified để tránh tải lại body khi chưa thay đổi.
-3. **Purge/invalidate CDN:** chủ động loại bỏ entry theo URL/surrogate key/tag khi nội dung đổi, tùy khả năng nhà cung cấp.
-4. **Versioned URI:** nội dung bất biến như ảnh được phát hành dưới URI có hash/version để cache lâu mà không cần purge từng file.
-5. **Không cache:** cho trạng thái giao dịch hoặc dữ liệu yêu cầu tính mới nghiêm ngặt.
+1. **Short TTL:** tolerate stale data for a small window then revalidate.
+2. **Revalidation:** use ETag/Last-Modified to avoid re-transmitting bodies when unchanged.
+3. **CDN Purge/invalidate:** proactively remove entries by URL/surrogate key/tag upon changes, depending on provider features.
+4. **Versioned URI:** immutable content such as images published under hashed/versioned URIs allows long caching without per-file purging.
+5. **No caching:** for transaction state or data requiring strict freshness.
 
-Mỗi cách có đánh đổi giữa độ mới, chi phí origin, băng thông, độ phức tạp và tính sẵn sàng khi mất kết nối. Đừng tuyên bố ETag khiến dữ liệu luôn mới: cache còn fresh **có thể không hỏi origin**.
+Each involves trade-offs across freshness, origin cost, bandwidth, complexity, and availability during outages. Never claim ETag keeps data always fresh: caches that are still fresh **may not query the origin at all**.
 
-## 11. Vary, cache key và an toàn dữ liệu
+## 11. Vary, Cache Keys, and Data Safety
 
-Trong REST API, nhiều response là **biểu diễn theo ngữ cảnh**. Một URI có thể trả dữ liệu khác nhau do request header, quyền, locale hoặc điều kiện khác. Đây là nguồn lỗi nguy hiểm khi dùng shared cache.
+In REST APIs, many responses are **context-dependent representations**. A single URI can return different data based on request headers, permissions, locale, or other conditions. This is a dangerous source of bugs when using shared caches.
 
-### 11.1. Vary với nội dung theo ngôn ngữ
+### 11.1. Vary for Localized Content
 
-Hai request tới cùng URI:
+Two requests to the same URI:
 
 ~~~http
 GET /v1/products/p-42 HTTP/1.1
@@ -573,20 +573,20 @@ Host: api.example.test
 Accept-Language: en
 ~~~
 
-Nếu response khác nhau theo ngôn ngữ, có thể trả:
+If the response differs by language, return:
 
 ~~~http
 Cache-Control: public, max-age=120, s-maxage=600
 Vary: Accept-Language
 ~~~
 
-**Vary** giúp cache tuân chuẩn phân biệt request chọn các representation khác nhau. Bỏ Vary có thể khiến client tiếng Anh nhận JSON tên sản phẩm tiếng Việt hoặc ngược lại.
+**Vary** helps compliant caches distinguish requests that select different representations. Omitting Vary can cause English clients to receive JSON with Vietnamese product names, or vice versa.
 
-Nếu client đổi **Accept: application/hal+json** sang **Accept: application/json** và server có hai biểu diễn khác nhau, cần xem xét **Vary: Accept**. Nếu response có encoding khác theo Accept-Encoding, cache/intermediary cũng cần quản lý variant đúng. Không thêm Vary cho mọi header tùy tiện, vì có thể làm **phân mảnh cache** và giảm hit ratio.
+If a client switches from **Accept: application/hal+json** to **Accept: application/json** and the server produces two distinct representations, consider **Vary: Accept**. If responses vary in encoding by Accept-Encoding, caches/intermediaries must also manage variants properly. Do not arbitrarily add Vary for every header, as it causes **cache fragmentation** and lowers hit ratios.
 
-### 11.2. Phân biệt cache key với authorization
+### 11.2. Separating Cache Keys from Authorization
 
-Một shared cache có thể bị cấu hình bỏ qua **Cookie, Authorization, tenant header hoặc query filter**. Khi đó:
+A shared cache might be configured to ignore **Cookie, Authorization, tenant headers, or query filters**. In that case:
 
 ~~~http
 GET /v1/reports/current HTTP/1.1
@@ -594,7 +594,7 @@ Host: api.example.test
 Authorization: Bearer token-for-tenant-A
 ~~~
 
-và:
+and:
 
 ~~~http
 GET /v1/reports/current HTTP/1.1
@@ -602,13 +602,13 @@ Host: api.example.test
 Authorization: Bearer token-for-tenant-B
 ~~~
 
-có **cùng URI** nhưng dữ liệu không được chia sẻ. Gửi **Cache-Control: public** ở response từ endpoint này có thể vô cùng nguy hiểm. Với dữ liệu tenant/user, ưu tiên **private** hoặc **no-store** theo mức nhạy cảm, và không tin rằng một Vary tùy chỉnh chắc chắn tạo ra cô lập an toàn trên mọi CDN.
+have the **same URI**, yet data must never be shared. Sending **Cache-Control: public** on responses from this endpoint can be extremely dangerous. For tenant/user data, prefer **private** or **no-store** based on sensitivity, and do not assume a custom Vary guarantees safe isolation across every CDN.
 
-**Nguyên tắc bảo mật:** nếu chưa chứng minh được shared cache không bao giờ phục vụ nội dung của tenant A cho tenant B, **không bật public caching** cho tài nguyên chứa dữ liệu tenant riêng.
+**Security principle:** unless you have proven the shared cache can never serve tenant A's content to tenant B, **do not enable public caching** on resources containing tenant-private data.
 
-### 11.3. Cookie và Set-Cookie
+### 11.3. Cookie and Set-Cookie
 
-Một origin có thể trả:
+An origin might return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -616,84 +616,84 @@ Set-Cookie: session=...; Secure; HttpOnly
 Cache-Control: public, max-age=300
 ~~~
 
-Cấu hình này cần được review kỹ. **Set-Cookie không tự cấm mọi cache lưu response** theo các quy tắc chung; không được dựa vào sự tồn tại của Set-Cookie như hàng rào bảo vệ dữ liệu cá nhân. Một số CDN có policy đặc biệt để không cache khi thấy Set-Cookie; đó là **hành vi sản phẩm/cấu hình**, cần kiểm tra, không phải thứ tự động được RFC đảm bảo trong mọi trường hợp.
+This configuration requires careful review. **Set-Cookie does not automatically forbid all caches from storing a response** under general rules; do not rely on the presence of Set-Cookie as a protective barrier for personal data. Some CDNs have specific policies to skip caching when Set-Cookie is seen; that is **product/configuration behavior** to verify, not a universal RFC guarantee in every case.
 
-Đối với API cookie-based authentication, thường an toàn hơn khi trả **no-store** cho dữ liệu riêng hoặc tách **API public thực sự** khỏi những endpoint phản hồi theo session.
+For APIs with cookie-based authentication, it is usually safer to return **no-store** for private data or separate **genuinely public APIs** from session-dependent endpoints.
 
-### 11.4. Query string và dữ liệu nhạy cảm
+### 11.4. Query Strings and Sensitive Data
 
-Query là một phần của target URI và thường tham gia cache key, nhưng **URI có thể hiện trong log, history, analytics và monitoring**. Không đưa access token hoặc thông tin nhạy cảm lên query chỉ vì muốn CDN cache theo URI. Dùng **Authorization** và một chính sách lưu trữ phù hợp.
+Queries are part of the target URI and generally participate in cache keys, yet **URIs appear in logs, history, analytics, and monitoring**. Never place access tokens or sensitive details in query parameters just to make CDN caching by URI easier. Use **Authorization** and an appropriate storage policy.
 
-Nếu API lọc sản phẩm bằng query bình thường, cần cấu hình CDN giữ đúng tham số ảnh hưởng nội dung. Ví dụ bỏ **storeId** khỏi key nhưng giá/tồn khác theo store sẽ tạo sai lệch dù endpoint về lý thuyết là public.
+When an API filters products using normal queries, configure the CDN to include all content-affecting parameters. For example, excluding `storeId` from the key when prices/inventory differ per store causes mismatches even if the endpoint is nominally public.
 
-### 11.5. Lỗi cache poisoning và cache deception
+### 11.5. Cache Poisoning and Cache Deception Flaws
 
-Một số pattern rủi ro:
+Risky patterns:
 
-- Origin sinh response dựa trên request header **X-Store-ID**, CDN không đưa header vào cache key.
-- Client đưa một header không được kiểm soát khiến origin thay body, nhưng CDN cache phản hồi đó rồi phát cho người khác.
-- API trả HTML/JSON riêng ở path trông như tài nguyên tĩnh, CDN bị cấu hình cache theo phần mở rộng file.
-- Shared cache giữ response lỗi hoặc redirect theo policy không phù hợp.
+- Origin generates responses using an `X-Store-ID` request header, while the CDN omits that header from the cache key.
+- A client injects an unchecked header causing the origin to alter the body, and the CDN caches that response and serves it to others.
+- An API returns private HTML/JSON at a path resembling a static asset, and the CDN caches by file extension.
+- A shared cache retains error responses or redirects under inappropriate policies.
 
-Để phòng ngừa: xác định **nguồn tạo sự khác biệt của response**, kiểm soát key/Vary, hạn chế nội dung tùy biến dựa trên input không tin cậy và kiểm thử **hai người dùng, hai tenant, hai locale, hai store** liên tiếp qua cùng cache.
+To prevent these: identify **every source of response variation**, control keys/Vary, limit content customization from untrusted inputs, and test **two users, two tenants, two locales, and two stores** back-to-back through the same cache.
 
-### 11.6. Response có Authorization: kiểm tra cả điều kiện lưu lẫn tái sử dụng
+### 11.6. Responses with Authorization: Check Both Storage and Reuse Conditions
 
-Một request có Authorization chịu hạn chế đặc biệt ở shared cache theo RFC. Các directive như **public/s-maxage/must-revalidate** có thể là những điều kiện cho phép storage/reuse trong phạm vi chuẩn; nhưng điều đó **không đảm bảo ứng dụng an toàn**. Hãy hỏi:
+A request with Authorization faces special restrictions at shared caches under the RFC. Directives such as **public/s-maxage/must-revalidate** can enable storage/reuse within standard bounds; however, that **does not guarantee application safety**. Ask:
 
-1. Nội dung có thật sự giống nhau với mọi người được phép đi tới URI đó không?
-2. Những header/request attribute nào chọn representation?
-3. CDN được cấu hình route/key/vary như thế nào?
-4. Có bước kiểm soát quyền nào diễn ra **trước hoặc sau cache lookup**?
-5. Khi user bị thu hồi quyền hoặc đổi tenant, bản cache cũ còn có thể được phục vụ không?
+1. Is the content genuinely identical for everyone authorized to hit that URI?
+2. Which headers/request attributes select the representation?
+3. How are CDN routes/keys/Vary configured?
+4. Do any authorization checks happen **before or after cache lookup**?
+5. When a user loses permissions or switches tenants, can an old cached copy still be served?
 
-Nếu không trả lời được, dùng **private/no-store** thay vì tối ưu hit ratio bằng public.
+If you cannot answer with certainty, use **private/no-store** instead of optimizing hit ratio with `public`.
 
-## 12. Thiết kế caching theo tài nguyên và yêu cầu nghiệp vụ
+## 12. Designing Caching by Resource and Business Requirements
 
-Không nên đặt một header Cache-Control toàn cục giống nhau cho mọi controller. Hãy phân loại theo **tính chia sẻ, tốc độ thay đổi, hậu quả của dữ liệu cũ và quyền**.
+Do not apply a single global Cache-Control header across every controller. Classify by **shareability, rate of change, cost of staleness, and permissions**.
 
-| Resource | Yêu cầu điển hình | Chính sách bắt đầu để thảo luận | Lưu ý |
+| Resource | Typical Requirements | Starting Policy to Discuss | Notes |
 |---|---|---|---|
-| **GET /v1/categories** | Công khai, thay đổi ít | public, max-age=300, s-maxage=900 | Có thể purge khi thay menu lớn |
-| **GET /v1/products/{id}** | Công khai nhưng giá/tồn thay đổi | public, max-age=30, s-maxage=120 | Chỉ khi nội dung thật sự chia sẻ được; checkout kiểm tra lại |
-| **GET /v1/products?category=...** | Danh sách công khai, filter theo URI | public, max-age=60, s-maxage=300 | CDN key bao gồm filter cần thiết; Vary khi có locale |
-| **GET /v1/me/display-preferences** | Dữ liệu riêng, ít nhạy cảm | private, max-age=30 | Đánh giá thiết bị dùng chung và chính sách logout |
-| **GET /v1/me/orders/{id}** | Trạng thái đơn của một khách | no-store | Tránh lưu thông tin cá nhân/giao dịch ngoài ý muốn |
-| **GET /v1/payments/{id}** | Thông tin thanh toán nhạy cảm | no-store | Không đưa token/card data vào payload |
-| **GET /assets/app.hash.js** | Tài nguyên đã version hóa theo nội dung | public, max-age=31536000, immutable | Đổi nội dung thì đổi URI/hash; kiểm tra quy trình deploy |
-| **GET /v1/inventory/current** | Dữ liệu tồn có tính thời điểm | TTL rất ngắn hoặc no-store | Phải xác định sai lệch chấp nhận được |
-| **POST /v1/orders** | Tạo giao dịch | Không dùng public caching cho response nghiệp vụ | Idempotency, location/status và tính đúng đơn quan trọng hơn hit ratio |
+| **GET /v1/categories** | Public, changes infrequently | public, max-age=300, s-maxage=900 | Can purge on major menu updates |
+| **GET /v1/products/{id}** | Public, price/stock change | public, max-age=30, s-maxage=120 | Only if truly shareable; checkout re-verifies |
+| **GET /v1/products?category=...** | Public list, filtered by URI | public, max-age=60, s-maxage=300 | CDN key includes required filters; Vary if localized |
+| **GET /v1/me/display-preferences** | Private data, low sensitivity | private, max-age=30 | Evaluate shared devices and logout policy |
+| **GET /v1/me/orders/{id}** | Single customer's order state | no-store | Prevent unintended personal/transaction storage |
+| **GET /v1/payments/{id}** | Sensitive payment info | no-store | Keep tokens/card data out of payloads |
+| **GET /assets/app.hash.js** | Content-versioned resource | public, max-age=31536000, immutable | Content change changes URI/hash; verify deploy process |
+| **GET /v1/inventory/current** | Point-in-time stock data | Very short TTL or no-store | Must define acceptable discrepancy |
+| **POST /v1/orders** | Transaction creation | Do not use public caching for business response | Idempotency, location/status, and order accuracy outweigh hit ratio |
 
-Mỗi hàng là **mẫu kiến trúc**, không phải cấu hình mặc định đúng mọi nơi. Ví dụ **GET /v1/products/{id}** sẽ không phù hợp public nếu giá phụ thuộc nhóm khách hàng hoặc có chiết khấu riêng. **immutable** là directive mở rộng được nhiều cache hỗ trợ cho tài nguyên versioned; nó không làm các byte trong một URI tự trở nên bất biến nếu nhóm triển khai vẫn ghi đè nội dung cũ.
+Each row is an **architectural pattern**, not a universally right default. For instance, **GET /v1/products/{id}** is unsuitable for `public` if prices depend on customer tiers or personalized discounts. **immutable** is an extension directive supported by many caches for versioned assets; it does not make bytes at a URI immutable if the deployment team overwrites old content in place.
 
-### 12.1. Chia response công khai và response cá nhân
+### 12.1. Splitting Public and Personal Responses
 
-Nếu trang sản phẩm gồm tên/ảnh public và thông tin như **đã lưu yêu thích**, **giá cá nhân**, **khả năng mua theo tài khoản**, nên cân nhắc:
+If a product page displays public name/images alongside **favorited state**, **personal price**, or **account eligibility**, consider:
 
-- Endpoint public catalog có thể được chia sẻ qua CDN.
-- Endpoint user-specific như **/v1/me/favorites** trả private/no-store.
-- Frontend kết hợp hai nguồn dữ liệu sau khi đã xác thực.
+- A public catalog endpoint shared via CDN.
+- A user-specific endpoint like **/v1/me/favorites** returning private/no-store.
+- The frontend combining both sources once authenticated.
 
-Thiết kế này có thể tăng số request, nhưng giúp **phân tách trust boundary** và tăng cache hit cho phần thực sự chia sẻ được. Nếu gộp tất cả vào một response phụ thuộc người dùng rồi đánh dấu public, nguy cơ rò dữ liệu tăng rất mạnh.
+This design may increase request count, yet it **separates trust boundaries** and raises cache hits for genuinely shareable data. Combining everything into a single user-dependent response and marking it `public` sharply increases leak risk.
 
-### 12.2. Cache không là nguồn dữ liệu chuẩn cho giao dịch
+### 12.2. Caches Are Not the Authoritative Source for Transactions
 
-Catalog có thể phục vụ giá 30 giây trước; API checkout phải xác minh giá, khuyến mãi và tồn theo quy tắc nghiệp vụ. **Cache hit** là thành công của tối ưu hiệu năng, không là bằng chứng dữ liệu đủ mới để commit một giao dịch.
+The catalog may serve prices from 30 seconds ago; the checkout API must verify price, promotions, and inventory per business rules. A **cache hit** is a performance optimization win, not proof that data is fresh enough to commit a transaction.
 
-Với thao tác ghi, HTTP caching của response không thay thế transaction, idempotency, optimistic locking hoặc kiểm soát cạnh tranh. Cần phân biệt cache response GET với **application/data cache** như Redis cho các object nghiệp vụ: hai lớp có chính sách và rủi ro nhất quán khác nhau.
+For write operations, HTTP response caching does not replace transactions, idempotency, optimistic locking, or concurrency control. Distinguish GET response caching from **application/data caching** like Redis for business objects: the two layers have distinct policies and consistency risks.
 
-### 12.3. private cache không nhất thiết tách riêng từng tài khoản trong cùng browser
+### 12.3. Private Caches Do Not Automatically Isolate Multiple Accounts in One Browser
 
-Một điểm tinh tế: **private cache theo HTTP** thường có nghĩa cache dành riêng cho một user agent/ngữ cảnh riêng, **không mặc định có namespace an toàn cho mỗi lần đăng nhập**. Nếu hai tài khoản dùng cùng một browser profile lần lượt, một URL cố định như **/v1/me/display-preferences** có nguy cơ gặp dữ liệu cũ nếu cache và xác thực không được phối hợp đúng.
+A subtle point: an HTTP **private cache** generally means a cache dedicated to a single user agent/context, **not automatically safely namespaced per login session**. If two accounts use the same browser profile sequentially, a fixed URL such as `/v1/me/display-preferences` risks seeing old data if caching and authentication are not coordinated.
 
-Vì vậy, trong các luồng đăng nhập/đăng xuất hoặc chuyển tài khoản, cần đánh giá **đổi identity, cache partitioning, cache invalidation, Vary và no-store**. Với dữ liệu cá nhân quan trọng, **no-store** thường dễ bảo đảm tính riêng tư hơn **private, max-age=30**.
+Therefore, in login/logout or account-switching flows, evaluate **identity changes, cache partitioning, cache invalidation, Vary, and no-store**. For important personal data, **no-store** is generally easier to enforce privacy with than `private, max-age=30`.
 
-## 13. Java/Spring Boot: trả Cache-Control theo loại resource
+## 13. Java/Spring Boot: Returning Cache-Control by Resource Type
 
-Spring Web MVC cho phép đặt header Cache-Control bằng **ResponseEntity** và lớp hỗ trợ **CacheControl**. Ví dụ sử dụng Spring Framework 6/Spring Boot 3 và Java 17, tập trung vào response headers. Các lớp service là dependency minh họa và cần được hiện thực trong dự án thật.
+Spring Web MVC allows setting Cache-Control headers using **ResponseEntity** and the **CacheControl** builder. Examples use Spring Framework 6/Spring Boot 3 and Java 17, focusing on response headers. Service classes are illustrative dependencies to be implemented in a real project.
 
-### 13.1. Một endpoint catalog có thể được chia sẻ
+### 13.1. A Shareable Catalog Endpoint
 
 ~~~java
 import java.time.Duration;
@@ -728,7 +728,7 @@ class CatalogController {
             @RequestParam(required = false) String category,
             Locale locale) {
 
-        // BẮT BUỘC: kết quả này không chứa dữ liệu theo tài khoản.
+        // REQUIRED: this result contains no account-specific data.
         CatalogPage page = catalog.listPublicProducts(category, locale);
 
         CacheControl policy = CacheControl
@@ -747,7 +747,7 @@ class CatalogController {
 }
 ~~~
 
-Với response thành công, mục tiêu là tạo header tương đương:
+On a successful response, the aim is to emit headers equivalent to:
 
 ~~~http
 Cache-Control: max-age=60, s-maxage=300, public
@@ -756,21 +756,21 @@ ETag: W/"catalog-v17-vi"
 Content-Type: application/json
 ~~~
 
-Thứ tự directive trong Cache-Control có thể khác mà không làm đổi ý nghĩa; **đừng viết test đòi đúng một thứ tự chuỗi cố định** nếu muốn kiểm tra semantics.
+Directive ordering inside Cache-Control can vary without changing meaning; **do not write tests demanding a fixed string order** when verifying semantics.
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- **maxAge** chọn freshness cho các cache nói chung; **sMaxAge** thay freshness ở shared cache.
-- **cachePublic()** chỉ phù hợp vì service trả danh sách **không phụ thuộc tài khoản/tenant**.
-- **varyBy(Accept-Language)** cần vì tên sản phẩm ở ví dụ phụ thuộc locale.
-- **ETag** ở ví dụ dùng **weak validator** cùng phiên bản dữ liệu và locale, tránh dùng một strong ETag chung cho các representation khác nhau. **versionTag** phải được quản lý để thay đổi khi nội dung tương ứng đổi.
-- **category** là query parameter: CDN phải dùng những query filter ảnh hưởng response trong cache key hiệu dụng.
+- **maxAge** sets freshness for caches in general; **sMaxAge** alters freshness at shared caches.
+- **cachePublic()** is appropriate only because the service returns a list **independent of account/tenant**.
+- **varyBy(Accept-Language)** is needed because product names here depend on locale.
+- **ETag** uses a **weak validator** combining data version and locale, avoiding a single shared strong ETag across distinct representations. **versionTag** must be managed to change when corresponding content changes.
+- **category** is a query parameter: the CDN must include content-affecting query filters in its effective cache key.
 
-Trong thực tế, cần kiểm tra phiên bản Spring và cấu hình message converters để xác nhận xử lý conditional GET/304, encoding và ETag đúng. Không giả định chỉ gắn ETag sẽ tối ưu được mọi trường hợp request; hãy thêm integration tests.
+In practice, verify your Spring version and message converter configuration to confirm proper conditional GET/304, encoding, and ETag handling. Do not assume merely attaching an ETag optimizes every request case; add integration tests.
 
-Mã này minh họa **header response và hợp đồng cache**, chưa triển khai xác thực, quyền, validation, pagination, DB, exception mapping, metric và CDN. Nếu thêm các biến thể ngôn ngữ/encoding khác, cần thiết kế validator phù hợp với từng biểu diễn thực.
+This code illustrates **response headers and cache contracts**, without implementing authentication, authorization, validation, pagination, DB, exception mapping, metrics, or CDN config. If additional language/encoding variants exist, design validators matching each actual representation.
 
-### 13.2. Một resource riêng có thể lưu ngắn hạn ở browser
+### 13.2. A Private Resource Suitable for Short-Term Browser Storage
 
 ~~~java
 import java.time.Duration;
@@ -804,15 +804,15 @@ class PreferencesController {
 }
 ~~~
 
-Header mong muốn:
+Intended header:
 
 ~~~http
 Cache-Control: max-age=30, private
 ~~~
 
-Đây chỉ phù hợp khi product/security **chấp nhận việc browser HTTP cache lưu preferences tạm thời** và đã xử lý an toàn tình huống đổi tài khoản trong cùng user agent. Không áp dụng cho token, số dư, hồ sơ y tế, thông tin nhạy cảm hoặc giao dịch cần tính mới chặt chẽ.
+This is appropriate only when product/security **accepts temporary browser HTTP cache storage of preferences** and safely handles account switching within the same user agent. Never apply it to tokens, balances, medical records, sensitive info, or transactions needing strict freshness.
 
-### 13.3. Resource nhạy cảm không được HTTP cache lưu
+### 13.3. A Sensitive Resource That HTTP Caches Must Not Store
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -843,82 +843,82 @@ class OrdersController {
 }
 ~~~
 
-Lớp **OrdersService** phải thực sự kiểm tra quyền trên đơn hàng. **no-store không phải cơ chế phân quyền**: một API trả nhầm đơn cho người gọi trái phép vẫn là lỗ hổng dù response không được cache.
+**OrdersService** must actually enforce order permissions. **no-store is not an authorization mechanism**: an API returning the wrong order to an unauthorized caller remains a vulnerability even if the response is uncached.
 
-### 13.4. Vì sao không nên cấu hình một header chung cho mọi endpoint?
+### 13.4. Why Should You Not Set One Global Header for Every Endpoint?
 
-Giả sử thêm filter toàn ứng dụng:
+Suppose an application-wide filter adds:
 
 ~~~text
 Cache-Control: public, max-age=600
 ~~~
 
-Nếu filter chạy cả với **/v1/me/orders** hoặc trang quản trị, nó có thể mở đường cho shared cache lưu dữ liệu cá nhân. Ngược lại, đặt **no-store** cho tất cả asset static, catalog và nội dung không nhạy cảm sẽ giảm cache hit và tăng tải origin.
+If that filter runs on `/v1/me/orders` or admin pages, it may open the door for shared caches to store personal data. Conversely, setting **no-store** across all static assets, catalogs, and non-sensitive content reduces cache hits and increases origin load.
 
-Trong dự án thật, chọn **policy theo route/resource/data classification**, dùng default an toàn cho API nhạy cảm và danh sách cho phép cache công khai rõ ràng. Kết hợp kiểm thử response cuối cùng sau khi mọi filter, interceptor, proxy và CDN đã thêm hoặc sửa header.
+In real projects, choose **policies by route/resource/data classification**, using a safe default for sensitive APIs and an explicit allowlist for public caching. Combine with tests checking final responses after all filters, interceptors, proxies, and CDNs have added or modified headers.
 
-### 13.5. ETag trong Spring và dữ liệu đã cá nhân hóa
+### 13.5. ETags in Spring and Personalized Data
 
-Đừng tạo strong ETag chỉ từ **database version** khi response có dữ liệu khác theo locale, quyền, giá nhóm khách hoặc encoding. Validator phải phản ánh biểu diễn mà nó xác minh. Nếu không thể tính ETag đúng hoặc chi phí lớn, có thể **không dùng ETag** cho endpoint đó; một chiến lược cache đơn giản nhưng chính xác tốt hơn một validator sai.
+Never build a strong ETag solely from a **database version** when the response varies by locale, permissions, customer-tier pricing, or encoding. Validators must reflect the representation they validate. If computing an accurate ETag is impossible or too costly, **omit the ETag** for that endpoint; a simple accurate caching strategy beats a broken validator.
 
-Khi dùng ETag cho dữ liệu cá nhân, vẫn cần chính sách **private/no-store** phù hợp; ETag không biến dữ liệu có quyền truy cập thành tài nguyên công khai.
+When using ETags on personal data, appropriate **private/no-store** policies are still required; an ETag does not turn permission-gated data into a public resource.
 
-## 14. CDN, reverse proxy và API gateway có thể thay đổi kết quả
+## 14. CDNs, Reverse Proxies, and API Gateways Can Alter Results
 
-Ngay cả khi controller phát Cache-Control chính xác, đường đi production còn có nhiều cấu hình:
+Even when controllers emit exact Cache-Control headers, production paths have many layers of configuration:
 
-- CDN chỉ cache GET/HEAD, có thể giới hạn status hoặc content type được lưu.
-- CDN có thể được cấu hình **ignore origin Cache-Control** hoặc đặt edge TTL riêng.
-- API gateway có thể chèn/ghi đè Vary, Cache-Control hoặc loại header trong một policy.
-- Reverse proxy có thể cache theo URL nhưng bỏ query, cookie hoặc header cần thiết.
-- Một số CDN có lựa chọn cache responses có Authorization hoặc bỏ qua Set-Cookie; cần xem đúng chính sách.
-- Browser có thể giữ response trong các cơ chế khác nhau; service worker/app cache không nhất thiết tuân HTTP cache mặc định nếu code của app chủ động lưu dữ liệu.
+- CDNs generally cache only GET/HEAD and may restrict cacheable statuses or content types.
+- CDNs may be configured to **ignore origin Cache-Control** or enforce custom edge TTLs.
+- API gateways may inject/override Vary, Cache-Control, or strip headers in a policy.
+- Reverse proxies may cache by URL while dropping needed queries, cookies, or headers.
+- Some CDNs have options to cache responses with Authorization or ignore Set-Cookie; check exact policies.
+- Browsers retain responses across different mechanisms; service workers/app caches do not necessarily obey default HTTP caching if app code explicitly persists data.
 
-Do đó, khi bật cache, phải có **bản đồ đường request** từ client đến origin và xác định nơi nào lưu response thực sự.
+Therefore, when enabling caching, draw a **request path map** from client to origin and identify where responses are actually stored.
 
-### 14.1. Một checklist cấu hình CDN cho catalog
+### 14.1. A CDN Configuration Checklist for Catalogs
 
-| Mục | Câu hỏi cần xác minh |
+| Item | Question to Verify |
 |---|---|
-| **Cacheable routes** | Chỉ cho phép các route danh mục/asset được phê duyệt hay bật cả /v1/me? |
-| **Cache key** | Có bao gồm path, query filter, host, locale/variant cần thiết? |
-| **Authorization** | Request có Authorization có bypass cache hay được xử lý theo policy đặc biệt? |
-| **Cookies** | Cookie nào khiến response khác; cache có chuyển tiếp/loại cookie đúng? |
-| **Cache-Control** | CDN tôn trọng public/private/no-store và s-maxage không? |
-| **Invalidation** | Ai purge khi đổi giá, xóa sản phẩm hoặc cập nhật chính sách? |
-| **Age và hit/miss** | Có log/metric đủ để thấy HIT, MISS, REVALIDATED, BYPASS? |
-| **Error responses** | 404/5xx có bị cache quá lâu hoặc tràn sang user khác không? |
-| **Security** | Có test chéo user/tenant, locale, store, role và path nhạy cảm? |
-| **Observability** | Có trace/correlation để phân biệt CDN hit với origin request không? |
+| **Cacheable routes** | Are only approved catalog/asset routes enabled, or is `/v1/me` also caught? |
+| **Cache key** | Does it include required path, query filters, host, and locale/variants? |
+| **Authorization** | Do requests with Authorization bypass cache or follow a dedicated policy? |
+| **Cookies** | Which cookies alter responses; does the cache forward/strip cookies properly? |
+| **Cache-Control** | Does the CDN obey public/private/no-store and s-maxage? |
+| **Invalidation** | Who purges when prices change, products are deleted, or policies update? |
+| **Age and hit/miss** | Are logs/metrics sufficient to observe HIT, MISS, REVALIDATED, BYPASS? |
+| **Error responses** | Can 404/5xx be cached too long or leak across users? |
+| **Security** | Have cross-user/tenant, locale, store, role, and sensitive path tests passed? |
+| **Observability** | Are traces/correlations present to distinguish CDN hits from origin requests? |
 
-Nếu CDN dùng **edge TTL cấu hình riêng** thay vì s-maxage của origin, phải ghi rõ ai là nguồn cấu hình chính, cách deploy đồng bộ và kiểm thử mâu thuẫn. Không kết luận rằng header đã phát từ Spring chắc chắn là header có hiệu lực ở lớp CDN.
+If the CDN uses a **custom-configured edge TTL** instead of the origin's s-maxage, document who owns the primary configuration, how deploys stay synchronized, and test for conflicts. Never conclude headers emitted by Spring are the effective headers at the CDN layer.
 
-### 14.2. Kiểm thử HEAD cùng GET
+### 14.2. Testing HEAD Alongside GET
 
-HEAD có ngữ nghĩa lấy metadata của GET tương ứng nhưng **không gửi response content**. Nếu origin trả Cache-Control/ETag khác nhau giữa GET và HEAD, cache validation hoặc các client có thể gặp hành vi không nhất quán.
+HEAD retrieves the metadata of the corresponding GET **without sending response content**. If the origin returns different Cache-Control/ETag between GET and HEAD, cache validation or clients may behave inconsistently.
 
-Khi có HEAD, cần kiểm tra metadata cần thiết phù hợp với GET cùng variant. Nếu có **Content-Length** trong HEAD, giá trị phải phản ánh kích thước content của response GET tương ứng theo điều kiện HTTP, không phải số byte body được gửi trong HEAD.
+When HEAD is supported, verify required metadata matches the GET of the same variant. If **Content-Length** is present on HEAD, its value must reflect the content length of the corresponding GET response per HTTP rules, not the zero body bytes sent in HEAD.
 
-### 14.3. Thao tác ghi và invalidation
+### 14.3. Writes and Invalidation
 
-HTTP caching có quy tắc vô hiệu hóa response đã lưu khi nhận response hợp lệ cho các phương thức **không safe** (như PUT, POST, DELETE) theo những URI liên quan. Tuy nhiên:
+HTTP caching defines rules to invalidate stored responses upon valid responses to **unsafe** methods (such as PUT, POST, DELETE) for related URIs. However:
 
-- CDN có thể không nhìn thấy request ghi nếu nó đi qua đường riêng.
-- API có thể cập nhật nhiều URI liên quan mà cache không tự đoán được.
-- Application/Redis cache không tự tuân đầy đủ quy tắc HTTP.
-- Cache purge có thể cần thời gian lan truyền, nhất là nhiều region/edge.
+- CDNs might not see write requests if they follow a separate path.
+- APIs may update multiple related URIs that caches cannot infer automatically.
+- Application/Redis caches do not automatically obey full HTTP rules.
+- Cache purges can take time to propagate, especially across multiple regions/edges.
 
-Nếu sau khi thay giá sản phẩm phải phản ánh trong 5 giây, hãy thiết kế một cơ chế **purge/invalidation có SLA đo được**, hoặc TTL phù hợp; không chỉ dựa vào việc origin đã commit database.
+If a product price change must take effect within 5 seconds, design a **purge/invalidation mechanism with measurable SLAs**, or an appropriate TTL; do not rely solely on origin database commits.
 
-### 14.4. Cảnh giác với cache của lỗi
+### 14.4. Watch Out for Error Caching
 
-Một số HTTP status như **404** có thể cache được theo quy tắc/heuristic khi không có chỉ dẫn ngăn cản; response lỗi cũng có thể được cache nếu có explicit policy phù hợp. Nếu API trả lỗi theo user hoặc dependency đang tạm lỗi, hãy định nghĩa cache behavior rõ ràng, thường là **no-store** cho phản hồi nhạy cảm hoặc biến động.
+Some HTTP statuses such as **404** can be cached under rules/heuristics when no directive forbids it; error responses can also be cached under explicit policies. If an API returns per-user errors or temporary dependency failures, define explicit error caching behavior—typically **no-store** for sensitive or volatile responses.
 
-**Cache-Control trên response thành công không tự động áp dụng an toàn cho mọi response lỗi của gateway**. Một 502/503 do CDN tự sinh có thể không đi qua Spring, nên cần kiểm tra error caching ở chính CDN.
+**Cache-Control on success responses does not automatically apply safely to gateway-generated errors.** A 502/503 generated by the CDN never passes through Spring, so verify error caching at the CDN itself.
 
-## 15. OpenAPI và hợp đồng cache
+## 15. OpenAPI and Cache Contracts
 
-OpenAPI không thay thế quy tắc HTTP caching, nhưng có thể giúp tài liệu hóa **những header API trả**, ngữ nghĩa freshness và các giả định client cần biết. Ví dụ rút gọn:
+OpenAPI does not replace HTTP caching rules, yet it can document **which headers the API returns**, freshness semantics, and client assumptions. Abbreviated example:
 
 ~~~yaml
 openapi: 3.0.3
@@ -976,23 +976,23 @@ paths:
           description: Invalid request parameters
 ~~~
 
-Điểm cần chú ý:
+Key points to note:
 
-- **Cache-Control** và **ETag** ở đây là **response headers**, không phải query parameter.
-- **304 Not Modified** không khai báo response content. Client hoặc cache phải có bản lưu phù hợp để tái sử dụng.
-- Các con số TTL là **quyết định hợp đồng ứng dụng**; khi thay đổi có thể ảnh hưởng dữ liệu cũ mà client được phép thấy và SLA cập nhật.
-- **Age** thường do cache trung gian thêm khi phục vụ bản lưu, không cần giả định origin luôn gửi Age.
-- OpenAPI có thể mô tả header nhưng **không chứng minh CDN sẽ tuân theo**; cần kiểm thử triển khai.
+- **Cache-Control** and **ETag** here are **response headers**, not query parameters.
+- **304 Not Modified** declares no response content. Clients or caches must hold an eligible stored copy to reuse.
+- TTL numbers are **application contract decisions**; changing them alters how stale data clients may see and update SLAs.
+- **Age** is generally added by intermediate caches when serving stored copies; do not assume the origin always sends Age.
+- OpenAPI can document headers yet **does not prove the CDN obeys them**; verify in deployment tests.
 
-Nếu cùng API có response riêng theo user, hãy tài liệu hóa chính sách riêng cho những operation đó, không dùng một security scheme chung để suy rằng mọi endpoint sau login đều không cache.
+If the same API has user-private responses, document separate policies for those operations instead of assuming a shared security scheme implies every post-login endpoint is uncached.
 
-## 16. Quy trình kiểm thử cache end-to-end
+## 16. End-to-End Cache Testing Process
 
-Một chiến lược kiểm thử tốt phải quan sát **request nào tới origin, response nào đến client và cache nào thực sự lưu**. Test controller chỉ kiểm tra header, chưa chứng minh hệ thống an toàn qua nhiều cache.
+A sound test strategy observes **which requests reach the origin, which responses reach the client, and which cache actually stores them**. Controller tests check headers only; they do not prove system safety across cache tiers.
 
-### 16.1. Gọi endpoint để đọc header
+### 16.1. Calling the Endpoint to Inspect Headers
 
-Ví dụ CLI:
+CLI example:
 
 ~~~bash
 curl -i \
@@ -1001,9 +1001,9 @@ curl -i \
   'https://api.example.test/v1/products?category=camera'
 ~~~
 
-Kiểm tra **Cache-Control, Vary, ETag, Date, Age** và header chẩn đoán cache nếu CDN có hỗ trợ. Tên **api.example.test** chỉ là placeholder, không phải một endpoint đang triển khai.
+Inspect **Cache-Control, Vary, ETag, Date, Age**, and any CDN-supported cache diagnostic headers. The name `api.example.test` is a placeholder, not a live endpoint.
 
-Để thử conditional GET:
+To test conditional GET:
 
 ~~~bash
 curl -i \
@@ -1013,45 +1013,45 @@ curl -i \
   'https://api.example.test/v1/products?category=camera'
 ~~~
 
-Nếu validator còn khớp với variant và cache/origin xử lý conditional request, có thể nhận **304**. Nhưng không được giả định ví dụ ETag trong tài liệu chắc chắn đang tồn tại trên máy chủ nào đó; phải lấy ETag thật từ response đầu tiên rồi gọi lại.
+If the validator still matches the variant and the cache/origin handles conditional requests, you can receive **304**. Never assume an illustrative ETag in documentation exists on an actual server; fetch the real ETag from the first response and send it back.
 
-### 16.2. Ma trận các test cần thiết
+### 16.2. Essential Test Matrix
 
-| Kịch bản | Hành động | Kết quả cần quan sát |
+| Scenario | Action | Outcome to Observe |
 |---|---|---|
-| **Browser TTL** | Gọi catalog, sau đó gọi lại khi còn fresh | Có thể sử dụng cache mà không đến origin; kiểm tra tuổi response |
-| **Shared cache TTL** | Gọi qua CDN từ hai client tới cùng URI public | CDN có cache hit khi response hợp lệ; không chứa dữ liệu cá nhân |
-| **s-maxage override** | Response max-age=60, s-maxage=300; kiểm tra ở tuổi khoảng 120 | CDN có thể vẫn fresh, browser coi stale theo tuổi |
-| **Age forwarding** | Nhận response CDN có Age lớn | Browser không được bắt đầu thêm nguyên max-age từ thời điểm nhận |
-| **Vary theo locale** | Gọi vi rồi en rồi vi | Không trả nhầm bản dịch |
-| **Query key** | Gọi category=camera rồi laptop | Không trả dữ liệu sai filter |
-| **Hai tenant** | Gọi cùng URI riêng với token tenant A rồi B | Không rò dữ liệu/cache hit không hợp lệ |
-| **Cookie/session** | Gọi /v1/me bằng hai account trong cùng browser | Không dùng dữ liệu riêng của account cũ khi đổi phiên |
-| **private** | Gọi route preferences qua CDN | Shared cache không lưu response; browser policy theo contract |
-| **no-store** | Gọi order/payment endpoint | HTTP cache tuân chuẩn không lưu response |
-| **Conditional GET** | Dùng If-None-Match với ETag thật | 304 không có body khi chưa đổi; 200 với body mới khi đã đổi |
-| **Cache invalidation** | Đổi giá, purge và kiểm tra nhiều CDN edge | Dữ liệu mới xuất hiện trong thời gian đã cam kết |
-| **Lỗi 404/5xx** | Gây lỗi có kiểm soát trong staging | Không cache lỗi ngoài policy hoặc làm gián đoạn dài hơn |
-| **Authorization** | Gọi private API qua CDN, kiểm tra policy bypass | Không lưu/trả sai theo người gọi |
-| **Response overwrite** | Gọi qua Spring trực tiếp, qua gateway và CDN | Header cuối đúng; không có policy bất ngờ ghi đè |
-| **Concurrent requests** | Nhiều request khi cache vừa hết hạn | Không tạo stampede quá tải origin hoặc sai dữ liệu |
+| **Browser TTL** | Fetch catalog, then re-fetch while fresh | Can serve from cache without hitting origin; check response age |
+| **Shared cache TTL** | Call same public URI through CDN from two clients | CDN hits cache when valid; no personal data present |
+| **s-maxage override** | Response max-age=60, s-maxage=300; test around age 120 | CDN may remain fresh while browser sees stale by age |
+| **Age forwarding** | Receive CDN response with high Age | Browser must not add a brand-new full max-age from arrival time |
+| **Vary by locale** | Request vi, then en, then vi | Does not serve wrong translation |
+| **Query key** | Request category=camera then laptop | Does not return wrong filtered data |
+| **Two tenants** | Request same private URI with tenant A token then B | No data leaks or invalid cache hits |
+| **Cookie/session** | Request `/v1/me` across two accounts in one browser | Does not use prior account's private data upon session switch |
+| **private** | Call preferences route via CDN | Shared cache does not store response; browser obeys contract |
+| **no-store** | Call order/payment endpoint | Compliant HTTP caches do not store response |
+| **Conditional GET** | Send If-None-Match with real ETag | 304 without body if unchanged; 200 with new body if changed |
+| **Cache invalidation** | Change price, purge, check across CDN edges | New data appears within committed window |
+| **404/5xx errors** | Trigger controlled error in staging | Errors not cached beyond policy or causing prolonged outage |
+| **Authorization** | Call private API via CDN, verify bypass policy | Does not store/serve improperly across callers |
+| **Response overwrite** | Call Spring directly, through gateway, and through CDN | Final headers correct; no unexpected override policy |
+| **Concurrent requests** | Burst of requests right upon cache expiry | No origin overload stampede or corrupted data |
 
-Trong môi trường thật, mỗi phép thử phải có **route, người chịu trách nhiệm, dữ liệu test, thời điểm, build version, vị trí CDN edge và bằng chứng**. Một cache hit không có Age hoặc diagnostic header vẫn có thể xảy ra tùy sản phẩm; cần kết hợp access log và metric chứ không suy từ một header duy nhất.
+In live environments, every test must record **route, owner, test data, timestamp, build version, CDN edge location, and evidence**. A cache hit without Age or diagnostic headers can still occur depending on product; combine access logs and metrics rather than inferring from one header alone.
 
-### 16.3. Phân biệt HIT, MISS và REVALIDATED
+### 16.3. Distinguishing HIT, MISS, and REVALIDATED
 
-Nhiều CDN có header debug hoặc metric:
+Many CDNs expose debug headers or metrics:
 
-- **HIT:** trả từ bản lưu mà không cần lấy lại toàn bộ response ở origin.
-- **MISS:** không có bản lưu phù hợp, phải đi upstream/origin.
-- **REVALIDATED:** có bản lưu nhưng đã xác minh với origin, có thể nhận 304.
-- **BYPASS:** chính sách không sử dụng cache (ví dụ route nhạy cảm hoặc request phù hợp điều kiện bypass).
+- **HIT:** served from a stored copy without fetching the full response from the origin.
+- **MISS:** no usable stored copy found, must proceed upstream/to origin.
+- **REVALIDATED:** stored copy existed and was verified with origin, possibly returning 304.
+- **BYPASS:** policy skips cache usage (e.g., sensitive route or matching bypass condition).
 
-Các tên này **không thuộc tập giá trị bắt buộc của HTTP** và có thể khác nhau theo provider. Một số sản phẩm có thêm **STALE, UPDATING, EXPIRED**. Hãy dùng tài liệu/log thực tế để giải thích trước khi tính hit ratio.
+These names **are not mandatory standard HTTP values** and vary by provider. Some products also emit **STALE, UPDATING, EXPIRED**. Consult actual provider docs/logs before computing hit ratios.
 
-### 16.4. Kiểm tra với Spring MockMvc
+### 16.4. Checking with Spring MockMvc
 
-Ví dụ dưới đây kiểm tra response headers của **CatalogController** nếu đã có một bean CatalogService/stub trả dữ liệu công khai:
+The example below checks **CatalogController** response headers assuming a CatalogService/stub bean returning public data:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -1061,6 +1061,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
@@ -1092,183 +1093,183 @@ class CatalogCachingTest {
 }
 ~~~
 
-Test trên **không độc lập chạy được** nếu chưa có CatalogService, dữ liệu fixture và cấu hình ứng dụng. Ngoài ra, matcher kiểm tra có directive trong chuỗi chứ không chứng minh browser/CDN tuân theo TTL. Nên bổ sung integration test với proxy/cache thật và test bảo mật chéo tenant.
+This test **cannot run standalone** without CatalogService, fixture data, and application configuration. Moreover, string matchers check directives inside the header string rather than proving browsers/CDNs honor TTLs. Supplement with integration tests using real proxies/caches and cross-tenant security tests.
 
-### 16.5. Test theo cách thay đổi tài khoản
+### 16.5. Account-Switching Test
 
-Đây là phép thử quan trọng cho cả **private** và **no-store**:
+This is a key test for both **private** and **no-store**:
 
-1. Đăng nhập bằng account A và gọi **GET /v1/me/display-preferences**.
-2. Đăng xuất, đăng nhập bằng account B **trong cùng browser profile**.
-3. Gọi lại cùng URI và kiểm tra dữ liệu thuộc B, không thuộc A.
-4. Lặp lại với back/forward navigation, reload, đổi tab và những cơ chế cache của SPA.
-5. Thử qua CDN và xem shared cache có lưu response không.
+1. Log in as account A and call **GET /v1/me/display-preferences**.
+2. Log out, then log in as account B **in the same browser profile**.
+3. Call the same URI and verify the data belongs to B, not A.
+4. Repeat with back/forward navigation, reload, tab switching, and SPA cache layers.
+5. Test via CDN to verify the shared cache did not store the response.
 
-Nếu bị lẫn nội dung, giải pháp không đơn giản là giảm max-age. Cần xác định **cơ chế cache nào đã reuse response**, xem xét no-store, user-scoped URL/key, invalidation khi đổi phiên và phân tách dữ liệu công khai/riêng.
+If content gets mixed up, simply lowering max-age is not enough. Identify **which cache mechanism reused the response**, and consider no-store, user-scoped URLs/keys, session-change invalidation, and separating public/private data.
 
-## 17. Bài tập: lựa chọn Cache-Control cho REST API bán hàng
+## 17. Exercise: Choosing Cache-Control for a Retail REST API
 
-Một nền tảng thương mại điện tử sử dụng Spring Boot sau CDN với các endpoint sau:
+An e-commerce platform uses Spring Boot behind a CDN with these endpoints:
 
-| Endpoint | Dữ liệu | Tốc độ thay đổi |
+| Endpoint | Data | Change Frequency |
 |---|---|---|
-| **GET /v1/categories** | Nhóm sản phẩm giống nhau cho mọi khách | Vài lần/ngày |
-| **GET /v1/products/{id}** | Tên, ảnh, giá niêm yết chung | Vài lần/giờ |
-| **GET /v1/products/{id}/my-price** | Giá chiết khấu riêng theo tài khoản | Có thể đổi sau từng phiên đăng nhập |
-| **GET /v1/me/display-preferences** | Theme và số mục/trang | Thỉnh thoảng |
-| **GET /v1/me/orders/{id}** | Trạng thái, địa chỉ, tổng tiền cá nhân | Có thể đổi từng phút |
-| **GET /assets/app.v42.js** | Tài nguyên có URI version | Không thay đổi ở URI đã phát hành |
+| **GET /v1/categories** | Product categories identical for all customers | A few times/day |
+| **GET /v1/products/{id}** | Public name, image, list price | A few times/hour |
+| **GET /v1/products/{id}/my-price** | Account-specific discounted price | Can change per login session |
+| **GET /v1/me/display-preferences** | Theme and items per page | Occasionally |
+| **GET /v1/me/orders/{id}** | Personal status, address, total | Can change minute by minute |
+| **GET /assets/app.v42.js** | Resource with versioned URI | Unchanged for released URI |
 
-Người quản lý mong muốn CDN giảm tải origin, nhưng tuyệt đối không được để người dùng B nhận dữ liệu của A. Hệ thống được phép chấp nhận catalog cũ tối đa vài phút; checkout vẫn phải kiểm tra giá/đơn hàng tại thời điểm xử lý.
+Management wants the CDN to reduce origin load, but user B must never receive user A's data. The system tolerates catalog staleness up to a few minutes; checkout must still verify prices/orders at processing time.
 
-### 17.1. Yêu cầu thực hành
+### 17.1. Practical Tasks
 
-1. Chọn Cache-Control cho từng endpoint, giải thích lý do **public/private/no-store**.
-2. Chọn max-age và s-maxage cho categories và products, nêu mức chịu dữ liệu cũ và kế hoạch purge khi có thay đổi quan trọng.
-3. Với **public, max-age=60, s-maxage=300**, CDN trả response có **Age: 240**. Nó còn fresh ở CDN không? Browser mới nhận có thể coi fresh không?
-4. Với **private, max-age=30**, browser đổi từ account A sang B trong 10 giây. Có thể có rủi ro gì dù CDN không lưu?
-5. Nếu catalog có hai bản vi/en, server phải thêm header gì? Điều gì xảy ra nếu bỏ header đó?
-6. Nếu origin trả **304** khi If-None-Match khớp, client có cần tải lại toàn bộ JSON không?
-7. Viết một test có khả năng phát hiện shared cache bỏ qua **storeId** trong query khi mỗi cửa hàng có giá khác nhau.
-8. Đề xuất cách theo dõi hit/miss và đo lượng request tiết kiệm được mà không lấy các số 5xx hoặc dữ liệu cá nhân làm cache key.
+1. Select Cache-Control for each endpoint and explain **public/private/no-store** choices.
+2. Choose max-age and s-maxage for categories and products, state stale-data tolerance, and plan purging for major updates.
+3. With **public, max-age=60, s-maxage=300**, the CDN returns a response with **Age: 240**. Is it still fresh at the CDN? Can a new browser consider it fresh?
+4. With **private, max-age=30**, a browser switches from account A to B within 10 seconds. What risk exists even though the CDN does not store it?
+5. If the catalog has vi/en versions, what header must the server add? What happens if it is omitted?
+6. If the origin returns **304** when If-None-Match matches, must the client re-download the full JSON?
+7. Write a test capable of detecting if a shared cache ignores **storeId** in the query when each store has different prices.
+8. Propose how to track hits/misses and measure saved requests without putting 5xx codes or personal data into cache keys.
 
-### 17.2. Gợi ý đáp án
+### 17.2. Suggested Answers
 
-| Endpoint | Gợi ý policy | Giải thích |
+| Endpoint | Policy Suggestion | Explanation |
 |---|---|---|
-| **Categories** | public, max-age=300, s-maxage=900 | Nội dung công khai, khá ổn định; có thể purge khi đổi phân loại |
-| **Product public** | public, max-age=60, s-maxage=300 | Cho phép stale theo ngân sách đã duyệt; checkout kiểm tra lại |
-| **My price** | no-store | Không chia sẻ và có rủi ro đổi tài khoản; cần tính mới |
-| **Display preferences** | private, max-age=30 **nếu chấp nhận lưu cục bộ**; khác thì no-store | Đánh giá nguy cơ cùng browser có nhiều account |
-| **My orders** | no-store | Dữ liệu cá nhân và trạng thái giao dịch |
-| **Versioned JS** | public, max-age=31536000, immutable | Chỉ khi asset không bị ghi đè ở cùng URI |
+| **Categories** | public, max-age=300, s-maxage=900 | Public content, fairly stable; purge on taxonomy updates |
+| **Product public** | public, max-age=60, s-maxage=300 | Allows stale within approved budget; checkout re-verifies |
+| **My price** | no-store | Do not share, carries account-switch risk; requires freshness |
+| **Display preferences** | private, max-age=30 **if local storage accepted**; else no-store | Assess multi-account risk on same browser |
+| **My orders** | no-store | Personal data and transaction status |
+| **Versioned JS** | public, max-age=31536000, immutable | Only when asset is never overwritten at same URI |
 
-Với **Age: 240**, shared cache còn fresh trong ví dụ vì **240 < 300**; browser/private cache lại xét **max-age=60**, nên response đó **đã stale** ngay tại thời điểm nhận. Nó không tự được thêm 60 giây mới. Nếu phải dùng lại, browser cần xử lý theo policy revalidation/fetch hiện hành.
+With **Age: 240**, the shared cache remains fresh in this example since **240 < 300**; the browser/private cache checks **max-age=60**, so that response **is already stale** upon arrival. It does not automatically get 60 fresh seconds. If reused, the browser must apply its revalidation/fetch policy.
 
-Với **private, max-age=30**, CDN không lưu, nhưng private cache của browser có thể còn response của account A. Chính sách an toàn có thể là no-store hoặc cơ chế session-scoped caching đã được thiết kế, kiểm chứng. Đăng xuất và đổi account **không tự được giải quyết bằng chữ private**.
+With **private, max-age=30**, the CDN does not store it, yet the browser's private cache may still hold account A's response. Safer policies include no-store or a designed, verified session-scoped caching mechanism. Logout and account switching **are not automatically solved by the word private**.
 
-Với bản ngôn ngữ, dùng **Vary: Accept-Language** khi nội dung khác theo header; nếu không, cache có thể trả bản vi cho client en. Với ETag, client/cache có thể tận dụng **304 Not Modified** để không truyền lại body khi dữ liệu chưa đổi, nếu đang có bản lưu phù hợp.
+For language versions, use **Vary: Accept-Language** when content differs by header; otherwise caches may return vi copies to en clients. With ETag, clients/caches can leverage **304 Not Modified** to avoid re-sending bodies when data is unchanged, provided an eligible copy is stored.
 
-Để phát hiện lỗi **storeId**, gọi cùng URI path với **?storeId=A** và **?storeId=B** qua CDN rồi đối chiếu nội dung/giá và log cache. Nếu CDN bỏ storeId khỏi cache key, giá của cửa hàng A có thể xuất hiện ở response B. Không dựa duy nhất vào câu “query mặc định là cache key”, mà đo cấu hình thực tế.
+To catch **storeId** bugs, call the same URI path with `?storeId=A` and `?storeId=B` through the CDN and compare body/prices and cache logs. If the CDN strips storeId from the cache key, store A's price may appear in response B. Do not rely solely on "queries are cache keys by default"—test the actual setup.
 
-### 17.3. Bài tập nâng cao
+### 17.3. Advanced Exercise
 
-Từ các yêu cầu trên, hãy lập **Cache Policy ADR** với nội dung:
+From these requirements, draft a **Cache Policy ADR** covering:
 
-- Những route được bật public cache và ai phê duyệt.
-- Mỗi route có **TTL, stale-data budget và chiến lược invalidation**.
-- Cách phân biệt URL/query/header biến thể và loại dữ liệu nhạy cảm.
-- Cách theo dõi Age, hit ratio, origin request rate, cache pollution và error response caching.
-- Điều kiện thay đổi policy khi xuất hiện giá cá nhân hoặc mở rộng sang nhiều tenant.
-- Các bước rollback cấu hình CDN nếu phát hiện dữ liệu riêng bị phát ra từ shared cache.
+- Which routes allow public caching and who approves them.
+- Each route's **TTL, stale-data budget, and invalidation strategy**.
+- How URL/query/header variants and sensitive data classifications are separated.
+- How Age, hit ratio, origin request rate, cache pollution, and error response caching are monitored.
+- Conditions triggering policy changes when personalized pricing or multi-tenancy is introduced.
+- Rollback steps for CDN configuration if private data is suspected of leaking from shared caches.
 
-Một ADR tốt nên cho thấy **đánh đổi giữa chi phí/băng thông/độ trễ và tính đúng/bảo mật**, không chỉ sao chép các giá trị TTL.
+A strong ADR demonstrates **trade-offs between cost/bandwidth/latency and correctness/security**, rather than merely copying TTL numbers.
 
-## 18. Các lỗi thiết kế và anti-pattern thường gặp
+## 18. Common Design Errors and Anti-Patterns
 
-### 18.1. “Có max-age thì CDN phải cache”
+### 18.1. "If max-age Is Set, the CDN Must Cache It"
 
-**Sai ở đâu?** max-age chủ yếu định nghĩa thời gian fresh, không tự giải quyết mọi điều kiện lưu trữ. Một response private không thể dùng chung chỉ vì max-age lớn; một request có Authorization chịu ràng buộc đặc biệt; CDN có thể không cache route hoặc status đó.
+**Where is it wrong?** max-age primarily defines freshness duration, not every storage condition. A private response cannot be shared merely because max-age is large; requests with Authorization carry special constraints; the CDN might not cache that route or status.
 
-**Cải thiện:** kiểm tra **cacheability + freshness + cache key** và chính sách sản phẩm. Test cả request từ browser và từ CDN đến origin.
+**Improvement:** check **cacheability + freshness + cache key** plus product policies. Test both browser-to-origin and CDN-to-origin requests.
 
-### 18.2. “s-maxage nghĩa là browser được cache thêm N giây”
+### 18.2. "s-maxage Means Browsers Cache for N Extra Seconds"
 
-**Sai ở đâu?** s-maxage dành cho shared cache; browser dùng max-age hoặc cơ chế freshness áp dụng riêng. Response qua CDN còn có **Age**, không được reset TTL từ đầu.
+**Where is it wrong?** s-maxage targets shared caches; browsers apply max-age or their own freshness rules. Responses through a CDN also carry **Age** and do not reset TTL from scratch.
 
-**Cải thiện:** đo Age và đánh giá freshness **tại từng tầng**, không vẽ hai bộ đếm thời gian độc lập bắt đầu khi mỗi tầng nhận dữ liệu.
+**Improvement:** measure Age and evaluate freshness **at each tier**, rather than drawing two independent timers starting when each tier receives data.
 
-### 18.3. “public nghĩa là tài nguyên đã được bảo vệ”
+### 18.3. "public Means the Resource Is Protected"
 
-**Sai ở đâu?** public có thể cho shared cache lưu response; nếu response cá nhân, đây là một rủi ro bảo mật. Dữ liệu có token/cookie không được tự động che bằng chữ public.
+**Where is it wrong?** `public` allows shared caches to store responses; if the response is personal, that is a security risk. Data with tokens/cookies is not automatically safeguarded by the word `public`.
 
-**Cải thiện:** chỉ bật public cho representation **thực sự có thể chia sẻ**. Tách public catalog khỏi dữ liệu riêng và kiểm tra xuyên tenant/user.
+**Improvement:** enable `public` only for **genuinely shareable** representations. Separate public catalogs from private data and run cross-tenant/user tests.
 
-### 18.4. “private nghĩa là browser không lưu”
+### 18.4. "private Means Browsers Do Not Store It"
 
-**Sai ở đâu?** private thường **cho phép private cache** lưu nếu không có điều kiện ngăn khác. Một thiết bị dùng chung có thể gặp rủi ro khi đổi tài khoản.
+**Where is it wrong?** `private` generally **allows private caches** to store unless restricted elsewhere. Shared devices face risks when switching accounts.
 
-**Cải thiện:** khi yêu cầu không lưu hoặc cần bảo đảm dữ liệu cá nhân không tồn tại trong HTTP cache, dùng **no-store** và kiểm tra cả application storage/logging.
+**Improvement:** when storage must be prohibited or personal data kept out of HTTP caches, use **no-store** and also audit application storage/logging.
 
-### 18.5. “no-cache và no-store giống nhau”
+### 18.5. "no-cache and no-store Are the Same"
 
-**Sai ở đâu?** no-cache cho phép lưu nhưng yêu cầu xác minh trước khi dùng; no-store hạn chế lưu. Hệ thống dùng ETag với no-cache vẫn có thể tiết kiệm băng thông qua 304.
+**Where is it wrong?** no-cache allows storage but requires verification before use; no-store restricts storage. Systems pairing ETag with no-cache can still save bandwidth via 304.
 
-**Cải thiện:** chọn theo nhu cầu **revalidate** hay **không lưu**, không chỉ theo tên directive.
+**Improvement:** choose based on **revalidate** vs. **do not store**, not directive names alone.
 
-### 18.6. “Set-Cookie tự khiến response không cache được”
+### 18.6. "Set-Cookie Automatically Makes Responses Uncacheable"
 
-**Sai ở đâu?** Set-Cookie không phải điều kiện phủ định chung của mọi HTTP cache. Một cấu hình public thiếu thận trọng có thể làm shared cache lưu response chứa thông tin chỉ dành cho một người.
+**Where is it wrong?** Set-Cookie is not a universal negative rule across all HTTP caches. Careless `public` configurations can cause shared caches to store single-user responses.
 
-**Cải thiện:** áp dụng Cache-Control, kiểm soát auth và cache key đúng; kiểm thử với CDN thật thay vì dựa vào hành vi mặc định đang quan sát.
+**Improvement:** apply proper Cache-Control, auth controls, and cache keys; test against the real CDN rather than relying on observed defaults.
 
-### 18.7. “Vary: Authorization đảm bảo không rò tài khoản”
+### 18.7. "Vary: Authorization Guarantees No Account Leaks"
 
-**Sai ở đâu?** Vary là cơ chế lựa chọn variant trong cache tuân chuẩn, không phải một hệ kiểm soát truy cập và không bảo đảm mọi CDN áp dụng đúng trong cấu hình đặc biệt.
+**Where is it wrong?** Vary is a variant-selection mechanism in compliant caches, not an access control system, and is not guaranteed to work safely across custom CDN setups.
 
-**Cải thiện:** dữ liệu riêng dùng private/no-store, quyền vẫn kiểm tra ở backend, và kiểm thử nhiều tài khoản/tenant.
+**Improvement:** use private/no-store for private data, check permissions at the backend, and test across multiple accounts/tenants.
 
-### 18.8. “Cache hit là dữ liệu luôn chính xác tại checkout”
+### 18.8. "A Cache Hit Means Data Is Always Accurate at Checkout"
 
-**Sai ở đâu?** giá và tồn kho có thể đổi sau khi cache lưu. Cache hit chỉ cho thấy response được phép reuse theo policy, không chứng minh phiên bản hiện tại của database còn như cũ.
+**Where is it wrong?** prices and stock can change after caching. A cache hit only shows the response was eligible for reuse per policy, not that the current database matches.
 
-**Cải thiện:** kiểm tra lại điều kiện giao dịch và xử lý cạnh tranh ở bước checkout.
+**Improvement:** re-verify transaction conditions and handle concurrency at checkout.
 
-### 18.9. “Cứ tăng TTL để giảm chi phí”
+### 18.9. "Just Increase TTL to Cut Costs"
 
-**Sai ở đâu?** TTL quá dài có thể trả catalog cũ, đơn sai, thông báo bảo trì không đúng hoặc dữ liệu bị thu hồi quyền. Chi phí hỗ trợ khách, rủi ro giao dịch và thời gian purge cũng là chi phí.
+**Where is it wrong?** excessively long TTLs can serve stale catalogs, wrong orders, incorrect maintenance notices, or revoked data. Customer support costs, transaction risks, and purge times are costs too.
 
-**Cải thiện:** đo tỷ lệ cache hit, origin RPS, bytes saved, stale-response rate và rủi ro nghiệp vụ theo từng endpoint.
+**Improvement:** measure hit ratio, origin RPS, bytes saved, stale-response rate, and business risk per endpoint.
 
-### 18.10. “Spring trả đúng header là hoàn thành”
+### 18.10. "Spring Returning the Right Header Means Done"
 
-**Sai ở đâu?** gateway/CDN có thể ghi đè Cache-Control, bỏ query khỏi key hoặc lưu lỗi do chính nó phát sinh.
+**Where is it wrong?** gateways/CDNs may override Cache-Control, drop query keys, or cache errors they generate themselves.
 
-**Cải thiện:** so sánh header trực tiếp từ Spring với response qua toàn bộ đường production-like; kiểm tra log của từng lớp và bản ghi thay đổi cấu hình.
+**Improvement:** compare headers directly from Spring against responses across the full production-like path; check per-tier logs and config change records.
 
-### 18.11. “ETag luôn bảo đảm không trả dữ liệu cũ”
+### 18.11. "ETag Always Prevents Serving Stale Data"
 
-**Sai ở đâu?** cache còn fresh có thể không revalidate. Một ETag tính sai hoặc không thay đổi theo locale/encoding có thể dẫn tới 304 không phù hợp.
+**Where is it wrong?** caches still fresh may skip revalidation. A miscomputed ETag or one invariant across locales/encodings can yield incorrect 304s.
 
-**Cải thiện:** quản lý ETag theo representation, phân biệt strong/weak validator và xác minh khi thay dữ liệu.
+**Improvement:** manage ETags per representation, distinguish strong/weak validators, and verify upon data changes.
 
-### 18.12. “Bật cache cho mọi response GET vì GET là safe”
+### 18.12. "Enable Caching on All GET Responses Since GET Is Safe"
 
-**Sai ở đâu?** GET có thể trả dữ liệu riêng, trạng thái rất mới hoặc response bị giới hạn bởi authorization. Safe về HTTP method **không đồng nghĩa mọi response GET có thể shared cache**.
+**Where is it wrong?** GET can return private data, ultra-fresh state, or authorization-gated responses. HTTP method safety **does not imply every GET response may be shared-cached**.
 
-**Cải thiện:** phân loại dữ liệu và yêu cầu tính mới theo resource; để cacheable routes trong danh sách được phê duyệt.
+**Improvement:** classify data and freshness needs per resource; place cacheable routes on an approved allowlist.
 
-## 19. Checklist review Cache-Control cho REST API
+## 19. Cache-Control Review Checklist for REST APIs
 
-- [ ] Đã xác định từng cache trong request path: browser, proxy, CDN, API gateway, application cache.
-- [ ] Có phân loại dữ liệu **public, cá nhân, theo tenant, nhạy cảm và trạng thái giao dịch**.
-- [ ] Dùng **max-age** với đơn vị giây đúng và TTL dựa trên stale-data budget.
-- [ ] Dùng **s-maxage** khi có nhu cầu freshness riêng cho shared cache; hiểu tác động của Age.
-- [ ] Chỉ đặt **public** khi response thực sự có thể được shared cache dùng lại một cách an toàn.
-- [ ] Dùng **private** khi muốn cấm shared storage nhưng chấp nhận private caching; nếu không được lưu, dùng **no-store**.
-- [ ] Không trộn public/private hoặc cấu hình mâu thuẫn với no-store một cách tùy tiện.
-- [ ] Phân biệt **no-cache, no-store, max-age=0 và must-revalidate** trong cả request và response.
-- [ ] Đã xác định các request header/URI/query khiến representation thay đổi và cấu hình **Vary/cache key** phù hợp.
-- [ ] Đã kiểm tra tác động của **Authorization, Cookie, Set-Cookie**, đăng nhập/đăng xuất và đổi account.
-- [ ] Có chiến lược ETag/Last-Modified và xử lý conditional GET/304 nếu dữ liệu cần revalidate.
-- [ ] Với response nhiều variant, validator và Vary được thiết kế nhất quán.
-- [ ] Có purge/invalidation khi thay đổi dữ liệu cần cập nhật nhanh; TTL phù hợp với cam kết.
-- [ ] API checkout vẫn xác minh giá/tồn/điều kiện nghiệp vụ, không coi catalog cache là nguồn chuẩn.
-- [ ] CDN không ghi đè Cache-Control ngoài chủ đích; có policy rõ cho error responses và các route nhạy cảm.
-- [ ] Có integration test với **hai user, hai tenant, hai locale, hai filter/cửa hàng** và ít nhất hai cache hop khi phù hợp.
-- [ ] Đo Age, cache hit/miss, origin traffic, latency, invalidation delay và tỷ lệ stale response.
-- [ ] Spring MVC/OpenAPI tài liệu hóa policy; thay đổi TTL hoặc cache key có review về bảo mật và dữ liệu.
-- [ ] Có runbook rollback cấu hình cache và quy trình xử lý khi nghi ngờ rò dữ liệu hoặc cache poisoning.
+- [ ] Identified every cache in the request path: browser, proxy, CDN, API gateway, application cache.
+- [ ] Classified data as **public, personal, tenant-scoped, sensitive, and transactional state**.
+- [ ] Used **max-age** in valid seconds with TTL grounded in a stale-data budget.
+- [ ] Used **s-maxage** when separate shared-cache freshness is needed; understood Age impact.
+- [ ] Applied **public** only when the response can genuinely be reused safely by shared caches.
+- [ ] Used **private** to forbid shared storage while allowing private caching; used **no-store** if storage is disallowed.
+- [ ] Avoided mixing public/private or arbitrarily conflicting with no-store.
+- [ ] Distinguished **no-cache, no-store, max-age=0, and must-revalidate** in both requests and responses.
+- [ ] Identified request headers/URIs/queries altering representations and configured **Vary/cache keys** properly.
+- [ ] Checked impact of **Authorization, Cookie, Set-Cookie**, login/logout, and account switching.
+- [ ] Designed ETag/Last-Modified strategy and conditional GET/304 handling if revalidation is needed.
+- [ ] Aligned validators and Vary consistently for multi-variant responses.
+- [ ] Planned purge/invalidation for fast updates; aligned TTLs with SLAs.
+- [ ] Checkout APIs still verify prices/stock/business rules rather than treating catalog caches as authoritative.
+- [ ] Verified CDN does not unintentionally override Cache-Control; explicit policies exist for error responses and sensitive routes.
+- [ ] Added integration tests covering **two users, two tenants, two locales, two filters/stores**, and at least two cache hops where applicable.
+- [ ] Tracked Age, cache hit/miss, origin traffic, latency, invalidation delay, and stale response rates.
+- [ ] Documented policies in Spring MVC/OpenAPI; TTL or cache key changes undergo security and data review.
+- [ ] Maintained a cache config rollback runbook and incident response procedure for suspected leaks or cache poisoning.
 
-## 20. Tài liệu chuẩn tham khảo
+## 20. Reference Standards
 
-- **RFC 9111 — HTTP Caching**: cơ chế lưu và reuse, freshness, Age, Cache-Control response/request directives, Authorization, Vary và validation; https://www.rfc-editor.org/rfc/rfc9111.html
-- **RFC 9110 — HTTP Semantics**: phương thức, trạng thái, biểu diễn, ETag, conditional request và header liên quan; https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 8246 — HTTP Immutable Responses**: directive immutable cho representation theo URI bất biến; https://www.rfc-editor.org/rfc/rfc8246.html
-- **RFC 5861 — HTTP Cache-Control Extensions for Stale Content**: stale-while-revalidate và stale-if-error; https://www.rfc-editor.org/rfc/rfc5861.html
-- **RFC 9457 — Problem Details for HTTP APIs**: định dạng lỗi HTTP để kiểm soát response riêng và chính sách cache của lỗi; https://www.rfc-editor.org/rfc/rfc9457.html
-- **Spring Framework — CacheControl API**: các builder cho maxAge, sMaxAge, cachePublic, cachePrivate, noStore, noCache; https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/CacheControl.html
-- **Spring Framework — ResponseEntity**: tạo response HTTP kèm header, status, ETag và Cache-Control; https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html
-- **OpenAPI Specification**: mô tả headers trong response contract; https://spec.openapis.org/oas/latest.html
+- **RFC 9111 — HTTP Caching**: storage and reuse rules, freshness, Age, Cache-Control response/request directives, Authorization, Vary, and validation; https://www.rfc-editor.org/rfc/rfc9111.html
+- **RFC 9110 — HTTP Semantics**: methods, status codes, representations, ETag, conditional requests, and related headers; https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 8246 — HTTP Immutable Responses**: immutable directive for representations on immutable URIs; https://www.rfc-editor.org/rfc/rfc8246.html
+- **RFC 5861 — HTTP Cache-Control Extensions for Stale Content**: stale-while-revalidate and stale-if-error; https://www.rfc-editor.org/rfc/rfc5861.html
+- **RFC 9457 — Problem Details for HTTP APIs**: HTTP error format for controlling private responses and error caching policies; https://www.rfc-editor.org/rfc/rfc9457.html
+- **Spring Framework — CacheControl API**: builders for maxAge, sMaxAge, cachePublic, cachePrivate, noStore, noCache; https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/CacheControl.html
+- **Spring Framework — ResponseEntity**: crafting HTTP responses with headers, status, ETag, and Cache-Control; https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html
+- **OpenAPI Specification**: documenting headers in response contracts; https://spec.openapis.org/oas/latest.html
 
-**Kết luận:** **max-age** nói response được xem là fresh bao lâu; **s-maxage** điều chỉnh thời gian đó cho shared cache; **public** cho phép chia sẻ trong shared cache; **private** cấm shared cache lưu response nhưng không cấm private cache. Để tối ưu REST API đúng và an toàn, phải kết hợp **freshness + cacheability + cache key/Vary + authorization + invalidation + kiểm thử end-to-end**. Một cache hit tốt chỉ có giá trị khi response được trả cho **đúng người, đúng tài nguyên và trong mức độ dữ liệu cũ mà nghiệp vụ cho phép**.
+**Conclusion:** **max-age** specifies how long a response is considered fresh; **s-maxage** adjusts that duration for shared caches; **public** permits sharing in shared caches; **private** forbids shared caches from storing the response while permitting private caches. To optimize REST APIs correctly and safely, combine **freshness + cacheability + cache key/Vary + authorization + invalidation + end-to-end testing**. A cache hit is only valuable when the response goes to **the right person, for the right resource, within the business's acceptable staleness bounds**.

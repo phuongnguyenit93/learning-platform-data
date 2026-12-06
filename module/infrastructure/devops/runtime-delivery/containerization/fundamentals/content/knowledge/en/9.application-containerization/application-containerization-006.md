@@ -1,101 +1,101 @@
-# Tách dữ liệu lâu dài khỏi thư mục cài đặt ứng dụng
+# Separating Persistent Data from the Application Installation Directory
 
-Trong chương **Chuẩn bị ứng dụng để chạy đúng trong container**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Một ứng dụng thường có cả file chương trình và dữ liệu phát sinh khi chạy. Hai nhóm file này có vòng đời khác nhau và cần được đặt ở những vị trí khác nhau trong filesystem.
+In the chapter **Preparing Applications to Run Properly in Containers**, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. An application typically has both program files and runtime-generated data. These two groups of files have different lifecycles and must reside in different locations on the filesystem.
 
-Thư mục cài đặt ứng dụng thường chứa binary, thư viện, template và file tĩnh được đóng gói trong image. Dữ liệu lâu dài như database, file người dùng tải lên, trạng thái nghiệp vụ hoặc chỉ mục cần tồn tại qua nhiều lần thay container. Nếu lưu dữ liệu đó ngay trong thư mục cài đặt hoặc writable layer, dữ liệu có thể biến mất khi container bị thay thế, đồng thời làm image và quy trình triển khai khó dự đoán.
+The application installation directory usually contains binaries, libraries, templates, and static files packaged into the image. Persistent data such as databases, user-uploaded files, business state, or indexes must survive across multiple container replacements. Storing such data directly inside the installation directory or the writable layer risks data loss when containers are replaced, while making images and deployment workflows unpredictable.
 
-Nguyên tắc thiết kế là **đóng gói chương trình vào image, đặt trạng thái cần giữ ở đường dẫn dữ liệu riêng và gắn đường dẫn đó với volume hoặc storage phù hợp khi chạy container**. Cấu hình, log và dữ liệu tạm cũng cần được phân loại theo vòng đời riêng.
+The design principle is to **package the program into the image, place state that must persist at a separate data path, and attach that path to an appropriate volume or storage when running the container**. Configuration, logs, and temporary data must also be categorized by their own lifecycles.
 
-## 1. Phân biệt chương trình, cấu hình và dữ liệu trạng thái
+## 1. Distinguishing Program Files, Configuration, and Stateful Data
 
-Một container nên có ranh giới rõ giữa các loại nội dung:
+A container should maintain clear boundaries between content types:
 
-- **Application files:** executable, JAR, thư viện, static assets và các file cần thiết để chạy ứng dụng. Chúng thuộc image và được thay đổi bằng cách build image mới.
-- **Configuration:** thông số theo môi trường như endpoint, feature flag, mức log hoặc tên database. Chúng được cấp khi chạy qua environment variables, file cấu hình mount chỉ đọc hoặc secret manager.
-- **Persistent state:** dữ liệu cần giữ qua lần restart, recreate hoặc upgrade container, ví dụ database, file upload, nội dung người dùng, trạng thái xử lý và dữ liệu nghiệp vụ.
-- **Logs:** sự kiện vận hành và lỗi. Trong container, ứng dụng thường ghi log ra stdout/stderr để runtime thu thập; nếu cần file log, phải xác định rõ nơi lưu và chính sách xoay vòng.
-- **Temporary data/cache:** file tạm, cache có thể tạo lại, socket và PID file. Chúng thường có thể đặt ở `/tmp`, `/run` hoặc cache directory có vòng đời ngắn.
+- **Application files:** executables, JARs, libraries, static assets, and files required to run the application. They belong to the image and are updated by building a new image.
+- **Configuration:** environment-specific parameters such as endpoints, feature flags, log levels, or database names. They are supplied at run time via environment variables, read-only mounted config files, or secret managers.
+- **Persistent state:** data that must survive container restarts, recreations, or upgrades, such as databases, uploaded files, user content, processing state, and business data.
+- **Logs:** operational events and errors. In containers, applications usually write logs to stdout/stderr for runtime collection; if log files are needed, specify the storage location and rotation policy clearly.
+- **Temporary data/cache:** temporary files, regenerable caches, sockets, and PID files. These can typically reside in `/tmp`, `/run`, or a short-lived cache directory.
 
-| Nhóm | Ví dụ | Vòng đời mong muốn | Cách cung cấp phổ biến |
+| Category | Example | Desired Lifecycle | Common Provisioning Method |
 | --- | --- | --- | --- |
-| Chương trình | `/opt/orders-api/app.jar` | Theo phiên bản image | Build và phát hành image |
-| Cấu hình | `/etc/orders-api/application.yml` | Theo môi trường triển khai | Environment hoặc bind mount chỉ đọc |
-| Dữ liệu nghiệp vụ | `/var/lib/orders-api` | Qua nhiều container | Named volume hoặc storage ngoài |
-| File người dùng | `/var/lib/orders-api/uploads` | Qua upgrade và restart | Named volume hoặc object storage |
-| Log | stdout/stderr | Theo chính sách logging | Container logging driver hoặc log platform |
-| File tạm | `/tmp` | Có thể mất khi container dừng | Writable layer hoặc tmpfs |
-| Cache | `/var/cache/orders-api` | Có thể tái tạo | Cache volume hoặc storage tạm tùy nhu cầu |
+| Program | `/opt/orders-api/app.jar` | Tied to image version | Build and release image |
+| Configuration | `/etc/orders-api/application.yml` | Tied to deployment environment | Environment variables or read-only bind mount |
+| Business data | `/var/lib/orders-api` | Across multiple containers | Named volume or external storage |
+| User files | `/var/lib/orders-api/uploads` | Across upgrades and restarts | Named volume or object storage |
+| Logs | stdout/stderr | Per logging policy | Container logging driver or log platform |
+| Temporary files | `/tmp` | Can be lost when container stops | Writable layer or tmpfs |
+| Cache | `/var/cache/orders-api` | Can be regenerated | Cache volume or temporary storage as needed |
 
-Không phải mọi ứng dụng đều cần tất cả các nhóm trên. Điều quan trọng là xác định dữ liệu nào cần giữ, dữ liệu nào có thể tái tạo và thành phần nào chịu trách nhiệm lưu trữ.
+Not every application needs all of the categories above. The important step is identifying which data must be preserved, which can be regenerated, and which component is responsible for storing it.
 
-## 2. Vì sao không nên lưu dữ liệu lâu dài trong thư mục cài đặt?
+## 2. Why Shouldn't Persistent Data Be Stored in the Installation Directory?
 
-Giả sử ứng dụng được cài ở `/app` và lưu file người dùng tại `/app/uploads`. Khi build image, thư mục `/app` thuộc filesystem của image. Khi container chạy, các thay đổi không được mount ra ngoài thường đi vào writable layer của container.
+Suppose the application is installed at `/app` and stores user files at `/app/uploads`. When the image is built, `/app` belongs to the image filesystem. When the container runs, unmounted changes typically go into the container's writable layer.
 
-Nếu container bị xóa rồi tạo lại từ image, writable layer cũ bị xóa cùng container. Các file upload có thể mất. Ngay cả khi container được giữ nguyên, việc thay image bằng container mới có thể khiến ứng dụng nhìn thấy bộ file khác với dữ liệu mà nó tạo ra trước đó.
+If the container is deleted and recreated from the image, the old writable layer is deleted along with the container. Uploaded files can be lost. Even if the old container is kept, replacing it with a container from a new image can cause the application to see a different set of files than the data it generated previously.
 
 ```mermaid
 flowchart TD
-    A[Image v1 chứa /app] --> B[Container v1]
-    B --> C[File upload ghi trong /app/uploads]
-    C --> D[Writable layer của container v1]
-    D --> E[Xóa container v1]
-    E --> F[Writable layer bị loại bỏ]
-    A --> G[Container v2 từ image mới]
-    G --> H[Không có file upload cũ]
+    A[Image v1 contains /app] --> B[Container v1]
+    B --> C[Uploaded files written in /app/uploads]
+    C --> D[Writable layer of container v1]
+    D --> E[Remove container v1]
+    E --> F[Writable layer is discarded]
+    A --> G[Container v2 from new image]
+    G --> H[Old uploaded files are missing]
 ```
 
-Đặt dữ liệu lâu dài tại một đường dẫn riêng, chẳng hạn `/var/lib/orders-api`, rồi gắn named volume vào đường dẫn đó. Khi thay container, volume được gắn lại và dữ liệu tiếp tục tồn tại.
+Place persistent data at a separate path, such as `/var/lib/orders-api`, and mount a named volume at that path. When the container is replaced, the volume is reattached and the data persists.
 
 ```mermaid
 flowchart TD
-    A[Image v1 hoặc v2] --> B[Container mới]
+    A[Image v1 or v2] --> B[New container]
     V[(Named volume orders-data)] --> B
-    B --> C[Ứng dụng đọc/ghi /var/lib/orders-api]
-    D[Thay container] --> E[Container mới]
+    B --> C[Application reads/writes /var/lib/orders-api]
+    D[Replace container] --> E[New container]
     V --> E
 ```
 
-Việc tách đường dẫn dữ liệu khỏi thư mục cài đặt còn giúp image dễ tái lập hơn: cùng một image có thể chạy ở môi trường phát triển, kiểm thử và production với volume hoặc storage riêng mà không cần sửa nội dung image.
+Separating the data path from the installation directory also makes the image more reproducible: the same image can run in development, testing, and production environments with separate volumes or storage without modifying image contents.
 
-## 3. Chọn đường dẫn cho từng loại file
+## 3. Choosing Paths for Each File Type
 
-Linux có các quy ước filesystem hữu ích khi tổ chức ứng dụng. Container không bắt buộc phải tuân thủ toàn bộ cấu trúc của một máy chủ Linux truyền thống, nhưng dùng đường dẫn có ý nghĩa giúp người vận hành dễ hiểu và dễ quản lý.
+Linux provides helpful filesystem conventions when organizing an application. Containers are not required to adhere to the entire structure of a traditional Linux server, but using meaningful paths makes things easier for operators to understand and manage.
 
-| Đường dẫn | Mục đích thường gặp | Ví dụ trong ứng dụng container |
+| Path | Common Purpose | Example in Containerized App |
 | --- | --- | --- |
-| `/opt/<app>` | Bộ cài đặt hoặc ứng dụng tự quản lý | `/opt/orders-api/app.jar` |
-| `/usr/local/bin` | Executable cài cục bộ | `/usr/local/bin/orders-cli` |
-| `/etc/<app>` | Cấu hình hệ thống hoặc cấu hình ứng dụng | `/etc/orders-api/application.yml` |
-| `/var/lib/<app>` | Dữ liệu trạng thái lâu dài | `/var/lib/orders-api/uploads`, metadata |
-| `/var/log/<app>` | Log dạng file nếu ứng dụng thực sự cần | `/var/log/orders-api/` |
-| `/var/cache/<app>` | Cache có thể tái tạo | `/var/cache/orders-api/` |
-| `/run/<app>` | Runtime state ngắn hạn như PID/socket | `/run/orders-api/` |
-| `/tmp` | File tạm | File upload trung gian, scratch file |
+| `/opt/<app>` | Installation bundle or self-managed app | `/opt/orders-api/app.jar` |
+| `/usr/local/bin` | Locally installed executables | `/usr/local/bin/orders-cli` |
+| `/etc/<app>` | System or application configuration | `/etc/orders-api/application.yml` |
+| `/var/lib/<app>` | Persistent stateful data | `/var/lib/orders-api/uploads`, metadata |
+| `/var/log/<app>` | File-based logs if truly needed | `/var/log/orders-api/` |
+| `/var/cache/<app>` | Regenerable cache | `/var/cache/orders-api/` |
+| `/run/<app>` | Short-lived runtime state like PID/sockets | `/run/orders-api/` |
+| `/tmp` | Temporary files | Intermediate upload files, scratch files |
 
-Với ứng dụng đóng gói đơn giản, `/app` cũng là thư mục cài đặt phổ biến. Nếu dùng `/app`, nên đặt dữ liệu lâu dài ở một đường dẫn khác như `/var/lib/app` hoặc `/data`.
+For simply packaged applications, `/app` is also a common installation directory. If using `/app`, place persistent data at a different path such as `/var/lib/app` or `/data`.
 
-### Dữ liệu lâu dài và dữ liệu có thể tái tạo
+### Persistent Data vs. Regenerable Data
 
-Không phải mọi file được tạo trong lúc chạy đều cần volume. Hãy phân loại theo khả năng mất dữ liệu:
+Not every file created at run time requires a volume. Classify according to data loss impact:
 
-- Database, file upload và dữ liệu người dùng: cần storage bền vững, backup và kế hoạch restore.
-- Cache HTTP, cache template hoặc file đã tải có thể tạo lại: có thể dùng cache directory tạm hoặc volume tùy chi phí tái tạo.
-- File trung gian của một request: thường đặt ở `/tmp` và xóa sau khi xử lý.
-- PID file, Unix socket và lock file: thuộc runtime state, thường đặt ở `/run` hoặc thư mục tạm phù hợp, không cần giữ qua lần khởi động.
-- Log: ưu tiên stdout/stderr; nếu ghi file thì cần log rotation và dung lượng giới hạn.
+- Databases, uploaded files, and user data: require durable storage, backups, and a restore plan.
+- HTTP caches, template caches, or downloadable files that can be recreated: can use a temporary cache directory or a volume depending on regeneration cost.
+- Intermediate files for a single request: usually placed in `/tmp` and deleted after processing.
+- PID files, Unix sockets, and lock files: belong to runtime state, typically placed in `/run` or an appropriate temp directory, and do not need to persist across restarts.
+- Logs: prefer stdout/stderr; if writing to files, log rotation and size limits are required.
 
-Đừng đưa toàn bộ `/var` hoặc `/app` vào một volume chỉ để giữ một thư mục con. Mount quá rộng có thể che khuất file ứng dụng, cấu hình hoặc file mặc định trong image.
+Do not put all of `/var` or `/app` on a volume just to persist one subdirectory. Overly broad mounts can obscure application files, configurations, or default files inside the image.
 
-## 4. Gắn persistent data bằng named volume
+## 4. Attaching Persistent Data with Named Volumes
 
-Named volume là lựa chọn phù hợp khi Docker cần quản lý dữ liệu độc lập với container. Tạo volume:
+Named volumes are a suitable choice when Docker needs to manage data independently of containers. Create a volume:
 
 ```bash
 docker volume create orders-data
 ```
 
-Chạy ứng dụng và gắn volume vào đường dẫn dữ liệu:
+Run the application and mount the volume at the data path:
 
 ```bash
 docker run -d \
@@ -104,9 +104,9 @@ docker run -d \
   orders-api:1.0
 ```
 
-Ứng dụng đọc và ghi dữ liệu tại `/var/lib/orders-api`. Trên host, dữ liệu do Docker volume driver quản lý; không nên dựa vào một đường dẫn nội bộ cụ thể của Docker Engine để truy cập trực tiếp. Dùng Docker CLI hoặc container helper để kiểm tra, backup và phục hồi volume.
+The application reads and writes data at `/var/lib/orders-api`. On the host, data is managed by the Docker volume driver; do not rely on a specific internal Docker Engine host path for direct access. Use the Docker CLI or helper containers to inspect, back up, and restore volumes.
 
-Nếu container bị xóa, named volume vẫn tồn tại cho tới khi được xóa riêng. Tạo container mới và gắn cùng volume sẽ giúp ứng dụng tiếp tục sử dụng dữ liệu cũ:
+If the container is removed, the named volume continues to exist until explicitly removed. Creating a new container and mounting the same volume allows the application to continue using the existing data:
 
 ```bash
 docker rm -f orders-api
@@ -117,21 +117,21 @@ docker run -d \
   orders-api:1.1
 ```
 
-Việc giữ volume không bảo đảm schema hoặc định dạng dữ liệu tương thích với image mới. Trước khi nâng cấp, cần có migration dữ liệu, backup và phương án rollback.
+Keeping the volume does not guarantee that the data schema or format is compatible with the new image. Before upgrading, prepare data migrations, backups, and a rollback plan.
 
-### Anonymous volume và named volume
+### Anonymous Volumes vs. Named Volumes
 
-Nếu Dockerfile khai báo `VOLUME` nhưng lệnh chạy không chỉ định mount cụ thể, Docker có thể tạo anonymous volume. Volume này có tên tự sinh, khó nhận biết và tái sử dụng hơn. Với dữ liệu production, nên khai báo named volume rõ ràng trong `docker run`, Compose hoặc nền tảng điều phối.
+If a Dockerfile declares `VOLUME` but the run command does not specify an explicit mount, Docker may create an anonymous volume. This volume has an auto-generated name, making it harder to identify and reuse. For production data, explicitly declare named volumes in `docker run`, Compose, or the orchestration platform.
 
 ```dockerfile
 VOLUME ["/var/lib/orders-api"]
 ```
 
-Chỉ thị `VOLUME` đánh dấu mount point trong image. Nó không đặt tên volume, không chọn thư mục host và không tự tạo backup. Cấu hình runtime vẫn cần chỉ rõ volume muốn sử dụng.
+The `VOLUME` instruction marks a mount point in the image. It does not name the volume, choose a host directory, or automatically create backups. Runtime configuration must still specify the volume to use.
 
-## 5. Dùng bind mount khi dữ liệu cần nằm ở đường dẫn host
+## 5. Using Bind Mounts When Data Needs to Reside at a Host Path
 
-Bind mount gắn một đường dẫn cụ thể trên host vào container. Cách này hữu ích trong phát triển cục bộ, khi cần chia sẻ file hoặc khi dữ liệu được quản lý bởi một hệ thống bên ngoài Docker.
+A bind mount attaches a specific path on the host into the container. This is useful in local development, when files need to be shared, or when data is managed by a system outside Docker.
 
 ```bash
 mkdir -p ./local-data
@@ -142,19 +142,19 @@ docker run -d \
   orders-api:1.0
 ```
 
-Thư mục `local-data` trên host trở thành nơi lưu dữ liệu lâu dài. Nếu container bị xóa, file vẫn còn trong thư mục đó. Tuy nhiên, bind mount phụ thuộc đường dẫn host, quyền file và cấu hình chia sẻ thư mục của Docker Desktop hoặc môi trường chạy.
+The `local-data` directory on the host becomes the persistent data store. If the container is removed, files remain in that directory. However, bind mounts depend on host paths, file permissions, and file-sharing settings of Docker Desktop or the runtime environment.
 
-Với môi trường production, named volume thường dễ quản lý cùng Docker Engine hơn. Nếu cần storage dùng chung nhiều máy, backup tập trung hoặc dung lượng mở rộng, nên xem xét storage backend hoặc dịch vụ lưu trữ phù hợp thay vì bind mount vào thư mục cục bộ của một host.
+For production environments, named volumes are usually easier to manage with Docker Engine. If multi-host shared storage, centralized backups, or scalable capacity is needed, evaluate appropriate storage backends or storage services rather than bind-mounting to a single host's local directory.
 
-### Tránh mount nhầm lên thư mục cài đặt
+### Avoid Accidentally Mounting Over the Installation Directory
 
-Khi mount một thư mục host vào `/app`, nội dung mount che khuất nội dung `/app` có sẵn trong image. Nếu host directory rỗng, ứng dụng có thể không còn nhìn thấy JAR, binary hoặc static file được đóng gói trong image.
+When mounting a host directory onto `/app`, the mount contents hide the existing `/app` contents inside the image. If the host directory is empty, the application may no longer see the JAR, binary, or static files packaged in the image.
 
-Hãy mount vào đúng thư mục dữ liệu như `/var/lib/orders-api`, không mount volume dữ liệu lên thư mục chứa chương trình. Nếu cần cấu hình file, mount riêng vào `/etc/orders-api` ở chế độ chỉ đọc.
+Mount directly onto the data directory such as `/var/lib/orders-api`, not onto the directory containing the program. If configuration files are needed, mount them separately onto `/etc/orders-api` in read-only mode.
 
-## 6. Tách cấu hình khỏi dữ liệu và image
+## 6. Separating Configuration from Data and Images
 
-Cấu hình theo môi trường không nên được ghi cứng vào image nếu cùng image phải chạy ở nhiều môi trường. Có thể truyền cấu hình qua environment variables:
+Environment-specific configuration should not be hardcoded into the image if the same image must run across multiple environments. Configuration can be passed via environment variables:
 
 ```bash
 docker run -d \
@@ -165,7 +165,7 @@ docker run -d \
   orders-api:1.0
 ```
 
-Với file cấu hình, dùng bind mount chỉ đọc:
+For configuration files, use a read-only bind mount:
 
 ```bash
 docker run -d \
@@ -175,11 +175,11 @@ docker run -d \
   orders-api:1.0
 ```
 
-Mật khẩu, token và private key không nên đặt trong image, Dockerfile, build argument hoặc file cấu hình được commit. Hãy cấp secret bằng cơ chế secret của nền tảng, secret manager hoặc mount có quyền hạn phù hợp. Cấu hình và dữ liệu cũng có vòng đời khác nhau: cấu hình có thể thay theo môi trường, còn dữ liệu cần giữ qua lần deploy.
+Passwords, tokens, and private keys should not be placed in the image, Dockerfile, build arguments, or committed configuration files. Supply secrets using platform secret mechanisms, secret managers, or appropriately restricted mounts. Configuration and data also have different lifecycles: configuration can change per environment, whereas data must persist across deployments.
 
-## 7. Ví dụ Dockerfile tổ chức ứng dụng và dữ liệu riêng
+## 7. Dockerfile Example Separating Application and Data
 
-Ví dụ ứng dụng Java ghi file trạng thái vào `/var/lib/orders-api`:
+Example of a Java application writing state files to `/var/lib/orders-api`:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -199,17 +199,17 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/opt/orders-api/app.jar"]
 ```
 
-Trong Dockerfile:
+In the Dockerfile:
 
-- `/opt/orders-api` chứa JAR và được cập nhật bằng image mới.
-- `/var/lib/orders-api` là nơi ứng dụng ghi dữ liệu lâu dài.
-- `APP_DATA_DIR` cho ứng dụng biết đường dẫn dữ liệu.
-- `VOLUME` đánh dấu mount point, còn runtime sẽ gắn named volume cụ thể.
-- User `10001` chạy ứng dụng để giảm quyền trong container.
+- `/opt/orders-api` holds the JAR and is updated via new images.
+- `/var/lib/orders-api` is where the application writes persistent data.
+- `APP_DATA_DIR` tells the application the data directory path.
+- `VOLUME` marks the mount point, while the runtime attaches a specific named volume.
+- User `10001` runs the application to reduce privileges inside the container.
 
-Thư mục dữ liệu được tạo và cấp quyền trước chỉ thị `VOLUME`. Khi volume mới được gắn vào mount point có nội dung, Docker có thể copy-up nội dung ban đầu từ image vào volume. Với named volume đã có dữ liệu, nội dung trong volume sẽ được giữ và che khuất nội dung bên dưới.
+The data directory is created and granted permissions before the `VOLUME` instruction. When a new volume is attached to a mount point containing content, Docker can copy-up initial content from the image into the volume. With a named volume that already contains data, the volume's contents are preserved and hide the underlying image contents.
 
-### Chạy với named volume
+### Running with a Named Volume
 
 ```bash
 docker volume create orders-data
@@ -221,11 +221,11 @@ docker run -d \
   orders-api:1.0
 ```
 
-Nếu ứng dụng báo lỗi quyền ghi, kiểm tra UID/GID của tiến trình và quyền của volume. Không mặc định chạy bằng root hoặc cấp `777`; hãy sửa ownership/mode đúng cho thư mục dữ liệu theo chính sách của hệ thống.
+If the application reports write permission errors, check the process UID/GID and the volume's permissions. Do not default to running as root or granting `777`; fix ownership/mode properly on the data directory according to system policy.
 
-## 8. Khai báo dữ liệu persistent trong Docker Compose
+## 8. Declaring Persistent Data in Docker Compose
 
-Compose giúp khai báo service và named volume trong cùng file:
+Compose helps declare services and named volumes in the same file:
 
 ```yaml
 services:
@@ -268,17 +268,17 @@ volumes:
   db-data:
 ```
 
-Ví dụ minh họa hai loại persistent state:
+The example illustrates two types of persistent state:
 
-- `orders-data` lưu file hoặc trạng thái do ứng dụng API quản lý.
-- `db-data` lưu database trong thư mục dữ liệu mặc định của PostgreSQL image.
-- `./config` là bind mount chỉ đọc để cung cấp cấu hình.
-- `tmpfs` cung cấp vùng tạm trong bộ nhớ cho `/tmp` khi root filesystem ở chế độ chỉ đọc.
-- `read_only: true` làm root filesystem của service API chỉ đọc; ứng dụng chỉ ghi được vào các mount hoặc vùng tạm được cấp riêng.
+- `orders-data` stores files or state managed by the API application.
+- `db-data` stores the database in the PostgreSQL image's default data directory.
+- `./config` is a read-only bind mount providing configuration.
+- `tmpfs` provides an in-memory temporary area for `/tmp` when the root filesystem is read-only.
+- `read_only: true` makes the API service's root filesystem read-only; the application can write only to explicitly provisioned mounts or temporary regions.
 
-Mật khẩu trong ví dụ chỉ là giá trị minh họa cho môi trường lab. Production cần dùng secret của nền tảng hoặc secret manager. Trong Compose, service API kết nối database bằng hostname `db` và cổng nội bộ 5432; không cần publish cổng database ra host nếu không có nhu cầu truy cập từ bên ngoài network Compose.
+The password in the example is an illustrative value for a lab environment only. Production must use platform secrets or a secret manager. In Compose, the API service connects to the database via hostname `db` and internal port 5432; there is no need to publish the database port to the host unless access from outside the Compose network is required.
 
-Khởi chạy:
+Launch:
 
 ```bash
 docker compose up -d
@@ -286,13 +286,13 @@ docker compose ps
 docker compose logs --tail=100 api db
 ```
 
-Khi nâng cấp image API, giữ lại named volume `orders-data` và `db-data`. `docker compose down` dừng và xóa container/network của project nhưng mặc định giữ named volume. `docker compose down -v` xóa cả volume do project quản lý và có thể làm mất dữ liệu; chỉ dùng khi chủ đích reset lab.
+When upgrading the API image, preserve the named volumes `orders-data` and `db-data`. `docker compose down` stops and removes the project's containers/networks while keeping named volumes by default. `docker compose down -v` also removes project-managed volumes and can cause data loss; use it only when intentionally resetting a lab.
 
-## 9. Chạy ứng dụng với root filesystem chỉ đọc
+## 9. Running Applications with a Read-Only Root Filesystem
 
-Tách dữ liệu khỏi thư mục cài đặt giúp có thể bật root filesystem read-only. Cấu hình này hạn chế việc tiến trình ghi file tùy ý vào image filesystem và làm rõ nơi dữ liệu được phép tồn tại.
+Separating data from the installation directory enables turning on a read-only root filesystem. This configuration prevents processes from arbitrarily writing files into the image filesystem and clarifies where data is allowed to reside.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d \
@@ -303,20 +303,20 @@ docker run -d \
   orders-api:1.0
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- Root filesystem của container chỉ đọc.
-- `/tmp` là tmpfs có giới hạn dung lượng, không phải dữ liệu lâu dài.
-- `/var/lib/orders-api` là volume có quyền ghi cho dữ liệu cần giữ.
-- Các đường dẫn khác chỉ ghi được nếu được mount hoặc cấp vùng ghi riêng.
+- The container's root filesystem is read-only.
+- `/tmp` is a size-limited tmpfs, not persistent data.
+- `/var/lib/orders-api` is a writable volume for data that must persist.
+- Other paths are writable only if separately mounted or granted a writable region.
 
-Trước khi bật read-only, hãy xác định mọi đường dẫn ứng dụng ghi vào, bao gồm cache, thư mục upload tạm, file PID, socket và thư mục thư viện. Chuyển chúng tới đúng loại storage. Không biến cache hoặc file tạm thành dữ liệu bền vững nếu không cần.
+Before enabling read-only, identify every path the application writes to, including caches, temporary upload folders, PID files, sockets, and library directories. Redirect them to the right storage type. Do not turn caches or temporary files into persistent data unnecessarily.
 
-## 10. Quyền sở hữu dữ liệu và UID/GID
+## 10. Data Ownership and UID/GID
 
-Volume được truy cập bởi tiến trình trong container nhưng dữ liệu được lưu ở backend của engine hoặc host. Nếu ứng dụng chạy với UID/GID không có quyền trên thư mục mount, thao tác ghi sẽ thất bại.
+Volumes are accessed by processes inside the container, while data is stored by the engine backend or on the host. If the application runs with a UID/GID lacking permissions on the mount directory, write operations will fail.
 
-Kiểm tra danh tính tiến trình và quyền thư mục:
+Inspect process identity and directory permissions:
 
 ```bash
 docker exec orders-api id
@@ -324,41 +324,41 @@ docker exec orders-api ls -ldn /var/lib/orders-api
 docker inspect orders-api --format '{{json .Mounts}}'
 ```
 
-Với named volume mới, Docker có thể copy-up dữ liệu từ mount point trong image, bao gồm ownership ban đầu. Với volume đã tồn tại hoặc bind mount từ host, quyền hiện có sẽ ảnh hưởng đến khả năng ghi. Có thể dùng một bước khởi tạo có kiểm soát để đặt owner/mode, nhưng cần tránh thay đổi quyền rộng hoặc làm hỏng dữ liệu cũ.
+With a new named volume, Docker can copy-up data from the mount point in the image, including initial ownership. With an existing volume or host bind mount, existing permissions affect write capability. A controlled initialization step can be used to set owner/mode, while avoiding overly broad permissions or corrupting old data.
 
-Trên Linux, UID/GID bên trong container thường được ánh xạ trực tiếp hoặc qua user namespace tùy cấu hình. Rootless Docker và user namespace remapping có thể làm mapping khác với giá trị nhìn thấy trong container. Với bind mount trên Docker Desktop, quyền được chuyển đổi qua lớp chia sẻ file của nền tảng. Hãy kiểm tra trên đúng môi trường chạy thay vì giả định quyền giống nhau giữa mọi host.
+On Linux, container UID/GID are typically mapped directly or via user namespaces depending on configuration. Rootless Docker and user namespace remapping can make the mapping differ from values seen inside the container. With bind mounts on Docker Desktop, permissions are translated through the platform's file-sharing layer. Verify on the actual target runtime environment rather than assuming identical permissions across all hosts.
 
-## 11. Chuyển dữ liệu hiện có ra khỏi thư mục cài đặt
+## 11. Migrating Existing Data Out of the Installation Directory
 
-Nếu ứng dụng cũ đang lưu dữ liệu tại `/app/uploads`, việc thêm mount mới vào đường dẫn đó có thể che khuất dữ liệu hiện có. Trước khi chuyển đổi, cần sao chép dữ liệu cũ ra volume hoặc storage mới.
+If an older application stored data at `/app/uploads`, adding a new mount at that path can obscure existing data. Before switching over, copy old data into a new volume or storage location.
 
-Quy trình tổng quát:
+General procedure:
 
-1. Xác định chính xác thư mục dữ liệu cũ và dung lượng cần chuyển.
-2. Dừng ghi mới hoặc đưa ứng dụng vào maintenance mode để có bản sao nhất quán.
-3. Backup dữ liệu cũ trước khi thay đổi cấu hình.
-4. Tạo named volume hoặc storage đích.
-5. Sao chép dữ liệu sang vị trí mới và giữ ownership/mode phù hợp.
-6. Cập nhật cấu hình ứng dụng để dùng đường dẫn mới, ví dụ `/var/lib/orders-api/uploads`.
-7. Gắn volume vào container mới và kiểm tra số file, checksum hoặc truy vấn nghiệp vụ.
-8. Chỉ xóa dữ liệu cũ sau khi đã xác minh và có bản backup phục hồi.
+1. Identify the exact legacy data directory and the amount of data to migrate.
+2. Stop new writes or put the application into maintenance mode to obtain a consistent copy.
+3. Back up the old data before changing configurations.
+4. Create the target named volume or storage.
+5. Copy data to the new location while preserving appropriate ownership/mode.
+6. Update application configuration to use the new path, e.g. `/var/lib/orders-api/uploads`.
+7. Attach the volume to the new container and verify file counts, checksums, or business queries.
+8. Delete old data only after verification and confirming a recoverable backup exists.
 
-### Ví dụ chuyển thư mục bằng container helper
+### Example Migrating a Directory Using a Helper Container
 
-Giả sử container cũ có dữ liệu tại `/app/uploads`. Có thể sao chép dữ liệu ra host:
+Suppose the legacy container has data at `/app/uploads`. You can copy data out to the host:
 
 ```bash
 mkdir -p ./migration/uploads
 docker cp old-orders-api:/app/uploads/. ./migration/uploads/
 ```
 
-Tạo volume mới:
+Create a new volume:
 
 ```bash
 docker volume create orders-uploads
 ```
 
-Sao chép dữ liệu vào volume:
+Copy data into the volume:
 
 ```bash
 docker run --rm \
@@ -368,7 +368,7 @@ docker run --rm \
   sh -c 'cp -a /source/. /target/'
 ```
 
-Sau khi sao chép, điều chỉnh ownership của volume theo UID/GID mà ứng dụng mới sử dụng nếu cần. Gắn volume vào đường dẫn mới trong container:
+After copying, adjust the volume's ownership to match the UID/GID used by the new application if necessary. Mount the volume at the new path in the container:
 
 ```bash
 docker run -d \
@@ -377,19 +377,19 @@ docker run -d \
   orders-api:2.0
 ```
 
-Kiểm tra ứng dụng đọc được dữ liệu cũ và có thể ghi dữ liệu mới. Với database hoặc dữ liệu đang thay đổi liên tục, dùng backup/dump hoặc snapshot nhất quán thay cho sao chép file thô khi ứng dụng vẫn đang ghi.
+Verify that the application reads the old data and can write new data. For databases or continuously changing data, use native backup/dump or consistent snapshots instead of raw file copying while the application is actively writing.
 
-## 12. Backup, restore và vòng đời dữ liệu
+## 12. Backup, Restore, and Data Lifecycle
 
-Volume giúp dữ liệu tồn tại độc lập với container, nhưng không thay thế backup. Volume vẫn có thể bị xóa, storage bị hỏng hoặc ứng dụng ghi dữ liệu sai. Cần xác định:
+Volumes allow data to survive independently of containers, but they do not replace backups. Volumes can still be deleted, storage can fail, or applications can write bad data. Define:
 
-- Dữ liệu nào cần backup và tần suất backup.
-- Mục tiêu thời gian khôi phục (RTO) và mức mất dữ liệu chấp nhận được (RPO).
-- Thời gian lưu bản backup và nơi lưu tách biệt với host/container gốc.
-- Cách kiểm tra tính toàn vẹn và thử restore định kỳ.
-- Quy trình migration schema và rollback khi nâng cấp ứng dụng.
+- Which data requires backups and backup frequency.
+- Recovery time objective (RTO) and acceptable recovery point objective (RPO).
+- Backup retention period and storage location separate from the original host/container.
+- How to verify integrity and perform periodic restore drills.
+- Schema migration and rollback procedures during application upgrades.
 
-Với file thông thường, có thể dùng container helper để đóng gói volume. Ví dụ:
+For regular files, a helper container can be used to archive a volume. Example:
 
 ```bash
 mkdir -p ./backups
@@ -401,24 +401,24 @@ docker run --rm \
   tar -C /source -czf /backup/orders-uploads.tar.gz .
 ```
 
-Với database, ưu tiên công cụ backup native như `pg_dump`, `pg_basebackup` hoặc cơ chế snapshot phù hợp. Backup file dữ liệu database khi server đang ghi có thể tạo bản sao không nhất quán nếu không dùng phương thức được database hỗ trợ.
+For databases, prefer native backup tools such as `pg_dump`, `pg_basebackup`, or supported snapshot mechanisms. Copying database data files while the server is writing can produce an inconsistent copy unless a database-supported method is used.
 
-Restore nên được thử vào volume mới trước khi thay thế dữ liệu production. Sau restore, kiểm tra quyền, phiên bản dữ liệu, schema và khả năng đọc/ghi của ứng dụng.
+Restores should be tested into a new volume before replacing production data. After restoring, verify permissions, data version, schema, and the application's ability to read and write.
 
-## 13. Những lỗi thường gặp khi tách dữ liệu
+## 13. Common Errors When Separating Data
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| File upload biến mất sau khi recreate container | Dữ liệu được ghi trong writable layer | Chuyển sang named volume hoặc storage bền vững |
-| Ứng dụng không tìm thấy JAR sau khi thêm volume | Volume mount lên `/app` và che khuất file ứng dụng | Chuyển mount sang `/var/lib/<app>` |
-| Ứng dụng báo `Permission denied` | UID/GID của process không có quyền trên volume | Kiểm tra owner/mode và cấp quyền tối thiểu |
-| Volume mới có dữ liệu mặc định cũ | Docker copy-up nội dung tại mount point | Kiểm tra nội dung ban đầu hoặc dùng `volume-nocopy` khi phù hợp |
-| Cập nhật image nhưng dữ liệu không đổi | Volume giữ trạng thái từ phiên bản trước | Chạy migration dữ liệu có kiểm soát |
-| `docker compose down -v` làm mất dữ liệu | Lệnh đã xóa named volume của project | Restore từ backup; thay đổi quy trình dọn dẹp |
-| Log chiếm đầy writable layer | Ứng dụng ghi log vào file trong filesystem container | Ghi stdout/stderr hoặc cấu hình log rotation và storage riêng |
-| Cache phình lớn và tồn tại lâu | Cache bị đặt chung với persistent state | Phân tách cache, đặt giới hạn và cho phép tái tạo |
+| Uploaded files disappear after container recreation | Data was written into the writable layer | Switch to a named volume or durable storage |
+| App cannot find JAR after adding volume | Volume mounted onto `/app`, hiding application files | Move the mount to `/var/lib/<app>` |
+| App reports `Permission denied` | Process UID/GID lacks permission on the volume | Check owner/mode and grant minimal permissions |
+| New volume contains old default data | Docker copied up content from the mount point | Inspect initial contents or use `volume-nocopy` when appropriate |
+| Image updated but data remains unchanged | Volume retains state from the previous version | Run controlled data migrations |
+| `docker compose down -v` caused data loss | Command removed project named volumes | Restore from backup; revise cleanup procedures |
+| Logs fill up the writable layer | App writes logs to files in container filesystem | Log to stdout/stderr or configure log rotation and separate storage |
+| Cache grows large and persists long-term | Cache placed alongside persistent state | Separate cache, set limits, and allow regeneration |
 
-Khi điều tra, bắt đầu bằng việc xem mount thực tế:
+When investigating, start by inspecting actual mounts:
 
 ```bash
 docker inspect orders-api --format '{{json .Mounts}}'
@@ -426,42 +426,42 @@ docker exec orders-api df -h
 docker exec orders-api mount
 ```
 
-Đối chiếu đường dẫn ứng dụng đang ghi với destination của mount. Nếu đường dẫn không nằm trên volume hoặc bind mount, dữ liệu có thể đang ở writable layer.
+Cross-check the path the application writes to against mount destinations. If the path does not lie on a volume or bind mount, the data may be going into the writable layer.
 
-## 14. Checklist thiết kế filesystem cho ứng dụng container
+## 14. Filesystem Design Checklist for Containerized Applications
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 | --- | --- |
-| Chương trình được cài ở đâu? | Đường dẫn ổn định trong image như `/opt/<app>` hoặc `/app` |
-| Dữ liệu nghiệp vụ ở đâu? | Đường dẫn riêng như `/var/lib/<app>` hoặc `/data` |
-| Cấu hình được cấp thế nào? | Environment, config mount chỉ đọc hoặc secret manager |
-| Log được ghi ở đâu? | Ưu tiên stdout/stderr; nếu ghi file phải có rotation và giới hạn |
-| File tạm ở đâu? | `/tmp`, `/run` hoặc tmpfs phù hợp |
-| Mount có che khuất file ứng dụng không? | Không mount persistent volume lên thư mục cài đặt |
-| Dùng loại storage nào? | Named volume, bind mount, tmpfs hoặc storage ngoài theo vòng đời |
-| Quyền truy cập có đúng không? | UID/GID, owner, mode và security label phù hợp |
-| Có backup và restore không? | Có bản backup, kiểm tra và quy trình phục hồi |
-| Nâng cấp dữ liệu thế nào? | Có migration, kiểm thử tương thích và phương án rollback |
-| Có thể bật read-only root filesystem không? | Mọi đường dẫn ghi đã được xác định và mount riêng |
+| Where is the program installed? | Stable path inside image such as `/opt/<app>` or `/app` |
+| Where is business data stored? | Separate path such as `/var/lib/<app>` or `/data` |
+| How is configuration supplied? | Environment variables, read-only config mounts, or secret manager |
+| Where are logs written? | Prefer stdout/stderr; if file-based, rotation and limits are required |
+| Where are temporary files stored? | `/tmp`, `/run`, or appropriate tmpfs |
+| Do mounts obscure application files? | Never mount persistent volumes over the installation directory |
+| Which storage type is used? | Named volume, bind mount, tmpfs, or external storage matching lifecycle |
+| Are access permissions correct? | Appropriate UID/GID, owner, mode, and security labels |
+| Are backups and restores in place? | Verified backups, testing, and recovery procedures |
+| How is data upgraded? | Migrations, compatibility testing, and rollback plan |
+| Can read-only root filesystem be enabled? | All writable paths identified and mounted separately |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Container bị xóa thì volume cũng bị xóa.”** Volume có vòng đời riêng. Xóa container thông thường không đồng nghĩa xóa named volume; volume chỉ mất khi bị xóa riêng hoặc bởi lệnh dọn dẹp có tùy chọn xóa volume.
+**"When a container is deleted, the volume is also deleted."** Volumes have their own lifecycle. Removing a regular container does not automatically remove a named volume; volumes are only lost when explicitly deleted or removed by cleanup commands that include volume-deletion flags.
 
-**“Đặt dữ liệu trong thư mục ứng dụng là an toàn vì image vẫn còn.”** Image chứa phiên bản file tại thời điểm build. Thay đổi runtime trong writable layer không tự cập nhật image và có thể mất khi container bị thay.
+**"Placing data in the application directory is safe because the image still exists."** An image holds the file versions from build time. Runtime changes in the writable layer do not update the image and can be lost when the container is replaced.
 
-**“Chỉ cần khai báo `VOLUME` là dữ liệu đã được backup.”** `VOLUME` chỉ đánh dấu mount point. Nó không tạo backup, không đặt tên volume và không quy định nơi lưu trên host.
+**"Just declaring `VOLUME` means the data is backed up."** `VOLUME` only marks a mount point. It does not create backups, name the volume, or dictate where it is stored on the host.
 
-**“Mount volume lên `/app` là cách đơn giản để giữ tất cả file.”** Mount có thể che khuất binary và file đã đóng gói trong image. Chỉ mount vào đường dẫn dành cho dữ liệu cần giữ.
+**"Mounting a volume onto `/app` is the simplest way to keep all files."** Mounting can hide binaries and files packaged in the image. Mount only onto paths designated for data that needs to persist.
 
-**“Mọi file sinh ra khi chạy đều cần lưu lâu dài.”** Cache, file tạm, PID và socket thường có thể tái tạo. Chỉ dữ liệu có yêu cầu giữ qua vòng đời container mới cần persistent storage.
+**"Every file generated at run time needs to be saved permanently."** Caches, temporary files, PIDs, and sockets can usually be regenerated. Only data required to survive the container lifecycle needs persistent storage.
 
-**“Volume dùng chung giữa nhiều container luôn an toàn.”** Nhiều writer có thể xung đột hoặc làm hỏng dữ liệu. Cần cơ chế đồng bộ, locking hoặc storage/ứng dụng hỗ trợ truy cập đồng thời.
+**"Sharing a volume among multiple containers is always safe."** Multiple writers can conflict or corrupt data. Synchronization, locking, or storage/applications supporting concurrent access are required.
 
-**“Read-only root filesystem làm ứng dụng không thể chạy.”** Ứng dụng vẫn có thể chạy nếu các đường dẫn cần ghi được cấp volume hoặc tmpfs đúng mục đích.
+**"A read-only root filesystem prevents the application from running."** The application can still run if paths needing writes are given appropriately targeted volumes or tmpfs.
 
-## Kết luận
+## Conclusion
 
-Tách dữ liệu lâu dài khỏi thư mục cài đặt giúp image có thể thay thế mà không làm mất trạng thái ứng dụng. Đặt chương trình trong `/opt/<app>` hoặc `/app`, cấu hình trong `/etc/<app>`, dữ liệu nghiệp vụ trong `/var/lib/<app>`, log ra stdout/stderr và file tạm trong `/tmp` hoặc tmpfs. Gắn named volume hoặc storage bền vững vào đường dẫn dữ liệu khi chạy container; dùng bind mount khi cần chia sẻ một đường dẫn host cụ thể.
+Separating persistent data from the installation directory allows images to be replaced without losing application state. Place programs in `/opt/<app>` or `/app`, configuration in `/etc/<app>`, business data in `/var/lib/<app>`, logs to stdout/stderr, and temporary files in `/tmp` or tmpfs. Attach named volumes or durable storage to the data path when running containers; use bind mounts when sharing a specific host path is required.
 
-Thiết kế này cần đi cùng quyền UID/GID phù hợp, backup/restore, migration dữ liệu và quy trình dọn dẹp an toàn. Trước khi thay đổi ứng dụng cũ, hãy sao chép dữ liệu ra storage riêng, xác minh dữ liệu và cập nhật cấu hình đường dẫn. Khi chương trình, cấu hình và trạng thái có vòng đời riêng, image sẽ dễ tái lập, container dễ thay thế và dữ liệu có thể được bảo toàn qua các lần triển khai.
+This design must be paired with proper UID/GID permissions, backups/restores, data migrations, and safe cleanup procedures. Before modifying a legacy application, copy existing data to separate storage, verify the data, and update path configurations. When programs, configuration, and state have independent lifecycles, images become reproducible, containers become replaceable, and data is preserved across deployments.

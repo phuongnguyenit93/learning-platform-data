@@ -1,59 +1,59 @@
-# Các khái niệm cần biết: khóa, tài liệu, phân vùng, bản sao và chỉ mục
+# Essential Concepts: Keys, Documents, Partitions, Replicas, and Indexes
 
-Khi ứng dụng Java truy cập NoSQL, năm khái niệm **khóa (key)**, **tài liệu (document)**, **phân vùng (partition/shard)**, **bản sao (replica)** và **chỉ mục (index)** quyết định dữ liệu được tổ chức như thế nào, một truy vấn phải đi đến đâu, và điều gì xảy ra khi dữ liệu lớn lên hoặc một máy chủ gặp sự cố. Chúng xuất hiện trong MongoDB, Redis, Cassandra và Neo4j nhưng có cách thể hiện khác nhau. Hiểu đúng sự khác biệt giúp chọn cấu trúc dữ liệu, driver và cách đọc/ghi phù hợp với yêu cầu nghiệp vụ.
+When a Java application accesses NoSQL, five concepts—**keys**, **documents**, **partitions/shards**, **replicas**, and **indexes**—determine how data is organized, where a query must be routed, and what happens as data grows or a server fails. They appear across MongoDB, Redis, Cassandra, and Neo4j, yet manifest differently in each. Understanding these differences helps you choose data structures, drivers, and read/write patterns aligned with business needs.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Giả sử một hệ thống có người dùng `u42`, cần lưu hồ sơ, danh sách hoạt động và các mối quan hệ theo dõi:
+Suppose a system has user `u42` and needs to store a profile, an activity list, and follow relationships:
 
-- **Khóa** giúp xác định hoặc định tuyến đến dữ liệu của `u42`.
-- **Tài liệu** có thể gom các trường của hồ sơ vào một đơn vị đọc/ghi.
-- **Phân vùng** quyết định dữ liệu nào được đặt cùng nhau và được phân phối đến các nút nào khi mở rộng.
-- **Bản sao** duy trì nhiều bản dữ liệu để tăng khả năng sẵn sàng và chịu lỗi.
-- **Chỉ mục** tạo đường tra cứu hiệu quả cho các điều kiện truy vấn thay vì phải xem toàn bộ bản ghi.
+- **Keys** help identify or route to `u42`'s data.
+- **Documents** can bundle profile fields into one read/write unit.
+- **Partitions** determine which data sits together and which nodes receive it when scaling.
+- **Replicas** maintain multiple copies of data to improve availability and fault tolerance.
+- **Indexes** provide efficient lookup paths for query predicates instead of scanning all records.
 
-| Mô hình | Hệ quản trị tiêu biểu | Đơn vị dữ liệu thường gặp | Cách truy cập nổi bật |
+| Model | Representative Engine | Common Data Unit | Prominent Access Pattern |
 | --- | --- | --- | --- |
-| Document | MongoDB | Tài liệu BSON trong collection | Tìm theo `_id` hoặc trường được lập chỉ mục; lọc, sắp xếp, tổng hợp |
-| Key–value | Redis | Khóa ánh xạ đến chuỗi, hash, list, set, sorted set... | Truy cập trực tiếp qua khóa; thao tác theo kiểu dữ liệu |
-| Wide-column | Cassandra | Hàng được tổ chức trong các partition và sắp theo clustering column | Truy vấn hiệu quả khi biết partition key và phạm vi clustering key |
-| Graph | Neo4j | Node, relationship và property | Tìm điểm bắt đầu, rồi duyệt các quan hệ theo mẫu đồ thị |
+| Document | MongoDB | BSON document in a collection | Find by `_id` or indexed fields; filter, sort, aggregate |
+| Key–value | Redis | Key mapped to string, hash, list, set, sorted set… | Direct access by key; data-structure-specific operations |
+| Wide-column | Cassandra | Rows organized in partitions and sorted by clustering columns | Efficient queries when partition key and clustering range are known |
+| Graph | Neo4j | Nodes, relationships, and properties | Locate starting point, then traverse relationships by graph pattern |
 
-**Điểm cần nhớ:** NoSQL là một nhóm mô hình lưu trữ; không có một kiểu khóa, một thuật toán phân vùng hay một cơ chế chỉ mục chung cho tất cả các hệ.
+**Key point:** NoSQL is a group of storage models; there is no single key structure, partitioning algorithm, or indexing mechanism shared by all systems.
 
-## 2. Khóa: định danh và định tuyến dữ liệu
+## 2. Keys: Identifying and Routing Data
 
-### 2.1. Không phải khóa nào cũng làm cùng một việc
+### 2.1. Not Every Key Does the Same Job
 
-Một hệ thống có thể có nhiều loại khóa:
+A system may involve several kinds of keys:
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| Khóa định danh | Xác định một đối tượng hay bản ghi | `_id: "u42"` trong MongoDB |
-| Khóa truy cập | Tên dùng để lấy giá trị trực tiếp | `user:u42:profile` trong Redis |
-| Partition key | Xác định phân vùng logic hoặc cách định tuyến dữ liệu | `(tenant_id, user_id, event_month)` trong Cassandra |
-| Clustering key | Xác định thứ tự và phân biệt các hàng bên trong một partition | `(occurred_at, event_id)` trong Cassandra |
-| Shard key | Giúp phân phối và định tuyến tài liệu giữa các shard | Một hoặc nhiều trường của collection MongoDB được sharding |
-| Khóa nghiệp vụ | Giá trị có ý nghĩa trong miền nghiệp vụ | `email`, `orderCode`; có thể thay đổi theo thời gian |
+| Identifier key | Identifies an object or record | `_id: "u42"` in MongoDB |
+| Access key | Name used to fetch a value directly | `user:u42:profile` in Redis |
+| Partition key | Determines logical partition or data routing | `(tenant_id, user_id, event_month)` in Cassandra |
+| Clustering key | Determines sort order and distinguishes rows inside a partition | `(occurred_at, event_id)` in Cassandra |
+| Shard key | Distributes and routes documents across shards | One or more fields of a sharded MongoDB collection |
+| Business key | Value meaningful in the business domain | `email`, `orderCode`; may change over time |
 
-Một **khóa chính** không nhất thiết chỉ gồm một cột. Trong Cassandra, primary key gồm partition key và có thể có thêm clustering columns. Trong MongoDB, trường `_id` là định danh duy nhất trong collection và có chỉ mục `_id` mặc định. Với Redis, chính chuỗi khóa là điểm truy cập của phần lớn thao tác. Trong Neo4j, một node có định danh nội bộ, nhưng ứng dụng thường dùng property như `User.id` cùng ràng buộc duy nhất để định danh ổn định theo nghiệp vụ.
+A **primary key** does not always consist of a single column. In Cassandra, the primary key comprises a partition key and optional clustering columns. In MongoDB, `_id` is the unique identifier in a collection and has a default `_id` index. In Redis, the key string itself is the entry point for most operations. In Neo4j, a node has an internal ID, though applications typically use a property like `User.id` with a uniqueness constraint for a stable business identifier.
 
-### 2.2. Thiết kế khóa từ truy vấn cần phục vụ
+### 2.2. Designing Keys from the Queries to Serve
 
-Một khóa tốt cần xét đồng thời **tính duy nhất**, **độ ổn định**, **mẫu truy cập** và **khả năng phân phối tải**. Ví dụ, dùng địa chỉ email làm định danh chính sẽ bất tiện khi người dùng đổi email. Một ID ổn định như `u42` có thể phù hợp hơn; email khi đó là thuộc tính được kiểm tra duy nhất riêng.
+A good key balances **uniqueness**, **stability**, **access patterns**, and **load distribution**. For instance, using an email address as the primary identifier is inconvenient when a user changes their email. A stable ID like `u42` fits better; email is then a separately uniqueness-checked attribute.
 
-Đối với Redis, có thể quy ước namespace dễ đọc:
+For Redis, readable namespace conventions help:
 
 ```text
-user:u42:profile             -> hồ sơ đã tuần tự hóa
-user:u42:session:7ab         -> thông tin phiên, có TTL
-post:p808:likes             -> set các user ID đã thích
-leaderboard:2026-11         -> sorted set điểm xếp hạng
+user:u42:profile             -> serialized profile
+user:u42:session:7ab         -> session info, with TTL
+post:p808:likes             -> set of user IDs who liked
+leaderboard:2026-11         -> sorted set of ranking scores
 ```
 
-`TTL` (thời gian sống) có thể khiến một khóa tự hết hạn. Vì vậy không nên mặc định rằng dữ liệu cache trong Redis luôn tồn tại hoặc có thể thay thế nguồn dữ liệu chính nếu ứng dụng chưa thiết kế cơ chế bền vững tương ứng.
+`TTL` (time to live) can cause a key to expire automatically. Therefore, do not assume cached data in Redis always exists or can replace a primary data store unless the application implements corresponding durability guarantees.
 
-Với Cassandra, giả sử API thường hỏi: “Lấy 20 hoạt động mới nhất của người dùng trong một tháng”. Một bảng được thiết kế *theo câu truy vấn* có thể là:
+With Cassandra, suppose an API frequently asks: “Get the 20 latest activities of a user in a month”. A table designed *around that query* might be:
 
 ```sql
 CREATE TABLE activity_by_user_month (
@@ -74,11 +74,11 @@ WHERE tenant_id = 't1'
 LIMIT 20;
 ```
 
-Ở đây, ba cột trong hai lớp dấu ngoặc tròn `((...))` tạo thành **một partition key tổng hợp**; `occurred_at` và `event_id` là clustering columns. Truy vấn đi vào đúng partition và đọc theo thứ tự đã định. `event_month` giúp giới hạn kích thước mỗi partition; nếu một người dùng tạo quá nhiều sự kiện mỗi tháng, cần cân nhắc chia nhỏ theo tuần/ngày hoặc cách bucket khác. Không thể tùy tiện bỏ các điều kiện partition key rồi kỳ vọng Cassandra vẫn truy vấn nhanh như cơ sở dữ liệu quan hệ có thể quét bảng.
+Here, the three columns inside the nested parentheses `((...))` form a **composite partition key**; `occurred_at` and `event_id` are clustering columns. The query hits the exact partition and reads in the specified order. `event_month` bounds each partition's size; if a user generates too many events per month, consider splitting by week/day or another bucketing scheme. You cannot arbitrarily omit partition key predicates and expect Cassandra to stay fast like a relational database scanning a table.
 
-## 3. Tài liệu: gom dữ liệu theo một đơn vị sử dụng
+## 3. Documents: Grouping Data by Unit of Use
 
-Tài liệu là khái niệm trọng tâm của document database. MongoDB lưu tài liệu ở định dạng **BSON**, hỗ trợ các trường, giá trị lồng nhau và mảng. Một ví dụ hồ sơ:
+Documents are central to document databases. MongoDB stores documents in **BSON** format, supporting fields, nested values, and arrays. Example profile:
 
 ```javascript
 {
@@ -93,86 +93,86 @@ Tài liệu là khái niệm trọng tâm của document database. MongoDB lưu 
 }
 ```
 
-Ứng dụng có thể lấy hồ sơ bằng một truy vấn theo `_id`, kể cả khi nội dung lồng nhiều cấp. Các trường trong hai tài liệu không bắt buộc phải giống hệt nhau, nhưng ứng dụng Java vẫn cần quy tắc schema, kiểm tra dữ liệu và chiến lược xử lý những phiên bản tài liệu cũ.
+The application can retrieve the profile in a single query by `_id`, even with deeply nested contents. Fields across two documents do not have to match identically, yet the Java application still needs schema rules, validation, and a strategy for handling older document versions.
 
-Hai cách mô hình hóa phổ biến:
+Two common modeling patterns:
 
-- **Nhúng (embed):** Đặt `preferences`, các địa chỉ nhỏ và thường được đọc cùng hồ sơ ngay trong tài liệu. Có lợi cho lần đọc chung và cập nhật nguyên tử trong một tài liệu.
-- **Tham chiếu (reference):** Lưu ID của đối tượng khác, ví dụ `authorId` trong bài viết. Phù hợp khi dữ liệu tăng không giới hạn, có vòng đời riêng, cần chia sẻ hoặc được truy vấn độc lập.
+- **Embed:** place `preferences` and small addresses frequently read with the profile directly inside the document. Beneficial for single-round-trip reads and atomic updates within one document.
+- **Reference:** store the ID of another object, such as `authorId` in a post. Fits when data grows unboundedly, has an independent lifecycle, is shared, or is queried independently.
 
-Ví dụ, nhúng **toàn bộ** hàng triệu hoạt động vào mảng `activities` của tài liệu người dùng sẽ làm tài liệu phình to, việc cập nhật trở nên nặng và có thể vượt giới hạn kích thước tài liệu BSON của MongoDB (16 MiB). Tách hoạt động sang collection riêng hoặc một mô hình khác thường hợp lý hơn.
+For instance, embedding **all** millions of activities inside an `activities` array on the user document bloats the document, makes updates heavy, and can exceed MongoDB's BSON document size limit (16 MiB). Separating activities into another collection or model is usually better.
 
-**Tính nguyên tử:** MongoDB bảo đảm thao tác ghi trên **một tài liệu** là nguyên tử, kể cả khi cập nhật nhiều trường trong tài liệu đó. Giao dịch nhiều tài liệu cũng được hỗ trợ, nhưng cần xem chi phí và phạm vi giao dịch. Không nên suy từ tính nguyên tử của một tài liệu thành tính nguyên tử cho mọi collection hoặc mọi cơ sở dữ liệu trong ứng dụng.
+**Atomicity:** MongoDB guarantees that writes to a **single document** are atomic, even when updating multiple fields in that document. Multi-document transactions are also supported, though transaction cost and scope must be assessed. Do not extrapolate single-document atomicity into atomicity across every collection or database in the application.
 
-Khái niệm “document” không đồng nghĩa với mọi giá trị JSON. Redis có thể lưu chuỗi JSON hoặc cấu trúc khác dưới một khóa, nhưng khả năng truy vấn theo trường và chỉ mục phụ thuộc kiểu dữ liệu cùng những thành phần được triển khai. Cassandra lưu hàng theo partition và clustering columns, còn Neo4j ưu tiên node/relationship cho dữ liệu liên kết.
+“Document” does not mean any JSON value. Redis can store JSON strings or other structures under a key, yet field-level querying and indexing depend on the data type and deployed components. Cassandra stores rows by partition and clustering columns, while Neo4j prioritizes nodes/relationships for connected data.
 
-## 4. Phân vùng: dữ liệu nằm ở đâu khi mở rộng?
+## 4. Partitions: Where Does Data Live When Scaling?
 
-**Phân vùng** là cách chia dữ liệu thành các phần để bố trí, định tuyến và xử lý. Khi cần mở rộng theo chiều ngang, các phần này có thể được đặt trên nhiều nút hoặc shard. Cần phân biệt khái niệm phân vùng logic với đơn vị lưu trữ hay phân phối vật lý mà từng hệ quản trị dùng.
+**Partitioning** splits data into parts for placement, routing, and processing. When horizontal scaling is needed, these parts can live across multiple nodes or shards. Distinguish the logical partition concept from the physical storage or distribution unit used by each engine.
 
 ```mermaid
 flowchart TD
-    J[Ứng dụng Java] --> K[Chọn khóa định tuyến]
-    K --> P1[Phân vùng A]
-    K --> P2[Phân vùng B]
-    K --> P3[Phân vùng C]
-    P1 --> N1[Nút / nhóm nút 1]
-    P2 --> N2[Nút / nhóm nút 2]
-    P3 --> N3[Nút / nhóm nút 3]
+    J[Java application] --> K[Select routing key]
+    K --> P1[Partition A]
+    K --> P2[Partition B]
+    K --> P3[Partition C]
+    P1 --> N1[Node / node group 1]
+    P2 --> N2[Node / node group 2]
+    P3 --> N3[Node / node group 3]
 ```
 
-Trong sơ đồ, cùng một khóa định tuyến phải dẫn đến đúng nơi chứa dữ liệu liên quan. Mỗi hệ có cách xác định nơi đó riêng:
+In the diagram, the same routing key must lead to the exact place holding the related data. Each system determines that location differently:
 
-| Công nghệ | Cách liên hệ với phân vùng |
+| Technology | Relationship to Partitioning |
 | --- | --- |
-| **MongoDB** | Collection được sharding dùng **shard key** để phân phối tài liệu; bộ định tuyến có thể nhắm tới shard phù hợp nếu bộ lọc có thông tin khóa đủ dùng. Truy vấn thiếu thông tin định tuyến có thể phải liên hệ nhiều shard. |
-| **Redis Cluster** | Một khóa được ánh xạ vào **một trong 16.384 hash slot**; slot được phân bổ cho các node. Các thao tác nhiều khóa cần xét yêu cầu cùng slot; hash tag như `{u42}` giúp chủ động đặt các khóa liên quan cùng slot. |
-| **Cassandra** | **Partition key** được băm thành token; cơ chế phân phối token và replication xác định các node chịu trách nhiệm. Các hàng trong một partition được sắp theo clustering columns. |
-| **Neo4j** | Mô hình truy vấn cốt lõi là duyệt đồ thị. Không nên áp dụng máy móc shard key kiểu Cassandra/MongoDB cho Neo4j; khả năng phân phối dữ liệu phụ thuộc kiến trúc và phiên bản triển khai. |
+| **MongoDB** | Sharded collections use a **shard key** to distribute documents; routers can target the appropriate shard if filters include sufficient key info. Queries lacking routing info may scatter across shards. |
+| **Redis Cluster** | Each key maps to **one of 16,384 hash slots**; slots are assigned to nodes. Multi-key operations must consider same-slot requirements; hash tags like `{u42}` explicitly colocate related keys in the same slot. |
+| **Cassandra** | The **partition key** is hashed to a token; token distribution and replication determine responsible nodes. Rows within a partition are sorted by clustering columns. |
+| **Neo4j** | The core query model is graph traversal. Do not mechanically apply Cassandra/MongoDB shard keys to Neo4j; distribution capabilities depend on deployment architecture and edition. |
 
-### 4.1. Chọn khóa phân vùng có tác động đến hiệu năng
+### 4.1. Partition Key Choices Impact Performance
 
-Giả sử hệ thống có nhiều tenant. Nếu chỉ dùng `tenant_id` làm partition key, toàn bộ hoạt động của một tenant lớn có thể dồn vào một partition rất lớn hoặc tạo điểm nóng. Thêm `user_id` và bucket thời gian giúp chia nhỏ tải, nhưng cũng buộc truy vấn phải biết các thành phần khóa này hoặc thực hiện nhiều lần đọc để tổng hợp.
+Suppose a system is multi-tenant. Using only `tenant_id` as the partition key may funnel all activity from a large tenant into a massive partition or hotspot. Adding `user_id` and a time bucket splits load, though it also requires queries to know these key components or issue multiple reads to aggregate.
 
-Ba câu hỏi thiết kế quan trọng:
+Three key design questions:
 
-1. API thường đọc dữ liệu theo điều kiện nào? Có thể định tuyến trực tiếp bằng khóa đó không?
-2. Khóa có phân bố đều theo số lượng bản ghi **và lưu lượng thực tế** không? Một khóa ít bản ghi vẫn có thể rất “nóng” nếu bị truy cập liên tục.
-3. Kích thước một partition có thể tăng không giới hạn không? Nếu có, cần bucket, giới hạn, hoặc mô hình truy cập khác.
+1. By which predicates do APIs typically read data? Can requests route directly using that key?
+2. Does the key distribute evenly in both record count **and actual traffic**? A key with few records can still run “hot” if accessed constantly.
+3. Can a partition grow without bound? If yes, introduce bucketing, bounds, or an alternate access model.
 
-**Phân vùng không đồng nghĩa với sao lưu.** Chia tập dữ liệu thành ba phần giúp phân phối công việc, nhưng nếu mỗi phần chỉ có một bản và nút giữ phần đó lỗi thì dữ liệu có thể không truy cập được. Đó là lý do cần xem tiếp cơ chế bản sao.
+**Partitioning is not backup.** Splitting a dataset into three parts distributes work, yet if each part has only one copy and the node holding it fails, that data becomes unavailable. That is why replication must be examined next.
 
-## 5. Bản sao: tăng sẵn sàng và lựa chọn tính nhất quán
+## 5. Replicas: Increasing Availability and Choosing Consistency
 
-**Bản sao (replica)** là một bản dữ liệu được giữ trên một nút khác theo cơ chế của hệ thống. Mục tiêu thường là chịu lỗi, duy trì dịch vụ và đôi khi mở rộng khả năng đọc. Một partition có thể có nhiều replica; đây là hai trục khác nhau: **partition chia tập dữ liệu**, còn **replication nhân dữ liệu**.
+A **replica** is a copy of data kept on another node according to the system's mechanism. Goals typically include fault tolerance, maintaining availability, and sometimes scaling reads. One partition can have multiple replicas; these are two distinct axes: **partitioning splits datasets**, whereas **replication duplicates data**.
 
 ```mermaid
 flowchart LR
-    P[Phân vùng hoạt động của u42] --> R1[Replica trên nút A]
-    P --> R2[Replica trên nút B]
-    P --> R3[Replica trên nút C]
+    P[Activity partition for u42] --> R1[Replica on node A]
+    P --> R2[Replica on node B]
+    P --> R3[Replica on node C]
 ```
 
-| Công nghệ | Ví dụ cơ chế bản sao | Điều ứng dụng phải cân nhắc |
+| Technology | Replica Mechanism Example | What the Application Must Consider |
 | --- | --- | --- |
-| MongoDB | Replica set có primary và các secondary | `writeConcern`, `readConcern` và nơi đọc tác động đến độ bền, độ mới của dữ liệu và khả năng phục vụ khi lỗi. |
-| Redis | Primary thường truyền cập nhật sang replica theo cơ chế bất đồng bộ | Replica có thể chậm hơn primary; việc chuyển vai trò khi lỗi không mặc nhiên bảo đảm không mất ghi gần nhất. |
-| Cassandra | Dữ liệu partition được lưu trên nhiều node theo replication factor | Consistency level của từng thao tác, ví dụ `LOCAL_QUORUM`, quyết định số replica cần phản hồi theo topology đã cấu hình. |
-| Neo4j | Triển khai cluster có các thành viên phối hợp duy trì cơ sở dữ liệu | Vai trò đọc/ghi, tính sẵn sàng và bảo đảm nhất quán phụ thuộc chế độ cluster và cấu hình cụ thể. |
+| MongoDB | Replica set with primary and secondaries | `writeConcern`, `readConcern`, and read preference affect durability, data freshness, and availability on failure. |
+| Redis | Primary typically propagates updates to replicas asynchronously | Replicas may lag behind primary; failover does not automatically guarantee zero loss of recent writes. |
+| Cassandra | Partition data stored on multiple nodes per replication factor | Per-operation consistency level, e.g., `LOCAL_QUORUM`, dictates how many replicas must respond under configured topology. |
+| Neo4j | Clustered deployments with members coordinating database state | Read/write roles, availability, and consistency guarantees depend on cluster mode and specific configuration. |
 
-Một ghi được xác nhận bởi một nút và ghi được xác nhận bởi đa số replica không có cùng mức bảo đảm khi xảy ra lỗi. Tương tự, đọc từ replica bất đồng bộ có thể trả kết quả cũ ngay sau khi ghi ở primary. Với ứng dụng Java, lựa chọn timeout, cơ chế retry và mức nhất quán cần xuất phát từ yêu cầu nghiệp vụ: ví dụ màn hình thống kê có thể chấp nhận trễ ngắn; kiểm tra quyền truy cập hoặc xử lý thanh toán thường yêu cầu quy tắc chặt chẽ hơn.
+A write acknowledged by one node and a write acknowledged by a majority of replicas do not carry the same guarantees during failures. Similarly, reading from an asynchronous replica can return stale results right after a write to the primary. In Java applications, timeout, retry, and consistency choices must stem from business needs: for example, analytics dashboards may tolerate brief lag; access control checks or payment processing usually require stricter rules.
 
-Các bảo đảm thực tế tùy hệ thống và cấu hình; không thể gọi chung mọi truy vấn của một NoSQL database là “eventually consistent” hoặc “strongly consistent”.
+Actual guarantees depend on the system and configuration; you cannot blanket-label all queries on a NoSQL database as “eventually consistent” or “strongly consistent”.
 
-**Replica không thay thế backup.** Lệnh xóa nhầm hay dữ liệu bị ghi sai có thể được nhân sang tất cả replica. Khả năng phục hồi lịch sử vẫn cần bản sao lưu, kiểm tra khả năng khôi phục và chính sách lưu trữ phù hợp.
+**Replicas do not replace backups.** Accidental deletes or corrupt writes can replicate to every replica. Point-in-time recovery still requires backups, verified restore testing, and appropriate retention policies.
 
-## 6. Chỉ mục: tìm đúng dữ liệu mà không quét tất cả
+## 6. Indexes: Finding Data Without Full Scans
 
-Chỉ mục (index) duy trì cấu trúc phụ giúp tìm giá trị theo điều kiện nhất định. Đổi lại, chỉ mục chiếm tài nguyên và thường khiến ghi/cập nhật tốn thêm chi phí. Có chỉ mục không có nghĩa mọi truy vấn đều tự động nhanh; truy vấn, độ chọn lọc, thứ tự trường và kế hoạch thực thi vẫn quan trọng.
+An index maintains an auxiliary structure to locate values matching specific predicates. In return, indexes consume resources and usually add overhead to writes/updates. Having an index does not automatically make every query fast; query shape, selectivity, field order, and execution plans still matter.
 
-### 6.1. Ví dụ MongoDB: chỉ mục theo mẫu truy vấn
+### 6.1. MongoDB Example: Index Matching the Query Pattern
 
-API cần lấy 20 hoạt động mới nhất của một người dùng trong một tenant:
+An API needs the 20 latest activities for a user in a tenant:
 
 ```javascript
 db.activities.createIndex({ tenantId: 1, userId: 1, occurredAt: -1 });
@@ -183,18 +183,18 @@ db.activities
   .limit(20);
 ```
 
-Chỉ mục ghép được thiết kế theo điều kiện lọc `tenantId`, `userId` và chiều sắp xếp `occurredAt`. Thứ tự các trường trong chỉ mục ảnh hưởng đến những truy vấn có thể dùng hiệu quả chỉ mục đó. Hãy dùng `explain()` để kiểm tra kế hoạch thực thi thay vì đoán hệ quản trị đã dùng chỉ mục hay chưa. Nếu collection được sharding, còn phải xem truy vấn có định tuyến hiệu quả bằng shard key không; **index** và **shard key** giải quyết hai bài toán có liên hệ nhưng khác nhau.
+The compound index matches the filter predicates `tenantId`, `userId`, and sort direction `occurredAt`. Field order in an index affects which queries can use it effectively. Use `explain()` to inspect the execution plan instead of guessing whether the engine used the index. If the collection is sharded, also check whether the query routes efficiently by shard key; **indexes** and **shard keys** solve related yet distinct problems.
 
-### 6.2. Chỉ mục trong từng mô hình
+### 6.2. Indexes Across Models
 
-| Công nghệ | Cách truy xuất và lưu ý về chỉ mục |
+| Technology | Access and Indexing Notes |
 | --- | --- |
-| **MongoDB** | Có index `_id` mặc định; hỗ trợ nhiều loại index cho field, field ghép và dữ liệu đặc thù. Chọn chỉ mục dựa trên lọc, sắp xếp và tần suất truy vấn. |
-| **Redis** | Truy cập bằng key là thao tác chính, thường rất nhanh. Muốn tìm “mọi user ở Hà Nội” có thể cần cấu trúc phụ do ứng dụng quản lý (set/sorted set) hoặc khả năng search/index của thành phần Redis được triển khai. Redis key lookup không tương đương index tùy ý theo mọi field. |
-| **Cassandra** | Partition key và clustering columns quyết định đường đọc chính. Các cơ chế secondary index, chẳng hạn Storage-Attached Index (SAI) khi được hỗ trợ, có trường hợp hữu ích nhưng không loại bỏ nhu cầu thiết kế bảng theo truy vấn và giới hạn truy cập. |
-| **Neo4j** | Index trên property giúp xác định node/relationship đầu vào cho truy vấn. Sau khi có điểm bắt đầu, engine có thể duyệt các cạnh; ràng buộc duy nhất thường được dùng cho ID nghiệp vụ. |
+| **MongoDB** | Has default `_id` index; supports single-field, compound, and specialized indexes. Pick indexes based on filters, sorts, and query frequency. |
+| **Redis** | Key lookup is the primary operation and usually very fast. Finding “all users in Hanoi” may need app-managed auxiliary structures (sets/sorted sets) or search/index modules when deployed. Redis key lookup is not equivalent to ad-hoc indexing across arbitrary fields. |
+| **Cassandra** | Partition key and clustering columns define the primary read path. Secondary indexes such as Storage-Attached Index (SAI) where supported have valid use cases, yet do not remove the need for query-driven tables and bounded access. |
+| **Neo4j** | Property indexes locate entry nodes/relationships for queries. Once entry points are found, the engine traverses edges; uniqueness constraints are commonly used for business IDs. |
 
-Ví dụ với Neo4j, có thể ràng buộc ID người dùng duy nhất và dùng nó làm điểm bắt đầu duyệt quan hệ:
+For instance, in Neo4j you can enforce unique user IDs and use them as traversal starting points:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -205,40 +205,40 @@ RETURN other.id AS followedUserId
 LIMIT 20;
 ```
 
-Với Redis, nếu ứng dụng tự duy trì `users:city:hanoi` là set các user ID, nó phải cập nhật set khi user đổi thành phố. Một cập nhật profile thành công nhưng cập nhật set thất bại sẽ tạo **chỉ mục phụ không nhất quán**. Cần giải quyết bằng quy trình cập nhật phù hợp (chẳng hạn thao tác nguyên tử trong cùng điều kiện Redis cho phép, hoặc cơ chế đồng bộ và sửa sai).
+With Redis, if the application manually maintains `users:city:hanoi` as a set of user IDs, it must update the set whenever a user changes city. A profile update succeeding while the set update fails creates an **inconsistent secondary index**. Address this with suitable update flows (e.g., atomic execution where Redis permits, or synchronization and reconciliation).
 
-### 6.3. Chỉ mục không sửa được mọi thiết kế dữ liệu
+### 6.3. Indexes Cannot Fix Every Data Design
 
-Các dấu hiệu cần xem xét lại thiết kế bao gồm: phải quét nhiều partition để trả một trang kết quả; phải tạo quá nhiều index cho từng biến thể truy vấn; thao tác ghi chậm rõ rệt khi thêm index; hay một giá trị khóa nhận phần lớn lưu lượng. Khi đó cần quay lại câu hỏi **API đọc theo cách nào**, **dữ liệu đặt cùng nhau ra sao** và **nên chọn mô hình lưu trữ nào**.
+Warning signs that a design needs revisiting include: scanning multiple partitions to return one page; creating too many indexes for every query variant; writes slowing down sharply as indexes are added; or one key value absorbing most traffic. When that happens, revisit **how the API reads**, **how data is colocated**, and **which storage model fits**.
 
-## 7. Ghép năm khái niệm vào bài toán ứng dụng Java
+## 7. Putting the Five Concepts Together in a Java Application
 
-Giả sử một dịch vụ Java cần: hiển thị hồ sơ, lấy hoạt động gần đây, kiểm tra quan hệ theo dõi và tăng tốc truy vấn hồ sơ thường gặp. Bảng sau minh họa một số lựa chọn thiết kế, **không hàm ý phải dùng cả bốn cơ sở dữ liệu trong một sản phẩm**:
+Suppose a Java service needs to: display profiles, fetch recent activities, check follow relationships, and speed up frequent profile lookups. The table illustrates design choices, **without implying all four databases must be used in one product**:
 
-| Nhu cầu | Lựa chọn minh họa | Khóa / đơn vị dữ liệu | Điểm cần kiểm tra |
+| Need | Illustrative Choice | Key / Data Unit | What to Verify |
 | --- | --- | --- | --- |
-| Đọc/cập nhật hồ sơ có nhiều trường lồng nhau | MongoDB | Tài liệu `users` có `_id = "u42"` | Embed/reference, index và mức nguyên tử cần thiết |
-| Cache hồ sơ tần suất đọc cao | Redis | `user:u42:profile` với TTL | Cache miss, hết hạn, làm mới, tính nhất quán với nguồn chính |
-| 20 hoạt động mới nhất theo người dùng và tháng | Cassandra | Partition `(tenant_id, user_id, event_month)` | Kích thước partition, thứ tự clustering, consistency level |
-| Liệt kê đối tượng mà user theo dõi | Neo4j | Node `User{id}` và cạnh `FOLLOWS` | Constraint/index cho điểm bắt đầu, hướng và độ sâu duyệt |
+| Read/update profile with nested fields | MongoDB | `users` document with `_id = "u42"` | Embed vs. reference, indexes, required atomicity |
+| Cache frequently read profiles | Redis | `user:u42:profile` with TTL | Cache misses, expiration, refresh, source consistency |
+| 20 latest activities by user and month | Cassandra | Partition `(tenant_id, user_id, event_month)` | Partition size, clustering order, consistency level |
+| List accounts a user follows | Neo4j | `User{id}` node and `FOLLOWS` edge | Entry constraint/index, traversal direction and depth |
 
-Một ví dụ nhỏ ở tầng Java cho thấy cấu trúc khóa ảnh hưởng trực tiếp đến lệnh driver. Các đoạn sau chỉ tập trung vào **đường truy cập dữ liệu**; việc tạo client, quản lý tài nguyên, xác thực và xử lý lỗi được lược bỏ:
+Small Java snippets show how key structure shapes driver calls directly. The snippets below focus solely on the **data access path**; client creation, resource management, authentication, and error handling are omitted:
 
-**MongoDB Java sync driver — tìm theo định danh tài liệu:**
+**MongoDB Java sync driver — find by document identifier:**
 
 ```java
 MongoCollection<Document> users = mongoDatabase.getCollection("users");
 Document profile = users.find(Filters.eq("_id", "u42")).first();
 ```
 
-**Redis với Lettuce — lấy trực tiếp theo key:**
+**Redis with Lettuce — direct key lookup:**
 
 ```java
 RedisCommands<String, String> redis = connection.sync();
-String cachedProfile = redis.get("user:u42:profile"); // Có thể null khi cache miss
+String cachedProfile = redis.get("user:u42:profile"); // May be null on cache miss
 ```
 
-**Cassandra Java driver — nêu đủ partition key:**
+**Cassandra Java driver — supply full partition key:**
 
 ```java
 PreparedStatement select = cqlSession.prepare(
@@ -247,7 +247,7 @@ PreparedStatement select = cqlSession.prepare(
 ResultSet result = cqlSession.execute(select.bind("t1", "u42", "2026-11"));
 ```
 
-**Neo4j Java driver — định vị node rồi duyệt quan hệ:**
+**Neo4j Java driver — locate node then traverse relationship:**
 
 ```java
 try (var session = neo4jDriver.session()) {
@@ -259,34 +259,34 @@ try (var session = neo4jDriver.session()) {
 }
 ```
 
-Từ ví dụ này có thể thấy **driver Java không tự sửa được khóa dữ liệu thiết kế sai**. Một truy vấn Cassandra thiếu partition key, một lệnh MongoDB cần quét nhiều shard hoặc một truy vấn Neo4j bắt đầu từ quá nhiều node có thể chậm dù mã Java ngắn. Cần đánh giá kế hoạch truy vấn, số lần đi qua mạng và phạm vi dữ liệu cần đọc.
+These examples show that **a Java driver cannot fix poorly designed data keys**. A Cassandra query missing its partition key, a MongoDB query scanning multiple shards, or a Neo4j query starting from too many nodes will be slow regardless of concise Java code. Inspect query plans, network round trips, and read scope.
 
-Khi triển khai thật, hãy xác định thêm: timeout và retry có an toàn khi thao tác ghi bị gửi lại không; ứng dụng có cần idempotency key không; mức nhất quán đọc/ghi nào phù hợp; và một API cần bao nhiêu lượt truy vấn đến các kho dữ liệu. Việc chia dữ liệu qua nhiều công nghệ tạo thêm chi phí đồng bộ, vận hành và quan sát lỗi.
+In real deployments, also define: whether timeouts and retries are safe when writes are resent; whether the application needs idempotency keys; which read/write consistency level fits; and how many round trips an API makes to data stores. Splitting data across multiple technologies adds synchronization, operational, and error-observability overhead.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Có primary key thì luôn tìm nhanh theo mọi thuộc tính.” | Khóa giúp đường truy cập mà hệ thống thiết kế cho nó; tìm theo field khác có thể cần index hoặc bảng/mô hình bổ sung. |
-| “Document giống một hàng SQL, cứ nhúng mọi quan hệ vào.” | Nhúng thuận tiện cho dữ liệu có vòng đời chung và kích thước hợp lý; tập con tăng không giới hạn có thể cần tách. |
-| “Partition key càng ít cột càng tốt.” | Cần cân bằng khả năng định tuyến, phân bố tải và kích thước partition; khóa quá thô có thể gây điểm nóng. |
-| “Ba replica nghĩa là ba shard.” | Shard/partition chia dữ liệu; replica lưu các bản của phần dữ liệu đó. |
-| “Có replica thì không cần backup.” | Sự cố logic như xóa nhầm vẫn có thể lan đến toàn bộ replica. |
-| “Index luôn giúp ghi và đọc nhanh hơn.” | Index thường giúp những truy vấn phù hợp, nhưng tiêu thụ tài nguyên và tăng chi phí duy trì khi ghi. |
-| “Mọi NoSQL đều không có giao dịch hoặc chỉ nhất quán cuối cùng.” | Khả năng giao dịch và nhất quán phụ thuộc hệ quản trị, loại thao tác và cấu hình cụ thể. |
+| “Having a primary key makes queries by any attribute fast.” | Keys serve the access paths designed for them; querying other fields may need indexes or additional tables/models. |
+| “A document is like an SQL row, embed every relation.” | Embedding fits bounded data with shared lifecycles; unbounded subsets often need separation. |
+| “Fewer columns in a partition key is always better.” | Balance routing capability, load distribution, and partition size; overly coarse keys cause hotspots. |
+| “Three replicas mean three shards.” | Shards/partitions split data; replicas hold copies of each part. |
+| “Replicas eliminate the need for backups.” | Logical mistakes such as accidental deletes propagate to every replica. |
+| “Indexes always speed up both reads and writes.” | Indexes generally accelerate matching queries, yet consume resources and increase write maintenance cost. |
+| “All NoSQL systems lack transactions or are only eventually consistent.” | Transaction and consistency guarantees depend on the specific engine, operation, and configuration. |
 
-## 9. Bài tập vận dụng
+## 9. Applied Exercise
 
-Xét hệ thống có API: `GET /tenants/{tenantId}/users/{userId}/activities?month=2026-11` trả 20 sự kiện mới nhất; `GET /users/{id}` lấy hồ sơ; và `GET /users/{id}/following` trả các tài khoản đang theo dõi.
+Consider a system with APIs: `GET /tenants/{tenantId}/users/{userId}/activities?month=2026-11` returning the 20 latest events; `GET /users/{id}` fetching profile; and `GET /users/{id}/following` returning followed accounts.
 
-1. **Xác định khóa:** Với API hoạt động, trường nào là partition key và trường nào là clustering key trong bảng Cassandra ở mục 2? Vì sao cần `event_month`?
-2. **Thiết kế tài liệu:** Nên nhúng một số địa chỉ nhỏ vào tài liệu hồ sơ hay nhúng toàn bộ lịch sử hoạt động? Giải thích bằng kích thước, cách đọc và vòng đời dữ liệu.
-3. **Phân vùng và điểm nóng:** Nếu một user có hàng triệu hoạt động mỗi ngày, `event_month` có còn đủ để kiểm soát kích thước partition không? Có thể chia nhỏ như thế nào?
-4. **Bản sao:** Nếu một node Redis replica chậm cập nhật, kết quả đọc ngay sau khi ghi vào primary có thể khác nhau thế nào? Việc có replica có giúp khôi phục một lệnh xóa nhầm không?
-5. **Chỉ mục:** Với truy vấn MongoDB lọc theo `tenantId`, `userId` và sắp xếp theo `occurredAt` giảm dần, hãy đề xuất chỉ mục và cách kiểm tra nó được dùng.
+1. **Identify keys:** For the activity API, which fields are the partition key and which are clustering keys in the Cassandra table in section 2? Why is `event_month` needed?
+2. **Document design:** Should a few small addresses be embedded in the profile document or the entire activity history? Explain via size, read pattern, and data lifecycle.
+3. **Partitioning and hotspots:** If one user generates millions of activities per day, is `event_month` still enough to bound partition size? How could it be split further?
+4. **Replicas:** If a Redis replica lags behind, how can reads immediately after writing to the primary differ? Do replicas help recover from an accidental delete command?
+5. **Indexes:** For a MongoDB query filtering on `tenantId`, `userId` and sorting by `occurredAt` descending, propose an index and how to verify its usage.
 
-**Gợi ý đối chiếu:** (1) Partition key là `(tenant_id, user_id, event_month)`, clustering key là `(occurred_at, event_id)`; bucket thời gian giới hạn quy mô mỗi partition. (2) Nhúng dữ liệu nhỏ, thường đọc cùng nhau; tách lịch sử tăng liên tục. (3) Cân nhắc bucket theo ngày/giờ hoặc bucket tải và điều chỉnh truy vấn cho phù hợp. (4) Đọc replica có thể thấy dữ liệu cũ; replica không thay thế backup. (5) Có thể dùng `{ tenantId: 1, userId: 1, occurredAt: -1 }` rồi xem kế hoạch bằng `explain()`.
+**Reference answers:** (1) Partition key is `(tenant_id, user_id, event_month)`, clustering key is `(occurred_at, event_id)`; time bucketing bounds partition growth. (2) Embed small, co-read data; separate continuously growing history. (3) Consider daily/hourly buckets or load buckets and adapt queries accordingly. (4) Replica reads may see stale data; replicas do not replace backups. (5) Use `{ tenantId: 1, userId: 1, occurredAt: -1 }` and inspect the plan via `explain()`.
 
-## 10. Ghi nhớ để chuyển sang thiết kế truy cập NoSQL
+## 10. Takeaways Before Designing NoSQL Access
 
-Trước khi chọn driver hay viết repository cho Java, hãy mô tả **các truy vấn quan trọng và tần suất của chúng**, rồi quyết định khóa định danh, cách gom dữ liệu thành document/partition, chiến lược phân phối và replication, cùng những index thực sự cần thiết. Luôn kiểm tra trường hợp dữ liệu lớn, khóa nóng, replica trễ và truy vấn không có đường định tuyến rõ ràng. Chính các quyết định này xác định phần lớn chi phí và độ tin cậy của việc đọc/ghi với MongoDB, Redis, Cassandra và Neo4j.
+Before picking a driver or writing Java repositories, document **critical queries and their frequencies**, then decide identifier keys, how data groups into documents/partitions, distribution and replication strategies, and truly necessary indexes. Always test edge cases: large datasets, hot keys, lagging replicas, and unrouted queries. These decisions determine most of the cost and reliability of reading/writing with MongoDB, Redis, Cassandra, and Neo4j.

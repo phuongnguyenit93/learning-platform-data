@@ -1,17 +1,17 @@
-# Tổng hợp có trạng thái theo khóa
+# Keyed Stateful Aggregation
 
-## 1. Từ GroupBy theo lô đến tổng hợp trên luồng sự kiện
+## 1. From Batch GroupBy to Event-Stream Aggregation
 
-Trong **DATA_PROCESSING**, pipeline đọc, chuẩn hóa, lọc, biến đổi, join và tổng hợp dữ liệu bằng Java Collections, Stream API hoặc các nền tảng batch, streaming và xử lý phân tán. Khi dữ liệu là một tập hữu hạn, có thể nhóm một lần rồi trả kết quả. Khi nguồn liên tục phát sự kiện, câu hỏi thay đổi:
+In **DATA_PROCESSING**, pipelines read, normalize, filter, transform, join, and aggregate data using Java Collections, Stream API, or batch, streaming, and distributed platforms. When data is a finite set, you can group once and return results. When a source emits events continuously, the question changes:
 
-> Với mỗi sự kiện mới của một khóa, làm thế nào cập nhật **kết quả đang giữ** mà không tính lại toàn bộ lịch sử, không đếm bản gửi lại, và vẫn khôi phục đúng sau sự cố?
+> For each incoming event of a key, how do you update the **maintained result** without recomputing the entire history, without double-counting redeliveries, and while still recovering accurately after failures?
 
-Ví dụ, một hệ thống theo dõi **giá trị đơn hàng hiện hành theo khu vực trong từng tenant**. Sự kiện có thể tạo đơn, sửa số tiền, chuyển khu vực hoặc xóa đơn. Mỗi lần thay đổi, báo cáo hiện hành phải được cập nhật từ trạng thái cũ sang trạng thái mới.
+For example, a system tracks **active order value by region within each tenant**. Events may create an order, change its amount, move its region, or delete it. On every change, the active report must transition cleanly from the old state to the new state.
 
-Với một batch đã chốt:
+With a finalized batch:
 
 ~~~java
-// Ví dụ trên tập bản ghi hiện hành, đã làm sạch và không trùng đơn.
+// Example over a current, cleaned, order-deduplicated record set.
 Map<String, Long> totalByRegion = currentOrders.stream()
         .collect(java.util.stream.Collectors.groupingBy(
                 Order::region,
@@ -19,19 +19,19 @@ Map<String, Long> totalByRegion = currentOrders.stream()
                         Order::amountCents)));
 ~~~
 
-Trong **streaming**, `currentOrders` có thể quá lớn hoặc không bao giờ “kết thúc”. Ta thường lưu **trạng thái theo khóa (keyed state)** và cập nhật từng phần khi có sự kiện. Nhưng cập nhật đúng không đồng nghĩa lúc nào cũng gọi `sum += event.amount`. Nếu event là bản sửa của một đơn đã tính, phải **rút đóng góp cũ** rồi mới áp đóng góp mới.
+In **streaming**, `currentOrders` may be too large or never "finish." We typically retain **keyed state** and update incrementally per event. Yet updating accurately does not always mean calling `sum += event.amount`. If an event revises an already-counted order, you must **retract the old contribution** before applying the new contribution.
 
-**Mục tiêu bài học:** phân biệt khóa thực thể và khóa tổng hợp, xác định state cần lưu, thiết kế update/retraction/idempotency, hiểu event time, window, checkpoint, backpressure, và kiểm chứng tính đúng trong Java 17 cũng như xử lý phân tán.
+**Lesson objective:** distinguish entity keys from aggregation keys, determine which state to retain, design updates/retractions/idempotency, understand event time, windows, checkpoints, backpressure, and verify correctness in Java 17 as well as distributed processing.
 
-## 2. Keyed stateful aggregation là gì?
+## 2. What Is Keyed Stateful Aggregation?
 
-**Tổng hợp có trạng thái theo khóa** (*keyed stateful aggregation*) duy trì một trạng thái `S_k` cho từng khóa `k`. Khi nhận sự kiện `e` liên quan đến khóa, pipeline áp dụng hàm cập nhật:
+**Keyed stateful aggregation** maintains state `S_k` per key `k`. Upon receiving an event `e` related to that key, the pipeline applies an update function:
 
 \[
 S_k^{new}=update(S_k^{old},e)
 \]
 
-Với các sự kiện **độc lập, được phép cộng một lần**, trạng thái cộng đơn giản có thể là:
+For **independent events added once**, simple additive state can be:
 
 \[
 S_k=(sum_k,count_k)
@@ -43,52 +43,52 @@ S_k=(sum_k,count_k)
 (sum_k+v,count_k+1)
 \]
 
-Tuy nhiên, khi sự kiện biểu thị **cập nhật trạng thái thực thể**, giá trị `v` có thể là **ảnh mới của đơn** (*upsert*), không phải một giao dịch tăng thêm. Nếu đơn DH01 đã đóng góp 100, rồi sửa thành 130, thì:
+However, when an event represents an **entity state update**, value `v` may be the **new snapshot of the order** (*upsert*), not an incremental transaction. If order DH01 previously contributed 100 and is updated to 130, then:
 
 \[
 sum_{new}=sum_{old}-100+130
 \]
 
-không phải `sum_old + 130`.
+not `sum_old + 130`.
 
-### 2.1. Tổng hợp không trạng thái và có trạng thái
+### 2.1. Stateless vs. Stateful Aggregation
 
-| Tiêu chí | Batch GroupBy trên snapshot | Stream aggregation có state |
+| Criterion | Snapshot Batch GroupBy | Stateful Stream Aggregation |
 | --- | --- | --- |
-| Tập đầu vào | Hữu hạn, có ranh giới chốt | Có thể vô hạn, liên tục thay đổi |
-| Nơi giữ dữ liệu | Collection, file/snapshot trong một lần chạy | Keyed state tồn tại qua nhiều sự kiện và checkpoint |
-| Kết quả | Thường tính xong rồi xuất một lần | Có thể phát cập nhật liên tục hoặc theo cửa sổ |
-| Sự kiện lặp | Khử trùng trước tổng hợp theo hợp đồng | Cần nhớ ID/version hoặc sink idempotent |
-| Sự kiện sửa/xóa | Tính lại snapshot hoặc delta | Upsert/retraction/update state |
-| Thời gian | Có thể chốt một khoảng trước khi chạy | Event time, watermark, late data và retention |
-| Khôi phục | Đọc lại batch/part từ checkpoint | Khôi phục state **cùng vị trí nguồn** rồi replay |
-| Tài nguyên | Được giải phóng khi job kết thúc | Phải kiểm soát số khóa, TTL, state size liên tục |
+| Input set | Finite, with finalized boundary | Potentially unbounded, continuously changing |
+| Data storage | Collections, files/snapshots within one run | Keyed state persisting across events and checkpoints |
+| Output | Usually computed once and emitted | Can emit continuous updates or per-window results |
+| Duplicate events | Deduplicated pre-aggregation per contract | Needs remembered IDs/versions or idempotent sinks |
+| Updates/deletes | Recompute snapshot or delta | Upsert/retraction/state updates |
+| Time | Can bound a period before running | Event time, watermarks, late data, retention |
+| Recovery | Re-read batch/parts from checkpoint | Restore state **aligned with source position**, then replay |
+| Resources | Freed when job finishes | Must continuously govern key count, TTL, state size |
 
-**Stateful không có nghĩa bắt buộc lưu mọi sự kiện.** Với tổng đơn thuần, state có thể chỉ là `(sum,count)` mỗi khóa. Nhưng nếu phép đo cần sửa/xóa đóng góp của từng đơn, pipeline còn phải biết **đóng góp cũ theo từng thực thể** hoặc có một nguồn thay đổi cung cấp cả `before` và `after` đáng tin cậy.
+**Stateful does not require storing every raw event.** For pure sums, state may just be `(sum,count)` per key. Yet if a metric must revise/delete individual orders' contributions, the pipeline must also know **each entity's old contribution** or consume a change log carrying reliable `before` and `after` images.
 
-## 3. Xác định khóa: thực thể, nhóm và cửa sổ
+## 3. Identifying Keys: Entities, Groups, and Windows
 
-Một hệ thống có thể cần nhiều kiểu khóa cùng lúc:
+A system may need multiple key types simultaneously:
 
-| Loại khóa | Ví dụ | Chức năng |
+| Key Type | Example | Purpose |
 | --- | --- | --- |
-| **Khóa sự kiện** | `eventId = E103` | Nhận diện bản gửi lại cùng event |
-| **Khóa thực thể** | `(tenantId, orderId)` | Lưu bản đơn hiện hành và revision đã áp |
-| **Khóa tổng hợp** | `(tenantId, region)` | Lưu tổng tiền, số đơn theo khu vực/tenant |
-| **Khóa cửa sổ** | `(tenantId, region, windowStart)` | Tổng hợp trong một khoảng event time |
-| **Khóa vị trí nguồn** | `(topic, partition, offset)` | Khôi phục và đối soát phần log đã đọc |
+| **Event key** | `eventId = E103` | Detect redeliveries of the same event |
+| **Entity key** | `(tenantId, orderId)` | Store active order state and applied revision |
+| **Aggregation key** | `(tenantId, region)` | Store revenue totals and order counts per region/tenant |
+| **Window key** | `(tenantId, region, windowStart)` | Aggregate within an event-time interval |
+| **Source position key** | `(topic, partition, offset)` | Recover and reconcile read log ranges |
 
-**Không hoán đổi các khóa này cho nhau.**
+**Never swap these keys for one another.**
 
-- Nếu `orderId` chỉ duy nhất bên trong một tenant, nhóm theo `orderId` sẽ trộn thực thể từ tenant khác.
-- Nếu dùng `orderId` để khử trùng sự kiện, các lần sửa hợp lệ của cùng đơn sẽ bị coi là bản sao.
-- Nếu dùng `eventId` làm khóa tổng hợp doanh thu, mỗi event thành một nhóm, không tạo được báo cáo vùng.
-- Nếu group theo `region` mà quên `tenantId`, một báo cáo có thể trộn dữ liệu những tenant phải được tách biệt.
-- Nếu muốn thống kê trong cửa sổ 5 phút nhưng bỏ `windowStart` khỏi khóa, các cửa sổ sẽ cộng dồn sai vào nhau.
+- If `orderId` is unique only within a tenant, grouping by `orderId` mixes entities across tenants.
+- Using `orderId` to deduplicate events treats valid updates to the same order as duplicates.
+- Using `eventId` as the revenue aggregation key puts each event in its own group instead of regional reports.
+- Grouping by `region` without `tenantId` mixes data across tenants that must remain isolated.
+- Computing 5-minute stats without `windowStart` in the key wrongly accumulates across windows.
 
-### 3.1. Khóa ghép nên có kiểu rõ ràng
+### 3.1. Composite Keys Should Be Strongly Typed
 
-Trong Java 17:
+In Java 17:
 
 ~~~java
 record OrderKey(String tenantId, String orderId) {}
@@ -96,90 +96,90 @@ record GroupKey(String tenantId, String region) {}
 record WindowKey(GroupKey group, java.time.Instant windowStart) {}
 ~~~
 
-Các `record` tạo `equals()` và `hashCode()` theo thành phần, tránh va chạm do nối chuỗi như `("AB","C")` và `("A","BC")` đều thành `"ABC"` nếu chỉ nối trực tiếp.
+`record` types generate component-wise `equals()` and `hashCode()`, preventing string-concatenation collisions where `("AB","C")` and `("A","BC")` both yield `"ABC"`.
 
-Khóa phải được **validate và chuẩn hóa theo hợp đồng nguồn**. Không tự chuyển chữ hoa/thường, bỏ số 0 đầu hoặc thay null bằng chuỗi `UNKNOWN` nếu điều đó có thể hợp nhất hai thực thể khác nhau.
+Keys must be **validated and normalized per source contract**. Never alter casing, strip leading zeros, or replace nulls with `"UNKNOWN"` if doing so can merge two distinct entities.
 
-## 4. Hai mô hình đầu vào dẫn đến hai kiểu cập nhật khác nhau
+## 4. Two Input Models Lead to Two Update Styles
 
-Trước khi chọn state, cần xác định ý nghĩa sự kiện.
+Before choosing state structures, clarify what each event means.
 
-### 4.1. Append-only facts: mỗi sự kiện là một đóng góp độc lập
+### 4.1. Append-Only Facts: Each Event Is an Independent Contribution
 
-Ví dụ `PaymentReceived(eventId, region, amountCents)`: nếu mỗi thanh toán hợp lệ là **một sự kiện kinh tế riêng**, ta cộng giá trị đúng một lần theo `eventId`.
+For `PaymentReceived(eventId, region, amountCents)`: if each valid payment is **a distinct economic event**, add its value once per `eventId`.
 
 ~~~text
 E01: region=HCM, amount=10000 -> sumHCM += 10000, countHCM += 1
 E02: region=HCM, amount=20000 -> sumHCM += 20000, countHCM += 1
-E02: phát lại cùng eventId        -> KHÔNG cộng thêm
+E02: redelivery same eventId   -> DO NOT add again
 ~~~
 
-Đơn vị quan sát là **thanh toán**, không phải “một đơn hàng hiện hành”. Nếu có sự kiện hoàn tiền, hợp đồng có thể yêu cầu một **giao dịch âm độc lập** hoặc một sự kiện điều chỉnh tham chiếu thanh toán gốc.
+The unit of observation is a **payment**, not "an active order." If refunds exist, the contract may define an **independent negative transaction** or an adjustment event referencing the original payment.
 
-### 4.2. Changelog/upsert: mỗi sự kiện thay trạng thái thực thể
+### 4.2. Changelog/Upsert: Each Event Replaces Entity State
 
-Ví dụ `OrderUpdated(orderId, revision, region, amount, deleted)`: mỗi sự kiện mang **ảnh mới** của cùng đơn. Phải giữ state thực thể và thay đóng góp cũ:
+For `OrderUpdated(orderId, revision, region, amount, deleted)`: each event carries a **new image** of the same order. Retain entity state and replace old contributions:
 
 ~~~text
 DH01 v1: HCM, 10000, active -> HCM (+10000, +1)
-DH01 v2: HCM, 15000, active -> HCM (-10000, -1), rồi (+15000, +1)
+DH01 v2: HCM, 15000, active -> HCM (-10000, -1), then (+15000, +1)
 DH01 v3: HN,  15000, active -> HCM (-15000, -1), HN (+15000, +1)
 DH01 v4: HN,  15000, deleted -> HN (-15000, -1)
 ~~~
 
-Nếu chỉ xử lý `sum += amount` ở mỗi revision, một đơn sẽ bị tính nhiều lần. Nếu lọc tombstone **trước** khi chọn revision mới nhất, bản active cũ có thể bị “phục sinh”.
+Running `sum += amount` on each revision counts one order multiple times. Filtering tombstones **before** picking the latest revision can "resurrect" stale active versions.
 
-### 4.3. Bảng quyết định
+### 4.3. Decision Table
 
-| Câu hỏi nghiệp vụ | Đơn vị quan sát | State thường cần |
+| Business Question | Unit of Observation | Typical State Needed |
 | --- | --- | --- |
-| Tổng tiền các giao dịch thanh toán duy nhất | `eventId` | Dedup event, sum/count theo nhóm |
-| Doanh thu của các đơn đang hoạt động | Một `orderId` hiện hành | Current state theo order, sum/count theo vùng |
-| Số lần đơn chuyển sang trạng thái SHIPPED | Sự kiện chuyển trạng thái | Event ID, điều kiện chuyển trạng thái và bộ đếm |
-| Trung bình số đơn theo khu vực trong 5 phút | Đơn/sự kiện trong từng cửa sổ được định nghĩa | `(region, window) -> (sum,count)`, quy tắc late event |
-| Đỉnh giá trị giao dịch theo khách | Sự kiện hợp lệ hoặc trạng thái hiện hành | Max theo khóa, có thể cần cấu trúc bổ sung để xử lý xóa |
+| Total amount of unique payment transactions | `eventId` | Event dedup, sum/count per group |
+| Revenue of currently active orders | One active `orderId` | Current state per order, sum/count per region |
+| Count of transitions to SHIPPED status | State-transition events | Event ID, transition rule, counters |
+| Average orders per region per 5 minutes | Orders/events in defined window | `(region, window) -> (sum,count)`, late-event rules |
+| Peak transaction value per customer | Valid events or active state | Per-key max, may need extra structure to handle deletes |
 
-**Grain của chỉ số** phải được chốt trước khi thiết kế map hay state store. Cùng một đầu vào changelog có thể dùng để dựng trạng thái hiện hành hoặc để đếm các sự kiện, nhưng hai công thức không giống nhau.
+**Metric grain** must be fixed before designing maps or state stores. The same changelog can build current state or count update events, yet the two formulas differ.
 
-## 5. Ví dụ xuyên suốt: doanh thu hiện hành theo tenant và vùng
+## 5. Running Example: Current Revenue by Tenant and Region
 
-Giả sử luồng gửi ảnh đơn hàng có thẩm quyền theo từng revision. Trường `amountCents` là số nguyên không âm trong **đơn vị nhỏ nhất của tiền tệ đã chốt**; `deleted` cho biết bản cập nhật xóa thực thể khỏi báo cáo active. `revision` tăng theo **mỗi orderId trong tenant**.
+Suppose the stream emits authoritative order snapshots per revision. `amountCents` is a non-negative integer in **the agreed smallest currency unit**; `deleted` marks removals from the active report. `revision` increases per **orderId within a tenant**.
 
-| Thứ tự nhận | eventId | Khóa đơn | Revision | Region | amountCents | deleted | Ý nghĩa |
+| Receipt Order | eventId | Order Key | Revision | Region | amountCents | deleted | Meaning |
 | ---: | --- | --- | ---: | --- | ---: | --- | --- |
-| 1 | E01 | (A,DH01) | 1 | HCM | 10000 | false | Tạo DH01 |
-| 2 | E02 | (A,DH02) | 1 | HCM | 20000 | false | Tạo DH02 |
-| 3 | E03 | (B,DH01) | 1 | HN | 7000 | false | Đơn khác tenant |
-| 4 | E04 | (A,DH01) | 2 | HCM | 15000 | false | Sửa số tiền |
-| 5 | E05 | (A,DH02) | 2 | HN | 20000 | false | Chuyển vùng |
-| 6 | E06 | (A,DH01) | 3 | HCM | 15000 | true | Xóa đơn |
-| 7 | E02 | (A,DH02) | 1 | HCM | 20000 | false | Phát lại E02 |
-| 8 | E07 | (A,DH01) | 2 | HCM | 15000 | false | Revision cũ đến sau |
-| 9 | E08 | (A,DH03) | 1 | HCM | **0** | false | Đơn hợp lệ giá trị 0 |
+| 1 | E01 | (A,DH01) | 1 | HCM | 10000 | false | Create DH01 |
+| 2 | E02 | (A,DH02) | 1 | HCM | 20000 | false | Create DH02 |
+| 3 | E03 | (B,DH01) | 1 | HN | 7000 | false | Other tenant's order |
+| 4 | E04 | (A,DH01) | 2 | HCM | 15000 | false | Update amount |
+| 5 | E05 | (A,DH02) | 2 | HN | 20000 | false | Move region |
+| 6 | E06 | (A,DH01) | 3 | HCM | 15000 | true | Delete order |
+| 7 | E02 | (A,DH02) | 1 | HCM | 20000 | false | Replay E02 |
+| 8 | E07 | (A,DH01) | 2 | HCM | 15000 | false | Stale revision arriving later |
+| 9 | E08 | (A,DH03) | 1 | HCM | **0** | false | Valid zero-value order |
 
-Sau tất cả sự kiện, trạng thái hiện hành:
+After all events, current entity states:
 
-| Khóa đơn | Revision chọn | Trạng thái | Vùng | Đóng góp hiện hành |
+| Order Key | Selected Revision | Status | Region | Active Contribution |
 | --- | ---: | --- | --- | ---: |
-| (A,DH01) | 3 | Đã xóa | HCM | Không góp |
+| (A,DH01) | 3 | Deleted | HCM | None |
 | (A,DH02) | 2 | Active | HN | 20000 |
 | (A,DH03) | 1 | Active | HCM | 0 |
 | (B,DH01) | 1 | Active | HN | 7000 |
 
-Kết quả keyed aggregation:
+Keyed aggregation result:
 
-| Khóa nhóm | sumCents | count | average khi count > 0 |
+| Group Key | sumCents | count | Average when count > 0 |
 | --- | ---: | ---: | ---: |
 | (A,HCM) | 0 | **1** | 0 |
 | (A,HN) | 20000 | 1 | 20000 |
 | (B,HN) | 7000 | 1 | 7000 |
-| **Toàn bộ** | **27000** | **3** | **9000** |
+| **Overall** | **27000** | **3** | **9000** |
 
-Lưu ý: nhóm `(A,HCM)` có một **đơn giá trị 0**, không phải nhóm rỗng; do đó `count=1`. Bản revision 2 cũ đến sau revision 3 không làm DH01 hoạt động trở lại. Bản gửi lại E02 cũng không làm tổng tăng thêm 20000.
+Note: `(A,HCM)` has one **zero-value order**, not an empty group; thus `count=1`. Old revision 2 arriving after revision 3 does not reactivate DH01. Replaying E02 does not add 20000 again.
 
-### 5.1. Cập nhật các trạng thái trung gian
+### 5.1. Intermediate State Updates
 
-| Khi xử lý xong | A/HCM (sum,count) | A/HN (sum,count) | B/HN (sum,count) |
+| After Processing | A/HCM (sum,count) | A/HN (sum,count) | B/HN (sum,count) |
 | --- | --- | --- | --- |
 | E01 | (10000,1) | — | — |
 | E02 | (30000,2) | — | — |
@@ -187,68 +187,68 @@ Lưu ý: nhóm `(A,HCM)` có một **đơn giá trị 0**, không phải nhóm r
 | E04 | (35000,2) | — | (7000,1) |
 | E05 | (15000,1) | (20000,1) | (7000,1) |
 | E06 | — | (20000,1) | (7000,1) |
-| E02 phát lại | Không đổi | Không đổi | Không đổi |
-| E07 revision cũ | Không đổi | Không đổi | Không đổi |
+| E02 replay | Unchanged | Unchanged | Unchanged |
+| E07 stale revision | Unchanged | Unchanged | Unchanged |
 | E08 | **(0,1)** | (20000,1) | (7000,1) |
 
-Dấu `—` nghĩa là state nhóm không có phần tử hoặc đã được dọn khi `count=0`. Giữ hay xóa state nhóm rỗng là lựa chọn triển khai; nếu cần hiển thị nhóm không có dữ liệu theo danh mục, có thể tạo đầu ra `(0,0)` nhưng **trung bình không xác định** khi count=0.
+`—` indicates the group state has no entries or was cleaned up at `count=0`. Keeping or pruning empty group state is an implementation choice; if reports need zero-activity groups from a catalog, emit `(0,0)` yet leave **average undefined** when count=0.
 
-## 6. Thiết kế state: cần giữ những gì và vì sao?
+## 6. Designing State: What to Keep and Why?
 
-Một pipeline trong ví dụ có thể duy trì ít nhất ba loại state:
+The example pipeline maintains at least three state layers:
 
-| State | Khóa | Giá trị | Mục đích |
+| State | Key | Value | Purpose |
 | --- | --- | --- | --- |
-| **Entity state** | `OrderKey` | Revision, region, amount, deleted | Biết đóng góp cũ để retract/update |
-| **Aggregate state** | `GroupKey` | `(sumCents,count)` | Trả báo cáo theo nhóm mà không quét mọi đơn |
-| **Dedup state** | `eventId` | Nội dung/fingerprint sự kiện đã thấy | Không phát hiệu ứng phụ hai lần khi retry |
-| **Source progress** (ngoài hoặc cùng checkpoint) | Partition/source ID | Next offset/commit position | Biết sẽ đọc lại từ đâu sau lỗi |
+| **Entity state** | `OrderKey` | Revision, region, amount, deleted | Know prior contribution for retraction/update |
+| **Aggregate state** | `GroupKey` | `(sumCents,count)` | Answer group queries without scanning every order |
+| **Dedup state** | `eventId` | Seen event content/fingerprint | Prevent side effects twice on retries |
+| **Source progress** (external or checkpointed) | Partition/source ID | Next offset/commit position | Know where to re-read after failure |
 
-Entity state và aggregate state **cần được cập nhật nhất quán**. Nếu giảm tổng HCM rồi crash trước khi chuyển entity state sang revision mới, lúc replay có thể trừ một lần nữa. Nếu ghi entity state trước nhưng tổng chưa cập nhật, có thể mất đóng góp mới.
+Entity state and aggregate state **must update consistently**. Subtracting from HCM and crashing before advancing entity state to the new revision can subtract twice on replay. Updating entity state before aggregate state can drop the new contribution.
 
-Với nhiều nguồn hoặc nhiều partition, dedup ID phải có **phạm vi**: nếu `eventId` chỉ duy nhất bên trong source, khóa dedup đúng là `(sourceId,eventId)`, không phải một chuỗi eventId toàn hệ thống.
+Across multiple sources or partitions, dedup IDs need a **scope**: if `eventId` is unique only per source, the proper dedup key is `(sourceId,eventId)`, not a bare global string.
 
-### 6.1. Hàm chuyển state cho một bản cập nhật
+### 6.1. State Transition Function for an Update
 
-Ký hiệu bản đang lưu là `old`, ảnh mới là `next`:
+Let `old` be the stored record and `next` the incoming snapshot:
 
-1. Kiểm tra khóa, schema, revision và số tiền.
-2. Nếu `eventId` đã xử lý với cùng payload: **no-op**.
-3. Nếu cùng eventId nhưng payload khác: **conflict**, không tiếp tục.
-4. Nếu revision mới thấp hơn revision hiện hành: **stale event**, không ghi đè.
-5. Nếu revision bằng nhau và nội dung giống: **duplicate revision**, no-op.
-6. Nếu revision bằng nhau nhưng nội dung khác: **revision conflict**, quarantine hoặc dừng.
-7. Nếu revision cao hơn: rút đóng góp old (nếu old active), thêm đóng góp next (nếu next active), ghi state mới, rồi xác nhận nguồn theo hợp đồng commit.
+1. Validate keys, schema, revision, and amount.
+2. If `eventId` was already processed with identical payload: **no-op**.
+3. If same eventId with a differing payload: **conflict**, abort/quarantine.
+4. If new revision < current revision: **stale event**, do not overwrite.
+5. If equal revision and identical content: **duplicate revision**, no-op.
+6. If equal revision and differing content: **revision conflict**, quarantine or halt.
+7. If higher revision: retract `old` contribution (if `old` active), add `next` contribution (if `next` active), persist new state, then acknowledge source per commit contract.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận event + khóa thực thể"] --> B["Validate schema/key/version"]
-    B --> C{"eventId đã thấy?"}
-    C -- "Có, cùng payload" --> D["No-op: duplicate"]
-    C -- "Có, khác payload" --> X["Conflict / quarantine"]
-    C -- "Chưa" --> E{"So revision với entity state"}
-    E -- "Thấp hơn" --> F["Stale: không làm lùi state"]
-    E -- "Bằng và giống" --> D
-    E -- "Bằng và khác" --> X
-    E -- "Cao hơn / chưa có" --> G["Stage: retract old, apply next"]
+    A["Receive event + entity key"] --> B["Validate schema/key/version"]
+    B --> C{"eventId seen?"}
+    C -- "Yes, same payload" --> D["No-op: duplicate"]
+    C -- "Yes, different payload" --> X["Conflict / quarantine"]
+    C -- "No" --> E{"Compare revision to entity state"}
+    E -- "Lower" --> F["Stale: do not regress state"]
+    E -- "Equal & identical" --> D
+    E -- "Equal & different" --> X
+    E -- "Higher / absent" --> G["Stage: retract old, apply next"]
     G --> H["Commit entity + aggregate + dedup state"]
-    H --> I["Publish update theo hợp đồng"]
+    H --> I["Publish update per contract"]
 ~~~
 
-Trong hệ thống thực, có thể dùng change log mang cả `before` và `after` hoặc keyed state store có transaction/checkpoint để thay việc tra cứu old. Dù theo cách nào, **không** được gộp first/last theo thứ tự worker một cách ngẫu nhiên khi yêu cầu là max revision có thẩm quyền.
+Real systems may use changelogs carrying both `before` and `after` images, or transactional/checkpointed keyed state stores instead of looking up `old`. Either way, **never** fold first/last by arbitrary worker arrival order when an authoritative max revision is required.
 
-## 7. Java 17: một mô hình tổng hợp theo khóa có cập nhật và rút đóng góp
+## 7. Java 17: Keyed Aggregation Model with Updates and Retractions
 
-Ví dụ sau chạy trong **một JVM**, lưu state bằng Java Collections. Nó minh họa cập nhật **ảnh trạng thái hiện hành** của một đơn mỗi khi nhận event. Khi sửa, chuyển vùng hay xóa, tổng theo vùng được điều chỉnh. Các bản gửi lại và revision cũ không thay đổi kết quả.
+The example below runs in **one JVM**, storing state in Java Collections. It updates an order's **current state snapshot** on every event. On amount changes, region moves, or deletions, regional totals adjust accordingly. Redeliveries and older revisions leave totals untouched.
 
-Giả định nghiệp vụ:
+Business assumptions:
 
-- `(tenantId,orderId)` là khóa thực thể; `(tenantId,region)` là khóa nhóm.
-- `eventId` được giả định duy nhất **trên toàn nguồn minh họa**.
-- `revision` tăng với từng thực thể; cùng revision phải có **cùng payload**, gồm thời gian sự kiện, vùng, số tiền và cờ xóa.
-- Tombstone trong ví dụ vẫn mang đầy đủ các trường; một nguồn CDC thực tế có thể dùng schema tombstone khác.
-- Bản ghi đã chuẩn hóa, tiền ở `amountCents`; tất cả đều cùng đơn vị tiền tệ.
-- Code cố tình giữ toàn bộ event ID trong `HashMap` để dễ kiểm chứng trên một tập nhỏ; **không thích hợp cho stream vô hạn nếu thiếu retention**.
+- `(tenantId,orderId)` is the entity key; `(tenantId,region)` is the group key.
+- `eventId` is assumed unique **across the illustrative source**.
+- `revision` increases per entity; identical revisions must have **identical payloads**, including event time, region, amount, and deleted flag.
+- Tombstones in the example still carry full fields; real CDC sources may use a different tombstone schema.
+- Records are pre-normalized, amounts in `amountCents`, all in the same currency.
+- The code intentionally retains all event IDs in a `HashMap` for easy verification on a small set; **unsuitable for unbounded streams without retention**.
 
 ~~~java
 import java.time.Instant;
@@ -306,11 +306,11 @@ public final class KeyedStatefulAggregation {
                 Comparator.comparing(GroupKey::tenantId)
                           .thenComparing(GroupKey::region);
 
-        // Hai state này phải tương thích ở cùng ranh giới commit.
+        // These two maps must stay aligned at the same commit boundary.
         private final Map<OrderKey, Current> orders = new HashMap<>();
         private final Map<GroupKey, Totals> totals = new HashMap<>();
 
-        // Chỉ minh họa: không có TTL hoặc persistent state.
+        // Illustrative only: no TTL or persistent state.
         private final Map<String, OrderUpdate> seenEvents = new HashMap<>();
         private long applied = 0L;
         private long duplicates = 0L;
@@ -343,8 +343,8 @@ public final class KeyedStatefulAggregation {
                     update.deleted());
         }
 
-        // synchronized để demo an toàn trong một JVM;
-        // KHÔNG thay thế transaction/checkpoint bền vững.
+        // synchronized for single-JVM demo safety;
+        // does NOT replace durable transactions/checkpoints.
         public synchronized void onEvent(OrderUpdate update) {
             Current incoming = checked(update);
 
@@ -376,8 +376,8 @@ public final class KeyedStatefulAggregation {
                 }
             }
 
-            // Stage trạng thái các nhóm bị ảnh hưởng TRƯỚC khi thay
-            // map chính, để phép cộng/trừ lỗi không áp dở một nhóm.
+            // Stage affected group states BEFORE mutating main maps,
+            // so arithmetic overflow never leaves one group half-updated.
             Map<GroupKey, Totals> affected = new HashMap<>();
 
             if (old != null && !old.deleted()) {
@@ -397,8 +397,8 @@ public final class KeyedStatefulAggregation {
                         base.add(incoming.amountCents()));
             }
 
-            // Commit logic trong RAM: mọi phép toán số học đã PASS.
-            // Một kho dữ liệu bền vững cần transaction riêng.
+            // Logical commit in RAM: all arithmetic checks PASSED.
+            // A durable datastore requires an explicit transaction.
             for (var entry : affected.entrySet()) {
                 if (entry.getValue().count() == 0L) {
                     totals.remove(entry.getKey());
@@ -472,7 +472,7 @@ public final class KeyedStatefulAggregation {
 }
 ~~~
 
-Kết quả dự kiến (theo `GroupKey` tăng dần):
+Expected output (in ascending `GroupKey` order):
 
 ~~~text
 GroupKey[tenantId=A, region=HCM] => Totals[sumCents=0, count=1]
@@ -484,33 +484,33 @@ Stale=1
 DH01 deleted=true
 ~~~
 
-### 7.1. Điều cần chú ý trong code
+### 7.1. Key Takeaways in the Code
 
-**Hai khóa khác nhau:** `OrderKey` xác định entity state để lấy đóng góp cũ; `GroupKey` xác định nơi ghi tổng. Khi DH02 chuyển HCM → HN, chương trình trừ ở nhóm cũ và cộng ở nhóm mới.
+**Two distinct keys:** `OrderKey` looks up entity state for old contributions; `GroupKey` holds aggregated totals. When DH02 moves HCM → HN, the code subtracts from the old group and adds to the new group.
 
-**Dùng bản ghi bất biến:** `Current` và `Totals` là record; không chỉnh sửa trực tiếp field trong map. Việc cập nhật tính giá trị mới rồi thay vào cấu trúc. Điều này giảm nguy cơ đối tượng đang giữ trong nhiều nơi bị sửa ngầm.
+**Immutable records:** `Current` and `Totals` are records; map entries are never mutated in place. Updates compute new values and swap them in, reducing aliasing bugs.
 
-**Tách bản gửi lại và phiên bản cũ:** E02 gửi lại cùng event ID/payload là duplicate; E07 là event khác nhưng version thấp hơn phiên bản đang lưu, được xem là stale. Cả hai **không** được làm thay đổi tổng.
+**Separate redeliveries from stale revisions:** Replayed E02 with identical event ID/payload is duplicate; E07 is a distinct event whose version lags the stored version, marked stale. Neither changes totals.
 
-**Cùng revision nhưng payload khác:** chương trình từ chối, không chọn tùy tiện “bản đến cuối”. Nếu một event ID bị tái sử dụng với nội dung khác, cũng từ chối.
+**Same revision with differing payload:** the code rejects it rather than arbitrarily picking "last arrived." Reusing an event ID with different content is likewise rejected.
 
-**Đơn số tiền 0:** `add(0)` tăng count nhưng giữ sum, vì một đơn hợp lệ có giá trị 0 khác một nhóm không có đơn.
+**Zero-amount orders:** `add(0)` increments count while keeping sum, distinguishing a valid 0-cent order from an empty group.
 
-**Tránh cập nhật dở khi số học lỗi:** phần `affected` tính trước tổng nhóm bị tác động; chỉ khi tất cả phép cộng/trừ có kết quả hợp lệ mới thay hai map. Dù vậy, đây chỉ là **tính nhất quán logic trong bộ nhớ của một tiến trình**; không bảo vệ khỏi crash ở giữa nhiều lệnh ghi hoặc đảm bảo transaction trên kho ngoài.
+**Avoid partial updates on arithmetic failures:** `affected` precomputes affected group states; main maps update only after all additions/subtractions succeed. Still, this gives only **single-process in-memory consistency**; it does not guard against crashes mid-write or ensure external store transactions.
 
-**Không có nguồn bền vững:** code không lưu offset, không xuất sink và giữ map `seenEvents` mãi mãi. Nó không tuyên bố đạt exactly-once end-to-end hoặc vận hành an toàn trên stream vô hạn. Phần sau trình bày các thành phần còn thiếu.
+**No durable source:** the code stores no offsets, writes no sink, and keeps `seenEvents` forever. It claims neither end-to-end exactly-once nor unbounded stream safety. Subsequent sections cover the missing pieces.
 
-## 8. Tổng hợp theo thời gian: khóa còn gồm cửa sổ
+## 8. Time-Based Aggregation: Keys Also Include Windows
 
-Không phải chỉ số nào cũng là **tổng trạng thái hiện hành tích lũy vô hạn**. Nếu cần “số sự kiện hợp lệ trong mỗi 5 phút”, phải gắn **event-time window** vào khóa.
+Not every metric is an **unboundedly accumulated current-state total**. Computing "valid events per 5 minutes" requires adding an **event-time window** to the key.
 
-Một cửa sổ tumbling 5 phút theo UTC có thể dùng:
+A 5-minute UTC tumbling window can use:
 
 \[
 W(t)=\left\lfloor\frac{epochSeconds(t)}{300}\right\rfloor\cdot300
 \]
 
-Khóa trở thành `(tenantId, region, windowStart)`. Các sự kiện tại `09:00:00` và `09:04:59` thuộc cửa sổ `[09:00,09:05)`, còn `09:05:00` thuộc cửa sổ tiếp theo.
+The key becomes `(tenantId, region, windowStart)`. Events at `09:00:00` and `09:04:59` fall into `[09:00,09:05)`, while `09:05:00` enters the next window.
 
 ~~~java
 import java.time.Instant;
@@ -522,61 +522,61 @@ static Instant fiveMinuteWindowStart(Instant eventTime) {
 }
 ~~~
 
-Đoạn này dựa trên epoch UTC và sử dụng số giây; nếu cần độ chính xác nano, cách **định danh cửa sổ** vẫn ổn vì mọi phần lẻ giây thuộc cùng khoảng 5 phút, nhưng cần giữ `Instant` gốc cho phép so biên. Trong dự án thật, còn phải chốt **timezone của cửa sổ lịch** nếu yêu cầu “mỗi giờ theo ngày địa phương”, đặc biệt tại khu vực có DST.
+This snippet uses UTC epochs at second resolution; if nanosecond precision is needed, **window identification** still works since sub-second fractions fall within the same 5-minute bucket, though raw `Instant` must be kept for boundary comparisons. In real projects, also pin the **calendar window timezone** for local-day rules, especially under DST.
 
-### 8.1. Tumbling, sliding và session windows
+### 8.1. Tumbling, Sliding, and Session Windows
 
-| Loại cửa sổ | Đặc điểm | Ví dụ |
+| Window Type | Characteristics | Example |
 | --- | --- | --- |
-| **Tumbling** | Các cửa sổ không chồng lặp, cùng độ dài | `[09:00,09:05)`, `[09:05,09:10)` |
-| **Sliding/hopping** | Một sự kiện có thể đóng góp vào nhiều cửa sổ | 10 phút, trượt mỗi 5 phút |
-| **Session** | Biên cửa sổ phụ thuộc khoảng ngắt hoạt động theo khóa | Phiên truy cập đóng sau 30 phút không có sự kiện |
-| **Global/unbounded** | State tích lũy liên tục cho khóa | Tổng hiện hành theo vùng |
+| **Tumbling** | Non-overlapping, equal-length intervals | `[09:00,09:05)`, `[09:05,09:10)` |
+| **Sliding/hopping** | One event may contribute to multiple windows | 10-minute length sliding every 5 minutes |
+| **Session** | Boundaries depend on per-key inactivity gaps | Session closes after 30 minutes idle |
+| **Global/unbounded** | State accumulates continuously per key | Current revenue by region |
 
-Nếu dùng sliding window, **một sự kiện có thể hợp lệ trong nhiều cửa sổ**. Không được suy ra tổng số count trên tất cả cửa sổ bằng số event duy nhất toàn nguồn, vì các cửa sổ cố ý chồng nhau.
+Under sliding windows, **one event can validly belong to multiple windows**. Never assert that summing counts across all windows equals unique source events, because windows deliberately overlap.
 
-Nếu dùng session window, sự kiện đến muộn có thể **nối hai phiên đã bị tách trước đó**; state phải có khả năng hợp nhất cửa sổ và sửa kết quả đã phát. Không thể chỉ giữ một counter theo phút rồi coi đã giải quyết session semantics.
+Under session windows, a late event can **merge two previously separate sessions**; state must support merging windows and updating prior emissions. A simple per-minute counter cannot solve session semantics.
 
-### 8.2. State per-window không giống entity-current state
+### 8.2. Per-Window State Differs from Current-Entity State
 
-Bài toán “doanh thu của các đơn **đang hoạt động**” ở phần 7 dùng state theo `OrderKey` và tổng theo `GroupKey`. Bài toán “tổng **sự kiện** phát sinh trong mỗi cửa sổ” dùng state theo `WindowKey`.
+"Revenue of **active** orders" in Section 7 uses `OrderKey` state and `GroupKey` totals. "Total **events** occurring per window" uses `WindowKey` state.
 
-Nếu muốn tính **ảnh trạng thái hiện hành tại cuối từng cửa sổ**, chỉ nhóm event theo event time là chưa đủ: phải định nghĩa cơ chế chọn phiên bản và ảnh chụp tại mốc thời gian, xử lý sự kiện out-of-order và cập nhật cửa sổ lịch sử khi có late correction.
+Computing **active entity snapshots at each window end** requires more than grouping events by event time: it demands version selection, point-in-time snapshots, out-of-order handling, and historical window revisions on late corrections.
 
-## 9. Event time, processing time và watermark
+## 9. Event Time, Processing Time, and Watermarks
 
-Ba loại thời gian cần phân biệt:
+Three clocks to distinguish:
 
-- **Event time:** thời điểm sự kiện xảy ra trong nghiệp vụ, có thể đến muộn.
-- **Ingestion time:** thời điểm hệ nguồn phân tích nhận event.
-- **Processing time:** thời điểm worker đang xử lý event.
+- **Event time:** business occurrence time, which may arrive late.
+- **Ingestion time:** when the analytics ingestion tier receives the event.
+- **Processing time:** when the worker actually processes the event.
 
-Ví dụ E10 xảy ra 09:03 nhưng chỉ được xử lý lúc 09:09. Nếu nhóm theo **event time**, E10 thuộc cửa sổ `[09:00,09:05)`. Nếu nhóm theo **processing time**, nó có thể thuộc `[09:05,09:10)`. Hai kết quả đều có nghĩa khi hợp đồng khác nhau, nhưng không được đổi từ cách này sang cách khác mà không phiên bản hóa chỉ số.
+For instance, E10 occurred at 09:03 yet is processed at 09:09. Grouped by **event time**, E10 enters `[09:00,09:05)`. Grouped by **processing time**, it enters `[09:05,09:10)`. Both have valid meanings under distinct contracts, yet never switch between them without versioning the metric.
 
-### 9.1. Watermark giải quyết câu hỏi nào?
+### 9.1. What Question Does a Watermark Answer?
 
-Watermark là tín hiệu ước lượng tiến độ **event time** của luồng, tùy engine và chiến lược cho phép trễ. Nó có thể được dùng để quyết định **khi nào phát kết quả theo cửa sổ, dọn state hoặc xem một late event là quá hạn**.
+A watermark signals estimated **event-time** progress of the stream, governed by engine and lateness policies. It drives **when to emit window results, evict state, or classify a late event as expired**.
 
-Ví dụ chính sách của ứng dụng:
+Example application policy:
 
 ~~~text
 window:       [09:00, 09:05)
 watermark:    09:07
-allowedLate:  03 phút sau khi cửa sổ kết thúc
+allowedLate:  03 minutes past window end
 
-eventTime=09:04:50 đến khi watermark=09:07
-    -> có thể cập nhật kết quả cửa sổ nếu policy còn cho phép
+eventTime=09:04:50 arrives at watermark=09:07
+    -> can update window result if policy still permits
 
-eventTime=09:03:30 đến khi watermark=09:12
-    -> ngoài hạn giữ state trong chính sách minh họa
+eventTime=09:03:30 arrives at watermark=09:12
+    -> outside state retention in this demo policy
     -> side output / quarantine / correction workflow
 ~~~
 
-Đây là **chính sách minh họa**, không phải quy tắc mặc định của mọi engine. Cách engine kết hợp watermark, grace period, trigger và state TTL có thể khác nhau; phải xác minh theo công cụ vận hành thực tế. Nếu state đã dọn, không thể tự làm lại chính xác cửa sổ cũ chỉ nhờ event mới đến.
+This is an **illustrative policy**, not every engine's default. How engines combine watermarks, grace periods, triggers, and state TTL varies; verify against the actual runtime. Once state is evicted, old windows cannot be recomputed accurately from newly arriving events alone.
 
-### 9.2. Watermark không thay checkpoint nguồn
+### 9.2. Watermarks Do Not Replace Source Checkpoints
 
-Ví dụ:
+Example:
 
 ~~~text
 Committed Kafka next-offset (partition 0): 1200
@@ -584,30 +584,30 @@ Current watermark: 2026-11-29T09:05:00Z
 Processing time:  2026-11-29T09:10:30Z
 ~~~
 
-Ba giá trị phục vụ ba mục đích: **đọc lại từ đâu**, **ước lượng cửa sổ đã tiến đến đâu**, và **thời điểm xử lý thực tế**. Một event có offset 1201 vẫn có thể có event time 09:02. Không được dùng watermark 09:05 để bỏ qua source offset chưa commit, hoặc dùng offset 1200 để khẳng định mọi sự kiện trước 09:05 đã đến đủ.
+These three values serve three purposes: **where to resume reading**, **how far windows have progressed**, and **wall-clock processing time**. Offset 1201 can still carry event time 09:02. Never use watermark 09:05 to skip uncommitted source offsets, nor use offset 1200 to assert all events before 09:05 arrived.
 
-## 10. State TTL, retention và dữ liệu tăng vô hạn
+## 10. State TTL, Retention, and Unbounded Data Growth
 
-Stateful aggregation không có giới hạn tự nhiên nếu khóa mới luôn xuất hiện. Ví dụ map `seenEvents` trong code sẽ giữ mọi event ID từng nhận. Với 10 triệu ID, bộ nhớ không chỉ bao gồm ký tự ID mà còn có overhead object, bảng băm, payload, capacity và GC.
+Stateful aggregation has no natural size bound when new keys keep appearing. `seenEvents` retains every ever-seen event ID. At 10 million IDs, memory includes not just characters, but object headers, hash buckets, payloads, table capacity, and GC overhead.
 
-Cần xác định riêng vòng đời cho từng loại state:
+Define lifecycles per state type:
 
-| State | Khi nào có thể dọn? | Điều kiện an toàn |
+| State | When can it be pruned? | Safety Condition |
 | --- | --- | --- |
-| Dedup event ID | Sau dedup horizon đã chốt | Retry/replay cũ hơn horizon được xử lý theo chính sách khác |
-| Entity current state | Khi thực thể hết hiệu lực và không cần bảo vệ khỏi revision cũ | Có tombstone/version retention đủ dài hoặc cơ chế nguồn khác |
-| Aggregate state theo vùng không cửa sổ | Khi nhóm không còn phần tử hoặc business reset | Tránh xóa state còn cần truy vấn |
-| Aggregate state theo cửa sổ | Sau watermark/grace và thời điểm công bố được chốt | Có chính sách late correction hoặc bỏ có dấu vết |
-| Join state chờ nguồn còn lại | Theo cửa sổ chờ và retention của hai luồng | Có cách xử lý unmatched/late match |
-| Source checkpoint | Theo vòng đời job/source generation | Tương thích retention nguồn và replay |
+| Dedup event ID | Past finalized dedup horizon | Retries/replays older than horizon follow another policy |
+| Entity current state | Once entity expires and needs no old-revision guard | Adequate tombstone/version retention or alternative source guard |
+| Non-windowed group aggregate | When group empties or business resets | Avoid deleting queried state |
+| Windowed aggregate state | Past watermark/grace and finalized publish point | Tracked late correction or logged discard policy |
+| Pending join state | Per join window and dual-stream retention | Unmatched/late-match handling defined |
+| Source checkpoint | Per job/source generation lifecycle | Compatible with source retention and replay |
 
-**TTL không phải bảo đảm “không còn sự kiện trễ”.** Nếu dedup TTL là 24 giờ nhưng nguồn có thể retry event sau 3 ngày, bản gửi lại có thể được coi như mới. Nếu xóa tombstone của DH01 quá sớm, một revision 2 cũ có thể được nhận như thực thể mới và **phục sinh đơn đã xóa**.
+**TTL does not guarantee "no more late events."** If dedup TTL is 24 hours while a source can retry after 3 days, redeliveries look new. Pruning DH01's tombstone too early allows an old revision 2 to be accepted as a new entity and **resurrect a deleted order**.
 
-Cách xử lý có thể gồm tăng retention, dùng version guard tại sink, giữ checkpoint/snapshot đầy đủ hơn hoặc có quy trình backfill/đối soát. Không có một giá trị TTL áp dụng đúng cho mọi doanh nghiệp.
+Mitigations include longer retention, sink version guards, fuller checkpoints/snapshots, or backfill/reconciliation jobs. No single TTL fits every business.
 
-## 11. Trạng thái có cấu trúc và chi phí bộ nhớ
+## 11. Structured State and Memory Cost
 
-Với N thực thể, G nhóm và E event ID còn được giữ, mô hình đơn giản có dung lượng liên quan:
+With N entities, G groups, and E retained event IDs, a simple model estimates footprint:
 
 \[
 Memory \approx N\cdot bytesPerEntity
@@ -616,205 +616,205 @@ Memory \approx N\cdot bytesPerEntity
        + buffer/queue/overhead
 \]
 
-Đây là **ước lượng dạng mô hình**, không phải công thức chính xác cho heap Java. Kích thước thật chịu ảnh hưởng object header, Strings, map buckets, GC, số partition, serialization và bản sao trạng thái.
+This is a **conceptual model**, not an exact Java heap formula. Actual sizes depend on object headers, Strings, map buckets, GC, partitions, serialization, and state replicas.
 
-Ví dụ chỉ để hình dung: nếu 2 triệu entity state thực tế đo được trung bình 180 byte mỗi entry, riêng phần đó là `360000000 byte ≈ 343 MiB`, chưa tính dedup, aggregate, queue, overhead khác và headroom cho GC. Muốn quyết định RAM, cần **đo dưới workload thật**, không lấy số 180 byte làm kích thước chuẩn.
+Just to visualize: if 2 million entity states actually measure 180 bytes each on average, that part alone is `360000000 bytes ≈ 343 MiB`, excluding dedup, aggregates, queues, other overhead, and GC headroom. Size RAM by **measuring under real workloads**, never treating 180 bytes as universal.
 
-### 11.1. Cập nhật theo khóa nóng (hot key)
+### 11.1. Hot-Key Updates
 
-Nếu 70% sự kiện đều vào cùng `(tenantId, region)`, một partition giữ key đó có thể thành nút nghẽn. Một số tối ưu có điều kiện:
+If 70% of events hit the same `(tenantId, region)`, the partition owning that key bottlenecks. Conditional optimizations:
 
-- Tăng hiệu quả xử lý bằng **local pre-aggregation**, nếu phép toán có thể kết hợp.
-- Chia nhỏ khóa tổng hợp thành nhiều shard (`salt`) và gộp lại, **chỉ khi không phá yêu cầu thứ tự hay phép rút đóng góp cũ**.
-- Phân vùng theo **entity key** để thao tác update/retraction của cùng đơn đến một owner, rồi phát delta đến tầng aggregate theo `GroupKey`.
-- Thay `sum long` bằng kiểu phù hợp nếu nguy cơ tràn; dùng `BigDecimal`/`BigInteger` khi hợp đồng số học cần.
+- **Local pre-aggregation** when the operation is associative.
+- Split aggregate keys into shards (`salt`) and re-merge, **only when ordering and old-contribution retraction are preserved**.
+- Partition by **entity key** so updates/retractions for one order hit a single owner, then emit deltas to a `GroupKey` aggregation stage.
+- Replace `long` sums with `BigDecimal`/`BigInteger` if overflow threatens and arithmetic rules require.
 
-**Không tự salt khóa orderId** khi phải so revision theo đúng một thực thể; nếu hai phiên bản cùng order bị gửi tới hai owner độc lập, cả hai có thể cộng đóng góp mà không biết trạng thái của nhau.
+**Never salt `orderId` keys** when revisions must compare against one entity; splitting two versions of the same order across independent owners risks double-adding without seeing each other's state.
 
-## 12. Keyed state và xử lý phân tán
+## 12. Keyed State and Distributed Processing
 
-### 12.1. Partition theo khóa đúng
+### 12.1. Partitioning by the Right Key
 
-Trong một engine stream phân tán, keyed state thường nằm trên worker sở hữu partition tương ứng. Để xử lý tất cả revision của một đơn theo cùng trạng thái, có thể **keyBy(OrderKey)** trước bước dựng current state. Sau khi tạo delta theo nhóm, có thể **keyBy(GroupKey)** ở bước tổng hợp:
+In distributed stream engines, keyed state resides on the worker owning that partition. To feed all revisions of an order to one state instance, **keyBy(OrderKey)** before building entity state, then **keyBy(GroupKey)** after emitting group deltas:
 
 ~~~mermaid
 flowchart LR
     A["Event stream / partitions"] --> B["Validate + normalize"]
-    B --> C["Partition theo OrderKey"]
+    B --> C["Partition by OrderKey"]
     C --> D["Entity state: version, old contribution"]
     D --> E["Emit delta (-old, +new)"]
-    E --> F["Repartition theo GroupKey"]
+    E --> F["Repartition by GroupKey"]
     F --> G["Aggregate state: sum, count"]
     G --> H["Upsert/changelog output"]
 ~~~
 
-Ở pipeline hai tầng, mỗi cập nhật thực thể có thể phát **hai delta**: trừ ở nhóm cũ, cộng ở nhóm mới. Cần bảo đảm việc phát delta, cập nhật entity state, nhận delta ở tầng sau và checkpoint/commit sink **nhất quán** theo giới hạn của engine. Nếu chỉ một delta được ghi còn delta kia mất, tổng giữa các nhóm sai dù mỗi map hoạt động đúng.
+In a two-stage pipeline, one entity update can emit **two deltas**: subtract from old group, add to new group. Ensure emitting deltas, updating entity state, consuming deltas downstream, and sink checkpoints/commits stay **consistent** within engine bounds. Persisting one delta while losing the other breaks cross-group totals even when every map is bug-free.
 
-### 12.2. State cục bộ không tự chia sẻ giữa worker
+### 12.2. Local State Is Not Automatically Shared Across Workers
 
-`HashMap` trong JVM của worker A không tự được worker B thấy. Khi rebalance hoặc scale:
+A `HashMap` in worker A's JVM is invisible to worker B. During rebalances or scaling:
 
-1. Chốt trạng thái và vị trí nguồn tại ranh giới checkpoint phù hợp.
-2. Chuyển quyền sở hữu key/partition và state sang worker mới.
-3. Ngăn worker cũ tiếp tục commit sau khi mất quyền (fencing/epoch).
-4. Khôi phục và tiếp tục từ đúng nguồn.
-5. Kiểm tra không mất/lặp cập nhật sau chuyển.
+1. Finalize state and source positions at a coordinated checkpoint boundary.
+2. Transfer key/partition ownership and state to the new worker.
+3. Prevent the old worker from committing after losing ownership (fencing/epoch).
+4. Restore and resume from the exact source position.
+5. Verify no updates were lost or duplicated across handoff.
 
-Một số stream engine cung cấp state backend, repartition và checkpoint phối hợp sẵn; **mức exactly-once phụ thuộc cả connector/source/sink cụ thể**. Không suy ra toàn hệ thống an toàn chỉ vì dùng `keyBy`.
+Stream engines provide state backends, repartitioning, and coordinated checkpoints; **exactly-once still depends on the specific connectors, sources, and sinks**. Never assume safety solely because `keyBy` is used.
 
-### 12.3. Snapshot nhất quán qua nhiều khóa
+### 12.3. Consistent Multi-Key Snapshots
 
-`ConcurrentHashMap.compute` bảo vệ cập nhật một khóa trong JVM, nhưng không tự tạo **transaction hai khóa** hoặc snapshot toàn cục nguyên tử. Chuyển một đơn từ HCM sang HN yêu cầu điều chỉnh hai group state; người đọc không được vô tình coi trạng thái “đã trừ HCM nhưng chưa cộng HN” là báo cáo đã commit.
+`ConcurrentHashMap.compute` protects single-key updates in one JVM, not **two-key transactions** or atomic global snapshots. Moving an order from HCM to HN adjusts two group states; readers must never observe "deducted HCM but not yet added HN" as a committed report.
 
-Có thể dùng một state owner và ảnh chốt, transaction trên state store, hoặc thay hai phép cập nhật bằng một changelog có idempotency rồi công bố ở ranh giới commit được kiểm chứng. Trong luồng phân tán, tính đúng còn phụ thuộc cơ chế phát/nhận delta và thứ tự checkpoint của các stage.
+Use single-owner state with snapshot cuts, state-store transactions, or idempotent changelogs published at verified commit boundaries. In distributed streams, correctness also hinges on delta delivery and multi-stage checkpoint ordering.
 
-## 13. Checkpoint, replay và đúng một lần là ba khái niệm liên quan
+## 13. Checkpoints, Replay, and Exactly-Once Are Related Concepts
 
-Một trình xử lý có thể nhận event ít nhất một lần (**at-least-once delivery**). Sau lỗi, nguồn có thể phát lại cùng event; state cục bộ đã được khôi phục hoặc chưa. Để tránh tính trùng cần thiết kế theo một trong những cơ chế phù hợp:
+A processor can receive events at least once (**at-least-once delivery**). After failures, sources may replay events while local state was either restored or not. Prevent double-counting via suitable mechanisms:
 
-- **Dedup theo eventId** trong state có phạm vi retention đã chốt.
-- **Revision guard** cho bản cập nhật thực thể.
-- **Idempotent upsert** ở đầu ra theo khóa có thẩm quyền.
-- **Checkpoint/transaction** phối hợp giữa source position, operator state và sink khi nền tảng hỗ trợ.
+- **EventId dedup** in state within a pinned retention horizon.
+- **Revision guards** on entity updates.
+- **Idempotent upserts** at outputs by authoritative key.
+- **Coordinated checkpoints/transactions** spanning source positions, operator state, and sinks where supported.
 
-Ví dụ trạng thái ở checkpoint:
+Example checkpoint state:
 
 ~~~text
 source next offset  = 120
 entity state        = DH01 version 3, deleted=true
 aggregate A/HCM     = sum=0, count=1
-dedup state         = các event ID trong horizon
+dedup state         = event IDs within horizon
 sink commit         = output version 19
 ~~~
 
-Nếu crash xảy ra, **khôi phục cả những phần tương ứng**. Nếu nguồn đã commit đến offset 120 nhưng aggregate state chỉ tương ứng đến 116, có thể mất đóng góp của 117–119. Nếu aggregate state đã chứa 117–119 nhưng reader quay lại 116 mà thiếu dedup/version guard, có thể tính lặp.
+After a crash, **restore all aligned parts**. If the source committed offset 120 while aggregate state reflects only 116, contributions from 117–119 are lost. If aggregate state already holds 117–119 while the reader rewinds to 116 without dedup/version guards, items get double-counted.
 
-**Checkpoint không được đi trước phần state/output đã commit**. Đọc xong một event hoặc bỏ vào queue không đồng nghĩa đã xử lý an toàn. Nếu sink ghi được nhưng checkpoint chưa cam kết, replay phải không phát side effect trùng. Cơ chế transaction hoặc idempotent sink cần được kiểm tra bằng thử nghiệm chèn lỗi đúng tại ranh giới này.
+**Checkpoints must never overtake committed state/outputs.** Reading an event or queueing it is not safe completion. If the sink writes yet checkpoints fail to commit, replays must produce no duplicate side effects. Test transactions or idempotent sinks with fault injection right across that boundary.
 
-## 14. Backpressure, lỗi dữ liệu và giới hạn tốc độ
+## 14. Backpressure, Data Errors, and Rate Limits
 
-Nếu nguồn nhận 1.000 sự kiện/giây, operator keyed state chỉ xử lý 700 sự kiện/giây, backlog lý tưởng tăng `300 sự kiện/giây` khi tốc độ ổn định. Queue có 3.000 phần tử và ban đầu rỗng có thể đầy trong khoảng **10 giây** theo mô hình đơn giản này.
+If a source sends 1,000 events/s while a keyed operator processes 700 events/s, idealized backlog grows `300 events/s` under steady rates. An initially empty 3,000-slot queue fills in roughly **10 seconds** in this simplified model.
 
-Một queue có giới hạn tạo cơ sở cho **backpressure**; nó không tự làm pipeline nhanh hơn. Không giải quyết bằng cách tăng queue vô hạn hoặc **bỏ event** để dashboard hiển thị lag thấp.
+Bounded queues establish **backpressure**; they do not speed up pipelines by themselves. Never respond by growing queues infinitely or **dropping events** just to keep dashboard lag low.
 
-Một lỗi event có thể xảy ra ở nhiều tầng:
+Event errors arise across layers:
 
-| Lỗi | Ví dụ | Cách xử lý cần chốt |
+| Error | Example | Required Policy |
 | --- | --- | --- |
-| Schema/kiểu | Số tiền sai kiểu hoặc thiếu khóa | Reject/quarantine với lý do; không tự đổi 0 |
-| Trùng ID khác payload | E01 có hai nội dung | Conflict, báo nguồn/cách ly |
-| Revision không hợp lệ | Revision âm hoặc bằng 0 | Không áp vào state; phân loại lỗi |
-| Cùng revision khác payload | Hai trạng thái mâu thuẫn | Không chọn bản đến cuối ngẫu nhiên |
-| Tràn số khi cộng | `long` vượt giới hạn | Dừng/đưa lỗi hoặc chuyển kiểu số theo hợp đồng |
-| State store lỗi | Không đọc/ghi state, checkpoint thất bại | Retry an toàn từ checkpoint, không commit tiến độ |
-| Sink lỗi | Cập nhật trạng thái nhưng không công bố | Khôi phục/ghi lại theo commit protocol |
-| Sự kiện quá trễ | Đến sau khi window state đã dọn | Side output, correction hoặc loại theo policy có dấu vết |
+| Schema/type | Non-numeric amount or missing key | Reject/quarantine with reason; never coerce to 0 |
+| Duplicate ID, differing payload | E01 with two contents | Conflict, alert source/quarantine |
+| Invalid revision | Zero or negative revision | Do not apply to state; classify error |
+| Same revision, differing payload | Two conflicting states | Never randomly pick later arrival |
+| Addition overflow | `long` exceeds bounds | Halt/emit error or upgrade numeric type per contract |
+| State store failure | Read/write/checkpoint error | Safely retry from checkpoint, do not advance progress |
+| Sink error | State updated yet unpublished | Recover/rewrite per commit protocol |
+| Too-late event | Arrives after window state evicted | Side output, correction, or tracked discard per policy |
 
-Một event sai không nên bị nuốt bằng `catch(Exception ignored)`. Nếu pipeline muốn tiếp tục, phải biết event đã được **giải quyết** qua nhánh lỗi đủ bền vững rồi mới nâng vị trí nguồn vượt qua nó.
+Never swallow bad events with `catch(Exception ignored)`. To move forward, confirm the event was **resolved** via a sufficiently durable error branch before advancing source progress past it.
 
-## 15. Tổng, đếm, trung bình và phép toán khó retract
+## 15. Sum, Count, Mean, and Hard-to-Retract Operations
 
-Không phải mọi phép tổng hợp đều có chi phí cập nhật giống nhau.
+Aggregations vary widely in update/retraction cost:
 
-| Phép tổng hợp | State gợi ý | Thêm một giá trị | Rút một giá trị cũ |
+| Aggregation | Suggested State | Add Value | Retract Old Value |
 | --- | --- | --- | --- |
-| Sum | `sum` | `sum += v` | `sum -= v` nếu biết v cũ |
+| Sum | `sum` | `sum += v` | `sum -= v` if old v known |
 | Count | `count` | `count += 1` | `count -= 1` |
-| Mean | `(sum,count)` | Cộng cả hai | Rút cả hai rồi tính `sum/count` |
-| Min/Max | Cực trị hiện hành, có thể thêm multiset | Cập nhật cực trị | **Khó** nếu giá trị bị xóa chính là cực trị |
-| Distinct count | Tập ID hoặc cấu trúc ước lượng | Đánh dấu ID | Cần xử lý xóa/trùng; nhiều sketch không hỗ trợ retract đơn giản |
-| Top-K | Heap hoặc ordered index | Thêm ứng viên | Cần tra, sửa/xóa và có thể bổ sung ứng viên thay thế |
+| Mean | `(sum,count)` | Update both | Retract both, then divide `sum/count` |
+| Min/Max | Current extreme, optionally multiset | Update extreme | **Hard** if deleted value was the current extreme |
+| Distinct count | ID set or estimator | Mark ID | Needs delete/multiplicity tracking; many sketches lack simple retraction |
+| Top-K | Heap or ordered index | Insert candidate | Must find, update/remove, and backfill replacements |
 
-**Giữ mỗi giá trị trung bình** là không đủ để gộp nhóm có kích thước khác nhau. Hãy giữ `(sum,count)`, rồi chia khi `count > 0`. Khi `count = 0`, trung bình **không xác định**, không tự ghi 0.
+**Storing only the average** cannot merge unequally sized groups. Keep `(sum,count)`, dividing only when `count > 0`. When `count = 0`, mean is **undefined**, never silently 0.
 
-Nếu dùng `double`, thứ tự cộng khác nhau giữa các partition có thể tạo sai số vì dấu phẩy động nhị phân không kết hợp chính xác. Với tiền, nên dùng **số nguyên đơn vị nhỏ nhất** có kiểm soát tràn hoặc `BigDecimal/BigInteger` phù hợp và làm tròn ở ranh giới đã chốt.
+With `double`, varying addition order across partitions introduces rounding drift because binary floating point is non-associative. For currency, use **integer smallest units** with overflow checks or `BigDecimal/BigInteger`, rounding only at defined boundaries.
 
-### 15.1. Hàm merge phải phù hợp đại số
+### 15.1. Merge Functions Must Match Algebra
 
-Với các tập sự kiện **không chồng lặp** và phép cộng chính xác:
+For **non-overlapping** event sets and exact addition:
 
 \[
 (S_1,N_1)\oplus(S_2,N_2)
 =(S_1+S_2,N_1+N_2)
 \]
 
-Phép ghép này có tính kết hợp, giúp pre-aggregate cục bộ rồi merge phân tán. Nhưng **phép gộp đúng về toán không loại được duplicate**. Nếu hai partition đều tính cùng một event vì retry, `sum/count` vẫn bị nhân đôi.
+Associativity supports local pre-aggregation followed by distributed merging. Yet **mathematically valid merging does not remove duplicates**. If two partitions count the same event due to retries, `sum/count` still doubles.
 
-Với trạng thái thực thể có revision và retract, việc merge không chỉ là cộng tất cả ảnh đơn: trước hết phải chọn **một bản hiện hành** hoặc áp các delta hợp lệ đúng một lần.
+For versioned entity state with retractions, merging is not simply summing all order images: first select **one active snapshot** or apply valid deltas exactly once.
 
-## 16. Quan sát stateful pipeline trong vận hành
+## 16. Observing Stateful Pipelines in Production
 
-Những metric nên đo và gắn với `job/streamId`, source generation, partition, rule version và checkpoint nếu phù hợp:
+Measure and tag metrics with `job/streamId`, source generation, partition, rule version, and checkpoints where appropriate:
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| `input_events_per_second` | Nguồn đang đưa vào bao nhiêu sự kiện? |
-| `processed_events_per_second` | Operator thật sự xử lý bao nhiêu? |
-| `source_lag` | Còn bao nhiêu event/byte chưa commit? |
-| `state_key_count` | Có bao nhiêu entity/group/window trong state? |
-| `state_size_bytes` | State backend/RAM/đĩa đang chiếm bao nhiêu? |
-| `dedup_hits` | Bao nhiêu bản gửi lại được phát hiện? |
-| `stale_revision_count` | Bao nhiêu sự kiện cũ đã bị bỏ ghi đè? |
-| `revision_conflict_count` | Có xung đột cùng version hay không? |
-| `retraction_count` | Bao nhiêu lần rút đóng góp cũ? |
-| `window_late_count` | Bao nhiêu sự kiện đến trễ theo event time? |
-| `too_late_count` | Bao nhiêu event vượt grace/retention? |
-| `watermark_lag` | Tiến độ event time so với nguồn/xử lý? |
-| `checkpoint_duration` / `checkpoint_age` | State và nguồn được chốt có kịp không? |
-| `queue_depth` / `backpressure_time` | Downstream có theo kịp không? |
-| `quarantine_count` / `sink_retry_count` | Có lỗi dữ liệu hoặc output đang retry? |
-| `aggregate_reconciliation_error` | Sum/count so với snapshot tham chiếu lệch bao nhiêu? |
+| `input_events_per_second` | How fast is the source feeding events? |
+| `processed_events_per_second` | How many is the operator truly processing? |
+| `source_lag` | How many events/bytes remain uncommitted? |
+| `state_key_count` | How many entities/groups/windows sit in state? |
+| `state_size_bytes` | How much RAM/disk is the state backend using? |
+| `dedup_hits` | How many redeliveries were caught? |
+| `stale_revision_count` | How many older events were prevented from overwriting? |
+| `revision_conflict_count` | Are same-version conflicts occurring? |
+| `retraction_count` | How often are prior contributions retracted? |
+| `window_late_count` | How many late events arrive in event time? |
+| `too_late_count` | How many events missed grace/retention? |
+| `watermark_lag` | Event-time progress relative to source/processing? |
+| `checkpoint_duration` / `checkpoint_age` | Are state and sources checkpointing quickly enough? |
+| `queue_depth` / `backpressure_time` | Is downstream keeping pace? |
+| `quarantine_count` / `sink_retry_count` | Are data errors or output retries happening? |
+| `aggregate_reconciliation_error` | How far do sums/counts drift from reference snapshots? |
 
-**Không chỉ nhìn throughput**: pipeline có thể xử lý 10.000 event/giây nhưng tính sai nếu mỗi revision được cộng thành một đơn mới. Nên đối soát theo khóa thực thể, theo nhóm và theo một snapshot đã chốt khi có khả năng.
+**Never watch throughput alone**: a pipeline can process 10,000 events/s yet compute wrong numbers if every revision adds as a brand-new order. Reconcile per entity key, per group, and against finalized snapshots whenever possible.
 
-Nếu `state_key_count` tăng vô hạn dù cửa sổ đã đóng, có thể thiếu TTL hoặc chức năng cleanup. Nếu `watermark_lag` lớn, có thể có partition chậm hoặc nguồn ngắt quãng; cần hiểu chính sách idle partition của engine thay vì tự tăng watermark để xóa state.
+If `state_key_count` grows unboundedly despite closed windows, TTL or cleanup may be missing. If `watermark_lag` grows, inspect slow partitions or intermittent sources; configure engine idle-partition handling instead of forcibly advancing watermarks and dropping state.
 
-## 17. Kiểm thử tính đúng của tổng hợp có trạng thái
+## 17. Testing Correctness of Stateful Aggregation
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Tình huống | Điều kiện PASS |
+| Scenario | Pass Condition |
 | --- | --- |
-| Tạo một đơn mới | Sum tăng theo amount, count tăng 1 |
-| Đơn hợp lệ amount = 0 | Sum giữ nguyên, count tăng 1 |
-| Sửa tiền cùng vùng | Trừ amount cũ, cộng mới; count không đổi |
-| Chuyển vùng | Trừ sum/count vùng cũ, cộng vùng mới |
-| Xóa/tombstone | Rút đóng góp active; không phục sinh bản cũ |
-| Cùng eventId, payload giống | No-op và có thể tăng metric duplicate |
-| Cùng eventId, payload khác | Phát hiện conflict, không áp ngẫu nhiên |
-| Revision thấp hơn đến muộn | Không ghi đè state revision cao |
-| Cùng revision khác payload | Reject/quarantine |
-| Hai tenant có cùng orderId | Không trộn entity và aggregate |
-| Đảo thứ tự sự kiện khác version | Cuối cùng chọn max-version có thẩm quyền, không phụ thuộc thứ tự nhận |
-| Event trễ thuộc cửa sổ còn nhận | Cập nhật cửa sổ đúng event time |
-| Event quá trễ khi state đã dọn | Thực hiện late policy có dấu vết |
-| TTL dedup hết hạn | Không tự tuyên bố dedup vô hạn |
-| Retry sau crash | Không nhân đôi side effect đã commit |
-| Rebalance đổi worker | State/offset và quyền sở hữu key nhất quán |
-| Chia nhiều partition | Kết quả sau merge đúng khi không chồng lặp |
-| Sum vượt miền `long` | Phát hiện tràn, không âm thầm wrap-around |
-| Backpressure làm queue đầy | Không bỏ event hợp lệ không có chủ đích |
-| Chạy lại cùng source cut/rule | Kết quả theo khóa nghiệp vụ tương đương |
+| Create new order | Sum increases by amount, count increases by 1 |
+| Valid order with amount = 0 | Sum unchanged, count increases by 1 |
+| Update amount in same region | Subtract old amount, add new; count unchanged |
+| Move region | Subtract sum/count from old region, add to new |
+| Delete/tombstone | Retract active contribution; older versions cannot resurrect |
+| Same eventId, same payload | No-op, optionally increments duplicate metric |
+| Same eventId, different payload | Conflict detected, never applied arbitrarily |
+| Lower revision arriving late | Does not overwrite higher-revision state |
+| Same revision, different payload | Reject/quarantine |
+| Two tenants sharing orderId | Entities and aggregates stay isolated |
+| Permuted order across versions | Final authoritative max-version wins regardless of arrival order |
+| Late event inside open window | Updates window per event time |
+| Too-late event past evicted state | Tracked late policy executes |
+| Expired dedup TTL | Do not falsely promise infinite dedup |
+| Crash recovery retry | Committed side effects are not doubled |
+| Rebalance across workers | State/offsets and key ownership stay consistent |
+| Multi-partition execution | Merged results accurate when non-overlapping |
+| Sum exceeds `long` bounds | Overflow caught, no silent wrap-around |
+| Full backpressure queue | Valid events never silently dropped |
+| Re-run same source cut/rules | Business-key results match |
 
-### 17.2. Những bất biến quan trọng
+### 17.2. Critical Invariants
 
-Đối với báo cáo **một đơn hiện hành, không bị xóa đóng góp đúng một lần**, cần kiểm chứng:
+For reports where **each active, non-deleted order contributes exactly once**, verify:
 
-1. **Tổng số count ở các nhóm** bằng số entity state đang active, nếu nhóm không giao nhau và bao phủ toàn tập.
-2. **Tổng sum ở các nhóm** bằng tổng `amountCents` của các entity active hiện hành.
-3. Mỗi `OrderKey` có **tối đa một Current**; revision hiện hành không giảm khi nhận sự kiện cũ.
-4. Một entity active xuất hiện ở **đúng một GroupKey** theo region hiện hành.
-5. Một entity deleted không đóng góp vào nhóm active, nhưng phiên bản/tombstone vẫn được giữ theo retention.
-6. Gửi lại cùng event ID/payload không thay đổi `orders` hoặc `totals`.
-7. Cùng eventId/revision có payload xung đột không làm state thay đổi một phần.
-8. Khi chuyển region, tổng sum/count **toàn tenant** không đổi nếu chỉ đổi vùng và amount giữ nguyên.
-9. Khi update amount, tổng mới bằng tổng cũ **trừ amount cũ cộng amount mới**.
-10. Sau khôi phục checkpoint, cùng source position và state tạo kết quả tương đương; metric vận hành không thay thế bằng chứng về tính đúng.
+1. **Sum of group counts** equals the count of active entity states, assuming disjoint groups covering the set.
+2. **Sum of group sums** equals the sum of `amountCents` across active entities.
+3. Each `OrderKey` has **at most one Current**; current revision never decreases on stale arrivals.
+4. Each active entity contributes to **exactly one GroupKey** per current region.
+5. Deleted entities contribute nothing to active groups, yet keep versions/tombstones per retention.
+6. Replaying identical event IDs/payloads leaves `orders` and `totals` unchanged.
+7. Conflicting same eventId/revision payloads never partially mutate state.
+8. Moving regions keeps **tenant-wide** sum/count unchanged when amount stays unchanged.
+9. Updating amounts yields new total equal to old total **minus old amount plus new amount**.
+10. After checkpoint restore, identical source positions and state yield identical outcomes; operational metrics never substitute for correctness proof.
 
-### 17.3. Test Java minh họa
+### 17.3. Illustrative Java Test
 
 ~~~java
-// Đặt trong phương thức test với class KeyedStatefulAggregation.
+// Place in a test method using KeyedStatefulAggregation.
 var processor = new KeyedStatefulAggregation.Processor();
 var key = new KeyedStatefulAggregation.OrderKey("A", "DH01");
 
@@ -833,9 +833,9 @@ var deleted = new KeyedStatefulAggregation.OrderUpdate(
 
 processor.onEvent(v1);
 processor.onEvent(v2);
-processor.onEvent(v2);      // Retry cùng event ID.
+processor.onEvent(v2);      // Retry same event ID.
 processor.onEvent(deleted);
-processor.onEvent(v1);      // Retry sau bản xóa.
+processor.onEvent(v1);      // Retry after deletion.
 
 if (!processor.snapshot().isEmpty()
         || !processor.current(key).deleted()
@@ -845,49 +845,49 @@ if (!processor.snapshot().isEmpty()
 }
 ~~~
 
-Trong kiểm thử thực tế nên thêm **property-based tests**, nhiều thứ tự nhận dữ liệu, xung đột cùng revision, tràn số, thay đổi partition, giả lập crash và kiểm tra state/checkpoint/sink có cùng ranh giới commit. Đoạn trên là **minh họa chức năng của bộ xử lý trong RAM**, không phải vòng Content QA chuyên môn hay bằng chứng exactly-once của hệ thống.
+In real testing, add **property-based tests**, varied receipt orders, same-revision conflicts, arithmetic overflows, partition changes, simulated crashes, and checks that state/checkpoints/sinks share commit boundaries. The snippet above **demonstrates in-memory processor behavior**, not dedicated Content QA or system-wide exactly-once proof.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-Một hệ thống xử lý luồng sự kiện cho các đơn của tenant T:
+A stream pipeline handles orders for tenant T:
 
-| Event | orderId | Revision | Region | amountCents | Trạng thái |
+| Event | orderId | Revision | Region | amountCents | Status |
 | --- | --- | ---: | --- | ---: | --- |
 | E01 | DH01 | 1 | HCM | 10000 | Active |
 | E02 | DH02 | 1 | HCM | 20000 | Active |
 | E03 | DH01 | 2 | HN | 12000 | Active |
 | E04 | DH02 | 2 | HCM | 20000 | Deleted |
-| E05 | DH01 | 1 | HCM | 10000 | Active (đến muộn) |
+| E05 | DH01 | 1 | HCM | 10000 | Active (late arrival) |
 
-**Câu hỏi 1.** Sau E01 và E02, `(T,HCM)` có state nào? — `sum=30000,count=2`.
+**Question 1.** After E01 and E02, what is the state of `(T,HCM)`? — `sum=30000,count=2`.
 
-**Câu hỏi 2.** Khi E03 tới, có cộng thêm 12000 vào HN rồi giữ nguyên HCM không? — **Không**. Cần rút DH01 ở HCM (`-10000,-1`) rồi cộng vào HN (`+12000,+1`). Khi đó HCM là `(20000,1)`, HN là `(12000,1)`.
+**Question 2.** When E03 arrives, do you simply add 12000 to HN and leave HCM untouched? — **No**. Retract DH01 from HCM (`-10000,-1`) and add to HN (`+12000,+1`). Then HCM is `(20000,1)` and HN is `(12000,1)`.
 
-**Câu hỏi 3.** Khi E04 xóa DH02, HCM còn gì? — `sum=0,count=0`, có thể dọn state nhóm rỗng. HN vẫn `(12000,1)`.
+**Question 3.** When E04 deletes DH02, what remains in HCM? — `sum=0,count=0`, which can be pruned if empty. HN stays `(12000,1)`.
 
-**Câu hỏi 4.** E05 là bản revision 1 của DH01 đến sau revision 2. Có được đưa lại DH01 về HCM không? — **Không**. Revision 1 cũ không thắng revision 2 theo hợp đồng nguồn.
+**Question 4.** E05 is revision 1 of DH01 arriving after revision 2. Should DH01 move back to HCM? — **No**. Stale revision 1 cannot beat revision 2 per source contract.
 
-**Câu hỏi 5.** Nếu E05 trùng `eventId` đã xử lý với cùng payload, có được cộng lại không? — **Không**. Bản gửi lại là no-op. Nếu cùng eventId nhưng payload khác, cần xử lý xung đột.
+**Question 5.** If E05 reuses an already-processed `eventId` with the same payload, should it be added again? — **No**. Redelivery is a no-op. Same eventId with differing payload triggers conflict handling.
 
-**Câu hỏi 6.** Nếu phải tính “số sự kiện xảy ra mỗi 5 phút”, có dùng luôn state đơn hiện hành trên không? — **Không đủ**. Phải định nghĩa đơn vị sự kiện, `eventTime`, `windowStart`, cách xử lý duplicate và event đến muộn.
+**Question 6.** If we must compute "event count every 5 minutes," is the active-order state above sufficient as-is? — **Insufficient**. You must define event unit, `eventTime`, `windowStart`, duplicates, and late-event handling.
 
-**Câu hỏi 7.** Nếu dedup state chỉ giữ ID trong 24 giờ nhưng event có thể replay sau 3 ngày, có bảo đảm không tính trùng không? — **Không chỉ nhờ dedup state đó**. Cần điều chỉnh retention hoặc dùng idempotent sink/version guard và cơ chế hồi phục tương ứng.
+**Question 7.** If dedup state keeps IDs for only 24 hours yet events can replay after 3 days, is duplicate prevention guaranteed? — **Not from that dedup state alone**. Adjust retention or pair with idempotent sinks/version guards and recovery mechanisms.
 
-**Câu hỏi 8.** Một worker ghi xong aggregate state nhưng chưa commit source offset rồi crash: lần chạy lại phải làm gì? — Phải khôi phục từ checkpoint nhất quán và replay an toàn, không cộng lại những đóng góp đã được công bố. Cần giao thức state/checkpoint/sink cụ thể.
+**Question 8.** A worker writes aggregate state then crashes before committing source offsets: what must happen on restart? — Restore from a consistent checkpoint and replay safely without re-adding already-published contributions. Requires a concrete state/checkpoint/sink protocol.
 
-## 19. Checklist thiết kế keyed aggregation
+## 19. Keyed Aggregation Design Checklist
 
-Trước khi triển khai tổng hợp có trạng thái theo khóa, hãy xác định:
+Before deploying keyed stateful aggregation, verify:
 
-- **Grain:** Đếm sự kiện, thực thể hiện hành hay kết quả theo cửa sổ?
-- **Key:** Event ID, entity key, group key và window key có đầy đủ tenant/nguồn không?
-- **Update:** Event là delta độc lập, ảnh after, hay cặp before/after? Sửa/xóa cần retract gì?
-- **Version:** Revision có thẩm quyền từ nguồn nào? Xử lý stale/conflict ra sao?
-- **Time:** Event time, ingestion time, watermark, allowed lateness và ranh giới cửa sổ?
-- **State:** Entity state, aggregate state, dedup state sống bao lâu, được lưu ở đâu?
-- **Resources:** Có giới hạn RAM/đĩa, TTL, hot key và backpressure?
-- **Distributed:** Key partition, chuyển owner, snapshot state, checkpoint và sink commit có nhất quán?
-- **Correctness:** Có bất biến sum/count, test replay, late event, delete, cross-tenant và đối soát snapshot?
-- **Output:** Kết quả là append, upsert hay changelog? Consumer biết khi nào nhận bản điều chỉnh không?
+- **Grain:** Counting events, current entities, or windowed results?
+- **Keys:** Do event IDs, entity keys, group keys, and window keys include tenant/source?
+- **Updates:** Are events independent deltas, after-images, or before/after pairs? What do updates/deletes retract?
+- **Versions:** Which source issues authoritative revisions? How are stale/conflicts handled?
+- **Time:** Event time, ingestion time, watermarks, allowed lateness, and window boundaries?
+- **State:** How long do entity, aggregate, and dedup states live, and where are they stored?
+- **Resources:** Are RAM/disk limits, TTLs, hot keys, and backpressure accounted for?
+- **Distribution:** Are key partitioning, owner handoffs, state snapshots, checkpoints, and sink commits aligned?
+- **Correctness:** Are sum/count invariants, replays, late events, deletes, cross-tenant, and snapshot reconciliations tested?
+- **Outputs:** Are outputs append, upsert, or changelog? Do consumers handle corrections properly?
 
-**Kết luận:** **Tổng hợp có trạng thái theo khóa** giúp pipeline luồng sự kiện cập nhật kết quả liên tục mà không quét lại toàn bộ dữ liệu. Nhưng phép tính chỉ đáng tin khi phân biệt đúng **khóa sự kiện, khóa thực thể, khóa tổng hợp và khóa cửa sổ**, giữ đủ state để **thêm, sửa, rút đóng góp**, và liên kết **state với checkpoint, retention và đầu ra**. Với hợp đồng rõ ràng và các bất biến được kiểm chứng, Java Collections/Stream API hoặc một nền tảng streaming phân tán mới có thể tổng hợp hiệu quả mà không bỏ sót, cộng trùng hay làm lùi trạng thái nghiệp vụ.
+**Conclusion:** **Keyed stateful aggregation** enables event-stream pipelines to update results continuously without re-scanning all history. Yet accuracy holds only when you properly separate **event keys, entity keys, aggregation keys, and window keys**, keep enough state to **add, update, and retract contributions**, and align **state with checkpoints, retention, and outputs**. With clear contracts and verified invariants, Java Collections/Stream API or distributed streaming platforms can aggregate reliably without drops, double-counts, or business-state regressions.

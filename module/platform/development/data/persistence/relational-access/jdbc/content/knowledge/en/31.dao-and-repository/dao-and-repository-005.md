@@ -1,74 +1,74 @@
-# Phối hợp nhiều DAO trong cùng thao tác nghiệp vụ bằng JDBC
+# Coordinating Multiple DAOs Within the Same Business Operation in JDBC
 
-Trong ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua **JDBC**, một DAO (*Data Access Object*) thường chỉ phụ trách một nhóm thao tác SQL: đọc sản phẩm, cập nhật tồn kho, tạo đơn hàng hoặc lưu dòng chi tiết. Nhưng một thao tác nghiệp vụ hoàn chỉnh hiếm khi chỉ cần một DAO. Chẳng hạn, khi khách đặt hàng, hệ thống phải **giảm tồn kho**, **tạo đơn hàng** và **ghi các dòng hàng**. Nếu bước cuối thất bại mà hai bước đầu đã được commit, dữ liệu sẽ bị lệch: kho đã bị trừ nhưng đơn hàng chưa được lưu đầy đủ.
+In a Java application accessing a relational database through **JDBC**, a single DAO (*Data Access Object*) typically handles one group of SQL operations: reading products, updating inventory, creating orders, or saving line items. Yet a complete business operation rarely involves only one DAO. For instance, when a customer places an order, the system must **decrement inventory**, **create the order**, and **insert the order line items**. If the final step fails after the first two have committed, the data becomes inconsistent: stock has been deducted, while the order was not fully saved.
 
-Điểm mấu chốt là **ranh giới transaction phải bao trùm toàn bộ thao tác nghiệp vụ**, không bị chia nhỏ theo số DAO. Với JDBC thuần, cách rõ ràng nhất là để **tầng Service mượn một `Connection`**, tắt auto-commit, truyền chính kết nối đó qua các DAO, rồi `commit()` khi tất cả bước thành công hoặc `rollback()` khi có lỗi.
+The key point is that **the transaction boundary must span the entire business operation**, rather than being fragmented across individual DAOs. In plain JDBC, the clearest approach is having **the Service layer borrow one `Connection`**, disable auto-commit, pass that same connection across the DAOs, and call `commit()` when all steps succeed or `rollback()` on failure.
 
-Bài thuộc chương **DAO và Repository** của module **JDBC**, tập trung vào cách phân chia trách nhiệm giữa Service, DAO và các API chuẩn `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`. Ta sẽ xây dựng ví dụ đặt đơn hàng với ba DAO, khóa sinh, cập nhật tồn kho có điều kiện, quản lý lỗi, concurrency và kiểm thử tích hợp.
+This lesson belongs to the **DAO and Repository** chapter of the **JDBC** module, focusing on separating responsibilities across Services, DAOs, and standard APIs (`DataSource`, `Connection`, `PreparedStatement`, `ResultSet`). We will build an order-placement example with three DAOs, generated keys, conditional inventory updates, error handling, concurrency, and integration testing.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Xác định **Service sở hữu transaction**, còn DAO sở hữu SQL và mapping.
-- Phối hợp nhiều DAO thông qua **cùng một `Connection`** mà không tự commit trong từng DAO.
-- Chống tình trạng trừ tồn kho vượt mức bằng một câu `UPDATE` có điều kiện và kiểm tra update count.
-- Đọc khóa đơn hàng sinh tự động qua `RETURN_GENERATED_KEYS`/`getGeneratedKeys()` trước khi ghi dòng con.
-- Đảm bảo `rollback()` bao phủ cả các DAO đã chạy thành công khi một bước sau thất bại.
-- Phân biệt vấn đề transaction, transaction isolation, lock, timeout, deadlock và retry.
-- Viết integration test chứng minh dữ liệu **hoặc được lưu đầy đủ, hoặc không có thay đổi một phần**.
+- Establish that **the Service owns the transaction**, while DAOs own SQL and mapping.
+- Coordinate multiple DAOs through **the same `Connection`** without committing inside individual DAOs.
+- Prevent overselling inventory via a conditional `UPDATE` and update-count checks.
+- Retrieve the auto-generated order key via `RETURN_GENERATED_KEYS`/`getGeneratedKeys()` before inserting child rows.
+- Ensure `rollback()` reverts earlier successful DAOs when a subsequent step fails.
+- Distinguish transaction boundaries, transaction isolation, locking, timeouts, deadlocks, and retries.
+- Write integration tests proving data is **either persisted completely or leaves no partial changes**.
 
-## 1. Vì sao một DAO thành công chưa có nghĩa nghiệp vụ thành công?
+## 1. Why one DAO succeeding does not mean the business operation succeeded
 
-Giả sử khách hàng đặt hai sản phẩm:
+Suppose a customer orders two products:
 
 ```text
-Khách đặt: SKU-A × 2 và SKU-B × 3
+Customer orders: SKU-A x 2 and SKU-B x 3
 
 CheckoutService
    |
-   +-- InventoryDao: trừ tồn kho SKU-A
+   +-- InventoryDao: deduct SKU-A stock
    |
-   +-- InventoryDao: trừ tồn kho SKU-B
+   +-- InventoryDao: deduct SKU-B stock
    |
-   +-- OrderDao: tạo một purchase_order
+   +-- OrderDao: create a purchase_order
    |
-   +-- OrderItemDao: tạo dòng hàng thứ nhất
+   +-- OrderItemDao: create first line item
    |
-   +-- OrderItemDao: tạo dòng hàng thứ hai
+   +-- OrderItemDao: create second line item
    |
-   +-- Trả orderId cho caller
+   +-- Return orderId to caller
 ```
 
-Nếu mỗi DAO tự mở kết nối và dùng `autoCommit = true`, một sự cố ở lần chèn dòng thứ hai có thể để lại:
+If each DAO opens its own connection with `autoCommit = true`, a failure while inserting the second line item can leave:
 
-- Tồn kho SKU-A và SKU-B đã giảm.
-- Đơn hàng cha và dòng thứ nhất đã tồn tại.
-- Dòng thứ hai không được lưu.
+- Inventory for SKU-A and SKU-B already decremented.
+- Parent order and first line item already persisted.
+- Second line item missing.
 
-Kết quả này không thỏa hợp đồng **đặt một đơn hàng nguyên vẹn**. Ngược lại, nếu tất cả SQL chạy trong cùng transaction, lỗi ở bất kỳ bước nào có thể kích hoạt rollback toàn bộ thay đổi chưa commit.
+This violates the contract of **placing a complete order**. Conversely, when all SQL runs in one transaction, a failure at any step triggers a rollback of all uncommitted changes.
 
-### Hai cách tổ chức đối lập
+### Two contrasting designs
 
-| Thiết kế | Vòng đời kết nối | Điều xảy ra nếu DAO cuối lỗi |
+| Design | Connection Lifecycle | What happens if the last DAO fails |
 | --- | --- | --- |
-| **Sai với nghiệp vụ nguyên tử:** mỗi DAO tự `getConnection()`, `executeUpdate()`, `close()` | Nhiều kết nối / nhiều transaction độc lập | Có thể để lại dữ liệu đã commit một phần |
-| **Phù hợp:** Service lấy một `Connection`; mọi DAO dùng kết nối được truyền vào | Một transaction bao trùm nhiều DAO | Service có thể rollback toàn bộ trước khi commit |
+| **Wrong for atomic operations:** each DAO calls `getConnection()`, `executeUpdate()`, `close()` | Multiple connections / multiple independent transactions | Can leave partially committed data |
+| **Appropriate:** Service acquires one `Connection`; every DAO uses the passed-in connection | One transaction spanning multiple DAOs | Service can roll back everything before committing |
 
-`DataSource` nên là đối tượng được dùng chung để **cấp kết nối**, nhưng gọi `dataSource.getConnection()` hai lần **không bảo đảm nhận cùng transaction**, ngay cả khi cả hai kết nối đi qua cùng connection pool. Phải truyền rõ ràng **chính đối tượng `Connection` đang sở hữu transaction** hoặc dùng một transaction manager đã cấu hình đúng.
+`DataSource` should be shared to **supply connections**, yet calling `dataSource.getConnection()` twice **does not guarantee the same transaction**, even when both come from the same connection pool. You must explicitly pass **the exact `Connection` owning the transaction** or use a properly configured transaction manager.
 
-## 2. Chia trách nhiệm: Service làm gì, DAO làm gì?
+## 2. Dividing responsibilities: what does the Service do, and what do DAOs do?
 
-Một thiết kế có thể kiểm thử và bảo trì:
+A testable, maintainable layout:
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Should Not Do |
 | --- | --- | --- |
-| **Controller / API** | Nhận yêu cầu, xác thực đầu vào ở lớp giao tiếp, gọi Service | Ghép trực tiếp một loạt SQL và tự điều khiển transaction ở nhiều nơi |
-| **Application Service** | Điều phối bước nghiệp vụ, xác định transaction boundary, xử lý kết quả/thất bại | Chứa mọi chi tiết mapping từng cột `ResultSet` nếu đã có DAO |
-| **InventoryDao** | Cập nhật và tra cứu tồn kho qua SQL tham số hóa | Tự `commit()` khi chỉ mới trừ được một SKU của đơn |
-| **OrderDao** | Chèn/đọc đơn hàng cha, lấy generated key | Tự tạo transaction mới làm mất liên kết với các DAO khác |
-| **OrderItemDao** | Chèn/đọc các dòng hàng của đơn | Dùng một connection khác không thuộc transaction đặt hàng |
-| **Connection / transaction owner** | `setAutoCommit(false)`, `commit()`, `rollback()`, `close()` | Để DAO thấp hơn kết thúc transaction của toàn bộ nghiệp vụ |
+| **Controller / API** | Receive requests, validate boundary inputs, call Service | Assemble inline SQL batches and control transactions across endpoints |
+| **Application Service** | Orchestrate business steps, define transaction boundary, handle outcomes/failures | Hold per-column `ResultSet` mapping details already handled by DAOs |
+| **InventoryDao** | Update and query stock using parameterized SQL | Call `commit()` after deducting just one SKU of an order |
+| **OrderDao** | Insert/read parent orders, retrieve generated keys | Start a new transaction breaking coordination with other DAOs |
+| **OrderItemDao** | Insert/read order line items | Use a different connection outside the checkout transaction |
+| **Connection / transaction owner** | `setAutoCommit(false)`, `commit()`, `rollback()`, `close()` | Let lower-level DAOs terminate the workflow's transaction |
 
-Sơ đồ luồng kết nối:
+Connection flow diagram:
 
 ```text
                         DataSource / pool
@@ -82,29 +82,29 @@ Sơ đồ luồng kết nối:
                 v             v             v
           InventoryDao    OrderDao     OrderItemDao
                 |             |             |
-                +------ CÙNG Connection ----+
+                +------ SAME Connection ----+
                               |
-                   Thành công tất cả?
+                    Did all steps succeed?
                          /         \
-                       Có          Không
+                       Yes          No
                         |            |
                       commit       rollback
                          \          /
                           close Connection
 ```
 
-Trong bài này, DAO nhận `Connection` như đối số để hợp đồng sở hữu transaction hiển thị ngay trong chữ ký phương thức. Đây không phải cách duy nhất: framework như Spring có thể quản lý transaction qua proxy/context. Tuy nhiên, **đừng trộn hai mô hình một cách ngẫu nhiên**; nếu một tầng đã có transaction manager, DAO phải tham gia đúng transaction đó thay vì tự mở connection ngoài context.
+In this lesson, DAOs accept `Connection` as a parameter so transaction ownership is explicit in method signatures. That is not the only approach: frameworks like Spring can manage transactions via proxies/contexts. Still, **never mix models haphazardly**; if an upper layer uses a transaction manager, DAOs must enlist in that transaction rather than opening external connections.
 
-### DAO và Repository khác nhau ở đâu?
+### How do DAO and Repository differ?
 
-Tên gọi *DAO* thường nhấn mạnh các thao tác truy cập dữ liệu như `insert`, `update`, `find`, còn *Repository* thường nhấn mạnh cách tập hợp và truy xuất các đối tượng miền nghiệp vụ. Trong dự án thực tế, tên gọi có thể giao nhau. Dù gọi là `OrderDao` hay `OrderRepository`, **ranh giới transaction vẫn dựa theo use case**, không dựa theo tên lớp.
+The name *DAO* typically emphasizes data-access operations such as `insert`, `update`, and `find`, whereas *Repository* emphasizes domain-oriented collection and retrieval of business objects. In real projects, naming overlaps. Whether called `OrderDao` or `OrderRepository`, **transaction boundaries follow use cases**, not class names.
 
-## 3. Mô hình dữ liệu cho ví dụ đặt hàng
+## 3. Data model for the ordering example
 
-Ta dùng ba bảng quan hệ:
+We use three relational tables:
 
 ```sql
--- DDL minh họa gần SQL chuẩn; tùy DBMS có thể cần đổi cú pháp IDENTITY.
+-- Illustrative DDL close to standard SQL; IDENTITY syntax may vary by DBMS.
 CREATE TABLE product_stock (
     sku           VARCHAR(64) PRIMARY KEY,
     available_qty INTEGER NOT NULL CHECK (available_qty >= 0)
@@ -130,7 +130,7 @@ CREATE TABLE purchase_order_item (
 );
 ```
 
-Quan hệ chính:
+Key relationships:
 
 ```text
 product_stock (sku)             purchase_order (order_id)
@@ -141,17 +141,17 @@ product_stock (sku)             purchase_order (order_id)
                  (order_id, line_no)
 ```
 
-Những điểm thiết kế đáng lưu ý:
+Notable design points:
 
-1. `available_qty >= 0` được bảo vệ cả bằng constraint và câu `UPDATE` có điều kiện.
-2. `purchase_order.order_id` do DB sinh; Service cần lấy khóa này để chèn hàng con.
-3. `purchase_order_item` có khóa chính ghép `(order_id, line_no)` và ràng buộc `UNIQUE (order_id, sku)`.
-4. Một mã SKU chỉ xuất hiện **một lần** trong một đơn của ví dụ; Service sẽ từ chối đầu vào trùng để không trừ kho hai lần ngoài ý muốn.
-5. `customer_ref` là định danh khách hàng ở mức ví dụ; hệ thống thật có thể thêm bảng và ràng buộc khóa ngoại tới khách hàng.
+1. `available_qty >= 0` is protected by both a constraint and a conditional `UPDATE`.
+2. `purchase_order.order_id` is DB-generated; the Service must retrieve it to insert child items.
+3. `purchase_order_item` has composite primary key `(order_id, line_no)` and `UNIQUE (order_id, sku)`.
+4. Each SKU appears **once** per order in this example; the Service rejects duplicate inputs to avoid unintended double deductions.
+5. `customer_ref` is an illustrative customer identifier; real systems may add a customers table and foreign key constraint.
 
-Sử dụng `GENERATED ALWAYS AS IDENTITY`, `CHECK` và cú pháp schema phải phù hợp DBMS cụ thể (PostgreSQL, SQL Server, MySQL, Oracle, H2...). Các ví dụ Java dùng API JDBC chuẩn, nhưng **DDL và khả năng `getGeneratedKeys()` phải được xác minh trên đúng DB/driver**.
+`GENERATED ALWAYS AS IDENTITY`, `CHECK`, and schema syntax must match your specific DBMS (PostgreSQL, SQL Server, MySQL, Oracle, H2, etc.). The Java examples use standard JDBC APIs, though **DDL and `getGeneratedKeys()` behavior must be verified on the target DB/driver**.
 
-### Dữ liệu ban đầu để thực hành
+### Initial seed data for practice
 
 ```sql
 INSERT INTO product_stock(sku, available_qty)
@@ -164,13 +164,13 @@ INSERT INTO product_stock(sku, available_qty)
 VALUES ('SKU-Z', 0);
 ```
 
-Một đơn đặt `SKU-A × 2` và `SKU-B × 3` có thể hoàn thành, để lại số lượng `6` và `2`. Nếu đơn thứ hai chứa `SKU-Z × 1`, thao tác phải **thất bại và không giữ thay đổi một phần của các SKU đã trừ trước đó**.
+An order for `SKU-A x 2` and `SKU-B x 3` can succeed, leaving `6` and `2`. If a second order includes `SKU-Z x 1`, the operation must **fail without leaving partial deductions on earlier SKUs**.
 
-## 4. Định nghĩa đầu vào nghiệp vụ và lỗi thiếu tồn kho
+## 4. Defining business input and insufficient-stock errors
 
-Dữ liệu đầu vào nên được kiểm tra **trước khi mượn kết nối** và trước khi thực hiện bất kỳ SQL nào. Với Java 17+, một `record` có thể biểu diễn một dòng đặt hàng:
+Input should be validated **before borrowing a connection** and before running any SQL. In Java 17+, a `record` can model an order line:
 
-**Tệp `PurchaseLine.java`**
+**File `PurchaseLine.java`**
 
 ```java
 import java.util.Objects;
@@ -190,11 +190,11 @@ public record PurchaseLine(String sku, int quantity) {
 }
 ```
 
-Các quy tắc này trùng với một phần schema; DB constraint vẫn cần thiết vì **nhiều ứng dụng hoặc tiến trình khác** có thể ghi vào DB mà không đi qua validation Java. Mã production còn phải xác định quy tắc độ dài ký tự/byte, Unicode và chuẩn hóa SKU theo hệ thống.
+These checks overlap partially with schema rules; DB constraints are still required because **other applications or jobs** may write to the database without passing through Java validation. Production code also needs character/byte length rules, Unicode handling, and SKU normalization policies.
 
-Một lỗi nghiệp vụ có thể được biểu diễn riêng:
+A business failure can have its own exception type:
 
-**Tệp `InsufficientStockException.java`**
+**File `InsufficientStockException.java`**
 
 ```java
 public final class InsufficientStockException extends RuntimeException {
@@ -204,11 +204,11 @@ public final class InsufficientStockException extends RuntimeException {
 }
 ```
 
-Trong ví dụ, lỗi này có thể nghĩa là **không có sản phẩm** hoặc **không còn đủ số lượng**, vì câu `UPDATE` trả `0` trong cả hai tình huống. Nếu API cần phân biệt chính xác hai lý do, có thể truy vấn chẩn đoán sau khi thất bại hoặc thiết kế hợp đồng riêng. Tuy nhiên, **không được dùng một câu `SELECT` trước `UPDATE` làm kiểm tra duy nhất**, vì tồn kho có thể thay đổi giữa hai câu lệnh.
+In this example, this exception can mean either **the product does not exist** or **available quantity is too low**, because the `UPDATE` returns `0` in both cases. If an API must distinguish the two causes, run a diagnostic lookup after failure or design a dedicated contract. However, **never rely solely on a `SELECT` before `UPDATE`**, since stock can change between statements.
 
-## 5. `InventoryDao`: trừ kho bằng `UPDATE` có điều kiện
+## 5. `InventoryDao`: deducting stock via conditional `UPDATE`
 
-**Tệp `InventoryDao.java`**
+**File `InventoryDao.java`**
 
 ```java
 import java.sql.Connection;
@@ -246,31 +246,31 @@ public final class InventoryDao {
 }
 ```
 
-Tại sao câu SQL này tốt hơn cách **đọc số lượng rồi cập nhật**?
+Why is this SQL better than **reading the quantity and then updating**?
 
 ```sql
--- Không nên tách thành một kiểm tra duy nhất rồi tin rằng kết quả không đổi:
+-- Do not split into a standalone check and assume the value stays unchanged:
 SELECT available_qty FROM product_stock WHERE sku = ?;
 
--- Sau đó lấy kết quả cũ ở Java để tính và ghi lại:
+-- Then compute in Java from the stale read and overwrite:
 UPDATE product_stock SET available_qty = ? WHERE sku = ?;
 ```
 
-Hai transaction có thể đọc cùng một số lượng ban đầu rồi cố ghi đè. Ngược lại, biểu thức `available_qty = available_qty - ?` kết hợp `WHERE available_qty >= ?` cho phép DB kiểm tra điều kiện ngay khi thực thi thao tác cập nhật. Trên DBMS hỗ trợ transaction và khóa hàng phù hợp, đây là nền tảng thực tế để tránh bán vượt số lượng tồn kho.
+Two transactions can read the same starting quantity and overwrite each other. By contrast, `available_qty = available_qty - ?` paired with `WHERE available_qty >= ?` lets the DB evaluate the condition atomically during the update. On DBMSs supporting transactions and row-level locking, this is a practical foundation against overselling.
 
-### Số hàng cập nhật là một phần hợp đồng nghiệp vụ
+### Updated row count is part of the business contract
 
-| `executeUpdate()` | Diễn giải trong ví dụ |
+| `executeUpdate()` | Interpretation in This Example |
 | ---: | --- |
-| `1` | Đã giảm đúng một hàng tồn kho trong transaction hiện tại, **chưa commit** |
-| `0` | Không tìm thấy SKU hoặc số lượng sẵn có không đáp ứng điều kiện |
-| `> 1` | Không phù hợp với kỳ vọng một SKU là khóa chính, cần báo lỗi |
+| `1` | Deducted one inventory row inside the current transaction, **uncommitted** |
+| `0` | SKU not found or available quantity failed the condition |
+| `> 1` | Violates expectation of SKU as primary key; fail immediately |
 
-`executeUpdate() == 1` **không có nghĩa transaction đã commit**, và cũng không có nghĩa toàn đơn hàng đã thành công. Service còn phải chèn đơn hàng và các dòng, sau đó mới commit. DAO không tự quyết định rollback riêng trong trường hợp thiếu tồn kho; nó báo lỗi cho Service đang sở hữu transaction.
+`executeUpdate() == 1` **does not mean the transaction has committed**, nor that the whole order succeeded. The Service still must insert the order and line items before committing. The DAO does not roll back on insufficient stock; it throws to the Service owning the transaction.
 
-## 6. `OrderDao`: tạo đơn cha và lấy khóa được sinh
+## 6. `OrderDao`: inserting the parent order and reading generated keys
 
-**Tệp `OrderDao.java`**
+**File `OrderDao.java`**
 
 ```java
 import java.sql.Connection;
@@ -323,15 +323,15 @@ public final class OrderDao {
 }
 ```
 
-Khóa `orderId` được lấy sau khi chèn đơn cha **trong cùng transaction chưa commit**. Các dòng con chèn bằng chính `Connection` đó có thể tham chiếu khóa vừa sinh theo ràng buộc foreign key.
+The `orderId` key is retrieved right after inserting the parent row **inside the same uncommitted transaction**. Child rows inserted over that same `Connection` can reference this generated key under foreign-key constraints.
 
-`RETURN_GENERATED_KEYS` là API chuẩn JDBC, nhưng **driver/DB có thể khác nhau ở việc hỗ trợ, thứ tự cột khóa và loại giá trị được trả**. Trong môi trường có nhiều cột tự sinh hoặc trigger, nên kiểm tra metadata và, khi thích hợp, yêu cầu các cột khóa cụ thể qua overload `prepareStatement(sql, columnNames)` được driver hỗ trợ.
+`RETURN_GENERATED_KEYS` is standard JDBC, yet **drivers/DBs differ in support, returned key column ordering, and value types**. Where multiple auto-generated columns or triggers exist, inspect metadata and, where appropriate, request specific key columns via driver-supported `prepareStatement(sql, columnNames)`.
 
-**Không dùng `SELECT MAX(order_id)` để tìm ID vừa chèn**: câu đó có thể lấy khóa của transaction khác khi nhiều request đặt hàng đồng thời. Cũng không assert ID tăng liên tiếp: sequence/identity có thể tạo khoảng trống khi transaction rollback.
+**Never use `SELECT MAX(order_id)` to find the newly inserted ID**: under concurrent orders, it can return another transaction's key. Likewise, never assert sequential gapless IDs: sequences/identities can leave gaps when transactions roll back.
 
-## 7. `OrderItemDao`: lưu dòng con bằng cùng transaction
+## 7. `OrderItemDao`: saving child rows in the same transaction
 
-**Tệp `OrderItemDao.java`**
+**File `OrderItemDao.java`**
 
 ```java
 import java.sql.Connection;
@@ -365,13 +365,13 @@ public final class OrderItemDao {
 }
 ```
 
-`OrderItemDao` không cần biết `DataSource`, connection pool hay cách Service lấy khóa đơn hàng. Nó chỉ nhận `orderId` và `Connection` đã có. Với số lượng dòng rất lớn, DAO có thể dùng `PreparedStatement.addBatch()`/`executeBatch()`, nhưng **batch vẫn phải ở trong transaction của Service** và phải xử lý `BatchUpdateException`, `SUCCESS_NO_INFO` cùng chính sách rollback. Ví dụ hiện tại chọn chèn từng dòng để tập trung vào **ranh giới giữa nhiều DAO**, không giả định batching là bắt buộc.
+`OrderItemDao` does not need to know about `DataSource`, connection pools, or how the Service obtained the order key. It simply receives `orderId` and the active `Connection`. For very large line counts, the DAO can use `PreparedStatement.addBatch()`/`executeBatch()`, though **batching still lives inside the Service's transaction** and must handle `BatchUpdateException`, `SUCCESS_NO_INFO`, and rollback policy. This example inserts line by line to keep focus on **cross-DAO boundaries** without assuming batching is mandatory.
 
-## 8. `CheckoutService`: nơi sở hữu transaction thực sự
+## 8. `CheckoutService`: the true transaction owner
 
-Service là thành phần quyết định trình tự thao tác, không phải DAO. Nó kiểm tra dữ liệu đầu vào, sắp thứ tự khóa theo SKU để giảm khả năng deadlock, mở **một `Connection`**, gọi từng DAO, rồi `commit()` **một lần**.
+The Service determines operation order, not the DAOs. It validates inputs, sorts stock locks by SKU to reduce deadlocks, opens **one `Connection`**, calls each DAO, and calls `commit()` **once**.
 
-**Tệp `CheckoutService.java`**
+**File `CheckoutService.java`**
 
 ```java
 import java.sql.Connection;
@@ -407,7 +407,7 @@ public final class CheckoutService {
             String customerRef, List<PurchaseLine> requestedLines)
             throws SQLException {
 
-        // Kiểm tra đầu vào TRƯỚC KHI mượn kết nối.
+        // Validate inputs BEFORE borrowing a connection.
         Objects.requireNonNull(customerRef, "customerRef");
         if (customerRef.isBlank() || customerRef.length() > 64) {
             throw new IllegalArgumentException("Invalid customerRef");
@@ -428,8 +428,8 @@ public final class CheckoutService {
             }
         }
 
-        // Giữ thứ tự dòng gốc để chèn vào purchase_order_item.
-        // Chỉ sắp xếp BẢN SAO cho bước khóa/cập nhật tồn kho.
+        // Preserve original line order for purchase_order_item inserts.
+        // Sort only a COPY for consistent stock lock/update ordering.
         List<PurchaseLine> stockOrder = new ArrayList<>(lines);
         stockOrder.sort(Comparator.comparing(PurchaseLine::sku));
 
@@ -437,23 +437,23 @@ public final class CheckoutService {
             connection.setAutoCommit(false);
 
             try {
-                // Bước 1: giảm kho theo thứ tự SKU nhất quán.
+                // Step 1: deduct stock in deterministic SKU order.
                 for (PurchaseLine line : stockOrder) {
                     inventoryDao.reserve(
                             connection, line.sku(), line.quantity());
                 }
 
-                // Bước 2: tạo đơn cha và lấy khóa sinh.
+                // Step 2: insert parent order and get generated key.
                 long orderId = orderDao.insert(connection, customerRef);
 
-                // Bước 3: tạo các dòng con theo thứ tự yêu cầu ban đầu.
+                // Step 3: insert child lines in original requested order.
                 for (int index = 0; index < lines.size(); index++) {
                     orderItemDao.insert(
                             connection, orderId, index + 1,
                             lines.get(index));
                 }
 
-                // Không có bước nào lỗi; xác nhận toàn transaction.
+                // No step failed; commit entire transaction.
                 connection.commit();
                 return orderId;
             } catch (SQLException | RuntimeException failure) {
@@ -469,7 +469,7 @@ public final class CheckoutService {
 }
 ```
 
-Cách gọi:
+Invocation:
 
 ```java
 CheckoutService service = new CheckoutService(
@@ -487,46 +487,46 @@ long orderId = service.placeOrder(
 System.out.println("Created order: " + orderId);
 ```
 
-Nếu dữ liệu mẫu có `SKU-A = 8` và `SKU-B = 5`, một lời gọi hợp lệ có thể kết thúc với `SKU-A = 6` và `SKU-B = 2`, một đơn `PLACED` và hai dòng con. **Mọi kết quả đó chỉ được coi là hoàn thành sau khi `connection.commit()` trả về thành công.**
+If seed data has `SKU-A = 8` and `SKU-B = 5`, a valid call finishes with `SKU-A = 6`, `SKU-B = 2`, one `PLACED` order, and two child rows. **All of these outcomes count as completed only after `connection.commit()` returns successfully.**
 
-### Phân tích vòng đời của từng bước
+### Lifecycle analysis of each step
 
-| Bước | DAO liên quan | Trạng thái transaction |
+| Step | Involved DAO | Transaction State |
 | --- | --- | --- |
-| `setAutoCommit(false)` | Không phải DAO | Transaction được ứng dụng quản lý rõ ràng |
-| Trừ `SKU-A` và `SKU-B` | `InventoryDao` | Thay đổi chưa commit; có thể rollback |
-| Chèn `purchase_order` | `OrderDao` | Đơn cha chưa commit; khóa sinh có thể dùng trong cùng transaction |
-| Chèn `purchase_order_item` | `OrderItemDao` | Dòng con chưa commit, FK được kiểm tra theo DB |
-| `commit()` | Service | Toàn bộ thay đổi đủ điều kiện được xác nhận |
-| Bất kỳ `SQLException`/`RuntimeException` nào trước commit | Service | Cố rollback toàn transaction, sau đó ném lỗi lên caller |
-| `close()` của `Connection` | Service | Trả hoặc đóng kết nối đúng vòng đời; không giữ connection trong DAO |
+| `setAutoCommit(false)` | Not a DAO | Application explicitly manages transaction |
+| Deduct `SKU-A` and `SKU-B` | `InventoryDao` | Uncommitted changes; can be rolled back |
+| Insert `purchase_order` | `OrderDao` | Uncommitted parent; generated key usable in same transaction |
+| Insert `purchase_order_item` | `OrderItemDao` | Uncommitted child rows; FKs checked by DB |
+| `commit()` | Service | Entire set of changes committed |
+| Any `SQLException`/`RuntimeException` before commit | Service | Attempts full rollback, then propagates exception |
+| `Connection.close()` | Service | Returns/closes connection per lifecycle; DAOs never hold connections |
 
-### Vì sao lỗi rollback được gắn vào lỗi gốc?
+### Why is rollback failure attached to the original error?
 
-Nếu `OrderItemDao` gặp `SQLException` do foreign key, unique constraint hay lỗi kết nối, sau đó `connection.rollback()` cũng ném lỗi, chương trình cần bảo toàn **nguyên nhân đầu tiên**. Đoạn `failure.addSuppressed(rollbackFailure)` giúp caller thấy lỗi gốc cùng lỗi cleanup. Nếu chỉ ném lỗi rollback, quá trình chẩn đoán có thể bỏ sót lệnh SQL gây thất bại ban đầu.
+If `OrderItemDao` hits a `SQLException` from a foreign key, unique constraint, or connection loss and `connection.rollback()` also throws, the code must preserve **the primary cause**. `failure.addSuppressed(rollbackFailure)` shows the caller both the root failure and the cleanup failure. Throwing only the rollback failure would hide the SQL statement that caused the failure in the first place.
 
-Mã trên xử lý các lỗi `SQLException` và `RuntimeException` thông thường. Lỗi nghiêm trọng cấp JVM (`Error`) cần chiến lược vận hành riêng; không dùng `catch (Throwable)` để im lặng tiếp tục nghiệp vụ khi JVM không còn ổn định. `try-with-resources` vẫn chịu trách nhiệm đóng connection theo hợp đồng Java khi thoát phạm vi.
+The code handles normal `SQLException` and `RuntimeException`. Severe JVM-level `Error`s require separate operational handling; never `catch (Throwable)` to swallow failures and continue when the JVM is unstable. `try-with-resources` still closes the connection per Java rules upon exiting scope.
 
-### Có cần `connection.setAutoCommit(true)` trong `finally` không?
+### Should `connection.setAutoCommit(true)` be called in `finally`?
 
-Ở ví dụ, Service **sở hữu và đóng connection** sau mỗi thao tác. Một connection pool có trách nhiệm quản lý/reset trạng thái connection logic theo cấu hình của nó; hệ thống phải kiểm chứng việc này. Nếu một helper nhận **connection do caller sở hữu**, helper không được tự ý đổi auto-commit, commit hoặc đóng connection. Nếu thực sự cần khôi phục trạng thái connection dùng lại, phải đảm bảo transaction đã kết thúc trước khi đổi `autoCommit`, vì **bật lại auto-commit có thể commit transaction còn đang mở** theo hợp đồng JDBC.
+In this example, the Service **owns and closes the connection** on every operation. A connection pool is responsible for managing/resetting logical connection state per its configuration; verify how your pool handles this. If a helper receives a **caller-owned connection**, it must never alter auto-commit, commit, or close it. If you ever manually reset a reused connection's state, ensure the transaction has ended before toggling `autoCommit`, because **enabling auto-commit can commit an open transaction** under the JDBC contract.
 
-## 9. Tại sao chỉ đọc số lượng rồi ghi lại có thể làm mất cập nhật?
+## 9. Why read-then-write can lose updates
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ```text
-Tồn kho ban đầu: 5
+Initial stock: 5
 
-Transaction A đọc: available = 5
-Transaction B đọc: available = 5
-Transaction A tính còn 2, ghi available = 2
-Transaction B tính còn 1, ghi available = 1
+Transaction A reads: available = 5
+Transaction B reads: available = 5
+Transaction A computes 2 left, writes available = 2
+Transaction B computes 1 left, writes available = 1
 
-Giá trị cuối 1 có thể không phản ánh tổng lượng đã bán.
+Final value 1 may not reflect total units sold.
 ```
 
-Cách `InventoryDao.reserve` dùng:
+What `InventoryDao.reserve` uses:
 
 ```sql
 UPDATE product_stock
@@ -534,61 +534,61 @@ SET available_qty = available_qty - ?
 WHERE sku = ? AND available_qty >= ?;
 ```
 
-Đó là thao tác cập nhật **trên giá trị hiện tại trong DB**, kèm điều kiện đủ hàng. DBMS quản lý xung đột ghi trên cùng hàng theo cơ chế locking/MVCC của nó. Nếu transaction A giữ khóa, transaction B có thể phải chờ; khi có thể cập nhật, điều kiện số lượng được đánh giá theo quy tắc transaction và engine. Cần kiểm thử theo isolation level thực tế, nhưng không nên giải quyết bằng một `SELECT` thường rồi ghi đè dữ liệu đã đọc trước đó.
+This updates **relative to the current DB value** with an explicit sufficiency check. The DBMS coordinates concurrent writes on the same row via its locking/MVCC rules. If Transaction A holds a lock, Transaction B may wait; once permitted to update, the quantity check evaluates under the DB engine's transaction rules. Test under your real isolation level, and never rely on a plain `SELECT` followed by overwriting from stale Java reads.
 
-### Cùng khóa, cùng thứ tự để giảm deadlock
+### Same locks, same order to reduce deadlocks
 
-Nếu đơn A cập nhật `SKU-A` rồi `SKU-B`, còn đơn B cập nhật `SKU-B` rồi `SKU-A`, hai transaction có thể giữ khóa mà đối phương đang cần, tạo **deadlock**. Ví dụ Service tạo bản sao `stockOrder` và sắp theo SKU để tất cả đơn đi qua thứ tự cập nhật nhất quán.
+If Order A updates `SKU-A` then `SKU-B`, while Order B updates `SKU-B` then `SKU-A`, both transactions can hold a lock the other needs, creating a **deadlock**. The Service sorts a copy `stockOrder` by SKU so all orders apply updates in consistent order.
 
-Thứ tự nhất quán **giảm** khả năng deadlock, không triệt tiêu mọi deadlock: trigger, index bổ sung, foreign key, các quy trình khác và cách optimizer thực thi vẫn có thể thay đổi thứ tự khóa thực tế. Khi DB thông báo deadlock hoặc serialization failure, transaction thất bại thường cần được rollback trước khi thử lại **toàn bộ nghiệp vụ**, không chỉ lặp lại một câu `UPDATE`.
+Consistent ordering **reduces** deadlock probability rather than eliminating every deadlock: triggers, secondary indexes, foreign keys, other jobs, and optimizer plans can still alter actual lock acquisition order. When the DB reports a deadlock or serialization failure, the failed transaction usually needs a rollback before retrying **the entire business operation**, not merely repeating one `UPDATE`.
 
-## 10. Nhiều DAO dùng chung transaction nhưng không nên dùng chung state tùy tiện
+## 10. Multiple DAOs share a transaction, never arbitrary mutable state
 
-Một nguyên tắc quan trọng là **chia sẻ `Connection` của thao tác**, không phải chia sẻ `PreparedStatement` hoặc `ResultSet` giữa các DAO/thread:
+An important rule is **sharing the operation's `Connection`**, not sharing `PreparedStatement` or `ResultSet` instances across DAOs or threads:
 
 ```text
-ĐƯỢC:
+GOOD:
   Service -> same Connection -> InventoryDao
-                              -> OrderDao
-                              -> OrderItemDao
+                             -> OrderDao
+                             -> OrderItemDao
 
-KHÔNG NÊN:
-  singleton PreparedStatement dùng chung cho mọi request
-  một Connection mutable được chia sẻ đồng thời giữa các thread
-  trả ResultSet ra ngoài sau khi DAO đã đóng statement/connection
+AVOID:
+  singleton PreparedStatement shared across requests
+  one mutable Connection shared concurrently across threads
+  returning ResultSet after DAO closed statement/connection
 ```
 
-`Connection` là tài nguyên có trạng thái: auto-commit, isolation, transaction, warning và các lựa chọn session. Việc gọi nhiều DAO **tuần tự** trên cùng connection là một mô hình hợp lý cho một use case. Trái lại, đưa connection đó cho nhiều thread ghi song song có thể dẫn đến race, lỗi driver hoặc thứ tự thao tác không thể kiểm soát. Muốn xử lý nhiều tác vụ độc lập đồng thời, hãy cho mỗi tác vụ một transaction và connection phù hợp.
+`Connection` is a stateful resource: auto-commit, isolation, transaction state, warnings, and session settings. Calling multiple DAOs **sequentially** on one connection fits a single use case. Conversely, handing that connection to multiple concurrent writer threads causes races, driver errors, or unpredictable ordering. To run independent tasks concurrently, give each task its own connection and transaction.
 
-Để không nhầm, chữ ký DAO nên rõ ràng:
+Keep DAO signatures unambiguous:
 
 ```java
-// DAO dùng connection được truyền vào, không sở hữu transaction.
+// DAO uses passed-in connection; does not own transaction.
 int update(Connection connection, ... ) throws SQLException;
 
-// Service sở hữu transaction và connection.
+// Service owns transaction and connection.
 long placeOrder(...) throws SQLException;
 ```
 
-Đoạn trên là **chữ ký minh họa**, không phải mã Java có thể biên dịch vì `...` là ký hiệu lược bỏ. Mục đích là nhấn mạnh hợp đồng sở hữu.
+Above are **illustrative signatures**, not compilable Java because `...` denotes omitted arguments. Their goal is to highlight ownership contracts.
 
-## 11. Khi nào một DAO nên tự mở `DataSource.getConnection()`?
+## 11. When should a DAO open `DataSource.getConnection()` itself?
 
-Không phải mọi DAO đều bắt buộc nhận `Connection`. Một phương thức **đọc độc lập** như `findById(id)` có thể mượn connection, chạy truy vấn và đóng tài nguyên ngay trong DAO. Vấn đề xảy ra khi cùng phương thức đó được gọi **giữa một transaction nghiệp vụ lớn** mà caller kỳ vọng nó đọc được dữ liệu chưa commit trên connection khác hoặc cùng tham gia rollback.
+Not every DAO must accept `Connection`. An **isolated read** like `findById(id)` can borrow a connection, run its query, and close everything inside the DAO. Trouble begins when that same method is called **in the middle of a larger business transaction** where the caller expects it to see uncommitted data on another connection or participate in rollback.
 
-Có hai kiểu API nên phân biệt:
+Distinguish two API styles:
 
-| Kiểu API | Ai sở hữu `Connection`? | Trường hợp thích hợp |
+| API Style | Who owns `Connection`? | Suitable Case |
 | --- | --- | --- |
-| `findById(DataSource)` hoặc DAO tự mượn connection | DAO | Truy vấn độc lập, không cần tham gia transaction của caller |
-| `findById(Connection connection, id)` | Caller / Service | Đọc dữ liệu trong transaction hoặc snapshot đang dùng |
-| `insert(Connection connection, ...)` | Caller / Service | Bước ghi phối hợp với nhiều DAO trong một use case |
+| `findById(DataSource)` or DAO borrows connection | DAO | Standalone query needing no participation in caller's transaction |
+| `findById(Connection connection, id)` | Caller / Service | Reading within an active transaction or shared snapshot |
+| `insert(Connection connection, ...)` | Caller / Service | Write step coordinated across multiple DAOs in one use case |
 
-Một dự án có thể cung cấp **hai overload** hoặc dùng một `TransactionContext`/Unit of Work được quản lý tập trung. Nhưng phải tránh “DAO thỉnh thoảng tự mượn connection dù caller đang truyền transaction”, vì mô hình không nhất quán này gây lỗi khó nhận ra.
+A project may offer **two overloads** or use a centrally managed `TransactionContext`/Unit of Work. Avoid a DAO that inconsistently borrows new connections even when the caller is passing a transaction, as that causes subtle bugs.
 
-### Unit of Work và transaction helper
+### Unit of Work and transaction helpers
 
-Trong ứng dụng lớn, có thể trích logic boilerplate `setAutoCommit(false)`/`commit()`/`rollback()` sang một **transaction helper**:
+In larger apps, boilerplate `setAutoCommit(false)`/`commit()`/`rollback()` can be extracted to a **transaction helper**:
 
 ```text
 Service
@@ -601,82 +601,82 @@ TransactionRunner.inTransaction(connection -> {
 })
 ```
 
-Helper phải thực hiện một transaction duy nhất, bảo toàn lỗi và đóng connection. Không tạo helper mà mỗi DAO lại tự gọi `inTransaction`, vì khi ấy ranh giới nghiệp vụ bị chia nhỏ trở lại. Ví dụ `CheckoutService` ở phần trước chủ động viết transaction inline để người học thấy rõ chính xác từng bước.
+The helper must execute a single transaction, preserve errors, and close the connection. Do not write helpers where each DAO calls `inTransaction` individually, which fragments the business boundary again. `CheckoutService` earlier kept transaction code inline intentionally so learners see every step explicitly.
 
-## 12. Các lỗi giữa chừng: kết quả nào phải rollback?
+## 12. Mid-way failures: what must roll back?
 
-Xét những điểm thất bại có thể xuất hiện:
+Consider possible failure points:
 
-| Lỗi | Thời điểm | Kết quả mong muốn |
+| Failure | Timing | Desired Outcome |
 | --- | --- | --- |
-| SKU không tồn tại | `InventoryDao.reserve` trả update count 0 | Không có đơn/dòng, không giữ bất kỳ lần giảm kho trước đó |
-| Tồn kho không đủ | Câu `UPDATE` có điều kiện không tác động hàng | Rollback mọi thay đổi trước đó trong cùng transaction |
-| Không lấy được generated key | `OrderDao.insert` đã chạy nhưng `getGeneratedKeys` lỗi | Rollback giảm kho và hàng đơn cha chưa commit |
-| Vi phạm khóa ngoại ở dòng con | `OrderItemDao.insert` ném `SQLException` | Rollback đơn cha, các dòng đã chèn và giảm kho |
-| Bị deadlock hoặc serialization failure | DB hủy hoặc đánh dấu transaction không dùng tiếp | Rollback, sau đó quyết định retry toàn transaction nếu an toàn |
-| Connection lỗi trước commit | Driver ném `SQLException` | Cố rollback/đóng, báo thất bại; không giữ connection lỗi |
-| Lỗi ngay lúc `commit()` | Có thể mất phản hồi từ DB | Trạng thái commit **có thể không rõ**, cần đối soát/idempotency |
-| Gửi email xác nhận trước commit rồi transaction lỗi | Email đã ra hệ thống bên ngoài | Rollback DB **không** hủy email; phải đổi thiết kế side effect |
+| SKU does not exist | `InventoryDao.reserve` returns update count 0 | No order/items, no prior SKU deductions retained |
+| Insufficient stock | Conditional `UPDATE` affects 0 rows | Roll back all earlier changes in the same transaction |
+| Failed to get generated key | `OrderDao.insert` ran but `getGeneratedKeys` failed | Roll back stock deductions and uncommitted parent order |
+| Foreign key violation on child row | `OrderItemDao.insert` throws `SQLException` | Roll back parent order, inserted items, and stock deductions |
+| Deadlock or serialization failure | DB aborts or invalidates transaction | Roll back, then decide whether to retry whole transaction if safe |
+| Connection lost before commit | Driver throws `SQLException` | Attempt rollback/close, report failure; do not keep broken connection |
+| Error during `commit()` | Response from DB may be lost | Commit state **may be unknown**; reconcile/use idempotency |
+| Confirmation email sent before commit and transaction fails | Email already reached external system | DB rollback **does not** unsent email; redesign side effects |
 
-### Lỗi commit không rõ trạng thái
+### Ambiguous commit failures
 
-Một trường hợp quan trọng: `connection.commit()` đã được gửi tới DB, DB có thể đã commit nhưng kết nối bị mất trước khi Java nhận phản hồi. Khi ấy, caller nhận `SQLException` nhưng **không thể mặc định đơn hàng chắc chắn chưa được tạo**. `rollback()` được gọi trong nhánh xử lý lỗi là cố gắng tốt nhất; nó không thể chứng minh transaction đã bị hoàn tác nếu server đã hoàn tất commit.
+One critical case: `connection.commit()` was sent to the DB, the DB may have committed, and the connection dropped before Java received the response. The caller receives `SQLException` yet **cannot assume the order was never created**. Calling `rollback()` in the error block is best effort; it cannot undo a transaction the server already committed.
 
-Vì vậy, hệ thống nhận yêu cầu đặt hàng từ HTTP nên cân nhắc một **`request_id` duy nhất** kèm unique constraint, bảng idempotency hoặc cơ chế đối soát để nhận biết lần đặt trước đã hoàn thành hay chưa. Không tự retry nguyên hàm `placeOrder` vô hạn sau mọi lỗi mạng; có thể tạo hai đơn và giảm tồn kho hai lần nếu lần đầu thực tế đã commit.
+Therefore, HTTP order endpoints should consider a unique **`request_id`** with a unique constraint, idempotency table, or reconciliation check to detect whether an earlier attempt completed. Never blindly retry `placeOrder` indefinitely on network errors; you could create two orders and deduct stock twice if the first actually committed.
 
-## 13. Transaction isolation, lock và retry trong Service
+## 13. Transaction isolation, locks, and retries in the Service
 
-Một transaction bảo đảm tính nguyên tử của các bước ghi theo khả năng DB, nhưng **không giải quyết mọi vấn đề đồng thời**. Các DAO vẫn cần SQL đúng và chiến lược khóa hợp lý.
+A transaction ensures write atomicity per DB capabilities, yet **does not automatically solve every concurrency issue**. DAOs still need sound SQL and locking strategies.
 
-### Không tùy tiện tăng isolation chỉ để “an toàn hơn”
+### Do not arbitrarily raise isolation "just to be safer"
 
-`Connection.setTransactionIsolation(...)` cho phép yêu cầu mức cô lập như `READ_COMMITTED`, `REPEATABLE_READ` hoặc `SERIALIZABLE` khi DB/driver hỗ trợ. Mức cô lập cao hơn có thể tăng tranh chấp, phát sinh serialization failure hoặc giảm thông lượng. Với thao tác giảm tồn kho có điều kiện, nhiều hệ thống có thể thiết kế an toàn ở `READ_COMMITTED` nhờ atomic `UPDATE`, nhưng phải **kiểm chứng ngữ nghĩa của DBMS mục tiêu**.
+`Connection.setTransactionIsolation(...)` lets you request isolation levels like `READ_COMMITTED`, `REPEATABLE_READ`, or `SERIALIZABLE` where supported by DB/driver. Higher levels increase contention, serialization failures, or lower throughput. With conditional stock deduction, many systems work safely under `READ_COMMITTED` via atomic `UPDATE`, though you must **verify target DBMS semantics**.
 
-Nếu Service thay đổi isolation level của kết nối, cần xác định ai quản lý trạng thái khi trả về pool. Không để một DAO tự thay isolation ở giữa giao dịch mà không báo cho Service.
+If the Service changes a connection's isolation level, clarify how state is reset upon pool return. Never let a DAO alter isolation mid-transaction without the Service knowing.
 
-### Retry phải ở ngoài transaction đã lỗi
+### Retries must happen outside the failed transaction
 
-Mẫu về mặt khái niệm:
+Conceptual pattern:
 
 ```text
 attempt #1:
-  mở connection -> bắt đầu transaction -> gọi nhiều DAO
-  DB báo deadlock
+  open connection -> start transaction -> call multiple DAOs
+  DB reports deadlock
   rollback/close
 
-attempt #2 (nếu lỗi retryable và an toàn):
-  mở connection mới -> bắt đầu transaction mới
-  gọi LẠI TOÀN BỘ use case với request ID kiểm soát được
-  commit hoặc tiếp tục báo lỗi
+attempt #2 (if error is retryable and safe):
+  open new connection -> start new transaction
+  re-run ENTIRE use case with controllable request ID
+  commit or report error
 ```
 
-Không thực thi tiếp `OrderItemDao` trong transaction mà DB đã đánh dấu lỗi. Không retry riêng `InventoryDao.reserve` sau khi các bước khác đã chạy mà không định nghĩa rõ trạng thái. Chiến lược retry cần:
+Do not continue calling `OrderItemDao` in a transaction the DB has already marked failed. Do not retry `InventoryDao.reserve` alone after other steps ran without well-defined state. A retry policy needs:
 
-- **Phân loại đúng** SQLState/mã lỗi của DBMS, thay vì bắt mọi `SQLException`.
-- **Giới hạn số lần thử** và áp dụng backoff/jitter khi nhiều request cùng tranh chấp.
-- **Idempotency** nếu có khả năng lần chạy trước đã commit hoặc gọi tới hệ thống bên ngoài.
-- **Metrics và logging** đủ để biết số lần retry, nguyên nhân và độ trễ.
-- Tránh retry đối với lỗi schema, constraint, dữ liệu không hợp lệ hoặc thiếu tồn kho đã được xác nhận.
+- **Accurate classification** of DBMS SQLState/error codes rather than catching every `SQLException`.
+- **Bounded attempt counts** plus backoff/jitter under contention.
+- **Idempotency** whenever a prior attempt might have committed or touched external systems.
+- **Metrics and logging** tracking retry counts, causes, and latency.
+- Avoiding retries for schema errors, constraint violations, invalid input, or confirmed insufficient stock.
 
-## 14. Thao tác nghiệp vụ và tác động bên ngoài database
+## 14. Business operations and external side effects outside the database
 
-Một use case đặt hàng thường muốn gửi email, ghi sự kiện vào message broker hoặc gọi cổng thanh toán. Những hệ thống này **không thuộc transaction của một `Connection` JDBC thông thường**.
+An order workflow often wants to send an email, publish an event to a message broker, or charge a payment gateway. Those systems **do not participate in a single regular JDBC `Connection` transaction**.
 
-### Sai: gọi API bên ngoài trước khi commit DB
+### Wrong: calling external APIs before DB commit
 
 ```text
-transaction DB:
+DB transaction:
   InventoryDao.reserve
   OrderDao.insert
-  PaymentGateway.chargeCard  <-- tác động ngoài DB đã xảy ra
-  OrderItemDao.insert        <-- gặp lỗi
-  rollback DB               <-- không hoàn tiền tự động
+  PaymentGateway.chargeCard  <-- external side effect already happened
+  OrderItemDao.insert        <-- fails
+  DB rollback                <-- does not automatically refund card
 ```
 
-Nếu Service chỉ bắt `SQLException` rồi rollback DB, trạng thái hai hệ thống có thể lệch. Với các luồng cần phối hợp DB và broker, một giải pháp thường dùng là **transactional outbox**:
+If the Service simply catches `SQLException` and rolls back the DB, the two systems diverge. For coordinating DB writes and message brokers, a common approach is the **transactional outbox**:
 
 ```text
-Một JDBC transaction:
+One JDBC transaction:
   InventoryDao.reserve
   OrderDao.insert
   OrderItemDao.insert
@@ -684,39 +684,39 @@ Một JDBC transaction:
   COMMIT
           |
           v
-Worker riêng đọc outbox đã commit
+Separate worker reads committed outbox rows
           |
           v
-Gửi event tới broker (có retry + deduplication)
+Publishes event to broker (with retry + deduplication)
 ```
 
-`OutboxDao` cũng phải dùng **cùng `Connection`**. Nếu transaction rollback, event outbox chưa commit cũng biến mất. Tuy nhiên, worker gửi event **sau commit** cần xử lý ít nhất một lần gửi có thể bị lặp: consumer cần idempotency hoặc cơ chế deduplication. Outbox không biến hai tài nguyên độc lập thành một transaction phân tán hoàn hảo; nó cung cấp cách tổ chức đáng tin cậy hơn việc gửi trước commit.
+`OutboxDao` must also use **the same `Connection`**. If the transaction rolls back, the uncommitted outbox event disappears too. Still, the post-commit relay worker must handle at-least-once delivery duplicates: consumers need idempotency or deduplication. An outbox does not turn two independent systems into a perfect distributed transaction; it provides a far more reliable pattern than publishing before commit.
 
-Với thanh toán thật, có thể cần thiết kế trạng thái đơn hàng, reservation, idempotency key, API hoàn tiền hoặc **saga/compensation**. Một JDBC transaction chỉ bao phủ thao tác trên những tài nguyên cùng tham gia transaction mà DB hỗ trợ; nó không thể tự rollback một HTTP request đã thành công.
+For real payments, you may need order state machines, reservations, idempotency keys, refund APIs, or **sagas/compensating actions**. A JDBC transaction covers only resources enlisted in that DB transaction; it cannot roll back a completed HTTP call.
 
-## 15. Kiểm thử tích hợp để chứng minh các DAO phối hợp đúng
+## 15. Integration tests proving DAOs coordinate properly
 
-Unit test mock từng DAO có thể kiểm tra **thứ tự gọi phương thức**, nhưng không chứng minh **foreign key, khóa, isolation, commit/rollback hay update count**. Vì vậy, cần ít nhất một số integration test trên DBMS/driver gần môi trường triển khai.
+Unit tests mocking each DAO verify **method call order**, yet cannot prove **foreign keys, locks, isolation, commit/rollback, or update counts**. You need integration tests on a DBMS/driver matching your deployment environment.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Dữ liệu đầu vào / thao tác | Điều cần xác minh sau khi kết thúc |
+| Scenario | Input / Operation | Post-Completion Verification |
 | --- | --- | --- |
-| Đặt đơn thành công | SKU-A 8 chiếc, SKU-B 5 chiếc; đặt 2 và 3 | Kho còn 6 và 2; có một đơn với hai dòng con |
-| SKU thiếu ở bước đầu | Đặt SKU không tồn tại | Không có đơn/dòng, không thay đổi kho |
-| SKU thiếu ở bước sau | `SKU-A × 2` rồi `SKU-Z × 1` | SKU-A được rollback về 8; không có đơn/dòng |
-| DAO ghi dòng con ném lỗi | Kích hoạt unique/FK constraint ở môi trường test | Trừ kho và đơn cha đều rollback |
-| Sai số lượng | `quantity = 0` hoặc âm | Java từ chối trước khi mở kết nối |
-| SKU trùng trong danh sách | Hai dòng cùng SKU | Java từ chối trước khi tạo transaction |
-| `getGeneratedKeys` không hỗ trợ | Thử DB/driver hoặc giả lập lỗi hợp đồng | Báo lỗi, không commit thay đổi trước đó |
-| Hai checkout đồng thời khi kho chỉ đủ một đơn | Hai transaction đặt cùng SKU | Tối đa một thao tác ghi thành công, không có `available_qty < 0` |
-| Deadlock/serialization failure | Chạy kịch bản đồng thời có kiểm soát | Transaction thất bại được rollback; retry toàn use case nếu có |
-| Lỗi commit/mất kết nối | Mô phỏng trường hợp có thể xảy ra | Không retry mù; kiểm tra thiết kế request ID/idempotency |
-| Connection pool size nhỏ | Nhiều request đồng thời | Kiểm tra timeout khi mượn connection, không nhầm với lỗi SQL |
+| Order succeeds | SKU-A 8 units, SKU-B 5 units; order 2 and 3 | Stock at 6 and 2; one order with two child lines |
+| Missing SKU on first step | Order non-existent SKU | No order/lines, no stock changes |
+| Missing SKU on later step | `SKU-A x 2` then `SKU-Z x 1` | SKU-A rolled back to 8; no order/lines |
+| Child-line DAO throws | Trigger unique/FK constraint in test env | Stock deduction and parent order both rolled back |
+| Invalid quantity | `quantity = 0` or negative | Java rejects before opening connection |
+| Duplicate SKU in list | Two lines with same SKU | Java rejects before starting transaction |
+| `getGeneratedKeys` unsupported | Test DB/driver or simulate contract error | Throws error, earlier changes not committed |
+| Two concurrent checkouts when stock suffices for one | Two transactions ordering same SKU | At most one write succeeds, never `available_qty < 0` |
+| Deadlock/serialization failure | Controlled concurrency test | Failed transaction rolls back; full use-case retry if enabled |
+| Commit failure / connection drop | Simulate error condition | No blind retry; verify request ID/idempotency design |
+| Small connection pool | High concurrent requests | Check connection borrow timeout without confusing with SQL errors |
 
-### Ví dụ kiểm tra rollback khi một SKU thiếu ở bước sau
+### Example test verifying rollback when a later SKU lacks stock
 
-Sau khi nạp dữ liệu nền độc lập:
+After seeding independent fixture data:
 
 ```sql
 INSERT INTO product_stock(sku, available_qty)
@@ -726,7 +726,7 @@ INSERT INTO product_stock(sku, available_qty)
 VALUES ('IT-Z', 0);
 ```
 
-Một test JUnit 5 có thể gọi `placeOrder` theo thứ tự SKU tăng dần:
+A JUnit 5 test can invoke `placeOrder` in ascending SKU order:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -751,7 +751,7 @@ void insufficientSecondSkuRollsBackFirstReservation()
                             new PurchaseLine("IT-A", 2),
                             new PurchaseLine("IT-Z", 1))));
 
-    // Query lại bằng một Connection mới, không dùng giá trị cache.
+    // Re-query using a fresh Connection, never cached values.
     try (Connection observer = testDataSource.getConnection();
          PreparedStatement statement = observer.prepareStatement(
                  "SELECT available_qty FROM product_stock WHERE sku = ?")) {
@@ -767,78 +767,78 @@ void insufficientSecondSkuRollsBackFirstReservation()
 }
 ```
 
-Đoạn test minh họa giả định `testDataSource` được suite cung cấp, `IT-A`/`IT-Z` đã được seed và import `java.sql.*` cùng `java.util.List` có sẵn. Đây **chưa phải toàn bộ fixture JUnit độc lập**: dự án cần chuẩn bị dữ liệu trong database test, dọn nó sau test, và nên kiểm tra thêm rằng **không có đơn hàng hay dòng con** mới nào được tạo cho yêu cầu thất bại. Với test chạy song song, dùng SKU và customer reference riêng theo test run thay vì những khóa cố định `IT-A`/`IT-Z`.
+This illustrative snippet assumes `testDataSource` is supplied by the suite, `IT-A`/`IT-Z` are seeded, and `java.sql.*` plus `java.util.List` are imported. It is **not yet a complete isolated JUnit fixture**: a project must seed test-database data, clean it up afterward, and also assert **no order or child lines** were created for the failed request. For parallel tests, use per-test SKUs and customer references rather than fixed `IT-A`/`IT-Z` keys.
 
-### Vì sao không bọc toàn bộ test trong rollback của một connection khác?
+### Why not wrap the entire test in a rollback on a separate connection?
 
-`CheckoutService` ở ví dụ **tự mở connection và tự commit/rollback**. Nếu test framework mở `testConnection` khác rồi rollback ở cuối, thao tác của Service **không tự tham gia** transaction đó. Để kiểm tra một Service sở hữu transaction, dùng **database/schema test riêng và fixture có cleanup**; hoặc cung cấp một cơ chế transaction manager đúng để test và SUT chia sẻ cùng transaction khi thiết kế cho phép.
+`CheckoutService` here **opens its own connection and manages its own commit/rollback**. If a test framework opens another `testConnection` and rolls it back at the end, the Service's operations **do not automatically join** that transaction. To test a transaction-owning Service, use a **dedicated test database/schema with fixture cleanup**, or design a proper transaction manager allowing test and SUT to share a transaction where appropriate.
 
-Khi test thành công đã commit đơn hàng, cleanup phải xóa dòng con trước đơn cha, sau đó khôi phục tồn kho **có kiểm soát** hoặc hủy toàn database/schema test. Tránh `TRUNCATE` các bảng đang được nhiều test dùng song song. Dùng tên khóa riêng và kiểm tra trạng thái DB sau cleanup để phát hiện test bị nhiễm dữ liệu.
+After a successful test commits an order, cleanup must delete child lines before the parent order and restore stock **cleanly**, or tear down the test database/schema. Avoid `TRUNCATE` on tables shared by parallel tests. Use isolated keys and check DB state after cleanup to detect cross-test pollution.
 
-## 16. Các lỗi thiết kế phổ biến
+## 16. Common design mistakes
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi DAO tự gọi `dataSource.getConnection()` cho từng bước checkout | Nhiều transaction độc lập, có thể ghi một phần | Service lấy một connection và truyền vào mọi DAO |
-| DAO tự `commit()` sau mỗi `UPDATE` | Service không rollback được các bước đã commit | Chỉ transaction owner quyết định commit |
-| Service gọi DAO bằng kết nối A, DAO khác dùng B | Đọc không thấy dữ liệu chưa commit, FK/lỗi khóa | Dùng đúng cùng `Connection` |
-| DAO đóng `Connection` do Service truyền vào | Service mất quyền điều khiển transaction | DAO chỉ đóng statement/result set do mình tạo |
-| Không đóng `PreparedStatement`/`ResultSet` | Rò rỉ cursor, handle hoặc tài nguyên DB | `try-with-resources` trong từng DAO |
-| Đọc tồn kho rồi cập nhật bằng giá trị cũ | Race/lost update, nguy cơ bán vượt tồn kho | Dùng `UPDATE` có điều kiện và kiểm tra count |
-| Chỉ kiểm tra exception, bỏ qua update count `0` | Có thể báo đặt hàng thành công dù chưa trừ kho | Diễn giải count đúng hợp đồng từng câu SQL |
-| Hai checkout lấy khóa theo thứ tự đối nghịch | Tăng nguy cơ deadlock | Thứ tự cập nhật nhất quán, retry đúng chỗ |
-| Dùng `SELECT MAX(id)` để lấy khóa đơn | Có thể lấy khóa của transaction khác | `getGeneratedKeys()` theo driver đã kiểm chứng |
-| Chèn hàng con qua connection khác | FK có thể không thấy hàng cha chưa commit | Dùng cùng transaction/connection |
-| `catch (SQLException)` rồi nuốt lỗi | Service có thể commit dữ liệu thiếu | Truyền lỗi lên transaction owner để rollback |
-| Retry một DAO bên trong transaction lỗi | Trạng thái transaction có thể đã bị hỏng | Rollback, mở transaction mới, retry toàn use case |
-| Gửi email/charge thẻ trước commit và nghĩ rollback đủ | Side effect bên ngoài không được hoàn tác | Outbox, idempotency, compensation phù hợp |
-| Không kiểm tra lỗi `commit()` không rõ trạng thái | Có thể tạo đơn trùng khi retry | Request ID độc nhất và đối soát |
-| Chia sẻ một `Connection` giữa nhiều request đồng thời | Tranh chấp trạng thái, lỗi không xác định | Mượn connection cho từng use case/transaction |
-| Bật `autoCommit(true)` khi transaction chưa xong | Có thể xác nhận thay đổi ngoài ý muốn | Kết thúc transaction trước khi khôi phục state |
-| Test chỉ mock DAO mà không thử DB thật | Không bắt lỗi FK, rollback, isolation và driver | Thêm integration test trên DBMS mục tiêu |
+| Each DAO calls `dataSource.getConnection()` per checkout step | Multiple independent transactions, partial writes possible | Service acquires one connection and passes it to all DAOs |
+| DAO calls `commit()` after each `UPDATE` | Service cannot roll back already-committed steps | Only the transaction owner decides commit |
+| Service calls one DAO on connection A and another on B | Cannot see uncommitted data; FK/locking failures | Pass the exact same `Connection` |
+| DAO closes a Service-supplied `Connection` | Service loses control over transaction | DAO closes only statements/result sets it created |
+| Failing to close `PreparedStatement`/`ResultSet` | Cursor, handle, or DB resource leaks | Use `try-with-resources` inside each DAO |
+| Reading stock and updating with stale computed value | Races/lost updates, overselling risk | Use conditional `UPDATE` and check update count |
+| Checking only for exceptions, ignoring update count `0` | May report order success without deducting stock | Interpret counts per each SQL contract |
+| Two checkouts lock SKUs in opposite orders | Higher deadlock probability | Use deterministic lock order and proper retries |
+| Using `SELECT MAX(id)` for generated order keys | May pick another transaction's ID | Use `getGeneratedKeys()` verified on your driver |
+| Inserting child rows over another connection | FK may not see uncommitted parent row | Use the same transaction/connection |
+| `catch (SQLException)` and swallowing error | Service may commit incomplete state | Propagate error to transaction owner for rollback |
+| Retrying one DAO inside an aborted transaction | Transaction state may already be invalid | Roll back, open new transaction, retry whole use case |
+| Sending emails/charging cards before commit assuming rollback covers it | External side effects are not undone | Use outbox, idempotency, or proper compensation |
+| Ignoring unknown-outcome `commit()` failures | Retries can duplicate orders | Use unique request ID and reconciliation |
+| Sharing one `Connection` across concurrent requests | State races, unpredictable failures | Borrow a connection per use case/transaction |
+| Enabling `autoCommit(true)` before transaction finishes | Can implicitly commit uncommitted work | Complete transaction before restoring state |
+| Testing only with DAO mocks and skipping real DB | Misses FK, rollback, isolation, and driver bugs | Add integration tests against target DBMS |
 
-## 17. Câu hỏi và bài tập tự kiểm tra
+## 17. Self-check questions and exercises
 
-**Bài 1 — Xác định transaction owner.** Một Service gọi ba DAO để giảm kho, tạo đơn và chèn dòng. Ai nên quyết định `commit()`? Tại sao?
+**Exercise 1 — Identify the transaction owner.** A Service calls three DAOs to deduct stock, create an order, and insert lines. Who should decide `commit()`? Why?
 
-**Đáp án:** Service (hoặc transaction manager của use case), vì chỉ nó biết cả ba bước đã thành công. Nếu từng DAO tự commit, một bước sau lỗi sẽ để lại kết quả một phần.
+**Answer:** The Service (or the use case's transaction manager), because only it knows all three steps succeeded. If individual DAOs self-commit, a later step failing leaves partial results.
 
-**Bài 2 — Cùng `DataSource` có đủ không?** Ba DAO đều lấy connection từ cùng một pool. Có thể khẳng định chúng cùng transaction không?
+**Exercise 2 — Is the same `DataSource` enough?** Three DAOs each acquire a connection from the same pool. Are they guaranteed to share a transaction?
 
-**Đáp án:** Không. Mỗi lần mượn có thể là logical/physical connection khác và transaction độc lập. Phải truyền cùng connection hoặc tham gia transaction manager đúng cách.
+**Answer:** No. Each borrow can yield a different logical/physical connection and an independent transaction. You must pass the same connection or enlist via a proper transaction manager.
 
-**Bài 3 — `executeUpdate() == 0`.** `InventoryDao` dùng `UPDATE ... WHERE sku = ? AND available_qty >= ?`. Khi kết quả là `0`, Service có nên tiếp tục chèn đơn?
+**Exercise 3 — `executeUpdate() == 0`.** `InventoryDao` runs `UPDATE ... WHERE sku = ? AND available_qty >= ?`. When the count is `0`, should the Service proceed to insert the order?
 
-**Đáp án:** Không. Theo hợp đồng ví dụ, SKU không tồn tại hoặc không đủ hàng. Ném lỗi nghiệp vụ và rollback những cập nhật tồn kho đã chạy trước đó.
+**Answer:** No. Per the example's contract, the SKU is missing or understocked. Throw the business exception and roll back earlier inventory deductions.
 
-**Bài 4 — Lỗi dòng cuối.** Kho đã giảm cho hai SKU, đơn cha đã được tạo và dòng đầu tiên đã chèn, nhưng dòng cuối vi phạm foreign key. `rollback()` có vai trò gì?
+**Exercise 4 — Failure on the last line.** Stock was deducted for two SKUs, the parent order was inserted, and the first line succeeded, but the last line violates a foreign key. What is `rollback()`'s role?
 
-**Đáp án:** Nếu tất cả thao tác cùng transaction và chưa commit, rollback có thể hoàn tác giảm kho, đơn cha và dòng đã chèn. Việc mỗi DAO báo thành công trước đó không làm chúng được commit.
+**Answer:** Provided all operations share one uncommitted transaction, rollback undoes the stock deductions, parent order, and first line. Earlier DAOs returning normally did not commit their changes.
 
-**Bài 5 — Sinh khóa.** Vì sao không dùng `SELECT MAX(order_id)` để chèn `purchase_order_item` khi nhiều người cùng đặt hàng?
+**Exercise 5 — Key generation.** Why not use `SELECT MAX(order_id)` before inserting `purchase_order_item` under concurrent checkouts?
 
-**Đáp án:** Có thể lấy ID của giao dịch khác. Dùng `getGeneratedKeys()` của statement vừa chèn trên cùng connection; kiểm tra driver thực tế.
+**Answer:** It can grab another transaction's ID. Use `getGeneratedKeys()` on the insert statement over the same connection; verify actual driver behavior.
 
-**Bài 6 — Thứ tự khóa.** Hai giỏ hàng chứa cùng các SKU nhưng được gửi theo thứ tự khác nhau. Vì sao Service sắp xếp SKU trước khi trừ kho?
+**Exercise 6 — Lock ordering.** Two shopping carts contain the same SKUs in opposite order. Why does the Service sort SKUs before deducting stock?
 
-**Đáp án:** Để các transaction có xu hướng lấy khóa theo thứ tự nhất quán, giảm khả năng vòng chờ/deadlock. Không bảo đảm loại bỏ mọi deadlock do SQL/DB phức tạp hơn.
+**Answer:** So transactions tend to acquire locks in consistent order, reducing wait cycles/deadlocks. It does not eliminate every deadlock in complex SQL/DB scenarios.
 
-**Bài 7 — Transaction sau commit.** Câu `commit()` ném lỗi vì mất kết nối. Có thể chắc chắn DB chưa tạo đơn và retry ngay không?
+**Exercise 7 — Transaction state after commit.** `commit()` throws due to connection loss. Can you be certain the DB never created the order and retry immediately?
 
-**Đáp án:** Không. Server có thể đã commit nhưng client mất phản hồi. Phải dùng idempotency/đối soát trước khi quyết định thử lại, tránh tạo hai đơn.
+**Answer:** No. The server may have committed before the client lost the response. Reconcile using idempotency/request keys before retrying so you do not create duplicate orders.
 
-**Bài 8 — Outbox.** Một hệ thống cần phát `OrderPlaced` tới broker sau khi đặt hàng. Vì sao nên lưu bản ghi outbox trong cùng transaction JDBC?
+**Exercise 8 — Outbox.** A system must publish `OrderPlaced` to a broker after checkout. Why store an outbox record inside the same JDBC transaction?
 
-**Đáp án:** Nếu transaction rollback, outbox cũng rollback. Chỉ những event đã commit được worker phát sau đó. Worker và consumer vẫn cần xử lý gửi lặp/idempotency.
+**Answer:** If the transaction rolls back, the outbox row rolls back too. Only committed events are dispatched later by a worker. Workers and consumers still need duplicate/idempotency handling.
 
-**Bài 9 — Integration test.** Test Service tự mở connection riêng. Vì sao rollback connection của test framework không chứng minh dữ liệu Service đã được rollback?
+**Exercise 9 — Integration tests.** The Service under test opens its own connection. Why doesn't rolling back the test framework's connection prove the Service rolled back?
 
-**Đáp án:** Hai connection có transaction độc lập. Cần kiểm tra DB qua connection khác và dọn fixture, hoặc thiết kế để test chia sẻ transaction thật.
+**Answer:** The two connections hold independent transactions. Inspect DB state via a separate connection and clean up fixtures, or share a real transaction by design.
 
-**Bài 10 — Retry.** Khi DB báo deadlock ở DAO thứ hai, có nên gọi lại riêng DAO thứ hai trên cùng transaction và tiếp tục DAO thứ ba?
+**Exercise 10 — Retries.** When the DB reports a deadlock on the second DAO, should you retry just the second DAO on the same transaction and continue to the third?
 
-**Đáp án:** Không nên. DB có thể đã hủy hoặc làm transaction không thể tiếp tục. Rollback transaction thất bại rồi, nếu nguyên nhân retryable và an toàn, mở transaction mới để thực hiện lại toàn use case.
+**Answer:** No. The DB may have aborted or invalidated the transaction. Roll back the failed transaction, and if the error is retryable and safe, open a fresh transaction to rerun the entire use case.
 
-## Tổng kết
+## Summary
 
-**Phối hợp nhiều DAO trong một thao tác nghiệp vụ JDBC** đòi hỏi một ranh giới transaction rõ ràng. DAO tập trung vào `PreparedStatement`, `ResultSet`, SQL tham số hóa và mapping; **Service hoặc transaction manager** tập trung vào trình tự nghiệp vụ, dùng chung `Connection`, `commit()` và `rollback()`. Với ví dụ đặt hàng, `InventoryDao` trừ kho bằng một `UPDATE` có điều kiện, `OrderDao` tạo đơn và lấy `getGeneratedKeys()`, `OrderItemDao` ghi các dòng con, nhưng chỉ `CheckoutService` mới xác nhận toàn bộ thành công. Để hệ thống đúng khi chạy đồng thời, cần kiểm tra update count, thống nhất thứ tự khóa, xử lý deadlock và không retry mù khi kết quả commit chưa rõ. Cuối cùng, dùng integration test trên DB thật để chứng minh cả đường thành công lẫn rollback, và thiết kế outbox/idempotency khi use case cần phối hợp với những tài nguyên ngoài transaction JDBC.
+**Coordinating multiple DAOs in one JDBC business operation** requires a single clear transaction boundary. DAOs focus on `PreparedStatement`, `ResultSet`, parameterized SQL, and mapping; the **Service or transaction manager** owns business sequencing, shared `Connection`, `commit()`, and `rollback()`. In the checkout example, `InventoryDao` deducts stock via a conditional `UPDATE`, `OrderDao` inserts the order and reads `getGeneratedKeys()`, and `OrderItemDao` writes child lines, yet only `CheckoutService` confirms overall success. To stay correct under concurrency, verify update counts, enforce consistent lock ordering, handle deadlocks, and never blindly retry ambiguous commits. Finally, write real-DB integration tests covering both success and rollback paths, and apply outbox/idempotency patterns whenever workflows coordinate with systems outside JDBC transactions.

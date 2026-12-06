@@ -1,73 +1,73 @@
-# Phân biệt metric tài nguyên, metric trạng thái đối tượng và metric ứng dụng
+# Distinguishing Resource Metrics, Object-State Metrics, and Application Metrics
 
-## 1. Vì sao phải phân biệt ba nhóm metric?
+## 1. Why distinguish the three metric groups?
 
-Trong Kubernetes, một workload có thể đang chạy, tiêu thụ ít CPU nhưng vẫn trả lỗi cho người dùng. Ngược lại, CPU có thể tăng cao trong khi ứng dụng vẫn đáp ứng tốt và tất cả bản sao đều sẵn sàng. Vì vậy, quan sát cluster không thể chỉ dựa vào một biểu đồ CPU hay trạng thái `Running` của Pod.
+In Kubernetes, a workload can be running, consuming little CPU, and still returning errors to users. Conversely, CPU can spike while the application still responds well and all replicas remain ready. Therefore, cluster observability cannot rely solely on a CPU graph or a Pod's `Running` status.
 
-Ba nhóm metric trả lời ba câu hỏi khác nhau:
+The three metric groups answer three different questions:
 
-1. **Metric tài nguyên (resource metrics):** Hệ thống **đang sử dụng bao nhiêu** CPU, bộ nhớ và tài nguyên khác?
-2. **Metric trạng thái đối tượng (object-state metrics):** Các đối tượng Kubernetes **đã đạt trạng thái mong muốn chưa**, chẳng hạn Deployment muốn bốn replica nhưng có bao nhiêu replica khả dụng?
-3. **Metric ứng dụng (application metrics):** Dịch vụ **đang phục vụ yêu cầu nghiệp vụ tốt đến đâu**, như tỷ lệ lỗi, độ trễ và lưu lượng?
+1. **Resource metrics:** **How much** CPU, memory, and other resources is the system currently consuming?
+2. **Object-state metrics:** **Have Kubernetes objects reached their desired state yet**, such as a Deployment wanting four replicas but how many are actually available?
+3. **Application metrics:** **How well is the service handling business requests**, such as error rate, latency, and traffic?
 
-Đây là ba góc nhìn bổ sung cho nhau. Chúng gắn trực tiếp với nguyên tắc *desired state*: Kubernetes liên tục điều hòa tài nguyên để tiến đến cấu hình mong muốn, nhưng việc một Deployment đã đủ replica không đồng nghĩa giao dịch của người dùng thành công.
+These are three complementary perspectives. They tie directly to the *desired state* principle: Kubernetes continuously reconciles resources toward the desired configuration, but a Deployment having enough replicas does not mean user transactions are succeeding.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể chọn đúng nhóm metric cho một câu hỏi vận hành, xác định nguồn thu thập phù hợp, viết truy vấn PromQL cơ bản, phân biệt tín hiệu phục vụ autoscaling với tín hiệu sức khỏe ứng dụng và phối hợp ba nhóm để xử lý sự cố.
+**Learning objective:** After this lesson, you can choose the right metric group for an operational question, identify the appropriate collection source, write basic PromQL queries, distinguish signals used for autoscaling from application health signals, and combine all three groups to troubleshoot incidents.
 
-## 2. Metric trong hệ thống quan sát Kubernetes đến từ đâu?
+## 2. Where do metrics in Kubernetes observability come from?
 
-Metric thường là một **chuỗi thời gian** gồm tên metric, giá trị số, thời điểm đo và tập nhãn (*labels*) phân biệt đối tượng. Ví dụ:
+A metric is usually a **time series** consisting of a metric name, numeric value, timestamp, and a set of *labels* identifying the object. For example:
 
 ```text
 container_memory_working_set_bytes{namespace="demo",pod="checkout-abc",container="app"} 157286400
 http_requests_total{service="checkout",method="GET",route="/orders",status_code="200"} 8351
 ```
 
-Metric đầu biểu diễn lượng bộ nhớ làm việc tại một thời điểm, tính bằng byte; metric sau đếm tổng số HTTP request kể từ khi tiến trình bắt đầu hoặc bộ đếm được đặt lại. Muốn biết tốc độ request/giây, phải tính thay đổi của counter theo thời gian.
+The first metric represents working-set memory at a point in time, in bytes; the latter counts total HTTP requests since the process started or the counter was reset. To know the request rate per second, you must calculate the counter's rate of change over time.
 
-Một luồng thu thập phổ biến:
+A common collection flow:
 
 ```mermaid
 flowchart TD
-    K["Kubelet trên node<br/>CPU, memory container"] --> MS["Metrics Server<br/>Resource Metrics API"]
-    MS --> TOP["kubectl top / HPA dùng resource metrics"]
+    K["Kubelet on node<br/>Container CPU, memory"] --> MS["Metrics Server<br/>Resource Metrics API"]
+    MS --> TOP["kubectl top / HPA using resource metrics"]
     K --> PROM["Prometheus"]
     API["Kubernetes API Server<br/>Deployment, Pod, Node..."] --> KSM["kube-state-metrics"]
     KSM --> PROM
-    APP["Ứng dụng<br/>/metrics, instrumented code"] --> PROM
-    EXP["node-exporter / nguồn hạ tầng khác"] --> PROM
-    PROM --> G["Dashboard, truy vấn PromQL, alert"]
+    APP["Application<br/>/metrics, instrumented code"] --> PROM
+    EXP["node-exporter / other infra sources"] --> PROM
+    PROM --> G["Dashboards, PromQL queries, alerts"]
 ```
 
-Sơ đồ này thể hiện các đường dữ liệu **có thể triển khai**, không có nghĩa một cluster mặc định đã cài đủ mọi thành phần:
+This diagram shows data paths that **can be deployed**; it does not mean a default cluster has every component installed:
 
-- **Kubelet/cAdvisor** cung cấp số liệu sử dụng tài nguyên của container; **Metrics Server** tổng hợp số liệu thích hợp cho `kubectl top` và API `metrics.k8s.io`. Metrics Server không phải kho lưu lịch sử metric dài hạn.
-- **Prometheus** có thể scrape metric tài nguyên từ kubelet/cAdvisor và các exporter, lưu chuỗi thời gian rồi phục vụ dashboard, truy vấn và cảnh báo.
-- **kube-state-metrics (KSM)** đọc trạng thái đối tượng từ Kubernetes API và chuyển chúng thành metric. Nó không đo trực tiếp CPU thực dùng của container.
-- **Ứng dụng hoặc thư viện instrument** phát metric nghiệp vụ, thường tại endpoint HTTP `/metrics`; Prometheus hoặc hệ thu thập tương thích cần được cấu hình để scrape endpoint đó.
+- **Kubelet/cAdvisor** provides container resource usage data; **Metrics Server** aggregates data suitable for `kubectl top` and the `metrics.k8s.io` API. Metrics Server is not a long-term metric history store.
+- **Prometheus** can scrape resource metrics from kubelet/cAdvisor and exporters, store time series, and serve dashboards, queries, and alerts.
+- **kube-state-metrics (KSM)** reads object state from the Kubernetes API and exposes it as metrics. It does not directly measure a container's actual CPU usage.
+- **Applications or instrumentation libraries** emit business metrics, usually at an HTTP `/metrics` endpoint; Prometheus or a compatible collector must be configured to scrape that endpoint.
 
-Kubernetes API, Metrics API và Prometheus là các giao diện khác nhau. Ví dụ, lệnh `kubectl get deploy` truy vấn Kubernetes API để xem trạng thái Deployment; `kubectl top pod` truy vấn Resource Metrics API; còn PromQL truy vấn cơ sở dữ liệu metric như Prometheus.
+The Kubernetes API, Metrics API, and Prometheus are different interfaces. For instance, `kubectl get deploy` queries the Kubernetes API to inspect Deployment state; `kubectl top pod` queries the Resource Metrics API; and PromQL queries a metrics database such as Prometheus.
 
-## 3. Metric tài nguyên: tải thực tế đang diễn ra
+## 3. Resource metrics: actual load currently occurring
 
-### 3.1. Ý nghĩa và ví dụ
+### 3.1. Meaning and examples
 
-Metric tài nguyên đo mức sử dụng hay áp lực tài nguyên thực tế, thường ở cấp container, Pod hoặc node.
+Resource metrics measure actual resource usage or pressure, typically at the container, Pod, or node level.
 
-| Tín hiệu | Ví dụ | Đơn vị/kiểu | Có thể trả lời |
+| Signal | Example | Unit/type | Can answer |
 | --- | --- | --- | --- |
-| CPU container | `container_cpu_usage_seconds_total` | Counter: tổng giây CPU tích lũy | Container đang dùng bao nhiêu core CPU? |
-| Bộ nhớ container | `container_memory_working_set_bytes` | Gauge: byte | Bộ nhớ làm việc hiện tại là bao nhiêu? |
-| CPU node | `node_cpu_seconds_total` từ node-exporter | Counter: giây CPU theo mode | Node có bị áp lực CPU không? |
-| Bộ nhớ node | Metric từ node-exporter, ví dụ `node_memory_MemAvailable_bytes` | Gauge: byte | Node còn bao nhiêu bộ nhớ ước tính khả dụng? |
-| Tải CPU/bộ nhớ ngắn hạn | Dữ liệu từ `kubectl top` | CPU: millicore; memory: thường MiB | Pod/container nào đang sử dụng nhiều tài nguyên? |
+| Container CPU | `container_cpu_usage_seconds_total` | Counter: cumulative CPU seconds | How many CPU cores is the container using? |
+| Container memory | `container_memory_working_set_bytes` | Gauge: bytes | What is the current working-set memory? |
+| Node CPU | `node_cpu_seconds_total` from node-exporter | Counter: CPU seconds by mode | Is the node under CPU pressure? |
+| Node memory | Metric from node-exporter, e.g. `node_memory_MemAvailable_bytes` | Gauge: bytes | Roughly how much available memory remains on the node? |
+| Short-term CPU/memory load | Data from `kubectl top` | CPU: millicores; memory: usually MiB | Which Pod/container is using the most resources? |
 
-**CPU được biểu diễn khác bộ nhớ.** Một CPU core tương đương `1000m`; container dùng `250m` có nghĩa đang dùng khoảng 0,25 CPU core trong khoảng lấy mẫu. `container_cpu_usage_seconds_total` là **counter** nên dùng `rate(...[5m])` để đổi thành core sử dụng trung bình. Với bộ nhớ, `container_memory_working_set_bytes` là **gauge**, có thể xem trực tiếp tại thời điểm đo.
+**CPU is represented differently from memory.** One CPU core equals `1000m`; a container using `250m` is using roughly 0.25 CPU cores over the sampling interval. `container_cpu_usage_seconds_total` is a **counter**, so use `rate(...[5m])` to convert it into average cores used. For memory, `container_memory_working_set_bytes` is a **gauge**, which can be read directly at the measurement time.
 
-Ví dụ PromQL cho namespace `demo`, các Pod thuộc Deployment `checkout`:
+PromQL examples for namespace `demo`, Pods belonging to Deployment `checkout`:
 
 ```promql
-# CPU core trung bình trong 5 phút, theo Pod
+# Average CPU cores over 5 minutes, by Pod
 sum by (pod) (
   rate(container_cpu_usage_seconds_total{
     namespace="demo",
@@ -79,7 +79,7 @@ sum by (pod) (
 ```
 
 ```promql
-# Working set bộ nhớ (byte), theo Pod
+# Memory working set (bytes), by Pod
 sum by (pod) (
   container_memory_working_set_bytes{
     namespace="demo",
@@ -90,24 +90,24 @@ sum by (pod) (
 )
 ```
 
-Tên metric và nhãn thực tế phụ thuộc phiên bản kubelet, cấu hình scrape và hệ giám sát; kiểm tra metric có tồn tại trước khi đưa truy vấn vào dashboard. Hai truy vấn trên không tự động cho biết request/limit hay mức sử dụng tài nguyên của toàn node.
+Actual metric names and labels depend on the kubelet version, scrape configuration, and monitoring stack; verify that the metric exists before putting queries into dashboards. The two queries above do not automatically show requests/limits or total node resource usage.
 
-### 3.2. Phân biệt *usage* với *request*, *limit* và *capacity*
+### 3.2. Distinguishing *usage* from *request*, *limit*, and *capacity*
 
-Đây là điểm rất dễ nhầm:
+This is a very common point of confusion:
 
-| Khái niệm | Ý nghĩa | Bản chất |
+| Concept | Meaning | Nature |
 | --- | --- | --- |
-| **Usage** | CPU/bộ nhớ container đang dùng thật | Quan sát vận hành; metric tài nguyên |
-| **Request** | Lượng CPU/bộ nhớ mà Pod khai báo cần để scheduler đặt lên node | Cấu hình đối tượng; có thể xuất thành object-state metric |
-| **Limit** | Giới hạn tài nguyên được thiết lập cho container | Cấu hình; không phải mức tiêu thụ |
-| **Capacity/allocatable** | Năng lực tổng và phần có thể phân bổ của node | Thuộc tính/trạng thái node; không phải usage |
+| **Usage** | CPU/memory the container is actually consuming | Operational observation; resource metric |
+| **Request** | Amount of CPU/memory a Pod declares it needs so the scheduler can place it on a node | Object configuration; can be exported as an object-state metric |
+| **Limit** | Maximum resource bound configured for the container | Configuration; not actual consumption |
+| **Capacity/allocatable** | Total capacity and allocatable portion of a node | Node property/state; not usage |
 
-Ví dụ container có `requests.cpu: 200m`, `limits.cpu: 500m` và thực dùng `140m`. Nó đang sử dụng `0.14` core, tương đương **70% CPU request**, **28% CPU limit**; tuyệt đối không được gọi đó là "70% CPU node". CPU limit có thể dẫn đến throttling khi tiến trình cố dùng vượt hạn mức, còn vượt memory limit có thể dẫn đến OOM kill.
+For example, a container has `requests.cpu: 200m`, `limits.cpu: 500m`, and actually uses `140m`. It is using `0.14` cores, equivalent to **70% of CPU request** and **28% of CPU limit**; it must never be called "70% node CPU". A CPU limit can cause throttling when the process tries to exceed the cap, while exceeding a memory limit can lead to an OOM kill.
 
-Metric về khai báo `requests` hay `limits` do kube-state-metrics hoặc kube-scheduler xuất ra vẫn mô tả **thông tin cấu hình đối tượng**, dù tên có chứa từ "resource". Không nên coi chúng là mức sử dụng thực tế.
+Metrics about declared `requests` or `limits` exported by kube-state-metrics or kube-scheduler still describe **object configuration information**, even though their names contain the word "resource". Do not treat them as actual usage.
 
-### 3.3. Quan sát nhanh bằng kubectl
+### 3.3. Quick observation with kubectl
 
 ```bash
 kubectl top nodes
@@ -115,38 +115,38 @@ kubectl -n demo top pods
 kubectl -n demo top pod -l app=checkout --containers
 ```
 
-Các lệnh `kubectl top` cần Metrics Server và API `metrics.k8s.io` hoạt động. Nếu nhận lỗi "Metrics API not available", hãy kiểm tra đường thu thập metric trước; lỗi này tự nó **không chứng minh** ứng dụng đang lỗi. Kết quả `top` là ảnh chụp tải gần hiện tại, không có lịch sử đủ dài để suy luận xu hướng, p95 hay sự cố vừa kết thúc.
+`kubectl top` commands require Metrics Server and the `metrics.k8s.io` API to be functioning. If you get "Metrics API not available", check the metric collection path first; this error by itself **does not prove** the application is failing. `top` output is a near-real-time snapshot, without enough history to infer trends, p95, or a recently ended incident.
 
-## 4. Metric trạng thái đối tượng: Kubernetes đã hội tụ chưa?
+## 4. Object-state metrics: has Kubernetes converged?
 
-### 4.1. Đối tượng và trạng thái mong muốn
+### 4.1. Objects and desired state
 
-Đây là metric phản ánh *spec*, *status*, điều kiện và vòng đời của các đối tượng Kubernetes: Deployment, StatefulSet, DaemonSet, Pod, Node, Job, PVC, HPA...
+These are metrics reflecting *spec*, *status*, conditions, and lifecycle of Kubernetes objects: Deployment, StatefulSet, DaemonSet, Pod, Node, Job, PVC, HPA, etc.
 
-Ví dụ Deployment `checkout` có `spec.replicas = 4` nhưng chỉ có hai Pod sẵn sàng:
+For example, Deployment `checkout` has `spec.replicas = 4` but only two Pods are ready:
 
-- `kube_deployment_spec_replicas{namespace="demo",deployment="checkout"} = 4`: số replica mong muốn.
-- `kube_deployment_status_replicas_available{namespace="demo",deployment="checkout"} = 2`: số replica hiện có thể phục vụ theo trạng thái Deployment.
-- Chênh lệch bằng `2` cho biết workload **chưa đạt số replica khả dụng đã yêu cầu**. Nguyên nhân có thể là không schedule được Pod, pull image lỗi, crash, readiness probe không qua, hoặc rollout đang diễn ra.
+- `kube_deployment_spec_replicas{namespace="demo",deployment="checkout"} = 4`: desired replica count.
+- `kube_deployment_status_replicas_available{namespace="demo",deployment="checkout"} = 2`: replicas currently available to serve according to Deployment status.
+- A difference of `2` indicates the workload **has not reached the requested number of available replicas**. Causes may include unschedulable Pods, image pull errors, crashes, failing readiness probes, or an ongoing rollout.
 
-Các metric trên thường đến từ **kube-state-metrics**:
+These metrics typically come from **kube-state-metrics**:
 
-| Metric | Phản ánh | Cách diễn giải |
+| Metric | Reflects | Interpretation |
 | --- | --- | --- |
-| `kube_deployment_spec_replicas` | Số replica khai báo | Desired state |
-| `kube_deployment_status_replicas_available` | Replica khả dụng | Actual/observed state |
-| `kube_pod_status_phase` | Phase của Pod theo nhãn `phase` | Gauge bằng 0 hoặc 1 cho mỗi phase; `Running` không chứng minh app sẵn sàng |
-| `kube_pod_container_status_restarts_total` | Số lần restart container được Kubernetes báo cáo | Có thể chỉ ra crash loop; cần đặt trong ngữ cảnh vòng đời Pod |
-| `kube_node_status_condition` | Điều kiện của node như `Ready` | Phản ánh trạng thái được API báo cáo |
-| `kube_persistentvolumeclaim_status_phase` | Phase PVC | Giúp nhận biết PVC đang `Pending` hay `Bound` |
-| `kube_horizontalpodautoscaler_status_desired_replicas` | Số replica HPA đề xuất | Trạng thái điều khiển, không phải lưu lượng hay latency ứng dụng |
+| `kube_deployment_spec_replicas` | Declared replica count | Desired state |
+| `kube_deployment_status_replicas_available` | Available replicas | Actual/observed state |
+| `kube_pod_status_phase` | Pod phase by `phase` label | Gauge equal to 0 or 1 per phase; `Running` does not prove app readiness |
+| `kube_pod_container_status_restarts_total` | Container restarts reported by Kubernetes | May indicate a crash loop; must be placed in Pod lifecycle context |
+| `kube_node_status_condition` | Node conditions such as `Ready` | Reflects status reported to the API |
+| `kube_persistentvolumeclaim_status_phase` | PVC phase | Helps identify whether a PVC is `Pending` or `Bound` |
+| `kube_horizontalpodautoscaler_status_desired_replicas` | Replica count proposed by HPA | Control state, not traffic or app latency |
 
-Độ chính xác và bộ metric có thể khác nhau theo phiên bản KSM và cấu hình bật/tắt các metric. Một số metric liên quan object-state có nhiều nhãn định danh để truy về đúng namespace và đối tượng.
+Precision and metric sets can vary by KSM version and which metrics are enabled in configuration. Some object-state metrics carry multiple identifying labels to trace back to the right namespace and object.
 
-### 4.2. Truy vấn đối chiếu desired/observed state
+### 4.2. Queries comparing desired and observed state
 
 ```promql
-# Số replica còn thiếu để đạt số replica khả dụng mong muốn
+# Number of replicas still missing to reach desired available replicas
 kube_deployment_spec_replicas{
   namespace="demo", deployment="checkout"
 }
@@ -158,8 +158,8 @@ kube_deployment_status_replicas_available{
 ```
 
 ```promql
-# Số lần container restart tăng trong 15 phút vừa qua,
-# cộng theo Pod (không thay thế việc xem events/logs)
+# Container restarts increased over the past 15 minutes,
+# summed by Pod (does not replace checking events/logs)
 sum by (namespace, pod) (
   increase(kube_pod_container_status_restarts_total{
     namespace="demo", pod=~"checkout-.*"
@@ -167,56 +167,56 @@ sum by (namespace, pod) (
 )
 ```
 
-Counter restart có thể bị đặt lại khi Pod/container được tạo mới, và chuỗi thời gian cũ có thể biến mất sau khi Pod bị xóa; vì thế không suy tổng số restart xuyên suốt nhiều đời Pod chỉ bằng truy vấn này. Đối với sự cố, cần đối chiếu thêm event, exit code, thông điệp termination và log.
+The restart counter can reset when a Pod/container is recreated, and old time series may disappear after a Pod is deleted; therefore, do not infer total restarts across multiple Pod lifetimes using this query alone. For incidents, always cross-check events, exit codes, termination messages, and logs.
 
-Truy vấn trực tiếp trạng thái:
+Querying state directly:
 
 ```bash
 kubectl -n demo get deploy checkout
 kubectl -n demo describe deploy checkout
 kubectl -n demo get pods -l app=checkout -o wide
-kubectl -n demo describe pod <ten-pod>
+kubectl -n demo describe pod <pod-name>
 kubectl -n demo get events --sort-by=.lastTimestamp
 ```
 
-`kubectl get/describe` đọc trạng thái đối tượng và event hiện có, **không phải** truy vấn KSM. Chúng hữu ích để xác nhận dashboard đang phản ánh điều gì và tìm nguyên nhân ngay khi số replica khả dụng thấp hơn mong muốn.
+`kubectl get/describe` reads current object state and events, **not** KSM queries. They are useful for confirming what a dashboard reflects and finding the cause immediately when available replicas fall below desired.
 
-### 4.3. Giới hạn của object-state metric
+### 4.3. Limits of object-state metrics
 
-- `Pod Running` chỉ nói container đã được tạo/chạy trong Pod theo định nghĩa phase; readiness probe chưa chắc thành công.
-- `Deployment available = desired` cho biết số replica khả dụng đã đạt mục tiêu, **không đo** tỷ lệ request thành công hay độ trễ của API.
-- `PVC Bound` xác nhận volume claim đã được bind, không cho biết query database có chậm hay ứng dụng có ghi dữ liệu thành công.
-- KSM quan sát trạng thái qua API Server; dữ liệu có thể có độ trễ so với các thay đổi tức thời. Nó không thay thế event/log khi cần giải thích nguyên nhân chuyển trạng thái.
+- `Pod Running` only states that containers have been created/are running in the Pod per the phase definition; readiness probes may not be passing.
+- `Deployment available = desired` indicates available replicas met the target, **not** request success rate or API latency.
+- `PVC Bound` confirms the volume claim is bound, not whether database queries are slow or the app is writing data successfully.
+- KSM observes state through the API Server; data can lag behind instantaneous changes. It does not replace events/logs when explaining why a state transition occurred.
 
-## 5. Metric ứng dụng: chất lượng dịch vụ người dùng nhận được
+## 5. Application metrics: service quality experienced by users
 
-### 5.1. Những tín hiệu cần instrument
+### 5.1. Signals to instrument
 
-Ứng dụng phải tự phát ra metric (hoặc dựa vào middleware, runtime, service mesh, OpenTelemetry/Prometheus instrumentation tương ứng). Kubernetes không thể tự suy ra giao dịch đặt hàng thành công từ CPU và số replica.
+The application must emit metrics itself (or rely on middleware, runtime, service mesh, or OpenTelemetry/Prometheus instrumentation accordingly). Kubernetes cannot infer successful order transactions from CPU and replica count.
 
-Nhóm thường dùng là **RED** (*Rate, Errors, Duration*):
+A commonly used group is **RED** (*Rate, Errors, Duration*):
 
-| Câu hỏi | Metric minh họa | Diễn giải |
+| Question | Example metric | Interpretation |
 | --- | --- | --- |
-| Có bao nhiêu request? | `http_requests_total` | Counter; dùng `rate()` để tính request/giây |
-| Bao nhiêu request lỗi? | `http_requests_total{status_code=~"5.."}` | Tính tỷ lệ 5xx trên tổng request; bổ sung lỗi nghiệp vụ nếu cần |
-| Request mất bao lâu? | `http_request_duration_seconds_bucket` | Histogram; tính phân vị p95/p99 với `histogram_quantile()` |
-| Hàng đợi có bị dồn? | `checkout_queue_depth` | Gauge do ứng dụng định nghĩa |
-| Có bao nhiêu đơn hàng hoàn tất? | `checkout_orders_completed_total` | Counter nghiệp vụ |
+| How many requests? | `http_requests_total` | Counter; use `rate()` to compute requests/second |
+| How many failed requests? | `http_requests_total{status_code=~"5.."}` | Compute 5xx ratio over total requests; add business errors if needed |
+| How long do requests take? | `http_request_duration_seconds_bucket` | Histogram; compute p95/p99 percentiles with `histogram_quantile()` |
+| Is the queue backing up? | `checkout_queue_depth` | Application-defined gauge |
+| How many orders completed? | `checkout_orders_completed_total` | Business counter |
 
-Tên `http_requests_total`, `status_code`, `service` và các metric `checkout_*` là **ví dụ**: thư viện instrument có thể chọn tên và nhãn khác (như `http_server_requests_seconds_count` hay `code`). Cần kiểm tra endpoint `/metrics` thực tế trước khi sao chép PromQL.
+The names `http_requests_total`, `status_code`, `service`, and `checkout_*` metrics are **examples**: instrumentation libraries may choose different names and labels (such as `http_server_requests_seconds_count` or `code`). Inspect the actual `/metrics` endpoint before copying PromQL.
 
-### 5.2. Tính RPS, tỷ lệ lỗi và p95
+### 5.2. Calculating RPS, error rate, and p95
 
-Giả sử ứng dụng đã công bố counter `http_requests_total` với nhãn `service`, `status_code`, và histogram `http_request_duration_seconds` có nhãn `service`.
+Suppose the application exposes counter `http_requests_total` with labels `service`, `status_code`, and histogram `http_request_duration_seconds` with label `service`.
 
 ```promql
-# Số request/giây toàn dịch vụ trong 5 phút
+# Requests per second across the service over 5 minutes
 sum(rate(http_requests_total{service="checkout"}[5m]))
 ```
 
 ```promql
-# Tỷ lệ HTTP 5xx trong 5 phút (0.05 = 5%)
+# HTTP 5xx error ratio over 5 minutes (0.05 = 5%)
 sum(rate(http_requests_total{
   service="checkout", status_code=~"5.."
 }[5m]))
@@ -225,7 +225,7 @@ sum(rate(http_requests_total{service="checkout"}[5m]))
 ```
 
 ```promql
-# p95 độ trễ HTTP trong 5 phút, đơn vị giây
+# p95 HTTP latency over 5 minutes, in seconds
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -236,62 +236,62 @@ histogram_quantile(
 )
 ```
 
-**Vì sao truy vấn khác nhau?**
+**Why do the queries differ?**
 
-- **Counter** chỉ tăng trong một vòng đời tiến trình và có thể reset khi restart. `rate()` tính tốc độ thay đổi, có xử lý reset trong chuỗi thời gian được quan sát.
-- **Gauge** diễn tả giá trị tại thời điểm đo như số job đang đợi; thường xem trực tiếp, hoặc dùng `avg_over_time`/`max_over_time` cho câu hỏi tương ứng.
-- **Histogram** biểu diễn số quan sát rơi vào các bucket. `histogram_quantile` cần chuỗi `_bucket` và phải giữ nhãn `le` khi tổng hợp. Không lấy "p95 toàn hệ thống" bằng cách lấy trung bình p95 của từng Pod.
+- **Counter** only increases during a process lifetime and can reset on restart. `rate()` calculates the rate of change and handles resets within the observed time window.
+- **Gauge** expresses a point-in-time value such as queued jobs; usually viewed directly, or using `avg_over_time`/`max_over_time` depending on the question.
+- **Histogram** records counts of observations falling into buckets. `histogram_quantile` requires `_bucket` series and must preserve the `le` label when aggregating. Do not compute "system-wide p95" by averaging each Pod's p95.
 
-Tỷ lệ 5xx ở trên không tính lỗi 4xx, timeout ở client hay lỗi nghiệp vụ có mã HTTP 200; phải bổ sung tín hiệu phù hợp với SLI/SLO của dịch vụ. Khi mẫu request ít hoặc bằng không, tỷ lệ lỗi có thể dao động mạnh hoặc không xác định; dashboard/alert nên thêm điều kiện lưu lượng tối thiểu.
+The 5xx ratio above does not count 4xx errors, client timeouts, or business errors returning HTTP 200; supplement it with signals aligned to your service's SLI/SLO. When request sample counts are low or zero, error ratios can swing wildly or be undefined; dashboards/alerts should include a minimum traffic condition.
 
-### 5.3. Chọn nhãn và điểm đo
+### 5.3. Choosing labels and measurement points
 
-Nhãn hợp lý: `service`, `namespace`, `method`, `route` dạng khuôn mẫu (ví dụ `/orders/:id`), `status_code` hoặc lớp mã `2xx/5xx`. Tránh đưa `user_id`, `request_id`, email, URL chứa ID duy nhất hay giá trị bí mật làm nhãn: lượng chuỗi thời gian sẽ tăng rất nhanh và có thể lộ dữ liệu nhạy cảm.
+Reasonable labels: `service`, `namespace`, `method`, templated `route` (e.g., `/orders/:id`), `status_code` or `2xx/5xx` status class. Avoid putting `user_id`, `request_id`, email, URLs with unique IDs, or secrets into labels: the number of time series will grow rapidly and sensitive data may leak.
 
-Đặt điểm đo sát ranh giới phục vụ request (HTTP middleware, RPC handler, consumer xử lý message) và ở bước nghiệp vụ quan trọng. Nên kết hợp metric với **log** và **trace**: metric cho biết *lúc nào, mức độ nào*, còn log/trace giúp tìm *request nào và vì sao*.
+Place measurement points close to the request-serving boundary (HTTP middleware, RPC handler, message consumer) and at key business steps. Combine metrics with **logs** and **traces**: metrics tell *when and how severe*, while logs/traces help find *which request and why*.
 
-## 6. Bảng so sánh nhanh ba nhóm metric
+## 6. Quick comparison of the three metric groups
 
-| Tiêu chí | Tài nguyên | Trạng thái đối tượng | Ứng dụng |
+| Criterion | Resource | Object state | Application |
 | --- | --- | --- | --- |
-| Câu hỏi chính | "Đang tiêu tốn gì, bao nhiêu?" | "Kubernetes đã đưa đối tượng về desired state chưa?" | "Dịch vụ có đáp ứng kỳ vọng người dùng không?" |
-| Đối tượng quan sát | Container, Pod, node, hạ tầng | Pod, Deployment, HPA, Node, PVC, Job... | HTTP/RPC, queue, nghiệp vụ |
-| Nguồn điển hình | Kubelet/cAdvisor, Metrics Server, node-exporter | Kubernetes API, kube-state-metrics | Code ứng dụng, middleware, SDK, exporter chuyên biệt |
-| Ví dụ | CPU core, working-set memory | Desired/available replicas, Pod phase, restart | RPS, 5xx ratio, p95 latency, số giao dịch thất bại |
-| Giá trị trong xử lý sự cố | Phát hiện quá tải, thiếu tài nguyên, throttling | Xác định scheduling, rollout, readiness, điều hòa trạng thái | Định lượng tác động đến người dùng |
-| Không tự kết luận được | Người dùng có bị lỗi không | Ứng dụng có thực hiện đúng nghiệp vụ không | Nguyên nhân có phải CPU, memory hay scheduling không |
+| Primary question | "What is being consumed, and how much?" | "Has Kubernetes brought objects to desired state?" | "Is the service meeting user expectations?" |
+| Observed subject | Container, Pod, node, infrastructure | Pod, Deployment, HPA, Node, PVC, Job... | HTTP/RPC, queues, business logic |
+| Typical sources | Kubelet/cAdvisor, Metrics Server, node-exporter | Kubernetes API, kube-state-metrics | App code, middleware, SDKs, specialized exporters |
+| Examples | CPU cores, working-set memory | Desired/available replicas, Pod phase, restarts | RPS, 5xx ratio, p95 latency, failed transactions |
+| Value in troubleshooting | Detects overload, resource shortage, throttling | Identifies scheduling, rollout, readiness, state reconciliation issues | Quantifies user impact |
+| Cannot conclude alone | Whether users are seeing errors | Whether the app is executing business logic correctly | Whether the root cause is CPU, memory, or scheduling |
 
-**Cần phân loại theo ý nghĩa, không chỉ theo tên metric hay nguồn lưu trữ.** Prometheus có thể chứa cả ba nhóm. "CPU request" đọc từ đối tượng Pod là trạng thái/cấu hình dù chứa chữ CPU, còn CPU *usage* đo từ kubelet là tài nguyên.
+**Classify by meaning, not solely by metric name or storage source.** Prometheus can hold all three groups. A "CPU request" read from a Pod object is state/configuration even though it contains the word CPU, whereas CPU *usage* measured from kubelet is a resource metric.
 
-## 7. Tình huống vận hành: cùng một cluster, ba kết luận khác nhau
+## 7. Operational scenarios: same cluster, three different conclusions
 
-Giả sử Deployment `checkout` trong namespace `demo` mong muốn bốn replica.
+Suppose Deployment `checkout` in namespace `demo` desires four replicas.
 
-| Bằng chứng | Tình huống A | Tình huống B | Tình huống C |
+| Evidence | Scenario A | Scenario B | Scenario C |
 | --- | --- | --- | --- |
-| CPU trung bình / container | Cao và tăng | Thấp | Bình thường |
-| Replica available / desired | 4 / 4 | 2 / 4 | 4 / 4 |
-| Tỷ lệ 5xx | Thấp | Tăng | Tăng |
-| p95 latency | Ổn định | Tăng | Tăng |
-| Hướng điều tra | Resource pressure, CPU throttling, tải dự kiến | Pod Events, scheduling, readiness, image/CrashLoopBackOff | Lỗi code, database, upstream, kết nối hay logic nghiệp vụ |
+| Average CPU / container | High and rising | Low | Normal |
+| Available / desired replicas | 4 / 4 | 2 / 4 | 4 / 4 |
+| 5xx rate | Low | Rising | Rising |
+| p95 latency | Stable | Rising | Rising |
+| Investigation direction | Resource pressure, CPU throttling, expected load | Pod Events, scheduling, readiness, image/CrashLoopBackOff | Code bugs, database, upstream, connectivity, or business logic |
 
-### Tình huống A: CPU cao, nhưng dịch vụ vẫn khỏe
+### Scenario A: High CPU, but healthy service
 
-CPU tăng không nhất thiết là sự cố. Nếu số replica sẵn sàng đủ, tỷ lệ lỗi thấp và latency vẫn nằm trong SLO, đó có thể là ứng dụng đang tận dụng tài nguyên hiệu quả. Kiểm tra CPU throttling, HPA trend và headroom trước khi thay đổi request/limit hay tăng replica.
+Rising CPU is not necessarily an incident. If available replicas are sufficient, error rate is low, and latency stays within SLO, the app may simply be utilizing resources efficiently. Check CPU throttling, HPA trends, and headroom before changing requests/limits or adding replicas.
 
-### Tình huống B: CPU thấp, nhưng Deployment chỉ đạt 2/4
+### Scenario B: Low CPU, but Deployment only at 2/4
 
-Đừng kết luận cần scale xuống vì CPU thấp. Hai Pod có thể đang `Pending` do thiếu tài nguyên hoặc ràng buộc scheduling, đang `ImagePullBackOff`, `CrashLoopBackOff`, hoặc readiness thất bại. Đọc `describe`/events/log trước để xác nhận nguyên nhân.
+Do not conclude you should scale down because CPU is low. Two Pods may be `Pending` due to resource shortage or scheduling constraints, in `ImagePullBackOff` or `CrashLoopBackOff`, or failing readiness. Read `describe`/events/logs first to confirm the cause.
 
-### Tình huống C: Deployment đủ replica nhưng 5xx tăng
+### Scenario C: Deployment has enough replicas, but 5xx increases
 
-Kubernetes có thể coi workload là khả dụng trong khi database mất kết nối, downstream timeout hoặc logic xử lý thất bại. Mức ưu tiên lúc này là metric ứng dụng theo route/dependency, log lỗi và trace; tăng replica vô điều kiện có thể làm downstream quá tải hơn.
+Kubernetes can consider a workload available while the database loses connectivity, a downstream times out, or processing logic fails. Priority here goes to application metrics by route/dependency, error logs, and traces; blindly adding replicas may overload the downstream further.
 
-## 8. Thực hành điều tra một Deployment theo ba lớp
+## 8. Practice: investigating a Deployment across three layers
 
-Giả định namespace `demo` đã tồn tại, Deployment `checkout` có nhãn Pod `app=checkout`, cluster có Metrics Server, và hệ Prometheus/KSM/ứng dụng đã được cài nếu muốn thực hiện các bước PromQL. Các bước dưới đây chủ yếu đọc dữ liệu, phù hợp khi xử lý sự cố production.
+Assume namespace `demo` exists, Deployment `checkout` has Pod label `app=checkout`, the cluster has Metrics Server, and Prometheus/KSM/application metrics are installed if you want to run the PromQL steps. The steps below are mainly read-only, suitable for production troubleshooting.
 
-**Bước 1 — Kiểm tra desired/observed state và nguyên nhân Pod chưa sẵn sàng.**
+**Step 1 — Check desired/observed state and why Pods are not ready.**
 
 ```bash
 kubectl -n demo get deployment checkout -o wide
@@ -301,43 +301,43 @@ kubectl -n demo describe deployment checkout
 kubectl -n demo get events --sort-by=.lastTimestamp
 ```
 
-Đối chiếu `DESIRED`/`AVAILABLE` trong trạng thái Deployment và xem Pod nào `Pending`, `Running` nhưng `0/1 Ready` hay restart. Nếu có Pod bất thường:
+Compare `DESIRED`/`AVAILABLE` in Deployment status and see which Pods are `Pending`, `Running` with `0/1 Ready`, or restarting. If any Pod is abnormal:
 
 ```bash
-kubectl -n demo describe pod <ten-pod>
-kubectl -n demo logs <ten-pod> --all-containers=true --tail=100
-# Khi container vừa restart, có thể cần xem log của lần chạy trước:
-kubectl -n demo logs <ten-pod> -c <ten-container> --previous --tail=100
+kubectl -n demo describe pod <pod-name>
+kubectl -n demo logs <pod-name> --all-containers=true --tail=100
+# When a container just restarted, you may need logs from the previous run:
+kubectl -n demo logs <pod-name> -c <container-name> --previous --tail=100
 ```
 
-`--previous` chỉ có log khi container trước đó còn được runtime lưu; tên container có thể xem trong mô tả Pod. Kiểm tra readiness/liveness probes, Events, exit reason và các ràng buộc scheduling trước khi thay đổi Deployment.
+`--previous` only has logs if the prior container is still retained by the runtime; container names can be checked in Pod description. Check readiness/liveness probes, Events, exit reason, and scheduling constraints before modifying the Deployment.
 
-**Bước 2 — Kiểm tra usage và giới hạn của các container.**
+**Step 2 — Check container usage and limits.**
 
 ```bash
 kubectl -n demo top pods -l app=checkout --containers
 kubectl -n demo get deployment checkout -o yaml
 ```
 
-Đọc `resources.requests`/`resources.limits` trong YAML rồi so với usage. Nếu thiếu Metrics Server, có thể xem metric tài nguyên trong hệ monitoring đang triển khai; đừng sửa workload chỉ để làm biến mất lỗi `kubectl top`. Với nghi vấn OOM, đối chiếu reason `OOMKilled`, memory limit và lịch sử sử dụng/đỉnh bộ nhớ; một mẫu working-set thấp ở hiện tại không loại trừ đỉnh bộ nhớ trước khi container bị kill.
+Read `resources.requests`/`resources.limits` in YAML and compare against usage. If Metrics Server is absent, check resource metrics in the deployed monitoring system; do not modify the workload just to make a `kubectl top` error disappear. For suspected OOM, cross-check `OOMKilled` reason, memory limit, and historical usage/peaks; a low current working-set sample does not rule out a memory spike before the container was killed.
 
-**Bước 3 — Đánh giá tác động người dùng.**
+**Step 3 — Assess user impact.**
 
-Trên Prometheus/Grafana, xem RPS, 5xx ratio và p95 theo `service=checkout`; nếu có, phân tách theo route, phiên bản rollout và upstream. Kiểm tra xem tỷ lệ lỗi có tăng đúng lúc rollout, lúc Pod bị thay thế, hay khi resource usage vượt ngưỡng. Không có metric ứng dụng là một **khoảng trống observability** cần instrument thêm; không nên suy rằng ứng dụng khỏe chỉ vì dashboard hệ thống xanh.
+In Prometheus/Grafana, check RPS, 5xx ratio, and p95 for `service=checkout`; if available, split by route, rollout version, and upstream. Check whether error rate jumped at rollout time, during Pod replacement, or when resource usage crossed a threshold. Missing application metrics is an **observability gap** to instrument; do not infer the app is healthy just because infrastructure dashboards are green.
 
-**Bước 4 — Đặt hành động theo lớp nguyên nhân.**
+**Step 4 — Target actions to the root-cause layer.**
 
-- Nếu **thiếu replica khả dụng**, ưu tiên sửa image, probe, tài nguyên request, PVC, taint/toleration hoặc lỗi scheduling theo bằng chứng.
-- Nếu **tài nguyên chạm giới hạn**, xác nhận throttling/OOM, phân biệt tăng tải hợp lệ và rò rỉ tài nguyên rồi mới cân nhắc scaling, right-sizing hoặc tối ưu ứng dụng.
-- Nếu **SLI ứng dụng xấu** trong khi Kubernetes và usage bình thường, kiểm tra dependency, đường mạng, database, cấu hình và bản phát hành.
+- If **available replicas are missing**, prioritize fixing image, probes, resource requests, PVC, taint/toleration, or scheduling errors based on evidence.
+- If **resources hit limits**, confirm throttling/OOM, distinguish legitimate traffic growth from resource leaks, and only then consider scaling, right-sizing, or application optimization.
+- If **application SLIs degrade** while Kubernetes and usage look normal, inspect dependencies, network paths, databases, configuration, and the release.
 
-Sau thay đổi, kiểm tra lại **cả ba lớp** để xác nhận trạng thái đã hồi phục và lỗi người dùng thực sự giảm.
+After making a change, re-verify **all three layers** to confirm state has recovered and user errors actually dropped.
 
-## 9. Liên hệ HPA và autoscaling
+## 9. Connection to HPA and autoscaling
 
-HPA là một controller cố gắng điều chỉnh replica để metric mục tiêu đạt ngưỡng. Đối với CPU/memory kiểu `Resource`, HPA lấy số liệu qua Resource Metrics API, thường do Metrics Server cung cấp; nó cần thông tin `requests` phù hợp khi dùng CPU `Utilization`.
+HPA is a controller that adjusts replicas so a target metric reaches its threshold. For `Resource` type CPU/memory, HPA fetches data via the Resource Metrics API, typically provided by Metrics Server; it requires proper `requests` when using CPU `Utilization`.
 
-Ví dụ một phần cấu hình HPA:
+Example partial HPA configuration:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -361,15 +361,15 @@ spec:
           averageUtilization: 70
 ```
 
-Giả sử container khai báo CPU request `200m` và sử dụng `140m`, CPU utilization của container đó là `70%` so với **request**. HPA đánh giá utilization trung bình phù hợp trên các Pod được tính đến và điều chỉnh số replica; `70` ở đây không phải 70% CPU node.
+Suppose a container declares CPU request `200m` and uses `140m`; that container's CPU utilization is `70%` relative to **request**. HPA evaluates the appropriate average utilization across counted Pods and adjusts replica count; `70` here is not 70% of node CPU.
 
-Để autoscale dựa trên RPS, độ dài queue hay một metric ứng dụng khác, cần định nghĩa metric phù hợp và cung cấp **Custom Metrics API/External Metrics API** thông qua adapter tương ứng. Prometheus tự thu thập `http_requests_total` **không tự động** khiến HPA dùng được metric này. Một metric mang ý nghĩa scaling tốt cũng không phải lúc nào đủ để xác nhận SLO; theo dõi lỗi và latency sau khi scale.
+To autoscale based on RPS, queue length, or another application metric, you need to define a suitable metric and expose **Custom Metrics API/External Metrics API** through an appropriate adapter. Prometheus collecting `http_requests_total` **does not automatically** make that metric usable by HPA. A metric that scales well is also not always enough to verify SLOs; watch errors and latency after scaling.
 
-Khi HPA tăng desired replicas nhưng Deployment không đạt available replicas, hãy kiểm tra đồng thời metric HPA/object-state và scheduling, quota, node capacity hoặc Pod startup. Đây là ví dụ điển hình của việc phải kết hợp **tài nguyên + trạng thái đối tượng + ứng dụng**.
+When HPA increases desired replicas but the Deployment does not reach available replicas, check HPA/object-state metrics alongside scheduling, quota, node capacity, or Pod startup. This is a classic case requiring **resource + object-state + application** metrics together.
 
-## 10. Cấu hình thu thập metric ứng dụng: một ví dụ
+## 10. Configuring application metric collection: an example
 
-Giả sử container `checkout` đã instrument HTTP metric và lắng nghe `/metrics` tại cổng 9090. Nếu cluster dùng **Prometheus Operator** và đã cài CRD `ServiceMonitor`, có thể khai báo Service và ServiceMonitor như sau:
+Suppose container `checkout` has instrumented HTTP metrics and listens on `/metrics` at port 9090. If the cluster uses **Prometheus Operator** and has the `ServiceMonitor` CRD installed, you can declare a Service and ServiceMonitor like this:
 
 ```yaml
 apiVersion: v1
@@ -407,19 +407,19 @@ spec:
       interval: 30s
 ```
 
-Đây là **mẫu minh họa**, không phải manifest áp dụng nguyên xi cho mọi cluster. Service chỉ chọn Pod có nhãn `app=checkout`; port và path phải khớp ứng dụng. Prometheus Operator phải được cấu hình chọn ServiceMonitor trong namespace `demo` với bộ nhãn thích hợp (ví dụ nhãn `release` ở trên), đồng thời có quyền truy cập endpoint. Nếu không dùng Prometheus Operator, phải khai báo scrape target theo cơ chế của hệ thu thập tương ứng.
+This is an **illustrative example**, not a manifest to apply verbatim to every cluster. The Service only selects Pods with label `app=checkout`; port and path must match the application. Prometheus Operator must be configured to select ServiceMonitors in namespace `demo` with the appropriate label set (such as the `release` label above), and have network/auth access to the endpoint. If not using Prometheus Operator, declare scrape targets using the mechanism of your collection system.
 
-Sau khi kết nối nguồn dữ liệu, xác nhận target ở trạng thái `UP`, kiểm tra metric `http_requests_total` có sample mới, rồi mới dựng dashboard/alert. `up == 1` chỉ xác nhận scrape target phản hồi theo cấu hình, **không bảo đảm** giao dịch ứng dụng thành công.
+After wiring up the data source, verify the target is `UP`, check that `http_requests_total` has fresh samples, and only then build dashboards/alerts. `up == 1` only confirms the scrape target responds as configured; it **does not guarantee** application transactions succeed.
 
-## 11. Thiết kế dashboard và cảnh báo có ý nghĩa
+## 11. Designing meaningful dashboards and alerts
 
-Một dashboard cho dịch vụ `checkout` nên cho phép trả lời theo thứ tự:
+A dashboard for the `checkout` service should answer questions in this order:
 
-1. **Người dùng có bị ảnh hưởng?** RPS, tỷ lệ lỗi, p95/p99 latency, giao dịch lỗi.
-2. **Kubernetes có giữ được desired state?** Desired/available replicas, rollout, restart, Pod readiness, HPA, PVC/Node conditions khi liên quan.
-3. **Nút thắt ở đâu?** CPU, working-set memory, throttling, OOM, disk/network hoặc metric dependency.
+1. **Are users impacted?** RPS, error rate, p95/p99 latency, failed transactions.
+2. **Is Kubernetes maintaining desired state?** Desired/available replicas, rollouts, restarts, Pod readiness, HPA, PVC/Node conditions when relevant.
+3. **Where is the bottleneck?** CPU, working-set memory, throttling, OOM, disk/network, or dependency metrics.
 
-Ví dụ điều kiện PromQL phát hiện replica thiếu:
+Example PromQL condition detecting missing replicas:
 
 ```promql
 (
@@ -434,27 +434,27 @@ Ví dụ điều kiện PromQL phát hiện replica thiếu:
 ) > 0
 ```
 
-Điều kiện này nên có khoảng duy trì `for` phù hợp để tránh báo động khi rollout lành mạnh làm replica chưa đủ trong chốc lát. Cảnh báo lỗi ứng dụng nên dùng tỷ lệ lỗi trong một cửa sổ thời gian đủ đại diện, kết hợp điều kiện traffic và ngưỡng SLO. Ngưỡng CPU riêng lẻ là tín hiệu điều tra hữu ích nhưng không thay thế được cảnh báo về trải nghiệm người dùng.
+This condition should have a suitable `for` duration to avoid paging during brief replica dips in healthy rollouts. Application error alerts should use error ratios over a representative time window, combined with traffic conditions and SLO thresholds. Standalone CPU thresholds are useful investigative signals, not a substitute for user-experience alerts.
 
-**Các bẫy thường gặp:**
+**Common traps:**
 
-| Bẫy | Hậu quả | Cách tránh |
+| Trap | Consequence | How to avoid |
 | --- | --- | --- |
-| Xem `CPU 80%` mà không biết mẫu số | Nhầm utilization theo request với CPU node | Ghi rõ core, request, limit và công thức |
-| Xem `Pod Running` là dịch vụ khỏe | Bỏ sót readiness và lỗi nghiệp vụ | Kết hợp available replica, success rate và latency |
-| Dùng counter như gauge | Biểu đồ cứ tăng dù lưu lượng giảm | Dùng `rate()`/`increase()` theo câu hỏi |
-| Lấy trung bình p95 của từng Pod | Phân vị tổng thể không chính xác | Gộp histogram bucket rồi tính `histogram_quantile` |
-| Dùng nhãn `request_id`/`user_id` | Cardinality bùng nổ, tốn tài nguyên | Dùng nhãn hữu hạn và route dạng khuôn mẫu |
-| Cho rằng cài Metrics Server là có dashboard lịch sử | Không có lưu trữ chuỗi thời gian lâu dài | Dùng hệ monitoring có retention phù hợp |
-| Bật metric `/metrics` nhưng không cấu hình scrape | Không có dữ liệu trong Prometheus | Kiểm tra discovery, quyền, target health và nhãn |
-| Chỉ nhìn snapshot khi container vừa restart | Bỏ sót đỉnh memory hoặc sự cố đã qua | Đối chiếu lịch sử metric, event, log và restart |
+| Reading `CPU 80%` without knowing the denominator | Confusing request utilization with node CPU | Explicitly state cores, request, limit, and formula |
+| Treating `Pod Running` as a healthy service | Missing readiness and business logic failures | Combine available replicas, success rate, and latency |
+| Using a counter like a gauge | Graph keeps climbing even when traffic drops | Use `rate()`/`increase()` as appropriate for the question |
+| Averaging per-Pod p95 values | Overall percentile is mathematically inaccurate | Aggregate histogram buckets first, then compute `histogram_quantile` |
+| Using `request_id`/`user_id` labels | Cardinality explosion, high resource cost | Use bounded labels and templated routes |
+| Assuming Metrics Server gives Grafana historical dashboards | No long-term time-series storage | Use a monitoring system with proper retention |
+| Exposing `/metrics` without configuring scraping | No data in Prometheus | Check discovery, permissions, target health, and labels |
+| Looking only at a snapshot right after container restart | Missing memory peaks or past incidents | Correlate metric history, events, logs, and restarts |
 
-## 12. Ghi nhớ khi vận hành
+## 12. Operational takeaways
 
-Đặt đúng câu hỏi để chọn đúng metric:
+Ask the right question to choose the right metric:
 
-- **"Pod này đang dùng bao nhiêu CPU, memory?"** → Metric **tài nguyên**, xem `kubectl top` hoặc kubelet/cAdvisor qua Prometheus.
-- **"Deployment muốn bốn replica, vì sao chỉ hai replica khả dụng?"** → Metric **trạng thái đối tượng**, kết hợp `kubectl describe`, events và log.
-- **"Người dùng gọi API có chậm hoặc lỗi không?"** → Metric **ứng dụng**, theo dõi RPS, 5xx, p95/p99 và tín hiệu nghiệp vụ.
+- **"How much CPU and memory is this Pod currently using?"** → **Resource** metrics, via `kubectl top` or kubelet/cAdvisor in Prometheus.
+- **"The Deployment wants four replicas; why are only two available?"** → **Object-state** metrics, combined with `kubectl describe`, events, and logs.
+- **"Are users experiencing slow or failing API calls?"** → **Application** metrics, tracking RPS, 5xx, p95/p99, and business signals.
 
-Trong triển khai, cập nhật, giám sát và khắc phục sự cố workload, ba nhóm metric tạo thành bức tranh nhất quán: **tài nguyên** cho biết chi phí và áp lực thực tế, **trạng thái đối tượng** cho biết Kubernetes đang điều hòa đến đâu, còn **ứng dụng** cho biết kết quả mà người dùng nhận được. Quyết định scale, rollback hay sửa cấu hình an toàn cần dựa trên mối liên hệ của cả ba, cùng logs, traces và events khi cần tìm nguyên nhân.
+When deploying, updating, monitoring, and troubleshooting workloads, the three metric groups form a coherent picture: **resource** metrics show cost and actual pressure, **object-state** metrics show how far Kubernetes reconciliation has progressed, and **application** metrics show the outcome users receive. Safe decisions to scale, rollback, or adjust configuration must rest on the relationship among all three, together with logs, traces, and events when pinpointing root cause.

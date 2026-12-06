@@ -1,42 +1,42 @@
-# Giới hạn proxy endpoint, URL reader và địa chỉ đích được phép
+# Restricting Proxy Endpoints, URL Readers, and Permitted Destinations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích rủi ro SSRF khi backend nhận URL hoặc chuyển tiếp request ra ngoài.
-- Khai báo proxy endpoint với upstream target cố định.
-- Giới hạn HTTP methods, request headers và credentials được chuyển tiếp qua proxy.
-- Hiểu sự khác nhau giữa các chế độ credentials của proxy.
-- Cấu hình backend.reading.allow để giới hạn host và path được phép đọc.
-- Phân biệt host thuộc integration đã cấu hình với host cần allowlist tường minh.
-- Bảo vệ URL Reader khỏi redirect chain dẫn tới địa chỉ ngoài allowlist.
-- Kết hợp allowlist ở ứng dụng với network egress policy.
-- Kiểm thử proxy và URL Reader bằng các trường hợp được phép, bị từ chối và chuyển hướng.
+- Explain SSRF risks when the backend accepts URLs or forwards outbound requests.
+- Declare proxy endpoints with fixed upstream targets.
+- Restrict HTTP methods, request headers, and credentials forwarded through the proxy.
+- Understand the differences among proxy credential modes.
+- Configure `backend.reading.allow` to restrict permitted hosts and paths for reading.
+- Distinguish hosts belonging to configured integrations from hosts requiring an explicit allowlist.
+- Protect the URL Reader from redirect chains leading to destinations outside the allowlist.
+- Combine application-layer allowlists with network egress policies.
+- Test the proxy and URL Reader with allowed, denied, and redirect cases.
 
-## 1. Vì sao cần giới hạn địa chỉ đích?
+## 1. Why Restrict Target Destinations?
 
-Backstage backend thường phải gọi các hệ thống khác: Git provider, hệ thống CI/CD, dịch vụ triển khai, tài liệu nội bộ hoặc API của cloud provider. Hai cơ chế phổ biến thực hiện các request này là:
+The Backstage backend routinely calls external systems: Git providers, CI/CD systems, deployment services, internal documentation, or cloud provider APIs. Two common mechanisms performing these requests are:
 
-- **Proxy backend:** cho frontend gọi API bên ngoài thông qua một route của Backstage.
-- **UrlReaderService:** cho backend plugin đọc file hoặc cây thư mục từ URL, thường là nội dung repository được Catalog và TechDocs sử dụng.
+- **Proxy backend:** enables the frontend to call external APIs through a Backstage route.
+- **UrlReaderService:** enables backend plugins to read files or directory trees from URLs, typically repository content used by Catalog and TechDocs.
 
-Nếu đích đến có thể bị điều khiển bởi request hoặc dữ liệu do người dùng đăng ký, backend có thể trở thành một điểm trung gian để truy cập dịch vụ nội bộ. Đây là nhóm rủi ro Server-Side Request Forgery (SSRF).
+If the destination can be controlled by a request or user-registered data, the backend can become an intermediary for reaching internal services. This is the Server-Side Request Forgery (SSRF) risk category.
 
-Ví dụ, một người dùng đăng ký URL trỏ tới một dịch vụ có thể truy cập từ mạng backend. Nếu UrlReader hoặc proxy fetch URL đó bằng quyền mạng của Backstage, request có thể chạm tới API quản trị, database gateway hoặc metadata endpoint của cloud provider.
+For instance, a user registers a URL pointing to a service reachable from the backend's network. If UrlReader or the proxy fetches that URL using Backstage's network privileges, the request could reach administrative APIs, database gateways, or cloud provider metadata endpoints.
 
-Với **DEVOPS_BACKSTAGE**, proxy có thể phục vụ API deployment hoặc CI/CD, còn UrlReader có thể lấy catalog-info.yaml, TechDocs và các file cấu hình từ SCM. Mỗi luồng cần có danh sách đích được phép và giới hạn rõ ràng về phương thức, đường dẫn và credentials.
+In **DEVOPS_BACKSTAGE**, the proxy may serve deployment or CI/CD APIs, while UrlReader fetches `catalog-info.yaml`, TechDocs, and configuration files from SCM. Each flow requires an explicit allowlist of destinations and clear restrictions on methods, paths, and credentials.
 
-## 2. Hai cơ chế allowlist có phạm vi khác nhau
+## 2. Two Allowlist Mechanisms with Distinct Scopes
 
-| Cơ chế | Cấu hình | Giới hạn | Nơi sử dụng |
+| Mechanism | Configuration | Restricts | Where used |
 | --- | --- | --- | --- |
-| Proxy endpoints | proxy.endpoints | Route proxy và upstream target đã khai báo | Frontend gọi API bên ngoài qua Backstage |
-| URL Reader | backend.reading.allow | Host và path được phép đọc | Backend đọc nội dung từ URL |
+| Proxy endpoints | `proxy.endpoints` | Declared proxy routes and upstream targets | Frontend calling external APIs through Backstage |
+| URL Reader | `backend.reading.allow` | Hosts and paths allowed to be read | Backend reading content from URLs |
 
-backend.reading.allow không phải allowlist chung cho mọi HTTP request trong Backstage. Nó kiểm soát UrlReader. Proxy backend có danh sách endpoint và target riêng trong proxy.endpoints.
+`backend.reading.allow` is not a universal allowlist for all HTTP requests in Backstage. It controls `UrlReader`. The proxy backend maintains its own list of endpoints and targets under `proxy.endpoints`.
 
-Không nên tạo một endpoint proxy chung nhận targetUrl từ query string hoặc request body. Hãy khai báo từng upstream cụ thể trong cấu hình để người dùng chỉ có thể gọi những đích mà operator đã duyệt.
+Do not build a generic proxy endpoint that accepts `targetUrl` from a query string or request body. Declare each specific upstream in configuration so users can call only operator-approved destinations.
 
 ~~~mermaid
 flowchart TD
@@ -53,11 +53,11 @@ flowchart TD
     R_ALLOW -. blocked .-> INTERNAL
 ~~~
 
-## 3. Khai báo proxy endpoint với target cố định
+## 3. Declaring Proxy Endpoints with Fixed Targets
 
-Proxy plugin được cấu hình dưới root key proxy trong app-config.yaml. Mỗi key trong proxy.endpoints tạo một route bên dưới prefix mà proxy plugin được mount. Với backend mặc định, route thường có dạng /api/proxy/<endpoint>.
+The Proxy plugin is configured under the root `proxy` key in `app-config.yaml`. Each key in `proxy.endpoints` creates a route under the prefix where the proxy plugin is mounted. With the default backend, routes typically take the form `/api/proxy/<endpoint>`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 proxy:
@@ -72,41 +72,41 @@ proxy:
       changeOrigin: true
 ~~~
 
-Frontend có thể gọi:
+The frontend can call:
 
 ~~~ts
 const response = await fetch('/api/proxy/deployment-read/v1/services/orders-api');
 ~~~
 
-Proxy chuyển request tới upstream đã khai báo. Phần path phía sau route có thể được chuyển tiếp theo quy tắc rewrite mặc định hoặc theo pathRewrite được cấu hình.
+The proxy forwards the request to the declared upstream. The path suffix after the route may be forwarded according to default rewrite rules or configured `pathRewrite`.
 
-Trong ví dụ, target được cố định là deployments-api.internal.example. Frontend không thể thay target sang host tùy ý bằng cách truyền một URL mới. Tuy nhiên, phần suffix sau route proxy vẫn có thể được chuyển tiếp tới upstream theo path rewrite. Target cố định không tự tạo path allowlist: nếu upstream có nhiều API, caller có thể thử các path khác trong phạm vi được expose.
+In the example, `target` is fixed to `deployments-api.internal.example`. The frontend cannot swap the target to an arbitrary host by supplying a new URL. However, the suffix after the proxy route is still forwarded to the upstream via path rewriting. A fixed target does not automatically create a path allowlist: if the upstream exposes multiple APIs, callers could probe other paths within the exposed scope.
 
-Nếu chỉ muốn công bố một số thao tác, hãy tạo endpoint riêng cho từng API function hoặc dùng backend plugin để ánh xạ route cố định sang request upstream đã kiểm tra. Không dựa vào allowedMethods để giới hạn path vì thuộc tính này chỉ giới hạn HTTP verb. Upstream vẫn cần authorization cho từng tài nguyên và hành động.
+If only specific operations should be exposed, create dedicated endpoints per API function or implement a backend plugin that maps fixed routes to validated upstream requests. Do not rely on `allowedMethods` to restrict paths, as that property only restricts HTTP verbs. The upstream must still enforce authorization per resource and action.
 
-### 3.1. Không nhận target từ input người dùng
+### 3.1. Do Not Accept Targets from User Input
 
-Không thiết kế endpoint theo kiểu:
+Do not design endpoints like:
 
 ~~~text
 /api/proxy?target=https://some-host.example
 ~~~
 
-Hoặc tạo một route backend tự fetch URL lấy từ query parameter, entity annotation hay form Scaffolder mà không có validation và allowlist độc lập.
+Nor create a backend route that fetches URLs taken from query parameters, entity annotations, or Scaffolder forms without independent validation and an allowlist.
 
-Nếu người dùng có thể chọn URL, họ có thể thử:
+If users can choose URLs, they may attempt to reach:
 
-- localhost hoặc loopback address.
-- Địa chỉ private network của tổ chức.
-- Cloud instance metadata endpoint.
-- Kubernetes API hoặc service quản trị nội bộ.
-- Host hợp lệ nhưng có redirect tới một địa chỉ nhạy cảm.
+- `localhost` or loopback addresses.
+- Organization private network addresses.
+- Cloud instance metadata endpoints.
+- Kubernetes API or internal admin services.
+- A valid host that redirects to a sensitive address.
 
-Hãy ánh xạ lựa chọn nghiệp vụ thành một tập target đã cấu hình. Ví dụ environment=staging và environment=production chỉ được chọn giữa hai endpoint đã duyệt trong cấu hình; không cho phép client gửi hostname hoặc scheme tùy ý.
+Map business choices onto a fixed set of configured targets. For example, `environment=staging` and `environment=production` select strictly between two approved endpoints in configuration; never allow clients to supply arbitrary hostnames or schemes.
 
-### 3.2. Giới hạn HTTP methods
+### 3.2. Restricting HTTP Methods
 
-Proxy endpoint có thể giới hạn method được chuyển tiếp bằng allowedMethods:
+Proxy endpoints can restrict forwarded methods via `allowedMethods`:
 
 ~~~yaml
 proxy:
@@ -118,13 +118,13 @@ proxy:
         - GET
 ~~~
 
-Nếu frontend chỉ cần đọc trạng thái, chỉ cho phép GET. Không mở POST, PUT, PATCH hoặc DELETE khi chức năng không cần chúng.
+If the frontend only reads status, allow `GET` only. Do not enable `POST`, `PUT`, `PATCH`, or `DELETE` when the feature does not need them.
 
-Nếu endpoint thực sự cần thao tác ghi, hãy khai báo đúng tập method cần thiết và kiểm tra authorization ở upstream hoặc trong một backend plugin chuyên biệt. Việc cho phép method ở proxy chỉ giới hạn HTTP verb; nó không tự xác minh người dùng có quyền restart, deploy hoặc xóa workload nào.
+If an endpoint genuinely requires write operations, declare only the needed methods and enforce authorization at the upstream or inside a dedicated backend plugin. Allowing a method at the proxy only restricts HTTP verbs; it does not verify whether a user has permission to restart, deploy, or delete any workload.
 
-### 3.3. Giới hạn request và response headers
+### 3.3. Restricting Request and Response Headers
 
-Proxy chỉ chuyển tiếp một tập header an toàn mặc định. Muốn chuyển tiếp header khác, chẳng hạn Authorization, cần khai báo rõ trong allowedHeaders.
+The proxy forwards a safe default set of headers. To forward additional headers, such as `Authorization`, declare them explicitly in `allowedHeaders`.
 
 ~~~yaml
 proxy:
@@ -139,28 +139,28 @@ proxy:
         - Content-Type
 ~~~
 
-Không thêm các header nhạy cảm vào danh sách nếu upstream không cần:
+Do not add sensitive headers to the list if the upstream does not need them:
 
-- Cookie
-- X-Auth-Request-User
-- Authorization
-- Header nội bộ mang identity hoặc session của reverse proxy
+- `Cookie`
+- `X-Auth-Request-User`
+- `Authorization`
+- Internal reverse-proxy headers carrying identity or session info
 
-allowedHeaders áp dụng cho header gửi tới upstream và header trả về frontend. Hãy chỉ cho phép các header cần thiết ở cả hai chiều, tránh vô tình chuyển tiếp dữ liệu xác thực hoặc thông tin nội bộ.
+`allowedHeaders` applies to headers sent upstream and headers returned to the frontend. Allow only headers required in both directions to avoid inadvertently forwarding authentication data or internal metadata.
 
-## 4. Hiểu credentials policy của proxy
+## 4. Understanding Proxy Credentials Policy
 
-Proxy endpoint có thuộc tính credentials với ba lựa chọn:
+Proxy endpoints have a `credentials` property with three options:
 
-| Giá trị | Yêu cầu | Có chuyển Backstage credentials tới upstream? |
+| Value | Requirement | Forwards Backstage credentials upstream? |
 | --- | --- | --- |
-| require | Caller phải có user hoặc service credentials | Không |
-| forward | Caller phải có user hoặc service credentials | Có |
-| dangerously-allow-unauthenticated | Không yêu cầu Backstage credentials | Không, trừ trường hợp cho phép chuyển tiếp Authorization |
+| `require` | Caller must have user or service credentials | No |
+| `forward` | Caller must have user or service credentials | Yes |
+| `dangerously-allow-unauthenticated` | Does not require Backstage credentials | No, unless `Authorization` forwarding is enabled |
 
-Nếu không khai báo, proxy dùng require.
+If omitted, the proxy defaults to `require`.
 
-### 4.1. Ưu tiên require
+### 4.1. Prefer `require`
 
 ~~~yaml
 proxy:
@@ -172,11 +172,11 @@ proxy:
         - GET
 ~~~
 
-require xác nhận caller có Backstage user hoặc service credentials. Proxy không gửi các credentials này tới upstream. Đây thường là lựa chọn phù hợp khi proxy route cần được bảo vệ bởi authentication của Backstage, còn upstream dùng một cơ chế xác thực riêng.
+`require` verifies that the caller holds Backstage user or service credentials. The proxy does not send those credentials upstream. This is usually the right choice when the proxy route must be protected by Backstage authentication while the upstream uses its own authentication mechanism.
 
-Lưu ý: require chỉ kiểm tra request có credentials phù hợp. Nó không thay thế permission policy cho từng service, project hoặc hành động.
+Note: `require` only checks that the request carries valid credentials. It does not replace permission policies for individual services, projects, or actions.
 
-### 4.2. Chỉ dùng forward khi upstream hiểu Backstage credentials
+### 4.2. Use `forward` Only When the Upstream Understands Backstage Credentials
 
 ~~~yaml
 proxy:
@@ -188,11 +188,11 @@ proxy:
         - GET
 ~~~
 
-forward yêu cầu caller đã xác thực và chuyển Backstage credentials tới upstream. Chỉ dùng khi upstream thực sự biết cách xác minh và diễn giải token của Backstage.
+`forward` requires an authenticated caller and forwards Backstage credentials upstream. Use this only when the upstream actually knows how to verify and interpret Backstage tokens.
 
-Không dùng forward để thay thế OAuth token của GitHub, GitLab hoặc cloud provider. Backstage token không tự động trở thành token của hệ thống bên ngoài.
+Do not use `forward` to substitute for GitHub, GitLab, or cloud provider OAuth tokens. A Backstage token does not automatically become a token for external systems.
 
-### 4.3. Hạn chế dangerously-allow-unauthenticated
+### 4.3. Restrict `dangerously-allow-unauthenticated`
 
 ~~~yaml
 proxy:
@@ -204,15 +204,15 @@ proxy:
         - GET
 ~~~
 
-Lựa chọn này bỏ yêu cầu Backstage credentials cho route. Chỉ sử dụng với dữ liệu thực sự công khai, không có thao tác nhạy cảm và không cần bảo vệ theo user identity.
+This option removes the Backstage credential requirement for the route. Use it only for truly public data with no sensitive operations and no need for user-identity protection.
 
-Nếu cấu hình allowedHeaders: ['Authorization'], Backstage token do caller gửi có thể được chuyển tiếp tới upstream. Vì vậy, không bật header này cho route công khai nếu không có lý do rõ ràng.
+If `allowedHeaders: ['Authorization']` is configured, a caller-supplied Backstage token could be forwarded upstream. Therefore, do not enable this header on unauthenticated routes without a clear reason.
 
-**Cảnh báo quan trọng:** nếu backend.auth.dangerouslyDisableDefaultAuthPolicy: true, thuộc tính credentials của proxy không còn tác dụng; proxy sẽ hành xử như thể mọi endpoint dùng dangerously-allow-unauthenticated. Không dùng cấu hình này trong production để xử lý nhanh lỗi authentication. [Proxying](https://backstage.io/docs/plugins/proxying/)
+**Important warning:** if `backend.auth.dangerouslyDisableDefaultAuthPolicy: true` is set, the proxy `credentials` property loses effect; the proxy behaves as if every endpoint uses `dangerously-allow-unauthenticated`. Never use this setting in production as a quick fix for authentication errors. [Proxying](https://backstage.io/docs/plugins/proxying/)
 
-## 5. Cẩn thận khi inject secret vào proxy headers
+## 5. Be Careful When Injecting Secrets into Proxy Headers
 
-Proxy hỗ trợ khai báo header cố định từ cấu hình:
+The proxy supports declaring static headers from configuration:
 
 ~~~yaml
 proxy:
@@ -226,32 +226,32 @@ proxy:
         Authorization: Token token=${PAGERDUTY_TOKEN}
 ~~~
 
-Secret được inject vào request gửi tới upstream. Khi một người dùng có thể gọi route này, họ có thể khiến Backstage sử dụng credential đã inject để thực hiện request.
+The secret is injected into requests sent to the upstream. Anyone allowed to call this route can cause Backstage to use the injected credential to make upstream requests.
 
-Điều đó có nghĩa:
+This means:
 
-- Caller không cần biết secret để sử dụng quyền mà secret đại diện.
-- Nếu upstream cho phép thao tác ghi, người dùng có thể thực hiện thao tác đó qua proxy.
-- Nếu route chuyển tiếp nhiều path, người dùng có thể gọi nhiều chức năng của upstream bằng cùng credential.
+- Callers do not need to know the secret to exercise the privileges the secret represents.
+- If the upstream allows write operations, users could perform them through the proxy.
+- If the route forwards multiple paths, users can invoke multiple upstream functions using the same credential.
 
-Vì vậy:
+Therefore:
 
-1. Dùng token có scope tối thiểu.
-2. Giới hạn method bằng allowedMethods.
-3. Chỉ expose các path upstream cần thiết.
-4. Không dùng token quản trị hoặc token có quyền rộng.
-5. Không ghi secret vào log hoặc trả secret về frontend.
-6. Với thao tác nhạy cảm, tạo backend plugin riêng để xác thực user, kiểm tra permission và ánh xạ từng hành động sang API upstream.
+1. Use minimally scoped tokens.
+2. Restrict methods via `allowedMethods`.
+3. Expose only required upstream paths.
+4. Do not use admin tokens or broadly privileged tokens.
+5. Never log secrets or return them to the frontend.
+6. For sensitive operations, build a dedicated backend plugin that authenticates the user, checks permissions, and maps individual actions to upstream APIs.
 
-Backstage Threat Model khuyến nghị tránh inject authentication headers vào proxy nếu có thể. Nếu vẫn cần, hãy giới hạn tối đa phương thức và quyền của token. [Threat Model — Proxy](https://backstage.io/docs/next/overview/threat-model/)
+The Backstage Threat Model recommends avoiding injecting authentication headers into the proxy whenever possible. If still necessary, strictly minimize allowed methods and token scopes. [Threat Model — Proxy](https://backstage.io/docs/next/overview/threat-model/)
 
-## 6. Giới hạn host và path bằng backend.reading.allow
+## 6. Restricting Hosts and Paths with `backend.reading.allow`
 
-UrlReaderService cho phép backend plugin đọc file hoặc thư mục từ các URL. Các integration như GitHub, GitLab và Bitbucket có reader riêng, có thể dùng thông tin xác thực integration đã cấu hình.
+`UrlReaderService` enables backend plugins to read files or directories from URLs. Integrations such as GitHub, GitLab, and Bitbucket provide dedicated readers that can use configured integration credentials.
 
-Đối với các host ngoài integration points thông thường, operator cần khai báo trong backend.reading.allow.
+For hosts outside standard integration points, operators must declare entries in `backend.reading.allow`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 backend:
@@ -266,16 +266,16 @@ backend:
           - /public/
 ~~~
 
-Mỗi entry có:
+Each entry contains:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| host | Hostname chính xác hoặc wildcard subdomain được phép |
-| paths | Danh sách path được phép; nếu bỏ qua, mọi path trên host đó được cho phép |
+| `host` | Exact hostname or permitted wildcard subdomain |
+| `paths` | List of permitted paths; if omitted, all paths on that host are allowed |
 
-Host wildcard như *.trusted-docs.example.org mở rộng phạm vi tới các subdomain phù hợp. Không dùng wildcard rộng nếu chỉ cần một hostname cụ thể. Path restriction giúp thu hẹp vùng dữ liệu UrlReader có thể truy cập trên host đó.
+Wildcard hosts such as `*.trusted-docs.example.org` broaden scope to matching subdomains. Avoid broad wildcards when only a specific hostname is needed. Path restrictions narrow the area of data UrlReader can access on that host.
 
-Ví dụ chỉ cần đọc Catalog descriptors ở một repository:
+Example when reading only Catalog descriptors from one repository:
 
 ~~~yaml
 backend:
@@ -286,11 +286,11 @@ backend:
           - /platform/catalog-descriptors/
 ~~~
 
-Không thêm *, toàn bộ domain công cộng hoặc một domain do người dùng tự kiểm soát chỉ để làm cho import URL hoạt động. Allowlist là quyết định tin cậy của operator: Backstage backend được phép đọc dữ liệu từ những đích này thay mặt người dùng.
+Do not add `*`, entire public domains, or user-controlled domains just to make URL imports work. The allowlist is an operator trust decision: the Backstage backend is permitted to read data from these destinations on users' behalf.
 
-## 7. Dùng UrlReaderService trong backend plugin
+## 7. Using UrlReaderService in a Backend Plugin
 
-Backend plugin nhận UrlReader qua dependency injection:
+Backend plugins receive `UrlReader` via dependency injection:
 
 ~~~ts
 import {
@@ -311,20 +311,20 @@ export const repositoryDocsPlugin = createBackendPlugin({
         );
 
         const content = await response.buffer();
-        // Parse và xử lý nội dung sau khi reader đã kiểm tra URL.
+        // Parse and process content after the reader has validated the URL.
       },
     });
   },
 });
 ~~~
 
-Hãy dùng coreServices.urlReader thay cho một fetch() tùy ý khi chức năng cần đọc nội dung URL theo cơ chế integration và allowlist của Backstage. Nếu viết custom URL reader, cần triển khai cùng mức kiểm soát host/path và các biện pháp bảo vệ tương đương.
+Use `coreServices.urlReader` instead of an arbitrary `fetch()` whenever a feature needs to read URL content subject to Backstage's integrations and allowlists. If implementing a custom URL reader, enforce the same level of host/path checks and equivalent safeguards.
 
-### 7.1. URL Reader hoạt động bằng service context
+### 7.1. URL Reader Operates in a Service Context
 
-UrlReader không tự áp dụng Backstage Permission Framework hoặc quyền truy cập cá nhân của người dùng.
+`UrlReader` does not automatically apply the Backstage Permission Framework or per-user access rights.
 
-Ví dụ Catalog descriptor có thể dùng placeholder:
+For example, a Catalog descriptor can use placeholders:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -339,73 +339,73 @@ spec:
     $text: https://git.example.internal/platform/private-api/openapi.yaml
 ~~~
 
-Khi Catalog xử lý placeholder, backend đọc file bằng quyền của integration/service đã cấu hình. Một người dùng có thể gián tiếp đưa nội dung đó vào Catalog dù bản thân họ không có quyền đọc repository trên Git provider.
+When the Catalog processes the placeholder, the backend reads the file using the configured integration/service privileges. A user could indirectly bring that content into the Catalog even if they themselves lack read access to that repository on the Git provider.
 
-Nếu yêu cầu bảo mật là mỗi người dùng chỉ được đọc tài liệu mà chính họ có quyền truy cập, không dựa vào UrlReader service context để thực hiện kiểm soát đó. Hãy dùng resolver hoặc backend flow có authorization theo user, hoặc disable/replace placeholder resolvers có thể đọc dữ liệu vượt quá quyền người dùng.
+If security policy requires each user to read only documents they personally have access to, do not rely on the UrlReader service context to enforce that control. Use resolvers or backend flows with per-user authorization, or disable/replace placeholder resolvers capable of reading data beyond the user's privileges.
 
-## 8. Phòng chống SSRF ở nhiều lớp
+## 8. Defense in Depth Against SSRF
 
-Allowlist ứng dụng là một lớp bảo vệ. Với Backstage production, cần kết hợp kiểm soát ở network và hạ tầng.
+Application allowlists are one layer of defense. For production Backstage, combine them with network and infrastructure controls.
 
-### 8.1. Giữ allowlist nhỏ
+### 8.1. Keep the Allowlist Small
 
-- Chỉ thêm hostname thực sự cần cho Catalog, TechDocs và plugin.
-- Ưu tiên hostname cụ thể thay vì wildcard nhiều cấp.
-- Giới hạn paths theo repository hoặc API prefix.
-- Không cho phép cloud metadata endpoints hoặc host chứa thông tin quản trị.
-- Xóa entry không còn được sử dụng.
+- Add only hostnames genuinely needed for Catalog, TechDocs, and plugins.
+- Prefer exact hostnames over multi-level wildcards.
+- Restrict `paths` to specific repositories or API prefixes.
+- Never allow cloud metadata endpoints or hosts containing administrative interfaces.
+- Remove entries that are no longer used.
 
-### 8.2. Kiểm soát network egress
+### 8.2. Control Network Egress
 
-Network policy hoặc firewall egress nên chặn Backstage truy cập các địa chỉ và port nhạy cảm không phục vụ nghiệp vụ:
+Network policies or egress firewalls should block Backstage from reaching sensitive addresses and ports not serving business needs:
 
-- Loopback và link-local ranges.
+- Loopback and link-local ranges.
 - Cloud instance metadata endpoints.
 - Database management ports.
-- Kubernetes control plane hoặc service account endpoints không cần thiết.
-- Admin interfaces và internal control APIs.
-- Private network segments không nằm trong danh sách tích hợp.
+- Unnecessary Kubernetes control plane or service account endpoints.
+- Admin interfaces and internal control APIs.
+- Private network segments outside the approved integration list.
 
-Nếu Backstage cần đọc SCM hoặc gọi API nội bộ, chỉ mở kết nối tới các endpoint đã được duyệt. Kiểm soát egress giúp giảm tác động khi một URL reader, plugin hoặc cấu hình bị lợi dụng.
+If Backstage needs to read SCM or call internal APIs, open connections strictly to approved endpoints. Egress controls limit impact if a URL reader, plugin, or configuration is abused.
 
-### 8.3. Chú ý redirect chain
+### 8.3. Beware of Redirect Chains
 
-Một URL ban đầu hợp lệ có thể trả HTTP redirect sang host khác. Nếu không kiểm tra từng redirect destination, attacker có thể lợi dụng host được allowlist để chuyển request tới địa chỉ nội bộ không được phép.
+An initially valid URL may return an HTTP redirect to another host. Without checking every redirect destination, an attacker can exploit an allowlisted host to bounce requests to disallowed internal addresses.
 
-Vào ngày 21-01-2026, Backstage công bố advisory GHSA-q2x5-4xjx-c6p9: FetchUrlReader trong một số phiên bản @backstage/backend-defaults tự động theo redirect, khiến redirect có thể vượt qua backend.reading.allow. Các phiên bản đã sửa được công bố gồm:
+On 21-01-2026, Backstage published advisory `GHSA-q2x5-4xjx-c6p9`: `FetchUrlReader` in certain versions of `@backstage/backend-defaults` automatically followed redirects, allowing redirects to bypass `backend.reading.allow`. Patched versions announced include:
 
-| Nhánh package | Phiên bản đã sửa |
+| Package branch | Patched version |
 | --- | --- |
 | 0.12.x | 0.12.2 |
 | 0.13.x | 0.13.2 |
 | 0.14.x | 0.14.1 |
-| 0.15.x | 0.15.0 trở lên |
+| 0.15.x | 0.15.0 or higher |
 
-Backstage v1.47.0 cũng ghi nhận thay đổi để coreServices.urlReader kiểm tra redirect chain theo allowlist. Mỗi destination trong chuỗi redirect phải được cho phép. Khi nâng cấp, hãy kiểm tra phiên bản thực tế của @backstage/backend-defaults trong lockfile và dùng bản đã vá phù hợp với release train đang triển khai.
+Backstage v1.47.0 also noted changes so `coreServices.urlReader` validates redirect chains against the allowlist. Every destination in the redirect chain must be permitted. When upgrading, check the actual resolved version of `@backstage/backend-defaults` in the lockfile and use a patched version matching the deployed release train.
 
-Trong thời gian xử lý nâng cấp:
+While handling upgrades:
 
-- Chỉ allowlist host do tổ chức kiểm soát và không có open redirect.
-- Chặn egress tới internal sensitive endpoints bằng network policy.
-- Kiểm tra các redirect của domain được phép.
+- Allowlist only organization-controlled hosts free of open redirects.
+- Block egress to sensitive internal endpoints via network policy.
+- Inspect redirects on permitted domains.
 
-Không dựa vào việc URL ban đầu nằm trong allowlist để kết luận toàn bộ redirect chain an toàn. [GHSA-q2x5-4xjx-c6p9](https://github.com/backstage/backstage/security/advisories/GHSA-q2x5-4xjx-c6p9) · [Backstage v1.47.0 Release Notes](https://backstage.io/docs/releases/v1.47.0/)
+Do not assume an entire redirect chain is safe simply because the initial URL is in the allowlist. [GHSA-q2x5-4xjx-c6p9](https://github.com/backstage/backstage/security/advisories/GHSA-q2x5-4xjx-c6p9) · [Backstage v1.47.0 Release Notes](https://backstage.io/docs/releases/v1.47.0/)
 
-## 9. Viết custom URL reader an toàn
+## 9. Writing a Secure Custom URL Reader
 
-Một số tổ chức cần đọc tài liệu từ hệ thống nội bộ không có integration reader sẵn. Backstage cho phép cung cấp custom UrlReaderService qua service factory.
+Some organizations need to read documentation from internal systems lacking a built-in integration reader. Backstage allows providing a custom `UrlReaderService` via a service factory.
 
-Custom reader cần:
+A custom reader must:
 
-1. Kiểm tra protocol, hostname, port và path trước khi gửi request.
-2. Chỉ chấp nhận host được cấu hình hoặc do operator kiểm soát.
-3. Kiểm tra mọi redirect destination, không chỉ URL ban đầu.
-4. Không cho phép URL trỏ tới loopback, metadata hoặc internal admin endpoint.
-5. Áp dụng timeout, giới hạn kích thước response và xử lý lỗi.
-6. Không chuyển credentials của integration sang một host khác ngoài ý muốn.
-7. Dùng network egress policy như lớp bảo vệ bổ sung.
+1. Validate protocol, hostname, port, and path before sending requests.
+2. Accept only configured or operator-controlled hosts.
+3. Validate every redirect destination, not just the initial URL.
+4. Reject URLs targeting loopback, metadata, or internal admin endpoints.
+5. Enforce timeouts, response size limits, and error handling.
+6. Never leak integration credentials to an unintended host.
+7. Pair with network egress policies as an additional defense layer.
 
-Ví dụ predicate đơn giản cho reader chỉ phục vụ một hostname:
+Simple predicate example for a reader serving a single hostname:
 
 ~~~ts
 const predicate = (url: URL) =>
@@ -414,146 +414,146 @@ const predicate = (url: URL) =>
   (url.port === '' || url.port === '443');
 ~~~
 
-Predicate này chỉ minh họa việc kiểm tra host/protocol. Implementation đầy đủ vẫn cần xác thực path, redirect, response size và các yêu cầu riêng của hệ thống tài liệu. Không xem một predicate hostname là giải pháp SSRF hoàn chỉnh.
+This predicate illustrates only host/protocol checking. A complete implementation still needs validation of paths, redirects, response sizes, and documentation-system-specific requirements. Do not treat a hostname predicate as a complete SSRF solution.
 
-## 10. Kiểm tra proxy endpoint và URL Reader
+## 10. Testing Proxy Endpoints and URL Reader
 
-Nên kiểm thử cấu hình và hành vi thực tế, không chỉ xác nhận Backstage khởi động thành công.
+Test actual runtime configuration and behavior, not merely that Backstage boots successfully.
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Gọi proxy route đã khai báo bằng user token | Được xử lý theo credentials policy |
-| Gọi proxy route require không có credentials | Bị từ chối |
-| Gửi method không nằm trong allowedMethods | Bị proxy từ chối |
-| Gửi header không nằm trong allowlist | Header không được chuyển tiếp |
-| Gọi endpoint có target cố định với path hợp lệ | Request tới đúng upstream |
-| Thử truyền URL đích mới qua query/body | Không thể thay đổi upstream target |
-| URL Reader đọc host và path được phép | Thành công |
-| URL Reader đọc hostname không được allowlist | Bị từ chối |
-| URL Reader đọc path ngoài phạm vi | Bị từ chối |
-| URL ban đầu hợp lệ nhưng redirect tới host không được phép | Redirect bị chặn |
-| Catalog placeholder đọc repository private | Chỉ hoạt động theo service/integration context đã cấu hình |
-| Network egress tới metadata endpoint | Bị firewall/network policy chặn |
+| Call declared proxy route with user token | Processed according to credentials policy |
+| Call `require` proxy route without credentials | Rejected |
+| Send method not in `allowedMethods` | Rejected by proxy |
+| Send header not in allowlist | Header is not forwarded |
+| Call endpoint with fixed target and valid path | Request reaches expected upstream |
+| Attempt passing new target URL via query/body | Cannot alter upstream target |
+| URL Reader reads permitted host and path | Succeeds |
+| URL Reader reads non-allowlisted hostname | Rejected |
+| URL Reader reads out-of-scope path | Rejected |
+| Initial URL valid but redirects to disallowed host | Redirect is blocked |
+| Catalog placeholder reads private repository | Works only within configured service/integration context |
+| Network egress to metadata endpoint | Blocked by firewall/network policy |
 
-### 10.1. Kiểm tra cấu hình proxy
+### 10.1. Auditing Proxy Configuration
 
-Với mỗi proxy endpoint, ghi nhận:
+For each proxy endpoint, document:
 
-- Route public mà frontend gọi.
-- Upstream target và port.
-- HTTP methods cần thiết.
-- Request/response headers được phép.
+- Public route called by the frontend.
+- Upstream target and port.
+- Required HTTP methods.
+- Permitted request/response headers.
 - Credentials policy.
-- Secret được inject (nếu có), owner và scope.
-- Người chịu trách nhiệm duyệt thay đổi cấu hình.
+- Injected secret (if any), owner, and scope.
+- Person responsible for approving configuration changes.
 
-### 10.2. Kiểm tra URL Reader
+### 10.2. Auditing URL Reader
 
-Với mỗi allowlist entry, ghi nhận:
+For each allowlist entry, document:
 
-- Hostname và chủ sở hữu.
-- Integration hoặc plugin sử dụng host đó.
-- Path prefix cần đọc.
-- Loại dữ liệu có thể truy cập.
+- Hostname and owner.
+- Integration or plugin using that host.
+- Required path prefixes to read.
+- Type of data accessible.
 - Redirect behavior.
-- Network egress rules tương ứng.
+- Corresponding network egress rules.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Proxy trả 404 | Route key không khớp path frontend gọi | Kiểm tra proxy.endpoints và prefix /api/proxy |
-| Proxy trả 401 | credentials: require nhưng caller không có Backstage credentials | Kiểm tra sign-in và auth policy |
-| Proxy trả 403 hoặc method error | Method không nằm trong allowedMethods | Chỉ thêm method nếu nghiệp vụ thực sự cần |
-| Upstream không nhận Authorization | Header chưa được khai báo trong allowedHeaders | Chỉ allow Authorization nếu upstream cần và token phù hợp |
-| Upstream nhận cookie ngoài ý muốn | Header forwarding quá rộng hoặc cấu hình proxy tùy chỉnh | Giới hạn allowedHeaders, rà soát response headers |
-| Proxy endpoint dùng secret có thể bị lạm dụng | Nhiều người có thể gọi route với credential được inject | Giảm token scope, giới hạn method/path hoặc chuyển sang backend plugin |
-| Tất cả proxy route bỗng cho phép anonymous | backend.auth.dangerouslyDisableDefaultAuthPolicy đang bật | Khôi phục default auth policy và kiểm tra từng endpoint |
-| UrlReader báo host không được phép | Thiếu entry trong backend.reading.allow hoặc sai hostname | Thêm đúng host và path tối thiểu |
-| UrlReader đọc được quá nhiều nội dung | Entry không có paths hoặc wildcard quá rộng | Thu hẹp host/path và xóa entry thừa |
-| URL Reader lấy dữ liệu mà user không có quyền xem | Reader dùng service context | Dùng resolver/flow có authorization theo user hoặc tắt resolver |
-| Redirect dẫn tới host nội bộ | Dependency chưa vá hoặc custom reader không kiểm tra redirect | Nâng cấp package và kiểm tra từng redirect destination |
-| URL Reader vẫn truy cập được private network | Chỉ dựa vào allowlist ứng dụng | Bổ sung firewall hoặc network egress policy |
+| Proxy returns 404 | Route key does not match path called by frontend | Check `proxy.endpoints` and `/api/proxy` prefix |
+| Proxy returns 401 | `credentials: require` but caller lacks Backstage credentials | Check sign-in and auth policy |
+| Proxy returns 403 or method error | Method not in `allowedMethods` | Add method only if business logic truly requires it |
+| Upstream does not receive `Authorization` | Header not declared in `allowedHeaders` | Allow `Authorization` only if upstream needs it and token is appropriate |
+| Upstream unexpectedly receives cookies | Overly broad header forwarding or custom proxy config | Restrict `allowedHeaders`, review response headers |
+| Proxy endpoint with secret can be abused | Many users can invoke the route using the injected credential | Reduce token scope, limit methods/paths, or move to a backend plugin |
+| All proxy routes suddenly allow anonymous calls | `backend.auth.dangerouslyDisableDefaultAuthPolicy` is enabled | Restore default auth policy and check each endpoint |
+| UrlReader reports host not allowed | Missing entry in `backend.reading.allow` or wrong hostname | Add exact host and minimal path |
+| UrlReader reads too much content | Entry lacks `paths` or wildcard is too broad | Narrow host/path and remove unused entries |
+| URL Reader retrieves data user lacks permission to view | Reader uses service context | Use resolver/flow with per-user authorization or disable resolver |
+| Redirect leads to internal host | Unpatched dependency or custom reader skips redirect checks | Upgrade packages and validate every redirect destination |
+| URL Reader still reaches private network | Relying solely on application allowlist | Add firewall or network egress policy |
 
-## 12. Quy trình thiết kế allowlist
+## 12. Allowlist Design Workflow
 
-1. **Xác định use case:** frontend cần gọi API nào, backend cần đọc repository hoặc tài liệu nào?
-2. **Chọn cơ chế:** proxy cho route frontend cần truy cập upstream; UrlReader cho việc đọc file/tree.
-3. **Liệt kê destination:** ghi rõ hostname, port, path và owner của upstream.
-4. **Giới hạn route proxy:** khai báo target cố định, chỉ expose path cần thiết.
-5. **Giới hạn proxy behavior:** chọn credentials require, allowedMethods và allowedHeaders tối thiểu.
-6. **Giới hạn URL Reader:** khai báo host chính xác và path prefix cần thiết trong backend.reading.allow.
-7. **Kiểm tra redirect:** bảo đảm dependency đã vá và redirect chain tuân theo allowlist.
-8. **Bổ sung egress controls:** chặn metadata, loopback và internal control plane không cần thiết.
-9. **Kiểm thử:** xác nhận request hợp lệ thành công và các đích/method/header ngoài phạm vi bị từ chối.
-10. **Rà soát định kỳ:** loại bỏ endpoint, secret và host không còn được sử dụng.
+1. **Identify use cases:** which APIs must the frontend call, and which repositories or docs must the backend read?
+2. **Select the mechanism:** proxy for frontend-to-upstream routes; UrlReader for file/tree reads.
+3. **List destinations:** record exact hostname, port, path, and upstream owner.
+4. **Lock down proxy routes:** declare fixed targets and expose only required paths.
+5. **Restrict proxy behavior:** choose `credentials: require`, minimal `allowedMethods`, and minimal `allowedHeaders`.
+6. **Restrict URL Reader:** declare exact hosts and required path prefixes in `backend.reading.allow`.
+7. **Check redirects:** ensure dependencies are patched and redirect chains obey the allowlist.
+8. **Add egress controls:** block metadata, loopback, and unnecessary internal control planes.
+9. **Test:** confirm valid requests succeed and out-of-scope destinations/methods/headers are rejected.
+10. **Review periodically:** remove unused endpoints, secrets, and hosts.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài tập A — Giới hạn proxy cho deployment API
+### Exercise A — Restricting Proxy for a Deployment API
 
-Frontend cần đọc trạng thái deployment của Component. API upstream chỉ cần GET.
+The frontend needs to read deployment status for a Component. The upstream API only needs `GET`.
 
-Yêu cầu:
+Requirements:
 
-1. Khai báo một proxy endpoint có target cố định.
-2. Chỉ cho phép GET.
-3. Chỉ cho phép các request headers cần thiết.
-4. Dùng credentials require.
-5. Giải thích vì sao frontend không được chọn hostname upstream.
+1. Declare a proxy endpoint with a fixed target.
+2. Allow `GET` only.
+3. Allow only required request headers.
+4. Use `credentials: require`.
+5. Explain why the frontend must not select the upstream hostname.
 
-### Bài tập B — Phân biệt credentials policy
+### Exercise B — Distinguishing Credentials Policies
 
-Một endpoint proxy gọi API nội bộ có thể nhận Backstage user token hoặc secret được inject trong cấu hình.
+A proxy endpoint calls an internal API that may accept either a Backstage user token or a secret injected from configuration.
 
-Yêu cầu:
+Requirements:
 
-1. So sánh require, forward và dangerously-allow-unauthenticated.
-2. Xác định trường hợp upstream có thể xác minh Backstage token.
-3. Giải thích rủi ro khi inject Authorization header có quyền rộng.
-4. Đề xuất giới hạn method và scope của token.
+1. Compare `require`, `forward`, and `dangerously-allow-unauthenticated`.
+2. Identify when an upstream can verify a Backstage token.
+3. Explain the risk of injecting a broadly privileged `Authorization` header.
+4. Propose method and token scope restrictions.
 
-### Bài tập C — Xây dựng URL Reader allowlist
+### Exercise C — Building a URL Reader Allowlist
 
-Catalog cần đọc descriptor từ hai repository trên SCM nội bộ và tài liệu từ một host riêng.
+The Catalog needs to read descriptors from two repositories on an internal SCM and documentation from a separate host.
 
-Yêu cầu:
+Requirements:
 
-1. Khai báo host cụ thể trong backend.reading.allow.
-2. Giới hạn path theo repository hoặc thư mục.
-3. Giải thích tác động khi bỏ paths.
-4. Xác định vì sao wildcard subdomain quá rộng làm tăng rủi ro.
+1. Declare specific hosts in `backend.reading.allow`.
+2. Restrict paths per repository or directory.
+3. Explain the impact of omitting `paths`.
+4. Identify why overly broad subdomain wildcards increase risk.
 
-### Bài tập D — Kiểm tra SSRF và redirects
+### Exercise D — Checking SSRF and Redirects
 
-Một host được allowlist có endpoint redirect tới một IP nội bộ.
+An allowlisted host has an endpoint redirecting to an internal IP.
 
-Yêu cầu:
+Requirements:
 
-1. Mô tả cách redirect chain có thể vượt allowlist nếu reader không kiểm tra từng đích.
-2. Kiểm tra phiên bản @backstage/backend-defaults.
-3. Xác định bản vá phù hợp với nhánh package đang dùng.
-4. Đề xuất network egress policy để chặn metadata endpoint.
+1. Describe how a redirect chain can bypass the allowlist if the reader does not check each destination.
+2. Check the version of `@backstage/backend-defaults`.
+3. Identify the appropriate patch version for the active package branch.
+4. Propose a network egress policy blocking metadata endpoints.
 
-### Bài tập E — Rà soát security của portal
+### Exercise E — Portal Security Review
 
-Developer portal có proxy tới CI/CD và UrlReader đọc TechDocs.
+A developer portal proxies to CI/CD and uses UrlReader to read TechDocs.
 
-Yêu cầu:
+Requirements:
 
-1. Lập danh sách proxy routes, methods, headers và credentials.
-2. Lập danh sách UrlReader hosts và paths.
-3. Xác định dữ liệu nào được đọc trong service context.
-4. Viết test cho unauthorized proxy request, host bị cấm và redirect ngoài allowlist.
-5. Đề xuất lịch rà soát và thu hồi allowlist không còn cần thiết.
+1. Inventory proxy routes, methods, headers, and credentials.
+2. Inventory UrlReader hosts and paths.
+3. Identify which data is read in a service context.
+4. Write tests for unauthorized proxy requests, disallowed hosts, and redirects outside the allowlist.
+5. Propose a schedule for reviewing and retiring unnecessary allowlist entries.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Proxy endpoint phải có upstream target được operator khai báo rõ ràng, giới hạn method, headers và credentials theo chức năng. credentials require là mặc định phù hợp cho phần lớn route cần người dùng đã xác thực; forward chỉ dành cho upstream hiểu Backstage token; anonymous access và secret injection cần phạm vi rất hẹp.
+Proxy endpoints must have operator-declared upstream targets, with methods, headers, and credentials restricted by function. `credentials: require` is the right default for most routes requiring authenticated users; `forward` is strictly for upstreams that understand Backstage tokens; anonymous access and secret injection require very narrow scopes.
 
-UrlReader cần allowlist host/path tối thiểu qua backend.reading.allow. Reader hoạt động trong service context nên không tự bảo đảm người dùng chỉ đọc dữ liệu mà họ có quyền ở hệ thống nguồn. Luôn kiểm tra redirect chain, cập nhật dependency đã vá SSRF và bổ sung network egress controls để ngăn truy cập tới metadata hoặc internal endpoints.
+UrlReader requires a minimal host/path allowlist via `backend.reading.allow`. Because the reader operates in a service context, it does not automatically ensure users read only data they have permissions for on the source system. Always validate redirect chains, keep dependencies patched against SSRF, and add network egress controls to prevent access to metadata or internal endpoints.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Proxying](https://backstage.io/docs/plugins/proxying/)
 - [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/)

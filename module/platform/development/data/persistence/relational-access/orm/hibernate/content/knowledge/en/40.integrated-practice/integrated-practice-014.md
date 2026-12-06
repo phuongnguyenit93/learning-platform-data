@@ -1,10 +1,10 @@
-# Danh sách kiểm tra trước khi đưa phần truy cập Hibernate vào sử dụng
+# Pre-Deployment Checklist for Putting Hibernate Data Access into Production
 
-## 1. Mục đích của checklist triển khai
+## 1. Purpose of the Deployment Checklist
 
-Một tính năng truy cập dữ liệu có thể chạy đúng trên máy developer nhưng vẫn gặp sự cố khi đưa vào môi trường thật: migration thiếu index, transaction không bao trùm toàn bộ thao tác, query tạo N+1, tenant predicate bị bỏ sót, entity detached bị merge sai, connection pool cạn hoặc cache trả dữ liệu cũ.
+A data access feature may work properly on a developer's machine and still fail in production: a migration misses an index, a transaction fails to span the full operation, a query triggers N+1, a tenant predicate is omitted, a detached entity is merged incorrectly, the connection pool is exhausted, or the cache serves stale data.
 
-Trước khi đưa một phần Hibernate ORM vào sử dụng, cần kiểm tra cả đường đi của dữ liệu:
+Before putting a Hibernate ORM feature into production, you must inspect the entire data path:
 
 ~~~text
 HTTP / Job / Message
@@ -28,107 +28,107 @@ Database schema + constraints + indexes
 Commit / events / cache invalidation
 ~~~
 
-Checklist này dành cho giai đoạn hoàn thiện một tính năng persistence trước khi merge, release hoặc bật traffic production. Nó giúp nhóm xác nhận mapping, schema, transaction, query, security, performance, test và vận hành đã có bằng chứng phù hợp.
+This checklist is intended for finalizing a persistence feature before merging, releasing, or enabling production traffic. It helps the team verify that mapping, schema, transactions, queries, security, performance, tests, and operations have suitable evidence.
 
-Không phải mọi mục đều áp dụng cho mọi tính năng. Hãy đánh dấu N/A khi có lý do rõ ràng; không bỏ qua một mục chỉ vì test hiện tại chưa phát hiện vấn đề.
+Not every item applies to every feature. Mark N/A with a clear rationale; never skip an item simply because current tests have not yet uncovered an issue.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm tra phạm vi thay đổi entity/repository/schema trước khi release.
-2. Xác nhận mapping và migration thống nhất.
-3. Kiểm tra identifier, relationship, constraints và indexes.
-4. Xác định transaction boundary và rollback behavior.
-5. Kiểm soát entity lifecycle, merge, cascade và dirty checking.
-6. Phát hiện N+1, pagination lỗi và query quá rộng.
-7. Xác nhận authorization, tenant isolation và data visibility.
-8. Kiểm tra concurrency, optimistic/pessimistic locking và idempotency.
-9. Xác định cache, event và side-effect consistency.
-10. Kiểm tra connection pool, timeout, observability và failure handling.
-11. Chạy test trên database production tương ứng.
-12. Chuẩn bị rollout, rollback và vận hành sau deploy.
+1. Review the scope of entity/repository/schema changes before release.
+2. Confirm alignment between mappings and migrations.
+3. Verify identifiers, relationships, constraints, and indexes.
+4. Define transaction boundaries and rollback behavior.
+5. Control entity lifecycle, merging, cascading, and dirty checking.
+6. Detect N+1 queries, broken pagination, and overly broad queries.
+7. Confirm authorization, tenant isolation, and data visibility.
+8. Verify concurrency, optimistic/pessimistic locking, and idempotency.
+9. Establish consistency for caches, events, and side effects.
+10. Verify connection pools, timeouts, observability, and failure handling.
+11. Run tests on a production-equivalent database.
+12. Prepare rollout, rollback, and post-deployment operations.
 
-## 2. Cách sử dụng checklist
+## 2. How to Use the Checklist
 
-Mỗi mục nên có một trong ba trạng thái:
+Each item should have one of three statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PASS | Có bằng chứng cụ thể cho thấy yêu cầu được đáp ứng |
-| N/A | Không áp dụng, có giải thích ngắn |
-| BLOCKED | Chưa có bằng chứng hoặc còn vấn đề cần xử lý |
+| PASS | Concrete evidence demonstrates the requirement is met |
+| N/A | Not applicable, with a brief explanation |
+| BLOCKED | Missing evidence or open issue requiring resolution |
 
-Một checklist tốt không chỉ ghi “đã kiểm tra”. Gắn với mỗi mục một bằng chứng có thể xem lại:
+A good checklist does not merely state "checked." Attach reviewable evidence to each item:
 
-- Tên test hoặc test report.
-- Migration version và database version.
+- Test name or test report.
+- Migration version and database version.
 - SQL/execution plan.
-- Log hoặc metric.
-- Link pull request/review.
-- Quyết định kiến trúc hoặc risk acceptance.
+- Logs or metrics.
+- Pull request/review link.
+- Architectural decision or risk acceptance.
 
-### 2.1. Phân biệt kiểm tra kỹ thuật và chấp nhận rủi ro
+### 2.1. Distinguish Technical Verification from Risk Acceptance
 
-Nếu một query chưa được benchmark nhưng tính năng có traffic rất thấp, nhóm có thể quyết định chấp nhận rủi ro trong phạm vi rõ. Ghi người chịu trách nhiệm, giới hạn traffic và điều kiện đánh giá lại. Không đánh dấu PASS cho một kiểm tra chưa thực hiện.
+If a query has not been benchmarked yet but the feature has very low traffic, the team may decide to accept the risk within an explicit scope. Record the accountable owner, traffic limit, and revisit condition. Never mark PASS for a check that has not been performed.
 
-### 2.2. Checklist theo mức độ thay đổi
+### 2.2. Checklist by Change Scope
 
-- Entity/mapping mới: ưu tiên lifecycle, schema, constraints, fetch plan.
-- Query mới: ưu tiên scope, cardinality, pagination, SQL và execution plan.
-- Migration: ưu tiên dữ liệu cũ, lock, rollback/forward-fix và compatibility.
-- Transaction/concurrency: ưu tiên isolation, locks, version, retry.
-- Cache: ưu tiên invalidation, tenant key và stale data.
-- Production rollout: kiểm tra toàn bộ đường vận hành và rollback.
+- New entity/mapping: prioritize lifecycle, schema, constraints, fetch plans.
+- New query: prioritize scope, cardinality, pagination, SQL, and execution plans.
+- Migration: prioritize legacy data, locking, rollback/forward-fix, and compatibility.
+- Transaction/concurrency: prioritize isolation, locks, versioning, retries.
+- Cache: prioritize invalidation, tenant keys, and stale data.
+- Production rollout: inspect the full operational and rollback path.
 
-## 3. Xác định phạm vi tính năng và chủ sở hữu dữ liệu
+## 3. Define Feature Scope and Data Ownership
 
-- [ ] Mục đích nghiệp vụ của phần truy cập dữ liệu được mô tả rõ.
-- [ ] Xác định bảng/entity nào là nguồn dữ liệu chính.
-- [ ] Xác định aggregate root và ranh giới ownership.
-- [ ] Xác định các service/job/message consumer có thể đọc hoặc ghi cùng dữ liệu.
-- [ ] Xác định hệ thống ngoài có truy cập trực tiếp database không.
-- [ ] Xác định ai chịu trách nhiệm schema và migration.
-- [ ] Xác định dữ liệu nào là authoritative, dữ liệu nào là projection/cache.
-- [ ] Xác định yêu cầu consistency và độ trễ chấp nhận được.
-- [ ] Xác định dữ liệu nhạy cảm, retention và audit requirements.
+- [ ] The business purpose of the data access component is clearly described.
+- [ ] Identify which table/entity is the authoritative source of truth.
+- [ ] Define the aggregate root and ownership boundaries.
+- [ ] Identify services/jobs/message consumers that may read or write the same data.
+- [ ] Identify whether external systems access the database directly.
+- [ ] Identify who owns the schema and migrations.
+- [ ] Identify which data is authoritative and which is projection/cache.
+- [ ] Define consistency requirements and acceptable latency.
+- [ ] Identify sensitive data, retention, and audit requirements.
 
-### 3.1. Một bảng có thể có nhiều writer
+### 3.1. A Table May Have Multiple Writers
 
-Hibernate không phải lúc nào cũng là writer duy nhất. Dữ liệu có thể được ghi bởi:
+Hibernate is not always the sole writer. Data may be written by:
 
-- REST API.
-- Batch job.
-- Message consumer.
+- REST APIs.
+- Batch jobs.
+- Message consumers.
 - Native JDBC.
-- Stored procedure hoặc trigger.
-- ETL/import job.
-- Admin scripts hoặc hệ thống legacy.
+- Stored procedures or triggers.
+- ETL/import jobs.
+- Admin scripts or legacy systems.
 
-Nếu có nhiều writers, invariants quan trọng nên được bảo vệ ở database khi có thể: NOT NULL, UNIQUE, FK, CHECK, exclusion constraints hoặc trigger có chủ đích. Chỉ validate ở Java không bảo vệ được các đường ghi khác.
+When multiple writers exist, critical invariants should be enforced in the database whenever possible: `NOT NULL`, `UNIQUE`, FK, `CHECK`, exclusion constraints, or deliberate triggers. Validating only in Java does not protect other write paths.
 
-### 3.2. Xác định contract với consumer
+### 3.2. Define Consumer Contracts
 
-Nếu entity/table được dùng bởi reporting, ETL hoặc service khác, migration cần xem xét compatibility. Đổi tên column hoặc semantics của status có thể ảnh hưởng consumer không nằm trong cùng repository.
+If an entity/table is consumed by reporting, ETL, or other services, migrations must consider compatibility. Renaming columns or changing status semantics can break consumers outside the same repository.
 
-## 4. Mapping entity và schema
+## 4. Entity Mapping and Schema
 
-- [ ] Mỗi entity có identifier rõ ràng.
-- [ ] Table và column names khớp schema production.
-- [ ] Nullability trong mapping phù hợp domain và DDL.
-- [ ] Column length, precision, scale và SQL type phù hợp dữ liệu.
-- [ ] Enum mapping có contract ổn định.
-- [ ] Date/time mapping phân biệt instant, local time và timezone.
-- [ ] UUID/binary/JSON mapping được kiểm tra bằng driver production.
-- [ ] Embedded/value objects có column names không xung đột.
-- [ ] Inheritance strategy phù hợp query và schema.
-- [ ] Secondary table/join table được khai báo đúng.
-- [ ] Access type (field/property) nhất quán và chủ ý.
-- [ ] Không có duplicate writable mappings cho cùng column ngoài thiết kế có chủ đích.
+- [ ] Every entity has a clearly defined identifier.
+- [ ] Table and column names match the production schema.
+- [ ] Nullability in mappings matches the domain and DDL.
+- [ ] Column length, precision, scale, and SQL types fit the data.
+- [ ] Enum mappings have a stable contract.
+- [ ] Date/time mappings distinguish instant, local time, and timezone.
+- [ ] UUID/binary/JSON mappings are verified with the production driver.
+- [ ] Embedded/value objects have non-conflicting column names.
+- [ ] Inheritance strategy fits queries and schema.
+- [ ] Secondary tables/join tables are declared properly.
+- [ ] Access type (field/property) is consistent and intentional.
+- [ ] No duplicate writable mappings target the same column unless by deliberate design.
 
 ### 4.1. Nullability
 
-Nếu domain yêu cầu Customer luôn tồn tại, cả mapping lẫn schema phải phản ánh:
+If the domain requires a Customer to always exist, both the mapping and the schema must reflect this:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -136,71 +136,71 @@ Nếu domain yêu cầu Customer luôn tồn tại, cả mapping lẫn schema ph
 private Customer customer;
 ~~~
 
-DDL cũng cần NOT NULL và FK tương ứng. Annotation không tự chứng minh production migration đã tạo constraint.
+DDL must also include `NOT NULL` and the corresponding FK. Annotations alone do not prove the production migration created the constraint.
 
-### 4.2. Decimal và tiền tệ
+### 4.2. Decimals and Monetary Values
 
-- [ ] Precision/scale đủ cho giá trị tối đa.
-- [ ] Rounding mode và thời điểm rounding được xác định.
-- [ ] Currency được lưu cùng amount khi nghiệp vụ cần.
-- [ ] Không dùng floating point cho số tiền cần chính xác thập phân.
-- [ ] Test overflow, boundary và scale trên database đích.
+- [ ] Precision/scale are sufficient for maximum values.
+- [ ] Rounding mode and timing are defined.
+- [ ] Currency is stored alongside amount when required by business rules.
+- [ ] Floating point is never used for monetary amounts needing decimal precision.
+- [ ] Overflow, boundary values, and scale are tested on the target database.
 
-### 4.3. Thời gian
+### 4.3. Date and Time
 
-- [ ] Dùng Instant/OffsetDateTime/LocalDateTime theo đúng semantics.
-- [ ] Timezone lưu trữ và timezone hiển thị được tách biệt.
-- [ ] Precision của database column được tính đến.
-- [ ] Test range query qua ngày địa phương và DST nếu có.
-- [ ] Không dựa vào timezone mặc định của máy chạy test.
+- [ ] `Instant`/`OffsetDateTime`/`LocalDateTime` are used according to exact semantics.
+- [ ] Storage timezone and display timezone are kept distinct.
+- [ ] Database column precision is accounted for.
+- [ ] Range queries across local dates and DST (where applicable) are tested.
+- [ ] Tests do not rely on the host machine's default timezone.
 
-### 4.4. Enum
+### 4.4. Enums
 
-Ưu tiên STRING hoặc converter với stable code khi enum là dữ liệu bền vững. Nếu dùng ORDINAL, đã đánh giá rủi ro reorder/thêm constant và có migration tương ứng.
+Prefer `STRING` or a converter with stable codes when enums represent durable data. If using `ORDINAL`, the risk of reordering/inserting constants has been assessed and a migration plan exists.
 
-## 5. Identifier và generator
+## 5. Identifiers and Generators
 
-- [ ] Generation strategy (IDENTITY, SEQUENCE, TABLE, UUID, assigned) được chọn có chủ đích.
-- [ ] Không dựa vào AUTO nếu schema cần generator cố định mà chưa kiểm tra behavior của Hibernate version/dialect.
-- [ ] Generator name được phân biệt với database sequence name.
-- [ ] Sequence/schema/catalog names rõ ràng khi cần.
-- [ ] allocationSize khớp optimizer và database sequence increment.
-- [ ] Sequence state an toàn so với IDs đã import/backfill.
-- [ ] Không có code giả định ID liên tiếp hoặc gapless.
-- [ ] Không dùng MAX(id)+1 để cấp primary key.
-- [ ] Spring Data new detection đúng với assigned ID/UUID.
-- [ ] JDBC batching được đánh giá riêng với generator.
-- [ ] Rolling deployment không để hai versions cấp ID từ nguồn không tương thích.
+- [ ] Generation strategy (`IDENTITY`, `SEQUENCE`, `TABLE`, `UUID`, assigned) is chosen deliberately.
+- [ ] Do not rely on `AUTO` if the schema requires a specific generator without checking Hibernate version/dialect behavior.
+- [ ] Logical generator name is distinguished from database sequence name.
+- [ ] Sequence/schema/catalog names are explicit where needed.
+- [ ] `allocationSize` matches the optimizer and database sequence increment.
+- [ ] Sequence state is safe relative to imported/backfilled IDs.
+- [ ] No code assumes sequential or gapless IDs.
+- [ ] `MAX(id) + 1` is never used to allocate primary keys.
+- [ ] Spring Data new-entity detection works properly with assigned IDs/UUIDs.
+- [ ] JDBC batching is evaluated separately alongside the chosen generator.
+- [ ] Rolling deployments cannot leave two versions allocating IDs from incompatible sources.
 
-### 5.1. Kiểm tra sau import
+### 5.1. Post-Import Checks
 
-Nếu migration/import giữ nguyên IDs:
+If a migration/import preserves existing IDs:
 
-1. Xác định tất cả bảng dùng sequence.
-2. Kiểm tra MAX(id) hoặc toàn bộ ID namespace.
-3. Kiểm tra sequence current state và increment.
-4. Xác định optimizer đang dùng.
-5. Đồng bộ sequence theo đúng generator contract.
-6. Tạo entities mới qua Hibernate và xác nhận không collision.
+1. Identify all tables using sequences.
+2. Check `MAX(id)` or the full ID namespace.
+3. Check current sequence state and increment.
+4. Identify the active optimizer.
+5. Synchronize sequences to match the generator contract.
+6. Create new entities via Hibernate and verify no collisions occur.
 
-Không chạy reset sequence trong khi application instances vẫn giữ các block IDs đã preallocate.
+Do not reset sequences while running application instances still hold preallocated ID blocks.
 
-## 6. Relationship và aggregate ownership
+## 6. Relationships and Aggregate Ownership
 
-- [ ] Mỗi association có owner/inverse side rõ.
-- [ ] mappedBy trỏ đúng property phía owning side.
-- [ ] JoinColumn/JoinColumns khớp physical schema.
-- [ ] Cascade chỉ được bật khi lifecycle ownership yêu cầu.
-- [ ] orphanRemoval phù hợp semantics xóa child.
-- [ ] Collection được khởi tạo theo convention nhất quán.
-- [ ] Helper methods đồng bộ hai phía của bidirectional relationship.
-- [ ] Không cascade REMOVE/MERGE rộng sang shared reference entities ngoài ý muốn.
-- [ ] Composite foreign keys được dùng khi cần enforce cùng organization/namespace.
-- [ ] Database FK có index hỗ trợ các đường join/delete quan trọng.
+- [ ] Every association has a clear owning/inverse side.
+- [ ] `mappedBy` points to the right property on the owning side.
+- [ ] `JoinColumn`/`JoinColumns` match the physical schema.
+- [ ] Cascading is enabled only where lifecycle ownership requires it.
+- [ ] `orphanRemoval` matches child deletion semantics.
+- [ ] Collections are initialized following a consistent convention.
+- [ ] Helper methods synchronize both sides of bidirectional relationships.
+- [ ] `REMOVE`/`MERGE` cascades do not inadvertently propagate to shared reference entities.
+- [ ] Composite foreign keys are used when enforcing same-organization/namespace integrity.
+- [ ] Database FKs have supporting indexes for key join/delete paths.
 
-### 6.1. Owning side
+### 6.1. Owning Side
 
-Với quan hệ hai chiều, database FK thường được điều khiển bởi owning side. Chỉ sửa inverse collection có thể không cập nhật FK như mong muốn. Domain helper nên đồng bộ cả hai phía:
+In bidirectional relationships, the database FK is typically governed by the owning side. Modifying only the inverse collection may fail to update the FK as expected. Domain helpers should keep both sides synchronized:
 
 ~~~java
 public void addItem(OrderItem item) {
@@ -216,87 +216,87 @@ public void removeItem(OrderItem item) {
 
 ### 6.2. Cascade
 
-Không dùng CascadeType.ALL như mặc định cho mọi association. Với Customer/Product/User được chia sẻ bởi nhiều aggregate, cascade remove/merge có thể gây tác động ngoài dự kiến.
+Do not default to `CascadeType.ALL` on every association. For entities like `Customer`/`Product`/`User` shared across multiple aggregates, `REMOVE` or `MERGE` cascades can produce unintended effects.
 
-### 6.3. Collection semantics
+### 6.3. Collection Semantics
 
-- List nếu thứ tự là một phần domain.
-- Set nếu uniqueness là semantics thật và equals/hashCode ổn định.
-- Map nếu key có ý nghĩa domain.
-- Không đổi List thành Set chỉ để né MultipleBagFetchException.
+- `List` when ordering is part of the domain.
+- `Set` when uniqueness is genuine domain semantics and `equals`/`hashCode` are stable.
+- `Map` when keys carry domain meaning.
+- Do not switch `List` to `Set` merely to dodge `MultipleBagFetchException`.
 
-## 7. Schema migration và compatibility
+## 7. Schema Migrations and Compatibility
 
-- [ ] Migration được version hóa bằng Flyway/Liquibase hoặc quy trình tương đương.
-- [ ] Migration mới chạy từ database rỗng.
-- [ ] Migration upgrade chạy từ schema/data version cũ đại diện.
-- [ ] Không sửa migration đã được áp dụng ở môi trường chia sẻ/production.
-- [ ] DDL được chạy trên đúng database vendor/version.
-- [ ] Indexes, constraints, triggers, functions và policies được kiểm tra riêng.
-- [ ] Hibernate ddl-auto không vô tình ghi schema ngoài migration.
-- [ ] Production dùng schema policy rõ (thường validate/none khi migration sở hữu schema).
-- [ ] Migration có kế hoạch lock, thời gian chạy và tác động dữ liệu.
-- [ ] Expand/backfill/contract được dùng khi cần compatibility nhiều phiên bản.
-- [ ] Có forward-fix/rollback strategy thực tế.
+- [ ] Migrations are versioned with Flyway/Liquibase or an equivalent process.
+- [ ] Fresh migrations run cleanly from an empty database.
+- [ ] Upgrade migrations run cleanly from a representative prior schema/data version.
+- [ ] Migrations already applied to shared/production environments are never edited.
+- [ ] DDL executes against the exact target database vendor/version.
+- [ ] Indexes, constraints, triggers, functions, and policies are verified separately.
+- [ ] Hibernate `ddl-auto` cannot accidentally modify schema outside migrations.
+- [ ] Production sets an explicit schema policy (typically `validate`/`none` when migrations own the schema).
+- [ ] Migrations have a lock, runtime, and data-impact plan.
+- [ ] Expand/backfill/contract is used when multi-version compatibility is needed.
+- [ ] A realistic forward-fix/rollback strategy exists.
 
-### 7.1. Expand–migrate–contract
+### 7.1. Expand–Migrate–Contract
 
-Với thay đổi không tương thích trực tiếp:
+For breaking schema changes:
 
-1. Thêm column/table/object mới nhưng vẫn giữ đường cũ.
-2. Deploy code tương thích cả hai dạng khi cần.
-3. Backfill dữ liệu theo batch có thể resume.
-4. Chuyển reads/writes sang dạng mới.
-5. Đối soát dữ liệu và theo dõi consumers cũ.
-6. Xóa object cũ trong release sau.
+1. Add the new column/table/object while preserving the old path.
+2. Deploy code compatible with both formats when required.
+3. Backfill data in resumable batches.
+4. Switch reads/writes to the new format.
+5. Reconcile data and monitor legacy consumers.
+6. Drop old objects in a subsequent release.
 
-Không gộp thêm column, backfill hàng triệu rows và drop column cũ vào một thao tác không có kế hoạch lock/rollback.
+Do not combine adding a column, backfilling millions of rows, and dropping the old column into one operation without a lock and rollback plan.
 
-### 7.2. Index production
+### 7.2. Production Indexes
 
-Với PostgreSQL, CREATE INDEX CONCURRENTLY có transaction restrictions và operational behavior riêng. Test migration syntax trong database thật; đánh giá thời gian, lock và disk trên dữ liệu gần production.
+In PostgreSQL, `CREATE INDEX CONCURRENTLY` has specific transaction restrictions and operational behavior. Test migration syntax on the real database; assess runtime, locks, and disk impact against production-like data.
 
-### 7.3. Schema validation
+### 7.3. Schema Validation
 
-Hibernate validate hữu ích để phát hiện một số lệch table/column/type, nhưng không thay catalog assertions cho partial indexes, triggers, RLS, grants hoặc function definitions.
+Hibernate `validate` helps catch some table/column/type mismatches, but it does not replace catalog assertions for partial indexes, triggers, RLS, grants, or function definitions.
 
-## 8. Naming strategy và physical identifiers
+## 8. Naming Strategy and Physical Identifiers
 
-- [ ] ImplicitNamingStrategy hiện tại được biết rõ.
-- [ ] PhysicalNamingStrategy hiện tại được biết rõ.
-- [ ] Spring Boot/Hibernate versions dùng class strategy tương thích.
-- [ ] Table/column/sequence/join table names khớp migration.
-- [ ] Không nhầm JPQL entity/property names với native SQL physical names.
-- [ ] Schema/catalog/search_path được xác định.
-- [ ] App runtime role có quyền trên table và sequence.
-- [ ] Quoted identifiers/case folding/reserved words được xử lý rõ.
-- [ ] Không có identifier collision sau normalization/truncation.
-- [ ] Đổi naming strategy có migration và compatibility plan.
+- [ ] Active `ImplicitNamingStrategy` is clearly known.
+- [ ] Active `PhysicalNamingStrategy` is clearly known.
+- [ ] Spring Boot/Hibernate versions use compatible strategy classes.
+- [ ] Table/column/sequence/join-table names match migrations.
+- [ ] JPQL entity/property names are not confused with native SQL physical names.
+- [ ] Schema/catalog/`search_path` are explicitly defined.
+- [ ] App runtime role holds privileges on tables and sequences.
+- [ ] Quoted identifiers/case folding/reserved words are handled explicitly.
+- [ ] No identifier collisions occur after normalization/truncation.
+- [ ] Changing naming strategies has a migration and compatibility plan.
 
-### 8.1. Kiểm tra object thực tế
+### 8.1. Inspect Actual Objects
 
-Đọc schema catalog hoặc migration output để xác nhận tên vật lý. Đừng chỉ đọc annotation rồi suy ra Hibernate sẽ dùng chính xác chuỗi đó; physical naming strategy có thể biến đổi logical identifier.
+Inspect the schema catalog or migration output to verify physical names. Do not read annotations alone and assume Hibernate uses the literal string verbatim; physical naming strategies transform logical identifiers.
 
 ### 8.2. Native SQL
 
-Native query phải dùng physical table/column names và quoting đúng database. JPQL/HQL dùng entity/property names. Hai loại query có namespace khác nhau.
+Native queries must use physical table/column names and database-appropriate quoting. JPQL/HQL uses entity/property names. The two query types operate in separate namespaces.
 
-## 9. Transaction boundary
+## 9. Transaction Boundaries
 
-- [ ] Transaction bắt đầu ở application service/use-case boundary phù hợp.
-- [ ] Đọc và ghi liên quan nằm trong cùng transaction khi cần atomicity.
-- [ ] Không để transaction bao quanh network calls lâu không cần thiết.
-- [ ] Transaction propagation được hiểu rõ.
-- [ ] Checked/runtime exceptions và rollback rules được xác định.
-- [ ] REQUIRES_NEW chỉ dùng khi cần transaction độc lập.
-- [ ] Self-invocation không vô tình bỏ qua Spring transaction proxy.
-- [ ] Async jobs tạo transaction/persistence context riêng.
-- [ ] Không chia sẻ EntityManager/managed entities giữa threads.
-- [ ] Transaction timeout phù hợp workload.
+- [ ] Transactions begin at the appropriate application service/use-case boundary.
+- [ ] Related reads and writes share the same transaction when atomicity is required.
+- [ ] Transactions do not wrap long network calls unnecessarily.
+- [ ] Transaction propagation is clearly understood.
+- [ ] Checked/runtime exceptions and rollback rules are defined.
+- [ ] `REQUIRES_NEW` is used only when an independent transaction is genuinely needed.
+- [ ] Self-invocation does not accidentally bypass the Spring transaction proxy.
+- [ ] Async jobs create their own transactions and persistence contexts.
+- [ ] `EntityManager`s/managed entities are never shared across threads.
+- [ ] Transaction timeouts fit the workload.
 
-### 9.1. Service boundary
+### 9.1. Service Boundary
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -314,35 +314,35 @@ public OrderResponse createOrder(CreateOrderCommand command) {
 }
 ~~~
 
-Transaction bao trùm load, validate, tạo aggregate và flush/commit. Response DTO được map khi dữ liệu cần thiết còn truy cập được.
+The transaction encompasses loading, validating, creating the aggregate, and flush/commit. The response DTO is mapped while required data remains accessible.
 
-### 9.2. Rollback behavior
+### 9.2. Rollback Behavior
 
 - [ ] Test constraint violation rollback.
-- [ ] Test exception sau một phần writes.
-- [ ] Xác nhận audit/outbox rows cùng rollback nếu cùng transaction.
-- [ ] Xác nhận side effect ngoài database không xảy ra trước commit nếu không có cơ chế bảo đảm.
+- [ ] Test exceptions occurring after partial writes.
+- [ ] Confirm audit/outbox rows roll back together when in the same transaction.
+- [ ] Confirm external side effects do not occur before commit without an appropriate safeguard.
 
-### 9.3. Không giữ transaction mở khi chờ external service
+### 9.3. Do Not Hold Transactions Open While Waiting on External Services
 
-Nếu cần gọi payment/email/HTTP, cân nhắc outbox hoặc workflow orchestration. Giữ DB transaction mở trong lúc network call có thể giữ connection/locks quá lâu.
+If calling payment/email/HTTP services is needed, consider an outbox or workflow orchestration. Keeping a DB transaction open during network calls holds connections and locks for too long.
 
-## 10. Entity lifecycle và dirty checking
+## 10. Entity Lifecycle and Dirty Checking
 
-- [ ] New/managed/detached/removed states được hiểu trong code path.
-- [ ] Entity managed được sửa trong transaction.
-- [ ] Merge return value không bị bỏ qua.
-- [ ] Spring Data save return value được dùng khi có thể merge.
-- [ ] Không giả định save luôn persist hoặc luôn merge.
-- [ ] Detached objects không được sửa rồi kỳ vọng dirty checking.
-- [ ] Không merge entity graph từ HTTP request một cách mù quáng.
-- [ ] Partial updates dùng command/DTO với semantics null rõ.
-- [ ] Bulk/native DML có kế hoạch clear/refresh persistence context.
-- [ ] Flush timing và commit timing không bị nhầm lẫn.
+- [ ] New/managed/detached/removed states are understood across code paths.
+- [ ] Managed entities are modified inside transactions.
+- [ ] `merge` return values are never discarded.
+- [ ] Spring Data `save` return values are retained when merges can occur.
+- [ ] Code does not assume `save` always persists or always merges.
+- [ ] Detached objects are not mutated while expecting dirty checking.
+- [ ] Entity graphs from HTTP requests are never merged blindly.
+- [ ] Partial updates use commands/DTOs with explicit null semantics.
+- [ ] Bulk/native DML includes a plan to clear/refresh the persistence context.
+- [ ] Flush timing and commit timing are not confused.
 
-### 10.1. Pattern ưu tiên cho command
+### 10.1. Preferred Pattern for Commands
 
-Tải managed entity theo ID và scope, kiểm tra quyền/business rule, rồi gọi domain method:
+Load the managed entity by ID and scope, check permissions/business rules, then invoke the domain method:
 
 ~~~java
 @Transactional
@@ -355,235 +355,235 @@ public void cancel(Long id, Long organizationId) {
 }
 ~~~
 
-Không cần gọi save lại sau setter nếu entity đã managed và transaction còn mở.
+Calling `save` again after mutating fields is unnecessary when the entity is already managed and the transaction remains open.
 
 ### 10.2. Merge
 
-Nếu merge là lựa chọn có chủ đích:
+If `merge` is chosen intentionally:
 
-- [ ] Source state đầy đủ/authoritative theo contract.
-- [ ] Returned managed instance được giữ.
-- [ ] Cascade graph được kiểm soát.
-- [ ] @Version/stale state được xử lý.
-- [ ] Collection/orphan semantics được test.
-- [ ] Không tiếp tục sửa source detached sau merge.
+- [ ] Source state is complete/authoritative per contract.
+- [ ] Returned managed instance is retained.
+- [ ] Cascade graph is controlled.
+- [ ] `@Version`/stale state is handled.
+- [ ] Collection/orphan semantics are tested.
+- [ ] Detached source is not mutated further after merging.
 
-## 11. Fetch strategy và query shape
+## 11. Fetch Strategy and Query Shape
 
-- [ ] Association to-one/to-many được phân biệt.
-- [ ] Mapping mặc định không vô tình EAGER graph quá rộng.
-- [ ] Mỗi use case có fetch plan phù hợp.
-- [ ] Không có N+1 trong vòng lặp hoặc serializer.
-- [ ] JOIN FETCH to-many không làm row multiplication vượt kiểm soát.
-- [ ] Không fetch nhiều collection bags cùng lúc nếu gây MultipleBagFetchException.
-- [ ] Pagination root không kết hợp collection fetch join nguy hiểm.
-- [ ] Batch fetch/Subselect được chọn theo access pattern.
-- [ ] DTO projection dùng khi chỉ cần read model/các cột cụ thể.
-- [ ] Query count, rows và payload size được đo.
+- [ ] To-one/to-many associations are distinguished properly.
+- [ ] Default mappings do not accidentally EAGER-load overly broad graphs.
+- [ ] Every use case has an appropriate fetch plan.
+- [ ] No N+1 queries occur in loops or serializers.
+- [ ] `JOIN FETCH` on to-many relations does not cause uncontrolled row multiplication.
+- [ ] Multiple collection bags are not fetched together if doing so triggers `MultipleBagFetchException`.
+- [ ] Root pagination is not combined with unsafe collection fetch joins.
+- [ ] Batch fetch/subselect is chosen based on access patterns.
+- [ ] DTO projections are used when only read models or specific columns are needed.
+- [ ] Query count, rows, and payload size are measured.
 
-### 11.1. List và detail là hai use cases khác nhau
+### 11.1. List and Detail Are Distinct Use Cases
 
-List page thường cần DTO gọn: ID, number, status, customer name, counts. Detail page có thể cần một collection nhỏ. Export lớn cần streaming/chunking. Không tạo một entity graph mặc định tải mọi association cho mọi endpoint.
+List pages typically need lean DTOs: ID, number, status, customer name, counts. Detail pages may load a small collection. Large exports require streaming/chunking. Never create a single default entity graph that loads every association for every endpoint.
 
 ### 11.2. N+1
 
-Kiểm tra SQL count khi page size tăng từ 10 lên 50. Nếu query count tăng tuyến tính theo số root entities, tìm lazy association bị truy cập trong vòng lặp.
+Check SQL counts when page size increases from 10 to 50. If query count grows linearly with the number of root entities, look for lazy associations accessed inside loops.
 
-### 11.3. Batch fetching
+### 11.3. Batch Fetching
 
-Đo batch size với cold persistence context và dataset đại diện. Batch fetching giảm round trips nhưng không loại bỏ child rows và không thay thế DTO projection khi chỉ cần aggregate.
+Measure batch sizes with a cold persistence context and a representative dataset. Batch fetching reduces round trips but does not eliminate child rows and does not replace DTO projections when only aggregates are needed.
 
-### 11.4. Collection fetch pagination
+### 11.4. Collection Fetch Pagination
 
-Page IDs trước, rồi fetch to-one/child data theo tập IDs. Bật fail-on-pagination-over-collection-fetch nếu Hibernate version hỗ trợ để phát hiện query nguy hiểm.
+Page IDs first, then fetch to-one/child data for that ID set. Enable `fail-on-pagination-over-collection-fetch` if supported by your Hibernate version to catch unsafe queries early.
 
-## 12. SQL, indexes và execution plan
+## 12. SQL, Indexes, and Execution Plans
 
-- [ ] SQL sinh ra được quan sát cho các query quan trọng.
-- [ ] Predicate tenant/status/soft-delete được áp dụng đúng.
-- [ ] Join keys có indexes phù hợp.
-- [ ] Composite indexes theo filter/order được xem xét bằng workload.
-- [ ] Foreign key columns có index khi cần cho joins/deletes.
-- [ ] Không select columns/collections không dùng.
-- [ ] Count query đúng semantics với joins.
-- [ ] Query native đã chạy trên đúng database engine.
-- [ ] EXPLAIN/EXPLAIN ANALYZE được dùng trên data đại diện cho query quan trọng.
-- [ ] Actual rows, buffers, sort/hash spills và plan được xem xét.
+- [ ] Generated SQL is observed for critical queries.
+- [ ] Tenant/status/soft-delete predicates are properly applied.
+- [ ] Join keys have appropriate indexes.
+- [ ] Composite indexes for filters/sorts are evaluated against the workload.
+- [ ] Foreign key columns are indexed where needed for joins/deletes.
+- [ ] Unused columns/collections are not selected.
+- [ ] Count queries have accurate semantics with joins.
+- [ ] Native queries have been executed on the actual target database engine.
+- [ ] `EXPLAIN`/`EXPLAIN ANALYZE` is inspected on representative data for key queries.
+- [ ] Actual rows, buffers, sort/hash spills, and plans are reviewed.
 
-### 12.1. Index không phải checklist chỉ dựa trên WHERE
+### 12.1. Indexes Are Not Just a Checklist Based on `WHERE`
 
-Chọn index dựa trên selectivity, predicate order, sort, join, data distribution và write overhead. Một index làm SELECT nhanh hơn có thể làm INSERT/UPDATE chậm hơn và tăng storage.
+Select indexes based on selectivity, predicate order, sorting, joins, data distribution, and write overhead. An index that speeds up SELECTs can slow down INSERT/UPDATEs and increase storage.
 
-### 12.2. Không dùng H2 plan để đánh giá PostgreSQL
+### 12.2. Do Not Use H2 Query Plans to Evaluate PostgreSQL
 
-Execution plan thuộc database optimizer. Performance test cần engine/version production và data distribution gần thực tế.
+Execution plans belong to the specific database optimizer. Performance tests require the production engine/version and realistic data distribution.
 
-### 12.3. Count query
+### 12.3. Count Queries
 
-Nếu query root join to-many, COUNT(*) có thể đếm child rows thay vì root entities. Dùng COUNT(DISTINCT root.id) hoặc count query riêng theo business scope.
+If a root query joins a to-many relation, `COUNT(*)` may count child rows instead of root entities. Use `COUNT(DISTINCT root.id)` or a dedicated count query scoped to the business criteria.
 
-## 13. Tenant isolation và authorization
+## 13. Tenant Isolation and Authorization
 
-- [ ] Tenant/organization ID đến từ trusted principal/context, không tin giá trị client gửi.
-- [ ] Mọi read/write query có scope phù hợp.
-- [ ] Repository method không cho phép vô tình lookup chỉ bằng ID khi scope bắt buộc.
-- [ ] Association references được xác minh cùng tenant.
-- [ ] Composite FK được dùng khi cần enforce same-tenant integrity.
-- [ ] RLS policies được test bằng runtime role nếu dùng.
-- [ ] Superuser/table owner không được dùng làm bằng chứng RLS enforcement.
-- [ ] Cache keys chứa tenant scope khi dữ liệu phụ thuộc tenant.
-- [ ] Background jobs có tenant context rõ.
-- [ ] Admin/global access là quyền riêng, được audit.
+- [ ] Tenant/organization ID comes from a trusted principal/context; client-supplied values are never trusted.
+- [ ] Every read/write query enforces the appropriate scope.
+- [ ] Repository methods do not permit accidental ID-only lookups where scope is mandatory.
+- [ ] Association references are verified to belong to the same tenant.
+- [ ] Composite FKs are used where needed to enforce same-tenant integrity.
+- [ ] RLS policies are tested using the runtime role when RLS is used.
+- [ ] Superusers/table owners are never used as evidence of RLS enforcement.
+- [ ] Cache keys include tenant scope when data is tenant-dependent.
+- [ ] Background jobs carry explicit tenant context.
+- [ ] Admin/global access requires distinct privileges and is audited.
 
-### 13.1. ID không phải authorization
+### 13.1. An ID Is Not Authorization
 
-Biết Order ID không có nghĩa caller có quyền truy cập Order. Query theo cả ID và trusted organization ID, đồng thời kiểm tra permission:
+Knowing an Order ID does not mean the caller is authorized to access that Order. Query by both ID and trusted organization ID, and enforce permission checks:
 
 ~~~java
 repository.findByIdAndOrganizationId(orderId, trustedOrgId);
 ~~~
 
-### 13.2. RLS và application predicate
+### 13.2. RLS and Application Predicates
 
-RLS có thể là lớp bảo vệ bổ sung. Application predicate vẫn giúp query rõ, giảm scan và tránh phụ thuộc hoàn toàn vào session context. Test cả policy database lẫn service authorization.
+RLS can serve as an extra layer of defense. Application predicates still clarify queries, reduce scans, and avoid total dependence on session context. Test both database policies and service authorization.
 
-### 13.3. Tenant context và connection pool
+### 13.3. Tenant Context and Connection Pools
 
-Nếu RLS dùng session variable, đảm bảo context được set/clear theo transaction/connection một cách an toàn. Connection pool tái sử dụng physical connections; tenant context không được rò rỉ sang request tiếp theo.
+If RLS uses session variables, ensure context is safely set and cleared per transaction/connection. Connection pools reuse physical connections; tenant context must never leak to the next request.
 
-## 14. Constraints và dữ liệu hợp lệ
+## 14. Constraints and Valid Data
 
-- [ ] PK/UNIQUE/FK/CHECK/NOT NULL có trong migration.
-- [ ] Business key scope đúng (global, organization, year, store...).
-- [ ] Soft-delete uniqueness được mô hình hóa rõ.
-- [ ] Composite FK enforce relationship invariants cần thiết.
-- [ ] Application validation vẫn cung cấp lỗi thân thiện.
-- [ ] Database constraint là lớp bảo vệ cuối cho mọi writer.
-- [ ] Error mapping phân biệt unique/FK/check/not-null.
-- [ ] SQLSTATE/constraint names được test trên DB đích nếu application dựa vào chúng.
-- [ ] Dữ liệu legacy được audit trước khi thêm constraint.
-- [ ] Constraint NOT VALID/validation rollout có kế hoạch nếu database hỗ trợ.
+- [ ] PK/UNIQUE/FK/CHECK/NOT NULL constraints exist in migrations.
+- [ ] Business key scope is accurate (global, organization, year, store, etc.).
+- [ ] Soft-delete uniqueness is explicitly modeled.
+- [ ] Composite FKs enforce necessary relationship invariants.
+- [ ] Application validation still provides user-friendly errors.
+- [ ] Database constraints serve as the final guard across all writers.
+- [ ] Error mapping distinguishes unique/FK/check/not-null failures.
+- [ ] SQLState/constraint names are tested on the target DB if application code relies on them.
+- [ ] Legacy data is audited before adding new constraints.
+- [ ] `NOT VALID`/deferred constraint validation rollout is planned if supported by the database.
 
-### 14.1. Application validation không thay database constraint
+### 14.1. Application Validation Does Not Replace Database Constraints
 
-Check-then-insert có race condition. UNIQUE constraint vẫn cần nếu business yêu cầu uniqueness dưới concurrency.
+Check-then-insert suffers from race conditions. `UNIQUE` constraints remain necessary whenever business rules require uniqueness under concurrency.
 
-### 14.2. Error handling
+### 14.2. Error Handling
 
-Không map mọi DataIntegrityViolationException thành “duplicate key”. Xác định root cause/constraint phù hợp; các lỗi FK, CHECK và NOT NULL có ý nghĩa khác.
+Do not map every `DataIntegrityViolationException` to "duplicate key." Identify the relevant root cause/constraint; FK, CHECK, and NOT NULL violations carry distinct meanings.
 
-### 14.3. Đối soát dữ liệu cũ
+### 14.3. Reconciling Legacy Data
 
-Trước khi thêm constraint, chạy query tìm duplicate, orphan và out-of-range rows. Xử lý dữ liệu trước khi validate constraint.
+Before adding a constraint, run queries to find duplicates, orphans, and out-of-range rows. Remediate existing data before validating the constraint.
 
-## 15. Concurrency và locking
+## 15. Concurrency and Locking
 
-- [ ] Entities có concurrent updates quan trọng dùng @Version khi phù hợp.
-- [ ] Stale update được chuyển thành conflict có thể hiểu.
-- [ ] Pessimistic lock chỉ dùng khi có lý do.
-- [ ] Lock timeout/deadlock được xử lý.
-- [ ] Không giữ lock trong lúc gọi network.
-- [ ] Retry chỉ áp dụng cho lỗi transient và operation có thể retry an toàn.
-- [ ] Idempotency key/unique constraint bảo vệ duplicate commands.
-- [ ] Concurrency tests dùng nhiều transactions/connections.
-- [ ] Test chạy trên database production khi semantics phụ thuộc vendor.
+- [ ] Entities with critical concurrent updates use `@Version` where appropriate.
+- [ ] Stale updates translate into understandable conflicts.
+- [ ] Pessimistic locks are used only with clear justification.
+- [ ] Lock timeouts and deadlocks are handled.
+- [ ] Locks are never held across network calls.
+- [ ] Retries apply only to transient errors and safely retryable operations.
+- [ ] Idempotency keys/unique constraints guard against duplicate commands.
+- [ ] Concurrency tests use multiple transactions/connections.
+- [ ] Tests run against the production database whenever semantics depend on the vendor.
 
-### 15.1. Optimistic locking
+### 15.1. Optimistic Locking
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Kiểm tra hai transactions cùng đọc một version, một transaction commit trước và transaction còn lại bị conflict. Không chỉ test một thread.
+Verify that when two transactions read the same version, one commits first and the second encounters a conflict. Never test with only a single thread.
 
-### 15.2. Pessimistic locking
+### 15.2. Pessimistic Locking
 
-Nếu dùng PESSIMISTIC_WRITE, NOWAIT hoặc SKIP LOCKED, test SQL/behavior trên database đích. Xác định timeout và retry policy.
+If using `PESSIMISTIC_WRITE`, `NOWAIT`, or `SKIP LOCKED`, verify SQL and behavior on the target database. Define timeout and retry policies.
 
-### 15.3. Retry
+### 15.3. Retries
 
-Không retry mọi exception. Retry deadlock/serialization failures có thể hợp lý nếu transaction được chạy lại từ đầu và command idempotent. Unique violation thường là conflict nghiệp vụ, không phải lỗi transient.
+Do not retry every exception. Retrying deadlock/serialization failures can be appropriate if the transaction restarts from scratch and the command is idempotent. Unique violations are typically business conflicts, not transient errors.
 
-## 16. Cache và consistency
+## 16. Caching and Consistency
 
-- [ ] Xác định có L1, Hibernate L2, query cache hoặc application cache không.
-- [ ] Cache region/TTL/eviction policy rõ.
-- [ ] Update/delete invalidates đúng cache entries.
-- [ ] Cache key có tenant/organization scope.
-- [ ] Bulk/native DML có xử lý cache invalidation.
-- [ ] Không cache managed entity hoặc lazy proxy như object dùng chung.
-- [ ] Cold/warm behavior được đo.
-- [ ] Read-your-writes requirement được đáp ứng.
-- [ ] Eventual consistency được ghi rõ cho consumer.
+- [ ] Identify whether L1, Hibernate L2, query cache, or application caches are in use.
+- [ ] Cache regions/TTL/eviction policies are defined.
+- [ ] Updates/deletes invalidate the right cache entries.
+- [ ] Cache keys include tenant/organization scope.
+- [ ] Bulk/native DML handles cache invalidation properly.
+- [ ] Managed entities or lazy proxies are never cached as shared objects.
+- [ ] Cold/warm behaviors are measured.
+- [ ] Read-your-writes requirements are satisfied.
+- [ ] Eventual consistency guarantees are documented for consumers.
 
-### 16.1. L1 cache
+### 16.1. L1 Cache
 
-L1 sống theo persistence context. Sau bulk DML hoặc native JDBC update, managed entities có thể stale. Clear/refresh đúng lúc và tránh trộn nhiều nguồn ghi.
+L1 lives for the duration of a persistence context. After bulk DML or native JDBC updates, managed entities can become stale. Clear/refresh at the right time and avoid mixing write paths unnecessarily.
 
-### 16.2. L2/query cache
+### 16.2. L2/Query Cache
 
-Cache có thể làm test query count thấp giả tạo. Kiểm tra cold path và invalidation. Không dùng cache để che N+1 hoặc query shape kém.
+Caches can make test query counts appear artificially low. Verify cold paths and invalidation. Do not use caching to mask N+1 queries or poor query shapes.
 
-### 16.3. Application cache
+### 16.3. Application Caches
 
-Nếu cache DTO theo ID, key phải bao gồm scope cần thiết. Một cache key thiếu tenant có thể làm lộ dữ liệu dù database query đã scoped đúng.
+If caching DTOs by ID, keys must include all necessary scoping dimensions. A cache key omitting tenant scope can leak data even when database queries are properly scoped.
 
-## 17. Events và side effects sau commit
+## 17. Post-Commit Events and Side Effects
 
-- [ ] Email/HTTP/payment/event publish không xảy ra trước khi transaction cần thiết commit.
-- [ ] Event payload có stable identifier/version.
-- [ ] Consumer idempotent.
-- [ ] Nếu cần atomicity DB + message, dùng outbox hoặc cơ chế được chứng minh tương đương.
-- [ ] Outbox row được ghi cùng transaction với aggregate change.
-- [ ] Publisher retry không phát side effect trùng không kiểm soát.
-- [ ] Audit events có actor, time, correlation và business context phù hợp.
+- [ ] Emails/HTTP calls/payments/event publishing never occur before required transactions commit.
+- [ ] Event payloads carry stable identifiers/versions.
+- [ ] Consumers are idempotent.
+- [ ] When DB + messaging atomicity is required, use an outbox or proven equivalent.
+- [ ] Outbox rows are written inside the same transaction as aggregate changes.
+- [ ] Publisher retries cannot emit uncontrolled duplicate side effects.
+- [ ] Audit events capture actor, timestamp, correlation, and business context appropriately.
 
-### 17.1. @TransactionalEventListener
+### 17.1. `@TransactionalEventListener`
 
-Nếu dùng AFTER_COMMIT, kiểm tra behavior khi transaction rollback và khi listener lỗi. Listener sau commit không làm side effect trở thành atomic với DB; nếu process chết sau commit nhưng trước publish, outbox có thể cần thiết.
+If using `AFTER_COMMIT`, verify behavior on transaction rollback and when the listener fails. An after-commit listener does not make external side effects atomic with the DB; if the process crashes after commit before publishing, an outbox may be required.
 
 ### 17.2. Outbox
 
-Outbox row cùng transaction với entity update. Worker đọc/claim và publish; cần unique event ID, retry, lock/lease và idempotency ở consumer.
+Outbox rows share the transaction with entity updates. Workers poll/claim and publish; this requires unique event IDs, retries, locks/leases, and consumer idempotency.
 
-### 17.3. Không publish trong lúc giữ transaction lâu
+### 17.3. Do Not Publish While Holding Long Transactions
 
-Gọi broker/network trực tiếp trong transaction có thể kéo dài connection/locks. Thiết kế side effect theo transaction semantics rõ.
+Calling a broker or network service directly inside a transaction prolongs connection and lock duration. Design side effects around explicit transaction semantics.
 
-## 18. Validation, domain invariants và lifecycle callbacks
+## 18. Validation, Domain Invariants, and Lifecycle Callbacks
 
-- [ ] Invariants được đặt ở domain/service phù hợp.
-- [ ] Bean Validation constraints phản ánh input contract.
-- [ ] Database constraints bảo vệ dữ liệu cuối cùng.
-- [ ] @PrePersist/@PreUpdate chỉ làm việc phù hợp lifecycle.
-- [ ] Không phụ thuộc callback ORM cho các writers dùng JDBC/native SQL.
-- [ ] Audit fields được cập nhật ở đúng tầng.
-- [ ] Bulk DML behavior với callbacks/version được kiểm tra.
-- [ ] Domain transitions có test state trước/sau.
+- [ ] Invariants live in appropriate domain/service layers.
+- [ ] Bean Validation constraints reflect input contracts.
+- [ ] Database constraints safeguard the final persisted state.
+- [ ] `@PrePersist`/`@PreUpdate` perform only lifecycle-appropriate work.
+- [ ] ORM callbacks are not relied upon by writers using JDBC/native SQL.
+- [ ] Audit fields are updated at the proper layer.
+- [ ] Bulk DML interaction with callbacks/versions is verified.
+- [ ] Domain state transitions include before/after tests.
 
-### 18.1. Callback không phải trigger
+### 18.1. Callbacks Are Not Triggers
 
-JPA lifecycle callback chỉ chạy qua các lifecycle paths được provider quản lý. Native SQL, direct JDBC hoặc ETL có thể bypass callback. Nếu invariant phải áp dụng cho mọi writer, cân nhắc database constraint/trigger hoặc đảm bảo mọi writers dùng shared service contract.
+JPA lifecycle callbacks run only on provider-managed lifecycle paths. Native SQL, direct JDBC, or ETL bypasses callbacks. If an invariant must apply to every writer, consider database constraints/triggers or ensure all writers go through a shared service contract.
 
-### 18.2. Bean Validation không thay CHECK
+### 18.2. Bean Validation Does Not Replace CHECK
 
-Validation trước persist giúp lỗi thân thiện. CHECK/NOT NULL bảo vệ database trước các đường ghi khác và race conditions.
+Pre-persist validation produces friendly errors. `CHECK`/`NOT NULL` constraints protect the database from alternative write paths and race conditions.
 
-## 19. Kiểm thử mapping và repository
+## 19. Testing Mappings and Repositories
 
-- [ ] Repository methods được gọi thật trong test.
-- [ ] Test có dữ liệu đủ đa dạng và boundary cases.
-- [ ] Test flush để buộc SQL phát sinh khi cần.
-- [ ] Test clear/EntityManager mới để tránh L1 che lỗi.
-- [ ] Test cascade/orphan removal.
-- [ ] Test lazy loading và transaction boundaries.
-- [ ] Test paging/count/sort.
-- [ ] Test native SQL với đúng engine.
-- [ ] Test generated IDs/sequence.
-- [ ] Test exception/constraint behavior.
+- [ ] Repository methods are genuinely invoked in tests.
+- [ ] Tests cover diverse data and boundary cases.
+- [ ] Tests flush to force SQL generation when needed.
+- [ ] Tests clear or open a new `EntityManager` to prevent L1 from masking bugs.
+- [ ] Cascade and orphan removal are tested.
+- [ ] Lazy loading and transaction boundaries are tested.
+- [ ] Paging/count/sorting are tested.
+- [ ] Native SQL runs on the target database engine.
+- [ ] Generated IDs and sequences are tested.
+- [ ] Exceptions and constraints are tested.
 
-### 19.1. Flush trong test
+### 19.1. Flush in Tests
 
 ~~~java
 repository.save(order);
@@ -591,172 +591,172 @@ entityManager.flush();
 entityManager.clear();
 ~~~
 
-Flush gửi pending SQL; clear loại managed objects khỏi L1. Sau đó query lại để kiểm tra đường đọc thực sự. Nếu test cần commit visibility, dùng transaction mới.
+`flush` emits pending SQL; `clear` evicts managed objects from L1. Query again afterward to verify the real read path. If tests need commit visibility, use a new transaction.
 
-### 19.2. SQL độc lập
+### 19.2. Independent SQL Verification
 
-Với invariant quan trọng, dùng JdbcTemplate query physical columns/joins/constraints để tránh kiểm tra qua cùng mapping đang được test.
+For critical invariants, query physical columns/joins/constraints with `JdbcTemplate` instead of validating solely through the same mapping under test.
 
-### 19.3. Không assert implementation detail mong manh
+### 19.3. Avoid Brittle Implementation Assertions
 
-Tránh assert Hibernate alias, exact SQL whitespace, sequence IDs liên tiếp hoặc error message đầy đủ. Assert dữ liệu, invariant, constraint behavior và các SQL properties thực sự là contract.
+Avoid asserting Hibernate aliases, exact SQL whitespace, consecutive sequence IDs, or full error messages. Assert data, invariants, constraint behavior, and SQL properties that form real contracts.
 
-## 20. Kiểm thử trên đúng database production
+## 20. Testing on the Actual Production Database
 
-- [ ] Integration suite dùng cùng database vendor.
-- [ ] Database image/version được pin.
-- [ ] JDBC driver version tương thích.
-- [ ] Flyway/Liquibase chạy trước Hibernate validation.
-- [ ] Native SQL/functions/operators được thực thi.
-- [ ] Types/UUID/timezone/precision được xác nhận.
-- [ ] Index/partial index/constraints/triggers được kiểm tra.
-- [ ] Isolation/locking/concurrency được kiểm tra nếu liên quan.
-- [ ] RLS/permissions dùng runtime role.
-- [ ] Testcontainers/CI runtime được cấu hình.
+- [ ] Integration suite uses the same database vendor.
+- [ ] Database image/version is pinned.
+- [ ] JDBC driver version is compatible.
+- [ ] Flyway/Liquibase runs before Hibernate validation.
+- [ ] Native SQL/functions/operators are executed.
+- [ ] Data types/UUIDs/timezones/precision are verified.
+- [ ] Indexes/partial indexes/constraints/triggers are tested.
+- [ ] Isolation/locking/concurrency are tested where relevant.
+- [ ] RLS/permissions are tested using the runtime role.
+- [ ] Testcontainers/CI runtime is properly configured.
 
-### 20.1. H2 vẫn hữu ích
+### 20.1. H2 Remains Useful
 
-H2 có thể dùng cho fast feedback về mapping/query portable và logic repository đơn giản. Nhưng H2 không phải PostgreSQL/MySQL thu nhỏ. Không dùng H2 compatibility mode để chứng minh vendor-specific SQL, migration hoặc locking.
+H2 can give fast feedback on portable mappings/queries and simple repository logic. However, H2 is not a miniature PostgreSQL/MySQL. Do not use H2 compatibility mode to prove vendor-specific SQL, migrations, or locking.
 
-### 20.2. @DataJpaTest
+### 20.2. `@DataJpaTest`
 
-Kiểm tra DataSource thực tế mà slice test sử dụng. Spring Boot có thể thay DataSource bằng embedded database nếu cấu hình cho phép. Dùng Replace.NONE khi cần giữ container DataSource và cung cấp connection details thực.
+Inspect the actual `DataSource` used by slice tests. Spring Boot may replace the `DataSource` with an embedded database if configured to allow it. Use `Replace.NONE` when you must retain a container `DataSource` and supply real connection details.
 
 ### 20.3. Testcontainers
 
-Dùng container đúng engine/version production. CI phải có Docker-compatible runtime; nếu integration suite không chạy, báo rõ thay vì âm thầm thay bằng H2 rồi coi như đã xác minh.
+Use a container matching the production engine/version. CI must provide a Docker-compatible runtime; if the integration suite cannot run, report that explicitly rather than silently falling back to H2 and treating it as verified.
 
-## 21. Test migration và upgrade path
+## 21. Testing Migrations and Upgrade Paths
 
-- [ ] Migration từ schema sạch chạy thành công.
-- [ ] Migration từ version trước chạy với dữ liệu đại diện.
-- [ ] Backfill có thể resume hoặc có cách xử lý lỗi rõ.
-- [ ] Data audit sau migration không còn orphan/duplicate/out-of-range.
-- [ ] Index/constraint definitions đúng.
-- [ ] Sequence state sau import an toàn.
-- [ ] Runtime role có grants cần thiết.
-- [ ] Hibernate validate thành công trên schema đã migrate.
-- [ ] App version cũ/mới tương thích trong thời gian rollout nếu cần.
-- [ ] Rollback/forward-fix được diễn tập.
+- [ ] Migrations run cleanly on an empty schema.
+- [ ] Migrations from prior versions run cleanly against representative data.
+- [ ] Backfills are resumable or have clear error-handling procedures.
+- [ ] Post-migration data audits find no orphans/duplicates/out-of-range values.
+- [ ] Index/constraint definitions are accurate.
+- [ ] Post-import sequence states are safe.
+- [ ] Runtime role has necessary grants.
+- [ ] Hibernate `validate` succeeds on the migrated schema.
+- [ ] Old/new app versions are mutually compatible during rollout when required.
+- [ ] Rollback/forward-fix procedures are rehearsed.
 
-### 21.1. Migration không chỉ là DDL
+### 21.1. Migrations Are Not Only DDL
 
-Migration có thể thay đổi semantics của dữ liệu, defaults, triggers, indexes, RLS, grants và query performance. Kiểm tra cả data transformation và runtime behavior.
+Migrations can alter data semantics, defaults, triggers, indexes, RLS, grants, and query performance. Verify both data transformations and runtime behavior.
 
-### 21.2. Upgrade tests
+### 21.2. Upgrade Tests
 
-Tạo database theo schema release trước, seed dữ liệu cũ, chạy migration mới, rồi khởi động code mới. Đây là bằng chứng mạnh hơn việc chỉ chạy migration trên database rỗng.
+Provision a database using the previous release's schema, seed legacy data, run the new migration, then start the new code. This provides stronger evidence than running migrations on an empty database alone.
 
-## 22. Connection pool và database connectivity
+## 22. Connection Pools and Database Connectivity
 
-- [ ] Pool implementation và version được xác định.
-- [ ] Maximum pool size phù hợp database connection budget.
-- [ ] Connection timeout hợp lý.
-- [ ] Idle/max lifetime phù hợp môi trường DB/proxy.
-- [ ] Leak detection/metrics được bật phù hợp.
-- [ ] Connection validation/keepalive theo môi trường.
-- [ ] Transaction không giữ connection lâu ngoài nhu cầu.
-- [ ] Pool exhaustion được quan sát và cảnh báo.
-- [ ] Database max connections đủ cho tổng pods/workers/jobs.
+- [ ] Pool implementation and version are identified.
+- [ ] Maximum pool size aligns with the database connection budget.
+- [ ] Connection timeout is reasonable.
+- [ ] Idle/max lifetime settings fit the DB/proxy environment.
+- [ ] Leak detection/metrics are enabled appropriately.
+- [ ] Connection validation/keepalive matches the environment.
+- [ ] Transactions do not hold connections longer than necessary.
+- [ ] Pool exhaustion is observable and alerted.
+- [ ] Database `max_connections` accommodates all pods/workers/jobs combined.
 
-### 22.1. Tính tổng connection budget
+### 22.1. Calculate Total Connection Budget
 
-Ví dụ có 8 pods, mỗi pod max pool 20:
+For example, 8 pods with a max pool of 20 each:
 
 ~~~text
 8 × 20 = 160 connections
 ~~~
 
-Cộng thêm migration jobs, workers, admin tools và các services khác. Không cấu hình pool mỗi pod mà quên giới hạn toàn database.
+Add migration jobs, workers, admin tools, and other services. Never size per-pod pools while forgetting the global database limit.
 
-### 22.2. Pool size không phải càng lớn càng tốt
+### 22.2. Larger Pool Sizes Are Not Always Better
 
-Quá nhiều connections có thể làm DB contention tăng và throughput giảm. Đo queue time, active connections, DB CPU và latency trước khi tăng pool.
+Too many connections can increase DB contention and lower throughput. Measure queue time, active connections, DB CPU, and latency before raising pool sizes.
 
-### 22.3. Leak detection
+### 22.3. Leak Detection
 
-Nếu connection/transaction bị giữ quá lâu, kiểm tra long-running queries, network calls trong transaction, streaming chưa đóng và exception paths.
+When connections/transactions are held too long, check for slow queries, network calls inside transactions, unclosed streams, and exception paths.
 
-## 23. Timeout, retry và failure handling
+## 23. Timeouts, Retries, and Failure Handling
 
-- [ ] Query timeout cho thao tác có SLA rõ.
-- [ ] Transaction timeout phù hợp workload.
-- [ ] Lock timeout/deadlock được xử lý.
-- [ ] Connection acquisition timeout được phân biệt với query timeout.
-- [ ] Retry có giới hạn, backoff và jitter khi phù hợp.
-- [ ] Retry không lặp side effects không idempotent.
-- [ ] Database unavailable được map thành lỗi vận hành phù hợp.
-- [ ] Không nuốt exception rồi trả success giả.
-- [ ] Rollback state được xác nhận sau lỗi.
+- [ ] Query timeouts are configured for operations with explicit SLAs.
+- [ ] Transaction timeouts fit the workload.
+- [ ] Lock timeouts/deadlocks are handled.
+- [ ] Connection acquisition timeouts are distinguished from query timeouts.
+- [ ] Retries are bounded with backoff and jitter where appropriate.
+- [ ] Retries do not repeat non-idempotent side effects.
+- [ ] Database unavailability maps to appropriate operational errors.
+- [ ] Exceptions are never swallowed to return fake success.
+- [ ] Rollback state is verified after failures.
 
-### 23.1. Phân loại lỗi
+### 23.1. Error Classification
 
-| Loại lỗi | Ví dụ | Cách xử lý thường gặp |
+| Error Type | Example | Common Handling |
 |---|---|---|
-| Validation/domain | Status transition không hợp lệ | Trả lỗi nghiệp vụ |
-| Constraint | Unique/FK/CHECK violation | Map theo constraint/business rule |
-| Optimistic conflict | Version không còn mới | Báo conflict hoặc reload/resolve |
-| Deadlock/serialization | Transaction bị abort | Retry toàn transaction nếu an toàn |
-| Connection failure | DB/pool không truy cập được | Fail fast, circuit/alert theo kiến trúc |
-| Query timeout | Query vượt thời hạn | Điều tra plan/lock/load, không retry vô hạn |
+| Validation/domain | Invalid status transition | Return business error |
+| Constraint | Unique/FK/CHECK violation | Map according to constraint/business rule |
+| Optimistic conflict | Stale version | Return conflict or reload/resolve |
+| Deadlock/serialization | Transaction aborted | Retry full transaction if safe |
+| Connection failure | DB/pool unreachable | Fail fast, circuit breaker/alert per architecture |
+| Query timeout | Query exceeds time limit | Investigate plan/locks/load; do not retry infinitely |
 
-### 23.2. Không retry duplicate key như transient error
+### 23.2. Do Not Retry Duplicate Keys as Transient Errors
 
-Unique violation thường biểu thị conflict hoặc duplicate command. Retry cùng payload ngay lập tức thường tạo cùng lỗi.
+Unique violations usually signify a conflict or duplicate command. Immediately retrying the exact same payload typically triggers the same error.
 
-### 23.3. Không retry một phần transaction
+### 23.3. Do Not Retry Partial Transactions
 
-Với transaction bị abort, retry toàn use case trong transaction mới. Không tiếp tục dùng EntityManager/connection ở trạng thái lỗi.
+When a transaction is aborted, retry the entire use case in a new transaction. Never reuse an `EntityManager` or connection in a broken state.
 
-## 24. Observability: logs, metrics và tracing
+## 24. Observability: Logs, Metrics, and Tracing
 
-- [ ] SQL logging có thể bật khi diagnostic.
-- [ ] Bind parameter logging không lộ PII/secrets.
-- [ ] Slow query logs/APM spans được thu thập.
-- [ ] Query count hoặc N+1 detection có cách theo dõi.
-- [ ] Connection pool metrics được dashboard.
-- [ ] Transaction duration và rollback rate được đo.
-- [ ] Lock waits/deadlocks được quan sát ở DB.
-- [ ] Error rate theo SQLState/exception class được phân loại.
-- [ ] Correlation ID liên kết request, service và database spans.
-- [ ] Logs không ghi toàn bộ entity graph hoặc dữ liệu nhạy cảm.
+- [ ] SQL logging can be enabled for diagnostics.
+- [ ] Bind parameter logging does not expose PII/secrets.
+- [ ] Slow query logs/APM spans are collected.
+- [ ] Query counts or N+1 detection are observable.
+- [ ] Connection pool metrics are graphed on dashboards.
+- [ ] Transaction duration and rollback rates are measured.
+- [ ] Lock waits/deadlocks are observable in the DB.
+- [ ] Error rates are classified by SQLState/exception class.
+- [ ] Correlation IDs link requests, service spans, and database spans.
+- [ ] Logs do not dump entire entity graphs or sensitive data.
 
-### 24.1. Metric hữu ích
+### 24.1. Useful Metrics
 
 - Request latency p50/p95/p99.
 - DB query duration.
 - Queries per request.
-- Connection acquire time.
+- Connection acquisition time.
 - Active/idle/pending pool connections.
 - Transaction duration.
-- Rollback/deadlock/timeout count.
-- Rows returned/affected nếu instrumentation có.
-- Cache hit/miss/invalidation.
+- Rollback/deadlock/timeout counts.
+- Rows returned/affected if instrumentation supports it.
+- Cache hit/miss/invalidation rates.
 
-### 24.2. SQL logs trong production
+### 24.2. SQL Logs in Production
 
-Không bật bind parameter TRACE rộng rãi nếu có dữ liệu cá nhân, token, địa chỉ hoặc thông tin thanh toán. Ưu tiên APM/slow query logging và sampling có kiểm soát.
+Avoid enabling bind-parameter `TRACE` logging broadly when personal data, tokens, addresses, or payment details are present. Prefer APM/slow query logging and controlled sampling.
 
 ### 24.3. Correlation
 
-Một request tạo Order nên có thể lần theo request ID tới service log, transaction/DB span, outbox event và consumer processing. Không cần log toàn bộ SQL values để đạt correlation.
+An order-creation request should be traceable via request ID across service logs, transaction/DB spans, outbox events, and consumer processing. Correlation does not require logging raw SQL parameter values.
 
-## 25. Security của database connection và SQL
+## 25. Security of Database Connections and SQL
 
-- [ ] Credentials lấy từ secret manager/environment phù hợp.
-- [ ] App role có least privilege.
-- [ ] Migration role tách khỏi runtime role nếu phù hợp.
-- [ ] TLS/encryption theo chính sách môi trường.
-- [ ] SQL parameters được bind, không nối user input.
-- [ ] Dynamic table/column/order expressions được whitelist.
-- [ ] Native SQL được review về tenant predicate và injection.
-- [ ] RLS/permissions được test bằng đúng role.
-- [ ] Credentials không nằm trong logs/test reports/repository.
-- [ ] Database network access giới hạn theo environment.
+- [ ] Credentials come from an appropriate secret manager/environment.
+- [ ] App runtime role obeys least privilege.
+- [ ] Migration role is separated from runtime role where appropriate.
+- [ ] TLS/encryption follows environment policy.
+- [ ] SQL parameters are bound; user input is never concatenated.
+- [ ] Dynamic table/column/order expressions are whitelisted.
+- [ ] Native SQL is reviewed for tenant predicates and injection safety.
+- [ ] RLS/permissions are tested using the actual runtime role.
+- [ ] Credentials never appear in logs/test reports/repositories.
+- [ ] Database network access is restricted per environment.
 
-### 25.1. Dynamic sort
+### 25.1. Dynamic Sorting
 
-Không bind column name bằng JDBC parameter. Nếu sort field đến từ request, map từ whitelist:
+Never bind a column name using a JDBC parameter. If sort fields come from a request, map them through a whitelist:
 
 ~~~java
 Map<String, Sort> allowed = Map.of(
@@ -765,44 +765,44 @@ Map<String, Sort> allowed = Map.of(
 );
 ~~~
 
-Không ghép raw string từ client vào ORDER BY.
+Never concatenate raw client strings into `ORDER BY`.
 
-### 25.2. Runtime role
+### 25.2. Runtime Role
 
-App không nên chạy bằng database superuser/owner nếu không cần. Test grants, sequence privileges, schema usage và RLS với role tương ứng production.
+Applications should not run as database superuser/owner unless strictly necessary. Test grants, sequence privileges, schema usage, and RLS using a production-equivalent role.
 
-## 26. Data retention, deletion và privacy
+## 26. Data Retention, Deletion, and Privacy
 
-- [ ] Quy tắc soft delete/hard delete được định nghĩa.
-- [ ] Retention period và archival workflow rõ.
-- [ ] Foreign key delete behavior phù hợp.
-- [ ] PII fields có chính sách access/masking.
-- [ ] Logs/traces không ghi dữ liệu nhạy cảm không cần thiết.
-- [ ] Backup/restore và deletion obligations được xem xét.
-- [ ] Cache và search indexes được invalidated khi dữ liệu bị xóa.
-- [ ] Audit trail giữ đúng dữ liệu cần thiết và không lưu thừa.
+- [ ] Soft-delete/hard-delete rules are defined.
+- [ ] Retention periods and archival workflows are clear.
+- [ ] Foreign key delete behavior is appropriate.
+- [ ] PII fields have access/masking policies.
+- [ ] Logs/traces do not record unnecessary sensitive data.
+- [ ] Backup/restore and deletion obligations are accounted for.
+- [ ] Caches and search indexes are invalidated when data is deleted.
+- [ ] Audit trails preserve required data without storing excess sensitive details.
 
-### 26.1. Soft delete không tự bảo đảm privacy deletion
+### 26.1. Soft Delete Does Not Automatically Satisfy Privacy Deletion
 
-Nếu dữ liệu phải được xóa vật lý hoặc ẩn danh theo policy, chỉ set deleted_at có thể không đủ. Kiểm tra backup, replicas, caches, exports và downstream systems.
+If policy requires physical deletion or anonymization, setting `deleted_at` alone may be insufficient. Review backups, replicas, caches, exports, and downstream systems.
 
-### 26.2. Foreign key và retention
+### 26.2. Foreign Keys and Retention
 
-Hard delete parent có thể bị FK chặn hoặc cascade xóa children. Xác định retention của từng bảng trước khi bật cascade.
+Hard-deleting a parent may be blocked by an FK or cascade-delete children. Define each table's retention policy before enabling cascades.
 
-## 27. Batch jobs, streaming và bulk processing
+## 27. Batch Jobs, Streaming, and Bulk Processing
 
-- [ ] Job có chunk size rõ.
-- [ ] Persistence context không phình không giới hạn.
-- [ ] Flush/clear được dùng đúng khi batch entity writes.
-- [ ] JDBC batching được cấu hình/đo riêng.
-- [ ] Read streaming có transaction/cursor lifecycle rõ.
-- [ ] Lazy loads trong vòng lặp không tạo N+1.
-- [ ] Job có checkpoint/resume/idempotency.
-- [ ] Failure giữa batches không tạo trạng thái nửa vời ngoài contract.
-- [ ] Job không giữ connection/transaction quá lâu.
+- [ ] Jobs use an explicit chunk size.
+- [ ] Persistence contexts do not grow without bound.
+- [ ] Flush/clear is applied properly during batched entity writes.
+- [ ] JDBC batching is configured and measured separately.
+- [ ] Read streaming has a clear transaction/cursor lifecycle.
+- [ ] Lazy loads inside loops do not cause N+1.
+- [ ] Jobs support checkpointing/resume/idempotency.
+- [ ] Failures mid-batch do not leave partial state outside contract.
+- [ ] Jobs do not hold connections/transactions too long.
 
-### 27.1. Flush/clear theo chunk
+### 27.1. Flush/Clear per Chunk
 
 ~~~java
 for (int i = 0; i < items.size(); i++) {
@@ -815,160 +815,160 @@ for (int i = 0; i < items.size(); i++) {
 }
 ~~~
 
-Sau clear, mọi entity cũ detached. Không giữ references rồi tiếp tục sửa như thể chúng còn managed.
+After `clear`, all earlier entities are detached. Do not keep references and mutate them as if they were still managed.
 
-### 27.2. StatelessSession
+### 27.2. `StatelessSession`
 
-Hibernate StatelessSession có semantics khác Session stateful: không có persistence context/dirty checking/cascade giống thông thường. Chỉ dùng khi hiểu rõ trade-offs và test riêng.
+Hibernate `StatelessSession` has different semantics than stateful `Session`: no persistence context, dirty checking, or typical cascading. Use it only when trade-offs are understood and tested separately.
 
-### 27.3. Job retry
+### 27.3. Job Retries
 
-Chunk retry cần idempotency hoặc checkpoint. Một batch có thể đã commit trước khi worker chết; retry không được tạo duplicate rows/side effects.
+Chunk retries require idempotency or checkpoints. A batch may commit right before a worker dies; retries must not create duplicate rows or side effects.
 
-## 28. Test data và môi trường
+## 28. Test Data and Environments
 
-- [ ] Test fixture phản ánh cardinality/dữ liệu thực.
-- [ ] Test không phụ thuộc thứ tự chạy.
-- [ ] Database/schema được cô lập giữa suites/parallel workers.
-- [ ] Test transaction rollback được hiểu rõ.
-- [ ] Migration test dùng schema sạch và schema cũ.
-- [ ] H2 không được coi là thay thế production DB.
-- [ ] Testcontainers image/version được pin.
-- [ ] Runtime role và permissions được mô phỏng.
-- [ ] Cache cold/warm được phân biệt khi benchmark.
-- [ ] Dữ liệu test không chứa secrets/PII thật.
+- [ ] Test fixtures reflect realistic cardinality and data shapes.
+- [ ] Tests are independent of execution order.
+- [ ] Databases/schemas are isolated across suites/parallel workers.
+- [ ] Test transaction rollback behavior is well understood.
+- [ ] Migration tests cover both clean schemas and prior schemas.
+- [ ] H2 is not treated as a substitute for the production DB.
+- [ ] Testcontainers images/versions are pinned.
+- [ ] Runtime roles and permissions are simulated.
+- [ ] Cold vs warm cache states are distinguished in benchmarks.
+- [ ] Test data contains no real secrets/PII.
 
-### 28.1. Test nhỏ có thể che cardinality
+### 28.1. Small Tests Can Hide Cardinality Issues
 
-Hai Orders và hai Items không đủ để phát hiện N+1 hoặc row multiplication. Tạo dataset có 20–100 roots, số children không đồng đều và một số root có cardinality lớn.
+Two Orders and two Items are not enough to uncover N+1 or row multiplication. Build datasets with 20–100 roots, uneven child counts, and some roots with high cardinality.
 
-### 28.2. Data skew
+### 28.2. Data Skew
 
-Multi-tenant application thường có tenant nhỏ và tenant lớn. Query plan với 10 rows có thể khác với 5 triệu rows. Include tenant lớn/representative in performance tests.
+Multi-tenant applications often have both small and large tenants. A query plan for 10 rows can differ completely from 5 million rows. Include large/representative tenants in performance tests.
 
-## 29. Performance acceptance criteria
+## 29. Performance Acceptance Criteria
 
-- [ ] SLA p95/p99 được xác định cho endpoint/job.
-- [ ] Query count có giới hạn hợp lý.
-- [ ] Rows/bytes trả về không vượt mức cần thiết.
-- [ ] Query plans được xem với dataset đại diện.
-- [ ] Indexes không tạo write overhead không chấp nhận được.
-- [ ] Pool wait time không chiếm phần lớn request latency.
-- [ ] Heap/persistence context size được theo dõi cho graph lớn.
-- [ ] Load test có concurrency tương ứng traffic dự kiến.
-- [ ] Regression baseline được lưu cho query quan trọng.
-- [ ] Có ngưỡng cảnh báo và owner xử lý.
+- [ ] p95/p99 SLAs are defined for endpoints/jobs.
+- [ ] Query counts have reasonable bounds.
+- [ ] Rows/bytes returned do not exceed requirements.
+- [ ] Query plans are reviewed on representative datasets.
+- [ ] Indexes do not introduce unacceptable write overhead.
+- [ ] Pool wait time does not dominate request latency.
+- [ ] Heap/persistence context size is monitored for large graphs.
+- [ ] Load tests simulate concurrency matching expected traffic.
+- [ ] Regression baselines are recorded for critical queries.
+- [ ] Alert thresholds and responsible owners are established.
 
-### 29.1. Đo nhiều lớp
+### 29.1. Measure Across Multiple Layers
 
-Một request chậm có thể do:
+A slow request can stem from:
 
-1. Chờ connection pool.
-2. Chờ lock.
+1. Waiting on the connection pool.
+2. Waiting on locks.
 3. Database execution.
 4. Network/result transfer.
 5. Hibernate hydration/dirty checking.
 6. DTO mapping/serialization.
 
-Chỉ đo tổng request latency không cho biết bottleneck nằm ở đâu.
+Measuring total request latency alone does not reveal where the bottleneck resides.
 
-### 29.2. Đừng tối ưu chỉ theo query count
+### 29.2. Do Not Optimize Solely for Query Count
 
-Một query trả hàng trăm nghìn rows có thể chậm hơn vài query nhỏ có chủ đích. Đo rows, bytes, DB time, app time và concurrency.
+One query returning hundreds of thousands of rows can be slower than a few well-targeted small queries. Measure rows, bytes, DB time, app time, and concurrency.
 
-### 29.3. Regression threshold
+### 29.3. Regression Thresholds
 
-Performance tests nên chạy ở môi trường đủ ổn định. Dùng p95/p99 và nhiều lượt chạy; không đặt một ngưỡng millisecond quá chặt trong unit test trên CI host biến động.
+Performance tests should run in a sufficiently stable environment. Use p95/p99 across multiple runs; avoid setting tight millisecond thresholds in unit tests on noisy CI hosts.
 
-## 30. Deployment và rolling compatibility
+## 30. Deployment and Rolling Compatibility
 
-- [ ] Migration được triển khai đúng thứ tự so với app version.
-- [ ] Schema mới tương thích với app cũ trong thời gian rolling nếu cần.
-- [ ] App mới có thể chạy trên schema đã migrate.
-- [ ] Background workers/consumers cũng tương thích schema transition.
-- [ ] Không có hai versions dùng generator/sequence không tương thích.
-- [ ] Feature flag/traffic rollout có kế hoạch.
-- [ ] Read/write paths có thể quan sát riêng.
-- [ ] Có điều kiện dừng rollout và owner quyết định.
-- [ ] Rollback app binary không làm schema mất khả năng đọc dữ liệu đã ghi.
+- [ ] Migrations are deployed in the right sequence relative to app versions.
+- [ ] New schemas remain compatible with old app versions during rolling deploys when needed.
+- [ ] New app versions run cleanly on migrated schemas.
+- [ ] Background workers/consumers are also compatible during schema transitions.
+- [ ] No two versions use incompatible ID generators/sequences simultaneously.
+- [ ] Feature flags/traffic rollout plans exist.
+- [ ] Read/write paths are independently observable.
+- [ ] Rollout halt conditions and decision owners are defined.
+- [ ] Rolling back app binaries does not render the schema unable to read written data.
 
-### 30.1. Migration trước hay application trước?
+### 30.1. Migration First or Application First?
 
-Không có một thứ tự đúng cho mọi thay đổi. Với additive schema thường có thể migrate trước rồi deploy app. Với destructive rename/drop, cần expand–contract và nhiều release. Ghi rõ compatibility matrix.
+There is no single order for all changes. Additive schemas can often migrate before deploying the app. Destructive renames/drops require expand–contract across multiple releases. Document an explicit compatibility matrix.
 
-### 30.2. Feature flag
+### 30.2. Feature Flags
 
-Nếu thay query path hoặc read model, có thể bật theo phần trăm traffic/tenant. Theo dõi correctness, latency và error rate trước khi tăng rollout.
+When changing a query path or read model, consider rolling out by percentage of traffic or tenants. Monitor correctness, latency, and error rates before expanding rollout.
 
-### 30.3. Consumer lag
+### 30.3. Consumer Lag
 
-Nếu outbox/event consumer chưa xử lý hết dữ liệu cũ, không xóa column/table mà consumer cũ vẫn cần.
+If outbox/event consumers have not finished processing older payloads, do not drop columns or tables that older consumers still require.
 
-## 31. Rollback và recovery
+## 31. Rollback and Recovery
 
-- [ ] Có thể rollback app version mà không mất dữ liệu mới.
-- [ ] Migration destructive có recovery/forward-fix plan.
-- [ ] Backup/restore point được xác định theo release risk.
-- [ ] Có kế hoạch xử lý sequence/identifier state sau rollback.
-- [ ] Có kế hoạch xử lý outbox/event đã publish.
-- [ ] Cache invalidation có thể chạy lại.
-- [ ] Data repair script được review và có dry-run.
-- [ ] Có cách phát hiện partial rollout/mixed schema.
+- [ ] Application versions can roll back without losing newly written data.
+- [ ] Destructive migrations have recovery/forward-fix plans.
+- [ ] Backup/restore points are defined according to release risk.
+- [ ] A plan exists to reconcile sequence/identifier state after rollback.
+- [ ] A plan exists to handle already-published outbox/events.
+- [ ] Cache invalidation can be re-executed.
+- [ ] Data repair scripts are reviewed and support dry-runs.
+- [ ] Partial rollouts/mixed schemas are detectable.
 
-### 31.1. Rollback schema không phải lúc nào cũng an toàn
+### 31.1. Schema Rollbacks Are Not Always Safe
 
-Nếu app mới đã ghi dữ liệu vào column/enum mới, rollback schema có thể làm mất thông tin. Forward-fix thường an toàn hơn rollback DDL. Quyết định phải dựa trên data compatibility.
+If the new app has already written data to a new column or enum value, rolling back the schema can lose data. A forward-fix is often safer than rolling back DDL. Base the decision on data compatibility.
 
-### 31.2. Recovery script
+### 31.2. Recovery Scripts
 
-Script sửa dữ liệu cần:
+Data repair scripts need:
 
-- Có điều kiện scope cụ thể.
-- Có dry-run/report số rows ảnh hưởng.
-- Có transaction/chunk strategy.
-- Có backup/checkpoint.
-- Có kiểm tra sau khi chạy.
+- Explicit scope predicates.
+- Dry-run mode/affected-row reporting.
+- Transaction/chunking strategy.
+- Backups/checkpoints.
+- Post-execution verification.
 
-## 32. Runbook và vận hành
+## 32. Runbooks and Operations
 
-- [ ] Dashboard database/pool/query có sẵn.
-- [ ] Alert cho connection exhaustion, deadlocks, slow queries và error rate.
-- [ ] Runbook xác định cách điều tra N+1, lock waits, pool leaks.
-- [ ] Có owner/on-call cho database migration và incident.
-- [ ] Có quy trình kill/cancel query dài được phê duyệt.
-- [ ] Có hướng dẫn scale worker/pool có kiểm soát.
-- [ ] Có quy trình restore và verify dữ liệu.
-- [ ] Có cách xác định migration version đang chạy.
-- [ ] Có cách kiểm tra app version và schema compatibility.
+- [ ] Database/pool/query dashboards are available.
+- [ ] Alerts exist for connection exhaustion, deadlocks, slow queries, and error rates.
+- [ ] Runbooks document how to investigate N+1, lock waits, and pool leaks.
+- [ ] An owner/on-call is assigned for database migrations and incidents.
+- [ ] An approved procedure exists for killing/canceling long-running queries.
+- [ ] Controlled guidelines exist for scaling workers/pools.
+- [ ] Procedures exist for restoring and verifying data.
+- [ ] A way exists to inspect currently applied migration versions.
+- [ ] A way exists to verify app version and schema compatibility.
 
-### 32.1. Diagnostic queries
+### 32.1. Diagnostic Queries
 
-Chuẩn bị query phù hợp database để xem active sessions, locks, long-running queries, sequence state và migration history. Chỉ chạy query có quyền và hiểu tác động trên production.
+Prepare database-appropriate queries to inspect active sessions, locks, long-running queries, sequence states, and migration history. Run queries only with proper authorization and a clear understanding of production impact.
 
-### 32.2. Không xử lý pool exhaustion bằng tăng pool ngay
+### 32.2. Do Not Fix Pool Exhaustion by Immediately Increasing Pool Size
 
-Trước tiên xác định connection bị giữ bởi query chậm, transaction dài, streaming chưa đóng, lock wait hay traffic spike. Tăng pool khi DB đã quá tải có thể làm tình hình tệ hơn.
+First determine whether connections are held by slow queries, long transactions, unclosed streams, lock waits, or traffic spikes. Increasing pool size when the DB is already overloaded can make the outage worse.
 
-## 33. Checklist theo loại thay đổi
+## 33. Checklist by Change Type
 
-| Loại thay đổi | Các kiểm tra cần ưu tiên |
+| Change Type | Priority Checks |
 |---|---|
-| Entity mới | Mapping, ID, constraints, indexes, migration, lifecycle |
-| Association mới | Owning side, FK, cascade, fetch plan, orphan behavior |
-| Repository query mới | Tenant scope, joins, N+1, count, pagination, plan |
+| New entity | Mapping, ID, constraints, indexes, migration, lifecycle |
+| New association | Owning side, FK, cascade, fetch plan, orphan behavior |
+| New repository query | Tenant scope, joins, N+1, count, pagination, plan |
 | Native SQL | Physical names, parameter binding, vendor integration test, L1/cache |
-| Bulk update/delete | Predicate, version, callbacks, clear/refresh, affected rows |
+| Bulk update/delete | Predicates, version, callbacks, clear/refresh, affected rows |
 | Migration | Data audit, locks, compatibility, catalog, upgrade/rollback |
 | Cache | Key scope, invalidation, staleness, serialization |
-| Concurrency | @Version/locks, isolation, idempotency, retry |
+| Concurrency | `@Version`/locks, isolation, idempotency, retries |
 | Batch job | Chunking, flush/clear, JDBC batching, resume, pool |
 | Identifier change | Generator, optimizer, sequence state, rolling compatibility |
 | Naming change | Physical names, migration, native SQL, external consumers |
 | Multi-tenant change | Trusted context, composite FK, RLS, cache keys |
 
-## 34. Mẫu ghi nhận quyết định trước release
+## 34. Pre-Release Sign-Off Template
 
-Có thể ghi kết quả checklist theo mẫu:
+Checklist results can be recorded using this template:
 
 ~~~text
 Feature:
@@ -1016,143 +1016,143 @@ Review date:
 Revisit condition:
 ~~~
 
-### 34.1. Risk phải có phạm vi
+### 34.1. Risks Must Be Scoped
 
-Không ghi “performance sẽ xem sau”. Ghi endpoint nào, traffic limit nào, metric nào, người chịu trách nhiệm và ngày/điều kiện đánh giá lại.
+Never write "performance will be checked later." Specify which endpoint, which traffic limit, which metric, the accountable owner, and the exact revisit date or trigger condition.
 
-### 34.2. Evidence có thể tái lập
+### 34.2. Evidence Must Be Reproducible
 
-Link tới test report, migration run, EXPLAIN output đã loại bỏ dữ liệu nhạy cảm hoặc dashboard panel. Người review phải có thể kiểm tra mà không cần tin vào lời xác nhận miệng.
+Link to test reports, migration runs, sanitized `EXPLAIN` outputs, or dashboard panels. Reviewers must be able to verify independently without relying solely on verbal confirmation.
 
-## 35. Điều kiện tối thiểu để đưa phần truy cập Hibernate vào sử dụng
+## 35. Minimum Criteria for Releasing Hibernate Data Access
 
-Một tính năng thường chưa sẵn sàng nếu còn một trong các vấn đề sau:
+A feature is generally not ready for release if any of the following remain:
 
-- Schema production không có migration tương ứng.
-- Migration chưa chạy trên đúng database vendor/version.
-- Entity mapping và physical schema không khớp.
-- Transaction boundary chưa rõ hoặc rollback sai.
-- Tenant/authorization predicate chưa được kiểm tra.
-- Có query N+1 nghiêm trọng hoặc pagination collection fetch không kiểm soát.
-- Constraint quan trọng chỉ được validate ở Java, không có database protection khi cần.
-- Detached merge bỏ qua returned instance hoặc có nguy cơ null overwrite.
-- Concurrency có thể tạo duplicate/lost update nhưng không có constraint/version/locking.
-- Cache có thể trả dữ liệu tenant khác hoặc stale sau writes.
-- Integration tests cần thiết chưa chạy.
-- Không có kế hoạch rollback/recovery cho migration có rủi ro.
+- Production schema lacks the corresponding migration.
+- Migrations have not run on the right database vendor/version.
+- Entity mappings and physical schema mismatch.
+- Transaction boundaries are unclear or rollback behaves improperly.
+- Tenant/authorization predicates are untested.
+- Severe N+1 queries or uncontrolled collection-fetch pagination exist.
+- Critical constraints are validated only in Java without database protection where required.
+- Detached merges discard the returned instance or risk null overwrites.
+- Concurrency can create duplicates/lost updates without constraints/versioning/locking.
+- Cache can leak another tenant's data or stay stale after writes.
+- Required integration tests have not run.
+- High-risk migrations lack a rollback/recovery plan.
 
-### 35.1. Không yêu cầu mọi feature phải có mọi loại test
+### 35.1. Not Every Feature Needs Every Test Type
 
-Một lookup read-only đơn giản có thể không cần concurrency test riêng. Một workflow thanh toán hoặc cấp số hóa đơn cần kiểm tra sâu hơn. Chọn test theo rủi ro và invariant, ghi N/A có lý do.
+A simple read-only lookup may not require a dedicated concurrency test. A payment workflow or invoice-number allocator demands deeper verification. Choose tests based on risk and invariants, marking N/A with clear justification.
 
-### 35.2. Không dùng checklist để thay code review
+### 35.2. Do Not Replace Code Review with a Checklist
 
-Checklist giúp không quên nhóm rủi ro. Reviewer vẫn cần đọc mapping, query, migration, service logic và test code.
+A checklist helps prevent overlooking whole risk categories. Reviewers still need to read mappings, queries, migrations, service logic, and test code.
 
-## 36. Bài thực hành tổng hợp
+## 36. Integrated Practice Exercises
 
-### Bài A — Chuẩn bị một aggregate mới
+### Exercise A — Prepare a New Aggregate
 
-1. Tạo Order và OrderItem entities.
-2. Chọn identifier strategy và sequence.
-3. Khai báo owning/inverse relationships.
-4. Tạo migration PK/FK/UNIQUE/CHECK/index.
-5. Viết service transaction tạo aggregate.
-6. Kiểm tra generated ID và persisted rows bằng SQL.
-7. Chạy Testcontainers trên database production.
+1. Create `Order` and `OrderItem` entities.
+2. Choose an identifier strategy and sequence.
+3. Declare owning/inverse relationships.
+4. Write migrations for PK/FK/UNIQUE/CHECK/indexes.
+5. Write a transactional service to create the aggregate.
+6. Verify generated IDs and persisted rows with SQL.
+7. Run Testcontainers against the production database.
 
-### Bài B — Thêm list endpoint
+### Exercise B — Add a List Endpoint
 
-1. Xác định DTO fields cần thiết.
-2. Viết query có organization predicate.
-3. Chọn JOIN to-one và projection/count cho to-many.
-4. Kiểm tra pagination/count query.
-5. Đo query count và actual rows.
-6. Kiểm tra EXPLAIN với data đại diện.
-7. Test không có IDOR/cross-tenant access.
+1. Define required DTO fields.
+2. Write a query enforcing the organization predicate.
+3. Choose to-one JOINs and projections/counts for to-many relations.
+4. Verify pagination and count queries.
+5. Measure query counts and actual rows.
+6. Inspect `EXPLAIN` on representative data.
+7. Test for absence of IDOR/cross-tenant access.
 
-### Bài C — Thêm workflow cập nhật trạng thái
+### Exercise C — Add a Status-Update Workflow
 
-1. Nhận command DTO.
-2. Load managed Order theo trusted scope.
-3. Kiểm tra authorization và state transition.
-4. Dùng @Version.
-5. Commit update và outbox event cùng transaction.
-6. Test stale update và duplicate command.
-7. SQL độc lập xác nhận row/version/outbox.
+1. Accept a command DTO.
+2. Load the managed `Order` using a trusted scope.
+3. Verify authorization and state transitions.
+4. Apply `@Version`.
+5. Commit the update and outbox event in the same transaction.
+6. Test stale updates and duplicate commands.
+7. Confirm row/version/outbox via independent SQL.
 
-### Bài D — Thêm soft delete
+### Exercise D — Add Soft Delete
 
-1. Chọn deleted_at semantics.
-2. Tạo partial unique index nếu cần.
-3. Cập nhật repository filters.
-4. Xác định restore behavior.
+1. Choose `deleted_at` semantics.
+2. Create a partial unique index if needed.
+3. Update repository filters.
+4. Define restore behavior.
 5. Test native SQL/JDBC writers.
-6. Kiểm tra cache invalidation.
-7. Đối soát duplicate active business keys.
+6. Check cache invalidation.
+7. Reconcile duplicate active business keys.
 
-### Bài E — Nâng cấp Hibernate
+### Exercise E — Upgrade Hibernate
 
-1. Ghi lại version/dialect/generator/naming hiện tại.
-2. Nâng dependency trên branch riêng.
-3. Chạy migration từ schema cũ.
-4. Kiểm tra sequence/optimizer và physical names.
-5. Chạy repository/native SQL integration tests.
-6. Kiểm tra generated SQL và schema catalog.
-7. Test rolling compatibility/rollback nếu cần.
+1. Document current versions/dialect/generators/naming strategies.
+2. Upgrade dependencies on a dedicated branch.
+3. Run migrations from an earlier schema.
+4. Verify sequences/optimizers and physical names.
+5. Run repository and native SQL integration tests.
+6. Inspect generated SQL and schema catalog.
+7. Test rolling compatibility/rollback if needed.
 
-### Bài F — Kiểm tra production readiness
+### Exercise F — Check Production Readiness
 
-1. Đi qua toàn bộ checklist.
-2. Gắn bằng chứng cho mỗi mục PASS.
-3. Ghi rõ N/A và BLOCKED.
-4. Xác định open risks và owner.
-5. Chạy CI/DB integration/performance suites theo scope.
-6. Diễn tập migration và recovery.
-7. Chỉ bật traffic khi các điều kiện release đã được đáp ứng.
+1. Walk through the entire checklist.
+2. Attach evidence to every PASS item.
+3. Mark N/A and BLOCKED explicitly.
+4. Identify open risks and owners.
+5. Run CI/DB integration/performance suites per scope.
+6. Rehearse migrations and recovery.
+7. Enable traffic only once release criteria are satisfied.
 
-## 37. Checklist tổng hợp ngắn để review pull request
+## 37. Short Pull-Request Review Checklist
 
-### Schema và mapping
+### Schema and Mapping
 
-- [ ] Entity/column/relationship đúng schema.
-- [ ] Migration chạy trên DB production.
-- [ ] PK/FK/UNIQUE/CHECK/NOT NULL đúng.
-- [ ] Indexes và generator/naming strategy đã kiểm tra.
+- [ ] Entities/columns/relationships match the schema.
+- [ ] Migrations run on the production DB engine.
+- [ ] PK/FK/UNIQUE/CHECK/NOT NULL are accurate.
+- [ ] Indexes and generator/naming strategies are verified.
 
-### Application và transaction
+### Application and Transactions
 
-- [ ] Transaction boundary rõ.
-- [ ] Managed/detached lifecycle đúng.
-- [ ] Merge/save return value được dùng.
-- [ ] Authorization/tenant scope được kiểm tra.
-- [ ] Cascade/orphan removal có chủ đích.
+- [ ] Transaction boundaries are clear.
+- [ ] Managed/detached lifecycles are accurate.
+- [ ] `merge`/`save` return values are retained.
+- [ ] Authorization/tenant scope is verified.
+- [ ] Cascade/orphan removal is intentional.
 
-### Query và performance
+### Queries and Performance
 
-- [ ] Không có N+1 không kiểm soát.
-- [ ] Fetch plan phù hợp cardinality.
-- [ ] Pagination/count đúng.
-- [ ] Query/rows/plan đã đo khi cần.
-- [ ] Pool/timeout phù hợp workload.
+- [ ] No uncontrolled N+1 queries.
+- [ ] Fetch plans fit cardinality.
+- [ ] Pagination/count queries are correct.
+- [ ] Queries/rows/plans measured where needed.
+- [ ] Pool/timeouts match the workload.
 
-### Consistency và security
+### Consistency and Security
 
-- [ ] @Version/locking/idempotency phù hợp.
-- [ ] Cache invalidation và tenant keys đúng.
-- [ ] Events/outbox có consistency contract.
-- [ ] SQL parameters bind an toàn.
-- [ ] Runtime DB role có least privilege.
+- [ ] `@Version`/locking/idempotency are appropriate.
+- [ ] Cache invalidation and tenant keys are accurate.
+- [ ] Events/outbox define clear consistency contracts.
+- [ ] SQL parameters are safely bound.
+- [ ] Runtime DB role holds least privilege.
 
-### Tests và operations
+### Tests and Operations
 
 - [ ] Unit/repository/integration tests pass.
-- [ ] Database-specific tests dùng đúng engine.
-- [ ] Migration upgrade path được test.
-- [ ] Logs/metrics/alerts có thể quan sát.
-- [ ] Rollout/rollback/runbook rõ.
+- [ ] Database-specific tests run on the real engine.
+- [ ] Migration upgrade path is tested.
+- [ ] Logs/metrics/alerts are observable.
+- [ ] Rollout/rollback/runbooks are clear.
 
-## 38. Tổng kết: chỉ đưa vào sử dụng khi có bằng chứng ở đúng tầng
+## 38. Summary: Ship Only with Evidence at the Right Layer
 
 ~~~mermaid
 flowchart TD
@@ -1164,25 +1164,25 @@ flowchart TD
     F --> G[Migration + rollout]
     G --> H[Observability + recovery]
     H --> I{Critical checks PASS?}
-    I -->|Có| J[Release theo rollout plan]
-    I -->|Không| K[Block / xử lý risk]
+    I -->|Yes| J[Release per rollout plan]
+    I -->|No| K[Block / resolve risk]
 ~~~
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Một tính năng Hibernate không chỉ là entity và repository.** Nó còn bao gồm schema, transaction, security, query behavior, cache và vận hành.
-2. **Mapping phải khớp migration và database thật.** Annotation không tự tạo bằng chứng rằng production schema đã đúng.
-3. **Database constraints bảo vệ mọi writers.** Application validation cung cấp lỗi thân thiện nhưng không thay UNIQUE/FK/CHECK/NOT NULL khi invariants cần được enforce ở DB.
-4. **Transaction boundary quyết định atomicity.** Xác định commit, rollback, propagation và side effects ngoài database.
-5. **Managed entity được dirty-check; detached entity thì không.** Sau merge phải dùng managed result, còn command update thường nên load-then-update.
-6. **Fetch plan phải theo use case và cardinality.** Kiểm tra N+1, row multiplication, pagination và DTO projection.
-7. **Tenant isolation phải được kiểm tra ở mọi đường đọc/ghi.** ID không phải authorization; cache, jobs và RLS cũng cần scope.
-8. **Concurrency cần constraint/version/locking/idempotency phù hợp.** Một test đơn luồng không chứng minh workflow an toàn dưới race.
-9. **Cache và events có consistency contract riêng.** Invalidation/outbox/retry phải được kiểm tra cùng transaction behavior.
-10. **Test trên đúng database khi behavior phụ thuộc vendor.** H2 không chứng minh PostgreSQL migrations, native SQL, locking hoặc query plans.
-11. **Performance cần đo nhiều lớp.** Query count một mình không cho biết rows, bytes, DB time, hydration, pool waits và concurrency.
-12. **Migration phải có upgrade và recovery plan.** Schema cũ, data cũ, rolling deployment và rollback đều là một phần của release.
-13. **Observability phải có trước khi traffic tăng.** Logs, metrics, traces, alerts và runbook giúp phát hiện và xử lý vấn đề.
-14. **PASS cần bằng chứng, N/A cần lý do, BLOCKED cần owner.** Checklist là công cụ ra quyết định release có thể kiểm tra lại.
+1. **A Hibernate feature is more than entities and repositories.** It encompasses schema, transactions, security, query behavior, caching, and operations.
+2. **Mappings must match migrations and the real database.** Annotations alone do not prove the production schema is right.
+3. **Database constraints protect every writer.** Application validation gives friendly errors, but it does not replace `UNIQUE`/`FK`/`CHECK`/`NOT NULL` when invariants must be enforced in the DB.
+4. **Transaction boundaries govern atomicity.** Clarify commit, rollback, propagation, and external side effects.
+5. **Managed entities are dirty-checked; detached entities are not.** Always use the managed result after `merge`, and prefer load-then-update for commands.
+6. **Fetch plans must follow use cases and cardinality.** Check N+1, row multiplication, pagination, and DTO projections.
+7. **Tenant isolation must be verified on every read/write path.** An ID is not authorization; caches, jobs, and RLS need scope too.
+8. **Concurrency requires matching constraints/versioning/locking/idempotency.** A single-threaded test never proves safety under race conditions.
+9. **Caches and events carry their own consistency contracts.** Invalidation, outbox, and retries must be verified alongside transaction behavior.
+10. **Test on the actual database when behavior depends on the vendor.** H2 does not validate PostgreSQL migrations, native SQL, locking, or query plans.
+11. **Performance must be measured across layers.** Query count alone hides row volume, bytes transferred, DB time, hydration, pool waits, and concurrency effects.
+12. **Migrations need upgrade and recovery plans.** Legacy schemas, legacy data, rolling deployments, and rollback paths are all part of a release.
+13. **Observability must exist before traffic scales.** Logs, metrics, traces, alerts, and runbooks make issues detectable and actionable.
+14. **PASS requires evidence, N/A requires justification, and BLOCKED requires an owner.** The checklist is an auditable release decision tool.
 
-Phần truy cập Hibernate sẵn sàng khi nhóm hiểu dữ liệu đi qua những tầng nào, các invariant được bảo vệ ở đâu và có bằng chứng cho những rủi ro quan trọng. Hãy dùng checklist theo phạm vi thay đổi, gắn từng mục với test/migration/metric cụ thể và ghi nhận các rủi ro còn lại trước khi bật traffic. Điều đó giúp release có thể dự đoán, quan sát và khôi phục khi hành vi production khác kỳ vọng.
+Hibernate data access is ready for production when the team understands every layer the data traverses, knows where invariants are enforced, and holds concrete evidence for the key risks. Apply the checklist according to change scope, tie each item to a specific test, migration, or metric, and record remaining risks before enabling traffic. Doing so keeps releases predictable, observable, and recoverable whenever production behavior diverges from expectations.

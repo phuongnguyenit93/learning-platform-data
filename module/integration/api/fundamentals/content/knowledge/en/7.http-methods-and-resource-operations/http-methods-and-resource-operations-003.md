@@ -1,15 +1,15 @@
-# POST để tạo tài nguyên và khởi tạo thao tác xử lý
+# POST for Creating Resources and Initiating Processing Operations
 
-## 1. POST không chỉ có nghĩa là “tạo bản ghi”
+## 1. POST Does Not Only Mean "Create a Record"
 
-Trong tích hợp hệ thống, có hai yêu cầu rất phổ biến:
+In system integration, there are two very common requests:
 
-- Hệ thống bán hàng gửi dữ liệu để **tạo một đơn hàng** mới.
-- Hệ thống báo cáo gửi tham số để **bắt đầu một công việc xuất dữ liệu** có thể kéo dài nhiều phút.
+- A sales system sends data to **create a new order**.
+- A reporting system sends parameters to **start a data export job** that may take several minutes.
 
-Cả hai đều có thể sử dụng **HTTP POST**, nhưng thời điểm được coi là thành công, tài nguyên được tạo, body phản hồi và cách client xử lý lỗi rất khác nhau.
+Both can use **HTTP POST**, yet the point considered successful, the created resource, the response body, and how the client handles errors are very different.
 
-Ví dụ thứ nhất:
+First example:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -26,7 +26,7 @@ Idempotency-Key: sale-20261127-001
 }
 ~~~
 
-Ví dụ thứ hai:
+Second example:
 
 ~~~http
 POST /v1/order-exports HTTP/1.1
@@ -41,48 +41,48 @@ Idempotency-Key: export-20261127-001
 }
 ~~~
 
-Cả hai request đều là POST. Nhưng request đầu muốn có **tài nguyên đơn hàng**, còn request sau muốn có **một thao tác xử lý** với vòng đời riêng. Nếu API chỉ nói “dùng POST và trả 200 khi thành công”, bên gọi không thể biết nên lưu ID nào, kiểm tra tiến độ ở đâu hoặc thử lại thế nào sau timeout.
+Both requests are POST. However, the first request wants an **order resource**, whereas the second request wants a **processing operation** with its own lifecycle. If an API only says "use POST and return 200 on success," the caller cannot know which ID to store, where to check progress, or how to retry after a timeout.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**. Để dùng POST đúng, hợp đồng phải nêu rõ ngữ nghĩa tác động lên tài nguyên, request/response, HTTP status, lỗi, bảo mật, độ tin cậy, giới hạn tải và khả năng tương thích.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**. To use POST properly, the contract must clearly state the semantics of effects on resources, request/response, HTTP status codes, errors, security, reliability, load limits, and compatibility.
 
-**Kết quả học tập:** Sau bài này, người học có thể thiết kế và đọc hợp đồng POST để tạo tài nguyên hoặc khởi tạo công việc, phân biệt 201/202/200/204/303, lựa chọn giữa POST và PUT/PATCH, xử lý retry chống trùng, và kiểm thử các ranh giới lỗi trong tích hợp.
+**Learning outcomes:** After this lesson, learners can design and read POST contracts for creating resources or initiating jobs, distinguish 201/202/200/204/303, choose between POST and PUT/PATCH, handle duplicate-preventing retries, and test error boundaries in integration.
 
-## 2. Ngữ nghĩa HTTP của POST
+## 2. HTTP Semantics of POST
 
-Theo ngữ nghĩa HTTP, **POST yêu cầu tài nguyên đích xử lý biểu diễn được gửi kèm theo quy tắc riêng của tài nguyên đó**. Điều quan trọng là chữ **“xử lý”**: HTTP không buộc POST chỉ được dùng để chèn một dòng vào cơ sở dữ liệu.
+According to HTTP semantics, **POST requests that the target resource process the enclosed representation according to that resource's own rules**. The key word is **"process"**: HTTP does not force POST to be used solely to insert a database row.
 
-Các cách dùng POST thường gặp:
+Common uses of POST:
 
-1. **Tạo tài nguyên mới** trong một collection: POST vào **/orders** để tạo một đơn.
-2. **Gửi nội dung để xử lý**: POST vào **/calculations** để tính một kết quả theo yêu cầu nghiệp vụ.
-3. **Khởi tạo một công việc dài hạn**: POST vào **/exports** để tạo job xuất dữ liệu.
-4. **Gửi sự kiện, lệnh hoặc dữ liệu nhập lô**: POST vào **/ingestions** hoặc **/imports**.
-5. **Thực hiện một thao tác không ánh xạ tự nhiên thành thay thế một tài nguyên**: ví dụ **POST /orders/{id}/confirm**, khi API đã chọn mô hình thao tác.
+1. **Creating a new resource** in a collection: POST to **/orders** to create an order.
+2. **Submitting content for processing**: POST to **/calculations** to compute a result per business requirements.
+3. **Initiating a long-running job**: POST to **/exports** to create a data export job.
+4. **Submitting events, commands, or batch imports**: POST to **/ingestions** or **/imports**.
+5. **Performing an operation that does not map naturally to replacing a resource**: for example **POST /orders/{id}/confirm**, when the API adopts an operation model.
 
-HTTP method POST cho biết một **ý định xử lý**; hợp đồng API mới quyết định cụ thể xử lý gì.
+The HTTP method POST indicates a **processing intent**; the API contract determines specifically what is processed.
 
-### 2.1. POST có an toàn và idempotent không?
+### 2.1. Is POST safe and idempotent?
 
-**Safe method** nghĩa là client không yêu cầu thay đổi trạng thái do hành động của mình; **idempotent method** nghĩa là việc lặp lại cùng một yêu cầu nhiều lần có **hiệu ứng dự kiến** giống như một lần, xét theo semantics phương thức.
+**Safe method** means the client does not request a state change as a result of its action; **idempotent method** means repeating the exact same request multiple times has the same **intended effect** as a single request, in terms of method semantics.
 
-Theo mặc định của HTTP:
+By HTTP defaults:
 
-| Phương thức | Safe? | Idempotent theo semantics HTTP? | Trực giác sử dụng |
+| Method | Safe? | Idempotent per HTTP semantics? | Usage Intuition |
 | --- | --- | --- | --- |
-| **GET** | Có | Có | Đọc biểu diễn tài nguyên |
-| **HEAD** | Có | Có | Đọc metadata tương tự GET mà không có body |
-| **POST** | Không | **Không mặc định** | Yêu cầu tài nguyên đích xử lý nội dung |
-| **PUT** | Không | Có | Tạo/thay thế trạng thái tài nguyên tại URI đã biết |
-| **PATCH** | Không | Không mặc định | Áp dụng thay đổi một phần |
-| **DELETE** | Không | Có | Yêu cầu xóa liên kết tài nguyên đích |
+| **GET** | Yes | Yes | Read resource representation |
+| **HEAD** | Yes | Yes | Read metadata like GET without a body |
+| **POST** | No | **Not by default** | Ask target resource to process content |
+| **PUT** | No | Yes | Create/replace resource state at a known URI |
+| **PATCH** | No | Not by default | Apply partial modifications |
+| **DELETE** | No | Yes | Request removal of target resource association |
 
-**Idempotent không đồng nghĩa với không có bất kỳ tác dụng phụ nào.** Ví dụ, server có thể ghi access log hoặc thống kê cho mỗi GET/PUT; những tác dụng phụ phụ trợ đó không làm thay đổi semantics idempotent của yêu cầu lên tài nguyên theo cách HTTP mô tả.
+**Idempotent does not mean having zero side effects.** For example, the server may write access logs or statistics for each GET/PUT; those auxiliary side effects do not alter the idempotent semantics of the request on the resource as described by HTTP.
 
-Một endpoint POST **có thể được thiết kế idempotent ở mức ứng dụng** bằng khóa nghiệp vụ và cơ chế chống trùng, nhưng không được kết luận mọi POST đều có tính chất này. Đặc biệt, **không tự động retry POST chỉ vì client không nhìn thấy response thành công**.
+A POST endpoint **can be designed to be idempotent at the application level** using business keys and deduplication mechanisms, but one must not conclude every POST has this property. In particular, **do not automatically retry POST just because the client did not observe a successful response**.
 
-### 2.2. Địa chỉ trong POST là tài nguyên đích nhận yêu cầu
+### 2.2. The address in POST is the target resource receiving the request
 
-Với:
+With:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -92,41 +92,41 @@ Content-Type: application/json
 {"externalOrderId":"partner-a-001"}
 ~~~
 
-URI đích là **/v1/orders**, tức collection nhận yêu cầu. Một tài nguyên mới, nếu được tạo, có thể ở **/v1/orders/ord_42**.
+The target URI is **/v1/orders**, i.e., the collection receiving the request. A new resource, if created, might be at **/v1/orders/ord_42**.
 
-Không nên mặc định **đường dẫn POST sẽ chính là đường dẫn tài nguyên mới**. Tài nguyên đích xử lý POST và tài nguyên kết quả có thể là hai địa chỉ khác nhau.
+Do not assume **the POST path will itself be the new resource's path**. The target resource handling POST and the resulting resource can be two different addresses.
 
-## 3. Tư duy theo tài nguyên: collection, item và operation
+## 3. Resource Thinking: Collection, Item, and Operation
 
-Một mô hình rõ ràng cho hệ thống đặt hàng:
+A clear model for an ordering system:
 
 ~~~text
-/v1/orders                       Collection đơn hàng
-/v1/orders/ord_42                Một đơn hàng cụ thể
-/v1/order-exports                Collection yêu cầu xuất dữ liệu
-/v1/order-exports/job_42         Một job xuất dữ liệu
-/v1/order-exports/job_42/result  Kết quả xuất khi job hoàn tất (ví dụ)
+/v1/orders                       Order collection
+/v1/orders/ord_42                A specific order
+/v1/order-exports                Export request collection
+/v1/order-exports/job_42         A data export job
+/v1/order-exports/job_42/result  Export result once the job completes (example)
 ~~~
 
-| URL | Ý nghĩa tài nguyên | Request điển hình |
+| URL | Resource Meaning | Typical Request |
 | --- | --- | --- |
-| **POST /v1/orders** | Collection nhận dữ liệu để tạo đơn | Tạo một đơn, server cấp ID |
-| **GET /v1/orders/ord_42** | Biểu diễn trạng thái một đơn | Tra cứu đơn đã tạo |
-| **PUT /v1/orders/ord_42** | Một tài nguyên có URI đã biết | Tạo/thay thế theo hợp đồng PUT |
-| **PATCH /v1/orders/ord_42** | Một tài nguyên có URI đã biết | Sửa một phần |
-| **POST /v1/order-exports** | Collection nhận lệnh tạo job xuất | Tạo job và đưa vào xử lý |
-| **GET /v1/order-exports/job_42** | Biểu diễn job | Theo dõi tiến độ và kết quả |
-| **GET /v1/order-exports/job_42/result** | Tài nguyên kết quả (nếu dùng) | Tải hoặc lấy vị trí tệp kết quả |
+| **POST /v1/orders** | Collection accepting data to create an order | Create an order; server assigns ID |
+| **GET /v1/orders/ord_42** | State representation of an order | Look up created order |
+| **PUT /v1/orders/ord_42** | A resource with a known URI | Create/replace per PUT contract |
+| **PATCH /v1/orders/ord_42** | A resource with a known URI | Partial modification |
+| **POST /v1/order-exports** | Collection accepting export job creation commands | Create job and enqueue for processing |
+| **GET /v1/order-exports/job_42** | Job representation | Track progress and result |
+| **GET /v1/order-exports/job_42/result** | Result resource (if used) | Download or obtain result file location |
 
-**Operation cũng có thể được mô hình hóa như một tài nguyên.** Ví dụ **job_42** là đối tượng có ID, trạng thái, thời điểm tạo và kết quả. Điều này giúp client có một địa chỉ ổn định để tra cứu sau timeout hoặc mất kết nối, thay vì trông chờ một HTTP response đồng bộ kéo dài.
+**An operation can also be modeled as a resource.** For example, **job_42** is an object with an ID, status, creation time, and result. This gives the client a stable address to query after a timeout or disconnect, instead of waiting on a long synchronous HTTP response.
 
-Không cần tạo “job resource” cho mọi POST. Một thao tác nhanh, được hoàn tất trước khi trả lời, có thể trả kết quả trực tiếp. Hãy chọn mô hình theo nhu cầu tích hợp và ranh giới hoàn tất được cam kết.
+You do not need to create a "job resource" for every POST. A fast operation completed before replying can return the result directly. Choose the model based on integration needs and the committed completion boundary.
 
-## 4. Tạo tài nguyên đồng bộ bằng POST và 201 Created
+## 4. Synchronous Resource Creation with POST and 201 Created
 
-### 4.1. Request tạo đơn
+### 4.1. Order creation request
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -144,18 +144,18 @@ Idempotency-Key: partner-a-001
 }
 ~~~
 
-**Các quyết định hợp đồng cần xác nhận:**
+**Contract decisions to confirm:**
 
-- **externalOrderId** là khóa nghiệp vụ phía đối tác, có phải duy nhất trong phạm vi tenant không?
-- **customerId** có được phép tham chiếu khách hàng thuộc tenant hiện tại không?
-- **quantity** tối thiểu là 1, có giới hạn tối đa không?
-- **Idempotency-Key** có bắt buộc, lưu bao lâu, ràng buộc với payload như thế nào?
-- Đơn đã được xem là “tạo thành công” tại thời điểm nào: DB commit, giữ hàng thành công hay cả phát sự kiện?
-- Khi điều kiện tạo đơn không đáp ứng, trả HTTP status và mã lỗi nghiệp vụ nào?
+- Is **externalOrderId** a partner-side business key that must be unique within the tenant?
+- Is **customerId** permitted to reference a customer belonging to the current tenant?
+- Is the minimum **quantity** 1, and is there a maximum limit?
+- Is **Idempotency-Key** required, how long is it retained, and how is it bound to the payload?
+- At what point is the order considered "successfully created": DB commit, successful stock reservation, or also event emission?
+- When order creation conditions are not met, what HTTP status and business error code are returned?
 
-Trong ví dụ, **orderId** do server cấp. Client không cần dự đoán ID tiếp theo.
+In the example, **orderId** is assigned by the server. The client does not need to predict the next ID.
 
-### 4.2. Response khi tạo thành công
+### 4.2. Response upon successful creation
 
 ~~~http
 HTTP/1.1 201 Created
@@ -173,18 +173,18 @@ ETag: "order-v1"
 }
 ~~~
 
-**201 Created** thông báo request đã được thực hiện và dẫn tới việc tạo một hoặc nhiều tài nguyên mới. **Location** xác định tài nguyên được tạo chính theo hợp đồng nếu header hiện diện. Trong ví dụ này, **/v1/orders/ord_42** là URL tương đối, được diễn giải tương ứng với URI yêu cầu.
+**201 Created** notifies that the request has been fulfilled and resulted in the creation of one or more new resources. **Location** identifies the primary created resource per the contract if the header is present. In this example, **/v1/orders/ord_42** is a relative URL, resolved against the request URI.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- **Location** giúp client biết URI của tài nguyên mới. Nó **khác** với **Content-Location**, vốn mô tả URI liên quan đến biểu diễn trong payload theo semantics HTTP; không dùng thay thế tùy tiện.
-- Body có thể cung cấp **biểu diễn đơn hàng vừa tạo**, giúp client tránh GET bổ sung. Không phải mọi response 201 đều bắt buộc mang cùng loại body; phải ghi trong hợp đồng.
-- **ETag** trong ví dụ là validator tài nguyên, có thể dùng cho **If-Match** khi cập nhật sau này. Không được suy ra ETag chính là số phiên bản có thể tự tăng.
-- Response **201** không tự đảm bảo một hệ thống thứ ba đã đồng bộ nếu hợp đồng chỉ cam kết lưu đơn ở API. Cần công bố ranh giới thành công.
+- **Location** lets the client know the URI of the new resource. It is **different** from **Content-Location**, which describes the URI associated with the payload representation per HTTP semantics; do not use them interchangeably.
+- The body can provide **the representation of the newly created order**, saving the client an extra GET. Not every 201 response is required to carry the same kind of body; this must be documented in the contract.
+- **ETag** in the example is a resource validator, usable for **If-Match** during subsequent updates. Do not infer that ETag is a version number you can increment yourself.
+- A **201** response does not automatically guarantee a third-party system has synced if the contract only commits to saving the order in the API. Publish the completion boundary clearly.
 
-### 4.3. Có thể trả 201 mà không có body?
+### 4.3. Can 201 be returned without a body?
 
-Có thể. Ví dụ:
+Yes. For example:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -193,25 +193,25 @@ Content-Length: 0
 
 ~~~
 
-Khi đó client có thể dùng **Location** để thực hiện GET, nếu API cho phép. Tuy nhiên, lựa chọn “có body hay không” phải nhất quán và mô tả rõ, vì SDK đã sinh từ OpenAPI có thể kỳ vọng một schema response cụ thể.
+In that case, the client can use **Location** to perform a GET, if the API permits. However, the choice of "with or without body" must be consistent and clearly documented, because SDKs generated from OpenAPI may expect a specific response schema.
 
-Nếu client cần nhận ID ngay sau POST, chỉ trả một header Location mà SDK không đọc hoặc proxy không chuyển tiếp có thể làm tích hợp bất tiện. Cần cân nhắc khả năng tương tác của các bên.
+If the client needs the ID immediately after POST, returning only a Location header that an SDK does not read or a proxy does not forward can make integration inconvenient. Interoperability across all parties must be considered.
 
-## 5. Không phải mọi POST thành công đều trả 201
+## 5. Not Every Successful POST Returns 201
 
-Status phản hồi phải phản ánh **điều thực sự đã diễn ra** và semantics endpoint.
+The response status must reflect **what actually happened** and the endpoint's semantics.
 
-| HTTP status | Cách sử dụng POST thường phù hợp | Ví dụ |
+| HTTP Status | Typical Suitable POST Usage | Example |
 | --- | --- | --- |
-| **201 Created** | Request đã thực hiện và tạo tài nguyên | Tạo đơn mới, Location trỏ đến đơn |
-| **200 OK** | POST được xử lý thành công, trả kết quả hoặc biểu diễn | Gửi đầu vào để tính báo giá, trả kết quả ngay |
-| **204 No Content** | POST xử lý thành công, không cần body trong response | Thao tác xử lý xong và không trả biểu diễn; phải phù hợp hợp đồng |
-| **202 Accepted** | Request đã được chấp nhận để xử lý; chưa hoàn tất | Khởi tạo job xuất báo cáo |
-| **303 See Other** | Chỉ dẫn client đọc kết quả ở tài nguyên khác bằng GET | Sau POST, chuyển tới trang/tài nguyên kết quả |
+| **201 Created** | Request fulfilled and created a resource | Create a new order; Location points to the order |
+| **200 OK** | POST processed successfully, returns result or representation | Submit inputs to calculate a quote, return result immediately |
+| **204 No Content** | POST processed successfully, no body needed in response | Operation finished and returns no representation; must fit contract |
+| **202 Accepted** | Request accepted for processing; not yet completed | Initiate a report export job |
+| **303 See Other** | Directs client to read the result at another resource via GET | After POST, redirect to the result page/resource |
 
-### 5.1. 200 OK: xử lý đồng bộ và trả kết quả
+### 5.1. 200 OK: synchronous processing returning a result
 
-Ví dụ endpoint nghiệp vụ tính báo giá không tạo một tài nguyên lâu dài:
+Example of a business endpoint calculating a quote without creating a persistent resource:
 
 ~~~http
 POST /v1/quotes:calculate HTTP/1.1
@@ -237,18 +237,18 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là một mẫu **thao tác xử lý**. Nó không nhất thiết tạo tài nguyên **/v1/quotes/{id}**. Không nên trả 201 nếu không có tài nguyên mới theo semantics được công bố.
+This is a **processing operation** pattern. It does not necessarily create a **/v1/quotes/{id}** resource. Do not return 201 if no new resource exists according to published semantics.
 
-### 5.2. 204 No Content: thành công mà không trả biểu diễn
+### 5.2. 204 No Content: success without returning a representation
 
 ~~~http
 HTTP/1.1 204 No Content
 
 ~~~
 
-Không gửi body cho status **204**. Nếu một endpoint POST cần trả orderId/jobId để client tra cứu, dùng 204 sẽ khiến client thiếu thông tin trừ khi hợp đồng đã có cách nhận diện kết quả khác.
+Do not send a body for status **204**. If a POST endpoint needs to return an orderId/jobId for the client to look up, using 204 deprives the client of information unless the contract already provides another way to identify the outcome.
 
-### 5.3. 303 See Other: chuyển tới tài nguyên kết quả
+### 5.3. 303 See Other: redirecting to the result resource
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -256,17 +256,17 @@ Location: /v1/orders/ord_42
 
 ~~~
 
-Sau khi nhận **303**, client có thể thực hiện **GET** đến URI được cung cấp để xem kết quả. Đây là cách triển khai hữu ích trong một số luồng tránh gửi lại biểu mẫu (Post/Redirect/Get) hoặc chỉ tới representation ở tài nguyên khác.
+After receiving **303**, the client can perform a **GET** to the provided URI to view the result. This is useful in flows that avoid form resubmission (Post/Redirect/Get) or point to a representation at another resource.
 
-**303 không đồng nghĩa 201**: 201 trực tiếp nói request đã tạo tài nguyên; 303 điều hướng việc lấy representation. Khi sử dụng tự động theo redirect, cần biết hành vi HTTP client, token và chính sách bảo mật đối với Location.
+**303 is not synonymous with 201**: 201 directly states that the request created a resource; 303 directs retrieval of a representation. When automatically following redirects, understand the HTTP client behavior, tokens, and security policy regarding Location.
 
-## 6. Khởi tạo công việc bất đồng bộ bằng POST và 202 Accepted
+## 6. Initiating Asynchronous Work with POST and 202 Accepted
 
-Một thao tác có thể mất hàng chục giây hoặc nhiều phút: xuất báo cáo, nhập tệp lớn, tạo bản tổng hợp, gửi một lô thanh toán, đồng bộ hàng trăm nghìn bản ghi. Giữ kết nối HTTP mở đến khi hoàn tất có thể gây timeout ở proxy, giữ tài nguyên và tăng rủi ro mất response.
+An operation may take tens of seconds or many minutes: exporting reports, importing large files, generating summaries, submitting a payment batch, syncing hundreds of thousands of records. Keeping the HTTP connection open until completion risks proxy timeouts, ties up resources, and increases the risk of lost responses.
 
-**Mẫu bất đồng bộ** tách bước **tiếp nhận công việc** khỏi **xử lý hoàn tất**.
+**The asynchronous pattern** separates **accepting the job** from **completing processing**.
 
-### 6.1. Yêu cầu khởi tạo
+### 6.1. Initiation request
 
 ~~~http
 POST /v1/order-exports HTTP/1.1
@@ -282,9 +282,9 @@ Idempotency-Key: export-partner-a-001
 }
 ~~~
 
-Trong ví dụ này, server cần xác thực người gọi có quyền xuất các đơn tương ứng, kiểm tra phạm vi ngày, định dạng, quota và số job đang chạy.
+In this example, the server needs to verify that the caller has permission to export the corresponding orders, check date range, format, quota, and number of running jobs.
 
-### 6.2. Phản hồi tiếp nhận
+### 6.2. Acceptance response
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -299,15 +299,15 @@ Retry-After: 3
 }
 ~~~
 
-**202 Accepted có nghĩa request đã được chấp nhận để xử lý, nhưng việc xử lý có thể chưa hoàn tất và có thể cuối cùng không thành công.** HTTP không đưa ra một cơ chế mặc định để “gửi lại status cuối cùng” cho response 202 đã kết thúc.
+**202 Accepted means the request has been accepted for processing, but processing may not yet be complete and may ultimately fail.** HTTP provides no built-in mechanism to "resend the final status" for a finished 202 response.
 
-Đây là **hợp đồng ví dụ**: hệ thống chọn **Location** và **statusUrl** làm địa chỉ tra cứu tiến độ, còn **Retry-After: 3** là gợi ý về khoảng chờ trước khi thực hiện truy vấn tiếp theo theo chính sách ứng dụng. Không nên coi các trường này là yêu cầu bắt buộc của mọi response 202; chúng cần được tài liệu hóa để client hiểu.
+This is an **example contract**: the system chooses **Location** and **statusUrl** as the progress-lookup address, while **Retry-After: 3** is a hint for the wait interval before making the next query per application policy. Do not treat these fields as mandatory requirements of every 202 response; they must be documented so clients understand them.
 
-Để 202 đáng tin cậy, một **quyết định triển khai khuyến nghị** là **ghi nhận job/operation bền vững trước khi trả 202**. Nếu server chỉ để job trong bộ nhớ rồi chết ngay sau response, client có thể không tìm lại được yêu cầu dù đã được báo “accepted”. HTTP 202 tự nó không bảo đảm job được lưu bền vững; đó phải là cam kết ứng dụng.
+To make 202 reliable, a **recommended implementation decision** is to **persist the job/operation durably before returning 202**. If the server only keeps the job in memory and crashes right after responding, the client will not be able to find the request again despite being told "accepted." HTTP 202 itself does not guarantee durable persistence; that must be an application commitment.
 
-### 6.3. Theo dõi trạng thái bằng GET
+### 6.3. Tracking status with GET
 
-Client chờ theo chính sách polling rồi gửi:
+The client waits according to the polling policy and sends:
 
 ~~~http
 GET /v1/order-exports/job_42 HTTP/1.1
@@ -316,7 +316,7 @@ Accept: application/json
 
 ~~~
 
-Response đang xử lý:
+In-progress response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -330,7 +330,7 @@ Content-Type: application/json
 }
 ~~~
 
-Response hoàn tất:
+Completed response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -346,7 +346,7 @@ Content-Type: application/json
 }
 ~~~
 
-Response thất bại:
+Failed response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -357,42 +357,42 @@ Content-Type: application/json
   "state": "failed",
   "error": {
     "code": "EXPORT_SOURCE_UNAVAILABLE",
-    "message": "Nguồn dữ liệu tạm thời không sẵn sàng."
+    "message": "Data source is temporarily unavailable."
   }
 }
 ~~~
 
-**HTTP 200 trong GET job** chỉ nói việc đọc **biểu diễn tài nguyên job** thành công; trường **state: failed** mới diễn đạt job đã thất bại. Không nên đổi mọi job thất bại thành HTTP 500 khi client chỉ đang **đọc trạng thái** của một job tồn tại.
+**HTTP 200 on GET job** only states that reading **the job resource representation** succeeded; the **state: failed** field expresses that the job failed. Do not turn every failed job into HTTP 500 when the client is merely **reading the status** of an existing job.
 
-Tài nguyên kết quả **/result** có thể trả tệp, redirect tới kho lưu trữ hoặc cung cấp URL tải có thời hạn. Hợp đồng phải quy định quyền truy cập, thời hạn lưu, định dạng, checksum nếu cần, và hành vi khi tệp hết hạn.
+The result resource **/result** may return the file, redirect to object storage, or provide a time-limited download URL. The contract must specify access permissions, retention period, format, checksum if needed, and behavior when the file expires.
 
-### 6.4. Vòng đời job
+### 6.4. Job lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> queued: POST đã được tiếp nhận
-    queued --> running: Worker nhận việc
-    running --> succeeded: Xử lý xong
-    running --> failed: Lỗi cuối cùng
-    queued --> cancelled: Hủy trước xử lý
-    running --> cancelling: Yêu cầu hủy
-    cancelling --> cancelled: Hủy thành công
-    cancelling --> succeeded: Đã qua điểm không thể hủy
-    cancelling --> failed: Hủy/xử lý thất bại
+    [*] --> queued: POST accepted
+    queued --> running: Worker picks up job
+    running --> succeeded: Processing finished
+    running --> failed: Final error
+    queued --> cancelled: Cancelled before processing
+    running --> cancelling: Cancel requested
+    cancelling --> cancelled: Cancel succeeded
+    cancelling --> succeeded: Passed point of no return
+    cancelling --> failed: Cancel/processing failed
 ~~~
 
-**Tên trạng thái chỉ là ví dụ.** Một hệ thống nhập lô có thể cần **partial_success**, **awaiting_external_system**, **reconciling** hoặc **expired**. Mỗi trạng thái phải có ngữ nghĩa và các chuyển tiếp được phép.
+**State names are only examples.** A batch import system may need **partial_success**, **awaiting_external_system**, **reconciling**, or **expired**. Every state must have defined semantics and allowed transitions.
 
-Điểm quan trọng là phân biệt:
+The key is distinguishing:
 
-- **Đã nhận request** với **đã bắt đầu công việc**.
-- **Đã chấp nhận (202)** với **đã hoàn tất (succeeded)**.
-- **Đang yêu cầu hủy** với **đã thực sự hủy**.
-- **Job đã thất bại** với **không có tác dụng phụ nào xảy ra**.
+- **Request received** vs. **work started**.
+- **Accepted (202)** vs. **completed (succeeded)**.
+- **Cancellation requested** vs. **actually cancelled**.
+- **Job failed** vs. **no side effects occurred**.
 
-Nếu worker đã gửi dữ liệu sang downstream rồi nhận timeout, trạng thái job có thể cần **reconciling** thay vì vội gán **failed/no side effects**.
+If a worker already sent data downstream and then timed out, the job state may need **reconciling** rather than prematurely assigning **failed/no side effects**.
 
-## 7. Hai hành trình POST đặt cạnh nhau
+## 7. Two POST Journeys Side by Side
 
 ~~~mermaid
 sequenceDiagram
@@ -401,11 +401,11 @@ sequenceDiagram
     participant A as Order API
     participant D as Database
     C->>A: POST /v1/orders
-    A->>D: Ghi đơn
+    A->>D: Write order
     D-->>A: Commit OK
     A-->>C: 201 Created + Location
     C->>A: GET /v1/orders/ord_42
-    A-->>C: 200 + tài nguyên
+    A-->>C: 200 + resource
 ~~~
 
 ~~~mermaid
@@ -416,31 +416,31 @@ sequenceDiagram
     participant Q as Job store / Queue
     participant W as Worker
     C->>A: POST /v1/order-exports
-    A->>Q: Ghi job bền vững
+    A->>Q: Persist job durably
     Q-->>A: Commit OK
     A-->>C: 202 Accepted + jobId
-    W->>Q: Nhận job
-    W->>W: Xử lý
-    W->>Q: Ghi trạng thái succeeded
+    W->>Q: Pick up job
+    W->>W: Process
+    W->>Q: Record succeeded state
     C->>A: GET /v1/order-exports/job_42
     A-->>C: 200 + state=succeeded
 ~~~
 
-| Câu hỏi | Tạo đồng bộ | Xử lý bất đồng bộ |
+| Question | Synchronous Creation | Asynchronous Processing |
 | --- | --- | --- |
-| Mốc thành công của POST | Tài nguyên đã được tạo theo hợp đồng | Yêu cầu đã được tiếp nhận theo hợp đồng |
-| Status thường dùng | 201 | 202 |
-| ID quan trọng | **resourceId** | **jobId/operationId** |
-| Client nên làm gì tiếp? | Dùng hoặc GET tài nguyên | Poll/subscription để biết kết quả cuối |
-| Nếu response bị mất | Tra cứu bằng khóa nghiệp vụ hoặc retry idempotent | Tra cứu theo operation key hoặc retry cùng idempotency key |
-| Lỗi cuối cùng nằm ở đâu? | Có thể ngay trong response POST hoặc trạng thái tài nguyên | Thường có thể đọc ở tài nguyên job và cơ chế thông báo |
-| Rủi ro lớn | Tạo tài nguyên trùng sau timeout | Tạo nhiều job, job mất, chạy trùng hoặc kết quả không được theo dõi |
+| POST success milestone | Resource created per contract | Request accepted per contract |
+| Common status | 201 | 202 |
+| Key ID | **resourceId** | **jobId/operationId** |
+| What should client do next? | Use or GET the resource | Poll/subscribe for final outcome |
+| If response is lost | Look up by business key or idempotent retry | Look up by operation key or retry with same idempotency key |
+| Where is the final error? | Possibly right in POST response or resource state | Usually readable from the job resource and notification mechanism |
+| Major risk | Creating duplicate resources after timeout | Creating multiple jobs, lost jobs, duplicate execution, or untracked results |
 
-Có thể thiết kế **POST /exports** để trả **201 Created** cho tài nguyên job mới ngay khi nó được tạo và xử lý về sau; đây cũng là một lựa chọn hợp lý nếu contract nói rõ **đối tượng vừa được tạo là job**, không phải báo cáo đã hoàn thành. **202** thường nhấn mạnh yêu cầu chưa hoàn tất. Hai lựa chọn này không phải chỉ khác cú pháp; điều quan trọng là **client hiểu chính xác điều gì đã hoàn thành và bước kế tiếp là gì**.
+**POST /exports** can be designed to return **201 Created** for the new job resource once it is created and processed later; that is also a reasonable choice if the contract clearly states **the newly created object is the job**, not the completed report. **202** generally emphasizes that the request is not yet finished. These two choices are not merely syntactic differences; what matters is that **the client understands exactly what has completed and what the next step is**.
 
-## 8. POST, PUT và PATCH: chọn theo ai quyết định URI và loại thay đổi
+## 8. POST, PUT, and PATCH: Choosing by Who Decides the URI and Type of Change
 
-### 8.1. POST tạo tài nguyên khi server cấp URI
+### 8.1. POST creates a resource when the server assigns the URI
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -449,7 +449,7 @@ Content-Type: application/json
 {"externalOrderId":"partner-a-001"}
 ~~~
 
-Server có thể trả:
+The server can return:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -457,9 +457,9 @@ Location: /v1/orders/ord_42
 
 ~~~
 
-Đây là mẫu tự nhiên khi server quản lý cách tạo ID và URI của tài nguyên mới.
+This is the natural pattern when the server manages ID generation and the URI of the new resource.
 
-### 8.2. PUT khi client đã biết URI đích
+### 8.2. PUT when the client already knows the target URI
 
 ~~~http
 PUT /v1/customer-settings/cus_42 HTTP/1.1
@@ -471,38 +471,38 @@ Content-Type: application/json
 }
 ~~~
 
-PUT yêu cầu tạo/thay thế trạng thái của tài nguyên **/v1/customer-settings/cus_42** bằng biểu diễn được cung cấp, theo semantics và các giới hạn của endpoint. Một PUT được xử lý thành công có thể trả **201** khi tạo tài nguyên chưa tồn tại hoặc **200/204** khi thay thế thành công, tùy lựa chọn hợp đồng.
+PUT requests creating/replacing the state of the resource **/v1/customer-settings/cus_42** with the supplied representation, subject to the endpoint's semantics and constraints. A successfully processed PUT can return **201** when creating a non-existent resource or **200/204** when replacing successfully, depending on contract choice.
 
-PUT **idempotent theo semantics HTTP**: hai yêu cầu PUT giống hệt nhau có hiệu ứng dự kiến lên tài nguyên giống một yêu cầu. Nhưng nếu server có tác dụng phụ nghiệp vụ ngoài ý định của PUT, cần thiết kế để tránh phát hành trùng những thao tác không mong muốn.
+PUT is **idempotent per HTTP semantics**: two identical PUT requests have the same intended effect on the resource as one request. However, if the server triggers business side effects outside PUT's intent, it must be designed to avoid issuing unwanted duplicate operations.
 
-### 8.3. PATCH để sửa một phần
+### 8.3. PATCH for partial modification
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-v1"
 
-{"note":"Giao buổi sáng"}
+{"note":"Morning delivery"}
 ~~~
 
-PATCH áp dụng một tài liệu thay đổi lên tài nguyên đích. **Ngữ nghĩa cụ thể phụ thuộc media type**, như **application/merge-patch+json** hay **application/json-patch+json**. PATCH **không mặc định idempotent**, dù một loại thay đổi đặt giá trị cố định có thể cho hiệu ứng lặp lại tương tự.
+PATCH applies a change document to the target resource. **Specific semantics depend on the media type**, such as **application/merge-patch+json** or **application/json-patch+json**. PATCH is **not idempotent by default**, although a change setting a fixed value may yield a similar repeated effect.
 
-### 8.4. Bảng quyết định
+### 8.4. Decision table
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually Suitable Choice | Reason |
 | --- | --- | --- |
-| Server cấp ID khi tạo đơn | **POST /orders** | Client không biết URI mới trước khi gọi |
-| Client đặt trước URI và muốn tạo/thay thế trạng thái ở URI đó | **PUT /resources/{id}** | Target URI xác định tài nguyên được tạo/thay thế |
-| Chỉ thay một số trường | **PATCH /resources/{id}** | Hợp đồng mô tả thay đổi một phần |
-| Khởi tạo export/report job | **POST /exports** | Tạo thao tác/job để server thực hiện |
-| Gửi dữ liệu tra cứu/tính toán phức tạp, không tạo resource bền vững | **POST /calculations** hoặc endpoint xử lý đã định nghĩa | Request yêu cầu xử lý payload |
-| Đọc kết quả/trạng thái | **GET /resources/{id}** | Đọc không gây tác dụng phụ theo semantics |
+| Server assigns ID when creating order | **POST /orders** | Client does not know the new URI before calling |
+| Client chooses URI upfront and wants to create/replace state at that URI | **PUT /resources/{id}** | Target URI identifies the resource to create/replace |
+| Only changing a few fields | **PATCH /resources/{id}** | Contract describes partial change |
+| Initiating an export/report job | **POST /exports** | Creates an operation/job for the server to execute |
+| Submitting complex lookup/calculation data without creating a persistent resource | **POST /calculations** or defined processing endpoint | Request asks to process payload |
+| Reading result/status | **GET /resources/{id}** | Read without side effects per semantics |
 
-Tránh sử dụng POST cho mọi việc chỉ vì “dễ gửi JSON”: một API có resource và method rõ ràng dễ dùng HTTP caching, điều kiện cập nhật, công cụ chẩn đoán và kiểm thử hợp đồng hơn.
+Avoid using POST for everything simply because "it's easy to send JSON": an API with clear resources and methods makes HTTP caching, conditional updates, diagnostic tools, and contract testing easier to use.
 
-## 9. POST không idempotent mặc định: bài toán retry khi response thất lạc
+## 9. POST Is Not Idempotent by Default: The Lost-Response Retry Problem
 
-Giả sử caller gửi POST tạo đơn. Server đã commit **ord_42**, nhưng response **201** bị mất.
+Suppose a caller sends POST to create an order. The server commits **ord_42**, but the **201** response is lost.
 
 ~~~mermaid
 sequenceDiagram
@@ -510,22 +510,22 @@ sequenceDiagram
     participant C as Client
     participant A as Order API
     participant DB as Database
-    C->>A: POST /orders (lần 1)
+    C->>A: POST /orders (attempt 1)
     A->>DB: Insert ord_42
     DB-->>A: Commit OK
-    A--xC: 201 Created (response thất lạc)
-    Note over C: Timeout, outcome chưa biết
-    C->>A: POST /orders (lần 2)
-    Note over A: Nếu không chống trùng: tạo ord_43
+    A--xC: 201 Created (response lost)
+    Note over C: Timeout, outcome unknown
+    C->>A: POST /orders (attempt 2)
+    Note over A: Without deduplication: creates ord_43
 ~~~
 
-Từ góc nhìn client, timeout có nghĩa **chưa biết kết quả**, không phải **chưa tạo tài nguyên**. Nếu gửi lại cùng nội dung mà server coi đó là một yêu cầu tạo mới, hệ thống có thể sinh hai đơn.
+From the client's perspective, a timeout means **outcome unknown**, not **resource not created**. Resending the same content when the server treats it as a new creation request can produce two orders.
 
-Đây là ranh giới độ tin cậy quan trọng trong tích hợp: **HTTP response đã nhận hay chưa** khác với **giao dịch nghiệp vụ đã commit hay chưa**.
+This is a critical reliability boundary in integration: **whether an HTTP response was received** differs from **whether the business transaction committed**.
 
-### 9.1. Hai lớp chống trùng hữu ích
+### 9.1. Two useful deduplication layers
 
-**Idempotency-Key:** client gửi một khóa ổn định cho cùng ý định nghiệp vụ:
+**Idempotency-Key:** the client sends a stable key for the same business intent:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -535,81 +535,81 @@ Idempotency-Key: partner-a-20261127-001
 {"externalOrderId":"partner-a-001"}
 ~~~
 
-**Business key/unique constraint:** server coi cặp **(tenantId, externalOrderId)** là duy nhất, nếu hợp đồng tuyên bố một mã đơn ngoài chỉ được dùng một lần cho một đơn logic.
+**Business key/unique constraint:** the server treats the pair **(tenantId, externalOrderId)** as unique, if the contract states an external order code may only be used once for one logical order.
 
-Hai cách có thể hỗ trợ nhau:
+The two approaches can reinforce each other:
 
-- Idempotency-Key giúp liên kết **nhiều HTTP attempts** với **một intent** và trả lại kết quả.
-- Business key bảo vệ **tính duy nhất nghiệp vụ** ngay cả khi client cấu hình idempotency sai, hết TTL của key hoặc đi qua tuyến xử lý khác.
-- Unique constraint trong DB chỉ có ích nếu cấu hình đúng phạm vi và nếu các hệ thống phụ thuộc cũng được xử lý an toàn.
+- Idempotency-Key links **multiple HTTP attempts** to **one intent** and replays the result.
+- Business keys protect **business uniqueness** even if the client misconfigures idempotency, the key TTL expires, or another processing route is taken.
+- A DB unique constraint only helps if scoped properly and if dependent systems are also handled safely.
 
-### 9.2. Hợp đồng Idempotency-Key cần ghi những gì?
+### 9.2. What should the Idempotency-Key contract specify?
 
-| Thành phần | Quy tắc ví dụ |
+| Component | Example Rule |
 | --- | --- |
-| **Phạm vi** | Một tenant + endpoint/loại thao tác |
-| **Sinh khóa** | Client tạo một giá trị khó va chạm cho một intent |
-| **Lặp lại cùng payload** | Gắn với cùng operation; trả kết quả đã ghi hoặc trạng thái hiện tại theo contract |
-| **Lặp lại khác payload** | Từ chối, ví dụ 409 Conflict cùng mã lỗi ổn định |
-| **Lặp lại khi request đầu đang chạy** | Không tạo intent thứ hai; trả trạng thái in-progress hoặc lỗi được tài liệu hóa |
-| **Thời hạn giữ khóa** | Ví dụ 24 giờ, nhưng phải do hợp đồng quy định |
-| **Sau thời hạn** | Client cần tra cứu theo business key/operationId hoặc cơ chế đối soát khác |
-| **Độ bền** | Lưu key và trạng thái theo thiết kế chống crash/concurrency |
-| **Phạm vi downstream** | Sử dụng operation ID ổn định khi gọi hệ thống có tác dụng phụ |
+| **Scope** | One tenant + endpoint/operation type |
+| **Key generation** | Client generates a collision-resistant value for one intent |
+| **Repeated with same payload** | Bound to same operation; returns recorded result or current state per contract |
+| **Repeated with different payload** | Rejected, e.g., 409 Conflict with stable error code |
+| **Repeated while first request is running** | Does not create a second intent; returns in-progress status or documented error |
+| **Key retention period** | E.g., 24 hours, though specified by the contract |
+| **After expiration** | Client needs to look up by business key/operationId or another reconciliation mechanism |
+| **Durability** | Store key and state with crash/concurrency-safe design |
+| **Downstream scope** | Use stable operation ID when calling systems with side effects |
 
-Con số **24 giờ** chỉ là ví dụ; không có TTL chung bắt buộc cho mọi API.
+The figure **24 hours** is only an example; there is no universal mandatory TTL for all APIs.
 
-### 9.3. Xử lý đồng thời hai POST cùng khóa
+### 9.3. Handling two concurrent POSTs with the same key
 
-Không đủ nếu server làm như sau:
+It is insufficient if the server does:
 
 ~~~text
-Request A: SELECT key K -> chưa thấy
-Request B: SELECT key K -> chưa thấy
+Request A: SELECT key K -> not found
+Request B: SELECT key K -> not found
 Request A: INSERT order ord_42
 Request B: INSERT order ord_43
 ~~~
 
-Cả hai request có thể đọc “chưa tồn tại” trước khi một request kịp ghi, dẫn đến trùng.
+Both requests can read "not found" before either writes, resulting in duplicates.
 
-Cần dùng **ràng buộc duy nhất có tính nguyên tử, transaction, locking hoặc cơ chế tương đương**, lưu liên hệ giữa key và kết quả theo cách các request cạnh tranh không thể cùng thực hiện một intent. Với một thao tác liên quan nhiều hệ thống, còn phải bảo đảm các lệnh downstream có cơ chế nhận diện trùng và đối soát.
+You must use **atomic unique constraints, transactions, locking, or equivalent mechanisms**, storing the association between key and result so competing requests cannot execute the same intent twice. For an operation spanning multiple systems, you must also ensure downstream commands have duplicate detection and reconciliation.
 
-### 9.4. Retry có giới hạn
+### 9.4. Bounded retries
 
-Khi server trả **429** hoặc **503** có **Retry-After**, client nên tôn trọng thông tin đó theo hợp đồng, kết hợp exponential backoff, jitter, giới hạn số lần thử và deadline tổng. Với POST có tác dụng phụ, chỉ retry khi **có quy tắc an toàn rõ ràng** như Idempotency-Key hoạt động đúng và đường tra cứu trạng thái.
+When the server returns **429** or **503** with **Retry-After**, the client should respect that information per contract, combining exponential backoff, jitter, retry count limits, and an overall deadline. For POST with side effects, only retry when **there is a clear safety rule** such as a properly functioning Idempotency-Key and a status lookup path.
 
-Không đặt retry giống nhau ở SDK, gateway và worker mà không tính tổng số attempts: những tầng retry chồng lên nhau có thể khuếch đại tải khi backend đang chậm.
+Do not configure identical retries across SDK, gateway, and worker without accounting for total attempts: stacked retry layers can amplify load when the backend is slow.
 
-## 10. Ranh giới dữ liệu: đã nhận, đã chấp nhận, đã commit, đã hoàn tất
+## 10. Data Boundaries: Received, Accepted, Committed, Completed
 
-Đối với POST, các mốc có thể khác nhau:
+For POST, milestones can differ:
 
 ~~~text
-1. Gateway nhận bytes
-2. API parse JSON
-3. API xác thực và validate
-4. API lưu operation/job hoặc dữ liệu nghiệp vụ
-5. Hệ thống phụ thuộc đã xử lý
-6. API xác định kết quả cuối
-7. API gửi response
-8. Client nhận và xử lý response
+1. Gateway receives bytes
+2. API parses JSON
+3. API authenticates and validates
+4. API persists operation/job or business data
+5. Dependent systems have processed
+6. API determines final result
+7. API sends response
+8. Client receives and processes response
 ~~~
 
-Bước 4, 5 và 6 có thể khác nhau tùy kiến trúc. Một API tạo đơn có thể ghi **pending** tại bước 4, gọi tồn kho ở bước 5 và chỉ cho trạng thái **confirmed** sau khi tất cả điều kiện cần được đáp ứng.
+Steps 4, 5, and 6 vary depending on architecture. An order creation API might record **pending** at step 4, call inventory at step 5, and only assign **confirmed** after all required conditions are satisfied.
 
-### 10.1. Không dùng 202 để che dấu lỗi đã biết
+### 10.1. Do not use 202 to hide known errors
 
-Nếu server đã xác định request không hợp lệ, không được phép hoặc không thể đáp ứng điều kiện nhận công việc, nên trả lỗi thích hợp thay vì ghi “202 Accepted” rồi âm thầm bỏ qua.
+If the server has already determined the request is invalid, unauthorized, or fails acceptance conditions, it should return the appropriate error instead of sending "202 Accepted" and silently dropping it.
 
-**202 không bảo đảm công việc sẽ thành công**, nhưng nó vẫn là một tuyên bố rằng yêu cầu **đã được chấp nhận để xử lý**. Hợp đồng cần xác định điều kiện tiếp nhận và trách nhiệm theo dõi kết quả.
+**202 does not guarantee the job will succeed**, yet it remains a declaration that the request **was accepted for processing**. The contract must define acceptance conditions and responsibility for tracking results.
 
-### 10.2. Không dùng 201 khi chỉ mới xếp hàng để làm việc sau
+### 10.2. Do not use 201 when only queueing work for later
 
-Nếu POST /orders chỉ tạo một **job tạo đơn**, chưa tạo đơn hàng, response **201 Created** với **Location trỏ tới chính đơn hàng chưa tồn tại** sẽ gây hiểu nhầm. Có thể trả **202** với job status URL, hoặc trả **201** cho một tài nguyên job thật sự đã tạo nếu nói rõ đối tượng được tạo là job. Điều quan trọng là hợp đồng **không dùng cùng một từ “đã tạo” cho hai đối tượng khác nhau**.
+If POST /orders only creates an **order-creation job** without having created the order yet, a **201 Created** response with **Location pointing to the not-yet-existent order** is misleading. You can return **202** with a job status URL, or return **201** for an actually created job resource if you state clearly that the created object is the job. What matters is that the contract **never uses the same phrase "created" for two different objects**.
 
-### 10.3. Commit cục bộ và downstream không nhất thiết nguyên tử
+### 10.3. Local and downstream commits are not necessarily atomic
 
-Ví dụ API tạo đơn đồng thời gọi dịch vụ tồn kho:
+For example, an order creation API simultaneously calls an inventory service:
 
 ~~~mermaid
 sequenceDiagram
@@ -620,19 +620,19 @@ sequenceDiagram
     C->>O: POST /orders
     O->>I: Reserve(stock)
     I->>I: Commit reservation
-    I--xO: Response mất
-    Note over O: Kết quả reserve chưa xác định
-    O->>DB: Lưu trạng thái reconciling
-    O-->>C: Kết quả tạm thời theo hợp đồng
+    I--xO: Response lost
+    Note over O: Reserve outcome undetermined
+    O->>DB: Save reconciling state
+    O-->>C: Provisional result per contract
 ~~~
 
-Bị timeout khi gọi Inventory không chứng minh Inventory chưa giữ hàng. Nếu Order API vội gọi lại một reservation mới với ID khác, có thể giữ hàng hai lần. Cần dùng operationId ổn định, trạng thái trung gian, tra cứu downstream và **compensation** nếu phải hoàn tác ở mức nghiệp vụ.
+Timing out when calling Inventory does not prove Inventory did not reserve stock. If Order API rushes to call a new reservation with a different ID, it may reserve stock twice. You must use a stable operationId, intermediate states, downstream lookup, and **compensation** if business-level undo is needed.
 
-**Compensation không phải rollback ACID xuyên dịch vụ.** Lệnh hủy đặt hàng hoặc giải phóng tồn kho cũng có thể timeout và cần được theo dõi.
+**Compensation is not a cross-service ACID rollback.** Commands to cancel a reservation or release stock can also time out and must be tracked.
 
-## 11. Thiết kế trạng thái job như một phần hợp đồng
+## 11. Designing Job State as Part of the Contract
 
-Một job có thể có schema:
+A job might have the schema:
 
 ~~~json
 {
@@ -648,74 +648,74 @@ Một job có thể có schema:
 }
 ~~~
 
-**Các trường cần quyết định:**
+**Fields to decide:**
 
-- **jobId:** có duy nhất trong phạm vi nào? Có được đoán ngẫu nhiên từ ID khác không?
-- **kind:** có cần phân biệt nhiều loại job trong cùng collection không?
-- **state:** các giá trị hợp lệ, terminal states, chuyển tiếp và thời gian tối đa ở mỗi trạng thái.
-- **progress:** số đếm có phải chính xác hay ước lượng? Có thể giảm/tăng lại khi retry không?
-- **result:** xuất hiện từ lúc nào, URI/TTL và cách tải kết quả ra sao?
-- **error:** máy đọc được mã lỗi nào, có thể retry job hoặc phải sửa input?
-- **createdAt/updatedAt:** định dạng, timezone và độ chính xác.
+- **jobId:** within what scope is it unique? Is it unguessable from other IDs?
+- **kind:** is it necessary to distinguish multiple job types within the same collection?
+- **state:** valid values, terminal states, transitions, and maximum duration in each state.
+- **progress:** are counts exact or estimated? Can they go down/up again on retry?
+- **result:** when does it appear, what is the URI/TTL, and how is the result downloaded?
+- **error:** what machine-readable error codes exist, and can the job be retried or must inputs be fixed?
+- **createdAt/updatedAt:** format, timezone, and precision.
 
-**Không suy ra “90% đã xử lý” từ tỷ lệ processedItems/estimatedItems nếu estimatedItems có thể thay đổi**, trừ khi hợp đồng tuyên bố đây là tiến độ ổn định. Đối với công việc nhiều bước, phần trăm tiến độ có thể chỉ là ước lượng.
+**Do not infer "90% processed" from the ratio processedItems/estimatedItems if estimatedItems can change**, unless the contract declares it is stable progress. For multi-step jobs, progress percentages may be mere estimates.
 
-### 11.1. Polling có kiểm soát
+### 11.1. Controlled polling
 
-Một client có thể:
+A client can:
 
-1. POST khởi tạo và nhận **jobId**.
-2. Chờ khoảng thời gian hợp lý theo hợp đồng, có thể tôn trọng Retry-After.
-3. GET trạng thái job; nếu **queued/running/reconciling**, tiếp tục chờ.
-4. Khi **succeeded**, đọc trường result và lấy dữ liệu từ tài nguyên kết quả.
-5. Khi **failed/cancelled**, áp dụng cơ chế báo lỗi, sửa yêu cầu hoặc khởi tạo lại theo chính sách.
-6. Dừng polling khi vượt **deadline tổng**, nhưng **không mặc định job đã hủy**; phải có API hủy riêng nếu nghiệp vụ yêu cầu.
+1. POST to initiate and receive **jobId**.
+2. Wait a reasonable interval per contract, potentially respecting Retry-After.
+3. GET job status; if **queued/running/reconciling**, keep waiting.
+4. When **succeeded**, read the result field and fetch data from the result resource.
+5. When **failed/cancelled**, apply error reporting, fix the request, or re-initiate per policy.
+6. Stop polling when exceeding the **overall deadline**, yet **do not assume the job was cancelled**; a dedicated cancel API is required if business demands it.
 
-Polling quá nhanh có thể làm tăng tải của endpoint status. Nên quy định hạn mức polling, rate limit và cách tránh nhiều client đồng loạt hỏi cùng thời điểm.
+Polling too fast can overload the status endpoint. Specify polling quotas, rate limits, and ways to prevent many clients from querying simultaneously.
 
-### 11.2. Webhook/callback: phản hồi bất đồng bộ qua kênh khác
+### 11.2. Webhook/callback: asynchronous feedback via another channel
 
-Nếu hệ thống cung cấp webhook thông báo job hoàn tất, bên nhận cần xác minh chữ ký hoặc chứng thực theo hợp đồng, chống replay, xử lý sự kiện đến trễ/trùng và đối chiếu job ID. Webhook có thể đến trước/sau một lần poll; client nên xem trạng thái job bền vững là nguồn sự thật theo kiến trúc được công bố.
+If the system provides webhooks notifying job completion, the receiver must verify signatures or credentials per contract, prevent replay, handle late/duplicate events, and correlate the job ID. A webhook may arrive before or after a poll; clients should treat persistent job state as the source of truth per the published architecture.
 
-**Webhook không tự loại bỏ nhu cầu tra cứu trạng thái**. Nếu sự kiện bị mất hoặc endpoint callback không sẵn sàng, client vẫn cần đường phục hồi.
+**Webhooks do not eliminate the need for status lookup.** If an event is lost or the callback endpoint is unavailable, the client still needs a recovery path.
 
-### 11.3. Hủy job là một thao tác riêng
+### 11.3. Job cancellation is a separate operation
 
-Một thiết kế có thể hỗ trợ **POST /v1/order-exports/job_42/cancel** khi lệnh hủy có ngữ nghĩa nghiệp vụ (hoặc một cách biểu diễn thao tác khác đã được công bố). Nhưng yêu cầu hủy không đồng nghĩa job lập tức bị hủy: worker có thể đã tạo tệp hoặc vượt điểm không thể quay lại.
+A design might support **POST /v1/order-exports/job_42/cancel** when cancellation has business semantics (or another published operation representation). However, requesting cancellation does not mean the job is immediately cancelled: a worker may already have generated the file or passed the point of no return.
 
-Hợp đồng phải mô tả:
+The contract must describe:
 
-- Ai có quyền yêu cầu hủy?
-- Trạng thái nào cho phép hủy?
-- Response xác nhận **đã nhận yêu cầu hủy** hay **đã hủy thực tế**?
-- Nếu đã hoàn tất trước lúc hủy, trả kết quả gì?
-- Phải dọn tài nguyên tạm, xóa tệp hoặc bù tác dụng phụ như thế nào?
+- Who has permission to request cancellation?
+- Which states allow cancellation?
+- Does the response confirm **cancellation request received** or **actually cancelled**?
+- If it completed before cancelling, what result is returned?
+- How must temporary resources be cleaned up, files deleted, or side effects compensated?
 
-## 12. Phân loại lỗi cho POST
+## 12. Error Classification for POST
 
-Khi POST thất bại, trả lỗi nên giúp client biết **sửa đầu vào**, **đối soát**, **chờ**, hay **retry an toàn**.
+When POST fails, error responses should help the client know whether to **fix input**, **reconcile**, **wait**, or **safely retry**.
 
-| Trường hợp | HTTP status thường phù hợp | Hành động client |
+| Case | Usually Appropriate HTTP Status | Client Action |
 | --- | --- | --- |
-| JSON lỗi cú pháp hoặc request không hợp lệ | **400 Bad Request** | Sửa cấu trúc; không retry nguyên dạng |
-| Thiếu hoặc sai chứng thực | **401 Unauthorized** | Cung cấp chứng thực hợp lệ |
-| Không có quyền trên tenant/tài nguyên | **403 Forbidden** | Không thử né quyền bằng ID khác |
-| Media type không được hỗ trợ | **415 Unsupported Media Type** | Sửa Content-Type/content encoding |
-| Dữ liệu hợp lệ về cú pháp nhưng sai quy tắc nghiệp vụ | **422 Unprocessable Content** hoặc 400 theo contract | Sửa trường không hợp lệ |
-| Khóa nghiệp vụ đã dùng cho một tài nguyên khác | **409 Conflict** | Tra cứu tài nguyên hiện có; xử lý xung đột |
-| Cùng idempotency key nhưng payload khác | **409 Conflict** hoặc lỗi được tài liệu hóa | Không tạo key mới để né xung đột |
-| Header điều kiện không thỏa | **412 Precondition Failed** | Đọc lại trạng thái/validator |
-| Body vượt giới hạn | **413 Content Too Large** | Giảm body hoặc dùng batch/upload theo contract |
-| Quá nhiều request hoặc job | **429 Too Many Requests** | Backoff và tôn trọng Retry-After nếu có |
-| Tạm thời quá tải/không sẵn sàng | **503 Service Unavailable** | Retry có kiểm soát, có thể tra cứu trạng thái trước |
-| Gateway không nhận upstream kịp thời | **504 Gateway Timeout** | Outcome có thể chưa rõ; tra cứu trước retry |
-| Lỗi máy chủ không mong đợi | **500 Internal Server Error** | Không suy ra chắc chắn chưa commit |
+| Malformed JSON or invalid request | **400 Bad Request** | Fix structure; do not retry verbatim |
+| Missing or invalid credentials | **401 Unauthorized** | Provide valid credentials |
+| No permission on tenant/resource | **403 Forbidden** | Do not try bypassing permissions with another ID |
+| Unsupported media type | **415 Unsupported Media Type** | Fix Content-Type/content encoding |
+| Syntactically valid data violating business rules | **422 Unprocessable Content** or 400 per contract | Fix invalid fields |
+| Business key already used for another resource | **409 Conflict** | Look up existing resource; resolve conflict |
+| Same idempotency key with different payload | **409 Conflict** or documented error | Do not generate a new key to bypass conflict |
+| Conditional header not satisfied | **412 Precondition Failed** | Re-read state/validator |
+| Body exceeds limit | **413 Content Too Large** | Reduce body or use batch/upload per contract |
+| Too many requests or jobs | **429 Too Many Requests** | Back off and respect Retry-After if present |
+| Temporarily overloaded/unavailable | **503 Service Unavailable** | Controlled retry; may check status first |
+| Gateway did not receive upstream in time | **504 Gateway Timeout** | Outcome may be unknown; look up before retrying |
+| Unexpected server error | **500 Internal Server Error** | Do not assume for certain it did not commit |
 
-Các mã trên là cách lựa chọn phổ biến, **không phải một bảng ánh xạ bắt buộc cho mọi nghiệp vụ**. Những lỗi tương ứng phải được công bố trong OpenAPI và có body ổn định khi thích hợp.
+The codes above are common choices, **not a mandatory mapping table for every domain**. Corresponding errors should be published in OpenAPI and carry a stable body when appropriate.
 
-### 12.1. Lỗi có cấu trúc giúp client xử lý an toàn
+### 12.1. Structured errors help clients handle failures safely
 
-Ví dụ xung đột khóa:
+Example of key conflict:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -723,16 +723,16 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/order-conflict",
-  "title": "Đơn hàng đã tồn tại",
+  "title": "Order already exists",
   "status": 409,
   "code": "EXTERNAL_ORDER_ID_ALREADY_EXISTS",
-  "detail": "externalOrderId đã được dùng cho một đơn khác."
+  "detail": "externalOrderId has already been used for another order."
 }
 ~~~
 
-Trường **code** là phần mở rộng trong hợp đồng ví dụ theo kiểu **Problem Details**, không phải trường bắt buộc. Client nên xử lý theo **HTTP status + mã lỗi ổn định**, không parse nội dung tiếng Việt trong **detail** để quyết định logic retry.
+The **code** field is an extension in this example **Problem Details**-style contract, not a mandatory field. Clients should branch on **HTTP status + stable error code**, not parse human-readable text in **detail** to drive retry logic.
 
-### 12.2. Retry-After và hạn mức
+### 12.2. Retry-After and rate limits
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -746,11 +746,11 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Client có thể chờ tối thiểu khoảng 5 giây theo hướng dẫn rồi thử lại **nếu retry an toàn**, nhưng Retry-After **không bảo đảm** lần gọi sau thành công. Hạn mức có thể được áp dụng theo tenant, API key hoặc loại endpoint; hợp đồng phải nói rõ.
+The client can wait at least around 5 seconds as instructed and retry **if retrying is safe**, but Retry-After **does not guarantee** the next attempt will succeed. Quotas may apply per tenant, API key, or endpoint type; the contract must state this clearly.
 
-## 13. JSON body: có trường, thiếu trường, null, rỗng và dữ liệu lớn
+## 13. JSON Body: Present, Missing, Null, Empty, and Large Payloads
 
-POST thường mang JSON, nhưng JSON không tự mang toàn bộ ngữ nghĩa nghiệp vụ.
+POST often carries JSON, yet JSON does not carry full business semantics on its own.
 
 ~~~json
 {
@@ -763,38 +763,38 @@ POST thường mang JSON, nhưng JSON không tự mang toàn bộ ngữ nghĩa n
 }
 ~~~
 
-Điều cần định nghĩa:
+Things that need defining:
 
-- **Không có note** khác gì **"note": null** hoặc **"note": ""**?
-- **items: []** có hợp lệ hay đơn phải có ít nhất một dòng?
-- **quantity: 0** nghĩa là dữ liệu sai hay một trường hợp nghiệp vụ cho phép?
-- **externalOrderId** có thể có số 0 đầu hoặc chữ không? Nếu là ID, không tự ép sang Number.
-- **customerId** có quyền truy cập và thuộc tenant nào?
-- Có giới hạn số item, số ký tự note và số byte body không?
+- How is **omitting note** different from **"note": null** or **"note": ""**?
+- Is **items: []** valid or must an order have at least one line item?
+- Does **quantity: 0** mean invalid data or an allowed business case?
+- Can **externalOrderId** have leading zeros or letters? If it is an ID, do not coerce it to Number.
+- Does **customerId** have access permission and which tenant does it belong to?
+- Are there limits on item count, note character length, and body bytes?
 
-**Không dùng giá trị falsy của ngôn ngữ lập trình để đoán “trường không tồn tại”.** Số 0, false, chuỗi rỗng và không có trường là các trạng thái khác nhau. JSON Schema/OpenAPI có thể mô tả kiểu và một phần ràng buộc; ngữ nghĩa nghiệp vụ vẫn phải được ghi rõ.
+**Do not use a programming language's falsy values to guess "field does not exist."** The number 0, false, empty string, and an omitted field are distinct states. JSON Schema/OpenAPI can describe types and partial constraints; business semantics must still be written explicitly.
 
-### 13.1. Kích thước request và giới hạn batch
+### 13.1. Request size and batch limits
 
-Một request có 1.000 đơn nhỏ có thể vẫn ít byte hơn request 10 đơn chứa mô tả và mảng lớn. Vì vậy, nếu API hỗ trợ batch, nên có đồng thời:
+A request with 1,000 small orders might still be fewer bytes than 10 orders containing large descriptions and arrays. Therefore, if an API supports batching, it should simultaneously enforce:
 
-- Số phần tử tối đa.
-- Kích thước body tối đa tính bằng **byte** (cần công bố đo trước hay sau giải nén).
-- Giới hạn độ dài trường và độ sâu cấu trúc nếu cần.
-- Quy tắc **atomic all-or-nothing** hay **partial success**.
-- Cách trả kết quả từng item và cách retry an toàn chỉ các item lỗi.
+- Maximum element count.
+- Maximum body size in **bytes** (state whether measured before or after decompression).
+- Field length and nesting depth limits if needed.
+- **Atomic all-or-nothing** vs. **partial success** rules.
+- How per-item results are returned and how to safely retry only failed items.
 
-Nếu trả **207 Multi-Status** hoặc kết quả per-item, đây là lựa chọn thiết kế cần giải thích rõ; không mặc định mọi batch POST đều dùng cùng một status. Đối với job import bất đồng bộ, trạng thái từng item thường cần được tra cứu sau xử lý.
+If returning **207 Multi-Status** or per-item results, that is a design choice that needs clear explanation; do not assume every batch POST uses the same status. For asynchronous import jobs, per-item status usually needs to be queried after processing.
 
-## 14. Bảo mật trong POST có tác dụng phụ
+## 14. Security in POST with Side Effects
 
-POST có thể tạo dữ liệu, trừ tiền, đổi trạng thái hoặc khởi tạo tác vụ tài nguyên lớn. Vì vậy cần nhìn từ nhiều lớp bảo vệ.
+POST can create data, charge money, change state, or trigger resource-intensive tasks. Therefore it must be viewed through multiple protection layers.
 
-### 14.1. Xác thực không thay thế phân quyền
+### 14.1. Authentication does not replace authorization
 
-**Authorization** hoặc token hợp lệ không đồng nghĩa được tạo đơn cho **mọi customerId/tenantId**. Server phải kiểm tra quyền với từng tài nguyên liên quan và không tin hoàn toàn các trường **createdBy**, **tenantId**, **isAdmin**, **price** do client tự gửi.
+**Authorization** or a valid token does not equate to being allowed to create orders for **any customerId/tenantId**. The server must check permissions on every involved resource and not blindly trust **createdBy**, **tenantId**, **isAdmin**, or **price** fields submitted by the client.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -805,68 +805,68 @@ Ví dụ:
 }
 ~~~
 
-Nếu client không có quyền đặt trạng thái **PAID** hoặc chỉ được tạo đơn trong tenant hiện tại, API phải từ chối hoặc chỉ lấy các trường server quản lý từ nguồn tin cậy theo hợp đồng. Đây là vấn đề **mass assignment / over-posting** rất dễ bị che giấu trong các framework ánh xạ JSON trực tiếp vào entity DB.
+If the client lacks permission to set status **PAID** or may only create orders in the current tenant, the API must reject the request or derive server-managed fields solely from trusted sources per the contract. This is a **mass assignment / over-posting** issue easily hidden by frameworks that map JSON directly onto DB entities.
 
-### 14.2. CSRF, replay và khóa idempotency
+### 14.2. CSRF, replay, and idempotency keys
 
-Với ứng dụng trình duyệt dùng cookie làm chứng thực, endpoint POST có thể cần bảo vệ **CSRF** phù hợp với mô hình phiên, SameSite và token chống CSRF. Việc dùng POST thay GET không tự tạo bảo vệ CSRF.
+For browser applications using cookies as credentials, POST endpoints may need **CSRF** protection aligned with the session model, SameSite, and anti-CSRF tokens. Using POST instead of GET does not automatically provide CSRF protection.
 
-Với tích hợp server-to-server, cần TLS, xác thực token/mTLS/chữ ký khi phù hợp, giới hạn thời gian sống thông tin chứng thực và chống replay nếu protocol yêu cầu. **Idempotency-Key không phải credential hay chữ ký chống replay**: nó giúp nhận diện trùng intent, không thay kiểm tra quyền hoặc xác thực.
+For server-to-server integration, use TLS, token/mTLS/signature authentication where appropriate, bounded credential lifetimes, and replay protection if the protocol requires it. **Idempotency-Key is not a credential or anti-replay signature**: it identifies duplicate intent, not a substitute for authorization or authentication checks.
 
-### 14.3. Quota, chống lạm dụng và dữ liệu nhạy cảm
+### 14.3. Quotas, abuse prevention, and sensitive data
 
-- Giới hạn RPS, concurrency, số job hoạt động, dung lượng body và chi phí truy vấn.
-- Không để endpoint xuất dữ liệu lớn tiết lộ thông tin tenant khác; bảo vệ statusUrl và downloadUrl.
-- Không ghi token, thông tin thẻ, dữ liệu cá nhân hoặc full request body vào log mặc định.
-- Nếu lưu payload để so sánh idempotency, xem xét hash hoặc cách lưu an toàn; không để raw body nhạy cảm tồn tại quá mức cần thiết.
-- Với callback/webhook, xác minh nguồn và chống xử lý trùng.
-- Với dữ liệu đầu vào phức tạp, dùng validation, giới hạn độ sâu và parser an toàn; không tin metadata do client tự khai báo.
+- Limit RPS, concurrency, active job count, body size, and query cost.
+- Do not let large data export endpoints expose other tenants' information; protect statusUrl and downloadUrl.
+- Do not log tokens, card details, personal data, or full request bodies by default.
+- If storing payloads for idempotency comparison, consider hashing or secure storage; avoid retaining raw sensitive bodies longer than necessary.
+- For callbacks/webhooks, verify origin and prevent duplicate processing.
+- For complex inputs, use validation, depth limits, and safe parsers; do not trust client-declared metadata.
 
-## 15. Hiệu năng, độ tin cậy và lựa chọn đồng bộ/bất đồng bộ
+## 15. Performance, Reliability, and Synchronous vs. Asynchronous Choice
 
-Không phải mọi POST đều nên giữ kết nối mở cho đến khi downstream hoàn tất.
+Not every POST should hold the connection open until downstream systems finish.
 
-### 15.1. Khi nào đồng bộ phù hợp?
+### 15.1. When is synchronous suitable?
 
-POST đồng bộ thường hợp lý khi:
+Synchronous POST is usually reasonable when:
 
-- Công việc ngắn và có thể hoàn tất trong deadline của client/gateway.
-- Client cần biết kết quả ngay để tiếp tục.
-- Backend và downstream có đủ năng lực đáp ứng tải dự kiến.
-- Ranh giới commit đủ rõ để trả **201/200** với ý nghĩa xác định.
-- Kết quả có thể đọc lại bằng resource ID hoặc khóa nghiệp vụ nếu response thất lạc.
+- The work is short and can complete within client/gateway deadlines.
+- The client needs the result immediately to proceed.
+- The backend and downstreams have capacity for expected load.
+- The commit boundary is clear enough to return **201/200** with definite meaning.
+- The outcome can be read back by resource ID or business key if the response is lost.
 
-Ngay cả khi đồng bộ, phải dự phòng việc server commit thành công trước khi client nhận response; vì thế idempotency vẫn quan trọng với thao tác ghi.
+Even when synchronous, anticipate the server committing successfully before the client receives the response; thus idempotency remains important for writes.
 
-### 15.2. Khi nào bất đồng bộ phù hợp?
+### 15.2. When is asynchronous suitable?
 
-POST khởi tạo job thường hợp lý khi:
+Job-initiating POST is usually reasonable when:
 
-- Xử lý kéo dài, biến thiên lớn hoặc cần hàng đợi.
-- Có thể có nhiều lượt gọi downstream hoặc nhập/xuất lượng dữ liệu lớn.
-- Có khả năng phản hồi sau khi **tiếp nhận bền vững** rồi xử lý theo năng lực worker.
-- Client chấp nhận theo dõi trạng thái, nhận webhook hoặc tải kết quả sau.
-- Hợp đồng có thể mô tả rõ **queued/running/succeeded/failed**, thời hạn và cách phục hồi.
+- Processing is long, highly variable, or requires queueing.
+- There may be many downstream calls or large data imports/exports.
+- It is possible to reply after **durable acceptance** and process per worker capacity.
+- The client accepts tracking status, receiving webhooks, or downloading results later.
+- The contract can clearly specify **queued/running/succeeded/failed**, retention periods, and recovery.
 
-### 15.3. Queue không tự giải quyết quá tải
+### 15.3. A queue does not automatically solve overload
 
-Giả sử incoming 400 job/giây nhưng worker xử lý tối đa 250 job/giây. Nếu lưu lượng duy trì 10 phút, backlog tăng xấp xỉ:
+Suppose incoming load is 400 jobs/sec while workers process at most 250 jobs/sec. If traffic sustains for 10 minutes, backlog grows by approximately:
 
 ~~~text
-(400 - 250) job/giây × 600 giây = 90.000 job
+(400 - 250) jobs/sec × 600 sec = 90,000 jobs
 ~~~
 
-Hàng đợi có thể hấp thụ đỉnh ngắn, nhưng **không tự tăng năng lực xử lý lâu dài**. Cần giới hạn queue, backpressure, thời gian chờ tối đa, số worker, chính sách từ chối và cảnh báo độ tuổi job.
+Queues can absorb short spikes, yet **do not increase sustained processing capacity**. You need queue limits, backpressure, maximum wait times, worker scaling, rejection policies, and alerts on job age.
 
-Một API trả **202 trong 20 ms** có thể vẫn có chất lượng kém nếu các job mất nhiều giờ và không đạt deadline nghiệp vụ. Vì vậy cần đo **cả độ trễ HTTP tiếp nhận và thời gian hoàn tất job**.
+An API returning **202 in 20 ms** can still have poor quality if jobs take hours and miss business deadlines. Hence measure **both HTTP acceptance latency and job completion time**.
 
-### 15.4. Độ dài response và số lần gọi
+### 15.4. Response size and call count
 
-Một response **201** có đầy đủ biểu diễn có thể tiết kiệm một request GET, nhưng payload lớn hơn. Ngược lại, chỉ trả Location giảm response nhưng client cần gọi lại. Với 202, polling quá nhanh có thể tạo lượng GET rất lớn. Tối ưu phải cân bằng số request, kích thước JSON, tải backend và mục tiêu nghiệp vụ.
+A **201** response with a full representation can save a GET request, at the cost of a larger payload. Conversely, returning only Location shrinks the response but requires the client to call again. With 202, overly aggressive polling generates massive GET traffic. Optimization must balance request count, JSON size, backend load, and business goals.
 
-## 16. OpenAPI 3.1 cho hai loại POST
+## 16. OpenAPI 3.1 for Both Kinds of POST
 
-Ví dụ dưới đây mô tả **một phần hợp đồng** với hai đường POST: tạo đơn đồng bộ và tạo job xuất bất đồng bộ. Nội dung schema minh họa đủ để thấy sự khác biệt về response; API thực tế cần bổ sung xác thực, giới hạn tải, các mã lỗi và ràng buộc nghiệp vụ cụ thể.
+The example below describes **part of a contract** with two POST paths: synchronous order creation and asynchronous export job creation. The schema suffices to show differences in responses; a real API needs to add authentication, rate limits, error codes, and specific business constraints.
 
 ~~~yaml
 openapi: 3.1.0
@@ -876,10 +876,10 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       description: >
-        Tạo một đơn theo externalOrderId trong phạm vi tenant.
-        Hỗ trợ Idempotency-Key theo chính sách công bố riêng.
+        Creates an order by externalOrderId within the tenant scope.
+        Supports Idempotency-Key per separately published policy.
       parameters:
         - in: header
           name: Idempotency-Key
@@ -918,10 +918,10 @@ paths:
                         minimum: 1
       responses:
         '201':
-          description: Đã tạo đơn hàng.
+          description: Order created.
           headers:
             Location:
-              description: URI của đơn vừa tạo.
+              description: URI of the newly created order.
               schema:
                 type: string
           content:
@@ -937,20 +937,20 @@ paths:
                   status:
                     type: string
         '400':
-          description: Request không hợp lệ.
+          description: Invalid request.
         '401':
-          description: Thiếu hoặc sai chứng thực.
+          description: Missing or invalid credentials.
         '403':
-          description: Không được phép.
+          description: Forbidden.
         '409':
-          description: Xung đột khóa hoặc dữ liệu.
+          description: Key or data conflict.
         '422':
-          description: Sai quy tắc nghiệp vụ.
+          description: Business rule violation.
         '429':
-          description: Vượt hạn mức.
+          description: Rate limit exceeded.
   /v1/order-exports:
     post:
-      summary: Khởi tạo job xuất đơn hàng
+      summary: Initiate an order export job
       parameters:
         - in: header
           name: Idempotency-Key
@@ -978,14 +978,14 @@ paths:
                   enum: [csv, jsonl]
       responses:
         '202':
-          description: Job đã được tiếp nhận.
+          description: Job accepted.
           headers:
             Location:
-              description: URI tra cứu trạng thái job.
+              description: URI to look up job status.
               schema:
                 type: string
             Retry-After:
-              description: Gợi ý thời gian chờ trước khi poll (giây).
+              description: Suggested wait time before polling (seconds).
               schema:
                 type: string
           content:
@@ -1002,30 +1002,30 @@ paths:
                   statusUrl:
                     type: string
         '400':
-          description: Request không hợp lệ.
+          description: Invalid request.
         '403':
-          description: Không được phép xuất dữ liệu.
+          description: Not permitted to export data.
         '413':
-          description: Request body quá lớn.
+          description: Request body too large.
         '429':
-          description: Vượt hạn mức.
+          description: Rate limit exceeded.
 ~~~
 
-**Điều OpenAPI biểu diễn được:** URI/method, header, kiểu request, trường bắt buộc, giới hạn cơ bản, status, schema phản hồi. **Điều cần tài liệu và logic bổ sung:** idempotency atomic trong tình huống concurrent, TTL key, policy retriable errors, mốc commit, tính bền vững job, quota, SLA/SLO, quyền theo tenant và khả năng bù/đối soát.
+**What OpenAPI expresses:** URI/method, headers, request types, required fields, basic constraints, status codes, response schemas. **What requires additional documentation and logic:** atomic idempotency under concurrency, key TTL, retriable error policy, commit milestone, job durability, quotas, SLA/SLO, tenant permissions, and compensation/reconciliation.
 
-Ví dụ này chưa trình bày endpoint GET status; một hợp đồng hoàn chỉnh cho 202 cần mô tả nó hoặc cơ chế thông báo tương đương. Chỉ đưa **statusUrl** dạng string vào response mà không định nghĩa semantics GET status thì chưa đủ.
+This example does not show the GET status endpoint; a complete contract for 202 must describe it or an equivalent notification mechanism. Simply returning a string **statusUrl** in the response without defining GET status semantics is not enough.
 
-### 16.1. Giới hạn schema và tính đúng đắn nghiệp vụ
+### 16.1. Schema limits and business correctness
 
-**externalOrderId** là string và **quantity >= 1** mới giải quyết phần cú pháp/kiểu. Server còn phải kiểm tra tồn kho, quyền truy cập customerId, giá và chính sách tạo đơn. **createdFrom** trước **createdTo** là ràng buộc giữa hai trường; OpenAPI schema cơ bản minh họa chưa tự đảm bảo quan hệ này.
+**externalOrderId** being a string and **quantity >= 1** only solve syntax/type checks. The server must still validate inventory, customerId access rights, pricing, and order creation policies. **createdFrom** before **createdTo** is a cross-field constraint; the basic illustrative OpenAPI schema does not enforce this relationship by itself.
 
-**Đừng xem SDK sinh từ OpenAPI là bằng chứng hợp đồng đã hoàn chỉnh.** Client vẫn cần hiểu timing, retry và trạng thái cuối.
+**Do not treat an SDK generated from OpenAPI as proof that the contract is complete.** Clients still need to understand timing, retries, and final states.
 
-## 17. Thực hành curl với POST
+## 17. Practicing curl with POST
 
-Các địa chỉ **api.example.test** sau là **môi trường minh họa**, không phải endpoint công khai có thể dùng ngay. Thay bằng môi trường thử nghiệm được phép của dự án trước khi chạy.
+The **api.example.test** addresses below are **illustrative environments**, not public endpoints usable immediately. Replace them with an authorized project test environment before running.
 
-### 17.1. Gửi POST tạo tài nguyên
+### 17.1. Sending POST to create a resource
 
 ~~~bash
 curl --http1.1 -i -v \
@@ -1040,23 +1040,23 @@ curl --http1.1 -i -v \
   }'
 ~~~
 
-- **-i** in status và response headers.
-- **-v** cho biết request/header và chẩn đoán kết nối; có thể chứa thông tin nhạy cảm.
-- **-H** gửi các header của hợp đồng.
-- **--data-binary** giúp giữ dữ liệu body được cung cấp.
-- **-X POST** nêu rõ phương thức; có thể bỏ trong trường hợp dùng **--data-binary**, vì curl thường tự chọn POST.
+- **-i** prints status and response headers.
+- **-v** shows request/headers and connection diagnostics; may contain sensitive info.
+- **-H** sends contract headers.
+- **--data-binary** preserves the exact body data provided.
+- **-X POST** explicitly specifies the method; can be omitted when using **--data-binary**, as curl normally selects POST automatically.
 
-Những điều cần kiểm tra sau khi gọi:
+Checks to perform after calling:
 
-1. Request thực sự là POST đến đúng URI?
-2. Content-Type có đúng không?
-3. Response là 201 hay status khác? Có Location không?
-4. Body có ID và trạng thái đúng schema?
-5. Sau timeout có thể kiểm tra theo externalOrderId hoặc Idempotency-Key không?
+1. Was the request actually a POST to the right URI?
+2. Is Content-Type correct?
+3. Was the response 201 or another status? Is Location present?
+4. Does the body have ID and status matching the schema?
+5. After a timeout, can you query by externalOrderId or Idempotency-Key?
 
-Đừng dùng **-v/--trace** với credential thật rồi chia sẻ nguyên output; cần che token/cookie/body nhạy cảm.
+Do not use **-v/--trace** with real credentials and share the raw output; redact tokens/cookies/sensitive bodies.
 
-### 17.2. Gửi POST khởi tạo job
+### 17.2. Sending POST to initiate a job
 
 ~~~bash
 curl -i \
@@ -1070,135 +1070,135 @@ curl -i \
   'https://api.example.test/v1/order-exports'
 ~~~
 
-Khi nhận **202** cùng **jobId**, bước tiếp theo là **GET statusUrl** sau khoảng chờ phù hợp. Không giữ một vòng lặp polling vô hạn; đặt giới hạn thời gian và xử lý các trạng thái cuối.
+Upon receiving **202** with **jobId**, the next step is **GET statusUrl** after an appropriate wait. Do not run an infinite polling loop; set a time limit and handle terminal states.
 
-### 17.3. Kiểm tra kết quả khi HTTP status là lỗi
+### 17.3. Checking results when HTTP status is an error
 
-Không nhầm **exit code 0 của curl** với **HTTP 2xx**. Curl có thể hoàn tất transfer HTTP 409/422 và trả exit code 0 nếu không bật chế độ fail. Muốn chương trình trả exit code lỗi cho một số HTTP status nhưng vẫn giữ body lỗi, có thể dùng **--fail-with-body** trên phiên bản curl hỗ trợ. Dù vậy, client vẫn phải đọc status và mã lỗi để quyết định hành động đúng.
+Do not confuse **curl exit code 0** with **HTTP 2xx**. Curl can complete an HTTP 409/422 transfer and return exit code 0 unless fail mode is enabled. To make the program return an error exit code for certain HTTP statuses while keeping the error body, you can use **--fail-with-body** on supported curl versions. Even so, clients must still read the status and error code to decide the proper action.
 
-## 18. Khả năng tương thích khi hợp đồng POST thay đổi
+## 18. Compatibility When a POST Contract Changes
 
-POST thường được SDK và các hệ thống đối tác tích hợp chặt vào dữ liệu đầu vào, status và cách xử lý retry. Những thay đổi dưới đây có thể phá vỡ client cũ:
+POST is often tightly coupled into SDKs and partner systems across inputs, statuses, and retry handling. The following changes can break old clients:
 
-| Thay đổi | Nguy cơ |
+| Change | Risk |
 | --- | --- |
-| Đổi từ **201 + resource** sang **202 + job** | Client cũ tưởng tài nguyên đã tồn tại ngay và không poll |
-| Đổi **Location** sang URI khác mà không nói rõ | Client GET nhầm tài nguyên |
-| Thêm trường request bắt buộc | Client cũ bị từ chối validation |
-| Đổi kiểu **externalOrderId** từ string sang number | Mất số 0 đầu hoặc chính xác số lớn |
-| Đổi cách xử lý trùng externalOrderId | Client có thể tạo trùng, nhận 409 mới hoặc sai mapping |
-| Thay TTL Idempotency-Key | Retry muộn có thể tạo intent mới ngoài dự kiến |
-| Thêm trạng thái job **partial_success** | Client cũ không biết xử lý state mới |
-| Bỏ quyền tra cứu job sau thời gian ngắn | Client không thể đối soát sau timeout |
-| Giảm batch/page/body limit | Tăng 413/422/429 với client cũ |
-| Thêm yêu cầu chứng thực/phân quyền | Client cũ không gửi thông tin cần thiết |
+| Switching from **201 + resource** to **202 + job** | Old clients assume the resource exists immediately and do not poll |
+| Changing **Location** to another URI without notice | Clients GET the wrong resource |
+| Adding a required request field | Old clients fail validation |
+| Changing **externalOrderId** type from string to number | Loss of leading zeros or large-number precision |
+| Changing duplicate externalOrderId handling | Clients may create duplicates, get new 409s, or mis-map |
+| Changing Idempotency-Key TTL | Late retries may unexpectedly create a new intent |
+| Adding a **partial_success** job state | Old clients do not know how to handle the new state |
+| Removing job lookup permission after a short time | Clients cannot reconcile after timeouts |
+| Reducing batch/page/body limits | Increased 413/422/429 for old clients |
+| Adding authentication/authorization requirements | Old clients do not send required credentials |
 
-### 18.1. Chuyển từ đồng bộ sang bất đồng bộ
+### 18.1. Migrating from synchronous to asynchronous
 
-Nếu POST tạo tài nguyên hiện đang trả **201** nhưng nghiệp vụ phát triển khiến xử lý lâu, không nên âm thầm đổi sang **202** mà vẫn dùng cùng schema và giả định client sẽ thích nghi. Một cách tiếp cận là:
+If a resource-creation POST currently returns **201** but business growth makes processing slow, do not silently switch to **202** under the same schema expecting clients to adapt. One approach is:
 
-- Giữ phiên bản cũ với semantics đã công bố trong thời gian chuyển tiếp.
-- Giới thiệu endpoint hoặc phiên bản hợp đồng mới hỗ trợ job/status.
-- Cập nhật SDK/client và trường trạng thái; cung cấp ví dụ 202 + polling.
-- Công bố cách migration, deadline và cơ chế đối soát dữ liệu phát sinh trong thời gian chuyển.
-- Kiểm thử rằng client cũ không hiểu nhầm “accepted” thành “completed”.
+- Keep the old version with published semantics during a transition period.
+- Introduce a new endpoint or contract version supporting jobs/status.
+- Update SDKs/clients and status fields; provide 202 + polling examples.
+- Publish migration instructions, deadlines, and reconciliation mechanisms for data created during transition.
+- Test that old clients do not mistake "accepted" for "completed."
 
-### 18.2. Thay đổi lỗi cũng là thay đổi hợp đồng
+### 18.2. Changing errors is also a contract change
 
-Nếu trước đây trùng **externalOrderId** trả 201 cùng đơn cũ, sau đó chuyển thành **409 Conflict**, client có thể thay đổi hành vi đáng kể. Đừng chỉ quản lý version của JSON schema mà bỏ qua **status, error code, retry semantics và mức hoàn tất**.
+If duplicate **externalOrderId** previously returned 201 with the existing order and later changes to **409 Conflict**, client behavior can shift significantly. Do not version only JSON schemas while ignoring **status codes, error codes, retry semantics, and completion levels**.
 
-## 19. Ma trận kiểm thử hợp đồng POST
+## 19. POST Contract Testing Matrix
 
-Bộ kiểm thử cần xác minh **nội dung HTTP**, **dữ liệu sau commit**, **trạng thái downstream** và **hành vi khi lỗi**. Các con số dưới đây là gợi ý để xây dựng test theo contract ví dụ.
+The test suite must verify **HTTP content**, **post-commit data**, **downstream state**, and **error behavior**. The items below are suggestions for building tests against the example contract.
 
-| # | Trường hợp | Kỳ vọng |
+| # | Case | Expected |
 | --- | --- | --- |
-| 1 | POST tạo đơn với JSON hợp lệ | **201 Created**, Location và body đúng schema |
-| 2 | Dùng GET đến Location vừa nhận | Nhận đúng đơn, ID khớp |
-| 3 | POST tạo đơn thiếu externalOrderId | 400/422 theo hợp đồng, không tạo tài nguyên |
-| 4 | **items: []** khi schema yêu cầu tối thiểu một dòng | Bị từ chối validation |
-| 5 | **quantity: 0** khi min = 1 | Bị từ chối validation |
-| 6 | Content-Type sai | **415** theo chính sách media type |
-| 7 | Token thiếu/hết hạn | 401 phù hợp, không tạo đơn |
-| 8 | Tạo đơn cho customerId tenant khác | 403/404 theo chính sách bảo mật, không lộ dữ liệu |
-| 9 | Hai POST cùng externalOrderId nhưng intent khác | Xử lý unique conflict; không tạo hai đơn logic |
-| 10 | Gửi lại cùng Idempotency-Key, cùng body sau khi hoàn tất | Không tạo tài nguyên mới; kết quả theo contract |
-| 11 | Gửi cùng key nhưng body khác | Conflict rõ ràng, không ghi đè intent đầu |
-| 12 | Hai request cùng key đến đồng thời | Chỉ một intent được thực thi, không race condition |
-| 13 | Server commit xong nhưng response 201 thất lạc | Retry cùng key/đối soát không tạo đơn thứ hai |
-| 14 | Server crash trước khi commit | Không để trạng thái idempotency dở dang gây mất dữ liệu hoặc tạo trùng |
-| 15 | Inventory commit, Order API nhận timeout | Có trạng thái reconciling/đối soát, không giữ tồn kho hai lần |
-| 16 | POST tạo job hợp lệ | **202 Accepted**, có jobId và statusUrl |
-| 17 | GET job ngay sau 202 | Nhận trạng thái hợp lệ và có thể tiếp tục theo dõi |
-| 18 | Worker hoàn thành job | Trạng thái **succeeded**, kết quả tải được đúng quyền |
-| 19 | Worker thất bại | Job chuyển **failed**, có mã lỗi ổn định và không nhầm với lỗi GET |
-| 20 | Yêu cầu hủy job đang chạy | Hành vi cancel theo contract, không tuyên bố “đã hủy” khi chưa chắc |
-| 21 | Worker xử lý xong nhưng mất ack hàng đợi | Redelivery không gây xuất/trừ tiền/ghi dữ liệu trùng ngoài contract |
-| 22 | Job hết hạn lưu kết quả | Status và link tải trả lỗi hợp đồng, không lộ dữ liệu tenant khác |
-| 23 | 429 kèm Retry-After | Client backoff, không tạo retry storm |
-| 24 | 413 body vượt giới hạn | Chặn sớm theo chính sách và không parse vô hạn |
-| 25 | POST trong tải đỉnh, downstream chậm | Đo p95/p99, số job pending và backlog; không làm sập dịch vụ |
-| 26 | Client nhận 202 nhưng worker chết | Job bền vững vẫn có thể phục hồi hoặc có lỗi cuối để tra cứu |
-| 27 | Client chỉ thấy 504 sau POST có side effect | Hành động tiếp theo là đối soát/retry an toàn, không phát intent mới |
-| 28 | Đổi hợp đồng 201 sang 202 trong phiên bản mới | Client tương ứng poll đúng, client cũ không bị thay đổi âm thầm |
+| 1 | POST creates order with valid JSON | **201 Created**, Location and body match schema |
+| 2 | GET to the received Location | Returns the right order, ID matches |
+| 3 | POST creates order missing externalOrderId | 400/422 per contract, no resource created |
+| 4 | **items: []** when schema requires at least one line | Rejected by validation |
+| 5 | **quantity: 0** when min = 1 | Rejected by validation |
+| 6 | Wrong Content-Type | **415** per media type policy |
+| 7 | Missing/expired token | Appropriate 401, no order created |
+| 8 | Create order for another tenant's customerId | 403/404 per security policy, no data leak |
+| 9 | Two POSTs with same externalOrderId but different intent | Unique conflict handled; does not create two logical orders |
+| 10 | Resend same Idempotency-Key, same body after completion | No new resource created; result matches contract |
+| 11 | Send same key with different body | Clear conflict, does not overwrite first intent |
+| 12 | Two requests with same key arrive concurrently | Only one intent executes, no race condition |
+| 13 | Server commits but 201 response is lost | Retry with same key/reconciliation does not create a second order |
+| 14 | Server crashes before commit | No dangling idempotency state causing data loss or duplicates |
+| 15 | Inventory commits, Order API times out | Reconciling state exists, stock is not reserved twice |
+| 16 | POST creates valid job | **202 Accepted**, has jobId and statusUrl |
+| 17 | GET job immediately after 202 | Returns valid state and can be tracked further |
+| 18 | Worker completes job | Status **succeeded**, result downloadable with proper permission |
+| 19 | Worker fails | Job transitions to **failed**, stable error code, not confused with GET error |
+| 20 | Request to cancel running job | Cancel behavior per contract, does not claim "cancelled" prematurely |
+| 21 | Worker finishes but queue ack is lost | Redelivery causes no duplicate export/charge/write outside contract |
+| 22 | Job result retention expires | Status and download link return contract error, no cross-tenant leak |
+| 23 | 429 with Retry-After | Client backs off, no retry storm |
+| 24 | 413 body exceeds limit | Rejected early per policy without unbounded parsing |
+| 25 | POST under peak load, slow downstream | Measure p95/p99, pending job count and backlog; service stays up |
+| 26 | Client receives 202 but worker crashes | Durable job can still recover or surface terminal error for lookup |
+| 27 | Client only sees 504 after POST with side effect | Next action is reconciliation/safe retry, not issuing a new intent |
+| 28 | Contract changes 201 to 202 in new version | Matching clients poll properly; old clients are not silently broken |
 
-**Không chỉ assert HTTP status.** Ví dụ test 13 phải kiểm tra số bản ghi đơn hàng và reservation thực tế. Test 21 phải kiểm tra dữ liệu downstream để bảo đảm xử lý trùng không xảy ra, thay vì chỉ xác nhận worker trả 200.
+**Do not only assert HTTP status.** For example, test 13 must verify the actual count of order and reservation records. Test 21 must check downstream data to ensure duplicate processing did not occur, rather than merely confirming the worker returned 200.
 
-## 20. Bài tập tình huống: khi nào dùng 201, khi nào dùng 202?
+## 20. Scenario Exercise: When to Use 201, When to Use 202?
 
-Một nền tảng cần phục vụ ba nhu cầu:
+A platform must serve three needs:
 
-- **A — Đăng ký khách hàng:** API kiểm tra dữ liệu, ghi DB và có thể trả ID khách hàng ngay.
-- **B — Xuất báo cáo 20 triệu dòng:** cần nhiều phút, tạo tệp tải xuống.
-- **C — Tạo chiến dịch:** API lưu bản nháp chiến dịch nhanh, nhưng quá trình phân phối chiến dịch tới hàng triệu người dùng diễn ra sau đó.
+- **A — Customer registration:** API validates data, writes to DB, and can return customer ID immediately.
+- **B — Exporting a 20-million-row report:** takes several minutes, produces a downloadable file.
+- **C — Creating a campaign:** API saves the campaign draft quickly, while distributing the campaign to millions of users happens afterward.
 
-Hãy trả lời:
+Answer:
 
-1. Với A, endpoint và status nào thường phù hợp? Client lấy ID từ đâu?
-2. Với B, vì sao chỉ trả HTTP 200 sau khi chờ nhiều phút có rủi ro? Cần tài nguyên trạng thái nào?
-3. Với C, cần phân biệt **đã tạo bản nháp** và **đã hoàn tất phân phối** ra sao? Có thể dùng hai thao tác khác nhau không?
-4. Nếu client gửi POST A rồi timeout, phải làm gì trước khi tạo lại khách hàng?
-5. Nếu B đã trả 202 nhưng job cuối cùng thất bại, đó có phải mâu thuẫn HTTP không?
-6. Cần công bố gì để hệ thống khác có thể retry và giám sát an toàn?
+1. For A, which endpoint and status are usually suitable? Where does the client get the ID?
+2. For B, why is returning HTTP 200 after waiting several minutes risky? What status resource is needed?
+3. For C, how should **draft created** and **distribution completed** be distinguished? Can two different operations be used?
+4. If the client sends POST A and times out, what must be done before creating the customer again?
+5. If B returned 202 and the job later fails, is that an HTTP contradiction?
+6. What must be published so other systems can retry and monitor safely?
 
-**Gợi ý:**
+**Hints:**
 
-- **A:** thường là POST /customers và **201 + Location**, trả representation/ID theo contract.
-- **B:** **POST /exports** trả **202 + jobId/statusUrl**, sau đó GET job; có thể trả 201 nếu mô hình hóa tài nguyên được tạo là job và mô tả rõ semantics.
-- **C:** tạo draft có thể **201 Created**, sau đó thao tác kích hoạt phân phối có thể dùng POST riêng với trạng thái job; đừng gọi “chiến dịch đã phân phối” chỉ vì draft đã tồn tại.
-- **D:** timeout là outcome unknown; đối soát theo khóa nghiệp vụ/idempotency key.
-- **E:** không; 202 chỉ chấp nhận xử lý, không hứa kết quả cuối thành công.
-- **F:** cần mốc commit, state machine, idempotency TTL, lỗi retriable, quota, thời hạn job, bảo mật và SLO.
+- **A:** usually POST /customers and **201 + Location**, returning representation/ID per contract.
+- **B:** **POST /exports** returning **202 + jobId/statusUrl**, followed by GET job; can return 201 if modeling the created resource as the job and clearly describing the semantics.
+- **C:** draft creation can return **201 Created**, then triggering distribution can use a separate POST with job state; do not say "campaign distributed" merely because the draft exists.
+- **D:** timeout means outcome unknown; reconcile by business key/idempotency key.
+- **E:** no; 202 only accepts for processing, it does not promise final success.
+- **F:** need commit milestone, state machine, idempotency TTL, retriable errors, quotas, job retention, security, and SLOs.
 
-## 21. Checklist khi thiết kế POST cho tích hợp
+## 21. Checklist When Designing POST for Integration
 
-Trước khi chốt hợp đồng, nhóm API nên trả lời:
+Before finalizing the contract, the API team should answer:
 
-1. **Tài nguyên đích là gì?** Collection, tài nguyên cụ thể hay endpoint xử lý lệnh?
-2. **POST tạo tài nguyên nào?** Đơn hàng, job, sự kiện hay chỉ tạo kết quả tính toán tạm?
-3. **Ai cấp URI/ID?** Server hay client; Location trỏ tới đâu; GET có dùng được không?
-4. **Mốc thành công là gì?** 201 khi đã tạo, 202 khi đã tiếp nhận, 200/204 khi xử lý xong không tạo mới?
-5. **Response gồm gì?** ID, URI, representation, ETag, job status URL, mã lỗi?
-6. **Khi xử lý lâu thì sao?** Có job, polling, webhook, timeout, trạng thái cuối và thời hạn lưu?
-7. **Có tác dụng phụ ở downstream không?** Commit ở đâu, có outbox/queue, bù hay đối soát khi lệch?
-8. **Retry an toàn thế nào?** Idempotency-Key, business key, phạm vi, TTL, xử lý concurrent và payload khác?
-9. **Input được kiểm tra ra sao?** Type, required, null/rỗng, giới hạn item/byte, quyền trên từng tài nguyên?
-10. **Lỗi có hành động rõ không?** 400/401/403/409/412/415/422/429/5xx, mã lỗi ổn định và Retry-After?
-11. **Chống lạm dụng thế nào?** AuthN/AuthZ, CSRF khi phù hợp, chống replay, quota, log an toàn và bảo vệ kết quả job?
-12. **Tải lớn thì sao?** RPS, batch, queue backlog, backpressure, latency HTTP và SLO hoàn tất?
-13. **Đổi phiên bản thế nào?** Không âm thầm thay 201 thành 202 hoặc làm thay đổi retry semantics?
-14. **Kiểm thử lỗi sau commit chưa?** Timeout, response mất, crash, request song song và downstream xử lý trùng?
-15. **Đã có ví dụ request-response và contract test?** Client JavaScript, mobile, backend và SDK hiểu cùng một semantics?
+1. **What is the target resource?** Collection, specific resource, or command-processing endpoint?
+2. **Which resource does POST create?** Order, job, event, or only a temporary calculation result?
+3. **Who assigns URI/ID?** Server or client; where does Location point; can GET be used?
+4. **What is the success milestone?** 201 when created, 202 when accepted, 200/204 when finished processing without creating a new resource?
+5. **What does the response contain?** ID, URI, representation, ETag, job status URL, error codes?
+6. **What if processing takes long?** Are there jobs, polling, webhooks, timeouts, terminal states, and retention periods?
+7. **Are there downstream side effects?** Where is the commit, is there an outbox/queue, compensation, or reconciliation on drift?
+8. **How are safe retries handled?** Idempotency-Key, business key, scope, TTL, concurrent handling, and mismatched payloads?
+9. **How is input validated?** Types, required fields, null/empty, item/byte limits, per-resource permissions?
+10. **Are errors actionable?** 400/401/403/409/412/415/422/429/5xx, stable error codes, and Retry-After?
+11. **How is abuse prevented?** AuthN/AuthZ, CSRF when applicable, replay protection, quotas, safe logging, and protecting job results?
+12. **What about high load?** RPS, batching, queue backlog, backpressure, HTTP latency, and completion SLOs?
+13. **How are versions changed?** Not silently swapping 201 for 202 or altering retry semantics?
+14. **Are post-commit failures tested?** Timeouts, lost responses, crashes, concurrent requests, and downstream duplicate processing?
+15. **Are there request-response examples and contract tests?** Do JavaScript, mobile, backend clients, and SDKs share the exact same semantics?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **POST yêu cầu tài nguyên đích xử lý biểu diễn được gửi**; nó có thể **tạo tài nguyên**, **tính toán**, **gửi lệnh** hoặc **khởi tạo job**, không chỉ “insert dữ liệu”.
-- **201 Created** phù hợp khi request đã tạo tài nguyên. **Location** giúp xác định tài nguyên được tạo; ranh giới tạo thành công phải được hợp đồng định nghĩa.
-- **202 Accepted** cho biết yêu cầu đã được chấp nhận để xử lý, **chưa bảo đảm thành công cuối cùng**. Client cần cách tra cứu trạng thái hoặc nhận thông báo kết quả.
-- **200**, **204** và **303** cũng có thể phù hợp với POST tùy kết quả xử lý và mục đích của response; không dùng status thay thế tùy tiện.
-- POST **không idempotent theo mặc định**. Khi response bị mất hoặc timeout, server có thể đã commit. Hãy dùng **khóa nghiệp vụ, Idempotency-Key, retry có giới hạn và đối soát** nếu nghiệp vụ cần chống tạo trùng.
-- **POST, PUT và PATCH** giải quyết các ý định khác nhau: xử lý/tạo dưới tài nguyên đích, tạo/thay thế ở URI biết trước, hoặc sửa một phần.
-- **HTTP success và business success** không phải lúc nào cũng trùng mốc. Với xử lý bất đồng bộ và nhiều downstream, cần công bố **state machine, điểm commit, ranh giới lỗi và cơ chế phục hồi**.
-- Một hợp đồng POST tốt còn phải có **validation, phân quyền, quota, mã lỗi, khả năng quan sát, kiểm thử và chính sách tương thích**, chứ không chỉ một phương thức và URL.
+- **POST requests the target resource to process the enclosed representation**; it can **create resources**, **compute**, **send commands**, or **initiate jobs**, not merely "insert data."
+- **201 Created** fits when the request created a resource. **Location** helps identify the created resource; the creation boundary must be defined by the contract.
+- **202 Accepted** indicates the request was accepted for processing, **not yet guaranteeing final success**. Clients need a way to look up status or receive outcome notifications.
+- **200**, **204**, and **303** can also suit POST depending on processing outcome and response purpose; do not substitute status codes arbitrarily.
+- POST is **not idempotent by default**. When a response is lost or times out, the server may already have committed. Use **business keys, Idempotency-Key, bounded retries, and reconciliation** if the domain needs duplicate prevention.
+- **POST, PUT, and PATCH** address different intents: process/create under target resource, create/replace at a known URI, or partial modification.
+- **HTTP success and business success** do not always share the same milestone. With asynchronous processing and multiple downstreams, publish **state machines, commit points, error boundaries, and recovery mechanisms**.
+- A solid POST contract must also include **validation, authorization, quotas, error codes, observability, testing, and compatibility policies**, not just a method and URL.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (POST, status codes, Location và conditional requests), [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (biểu diễn lỗi có cấu trúc). Việc chọn status và biểu diễn cuối cùng cần tuân theo hợp đồng cụ thể của hệ thống tích hợp.
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (POST, status codes, Location, and conditional requests), [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (structured error representation). Final status and representation choices must adhere to the specific integration system's contract.

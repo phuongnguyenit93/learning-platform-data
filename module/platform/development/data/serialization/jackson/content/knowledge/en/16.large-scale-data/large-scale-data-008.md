@@ -1,14 +1,14 @@
-# Giới hạn bộ nhớ khi đọc mảng lớn
+# Bounding Memory When Reading Large Arrays
 
-Khi một API hoặc file JSON chứa hàng trăm nghìn hay hàng triệu phần tử trong một array, cách đọc dữ liệu ảnh hưởng trực tiếp đến lượng heap mà ứng dụng cần. Nếu dùng `ObjectMapper.readValue()` để ánh xạ toàn bộ array thành `List<T>`, Jackson phải tạo object cho tất cả phần tử và danh sách giữ các object đó trong bộ nhớ. Với payload lớn hoặc nhiều request chạy đồng thời, cách này có thể gây áp lực garbage collection, tăng độ trễ hoặc dẫn đến `OutOfMemoryError`.
+When an API or JSON file contains hundreds of thousands or millions of elements in an array, how the data is read directly determines how much heap the application needs. If you use `ObjectMapper.readValue()` to map the entire array into a `List<T>`, Jackson must create objects for every element and the list holds all those objects in memory. With large payloads or many concurrent requests, this can trigger garbage collection pressure, increase latency, or lead to `OutOfMemoryError`.
 
-Jackson Streaming API cho phép đọc array tuần tự bằng `JsonParser`. Ứng dụng có thể ánh xạ từng object hiện tại thành DTO bằng `ObjectReader` hoặc `ObjectMapper`, xử lý xong rồi chuyển sang phần tử tiếp theo. Kết hợp với batch có giới hạn, queue có giới hạn và cơ chế backpressure, cách đọc này giúp lượng dữ liệu đang sống trong heap được kiểm soát.
+Jackson's Streaming API allows reading an array sequentially with `JsonParser`. The application can map only the current object into a DTO using `ObjectReader` or `ObjectMapper`, finish processing it, and move on to the next element. Combined with bounded batches, bounded queues, and backpressure, this reading approach keeps the amount of live data in the heap under control.
 
-Điểm quan trọng là streaming phải đi xuyên suốt pipeline. Parser đọc tuần tự nhưng nếu code vẫn thêm mọi DTO vào một `ArrayList`, đưa dữ liệu vào queue không giới hạn hoặc giữ entity trong persistence context của ORM, bộ nhớ vẫn tăng theo tổng số phần tử.
+The crucial point is that streaming must run end-to-end across the pipeline. Even if the parser reads sequentially, if code still adds every DTO to an `ArrayList`, pushes data into an unbounded queue, or keeps entities inside an ORM persistence context, memory still grows with the total number of elements.
 
-## 1. Vì sao đọc toàn bộ array có thể tốn nhiều bộ nhớ?
+## 1. Why Can Reading an Entire Array Consume So Much Memory?
 
-Giả sử một endpoint trả về JSON:
+Suppose an endpoint returns JSON:
 
 ```json
 {
@@ -22,14 +22,14 @@ Giả sử một endpoint trả về JSON:
 }
 ```
 
-Với dữ liệu nhỏ, ánh xạ cả response vào DTO rất thuận tiện:
+For small data, mapping the entire response into a DTO is convenient:
 
 ```java
 public class ImportResponse {
     private long total;
     private List<StudentDto> items;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 
 ImportResponse response = mapper.readValue(
@@ -42,31 +42,31 @@ for (StudentDto item : response.getItems()) {
 }
 ```
 
-Đối với array lớn, `List<StudentDto>` giữ tham chiếu đến mọi DTO. Mỗi DTO có thể chứa các chuỗi, collection và object lồng nhau. Ngoài dữ liệu JSON gốc, JVM còn phải cấp phát object header, tham chiếu, cấu trúc backing array của `ArrayList`, đối tượng chuỗi và các object con.
+For a large array, `List<StudentDto>` retains references to every DTO. Each DTO may contain strings, collections, and nested objects. Beyond the raw JSON data, the JVM must allocate object headers, references, `ArrayList` backing arrays, string objects, and child objects.
 
-Vì vậy, kích thước file JSON trên đĩa không phải là lượng heap cần thiết. Ví dụ, một file 100 MB không có nghĩa ứng dụng chỉ cần thêm 100 MB heap. Object graph sau khi parse có thể lớn hơn nhiều lần, tùy cấu trúc và số lượng object.
+Therefore, the JSON file size on disk is not the required heap size. For example, a 100 MB file does not mean the application only needs 100 MB of extra heap. The parsed object graph can be many times larger depending on structure and object count.
 
-### 1.1. Các nguồn tiêu thụ bộ nhớ
+### 1.1. Sources of Memory Consumption
 
-Trong một luồng đọc JSON, heap có thể được sử dụng bởi:
+In a JSON reading pipeline, heap can be consumed by:
 
-- Chuỗi JSON hoặc byte array nếu ứng dụng đọc toàn bộ body vào `String`, `byte[]` trước khi parse.
-- Buffer nội bộ của stream, parser và decoder.
-- `JsonNode` tree nếu ứng dụng gọi `readTree()` cho toàn bộ tài liệu.
-- DTO và object con được tạo bởi Data Binding.
-- Collection giữ các phần tử, chẳng hạn `ArrayList`, `HashMap` hoặc `LinkedHashMap`.
-- Batch đang chờ ghi xuống database.
-- Queue giữa producer và consumer.
-- Entity và trạng thái theo dõi trong persistence context của ORM.
-- Buffer của HTTP client, compression, logging và các tầng xử lý khác.
+- A JSON string or byte array if the application reads the entire body into `String` or `byte[]` before parsing.
+- Internal buffers of the stream, parser, and decoder.
+- A `JsonNode` tree if the application calls `readTree()` on the whole document.
+- DTOs and child objects created by Data Binding.
+- Collections holding elements, such as `ArrayList`, `HashMap`, or `LinkedHashMap`.
+- Batches waiting to be written to the database.
+- Queues between producer and consumer.
+- Entities and tracking state in an ORM persistence context.
+- Buffers of the HTTP client, compression, logging, and other processing layers.
 
-Một thiết kế tốt cần tính đến toàn bộ các phần này, không chỉ parser.
+A good design accounts for all of these components, not just the parser.
 
-## 2. Tránh đọc toàn bộ nội dung vào String hoặc byte array
+## 2. Avoid Reading the Entire Content into a String or Byte Array
 
-Ngay cả khi cuối cùng muốn dùng Data Binding, hãy ưu tiên truyền `InputStream` trực tiếp cho Jackson thay vì tự đọc toàn bộ file thành chuỗi.
+Even if you ultimately use Data Binding, prefer passing an `InputStream` directly to Jackson instead of reading the whole file into a string first.
 
-Không nên làm với file lớn:
+Avoid doing this with large files:
 
 ```java
 String json = Files.readString(path);
@@ -76,13 +76,13 @@ List<StudentDto> students = mapper.readValue(
 );
 ```
 
-Đoạn code này có thể giữ đồng thời:
+This snippet can hold in memory simultaneously:
 
-1. Chuỗi JSON đầy đủ.
-2. Danh sách DTO đã tạo.
-3. Các object con và chuỗi Java của từng DTO.
+1. The full JSON string.
+2. The created list of DTOs.
+3. Each DTO's child objects and Java strings.
 
-Đọc từ stream giảm nhu cầu giữ bản sao chuỗi JSON:
+Reading from a stream avoids holding a copy of the JSON string:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -93,13 +93,13 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Tuy nhiên, ví dụ thứ hai vẫn tạo và giữ toàn bộ `List<StudentDto>`. Nó giảm một phần bộ nhớ đầu vào nhưng chưa giải quyết việc giữ toàn bộ object graph.
+However, the second example still constructs and retains the full `List<StudentDto>`. It eliminates part of the input memory overhead, but does not solve retaining the entire object graph.
 
-Để giới hạn bộ nhớ theo số lượng phần tử đang xử lý, cần đọc array theo từng object.
+To bound memory by the number of elements actively being processed, you need to read the array object by object.
 
-## 3. Đọc array tuần tự bằng JsonParser
+## 3. Reading an Array Sequentially with JsonParser
 
-Streaming API của Jackson Core đọc JSON theo token. Với một array ở cấp gốc, các token chính có dạng:
+Jackson Core's Streaming API reads JSON token by token. For a root-level array, the main tokens look like:
 
 ```text
 START_ARRAY
@@ -115,9 +115,9 @@ START_ARRAY
 END_ARRAY
 ```
 
-Parser không cần tạo toàn bộ array thành một cấu trúc Java. Ứng dụng có thể dừng ở từng `START_OBJECT`, nhờ Databind ánh xạ object đó thành DTO rồi xử lý ngay.
+The parser does not need to construct the entire array as a Java structure. The application can pause at each `START_OBJECT`, have Databind map that object into a DTO, and process it immediately.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public class StudentDto {
@@ -154,7 +154,7 @@ public class StudentDto {
 }
 ```
 
-Hàm đọc từng phần tử:
+Function to read element by element:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -210,13 +210,13 @@ public final class StudentFileReader {
 }
 ```
 
-`ObjectReader` được tạo một lần cho kiểu `StudentDto` và dùng lại. Khi parser ở `START_OBJECT`, `readValue(parser)` đọc object hiện tại. Sau khi ánh xạ xong, parser đã tiêu thụ object đó; vòng lặp gọi `nextToken()` để đến phần tử kế tiếp.
+`ObjectReader` is created once for `StudentDto` and reused. When the parser is positioned at `START_OBJECT`, `readValue(parser)` reads the current object. Once mapping completes, the parser has already consumed that object; the loop calls `nextToken()` to advance to the next element.
 
-Không gọi thêm `nextToken()` ngay sau `readValue()` để tìm `END_OBJECT`, vì Databind đã đọc hết object. Làm như vậy có thể bỏ qua token đầu tiên của phần tử tiếp theo.
+Do not call an extra `nextToken()` immediately after `readValue()` looking for `END_OBJECT`, because Databind has already consumed the full object. Doing so can skip the first token of the next element.
 
-## 4. Đọc một array nằm trong object lớn
+## 4. Reading an Array Nested Inside a Large Object
 
-Nhiều API không trả về array ở cấp gốc mà bọc nó trong một envelope:
+Many APIs do not return an array at the root, but wrap it inside an envelope:
 
 ```json
 {
@@ -232,7 +232,7 @@ Nhiều API không trả về array ở cấp gốc mà bọc nó trong một en
 }
 ```
 
-Có thể dùng parser đọc các field ở cấp ngoài, stream `items` và bỏ qua `diagnostics`:
+You can use the parser to read outer fields, stream `items`, and skip `diagnostics`:
 
 ```java
 public void readEnvelope(InputStream input, ObjectMapper mapper)
@@ -311,38 +311,38 @@ private void readItems(
 }
 ```
 
-Ví dụ minh họa cách duyệt envelope, nhưng cũng cho thấy một vấn đề thiết kế: JSON object không nên được xem là có thứ tự field cố định. Nếu `items` xuất hiện trước `batchId`, biến `batchId` lúc đó vẫn null. Với giao thức mà metadata cần có trước khi xử lý record, hãy thiết kế để không phụ thuộc thứ tự khóa, chẳng hạn ghi metadata ở một header riêng, dùng bước staging, hoặc quy định và kiểm soát thứ tự ở producer nếu giao thức nội bộ cho phép.
+This example demonstrates traversing an envelope, while also highlighting a design issue: JSON objects should not be assumed to have a fixed field order. If `items` appears before `batchId`, the `batchId` variable will still be `null` at that point. For protocols where metadata is required before processing records, design without relying on key order—such as putting metadata in a separate header, using a staging step, or enforcing and verifying order on the producer if internal protocols permit.
 
-Nếu metadata chỉ cần gắn vào từng record nhưng thứ tự không bảo đảm, có thể lưu batch nhỏ vào vùng đệm rồi xử lý khi đã có đủ metadata. Không giữ vô hạn mọi record chỉ để chờ một field ở cuối tài liệu.
+If metadata only needs to be attached to each record and order is not guaranteed, you can buffer a small batch and process it once metadata is available. Never buffer every record without bound just waiting for a field at the end of the document.
 
-## 5. Ước lượng bộ nhớ đang sử dụng
+## 5. Estimating Memory Usage
 
-Với Data Binding toàn bộ array, lượng heap tăng theo tổng số phần tử và kích thước object graph:
+With full-array Data Binding, heap grows with total element count and object graph size:
 
 ```text
-Heap cho danh sách toàn bộ
-  ~ ArrayList + tất cả DTO + tất cả field/collection/string con
+Heap for full list
+  ~ ArrayList + all DTOs + all child fields/collections/strings
 ```
 
-Với streaming và xử lý từng record:
+With streaming and record-by-record processing:
 
 ```text
-Heap cho xử lý tuần tự
+Heap for sequential processing
   ~ parser buffers
-  + DTO hiện tại
-  + dữ liệu tạm khi xử lý DTO
-  + bộ đệm downstream có giới hạn
+  + current DTO
+  + temporary data during DTO processing
+  + bounded downstream buffer
 ```
 
-Với batch size `B` và kích thước object graph trung bình mỗi record `M`, phần dữ liệu record đang được giữ có thể ước lượng gần với `B × M`, cộng thêm buffer, metadata và overhead của các tầng khác. Đây chỉ là mô hình khái quát; kích thước thực tế phụ thuộc JVM, class layout, số field, độ dài chuỗi, collection và cách xử lý.
+With batch size `B` and average object graph size per record `M`, retained record data can be roughly estimated near `B × M`, plus buffers, metadata, and overhead from other layers. This is only a high-level model; actual size depends on the JVM, class layout, field count, string lengths, collections, and processing logic.
 
-Ví dụ, nếu mỗi record sau khi ánh xạ chiếm trung bình 4 KB và batch có 500 record, dữ liệu record trong batch có thể xấp xỉ 2 MB, chưa tính overhead khác. Nếu giữ 500.000 record, phần dữ liệu tương ứng có thể tăng lên hàng GB. Không nên dùng kích thước JSON trên đĩa để suy ra chính xác heap.
+For example, if each mapped record occupies 4 KB on average and a batch holds 500 records, record data in the batch may be roughly 2 MB before accounting for other overhead. Retaining 500,000 records can push corresponding data into gigabytes. Never use the JSON size on disk to directly extrapolate exact heap usage.
 
-Ngoài batch, concurrency cũng nhân lượng bộ nhớ cần thiết. Nếu mỗi request có thể giữ 20 MB và hệ thống xử lý đồng thời 100 request, chỉ phần dữ liệu đó đã có thể chiếm khoảng 2 GB. Vì vậy, giới hạn đồng thời, queue và batch phải được thiết kế cùng nhau.
+Beyond batches, concurrency also multiplies memory requirements. If each request can hold 20 MB and the system processes 100 requests concurrently, that data alone can occupy roughly 2 GB. Therefore, concurrency limits, queues, and batch sizes must be designed together.
 
-## 6. Xử lý từng phần tử ngay sau khi đọc
+## 6. Processing Each Element Immediately After Reading
 
-Cách đơn giản nhất để giới hạn bộ nhớ là xử lý record ngay sau khi ánh xạ:
+The simplest way to bound memory is processing a record immediately after mapping:
 
 ```java
 StudentDto item = itemReader.readValue(parser);
@@ -350,18 +350,18 @@ validate(item);
 repository.save(item);
 ```
 
-Ưu điểm:
+Advantages:
 
-- Không cần giữ toàn bộ array.
-- Dễ xác định record nào gây lỗi.
-- Có thể dừng sớm khi gặp điều kiện hoặc lỗi nghiêm trọng.
-- Bộ nhớ ứng dụng chủ yếu phụ thuộc vào record hiện tại và tầng lưu trữ.
+- No need to retain the entire array.
+- Easy to identify which record caused an error.
+- Can stop early when encountering a specific condition or severe error.
+- Application memory mainly depends on the current record and the storage layer.
 
-Nhược điểm là ghi từng record có thể tạo nhiều round-trip đến database hoặc dịch vụ bên ngoài. Nếu mỗi thao tác lưu có chi phí cố định lớn, batch thường hiệu quả hơn.
+The downside is that writing record by record can cause many round-trips to the database or external services. If each save operation has high fixed overhead, batching is usually more efficient.
 
-## 7. Dùng batch có giới hạn
+## 7. Using Bounded Batches
 
-Batch gom một số record trước khi ghi. Sau khi batch được xử lý xong, danh sách được giải phóng hoặc tái sử dụng.
+Batching collects a number of records before writing. After the batch finishes processing, the list is released or reused.
 
 ```java
 private static final int BATCH_SIZE = 500;
@@ -396,23 +396,23 @@ if (!batch.isEmpty()) {
 }
 ```
 
-Batch size là giới hạn số phần tử đang chờ xử lý. Chọn giá trị phù hợp bằng cách đo:
+Batch size caps the number of elements pending processing. Choose an appropriate value by measuring:
 
-- Kích thước object graph trung bình và trường hợp lớn nhất.
-- Heap khả dụng và mức concurrency dự kiến.
-- Chi phí mỗi lần gọi database hoặc service.
-- Kích thước transaction và giới hạn của driver/database.
-- Thời gian retry nếu một batch thất bại.
+- Average and worst-case object graph size.
+- Available heap and expected concurrency.
+- Cost per database or service call.
+- Transaction size and driver/database limits.
+- Retry cost if a batch fails.
 
-Batch quá nhỏ có thể làm tăng số lần gọi database và giảm throughput. Batch quá lớn làm tăng heap, thời gian giữ transaction và chi phí xử lý lại khi lỗi. Một giá trị cố định không phù hợp với mọi hệ thống.
+A batch that is too small increases database calls and lowers throughput. A batch that is too large increases heap usage, transaction hold time, and reprocessing cost on failure. No single fixed value fits every system.
 
-Lưu ý `batch.clear()` chỉ xóa tham chiếu khỏi danh sách. Nó không buộc JVM thu gom rác ngay lập tức. Khi không còn reference đến DTO, garbage collector có thể thu hồi chúng ở thời điểm phù hợp.
+Note that `batch.clear()` only removes references from the list. It does not force the JVM to run garbage collection immediately. Once no references to the DTOs remain, the garbage collector can reclaim them at an appropriate time.
 
-## 8. Giới hạn persistence context khi dùng JPA/Hibernate
+## 8. Bounding the Persistence Context When Using JPA/Hibernate
 
-Một lỗi phổ biến là streaming JSON theo từng record nhưng vẫn tạo entity và giữ chúng trong persistence context của ORM. Hibernate thường theo dõi entity đã được load hoặc persist trong một `Session`/`EntityManager`. Nếu import hàng triệu entity trong một transaction mà không flush/clear, bộ nhớ vẫn có thể tăng theo tổng số entity.
+A common mistake is streaming JSON record by record while still creating entities and keeping them in the ORM's persistence context. Hibernate typically tracks loaded or persisted entities inside a `Session`/`EntityManager`. Importing millions of entities in one transaction without flushing/clearing still allows memory to grow with the total number of entities.
 
-Với batch insert/update, có thể dùng chu kỳ flush và clear:
+For batch inserts/updates, use a flush-and-clear cycle:
 
 ```java
 int batchSize = 500;
@@ -433,36 +433,36 @@ entityManager.flush();
 entityManager.clear();
 ```
 
-`flush()` đẩy các thay đổi đang chờ xuống database. `clear()` detach các entity khỏi persistence context, giúp giảm số object ORM tiếp tục theo dõi. Cần hiểu rằng `clear()` ảnh hưởng mọi entity đang managed trong persistence context đó; không gọi tùy tiện nếu cùng transaction còn cần thao tác với các entity khác.
+`flush()` pushes pending changes down to the database. `clear()` detaches entities from the persistence context, reducing the number of objects the ORM continues tracking. Understand that `clear()` affects all managed entities in that persistence context; do not call it indiscriminately if the same transaction still needs to work with other entities.
 
-Ngoài ra, transaction quá lớn vẫn có thể giữ lock, transaction log hoặc tài nguyên database trong thời gian dài. Chia transaction theo batch có thể giảm tài nguyên, nhưng thay đổi semantics atomicity: nếu batch thứ năm lỗi, bốn batch trước có thể đã commit. Cần quyết định rõ import phải atomic toàn bộ hay chấp nhận commit từng batch với cơ chế retry/idempotency.
+Additionally, overly large transactions can hold locks, transaction logs, or database resources for a long time. Splitting transactions per batch reduces resource usage, but alters atomicity semantics: if the fifth batch fails, the first four batches may already be committed. Decide explicitly whether the import must be all-or-nothing atomic or whether per-batch commits with retry/idempotency mechanisms are acceptable.
 
-## 9. Backpressure và queue có giới hạn
+## 9. Backpressure and Bounded Queues
 
-Trong pipeline bất đồng bộ, parser có thể đọc nhanh hơn consumer ghi database. Nếu producer đẩy DTO vào queue không giới hạn, queue sẽ giữ ngày càng nhiều object và làm heap tăng.
+In an asynchronous pipeline, the parser may read faster than the consumer writes to the database. If the producer pushes DTOs into an unbounded queue, the queue will hold more and more objects and drive heap up.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 BlockingQueue<StudentDto> queue = new LinkedBlockingQueue<>();
 ```
 
-Constructor không truyền capacity tạo queue gần như không giới hạn theo thực tế bộ nhớ. Khi consumer chậm, producer vẫn tiếp tục đọc và thêm phần tử.
+The constructor without capacity creates a queue practically unbounded up to available memory. When the consumer slows down, the producer keeps reading and adding elements.
 
-Dùng queue có giới hạn:
+Use a bounded queue:
 
 ```java
 BlockingQueue<StudentDto> queue = new ArrayBlockingQueue<>(1_000);
 ```
 
-Producer dùng `put()` sẽ chờ khi queue đầy:
+A producer using `put()` will wait when the queue is full:
 
 ```java
 StudentDto item = itemReader.readValue(parser);
 queue.put(item);
 ```
 
-Consumer lấy phần tử để xử lý:
+The consumer retrieves items to process:
 
 ```java
 while (running || !queue.isEmpty()) {
@@ -473,25 +473,25 @@ while (running || !queue.isEmpty()) {
 }
 ```
 
-Queue có giới hạn tạo backpressure tự nhiên: khi downstream chậm, producer bị chặn và tốc độ đọc giảm theo. Cần bổ sung cơ chế dừng, truyền lỗi, timeout và đóng queue đúng cách cho ứng dụng thực tế; ví dụ trên chỉ minh họa nguyên tắc.
+A bounded queue creates natural backpressure: when downstream slows down, the producer blocks and the read rate drops accordingly. Add proper termination, error propagation, timeouts, and queue shutdown for real applications; the snippet above only illustrates the principle.
 
-Nếu xử lý tuần tự trong cùng thread, lời gọi `process(item)` đã tạo backpressure đơn giản: parser chỉ đọc record tiếp theo sau khi record hiện tại xử lý xong. Chỉ dùng concurrency khi throughput thực sự cần và đã kiểm soát được số phần tử đang chờ.
+If processing sequentially in the same thread, calling `process(item)` already creates simple backpressure: the parser only reads the next record after the current one finishes processing. Only introduce concurrency when throughput truly demands it and pending item counts are controlled.
 
-## 10. Giới hạn kích thước đầu vào và cấu trúc JSON
+## 10. Bounding Input Size and JSON Structure
 
-Streaming không có nghĩa là có thể nhận dữ liệu lớn vô hạn. Parser vẫn phải đọc token và có thể gặp chuỗi rất dài, số rất lớn hoặc cấu trúc lồng sâu.
+Streaming does not mean accepting infinitely large data. The parser still has to read tokens and can encounter huge strings, huge numbers, or deeply nested structures.
 
-Nên giới hạn:
+Limit:
 
-- Kích thước body/file sau giải nén.
-- Số lượng phần tử tối đa trong một lần import nếu nghiệp vụ có giới hạn.
-- Độ sâu lồng nhau.
-- Độ dài chuỗi và số.
-- Thời gian xử lý và tốc độ nhận dữ liệu.
-- Kích thước batch và queue.
-- Số tác vụ import chạy đồng thời.
+- Body/file size after decompression.
+- Maximum number of elements in a single import if business rules impose a limit.
+- Nesting depth.
+- String and number lengths.
+- Processing time and ingestion rate.
+- Batch and queue sizes.
+- Number of concurrent import tasks.
 
-Các phiên bản Jackson mới hỗ trợ `StreamReadConstraints`:
+Recent Jackson versions support `StreamReadConstraints`:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -507,42 +507,42 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các giá trị trong ví dụ chỉ mang tính minh họa; chọn giới hạn theo hợp đồng và phiên bản Jackson thực tế. Parser constraint không thay thế giới hạn request ở HTTP server, giới hạn giải nén, giới hạn tổng số record hoặc timeout của job.
+Values in the example are illustrative; choose limits according to the contract and actual Jackson version. Parser constraints do not replace HTTP server request limits, decompression limits, total record limits, or job timeouts.
 
-Nếu file được nén, hãy chú ý kích thước sau giải nén. Một file nén nhỏ có thể mở rộng thành dữ liệu rất lớn. Giới hạn byte trước và sau giải nén để tránh tiêu thụ tài nguyên ngoài dự kiến.
+If files are compressed, pay attention to decompressed size. A small compressed file can expand into massive data. Bound bytes both before and after decompression to prevent unexpected resource consumption.
 
-## 11. Quản lý stream và tài nguyên
+## 11. Managing Streams and Resources
 
-Đọc file bằng try-with-resources:
+Read files with try-with-resources:
 
 ```java
 try (InputStream input = Files.newInputStream(path);
      JsonParser parser = mapper.getFactory().createParser(input)) {
-    // Đọc array và xử lý từng phần tử.
+    // Read array and process each element.
 }
 ```
 
-Nếu method nhận `InputStream` từ caller, cần xác định ai sở hữu stream và ai đóng nó. Khi parser đóng nguồn theo cấu hình mặc định, caller có thể không dùng stream tiếp được. Nếu nguồn do caller quản lý vòng đời, hãy cấu hình auto-close phù hợp với phiên bản Jackson hoặc bọc stream để kiểm soát việc đóng.
+If a method receives an `InputStream` from a caller, clarify who owns the stream and who closes it. When the parser closes the source under default configuration, the caller may be unable to use the stream afterward. If the caller manages the source lifecycle, configure auto-close according to your Jackson version or wrap the stream to control closing.
 
-Với HTTP response body, nên đọc và đóng body đúng cách để giải phóng connection. Không giữ parser hoặc stream mở lâu hơn thời gian xử lý cần thiết.
+For HTTP response bodies, read and close the body properly to release the connection. Do not keep parsers or streams open longer than processing requires.
 
-## 12. Xử lý lỗi giữa chừng và khả năng chạy lại
+## 12. Handling Mid-Stream Failures and Reruns
 
-Khi đọc mảng lớn, lỗi có thể xuất hiện sau khi nhiều phần tử đã được lưu. Cần chọn chính sách trước khi triển khai:
+When reading large arrays, errors can happen after many elements have already been saved. Choose a policy before implementation:
 
-- **Fail fast:** dừng toàn bộ job khi gặp record sai.
-- **Skip record lỗi:** ghi nhận lỗi theo index/ID và tiếp tục nếu nghiệp vụ cho phép.
-- **Staging:** ghi dữ liệu vào vùng tạm, chỉ công bố sau khi toàn bộ file hợp lệ.
-- **Commit theo batch:** mỗi batch là một đơn vị giao dịch; lỗi sau đó không tự rollback các batch đã commit.
-- **Checkpoint:** lưu vị trí hoặc khóa cuối cùng đã xử lý để có thể tiếp tục, nếu nguồn và định dạng cho phép.
+- **Fail fast:** stop the entire job on the first invalid record.
+- **Skip faulty records:** log errors by index/ID and continue if business rules permit.
+- **Staging:** write data to a temporary area, publishing only after the entire file is valid.
+- **Commit per batch:** each batch is one transaction unit; later errors do not roll back already-committed batches.
+- **Checkpointing:** store the last processed position or key so processing can resume, if the source and format permit.
 
-Không nên coi byte offset trong file là checkpoint ổn định nếu parser đang đọc stream có buffering, compression hoặc encoding phức tạp. Một checkpoint theo khóa nghiệp vụ hoặc record index có thể dễ quản lý hơn, nhưng cần bảo đảm nguồn không thay đổi giữa các lần chạy.
+Do not treat a byte offset inside a file as a stable checkpoint if the parser reads streams with buffering, compression, or complex encoding. A checkpoint based on a business key or record index may be easier to manage, provided the source does not mutate between runs.
 
-Để retry an toàn, có thể dùng idempotency key hoặc unique key theo batch/record. Nếu job chạy lại từ đầu, những record đã được xử lý cần được nhận diện để tránh tạo dữ liệu trùng.
+For safe retries, use an idempotency key or unique key per batch/record. If the job reruns from the beginning, previously processed records must be recognizable to avoid creating duplicates.
 
-## 13. Ví dụ hoàn chỉnh: đọc file lớn và ghi theo batch
+## 13. Complete Example: Reading a Large File and Writing in Batches
 
-Ví dụ sau kết hợp parser, ObjectReader và batch giới hạn. Phần repository là interface ứng dụng minh họa; cách transaction cụ thể phụ thuộc hệ thống lưu trữ.
+The following example combines a parser, `ObjectReader`, and bounded batches. The repository is an illustrative application interface; specific transaction handling depends on the storage system.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -628,21 +628,21 @@ public final class LargeArrayImporter {
 }
 ```
 
-Trong thiết kế này:
+In this design:
 
-1. `ObjectReader` được tạo một lần và tái sử dụng.
-2. Parser đọc từ file stream, không cần tạo `String` chứa toàn bộ JSON.
-3. Mỗi phần tử được ánh xạ thành một `StudentDto`.
-4. DTO được validate trước khi đưa vào batch.
-5. Khi đủ 500 phần tử, repository lưu batch rồi danh sách được clear.
-6. Batch cuối cùng nhỏ hơn 500 cũng được lưu sau khi parser kết thúc array.
-7. Parser kiểm tra không còn nội dung thừa sau array.
+1. `ObjectReader` is created once and reused.
+2. The parser reads from a file stream, avoiding creating a `String` containing the full JSON.
+3. Each element is mapped into a `StudentDto`.
+4. The DTO is validated before entering the batch.
+5. Once 500 elements accumulate, the repository saves the batch and the list is cleared.
+6. A final batch smaller than 500 is also saved after the parser finishes the array.
+7. The parser verifies no trailing content remains after the array.
 
-`saveBatch()` cần xử lý dữ liệu đồng bộ hoặc có cơ chế ownership rõ ràng. Nếu phương thức chỉ đưa reference của danh sách vào một tác vụ bất đồng bộ rồi trả về, `batch.clear()` có thể xóa dữ liệu trước khi consumer sử dụng. Trong trường hợp bất đồng bộ, phải chuyển một bản sao bất biến của batch hoặc chuyển quyền sở hữu một collection mới cho consumer, đồng thời dùng queue có giới hạn.
+`saveBatch()` must process data synchronously or have clear ownership semantics. If the method merely hands a reference to the list to an asynchronous task and returns, `batch.clear()` could wipe data before the consumer uses it. In async cases, pass an immutable copy of the batch or transfer ownership of a new collection to the consumer while using a bounded queue.
 
-## 14. Đọc array theo trang từ API thay vì một response khổng lồ
+## 14. Reading Arrays Page by Page from an API Instead of One Huge Response
 
-Nếu API nguồn hỗ trợ pagination, thường nên lấy dữ liệu theo trang thay vì tải một array khổng lồ trong một request. Ví dụ:
+If the source API supports pagination, it is usually better to fetch data page by page instead of downloading a massive array in one request. Example:
 
 ```text
 GET /students?page=0&size=500
@@ -651,101 +651,101 @@ GET /students?page=2&size=500
 ...
 ```
 
-Lợi ích:
+Benefits:
 
-- Giới hạn kích thước mỗi response.
-- Có thể retry một trang thay vì tải lại toàn bộ.
-- Dễ theo dõi tiến độ và checkpoint theo page/cursor.
-- Có thể điều chỉnh tốc độ gọi API theo khả năng xử lý downstream.
+- Bounds the size of each response.
+- Allows retrying a single page rather than re-downloading everything.
+- Makes progress tracking and page/cursor checkpointing easier.
+- Allows pacing API calls to match downstream processing capacity.
 
-Tuy nhiên, pagination cần quy tắc sắp xếp ổn định. Offset pagination có thể bỏ sót hoặc lặp record khi dữ liệu nguồn thay đổi giữa các lần gọi. Với dữ liệu biến động lớn, cursor/keyset pagination thường đáng cân nhắc. Dù mỗi page nhỏ, ứng dụng vẫn nên xử lý page theo batch và không tích lũy mọi trang vào một danh sách tổng.
+However, pagination requires a stable sort order. Offset pagination can skip or duplicate records when source data changes between calls. For highly volatile data, cursor/keyset pagination is worth considering. Even when each page is small, process pages in batches and do not accumulate all pages into a master list.
 
-## 15. Đo và theo dõi bộ nhớ
+## 15. Measuring and Monitoring Memory
 
-Không nên chọn batch size hoặc concurrency chỉ bằng cảm tính. Hãy đo trên payload đại diện và môi trường gần production.
+Do not pick batch sizes or concurrency by guesswork. Measure on representative payloads in an environment close to production.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Heap used / peak heap | Lượng heap đang sử dụng và mức đỉnh |
-| Allocation rate | Tốc độ cấp phát object |
-| GC frequency và pause | Áp lực garbage collection và ảnh hưởng đến độ trễ |
-| Số record/giây | Throughput xử lý |
-| Thời gian mỗi batch | Chi phí ghi và khả năng downstream |
-| Queue depth | Số phần tử đang chờ consumer |
-| Số import đồng thời | Mức nhân tải bộ nhớ |
-| Kích thước payload sau giải nén | Lượng dữ liệu parser thực sự phải đọc |
+| Heap used / peak heap | Current heap in use and peak level |
+| Allocation rate | Object allocation rate |
+| GC frequency and pauses | Garbage collection pressure and latency impact |
+| Records/second | Processing throughput |
+| Time per batch | Write cost and downstream capacity |
+| Queue depth | Number of items waiting for consumer |
+| Concurrent imports | Memory load multiplier |
+| Decompressed payload size | Actual data volume the parser must read |
 
-Hãy thử nhiều trường hợp: record nhỏ và lớn, object phẳng và lồng sâu, chuỗi dài, batch size khác nhau, concurrency khác nhau và downstream nhanh/chậm. Một benchmark chỉ parse không phản ánh đầy đủ import thực tế nếu công việc thật còn validate, mapping entity và ghi database.
+Test multiple scenarios: small and large records, flat and deeply nested objects, long strings, varying batch sizes, varying concurrency, and fast/slow downstream. A parse-only benchmark does not reflect real imports if actual work also includes validation, entity mapping, and database writes.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-### Dùng InputStream nhưng vẫn đọc toàn bộ List
+### Using InputStream While Still Reading the Full List
 
-`mapper.readValue(input, new TypeReference<List<T>>() {})` đọc từ stream nhưng vẫn tạo toàn bộ danh sách. InputStream tránh một bản sao chuỗi JSON, không tự biến Data Binding thành xử lý từng phần tử.
+`mapper.readValue(input, new TypeReference<List<T>>() {})` reads from a stream yet still constructs the entire list. `InputStream` avoids a copy of the JSON string, without automatically turning Data Binding into element-by-element processing.
 
-### Dùng parser nhưng vẫn giữ mọi DTO
+### Using a Parser While Still Retaining Every DTO
 
-Nếu thêm từng record vào `allRecords`, heap vẫn tăng theo tổng số record. Xử lý ngay hoặc dùng batch có giới hạn.
+Adding every record to `allRecords` still grows heap with total record count. Process immediately or use bounded batches.
 
-### Tạo queue không giới hạn
+### Creating an Unbounded Queue
 
-Producer có thể đọc nhanh hơn consumer và tích lũy object trong queue. Dùng queue có capacity và backpressure.
+The producer can outpace the consumer and accumulate objects in the queue. Use a queue with finite capacity and backpressure.
 
-### Không clear persistence context
+### Failing to Clear the Persistence Context
 
-Hibernate có thể giữ entity trong session dù danh sách DTO đã clear. Với batch ORM, cân nhắc `flush()` và `clear()` theo chu kỳ.
+Hibernate can keep entities in the session even after the DTO list is cleared. For ORM batching, consider periodic `flush()` and `clear()`.
 
-### Dùng batch quá lớn
+### Using Oversized Batches
 
-Batch lớn làm tăng heap và chi phí retry. Chọn batch dựa trên đo đạc và giới hạn transaction.
+Large batches inflate heap and retry costs. Choose batch size based on measurement and transaction limits.
 
-### Gọi nextToken sai vị trí
+### Calling nextToken in the Wrong Place
 
-Sau khi `readValue(parser, Type.class)` đọc object hiện tại, không gọi thêm một lần để tìm token kết thúc. Vòng lặp ngoài tiến tiếp bằng một lần `nextToken()`.
+After `readValue(parser, Type.class)` reads the current object, do not call `nextToken()` an extra time looking for the closing token. The outer loop advances with a single `nextToken()`.
 
-### Quên xử lý batch cuối
+### Forgetting to Flush the Final Batch
 
-Sau khi array kết thúc, batch còn ít hơn kích thước quy định vẫn phải được lưu.
+After the array ends, a remaining batch smaller than the configured size must still be saved.
 
-### Đóng stream sai tầng
+### Closing Streams at the Wrong Layer
 
-Parser có thể đóng nguồn theo cấu hình. Xác định rõ caller hay importer sở hữu stream.
+The parser can close the source depending on configuration. Clarify whether the caller or the importer owns the stream.
 
-### Không giới hạn dữ liệu đã giải nén
+### Failing to Bound Decompressed Data
 
-File nén nhỏ có thể mở rộng thành payload lớn. Đặt giới hạn ở cả tầng truyền tải và tầng sau giải nén.
+A small compressed file can expand into a massive payload. Set limits at both the transport layer and the post-decompression layer.
 
-## 17. Quy trình thiết kế luồng đọc mảng lớn
+## 17. Workflow for Designing Large Array Reading Pipelines
 
-1. Xác định kích thước dữ liệu tối đa, số phần tử và kích thước record điển hình/lớn nhất.
-2. Kiểm tra nguồn có hỗ trợ pagination hoặc cursor hay không; ưu tiên chia nguồn nếu hợp đồng cho phép.
-3. Tránh `readString`, `readAllBytes` và ánh xạ toàn bộ array thành `List<T>` khi dữ liệu lớn.
-4. Dùng `JsonParser` để duyệt array và `ObjectReader` để ánh xạ từng object.
-5. Validate và xử lý từng phần tử ngay khi có thể.
-6. Nếu cần batch, đặt giới hạn số phần tử và cân nhắc kích thước byte thực tế.
-7. Nếu dùng ORM, quản lý persistence context bằng flush/clear phù hợp.
-8. Nếu xử lý bất đồng bộ, dùng queue có giới hạn và backpressure.
-9. Giới hạn file/body sau giải nén, độ sâu, độ dài chuỗi/số, thời gian và concurrency.
-10. Xác định transaction, checkpoint, idempotency và cách xử lý lỗi giữa chừng.
-11. Đo heap, allocation, GC, queue depth và throughput trên dữ liệu đại diện.
+1. Identify maximum data size, element count, and typical/worst-case record size.
+2. Check whether the source supports pagination or cursors; prefer splitting the source if the contract allows.
+3. Avoid `readString`, `readAllBytes`, and mapping the entire array into `List<T>` when data is large.
+4. Use `JsonParser` to traverse the array and `ObjectReader` to map each object.
+5. Validate and process each element immediately whenever possible.
+6. If batching is needed, bound element count and account for actual byte sizes.
+7. If using an ORM, manage the persistence context with appropriate flush/clear.
+8. If processing asynchronously, use bounded queues and backpressure.
+9. Bound post-decompression file/body size, nesting depth, string/number lengths, processing time, and concurrency.
+10. Define transactions, checkpoints, idempotency, and mid-stream error handling.
+11. Measure heap, allocations, GC, queue depth, and throughput on representative data.
 
-## 18. Bảng chọn cách đọc
+## 18. Reading Strategy Selection Table
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 |---|---|
-| Array nhỏ, có giới hạn rõ | Data Binding thành `List<T>` |
-| Array lớn, phần tử có schema ổn định | `JsonParser` + `ObjectReader` cho từng phần tử |
-| Array lớn, cần ghi database theo nhóm | Streaming + batch có giới hạn |
-| File lớn nhưng API nguồn hỗ trợ cursor/page | Đọc từng page/cursor và xử lý độc lập |
-| Event có payload khác nhau theo loại | Streaming từng event, binding theo type hoặc Tree Model cho event nhỏ |
-| Downstream chậm hơn parser | Queue giới hạn và backpressure |
-| Dùng Hibernate/JPA cho hàng loạt entity | Batch + `flush()`/`clear()` và transaction có chủ đích |
-| Cần giữ toàn bộ dữ liệu để sắp xếp/tổng hợp | Dùng storage/index trung gian hoặc partition thay vì cố giữ mọi object trong heap |
+| Small array with clear bounds | Data Binding into `List<T>` |
+| Large array, elements have a stable schema | `JsonParser` + `ObjectReader` per element |
+| Large array needing grouped database writes | Streaming + bounded batches |
+| Large dataset where source API supports cursor/page | Read page/cursor by page and process independently |
+| Events with varying payloads by type | Stream each event, type-based binding or Tree Model for small events |
+| Downstream slower than parser | Bounded queue and backpressure |
+| Using Hibernate/JPA for bulk entities | Batching + `flush()`/`clear()` and deliberate transaction sizing |
+| Need all data to sort/aggregate | Intermediate storage/index or partitioning instead of holding all objects in heap |
 
-## 19. Kết luận
+## 19. Conclusion
 
-Đọc một mảng JSON lớn thành `List<T>` rất thuận tiện nhưng giữ toàn bộ object graph trong heap. Khi dữ liệu có thể tăng lớn, hãy dùng `JsonParser` để duyệt array tuần tự và `ObjectReader` để ánh xạ từng object. Xử lý ngay hoặc gom batch có giới hạn rồi giải phóng tham chiếu sau khi ghi thành công.
+Reading a large JSON array into `List<T>` is convenient, yet keeps the entire object graph in the heap. When data can grow large, use `JsonParser` to traverse the array sequentially and `ObjectReader` to map each object. Process immediately or group into bounded batches and release references after successful writes.
 
-Hãy kiểm soát cả những tầng phía sau parser: persistence context, queue, batch, concurrency và dữ liệu tạm. Đặt giới hạn cho payload sau giải nén, cấu trúc lồng nhau và thời gian xử lý. Cuối cùng, xác định rõ cách xử lý lỗi và transaction để job có thể dừng hoặc chạy lại an toàn. Streaming chỉ thực sự giới hạn bộ nhớ khi toàn bộ pipeline không tích lũy dữ liệu vô hạn.
+Also control the layers downstream of the parser: persistence contexts, queues, batches, concurrency, and temporary data. Enforce limits on decompressed payload size, nesting structure, and processing time. Finally, clearly define error handling and transactions so jobs can stop or rerun safely. Streaming truly bounds memory only when the entire pipeline avoids accumulating data without limit.

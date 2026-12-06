@@ -1,87 +1,87 @@
-# Đánh giá xung đột khi hợp nhất entity đã tách
+# Evaluating Conflicts When Merging Detached Entities
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Khóa lạc quan
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge group:** Optimistic Locking
 
-Một entity có thể được người dùng tải lên biểu mẫu chỉnh sửa, trở thành **detached** khi persistence context kết thúc, rồi được gửi lại để lưu sau vài phút. Trong khoảng đó, một giao dịch khác có thể đã thay đổi chính bản ghi ấy. Nếu chỉ gọi **EntityManager.merge(...)** mà không hiểu cơ chế phiên bản, ứng dụng có thể ghi đè dữ liệu mới hoặc xử lý lỗi không đúng thời điểm.
+An entity can be loaded into an editing form by a user, become **detached** when the persistence context closes, and then be submitted back for saving minutes later. In the meantime, another transaction may have modified that very record. Simply calling **`EntityManager.merge(...)`** without understanding the versioning mechanism can overwrite newer data or handle errors at the wrong time.
 
-**Khóa lạc quan (optimistic locking)** với **@Version** giúp JPA nhận diện một bản cập nhật đang dựa trên phiên bản cũ. Khi hợp nhất detached entity mang stale version, provider phải thực hiện kiểm tra phiên bản phù hợp theo hợp đồng JPA. Xung đột có thể được báo bằng **OptimisticLockException** tại **merge**, **flush** hoặc **commit**; không được giả định lỗi luôn xuất hiện ngay tại dòng merge.
+**Optimistic locking** with **`@Version`** enables JPA to recognize an update based on a stale version. When merging a detached entity carrying a stale version, the provider must perform appropriate version checking under the JPA contract. A conflict may be reported via **`OptimisticLockException`** at **`merge`**, **`flush`**, or **`commit`**; never assume the exception is always thrown on the `merge` line itself.
 
 ~~~text
 T0  Database Article#42: version=7, title="Intro", body="Old"
-T1  Người A đọc Article#42 version=7 rồi đóng EntityManager
-T2  Người B đọc Article#42 version=7
-T3  B đổi title và commit → database version=8
-T4  A sửa body trên detached Article version=7
-T5  A gọi merge(detached)
-T6  JPA kiểm tra version: 7 không còn khớp 8
-T7  OptimisticLockException tại merge/flush/commit
-T8  Transaction của A rollback; thay đổi của B được giữ
+T1  User A reads Article#42 version=7 then closes EntityManager
+T2  User B reads Article#42 version=7
+T3  B changes title and commits → database version=8
+T4  A edits body on detached Article version=7
+T5  A calls merge(detached)
+T6  JPA checks version: 7 no longer matches 8
+T7  OptimisticLockException at merge/flush/commit
+T8  A's transaction rolls back; B's change is preserved
 ~~~
 
-**Merge không có nghĩa lấy dữ liệu trong object cũ làm nguồn sự thật mới nhất.** Nhưng @Version cũng không phải phép màu: những đường ghi khác như native SQL, bulk JPQL hoặc stored procedure có thể không cập nhật version theo quy tắc ORM nếu không được thiết kế rõ.
+**`merge` does not mean treating the old object's data as the latest source of truth.** At the same time, `@Version` is no magic wand: other write paths such as native SQL, bulk JPQL, or stored procedures may fail to update versions according to ORM rules unless explicitly designed.
 
-Bài này đi từ vòng đời entity, version snapshots, cơ chế merge, thời điểm lỗi, rủi ro ghi đè field, cascade và quan hệ, API chỉnh sửa qua DTO, retry, transaction đến kiểm thử hai giao dịch thực sự.
+This lesson walks through entity lifecycles, version snapshots, `merge` mechanics, exception timing, field-overwrite risks, cascades and relationships, DTO-based editing APIs, retries, transactions, and testing with two real transactions.
 
-## 1. Phân biệt detached, managed và merge
+## 1. Distinguishing detached, managed, and merge
 
-### 1.1. Các trạng thái cơ bản
+### 1.1. Basic states
 
-| Trạng thái | Ý nghĩa | Dirty checking? |
+| State | Meaning | Dirty checking? |
 |---|---|---|
-| New/transient | Java object chưa được persist | Không |
-| Managed | Được persistence context quản lý | Có |
-| Detached | Đã có persistence identity, không còn managed | Không |
-| Removed | Được đánh dấu xóa trong context | Theo JPA remove lifecycle |
+| New/transient | Java object not yet persisted | No |
+| Managed | Managed by a persistence context | Yes |
+| Detached | Has persistence identity, no longer managed | No |
+| Removed | Marked for deletion within context | Per JPA remove lifecycle |
 
-Ví dụ:
+Example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
 Article article = em.find(Article.class, 42L);
 em.close();
 
-// article vẫn là Java object nhưng đã detached.
-// Đổi field lúc này không tự tạo UPDATE.
+// article is still a Java object, now detached.
+// Mutating fields here does not automatically create an UPDATE.
 ~~~
 
-Entity có thể detached do **em.detach(entity)**, **em.clear()**, **em.close()** hoặc khi context tương ứng kết thúc. Nó vẫn chứa ID, version và các persistent attributes đã được load.
+An entity becomes detached via **`em.detach(entity)`**, **`em.clear()`**, **`em.close()`**, or when the corresponding context ends. It still retains its ID, version, and previously loaded persistent attributes.
 
-### 1.2. Merge hợp nhất state vào managed target
+### 1.2. Merge consolidates state into a managed target
 
 ~~~java
 Article detached = ...;
 Article managed = em.merge(detached);
 ~~~
 
-Ý nghĩa:
-- **detached** là đối tượng nguồn, vẫn detached sau merge.
-- **managed** là đối tượng trả về được quản lý trong persistence context đang dùng.
-- JPA hợp nhất state của nguồn vào managed entity cùng identity hoặc một managed copy.
-- Nếu đã có managed target cùng identity trong context, JPA có thể dùng chính target đó.
-- SQL UPDATE có thể chỉ phát khi flush/commit.
-- Trên entity có @Version, provider phải bảo vệ tính nhất quán của phiên bản.
+Meaning:
+- **`detached`** is the source object, and remains detached after merge.
+- **`managed`** is the returned object managed in the active persistence context.
+- JPA merges the source's state into a managed entity with the same identity or a managed copy.
+- If a managed target with the same identity already exists in the context, JPA can reuse that target.
+- SQL UPDATE may be emitted only at flush/commit.
+- On an entity with `@Version`, the provider must safeguard version consistency.
 
-Không viết:
+Avoid writing:
 
 ~~~java
 em.merge(detached);
-detached.rename("Sửa tiếp", Instant.now());
-// detached vẫn không được dirty checking.
+detached.rename("Further edit", Instant.now());
+// detached is still not dirty-checked.
 ~~~
 
-Nên viết:
+Instead write:
 
 ~~~java
 Article managed = em.merge(detached);
-managed.rename("Sửa tiếp", Instant.now());
+managed.rename("Further edit", Instant.now());
 ~~~
 
-Nếu merge phát hiện xung đột và ném exception, managed result chưa chắc được trả về.
+If `merge` detects a conflict and throws an exception, a managed result may not be returned at all.
 
-### 1.3. Merge không đồng nghĩa commit
+### 1.3. Merge does not equal commit
 
-**Merge** là thao tác hợp nhất trạng thái vào persistence context. **Flush** đồng bộ pending changes với database trong transaction. **Commit** xác nhận transaction. Mỗi bước có thể gặp lỗi và không đồng nghĩa với bước còn lại.
+**Merge** consolidates state into the persistence context. **Flush** synchronizes pending changes with the database within the transaction. **Commit** finalizes the transaction. Any step can fail, and none is synonymous with the next.
 
 ~~~text
 detached
@@ -89,27 +89,27 @@ detached
    v
 EntityManager.merge
    |
-   +-- validate identity/version/state theo provider
+   +-- validate identity/version/state per provider
    |
    v
-managed target có pending changes
+managed target with pending changes
    |
    v
 flush → SQL UPDATE ... WHERE id=? AND version=?
    |
    v
-commit hoặc rollback
+commit or rollback
 ~~~
 
-### 1.4. Optimistic locking là bảo vệ snapshot
+### 1.4. Optimistic locking protects snapshots
 
-Một detached object mang version **V** cho biết client đã biên tập dựa trên snapshot V. Nếu bản ghi DB hiện là V+1, ứng dụng phải coi đó là stale edit thay vì mặc định tự ghi đè.
+A detached object carrying version **V** indicates the client edited based on snapshot V. If the DB record is now V+1, the application must treat this as a stale edit rather than silently overwriting.
 
-Optimistic locking là cơ chế **phát hiện**, không phải thuật toán tự hòa giải hai bản chỉnh sửa. Nó không so sánh diff văn bản, không biết ý định người dùng và không tự đề xuất bản cuối.
+Optimistic locking is a **detection** mechanism, not an automatic reconciliation algorithm for two edits. It does not diff text, know user intent, or synthesize a merged result.
 
-## 2. Mô hình entity Article có @Version
+## 2. Example entity `Article` with `@Version`
 
-Ví dụ dùng Jakarta Persistence và bảng articles.
+Example using Jakarta Persistence and the `articles` table.
 
 ~~~java
 package com.example.content;
@@ -154,7 +154,7 @@ public class Article {
 
     public void rename(String nextTitle, Instant now) {
         if (nextTitle == null || nextTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề trống");
+            throw new IllegalArgumentException("Blank title");
         }
         title = nextTitle.trim();
         modifiedAt = Objects.requireNonNull(now);
@@ -162,7 +162,7 @@ public class Article {
 
     public void rewriteBody(String nextBody, Instant now) {
         if (nextBody == null || nextBody.isBlank()) {
-            throw new IllegalArgumentException("Nội dung trống");
+            throw new IllegalArgumentException("Blank content");
         }
         body = nextBody;
         modifiedAt = Objects.requireNonNull(now);
@@ -170,9 +170,9 @@ public class Article {
 }
 ~~~
 
-**Không có setter công khai cho version.** Ứng dụng không nên đặt version theo ý muốn chỉ để vượt qua kiểm tra concurrency. Cần để JPA/provider quản lý thuộc tính này khi dùng managed entity.
+**No public setter for `version`.** Applications must not set version arbitrarily just to bypass concurrency checks. Let JPA/the provider manage this attribute when using managed entities.
 
-### 2.1. Schema PostgreSQL minh họa
+### 2.1. Illustrative PostgreSQL schema
 
 ~~~sql
 CREATE TABLE articles (
@@ -184,66 +184,66 @@ CREATE TABLE articles (
 );
 ~~~
 
-DDL chỉ minh họa. Migration thực tế phải tương thích với provider, đặc biệt cơ chế khởi tạo version khi INSERT. Không giả định version luôn bắt đầu từ 0 trên mọi hệ thống; ví dụ dưới ký hiệu ban đầu **V**.
+DDL is illustrative. Real migrations must align with the provider, especially version initialization on INSERT. Do not assume version always starts at 0 on every system; subsequent examples denote the initial version as **V**.
 
-### 2.2. Tại sao dùng Long?
+### 2.2. Why use `Long`?
 
-Numeric version giúp dễ hình dung:
-- Một managed update thành công thường tăng version.
-- SQL ghi có điều kiện oldVersion.
-- Một snapshot cũ dễ được phát hiện.
-- Có thể mang version trong DTO hoặc ETag có kiểm soát.
+Numeric versions make reasoning clear:
+- A successful managed update generally increments version.
+- SQL writes condition on `oldVersion`.
+- Stale snapshots are easy to identify.
+- Versions can travel inside DTOs or controlled ETags.
 
-JPA hỗ trợ các version types theo đặc tả; không phải mọi type đều có thể cộng 1 thủ công. Ví dụ bài dùng Long nhất quán.
+JPA supports specification-defined version types; not all types support manual `+ 1` arithmetic. This article uses `Long` consistently.
 
-### 2.3. modifiedAt không thay @Version
+### 2.3. `modifiedAt` does not replace `@Version`
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| id | Entity identity |
-| version | Optimistic lock token |
-| title/body | Business state được hợp nhất |
-| modifiedAt | Dấu thời gian nghiệp vụ |
+| `id` | Entity identity |
+| `version` | Optimistic lock token |
+| `title`/`body` | Business state being merged |
+| `modifiedAt` | Business timestamp |
 
-Dùng timestamp modifiedAt đơn thuần để phát hiện xung đột có rủi ro về độ phân giải thời gian, clock và đường ghi ngoài ORM. Với optimistic locking JPA, dùng **@Version**.
+Using `modifiedAt` timestamps alone to detect conflicts risks resolution collisions, clock drift, and out-of-band ORM writes. For JPA optimistic locking, use **`@Version`**.
 
-### 2.4. Entity và DTO khác nhau
+### 2.4. Entities and DTOs differ
 
-- **Detached Article**: có identity, persistent state và snapshot version.
-- **ArticleEditRequest**: dữ liệu do client gửi, có thể chỉ chứa vài fields.
-- **Managed Article**: được JPA theo dõi trong transaction hiện tại.
+- **Detached `Article`**: holds identity, persistent state, and snapshot version.
+- **`ArticleEditRequest`**: client-sent data, possibly containing only a few fields.
+- **Managed `Article`**: tracked by JPA within the current transaction.
 
-Không dựng một Article từ JSON chỉ có ID/title rồi gọi merge nếu những field khác bị thiếu; state NULL hoặc stale có thể bị hợp nhất ngoài ý muốn.
+Do not construct an `Article` from JSON containing only ID/title and call `merge` if other fields are missing; NULL or stale state may be merged unintentionally.
 
-## 3. Diễn tiến hai người cùng chỉnh sửa
+## 3. Progression of two concurrent editors
 
-### 3.1. Timeline xung đột
+### 3.1. Conflict timeline
 
 ~~~text
-Database ban đầu:
+Initial database:
 Article#42 {title="Intro", body="Old", version=7}
 
-A tải rồi detached:
+A loads then detaches:
 A_article {title="Intro", body="Old", version=7}
 
-B tải, đổi title:
+B loads, edits title:
 B_article {title="New intro", body="Old", version=7}
 
-B flush/commit:
+B flushes/commits:
 Database {title="New intro", body="Old", version=8}
 
-A đổi body trên detached:
+A edits body on detached:
 A_article {title="Intro", body="A content", version=7}
 
-A merge:
-Stale snapshot version=7 trong khi DB version=8
+A merges:
+Stale snapshot version=7 while DB version=8
 → optimistic conflict
 → rollback A
 ~~~
 
-A và B có thể sửa hai fields khác nhau nhưng vẫn xung đột. @Version thường bảo vệ **entity-row snapshot** chứ không tự so sánh “hai field có khác nhau không”.
+A and B may edit different fields and still conflict. `@Version` typically protects the **entity-row snapshot** rather than comparing whether “different fields were touched.”
 
-### 3.2. A đọc và rời persistence context
+### 3.2. A reads and leaves the persistence context
 
 ~~~java
 EntityManager emA = emf.createEntityManager();
@@ -260,12 +260,12 @@ try {
 }
 
 Long originalVersion = detachedA.getVersion();
-detachedA.rewriteBody("Nội dung A", Instant.now());
+detachedA.rewriteBody("Content A", Instant.now());
 ~~~
 
-Đây là ví dụ resource-local EntityManager. Trong Spring, EntityManager thường do framework quản lý; không tự begin/commit trên injected transaction-scoped EntityManager.
+This is a resource-local `EntityManager` example. In Spring, `EntityManager` is typically framework-managed; never call `begin`/`commit` manually on an injected transaction-scoped `EntityManager`.
 
-### 3.3. B sửa và commit bằng context khác
+### 3.3. B edits and commits in another context
 
 ~~~java
 EntityManager emB = emf.createEntityManager();
@@ -276,7 +276,7 @@ try {
     Article articleB =
         emB.find(Article.class, articleId);
 
-    articleB.rename("Tiêu đề B", Instant.now());
+    articleB.rename("Title B", Instant.now());
 
     emB.getTransaction().commit();
 } finally {
@@ -284,9 +284,9 @@ try {
 }
 ~~~
 
-Nếu cập nhật thành công, JPA quản lý việc kiểm tra/tăng version. Không viết code tự gán version trên entity B.
+When the update succeeds, JPA handles checking/incrementing the version. Do not write code manually setting version on entity B.
 
-### 3.4. A hợp nhất bản cũ
+### 3.4. A merges the stale copy
 
 ~~~java
 EntityManager emMerge = emf.createEntityManager();
@@ -296,7 +296,7 @@ try {
 
     Article managed = emMerge.merge(detachedA);
 
-    // Có thể lỗi ngay tại merge, ở flush, hoặc commit.
+    // May fail right at merge, at flush, or at commit.
     emMerge.flush();
 
     emMerge.getTransaction().commit();
@@ -310,89 +310,89 @@ try {
 }
 ~~~
 
-Với detached version cũ, provider phải ngăn bản sửa stale được commit thành công theo cơ chế @Version. Exception có thể được bọc ở tầng transaction/framework; không phụ thuộc duy nhất vào exact class từ một dòng code.
+With a stale detached version, the provider must prevent the stale edit from committing under `@Version`. The exception may be wrapped at the transaction/framework layer; do not rely exclusively on one exact exception class from a single line.
 
-### 3.5. Database sau rollback
+### 3.5. Database after rollback
 
-Sau optimistic conflict và rollback:
-- Thay đổi đã commit của B được giữ.
-- Những thay đổi chưa commit của A bị hủy.
-- Transaction A không được tiếp tục để “cố lưu” cùng stale instance.
-- Cần tải state mới trong transaction/persistence context mới trước khi quyết định retry hoặc hòa giải.
+After the optimistic conflict and rollback:
+- B's committed change is preserved.
+- A's uncommitted changes are discarded.
+- A's transaction must not continue attempting to “force save” the same stale instance.
+- Reload fresh state in a new transaction/persistence context before deciding to retry or reconcile.
 
-## 4. Thời điểm OptimisticLockException
+## 4. Timing of `OptimisticLockException`
 
-### 4.1. Tại merge
+### 4.1. At `merge`
 
-Provider có thể đọc target hiện tại và so sánh version:
-
-~~~java
-Article managed = em.merge(detached);
-// Có thể ném OptimisticLockException ở đây.
-~~~
-
-### 4.2. Tại flush
-
-Provider có thể trì hoãn SQL tới lúc flush:
+The provider can read the current target and compare versions:
 
 ~~~java
 Article managed = em.merge(detached);
-em.flush();  // Có thể phát hiện version mismatch tại đây.
+// May throw OptimisticLockException here.
 ~~~
 
-**Flush không đồng nghĩa commit**. Câu SQL có thể chạy nhưng transaction vẫn có thể rollback.
+### 4.2. At `flush`
 
-### 4.3. Tại commit
-
-Nếu không flush thủ công:
+The provider can defer SQL until flush:
 
 ~~~java
 Article managed = em.merge(detached);
-transaction.commit(); // Có thể thất bại ở flush/commit.
+em.flush();  // May detect version mismatch here.
 ~~~
 
-Trong Spring @Transactional, phần commit thường do interceptor thực hiện **sau khi method body kết thúc**. Vì vậy try/catch chỉ bao quanh em.merge trong method có thể không bắt được lỗi xuất hiện ở commit.
+**Flush does not equal commit**. SQL statements may run, yet the transaction can still roll back.
 
-### 4.4. Sai lầm: chỉ bắt lỗi tại merge
+### 4.3. At `commit`
+
+Without an explicit flush:
+
+~~~java
+Article managed = em.merge(detached);
+transaction.commit(); // May fail at flush/commit.
+~~~
+
+In Spring `@Transactional`, commit is normally performed by the interceptor **after the method body returns**. Therefore a try/catch wrapping only `em.merge` inside the method may miss commit-time errors.
+
+### 4.4. Mistake: catching errors only at `merge`
 
 ~~~java
 try {
     em.merge(detached);
 } catch (OptimisticLockException ex) {
-    // Không đủ nếu exception chỉ xuất hiện lúc flush/commit.
+    // Insufficient if the exception only surfaces at flush/commit.
 }
 
 em.flush();
 transaction.commit();
 ~~~
 
-Cần xử lý lỗi ở ranh giới bao trọn transaction. Dùng Spring exception translation và controller advice/service caller khi phù hợp.
+Handle errors at a boundary enclosing the entire transaction. Use Spring exception translation and controller advice / service callers where appropriate.
 
-### 4.5. Các dạng exception có thể gặp
+### 4.5. Possible exception types
 
-| Tầng | Dạng lỗi có thể xuất hiện |
+| Layer | Possible error types |
 |---|---|
-| Jakarta Persistence | OptimisticLockException |
-| Commit của transaction | RollbackException có cause liên quan |
-| Spring | OptimisticLockingFailureException hoặc ObjectOptimisticLockingFailureException |
-| Provider | Stale object/row exception riêng, được bọc |
-| Database | Deadlock, serialization error hoặc constraint error khác, không đồng nhất với optimistic conflict |
+| Jakarta Persistence | `OptimisticLockException` |
+| Transaction commit | `RollbackException` with related cause |
+| Spring | `OptimisticLockingFailureException` or `ObjectOptimisticLockingFailureException` |
+| Provider | Provider-specific stale object/row exception, wrapped |
+| Database | Deadlocks, serialization errors, or other constraint errors—not identical to optimistic conflicts |
 
-Không phân loại chỉ dựa vào chuỗi error message. Quan sát cause chain và API exception translation phù hợp.
+Do not classify solely by string error message matching. Inspect the cause chain and appropriate API exception translation.
 
-### 4.6. Rollback khi một entity xung đột
+### 4.6. Rollback when one entity conflicts
 
-Giả sử transaction sửa Article#1 và Article#2. Article#2 bị optimistic conflict; các thay đổi chưa commit của Article#1 cũng phải được rollback nếu chúng thuộc cùng transaction.
+Suppose a transaction updates Article#1 and Article#2. Article#2 hits an optimistic conflict; uncommitted changes to Article#1 must also roll back as part of the same transaction.
 
-Đừng khẳng định “Article#1 lưu thành công” chỉ vì SQL UPDATE của nó đã chạy trước khi flush ném exception.
+Do not claim “Article#1 saved successfully” merely because its SQL UPDATE ran before flush threw an exception.
 
-### 4.7. Flush thành công vẫn chưa đủ xác nhận
+### 4.7. Successful flush is still not confirmation
 
-Commit còn có thể thất bại vì một constraint deferred, kết nối, lock/isolation hoặc vấn đề transaction khác. Chỉ báo thành công cho người dùng sau khi transaction boundary đã hoàn tất đúng.
+Commit can still fail due to deferred constraints, connection drops, lock/isolation issues, or other transaction failures. Report success to users only after the transaction boundary completes cleanly.
 
-## 5. Nguồn detached và managed result sau merge
+## 5. Detached source vs. managed result after merge
 
-### 5.1. Đối tượng đầu vào vẫn detached
+### 5.1. The input object stays detached
 
 ~~~java
 Article detached = obtainDetachedArticle();
@@ -402,60 +402,60 @@ System.out.println(em.contains(detached)); // false
 System.out.println(em.contains(managed));  // true
 ~~~
 
-**obtainDetachedArticle** là helper minh họa, phải được định nghĩa trong project/test khi dùng. Một managed result được trả về từ merge có cùng persistence identity nhưng **không nhất thiết cùng Java reference** với detached source.
+**`obtainDetachedArticle`** is an illustrative helper that must be defined in your project/test when used. The managed result returned by `merge` shares the same persistent identity, yet **is not necessarily the same Java reference** as the detached source.
 
-Nếu cần sửa tiếp, sửa **managed**:
+To make further edits, edit **`managed`**:
 
 ~~~java
 Article managed = em.merge(detached);
-managed.rename("Tiêu đề sau merge", Instant.now());
+managed.rename("Title after merge", Instant.now());
 ~~~
 
-Không sửa detached rồi cho rằng dirty checking đang theo dõi nó.
+Do not edit `detached` assuming dirty checking tracks it.
 
-### 5.2. Phiên bản của detached không tự cập nhật
+### 5.2. Detached version does not auto-update
 
 ~~~text
-Trước merge thành công:
+Before successful merge:
     detached.version = 7
 
-Sau khi managed update và commit:
+After managed update and commit:
     database.version = 8
-    managed.version  = 8 (với numeric @Version)
-    detached.version có thể vẫn = 7
+    managed.version  = 8 (with numeric @Version)
+    detached.version may still = 7
 ~~~
 
-Nguồn detached giữ snapshot cũ. Nếu dùng nó cho một lần merge khác, có thể bị coi là stale. Muốn trả một token version mới cho client, dựa trên state đã được lưu/commit theo transaction hợp lệ, không lấy version của detached source.
+The detached source holds the old snapshot. Reusing it for another merge could look stale. To return a new version token to a client, read from the saved/committed state in a valid transaction, not from the detached source's version.
 
-### 5.3. Target đã managed có thể bị copy dữ liệu cũ
+### 5.3. An already-managed target can have stale data copied over it
 
 ~~~java
 Article managed = em.find(Article.class, id);
-managed.rename("Sửa mới từ service", now);
+managed.rename("Fresh edit from service", now);
 
 Article result = em.merge(detachedWithSameId);
 ~~~
 
-JPA có thể hợp nhất detached state vào chính managed target trong context. Nếu detached có title cũ, việc merge có thể **ghi đè thay đổi title vừa thực hiện ở RAM** dù database version chưa đổi. Đây là xung đột thứ tự thao tác **trong cùng persistence context**, không nhất thiết được @Version tự giải quyết.
+JPA can merge detached state directly onto the existing managed target in the context. If `detached` holds an old title, merging can **overwrite the title edit just made in memory** even when the database version did not change. This is an operation-ordering conflict **within the same persistence context**, not automatically prevented by `@Version`.
 
-### 5.4. Phân loại xung đột
+### 5.4. Classifying conflicts
 
-| Tình huống | Điều xảy ra | Cơ chế bảo vệ |
+| Situation | What happens | Protection mechanism |
 |---|---|---|
-| Detached V, DB V+1 | Snapshot không còn mới | @Version, OptimisticLockException |
-| Detached cùng V nhưng target managed đã chỉnh sửa field | Có thể overwrite in-memory | Thiết kế service/domain flow |
-| A sửa body, B sửa title từ V | Row-level conflict sau commit đầu tiên | @Version + business resolution |
-| Native SQL thay DB không tăng version | Có thể không phát hiện stale snapshot | Policy đồng nhất mọi write paths |
-| DTO thiếu fields được dựng thành entity rồi merge | Có thể copy NULL/state cũ | DTO patch + managed update |
-| Child graph version cũ | Có thể xung đột ở child | @Version child + cascade/flush |
+| Detached V, DB V+1 | Snapshot is no longer current | `@Version`, `OptimisticLockException` |
+| Detached same V, managed target already mutated field | Can overwrite in memory | Service/domain flow design |
+| A edits body, B edits title from V | Row-level conflict after first commit | `@Version` + business resolution |
+| Native SQL alters DB without bumping version | May fail to detect stale snapshot | Unified policy across all write paths |
+| DTO missing fields built into entity and merged | Can copy NULL/stale state | DTO patch + managed update |
+| Stale child graph version | Conflict may occur on child | Child `@Version` + cascade/flush |
 
-**Optimistic locking chỉ phát hiện loại xung đột theo version**, không phân giải tự động toàn bộ trường hợp người dùng không hài lòng với kết quả merge.
+**Optimistic locking only detects version-based conflicts**; it does not automatically reconcile every scenario where users are unhappy with merge results.
 
-## 6. SQL version check và giới hạn của @Version
+## 6. SQL version checks and limits of `@Version`
 
-### 6.1. SQL minh họa
+### 6.1. Illustrative SQL
 
-Giả sử DB Article#42 version=7 và một managed update cần ghi. SQL logic thường tương tự:
+Suppose DB Article#42 has `version=7` and a managed update must write. Logical SQL typically looks like:
 
 ~~~sql
 UPDATE articles
@@ -466,37 +466,37 @@ WHERE id = 42
   AND version = 7;
 ~~~
 
-Nếu row version=7 không còn, một update đúng theo optimistic lock không được âm thầm ghi đè version=8. Provider phát hiện và báo lỗi.
+If no row has `version=7`, an optimistic-lock-compliant update must not silently overwrite `version=8`. The provider detects this and raises an error.
 
-Đây là minh họa; provider có thể chỉ update dirty columns, dùng bind parameters, hoặc có chiến lược version khác.
+This is illustrative; providers may update only dirty columns, use bind parameters, or apply alternative version strategies.
 
-### 6.2. Version không tự tăng mỗi lần gọi merge
+### 6.2. Version does not auto-increment on every `merge` call
 
-Nếu merge không tạo một thay đổi persistent state cần UPDATE, không được khẳng định **mỗi merge nhất định tăng version**. Optimistic locking liên quan entity update và các lock modes cụ thể, không đơn thuần một lời gọi API.
+If `merge` produces no persistent state change needing an UPDATE, do not assert that **every `merge` necessarily increments version**. Optimistic locking ties to entity updates and specific lock modes, not merely calling an API method.
 
-### 6.3. Không tự tăng version từ client
+### 6.3. Do not let clients increment version manually
 
-Sai:
+Incorrect:
 
 ~~~java
-// Không cung cấp API kiểu này để vượt conflict:
+// Do not expose APIs like this to bypass conflicts:
 detached.setVersion(detached.getVersion() + 1);
 em.merge(detached);
 ~~~
 
-Version là **dấu hiệu của snapshot được đọc**. Nếu người dùng tự đặt thành giá trị hiện tại chỉ để qua kiểm tra, cơ chế phát hiện stale update bị phá vỡ.
+Version is **a marker of the read snapshot**. Allowing users to set it to the current value just to pass verification breaks stale-update detection.
 
-### 6.4. Native SQL ngoài ORM
+### 6.4. Native SQL outside ORM
 
 ~~~sql
 UPDATE articles
-SET body = 'Body từ một job khác'
+SET body = 'Body from another job'
 WHERE id = 42;
 ~~~
 
-Nếu writer này không tăng version, detached entity version=7 có thể bị coi là hợp lệ dù body DB đã đổi. Cần thống nhất chính sách với mọi đường ghi: ORM, native SQL, stored procedure, bulk update, trigger và ứng dụng khác.
+If that writer does not increment version, a detached entity at `version=7` may be treated as valid even though the DB body changed. Align policies across all write paths: ORM, native SQL, stored procedures, bulk updates, triggers, and other applications.
 
-Với numeric version, một pattern CAS SQL là:
+With numeric versions, a SQL CAS pattern is:
 
 ~~~sql
 UPDATE articles
@@ -506,9 +506,9 @@ WHERE id = :id
   AND version = :expected_version;
 ~~~
 
-Caller phải kiểm tra affected row count và transaction, không giả định JPA tự kiểm tra/tăng version của native query.
+Callers must check the affected row count and transaction, never assuming JPA checks/increments versions for native queries automatically.
 
-### 6.5. Bulk JPQL UPDATE cũng là đường ghi riêng
+### 6.5. Bulk JPQL UPDATE is also a separate write path
 
 ~~~java
 em.createQuery(
@@ -519,74 +519,74 @@ em.createQuery(
 .executeUpdate();
 ~~~
 
-Dù chỉ nhắm một ID, đó vẫn là **bulk DML**: không tự áp managed-entity @Version behavior hoặc đồng bộ Java instances. Nếu cần optimistic locking, biểu đạt version predicate/increment rõ ràng hoặc chọn managed update.
+Even targeting a single ID, this is **bulk DML**: it does not automatically apply managed-entity `@Version` behavior or synchronize Java instances. If optimistic locking is needed, specify the version predicate/increment explicitly or choose a managed update.
 
-### 6.6. modifiedAt không thay thế concurrency token
+### 6.6. `modifiedAt` does not replace concurrency tokens
 
-Timestamp có thể trùng nhau do độ phân giải, không được set ở mọi writer, hoặc phụ thuộc clock. Dùng **@Version** cho locking semantics rõ ràng; modifiedAt phục vụ audit/display.
+Timestamps can collide due to resolution, be omitted by some writers, or suffer clock skew. Use **`@Version`** for clear locking semantics; `modifiedAt` is for auditing and display.
 
-## 7. Khác biệt giữa row-level và field-level conflict
+## 7. Row-level vs. field-level conflicts
 
-### 7.1. Hai người sửa hai fields khác nhau
+### 7.1. Two people editing two different fields
 
 ~~~text
 Base version=7:
     title="Intro"
     body="Old"
 
-A đổi body="A body" trên detached version=7.
-B đổi title="B title" và commit version=8.
+A sets body="A body" on detached version=7.
+B sets title="B title" and commits version=8.
 
-A merge version=7 → conflict.
+A merges version=7 → conflict.
 ~~~
 
-Vì sao JPA không tự hợp nhất thành title B + body A? Detached object của A có thể chứa **cả title cũ và body mới**:
+Why doesn't JPA automatically merge into B's title + A's body? A's detached object may carry **both the old title and the new body**:
 
 ~~~text
 A detached:
-    title="Intro"    (cũ)
-    body="A body"    (A có sửa)
+    title="Intro"    (old)
+    body="A body"    (A edited)
     version=7
 ~~~
 
-Copy toàn bộ A sang DB mà bỏ version check sẽ làm **mất title B**. JPA không biết A chỉ muốn sửa body.
+Copying all of A into the DB without a version check would **lose B's title**. JPA does not know A only intended to edit `body`.
 
-### 7.2. Hòa giải ba chiều
+### 7.2. Three-way reconciliation
 
-Một conflict resolution có thể so sánh:
+Conflict resolution can compare:
 
-| Field | Base V=7 | A muốn | DB hiện V=8 |
+| Field | Base V=7 | A wants | Current DB V=8 |
 |---|---|---|---|
-| title | Intro | Intro (không đổi) | B title |
-| body | Old | A body | Old |
+| `title` | Intro | Intro (unchanged) | B title |
+| `body` | Old | A body | Old |
 
-Nếu biết rõ intent của A và DB chưa đổi body, ứng dụng có thể thử:
-1. Giữ title từ DB;
-2. Áp body của A;
-3. Ghi vào managed Article phiên bản hiện tại;
-4. Commit; optimistic lock vẫn bảo vệ nếu có writer thứ ba.
+If A's intent is clear and the DB did not alter `body`, the application can attempt:
+1. Keep `title` from the DB;
+2. Apply A's `body`;
+3. Write onto the managed `Article` at the current version;
+4. Commit; optimistic locking still guards against a third writer.
 
-Nếu A và B cùng sửa body, cần chính sách rõ: từ chối, yêu cầu người dùng chọn hoặc domain-specific merge. **Không tự coi last-write-wins là an toàn**.
+If both A and B edited `body`, define a clear policy: reject, prompt the user to choose, or perform domain-specific merging. **Never assume last-write-wins is safe.**
 
-### 7.3. Một detached entity không mô tả được ý định đầy đủ
+### 7.3. A detached entity cannot express full intent
 
-Giá trị title="Intro" trong detached source có thể là:
-- User cố ý đổi title về Intro;
-- Hoặc title chưa được chạm tới từ lúc form mở.
+`title="Intro"` in the detached source could mean:
+- The user intentionally reverted `title` to `"Intro"`;
+- Or `title` was never touched since the form opened.
 
-Để resolve conflict theo field, cần lưu **base snapshot hoặc danh sách fields thay đổi**. DTO patch thường diễn đạt ý định tốt hơn toàn entity detached.
+To resolve conflicts at field level, retain a **base snapshot or list of modified fields**. Patch DTOs usually express intent much better than full detached entities.
 
 ### 7.4. Provider-specific dirty optimistic locking
 
-Hibernate và một số ORM có extensions optimistic locking dựa trên dirty/all columns trong một số mapping. Không mặc định tính năng này là hợp đồng portable của JPA @Version/merge; cần cấu hình và kiểm thử. Bài tập trung vào optimistic row versioning.
+Hibernate and some ORMs provide optimistic locking extensions based on dirty or all columns in certain mappings. Do not assume such features are part of the portable JPA `@Version`/`merge` contract; configure and test them explicitly. This lesson focuses on optimistic row versioning.
 
-## 8. Optimistic và pessimistic locking khác nhau
+## 8. Optimistic vs. pessimistic locking differences
 
-### 8.1. Optimistic không khóa database trong suốt thời gian người dùng nhập liệu
+### 8.1. Optimistic does not lock the database during user input
 
-Người A có thể giữ form 20 phút mà không giữ DB lock. Người B vẫn có thể commit trong thời gian đó; khi A lưu, version check phát hiện xung đột.
+User A can keep a form open for 20 minutes without holding DB locks. User B can still commit during that time; when A saves, version checking detects the conflict.
 
-Đó là tính phù hợp của optimistic lock với web applications dài hơi, không phải sự bảo đảm “mọi người không bao giờ sửa trùng”.
+That is why optimistic locking fits long-lived web interactions—not because it guarantees “nobody will ever edit at the same time.”
 
 ### 8.2. Pessimistic locking
 
@@ -597,9 +597,9 @@ Article article = em.find(
 );
 ~~~
 
-Database có thể giữ lock đến khi transaction kết thúc theo DB/driver behavior. Không giữ một transaction mở trong lúc người dùng nhập form chỉ để tránh optimistic conflict.
+The database can hold a lock until the transaction ends per DB/driver behavior. Never hold a transaction open while a user types in a form just to avoid optimistic conflicts.
 
-### 8.3. OPTIMISTIC và OPTIMISTIC_FORCE_INCREMENT
+### 8.3. `OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT`
 
 ~~~java
 Article article = em.find(
@@ -615,22 +615,22 @@ em.lock(
 );
 ~~~
 
-**OPTIMISTIC** yêu cầu xác minh version cho managed entity theo JPA. **OPTIMISTIC_FORCE_INCREMENT** yêu cầu tăng version theo contract để có thể bảo vệ những trường hợp cần đánh dấu phiên bản, chẳng hạn coordinated updates. Cả hai không phải cách hợp thức hóa **một detached object đã stale**.
+**`OPTIMISTIC`** requests version verification for a managed entity under JPA. **`OPTIMISTIC_FORCE_INCREMENT`** requests advancing the version per contract to guard cases needing explicit revision marking, such as coordinated updates. Neither can make **an already-stale detached object** valid.
 
-### 8.4. Bảng lựa chọn
+### 8.4. Selection table
 
-| Use case | Công cụ cân nhắc |
+| Use case | Tool to consider |
 |---|---|
-| Người dùng sửa form dài | @Version + conflict response |
-| Sửa managed entity ngắn trong transaction | @Version bình thường |
-| Cần khóa write trong transaction ngắn | PESSIMISTIC_WRITE |
-| Kiểm tra version của entity đã đọc | OPTIMISTIC |
-| Cần đánh dấu thay đổi version có chủ đích | OPTIMISTIC_FORCE_INCREMENT |
-| Atomic update có expectedVersion | Conditional UPDATE/CAS |
+| Users editing long forms | `@Version` + conflict response |
+| Short managed entity edit in transaction | Standard `@Version` |
+| Write lock needed during short transaction | `PESSIMISTIC_WRITE` |
+| Verifying version of a read entity | `OPTIMISTIC` |
+| Must deliberately advance version | `OPTIMISTIC_FORCE_INCREMENT` |
+| Atomic update with `expectedVersion` | Conditional UPDATE / CAS |
 
-## 9. Transaction sau xung đột
+## 9. Transactions after conflict
 
-### 9.1. Rollback và không tiếp tục dùng transaction lỗi
+### 9.1. Roll back and do not continue using the failed transaction
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -652,79 +652,79 @@ try {
 }
 ~~~
 
-OptimisticLockException thường làm transaction bị đánh dấu rollback. Sau xung đột:
-- Rollback transaction;
-- Không sửa/lưu tiếp trên cùng transaction bị lỗi;
-- Không tin state của managed objects trong context vừa rollback;
-- Đọc bản mới bằng transaction/context mới nếu cần resolve.
+`OptimisticLockException` usually marks the transaction for rollback. After a conflict:
+- Roll back the transaction;
+- Do not continue editing/saving in the same failed transaction;
+- Do not trust managed objects' state inside the rolled-back context;
+- Reload the fresh version in a new transaction/context if resolution is needed.
 
-### 9.2. Không retry mù quáng trên cùng detached source
+### 9.2. Do not blindly retry with the same detached source
 
-Sai về ý nghĩa:
+Semantically wrong:
 
 ~~~java
 for (int i = 0; i < 3; i++) {
     try {
         em.merge(stale);
     } catch (OptimisticLockException ex) {
-        // Thử lại cùng object stale, cùng transaction?
+        // Retry the exact same stale object in the same transaction?
     }
 }
 ~~~
 
-Nếu source version=7, DB version=8, retry y nguyên source không tạo ra thông tin mới. Hơn nữa, transaction có thể đã rollback-only.
+If source version=7 and DB version=8, retrying the exact same source yields nothing new. Moreover, the transaction may already be rollback-only.
 
-Muốn thử lại phải:
-1. Rollback và tạo transaction mới;
-2. Tải bản hiện hành;
-3. Kiểm tra business changes/intent;
-4. Áp dụng policy resolve;
-5. Commit và xử lý khả năng xung đột tiếp.
+To retry properly:
+1. Roll back and create a new transaction;
+2. Load the current version;
+3. Check business changes/intent;
+4. Apply resolution policy;
+5. Commit and handle potential subsequent conflicts.
 
-### 9.3. Phân loại lỗi ở tầng ứng dụng
+### 9.3. Classifying errors at the application layer
 
-Optimistic conflict khác:
-- FK/UNIQUE/CHECK constraint violation;
-- Validation error;
-- Serialization failure/deadlock;
+Optimistic conflicts differ from:
+- FK/UNIQUE/CHECK constraint violations;
+- Validation errors;
+- Serialization failures / deadlocks;
 - Resource not found;
 - Authorization denied.
 
-Không chuyển tất cả exceptions thành “có người khác sửa”. Với Spring, có thể gặp các exception translation như ObjectOptimisticLockingFailureException; với JPA thuần có thể thấy OptimisticLockException/RollbackException có cause tương ứng.
+Never turn all exceptions into “someone else modified this.” In Spring, expect translated exceptions such as `ObjectOptimisticLockingFailureException`; in plain JPA, expect `OptimisticLockException` or `RollbackException` with a corresponding cause.
 
-### 9.4. HTTP response cho conflict
+### 9.4. HTTP responses for conflicts
 
-- **409 Conflict** phù hợp cho nhiều API từ chối stale edit do domain/version conflict.
-- **412 Precondition Failed** phù hợp khi dùng **If-Match** và precondition version/ETag không thỏa.
-- **404 Not Found** hoặc policy tương ứng nếu row đã bị xóa.
-- **403 Forbidden** nếu user không được quyền truy cập.
+- **`409 Conflict`** suits many APIs rejecting stale edits due to domain/version conflicts.
+- **`412 Precondition Failed`** suits **`If-Match`** when a version/ETag precondition fails.
+- **`404 Not Found`** or matching policy if the row was deleted.
+- **`403 Forbidden`** if the user lacks access rights.
 
-Không coi 0 affected rows của một conditional update luôn là 409: có thể do quyền, status, version hoặc tài nguyên không tồn tại.
+Do not treat 0 affected rows from a conditional update as always 409: it could be permissions, status, version, or a missing resource.
 
-### 9.5. Chỉ công bố thành công sau commit
+### 9.5. Publish success only after commit
 
-Nếu transaction rollback nhưng service đã gửi email/webhook “bài viết đã cập nhật”, external side effect và database state bất nhất. Khi cần thông báo:
-- Ghi event/outbox cùng transaction;
-- Publish sau commit với retry/idempotency phù hợp;
-- Không coi merge/flush hoặc việc method body return là commit.
+If the transaction rolls back after the service already sent an email/webhook saying “article updated,” external side effects and database state diverge. When notifications are required:
+- Write an event/outbox record in the same transaction;
+- Publish after commit with proper retries/idempotency;
+- Do not treat `merge`/`flush` or returning from a method body as commit.
 
-## 10. Spring Data JPA: save và saveAndFlush
+## 10. Spring Data JPA: `save` and `saveAndFlush`
 
-### 10.1. Save có thể dùng merge
+### 10.1. `save` may call `merge`
 
 ~~~java
 Article saved = articleRepository.save(detached);
 ~~~
 
-Spring Data quyết định persist hoặc merge tùy cách nhận diện entity mới. Với detached entity đã tồn tại, save thường đi qua merge. **saved** là reference nên dùng tiếp trong context, không mặc định **saved == detached**.
+Spring Data chooses `persist` or `merge` based on its new-entity detection strategy. For existing detached entities, `save` usually routes through `merge`. **`saved`** is the reference to use within context; do not assume **`saved == detached`**.
 
-### 10.2. saveAndFlush không phải commit
+### 10.2. `saveAndFlush` is not commit
 
 ~~~java
 Article saved = articleRepository.saveAndFlush(detached);
 ~~~
 
-Có thể làm SQL version check diễn ra sớm ở flush, nhưng transaction còn có thể rollback hoặc commit thất bại. Không trả HTTP 200 chỉ vì saveAndFlush chưa ném exception ngay tại dòng gọi.
+Can force SQL version checking early at flush, yet the transaction can still roll back or fail at commit. Never return HTTP 200 solely because `saveAndFlush` did not throw right on that line.
 
 ### 10.3. Spring transaction interceptor
 
@@ -744,25 +744,25 @@ public class ArticleService {
 }
 ~~~
 
-Ở đây code minh họa mechanics, **không phải API tốt nhất cho JSON client**. Exception tại commit có thể được ném từ Spring transaction interceptor **sau khi thân method đã return**; đặt xử lý lỗi ở boundary phù hợp.
+This snippet illustrates mechanics, **not the best API for JSON clients**. Commit-time exceptions may be thrown by Spring's transaction interceptor **after the method body has returned**; place error handling at the proper boundary.
 
-### 10.4. Chỉ dùng EntityManager.merge khi thật sự cần
+### 10.4. Use `EntityManager.merge` only when truly needed
 
-Nhiều web applications không cần merge detached entity từ request. Với PATCH/PUT:
-- Nhận request DTO chứa expectedVersion;
-- Load managed entity hiện tại theo ID;
-- Kiểm tra expectedVersion;
-- Gọi domain methods với changed fields;
+Many web applications do not need to merge detached entities from requests. For PATCH/PUT:
+- Accept a request DTO containing `expectedVersion`;
+- Load the current managed entity by ID;
+- Verify `expectedVersion`;
+- Call domain methods for changed fields;
 - Flush/commit;
-- Trả version mới.
+- Return the new version.
 
-Cách này tránh copy vô tình dữ liệu cũ ở các fields client không định thay đổi. Phần tiếp theo xây ví dụ đầy đủ.
+This avoids accidentally copying stale values in fields the client never meant to change. The next section builds a complete example.
 
-## 11. API an toàn hơn: expectedVersion và managed entity
+## 11. Safer API: `expectedVersion` and managed entities
 
-Một HTTP request không nên dựng một entity detached từ JSON thiếu fields rồi gọi merge theo mặc định. Thiết kế rõ **đối tượng nào được sửa**, **client đã đọc version nào** và **những fields nào thực sự thay đổi**.
+An HTTP request should not construct a detached entity with missing fields from JSON and call `merge` by default. Explicitly design **which object is edited**, **which version the client read**, and **which fields actually changed**.
 
-### 11.1. Trả version trong DTO khi mở biểu mẫu
+### 11.1. Return version in the DTO when opening the edit form
 
 ~~~java
 public record ArticleView(
@@ -793,9 +793,9 @@ GET Article#42 version=7:
 }
 ~~~
 
-Client giữ version=7 làm token snapshot, không tự tăng version trước khi lưu.
+Client keeps `version=7` as a snapshot token and must not increment it before saving.
 
-### 11.2. Request chỉ đổi tiêu đề
+### 11.2. Request editing only the title
 
 ~~~java
 public record RenameArticleRequest(
@@ -804,9 +804,9 @@ public record RenameArticleRequest(
 ) {}
 ~~~
 
-Request này không chứa body vì client **không yêu cầu thay body**. Đó là khác biệt lớn so với dựng Article có body=null rồi merge.
+This request omits `body` because the client **is not asking to change `body`**. That is a big difference from building an `Article` with `body=null` and merging.
 
-### 11.3. Service managed update với version precondition
+### 11.3. Service managed update with version precondition
 
 ~~~java
 @Service
@@ -846,34 +846,34 @@ public class ArticleEditService {
 }
 ~~~
 
-**ArticleNotFoundException** và **ArticleConflictException** là application exceptions cần định nghĩa riêng, không phải JPA API. Những imports cần thiết gồm Spring Service/Transactional, Jakarta PersistenceContext/EntityManager, Objects và Instant.
+**`ArticleNotFoundException`** and **`ArticleConflictException`** are custom application exceptions to define, not JPA APIs. Required imports include Spring `Service`/`Transactional`, Jakarta `PersistenceContext`/`EntityManager`, `Objects`, and `Instant`.
 
-### 11.4. Vì sao cần explicit expectedVersion?
+### 11.4. Why is explicit `expectedVersion` needed?
 
-Nếu service chỉ tải phiên bản hiện tại:
+If a service simply loads the current version:
 
 ~~~java
 Article current = em.find(Article.class, id);
 current.rename(request.newTitle(), now);
 ~~~
 
-thì JPA quản lý version **tại lúc server đọc**, nhưng không biết client đã soạn request từ version cũ vài phút trước.
+JPA manages version **from when the server read it**, unaware that the client prepared the request from an older version minutes ago.
 
-Client gửi bản sửa từ version=7, DB đã thành version=8; nếu server không so sánh expectedVersion, nó có thể ghi thành công trên managed version=8 và **ghi đè ý định thay đổi của người khác**.
+The client sends an edit from `version=7`, while DB is already `version=8`; without comparing `expectedVersion`, the server succeeds on managed `version=8` and **overwrites someone else's intended change**.
 
-### 11.5. Vì sao Java check chưa đủ?
+### 11.5. Why is the Java check alone insufficient?
 
-Giả sử:
-1. Server A đọc DB version=8.
-2. Client expectedVersion=8 nên check thành công.
-3. Server B commit, DB lên version=9.
-4. A flush update từ managed version=8.
+Suppose:
+1. Server A reads DB `version=8`.
+2. Client `expectedVersion=8` passes check.
+3. Server B commits, moving DB to `version=9`.
+4. A flushes update from managed `version=8`.
 
-Lúc này **@Version ở SQL update** vẫn phải phát hiện writer mới. Java precondition bảo vệ stale form *trước khi thao tác*, còn JPA version check bảo vệ race *sau lúc server đã đọc*.
+Here **`@Version` on the SQL update** still catches the newer writer. The Java precondition protects against stale forms *before the operation*, while the JPA version check protects against races *after the server read*.
 
-### 11.6. PATCH không đồng nhất null với absent
+### 11.6. PATCH does not equate `null` with absent
 
-Một request:
+A request:
 
 ~~~json
 {
@@ -882,7 +882,7 @@ Một request:
 }
 ~~~
 
-khác request:
+differs from:
 
 ~~~json
 {
@@ -892,17 +892,17 @@ khác request:
 }
 ~~~
 
-Field vắng mặt có thể nghĩa “giữ nguyên”, field null có thể nghĩa “xóa” hoặc “không hợp lệ”. Hãy dùng DTO theo command, field presence semantics hoặc JSON Patch phù hợp. Không copy mù những null fields vào entity managed.
+An absent field can mean “keep unchanged,” while a `null` field can mean “clear” or “invalid.” Use command DTOs, field-presence semantics, or JSON Patch appropriately. Never blindly copy `null` fields onto managed entities.
 
 ### 11.7. Authorization
 
-Nếu entity thuộc owner/tenant, service phải xác thực người dùng được sửa Article trước khi tiết lộ currentVersion hoặc thông tin nội dung. @Version không phải bộ lọc quyền truy cập.
+If the entity belongs to an owner/tenant, the service must authenticate that the user is allowed to edit the Article before disclosing `currentVersion` or content details. `@Version` is not an access-control filter.
 
-## 12. ETag và If-Match ở HTTP
+## 12. `ETag` and `If-Match` in HTTP
 
-Version có thể được biểu diễn bằng ETag để client gửi conditional requests.
+Versions can be represented as ETags so clients send conditional requests.
 
-### 12.1. GET trả ETag
+### 12.1. GET returns ETag
 
 ~~~http
 HTTP/1.1 200 OK
@@ -912,7 +912,7 @@ Content-Type: application/json
 {"id":42,"title":"Intro","body":"Old body"}
 ~~~
 
-### 12.2. PATCH gửi If-Match
+### 12.2. PATCH sends `If-Match`
 
 ~~~http
 PATCH /articles/42
@@ -922,9 +922,9 @@ Content-Type: application/json
 {"title":"New title"}
 ~~~
 
-Server kiểm tra precondition, tải managed Article, thực thi đúng field change và để @Version bảo vệ flush/commit.
+The server checks the precondition, loads the managed `Article`, applies only the requested field change, and lets `@Version` guard flush/commit.
 
-### 12.3. Xung đột precondition
+### 12.3. Precondition conflict
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -933,21 +933,21 @@ Content-Type: application/json
 {"code":"ARTICLE_VERSION_CONFLICT"}
 ~~~
 
-**412** phù hợp với If-Match không thỏa. Nếu API sử dụng field expectedVersion thay vì HTTP precondition, **409 Conflict** thường phù hợp. Tùy policy, **404** dành cho resource không còn tồn tại, **403** cho không đủ quyền.
+**412** fits failed `If-Match`. If the API uses an `expectedVersion` body field instead of HTTP preconditions, **409 Conflict** usually fits. Depending on policy, **404** fits missing resources and **403** fits insufficient permissions.
 
-### 12.4. ETag không thay SQL version check
+### 12.4. ETag does not replace SQL version checks
 
-Nếu server chỉ so sánh ETag rồi dùng native UPDATE không có condition version, writer khác có thể chen vào giữa check và UPDATE. **ETag là hợp đồng HTTP**, còn **@Version/CAS** bảo vệ transaction ở DB.
+If the server compares ETag and then runs a native UPDATE without a version condition, another writer can slip in between the check and the UPDATE. **ETag is the HTTP contract**, while **`@Version`/CAS** protects the transaction at the DB.
 
-### 12.5. Không tự hợp nhất mọi sửa đổi khác field
+### 12.5. Do not auto-merge all edits to different fields
 
-Một ETag cũ có thể bị từ chối dù A và B sửa hai fields khác nhau. Nếu muốn hòa giải field-level, phải định nghĩa policy và base snapshot. ETag không tự làm merge ba chiều.
+A stale ETag can be rejected even if A and B edited different fields. To reconcile at field level, define an explicit policy and base snapshot. ETags do not perform three-way merges automatically.
 
-## 13. Cascade merge và xung đột trên entity graph
+## 13. Cascade merge and conflicts on entity graphs
 
-Khi Article có quan hệ tới Sections, merge root có thể cascade sang children nếu được cấu hình.
+When `Article` has a relationship to `Sections`, merging the root can cascade to children if configured.
 
-### 13.1. Child ArticleSection có version riêng
+### 13.1. Child `ArticleSection` has its own version
 
 ~~~java
 @Entity
@@ -985,7 +985,7 @@ public class ArticleSection {
 }
 ~~~
 
-Bổ sung trong Article:
+Added to `Article`:
 
 ~~~java
 @OneToMany(
@@ -1000,75 +1000,75 @@ private List<ArticleSection> sections =
     new ArrayList<>();
 ~~~
 
-Đây là những đoạn mapping minh họa, không phải hai entity classes hoàn chỉnh trong cùng Java file. Cần imports List/ArrayList và helpers quản lý quan hệ hai chiều.
+These are illustrative mapping snippets, not two complete entity classes in a single Java file. `List`/`ArrayList` imports and bidirectional relationship helpers are needed.
 
-### 13.2. CascadeType.MERGE
+### 13.2. `CascadeType.MERGE`
 
 ~~~java
 Article managed = em.merge(detachedArticle);
 ~~~
 
-Với cascade MERGE, state của các ArticleSection liên kết có thể được hợp nhất theo các quy tắc JPA. Nếu một section detached mang version=4 nhưng DB section đã thành version=5, có thể gặp optimistic conflict **ở child**, không chỉ ở root.
+With cascade `MERGE`, linked `ArticleSection` states can be merged under JPA rules. If a detached section carries `version=4` while the DB section is already `version=5`, an optimistic conflict can arise **on the child**, not just on the root.
 
-### 13.3. Root version không mặc định bảo vệ mọi child update
+### 13.3. Root version does not protect all child updates by default
 
-Article.version có thể không tăng với mọi thay đổi riêng của ArticleSection, tùy mapping/operation/provider. Không suy ra một @Version trên root sẽ tự phát hiện mọi chỉnh sửa sâu trong toàn object graph.
+`Article.version` might not increment for every separate `ArticleSection` edit, depending on mapping/operation/provider. Do not deduce that one `@Version` on the root automatically catches all deep edits across the object graph.
 
-Thiết kế rõ:
-- Section có @Version riêng không?
-- Có cho sửa Section độc lập không?
-- Việc thêm/xóa Section có tính là thay đổi root aggregate không?
-- Có cần buộc tăng Article.version khi sửa children?
-- Những editors nhận snapshot cấp Article hay cấp Section?
+Design clearly:
+- Does `Section` have its own `@Version`?
+- Can `Section` be edited independently?
+- Does adding/removing a `Section` count as changing the root aggregate?
+- Must `Article.version` be forced to increment when children change?
+- Do editors receive snapshots at Article level or Section level?
 
-### 13.4. Không có cascade MERGE
+### 13.4. Without cascade MERGE
 
-Nếu association không cho cascade MERGE, không kỳ vọng merge root tự động cập nhật toàn bộ detached children. Cần quản lý child state rõ trong service hoặc cấu hình cascade tương ứng nghiệp vụ.
+If an association omits cascade `MERGE`, do not expect merging the root to automatically update detached children. Manage child states explicitly in the service or configure cascades per business rules.
 
-Không thêm CascadeType.ALL tùy tiện chỉ để merge child: ALL còn bao gồm REMOVE và những hành vi lifecycle khác.
+Never add `CascadeType.ALL` casually just to merge children: `ALL` also includes `REMOVE` and other lifecycle behaviors.
 
-### 13.5. Detached children vẫn detached
+### 13.5. Detached children stay detached
 
-Merge graph tạo/tìm managed targets. Source child references vẫn có thể detached; sửa chúng sau merge không tự được dirty checking.
+Merging a graph creates/finds managed targets. Source child references can remain detached; mutating them after `merge` does not automatically dirty-check them.
 
-## 14. Collections, orphanRemoval và unfetched LAZY attributes
+## 14. Collections, `orphanRemoval`, and unfetched LAZY attributes
 
-### 14.1. Thay collection không phải PATCH
+### 14.1. Replacing a collection is not a PATCH
 
-A đọc Article cùng Sections [S1,S2]. B thêm S3. A gửi detached snapshot cũ [S1,S2] rồi merge. Nếu ứng dụng coi collection source như trạng thái cuối cùng và có orphanRemoval/cascade, có rủi ro ảnh hưởng membership mà A không hề muốn thay đổi.
+A reads `Article` with Sections `[S1, S2]`. B adds `S3`. A sends the old detached snapshot `[S1, S2]` and merges. If the app treats the source collection as final state with `orphanRemoval`/cascades, membership may be altered in ways A never intended.
 
-Phải xác định rõ:
-- Collection đã được tải lúc A đọc chưa?
-- Client cố ý xóa child hay chỉ không gửi field?
-- Có orphanRemoval/cascade MERGE không?
-- Root/child version có bảo vệ đúng thay đổi membership không?
+Clarify:
+- Was the collection loaded when A read?
+- Did the client intend to delete children or simply omit the field?
+- Are `orphanRemoval`/cascade `MERGE` active?
+- Do root/child versions properly guard membership changes?
 
-### 14.2. Collection rỗng khác field không gửi
+### 14.2. Empty collections differ from omitted fields
 
-Không dựng detached Article từ JSON thiếu sections với:
+Do not build a detached `Article` from JSON omitting `sections` with:
 
 ~~~java
 private List<ArticleSection> sections =
     new ArrayList<>();
 ~~~
 
-rồi mặc định merge như lệnh “xóa hết sections”. Trường không xuất hiện trong request không nhất thiết mang ý nghĩa empty collection.
+and blindly merge it as a command to “delete all sections.” A field absent from a request does not necessarily mean an empty collection.
 
-### 14.3. LAZY attribute chưa được fetch
+### 14.3. Unfetched LAZY attributes
 
-JPA quy định provider phải bỏ qua những **LAZY fields chưa được tải** khi merge detached entity; chúng không được coi là null hoặc dữ liệu cần ghi.
+JPA specifies that providers must ignore **unfetched LAZY fields** when merging detached entities; they must not be treated as `null` or data to overwrite.
 
-Nhưng hãy phân biệt:
-- LAZY chưa fetch → provider không hợp nhất state không có sẵn;
-- LAZY đã fetch từ lâu → source có thể mang stale state;
-- JSON DTO null → không phải bằng chứng field JPA chưa fetch;
-- Collection đã được code tạo/clear → là state cụ thể.
+Still distinguish:
+- Unfetched LAZY → provider does not merge unavailable state;
+- LAZY fetched long ago → source may carry stale state;
+- JSON DTO `null` → not proof of an unfetched JPA field;
+- Collection initialized/cleared by code → concrete state.
 
-Không dùng quy tắc này làm cơ sở để merge các partial entities tùy ý từ HTTP request.
+Do not rely on this rule as an excuse to merge arbitrary partial entities from HTTP requests.
 
-### 14.4. Owning side của quan hệ hai chiều
+### 14.4. Owning side of bidirectional relationships
 
-Với mappedBy="article", phía **ArticleSection.article** là owning side của FK. Cần helper đồng bộ:
+With `mappedBy="article"`, **`ArticleSection.article`** is the owning side of the FK. Provide a sync helper:
 
 ~~~java
 public void addSection(ArticleSection section) {
@@ -1077,151 +1077,151 @@ public void addSection(ArticleSection section) {
 }
 ~~~
 
-**attachTo** là domain method cần triển khai trong ArticleSection. Nếu collection và owning reference không nhất quán, merge/cascade có thể sinh kết quả FK hoặc SQL khác kỳ vọng.
+**`attachTo`** is a domain method to implement on `ArticleSection`. If the collection and owning reference fall out of sync, merge/cascade can produce unexpected FKs or SQL.
 
-### 14.5. Xung đột xóa child và sửa child
+### 14.5. Conflicts between deleting a child and editing a child
 
-B xóa Section#10, A giữ detached Section#10 rồi merge. Kết quả có thể là optimistic conflict, missing row hoặc lỗi provider/constraint tùy mapping và thời điểm. Không khẳng định mọi trường hợp đều bị báo bằng cùng một exception chính xác.
+B deletes `Section#10`; A holds detached `Section#10` and merges. Outcomes can be an optimistic conflict, missing row, or provider/constraint error depending on mapping and timing. Do not assert every scenario throws the exact same exception class.
 
-### 14.6. Merge graph quá rộng
+### 14.6. Merging overly wide graphs
 
-Một Article có hàng nghìn Sections/Comments. Merge toàn graph có thể:
-- Copy nhiều Java objects;
-- Kéo theo N+1/selects;
-- Tăng chi phí flush;
-- Tạo xung đột không liên quan với field đang sửa;
-- Kích hoạt cascade ngoài ý muốn.
+An Article may have thousands of Sections/Comments. Merging the whole graph can:
+- Copy many Java objects;
+- Trigger N+1/extra selects;
+- Increase flush cost;
+- Cause conflicts unrelated to the edited field;
+- Trigger unintended cascades.
 
-Đổi title thì thường chỉ cần load managed Article và gọi rename, không cần merge tất cả detached relationships.
+Renaming a title normally only needs loading the managed `Article` and calling `rename`, not merging all detached relationships.
 
-## 15. Entity bị xóa giữa lúc đọc và merge
+## 15. Entities deleted between read and merge
 
-### 15.1. Merge không phải UPSERT tùy ý
+### 15.1. Merge is not an arbitrary UPSERT
 
-Nếu A tải Article#42 rồi detached, B DELETE row ấy và commit, A merge bản cũ. Không thiết kế rằng merge chắc chắn **tạo lại Article#42** như một SQL UPSERT.
+If A loads `Article#42` then detaches, B DELETEs that row and commits, and A merges the stale copy—do not design assuming merge will **recreate `Article#42`** like an SQL UPSERT.
 
-Với entity có identity/version, việc merge stale row đã bị xóa cần được coi là concurrency/missing-row scenario; exception cụ thể và thời điểm phát hiện có thể khác provider.
+For entities with identity/version, merging a stale deleted row must be treated as a concurrency/missing-row scenario; the exact exception and detection timing can vary by provider.
 
-### 15.2. Hợp đồng API
+### 15.2. API contract
 
-Sau rollback, server có thể kiểm tra lại:
-- Article đã bị xóa → 404/410 theo API policy;
-- Article vẫn còn nhưng version đổi → 409/412;
-- Người dùng không còn quyền → 403 hoặc 404 che thông tin theo security policy.
+After rollback, the server can re-check:
+- Article was deleted → `404`/`410` per API policy;
+- Article still exists with changed version → `409`/`412`;
+- User lost permissions → `403` or `404` hiding existence per security policy.
 
-Nếu cho phép khôi phục nội dung A thành **bài viết mới**, phải dùng create command với ID/version mới, không dựa vào merge để hồi sinh row đã bị xóa.
+If allowing A's content to be recovered as a **new article**, issue a create command with a new ID/version rather than relying on `merge` to resurrect a deleted row.
 
-### 15.3. Soft-delete
+### 15.3. Soft delete
 
-Một Article có deletedAt không null vẫn có row. @Version có thể tăng khi soft delete bằng managed update, nhưng business service vẫn phải từ chối sửa bài đã xóa nếu đó là policy. Khớp version không có nghĩa operation được phép.
+An Article with non-null `deletedAt` still has a row. `@Version` can increment when soft-deleting via a managed update, yet the business service must still forbid editing deleted articles if policy dictates. Matching version does not mean the operation is permitted.
 
-## 16. Hướng phục hồi xung đột cho người dùng
+## 16. Conflict recovery paths for users
 
-### 16.1. Giữ lại draft
+### 16.1. Preserve the draft
 
-Khi optimistic conflict:
-- Không trả HTTP success;
-- Không xóa nội dung A đang nhập;
-- Không ép ghi đè bản B;
-- Cho A xem version mới và quyết định.
+On optimistic conflict:
+- Do not return HTTP success;
+- Do not wipe out A's typed content;
+- Do not force-overwrite B's version;
+- Let A view the new version and decide.
 
-### 16.2. Response ví dụ
+### 16.2. Example response
 
 ~~~json
 {
   "code": "ARTICLE_VERSION_CONFLICT",
-  "message": "Bài viết đã thay đổi kể từ khi bạn mở biểu mẫu.",
+  "message": "The article changed since you opened the form.",
   "expectedVersion": 7,
   "currentVersion": 8,
   "resolution": "RELOAD_AND_REVIEW"
 }
 ~~~
 
-Chỉ lộ currentVersion/nội dung mới nếu user có quyền đọc.
+Expose `currentVersion`/new content only if the user is authorized to read it.
 
-### 16.3. Sơ đồ xử lý
+### 16.3. Handling flow
 
 ~~~text
-Client gửi draft version=7
+Client submits draft version=7
          |
          v
-Server phát hiện database version=8
+Server detects database version=8
          |
          v
 Rollback, HTTP 409/412
          |
          v
-Client giữ draft và tải bản hiện hành
+Client retains draft and loads current version
          |
-         +-- So sánh local với remote
-         +-- User chọn thay đổi cần giữ
-         |
-         v
-Gửi command mới expectedVersion=8
+         +-- Compare local vs. remote
+         +-- User selects changes to keep
          |
          v
-Server kiểm tra version và ghi nếu chưa có writer thứ ba
+Send new command expectedVersion=8
+         |
+         v
+Server verifies version and writes if no third writer intervened
 ~~~
 
-### 16.4. Merge ba chiều
+### 16.4. Three-way merge
 
-Đối với text editor, có thể so sánh:
-- **Base:** snapshot ban đầu;
-- **Local:** draft của A;
-- **Remote:** bản DB mới.
+For text editors, you can compare:
+- **Base:** original snapshot;
+- **Local:** A's draft;
+- **Remote:** new DB version.
 
-Nếu Local và Remote sửa khác đoạn có thể đề xuất hợp nhất, nhưng nếu cùng sửa một đoạn phải có policy. Sau khi resolve, vẫn dùng expectedVersion của **Remote** và để DB optimistic check bảo vệ writer tiếp theo.
+If Local and Remote edited different paragraphs, a merge can be proposed; if both edited the same paragraph, apply a clear policy. After resolution, still pass Remote's `expectedVersion` and let the DB optimistic check guard against a subsequent writer.
 
-### 16.5. Retry phải đọc lại state
+### 16.5. Retries must reload state
 
-Không retry y nguyên một detached source stale trong transaction đã lỗi. Chỉ retry một biến đổi idempotent khi:
+Do not retry the exact same stale detached source inside a failed transaction. Retry an idempotent transformation only when:
 
-- Rollback, tạo transaction mới;
-- Đọc state hiện hành;
-- Xác nhận biến đổi vẫn phù hợp nghiệp vụ;
-- Áp lại intent;
-- Có giới hạn retries và xử lý khi conflict tiếp.
+- Rolling back and opening a new transaction;
+- Reading current state;
+- Confirming the transformation remains business-valid;
+- Re-applying the intent;
+- Bounding retries and handling further conflicts.
 
-## 17. So sánh merge detached với cập nhật managed entity
+## 17. Comparing detached merge vs. managed entity update
 
-Không phải quy trình nào cũng nên đi qua EntityManager.merge. Đánh giá xung đột còn cần đánh giá **đường ghi nào phù hợp**.
+Not every workflow should go through `EntityManager.merge`. Evaluating conflicts also means evaluating **which write path is appropriate**.
 
-| Tiêu chí | Merge detached | Load managed rồi thay đổi |
+| Criterion | Merge detached | Load managed then mutate |
 |---|---|---|
-| Nguồn dữ liệu | Detached entity snapshot | DTO command / domain inputs |
-| Đối tượng được dirty checking | Managed result của merge | Managed entity vừa load |
-| Client expectedVersion | Có sẵn trong detached nếu snapshot hợp lệ | Phải gửi và kiểm tra rõ |
-| Khả năng ghi đè fields không đổi | Cao nếu detached snapshot stale và thiếu conflict policy | Thấp hơn nếu chỉ sửa field được yêu cầu |
-| Áp domain methods | Chỉ nếu caller chủ động gọi | Tự nhiên khi service gọi method |
-| Cascade graph | Có thể lan sang children theo mapping | Service kiểm soát association operations |
-| JPA version checking | Có khi versioned và được quản lý đúng | Có khi update entity versioned |
-| Trường hợp phù hợp | Đồng bộ một detached graph thật sự cần thiết | REST command, partial update, workflow nghiệp vụ |
-| Debugging | Phải hiểu snapshot và cascade | Dễ theo dõi intent từng thao tác |
+| Data source | Detached entity snapshot | Command DTO / domain inputs |
+| Target of dirty checking | Managed result of `merge` | Newly loaded managed entity |
+| Client `expectedVersion` | Included in detached if valid snapshot | Must be passed and checked explicitly |
+| Risk of overwriting untouched fields | High if detached snapshot is stale without conflict policy | Lower when editing only requested fields |
+| Applying domain methods | Only if caller invokes them deliberately | Natural when service calls domain method |
+| Graph cascades | Can propagate to children per mapping | Service controls association operations |
+| JPA version checking | Yes, when versioned and managed properly | Yes, when updating versioned entity |
+| Best suited for | Synchronizing a genuinely needed detached graph | REST commands, partial updates, business workflows |
+| Debugging | Requires tracking snapshots and cascades | Easier to trace each operation's intent |
 
-### 17.1. Khi merge có lý do chính đáng
+### 17.1. When `merge` has a valid justification
 
-Merge hợp lý khi:
-- Client/logic nội bộ thực sự quản lý một detached entity graph có identity/version;
-- Tất cả properties được tải và cập nhật theo contract rõ;
-- Cascade được thiết kế cho graph đó;
-- Xung đột được xử lý ở transaction boundary;
-- API không nhận entity tùy ý thiếu fields như một partial DTO.
+Merge makes sense when:
+- Clients/internal logic genuinely manage a detached entity graph with identity/version;
+- All properties are loaded and updated per an explicit contract;
+- Cascades are intentionally designed for that graph;
+- Conflicts are handled at the transaction boundary;
+- The API does not accept arbitrary entities missing fields as partial DTOs.
 
-Ví dụ các workflow disconnected desktop clients hoặc một số batch ingestion có snapshot rõ ràng.
+Examples include disconnected desktop client workflows or batch ingestions with explicit snapshots.
 
-### 17.2. Khi managed update dễ an toàn hơn
+### 17.2. When managed updates are safer
 
-Với request “đổi title Article#42”, service có thể:
-1. Kiểm tra quyền và expectedVersion;
-2. Load managed Article;
-3. Gọi rename;
-4. Để @Version check tại flush/commit.
+For a request “rename `Article#42`,” the service can:
+1. Check permissions and `expectedVersion`;
+2. Load the managed `Article`;
+3. Call `rename`;
+4. Let `@Version` check at flush/commit.
 
-Không phải merge toàn entity chỉ để cập nhật một String.
+There is no need to merge an entire entity just to update one `String`.
 
-### 17.3. Khi không cần load entity
+### 17.3. When loading the entity is unnecessary
 
-Nếu thao tác rất đơn giản và có expectedVersion, có thể dùng **conditional bulk update**:
+If the operation is very simple and carries `expectedVersion`, you can use a **conditional bulk update**:
 
 ~~~java
 int changed = em.createQuery(
@@ -1241,71 +1241,71 @@ int changed = em.createQuery(
 .executeUpdate();
 ~~~
 
-Điều kiện version giúp một thao tác **compare-and-set** ở database với numeric @Version. Nếu changed=0, cần xác định có phải ID không tồn tại, không có quyền, hay version đã đổi.
+The version condition implements a database **compare-and-set** for numeric `@Version`. If `changed=0`, determine whether the ID is missing, access is denied, or the version changed.
 
-**Lưu ý:** đây là JPQL bulk DML, không tự gọi @PreUpdate, auditing listeners, domain methods hoặc cập nhật managed Article trong persistence context. Không cho rằng nó tương đương merge hoặc managed dirty checking.
+**Note:** this is JPQL bulk DML; it does not invoke `@PreUpdate`, auditing listeners, domain methods, or update managed `Article` instances in the persistence context. Never equate it with `merge` or managed dirty checking.
 
-### 17.4. Dùng một kiểu thay đổi nhất quán
+### 17.4. Use a consistent update style
 
-Một aggregate vừa được cập nhật bằng managed entity, vừa có nhiều repository @Modifying, native SQL và procedure có thể tạo xung đột khó chẩn đoán nếu version policy không thống nhất.
+An aggregate updated both via managed entities and via multiple `@Modifying` repository methods, native SQL, and procedures can create hard-to-diagnose conflicts if version policies diverge.
 
-Nên xác định rõ:
-- Đường ghi chính;
-- Những trường hợp được phép bulk/native;
-- Version increment/check ở mỗi đường;
+Define clearly:
+- Primary write path;
+- Where bulk/native writes are allowed;
+- Version checks/increments on each path;
 - Cache/context invalidation;
 - Audit/event logic;
-- Transaction boundary.
+- Transaction boundaries.
 
-## 18. Concurrency dưới nhiều tình huống
+## 18. Concurrency across multiple scenarios
 
-### 18.1. Hai editors cùng phiên bản
+### 18.1. Two editors on the same version
 
 ~~~text
 DB V=10
-A đọc V=10
-B đọc V=10
-B commit → V=11
-A merge V=10 → conflict
+A reads V=10
+B reads V=10
+B commits → V=11
+A merges V=10 → conflict
 ~~~
 
-Đây là trường hợp điển hình của optimistic locking.
+This is the classic case of optimistic locking.
 
-### 18.2. A đã giữ detached nhưng không sửa
+### 18.2. A holds detached without editing
 
-A đọc V=10 rồi đóng context, B commit V=11. A merge V=10 nhưng không tự sửa field nào. Cách provider xử lý merge/phiên bản stale vẫn phải tuân thủ version consistency; **không dựa vào việc object “không dirty” để bỏ qua kiểm tra**. Nếu ứng dụng không có yêu cầu thay đổi, đừng merge chỉ để xác nhận “đã đọc”.
+A reads `V=10` and closes context; B commits `V=11`. A merges `V=10` without mutating any field. How the provider handles merging a stale version must still honor version consistency; **do not rely on the object being “non-dirty” to skip verification**. If the app has no edit to make, do not merge merely to confirm “read.”
 
-### 18.3. Hai writers sửa cùng lúc sau khi đọc hiện hành
+### 18.3. Two writers edit concurrently after reading current state
 
-A và B đều load V=10 trong những transactions khác nhau, rồi cùng sửa. Một transaction commit đầu tiên, transaction còn lại phải được kiểm tra và có thể xung đột khi flush/commit.
+A and B both load `V=10` in different transactions, then both edit. One commits first, and the other must be verified and can conflict at flush/commit.
 
-Điều này có thể xảy ra **ngay cả khi không có detached entity**, vì optimistic locking cũng bảo vệ managed updates. Detached merge là một workflow phổ biến để tạo stale snapshot, không phải nơi duy nhất có conflict.
+This occurs **even without detached entities**, since optimistic locking also guards managed updates. Detached merging is one common workflow creating stale snapshots, not the only place conflicts happen.
 
-### 18.4. Entity bị xóa
+### 18.4. Entity deleted
 
-A đọc V=10; B xóa row và commit; A merge. Kết quả không phải một cập nhật hợp lệ như thường. Kiểm tra row existence/version, rollback và phân loại missing resource theo API policy.
+A reads `V=10`; B deletes the row and commits; A merges. The outcome is not a normal valid update. Check row existence/version, roll back, and classify missing resources per API policy.
 
-### 18.5. Bulk UPDATE không tăng version
+### 18.5. Bulk UPDATE without incrementing version
 
-A giữ V=10, B dùng bulk JPQL đặt title mới mà không tăng version. A sau đó merge vẫn V=10. Nếu provider không có tín hiệu version đã thay đổi, nguy cơ lost update tồn tại. Đây là **lỗ hổng chính sách versioning**, không phải lỗi cấu hình @Version của A.
+A holds `V=10`; B runs bulk JPQL setting a new title without bumping version. A later merges still at `V=10`. If the provider receives no signal that the version changed, lost-update risk exists. This is a **versioning policy gap**, not a bug in A's `@Version` configuration.
 
-### 18.6. Native SQL tăng version nhưng JPA managed stale
+### 18.6. Native SQL bumps version while JPA managed entity is stale
 
-B dùng native SQL tăng version, A đã managed Article V=10 trong context. Khi A flush thay đổi, version predicate cũ không khớp và optimistic conflict có thể xuất hiện. Nếu A chỉ gọi find cùng ID, identity map có thể vẫn trả object cũ; cần refresh/clear hoặc context mới khi có yêu cầu đọc lại.
+B uses native SQL to bump version; A holds managed `Article V=10` in context. When A flushes changes, the old version predicate mismatches and an optimistic conflict can surface. If A only calls `find` with the same ID, the identity map can still return the old object; use `refresh`/`clear` or a new context when a fresh read is required.
 
-### 18.7. Hai requests đến cùng một tenant/account
+### 18.7. Two requests to the same tenant/account
 
-@Version bảo vệ row, nhưng vẫn cần tenant predicate/authorization. Một client có expectedVersion đúng của Article người khác **không tự có quyền sửa** Article ấy. Đừng tiết lộ dữ liệu qua 409 response trước khi kiểm tra quyền.
+`@Version` protects the row, yet tenant predicates/authorization remain mandatory. A client holding the valid `expectedVersion` of someone else's Article **does not gain permission to edit** it. Never leak data through a 409 response before checking permissions.
 
-### 18.8. Transaction isolation và race
+### 18.8. Transaction isolation and races
 
-Isolation level có thể ảnh hưởng snapshot visibility và thời điểm DB phát hiện xung đột. @Version là một cơ chế cấp ORM; deadlock/serialization failures ở DB là loại lỗi khác có thể cùng xảy ra. Cần policy retry riêng cho những lỗi transient có thể retry và những optimistic conflicts cần user decision.
+Isolation levels affect snapshot visibility and when the DB detects conflicts. `@Version` operates at the ORM layer; DB deadlocks/serialization failures are another error class that can happen concurrently. Keep separate retry policies for transient technical errors vs. optimistic conflicts requiring user decisions.
 
-## 19. Kiểm thử tích hợp với hai EntityManagers
+## 19. Integration testing with two `EntityManager`s
 
-Không thể chứng minh optimistic locking bằng việc mock EntityManager.merge đơn thuần. Cần DB/provider thật hoặc môi trường tương thích, có **hai persistence contexts độc lập** và những transactions commit theo thứ tự có kiểm soát.
+You cannot prove optimistic locking simply by mocking `EntityManager.merge`. You need a real DB/provider or compatible environment with **two independent persistence contexts** and transactions committing in a controlled order.
 
-### 19.1. Fixture có version
+### 19.1. Versioned fixture
 
 ~~~java
 Article newArticle =
@@ -1324,14 +1324,14 @@ try {
 }
 ~~~
 
-Ghi nhận originalVersion bằng query sau commit thay vì hard-code 0 hoặc 1.
+Record `originalVersion` via a post-commit query rather than hardcoding 0 or 1.
 
-### 19.2. Test stale detached merge
+### 19.2. Stale detached merge test
 
 ~~~java
 @Test
 void staleDetachedMergeMustFail() {
-    // A đọc rồi detached.
+    // A reads then detaches.
     EntityManager reader = emf.createEntityManager();
     Article stale;
     try {
@@ -1344,7 +1344,7 @@ void staleDetachedMergeMustFail() {
 
     Long oldVersion = stale.getVersion();
 
-    // B cập nhật và commit trước khi A merge.
+    // B updates and commits before A merges.
     EntityManager writerB = emf.createEntityManager();
     try {
         writerB.getTransaction().begin();
@@ -1360,7 +1360,7 @@ void staleDetachedMergeMustFail() {
 
     stale.rewriteBody("Body from A", Instant.now());
 
-    // A cố lưu snapshot cũ trong transaction khác.
+    // A attempts to save stale snapshot in another transaction.
     EntityManager writerA = emf.createEntityManager();
     try {
         assertThrows(
@@ -1379,7 +1379,7 @@ void staleDetachedMergeMustFail() {
         writerA.close();
     }
 
-    // Kiểm tra bản đã commit của B còn nguyên.
+    // Verify B's committed version remains intact.
     EntityManager verify = emf.createEntityManager();
     try {
         Article db = verify.find(Article.class, articleId);
@@ -1393,11 +1393,11 @@ void staleDetachedMergeMustFail() {
 }
 ~~~
 
-Ví dụ giả định imports JUnit 5, jakarta.persistence.PersistenceException, EntityManagerFactory, Instant và fixture có articleId. Với raw JPA, lỗi có thể là OptimisticLockException hoặc RollbackException có cause; cả hai là những PersistenceException thường gặp. Nếu framework chuyển exception sang Spring DataAccessException, assertion cần điều chỉnh theo tầng API và kiểm tra cause.
+This example assumes JUnit 5 imports, `jakarta.persistence.PersistenceException`, `EntityManagerFactory`, `Instant`, and a fixture providing `articleId`. With raw JPA, the error can be `OptimisticLockException` or a `RollbackException` with a cause; both are common `PersistenceException`s. If a framework translates exceptions into Spring `DataAccessException`, adjust assertions to the API layer and inspect the cause.
 
-**Đây là tình huống stale snapshot có thứ tự commit xác định**, không cần hai threads chạy đồng thời để kiểm chứng quy tắc version.
+**This is a stale-snapshot scenario with deterministic commit ordering**, requiring no simultaneous threads to verify version rules.
 
-### 19.3. Test merge trả managed instance
+### 19.3. Testing that `merge` returns a managed instance
 
 ~~~java
 @Test
@@ -1421,127 +1421,127 @@ void mergeReturnsManagedCopyNotSource() {
 }
 ~~~
 
-**readAndDetachArticle** là helper fixture cần triển khai. Test này kiểm tra reference identity và management, không chứng minh optimistic conflict.
+**`readAndDetachArticle`** is a fixture helper to implement. This test verifies reference identity and management, not optimistic conflicts.
 
-### 19.4. Test expectedVersion của REST command
+### 19.4. Testing REST command `expectedVersion`
 
-Quy trình:
-1. GET ArticleView version=V.
-2. Transaction B update Article và commit V+1.
-3. Client gửi RenameArticleRequest(expectedVersion=V).
-4. Service load current V+1 và ném ArticleConflictException.
-5. Assert không ghi title của request stale.
-6. Gửi request mới với V+1 và title hợp lệ; assert commit.
+Flow:
+1. GET `ArticleView` `version=V`.
+2. Transaction B updates Article and commits `V+1`.
+3. Client submits `RenameArticleRequest(expectedVersion=V)`.
+4. Service loads current `V+1` and throws `ArticleConflictException`.
+5. Assert the stale request's title was not written.
+6. Submit a new request with `V+1` and a valid title; assert commit.
 
-Test cả lỗi precondition của ứng dụng và SQL @Version check khi concurrent writer xuất hiện sau lúc service load.
+Test both application-level precondition errors and SQL `@Version` checks when a concurrent writer intervenes after the service loads the entity.
 
-### 19.5. Test race sau khi server kiểm tra version
+### 19.5. Testing races after the server verifies version
 
-Mô phỏng:
-- Transaction A load current V, check expectedVersion=V;
-- Transaction B load V, update/commit thành V+1;
-- A update/flush từ snapshot V;
-- Kỳ vọng optimistic conflict dù Java check của A trước đó đã thành công.
+Simulate:
+- Transaction A loads current `V`, passes `expectedVersion=V` check;
+- Transaction B loads `V`, updates/commits to `V+1`;
+- A updates/flushes from snapshot `V`;
+- Expect optimistic conflict even though A's earlier Java check passed.
 
-Dùng hai EntityManagers/transactions độc lập; có thể điều phối bằng CountDownLatch/Barrier trong test multi-thread hoặc kiểm soát thứ tự thao tác trong integration test. **Không dùng cùng EntityManager đồng thời trên hai threads.**
+Use two independent EntityManagers/transactions; coordinate with `CountDownLatch`/Barrier in multi-threaded tests or control operation ordering in integration tests. **Never use the same `EntityManager` concurrently across two threads.**
 
-### 19.6. Test stale child graph
+### 19.6. Testing stale child graphs
 
-Tạo Article có ArticleSection versioned:
-1. A load article+sections rồi detached;
-2. B đổi một section và commit;
-3. A đổi cùng section trên bản detached;
-4. Merge root có CascadeType.MERGE;
-5. Assert conflict ở child hoặc transaction bị rollback theo provider;
-6. Kiểm tra bản B không bị ghi đè.
+Create an `Article` with versioned `ArticleSection`s:
+1. A loads article+sections and detaches;
+2. B edits a section to `version=5` and commits;
+3. A edits the same section on the detached copy;
+4. Merge root with `CascadeType.MERGE`;
+5. Assert child conflict or transaction rollback per provider;
+6. Verify B's edit is not overwritten.
 
-Test với mapping và cascade đúng mục đích, không giả định root version luôn tăng do child edit.
+Test with purposeful mappings and cascades rather than assuming root version always increments on child edits.
 
-### 19.7. Test thất bại mà transaction vẫn rollback toàn bộ
+### 19.7. Testing that failure still rolls back the entire transaction
 
-Trong một transaction A:
-- Update Article#1;
-- Merge stale Article#2;
-- Flush có lỗi;
-- Rollback.
+In transaction A:
+- Update `Article#1`;
+- Merge stale `Article#2`;
+- Flush fails;
+- Roll back.
 
-Sau đó transaction kiểm tra mới phải thấy Article#1 chưa giữ update của A nếu cả hai cùng transaction. Test này xác nhận atomicity, không chỉ exception.
+Then a fresh verification transaction must see `Article#1` without A's update if both belonged to the same transaction. This test verifies atomicity, not just the exception.
 
-### 19.8. Test bulk SQL không tăng version
+### 19.8. Testing bulk SQL without version increment
 
-Tạo Article V, thực hiện một bulk UPDATE title mà không tăng version, rồi đọc DB. Kiểm tra version còn V theo câu DML này. Thử stale snapshot merge và quan sát nguy cơ. Sau đó thay bulk UPDATE bằng CAS tăng version và xác nhận xung đột được phát hiện.
+Create Article `V`, run a bulk UPDATE on title without bumping version, and read the DB. Verify version stays `V` from that DML. Try merging a stale snapshot and observe the risk. Then replace the bulk UPDATE with a version-incrementing CAS and verify conflicts are detected.
 
-Đây là test quan trọng để chứng minh **khoảng trống của những writer không tuân thủ @Version**, không phải để khuyên bỏ qua version.
+This is a crucial test demonstrating **the gap left by non-`@Version`-compliant writers**, not advice to skip versioning.
 
-### 19.9. Test không được dựa vào cùng persistence context
+### 19.9. Tests must not rely on the same persistence context
 
-Nếu A/B cùng dùng một EntityManager, identity map có thể trả một Java instance. Khi đó test không mô phỏng hai snapshots độc lập. Cần tối thiểu hai contexts/transactions và context mới để verify committed DB state.
+If A and B share one `EntityManager`, the identity map may return the same Java instance. The test then fails to simulate two independent snapshots. Use at least two contexts/transactions and a fresh context to verify committed DB state.
 
-### 19.10. Test trên database đúng loại
+### 19.10. Test on the right database type
 
-Một số provider/DB khác nhau về flush timing, JDBC exceptions, transaction isolation và mapping version. Test có thể chạy với H2 để học ý tưởng, nhưng nên xác minh các luồng concurrency quan trọng trên DB/driver giống production.
+Providers and DBs vary in flush timing, JDBC exceptions, transaction isolation, and version mappings. You can run H2 to learn the concepts, yet verify critical concurrency flows on production-like DBs/drivers.
 
-## 20. Troubleshooting: từ exception tới nguyên nhân
+## 20. Troubleshooting: from symptom to cause
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Handling |
 |---|---|---|
-| OptimisticLockException ngay tại merge | Detached source stale | Rollback, reload current version |
-| Lỗi chỉ xuất hiện ở flush/commit | SQL version check bị trì hoãn | Handle ở transaction boundary |
-| HTTP trả 500 không rõ | Chưa map optimistic exception | 409/412 và conflict payload |
-| saveAndFlush thành công nhưng commit lỗi | Flush không phải commit | Không báo success trước commit |
-| Sau merge detached vẫn version cũ | Source không tự managed | Dùng managed result/current version |
-| Sau merge sửa detached không lưu | Detached không dirty checking | Sửa managed result |
-| Merge ghi đè title vừa sửa | Managed target nhận state từ detached | Tránh merge stale state vào cùng context |
-| DTO thiếu body làm mất body | Dựng partial entity rồi merge | Load managed + patch fields rõ |
-| Version client không được kiểm tra | Server load mới nhất rồi overwrite | ExpectedVersion/If-Match precondition |
-| Xung đột dù sửa field khác nhau | Lock cấp row, không theo diff | Giải quyết ba chiều nếu cần |
-| @Version không phát hiện native update | Writer không tăng version | Thống nhất tất cả write paths |
-| Bulk JPQL sửa nhưng version không đổi | Bulk bypass ORM optimistic behavior | CAS/manual version hoặc managed update |
-| Merge child gây conflict | Cascade MERGE qua detached child stale | Version/cascade policy rõ |
-| Root version không đổi khi child sửa | Child có lifecycle/version riêng | Xác định aggregate concurrency boundary |
-| Collection bị thay ngoài ý định | Snapshot cũ được merge quá rộng | DTO commands và xử lý membership rõ |
-| Child bị xóa dù client không yêu cầu | OrphanRemoval + collection merge | Không coi absent như empty |
-| Merge row đã bị xóa | Detached identity không còn DB row | Phân loại 404/410/conflict |
-| Optimistic exception bị nuốt | Code catch rồi tiếp tục | Rollback, không trả success |
-| Retry liên tục vẫn conflict | Dùng nguyên detached source stale | Reload + resolve trong transaction mới |
-| Transaction B không thấy data fixture | Setup chưa commit/isolation | Fixture commit rõ |
-| Test A/B cùng Java instance | Dùng cùng EntityManager | Hai contexts độc lập |
-| Cả A và B commit dù muốn conflict | Version không mapping/driver ngoài ORM | Kiểm tra @Version và SQL |
-| User mất draft khi conflict | Frontend xóa input khi HTTP 409 | Giữ local edits và hiển thị diff |
-| HTTP trả current version ngoài quyền | Thiếu authorization | Check policy trước khi tiết lộ |
-| Flush thất bại nhưng phần khác tưởng đã lưu | Nhầm flush với commit | Kiểm tra transaction rollback |
+| `OptimisticLockException` right at `merge` | Stale detached source | Roll back, reload current version |
+| Error appears only at flush/commit | SQL version check deferred | Handle at transaction boundary |
+| Unclear HTTP 500 returned | Optimistic exception not mapped | 409/412 and conflict payload |
+| `saveAndFlush` succeeds, commit fails | Flush is not commit | Never report success before commit |
+| `detached` keeps old version after merge | Source does not become managed | Use managed result / current version |
+| Edits to `detached` after merge are lost | Detached is not dirty-checked | Mutate managed result |
+| Merge overwrites freshly edited title | Managed target receives state from detached | Avoid merging stale state into same context |
+| DTO missing `body` wipes out `body` | Built partial entity then merged | Load managed + patch explicit fields |
+| Client version never checked | Server loads latest then overwrites | `expectedVersion`/`If-Match` precondition |
+| Conflict despite editing different field | Row-level lock, not diff-based | Three-way resolution if needed |
+| `@Version` misses native update | Writer did not increment version | Standardize all write paths |
+| Bulk JPQL updates without changing version | Bulk bypasses ORM optimistic behavior | CAS/manual version or managed update |
+| Merging child triggers conflict | Cascade `MERGE` hits stale detached child | Explicit version/cascade policy |
+| Root version unchanged when child edited | Child has separate lifecycle/version | Define aggregate concurrency boundaries |
+| Collection modified unexpectedly | Overly broad stale snapshot merged | Command DTOs and explicit membership handling |
+| Children deleted without client requesting | `orphanRemoval` + collection merge | Never treat absent as empty |
+| Merging a deleted row | Detached identity has no DB row | Classify 404/410/conflict |
+| Optimistic exception swallowed | Code caught and kept going | Roll back, do not return success |
+| Repeated retries still conflict | Reusing exact stale detached source | Reload + resolve in a new transaction |
+| Transaction B misses fixture data | Setup uncommitted / isolation | Explicitly commit fixture |
+| Tests A/B share same Java instance | Shared `EntityManager` | Two independent contexts |
+| Both A and B commit despite expecting conflict | Missing version mapping / non-ORM driver | Verify `@Version` and SQL |
+| User loses draft on conflict | Frontend clears input on HTTP 409 | Retain local edits and show diff |
+| HTTP returns current version without permission | Missing authorization | Enforce access policy before disclosing |
+| Flush failed, yet another part thought saved | Confused flush with commit | Verify transaction rollback |
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-Các bài tập dựa trên entity **Article** có Long ID, Long @Version, title, body, modifiedAt và entity **ArticleSection** khi cần. Mục tiêu là **đánh giá được xung đột** trước khi viết code lưu dữ liệu, không chỉ ghi nhớ tên exception.
+Exercises build on the **`Article`** entity (`Long` ID, `Long` `@Version`, `title`, `body`, `modifiedAt`) and **`ArticleSection`** where needed. The goal is **evaluating conflicts** before writing persistence code, not merely memorizing exception names.
 
-### Bài 1. Xác định trạng thái entity
+### Exercise 1. Identifying entity state
 
-Một Article được tải bằng EntityManager A. Sau đó A.close() và reference Article được giữ trong biến Java. Hãy cho biết:
-- Article có còn managed không?
-- Sửa title trên reference đó có tạo UPDATE không?
-- Khi một EntityManager B mới muốn lưu sửa đổi, dùng API nào và cần chú ý phiên bản ra sao?
+An `Article` is loaded via `EntityManager` A. Then `A.close()` runs and the `Article` reference is kept in a Java variable. Determine:
+- Is `Article` still managed?
+- Does editing `title` on that reference generate an UPDATE?
+- When a new `EntityManager` B wants to save changes, which API should it use and what must it watch regarding version?
 
-### Bài 2. Phân biệt source với return value
+### Exercise 2. Distinguishing source from return value
 
-Cho:
+Given:
 
 ~~~java
 Article detached = ...;
 Article result = em.merge(detached);
 ~~~
 
-Giải thích:
-- detached và result có chắc cùng reference không?
-- em.contains(detached) và em.contains(result) thường trả gì?
-- Nếu cần sửa tiếp sau merge, nên sửa object nào?
-- Nếu detached.version=V, DB lên V+1 sau commit, detached.version có chắc cũng lên V+1 không?
+Explain:
+- Are `detached` and `result` guaranteed to be the same reference?
+- What do `em.contains(detached)` and `em.contains(result)` normally return?
+- For further edits after merge, which object should you modify?
+- If `detached.version=V` and DB becomes `V+1` after commit, does `detached.version` necessarily become `V+1`?
 
-### Bài 3. Phát hiện stale snapshot
+### Exercise 3. Detecting stale snapshots
 
-Database Article#42 version=8. A đang giữ detached Article#42 version=7. A gọi merge. Lỗi có thể xuất hiện tại những thời điểm nào? Sau optimistic conflict, transaction của A phải xử lý thế nào?
+Database `Article#42` has `version=8`. A holds detached `Article#42` `version=7`. A calls `merge`. At which points can the failure surface? After an optimistic conflict, how must A's transaction proceed?
 
-### Bài 4. Vì sao flush không phải commit?
+### Exercise 4. Why is flush not commit?
 
 Code:
 
@@ -1551,56 +1551,56 @@ em.flush();
 sendEmail("Article saved");
 ~~~
 
-Sau flush, transaction commit thất bại do constraint hoặc concurrency. Hãy phân tích sự không nhất quán giữa email và DB. Đề xuất outbox/after-commit policy.
+After flush, transaction commit fails due to a constraint or concurrency error. Analyze the inconsistency between email and DB. Propose an outbox/after-commit policy.
 
-### Bài 5. Hai field khác nhau vẫn xung đột
+### Exercise 5. Two different fields still conflict
 
-A sửa body, B sửa title cùng từ version=5. B commit version=6. A merge bản 5 và bị từ chối.
+A edits `body`, B edits `title`, both starting from `version=5`. B commits `version=6`. A merges version 5 and is rejected.
 
-Giải thích tại sao @Version không tự nói rằng hai thay đổi có thể kết hợp an toàn. Hãy trình bày base/local/remote và quy tắc merge ba chiều.
+Explain why `@Version` cannot automatically conclude both edits combine safely. Outline base/local/remote and three-way merge rules.
 
-### Bài 6. Thiếu expectedVersion trên REST API
+### Exercise 6. Missing `expectedVersion` in a REST API
 
-Client mở form khi DB version=5. B lưu và tăng lên version=6. Client gửi PATCH chỉ có title, server load managed Article version=6 rồi rename và commit.
+Client opens a form at DB `version=5`. B saves and advances to `version=6`. Client sends PATCH with only `title`; server loads managed `Article` `version=6`, calls `rename`, and commits.
 
-Tại sao @Version có thể **không** phát hiện stale form trong trường hợp này? Hãy thêm expectedVersion hoặc If-Match.
+Why might `@Version` **fail** to detect the stale form here? Add `expectedVersion` or `If-Match`.
 
-### Bài 7. Version check ở Java vẫn có race
+### Exercise 7. Java version checks still have a race
 
-A load current version=6, check client expectedVersion=6 thành công. B commit version=7 trước khi A flush. Hãy chỉ ra cơ chế nào bảo vệ A tại UPDATE và vì sao so sánh version chỉ ở Java không đủ.
+A loads current `version=6` and passes client `expectedVersion=6`. B commits `version=7` before A flushes. Identify which mechanism protects A at UPDATE time and why comparing versions solely in Java is insufficient.
 
-### Bài 8. Version của source detached
+### Exercise 8. Version of the detached source
 
-A merge một Article version=3 thành công, managed version sau commit là 4. A tái sử dụng detached source version=3 trong transaction sau.
+A successfully merges an `Article` at `version=3`; managed version post-commit is 4. A reuses the detached source at `version=3` in a later transaction.
 
-Phân tích kết quả có thể xảy ra. Làm sao thiết kế client state để không gửi token cũ?
+Analyze the possible outcome. How should client state be designed to avoid sending stale tokens?
 
-### Bài 9. DTO partial edit
+### Exercise 9. Partial edit DTO
 
-Request JSON chỉ có title và expectedVersion, không có body. Một developer tạo Article body=null rồi gọi merge. Hãy phân tích rủi ro và viết service load managed entity rồi gọi rename.
+JSON request contains only `title` and `expectedVersion`, omitting `body`. A developer constructs an `Article` with `body=null` and calls `merge`. Analyze the risk and write a service that loads the managed entity and calls `rename`.
 
-### Bài 10. Phân biệt absent, null và empty string
+### Exercise 10. Distinguishing absent, null, and empty string
 
-API PATCH cho phép sửa body. Thiết kế semantics cho ba trường hợp:
-- Body không xuất hiện;
-- Body được gửi null;
-- Body được gửi chuỗi rỗng.
+A PATCH API allows editing `body`. Design semantics for three cases:
+- `body` omitted;
+- `body` sent as `null`;
+- `body` sent as an empty string.
 
-Trình bày DTO/JSON Patch/field-mask thích hợp và cách bảo vệ @Version.
+Present suitable DTO/JSON Patch/field-mask patterns and how `@Version` guards them.
 
-### Bài 11. Version không tăng khi writer ngoài ORM
+### Exercise 11. Version not incremented by a non-ORM writer
 
-Job B chạy:
+Job B executes:
 
 ~~~sql
 UPDATE articles SET body = 'Job body' WHERE id = 42;
 ~~~
 
-mà không tăng version. A giữ detached Article cùng version. Giải thích lost-update risk và sửa câu SQL theo CAS numeric version.
+without incrementing version. A holds a detached `Article` with the same version. Explain the lost-update risk and fix the SQL using numeric-version CAS.
 
-### Bài 12. Bulk JPQL UPDATE một row
+### Exercise 12. Bulk JPQL UPDATE of a single row
 
-Một câu:
+Is:
 
 ~~~java
 update Article a
@@ -1608,11 +1608,11 @@ set a.title = :title
 where a.id = :id
 ~~~
 
-có phải managed entity update chỉ vì WHERE id trỏ tới một row không? Hãy giải thích @Version, callbacks, persistence context staleness và cách thêm version predicate/increment nếu cần.
+a managed entity update merely because `WHERE id` targets a single row? Explain `@Version`, callbacks, persistence context staleness, and how to add version predicates/increments if needed.
 
-### Bài 13. Target managed đã được sửa trước merge
+### Exercise 13. Managed target mutated prior to merge
 
-Trong một transaction:
+Inside one transaction:
 
 ~~~java
 Article managed = em.find(Article.class, id);
@@ -1620,211 +1620,211 @@ managed.rename("Title X", now);
 em.merge(detachedWithSameId);
 ~~~
 
-Nếu detached có title "Old", có rủi ro gì? Vì sao @Version không nhất thiết tự phân xử hai thay đổi trong cùng context?
+If `detached` has title `"Old"`, what is the risk? Why does `@Version` not automatically arbitrate two changes in the same context?
 
-### Bài 14. Transaction rollback toàn bộ
+### Exercise 14. Full transaction rollback
 
-A thay Article#1, sau đó merge stale Article#2 trong cùng transaction; Article#2 gây OptimisticLockException. Có được trả kết quả “Article#1 đã lưu thành công” không? Hãy thiết kế integration test mở transaction mới để xác minh DB.
+A modifies `Article#1`, then merges stale `Article#2` in the same transaction; `Article#2` triggers `OptimisticLockException`. Can you report “`Article#1` saved successfully”? Design an integration test opening a new transaction to verify the DB.
 
-### Bài 15. Spring Data saveAndFlush
+### Exercise 15. Spring Data `saveAndFlush`
 
-Một service gọi:
+A service calls:
 
 ~~~java
 Article saved = repository.saveAndFlush(detached);
 ~~~
 
-và nhận object. Điều đó có bảo đảm commit đã thành công không? Nếu conflict xuất hiện sau khi thân @Transactional method return, exception được xử lý ở tầng nào?
+and gets an object back. Does that guarantee commit succeeded? If a conflict surfaces after the `@Transactional` method body returns, at which layer should the exception be handled?
 
-### Bài 16. JPA exceptions trong Spring
+### Exercise 16. JPA exceptions in Spring
 
-Phân biệt:
-- jakarta.persistence.OptimisticLockException;
-- jakarta.persistence.RollbackException;
-- Spring ObjectOptimisticLockingFailureException;
+Distinguish:
+- `jakarta.persistence.OptimisticLockException`;
+- `jakarta.persistence.RollbackException`;
+- Spring `ObjectOptimisticLockingFailureException`;
 - SQL deadlock/serialization failure.
 
-Vì sao không nên bắt mọi RuntimeException rồi trả một HTTP 409 cố định?
+Why should you not catch every `RuntimeException` and return a fixed HTTP 409?
 
-### Bài 17. ETag và If-Match
+### Exercise 17. `ETag` and `If-Match`
 
-Thiết kế GET Article#42 version=12 với ETag, PATCH gửi If-Match version=12. Nếu DB thành version=13, HTTP status nào thích hợp? Nếu không dùng HTTP preconditions mà dùng DTO expectedVersion, HTTP status nào thường phù hợp?
+Design GET `Article#42` `version=12` with `ETag`, and PATCH sending `If-Match` `version=12`. If the DB reached `version=13`, which HTTP status fits? Without HTTP preconditions, using DTO `expectedVersion`, which HTTP status usually fits?
 
-### Bài 18. Người dùng giữ draft khi conflict
+### Exercise 18. Preserving the user's draft on conflict
 
-A viết bài trong 30 phút, B đã lưu thay đổi khác. A nhấn Save và nhận 409. Hãy thiết kế UI:
-- Giữ local draft;
-- Tải current DB;
-- Hiển thị diff;
-- Cho user chọn phần muốn giữ;
-- Gửi expectedVersion mới;
-- Xử lý tiếp nếu lại có writer thứ ba.
+A writes an article for 30 minutes; B saved another edit. A clicks Save and receives 409. Design the UI:
+- Keep local draft;
+- Fetch current DB version;
+- Display diff;
+- Let user choose what to keep;
+- Send new `expectedVersion`;
+- Handle a potential third writer.
 
-### Bài 19. CascadeType.MERGE trên sections
+### Exercise 19. `CascadeType.MERGE` on sections
 
-Article có 5 Sections. A detached root và children version=4. B sửa Section#3 thành version=5. A merge root kèm cascade MERGE.
+An `Article` has 5 `Sections`. A detaches root and children at `version=4`. B edits `Section#3` to `version=5`. A merges root with cascade `MERGE`.
 
-Xung đột có thể đến từ root hay child? Nếu child có @Version riêng nhưng root không tăng version khi child sửa, cần xem xét gì về aggregate boundary?
+Can the conflict originate from root or child? If the child has its own `@Version` yet the root does not increment when a child is edited, what must be reviewed about aggregate boundaries?
 
-### Bài 20. Collection không được gửi
+### Exercise 20. Omitted collection
 
-Một client chỉ đổi title và không gửi sections. Backend tạo entity có List sections rỗng rồi merge với orphanRemoval=true. Hãy giải thích rủi ro và đề xuất command DTO chỉ đổi title.
+A client only changes `title` and omits `sections`. The backend constructs an entity with an empty `List sections` and merges with `orphanRemoval=true`. Explain the risk and propose a command DTO editing only `title`.
 
-### Bài 21. LAZY chưa fetch khi merge
+### Exercise 21. Unfetched LAZY on merge
 
-Một detached Article có quan hệ sections LAZY chưa được tải. Theo JPA, state LAZY unfetched phải được xử lý thế nào lúc merge? So sánh với sections đã được tải từ lâu hoặc collection bị code clear trước merge.
+A detached `Article` has an unloaded LAZY `sections` relationship. Under JPA, how must unfetched LAZY state be handled during `merge`? Contrast with sections fetched long ago or a collection cleared in code before merge.
 
-### Bài 22. Entity bị xóa
+### Exercise 22. Deleted entity
 
-A tải Article version=10. B xóa Article và commit. A merge detached Article. Có nên tự INSERT lại Article từ source không? Hãy thiết kế API response và quy trình tạo bài mới có ID/version mới nếu cần khôi phục nội dung.
+A loads `Article` `version=10`. B deletes the Article and commits. A merges the detached `Article`. Should `merge` auto-INSERT the Article from source? Design the API response and a new-article creation flow with a new ID/version if content recovery is needed.
 
-### Bài 23. Pessimistic vs optimistic
+### Exercise 23. Pessimistic vs. optimistic
 
-Một màn hình cho phép người dùng sửa bài trong 20 phút. Vì sao PESSIMISTIC_WRITE giữ transaction lâu là rủi ro? Optimistic lock phù hợp hơn thế nào? Trường hợp nào thực sự cần pessimistic lock ngắn hạn?
+A screen lets users edit articles for 20 minutes. Why is holding `PESSIMISTIC_WRITE` in a long transaction risky? How does optimistic locking fit better? When is a short-lived pessimistic lock genuinely needed?
 
-### Bài 24. Viết integration test deterministic
+### Exercise 24. Writing a deterministic integration test
 
-Tạo Article fixture. Dùng:
-1. EntityManager A load version V rồi close.
-2. EntityManager B update và commit V+1.
-3. A sửa detached và merge qua EntityManager C.
-4. Assert OptimisticLockException hoặc wrapper phù hợp tại merge/flush/commit.
-5. Rollback C.
-6. Context D đọc lại DB và assert state của B còn nguyên.
+Create an `Article` fixture. Use:
+1. `EntityManager` A loads version `V` then closes.
+2. `EntityManager` B updates and commits `V+1`.
+3. A modifies detached and merges via `EntityManager` C.
+4. Assert `OptimisticLockException` or appropriate wrapper at merge/flush/commit.
+5. Roll back C.
+6. Context D re-reads the DB and asserts B's state remains intact.
 
-Nêu lý do không dùng cùng EntityManager cho A/B và không hard-code version ban đầu bằng 0.
+Explain why not to share one `EntityManager` for A/B and why not to hardcode initial version to 0.
 
-### Bài 25. Test race sau Java precondition
+### Exercise 25. Testing races after Java precondition
 
-Dùng hai transactions độc lập. A load V và pass expectedVersion. B commit V+1 trước flush của A. Thiết kế test chứng minh JPA @Version vẫn phát hiện lỗi dù Java version comparison của A đã đúng tại thời điểm đọc.
+Use two independent transactions. A loads `V` and passes `expectedVersion`. B commits `V+1` before A flushes. Design a test proving JPA `@Version` still catches the error even though A's Java version check succeeded at read time.
 
-### Bài 26. Version token trên mobile offline
+### Exercise 26. Offline mobile version tokens
 
-Một mobile app sửa Article khi không có mạng. Sau hai ngày, app gửi detached snapshot cũ. Hãy so sánh:
-- Tự gọi merge và xử lý OptimisticLockException;
-- Gửi patch command với expectedVersion và base snapshot;
-- Hòa giải tự động các fields không xung đột;
-- Yêu cầu user review những fields trùng.
+A mobile app edits an `Article` offline. Two days later, the app submits an old detached snapshot. Compare:
+- Calling `merge` and catching `OptimisticLockException`;
+- Sending a patch command with `expectedVersion` and a base snapshot;
+- Auto-reconciling non-conflicting fields;
+- Prompting the user to review overlapping fields.
 
-Lưu ý về retry và không gửi last-write-wins mặc định.
+Note retry considerations and avoiding default last-write-wins.
 
-### Bài 27. Native SQL và transaction boundaries
+### Exercise 27. Native SQL and transaction boundaries
 
-Có một writer ngoài ORM dùng stored procedure để đổi Article.body nhưng không tăng version. Hãy thiết kế contract versioning chung để merge detached từ JPA không bỏ lỡ cập nhật.
+A non-ORM writer uses a stored procedure to update `Article.body` without incrementing version. Design a shared versioning contract so JPA detached merges do not miss updates.
 
-### Bài 28. Test stale section nhưng current root
+### Exercise 28. Testing stale section with current root
 
-A đọc Article root version=8 và Section version=3. B sửa Section thành version=4 mà không tăng root. A muốn sửa Section dựa trên version=3.
+A reads `Article` root `version=8` and `Section` `version=3`. B updates `Section` to `version=4` without bumping root. A tries to edit `Section` based on `version=3`.
 
-Nếu API chỉ so sánh root version=8, điều gì có thể bị bỏ qua? Đề xuất kiểm tra Section.version hoặc quy tắc force-increment root.
+If the API compares only root `version=8`, what gets missed? Propose checking `Section.version` or enforcing root force-increment rules.
 
-### Bài 29. Quyền trước khi báo currentVersion
+### Exercise 29. Authorization before disclosing `currentVersion`
 
-User không có quyền đọc Article#42 nhưng gửi PATCH với expectedVersion cũ. API không nên trả title/currentVersion mới nếu quyền đã bị thu hồi. Hãy thiết kế order của authorization check, missing resource response và optimistic conflict response.
+A user lacking read access to `Article#42` sends PATCH with an old `expectedVersion`. The API must not return the new title/`currentVersion` if access was revoked. Design the ordering of authorization checks, missing-resource responses, and optimistic conflict responses.
 
-### Bài 30. Chọn đường cập nhật cho sáu nghiệp vụ
+### Exercise 30. Choosing update paths for six workflows
 
-Chọn giữa **merge detached / managed update / conditional bulk UPDATE / pessimistic lock / event-driven command**:
+Choose among **merge detached / managed update / conditional bulk UPDATE / pessimistic lock / event-driven command**:
 
-1. Đổi một tiêu đề trong REST API.
-2. Đồng bộ offline Article + Sections đã có version riêng.
-3. Tăng bộ đếm xem bài viết.
-4. Chuyển trạng thái phê duyệt khi còn PENDING.
-5. Đổi nội dung một bản ghi trong transaction ngắn có contention cao.
-6. Một workflow phê duyệt cần audit, transaction và domain events.
+1. Renaming a title in a REST API.
+2. Synchronizing offline `Article` + `Sections` carrying their own versions.
+3. Incrementing an article view counter.
+4. Advancing approval status while still `PENDING`.
+5. Editing a record's content in a short, high-contention transaction.
+6. An approval workflow requiring auditing, transactions, and domain events.
 
-Với mỗi mục, giải thích:
+For each item, explain:
 - Version token;
-- Có cần callbacks/domain methods không;
-- Race khi commit;
-- Cần giữ draft/resolve hay có thể retry;
-- Persistence context có thể stale không.
+- Whether callbacks/domain methods are needed;
+- Races at commit;
+- Whether drafts/resolution are needed or retries are safe;
+- Whether the persistence context can go stale.
 
-## 22. Bảng tra cứu nhanh
+## 22. Quick lookup table
 
-| Mục đích | API / chiến lược |
+| Goal | API / strategy |
 |---|---|
-| Khai báo version | @Version private Long version |
-| Tải managed entity | em.find(Article.class, id) |
-| Đưa managed entity sang detached | em.detach, em.clear hoặc close context |
-| Hợp nhất detached | Article managed = em.merge(detached) |
-| Kiểm tra managed | em.contains(entity) |
-| Đồng bộ SQL sớm | em.flush() (không commit) |
-| Hoàn tất transaction | commit hoặc rollback |
-| Exception optimistic | OptimisticLockException hoặc wrapper |
-| Spring Data lưu entity | repository.save(entity) |
-| Spring Data flush sớm | repository.saveAndFlush(entity) |
-| So sánh version client | expectedVersion == managed.getVersion() |
-| Race sau khi check version | @Version SQL update predicate |
-| Trả HTTP conflict | 409 khi version/domain conflict |
-| Trả lỗi If-Match | 412 khi precondition không thỏa |
-| Bảo vệ REST edit | DTO command + managed update |
-| Muốn tự merge nội dung | Base/local/remote + conflict policy |
-| Merge child graph | CascadeType.MERGE + child @Version nếu cần |
-| Bỏ qua LAZY unfetched lúc merge | Theo semantics JPA |
-| Cập nhật conditional native/JPQL | UPDATE WHERE id AND version + increment |
-| Đọc lại state sau rollback | Transaction và EntityManager mới |
-| Retry sau conflict | Reload + reapply intent + giới hạn |
-| Xóa row cạnh tranh | Xử lý missing resource/conflict |
-| Tối ưu concurrency test | Hai contexts độc lập + commit có thứ tự |
-| Không mất audit khi conflict | Outbox/after commit |
+| Declare version | `@Version private Long version` |
+| Load managed entity | `em.find(Article.class, id)` |
+| Move managed entity to detached | `em.detach`, `em.clear`, or close context |
+| Merge detached entity | `Article managed = em.merge(detached)` |
+| Check if managed | `em.contains(entity)` |
+| Sync SQL early | `em.flush()` (does not commit) |
+| Complete transaction | `commit` or `rollback` |
+| Optimistic exception | `OptimisticLockException` or wrapper |
+| Spring Data save entity | `repository.save(entity)` |
+| Spring Data early flush | `repository.saveAndFlush(entity)` |
+| Compare client version | `expectedVersion == managed.getVersion()` |
+| Race after version check | `@Version` SQL update predicate |
+| Return HTTP conflict | `409` for version/domain conflicts |
+| Return `If-Match` error | `412` when precondition fails |
+| Protect REST edits | Command DTO + managed update |
+| Auto-merge content | Base/local/remote + conflict policy |
+| Merge child graph | `CascadeType.MERGE` + child `@Version` if needed |
+| Ignore unfetched LAZY on merge | Per JPA semantics |
+| Conditional native/JPQL update | `UPDATE WHERE id AND version` + increment |
+| Reload state after rollback | New transaction and `EntityManager` |
+| Retry after conflict | Reload + reapply intent + bound retries |
+| Concurrent row deletion | Handle missing resource / conflict |
+| Solid concurrency tests | Two independent contexts + ordered commits |
+| Preserve audit on conflict | Outbox / after-commit |
 
-### 22.1. Năm điều không nên nhầm
+### 22.1. Five things not to confuse
 
-| Khái niệm A | Không đồng nghĩa với B |
+| Concept A | Does not equal B |
 |---|---|
-| Merge | Reattach chính source object |
-| Flush | Commit |
-| @Version | Tự động hòa giải nội dung |
-| Client expectedVersion check | Thay thế SQL version check khi có race |
-| Source detached snapshot | DTO PATCH chỉ chứa changed fields |
+| `Merge` | Reattaching the source object itself |
+| `Flush` | `Commit` |
+| `@Version` | Automatic content reconciliation |
+| Client `expectedVersion` check | Replacing SQL version checks on races |
+| Detached snapshot source | PATCH DTO containing only changed fields |
 
-## 23. Checklist đánh giá xung đột trước khi merge
+## 23. Pre-merge conflict evaluation checklist
 
-Trước khi cho một detached entity đi qua EntityManager.merge, hãy trả lời:
+Before passing a detached entity through `EntityManager.merge`, verify:
 
-1. **Entity này có @Version không?** Kiểu và mapping version có đúng?
-2. **Detached source có version thật từ lúc đọc không?** Hay được dựng lại sai từ JSON?
-3. **Nguồn dữ liệu đã detached bằng cách nào?** Context nào từng quản lý?
-4. **Có writer khác đã commit phiên bản mới không?** Nếu có phải resolve?
-5. **Biết rằng optimistic conflict có thể xuất hiện ở merge/flush/commit chưa?**
-6. **Catch/exception translation có bao trọn transaction boundary không?**
-7. **Có rollback transaction khi lỗi không?** Không cố ghi tiếp.
-8. **Có hiểu merge trả managed target khác detached source không?**
-9. **Có dùng managed result thay vì sửa detached sau merge không?**
-10. **Có giữ lại version mới sau commit, không tái dùng source cũ không?**
-11. **Có xung đột in-memory với managed target cùng ID không?**
-12. **Có phân biệt full detached snapshot với partial DTO không?**
-13. **Một field không gửi có bị hiểu thành NULL/empty không?**
-14. **Nếu dùng PATCH, đã định nghĩa field-presence semantics chưa?**
-15. **Có cần client expectedVersion/If-Match không?** Tránh stale form.
-16. **Có dựa vào Java check mà quên SQL version check không?**
-17. **Các writer native/bulk/procedure có tăng/check version đúng không?**
-18. **Domain validators và authorization có áp trước lưu không?**
-19. **Có cascade MERGE sang children không?** Child versions có đúng?
-20. **Root version có thật sự bảo vệ những chỉnh sửa child cần bảo vệ không?**
-21. **Collections có orphanRemoval không?** Có rủi ro xóa do snapshot cũ?
-22. **LAZY attributes đã được tải hay chưa?** Không lẫn unfetched với null.
-23. **Mỗi association owning/inverse đã đồng bộ chưa?**
-24. **Nếu row bị xóa, có tránh xem merge như UPSERT không?**
-25. **Response conflict có giữ bản nháp người dùng không?**
-26. **Có tự động merge field-level mà không có base/local/remote không?**
-27. **Retry có mở transaction mới và reload state không?**
-28. **Có giới hạn retry, idempotency và rollback đúng không?**
-29. **Có side effects được phát trước commit không?** Cần outbox/after-commit.
-30. **Có integration tests với hai EntityManagers và DB mục tiêu không?**
-31. **Có test trường hợp update bị xung đột ở commit, không chỉ merge không?**
-32. **Có test external writer không tuân thủ version để phát hiện lỗ hổng không?**
-33. **Có phân loại 404/403/409/412 để không lộ dữ liệu ngoài quyền không?**
-34. **Có hiểu optimistic lock bảo vệ snapshot, không thay business invariants không?**
+1. **Does this entity have `@Version`?** Are the version type and mapping correct?
+2. **Does the detached source carry a real version from read time?** Or was it misconstructed from JSON?
+3. **How did the source become detached?** Which context previously managed it?
+4. **Did another writer commit a newer version?** If so, how must it be resolved?
+5. **Is it understood that optimistic conflicts can occur at merge/flush/commit?**
+6. **Does catch/exception translation cover the full transaction boundary?**
+7. **Does the transaction roll back on error?** Never try to keep writing.
+8. **Is it clear `merge` returns a managed target distinct from the detached source?**
+9. **Do you use the managed result instead of editing `detached` post-merge?**
+10. **Do you retain the new post-commit version rather than reusing the old source?**
+11. **Is there any in-memory conflict with a managed target sharing the same ID?**
+12. **Are full detached snapshots distinguished from partial DTOs?**
+13. **Is an omitted field ever misread as NULL/empty?**
+14. **If using PATCH, are field-presence semantics defined?**
+15. **Are client `expectedVersion`/`If-Match` tokens needed?** Prevents stale forms.
+16. **Did you rely on a Java check while forgetting the SQL version check?**
+17. **Do native/bulk/procedure writers check and increment versions properly?**
+18. **Are domain validators and authorization applied before saving?**
+19. **Does `MERGE` cascade to children?** Are child versions accurate?
+20. **Does the root version actually protect child edits that need guarding?**
+21. **Do collections use `orphanRemoval`?** Is there a risk of deletion from stale snapshots?
+22. **Were LAZY attributes loaded?** Never confuse unfetched with null.
+23. **Are owning/inverse association sides synchronized?**
+24. **If the row was deleted, do you avoid treating `merge` like an UPSERT?**
+25. **Do conflict responses preserve the user's draft?**
+26. **Are you auto-merging field-by-field without base/local/remote?**
+27. **Do retries open a new transaction and reload state?**
+28. **Are retry limits, idempotency, and rollbacks enforced?**
+29. **Are side effects fired before commit?** Use outbox/after-commit.
+30. **Are there integration tests with two `EntityManager`s and the target DB?**
+31. **Are updates tested for conflicts at commit, not only at merge?**
+32. **Are non-version-compliant external writers tested to expose gaps?**
+33. **Are 404/403/409/412 classified so unauthorized data is not leaked?**
+34. **Is it clear optimistic locks protect snapshots, not replace business invariants?**
 
-### 23.1. Cây quyết định thực tế
+### 23.1. Practical decision tree
 
 ~~~text
-Người dùng muốn lưu chỉnh sửa Article
+User wants to save Article edits
               |
               v
-Dữ liệu đến từ entity detached thật hay request DTO?
+Does data come from a real detached entity or a request DTO?
               |
        +------+------+
        |             |
@@ -1833,43 +1833,43 @@ Dữ liệu đến từ entity detached thật hay request DTO?
  snapshot        partial/command
        |             |
        |             +-- Load managed Article
-       |             +-- Validate permission
+       |             +-- Validate permissions
        |             +-- Check expectedVersion
-       |             +-- Apply chỉ changed fields
+       |             +-- Apply only changed fields
        |             +-- Flush / commit
        |
        +-- Verify source ID/version
-       +-- Kiểm soát cascade graph/children
+       +-- Control graph/child cascades
        +-- em.merge(detached)
-       +-- Dùng managed result
+       +-- Use managed result
        +-- Flush / commit
               |
               v
-    Có optimistic conflict?
+    Optimistic conflict?
        |
-       +-- Không → Chỉ xác nhận thành công sau commit
+       +-- No → Confirm success only after commit
        |
-       +-- Có
+       +-- Yes
              |
              +-- Rollback
-             +-- Giữ client draft
-             +-- Mở transaction mới để đọc current
-             +-- Resolve bằng user/domain policy
-             +-- Gửi expectedVersion mới
-             +-- Commit lại nếu version vẫn phù hợp
+             +-- Preserve client draft
+             +-- Open new tx to read current
+             +-- Resolve via user/domain policy
+             +-- Submit new expectedVersion
+             +-- Commit again if version still fits
 ~~~
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Đánh giá xung đột khi hợp nhất entity đã tách** bắt đầu bằng sự thật rằng **detached entity là snapshot của một thời điểm trước đây**, còn database có thể đã thay đổi sau đó. **@Version** giúp JPA phát hiện stale snapshots và ngăn nhiều kiểu lost update, nhưng không tự biết ý định từng field, không sửa dữ liệu nghiệp vụ và không buộc những writer bên ngoài ORM tuân thủ version.
+**Evaluating conflicts when merging detached entities** starts from the reality that **a detached entity is a snapshot from an earlier moment**, whereas the database may have changed since. **`@Version`** helps JPA detect stale snapshots and prevent many lost updates, yet it cannot infer per-field intent, reconcile business data, or force non-ORM writers to obey versioning.
 
-Ba nguyên tắc quan trọng nhất:
+Three most important principles:
 
-1. **Merge không phải reattach source.** Source vẫn detached, managed result mới là đối tượng được theo dõi. Đừng tiếp tục sửa source rồi mong UPDATE.
-2. **Xung đột có thể phát hiện tại merge, flush hoặc commit.** Hãy rollback transaction, phân loại lỗi ở transaction boundary, không trả thành công sớm và không retry cùng source stale.
-3. **Thiết kế API với expectedVersion và changed fields rõ ràng.** Với HTTP forms/partial edits, load managed entity hiện tại, kiểm tra phiên bản từ client rồi gọi domain methods thường an toàn hơn merge một object dựng lại từ JSON.
+1. **Merge does not reattach the source.** The source stays detached; the managed result is what gets tracked. Never keep mutating the source expecting an UPDATE.
+2. **Conflicts can surface at merge, flush, or commit.** Roll back the transaction, classify errors at the transaction boundary, never return success early, and never retry with the same stale source.
+3. **Design APIs with explicit `expectedVersion` and changed fields.** For HTTP forms/partial edits, loading the current managed entity, verifying client version, and invoking domain methods is usually safer than merging a JSON-reconstructed object.
 
-Khi có collections/cascade MERGE, cần xem xét **version của children**, **root aggregate concurrency boundary**, **orphanRemoval** và trạng thái LAZY đã tải/chưa tải. Khi có native SQL, bulk DML, stored procedure hoặc writers khác, phải thống nhất **version checking/increment** ở mọi đường ghi.
+With collections/cascade `MERGE`, examine **child versions**, **root aggregate concurrency boundaries**, **`orphanRemoval`**, and fetched/unfetched LAZY states. With native SQL, bulk DML, stored procedures, or external writers, enforce **version checking/incrementing** uniformly across every write path.
 
 ~~~text
 Detached Article(version=V)
@@ -1879,25 +1879,18 @@ merge(detached) → managed target
         |
         +-- DB current version = V?
         |        |
-        |        +-- Có → Flush UPDATE với version guard
+        |        +-- Yes → Flush UPDATE with version guard
         |        |          |
-        |        |          +-- Commit thành công → version mới
-        |        |          +-- Writer chen vào → conflict
+        |        |          +-- Commit succeeds → new version
+        |        |          +-- Concurrent writer → conflict
         |        |
-        |        +-- Không → conflict
+        |        +-- No → conflict
         |
         v
-Rollback khi conflict
+Rollback on conflict
         |
         v
-Reload + resolve + expectedVersion mới
+Reload + resolve + new expectedVersion
 ~~~
 
-**Mục tiêu cuối cùng không chỉ là “không để exception xảy ra”, mà là không để thay đổi của người này bị âm thầm ghi đè bởi một bản chỉnh sửa đã lỗi thời.** Xác định rõ snapshot, version, changed fields và transaction boundary là nền tảng để xây dựng workflow cập nhật JPA an toàn trong hệ thống có nhiều người dùng.
-
-
-
-
-
-
-
+**The ultimate goal is not merely “preventing exceptions,” but preventing one person's changes from being silently overwritten by a stale edit.** Clarifying snapshots, versions, changed fields, and transaction boundaries is the foundation for safe JPA update workflows in multi-user systems.

@@ -1,267 +1,267 @@
-# OverlayFS, copy-up và ảnh hưởng của thao tác ghi lần đầu
+# OverlayFS, Copy-Up, and the Impact of the First Write Operation
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Container image thường được tạo từ nhiều filesystem layer. Các layer của image được dùng chung giữa nhiều container và thường được giữ ở trạng thái chỉ đọc. Khi tạo container, container engine cần cung cấp một filesystem có thể ghi cho tiến trình ứng dụng mà không sửa nội dung image gốc. Trên Linux, một cách phổ biến để thực hiện việc này là **OverlayFS**.
+Container images are typically built from multiple filesystem layers. Image layers are shared across many containers and are generally kept read-only. When creating a container, the container engine must provide a writable filesystem for the application process without modifying the original image content. On Linux, a common way to accomplish this is **OverlayFS**.
 
-OverlayFS là filesystem dạng hợp nhất (union filesystem) của Linux. Nó ghép một hoặc nhiều thư mục chỉ đọc với một thư mục có thể ghi để tạo ra một góc nhìn filesystem thống nhất. Khi container đọc file từ image, file có thể được lấy trực tiếp từ layer chỉ đọc. Khi container cần sửa một file đang nằm trong layer chỉ đọc, OverlayFS thường thực hiện thao tác **copy-up**: đưa file đó lên lớp ghi trước khi áp dụng thay đổi.
+OverlayFS is a Linux union filesystem. It merges one or more read-only directories with a writable directory to present a unified filesystem view. When a container reads a file from the image, it can read directly from the read-only layer. When a container needs to modify a file located in a read-only layer, OverlayFS typically performs a **copy-up** operation: bringing that file into the writable layer before applying changes.
 
-Cơ chế này giúp image layer có thể được tái sử dụng và giữ nguyên, đồng thời mỗi container có vùng ghi riêng. Tuy nhiên, lần ghi đầu tiên vào một file lớn có thể phát sinh chi phí sao chép đáng kể, dù ứng dụng chỉ thay đổi một phần nhỏ của file. Hiểu OverlayFS và copy-up giúp người học giải thích dung lượng writable layer, độ trễ khi ghi lần đầu, sự khác biệt giữa đọc và ghi, cũng như lựa chọn volume cho dữ liệu cần lưu trữ lâu dài.
+This mechanism allows image layers to remain intact and reusable while giving each container its own writable region. However, the first write to a large file can incur substantial copy overhead, even if the application modifies only a tiny portion of the file. Understanding OverlayFS and copy-up helps learners explain writable layer disk usage, first-write latency, differences between reads and writes, and why volumes should be chosen for persistent data.
 
-Bài học thuộc chương **Cấu trúc image, layers và filesystem của container** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Container Image Structure, Layers, and Filesystems** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả vai trò của lowerdir, upperdir, workdir và merged trong OverlayFS.
-- Giải thích thứ tự tra cứu file và cách OverlayFS hợp nhất thư mục.
-- Mô tả copy-up khi một đối tượng ở lower layer cần thay đổi.
-- Phân biệt copy-up dữ liệu với metadata-only copy-up.
-- Giải thích tác động của lần ghi đầu tiên lên độ trễ, I/O và dung lượng writable layer.
-- Phân biệt file mới, file đã ở upper layer và file chỉ có trong lower layer.
-- Hiểu whiteout và opaque directory khi xóa hoặc che khuất nội dung lower layer.
-- Thực hành quan sát thay đổi filesystem container bằng công cụ của engine.
+- Describe the roles of `lowerdir`, `upperdir`, `workdir`, and `merged` in OverlayFS.
+- Explain file lookup order and how OverlayFS merges directories.
+- Describe copy-up when an object in a lower layer needs modification.
+- Distinguish data copy-up from metadata-only copy-up.
+- Explain the impact of the first write on latency, I/O, and writable layer capacity.
+- Distinguish new files, files already in the upper layer, and files only in lower layers.
+- Understand whiteouts and opaque directories when deleting or hiding lower-layer content.
+- Practice observing container filesystem changes using engine tooling.
 
-## OverlayFS là gì?
+## What Is OverlayFS?
 
-OverlayFS là filesystem của Linux cho phép trình bày nhiều thư mục thành một cây thư mục hợp nhất. Thay vì sao chép toàn bộ nội dung các layer image vào một thư mục mới mỗi khi tạo container, hệ thống có thể ghép các layer chỉ đọc với một vùng ghi riêng.
+OverlayFS is a Linux filesystem that presents multiple directories as a single merged directory tree. Instead of copying all image layer contents into a new directory every time a container is created, the system merges read-only layers with a dedicated writable region.
 
-Trong cách dùng phổ biến của container, các layer image tạo thành các lớp phía dưới (lower layers). Container có một lớp ghi (upper layer) riêng. OverlayFS hiển thị góc nhìn hợp nhất (merged view) cho tiến trình bên trong container.
+In typical container usage, image layers form the lower layers. Each container has a separate upper layer. OverlayFS exposes the merged view to processes inside the container.
 
-Một mount OverlayFS có thể được hình dung như sau:
+An OverlayFS mount can be visualized as follows:
 
-    lowerdir(s)  - các lớp filesystem chỉ đọc
+    lowerdir(s)  - read-only filesystem layers
          |
          +-------------------+
                              |
-    upperdir    - lớp ghi    |
+    upperdir    - writable layer
          |                   v
          +--------------> OverlayFS
-    workdir     - vùng làm việc nội bộ
+    workdir     - internal working area
                              |
                              v
                          merged
-                    filesystem hợp nhất
+                    merged filesystem
                              |
                              v
-                    tiến trình container
+                     container process
 
-Các thành phần chính:
+Key components:
 
-- **lowerdir:** một hoặc nhiều thư mục chứa nội dung phía dưới. Trong container, đây thường là các layer image chỉ đọc. Có thể có nhiều lowerdir được xếp theo thứ tự ưu tiên.
-- **upperdir:** thư mục chứa các thay đổi có thể ghi. Với container, đây thường là writable layer riêng của container.
-- **workdir:** thư mục nội bộ OverlayFS dùng cho các thao tác như chuẩn bị và hoàn tất copy-up. workdir phải nằm trên cùng filesystem với upperdir.
-- **merged:** điểm mount cung cấp cây thư mục hợp nhất cho ứng dụng. Tiến trình container nhìn thấy merged như filesystem của nó.
+- **lowerdir:** one or more directories holding underlying content. In containers, these are usually read-only image layers. Multiple `lowerdir` directories can be stacked in priority order.
+- **upperdir:** directory holding writable changes. For containers, this is typically the container's dedicated writable layer.
+- **workdir:** internal directory used by OverlayFS for operations such as preparing and committing copy-up. `workdir` must lie on the same filesystem as `upperdir`.
+- **merged:** mount point providing the unified directory tree to the application. Container processes see `merged` as their filesystem.
 
-Nếu không có upperdir, OverlayFS có thể được mount ở chế độ chỉ đọc. Trong trường hợp container cần ghi, engine cấu hình upperdir và workdir phù hợp.
+Without an `upperdir`, OverlayFS can be mounted read-only. When a container needs write access, the engine configures an appropriate `upperdir` and `workdir`.
 
-### Thứ tự tra cứu
+### Lookup Order
 
-Khi một đường dẫn được truy cập, OverlayFS ưu tiên nội dung ở upperdir. Nếu đường dẫn không có trong upperdir, hệ thống tìm trong các lowerdir theo thứ tự ưu tiên của chúng.
+When a path is accessed, OverlayFS prioritizes content in `upperdir`. If the path is not found in `upperdir`, the system searches `lowerdir` layers in priority order.
 
-Ví dụ:
+Example:
 
     lowerdir (image layers)
-      /etc/app.conf       phiên bản trong image
-      /usr/bin/app        binary trong image
-      /var/lib/app/       dữ liệu mặc định
+      /etc/app.conf       version from image
+      /usr/bin/app        binary from image
+      /var/lib/app/       default data
 
     upperdir (container writable layer)
-      /etc/app.conf       phiên bản đã chỉnh sửa
-      /tmp/session        file mới do ứng dụng tạo
+      /etc/app.conf       modified version
+      /tmp/session        new file created by application
 
-    merged (góc nhìn trong container)
-      /etc/app.conf       lấy từ upperdir
-      /usr/bin/app        lấy từ lowerdir
-      /var/lib/app/       lấy từ lowerdir
-      /tmp/session        lấy từ upperdir
+    merged (view inside container)
+      /etc/app.conf       served from upperdir
+      /usr/bin/app        served from lowerdir
+      /var/lib/app/       served from lowerdir
+      /tmp/session        served from upperdir
 
-Ứng dụng truy cập merged mà không cần biết file đến từ lớp nào. Nếu cùng một đường dẫn tồn tại ở upperdir và lowerdir, phiên bản ở upperdir được ưu tiên. Nếu chỉ có ở lowerdir, ứng dụng đọc nội dung từ lowerdir cho đến khi có thao tác cần tạo bản ở upperdir.
+The application accesses `merged` without knowing which layer supplies a file. If the same path exists in both `upperdir` and `lowerdir`, the `upperdir` version takes precedence. If it exists only in `lowerdir`, the application reads from `lowerdir` until an operation requires creating a copy in `upperdir`.
 
-### Hợp nhất thư mục
+### Directory Merging
 
-OverlayFS có thể hợp nhất nội dung của các thư mục cùng đường dẫn ở upperdir và lowerdir. Một thư mục xuất hiện trong merged có thể chứa một số entry từ upperdir và các entry khác từ lowerdir.
+OverlayFS can merge contents of directories sharing the same path in `upperdir` and `lowerdir`. A directory appearing in `merged` can include some entries from `upperdir` and others from `lowerdir`.
 
-Ví dụ, nếu lowerdir có:
+For example, if `lowerdir` has:
 
     /etc/app/
       app.conf
       defaults.conf
 
-và upperdir có:
+and `upperdir` has:
 
     /etc/app/
       local.conf
 
-thì merged có thể hiển thị cả app.conf, defaults.conf và local.conf. Việc tạo thư mục tương ứng ở upperdir không có nghĩa toàn bộ cây con ở lowerdir phải được sao chép lên.
+then `merged` can show `app.conf`, `defaults.conf`, and `local.conf`. Creating a matching directory in `upperdir` does not mean its entire subtree from `lowerdir` must be copied up.
 
-Đây là điểm khác biệt quan trọng giữa copy-up của thư mục và copy-up của file. Khi một thư mục lower cần thay đổi metadata hoặc cần tạo entry mới bên dưới, OverlayFS có thể tạo thư mục tương ứng trong upperdir. Các file con vẫn có thể được đọc từ lowerdir cho đến khi chính chúng cần được copy-up.
+This highlights an important difference between directory copy-up and file copy-up. When a lower directory needs metadata updates or a new child entry, OverlayFS can create the corresponding directory in `upperdir`. Child files can still be read from `lowerdir` until those files themselves require copy-up.
 
-## Copy-up là gì?
+## What Is Copy-Up?
 
-**Copy-up** là quá trình OverlayFS tạo một bản sao của đối tượng đang nằm ở lower layer vào upper layer để thao tác thay đổi có thể diễn ra ở lớp ghi. Cơ chế này bảo vệ nội dung layer chỉ đọc và cho phép mỗi container có trạng thái riêng.
+**Copy-up** is the process by which OverlayFS creates a copy of an object from a lower layer in the upper layer so modifications can occur in the writable layer. This protects read-only layer contents and gives each container isolated state.
 
-Với file thông thường, khi thao tác yêu cầu thay đổi file ở lowerdir, OverlayFS thường sao chép file lên upperdir trước. Sau đó, thao tác ghi, truncate, thay đổi quyền hoặc cập nhật metadata được thực hiện trên bản ở upperdir.
+For regular files, when an operation requires modifying a file in `lowerdir`, OverlayFS normally copies the file up to `upperdir` first. Then writes, truncations, permission changes, or metadata updates happen on the `upperdir` copy.
 
-Ví dụ, image có file /etc/app.conf trong lowerdir. Container khởi chạy và chỉ đọc file này. Khi ứng dụng sửa /etc/app.conf, OverlayFS tạo bản ở upperdir rồi áp dụng nội dung mới. Từ thời điểm đó, đường dẫn trong merged trỏ đến bản upperdir.
+For example, an image has `/etc/app.conf` in `lowerdir`. The container starts and only reads the file. When the application edits `/etc/app.conf`, OverlayFS creates a copy in `upperdir` and applies the new content. From that point on, the path in `merged` points to the `upperdir` copy.
 
-Luồng copy-up cơ bản:
+Basic copy-up flow:
 
-    1. Ứng dụng mở file trong merged
+    1. Application opens file in merged
                    |
                    v
-    2. OverlayFS xác định file chỉ có trong lowerdir
+    2. OverlayFS finds file exists only in lowerdir
                    |
                    v
-    3. Thao tác cần thay đổi file
+    3. Operation requires modifying the file
                    |
                    v
-    4. OverlayFS tạo thư mục cha cần thiết ở upperdir
+    4. OverlayFS creates needed parent directories in upperdir
                    |
                    v
-    5. Sao chép file và metadata lên upperdir
+    5. Copies file and metadata to upperdir
                    |
                    v
-    6. Áp dụng thay đổi trên bản upperdir
+    6. Applies changes to the upperdir copy
                    |
                    v
-    7. Các lần truy cập tiếp theo dùng bản upperdir
+    7. Subsequent accesses use the upperdir copy
 
-Copy-up diễn ra trong suốt với ứng dụng. Tiến trình vẫn thao tác trên đường dẫn trong merged; nó không cần gọi một lệnh copy riêng.
+Copy-up is transparent to the application. Processes keep operating on paths in `merged`; they never invoke a separate copy command.
 
-### Khi nào copy-up xảy ra?
+### When Does Copy-Up Occur?
 
-Copy-up có thể được kích hoạt bởi thao tác làm thay đổi dữ liệu hoặc metadata của đối tượng lower. Ví dụ:
+Copy-up can be triggered by operations that alter data or metadata of a lower object. Examples:
 
-- Mở file để ghi và thực hiện thao tác sửa đổi.
-- Ghi dữ liệu vào file.
-- Truncate file.
-- Thay đổi quyền hoặc ownership bằng chmod/chown.
-- Cập nhật một số metadata cần lưu ở lớp ghi.
+- Opening a file for writing and modifying it.
+- Writing data to a file.
+- Truncating a file.
+- Changing permissions or ownership via `chmod`/`chown`.
+- Updating metadata that must be persisted in the writable layer.
 
-Một thao tác chỉ đọc file thường không cần copy-up. Đọc một file lớn từ lowerdir không làm toàn bộ file tự động được sao chép lên upperdir.
+A read-only operation normally does not require copy-up. Reading a large file from `lowerdir` does not automatically copy the entire file to `upperdir`.
 
-Chi tiết thời điểm copy-up có thể phụ thuộc loại thao tác, phiên bản kernel và các tính năng OverlayFS được bật. Với bài thực hành, nên phân biệt thao tác đọc thuần túy với thao tác yêu cầu ghi hoặc cập nhật metadata.
+Exact copy-up timing depends on the operation type, kernel version, and enabled OverlayFS features. For hands-on work, distinguish pure reads from operations requiring writes or metadata updates.
 
-### File mới và file đã có ở upperdir
+### New Files vs. Files Already in upperdir
 
-Không phải mọi lần ghi đều gây copy-up:
+Not every write triggers copy-up:
 
-| Trạng thái trước khi ghi | Hành vi thường gặp |
+| State prior to write | Common behavior |
 |---|---|
-| File chỉ tồn tại ở lowerdir | Copy-up file vào upperdir rồi mới thay đổi |
-| File đã tồn tại ở upperdir | Ghi trực tiếp vào bản upperdir |
-| File chưa tồn tại ở bất kỳ layer nào | Tạo file mới trực tiếp ở upperdir |
-| Thư mục lower cần có entry mới | Tạo thư mục tương ứng ở upperdir; không nhất thiết sao chép toàn bộ nội dung thư mục |
+| File exists only in `lowerdir` | Copies up file to `upperdir`, then applies modification |
+| File already exists in `upperdir` | Writes directly to the `upperdir` copy |
+| File does not exist in any layer | Creates new file directly in `upperdir` |
+| Lower directory needs a new entry | Creates matching directory in `upperdir`; does not necessarily copy entire directory contents |
 
-Vì vậy, một ứng dụng ghi log vào file mới trong /var/log thường không cần copy-up file từ image. Ngược lại, nếu ứng dụng sửa một file cấu hình lớn đã được đóng gói trong image, lần ghi đầu có thể kích hoạt sao chép file đó.
+Thus, an application writing logs to a new file under `/var/log` typically does not copy up files from the image. Conversely, if an application modifies a large configuration file packaged inside the image, the first write can trigger copying that file up.
 
-## Ảnh hưởng của thao tác ghi lần đầu
+## Impact of the First Write Operation
 
-### Chi phí có thể tỷ lệ với kích thước file
+### Cost Can Scale with File Size
 
-Trong chế độ copy-up dữ liệu thông thường, OverlayFS sao chép file lower sang upper trước khi áp dụng thay đổi. Việc ghi một byte ở đầu file 500 MiB có thể khiến hệ thống phải đọc và ghi một lượng dữ liệu gần bằng kích thước file, thay vì chỉ ghi một byte.
+In standard data copy-up mode, OverlayFS copies the lower file to upper before applying changes. Writing a single byte at the beginning of a 500 MiB file can force the system to read and write nearly the entire file size instead of writing just one byte.
 
-Ví dụ:
+Examples:
 
-- File 4 KiB trong lowerdir được sửa lần đầu: chi phí sao chép thường nhỏ.
-- File 100 MiB trong lowerdir được sửa lần đầu: có thể phát sinh lượng đọc/ghi đáng kể.
-- File 2 GiB trong lowerdir được sửa lần đầu: có thể gây độ trễ và tăng dung lượng upperdir rõ rệt, dù thay đổi của ứng dụng rất nhỏ.
+- A 4 KiB file in `lowerdir` edited for the first time: copy overhead is usually small.
+- A 100 MiB file in `lowerdir` edited for the first time: can generate noticeable read/write I/O.
+- A 2 GiB file in `lowerdir` edited for the first time: can cause visible latency and `upperdir` space growth, even though the application's edit is tiny.
 
-Đây là chi phí copy-on-write ở cấp file của OverlayFS trong trường hợp thông thường, không phải cơ chế chỉ sao chép các block đã thay đổi như một số người có thể hình dung.
+This reflects OverlayFS's standard file-level copy-on-write cost, rather than copying only modified blocks as some people might assume.
 
-### Độ trễ ở lần ghi đầu
+### First-Write Latency
 
-Lần ghi đầu tiên có thể chậm hơn các lần sau vì hệ thống phải:
+The first write can be slower than subsequent writes because the system must:
 
-1. Tra cứu nguồn file ở lowerdir.
-2. Tạo các thư mục cha tương ứng trong upperdir nếu cần.
-3. Sao chép dữ liệu và metadata.
-4. Cập nhật các cấu trúc nội bộ của OverlayFS.
-5. Thực hiện thao tác ghi mà ứng dụng yêu cầu.
+1. Locate the source file in `lowerdir`.
+2. Create matching parent directories in `upperdir` if needed.
+3. Copy data and metadata.
+4. Update internal OverlayFS structures.
+5. Perform the write requested by the application.
 
-Sau khi copy-up hoàn tất, file nằm trong upperdir. Những lần ghi tiếp theo thường thao tác trực tiếp trên bản upperdir nên không lặp lại toàn bộ quá trình copy-up cho cùng file đó.
+Once copy-up finishes, the file resides in `upperdir`. Subsequent writes operate directly on the `upperdir` copy and do not repeat the full copy-up process for that same file.
 
-Độ trễ thực tế còn phụ thuộc tốc độ đọc lower filesystem, tốc độ ghi upper filesystem, kích thước file, cache page, tải I/O, loại storage và các tùy chọn OverlayFS.
+Actual latency also depends on lower filesystem read speed, upper filesystem write speed, file size, page cache, I/O load, storage type, and OverlayFS mount options.
 
-### Tăng dung lượng writable layer
+### Writable Layer Space Growth
 
-Copy-up tạo một bản trong upperdir. Vì vậy, writable layer có thể tăng đáng kể sau một thao tác ghi nhỏ vào file lớn.
+Copy-up creates a copy inside `upperdir`. Consequently, the writable layer can grow substantially after a small write to a large file.
 
-Ví dụ, image chứa một file dữ liệu mặc định 700 MiB. Mỗi container tạo từ image có upperdir riêng. Nếu ba container đều sửa file đó, mỗi container có thể phải tạo một bản copy-up riêng trong writable layer của nó. Image layer gốc vẫn được dùng chung và không bị thay đổi.
+For instance, an image holds a 700 MiB default data file. Every container created from the image has its own `upperdir`. If three containers all modify that file, each container may create its own copy-up in its writable layer. The original image layer remains shared and unmodified.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- Dung lượng image có thể nhỏ và dùng chung giữa nhiều container.
-- Dung lượng writable layer có thể tăng khi ứng dụng sửa file thuộc image.
-- Nhiều container sửa cùng một file lớn có thể tạo nhiều bản sao riêng.
-- Xóa container thường làm mất dữ liệu chỉ nằm trong writable layer của container đó.
+- An image can remain compact and shared across many containers.
+- Writable layer size can grow when applications modify files shipped in the image.
+- Multiple containers modifying the same large file can produce multiple independent copies.
+- Removing a container discards data stored solely in that container's writable layer.
 
-### I/O amplification và hiệu năng
+### I/O Amplification and Performance
 
-Nếu ứng dụng thường xuyên sửa các file lớn được đóng gói trong image, chi phí copy-up có thể làm tăng I/O và độ trễ khởi động hoặc xử lý yêu cầu đầu tiên. Tác động rõ hơn với workload có nhiều file lớn, storage chậm hoặc nhiều container cùng thực hiện copy-up.
+If an application routinely modifies large files packaged inside an image, copy-up overhead can increase I/O and delay startup or first-request handling. The impact is more pronounced for workloads with many large files, slow storage, or multiple containers performing copy-up concurrently.
 
-Sau khi file đã ở upperdir, các lần ghi tiếp theo không cần copy-up lại, nhưng vẫn phải thực hiện I/O thông thường của filesystem. Copy-up cũng không đồng nghĩa với việc mọi ghi đều bị chậm; chi phí đặc biệt tập trung ở lần chuyển file từ lower sang upper.
+Once a file is in `upperdir`, subsequent writes avoid repeating copy-up, though they still incur normal filesystem I/O. Copy-up also does not mean all writes are slow; the cost is concentrated on the initial transition of a file from lower to upper.
 
-## Metadata-only copy-up và tính năng metacopy
+## Metadata-Only Copy-Up and the metacopy Feature
 
-OverlayFS có tùy chọn metacopy trên các kernel hỗ trợ. Khi tính năng này được bật, một số thao tác chỉ thay đổi metadata của file lower có thể tạo một bản metadata trong upperdir mà chưa sao chép toàn bộ dữ liệu file.
+OverlayFS offers a `metacopy` option on supported kernels. When enabled, certain operations that modify only metadata of a lower file can create a metadata-only entry in `upperdir` without copying the entire file data yet.
 
-Ví dụ, nếu chỉ thay đổi mode hoặc ownership, metacopy có thể ghi metadata cần thiết vào upperdir và giữ dữ liệu file ở lowerdir. Khi có thao tác cần sửa nội dung file, dữ liệu mới được copy-up theo cơ chế tương ứng.
+For example, when changing only mode or ownership, `metacopy` can record the needed metadata in `upperdir` while leaving file data in `lowerdir`. When an operation later needs to modify file contents, the data is copied up at that time.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Data copy-up:** dữ liệu file cùng metadata được đưa lên upperdir.
-- **Metadata-only copy-up:** metadata được đưa lên upperdir, còn dữ liệu có thể tiếp tục được đọc từ lowerdir cho đến khi cần thay đổi nội dung.
+- **Data copy-up:** both file data and metadata are copied to `upperdir`.
+- **Metadata-only copy-up:** metadata is copied to `upperdir`, while data continues to be read from `lowerdir` until file contents need modification.
 
-Metacopy không phải chế độ mặc định có thể giả định trên mọi hệ thống. Nó phụ thuộc kernel, cấu hình mount và container storage driver. Tính tương thích giữa các phiên bản kernel và cách lưu trữ metadata cũng cần được xem xét khi quản lý image hoặc upperdir.
+`metacopy` is not a default mode you can assume is active everywhere. It depends on the kernel, mount options, and container storage driver. Kernel version compatibility and metadata storage behavior must also be considered when managing images or `upperdir`.
 
-Không nên kết luận rằng bật metacopy sẽ loại bỏ mọi chi phí ghi lần đầu. Nó có thể tránh sao chép dữ liệu khi chỉ thay đổi metadata; khi ứng dụng thực sự sửa nội dung file, việc copy-up dữ liệu vẫn có thể xảy ra.
+Do not conclude that enabling `metacopy` eliminates all first-write costs. It can defer data copying during metadata-only updates; once the application modifies file contents, data copy-up still occurs.
 
-## Xóa file và whiteout
+## Deleting Files and Whiteouts
 
-OverlayFS phải biểu diễn được thao tác xóa file đang nằm ở lowerdir mà không sửa lowerdir. Để làm điều đó, OverlayFS sử dụng **whiteout**.
+OverlayFS must represent deletion of a file in `lowerdir` without altering `lowerdir`. To accomplish this, OverlayFS uses a **whiteout**.
 
-Nếu ứng dụng xóa /etc/app.conf nhưng file chỉ tồn tại ở lowerdir, OverlayFS không thể xóa file gốc. Thay vào đó, nó tạo một whiteout ở upperdir để đánh dấu rằng entry lower tương ứng phải bị che khuất trong merged view.
+If an application deletes `/etc/app.conf` while the file exists only in `lowerdir`, OverlayFS cannot erase the original file. Instead, it creates a whiteout in `upperdir` marking that the matching lower entry must be hidden in the merged view.
 
-Kết quả:
+Result:
 
     lowerdir:
       /etc/app.conf
       /etc/defaults.conf
 
     upperdir:
-      whiteout cho /etc/app.conf
+      whiteout for /etc/app.conf
 
     merged:
       /etc/defaults.conf
 
-Whiteout là metadata nội bộ của OverlayFS, không phải file nội dung thông thường mà ứng dụng nhìn thấy. Cách biểu diễn trên filesystem bên dưới có thể dùng character device đặc biệt hoặc extended attribute tùy cấu hình và định dạng.
+A whiteout is internal OverlayFS metadata, not a regular data file visible to the application. Its underlying filesystem representation may use a special character device or extended attributes depending on configuration and format.
 
-### Opaque directory
+### Opaque Directories
 
-Khi một thư mục ở upperdir được đánh dấu opaque, các entry cùng tên trong lowerdir bị ẩn khỏi merged view. Điều này hữu ích khi cần biểu diễn trạng thái thư mục đã được thay thế mà không phải tạo whiteout riêng cho mọi file con.
+When a directory in `upperdir` is marked opaque, entries with the same path in `lowerdir` are hidden from the merged view. This is useful when representing a replaced directory state without creating individual whiteouts for every child file.
 
-Ví dụ, lowerdir có:
+For example, `lowerdir` contains:
 
     /var/lib/app/
       old.db
       cache/
       state.json
 
-upperdir có thư mục /var/lib/app được đánh dấu opaque và chứa:
+`upperdir` has `/var/lib/app` marked opaque containing:
 
     /var/lib/app/
       new.db
 
-merged có thể chỉ hiển thị new.db trong thư mục đó. Các entry lower như old.db, cache và state.json bị che khuất.
+`merged` shows only `new.db` in that directory. Lower entries such as `old.db`, `cache`, and `state.json` are obscured.
 
-Whiteout và opaque directory là các cơ chế để ghi nhận xóa hoặc che khuất nội dung lower trong một filesystem hợp nhất. Chúng không thay đổi image layer gốc.
+Whiteouts and opaque directories are mechanisms for recording deletions or masking lower contents in a merged filesystem. They do not alter the original image layers.
 
-## OverlayFS trong container image và writable layer
+## OverlayFS in Container Images and Writable Layers
 
-Trong các cấu hình container engine sử dụng OverlayFS, các layer của image được ghép thành lowerdir. Khi container được tạo, engine chuẩn bị upperdir và workdir riêng cho container, sau đó mount merged view để tiến trình sử dụng.
+In container engine configurations using OverlayFS, image layers are stacked as `lowerdir`. When a container is created, the engine prepares a dedicated `upperdir` and `workdir` for that container and mounts the merged view for the process to use.
 
-Mô hình đơn giản:
+Simple model:
 
     Image
     +-------------------------+
@@ -279,158 +279,158 @@ Mô hình đơn giản:
                 v
          Container process
 
-Nhiều container có thể dùng chung các layer image chỉ đọc. Mỗi container có writable layer riêng. Vì thế, thay đổi trong container A không làm thay đổi file mà container B nhìn thấy từ image gốc.
+Multiple containers can share read-only image layers. Each container has its own writable layer. Thus, changes inside container A do not change the files container B sees from the base image.
 
-Không phải mọi container engine hay mọi hệ điều hành đều sử dụng OverlayFS. Engine có thể dùng snapshotter hoặc storage driver khác tùy nền tảng và cấu hình. Khi phân tích hiệu năng hoặc đường dẫn lưu trữ, cần xác định storage driver thực tế của môi trường.
+Not every container engine or operating system uses OverlayFS. Engines may use other snapshotters or storage drivers depending on platform and configuration. When analyzing performance or storage paths, verify the environment's actual storage driver.
 
-### Writable layer không phải nơi lưu dữ liệu lâu dài
+### The Writable Layer Is Not for Durable Data
 
-Writable layer phù hợp cho thay đổi tạm thời trong vòng đời container, chẳng hạn file tạm hoặc một số trạng thái runtime. Nếu dữ liệu cần tồn tại sau khi xóa và tạo lại container, hãy dùng volume hoặc bind mount.
+The writable layer fits temporary changes during a container's lifecycle, such as scratch files or transient runtime state. If data must survive container deletion and recreation, use a volume or bind mount.
 
-Ví dụ:
+Example:
 
-    # Dữ liệu chỉ nằm trong writable layer
+    # Data stays only in the writable layer
     docker run -d --name app-temp nginx:alpine
 
-    # Dữ liệu nằm trong volume được quản lý riêng
+    # Data lives in a separately managed volume
     docker volume create app-data
     docker run -d --name app-persistent -v app-data:/var/lib/app nginx:alpine
 
-Khi container bị xóa, writable layer của container bị loại bỏ theo vòng đời container. Volume có vòng đời riêng và có thể được gắn vào container khác. Bind mount sử dụng thư mục do host quản lý.
+When a container is removed, its writable layer is discarded along with the container's lifecycle. Volumes have independent lifecycles and can be attached to other containers. Bind mounts use host-managed directories.
 
-## Những yếu tố cần lưu ý khi triển khai OverlayFS
+## Key Considerations When Deploying OverlayFS
 
-### Yêu cầu đối với upperdir và workdir
+### Requirements for upperdir and workdir
 
-OverlayFS có các yêu cầu về filesystem bên dưới. Trong cấu hình thông thường, upperdir và workdir phải nằm trên cùng filesystem. Filesystem được dùng làm upper cần hỗ trợ các thuộc tính mà OverlayFS yêu cầu, bao gồm extended attributes và các đặc điểm directory entry phù hợp với kernel.
+OverlayFS imposes requirements on the underlying filesystem. In standard configurations, `upperdir` and `workdir` must reside on the same filesystem. The filesystem hosting upper must support features OverlayFS expects, including extended attributes and kernel-compatible directory entry characteristics.
 
-Nếu cấu hình storage không đáp ứng yêu cầu, mount OverlayFS có thể thất bại hoặc một số tính năng không hoạt động như mong đợi. Không nên đặt upperdir trên một filesystem chỉ vì nó có thể lưu file thông thường; hãy kiểm tra tài liệu kernel và yêu cầu của container engine.
+If storage configuration fails these requirements, OverlayFS mounts may fail or certain features may misbehave. Do not place `upperdir` on a filesystem merely because it can store ordinary files; consult kernel documentation and container engine requirements.
 
-### Quyền sở hữu và extended attributes
+### Ownership and Extended Attributes
 
-Copy-up cần bảo toàn các metadata liên quan như mode, ownership, timestamps và extended attributes trong phạm vi được hỗ trợ. Các thuộc tính nội bộ của OverlayFS cũng được dùng để đánh dấu whiteout, opaque directory hoặc trạng thái metacopy.
+Copy-up must preserve relevant metadata such as mode, ownership, timestamps, and extended attributes within supported limits. Internal OverlayFS attributes are also used to mark whiteouts, opaque directories, or `metacopy` states.
 
-Quyền sở hữu file trong container còn liên quan đến user namespace và cách engine ánh xạ UID/GID. Nếu file trong upperdir hiển thị với UID khác trên host, điều đó có thể là kết quả của user namespace mapping, không nhất thiết là lỗi copy-up.
+File ownership inside a container also relates to user namespaces and how the engine maps UID/GID values. If a file in `upperdir` shows a different UID on the host, that may result from user namespace mapping rather than a copy-up bug.
 
-### Nhiều lower layers
+### Multiple Lower Layers
 
-Image có thể có nhiều lower layers. OverlayFS ghép chúng theo thứ tự ưu tiên; các entry ở lớp trên che khuất entry cùng đường dẫn ở lớp dưới. Số lượng lowerdir được hỗ trợ và cách engine nhóm layer phụ thuộc kernel cùng storage driver.
+An image can have many lower layers. OverlayFS stacks them in priority order; entries in higher layers obscure matching paths in lower layers. The maximum supported number of `lowerdir` entries and how layers are grouped depend on the kernel and storage driver.
 
-Việc thêm quá nhiều layer hoặc dùng layer không hợp lý có thể làm tăng chi phí quản lý metadata và độ phức tạp khi tra cứu. Build image nên sắp xếp các bước hợp lý, loại bỏ file không cần thiết và tránh tạo ra các layer chứa dữ liệu tạm lớn.
+Adding excessive layers or poorly structured layers can increase metadata management overhead and lookup complexity. Image builds should order steps cleanly, discard unnecessary files, and avoid creating layers containing large temporary data.
 
-### Các tùy chọn nâng cao
+### Advanced Options
 
-OverlayFS có một số mount option ảnh hưởng cách xử lý dữ liệu và metadata, ví dụ:
+OverlayFS provides mount options that affect data and metadata handling, such as:
 
-- **metacopy:** hỗ trợ metadata-only copy-up trong những trường hợp phù hợp.
-- **redirect_dir:** hỗ trợ cách biểu diễn một số thao tác rename directory.
-- **index:** hỗ trợ nhận diện và quản lý một số quan hệ file/hard link giữa các layer.
-- **xino:** hỗ trợ xử lý inode number trong filesystem hợp nhất.
-- **volatile:** thay đổi một số bảo đảm về đồng bộ dữ liệu, chỉ phù hợp với tình huống được thiết kế rõ ràng.
+- **metacopy:** enables metadata-only copy-up in supported cases.
+- **redirect_dir:** supports representations for certain directory rename operations.
+- **index:** supports tracking and managing certain file/hard-link relationships across layers.
+- **xino:** handles inode numbers consistently across the merged filesystem.
+- **volatile:** relaxes certain data synchronization guarantees, suitable only for explicitly designed scenarios.
 
-Đây là các tính năng cấp kernel. Container engine có thể bật hoặc cấu hình chúng tùy phiên bản và chính sách storage. Không nên tự thay đổi mount option của storage đang chứa container hoạt động khi chưa hiểu yêu cầu tương thích và hậu quả dữ liệu.
+These are kernel-level features. Container engines may enable or configure them depending on version and storage policy. Never alter storage mount options for hosts running active containers without understanding compatibility requirements and data consequences.
 
-## Thực hành quan sát copy-up
+## Hands-On Practice: Observing Copy-Up
 
-Bài thực hành dưới đây tạo một image chứa file lớn trong layer chỉ đọc, sau đó chạy hai container: một container chỉ đọc file, container còn lại sửa một byte. Mục tiêu là quan sát thay đổi của writable layer.
+The following lab creates an image containing a large file in a read-only layer, then runs two containers: one that only reads the file, and one that modifies a single byte. The goal is to observe changes in the writable layer.
 
-### Bước 1: Tạo image có file dữ liệu lớn
+### Step 1: Create an Image with a Large Data File
 
-Tạo Dockerfile:
+Create a Dockerfile:
 
     FROM alpine:3.20
     RUN dd if=/dev/zero of=/large.bin bs=1M count=128
     CMD ["sh", "-c", "sleep 3600"]
 
-Build image:
+Build the image:
 
     docker build -t overlay-lab:local .
 
-File /large.bin được tạo trong quá trình build nên nằm trong image layer. Khi container chạy từ image này, file ban đầu được lấy từ lowerdir.
+`/large.bin` is created during the build and thus resides in an image layer. When a container runs from this image, the file initially comes from `lowerdir`.
 
-### Bước 2: Chạy container chỉ đọc
+### Step 2: Run a Read-Only Workload Container
 
     docker run -d --name overlay-read overlay-lab:local
     docker exec overlay-read sh -c 'dd if=/large.bin of=/dev/null bs=1M'
     docker diff overlay-read
 
-Lệnh dd đọc toàn bộ file nhưng không thay đổi nội dung. Trong điều kiện không có tiến trình khác ghi vào filesystem, file /large.bin không cần copy-up chỉ vì thao tác đọc.
+The `dd` command reads the entire file without altering its contents. Assuming no other process writes to the filesystem, `/large.bin` does not require copy-up simply from being read.
 
-Xóa container thử nghiệm:
+Remove the test container:
 
     docker rm -f overlay-read
 
-### Bước 3: Chạy container và ghi lần đầu
+### Step 3: Run a Container and Perform a First Write
 
     docker run -d --name overlay-write overlay-lab:local
     docker exec overlay-write sh -c 'printf X | dd of=/large.bin bs=1 seek=0 conv=notrunc'
     docker diff overlay-write
 
-Lệnh dd ghi một byte ở đầu file và giữ nguyên phần còn lại. Khi file ban đầu chỉ có trong lowerdir, thao tác sửa nội dung thường kích hoạt copy-up sang upperdir trước khi thay đổi byte đó. Kết quả docker diff có thể hiển thị /large.bin là file đã thay đổi.
+The `dd` command writes one byte at the start of the file while leaving the rest untouched. Because the file initially exists only in `lowerdir`, modifying its content normally triggers copy-up to `upperdir` before updating that byte. `docker diff` will show `/large.bin` as a changed file.
 
-Dọn dẹp:
+Clean up:
 
     docker rm -f overlay-write
 
-### Bước 4: Quan sát và diễn giải
+### Step 4: Observe and Interpret
 
-So sánh hai trường hợp:
+Compare the two cases:
 
-| Thao tác | Kết quả dự kiến |
+| Operation | Expected result |
 |---|---|
-| Đọc /large.bin trong container overlay-read | Không cần copy-up chỉ do đọc; file vẫn lấy từ lowerdir |
-| Ghi một byte vào /large.bin trong container overlay-write | Copy-up file từ lowerdir sang upperdir theo chế độ thông thường, sau đó sửa byte |
-| Tạo file mới trong /tmp | File được tạo trực tiếp trong upperdir |
-| Ghi lại file đã được copy-up | Ghi trực tiếp vào upperdir, không copy-up toàn bộ file thêm lần nữa |
+| Reading `/large.bin` in container `overlay-read` | No copy-up needed for read-only access; file continues being served from `lowerdir` |
+| Writing one byte to `/large.bin` in container `overlay-write` | File is copied up from `lowerdir` to `upperdir` in standard mode, then the byte is updated |
+| Creating a new file in `/tmp` | File is created directly in `upperdir` |
+| Writing again to a copied-up file | Writes directly to `upperdir` without repeating full-file copy-up |
 
-Có thể dùng docker diff để quan sát thay đổi filesystem ở mức container. Lệnh này không đo chính xác số byte copy-up hay thời gian I/O, nhưng giúp xác nhận đường dẫn đã thay đổi.
+You can use `docker diff` to observe container-level filesystem changes. While it does not measure exact copied-up bytes or I/O duration, it confirms which paths were modified.
 
-Nếu dùng Podman, có thể thực hiện tương tự bằng podman run, podman exec và podman diff. Kết quả phụ thuộc storage driver mà Podman đang sử dụng.
+If using Podman, perform the equivalent steps with `podman run`, `podman exec`, and `podman diff`. Results depend on the storage driver configured for Podman.
 
-### Bước 5: Đo tác động hiệu năng
+### Step 5: Measuring Performance Impact
 
-Để quan sát chi phí lần ghi đầu, chạy thử nhiều lần trên cùng loại storage và so sánh:
+To observe first-write overhead, run repeated tests on the same storage type and compare:
 
-- Thời gian đọc file lớn mà không ghi.
-- Thời gian ghi lần đầu vào file chỉ có trong lowerdir.
-- Thời gian ghi tiếp vào file đã ở upperdir.
-- Dung lượng writable layer trước và sau copy-up.
+- Time to read a large file without writing.
+- Time for the first write to a file residing only in `lowerdir`.
+- Time for subsequent writes to a file already in `upperdir`.
+- Writable layer size before and after copy-up.
 
-Cần dùng các container mới từ cùng image để so sánh công bằng. Nếu thử ghi lần thứ hai trên cùng container, file có thể đã được copy-up nên kết quả không còn đại diện cho lần ghi đầu.
+Use fresh containers from the same image for fair comparisons. Testing a second write inside the same container targets a file that has already been copied up, so results will no longer represent a first write.
 
-Kết quả đo phụ thuộc cache của kernel, tốc độ storage, kích thước file, tải hệ thống và tùy chọn OverlayFS. Không nên dùng một lần đo duy nhất để kết luận hiệu năng của mọi môi trường.
+Measured results depend on kernel page cache, storage speed, file size, system load, and OverlayFS options. Never generalize performance across every environment from a single measurement.
 
-## Cách giảm chi phí copy-up trong ứng dụng container
+## Reducing Copy-Up Overhead in Containerized Applications
 
-Có thể hạn chế tác động của copy-up bằng cách thiết kế image và nơi lưu dữ liệu phù hợp:
+You can limit copy-up impact through thoughtful image design and data placement:
 
-1. **Không sửa file lớn đã đóng gói trong image nếu không cần.** Nếu ứng dụng cần cập nhật file dữ liệu, hãy đặt file đó trong volume hoặc bind mount.
-2. **Tách cấu hình có thể thay đổi khỏi image.** Dùng biến môi trường, file cấu hình mount hoặc secret/config mechanism phù hợp.
-3. **Đặt dữ liệu ghi thường xuyên vào volume.** Database, upload, log và cache có vòng đời riêng nên được thiết kế với storage phù hợp.
-4. **Tạo file mới trong thư mục ghi thay vì sửa file mẫu lớn.** Nếu ứng dụng cần dữ liệu ban đầu, có thể dùng file mẫu trong image rồi tạo dữ liệu runtime ở volume, tùy yêu cầu ứng dụng.
-5. **Giữ image layer gọn.** Không đóng gói cache build, log, file tạm hoặc dữ liệu runtime lớn vào image phát hành.
-6. **Đánh giá workload có nhiều file lớn.** Đo copy-up và I/O trên storage thực tế trước khi tối ưu cấu hình.
+1. **Avoid modifying large files packaged inside images unless necessary.** If the application needs to update data files, place them in a volume or bind mount.
+2. **Separate mutable configuration from the image.** Use environment variables, mounted config files, or appropriate config/secret mechanisms.
+3. **Place frequently written data on volumes.** Databases, uploads, logs, and caches have separate lifecycles and belong on dedicated storage.
+4. **Create new files in writable directories instead of editing large template files.** If initial seed data is needed, keep templates in the image and initialize runtime data inside a volume as appropriate.
+5. **Keep image layers lean.** Do not bundle build caches, logs, temp files, or large runtime datasets into release images.
+6. **Evaluate workloads with large files.** Measure copy-up and I/O on real storage before tuning options.
 
-Không phải lúc nào cũng cần tránh copy-up. Đối với file cấu hình nhỏ hoặc file trạng thái tạm, chi phí thường không đáng kể. Điều quan trọng là nhận diện những file lớn, được sửa ngay sau khi container khởi chạy hoặc được nhiều container sửa độc lập.
+Copy-up does not always need to be avoided. For small config files or transient state files, the cost is typically negligible. What matters is identifying large files that get modified right at container startup or independently modified by many containers.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| OverlayFS sao chép toàn bộ image khi tạo container | OverlayFS hợp nhất lower layers với upper layer; không cần sao chép toàn bộ nội dung image |
-| Mỗi lần ghi đều copy-up lại file | Copy-up thường diễn ra khi đối tượng lower cần thay đổi; sau khi ở upperdir, các lần ghi sau dùng bản upper |
-| Ghi một byte chỉ sao chép một byte | Trong chế độ data copy-up thông thường, file lower có thể được sao chép toàn bộ trước khi sửa |
-| Đọc file lower cũng gây copy-up | Đọc thuần túy thường không cần copy-up |
-| Sửa file trong container làm thay đổi image | Thay đổi được ghi vào upperdir của container; lower image layer vẫn chỉ đọc |
-| Xóa file lower sẽ xóa dữ liệu image | OverlayFS ghi whiteout để che file lower trong merged view |
-| Tạo thư mục upper đồng nghĩa sao chép toàn bộ cây thư mục lower | Thư mục có thể được hợp nhất; các file con chỉ copy-up khi cần |
-| Writable layer là nơi lưu dữ liệu lâu dài | Writable layer gắn với vòng đời container; dữ liệu cần tồn tại nên đặt trong volume hoặc bind mount |
-| metacopy loại bỏ mọi chi phí copy-up | metacopy có thể trì hoãn data copy khi chỉ đổi metadata; sửa nội dung vẫn có thể cần copy-up dữ liệu |
+| OverlayFS copies the entire image when creating a container | OverlayFS merges lower layers with an upper layer; full image copying is unnecessary |
+| Every write copies the file up again | Copy-up occurs when a lower object needs modification; once in `upperdir`, later writes use the upper copy |
+| Writing one byte copies only one byte | In standard data copy-up mode, the entire lower file can be copied before modification |
+| Reading a lower file also triggers copy-up | Pure reads normally do not require copy-up |
+| Editing a file in a container changes the image | Changes go to the container's `upperdir`; lower image layers stay read-only |
+| Deleting a lower file deletes image data | OverlayFS writes a whiteout to hide the lower file in the merged view |
+| Creating an upper directory copies the entire lower subtree | Directories can merge; child files are copied up only when needed |
+| The writable layer is for long-term data storage | The writable layer follows the container lifecycle; persistent data belongs in volumes or bind mounts |
+| `metacopy` eliminates all copy-up costs | `metacopy` can defer data copying on metadata-only changes; editing content still triggers data copy-up |
 
-## Ghi nhớ
+## Key Takeaways
 
-OverlayFS ghép các lowerdir chỉ đọc với upperdir có thể ghi, sử dụng workdir cho thao tác nội bộ và cung cấp merged view cho tiến trình. Trong container, image layers thường là lowerdir và writable layer riêng của container là upperdir.
+OverlayFS merges read-only `lowerdir` layers with a writable `upperdir`, uses `workdir` for internal operations, and presents a `merged` view to processes. In containers, image layers typically serve as `lowerdir` while the container's dedicated writable layer acts as `upperdir`.
 
-Khi file chỉ tồn tại trong lowerdir cần được sửa, OverlayFS thường copy-up file lên upperdir rồi áp dụng thay đổi. Vì vậy, lần ghi đầu tiên vào file lớn có thể gây độ trễ, I/O và tăng dung lượng writable layer tương ứng với kích thước file. Những lần ghi sau dùng bản upperdir nên không lặp lại copy-up. Thao tác chỉ đọc không tự gây copy-up; file mới được tạo trực tiếp ở upperdir. Whiteout và opaque directory giúp biểu diễn xóa hoặc che khuất nội dung lower mà không sửa image layer gốc.
+When a file existing only in `lowerdir` needs modification, OverlayFS normally copies the file up to `upperdir` before applying edits. Consequently, the first write to a large file can cause latency, I/O, and writable layer growth proportional to the file's size. Subsequent writes target the `upperdir` copy and do not repeat copy-up. Read-only operations do not trigger copy-up; new files are created directly in `upperdir`. Whiteouts and opaque directories represent deletions or hide lower contents without modifying original image layers.
 
-Để giảm chi phí và bảo toàn dữ liệu, hãy đưa dữ liệu thay đổi thường xuyên vào volume hoặc bind mount, giữ image layer chỉ đọc và quan sát storage driver thực tế của engine. Khi phân tích hiệu năng, luôn phân biệt lần ghi đầu vào file lower với các lần ghi tiếp theo trên file đã ở upperdir.
+To minimize overhead and protect data, store frequently updated data in volumes or bind mounts, keep image layers read-only, and inspect your engine's actual storage driver. When analyzing performance, always distinguish a first write to a lower-layer file from subsequent writes to a file already residing in `upperdir`.

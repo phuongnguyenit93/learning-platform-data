@@ -1,51 +1,51 @@
-# Lựa chọn JSON, XML, dữ liệu nhị phân hoặc văn bản theo nhu cầu
+# Choosing JSON, XML, Binary Data, or Plain Text Based on Needs
 
-Trong một API, **định dạng dữ liệu trao đổi** là một phần của hợp đồng giữa hệ thống cung cấp dịch vụ và hệ thống sử dụng dịch vụ. Hai bên có thể thống nhất đúng URI và phương thức HTTP nhưng vẫn không tích hợp được nếu không hiểu cùng một cấu trúc dữ liệu, mã hóa, ý nghĩa trường hoặc quy tắc xử lý phiên bản.
+In an API, the **data exchange format** is part of the contract between the service provider and the service consumer. Both sides can agree on the exact URI and HTTP method and still fail to integrate if they do not share the same understanding of the data structure, encoding, field meanings, or versioning rules.
 
-Bài học thuộc chương **Biểu diễn dữ liệu và hợp đồng schema** của module `INTEGRATION_API_FUNDAMENTALS`. Trong nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, mục tiêu là biết **khi nào chọn JSON, XML, định dạng nhị phân hoặc văn bản**, hiểu đánh đổi về tương thích, bảo mật, độ tin cậy, hiệu năng, và ghi rõ quyết định đó trong hợp đồng API.
+This lesson belongs to the chapter **Data Representations and Schema Contracts** in the `INTEGRATION_API_FUNDAMENTALS` module. Within the foundation of designing APIs as communication contracts between systems, the goal is to know **when to choose JSON, XML, binary formats, or text**, understand trade-offs in compatibility, security, reliability, and performance, and document those decisions clearly in the API contract.
 
-## 1. Phân biệt nhu cầu trao đổi với định dạng truyền tải
+## 1. Distinguishing Exchange Needs from Transport Format
 
-Trước khi chọn định dạng, cần trả lời: **API đang trao đổi loại thông tin nào và với ai?**
+Before choosing a format, answer: **what kind of information is the API exchanging and with whom?**
 
-- **Dữ liệu nghiệp vụ có cấu trúc:** đơn hàng, tài khoản, trạng thái thanh toán, kết quả tra cứu.
-- **Tài liệu có cấu trúc và nội dung hỗn hợp:** hóa đơn điện tử theo chuẩn ngành, thông điệp doanh nghiệp đã có hợp đồng XML, tài liệu chứa văn bản xen thẻ định dạng.
-- **Sự kiện hoặc số liệu có tần suất lớn:** telemetry, luồng sự kiện giữa dịch vụ, dữ liệu cảm biến.
-- **Dữ liệu dạng bảng:** tệp danh sách sản phẩm, báo cáo giao dịch, lô dữ liệu xuất cho hệ thống phân tích.
-- **Tệp nguyên bản:** ảnh, PDF, video, tệp nén, bản sao lưu; bản thân các byte của tệp là nội dung cần chuyển.
+- **Structured business data:** orders, accounts, payment statuses, lookup results.
+- **Structured documents and mixed content:** industry-standard e-invoices, enterprise messages with existing XML contracts, documents containing text interleaved with formatting tags.
+- **High-frequency events or metrics:** telemetry, inter-service event streams, sensor data.
+- **Tabular data:** product list files, transaction reports, batch data exports for analytics systems.
+- **Raw binary files:** images, PDFs, videos, compressed archives, backups; the file bytes themselves are the content to transfer.
 
-Không có định dạng “tốt nhất” cho tất cả các trường hợp. Cùng một hệ thống có thể dùng JSON cho API công khai, XML với đối tác theo chuẩn cũ, Protobuf cho luồng nội bộ nhiều thông điệp, và CSV cho xuất báo cáo.
+There is no "best" format for every scenario. The same system might use JSON for public APIs, XML for partners on legacy standards, Protobuf for high-volume internal streams, and CSV for report exports.
 
-### Ba lớp quyết định khác nhau
+### Three Different Decision Layers
 
-| Lớp | Quyết định | Ví dụ |
+| Layer | Decision | Example |
 |---|---|---|
-| **Ngữ nghĩa dữ liệu** | Những trường nào, giá trị gì, đơn vị nào, có thể thiếu trường không? | `totalAmount` là số tiền nguyên theo VND |
-| **Định dạng biểu diễn** | Cấu trúc và cách mã hóa dữ liệu | JSON, XML, Protobuf, CSV |
-| **Giao thức truyền tải** | Gửi, nhận, xác thực, nén, xử lý lỗi và luồng dữ liệu thế nào? | HTTP với `Content-Type`, `Accept`, mã trạng thái và TLS |
+| **Data semantics** | Which fields, which values, which units, can fields be omitted? | `totalAmount` is an integer monetary amount in VND |
+| **Representation format** | Structure and data encoding | JSON, XML, Protobuf, CSV |
+| **Transport protocol** | How data is sent, received, authenticated, compressed, error-handled, and streamed? | HTTP with `Content-Type`, `Accept`, status codes, and TLS |
 
-**Không nên nhầm JSON với HTTP hay Protobuf với gRPC.** JSON có thể truyền qua HTTP hoặc hàng đợi sự kiện; Protobuf có thể dùng ngoài gRPC; HTTP có thể chuyển văn bản hoặc byte nhị phân. Chọn định dạng **không thay thế** việc thiết kế resource, phương thức HTTP, bảo mật và điều kiện lỗi.
+**Do not confuse JSON with HTTP, or Protobuf with gRPC.** JSON can be sent over HTTP or event queues; Protobuf can be used outside gRPC; HTTP can carry text or binary bytes. Choosing a format **does not replace** designing resources, HTTP methods, security, and error conditions.
 
-## 2. So sánh nhanh bốn nhóm định dạng
+## 2. Quick Comparison of the Four Format Groups
 
-| Tiêu chí | JSON | XML | Nhị phân có cấu trúc | Văn bản thuần / CSV |
+| Criterion | JSON | XML | Structured binary | Plain text / CSV |
 |---|---|---|---|---|
-| Dữ liệu phù hợp | Đối tượng, mảng, cây dữ liệu ứng dụng | Tài liệu, cây dữ liệu, namespace, dữ liệu theo tiêu chuẩn XML | Bản ghi có schema, sự kiện lớn, dữ liệu truyền dày đặc | Nội dung người đọc, bảng phẳng, xuất nhập theo lô |
-| Khả năng đọc bằng mắt | Cao | Khá cao nhưng thường dài | Thấp; cần decoder và thường cần schema | Cao |
-| Độ phong phú cấu trúc | Object/array, kiểu cơ bản | Element, attribute, namespace, mixed content | Tùy chuẩn: kiểu trường, mảng, message lồng nhau | Thấp ở `text/plain` và CSV; quy ước dễ mơ hồ |
-| Hợp đồng schema | JSON Schema, OpenAPI | XSD, Relax NG, chuẩn XML theo ngành | `.proto`, Avro schema, hợp đồng CBOR | Định nghĩa cột, thứ tự, kiểu và quy tắc escape riêng |
-| Kích thước / xử lý | Thường hợp lý, hỗ trợ rất rộng | Có thể dài do thẻ; nén thường giúp nhiều | Có thể nhỏ và nhanh trong tải phù hợp | Nhỏ với bảng phẳng; kém hiệu quả cho dữ liệu lồng |
-| Công cụ và tích hợp | Rộng trên web/mobile | Mạnh ở hệ sinh thái chuẩn doanh nghiệp và tài liệu | Cần thư viện, tương thích phiên bản/schema đúng | Phổ biến, dễ dùng nhưng dễ lệch quy ước |
-| Rủi ro nổi bật | Kiểu số, phân biệt thiếu/null, khóa trùng, payload quá sâu | XXE/entity expansion, namespace và xác thực phức tạp | Phụ thuộc schema/tooling, khó debug bằng mắt | Dấu phân cách, xuống dòng, encoding, kiểu dữ liệu mơ hồ |
-| Media type minh họa | `application/json` | `application/xml` | `application/cbor`, hoặc media type được công bố riêng cho Protobuf | `text/plain`, `text/csv` |
+| Suitable data | Objects, arrays, application data trees | Documents, data trees, namespaces, XML-standard data | Schema-backed records, high-volume events, dense payloads | Human-readable content, flat tables, batch import/export |
+| Human readability | High | Fairly high but often verbose | Low; requires decoder and usually a schema | High |
+| Structural richness | Object/array, basic types | Elements, attributes, namespaces, mixed content | Standard-dependent: typed fields, arrays, nested messages | Low in `text/plain` and CSV; conventions easily ambiguous |
+| Schema contract | JSON Schema, OpenAPI | XSD, Relax NG, industry XML standards | `.proto`, Avro schema, CBOR contract | Column definitions, order, types, and custom escaping rules |
+| Size / processing | Usually reasonable, very broad support | Can be verbose due to tags; compression often helps significantly | Can be small and fast under suitable workloads | Small for flat tables; inefficient for nested data |
+| Tooling and integration | Broad across web/mobile | Strong in enterprise standards and document ecosystems | Requires libraries, proper version/schema compatibility | Ubiquitous, easy to use, but conventions easily drift |
+| Notable risks | Numeric types, missing vs `null`, duplicate keys, overly deep payloads | XXE/entity expansion, complex namespaces and validation | Schema/tooling dependency, hard to debug by eye | Delimiters, newlines, encoding, ambiguous data types |
+| Illustrative media type | `application/json` | `application/xml` | `application/cbor`, or a separately published media type for Protobuf | `text/plain`, `text/csv` |
 
-**Lưu ý về hiệu năng:** “nhị phân luôn nhanh hơn JSON” và “XML luôn chậm” đều là kết luận quá mức. Tốc độ thực tế phụ thuộc dữ liệu, độ lớn thông điệp, thư viện, CPU, băng thông, bộ nhớ, nén và cách xử lý theo luồng. Cần đo trên payload và môi trường triển khai thực tế.
+**Performance note:** both "binary is always faster than JSON" and "XML is always slow" are overgeneralizations. Actual speed depends on the data, message size, libraries, CPU, bandwidth, memory, compression, and streaming behavior. Always benchmark on real payloads and target deployment environments.
 
-## 3. JSON: mặc định thực dụng cho nhiều HTTP API
+## 3. JSON: Practical Default for Many HTTP APIs
 
-JSON biểu diễn dữ liệu theo object, array, string, number, boolean và `null`. Nó phù hợp với đa số API nghiệp vụ phục vụ web, mobile hoặc đối tác đã hỗ trợ JSON.
+JSON represents data using objects, arrays, strings, numbers, booleans, and `null`. It fits most business APIs serving web, mobile, or partners that already support JSON.
 
-Ví dụ phản hồi khi tra cứu một đơn hàng:
+Example response when looking up an order:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
@@ -72,32 +72,32 @@ Content-Type: application/json
 }
 ```
 
-Ở đây, `Content-Type: application/json` mô tả định dạng phần thân phản hồi. HTTP status, headers và ý nghĩa nghiệp vụ vẫn phải được thiết kế cùng với payload.
+Here, `Content-Type: application/json` describes the format of the response body. HTTP status codes, headers, and business semantics must still be designed alongside the payload.
 
-### Vì sao JSON thường là lựa chọn ban đầu tốt?
+### Why Is JSON Often a Good Starting Choice?
 
-1. Dễ lập trình và gỡ lỗi với công cụ HTTP phổ biến.
-2. Tương thích rộng với trình duyệt, mobile, backend và hệ thống quan sát.
-3. Diễn đạt tốt các đối tượng nghiệp vụ lồng nhau.
-4. Có JSON Schema và OpenAPI để mô tả, kiểm tra và sinh client theo hợp đồng.
-5. Không đòi hỏi một bộ sinh mã riêng để đọc nội dung đơn giản.
+1. Easy to code and debug with common HTTP tools.
+2. Broadly compatible across browsers, mobile apps, backends, and observability systems.
+3. Expresses nested business objects well.
+4. Has JSON Schema and OpenAPI for describing, validating, and generating clients from contracts.
+5. Does not require a separate code generator to read simple payloads.
 
-### Giới hạn cần thiết kế rõ
+### Limitations That Must Be Explicitly Designed
 
-- **Số và độ chính xác:** JSON có loại `number` nhưng không ràng buộc chính xác kiểu số nguyên 64 bit giữa các ngôn ngữ. JavaScript `Number` chỉ biểu diễn chính xác các số nguyên đến `2^53 - 1`; với ID lớn hoặc số tiền yêu cầu độ chính xác khác, cần thống nhất biểu diễn như chuỗi hoặc số nguyên theo đơn vị nhỏ nhất.
-- **Thời gian:** JSON không có kiểu ngày giờ riêng. Thống nhất chuỗi ISO 8601/RFC 3339, độ chính xác và múi giờ; ví dụ `2026-11-20T08:30:00Z`.
-- **Thiếu trường và `null`:** hai trường hợp có thể mang ngữ nghĩa khác nhau khi tạo/cập nhật tài nguyên.
-- **Khóa trùng:** JSON có object với cùng tên khóa có thể được các thư viện xử lý khác nhau; API nên từ chối hoặc quy định rõ, tránh nhập nhằng.
-- **Dữ liệu nhị phân:** nếu nhúng byte bằng Base64, kích thước thô tăng xấp xỉ một phần ba trước khi nén; truyền tệp riêng thường hợp lý hơn.
-- **Schema không đồng nghĩa với nghiệp vụ:** schema kiểm tra cấu trúc, nhưng không thể bảo đảm khách hàng còn tín dụng hoặc đơn đã đủ điều kiện xác nhận.
+- **Numbers and precision:** JSON has a `number` type but does not enforce exact 64-bit integer semantics across languages. JavaScript `Number` accurately represents integers only up to `2^53 - 1`; for large IDs or monetary amounts requiring different precision, agree on representing them as strings or integers in the smallest currency unit.
+- **Timestamps:** JSON has no native date/time type. Standardize on ISO 8601/RFC 3339 strings, precision, and time zone; for example `2026-11-20T08:30:00Z`.
+- **Omitted fields and `null`:** these two cases can carry different semantics when creating or updating resources.
+- **Duplicate keys:** JSON objects with repeated key names may be handled differently across libraries; APIs should reject or clearly specify behavior to avoid ambiguity.
+- **Binary data:** embedding bytes with Base64 increases raw size by roughly one third before compression; transferring files separately is usually more sensible.
+- **Schema is not business logic:** a schema validates structure, but cannot guarantee a customer has remaining credit or an order is eligible for confirmation.
 
-**Nên chọn JSON khi:** client đa dạng, payload nghiệp vụ vừa phải, cần đọc/gỡ lỗi dễ dàng và không có chuẩn tích hợp bắt buộc khác.
+**Choose JSON when:** clients are diverse, business payloads are moderate in size, easy reading/debugging matters, and no other integration standard is mandated.
 
-## 4. XML: phù hợp khi tài liệu hoặc hệ sinh thái yêu cầu
+## 4. XML: Suitable When Documents or Ecosystems Require It
 
-XML biểu diễn dữ liệu dưới dạng cây phần tử và thuộc tính. Điểm mạnh của XML là hệ sinh thái tiêu chuẩn lâu đời: **namespace**, XSD, các công nghệ xử lý tài liệu, nhiều giao thức/chuẩn theo ngành và khả năng biểu diễn nội dung văn bản xen cấu trúc (mixed content).
+XML represents data as a tree of elements and attributes. XML's strengths lie in its mature standards ecosystem: **namespaces**, XSD, document-processing technologies, numerous industry protocols/standards, and the ability to represent mixed text and structured content.
 
-Cũng thông tin đơn hàng trên có thể được biểu diễn bằng XML:
+The same order information above can be represented in XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,32 +112,32 @@ Cũng thông tin đơn hàng trên có thể được biểu diễn bằng XML:
 </order>
 ```
 
-HTTP response tương ứng có thể dùng `Content-Type: application/xml`. Trong XML, giá trị thuộc tính như `quantity="2"` vẫn là **văn bản ở tầng cú pháp**; XSD hoặc bộ xử lý ứng dụng mới quy định đó là số nguyên dương.
+The corresponding HTTP response can use `Content-Type: application/xml`. In XML, an attribute value such as `quantity="2"` is still **text at the syntax level**; XSD or the application processor specifies that it is a positive integer.
 
-### Những trường hợp XML có lợi thế
+### Cases Where XML Has an Advantage
 
-- Giao tiếp với hệ thống SOAP/WSDL hoặc đối tác đã có hợp đồng XSD.
-- Kết nối theo một tiêu chuẩn ngành mà tài liệu quy định XML.
-- Trao đổi tài liệu có phần tử lồng nhau, thứ tự phần tử, thuộc tính và namespace quan trọng.
-- Sử dụng công cụ XML/XSLT/XPath khi yêu cầu xử lý văn bản/tài liệu thực sự phù hợp.
+- Interoperating with SOAP/WSDL systems or partners that already have XSD contracts.
+- Connecting under an industry standard whose specification mandates XML.
+- Exchanging documents with nested elements, attributes, namespaces, and element ordering that matter.
+- Leveraging XML/XSLT/XPath tooling when document/text processing requirements genuinely fit.
 
-### Điều cần chú ý
+### Points to Watch Out For
 
-XML thường có nhiều ký tự đánh dấu hơn JSON và phức tạp hơn khi triển khai; dù vậy, nén có thể giảm đáng kể chênh lệch kích thước. Namespace phải được hiểu bằng **URI namespace**, không dựa vào tiền tố tùy ý. Cấu trúc XML cần được kiểm tra bằng XSD hoặc quy định tương ứng nếu hợp đồng yêu cầu.
+XML typically has more markup characters than JSON and is more complex to implement; however, compression can significantly narrow the size difference. Namespaces must be resolved by **namespace URI**, not by arbitrary prefixes. XML structure should be validated using XSD or corresponding rules when required by the contract.
 
-**Bảo mật XML:** parser phải được cấu hình an toàn, thường tắt DTD và khả năng tải thực thể bên ngoài (external entities) nếu không cần, để phòng ngừa XXE và mở rộng thực thể quá mức. Đặt giới hạn độ sâu, dung lượng và thời gian xử lý; nếu dùng chữ ký XML, chỉ dùng thư viện và quy trình xác thực phù hợp với chuẩn, tránh tự ghép chuỗi để ký.
+**XML security:** parsers must be configured securely—typically disabling DTDs and external entity loading when not needed—to prevent XXE and excessive entity expansion. Enforce limits on depth, size, and processing time; if using XML signatures, only use standards-compliant libraries and verification workflows, avoiding ad-hoc string concatenation for signing.
 
-**Nên chọn XML khi:** đối tác hoặc chuẩn ngành bắt buộc, hoặc cấu trúc tài liệu, namespace và công cụ XML đem lại lợi ích rõ ràng. Chuyển một hợp đồng XML có sẵn sang JSON không mặc nhiên làm tích hợp tốt hơn.
+**Choose XML when:** a partner or industry standard requires it, or document structure, namespaces, and XML tooling bring clear value. Converting an existing XML contract to JSON does not automatically improve the integration.
 
-## 5. Nhị phân: tách thông điệp có cấu trúc khỏi tệp nguyên bản
+## 5. Binary: Separating Structured Messages from Raw Files
 
-“Dữ liệu nhị phân” thường được dùng cho **hai nhóm khác nhau**; cần xác định rõ vì thiết kế API cho chúng không giống nhau.
+"Binary data" is often used for **two different categories**; you need to distinguish them clearly because their API designs differ.
 
-### 5.1. Biểu diễn dữ liệu có cấu trúc ở dạng nhị phân
+### 5.1. Binary Representation of Structured Data
 
-Các định dạng như **Protocol Buffers (Protobuf), CBOR, Avro** mã hóa những bản ghi có cấu trúc thành chuỗi byte, thay vì văn bản JSON/XML. Chúng phù hợp khi cần kiểm soát schema, thông lượng, kích thước thông điệp hoặc xử lý liên tục.
+Formats like **Protocol Buffers (Protobuf), CBOR, and Avro** encode structured records into byte sequences rather than JSON/XML text. They fit when strict schema control, throughput, message size, or continuous streaming is needed.
 
-Ví dụ một hợp đồng Protobuf tương đương với dữ liệu đơn hàng:
+Example Protobuf contract equivalent to the order data:
 
 ```protobuf
 syntax = "proto3";
@@ -163,25 +163,25 @@ enum Status {
 }
 ```
 
-Tệp `.proto` mô tả tên trường, kiểu và **số hiệu trường** để hai bên mã hóa và giải mã nhất quán. Payload gửi đi là byte nhị phân, không phải đoạn mã `.proto` ở trên. JSON và Protobuf có thể biểu diễn thông tin tương tự nhưng quy tắc kiểu, giá trị mặc định và khả năng mở rộng có khác biệt.
+The `.proto` file defines field names, types, and **field numbers** so both sides encode and decode consistently. The transmitted payload is binary bytes, not the `.proto` snippet above. JSON and Protobuf can express similar information, though type rules, default values, and extensibility differ.
 
-Trong hợp đồng Protobuf, việc **tái sử dụng số hiệu trường đã xóa** có thể làm sai ý nghĩa dữ liệu của client cũ; nên giữ số hiệu bị loại bằng `reserved` và thử nghiệm tương thích giữa các phiên bản. Với Protobuf, một số kiểu scalar ở cấu hình thông thường có khác biệt giữa “vắng mặt” và “giá trị mặc định”; cần thiết kế presence rõ ràng khi nghiệp vụ yêu cầu.
+In a Protobuf contract, **reusing deleted field numbers** can corrupt the data interpretation of older clients; mark retired numbers with `reserved` and test cross-version compatibility. In Protobuf, certain scalar types under standard configurations behave differently regarding "absent" vs "default value"; design field presence explicitly when business rules require it.
 
-**Các lựa chọn hay gặp:**
+**Common options:**
 
-| Định dạng | Phù hợp khi | Điều cần xác nhận |
+| Format | Suitable when | What to verify |
 |---|---|---|
-| **Protobuf** | Thông điệp typed, client nhiều ngôn ngữ, RPC/sự kiện nội bộ | Quy trình quản lý `.proto`, sinh mã, số hiệu trường, quy tắc tiến hóa |
-| **CBOR** | Muốn biểu diễn kiểu dữ liệu gần JSON nhưng dưới dạng byte; thiết bị hoặc môi trường hạn chế | Khả năng hỗ trợ type/tag, codec và schema/hợp đồng giữa hai phía |
-| **Avro** | Pipeline dữ liệu, event streaming, tích hợp với schema registry | Cách quản lý writer/reader schema và quy tắc tương thích |
+| **Protobuf** | Typed messages, polyglot clients, internal RPC/events | `.proto` governance, code generation, field numbers, evolution rules |
+| **CBOR** | You want JSON-like data types in compact bytes; constrained devices or environments | Type/tag support, codecs, and schema/contract between both sides |
+| **Avro** | Data pipelines, event streaming, integration with a schema registry | Writer/reader schema management and compatibility rules |
 
-Không nên chọn nhị phân **chỉ vì** kỳ vọng giảm kích thước. Cần đánh giá chi phí thư viện, công cụ đọc log, debug, hỗ trợ client và việc kiểm soát schema. Trường hợp thông điệp nhỏ, tần suất thấp và tích hợp với nhiều đối tác, JSON có thể mang lại tổng chi phí thấp hơn.
+Do not choose binary **solely** for expected size reduction. Evaluate library overhead, log inspection and debugging tools, client support, and schema governance. For small, low-frequency messages integrated with many partners, JSON may yield lower total cost.
 
-### 5.2. Tệp byte nguyên bản: ảnh, PDF, video và dữ liệu tải xuống
+### 5.2. Raw Byte Files: Images, PDFs, Videos, and Downloads
 
-Một ảnh JPEG hoặc PDF đã là nội dung nhị phân có định dạng riêng; thông thường không cần chuyển nó thành JSON.
+A JPEG image or PDF is already binary content in its own format; normally there is no reason to convert it into JSON.
 
-Ví dụ lấy ảnh sản phẩm:
+Example fetching a product image:
 
 ```http
 GET /v1/products/sku_51/image HTTP/1.1
@@ -193,31 +193,31 @@ HTTP/1.1 200 OK
 Content-Type: image/jpeg
 Content-Length: 184320
 
-[dữ liệu JPEG dạng byte]
+[raw JPEG byte data]
 ```
 
-`Content-Length` trong ví dụ là kích thước minh họa tính theo byte và chỉ hợp lệ khi biết chính xác độ dài của phần thân trả về. Với tệp lớn, có thể streaming, hỗ trợ `Range`/`206 Partial Content` nếu thiết kế API yêu cầu, hoặc dùng cơ chế truyền tệp phù hợp.
+`Content-Length` in the example is an illustrative size in bytes and is valid only when the exact length of the returned body is known. For large files, you can stream, support `Range`/`206 Partial Content` if the API design calls for it, or use a suitable file-transfer mechanism.
 
-Ví dụ upload có thể dùng `PUT` với body trực tiếp kiểu `image/jpeg`; nếu cần kết hợp file và thông tin metadata trong một request thì `multipart/form-data` là một lựa chọn. Không biến mọi file thành chuỗi Base64 trong JSON nếu không có lý do tích hợp cụ thể.
+For uploads, you might use `PUT` with a direct `image/jpeg` body; if both the file and metadata are needed in one request, `multipart/form-data` is an option. Do not turn every file into a Base64 string inside JSON without a specific integration reason.
 
-**Nên chọn nhị phân khi:** nội dung vốn là tệp, hoặc có căn cứ rõ về hiệu năng, thông lượng và schema cho dữ liệu có cấu trúc. Hai trường hợp cần thiết kế và kiểm thử riêng.
+**Choose binary when:** the content is inherently a file, or there is clear justification around performance, throughput, and schemas for structured data. Both cases require separate design and testing.
 
-## 6. Văn bản: đơn giản nhưng phải kiểm soát quy ước
+## 6. Text: Simple, but Conventions Must Be Controlled
 
-`text/plain` phù hợp với thông tin thực sự là đoạn văn bản: mô tả, nội dung do con người đọc, một số phản hồi đơn giản trong môi trường đã kiểm soát. Nếu hệ thống cần nhiều trường dữ liệu với ý nghĩa ổn định, tự ghép `key=value` hoặc phân tách bằng dấu `|` thường dễ sinh lỗi escape và mở rộng.
+`text/plain` fits information that is genuinely plain text: descriptions, human-readable content, or certain simple responses in controlled environments. When a system needs multiple data fields with stable meanings, manually concatenating `key=value` or delimiting with `|` easily introduces escaping and extensibility bugs.
 
-Ví dụ trả một thông điệp văn bản:
+Example returning a plain-text message:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/plain; charset=utf-8
 
-Hệ thống đã tiếp nhận yêu cầu.
+Request accepted by the system.
 ```
 
-### CSV: trường hợp đặc biệt của văn bản dạng bảng
+### CSV: A Special Case of Tabular Text
 
-CSV tiện cho xuất/nhập lô danh sách phẳng như sản phẩm, đơn hàng, báo cáo. Một lô đơn hàng có thể có nội dung:
+CSV is convenient for importing/exporting flat batch lists such as products, orders, or reports. An order batch might look like:
 
 ```csv
 order_id,status,total_amount_vnd,confirmed_at
@@ -225,23 +225,23 @@ ord_2048,confirmed,250000,2026-11-20T08:30:00Z
 ord_2049,confirmed,120000,2026-11-20T09:10:00Z
 ```
 
-Media type thường dùng là `text/csv; charset=utf-8`. Tuy nhiên, CSV **không có hệ thống kiểu dữ liệu nội tại**: chuỗi `250000` có thể là tiền, mã định danh hoặc con số tùy theo hợp đồng. Cần công bố tên và thứ tự cột, header có hay không, dấu phân cách, quy tắc quote, xuống dòng, encoding, null, ngày giờ và phiên bản cấu trúc.
+The typical media type is `text/csv; charset=utf-8`. However, CSV **has no built-in type system**: the string `250000` could be money, an identifier, or a count depending on the contract. You must publish column names and order, whether headers are present, delimiters, quoting rules, line endings, encoding, null representation, date/time format, and schema version.
 
-Trong CSV, những giá trị có dấu phẩy, dấu ngoặc kép hoặc xuống dòng phải được quote/escape đúng; **không tự tách dòng bằng `split(",")`**. Khi xuất CSV cho ứng dụng bảng tính, xử lý an toàn những giá trị có thể bị diễn giải thành công thức, chẳng hạn giá trị bắt đầu bằng `=`, `+`, `-` hoặc `@` theo chính sách và phần mềm đích.
+In CSV, values containing commas, double quotes, or newlines must be properly quoted/escaped; **never split lines manually with `split(",")`**. When exporting CSV for spreadsheet applications, safely handle values that might be interpreted as formulas, such as values starting with `=`, `+`, `-`, or `@`, according to policy and the target software.
 
-### Dữ liệu văn bản theo luồng
+### Streaming Text Data
 
-- **NDJSON / JSON Lines:** mỗi dòng là một JSON value hoàn chỉnh, tiện cho stream log/sự kiện; phải công bố quy ước kết thúc dòng, xử lý lỗi từng dòng và media type sử dụng (ví dụ `application/x-ndjson` là một quy ước triển khai phổ biến).
-- **Server-Sent Events (SSE):** media type `text/event-stream` truyền sự kiện máy chủ → client qua HTTP, với quy tắc riêng về dòng `data:`, `event:` và `id:`. Đây là **giao thức sự kiện dạng văn bản**; payload bên trong `data:` có thể là chuỗi JSON theo hợp đồng.
-- **Plain text:** thích hợp để người đọc trực tiếp; nếu dùng cho máy đọc, hợp đồng cú pháp phải được chuẩn hóa thay vì dựa vào suy đoán từ câu chữ.
+- **NDJSON / JSON Lines:** each line is a complete JSON value, convenient for streaming logs/events; you must publish line-ending conventions, per-line error handling, and the media type used (for example, `application/x-ndjson` is a common implementation convention).
+- **Server-Sent Events (SSE):** the `text/event-stream` media type delivers server → client events over HTTP, with specific rules for `data:`, `event:`, and `id:` lines. This is a **text-based event protocol**; the payload inside `data:` can be a JSON string defined by the contract.
+- **Plain text:** suited for direct human reading; if parsed by machines, the syntactic contract must be standardized rather than guessed from prose.
 
-**Nên chọn văn bản khi:** nội dung vốn là văn bản, hoặc cần trao đổi bảng phẳng, lô dữ liệu đơn giản và đã thống nhất quy ước. Dùng JSON/XML/Protobuf thay cho CSV khi cần mảng hoặc object lồng nhau, typed fields và quan hệ cấu trúc chặt chẽ.
+**Choose text when:** the content is inherently text, or you need flat tables and simple batches with agreed conventions. Use JSON/XML/Protobuf instead of CSV when you need nested arrays or objects, typed fields, and strict structural relationships.
 
-## 7. Cùng một nghiệp vụ, bốn biểu diễn khác nhau
+## 7. Same Business Event, Four Different Representations
 
-Giả sử các hệ thống tích hợp cần trao đổi sự kiện **đơn hàng đã xác nhận** với bốn trường: `orderId`, `status`, `totalAmountVnd` và `confirmedAt`. Ý nghĩa nghiệp vụ không đổi; hợp đồng biểu diễn mới thay đổi.
+Suppose integrating systems need to exchange an **order confirmed** event with four fields: `orderId`, `status`, `totalAmountVnd`, and `confirmedAt`. The business meaning stays the same; only the representation contract changes.
 
-**JSON — thích hợp cho API đối tác cần dễ đọc:**
+**JSON — suitable for partner APIs needing readability:**
 
 ```json
 {
@@ -252,7 +252,7 @@ Giả sử các hệ thống tích hợp cần trao đổi sự kiện **đơn h
 }
 ```
 
-**XML — thích hợp khi đối tác yêu cầu schema XML:**
+**XML — suitable when partners require an XML schema:**
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,7 +264,7 @@ Giả sử các hệ thống tích hợp cần trao đổi sự kiện **đơn h
 </orderConfirmed>
 ```
 
-**Protobuf — hợp đồng typed cho sự kiện nhị phân:**
+**Protobuf — typed contract for binary events:**
 
 ```protobuf
 syntax = "proto3";
@@ -279,34 +279,34 @@ message OrderConfirmed {
 }
 ```
 
-Payload thực tế phải được tạo bằng encoder Protobuf phù hợp. Các định nghĩa trường trên là **schema**, chưa phải dữ liệu nhị phân gửi qua mạng.
+The actual payload must be produced by an appropriate Protobuf encoder. The field definitions above are the **schema**, not the binary bytes sent over the network.
 
-**CSV — thích hợp cho xuất danh sách nhiều sự kiện phẳng theo lô:**
+**CSV — suitable for batch exporting many flat events:**
 
 ```csv
 order_id,status,total_amount_vnd,confirmed_at
 ord_2048,confirmed,250000,2026-11-20T08:30:00Z
 ```
 
-Cả bốn cách đều cần thống nhất rằng số `250000` là **250.000 VND**, `confirmed` là giá trị hợp lệ của trạng thái đơn, `confirmedAt` là mốc thời gian UTC. Không có định dạng nào tự giải quyết ngữ nghĩa đó.
+All four approaches still require agreement that `250000` means **250,000 VND**, `confirmed` is a valid order status value, and `confirmedAt` is a UTC timestamp. No format resolves semantics on its own.
 
-### Nhận diện những điều không thể chuyển đổi tùy tiện
+### Recognizing What Cannot Be Arbitrarily Converted
 
-Một số đối tượng XML có mixed content, namespace, attribute và thứ tự phần tử mang ý nghĩa riêng; chuyển máy móc sang JSON có thể làm mất thông tin. Ngược lại, một schema Protobuf có thể chứa kiểu, presence hoặc giá trị mặc định khác JSON. CSV không biểu diễn tự nhiên các dòng hàng lồng bên trong từng đơn. Khi phải chuyển định dạng, cần **quy tắc ánh xạ tường minh** và kiểm thử round-trip với dữ liệu đại diện.
+Some XML payloads have mixed content, namespaces, attributes, and element ordering with distinct meaning; mechanically converting them to JSON can lose information. Conversely, a Protobuf schema may carry types, presence semantics, or default values that differ from JSON. CSV does not naturally represent nested order lines within each order. When format conversion is necessary, establish **explicit mapping rules** and run round-trip tests with representative data.
 
-## 8. Công bố và thương lượng định dạng qua HTTP
+## 8. Advertising and Negotiating Formats over HTTP
 
-HTTP dùng các header để mô tả **body đang gửi** và **body mong muốn nhận**.
+HTTP uses headers to describe the **body being sent** and the **body desired in return**.
 
-| Thành phần | Ai gửi? | Mục đích |
+| Component | Who sends it? | Purpose |
 |---|---|---|
-| `Content-Type` | Bên đang gửi body | Cho biết media type của body hiện tại |
-| `Accept` | Client | Cho biết những media type client chấp nhận ở response |
-| `Accept-Encoding` | Client | Cho biết dạng mã hóa nội dung/nén client hỗ trợ, chẳng hạn `gzip` |
-| `Content-Encoding` | Bên gửi body đã mã hóa | Cho biết cách mã hóa/nén đã áp dụng cho body |
-| `Vary` | Server response | Giúp cache nhận biết header request ảnh hưởng cách chọn representation |
+| `Content-Type` | The party sending the body | Indicates the media type of the current body |
+| `Accept` | Client | Indicates which media types the client accepts in the response |
+| `Accept-Encoding` | Client | Indicates content codings/compression the client supports, such as `gzip` |
+| `Content-Encoding` | The party sending an encoded body | Indicates which content coding/compression was applied to the body |
+| `Vary` | Server response | Helps caches identify which request headers affect representation selection |
 
-Ví dụ client chấp nhận JSON, nhưng cũng đọc được XML với mức ưu tiên thấp hơn:
+Example where the client accepts JSON, but can also read XML with lower preference:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
@@ -319,9 +319,9 @@ Content-Type: application/json
 Vary: Accept
 ```
 
-Server có thể chọn JSON nếu hỗ trợ. Nếu client **chỉ** chấp nhận `application/xml` mà endpoint chỉ trả JSON, server có thể dùng `406 Not Acceptable` để báo không có biểu diễn phù hợp. Khi client gửi payload với `Content-Type` mà server không hỗ trợ, `415 Unsupported Media Type` là lựa chọn thích hợp.
+The server can choose JSON if supported. If the client **only** accepts `application/xml` while the endpoint only returns JSON, the server can respond with `406 Not Acceptable` to report that no suitable representation is available. When a client sends a payload with a `Content-Type` the server does not support, `415 Unsupported Media Type` is appropriate.
 
-Ví dụ tạo đơn gửi JSON:
+Example creating an order by sending JSON:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -331,103 +331,103 @@ Accept: application/json
 {"items":[{"sku":"SKU-51","quantity":2}]}
 ```
 
-Định dạng phản hồi và yêu cầu **có thể khác nhau**, tùy hợp đồng: một endpoint có thể nhận `multipart/form-data` rồi trả JSON mô tả tệp đã lưu. Không cần bắt cả hai chiều dùng cùng format.
+Request and response formats **can differ**, depending on the contract: an endpoint might accept `multipart/form-data` and return JSON describing the saved file. Both directions do not have to use the same format.
 
-**Phân biệt nén với định dạng:** `Content-Type: application/json` cùng `Content-Encoding: gzip` vẫn là JSON sau khi giải nén; `gzip` không biến JSON thành một schema nhị phân mới. Mọi bên liên quan cần cấu hình nén, giới hạn dung lượng sau giải nén và điều kiện cache phù hợp.
+**Distinguishing compression from format:** `Content-Type: application/json` paired with `Content-Encoding: gzip` is still JSON after decompression; `gzip` does not turn JSON into a new binary schema. All parties involved must configure compression, decompressed size limits, and cache conditions appropriately.
 
-Nếu API chỉ hỗ trợ JSON thì công bố rõ điều đó thường đơn giản và đáng tin cậy hơn việc quảng cáo nhiều định dạng nhưng kết quả ánh xạ không nhất quán.
+If an API only supports JSON, stating that explicitly is usually simpler and more reliable than advertising multiple formats whose mappings are inconsistent.
 
-## 9. Schema và quy tắc tương thích là hợp đồng dài hạn
+## 9. Schemas and Compatibility Rules Are Long-Term Contracts
 
-Định dạng chỉ là cú pháp của thông điệp. Hợp đồng cần mô tả **cấu trúc và ý nghĩa dữ liệu**. Tùy định dạng, công cụ phù hợp khác nhau:
+Format is only message syntax. The contract must describe **data structure and meaning**. Depending on the format, suitable tools differ:
 
-| Định dạng | Công cụ/hợp đồng thường gặp | Thay đổi cần kiểm soát |
+| Format | Common contract/tooling | Changes requiring control |
 |---|---|---|
-| JSON | JSON Schema, OpenAPI | Đổi tên/kiểu trường; thêm trường bắt buộc; thay enum, đơn vị, nullability |
-| XML | XSD, WSDL hoặc tiêu chuẩn XML ngành | Namespace, thứ tự/kiểu phần tử, ràng buộc thuộc tính |
-| Protobuf | `.proto` và công cụ kiểm tra compatibility | Thay số hiệu trường, wire type, quy tắc presence, enum |
-| Avro | Avro schema, schema registry | Khả năng đọc giữa writer schema và reader schema |
-| CSV | Data dictionary, versioning cho cột | Đổi tên/thứ tự cột, dấu phân cách, kiểu và biểu diễn null |
-| Văn bản chuyên biệt | Ngữ pháp và quy tắc escape | Cách phân tách, encoding, ký tự điều khiển |
+| JSON | JSON Schema, OpenAPI | Renaming/retyping fields; adding required fields; changing enums, units, nullability |
+| XML | XSD, WSDL, or industry XML standards | Namespaces, element order/types, attribute constraints |
+| Protobuf | `.proto` and compatibility-checking tools | Changing field numbers, wire types, presence rules, enums |
+| Avro | Avro schema, schema registry | Compatibility between writer schema and reader schema |
+| CSV | Data dictionary, column versioning | Renaming/reordering columns, delimiters, types, and null representation |
+| Custom text | Grammar and escaping rules | Delimiting, encoding, control characters |
 
-Chẳng hạn, đổi `totalAmountVnd` thành `amount` mà không có giai đoạn chuyển tiếp có thể làm hỏng ứng dụng đang đọc JSON. Giữ nguyên tên trường nhưng đổi từ VND sang đơn vị nghìn VND có thể **nguy hiểm hơn**, vì payload vẫn parse thành công nhưng mang ý nghĩa sai.
+For instance, renaming `totalAmountVnd` to `amount` without a transition period can break applications reading JSON. Keeping the field name identical while changing its unit from VND to thousands of VND can be **even more dangerous**, because the payload still parses successfully while carrying the wrong meaning.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-1. **Tách request và response schema:** trường do server quản lý không nên là đầu vào mà client tự gán.
-2. **Phân biệt optional, required và null:** quy định khi vắng mặt, gửi `null` hoặc gửi giá trị mặc định thì có khác nhau không.
-3. **Định nghĩa enum và quy tắc phát triển:** client cũ xử lý thế nào khi xuất hiện giá trị trạng thái mới?
-4. **Quản lý phiên bản hợp đồng:** đổi lớn cần có phương án chuyển đổi, thời gian tồn tại song song và thông báo cho consumer; phiên bản trên URL chỉ là một kỹ thuật, không thay thế kiểm thử.
-5. **Kiểm tra thực tế từ phía consumer:** test dữ liệu cũ/mới, parser khác nhau, ký tự Unicode, dữ liệu rỗng, trường không biết, số lớn, thời gian lệch múi giờ, dữ liệu lồng sâu.
+1. **Separate request and response schemas:** server-managed fields should not be inputs that clients set freely.
+2. **Distinguish optional, required, and null:** specify whether omitting a field, sending `null`, or sending a default value differs.
+3. **Define enums and evolution rules:** how do older clients behave when a new status value appears?
+4. **Version the contract:** major changes require a migration plan, parallel support window, and consumer notice; URL versioning is just one technique and does not replace testing.
+5. **Test realistically from the consumer side:** test old/new data, different parsers, Unicode characters, empty data, unknown fields, large numbers, time zone offsets, and deeply nested payloads.
 
-## 10. Chọn định dạng theo nhu cầu tích hợp
+## 10. Choosing a Format Based on Integration Needs
 
-Có thể theo thứ tự quyết định sau:
+You can follow this decision order:
 
 ```mermaid
 flowchart TD
-  A["Dữ liệu cần trao đổi là gì?"] --> B{"Tệp byte nguyên bản?"}
-  B -->|Có| C["Dùng media type của tệp<br/>image/jpeg, application/pdf..."]
-  B -->|Không| D{"Tài liệu/đối tác yêu cầu XML?"}
-  D -->|Có| E["XML + schema/chuẩn ngành"]
-  D -->|Không| F{"Chủ yếu là bảng phẳng<br/>theo lô?"}
-  F -->|Có| G["CSV nếu quy ước được chốt"]
-  F -->|Không| H{"Ràng buộc thông lượng/kích thước<br/>và hệ sinh thái có schema?"}
-  H -->|Có| I["Đánh giá Protobuf / CBOR / Avro<br/>bằng benchmark và tooling"]
-  H -->|Không| J["JSON + OpenAPI/JSON Schema"]
+  A["What data needs to be exchanged?"] --> B{"Raw byte file?"}
+  B -->|Yes| C["Use the file's media type<br/>image/jpeg, application/pdf..."]
+  B -->|No| D{"Documents/partners require XML?"}
+  D -->|Yes| E["XML + schema/industry standard"]
+  D -->|No| F{"Mostly flat tables<br/>in batches?"}
+  F -->|Yes| G["CSV if conventions are locked"]
+  F -->|No| H{"Throughput/size constraints<br/>and schema ecosystem?"}
+  H -->|Yes| I["Evaluate Protobuf / CBOR / Avro<br/>with benchmarks and tooling"]
+  H -->|No| J["JSON + OpenAPI/JSON Schema"]
 ```
 
-Sơ đồ là **điểm bắt đầu cho đánh giá**, không phải quy tắc tuyệt đối. Thứ tự ưu tiên thay đổi khi hợp đồng đối tác, môi trường thiết bị hoặc quy định ngành đã quyết định sẵn định dạng.
+This diagram is a **starting point for evaluation**, not an absolute rule. Priority shifts when partner contracts, device environments, or industry regulations already mandate a format.
 
-### Tình huống áp dụng
+### Application Scenarios
 
-| Bối cảnh | Lựa chọn khởi đầu | Vì sao và điều kiện |
+| Context | Starting choice | Why and conditions |
 |---|---|---|
-| API cho ứng dụng web/mobile và đối tác mới | **JSON** | SDK rộng, dễ debug; cần OpenAPI, auth và chuẩn lỗi rõ |
-| Tích hợp với hệ thống SOAP hoặc định dạng hóa đơn XML theo chuẩn bắt buộc | **XML** | Giữ tương thích với XSD, namespace và quy trình đối tác |
-| Hàng triệu sự kiện giữa dịch vụ đã có schema registry và thư viện phù hợp | **Protobuf/Avro/CBOR**, tùy hệ sinh thái | Đo throughput, chi phí codec, dung lượng và tính tương thích |
-| Xuất danh sách giao dịch hàng ngày cho hệ thống phân tích | **CSV** nếu dữ liệu phẳng, hoặc định dạng chuyên dụng nếu hệ sinh thái yêu cầu | Thống nhất cột, encoding, null, trường chứa dấu phân cách |
-| Upload và tải ảnh chứng từ hoặc PDF | **Nhị phân nguyên bản** | Giữ media type, giới hạn kích thước, xác thực và streaming |
-| Thông báo liên tục qua trình duyệt theo một chiều | **SSE (`text/event-stream`)** nếu phù hợp | Quy định dữ liệu event, xử lý kết nối lại và ID sự kiện |
+| API for web/mobile apps and new partners | **JSON** | Wide SDK support, easy debugging; still needs OpenAPI, auth, and clear error conventions |
+| Integrating with SOAP systems or mandated XML invoice formats | **XML** | Preserves compatibility with XSD, namespaces, and partner workflows |
+| Millions of inter-service events with existing schema registry and libraries | **Protobuf/Avro/CBOR**, depending on ecosystem | Measure throughput, codec overhead, payload size, and compatibility |
+| Exporting daily transaction lists for an analytics system | **CSV** if flat, or a specialized format if the ecosystem requires it | Agree on columns, encoding, nulls, and values containing delimiters |
+| Uploading and downloading receipt images or PDFs | **Raw binary** | Preserve media type, size limits, validation, and streaming |
+| Continuous one-way notifications to browsers | **SSE (`text/event-stream`)** if suitable | Specify event data, reconnection handling, and event IDs |
 
-### Khi cần đo hiệu năng, đo những gì?
+### When Benchmarking Performance, What Should You Measure?
 
-Dùng cùng một bộ payload đại diện để so sánh **số byte trước/sau nén**, độ trễ end-to-end (p50/p95), CPU và bộ nhớ serialize/deserialize, tốc độ qua mạng mục tiêu, hiệu năng stream và tỷ lệ lỗi tương thích giữa client. Dữ liệu thử nên gồm object nhỏ, mảng lớn, trường tùy chọn, chuỗi Unicode và số có độ chính xác cao.
+Use the same representative payload set to compare **bytes before and after compression**, end-to-end latency (p50/p95), serialization/deserialization CPU and memory, transfer speed over target networks, streaming efficiency, and cross-client compatibility error rates. Test data should include small objects, large arrays, optional fields, Unicode strings, and high-precision numbers.
 
-Đánh giá cả chi phí vận hành: khả năng soi payload khi phát hiện lỗi, tìm kiếm log, tracing, khả năng cập nhật SDK và công sức xử lý phiên bản. Một định dạng nhỏ hơn vài phần trăm nhưng tăng mạnh thời gian tích hợp có thể không có lợi cho API có lưu lượng thấp.
+Also evaluate operational costs: ability to inspect payloads when debugging errors, log searching, tracing, SDK update effort, and versioning maintenance. A format that is a few percent smaller but sharply increases integration time may not pay off for low-traffic APIs.
 
-## 11. Bảo mật và độ tin cậy áp dụng cho mọi định dạng
+## 11. Security and Reliability Apply to Every Format
 
-Dù chọn kiểu nào, **đầu vào từ mạng là dữ liệu không đáng tin cậy**. Cần các giới hạn chung và cơ chế xử lý phù hợp:
+Regardless of format, **input from the network is untrusted data**. Common limits and safeguards are required:
 
-- **Giới hạn kích thước, độ sâu và tài nguyên parser:** chống payload bất thường, nén giải ra quá lớn, mảng khổng lồ, tài liệu XML bị mở rộng thực thể.
-- **Kiểm tra nội dung thực tế:** không chỉ tin phần mở rộng tệp hoặc `Content-Type` do client khai báo; xác định định dạng tệp nếu rủi ro của ứng dụng đòi hỏi.
-- **Xác thực, phân quyền, TLS:** không có định dạng nào thay thế việc kiểm tra quyền và bảo vệ dữ liệu trên đường truyền.
-- **Lọc dữ liệu nhạy cảm:** JSON dễ đọc không có nghĩa được ghi nguyên body vào log; nhị phân cũng có thể chứa PII và bí mật.
-- **Mã hóa và chữ ký:** nếu cần ký payload, phải định nghĩa dạng byte/canonicalization và thứ tự xử lý để các bên xác minh giống nhau; không ký chuỗi JSON/XML được tái định dạng tùy ý.
-- **Xử lý lỗi có hợp đồng:** phân biệt lỗi cú pháp/kiểu dữ liệu với vi phạm nghiệp vụ; trả HTTP status, mã lỗi ổn định và representation lỗi có schema. JSON có thể dùng `application/problem+json` nếu chọn chuẩn Problem Details.
-- **Tương thích và quan sát:** ghi nhận schema/version, correlation ID và chỉ số parse/validation failure; tránh để hệ thống thất bại âm thầm khi nhận trường chưa biết.
+- **Size, depth, and parser resource limits:** protect against malformed payloads, decompression bombs, huge arrays, and XML entity expansion.
+- **Verify actual content:** do not blindly trust file extensions or client-supplied `Content-Type`; inspect actual file formats when application risk demands it.
+- **Authentication, authorization, TLS:** no data format replaces permission checks and transport protection.
+- **Filter sensitive data:** human-readable JSON does not mean raw bodies should be logged verbatim; binary payloads can also contain PII and secrets.
+- **Encryption and signatures:** if payloads must be signed, define byte representation/canonicalization and processing order so all parties verify identically; do not sign JSON/XML strings that are arbitrarily reformatted.
+- **Contract-based error handling:** distinguish syntax/type errors from business rule violations; return HTTP status codes, stable error codes, and schema-backed error representations. JSON APIs can use `application/problem+json` when adopting Problem Details.
+- **Compatibility and observability:** track schema/version, correlation IDs, and parse/validation failure metrics; avoid failing silently on unknown fields.
 
-Độ tin cậy phụ thuộc cả vào thiết kế **retry, idempotency, timeout, phân trang/streaming và kiểm soát xung đột**, không phải chỉ vào số byte hay định dạng payload. Ví dụ, chọn Protobuf không tự ngăn client tạo trùng đơn nếu retry một lệnh `POST` thiếu khóa idempotency.
+Reliability also depends on designing **retries, idempotency, timeouts, pagination/streaming, and conflict control**, not just byte count or payload format. For example, choosing Protobuf will not stop a client from creating duplicate orders if it retries a `POST` request without an idempotency key.
 
-## 12. Bài tập quyết định định dạng
+## 12. Format Decision Exercise
 
-Hãy chọn một định dạng khởi đầu và giải thích lý do cho từng tình huống:
+Choose a starting format and explain your reasoning for each scenario:
 
-1. Một ứng dụng quản lý kho cung cấp API tra cứu tồn kho cho website và ứng dụng mobile.
-2. Doanh nghiệp gửi hóa đơn đến đối tác theo hợp đồng XSD, không được thay cấu trúc.
-3. Nền tảng thu nhận dữ liệu cảm biến tần suất cao giữa các dịch vụ nội bộ, đã có hệ thống quản lý schema.
-4. Hệ thống cần xuất hai triệu dòng báo cáo doanh số phẳng cho một công cụ ETL chỉ nhận CSV.
-5. Ứng dụng cho phép người dùng tải lên ảnh chứng từ 15 MB.
-6. Một nhóm đề xuất đổi API đơn hàng từ JSON sang Protobuf để “chắc chắn nhanh hơn”, nhưng chưa có số đo.
+1. An inventory management application provides a stock-lookup API for a website and mobile app.
+2. An enterprise sends invoices to a partner under an XSD contract whose structure cannot change.
+3. A platform ingests high-frequency sensor data between internal services and already runs a schema management system.
+4. A system needs to export two million flat sales report rows to an ETL tool that only accepts CSV.
+5. An application allows users to upload 15 MB receipt images.
+6. A team proposes switching an order API from JSON to Protobuf because "it will definitely be faster," without any measurements yet.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. **JSON** với OpenAPI/JSON Schema vì nhiều loại client và payload nghiệp vụ thông thường; vẫn cần phân trang, auth và định dạng lỗi rõ.
-2. **XML** đúng XSD và namespace đã thống nhất để bảo đảm khả năng tích hợp.
-3. **Đánh giá định dạng nhị phân có schema** như Protobuf/Avro, benchmark với dữ liệu thực tế và kiểm tra quy tắc tương thích.
-4. **CSV** với hợp đồng tên/thứ tự cột, encoding, null, quoting và cơ chế truyền file theo lô/stream.
-5. **Byte ảnh nguyên bản** qua media type thích hợp hoặc multipart upload, xác thực loại tệp, giới hạn và kiểm soát lưu trữ; tránh Base64 trong JSON nếu không cần.
-6. **Chưa đủ cơ sở để đổi:** đo kích thước sau nén, parse CPU, độ trễ p95 và chi phí triển khai trước khi quyết định. Có thể JSON đáp ứng đầy đủ yêu cầu.
+1. **JSON** with OpenAPI/JSON Schema because of diverse clients and typical business payloads; still requires pagination, auth, and a clear error format.
+2. **XML** matching the agreed XSD and namespaces to guarantee interoperability.
+3. **Evaluate a schema-backed binary format** such as Protobuf or Avro, benchmark with realistic data, and verify compatibility rules.
+4. **CSV** with a contract covering column names/order, encoding, nulls, quoting, and batch/stream file transfer.
+5. **Raw image bytes** using an appropriate media type or multipart upload, with file-type validation, size limits, and storage controls; avoid Base64 in JSON unless needed.
+6. **Insufficient basis to switch:** measure compressed size, parsing CPU, p95 latency, and implementation cost before deciding. JSON may already meet all requirements.
 
-Khi lựa chọn định dạng trao đổi dữ liệu, hãy bắt đầu từ **đặc điểm dữ liệu, khả năng của các bên tích hợp và ràng buộc hợp đồng**, rồi đánh giá schema, tính tương thích, bảo mật và hiệu năng bằng những yêu cầu có thể kiểm chứng. Định dạng là một phần của hợp đồng API lâu dài: lựa chọn đúng giúp hai hệ thống tiến hóa độc lập mà vẫn hiểu cùng một ý nghĩa dữ liệu.
+When choosing a data exchange format, start from **data characteristics, integrator capabilities, and contract constraints**, then evaluate schemas, compatibility, security, and performance against verifiable requirements. Format is part of a long-term API contract: the right choice lets two systems evolve independently while sharing the exact same data meaning.

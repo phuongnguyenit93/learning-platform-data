@@ -1,133 +1,133 @@
-# Kiểm tra phân phối cấu hình tới tất cả instance và phát hiện cập nhật một phần
+# Verifying Configuration Distribution to All Instances and Detecting Partial Updates
 
-Một thay đổi cấu hình có thể được lưu thành công ở control plane nhưng chưa tới tất cả instance đang chạy. Một số Pod có thể đã nhận revision mới, Pod khác vẫn giữ giá trị cũ; một region đã reload secret nhưng region còn lại chưa cập nhật; hoặc file cấu hình trên container đã đổi nhưng ứng dụng vẫn dùng giá trị được cache trong memory. Nếu chỉ kiểm tra ConfigMap, Secret hay trang quản trị trung tâm, đội vận hành có thể tưởng toàn bộ hệ thống đã cập nhật trong khi fleet đang chạy nhiều cấu hình khác nhau.
+A configuration change can be saved successfully in the control plane without reaching every running instance. Some Pods may have received the new revision while others still hold old values; one region reloaded the secret while another region has not updated yet; or the configuration file inside the container changed while the application still uses values cached in memory. If operations checks only the ConfigMap, Secret, or central admin console, the team may assume the whole system updated while the fleet is running multiple different configurations.
 
-Bài học này thuộc chương **Cấu hình và bí mật** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Nội dung hướng dẫn xác minh cấu hình đã được phân phối và nạp tới mọi instance, phát hiện cập nhật một phần hoặc cấu hình lệch phiên bản, thiết kế revision/acknowledgement, quan sát trạng thái theo Pod và region, xử lý cập nhật thất bại, cùng kiểm soát secret rotation trên Kubernetes hoặc cloud.
+This lesson belongs to the **Configuration and Secrets** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. It guides verifying that configuration has been distributed and loaded across all instances, detecting partial updates or configuration skew, designing revisions/acknowledgements, observing status per Pod and region, handling failed updates, and controlling secret rotation on Kubernetes or cloud platforms.
 
-## 1. Phân biệt cấu hình đã lưu, đã phân phối và đã được ứng dụng
+## 1. Distinguishing saved, distributed, and applied configuration
 
-Một cấu hình đi qua nhiều lớp trước khi thực sự ảnh hưởng tới hành vi service:
+Configuration passes through multiple layers before actually affecting service behavior:
 
-1. Người vận hành hoặc pipeline tạo revision mới tại nguồn cấu hình.
-2. Control plane lưu và công bố revision.
-3. Agent, kubelet, sidecar hoặc application client nhận thay đổi.
-4. File, environment hoặc remote configuration cache được cập nhật.
-5. Ứng dụng đọc và validate giá trị mới.
-6. Ứng dụng áp dụng cấu hình vào runtime.
-7. Instance báo nhận revision và hoạt động với cấu hình đó.
+1. An operator or pipeline creates a new revision at the configuration source.
+2. The control plane stores and publishes the revision.
+3. An agent, kubelet, sidecar, or application client receives the change.
+4. Files, environments, or remote configuration caches are updated.
+5. The application reads and validates the new values.
+6. The application applies the configuration to the runtime.
+7. The instance reports receiving the revision and operates with that configuration.
 
-Các trạng thái này không tương đương:
+These states are not equivalent:
 
-| Trạng thái | Ý nghĩa | Bằng chứng |
+| State | Meaning | Evidence |
 | --- | --- | --- |
-| Published | Revision đã được lưu ở nguồn trung tâm | Config version/revision tại control plane |
-| Delivered | Cơ chế phân phối đã gửi revision tới instance/agent | Delivery status, watch event hoặc agent acknowledgement |
-| Mounted/available | File hoặc environment chứa cấu hình mới đã có mặt | File metadata, mounted revision hoặc Pod template |
-| Loaded | Process đã đọc và parse cấu hình mới | Application-reported loaded revision |
-| Applied | Runtime đã chuyển sang dùng cấu hình mới | Active revision và behavior/health check |
-| Acknowledged | Instance xác nhận đã áp dụng revision | Ack record kèm instance ID và timestamp |
+| Published | Revision is stored at the central source | Config version/revision in the control plane |
+| Delivered | Distribution mechanism sent the revision to the instance/agent | Delivery status, watch event, or agent acknowledgement |
+| Mounted/available | File or environment containing the new config is present | File metadata, mounted revision, or Pod template |
+| Loaded | Process read and parsed the new configuration | Application-reported loaded revision |
+| Applied | Runtime switched to using the new configuration | Active revision and behavior/health checks |
+| Acknowledged | Instance confirmed it applied the revision | Ack record with instance ID and timestamp |
 
-Một ConfigMap có resourceVersion mới không chứng minh tất cả process đã reload. Một Secret được mount thành file mới cũng không chứng minh ứng dụng đã đọc file. Cần đo tới trạng thái **Applied** nếu mục tiêu là xác nhận hành vi runtime.
+A ConfigMap with a new `resourceVersion` does not prove all processes reloaded. A Secret mounted as a new file likewise does not prove the application read the file. Measure up to the **Applied** state if the goal is confirming runtime behavior.
 
-## 2. Vì sao cập nhật cấu hình có thể chỉ tới một phần fleet?
+## 2. Why might a configuration update reach only part of the fleet?
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-- Pod không được restart nên environment variable vẫn giữ giá trị lúc container khởi tạo.
-- ConfigMap/Secret được mount qua subPath, nên nội dung mount không tự cập nhật theo cách volume thông thường.
-- Kubelet chưa đồng bộ projected volume; cập nhật có thể có độ trễ.
-- Ứng dụng không watch file, không poll remote config hoặc cache giá trị cũ trong memory.
-- File đã thay đổi nhưng watcher theo dõi inode/file cũ nên bỏ lỡ sự kiện replace.
-- Một replica không truy cập được config service hoặc secret provider.
-- Agent/sidecar lỗi, mất kết nối hoặc bị giới hạn quyền.
-- Một region/cluster có network partition hoặc policy khác.
-- Rollout bị pause, Pod mới không schedule được hoặc readiness gate thất bại.
-- Nhiều nguồn cấu hình có precedence khác nhau và một nguồn override giá trị mới.
-- Secret rotation thay credential ở provider nhưng connection pool vẫn giữ session dùng credential cũ.
-- Instance đang chạy version ứng dụng không hiểu schema/config revision mới.
-- Một pipeline khác ghi revision mới hơn trong lúc rollout đang diễn ra.
+- Pods were not restarted, so environment variables retain values from container startup.
+- ConfigMap/Secret was mounted via `subPath`, so mounted content does not auto-update like regular volumes.
+- Kubelet has not synced the projected volume yet; updates can have latency.
+- The application does not watch files, poll remote config, or caches old values in memory.
+- The file changed, but the watcher tracks the old inode/file and missed the replace event.
+- One replica cannot reach the config service or secret provider.
+- The agent/sidecar crashed, disconnected, or lacks permissions.
+- One region/cluster has a network partition or different policies.
+- Rollout is paused, new Pods cannot schedule, or readiness gates failed.
+- Multiple configuration sources have different precedence and one overrides the new value.
+- Secret rotation replaced the credential at the provider, but connection pools still hold sessions authenticated with the old credential.
+- An instance runs an application version that does not understand the new schema/config revision.
+- Another pipeline wrote a newer revision while rollout was underway.
 
-Do đó, cần theo dõi trạng thái trên từng instance và so sánh với revision mong muốn. Không suy luận rằng “đã publish” nghĩa là “đã áp dụng trên toàn hệ thống”.
+Therefore, monitor status per instance and compare against the desired revision. Do not infer that "published" means "applied system-wide".
 
-## 3. Xác định nguồn cấu hình chuẩn và revision
+## 3. Identifying the authoritative configuration source and revision
 
-Trước khi phân phối, cần biết đâu là source of truth cho mỗi nhóm cấu hình:
+Before distributing, know the source of truth for each configuration group:
 
-- ConfigMap, manifest hoặc Helm values trong Kubernetes.
-- Secret manager hoặc cloud provider secret store.
+- ConfigMaps, manifests, or Helm values in Kubernetes.
+- Secret manager or cloud provider secret store.
 - Remote configuration service/feature flag platform.
-- File được đóng gói cùng artifact.
-- Environment variables do Deployment/Job inject.
-- Service discovery hoặc control plane của service mesh.
+- Files packaged with the artifact.
+- Environment variables injected by Deployment/Job.
+- Service discovery or service mesh control plane.
 - Database-backed configuration.
 
-Không nên để cùng một key được sửa thủ công ở nhiều nguồn mà không có precedence rõ. Nếu file local, environment variable và remote config cùng chứa PAYMENT_TIMEOUT, cần xác định nguồn nào thắng và cách phát hiện override.
+Do not allow the same key to be edited manually across multiple sources without clear precedence. If local files, environment variables, and remote config all define `PAYMENT_TIMEOUT`, define which source wins and how to detect overrides.
 
-### Mỗi lần thay đổi nên có revision định danh
+### Every change should have an identifying revision
 
-Một config revision nên có metadata:
+A config revision should include metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| config_name | Tên bộ cấu hình |
-| revision | Version bất biến hoặc sequence tăng đơn điệu |
-| environment | Môi trường áp dụng |
-| scope | Service, namespace, cluster, region hoặc tenant |
-| schema_version | Phiên bản cấu trúc cấu hình |
-| created_at | Thời điểm tạo |
-| created_by | Pipeline/actor tạo thay đổi |
-| change_id | Ticket/release/change record |
-| content_digest | Kiểm tra nội dung không bị thay đổi ngoài ý muốn; quản lý phù hợp với dữ liệu nhạy cảm |
-| status | Draft, published, deploying, applied, superseded hoặc failed |
+| `config_name` | Name of the configuration set |
+| `revision` | Immutable version or monotonically increasing sequence |
+| `environment` | Target environment |
+| `scope` | Service, namespace, cluster, region, or tenant |
+| `schema_version` | Configuration structure version |
+| `created_at` | Creation timestamp |
+| `created_by` | Pipeline/actor creating the change |
+| `change_id` | Ticket/release/change record |
+| `content_digest` | Verifies content was not altered unintentionally; manage appropriately for sensitive data |
+| `status` | Draft, published, deploying, applied, superseded, or failed |
 
-Ưu tiên revision ID bất biến thay vì chỉ dựa vào timestamp. Timestamp có thể lệch giữa hệ thống và không đủ để phân biệt hai revision được tạo gần nhau.
+Prefer immutable revision IDs rather than relying solely on timestamps. Timestamps can skew across systems and are insufficient to distinguish two revisions created closely together.
 
-Không đưa giá trị secret vào revision label, log hoặc metric. Với secret, dùng version ID/opaque revision do secret manager cấp. Nếu dùng digest, đánh giá nguy cơ suy đoán secret có entropy thấp; không công khai checksum có thể hỗ trợ dictionary attack.
+Do not put secret values into revision labels, logs, or metrics. For secrets, use version IDs/opaque revisions issued by the secret manager. If using digests, assess the risk of guessing low-entropy secrets; do not expose checksums that could aid dictionary attacks.
 
-## 4. Phân biệt cấu hình tĩnh, cấu hình động và secret
+## 4. Distinguishing static config, dynamic config, and secrets
 
-Không phải mọi loại cấu hình có cùng cách phân phối hoặc reload.
+Not all configuration types share the same distribution or reload mechanism.
 
-| Loại | Ví dụ | Cách áp dụng phổ biến | Rủi ro cập nhật một phần |
+| Type | Examples | Common application method | Partial update risk |
 | --- | --- | --- | --- |
-| Build-time/static | Endpoint compile-time, feature được đóng gói | Build artifact mới | Instance cũ cần rollout mới |
-| Environment variable | DB host, pool size, log level | Đọc lúc process/container start | Process đang chạy không tự nhận giá trị mới |
-| Mounted file | YAML/JSON/TOML, certificate | Volume/projected volume, file watcher hoặc reload | File có thể mới nhưng process chưa reload |
-| Remote dynamic config | Feature flag, timeout, rate limit | Watch/stream/poll và apply runtime | Instance có thể nhận revision ở thời điểm khác nhau |
-| Secret | Password, API key, private key | Secret volume, external secret provider hoặc secret agent | Credential rotation có thể lệch giữa app và provider |
-| Service discovery | Endpoint, cluster membership | DNS, registry, mesh control plane | Cache/connection có thể giữ endpoint cũ |
+| Build-time/static | Compile-time endpoints, bundled features | Build a new artifact | Old instances need a new rollout |
+| Environment variable | DB host, pool size, log level | Read at process/container start | Running processes do not automatically pick up new values |
+| Mounted file | YAML/JSON/TOML, certificates | Volume/projected volume, file watcher, or reload | File may be new while process has not reloaded |
+| Remote dynamic config | Feature flags, timeouts, rate limits | Watch/stream/poll and runtime apply | Instances may receive revisions at different times |
+| Secret | Passwords, API keys, private keys | Secret volume, external secret provider, or secret agent | Credential rotation may skew between app and provider |
+| Service discovery | Endpoints, cluster membership | DNS, registry, mesh control plane | Caches/connections may retain old endpoints |
 
-Đối với cấu hình thay đổi cần restart process, phải coi config update như một rollout. Đối với dynamic config, cần cơ chế validate, apply atomic và báo active revision.
+For changes requiring process restarts, treat the config update as a rollout. For dynamic config, require validation, atomic apply, and active revision reporting.
 
-## 5. Kubernetes ConfigMap và Secret: semantics cần biết
+## 5. Kubernetes ConfigMap and Secret: semantics to know
 
-Kubernetes cung cấp nhiều cách đưa ConfigMap/Secret vào container. Cách sử dụng ảnh hưởng trực tiếp tới khả năng cập nhật.
+Kubernetes provides multiple ways to inject ConfigMaps/Secrets into containers. The method chosen directly affects update behavior.
 
 ### Environment variables
 
-Khi ConfigMap hoặc Secret được tham chiếu qua env/envFrom, giá trị được đưa vào môi trường container lúc container được tạo. Thay đổi object nguồn không tự thay environment variable trong process đang chạy. Cần tạo Pod mới để process nhận giá trị mới.
+When a ConfigMap or Secret is referenced via `env`/`envFrom`, values are injected into the container environment at container creation. Modifying the source object does not automatically update environment variables in running processes. New Pods must be created for processes to pick up new values.
 
-### Volume mount thông thường
+### Standard volume mounts
 
-ConfigMap/Secret được mount thành volume thông thường có thể được kubelet cập nhật sau một khoảng trễ. Thời điểm phụ thuộc cơ chế sync và cache của kubelet. Ứng dụng vẫn phải đọc lại file hoặc watch thay đổi để áp dụng giá trị mới.
+ConfigMaps/Secrets mounted as regular volumes can be updated by kubelet after a delay. Timing depends on kubelet's sync and caching mechanisms. The application must still re-read the file or watch for changes to apply new values.
 
-### subPath
+### `subPath`
 
-File ConfigMap/Secret mount qua subPath không nhận cập nhật tự động như volume mount thông thường. Nếu cần cập nhật, phải restart Pod hoặc chọn cơ chế mount/reload khác đã được kiểm chứng.
+ConfigMap/Secret files mounted via `subPath` do not receive automatic updates like regular volume mounts. If updates are needed, Pods must be restarted or another verified mount/reload mechanism must be used.
 
 ### Process cache
 
-Ngay cả khi file trong container đã thay đổi, process có thể vẫn giữ cấu hình cũ trong memory. Cần kiểm tra active config revision do ứng dụng báo ra, không chỉ kiểm tra file tồn tại.
+Even after a file inside the container changes, the process may still hold the old configuration in memory. Check the active config revision reported by the application, not just whether the file exists.
 
-### Secret không phải secret manager đầy đủ
+### Secrets are not a complete secret manager
 
-Kubernetes Secret giúp phân phối dữ liệu nhạy cảm tới workload, nhưng cần cấu hình RBAC, encryption at rest, audit và hạn chế quyền đọc. Giá trị trong manifest/output có thể bị lộ nếu in ra terminal hoặc log. Không dùng lệnh xuất toàn bộ Secret thành YAML trong log chia sẻ để kiểm tra cập nhật; hãy kiểm tra metadata/version và trạng thái ứng dụng theo cách không hiển thị nội dung secret.
+Kubernetes Secrets distribute sensitive data to workloads, but require RBAC, encryption at rest, auditing, and restricted read permissions. Values in manifests/outputs can leak if printed to terminals or logs. Do not run commands exporting full Secrets as YAML into shared logs to verify updates; check metadata/versions and application status in ways that do not display secret contents.
 
-## 6. Thiết kế revision bất biến và rollout cấu hình
+## 6. Designing immutable revisions and configuration rollouts
 
-Một cách đáng tin cậy là tạo revision mới bất biến thay vì sửa trực tiếp một object dùng chung rồi hy vọng mọi instance cập nhật cùng lúc.
+A reliable approach is creating a new immutable revision instead of editing a shared object in place and hoping all instances update at once.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -146,7 +146,7 @@ data:
     cacheTtlSeconds: 120
 ~~~
 
-Deployment tham chiếu revision cụ thể:
+Deployment referencing a specific revision:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -173,36 +173,36 @@ spec:
             name: checkout-config-r42
 ~~~
 
-Ví dụ này minh họa ConfigMap bất biến và Pod template được gắn revision. Khi revision đổi, cập nhật tham chiếu/annotation trong Pod template sẽ tạo rollout mới. immutable: true bảo vệ object khỏi bị sửa nội dung; cần tạo object revision mới khi thay đổi cấu hình.
+This example illustrates an immutable ConfigMap and a revision-tagged Pod template. When the revision changes, updating the reference/annotation in the Pod template triggers a new rollout. `immutable: true` protects the object from in-place edits; a new revision object must be created when configuration changes.
 
-Với Secret, có thể dùng tên/version reference hoặc external secret provider revision. Tránh đặt secret value trong annotation hoặc label. Nếu pipeline dùng checksum để kích hoạt rollout, chỉ lưu metadata an toàn và đánh giá nguy cơ lộ thông tin qua hash.
+For Secrets, use versioned names/references or external secret provider revisions. Avoid placing secret values in annotations or labels. If pipelines use checksums to trigger rollouts, store only safe metadata and evaluate risks of leaking information via hashes.
 
-### Lợi ích của revision bất biến
+### Benefits of immutable revisions
 
-- Có thể xác định Pod nào đang dùng revision nào.
-- Dễ so sánh desired state và observed state.
-- Không bị object sửa giữa lúc một số Pod đang khởi động.
-- Có thể quay lại revision cũ nếu còn tương thích và chưa bị thu hồi.
-- Dễ audit change record và người tạo.
-- Hỗ trợ canary cấu hình theo một nhóm Pod trước khi rollout toàn fleet.
+- Clear identification of which Pod uses which revision.
+- Easy comparison between desired state and observed state.
+- Prevents an object from being edited while some Pods are starting.
+- Enables reverting to an old revision if still compatible and unrevoked.
+- Easy auditing of change records and authors.
+- Supports canarying config on a subset of Pods before fleet-wide rollout.
 
-Không giữ vô hạn các revision có secret cũ. Retention phải cân bằng khả năng rollback với chính sách thu hồi credential và bảo mật.
+Do not keep revisions containing old secrets forever. Retention must balance rollback capability with credential revocation and security policies.
 
-## 7. Quy trình phân phối cấu hình theo từng giai đoạn
+## 7. Phased configuration distribution workflow
 
-Một quy trình có kiểm soát thường gồm:
+A controlled process typically includes:
 
-1. **Prepare:** tạo revision, schema validation và kiểm tra policy.
-2. **Compatibility check:** xác nhận phiên bản ứng dụng hiện tại hiểu cấu hình mới.
-3. **Canary:** phân phối tới một nhóm nhỏ Pod/region/tenant.
-4. **Observe:** xác nhận instance đã load và apply đúng revision; kiểm tra behavior.
-5. **Expand:** rollout tới các nhóm còn lại theo batch.
-6. **Converge:** đối chiếu inventory, bảo đảm mọi instance mục tiêu đã áp dụng.
-7. **Close:** ghi nhận revision, bằng chứng, ngoại lệ và trạng thái hoàn tất.
+1. **Prepare:** create the revision, run schema validation, and check policies.
+2. **Compatibility check:** confirm current application versions understand the new config.
+3. **Canary:** distribute to a small group of Pods/regions/tenants.
+4. **Observe:** confirm instances loaded and applied the right revision; check behavior.
+5. **Expand:** roll out to remaining groups in batches.
+6. **Converge:** reconcile inventory, ensuring every target instance applied it.
+7. **Close:** record revision, evidence, exceptions, and completion status.
 
-Nếu một batch không hội tụ, pause batch tiếp theo. Không tiếp tục rollout chỉ vì control plane đã published revision mới.
+If one batch fails to converge, pause the next batch. Do not keep rolling out simply because the control plane published the new revision.
 
-### Sơ đồ phân phối
+### Distribution diagram
 
 ~~~text
 Create config revision R42
@@ -235,56 +235,56 @@ All targets applied R42?
 Close configuration rollout
 ~~~
 
-## 8. Xác nhận phân phối tới tất cả instance
+## 8. Confirming distribution to all instances
 
-Muốn phát hiện cập nhật một phần, phải có danh sách instance mục tiêu và trạng thái quan sát được của từng instance.
+To detect partial updates, maintain a list of target instances and each instance's observed state.
 
-Với mỗi Pod/VM/agent, cần biết:
+For each Pod/VM/agent, track:
 
-- Instance ID hoặc Pod UID.
-- Service, namespace, cluster và region.
+- Instance ID or Pod UID.
+- Service, namespace, cluster, and region.
 - Application version.
 - Desired config revision.
 - Delivered revision.
 - Loaded revision.
 - Active/applied revision.
-- Thời điểm nhận và áp dụng.
-- Kết quả validation.
-- Lý do lỗi hoặc trạng thái stale.
+- Receipt and application timestamps.
+- Validation result.
+- Error reason or stale status.
 
-### Desired revision và observed revision
+### Desired revision vs. observed revision
 
-Đây là phép so sánh cốt lõi:
+This is the core comparison:
 
-| Instance | Desired | Loaded | Applied | Kết luận |
+| Instance | Desired | Loaded | Applied | Conclusion |
 | --- | --- | --- | --- | --- |
 | checkout-7d8a | R42 | R42 | R42 | Converged |
-| checkout-91bc | R42 | R42 | R41 | File mới có nhưng process chưa apply |
-| checkout-a2f1 | R42 | R41 | R41 | Chưa nhận revision |
-| checkout-c3e9 | R42 | R42 | Error | Parse/validation/apply thất bại |
-| checkout-e4d0 | R42 | Unknown | Unknown | Mất telemetry hoặc instance không báo trạng thái |
+| checkout-91bc | R42 | R42 | R41 | New file present, but process has not applied it |
+| checkout-a2f1 | R42 | R41 | R41 | Has not received revision yet |
+| checkout-c3e9 | R42 | R42 | Error | Parse/validation/apply failed |
+| checkout-e4d0 | R42 | Unknown | Unknown | Lost telemetry or instance not reporting status |
 
-Không coi Unknown là thành công. Cần xác định instance còn hoạt động không, telemetry có bị mất không và config agent có kết nối không.
+Do not treat Unknown as success. Verify whether the instance is still running, whether telemetry is lost, and whether the config agent is connected.
 
-### Coverage và convergence
+### Coverage and convergence
 
-Có thể tính tỷ lệ instance đã áp dụng:
+You can calculate the proportion of instances that applied the revision:
 
 $$
 \text{Applied coverage} =
-\frac{\text{Số instance mục tiêu đã apply revision}}{\text{Tổng số instance mục tiêu đang hoạt động}}
+\frac{\text{Number of target instances that applied revision}}{\text{Total number of active target instances}}
 \times 100\%
 $$
 
-Ví dụ có 50 Pod mục tiêu, 48 Pod đã báo Applied R42; coverage là 96%. Nếu yêu cầu release là tất cả replica phải cùng revision, 96% chưa phải PASS. Hai Pod còn lại cần được xác định trạng thái, không được bỏ qua bằng cách chỉ xem tỷ lệ tổng.
+For example, out of 50 target Pods, 48 report Applied R42; coverage is 96%. If the release requires all replicas on the same revision, 96% is not a PASS. The remaining two Pods must be investigated rather than ignored by looking only at the aggregate percentage.
 
-Nếu autoscaler tạo Pod mới trong lúc rollout, inventory mục tiêu phải cập nhật theo desired replica/selector. Một Pod mới cần tự nhận revision hiện hành trước khi Ready.
+If an autoscaler creates new Pods during rollout, the target inventory must update according to desired replicas/selectors. New Pods must receive the active revision before becoming Ready.
 
-## 9. Acknowledgement từ application
+## 9. Acknowledgements from the application
 
-Delivery acknowledgement của agent chỉ cho biết agent đã nhận dữ liệu. Để xác minh cấu hình thực sự có hiệu lực, ứng dụng nên báo revision mà process đang sử dụng.
+Agent delivery acknowledgement only indicates that the agent received the data. To verify configuration actually took effect, the application should report the revision currently used by the process.
 
-Một status endpoint nội bộ có thể trả:
+An internal status endpoint can return:
 
 ~~~json
 {
@@ -298,39 +298,39 @@ Một status endpoint nội bộ có thể trả:
 }
 ~~~
 
-Không đưa nội dung cấu hình hoặc secret value vào endpoint này. Chỉ trả revision ID, trạng thái và metadata an toàn. Endpoint cần được bảo vệ theo network/auth policy và không tiết lộ chi tiết nội bộ cho caller không được phép.
+Do not include config contents or secret values in this endpoint. Return only revision IDs, status, and safe metadata. The endpoint must be protected by network/auth policies and must not expose internal details to unauthorized callers.
 
-### Khi nào ứng dụng nên acknowledge?
+### When should the application acknowledge?
 
-Chỉ acknowledge Applied sau khi:
+Acknowledge Applied only after:
 
-1. Đã nhận đúng revision.
-2. Parse và validate toàn bộ cấu hình.
-3. Kiểm tra dependency/credential bắt buộc.
-4. Tạo tài nguyên mới cần thiết.
-5. Chuyển runtime sang cấu hình mới một cách atomic.
-6. Kiểm tra nhanh hành vi sau apply.
+1. Receiving the exact revision.
+2. Parsing and validating the entire configuration.
+3. Checking required dependencies/credentials.
+4. Creating required new resources.
+5. Atomically switching the runtime to the new configuration.
+6. Running quick post-apply sanity checks.
 
-Nếu process chỉ nhận event nhưng chưa reload connection pool hoặc client, trạng thái phải là Loaded/PendingApply, chưa phải Applied.
+If the process only received an event without reloading connection pools or clients yet, status must be `Loaded`/`PendingApply`, not `Applied`.
 
-## 10. Áp dụng cấu hình atomic trong process
+## 10. Atomic configuration application inside the process
 
-Ứng dụng không nên cập nhật từng field đang được nhiều request đọc mà không có cơ chế đồng bộ. Một request có thể thấy nửa cấu hình cũ và nửa cấu hình mới, gây trạng thái không nhất quán.
+Applications should not update individual fields read concurrently by requests without synchronization. A request could observe half old configuration and half new configuration, causing inconsistent state.
 
-Mẫu an toàn:
+Safe pattern:
 
-1. Đọc toàn bộ revision mới vào một object riêng.
-2. Parse và validate toàn bộ object.
-3. Khởi tạo client/pool mới nếu cấu hình yêu cầu.
-4. Chạy kiểm tra nhanh với tài nguyên mới.
-5. Hoán đổi reference/config snapshot trong một thao tác atomic hoặc cơ chế đồng bộ phù hợp.
-6. Để request đang chạy kết thúc với snapshot cũ nếu cần.
-7. Đóng tài nguyên cũ sau thời gian drain.
-8. Báo Applied revision mới.
+1. Read the entire new revision into a separate object.
+2. Parse and validate the whole object.
+3. Initialize new clients/pools if required by the configuration.
+4. Run quick checks against the new resources.
+5. Swap the active reference/config snapshot in an atomic operation or proper synchronization mechanism.
+6. Let in-flight requests finish with the old snapshot if needed.
+7. Close old resources after a drain period.
+8. Report Applied for the new revision.
 
-Nếu bất kỳ bước bắt buộc nào thất bại, giữ snapshot đang hoạt động và báo ApplyFailed. Không để process chạy với một phần cấu hình mới.
+If any required step fails, keep the active snapshot and report `ApplyFailed`. Never let a process run with a partially applied new configuration.
 
-### Ví dụ pseudocode
+### Pseudocode example
 
 ~~~text
 on_config_revision(revision):
@@ -348,30 +348,30 @@ on_config_revision(revision):
     report_status(revision, "applied")
 ~~~
 
-Pseudocode cần được hiện thực theo ngôn ngữ/runtime của service. Với resource như connection pool, file handle hoặc TLS context, phải xác định vòng đời và cách đóng an toàn. Không acknowledge thành công trước khi swap hoàn tất.
+The pseudocode must be implemented according to the service's language/runtime. For resources like connection pools, file handles, or TLS contexts, define lifecycles and safe shutdown. Never acknowledge success before the swap finishes.
 
-## 11. Phát hiện cập nhật một phần bằng inventory và drift detection
+## 11. Detecting partial updates with inventory and drift detection
 
-Một hệ thống quản lý cấu hình nên có inventory các instance mục tiêu và observed revision. So sánh desired với observed theo chu kỳ và sau mỗi đợt update.
+A configuration management system should maintain an inventory of target instances and observed revisions. Periodically and after each update, compare desired vs. observed.
 
-Các trạng thái hữu ích:
+Useful states:
 
-| Trạng thái | Điều kiện | Hành động |
+| State | Condition | Action |
 | --- | --- | --- |
-| Converged | Applied revision bằng desired revision | Không cần hành động |
-| PendingDelivery | Chưa nhận revision | Kiểm tra agent, network, permissions và control plane |
-| PendingApply | Đã load nhưng chưa active | Kiểm tra warm-up/resource initialization |
-| ApplyFailed | Validation hoặc apply lỗi | Giữ revision cũ, điều tra lỗi và sửa config |
-| Stale | Revision active cũ hơn desired quá thời gian cho phép | Alert, pause rollout hoặc restart theo policy |
-| Drifted | Runtime config khác desired do override/manual edit | Xác định nguồn ghi và reconcile |
-| Unknown | Không có telemetry/heartbeat | Kiểm tra instance/agent và không tính vào PASS |
-| OutOfScope | Instance không thuộc target rollout | Ghi rõ lý do loại trừ và owner |
+| Converged | Applied revision equals desired revision | No action needed |
+| PendingDelivery | Revision not yet received | Check agent, network, permissions, and control plane |
+| PendingApply | Loaded but not yet active | Check warm-up/resource initialization |
+| ApplyFailed | Validation or apply error | Keep old revision, investigate error, and fix config |
+| Stale | Active revision older than desired beyond allowed threshold | Alert, pause rollout, or restart per policy |
+| Drifted | Runtime config differs from desired due to override/manual edit | Identify write source and reconcile |
+| Unknown | No telemetry/heartbeat | Check instance/agent and do not count toward PASS |
+| OutOfScope | Instance outside rollout target | Document exclusion reason and owner |
 
-### Drift có thể đến từ nhiều nguồn
+### Drift can come from multiple sources
 
-Ví dụ Deployment yêu cầu ConfigMap R42 nhưng một init script ghi đè file local; application environment variable lại có precedence cao hơn file. Pod có thể báo R42 từ volume nhưng hành vi thực tế vẫn dùng giá trị khác.
+For example, the Deployment requests ConfigMap R42, yet an init script overwrites a local file; meanwhile, application environment variables have higher precedence than files. The Pod may report R42 from the volume while actual behavior uses different values.
 
-Để phát hiện, ứng dụng nên báo **active revision** của snapshot thực tế, không chỉ tên ConfigMap được mount. Với cấu hình ghép từ nhiều nguồn, có thể báo revision vector:
+To detect this, the application should report the **active revision** of the effective snapshot, not just the mounted ConfigMap name. For configs merged from multiple sources, report a revision vector:
 
 ~~~json
 {
@@ -384,59 +384,59 @@ Ví dụ Deployment yêu cầu ConfigMap R42 nhưng một init script ghi đè f
 }
 ~~~
 
-Revision vector giúp xác định một instance dùng đúng app config nhưng secret hoặc certificate còn cũ. Không đưa giá trị bí mật vào vector.
+A revision vector reveals when an instance uses the right app config while its secret or certificate is still stale. Never place secret values inside the vector.
 
-## 12. Phát hiện cập nhật một phần ở nhiều cluster/region
+## 12. Detecting partial updates across multiple clusters/regions
 
-Với hệ thống nhiều cluster hoặc region, một revision có thể được publish toàn cục nhưng rollout riêng từng vùng. Cần theo dõi convergence theo từng scope:
+In multi-cluster or multi-region systems, a revision may be published globally while rolling out per region. Track convergence per scope:
 
 - Environment.
 - Cluster.
 - Namespace/service.
 - Region/zone.
-- Tenant/cohort nếu cấu hình có phạm vi riêng.
+- Tenant/cohort if config is scoped specifically.
 - Replica/instance.
 
-Ví dụ:
+Example:
 
-| Region | Target instances | Applied R42 | Coverage | Trạng thái |
+| Region | Target instances | Applied R42 | Coverage | Status |
 | --- | ---: | ---: | ---: | --- |
 | ap-southeast-1 | 30 | 30 | 100% | Converged |
-| ap-southeast-2 | 24 | 22 | 91,7% | Partial |
+| ap-southeast-2 | 24 | 22 | 91.7% | Partial |
 | eu-west-1 | 18 | 0 | 0% | Not started |
 
-Không dùng coverage toàn cầu để che một region chưa cập nhật. Nếu cấu hình thay đổi semantics giữa region, version skew có thể gây lỗi service-to-service hoặc dữ liệu khác nhau.
+Do not use global coverage to mask an unupdated region. If configuration changes semantics between regions, version skew can cause service-to-service errors or inconsistent data.
 
-### Kiểm tra theo scope
+### Checking by scope
 
-1. Xác nhận target inventory của mỗi region.
-2. So sánh desired/loaded/applied revision theo instance.
-3. Kiểm tra network path tới config service/secret provider.
-4. Xem policy/identity của workload tại region lỗi.
-5. Đánh giá service dependency và traffic đang đi qua các version khác nhau.
-6. Pause region lỗi hoặc giữ traffic ở stable nếu contract chưa tương thích.
-7. Chỉ đánh dấu global convergence khi mọi scope bắt buộc đều đạt.
+1. Confirm each region's target inventory.
+2. Compare desired/loaded/applied revisions per instance.
+3. Check network paths to the config service/secret provider.
+4. Inspect workload policy/identity in the failing region.
+5. Evaluate service dependencies and traffic crossing different versions.
+6. Pause the failing region or hold traffic on stable if contracts are incompatible.
+7. Mark global convergence only when all required scopes pass.
 
-Nếu region được phép rollout chậm theo lịch, trạng thái phải là Pending/NotStarted có chủ đích, không phải Converged.
+If a region is intentionally scheduled for delayed rollout, its status must be deliberate `Pending`/`NotStarted`, not `Converged`.
 
-## 13. Kiểm tra cấu hình và schema trước khi phân phối
+## 13. Validating configuration and schema before distribution
 
-Nhiều lỗi cập nhật một phần thực chất bắt đầu từ một revision không hợp lệ đối với một số version ứng dụng.
+Many partial-update failures start from a revision that is invalid for certain application versions.
 
-Các kiểm tra trước publish:
+Pre-publish checks:
 
-- Parse cú pháp YAML/JSON/TOML.
-- Validate schema và kiểu dữ liệu.
-- Kiểm tra required field, enum và range.
-- Kiểm tra endpoint, hostname, port và URL format.
-- Kiểm tra timeout, retry, pool size và rate limit có giá trị hợp lý.
-- Kiểm tra cross-field constraint, ví dụ min pool không lớn hơn max pool.
-- Kiểm tra secret reference tồn tại và quyền truy cập.
-- Kiểm tra app version hỗ trợ schema version.
-- Kiểm tra policy theo environment/region/tenant.
-- So sánh với revision trước để phát hiện thay đổi nguy hiểm.
+- Parse YAML/JSON/TOML syntax.
+- Validate schema and data types.
+- Check required fields, enums, and ranges.
+- Validate endpoints, hostnames, ports, and URL formats.
+- Verify reasonable values for timeouts, retries, pool sizes, and rate limits.
+- Check cross-field constraints, e.g., min pool does not exceed max pool.
+- Verify secret references exist and permissions are valid.
+- Verify the app version supports the schema version.
+- Check policies by environment/region/tenant.
+- Diff against the previous revision to spot risky changes.
 
-### Ví dụ JSON Schema đơn giản
+### Simple JSON Schema example
 
 ~~~json
 {
@@ -462,129 +462,129 @@ Các kiểm tra trước publish:
 }
 ~~~
 
-Schema thực tế cần phù hợp với format và version ứng dụng. additionalProperties: false có thể làm client cũ từ chối field mới; nếu cần rollout nhiều version, hãy định nghĩa compatibility policy rõ ràng.
+Actual schemas must match the application's format and version. `additionalProperties: false` can cause old clients to reject new fields; if rolling out multiple versions, define a clear compatibility policy.
 
-## 14. Cập nhật cấu hình có tương thích phiên bản
+## 14. Version-compatible configuration updates
 
-Trong Rolling Update, Blue-Green hoặc Canary, Pod cũ và mới có thể cùng tồn tại. Một config revision mới cần được hỗ trợ bởi tất cả version nhận nó.
+During Rolling Update, Blue-Green, or Canary, old and new Pods can coexist. A new config revision must be supported by every version receiving it.
 
-Một số nguyên tắc:
+Principles:
 
-- Add field trước, dùng default tương thích, rồi mới yêu cầu field đó.
-- Không đổi semantics của key hiện hữu mà không đổi version/schema.
-- Không đổi kiểu dữ liệu từ string sang integer trong cùng revision nếu client cũ parse khác.
-- Giữ enum mới tương thích với consumer cũ hoặc dùng fallback an toàn.
-- Tách config schema version khỏi application version.
-- Dùng config capability check để xác nhận app hiểu revision trước khi phân phối.
-- Duy trì revision cũ trong rollback window nếu còn instance cần.
+- Add fields first, use compatible defaults, and only later require them.
+- Do not change semantics of existing keys without changing version/schema.
+- Do not change data type from string to integer within the same revision if old clients parse differently.
+- Keep new enums compatible with old consumers or provide safe fallbacks.
+- Separate config schema version from application version.
+- Use config capability checks to confirm the app understands a revision before distributing.
+- Retain old revisions during the rollback window if instances still need them.
 
 ### Config compatibility matrix
 
-| Application version | Config R41 | Config R42 | Kết luận |
+| Application version | Config R41 | Config R42 | Conclusion |
 | --- | --- | --- | --- |
-| app v4 | Supported | Unsupported: field mới bắt buộc | Không gửi R42 cho app v4 |
-| app v5 | Supported | Supported | Có thể nhận R42 |
-| app v6 | Supported | Supported | Có thể nhận R42 |
+| app v4 | Supported | Unsupported: new required field | Do not send R42 to app v4 |
+| app v5 | Supported | Supported | Can receive R42 |
+| app v6 | Supported | Supported | Can receive R42 |
 
-Nếu app v4 vẫn đang chạy trong một region, không publish R42 tới toàn fleet trước khi có policy xử lý version cũ. Có thể rollout app v5 trước, rồi rollout config R42 theo cohort; hoặc giữ hai config revision theo version trong giai đoạn chuyển tiếp.
+If app v4 still runs in a region, do not publish R42 fleet-wide before handling the old version per policy. You can roll out app v5 first, then roll out config R42 by cohort; or keep two versioned config revisions during the transition.
 
-## 15. Secret rotation và cập nhật một phần
+## 15. Secret rotation and partial updates
 
-Secret rotation là trường hợp đặc biệt vì thay credential tại provider và áp dụng credential trong ứng dụng có thể xảy ra ở các thời điểm khác nhau.
+Secret rotation is a special case because changing credentials at the provider and applying credentials in the application can happen at different times.
 
-Một quy trình rotation an toàn thường dùng giai đoạn overlap:
+A safe rotation workflow usually uses an overlap phase:
 
-1. Tạo credential mới và cho phép cả credential cũ/mới cùng hợp lệ.
-2. Phân phối secret version mới tới một nhóm instance.
-3. Xác nhận ứng dụng đã load và tạo kết nối mới bằng credential mới.
-4. Mở rộng tới toàn bộ instance mục tiêu.
-5. Kiểm tra không còn instance hoặc connection sử dụng credential cũ.
-6. Thu hồi credential cũ sau khi fleet hội tụ và hết thời gian drain.
+1. Create a new credential and allow both old/new credentials to authenticate.
+2. Distribute the new secret version to a subset of instances.
+3. Confirm the application loaded it and opened new connections with the new credential.
+4. Expand to all target instances.
+5. Verify no instances or connections still use the old credential.
+6. Revoke the old credential once the fleet converges and drain time passes.
 
-Không thu hồi credential cũ ngay khi secret manager báo version mới đã được tạo. Pod có thể chưa nhận, process chưa reload hoặc connection pool vẫn giữ session cũ.
+Do not revoke the old credential right when the secret manager reports the new version created. Pods may not have received it, processes may not have reloaded, or connection pools may still hold old sessions.
 
-### Kiểm tra secret rotation
+### Verifying secret rotation
 
-- Secret version mong muốn và version đang active trên mỗi instance.
-- Số lần xác thực thất bại theo credential version nếu có thể đo an toàn.
-- Kết nối mới thành công sau rotation.
-- Connection pool đã refresh/drain theo policy.
-- Certificate expiry, trust chain và mTLS handshake.
-- Không còn workload cũ ngoài inventory.
-- Credential cũ đã được thu hồi đúng thời điểm.
+- Desired secret version and active version on each instance.
+- Authentication failures by credential version if measurable safely.
+- Successful new connections after rotation.
+- Connection pools refreshed/drained per policy.
+- Certificate expiry, trust chain, and mTLS handshakes.
+- No stale workloads outside the inventory.
+- Old credential revoked at the right moment.
 
-Không log secret, token, private key hoặc connection string. Log revision ID và kết quả xác thực, không log credential value.
+Do not log secrets, tokens, private keys, or connection strings. Log revision IDs and authentication results, never credential values.
 
 ### Certificate rotation
 
-Với TLS certificate, có thể cần phân phối CA bundle mới trước, sau đó certificate mới, rồi mới bỏ CA cũ. Nếu client và server cập nhật không cùng lúc, handshake có thể thất bại. Dùng trust overlap và xác minh cả hai chiều client/server trước khi thu hồi certificate cũ.
+For TLS certificates, you may need to distribute the new CA bundle first, then the new certificate, and only then remove the old CA. If clients and servers update at different times, handshakes can fail. Use trust overlap and verify both client and server sides before revoking old certificates.
 
-## 16. Cập nhật dynamic config và feature flag
+## 16. Dynamic config and feature flag updates
 
-Dynamic config có thể được gửi qua stream/watch hoặc polling. Cần định nghĩa rõ:
+Dynamic config can be pushed via stream/watch or polling. Explicitly define:
 
-- Cơ chế nhận update và heartbeat.
+- Update receipt mechanism and heartbeats.
 - Poll interval/lease timeout.
-- Revision ordering và cách bỏ qua event cũ.
-- Hành vi khi mất kết nối tới config service.
-- Cache TTL và fallback.
-- Apply atomic và acknowledgement.
-- Cách rollback revision.
+- Revision ordering and ignoring stale events.
+- Behavior when disconnected from the config service.
+- Cache TTL and fallbacks.
+- Atomic apply and acknowledgement.
+- How to roll back a revision.
 
-Nếu instance nhận R43 rồi mới nhận event R42 bị trễ, nó không được ghi đè cấu hình mới hơn. Dùng sequence/version đơn điệu hoặc compare-and-swap để chỉ apply revision hợp lệ.
+If an instance receives R43 and later receives a delayed R42 event, it must not overwrite the newer configuration. Use monotonic sequences/versions or compare-and-swap so only valid revisions apply.
 
-### Feature flag không phải lúc nào cũng là config toàn cục
+### Feature flags are not always global config
 
-Feature flag có thể có targeting theo user/tenant/region và thay đổi theo thời gian. Khi kiểm tra distribution, cần phân biệt:
+Feature flags can target by user/tenant/region and change over time. When verifying distribution, distinguish:
 
-- SDK đã nhận snapshot mới.
-- Flag rule đã được evaluate theo context.
-- Kết quả flag của user cụ thể.
-- Flag có consistency/propagation SLA nào.
+- SDK received the new snapshot.
+- Flag rules were evaluated with context.
+- Flag outcome for a specific user.
+- Consistency/propagation SLA of the flag.
 
-Không chỉ nhìn flag dashboard. Kiểm tra SDK version, last sync time, evaluation result và fallback khi offline. Với flag điều khiển side effect quan trọng, phải có default an toàn nếu không thể tải rule.
+Do not look only at the flag dashboard. Check SDK version, last sync time, evaluation results, and offline fallback. For flags gating critical side effects, enforce a safe default when rules cannot be fetched.
 
-## 17. Quan sát và alert cho configuration rollout
+## 17. Observability and alerting for configuration rollouts
 
-Một dashboard cấu hình nên hiển thị desired revision, applied coverage, stale/failed/unknown instance và thời gian hội tụ.
+A configuration dashboard should display desired revision, applied coverage, stale/failed/unknown instances, and convergence time.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Kiểu | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| config_instances_target | Gauge | Số instance trong rollout scope |
-| config_instances_applied | Gauge | Số instance báo applied revision mong muốn |
-| config_apply_total | Counter | Số lần apply thành công/thất bại theo kết quả |
-| config_apply_duration_seconds | Histogram | Thời gian nhận tới khi apply |
-| config_last_success_timestamp_seconds | Gauge | Thời điểm apply thành công gần nhất |
-| config_revision_info | Info/gauge convention | Revision đang active trên instance |
-| config_agent_connected | Gauge | Agent/client còn kết nối không |
-| config_drift_instances | Gauge | Số instance có observed revision khác desired |
+| `config_instances_target` | Gauge | Number of instances in rollout scope |
+| `config_instances_applied` | Gauge | Number of instances reporting the desired applied revision |
+| `config_apply_total` | Counter | Count of apply successes/failures by result |
+| `config_apply_duration_seconds` | Histogram | Duration from receipt to apply |
+| `config_last_success_timestamp_seconds` | Gauge | Timestamp of most recent successful apply |
+| `config_revision_info` | Info/gauge convention | Active revision on the instance |
+| `config_agent_connected` | Gauge | Whether the agent/client is still connected |
+| `config_drift_instances` | Gauge | Number of instances whose observed revision differs from desired |
 
-Tên metric là gợi ý; instrumentation cần thống nhất label và semantics. Không đưa config value hoặc secret vào label.
+Metric names are suggestions; instrumentation must standardize labels and semantics. Never put config values or secrets into labels.
 
-### Alert có thể hành động
+### Actionable alerts
 
-- Applied coverage không đạt 100% sau deadline rollout.
-- Có instance stale lâu hơn ngưỡng cho phép.
-- Có ApplyFailed hoặc validation error.
-- Agent/client mất heartbeat hoặc không nhận revision.
-- Desired revision thay đổi liên tục do nhiều writer.
-- Secret rotation gần hoàn tất nhưng vẫn có instance dùng credential cũ.
-- Một region chưa hội tụ trong khi traffic đã được route tới version yêu cầu config mới.
-- Config apply làm error rate/latency hoặc dependency saturation tăng.
+- Applied coverage fails to reach 100% by the rollout deadline.
+- An instance remains stale longer than allowed.
+- `ApplyFailed` or validation errors occur.
+- Agent/client loses heartbeat or stops receiving revisions.
+- Desired revision oscillates continuously due to competing writers.
+- Secret rotation is nearly complete yet an instance still uses the old credential.
+- A region has not converged while traffic routes to a version requiring the new config.
+- Config apply causes error rates, latency, or dependency saturation to rise.
 
-Với service critical, một instance chưa cập nhật có thể cần alert ngay cả khi coverage là 99,9%. Ngưỡng phải dựa trên mức độ ảnh hưởng và yêu cầu consistency; không mặc định mọi config đều cần update đồng thời.
+For critical services, even a single unupdated instance may warrant an alert despite 99.9% coverage. Thresholds should reflect blast radius and consistency requirements; do not assume every config needs simultaneous updates.
 
-### PromQL khái niệm
+### Conceptual PromQL
 
-Số instance chưa áp dụng desired revision:
+Instances that have not applied the desired revision:
 
 ~~~promql
 sum(config_instances_target) - sum(config_instances_applied)
 ~~~
 
-Tỷ lệ apply coverage:
+Apply coverage ratio:
 
 ~~~promql
 sum(config_instances_applied)
@@ -592,17 +592,17 @@ sum(config_instances_applied)
 clamp_min(sum(config_instances_target), 1)
 ~~~
 
-Số instance drift:
+Drifted instance count:
 
 ~~~promql
 sum(config_drift_instances)
 ~~~
 
-Các biểu thức chỉ đúng nếu metric được thiết kế cùng scope, revision và label semantics. Với nhiều revision rollout đồng thời, cần group/filter theo config_name, desired_revision, cluster và region; không cộng các scope chồng lặp.
+These expressions are valid only if metrics share identical scope, revision, and label semantics. With multiple concurrent revision rollouts, group/filter by `config_name`, `desired_revision`, `cluster`, and `region`; do not sum overlapping scopes.
 
-## 18. Kubernetes: kiểm tra ConfigMap, Secret và Pod revision
+## 18. Kubernetes: inspecting ConfigMaps, Secrets, and Pod revisions
 
-Một số lệnh hỗ trợ kiểm tra metadata và trạng thái rollout:
+Commands to help check metadata and rollout status:
 
 ~~~bash
 kubectl get configmap -n checkout
@@ -615,191 +615,191 @@ kubectl describe pod <pod-name> -n checkout
 kubectl rollout status deployment/checkout-api -n checkout
 ~~~
 
-Các lệnh describe giúp xem metadata/key names và trạng thái, không nên xuất nội dung secret ra terminal/log chia sẻ. Khi cần xác minh file mount, dùng một thao tác trong container đã được bảo vệ để đọc metadata/revision hoặc gọi application status endpoint; không in giá trị nhạy cảm.
+`describe` commands show metadata/key names and status, without printing secret contents into shared terminals/logs. To verify mounted files, use a protected action inside the container to read metadata/revision or call the application status endpoint; never print sensitive values.
 
-Kiểm tra revision theo Pod:
+Per-Pod revision checks:
 
-- Pod template annotation hoặc label chỉ ra desired config revision.
-- Pod đang tham chiếu đúng ConfigMap/Secret version.
-- Container restart time có sau lần cập nhật nếu dùng environment variable.
-- Application status báo loaded/applied revision.
-- Readiness chỉ đạt khi cấu hình critical đã được apply.
-- EndpointSlice chỉ chứa Pod có thể phục vụ theo policy.
+- Pod template annotations or labels indicate the desired config revision.
+- Pods reference the exact ConfigMap/Secret version.
+- Container start/restart time is after the update if using environment variables.
+- Application status reports loaded/applied revision.
+- Readiness passes only after critical configuration is applied.
+- EndpointSlice includes only Pods able to serve per policy.
 
-Nếu ConfigMap thay đổi nhưng Pod template không đổi, Deployment không tự tạo rollout chỉ vì nội dung ConfigMap thay đổi. Có thể dùng versioned object, checksum annotation cho config không nhạy cảm hoặc controller chuyên dụng để kích hoạt rollout có kiểm soát.
+If a ConfigMap changes without changing the Pod template, the Deployment does not automatically create a rollout merely from ConfigMap content edits. Use versioned objects, checksum annotations for non-sensitive config, or a dedicated controller to trigger controlled rollouts.
 
-## 19. Xử lý khi một phần instance chưa cập nhật
+## 19. Handling partially updated instances
 
-Khi inventory phát hiện một số instance chưa hội tụ, không lập tức restart toàn bộ fleet. Trước tiên xác định lớp bị kẹt:
+When inventory reveals some instances have not converged, do not immediately restart the whole fleet. First identify which layer is stuck:
 
-| Trạng thái | Cách điều tra | Hành động có thể phù hợp |
+| Status | How to investigate | Potentially suitable actions |
 | --- | --- | --- |
-| Chưa nhận revision | Agent connectivity, RBAC, DNS, network, control plane event | Khôi phục đường phân phối; retry có giới hạn |
-| File chưa đổi | Volume mount, kubelet sync, subPath, object reference | Kiểm tra mount mode; restart có kiểm soát nếu cần |
-| File đổi, process chưa load | File watcher, polling, process cache | Trigger reload hoặc restart instance |
-| Load lỗi | Schema, parse, missing key, permission | Giữ active config cũ, sửa revision và publish revision mới |
-| Load được nhưng apply lỗi | Pool/client init, dependency auth, resource allocation | Giữ snapshot cũ, khắc phục dependency rồi retry |
-| Applied nhưng behavior lỗi | Giá trị hợp lệ về schema nhưng sai semantics | Rollback config hoặc disable feature, xác minh business metric |
-| Instance Unknown | Pod/agent heartbeat, scrape gap, network | Khôi phục telemetry trước khi kết luận |
-| Region lệch | Config endpoint, policy, replication và routing | Hold region, reconcile theo scope |
+| Revision not received | Agent connectivity, RBAC, DNS, network, control plane events | Restore distribution path; bounded retries |
+| File not updated | Volume mount, kubelet sync, `subPath`, object reference | Check mount mode; controlled restart if needed |
+| File changed, process did not load | File watcher, polling, process cache | Trigger reload or restart instance |
+| Load failed | Schema, parse, missing key, permissions | Keep old active config, fix revision, publish a new revision |
+| Loaded, apply failed | Pool/client init, dependency auth, resource allocation | Keep old snapshot, fix dependency, then retry |
+| Applied, behavior buggy | Valid schema but wrong semantics | Roll back config or disable feature, verify business metrics |
+| Instance Unknown | Pod/agent heartbeat, scrape gaps, network | Restore telemetry before concluding |
+| Region skewed | Config endpoint, policy, replication, routing | Hold region, reconcile per scope |
 
-### Trình tự khắc phục
+### Remediation sequence
 
-1. Freeze revision rollout và ghi lại desired revision.
-2. Xuất inventory instance mục tiêu cùng observed status.
-3. Phân loại PendingDelivery, PendingApply, ApplyFailed, Stale, Drifted hoặc Unknown.
-4. Kiểm tra lỗi theo nhóm/region/version thay vì restart hàng loạt.
-5. Sửa nguyên nhân ở source, agent, mount hoặc application reload.
-6. Retry chỉ trên instance bị ảnh hưởng theo batch nhỏ.
-7. Xác nhận active revision và behavior sau apply.
-8. Đối chiếu lại toàn bộ inventory và đóng rollout khi mọi target đạt.
+1. Freeze the revision rollout and record the desired revision.
+2. Export target instance inventory alongside observed status.
+3. Classify as `PendingDelivery`, `PendingApply`, `ApplyFailed`, `Stale`, `Drifted`, or `Unknown`.
+4. Investigate failures by group/region/version rather than mass-restarting.
+5. Fix the root cause in source, agent, mount, or application reload.
+6. Retry only on affected instances in small batches.
+7. Confirm active revision and post-apply behavior.
+8. Reconcile the entire inventory and close the rollout once all targets pass.
 
-Nếu một số instance không thể cập nhật trong thời hạn, cần quyết định có thể giữ version skew an toàn không. Nếu không, remove chúng khỏi traffic hoặc dừng rollout theo runbook; không để instance cũ tiếp tục nhận request yêu cầu config mới.
+If some instances cannot update before the deadline, decide whether version skew can safely remain. If not, remove them from traffic or halt the rollout per runbook; never leave old instances serving requests requiring the new config.
 
-## 20. Rollback cấu hình và phục hồi sau cập nhật sai
+## 20. Configuration rollback and recovery after bad updates
 
-Config rollback khác với application rollback. Một bản code mới có thể cần config mới; quay config về bản cũ có thể làm code mới không hoạt động. Vì vậy, phải kiểm tra compatibility matrix giữa application version và config revision.
+Config rollback differs from application rollback. A new code release may require new config; reverting config to an old version can break the new code. Therefore, check the compatibility matrix between application version and config revision.
 
-Một số lựa chọn:
+Options include:
 
-- Quay về config revision trước nếu app hiện tại vẫn hỗ trợ.
-- Tắt feature flag hoặc giảm phạm vi targeting.
-- Roll-forward bằng revision sửa mới nếu config cũ không tương thích.
-- Rollback application cùng config theo một cặp đã được kiểm chứng.
-- Giữ secret overlap và sửa rollout trước khi thu hồi credential.
+- Revert to the previous config revision if the current app still supports it.
+- Turn off a feature flag or narrow targeting scope.
+- Roll forward with a newly fixed revision if the old config is incompatible.
+- Roll back application and config together as a verified pair.
+- Keep secret overlap and fix the rollout before revoking credentials.
 
-Không chỉnh sửa revision lịch sử tại chỗ để sửa nhanh. Tạo revision mới có audit trail, trừ khi nền tảng có quy trình rollback revision chính thức.
+Do not edit historical revisions in place for a quick fix. Create a new revision with an audit trail unless the platform provides a formal revision rollback mechanism.
 
-### Quy trình rollback config
+### Config rollback workflow
 
-1. Pause config rollout và xác định revision đang active trên từng instance.
-2. Xác nhận revision trước tương thích với application version đang chạy.
-3. Tạo rollback target hoặc revision mới khôi phục giá trị an toàn.
-4. Canary config rollback trên nhóm nhỏ.
-5. Kiểm tra loaded/applied acknowledgement và behavior.
-6. Mở rộng tới các instance/region còn lại.
-7. Xác nhận secret/connection pool/certificate đã chuyển về trạng thái mong muốn.
-8. Ghi nhận revision bị lỗi, revision phục hồi và lý do.
+1. Pause the config rollout and identify the active revision on each instance.
+2. Confirm the previous revision is compatible with the running application version.
+3. Create the rollback target or a new revision restoring safe values.
+4. Canary the config rollback on a small group.
+5. Verify loaded/applied acknowledgements and behavior.
+6. Expand to remaining instances/regions.
+7. Confirm secrets/connection pools/certificates transitioned to the desired state.
+8. Record the faulty revision, recovery revision, and reason.
 
-Nếu config sai đã kích hoạt giao dịch hoặc side effect, khôi phục config không tự đảo các giao dịch đã phát sinh. Cần đối soát và compensation nghiệp vụ riêng.
+If faulty config already triggered transactions or side effects, reverting config does not undo already-executed transactions. Perform separate business reconciliation and compensation.
 
-## 21. Kết hợp config rollout với deployment strategy
+## 21. Combining config rollout with deployment strategies
 
-Cấu hình và application release có thể được triển khai độc lập hoặc cùng lúc. Cần có thứ tự để tránh version skew không hợp lệ.
+Configuration and application releases can deploy independently or together. Maintain proper ordering to prevent invalid version skew.
 
-| Strategy | Cách phân phối config | Gate quan trọng |
+| Strategy | How config is distributed | Key gate |
 | --- | --- | --- |
-| Recreate | Chuẩn bị config trước khi tạo instance mới hoặc gắn config revision vào Pod template | Instance mới load/apply đúng trước khi mở traffic |
-| Rolling Update | Rollout config theo Pod batch hoặc dùng versioned config gắn với từng ReplicaSet | Pod cũ/mới cùng tương thích trong thời gian overlap |
-| Blue-Green | Gắn config revision riêng cho Green, warm và verify trước cutover | Green và Blue có thể cùng truy cập shared dependency; tránh ghi đè config/cache dùng chung |
-| Canary | Phân phối config cho candidate cohort trước hoặc theo feature scope | Candidate báo đúng revision và behavior ổn định trước khi mở rộng |
+| Recreate | Prepare config before creating new instances or bind config revision to Pod template | New instances load/apply properly before opening traffic |
+| Rolling Update | Roll out config in Pod batches or use versioned config bound to each ReplicaSet | Old/new Pods remain mutually compatible during overlap |
+| Blue-Green | Bind a dedicated config revision to Green, warm up, and verify before cutover | Green and Blue may access shared dependencies; avoid overwriting shared config/caches |
+| Canary | Distribute config to the candidate cohort first or by feature scope | Candidate reports the right revision and stable behavior before expanding |
 
-### Khi config phải đi trước application
+### When config must precede application
 
-Ví dụ, thêm một endpoint hoặc CA bundle mới có thể cần phân phối trước để code mới kết nối được. Giữ cấu hình cũ trong thời gian overlap.
+For instance, adding a new endpoint or CA bundle may need distribution beforehand so new code can connect. Retain old configuration during overlap.
 
-### Khi application phải đi trước config
+### When application must precede config
 
-Nếu config mới chứa field mà app cũ không hiểu, rollout app hỗ trợ schema mới trước. Sau khi đủ instance tương thích, mới phân phối config mới.
+If new config introduces fields the old app cannot parse, roll out the app supporting the new schema first. Only after enough compatible instances exist should the new config be distributed.
 
-### Thay đổi secret
+### Secret changes
 
-Credential overlap thường yêu cầu provider chấp nhận key mới trước, app chuyển dần sang key mới, rồi mới thu hồi key cũ. Đây là workflow phối hợp, không chỉ thay một Secret object.
+Credential overlap typically requires the provider to accept the new key first, the app to migrate gradually to the new key, and only then the old key to be revoked. This is a coordinated workflow, not merely editing one Secret object.
 
-## 22. Chính sách consistency và thời gian hội tụ
+## 22. Consistency policies and convergence time
 
-Không phải mọi cấu hình cần atomic update toàn fleet. Cần phân loại theo mức độ ảnh hưởng:
+Not every configuration requires fleet-wide atomic updates. Classify by impact:
 
-| Loại cấu hình | Mức consistency phù hợp | Ví dụ |
+| Config type | Suitable consistency level | Example |
 | --- | --- | --- |
-| Critical security/credential revocation | Có thể cần thời hạn hội tụ rất ngắn hoặc coordinated cutover | Thu hồi credential bị lộ |
-| Payment/risk policy | Cần version, audit và rollout gate chặt | Giới hạn giao dịch, fraud rule |
-| Routing/service endpoint | Cần consistency đủ để tránh route tới backend không tương thích | Gateway destination |
-| Feature flag | Có thể eventual consistency nếu semantics cho phép | Bật UI mới theo cohort |
-| Logging verbosity | Thường có thể eventual consistency | Tăng log level khi điều tra |
-| Cache TTL/optimization | Thường có thể rollout dần | Điều chỉnh TTL hoặc prefetch |
+| Critical security/credential revocation | May require very short convergence deadline or coordinated cutover | Revoking a compromised credential |
+| Payment/risk policy | Needs versioning, auditing, and strict rollout gates | Transaction limits, fraud rules |
+| Routing/service endpoint | Needs consistency sufficient to avoid routing to incompatible backends | Gateway destinations |
+| Feature flag | Eventual consistency acceptable if semantics permit | Enabling new UI by cohort |
+| Logging verbosity | Usually eventual consistency acceptable | Raising log level during investigation |
+| Cache TTL/optimization | Usually gradual rollout acceptable | Adjusting TTL or prefetch |
 
-Định nghĩa convergence deadline cho từng loại. Ví dụ config logging có thể cho phép vài phút; credential bị lộ có thể yêu cầu disable ngay theo incident process. Không dùng cùng một SLA propagation cho mọi key.
+Define convergence deadlines per category. For example, logging config may allow several minutes; an exposed credential may require immediate disabling per incident process. Do not apply one propagation SLA to every key.
 
-### Atomicity ở phạm vi nào?
+### At what scope is atomicity enforced?
 
-Các mức có thể là:
+Possible levels include:
 
-- Per-process: một process chuyển snapshot nguyên vẹn.
-- Per-Pod: tất cả container liên quan trong Pod dùng cùng revision.
-- Per-service: toàn bộ replica cùng hội tụ trong deadline.
-- Per-region: mọi instance trong vùng đạt revision.
-- Global: mọi region/cluster mục tiêu đạt revision.
+- Per-process: a single process swaps an intact snapshot.
+- Per-Pod: all relevant containers in a Pod use the same revision.
+- Per-service: all replicas converge within a deadline.
+- Per-region: every instance in a region reaches the revision.
+- Global: all target regions/clusters reach the revision.
 
-Nếu không thể atomic toàn fleet, hãy thiết kế tương thích giữa các revision trong thời gian chuyển tiếp và báo rõ trạng thái partial.
+If fleet-wide atomicity is impossible, design inter-revision compatibility during transitions and explicitly report partial states.
 
-## 23. Thực hành: phát hiện cập nhật cấu hình một phần cho Checkout API
+## 23. Practice: detecting a partial configuration update for Checkout API
 
-**Bối cảnh:** Checkout API chạy 24 Pod trên ba region. Nhóm publish config R42 để đổi requestTimeoutMs và endpoint của Pricing Service. Sau 10 phút, control plane báo Published nhưng chỉ 21 Pod báo Applied R42; hai Pod vẫn ở R41 và một Pod không có heartbeat. Region A hội tụ hoàn toàn, Region B còn hai Pod cũ, Region C đã đủ.
+**Context:** Checkout API runs 24 Pods across three regions. The team publishes config R42 to update `requestTimeoutMs` and the Pricing Service endpoint. After 10 minutes, the control plane reports Published, but only 21 Pods report Applied R42; two Pods remain on R41 and one Pod has no heartbeat. Region A converged completely, Region B still has two old Pods, and Region C is complete.
 
-### Phần A — Xác định trạng thái
+### Part A — Determine status
 
-1. Lấy target inventory 24 Pod và phân nhóm theo region.
-2. So sánh desired, delivered, loaded và applied revision.
-3. Xác định hai Pod ở Region B chưa nhận hay đã nhận nhưng chưa apply.
-4. Kiểm tra Pod còn lại mất heartbeat có đang Ready/nhận traffic không.
-5. Đối chiếu application version và config schema compatibility.
+1. Pull the target inventory of 24 Pods and group by region.
+2. Compare desired, delivered, loaded, and applied revisions.
+3. Determine whether the two Pods in Region B have not received R42 or received it without applying it.
+4. Check whether the Pod missing a heartbeat is still Ready/receiving traffic.
+5. Cross-check application versions and config schema compatibility.
 
-### Phần B — Tìm nguyên nhân
+### Part B — Find the root cause
 
-1. Kiểm tra ConfigMap reference/volume mount và Pod template annotation.
-2. Xác định có dùng environment variable hoặc subPath không.
-3. Kiểm tra config agent, RBAC, network và kubelet sync status.
-4. Xem application log theo revision ID, không in giá trị secret.
-5. Kiểm tra Pricing endpoint mới có truy cập được từ Region B không.
-6. Xác minh connection pool/client có reload endpoint sau khi config đổi không.
+1. Check ConfigMap references/volume mounts and Pod template annotations.
+2. Determine if environment variables or `subPath` are used.
+3. Check the config agent, RBAC, network, and kubelet sync status.
+4. Inspect application logs by revision ID without printing secret values.
+5. Verify whether the new Pricing endpoint is reachable from Region B.
+6. Verify whether connection pools/clients reload endpoints after config changes.
 
-### Phần C — Khắc phục có kiểm soát
+### Part C — Controlled remediation
 
-1. Pause mở rộng config rollout tới các release tiếp theo.
-2. Nếu hai Pod chưa nhận, sửa đường phân phối hoặc restart có kiểm soát theo policy.
-3. Nếu process chưa reload, trigger reload/restart riêng sau khi xác nhận readiness và capacity.
-4. Với Pod Unknown, khôi phục heartbeat hoặc remove khỏi traffic theo runbook.
-5. Xác minh mỗi Pod báo Applied R42 và Pricing request đi đúng endpoint.
+1. Pause expanding the config rollout to subsequent releases.
+2. If the two Pods have not received R42, fix the distribution path or perform a controlled restart per policy.
+3. If the process has not reloaded, trigger an isolated reload/restart after confirming readiness and capacity.
+4. For the Unknown Pod, restore its heartbeat or remove it from traffic per runbook.
+5. Confirm every Pod reports Applied R42 and Pricing requests route to the right endpoint.
 
-### Phần D — Đóng rollout
+### Part D — Close rollout
 
-1. Đối chiếu lại inventory đủ 24 Pod mục tiêu.
-2. Xác nhận không còn PendingDelivery, PendingApply, ApplyFailed, Stale hoặc Unknown.
-3. So sánh error rate, latency và saturation theo region trước/sau.
-4. Xác minh không còn request tới Pricing endpoint cũ ngoài policy.
-5. Ghi revision, thời gian hội tụ, Pod/region xử lý và bằng chứng.
+1. Re-reconcile the full inventory of 24 target Pods.
+2. Confirm no `PendingDelivery`, `PendingApply`, `ApplyFailed`, `Stale`, or `Unknown` instances remain.
+3. Compare error rates, latency, and saturation before/after by region.
+4. Verify no requests still go to the old Pricing endpoint outside policy.
+5. Record the revision, convergence duration, remediated Pods/regions, and evidence.
 
-### Phiếu ghi kết quả
+### Result record
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to store |
 | --- | --- |
-| Source of truth | Config store, object/version và change ID |
-| Target inventory | Tổng Pod/VM/agent theo service, cluster và region |
-| Desired revision | Revision mục tiêu và schema version |
-| Delivery | Instance nhận revision, timestamp và trạng thái agent |
-| Application | Loaded/applied revision, validation result và app version |
-| Partial update | Danh sách stale/failed/unknown instance và nguyên nhân |
-| Recovery | Retry/reload/restart/rollback và scope thực hiện |
-| Secret safety | Secret version ID, không lưu secret value |
-| Behavior | Error, latency, dependency route và readiness sau apply |
-| Convergence | Coverage, deadline, ngoại lệ và người chấp nhận |
+| Source of truth | Config store, object/version, and change ID |
+| Target inventory | Total Pods/VMs/agents by service, cluster, and region |
+| Desired revision | Target revision and schema version |
+| Delivery | Instances receiving revision, timestamp, and agent status |
+| Application | Loaded/applied revision, validation result, and app version |
+| Partial update | List of stale/failed/unknown instances and root causes |
+| Recovery | Retry/reload/restart/rollback and scope executed |
+| Secret safety | Secret version ID, never storing secret values |
+| Behavior | Errors, latency, dependency routes, and post-apply readiness |
+| Convergence | Coverage, deadline, exceptions, and approver |
 
-## 24. Tiêu chí hoàn thành bài thực hành
+## 24. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Phân biệt config Published, Delivered, Loaded, Applied và Acknowledged.
-2. Giải thích vì sao ConfigMap/Secret update không đồng nghĩa process đã reload.
-3. Phân biệt environment variable, volume mount, subPath và dynamic config.
-4. Thiết kế config revision bất biến và source of truth rõ ràng.
-5. Lập inventory desired/observed revision theo từng instance và region.
-6. Tính applied coverage và phát hiện Pending, Stale, Drifted, Failed hoặc Unknown.
-7. Thiết kế application acknowledgement và atomic config apply.
-8. Validate schema, policy và compatibility trước khi phân phối.
-9. Thực hiện secret/certificate rotation với overlap và xác minh connection mới.
-10. Kết hợp config rollout với Recreate, Rolling Update, Blue-Green và Canary.
-11. Xây dashboard/alert và runbook cho partial configuration update.
-12. Rollback hoặc roll-forward cấu hình có kiểm tra tương thích và bằng chứng hội tụ.
+1. Distinguish Published, Delivered, Loaded, Applied, and Acknowledged config states.
+2. Explain why a ConfigMap/Secret update does not mean processes reloaded.
+3. Distinguish environment variables, volume mounts, `subPath`, and dynamic config.
+4. Design immutable config revisions and a clear source of truth.
+5. Build a desired/observed revision inventory per instance and region.
+6. Compute applied coverage and detect `Pending`, `Stale`, `Drifted`, `Failed`, or `Unknown`.
+7. Design application acknowledgements and atomic config application.
+8. Validate schemas, policies, and compatibility before distribution.
+9. Perform secret/certificate rotation with overlap and verify new connections.
+10. Combine config rollouts with Recreate, Rolling Update, Blue-Green, and Canary.
+11. Build dashboards/alerts and runbooks for partial configuration updates.
+12. Roll back or roll forward configuration with compatibility checks and convergence evidence.
 
-Một lần cập nhật cấu hình chỉ được xem là hoàn tất khi các instance mục tiêu đã nhận, validate và áp dụng đúng revision theo consistency policy đã định nghĩa. Inventory theo instance/region, application acknowledgement và drift detection giúp phát hiện phần fleet còn stale hoặc unknown. Khi cấu hình được version hóa, rollout theo batch và có quy trình secret rotation rõ ràng, nhóm có thể xử lý cập nhật một phần mà không phải đoán trạng thái runtime từ control plane.
+A configuration update is complete only once target instances have received, validated, and applied the exact revision per the defined consistency policy. Per-instance/region inventories, application acknowledgements, and drift detection expose parts of the fleet that remain stale or unknown. When configuration is versioned, rolled out in batches, and backed by clear secret rotation procedures, teams can resolve partial updates without guessing runtime state from the control plane.

@@ -1,14 +1,14 @@
-# Theo dõi timeout, bế tắc và lỗi kết nối trong JDBC
+# Monitoring Timeouts, Deadlocks, and Connection Errors in JDBC
 
-Một hệ thống Java sử dụng **JDBC** có thể hoạt động bình thường khi tải thấp nhưng phát sinh hàng loạt lỗi khi số người dùng tăng: `DataSource.getConnection()` mất vài giây, `PreparedStatement.executeUpdate()` bị timeout, hai transaction chờ khóa lẫn nhau, hoặc `Connection.commit()` trả lỗi mạng. Nếu chỉ ghi một dòng log **“Database error”**, người vận hành khó phân biệt nguyên nhân và có thể áp dụng cách xử lý sai, chẳng hạn tăng pool khi database đang nghẽn khóa hoặc retry một lệnh ghi chưa rõ đã commit hay chưa.
+A Java system using **JDBC** may run smoothly under light load yet fail in cascades when traffic climbs: `DataSource.getConnection()` takes several seconds, `PreparedStatement.executeUpdate()` times out, two transactions wait on each other's locks, or `Connection.commit()` throws a network error. If logs only emit **“Database error”**, operators struggle to distinguish root causes and may take counterproductive actions—such as enlarging the pool during database lock contention or retrying a write whose commit status is unknown.
 
-Bài **“Theo dõi timeout, bế tắc và lỗi kết nối”** thuộc chương **Giám sát vận hành** của module **JDBC**. Mục tiêu là xây dựng cách **quan sát, phân loại, cảnh báo và điều tra** các sự cố trên đường đi của một yêu cầu dữ liệu: từ lấy `Connection` qua `DataSource`, chạy SQL bằng `PreparedStatement`, đọc `ResultSet`, đến `commit()`, `rollback()` và trả kết nối về pool. Các ví dụ dùng API JDBC chuẩn; phần thông tin riêng của pool và hệ quản trị được mô tả rõ là đặc thù implementation.
+The lesson **“Monitoring Timeouts, Deadlocks, and Connection Errors”** belongs to the **Operational Monitoring** chapter of the **JDBC** module. Its goal is establishing how to **observe, classify, alert on, and investigate** failures along a data request's path: from acquiring a `Connection` via `DataSource`, running SQL with `PreparedStatement`, reading a `ResultSet`, through `commit()`, `rollback()`, and returning the connection to the pool. Examples use standard JDBC APIs; pool- and DBMS-specific details are explicitly noted as implementation-dependent.
 
-**Nguyên tắc trung tâm:** phải gắn mỗi lỗi với **giai đoạn**, **khoảng thời gian**, **trạng thái transaction**, **SQLState/vendor code**, **metric của pool** và **bằng chứng từ database**. Timeout, chờ khóa, deadlock và mất kết nối có thể gây triệu chứng giống nhau ở API, nhưng **không có cùng nguyên nhân hay chiến lược khôi phục**.
+**Central principle:** tie every failure to its **phase**, **duration**, **transaction state**, **SQLState/vendor code**, **pool metrics**, and **database evidence**. Timeouts, lock waits, deadlocks, and dropped connections can look alike at the API boundary, yet **they do not share the same cause or recovery strategy**.
 
-## 1. Một yêu cầu JDBC đi qua những giai đoạn nào?
+## 1. Which Stages Does a JDBC Request Traverse?
 
-Trước khi phân loại sự cố, cần xác định chỗ đo.
+Before classifying failures, identify where to measure.
 
 ```text
 HTTP request / background job
@@ -16,149 +16,149 @@ HTTP request / background job
               ▼
       DataSource.getConnection()
          │             │
-         │             └── Pool đợi connection rảnh,
-         │                 tạo/kiểm tra connection vật lý
+         │             └── Pool waits for idle connection,
+         │                 creates/validates physical connection
          ▼
-      Connection có thể dùng
+      Usable Connection
               │
               ▼
-   prepareStatement(...) + bind parameter
+   prepareStatement(...) + bind parameters
               │
               ▼
    executeQuery() / executeUpdate() / executeBatch()
          │          │
-         │          └── Server parse/plan, đọc/ghi, chờ khóa,
-         │               thực thi và phản hồi
+         │          └── Server parse/plan, read/write, lock wait,
+         │               execution and response
          ▼
       ResultSet.next() / getXxx()
          │
-         └── Có thể fetch thêm dữ liệu qua mạng
+         └── May fetch additional rows over network
               │
               ▼
-    commit() hoặc rollback() nếu có transaction
+    commit() or rollback() if transactional
               │
               ▼
     ResultSet/Statement/Connection.close()
               │
-              └── Pooled Connection thường được trả về pool
+              └── Pooled Connection usually returns to pool
 ```
 
-Không phải mọi yêu cầu đều có tất cả các bước. Ví dụ `SELECT` ở chế độ auto-commit không nhất thiết có lời gọi `commit()` tường minh. Driver có thể chuẩn bị statement ở phía client hoặc server, fetch dữ liệu sớm hay muộn và thay đổi số lượt mạng. Vì vậy các mốc đo dưới đây là **mốc quan sát từ ứng dụng**, không phải phép đo trực tiếp CPU database.
+Not every request executes all steps. For example, an auto-commit `SELECT` does not involve an explicit `commit()` call. Drivers may prepare statements client-side or server-side, eager-fetch or lazy-fetch rows, and vary network round-trips. Hence the measurements below are **application-side observations**, not direct readings of database CPU.
 
-| Giai đoạn | Tên đo gợi ý | Câu hỏi cần trả lời |
+| Stage | Suggested metric name | Question answered |
 | --- | --- | --- |
-| Lấy kết nối | `jdbc.acquire.duration` | Yêu cầu phải chờ bao lâu để nhận `Connection`? |
-| Tạo kết nối vật lý | `jdbc.connection.creation.duration` nếu pool/driver có | DNS, TCP, TLS, xác thực và khởi tạo phiên có chậm không? |
-| Kiểm tra kết nối | `jdbc.connection.validation.duration` nếu pool có | Có nhiều kết nối idle bị hỏng phải loại bỏ không? |
-| Chuẩn bị và chạy SQL | `jdbc.statement.duration` | Câu SQL nào chậm, có bị chờ khóa hay lỗi không? |
-| Đọc kết quả | `jdbc.resultset.read.duration` | Query trả nhanh nhưng fetch/mapping lâu không? |
-| Giữ kết nối | `jdbc.connection.hold.duration` | Connection bị giữ bao lâu từ checkout đến trả? |
-| Kết thúc transaction | `jdbc.transaction.commit.duration` / `rollback.duration` | Có chậm hoặc lỗi ở bước commit/rollback không? |
-| Toàn yêu cầu | `request.duration` | Người dùng thực sự phải chờ bao lâu? |
+| Acquire connection | `jdbc.acquire.duration` | How long did the request wait for a `Connection`? |
+| Create physical connection | `jdbc.connection.creation.duration` if pool/driver exposes it | Are DNS, TCP, TLS, auth, and session init slow? |
+| Validate connection | `jdbc.connection.validation.duration` if pool exposes it | Are many broken idle connections failing validation? |
+| Prepare and run SQL | `jdbc.statement.duration` | Which SQL is slow, waiting on locks, or failing? |
+| Read results | `jdbc.resultset.read.duration` | Was the query fast while fetching/mapping was slow? |
+| Hold connection | `jdbc.connection.hold.duration` | How long was the connection held from checkout to return? |
+| End transaction | `jdbc.transaction.commit.duration` / `rollback.duration` | Was commit or rollback slow or failing? |
+| Full request | `request.duration` | How long did the user actually wait? |
 
-Không nên cộng các phép đo từ nhiều nguồn một cách máy móc: một số đồng hồ **chồng lấn**. Ví dụ `statement.duration` có thể đã bao gồm fetch nếu đo quanh toàn bộ `ResultSet`.
+Never add measurements across sources mechanically: some timers **overlap**. For example, `statement.duration` may already include fetch time if measured around the entire `ResultSet` lifecycle.
 
-## 2. Phân biệt bốn nhóm triệu chứng dễ bị gom nhầm
+## 2. Distinguishing Four Easily Confused Symptom Groups
 
-| Nhóm | Triệu chứng điển hình | Dấu hiệu quan sát bổ sung | Hướng điều tra |
+| Group | Typical symptom | Additional observable clues | Investigation direction |
 | --- | --- | --- | --- |
-| **Timeout khi chờ mượn** | `getConnection()` ném `SQLException` sau thời gian chờ | Pool `active` gần tối đa, `idle=0`, `pending` tăng | Connection bị giữ lâu, SQL chậm, pool sizing, leak |
-| **Timeout khi chạy SQL** | `executeQuery()`/`executeUpdate()` ném `SQLTimeoutException` hoặc lỗi timeout khác | Statement latency cao, lock wait hoặc query execution cao | Execution plan, lock, timeout của driver/server |
-| **Bế tắc (*deadlock*)** | DB chọn hủy một transaction để phá vòng chờ | Deadlock diagnostics/log, SQLState/vendor code tương ứng | Thứ tự cập nhật hàng, phạm vi transaction, index, contention |
-| **Lỗi kết nối** | `getConnection()`, `execute...()` hoặc `commit()` báo connection exception | SQLState class `08` có thể xuất hiện; pool creation/validation failures tăng | DNS, TCP/TLS, xác thực, DB restart/failover, server session limit |
+| **Pool borrow timeout** | `getConnection()` throws `SQLException` after waiting | Pool `active` near max, `idle=0`, `pending` climbing | Long connection holds, slow SQL, pool sizing, leaks |
+| **SQL execution timeout** | `executeQuery()`/`executeUpdate()` throws `SQLTimeoutException` or another timeout error | High statement latency, lock waits, or heavy query execution | Execution plan, locks, driver/server timeouts |
+| **Deadlock** | DB aborts one transaction to break a wait cycle | Deadlock diagnostics/logs, matching SQLState/vendor code | Row update order, transaction scope, indexes, contention |
+| **Connection error** | `getConnection()`, `execute...()`, or `commit()` reports connection exception | SQLState class `08` may appear; pool creation/validation failures rise | DNS, TCP/TLS, auth, DB restart/failover, server session limit |
 
-Bốn nhóm **không loại trừ nhau**. Ví dụ một câu `UPDATE` bị chặn do khóa kéo dài, người dùng thấy query timeout; nhiều request tiếp tục giữ connection trong lúc chờ khóa, khiến pool đầy và các request sau gặp borrow timeout. Lỗi ban đầu là **tranh chấp khóa**, còn borrow timeout là **hậu quả dây chuyền**.
+These four groups are **not mutually exclusive**. For example, an `UPDATE` blocked by a long lock causes query timeouts; multiple requests keep holding connections while waiting on locks, filling the pool so subsequent requests hit borrow timeouts. The primary cause is **lock contention**, while borrow timeouts are a **cascading consequence**.
 
-Ngược lại, không nên quy mọi statement timeout là do deadlock. Có thể server chưa dùng index, phải quét quá nhiều dòng hoặc đang chờ IO. Cần đối chiếu sự kiện ở DB thay vì suy đoán từ độ dài thời gian.
+Conversely, never blame every statement timeout on deadlocks. The server may be missing an index, scanning too many rows, or waiting on I/O. Cross-check DB evidence instead of guessing from duration alone.
 
-## 3. Phân biệt timeout theo phạm vi và đơn vị
+## 3. Distinguishing Timeouts by Scope and Units
 
-JDBC và connection pool có nhiều đồng hồ độc lập:
+JDBC and connection pools maintain multiple independent timers:
 
-| Giới hạn | Thao tác được tác động | Cấu hình / API tiêu biểu | Điều không bảo đảm |
+| Limit | Operation affected | Typical API / configuration | What it does not guarantee |
 | --- | --- | --- | --- |
-| **Pool acquisition/borrow timeout** | Chờ lấy connection từ pool | Thuộc tính riêng của pool | Không tự giới hạn thời gian chạy SQL |
-| **Connect/login timeout** | Thiết lập kết nối vật lý, đăng nhập | Driver properties, `DataSource.setLoginTimeout(seconds)` | Không đồng nghĩa borrow timeout của mọi pool |
-| **Validation timeout** | Kiểm tra connection trước khi cấp phát | Pool, `Connection.isValid(seconds)` | Không bảo đảm connection luôn sống sau kiểm tra |
-| **Query timeout** | Lời gọi thực thi statement theo driver | `Statement.setQueryTimeout(seconds)` | Không bao toàn request, fetch, commit và rollback |
-| **Network/socket timeout** | Chờ phản hồi/truyền dữ liệu qua kết nối | `Connection.setNetworkTimeout(executor, millis)` hoặc thuộc tính driver | Không thay thế query timeout hoặc transaction deadline |
-| **Transaction timeout** | Phạm vi transaction theo transaction manager/server | Framework/server, không có một setter JDBC chuẩn duy nhất | Không nhất thiết hủy từng thao tác đúng thời điểm |
-| **Request deadline** | Ngân sách đầu-cuối của nghiệp vụ | Được ứng dụng/framework truyền qua các tầng | Không tự hủy một JDBC call đang bị chặn |
+| **Pool acquisition/borrow timeout** | Waiting to obtain a connection from the pool | Pool-specific property | Does not bound SQL execution time |
+| **Connect/login timeout** | Establishing physical connection and logging in | Driver properties, `DataSource.setLoginTimeout(seconds)` | Not equivalent to pool borrow timeout across all pools |
+| **Validation timeout** | Checking connection before leasing | Pool config, `Connection.isValid(seconds)` | Does not guarantee the connection stays alive afterward |
+| **Query timeout** | Statement execution per driver support | `Statement.setQueryTimeout(seconds)` | Does not cover full request, fetch, commit, or rollback |
+| **Network/socket timeout** | Waiting on network I/O over the connection | `Connection.setNetworkTimeout(executor, millis)` or driver property | Does not replace query timeout or transaction deadline |
+| **Transaction timeout** | Transaction scope per manager/server | Framework/server setting; no single standard JDBC setter | Does not necessarily cancel every step on the exact dot |
+| **Request deadline** | End-to-end business time budget | Propagated by application/framework across layers | Does not automatically cancel a blocked JDBC call |
 
-**Đơn vị không giống nhau:** `setQueryTimeout(int)` và `isValid(int)` dùng **giây**; `setNetworkTimeout(..., int)` dùng **mili giây**. Thuộc tính HikariCP, DBCP, Tomcat JDBC Pool và driver có thể mang tên và đơn vị khác nhau. Mọi dashboard/runbook phải ghi **rõ tầng và đơn vị**.
+**Units differ:** `setQueryTimeout(int)` and `isValid(int)` take **seconds**; `setNetworkTimeout(..., int)` takes **milliseconds**. HikariCP, DBCP, Tomcat JDBC Pool, and driver properties vary in names and units. Every dashboard and runbook must explicitly state **layer and unit**.
 
-Một lời gọi `DataSource.getConnection()` chậm **không chứng minh** driver mất cùng thời lượng để tạo kết nối. Pool có thể đơn giản là hết connection rảnh. Một lời gọi `executeQuery()` nhanh cũng không chứng minh toàn bộ quá trình đọc dữ liệu nhanh, vì `ResultSet.next()` có thể fetch qua mạng.
+A slow `DataSource.getConnection()` call **does not prove** the driver spent that time opening a connection—the pool may simply have no idle handles. Likewise, a fast `executeQuery()` does not prove result retrieval was fast, because `ResultSet.next()` may fetch over the network.
 
-### Timeout không tương đương “server chắc chắn đã dừng”
+### A Timeout Does Not Mean “The Server Definitely Stopped”
 
-Khi `Statement.setQueryTimeout(2)` hoặc `Statement.cancel()` được sử dụng, driver phải phối hợp với database để thử giới hạn/hủy câu SQL theo khả năng hỗ trợ. Việc Java nhận `SQLTimeoutException` hay `cancel()` trả về **không chứng minh** rằng:
+When `Statement.setQueryTimeout(2)` or `Statement.cancel()` runs, the driver coordinates with the database to attempt bounding or canceling the SQL per driver support. Receiving `SQLTimeoutException` or `cancel()` returning **does not prove**:
 
-- Server chưa hề thực hiện phần nào của lệnh.
-- Transaction đã rollback hoặc không có dữ liệu được commit.
-- Kết nối vẫn an toàn để tái sử dụng.
-- Hệ thống khác chưa nhận tác động phụ từ trigger, event hoặc lời gọi bên ngoài.
+- That the server executed zero part of the command.
+- That the transaction rolled back or nothing committed.
+- That the connection remains safe to reuse.
+- That external systems received no side effects from triggers, events, or outbound calls.
 
-Đặc biệt, **lỗi ở `Connection.commit()` có thể để lại trạng thái commit không xác định**. Đây là tình huống cần đối soát/idempotency, không phải retry mù quáng.
+Specifically, **an error during `Connection.commit()` can leave the commit status indeterminate**. That requires reconciliation/idempotency, not blind retries.
 
-## 4. Bế tắc, chờ khóa và serialization failure là ba khái niệm khác nhau
+## 4. Deadlock, Lock Wait, and Serialization Failure Are Three Distinct Concepts
 
-### Chờ khóa (*lock wait*)
+### Lock Wait
 
-Transaction B muốn sửa hàng đang bị A giữ khóa. B phải chờ A commit/rollback hoặc hết giới hạn chờ. Nếu A rồi sẽ kết thúc, đây là **chờ khóa thông thường**, chưa phải deadlock.
+Transaction B wants to modify a row locked by Transaction A. B must wait until A commits/rolls back or a wait limit expires. If A eventually finishes, this is an ordinary **lock wait**, not a deadlock.
 
 ```text
 Transaction A                 Transaction B
 -------------                 -------------
 UPDATE row #1
-   giữ lock #1                 UPDATE row #1
-                                  chờ lock #1
+   holds lock #1               UPDATE row #1
+                                  waits for lock #1
 COMMIT
-   nhả lock #1                 tiếp tục thực thi
+   releases lock #1            resumes execution
 ```
 
-Chờ khóa kéo dài có thể làm query timeout. Thông tin cần tìm là **transaction nào chặn**, lệnh SQL và thời lượng giao dịch của bên chặn, không chỉ câu SQL của bên bị chặn.
+Extended lock waits can trigger query timeouts. You need to find **which transaction is blocking**, its SQL, and its transaction age—not just the blocked SQL.
 
-### Bế tắc (*deadlock*)
+### Deadlock
 
-Deadlock là **vòng phụ thuộc**: A đang giữ tài nguyên mà B cần, đồng thời B giữ tài nguyên mà A cần. Không bên nào có thể tiến lên nếu không có cơ chế phá vòng.
+A deadlock is a **dependency cycle**: A holds a resource B needs while B holds a resource A needs. Neither can advance unless the cycle is broken.
 
 ```text
 Transaction A                    Transaction B
 -------------                    -------------
 UPDATE row #1                    UPDATE row #2
-giữ lock #1                      giữ lock #2
+holds lock #1                    holds lock #2
         │                               │
         ▼                               ▼
-đợi lock #2 ◄──── vòng chờ ──────► đợi lock #1
+waits lock #2 ◄──── wait cycle ───► waits lock #1
         │                               │
-        └────── Database phát hiện ──────┘
-                 và hủy một bên
+        └────── Database detects ───────┘
+                 and aborts one side
 ```
 
-Hệ quản trị thường có cơ chế phát hiện/giải quyết deadlock và chọn một transaction làm nạn nhân. **Nạn nhân có thể thay đổi** tùy lịch chạy, engine, mức khóa và tải. Ứng dụng nên xử lý rollback và có chính sách thử lại **toàn transaction** khi chứng minh được an toàn.
+DBMSs typically run deadlock detection and abort one victim transaction. **Which transaction becomes the victim can vary** with scheduling, engine, lock granularity, and load. The application should handle rollback and retry the **entire transaction** only when proven safe.
 
-### Serialization failure hoặc rollback do xung đột
+### Serialization Failure or Conflict Rollback
 
-Một transaction có thể bị hủy vì database không thể duy trì mức cô lập yêu cầu (đặc biệt `SERIALIZABLE`), dù không xuất hiện vòng deadlock khóa kiểu cổ điển. **SQLState `40001`** thường được dùng cho lỗi serialization/transaction rollback; trong một số hệ, deadlock cũng có thể xuất hiện dưới mã này. Vì thế:
+A transaction can be aborted because the database cannot preserve the requested isolation level (especially `SERIALIZABLE`), even without a classic lock cycle. **SQLState `40001`** is commonly used for serialization/transaction rollback failures; on some engines, deadlocks also report under that code. Therefore:
 
-- **Không xem mọi `40001` là deadlock.**
-- **Không xem mọi deadlock có cùng vendor code hoặc cùng SQLState trên tất cả database.**
-- **Không xem mọi timeout khi `UPDATE` là lock wait/deadlock.**
+- **Do not treat every `40001` as a deadlock.**
+- **Do not assume deadlocks share the same vendor code or SQLState across all databases.**
+- **Do not assume every `UPDATE` timeout is a lock wait or deadlock.**
 
-Ví dụ cụ thể cần được xác nhận theo driver:
+Product-specific signals to verify against your driver:
 
-| Cơ sở dữ liệu | Tín hiệu thường gặp | Lưu ý |
+| Database | Common signal | Notes |
 | --- | --- | --- |
-| PostgreSQL | SQLState `40P01` cho deadlock; `40001` cho serialization failure | Cần log server và phân tích thứ tự khóa; hai trạng thái không có cùng nguyên nhân |
-| MySQL/InnoDB | Deadlock thường có vendor error code `1213`, SQLState `40001`; lock wait timeout có mã khác | Cách hủy câu lệnh/transaction sau lock wait timeout phụ thuộc cấu hình/engine |
-| SQL Server | Deadlock victim thường có error number `1205` | SQLState/lớp ngoại lệ cần kiểm tra theo driver phiên bản thực tế |
-| Oracle Database | Deadlock thường được báo qua lỗi như `ORA-00060` | Không quy mọi lỗi khóa thành deadlock; kiểm tra trace/log và transaction state |
+| PostgreSQL | SQLState `40P01` for deadlock; `40001` for serialization failure | Check server logs and lock order; different root causes |
+| MySQL/InnoDB | Deadlock commonly vendor code `1213`, SQLState `40001`; lock wait timeout uses a different code | Statement vs. transaction rollback after lock wait timeout depends on config/engine |
+| SQL Server | Deadlock victim commonly error number `1205` | Verify SQLState and exception class against your exact driver version |
+| Oracle Database | Deadlock commonly reported via errors like `ORA-00060` | Never lump all lock errors into deadlock; check traces/logs and tx state |
 
-Bảng trên là **ví dụ nhận diện sản phẩm**, không phải bộ quy tắc phân loại đa database chỉ dựa trên một con số. Nếu hệ thống hỗ trợ nhiều driver, bộ phân loại cần dữ liệu kiểm thử và tài liệu riêng cho từng sản phẩm.
+This table shows **product identification examples**, not a cross-database classifier relying on one number. Multi-driver systems need test-verified classifiers and product-specific documentation.
 
-## 5. SQLState, lớp SQLException và vendor code dùng để làm gì?
+## 5. What Are SQLState, SQLException Subclasses, and Vendor Codes Good For?
 
-`SQLException` cung cấp những tín hiệu chuẩn:
+`SQLException` exposes standard diagnostics:
 
 ```java
 String sqlState = exception.getSQLState();
@@ -166,68 +166,68 @@ int vendorCode = exception.getErrorCode();
 SQLException next = exception.getNextException();
 ```
 
-Các lớp thường gặp:
+Common subclasses:
 
-- `SQLTimeoutException`: driver báo timeout theo cơ chế hỗ trợ; cần thêm **giai đoạn** để xác định là query, network hay thao tác khác.
-- `SQLTransientConnectionException`: một dạng connection exception có tính chất tạm thời theo phân loại JDBC; không chứng minh ngay rằng retry nghiệp vụ là an toàn.
-- `SQLNonTransientConnectionException`: connection exception được driver phân loại không tạm thời; cần kiểm tra cấu hình, TLS, quyền hoặc endpoint.
-- `SQLTransactionRollbackException`: transaction rollback theo phân loại driver, có thể liên quan deadlock/serialization; không đủ để kết luận nguyên nhân riêng.
-- `BatchUpdateException`: lỗi batch; có thể chứa `getUpdateCounts()` và chuỗi `getNextException()`.
+- `SQLTimeoutException`: driver-reported timeout per support; still requires **phase** to distinguish query, network, or other waits.
+- `SQLTransientConnectionException`: JDBC classification for a transient connection failure; does not by itself prove retrying business writes is safe.
+- `SQLNonTransientConnectionException`: driver-classified non-transient connection error; check config, TLS, credentials, or endpoint.
+- `SQLTransactionRollbackException`: driver-classified transaction rollback, potentially deadlock/serialization; insufficient alone to pinpoint cause.
+- `BatchUpdateException`: batch error carrying `getUpdateCounts()` and a `getNextException()` chain.
 
-Một số nhóm SQLState hữu ích:
+Useful SQLState groups:
 
-| SQLState | Ý nghĩa khái quát | Điều nên làm |
+| SQLState | Broad meaning | Recommended action |
 | --- | --- | --- |
-| Class `08` | Nhóm lỗi kết nối | Kiểm tra kết nối hỏng, mạng, driver, DB/pool, **giai đoạn xảy ra** |
-| Class `40` | Nhóm lỗi transaction rollback | Kiểm tra isolation, tranh chấp, deadlock diagnostics và chính sách retry |
-| `40001` | Serialization failure theo quy ước SQL/JDBC; có thể được driver dùng cho xung đột khác | Đối chiếu vendor code/driver và thử nghiệm transaction |
-| `40P01` | Deadlock detected theo PostgreSQL | Kiểm tra log PostgreSQL và vòng khóa liên quan |
-| `null` hoặc mã riêng | Không thể phân loại chỉ bằng SQLState | Dùng loại exception, vendor code và bằng chứng pool/DB |
+| Class `08` | Connection exceptions | Inspect broken connection, network, driver, DB/pool, and **which phase failed** |
+| Class `40` | Transaction rollback | Inspect isolation, contention, deadlock diagnostics, and retry policy |
+| `40001` | Serialization failure per SQL/JDBC convention; may represent other conflicts per driver | Cross-check vendor code/driver and test transaction behavior |
+| `40P01` | Deadlock detected in PostgreSQL | Inspect PostgreSQL logs and lock cycle |
+| `null` or proprietary | Cannot classify by SQLState alone | Rely on exception subclass, vendor code, and pool/DB evidence |
 
-Những mã này **không phải ranh giới duy nhất của lỗi**. Một lỗi mạng khi đang `commit()` nguy hiểm hơn một lỗi kết nối khi chưa chạy SQL, dù cả hai cùng có SQLState class `08`. Nếu một driver thay đổi SQLState sau nâng cấp, cần chạy lại kiểm thử phân loại.
+These codes are **not the sole failure dimension**. A network drop during `commit()` is far riskier than a connection failure before any SQL ran, even though both may report SQLState class `08`. Re-run classification tests after driver upgrades in case SQLStates shift.
 
-### Đừng bỏ qua chuỗi ngoại lệ
+### Do Not Ignore Exception Chains
 
-Một `SQLException` có thể có nhiều `nextException`; `BatchUpdateException` thường đặc biệt cần thông tin này. Với Java `try-with-resources`, lỗi phát sinh lúc đóng tài nguyên có thể nằm trong `getSuppressed()`. Hãy giữ đủ dữ kiện để chẩn đoán, nhưng tránh lộ thông tin nhạy cảm vào phản hồi của API.
+One `SQLException` can link multiple `nextException` items; `BatchUpdateException` especially relies on this chain. With Java `try-with-resources`, close-time errors attach via `getSuppressed()`. Preserve full diagnostic context internally while keeping sensitive details out of public API responses.
 
-## 6. Bộ metric tối thiểu cho một dịch vụ JDBC
+## 6. Minimum Metric Set for a JDBC Service
 
-Một dashboard có ích nên ghép metric **ứng dụng**, **pool**, **driver/network** và **database**, không chỉ đếm `SQLException`.
+A helpful dashboard combines **application**, **pool**, **driver/network**, and **database** metrics rather than counting `SQLException` alone.
 
-| Tín hiệu | Loại đo | Câu hỏi có thể trả lời |
+| Signal | Metric type | Question answered |
 | --- | --- | --- |
-| Request latency p50/p95/p99 | Histogram | Người dùng bị chậm đến mức nào và ở request nào? |
-| `jdbc.acquire.duration`, cả thành công/lỗi | Histogram | Mượn connection có chậm không? |
-| `jdbc.statement.duration` theo operation | Histogram | Thao tác SQL nào chiếm thời gian? |
-| `jdbc.resultset.read.duration` | Histogram nếu có | Chậm khi xử lý/fetch kết quả hay ở bước execute? |
-| `jdbc.connection.hold.duration` | Histogram | Connection đang bị giữ bao lâu? |
-| Pool `active`, `idle`, `pending`, `max` | Gauge | Pool bão hòa hay chưa, có hàng đợi không? |
-| Pool borrow timeout count | Counter | Có yêu cầu không lấy được connection đúng hạn? |
-| Connection creation failures/duration | Counter/histogram | Mạng, auth, server hoặc driver đang tạo connection lỗi/chậm? |
-| Validation failure/eviction count | Counter | Có nhiều connection idle chết hoặc bị loại bỏ? |
-| Query/statement timeout count | Counter | Những operation nào vượt ngưỡng SQL? |
-| Transaction rollback/deadlock/serialization count | Counter | Mức tranh chấp và lỗi giao dịch thay đổi thế nào? |
-| Commit/rollback failure count | Counter | Có xuất hiện kết quả transaction không rõ trạng thái? |
-| Database lock wait/blocking time | Metric DBMS | Có long-running blocker hay lock contention không? |
-| Database active sessions, CPU, IO, connection limit | Metric DBMS | Database bão hòa tài nguyên gì? |
+| Request latency p50/p95/p99 | Histogram | How severely and on which requests are users delayed? |
+| `jdbc.acquire.duration`, success & error | Histogram | Is borrowing connections slow? |
+| `jdbc.statement.duration` by operation | Histogram | Which SQL operation consumes time? |
+| `jdbc.resultset.read.duration` | Histogram if applicable | Is slowness in fetch/mapping vs. execution? |
+| `jdbc.connection.hold.duration` | Histogram | How long are connections held? |
+| Pool `active`, `idle`, `pending`, `max` | Gauge | Is the pool saturated or queuing? |
+| Pool borrow timeout count | Counter | Are requests failing to obtain connections in time? |
+| Connection creation failures/duration | Counter/histogram | Are network, auth, server, or driver failing/slowing new opens? |
+| Validation failure/eviction count | Counter | Are idle connections dying and getting evicted? |
+| Query/statement timeout count | Counter | Which operations hit SQL timeouts? |
+| Transaction rollback/deadlock/serialization count | Counter | How are contention and tx conflicts trending? |
+| Commit/rollback failure count | Counter | Are indeterminate transaction outcomes occurring? |
+| Database lock wait/blocking time | DBMS metric | Are long-running blockers or lock contention present? |
+| Database active sessions, CPU, IO, connection limit | DBMS metric | Which resource is saturating the database? |
 
-**Tên metric chỉ là gợi ý**, không phải chuẩn bắt buộc của JDBC. `javax.sql.DataSource` không có API chuẩn để lấy `active/idle/pending` hoặc thời gian tạo physical connection. Những metric đó phải lấy từ **pool implementation** và công cụ quan sát tương ứng. Tương tự, số deadlock thực sự cần thêm metric/log của DBMS; tự đếm `40001` ở Java chưa chắc phản ánh số deadlock.
+**Metric names are suggestions**, not mandatory JDBC standards. `javax.sql.DataSource` has no standard API for `active/idle/pending` or physical connection creation times; those come from the **pool implementation** and observability tooling. Likewise, true deadlock counts need DBMS metrics/logs—counting `40001` in Java alone does not accurately measure deadlocks.
 
-### Những thuộc tính nên dùng làm nhãn metric
+### Safe Metric Label Attributes
 
-Nhãn có tính ổn định và cardinality thấp:
+Low-cardinality, stable labels:
 
-- `operation`: tên logic như `orders.reserve`, `customers.find`.
+- `operation`: logical name such as `orders.reserve`, `customers.find`.
 - `phase`: `acquire`, `execute`, `fetch`, `commit`, `rollback`.
 - `outcome`: `success`, `timeout`, `connection_error`, `transaction_rollback`, `other`.
-- `db_profile`: định danh cố định do server quản lý, ví dụ `orders-primary`.
-- `driver_family` hoặc `db_product` nếu có danh sách hữu hạn và cần so sánh.
+- `db_profile`: fixed server-managed identifier like `orders-primary`.
+- `driver_family` or `db_product` when comparing a small fixed list.
 
-**Không** làm label từ JDBC URL thô, SQL nguyên văn, câu SQL chứa tham số, tên khách hàng, ID request, email hoặc toàn bộ thông điệp lỗi: các giá trị này vừa có thể lộ dữ liệu nhạy cảm, vừa làm nổ số lượng chuỗi thời gian trong hệ giám sát.
+**Never** build labels from raw JDBC URLs, verbatim SQL, parameterized SQL, customer names, request IDs, emails, or raw error messages: they risk leaking sensitive data and exploding time-series cardinality.
 
-## 7. Ví dụ Java: đo lấy kết nối, thực thi SQL và thời gian giữ connection
+## 7. Java Example: Measuring Connection Acquisition, SQL Execution, and Hold Time
 
-Ví dụ dưới đây dùng một `DataSource` và một interface ghi metric nhỏ để không khóa bài học vào thư viện giám sát cụ thể. Nó phân biệt **acquire duration**, **toàn bộ giai đoạn xử lý SQL** và **connection hold duration**.
+The example below uses a `DataSource` and a small metric interface to stay independent of any specific monitoring library. It separates **acquire duration**, **overall SQL handling stage**, and **connection hold duration**.
 
 ```java
 import javax.sql.DataSource;
@@ -269,7 +269,7 @@ public final class MonitoredCustomerDao {
 
         long holdStarted = System.nanoTime();
 
-        // Chỉ đóng Connection mà DAO tự mượn và sở hữu.
+        // Only close a Connection that the DAO itself borrowed and owns.
         try (Connection connection = acquired) {
             long operationStarted = System.nanoTime();
             boolean succeeded = false;
@@ -286,7 +286,7 @@ public final class MonitoredCustomerDao {
                         return Optional.empty();
                     }
 
-                    // Schema ví dụ khai báo name NOT NULL.
+                    // Example schema declares name NOT NULL.
                     String name = result.getString("name");
                     succeeded = true;
                     return Optional.of(name);
@@ -298,16 +298,16 @@ public final class MonitoredCustomerDao {
                 throw failure;
 
             } finally {
-                // Bao gồm prepare/execute/fetch/đóng statement;
-                // không đồng nghĩa thời gian CPU database.
+                // Includes prepare/execute/fetch/statement close;
+                // does not equal pure database CPU time.
                 metrics.duration(
                         "jdbc.customer.find.total",
                         System.nanoTime() - operationStarted, succeeded);
             }
 
         } finally {
-            // Tính cả thời gian Connection.close() để đo
-            // từ khi nhận đến khi trả quyền sử dụng.
+            // Includes Connection.close() to measure from grant
+            // until full release back to pool.
             metrics.duration(
                     "jdbc.connection.hold",
                     System.nanoTime() - holdStarted, true);
@@ -321,23 +321,23 @@ public final class MonitoredCustomerDao {
 }
 ```
 
-**Các giới hạn và điểm cải tiến khi triển khai:**
+**Limitations and production refinements:**
 
-1. `jdbc.acquire` đo **toàn bộ thời gian `getConnection()`** chứ không đo riêng queue wait. Nếu pool tạo connection mới hoặc validation trong lời gọi, chi phí đó cũng được tính.
-2. `jdbc.customer.find.total` đo từ lúc `prepareStatement()` đến sau khi hoàn tất `ResultSet` trong scope, không riêng thời gian server thực thi câu SQL.
-3. `jdbc.connection.hold` đo từ lúc nhận đến sau `Connection.close()`, giúp nhìn thấy transaction/DAO giữ kết nối lâu. Trong ví dụ, nhãn `success=true` của hold chỉ mang nghĩa phép đo được ghi lại, **không xác nhận đóng kết nối thành công**; để theo dõi lỗi close cần bắt/ghi riêng hoặc decorator pool phù hợp.
-4. Nếu mã nằm trong một transaction Spring hoặc service đã sở hữu connection, **không dùng ví dụ này để tự checkout connection mới**. Chuyển instrument sang tầng sở hữu transaction hoặc sử dụng `JdbcTemplate`/`DataSourceUtils` tương thích; không để ghi metric làm thay đổi kết nối thuộc giao dịch.
-5. `Metrics` là interface minh họa; triển khai sản phẩm nên dùng hệ metric như Micrometer/OpenTelemetry đã cấu hình, không tự tạo chuỗi label ngẫu nhiên.
-6. Trong một `ResultSet` lớn, cần đo rõ thời gian `executeQuery()` và thời gian `next()`/mapping nếu muốn tách parse/execute/fetch. Đừng mặc định fetch dữ liệu xảy ra hết trước khi `executeQuery()` trả về.
-7. Nếu `Optional.of(name)` có thể nhận `null` vì schema thực tế cho SQL `NULL`, cần chọn mô hình kết quả phù hợp. Điều này không liên quan trực tiếp đến timeout nhưng nhắc rằng metric không thay thế hợp đồng ánh xạ dữ liệu.
+1. `jdbc.acquire` measures **total `getConnection()` time**, not queue wait alone. If the pool creates or validates a connection inside that call, that time is included.
+2. `jdbc.customer.find.total` spans from `prepareStatement()` through completing `ResultSet` in scope, not just server-side SQL execution.
+3. `jdbc.connection.hold` runs until after `Connection.close()`, exposing long-held transactions/DAOs. Here `success=true` on hold only means the timing itself was recorded—it **does not verify `close()` succeeded**; capture close errors separately or via a pool decorator if needed.
+4. When inside a Spring transaction or caller-owned connection, **do not use this pattern to check out a fresh connection**. Instrument the transaction owner or use compatible `JdbcTemplate`/`DataSourceUtils`; never alter transactional connections just to emit metrics.
+5. `Metrics` is an illustrative interface; production code should back it with configured Micrometer/OpenTelemetry registries without generating unbounded label strings.
+6. For large `ResultSet`s, time `executeQuery()` and `next()`/mapping separately to split parse/execute from fetch. Never assume all rows are fetched before `executeQuery()` returns.
+7. If `Optional.of(name)` could receive `null` in a nullable schema, choose an appropriate result model. While unrelated to timeouts, it underscores that metrics never replace data-mapping contracts.
 
-### Đồng hồ nào nên dùng?
+### Which Clock Should You Use?
 
-`System.nanoTime()` phù hợp để đo **elapsed duration** trong một JVM, không phải timestamp giờ lịch. Hãy chuyển sang giây/mili giây theo công cụ metric; không so sánh trực tiếp giá trị `nanoTime()` giữa hai máy. Để tương quan log nhiều service, dùng trace ID và timestamp đã đồng bộ theo cơ chế tracing.
+`System.nanoTime()` suits **elapsed durations** inside one JVM, not wall-clock timestamps. Convert to seconds/milliseconds per your metric library; never compare `nanoTime()` values across machines. To correlate multi-service logs, use trace IDs and synchronized tracing timestamps.
 
-## 8. Đọc SQLException mà không mất dữ liệu chẩn đoán
+## 8. Reading SQLException Without Losing Diagnostic Context
 
-Một lỗi ban đầu có thể chứa chuỗi `getNextException()` và lỗi bổ sung ở `getSuppressed()`. Ví dụ hàm thu thập **mã phân loại ổn định**, không tự in full SQL/URL:
+A root error may carry a `getNextException()` chain and `getSuppressed()` cleanup failures. Example extracting **stable category codes** without printing full SQL or URLs:
 
 ```java
 import java.sql.SQLException;
@@ -394,27 +394,27 @@ public final class SqlFailureInspector {
 }
 ```
 
-**Đừng dùng phương thức `category(...)` như một bộ quyết định retry tự động.** Nó chỉ là ví dụ phân loại sơ bộ dựa trên lớp exception/SQLState. Độ ưu tiên có thể cần điều chỉnh với từng driver; một `BatchUpdateException` có thể chứa lỗi gốc sâu hơn; còn nguyên nhân thật của transaction failure cần xác nhận từ logs/metrics DB.
+**Never use `category(...)` as an automatic retry decision engine.** It is only a preliminary classifier based on exception class/SQLState. Precedence may need tuning per driver, a `BatchUpdateException` may bury root errors deeper, and true transaction causes require checking DB logs/metrics.
 
-Lỗi ở `commit()` và lỗi ở `getConnection()` có thể cùng thuộc `connection_error` nhưng **khác hẳn độ an toàn khi thử lại**. Do đó sự kiện ghi metric/log phải có thêm:
+A failure at `commit()` and a failure at `getConnection()` may both fall under `connection_error` yet have **completely different retry safety**. Therefore, log/metric events must also record:
 
 ```text
 phase=acquire | execute | fetch | commit | rollback | close
 operation=orders.create
 category=connection_error
-sqlState=08006             # ví dụ minh họa, không suy cho mọi driver
-vendorCode=<mã của driver>
-transactionOutcome=unknown # chỉ khi kết quả thực sự chưa xác định
-traceId=<định danh trace do hệ thống tạo>
+sqlState=08006             # illustrative example; do not assume across all drivers
+vendorCode=<driver code>
+transactionOutcome=unknown # only when outcome is genuinely indeterminate
+traceId=<system-generated trace ID>
 ```
 
-Đây là format **minh họa**, không phải giá trị đo được của một lỗi cụ thể. Ghi `transactionOutcome=unknown` đặc biệt khi request đã gửi commit hoặc thao tác ghi mà không biết server hoàn tất đến đâu, không tự đặt nhãn này cho mọi lỗi acquire trước khi có SQL.
+This is an **illustrative format**, not captured from an actual failure. Emit `transactionOutcome=unknown` specifically when the request already sent commit or write work without knowing how far the server progressed—do not attach it to acquire errors before any SQL ran.
 
-## 9. Theo dõi trạng thái transaction và xử lý rollback an toàn
+## 9. Tracking Transaction State and Handling Rollback Safely
 
-Khi đo lỗi ở một transaction gồm nhiều câu SQL, **giai đoạn commit/rollback là bắt buộc**. Nếu code chỉ ghi thời gian `executeUpdate()`, có thể bỏ qua tình huống query thành công nhưng `commit()` mới phát sinh lỗi mạng.
+When measuring failures across multi-statement transactions, **the commit/rollback phase is mandatory**. Timing only `executeUpdate()` misses cases where queries succeed yet `commit()` hits a network failure.
 
-Một khung transaction JDBC thủ công:
+A manual JDBC transaction template:
 
 ```java
 import javax.sql.DataSource;
@@ -471,9 +471,9 @@ public final class InventoryService {
             } catch (SQLException | RuntimeException | Error failure) {
                 primary = failure;
 
-                // Phải ghi metric riêng: commitAttempted giúp
-                // phân biệt lỗi trước commit với trạng thái mơ hồ
-                // khi lỗi xuất hiện trong/lúc sau commit().
+                // Record metrics separately: commitAttempted distinguishes
+                // pre-commit failures from ambiguous state when errors
+                // occur during/after commit().
                 try {
                     connection.rollback();
                     transactionEnded = true;
@@ -482,14 +482,14 @@ public final class InventoryService {
                 }
 
                 if (commitAttempted) {
-                    // Không tự kết luận chắc chắn commit chưa xảy ra;
-                    // cần đối soát/idempotency trước bất kỳ retry nào.
+                    // Do not assume commit definitely did not occur;
+                    // reconcile/check idempotency before any retry.
                 }
 
                 throw failure;
 
             } finally {
-                // Tránh setAutoCommit(true) khi rollback thất bại.
+                // Avoid setAutoCommit(true) if rollback failed.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(originalAutoCommit);
@@ -507,60 +507,60 @@ public final class InventoryService {
 }
 ```
 
-Đoạn trên là **ví dụ trách nhiệm kết thúc transaction**, chưa có implementation metric và không thay cho transaction manager của framework. Trong hệ thống thực tế, đo riêng thời gian `commit()`/`rollback()`, ghi nhận `commitAttempted` và lỗi suppressed. Nếu rollback thất bại, kết nối có thể ở trạng thái nghi vấn; pool cần cơ chế **evict/invalidate** phù hợp, không tự coi `Connection.close()` là bằng chứng physical connection đã bị loại bỏ.
+This snippet illustrates **transaction termination responsibility** without metric wiring and does not replace framework transaction managers. In production, time `commit()`/`rollback()` separately and record `commitAttempted` plus suppressed errors. If rollback fails, the connection state is suspect; the pool needs proper **evict/invalidate** handling rather than assuming `Connection.close()` automatically destroyed the physical connection.
 
-**Sau khi `commit()` ném lỗi, rollback thành công cũng không chứng minh server chưa commit trước đó.** Đây là lý do chính sách retry của `orders.create` khác với retry một `SELECT` an toàn hoặc một request bị từ chối **trước khi gửi SQL**.
+**After `commit()` throws, even a successful `rollback()` does not prove the server did not already commit.** That is why retry rules for `orders.create` differ from retrying an idempotent `SELECT` or a failure rejected **before sending SQL**.
 
-Trong ứng dụng Spring, nếu `@Transactional` hoặc `TransactionTemplate` đang sở hữu transaction, repository **không tự gọi `commit()`/`rollback()`**. Hãy instrument transaction manager hoặc observability hook tương ứng, đồng thời ghi các lỗi từ repository để ghép đúng cùng trace.
+In Spring applications, when `@Transactional` or `TransactionTemplate` owns the transaction, repositories **must not call `commit()`/`rollback()` themselves**. Instrument the transaction manager or corresponding hooks while recording repository failures onto the same trace.
 
-## 10. Điều tra pool bão hòa trước khi tăng kích thước
+## 10. Investigate Pool Saturation Before Growing the Pool
 
-Khi hệ thống báo “Could not get connection within timeout”, một phản xạ thường thấy là tăng `maximumPoolSize`. Nhưng cần nhìn tổng thể:
+When logs report “Could not get connection within timeout”, a common reflex is raising `maximumPoolSize`. View the full picture first:
 
 ```text
 Pool maximum = 20
 Active       = 20
 Idle         = 0
 Pending      = 30
-Acquire p99  = cao
+Acquire p99  = high
 
-Các giả thuyết:
-  A. SQL / transaction giữ Connection quá lâu
-  B. Có connection leak
-  C. DB nghẽn lock hoặc CPU/IO
-  D. Lưu lượng đến vượt năng lực ổn định của DB
+Hypotheses:
+  A. SQL / transactions hold Connections too long
+  B. Connection leak
+  C. DB bottlenecked on locks or CPU/IO
+  D. Incoming traffic exceeds steady DB capacity
 ```
 
-**Cần phân biệt:**
+**Distinguish clearly:**
 
-- **Pool đầy và DB vẫn khỏe:** có thể request giữ connection trong khi gọi HTTP/API bên ngoài, đọc `ResultSet` chậm hoặc không đóng tài nguyên.
-- **Pool đầy do DB chậm:** query chờ lock, chạy sai execution plan hoặc server quá tải khiến thời gian giữ connection tăng.
-- **Pool chưa đầy nhưng borrow vẫn chậm:** có thể pool đang tạo connection mới, validation kết nối idle, hoặc bị giới hạn bởi chính sách nội bộ.
-- **Creation failures cao:** DNS/TCP/TLS/auth, giới hạn server session hoặc DB endpoint không khả dụng, không chỉ thiếu pool size.
+- **Pool full while DB is healthy:** requests may hold connections across external HTTP/API calls, slow `ResultSet` reads, or unclosed resources.
+- **Pool full due to slow DB:** lock-waiting queries, bad plans, or server overload lengthen connection holds.
+- **Pool not full yet borrow is slow:** pool may be creating physical connections, validating idle ones, or throttled by internal policy.
+- **High creation failures:** DNS/TCP/TLS/auth issues, server session limits, or unreachable DB—not simply an undersized pool.
 
-Một số metric pool có thể cung cấp **leak detection warning** hoặc thống kê connection hold. Nhưng warning “đã mượn quá lâu” **không tự chứng minh leak**; transaction hợp lệ đang chạy lâu cũng có thể phát tín hiệu này. Cần đối chiếu transaction trace, active SQL, stack và thời điểm mượn/trả.
+Some pools emit **leak detection warnings** or hold statistics. However, a “borrowed too long” warning **does not prove a leak**; valid slow transactions trigger it too. Cross-check transaction traces, active SQL, stacks, and borrow/return timestamps.
 
-### Lưu ý nhiều replica
+### Multi-Replica Considerations
 
-Giả sử có 10 replica Java, mỗi replica đặt pool tối đa 30 connection. Tổng trần tiềm năng là **300 connection vật lý**, chưa tính batch job, migration và công cụ quản trị. Nâng mọi pool lên 50 có thể tạo **500 connection**, vượt giới hạn hoặc làm nghẽn DB. Khi sizing, phải xem throughput thực tế, thời gian giữ connection và giới hạn session của server, không chỉ metric một replica.
+Suppose 10 Java replicas each set max pool size to 30. Total potential physical connections reach **300**, before counting batch jobs, migrations, and admin tools. Bumping every pool to 50 yields **500 connections**, potentially breaching DB limits or overloading the server. Size pools using measured throughput, hold times, and DB session budgets—not one replica's metrics alone.
 
-## 11. Đối chiếu với bằng chứng từ database
+## 11. Cross-Checking Database Evidence
 
-JDBC chỉ thấy **triệu chứng tại client**. Để biết nguyên nhân deadlock hoặc query wait, cần thêm dữ liệu DBMS:
+JDBC sees only **client-side symptoms**. Diagnosing deadlocks or query waits requires DBMS data:
 
-- Những session/transaction đang chạy hoặc bị blocked.
-- Thời gian bắt đầu transaction, SQL đang thực thi, loại wait (lock, IO, network, CPU... theo DB).
-- Session/blocking tree hoặc lock graph để biết **ai giữ tài nguyên mà ai đang đợi**.
-- Deadlock report/trace và statement khiến DB chọn nạn nhân.
-- Query plan, index, statistics và số hàng thực tế.
-- Số lượng kết nối hiện tại so với giới hạn server.
-- Lỗi xác thực, TLS, mạng, restart/failover và health event.
+- Running or blocked sessions and transactions.
+- Transaction start time, running SQL, wait type (lock, IO, network, CPU per DB).
+- Blocking tree or lock graph showing **who holds what others await**.
+- Deadlock reports/traces and victim statements.
+- Query plans, indexes, statistics, and actual row counts.
+- Current connection count versus server limits.
+- Auth errors, TLS errors, network drops, and restart/failover events.
 
-Ví dụ **chỉ dành cho PostgreSQL**, không phải SQL chuẩn đa hệ:
+Example **PostgreSQL-specific** query (not portable cross-DBMS SQL):
 
 ```sql
--- Phân tích các session có trạng thái chờ lock.
--- Cần quyền xem thông tin thống kê phù hợp.
+-- Inspect sessions waiting on locks.
+-- Requires appropriate stats-viewing privileges.
 SELECT
     pid,
     state,
@@ -573,16 +573,16 @@ WHERE datname = current_database()
   AND wait_event_type = 'Lock';
 ```
 
-Trên PostgreSQL có thể dùng những chức năng thống kê như `pg_blocking_pids(pid)` để tìm process đang chặn, nếu quyền và phiên bản hỗ trợ. SQL Server, MySQL/InnoDB và Oracle có các catalog/view/trace riêng; không copy truy vấn PostgreSQL sang hệ quản trị khác. Trước khi chạy các truy vấn chẩn đoán trên production, cần phân quyền và giới hạn tần suất vì chính hoạt động quan sát cũng tiêu tốn tài nguyên.
+On PostgreSQL, functions like `pg_blocking_pids(pid)` locate blocking processes when privileges and version permit. SQL Server, MySQL/InnoDB, and Oracle have their own catalogs/views/traces; never copy PostgreSQL queries blindly onto another DBMS. Enforce strict permissions and polling caps on production diagnostics, since observation itself consumes resources.
 
-**Một lock wait được quan sát không chứng minh deadlock.** Chỉ deadlock report hoặc tín hiệu tương đương ở server/driver mới củng cố kết luận có vòng chờ. Ngược lại, deadlock có thể xảy ra và được giải quyết rất nhanh, không còn hiện trong ảnh chụp session tại thời điểm người vận hành mở dashboard; cần có **event log/metrics lịch sử**, không chỉ các gauge hiện tại.
+**Observing a lock wait does not prove a deadlock.** Only a server/driver deadlock report or equivalent cycle evidence confirms a circular wait. Conversely, deadlocks can occur and resolve in milliseconds, disappearing before an operator opens a snapshot dashboard—so keep **historical event logs/metrics**, not just current gauges.
 
-## 12. Thiết kế tracing nối ứng dụng, pool và database
+## 12. Designing Traces Linking Application, Pool, and Database
 
-Trong môi trường nhiều service, cần theo dõi một thao tác từ request đến DB:
+In multi-service systems, trace an operation end to end from request to DB:
 
 ```text
-trace_id = 7af...  (ví dụ định danh do tracing system cấp)
+trace_id = 7af...  (example ID issued by tracing system)
 
 HTTP POST /orders
   └─ service.orders.create
@@ -593,138 +593,138 @@ HTTP POST /orders
        └─ jdbc.connection.release  1 ms
 ```
 
-Thời gian trên chỉ là **ví dụ minh họa**. Nên dùng **operation name ổn định** (`inventory.reserve`, `orders.insert`), không tạo span name chứa ID động.
+These timings are **illustrative examples**. Use **stable operation names** (`inventory.reserve`, `orders.insert`), avoiding dynamic IDs in span names.
 
-### Các trường nên xuất hiện trong log sự cố
+### Fields Recommended in Incident Logs
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `timestamp` | Thời điểm xảy ra | Ghép với DB logs/host metrics |
-| `trace_id` / `span_id` | ID tracing ổn định theo request | Nối các đoạn xử lý |
-| `db_profile` | `orders-primary` | Biết pool và database logic nào |
-| `operation` | `inventory.reserve` | Tên thao tác, không cần raw SQL |
-| `phase` | `execute`, `commit`, `acquire` | Xác định điểm thất bại |
-| `duration_ms` | Độ trễ đã đo | So với baseline/SLO |
-| `sql_state` / `vendor_code` | Mã từ SQLException | Đối chiếu driver/database |
-| `exception_class` | `SQLTimeoutException` | Phân loại loại lỗi |
-| `attempt` | Số lần thử (nếu retry) | Phân biệt một lỗi với nhiều lỗi do retry |
-| `transaction_outcome` | `rolled_back`, `committed`, `unknown` | Giảm nguy cơ retry sai |
-| `db_server_version` / `driver_version` | Version đã xác minh | Phát hiện lỗi sau nâng cấp |
+| `timestamp` | Event time | Correlate with DB logs/host metrics |
+| `trace_id` / `span_id` | Stable per-request tracing IDs | Stitch execution steps |
+| `db_profile` | `orders-primary` | Identify pool and logical database |
+| `operation` | `inventory.reserve` | Operation name without raw SQL |
+| `phase` | `execute`, `commit`, `acquire` | Pinpoint failure stage |
+| `duration_ms` | Measured latency | Compare against baseline/SLO |
+| `sql_state` / `vendor_code` | Codes from `SQLException` | Cross-reference driver/database |
+| `exception_class` | `SQLTimeoutException` | Classify error type |
+| `attempt` | Attempt number (on retries) | Separate one logical failure from retry noise |
+| `transaction_outcome` | `rolled_back`, `committed`, `unknown` | Reduce unsafe retry risk |
+| `db_server_version` / `driver_version` | Verified versions | Spot post-upgrade regressions |
 
-### Về SQL trong log/tracing
+### Handling SQL in Logs and Traces
 
-Không log toàn bộ câu SQL kèm giá trị bind khi dữ liệu có thể chứa PII, token, số thẻ, khóa hay thông tin truy cập. Nếu cần nhóm các truy vấn tương đương, dùng **tên operation** hoặc một **SQL fingerprint đã chuẩn hóa và kiểm soát quyền truy cập**. SQL có thể chứa literal ngay trong văn bản, nên ngay cả query text không có parameters cũng có thể nhạy cảm.
+Do not log full SQL with bind values when payloads can contain PII, tokens, card numbers, keys, or access secrets. To group similar queries, use **operation names** or **normalized, access-controlled SQL fingerprints**. SQL text itself can embed literals, so even parameterless query strings can be sensitive.
 
-Tránh log raw JDBC URL và connection properties vì có thể chứa password, token, host nội bộ và thông tin TLS. Không xuất nguyên `SQLException.getMessage()` ra response công khai; chỉ dùng lỗi phân loại ổn định như `DATABASE_UNAVAILABLE` hoặc `REQUEST_TIMEOUT`, còn thông tin chi tiết được giữ trong hệ thống vận hành đã phân quyền.
+Never log raw JDBC URLs or connection properties containing passwords, tokens, internal hosts, or TLS secrets. Never expose raw `SQLException.getMessage()` in public responses; return stable categorized errors like `DATABASE_UNAVAILABLE` or `REQUEST_TIMEOUT`, keeping details inside access-controlled operational stores.
 
-## 13. Cảnh báo theo triệu chứng và tác động, không theo một ngưỡng đơn lẻ
+## 13. Alert on Symptoms and Impact, Not Single Thresholds
 
-Đặt alert chỉ dựa trên `SQLException` count có thể gây nhiễu: một bản ghi lỗi được retry ba lần có thể tạo ba sự kiện nhưng chỉ một request thất bại, hoặc một deadlock đơn lẻ đã được retry an toàn có thể không ảnh hưởng người dùng.
+Alerting solely on `SQLException` count generates noise: one failing write retried three times emits three errors for one request, while a safely retried single deadlock may have zero user impact.
 
-Một cấu hình cảnh báo hợp lý kết hợp:
+A sound alert design combines:
 
-1. **Tác động:** request error rate, timeout rate, p95/p99 latency hoặc SLO burn rate tăng kéo dài.
-2. **Phạm vi:** service, DB profile, environment, operation quan trọng.
-3. **Triệu chứng JDBC:** acquire timeout, query timeout, connection creation failures, deadlock/serialization failures.
-4. **Nguyên nhân hỗ trợ:** active/idle/pending, DB lock wait, session limit, CPU/IO, mạng hoặc TLS.
-5. **Thời gian duy trì:** kiểm tra qua một cửa sổ đủ để tránh spike thoáng qua, đồng thời đủ nhanh để phát hiện sự cố nghiêm trọng.
+1. **Impact:** sustained increase in request error rate, timeout rate, p95/p99 latency, or SLO burn rate.
+2. **Scope:** service, DB profile, environment, critical operation.
+3. **JDBC symptoms:** acquire timeouts, query timeouts, connection creation failures, deadlock/serialization errors.
+4. **Supporting causes:** active/idle/pending, DB lock waits, session limits, CPU/IO, network, or TLS.
+5. **Duration:** evaluate over a window long enough to ignore transient blips while catching serious incidents fast.
 
-Bảng cảnh báo ví dụ định tính:
+Qualitative illustrative alert matrix:
 
-| Tín hiệu kết hợp | Loại cảnh báo | Phản ứng |
+| Combined signals | Alert category | Response |
 | --- | --- | --- |
-| API error rate tăng + borrow timeout tăng + pool full | Pool/throughput incident | Xác định ai giữ connection; kiểm tra SQL và transaction |
-| Query p99 tăng + lock wait tăng | Lock contention | Truy blocking tree, transaction dài, index, thứ tự cập nhật |
-| Deadlock victim count tăng bất thường | Concurrency regression | Xem deadlock reports, transaction order và retry |
-| Creation failures tăng + TLS/auth/connect errors | Connectivity/security incident | Kiểm tra endpoint, cert, secret rotation, DB availability |
-| Commit errors/unknown outcomes xuất hiện | Data correctness risk | Hạn chế retry, đối soát theo operation/idempotency |
-| DB CPU/IO cao + latency tăng, pool chưa full | DB capacity/query plan | Phân tích query plan và tài nguyên DB |
+| API error rate rising + borrow timeouts rising + pool full | Pool/throughput incident | Find who holds connections; check SQL and transactions |
+| Query p99 rising + lock waits rising | Lock contention | Inspect blocking tree, long transactions, indexes, update order |
+| Unusual spike in deadlock victims | Concurrency regression | Review deadlock reports, lock ordering, and retries |
+| Creation failures rising + TLS/auth/connect errors | Connectivity/security incident | Check endpoint, certs, secret rotation, DB availability |
+| Commit errors/unknown outcomes appear | Data correctness risk | Limit retries; reconcile via operation/idempotency keys |
+| DB CPU/IO high + latency rising, pool not full | DB capacity/query plan | Analyze query plans and DB resources |
 
-Không có một ngưỡng `p99=200 ms` hay `pending=5` áp dụng được cho mọi hệ thống. Ngưỡng nên dựa trên **SLO, tải bình thường, độ biến thiên và khả năng phản ứng của nhóm trực vận hành**. Các cảnh báo phải dẫn tới **một hành động điều tra cụ thể**, không chỉ làm tăng thông báo.
+No single threshold like `p99=200 ms` or `pending=5` fits every system. Base thresholds on **SLOs, normal load, variance, and on-call response capacity**. Every alert should map to a **concrete investigative action**, not just noise.
 
-## 14. Runbook A: timeout khi mượn Connection
+## 14. Runbook A: Connection Borrow Timeouts
 
-**Tín hiệu khởi đầu:** `DataSource.getConnection()` thất bại sau borrow timeout hoặc latency checkout tăng mạnh.
+**Trigger signal:** `DataSource.getConnection()` fails on borrow timeout or checkout latency spikes.
 
-**Quy trình:**
+**Procedure:**
 
-1. **Xác định phạm vi:** chỉ một replica, một pool hay tất cả instance? Bắt đầu từ thời điểm nào?
-2. **Đọc pool metrics:** active, idle, pending, max, checkout latency, connection hold duration.
-3. **Nếu pool đang đầy:** tìm request giữ connection lâu qua trace, thread dump và SQL/transaction metrics. Phân biệt leak với SQL chậm và tác vụ ngoài DB.
-4. **Nếu pool chưa đầy:** xem creation duration/failures, validation failures, DNS/TCP/TLS/auth và giới hạn tạo connection.
-5. **Kiểm tra database:** số phiên hiện tại, lock wait, CPU/IO, query đang chặn; một DB chậm có thể làm connection hold time tăng dây chuyền.
-6. **Giảm tác động:** hạn chế lưu lượng/batch job, sửa query hoặc transaction kéo dài, tách tác vụ ngoài DB khi phù hợp. Chỉ điều chỉnh pool size sau khi tính tổng kết nối của toàn hệ thống.
-7. **Xác minh:** pending giảm, acquire p99 trở lại ngưỡng, không có connection leak và không làm DB quá tải.
+1. **Scope it:** one replica, one pool, or all instances? When did it start?
+2. **Inspect pool metrics:** active, idle, pending, max, checkout latency, connection hold duration.
+3. **If pool is full:** find long-holding requests via traces, thread dumps, and SQL/transaction metrics. Separate leaks from slow SQL and non-DB work.
+4. **If pool is not full:** check creation duration/failures, validation failures, DNS/TCP/TLS/auth, and connection creation limits.
+5. **Check the database:** current sessions, lock waits, CPU/IO, blocking queries; a slow DB cascades into longer connection holds.
+6. **Mitigate impact:** throttle traffic/batch jobs, fix slow queries or prolonged transactions, move external I/O out of transactions. Resize pools only after auditing total fleet connections.
+7. **Verify:** pending drops, acquire p99 returns to target, zero leaks, and DB is not overloaded.
 
-**Không** chỉ nâng borrow timeout để “giảm lỗi”. Điều đó có thể khiến request chờ lâu hơn, tăng backlog và vượt deadline của API. Cũng không nâng connect timeout nếu pool đã tối đa và không được phép tạo thêm connection.
+**Never** raise borrow timeout just to “reduce errors”. Requests simply queue longer, inflate backlogs, and breach API deadlines. Nor should you raise connect timeout when the pool is already full and cannot create more connections.
 
-## 15. Runbook B: deadlock hoặc transaction rollback bất thường
+## 15. Runbook B: Unusual Deadlocks or Transaction Rollbacks
 
-**Tín hiệu khởi đầu:** SQLState `40P01` trong PostgreSQL, `40001`/`SQLTransactionRollbackException` hoặc vendor code được xác nhận; kèm tăng số transaction rollback.
+**Trigger signal:** PostgreSQL SQLState `40P01`, `40001`/`SQLTransactionRollbackException`, or verified vendor codes accompanied by rising transaction rollbacks.
 
-**Quy trình:**
+**Procedure:**
 
-1. **Xác định loại lỗi:** deadlock, serialization failure hay lock wait timeout? Không phân loại dựa duy nhất vào `SQLException.getMessage()`.
-2. **Lấy bằng chứng DB:** deadlock report, blocking tree, statement và thứ tự lấy khóa; xem transaction nào giữ khóa quá lâu.
-3. **Tìm thao tác bị ảnh hưởng:** operation/trace, khóa hàng/bảng, điều kiện `WHERE` và index của các câu `UPDATE`.
-4. **Xem thứ tự truy cập tài nguyên:** nếu hai transaction cập nhật các bảng/hàng theo thứ tự đảo nhau, cân nhắc thống nhất thứ tự khi phù hợp.
-5. **Giảm phạm vi transaction:** tránh gọi API ngoài DB giữa các lần ghi; giảm thời gian giữ khóa, xem lại số hàng một batch.
-6. **Đảm bảo xử lý lỗi đúng:** transaction nạn nhân phải được rollback/xử lý theo hợp đồng DB, không tiếp tục commit các bước còn lại.
-7. **Thiết kế retry có giới hạn:** chỉ retry **toàn transaction** cho lỗi đã được xác định an toàn, kèm backoff/jitter và deadline; không retry thao tác có tác động ngoài DB không idempotent.
-8. **Đo lại dưới tải:** số deadlock, rollback, lock wait, latency p99 và throughput, không chỉ đo một request.
+1. **Classify the error:** deadlock, serialization failure, or lock wait timeout? Never classify solely by `SQLException.getMessage()`.
+2. **Gather DB evidence:** deadlock reports, blocking trees, statements, and lock acquisition order; see which transaction holds locks long.
+3. **Pinpoint affected operations:** operation/trace, locked rows/tables, `WHERE` clauses, and indexes on `UPDATE` statements.
+4. **Review resource access order:** if two transactions update tables/rows in opposite orders, align ordering where feasible.
+5. **Shrink transaction scope:** remove external API calls between writes; shorten lock holds and review batch sizes.
+6. **Verify failure handling:** victim transactions must roll back cleanly per DB contract without committing partial steps.
+7. **Design bounded retries:** retry the **entire transaction** only for verified safe conflicts with backoff/jitter and deadlines; never retry non-idempotent external side effects.
+8. **Re-measure under load:** deadlock counts, rollbacks, lock waits, p99 latency, and throughput—not just a single test request.
 
-Deadlock là hiện tượng có thể xuất hiện ngay cả trong hệ thống thiết kế tốt dưới tải cao; một số lượng nhỏ được retry đúng có thể chấp nhận được. Nhưng sự tăng đột biến sau migration, đổi thứ tự cập nhật hoặc thêm index/trigger là tín hiệu cần điều tra.
+Deadlocks can occur even in well-designed systems under heavy concurrency; a small rate handled by clean retries may be acceptable. A sharp jump after a migration, altered update order, or new index/trigger requires investigation.
 
-**Cần phân biệt:** dùng isolation `SERIALIZABLE` có thể tăng số lỗi serialization dù không có deadlock; không tự giảm isolation chỉ để loại bỏ lỗi nếu điều đó phá bất biến nghiệp vụ.
+**Distinguish clearly:** `SERIALIZABLE` isolation can raise serialization conflicts without any deadlock; never lower isolation solely to silence errors if doing so breaks business invariants.
 
-## 16. Runbook C: lỗi kết nối, TLS và trạng thái commit chưa rõ
+## 16. Runbook C: Connection, TLS, and Indeterminate Commit Failures
 
-**Tín hiệu khởi đầu:** nhiều `SQLException` class `08`, pool tạo connection thất bại, mất kết nối giữa SQL hoặc lỗi tại `commit()`.
+**Trigger signal:** surging class `08` `SQLException`s, pool creation failures, mid-SQL disconnects, or errors during `commit()`.
 
-**Quy trình:**
+**Procedure:**
 
-1. **Xác định thời điểm:** lỗi xảy ra **trước khi có transaction**, lúc thực thi một câu `SELECT`, sau `INSERT` hay trong `commit()`?
-2. **Phân loại kết nối:** lỗi DNS, TCP, TLS handshake, credential, server session limit, restart/failover hoặc socket đã bị đóng.
-3. **Đối chiếu metric pool và DB:** creation failures/validation failures, active sessions, kết nối bị từ chối, database events.
-4. **Kiểm tra thay đổi gần nhất:** secret rotation, certificate expiry, JDBC URL/driver upgrade, network policy, DB failover, pool lifetime.
-5. **Phục hồi kết nối:** để pool loại bỏ connection không hợp lệ và cấp phát connection mới theo chính sách implementation; không tự dùng lại kết nối trạng thái nghi vấn.
-6. **Nếu lỗi tại commit hoặc sau ghi:** đánh dấu **kết quả transaction chưa xác định** đến khi được đối soát bằng business ID/idempotency key hoặc dữ liệu có thẩm quyền.
-7. **Không tự retry mù quáng:** retry một thao tác đọc idempotent khác với replay một `INSERT` có thể đã commit; áp dụng chính sách riêng cho mỗi operation.
-8. **Kiểm tra phục hồi:** tỷ lệ lỗi kết nối giảm, TLS/auth xác thực đúng, pool thay connection hỏng, không có dữ liệu ghi trùng/sai.
+1. **Pinpoint timing:** did it occur **before any transaction**, during a `SELECT`, after an `INSERT`, or during `commit()`?
+2. **Classify connectivity:** DNS, TCP, TLS handshake, credentials, server session limit, restart/failover, or closed socket.
+3. **Correlate pool and DB metrics:** creation/validation failures, active sessions, rejected connections, database events.
+4. **Check recent changes:** secret rotation, certificate expiry, JDBC URL/driver upgrades, network policies, DB failover, pool lifetimes.
+5. **Recover connections:** let the pool evict invalid handles and allocate fresh ones per implementation policy; never reuse suspect connections.
+6. **If commit or post-write failed:** mark **transaction outcome indeterminate** until reconciled via business ID/idempotency key or authoritative data.
+7. **Avoid blind retries:** retrying an idempotent read differs sharply from replaying an `INSERT` that may already have committed; enforce per-operation policies.
+8. **Verify recovery:** connection error rate drops, TLS/auth succeed, pool replaces broken connections, and zero duplicate/corrupt writes occurred.
 
-### Vì sao commit timeout nghiêm trọng?
+### Why Are Commit Timeouts Severe?
 
 ```text
-Ứng dụng                          Database
-────────                          ────────
-INSERT order ───────────────────► ghi trong transaction
-COMMIT ─────────────────────────► có thể đã commit
-       ◄─────── kết nối bị ngắt ── không nhận được xác nhận
-Ứng dụng thấy SQLException
+Application                       Database
+───────────                       ────────
+INSERT order ───────────────────► written inside transaction
+COMMIT ─────────────────────────► may have committed
+       ◄─────── connection drops ─ confirmation lost
+Application sees SQLException
     │
-    └─ KHÔNG biết chắc commit đã xảy ra hay chưa
+    └─ CANNOT be sure whether commit succeeded
 ```
 
-Trong tình huống này, một lần `rollback()` ở client không chứng minh chắc chắn rằng commit ở server chưa hoàn tất. Hệ thống cần cơ chế **idempotent business key**, đối soát trạng thái hoặc transaction/outbox pattern tùy nghiệp vụ.
+Here, a client-side `rollback()` does not prove the server never committed. The system needs **idempotent business keys**, status reconciliation, or transactional/outbox patterns depending on domain rules.
 
-## 17. Chọn chính sách retry dựa trên ngữ nghĩa thao tác
+## 17. Choosing Retry Policies Based on Operation Semantics
 
-Retry không phải thuốc chữa chung cho timeout/deadlock/connection error.
+Retries are not a universal cure for timeouts, deadlocks, or connection failures.
 
-| Hoàn cảnh | Có nên retry? | Điều kiện |
+| Situation | Safe to retry? | Conditions |
 | --- | --- | --- |
-| `getConnection()` lỗi trước khi gửi SQL | Có thể, có giới hạn | Còn request deadline, backoff và không tạo quá tải |
-| `SELECT` idempotent lỗi do connection | Có thể cân nhắc | Đọc không gây side effect; dùng connection mới và giữ semantics |
-| Deadlock/serialization failure rõ ràng | Có thể retry **toàn transaction** | Transaction được rollback theo hợp đồng; không chứa side effect ngoài DB không idempotent |
-| Query timeout khi `UPDATE` | Không tự retry ngay | Xác định trạng thái transaction và khả năng server đã ghi |
-| Lỗi socket sau `INSERT` | Không retry mù quáng | Phải có idempotency/đối soát trước |
-| `commit()` báo mất kết nối | Không retry giao dịch như thể chưa commit | Kết quả commit có thể chưa rõ |
-| Vi phạm unique/check/foreign key | Thông thường không retry tự động | Đây thường là lỗi dữ liệu/hợp đồng; cần sửa input hoặc luồng nghiệp vụ |
-| Pool đầy vì DB quá tải | Retry quá nhanh có hại | Giới hạn concurrency, backoff/jitter, circuit breaker hoặc load shedding khi phù hợp |
+| `getConnection()` fails before sending SQL | Possibly, bounded | Request deadline remains, backoff applied, no overload amplification |
+| Idempotent `SELECT` fails on connection | Worth considering | Read-only without side effects; use a fresh connection and preserve semantics |
+| Clear deadlock/serialization failure | Can retry **entire transaction** | Transaction rolled back per contract; no non-idempotent external side effects |
+| Query timeout on `UPDATE` | Do not auto-retry immediately | Verify transaction state and whether server wrote changes |
+| Socket failure after `INSERT` | Never retry blindly | Requires idempotency/reconciliation first |
+| `commit()` reports lost connection | Never retry as if uncommitted | Commit outcome may be indeterminate |
+| Unique/check/foreign key violation | Normally do not auto-retry | Data/contract error; fix input or business flow |
+| Pool full from overloaded DB | Fast retries cause harm | Concurrency limits, backoff/jitter, circuit breaker, or load shedding |
 
-Khi retry một transaction do deadlock, nên **bắt đầu transaction mới** và thực thi lại toàn bộ phép đọc/ghi cần thiết; không chỉ chạy lại câu `UPDATE` cuối trong transaction đã thất bại. Thêm **jitter** để nhiều request không lặp lại đồng thời và tạo thêm contention.
+When retrying a transaction after deadlock, **start a fresh transaction** and re-run all required reads and writes—never replay only the last failing `UPDATE` outside its transaction. Add **jitter** so concurrent requests do not retry in lockstep and intensify contention.
 
-Ví dụ pseudocode giới hạn theo deadline:
+Illustrative deadline-bounded pseudocode:
 
 ```java
 for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -739,150 +739,150 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             throw failure;
         }
 
-        // Không tạo một deadline mới cho lần thử sau.
+        // Never grant a fresh deadline for the next attempt.
         long delay = Math.min(
                 retryPolicy.backoffNanos(attempt),
                 deadline.remainingNanos());
 
-        // Pseudocode: cần xử lý InterruptedException,
-        // kiểm tra cancellation và ngân sách tối thiểu.
+        // Pseudocode: handle InterruptedException,
+        // check cancellation, and enforce minimum remaining budget.
         TimeUnit.NANOSECONDS.sleep(delay);
     }
 }
 ```
 
-Đây là **khung ý tưởng**, giả định `deadline`, `retryPolicy` và `runWholeTransaction()` do ứng dụng định nghĩa. Không dùng mã này để tự retry lỗi commit không rõ hoặc bất kỳ `SQLException` nào: chính sách `isKnownSafeTransactionConflict` phải có test theo driver/database và ranh giới nghiệp vụ.
+This is a **conceptual skeleton**, assuming `deadline`, `retryPolicy`, and `runWholeTransaction()` are defined by the application. Never use this to auto-retry indeterminate commit errors or arbitrary `SQLException`s: `isKnownSafeTransactionConflict` must be tested against your exact driver/database and business boundaries.
 
-## 18. Kiểm thử giám sát bằng các lỗi có kiểm soát
+## 18. Testing Observability with Controlled Faults
 
-Một hệ thống observability chỉ đáng tin khi đã kiểm tra rằng **metric/log/trace thật sự xuất hiện đúng** cho từng tình huống. Không thực hiện fault injection hoặc chặn kết nối trên DB production hay hệ thống dùng chung không được phép.
+Observability is trustworthy only once verified that **expected metrics, logs, and traces actually fire** for each failure mode. Never run fault injection or connection blocking against production DBs or unauthorized shared environments.
 
-| Kịch bản | Cách tái hiện trong môi trường thử nghiệm | Bằng chứng mong đợi |
+| Scenario | How to reproduce in test environment | Expected evidence |
 | --- | --- | --- |
-| Pool borrow timeout | Đặt max pool nhỏ, giữ hết các connection bằng `CountDownLatch` rồi thử checkout thứ ba | Acquire failure, pool full/pending, không nhầm với connect timeout |
-| Physical connection failure | Thử endpoint test không sẵn sàng hoặc TLS/credential sai | Creation/auth/TLS error và connection exception đúng giai đoạn |
-| Query timeout | SQL chậm có kiểm soát với `setQueryTimeout(...)` | `phase=execute`, duration, lỗi SQLState/exception phù hợp driver |
-| ResultSet fetch chậm | Kết quả lớn hoặc network shaping ở test environment | Đo thời gian `next()`/mapping, không gán hết cho server execute |
-| Lock wait | A giữ lock một hàng, B thử cập nhật cùng hàng | Bị blocking và vượt ngưỡng nếu cấu hình; không gắn nhãn deadlock nếu không có vòng chờ |
-| Deadlock | A khóa hàng 1 rồi cần hàng 2; B khóa hàng 2 rồi cần hàng 1 | DB deadlock report, một transaction bị hủy, lỗi được phân loại đúng |
-| Serialization failure | Hai transaction gây xung đột dưới isolation phù hợp | Transaction rollback signal; thử lại có giới hạn nếu hợp đồng cho phép |
-| Commit outcome unknown | Mô phỏng đứt kết nối tại thời điểm commit trong test riêng | Operation marked unknown, không replay ghi mù quáng |
-| Connection leak/hold lâu | Giữ connection quá lâu có chủ đích, sau đó đóng | Hold duration tăng, pool metrics thay đổi, metric phục hồi sau release |
-| Pool validation failure | Làm hỏng một connection idle trong môi trường riêng | Validation/eviction/creation metrics và recovery |
-| Lỗi khi rollback | Mô phỏng lỗi driver/connection ở cleanup | Suppressed/cause được lưu; connection nghi vấn không tái sử dụng sai |
+| Pool borrow timeout | Set small max pool, hold all connections with `CountDownLatch`, attempt third checkout | Acquire failure, pool full/pending, distinct from connect timeout |
+| Physical connection failure | Target unavailable test endpoint or bad TLS/credentials | Creation/auth/TLS errors and connection exception in acquire phase |
+| Query timeout | Controlled slow SQL with `setQueryTimeout(...)` | `phase=execute`, duration, driver-accurate SQLState/exception |
+| Slow `ResultSet` fetch | Large result or test-env network shaping | `next()`/mapping measured separately, not attributed to server execute |
+| Lock wait | A holds row lock, B updates same row | Blocking visible and exceeds threshold if configured; not labeled deadlock without cycle |
+| Deadlock | A locks row 1 then requests row 2; B locks row 2 then requests row 1 | DB deadlock report, one victim aborted, failure properly classified |
+| Serialization failure | Two conflicting transactions under strict isolation | Transaction rollback signal; bounded retry if contract permits |
+| Commit outcome unknown | Drop test connection right at commit in isolated test | Operation marked unknown; no blind write replay |
+| Leak / long hold | Intentionally hold connection long, then close | Hold duration climbs, pool gauges shift, metrics recover on release |
+| Pool validation failure | Corrupt an idle connection in isolated environment | Validation/eviction/creation metrics and recovery |
+| Rollback failure | Simulate driver/connection failure during cleanup | Suppressed/cause preserved; suspect connection not reused improperly |
 
-### Điều phối deadlock bằng hai connection
+### Orchestrating a Deadlock with Two Connections
 
-Trong test, mở **hai `Connection` riêng**, đặt `autoCommit=false`, dùng `CountDownLatch` hoặc `CyclicBarrier` để chắc rằng mỗi transaction đã khóa được hàng đầu tiên trước khi thử khóa hàng còn lại. Sau đó cho A cập nhật hàng 2 và B cập nhật hàng 1.
+In tests, open **two separate `Connection`s**, set `autoCommit=false`, and use `CountDownLatch` or `CyclicBarrier` to guarantee each transaction locks its first row before requesting the other's row. Then have A update row 2 and B update row 1.
 
-Đảm bảo:
+Ensure:
 
-- Mỗi thread **sở hữu connection riêng**, không chia sẻ một `Connection` như mặc định thread-safe.
-- Có timeout cho barrier/test để không treo CI vô hạn.
-- Bắt và phân loại `SQLException` ở đúng thread, không nuốt exception.
-- Rollback cả hai transaction trước khi trả connection về pool.
-- Dọn fixture và ghi SQLState/vendor code, DB version, driver version.
-- Khẳng định **bất biến dữ liệu và lỗi deadlock thực tế**; không khóa cứng transaction A hay B phải là nạn nhân.
+- Each thread **owns its own connection**—never share one `Connection` assuming thread safety.
+- Enforce barrier/test timeouts so CI never hangs indefinitely.
+- Catch and classify `SQLException` on each thread without swallowing errors.
+- Roll back both transactions before returning connections to the pool.
+- Clean up fixtures and record SQLState, vendor code, DB version, and driver version.
+- Assert **data invariants and an actual deadlock error**; never hardcode whether A or B must be the victim.
 
-Các engine có thể dùng khóa hàng, gap lock, table lock hoặc snapshot theo cách khác; cần điều chỉnh hai câu `UPDATE` để tạo vòng chờ đúng với database thử nghiệm. Không dùng một test deadlock giả định chung rồi áp dụng tuyệt đối cho mọi sản phẩm.
+Engines vary across row locks, gap locks, table locks, and snapshots; tailor the two `UPDATE`s to reliably induce a wait cycle on your test database. Never assume one generic deadlock test behaves identically across products.
 
-## 19. Đề xuất dashboard vận hành cho JDBC
+## 19. Recommended Operational Dashboard for JDBC
 
-Một dashboard nên ưu tiên câu hỏi người trực vận hành cần trả lời nhanh.
+A dashboard should prioritize questions on-call engineers must answer fast.
 
-### Tầng 1 — Tác động tới người dùng
+### Tier 1 — User Impact
 
-- Request rate, error rate, latency p50/p95/p99 theo endpoint hoặc operation.
-- SLO burn rate và các khung thời gian có regression.
-- Số request thất bại sau khi đã retry, phân biệt với số attempt nội bộ.
+- Request rate, error rate, p50/p95/p99 latency by endpoint or operation.
+- SLO burn rate and regression windows.
+- Failed requests post-retry, distinct from internal attempt counts.
 
-### Tầng 2 — Kết nối và pool
+### Tier 2 — Connections and Pool
 
-- Active, idle, pending, maximum pool size cho từng profile.
-- Acquire duration, borrow timeout count và connection hold duration.
-- Creation/validation failures, số connection đang được tái tạo nếu pool có chỉ số.
-- So sánh tổng số connection trên **mọi instance** với giới hạn của DB.
+- Active, idle, pending, maximum pool size per profile.
+- Acquire duration, borrow timeout count, and connection hold duration.
+- Creation/validation failures and connections being recreated if exposed by the pool.
+- Total connections across **all instances** compared against DB limits.
 
-### Tầng 3 — SQL và transaction
+### Tier 3 — SQL and Transactions
 
-- Operation chậm nhất theo p95/p99, số lần thực thi, timeout count.
-- Tỷ lệ `BatchUpdateException`, serialization/deadlock candidates và transaction rollback.
-- Commit/rollback failures và operation có **unknown outcome**.
-- Long-running transaction/lock wait và top blocker từ DBMS.
+- Slowest operations by p95/p99, execution counts, and timeout counts.
+- `BatchUpdateException` rate, serialization/deadlock candidates, and transaction rollbacks.
+- Commit/rollback failures and operations with **unknown outcomes**.
+- Long-running transactions/lock waits and top blockers from the DBMS.
 
-### Tầng 4 — Sức khỏe hệ quản trị
+### Tier 4 — DBMS Health
 
-- CPU, memory, IO, active sessions, connection limit, transaction log nếu có.
-- Deadlock event count/server diagnostics.
-- Lock wait/blocking chains và query plans cho các operation quan trọng.
-- DB restart/failover, TLS/auth failures và sự kiện cấu hình.
+- CPU, memory, IO, active sessions, connection limits, and transaction logs where available.
+- Deadlock event counts/server diagnostics.
+- Lock wait/blocking chains and query plans for critical operations.
+- DB restarts/failovers, TLS/auth failures, and configuration events.
 
-**Đọc theo chuỗi nhân quả:** nếu SQL p99 tăng trước, connection hold tăng sau, pool active tăng và cuối cùng acquire timeout tăng, ưu tiên xử lý **SQL/lock** thay vì chỉ tăng pool. Nếu creation failures tăng trước khi pool full, ưu tiên điều tra **endpoint/TLS/network/DB availability**.
+**Read along the causal chain:** if SQL p99 rises first, then connection hold rises, then pool active fills, and finally acquire timeouts climb, fix **SQL/locks** rather than enlarging the pool. If creation failures rise before the pool fills, investigate **endpoint/TLS/network/DB availability**.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Practice Exercises
 
-### Bài 1 — instrument một repository
+### Exercise 1 — Instrumenting a Repository
 
-Từ `MonitoredCustomerDao` ở phần 7, bổ sung một phương thức `UPDATE inventory` và một `Metrics` implementation ghi histogram/counter bằng công cụ dự án. Đo riêng acquire, execute, result reading (nếu có) và hold. Đối chiếu với latency end-to-end của request.
+Starting from `MonitoredCustomerDao` in section 7, add an `UPDATE inventory` method and a `Metrics` implementation recording histograms/counters via your project's telemetry library. Measure acquire, execute, result reading (if applicable), and hold separately, and compare against end-to-end request latency.
 
-### Bài 2 — mô phỏng pool bão hòa
+### Exercise 2 — Simulating Pool Saturation
 
-Dùng pool tối đa hai connection trong môi trường thử. Mượn hai connection, giữ chúng qua latch có timeout, rồi gọi `getConnection()` thứ ba. Ghi acquire latency, loại lỗi, active/idle/pending và thời gian hold; giải thích vì sao đây không phải bằng chứng server tạo connection chậm.
+Configure a test pool with max 2 connections. Borrow both connections, hold them via a bounded latch, and issue a third `getConnection()`. Record acquire latency, exception type, active/idle/pending, and hold time; explain why this does not prove the server creates connections slowly.
 
-### Bài 3 — deadlock và lock wait
+### Exercise 3 — Deadlock vs. Lock Wait
 
-Tạo hai transaction dùng hai connection như phần 18. Thử lần đầu chỉ gây một transaction chờ khóa rồi được giải phóng; lần hai tạo vòng chờ thật. So sánh SQLState, vendor code, DB logs và trạng thái rollback; không dán nhãn tất cả lỗi timeout là deadlock.
+Run two transactions across two connections as in section 18. First reproduce a simple lock wait that eventually releases; second create a true wait cycle. Compare SQLStates, vendor codes, DB logs, and rollback states without labeling every timeout a deadlock.
 
-### Bài 4 — lỗi kết nối ở ba giai đoạn
+### Exercise 4 — Connection Errors at Three Stages
 
-Trong database thử nghiệm, tạo những lỗi có kiểm soát khi **mở kết nối**, khi **chạy query**, và khi **commit**. Ghi các giai đoạn khác nhau, xác định trường hợp nào có thể retry an toàn và trường hợp nào cần đối soát trạng thái ghi.
+In a test database, induce controlled failures during **connection open**, **query execution**, and **commit**. Record the differing phases, determine which cases can retry safely, and identify which require write-state reconciliation.
 
-### Bài 5 — thiết kế alert và runbook
+### Exercise 5 — Designing Alerts and Runbooks
 
-Thiết kế ba cảnh báo:
+Design three alerts:
 
-1. Pool borrow timeout tăng đồng thời pending tăng.
-2. Deadlock/serialization count tăng cùng transaction rollback.
-3. Connection creation failures tăng hoặc xuất hiện commit outcome unknown.
+1. Pool borrow timeouts rising alongside rising pending.
+2. Deadlock/serialization counts rising alongside transaction rollbacks.
+3. Connection creation failures rising or commit outcome unknown appearing.
 
-Với mỗi cảnh báo, ghi **điều kiện kích hoạt**, **bằng chứng cần kiểm tra**, **người/nhóm xử lý**, **hành động giảm tác động**, **tiêu chí kết thúc sự cố**. Không đặt ngưỡng tùy ý khi chưa có baseline/SLO.
+For each alert, specify **trigger condition**, **evidence to inspect**, **owning team/role**, **mitigation steps**, and **incident resolution criteria**. Never pick arbitrary thresholds without baselines/SLOs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Một `getConnection()` mất 3 giây có chứng minh TCP/TLS handshake mất 3 giây không?
-- `SQLTimeoutException` xảy ra trong một `UPDATE` có chứng minh chưa có hàng nào được ghi không?
-- Một session đang đợi khóa có phải deadlock không? Cần thêm dấu hiệu nào?
-- Tại sao SQLState `40001` không đủ để khẳng định đó là deadlock trên mọi DB?
-- Vì sao một query nhanh nhưng `ResultSet.next()` chậm vẫn có thể làm pool cạn?
-- Nên làm gì khi `Connection.commit()` ném lỗi mất kết nối?
-- Tại sao retry toàn bộ transaction sau serialization failure khác với retry riêng câu `UPDATE` cuối?
-- Vì sao không dùng raw JDBC URL và SQL parameters làm nhãn Prometheus?
-- Trong trường hợp pool full do transaction giữ connection lâu, tăng max pool có thể gây hậu quả gì?
-- Vì sao deadlock report của DB và SQLState của JDBC nên được đối chiếu cùng trace thay vì chỉ dựa một nguồn?
+- Does a 3-second `getConnection()` prove the TCP/TLS handshake took 3 seconds?
+- Does `SQLTimeoutException` during an `UPDATE` prove no rows were modified?
+- Is a session waiting on a lock always a deadlock? What additional evidence is needed?
+- Why is SQLState `40001` insufficient to confirm a deadlock across every DB?
+- Why can a fast query with slow `ResultSet.next()` still exhaust the pool?
+- What should you do when `Connection.commit()` throws a connection-loss error?
+- Why does retrying an entire transaction after a serialization failure differ from retrying only the final `UPDATE`?
+- Why shouldn't raw JDBC URLs and SQL parameters be Prometheus labels?
+- When a pool fills because transactions hold connections long, what harm can raising max pool size cause?
+- Why should DB deadlock reports and JDBC SQLStates be correlated via traces rather than relying on one source alone?
 
-## 21. Checklist giám sát vận hành
+## 21. Operational Monitoring Checklist
 
-- [ ] Có đo **acquire duration**, statement duration, thời gian đọc kết quả và connection hold duration.
-- [ ] Có metric pool **active/idle/pending/max** và số lần borrow timeout, creation/validation failure.
-- [ ] Có phân loại lỗi theo **phase**, `SQLException` class, SQLState, vendor code, next/suppressed exceptions.
-- [ ] Có tách lock wait, deadlock, serialization failure và query timeout trong runbook.
-- [ ] Có dữ liệu DBMS về blocking tree/deadlock, long transaction, session limit và health.
-- [ ] Có trace ID/operation name để tương quan Java request với SQL và DB events.
-- [ ] Không log secret, raw JDBC URL, tham số nhạy cảm hoặc tạo metric label cardinality cao.
-- [ ] Có theo dõi commit/rollback errors và đánh dấu **unknown transaction outcome** khi cần.
-- [ ] Có retry policy chỉ cho lỗi/operation **an toàn**, giới hạn attempt, backoff và deadline.
-- [ ] Có integration test tái hiện pool full, timeout, deadlock, lỗi kết nối và cleanup.
-- [ ] Có cảnh báo dựa trên SLO/tác động, không chỉ một ngưỡng SQL exception count.
-- [ ] Có quy trình phối hợp application owner, DBA, mạng/bảo mật và nhóm vận hành khi sự cố vượt một tầng.
+- [ ] Measure **acquire duration**, statement duration, result reading duration, and connection hold duration.
+- [ ] Capture pool **active/idle/pending/max** plus borrow timeouts and creation/validation failures.
+- [ ] Classify failures by **phase**, `SQLException` class, SQLState, vendor code, and next/suppressed exceptions.
+- [ ] Separate lock waits, deadlocks, serialization failures, and query timeouts in runbooks.
+- [ ] Capture DBMS data on blocking trees/deadlocks, long transactions, session limits, and health.
+- [ ] Propagate trace IDs and stable operation names to correlate Java requests, SQL, and DB events.
+- [ ] Exclude secrets, raw JDBC URLs, sensitive parameters, and high-cardinality metric labels.
+- [ ] Track commit/rollback failures and flag **unknown transaction outcomes** when appropriate.
+- [ ] Enforce retry policies strictly for **safe** errors/operations with bounded attempts, backoff, and deadlines.
+- [ ] Maintain integration tests covering pool saturation, timeouts, deadlocks, connection failures, and cleanup.
+- [ ] Trigger alerts on SLOs/user impact rather than a lone SQL exception count threshold.
+- [ ] Maintain escalation paths across app owners, DBAs, network/security, and ops when incidents cross layers.
 
-## 22. Tổng kết
+## 22. Summary
 
-1. **Đặt lỗi vào đúng giai đoạn của JDBC**: acquire, execute, fetch, commit, rollback hay close. Cùng một `SQLException` có thể mang rủi ro khác nhau tùy lúc xảy ra.
-2. **Đo cả ứng dụng, pool và database**. Không thể quy `getConnection()` chậm thành tạo connection chậm, hoặc timeout `UPDATE` thành deadlock nếu chưa có bằng chứng.
-3. **Phân biệt deadlock, lock wait và serialization failure**. SQLState/vendor code là tín hiệu hỗ trợ, còn DB logs và lock graph giúp xác nhận nguyên nhân.
-4. **Theo dõi vòng đời transaction đến kết quả cuối cùng**. `cancel()`/timeout không chứng minh rollback; lỗi `commit()` có thể để lại trạng thái chưa rõ.
-5. **Không dùng retry mù quáng để che lỗi**. Chỉ retry lỗi được xác định, trong ngân sách thời gian còn lại, với idempotency/đối soát phù hợp.
-6. **Giữ dữ liệu giám sát an toàn và hữu ích**. Dùng operation name, phase, profile và trace; tránh secret, PII và metric labels có cardinality cao.
-7. **Kiểm thử cảnh báo và runbook**, không chỉ kiểm thử nghiệp vụ. Mục tiêu là phát hiện nhanh, giảm tác động và chứng minh hệ thống trở lại trạng thái ổn định.
+1. **Assign every error to its JDBC phase**: acquire, execute, fetch, commit, rollback, or close. The same `SQLException` carries vastly different risk depending on when it happened.
+2. **Instrument application, pool, and database together**. Slow `getConnection()` does not automatically mean slow connection creation, and an `UPDATE` timeout is not automatically a deadlock without evidence.
+3. **Distinguish deadlocks, lock waits, and serialization failures**. SQLState and vendor codes are supporting hints, while DB logs and lock graphs confirm root causes.
+4. **Track transactions to their final outcome**. `cancel()` and timeouts do not prove rollback; `commit()` errors can leave outcomes unknown.
+5. **Never hide errors with blind retries**. Retry only confirmed safe failures within remaining time budgets alongside proper idempotency/reconciliation.
+6. **Keep monitoring data safe and useful**. Use operation names, phases, profiles, and traces; omit secrets, PII, and high-cardinality metric labels.
+7. **Test alerts and runbooks**, not only business paths. The goal is fast detection, safe mitigation, and verified recovery.
 
-**Kết luận:** theo dõi timeout, bế tắc và lỗi kết nối trong JDBC không chỉ là đếm ngoại lệ. Một hệ thống quan sát tốt phải nối được **trạng thái pool, giai đoạn SQL, mã lỗi, sự kiện transaction và bằng chứng từ DBMS** để phân biệt triệu chứng với nguyên nhân. Nhờ vậy, nhóm vận hành có thể tối ưu đúng nút thắt, xử lý an toàn những transaction chưa rõ kết quả và bảo vệ độ tin cậy của ứng dụng Java khi tải và sự cố thay đổi.
+**Conclusion:** monitoring timeouts, deadlocks, and connection errors in JDBC goes far beyond counting exceptions. Effective observability ties together **pool state, SQL phase, error codes, transaction events, and DBMS evidence** to separate symptoms from root causes. With those signals connected, operations teams can optimize actual bottlenecks, safely reconcile uncertain transactions, and protect Java application reliability under changing load and faults.

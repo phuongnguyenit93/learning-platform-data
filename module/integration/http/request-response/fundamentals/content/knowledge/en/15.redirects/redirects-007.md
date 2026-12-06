@@ -1,6 +1,6 @@
-# Giới hạn số lần chuyển hướng và phát hiện vòng lặp
+# Limiting Redirect Counts and Detecting Loops
 
-Một người dùng mở **https://shop.example.com/account**. Trình duyệt chuyển sang **/login**, rồi lại quay về **/account**. Sau một lúc, browser báo *Too many redirects* thay vì hiển thị trang. Một HTTP client khác có thể trả về response **302 Found** cuối cùng, hoặc báo đã vượt số lần chuyển hướng cho phép.
+A user opens **https://shop.example.com/account**. The browser redirects to **/login**, then back to **/account**. After a moment, the browser reports *Too many redirects* instead of displaying a page. Another HTTP client might return the last **302 Found** response, or report that the permitted number of redirects was exceeded.
 
 ~~~text
 GET /account
@@ -15,27 +15,27 @@ GET /account
   |
   | 302 Location: /login
   v
-... lặp tiếp nếu không được ngăn
+... repeats unless stopped
 ~~~
 
-Hai response **302** riêng lẻ có thể hoàn toàn hợp lệ về cú pháp. Sự cố nằm ở **quan hệ giữa các response trong cả chuỗi**: request không tiến tới một kết quả kết thúc, mà quay lại các trạng thái cũ. Điều quan trọng không chỉ là phát hiện hai URL giống nhau; còn phải có **ngân sách số lần redirect, thời gian và chính sách kết nối** để bảo vệ client trước những chuỗi không bao giờ kết thúc, kể cả khi mỗi hop có URL khác nhau.
+Two individual **302** responses can be completely valid syntactically. The fault lies in the **relationship among responses across the chain**: requests fail to progress toward a terminating outcome, cycling back to previous states. What matters is not only detecting two identical URLs; you also need **redirect count budgets, time limits, and connection policies** to protect clients against never-ending chains, even when every hop has a different URL.
 
-Bài học **“Giới hạn số lần chuyển hướng và phát hiện vòng lặp”** thuộc chương **Chuyển hướng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Chủ đề này nối các mảnh ghép **URL, HTTP methods, status codes, Location header, body, phiên bản giao thức và kết nối**, đồng thời giúp phân tích cache, redirect, content negotiation và lỗi truyền tải để giao tiếp client-server đúng ngữ nghĩa.
+The lesson **"Limiting Redirect Counts and Detecting Loops"** belongs to the **Redirects** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. This topic connects the pieces of **URLs, HTTP methods, status codes, the Location header, bodies, protocol versions, and connections**, while helping analyze caching, redirects, content negotiation, and transport errors for semantically accurate client-server communication.
 
-**Mục tiêu sau bài học:**
+**After this lesson, you will be able to:**
 
-- Mô tả chính xác **redirect hop**, **redirect chain**, **redirect loop** và **maximum redirects**.
-- Phân biệt **phát hiện URL lặp lại** với **giới hạn ngân sách redirects**; hiểu vì sao cần cả hai.
-- Theo dõi **status + Location + target URI + method + trạng thái liên quan** ở từng hop.
-- Nhận ra các kiểu loop từ **HTTPS/reverse proxy**, canonical hostname, trailing slash, đăng nhập, ngôn ngữ, gateway và cache.
-- Giải đúng Location tương đối/tuyệt đối; nhận diện URI có **query tăng mãi**, fragment, percent-encoding và thay đổi origin.
-- Cấu hình và kiểm tra giới hạn bằng **curl, Java HttpClient**, và xây server demo bằng **Spring MVC**.
-- Xác định hành vi khi chạm giới hạn: **dừng**, trả response hoặc báo lỗi phù hợp; không coi đó là lỗi server 3xx riêng biệt.
-- Áp dụng các giới hạn nhằm giảm **SSRF, rò rỉ credentials, chi phí kết nối, vòng lặp tải body** và sự cố vận hành.
+- Accurately describe **redirect hop**, **redirect chain**, **redirect loop**, and **maximum redirects**.
+- Distinguish **repeated-URL detection** from **redirect budget limits**; understand why both are needed.
+- Track **status + Location + target URI + method + relevant state** at each hop.
+- Recognize loop patterns from **HTTPS/reverse proxies**, canonical hostnames, trailing slashes, login flows, locales, gateways, and caches.
+- Resolve relative/absolute Locations accurately; identify URIs with **ever-incrementing queries**, fragments, percent-encoding, and origin changes.
+- Configure and test limits using **curl, Java HttpClient**, and build a demo server using **Spring MVC**.
+- Determine behavior upon hitting limits: **stop**, return a response, or report an appropriate error; avoid treating it as an isolated 3xx server error.
+- Apply limits to mitigate **SSRF, credential leaks, connection overhead, body-upload loops**, and operational incidents.
 
-## 1. Một chuỗi redirect hoạt động như thế nào?
+## 1. How Does a Redirect Chain Work?
 
-Client gửi một HTTP request và nhận response thuộc loại redirect, thường là **301, 302, 303, 307 hoặc 308** với trường **Location** chỉ URI đích. Nếu client chọn theo, nó tạo **request mới** tới URI đó.
+A client sends an HTTP request and receives a redirect-type response, usually **301, 302, 303, 307, or 308**, with the **Location** field specifying the target URI. If the client chooses to follow, it issues a **new request** to that URI.
 
 ~~~text
 Client                                Server
@@ -59,28 +59,28 @@ Client                                Server
   |<------------------------------------|
 ~~~
 
-Chuỗi trên có **ba request HTTP**, trong đó client **theo hai redirect**. Nó kết thúc bằng **200 OK** nhưng hoàn toàn có thể kết thúc bằng 204, 404, 500 hoặc một status khác. **Theo Location không bảo đảm kết quả cuối thành công.**
+The chain above has **three HTTP requests**, in which the client **follows two redirects**. It ends with **200 OK**, yet could easily end with 204, 404, 500, or another status. **Following Location does not guarantee a successful final outcome.**
 
-### 1.1. Thuật ngữ cần phân biệt
+### 1.1. Terminology to distinguish
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Hop** | Một bước request đến URI đích sau khi theo Location của response trước |
-| **Redirect response** | Response hướng client sang URI khác, ví dụ 302 + Location |
-| **Redirect chain** | Chuỗi nhiều request-response liên tiếp do các redirect tạo ra |
-| **Redirect count** | Số lần client thực sự **theo** Location, không đồng nghĩa số HTTP requests |
-| **Redirect limit** | Ngân sách số lần chuyển hướng client cho phép trong một chuỗi |
-| **Cycle/loop** | Một chuỗi quay lại cùng trạng thái hoặc diễn biến tuần hoàn, không kết thúc |
-| **Visited set** | Tập các trạng thái hoặc URI đã gặp để hỗ trợ phát hiện lặp |
-| **Final response** | Response khi client dừng vì đã đến đích, vì policy hoặc vì giới hạn |
+| **Hop** | One request step to a target URI after following the previous response's Location |
+| **Redirect response** | Response directing the client to another URI, e.g., 302 + Location |
+| **Redirect chain** | Sequence of consecutive request-response pairs generated by redirects |
+| **Redirect count** | Number of times the client actually **followed** Location, not synonymous with HTTP request count |
+| **Redirect limit** | Budget of redirects the client permits within a single chain |
+| **Cycle/loop** | A sequence returning to the same state or repeating endlessly without terminating |
+| **Visited set** | Set of encountered states or URIs used to help detect repetition |
+| **Final response** | Response where the client stops because it reached the destination, hit a policy, or hit a limit |
 
-Một response **304 Not Modified** cũng thuộc nhóm status 3xx theo chữ số hàng trăm, nhưng **không phải redirect cần theo Location**: nó phục vụ conditional request/cache validation. Cũng không được coi **201 Created + Location** là lệnh redirect chỉ vì có header Location.
+A **304 Not Modified** response also falls in the 3xx status hundred-block, yet is **not a redirect to follow via Location**: it serves conditional request/cache validation. Likewise, never treat **201 Created + Location** as a redirect command merely because a Location header is present.
 
-### 1.2. Có phải cứ 3xx là tự theo?
+### 1.2. Does every 3xx get followed automatically?
 
-**Không.** Client có thể cấu hình không theo redirect, từ chối URL đích vì chính sách hoặc không thể phát lại request body. Khi đó chuỗi kết thúc ngay tại response 3xx.
+**No.** A client can be configured not to follow redirects, reject a target URL due to policy, or be unable to replay the request body. In that case, the chain stops immediately at the 3xx response.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -88,9 +88,9 @@ Location: /upload-node-b
 Content-Length: 0
 ~~~
 
-Một HTTP client có chế độ **không tự follow** có thể trả nguyên response này cho ứng dụng; nó không phải một vòng lặp và cũng không tiêu tốn thêm redirect hops.
+An HTTP client with **auto-follow disabled** can return this raw response to the application; it is not a loop and consumes no additional redirect hops.
 
-### 1.3. Đếm đúng số hop
+### 1.3. Counting hops accurately
 
 ~~~text
 Request 1: GET /a    -> 301 Location: /b
@@ -98,29 +98,29 @@ Request 2: GET /b    -> 302 Location: /c
 Request 3: GET /c    -> 200 OK
 ~~~
 
-Ở đây:
+Here:
 
-- Tổng request = **3**.
-- Số redirect đã theo = **2**.
-- Có **2 response redirect** và **1 response cuối**.
+- Total requests = **3**.
+- Redirects followed = **2**.
+- There are **2 redirect responses** and **1 final response**.
 
-Với **giới hạn tối đa 2 lần follow**, chuỗi này có thể hoàn tất. Với giới hạn **1 lần follow**, client có thể dừng khi nhận 302 ở **/b**, dù Location vẫn tồn tại.
+With a **maximum limit of 2 follows**, this chain can complete. With a limit of **1 follow**, the client may stop upon receiving 302 at **/b**, even though Location is present.
 
-**Mỗi thư viện có thể định nghĩa cách báo số hops hơi khác trong API/log**, vì vậy phải đọc tài liệu của client, không chỉ dựa vào một biến mang tên *redirectCount*.
+**Libraries can define hop-count reporting slightly differently in APIs/logs**, so read your client's documentation instead of relying solely on a variable named *redirectCount*.
 
-## 2. Vì sao redirect loop nguy hiểm?
+## 2. Why Are Redirect Loops Dangerous?
 
-Một vòng lặp không chỉ gây ra một trang trắng; nó lặp lại các thao tác mạng và xử lý:
+A loop does not just produce a blank page; it repeats network and processing work:
 
-- **Tăng latency:** mỗi hop thường thêm một vòng trao đổi request-response.
-- **Tăng lưu lượng:** request/response headers, DNS, TLS và content có thể được truyền thêm.
-- **Tăng tải backend:** gateway, app, authentication middleware và cache phải xử lý nhiều requests.
-- **Tăng chi phí retry/replay:** với **307/308**, POST/PUT body có thể được gửi lại qua nhiều hops nếu client hỗ trợ.
-- **Kéo dài hoặc vượt timeout:** nhiều hops có thể ăn hết thời gian dành cho nghiệp vụ.
-- **Rò rỉ dữ liệu:** Location đổi origin hoặc scheme có thể khiến request/credentials bị gửi tới nơi không được phép nếu client triển khai kém.
-- **Làm lỗi khó định vị:** response ở mỗi hop trông hợp lệ, trong khi nguyên nhân nằm ở hai quy tắc server hoặc proxy mâu thuẫn.
+- **Increased latency:** each hop usually adds a request-response round trip.
+- **Increased traffic:** request/response headers, DNS, TLS, and content may be transmitted repeatedly.
+- **Increased backend load:** gateways, apps, authentication middleware, and caches must handle extra requests.
+- **Increased retry/replay cost:** with **307/308**, POST/PUT bodies can be resent across multiple hops if supported by the client.
+- **Extended or exceeded timeouts:** many hops can exhaust the time budget allocated to the business operation.
+- **Data leaks:** Location switching origin or scheme can send requests/credentials to unauthorized destinations if the client is poorly implemented.
+- **Harder fault localization:** responses at every hop look valid, while the cause lies in two conflicting server or proxy rules.
 
-Ví dụ request POST 50 MB gặp chuỗi **307**:
+Example of a 50 MB POST hitting a **307** chain:
 
 ~~~text
 POST /uploads-a  (50 MB)
@@ -131,13 +131,13 @@ POST /uploads-a  (50 MB)
   -> ...
 ~~~
 
-Nếu body có thể replay và client cứ theo, có thể gây băng thông rất lớn mà **không hoàn thành upload**. Giới hạn redirect giúp dừng trước khi chuỗi làm cạn tài nguyên.
+If the body is replayable and the client keeps following, it can consume massive bandwidth without **ever completing the upload**. Redirect limits stop the chain before it exhausts resources.
 
-**HTTP 3xx không thay thế timeout, retry budget hoặc chính sách an toàn.** Cần đặt giới hạn ở nhiều lớp.
+**HTTP 3xx does not replace timeouts, retry budgets, or safety policies.** Limits must be enforced across multiple layers.
 
-## 3. Vòng lặp redirect cơ bản: A → B → A
+## 3. Basic Redirect Loop: A → B → A
 
-Ví dụ dễ thấy:
+An obvious example:
 
 ~~~http
 GET /a HTTP/1.1
@@ -152,7 +152,7 @@ Location: /b
 Content-Length: 0
 ~~~
 
-Request thứ hai:
+Second request:
 
 ~~~http
 GET /b HTTP/1.1
@@ -167,7 +167,7 @@ Location: /a
 Content-Length: 0
 ~~~
 
-Client sắp quay về **GET /a**. Nếu trạng thái và phản hồi liên quan không thay đổi, đây là một **chu trình hai đỉnh**.
+The client is about to return to **GET /a**. If state and relevant responses do not change, this is a **two-node cycle**.
 
 ~~~text
    +-------------+
@@ -180,7 +180,7 @@ Client sắp quay về **GET /a**. Nếu trạng thái và phản hồi liên qu
    +-------------+
 ~~~
 
-Một cách phát hiện là lưu **URI/method đã gặp**, rồi khi URI/method xuất hiện lại, coi đó là tín hiệu mạnh về vòng lặp.
+One detection approach is storing **encountered URIs/methods**, and when a URI/method reappears, treating it as a strong loop signal.
 
 ### 3.1. Self-redirect: A → A
 
@@ -189,16 +189,16 @@ HTTP/1.1 301 Moved Permanently
 Location: /a
 ~~~
 
-được trả cho:
+returned for:
 
 ~~~http
 GET /a HTTP/1.1
 Host: example.com
 ~~~
 
-Nếu URI sau resolution vẫn là **http://example.com/a** và method giữ GET, client có thể nhận ra vòng lặp **ngay từ lần redirect đầu**.
+If the resolved URI remains **http://example.com/a** and the method remains GET, the client can detect the loop **right on the first redirect**.
 
-### 3.2. Chu trình ba đỉnh
+### 3.2. Three-node cycle
 
 ~~~text
 /a --301--> /b
@@ -206,9 +206,9 @@ Nếu URI sau resolution vẫn là **http://example.com/a** và method giữ GET
 /c --307--> /a
 ~~~
 
-Các status khác nhau không ngăn loop. Một request GET thường tiếp tục là GET qua cả ba mã; nếu client theo, nó quay lại **/a**.
+Different statuses do not prevent a loop. A GET request typically stays GET across all three codes; if the client follows, it returns to **/a**.
 
-### 3.3. Không cần hai URI y hệt để chuỗi vô hạn
+### 3.3. Two identical URIs are not required for an infinite chain
 
 ~~~text
 /next?step=1  -> 302 /next?step=2
@@ -217,9 +217,9 @@ Các status khác nhau không ngăn loop. Một request GET thường tiếp t�
 ...
 ~~~
 
-**Mỗi URI đều khác**, nên visited set chỉ lưu URL sẽ không phát hiện chu kỳ bằng equality. Đây là lý do phải có **giới hạn số redirects độc lập với phát hiện URL lặp lại**.
+**Every URI is distinct**, so a visited set tracking only URLs will not detect a cycle by equality. That is why you need a **redirect count limit independent of repeated-URL detection**.
 
-### 3.4. Vòng lặp có thể xen kẽ nhiều origin
+### 3.4. Loops can alternate across multiple origins
 
 ~~~text
 https://www.example.com/
@@ -228,13 +228,13 @@ https://www.example.com/
   -> ...
 ~~~
 
-Không thể phát hiện bằng cách chỉ so path **/**. Phải tính **scheme, host, effective port, path, query và method** trong trạng thái được quan sát.
+You cannot detect this by comparing only the **/** path. You must include **scheme, host, effective port, path, query, and method** in the observed state.
 
-## 4. Giới hạn tối đa số lần chuyển hướng
+## 4. Maximum Redirects Limit
 
-**Maximum redirects** là ngân sách do client hoặc ứng dụng đặt cho số lần **thực sự theo** response redirect trong một tác vụ HTTP.
+**Maximum redirects** is the budget set by a client or application for how many times it **actually follows** redirect responses within a single HTTP operation.
 
-Ví dụ với ngân sách **3 redirects**:
+Example with a budget of **3 redirects**:
 
 ~~~text
 GET /start
@@ -247,99 +247,99 @@ GET /two
   | 307 Location: /three   [follow #3]
   v
 GET /three
-  | 302 Location: /four    [sắp follow #4]
+  | 302 Location: /four    [about to follow #4]
   X
-DỪNG: sẽ vượt maxRedirects=3
+STOP: would exceed maxRedirects=3
 ~~~
 
-Client đã gửi **4 HTTP requests** (từ **/start** đến **/three**), đã theo **3 redirects**, và không gửi GET **/four**.
+The client sent **4 HTTP requests** (from **/start** to **/three**), followed **3 redirects**, and did not send GET **/four**.
 
-### 4.1. Không có con số tối đa cố định cho mọi HTTP client
+### 4.1. There is no single fixed maximum across all HTTP clients
 
-HTTP Semantics khuyến nghị client phát hiện và can thiệp khi có vòng lặp, nhưng **không định ra một giá trị max redirects duy nhất bắt buộc mọi browser hoặc thư viện phải dùng**. Defaults và cách cấu hình tùy implementation.
+HTTP Semantics recommends that clients detect and intervene on cyclical redirects, yet **does not mandate a single max-redirects value that every browser or library must use**. Defaults and configuration vary by implementation.
 
-Trong API client tự quản lý, **3–10 hops** có thể là một dải *để cân nhắc qua đo kiểm* cho hệ thống có chuỗi ngắn; **đó không phải ngưỡng chuẩn từ RFC**. Chọn giới hạn dựa trên topology, latency, compatibility và mức độ tin cậy của target.
+In self-managed API clients, **3–10 hops** can be a range *to evaluate through testing* for systems with short chains; **that is not an RFC standard threshold**. Pick limits based on topology, latency, compatibility, and target trustworthiness.
 
-### 4.2. Không reset bộ đếm ở mỗi hop
+### 4.2. Do not reset the counter at each hop
 
-Sai:
+Wrong:
 
 ~~~text
-GET /a -> 302 /b (tạo request mới count=0)
-GET /b -> 302 /c (lại count=0)
-GET /c -> 302 /a (lại count=0)
+GET /a -> 302 /b (creates new request count=0)
+GET /b -> 302 /c (count=0 again)
+GET /c -> 302 /a (count=0 again)
 ...
 ~~~
 
-Đúng là giữ ngân sách **xuyên suốt redirect chain của một tác vụ**. Nếu mỗi request tự tạo bộ đếm mới, một vòng lặp có thể tiếp diễn không giới hạn.
+Right is maintaining the budget **across the entire redirect chain of one operation**. If every request creates a fresh counter, a loop can continue indefinitely.
 
-### 4.3. Số response 3xx không nhất thiết bằng số lần đã theo
+### 4.3. The number of 3xx responses does not always equal redirects followed
 
-Với **maxRedirects = 2**:
+With **maxRedirects = 2**:
 
 ~~~text
 GET /a -> 301 /b     [follow #1]
 GET /b -> 302 /c     [follow #2]
-GET /c -> 308 /d     [không follow #3]
+GET /c -> 308 /d     [do not follow #3]
 ~~~
 
-Client đã có **3 response redirect**, nhưng chỉ theo **2 redirects**. Nó có thể trả 308 cuối hoặc báo lỗi, tùy API. Đừng suy ra số requests bằng một công thức khi chưa hiểu semantics tham số/thống kê client.
+The client received **3 redirect responses**, yet followed only **2 redirects**. It might return the final 308 or report an error, depending on the API. Do not infer request counts with a formula without understanding client parameter/stat semantics.
 
-### 4.4. Max redirects khác với timeout và retry budget
+### 4.4. Max redirects differs from timeouts and retry budgets
 
-Một chuỗi 2 redirects vẫn có thể chậm vì DNS, TLS, server delay hoặc body transfer. Vì vậy nên có đồng thời:
+Even a chain of 2 redirects can be slow due to DNS, TLS, server delays, or body transfers. Therefore, enforce simultaneously:
 
-- **Connect timeout** cho thiết lập kết nối.
-- **Request/operation deadline** giới hạn tổng thời gian.
-- **Redirect limit** chặn chuỗi quá nhiều hops.
-- **Response size/body limit** tránh nhận dữ liệu quá lớn.
-- **Retry budget** và deadline chung nếu còn chính sách retry.
+- **Connect timeout** for establishing connections.
+- **Request/operation deadline** capping total elapsed time.
+- **Redirect limit** stopping overly long hop chains.
+- **Response size/body limit** avoiding oversized downloads.
+- **Retry budget** and overall deadline if a retry policy exists.
 
-Nếu mỗi retry lại được theo nhiều redirects, số request tổng cộng có thể cao hơn tưởng tượng. Ví dụ 3 retries, mỗi lần theo 3 redirects, không còn là “tối đa bốn requests” cho toàn nghiệp vụ.
+If each retry is allowed to follow multiple redirects, total requests can climb higher than expected. For example, 3 retries each following 3 redirects is no longer "at most four requests" for the overall operation.
 
-### 4.5. Hành vi khi chạm giới hạn
+### 4.5. Behavior when hitting the limit
 
-Client nên **dừng trước khi tạo request vượt giới hạn**. Thư viện có thể trả lỗi “too many redirects”, ném exception hoặc trả response 3xx cuối chưa được theo.
+The client should **stop before issuing a request that exceeds the limit**. Libraries may return a "too many redirects" error, throw an exception, or return the last unfollowed 3xx response.
 
-**Không có một HTTP status code phổ quát mà client phải tổng hợp khi vượt giới hạn.** Lỗi browser hiển thị không đồng nghĩa origin server đã trả một response HTTP 4xx/5xx mới.
+**There is no universal HTTP status code a client must synthesize upon exceeding the limit.** A browser error screen does not mean the origin server returned a new 4xx/5xx HTTP response.
 
-## 5. Hai lớp bảo vệ: cycle detection và hop cap
+## 5. Two Layers of Defense: Cycle Detection and Hop Cap
 
 ~~~text
                   3xx + Location
                         |
                         v
-                Resolve URI đích
+                Resolve target URI
                         |
                         v
              Policy/security checks
                         |
                         v
-              Có cycle đáng tin?
-                  /       \
-                Có        Không
-                |           |
-              DỪNG          v
-                       Hết hop budget?
+               Reliable cycle?
+                   /       \
+                 Yes        No
+                 |           |
+                STOP         v
+                       Hop budget exhausted?
                         /         \
-                      Có          Không
-                      |             |
-                    DỪNG           Follow
+                      Yes          No
+                       |            |
+                     STOP         Follow
 ~~~
 
-**Visited-state detection** nhận ra sớm vòng lặp đơn giản như **A → B → A**.
+**Visited-state detection** catches simple loops early, such as **A → B → A**.
 
-**Hop cap** dừng chuỗi **/step/1 → /step/2 → /step/3 → ...** mà các URL đều khác nhau.
+**Hop cap** stops chains like **/step/1 → /step/2 → /step/3 → ...** where all URLs differ.
 
-Hai cơ chế bổ sung cho nhau. Một client chỉ lưu visited URLs không chặn được tất cả chuỗi vô hạn; một client chỉ đợi max redirects có thể lãng phí nhiều requests cho vòng lặp rất ngắn.
+The two mechanisms complement each other. A client storing only visited URLs cannot stop all infinite chains; a client waiting only for max redirects wastes many requests on a tiny loop.
 
-**Không bỏ bảo vệ chỉ vì server đáng tin.** Gateway, cache hoặc middleware của chính mình vẫn có thể cấu hình sai.
+**Never disable protections just because a server is trusted.** Your own gateways, caches, or middleware can still be misconfigured.
 
-## 6. URI xuất hiện lại chưa chắc là cùng trạng thái request
+## 6. A URI Reappearing Does Not Always Mean the Same Request State
 
-Điều khó của cycle detection là định nghĩa **“trạng thái đã gặp”**. Nếu chỉ lưu URL, client có thể chặn nhầm chuỗi hợp lệ có thay đổi method hoặc session.
+The hard part of cycle detection is defining **"already visited state"**. If you store only the URL, the client can mistakenly block valid flows where method or session changes.
 
-### 6.1. POST → 303 → GET cùng URL không phải loop
+### 6.1. POST → 303 → GET to the same URL is not a loop
 
 ~~~text
 POST https://example.com/action
@@ -348,11 +348,11 @@ GET https://example.com/action
   -> 200 OK
 ~~~
 
-Hai request có **cùng target URI**, nhưng **method khác nhau**. Client đã chuyển từ một thao tác ghi sang retrieval; không tạo vòng lặp.
+The two requests share the **same target URI**, yet have **different methods**. The client transitioned from a write operation to retrieval; no loop is formed.
 
-Một visited set chỉ dùng URL sẽ thấy **/action** đã gặp và có thể kết luận sai. **Method là một phần quan trọng của trạng thái redirect.**
+A URL-only visited set would see **/action** already visited and conclude wrongly. **Method is a critical part of redirect state.**
 
-### 6.2. 307 tự redirect với cùng method là dấu hiệu mạnh
+### 6.2. 307 self-redirecting with the same method is a strong signal
 
 ~~~text
 POST /upload
@@ -362,47 +362,47 @@ POST /upload
 ...
 ~~~
 
-URI và method không đổi. Nếu headers/session/body không thay đổi theo cách có ý nghĩa, đây là dấu hiệu rất mạnh của cycle. Nếu body không thể replay, client còn có thể dừng sớm hơn.
+URI and method did not change. If headers/session/body did not change meaningfully, this is a very strong cycle signal. If the body is unreplayable, the client can stop even earlier.
 
-### 6.3. Cookie hoặc authentication state có thể thay đổi
+### 6.3. Cookie or authentication state can change
 
-Một flow đăng nhập có thể tạo ra:
+A login flow can produce:
 
 ~~~text
-GET /dashboard (chưa đăng nhập)
+GET /dashboard (unauthenticated)
   -> 302 Location: /login
 
 GET /login
   -> 302 Location: /dashboard
      Set-Cookie: session=...
 
-GET /dashboard (session mới)
+GET /dashboard (new session)
   -> 200 OK
 ~~~
 
-**GET /dashboard** xuất hiện hai lần nhưng trạng thái cookie/session đã thay đổi, khiến server trả response khác. Một cycle detector chỉ so **(method, URL)** có nguy cơ dừng nhầm.
+**GET /dashboard** appears twice, yet cookie/session state changed, causing the server to return a different response. A cycle detector comparing only **(method, URL)** risks stopping prematurely.
 
-Điều này **không có nghĩa phải log toàn bộ cookie hoặc token**. Tùy môi trường, cycle detector có thể xét dấu hiệu auth state thay đổi, còn hop cap vẫn giữ làm hàng rào cuối.
+This **does not mean logging full cookies or tokens**. Depending on the environment, a cycle detector can inspect safe auth-state-change signals while keeping the hop cap as a final backstop.
 
-### 6.4. Request-state có thể gồm gì?
+### 6.4. What can request-state include?
 
-Một mô hình hữu ích cho debug:
+A useful model for debugging:
 
 ~~~text
 Request-state =
   method
   resolved URI excluding fragment
   relevant auth/session/negotiation state
-  body replay state (nếu có)
+  body replay state (if applicable)
 ~~~
 
-Không có một khóa visited-state duy nhất phù hợp cho mọi client. Headers như **Cookie, Authorization, Accept-Language, Accept** có thể ảnh hưởng response, nhưng việc lưu chúng nguyên văn gây rủi ro bảo mật.
+There is no single visited-state key ideal for every client. Headers such as **Cookie, Authorization, Accept-Language, Accept** can affect responses, yet storing them verbatim creates security risks.
 
-**Nguyên tắc thiết kế:** Với trình tải GET tài liệu đơn giản, visited theo **(method, normalized URI)** thường hữu ích; với login/session phải thận trọng trước khi dừng ngay ở URL trùng. Với thao tác ghi, ưu tiên giới hạn thấp, kiểm soát replay và URI đích. Luôn có **hop cap và total deadline** độc lập.
+**Design principle:** For a simple documentation GET fetcher, tracking visited **(method, normalized URI)** is often helpful; for login/session flows, be careful before halting immediately on a repeated URL. For write operations, prefer low limits, strict replay controls, and validated target URIs. Always maintain an independent **hop cap and total deadline**.
 
-### 6.5. Không chuẩn hóa URI quá mức khi so trạng thái
+### 6.5. Do not over-normalize URIs when comparing states
 
-Các URI sau có thể được server/router hiểu khác nhau:
+The following URIs may be interpreted differently by servers/routers:
 
 ~~~text
 /files/a%2Fb
@@ -415,22 +415,22 @@ Các URI sau có thể được server/router hiểu khác nhau:
 /docs/
 ~~~
 
-Không mặc định:
+Do not assume:
 
-- Decode **%2F** thành dấu slash phân cách path rồi coi hai URL là cùng tài nguyên.
-- Sắp xếp lại query parameters và cho rằng server luôn xem chúng tương đương.
-- Bỏ dấu slash cuối hoặc lowercase path khi ứng dụng phân biệt.
-- Bỏ query chỉ vì path giống nhau.
+- Decoding **%2F** into a path separator slash makes the two URLs the same resource.
+- Reordering query parameters means the server always treats them as equivalent.
+- Dropping trailing slashes or lowercasing paths is safe when the app distinguishes them.
+- Dropping queries is safe just because the paths match.
 
-Với scheme/host, một số normalization an toàn được chuẩn URL quy định (ví dụ hostname không phân biệt chữ hoa/thường, default port). Nhưng cần dùng thư viện URI/URL chuẩn, không tự sáng tạo quy tắc làm đổi resource.
+For scheme/host, certain safe normalizations are defined by URL standards (e.g., case-insensitive hostnames, default ports). Still, use standard URI/URL libraries rather than inventing rules that alter the resource.
 
-**Cycle key là cách quan sát, không phải một lý do để tự thay đổi URI request thật.**
+**A cycle key is an observation aid, not a license to mutate the actual request URI.**
 
-## 7. Location và URI resolution trong phát hiện vòng lặp
+## 7. Location and URI Resolution in Loop Detection
 
-**Location là URI reference**, không nhất thiết là absolute URL. Nếu chỉ so raw Location strings, client có thể không phát hiện ra hai reference khác nhau thực ra cùng trỏ một đích.
+**Location is a URI reference**, not necessarily an absolute URL. Comparing only raw Location strings can prevent a client from noticing that two different references point to the exact same target.
 
-### 7.1. Raw Location khác nhau nhưng resolved URI giống nhau
+### 7.1. Different raw Locations resolving to the same URI
 
 Base request:
 
@@ -438,7 +438,7 @@ Base request:
 https://example.com/docs/a
 ~~~
 
-Các Location:
+Locations:
 
 ~~~text
 Location: /docs/b
@@ -446,15 +446,15 @@ Location: b
 Location: ./b
 ~~~
 
-Đều có thể resolve tới:
+All resolve to:
 
 ~~~text
 https://example.com/docs/b
 ~~~
 
-Do đó, visited check nên diễn ra **sau khi parse + resolve Location** theo URI của request nhận response, thay vì so raw strings.
+Therefore, visited checks should happen **after parsing + resolving Location** against the URI of the request that received the response, rather than comparing raw strings.
 
-### 7.2. Dấu slash cuối có thể tạo loop
+### 7.2. Trailing slashes can cause loops
 
 ~~~text
 GET /docs
@@ -465,9 +465,9 @@ GET /docs
   -> ...
 ~~~
 
-Hai URL khác nhau chỉ ở dấu slash cuối. Nếu server hoặc proxy đều muốn canonicalize theo hướng riêng, chúng sẽ tạo vòng lặp.
+The two URLs differ only by a trailing slash. If the server and proxy each canonicalize in opposite directions, they create a loop.
 
-### 7.3. Query có thể gây loop khó nhìn
+### 7.3. Queries can cause hard-to-see loops
 
 ~~~text
 GET /reports?lang=vi
@@ -476,65 +476,65 @@ GET /reports?lang=en
   -> 302 Location: /reports?lang=vi
 ~~~
 
-Nếu log chỉ ghi path **/reports** mà không có query, hai request sẽ trông giống nhau và nguyên nhân bị che giấu. Trong debug nên ghi **query đã được lọc bí mật**, hoặc ghi hash/phân loại tham số an toàn theo chính sách.
+If logs record only path **/reports** without the query, the two requests look identical and hide the cause. During debugging, log **redacted queries**, or hashes/safe parameter classifications per policy.
 
-### 7.4. Query tăng mãi khiến visited-set thuần túy vô dụng
+### 7.4. Ever-incrementing queries defeat pure visited sets
 
 ~~~text
 /work?n=1 -> /work?n=2 -> /work?n=3 -> ...
 ~~~
 
-Mỗi target URI đều mới. Chỉ có **max redirects**, total deadline hoặc logic nhận diện pattern mới dừng được. Không nên cố giải bài toán tổng quát bằng cách gộp bỏ toàn bộ query vì làm sai tính chính xác của URI.
+Every target URI is new. Only **max redirects**, a total deadline, or pattern-detection logic can stop it. Do not try to solve the general problem by stripping all queries, as that breaks URI accuracy.
 
-### 7.5. Fragment không đi vào HTTP request target
+### 7.5. Fragments do not enter the HTTP request target
 
-User agent điều hướng:
+User agent navigates to:
 
 ~~~text
 https://example.com/page#intro
 ~~~
 
-Request HTTP/1.1 thực tế:
+Actual HTTP/1.1 request:
 
 ~~~http
 GET /page HTTP/1.1
 Host: example.com
 ~~~
 
-**#intro** không được gửi trong request target. Nếu server trả 302 chỉ thay fragment:
+**#intro** is not sent in the request target. If the server returns 302 changing only the fragment:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /page#next
 ~~~
 
-thì HTTP target URI của một request GET tiếp theo, nếu client thực sự gửi, vẫn là **/page**. Browser có thể xử lý fragment navigation trong document mà không gửi thêm request; hành vi cụ thể phụ thuộc điều hướng và cache.
+then the HTTP target URI of a subsequent GET request, if the client actually sends one, remains **/page**. Browsers may handle fragment navigation inside the document without sending another request; exact behavior depends on navigation and caching.
 
-**Đừng dựa vào các fragment khác nhau để nghĩ rằng nhiều HTTP redirects đã tiến triển**. Khi debug vòng lặp ở tầng mạng, so sánh target URI **không có fragment**, đồng thời ghi chú state của browser navigation nếu cần.
+**Do not rely on differing fragments to think multiple HTTP redirects made progress**. When debugging network-layer loops, compare target URIs **without fragments**, while noting browser navigation state if relevant.
 
-### 7.6. Kế thừa fragment trên redirect 3xx
+### 7.6. Fragment inheritance on 3xx redirects
 
-Nếu user mở **https://example.com/old#section**, server trả:
+If a user opens **https://example.com/old#section** and the server returns:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: /new
 ~~~
 
-User agent theo quy tắc HTTP 3xx có thể điều hướng đến **https://example.com/new#section** vì Location không chỉ định fragment. Nếu Location là **/new#overview**, nó dùng fragment mới; **/new#** có fragment rỗng tường minh.
+A user agent following HTTP 3xx rules may navigate to **https://example.com/new#section** because Location specifies no fragment. If Location is **/new#overview**, it uses the new fragment; **/new#** has an explicit empty fragment.
 
-Việc kế thừa fragment là một bước của client, không phải server đã nhìn thấy fragment. Với loop detection ở tầng HTTP, không nên coi fragment inherited như một endpoint server khác.
+Fragment inheritance is a client step, not the server seeing the fragment. For HTTP-layer loop detection, do not treat an inherited fragment as a distinct server endpoint.
 
-### 7.7. Network-path reference đổi hostname
+### 7.7. Network-path reference changing hostname
 
 ~~~http
 HTTP/1.1 302 Found
 Location: //login.example.net/session
 ~~~
 
-Nếu base dùng HTTPS, đích là **https://login.example.net/session**. Đây là thay authority, không phải path trên hostname cũ. Một loop có thể chạy xuyên qua nhiều domains và có hậu quả bảo mật/cookie riêng.
+With an HTTPS base, the target is **https://login.example.net/session**. This changes authority, not a path on the old hostname. A loop can bounce across multiple domains with distinct security and cookie consequences.
 
-### 7.8. Mỗi hop dùng base URI của request hiện tại
+### 7.8. Each hop uses the current request's base URI
 
 ~~~text
 Request 1: https://example.com/old
@@ -546,27 +546,27 @@ Response 2: 302 Location: next
 Request 3: https://example.com/a/next
 ~~~
 
-Location **next** được resolve theo **/a/** của request thứ hai, không theo **/old** ban đầu. Nếu log tính resolved target sai, cycle detection và kết luận root cause cũng sai.
+Location **next** is resolved against the second request's **/a/**, not the original **/old**. If logs compute resolved targets incorrectly, cycle detection and root-cause conclusions will also be wrong.
 
-### 7.9. URI không hợp lệ, thiếu Location hoặc scheme không cho phép
+### 7.9. Invalid URI, missing Location, or disallowed scheme
 
-Nếu response 307 không có Location usable, client không thể đoán đích. Nếu Location trỏ tới scheme không được phép, client nên từ chối theo thay vì cố gửi request.
+If a 307 response has no usable Location, the client cannot guess the target. If Location points to a disallowed scheme, the client should refuse to follow rather than attempting the request.
 
-Không xây URL bằng phép nối **base + Location** hoặc decode percent escapes nhiều lần trước khi kiểm tra; hãy dùng parser chuẩn, rồi áp chính sách scheme/host/port.
+Do not build URLs by **base + Location** concatenation or decode percent escapes repeatedly before checking; use a standard parser and then enforce scheme/host/port policies.
 
-## 8. Method và status thay đổi trạng thái redirect ra sao?
+## 8. How Method and Status Change Redirect State
 
-Không phải mọi hop đều giữ nguyên HTTP method. Nếu cycle detection chỉ lưu URI, nó có thể chặn sai một luồng hợp lệ; nếu chỉ so method, nó có thể bỏ qua các chuỗi luân phiên URL.
+Not every hop keeps the same HTTP method. If cycle detection tracks only URIs, it can falsely block valid flows; if it checks only method, it misses alternating-URL chains.
 
-| Status | Ngữ nghĩa | Method của request theo redirect |
+| Status | Semantics | Method of request following redirect |
 |---|---|---|
-| **301 Moved Permanently** | URI mới mang tính lâu dài | Với POST, user agent **có thể** đổi sang GET |
-| **302 Found** | URI tạm thời | Với POST, user agent **có thể** đổi sang GET |
-| **303 See Other** | Xem tài nguyên khác để lấy phản hồi gián tiếp | Thường dùng GET (hoặc HEAD thích hợp) |
-| **307 Temporary Redirect** | Tạm thời, giữ method | **Không được tự đổi method** |
-| **308 Permanent Redirect** | Lâu dài, giữ method | **Không được tự đổi method** |
+| **301 Moved Permanently** | New URI is permanent | For POST, user agent **may** switch to GET |
+| **302 Found** | Temporary URI | For POST, user agent **may** switch to GET |
+| **303 See Other** | See another resource for indirect response | Usually uses GET (or HEAD if appropriate) |
+| **307 Temporary Redirect** | Temporary, preserves method | **Must not automatically change method** |
+| **308 Permanent Redirect** | Permanent, preserves method | **Must not automatically change method** |
 
-### 8.1. POST → 303 → GET có thể quay lại cùng URI
+### 8.1. POST → 303 → GET can revisit the same URI
 
 ~~~text
 POST /orders
@@ -575,9 +575,9 @@ GET /orders
   -> 200 OK
 ~~~
 
-URI **/orders** xuất hiện hai lần, nhưng method đã đổi từ POST sang GET. Đây là mẫu hoàn toàn có thể hợp lệ, vì POST tạo resource còn GET xem danh sách.
+The URI **/orders** appears twice, yet the method changed from POST to GET. This can be a completely valid pattern, since POST creates a resource while GET views the list.
 
-### 8.2. 301/302 có thể làm method thay đổi giữa chain
+### 8.2. 301/302 can change method mid-chain
 
 ~~~text
 POST /checkout
@@ -588,57 +588,57 @@ GET /login
   -> 200 OK
 ~~~
 
-Khi user agent chọn POST→GET sau 302, request state thay đổi. **Không được kết luận một POST chain phải tiếp tục POST ở mọi hop.**
+When a user agent chooses POST→GET after 302, request state changes. **Do not conclude a POST chain must stay POST at every hop.**
 
-### 8.3. 307/308 có thể khiến loop tốn nhiều body uploads
+### 8.3. 307/308 can make loops waste heavy body uploads
 
 ~~~text
-PUT /upload-a (body 100 MB)
+PUT /upload-a (100 MB body)
   -> 307 Location: /upload-b
-PUT /upload-b (body 100 MB)
+PUT /upload-b (100 MB body)
   -> 307 Location: /upload-a
 ~~~
 
-Nếu body replayable, client có thể gửi cùng lượng dữ liệu nhiều lần. Trường hợp này cần **giới hạn redirects thấp**, hạn chế việc tự theo, timeout tổng và logic vận hành tránh redirect upload quá muộn.
+If the body is replayable, the client might send the same large payload multiple times. This case needs a **low redirect limit**, restrictions on auto-following, total timeouts, and operational design avoiding late upload redirects.
 
-**Giữ method không có nghĩa body luôn replay được**. Nếu client không thể tạo lại content, nó có thể dừng và trả lỗi thay vì tự đổi PUT thành GET.
+**Preserving the method does not mean the body is always replayable**. If the client cannot recreate the content, it may stop and return an error rather than switching PUT to GET.
 
-### 8.4. Redirect không phải retry
+### 8.4. Redirect is not retry
 
 ~~~text
-Redirect: nhận 3xx + Location, quyết định gửi request tới URI mới
-Retry:    gửi lại do timeout, 429/503 theo policy hoặc lỗi truyền tải
+Redirect: receives 3xx + Location, decides to send request to new URI
+Retry:    resends due to timeout, 429/503 per policy, or transport error
 ~~~
 
-Một retry có thể **bắt đầu lại chuỗi redirect**. Vì vậy cần ngân sách tổng đủ chặt, không đếm 307 như một retry rồi cho phép thêm redirects không giới hạn.
+A retry can **restart the entire redirect chain**. Therefore, keep the overall budget tight—do not count 307 as a retry and still permit unlimited extra redirects.
 
-### 8.5. Idempotency khi xử lý loop của POST
+### 8.5. Idempotency when handling POST loops
 
-Một loop 307/308 không bảo đảm request POST ban đầu chưa gây side effect. Nếu ứng dụng tự động retry hoặc replay, nguy cơ tạo hai giao dịch có thể xuất hiện khi trạng thái backend không rõ.
+A 307/308 loop does not guarantee the initial POST caused no side effects. If the application automatically retries or replays, duplicate transactions can occur when backend state is ambiguous.
 
-Đối với thao tác quan trọng như thanh toán hoặc tạo đơn, nên có **idempotency key/transaction guard nếu contract hỗ trợ**, đồng thời không để client gửi lại body vô hạn chỉ để đạt response 2xx.
+For critical operations like payments or order creation, use an **idempotency key / transaction guard if supported by the contract**, and never let clients resend bodies indefinitely just to reach a 2xx response.
 
-## 9. Những nguyên nhân tạo redirect loop thường gặp
+## 9. Common Causes of Redirect Loops
 
-Một vòng lặp có thể bắt nguồn từ nhiều tầng cùng tác động lên URL: backend, framework, load balancer, reverse proxy, CDN, browser cache hoặc middleware xác thực.
+A loop can stem from multiple layers modifying URLs simultaneously: backend, framework, load balancer, reverse proxy, CDN, browser cache, or authentication middleware.
 
 ### 9.1. Canonical hostname: www ↔ non-www
 
-Một tầng muốn chuyển hostname sang bản có **www**:
+One layer wants to redirect hostnames to the **www** version:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: https://www.example.com/docs
 ~~~
 
-Tầng khác lại muốn bỏ **www**:
+Another layer wants to strip **www**:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: https://example.com/docs
 ~~~
 
-Chuỗi:
+Chain:
 
 ~~~text
 https://example.com/docs
@@ -647,30 +647,30 @@ https://example.com/docs
     -> ...
 ~~~
 
-**Cách sửa:** Chọn một hostname canonical, đảm bảo DNS/TLS/routing của cả hai host phù hợp, và cấu hình mọi tầng theo cùng chính sách. Kiểm tra raw Location của từng hop để xác định chính xác tầng phát response.
+**Fix:** Pick one canonical hostname, ensure DNS/TLS/routing match for both hosts, and configure every layer with the same policy. Inspect the raw Location at each hop to pinpoint the exact layer emitting the response.
 
-### 9.2. HTTP ↔ HTTPS sau TLS termination
+### 9.2. HTTP ↔ HTTPS behind TLS termination
 
-Browser gọi:
+Browser calls:
 
 ~~~text
 https://api.example.com/account
 ~~~
 
-Gateway terminate TLS, gửi request HTTP nội bộ đến backend:
+Gateway terminates TLS and sends an internal HTTP request to the backend:
 
 ~~~text
 http://account-service:8080/account
 ~~~
 
-Backend thấy scheme **http**, trả:
+Backend sees the **http** scheme and returns:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
 Location: https://api.example.com/account
 ~~~
 
-Browser gọi lại cùng public HTTPS URL; gateway lại chuyển HTTP nội bộ và backend lại trả 308.
+Browser calls the same public HTTPS URL again; gateway forwards internal HTTP again, and backend returns 308 again.
 
 ~~~text
 Browser HTTPS -> Gateway -> Backend HTTP
@@ -679,9 +679,9 @@ Browser HTTPS -> Gateway -> Backend HTTP
      +-------------------------+
 ~~~
 
-**Nguyên nhân:** backend xác định nhầm **scheme của chặng upstream** là scheme public của client.
+**Cause:** the backend mistakes the **upstream leg's scheme** for the client's public scheme.
 
-**Cách sửa:** Thống nhất tầng chịu trách nhiệm HTTP→HTTPS redirect; dùng **Forwarded/X-Forwarded-Proto** từ proxy **đáng tin** hoặc cấu hình public base URL, không tin headers do client bên ngoài tự gửi.
+**Fix:** Designate a single layer responsible for HTTP→HTTPS redirects; use **Forwarded/X-Forwarded-Proto** from a **trusted** proxy or configure a public base URL, never trusting headers sent arbitrarily by external clients.
 
 ### 9.3. Trailing slash: /docs ↔ /docs/
 
@@ -690,11 +690,11 @@ Gateway: /docs  -> 301 /docs/
 App:     /docs/ -> 302 /docs
 ~~~
 
-Hai tầng canonicalize path theo quy tắc ngược nhau. Cần chọn một dạng path và áp dụng nhất quán, hoặc phục vụ cả hai URI khi phù hợp contract.
+Two layers canonicalize paths using opposite rules. Choose one path form and apply it consistently, or serve both URIs if the contract permits.
 
-**Không tự sửa bằng cách bỏ slash khi cycle detection**: điều đó có thể che dấu nguyên nhân và làm sai URI nếu endpoint có ý nghĩa khác nhau.
+**Do not work around this by stripping slashes in cycle detection**: that hides the root cause and corrupts URIs when endpoints have distinct meanings.
 
-### 9.4. Prefix rewrite ở reverse proxy
+### 9.4. Prefix rewriting at a reverse proxy
 
 Public:
 
@@ -708,28 +708,28 @@ Upstream:
 http://orders-service:8080/orders
 ~~~
 
-Backend trả **Location: /orders**, khiến client GET/POST tới **https://api.example.com/orders**. Gateway có thể chuyển về **/v1/orders**, backend lại redirect, tạo chuỗi loop.
+Backend returns **Location: /orders**, causing the client to GET/POST to **https://api.example.com/orders**. The gateway might redirect back to **/v1/orders**, and the backend redirects again, creating a loop.
 
-**Cách sửa:** Xác định **public target URI** và prefix **/v1** trong Location, thay vì xây absolute/relative redirect từ path nội bộ.
+**Fix:** Determine the **public target URI** and **/v1** prefix in Location instead of building absolute/relative redirects from internal paths.
 
 ### 9.5. Authentication: /private ↔ /login
 
 ~~~text
-GET /private (chưa login)
+GET /private (unauthenticated)
   -> 302 /login
-GET /login (middleware nghĩ phải có session)
+GET /login (middleware thinks session is required)
   -> 302 /private
 GET /private
   -> ...
 ~~~
 
-Một login page cần được truy cập khi chưa xác thực. Nếu chính trang login cũng bị middleware bắt xác thực, sẽ sinh vòng lặp.
+A login page must be accessible while unauthenticated. If the login page itself is put behind an auth-requiring middleware, a loop results.
 
-**Cách sửa:** Xác định public routes, auth guard và callback URL rõ ràng; kiểm tra Set-Cookie, cookie scope, session state và quyền ở từng request.
+**Fix:** Clearly separate public routes, auth guards, and callback URLs; check Set-Cookie, cookie scope, session state, and permissions on each request.
 
-### 9.6. Cookie không được gửi sau redirect
+### 9.6. Cookie not sent after redirect
 
-Một server login thành công:
+A server completes login:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -737,11 +737,11 @@ Location: https://account.example.net/dashboard
 Set-Cookie: session=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nếu cookie có phạm vi host không bao gồm **account.example.net**, request GET tới dashboard có thể vẫn bị coi là chưa đăng nhập, dẫn đến redirect ngược về login.
+If the cookie's host scope excludes **account.example.net**, the GET request to the dashboard may still appear unauthenticated, redirecting back to login.
 
-**Không dùng Location để tự chuyển credentials.** Kiểm tra Domain, Path, Secure, SameSite và origin của request mới theo cookie policy.
+**Never use Location to pass credentials directly.** Check Domain, Path, Secure, SameSite, and the new request's origin per cookie policy.
 
-### 9.7. Ngôn ngữ và content negotiation
+### 9.7. Locale and content negotiation
 
 ~~~text
 GET /docs
@@ -750,53 +750,53 @@ GET /vi/docs
   -> 302 /docs
 ~~~
 
-Một middleware dựa vào **Accept-Language** chọn ngôn ngữ, tầng khác lại redirect mọi đường dẫn quốc tế hóa về URL gốc. Kết quả là loop.
+Middleware picks a language from **Accept-Language**, while another layer redirects localized paths back to the root URL. The result is a loop.
 
-**Cách sửa:** Có chính sách thống nhất cho URI locale, request headers, cookie tùy chọn người dùng và canonical routes. Nếu Location thay đổi theo Accept-Language, cần xem **Vary** và cache policy phù hợp.
+**Fix:** Establish a consistent policy for locale URIs, request headers, user-preference cookies, and canonical routes. If Location varies by Accept-Language, check **Vary** and an appropriate cache policy.
 
-### 9.8. CDN/proxy cache lưu 301/308 cũ
+### 9.8. CDN/proxy cache holding an old 301/308
 
-Trước đây:
+Previously:
 
 ~~~text
 /old -> 301 /new
 ~~~
 
-Sau migration, server mới lại cấu hình:
+After migration, the new server configures:
 
 ~~~text
 /new -> 302 /old
 ~~~
 
-Nếu CDN hoặc browser vẫn giữ **301 /old → /new**, một vòng lặp có thể tiếp tục dù origin đã đổi một trong các rules.
+If a CDN or browser still holds **301 /old → /new**, a loop can persist even though the origin already changed one of the rules.
 
-**Cách sửa:** Kiểm tra redirect response từ từng lớp, Cache-Control/Expires, freshness, CDN invalidation và client cache. Đừng kết luận lỗi chỉ nằm ở source code hiện tại.
+**Fix:** Inspect redirect responses from every layer, Cache-Control/Expires, freshness, CDN invalidation, and client caches. Do not conclude the bug exists only in current source code.
 
-### 9.9. Điều kiện URL bị chuẩn hóa không đồng nhất
+### 9.9. Inconsistent URL normalization conditions
 
 ~~~text
 App A: /files/a%2Fb -> /files/a/b
 App B: /files/a/b   -> /files/a%2Fb
 ~~~
 
-Nếu hai tầng có quy tắc percent-encoding/decoding khác nhau, vòng lặp có thể hình thành hoặc path bị đổi nghĩa. Cần thống nhất URI parsing và routing, không decode nhiều lần một cách tùy tiện.
+If two layers apply conflicting percent-encoding/decoding rules, a loop can form or path semantics can break. Standardize URI parsing and routing, and avoid decoding arbitrarily multiple times.
 
-### 9.10. Chuyển origin giữa các vùng dữ liệu
+### 9.10. Cross-origin bouncing across data regions
 
 ~~~text
 Region A: /resource -> 307 Region B
 Region B: /resource -> 307 Region A
 ~~~
 
-Các health checks, sticky routing, geo policies hoặc trạng thái replication mâu thuẫn có thể tạo loop giữa hai origins. Với POST có body, đây còn có thể tạo nhiều lần truyền dữ liệu lớn.
+Conflicting health checks, sticky routing, geo policies, or replication state can create a loop between two origins. For POSTs with bodies, this can also trigger repeated large data transfers.
 
-**Cách sửa:** Thống nhất nguồn sự thật về region owner, giới hạn hops và có fallback hợp lý; không cho mỗi vùng đẩy request ngược lại vùng còn lại vô hạn.
+**Fix:** Establish a single source of truth for region ownership, cap hops, and provide sensible fallbacks; do not let regions bounce requests back and forth indefinitely.
 
-## 10. Thiết kế redirect-following client có giới hạn
+## 10. Designing a Bounded Redirect-Following Client
 
-Một redirect-following client cần kết hợp **đúng ngữ nghĩa HTTP** với **ngân sách tài nguyên và chính sách an toàn**. Dưới đây là trình tự tư duy, **không phải bản triển khai production** cho mọi HTTP method.
+A redirect-following client must combine **proper HTTP semantics** with **resource budgets and safety policies**. Below is a conceptual sequence, **not a production implementation** for all HTTP methods.
 
-### 10.1. Trạng thái tối thiểu của một tác vụ
+### 10.1. Minimum state of an operation
 
 ~~~text
 currentRequest:
@@ -812,9 +812,9 @@ operationDeadline = ...
 allowedOrigins / schemes / IPPolicy = ...
 ~~~
 
-Trong đó **visitedStates** là một công cụ hỗ trợ, còn **maxRedirects và deadline** là giới hạn cứng.
+Here **visitedStates** is an aid, while **maxRedirects and deadline** are hard limits.
 
-### 10.2. Pseudocode theo từng bước
+### 10.2. Step-by-step pseudocode
 
 ~~~text
 function executeWithRedirects(initialRequest, maxRedirects):
@@ -862,78 +862,78 @@ function executeWithRedirects(initialRequest, maxRedirects):
         followed += 1
 ~~~
 
-Các hàm trong pseudocode là **khái niệm**, không phải thư viện có sẵn. Muốn triển khai production cần xem RFC 9110, ngữ nghĩa credentials, URI resolution, proxy/DNS và hành vi body publishers thực tế.
+The functions in the pseudocode are **conceptual**, not built-in library primitives. For production, consult RFC 9110, credential semantics, URI resolution, proxy/DNS behavior, and actual body publisher behavior.
 
-### 10.3. Vì sao kiểm tra target policy ở mọi hop?
+### 10.3. Why enforce target policy at every hop?
 
-Một request ban đầu có thể an toàn:
+An initial request may be safe:
 
 ~~~text
 https://public.example.net/start
 ~~~
 
-nhưng response Location có thể đổi sang:
+yet the Location response can switch to:
 
 ~~~text
 http://internal-service.local/admin
 ~~~
 
-Nếu chỉ kiểm tra URL đầu, client có thể truy cập mạng nội bộ trái policy. Vì thế **mỗi hop** cần được kiểm tra trước khi gửi request.
+If only the first URL is checked, the client can access internal networks against policy. Thus **every hop** must be checked before sending a request.
 
-### 10.4. Vì sao không xây request tiếp theo bằng cách copy request cũ?
+### 10.4. Why not build the next request by copying the old request?
 
-Các yếu tố phải được quyết định lại:
+These elements must be re-determined:
 
-- **Method:** 301/302 có tương thích lịch sử POST→GET; 303 dùng retrieval; 307/308 giữ method.
-- **Body:** không phát lại POST body cũ trên GET nếu method được chuyển sang GET; với 307/308 cần nguồn body replayable.
-- **Host/authority:** phải là origin của URI mới.
-- **Authorization/Cookie:** phải theo credential scope và policy.
-- **Content-specific headers:** phải khớp body được gửi thật.
-- **Connection/framing:** HTTP/1.1, HTTP/2, HTTP/3 có cơ chế truyền khác nhau.
+- **Method:** 301/302 have historical POST→GET compatibility; 303 uses retrieval; 307/308 preserve method.
+- **Body:** do not replay the old POST body on GET if method switched to GET; with 307/308, a replayable body source is needed.
+- **Host/authority:** must match the new URI's origin.
+- **Authorization/Cookie:** must obey credential scope and policy.
+- **Content-specific headers:** must match the body actually sent.
+- **Connection/framing:** HTTP/1.1, HTTP/2, and HTTP/3 use different transport mechanisms.
 
-### 10.5. Chọn cycle key theo loại ứng dụng
+### 10.5. Choosing a cycle key by application type
 
-Với một **GET-only crawler** đơn giản:
+For a simple **GET-only crawler**:
 
 ~~~text
 key = (GET, normalizedResolvedTargetUriWithoutFragment)
 ~~~
 
-có thể đủ để nhận ra nhiều chu trình.
+may suffice to catch many cycles.
 
-Với **client có session**, một repeated URI có thể trả nội dung khác sau **Set-Cookie**, nên dùng cycle key thận trọng và vẫn phải có hop cap.
+For a **session-aware client**, a repeated URI can return different content after **Set-Cookie**, so use cycle keys cautiously and always maintain a hop cap.
 
-Với **POST/PUT**, nên ưu tiên chặn việc replay nguy hiểm: không theo nếu origin ngoài allowlist, request body không replayable hoặc trạng thái nghiệp vụ không cho phép.
+For **POST/PUT**, prioritize blocking unsafe replay: do not follow if the origin is outside the allowlist, the request body is unreplayable, or business state forbids it.
 
-### 10.6. Không tự coi redirect chain là một transaction
+### 10.6. Do not treat a redirect chain as a transaction
 
-Nếu client theo 307 từ POST **/create** sang POST **/new-create**, nó không tự biết endpoint cũ đã commit dữ liệu chưa. Việc chặn loop và giới hạn hops chỉ giúp giảm số request; **không thay thế server-side idempotency/transaction logic**.
+If a client follows 307 from POST **/create** to POST **/new-create**, it does not know automatically whether the old endpoint already committed data. Loop prevention and hop limits only reduce request count; **they do not replace server-side idempotency/transaction logic**.
 
-## 11. Bảo mật và giới hạn redirect
+## 11. Security and Redirect Limits
 
-### 11.1. Redirect như một nguồn SSRF
+### 11.1. Redirects as a source of SSRF
 
-Một backend truy cập URL do user cung cấp:
+A backend accessing a user-provided URL:
 
 ~~~text
 GET https://news.example.net/feed
   -> 302 Location: http://127.0.0.1:8080/admin
 ~~~
 
-Nếu tự theo Location và backend có quyền truy cập loopback, một attacker có thể dùng redirect để vượt kiểm tra URL ban đầu.
+If following Location automatically and the backend can reach loopback, an attacker can use a redirect to bypass initial URL validation.
 
-Phòng tránh cần:
+Prevention requires:
 
-1. Chỉ cho phép các **scheme, host, port** theo use case.
-2. Kiểm tra **mọi URI sau resolution**, trước khi tạo request mới.
-3. Kiểm tra địa chỉ IP đích thực sự được kết nối theo policy, kể cả thay đổi DNS.
-4. Cấm private, loopback, link-local hoặc metadata endpoints nếu không thuộc phạm vi được phép.
-5. Áp **hop cap, deadlines, response size limit**.
-6. Không sao chép credentials hoặc request body bí mật sang origin chưa được cho phép.
+1. Permitting only **schemes, hosts, and ports** needed by the use case.
+2. Checking **every resolved URI** before making a new request.
+3. Checking the **actual destination IP address** connected to per policy, including DNS changes.
+4. Blocking private, loopback, link-local, or metadata endpoints unless explicitly permitted.
+5. Enforcing **hop caps, deadlines, and response size limits**.
+6. Never copying credentials or sensitive request bodies to unapproved origins.
 
-**Hop limit là một hàng rào giảm thiểu, không phải một biện pháp chống SSRF đầy đủ**: chỉ một redirect sang URI cấm cũng đủ gây sự cố.
+**A hop limit is a mitigation guardrail, not a complete anti-SSRF control**: a single redirect to a forbidden URI is enough to cause an incident.
 
-### 11.2. Redirect cross-origin và rò rỉ Authorization
+### 11.2. Cross-origin redirects and Authorization leaks
 
 ~~~http
 GET /private HTTP/1.1
@@ -948,9 +948,9 @@ HTTP/1.1 302 Found
 Location: https://untrusted.example.net/private
 ~~~
 
-Không được tự động copy **Authorization: Bearer ...** sang host mới. Browser/các HTTP client có policies khác nhau; khi tự viết redirect engine, phải chủ động bảo vệ credentials.
+Never automatically copy **Authorization: Bearer ...** to a new host. Browsers and HTTP clients have differing policies; when writing a custom redirect engine, actively protect credentials.
 
-Nếu 307/308 yêu cầu giữ POST body nhạy cảm, cần kiểm tra thêm **dữ liệu có được phép gửi tới origin đích không**. Giữ method không đồng nghĩa cho phép gửi nội dung tới bất kỳ nơi nào.
+If 307/308 requires keeping a sensitive POST body, also check **whether sending that data to the target origin is allowed**. Preserving the method does not grant permission to send content anywhere.
 
 ### 11.3. Scheme downgrade HTTPS → HTTP
 
@@ -959,46 +959,46 @@ https://api.example.com/a
   -> 301 Location: http://api.example.com/b
 ~~~
 
-Hop mới có thể không được bảo vệ bởi TLS. Browser và HTTP clients có thể từ chối hoặc xử lý theo chính sách/HSTS. Không để client tự động downgrade khi tải dữ liệu nhạy cảm.
+The new hop may lack TLS protection. Browsers and HTTP clients may reject or handle it per policy/HSTS. Never let clients downgrade automatically when transferring sensitive data.
 
-**Redirect limit không thay thế quy tắc không downgrade**: ngay hop đầu đã có thể là nguy cơ.
+**Redirect limits do not replace non-downgrade rules**: the very first hop can already be dangerous.
 
-### 11.4. Network-path reference và userinfo
+### 11.4. Network-path references and userinfo
 
-Hai kiểu dễ làm sai host check:
+Two patterns that easily defeat host checks:
 
 ~~~text
 Location: //evil.example.net/path
 Location: https://trusted.example@evil.example.net/path
 ~~~
 
-Với base HTTPS, reference đầu dẫn tới **evil.example.net**; URI thứ hai có **userinfo** ở trước **@**, host thực cũng là **evil.example.net**.
+With an HTTPS base, the first reference leads to **evil.example.net**; the second URI has **userinfo** before `@`, and the real host is also **evil.example.net**.
 
-Đừng kiểm tra bằng **startsWith("https://trusted.example")** hoặc chỉ chặn Location bắt đầu bằng **http://**. Hãy parse/resolve rồi so host/scheme/port thực.
+Do not validate via **startsWith("https://trusted.example")** or merely block Locations starting with **http://**. Parse/resolve and compare the actual host/scheme/port.
 
-### 11.5. Redirect loops có thể gây DoS ở tầng ứng dụng
+### 11.5. Redirect loops as application-layer DoS
 
-Một URL luôn tạo redirect mới:
+A URL that keeps generating new redirects:
 
 ~~~text
 /n?step=1 -> /n?step=2 -> /n?step=3 -> ...
 ~~~
 
-có thể làm một crawler hoặc backend fetcher tiêu tốn tài nguyên nếu không giới hạn. Cần đặt cap và timeout ngay cả với domain allowlisted.
+can exhaust a crawler's or backend fetcher's resources if unbounded. Enforce caps and timeouts even for allowlisted domains.
 
-Đối với một server public, cũng nên tránh tạo Location từ tham số đầu vào không được kiểm soát để làm client lặp lại vô hạn hoặc đi tới host ngoài.
+On a public server, also avoid building Location from uncontrolled input parameters that let clients loop endlessly or bounce to external hosts.
 
-### 11.6. Không log bí mật để chẩn đoán loop
+### 11.6. Do not log secrets while diagnosing loops
 
-Khi debug, người ta thường bật verbose logging. Raw URL/query, Authorization, Cookie hoặc request body có thể chứa token, session hay dữ liệu cá nhân.
+When debugging, people often turn on verbose logging. Raw URLs/queries, Authorization, Cookies, or request bodies can contain tokens, sessions, or personal data.
 
-Thay vì ghi toàn bộ:
+Instead of logging verbatim:
 
 ~~~text
 https://example.com/reset?token=super-secret
 ~~~
 
-nên ghi thông tin phù hợp:
+log sanitized information:
 
 ~~~text
 host = example.com
@@ -1007,13 +1007,13 @@ queryKeys = [token]
 tokenValue = [REDACTED]
 ~~~
 
-Nếu cần xác định hai URI khác nhau hay không, có thể dùng **hash có chính sách phù hợp** hoặc logging trong môi trường kiểm soát; không mặc định ghi full URL vào hệ thống telemetry chung.
+If you need to tell whether two URIs differ, use a **policy-compliant hash** or logging inside a controlled environment; do not write full URLs into general telemetry by default.
 
-## 12. Cache và redirect loop
+## 12. Caching and Redirect Loops
 
-### 12.1. Một cached redirect vẫn là một hop
+### 12.1. A cached redirect is still a hop
 
-Giả sử browser đã cache response:
+Suppose a browser cached this response:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -1021,60 +1021,60 @@ Location: /new
 Cache-Control: max-age=3600
 ~~~
 
-cho **/old**. Nếu truy cập **/old** và cache sử dụng response này, client vẫn xử lý redirect tới **/new**, dù không thấy một request mạng mới tới origin **/old**.
+for **/old**. When visiting **/old** and the cache serves this response, the client still processes the redirect to **/new**, even without sending a new network request to the origin for **/old**.
 
-Khi đếm và debug redirects, cần phân biệt **logic redirect được theo** với **số network requests thực sự tới origin**. DevTools, CDN logs và application logs có thể hiển thị những góc nhìn khác nhau.
+When counting and debugging redirects, distinguish **logical redirects followed** from **actual network requests reaching the origin**. DevTools, CDN logs, and application logs can show different views.
 
-### 12.2. Cache có thể duy trì một rule cũ gây loop
+### 12.2. Caches can preserve an old rule causing a loop
 
 ~~~text
 Client cache: /old -> 301 /new
-Origin mới:  /new -> 302 /old
+New origin:   /new -> 302 /old
 ~~~
 
-Client theo cả hai và lặp lại, dù origin hiện tại không còn phát 301 của **/old** nữa.
+The client follows both and loops, even though the current origin no longer emits 301 for **/old**.
 
-**Cách điều tra:** Thử phân biệt browser cache/CDN/proxy cache; kiểm tra response headers, Age, Cache-Control và response tại origin khi có quyền. Không chỉ sửa route mới rồi mặc định mọi client lập tức nhận.
+**Investigation:** Separate browser cache vs. CDN/proxy cache; inspect response headers, Age, Cache-Control, and direct origin responses where authorized. Do not just fix a new route and assume every client picks it up immediately.
 
-### 12.3. 301/308 có thể được cache khác với 302/307
+### 12.3. 301/308 cache differently from 302/307
 
-**301** và **308** là các redirect mang tính permanent, có thể được cache theo quy tắc HTTP, gồm khả năng heuristic freshness trong các điều kiện thích hợp.
+**301** and **308** are permanent redirects, cacheable under HTTP rules including heuristic freshness in appropriate situations.
 
-**302** và **307** mang tính temporary nhưng **cũng có thể cache** nếu metadata freshness và các điều kiện HTTP cho phép. Không suy “temporary không cache bao giờ”, hoặc “permanent cache vô hạn”.
+**302** and **307** are temporary yet **can also be cached** if freshness metadata and HTTP conditions allow. Never assume "temporary never caches" or "permanent caches forever".
 
-Nếu Location phụ thuộc người dùng/locale, cần thiết kế cache policy, **Vary** và cache key đúng contract để tránh trả redirect của người này cho người khác.
+If Location depends on user/locale, design cache policy, **Vary**, and cache keys per contract to avoid serving one user's redirect to another.
 
-### 12.4. Cache redirect khác cache response cuối
+### 12.4. Caching a redirect differs from caching the final response
 
 ~~~text
 GET /old -> 301 /new      [response A]
 GET /new -> 200 body      [response B]
 ~~~
 
-Response A và B có target URI và metadata cache riêng. Việc cache A không tự nghĩa đã có B trong cache. Khi B lại trả redirect, chuỗi có thể kéo dài ngoài dự kiến.
+Responses A and B have separate target URIs and cache metadata. Caching A does not mean B is cached. When B returns another redirect, the chain can stretch further than expected.
 
-## 13. Dùng curl để quan sát redirects và vòng lặp
+## 13. Using curl to Observe Redirects and Loops
 
-**curl** cho phép nhìn từng response **3xx**, header **Location**, request target mới và giới hạn số lần theo redirect.
+**curl** lets you inspect every **3xx** response, **Location** header, new request target, and cap the number of redirects followed.
 
-Trong các lệnh sau, **localhost:8080** là địa chỉ của **test server bạn tự chạy** (mẫu Spring ở phần tiếp theo), không phải endpoint mặc định tồn tại sẵn.
+In the commands below, **localhost:8080** is the address of a **test server you run yourself** (Spring sample in the next section), not an existing default endpoint.
 
-### 13.1. Xem response đầu, chưa theo redirect
+### 13.1. View the first response without following redirects
 
 ~~~bash
 curl -i -v 'http://localhost:8080/demo/a'
 ~~~
 
-Nếu server trả 302:
+If the server returns 302:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /demo/b
 ~~~
 
-Lệnh này giúp nhìn **raw Location** từ hop đầu. Nếu chưa bật tự theo, curl không tiếp tục tự tạo request đến **/demo/b**.
+This command reveals the **raw Location** from the first hop. Without auto-follow enabled, curl does not automatically send a request to **/demo/b**.
 
-### 13.2. Theo redirect có giới hạn
+### 13.2. Follow redirects with limits
 
 ~~~bash
 curl -L -v \
@@ -1084,18 +1084,18 @@ curl -L -v \
   'http://localhost:8080/demo/a'
 ~~~
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| **-L / --location** | Cho curl theo HTTP redirects theo policy của nó |
-| **-v / --verbose** | In thông tin request, response, Location và kết nối |
-| **--max-redirs 4** | Giới hạn số redirects được theo |
-| **--max-time 10** | Đặt giới hạn thời gian tối đa cho transfer theo cách curl áp dụng |
-| **--connect-timeout 3** | Giới hạn thời gian cho bước kết nối |
-| **-i** | In response headers kèm output body |
+| **-L / --location** | Lets curl follow HTTP redirects per its policy |
+| **-v / --verbose** | Prints request, response, Location, and connection info |
+| **--max-redirs 4** | Limits number of redirects followed |
+| **--max-time 10** | Sets maximum duration for the transfer as enforced by curl |
+| **--connect-timeout 3** | Limits duration of the connection step |
+| **-i** | Prints response headers alongside output body |
 
-Nếu server cấu hình **/demo/a ↔ /demo/b**, curl có thể báo vượt giới hạn redirects sau một số hops. Không cần để curl chạy lâu mới có bằng chứng.
+If the server configures **/demo/a ↔ /demo/b**, curl can report exceeding the redirect limit after a few hops. You do not need to let curl run long to gather evidence.
 
-### 13.3. Xem redirect count và URL cuối
+### 13.3. Inspect redirect count and final URL
 
 ~~~bash
 curl -L -sS \
@@ -1106,11 +1106,11 @@ curl -L -sS \
   'http://localhost:8080/demo/a'
 ~~~
 
-Biến **num_redirects** cho biết số lần redirect curl thực hiện; **url_effective** là URL hiệu lực ở điểm dừng; **http_code** là mã HTTP response liên quan kết quả gần nhất. Nếu curl dừng vì vượt giới hạn, **đừng coi thông tin status cuối là bằng chứng tác vụ thành công**: phải xét exit code/error message.
+The **num_redirects** variable reports how many redirects curl executed; **url_effective** is the effective URL where it stopped; **http_code** is the HTTP response code associated with the last outcome. If curl stops due to exceeding the limit, **do not treat the final status info as proof the operation succeeded**: check the exit code/error message.
 
-Trong Bash, **-o /dev/null** bỏ phần body khỏi output. Trên Windows, có thể dùng **-o NUL** khi gọi curl.exe; cú pháp xuống dòng khác giữa các shells.
+In Bash, **-o /dev/null** discards the body from output. On Windows, use **-o NUL** when calling curl.exe; line-continuation syntax varies across shells.
 
-### 13.4. Kiểm thử chuỗi có URI khác nhau mãi
+### 13.4. Testing a chain with endlessly distinct URIs
 
 ~~~bash
 curl -L -v \
@@ -1118,7 +1118,7 @@ curl -L -v \
   'http://localhost:8080/demo/step/1'
 ~~~
 
-Với server demo trả:
+With the demo server returning:
 
 ~~~text
 /demo/step/1 -> /demo/step/2
@@ -1126,46 +1126,46 @@ Với server demo trả:
 ...
 ~~~
 
-visited set chỉ so URL sẽ không bắt được hai URI giống nhau, nhưng **--max-redirs 5** vẫn dừng. Đây là phép thử trực tiếp giá trị của hop cap.
+a URL-only visited set will not find two identical URIs, yet **--max-redirs 5** still halts it. This is a direct demonstration of the hop cap's value.
 
-### 13.5. Curl với HEAD có thể cho chain khác GET
+### 13.5. curl with HEAD can produce a different chain than GET
 
 ~~~bash
 curl -I 'http://localhost:8080/demo/a'
 ~~~
 
-**-I** thường gửi **HEAD**. Server/framework có thể xử lý HEAD khác GET, nên không dùng nó làm bằng chứng duy nhất rằng GET có hay không có loop.
+**-I** usually sends **HEAD**. The server/framework may handle HEAD differently from GET, so do not use it as the sole proof of whether GET loops.
 
-Tương tự, với POST/PUT và redirect 307/308, phải kiểm tra method/body thật của từng hop. **Không ép -X POST tùy tiện** rồi suy rằng behavior redirect mặc định của curl giống một browser.
+Similarly, with POST/PUT and 307/308 redirects, check the actual method/body at each hop. **Do not force -X POST arbitrarily** and assume curl's default redirect behavior matches a browser.
 
-### 13.6. Curl qua nhiều origin
+### 13.6. curl across multiple origins
 
-Nếu Location đổi hostname, curl có thể thiết lập kết nối mới. Khi debug, quan sát:
+If Location changes the hostname, curl may open a new connection. When debugging, inspect:
 
-- URL và status của từng hop.
-- Authority/Host đích.
-- Thay đổi scheme HTTP/HTTPS.
-- TLS certificate và DNS của host mới.
-- Chính sách credentials khi cross-origin.
+- URL and status of every hop.
+- Target authority/Host.
+- HTTP/HTTPS scheme changes.
+- TLS certificate and DNS of the new host.
+- Cross-origin credential policies.
 
-**Không bật các chế độ chuyển credentials tới các host khác chỉ để vượt lỗi redirect.** Verbose logs cũng có thể ghi Authorization/Cookie; cần lọc dữ liệu bí mật trước khi chia sẻ.
+**Do not enable modes that forward credentials to other hosts just to get past a redirect error.** Verbose logs can also print Authorization/Cookie; redact secrets before sharing.
 
-### 13.7. Vì sao cùng lệnh vẫn có thể ra kết quả khác?
+### 13.7. Why can the same command produce different results?
 
-Lỗi vòng lặp đôi khi phụ thuộc Cookie, User-Agent, Accept-Language, header Origin, proxy cache hoặc thời điểm server deploy. Vì thế một request **curl** không có session chưa chắc tái hiện được lỗi trong browser đã đăng nhập.
+Loop bugs sometimes depend on Cookies, User-Agent, Accept-Language, Origin headers, proxy caches, or server deploy timing. Therefore, a sessionless **curl** request might not reproduce a bug seen in a logged-in browser.
 
-Để so sánh, tạo một ma trận test với headers/cookies được bảo vệ và các target URIs cụ thể; không copy nguyên token từ browser vào log công khai.
+To compare, build a test matrix with protected headers/cookies and specific target URIs; do not copy live browser tokens into public logs.
 
-## 14. Spring MVC: server demo tạo loop có kiểm soát
+## 14. Spring MVC: Demo Server Creating Controlled Loops
 
-Để quan sát redirect limit, ta tạo một server Spring Boot 3 / Spring MVC trên **localhost:8080** với:
+To observe redirect limits, build a Spring Boot 3 / Spring MVC server on **localhost:8080** with:
 
-1. **/demo/a → /demo/b → /demo/a**: vòng lặp hai URI.
+1. **/demo/a → /demo/b → /demo/a**: two-URI loop.
 2. **/demo/self → /demo/self**: self-redirect.
-3. **/demo/step/{n} → /demo/step/{n+1}**: URI khác nhau mỗi hop.
-4. **/demo/ok**: endpoint trả 200 để đối chiếu luồng kết thúc.
+3. **/demo/step/{n} → /demo/step/{n+1}**: distinct URI every hop.
+4. **/demo/ok**: endpoint returning 200 to compare against a terminating flow.
 
-### 14.1. Controller mẫu
+### 14.1. Sample controller
 
 ~~~java
 import java.net.URI;
@@ -1217,50 +1217,50 @@ public class RedirectLoopDemoController {
 }
 ~~~
 
-**Chỉ dùng ví dụ trên trong môi trường phát triển hoặc kiểm thử.** Nó cố ý tạo vòng lặp HTTP; không expose ra Internet mà không có giới hạn/rate limiting hoặc dùng như routing production.
+**Use the example above only in development or testing environments.** It intentionally creates HTTP loops; never expose it to the Internet without limits/rate limiting or use it as production routing.
 
-### 14.2. Kỳ vọng khi chạy curl
+### 14.2. Expectations when running curl
 
-| URL bắt đầu | Response đầu | Kết quả khi curl -L với giới hạn nhỏ |
+| Starting URL | First response | Result under curl -L with small limit |
 |---|---|---|
-| **/demo/a** | 302 tới /demo/b | Dừng vì loop/limit theo policy client |
-| **/demo/b** | 302 tới /demo/a | Dừng vì loop/limit |
-| **/demo/self** | 302 tới chính nó | Dừng vì cycle/limit |
-| **/demo/step/1** | 302 tới /demo/step/2 | Dừng theo hop cap nếu chưa đến step 1000 |
-| **/demo/ok** | 200 OK | Không cần theo redirect |
+| **/demo/a** | 302 to /demo/b | Stops due to loop/limit per client policy |
+| **/demo/b** | 302 to /demo/a | Stops due to loop/limit |
+| **/demo/self** | 302 to itself | Stops due to cycle/limit |
+| **/demo/step/1** | 302 to /demo/step/2 | Stops at hop cap before reaching step 1000 |
+| **/demo/ok** | 200 OK | No redirect to follow |
 
-**Đây là kết quả dự kiến**, không phải output từ các lệnh đã chạy. Các thư viện có thể phát hiện loop sớm hoặc chỉ dừng khi đủ budget.
+**These are expected outcomes**, not outputs from executed commands. Libraries may detect loops early or stop only when the budget is exhausted.
 
-### 14.3. Test loop do framework route, không phải do curl
+### 14.3. Loop test comes from framework routes, not curl
 
-Nếu curl báo *too many redirects* khi truy cập **/demo/a**, nguyên nhân xuất phát từ hai handlers trong server đang tự dẫn tới nhau. Tăng **--max-redirs** chỉ gửi thêm requests, **không khắc phục logic route**.
+If curl reports *too many redirects* when hitting **/demo/a**, the cause comes from two server handlers pointing at each other. Increasing **--max-redirs** only sends more requests and **does not fix the route logic**.
 
-Để sửa:
+To fix:
 
 ~~~text
 /demo/a -> 302 /demo/b
 /demo/b -> 200 OK
 ~~~
 
-thì **/demo/b** phải trả representation/kết quả thay vì redirect ngược lại **/demo/a**.
+**/demo/b** must return a representation/result instead of redirecting back to **/demo/a**.
 
-### 14.4. Bài học về vận hành từ demo
+### 14.4. Operational lesson from the demo
 
-Một server có thể tạo chuỗi redirects vô hạn chỉ bằng các response HTTP hợp lệ về cú pháp. **Client-side limit bảo vệ client**, còn **server-side root cause** cần sửa trong routing/application logic. Hai việc không thay thế nhau.
+A server can construct infinite redirect chains using purely syntactically valid HTTP responses. **Client-side limits protect the client**, while the **server-side root cause** must be fixed in routing/application logic. Neither replaces the other.
 
-## 15. Java HttpClient: quan sát chain và giới hạn
+## 15. Java HttpClient: Inspecting Chains and Limits
 
-**java.net.http.HttpClient** (Java 11 trở lên) có các chế độ redirect khác nhau, giúp kiểm soát việc user agent có tự theo Location hay không.
+**java.net.http.HttpClient** (Java 11+) has different redirect modes, helping control whether the user agent follows Location automatically.
 
-| Chế độ | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| **HttpClient.Redirect.NEVER** | Không tự theo redirect |
-| **HttpClient.Redirect.NORMAL** | Theo redirects theo policy Java HttpClient, nhưng không theo HTTPS → HTTP |
-| **HttpClient.Redirect.ALWAYS** | Policy rộng hơn, vẫn chịu các giới hạn/protocol và kiểm tra của thư viện |
+| **HttpClient.Redirect.NEVER** | Do not follow redirects automatically |
+| **HttpClient.Redirect.NORMAL** | Follow redirects per Java HttpClient policy, except HTTPS → HTTP |
+| **HttpClient.Redirect.ALWAYS** | Broader policy, still subject to library limits/protocols and checks |
 
-Các chế độ này **không phải tham số trực tiếp đặt một số max redirects tùy ý** trên mọi phiên bản Java. Nếu cần ngân sách riêng theo ứng dụng, có thể xử lý thủ công từng response với **Redirect.NEVER** hoặc dùng một wrapper/thư viện có cơ chế cấu hình phù hợp.
+These modes **are not a direct parameter for setting an arbitrary max-redirects number** across all Java versions. If you need a custom application budget, handle each response manually with **Redirect.NEVER** or use a wrapper/library with appropriate configuration options.
 
-### 15.1. Nhận response đầu tiên để thấy Location
+### 15.1. Receive the first response to see Location
 
 ~~~java
 import java.net.URI;
@@ -1300,9 +1300,9 @@ public class InspectRedirectDemo {
 }
 ~~~
 
-Nếu demo server trả **302 Location: /demo/b**, code trên chỉ quan sát response đầu; nó **không gửi GET /demo/b** vì đã cấu hình **Redirect.NEVER**.
+If the demo server returns **302 Location: /demo/b**, the code above inspects only the first response; it **does not send GET /demo/b** because **Redirect.NEVER** is configured.
 
-### 15.2. Bật auto-follow, xem previousResponse()
+### 15.2. Enable auto-follow and inspect previousResponse()
 
 ~~~java
 import java.net.URI;
@@ -1341,11 +1341,11 @@ public class AutoFollowDemo {
 }
 ~~~
 
-Với **/demo/ok**, response dự kiến là 200 không có redirect, nên **previousResponse()** rỗng. Nếu thay URI thành một route có chuỗi redirects hữu hạn và client theo thành công, **previousResponse()** giúp xem các responses trước. Với demo loop, thư viện có thể **báo lỗi vì vượt giới hạn**, nên không được suy rằng luôn có response cuối để truy vết.
+With **/demo/ok**, the response is expected to be 200 with no redirect, so **previousResponse()** is empty. If changed to a route with a finite redirect chain and the client succeeds in following, **previousResponse()** lets you inspect prior responses. With the loop demo, the library may **throw an error for exceeding limits**, so do not assume a final response is always available to inspect.
 
-### 15.3. Manual GET-only client có hop cap và visited set
+### 15.3. Manual GET-only client with hop cap and visited set
 
-Đoạn Java tiếp theo minh họa một công cụ **chỉ để kiểm tra các GET redirects trong demo local**. Nó cố ý **không** hỗ trợ POST, body replay, cookies, cross-origin, redirects ra Internet hoặc mọi URI syntax corner case. Mục đích là làm rõ việc dừng trước khi gửi hop tiếp theo.
+The Java code below illustrates a tool **solely for testing GET redirects in the local demo**. It intentionally **does not** support POST, body replay, cookies, cross-origin, Internet redirects, or all URI syntax corner cases. Its purpose is clarifying how to stop before sending the next hop.
 
 ~~~java
 import java.net.URI;
@@ -1451,29 +1451,29 @@ public class BoundedLocalGetRedirects {
 }
 ~~~
 
-**Tính chất của demo:**
+**Properties of the demo:**
 
-- Chỉ gửi **GET**, nên không phải quyết định POST→GET hay phát lại request body.
-- Không tự theo redirect ở HttpClient; **mỗi lần gửi request do code quyết định**.
-- Chỉ cho phép origin **http://localhost:8080** nhằm tránh vô tình gửi request đến host khác trong lúc thử.
-- Đọc status, Location và resolve target URI; nếu gặp URI/method đã xử lý, dừng với thông báo cycle.
-- Nếu có chuỗi URI khác nhau dài, sẽ dừng trước hop vượt **MAX_REDIRECTS**.
-- Đây là công cụ giáo dục, **không phải redirect handler production**: chưa xét đầy đủ cookie-changing states, origin policies, DNS rebinding, URI corner cases, redirects có fragment navigation hoặc retries của thư viện.
+- Sends only **GET**, so it does not have to decide POST→GET or replay request bodies.
+- Disables auto-follow in HttpClient; **every request is decided by code**.
+- Allows only origin **http://localhost:8080** to avoid accidentally sending requests to external hosts during testing.
+- Reads status and Location and resolves the target URI; if encountering an already processed URI/method, stops with a cycle message.
+- If encountering a long chain of distinct URIs, stops before the hop exceeding **MAX_REDIRECTS**.
+- This is an educational tool, **not a production redirect handler**: it does not cover cookie-changing states, origin policies, DNS rebinding, URI corner cases, redirects with fragment navigation, or library retries.
 
-### 15.4. Test cycle A ↔ B
+### 15.4. Testing the A ↔ B cycle
 
-Nếu chạy từ **/demo/a**, vòng:
+If started from **/demo/a**, loop:
 
 ~~~text
 GET /demo/a -> 302 Location: /demo/b
 GET /demo/b -> 302 Location: /demo/a
 ~~~
 
-Khi code chuẩn bị theo Location của response từ **/demo/b** để gửi GET **/demo/a** lần nữa, visited set phát hiện key đã gặp và dừng **trước khi theo hop lặp**. Trong demo này, code thực sự đã theo **1 redirect** từ **/demo/a** sang **/demo/b**, không gửi request thứ ba.
+When code prepares to follow Location from **/demo/b** to send GET **/demo/a** again, the visited set detects the already-seen key and stops **before following the repeated hop**. In this demo, the code actually followed **1 redirect** from **/demo/a** to **/demo/b**, never sending a third request.
 
-### 15.5. Test chuỗi URI tăng dần
+### 15.5. Testing the incrementing URI chain
 
-Đổi URI khởi tạo thành:
+Change the initial URI to:
 
 ~~~java
 URI current = URI.create(
@@ -1481,36 +1481,36 @@ URI current = URI.create(
 );
 ~~~
 
-Mỗi URI khác nhau; visited set không tìm được key lặp, nhưng code dừng theo **MAX_REDIRECTS** khi chuẩn bị bước tiếp theo vượt giới hạn.
+Every URI differs; the visited set finds no repeated key, yet the code stops at **MAX_REDIRECTS** when preparing the step that would exceed the limit.
 
-### 15.6. Không mang nguyên mẫu GET-only sang POST production
+### 15.6. Do not copy the GET-only pattern directly to production POSTs
 
-Nếu thay **.GET()** bằng **.POST()** mà không xây lại method/body/header/credential policy, bạn có thể làm sai HTTP semantics, mất dữ liệu hoặc gây thao tác trùng. Một production client phải có hợp đồng rõ ràng cho 301/302/303/307/308 và xử lý body replay an toàn.
+If you replace **.GET()** with **.POST()** without rebuilding method/body/header/credential policies, you can break HTTP semantics, lose data, or trigger duplicate operations. A production client must have explicit contracts for 301/302/303/307/308 and safe body replay handling.
 
-## 16. Chẩn đoán redirect loop từ một HTTP trace
+## 16. Diagnosing a Redirect Loop from an HTTP Trace
 
-Khi người dùng nói “trang bị redirect mãi”, hãy bắt đầu từ **sự kiện cụ thể trong HTTP trace**, không bắt đầu bằng việc tăng giới hạn redirects.
+When users say "the page redirects forever", start from **concrete facts in the HTTP trace**, not by increasing the redirect limit.
 
-### 16.1. Bảng log nên có gì?
+### 16.1. What should a log table contain?
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **requestId/correlationId** | Liên kết các request cùng một flow khi thích hợp |
-| **hopIndex** | Xác định thứ tự request trong chain |
-| **requestMethod** | Phát hiện POST→GET hoặc 307/308 giữ method |
-| **targetUri** | URL của request thực được gửi, không phải raw Location |
-| **status** | 301, 302, 303, 307, 308 hoặc response kết thúc |
-| **locationRaw** | Giá trị Location trước URI resolution |
-| **locationResolved** | URI sau resolution theo target URI hiện tại |
-| **origin** | Nhận ra thay scheme/host/port |
-| **cacheStatus / cacheHeaders** | Phân biệt redirect từ cache và origin |
-| **proxy/upstream identity** | Tìm tầng thực sự phát response 3xx |
-| **elapsed / deadline remaining** | Phát hiện độ trễ và thời gian còn lại |
-| **bodyReplayState** | Quan trọng với POST/PUT/PATCH qua 307/308 |
+| **requestId/correlationId** | Links requests belonging to the same flow when appropriate |
+| **hopIndex** | Identifies request order in the chain |
+| **requestMethod** | Spots POST→GET or 307/308 method preservation |
+| **targetUri** | URL of the actual sent request, not raw Location |
+| **status** | 301, 302, 303, 307, 308, or terminating response |
+| **locationRaw** | Location value before URI resolution |
+| **locationResolved** | URI after resolution against the current target URI |
+| **origin** | Detects scheme/host/port changes |
+| **cacheStatus / cacheHeaders** | Distinguishes cached redirects from origin responses |
+| **proxy/upstream identity** | Locates which layer actually emitted the 3xx response |
+| **elapsed / deadline remaining** | Detects latency and remaining budget |
+| **bodyReplayState** | Important for POST/PUT/PATCH via 307/308 |
 
-**Không ghi raw credentials hoặc full query chứa token**. Với body, có thể log số byte/digest theo chính sách, thay vì lưu nội dung nhạy cảm.
+**Never log raw credentials or full queries containing tokens**. For bodies, log byte counts or policy-compliant digests rather than storing sensitive payloads.
 
-### 16.2. Trace: vòng lặp hostname
+### 16.2. Trace: hostname loop
 
 ~~~text
 Hop 1
@@ -1522,13 +1522,13 @@ Hop 2
   301 Location: https://example.com/docs
 
 Hop 3
-  Sắp GET https://example.com/docs
+  About to GET https://example.com/docs
   Cycle detected
 ~~~
 
-**Chẩn đoán:** Hai tầng có canonical hostname policy trái ngược. Kiểm tra web server config, CDN page rules, reverse proxy redirects và hostname canonical của ứng dụng.
+**Diagnosis:** Two layers have conflicting canonical hostname policies. Inspect web server config, CDN page rules, reverse proxy redirects, and the application's canonical hostname.
 
-### 16.3. Trace: lặp do query tăng liên tục
+### 16.3. Trace: loop caused by ever-incrementing query
 
 ~~~text
 Hop 1: GET /next?i=1 -> 302 /next?i=2
@@ -1538,19 +1538,19 @@ Hop 4: GET /next?i=4 -> 302 /next?i=5
 ...
 ~~~
 
-**Chẩn đoán:** Không có URL trùng nhưng server tiếp tục tạo Location mới. Cần hop limit; tại backend kiểm tra điều kiện kết thúc, logic pagination, cursor hoặc mã routing tạo **i+1**.
+**Diagnosis:** No duplicate URLs, yet the server keeps generating a new Location. A hop limit is required; on the backend, check termination conditions, pagination/cursor logic, or routing code computing **i+1**.
 
-### 16.4. Trace: sai scheme qua load balancer
+### 16.4. Trace: wrong scheme behind a load balancer
 
 ~~~text
 Hop 1: GET https://app.example.com/
        -> 308 Location: https://app.example.com/
-Hop 2: Sắp GET https://app.example.com/ (trùng URI)
+Hop 2: About to GET https://app.example.com/ (duplicate URI)
 ~~~
 
-**Chẩn đoán:** Self-redirect ở public URL; có thể backend thấy upstream HTTP và luôn ép HTTPS, còn gateway đã terminate TLS. Kiểm tra forwarded proto từ nguồn tin cậy, không tiếp tục tăng redirect limit.
+**Diagnosis:** Self-redirect on the public URL; the backend may see upstream HTTP and continuously enforce HTTPS while the gateway already terminated TLS. Check forwarded proto from a trusted source instead of raising the redirect limit.
 
-### 16.5. Trace: login session thật sự thay đổi
+### 16.5. Trace: login session actually changes
 
 ~~~text
 Hop 1: GET /dashboard [unauthenticated]
@@ -1562,9 +1562,9 @@ Hop 3: GET /dashboard [new authenticated session]
        -> 200
 ~~~
 
-**Chẩn đoán:** URL trùng nhưng state có thể đã thay đổi hợp lệ. Nếu bộ phát hiện cycle chỉ so URL và dừng trước hop 3, nó có thể gây false positive. Ngược lại, nếu cookie/session không thực sự thay đổi, flow có thể lặp vô hạn.
+**Diagnosis:** The URL repeats, yet state may have changed validly. If a cycle detector checks only URL and stops before hop 3, it causes a false positive. Conversely, if the cookie/session did not actually change, the flow can loop endlessly.
 
-### 16.6. Trace: POST→GET không phải vòng lặp
+### 16.6. Trace: POST→GET is not a loop
 
 ~~~text
 POST /submit
@@ -1573,84 +1573,84 @@ GET /submit
   -> 200
 ~~~
 
-**Chẩn đoán:** Cùng URL, method khác; đây có thể là PRG hợp lệ. Không đặt rule “nếu URL xuất hiện lại thì lỗi” mà không quan sát method.
+**Diagnosis:** Same URL, different method; this can be valid PRG. Do not enforce a rule "if a URL reappears then fail" without inspecting the method.
 
-### 16.7. Trace: 307 và body lớn
+### 16.7. Trace: 307 and large body
 
 ~~~text
-POST /upload-a (body 500 MB)
+POST /upload-a (500 MB body)
   -> 307 /upload-b
-POST /upload-b (body 500 MB)
+POST /upload-b (500 MB body)
   -> 307 /upload-a
 ~~~
 
-**Chẩn đoán:** Loop giữa hai upload endpoints. Cần chặn replay ngay khi target sắp lặp; tốt hơn điều chỉnh proxy routing hoặc cấp upload URL trước khi truyền dữ liệu lớn.
+**Diagnosis:** Loop between two upload endpoints. Block replay as soon as a target is about to repeat; better yet, adjust proxy routing or issue the upload URL before transferring large data.
 
-### 16.8. Bảng triệu chứng và hướng điều tra
+### 16.8. Symptom and first-check table
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | Check first |
 |---|---|
-| Browser báo *too many redirects* | URL/status/Location của từng hop trong network trace |
-| Curl dừng vì max redirects | Raw Location, resolved URI và số hops thực |
-| Chỉ xảy ra sau login | Session cookie, SameSite/Domain/Path, auth guard |
-| Chỉ xảy ra trên HTTPS | TLS termination, Forwarded/X-Forwarded-Proto, HSTS |
-| Chỉ xảy ra trên một hostname | www/non-www, CDN rules và TLS/DNS |
-| Chỉ xảy ra với slash cuối | /path ↔ /path/, framework route matching |
-| Chỉ xảy ra ở một locale | Accept-Language, locale cookie và URL canonicalization |
-| Chỉ xảy ra ở một khu vực | Geo routing, region owner, health/failover policy |
-| Sau khi deploy vẫn loop | Cached 301/308 ở browser/CDN/proxy |
-| Tăng limit chỉ làm chậm hơn | Server vẫn đang tạo cyclic/không kết thúc redirect |
-| POST thành GET rồi 405 | Status 301/302/303 và policy method conversion |
-| Upload gửi lại nhiều lần | Chuỗi 307/308 và body replay |
-| CORS sau redirect | Origin mới, Fetch policy và preflight |
-| Lỗi DNS/TLS ở hop mới | Host/scheme/port target sau resolution |
-| Truy cập host lạ | Open redirect, SSRF và allowlist origin |
+| Browser reports *too many redirects* | URL/status/Location of every hop in network trace |
+| curl stops due to max redirects | Raw Location, resolved URI, and actual hop count |
+| Happens only after login | Session cookie, SameSite/Domain/Path, auth guard |
+| Happens only on HTTPS | TLS termination, Forwarded/X-Forwarded-Proto, HSTS |
+| Happens only on one hostname | www/non-www, CDN rules, and TLS/DNS |
+| Happens only with trailing slash | /path ↔ /path/, framework route matching |
+| Happens only for one locale | Accept-Language, locale cookie, and URL canonicalization |
+| Happens only in one region | Geo routing, region owner, health/failover policy |
+| Still loops after deploy | Cached 301/308 in browser/CDN/proxy |
+| Raising limit only slows failure down | Server is still producing a cyclic/non-terminating redirect |
+| POST becomes GET then 405 | Status 301/302/303 and method conversion policy |
+| Upload resent multiple times | 307/308 chain and body replay |
+| CORS after redirect | New origin, Fetch policy, and preflight |
+| DNS/TLS error at new hop | Target host/scheme/port after resolution |
+| Accesses unexpected host | Open redirect, SSRF, and origin allowlist |
 
-## 17. Checklist triển khai an toàn cho một HTTP client
+## 17. Safe Implementation Checklist for an HTTP Client
 
-### 17.1. Giới hạn ngân sách
+### 17.1. Budget limits
 
-- Đặt **max redirects** cho một tác vụ.
-- Đặt **total deadline** và connect/read timeouts thích hợp.
-- Nếu có retries, tính cả tổng số requests phát sinh.
-- Giới hạn kích thước response/headers/body theo use case.
-- Đừng reset redirect count ở mỗi hop.
+- Set **max redirects** per operation.
+- Set a **total deadline** and appropriate connect/read timeouts.
+- If retries exist, account for total requests generated.
+- Cap response/header/body sizes per use case.
+- Never reset the redirect count at each hop.
 
-### 17.2. URI và method
+### 17.2. URI and method
 
-- Chỉ theo các status được xác định rõ như **301/302/303/307/308**; không tự theo 304.
-- Resolve Location theo **request target URI của hop hiện tại**.
-- Không xây URI bằng phép nối chuỗi hoặc normalize quá mức.
-- Xem **method**, kể cả POST→303→GET hợp lệ.
-- Kiểm tra body replay trước khi theo 307/308.
-- Không tự gửi GET thay POST/PUT/PATCH chỉ để tránh khó khăn với body.
+- Follow only clearly defined statuses such as **301/302/303/307/308**; never follow 304.
+- Resolve Location against the **request target URI of the current hop**.
+- Never construct URIs by string concatenation or over-normalization.
+- Inspect **method**, including valid POST→303→GET.
+- Check body replay before following 307/308.
+- Never send GET instead of POST/PUT/PATCH just to avoid body difficulties.
 
-### 17.3. An toàn và vòng lặp
+### 17.3. Safety and loops
 
-- Phát hiện self-redirect và các cycles rõ ràng.
-- Chỉ xem repeated URL là một tín hiệu nếu session/method khác nhau.
-- Giữ **hop cap** cho các chuỗi URLs luôn mới.
-- Kiểm tra scheme, origin, port và địa chỉ kết nối **ở từng hop**.
-- Không chuyển Authorization, Cookie hoặc body bí mật sang origin ngoài policy.
-- Chặn HTTPS→HTTP downgrade nếu policy yêu cầu.
-- Không tự follow URL người dùng cung cấp nếu chưa có SSRF protection.
+- Detect self-redirects and clear cycles.
+- Treat a repeated URL only as a signal if session/method differs.
+- Keep a **hop cap** for chains of ever-fresh URLs.
+- Validate scheme, origin, port, and connection address **at every hop**.
+- Do not forward Authorization, Cookie, or secret bodies to out-of-policy origins.
+- Block HTTPS→HTTP downgrades if policy requires.
+- Never auto-follow user-supplied URLs without SSRF protection.
 
-### 17.4. Vận hành
+### 17.4. Operations
 
-- Ghi trace có **hopIndex, status, raw/resolved Location, method, thời gian**.
-- Loại bỏ dữ liệu bí mật trong log.
-- Phân biệt browser cache/CDN/proxy cache và origin.
-- Kiểm tra canonical hostname/path/scheme giữa các tầng.
-- Tạo test cases cho loop A↔B, self, query tăng dần và auth state thay đổi.
-- Sửa root cause ở server; client cap chỉ là hàng rào an toàn.
+- Log traces with **hopIndex, status, raw/resolved Location, method, timing**.
+- Redact secrets from logs.
+- Distinguish browser/CDN/proxy caches from the origin.
+- Align canonical hostname/path/scheme across all layers.
+- Write test cases for A↔B loops, self-redirects, incrementing queries, and changing auth state.
+- Fix root causes on the server; client caps are only a safety guardrail.
 
-## 18. Bài tập thực hành có đáp án
+## 18. Practice Exercises with Answers
 
-Các bài dưới đây tập trung vào **tính đúng đắn của số hop, URI resolution, phát hiện vòng lặp và chính sách an toàn**. URL trong đề là minh họa; khi đề không nói khác, giả sử client chọn theo redirect và request không bị policy chặn trước khi đến giới hạn.
+The exercises below focus on **accurate hop counting, URI resolution, loop detection, and security policy**. URLs in prompts are illustrative; unless stated otherwise, assume the client chooses to follow redirects and requests are not blocked by policy before reaching the limit.
 
-### Bài 1 — Đếm số redirects
+### Exercise 1 — Counting redirects
 
-Chuỗi:
+Chain:
 
 ~~~text
 GET /a -> 301 /b
@@ -1658,282 +1658,274 @@ GET /b -> 302 /c
 GET /c -> 200
 ~~~
 
-Có bao nhiêu HTTP requests và bao nhiêu redirects đã theo?
+How many HTTP requests and how many redirects followed?
 
-**Đáp án:** **3 requests**, **2 redirects đã theo**. Response 200 cuối không tính là redirect.
+**Answer:** **3 requests**, **2 redirects followed**. The final 200 response does not count as a redirect.
 
-### Bài 2 — Giới hạn bằng 1
+### Exercise 2 — Limit of 1
 
-Với chuỗi ở Bài 1 và **maxRedirects=1**, client có thể gửi GET **/c** không?
+With the chain in Exercise 1 and **maxRedirects=1**, can the client send GET **/c**?
 
-**Đáp án:** **Không**, theo semantics ngân sách được dùng trong bài. Nó đã theo một redirect **/a → /b**; nếu nhận thêm 302 ở **/b**, bước sang **/c** sẽ vượt giới hạn.
+**Answer:** **No**, under the budget semantics used in this lesson. It already followed one redirect **/a → /b**; upon receiving another 302 at **/b**, stepping to **/c** would exceed the limit.
 
-### Bài 3 — Giới hạn bằng 2
+### Exercise 3 — Limit of 2
 
-Với cùng chuỗi **/a → /b → /c (200)** và maxRedirects=2, kết quả?
+With the same chain **/a → /b → /c (200)** and maxRedirects=2, what is the outcome?
 
-**Đáp án:** Có thể theo hai redirects và nhận **200** ở **/c**, miễn không bị timeout hoặc policy khác chặn.
+**Answer:** It can follow both redirects and receive **200** at **/c**, provided it is not stopped by a timeout or another policy.
 
-### Bài 4 — Response 3xx cuối có tính đã theo không?
+### Exercise 4 — Does the last 3xx response count as followed?
 
-Client có maxRedirects=2, đã theo A→B và B→C; tại C nhận 302 Location D rồi dừng. Có thể nói nó đã theo 3 redirects không?
+A client has maxRedirects=2, followed A→B and B→C; at C it receives 302 Location D and stops. Can we say it followed 3 redirects?
 
-**Đáp án:** **Không.** Nó đã **nhận 3 response redirect** nhưng chỉ **theo 2 redirects**. Nó chưa gửi request đến D.
+**Answer:** **No.** It **received 3 redirect responses** yet only **followed 2 redirects**. It never sent a request to D.
 
-### Bài 5 — Self-redirect
+### Exercise 5 — Self-redirect
 
-GET **https://example.com/a** nhận 301 Location **/a**. Đây là loại vòng lặp gì?
+GET **https://example.com/a** receives 301 Location **/a**. What kind of loop is this?
 
-**Đáp án:** **Self-redirect**, target URI giải ra trùng request trước. Với cùng method/state, client có thể dừng ngay trước request tiếp theo.
+**Answer:** **Self-redirect**, where the resolved target URI matches the previous request. With identical method/state, the client can stop immediately before the next request.
 
-### Bài 6 — Loop hai đỉnh
+### Exercise 6 — Two-node loop
 
 ~~~text
 /login -> 302 /account
 /account -> 302 /login
 ~~~
 
-Nếu không thay đổi auth/session state, đây là gì?
+Without changing auth/session state, what is this?
 
-**Đáp án:** **Redirect cycle hai đỉnh**. Sửa auth/routing guard hoặc policy URL; không chỉ tăng giới hạn số hops.
+**Answer:** A **two-node redirect cycle**. Fix the auth/routing guard or URL policy; do not merely raise the hop limit.
 
-### Bài 7 — URI luôn khác nhau
+### Exercise 7 — Always-distinct URIs
 
 ~~~text
 /next?n=1 -> /next?n=2 -> /next?n=3 -> ...
 ~~~
 
-Tại sao visited set chỉ lưu URL không đủ?
+Why is a visited set storing only URLs insufficient?
 
-**Đáp án:** Không có URL nào lặp đúng bằng nhau. Cần **hop cap** hoặc deadline; có thể bổ sung nhận diện pattern nhưng không thay thế ngân sách cứng.
+**Answer:** No URL repeats identically. A **hop cap** or deadline is required; pattern recognition can be added, yet does not replace a hard budget.
 
-### Bài 8 — POST → 303 → GET cùng URL
+### Exercise 8 — POST → 303 → GET same URL
 
 ~~~text
 POST /action -> 303 Location: /action
 GET /action -> 200
 ~~~
 
-Có phải cứ URI lặp là loop không?
+Does every repeated URI mean a loop?
 
-**Đáp án:** **Không.** Method đã đổi từ POST sang GET; có thể là một Post/Redirect/Get hợp lệ. Cycle detector cần xét method và state.
+**Answer:** **No.** The method changed from POST to GET; this can be valid Post/Redirect/Get. Cycle detectors must consider method and state.
 
-### Bài 9 — Cookie state thay đổi
+### Exercise 9 — Changing cookie state
 
-GET **/dashboard** chưa login nhận 302 tới **/login**. Login trả Set-Cookie rồi 302 về **/dashboard**, lần này thành 200. Vì sao chỉ so URI có thể báo false positive?
+An unauthenticated GET **/dashboard** gets 302 to **/login**. Login returns Set-Cookie and 302 back to **/dashboard**, which this time returns 200. Why might comparing only URIs trigger a false positive?
 
-**Đáp án:** Request tới cùng URI/method nhưng **session state đã thay đổi**, nên server xử lý khác. Chỉ so URL không phản ánh trạng thái đủ để kết luận.
+**Answer:** The request targets the same URI/method, yet **session state changed**, so the server processes it differently. Comparing URLs alone does not capture enough state to conclude.
 
-### Bài 10 — Không log cookie để làm cycle key
+### Exercise 10 — Do not log cookies as cycle keys
 
-Vì sao không nên ghi toàn bộ cookie/session token vào log để phân biệt hai lần GET **/dashboard**?
+Why should full cookies/session tokens not be written to logs to distinguish two GET **/dashboard** calls?
 
-**Đáp án:** Có nguy cơ rò rỉ credentials và dữ liệu cá nhân. Nên dùng tín hiệu trạng thái được bảo vệ/ẩn danh phù hợp và vẫn dựa trên hop cap.
+**Answer:** Risk of leaking credentials and personal data. Use protected/anonymized state signals when appropriate and still rely on a hop cap.
 
-### Bài 11 — Dấu slash cuối
+### Exercise 11 — Trailing slash
 
 ~~~text
 GET /docs -> 301 /docs/
 GET /docs/ -> 302 /docs
 ~~~
 
-Đâu là root cause?
+Where is the root cause?
 
-**Đáp án:** Hai quy tắc canonicalize dấu slash cuối **mâu thuẫn**. Phải thống nhất routing ở proxy/app; tăng redirect limit không sửa loop.
+**Answer:** Two **conflicting** trailing-slash canonicalization rules. Standardize routing across proxy/app; raising the redirect limit does not fix the loop.
 
-### Bài 12 — Raw Location khác nhưng cùng URI
+### Exercise 12 — Different raw Locations, same URI
 
-Base URI **https://example.com/docs/a**. So sánh Location **/docs/b**, **b**, **./b**.
+Base URI **https://example.com/docs/a**. Compare Location **/docs/b**, **b**, **./b**.
 
-**Đáp án:** Cả ba resolve tới **https://example.com/docs/b** trong trường hợp này. Nên so **resolved URI**, không chỉ raw Location strings.
+**Answer:** All three resolve to **https://example.com/docs/b** in this case. Compare the **resolved URI**, not just raw Location strings.
 
-### Bài 13 — Query-only reference
+### Exercise 13 — Query-only reference
 
-Base **https://example.com/search?q=java&page=1**, Location **?page=2**. Đích?
+Base **https://example.com/search?q=java&page=1**, Location **?page=2**. Target?
 
-**Đáp án:** **https://example.com/search?page=2**. Query mới thay toàn bộ query cũ; không tự giữ **q=java**.
+**Answer:** **https://example.com/search?page=2**. The new query replaces the entire old query; **q=java** is not kept automatically.
 
-### Bài 14 — Fragment-only loop
+### Exercise 14 — Fragment-only loop
 
-Server trả 302 Location **/page#next** cho GET **/page**. Có chắc mỗi fragment khác nhau tạo HTTP target mới?
+The server returns 302 Location **/page#next** for GET **/page**. Does each distinct fragment create a new HTTP target?
 
-**Đáp án:** **Không.** Fragment không nằm trong HTTP request target. Browser có thể xử lý fragment navigation phía client; nếu có GET tiếp theo ở tầng mạng, target vẫn là **/page**.
+**Answer:** **No.** Fragments are not part of the HTTP request target. The browser may handle fragment navigation client-side; if a subsequent network-layer GET occurs, the target remains **/page**.
 
-### Bài 15 — Network-path reference
+### Exercise 15 — Network-path reference
 
-Base **https://api.example.com/a**, Location **//login.example.net/b**. URL đích?
+Base **https://api.example.com/a**, Location **//login.example.net/b**. Target URL?
 
-**Đáp án:** **https://login.example.net/b**. Scheme được kế thừa, authority/host thay đổi; cycle có thể qua nhiều origins.
+**Answer:** **https://login.example.net/b**. The scheme is inherited and authority/host changes; cycles can span multiple origins.
 
-### Bài 16 — WWW qua lại
+### Exercise 16 — WWW ping-pong
 
-Một CDN 301 từ **example.com** sang **www.example.com**; app lại 302 từ **www.example.com** về **example.com**. Giải pháp nào đúng?
+A CDN 301s **example.com** to **www.example.com**; the app 302s **www.example.com** back to **example.com**. What is the right fix?
 
-**Đáp án:** Thống nhất **một canonical hostname**, cấu hình mọi tầng theo một chiều và kiểm tra TLS/DNS/Location. Không sửa bằng cách đặt maxRedirects=100.
+**Answer:** Agree on **one canonical hostname**, configure every layer in the same direction, and verify TLS/DNS/Location. Do not fix by setting maxRedirects=100.
 
-### Bài 17 — TLS termination
+### Exercise 17 — TLS termination
 
-Browser gọi HTTPS, backend nhận HTTP nội bộ và trả 308 tới **cùng URL public HTTPS**. Vì sao bị lặp?
+Browser calls HTTPS, backend receives internal HTTP and returns 308 to the **same public HTTPS URL**. Why does it loop?
 
-**Đáp án:** Backend không nhận diện đúng scheme public; cần cấu hình gateway/proxy trust hoặc chỉ để một tầng phụ trách HTTPS redirect.
+**Answer:** The backend fails to recognize the public scheme properly; configure gateway/proxy trust or let only one layer handle HTTPS redirects.
 
-### Bài 18 — Cache 301 cũ
+### Exercise 18 — Stale cached 301
 
-Client đã cache **/old → 301 /new**. Origin mới cấu hình **/new → 302 /old**. Tại sao loop có thể kéo dài ngay sau khi sửa origin?
+The client cached **/old → 301 /new**. The new origin configures **/new → 302 /old**. Why can the loop persist right after fixing the origin?
 
-**Đáp án:** Cache/client có thể tiếp tục dùng response 301 cũ của **/old**. Cần kiểm tra freshness, browser/CDN/proxy caching và invalidation.
+**Answer:** Caches/clients may continue using the old 301 response for **/old**. Check freshness, browser/CDN/proxy caching, and invalidation.
 
-### Bài 19 — Temporary redirect có được cache?
+### Exercise 19 — Are temporary redirects cacheable?
 
-302 có **Cache-Control: max-age=60**. Có thể nói “temporary redirect không bao giờ cache được” không?
+A 302 has **Cache-Control: max-age=60**. Can we say "temporary redirects are never cached"?
 
-**Đáp án:** **Không.** 302 có thể được cache khi freshness và các điều kiện HTTP cho phép. Temporary không tự đồng nghĩa no-store.
+**Answer:** **No.** 302 can be cached when freshness and HTTP conditions permit. Temporary does not automatically mean no-store.
 
-### Bài 20 — 307 với body lớn
+### Exercise 20 — 307 with large body
 
-POST upload 500 MB nhận 307 A→B→A, body có thể replay. Rủi ro chính là gì?
+A 500 MB POST upload receives 307 A→B→A, and the body is replayable. What is the main risk?
 
-**Đáp án:** Có thể gửi lại body nhiều lần, tốn băng thông/tài nguyên và có nguy cơ side effects nếu backend xử lý sai. Cần chặn cycle sớm, giới hạn hops và thiết kế upload routing thích hợp.
+**Answer:** Resending the body multiple times, wasting bandwidth/resources, and risking side effects if the backend handles it improperly. Stop cycles early, limit hops, and design appropriate upload routing.
 
-### Bài 21 — Body không replayable
+### Exercise 21 — Unreplayable body
 
-Client dùng một one-shot stream, nhận 308 Location. Nó có được tự đổi POST thành GET để tránh lỗi không?
+A client uses a one-shot stream and receives 308 Location. May it automatically change POST to GET to avoid an error?
 
-**Đáp án:** **Không.** 308 giữ method nếu theo; nếu body không thể tái tạo, client có thể dừng/báo lỗi hoặc cần một protocol khác.
+**Answer:** **No.** 308 preserves the method when followed; if the body cannot be recreated, the client can stop/report an error or require another protocol.
 
-### Bài 22 — Retry budget
+### Exercise 22 — Retry budget
 
-Một client retry 3 lần, mỗi retry theo tối đa 4 redirects. Có đúng rằng cả tác vụ chỉ có tối đa 5 HTTP requests không?
+A client retries 3 times, each retry following up to 4 redirects. Is it true that the whole operation executes at most 5 HTTP requests?
 
-**Đáp án:** **Không.** Retry có thể lặp lại cả chuỗi redirect. Cần deadline và ngân sách tổng của tác vụ để tránh số request vượt dự kiến.
+**Answer:** **No.** Each retry can repeat the entire redirect chain. A total operation deadline and overall request budget are needed to keep request volume bounded.
 
-### Bài 23 — Chạm giới hạn có phải HTTP 508?
+### Exercise 23 — Is hitting the limit HTTP 508?
 
-Client phát hiện loop và dừng. Có bắt buộc origin server đã trả **508 Loop Detected** không?
+A client detects a loop and stops. Must the origin server have returned **508 Loop Detected**?
 
-**Đáp án:** **Không.** Đây có thể là **lỗi client-side** hoặc policy stop; **508** là một HTTP status có ngữ cảnh riêng (WebDAV) chứ không phải response bắt buộc khi user agent vượt max redirects.
+**Answer:** **No.** This can be a **client-side error** or policy stop; **508** is an HTTP status with its own context (WebDAV), not a required response when a user agent exceeds max redirects.
 
-### Bài 24 — Curl dùng gì để giới hạn?
+### Exercise 24 — What curl flags enforce a limit?
 
-Lệnh curl nào bật follow và giới hạn không quá 4 redirects?
+Which curl command enables following and limits to at most 4 redirects?
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 curl -L --max-redirs 4 -v 'http://localhost:8080/demo/a'
 ~~~
 
-Trong bài lab cần có server demo; không nên chạy trên hệ thống lạ để tạo tải không cần thiết.
+In a lab exercise, a demo server is required; do not run this against unknown systems to generate unnecessary load.
 
-### Bài 25 — Curl -I
+### Exercise 25 — Curl -I
 
-Vì sao **curl -I** không chứng minh chắc chắn GET hoặc POST thực sự có cùng loop?
+Why does **curl -I** not prove for certain that GET or POST hits the same loop?
 
-**Đáp án:** **-I** thường gửi **HEAD**. Server có thể xử lý HEAD khác GET/POST; cần thử method đúng và ghi request line từng hop.
+**Answer:** **-I** usually sends **HEAD**. The server can handle HEAD differently from GET/POST; test the exact method and log the request line at each hop.
 
-### Bài 26 — Java HttpClient Redirect.NEVER
+### Exercise 26 — Java HttpClient Redirect.NEVER
 
-Java client nhận 302 và có Location nhưng cấu hình **Redirect.NEVER**. Có gửi request mới không?
+A Java client receives 302 with Location, configured with **Redirect.NEVER**. Does it send a new request?
 
-**Đáp án:** **Không tự động.** Ứng dụng có thể đọc status/Location và quyết định có follow theo policy riêng hay không.
+**Answer:** **Not automatically.** The application can read status/Location and decide whether to follow under its own policy.
 
-### Bài 27 — Java previousResponse()
+### Exercise 27 — Java previousResponse()
 
-Java HttpClient tự theo một chain hữu hạn và trả response cuối. Có thể xem response các hop trước bằng cơ chế nào?
+Java HttpClient automatically follows a finite chain and returns the final response. What mechanism lets you inspect prior hops' responses?
 
-**Đáp án:** Có thể duyệt **HttpResponse.previousResponse()** khi client đã follow thành công. Nếu client ném lỗi vì loop/limit, không được mặc định luôn có response cuối để duyệt.
+**Answer:** You can walk **HttpResponse.previousResponse()** when the client followed successfully. If the client throws an error due to a loop/limit, do not assume a final response exists to inspect.
 
-### Bài 28 — SSRF qua 302
+### Exercise 28 — SSRF via 302
 
-Backend fetch URL public rồi nhận 302 sang **http://127.0.0.1:8080/admin**. Chỉ cần maxRedirects=5 là an toàn chưa?
+A backend fetches a public URL and gets 302 to **http://127.0.0.1:8080/admin**. Is setting maxRedirects=5 safe enough?
 
-**Đáp án:** **Chưa.** Chỉ một hop đến loopback đã có thể vi phạm policy. Cần kiểm tra URL/IP kết nối ở **từng hop**, scheme/host/port và SSRF protections, bên cạnh giới hạn số redirects.
+**Answer:** **Not yet.** Even a single hop to loopback can violate policy. Validate the URL/IP connected at **every hop**, scheme/host/port, and SSRF protections, alongside redirect limits.
 
-### Bài 29 — Authorization sau cross-origin redirect
+### Exercise 29 — Authorization after cross-origin redirect
 
-GET có Bearer token của **api.example.com** nhận Location sang **other.example.net**. Có được copy nguyên token để chain kết thúc không?
+A GET with a Bearer token for **api.example.com** receives Location to **other.example.net**. May the token be copied verbatim so the chain finishes?
 
-**Đáp án:** **Không.** Phải tuân policy credentials theo origin; sao chép token tùy tiện có thể làm lộ quyền truy cập.
+**Answer:** **No.** Enforce per-origin credential policies; copying tokens arbitrarily can leak access rights.
 
-### Bài 30 — Thiết kế bộ bảo vệ hoàn chỉnh
+### Exercise 30 — Designing a complete defense suite
 
-Một HTTP client nội bộ cần tải một URL qua nhiều redirects. Hãy đề xuất tối thiểu năm biện pháp để tránh loop và rủi ro đi kèm.
+An internal HTTP client must fetch a URL across multiple redirects. Propose at least five measures to prevent loops and associated risks.
 
-**Đáp án:** Kết hợp **max redirect hops**, phát hiện states lặp, **total/connect timeouts**, URI resolution đúng, kiểm tra **scheme/host/port/IP ở mỗi hop**, không copy credentials cross-origin, chính sách method/body replay, giới hạn retries và response size, logging có redaction. Chỉ visited URL hoặc chỉ tăng timeout là chưa đủ.
+**Answer:** Combine **max redirect hops**, repeated-state detection, **total/connect timeouts**, proper URI resolution, checking **scheme/host/port/IP at every hop**, not copying credentials cross-origin, method/body replay policies, retry and response-size caps, and redacted logging. Visited URLs alone or raising timeouts alone is insufficient.
 
-## 19. Tổng kết
+## 19. Summary
 
 ~~~text
-              Request hiện tại
+              Current request
                       |
                       v
-            Response 3xx + Location?
+            3xx Response + Location?
                   /        \
-                Không       Có
-                 |          |
-            Trả response    v
-                         Resolve URI đích
+                 No         Yes
+                 |           |
+           Return response   v
+                         Resolve target URI
                               |
                               v
-                     Kiểm tra target policy
+                     Check target policy
                               |
                               v
-                    Method/body phù hợp?
+                    Method/body suitable?
                          /        \
-                       Không       Có
-                         |          |
-                        Dừng        v
-                              Cycle rõ ràng?
+                        No         Yes
+                        |           |
+                       Stop         v
+                              Clear cycle?
                                 /        \
-                              Có        Không
+                              Yes         No
                                |           |
-                              Dừng         v
-                                      Hết hop budget?
+                              Stop         v
+                                      Hop budget exhausted?
                                        /        \
-                                     Có        Không
+                                     Yes         No
                                       |           |
-                                     Dừng         v
+                                     Stop         v
                                                 Follow
                                                   |
                                                   v
-                                         Request mới, cùng
+                                         New request, same
                                          operation deadline
 ~~~
 
-**Những nguyên tắc quan trọng nhất:**
+**Key principles:**
 
-1. **Không có con số redirects tối đa duy nhất cho mọi HTTP client.** Hãy định nghĩa và kiểm thử ngân sách theo nghiệp vụ.
-2. **Visited-state detection và hop cap bổ sung cho nhau.** Vòng A↔B có thể dừng sớm; chuỗi URI thay đổi mãi cần ngân sách cứng.
-3. **Một URL xuất hiện lại chưa chắc là loop.** POST→303→GET cùng URI hoặc session đã thay đổi có thể hợp lệ; kiểm tra method và trạng thái.
-4. **Mỗi Location phải resolve theo target URI của request ở hop hiện tại**, không theo raw string hoặc hostname upstream.
-5. **Timeout, retry budget, body replay và bảo mật phải được kiểm soát riêng**; redirect limit không ngăn được một hop SSRF hoặc việc lộ token.
-6. **Sửa loop tại nguồn:** thống nhất canonical hostname, slash, HTTPS scheme, proxy prefix, authentication, locale và cache policy giữa mọi tầng.
+1. **There is no single maximum redirect count across all HTTP clients.** Define and test budgets based on business needs.
+2. **Visited-state detection and hop caps complement each other.** An A↔B loop stops early; a chain of ever-changing URIs needs a hard budget.
+3. **A reappearing URL is not necessarily a loop.** POST→303→GET to the same URI or a changed session can be valid; inspect method and state.
+4. **Every Location must resolve against the target URI of the request at the current hop**, not raw strings or upstream hostnames.
+5. **Timeouts, retry budgets, body replay, and security must be controlled separately**; a redirect limit does not stop a single-hop SSRF or token leak.
+6. **Fix loops at the source:** align canonical hostname, slashes, HTTPS scheme, proxy prefixes, authentication, locales, and caching policies across all layers.
 
-Một redirect engine có thể xử lý đúng từng response 301/302/303/307/308 nhưng vẫn không hoàn thành tác vụ nếu các response tạo ra một chuỗi không kết thúc. Thiết kế tốt phải **giới hạn chi phí theo redirect chain, phát hiện dấu hiệu lặp sớm và tạo request tiếp theo đúng ngữ nghĩa HTTP**.
+A redirect engine can handle every individual 301/302/303/307/308 response properly yet still fail to finish an operation if the responses form a non-terminating chain. Good design **bounds the cost per redirect chain, detects loop signals early, and builds follow-up requests with accurate HTTP semantics**.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): các mã 3xx, Location, method semantics và can thiệp với cyclical redirects.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI references, URI resolution, path, query, fragment và dot segments.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cacheability/freshness của 301/302/307/308, Vary và cache key.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): cú pháp request/response, message framing, target URI.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers và HTTP semantics qua HTTP/2.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics được truyền tải qua QUIC.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): Forwarded header qua proxy.
-- [RFC 5842 — WebDAV BIND Extensions](https://www.rfc-editor.org/rfc/rfc5842): ngữ cảnh của **508 Loop Detected**, phân biệt với lỗi client-side redirect limit.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): parsing và resolution URL trong browser.
-- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser redirects, method/body và security policies.
-- [MDN — HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): ví dụ redirect và tình huống lỗi.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): 3xx codes, Location, method semantics, and intervening on cyclical redirects.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI references, URI resolution, path, query, fragment, and dot segments.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cacheability/freshness of 301/302/307/308, Vary, and cache keys.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request/response syntax, message framing, target URI.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and HTTP semantics over HTTP/2.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics transported over QUIC.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): Forwarded header across proxies.
+- [RFC 5842 — WebDAV BIND Extensions](https://www.rfc-editor.org/rfc/rfc5842): context of **508 Loop Detected**, distinct from client-side redirect-limit errors.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parsing and resolution in browsers.
+- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser redirects, method/body, and security policies.
+- [MDN — HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect examples and error scenarios.
 - [Java SE 21 — java.net.http.HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): Redirect.NEVER/NORMAL/ALWAYS.
-- [Java SE 21 — HttpResponse](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.html): response.uri(), previousResponse() và statusCode().
-- [Java SE 21 — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): parse và resolve URI references.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): tạo response 3xx với Location.
+- [Java SE 21 — HttpResponse](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.html): response.uri(), previousResponse(), and statusCode().
+- [Java SE 21 — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): parsing and resolving URI references.
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): creating 3xx responses with Location.
 - [curl manual](https://curl.se/docs/manpage.html): **--location**, **--max-redirs**, **--max-time**, **--connect-timeout**, **--write-out**.
-
-
-
-
-
-
-
-

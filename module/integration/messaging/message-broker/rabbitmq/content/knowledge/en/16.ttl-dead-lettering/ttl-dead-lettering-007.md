@@ -1,70 +1,70 @@
-# Header x-death và lịch sử dead lettering
+# The x-death Header and Dead-Lettering History
 
-Một consumer nhận sự kiện `invoice.created` nhưng hệ thống lưu hóa đơn tạm thời lỗi. Ứng dụng **reject không requeue**, RabbitMQ chuyển message qua một **dead-letter exchange (DLX)** tới queue chờ retry. Sau 3 giây, **message TTL** của queue chờ hết hạn, RabbitMQ dead-letter message trở lại queue chính. Khi consumer nhận lần thứ hai, làm sao biết message đã từng bị từ chối ở đâu, vì lý do gì và bao nhiêu lần? RabbitMQ có thể cung cấp **header `x-death`** để mô tả các lần dead-letter trong đường đi của **chính message ấy**.
+A consumer receives an `invoice.created` event, yet the invoice persistence store suffers a temporary outage. The application **rejects without requeueing**, and RabbitMQ forwards the message through a **dead-letter exchange (DLX)** to a retry wait queue. After 3 seconds, the wait queue's **message TTL** expires, and RabbitMQ dead-letters the message back to the main queue. When the consumer receives it the second time, how can it tell where the message was previously rejected, why, and how many times? RabbitMQ provides the **`x-death` header** describing dead-letter events along **that specific message's** journey.
 
-Nhưng `x-death` thường bị hiểu nhầm: `x-death[0].count` **không phải** “số lần consumer chạy”, một lần `basicNack(..., requeue=true)` **không nhất thiết** tạo thêm entry, và một lần **application republish** không tương đương với **broker dead-letter**. Nếu dùng sai những thông tin này để quyết định retry vô hạn, hệ thống có thể tạo vòng lặp nóng, đưa message vào sai queue hoặc mất dữ liệu khi chuyển sang queue lỗi.
+However, `x-death` is frequently misunderstood: `x-death[0].count` **is not** "how many times the consumer ran," a `basicNack(..., requeue=true)` **does not automatically** append an entry, and an **application republish** is not equivalent to **broker dead-lettering**. Relying on those assumptions to control retries can cause infinite hot loops, route messages into the wrong queue, or drop messages while moving to error queues.
 
-Bài học thuộc chương **TTL và dead lettering**, trong module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**: xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ qua exchange, queue, binding và routing, sử dụng Java/Spring AMQP; kết hợp publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, điều tiết tải, bảo mật và vận hành cụm. Phạm vi kỹ thuật chính là **RabbitMQ AMQP 0-9-1**; các đặc điểm theo phiên bản được ghi rõ khi cần.
+This lesson belongs to the **TTL and dead lettering** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**: building asynchronous messaging systems with RabbitMQ using exchanges, queues, bindings, and routing in Java/Spring AMQP; combining publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load control, security, and cluster operations. The primary technical scope is **RabbitMQ AMQP 0-9-1**; version-specific behaviors are noted where relevant.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu đúng bốn lý do dead-letter thường gặp: `rejected`, `expired`, `maxlen` và `delivery_limit`.
-2. Phân biệt **dead-letter** với **consumer requeue/redelivery** và **publisher/application republish**.
-3. Đọc đúng cấu trúc `x-death` dạng **array các table**, thứ tự mới nhất trước, và **nén theo `(queue, reason)`**.
-4. Hiểu ý nghĩa `queue`, `reason`, `count`, `time`, `exchange`, `routing-keys` và `original-expiration`.
-5. Giải thích `x-first-death-*` và `x-last-death-*` dùng để lưu sự kiện đầu/cuối khác gì với `x-death`.
-6. Viết Java Client/Spring AMQP kiểm tra lịch sử theo **đúng queue + reason** trước khi lập retry policy.
-7. Thực hành luồng **work queue → DLX → retry queue TTL → DLX → work queue** để quan sát `count` tăng.
-8. Thiết kế giới hạn retry, DLQ, idempotency, monitoring và lựa chọn cơ chế an toàn hơn khi phù hợp.
+1. Correctly state the four common dead-letter reasons: `rejected`, `expired`, `maxlen`, and `delivery_limit`.
+2. Distinguish **dead-lettering** from **consumer requeue/redelivery** and **publisher/application republishing**.
+3. Parse the `x-death` structure as an **array of tables**, ordered most recent first, and **compacted by `(queue, reason)`**.
+4. Understand the meaning of `queue`, `reason`, `count`, `time`, `exchange`, `routing-keys`, and `original-expiration`.
+5. Explain how `x-first-death-*` and `x-last-death-*` track the first/latest event compared to `x-death`.
+6. Write Java Client / Spring AMQP code inspecting history by **exact queue + reason** before enforcing retry policies.
+7. Practice a **work queue → DLX → retry TTL queue → DLX → work queue** loop to observe `count` incrementing.
+8. Design retry caps, DLQs, idempotency, monitoring, and safer alternatives where appropriate.
 
-## 2. Bối cảnh: dead-letter xảy ra vào lúc nào?
+## 2. Context: When Does Dead-Lettering Happen?
 
-**Dead-lettering** là thao tác broker lấy một message **đã ở trong queue** rồi phát tiếp qua một exchange được khai báo cho queue ấy khi thỏa một điều kiện dead-letter.
+**Dead-lettering** is an operation where the broker takes a message **already inside a queue** and forwards it through an exchange configured for that queue when a dead-letter condition is met.
 
 ~~~mermaid
 flowchart LR
-    P["Publisher"] --> E{"Exchange chính"}
+    P["Publisher"] --> E{"Main exchange"}
     E --> Q[("work.q")]
     Q --> C["Consumer"]
     C -->|"basic.reject / basic.nack<br/>requeue=false"| Q
     Q -->|"Dead-letter"| D{"DLX"}
-    D --> F[("failed.q hoặc retry.q")]
-    F --> A["Inspector đọc x-death"]
+    D --> F[("failed.q or retry.q")]
+    F --> A["Inspector reading x-death"]
 ~~~
 
-| Lý do ghi vào `x-death.reason` | Điều kiện phía RabbitMQ | Điểm cần nhớ |
+| `x-death.reason` Value | RabbitMQ Condition | Key Takeaway |
 | --- | --- | --- |
-| `rejected` | Consumer dùng `basic.reject` hoặc `basic.nack` với `requeue=false` | Không nhất thiết là lỗi vĩnh viễn; chỉ phản ánh quyết định không requeue tại thời điểm đó |
-| `expired` | Message hết **message TTL** trong queue | Không phải queue TTL/`x-expires` và không phải deadline nghiệp vụ từ header tùy ý |
-| `maxlen` | Message bị loại do **queue length limit/overflow** | Cần đối chiếu policy giới hạn, không nhầm với consumer reject |
-| `delivery_limit` | Quorum queue vượt điều kiện giới hạn số lần delivery thất bại/return theo phiên bản | Không áp dụng giống nhau cho classic queue hoặc mọi kiểu nack/requeue |
+| `rejected` | Consumer calls `basic.reject` or `basic.nack` with `requeue=false` | Not necessarily a permanent error; simply reflects declining requeue at that time |
+| `expired` | Message reaches **message TTL** inside the queue | Not queue TTL (`x-expires`), and not a business deadline from custom headers |
+| `maxlen` | Message evicted due to **queue length limit/overflow** | Check length-limit policy; do not confuse with consumer rejection |
+| `delivery_limit` | Quorum queue exceeds failed-delivery/return limit per version semantics | Does not apply identically to classic queues or all nack/requeue patterns |
 
-**Nếu cả queue bị xóa/hết thời gian tồn tại (`x-expires`), RabbitMQ không dead-letter tất cả message bên trong**. Message TTL khác queue TTL.
+**If the entire queue is deleted or expires (`x-expires`), RabbitMQ does not dead-letter every message inside it.** Message TTL differs from queue TTL.
 
-## 3. Những trường hợp không tự tạo `x-death`
+## 3. Cases That Do Not Automatically Create `x-death`
 
-| Tình huống | Có thêm lịch sử `x-death` ngay không? | Giải thích |
+| Scenario | Adds `x-death` History Immediately? | Explanation |
 | --- | --- | --- |
-| Publisher gọi `basicPublish` thành công | **Không** | Chỉ mới publish |
-| Message được route tới queue lần đầu | **Không** | Đó chưa phải dead-letter |
-| Consumer `basicAck(tag,false)` | **Không** | Delivery được xác nhận hoàn tất |
-| Consumer `basicNack(tag,false,true)` | **Không trực tiếp** | Requeue thường là một delivery tiếp theo, không phải dead-letter |
-| Consumer crash/channel đóng khi còn unacked | **Không trực tiếp** | Broker có thể requeue/redeliver; quorum có đếm lỗi riêng |
-| Consumer `basicNack(tag,false,false)`, queue có DLX | **Có**, nếu broker thực hiện dead-letter | Lý do `rejected` |
-| Message bị TTL hết hạn, queue có DLX | **Có** | Lý do `expired` |
-| Ứng dụng tự publish một message mới vào exchange | **Không phải nối tiếp broker x-death** | Đây là publish attempt mới, cần metadata retry của ứng dụng |
+| Publisher successfully calls `basicPublish` | **No** | Merely published |
+| Message routed to a queue for the first time | **No** | Not a dead-letter event |
+| Consumer calls `basicAck(tag,false)` | **No** | Delivery confirmed complete |
+| Consumer calls `basicNack(tag,false,true)` | **Not directly** | Requeue yields a subsequent delivery, not dead-lettering |
+| Consumer crashes / channel closes while unacked | **Not directly** | Broker can requeue/redeliver; quorum queues track failures separately |
+| Consumer calls `basicNack(tag,false,false)` on queue with DLX | **Yes**, if broker performs dead-lettering | Reason `rejected` |
+| Message TTL expires on queue with DLX | **Yes** | Reason `expired` |
+| App explicitly publishes a new message to an exchange | **Does not extend broker `x-death`** | A new publish attempt requiring app-level retry metadata |
 
-**Không đồng nhất `redelivered=true` với `x-death.count>0`.** Một message có thể bị broker redeliver do consumer crash mà chưa từng dead-letter. Ngược lại, một message qua retry queue TTL rồi trở lại queue chính có thể là **delivery đầu tiên của lần vào queue mới**, nhưng đã có `x-death`.
+**Do not equate `redelivered=true` with `x-death.count>0`.** A message can be redelivered by the broker after a consumer crash without ever being dead-lettered. Conversely, a message returning to the main queue via a TTL retry queue can be the **first delivery of its new stay in that queue**, yet already carry `x-death`.
 
-### Ai tạo `x-death`?
+### Who Creates `x-death`?
 
-Header này do **RabbitMQ broker tạo/cập nhật khi dead-letter** trong AMQP 0-9-1. **Từ RabbitMQ 4.0**, broker không dùng lại lịch sử `x-death` do một client tự đính kèm trong lần publish mới. Vì vậy **không nên copy hoặc giả lập `x-death` để tạo bộ đếm retry ứng dụng**. Với client/server cũ, cũng không dùng header không xác thực làm bằng chứng bảo mật hay audit bất biến.
+This header is **created/updated by the RabbitMQ broker during dead-lettering** in AMQP 0-9-1. **Starting in RabbitMQ 4.0**, the broker ignores client-supplied `x-death` history attached to a fresh publish. Thus **never copy or forge `x-death` to build an application retry counter**. Even on older servers/clients, never treat unauthenticated headers as security proof or immutable audit logs.
 
-## 4. Cấu trúc `x-death`: array các entry, không phải một số
+## 4. `x-death` Structure: An Array of Entries, Not a Single Number
 
-Header `x-death` của AMQP 0-9-1 là **mảng các AMQP field table** (thư viện Java thường biểu diễn bằng `List<?>` chứa các `Map<?, ?>`). Ví dụ dưới đây là một bản **JSON hóa để dễ đọc**, không phải kiểu dữ liệu wire nguyên gốc:
+In AMQP 0-9-1, the `x-death` header is an **array of AMQP field tables** (Java libraries typically represent it as a `List<?>` of `Map<?, ?>`). The example below is **JSON-formatted for readability**, not raw wire types:
 
 ~~~json
 {
@@ -89,31 +89,31 @@ Header `x-death` của AMQP 0-9-1 là **mảng các AMQP field table** (thư vi�
 }
 ~~~
 
-Hãy đọc ví dụ như sau:
+Read this example as follows:
 
-- Message đã bị dead-letter từ **`lab.retry.work.q` do `rejected` hai lần**.
-- Message đã bị dead-letter từ **`lab.retry.wait.q` do `expired` hai lần**.
-- Entry mới nhất đứng đầu. **Không có bốn entry riêng** tương ứng với bốn lần vì broker **nén theo cặp `(queue, reason)`**.
-- `time` là **thời điểm lần đầu tiên** message bị dead-letter **từ queue ấy vì reason ấy**, không phải “thời điểm lần gần nhất”.
-- `exchange` và `routing-keys` cũng là thông tin **trước lần dead-letter đầu tiên cho cặp này**.
+- The message was dead-lettered from **`lab.retry.work.q` due to `rejected` twice**.
+- The message was dead-lettered from **`lab.retry.wait.q` due to `expired` twice**.
+- The most recent entry is first. **There are not four separate entries** for the four hops because the broker **compacts by `(queue, reason)` pair**.
+- `time` is the **first timestamp** the message was dead-lettered **from that queue for that reason**, not "the most recent timestamp."
+- `exchange` and `routing-keys` also reflect **the first dead-lettering for that pair**.
 
-**Đừng dựa vào vị trí `x-death[0]` để lấy “retry count của work queue”**. Entry mới nhất có thể là `retry.wait.q/expired`, trong khi lần retry nghiệp vụ cần đếm `retry.work.q/rejected`.
+**Do not index `x-death[0]` to grab "the work queue's retry count."** The first element may be `retry.wait.q/expired`, whereas business logic needs to count `retry.work.q/rejected`.
 
-## 5. Đọc từng field trong một entry `x-death`
+## 5. Reading Every Field Inside an `x-death` Entry
 
-| Key AMQP 0-9-1 | Kiểu thường gặp | Diễn giải đúng |
+| AMQP 0-9-1 Key | Typical Type | Accurate Interpretation |
 | --- | --- | --- |
-| `queue` | long string | **Queue nguồn**, nơi message rời đi do dead-letter; **không phải queue đích DLQ** |
-| `reason` | long string | Nguyên nhân: `rejected`, `expired`, `maxlen`, `delivery_limit` |
-| `count` | long | Số lần message dead-letter từ **cùng queue, cùng reason** |
-| `time` | AMQP timestamp/Java `Date` | Thời điểm **đầu tiên** của cặp `(queue, reason)` đó |
-| `exchange` | long string | Exchange message đi qua **trước khi dead-letter lần đầu từ queue/reason ấy** |
-| `routing-keys` | array của long string | Các routing key lúc đó, bao gồm `CC` nếu có, không bao gồm `BCC` |
-| `original-expiration` | long string, **tùy chọn** | Giá trị property `expiration` của message trước dead-letter lần đầu, khi đã được đặt |
+| `queue` | long string | **Source queue** that dead-lettered the message; **not the target DLQ** |
+| `reason` | long string | Cause: `rejected`, `expired`, `maxlen`, `delivery_limit` |
+| `count` | long | Number of times dead-lettered from the **same queue with the same reason** |
+| `time` | AMQP timestamp / Java `Date` | **First** timestamp for that `(queue, reason)` pair |
+| `exchange` | long string | Exchange the message passed through **before its first dead-lettering from that queue/reason** |
+| `routing-keys` | array of long strings | Routing keys at that time, including `CC` if any, excluding `BCC` |
+| `original-expiration` | long string, **optional** | Message `expiration` property before the first dead-lettering, if it was set |
 
-### `original-expiration` không giống `x-message-ttl`
+### `original-expiration` Differs From `x-message-ttl`
 
-Nếu publisher đã đặt **per-message TTL** bằng:
+If the publisher set a **per-message TTL**:
 
 ~~~java
 new AMQP.BasicProperties.Builder()
@@ -121,94 +121,94 @@ new AMQP.BasicProperties.Builder()
     .build();
 ~~~
 
-RabbitMQ có thể ghi `original-expiration="5000"` trong entry `x-death` rồi **xóa property `expiration` khỏi message khi dead-letter**, để message không lập tức hết hạn lần nữa chỉ vì mang TTL cũ sang queue khác.
+RabbitMQ can record `original-expiration="5000"` in the `x-death` entry and then **strip the `expiration` property on dead-lettering**, preventing the message from immediately expiring again merely from carrying its old TTL into the next queue.
 
-Nếu TTL đến từ **queue argument `x-message-ttl` hoặc policy `message-ttl`**, đừng tự suy ra entry luôn có `original-expiration`; đây là **giá trị gốc của property do publisher đặt**, không phải tên khác của queue TTL. Khi hai TTL cùng tồn tại, RabbitMQ áp dụng thời hạn hiệu lực nhỏ hơn.
+When TTL came from **queue argument `x-message-ttl` or policy `message-ttl`**, do not assume `original-expiration` will be present; it stores the **original publisher-set property**, not an alias for queue TTL. When both TTLs exist, RabbitMQ applies the shorter effective limit.
 
-### Thông tin nào `x-death` không cung cấp?
+### What Information Does `x-death` Omit?
 
-Nó không ghi lại **mỗi lần consumer nhận message**, không lưu stack trace exception, không đưa ra timestamp độc lập cho tất cả lần retry, không chứng minh việc lưu DLQ là bền và không xác nhận transaction nghiệp vụ. Những thông tin đó cần log/traces, publisher confirms, consumer transaction và audit riêng.
+It does not record **every consumer delivery**, store exception stack traces, provide separate timestamps for every retry, guarantee durable DLQ storage, or confirm business transactions. Those require logs/traces, publisher confirms, consumer transactions, and dedicated audits.
 
-## 6. Vì sao broker nén theo cặp `(queue, reason)`?
+## 6. Why Does the Broker Compact by `(queue, reason)`?
 
-Nếu một message đi qua một vòng retry 1.000 lần mà broker ghi **một entry mới cho từng lượt**, header sẽ phình to theo số vòng. RabbitMQ tránh điều này bằng cách **gộp các lần dead-letter cùng một queue và reason**.
+If a message traversed a retry loop 1,000 times and the broker appended a **brand-new entry per hop**, the header would bloat linearly with hops. RabbitMQ prevents this by **merging dead-letter occurrences sharing the same queue and reason**.
 
-Ví dụ:
+Example:
 
-| Lượt dead-letter | Queue nguồn | Reason | Entry trong `x-death` sau lượt đó |
+| Dead-Letter Hop | Source Queue | Reason | `x-death` Entries After Hop |
 | --- | --- | --- | --- |
 | 1 | `work.q` | `rejected` | `(work.q,rejected,count=1)` |
-| 2 | `wait.q` | `expired` | Thêm `(wait.q,expired,count=1)` |
-| 3 | `work.q` | `rejected` | Tăng `(work.q,rejected,count=2)` |
-| 4 | `wait.q` | `expired` | Tăng `(wait.q,expired,count=2)` |
-| 5 | `work.q` | `rejected` | Tăng `(work.q,rejected,count=3)` |
+| 2 | `wait.q` | `expired` | Adds `(wait.q,expired,count=1)` |
+| 3 | `work.q` | `rejected` | Increments `(work.q,rejected,count=2)` |
+| 4 | `wait.q` | `expired` | Increments `(wait.q,expired,count=2)` |
+| 5 | `work.q` | `rejected` | Increments `(work.q,rejected,count=3)` |
 
-Mảng chỉ cần **hai nhóm** trong ví dụ này, mặc dù đã xảy ra năm sự kiện dead-letter. Nếu cùng queue trước đó bị `expired` rồi về sau bị `rejected`, chúng là **hai nhóm khác nhau** vì reason khác.
+The array needs only **two groups** in this example despite five dead-letter events. If the same queue previously `expired` a message and later `rejected` it, those stay **two distinct groups** because their reasons differ.
 
 ~~~mermaid
 flowchart TD
     A["work.q → rejected (#1)"] --> B["wait.q → expired (#1)"]
     B --> C["work.q → rejected (#2)"]
     C --> D["wait.q → expired (#2)"]
-    D --> H["x-death gồm 2 nhóm:<br/>work/rejected count=2<br/>wait/expired count=2"]
+    D --> H["x-death has 2 groups:<br/>work/rejected count=2<br/>wait/expired count=2"]
 ~~~
 
-### Thứ tự entry và độ chính xác
+### Entry Ordering and Precision
 
-RabbitMQ sắp xếp mảng theo **độ gần đây của sự kiện dead-letter**, entry gần đây hơn đứng trước. **Nhưng `time` của entry nhóm là thời điểm dead-letter đầu tiên của nhóm ấy**, không tự đổi thành “last time” sau khi count tăng. Trong AMQP 1.0 có các thuộc tính lịch sử khác (`first-time`/`last-time`) nhưng bài này đang dùng **`x-death` AMQP 0-9-1**, không nên tự thêm trường `last-time` vào map AMQP 0-9-1.
+RabbitMQ orders the array by **recency of the dead-letter event**, placing the latest first. **However, `time` on a grouped entry remains the first death timestamp for that group**, not updating to "last time" as `count` increments. AMQP 1.0 uses different history attributes (`first-time`/`last-time`), whereas this lesson covers **AMQP 0-9-1 `x-death`**, so do not invent a `last-time` field in AMQP 0-9-1 maps.
 
-## 7. `x-first-death-*` và `x-last-death-*`
+## 7. `x-first-death-*` and `x-last-death-*`
 
-Ngoài mảng `x-death`, RabbitMQ bổ sung các header tổng quát về **lần dead-letter đầu tiên** và **lần gần nhất**.
+Alongside `x-death`, RabbitMQ adds summary headers for the **first** and **most recent** dead-letter event.
 
-| Header | Giá trị |
+| Header | Value |
 | --- | --- |
-| `x-first-death-queue` | Queue nguồn khi message bị dead-letter **lần đầu** |
-| `x-first-death-reason` | Reason của lần đầu |
-| `x-first-death-exchange` | Exchange trước lần đầu |
-| `x-last-death-queue` | Queue nguồn của **lần dead-letter gần nhất** |
-| `x-last-death-reason` | Reason của lần gần nhất |
-| `x-last-death-exchange` | Exchange trước lần gần nhất |
+| `x-first-death-queue` | Source queue of the **first** dead-lettering |
+| `x-first-death-reason` | Reason of the first dead-lettering |
+| `x-first-death-exchange` | Exchange before the first dead-lettering |
+| `x-last-death-queue` | Source queue of the **most recent** dead-lettering |
+| `x-last-death-reason` | Reason of the most recent dead-lettering |
+| `x-last-death-exchange` | Exchange before the most recent dead-lettering |
 
-**Bộ `x-first-*` được giữ nguyên trong các lần dead-letter tiếp theo**. Bộ `x-last-*` được cập nhật tương ứng với lần gần nhất.
+**The `x-first-*` set stays unchanged across subsequent dead-letterings.** The `x-last-*` set updates to match the latest hop.
 
-### Timeline minh họa
+### Illustrative Timeline
 
 ~~~text
 1. work.q reject (requeue=false):
    first.queue=work.q, first.reason=rejected
    last.queue=work.q,  last.reason=rejected
 
-2. wait.q hết TTL:
-   first.queue=work.q, first.reason=rejected (không đổi)
+2. wait.q TTL expires:
+   first.queue=work.q, first.reason=rejected (unchanged)
    last.queue=wait.q,  last.reason=expired
 
-3. work.q reject lần hai:
-   first.queue=work.q, first.reason=rejected (không đổi)
+3. work.q second reject:
+   first.queue=work.q, first.reason=rejected (unchanged)
    last.queue=work.q,  last.reason=rejected
 ~~~
 
-**Bộ first/last không thay mảng `x-death`**: nó không mang `count` theo cặp và cũng không lưu từng bước chi tiết. Khi viết dashboard, cần biết bạn đang hỏi *nguồn lỗi đầu tiên*, *lỗi gần nhất* hay *số lượt dead-letter từ work queue*.
+**The first/last headers do not replace the `x-death` array**: they carry no per-pair `count` and do not retain intermediate hops. When building dashboards, clarify whether you are asking for *original error source*, *most recent failure*, or *number of dead-letterings from the work queue*.
 
-## 8. Phân biệt `x-death` với các ID và header khác
+## 8. Distinguishing `x-death` From Other IDs and Headers
 
-| Trường | Do ai gán? | Nó trả lời câu hỏi gì? |
+| Field | Assigned By | What Question Does It Answer? |
 | --- | --- | --- |
-| `x-death` | Broker trong chuỗi **dead-letter** | Message bị dead-letter từ queue nào, reason nào, bao nhiêu lần? |
-| `x-first-death-*`, `x-last-death-*` | Broker | Lần dead-letter đầu/cuối ở đâu/vì sao? |
-| `redelivered` | Broker trên delivery | Broker có dấu hiệu message đã từng được giao lại? |
-| `deliveryTag` | Broker **theo consuming channel** | Delivery nào cần `basicAck/basicNack`? |
-| `x-delivery-count` | Quorum queue theo phiên bản/cơ chế delivery failures | Số lần delivery bị coi là thất bại theo broker, **không phải `x-death.count`** |
-| `x-acquired-count` | Quorum queue từ RabbitMQ 4.3 | Số lần message được cấp cho consumer; không chắc consumer đã thực sự thấy |
-| `messageId` / `eventId` | Ứng dụng publisher | Định danh message/sự kiện nghiệp vụ để trace/idempotency |
-| `retry_count` (Spring AMQP 3.2+) | Spring/application | Số lần retry ứng dụng cần theo dõi khi republish thủ công |
-| Publisher confirm sequence | Publishing channel | Lần publish nào broker đã confirm? |
+| `x-death` | Broker during **dead-lettering** | From which queues, for which reasons, and how many times was the message dead-lettered? |
+| `x-first-death-*`, `x-last-death-*` | Broker | Where and why did the first/last dead-lettering occur? |
+| `redelivered` | Broker on delivery | Does the broker indicate this message was previously delivered? |
+| `deliveryTag` | Broker **per consuming channel** | Which delivery is being `basicAck`/`basicNack`ed? |
+| `x-delivery-count` | Quorum queue per version/failure tracking | Failed delivery attempts per broker rules, **not `x-death.count`** |
+| `x-acquired-count` | Quorum queue as of RabbitMQ 4.3 | How many times the message was handed to a consumer; does not prove the consumer saw it |
+| `messageId` / `eventId` | Publisher application | Message/business event identifier for tracing and idempotency |
+| `retry_count` (Spring AMQP 3.2+) | Spring / application | Application-tracked retry count during manual republishing |
+| Publisher confirm sequence | Publishing channel | Which publish call did the broker confirm? |
 
-RabbitMQ 4.3 có thay đổi đáng chú ý đối với **`basic.nack(requeue=true)` ở quorum queue**: trường hợp này không nhất thiết tăng `x-delivery-count` và không còn là cùng cách đếm delivery limit như các phiên bản trước. **Không thay `x-death.count` bằng `x-delivery-count`** hay ngược lại. Hãy kiểm tra cơ chế/quorum version trước khi đặt giới hạn poison-message.
+RabbitMQ 4.3 introduced a notable change for **`basic.nack(requeue=true)` on quorum queues**: it no longer increments `x-delivery-count` or counts identically toward `delivery-limit` as in earlier versions. **Never swap `x-death.count` with `x-delivery-count`** or vice versa. Verify quorum mechanics for your version before setting poison-message thresholds.
 
-## 9. Ví dụ header sau hai vòng TTL + DLX
+## 9. Example Headers After Two TTL + DLX Cycles
 
-Giả sử luồng:
+Suppose the flow is:
 
 ~~~mermaid
 flowchart LR
@@ -219,7 +219,7 @@ flowchart LR
     WAIT -->|"Expired → DLX"| WX
 ~~~
 
-Sau hai vòng đầy đủ, consumer nhận message trở lại `work.q`. Một bản hiển thị **đã chuẩn hóa để minh họa** có thể là:
+After two full cycles, the consumer receives the message back in `work.q`. A **normalized illustrative view** might look like:
 
 ~~~json
 {
@@ -241,42 +241,42 @@ Sau hai vòng đầy đủ, consumer nhận message trở lại `work.q`. Một 
 }
 ~~~
 
-**`time` trong đoạn JSON chỉ là nhãn minh họa**, trên wire AMQP 0-9-1 nó là timestamp chứ không phải chuỗi “first expiry”. `x-last-death-*` là nguồn ở **lần gần nhất (`wait.q/expired`)**, dù `x-first-death-*` vẫn là `work.q/rejected`.
+**`time` in this JSON is merely an illustrative label**; on the AMQP 0-9-1 wire it is a timestamp, not the string `"first expiry"`. `x-last-death-*` reflects the **most recent hop (`wait.q/expired`)**, while `x-first-death-*` stays `work.q/rejected`.
 
-### Đừng tự suy luận tổng attempts từ `count`
+### Do Not Blindly Infer Total Attempts From `count`
 
-Nếu lần nhận đầu tiên của `work.q` không có `x-death`, consumer reject hai lần và đến lần nhận thứ ba mới xử lý thành công, trên lần thứ ba:
+If the first delivery from `work.q` has no `x-death`, the consumer rejects twice, and succeeds on the third receipt, then on that third receipt:
 
 ~~~text
 x-death[work.q,rejected].count = 2
-số lần message đã đi qua callback work.q = 3
+times the message entered the work.q callback = 3
 ~~~
 
-Đó là tình huống **minh họa trong một luồng vòng lặp được kiểm soát**. Trong production có thể xảy ra consumer crash/requeue, publisher republish hoặc route khác, nên không thể chuyển công thức này thành quy tắc tổng quát “attemptCount = x-death.count + 1”.
+That holds **only in a controlled loop test**. Production introduces consumer crashes/requeues, publisher republishes, and alternative routes, so you cannot turn this into a universal rule `attemptCount = x-death.count + 1`.
 
-## 10. Queue TTL khác per-message TTL và khác deadline nghiệp vụ
+## 10. Queue TTL vs. Per-Message TTL vs. Business Deadlines
 
-| Cơ chế | Cấu hình | Điều broker làm | Điều không được giả định |
+| Mechanism | Configuration | What the Broker Does | What Must Not Be Assumed |
 | --- | --- | --- | --- |
-| **Queue-level message TTL** | Queue argument `x-message-ttl` hoặc policy `message-ttl` | Message hết hạn khi chờ trong queue | `original-expiration` luôn có |
-| **Per-message TTL** | AMQP property `expiration="3000"` | Message riêng lẻ có thời hạn | Chắc chắn được quét/xóa đúng từng mili giây |
-| **Queue TTL** | `x-expires`/policy `expires` | Queue không dùng có thể bị xóa sau thời hạn | Mọi message trong queue đều được dead-letter |
-| **Business deadline** | `deadlineAt` trong payload/header ứng dụng | **RabbitMQ không tự hiểu** quy tắc nghiệp vụ | TTL tự dừng một transaction đã bắt đầu |
+| **Queue-level message TTL** | Queue argument `x-message-ttl` or policy `message-ttl` | Messages expire while waiting in the queue | `original-expiration` is always present |
+| **Per-message TTL** | AMQP property `expiration="3000"` | Individual message has a lifetime | Guaranteed exact-millisecond scan/removal |
+| **Queue TTL** | `x-expires` / policy `expires` | Unused queue can be deleted after lifetime | All messages inside get dead-lettered |
+| **Business deadline** | `deadlineAt` in app payload/headers | **RabbitMQ does not interpret** business rules | TTL stops an already-started transaction |
 
-RabbitMQ không giao một message đã bị xác định hết hạn như message sẵn. Nhưng **thời điểm loại khỏi storage / dead-letter** có thể phụ thuộc queue type và vị trí trong queue; nhất là các message có TTL riêng và đứng sau message chưa expired.
+RabbitMQ does not deliver a message already deemed expired as an available message. Yet **actual removal from storage / dead-lettering** can depend on queue type and queue position — especially for per-message TTL sitting behind unexpired messages.
 
-Với retry queue dùng **queue-level TTL 3 giây**, những message nằm trong queue chờ có thể được dead-letter sang queue chính sau thời gian giữ tương ứng. Khi message được giao cho consumer **trước khi hết TTL**, việc nó đang xử lý lâu không bị TTL cấp queue tự động hủy giữa chừng.
+With a retry queue using a **3-second queue-level TTL**, messages waiting there can dead-letter back to the main queue after the corresponding wait. If a message is delivered to a consumer **before TTL expires**, slow processing does not make the queue TTL abort it mid-flight.
 
-## 11. Routing key đổi thế nào khi broker dead-letter?
+## 11. How Does the Routing Key Change When the Broker Dead-Letters?
 
-Khi queue có:
+When a queue configures:
 
 ~~~text
 x-dead-letter-exchange = retry.x
 x-dead-letter-routing-key = wait
 ~~~
 
-Message trước đó được publish vào `work.x` với routing key `work`, nhưng khi dead-letter, broker republish tới `retry.x` dùng routing key `wait`. Đến queue `wait.q`, nếu tiếp tục dead-letter về `work.x` với routing key `work`, routing key hiện tại lại đổi.
+a message originally published to `work.x` with key `work` is republished by the broker to `retry.x` with routing key `wait` when dead-lettered. From `wait.q`, if it dead-letters back to `work.x` with key `work`, the active routing key changes again.
 
 ~~~mermaid
 flowchart TD
@@ -287,54 +287,54 @@ flowchart TD
     C --> W
 ~~~
 
-**`x-death.routing-keys` ghi lại routing key trước lần dead-letter đầu tiên của từng cặp**. Nó không phải chuỗi toàn bộ các routing key mà message từng đi qua. Nếu DLX cấu hình một routing key riêng, các header routing `CC` cũng có thể bị thay đổi; broker không giữ `BCC` như một đường trace có thể dựa vào.
+**`x-death.routing-keys` records the routing keys prior to the first dead-lettering for each pair.** It is not a full list of every routing key the message ever carried. When a DLX specifies an override routing key, `CC` routing headers can also be affected; the broker does not preserve `BCC` as a reliable trace.
 
-### DLX không tồn tại hoặc không route được
+### Missing or Unroutable DLX
 
-DLX là một **exchange bình thường**. Nếu không tồn tại, binding sai hoặc queue đích không thể tiếp nhận, message có thể **bị mất hoặc kẹt chuyển tiếp**, phụ thuộc queue type và chiến lược dead-letter. Vì vậy:
+A DLX is a **normal exchange**. If it does not exist, bindings mismatch, or the target queue cannot accept messages, the message can be **lost or stuck in forwarding**, depending on queue type and dead-letter strategy. Therefore:
 
-- Tạo exchange/binding/queue trước khi thử.
-- Kiểm tra quyền **read** trên queue nguồn và **write** lên DLX của tài khoản khai báo theo quy tắc RabbitMQ.
-- Theo dõi queue lỗi/timeout và dead-letter flow; **sự xuất hiện của `x-death` không chứng minh message đã được lưu an toàn tại queue đích**.
+- Create exchanges, bindings, and queues before testing.
+- Verify the declaring account holds **read** on the source queue and **write** on the DLX per RabbitMQ rules.
+- Monitor error/timeout queues and dead-letter flows; **seeing `x-death` does not prove the message landed safely in a target queue**.
 
-## 12. Dead-letter cycle và nguy cơ loop vô hạn
+## 12. Dead-Letter Cycles and Infinite Loop Risks
 
-Một retry pattern phổ biến là **work queue reject → retry wait queue TTL → work queue**. Nó hữu ích để tạo độ trễ mà không phải consumer gọi `Thread.sleep` hàng loạt, nhưng có nguy cơ:
+A common retry pattern is **work queue reject → TTL retry wait queue → work queue**. It introduces delay without making consumers call `Thread.sleep` en masse, yet introduces risks:
 
-- Poison message bị từ chối vô hạn.
-- Retry queue tích backlog và chiếm storage.
-- Hết TTL hàng loạt tạo **retry storm**.
-- Message thay đổi order khi trở lại queue chính.
-- DLX/binding sai khiến message mất trên đường.
+- Poison messages rejected endlessly.
+- Retry queues piling up backlogs and consuming storage.
+- Mass TTL expirations causing **retry storms**.
+- Messages reordering when returning to the main queue.
+- Misconfigured DLX/bindings losing messages mid-route.
 
-RabbitMQ có cơ chế phát hiện **dead-letter cycle** và có thể loại message nếu nó quay vòng mà **không có consumer rejection trong toàn chu kỳ**. Đừng coi đó là một “retry budget” bảo đảm. Vòng lặp minh họa của bài có **consumer reject** nên **phải tự giới hạn retry**.
+RabbitMQ performs **dead-letter cycle detection** and can drop messages that cycle **without any consumer rejections throughout the cycle**. Never treat that as a guaranteed retry budget. Because the loop in this lesson includes **consumer rejections**, you **must enforce retry limits yourself**.
 
-### Đặt retry budget theo đường đi thực tế
+### Setting a Retry Budget Along the Actual Path
 
-Ví dụ ứng dụng quy định **tối đa 2 lần reject từ `work.q`**, sau đó có thể:
+For instance, an app enforces **at most 2 rejections from `work.q`**, and then can:
 
-1. Thử xử lý lần thứ ba và ACK nếu thành công (như lab sau).
-2. Nếu vẫn lỗi, ghi trạng thái/poison record bền vững, chuyển sang parking queue qua workflow được xác nhận và **chỉ ACK message gốc sau khi hoàn tất trách nhiệm đã thỏa thuận**.
-3. Hoặc cấu hình topology/chính sách khác để sau số lần thất bại cho phép đi DLQ thay vì quay vòng. **Không tự giả định DLX sẽ thay routing key theo `x-death.count` nếu bạn chưa có cơ chế điều phối**.
+1. Attempt a third execution and ACK if successful (as in the lab below).
+2. If it still fails, durably persist status/poison record, forward to a parking queue via a confirmed workflow, and **only ACK the original message once agreed responsibility is transferred**.
+3. Or configure topology/policies so failures route to a DLQ after the allowed attempts instead of cycling. **Never assume a DLX changes its routing key automatically based on `x-death.count` unless you build explicit orchestration.**
 
-Khi consumer **tự republish sang parking queue rồi ACK message gốc**, đó là **hai thao tác không atomic**: nếu crash giữa publish và ACK có thể tạo duplicate. Cần publisher confirms, idempotency, outbox/audit hoặc cơ chế broker phù hợp để quản lý khoảng lỗi này.
+When a consumer **manually republishes to a parking queue and ACKs the original message**, those are **two non-atomic operations**: crashing between publish and ACK can produce duplicates. Use publisher confirms, idempotency, outbox/audit, or matching broker capabilities to manage that gap.
 
-## 13. x-death không phải bằng chứng exactly-once hay audit bất biến
+## 13. `x-death` Is Neither Proof of Exactly-Once Nor an Immutable Audit
 
-Một record `x-death` cho biết các sự kiện broker **đã quan sát trong chuỗi dead-letter của message**. Nhưng:
+An `x-death` record reports broker-observed events **in a message's dead-letter chain**. Still, it:
 
-- **Không chứng minh consumer commit DB**: broker không thể nhìn vào transaction database bên ngoài.
-- **Không chứng minh đủ số lần xử lý**: redelivery do network crash có thể không dead-letter.
-- **Không chống publisher duplicate**: hai message mới cùng `eventId` có thể có lịch sử `x-death` khác nhau.
-- **Không tự bảo đảm DLQ bền**: chuyển qua DLX có thể gặp lỗi và chiến lược at-most-once.
-- **Không thay business retry budget**: mỗi queue/reason có count riêng; route có thể thay đổi.
-- **Không phải security token**: x-death không định danh/truy xuất quyền ai đã tạo sự kiện hay xác thực nội dung nghiệp vụ.
+- **Does not prove DB commit**: the broker cannot inspect external database transactions.
+- **Does not prove total processing count**: redeliveries from network crashes do not necessarily dead-letter.
+- **Does not prevent publisher duplicates**: two distinct messages with the same `eventId` carry independent `x-death` histories.
+- **Does not guarantee durable DLQ storage**: DLX forwarding can fail under at-most-once.
+- **Does not replace a business retry budget**: each queue/reason has its own count, and routes can evolve.
+- **Is not a security token**: `x-death` neither authenticates who created an event nor validates business payloads.
 
-Giữ **`eventId` bất biến** qua retry/republish, tách **`publishAttemptId`**, ghi audit trạng thái ở database khi nghiệp vụ cần, và cho consumer idempotent trước khi ACK. `x-death` là **metadata quan sát và hỗ trợ điều phối**, không phải nguồn sự thật duy nhất.
+Keep an **immutable `eventId`** across retries/republishes, separate **`publishAttemptId`**, audit business state in a database when needed, and ensure consumers are idempotent before ACKing. `x-death` is **observability and coordination metadata**, not the sole source of truth.
 
-## 14. Quan sát `x-death` trong Java Client: kiểu dữ liệu thực tế
+## 14. Reading `x-death` in Java Client: Actual Runtime Types
 
-RabbitMQ Java Client đọc headers qua:
+RabbitMQ Java Client accesses headers via:
 
 ~~~java
 AMQP.BasicProperties properties = delivery.getProperties();
@@ -342,9 +342,9 @@ Map<String, Object> headers = properties.getHeaders();
 Object rawXDeath = headers == null ? null : headers.get("x-death");
 ~~~
 
-**Đừng ép trực tiếp `(List<Map<String, String>>) rawXDeath`.** Kiểu value của AMQP table có thể là `LongString`, `Long`, `Date`, `List`, không phải mọi trường đều là Java `String`. Cần kiểm tra kiểu, phòng trường thiếu và chọn cặp `(queue, reason)` để lấy count.
+**Never blindly cast `(List<Map<String, String>>) rawXDeath`.** AMQP table values can be `LongString`, `Long`, `Date`, or `List`—not every field is a Java `String`. Check types, handle missing fields, and match `(queue, reason)` explicitly when reading counts.
 
-Một helper an toàn hơn:
+A safer helper:
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -421,20 +421,20 @@ public final class XDeathReader {
 }
 ~~~
 
-Helper chỉ **đọc header**, không quyết định mọi lỗi mạng hay nghiệp vụ. `countFor` trả 0 nếu entry vắng/không đúng kiểu, phù hợp lab nhưng production cần log/cảnh báo khi header bị malformed. `String.valueOf(LongString)` dùng để hiển thị nội dung; Java Client thường trả AMQP long strings có `toString()` dễ đọc, nhưng nếu muốn chuẩn hóa ở đa ngôn ngữ cần xử lý kiểu byte/encoding cẩn thận.
+This helper only **reads headers**; it does not resolve network or business failures. `countFor` returns 0 when an entry is missing or malformed—fine for a lab, while production should log/alert on malformed headers. `String.valueOf(LongString)` prints cleanly because Java Client `LongString` has a readable `toString()`, though cross-language standardization should handle byte encoding carefully.
 
-## 15. Thiết lập một vòng TTL/DLX có thể chạy trên Java Client
+## 15. Setting Up a Runnable TTL/DLX Cycle in Java Client
 
-Lab sử dụng **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) với Java 11+, broker ở `localhost:5672`, vhost `xdeath-lab` đã tồn tại và user lab có đủ quyền khai báo, publish, consume. Toàn bộ topology **chỉ dành cho môi trường lab riêng**:
+The lab uses **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) on Java 11+, broker at `localhost:5672`, an existing `xdeath-lab` vhost, and a lab user with declare, publish, and consume permissions. The entire topology is **strictly for an isolated lab environment**:
 
-| Thành phần | Giá trị | Nhiệm vụ |
+| Component | Value | Role |
 | --- | --- | --- |
-| Exchange công việc | `lab.xdeath.work.x`, direct, durable | Nhận message mới và message quay lại |
-| Queue công việc | `lab.xdeath.work.q`, durable | Consumer xử lý; `requeue=false` → retry exchange |
-| Exchange retry | `lab.xdeath.retry.x`, direct, durable | Đưa message lỗi sang queue chờ |
-| Queue chờ retry | `lab.xdeath.wait.q`, durable, `x-message-ttl=3000` | Sau khoảng 3 giây → dead-letter về work exchange |
-| Binding chính | `work` | `work.x → work.q` |
-| Binding chờ | `wait` | `retry.x → wait.q` |
+| Work exchange | `lab.xdeath.work.x`, direct, durable | Accepts new and returning messages |
+| Work queue | `lab.xdeath.work.q`, durable | Consumer processes; `requeue=false` → retry exchange |
+| Retry exchange | `lab.xdeath.retry.x`, direct, durable | Sends failed messages to wait queue |
+| Retry wait queue | `lab.xdeath.wait.q`, durable, `x-message-ttl=3000` | After ~3 seconds → dead-letters back to work exchange |
+| Main binding | `work` | `work.x → work.q` |
+| Wait binding | `wait` | `retry.x → wait.q` |
 
 ~~~mermaid
 flowchart LR
@@ -447,7 +447,7 @@ flowchart LR
     WAIT -->|"DLX: work.x<br/>routingKey=work"| E
 ~~~
 
-### Java: topology setup
+### Java: Topology Setup
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -490,15 +490,15 @@ final class XDeathLabTopology {
 }
 ~~~
 
-**Vì sao dùng hardcoded `x-arguments` trong lab?** Để người học có topology tự chứa, chạy thử dễ đối chiếu. Trong production, RabbitMQ khuyến nghị đặt DLX, TTL và routing bằng **policies** khi có thể, để có thể đổi mà không redeclare queue; x-arguments hardcoded có thể làm queue declare không tương đương và đóng channel `PRECONDITION_FAILED` khi cấu hình thay đổi.
+**Why use hardcoded `x-arguments` in the lab?** So learners get a self-contained topology easy to run and verify. In production, RabbitMQ recommends setting DLX, TTL, and routing via **policies** where feasible so they can change without redeclaring queues; hardcoded x-arguments can cause inequivalent declaration errors (`PRECONDITION_FAILED`) and channel closure when configs change.
 
-### Không để vòng lặp chạy mãi
+### Prevent the Loop From Running Forever
 
-Queue chờ TTL **không có consumer**. Nếu chạy một consumer vào `wait.q` để “kiểm tra message”, nó có thể rút message khỏi ready queue trước khi TTL hết hạn, làm hỏng kết quả thí nghiệm. Hãy đọc lịch sử **khi message quay về work queue**; consumer ở mục tiếp theo sẽ in header nhận được.
+The TTL wait queue has **no consumer**. Running a consumer on `wait.q` just to "inspect messages" will pull messages before TTL expires and ruin the experiment. Inspect history **once the message returns to the work queue**; the consumer in the next section prints headers on every receipt.
 
-## 16. Java Client: publisher tạo event ổn định và chờ confirm
+## 16. Java Client: Publisher Sending Stable Event and Awaiting Confirm
 
-Tạo file `XDeathLabPublisher.java` cùng thư mục Java với `XDeathLabTopology.java` và `XDeathReader.java`:
+Create `XDeathLabPublisher.java` in the same Java directory as `XDeathLabTopology.java` and `XDeathReader.java`:
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -545,7 +545,7 @@ public final class XDeathLabPublisher {
             channel.basicPublish(
                 XDeathLabTopology.WORK_EXCHANGE,
                 "work",
-                true, // mandatory, xử lý return riêng
+                true, // mandatory, handle returns explicitly
                 properties,
                 body);
 
@@ -561,17 +561,17 @@ public final class XDeathLabPublisher {
 }
 ~~~
 
-Ở đây **publisher confirm ACK** là kết quả **broker xác nhận publish attempt**, không phải dấu hiệu message đã xử lý thành công hoặc đã vào DLQ. Trong vòng retry bằng **broker dead-letter**, các lần RabbitMQ chuyển message qua DLX **không phải các lần publisher Java gọi `basicPublish` mới**.
+Here **publisher confirm ACK** means the **broker accepted the publish attempt**, not that the message succeeded in business processing or reached a DLQ. During a **broker dead-letter** retry loop, RabbitMQ's forwarding across DLXs **does not mean the Java publisher called `basicPublish` anew**.
 
-## 17. Java Client: consumer đếm đúng `work.q/rejected`
+## 17. Java Client: Consumer Counting `work.q/rejected` Accurately
 
-Mục đích thí nghiệm:
+Experiment flow:
 
-- Lần nhận thứ nhất: chưa có `x-death` → từ chối, không requeue.
-- Lần nhận thứ hai: `work.q/rejected.count=1` và `wait.q/expired.count=1` → từ chối tiếp.
-- Lần nhận thứ ba: `work.q/rejected.count=2` và `wait.q/expired.count=2` → **giả lập xử lý thành công** rồi ACK.
+- First receipt: no `x-death` yet → reject without requeue.
+- Second receipt: `work.q/rejected.count=1` and `wait.q/expired.count=1` → reject again.
+- Third receipt: `work.q/rejected.count=2` and `wait.q/expired.count=2` → **simulate success** and ACK.
 
-Chương trình cố tình dừng ở **hai lần reject** để không tạo vòng lặp vô hạn:
+The program intentionally stops after **two rejections** to prevent an infinite loop:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -618,9 +618,9 @@ public final class XDeathCycleConsumer {
                     return;
                 }
 
-                // LAB ONLY: giả lập nghiệp vụ thành công ở lượt thứ ba.
-                // Production: DB transaction idempotent, audit và
-                // chỉ ACK sau khi commit thành công.
+                // LAB ONLY: simulate business success on third attempt.
+                // Production: idempotent DB transaction, audit, and
+                // ACK only after commit succeeds.
                 System.out.println(
                     "SIMULATED_SUCCESS → ACK eventId=" + eventId);
                 channel.basicAck(tag, false);
@@ -640,22 +640,22 @@ public final class XDeathCycleConsumer {
 }
 ~~~
 
-### Vì sao xét đúng `queue + reason`?
+### Why Filter by Exact `queue + reason`?
 
-Trong lần nhận thứ hai, entry ở vị trí đầu `x-death[0]` thường là **`wait.q/expired`**. Nếu code lấy `x-death[0].count` và cho rằng đó là “số lần reject work”, bạn sẽ nhận **1** theo một lý do **khác**. Về sau, nếu message đi sang queue thứ ba hay có `maxlen`/`delivery_limit`, cách đếm sai đó có thể khiến retry budget hỏng hoàn toàn.
+On the second receipt, the first entry `x-death[0]` is usually **`wait.q/expired`**. If code blindly grabs `x-death[0].count` assuming it is "work rejections," it reads **1** from a **different reason**. Later, if the message enters a third queue or hits `maxlen`/`delivery_limit`, that flawed shortcut breaks the retry budget completely.
 
-**Đây là ví dụ đếm để quan sát đường broker-DLX cụ thể**, không phải policy retry production. Trong ứng dụng thật, cần xử lý cả message thiếu header, invalid schema, eventId trống, queue rename, thay đổi routing, lost ACK, idempotency và trạng thái terminal; code demo **không được ACK một poison message chỉ vì nó đã bị reject hai lần** nếu chưa có quy trình nghiệp vụ an toàn.
+**This counts solely to observe a specific broker-DLX loop**, not as a production retry policy. Real applications must handle missing headers, invalid schemas, blank `eventId`s, queue renames, routing changes, lost ACKs, idempotency, and terminal states; production code **must never ACK a poison message merely because it was rejected twice** without a safe business workflow.
 
-## 18. Lab A: quan sát `x-death` tăng qua hai vòng
+## 18. Lab A: Observing `x-death` Increment Over Two Cycles
 
-**Điều kiện:** vhost `xdeath-lab` riêng, không có message cũ, một consumer work queue; không có consumer nào trên queue chờ `wait.q`.
+**Prerequisites:** isolated `xdeath-lab` vhost, no stale messages, one consumer on the work queue, and zero consumers on `wait.q`.
 
-1. Biên dịch bốn lớp `XDeathLabTopology`, `XDeathReader`, `XDeathLabPublisher`, `XDeathCycleConsumer` với RabbitMQ Java Client.
-2. Mở terminal A chạy `XDeathCycleConsumer`.
-3. Mở terminal B chạy `XDeathLabPublisher`, chờ broker xác nhận publish.
-4. Quan sát console terminal A trong **hai lượt chờ TTL khoảng 3 giây mỗi lượt**. Thời điểm chính xác có thể lệch do scheduler và thời điểm quét message hết hạn.
-5. Đối chiếu các trường `x-first-death-*`, `x-last-death-*` và từng nhóm `x-death` với bảng dưới.
-6. Xác minh message cuối được ACK, không còn ready/unacked trên queue test, và không phát sinh loop.
+1. Compile `XDeathLabTopology`, `XDeathReader`, `XDeathLabPublisher`, and `XDeathCycleConsumer` with RabbitMQ Java Client.
+2. Start `XDeathCycleConsumer` in Terminal A.
+3. Run `XDeathLabPublisher` in Terminal B and wait for broker publish confirmation.
+4. Watch Terminal A across **two ~3-second TTL wait cycles**. Exact timing varies with scheduling and expiry scans.
+5. Match `x-first-death-*`, `x-last-death-*`, and each `x-death` group against the table below.
+6. Confirm the message is finally ACKed, no ready/unacked messages remain on test queues, and no loop persists.
 
 ~~~text
 # Terminal A
@@ -665,32 +665,32 @@ java XDeathCycleConsumer
 java XDeathLabPublisher
 ~~~
 
-### Kết quả dự kiến
+### Expected Results
 
-| Lượt work consumer nhận | `work.q/rejected.count` | `wait.q/expired.count` | First death | Last death | Quyết định lab |
+| Work Consumer Delivery | `work.q/rejected.count` | `wait.q/expired.count` | First Death | Last Death | Lab Decision |
 | --- | ---: | ---: | --- | --- | --- |
-| 1 | 0 (không có entry) | 0 | Chưa có | Chưa có | Reject |
+| 1 | 0 (no entry) | 0 | None | None | Reject |
 | 2 | 1 | 1 | work/rejected | wait/expired | Reject |
-| 3 | 2 | 2 | work/rejected | wait/expired | ACK giả lập thành công |
+| 3 | 2 | 2 | work/rejected | wait/expired | ACK (simulated success) |
 
-**Không viết assertion dựa vào `redelivered=true`** trong vòng TTL: mỗi lần trở về queue qua DLX là một lượt route/dispatch mới. Flag `redelivered` không thay `x-death`.
+**Do not assert `redelivered=true`** across TTL cycles: each return through the DLX is a fresh route/enqueue. The `redelivered` flag does not replace `x-death`.
 
-### Quan sát queue bằng CLI
+### Inspecting Queues via CLI
 
 ~~~bash
 rabbitmqctl list_queues -p xdeath-lab name messages_ready messages_unacknowledged consumers
 rabbitmqctl list_bindings -p xdeath-lab
 ~~~
 
-Trong thời gian đợi, `wait.q` có thể có message ready, còn `work.q` trống. Sau TTL, chiều ngược lại có thể xảy ra. **Không dùng queue length chụp một thời điểm để kết luận message đã bị mất** khi nó đang chuyển qua DLX.
+While waiting, `wait.q` holds the ready message while `work.q` is empty. After TTL expires, the opposite occurs. **Never take a single queue-length snapshot as proof a message vanished** while it is transitioning via DLX.
 
-### Làm thế nào kiểm tra từng bước?
+### How to Inspect Step by Step
 
-Có thể **tạm dừng consumer của work queue sau khi nó đã reject** và chờ message quay lại, sau đó dùng một **inspector consumer riêng** chỉ trên work queue để in headers. Nhưng inspector phải được thiết kế để ACK/NACK có chủ ý: dùng `basicGet(..., false)` chỉ để nhìn rồi bỏ mặc delivery có thể làm thay đổi trạng thái; trong bài lab, chương trình `XDeathCycleConsumer` đã tự in mỗi lần nhận nên không cần một consumer thứ hai.
+You can **pause the work queue consumer after it rejects** and wait for the message to return, then run a **separate inspector consumer** on the work queue to print headers. However, an inspector must ACK/NACK intentionally: leaving `basicGet(..., false)` deliveries unclosed alters queue state; in this lab, `XDeathCycleConsumer` already prints headers on every receipt so no second consumer is needed.
 
-## 19. Lab B: `rejected` và `expired` khác nhau
+## 19. Lab B: `rejected` and `expired` Are Distinct
 
-Vòng lặp trên thể hiện hai reason:
+The loop demonstrates two reasons:
 
 ~~~mermaid
 sequenceDiagram
@@ -699,26 +699,26 @@ sequenceDiagram
     participant D as retry.x
     participant R as wait.q
     C->>W: basic.reject(requeue=false)
-    Note over W: x-death: work/rejected tăng
+    Note over W: x-death: work/rejected increments
     W->>D: Dead-letter routingKey=wait
-    D->>R: Message vào wait.q
+    D->>R: Message enters wait.q
     Note over R: x-message-ttl=3000
-    R-->>W: Expired → DLX work.x<br/>x-death: wait/expired tăng
-    W->>C: Deliver lại
+    R-->>W: Expired → DLX work.x<br/>x-death: wait/expired increments
+    W->>C: Delivered again
 ~~~
 
-Điểm quan sát:
+Key observations:
 
-- Message **bị từ chối bởi consumer ở work queue** → reason **`rejected`**.
-- Message **hết thời hạn lưu ở wait queue** → reason **`expired`**.
-- Header `x-last-death-*` sau khi message quay lại work queue chỉ **wait/expired**, không phải nguyên nhân lỗi nghiệp vụ gốc.
-- Count của `work/rejected` không tăng trong lúc message nằm ở wait queue; nó chỉ tăng khi work queue thực sự dead-letter message do reject tiếp.
+- Message **rejected by consumer at work queue** → reason **`rejected`**.
+- Message **timed out at wait queue** → reason **`expired`**.
+- `x-last-death-*` upon returning to the work queue shows **`wait/expired`**, not the root business error.
+- `work/rejected` count does not increment while sitting in the wait queue; it only increments when the work queue actually dead-letters the message on a subsequent rejection.
 
-Nếu dùng per-message `expiration="3000"` thay vì queue TTL, message có thể hết hạn ngay từ work queue nếu chưa có consumer; đây là **topology/hợp đồng khác**. Cần khai báo cơ chế TTL theo đúng queue cần trì hoãn thay vì gán TTL bừa lên mọi message.
+If you used per-message `expiration="3000"` instead of queue TTL, the message could expire straight from the work queue if no consumer is active; that is a **different topology/contract**. Configure TTL on the specific wait queue rather than attaching TTL indiscriminately to every message.
 
-## 20. Lab C: một lần dead-letter đi vào DLQ cuối
+## 20. Lab C: Single Dead-Lettering Into a Terminal DLQ
 
-Để quan sát **một `x-death` duy nhất**, hãy tạo topology **khác với vòng retry ở trên**:
+To observe a **single `x-death` entry**, create a topology **separate from the retry loop above**:
 
 ~~~mermaid
 flowchart LR
@@ -727,7 +727,7 @@ flowchart LR
     D --> F[("lab.final.failed.q")]
 ~~~
 
-Ví dụ Java tạo tài nguyên rồi publish/reject một message lab:
+Java example declaring resources and publishing/rejecting one lab message:
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -810,13 +810,13 @@ public final class SingleDeadLetterLab {
 }
 ~~~
 
-Với topology sạch, dự kiến thấy một entry `(lab.final.input.q, rejected, count=1)`, `x-first-death-queue` và `x-last-death-queue` cùng là `lab.final.input.q`. **Không nhất thiết phải có `original-expiration`**, vì producer không đặt per-message expiration.
+On a clean topology, expect one entry `(lab.final.input.q, rejected, count=1)`, with both `x-first-death-queue` and `x-last-death-queue` set to `lab.final.input.q`. **`original-expiration` need not appear**, because the producer set no per-message expiration.
 
-**Giới hạn:** code lab chỉ kiểm tra publisher confirms, chưa xử lý publisher returns và không có durable audit transaction. Chạy trên queue riêng bắt đầu trống; nếu còn message từ vòng cũ thì `basicGet` có thể đọc nhầm. Production không dùng `basicGet` + reject/ACK tự động như một workflow phân loại lỗi.
+**Limitations:** the lab code checks publisher confirms only, omits publisher return handling, and lacks a durable audit transaction. Run on clean dedicated queues; leftover messages from prior runs can cause `basicGet` to read the wrong message. Production never uses `basicGet` + auto-reject/ACK as an error-classification workflow.
 
-## 21. Spring AMQP: đọc `x-death` qua `MessageProperties`
+## 21. Spring AMQP: Reading `x-death` via `MessageProperties`
 
-Với **Spring Boot + `spring-boot-starter-amqp`**, `org.springframework.amqp.core.MessageProperties` có API `getXDeathHeader()` trả về danh sách các map lịch sử. Nếu muốn inspection thô như Java Client, cũng có thể dùng `getHeaders().get("x-death")`.
+With **Spring Boot + `spring-boot-starter-amqp`**, `org.springframework.amqp.core.MessageProperties` provides `getXDeathHeader()`, returning a list of history maps. For raw inspection like Java Client, you can also access `getHeaders().get("x-death")`.
 
 ~~~java
 import java.util.List;
@@ -850,15 +850,15 @@ public final class SpringXDeathReader {
 }
 ~~~
 
-**Không coi `getXDeathHeader().get(0).get("count")` là retry budget của work queue** khi message luân chuyển giữa work và wait. Helper phải lọc theo **`queue`** và **`reason`**, đúng với thiết kế thực tế.
+**Do not treat `getXDeathHeader().get(0).get("count")` as the work queue's retry budget** when messages cycle between work and wait. The helper must filter by both **`queue`** and **`reason`**, matching the actual design.
 
-### Spring `AUTO` khác AMQP `autoAck=true`
+### Spring `AUTO` Differs From AMQP `autoAck=true`
 
-Trong Spring AMQP, cấu hình listener `acknowledge-mode: auto` thường nghĩa là **container ACK sau khi listener xử lý thành công**, khác **AMQP `autoAck=true`** của Java Client (broker không chờ ACK thủ công). Nếu ứng dụng cần chủ động `basicReject(tag,false)` cho lab, chuyển sang **Spring MANUAL** và ACK/NACK trên đúng consuming channel.
+In Spring AMQP, listener setting `acknowledge-mode: auto` normally means **the container ACKs after the listener completes successfully**, unlike Java Client's **AMQP `autoAck=true`** (where the broker expects no manual ACK). To call `basicReject(tag,false)` explicitly for the lab, switch to **Spring `MANUAL`** and ACK/NACK on the consuming channel.
 
-## 22. Spring AMQP: listener MANUAL quan sát nhiều vòng DLX
+## 22. Spring AMQP: MANUAL Listener Observing Multiple DLX Cycles
 
-Cấu hình thử nghiệm (vhost và topology đã được tạo bằng `XDeathLabTopology` ở mục 15; **không chạy Java consumer và Spring consumer cạnh tranh cùng lúc**):
+Test config (assuming vhost and topology were created by `XDeathLabTopology` in Section 15; **do not run the Java consumer and Spring consumer concurrently competing on the same queue**):
 
 ~~~yaml
 spring:
@@ -876,7 +876,7 @@ spring:
         max-concurrency: 1
 ~~~
 
-**Spring Boot 3 / Spring AMQP 3.x / Java 17+** được dùng để minh họa; kiểm tra lại API của phiên bản dự án thực. Ví dụ:
+**Spring Boot 3 / Spring AMQP 3.x / Java 17+** are used for illustration; verify APIs for your project version. Example:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -909,22 +909,22 @@ public class XDeathSpringListener {
             eventId, rejections);
 
         if (rejections < 2) {
-            // Chỉ nhằm quan sát một vòng TTL/DLX trong LAB.
+            // Solely to observe a TTL/DLX cycle in the LAB.
             channel.basicReject(tag, false);
             return;
         }
 
-        // Production: validate eventId, payload và giao dịch nghiệp vụ.
-        // service.applyOnce phải commit trước khi trả về.
+        // Production: validate eventId, payload, and business transaction.
+        // service.applyOnce must commit before returning.
         service.applyOnce(eventId);
         channel.basicAck(tag, false);
     }
 }
 ~~~
 
-### Một service idempotent tối giản dùng PostgreSQL
+### Minimal Idempotent Service Using PostgreSQL
 
-Khi chạy phiên bản Spring, bạn có thể chuẩn bị bảng lab:
+When running the Spring version, you can prepare these lab tables:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS lab_xdeath_processed (
@@ -964,7 +964,7 @@ public class IdempotentTaskService {
             + "ON CONFLICT DO NOTHING",
             "xdeath-lab", eventId);
         if (inserted == 0) {
-            // Cùng eventId đã được transaction trước commit.
+            // Same eventId was committed by an earlier transaction.
             return;
         }
         jdbc.update(
@@ -975,65 +975,65 @@ public class IdempotentTaskService {
 }
 ~~~
 
-**Không gửi ACK khi `service.applyOnce` chưa commit**. Nếu process crash **sau commit trước ACK**, broker có thể redeliver message, và unique constraint giúp tránh tác dụng DB lặp. Redelivery kiểu này **không nhất thiết làm `x-death.count` tăng**.
+**Never send ACK before `service.applyOnce` commits.** If the process crashes **after commit and before ACK**, the broker can redeliver the message, and the unique constraint prevents repeated DB side effects. Such redeliveries **do not necessarily increment `x-death.count`**.
 
-Trong hệ thống thực, Spring `MANUAL` cần error handler và chính sách lỗi tạm/thường trực để không giữ unacked vô hạn. Nếu `applyOnce` ném exception, ví dụ không ACK; **không nên chỉ dựa vào lỗi listener tự động để tạo đúng DLX/retry flow** mà chưa kiểm chứng cấu hình container của bạn.
+In real systems, Spring `MANUAL` needs an error handler and transient/permanent error policy so unacked deliveries don't hang forever. If `applyOnce` throws an exception, this sample does not ACK; **do not rely solely on listener exceptions to trigger DLX/retry flows** without verifying your container configuration.
 
-## 23. Spring 3.2+: `retry_count` khi republish thủ công
+## 23. Spring 3.2+: `retry_count` for Manual Republishing
 
-**Hai workflow khác nhau cần hai cách theo dõi khác nhau.**
+**Two different workflows require two different tracking approaches.**
 
-**Workflow A — broker tự dead-letter qua DLX**
+**Workflow A — broker automatically dead-letters via DLX**
 
 ~~~text
 work.q --rejected--> retry.x --> wait.q --expired--> work.x
 
-RabbitMQ broker tạo/cập nhật x-death.
-Consumer có thể đọc x-death[work.q,rejected].count.
+RabbitMQ broker creates/updates x-death.
+Consumer can read x-death[work.q,rejected].count.
 ~~~
 
-**Workflow B — ứng dụng bắt exception rồi tự publish lại**
+**Workflow B — application catches exception and republishes manually**
 
 ~~~text
 work.q --> consumer exception
-consumer --> RabbitTemplate.send(...) gửi MESSAGE MỚI
+consumer --> RabbitTemplate.send(...) sends a NEW MESSAGE
 
-Đây là application republish, không phải một bước broker DLX.
-Không giả định x-death lịch sử của message gốc còn nguyên.
+This is an application republish, not a broker DLX hop.
+Do not assume original message's x-death history stays intact.
 ~~~
 
-Từ **RabbitMQ 4.0**, broker **không sử dụng lịch sử `x-death` do client gửi trong một lần publish**. Spring AMQP **3.2+** bổ sung header **`retry_count`** để ứng dụng tự giữ số lượt retry khi cần **republish thủ công**. Spring có thể khởi tạo retry count từ thông tin x-death trong trường hợp message đã qua DLX, nhưng application **vẫn phải tăng retry_count** khi phát tiếp message mới bằng client API.
+Starting in **RabbitMQ 4.0**, the broker **ignores client-supplied `x-death` history in a publish**. Spring AMQP **3.2+** provides the **`retry_count`** header so applications can maintain retry counts when **manually republishing**. Spring can initialize `retry_count` from `x-death` if the message came through a DLX, yet the application **still has to increment `retry_count`** when sending a new message via the client API.
 
 ~~~java
-// Trích đoạn trong một Spring consumer dùng RabbitTemplate.
-// Chỉ minh họa API Spring AMQP 3.2+, KHÔNG phải retry policy hoàn chỉnh.
+// Snippet inside a Spring consumer using RabbitTemplate.
+// Illustrates Spring AMQP 3.2+ API ONLY, NOT a complete retry policy.
 long retries = message.getMessageProperties().getRetryCount();
 if (retries < 3) {
     message.getMessageProperties().incrementRetryCount();
-    // RabbitTemplate.send(...) là một PUBLISH ATTEMPT MỚI.
-    // Cần publisher confirms, returns, idempotency và
-    // xử lý crash giữa republish với ACK message nguồn.
+    // RabbitTemplate.send(...) is a NEW PUBLISH ATTEMPT.
+    // Requires publisher confirms, returns, idempotency, and
+    // handling crashes between republish and source ACK.
 }
 ~~~
 
-| Câu hỏi | Đọc gì? |
+| Question | What to Read? |
 | --- | --- |
-| “Message này bị reject từ work queue bao nhiêu lần qua DLX?” | `x-death`, lọc **`work.q/rejected`** |
-| “Trong ứng dụng, đã có mấy lần RabbitTemplate tự republish?” | **`retry_count` hoặc attempt state bền**, do ứng dụng tăng |
-| “Broker đã redeliver message vì consumer crash chưa?” | `redelivered`, quorum delivery metadata khi hỗ trợ |
-| “Có thực hiện side effect nghiệp vụ rồi không?” | **DB/idempotency/audit**, không phải bất cứ header nào trên |
+| "How many times was this message rejected from `work.q` via DLX?" | `x-death`, filtering **`work.q/rejected`** |
+| "In the app, how many times did `RabbitTemplate` manually republish?" | **`retry_count` or durable attempt state**, incremented by the app |
+| "Did the broker redeliver due to consumer crash?" | `redelivered`, quorum delivery metadata where supported |
+| "Were business side effects already executed?" | **DB/idempotency/audit**, not any of the headers above |
 
-**Không trộn một phép đếm `x-death.count` với `retry_count` mà chưa xác định semantics.** Nếu message đi qua cả broker-DLX và application-republish, hai đường đếm có thể chồng lấn hoặc được reset ở những nơi khác nhau. Với yêu cầu kiểm toán chặt, hãy lưu **retry attempt record bền** theo `eventId` và workflow cụ thể.
+**Never mix `x-death.count` with `retry_count` without defining semantics.** If a message goes through both broker DLX and application republishing, the two counters can overlap or reset in different places. For strict auditing, persist a **durable retry attempt record** keyed by `eventId` and workflow.
 
-## 24. Lab D: original-expiration và hai reason `expired`
+## 24. Lab D: `original-expiration` and Two `expired` Reasons
 
-Trong một **queue lab riêng** không có consumer, thử publish message với property:
+On an **isolated lab queue** with no consumer, test publishing a message with:
 
 ~~~java
 AMQP.BasicProperties props =
     new AMQP.BasicProperties.Builder()
         .messageId("event-per-message-ttl")
-        .expiration("1500") // TTL của message gốc
+        .expiration("1500") // original message TTL
         .deliveryMode(2)
         .build();
 channel.basicPublish(
@@ -1044,85 +1044,85 @@ channel.basicPublish(
     "test".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 ~~~
 
-Giả sử **work queue đang trống, không có consumer** và đã bật topology lab:
+Assuming **the work queue is empty, no consumer is running**, and the lab topology is enabled:
 
-1. Message chờ ở `work.q`, hết hạn sau khoảng **1,5 giây** theo per-message TTL.
-2. Broker dead-letter từ `work.q` qua retry exchange: entry `(work.q,expired,count=1)`, có thể chứa **`original-expiration="1500"`**.
-3. Message vào `wait.q`, ở đó **queue-level TTL=3000 ms** tiếp tục có hiệu lực.
-4. Khi wait TTL hết hạn, broker dead-letter về work exchange: thêm `(wait.q,expired,count=1)`.
-5. Per-message `expiration` gốc đã được bỏ khi dead-letter nên **không cứ 1,5 giây lại tự hết hạn** sau khi quay lại work queue.
-6. Khởi động một **inspector trên work queue** để đọc `x-death` rồi ACK message sau khi ghi nhận; không bật consumer khác trước lúc quan sát.
+1. The message waits in `work.q` and expires after ~**1.5 seconds** per per-message TTL.
+2. The broker dead-letters from `work.q` via the retry exchange: entry `(work.q,expired,count=1)`, potentially containing **`original-expiration="1500"`**.
+3. The message enters `wait.q`, where **queue-level TTL=3000 ms** applies.
+4. When the wait TTL expires, the broker dead-letters back to the work exchange: adding `(wait.q,expired,count=1)`.
+5. Original per-message `expiration` was stripped on dead-lettering, so it **does not keep expiring every 1.5 seconds** upon returning to the work queue.
+6. Start an **inspector on the work queue** to read `x-death` and ACK the message after logging; keep other consumers stopped beforehand.
 
-| Cặp `(queue,reason)` | Count dự kiến | `original-expiration` |
+| `(queue,reason)` Pair | Expected Count | `original-expiration` |
 | --- | ---: | --- |
-| `(work.q,expired)` | 1 | Có thể chứa `"1500"` do per-message expiration |
-| `(wait.q,expired)` | 1 | Không mặc định có: TTL đến từ queue config |
+| `(work.q,expired)` | 1 | May contain `"1500"` from per-message expiration |
+| `(wait.q,expired)` | 1 | Not present by default: TTL came from queue config |
 
-**Không đếm “hai entry expired” là hai consumer failures.** Message này **chưa từng được consumer xử lý**, nhưng đã có hai sự kiện dead-letter vì TTL. Mốc TTL là thời gian giữ trong **từng queue**, không phải deadline business.
+**Do not count "two expired entries" as two consumer failures.** This message was **never processed by a consumer**, yet accumulated two dead-letter events from TTL. TTL measures residence time in **each individual queue**, not a business deadline.
 
-## 25. Lab E: requeue/redelivery không làm `x-death.count` tăng ngay
+## 25. Lab E: Requeue/Redelivery Does Not Increment `x-death.count` Immediately
 
-Thử với message mới trong work queue, **không chạy vòng retry tự động** ở các consumer trước.
+Test with a fresh message in the work queue, **without running the automated retry-loop consumer**.
 
 ~~~java
 long tag = delivery.getEnvelope().getDeliveryTag();
 
-// Lỗi tạm: yêu cầu requeue cùng delivery.
+// Transient error: request requeue of the same delivery.
 channel.basicNack(tag, false, true);
 
-// Đây KHÔNG phải dead-letter từ work.q.
+// This is NOT a dead-letter from work.q.
 // XDeathReader.countFor(...,"work.q","rejected")
-// không tăng chỉ vì lệnh trên.
+// does NOT increment from the call above.
 ~~~
 
-Sau khi broker giao lại, `redelivered` có thể được đánh dấu. Nếu consumer **sau đó** dùng:
+After the broker redelivers it, `redelivered` can be flagged. If the consumer **subsequently** calls:
 
 ~~~java
 channel.basicReject(tagOfNewDelivery, false);
 ~~~
 
-thì queue nguồn **mới** dead-letter message, lý do `rejected`. Chú ý `tagOfNewDelivery` phải là **delivery tag của lần giao mới** trên đúng channel. Không ack/nack hai lần cùng một tag.
+then the source queue **does** dead-letter the message with reason `rejected`. Make sure `tagOfNewDelivery` is the **delivery tag of the new delivery** on the right channel. Never ACK/NACK the same tag twice.
 
-**Không chạy thử lặp `basicNack(...,true)` vô hạn**. Với prefetch thấp, nó có thể tạo vòng lặp nóng, tăng CPU/network và làm message khác chậm. Quorum queue còn có cơ chế delivery limit/delayed retry riêng, có thể thay đổi kết quả theo phiên bản.
+**Never loop `basicNack(...,true)` infinitely.** With low prefetch, it creates a hot loop burning CPU/network and starving other messages. Quorum queues also have delivery-limit/delayed-retry rules that change behavior by version.
 
-## 26. Quorum queue: `delivery_limit` và độ tin cậy DLX
+## 26. Quorum Queues: `delivery_limit` and DLX Reliability
 
-Quorum queue có cơ chế phát hiện poison message dựa trên delivery failures/returns theo **semantics từng phiên bản**. Khi vượt điều kiện delivery limit, message có thể được dead-letter với `reason="delivery_limit"`.
+Quorum queues detect poison messages via delivery failures/returns under **version-specific semantics**. Once the delivery limit is exceeded, messages can be dead-lettered with `reason="delivery_limit"`.
 
-| Metadata | Xuất hiện trong tình huống | Không đại diện cho |
+| Metadata | Appears When | Does Not Represent |
 | --- | --- | --- |
-| `x-death.reason=delivery_limit` | Quorum queue thực sự dead-letter do vượt delivery limit | Mọi lần consumer callback |
-| `x-delivery-count` | Quorum queue theo dõi những lần delivery bị coi là thất bại | Mọi sự kiện DLX của message |
-| `x-acquired-count` | RabbitMQ 4.3+ theo dõi lần cấp message cho consumer | Bằng chứng consumer đã chạy callback |
-| `x-death.count` | Số lần dead-letter từ một queue vì **một reason** | Retry budget toàn cục |
+| `x-death.reason=delivery_limit` | Quorum queue actually dead-letters due to delivery limit | Every consumer callback invocation |
+| `x-delivery-count` | Quorum queue tracks failed deliveries | All DLX events on the message |
+| `x-acquired-count` | RabbitMQ 4.3+ tracks consumer acquisitions | Proof the consumer ran its callback |
+| `x-death.count` | Number of dead-letterings from one queue for **one reason** | Global retry budget |
 
-**Theo RabbitMQ 4.3+**, một lần `basic.nack(requeue=true)` **không tự được đếm theo cùng cách cho delivery limit** như ở các phiên bản trước; `basic.reject` có semantics khác. Khi nâng cấp từ 4.2 hoặc thấp hơn, cần kiểm tra lại poison-message workflow, không kỳ vọng `nack(true)` tự dẫn đến `delivery_limit` sau N lần. Quorum queue còn có **native delayed retry từ RabbitMQ 4.3**, có thể là lựa chọn tốt hơn **vòng TTL/DLX** khi chỉ cần trì hoãn redelivery trong cùng queue.
+**As of RabbitMQ 4.3+**, `basic.nack(requeue=true)` **is no longer counted identically toward delivery limit** as in earlier versions; `basic.reject` has distinct semantics. When upgrading from 4.2 or earlier, re-verify poison-message workflows rather than assuming `nack(true)` reaches `delivery_limit` after N calls. Quorum queues also support **native delayed retry starting in RabbitMQ 4.3**, often preferable to **TTL/DLX loops** when you merely need delayed redelivery within the same queue.
 
-### Dead-letter sang queue đích có phải chắc chắn bền?
+### Is Dead-Lettering to a Target Queue Guaranteed Durable?
 
-**Không mặc định.** Dead-lettering là một kiểu republish bên trong broker và cũng có thể lỗi khi exchange/queue đích không tồn tại, không route được hoặc queue đích không sẵn sàng.
+**Not by default.** Dead-lettering is an internal broker republish and can fail if the target exchange/queue does not exist, lacks a matching route, or is unavailable.
 
-- Luồng DLX thường mặc định có thể dùng cơ chế **at-most-once dead-lettering**, tức có tình huống message nguồn đã rời queue nhưng đích chưa lưu thành công.
-- **Source quorum queue** có chế độ **at-least-once dead-lettering** với publisher confirms nội bộ, cần cấu hình và các điều kiện tương thích (chẳng hạn overflow strategy); có thêm chi phí tài nguyên.
-- Khi target queue không có quorum, bị full/reject hoặc DLX lỗi, hệ thống có thể backlog/chờ retry nội bộ; không đánh đồng “header x-death đã xuất hiện” với “parking queue đã xác nhận thành công”.
-- Với deadline và dữ liệu quan trọng, cần monitor **DLQ ingress, tuổi message, số lỗi dead-letter** và có runbook khôi phục.
+- Default DLX flows typically use **at-most-once dead-lettering**, meaning a message can leave the source queue without being safely stored at the target.
+- **Quorum source queues** offer **at-least-once dead-lettering** with internal publisher confirms, requiring specific configuration and compatible settings (such as overflow strategy), at extra resource cost.
+- When a target queue lacks quorum, is full/rejecting, or the DLX is broken, messages can back up awaiting internal retry; never equate "the `x-death` header appeared" with "the parking queue confirmed storage."
+- For critical deadlines and data, monitor **DLQ ingress, message age, and dead-letter failures** and maintain a recovery runbook.
 
-**Không dùng khả năng tạo `x-death` thay cho publisher confirms của publisher ban đầu hoặc consumer acknowledgements sau transaction**. Đây là ba tầng trách nhiệm khác nhau.
+**Never substitute `x-death` generation for initial publisher confirms or post-transaction consumer acknowledgements.** Those are three distinct layers of responsibility.
 
-## 27. Khi nào dùng `x-death` để quyết định retry?
+## 27. When Is Using `x-death` to Decide Retries Appropriate?
 
-Được dùng như **một tín hiệu** nếu đáp ứng các điều kiện:
+It can serve as **one signal** if all of these hold:
 
-1. Chuỗi retry là **broker-driven DLX** có topology và cặp `(queue, reason)` ổn định.
-2. Consumer biết rõ **queue nguồn** và **reason** cần đếm.
-3. Có **retry cap**, dead-letter parking/audit và đường xử lý terminal không làm mất message.
-4. Message không bị application republish làm mất liên tục lịch sử `x-death`.
-5. Workflow có **eventId/idempotency** để chịu duplicate do mất ACK/reconnect.
-6. Có quan sát đủ để phát hiện DLX/binding sai, poison messages và version changes.
+1. The retry chain is **broker-driven DLX** with a stable topology and `(queue, reason)` pairs.
+2. Consumers know the exact **source queue** and **reason** to count.
+3. There is a **retry cap**, terminal parking/audit, and a lossless terminal path.
+4. Messages are not repeatedly replaced via application republishes that drop `x-death` history.
+5. The workflow enforces **`eventId`/idempotency** to handle duplicates from lost ACKs or reconnects.
+6. Observability can detect misconfigured DLX/bindings, poison messages, and version changes.
 
-Không phù hợp nếu muốn một **attempt count thống nhất giữa HTTP → outbox → publisher → RabbitMQ → nhiều queue → consumer → API downstream**. Ở mức đó cần **state machine nghiệp vụ bền**, không thể chỉ đọc một header.
+It is unsuitable if you need a **unified attempt count spanning HTTP → outbox → publisher → RabbitMQ → multiple queues → consumer → downstream API**. At that level, use a **durable business state machine** instead of relying on a header alone.
 
-### Pseudocode phân loại
+### Classification Pseudocode
 
 ~~~text
 onDelivery(message):
@@ -1137,42 +1137,42 @@ onDelivery(message):
     else if permanentError:
         moveToTerminalWithReliableWorkflowAndAudit()
     else if workRejects < configuredMaxBrokerDeadLetters:
-        rejectWithoutRequeue()  // chỉ khi DLX tới wait.q hợp lệ
+        rejectWithoutRequeue()  // only when DLX to wait.q is valid
     else:
-        useTerminalPolicy()       // KHÔNG ACK để che lỗi
+        useTerminalPolicy()       // DO NOT ACK to hide failures
 ~~~
 
-**Pseudocode không phải hợp đồng RabbitMQ tự chạy**. Trong Java/Spring, nếu terminal action là **application republish rồi ACK message nguồn**, cần theo dõi confirms và xử lý trạng thái không chắc chắn để tránh cả mất dữ liệu lẫn duplicate.
+**Pseudocode is not an automatic RabbitMQ contract.** In Java/Spring, if the terminal action is an **application republish followed by ACKing the source message**, handle confirms and uncertain outcomes to prevent both data loss and unguarded duplicates.
 
-## 28. Dùng policies thay cho hardcoded DLX/TTL khi vận hành
+## 28. Using Policies Instead of Hardcoded DLX/TTL in Operations
 
-Các ví dụ lab khai báo `x-dead-letter-exchange`, `x-dead-letter-routing-key` và `x-message-ttl` ngay trong `queueDeclare`. Cách này thuận tiện cho một bài học tự chứa nhưng **khó đổi nóng**: khi queue đã tồn tại, khai báo lại với bộ `x-arguments` khác có thể dẫn tới `PRECONDITION_FAILED` và đóng channel.
+The lab examples declare `x-dead-letter-exchange`, `x-dead-letter-routing-key`, and `x-message-ttl` directly inside `queueDeclare`. That is convenient for a self-contained lesson, yet **hard to hot-update**: redeclaring an existing queue with different `x-arguments` can trigger `PRECONDITION_FAILED` and close the channel.
 
-Trong production, RabbitMQ khuyến nghị **policies** cho TTL và DLX khi phù hợp. Ví dụ trên **một queue khác không có hardcoded DLX**:
+In production, RabbitMQ recommends **policies** for TTL and DLX where appropriate. Example on a **separate queue without hardcoded DLX**:
 
 ~~~bash
-# Lệnh minh họa trên RabbitMQ CLI trong môi trường lab.
-# Regex chỉ khớp queue 'app.work.q'.
+# Illustrative RabbitMQ CLI commands in a lab environment.
+# Regex matches only queue 'app.work.q'.
 rabbitmqctl set_policy -p xdeath-lab app-work-dlx '^app\.work\.q$' '{"dead-letter-exchange":"app.retry.x","dead-letter-routing-key":"retry"}' --apply-to queues
 
-# Cấu hình queue chờ 'app.wait.q' có TTL qua policy.
+# Configure wait queue 'app.wait.q' TTL via policy.
 rabbitmqctl set_policy -p xdeath-lab app-wait-ttl '^app\.wait\.q$' '{"message-ttl":3000,"dead-letter-exchange":"app.work.x","dead-letter-routing-key":"work"}' --apply-to queues
 ~~~
 
-**Đây không phải lệnh đã được chạy.** Trước khi áp dụng phải bảo đảm exchanges, bindings và queue đích tồn tại, account có quyền phù hợp, kiểm tra cú pháp quoting theo shell (PowerShell/cmd có khác biệt), và xem policy nào đang hiệu lực. Không áp dụng hai policy này cho các queue lab `lab.xdeath.work.q`/`lab.xdeath.wait.q` đã có hardcoded arguments rồi mong policy thay thế chúng: client-supplied x-arguments có thể **ưu tiên hơn user policy**.
+**These commands were not pre-executed.** Before applying, ensure target exchanges, bindings, and queues exist, the account has permissions, check shell quoting syntax (PowerShell/cmd differ), and check which policies currently take effect. Never apply these two policies to the lab queues `lab.xdeath.work.q`/`lab.xdeath.wait.q` (which already have hardcoded arguments) expecting policies to override them: client-supplied x-arguments can **take precedence over user policies**.
 
-### Hệ quả đối với `x-death`
+### Implications for `x-death`
 
-Khi đổi DLX/routing hoặc thay queue:
+When changing DLX/routing or migrating queues:
 
-- **History đã có** phản ánh đường đi **trước đó**, không tự đổi tên queue cũ thành tên mới.
-- Đổi queue source nghĩa là cặp `(queue,reason)` mới; count mới **không tiếp nối** cặp cũ.
-- Nếu message được **client republish** vào topology mới, `x-death` không phải record liên tục đáng tin của lần publish trước.
-- Muốn audit toàn bộ lịch sử migration, lưu metadata nghiệp vụ ở **outbox/retry store** bên ngoài.
+- **Existing history** reflects the **prior** path; old queue names are not rewritten to new ones.
+- Switching to a new source queue starts a new `(queue,reason)` pair; the new count **does not continue** from the old pair.
+- If a message is **client-republished** into a new topology, `x-death` is no longer a reliable continuous record of prior attempts.
+- To audit full migration history, store business metadata in an external **outbox/retry store**.
 
-## 29. Quan sát log và metrics theo đúng cấp độ
+## 29. Logging and Metrics at the Right Granularity
 
-Một bản log hữu ích nên chứa **ID nghiệp vụ**, **queue consumer nhận**, **lý do/cặp dead-letter**, **quyết định ACK/NACK** và **kết quả giao dịch**, nhưng không ghi toàn bộ body nhạy cảm:
+A useful log entry includes **business ID**, **consuming queue**, **dead-letter pair/reason**, **ACK/NACK decision**, and **transaction outcome**, without dumping sensitive bodies:
 
 ~~~json
 {
@@ -1191,151 +1191,151 @@ Một bản log hữu ích nên chứa **ID nghiệp vụ**, **queue consumer nh
 }
 ~~~
 
-Đây là **JSON minh họa do ứng dụng tự tạo**, không phải dạng nguyên thủy của `x-death` trên AMQP; trong message thực tế, `x-death` là một array field tables với những kiểu dữ liệu AMQP. `ACK_REQUESTED` chỉ cho biết ứng dụng gọi ACK; khi mạng lỗi không có per-consumer-ACK receipt riêng để khẳng định broker đã nhận.
+This is an **illustrative application-generated JSON log**, not the raw AMQP representation of `x-death`; in actual messages, `x-death` is an array of field tables with AMQP data types. `ACK_REQUESTED` only indicates the app called ACK; on network failure there is no separate per-consumer-ACK receipt confirming broker reception.
 
-| Chỉ số / cảnh báo | Câu hỏi cần trả lời |
+| Metric / Alert | Question to Answer |
 | --- | --- |
-| Dead-letter events theo **queue + reason** | Vì sao message rời queue? Reject, expired, maxlen hay delivery_limit? |
-| Số message ở retry/wait queue | Có đang hình thành backlog do downstream lỗi? |
-| Tuổi message ở DLQ/parking queue | Poison message có bị bỏ quên trong nhiều ngày? |
-| `workRejectedCount` lớn | Message đang quay vòng quá nhiều hay retry budget bị vô hiệu? |
-| `waitExpiredCount` so với work rejected | Đường TTL/DLX có chạy đúng và có chậm bất thường không? |
-| Consumer `redelivered` rate | Có crash/ACK lost/requeue mà không qua DLX không? |
-| Queue ready/unacknowledged | Backlog ở broker hay nhiều delivery đang bị giữ ở consumer? |
-| Publisher ACK/NACK/return/UNKNOWN | Event gốc có được broker xác nhận và route đúng không? |
-| DLX route failure và quorum health | Có message đang chờ chuyển DLX hoặc nguy cơ mất trong đường chuyển? |
-| Poison-message count, retry exhausted | Bao nhiêu sự kiện cần can thiệp vận hành? |
+| Dead-letter events by **queue + reason** | Why are messages leaving queues? Reject, expired, maxlen, or delivery_limit? |
+| Messages in retry/wait queues | Is a backlog building due to downstream outage? |
+| Message age in DLQ/parking queues | Are poison messages sitting unhandled for days? |
+| High `workRejectedCount` | Are messages cycling excessively or is the retry budget disabled? |
+| `waitExpiredCount` vs. work rejected | Is the TTL/DLX path running smoothly or lagging abnormally? |
+| Consumer `redelivered` rate | Are crashes, lost ACKs, or non-DLX requeues happening? |
+| Queue ready/unacknowledged | Is backlog sitting in the broker or held by consumers? |
+| Publisher ACK/NACK/return/UNKNOWN | Were original events confirmed and properly routed by the broker? |
+| DLX route failures and quorum health | Are messages stuck waiting for DLX or at risk of loss in transit? |
+| Poison-message count, retries exhausted | How many events need operational intervention? |
 
-**Không đưa `eventId`, `messageId`, deliveryTag hoặc raw `x-death` làm nhãn metric Prometheus cho từng message** vì cardinality cao. Giữ chúng trong log/trace và dùng metrics gộp theo queue, reason, loại consumer và môi trường.
+**Never put per-message `eventId`, `messageId`, `deliveryTag`, or raw `x-death` into Prometheus metric labels** due to high cardinality. Keep them in logs/traces and aggregate metrics by queue, reason, consumer type, and environment.
 
-## 30. Troubleshooting: đọc header rồi chẩn đoán nguyên nhân
+## 30. Troubleshooting: Reading Headers to Diagnose Root Causes
 
-| Quan sát | Nguyên nhân khả dĩ | Hành động kiểm tra |
+| Observation | Possible Cause | Inspection Step |
 | --- | --- | --- |
-| Message có `redelivered=true` nhưng không có `x-death` | Requeue sau consumer crash/`nack(true)` | Kiểm tra ACK/connection, đừng ép thành dead-letter |
-| `x-death` vắng trên lần nhận đầu | Chưa từng broker dead-letter | Bình thường; count theo cặp = 0 |
-| `x-death[0].reason=expired` sau lỗi consumer | Entry mới nhất là **wait queue TTL** | Tìm `work.q/rejected` trong **toàn danh sách**, không chỉ phần tử đầu |
-| `work/rejected.count` tăng liên tục | Consumer reject loop và retry không giới hạn | Cắt loop, đặt cap/terminal workflow |
-| `x-last-death-reason=expired` nhưng lỗi gốc là reject | Lần gần nhất từ retry queue | Đọc `x-first-death-*` và các entries |
-| `original-expiration` không có | TTL đến từ queue policy/argument, không phải message property | Kiểm tra cấu hình TTL source |
-| `x-death` mất sau khi `RabbitTemplate.send` lại message | Application republish, broker 4.0+ không kế thừa client x-death | Dùng `retry_count`/attempt store của app |
-| `x-death.reason=maxlen` | Queue vượt max-length/overflow | Kiểm tra ingress, limits, admission control |
-| `x-death.reason=delivery_limit` | Quorum poison handling | Kiểm tra version, `x-delivery-count` và delivery-limit policy |
-| DLQ không tăng khi reject | DLX thiếu, binding/routing/key sai, queue đích không có quorum | Kiểm tra topology và broker logs, không mặc định message đã được giữ |
-| Retry chậm hơn TTL dự kiến | Queue TTL/expiry scheduling, backlog, broker resources | Đo thời điểm thực, không cam kết TTL chính xác tới mili giây |
-| Producer thấy confirm ACK nhưng DLQ rỗng | Confirm chỉ xác nhận **publish ban đầu** | Kiểm tra consumer/reject/DLX flow riêng |
+| Message has `redelivered=true` yet no `x-death` | Requeued after consumer crash or `nack(true)` | Check ACKs/connections; do not force into dead-letter category |
+| `x-death` absent on first delivery | Never broker-dead-lettered yet | Normal; pair count = 0 |
+| `x-death[0].reason=expired` after consumer failure | Latest entry is **wait queue TTL** | Search **entire list** for `work.q/rejected`, not just index 0 |
+| `work/rejected.count` climbs indefinitely | Consumer reject loop with unbounded retry | Break loop; enforce cap and terminal workflow |
+| `x-last-death-reason=expired` yet original cause was reject | Most recent hop came from retry queue | Inspect `x-first-death-*` and all entries |
+| `original-expiration` missing | TTL came from queue policy/argument, not message property | Check source queue TTL config |
+| `x-death` vanishes after `RabbitTemplate.send` republish | App republish; broker 4.0+ does not inherit client `x-death` | Use `retry_count` / app attempt store |
+| `x-death.reason=maxlen` | Queue exceeded max-length/overflow | Check ingress rate, limits, admission control |
+| `x-death.reason=delivery_limit` | Quorum poison handling | Check version, `x-delivery-count`, and delivery-limit policy |
+| DLQ does not grow after rejects | Missing DLX, wrong binding/routing key, target lacks quorum | Check topology and broker logs; never assume preserved |
+| Retries slower than configured TTL | Queue TTL/expiry scan timing, backlog, broker load | Measure real timings; never promise millisecond-exact TTL |
+| Producer sees confirm ACK yet DLQ is empty | Confirm only verified **initial publish** | Inspect consumer/reject/DLX path separately |
 
-### Một quy trình điều tra theo thứ tự
+### Ordered Investigation Workflow
 
-1. **Xác định eventId** và **queue hiện tại** từ delivery/log.
-2. Đọc **cả danh sách `x-death`**; không chỉ entry đầu.
-3. Nhóm theo **`(queue,reason)`**, kiểm tra count và `time` lần đầu.
-4. Đối chiếu `x-first-*` và `x-last-*` với topology DLX thực.
-5. Xem broker logs/Management UI về failed dead-letter, message TTL, retry queue và quorum health.
-6. Phân biệt publisher republish với broker DLX; kiểm tra `retry_count`/outbox nếu có.
-7. Xác minh consumer **commit DB trước ACK**, có idempotency và terminal policy.
-8. Chỉ replay với eventId ổn định, rate limit và audit; theo dõi duplicate.
+1. **Identify `eventId`** and **current queue** from delivery/logs.
+2. Read the **entire `x-death` list**, not just the first entry.
+3. Group by **`(queue,reason)`**, noting `count` and first `time`.
+4. Cross-check `x-first-*` and `x-last-*` against actual DLX topology.
+5. Inspect broker logs and Management UI for failed dead-lettering, message TTL, retry queues, and quorum health.
+6. Distinguish application republishing from broker DLX; inspect `retry_count`/outbox if applicable.
+7. Verify the consumer **commits DB before ACK**, enforces idempotency, and applies a terminal policy.
+8. Replay only with stable `eventId`, rate limits, and audit logs; monitor for duplicates.
 
-## 31. An toàn dữ liệu, quyền và vận hành cluster
+## 31. Data Safety, Permissions, and Cluster Operations
 
-### Broker và DLX
+### Broker and DLX
 
-- **Quyền vhost:** account khai báo queue có DLX cần quyền phù hợp với queue nguồn và exchange đích theo RabbitMQ; publisher/consumer runtime dùng least privilege.
-- **TLS:** mã hóa kết nối khi đi qua đường mạng cần bảo vệ, không hardcode password trong code.
-- **Nguồn publisher:** chỉ nhận message từ nguồn được xác thực; không để caller tự ghi metadata nội bộ để vượt retry limit hoặc bypass idempotency.
-- **Quorum/cluster:** đánh giá khả năng chịu lỗi node và tình trạng quorum của cả source/target queue; DLX không cứu được nếu không thể lưu ở đích.
-- **Rate limiting:** khi retry queue TTL hết hạn hàng loạt, cần theo dõi burst redelivery và giới hạn concurrency/prefetch.
-- **DLQ lifecycle:** đặt retention, alert, dashboard, quyền replay và audit; không để DLQ tràn đĩa vô thời hạn.
-- **Backup/reconciliation:** lưu sự kiện gốc quan trọng trong outbox/DB nếu mất đường DLX hoặc publisher confirm UNKNOWN; đừng đặt toàn bộ trách nhiệm kinh doanh vào metadata header.
+- **Vhost permissions:** accounts declaring queues with DLX need appropriate permissions on both the source queue and destination exchange per RabbitMQ rules; runtime publishers/consumers use least privilege.
+- **TLS:** encrypt connections over untrusted networks; never hardcode passwords in code.
+- **Publisher sources:** accept messages only from authenticated sources; never let callers inject internal metadata to bypass retry limits or idempotency.
+- **Quorum/cluster:** evaluate node failure tolerance and quorum health on both source and target queues; a DLX cannot save messages if the target cannot store them.
+- **Rate limiting:** when TTL retry queues expire in bulk, watch for redelivery bursts and cap concurrency/prefetch.
+- **DLQ lifecycle:** enforce retention, alerts, dashboards, restricted replay rights, and audits; do not let DLQs fill disk endlessly.
+- **Backup/reconciliation:** keep critical source events in an outbox/DB in case DLX paths fail or publisher confirms return `UNKNOWN`; never rest full business accountability on header metadata alone.
 
-### Khuyến nghị dùng riêng queue retry và queue lỗi cuối
+### Recommended Separation of Retry Queues and Terminal Error Queues
 
-| Queue | Nhiệm vụ | Tác nhân | Chính sách |
+| Queue | Role | Actor | Policy |
 | --- | --- | --- | --- |
-| **work.q** | Xử lý công việc chính | Consumer ứng dụng | Manual ACK, idempotency, bounded concurrency |
-| **wait.q** | Trì hoãn retry | Broker TTL/DLX, thường không có consumer | TTL, dead-letter về work, retention/limits |
-| **failed.q / parking.q** | Giữ sự kiện hết retry hoặc lỗi vĩnh viễn | Operator/workflow xử lý lỗi | Durable, audit, replay có kiểm soát |
+| **work.q** | Main job processing | App consumer | Manual ACK, idempotency, bounded concurrency |
+| **wait.q** | Retry delay | Broker TTL/DLX, usually no consumer | TTL, dead-letter back to work, retention/limits |
+| **failed.q / parking.q** | Holds exhausted or permanent failures | Operator / error workflow | Durable, audited, controlled replay |
 
-Không để một loop work ↔ wait chạy vô hạn rồi hy vọng `x-death.count` tự đổi DLX sang parking. Việc **rẽ nhánh theo retry budget** phải do application, policy/topology phù hợp hoặc tính năng broker hỗ trợ thực hiện rõ ràng.
+Never let a `work ↔ wait` loop spin forever hoping `x-death.count` will magically switch the DLX to parking. **Branching by retry budget** must be explicitly implemented by the application, topology/policy design, or a supported broker feature.
 
-## 32. Những sai lầm thường gặp với `x-death`
+## 32. Common Mistakes With `x-death`
 
-| Anti-pattern | Vì sao sai? | Cách làm đúng |
+| Anti-Pattern | Why Is It Wrong? | Correct Approach |
 | --- | --- | --- |
-| Coi `x-death` là một số đơn giản | Nó là **array of tables** | Duyệt entries theo queue + reason |
-| Lấy `x-death[0].count` làm total retry | Entry đầu là dead-letter gần nhất, có thể là wait/expired | Tìm đúng cặp nguồn |
-| Coi `time` là dead-letter cuối | Trong AMQP 0-9-1 là lần đầu cho cặp | Dùng logs/trace nếu cần last timestamp |
-| Coi `queue` trong entry là queue đích DLQ | Đó là **queue nguồn** | Đọc chính xác định nghĩa |
-| Coi `reason=expired` là consumer timeout | Đó là **message TTL expired** | Phân biệt queue TTL và business deadline |
-| Coi `nack(requeue=true)` là dead-letter | Không phải | Chỉ tăng `x-death` khi dead-letter thực sự |
-| Coi `redelivered=true` là có `x-death` | Có thể chỉ là unacked requeue | Truy ACK/network và DLX riêng |
-| Tự copy `x-death` qua `basicPublish` để tăng count | RabbitMQ 4.0+ không dùng client x-death kiểu đó | Retry metadata riêng / Spring `retry_count` |
-| Giữ `expiration` cũ sau khi DLX rồi tính TTL như ban đầu | Broker có thể đã bỏ original expiration | Kiểm tra `original-expiration` và TTL queue đích |
-| Không giới hạn vòng TTL/DLX | Poison message lặp vô tận | Retry cap, terminal queue, alerts |
-| Cho consumer đọc `wait.q` của TTL retry | Message có thể bị delivery trước khi hết TTL | Chỉ để broker TTL xử lý trong lab |
-| Không khai báo DLX/binding đích | Reject có thể làm message bị drop | Tạo và test topology trước |
-| ACK khi mới publish thủ công sang DLQ mà chưa confirm | Crash có thể làm mất message | Confirm, audit, idempotency/reconciliation |
-| Dùng `x-death` làm audit bất biến | Nén history và phụ thuộc workflow/version | Audit DB/tracing riêng |
-| Bỏ qua quorum delivery-limit version | `basic.nack` behavior thay đổi | Kiểm thử theo phiên bản RabbitMQ |
+| Treating `x-death` as a plain integer | It is an **array of tables** | Iterate entries matching queue + reason |
+| Taking `x-death[0].count` as total retries | Index 0 is the latest death, often `wait/expired` | Match the exact source pair |
+| Treating `time` as the latest death time | In AMQP 0-9-1 it is the first death time for that pair | Use logs/traces for latest timestamps |
+| Treating `queue` in entry as target DLQ | It is the **source queue** | Read field definitions carefully |
+| Treating `reason=expired` as consumer timeout | It means **message TTL expired** | Distinguish queue TTL from business deadlines |
+| Treating `nack(requeue=true)` as dead-lettering | It is not | `x-death` increments only on actual dead-lettering |
+| Assuming `redelivered=true` implies `x-death` | Can simply be unacked requeue | Trace ACKs/network and DLX separately |
+| Copying `x-death` into `basicPublish` to bump counts | RabbitMQ 4.0+ ignores client `x-death` | Use app retry metadata / Spring `retry_count` |
+| Expecting old `expiration` to apply after DLX | Broker can strip original expiration | Check `original-expiration` and target queue TTL |
+| Unbounded TTL/DLX loops | Poison messages cycle forever | Enforce retry cap, terminal queue, alerts |
+| Attaching consumer to `wait.q` in TTL retry | Messages get consumed before TTL elapses | Let broker TTL handle wait queues in lab/retry |
+| Missing target DLX/binding | Rejections can drop messages | Create and test topology first |
+| ACKing source before manual DLQ publish confirms | Crash can lose messages | Confirm, audit, idempotency/reconciliation |
+| Using `x-death` as an immutable audit log | Compacts history and depends on workflow/version | Dedicated audit DB / tracing |
+| Ignoring quorum `delivery-limit` version differences | `basic.nack` behavior changed | Test against exact RabbitMQ version |
 
-## 33. Checklist triển khai trước production
+## 33. Pre-Production Deployment Checklist
 
-- [ ] Xác định queue nguồn và reason cần đếm; **không dùng `x-death[0].count` tùy tiện**.
-- [ ] Hiểu `x-death` là array nén theo **`(queue,reason)`**, entry gần nhất đứng trước.
-- [ ] Parse `count` dạng `Number`, `time` dạng timestamp, `routing-keys` dạng array; xử lý header thiếu.
-- [ ] Phân biệt `x-first-death-*` bất biến và `x-last-death-*` cập nhật.
-- [ ] Biết `original-expiration` tùy chọn và khác queue `x-message-ttl`.
-- [ ] Dùng DLX, routing key, bindings rõ ràng; không coi `x-death` chứng minh message đã lưu an toàn ở DLQ.
-- [ ] Có retry budget, backoff và terminal policy; không có work ↔ wait loop vô hạn.
-- [ ] Không republish thủ công rồi trông chờ broker giữ `x-death` như một message cũ.
-- [ ] Với Spring AMQP 3.2+, đánh giá `retry_count` khi có application republish và lưu retry state bền nếu cần.
-- [ ] Consumer xử lý idempotent theo `eventId` và ACK chỉ sau DB commit.
-- [ ] Có chính sách cho poison message, message deadline và trường hợp không được phép bỏ.
-- [ ] Đã test `rejected`, `expired`, `maxlen` và `delivery_limit` theo queue type/version đang dùng.
-- [ ] Với quorum queue, đã kiểm tra behavior `x-delivery-count`/`x-acquired-count`, delivery-limit và native delayed retry theo version.
-- [ ] Đã đánh giá at-most-once vs at-least-once dead-lettering, quorum của source/target và lỗi DLX.
-- [ ] Có alerts cho retry queue backlog, DLQ ingress/age, dead-letter failures và poison loops.
-- [ ] Có ACL/vhost/TLS, quyền replay hạn chế và log không chứa payload nhạy cảm.
-- [ ] Không chạy thử fault injection, purge hay migrate queue trên dữ liệu production.
+- [ ] Identified exact source queue and reason to count; **never blindly reading `x-death[0].count`**.
+- [ ] Understood `x-death` is an array compacted by **`(queue,reason)`**, latest first.
+- [ ] Parsed `count` as `Number`, `time` as timestamp, `routing-keys` as array; handled missing headers.
+- [ ] Distinguished immutable `x-first-death-*` from updating `x-last-death-*`.
+- [ ] Understood optional `original-expiration` vs. queue `x-message-ttl`.
+- [ ] Configured explicit DLX, routing keys, and bindings; never assuming `x-death` proves safe DLQ storage.
+- [ ] Enforced retry budgets, backoff, and terminal policies; no unbounded `work ↔ wait` loops.
+- [ ] Not relying on manual republishes to preserve broker `x-death` history like an uninterrupted message.
+- [ ] With Spring AMQP 3.2+, evaluated `retry_count` for app republishes and durable retry state if needed.
+- [ ] Consumers process idempotently by `eventId` and ACK only after DB commit.
+- [ ] Policies established for poison messages, business deadlines, and non-droppable events.
+- [ ] Tested `rejected`, `expired`, `maxlen`, and `delivery_limit` on the target queue type and version.
+- [ ] For quorum queues, verified `x-delivery-count`/`x-acquired-count`, delivery-limit, and native delayed retry per version.
+- [ ] Evaluated at-most-once vs. at-least-once dead-lettering, source/target quorum health, and DLX failure handling.
+- [ ] Alerts configured for retry queue backlogs, DLQ ingress/age, dead-letter failures, and poison loops.
+- [ ] ACLs/vhosts/TLS enforced, replay permissions restricted, and sensitive payloads excluded from logs.
+- [ ] Never running fault injection, queue purges, or live migrations on production data.
 
-## 34. Câu hỏi và bài tập tự đánh giá
+## 34. Self-Assessment Questions and Exercises
 
-1. `x-death` được tạo khi publisher gửi message hay khi broker thực hiện dead-letter?
-2. Kể tên bốn giá trị thường gặp của `reason` và điều kiện gây ra từng giá trị.
-3. Một message từ `work.q` bị reject hai lần, từ `wait.q` expired hai lần. `x-death` thường có bao nhiêu entry và count của chúng?
-4. Trong vòng work → wait TTL → work, khi message quay lại work, vì sao entry `x-death[0]` có thể mang `reason=expired`?
-5. `time` của entry `x-death` AMQP 0-9-1 là thời điểm đầu tiên hay cuối cùng cho cặp ấy?
-6. `queue` trong entry là queue **nguồn** hay queue **đích** dead-letter?
-7. `original-expiration` xuất hiện khi nào? Vì sao không thể coi nó là queue `x-message-ttl`?
-8. Sau lần dead-letter thứ hai, `x-first-death-reason` có thay đổi không? `x-last-death-reason` thì sao?
-9. Một message bị consumer `basicNack(tag,false,true)` ba lần, chưa bị DLX. `x-death.count` có bắt buộc bằng 3 không?
-10. `redelivered=true` có bảo đảm message từng đi qua DLX không?
-11. Nếu consumer crash sau DB commit trước ACK, có thể có duplicate mà `x-death` không đổi không?
-12. Vì sao không được đặt `attempts = x-death[0].count + 1` cho mọi topology?
-13. Trong RabbitMQ 4.0+, ứng dụng copy header `x-death` sang một message tự publish lại có bảo đảm broker nối tiếp history không?
-14. Spring AMQP 3.2+ có header gì hỗ trợ đếm application republish? Ai cần tăng nó?
-15. `x-death.reason=delivery_limit` khác `x-delivery-count` của quorum queue như thế nào?
-16. Quorum queue RabbitMQ 4.3+ có lựa chọn nào để tránh vòng retry TTL/DLX khi chỉ cần delayed redelivery?
-17. Vì sao một message có `x-death` chưa chắc đã được lưu bền tại DLQ đích?
-18. Nếu một queue có `x-dead-letter-exchange` nhưng binding không khớp, điều gì cần kiểm tra trước khi tiếp tục reject message?
-19. Thiết kế test chứng minh `expired` khi per-message `expiration` được đặt, và so sánh với queue `x-message-ttl`.
-20. Viết hàm lấy `count` theo **`queue="orders.q", reason="rejected"`** thay vì lấy phần tử đầu.
-21. Hãy thiết kế runbook khi `work/rejected.count` tăng, `wait.q` backlog cao, và consumer DB liên tục timeout.
+1. Is `x-death` created when the publisher sends a message or when the broker performs dead-lettering?
+2. Name four common `reason` values and what triggers each.
+3. A message is rejected twice from `work.q` and expired twice from `wait.q`. How many entries does `x-death` usually contain, and what are their counts?
+4. In a `work → wait TTL → work` loop, when the message returns to work, why might `x-death[0]` show `reason=expired`?
+5. In AMQP 0-9-1, is `time` on an `x-death` entry the first or last occurrence for that pair?
+6. Is `queue` in an entry the **source** queue or the **target** DLQ?
+7. When does `original-expiration` appear? Why shouldn't it be treated as queue `x-message-ttl`?
+8. After a second dead-lettering, does `x-first-death-reason` change? What about `x-last-death-reason`?
+9. A consumer calls `basicNack(tag,false,true)` three times with no DLX involved. Does `x-death.count` equal 3?
+10. Does `redelivered=true` guarantee the message passed through a DLX?
+11. If a consumer crashes after DB commit and before ACK, can a duplicate happen without `x-death` changing?
+12. Why shouldn't you compute `attempts = x-death[0].count + 1` across all topologies?
+13. In RabbitMQ 4.0+, if an app copies `x-death` onto a manually republished message, will the broker continue appending to that history?
+14. Which header did Spring AMQP 3.2+ add to count application republishes, and who must increment it?
+15. How does `x-death.reason=delivery_limit` differ from a quorum queue's `x-delivery-count`?
+16. Which feature in RabbitMQ 4.3+ quorum queues avoids TTL/DLX loops when only delayed redelivery is needed?
+17. Why isn't a message carrying `x-death` guaranteed to be durably stored in the target DLQ?
+18. If a queue has `x-dead-letter-exchange` yet its binding mismatches, what should you check before rejecting more messages?
+19. Design a test proving `expired` when per-message `expiration` is set, and compare it against queue `x-message-ttl`.
+20. Write a function extracting `count` for **`queue="orders.q", reason="rejected"`** instead of reading index 0.
+21. Design a runbook when `work/rejected.count` climbs, `wait.q` backlog grows, and consumer DB calls keep timing out.
 
-## 35. Tài liệu tham khảo
+## 35. References
 
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): cấu trúc `x-death`, reason, first/last, nén lịch sử, dead-letter routing và độ an toàn khi chuyển DLX.
-- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): per-message TTL, queue message TTL, queue expiration, `original-expiration` và thời điểm loại message.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): `delivery_limit`, `x-delivery-count`, native delayed retry theo phiên bản và at-least-once dead-lettering.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck`, `basicReject`, `basicNack`, publisher confirm, lost ACK.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): overflow/maxlen và giới hạn message.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): broker/client failure, duplication và xử lý kết quả không chắc chắn.
-- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): `requeue` và `multiple` semantics.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `x-death` structure, reasons, first/last headers, history compaction, dead-letter routing, and DLX transfer safety.
+- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): per-message TTL, queue message TTL, queue expiration, `original-expiration`, and message removal timing.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): `delivery_limit`, `x-delivery-count`, version-specific native delayed retry, and at-least-once dead-lettering.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck`, `basicReject`, `basicNack`, publisher confirms, and lost ACKs.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): overflow/`maxlen` and message limits.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): broker/client failures, duplication, and handling uncertain outcomes.
+- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): `requeue` and `multiple` semantics.
 - [RabbitMQ Java Client API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/): `AMQP.BasicProperties`, `Delivery`, `GetResponse`, AMQP headers.
-- [Spring AMQP — Reference, Retry over Broker](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): phân biệt server DLX với application republish; `retry_count` từ Spring 3.2.
+- [Spring AMQP — Reference, Retry over Broker](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): distinguishing server DLX from application republishing; `retry_count` since Spring 3.2.
 - [Spring AMQP — MessageProperties API](https://docs.spring.io/spring-amqp/docs/3.2.8/api/org/springframework/amqp/core/MessageProperties.html): `getXDeathHeader()`, `getRetryCount()`, `incrementRetryCount()`.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): xử lý fatal exception, retry và x-death theo phiên bản.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): fatal exceptions, retries, and `x-death` by version.
 
-### Ghi nhớ
+### Key Takeaways
 
-**`x-death` là lịch sử những lần RabbitMQ broker đã dead-letter cùng một message — không phải bộ đếm mọi lần xử lý hoặc mọi publish attempt.** Với AMQP 0-9-1, nó là **array các table**, sắp theo sự kiện gần nhất và **nén theo cặp `(queue, reason)`**. Mỗi entry có `queue` nguồn, `reason`, `count`, `time` của lần đầu trong cặp, `exchange`, `routing-keys` và có thể có `original-expiration`. Bộ `x-first-death-*` cho biết lần đầu, `x-last-death-*` cho biết lần gần nhất; hai bộ không thay thế nhau. **Requeue/redelivery không tự làm `x-death` tăng; application republish cũng không nối lịch sử broker một cách đáng tin**, đặc biệt từ RabbitMQ 4.0. Khi dùng TTL/DLX để retry, hãy lọc đúng **work queue + reason**, giới hạn số vòng, thiết kế DLQ/terminal path bền, dùng confirms, consumer ACK sau commit, idempotency và monitoring. Với quorum queue, kiểm tra chính xác phiên bản và cân nhắc native delayed retry/at-least-once dead-lettering nếu phù hợp.
+**`x-death` is the history of how many times the RabbitMQ broker dead-lettered a given message — not a counter of every processing attempt or publish call.** In AMQP 0-9-1, it is an **array of tables**, ordered most recent first and **compacted by `(queue, reason)` pair**. Each entry contains source `queue`, `reason`, `count`, `time` of the first occurrence in that pair, `exchange`, `routing-keys`, and optionally `original-expiration`. `x-first-death-*` tracks the first death while `x-last-death-*` tracks the latest; neither replaces `x-death`. **Requeues/redeliveries do not increment `x-death`, and application republishes do not reliably extend broker history**, especially from RabbitMQ 4.0 onward. When using TTL/DLX for retries, filter by exact **work queue + reason**, cap loops, provide a durable DLQ/terminal path, and rely on confirms, post-commit consumer ACKs, idempotency, and monitoring. For quorum queues, verify exact version behavior and consider native delayed retry or at-least-once dead-lettering where appropriate.

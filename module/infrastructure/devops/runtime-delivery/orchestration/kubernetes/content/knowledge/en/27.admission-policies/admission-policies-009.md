@@ -1,8 +1,8 @@
-# Phân biệt kiểm tra admission với đối soát tài nguyên đã tồn tại
+# Distinguishing Admission Checks from Auditing Existing Resources
 
-## 1. Vì sao bật một chính sách mới không làm mọi tài nguyên cũ lập tức tuân thủ?
+## 1. Why Does Enabling a New Policy Not Immediately Bring Old Resources into Compliance?
 
-Giả sử namespace `orders` đang có ba Pod được tạo từ tuần trước. Các Pod này không khai báo `runAsNonRoot: true` và chưa đáp ứng đầy đủ **Pod Security Standards Restricted**. Hôm nay, nhóm platform đổi nhãn namespace:
+Suppose namespace `orders` already holds three Pods created last week. These Pods do not declare `runAsNonRoot: true` and do not fully satisfy **Pod Security Standards Restricted**. Today, the platform team updates the namespace labels:
 
 ```yaml
 metadata:
@@ -11,184 +11,184 @@ metadata:
     pod-security.kubernetes.io/enforce-version: latest
 ```
 
-Một câu hỏi thường xuất hiện: **Ba Pod đang chạy có tự bị xóa, bị eviction hoặc được sửa securityContext không?**
+A common question immediately follows: **Will the three running Pods be automatically deleted, evicted, or patched with a new `securityContext`?**
 
-**Không.** Pod Security Admission (PSA) là cơ chế kiểm soát ở **thời điểm yêu cầu API phù hợp được xử lý**, không phải bộ máy liên tục sửa/xóa mọi Pod đã tồn tại. Những Pod cũ có thể tiếp tục chạy trong khi Pod mới cùng cấu hình bị từ chối ở lần `CREATE` tiếp theo. Khi đổi nhãn `enforce`, PSA có thể **cảnh báo về Pod hiện hữu chưa phù hợp**, nhưng điều đó không đồng nghĩa tự xử lý hoặc tự evict chúng.
+**No.** Pod Security Admission (PSA) enforces controls **at the moment matching API requests are processed**, not as a background engine continuously editing or deleting existing Pods. Older Pods can keep running while any new Pod with the same spec is rejected on its next `CREATE`. When changing the `enforce` label, PSA may **warn about noncompliant existing Pods**, yet that does not remediate or evict them.
 
-Đây là khác biệt quan trọng giữa:
+This marks a critical distinction between:
 
-- **Kiểm tra admission (request-time enforcement):** xét một yêu cầu API khi nó đi qua kube-apiserver và chấp thuận, cảnh báo, chỉnh sửa hoặc từ chối theo loại cơ chế được cấu hình.
-- **Đối soát tài nguyên đã tồn tại (inventory/compliance assessment):** quét những object hiện có rồi đối chiếu với chính sách, tạo báo cáo/drift findings.
-- **Hòa giải trạng thái mong muốn (controller reconciliation):** một controller theo dõi trạng thái thực tế và thực hiện hành động nhằm đạt trạng thái mong muốn do controller quản lý.
-- **Khắc phục vi phạm (remediation):** người vận hành hoặc automation được phê duyệt sửa manifest, rollout hoặc thay object; có thể làm Pod được tạo lại và phải đi qua admission.
+- **Admission check (request-time enforcement):** evaluates an API request as it traverses `kube-apiserver` and admits, warns, mutates, or denies it according to the configured mechanism.
+- **Auditing existing resources (inventory/compliance assessment):** scans already-stored objects against policies to generate reports and drift findings.
+- **Desired-state reconciliation (controller reconciliation):** a controller watches actual state and takes action toward controller-managed desired state.
+- **Remediation:** operators or approved automation fix manifests, roll out updates, or replace objects—which spawns replacement Pods that then traverse admission.
 
-Bài thuộc chương **Admission và chính sách** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Mô-đun hướng tới việc hiểu Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+This lesson belongs to the **Admission and Policies** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. The module develops end-to-end Kubernetes understanding across Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling—deploying, updating, monitoring, and troubleshooting workloads under **desired state** and **safe operation** principles.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Bạn sẽ có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân biệt **admission decision tại API request** với **đối soát/audit những object đã được lưu** và **controller reconciliation**.
-2. Giải thích vì sao chính sách mới thường không tự áp dụng ngược lên resource hiện hữu, nhưng các thao tác `CREATE`/`UPDATE` tương lai có thể bị chặn.
-3. Phân biệt PSA `enforce`, `warn` và `audit` với **background audit**; biết rằng tên `audit` không mặc nhiên có nghĩa quét toàn cluster.
-4. Đánh giá ưu/nhược điểm của ValidatingAdmissionPolicy (CEL), admission webhooks và công cụ policy audit bổ sung.
-5. Hiểu `server-side dry-run` kiểm tra được điều gì và không thay thế được inventory/background scan.
-6. Xây dựng kế hoạch policy rollout tránh làm gián đoạn Deployment, StatefulSet, DaemonSet, Job và autoscaling.
-7. Thực hành lab: một Pod đã tồn tại tiếp tục sống sau khi namespace chuyển từ `baseline` sang `restricted`, trong khi Pod mới không đạt chuẩn bị admission từ chối.
-8. Viết checklist/rungbook để kiểm tra compliance, xử lý violations và chứng minh trạng thái thực sự của cluster.
+1. Distinguish **request-time admission decisions** from **auditing stored objects** and **controller reconciliation**.
+2. Explain why new policies typically do not apply retroactively to existing resources, yet future `CREATE`/`UPDATE` operations can be blocked.
+3. Distinguish PSA `enforce`, `warn`, and `audit` from **background audit**; recognize that `audit` in PSA does not mean cluster-wide scanning.
+4. Weigh trade-offs among ValidatingAdmissionPolicy (CEL), admission webhooks, and dedicated policy audit scanners.
+5. Understand what `server-side dry-run` verifies and why it cannot replace inventory or background scans.
+6. Design a policy rollout plan that avoids breaking Deployments, StatefulSets, DaemonSets, Jobs, and autoscaling.
+7. Run a hands-on lab showing an existing Pod surviving a namespace switch from `baseline` to `restricted`, while a new noncompliant Pod is denied at admission.
+8. Write a checklist and runbook to verify compliance, remediate violations, and prove true cluster state.
 
-## 2. Ba vòng đời: admission, audit và reconciliation
+## 2. Three Lifecycles: Admission, Audit, and Reconciliation
 
-### 2.1. Sơ đồ luồng xử lý
+### 2.1. Processing Flow Diagram
 
 ```mermaid
 flowchart TD
-    U["kubectl / GitOps / controller"] --> API["kube-apiserver nhận request"]
+    U["kubectl / GitOps / controller"] --> API["kube-apiserver receives request"]
     API --> ID["Authentication & authorization"]
-    ID --> ADM{"Admission/validation áp dụng?"}
-    ADM -->|"Bị từ chối"| REJ["API error: object không được lưu theo request này"]
-    ADM -->|"Được chấp nhận"| STORE["Object được lưu / phản hồi API"]
-    STORE --> ETCD["Tập object đang tồn tại"]
-    ETCD --> CTRL["Controller reconciliation: so desired và actual"]
-    CTRL -->|"Tạo/sửa Pod mới"| API
-    ETCD --> AUD["Audit/compliance scan có cấu hình riêng"]
+    ID --> ADM{"Admission/validation applies?"}
+    ADM -->|"Denied"| REJ["API error: object not persisted for this request"]
+    ADM -->|"Accepted"| STORE["Object persisted / API response"]
+    STORE --> ETCD["Set of existing stored objects"]
+    ETCD --> CTRL["Controller reconciliation: desired vs actual"]
+    CTRL -->|"Create/update new Pod"| API
+    ETCD --> AUD["Separately configured audit/compliance scan"]
     AUD --> REPORT["Findings: compliant / violation / unknown"]
-    REPORT --> OWNER["Owner review + remediation có kiểm soát"]
-    OWNER -->|"Patch/rollout/recreate theo quy trình"| API
+    REPORT --> OWNER["Owner review + controlled remediation"]
+    OWNER -->|"Controlled patch/rollout/recreate"| API
 ```
 
-Điểm đáng chú ý là **những mũi tên khác nhau tạo các hành vi khác nhau**:
+Notice how **different arrows produce different behaviors**:
 
-- Kube-apiserver xử lý **request** và policy áp dụng cho request đó.
-- Scan hiện trạng có thể chỉ **đọc** object; việc quét bằng `GET`/`LIST` không mặc nhiên kích hoạt những admission rules vốn kiểm tra `CREATE`/`UPDATE`.
-- Controller như Deployment controller có thể tiếp tục tạo Pod để duy trì replicas. **Pod mới lại phải qua admission của thời điểm mới**, dù Deployment object được tạo từ lâu.
-- Để chữa vi phạm, thường cần owner sửa trạng thái mong muốn (manifest/GitOps), rồi thực hiện rollout/replace phù hợp, chứ không chỉ bật một policy.
+- `kube-apiserver` processes the **request** and enforces policies applicable to that request.
+- Inventory scans only **read** objects; reading via `GET`/`LIST` does not trigger admission rules scoped to `CREATE`/`UPDATE`.
+- Controllers like Deployment controller continuously reconcile Pods to preserve replica counts. **Newly spawned Pods hit current admission**, even if the parent Deployment was created long ago.
+- Fixing violations normally requires owners to update desired state (manifests/GitOps) and run controlled rollouts/replacements—not merely toggling a policy on.
 
-### 2.2. Bảng so sánh cốt lõi
+### 2.2. Core Comparison Table
 
-| Câu hỏi | Admission request-time | Audit/đối soát hiện trạng | Controller reconciliation |
+| Question | Request-Time Admission | Existing-State Audit / Inventory | Controller Reconciliation |
 | --- | --- | --- | --- |
-| **Khi nào chạy?** | Khi API nhận operation phù hợp | Theo lịch, theo trigger hoặc theo lần scan được cấu hình | Liên tục/theo events, retry/queue của controller |
-| **Đầu vào?** | UserInfo, operation, old/new object, namespace, policy | Object đang lưu, inventory, policy và ngữ cảnh scan thu được | Desired state và actual state theo controller |
-| **Làm gì?** | Mutate/allow/warn/deny tùy cơ chế | Liệt kê violations, báo cáo, metrics | Tạo/cập nhật/xóa tài nguyên thuộc trách nhiệm controller |
-| **Chặn request ngay?** | **Có**, với policy enforcement phù hợp | **Không**, chỉ phát hiện trừ khi có automation riêng | Không hoạt động như authorizer/admission |
-| **Tự sửa Pod hiện hữu?** | **Không tự động** | **Không**, nếu chỉ audit | Có thể tạo thay Pod theo desired state, nhưng không tự “vá bảo mật” ngoài ý định |
-| **Có thể đụng resource cũ?** | Khi resource cũ có request mới thuộc operation được kiểm tra | **Có**, nếu scanner quan sát loại resource đó | Có, trong scope controller |
-| **Cần kiểm tra an toàn gì?** | Failure policy, availability, scope, dry-run | Coverage, staleness, identity/context thiếu | Rollout, availability, PDB/quorum, rollback |
+| **When does it run?** | When API receives a matching operation | On schedule, trigger, or configured scan cycle | Continuously / event-driven via controller queues |
+| **Inputs?** | `UserInfo`, operation, old/new object, namespace, policy | Stored objects, inventory, policy, collected scan context | Desired state and observed state per controller |
+| **What does it do?** | Mutate/allow/warn/deny per mechanism | List violations, generate reports and metrics | Create/update/delete controller-owned resources |
+| **Blocks requests immediately?** | **Yes**, under enforcing policies | **No**, only detects unless paired with separate automation | Does not act as an authorizer/admission gate |
+| **Auto-fixes existing Pods?** | **Not automatically** | **No**, if audit-only | May replace Pods toward desired state, but never auto-patches security ad hoc |
+| **Touches old resources?** | Only when an old resource receives a matched new request | **Yes**, if the scanner covers that resource type | Yes, within controller ownership scope |
+| **Safety checks needed?** | `failurePolicy`, availability, scope, dry-run | Coverage, staleness, missing identity/context | Rollouts, availability, PDB/quorum, rollback |
 
-Một chương trình bảo mật Kubernetes đáng tin phải có **ít nhất kiểm tra tại cửa vào và đánh giá kho tài nguyên hiện hữu**. Nếu chỉ có admission, những object cũ không tự được rà soát. Nếu chỉ có scanner, có thể tìm ra lỗi nhưng vẫn cho phép người khác tạo object sai mới cho tới khi enforcement được bật.
+A reliable Kubernetes security program requires **at least admission-gate checks and inventory assessment of existing resources**. With admission alone, legacy noncompliant objects stay unflagged. With scanning alone, errors are logged while new noncompliant objects keep getting created until enforcement turns on.
 
-## 3. Admission của kube-apiserver thực sự kiểm tra những gì?
+## 3. What Does `kube-apiserver` Admission Actually Check?
 
-### 3.1. Authentication và authorization luôn là lớp khác admission
+### 3.1. Authentication and Authorization Always Come Before Admission
 
-Trong luồng thường gặp:
+In the typical sequence:
 
 ```text
 HTTPS API request
     ↓
-Authentication: ai là chủ thể?
+Authentication: who is the caller?
     ↓
-Authorization: được phép verb/resource/namespace này không?
+Authorization: allowed this verb/resource/namespace?
     ↓
-Admission (nếu operation được plugin/policy xử lý)
+Admission (if the operation is handled by a plugin/policy)
     ↓
-API object validation + lưu/đọc phản hồi
+API object validation + storage/read response
     ↓
-Controllers / scheduler / kubelet (bất đồng bộ)
+Controllers / scheduler / kubelet (asynchronous)
 ```
 
-Sơ đồ là một **mô hình khái niệm**. Quá trình parsing, conversion, schema/defaulting, mutating/validating admission và object validation có điểm chạy cụ thể theo API/resource. Không nên dùng sơ đồ đơn giản để khẳng định mọi validation kỹ thuật đều xảy ra sau admission.
+This diagram is a **conceptual model**. Request parsing, version conversion, schema/defaulting, mutating/validating admission, and object validation each occur at specific points depending on the API/resource. Never use a simplified flowchart to claim every technical schema check always runs after admission.
 
-Ví dụ user không có `create pods`: authorization có thể trả `403 Forbidden` **trước khi** PodSecurity/validating webhook kiểm tra Pod. Ngược lại, user có `create pods` nhưng gửi Pod privileged vào namespace Restricted: admission có thể trả `Forbidden: violates PodSecurity`.
+For example, a user lacking `create pods` receives `403 Forbidden` from authorization **before** PodSecurity or validating webhooks ever evaluate the Pod. Conversely, a user with `create pods` submitting a privileged Pod into a Restricted namespace gets `Forbidden: violates PodSecurity` from admission.
 
-### 3.2. Không phải mọi API operation đều được admission policy kiểm tra
+### 3.2. Not Every API Operation Passes Through Admission Policy
 
-**Admission controllers/webhooks thường áp cho thao tác làm thay đổi đối tượng**, ví dụ:
+**Admission controllers/webhooks typically run on mutating API operations**, such as:
 
-- `CREATE`: tạo Pod, ConfigMap, Deployment, custom resource.
-- `UPDATE`: cập nhật field của object, kể cả qua request patch được quy về operation UPDATE tương ứng ở admission.
-- `DELETE`: một số admission mechanisms/rules có thể xét request xóa.
-- `CONNECT`: kết nối tới subresource như một số thao tác exec/attach/port-forward theo cơ chế API/admission.
+- `CREATE`: creating Pods, ConfigMaps, Deployments, or custom resources.
+- `UPDATE`: modifying fields, including patch requests mapped to `UPDATE` at admission.
+- `DELETE`: some admission mechanisms/rules intercept deletions.
+- `CONNECT`: connecting to subresources such as `exec`/`attach`/`port-forward` depending on API/admission support.
 
-Những hành động **`GET`, `LIST`, `WATCH` thông thường không đi qua mutating/validating admission webhook để đánh giá lại nội dung object**. Cần bảo vệ read access bằng **authorization (RBAC, authorizer)** và phân quyền dữ liệu; muốn kiểm tra compliance toàn bộ object đã lưu, phải chủ động đọc/quét.
+Standard read actions **`GET`, `LIST`, and `WATCH` do not traverse mutating/validating admission webhooks to re-evaluate object specs**. Protect read access using **authorization (RBAC, authorizer)** and data permissions; to inspect compliance of stored objects, actively read/scan them.
 
-**Quan trọng:** webhooks và policies có `operations`/match rules, selectors và API versions riêng. Không phải cứ có một webhook thì mọi `CREATE/UPDATE/DELETE/CONNECT` trên mọi tài nguyên đều bị kiểm tra. Bằng chứng là configuration *và* một phép thử request đúng scope.
+**Important:** webhooks and policies have their own `operations`/match rules, selectors, and API versions. Having a webhook installed never implies every `CREATE/UPDATE/DELETE/CONNECT` across every resource is inspected. Verify via both the configuration *and* a real request test inside the target scope.
 
-### 3.3. Mutating và validating admission
+### 3.3. Mutating vs. Validating Admission
 
-- **Mutating admission** có thể default hoặc thay object trước khi lưu, trong phạm vi cấu hình và policy. Ví dụ LimitRanger có thể gán resource defaults theo namespace.
-- **Validating admission** xác định object/operation có được chấp nhận không, hoặc tạo warning/audit annotations tùy cơ chế; nó **không phải cơ chế tự chỉnh object hiện hữu**.
-- Webhook hoặc CEL policy có thể trả về thông báo sai phạm của **request hiện tại**. Không hiểu đó là một hàng đợi “vi phạm lịch sử cần tự sửa”.
+- **Mutating admission** defaults or modifies objects before persistence within configured bounds—for example `LimitRanger` injecting namespace resource defaults.
+- **Validating admission** decides whether the object/operation passes, or emits warnings/audit annotations depending on the mechanism; it **never edits existing stored objects on its own**.
+- A webhook or CEL policy reports violations for the **current request**. Never mistake it for a queue of "historical violations waiting to self-heal".
 
-Ví dụ nếu một người tạo Deployment hôm trước, hôm nay thêm validating policy yêu cầu label `owner`, policy mới không tự bổ sung label vào Deployment hôm trước. Khi một `UPDATE` phù hợp đi qua API, policy có thể từ chối nếu object sau sửa vẫn thiếu `owner`, **kể cả sửa một trường không liên quan**, trừ khi policy được thiết kế miễn trừ, tính cả `oldObject` hoặc dùng chiến lược chuyển tiếp.
+If someone created a Deployment yesterday and you add a validating policy requiring label `owner` today, the policy does not backfill `owner` onto yesterday's Deployment. When a matched `UPDATE` arrives later, the policy can reject it if the resulting object still lacks `owner`—**even when editing an unrelated field**—unless the policy explicitly exempts it, compares `oldObject`, or applies a migration strategy.
 
-### 3.4. API trả thành công không đồng nghĩa workload đạt trạng thái phục vụ
+### 3.4. API Acceptance Does Not Mean the Workload Is Ready
 
-Admission chấp thuận Deployment nghĩa là request liên quan đã qua các kiểm tra và object có thể được lưu. Các controller còn phải tạo ReplicaSet/Pod, scheduler bố trí node, kubelet kéo image và ứng dụng vượt readiness probes. Pod mới sinh ra từ controller vẫn phải qua admission **như một request riêng**.
+Admission accepting a Deployment means the Deployment write request passed checks and was stored. Controllers must still create the ReplicaSet and Pods, the scheduler must place them, kubelet must pull images, and containers must pass readiness probes. Each Pod generated by the controller still goes through admission **as its own request**.
 
-Do đó:
+Hence:
 
 ```text
-Deployment object: tồn tại, accepted
+Deployment object: exists, accepted
 ReplicaSet desired replicas: 3
-Pod create: bị admission mới từ chối
+Pod create: denied by new admission policy
 Actual Ready Pods: 0
 ```
 
-Đây là một tình huống có thể xảy ra và không mâu thuẫn. Đừng chỉ kiểm tra kết quả `kubectl apply deployment.yaml` mà bỏ qua Events của ReplicaSet và Pod.
+This scenario is entirely possible and consistent. Never inspect only `kubectl apply deployment.yaml` exit status while ignoring ReplicaSet and Pod Events.
 
-## 4. Chính sách đổi, object cũ còn: những trường hợp cần phân biệt
+## 4. Policy Changes, Old Objects Remain: Cases to Distinguish
 
-### 4.1. Chính sách mới không tự áp ngược lên object đã lưu
+### 4.1. New Policies Do Not Apply Retroactively to Stored Objects
 
-Một namespace trước đó cho Pod không có `securityContext.runAsNonRoot`. Sau đó nhóm platform đặt PSA Restricted:
+Suppose a namespace previously permitted Pods lacking `securityContext.runAsNonRoot`. The platform team then applies PSA Restricted:
 
 ```text
-T0: CREATE Pod legacy-a → được phép theo policy cũ
+T0: CREATE Pod legacy-a → permitted under prior policy
 T1: Pod legacy-a Running
 T2: Namespace enforce=restricted
-T3: legacy-a vẫn có thể Running; không có auto-eviction
-T4: CREATE Pod legacy-b cùng spec → có thể bị PSA từ chối
+T3: legacy-a can keep Running; no auto-eviction
+T4: CREATE Pod legacy-b with same spec → rejected by PSA
 ```
 
-Tại T2, PSA có thể đưa **warning về những Pod cũ** trong quá trình đổi nhãn namespace; đó là bước hỗ trợ người vận hành nhìn tác động của chính sách, **không phải remediation**.
+At T2, PSA can emit **warnings about existing Pods** during the namespace label update; that helps operators gauge impact and is **not remediation**.
 
-Đối với PodSecurity, kết quả `CREATE/UPDATE` còn phụ thuộc **phiên bản, operation và những field được thay đổi**. Không khẳng định mọi `UPDATE` với mọi object cũ đều bị từ chối giống hệt tạo Pod mới; hãy kiểm tra cụ thể policy/version và request.
+For PodSecurity, exact `CREATE/UPDATE` behavior also depends on **version, operation, and which fields change**. Never assume every `UPDATE` on old objects matches Pod creation identically; test against the target policy version and operation.
 
-### 4.2. Pod cũ vẫn chạy, nhưng controller có thể tạo Pod mới rồi bị chặn
+### 4.2. Old Pods Keep Running, While Controller-Spawned Pods Get Blocked
 
-Ví dụ Deployment cũ có 2 Pod không đạt Restricted. Hôm nay namespace bật Restricted:
+Suppose an existing Deployment runs 2 Pods failing Restricted, and today the namespace switches to `enforce=restricted`:
 
-- **Không có rollout/scale/restart:** hai Pod cũ có thể vẫn chạy.
-- **Một Pod chết hoặc node fail:** ReplicaSet cố tạo Pod thay thế; Pod mới bị admission từ chối nếu template vẫn vi phạm.
-- **HPA scale-out:** HPA tăng desired replicas, nhưng những Pod bổ sung có thể bị chặn.
-- **Rollout đổi image:** Deployment/ReplicaSet tạo Pod mới; nếu template chưa sửa, rollout có thể bị kẹt.
-- **Scale-down:** việc xóa Pod cũ có thể diễn ra, nhưng không bảo đảm scale-up trở lại thành công.
+- **No rollout, scaling, or restart:** those 2 old Pods can stay Running.
+- **A Pod dies or its node fails:** ReplicaSet attempts to create a replacement Pod; admission rejects it if the template remains noncompliant.
+- **HPA scale-out:** HPA raises desired replicas, yet extra Pods fail admission.
+- **Image rollout:** Deployment/ReplicaSet spawns new Pods; without a fixed template, the rollout stalls.
+- **Scale-down:** deleting old Pods succeeds, with zero guarantee scaling back up will succeed.
 
-Vì vậy khi chuyển policy từ warn/audit sang enforce, **rủi ro availability có thể chỉ xuất hiện về sau**. Trạng thái “hiện tại có hai Pod Running” chưa chứng minh policy migration an toàn.
+Thus, promoting warn/audit to enforce carries **delayed availability risk**. Seeing "2 Pods Running right now" does not prove the migration is safe.
 
-### 4.3. Có thể chặn UPDATE trên object cũ?
+### 4.3. Can `UPDATE` Be Blocked on Old Objects?
 
-Có, nếu policy được cấu hình áp `UPDATE` và object mới vi phạm quy tắc. Một validating webhook yêu cầu mọi ConfigMap của namespace phải có label `team` có thể chặn update tới ConfigMap cũ thiếu label, dù người dùng chỉ sửa một key hợp lệ khác.
+Yes, if a policy covers `UPDATE` and the updated object breaks the rule. A validating webhook requiring label `team` on every ConfigMap in a namespace can reject an update to an unlabeled legacy ConfigMap—even when the user only edits an unrelated data key.
 
-Một policy chuyển tiếp có thể cân nhắc `oldObject`, phân biệt object mới/cũ, hoặc cho phép những update không làm tăng mức vi phạm trong giai đoạn remediation; chi tiết phụ thuộc cơ chế policy. Không nên mở ngoại lệ “mọi object cũ luôn được bỏ qua” vô thời hạn vì vi phạm sẽ tồn tại mãi.
+A transitional policy may inspect `oldObject`, distinguish legacy vs. new objects, or allow updates that do not worsen compliance during migration, depending on the engine. Never create indefinite blanket exemptions for "all legacy objects", or debt persists forever.
 
-### 4.4. Đối tượng chủ (Deployment) và Pod con
+### 4.4. Parent Controllers (Deployment) vs. Child Pods
 
-Policy Pod Security tập trung vào Pod admission. Một controller object như Deployment có thể tồn tại hoặc được cập nhật dù **Pod template sẽ bị chặn khi ReplicaSet thực sự tạo Pod**. Một số luồng tạo/sửa workload có thể nhận **warning** về Pod template, nhưng không nên coi warning đó là bảo đảm Pod con đã được tạo hay sẽ được chấp nhận.
+Pod Security policies target Pod admission. A controller resource like a Deployment can exist or be updated even though **its Pod template will fail when the ReplicaSet creates Pods**. Some create/update workflows emit **warnings** for Pod templates, but never treat a warning—or lack thereof—as proof child Pods will succeed.
 
-Khi đối soát trạng thái cũ, cần xem **cả Pod hiện hữu và Pod template** trong Deployment/StatefulSet/DaemonSet/Job/CronJob; nếu chỉ quét Pod đang Running, bạn bỏ qua nguy cơ một lần recreate trong tương lai.
+When auditing legacy state, check **both running Pods and Pod templates** across Deployments, StatefulSets, DaemonSets, Jobs, and CronJobs; scanning only Running Pods misses future recreation failures.
 
-### 4.5. Object được lưu và trạng thái thực tế có thể khác nhau
+### 4.5. Stored Objects Can Diverge from Runtime Reality
 
-Ngay cả khi stored resource thỏa admission, một runtime hoặc external system có thể trôi khỏi trạng thái mong muốn. Ví dụ một Secret đã rotate trong API nhưng ứng dụng vẫn dùng environment cũ; một NetworkPolicy tồn tại nhưng CNI không enforce; một Deployment spec hợp lệ nhưng Pod Pending vì scheduler. **Admission compliance không đồng nghĩa runtime compliance hoặc data-plane enforcement**.
+Even when stored resources pass admission, runtime or external state can drift. A Secret rotated in the API leaves running containers using stale environment variables; a NetworkPolicy exists yet CNI fails to enforce it; a valid Deployment leaves Pods Pending at the scheduler. **Admission compliance is not runtime compliance or data-plane enforcement.**
 
-## 5. PSA: `enforce`, `warn`, `audit` không phải “background audit”
+## 5. PSA: `enforce`, `warn`, and `audit` Are Not a "Background Audit"
 
-### 5.1. Ba chế độ PSA
+### 5.1. Three PSA Modes
 
-Namespace có thể khai báo độc lập:
+A namespace can configure independently:
 
 ```yaml
 metadata:
@@ -201,54 +201,54 @@ metadata:
     pod-security.kubernetes.io/audit-version: latest
 ```
 
-| Chế độ | Tác dụng ở request phù hợp | Có tự quét và sửa mọi Pod cũ không? |
+| Mode | Effect on Matching Request | Auto-Scans and Fixes All Old Pods? |
 | --- | --- | --- |
-| `enforce` | Có thể **từ chối** Pod không đáp ứng chuẩn | **Không** |
-| `warn` | Trả warning đến client khi phát hiện vi phạm | **Không** |
-| `audit` | Thêm annotation vào audit event cho request phù hợp, theo audit policy đã cấu hình | **Không** |
+| `enforce` | May **reject** noncompliant Pods | **No** |
+| `warn` | Returns warnings to clients on violation | **No** |
+| `audit` | Adds annotations to audit events for matched requests per configured audit policy | **No** |
 
-**Cảnh báo quan trọng:** chữ **`audit` trong PSA** không đồng nghĩa “có một job định kỳ liệt kê toàn bộ Pod và xuất báo cáo compliance”. Nó là một chế độ liên quan **audit của các API requests được xử lý**, và muốn nhìn thấy event còn phụ thuộc audit logging được bật/định cấu hình phù hợp.
+**Critical warning:** **`audit` in PSA** does not mean "a scheduled job lists every Pod and builds a compliance report". It is strictly a mode annotating **processed API request audit events**, and visibility depends on cluster audit logging being enabled and collected.
 
-### 5.2. Khi nâng `enforce` có thể có cảnh báo Pod cũ
+### 5.2. Tightening `enforce` Can Emit Warnings About Existing Pods
 
-Khi thay nhãn namespace của PSA theo hướng chặt hơn, Kubernetes có thể **kiểm tra Pod hiện có để phát cảnh báo** về những Pod không đạt mức mới. Đó là tiện ích đánh giá tác động tại thời điểm sửa nhãn, không phải bằng chứng rằng những Pod đó đã bị evict, tự đổi `securityContext`, hay có một scanner nền tiếp tục quét mãi.
+When tightening PSA labels on a namespace, Kubernetes can **inspect existing Pods to return warnings** listing those that violate the new level. That is an immediate impact-assessment aid at label-edit time—not proof those Pods were evicted, patched with new `securityContext` values, or enrolled in ongoing background scans.
 
-Đừng hiểu “lệnh label thành công và có warning” như policy migration đã hoàn tất. Sau đó cần **inventory Pod và workload templates**, ghi backlog remediation, rồi kiểm chứng rollout/recreate.
+Never mistake "namespace label applied cleanly with warnings" for completed migration. Follow up with **Pod and workload template inventory**, a remediation backlog, and verified rollouts/recreations.
 
-### 5.3. Phiên bản chuẩn và exemption
+### 5.3. Standard Versions and Exemptions
 
-`enforce-version: latest` thuận tiện cho lab, nhưng production nên đánh giá kỹ khi **nâng cấp Kubernetes** vì chuẩn Pod Security có thể có thay đổi. Một số cluster có **PSA exemptions** (usernames, namespaces, runtimeClasses) cấu hình bởi quản trị viên; request được miễn trừ có thể khác với kỳ vọng.
+`enforce-version: latest` is convenient in labs, yet production should evaluate **Kubernetes upgrades** carefully because Pod Security Standards evolve. Clusters may also configure **PSA exemptions** (usernames, namespaces, `runtimeClasses`) at the control plane; exempted subjects behave differently from unexempted ones.
 
-Không tự thay control-plane exemption để “làm các Pod cũ tiếp tục chạy”; cách làm đó tác động bảo mật toàn cluster. Cần xác minh version, policy và exempted subjects với platform team.
+Never alter control-plane exemptions just to "keep legacy Pods running"—that weakens cluster-wide posture. Verify active versions, policies, and exempted subjects with the platform team.
 
-### 5.4. So sánh ba trường hợp nhìn thấy
+### 5.4. Comparing Three Observable Behaviors
 
-| Hiện tượng | Diễn giải |
+| Observation | Interpretation |
 | --- | --- |
-| Lệnh CREATE Pod mới bị `violates PodSecurity "restricted"` | Request-time **enforcement** hoạt động ở scope đó |
-| Lệnh CREATE Pod vẫn thành công nhưng có warning `would violate` | `warn` hoặc cơ chế cảnh báo khác; **không đồng nghĩa** enforce |
-| Audit event có annotation vi phạm | `audit` ghi lại tại request được log; không chứng minh có scan nền |
-| Pod cũ chưa phù hợp vẫn Running | Không bất thường: admission không tự evict resource cũ |
-| Pod cũ bị xóa rồi recreate thất bại | Template không đạt policy đang được áp khi controller gửi CREATE mới |
+| New Pod CREATE returns `violates PodSecurity "restricted"` | Request-time **enforcement** is active in that scope |
+| Pod CREATE succeeds with warning `would violate` | `warn` or similar advisory mode; **not** `enforce` |
+| Audit event includes a violation annotation | `audit` logged the request; does not prove background scanning |
+| Old noncompliant Pod remains Running | Normal behavior: admission does not evict existing resources |
+| Deleted old Pod fails to recreate | Template violates current policy when the controller submits a new CREATE |
 
-## 6. ValidatingAdmissionPolicy, admission webhooks và công cụ quét riêng
+## 6. ValidatingAdmissionPolicy, Webhooks, and Dedicated Scanners
 
 ### 6.1. ValidatingAdmissionPolicy (CEL)
 
-**ValidatingAdmissionPolicy** (VAP) dùng **CEL (Common Expression Language)** để viết điều kiện validating ngay trong Kubernetes API khi phiên bản/feature hỗ trợ. Các khái niệm thường liên quan:
+**ValidatingAdmissionPolicy** (VAP) uses **CEL (Common Expression Language)** to evaluate validating conditions natively inside the Kubernetes API when supported. Core concepts include:
 
-- `ValidatingAdmissionPolicy`: chứa `matchConstraints`, `validations` và các điều kiện/param declarations phù hợp.
-- `ValidatingAdmissionPolicyBinding`: chọn policy/params và `validationActions` như `Deny`, `Warn` hoặc `Audit` theo cấu hình được phép.
-- `resourceRules`, `namespaceSelector`, `objectSelector`, operation matching: quyết định request nào được đánh giá.
-- `object` và `oldObject`: cho phép policy biểu diễn logic dựa trên object mới/cũ trong operation phù hợp.
+- `ValidatingAdmissionPolicy`: defines `matchConstraints`, `validations`, and optional parameter declarations.
+- `ValidatingAdmissionPolicyBinding`: links the policy/params and sets `validationActions` such as `Deny`, `Warn`, or `Audit` per allowed config.
+- `resourceRules`, `namespaceSelector`, `objectSelector`, operation matching: define which requests get evaluated.
+- `object` and `oldObject`: express rules across new/old object states for matching operations.
 
-VAP là **cơ chế admission**, **không tự sinh một background compliance scan** chỉ vì đã tạo Policy/Binding. Nếu policy áp cho `CREATE`/`UPDATE`, tài nguyên chưa có request mới vẫn không tự bị đánh giá lại và đưa vào bảng violations.
+VAP is an **admission mechanism** and **never triggers background compliance scans** merely because a Policy/Binding exists. For rules matching `CREATE`/`UPDATE`, untouched legacy resources are not re-evaluated or surfaced in any violation table.
 
-Không đưa một policy CEL lên cluster production mà chưa xem API version/feature availability, expression semantics, scope binding, failure policy và khả năng chạy lại request an toàn. Khi policy `Deny` dùng điều kiện quá rộng, những update hợp lệ của tài nguyên cũ có thể bị chặn.
+Never deploy CEL policies to production without verifying API version/feature support, expression semantics, binding scope, `failurePolicy`, and safe retry behavior. Overly broad `Deny` CEL policies easily break legitimate updates to legacy objects.
 
-### 6.2. Một ví dụ CEL nhỏ để đọc, không phải policy deploy hoàn chỉnh
+### 6.2. Small Readable CEL Snippet, Not a Deployable Policy
 
-Ví dụ một điều kiện để yêu cầu ConfigMap có label `team` ở những API requests phù hợp:
+Example check requiring ConfigMaps carry label `team` on matching API requests:
 
 ```yaml
 validations:
@@ -256,48 +256,48 @@ validations:
     message: "ConfigMap must declare metadata.labels.team"
 ```
 
-Đây chỉ là **trích đoạn ý tưởng**, **không phải VAP manifest hoàn chỉnh**. Với Kubernetes CEL, việc `metadata.labels` có thể không tồn tại/null và các trường optional phải được xử lý cẩn thận; ví dụ đầy đủ cần kiểm tra sự hiện diện của labels theo API/schema và test trên cluster phù hợp. Ngoài ra phải xác định `matchConstraints`/binding và `validationActions`; không nên diễn giải riêng đoạn expression như một bộ enforcement đang hoạt động.
+This is **an illustrative snippet only**, **not a complete VAP manifest**. In Kubernetes CEL, missing/null `metadata.labels` and optional fields must be handled safely; production manifests need full API/schema checks and cluster testing, plus `matchConstraints`, bindings, and `validationActions`—never treat an isolated expression fragment as active enforcement.
 
-Một policy thực tế nên định nghĩa rõ câu hỏi:
+Every real policy must answer up front:
 
-> “Khi tạo ConfigMap mới, hoặc sửa ConfigMap cũ, object sau thao tác có cần label team? Có cần cho phép update chưa sửa label trong giai đoạn chuyển đổi?”
+> "When creating a new ConfigMap or modifying an old ConfigMap, must the post-operation object carry the `team` label? Should transitional updates that do not touch labels be allowed during migration?"
 
-Nếu không trả lời, cả policy CEL lẫn webhook có thể gây outage do chặn các update không liên quan.
+Leaving that unanswered lets both CEL policies and webhooks cause outages by blocking unrelated edits.
 
-### 6.3. Mutating/ValidatingAdmissionWebhook
+### 6.3. Mutating/ValidatingAdmissionWebhooks
 
-Admission webhook là HTTP service được kube-apiserver gọi khi request khớp các rules. Một số trường cần review:
+An admission webhook is an HTTP service called by `kube-apiserver` for matching requests. Key fields to review:
 
-| Trường/cơ chế | Vai trò | Rủi ro |
+| Field / Mechanism | Role | Risk |
 | --- | --- | --- |
-| `rules.operations` | `CREATE`, `UPDATE`, `DELETE`, `CONNECT` phù hợp | Quên operation khiến không chặn đường vào mong đợi |
-| `apiGroups`/`resources` | Loại resource/subresource được kiểm tra | Match quá rộng ảnh hưởng nhiều controllers |
-| `namespaceSelector`/`objectSelector` | Thu hẹp scope request | Labels có thể bị thay nếu RBAC/admission không quản trị |
-| `timeoutSeconds` | Giới hạn thời gian gọi | Webhook chậm có thể làm API request chậm |
-| `failurePolicy` | Xử lý khi webhook không gọi được/bị lỗi | `Fail` ảnh hưởng availability, `Ignore` có nguy cơ fail-open |
-| `sideEffects` | Khai báo hỗ trợ dry-run an toàn | Webhook không phù hợp có thể làm dry-run lỗi |
-| `matchConditions` và `matchPolicy` | Điều chỉnh điều kiện/phiên bản match khi hỗ trợ | Logic sai làm bỏ sót hoặc chặn sai request |
+| `rules.operations` | Relevant `CREATE`, `UPDATE`, `DELETE`, `CONNECT` | Missing an operation leaves an entry path unguarded |
+| `apiGroups`/`resources` | Target resources/subresources | Overbroad matches disrupt unrelated controllers |
+| `namespaceSelector`/`objectSelector` | Scope filtering | Callers may alter labels unless guarded by RBAC/admission |
+| `timeoutSeconds` | Call timeout limit | Slow webhooks stall API writes |
+| `failurePolicy` | Behavior on call/evaluation error | `Fail` risks availability; `Ignore` risks fail-open gaps |
+| `sideEffects` | Dry-run safety declaration | Incompatible webhooks break dry-run |
+| `matchConditions` & `matchPolicy` | Extra filters and version mapping where supported | Bad logic causes bypasses or false blocks |
 
-Một webhook được tạo hôm nay **không được kube-apiserver chủ động gọi cho toàn bộ object tồn tại từ hôm qua**. Chỉ khi object có request match mới được kiểm tra như admission. Nếu muốn báo cáo lịch sử, cần scanner/audit process riêng.
+Installing a webhook today **never prompts `kube-apiserver` to scan yesterday's stored objects**. Objects undergo admission only on matching future requests. Historical reporting requires a dedicated scanner/audit pipeline.
 
-### 6.4. Policy engines: audit khác enforce
+### 6.4. Policy Engines: Audit Differs from Enforce
 
-Một số công cụ bổ sung, ví dụ **OPA Gatekeeper** hoặc **Kyverno**, có thể cung cấp chức năng liên quan **inventory/background audit/reporting** ngoài admission, tùy phiên bản, feature và policy configuration.
+External policy engines such as **OPA Gatekeeper** or **Kyverno** can offer **inventory/background audit/reporting** beyond admission, depending on version, features, and policy configuration.
 
-| Khả năng | Admission policy thuần túy | Công cụ có background scan, khi đã bật |
+| Capability | Pure Admission Policy | Tool with Active Background Scan |
 | --- | --- | --- |
-| Chặn CREATE/UPDATE phù hợp | Có thể | Có thể |
-| Quét object đã tồn tại mà không cần API write mới | **Không tự làm** | **Có thể**, theo coverage/config |
-| Sinh PolicyReport/violation status | Không mặc định | Tùy engine, phiên bản, CRDs và controller |
-| Tự sửa/explode/recreate vi phạm | Không | Chỉ khi có remediation/mutation automation **được cấu hình riêng** |
-| Đánh giá request-specific context như userInfo | Có thể dùng trong admission | Background scan có thể **không có cùng ngữ cảnh** |
-| Đảm bảo mọi đối tượng và mọi API path đều được scan | Không | **Không được giả định**; phải đo coverage và staleness |
+| Block matching `CREATE`/`UPDATE` | Possible | Possible |
+| Scan existing objects without new API writes | **Not automatically** | **Possible**, per configured coverage |
+| Emit `PolicyReport` / violation status | Not by default | Depends on engine, version, CRDs, and controller |
+| Auto-fix/delete/recreate violations | No | Only if separate remediation/mutation automation is configured |
+| Evaluate request context like `userInfo` | Available at admission | Background scans may **lack that request context** |
+| Guarantee 100% object and API path coverage | No | **Never assume**; measure coverage and staleness |
 
-**Không hiểu “Gatekeeper/Kyverno đã cài” là compliance report tự đúng, đủ và real-time.** Một policy có logic phụ thuộc `request.userInfo`, operation, oldObject hoặc identity có thể không áp dụng nguyên xi khi scanner chỉ nhìn object hiện tại. Kết quả audit và kết quả admission phải được đối chiếu theo **ngữ cảnh đánh giá**.
+**Never assume "Gatekeeper/Kyverno is installed" means compliance reports are automatically accurate, complete, and real-time.** Rules referencing `request.userInfo`, operation, `oldObject`, or caller identity may not map cleanly when a scanner inspects only stored object specs. Interpret audit and admission results within their respective **evaluation contexts**.
 
-### 6.5. Audit chỉ báo vi phạm, remediation là hành động khác
+### 6.5. Audit Only Reports Violations; Remediation Is a Separate Action
 
-Một compliance report ghi:
+A compliance report showing:
 
 ```text
 namespace: orders
@@ -307,11 +307,11 @@ status: violation
 observed_at: ...
 ```
 
-**Không có nghĩa** Pod đã bị restart, evict, cập nhật hoặc controller của ứng dụng được phép tự sửa nó. Để thay Pod có cấu hình an toàn, phải sửa **Pod template/manifest source-of-truth** và thực hiện quá trình rollout phù hợp.
+**does not mean** the Pod was restarted, evicted, updated, or automatically fixed by an application controller. Fixing it requires updating the **Pod template/manifest source-of-truth** and running a proper rollout.
 
-## 7. Server-side dry-run kiểm tra được gì?
+## 7. What Does Server-Side Dry-Run Verify?
 
-### 7.1. `--dry-run=client` khác `--dry-run=server`
+### 7.1. `--dry-run=client` vs. `--dry-run=server`
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
@@ -321,52 +321,52 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
   create --dry-run=server -f candidate-pod.yaml
 ```
 
-Đây là **các lệnh khuôn mẫu**, không nên chạy khi chưa xem manifest và scope. Khác biệt:
+These are **template commands**; review manifests and scope before running. Differences:
 
-- **Client-side dry-run:** chủ yếu kiểm tra/chuẩn bị dữ liệu tại phía client; **không đại diện đầy đủ** cho admission, authorization, webhook và trạng thái API thực tế.
-- **Server-side dry-run:** gửi request tới kube-apiserver, thực hiện các kiểm tra server-side phù hợp (bao gồm admission tương thích dry-run), nhưng **không persist object**.
+- **Client-side dry-run:** mostly validates/prints on the client side; **does not represent** real cluster admission, authorization, webhooks, or live API state.
+- **Server-side dry-run:** sends the request to `kube-apiserver`, runs applicable server-side checks (including dry-run-compatible admission), and **does not persist the object**.
 
-Kết quả server-side dry-run còn phụ thuộc quyền RBAC của người thử, rules match, webhook `sideEffects`, các default/mutation/validation và loại operation. Nếu một webhook không tương thích dry-run hoặc service không sẵn sàng, kết quả có thể là lỗi webhook thay vì vi phạm chính sách nghiệp vụ.
+Server-side dry-run results depend on the caller's RBAC rights, matching rules, webhook `sideEffects`, mutations/defaults, and operation type. If a webhook fails dry-run or is unreachable, the command may report a webhook error rather than a business-policy violation.
 
-### 7.2. Dry-run không thay thế quét mọi resource cũ
+### 7.2. Dry-Run Does Not Replace Scanning Old Resources
 
-Một lần:
+Running:
 
 ```bash
 kubectl create --dry-run=server -f candidate-pod.yaml
 ```
 
-chỉ kiểm tra **candidate API request**. Nó không tự đọc hết hàng trăm Pod đang Running, không phát hiện mọi rollout tương lai, không đánh giá mọi Secret/PVC/CRD đã lưu và không biết ứng dụng thực tế còn khả năng phục vụ không.
+tests **only that candidate API request**. It does not scan hundreds of existing Running Pods, detect future rollout failures, inspect stored Secrets/PVCs/CRDs, or prove runtime service health.
 
-Nếu dùng `kubectl apply --dry-run=server` với một object đã tồn tại, operation/thông tin đánh giá có thể khác `CREATE` và còn liên quan field ownership/apply conflicts. **Dry-run update không giống kiểm thử “Pod cũ sẽ bị evict khi tăng policy”**; nó chỉ kiểm thử thao tác update cụ thể mà client gửi.
+Using `kubectl apply --dry-run=server` against an existing object also tests different operations and field-ownership/conflict semantics than `CREATE`. **Dry-running an update does not test "will old Pods be evicted when tightening policy"**; it validates solely the specific update submitted.
 
-### 7.3. Có thể dùng dry-run để giảm rủi ro rollout
+### 7.3. Using Dry-Run to Lower Rollout Risk
 
-Một quy trình hữu ích:
+A sound workflow:
 
-1. Dùng scanner/inventory để lập danh sách object/template chưa đáp ứng policy.
-2. Sửa manifests trong Git/Helm, pin policy version theo quy trình.
-3. Thử `--dry-run=server` với resource mẫu và người dùng/ServiceAccount được cấp đúng quyền.
-4. Kiểm thử deployment/rollout **trên staging** để biết controller có thể tạo Pod mới.
-5. Chỉ sau đó mới nâng enforce trên production, giám sát Events và availability.
+1. Use inventory/scanners to list noncompliant objects and templates.
+2. Fix manifests in Git/Helm and pin policy versions as defined.
+3. Run `--dry-run=server` with representative payloads and least-privilege ServiceAccounts/users.
+4. Test full deployments/rollouts **in staging** so controllers actually spawn new Pods.
+5. Only then enable enforcement in production while watching Events and availability.
 
-**Không tự động patch live object của mọi team** chỉ vì dry-run của một ví dụ đã PASS.
+**Never batch-patch other teams' live objects** merely because one sample dry-run returned PASS.
 
-## 8. Đối soát hiện trạng: phải scan cái gì?
+## 8. Auditing Existing State: What Must Be Scanned?
 
-### 8.1. Ít nhất ba nhóm đối tượng
+### 8.1. At Least Three Target Layers
 
-Khi áp policy bảo mật hoặc tài nguyên, kiểm tra:
+When adopting security or resource policies, inspect:
 
-- **Object đang tồn tại:** Pod, Namespace, PVC, Secret, ConfigMap, Role/Binding, NetworkPolicy, CRDs trong scope thích hợp.
-- **Template sẽ sinh object tương lai:** Deployment `spec.template`, StatefulSet, DaemonSet, Job, CronJob `jobTemplate`, operator-managed templates.
-- **Trạng thái runtime/backend:** Pod securityContext thực tế, node/kubelet, Secret mount, CNI enforcement, storage backend, Service Endpoints, metrics/audit.
+- **Stored objects:** Pods, Namespaces, PVCs, Secrets, ConfigMaps, Roles/Bindings, NetworkPolicies, and in-scope CRDs.
+- **Templates generating future objects:** Deployment `spec.template`, StatefulSets, DaemonSets, Jobs, CronJob `jobTemplate`, and operator-managed templates.
+- **Runtime/backend state:** actual Pod `securityContext`, nodes/kubelets, Secret mounts, CNI enforcement, storage backends, Service Endpoints, metrics, and audit logs.
 
-Ví dụ Pod đang chạy non-root nhưng Deployment template thiếu `runAsNonRoot: true`: scan Pod hiện tại có thể trông an toàn; **lần rollout tới có thể tạo Pod vi phạm Restricted**.
+For example, a Pod running non-root whose Deployment template omits `runAsNonRoot: true` looks harmless in a Pod scan—yet **the next rollout will produce Restricted-violating Pods**.
 
-### 8.2. Đối soát qua Kubernetes API không làm admission tự chạy lại
+### 8.2. Querying the Kubernetes API Does Not Re-Run Admission
 
-Ví dụ lệnh **chỉ đọc** cho namespace do bạn sở hữu:
+Read-only inspection commands for a namespace you own:
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get pods -o wide
@@ -376,71 +376,71 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get networkpolicies,serviceaccoun
 kubectl --context LAB_CONTEXT get namespace LAB_NAMESPACE --show-labels
 ```
 
-Những lệnh `GET`/`LIST` này **không mutate hoặc gọi validating admission như một `CREATE` mới**. Chúng giúp inventory, nhưng người vận hành phải phân tích theo chính sách mong đợi hoặc dùng scanner hỗ trợ.
+These `GET`/`LIST` commands **neither mutate objects nor invoke validating admission like a fresh `CREATE`**. They build inventory for manual analysis or approved scanners.
 
-Không đọc `Secret.data` chỉ để “quét bảo mật”, vì đó có thể là credential thật. Nếu cần kiểm tra Secret metadata/rotation, dùng metadata, audit, kiểm soát nội bộ hoặc công cụ đã được phê duyệt; đừng xuất toàn bộ Secret YAML ra chat/ticket.
+Never dump `Secret.data` solely to "run security scans", as those hold real credentials. Check Secret metadata/rotation via metadata, audit logs, internal controls, or approved tooling—never paste full Secret YAML into chats or tickets.
 
-### 8.3. Phân biệt desired state và observed state
+### 8.3. Distinguish Desired State from Observed State
 
-| Nguồn | Trả lời được | Không tự kết luận được |
+| Source | Answers | Cannot Conclude Alone |
 | --- | --- | --- |
-| GitOps/Helm manifests | Cấu hình được nhóm ứng dụng khai báo | Object runtime không bị mutate/drift |
-| Kubernetes `spec`/`status` | Object đang lưu, trạng thái controller/kubelet báo cáo | Security compliance không được scanner đánh giá |
-| Admission decisions/Events | Request cụ thể được allow/deny vì sao | Mọi object cũ đều compliant |
-| Compliance report | Tập violations đã quan sát tại thời điểm scan | Hoàn toàn realtime, coverage 100%, auto-remediation |
-| Controller metrics/Events | Reconcile có thành công/failed không | RBAC, network và data access đều an toàn |
-| Runtime/CNI/data logs | Network/volume/credential behavior thực tế | Không tự chứng minh mọi admission rule đúng |
+| GitOps/Helm manifests | Configuration declared by app teams | That runtime objects have not drifted/mutated |
+| Kubernetes `spec`/`status` | Stored object and controller/kubelet status | Full security compliance not checked by scanner |
+| Admission decisions/Events | Why a specific request was allowed/denied | That all older objects comply |
+| Compliance reports | Violations observed at scan time | Real-time accuracy, 100% coverage, or auto-remediation |
+| Controller metrics/Events | Whether reconciliation succeeded/failed | That RBAC, network, and data access are secure |
+| Runtime/CNI/data logs | Actual network, volume, and credential behavior | That all admission rules are correct |
 
-Không đồng nhất “Git có cấu hình Restricted” với “Pod hiện hữu đã đạt Restricted”, cũng không đồng nhất “Pod hiện hữu đạt Restricted” với “sẽ scale-out thành công”.
+Never equate "Git specifies Restricted" with "existing Pods comply with Restricted", nor equate "existing Pods comply" with "future scale-outs will succeed".
 
-### 8.4. Cách ghi findings có thể hành động
+### 8.4. Recording Actionable Findings
 
-Một bảng đối soát tối thiểu nên có:
+A minimal audit table tracks:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Cluster/namespace | `lab-cluster/orders` |
-| Resource và UID | `Pod/legacy-a`, object UID cụ thể |
-| Owner/controller | `Deployment/orders-api` hoặc Pod độc lập |
-| Rule/version | `PSS Restricted vX.Y` hoặc policy ID |
-| Giá trị hiện tại | `runAsNonRoot: unset` |
-| Giá trị mong đợi | `runAsNonRoot: true` |
-| Nguồn phát hiện | Scanner/version, admission warning hay thủ công |
-| Thời điểm và độ mới | `observedAt`, scan interval |
-| Tác động nếu recreate | Pod mới có thể bị deny, nguy cơ availability |
-| Kế hoạch khắc phục | Update template, rollout canary, rollback |
+| Resource and UID | `Pod/legacy-a`, specific object UID |
+| Owner/controller | `Deployment/orders-api` or standalone Pod |
+| Rule/version | `PSS Restricted vX.Y` or policy ID |
+| Current value | `runAsNonRoot: unset` |
+| Expected value | `runAsNonRoot: true` |
+| Detection source | Scanner/version, admission warning, or manual check |
+| Timestamp and freshness | `observedAt`, scan interval |
+| Impact on recreate | New Pods may be denied; availability risk |
+| Remediation plan | Update template, canary rollout, rollback |
 
-Không đăng toàn bộ inventory có Secret volume handles, địa chỉ nội bộ và user identity lên nguồn công khai. Báo cáo compliance cũng là dữ liệu vận hành cần kiểm soát truy cập.
+Never publish full inventories exposing Secret volume handles, internal hostnames, or user identities publicly. Compliance reports themselves are sensitive operational data requiring access controls.
 
-## 9. Lab: chuyển từ Baseline sang Restricted, Pod cũ vẫn tồn tại
+## 9. Lab: Switching Baseline to Restricted While Old Pods Survive
 
-### 9.1. Kết quả lab cần chứng minh
+### 9.1. Outcome This Lab Proves
 
-Chúng ta cố tình tạo **một Pod thực tế chạy bằng UID 10001**, nhưng manifest **không khai báo `runAsNonRoot: true`**. Đây là ví dụ về **thiếu khai báo theo Pod Security Restricted**, không phải yêu cầu Pod chạy root hoặc privileged. Namespace lab ban đầu dùng PSA `enforce: baseline` và bật `warn/audit: restricted` để quan sát.
+We deliberately create **a Pod actually running as UID 10001**, while its manifest **omits `runAsNonRoot: true`**. This illustrates a **missing declaration under Pod Security Restricted** without running a root or privileged Pod. The lab namespace starts with PSA `enforce: baseline` and `warn/audit: restricted` for observation.
 
-Khi Pod `legacy-pod` đã Running, chúng ta đổi Namespace `enforce=restricted` và kiểm tra:
+Once `legacy-pod` is Running, we raise the Namespace to `enforce=restricted` and verify:
 
-1. Pod `legacy-pod` **không tự bị xóa/evict** và không tự có thêm `runAsNonRoot: true`.
-2. Một Pod **mới** có cấu hình giống legacy, thử bằng `--dry-run=server`, **bị admission từ chối** nếu PSA Restricted thực thi và người thử có quyền create Pod.
-3. Một Pod **mới có `runAsNonRoot: true`** được chấp nhận và chạy, khi các điều kiện khác của cluster đáp ứng.
-4. `kubectl get/list` vẫn đọc Pod cũ; không vì đọc nó mà admission tự kiểm tra lại và xóa.
-5. Một inventory thủ công có thể **phát hiện thiếu khai báo** trên object cũ; việc kiểm tra này không tự sửa object.
+1. `legacy-pod` **is neither auto-deleted/evicted nor auto-patched with `runAsNonRoot: true`**.
+2. A **new** Pod sharing the legacy spec tested via `--dry-run=server` **is denied at admission** when PSA Restricted is active and the caller has Pod create rights.
+3. A **new Pod declaring `runAsNonRoot: true`** is accepted and runs when cluster preconditions pass.
+4. `kubectl get/list` continues reading the old Pod without re-triggering admission deletion.
+5. Manual inspection **detects the missing declaration** on the old object without modifying it.
 
-Đây là một bài tập về **sự khác biệt thời điểm kiểm soát**, không phải hướng dẫn giữ Pod không tuân thủ chính sách trong production.
+This lab teaches **control-timing differences**—not how to leave noncompliant Pods running in production.
 
-### 9.2. Giới hạn an toàn
+### 9.2. Safety Boundaries
 
-- Chỉ chạy trên **kind/minikube hoặc cluster lab được phê duyệt** với Pod Security Admission thực sự hoạt động.
-- Tạo namespace riêng `admission-existing-lab`. Nếu namespace đã có hoặc do người khác sở hữu, **không ghi đè/xóa**; chọn tên khác rồi thay nhất quán trong tất cả manifest và lệnh.
-- Không sửa PSA configuration toàn cluster, ClusterRole/ClusterRoleBinding, webhook configuration hoặc `kube-apiserver` để làm lab chạy.
-- Không dùng `privileged`, hostPath, Secret thật, service public, PVC hay workload production.
-- Kiểm tra quyền tạo Namespace/Pod và thay Namespace label theo RBAC được cấp. Nếu không được phép, dừng và sử dụng cluster thử nghiệm đúng scope.
-- Images chỉ dùng cho lab (`busybox:1.36`); production nên dùng image registry đã được phê duyệt, pin digest và vulnerability scanning.
-- Pod có `activeDeadlineSeconds: 1200`, requests/limits nhỏ, rootfs chỉ đọc và không mount ServiceAccount token.
+- Run strictly on **kind/minikube or an approved lab cluster** with active Pod Security Admission.
+- Create your own namespace `admission-existing-lab`. If it already exists or belongs to others, **do not overwrite/delete it**; pick a unique name and update all manifests/commands consistently.
+- Never alter cluster-wide PSA config, ClusterRoles/Bindings, webhook configurations, or `kube-apiserver` just to make the lab pass.
+- Never use `privileged`, `hostPath`, real Secrets, public Services, PVCs, or production workloads.
+- Verify RBAC rights to create Namespaces/Pods and label Namespaces. If unauthorized, stop and switch to an authorized test cluster.
+- Image is lab-only (`busybox:1.36`); production requires approved registries, pinned digests, and vulnerability scanning.
+- Pod sets `activeDeadlineSeconds: 1200`, tight resource requests/limits, read-only rootfs, and disables ServiceAccount token mounting.
 
-Nếu cluster có một validating webhook khác yêu cầu `runAsNonRoot` từ đầu, Pod legacy có thể bị từ chối **ngay cả khi PSA ở Baseline**. Khi đó lab không chứng minh được chuyển trạng thái mong muốn; cần dùng cluster lab phù hợp, **không vô hiệu hóa policy bảo mật đang dùng trên cluster chung**.
+If your cluster runs another validating webhook enforcing `runAsNonRoot` globally, the legacy Pod may fail **even under PSA Baseline**, preventing observation of the transition. Use an appropriate test cluster—**never disable shared cluster security policies**.
 
-### 9.3. Preflight context và quyền
+### 9.3. Preflight Context and Permissions
 
 ```bash
 kubectl config get-contexts
@@ -451,13 +451,13 @@ kubectl --context LAB_CONTEXT get namespace admission-existing-lab
 kubectl --context LAB_CONTEXT auth can-i create namespaces
 ```
 
-`LAB_CONTEXT` là placeholder, phải thay bằng context được xác minh. Lệnh `get namespace` nhận `NotFound` là hợp lý trước khi tạo. Nếu tên đã được sử dụng, **đừng apply đè**.
+`LAB_CONTEXT` is a placeholder; replace it with your verified context. Expect `NotFound` from `get namespace` before creation. If already taken, **do not overwrite**.
 
-Sau khi tạo Namespace, bạn cần có quyền `create pods`, `get/list pods` và `patch/update namespaces` để thực hiện các bước tương ứng. `kubectl auth can-i` dùng credential hiện tại, không kiểm tra PSA hay thay thế việc xác nhận quyền.
+Once the Namespace exists, you need `create pods`, `get/list pods`, and `patch/update namespaces` for the following steps. `kubectl auth can-i` checks current credentials only—it neither evaluates PSA nor grants missing permissions.
 
-### 9.4. Manifest giai đoạn đầu: Namespace Baseline và Pod legacy
+### 9.4. Initial Manifest: Baseline Namespace and Legacy Pod
 
-Lưu thành `admission-existing-base.yaml`:
+Save as `admission-existing-base.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -484,7 +484,7 @@ spec:
   activeDeadlineSeconds: 1200
   automountServiceAccountToken: false
   securityContext:
-    # UID/GID thật đã là non-root, nhưng thiếu runAsNonRoot: true
+    # Actual UID/GID is already non-root, yet runAsNonRoot: true is omitted
     runAsUser: 10001
     runAsGroup: 10001
     seccompProfile:
@@ -507,18 +507,18 @@ spec:
           drop: ["ALL"]
 ```
 
-**Vì sao Pod này là ví dụ tốt?**
+**Why is this Pod a good example?**
 
-- `runAsUser: 10001` là numeric UID không phải 0, nên container **không cần chạy root**.
-- `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`, `seccompProfile: RuntimeDefault`, không hostPath và không API token khiến ví dụ có blast radius nhỏ.
-- Chúng ta **cố ý bỏ trống** `runAsNonRoot` ở Pod và container. Restricted PSS yêu cầu cấu hình bắt buộc chạy non-root; đây là điểm vi phạm để quan sát. Vì container chạy thực bằng UID 10001 nên mức rủi ro lab thấp hơn thử bật privileged.
-- `enforce: baseline` không bắt buộc cờ `runAsNonRoot: true` theo cùng cách Restricted, vì vậy Pod có thể được nhận nếu cluster không áp thêm policy khác.
-- `warn: restricted` có thể tạo warning **ngay lúc CREATE Pod legacy**, nhưng warning không ngăn object được lưu khi `enforce` vẫn là Baseline.
-- `audit: restricted` chỉ hỗ trợ audit annotation trên request nếu audit logging được cấu hình, **không phải scanner nền**.
+- `runAsUser: 10001` is non-zero, so the container **does not run as root**.
+- `allowPrivilegeEscalation: false`, `capabilities.drop: ALL`, `seccompProfile: RuntimeDefault`, zero `hostPath`, and no API token minimize blast radius.
+- We **intentionally omit** `runAsNonRoot` at both Pod and container levels. Restricted PSS explicitly requires non-root enforcement; omitting it triggers the targeted violation while actually running safely as UID 10001.
+- `enforce: baseline` does not require `runAsNonRoot: true` the way Restricted does, allowing creation unless other cluster policies intervene.
+- `warn: restricted` emits warnings **right at legacy Pod CREATE**, yet warning never blocks persistence under `enforce: baseline`.
+- `audit: restricted` merely annotates request audit events if audit logging is configured—**not a background scan**.
 
-**Chú ý:** Đây là một Pod trần (không do Deployment quản lý) để tránh controller tạo lại trong lúc thử nghiệm. Production thường dùng Deployment/StatefulSet; hệ quả của chúng được phân tích ở mục 4 và 12.
+**Note:** this is a standalone Pod (not Deployment-managed) so no controller recreates it mid-lab. Real workloads use Deployments/StatefulSets, whose implications are examined in Sections 4 and 10.
 
-### 9.5. Áp manifest và xác minh trước khi nâng policy
+### 9.5. Apply and Verify Prior to Raising Policy
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f admission-existing-base.yaml
@@ -531,9 +531,9 @@ kubectl --context LAB_CONTEXT -n admission-existing-lab \
 kubectl --context LAB_CONTEXT get namespace admission-existing-lab --show-labels
 ```
 
-Kỳ vọng Pod Ready/Running và log `id` hiện UID 10001. Có thể nhận warning PodSecurity Restricted khi Pod được tạo: **không coi warning là lỗi apply nếu lệnh tạo thành công**.
+Expect the Pod Ready/Running and `id` output showing UID 10001. A PodSecurity Restricted warning may print during creation: **do not mistake warnings for apply failures when creation succeeds**.
 
-Đọc Pod spec:
+Inspect the Pod spec:
 
 ```bash
 kubectl --context LAB_CONTEXT -n admission-existing-lab \
@@ -543,13 +543,13 @@ kubectl --context LAB_CONTEXT -n admission-existing-lab \
   -o jsonpath='{.spec.securityContext.runAsNonRoot}{"\n"}'
 ```
 
-Lệnh jsonpath có thể in dòng trống vì trường chưa được đặt. Đọc thêm `containers[].securityContext` để chắc chắn không có giá trị `runAsNonRoot: true` tại container-level. **Trường chưa khai báo và UID thực non-zero là hai tính chất khác nhau**.
+`jsonpath` should print a blank line because the field is unset. Check `containers[].securityContext` as well to verify `runAsNonRoot: true` is absent at the container level. **An unset field and an actual non-zero numeric UID are distinct properties.**
 
-Nếu Pod bị từ chối ngay ở bước này, xem nguyên văn admission error, RBAC và cluster policy khác; **không tiếp tục bài thử bằng cách xóa/nới chính sách trên cluster không sở hữu**.
+If the Pod is rejected right at this step, read the exact admission error, RBAC, and cluster policies; **do not proceed by relaxing policies on a cluster you do not own**.
 
-### 9.6. Nâng `enforce` của namespace lên Restricted
+### 9.6. Raise Namespace `enforce` to Restricted
 
-Sau khi xác nhận Pod legacy tồn tại, đổi **đúng một Namespace label**:
+After confirming `legacy-pod` exists, update **exactly one Namespace label**:
 
 ```bash
 kubectl --context LAB_CONTEXT label namespace admission-existing-lab \
@@ -558,14 +558,14 @@ kubectl --context LAB_CONTEXT get namespace admission-existing-lab --show-labels
 kubectl --context LAB_CONTEXT -n admission-existing-lab get pods -o wide
 ```
 
-Kỳ vọng:
+Expected:
 
-- Namespace báo `pod-security.kubernetes.io/enforce=restricted`.
-- Lệnh thay label **có thể trả warning** về Pod hiện hữu chưa tuân thủ Restricted.
-- `legacy-pod` **vẫn tồn tại và thường tiếp tục Running** nếu chưa chạm `activeDeadlineSeconds` hoặc lỗi runtime độc lập.
-- Pod legacy **không tự có `runAsNonRoot: true`** trong spec.
+- Namespace displays `pod-security.kubernetes.io/enforce=restricted`.
+- Updating the label **may print warnings** about existing noncompliant Pods.
+- `legacy-pod` **persists and stays Running** unless it hits `activeDeadlineSeconds` or an unrelated runtime event.
+- `legacy-pod` **does not gain `runAsNonRoot: true`** automatically in its spec.
 
-Kiểm tra lần nữa:
+Check again:
 
 ```bash
 kubectl --context LAB_CONTEXT -n admission-existing-lab \
@@ -573,11 +573,11 @@ kubectl --context LAB_CONTEXT -n admission-existing-lab \
   -o jsonpath='{.metadata.name}{"\t"}{.status.phase}{"\t"}{.spec.securityContext.runAsNonRoot}{"\n"}'
 ```
 
-Việc Pod còn Running là bằng chứng **policy mới không tự evict/mutate object cũ**, không phải bằng chứng Pod cũ đáp ứng Restricted. Nếu Pod đã hết `activeDeadlineSeconds`, đó là một nguyên nhân **độc lập** làm nó kết thúc; hãy phân biệt trước khi kết luận.
+Seeing the Pod still Running proves **new policies do not auto-evict or mutate old objects**, not that the old Pod meets Restricted. If the Pod expired past `activeDeadlineSeconds`, distinguish that **independent termination** before drawing conclusions.
 
-### 9.7. Manifest mới không đạt Restricted: thử bằng server-side dry-run
+### 9.7. New Non-Compliant Manifest: Test with Server-Side Dry-Run
 
-Lưu thành `admission-new-rejected.yaml`. Manifest dùng UID non-root thật, nhưng **cố tình thiếu `runAsNonRoot: true`**, giống Pod legacy:
+Save as `admission-new-rejected.yaml`. It uses a real non-root UID while **intentionally omitting `runAsNonRoot: true`**, identical to `legacy-pod`:
 
 ```yaml
 apiVersion: v1
@@ -614,7 +614,7 @@ spec:
           drop: ["ALL"]
 ```
 
-**Chỉ chạy server-side dry-run, không tạo Pod sai thật:**
+**Run server-side dry-run only; do not create this noncompliant Pod for real:**
 
 ```bash
 kubectl --context LAB_CONTEXT auth can-i create pods -n admission-existing-lab
@@ -624,20 +624,20 @@ kubectl --context LAB_CONTEXT -n admission-existing-lab \
   get pod new-noncompliant
 ```
 
-Nếu user hiện tại có `create pods`, PSA Restricted được bật và không có exemption, kỳ vọng request bị từ chối:
+Provided the caller holds `create pods`, PSA Restricted is active, and no exemptions apply, expect rejection:
 
 ```text
 Error from server (Forbidden): pods "new-noncompliant" is forbidden:
 violates PodSecurity "restricted": ... runAsNonRoot ...
 ```
 
-Nội dung thông báo thực tế phụ thuộc Kubernetes version và policy. Lệnh `get pod new-noncompliant` dự kiến trả `NotFound` vì dry-run **không persist object**.
+Exact wording varies by Kubernetes version and policy. `get pod new-noncompliant` should return `NotFound` because dry-run **never persists objects**.
 
-Nếu `auth can-i create pods` trả `no`, lỗi 403 tại dry-run có thể là **RBAC**, không phải PSA. Nếu dry-run thành công bất ngờ, xem PSA enablement, exemption, Namespace labels, manifest field, admission controller version và policy khác. **Không chuyển sang tạo Pod không compliant thật để thử xem nó chạy hay không**.
+If `auth can-i create pods` returns `no`, 403 during dry-run is **RBAC**, not PSA. If dry-run unexpectedly succeeds, inspect PSA enablement, exemptions, Namespace labels, manifest fields, admission versions, and other policies. **Do not create a real noncompliant Pod just to see whether it starts.**
 
-### 9.8. Manifest mới đáp ứng Restricted: positive test
+### 9.8. New Compliant Manifest: Positive Test
 
-Lưu thành `admission-new-compliant.yaml`:
+Save as `admission-new-compliant.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -675,7 +675,7 @@ spec:
           drop: ["ALL"]
 ```
 
-Đối chiếu từ server dry-run rồi mới tạo:
+Verify via server dry-run, then create:
 
 ```bash
 kubectl --context LAB_CONTEXT create --dry-run=server \
@@ -689,11 +689,11 @@ kubectl --context LAB_CONTEXT -n admission-existing-lab \
   logs pod/new-compliant -c worker --tail=20
 ```
 
-Kỳ vọng `new-compliant` được chấp nhận và Running/Ready, vì đã khai báo `runAsNonRoot: true` và các cài đặt Restricted liên quan. Nếu Pod tạo được nhưng Pending/ImagePullBackOff, đó là **sự cố scheduling/runtime** sau admission; đọc Events thay vì coi PSA thất bại.
+Expect `new-compliant` to be admitted and Ready/Running because it declares `runAsNonRoot: true` and matching Restricted settings. If created yet stuck `Pending`/`ImagePullBackOff`, that is a **post-admission scheduling/runtime failure**—inspect Events rather than blaming PSA.
 
-### 9.9. Đối soát hiện trạng thủ công: minh họa scan không mutate
+### 9.9. Manual Existing-State Check: Demonstrating Non-Mutating Inspection
 
-Dùng một lệnh **chỉ đọc**:
+Run a **read-only** query:
 
 ```bash
 kubectl --context LAB_CONTEXT -n admission-existing-lab \
@@ -701,7 +701,7 @@ kubectl --context LAB_CONTEXT -n admission-existing-lab \
   -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,POD_RUN_AS_NON_ROOT:.spec.securityContext.runAsNonRoot'
 ```
 
-Kỳ vọng đại ý:
+Expected output along the lines of:
 
 ```text
 NAME              PHASE     POD_RUN_AS_NON_ROOT
@@ -709,20 +709,20 @@ legacy-pod        Running   <none>
 new-compliant     Running   true
 ```
 
-Kết quả chỉ phản ánh **trường Pod-level**. Một scanner PSS đầy đủ còn phải kiểm tra `containers[]`, `initContainers[]`, `ephemeralContainers[]`, Windows-specific conditions, admission exemptions, seccomp/capabilities, volume types và PSS version; vì thế **đừng dùng riêng bảng custom-columns làm chứng nhận compliance Restricted**.
+This reflects **Pod-level fields only**. A full PSS scanner must also inspect `containers[]`, `initContainers[]`, `ephemeralContainers[]`, Windows specifics, exemptions, seccomp/capabilities, volume types, and PSS versions; therefore **never rely solely on a custom-columns table as Restricted compliance certification**.
 
-Lệnh list trên chỉ phát hiện khác biệt; **không tự bổ sung field `runAsNonRoot`, không evict legacy Pod và không tạo báo cáo chính sách nền**. Đây là minh họa chính xác cho “đối soát hiện trạng” ở mức thủ công.
+Listing detects the mismatch—it **neither populates `runAsNonRoot` nor evicts `legacy-pod` nor maintains continuous compliance reports**. That accurately demonstrates manual existing-state auditing.
 
-### 9.10. Cleanup: không biến lab thành thay đổi production
+### 9.10. Cleanup: Never Leave Lab Objects Behind
 
-Trước khi xóa, xác minh namespace và object có đúng do bạn tạo:
+Before deleting, verify ownership of both namespace and objects:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace admission-existing-lab --show-labels
 kubectl --context LAB_CONTEXT -n admission-existing-lab get pods
 ```
 
-Nếu namespace chỉ thuộc lab:
+If this namespace belongs solely to the lab:
 
 ```bash
 kubectl --context LAB_CONTEXT -n admission-existing-lab \
@@ -732,17 +732,17 @@ kubectl --context LAB_CONTEXT \
   wait --for=delete namespace/admission-existing-lab --timeout=180s
 ```
 
-`new-noncompliant` **không nên tồn tại** vì chỉ thử `--dry-run=server`. Nếu lệnh `delete` trả NotFound cho một Pod đã hết hạn, hãy đối chiếu `get pods` và tiếp tục cleanup các resource đúng owner; không force-remove finalizers.
+`new-noncompliant` **should not exist** since it only ran under `--dry-run=server`. If `delete` returns `NotFound` for an expired Pod, check `get pods` and clean up remaining owned objects; never force-remove finalizers.
 
-**Nếu namespace đang được chia sẻ, không xóa namespace.** Chỉ xóa các Pod lab do mình sở hữu, sau đó phối hợp owner để trả nhãn `enforce` về trạng thái trước lab nếu bạn đã thay đổi namespace của họ (nhưng theo preflight bạn **không nên dùng namespace chia sẻ từ đầu**).
+**If using a shared namespace, do not delete it.** Delete only your own lab Pods, then coordinate with the namespace owner to restore prior `enforce` labels if altered (though preflight forbids shared namespaces in the first place).
 
-Không chạy cleanup với context không rõ hoặc tên Namespace production. Lab không tạo PVC, Secret, Service, ClusterRoleBinding hoặc admission webhook toàn cluster.
+Never run cleanup against an unverified context or production namespace. This lab created zero PVCs, Secrets, Services, ClusterRoleBindings, or cluster-wide admission webhooks.
 
-## 10. Khi admission policy bị siết, workload controllers sẽ phản ứng thế nào?
+## 10. How Workload Controllers React When Admission Policies Tighten
 
 ### 10.1. Deployment
 
-Một Deployment cũ có template không đáp ứng chuẩn mới có thể tiếp tục vận hành với các Pod hiện hữu. Nhưng:
+An existing Deployment with a noncompliant template can keep operating using old Pods—until:
 
 ```text
 Old Deployment template: runAsNonRoot unset
@@ -756,9 +756,9 @@ User updates image:
   Rollout cannot reach desired Ready replicas
 ```
 
-Tùy chiến lược RollingUpdate, `maxUnavailable` và `maxSurge`, có thể còn Pod cũ phục vụ hoặc bị giảm capacity. Nếu Recreate strategy xóa Pod cũ trước, rủi ro downtime có thể lớn hơn. **Không áp policy mới khi chưa kiểm tra template và mô phỏng rollout trong staging**.
+Depending on `RollingUpdate` (`maxUnavailable`/`maxSurge`), old Pods may keep serving or lose capacity; a `Recreate` strategy deleting old Pods first risks immediate downtime. **Never enable stricter policies before inspecting templates and simulating rollouts in staging**.
 
-Đọc:
+Inspect:
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get deployment LAB_DEPLOYMENT -o yaml
@@ -768,91 +768,91 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu thấy Event `FailedCreate` với message PodSecurity, xử lý **Pod template của controller** trong source-of-truth, không patch thủ công một Pod do ReplicaSet tạo.
+Seeing `FailedCreate` Events citing PodSecurity means updating the **controller Pod template** in source-of-truth—never patching individual ReplicaSet-owned Pods by hand.
 
 ### 10.2. StatefulSet
 
-StatefulSet có Pod identity, PVC riêng và thứ tự rollout; khi Pod cũ bị xóa rồi Pod mới bị admission deny, nó có thể kẹt ở một ordinal, ảnh hưởng quorum hoặc availability. Trước khi siết policy cần:
+StatefulSets carry Pod identities, dedicated PVCs, and ordered rollouts; once an old Pod stops and admission denies its replacement, rollouts stall at that ordinal, breaking quorum or availability. Before tightening policies:
 
-- Kiểm tra từng `volumeClaimTemplate`/PVC và file permissions nếu chuyển non-root.
-- Cập nhật `spec.template.spec.securityContext` và container-level options.
-- Đánh giá OrderedReady/Parallel, partitioned updates, quorum, backup và yêu cầu remount.
-- Không xóa PVC để “restart sạch” khi bị admission từ chối; dữ liệu có thể bị mất theo reclaim policy.
+- Check every `volumeClaimTemplate`/PVC and file ownership permissions before switching non-root.
+- Update `spec.template.spec.securityContext` and container-level security settings.
+- Review `OrderedReady`/`Parallel`, partitioned updates, quorum, backups, and remount needs.
+- Never delete PVCs to "restart clean" after an admission denial; reclaim policies can wipe data.
 
 ### 10.3. DaemonSet
 
-DaemonSet thường tạo Pod trên nhiều node. Một Pod mới không đạt Restricted có thể bị chặn khi DaemonSet rollout hoặc node mới gia nhập, trong khi Pod cũ trên các node khác còn chạy. Nếu đây là agent hạ tầng thật sự cần hostNetwork/privileged/hostPath, cần thiết kế namespace/policy/exception có kiểm soát theo platform security — **không hạ Restricted ở namespace ứng dụng chỉ vì một agent**.
+DaemonSets deploy Pods across nodes. Noncompliant replacement Pods get rejected during DaemonSet rollouts or when new nodes join, while older Pods on existing nodes stay Running. Where infrastructure agents truly require `hostNetwork`/`privileged`/`hostPath`, establish governed namespaces/policies/exceptions with platform security—**never lower application namespaces to less restrictive profiles just for an agent**.
 
 ### 10.4. Job/CronJob
 
-Một CronJob được tạo từ trước có Pod template không hợp policy mới; CronJob object vẫn tồn tại, nhưng mỗi lần chạy Job mới dẫn tới việc tạo Pod có thể thất bại ở admission. Đây là ví dụ **vi phạm tiềm ẩn** mà scan Pod đang Running không thấy. Inventory phải bao gồm `CronJob.spec.jobTemplate.spec.template` và Job templates.
+An older CronJob can hold a noncompliant template; the CronJob object remains stored, yet every scheduled Job run fails at Pod admission. This is a prime **latent violation** invisible to Running-Pod scans. Inventory must include `CronJob.spec.jobTemplate.spec.template` and Job templates.
 
-### 10.5. HPA, autoscaling và node recovery
+### 10.5. HPA, Autoscaling, and Node Recovery
 
-HPA có thể tăng `spec.replicas` của Deployment, nhưng **không thể bypass admission** để tạo Pod thiếu bảo mật. Node autoscaler có thể thêm node, nhưng Pod vẫn không được API chấp thuận nếu admission từ chối. Một sự cố node làm Pod cũ biến mất có thể kích hoạt recreate thất bại đúng lúc traffic cao.
+HPA can raise Deployment `spec.replicas`, yet **cannot bypass admission** to launch noncompliant Pods. Node autoscalers can provision fresh nodes, yet Pods still fail admission. Losing a node triggers Pod recreation failures right during peak load.
 
-**Availability risk thường xuất hiện tại thời điểm có “request mới”**: rollout, failover, scaling, eviction hoặc node replacement. Đây là lý do đối soát trước enforce có giá trị hơn chỉ kiểm tra “Pod vẫn Running sau khi đổi nhãn”.
+**Availability risk surfaces when "new requests" occur**: rollouts, failovers, scaling, evictions, or node replacements. Auditing before enforcement therefore prevents outages invisible to checking "do Pods still run right after changing the label?".
 
-## 11. Kế hoạch đưa chính sách mới lên production
+## 11. Plan for Rolling Out New Policies to Production
 
-### 11.1. Tách pha phát hiện và pha chặn
+### 11.1. Separate Detection from Blocking
 
-Một quy trình thay đổi an toàn:
+A safe rollout pipeline:
 
-| Pha | Mục tiêu | Bằng chứng cần có |
+| Phase | Goal | Required Evidence |
 | --- | --- | --- |
-| 1. Inventory | Biết tất cả objects/templates và owner | Danh sách namespace, controllers, workloads, chính sách đang áp |
-| 2. Shadow/warn/audit | Nhìn violations của **request mới** mà chưa chặn | Warnings, audit events, error-free deployment |
-| 3. Background compliance scan | Tìm **object cũ** và template không compliant | Findings có timestamp, coverage và owner |
-| 4. Remediation | Sửa manifests/source-of-truth, canary rollout | Pod/Deployment mới đạt policy và SLO |
-| 5. Enforce theo scope | Chặn request không compliant tại API | Positive/negative dry-run, audit, Events |
-| 6. Theo dõi sau rollout | Đảm bảo không làm gián đoạn recreation/scaling | FailedCreate, desired/ready replicas, alerts |
-| 7. Đối soát lại | Xác nhận backlog cũ được xử lý | Inventory mới, findings giảm, không có drift |
+| 1. Inventory | Map all objects/templates and owners | List of namespaces, controllers, workloads, and current policies |
+| 2. Shadow/warn/audit | Observe violations on **new requests** without blocking | Warnings, audit events, error-free deployments |
+| 3. Background compliance scan | Identify noncompliant **existing objects** and templates | Timestamped findings with coverage and owners |
+| 4. Remediation | Fix manifests/source-of-truth, run canary rollouts | Updated Pods/Deployments meet policy and SLOs |
+| 5. Scoped Enforce | Block noncompliant API requests | Positive/negative dry-runs, audits, and Events |
+| 6. Post-rollout monitoring | Confirm recreation and scaling stay healthy | `FailedCreate`, desired/ready replicas, and alerts |
+| 7. Re-audit | Confirm legacy backlog is cleared | Fresh inventory, shrinking findings, zero drift |
 
-**Đừng đảo thứ tự** bằng cách bật `enforce: restricted` trên tất cả namespace rồi mới điều tra những Deployment đang dùng Pod template cũ. Admission mới có thể chưa ảnh hưởng Pod Running, khiến sự cố chỉ bộc lộ khi Pod bị recreate.
+**Never invert the order** by flipping `enforce: restricted` across all namespaces before checking existing Deployment templates. Existing Pods may keep running silently until recreation outages hit.
 
-### 11.2. Khai báo policy như code
+### 11.2. Manage Policy as Code
 
-Quản trị các thành phần trong repo/source-of-truth được review:
+Version-control reviewed components in your source-of-truth repository:
 
-- PSA namespace labels và phiên bản chuẩn.
-- Admission policies/webhooks/bindings nếu có.
-- Security contexts của Pod và controller templates.
-- ResourceQuota, LimitRange, RBAC của service/workload.
-- Exception policy có owner, phạm vi, lý do, ngày hết hạn.
-- Compliance scan config, reporting và alert routing.
+- PSA namespace labels and pinned policy versions.
+- Admission policies, webhooks, and bindings where used.
+- Pod and controller template `securityContext` definitions.
+- Service/workload `ResourceQuota`, `LimitRange`, and RBAC.
+- Exception records with owner, scope, rationale, and expiration.
+- Compliance scan configurations, reporting, and alert routing.
 
-Không chỉ patch live cluster và để GitOps controller ghi đè trở lại giá trị cũ. Một chính sách được sửa bằng tay để khắc phục sự cố cần được phản ánh hoặc rollback có chủ đích ở nguồn khai báo.
+Never apply ad hoc cluster patches only for GitOps to overwrite them—or leave drift untracked. Emergency patches must be reflected or intentionally rolled back in source-of-truth.
 
-### 11.3. Thiết kế ngoại lệ có vòng đời
+### 11.3. Design Lifecycle-Governed Exceptions
 
-Một số hệ thống như CSI/CNI agent hoặc collector đặc biệt thực sự cần quyền cao. Nếu có exemption:
+Certain system components like CSI/CNI agents or collectors genuinely require elevated capabilities. For valid exemptions:
 
-1. Giới hạn namespace/user/RuntimeClass hay object selector theo cơ chế được hỗ trợ.
-2. Ghi rõ lý do nghiệp vụ, owner, thời hạn và phương án thoát khỏi ngoại lệ.
-3. Không dùng exemption toàn cluster chỉ để sửa một Pod.
-4. Kiểm tra xem exemption có ảnh hưởng cả admission và audit coverage không.
-5. Giám sát resource mới sinh ra trong scope exemption.
+1. Constrain strictly by namespace, user, `RuntimeClass`, or selector using supported mechanisms.
+2. Document business rationale, owner, expiry, and exit plan.
+3. Never apply a cluster-wide exemption to fix a single Pod.
+4. Check how the exemption impacts both admission and audit coverage.
+5. Monitor newly created objects inside exempted scopes.
 
-**Ngoại lệ không phải remediation.** Nó có thể khiến workload tiếp tục chạy nhưng rủi ro gốc vẫn tồn tại.
+**An exception is not remediation.** It keeps workloads running while leaving underlying risk open.
 
-### 11.4. Định nghĩa exit criteria cụ thể
+### 11.4. Define Concrete Exit Criteria
 
-Một namespace được coi là sẵn sàng cho Restricted khi:
+A namespace is ready for Restricted when:
 
-- Pod hiện hữu **và Pod templates** đã được đánh giá theo PSS version tương ứng.
-- Các violations cũ có owner và được sửa hoặc có ngoại lệ được duyệt.
-- Thử nghiệm server-side dry-run **cả Pod compliant và noncompliant** cho kết quả đúng.
-- Canaries/rollouts chạy được, replicas Ready và SLA/SLO không giảm.
-- Controller Events không xuất hiện `FailedCreate` do policy.
-- Scanner/report có dữ liệu mới và coverage được xác minh, không có nhầm lẫn `audit: restricted` với scan nền.
-- Có rollback theo namespace/team và người trực xử lý sự cố.
+- Existing Pods **and Pod templates** have been evaluated against the target PSS version.
+- Legacy violations have assigned owners and are fixed or covered by approved exceptions.
+- Server-side dry-runs pass for **compliant** and reject **noncompliant** test Pods.
+- Canaries/rollouts succeed cleanly with Ready replicas and healthy SLAs/SLOs.
+- Controller Events show zero policy-induced `FailedCreate` rejections.
+- Compliance scanners report fresh verified coverage—without mistaking `audit: restricted` for background scans.
+- Namespace/team rollback steps and on-call ownership are clear.
 
-## 12. Runbook: phân biệt admission denial và compliance finding
+## 12. Runbook: Distinguishing Admission Denials from Compliance Findings
 
-### 12.1. Bộ lệnh đọc trạng thái ít tác động
+### 12.1. Low-Impact Read-Only Commands
 
-Thay placeholders bằng cluster và namespace bạn có quyền:
+Substitute placeholders with your authorized cluster and namespace:
 
 ```bash
 kubectl config get-contexts
@@ -867,197 +867,197 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE \
   get pods -o custom-columns='NAME:.metadata.name,NON_ROOT:.spec.securityContext.runAsNonRoot'
 ```
 
-Đối với ValidatingAdmissionPolicy/webhook ở cấp cluster, việc liệt kê policy cần RBAC phù hợp và review của platform team. Không cấp cluster-admin cho người học chỉ để debug một namespace.
+Inspecting cluster-scoped `ValidatingAdmissionPolicy`/webhooks requires appropriate RBAC and platform-team review. Never grant `cluster-admin` to learners just to debug one namespace.
 
-### 12.2. Ma trận triệu chứng và nguyên nhân
+### 12.2. Symptom-to-Cause Matrix
 
-| Hiện tượng | Lớp/nguồn có khả năng | Bước xử lý |
+| Symptom | Likely Layer/Source | Next Steps |
 | --- | --- | --- |
-| Pod CREATE trả `violates PodSecurity restricted` | Admission `enforce` | Sửa Pod securityContext/template, xác minh namespace labels |
-| Pod CREATE trả `cannot create pods` | RBAC/authorization | Kiểm tra user/SA, verb/resource/namespace, không gán cho PSA |
-| Namespace đổi `enforce` có warning về Pod cũ | PSA cảnh báo đối tượng đang tồn tại | Scan/inventory và lên kế hoạch sửa; không mặc định Pod đã bị xóa |
-| Pod cũ vẫn Running sau đổi policy | Admission không retroactive | Đây có thể là expected; kiểm tra spec và templates |
-| Deployment còn object nhưng rollout kẹt | Controller tạo Pod mới bị admission deny | `describe replicaset`, FailedCreate Events, sửa template |
-| CronJob tồn tại, Job mới không có Pod | Admission trên Pod mới | Xem CronJob/Job Pod template và Job Events |
-| Audit report báo violation mà API không trả 403 | Background scan hoặc mode warn/audit | Phân biệt chế độ policy và thời điểm scan/enforce |
-| API deny request mới nhưng scan không có finding | Scan chưa bật, scope khác, stale hoặc request-only context | Kiểm tra coverage, schedule, selectors và version |
-| Scan báo violation nhưng Pod spec đã sửa | Report cũ hoặc scan trễ | Xem observedAt, scan lại và xác minh object UID |
-| VAP tồn tại nhưng request không bị deny | Binding/match/validationActions thiếu hoặc request không match | Đọc policy/binding, scope, API version, operations |
-| Webhook khiến update timeout | Admission infrastructure | Webhook Service/EndpointSlice/TLS/timeout/failurePolicy |
-| Server-side dry-run failed do `Forbidden` | RBAC hoặc admission | Đọc nguyên văn message, kiểm tra `auth can-i` |
-| Client-side dry-run OK, server-side deny | Client không chạy đầy đủ admission | Sửa manifest/policy, dùng server-side làm bằng chứng |
-| Pod vẫn Pending dù server-side dry-run OK | Scheduling/runtime | Requests, taints, PVC, image pull, kubelet và readiness |
-| Scanner chỉ thấy Pod, bỏ sót template | Inventory không đủ | Thêm Deployment/StatefulSet/DaemonSet/Job/CronJob coverage |
-| NetworkPolicy object tồn tại nhưng traffic vẫn qua | CNI/data-plane enforcement | Kiểm tra CNI, source/destination test; không nhầm với admission |
+| Pod CREATE returns `violates PodSecurity restricted` | Admission `enforce` | Fix Pod `securityContext`/template; check namespace labels |
+| Pod CREATE returns `cannot create pods` | RBAC/authorization | Check user/SA and verb/resource/namespace; do not blame PSA |
+| Raising `enforce` warns about old Pods | PSA checking existing objects on label change | Inventory and schedule fixes; do not assume Pods were deleted |
+| Old Pods keep running after policy change | Admission is non-retroactive | Expected behavior; inspect specs and templates |
+| Deployment exists while rollout hangs | Controller Pod creation denied at admission | `describe replicaset`, read `FailedCreate` Events, fix template |
+| CronJob exists while new Job creates zero Pods | Pod admission rejection | Check CronJob/Job Pod template and Job Events |
+| Audit report flags violation yet API does not return 403 | Background scan or warn/audit mode | Separate policy mode from scan/enforce timing |
+| API denies new requests while scanner shows zero findings | Scanner disabled, different scope, stale, or request-only context | Check coverage, schedule, selectors, and versions |
+| Scanner flags violation despite fixed Pod spec | Stale report or scan lag | Check `observedAt`, re-scan, verify object UID |
+| VAP exists yet requests are not denied | Missing Binding/match/`validationActions` or unmatching request | Inspect policy/binding, scope, API version, operations |
+| Webhook causes update timeouts | Admission infrastructure | Check webhook Service, EndpointSlices, TLS, timeouts, `failurePolicy` |
+| Server-side dry-run fails with `Forbidden` | RBAC or admission | Read verbatim error; verify `auth can-i` |
+| Client dry-run succeeds while server dry-run fails | Client skips server admission | Fix manifest/policy; rely on server dry-run as proof |
+| Pod stays `Pending` after passing server dry-run | Scheduling/runtime | Inspect requests, taints, PVCs, image pulls, kubelet, readiness |
+| Scanner checks Pods only, missing templates | Incomplete inventory coverage | Add Deployment/StatefulSet/DaemonSet/Job/CronJob coverage |
+| NetworkPolicy exists yet traffic still passes | CNI/data-plane enforcement | Inspect CNI and live traffic tests; distinct from admission |
 
-### 12.3. Chẩn đoán theo tầng
+### 12.3. Layered Diagnosis
 
-**Tầng 1 — Request:** loại operation (`CREATE/UPDATE/...`), API group/resource, user/namespace, HTTP status và message là gì?
+**Layer 1 — Request:** identify operation (`CREATE`/`UPDATE`/...), API group/resource, user/namespace, HTTP status, and exact error message.
 
-**Tầng 2 — Policy match:** PSA version/labels, VAP binding/validationActions, webhook rules/selectors, những exemptions nào có hiệu lực?
+**Layer 2 — Policy match:** verify PSA labels/versions, VAP bindings/`validationActions`, webhook rules/selectors, and active exemptions.
 
-**Tầng 3 — Object lifecycle:** resource có tồn tại trước policy không? Có request mới không? Controller nào tạo lại object? Object UID có thay đổi không?
+**Layer 3 — Object lifecycle:** did the resource predate the policy? Did a new API write occur? Which controller recreated it? Did its UID change?
 
-**Tầng 4 — Scan:** công cụ scan nào? Có background controller hoạt động không? Policy nào scan được? Last scan, errors, permissions và staleness?
+**Layer 4 — Scan:** identify scanner tool, active background controllers, covered rules, last scan timestamp, errors, permissions, and staleness.
 
-**Tầng 5 — Runtime:** rollout/PVC/scheduler/Service readiness có lỗi khác không? Việc API trả allow/deny không tự trả lời những tầng này.
+**Layer 5 — Runtime:** check rollout/PVC/scheduler/Service readiness issues; admission decisions alone cannot answer runtime state.
 
-**Tầng 6 — Remediation:** sửa source-of-truth, đánh giá PDB/quorum/availability, rollback có kiểm soát, scan lại và xác nhận không có violations bị bỏ sót.
+**Layer 6 — Remediation:** update source-of-truth, assess PDB/quorum/availability, prepare controlled rollback, re-scan, and confirm violations cleared.
 
-### 12.4. Những điều không nên làm
+### 12.4. Things Never to Do
 
-- **Không tạo ClusterRoleBinding `cluster-admin`** để bỏ qua lỗi PodSecurity hoặc policy validation.
-- **Không xóa Pod đang Running hàng loạt** ngay sau khi bật policy mới; Pod thay thế có thể bị deny và gây downtime.
-- **Không coi warning của PSA là một scan nền đầy đủ** hoặc evidence mọi object cũ compliant.
-- **Không dùng `kubectl apply --dry-run=server` một lần để kết luận toàn cluster sạch vi phạm**.
-- **Không vô hiệu hóa webhook/đổi `failurePolicy: Ignore`** chỉ vì lệnh apply bị lỗi mà chưa điều tra availability/security trade-off.
-- **Không “sửa” Pod do ReplicaSet quản lý bằng patch ad hoc** rồi quên sửa Deployment template/GitOps.
-- **Không ép xóa finalizers, PVC hoặc resource cũ** để làm bảng compliance trống; xóa có thể mất dữ liệu.
-- **Không dựa vào một report không có timestamp/coverage rõ ràng** để phê duyệt thay đổi production.
+- **Never create `cluster-admin` ClusterRoleBindings** to bypass PodSecurity or policy checks.
+- **Never mass-delete Running Pods** right after tightening policy; replacements may fail admission and trigger downtime.
+- **Never treat PSA warnings as a complete background scan** or proof that legacy objects comply.
+- **Never run one `kubectl apply --dry-run=server` and conclude the entire cluster is violation-free**.
+- **Never disable webhooks or set `failurePolicy: Ignore`** simply because an apply failed without assessing the availability/security trade-off.
+- **Never hot-patch ReplicaSet Pods ad hoc** while ignoring the Deployment template/GitOps source.
+- **Never force-delete finalizers, PVCs, or old data** just to clear compliance dashboards; deletion risks data loss.
+- **Never approve production changes using undated reports lacking clear coverage.**
 
-## 13. Các tình huống điển hình
+## 13. Typical Scenarios
 
-### Tình huống A — Một namespace mới bật `enforce: restricted`
+### Scenario A — Namespace Newly Enables `enforce: restricted`
 
-**Quan sát:** Pod cũ tiếp tục chạy, Pod mới vi phạm bị deny.
+**Observed:** old Pods continue running; violating new Pods are denied.
 
-**Diễn giải:** admission kiểm tra **yêu cầu tạo mới**. Chính sách mới không tự sửa/evict resource cũ.
+**Interpretation:** admission checks **creation requests**; new policies never auto-edit or evict old objects.
 
-**Hành động:** inventory Pod hiện hữu lẫn templates, đưa warnings/findings vào backlog, sửa source-of-truth, canary rollout. Không xóa các Pod cũ cho đến khi template tạo Pod compliant.
+**Action:** inventory both existing Pods and templates, track warnings/findings in a remediation backlog, update source-of-truth, and canary-rollout fixes. Do not delete old Pods until templates produce compliant ones.
 
-### Tình huống B — ValidatingAdmissionPolicy yêu cầu label `team`
+### Scenario B — ValidatingAdmissionPolicy Requires Label `team`
 
-**Quan sát:** ConfigMap tồn tại lâu thiếu label; việc đọc ConfigMap vẫn được, nhưng một UPDATE mới bị deny.
+**Observed:** an old ConfigMap lacks the label; reads still succeed, yet a new `UPDATE` gets rejected.
 
-**Diễn giải:** Policy áp request update hiện tại, không chạy nền để bổ sung label cũ.
+**Interpretation:** the policy validates current update requests rather than running in the background to backfill old labels.
 
-**Hành động:** thiết kế migration/exemption hợp lý, bổ sung label qua update được policy cho phép, test bằng dry-run. Không tạo rule khiến mọi cập nhật bị khóa mà không còn đường sửa sai.
+**Action:** plan migration/exemptions properly, allow updates that supply the missing label, and test via dry-run. Avoid rules that lock updates permanently with no compliance path.
 
-### Tình huống C — Webhook được cài sau khi 500 Deployment đã tồn tại
+### Scenario C — Webhook Installed After 500 Deployments Already Exist
 
-**Quan sát:** Không có 500 webhook requests tự động tới các Deployment cũ.
+**Observed:** 500 historical Deployments do not trigger immediate webhook calls.
 
-**Diễn giải:** webhook được gọi theo **API operation phù hợp**, không theo thời điểm policy được tạo.
+**Interpretation:** webhooks fire on **matching API operations**, not retroactively when policies are installed.
 
-**Hành động:** nếu cần compliance report hiện trạng, sử dụng inventory/scanner riêng; với Pod policy, quét Pod templates và thử rollout trên staging.
+**Action:** run dedicated inventory/scanners for current compliance reports; for Pod rules, inspect templates and test rollouts in staging.
 
-### Tình huống D — Compliance report báo 20 violations nhưng `kubectl apply` vẫn được
+### Scenario D — Compliance Report Lists 20 Violations While `kubectl apply` Succeeds
 
-**Quan sát:** Scanner phát hiện vi phạm; admission hiện đang `warn` hoặc policy enforcement không match operation.
+**Observed:** the scanner catches violations; admission runs in `warn` or fails to match the operation.
 
-**Diễn giải:** Detection và enforcement **khác nhau**.
+**Interpretation:** detection and enforcement **are separate**.
 
-**Hành động:** kiểm tra policy mode, binding, audit lag, match selectors và quy trình chuyển sang enforce sau remediation.
+**Action:** inspect policy modes, bindings, audit lag, match selectors, and steps to enforce after remediation.
 
-### Tình huống E — PSA `audit: restricted` bật nhưng dashboard không có report toàn namespace
+### Scenario E — PSA `audit: restricted` Enabled Yet Dashboards Lack Full Namespace Reports
 
-**Quan sát:** Không có “danh sách Pod vi phạm đã tồn tại” dù Namespace có label audit.
+**Observed:** no "list of existing noncompliant Pods" appears despite the namespace carrying the `audit` label.
 
-**Diễn giải:** PSA `audit` cung cấp annotation cho API requests được audit, **không phải công cụ background inventory**.
+**Interpretation:** PSA `audit` annotates audited API requests—it is **not a background inventory scanner**.
 
-**Hành động:** xác minh audit policy/collector rồi bổ sung scan hiện trạng riêng nếu mục tiêu là compliance inventory.
+**Action:** verify audit policies/collectors, and deploy a separate compliance scan if historical inventory is needed.
 
-### Tình huống F — Deployment đủ 3 replicas trước change; HPA scale lên 5 rồi 2 Pod Pending/FailedCreate
+### Scenario F — Deployment Ran 3 Replicas Before Policy; HPA Scales to 5 and 2 Pods Fail
 
-**Quan sát:** HPA tăng desired replicas nhưng số Pod Ready không đạt.
+**Observed:** HPA raises desired replicas while Ready Pod count never reaches 5.
 
-**Diễn giải:** controller yêu cầu Pod mới và admission mới có thể deny, dù Pod cũ vẫn còn.
+**Interpretation:** controllers submit fresh Pod `CREATE` requests blocked by the newer policy even while old Pods stay up.
 
-**Hành động:** đọc `FailedCreate` Events và template; sửa workload, không tăng `maxReplicas` hoặc thêm node nếu nguyên nhân là admission.
+**Action:** inspect `FailedCreate` Events and templates; remediate workloads—never raise `maxReplicas` or add nodes when admission is the blocker.
 
-### Tình huống G — Scanner báo mọi Pod compliant nhưng rollout sau đó lỗi
+### Scenario G — Scanner Reports All Pods Compliant, Yet Later Rollout Fails
 
-**Quan sát:** Pod đang chạy hợp policy, template CronJob/Deployment cũ không hợp.
+**Observed:** currently running Pods comply while an older CronJob/Deployment template does not.
 
-**Diễn giải:** Audit coverage chưa xét **nguồn sinh Pod tương lai**.
+**Interpretation:** audit coverage missed **future Pod-spawning sources**.
 
-**Hành động:** mở rộng scan để đánh giá templates và thử request tạo Pod, không chỉ list Pods đang Running.
+**Action:** expand scans to evaluate controller templates and test Pod creation rather than listing only Running Pods.
 
-### Tình huống H — Policy vừa tạo nhưng một operator Pod privileged tiếp tục hoạt động
+### Scenario H — Newly Added Policy Leaves a Privileged Operator Pod Running
 
-**Quan sát:** Pod hạ tầng có thể đã tồn tại, thuộc namespace được exempt, hoặc Policy không match.
+**Observed:** infrastructure Pods may predate the policy, reside in an exempted namespace, or fall outside policy selectors.
 
-**Diễn giải:** Không thể kết luận admission không hoạt động chỉ từ Pod cũ.
+**Interpretation:** existing Pods prove nothing about admission enforcement.
 
-**Hành động:** xác minh namespace, PSA exemptions/versions, controller templates và positive/negative dry-run trong namespace test. Không tạo Pod privileged thật ở production để chứng minh.
+**Action:** check namespace labels, PSA exemptions/versions, controller templates, and positive/negative dry-runs in a test namespace. Never spin up a real privileged Pod in production just to test.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **Admission khác audit hiện trạng ở đâu?** Admission đánh giá request phù hợp ngay khi API xử lý; audit hiện trạng quét object đã được lưu.
-2. **Đổi PSA `enforce` từ Baseline sang Restricted có tự xóa mọi Pod cũ không?** Không.
-3. **Vì sao Pod cũ vẫn chạy mà Pod mới tương tự bị từ chối?** Chúng trải qua admission ở **những thời điểm/chính sách khác nhau**.
-4. **PSA `audit: restricted` có tự scan toàn bộ Pod hiện hữu định kỳ không?** Không, nó liên quan audit annotation của API requests.
-5. **PSA `warn` khác `enforce` thế nào?** Warn cảnh báo nhưng không tự chặn chỉ vì warning; enforce có thể deny.
-6. **Một Namespace label update có thể cảnh báo Pod cũ không?** Có, tùy PSA/version/config; đó không phải eviction.
-7. **GET/LIST/WATCH có thường khiến validating webhook đánh giá lại toàn bộ resource nội dung không?** Không.
-8. **Một CREATE Pod mới từ ReplicaSet có đi qua admission không?** Có, khi kube-apiserver xử lý request CREATE Pod.
-9. **Deployment cũ có template không hợp Restricted, đổi image có thể gây gì?** Pod mới bị deny và rollout kẹt.
-10. **CronJob cũ có thể là “vi phạm tiềm ẩn” không?** Có, vì mỗi lần chạy có thể tạo Pod mới.
-11. **Tại sao không chỉ scan các Pod Running?** Bỏ sót Deployment/StatefulSet/Job/CronJob templates.
-12. **ValidatingAdmissionPolicy có tự bổ sung label thiếu vào các object cũ không?** Không, nó là validating admission.
-13. **Đã có VAP nhưng chưa có binding/match phù hợp, có chắc mọi request bị kiểm tra không?** Không.
-14. **Mutating webhook mới có tự gọi với tất cả ConfigMap cũ không?** Không.
-15. **Một scanner background có nhất thiết dùng được `request.userInfo` của lần CREATE cũ không?** Không; ngữ cảnh scan khác admission.
-16. **Compliance report có tự nghĩa là object bị xóa/sửa không?** Không, trừ khi remediation riêng được bật và hoạt động.
-17. **Server-side dry-run làm gì?** Gửi API request để kiểm tra server-side phù hợp nhưng không persist object.
-18. **Client-side dry-run có đủ chứng minh PSA/webhook sẽ chấp thuận không?** Không.
-19. **Server-side dry-run một Pod có kiểm tra toàn bộ Pod đã tồn tại không?** Không.
-20. **Lỗi `403 cannot create pods` ở dry-run có chứng minh PSA chặn không?** Không; có thể do RBAC trước admission.
-21. **Trong lab, vì sao Pod legacy dù UID 10001 vẫn bị Restricted từ chối nếu tạo mới?** Vì không khai báo `runAsNonRoot: true` theo quy tắc Restricted.
-22. **Lệnh GET Pod sau khi nâng policy có sửa `runAsNonRoot` không?** Không.
-23. **Vì sao cần đo SLO sau khi bật enforcement?** Pod recreation/scale có thể bị deny và ảnh hưởng availability sau thời điểm change.
-24. **Một webhook timeout gây ảnh hưởng gì?** Tùy failurePolicy, có thể làm API write chậm/bị chặn hoặc fail-open; cần đánh giá security/availability.
-25. **Audit report có thể stale không?** Có; cần timestamp, scan errors và coverage.
-26. **Cách đúng sửa Pod từ Deployment là gì?** Sửa Pod template/source-of-truth rồi rollout có kiểm soát.
-27. **PSA compliant có bảo đảm NetworkPolicy được thực thi không?** Không, đó là lớp data plane/CNI khác.
-28. **Policy exception có làm vi phạm biến mất thực sự không?** Không; chỉ thay hiệu lực kiểm soát, cần review.
-29. **Khi policy deny Pod mới, thêm node hoặc tăng HPA maxReplicas có chữa được không?** Không nếu nguyên nhân là admission.
-30. **Hai kết quả quan trọng nhất để chứng minh khác biệt admission vs hiện trạng là gì?** Pod cũ không bị tự xóa/sửa, còn request CREATE Pod mới không hợp bị từ chối.
+1. **How does admission differ from existing-state auditing?** Admission evaluates matching requests live at API processing time; auditing scans stored objects.
+2. **Does raising PSA `enforce` from Baseline to Restricted automatically delete old Pods?** No.
+3. **Why can old Pods keep running while identical new Pods get rejected?** They entered admission under **different times and active policies**.
+4. **Does PSA `audit: restricted` periodically scan all existing Pods?** No; it annotates API request audit events.
+5. **How does PSA `warn` differ from `enforce`?** Warn notifies without blocking by itself; `enforce` rejects noncompliant requests.
+6. **Can updating a Namespace label emit warnings about old Pods?** Yes, depending on PSA/version/config—yet that is not eviction.
+7. **Do `GET`/`LIST`/`WATCH` normally trigger validating webhooks to re-check stored specs?** No.
+8. **Do new Pods spawned by a ReplicaSet traverse admission?** Yes, when `kube-apiserver` handles each Pod `CREATE`.
+9. **What happens when updating the image on an old Deployment whose template violates Restricted?** New Pods are denied and the rollout stalls.
+10. **Can an old CronJob represent a "latent violation"?** Yes, because each scheduled run spawns new Pods.
+11. **Why must scans not stop at Running Pods?** That misses Deployment, StatefulSet, Job, and CronJob templates.
+12. **Does `ValidatingAdmissionPolicy` automatically backfill missing labels onto old objects?** No, it is validating admission.
+13. **If a VAP exists without a matching Binding, are requests guaranteed to be checked?** No.
+14. **Does installing a new mutating webhook invoke it on all existing ConfigMaps?** No.
+15. **Can a background scanner always use `request.userInfo` from a past `CREATE`?** No; scan context differs from live request admission.
+16. **Does a compliance report automatically delete or patch violating objects?** No, unless separate automated remediation is configured.
+17. **What does server-side dry-run do?** Sends the request through applicable server-side checks without persisting the object.
+18. **Does client-side dry-run prove PSA or webhooks will allow an object?** No.
+19. **Does dry-running one Pod scan all existing Pods?** No.
+20. **Does `403 cannot create pods` on dry-run prove PSA blocked it?** No; RBAC runs before admission and may be the blocker.
+21. **In the lab, why was `legacy-pod` rejected on new creation despite UID 10001?** Because Restricted requires declaring `runAsNonRoot: true`.
+22. **Did `GET` on the Pod after tightening policy populate `runAsNonRoot`?** No.
+23. **Why measure SLOs after enabling enforcement?** Pod recreation and scaling failures can impact availability well after the change.
+24. **What is the impact of a webhook timeout?** Depending on `failurePolicy`, API writes slow down, fail closed, or fail open—requiring security/availability trade-offs.
+25. **Can audit reports become stale?** Yes; always inspect timestamps, scan errors, and coverage.
+26. **What is the right way to fix Deployment-managed Pods?** Update the Pod template in source-of-truth and roll out safely.
+27. **Does PSA compliance guarantee NetworkPolicies are enforced?** No; network isolation sits in the data plane/CNI layer.
+28. **Do policy exceptions make the underlying risk disappear?** No; they only suspend enforcement and require review.
+29. **When admission denies new Pods, can adding nodes or raising HPA `maxReplicas` fix it?** No, not when admission is the cause.
+30. **What two observations best demonstrate admission vs. existing state?** Existing Pods stay intact rather than auto-deleted/edited, while new noncompliant Pod `CREATE` requests are rejected.
 
-## 15. Checklist vận hành và tổng kết
+## 15. Operational Checklist and Summary
 
-### 15.1. Checklist trước khi siết policy
+### 15.1. Pre-Tightening Checklist
 
-| Kiểm tra | Tiêu chí PASS |
+| Check | Pass Criterion |
 | --- | --- |
-| **Đúng cluster/namespace** | Có owner, context, quyền và phạm vi áp dụng rõ |
-| **Mode/version** | `enforce`/`warn`/`audit` và policy version đã được review |
-| **API request matching** | Operations/resources/selectors/binding đúng mục tiêu |
-| **Authn/Authz** | Tester có quyền operation, phân biệt 403 RBAC với admission |
-| **Inventory hiện trạng** | Pod, Namespace, CRDs và resource có liên quan được liệt kê đầy đủ |
-| **Controller templates** | Deployment/StatefulSet/DaemonSet/Job/CronJob templates được đánh giá |
-| **Background scan** | Engine/feature được bật, coverage và freshness có bằng chứng |
-| **Known violations** | Có danh sách, owner, mức ưu tiên và deadline remediation |
-| **Dry-run** | Có negative và positive test server-side cho object mẫu |
-| **Controller availability** | Rollout, HPA scale, node replacement, CronJob đều được xét |
-| **Admission availability** | Webhooks/CEL policies, failurePolicy/timeout và rollback được kiểm tra |
-| **Source-of-truth** | GitOps/Helm/manifest phản ánh trạng thái bảo mật mong muốn |
-| **Data safety** | Không xóa PVC/Secret hoặc force-remove finalizer để làm report đẹp |
-| **Change management** | Canary, approvals, audit, monitoring/SLO, rollback, on-call rõ |
+| **Correct cluster/namespace** | Owner, context, permissions, and scope confirmed |
+| **Mode/version** | `enforce`/`warn`/`audit` and policy versions reviewed |
+| **API request matching** | Target operations, resources, selectors, and bindings verified |
+| **Authn/Authz** | Tester holds operation rights; 403 RBAC distinct from admission |
+| **Existing-state inventory** | Pods, Namespaces, CRDs, and related objects listed completely |
+| **Controller templates** | Deployment/StatefulSet/DaemonSet/Job/CronJob templates evaluated |
+| **Background scan** | Engine/feature active; coverage and freshness verified |
+| **Known violations** | Documented with owners, severity, and remediation deadlines |
+| **Dry-run** | Both negative and positive server-side dry-runs pass for samples |
+| **Controller availability** | Rollouts, HPA scaling, node replacement, and CronJobs assessed |
+| **Admission availability** | Webhooks/CEL policies, `failurePolicy`/timeouts, and rollback tested |
+| **Source-of-truth** | GitOps/Helm/manifests match desired secure state |
+| **Data safety** | Zero deletion of PVCs/Secrets or force-removal of finalizers to clean reports |
+| **Change management** | Canary, approvals, audit, monitoring/SLOs, rollback, and on-call ready |
 
-### 15.2. Checklist sau khi bật enforce
+### 15.2. Post-Enforce Checklist
 
-| Quan sát | Cách xác nhận |
+| Observation | Verification Method |
 | --- | --- |
-| **Policy có hiệu lực trên request mới** | Pod vi phạm bị deny trong server-side dry-run đúng scope |
-| **Pod hợp lệ tạo được** | Positive dry-run và thử Pod/Deployment compliant trên staging |
-| **Pod cũ không bị “ngộ nhận compliant”** | Inventory và scan hiện trạng riêng, xem field thực tế |
-| **Không còn template vi phạm** | Rà Deployment/StatefulSet/DaemonSet/CronJob/Job templates |
-| **Controller hoạt động** | Desired/ready replicas, Events `FailedCreate` và rollout status |
-| **Audit có dữ liệu** | Có request annotations/events và scan reports đúng định nghĩa |
-| **Không còn các vi phạm quá hạn** | Backlog scan có owner, được xác minh sau remediation |
-| **SLO không giảm** | Error rate, latency, readiness, batch success và autoscaling |
-| **Không drift** | GitOps/source-of-truth trùng với policy/workload objects dự kiến |
+| **Policy active on new requests** | Violating Pods denied in server-side dry-run within scope |
+| **Valid Pods accepted** | Positive dry-run and compliant Pod/Deployment test pass in staging |
+| **Old Pods not falsely assumed compliant** | Separate inventory/scan verifies actual stored fields |
+| **No violating templates left behind** | Audited all Deployment/StatefulSet/DaemonSet/CronJob/Job templates |
+| **Controllers healthy** | Desired/ready replicas match, zero policy `FailedCreate` Events, clean rollouts |
+| **Audit capturing data** | Request annotations/events and scan reports show expected records |
+| **Zero overdue violations** | Scanned backlog tracked by owners and verified post-remediation |
+| **No SLO regression** | Error rates, latency, readiness, batch success, and autoscaling stable |
+| **No drift** | GitOps/source-of-truth matches cluster policy and workload state |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Admission đánh giá request tại thời điểm API được gọi**, không phải bộ máy tự sửa hoặc đuổi mọi object cũ sau khi policy đổi.
-- **Đối soát tài nguyên đã tồn tại cần hoạt động đọc/quét riêng**; `GET/LIST` không mặc nhiên kích hoạt lại các admission decisions của `CREATE/UPDATE`.
-- **`audit` trong Pod Security Admission không phải background compliance scan**. Nếu cần inventory định kỳ, dùng scanner/process tương ứng.
-- **ValidatingAdmissionPolicy và validating webhooks không tự mutate object cũ**; policy engines có background audit chỉ khi feature/config thực sự hoạt động.
-- **Controller reconciliation khác policy audit**: controller cố đạt desired state, nhưng Pod mới do nó tạo vẫn phải qua admission tại thời điểm hiện tại.
-- **Chính sách mới có thể làm hỏng rollout/scale/recovery về sau** ngay khi Pod cũ vẫn Running. Đánh giá cả objects và templates trước enforce.
-- **Server-side dry-run giúp kiểm tra một request**, không phải bằng chứng toàn cluster sạch vi phạm; cần đúng quyền RBAC và webhook tương thích.
-- **Remediation phải có owner, nguồn trạng thái mong muốn, backup/availability/rollback**; không xóa Pod/PVC hoặc nới policy để chữa tạm.
+- **Admission evaluates requests when the API is called**—it is not an engine that patches or evicts all existing objects upon policy changes.
+- **Auditing existing resources requires separate reading/scanning**; `GET`/`LIST` never re-evaluates `CREATE`/`UPDATE` admission gates.
+- **`audit` in Pod Security Admission is not a background compliance scanner**. Deploy an appropriate scanner/process for periodic inventories.
+- **ValidatingAdmissionPolicy and validating webhooks never auto-mutate old objects**; policy engines provide background audits only when those controllers/features are explicitly active.
+- **Controller reconciliation differs from policy audit**: controllers chase desired state, yet every new Pod they create still faces current admission rules.
+- **Tighter policies can break future rollouts, scaling, and recovery** even while old Pods stay Running. Assess both objects and templates before enforcing.
+- **Server-side dry-run validates a single request**, not whole-cluster compliance, and requires proper RBAC and dry-run-compatible webhooks.
+- **Remediation needs owners, source-of-truth updates, backups, availability checks, and rollback**—never delete live Pods/PVCs or relax policies as a shortcut.
 
-Phân biệt đúng **admission, đối soát hiện trạng và reconciliation** giúp bạn trả lời chính xác ba câu hỏi độc lập: **“Yêu cầu mới có được chấp nhận không?”, “Tài nguyên đã tồn tại có đang tuân thủ không?”, và “Controller có thể tiếp tục tạo tài nguyên hợp lệ để giữ ứng dụng vận hành không?”**. Chỉ khi trả lời và kiểm chứng cả ba, một thay đổi policy Kubernetes mới thực sự an toàn và bền vững.
+Clearly separating **admission, existing-state auditing, and reconciliation** lets you answer three independent questions accurately: **"Will new requests be accepted?", "Do existing resources comply?", and "Can controllers keep spawning valid resources to keep applications running?"** Only once all three are answered and verified does a Kubernetes policy change become truly safe and sustainable.

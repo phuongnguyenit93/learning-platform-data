@@ -1,53 +1,53 @@
-# Thiết kế điểm cân bằng tải thay vì giả định Compose tự cung cấp mọi cơ chế
+# Designing a Load-Balancing Entry Point Instead of Assuming Compose Provides Every Mechanism
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Quy mô và tài nguyên  
-> **Bài học:** Thiết kế điểm cân bằng tải thay vì giả định Compose tự cung cấp mọi cơ chế
+> **Chapter:** Scaling and Resources  
+> **Lesson:** Designing a load-balancing entry point instead of assuming Compose provides every mechanism
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tăng số replica bằng `docker compose up --scale`**, **khám phá địa chỉ qua Docker DNS** và **cân bằng tải HTTP/TCP thật sự**.
-2. Giải thích vì sao một service `api` có ba container không đồng nghĩa client ngoài host có **điểm vào ổn định, health-aware routing, retry, failover hay autoscaling**.
-3. Thiết kế luồng **host → Nginx reverse proxy → nhiều API replicas → PostgreSQL**, giữ một published port ở proxy và không publish fixed port cho từng API replica.
-4. Dùng Docker DNS để tìm service name trên network chung; biết giới hạn của DNS caching, TTL, thay đổi IP khi recreate và việc không thể coi DNS là bộ điều phối health tự động.
-5. Cấu hình Nginx upstream có cập nhật DNS động, passive failure handling và giới hạn retry phù hợp; biết sự khác nhau giữa probe của Compose với health check tại load balancer.
-6. Kiểm tra nhiều API replica thật sự trả lời request bằng **instance ID** thay vì kết luận từ một lần `curl` hoặc chỉ từ `docker compose ps`.
-7. Mô phỏng dừng một replica, theo dõi request trong cửa sổ DNS hội tụ, khôi phục số replica và đánh giá rủi ro gián đoạn.
-8. Nhận diện giới hạn kiến trúc: session lưu trong RAM, tác vụ ghi không idempotent, database connection pool, single point of failure của proxy, graceful shutdown và nhu cầu quản lý tài nguyên.
-9. Xây stack dev/test có network, named volume, secret, healthcheck và one-off smoke test theo profile; cô lập CI và dọn tài nguyên an toàn.
-10. Chọn đúng mức giải pháp: khi Compose + proxy là đủ cho phát triển/kiểm thử, khi nào cần load balancer, service discovery và orchestrator chuyên dụng trong production.
+1. Distinguish **increasing replicas via `docker compose up --scale`**, **address discovery via Docker DNS**, and **true HTTP/TCP load balancing**.
+2. Explain why a service `api` with three containers does not give external host clients **a stable entry point, health-aware routing, retries, failover, or autoscaling**.
+3. Design a **host → Nginx reverse proxy → multiple API replicas → PostgreSQL** flow, keeping a single published port on the proxy and no fixed ports on individual API replicas.
+4. Use Docker DNS to resolve service names on a shared network; understand the limits of DNS caching, TTL, IP changes on recreate, and why DNS cannot serve as an automatic health orchestrator.
+5. Configure an Nginx upstream with dynamic DNS updates, passive failure handling, and bounded retries; understand the difference between Compose probes and load balancer health checks.
+6. Verify that multiple API replicas actually serve requests using **instance IDs** rather than concluding from a single `curl` or `docker compose ps` alone.
+7. Simulate stopping one replica, observe requests during the DNS convergence window, restore the replica count, and assess disruption risks.
+8. Identify architectural limits: in-RAM sessions, non-idempotent writes, database connection pools, proxy single point of failure, graceful shutdown, and resource management needs.
+9. Build a dev/test stack with networks, named volumes, secrets, healthchecks, and a profile-gated one-off smoke test; isolate CI runs and clean up resources safely.
+10. Choose the right level of solution: when Compose + proxy suffices for dev/testing, and when dedicated load balancers, service discovery, and orchestrators are needed in production.
 
-## 1. Một service có nhiều container chưa phải hệ thống cân bằng tải
+## 1. A service with multiple containers is not yet a load-balanced system
 
-Xem lệnh:
+Consider the command:
 
 ~~~bash
 docker compose up -d --scale api=3
 ~~~
 
-Lệnh này có thể tạo **ba container của service `api`** trong một Compose project. Nhưng nó **không tự trả lời** các câu hỏi:
+This command can create **three containers of the `api` service** in a Compose project. However, it **does not automatically answer** these questions:
 
-- Client ở host gọi **địa chỉ và cổng ổn định nào**?
-- Ai chọn API replica cho mỗi HTTP request?
-- Nếu một replica chạy nhưng trả HTTP 500/503, ai phát hiện và tránh gửi request mới đến nó?
-- Khi replica bị recreate và đổi IP, ai cập nhật danh sách upstream?
-- Nếu một request POST đã được ghi vào database nhưng response bị mất, việc retry có tạo dữ liệu trùng không?
-- Làm sao dừng replica để hoàn thành in-flight request trước khi bị kill?
-- Nếu toàn bộ proxy hoặc host Docker chết, ai tiếp nhận traffic?
-- Nếu CPU quá tải, ai quyết định số replica tăng/giảm và giới hạn tài nguyên?
+- Which **stable address and port** do host clients call?
+- Who selects an API replica for each HTTP request?
+- If one replica is running yet returning HTTP 500/503, who detects it and stops sending new requests to it?
+- When a replica is recreated and changes IP, who updates the upstream list?
+- If a POST request commits to the database but the response is lost, will retrying create duplicate data?
+- How do you stop a replica so it finishes in-flight requests before being killed?
+- If the proxy or the entire Docker host dies, who takes over traffic?
+- If CPU saturates, who decides to scale replicas up/down and enforce resource limits?
 
-`--scale` giải quyết chủ yếu **số lượng container mong muốn tại thời điểm lệnh Compose được áp dụng**. Nó không phải hợp đồng cho tất cả yêu cầu routing, failover và autoscaling.
+`--scale` primarily addresses **the desired container count at the time the Compose command is applied**. It is not a contract for all routing, failover, and autoscaling requirements.
 
-### 1.1. Sơ đồ ba lớp
+### 1.1. Three-tier diagram
 
 ~~~mermaid
 flowchart LR
     HOST["Host / client"] -->|"127.0.0.1:8088"| LB["proxy<br/>Nginx LB"]
-    LB -->|"api:8000 qua app_net"| A1["api replica 1"]
-    LB -->|"api:8000 qua app_net"| A2["api replica 2"]
-    LB -->|"api:8000 qua app_net"| A3["api replica 3"]
+    LB -->|"api:8000 via app_net"| A1["api replica 1"]
+    LB -->|"api:8000 via app_net"| A2["api replica 2"]
+    LB -->|"api:8000 via app_net"| A3["api replica 3"]
     A1 -->|"db:5432"| DB["PostgreSQL"]
     A2 -->|"db:5432"| DB
     A3 -->|"db:5432"| DB
@@ -55,60 +55,60 @@ flowchart LR
     S["db_password secret"] --> DB
 ~~~
 
-Trong bài lab:
+In this lab:
 
-- **Nginx proxy** là điểm vào duy nhất được publish ra host.
-- **API** được scale; mỗi replica chạy cùng image, environment và network, không có cổng host cố định.
-- **PostgreSQL** là một service stateful, **không được scale bằng cách cho nhiều tiến trình PostgreSQL cùng ghi một data directory**.
-- Docker DNS cung cấp tên service `api` trên network, còn Nginx thực hiện định tuyến request theo cấu hình upstream.
-- Network `app_net` và `data_net` tách giao tiếp gateway/API khỏi đường dữ liệu; database dùng named volume và secret.
+- **Nginx proxy** is the single entry point published to the host.
+- **API** is scaled; each replica runs the same image, environment, and networks, with no fixed host port.
+- **PostgreSQL** is a stateful service and **must not be scaled by letting multiple PostgreSQL processes write to one data directory**.
+- Docker DNS provides the `api` service name on the network, while Nginx performs request routing according to its upstream configuration.
+- `app_net` and `data_net` separate gateway/API traffic from the data tier; the database uses a named volume and a secret.
 
-**Thông điệp trung tâm:** Compose triển khai các container theo khai báo. Nếu muốn một **điểm cân bằng tải**, phải thiết kế và kiểm chứng nó, thay vì suy từ việc nhiều container cùng tên service.
+**Core message:** Compose deploys containers as declared. If you want a **load-balancing entry point**, you must design and verify it rather than inferring it from multiple containers sharing a service name.
 
-## 2. Tách rõ bốn tầng: replica, discovery, balancer và orchestration
+## 2. Separating four layers: replica, discovery, balancer, and orchestration
 
-| Tầng | Công cụ/cơ chế trong lab | Nó cung cấp | Nó không tự bảo đảm |
+| Layer | Tool/mechanism in lab | What it provides | What it does not guarantee |
 | --- | --- | --- | --- |
-| **Replica count** | `docker compose up --scale api=3` | Tạo/chạy ba container của service | Phân phối request, tự tăng/giảm theo CPU |
-| **Service discovery** | Docker embedded DNS trên user-defined network | Phân giải tên `api` thành địa chỉ endpoint hiện có theo Engine/network | Active health check end-to-end, retry hay điều phối traffic chuẩn |
-| **Load balancing** | Nginx reverse proxy và upstream pool | Một host entrypoint, lựa chọn backend cho request, retry giới hạn | Tự triển khai HA của chính proxy, chính sách dữ liệu |
-| **Orchestration/HA** | Ngoài phạm vi Compose local đơn lẻ | Scheduling đa host, desired-state reconciliation, rollout, failure recovery tùy nền tảng | Không tự có chỉ nhờ dùng Compose YAML |
+| **Replica count** | `docker compose up --scale api=3` | Creates/runs three containers for the service | Request distribution or automatic CPU-based scaling |
+| **Service discovery** | Docker embedded DNS on a user-defined network | Resolves `api` to current endpoint addresses per Engine/network | End-to-end active health checks, retries, or proper traffic shaping |
+| **Load balancing** | Nginx reverse proxy and upstream pool | One host entry point, per-request backend selection, bounded retries | High availability of the proxy itself, data consistency policies |
+| **Orchestration/HA** | Outside the scope of single-host local Compose | Multi-host scheduling, desired-state reconciliation, rollouts, failure recovery depending on platform | Not automatically present just from using Compose YAML |
 
-Một số client libraries có thể nhận nhiều A records từ DNS rồi chọn/đảo địa chỉ; cách đó là **hành vi của client và DNS resolver**, không phải một điểm cân bằng tải với chính sách thống nhất.
+Some client libraries receive multiple A records from DNS and pick/rotate addresses; that is **client and DNS resolver behavior**, not a load-balancing entry point with unified policies.
 
-### 2.1. Docker DNS giúp gì?
+### 2.1. What does Docker DNS help with?
 
-Khi nhiều container `api` cùng gắn `app_net`, Docker có thể trả các bản ghi địa chỉ tương ứng khi một peer hỏi tên `api`.
+When multiple `api` containers attach to `app_net`, Docker can return the corresponding address records when a peer queries `api`.
 
-Nhưng:
+However:
 
-- Client có thể **cache** DNS lâu hơn mong muốn hoặc giữ kết nối cũ.
-- Không phải mọi client resolver đều dùng tất cả địa chỉ trong cùng một DNS answer.
-- Cơ chế DNS service name không mặc nhiên loại backend đang `unhealthy` theo business readiness.
-- Khi container đổi IP sau recreate, cần cập nhật kết nối và discovery.
-- Cách resolver xử lý nhiều records/TTL có thể khác nhau giữa thư viện, phiên bản và runtime.
+- Clients may **cache** DNS longer than desired or hold onto old connections.
+- Not all client resolvers iterate over every address in a DNS response.
+- Service-name DNS does not automatically remove backends that are `unhealthy` by business readiness.
+- When a container changes IP after recreate, connections and discovery must refresh.
+- How resolvers handle multiple records/TTLs varies across libraries, versions, and runtimes.
 
-Do đó không thể lấy phát biểu “Docker DNS trả nhiều IP” làm bằng chứng đủ cho **cân bằng tải đúng, ổn định và có giám sát**.
+Therefore, "Docker DNS returns multiple IPs" cannot be used as sufficient proof of **accurate, stable, monitored load balancing**.
 
-### 2.2. Load balancer bổ sung điều gì?
+### 2.2. What does a load balancer add?
 
-Một reverse proxy hoặc load balancer được thiết kế tốt có thể cung cấp:
+A well-designed reverse proxy or load balancer can provide:
 
-- Một endpoint duy nhất cho client.
-- Chiến lược chọn upstream như round-robin hoặc least connections theo khả năng sản phẩm.
-- Retry có giới hạn khi kết nối upstream lỗi; điều kiện nào được retry phải rõ.
-- Timeout, giới hạn số request/kết nối, buffering hoặc backpressure theo nhu cầu.
-- TLS termination và routing theo hostname/path nếu có cấu hình.
-- Logs/metrics thể hiện upstream nào được chọn, latency và tỷ lệ lỗi.
-- Cơ chế cập nhật pool khi replica được thêm, gỡ hoặc đổi địa chỉ.
+- A single endpoint for clients.
+- Upstream selection strategies such as round-robin or least connections depending on product capabilities.
+- Bounded retries when upstream connections fail; which conditions are safe to retry must be explicit.
+- Timeouts, request/connection limits, buffering, or backpressure as needed.
+- TLS termination and hostname/path routing if configured.
+- Logs/metrics showing which upstream was chosen, latency, and error rates.
+- Pool update mechanisms when replicas are added, removed, or change addresses.
 
-**Không phải bộ cân bằng tải nào cũng tự có toàn bộ tính năng.** Phải kiểm tra cấu hình, edition và phiên bản phần mềm, nhất là active health checking, service discovery và session stickiness.
+**Not every load balancer includes all of these features out of the box.** Check configuration, edition, and software version—especially for active health checking, service discovery, and session stickiness.
 
-## 3. `--scale` làm gì và những cấu hình ngăn scale
+## 3. What `--scale` does and which configurations block scaling
 
-### 3.1. Scale một service đã khai báo
+### 3.1. Scaling a declared service
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -122,7 +122,7 @@ networks:
   app_net: {}
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose up -d --scale api=3
@@ -130,9 +130,9 @@ docker compose ps -a api
 docker compose ps -q api
 ~~~
 
-Kỳ vọng ba container API cùng service, mỗi container có ID và IP nội bộ riêng. Tên container thường có hậu tố số replica do Compose quản lý; **không dùng tên container động làm hostname ứng dụng lâu dài**.
+Expect three API containers of the same service, each with its own ID and internal IP. Container names typically get a Compose-managed replica suffix; **never use dynamic container names as long-lived application hostnames**.
 
-### 3.2. Anti-pattern: `container_name` cố định
+### 3.2. Anti-pattern: fixed `container_name`
 
 ~~~yaml
 services:
@@ -141,11 +141,11 @@ services:
     container_name: my-api
 ~~~
 
-`container_name` buộc một tên container duy nhất. Nó **không tương thích với việc scale service thành nhiều container** theo quy tắc Compose; một tên cố định không thể dùng cho ba replica.
+`container_name` enforces one unique container name. It is **incompatible with scaling a service to multiple containers** under Compose rules; a single fixed name cannot apply to three replicas.
 
-Với service cần scale, **bỏ `container_name`**. Dùng service name `api` và labels/project namespace để tìm container.
+For services that need scaling, **omit `container_name`**. Use the `api` service name and labels/project namespace to locate containers.
 
-### 3.3. Anti-pattern: published host port cố định trên mỗi API
+### 3.3. Anti-pattern: fixed published host port on every API
 
 ~~~yaml
 services:
@@ -155,9 +155,9 @@ services:
       - "127.0.0.1:8000:8000"
 ~~~
 
-Khi scale thành ba replicas trên cùng Docker Engine, chúng **không thể đồng thời bind cùng một host IP:port**. Tùy thao tác, Compose/Engine báo port allocation conflict.
+When scaling to three replicas on the same Docker Engine, they **cannot simultaneously bind the same host IP:port**. Depending on the operation, Compose/Engine reports a port allocation conflict.
 
-Hướng đúng của lab:
+The lab's proper approach:
 
 ~~~yaml
 services:
@@ -168,7 +168,7 @@ services:
       - app_net
 ~~~
 
-và publish chỉ trên `proxy`:
+and publish only on `proxy`:
 
 ~~~yaml
 services:
@@ -178,68 +178,68 @@ services:
       - "127.0.0.1:8088:80"
 ~~~
 
-`expose` chỉ là metadata về container port, **không làm load balancing và không phải firewall**. API có thể tiếp nhận traffic từ peer cùng `app_net` khi tiến trình lắng nghe trên interface phù hợp, dù không khai báo `expose`.
+`expose` is only metadata about the container port; **it performs no load balancing and is not a firewall**. The API can receive traffic from peers on `app_net` as long as the process listens on the right interface, even without `expose`.
 
-### 3.4. Có thể dùng host port động cho từng replica không?
+### 3.4. Can dynamic host ports be used per replica?
 
-Có các cách publish port động/khác nhau theo container, nhưng client sẽ phải khám phá nhiều host ports hoặc cần một thành phần khác gom lại. Đó không phải endpoint ổn định mà ứng dụng web thường mong muốn.
+There are ways to publish dynamic/distinct ports per container, but clients would have to discover multiple host ports or another component would have to aggregate them. That is not the stable single endpoint web applications typically expect.
 
-Do đó với API replicas trên một host, cách đơn giản là **chỉ proxy có published port**, còn API nằm trên network nội bộ.
+Hence for API replicas on a single host, the clean pattern is **publishing ports only on the proxy**, keeping APIs on an internal network.
 
-### 3.5. `deploy.replicas`, `scale` và orchestrator
+### 3.5. `deploy.replicas`, `scale`, and orchestrators
 
-Compose có các khai báo liên quan số replica và deploy model, nhưng **đừng đồng nhất** `deploy.replicas` hoặc `--scale` khi chạy Compose local với toàn bộ cơ chế Swarm/Kubernetes như routing mesh, rolling rollout, scheduler đa host, autoscaling và desired-state healing.
+Compose has declarations for replica counts and deploy models, but **do not equate** `deploy.replicas` or `--scale` in local Compose with full Swarm/Kubernetes features such as routing mesh, rolling rollouts, multi-host scheduling, autoscaling, and desired-state healing.
 
-Trong lab ta dùng **`--scale api=3` tường minh** để số replica dễ kiểm tra. Với môi trường thật, xác minh ngữ nghĩa tài nguyên/replica mà công cụ đang dùng hỗ trợ.
+In this lab we use **explicit `--scale api=3`** so the replica count is easy to inspect. In real environments, verify the exact resource/replica semantics supported by your tool.
 
-## 4. Phân phối HTTP cần xét trạng thái và kiểu request
+## 4. HTTP distribution must consider state and request types
 
-### 4.1. Thuật toán phổ biến
+### 4.1. Common algorithms
 
-| Chiến lược | Ý tưởng | Điểm cần kiểm tra |
+| Strategy | Idea | Points to verify |
 | --- | --- | --- |
-| Round-robin | Lần lượt chọn các upstream hợp lệ | Không đồng nghĩa luôn phân đều khi connection pooling/weight khác |
-| Least connections | Ưu tiên upstream ít active connections | Có phù hợp request kéo dài và mức tài nguyên không đồng nhất? |
-| Weighted routing | Chỉ định tỷ lệ/độ ưu tiên theo weight | Backend mạnh/yếu, canary, thay đổi pool |
-| Consistent hashing/sticky | Cố gắng giữ một khóa/client đến cùng backend | Session coupling, backend removal, phân phối không đều |
-| Random | Chọn ngẫu nhiên theo cấu hình LB | Cần đủ mẫu để đo phân phối |
+| Round-robin | Cycles through eligible upstreams | Does not always mean even split when connection pooling/weights vary |
+| Least connections | Prefers upstream with fewest active connections | Suitable for long-lived requests and uneven resource levels? |
+| Weighted routing | Assigns ratios/priority by weight | Strong/weak backends, canary, pool changes |
+| Consistent hashing/sticky | Attempts to route a key/client to the same backend | Session coupling, backend removal, uneven distribution |
+| Random | Selects randomly per LB config | Needs sufficient sample size to measure distribution |
 
-Trong lab, Nginx upstream mặc định dùng round-robin theo các backend mà nó thực sự biết/đánh giá có thể dùng. Docker Compose **không gán tự động trọng số HTTP** cho các API replicas.
+In the lab, Nginx upstream defaults to round-robin across the backends it actually knows and considers usable. Docker Compose **does not automatically assign HTTP weights** to API replicas.
 
-### 4.2. Retry không phải miễn phí
+### 4.2. Retries are not free
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~text
 POST /orders
 ~~~
 
-API A đã commit order vào PostgreSQL nhưng response bị mất do connection reset. Nếu proxy gửi lại POST sang API B mà không có idempotency key, order có thể được ghi **hai lần**.
+API A already committed the order to PostgreSQL, but the response was lost due to a connection reset. If the proxy retries the POST to API B without an idempotency key, the order can be recorded **twice**.
 
-Vì vậy:
+Therefore:
 
-- Retry GET/HEAD hoặc thao tác idempotent có thể hợp lý hơn khi lỗi kết nối tạm thời.
-- Không mặc định retry các request có side effect nếu chưa có idempotency và transaction semantics phù hợp.
-- Nginx có những quy tắc riêng về retry request đã được gửi, các phương thức không-idempotent và timeout; cần kiểm tra cụ thể, không suy “proxy_next_upstream sẽ an toàn cho mọi POST”.
-- Bất kể proxy có retry hay không, ứng dụng phải chuẩn bị cho client retry do timeout mạng.
+- Retrying GET/HEAD or idempotent operations can make sense on transient connection failures.
+- Never retry side-effecting requests by default without proper idempotency and transaction semantics.
+- Nginx has specific rules regarding retrying requests already sent, non-idempotent methods, and timeouts; check them explicitly rather than assuming `proxy_next_upstream` is safe for every POST.
+- Regardless of whether the proxy retries, applications must handle client retries caused by network timeouts.
 
-### 4.3. Healthcheck ứng dụng và healthcheck của LB khác nhau
+### 4.3. Application healthchecks and LB healthchecks differ
 
-Ba tín hiệu cần tách:
+Keep three signals distinct:
 
-1. **Docker healthcheck:** kiểm tra tiến trình/container theo một command; có thể làm trạng thái `unhealthy`.
-2. **Load balancer health/failure detection:** quyết định có nên gửi request tới một upstream hay không, bằng active probe hoặc passive failures tùy sản phẩm.
-3. **Business readiness:** endpoint/transaction phù hợp nghiệp vụ và dependency; có thể sâu hơn phép thử mà LB dùng.
+1. **Docker healthcheck:** runs a command inside the container; can mark it `unhealthy`.
+2. **Load balancer health/failure detection:** decides whether to send requests to an upstream, using active probes or passive failures depending on the product.
+3. **Business readiness:** endpoints/transactions ready for business traffic and dependencies; may go deeper than what the LB checks.
 
-Một container có thể `running (unhealthy)` nhưng vẫn được đăng ký địa chỉ DNS trong network. **Nginx open-source ở cấu hình lab dùng passive failure handling, không tự đọc `State.Health.Status` của Docker Engine.**
+A container can be `running (unhealthy)` while still having its DNS address registered on the network. **Open-source Nginx in the lab configuration uses passive failure handling and does not read Docker Engine's `State.Health.Status`.**
 
-Không được kết luận rằng chỉ cần viết `healthcheck.retries: 3` là Nginx biết loại container API khỏi upstream.
+Never assume that merely setting `healthcheck.retries: 3` teaches Nginx to eject an API container from its upstream pool.
 
-## 5. Thiết kế điểm vào: Nginx và cập nhật pool theo DNS
+## 5. Entry-point design: Nginx and DNS-based pool updates
 
-### 5.1. Một upstream cần học được địa chỉ mới
+### 5.1. An upstream must learn new addresses
 
-Cách cấu hình quá đơn giản:
+An overly simplistic configuration:
 
 ~~~nginx
 upstream api_pool {
@@ -247,11 +247,11 @@ upstream api_pool {
 }
 ~~~
 
-có thể khiến Nginx chỉ phân giải tên `api` lúc khởi động/reload tùy cách cấu hình và phiên bản. Nếu lúc đó chỉ thấy một IP hoặc API bị recreate đổi IP, proxy có thể tiếp tục dùng địa chỉ không còn tồn tại.
+can cause Nginx to resolve `api` only at startup/reload depending on configuration and version. If only one IP existed then, or an API container is recreated with a new IP, the proxy may keep sending traffic to a dead address.
 
-### 5.2. Cấu hình upstream hỗ trợ resolve động
+### 5.2. Configuring an upstream with dynamic resolution
 
-Lab dùng `nginx:1.28-alpine` và upstream với các chỉ thị:
+The lab uses `nginx:1.28-alpine` and an upstream with these directives:
 
 ~~~nginx
 upstream api_pool {
@@ -261,26 +261,26 @@ upstream api_pool {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `127.0.0.11` là DNS resolver tích hợp mà Docker Engine thường cung cấp cho container trên user-defined network.
-- `server api:8000 resolve` yêu cầu cập nhật địa chỉ backend dựa trên DNS khi cần theo tính năng upstream DNS resolution của Nginx.
-- `zone` tạo shared-memory zone cần cho danh sách upstream có thể thay đổi động.
-- `valid=5s` trong lab yêu cầu thời hạn cache DNS ngắn; **không bảo đảm mọi request đều biết ngay lập tức replica đã mất**.
-- `max_fails`/`fail_timeout` là cơ chế **passive** đánh giá lỗi backend; không phải active health probe của mọi bản Nginx.
-- Tính năng `resolve` trên upstream của Nginx OSS cần **phiên bản đủ mới** (từ 1.27.3). Nếu dùng image/edition cũ, `nginx -t` có thể báo không hỗ trợ; không copy cấu hình này sang một bản Nginx cổ rồi coi như sẽ chạy.
+- `127.0.0.11` is the embedded DNS resolver that Docker Engine normally provides to containers on user-defined networks.
+- `server api:8000 resolve` instructs Nginx to update backend addresses via DNS as needed using Nginx's upstream DNS resolution feature.
+- `zone` creates the shared-memory zone required for dynamically changing upstream lists.
+- `valid=5s` in the lab requests a short DNS cache lifetime; **it does not guarantee every request immediately notices a vanished replica**.
+- `max_fails`/`fail_timeout` implement **passive** backend failure tracking; this is not active health probing in every Nginx edition.
+- Upstream `resolve` in Nginx OSS requires a **sufficiently recent version** (1.27.3+). On older images/editions, `nginx -t` may report it unsupported; do not copy this config to an old Nginx build expecting it to run.
 
-Nginx có thể nhận nhiều A records cho `api` và sử dụng pool tương ứng. **Kết quả cần kiểm tra ở runtime**: Docker DNS, Nginx config, logs và instance ID; không xem một mẫu trả lời làm bằng chứng phân phối đều tuyệt đối.
+Nginx can receive multiple A records for `api` and use the pool accordingly. **Verify results at runtime:** Docker DNS, Nginx config, logs, and instance IDs; do not treat one sample of responses as proof of perfectly uniform distribution.
 
-### 5.3. Nếu DNS/proxy không làm được việc cần thiết?
+### 5.3. What if DNS/proxy lacks what you need?
 
-Có thể dùng reverse proxy/service discovery phù hợp hơn với mục đích (Nginx cấu hình đúng, HAProxy, Traefik hoặc một nền tảng ingress/LB bên ngoài). Mỗi lựa chọn có cơ chế discovery, health, retries và TLS khác nhau.
+You can choose a reverse proxy or service discovery mechanism better suited to your requirements (properly configured Nginx, HAProxy, Traefik, or an external ingress/LB platform). Each option has different discovery, health, retry, and TLS mechanics.
 
-Đừng thêm một image có nhãn “proxy” rồi giả định nó tự biết service nào cần cân bằng. **Cần một cấu hình cụ thể và phép thử failover**.
+Do not drop in an image labeled "proxy" assuming it automatically knows which services to balance. **You need an explicit configuration and failover tests.**
 
-## 6. Network và dữ liệu trong kiến trúc nhiều replica
+## 6. Networks and data in a multi-replica architecture
 
-Ta chọn ba network:
+We select three networks:
 
 ~~~yaml
 networks:
@@ -295,55 +295,55 @@ Membership:
 
 | Service | `edge` | `app_net` | `data_net` | Published port |
 | --- | :---: | :---: | :---: | --- |
-| `proxy` | ✓ | ✓ | — | Chỉ `127.0.0.1:8088:80` |
-| `api` (mỗi replica) | — | ✓ | ✓ | Không |
-| `db` | — | — | ✓ | Không |
-| `smoke` (profile test) | ✓ | — | — | Không |
+| `proxy` | ✓ | ✓ | — | Only `127.0.0.1:8088:80` |
+| `api` (each replica) | — | ✓ | ✓ | None |
+| `db` | — | — | ✓ | None |
+| `smoke` (test profile) | ✓ | — | — | None |
 
-Proxy nhận HTTP qua host port, rồi gửi request tới `api:8000` trên `app_net`. Mỗi replica API dùng `db:5432` trên `data_net`.
+The proxy receives HTTP over the host port and forwards requests to `api:8000` on `app_net`. Each API replica reaches `db:5432` on `data_net`.
 
-### 6.1. Vì sao proxy không vào data network?
+### 6.1. Why is the proxy not on the data network?
 
-Gateway chỉ cần API, không cần PostgreSQL trực tiếp. Nếu proxy bị xâm nhập, việc không nối `data_net` giảm một đường kết nối trực tiếp tới DB.
+The gateway only needs the API, not direct PostgreSQL access. If the proxy is compromised, keeping it off `data_net` removes a direct path to the DB.
 
-Đây là **phân tách topology**, không thay authentication, firewall hoặc quyền DB. Bất kỳ container nào được attach vào `data_net` vẫn có thể thử kết nối PostgreSQL nếu listener/auth cho phép.
+This is **topology segmentation**, not a replacement for authentication, firewalls, or DB permissions. Any container attached to `data_net` can still attempt to connect to PostgreSQL if the listener/auth permits it.
 
-### 6.2. API nối hai mạng không biến thành IP router tự động
+### 6.2. Connecting the API to two networks does not turn it into an automatic IP router
 
-API cố ý làm cầu nối **ở tầng ứng dụng**: nhận HTTP từ phía app, tạo TCP request tới DB phía data. Chỉ vì một container nối hai Docker networks không có nghĩa nó mặc định forward mọi IP packet giữa chúng.
+The API intentionally acts as an **application-layer** bridge: receiving HTTP on the app side and issuing TCP requests to the DB on the data side. Attaching a container to two Docker networks does not mean it forwards arbitrary IP packets between them by default.
 
-Nhưng một API bị khai thác có thể lợi dụng chính khả năng kết nối DB hợp lệ. Vì vậy vẫn cần DB roles ít quyền, input validation, parameterized SQL, secrets và monitoring.
+However, a compromised API can abuse its legitimate DB connectivity. You still need least-privilege DB roles, input validation, parameterized SQL, secrets, and monitoring.
 
-### 6.3. Named volume của DB không được nhân bản bằng scale
+### 6.3. The DB named volume is not replicated by scaling
 
 ~~~yaml
 volumes:
   pg_data: {}
 ~~~
 
-Với PostgreSQL 17, ví dụ:
+With PostgreSQL 17, for example:
 
 ~~~yaml
 volumes:
   - pg_data:/var/lib/postgresql/data
 ~~~
 
-giữ cluster qua recreate nếu tái gắn đúng volume. **Đừng chạy `--scale db=3` để tạo ba PostgreSQL writers dùng chung volume đó**: đây không phải replication hay HA, và nhiều server processes cùng ghi một data directory có thể gây hỏng dữ liệu hoặc bị cơ chế khóa từ chối.
+keeps the cluster across recreates when the same volume is reattached. **Do not run `--scale db=3` to create three PostgreSQL writers sharing that volume**: this is neither replication nor HA, and multiple server processes writing to the same data directory can corrupt data or be rejected by lock checks.
 
-Muốn PostgreSQL HA/replication, cần cơ chế database-specific, backup/restore, failover, consistency và operator/tool phù hợp; không suy từ cấu hình API replicas.
+For PostgreSQL HA/replication, use database-specific mechanisms, backup/restore, failover, consistency controls, and appropriate operators/tools; do not extrapolate from API replica configuration.
 
-## 7. Lab: ba API replicas với một Nginx gateway
+## 7. Lab: three API replicas behind one Nginx gateway
 
-Bài lab dùng:
+The lab uses:
 
 - `db`: PostgreSQL 17, secret file, named volume, healthcheck.
-- `api`: Python HTTP server trả **instance ID** (hostname container), có `/live` và `/ready`, không publish host port.
-- `proxy`: Nginx 1.28 Alpine, một host port loopback, upstream DNS động tới `api:8000`.
-- `smoke`: one-off test client theo profile `test`, ghi số response của từng instance và trả exit code cho CI.
+- `api`: Python HTTP server returning an **instance ID** (container hostname), with `/live` and `/ready`, no published host port.
+- `proxy`: Nginx 1.28 Alpine, one loopback host port, dynamic DNS upstream to `api:8000`.
+- `smoke`: one-off test client under the `test` profile, recording response counts per instance and returning an exit code for CI.
 
-Bài lab dành cho **Docker Engine Linux containers** hoặc Docker Desktop sử dụng Linux containers, có Docker Compose plugin. Không áp dụng nguyên cú pháp signal/network cho Windows containers mà không kiểm tra khả năng hỗ trợ.
+This lab targets **Docker Engine Linux containers** or Docker Desktop using Linux containers with the Docker Compose plugin. Do not copy signal/network syntax directly to Windows containers without checking support.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory layout
 
 ~~~text
 compose-load-balance-lab/
@@ -385,7 +385,7 @@ Set-Location compose-load-balance-lab
 )
 ~~~
 
-Tệp `.gitignore`:
+`.gitignore` file:
 
 ~~~gitignore
 secrets/
@@ -394,7 +394,7 @@ __pycache__/
 *.pyc
 ~~~
 
-File mật khẩu chỉ để thực hành local. Không commit credential thật, không in secret ra log/Compose config hoặc gắn Docker socket vào công cụ debug.
+The password file is for local practice only. Never commit real credentials, never print secrets to logs/Compose config, and never mount the Docker socket into debug tools.
 
 ### 7.2. API Dockerfile
 
@@ -425,9 +425,9 @@ __pycache__/
 secrets/
 ~~~
 
-Cả ba API replicas sử dụng cùng image. Mỗi container được Docker cấp hostname riêng, đủ để minh họa **request nào đã tới container nào**. Trong hệ thống thật có thể dùng instance ID/trace ID ổn định hơn cho telemetry, nhưng đừng lấy hostname container làm business identity.
+All three API replicas use the same image. Docker assigns each container a distinct hostname, sufficient to demonstrate **which request reached which container**. Real systems may use a more stable instance ID/trace ID for telemetry, though container hostnames should never be treated as business identities.
 
-### 7.3. Python API trả instance ID
+### 7.3. Python API returning instance ID
 
 `api/app.py`:
 
@@ -486,15 +486,15 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Điểm đáng chú ý:
+Key points:
 
-- Mỗi replica trả `instance` riêng theo hostname container.
-- `/ready` thử TCP tới `db:5432`. Đây là **ready cơ bản cho lab**, không phải xác thực PostgreSQL hoặc SQL transaction.
-- API bind `0.0.0.0:8000` **bên trong container** để proxy cùng network gọi được; nếu chỉ bind `127.0.0.1`, proxy sẽ gặp lỗi.
-- API không lưu session hay cache người dùng trong RAM, phù hợp bài toán scale stateless.
-- API không cần DB secret trong bài lab vì chỉ thử TCP; ứng dụng SQL thật cần cấp credential cho mỗi replica với quyền phù hợp.
+- Each replica returns its own `instance` based on the container hostname.
+- `/ready` tests TCP connectivity to `db:5432`. This is a **basic lab readiness check**, not PostgreSQL authentication or an SQL transaction test.
+- The API binds `0.0.0.0:8000` **inside the container** so the proxy on the same network can connect; binding only `127.0.0.1` would cause proxy failures.
+- The API holds no user sessions or caches in RAM, fitting stateless scaling.
+- The API does not need the DB secret in this lab because it only checks TCP; real SQL apps must provision credentials to each replica with least privilege.
 
-### 7.4. Cấu hình Nginx load balancer
+### 7.4. Nginx load balancer configuration
 
 `proxy/nginx.conf`:
 
@@ -544,26 +544,26 @@ http {
             proxy_next_upstream_tries 2;
             proxy_next_upstream_timeout 5s;
 
-            # Chỉ để lab nhìn thấy địa chỉ upstream đã được chọn.
+            # Lab-only header to observe the chosen upstream address.
             add_header X-Upstream-Addr $upstream_addr always;
         }
     }
 }
 ~~~
 
-**Giải thích quyết định:**
+**Design rationale:**
 
-- `upstream api_pool` định nghĩa **điểm chọn backend thực sự**.
-- `resolver ...` và `resolve` giúp proxy cập nhật địa chỉ theo Docker DNS thay vì giữ mãi một IP đã resolve ban đầu.
-- `zone` hỗ trợ cập nhật pool giữa các Nginx worker processes.
-- `max_fails`/`fail_timeout` dùng passive failure handling; đây **không phải** active probing mọi replica ở tầng ứng dụng.
-- `proxy_next_upstream_tries 2` và timeout giới hạn ngăn loop retry vô hạn cho các lỗi/phản hồi được cấu hình.
-- `/healthz` chỉ xác nhận **proxy tự chạy**, không có nghĩa tất cả upstream API đã ready. Vì vậy smoke test còn gọi `/ready` qua proxy.
-- `X-Upstream-Addr` hữu ích trong lab nhưng có thể tiết lộ IP topology nội bộ; **xóa header này ở production** nếu không có lý do công bố.
+- `upstream api_pool` defines **the actual backend selection point**.
+- `resolver ...` and `resolve` let the proxy update addresses via Docker DNS instead of pinning a single initially resolved IP forever.
+- `zone` supports sharing pool updates across Nginx worker processes.
+- `max_fails`/`fail_timeout` perform passive failure handling; this is **not** active application-level probing of every replica.
+- `proxy_next_upstream_tries 2` and bounded timeouts prevent endless retry loops on configured errors/responses.
+- `/healthz` only confirms **the proxy itself is running**, not that upstream APIs are ready. That is why the smoke test also calls `/ready` through the proxy.
+- `X-Upstream-Addr` is helpful in the lab but can leak internal IP topology; **remove this header in production** unless explicitly needed.
 
-**Yêu cầu Nginx:** bản 1.28 hỗ trợ upstream `server ... resolve` trong Nginx OSS. Khi thay image, luôn chạy `nginx -t` và kiểm tra release/version. Không nhầm syntax này với một cấu hình Nginx cũ chỉ resolve upstream hostname một lần.
+**Nginx requirement:** version 1.28 supports upstream `server ... resolve` in Nginx OSS. When switching images, always run `nginx -t` and verify the release/version. Do not confuse this syntax with older Nginx configurations that resolve upstream hostnames only once.
 
-### 7.5. Smoke test từ container chỉ ở mạng edge
+### 7.5. Smoke test from a container on the edge network only
 
 `tests/smoke.py`:
 
@@ -611,11 +611,11 @@ if len(seen) < 2:
     )
 ~~~
 
-Một bài smoke test nên **fail** khi endpoint không phản hồi, status sai hoặc payload không đúng. Nhưng thống kê chỉ 30 request **không phải bài kiểm chứng phân phối công bằng về thống kê**, nên việc chỉ thấy một instance được ghi WARN để điều tra chứ không tự suy ra cơ chế upstream chắc chắn hỏng.
+A smoke test should **fail** when endpoints do not respond, statuses are wrong, or payloads are invalid. However, sampling just 30 requests **is not a statistically rigorous fairness proof**, so seeing only one instance logs a `WARN` for investigation rather than automatically concluding the upstream mechanism is broken.
 
-Nếu muốn CI khẳng định cân bằng tải ở mức sâu hơn, cần phép thử có kiểm soát số replicas thật, instrumentation từ proxy và tiêu chí/timeout phù hợp thay vì chỉ một số mẫu may rủi.
+If you want CI to assert load balancing more thoroughly, use controlled tests checking actual replica counts, proxy instrumentation, and appropriate criteria/timeouts rather than relying on small-sample luck.
 
-### 7.6. File Compose hoàn chỉnh
+### 7.6. Complete Compose file
 
 `compose.yaml`:
 
@@ -731,29 +731,29 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 7.7. Vì sao một API service có thể scale ở file này?
+### 7.7. Why can the `api` service scale in this file?
 
-- **Không có `container_name`.** Compose được phép tạo nhiều container theo service.
-- **Không có `ports` ở `api`.** Các replicas không cạnh tranh cùng host port.
-- **Có `expose: ["8000"]`** để mô tả container port, nhưng việc kết nối được quyết định bởi listener/network.
-- **Cùng `app_net`** cho proxy và mọi API replica. Nginx dùng `api:8000`, không hardcode IP.
-- **Cùng `data_net`** cho mọi API replica và PostgreSQL. Mỗi replica tự mở connection tới DB khi cần.
-- **Không có writable per-replica state quan trọng** trong API image. Code trả lời HTTP và không lưu session.
-- **DB giữ một replica** cùng named volume/secret; database không được “scale theo API” bằng cách dùng chung volume.
-- **Profile test** không được khởi chạy bởi `up -d` mặc định. Smoke job trả exit code cho pipeline khi gọi `run --rm`.
+- **No `container_name`.** Compose is allowed to create multiple containers for the service.
+- **No `ports` on `api`.** Replicas do not compete for the same host port.
+- **`expose: ["8000"]`** documents the container port, though actual connectivity is governed by the listener and network.
+- **Shared `app_net`** for the proxy and all API replicas. Nginx uses `api:8000` without hard-coding IPs.
+- **Shared `data_net`** for all API replicas and PostgreSQL. Each replica opens DB connections independently as needed.
+- **No critical per-replica writable state** in the API image. The code answers HTTP requests without storing sessions.
+- **DB stays one replica** with its own named volume/secret; the database is not "scaled alongside the API" by sharing a volume.
+- **The `test` profile** is not launched by default `up -d`. The smoke job returns an exit code for pipelines when invoked with `run --rm`.
 
-### 7.8. Healthcheck và recovery chỉ tới đâu?
+### 7.8. How far do healthcheck and recovery go?
 
-- `db.healthcheck` phản ánh PostgreSQL listener, không chứng minh toàn bộ SQL auth/schema.
-- `api.healthcheck` dùng `/ready` và TCP DB, không đọc Nginx status.
-- `proxy.healthcheck` chỉ kiểm Nginx tự nhận request `/healthz`.
-- `depends_on` hỗ trợ thứ tự/điều kiện startup; **không cung cấp vòng reconciliation toàn cục** cho cả hệ thống khi DB/proxy/API hỏng sau đó.
-- `restart: unless-stopped` có thể khởi động lại **cùng container** khi tiến trình thoát theo cơ chế Engine; không tạo thêm replica mới để thay số lượng thiếu sau mọi kiểu dừng/xóa.
-- Nginx passive failure detection khác với Docker health state; test HTTP end-to-end vẫn cần thiết.
+- `db.healthcheck` reflects the PostgreSQL listener, not full SQL auth/schema verification.
+- `api.healthcheck` uses `/ready` and DB TCP reachability, not Nginx status.
+- `proxy.healthcheck` only verifies Nginx answers `/healthz` itself.
+- `depends_on` enforces startup order/conditions; **it does not provide a global reconciliation loop** for the system if the DB, proxy, or API fails later.
+- `restart: unless-stopped` can restart **the same container** when its process exits under Engine rules; it does not create replacement replicas to restore a missing count after arbitrary stops/removals.
+- Nginx passive failure detection differs from Docker health state; end-to-end HTTP testing remains necessary.
 
-## 8. Chạy lab: tạo ba API replicas nhưng chỉ một host port
+## 8. Running the lab: create three API replicas with only one host port
 
-### 8.1. Kiểm tra cấu hình và Nginx
+### 8.1. Validate configuration and Nginx
 
 ~~~bash
 docker context show
@@ -762,15 +762,15 @@ docker compose config --quiet
 docker compose config
 ~~~
 
-`docker compose config` cho thấy mô hình cuối, nội suy `LB_PORT` và các trường network/volume/healthcheck; nó **không chạy container**, cũng không xác minh Nginx config mount thực sự hợp lệ.
+`docker compose config` shows the resolved model, `LB_PORT` interpolation, and network/volume/healthcheck fields; it **does not run containers** and does not verify that the mounted Nginx config is valid.
 
-Build API:
+Build the API:
 
 ~~~bash
 docker compose build api
 ~~~
 
-### 8.2. Scale và chờ readiness
+### 8.2. Scale and wait for readiness
 
 ~~~bash
 docker compose up -d --scale api=3 --wait --wait-timeout 120
@@ -778,7 +778,7 @@ docker compose ps -a
 docker compose ps -q api
 ~~~
 
-`--wait`/`--wait-timeout` yêu cầu Compose plugin hỗ trợ. Nếu plugin cũ, chạy:
+`--wait`/`--wait-timeout` require a supporting Compose plugin. With an older plugin, run:
 
 ~~~bash
 docker compose up -d --scale api=3
@@ -786,33 +786,33 @@ docker compose ps -a
 docker compose logs --timestamps --tail=100 db api proxy
 ~~~
 
-rồi dùng polling có deadline tới `/ready` và inspect health state, không chờ một khoảng `sleep` đoán mò.
+and poll `/ready` with a deadline and inspect health state rather than guessing with a blind `sleep`.
 
-**Điều cần xác minh:**
+**What to verify:**
 
-- Ba container API được tạo.
-- Chỉ proxy có published host port, mặc định 8088.
-- PostgreSQL ở trạng thái healthy; API replicas có healthcheck đạt; Nginx có thể chạy.
-- Không có container `smoke` khi profile test chưa bật.
+- Three API containers are created.
+- Only the proxy has a published host port, 8088 by default.
+- PostgreSQL is healthy; API replicas pass healthchecks; Nginx is running.
+- No `smoke` container exists when the `test` profile is not enabled.
 
-### 8.3. Xác minh Nginx thực sự nhận cấu hình
+### 8.3. Verify Nginx actually loaded the configuration
 
 ~~~bash
 docker compose exec proxy nginx -t
 docker compose logs --timestamps --tail=80 proxy
 ~~~
 
-Nếu Nginx báo chỉ thị `resolve` không hợp lệ, kiểm tra phiên bản image/Nginx và cú pháp; đừng kết luận lỗi Docker Compose scale.
+If Nginx reports that the `resolve` directive is invalid, check the image/Nginx version and syntax; do not blame Docker Compose scaling.
 
-Xem DNS từ bên trong proxy nếu image có công cụ phù hợp:
+Inspect DNS from inside the proxy if the image has suitable tools:
 
 ~~~bash
 docker compose exec proxy sh -c 'nslookup api'
 ~~~
 
-Tùy Docker Engine resolver và thời điểm, DNS có thể cung cấp nhiều địa chỉ IP. Ghi nhận kết quả và đối chiếu IP với các container API, **không dùng các IP động này làm cấu hình upstream cố định**.
+Depending on the Docker Engine resolver and timing, DNS may return multiple IP addresses. Note the output and cross-check IPs against the API containers; **never put these dynamic IPs into static upstream configs**.
 
-### 8.4. Truy cập bằng điểm vào ổn định
+### 8.4. Access through the stable entry point
 
 Bash/Zsh:
 
@@ -830,23 +830,23 @@ Invoke-RestMethod http://127.0.0.1:8088/live
 Invoke-RestMethod http://127.0.0.1:8088/ready
 ~~~
 
-Kết quả mẫu:
+Sample output:
 
 ~~~json
 {"service": "api", "instance": "a13e4f4d2c8b"}
 ~~~
 
-Các lần gọi có thể trả các giá trị `instance` khác nhau. Nếu `LB_PORT` khác 8088, thay đúng host port. Không gọi `127.0.0.1:8000` từ host vì API không có published port.
+Subsequent calls may return different `instance` values. If `LB_PORT` is not 8088, substitute the actual host port. Do not call `127.0.0.1:8000` from the host because the API has no published port.
 
-### 8.5. Chạy một smoke job trong network
+### 8.5. Run a smoke job on the network
 
 ~~~bash
 docker compose --profile test run --rm --no-deps smoke
 ~~~
 
-`--no-deps` chỉ được dùng ở đây vì stack core đã được khởi động và chờ trước; nếu chưa chạy proxy/API/DB, nó không tự khởi động những dependency để bảo đảm test pass.
+`--no-deps` is used here only because the core stack was already started and awaited; if proxy/API/DB are not running, it will not start dependencies automatically to make the test pass.
 
-Kết quả ví dụ:
+Example output:
 
 ~~~text
 PASS 30 HTTP requests, observed 3 instance(s)
@@ -855,9 +855,9 @@ PASS 30 HTTP requests, observed 3 instance(s)
   e3c921bc749f: 10
 ~~~
 
-**Đây chỉ là minh họa phân phối**, không phải kết quả đã được thực thi. Số request mỗi instance có thể khác do DNS/cache/routing và tải thực tế. Mục tiêu chính là biết **backend nào trả lời** và chứng minh test nhận được response hợp lệ.
+**This is only an illustration of distribution**, not an executed output. Per-instance request counts can vary with DNS/caching/routing and real load. The main goal is confirming **which backends answered** and proving the test received valid responses.
 
-### 8.6. Đo phân phối từ host (không cần jq)
+### 8.6. Measure distribution from the host (without jq)
 
 Bash/Zsh:
 
@@ -876,9 +876,9 @@ PowerShell:
 } | Group-Object | Sort-Object Name | Format-Table Count, Name
 ~~~
 
-Trong Bash, mỗi JSON response có `instance`, bạn có thể đối chiếu bằng mắt hoặc dùng parser JSON tùy môi trường. Không yêu cầu tất cả replicas nhận **chính xác 8/24** request.
+In Bash, each JSON response contains `instance`, which you can inspect visually or parse with a JSON tool depending on your environment. Do not require every replica to receive **exactly 8/24** requests.
 
-### 8.7. Kiểm tra logs và metrics
+### 8.7. Inspect logs and metrics
 
 ~~~bash
 docker compose logs --timestamps --tail=100 api
@@ -886,13 +886,13 @@ docker compose logs --timestamps --tail=100 proxy
 docker stats --no-stream
 ~~~
 
-Nginx `access_log` trong lab in `upstream=IP:port` và `status`. Với một số request thất bại rồi được retry, `$upstream_addr`/`$upstream_status` có thể chứa nhiều upstream entries; đây là bằng chứng nên quan sát, không chỉ nhìn HTTP cuối cùng.
+Nginx `access_log` in the lab prints `upstream=IP:port` and `status`. For requests that fail and get retried, `$upstream_addr`/`$upstream_status` can list multiple upstream entries; that is valuable evidence to inspect rather than looking only at the final HTTP status.
 
-`docker stats --no-stream` là snapshot tài nguyên, không phải đo đầy đủ throughput/p95/p99. Để benchmark kết luận scale có lợi, cần tool tải được kiểm soát, đủ thời gian warm-up, metrics hệ thống và so sánh điều kiện tương đương.
+`docker stats --no-stream` is a resource snapshot, not a full throughput/p95/p99 measurement. To benchmark whether scaling helps, use controlled load tools, adequate warm-up, system metrics, and equivalent conditions.
 
-## 9. Kiểm tra khi thay đổi số replica
+## 9. Testing changes in replica count
 
-### 9.1. Tăng từ ba lên bốn
+### 9.1. Scale up from three to four
 
 ~~~bash
 docker compose up -d --scale api=4
@@ -900,50 +900,50 @@ docker compose ps -a api
 docker compose logs --timestamps --tail=50 proxy
 ~~~
 
-Dùng smoke test hoặc nhiều HTTP requests để quan sát instance mới. Nginx cần thời gian cập nhật DNS theo cấu hình; không cam kết **request ngay sau `up`** sẽ đi tới replica mới.
+Use the smoke test or multiple HTTP requests to observe the new instance. Nginx needs time to refresh DNS per configuration; there is no guarantee that **requests immediately after `up`** will hit the new replica.
 
-### 9.2. Giảm xuống hai
+### 9.2. Scale down to two
 
 ~~~bash
 docker compose up -d --scale api=2
 docker compose ps -a api
 ~~~
 
-Compose có thể dừng/xóa các container vượt số mong muốn; quá trình đó cần ứng dụng và load balancer **chịu được kết nối đang chạy bị rút khỏi pool**.
+Compose stops/removes containers exceeding the desired count; during this transition, the application and load balancer must **tolerate active connections being removed from the pool**.
 
-Một service HTTP production nên có graceful shutdown: ngừng nhận việc mới, drain in-flight requests và thoát trong `stop_grace_period` phù hợp. Lab Python tối giản **chưa cài đặt signal handler/drain hoàn chỉnh**, vì vậy không dùng nó làm bằng chứng zero-downtime rollout.
+A production HTTP service should implement graceful shutdown: stop accepting new work, drain in-flight requests, and exit within an appropriate `stop_grace_period`. The minimal Python lab **does not implement full signal handling/draining**, so do not use it as proof of zero-downtime rollouts.
 
-### 9.3. Khôi phục ba replica
+### 9.3. Restore three replicas
 
 ~~~bash
 docker compose up -d --scale api=3 --wait --wait-timeout 120
 docker compose --profile test run --rm --no-deps smoke
 ~~~
 
-Luôn ghi lại số replica được yêu cầu và số thực tế, vì `docker compose ps` có thể hiển thị các container đã dừng khi dùng `-a`.
+Always record both the requested replica count and the actual count, since `docker compose ps -a` can include stopped containers.
 
-### 9.4. Đừng scale PostgreSQL như API stateless
+### 9.4. Do not scale PostgreSQL like a stateless API
 
 ~~~bash
-# KHÔNG chạy trên cùng named volume PostgreSQL của lab:
+# DO NOT run on the lab's shared PostgreSQL named volume:
 docker compose up -d --scale db=3
 ~~~
 
-Ba PostgreSQL processes dùng cùng một `pg_data` không tạo ra một cụm database có replication. Đó là anti-pattern có nguy cơ hỏng dữ liệu.
+Three PostgreSQL processes sharing one `pg_data` do not form a replicated database cluster. That is an anti-pattern risking data corruption.
 
-Muốn tăng database capacity, có thể cần tối ưu truy vấn/index, connection pooling, read replicas, partitioning, vertical resources hoặc kiến trúc database HA chuyên dụng, tùy workload.
+To increase database capacity, consider query/index tuning, connection pooling, read replicas, partitioning, vertical resources, or dedicated database HA architectures depending on the workload.
 
-## 10. Giả lập mất một API replica và quan sát failover
+## 10. Simulating loss of one API replica and observing failover
 
-Chỉ thử trên project lab riêng, không trên ứng dụng đang có traffic thật.
+Test this only on a dedicated lab project, never on an application serving real traffic.
 
-### 10.1. Xác định container cần dừng
+### 10.1. Identify the container to stop
 
 ~~~bash
 docker compose ps -q api
 ~~~
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 CID="$(docker compose ps -q api | head -n 1)"
@@ -957,9 +957,9 @@ $cid = @(docker compose ps -q api)[0]
 Write-Output "chosen=$cid"
 ~~~
 
-**Bảo đảm ID không rỗng và đó thực sự là một container API của đúng project/Engine.** Không dùng container ID từ project khác.
+**Make sure the ID is non-empty and belongs to an API container of the right project/Engine.** Never use a container ID from another project.
 
-### 10.2. Dừng đúng một container, không dừng cả service
+### 10.2. Stop exactly one container, not the whole service
 
 Bash:
 
@@ -973,22 +973,22 @@ PowerShell:
 docker stop -t 10 $cid
 ~~~
 
-Ta dùng `docker stop <container-id>` để dừng **một replica cụ thể**. Lệnh:
+We use `docker stop <container-id>` to stop **one specific replica**. The command:
 
 ~~~bash
 docker compose stop api
 ~~~
 
-có thể dừng **toàn bộ các replica của service `api`**, không phù hợp với bài thử “mất một replica”.
+would stop **all replicas of the `api` service**, which does not test "losing a single replica."
 
-### 10.3. Quan sát trong cửa sổ hội tụ
+### 10.3. Observe during the convergence window
 
 ~~~bash
 docker compose ps -a api
 docker compose logs --timestamps --tail=80 proxy
 ~~~
 
-Gọi lại nhiều request qua Nginx:
+Send multiple requests through Nginx again:
 
 ~~~bash
 for i in $(seq 1 20); do
@@ -996,17 +996,17 @@ for i in $(seq 1 20); do
 done
 ~~~
 
-Kỳ vọng sau khi DNS/proxy hội tụ, traffic có thể tiếp tục phục vụ bằng những API replicas còn chạy.
+Expect traffic to continue being served by the remaining running API replicas once DNS/proxy converges.
 
-**Không cam kết mọi request đều trả 200 trong suốt thời điểm replica mất.** Có thể có kết nối/reset, lỗi 502/504 hoặc request đang chạy bị ngắt trước khi Nginx nhận biết upstream không còn dùng được. Mức gián đoạn phụ thuộc timeout, DNS, retry policy, tải và cách application shutdown.
+**It is not guaranteed that every request returns 200 throughout the moment the replica goes down.** Connections may reset, 502/504 errors may appear, or in-flight requests may break before Nginx detects the upstream is gone. Disruption depends on timeouts, DNS, retry policy, load, and how the application shuts down.
 
-### 10.4. Kiểm tra Docker health và Nginx failure detection là hai lớp
+### 10.4. Verify Docker health and Nginx failure detection are two separate layers
 
-Nếu chỉ một API container bị đánh dấu `unhealthy` nhưng vẫn **running**, Docker DNS không nhất thiết loại endpoint đó ngay theo health status. Nginx passive failure handling chỉ dựa vào những lỗi upstream nó quan sát, **không tự đọc Docker health log**.
+If one API container is marked `unhealthy` while still **running**, Docker DNS does not necessarily remove that endpoint immediately based on health status. Nginx passive failure handling relies only on upstream errors it observes; **it does not read Docker health logs**.
 
-Để thực sự có active health-aware routing, cần tích hợp cơ chế health của balancer/service registry hoặc nền tảng orchestration tương ứng và test failure modes cụ thể.
+For true active health-aware routing, integrate health mechanisms from a load balancer, service registry, or orchestration platform and test specific failure modes.
 
-### 10.5. Khôi phục số replica
+### 10.5. Restore the replica count
 
 ~~~bash
 docker compose up -d --scale api=3 --wait --wait-timeout 120
@@ -1014,101 +1014,101 @@ docker compose ps -a api
 docker compose --profile test run --rm --no-deps smoke
 ~~~
 
-Lệnh này chủ động đưa stack về **ba API replicas**. Đừng ngầm giả định Compose local liên tục tạo một container thay thế ngay khi bạn dừng một replica, như một desired-state controller có scheduler đầy đủ.
+This command explicitly brings the stack back to **three API replicas**. Do not assume local Compose continuously spawns a replacement container the moment a replica stops, the way a full desired-state controller with a scheduler would.
 
-## 11. Một proxy cũng có thể là single point of failure
+## 11. A single proxy can also be a single point of failure
 
-Trong lab chỉ có **một Nginx proxy**:
+In the lab there is only **one Nginx proxy**:
 
 ~~~text
 Client → proxy → 3 API replicas
 ~~~
 
-Nếu proxy container, Docker host, network ingress hoặc kết nối host port gặp lỗi, **cả ba API replicas vẫn có thể healthy nhưng client ngoài host vẫn không truy cập được**.
+If the proxy container, Docker host, network ingress, or host port binding fails, **all three API replicas may still be healthy while external host clients cannot reach the service**.
 
-### 11.1. Không có HA chỉ vì API có ba replica
+### 11.1. Three API replicas alone do not give you HA
 
-Một kiến trúc HA cần xét tối thiểu:
+An HA architecture must consider at minimum:
 
-- Nhiều điểm ingress/load balancer hoặc dịch vụ LB được nhà cung cấp vận hành với HA.
-- Health/failure detection và chuyển traffic khi một ingress node mất.
-- Host/availability-zone failure domain, không chỉ container process failure.
-- Cơ chế DNS/VIP/anycast/service routing phù hợp môi trường.
-- Triển khai, rollback, restart/draining và quan sát được.
-- Database availability, durability, backup và failover riêng.
+- Multiple ingress/load-balancer points or a provider-managed HA LB service.
+- Health/failure detection and traffic shifting when an ingress node is lost.
+- Host/availability-zone failure domains, not just container process failures.
+- Environment-appropriate DNS/VIP/anycast/service routing.
+- Deployments, rollbacks, restarts/draining, and observability.
+- Separate database availability, durability, backups, and failover.
 
-Compose local trên một Docker Engine có thể phục vụ rất tốt lab dev/test và dịch vụ nhỏ, nhưng **không tự biến một host thành nền tảng multi-host HA**.
+Local Compose on a single Docker Engine works well for dev/test labs and small services, but **it does not turn a single host into a multi-host HA platform**.
 
-### 11.2. Điểm vào ổn định không có nghĩa Internet-ready
+### 11.2. A stable entry point does not mean Internet-ready
 
-Lab dùng:
+The lab uses:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8088:80"
 ~~~
 
-Điều này chỉ publish trên host loopback cho phát triển cục bộ. Nếu cần public traffic, phải thiết kế DNS, TLS certificate, firewall, reverse proxy trust headers, authentication/rate limiting và quyền truy cập riêng.
+This publishes only on host loopback for local development. For public traffic, you must separately design DNS, TLS certificates, firewalls, trusted reverse proxy headers, authentication/rate limiting, and access controls.
 
-Không thay thành `0.0.0.0:80:80` rồi coi đó là toàn bộ checklist production.
+Do not change it to `0.0.0.0:80:80` and treat that as a complete production checklist.
 
-## 12. Stateless API và dữ liệu được chia sẻ: điều kiện trước khi scale
+## 12. Stateless APIs and shared data: prerequisites before scaling
 
-### 12.1. Tại sao stateless quan trọng?
+### 12.1. Why does statelessness matter?
 
-Nếu API A lưu giỏ hàng/session người dùng chỉ trong RAM của container A, request tiếp theo được Nginx chuyển tới API B có thể **không nhìn thấy trạng thái đó**.
+If API A stores a user's shopping cart/session only in container A's RAM, the next request routed by Nginx to API B may **not see that state**.
 
-Cách xử lý:
+How to handle it:
 
-- Lưu session/state trong database hoặc kho state dùng chung phù hợp.
-- Dùng token/session stateless được ký đúng nếu hợp với mô hình bảo mật.
-- Sử dụng idempotency key và transaction cho thao tác ghi quan trọng.
-- Không lưu upload quan trọng trong lớp ghi container; dùng object store/volume theo kiến trúc an toàn.
-- Nếu cần sticky sessions, coi đó là **lựa chọn có giới hạn**, không phải biện pháp thay thế cho thiết kế state bền vững.
+- Store sessions/state in a database or appropriate shared state store.
+- Use properly signed stateless tokens/sessions if compatible with your security model.
+- Use idempotency keys and transactions for critical writes.
+- Do not store important uploads in the container's writable layer; use object storage/volumes designed safely.
+- If sticky sessions are required, treat them as a **limited option**, not a substitute for durable state design.
 
-### 12.2. Sticky sessions có giới hạn
+### 12.2. Sticky sessions have limits
 
-LB có thể hỗ trợ stickiness ở tầng cookie/client key tùy công cụ. Nhưng:
+LBs may support cookie/client-key stickiness depending on the tool. However:
 
-- Backend chết làm session gắn với nó mất đường.
-- Thay replica hoặc scale down có thể buộc client đổi backend.
-- Phân phối không đều nếu một số user chiếm nhiều tài nguyên.
-- Không tự giải quyết tính nhất quán dữ liệu hoặc các yêu cầu cache invalidation.
+- If a backend dies, sessions pinned to it lose continuity.
+- Recreating replicas or scaling down can force clients onto different backends.
+- Uneven load distribution can occur if a few users consume heavy resources.
+- They do not solve data consistency or cache invalidation requirements.
 
-Trong lab, để đơn giản, API trả ID và không giữ session. Không tự thêm stickiness nếu mục tiêu là **thấy request được phân tán**.
+In the lab, for simplicity, the API returns an ID and holds no sessions. Do not add stickiness when your goal is to **observe request distribution**.
 
-### 12.3. Mọi API replica đều có thể tạo kết nối DB
+### 12.3. Every API replica can open DB connections
 
-Nếu mỗi API instance có pool tối đa 15 connections, scale từ hai lên bốn có thể tăng ngân sách kết nối từ khoảng 30 lên 60, chưa tính worker/maintenance tools. PostgreSQL có giới hạn connection và chi phí bộ nhớ/tài nguyên cho mỗi connection.
+If each API instance has a max pool of 15 connections, scaling from two to four can raise the connection budget from ~30 to ~60, excluding workers and maintenance tools. PostgreSQL has connection limits and per-connection memory/resource overhead.
 
-Khi thiết kế quy mô:
+When sizing scale:
 
-- Đặt tổng connection budget phù hợp `max_connections` và nhu cầu DB.
-- Có thể dùng connection pooling chuyên dụng như PgBouncer với kiến trúc đúng.
-- Đo CPU, disk IOPS, network, locks, slow queries.
-- Tránh tăng API replicas khi bottleneck thật là một query chậm hoặc database lock.
-- Đo và giới hạn concurrency theo upstream.
+- Set total connection budgets consistent with `max_connections` and DB capacity.
+- Consider dedicated connection pooling such as PgBouncer with proper architecture.
+- Measure CPU, disk IOPS, network, locks, and slow queries.
+- Avoid adding API replicas when the real bottleneck is a slow query or database lock.
+- Measure and bound upstream concurrency.
 
-**Scale chiều ngang có thể tăng tải cho dependency**, nên cần đo toàn bộ đường request, không chỉ CPU của API.
+**Horizontal scaling can increase load on dependencies**, so measure the entire request path, not just API CPU.
 
-## 13. Tài nguyên: scale không làm CPU và RAM vô hạn
+## 13. Resources: scaling does not make CPU and RAM infinite
 
-### 13.1. Số replica nhân lên chi phí
+### 13.1. Replica count multiplies cost
 
-Nếu một API replica dùng khoảng 120 MiB RAM trong một workload cụ thể, bốn replica có thể cần xấp xỉ 480 MiB cho riêng tiến trình đó, chưa tính proxy, DB, cache, page cache và overhead của Engine. Đây là **ví dụ số học**, không phải benchmark của image Python trong lab.
+If one API replica uses around 120 MiB RAM in a particular workload, four replicas may require roughly 480 MiB for those processes alone—excluding the proxy, DB, cache, page cache, and Engine overhead. This is an **arithmetic example**, not a benchmark of the lab's Python image.
 
-Hãy đo trước/sau:
+Measure before and after:
 
 ~~~bash
 docker stats --no-stream
 docker compose ps -a
 ~~~
 
-`docker stats --no-stream` là snapshot ngắn; không đủ để kết luận p95/p99 latency, throughput hoặc memory leak. Cần metrics theo thời gian và tải tương đương.
+`docker stats --no-stream` is a brief snapshot; it is insufficient to conclude p95/p99 latency, throughput, or memory leaks. You need time-series metrics under comparable load.
 
-### 13.2. Giới hạn tài nguyên ở cấp service
+### 13.2. Service-level resource limits
 
-Một cấu hình minh họa có thể dùng:
+An illustrative configuration might use:
 
 ~~~yaml
 services:
@@ -1117,35 +1117,35 @@ services:
     mem_limit: 256m
 ~~~
 
-Tùy Docker Engine/Compose version, các trường `cpus`, `mem_limit` áp dụng giới hạn tài nguyên tương ứng trong môi trường hỗ trợ. **Không thêm số này mù quáng**: nếu quá thấp, app có thể bị throttling hoặc OOM, làm hệ thống chậm hơn dù đã tăng replica.
+Depending on Docker Engine/Compose versions, `cpus` and `mem_limit` apply the corresponding resource constraints in supported environments. **Do not add these numbers blindly**: if set too low, the app may be throttled or OOM-killed, making the system slower even with more replicas.
 
-Đối với `deploy.resources`, phải kiểm tra semantics được triển khai trong Compose local và công cụ orchestrator thật. Khai báo YAML tồn tại không phải bảo đảm mọi runtime đều thực thi cùng một cách.
+For `deploy.resources`, verify the semantics enforced in local Compose versus your actual orchestrator. Having YAML fields present does not guarantee every runtime enforces them identically.
 
-### 13.3. Scale đúng bottleneck
+### 13.3. Scale the right bottleneck
 
-| Tín hiệu | Cách phân tích | Scale API có thể giúp? |
+| Signal | How to analyze | Can scaling the API help? |
 | --- | --- | --- |
-| CPU API bão hòa, requests độc lập | Đo CPU/throughput trước-sau | Có thể, nếu host còn CPU |
-| RAM API tăng theo số phiên, OOM | Memory profile, limit, session handling | Có thể làm OOM lan ra nhiều replica nếu chưa sửa |
-| DB query chậm | Slow query, locks, index, I/O | Thường **không** chữa được bằng API scale |
-| Upstream SaaS rate-limited | 429, retry budget, quotas | Thường làm tệ hơn nếu tăng concurrency |
-| Nginx proxy bão hòa | LB metrics, worker_connections, CPU | Cần thiết kế/scale ingress, không chỉ API |
-| Host NIC/disk/CPU hết tài nguyên | Host metrics và container stats | Thêm replica trên cùng host không tạo tài nguyên mới |
-| Một replica chết | Kiểm tra logs, health, signal và routing | Replica khác có thể tiếp tục nếu LB xử lý đúng |
+| API CPU saturated, independent requests | Measure CPU/throughput before and after | Potentially, if the host has spare CPU |
+| API RAM grows per session, OOM | Memory profiling, limits, session handling | Can spread OOM across replicas if root cause is unfixed |
+| Slow DB queries | Slow queries, locks, indexes, I/O | Usually **cannot** be fixed by scaling the API |
+| Upstream SaaS rate-limited | 429 responses, retry budgets, quotas | Often worsens if concurrency increases |
+| Nginx proxy saturated | LB metrics, `worker_connections`, CPU | Need to design/scale ingress, not just API |
+| Host NIC/disk/CPU exhausted | Host metrics and container stats | Adding replicas on the same host creates no new hardware |
+| One replica dies | Check logs, health, signals, and routing | Other replicas can continue if LB handles it properly |
 
-### 13.4. Backpressure và concurrency
+### 13.4. Backpressure and concurrency
 
-Ngay cả khi có ba replica, có thể cần rate limit, queue depth limit, timeout và circuit breaker để tránh upstream bị dồn request. Một hệ thống “có load balancer” nhưng không có **giới hạn tải** vẫn có thể sụp do database hoặc dịch vụ ngoài quá tải.
+Even with three replicas, you may need rate limits, queue depth caps, timeouts, and circuit breakers to prevent upstream request pileups. A system "with a load balancer" but no **load shedding/limits** can still collapse from an overloaded database or external service.
 
-Không cấu hình retry vô hạn ở cả client, proxy và ứng dụng: các lớp retry chồng nhau có thể làm số lần gọi downstream tăng mạnh trong một sự cố.
+Never configure unbounded retries across client, proxy, and application simultaneously: stacked retry layers can amplify downstream call volume dramatically during an outage.
 
-## 14. Graceful shutdown, draining và thay replica
+## 14. Graceful shutdown, draining, and replacing replicas
 
-### 14.1. Khi scale down hoặc deploy image mới
+### 14.1. When scaling down or deploying a new image
 
-Một container API có thể đang xử lý request dài. Compose gửi stop signal, thường `SIGTERM` theo mặc định/config, sau đó đợi khoảng `stop_grace_period` trước khi có thể buộc kết thúc.
+An API container may be processing a long request. Compose sends a stop signal, usually `SIGTERM` by default/config, then waits up to `stop_grace_period` before forcing termination.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -1154,51 +1154,51 @@ services:
     stop_grace_period: 20s
 ~~~
 
-Cấu hình này **không tự viết shutdown handler**. Ứng dụng phải nhận tín hiệu, ngừng nhận request mới, đợi in-flight requests rồi đóng connection trước deadline.
+This configuration **does not write a shutdown handler for you**. The application must catch the signal, stop accepting new requests, wait for in-flight requests, and close connections before the deadline.
 
-### 14.2. Load balancer cần ngừng chọn backend cũ
+### 14.2. The load balancer must stop picking the old backend
 
-Một kế hoạch deploy giảm gián đoạn thường gồm:
+A low-disruption deployment plan typically includes:
 
-1. Đăng ký/khởi động replica mới.
-2. Đợi startup/readiness thật sự đạt.
-3. Đưa replica mới vào upstream pool.
-4. Đánh dấu replica cũ không nhận traffic mới.
-5. Drain requests/connection của replica cũ.
-6. Stop/recreate replica cũ có deadline.
-7. Kiểm tra lỗi, latency và rollback khi cần.
+1. Register/start the new replica.
+2. Wait until startup/readiness is genuinely achieved.
+3. Add the new replica to the upstream pool.
+4. Mark the old replica as no longer receiving new traffic.
+5. Drain in-flight requests/connections on the old replica.
+6. Stop/recreate the old replica with a deadline.
+7. Monitor errors and latency, and roll back if needed.
 
-Compose local có thể tạo/recreate container theo lệnh, nhưng **không tự cung cấp một rolling update controller đầy đủ với traffic draining theo tất cả các bước này**. Nginx và cơ chế deploy phải được phối hợp thực tế.
+Local Compose can create/recreate containers on command, but **it does not provide a full rolling-update controller with traffic draining across all these steps**. Nginx and deployment steps must be coordinated explicitly.
 
-### 14.3. WebSocket, streaming và long polling
+### 14.3. WebSockets, streaming, and long polling
 
-Một request HTTP ngắn khác một kết nối WebSocket/stream tồn tại hàng phút. Khi giảm replica:
+A short HTTP request differs from a WebSocket/stream connection lasting minutes. When removing a replica:
 
-- Kết nối đang mở có thể bị ngắt và client cần reconnect.
-- Proxy có thể cần các header/timeouts phù hợp với protocol.
-- Session routing và auth phải còn đúng sau reconnect.
-- Dữ liệu không được chỉ giữ trong bộ nhớ một container.
+- Open connections may break and clients must reconnect.
+- Proxies may need protocol-specific headers/timeouts.
+- Session routing and auth must remain valid after reconnect.
+- Data must not live solely in one container's memory.
 
-Lab JSON/HTTP request ngắn không kiểm chứng các yêu cầu đó; đừng lấy kết quả smoke test làm cam kết zero-downtime WebSocket.
+The short JSON/HTTP lab does not validate these requirements; do not treat smoke test passes as a zero-downtime WebSocket guarantee.
 
-## 15. CI và kiểm thử: xác minh LB không chỉ bằng một request
+## 15. CI and testing: verifying an LB takes more than one request
 
-### 15.1. Những điều nên kiểm tra tự động
+### 15.1. What should be checked automatically
 
-1. `docker compose config --quiet` thành công và image build được.
-2. `docker compose ps -q api` cho thấy **đúng số container mong muốn** ở thời điểm test.
-3. Mỗi replica có healthcheck phù hợp, không có restart loop.
-4. Proxy startup và `nginx -t` thành công.
-5. HTTP qua **điểm vào proxy** trả status/payload đúng.
-6. Truy cập lặp có thể quan sát identity của backend phục vụ; proxy log ghi upstream.
-7. Sau mất một replica, hệ thống vẫn phục vụ ở mức kỳ vọng theo chính sách failure/timeouts.
-8. Không có fixed host port trên API replicas; không publish DB.
-9. Network membership và secret mount đúng.
-10. Cleanup chỉ xóa project/test volume được sở hữu riêng.
+1. `docker compose config --quiet` succeeds and the image builds.
+2. `docker compose ps -q api` shows **the exact desired container count** during the test.
+3. Each replica has a working healthcheck with no restart loop.
+4. Proxy starts and `nginx -t` passes.
+5. HTTP through **the proxy entry point** returns the expected status/payload.
+6. Repeated requests observe serving backend identities; proxy logs record upstreams.
+7. After losing one replica, the system keeps serving within expectations per failure/timeout policies.
+8. No fixed host ports on API replicas; DB is not published.
+9. Network memberships and secret mounts are accurate.
+10. Cleanup removes only the owned project/test resources.
 
-### 15.2. Cách chạy trên project CI riêng
+### 15.2. Running in an isolated CI project
 
-Giả sử runner cung cấp file secret lab/tương đương và tên job duy nhất:
+Assuming the runner provides a lab secret file/equivalent and a unique job name:
 
 ~~~bash
 docker compose -p lb_ci_42 config --quiet
@@ -1209,72 +1209,72 @@ docker compose -p lb_ci_42 --profile test run --rm --no-deps smoke
 docker compose -p lb_ci_42 down
 ~~~
 
-Những lệnh này là **minh họa theo thứ tự**. Pipeline thật phải fail ngay khi một lệnh non-zero, thu `ps/logs/inspect` khi lỗi và chạy cleanup trong khối `finally`/`always`.
+These commands are **illustrative in order**. A real pipeline must fail fast on non-zero exits, collect `ps/logs/inspect` on failure, and run cleanup in a `finally`/`always` block.
 
-Nếu nhiều jobs dùng cùng Docker Engine, chỉ đổi `-p` vẫn không tách host port. File lab có published port 8088 cố định, nên CI song song có thể cần:
+If multiple jobs share a Docker Engine, changing `-p` alone does not isolate host ports. The lab file publishes fixed port 8088, so parallel CI jobs may need to:
 
-- Cấp `LB_PORT` khác cho từng job.
-- Dùng file override CI **không publish host port**, chạy `smoke` nội bộ Docker network.
-- Dùng runner/Engine riêng mỗi job.
+- Assign a distinct `LB_PORT` per job.
+- Use a CI override file **without publishing host ports**, running `smoke` internally on the Docker network.
+- Use dedicated runners/Engines per job.
 
-Một CI test service không cần host port vì nó gọi `http://proxy` trong `edge`.
+A CI test service does not need a host port because it calls `http://proxy` on `edge`.
 
-### 15.3. CI không nên chỉ đo tần suất instance trên 30 request
+### 15.3. CI should not judge fairness solely on 30 requests
 
-Cơ chế DNS/cache, request concurrency, keepalive, trạng thái backend và thuật toán của LB đều ảnh hưởng mẫu phân phối. Một test “30 requests phải chia 10/10/10” rất dễ **flaky** dù LB có hoạt động.
+DNS/caching, request concurrency, keepalive, backend state, and LB algorithms all influence distribution patterns. A test asserting "30 requests must split 10/10/10" is prone to being **flaky** even when the LB works properly.
 
-Phép thử ổn định hơn là:
+More reliable checks are:
 
-- Xác minh có ba replicas thật.
-- Xác minh DNS/resolver/proxy config hỗ trợ cập nhật địa chỉ.
-- Xác minh một luồng request qua proxy đạt status/payload.
-- Quan sát được instance ID/upstream logs theo tải có kiểm soát.
-- Kiểm chứng failure handling với deadline và lỗi được cho phép đã xác định.
-- Chạy load test riêng có độ dài và số mẫu đủ để đánh giá fairness/latency.
+- Verify three actual replicas exist.
+- Verify DNS/resolver/proxy config supports address updates.
+- Verify a request flow through the proxy returns valid status/payloads.
+- Observe instance IDs/upstream logs under controlled load.
+- Test failure handling against defined deadlines and allowed errors.
+- Run separate load tests of sufficient duration and sample size to assess fairness/latency.
 
-### 15.4. Đo đúng chỉ số vận hành
+### 15.4. Measuring the right operational metrics
 
-| Chỉ số | Tại sao quan trọng |
+| Metric | Why it matters |
 | --- | --- |
-| Throughput requests/s | Đo khả năng xử lý hữu ích, không chỉ số replica |
-| Latency p50/p95/p99 | Đo tail latency, tránh kết luận từ thời gian trung bình |
-| 5xx và upstream retries | Phát hiện backend lỗi hoặc proxy retry nhiều |
-| Active connections và queue depth | Tìm nghẽn tại proxy/API/DB |
-| Container CPU/RAM/OOM | Phân biệt bottleneck tài nguyên và lỗi logic |
-| DB connections/locks/query duration | Tìm bottleneck chung khi tăng API |
-| Service replica count theo thời gian | Phát hiện mất replica, recreate và scale ngoài ý muốn |
-| Readiness/health transitions | Phát hiện backend không sẵn sàng |
-| Deployment/recreate timeline | Liên hệ lỗi với thay image, config và stop |
+| Throughput (requests/s) | Measures useful processing capacity, not just replica count |
+| Latency p50/p95/p99 | Captures tail latency; avoids judging by averages alone |
+| 5xx and upstream retries | Detects failing backends or excessive proxy retries |
+| Active connections and queue depth | Pinpoints saturation at proxy, API, or DB |
+| Container CPU/RAM/OOM | Separates resource bottlenecks from logic bugs |
+| DB connections/locks/query duration | Identifies shared bottlenecks when scaling the API |
+| Service replica count over time | Detects lost replicas, recreates, and unintended scaling |
+| Readiness/health transitions | Flags unready backends |
+| Deployment/recreate timeline | Correlates errors with image, config, and stop events |
 
-Không chạy benchmark tải cao trên hạ tầng chia sẻ hoặc DB chứa dữ liệu thật nếu chưa có mức tải an toàn và quyền phù hợp.
+Do not run heavy load benchmarks on shared infrastructure or DBs containing real data without safe load limits and authorization.
 
-## 16. Troubleshooting: vì sao scale rồi vẫn lỗi?
+## 16. Troubleshooting: why does it still fail after scaling?
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng/hướng xử lý |
+| Symptom | Possible cause | Evidence/remediation |
 | --- | --- | --- |
-| `--scale api=3` báo lỗi | Có `container_name` hoặc xung đột cấu hình replica | Bỏ container_name, xem `docker compose config` |
-| Chỉ một API replica chạy | Scale command không dùng đúng project, image crash hoặc resource thiếu | `ps -a api`, logs, ExitCode/health |
-| Port already allocated | API replicas cùng publish host port cố định | Chỉ proxy publish host port |
-| Host gọi API trực tiếp `:8000` không được | API chỉ có container port, không có `ports` | Gọi qua proxy `:8088` hoặc client trong network |
-| Proxy trả 502 sau scale | Nginx upstream chưa thấy IP mới, backend chưa ready, stale DNS | `nginx -t`, logs, DNS/resolver, readiness |
-| Proxy luôn trả cùng instance | Nginx chỉ resolve một IP hoặc pool/requests chưa phân phối | `nslookup api`, Nginx config/logs, kiểm tra mẫu |
-| API `unhealthy` nhưng vẫn nhận traffic | LB không đọc Docker health state, passive failure detection khác | Health logs, upstream status, thiết kế active checks nếu cần |
-| Một replica stop nhưng request đôi lúc 502 | DNS convergence, connection reset, thiếu retry/timeout/draining | Timeline Nginx logs và container states |
-| Nginx `nginx -t` báo unknown parameter `resolve` | Phiên bản/edition Nginx không hỗ trợ upstream dynamic resolve | Dùng image đủ mới hoặc đổi cơ chế discovery |
-| Nginx khỏe nhưng toàn bộ API mất | `/healthz` chỉ kiểm proxy process | Kiểm tra `/ready` qua proxy và upstream logs |
-| API trả 503 khi DB dừng | API readiness phụ thuộc DB TCP | DB logs, `pg_isready`, connection handling |
-| Tăng API mà throughput không tăng | DB, proxy, host CPU/network hoặc upstream là bottleneck | Metrics end-to-end, load test có kiểm soát |
-| PostgreSQL báo too many connections | Mỗi replica mở thêm connection pools | Giới hạn pool/concurrency, DB capacity |
-| User session “mất” sau request | Session lưu RAM từng replica | Shared session store/token phù hợp |
-| POST bị xử lý trùng sau retry | Side effect không idempotent | Idempotency key/transaction/điều kiện retry |
-| Đổi image làm một số replica trả payload khác | Rolling/recreate không đồng bộ hoặc image tag mutability | Image digests, deployment version headers |
-| API replica CPU cao nhưng DB idle | App logic hoặc uneven load/sticky routing | Per-replica metrics, queue, algorithm |
-| Stop một replica làm mất tất cả traffic | Đã dừng cả service hoặc proxy chỉ biết một backend | Kiểm tra command `stop` và upstream membership |
-| DB "trống" sau đổi project | Named volume đổi tên theo project | `docker volume ls/inspect`, `.Mounts` |
-| CI jobs đụng cổng 8088 | `-p` không cô lập host port | Dynamic `LB_PORT`, no-publish CI override |
-| Nguy cơ lộ IP upstream ra client | `X-Upstream-Addr` bật ở public ingress | Chỉ dùng trong lab, bỏ ở production |
+| `--scale api=3` errors | `container_name` present or replica config conflict | Remove `container_name`; inspect `docker compose config` |
+| Only one API replica running | Scale command targeted wrong project, image crashes, or resource shortage | `ps -a api`, logs, `ExitCode`/health |
+| Port already allocated | API replicas publish the same fixed host port | Publish host port only on the proxy |
+| Host cannot reach API directly on `:8000` | API only has a container port, no `ports` | Call through proxy `:8088` or an in-network client |
+| Proxy returns 502 after scaling | Nginx upstream hasn't seen new IPs, backend unready, stale DNS | `nginx -t`, logs, DNS/resolver, readiness |
+| Proxy always returns the same instance | Nginx resolved only one IP or pool/requests aren't spreading | `nslookup api`, Nginx config/logs, inspect samples |
+| API `unhealthy` yet still receives traffic | LB doesn't read Docker health state; passive failure detection differs | Health logs, upstream status, add active checks if needed |
+| Stopping one replica causes occasional 502s | DNS convergence, connection resets, missing retries/timeouts/draining | Timeline of Nginx logs and container states |
+| Nginx `nginx -t` reports unknown parameter `resolve` | Nginx version/edition does not support dynamic upstream `resolve` | Use a sufficiently recent image or change discovery mechanism |
+| Nginx is healthy while all APIs are down | `/healthz` only checks the proxy process | Check `/ready` through the proxy and upstream logs |
+| API returns 503 when DB stops | API readiness depends on DB TCP | DB logs, `pg_isready`, connection handling |
+| Scaling API does not increase throughput | DB, proxy, host CPU/network, or upstream is the bottleneck | End-to-end metrics, controlled load test |
+| PostgreSQL reports too many connections | Each replica opens additional connection pools | Limit pool/concurrency, check DB capacity |
+| User sessions "disappear" between requests | Sessions stored in per-replica RAM | Shared session store or suitable tokens |
+| POST processed twice after retry | Non-idempotent side effects | Idempotency keys/transactions/retry conditions |
+| Image change makes some replicas return different payloads | Out-of-sync rolling/recreate or mutable image tags | Image digests, deployment version headers |
+| API replica CPU high while DB is idle | App logic or uneven load/sticky routing | Per-replica metrics, queues, algorithm |
+| Stopping one replica drops all traffic | Stopped the entire service or proxy knew only one backend | Check `stop` command and upstream membership |
+| DB looks "empty" after changing project name | Named volume renamed per project | `docker volume ls/inspect`, `.Mounts` |
+| CI jobs collide on port 8088 | `-p` does not isolate host ports | Dynamic `LB_PORT`, no-publish CI override |
+| Risk of exposing upstream IPs to clients | `X-Upstream-Addr` enabled on public ingress | Lab use only; remove in production |
 
-### 16.1. Lộ trình điều tra theo bằng chứng
+### 16.1. Evidence-based investigation path
 
 ~~~text
 1. docker context show / docker compose config
@@ -1283,27 +1283,27 @@ Không chạy benchmark tải cao trên hạ tầng chia sẻ hoặc DB chứa d
 2. docker compose ps -a api proxy db
                          │
                          ▼
-3. Xác minh số replica, ExitCode, health state
+3. Verify replica count, ExitCode, health state
                          │
                          ▼
 4. docker network inspect / Docker DNS "api"
                          │
                          ▼
-5. Nginx -t, upstream logs và request qua proxy
+5. nginx -t, upstream logs, and requests via proxy
                          │
                          ▼
-6. Phân biệt lỗi kết nối, timeout, HTTP status, auth
+6. Distinguish connection errors, timeouts, HTTP statuses, auth
                          │
                          ▼
-7. Đo CPU/RAM, DB pool và request latency
+7. Measure CPU/RAM, DB pools, and request latency
                          │
                          ▼
-8. Sửa root cause, xác minh scale/failure/recovery
+8. Fix root cause; verify scale/failure/recovery
 ~~~
 
-Không chỉ tăng `proxy_next_upstream_tries`, `healthcheck.retries` hay số API replicas khi chưa biết lỗi thuộc tầng nào. Các retry chồng nhau có thể tạo thêm tải khi hệ thống đã quá tải.
+Do not blindly increase `proxy_next_upstream_tries`, `healthcheck.retries`, or API replica counts before knowing which layer failed. Overlapping retries can add even more load to an already overloaded system.
 
-### 16.2. Lệnh inspect khi cần
+### 16.2. Inspect commands when needed
 
 ~~~bash
 docker compose ps -q api
@@ -1312,7 +1312,7 @@ docker network ls --filter "label=com.docker.compose.project=compose_lb_lab"
 docker volume ls --filter "label=com.docker.compose.project=compose_lb_lab"
 ~~~
 
-Sau khi lấy ID container từ output:
+After obtaining a container ID from the output:
 
 ~~~bash
 docker container inspect API_CONTAINER_ID --format '{{json .State.Health}}'
@@ -1320,105 +1320,105 @@ docker container inspect API_CONTAINER_ID --format 'exit={{.State.ExitCode}} oom
 docker container inspect API_CONTAINER_ID --format '{{json .NetworkSettings.Networks}}'
 ~~~
 
-Nếu nhiều replica API, inspect **từng ID**. Một instance healthy không chứng minh ba instance đều ready. Khi container bị recreate, ID mới có thể có `RestartCount=0`; đó không phải lịch sử toàn bộ các lần deploy.
+With multiple API replicas, inspect **each ID individually**. One healthy instance does not prove all three are ready. When a container is recreated, the new ID may show `RestartCount=0`; that is not the full deployment history.
 
-## 17. Khi nào Compose + Nginx đủ, khi nào cần nền tảng khác?
+## 17. When is Compose + Nginx enough, and when do you need another platform?
 
-| Tình huống | Giải pháp có thể phù hợp | Lý do |
+| Scenario | Suitable solution | Reason |
 | --- | --- | --- |
-| Dev/test trên một máy | Compose + một proxy và `--scale` | Đơn giản, quan sát được request routing |
-| Demo phân phối HTTP và failover cơ bản | Compose + Nginx DNS upstream | Học discovery, health limitations, retries |
-| Dịch vụ nhỏ có một host được quản trị | Compose + LB/proxy và monitoring | Có thể phù hợp nếu chấp nhận giới hạn host/HA và có runbook |
-| Nhiều host, rolling update, self-healing | Orchestrator có scheduling/health/reconciliation | Compose local một mình không đáp ứng tất cả |
-| Cần ingress HA, TLS/edge WAF/traffic policy | Load balancer/ingress được quản trị hoặc triển khai HA | Tránh một proxy là single point of failure |
-| Cần autoscaling theo metric | Controller/platform có autoscaling policy | `--scale` thủ công không đo CPU/latency để tự quyết định |
-| Database HA/replication | Công cụ PostgreSQL/DB chuyên dụng | API scale không tạo DB replication |
-| Stateful jobs dài, message processing | Worker/queue architecture, idempotency, drain | Không thể dựa vào HTTP LB để bảo đảm job semantics |
+| Dev/test on a single machine | Compose + one proxy and `--scale` | Simple, request routing is observable |
+| Demo of basic HTTP distribution and failover | Compose + Nginx DNS upstream | Teaches discovery, health limits, retries |
+| Small service on a single managed host | Compose + LB/proxy and monitoring | Viable if single-host/HA limits are accepted and runbooks exist |
+| Multi-host, rolling updates, self-healing | Orchestrator with scheduling/health/reconciliation | Local Compose alone does not cover all of these |
+| Need ingress HA, TLS/edge WAF/traffic policy | Managed or HA-deployed load balancer/ingress | Avoids a single proxy becoming a single point of failure |
+| Need metric-driven autoscaling | Controller/platform with autoscaling policies | Manual `--scale` does not measure CPU/latency to decide automatically |
+| Database HA/replication | Dedicated PostgreSQL/DB tooling | API scaling does not create DB replication |
+| Long-running stateful jobs, message processing | Worker/queue architecture, idempotency, draining | Cannot rely on an HTTP LB to guarantee job semantics |
 
-### 17.1. Chọn theo yêu cầu, không theo độ nổi tiếng của công cụ
+### 17.1. Choose based on requirements, not tool popularity
 
-Một team chỉ cần chạy kiểm thử tích hợp trong CI có thể không cần Kubernetes. Ngược lại một dịch vụ có yêu cầu phục vụ liên tục đa vùng/đa host khó đáp ứng bằng một `compose.yaml` và một proxy trên cùng máy.
+A team only running integration tests in CI may not need Kubernetes. Conversely, a service requiring continuous multi-zone/multi-host availability is hard to satisfy with one `compose.yaml` and one proxy on the same machine.
 
-Nên quyết định dựa trên SLO, recovery time, ngân sách vận hành, lưu lượng, yêu cầu bảo mật và năng lực đội ngũ.
+Decide based on SLOs, recovery time, operational budget, traffic, security requirements, and team capability.
 
-### 17.2. Đừng nhầm hình thức cấu hình với năng lực runtime
+### 17.2. Do not confuse configuration syntax with runtime capability
 
-Một YAML có `services`, `deploy`, `healthcheck`, `scale` hoặc `networks` là **mô tả mong muốn**, không tự xác nhận platform sẽ thực thi mọi cơ chế như active health routing, autoscaler, rollout orchestration và HA. Luôn thử trên đúng Engine/orchestrator/Compose version được dùng.
+A YAML file with `services`, `deploy`, `healthcheck`, `scale`, or `networks` is a **desired-state description**; it does not confirm the platform enforces active health routing, autoscaling, rollout orchestration, or HA. Always test on the exact Engine/orchestrator/Compose version in use.
 
-## 18. Checklist trước khi gọi một stack là "có cân bằng tải"
+## 18. Checklist before calling a stack "load-balanced"
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Service nào được scale? | `api` stateless, đúng số replica |
-| Đã bỏ `container_name` cố định? | Có |
-| API có host port cố định không? | Không, chỉ container port |
-| Điểm vào HTTP ổn định ở đâu? | `proxy` publish host port phù hợp |
-| Proxy dùng upstream pool thật? | `nginx -t`, `upstream api_pool` |
-| DNS có được cập nhật khi IP đổi? | `resolve`/resolver và test recreate |
-| Các replicas có cùng network với proxy? | `app_net` membership |
-| API kết nối data tier thế nào? | `data_net`, `db:5432` |
-| DB có bị scale nhầm? | Chỉ một PostgreSQL writer trên volume |
-| Docker health và LB health có bị nhầm? | Phân biệt readiness và passive LB failures |
-| Nginx health endpoint có quá nông? | Có thêm end-to-end `/ready` test |
-| Retry có giới hạn thời gian/số lần? | Timeout và chính sách idempotency |
-| Session có bị giữ riêng trong RAM? | Không, hoặc có thiết kế shared state/sticky rõ |
-| Có graceful drain khi giảm replica? | Signal handler, stop grace, traffic draining plan |
-| Mất một replica có còn phục vụ? | Fault-injection test với logs/metrics |
-| Mất proxy/host thì sao? | Có SLO/HA plan tương ứng |
-| Đã đo bottleneck end-to-end? | p95/p99, 5xx, DB connections, CPU/RAM |
-| Resource limits có hợp lý? | Được đo, không OOM/throttling bất ngờ |
-| Secrets có cấp quyền tối thiểu? | DB password không phát tán vào proxy/test |
-| Data PostgreSQL có bền vững? | Volume đúng path, backup/restore riêng |
-| CI có project riêng và host port không xung đột? | `-p` + dynamic/no published port |
-| Có artifact chẩn đoán khi lỗi? | `ps`, logs, health, upstream metrics |
-| Có hiểu ranh giới Compose local? | Không hứa autoscaling hay HA đa host nếu chưa triển khai |
+| Which service is scaled? | Stateless `api`, exact replica count |
+| Was fixed `container_name` removed? | Yes |
+| Does `api` have any fixed host port? | No, container port only |
+| Where is the stable HTTP entry point? | `proxy` publishes the appropriate host port |
+| Does the proxy use a real upstream pool? | `nginx -t`, `upstream api_pool` |
+| Is DNS updated when IPs change? | `resolve`/resolver and recreate tests |
+| Do replicas share a network with the proxy? | `app_net` membership |
+| How does the API reach the data tier? | `data_net`, `db:5432` |
+| Was the DB scaled by mistake? | Only one PostgreSQL writer on the volume |
+| Are Docker health and LB health separated? | Distinction between readiness and passive LB failures |
+| Is the Nginx health endpoint too shallow? | Includes end-to-end `/ready` tests |
+| Are retries bounded in time/attempts? | Timeouts and idempotency policies |
+| Are sessions kept in per-replica RAM? | No, or explicit shared state/stickiness design |
+| Is there graceful draining on scale-down? | Signal handler, stop grace, traffic draining plan |
+| Does losing one replica keep serving? | Fault-injection test with logs/metrics |
+| What if the proxy/host fails? | Corresponding SLO/HA plan |
+| Were end-to-end bottlenecks measured? | p95/p99, 5xx, DB connections, CPU/RAM |
+| Are resource limits sensible? | Measured, no unexpected OOM/throttling |
+| Are secrets scoped to least privilege? | DB password not leaked to proxy/tests |
+| Is PostgreSQL data persistent? | Volume at correct path, separate backup/restore |
+| Is CI isolated by project with no port clashes? | `-p` + dynamic/unpublished ports |
+| Are diagnostic artifacts collected on failure? | `ps`, logs, health, upstream metrics |
+| Are local Compose boundaries understood? | No promises of autoscaling or multi-host HA unless implemented |
 
-## 19. Câu hỏi tự kiểm tra và bài tập thực hành
+## 19. Self-check questions and hands-on exercises
 
-**Bài 1 — Phân biệt ba cơ chế.** Giải thích sự khác nhau giữa `--scale api=3`, Docker DNS service name `api` và Nginx upstream. Cơ chế nào là điểm quyết định backend cho mỗi HTTP request trong lab?
+**Exercise 1 — Distinguish three mechanisms.** Explain the difference between `--scale api=3`, Docker DNS service name `api`, and Nginx upstream. Which mechanism decides the backend for each HTTP request in the lab?
 
-**Bài 2 — Trùng host port.** Vì sao khai báo `ports: ["127.0.0.1:8000:8000"]` trực tiếp trên API gây lỗi khi scale ba replicas trên cùng host? Đề xuất một điểm vào ổn định.
+**Exercise 2 — Host port collision.** Why does declaring `ports: ["127.0.0.1:8000:8000"]` directly on the API fail when scaling to three replicas on one host? Propose a stable entry point.
 
-**Bài 3 — `container_name`.** Một service có `container_name: api-prod` và `--scale api=4`. Vấn đề là gì? Compose cần quản lý tên container theo cách nào?
+**Exercise 3 — `container_name`.** A service has `container_name: api-prod` and `--scale api=4`. What is the problem? How should Compose manage container names instead?
 
-**Bài 4 — DNS không đồng nghĩa LB.** Giả sử Docker DNS trả ba A records. Vì sao một HTTP client có thể vẫn gửi hầu hết request tới một replica? Kể ít nhất ba yếu tố ngoài DNS ảnh hưởng phân phối.
+**Exercise 4 — DNS does not equal LB.** Suppose Docker DNS returns three A records. Why might an HTTP client still send most requests to one replica? Name at least three non-DNS factors affecting distribution.
 
-**Bài 5 — Nginx dynamic discovery.** Nêu vai trò của `zone`, `resolver 127.0.0.11` và `server api:8000 resolve`. Vì sao phải chạy `nginx -t` và kiểm tra Nginx version?
+**Exercise 5 — Nginx dynamic discovery.** State the roles of `zone`, `resolver 127.0.0.11`, and `server api:8000 resolve`. Why must you run `nginx -t` and check the Nginx version?
 
-**Bài 6 — Healthcheck hai tầng.** API container bị `unhealthy` nhưng vẫn chạy. Nginx có tự đọc `State.Health.Status` để bỏ upstream không? Phân biệt active/passive LB checks.
+**Exercise 6 — Two-tier healthchecks.** An API container becomes `unhealthy` while still running. Does Nginx automatically read `State.Health.Status` to remove the upstream? Distinguish active vs. passive LB checks.
 
-**Bài 7 — Lab ban đầu.** Tạo file ở mục 7, chạy `up -d --scale api=3 --wait`. Ghi lại ba container IDs, network membership và published host port duy nhất.
+**Exercise 7 — Initial lab.** Create the files from Section 7 and run `up -d --scale api=3 --wait`. Record the three container IDs, network memberships, and the single published host port.
 
-**Bài 8 — Quan sát phân phối.** Gọi proxy 24–30 lần, ghi các `instance` khác nhau và xem Nginx upstream logs. Vì sao không đòi phân phối chính xác 10/10/10 trong test ngắn?
+**Exercise 8 — Observe distribution.** Call the proxy 24–30 times, record distinct `instance` values, and inspect Nginx upstream logs. Why should short tests not demand an exact 10/10/10 split?
 
-**Bài 9 — Smoke job.** Chạy `docker compose --profile test run --rm --no-deps smoke`. Vì sao test cần xác minh HTTP status/payload và trả exit code chứ không chỉ in “ready”?
+**Exercise 9 — Smoke job.** Run `docker compose --profile test run --rm --no-deps smoke`. Why must the test verify HTTP status/payloads and return an exit code rather than just printing "ready"?
 
-**Bài 10 — Tăng/giảm scale.** Scale lên bốn, giảm xuống hai, rồi khôi phục ba replicas. Quan sát quá trình Nginx cập nhật pool và giải thích vì sao request vừa tới backend bị dừng có thể thất bại.
+**Exercise 10 — Scale up/down.** Scale to four, down to two, and restore three replicas. Watch Nginx update its pool and explain why a request arriving right as a backend stops may fail.
 
-**Bài 11 — Dừng một replica.** Vì sao `docker compose stop api` khác `docker stop <API_CONTAINER_ID>`? Trong lab mất một replica, lệnh nào cho phép kiểm tra failover mà không dừng cả service?
+**Exercise 11 — Stop one replica.** How does `docker compose stop api` differ from `docker stop <API_CONTAINER_ID>`? In the single-replica-loss lab, which command tests failover without stopping the entire service?
 
-**Bài 12 — Single point of failure.** Nếu cả ba API replicas healthy nhưng Nginx proxy chết, client ở host có còn truy cập qua `127.0.0.1:8088` được không? Muốn HA, cần xem xét thêm thành phần nào?
+**Exercise 12 — Single point of failure.** If all three API replicas are healthy while the Nginx proxy dies, can host clients still connect via `127.0.0.1:8088`? What additional components are needed for HA?
 
-**Bài 13 — Session.** Một ứng dụng lưu giỏ hàng trong biến RAM của API container. Điều gì xảy ra khi request tiếp theo được gửi sang replica khác? Đề xuất shared state hoặc chiến lược session đúng.
+**Exercise 13 — Sessions.** An app keeps shopping carts in an API container's RAM variable. What happens when the next request is routed to a different replica? Propose a shared state or proper session strategy.
 
-**Bài 14 — Retry POST.** API A có thể đã commit order nhưng connection bị reset. Tại sao proxy retry sang API B có nguy cơ trùng dữ liệu? Thiết kế idempotency key như thế nào?
+**Exercise 14 — Retrying POST.** API A may have committed an order before the connection reset. Why does a proxy retry to API B risk duplicate data? How would you design an idempotency key?
 
-**Bài 15 — PostgreSQL.** Vì sao không được scale service `db` dùng chung `pg_data:/var/lib/postgresql/data` thành ba replica? Phân biệt HTTP replica với database replication.
+**Exercise 15 — PostgreSQL.** Why must you not scale `db` sharing `pg_data:/var/lib/postgresql/data` to three replicas? Distinguish HTTP replicas from database replication.
 
-**Bài 16 — Resource budget.** Mỗi API replica có một connection pool 15 kết nối. Nếu scale hai lên bốn replicas, ngân sách kết nối tối đa thay đổi như thế nào? Cần theo dõi gì ở PostgreSQL?
+**Exercise 16 — Resource budget.** Each API replica has a 15-connection pool. If scaling from two to four replicas, how does the max connection budget change? What should be monitored on PostgreSQL?
 
-**Bài 17 — Network separation.** Vì sao proxy chỉ cần `edge` và `app_net`, còn API cần `app_net` và `data_net`? Tại sao `internal: true` không thay auth/firewall?
+**Exercise 17 — Network separation.** Why does the proxy only need `edge` and `app_net`, while the API needs `app_net` and `data_net`? Why does `internal: true` not replace auth/firewalls?
 
-**Bài 18 — Graceful drain.** Khi scale down một API replica đang xử lý request dài, `stop_grace_period` có đủ bảo đảm zero downtime không? Cần application signal handler và traffic draining thế nào?
+**Exercise 18 — Graceful drain.** When scaling down an API replica handling a long request, is `stop_grace_period` enough to guarantee zero downtime? What application signal handlers and traffic draining are needed?
 
-**Bài 19 — CI parallelism.** Hai jobs có `-p` khác nhau nhưng cùng publish `127.0.0.1:8088` trên một Engine. Vì sao vẫn conflict? Hãy thiết kế test trong network không cần host port.
+**Exercise 19 — CI parallelism.** Two jobs have different `-p` names yet both publish `127.0.0.1:8088` on one Engine. Why do they still conflict? Design an in-network test needing no host port.
 
-**Bài 20 — Chẩn đoán.** Sau khi scale lên ba, bạn chỉ thấy một instance trả lời và Nginx đôi lúc 502. Lập chuỗi kiểm tra từ `config`, replica count, `nginx -t`, DNS, Nginx logs, health, network tới upstream retries. Chỉ ra rõ trước khi tăng số lần retry cần biết điều gì.
+**Exercise 20 — Diagnostics.** After scaling to three, you see only one instance responding and Nginx occasionally returning 502. Lay out an investigation sequence from `config`, replica count, `nginx -t`, DNS, Nginx logs, health, and networks to upstream retries. State clearly what you must know before increasing retry counts.
 
-**Bài 21 — Quyết định kiến trúc.** So sánh yêu cầu của một stack CI chạy trên một laptop với một dịch vụ Internet có SLO cao, multi-host failover và autoscaling. Phần nào Compose + proxy có thể làm, phần nào phải có kiến trúc/nền tảng bổ sung?
+**Exercise 21 — Architectural decision.** Compare the requirements of a CI stack on one laptop against an Internet service with high SLOs, multi-host failover, and autoscaling. What can Compose + proxy handle, and what requires additional architecture/platforms?
 
-**Tiêu chí hoàn thành:** Bạn tạo được nhiều API replicas **không trùng host port**, thiết kế một Nginx gateway có upstream và DNS refresh, quan sát instance ID qua request, thử dừng/khôi phục một replica, biết giới hạn của healthcheck/retry/Compose local và đánh giá tài nguyên/DB/session trước khi scale.
+**Completion criteria:** You can spin up multiple API replicas **without host port conflicts**, design an Nginx gateway with an upstream and DNS refresh, observe instance IDs across requests, stop/restore a single replica, understand the limits of healthchecks/retries/local Compose, and evaluate resources/DB/sessions before scaling.
 
-## Kết luận
+## Conclusion
 
-**Tăng số container bằng Docker Compose không đồng nghĩa đã có hệ thống cân bằng tải.** `--scale` tạo replicas; Docker DNS hỗ trợ khám phá service endpoints; một reverse proxy như Nginx mới là nơi chủ động định tuyến HTTP theo upstream pool và chính sách timeout/retry đã cấu hình. Để hệ thống đáng tin cậy cần quan sát DNS updates, readiness, passive/active health checks, graceful draining và hành vi khi replica biến mất. API nên được thiết kế stateless, tránh published port cố định, không dùng `container_name` khi scale và phải tính tổng tài nguyên/DB connection pools; PostgreSQL có state cần volume, secret, backup và cơ chế HA riêng. Với dev/test và CI, Compose + một điểm vào proxy là mô hình học tập và kiểm thử hiệu quả, nhưng **không tự cung cấp autoscaling, zero-downtime rollout, multi-host failover hoặc HA cho chính proxy**. Hãy dùng bằng chứng từ container IDs, upstream logs, HTTP response, health và metrics để xác định giải pháp có thật sự đáp ứng tải và mức độ sẵn sàng mong muốn.
+**Increasing container counts with Docker Compose does not automatically give you a load-balanced system.** `--scale` creates replicas; Docker DNS supports discovering service endpoints; a reverse proxy like Nginx is what actively routes HTTP across an upstream pool under configured timeout and retry policies. Reliable operation requires observing DNS updates, readiness, passive/active health checks, graceful draining, and behavior when replicas vanish. APIs should be stateless, avoid fixed published ports, omit `container_name` when scaling, and account for total resources and DB connection pools; stateful PostgreSQL needs its own volumes, secrets, backups, and HA mechanisms. For dev/test and CI, Compose + a proxy entry point is an effective learning and testing model, but **it does not automatically provide autoscaling, zero-downtime rollouts, multi-host failover, or HA for the proxy itself**. Rely on evidence from container IDs, upstream logs, HTTP responses, health, and metrics to confirm whether a solution truly meets target load and availability requirements.

@@ -1,59 +1,59 @@
-# Phân biệt cụm nhiều vùng sẵn sàng với hệ thống triển khai qua nhiều cụm
+# Distinguishing a Multi-AZ Cluster from a Multi-Cluster Deployment
 
-Một ứng dụng có sáu Pod chạy trên ba Availability Zone (AZ) có thể tiếp tục phục vụ khi một zone gặp sự cố. Tuy nhiên, nếu **toàn bộ control plane của cluster** hoặc cả **region** gặp vấn đề, việc phân tán Pod theo zone chưa chắc giúp hệ thống tiếp tục triển khai, điều phối và phục hồi. Ở chiều ngược lại, chạy ứng dụng trên hai cluster chưa tự động tạo ra khả năng chuyển vùng: cả hai cluster có thể cùng phụ thuộc vào một database, một bộ DNS, cùng cấu hình sai hoặc thậm chí cùng một vùng hạ tầng.
+An application running six Pods across three Availability Zones (AZs) can keep serving when one zone fails. However, if the **entire cluster control plane** or the whole **region** runs into trouble, spreading Pods across zones may not let the system continue deploying, orchestrating, and recovering. Conversely, running an application across two clusters does not automatically achieve regional failover: both clusters could still share one database, one DNS setup, the same misconfiguration, or even the same infrastructure zone.
 
-Trong chương **Khả dụng và gián đoạn** của module Kubernetes, ta sẽ phân biệt rõ hai mô hình:
+In the **Availability and Disruptions** chapter of the Kubernetes module, we clearly distinguish two models:
 
-- **Một cluster trải trên nhiều vùng sẵn sàng (multi-AZ cluster):** một miền quản lý Kubernetes, với Node/workload được phân bố qua các AZ; control plane và lưu trữ của nó phải được thiết kế tương ứng.
-- **Một ứng dụng được triển khai trên nhiều cluster (multi-cluster deployment):** hai hay nhiều miền quản lý Kubernetes độc lập, có thể nằm cùng một region, khác AZ hoặc khác region; cần cơ chế riêng để triển khai, định tuyến và quản lý dữ liệu giữa các cluster.
+- **One cluster spanning multiple availability zones (multi-AZ cluster):** a single Kubernetes management domain with Nodes and workloads spread across AZs; its control plane and storage must be designed accordingly.
+- **One application deployed across multiple clusters (multi-cluster deployment):** two or more independent Kubernetes management domains—potentially in the same region, different AZs, or different regions—requiring dedicated mechanisms for deployment, routing, and cross-cluster data management.
 
-Mục tiêu không phải chọn mô hình có tên gọi “cao cấp” hơn, mà xác định **loại sự cố cần chịu đựng, mức độ gián đoạn chấp nhận được, mục tiêu RTO/RPO, các thành phần phụ thuộc và chi phí vận hành**. Các ví dụ liên hệ đến Pod, Deployment, Service, scheduling, lưu trữ, RBAC, autoscaling và cách Kubernetes duy trì trạng thái mong muốn.
+The goal is not picking whichever model sounds "more advanced," but identifying **which failures must be tolerated, acceptable disruption levels, RTO/RPO targets, dependencies, and operational cost**. Examples connect to Pods, Deployments, Services, scheduling, storage, RBAC, autoscaling, and how Kubernetes maintains desired state.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **AZ, region, Node pool, cluster, control plane và workload** theo phạm vi lỗi.
-2. Giải thích khả năng chịu lỗi của một cluster trải nhiều zone, kể cả giới hạn của control plane, etcd, storage và năng lực Node.
-3. Mô tả multi-cluster **active-passive** và **active-active**, cùng yêu cầu về traffic steering, dữ liệu và cơ chế failover.
-4. Chọn `topologySpreadConstraints`, anti-affinity, PodDisruptionBudget và cấu hình storage phù hợp cho workload chạy multi-AZ.
-5. Đọc đúng triệu chứng khi một zone, cluster, region hoặc dịch vụ dùng chung gặp lỗi; không đánh đồng số replica với khả năng phục vụ.
-6. Lập runbook diễn tập chuyển vùng/cluster có kiểm chứng, nêu được RTO, RPO, giới hạn và đường hoàn tác.
+1. Distinguish **AZs, regions, Node pools, clusters, control planes, and workloads** by failure scope.
+2. Explain the fault tolerance of a multi-zone cluster, including limits of the control plane, etcd, storage, and Node capacity.
+3. Describe **active-passive** and **active-active** multi-cluster patterns alongside traffic steering, data, and failover requirements.
+4. Select appropriate `topologySpreadConstraints`, anti-affinity, PodDisruptionBudgets, and storage settings for multi-AZ workloads.
+5. Read symptoms accurately when a zone, cluster, region, or shared service fails without equating replica count to serving capability.
+6. Draft a verifiable cross-zone/cluster failover drill runbook stating RTO, RPO, constraints, and rollback paths.
 
-## 2. Trước hết: AZ, region và cluster là ba khái niệm khác nhau
+## 2. First: AZ, Region, and Cluster Are Three Distinct Concepts
 
-| Khái niệm | Phạm vi | Điều cần hiểu |
+| Concept | Scope | Key Understanding |
 |---|---|---|
-| **Node** | Máy ảo hoặc máy vật lý chạy kubelet, Pod và container runtime | Hỏng Node có thể làm mất các Pod trên Node đó |
-| **Availability Zone (AZ)** | Miền hạ tầng tương đối độc lập trong một region, thường có nguồn điện/mạng/cụm cơ sở vật chất riêng | Các AZ giảm rủi ro lỗi hạ tầng cục bộ nhưng vẫn có những phụ thuộc cấp region |
-| **Region** | Khu vực địa lý của hạ tầng đám mây | Một sự cố cấp region có thể ảnh hưởng đồng thời nhiều AZ |
-| **Kubernetes cluster** | Miền quản lý có API Server, điều phối, chính sách, đối tượng và vòng đời riêng | Một cluster có thể trải qua nhiều AZ, nhưng không vì thế trở thành nhiều cluster |
-| **Control plane** | API Server, scheduler, controller manager và storage/trạng thái quản trị tương ứng | Quyết định khả năng tiếp nhận thay đổi và reconcile trạng thái mong muốn |
-| **Workload** | Deployment, StatefulSet, DaemonSet, Job, Service và các đối tượng phục vụ ứng dụng | Nhiều replica chưa chắc phân tán đúng failure domain hoặc truy cập được dữ liệu |
+| **Node** | Virtual or physical machine running kubelet, Pods, and container runtime | Node failure can wipe out Pods running on that Node |
+| **Availability Zone (AZ)** | Relatively independent infrastructure fault domain within a region, typically with separate power/network/facilities | AZs reduce local infrastructure risks yet still share region-level dependencies |
+| **Region** | Geographic area of cloud infrastructure | A region-level incident can impact multiple AZs simultaneously |
+| **Kubernetes cluster** | Management domain with its own API Server, orchestration, policies, objects, and lifecycle | A cluster can span multiple AZs without becoming multiple clusters |
+| **Control plane** | API Server, scheduler, controller manager, and underlying state store | Governs ability to accept changes and reconcile desired state |
+| **Workload** | Deployment, StatefulSet, DaemonSet, Job, Service, and application objects | Multiple replicas do not guarantee proper failure-domain spread or data access |
 
-Một Kubernetes cluster bình thường có **một miền API và các tài nguyên quản lý thống nhất**. Các Node có thể mang nhãn `topology.kubernetes.io/zone` khác nhau, nhưng mọi Pod vẫn chịu sự điều phối của cùng tập controller/scheduler và cùng namespace tài nguyên thuộc cluster đó.
+A standard Kubernetes cluster has **one unified API domain and set of managed resources**. Nodes may carry different `topology.kubernetes.io/zone` labels, yet all Pods remain governed by the same controllers, scheduler, and cluster resource namespaces.
 
-Nhãn zone là tín hiệu để scheduler áp dụng ràng buộc. **Chỉ gắn nhãn zone hoặc tạo Node ở nhiều AZ chưa chứng minh cluster chịu lỗi AZ.** Cần kiểm tra control plane có sẵn sàng cao, Node pool có đủ năng lực dự phòng, ứng dụng thực sự được phân bố, load balancer có đường vào các AZ và dữ liệu có thể được phục vụ ở zone còn sống.
+Zone labels are signals for the scheduler to evaluate constraints. **Simply attaching zone labels or creating Nodes across AZs does not prove a cluster tolerates AZ loss.** Verify that the control plane is highly available, Node pools have spare capacity, applications are genuinely distributed, load balancers reach surviving AZs, and data remains accessible in surviving zones.
 
-Ở **managed Kubernetes**, cấu trúc control plane và etcd phụ thuộc nhà cung cấp và loại cluster; không thể suy ra mức HA của control plane chỉ từ danh sách zone của worker Node. Với **self-managed Kubernetes**, nhóm vận hành phải tự thiết kế số lượng control-plane/etcd member, placement, quorum, certificate và đường mạng. Ví dụ một cụm etcd có ba voting member trải ba zone thường chịu được việc mất một member/zone nếu hai member còn lại vẫn liên lạc được; đặt ba worker zone nhưng toàn bộ etcd ở một máy thì không có bảo đảm tương ứng.
+In **managed Kubernetes**, control plane and etcd architecture depend on the provider and cluster tier; you cannot infer control-plane HA merely from worker Node zones. In **self-managed Kubernetes**, operations teams must design control-plane/etcd member counts, placement, quorum, certificates, and networking themselves. For example, a three-voting-member etcd cluster spread across three zones typically survives losing one member/zone if the remaining two still communicate; putting three worker zones over a single-node etcd offers no equivalent guarantee.
 
-## 3. Hai kiến trúc nhìn từ control plane và ranh giới lỗi
+## 3. Two Architectures Viewed from the Control Plane and Failure Boundaries
 
-### 3.1. Một cluster trải trên ba AZ
+### 3.1. One Cluster Spanning Three AZs
 
 ```mermaid
 flowchart TB
-    Client["Người dùng / traffic"] --> LB["Regional Load Balancer / Ingress"]
+    Client["Users / traffic"] --> LB["Regional Load Balancer / Ingress"]
     subgraph Region["Region R1"]
-      CP["MỘT Kubernetes cluster<br/>Một miền API / control plane"]
+      CP["ONE Kubernetes cluster<br/>One API / control-plane domain"]
       subgraph Z1["AZ-a"]
-        A["Node pool a<br/>Pod web-1 / web-2"]
+        A["Node pool a<br/>Pods web-1 / web-2"]
       end
       subgraph Z2["AZ-b"]
-        B["Node pool b<br/>Pod web-3 / web-4"]
+        B["Node pool b<br/>Pods web-3 / web-4"]
       end
       subgraph Z3["AZ-c"]
-        C["Node pool c<br/>Pod web-5 / web-6"]
+        C["Node pool c<br/>Pods web-5 / web-6"]
       end
       CP --- A
       CP --- B
@@ -64,83 +64,83 @@ flowchart TB
     end
 ```
 
-Các Pod có thể nằm ở ba zone, nhưng **Deployment, HPA, Service, RBAC và đối tượng Kubernetes vẫn thuộc cùng cluster**. Service/Ingress nội bộ cluster cung cấp kết nối đến các endpoint sẵn sàng; việc định tuyến từ internet phụ thuộc ingress/load balancer được cấu hình. Nếu AZ-a mất, replica ở AZ-b và AZ-c có thể tiếp tục nhận traffic, với điều kiện đường mạng, ứng dụng, dữ liệu và capacity đủ tốt.
+Pods can reside across three zones, yet **Deployments, HPA, Services, RBAC, and Kubernetes objects still belong to the same cluster**. Cluster-internal Services/Ingress connect to ready endpoints; internet routing depends on configured ingress/load balancers. If AZ-a goes down, replicas in AZ-b and AZ-c can keep receiving traffic provided networking, application health, data, and capacity hold up.
 
-### 3.2. Ứng dụng triển khai ở hai cluster
+### 3.2. Application Deployed Across Two Clusters
 
 ```mermaid
 flowchart TB
-    User["Người dùng / client"] --> Router["Global traffic manager<br/>DNS / LB / gateway + health checks"]
-    Router -->|"Route A"| InA["Ingress / LB của cluster A"]
-    Router -->|"Route B"| InB["Ingress / LB của cluster B"]
+    User["Users / clients"] --> Router["Global traffic manager<br/>DNS / LB / gateway + health checks"]
+    Router -->|"Route A"| InA["Ingress / LB of cluster A"]
+    Router -->|"Route B"| InB["Ingress / LB of cluster B"]
     subgraph R1["Region R1"]
-      subgraph CA["Cluster A: API + controller + scheduler riêng"]
-        InA --> PodsA["Deployment web, Service,<br/>Pod và Node riêng"]
+      subgraph CA["Cluster A: dedicated API + controllers + scheduler"]
+        InA --> PodsA["Dedicated Deployment web, Service,<br/>Pods, and Nodes"]
       end
       DataA["Database / data service A"]
       PodsA --> DataA
     end
     subgraph R2["Region R2"]
-      subgraph CB["Cluster B: API + controller + scheduler riêng"]
-        InB --> PodsB["Deployment web, Service,<br/>Pod và Node riêng"]
+      subgraph CB["Cluster B: dedicated API + controllers + scheduler"]
+        InB --> PodsB["Dedicated Deployment web, Service,<br/>Pods, and Nodes"]
       end
       DataB["Database / data service B"]
       PodsB --> DataB
     end
-    DataA <-->|"Replication theo thiết kế"| DataB
+    DataA <-->|"Designed replication"| DataB
 ```
 
-Mỗi cluster có endpoint API, controller, chính sách RBAC, Service, HPA và vòng đời upgrade riêng. **Kubernetes Service chỉ cung cấp khả năng định tuyến theo phạm vi cluster** trong trường hợp thông thường; nó không tự biến hai Service cùng tên ở hai cluster thành một dịch vụ toàn cầu. Cần cơ chế traffic manager, discovery, health check và chính sách dữ liệu ngoài Kubernetes hoặc từ một giải pháp multi-cluster cụ thể.
+Each cluster has its own API endpoint, controllers, RBAC policies, Services, HPA, and upgrade lifecycle. **A Kubernetes Service normally provides cluster-scoped routing only**; it does not automatically merge two identically named Services in two clusters into one global endpoint. You need external traffic management, discovery, health checks, and data policies—or a dedicated multi-cluster solution.
 
-Sơ đồ dùng hai **region** để minh họa khả năng phục hồi trước lỗi cả region. Multi-cluster cũng có thể được triển khai **trong cùng region** nhằm cách ly lỗi cấu hình, nâng cấp hoặc control plane, nhưng khi đó không nên tuyên bố chịu được sự cố toàn region.
+The diagram uses two **regions** to illustrate resilience against full-region outages. Multi-cluster can also be deployed **within the same region** to isolate configuration mistakes, upgrades, or control planes, though you must not claim regional-outage survival in that setup.
 
-## 4. Bảng đối chiếu thiết kế
+## 4. Design Comparison Table
 
-| Tiêu chí | **Một cluster multi-AZ** | **Nhiều cluster** |
+| Criterion | **Single Multi-AZ Cluster** | **Multi-Cluster** |
 |---|---|---|
- Miền Kubernetes API | Một miền quản lý và tập controller/scheduler | Mỗi cluster có API và controller riêng |
- Failure domain chính | Phân tán hạ tầng Node/workload theo zone | Cách ly thêm lỗi cấp cluster; có thể cách ly cả region |
- Chịu lỗi một Node/AZ | Có thể đạt nếu placement, capacity và storage đúng | Tùy cách mỗi cluster bố trí AZ và traffic |
- Chịu lỗi control plane của một cluster | Các Pod hiện hữu có thể còn phục vụ, nhưng điều phối/rollout có thể bị ảnh hưởng | Cluster còn lại có thể độc lập tiếp nhận workload/traffic |
- Chịu lỗi toàn region | Thường không đạt nếu toàn bộ cluster chỉ ở region đó | Có thể đạt khi cluster khác region, traffic và dữ liệu đều sẵn sàng |
- Phân phối traffic | Service/Ingress/LB trong cùng cluster | Cần thêm định tuyến, failover và health check liên cluster |
- Lưu trữ dữ liệu | Vẫn cần chiến lược volume, replication và topology theo zone | Cần cả replication, consistency, backup và failover xuyên cluster/region |
- Deployment/config | Một tập tài nguyên và chính sách điều phối | Phải đồng bộ có kiểm soát nhiều tập tài nguyên; dễ drift |
- Mở rộng và nâng cấp | Đơn giản hơn về điều phối, một chu kỳ nâng cấp cluster | Có thể nâng cấp/triển khai lần lượt nhưng cần quản lý tương thích liên cluster |
- Quan sát sự cố | Nhìn theo zone, Node, Pod, Service | Nhìn theo cluster + region + zone + trải nghiệm người dùng |
- Chi phí/độ phức tạp | Thường thấp hơn multi-cluster, vẫn có chi phí cross-AZ | Thêm control plane, năng lực dự phòng, traffic layer, dữ liệu, on-call |
- Ranh giới bảo mật | Một miền RBAC/admission/control plane | Chính sách và identity riêng theo cluster; vẫn có thể có phụ thuộc bảo mật dùng chung |
+| Kubernetes API domain | One management domain and controller/scheduler set | Separate API and controllers per cluster |
+| Primary failure domains | Spreads Nodes/workloads across zones | Adds cluster-level isolation; can isolate entire regions |
+| Single Node/AZ fault tolerance | Achievable with proper placement, capacity, and storage | Depends on how each cluster handles AZs and traffic |
+| Cluster control-plane failure tolerance | Existing Pods may keep serving, yet orchestration/rollouts stall | Surviving cluster can independently handle workloads/traffic |
+| Full-region fault tolerance | Usually unachievable if the cluster lives solely in that region | Achievable when clusters span regions with ready traffic and data |
+| Traffic distribution | In-cluster Services/Ingress/LBs | Requires cross-cluster routing, failover, and health checks |
+| Data storage | Still requires zone-aware volumes, replication, and topology | Requires cross-cluster/region replication, consistency, backups, and failover |
+| Deployment/config | Single set of resources and orchestration policies | Must sync multiple resource sets cleanly; drift risk |
+| Scaling and upgrades | Simpler orchestration; single cluster upgrade cycle | Rolling cluster upgrades possible, but cross-cluster compatibility needed |
+| Incident observability | View by zone, Node, Pod, Service | View by cluster + region + zone + user experience |
+| Cost / complexity | Typically lower than multi-cluster, though cross-AZ fees apply | Extra control planes, spare capacity, traffic layer, data sync, on-call |
+| Security boundary | Single RBAC/admission/control-plane domain | Per-cluster policies and identities; shared security dependencies may still exist |
 
-Không phải mọi lựa chọn đều tuyệt đối. Chẳng hạn một cluster managed regional có thể tự có control plane HA qua nhiều zone; một hệ thống multi-cluster vẫn có thể cùng dùng một kho dữ liệu và một identity provider, tạo điểm lỗi chung. Phân loại theo **ranh giới thực tế đã được kiểm chứng**, không chỉ theo tên dịch vụ.
+Not every trade-off is binary. For instance, a regional managed cluster can provide multi-zone control-plane HA, while a multi-cluster deployment might share a single data store or identity provider—creating a common point of failure. Classify architectures by **verified actual boundaries**, not product marketing names.
 
-## 5. Phân tích theo kịch bản gián đoạn
+## 5. Analysis Across Disruption Scenarios
 
-| Sự cố | Cluster multi-AZ một region | Nhiều cluster ở hai region |
+| Incident | Single-Region Multi-AZ Cluster | Two Clusters in Two Regions |
 |---|---|---|
- **Một Pod crash** | Deployment có thể tạo lại Pod; readiness loại Pod hỏng khỏi endpoint | Cơ chế tương tự tại mỗi cluster |
- **Một Node hỏng** | Replica trên Node khác tiếp tục; scheduler/cluster autoscaler khôi phục nếu có Node phù hợp | Mỗi cluster xử lý độc lập, traffic global có thể chuyển nếu sức chứa đủ |
- **Một AZ mất** | Có thể còn replica ở zone khác; cần capacity, routing, storage và control plane hoạt động | Cluster thuộc AZ/region khác có thể phục vụ nếu traffic manager và dữ liệu sẵn sàng |
- **API/control plane một cluster mất khả dụng** | Pod/Service đang chạy có thể tiếp tục một thời gian, nhưng rollout, scaling và reconcile bị hạn chế | Cluster khác có API độc lập; chuyển traffic hoặc quản trị bên đó nếu không có phụ thuộc chung |
- **Một region mất** | Một cluster chỉ ở region đó thường không bảo đảm tồn tại | Cluster ở region khác là ứng viên failover, **nếu** data/dependencies/traffic không nằm chung region hỏng |
- **Cấu hình sai được triển khai đồng loạt** | Có thể ảnh hưởng toàn bộ cluster | Cả hai cluster vẫn có thể hỏng nếu cùng phát hành lỗi; cần progressive delivery |
- **Database dùng chung bị hỏng** | Chạy nhiều AZ chưa chắc giải quyết | Hai cluster cũng không giải quyết nếu cùng phụ thuộc một DB không có HA/DR |
- **Sai cấu hình DNS/identity/registry dùng chung** | Có thể làm mất truy cập hoặc cản trở phục hồi | Có thể ảnh hưởng đồng thời nhiều cluster, dù các control plane độc lập |
+| **One Pod crashes** | Deployment recreates Pod; readiness drops broken Pod from endpoints | Same mechanism independently inside each cluster |
+| **One Node fails** | Replicas on other Nodes continue; scheduler/autoscaler recover if Nodes exist | Each cluster recovers independently; global traffic shifts if capacity exists |
+| **One AZ goes down** | Replicas in surviving zones keep serving if capacity, routing, storage, and control plane hold | Clusters in other AZs/regions serve if traffic manager and data are ready |
+| **One cluster's API/control plane goes down** | Running Pods/Services may survive for a while, but rollouts, scaling, and reconciliation stall | Other cluster keeps an independent API; shift traffic or manage there absent shared dependencies |
+| **One region goes down** | Single-region cluster generally cannot survive | Cluster in another region is a failover candidate **if** data/dependencies/traffic are independent |
+| **Bad config deployed everywhere at once** | Can impact the entire cluster | Both clusters can break if pushed simultaneously; requires progressive delivery |
+| **Shared database fails** | Multi-AZ compute alone does not fix it | Two clusters also fail if sharing one non-HA/DR database |
+| **Shared DNS/identity/registry misconfigured** | Can break access or block recovery | Can disrupt multiple clusters simultaneously despite independent control planes |
 
-**Control plane không hoạt động không đồng nghĩa tất cả request nghiệp vụ lập tức dừng.** Các Pod đang chạy, kube-proxy, CNI và tuyến load balancer hiện hữu có thể còn phục vụ trong một khoảng thời gian. Tuy nhiên, việc tạo Pod mới, thay đổi EndpointSlice, controller reconciliation hoặc HPA có thể bị đình trệ. Khả năng duy trì traffic phụ thuộc trạng thái Node, mạng và các thành phần cụ thể; không nên coi đây là một chiến lược HA thay thế.
+**Control-plane unavailability does not immediately halt all business requests.** Existing Pods, kube-proxy, CNI, and load-balancer paths can keep forwarding traffic for some time. However, creating new Pods, updating EndpointSlices, controller reconciliation, and HPA will stall. Traffic survival depends on Node, network, and component states; never treat it as an HA substitute.
 
-## 6. Thiết kế một cluster multi-AZ cho workload stateless
+## 6. Designing a Multi-AZ Cluster for Stateless Workloads
 
-### 6.1. Bố trí Node và năng lực dự phòng
+### 6.1. Node Layout and Headroom Capacity
 
-Trước khi chỉnh manifest, cần xác nhận:
+Before editing manifests, verify:
 
-- Node thật sự thuộc **nhiều AZ** và có nhãn topology đúng.
-- Node pool/group ở mỗi zone có khả năng mở rộng và còn quota/capacity dự phòng; không giả định autoscaler chắc chắn tạo được Node lúc sự cố.
-- Các zone còn sống đủ CPU, memory, network và quota để chạy **mức replica tối thiểu phục vụ khách hàng**.
-- Ingress/load balancer có backend/endpoint ở các zone còn sống.
-- Registry, image pull, secret/config, DNS và các dependency quan trọng vẫn truy cập được sau khi một zone mất.
+- Nodes genuinely span **multiple AZs** with accurate topology labels.
+- Node pools/groups in each zone can scale and retain quota/headroom; do not assume the autoscaler can always add Nodes during an outage.
+- Surviving zones have enough CPU, memory, networking, and quotas for **minimum customer-serving replicas**.
+- Ingress/load balancers have backends/endpoints in surviving zones.
+- Registries, image pulls, secrets/configs, DNS, and critical dependencies remain reachable after one zone fails.
 
-Lệnh kiểm tra không thay đổi trạng thái:
+Read-only inspection commands:
 
 ```bash
 kubectl config current-context
@@ -150,11 +150,11 @@ kubectl get nodes --show-labels
 kubectl get pods -A -o wide
 ```
 
-Lệnh `kubectl get pods -A` có thể tốn tải trên cluster lớn; trong sự cố control plane quá tải, nên giới hạn theo namespace và label. Quyền xem Node hoặc toàn cluster cũng không mặc định được cấp cho mọi người dùng.
+`kubectl get pods -A` can put heavy load on large clusters; during control-plane overload, scope queries by namespace and labels. Viewing Nodes or cluster-wide resources also requires appropriate RBAC permissions.
 
-### 6.2. Phân tán replica bằng topology spread constraints
+### 6.2. Spreading Replicas with Topology Spread Constraints
 
-Ví dụ Deployment **minh họa** để chạy sáu replica web trên các Node có nhãn zone. Nó giả định cluster có ít nhất ba AZ phù hợp, mỗi zone đủ sức chứa và có image `nginx:1.27` truy cập được.
+**Illustrative** Deployment running six web replicas across zone-labeled Nodes. It assumes at least three eligible AZs, sufficient capacity per zone, and accessible `nginx:1.27`.
 
 ```yaml
 apiVersion: apps/v1
@@ -205,19 +205,19 @@ spec:
             periodSeconds: 5
 ```
 
-`topologyKey: topology.kubernetes.io/zone` bảo scheduler xét phân bố theo zone. `maxSkew: 1` giới hạn chênh lệch số Pod phù hợp giữa các topology domain đủ điều kiện khi áp dụng `DoNotSchedule`. `labelSelector` phải khớp với nhãn Pod muốn đếm; sai selector có thể tạo kết quả phân bố không như dự định. `replicas: 6` **không tự hứa** mỗi zone luôn có đúng hai Pod: còn phụ thuộc Node/zone đủ điều kiện, resource requests, taints, affinity, điều kiện scheduling và thời điểm rollout.
+`topologyKey: topology.kubernetes.io/zone` instructs the scheduler to evaluate spread across zones. `maxSkew: 1` caps the Pod count difference across eligible topology domains under `DoNotSchedule`. `labelSelector` must match the Pod labels to count; a mismatched selector yields unexpected placement. `replicas: 6` **does not promise** exactly two Pods per zone: eligible Nodes/zones, resource requests, taints, affinity, scheduling state, and rollout timing all play a role.
 
-So sánh:
+Comparison:
 
-- `whenUnsatisfiable: DoNotSchedule` ưu tiên tuân thủ ràng buộc skew; có thể khiến Pod **Pending** khi không tìm được Node hợp lệ, kể cả lúc đang khắc phục sự cố AZ.
-- `whenUnsatisfiable: ScheduleAnyway` dùng mục tiêu phân bố như **ưu tiên**, cho phép scheduler đặt Pod vào Node có thể chạy dù skew chưa đạt; có thể nâng tính linh hoạt khi mất zone nhưng phân bố kém đều hơn.
-- `minDomains`, nếu được khai báo trong các phiên bản hỗ trợ, còn ảnh hưởng cách tính độ lệch khi số domain đủ điều kiện giảm; đặt mức bắt buộc cao mà không tính failover có thể cản việc khôi phục.
+- `whenUnsatisfiable: DoNotSchedule` enforces skew compliance; it can leave Pods **Pending** when no valid Node is found, even during AZ-outage recovery.
+- `whenUnsatisfiable: ScheduleAnyway` treats spread as a **preference**, allowing placement on available Nodes even if skew rises; this improves recovery flexibility during zone loss at the cost of less even balance.
+- `minDomains`, when configured on supported versions, alters skew calculation if eligible domains shrink; setting a high mandatory floor without considering failover can block recovery.
 
-Khi dịch vụ quan trọng hơn tính cân bằng tuyệt đối, cần cân nhắc sử dụng soft constraint hoặc điều chỉnh chính sách để không vô tình tự khóa năng lực phục hồi. **Không** bỏ ràng buộc cứng khi chưa hiểu yêu cầu chống lỗi, vùng dữ liệu và bảo mật.
+When service continuity outweighs strict symmetry, consider soft constraints or tailored policies so you do not accidentally lock out recovery capacity. **Do not** drop hard constraints without understanding fault-isolation, data-residency, and security requirements.
 
-### 6.3. PodDisruptionBudget (PDB) không chống được lỗi cả zone
+### 6.3. PodDisruptionBudget (PDB) Does Not Stop Full-Zone Outages
 
-Ví dụ PDB cho Deployment ở trên:
+Example PDB for the Deployment above:
 
 ```yaml
 apiVersion: policy/v1
@@ -232,11 +232,11 @@ spec:
       app: web
 ```
 
-PDB yêu cầu duy trì ít nhất bốn Pod khả dụng **khi thực hiện các voluntary disruptions qua Eviction API**, chẳng hạn drain Node theo quy trình. PDB **không thể ngăn** sự cố mất điện/mạng của cả AZ, OOM, hỏng Node hoặc các trường hợp involuntary disruption; đồng thời Deployment rollout dùng quy tắc `maxUnavailable`/strategy của chính controller, không dựa vào PDB như hàng rào tổng quát cho mọi thay đổi.
+The PDB requires maintaining at least four available Pods **during voluntary disruptions via the Eviction API**, such as planned Node drains. A PDB **cannot prevent** AZ power/network outages, OOMs, Node hardware faults, or other involuntary disruptions; furthermore, Deployment rollouts follow the controller's own `maxUnavailable`/strategy rules rather than using PDB as a universal change gate.
 
-Nếu sáu Pod phân bố đều, mất một trong ba zone sẽ làm mất khoảng hai Pod, để lại bốn Pod. Điều đó **không chứng minh đủ capacity phục vụ**: traffic có thể tăng đột ngột trên bốn Pod còn lại, DB có thể quá tải, và việc tạo hai Pod thay thế vẫn cần Node hợp lệ. Tính số replica cần thiết dựa trên tải, giới hạn mỗi Pod và SLO của hệ thống, thay vì chỉ dựa trên tỷ lệ `2/3`.
+If six Pods are split evenly, losing one of three zones drops roughly two Pods, leaving four. That **does not prove sufficient serving capacity**: traffic may surge onto the remaining four Pods, the DB may saturate, and creating two replacement Pods still needs eligible Nodes. Calculate replica counts from traffic load, per-Pod limits, and system SLOs rather than relying on a `2/3` rule of thumb.
 
-Kiểm tra kết quả:
+Verify results:
 
 ```bash
 kubectl -n demo get deployment web
@@ -246,28 +246,28 @@ kubectl -n demo describe deployment web
 kubectl -n demo get events --sort-by=.lastTimestamp
 ```
 
-## 7. Scheduling, networking và lưu trữ trong multi-AZ
+## 7. Scheduling, Networking, and Storage in Multi-AZ
 
-### 7.1. Scheduler không tự hiểu yêu cầu liên vùng của ứng dụng
+### 7.1. The Scheduler Does Not Understand Cross-Zone App Requirements
 
-Scheduler dùng Node labels, taints/tolerations, resource requests, affinity/anti-affinity và topology spread để chọn Node. Những gì scheduler **không tự suy ra** gồm dữ liệu nào còn nhất quán ở vùng còn lại, liệu một phiên người dùng có thể tiếp tục hay không, hoặc ứng dụng có đủ throughput để chịu phần traffic của zone hỏng.
+The scheduler evaluates Node labels, taints/tolerations, resource requests, affinity/anti-affinity, and topology spread to pick Nodes. What the scheduler **cannot infer** includes whether data stays consistent in surviving zones, whether user sessions survive, or whether surviving replicas have enough throughput for shifted load.
 
-Các lựa chọn:
+Common choices:
 
-| Tình huống | Cơ chế thường dùng | Rủi ro |
+| Scenario | Typical Mechanism | Risk |
 |---|---|---|
- Chia stateless replica trên nhiều zone | Topology spread theo `topology.kubernetes.io/zone` | Không đủ Node trong zone; ràng buộc cứng làm Pod Pending |
- Muốn Pod không cùng Node | Pod anti-affinity theo `kubernetes.io/hostname` | Quá ít Node hợp lệ hoặc quá ít capacity |
- Buộc workload tại zone chứa dữ liệu | Node affinity required và volume topology | Khi zone mất, Pod không thể chạy nơi khác nếu dữ liệu chưa di chuyển |
- Ưu tiên locality để giảm độ trễ/chi phí | Preferred affinity hoặc traffic policy phù hợp | Lệch tải nếu một zone/endpoint gặp lỗi |
+| Spread stateless replicas across zones | Topology spread by `topology.kubernetes.io/zone` | Too few Nodes per zone; hard rules leave Pods Pending |
+| Keep Pods off the same Node | Pod anti-affinity by `kubernetes.io/hostname` | Too few eligible Nodes or tight capacity |
+| Pin workloads to the data's zone | Required node affinity and volume topology | If that zone fails, Pods cannot run elsewhere unless data migrates |
+| Prefer locality to cut latency/egress cost | Preferred affinity or traffic policy | Load skew if one zone/endpoint degrades |
 
-**Service load balancing không thay thế placement.** Service thường chọn endpoint có thể phục vụ trong cluster, nhưng không bảo đảm client luôn đi đến backend cùng AZ. Các tính năng topology-aware routing/traffic distribution, khi dùng và được hỗ trợ, cần kiểm tra hành vi khi endpoint của một zone hết sẵn sàng; trong sự cố, khả năng failover quan trọng hơn mong muốn giữ locality bằng mọi giá.
+**Service load balancing does not replace Pod placement.** Services normally route across ready endpoints cluster-wide, without guaranteeing clients stay within the same AZ. Where topology-aware routing/traffic distribution is used and supported, test what happens when one zone runs out of ready endpoints; during incidents, failover availability matters more than preserving strict locality.
 
-### 7.2. PVC có thể khóa Pod vào một zone
+### 7.2. PVCs Can Lock Pods to a Single Zone
 
-Đối với nhiều loại block storage đám mây, volume là tài nguyên **theo zone**. PersistentVolume có thể có `nodeAffinity` cố định và không thể gắn trực tiếp sang Node ở zone khác. Khi AZ chứa volume hỏng, scheduler có thể báo `volume node affinity conflict` hoặc Pod không hoàn thành attach/mount.
+For many cloud block storage backends, volumes are **zonal** resources. A PersistentVolume can carry fixed `nodeAffinity` and cannot attach directly to a Node in another zone. When the volume's AZ fails, the scheduler may log `volume node affinity conflict` or Pods will stall on attach/mount.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl -n demo get pvc
@@ -277,177 +277,177 @@ kubectl get storageclass
 kubectl get storageclass <storage-class-name> -o yaml
 ```
 
-StorageClass có `volumeBindingMode: WaitForFirstConsumer` giúp chọn/provision volume gắn với topology của Node khi tạo workload mới, nhưng **không tự biến một volume đã chứa dữ liệu thành dữ liệu đa zone**. Volume `ReadWriteOnce` của một Node/zone cũng không tự cho phép nhiều Pod ở những zone khác ghi đồng thời.
+A StorageClass with `volumeBindingMode: WaitForFirstConsumer` picks/provisions volumes matching the Node chosen at initial creation, but **it does not turn existing data into multi-zone storage**. Nor does a `ReadWriteOnce` volume on one Node/zone allow concurrent writes from Pods in other zones.
 
-Đối với StatefulSet/database, cần thiết kế **replication ở tầng dữ liệu** hoặc dùng dịch vụ storage/database thực sự hỗ trợ HA đa zone. Cần xét leader election, replica lag, quorum, fencing, backup và thủ tục phục hồi. **Không xóa PVC/PV hay đổi reclaim policy để “chuyển zone” khi chưa đánh giá nguy cơ mất dữ liệu.**
+For StatefulSets/databases, design **data-layer replication** or use storage/database engines that genuinely support multi-AZ HA. Account for leader election, replica lag, quorum, fencing, backups, and recovery procedures. **Never delete PVCs/PVs or change reclaim policies to "move zones" without assessing data-loss risks.**
 
-### 7.3. Thành phần khác cũng phải vượt qua sự cố zone
+### 7.3. Other Components Must Also Survive Zone Loss
 
-- **Ingress/load balancer:** nhiều backend ở các zone còn sống; health check phải phản ánh ứng dụng thật sự phục vụ.
-- **DNS/CoreDNS và CNI:** số replica và placement hợp lý; không để tất cả Pod của dịch vụ hạ tầng quan trọng ở một Node/zone.
-- **HPA/Node autoscaling:** HPA tăng Pod mong muốn, còn Node autoscaler (nếu có) mới tăng capacity Node. Autoscaler không bảo đảm có thể bổ sung Node nếu zone thiếu quota, địa chỉ IP, VM capacity hoặc vướng affinity/taints.
-- **Network và quota:** phân tán AZ có thể tạo độ trễ, băng thông và phí truyền dữ liệu liên zone; tính năng HA cũng phải nằm trong ngân sách.
-- **Registry, secrets và chứng chỉ:** Pod tạo lại trong zone khác phải pull image, nhận config/secret và truy cập dependency thành công.
+- **Ingress/load balancers:** maintain healthy backends across surviving zones; health checks must test real application serving ability.
+- **DNS/CoreDNS and CNI:** keep adequate replicas and spread; never concentrate critical infrastructure Pods on a single Node or zone.
+- **HPA / Node autoscaling:** HPA scales desired Pods, while a Node autoscaler (if installed) adds Node capacity. Autoscalers cannot add Nodes if a zone hits quotas, IP limits, VM stockouts, or affinity/taint mismatches.
+- **Networking and quotas:** multi-AZ spread introduces cross-zone latency, bandwidth usage, and transfer charges; HA designs must fit budget constraints.
+- **Registries, secrets, and certificates:** Pods recreated in another zone must still pull images, read configs/secrets, and reach dependencies.
 
-## 8. Multi-cluster: chọn active-passive hay active-active
+## 8. Multi-Cluster: Choosing Active-Passive vs. Active-Active
 
-Multi-cluster không định nghĩa sẵn cách ứng dụng sử dụng các cluster. Hai chiến lược phổ biến:
+Running multiple clusters does not prescribe how applications use them. Two common strategies:
 
-| Mô hình | Cách phục vụ | Điểm mạnh | Thách thức |
+| Model | How It Serves | Strengths | Challenges |
 |---|---|---|---|
- **Active-passive / primary-standby** | Cluster chính nhận traffic; cluster phụ chuẩn bị sẵn để chuyển sang khi cần | Đơn giản hơn về ghi dữ liệu, chuyển đổi có thể được kiểm soát | Cần warm capacity, health check, diễn tập failover, đảm bảo standby thực sự chạy được |
- **Active-active** | Nhiều cluster cùng nhận traffic; traffic manager phân phối theo locality, trọng số hoặc health | Có thể phục vụ đa region, giảm latency khách hàng và tăng tính linh hoạt khi một cluster giảm tải | Phức tạp về consistency, session, giao dịch, ghi dữ liệu, phân vùng và tránh split-brain |
+| **Active-passive / primary-standby** | Primary cluster handles traffic; standby stays ready for cutover | Simpler write handling, controlled failover | Requires warm capacity, health checks, failover drills, and verifying standby readiness |
+| **Active-active** | Multiple clusters serve traffic concurrently; traffic manager routes by locality, weight, or health | Multi-region serving, lower user latency, smoother degradation if one cluster sheds load | Complex consistency, sessions, transactions, multi-region writes, partitions, and split-brain prevention |
 
-### 8.1. Active-passive thực tế cần những gì?
+### 8.1. What Does Active-Passive Actually Require?
 
-Một standby cluster chỉ có YAML Deployment giống primary nhưng không có image, secret, quota, hạ tầng mạng hoặc bản sao dữ liệu sẵn sàng thì **chưa phải phương án DR đã kiểm chứng**.
+A standby cluster holding identical Deployment YAML without ready images, secrets, quotas, networking, or replicated data **is not a verified DR plan**.
 
-Cần xác định:
+Clarify:
 
-1. **Standby nóng hay ấm?** Có bao nhiêu Pod/Node chạy thường trực, thời gian scale lên đủ công suất là bao lâu?
-2. **Traffic chuyển thế nào?** DNS failover, global load balancer hay API gateway; phụ thuộc health check, cache DNS, TTL và connection hiện hữu.
-3. **Dữ liệu có sẵn không?** Replication lag, khả năng đọc/ghi, service endpoints, secret và certificate.
-4. **Quyền vận hành:** ai được kích hoạt failover, quyền RBAC/IAM ở cluster phụ có đủ và được kiểm tra định kỳ không?
-5. **Đường trở về:** khi primary hồi phục, làm sao tránh ghi hai nơi, đồng bộ dữ liệu và thực hiện failback an toàn?
+1. **Hot or warm standby?** How many Pods/Nodes run continuously, and how long does scaling to full capacity take?
+2. **How does traffic shift?** DNS failover, global load balancer, or API gateway; subject to health checks, DNS caching, TTLs, and existing connections.
+3. **Is data ready?** Replication lag, read/write capability, service endpoints, secrets, and certificates.
+4. **Operational authority:** who can trigger failover, and are RBAC/IAM permissions in the secondary cluster sufficient and regularly tested?
+5. **Return path:** when primary recovers, how do you prevent dual writes, resync data, and fail back safely?
 
-Một chiến lược **cold standby** (gần như chưa chạy) tiết kiệm chi phí hơn nhưng RTO có thể lớn vì cần provision cluster/Node, registry, networking và workload; không nên dùng RTO “vài phút” khi chưa diễn tập đo thực tế.
+A **cold standby** strategy saves cost yet incurs high RTO to provision clusters/Nodes, registries, networking, and workloads; never promise a "few-minute" RTO without timed drills.
 
-### 8.2. Active-active không chỉ là nhân đôi Deployment
+### 8.2. Active-Active Is More Than Duplicating Deployments
 
-Khi cả hai cluster đều nhận request ghi:
+When both clusters accept write requests:
 
-- Hai backend có thể xử lý cùng một giao dịch sau retry/failover; cần **idempotency key**, ràng buộc uniqueness và quy tắc de-duplicate.
-- Giao dịch, session, cart, token và cache có thể cần storage chung hoặc replication; một user chuyển region có thể mất phiên nếu state chỉ ở local memory.
-- Nếu hai region cùng nhận write nhưng mất kết nối, cần chính sách **consistency vs availability**: cho phép ghi ở cả hai nơi có thể phát sinh xung đột dữ liệu.
-- Để tránh **split-brain**, cần cơ chế leader/fencing hoặc ownership rõ ràng khi một primary cũ hồi phục.
-- Database, queue và các hệ thống có trạng thái phải hỗ trợ topology dự định; Kubernetes không tự cung cấp consensus cho dữ liệu nghiệp vụ.
+- Both backends can receive the same transaction across retries/failovers; enforce **idempotency keys**, uniqueness constraints, and deduplication.
+- Transactions, sessions, carts, tokens, and caches may require shared storage or replication; users routed between regions lose state if sessions stay in local RAM.
+- If two regions accept writes during a network partition, define **consistency vs. availability** trade-offs: permitting concurrent writes risks conflicting state.
+- To prevent **split-brain**, enforce clear leader/fencing or ownership rules before an old primary rejoins.
+- Databases, queues, and stateful components must support the intended topology; Kubernetes does not provide consensus for business data itself.
 
-Active-active phù hợp khi cả **ứng dụng và dữ liệu** được thiết kế cho nó. Không nên chỉ nhân đôi manifest của một StatefulSet hoặc database single-primary rồi cho hai cluster cùng ghi vào một tài nguyên.
+Active-active works when both **application and data layers** are built for it. Never copy manifests for a StatefulSet or single-primary database across two clusters and let both write blindly.
 
-## 9. Traffic steering và khám sức khỏe dịch vụ
+## 9. Traffic Steering and Service Health Checks
 
-Đối với multi-cluster, đặt cùng tên `Service` và `Ingress` trong hai cluster chỉ tạo **hai tập endpoint độc lập**. Cần một lớp điều hướng traffic:
+In multi-cluster setups, deploying identically named `Service` and `Ingress` objects in two clusters yields **two separate endpoint pools**. A traffic-steering layer is required:
 
 ```text
 Client
    |
 Global DNS / GSLB / global load balancer / gateway
    |                                     |
-   | kiểm tra health của ứng dụng         | chính sách failover/weight
+   | checks application health           | failover/weight policy
    v                                     v
 Ingress/LB cluster A                 Ingress/LB cluster B
    |                                     |
 Service -> ready Pods                Service -> ready Pods
 ```
 
-Ba cấp độ health khác nhau:
+Distinguish three health levels:
 
-1. **Control plane health:** API Server có đáp ứng yêu cầu quản trị không?
-2. **Cluster/workload health:** Pod Ready, Service có endpoint và Ingress còn nhận traffic không?
-3. **End-to-end service health:** request thực sự đi qua auth, backend, database và hoàn thành chức năng người dùng cần không?
+1. **Control-plane health:** is the API Server responding to management requests?
+2. **Cluster/workload health:** are Pods Ready, Services backed by endpoints, and Ingress accepting traffic?
+3. **End-to-end service health:** do real requests traverse auth, backend, and database to complete user workflows?
 
-Không nên chỉ chuyển traffic dựa trên `kubectl get pods` hoặc HTTP 200 của một trang tĩnh nếu phần lớn API đã mất database. Health check end-to-end phải đủ đại diện nhưng **không gây tác động ghi dữ liệu** hoặc tải quá lớn.
+Never trigger failover purely from `kubectl get pods` or a static HTTP 200 if core APIs lost database connectivity. End-to-end health checks should be representative while **avoiding mutating writes** or heavy probe load.
 
-### DNS failover không tức thời
+### DNS Failover Is Not Instantaneous
 
-DNS TTL chỉ là một phần của thời gian chuyển đổi; resolver cache, connection pooling, client giữ kết nối cũ, proxy và load balancer có thể kéo dài quá trình. Global load balancer có cơ chế chuyển tuyến nhanh hơn trong một số kiến trúc, nhưng vẫn phụ thuộc health-check interval, threshold, backend readiness, TLS/certificate và mạng.
+DNS TTL is only one factor in cutover time; resolver caching, connection pooling, long-lived client sockets, proxies, and load balancers all extend transitions. Global load balancers may shift routes faster in certain architectures, yet still depend on check intervals, thresholds, backend readiness, TLS/certificates, and networking.
 
-Khi tính RTO, phải cộng cả thời gian phát hiện lỗi, quyết định kích hoạt, chuyển hướng, khởi động thêm Pod/Node, phục hồi dữ liệu và kiểm chứng ứng dụng. **Một record DNS trỏ sang cluster B không chứng minh DR hoàn tất.**
+When estimating RTO, sum failure detection, activation decision time, traffic shifting, Pod/Node warm-up, data recovery, and application verification. **Pointing a DNS record at cluster B does not prove DR is complete.**
 
-## 10. Dữ liệu quyết định RPO và nhiều khi quyết định cả RTO
+## 10. Data Determines RPO and Often Drives RTO
 
-Hai chỉ tiêu cần phân biệt:
+Distinguish two objectives:
 
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để phục hồi dịch vụ sau gián đoạn.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian tối đa chấp nhận, ví dụ có thể phải chấp nhận mất các giao dịch chưa replicate trong một khoảng thời gian.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service after disruption.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss measured in time—for instance, losing unreplicated transactions from a recent window.
 
-Đây là **mục tiêu thiết kế và kiểm chứng**, không phải thuộc tính có sẵn của `Deployment`, `Service` hay `topologySpreadConstraints`.
+These are **design and verification targets**, not built-in properties of `Deployment`, `Service`, or `topologySpreadConstraints`.
 
-Ví dụ yêu cầu hệ thống đặt hàng:
+Example requirements for an ordering system:
 
-| Điều kiện | Mục tiêu mẫu | Điều phải kiểm chứng |
+| Condition | Sample Target | What Must Be Verified |
 |---|---|---|
- Một zone mất | Dịch vụ còn hoạt động với công suất tối thiểu | Replica/DB còn sống, latency và lỗi request trong SLO |
- Một region mất | Phục hồi qua region dự phòng theo RTO của nghiệp vụ | Route, standby capacity, DNS/LB, cert, secret, DB failover |
- Mất giao dịch sau failover | RPO theo hợp đồng nghiệp vụ | Replication lag, cơ chế acknowledge write, snapshot/log recovery |
- Primary hồi phục | Không nhân đôi giao dịch hoặc ghi hai primary | Fencing, idempotency, thứ tự failback và data reconciliation |
+| One zone lost | Service continues at minimum capacity | Surviving replicas/DB, latency and request errors within SLO |
+| One region lost | Recover via backup region within business RTO | Routes, standby capacity, DNS/LB, certs, secrets, DB failover |
+| Transaction loss after failover | RPO per business contract | Replication lag, write-acknowledgement rules, snapshot/log recovery |
+| Primary recovers | No duplicate transactions or dual primaries | Fencing, idempotency, failback order, and data reconciliation |
 
-Một cơ chế **replication bất đồng bộ** thường có độ trễ và có thể mất các write chưa chuyển sang nơi dự phòng khi primary mất; RPO thực tế phụ thuộc lag và thời điểm sự cố. **Replication đồng bộ** có thể giảm nguy cơ mất dữ liệu đã xác nhận nhưng tăng độ trễ/chi phí và có thể ảnh hưởng khả dụng khi liên kết mạng bị phân vùng. Không tuyên bố `RPO = 0` trừ khi đã xác minh toàn bộ đường ghi và semantics của database/queue.
+**Asynchronous replication** inherently carries lag and can drop unshipped writes when primary fails; actual RPO tracks lag at failure time. **Synchronous replication** lowers confirmed-write loss at the expense of latency, cost, and potential availability drops during network partitions. Never claim `RPO = 0` without verifying the full write path and database/queue semantics.
 
-Backup và replication có mục đích khác nhau: replication có thể **sao chép cả thao tác xóa nhầm hoặc dữ liệu bị hỏng**. Vẫn cần snapshot/backup được kiểm tra restore, retention phù hợp và quy trình khôi phục bản sao sạch.
+Backups and replication serve different roles: replication **propagates accidental deletions and corrupted data too**. Keep tested snapshots/backups with proper retention and clean-restore procedures.
 
-## 11. Multi-cluster làm tăng độ phức tạp vận hành
+## 11. Multi-Cluster Increases Operational Complexity
 
-### 11.1. Đồng bộ cấu hình nhưng tránh lỗi lan đồng loạt
+### 11.1. Sync Configs Without Propagating Bad Changes Simultaneously
 
-Sử dụng GitOps/IaC hoặc pipeline thống nhất để khai báo version, manifests, admission policy, CRD, storage class và quota theo từng cluster. Tuy vậy, **triển khai cùng một thay đổi lỗi lên tất cả cluster trong cùng thời điểm** có thể phá vỡ giá trị cách ly của multi-cluster.
+Use GitOps/IaC or unified pipelines to declare versions, manifests, admission policies, CRDs, storage classes, and quotas per cluster. However, **rolling out the same broken change to every cluster simultaneously** defeats multi-cluster blast-radius isolation.
 
-Một chuỗi phát hành an toàn có thể là:
+A safer release pipeline:
 
-1. Kiểm tra manifest/schema và quyền trên môi trường staging.
-2. Cập nhật cluster A hoặc một tỷ lệ traffic nhỏ, quan sát metric lỗi, độ trễ, sức khỏe Pod/Ingress.
-3. Giữ cửa sổ quan sát có tiêu chí dừng rõ ràng trước khi cập nhật cluster B.
-4. Khi mọi điều kiện đạt, tăng traffic hoặc triển khai phiên bản mới ở cluster còn lại.
-5. Giữ khả năng rollback độc lập; với schema database, thiết kế tương thích giữa phiên bản cũ và mới trong thời gian chuyển đổi.
+1. Validate manifests, schemas, and permissions in staging.
+2. Update cluster A or a small traffic slice; monitor error rates, latency, and Pod/Ingress health.
+3. Enforce an observation window with clear stop criteria before touching cluster B.
+4. Once checks pass, shift more traffic or roll out to remaining clusters.
+5. Preserve independent rollback; design backward-compatible database schemas across transitions.
 
-Nên phân biệt **config chung** (mẫu deployment, policy bắt buộc) và **config riêng** (cluster name, vùng, replica, storage class, endpoint, credentials). Đồng bộ phải có kiểm soát để tránh drift, nhưng một phần biệt lập là chủ đích để giảm blast radius.
+Separate **shared config** (deployment templates, mandatory policies) from **per-cluster config** (cluster names, regions, replicas, storage classes, endpoints, credentials). Sync selectively to avoid accidental drift while keeping deliberate isolation to shrink blast radius.
 
-### 11.2. Security và identity
+### 11.2. Security and Identity
 
-Mỗi cluster có RBAC, Admission, namespace, service account và audit pipeline riêng. Danh tính người dùng hoặc workload identity từ nhà cung cấp có thể được quản lý chung, tạo ra **shared dependency**. Cần:
+Each cluster maintains its own RBAC, admission controls, namespaces, service accounts, and audit pipeline. User or workload identities from a cloud provider may still be centrally managed, creating a **shared dependency**. Ensure:
 
-- Phân quyền truy cập API theo cluster, namespace và vai trò; có tài khoản break-glass được quản trị.
-- Không sao chép thẳng cluster-admin token hoặc kubeconfig vào mọi pipeline.
-- Quản lý secret/certificate ở từng region/cluster, kiểm tra khả năng phục hồi khi secret manager chính gặp sự cố.
-- Xác minh NetworkPolicy, egress, private endpoint và CNI không tạo đường nối ngoài ý muốn giữa các miền.
-- Có audit log và lịch thay đổi để biết ai chuyển traffic, thay policy hay scale workload.
+- API access is scoped by cluster, namespace, and role, with audited break-glass accounts.
+- Raw `cluster-admin` tokens or kubeconfigs are not copied indiscriminately across pipelines.
+- Secrets and certificates are available per region/cluster, with resilience tested if the primary secret manager fails.
+- NetworkPolicies, egress, private endpoints, and CNIs do not create unintended cross-domain bridges.
+- Audit logs and change history record who shifted traffic, altered policies, or scaled workloads.
 
-### 11.3. Network và các phụ thuộc dùng chung
+### 11.3. Networking and Shared Dependencies
 
-Trước khi tuyên bố hai cluster độc lập, liệt kê dependency:
+Before claiming two clusters are independent, inventory dependencies:
 
-| Phụ thuộc | Câu hỏi cần trả lời |
+| Dependency | Question to Answer |
 |---|---|
- Database / message broker | Cả hai cluster có cùng phụ thuộc một region/endpoint không? |
- Registry và artifact | Region dự phòng có pull được đúng image/tag/digest nếu nơi chính hỏng không? |
- DNS / global traffic manager | Bản thân traffic manager có HA và được kiểm tra failover không? |
- Secrets / identity / KMS | Region hoặc cluster dự phòng có giải mã/đăng nhập được khi dịch vụ chính mất không? |
- Observability / incident response | Khi cluster A hỏng, vẫn nhìn thấy log/metric của A và B qua kênh độc lập không? |
- CI/CD / GitOps | Có thể triển khai hotfix lên cluster B nếu cluster A hoặc pipeline chính mất không? |
- External APIs / payments / notifications | Hai cluster có dùng cùng endpoint/định danh/rate limit hoặc cùng nơi lưu state không? |
+| Database / message broker | Do both clusters depend on a single region or endpoint? |
+| Registry and artifacts | Can the backup region pull exact images/tags/digests if the primary region fails? |
+| DNS / global traffic manager | Is the traffic manager itself HA with tested failover? |
+| Secrets / identity / KMS | Can the backup region/cluster decrypt and authenticate when primary services are down? |
+| Observability / incident response | If cluster A fails, are logs/metrics for both A and B still accessible independently? |
+| CI/CD / GitOps | Can hotfixes deploy to cluster B if cluster A or the primary pipeline goes down? |
+| External APIs / payments / notifications | Do both clusters share endpoints, credentials, rate limits, or external state? |
 
-Multi-cluster có ý nghĩa khi các **điểm lỗi chung quan trọng đã được quản lý**, không chỉ vì có nhiều API endpoint.
+Multi-cluster pays off only once **critical single points of failure are managed**, not merely from running multiple API endpoints.
 
-## 12. Observability: phải gắn thêm nhãn cluster, region và zone
+## 12. Observability: Label Metrics with Cluster, Region, and Zone
 
-Ở một cluster multi-AZ, giám sát nên tách theo zone và Node: `Ready` Node, số Pod Ready/Available, `Pending` do scheduler, CPU/memory requests so với allocatable, HPA target, network error, PVC và storage. Ở nhiều cluster, cần nhìn thêm **tổng sức khỏe dịch vụ xuyên cluster**, cùng các phép đo riêng cho từng cluster để phát hiện bất cân xứng.
+In a multi-AZ cluster, slice monitoring by zone and Node: `Ready` Nodes, Ready/Available Pods, scheduler `Pending` Pods, CPU/memory requests vs. allocatable, HPA targets, network errors, PVCs, and storage. Across multiple clusters, monitor **aggregate cross-cluster service health** alongside per-cluster views to spot asymmetry.
 
-Metric từ kube-state-metrics phản ánh trạng thái Kubernetes; Metrics Server phục vụ usage gần hiện tại; Prometheus/TSDB giữ lịch sử để cảnh báo. Nhãn `cluster` và `region` trong dữ liệu tập trung **không nhất thiết là nhãn mặc định của mọi exporter**: collector/scrape/remote-write phải gắn nhãn nhất quán để tránh trộn metric của hai cluster có namespace/Pod cùng tên.
+`kube-state-metrics` exposes Kubernetes object state; Metrics Server serves near-real-time usage; Prometheus/TSDB stores history for alerting. Note that `cluster` and `region` labels **are not always added automatically by every exporter**: collectors, scrapers, or remote-write pipelines must attach consistent labels so metrics from identically named namespaces/Pods across clusters never collide.
 
-### Dashboard nên có
+### Dashboards to Maintain
 
-| Câu hỏi | Chỉ số hoặc phép đo |
+| Question | Metrics or Signals |
 |---|---|
- Người dùng có còn được phục vụ? | Success rate, HTTP 5xx, p95/p99 latency, throughput theo cluster và tổng thể |
- Cluster nào đang thực sự nhận traffic? | Request rate, backend health, global LB/DNS routing |
- Replica có phân bố qua nhiều zone? | Pod Ready/Available theo cluster, region, zone; Node topology |
- Một zone đã mất chưa? | Node Ready, EndpointSlice, Pod phase, số endpoint còn sẵn sàng |
- Có thể scale lại workload không? | Allocatable/requests, Unschedulable Pods, autoscaler errors, quota |
- Failover dữ liệu đến đâu? | Replication lag, leader/quorum, write availability, DB error |
- Control plane có cho phép khôi phục? | API latency/error, scheduler/controller health, admission webhook |
- Disaster recovery có đúng mục tiêu? | Thời gian detect, redirect, warm-up, recovery, RPO thực tế |
+| Are users still being served? | Success rate, HTTP 5xx, p95/p99 latency, throughput per cluster and overall |
+| Which cluster is actually receiving traffic? | Request rate, backend health, global LB/DNS routing |
+| Are replicas spread across zones? | Ready/Available Pods by cluster, region, zone; Node topology |
+| Has a zone gone down? | Node Ready, EndpointSlice, Pod phase, remaining active endpoints |
+| Can the workload still scale? | Allocatable/requests, Unschedulable Pods, autoscaler errors, quotas |
+| How far along is data failover? | Replication lag, leader/quorum, write availability, DB errors |
+| Can the control plane reconcile? | API latency/errors, scheduler/controller health, admission webhooks |
+| Is disaster recovery meeting targets? | Detection, redirect, warm-up, recovery times, actual RPO |
 
-Ví dụ ý tưởng PromQL, **chỉ dùng khi pipeline đã gắn nhãn `cluster` và thu kube-state-metrics tương ứng**:
+Illustrative PromQL examples, **valid only when your pipeline attaches a `cluster` label and collects `kube-state-metrics`**:
 
 ```promql
-# Replica Available của từng Deployment trong mỗi cluster.
+# Available replicas per Deployment in each cluster.
 sum by (cluster, namespace, deployment) (
   kube_deployment_status_replicas_available{namespace="demo"}
 )
 ```
 
 ```promql
-# Chênh lệch desired / available cho Deployment web theo cluster.
+# Desired vs. available gap for Deployment web per cluster.
 sum by (cluster, namespace, deployment) (
   kube_deployment_spec_replicas{namespace="demo", deployment="web"}
 )
@@ -457,59 +457,59 @@ sum by (cluster, namespace, deployment) (
 )
 ```
 
-Nếu hai cluster cùng sử dụng nhãn `namespace="demo", deployment="web"` nhưng pipeline **không có nhãn cluster**, việc aggregate có thể che đi cluster bị lỗi. Nếu metrics biến mất do Prometheus target xuống, đừng coi giá trị thiếu là số replica bằng 0; thiết kế cảnh báo cho cả **mất dữ liệu giám sát**.
+If two clusters share `namespace="demo", deployment="web"` without a `cluster` label in the pipeline, aggregation can mask a failing cluster. If metrics disappear because a Prometheus target went down, do not read missing data as zero replicas; alert explicitly on **missing monitoring data**.
 
-Với người dùng cuối, một cluster Healthy nhưng global LB không định tuyến traffic đến nó vẫn có thể làm dịch vụ gián đoạn. Theo dõi SLO từ ngoài và thực hiện synthetic check với luồng nghiệp vụ đủ đại diện.
+From an end user's standpoint, a healthy cluster receiving zero traffic from a global LB still represents an outage. Track external SLOs and run representative synthetic checks.
 
-## 13. Khi nào nên chọn mô hình nào?
+## 13. When to Choose Which Model?
 
-Không có công thức “HA = luôn multi-cluster”. Chọn theo **blast radius cần giảm** và năng lực vận hành.
+There is no universal rule that "HA always equals multi-cluster." Choose based on **the blast radius you need to contain** and operational capacity.
 
-| Nhu cầu | Điểm khởi đầu hợp lý | Điều kiện bổ sung |
+| Need | Reasonable Starting Point | Additional Conditions |
 |---|---|---|
- Chịu mất một Node hoặc AZ trong một region | **Multi-AZ cluster** với placement, PDB, capacity và data HA | Control plane HA, LB, storage/DB nhiều AZ |
- Cô lập nâng cấp control plane, admission policy hoặc sai cấu hình cluster | **Multi-cluster**, có thể cùng region nếu mục tiêu chỉ cấp cluster | Deployment theo từng đợt và traffic steering |
- Phục hồi khi toàn region mất | **Multi-cluster xuyên region** hoặc một kiến trúc DR tương đương | Replication dữ liệu, routing, dependencies, RTO/RPO được đo |
- Phục vụ người dùng đa khu vực với latency thấp | **Multi-region**, thường nhiều cluster | Dữ liệu locality, conflict resolution và chi phí mạng |
- Ứng dụng nhỏ, stateless, SLO vừa phải | Thường bắt đầu với **một cluster multi-AZ** | Tránh chi phí và gánh nặng chưa cần thiết của nhiều cluster |
- Nghiệp vụ quan trọng, cần nhiều miền cách ly | Cân nhắc **multi-AZ bên trong từng cluster + multi-cluster** | Diễn tập cả zone failure, cluster failure và region failure |
+| Survive losing one Node or AZ in one region | **Multi-AZ cluster** with placement, PDBs, capacity, and data HA | Control-plane HA, LBs, multi-AZ storage/DB |
+| Isolate control-plane upgrades, admission policies, or cluster misconfig | **Multi-cluster**, optionally same region if only cluster isolation is needed | Staged deployments and traffic steering |
+| Recover when an entire region goes down | **Cross-region multi-cluster** or equivalent DR architecture | Data replication, routing, dependencies, measured RTO/RPO |
+| Serve global users with low latency | **Multi-region**, typically multi-cluster | Data locality, conflict resolution, network costs |
+| Small stateless app with moderate SLOs | Usually start with **one multi-AZ cluster** | Avoid unnecessary multi-cluster cost and overhead |
+| Business-critical workloads needing multiple fault boundaries | Consider **multi-AZ inside each cluster + multi-cluster** | Drill zone failures, cluster failures, and region failures |
 
-Thực tế, hai mô hình thường **bổ sung nhau**: cluster A ở region 1 có nhiều AZ, cluster B ở region 2 cũng có nhiều AZ. Multi-AZ giúp mỗi cluster chịu lỗi Node/zone; multi-cluster giúp tạo ranh giới để chuyển vùng hoặc tách tác động của thay đổi quản trị. Hai mô hình cũng bổ sung **chi phí và rủi ro phức tạp**, nên phải gắn trực tiếp với yêu cầu nghiệp vụ.
+In practice, both patterns **complement each other**: cluster A in region 1 spans multiple AZs, and cluster B in region 2 also spans multiple AZs. Multi-AZ helps each cluster survive Node/zone outages; multi-cluster creates boundaries for regional failover or isolating administrative changes. Both add **cost and operational complexity**, so tie them directly to business needs.
 
-## 14. Thực hành: khảo sát an toàn trước khi thiết kế failover
+## 14. Practice: Safe Pre-Failover Survey
 
-Các lệnh sau **chỉ đọc** trạng thái và phù hợp để khảo sát trong namespace được phép. Dùng tên context/namespace thực tế; ví dụ `cluster-a`, `cluster-b` không phải mặc định Kubernetes.
+The following commands are **read-only** and safe for surveying authorized namespaces. Substitute real context and namespace names; `cluster-a` and `cluster-b` are illustrative, not defaults.
 
-### Bài A — một cluster đã multi-AZ chưa?
+### Exercise A — Is One Cluster Truly Multi-AZ?
 
 ```bash
 kubectl config current-context
 
-# Có Node ở bao nhiêu zone? Không dựa vào tên Node để suy đoán.
+# How many zones have Nodes? Do not guess from Node names.
 kubectl get nodes -L topology.kubernetes.io/zone
 
-# Các Pod của ứng dụng nằm ở Node nào?
+# Which Nodes hold the application's Pods?
 kubectl -n demo get pods -l app=web -o wide
 
-# Deployment muốn bao nhiêu replica và sẵn sàng bao nhiêu?
+# How many replicas are desired vs. ready?
 kubectl -n demo get deployment web -o wide
 kubectl -n demo describe deployment web
 
-# Kiểm tra PDB và tình trạng storage.
+# Inspect PDBs and storage state.
 kubectl -n demo get pdb
 kubectl -n demo get pvc
 kubectl get storageclass
 ```
 
-Ghi vào bảng khảo sát: tên zone, số Node Ready, số replica Ready, resources còn có thể phân bổ, PDB, PV/PVC topology và đường vào từ load balancer. Sau đó đặt giả định “AZ-a biến mất”: còn bao nhiêu Pod có thể phục vụ **ngay lập tức**, bao nhiêu Pod cần được scheduling lại và phải đáp ứng điều kiện nào?
+Record your findings in a survey table: zone names, Ready Nodes, Ready replicas, remaining allocatable resources, PDBs, PV/PVC topology, and load-balancer ingress paths. Then hypothesize "AZ-a disappears": how many Pods can serve **immediately**, how many require rescheduling, and under what conditions?
 
-### Bài B — hai cluster có thật sự độc lập?
+### Exercise B — Are Two Clusters Truly Independent?
 
 ```bash
-# Liệt kê context đã cấu hình cục bộ.
+# List locally configured contexts.
 kubectl config get-contexts -o name
 
-# Đọc từng cluster; chỉ dùng khi có quyền và context tồn tại.
+# Inspect each cluster if permissions and contexts exist.
 kubectl --context cluster-a get nodes -L topology.kubernetes.io/zone
 kubectl --context cluster-b get nodes -L topology.kubernetes.io/zone
 
@@ -523,134 +523,134 @@ kubectl --context cluster-a -n demo get services,endpointslices
 kubectl --context cluster-b -n demo get services,endpointslices
 ```
 
-Xác minh hai context trỏ đến **hai API Server/cluster riêng**, không chỉ là hai namespace hoặc hai user trên cùng cluster. Khả năng phân biệt bằng endpoint API cần đối chiếu với cấu hình/ID cluster đáng tin cậy; hai endpoint có thể đi qua cùng một load balancer và một cluster. Tiếp tục hỏi: mỗi cluster có DNS/LB nào, nơi lưu dữ liệu nào, dùng chung IAM/KMS/registry không, ai có quyền kích hoạt failover, và bao lâu có thể xử lý traffic thực?
+Confirm both contexts point to **separate API Servers/clusters**, not merely two namespaces or users on one cluster. Verify API endpoints against trusted cluster IDs/configs; two endpoints could still front one load balancer and one cluster. Next, ask: what DNS/LB serves each cluster, where does data live, do they share IAM/KMS/registries, who is authorized to trigger failover, and how long until live traffic flows?
 
-### Bài C — lập một bản kiểm thử chuyển vùng
+### Exercise C — Draft a Failover Test Plan
 
-Không cần thực sự làm tắt AZ để rút ra thiết kế ban đầu. Trong staging, có thể diễn tập có kiểm soát như drain **một Node thử nghiệm** hoặc tạm ngừng nhận traffic ở một backend đã được chuẩn bị. Nhưng drain một Node **không tương đương** mất cả AZ, và tắt traffic một endpoint **không chứng minh** region failover đã hoàn thiện.
+You do not need to power down an AZ to validate initial design. In staging, controlled exercises such as draining **a test Node** or pausing traffic to a prepared backend are possible. However, draining one Node **does not equal** losing an AZ, and disabling one endpoint **does not prove** regional failover works.
 
-Một bản diễn tập thực chất cần ghi:
+A meaningful drill record must capture:
 
-| Mốc | Cần đo/ghi |
+| Milestone | What to Measure / Record |
 |---|---|
- `T0` – bắt đầu sự cố giả lập | Hình thức sự cố, zone/cluster/region được mô phỏng |
- Phát hiện lỗi | Mất bao lâu để health check/alert phát hiện |
- Quyết định failover | Manual hay automatic; cơ chế chống flapping |
- Chuyển traffic | Route được thay đổi ra sao, bao lâu đến người dùng |
- Khôi phục capacity | Pod/Node/DB ở nơi dự phòng có đủ công suất không |
- Xác minh dữ liệu | RPO đo được, giao dịch có thất lạc/trùng lặp không |
- Phục hồi dịch vụ | End-to-end success rate/latency ổn định lúc nào |
- Failback | Điều kiện an toàn để quay lại, cách chống split-brain |
+| `T0` – simulated fault begins | Fault type and simulated zone/cluster/region |
+| Failure detection | How long until health checks/alerts fire |
+| Failover decision | Manual or automatic; anti-flapping safeguards |
+| Traffic shift | How routes changed and time until users saw new route |
+| Capacity recovery | Whether backup Pods/Nodes/DB handled full load |
+| Data verification | Measured RPO; any lost or duplicated transactions |
+| Service recovery | Timestamp when end-to-end success rate and latency stabilized |
+| Failback | Safe return conditions and split-brain prevention |
 
-Nếu không có khả năng thử destructive fault trong staging, có thể diễn tập read-only tabletop với các metric/sự cố lịch sử và cập nhật runbook. Đừng tự tạo sự cố trên cluster sản xuất chỉ để kiểm chứng một manifest.
+If destructive fault tests are unavailable in staging, run read-only tabletop drills against historical metrics and incidents, and update runbooks. Never trigger faults in a production cluster merely to validate a manifest.
 
-## 15. Runbook phản ứng khi mất một AZ so với mất một cluster
+## 15. Incident Response Runbooks: Losing an AZ vs. Losing a Cluster
 
-### 15.1. Khi nghi ngờ mất một Availability Zone
+### 15.1. Suspected Loss of an Availability Zone
 
-1. **Xác định ảnh hưởng người dùng:** kiểm tra error rate, latency và backend health; không chỉ dựa vào `kubectl get nodes`.
-2. **Kiểm tra Node/zone:** Node `NotReady`, Pod Pending, Event scheduling, số Available replicas theo zone; đối chiếu cloud status nếu có.
-3. **Đánh giá capacity còn lại:** phần traffic dồn sang các zone khỏe, request/limit, queue và DB capacity; kiểm tra HPA và Node autoscaler.
-4. **Kiểm tra dữ liệu:** volume có bị khóa zone không, replica DB/quorum còn đủ không, storage failover có sẵn không.
-5. **Đánh giá hướng xử lý:** nếu còn đủ khả năng phục vụ thì ổn định và theo dõi; nếu thiếu, mở rộng pool ở zone phù hợp hoặc chuyển workload/traffic theo kế hoạch đã phê duyệt.
-6. **Xác minh hồi phục:** số endpoint Ready, SLO và giao dịch thực tế. Tránh scale xuống hoặc xóa PVC chỉ để xóa trạng thái Pending.
+1. **Determine user impact:** inspect error rates, latency, and backend health; do not rely solely on `kubectl get nodes`.
+2. **Inspect Nodes/zones:** check `NotReady` Nodes, Pending Pods, scheduling Events, and Available replicas per zone; cross-check cloud status if available.
+3. **Assess surviving capacity:** check shifted traffic on healthy zones, requests/limits, queues, and DB capacity; check HPA and Node autoscalers.
+4. **Check data:** verify whether volumes are zone-locked, DB replicas/quorum remain intact, and storage failover is ready.
+5. **Decide remediation:** if capacity suffices, stabilize and monitor; if short, scale pools in eligible zones or shift workloads/traffic per approved plans.
+6. **Verify recovery:** confirm Ready endpoints, SLOs, and live transactions. Avoid scaling down or deleting PVCs just to clear Pending state.
 
-### 15.2. Khi một cluster hoặc cả region không còn phục vụ
+### 15.2. Entire Cluster or Region Unavailable
 
-1. **Phân biệt API outage và data-plane outage:** API của cluster A có thể lỗi nhưng các Pod còn phục vụ; quyết định failover dựa vào khả năng phục vụ và rủi ro, không phải một probe đơn độc.
-2. **Xác minh cluster B độc lập và khỏe:** API, Ingress, endpoint Ready, capacity, dependency, secret và đường vào từ bên ngoài.
-3. **Đánh giá trạng thái dữ liệu:** replication lag, RPO dự kiến, primary ownership, fencing và khả năng viết an toàn.
-4. **Kích hoạt traffic failover** theo runbook/approval cần thiết; theo dõi health check, thời gian propagation, traffic thực nhận và tỷ lệ lỗi.
-5. **Bảo đảm capacity và giám sát:** tăng replica/Node trong giới hạn được phép nếu cần; theo dõi tải database/queue và các request retry.
-6. **Không tự động failback** khi cluster A vừa hồi phục: kiểm tra dữ liệu, drift, phiên bản ứng dụng và nguy cơ hai primary cùng nhận write.
-7. **Ghi lại RTO/RPO thực tế**, sự cố shared dependency và cập nhật diễn tập.
+1. **Separate API outage from data-plane outage:** cluster A's API may fail while Pods keep serving; base failover decisions on serving capability and risk rather than a single probe.
+2. **Verify cluster B is healthy and independent:** check API, Ingress, Ready endpoints, capacity, dependencies, secrets, and external reachability.
+3. **Assess data state:** check replication lag, expected RPO, primary ownership, fencing, and safe write readiness.
+4. **Execute traffic failover** per runbook/approvals; monitor health checks, propagation lag, actual received traffic, and error rates.
+5. **Ensure capacity and monitoring:** scale replicas/Nodes within authorized limits as needed; monitor database/queue load and client retries.
+6. **Do not auto-failback** the moment cluster A returns: inspect data state, config drift, app versions, and dual-primary write risks.
+7. **Record actual RTO/RPO**, shared-dependency surprises, and drill action items.
 
-Không xóa cluster, PV hoặc DB của primary khi chưa có chiến lược phục hồi dữ liệu. Một thao tác failover có thể gây **mất hoặc trùng giao dịch** nếu routing và data ownership không được thiết kế chặt chẽ.
+Never delete the primary cluster, PVs, or DB without a verified data-recovery plan. Failover can cause **lost or duplicate transactions** if routing and data ownership lack strict safeguards.
 
-## 16. Tình huống phân tích
+## 16. Analysis Scenarios
 
-### Tình huống A — sáu Pod, ba zone, nhưng ứng dụng vẫn ngừng
+### Scenario A — Six Pods, Three Zones, Yet the App Still Breaks
 
-Một Deployment có sáu Pod chia đều ba AZ. Khi AZ-a mất, bốn Pod còn lại Running nhưng request đặt hàng trả HTTP 500.
+A Deployment splits six Pods evenly across three AZs. When AZ-a fails, four remaining Pods stay Running, yet checkout requests return HTTP 500.
 
-**Vì sao có thể xảy ra?** Database primary nằm trong AZ-a mà không có replication/failover phù hợp; hoặc Service backend chính đang phụ thuộc một hệ thống trong zone đã hỏng. Kubernetes phân tán **web Pod** thành công nhưng chưa phân tán **dữ liệu và dependency**. Cần đo giao dịch end-to-end, kiểm tra DB/queue, hệ thống mạng và replication. **Thêm web Pod không tự sửa một database đang mất khả dụng.**
+**Why can this happen?** The database primary sat in AZ-a without cross-zone replication/failover, or a key backend service depended on a component in the lost zone. Kubernetes spread the **web Pods** successfully without spreading **data and dependencies**. Measure end-to-end transactions and inspect DB/queues, networking, and replication. **Adding more web Pods will not fix an unavailable database.**
 
-### Tình huống B — hai cluster nhưng cùng một region
+### Scenario B — Two Clusters in the Same Region
 
-Cluster A và B đều ở region R1, mỗi cluster có API Server và controller riêng. Cluster A gặp lỗi admission webhook, không thể tạo/sửa Deployment. Cluster B vẫn triển khai bình thường.
+Clusters A and B both run in region R1, each with its own API Server and controllers. Cluster A hits a broken admission webhook and cannot create/update Deployments. Cluster B continues deploying normally.
 
-**Nhận xét:** Thiết kế đã cách ly một số rủi ro **cấp cluster**; có thể chuyển phần traffic nếu backend/data đáp ứng. Nhưng khi cả R1 bị lỗi, **cả A và B đều có thể mất**. Để đáp ứng region-DR phải có thực thể hoạt động ở region độc lập và các dependency không còn tập trung hoàn toàn tại R1.
+**Assessment:** The design isolated certain **cluster-level** risks; traffic can shift if backends/data allow. However, if R1 suffers a regional failure, **both A and B can fail together**. True region-DR requires active workloads in an independent region with dependencies no longer tied to R1.
 
-### Tình huống C — hai region nhưng chung một database
+### Scenario C — Two Regions Sharing One Database
 
-Web Pod ở region R1 và R2 đều khỏe. Global load balancer chuyển toàn bộ traffic sang R2 khi R1 mất. Tuy vậy, cả hai cụm đều dùng database duy nhất ở R1.
+Web Pods in regions R1 and R2 are both healthy. The global load balancer shifts all traffic to R2 when R1 fails. However, both clusters share a single database located in R1.
 
-**Nhận xét:** R2 thiếu dữ liệu để phục vụ write, nên **RTO theo nghiệp vụ không đạt**, dù Ingress trả 200 ở endpoint `/health`. Cần database HA/DR, replication, chính sách leader và health check có ý nghĩa nghiệp vụ.
+**Assessment:** R2 cannot process writes without its data layer, so **business RTO fails**, even though Ingress returns 200 on `/health`. Proper database HA/DR, replication, leader policies, and business-meaningful health checks are required.
 
-### Tình huống D — active-active và sự cố mạng phân vùng
+### Scenario D — Active-Active During a Network Partition
 
-Hai cluster ở hai region cùng nhận request ghi. Liên kết replication mất trong khi cả hai Ingress vẫn hoạt động.
+Two clusters in two regions both accept writes. The replication link breaks while both Ingress endpoints keep serving.
 
-**Nguy cơ:** Cùng một đơn hàng có thể được xử lý hai lần, hoặc dữ liệu ghi ở hai nơi xung đột. Cần quyết định quyền ghi khi phân vùng: leader/fencing, consistent routing, idempotency, xử lý conflict và cách reconciliation sau kết nối phục hồi. **Không thể giải quyết bài toán nhất quán chỉ bằng Service hoặc HPA.**
+**Risk:** The same order can process twice, or writes in both locations diverge in conflict. Partition write rules must be defined upfront: leader/fencing, consistent routing, idempotency, conflict resolution, and post-partition reconciliation. **Consistency cannot be solved by Services or HPA alone.**
 
-### Tình huống E — zone mất nhưng Pod không được tái schedule
+### Scenario E — Zone Lost, Replacement Pods Fail to Reschedule
 
-Zone-a mất; các Pod vốn chạy ở đây bị thay thế bằng Pod Pending. Scheduler báo `volume node affinity conflict` hoặc `didn't match Pod's topology spread constraints`.
+Zone-a goes down; displaced Pods are replaced with Pending Pods. The scheduler reports `volume node affinity conflict` or `didn't match Pod's topology spread constraints`.
 
-**Nhận xét:** Nút thắt có thể là volume gắn zone hoặc constraint cứng khi số domain còn lại giảm; cần xem `describe pod`, PV nodeAffinity, StorageClass, Node labels, `topologySpreadConstraints` và capacity của zone sống. Không nên giảm requests hoặc xóa volume khi Event đã chỉ rõ nguyên nhân khác.
+**Assessment:** Bottlenecks may be zonal volumes or strict spread constraints when domain count shrinks; inspect `describe pod`, PV nodeAffinity, StorageClass, Node labels, `topologySpreadConstraints`, and surviving zone capacity. Never trim requests or delete volumes when Events clearly point elsewhere.
 
-## 17. Hiểu lầm cần tránh
+## 17. Misconceptions to Avoid
 
-| Nhận định | Sửa lại cho đúng |
+| Claim | Correction |
 |---|---|
- “Có ba AZ tức là có ba cluster.” | Không. Một cluster có thể trải ba AZ và vẫn dùng một miền API/controller. |
- “Hai cluster luôn chống được lỗi region.” | Chỉ khi được bố trí ở các miền lỗi độc lập và traffic/data/dependency có phương án failover tương ứng. |
- “Sáu replica chạy đủ ba zone là HA hoàn chỉnh.” | Còn cần capacity, Service/LB, readiness, storage, database và các dependency. |
- “PDB ngăn Pod chết khi một AZ mất.” | PDB chủ yếu điều tiết voluntary disruption qua eviction; không ngăn lỗi hạ tầng. |
- “Topology spread luôn bảo đảm mỗi zone đúng bằng nhau.” | Scheduler còn xét capacity, constraint, eligibility; `DoNotSchedule` có thể làm Pod Pending. |
- “PVC có WaitForFirstConsumer thì dữ liệu tự di chuyển qua AZ.” | Binding mode giúp chọn volume/Node lúc provision; không tự replicate dữ liệu hiện có. |
- “Thêm cluster B là tự có global Kubernetes Service.” | Cần thiết kế multi-cluster discovery/traffic steering; Service mặc định có phạm vi cluster. |
- “DNS failover đổi record là xong.” | Resolver cache, kết nối cũ, health, dữ liệu và warm capacity quyết định RTO thực. |
- “Active-active chỉ cần chạy cùng manifest ở hai cluster.” | Cần giải quyết nhất quán, transaction, split-brain và data locality. |
- “RPO bằng 0 vì có replication.” | Phải kiểm chứng semantics của write acknowledgement, replication, failover và khôi phục. |
- “Một control plane hỏng thì mọi Pod đang chạy ngừng ngay.” | Data plane hiện hữu có thể còn hoạt động; nhưng reconciliation/scaling bị ảnh hưởng. |
- “Nếu cả hai cluster Healthy thì dịch vụ chắc chắn Healthy.” | Shared DB, DNS, KMS, identity và lỗi cấu hình đồng loạt vẫn có thể ngắt dịch vụ. |
+| "Three AZs means three clusters." | No. One cluster can span three AZs while sharing one API/controller domain. |
+| "Two clusters always survive a region outage." | Only when placed in independent failure domains with full traffic/data/dependency failover. |
+| "Six replicas across three zones equals complete HA." | Capacity, Service/LB routing, readiness, storage, databases, and dependencies also matter. |
+| "PDB stops Pods from dying during an AZ outage." | PDB mainly governs voluntary evictions; it does not prevent infrastructure loss. |
+| "Topology spread guarantees equal Pods per zone." | The scheduler still checks capacity, constraints, and eligibility; `DoNotSchedule` can stall Pods Pending. |
+| "PVCs with WaitForFirstConsumer move data across AZs automatically." | Binding mode guides initial volume placement; it does not replicate existing data. |
+| "Adding cluster B automatically gives a global Kubernetes Service." | Multi-cluster discovery/traffic steering must be added; default Services are cluster-scoped. |
+| "DNS failover is done as soon as the record changes." | Resolver caches, persistent sockets, health checks, data, and warm capacity determine real RTO. |
+| "Active-active just means deploying identical manifests to two clusters." | Consistency, transactions, split-brain prevention, and data locality must be engineered. |
+| "RPO equals zero because replication is enabled." | Verify write-acknowledgement, replication, failover, and recovery semantics. |
+| "If the control plane fails, all running Pods stop immediately." | Existing data-plane paths can keep running; reconciliation and scaling stall. |
+| "If both clusters report Healthy, the service is definitely Healthy." | Shared DBs, DNS, KMS, identity, or simultaneous bad deploys can still break the service. |
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**1.** Cluster có Node ở ba AZ, nhưng API Server/etcd tự quản lý chỉ nằm trên một Node của AZ-a. Có thể gọi thiết kế này là đã chống lỗi AZ cho toàn cluster không?  
-**Đáp án:** Không. Worker Pod có thể phân tán, nhưng control plane/storage quản trị còn là điểm lỗi đơn. Phải xác minh HA control plane và quorum, không chỉ đếm Node zone.
+**1.** A cluster has Nodes in three AZs, yet its self-managed API Server/etcd sits on a single Node in AZ-a. Can this design claim full-cluster AZ fault tolerance?  
+**Answer:** No. Worker Pods may spread, but the control plane and state store remain a single point of failure. Verify control-plane HA and quorum, not just worker zones.
 
-**2.** Deployment sáu replica được chia đều ba zone; mất một zone còn bốn Pod Ready. Có thể kết luận dịch vụ đạt SLO?  
-**Đáp án:** Chưa. Phải xác minh khả năng chịu tải, LB/Service routing, database, queue và error rate/latency end-to-end.
+**2.** A six-replica Deployment is evenly split across three zones; losing one zone leaves four Ready Pods. Can you conclude the service meets its SLO?  
+**Answer:** Not yet. Verify load capacity, LB/Service routing, databases, queues, and end-to-end error rates and latency.
 
-**3.** Hai cluster độc lập chạy trong một region. Lợi ích chính và giới hạn là gì?  
-**Đáp án:** Tăng cách ly lỗi cấp cluster như upgrade/admission/config; vẫn có thể cùng mất trong sự cố cấp region.
+**3.** Two independent clusters run in the same region. What are the main benefits and limitations?  
+**Answer:** Isolates cluster-level risks like upgrades, admission hooks, and misconfigurations; both can still fail together in a region-wide outage.
 
-**4.** Khi Pod dùng PVC gắn vùng A bị thay thế ở zone B, Event `volume node affinity conflict`. Thêm CPU cho Node zone B có giúp không?  
-**Đáp án:** Không giải quyết ràng buộc topology của volume. Cần thiết kế dữ liệu/volume có thể phục vụ ở vùng phù hợp hoặc phương án khôi phục/migrate được kiểm soát.
+**4.** When a Pod using a zone-A PVC is replaced in zone B, Events show `volume node affinity conflict`. Does adding CPU to zone-B Nodes help?  
+**Answer:** It will not resolve volume topology constraints. Data/storage must support cross-zone availability or controlled recovery/migration.
 
-**5.** Vì sao PDB `minAvailable: 4` không bảo đảm zone failure luôn còn ít nhất bốn Pod?  
-**Đáp án:** PDB không ngăn các sự cố involuntary như mất zone. Số Pod còn lại còn phụ thuộc phân bố thực tế và mức độ lỗi.
+**5.** Why does PDB `minAvailable: 4` not guarantee at least four Pods survive a zone outage?  
+**Answer:** PDB does not prevent involuntary disruptions like zone loss. Surviving Pod counts depend on actual placement and outage scope.
 
-**6.** Active-passive có RTO mục tiêu 10 phút nhưng standby cluster chưa có Node và replica dữ liệu cần 25 phút để khôi phục. Thiết kế có đạt mục tiêu không?  
-**Đáp án:** Không theo thông tin hiện có. Phải tăng mức chuẩn bị ở standby, cải thiện data recovery/traffic và diễn tập để đo RTO thực.
+**6.** Active-passive has a 10-minute RTO target, yet the standby cluster has no Nodes ready and data recovery takes 25 minutes. Does the design meet its target?  
+**Answer:** No, based on current data. Increase standby readiness, speed up data/traffic recovery, and run timed drills to measure real RTO.
 
-**7.** Khi cả hai cluster cùng dùng một hệ thống quản lý secret trong region chính, multi-cluster có loại bỏ hoàn toàn rủi ro region outage không?  
-**Đáp án:** Không. Secret/identity là shared dependency; cần thiết kế và kiểm chứng khả năng hoạt động tại region phụ khi nơi chính không khả dụng.
+**7.** When both clusters share a single secret-management service in the primary region, does multi-cluster eliminate region-outage risk?  
+**Answer:** No. Secrets/identity form a shared dependency; ensure backup regions can operate when the primary is unavailable.
 
-**8.** Một team muốn active-active cho hệ thống thanh toán có thao tác ghi. Hai câu hỏi bắt buộc trước khi triển khai?  
-**Gợi ý:** Quyền ghi và consistency khi liên kết region bị phân vùng được giải quyết thế nào? Làm sao chống retry trùng giao dịch, xử lý conflict và failback an toàn?
+**8.** A team wants active-active for a write-heavy payment system. What two questions must be answered before building it?  
+**Hint:** How are write authority and consistency governed during a cross-region partition? How do you prevent duplicate payment retries, handle conflicts, and fail back safely?
 
-## 19. Ghi nhớ khi vận hành
+## 19. Operational Takeaways
 
-- **Multi-AZ** giải quyết chủ yếu failure domain của Node/zone trong **một cluster**; cần xác minh HA control plane, placement, storage, ingress và năng lực dự phòng.
-- **Multi-cluster** tạo các miền API/điều phối độc lập; chỉ trở thành **multi-region DR** khi bố trí các cluster ở region tách biệt và có traffic, dữ liệu, dependency cùng runbook tương ứng.
-- **Không có HA từ manifest đơn lẻ.** `replicas`, `topologySpreadConstraints`, PDB, HPA và autoscaler đều cần điều kiện hạ tầng thực tế để phát huy tác dụng.
-- **Sự cố dữ liệu thường chi phối kết quả**: RTO/RPO, quorum, volume topology, replication, transaction và split-brain phải được thiết kế theo nghiệp vụ.
-- **Chỉ diễn tập mới chứng minh khả năng phục hồi**: theo dõi SLO người dùng, đo thời gian chuyển traffic, khôi phục capacity, mất dữ liệu và quy trình failback.
+- **Multi-AZ** primarily addresses Node/zone failure domains inside **one cluster**; verify control-plane HA, placement, storage, ingress, and spare capacity.
+- **Multi-cluster** creates separate API/orchestration domains; it achieves **multi-region DR** only when clusters span separate regions with aligned traffic, data, dependencies, and runbooks.
+- **No HA comes from a single manifest.** `replicas`, `topologySpreadConstraints`, PDBs, HPA, and autoscalers all depend on underlying infrastructure readiness.
+- **Data failures often dictate outcomes:** RTO/RPO, quorum, volume topology, replication, transactions, and split-brain must be engineered for business semantics.
+- **Only drills prove resilience:** monitor user SLOs, measure traffic cutover, capacity recovery, data loss, and failback execution.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Running in Multiple Zones](https://kubernetes.io/docs/setup/best-practices/multiple-zones/)
 - [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)

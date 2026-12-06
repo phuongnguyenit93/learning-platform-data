@@ -1,58 +1,58 @@
-# Nhận diện yêu cầu Ajax ở ranh giới flow
+# Detecting Ajax Requests at the Flow Boundary
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Trong Spring Web Flow, một hành trình web nhiều bước được mô hình hóa bằng **state**, **event** và **transition**. Ví dụ, tại bước nhập địa chỉ giao hàng, người dùng có thể bấm **Tính lại phí vận chuyển** để cập nhật phần tóm tắt mà không tải lại cả trang. Sau đó, họ bấm **Tiếp tục** để chuyển sang bước xác nhận đơn hàng. Hai thao tác cùng thuộc một flow nhưng yêu cầu cách trình bày phản hồi khác nhau:
+In Spring Web Flow, a multi-step web journey is modeled with **state**, **event**, and **transition**. For example, at the shipping address entry step, the user may click **Recalculate shipping fee** to update the summary section without reloading the entire page. Then, they click **Continue** to move to the order confirmation step. Both actions belong to the same flow, yet require different response presentation styles:
 
-- Yêu cầu trình duyệt thông thường: ứng dụng có thể render trang đầy đủ hoặc redirect đến URL execution.
-- Yêu cầu Ajax: ứng dụng có thể cập nhật một vùng giao diện, giữ nguyên trang và cần xử lý redirect theo giao thức được client hỗ trợ.
+- Standard browser request: the application may render a full page or redirect to an execution URL.
+- Ajax request: the application may update a UI region, stay on the same page, and needs to handle redirects according to a protocol supported by the client.
 
-Ở **ranh giới flow** (khi request HTTP đi qua Spring MVC để vào Web Flow), hệ thống phải xác định request có được coi là Ajax hay không. Đây là trách nhiệm của tầng tích hợp HTTP, trước khi flow engine xử lý event và transition. Nhận diện sai có thể khiến response trả về cả trang HTML thay vì fragment, hoặc trình duyệt nhận redirect mà không tự điều hướng như mong đợi.
+At the **flow boundary** (when an HTTP request passes through Spring MVC into Web Flow), the system must determine whether the request is considered Ajax. This is the responsibility of the HTTP integration layer, before the flow engine processes events and transitions. Incorrect detection can cause the response to return a full HTML page instead of a fragment, or cause the browser to receive a redirect without navigating as expected.
 
-Mục tiêu của bài thuộc chương **Ajax và phân mảnh** là hiểu đường đi của tín hiệu Ajax, biết cấu hình hoặc mở rộng bộ nhận diện, kiểm tra được kết quả trong flow và tránh nhầm lẫn giữa **Ajax**, **event** và **fragment**. Kiến thức này áp dụng cho form binding, validation, quản lý scope/phiên và khôi phục luồng khi người dùng tiếp tục một execution đã hết hạn.
+The goal of this lesson in the **Ajax and Fragments** chapter is to understand the path of the Ajax signal, know how to configure or extend the detector, inspect the result inside the flow, and avoid confusing **Ajax**, **event**, and **fragment**. This knowledge applies to form binding, validation, scope/session management, and flow recovery when a user resumes an expired execution.
 
-## 2. Ajax được nhận diện ở đâu?
+## 2. Where Is Ajax Detected?
 
-Với ứng dụng sử dụng `DispatcherServlet`, một request thường đi qua các thành phần:
+For an application using `DispatcherServlet`, a request typically passes through the following components:
 
 ```mermaid
 flowchart TD
-    B["Trình duyệt: form hoặc fetch"] --> S["DispatcherServlet"]
-    S --> M["FlowHandlerMapping: chọn flow theo URL"]
+    B["Browser: form or fetch"] --> S["DispatcherServlet"]
+    S --> M["FlowHandlerMapping: select flow by URL"]
     M --> A["FlowHandlerAdapter"]
     A --> H{"AjaxHandler.isAjaxRequest(...)"}
     H -->|true| E1["ServletExternalContext: ajaxRequest = true"]
     H -->|false| E2["ServletExternalContext: ajaxRequest = false"]
     E1 --> X["FlowExecutor: launch/resume"]
     E2 --> X
-    X --> F["View-state: event và transition"]
+    X --> F["View-state: event and transition"]
     F --> V["View rendering / redirect"]
 ```
 
-Vai trò của từng lớp:
+Role of each layer:
 
-| Thành phần | Vai trò trong việc nhận diện |
+| Component | Role in detection |
 | --- | --- |
-| `FlowHandlerMapping` | Tìm handler thích hợp cho URL/flow ID; không tự xác định Ajax chỉ từ URL. |
-| `FlowHandlerAdapter` | Cầu nối Spring MVC và Web Flow; giữ chiến lược `AjaxHandler` để phân loại request và xử lý redirect phù hợp. |
-| `AjaxHandler` | Chiến lược quyết định request nào là Ajax và cách thông báo redirect cho client Ajax. |
-| `ServletExternalContext` / `ExternalContext` | Biểu diễn thông tin HTTP cho runtime; cung cấp cờ `isAjaxRequest()` để logic trong flow có thể quan sát. |
-| `FlowExecutor` | Khởi chạy hoặc tiếp tục execution, xử lý event/state/transition; không nên dựa vào tên nút bấm để suy ra kiểu transport. |
+| `FlowHandlerMapping` | Finds the appropriate handler for the URL/flow ID; does not determine Ajax from the URL alone. |
+| `FlowHandlerAdapter` | Bridge between Spring MVC and Web Flow; holds the `AjaxHandler` strategy to classify requests and handle redirects appropriately. |
+| `AjaxHandler` | Strategy that decides which request is Ajax and how to notify an Ajax client of a redirect. |
+| `ServletExternalContext` / `ExternalContext` | Represents HTTP information for the runtime; provides the `isAjaxRequest()` flag so logic inside the flow can observe it. |
+| `FlowExecutor` | Launches or resumes an execution, processes event/state/transition; should not rely on button names to infer transport type. |
 
-Tại thời điểm engine nhận request, **kiểu request đã được diễn giải bởi `AjaxHandler`**. Các bước nghiệp vụ như kiểm tra form, tính giá, chuyển state hoặc gọi subflow vẫn là hành động của flow như bình thường. Việc request gửi bằng JavaScript không tự động biến một transition thành transition mới.
+By the time the engine receives the request, **the request type has already been interpreted by `AjaxHandler`**. Business steps such as form validation, price calculation, state transition, or calling a subflow remain normal flow actions. Sending a request via JavaScript does not automatically turn a transition into a new transition.
 
-## 3. Tín hiệu nào cho biết request là Ajax?
+## 3. Which Signals Indicate an Ajax Request?
 
-Không có một quy tắc thống nhất cho mọi phiên bản Web Flow và mọi thư viện JavaScript. Cần kiểm tra **implementation của `AjaxHandler` được cấu hình trong ứng dụng**.
+There is no single uniform rule across all Web Flow versions and all JavaScript libraries. You need to inspect **the `AjaxHandler` implementation configured in the application**.
 
-### 3.1. DefaultAjaxHandler trong Spring Web Flow 2.5+ / 3.x / 4.x
+### 3.1. DefaultAjaxHandler in Spring Web Flow 2.5+ / 3.x / 4.x
 
-API của `org.springframework.webflow.context.servlet.DefaultAjaxHandler` nhận diện Ajax thông qua một trong hai cơ chế:
+The `org.springframework.webflow.context.servlet.DefaultAjaxHandler` API detects Ajax through one of two mechanisms:
 
-1. Request có header `Accept` mang giá trị đặc trưng `text/html;type=ajax`.
-2. Request có tham số `ajaxSource` (tên được công bố dưới hằng `AJAX_SOURCE_PARAM`).
+1. The request has an `Accept` header carrying the distinctive value `text/html;type=ajax`.
+2. The request has an `ajaxSource` parameter (whose name is published under the constant `AJAX_SOURCE_PARAM`).
 
-Các hằng mặc định tương ứng là:
+The corresponding default constants are:
 
 ```text
 DefaultAjaxHandler.AJAX_ACCEPT_CONTENT_TYPE = "text/html;type=ajax"
@@ -61,31 +61,31 @@ DefaultAjaxHandler.REDIRECT_URL_HEADER      = "Spring-Redirect-URL"
 DefaultAjaxHandler.POPUP_VIEW_HEADER        = "Spring-Modal-View"
 ```
 
-Chúng mô tả **hợp đồng của DefaultAjaxHandler**, không phải quy tắc chung của HTTP. Đặc biệt, header phổ biến `X-Requested-With: XMLHttpRequest` **không phải tín hiệu được tài liệu DefaultAjaxHandler nêu là điều kiện mặc định**; muốn dựa vào header đó phải kiểm tra hoặc mở rộng chiến lược Ajax đang dùng.
+They describe the **contract of DefaultAjaxHandler**, not a universal HTTP rule. In particular, the common header `X-Requested-With: XMLHttpRequest` **is not a signal documented by DefaultAjaxHandler as a default condition**; to rely on that header, you must inspect or extend the Ajax strategy being used.
 
-### 3.2. Các ứng dụng Spring JavaScript đời trước
+### 3.2. Earlier Spring JavaScript Applications
 
-Tài liệu Spring Web Flow 2.4.x mô tả `org.springframework.js.ajax.SpringJavascriptAjaxHandler` làm implementation mặc định để phát hiện request từ Spring JavaScript. Ứng dụng cũ có thể đã thay bằng handler riêng cho thư viện Ajax khác. Ở các phiên bản mới, tài liệu API cũng có `DefaultAjaxHandler` thuộc package `org.springframework.webflow.context.servlet`.
+The Spring Web Flow 2.4.x documentation describes `org.springframework.js.ajax.SpringJavascriptAjaxHandler` as the default implementation for detecting requests from Spring JavaScript. Older applications may have replaced it with a custom handler for another Ajax library. In newer versions, the API documentation also includes `DefaultAjaxHandler` in the `org.springframework.webflow.context.servlet` package.
 
-Vì vậy **không sao chép package, constructor hoặc cách nhận diện của một bản Web Flow khác** mà chưa đối chiếu dependency thực tế. Nguyên tắc ổn định giữa các bản là: chọn một `AjaxHandler` thích hợp và gắn nó vào adapter nhận request flow.
+Therefore, **do not copy the package, constructor, or detection logic from another Web Flow version** without checking the actual dependencies. The stable principle across versions is: choose an appropriate `AjaxHandler` and attach it to the adapter receiving flow requests.
 
-### 3.3. Phân biệt các tín hiệu dễ bị nhầm
+### 3.3. Distinguishing Easily Confused Signals
 
-| Dữ liệu HTTP | Nó biểu đạt điều gì? | Có đủ để khẳng định Ajax? |
+| HTTP Data | What does it express? | Sufficient to confirm Ajax? |
 | --- | --- | --- |
-| `Accept: text/html;type=ajax` | Client muốn kiểu phản hồi Ajax theo hợp đồng Web Flow mặc định nêu trên. | Có, với `DefaultAjaxHandler` tương ứng. |
-| Tham số `ajaxSource` | Tín hiệu Ajax từ client theo hợp đồng `DefaultAjaxHandler`; có thể mang thông tin nguồn kích hoạt. | Có, với handler hỗ trợ tham số này. |
-| `X-Requested-With: XMLHttpRequest` | Quy ước nhiều thư viện JavaScript dùng để đánh dấu XHR. | Không bảo đảm nếu handler chưa được cấu hình để hiểu nó. |
-| `fetch(...)` hoặc `XMLHttpRequest` ở client | Cách JavaScript gửi HTTP request. | Không; server chỉ nhận HTTP và các header/parameter thực tế. |
-| `_eventId_refresh`, `_eventId_next` | Tên event chuyển trạng thái của Web Flow. | Không; event cũng xuất hiện trong form submit thông thường. |
-| URL chứa flow execution key | Xác định lần chạy của flow cần tiếp tục. | Không; cả request Ajax và request thường đều có thể tiếp tục cùng execution. |
-| `Content-Type: application/json` | Kiểu **body request** mà client gửi lên. | Không; khác với `Accept` và không phải dấu hiệu Ajax mặc định. |
+| `Accept: text/html;type=ajax` | Client wants an Ajax response type per the default Web Flow contract noted above. | Yes, with the corresponding `DefaultAjaxHandler`. |
+| `ajaxSource` parameter | Ajax signal from the client per the `DefaultAjaxHandler` contract; may carry trigger source info. | Yes, with a handler supporting this parameter. |
+| `X-Requested-With: XMLHttpRequest` | Convention used by many JavaScript libraries to mark XHR. | Not guaranteed if the handler is not configured to understand it. |
+| `fetch(...)` or `XMLHttpRequest` on the client | How JavaScript sends an HTTP request. | No; the server only receives HTTP and the actual headers/parameters. |
+| `_eventId_refresh`, `_eventId_next` | Web Flow state transition event name. | No; events also appear in standard form submissions. |
+| URL containing a flow execution key | Identifies the flow run to resume. | No; both Ajax requests and standard requests can resume the same execution. |
+| `Content-Type: application/json` | The **request body** type sent by the client. | No; different from `Accept` and not a default Ajax indicator. |
 
-Ví dụ, `fetch` theo mặc định thường gửi `Accept: */*`. Nếu frontend gửi mỗi `X-Requested-With` nhưng adapter dùng `DefaultAjaxHandler` chưa được mở rộng, cờ Ajax có thể vẫn là `false`. Ngược lại, form gửi request thông thường không trở thành Ajax chỉ vì bấm nút có tên `_eventId_refresh`.
+For example, `fetch` by default often sends `Accept: */*`. If the frontend sends only `X-Requested-With` while the adapter uses an unextended `DefaultAjaxHandler`, the Ajax flag may remain `false`. Conversely, a form sending a standard request does not become Ajax just because the clicked button is named `_eventId_refresh`.
 
-## 4. Cấu hình nhận diện ở FlowHandlerAdapter
+## 4. Configuring Detection on FlowHandlerAdapter
 
-Đoạn Java configuration sau minh họa adapter dùng `DefaultAjaxHandler` khi ứng dụng chạy phiên bản Web Flow có class này. Các bean `FlowExecutor` và `FlowHandlerMapping` giả định đã được khai báo trong cấu hình tích hợp MVC.
+The following Java configuration illustrates an adapter using `DefaultAjaxHandler` when the application runs a Web Flow version containing this class. The `FlowExecutor` and `FlowHandlerMapping` beans are assumed to be declared in the MVC integration configuration.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -102,11 +102,11 @@ public FlowHandlerAdapter flowHandlerAdapter(FlowExecutor flowExecutor) {
 }
 ```
 
-`setAjaxHandler(...)` là điểm mở rộng tại **ranh giới MVC → flow**. Nếu adapter đang dùng đúng handler mặc định mà bạn cần, không nhất thiết phải khai báo lại bean này; ví dụ trên cố ý cho thấy nơi kiểm soát chiến lược. `FlowExecutor` vẫn chạy các state/transition như cũ.
+`setAjaxHandler(...)` is the extension point at the **MVC → flow boundary**. If the adapter is already using the exact default handler you need, it is not strictly necessary to redeclare this bean; the example above intentionally shows where to control the strategy. `FlowExecutor` continues to run states/transitions as usual.
 
-### 4.1. Muốn hỗ trợ thêm X-Requested-With?
+### 4.1. Want to Also Support X-Requested-With?
 
-Với một frontend hiện hữu chỉ có header `X-Requested-With`, có thể mở rộng `DefaultAjaxHandler` và giữ lại các quy tắc mặc định. Ví dụ sau dành cho các phiên bản sử dụng **Jakarta Servlet** (Web Flow 3.x/4.x); khi dùng Web Flow 2.5.x với Servlet cũ, kiểu request/response phải đổi sang `javax.servlet.http.*`.
+With an existing frontend that only sends the `X-Requested-With` header, you can extend `DefaultAjaxHandler` and preserve the default rules. The following example targets versions using **Jakarta Servlet** (Web Flow 3.x/4.x); when using Web Flow 2.5.x with legacy Servlet, the request/response types must be changed to `javax.servlet.http.*`.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -130,7 +130,7 @@ public class HeaderAwareAjaxHandler extends DefaultAjaxHandler {
 }
 ```
 
-Và gắn vào adapter:
+And attach it to the adapter:
 
 ```java
 @Bean
@@ -142,28 +142,28 @@ public FlowHandlerAdapter flowHandlerAdapter(FlowExecutor flowExecutor) {
 }
 ```
 
-Cách này để một request được nhận diện Ajax nếu nó thỏa **quy tắc mặc định hoặc quy ước XHR của ứng dụng**. Lớp mở rộng chỉ thay đổi cách phân loại; nó kế thừa xử lý Ajax redirect của `DefaultAjaxHandler`. Không cần tạo một handler khác cho từng flow ID.
+This approach lets a request be detected as Ajax if it satisfies **the default rule or the application's XHR convention**. The extended class only changes classification; it inherits Ajax redirect handling from `DefaultAjaxHandler`. There is no need to create a separate handler for each flow ID.
 
-**Lưu ý:** Header và query/form parameter đều do client gửi; chúng là tín hiệu để lựa chọn cách đáp ứng giao diện, **không phải bằng chứng xác thực hay phân quyền**. Mọi event nhạy cảm vẫn phải kiểm tra đăng nhập, quyền và CSRF, và tuyệt đối không bỏ qua validation chỉ vì request được đánh dấu Ajax.
+**Note:** Headers and query/form parameters are sent by the client; they are signals for choosing how to respond in the UI, **not proof of authentication or authorization**. Every sensitive event must still check login, permissions, and CSRF, and validation must never be skipped just because a request is marked as Ajax.
 
-## 5. Client gửi Ajax request như thế nào?
+## 5. How Does the Client Send an Ajax Request?
 
-Giả sử một trang trong flow có form tính lại giá vận chuyển. JSP nhận `flowExecutionUrl` từ Web Flow:
+Suppose a page in a flow has a form to recalculate the shipping cost. The JSP receives `flowExecutionUrl` from Web Flow:
 
 ```jsp
 <form id="shippingForm"
       method="post"
       action="${flowExecutionUrl}">
-    <label for="postalCode">Mã bưu chính</label>
+    <label for="postalCode">Postal Code</label>
     <input id="postalCode" name="postalCode">
     <button type="submit" name="_eventId_recalculate">
-        Tính lại phí
+        Recalculate Fee
     </button>
-    <!-- Nếu dùng Spring Security, đặt CSRF hidden input theo cấu hình -->
+    <!-- If using Spring Security, place the CSRF hidden input as configured -->
 </form>
 ```
 
-Người dùng chưa bật JavaScript vẫn có thể submit form. Khi muốn gửi bằng `fetch`, JavaScript phải chủ động đặt tín hiệu mà `AjaxHandler` hiểu được:
+Users without JavaScript enabled can still submit the form. When sending via `fetch`, JavaScript must explicitly set a signal that `AjaxHandler` understands:
 
 ```javascript
 const form = document.querySelector("#shippingForm");
@@ -186,7 +186,7 @@ form.addEventListener("submit", async (event) => {
         body: data
     });
 
-    // Đây chỉ là bước nhận phản hồi, chưa phải renderer fragment.
+    // This is only the response-receiving step, not a fragment renderer yet.
     if (!response.ok) {
         console.error("Flow request failed:", response.status);
         return;
@@ -194,8 +194,8 @@ form.addEventListener("submit", async (event) => {
 
     const redirect = response.headers.get("Spring-Redirect-URL");
     if (redirect) {
-        // Ứng dụng cần quy định cách xử lý redirect an toàn
-        // và đồng bộ URL/flow execution của trình duyệt.
+        // The application needs a policy for handling redirects safely
+        // and keeping the browser URL/flow execution synchronized.
         console.log("Ajax redirect requested:", redirect);
         return;
     }
@@ -206,27 +206,27 @@ form.addEventListener("submit", async (event) => {
 });
 ```
 
-Ở ví dụ này:
+In this example:
 
-1. `form.action` là **URL của execution đang diễn ra**, không phải đường dẫn controller tạo mới mỗi lần.
-2. `FormData` chuyển các input cùng tên event `_eventId_recalculate`; nếu có hidden CSRF token, nó cũng đi theo form.
-3. `Accept: text/html;type=ajax` được đặt **tường minh** để tương thích với `DefaultAjaxHandler`.
-4. `credentials: "same-origin"` giữ cookie phiên cho yêu cầu cùng origin; mất session có thể khiến Web Flow không tìm lại được execution.
-5. Đoạn mã chủ ý **chưa gắn response vào DOM**. Cách xử lý HTML fragment hoặc thông điệp protocol phải khớp chính xác với view technology và thư viện client của dự án.
+1. `form.action` is **the URL of the ongoing execution**, not a controller path that creates a new one every time.
+2. `FormData` forwards the inputs along with the event name `_eventId_recalculate`; if there is a hidden CSRF token, it goes with the form as well.
+3. `Accept: text/html;type=ajax` is set **explicitly** to be compatible with `DefaultAjaxHandler`.
+4. `credentials: "same-origin"` keeps the session cookie for same-origin requests; losing the session can prevent Web Flow from finding the execution again.
+5. The snippet intentionally **does not attach the response to the DOM yet**. How HTML fragments or protocol messages are handled must match the project's exact view technology and client library.
 
-Nếu đang sử dụng Spring JavaScript hoặc thư viện tích hợp riêng, ưu tiên hợp đồng Ajax của thư viện đó thay vì trộn cơ chế `fetch` tự viết với renderer fragment cũ. `fetch` không tự chuyển `Spring-Redirect-URL` thành chuyển trang trình duyệt; client phải xử lý điều hướng theo chính sách ứng dụng.
+If you are using Spring JavaScript or a dedicated integration library, prefer that library's Ajax contract rather than mixing a custom `fetch` mechanism with the legacy fragment renderer. `fetch` does not automatically convert `Spring-Redirect-URL` into a browser page navigation; the client must handle navigation according to application policy.
 
-## 6. Nhận diện Ajax khác với chọn fragment để render
+## 6. Detecting Ajax Differs from Selecting a Fragment to Render
 
-Đây là hai quyết định liên quan nhưng **không đồng nhất**:
+These are two related decisions, but **they are not identical**:
 
-**Nhận diện Ajax:** `AjaxHandler` xác định request có đặc tính Ajax; Web Flow có thể tránh redirect thông thường hoặc dùng thông báo redirect dành cho Ajax.
+**Ajax detection:** `AjaxHandler` determines whether the request has Ajax characteristics; Web Flow can avoid a normal redirect or use an Ajax-specific redirect notification.
 
-**Chọn fragment:** flow/view xác định vùng HTML nào cần cập nhật. Spring Web Flow hỗ trợ lệnh `<render fragments="..."/>` trong transition của một `view-state`. Để thực sự trả một phần giao diện, công nghệ view phải hỗ trợ render fragment riêng biệt (chẳng hạn cấu hình Tiles/Ajax view trong các ví dụ Spring JS).
+**Fragment selection:** the flow/view specifies which HTML region to update. Spring Web Flow supports the `<render fragments="..."/>` instruction in a `view-state` transition. To actually return part of the UI, the view technology must support rendering isolated fragments (such as Tiles/Ajax view configuration in Spring JS examples).
 
-### 6.1. Ví dụ transition giữ nguyên state
+### 6.1. Example of a Transition That Keeps the Same State
 
-Giả sử một trang kết quả tìm kiếm có fragment `searchResultsFragment`:
+Suppose a search results page has a `searchResultsFragment` fragment:
 
 ```xml
 <view-state id="searchResults" view="hotels/search">
@@ -244,7 +244,7 @@ Giả sử một trang kết quả tìm kiếm có fragment `searchResultsFragme
 </view-state>
 ```
 
-Đây là một **đoạn bên trong file định nghĩa flow**; các biến `searchCriteria` và bean `hotelService` cần được định nghĩa phù hợp trong flow/application context. `nextPage` là event handler **không có `to`**, nên flow tiếp tục ở `searchResults` và có thể render lại fragment. `review` chuyển sang state khác.
+This is a **snippet inside a flow definition file**; the `searchCriteria` variable and `hotelService` bean must be appropriately defined in the flow/application context. `nextPage` is an event handler **without `to`**, so the flow stays in `searchResults` and can re-render the fragment. `review` transitions to another state.
 
 ```mermaid
 stateDiagram-v2
@@ -254,15 +254,15 @@ stateDiagram-v2
     reviewSelection --> [*]
 ```
 
-**Không có chuyện mọi request Ajax mặc định chỉ trả fragment.** Nếu view resolver trả HTML trang đầy đủ, client Ajax vẫn có thể nhận nguyên trang đó. Muốn partial rendering thực sự, phải có các định nghĩa fragment và view implementation tương thích; với JSP đơn thuần dùng `InternalResourceViewResolver`, không mặc định có khả năng tự cắt ra `searchResultsFragment` chỉ vì flow khai báo `<render>`.
+**It is not true that every Ajax request returns only a fragment by default.** If the view resolver returns a full HTML page, the Ajax client may still receive that entire page. For genuine partial rendering, there must be fragment definitions and a compatible view implementation; with plain JSP using `InternalResourceViewResolver`, there is no built-in capability to slice out `searchResultsFragment` merely because the flow declares `<render>`.
 
-### 6.2. Khi nào cần chuyển trang?
+### 6.2. When Is a Page Navigation Needed?
 
-Web Flow thông thường dùng redirect khi đi vào view-state để URL/Refresh/Back của trình duyệt hoạt động ổn định. Ajax phù hợp với các thao tác **ở nguyên state** như phân trang, kiểm tra biểu mẫu và cập nhật một khối thông tin. Khi chuyển sang state khác, Web Flow có thể yêu cầu redirect; client cần nhận diện và xử lý kết quả đó. Nếu muốn nhúng cả flow nhiều state vào một vùng Ajax, tham khảo cơ chế `mode=embedded` dành cho trường hợp sử dụng tương ứng, thay vì mặc định kỳ vọng mọi transition giữa state đều trả fragment.
+Web Flow normally uses a redirect when entering a view-state so browser URL/Refresh/Back behavior remains stable. Ajax fits operations that **stay in the same state** such as pagination, form validation, and updating a block of information. When transitioning to another state, Web Flow may issue a redirect; the client needs to detect and handle that result. If you want to embed an entire multi-state flow inside an Ajax region, refer to the `mode=embedded` mechanism for that use case rather than expecting every inter-state transition to return a fragment by default.
 
-## 7. Có thể kiểm tra cờ Ajax bên trong flow không?
+## 7. Can the Ajax Flag Be Checked Inside the Flow?
 
-Sau khi adapter xác định request, Web Flow biểu diễn thông tin này qua `ExternalContext.isAjaxRequest()`. Một service hoặc action được gọi trong flow có thể đọc:
+After the adapter classifies the request, Web Flow exposes this information via `ExternalContext.isAjaxRequest()`. A service or action invoked in the flow can read it:
 
 ```java
 import org.springframework.webflow.execution.RequestContext;
@@ -274,34 +274,34 @@ public final class RequestKindInspector {
 }
 ```
 
-Đoạn trên minh họa API đọc cờ **sau khi request đã qua ranh giới MVC/Web Flow**. Không nên dùng cờ này để thay thế các kiểm tra quyền, validation hoặc tính toán nghiệp vụ. Một event `recalculate` có thể dùng chung handler nghiệp vụ cho cả Ajax và submit đầy đủ; phần giao diện được quyết định bởi view rendering.
+The snippet above illustrates the API for reading the flag **after the request has crossed the MVC/Web Flow boundary**. This flag should not be used to replace authorization checks, validation, or business calculations. A `recalculate` event can share the same business handler for both Ajax and full submissions; the UI presentation is decided by view rendering.
 
-Để test phần flow mà không cần HTTP, `MockExternalContext` của Spring Web Flow cho phép đặt `setAjaxRequest(true)` rồi đọc `isAjaxRequest()`. Tuy nhiên, test như vậy chỉ kiểm tra **flow nhận cờ đúng**, chưa chứng minh `FlowHandlerAdapter` đã nhận diện header/parameter của request thật. Phần nhận diện cần một kiểm thử tích hợp ở tầng Servlet/MVC.
+To test the flow logic without HTTP, Spring Web Flow's `MockExternalContext` allows calling `setAjaxRequest(true)` and then reading `isAjaxRequest()`. However, such a test only verifies **that the flow receives the flag correctly**; it does not prove that `FlowHandlerAdapter` detected the header/parameter of a real request. Detection requires an integration test at the Servlet/MVC layer.
 
-## 8. Bộ kịch bản kiểm thử cần có
+## 8. Essential Test Scenarios
 
-Giả sử server sử dụng `DefaultAjaxHandler`, và bạn gửi request đến **URL execution hợp lệ** sau khi đã mở flow:
+Suppose the server uses `DefaultAjaxHandler`, and you send requests to a **valid execution URL** after opening a flow:
 
-| Kịch bản | Dữ liệu request | Kỳ vọng |
+| Scenario | Request data | Expected result |
 | --- | --- | --- |
-| 1. Submit thông thường | Không có header Ajax, không có `ajaxSource` | `isAjaxRequest() == false`; flow vẫn nhận event. |
-| 2. Header mặc định của Web Flow | `Accept: text/html;type=ajax` | `isAjaxRequest() == true`. |
-| 3. Parameter theo hợp đồng | Có tham số `ajaxSource` | `isAjaxRequest() == true` nếu handler hỗ trợ. |
-| 4. Chỉ có XHR header | `X-Requested-With: XMLHttpRequest` | Với `DefaultAjaxHandler` chưa mở rộng, không được mặc định kỳ vọng `true`. |
-| 5. Header XHR và handler mở rộng | Như kịch bản 4 với `HeaderAwareAjaxHandler` | `isAjaxRequest() == true`. |
-| 6. Event không khớp | Có marker Ajax, nhưng `_eventId_unknown` | Ajax được nhận diện; flow vẫn có thể từ chối hoặc không tìm thấy transition. |
-| 7. Execution hết hạn | Ajax marker hợp lệ nhưng key/session không còn | Phải xử lý lỗi phục hồi; marker Ajax không tạo lại execution đã mất. |
-| 8. Cập nhật fragment | Ajax marker, event tại state hiện tại, `<render fragments="..."/>` và view hỗ trợ | Phần view được chỉ định được render theo giao thức tương thích. |
-| 9. Chuyển state | Ajax marker cùng event có `to` sang state khác | Kiểm tra response redirect và logic client; không kỳ vọng cập nhật DOM tự động. |
+| 1. Standard submit | No Ajax header, no `ajaxSource` | `isAjaxRequest() == false`; flow still receives the event. |
+| 2. Web Flow default header | `Accept: text/html;type=ajax` | `isAjaxRequest() == true`. |
+| 3. Contract parameter | Has `ajaxSource` parameter | `isAjaxRequest() == true` if the handler supports it. |
+| 4. XHR header only | `X-Requested-With: XMLHttpRequest` | With an unextended `DefaultAjaxHandler`, do not assume `true` by default. |
+| 5. XHR header and extended handler | Same as scenario 4 with `HeaderAwareAjaxHandler` | `isAjaxRequest() == true`. |
+| 6. Unmatched event | Has Ajax marker, but `_eventId_unknown` | Ajax is detected; flow may still reject or find no transition. |
+| 7. Expired execution | Valid Ajax marker, but key/session is gone | Must handle recovery error; an Ajax marker does not recreate a lost execution. |
+| 8. Fragment update | Ajax marker, event in current state, `<render fragments="..."/>` and supported view | The specified view part is rendered according to the compatible protocol. |
+| 9. State transition | Ajax marker with an event having `to` to another state | Check redirect response and client logic; do not expect automatic DOM updates. |
 
-Khi kiểm thử bằng công cụ HTTP, phải giữ **cookie phiên**, URL execution và CSRF token (nếu áp dụng). Các ví dụ lệnh sau dùng URL minh họa, hãy thay bằng giá trị lấy từ trang flow thật:
+When testing with HTTP tools, you must preserve the **session cookie**, execution URL, and CSRF token (if applicable). The following example commands use illustrative URLs; replace them with values obtained from a real flow page:
 
 ```bash
-# Request thường: mở flow để lấy cookie/session và execution URL.
+# Standard request: open the flow to get the cookie/session and execution URL.
 curl -i -c cookies.txt "http://localhost:8080/shop/checkout"
 
-# Gửi Ajax tới URL execution nhận được từ form của flow.
-# Thay <flow-execution-url> bằng URL thực và bổ sung CSRF token nếu cần.
+# Send Ajax to the execution URL obtained from the flow form.
+# Replace <flow-execution-url> with the real URL and add a CSRF token if needed.
 curl -i -b cookies.txt \
   -H "Accept: text/html;type=ajax" \
   -X POST \
@@ -309,51 +309,51 @@ curl -i -b cookies.txt \
   "<flow-execution-url>"
 ```
 
-Để so sánh, bỏ header `Accept` đặc biệt và gửi lại từ **một execution hợp lệ**. Tránh dùng lại URL cũ sau khi execution đã chuyển state hoặc hết hạn vì kết quả khi đó có thể bị chi phối bởi vòng đời flow thay vì cách nhận diện Ajax.
+To compare, omit the special `Accept` header and resend from **a valid execution**. Avoid reusing an old URL after the execution has transitioned states or expired, because the result would then be governed by the flow lifecycle rather than Ajax detection.
 
-Trong Chrome/Edge DevTools, mở **Network** rồi so sánh `Request Headers`, `Form Data`, `Response Headers` và `Response Body`. Đặc biệt kiểm tra `Spring-Redirect-URL` khi có chuyển hướng Ajax, và xác nhận body chỉ chứa fragment nếu view resolver thực sự được cấu hình làm việc đó.
+In Chrome/Edge DevTools, open **Network** and compare `Request Headers`, `Form Data`, `Response Headers`, and `Response Body`. In particular, inspect `Spring-Redirect-URL` when an Ajax redirect occurs, and confirm the body contains only the fragment if the view resolver is actually configured to do so.
 
-## 9. Những lỗi thực tế và cách truy nguyên
+## 9. Common Issues and How to Trace Them
 
-| Hiện tượng | Nguyên nhân có thể | Việc cần kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `fetch` chạy nhưng server coi là request thường | Frontend chỉ gửi `Accept: */*` hoặc header không được handler hiểu | Kiểm tra `Accept`/`ajaxSource` và `FlowHandlerAdapter.ajaxHandler`. |
-| Có `X-Requested-With` nhưng cờ Ajax là `false` | Handler mặc định không dùng header này | Thêm marker được hỗ trợ hoặc cấu hình handler riêng. |
-| Ajax được nhận diện nhưng trả cả trang HTML | View resolver không hỗ trợ partial rendering, fragment chưa được khai báo | Kiểm tra `<render fragments="..."/>`, định nghĩa fragment và renderer thực tế. |
-| Click Ajax không thay đổi dữ liệu | Form không gửi event đúng, transition không có action hoặc binding lỗi | Kiểm tra `_eventId_*`, field form, validator và action. |
-| Đang ở trang nhưng URL flow bị thay đổi bất ngờ | Event chuyển sang view-state khác và flow phát redirect | Kiểm tra `to`, chế độ embedded và `Spring-Redirect-URL`. |
-| Redirect sau Ajax không điều hướng được trình duyệt | `fetch` không tự hiểu giao thức redirect đặc thù | Triển khai redirect client phù hợp và kiểm tra header phản hồi. |
-| Lúc được lúc mất khi mở nhiều tab | Request chạy trên execution key cũ, race giữa các lần POST | Giữ URL execution mới nhất, chống double submit và thử chạy tuần tự. |
-| Ajax bị 401/403 hoặc lỗi CSRF | Thiếu cookie/CSRF token hoặc session hết hạn | Giữ thông tin phiên đúng cách, không vô hiệu hóa bảo vệ. |
-| Bị lỗi khi dùng lại trang sau thời gian dài | Session hoặc repository không còn execution | Cung cấp luồng phục hồi/khởi động lại và thông báo phù hợp. |
-| Tên package AjaxHandler không khớp | Tài liệu đang theo bản Web Flow khác | Kiểm tra Javadoc và dependency thực tế, phân biệt `javax` và `jakarta`. |
+| `fetch` runs but server treats it as a normal request | Frontend only sends `Accept: */*` or a header not understood by the handler | Check `Accept`/`ajaxSource` and `FlowHandlerAdapter.ajaxHandler`. |
+| `X-Requested-With` is present but Ajax flag is `false` | Default handler does not use this header | Add a supported marker or configure a custom handler. |
+| Ajax is detected but returns the full HTML page | View resolver does not support partial rendering, fragment is not declared | Check `<render fragments="..."/>`, fragment definitions, and the actual renderer. |
+| Ajax click does not change data | Form does not send the right event, transition has no action, or binding failed | Check `_eventId_*`, form fields, validator, and action. |
+| Staying on page but flow URL changes unexpectedly | Event transitions to another view-state and flow issues a redirect | Check `to`, embedded mode, and `Spring-Redirect-URL`. |
+| Redirect after Ajax does not navigate the browser | `fetch` does not automatically understand the custom redirect protocol | Implement client-side redirect handling and inspect response headers. |
+| Works intermittently when multiple tabs are open | Request runs on an old execution key, race between POSTs | Keep the latest execution URL, prevent double submits, and test sequentially. |
+| Ajax gets 401/403 or CSRF error | Missing cookie/CSRF token or expired session | Preserve session info properly, do not disable protection. |
+| Error when reusing the page after a long time | Session or repository no longer holds the execution | Provide a recovery/restart flow and an appropriate message. |
+| `AjaxHandler` package name mismatch | Documentation follows a different Web Flow version | Check Javadoc and actual dependencies, distinguish `javax` and `jakarta`. |
 
-Một quy trình chẩn đoán hiệu quả là **kiểm tra request trước**, sau đó đến **AjaxHandler/ExternalContext**, rồi **event/transition**, cuối cùng mới kiểm tra **fragment renderer hoặc redirect**. Cách này giúp xác định đúng lớp lỗi thay vì sửa luồng điều hướng khi header mới là vấn đề.
+An effective diagnostic workflow is to **check the request first**, then **AjaxHandler/ExternalContext**, then **event/transition**, and finally **the fragment renderer or redirect**. This helps pinpoint the exact failing layer instead of altering navigation logic when the header is the real issue.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Trong một flow đặt hàng có state `shipping`, cần nút **Tính lại phí** cập nhật fragment `shippingQuote` và nút **Tiếp tục** chuyển tới `review`. Hãy thiết kế:
+In an ordering flow with a `shipping` state, the **Recalculate Fee** button needs to update the `shippingQuote` fragment and the **Continue** button transitions to `review`. Design:
 
-1. Một `AjaxHandler` có thể nhận ra `Accept: text/html;type=ajax`, đồng thời cân nhắc có cần nhận `X-Requested-With` không.
-2. Một form luôn POST về `flowExecutionUrl`, gửi event `recalculate` hoặc `continue`, giữ CSRF token và cookie phiên.
-3. Một transition không đổi state cho `recalculate` có `<render fragments="shippingQuote"/>`, một transition có `to="review"` cho `continue`.
-4. View resolver/fragment rendering hỗ trợ vùng `shippingQuote`, kèm cách frontend cập nhật DOM hoặc theo giao thức thư viện Ajax đang dùng.
-5. Test hai chế độ Ajax và submit thường; test dữ liệu không hợp lệ, session hết hạn, nút bấm liên tục và chuyển state.
+1. An `AjaxHandler` that recognizes `Accept: text/html;type=ajax`, while considering whether `X-Requested-With` also needs to be recognized.
+2. A form that always POSTs to `flowExecutionUrl`, sends the `recalculate` or `continue` event, and preserves the CSRF token and session cookie.
+3. A same-state transition for `recalculate` with `<render fragments="shippingQuote"/>`, and a transition with `to="review"` for `continue`.
+4. A view resolver/fragment rendering setup supporting the `shippingQuote` region, along with how the frontend updates the DOM or follows the Ajax library protocol in use.
+5. Tests for both Ajax and standard submit modes; tests for invalid data, expired session, rapid repeated clicks, and state transitions.
 
-**Tiêu chí đạt:** handler xác định đúng kiểu request; cả hai kiểu request đều sử dụng cùng quy tắc nghiệp vụ; Ajax cập nhật được fragment khi ở nguyên state; chuyển bước, validation và xử lý redirect phù hợp vòng đời execution.
+**Acceptance criteria:** the handler classifies request types accurately; both request types share the same business rules; Ajax updates the fragment while staying in the same state; step transitions, validation, and redirect handling align with the execution lifecycle.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Ajax là thuộc tính của request tại ranh giới HTTP → Web Flow**; sự kiện `_eventId_*` và execution key là hai khái niệm khác.
-- **`AjaxHandler` là điểm quyết định nhận diện.** `DefaultAjaxHandler` hỗ trợ `Accept: text/html;type=ajax` hoặc `ajaxSource`; `X-Requested-With` không được mặc định coi là đủ nếu chưa kiểm tra handler.
-- **`FlowHandlerAdapter` đưa kết quả xuống `ExternalContext.isAjaxRequest()`**; flow vẫn điều khiển state, event và transition như bình thường.
-- **Nhận diện Ajax không đồng nghĩa render fragment.** Phải có `<render fragments="..."/>` và view renderer hỗ trợ.
-- **Khôi phục execution, xử lý redirect và kiểm soát phiên** vẫn cần được thiết kế kể cả khi giao diện không tải lại cả trang.
+- **Ajax is a request property at the HTTP → Web Flow boundary**; `_eventId_*` events and execution keys are separate concepts.
+- **`AjaxHandler` is the detection decision point.** `DefaultAjaxHandler` supports `Accept: text/html;type=ajax` or `ajaxSource`; `X-Requested-With` should not be assumed sufficient without checking the handler.
+- **`FlowHandlerAdapter` passes the result down to `ExternalContext.isAjaxRequest()`**; the flow still controls states, events, and transitions as normal.
+- **Detecting Ajax does not equal rendering a fragment.** You must have `<render fragments="..."/>` and a supporting view renderer.
+- **Execution recovery, redirect handling, and session control** must still be designed even when the UI does not reload the entire page.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow – DefaultAjaxHandler JavaDoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/context/servlet/DefaultAjaxHandler.html): hợp đồng nhận diện Ajax và thông báo redirect.
-- [Spring Web Flow – Constant Field Values](https://docs.spring.io/spring-webflow/docs/current/api/constant-values.html): giá trị chính thức của `AJAX_ACCEPT_CONTENT_TYPE`, `AJAX_SOURCE_PARAM` và các response header.
-- [Spring Web Flow – FlowHandlerAdapter JavaDoc](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): `getAjaxHandler()` và `setAjaxHandler(...)` ở tầng tích hợp MVC.
-- [Spring Web Flow – Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#rendering-views): event handler và `<render fragments="..."/>`.
-- [Spring Web Flow – Ajax and Fragments](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-javascript-quick-reference): tích hợp Spring JavaScript, view fragments và Ajax redirect.
+- [Spring Web Flow – DefaultAjaxHandler JavaDoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/context/servlet/DefaultAjaxHandler.html): Ajax detection and redirect notification contract.
+- [Spring Web Flow – Constant Field Values](https://docs.spring.io/spring-webflow/docs/current/api/constant-values.html): official values of `AJAX_ACCEPT_CONTENT_TYPE`, `AJAX_SOURCE_PARAM`, and response headers.
+- [Spring Web Flow – FlowHandlerAdapter JavaDoc](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): `getAjaxHandler()` and `setAjaxHandler(...)` at the MVC integration layer.
+- [Spring Web Flow – Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#rendering-views): event handlers and `<render fragments="..."/>`.
+- [Spring Web Flow – Ajax and Fragments](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-javascript-quick-reference): Spring JavaScript integration, view fragments, and Ajax redirects.

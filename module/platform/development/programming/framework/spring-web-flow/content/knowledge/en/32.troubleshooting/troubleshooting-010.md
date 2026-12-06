@@ -1,159 +1,159 @@
-# Lỗi view, tài nguyên Faces và cấu hình ViewResolver
+# View Errors, Faces Resources, and `ViewResolver` Configuration
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Flow đã đi tới state `enterDetails` nhưng người dùng thấy 404. Trang Faces hiển thị form nhưng nút Ajax không phản hồi. Controller MVC tìm được template, còn cùng tên view trong Web Flow lại thất bại. Những biểu hiện này có thể xuất phát từ các ranh giới khác nhau, dù đều được mô tả chung là “lỗi giao diện”.
+The flow reaches state `enterDetails`, yet the user gets a 404. A Faces page displays the form, yet the Ajax button does not respond. An MVC controller resolves a template cleanly, while the same view name fails inside Web Flow. These symptoms can originate at different boundaries even though all are loosely described as "UI errors".
 
-Trong **SPRING_WEB_FLOW**, cần lần theo đường đi từ request tới flow, từ state tới view, rồi từ HTML tới các tài nguyên mà trình duyệt tải thêm. Sửa đúng ranh giới giúp giữ nguyên mô hình điều phối bằng state, event, transition và subflow, thay vì đưa thêm logic điều hướng rải rác vào controller để che lỗi.
+In **SPRING_WEB_FLOW**, you must trace the path from request to flow, from state to view, and from HTML to additional browser-loaded assets. Fixing the right boundary preserves coordination via states, events, transitions, and subflows instead of scattering extra navigation logic into controllers to hide the failure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi chọn state, phân giải view, render template và tải tài nguyên.
-- Nhận diện sự khác nhau giữa view theo đường dẫn tương đối của flow và logical view name qua resolver MVC.
-- Nối đúng ViewResolver với cấu hình dựng flow, kiểm tra thứ tự và phạm vi context.
-- Kiểm tra phần tích hợp Faces, resource handler và tài nguyên JavaScript/CSS.
-- Thu thập bằng chứng tối thiểu, sửa có mục tiêu và xác minh cả request đầu lẫn request tiếp theo.
+- Distinguish state selection errors, view resolution errors, template rendering errors, and resource loading errors.
+- Recognize the difference between flow-relative view paths and logical view names resolved through MVC `ViewResolver`s.
+- Wire a `ViewResolver` properly into flow-builder configuration, checking ordering and context scope.
+- Inspect Faces integration, resource handlers, and JavaScript/CSS assets.
+- Gather minimal evidence, apply targeted fixes, and verify both initial and follow-up requests.
 
-Các ví dụ lấy Spring Web Flow 3.0.x, Spring Framework 6 và Jakarta Faces 4 làm mốc. Chỉ áp dụng phần Faces nếu ứng dụng thực sự dùng Faces; một ứng dụng MVC với JSP hoặc template khác không cần thêm Faces để khắc phục lỗi view. Các đoạn cấu hình là ví dụ thực hành, không phải cấu hình đã được kiểm thử trên một ứng dụng cụ thể trong quá trình viết bài.
+Examples reference Spring Web Flow 3.0.x, Spring Framework 6, and Jakarta Faces 4. Apply the Faces sections only if your application actually uses Faces; an MVC app with JSP or another template engine does not need Faces added to fix view errors. Configuration snippets are practical examples, not configurations tested against one specific project during authoring.
 
-## 2. Tách bốn loại lỗi trước khi sửa
+## 2. Separate Four Error Categories Before Making Fixes
 
-| Ranh giới | Câu hỏi | Dấu hiệu cần tìm |
+| Boundary | Question | Clues to Look For |
 |---|---|---|
-| Routing và execution | Request có tới đúng flow và execution không? | Sai handler, không tìm thấy flow/execution, redirect về trang đầu |
-| Lựa chọn và phân giải view | State yêu cầu view nào, cơ chế nào phân giải? | Logical name sai, prefix/suffix sai, view factory không phù hợp |
-| Render template | Template đã được tìm thấy nhưng có dựng được giao diện không? | Lỗi parse, include, EL, model hoặc renderer |
-| Tải tài nguyên client | HTML đã có nhưng script/CSS có tải và chạy không? | 404 resource, HTML thay cho JavaScript, lỗi console hoặc CSP |
+| Routing and execution | Did the request reach the right flow and execution? | Wrong handler, flow/execution not found, redirect back to start |
+| View selection and resolution | Which view does the state ask for, and what resolves it? | Wrong logical name, wrong prefix/suffix, unsuitable view factory |
+| Template rendering | Template was found, yet can it render the UI? | Parse errors, missing includes, EL, model, or renderer bugs |
+| Client resource loading | HTML loaded, yet do scripts/CSS load and run? | 404 on assets, HTML returned instead of JS, console errors, or CSP |
 
-Một 404 của request trang và một 404 của file JavaScript không phải cùng một lỗi. Một exception về thuộc tính model trong Facelets cũng không đồng nghĩa ViewResolver không tìm thấy template.
+A 404 on a page request and a 404 on a JavaScript file are not the same error. Nor does an exception on a Facelets model property mean `ViewResolver` failed to locate the template.
 
 ```mermaid
 flowchart TD
-    A[Request mở hoặc tiếp tục flow] --> B{Đúng handler và execution?}
-    B -->|Không| C[Kiểm tra URL, mapping, session và key]
-    B -->|Có| D{Đúng state và view ID?}
-    D -->|Không| E[Kiểm tra event, transition và biểu thức view]
-    D -->|Có| F{Template được phân giải?}
-    F -->|Không| G[Kiểm tra view factory, resolver và đường dẫn]
-    F -->|Có| H{Render thành công?}
-    H -->|Không| I[Kiểm tra template, EL, model và runtime]
-    H -->|Có| J{Tài nguyên tải và chạy được?}
-    J -->|Không| K[Kiểm tra resource handler, proxy và filter]
-    J -->|Có| L[Kiểm tra postback, Ajax và trạng thái view]
+    A[Request starts or resumes flow] --> B{Right handler and execution?}
+    B -->|No| C[Check URL, mapping, session, and key]
+    B -->|Yes| D{Right state and view ID?}
+    D -->|No| E[Check event, transition, and view expression]
+    D -->|Yes| F{Template resolved?}
+    F -->|No| G[Check view factory, resolver, and paths]
+    F -->|Yes| H{Rendered cleanly?}
+    H -->|No| I[Check template, EL, model, and runtime]
+    H -->|Yes| J{Assets load and run?}
+    J -->|No| K[Check resource handler, proxy, and filters]
+    J -->|Yes| L[Check postback, Ajax, and view state]
 ```
 
-Tên state và tên view có thể khác nhau. Để chẩn đoán, ghi cả hai thay vì chỉ ghi “đang ở bước nhập liệu”. Với subflow, cũng cần xác định active flow hiện tại; view thuộc flow con không nhất thiết nằm cạnh XML của flow cha.
+State names and view names can differ. When diagnosing, record both rather than writing "stuck at details step". For subflows, also identify the active flow; views belonging to a child flow do not necessarily sit next to the parent flow's XML.
 
-## 3. Thu thập bằng chứng tối thiểu
+## 3. Gather Minimal Evidence
 
-Trước khi thay cấu hình, ghi nhận một lần lỗi cụ thể:
+Before editing configuration, record one concrete failing occurrence:
 
 ```text
-Mã tương quan request: req-view-17
-Thao tác: mở flow registration rồi nhấn next
+Request correlation ID: req-view-17
+Action: launch registration flow then click next
 Flow ID: registration
 Active state: enterDetails
-View ID được yêu cầu: registration/details
-Công nghệ dự kiến: JSP qua MVC ViewResolver
-Request trang: GET /learning/spring/registration?execution=...
-Kết quả trang: HTTP 500
-Nguyên nhân liên quan: đường dẫn forward tới JSP không tồn tại
-Tài nguyên lỗi riêng: chưa xác định
+Requested View ID: registration/details
+Expected technology: JSP via MVC ViewResolver
+Page request: GET /learning/spring/registration?execution=...
+Page response: HTTP 500
+Related cause: forward path to JSP does not exist
+Failing sub-resource: none observed yet
 ```
 
-Đây là mẫu thông tin chẩn đoán do ứng dụng thu thập, không phải định dạng log mặc định của Spring Web Flow. Giá trị execution key trong báo cáo dùng chung cần được che nếu không cần thiết.
+This is an application-collected diagnostic template, not a default Spring Web Flow log format. Redact execution keys in shared reports if not needed.
 
-Bằng chứng hữu ích gồm URL thực tế, status, redirect chain, content type, handler xử lý, active flow/state, view ID và cause chain. Với Faces hoặc Ajax, thêm request tài nguyên đầu tiên bị lỗi và console của trình duyệt.
+Useful evidence includes actual URL, status, redirect chain, content type, selected handler, active flow/state, view ID, and cause chain. For Faces or Ajax, include the first failing asset request and browser console output.
 
-Đọc exception tới nguyên nhân có ý nghĩa đầu tiên, rồi đối chiếu với cấu hình. Không chỉ tìm một chuỗi lỗi trên Internet và sao chép bản sửa từ stack khác phiên bản hoặc khác công nghệ view.
+Read exceptions down to the first meaningful cause, then compare with configuration. Never grab a random snippet off the internet and paste a fix meant for a different stack version or view technology.
 
-## 4. Ba không gian đường dẫn thường bị nhầm
+## 4. Three Commonly Confused Path Spaces
 
-### 4.1. Flow-relative view
+### 4.1. Flow-Relative Views
 
-Giả sử flow nằm tại:
+Suppose a flow lives at:
 
 ```text
 /WEB-INF/flows/registration/registration-flow.xml
 ```
 
-Với cơ chế MVC view mặc định theo tài nguyên của flow, view được tìm trong vùng làm việc của flow; suffix mặc định của `MvcViewFactoryCreator` là `.jsp`. Ví dụ cần đối chiếu:
+With the default flow-resource MVC view mechanism, views are resolved relative to the flow's directory; `MvcViewFactoryCreator`'s default suffix is `.jsp`. Example to check:
 
 ```xml
 <view-state id="enterDetails" view="details.jsp"/>
 ```
 
-Template dự kiến trong cách đóng gói này:
+Expected template under this packaging:
 
 ```text
 /WEB-INF/flows/registration/details.jsp
 ```
 
-Không mặc định một bean resolver có prefix `/WEB-INF/views/` đã được áp dụng vào đường dẫn này. `MvcViewFactoryCreator` hỗ trợ cả cơ chế mặc định và việc ủy quyền cho resolver MVC; xem [Javadoc MvcViewFactoryCreator 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html).
+Do not assume a resolver bean with prefix `/WEB-INF/views/` automatically applies to this path. `MvcViewFactoryCreator` supports both its default convention and delegating to MVC resolvers; see [MvcViewFactoryCreator 3.0.0 Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html).
 
-### 4.2. Logical view name qua resolver MVC
+### 4.2. Logical View Names via MVC Resolver
 
-Nếu ứng dụng chủ động dùng resolver có:
+If the application intentionally configures a resolver with:
 
 ```text
 prefix = /WEB-INF/views/
 suffix = .jsp
 ```
 
-thì logical name:
+then the logical name:
 
 ```text
 registration/details
 ```
 
-được ánh xạ theo cấu hình mẫu thành:
+maps under that sample config to:
 
 ```text
 /WEB-INF/views/registration/details.jsp
 ```
 
-Hai lỗi thường gặp khi dùng resolver thêm suffix:
+Two common errors when using suffix-appending resolvers:
 
-| Giá trị đưa vào resolver | Kết quả có thể được tạo | Vấn đề |
+| Value Passed to Resolver | Likely Resolved Path | Problem |
 |---|---|---|
-| `registration/details.jsp` | `/WEB-INF/views/registration/details.jsp.jsp` | Thêm suffix hai lần |
-| `/WEB-INF/views/registration/details` | `/WEB-INF/views//WEB-INF/views/registration/details.jsp` | Lặp prefix |
+| `registration/details.jsp` | `/WEB-INF/views/registration/details.jsp.jsp` | Double suffix |
+| `/WEB-INF/views/registration/details` | `/WEB-INF/views//WEB-INF/views/registration/details.jsp` | Duplicate prefix |
 
-Bảng mô tả phép ghép của resolver mẫu, không phải mọi resolver hoặc mọi template engine đều xử lý giống nhau. Cần xác định view ID thực tế đã đi vào resolver nào.
+This table illustrates sample resolver concatenation; not every resolver or template engine behaves identically. Identify which resolver actually received the view ID.
 
-### 4.3. Faces view ID và URL tài nguyên
+### 4.3. Faces View IDs and Resource URLs
 
-Trong môi trường Faces đã được tích hợp đúng, một view-state có thể chỉ tới Facelets:
+In a properly integrated Faces environment, a `view-state` can target Facelets:
 
 ```xml
 <view-state id="enterDetails" view="details.xhtml"/>
 ```
 
-Tên `.xhtml` không tự bật Faces lifecycle. Nếu flow vẫn được dựng bằng view factory MVC/JSP không phù hợp, chỉ đổi suffix sang `.xhtml` chưa đủ để render component Faces.
+A `.xhtml` filename does not automatically turn on the Faces lifecycle. If the flow is still built with an unsuitable MVC/JSP view factory, changing the suffix to `.xhtml` is not enough to render Faces components.
 
-Ngoài ra, URL của trang flow và URL của tài nguyên Faces là hai loại request khác nhau. Template `details.xhtml` không phải file JavaScript được phục vụ qua resource handler, và resource URL không phải logical view name để đưa vào JSP resolver.
+Moreover, a flow page URL and a Faces asset URL are two distinct request types. Template `details.xhtml` is not a JavaScript asset served by a resource handler, and a resource URL is not a logical view name fed to a JSP resolver.
 
-## 5. Nối resolver MVC vào đúng cấu hình dựng flow
+## 5. Wiring the MVC Resolver into the Right Flow Builder Config
 
-### 5.1. Triệu chứng: controller hoạt động, flow thất bại
+### 5.1. Symptom: Controller Works, Flow Fails
 
-Một `@Controller` có thể dùng resolver được DispatcherServlet phát hiện, còn registry của Web Flow đang dùng `FlowBuilderServices` khác. Vì vậy, “resolver bean đã có trong application context” chưa chứng minh flow đã được dựng bằng resolver đó.
+A `@Controller` can use a resolver discovered by `DispatcherServlet`, while Web Flow's registry uses a different `FlowBuilderServices`. Thus, "a resolver bean exists in the application context" does not prove the flow was built with that resolver.
 
-Chuỗi cần kiểm tra:
+Chain to verify:
 
 ```text
-Flow registry đang được executor sử dụng
-  → FlowBuilderServices của registry đó
+Flow registry used by executor
+  → FlowBuilderServices of that registry
   → MvcViewFactoryCreator
-  → Danh sách ViewResolver thực tế
-  → View được chọn và tài nguyên render
+  → Actual list of ViewResolvers
+  → Selected view and rendered resource
 ```
 
-Đặc biệt chú ý khi có nhiều registry, nhiều servlet context hoặc cấu hình theo profile. Một bean cùng tên trong context khác chưa chắc là bean của request đang lỗi.
+Pay special attention when multiple registries, multiple servlet contexts, or profiles exist. A similarly named bean in another context may not serve the failing request.
 
-### 5.2. Ví dụ nối tường minh cho JSP
+### 5.2. Explicit Wiring Example for JSP
 
-Ví dụ dưới đây minh họa phần dựng flow và phân giải JSP. Nó giả định các handler web, servlet container và JSP runtime đã được cấu hình ở phần còn lại của ứng dụng.
+The snippet below illustrates flow building and JSP resolution. It assumes web handlers, servlet container, and JSP runtime are configured in the rest of the application.
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -195,75 +195,75 @@ Ví dụ dưới đây minh họa phần dựng flow và phân giải JSP. Nó g
 </beans>
 ```
 
-Trong flow của ví dụ này, dùng logical name phù hợp resolver:
+In this example flow, use a logical name matching the resolver:
 
 ```xml
 <view-state id="enterDetails" view="registration/details"/>
 ```
 
-`viewResolvers` là danh sách. Nếu có nhiều resolver, khai báo theo thứ tự muốn ủy quyền; không mặc định một danh sách tự gán bằng XML sẽ được sắp xếp lại giống cách DispatcherServlet phát hiện bean. Chữ ký và quy tắc thứ tự danh sách được mô tả trong [MvcViewFactoryCreator.setViewResolvers](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html).
+`viewResolvers` is a list. When multiple resolvers exist, declare them in desired delegation order; do not assume an XML-injected list automatically re-sorts itself the way `DispatcherServlet` auto-detection does. Method signature and list order rules are described in [MvcViewFactoryCreator.setViewResolvers](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html).
 
-Cách nối resolver chỉ giải quyết ranh giới phân giải view. Nếu JSP không có trong artifact, thiếu JSP engine hoặc template có lỗi tag/EL, cần sửa vấn đề tương ứng sau khi view đã được chọn đúng.
+Resolver wiring only settles the view-resolution boundary. If the JSP is absent from the artifact, the JSP engine is missing, or the template contains tag/EL bugs, fix those issues once the right view is selected.
 
-## 6. Thứ tự resolver, phạm vi xử lý và context
+## 6. Resolver Order, Scope, and Context
 
-### 6.1. Đặt resolver nhận rộng ở cuối
+### 6.1. Put Broad Catch-All Resolvers Last
 
-Một resolver trả `null` có thể nhường cơ hội cho resolver kế tiếp. Tuy nhiên, `InternalResourceViewResolver` thường tạo đối tượng view mà chưa xác nhận tài nguyên JSP thật sự tồn tại, nên cần đặt cuối chuỗi. Xem [Javadoc InternalResourceViewResolver của Spring Framework 6.0](https://docs.spring.io/spring-framework/docs/6.0.0/javadoc-api/org/springframework/web/servlet/view/InternalResourceViewResolver.html).
+A resolver returning `null` yields to the next resolver. However, `InternalResourceViewResolver` typically returns a view object without verifying whether the JSP file actually exists, so it must sit last in the chain. See [Spring Framework 6.0 InternalResourceViewResolver Javadoc](https://docs.spring.io/spring-framework/docs/6.0.0/javadoc-api/org/springframework/web/servlet/view/InternalResourceViewResolver.html).
 
-Ví dụ lỗi:
+Failure example:
 
 ```text
-1. JSP resolver nhận mọi view name
-2. Resolver cho template HTML
+1. JSP resolver accepts every view name
+2. Resolver for HTML templates
 
 View name: reports/summary
-JSP resolver tạo view forward tới JSP không tồn tại.
-Resolver HTML phía sau không có cơ hội xử lý.
+JSP resolver returns a view forwarding to a missing JSP.
+The HTML resolver behind it never gets a chance.
 ```
 
-Bản sửa cần xác định công nghệ nào sở hữu nhóm view nào, đặt thứ tự phù hợp và giới hạn phạm vi tên nếu resolver hỗ trợ. Không chỉ giảm `order` của mọi resolver xuống cùng một giá trị.
+The fix should define which technology owns which views, order resolvers accordingly, and restrict view name patterns where supported. Do not simply lower every resolver's `order` to the same number.
 
-Không dùng điều kiện “resolveViewName trả về khác null” làm bằng chứng file tồn tại. Với JSP, cần render/forward trong môi trường servlet phù hợp để xác minh kết quả cuối.
+Never use `resolveViewName != null` as proof a file exists. For JSPs, render/forward inside a real servlet environment to confirm the final output.
 
-### 6.2. Prefix đúng nhưng forward sai
+### 6.2. Right Prefix, Wrong Forward
 
-Nếu view name trùng URL xử lý và không có ánh xạ tài nguyên phù hợp, forward có thể quay lại handler và gây vòng lặp hoặc lỗi circular view path. Hãy ghi đường dẫn đích của forward, thay vì chỉ nhìn tên logical view.
+If a view name matches a request-handling URL without an appropriate resource mapping, forwarding can loop back into the handler and trigger an infinite loop or circular view path error. Log the actual forward target path rather than looking only at the logical view name.
 
-Đường dẫn dưới `/WEB-INF` thường được dùng cho template nội bộ. Gõ trực tiếp URL `/WEB-INF/...` trên trình duyệt rồi nhận 404 không chứng minh template không thể render qua server-side dispatch.
+Paths under `/WEB-INF` protect internal templates. Typing `/WEB-INF/...` directly in the browser and receiving 404 does not prove the template cannot render via server-side dispatch.
 
-### 6.3. Context cha/con và profile
+### 6.3. Parent/Child Contexts and Profiles
 
-Kiểm tra các điểm sau bằng context thực tế của ứng dụng:
+Check these points against the application's actual runtime context:
 
-- Bean resolver có nằm trong context mà cấu hình flow truy cập được không?
-- Có nhiều `FlowBuilderServices` và registry không; executor dùng registry nào?
-- Profile triển khai có thay prefix, template location hoặc bean view factory không?
-- Cấu hình Java/XML có bị nạp hai lần hoặc tạo hai adapter khác nhau không?
+- Is the resolver bean in a context visible to the flow configuration?
+- Are there multiple `FlowBuilderServices` and registries; which registry does the executor use?
+- Do deployment profiles alter prefixes, template locations, or view factory beans?
+- Is Java/XML configuration loaded twice or creating two competing adapters?
 
-Không dựa vào tên file cấu hình để kết luận nó đã được load. Dùng log khởi tạo, thông tin bean tại runtime hoặc phép kiểm tra cấu hình trong môi trường test.
+Never assume a config file was loaded just because it exists on disk. Verify via startup logs, runtime bean inspection, or integration tests.
 
-## 7. Lỗi riêng của tích hợp Faces
+## 7. Issues Specific to Faces Integration
 
-### 7.1. Các vai trò phải khớp nhau
+### 7.1. Roles That Must Align
 
-Trong một cấu hình Faces/Web Flow, cần kiểm tra các vai trò thay vì sửa riêng một suffix:
+In a Faces/Web Flow setup, verify each role instead of tweaking suffixes blindly:
 
-| Vai trò | Cần xác nhận |
+| Role | What to Confirm |
 |---|---|
-| Faces runtime | Implementation và API tương thích đã được khởi tạo |
-| Dựng flow | Dùng dịch vụ dựng view phù hợp Faces |
-| Vòng đời request | Có context Faces cho request flow và được giải phóng đúng |
-| Adapter web | Xử lý flow và Ajax theo tích hợp Faces |
-| Resource handling | Request JavaScript/CSS được chuyển tới Faces ResourceHandler |
+| Faces runtime | Compatible API and implementation are initialized |
+| Flow building | Uses a Faces-aware view factory builder service |
+| Request lifecycle | `FacesContext` is created for flow requests and released properly |
+| Web adapter | Handles flows and Ajax through Faces integration |
+| Resource handling | JavaScript/CSS requests route to Faces `ResourceHandler` |
 
-`FlowFacesContextLifecycleListener` tạo context cho request flow và giải phóng sau khi xử lý; nó không phải resolver JSP. Xem [Javadoc FlowFacesContextLifecycleListener](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/webflow/FlowFacesContextLifecycleListener.html).
+`FlowFacesContextLifecycleListener` creates the context for flow requests and releases it afterward; it is not a JSP resolver. See [FlowFacesContextLifecycleListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/webflow/FlowFacesContextLifecycleListener.html).
 
-Nếu gặp lỗi không có FacesContext, kiểm tra đường đi thực tế của request và cấu hình vòng đời. Không chữa bằng cách tự giữ FacesContext trong singleton hoặc tự tạo context chung cho nhiều request.
+If you hit a missing `FacesContext` error, inspect the real request path and lifecycle listener wiring. Never work around it by caching `FacesContext` in a singleton or sharing one context across requests.
 
-### 7.2. Phần cấu hình XML cần đối chiếu
+### 7.2. XML Configuration Snippet to Cross-Check
 
-Đoạn dưới là phần trích cho nhánh Faces, giả định namespace `faces`, `webflow` và bean namespace đã được khai báo. Dùng nó để đối chiếu một cấu hình Faces hiện có; không ghép nguyên các bean này vào ví dụ MVC/JSP ở mục 5 rồi để chúng tranh xử lý cùng flow.
+The excerpt below targets the Faces branch, assuming `faces`, `webflow`, and `beans` namespaces are declared. Use it to audit an existing Faces configuration; do not drop these beans straight into the MVC/JSP example from Section 5 and let them compete over the same flow.
 
 ```xml
 <faces:flow-builder-services id="facesFlowBuilderServices"/>
@@ -291,113 +291,113 @@ Nếu gặp lỗi không có FacesContext, kiểm tra đường đi thực tế 
 </bean>
 ```
 
-Trong cấu hình XML tham chiếu của Spring Web Flow, `JsfFlowHandlerAdapter` là adapter dành cho nhánh Faces, còn `faces:resources` nối việc phục vụ tài nguyên. Phần khởi tạo FacesServlet vẫn cần được xử lý theo mô hình triển khai. Xem [Spring Web Flow 3.x: JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
+In Spring Web Flow's reference XML configuration, `JsfFlowHandlerAdapter` serves the Faces branch and `faces:resources` wires resource serving. `FacesServlet` initialization still follows your deployment model. See [Spring Web Flow 3.x: JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/).
 
-Nếu cấu hình bằng Java và dùng `AbstractFacesFlowConfiguration`, lớp nền đã cung cấp bean cho xử lý tài nguyên Faces. Hãy xác nhận cấu hình đó thực sự được nạp trước khi thêm một bộ mapping trùng lặp. Xem [Javadoc AbstractFacesFlowConfiguration](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/config/AbstractFacesFlowConfiguration.html).
+When using Java config with `AbstractFacesFlowConfiguration`, the base class already registers the bean for Faces resource handling. Confirm that configuration actually loads before adding duplicate mappings. See [AbstractFacesFlowConfiguration Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/config/AbstractFacesFlowConfiguration.html).
 
-### 7.3. Nhầm phiên bản và namespace
+### 7.3. Version and Namespace Mismatches
 
-Khi chuyển stack cũ sang Jakarta, đối chiếu đồng thời API, implementation, servlet container, tag namespace và thư viện component. Một JAR còn tham chiếu `javax.faces` trong stack dùng `jakarta.faces` có thể gây lỗi class loading trước khi template được render.
+When migrating legacy stacks to Jakarta, check API, implementation, servlet container, tag namespaces, and component libraries together. A JAR still referencing `javax.faces` on a `jakarta.faces` stack can trigger class-loading errors before any template renders.
 
-Đừng đưa thêm API JAR trùng lặp chỉ để làm biến mất một lỗi thiếu class mà chưa kiểm tra dependency graph. Cần biết thành phần nào được container cung cấp và thành phần nào do ứng dụng đóng gói.
+Never add duplicate API JARs just to silence a missing-class error without checking the dependency graph. Know which artifacts the container provides and which the application packages.
 
-Nếu trang có biểu thức EL không được xử lý hoặc markup component thô, kiểm tra view có đi qua đúng công nghệ render không, namespace có khớp runtime không và file có đang bị phục vụ như tài nguyên tĩnh không.
+If a page outputs raw unevaluated EL expressions or unrendered component tags, verify the view passed through the right rendering engine, namespaces match the runtime, and the file is not being served as static content.
 
-## 8. Chẩn đoán tài nguyên Faces
+## 8. Diagnosing Faces Resources
 
-### 8.1. Bắt đầu từ URL được render thực tế
+### 8.1. Start from the Rendered URL
 
-Mở Network của trình duyệt, lấy URL script/CSS từ HTML hoặc request đã phát sinh. Đối chiếu:
+Open browser Network tools and grab the script/CSS URL from HTML or outgoing requests. Trace:
 
 ```text
-URL công khai trên trình duyệt
+Public URL in browser
   → reverse proxy, context path
   → servlet mapping
-  → Spring HandlerMapping hoặc đường xử lý tài nguyên tương ứng
+  → Spring HandlerMapping or resource pipeline
   → JsfResourceRequestHandler
   → Faces ResourceHandler
-  → tài nguyên trong webapp hoặc JAR
+  → asset in webapp or JAR
 ```
 
-`JsfResourceRequestHandler` ủy quyền cho Faces ResourceHandler để phục vụ tài nguyên webapp và classpath; xem [Javadoc JsfResourceRequestHandler](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/webflow/JsfResourceRequestHandler.html).
+`JsfResourceRequestHandler` delegates to Faces `ResourceHandler` to serve webapp and classpath assets; see [JsfResourceRequestHandler Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/faces/webflow/JsfResourceRequestHandler.html).
 
-Không tự đoán URL rồi hard-code tên thư viện, suffix hay tham số phiên bản. URL do runtime tạo có thể phụ thuộc servlet mapping và context path.
+Never guess URLs and hardcode library names, suffixes, or version parameters. Runtime-generated URLs depend on servlet mappings and context paths.
 
-### 8.2. Đối chiếu library và vị trí đóng gói
+### 8.2. Check Library Names and Packaging Locations
 
-Ví dụ Facelets dùng tài nguyên của ứng dụng:
+Example Facelets snippet referencing an app resource:
 
 ```xml
 <h:outputScript library="platform" name="booking.js" target="body"/>
 ```
 
-Cách đóng gói minh họa:
+Expected packaging layouts:
 
 ```text
-Trong webapp:
+In webapp:
   /resources/platform/booking.js
 
-Trong thư viện JAR:
+In library JAR:
   /META-INF/resources/platform/booking.js
 ```
 
-Tag cần nằm trong trang Faces có namespace phù hợp và cấu trúc `h:head`/`h:body` phù hợp với vị trí render. `library` và `name` được dùng để tìm Resource rồi tạo URL; xem [VDL h:outputScript của Jakarta Faces 4.0](https://jakarta.ee/specifications/faces/4.0/vdldoc/h/outputScript.html).
+The tag must appear on a Faces page with proper namespaces and `h:head`/`h:body` structure matching the target location. `library` and `name` resolve the `Resource` and generate its URL; see [Jakarta Faces 4.0 VDL h:outputScript](https://jakarta.ee/specifications/faces/4.0/vdldoc/h/outputScript.html).
 
-Nếu tài nguyên dùng component library, kiểm tra JAR runtime thực tế có chứa nó. Tài nguyên có trong source tree hoặc dependency ở scope test chưa chứng minh nó có trong artifact triển khai.
+If an asset belongs to a component library, verify the runtime JAR actually ships it. A file present in the source tree or a test-scoped dependency does not prove it exists in the deployed artifact.
 
-### 8.3. Phân loại theo response
+### 8.3. Classify by Response
 
-| Kết quả request tài nguyên | Khả năng cần kiểm tra | Bằng chứng quyết định |
+| Asset Request Outcome | Possibilities to Check | Decisive Evidence |
 |---|---|---|
-| 404 | Mapping hoặc tài nguyên không tồn tại | Handler được chọn, resource name/library và artifact |
-| 302/303 sang đăng nhập | Filter bảo mật chặn resource | Redirect chain và chính sách cho URL tài nguyên cần thiết |
-| 200 nhưng `text/html` | Nhận trang login/error hoặc fallback | Những byte đầu body và URL response cuối |
-| 403 | Chính sách truy cập hoặc chặn ở proxy | Log filter/proxy theo mã tương quan |
-| 500 | Resource handler/runtime khởi tạo lỗi | Cause chain phía server |
-| 200 đúng script nhưng không chạy | Lỗi JavaScript, CSP hoặc thứ tự phụ thuộc | Console và response header liên quan |
-| 304 | Trình duyệt dùng cache theo điều kiện | Bản đã cache có đúng phiên bản và content không |
+| 404 | Mapping or resource missing | Selected handler, resource name/library, and artifact contents |
+| 302/303 to login | Security filter blocked resource | Redirect chain and access rules for required asset URLs |
+| 200 with `text/html` | Returned login/error page or fallback | First bytes of response body and final URL |
+| 403 | Access policy or proxy block | Filter/proxy logs by correlation ID |
+| 500 | Resource handler/runtime initialization error | Server-side cause chain |
+| 200 with JS, won't run | JavaScript error, CSP, or load order | Browser console and response headers |
+| 304 | Browser used conditional cache | Verify cached version and content match |
 
-Dấu hiệu như `Unexpected token '<'` khi tải script thường gợi ý body bắt đầu bằng HTML, nhưng vẫn phải mở response để xác nhận. Đừng đổi MIME type thành JavaScript cho một trang HTML lỗi.
+Errors like `Unexpected token '<'` when loading a script usually mean the body starts with HTML, though still open the response to confirm. Never tweak MIME types to mark an HTML error page as JavaScript.
 
-Nếu cần cho phép tài nguyên phục vụ trước đăng nhập, giới hạn đúng nhóm URL tài nguyên mà ứng dụng sử dụng. Không mở toàn bộ đường dẫn ứng dụng chỉ để làm một file script tải được.
+If assets must load before login, permit only the exact asset URL prefix your app uses. Never open the entire application path just to let one script load.
 
-### 8.4. Trường hợp proxy và context path
+### 8.4. Proxies and Context Paths
 
-Ứng dụng chạy ở root trên máy phát triển nhưng dưới `/learning` ở môi trường triển khai có thể sinh URL khác. Một đường dẫn viết cứng `/resources/...` có thể bỏ mất context path hoặc không đi qua servlet mapping cần thiết.
+An app running at root in local dev yet under `/learning` in deployment generates different URLs. Hardcoding `/resources/...` drops the context path or misses the expected servlet mapping.
 
-So sánh URL được sinh trước và sau proxy, gồm scheme, host, tiền tố đường dẫn và query cần thiết. Chỉ điều chỉnh forwarded headers hoặc rewrite khi đã xác định lớp nào sinh hoặc đổi URL sai; không sửa đồng thời cả proxy lẫn template chỉ để thử vận may.
+Compare generated URLs before and after the proxy, checking scheme, host, path prefix, and query parameters. Only adjust forwarded headers or rewrites once you know which layer generated or altered the URL; do not change proxy and templates at the same time by trial and error.
 
-## 9. Phân biệt template thiếu với lỗi model và scope
+## 9. Distinguish Missing Templates from Model and Scope Errors
 
-Nếu template đã được tìm thấy nhưng render báo thuộc tính không tồn tại, kiểm tra:
+If the template was found yet rendering fails complaining about a missing property, check:
 
-- Tên biến trong flow và biểu thức trong template có khớp không?
-- Biến được tạo trước khi vào view chưa?
-- Getter/setter và kiểu dữ liệu có phù hợp với biểu thức/component không?
-- Biến thuộc view scope đã bị hủy khi rời state hay thuộc flow scope cần giữ qua nhiều bước?
-- View đang thuộc flow con có đang giả định được thấy mọi biến trong flow scope của flow cha không?
+- Do the variable name in the flow and the expression in the template match?
+- Was the variable created before entering the view?
+- Do getters/setters and types match the expression/component?
+- Was a `viewScope` variable destroyed upon leaving a state when `flowScope` was needed across steps?
+- Is a subflow view mistakenly assuming it sees all variables in the parent flow's `flowScope`?
 
-Ví dụ:
+Example:
 
 ```xml
 <var name="registrationForm" class="example.RegistrationForm"/>
 ```
 
-Template minh họa:
+Illustrative template:
 
 ```xml
 <h:inputText value="#{registrationForm.email}"/>
 ```
 
-Đoạn khai báo cần nằm trong flow có mô hình phù hợp, lớp model có thuộc tính `email` truy cập được. Nếu template dùng `#{form.email}` mà không có biến `form`, thêm resolver JSP mới sẽ không giải quyết lỗi EL đó.
+This declaration must sit in a flow with the matching model class exposing a readable `email` property. If the template uses `#{form.email}` while no `form` variable exists, adding another JSP resolver will never cure that EL error.
 
-Nếu view được chọn bằng biểu thức, ghi lại giá trị biểu thức tại request lỗi. Có thể biểu thức chỉ trả đường dẫn sai trong một nhánh quyền, một locale hoặc một outcome của subflow; tên file tồn tại ở nhánh khác không đủ để loại trừ lỗi.
+If the view name comes from an expression, record the evaluated expression value on the failing request. The expression might produce a bad path only for one role branch, one locale, or one subflow outcome; a file existing on another branch does not rule out the bug.
 
-## 10. Log và kiểm tra artifact có mục tiêu
+## 10. Targeted Logging and Artifact Inspection
 
-### 10.1. Bật log đúng phạm vi
+### 10.1. Enable Logging at the Right Scope
 
-Nếu ứng dụng dùng cơ chế cấu hình logging kiểu Spring Boot, có thể tạm thời đối chiếu các nhóm log:
+If your app uses Spring Boot-style logging configuration, temporarily compare these logger groups:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
@@ -405,90 +405,90 @@ logging.level.org.springframework.web.servlet=DEBUG
 logging.level.org.springframework.faces=DEBUG
 ```
 
-Đây là ví dụ cấu hình logging có điều kiện, không phải thuộc tính riêng của Spring Web Flow và không áp dụng nguyên văn cho mọi hệ thống log. Nếu cần chi tiết Faces implementation, chọn logger của implementation thực tế đang dùng.
+This is a conditional logging example, not a Spring Web Flow-specific property, and does not apply verbatim to every logging setup. For Faces implementation internals, use your concrete Faces library's logger.
 
-Tìm các mốc: handler xử lý request, flow/state trước khi render, view ID, đường dẫn template hoặc forward, resource handler và exception gốc. Không mặc định DEBUG sẽ luôn in đủ mọi trường; có thể cần breakpoint hoặc quan sát bổ sung tại môi trường test.
+Look for checkpoints: which handler processed the request, flow/state before rendering, view ID, template/forward path, resource handler, and root exception. Do not assume `DEBUG` always prints every field; you may need breakpoints or extra inspection in a test environment.
 
-Giữ thời gian bật log trong phạm vi chẩn đoán và lọc dữ liệu nhạy cảm khỏi artifact chia sẻ. Không đưa toàn bộ form, cookie hoặc ViewState vào log chỉ để tìm đường dẫn template.
+Keep elevated logging bounded to diagnosis and scrub sensitive data from shared artifacts. Never dump entire forms, cookies, or `ViewState` into logs just to trace a template path.
 
-### 10.2. Kiểm tra bản đóng gói thay vì chỉ source tree
+### 10.2. Inspect the Packaged Artifact Instead of Only the Source Tree
 
-Trong một dự án thử nghiệm đóng gói WAR, có thể kiểm tra nội dung bằng lệnh tương tự:
+In a WAR-packaged test project, inspect contents with a command like:
 
 ```powershell
 jar tf .\build\libs\learning-web.war | rg 'WEB-INF/views|WEB-INF/flows|resources/platform|spring-faces|faces'
 ```
 
-Tên artifact và thư mục build trong lệnh chỉ là ví dụ; dùng đường dẫn thực tế của ứng dụng. Lệnh này liệt kê artifact, chưa chứng minh resource sẽ được handler chọn đúng ở runtime.
+Artifact name and build folder are examples; use your project's actual paths. This command lists packaged entries, though it does not prove a handler selects them at runtime.
 
-Đối chiếu chữ hoa/thường, thư mục template, include và JAR component. Hệ thống phát triển trên Windows có thể che sai lệch tên file mà môi trường Linux hoặc cách đóng gói khác làm lộ ra.
+Verify exact casing, template directories, includes, and component JARs. Developing on Windows can mask filename case mismatches that Linux or a different packaging layout immediately exposes.
 
-Với JSP, kiểm tra cả khả năng hỗ trợ của kiểu đóng gói và servlet container đang dùng. Với template engine khác, kiểm tra template location và integration library phù hợp. Không sao chép template vào nhiều thư mục để “chỗ nào cũng có”, vì cách đó che việc chọn sai view resolver.
+For JSPs, verify support for your packaging style and servlet container. For other template engines, check template locations and integration libraries. Never copy templates into multiple folders "just to make sure it's found", as that hides miswired view resolvers.
 
-## 11. Ba tình huống chẩn đoán mẫu
+## 11. Three Sample Diagnostic Scenarios
 
-### 11.1. Controller MVC render được, flow báo không tìm thấy view
+### 11.1. MVC Controller Renders Cleanly, Flow Reports View Not Found
 
-**Bối cảnh:** Controller trả `registration/details` và hoạt động. Flow dùng cùng tên nhưng lỗi khi vào `enterDetails`.
+**Context:** A controller returns `registration/details` and works. A flow uses the same name yet fails upon entering `enterDetails`.
 
-**Bằng chứng cần thu:** registry của executor, `FlowBuilderServices`, view factory và đường dẫn mà flow thực sự yêu cầu.
+**Evidence to gather:** executor's registry, `FlowBuilderServices`, view factory, and the exact path the flow requested.
 
-**Giả thuyết:** Flow vẫn dùng cách tìm tài nguyên tương đối trong thư mục flow, chưa ủy quyền cho resolver của MVC.
+**Hypothesis:** The flow still resolves resources relative to the flow directory rather than delegating to the MVC resolver.
 
-**Cách sửa khi giả thuyết được xác nhận:** Nối resolver vào `MvcViewFactoryCreator`, nối factory vào builder services và registry đúng như kiến trúc dự kiến. Giữ logical view name nhất quán với prefix/suffix.
+**Fix once confirmed:** Wire the resolver into `MvcViewFactoryCreator`, wire that factory into `FlowBuilderServices`, and attach it to the registry per architecture. Keep logical view names aligned with prefix/suffix.
 
-**Xác minh:** Khởi động flow qua HTTP, render được template đã đóng gói, gửi event đi bước tiếp theo rồi quay lại. Không dừng ở việc application context khởi tạo thành công.
+**Verification:** Launch the flow over HTTP, render the packaged template, submit an event to advance, and navigate back. Do not stop merely because the application context booted cleanly.
 
-### 11.2. Trang Faces hiện nhưng nút Ajax không hoạt động
+### 11.2. Faces Page Appears, Yet Ajax Button Does Nothing
 
-**Bối cảnh:** HTML trang trả 200. Console báo lỗi script; request JavaScript có content type HTML.
+**Context:** Page HTML returns 200. Console shows script errors; the JavaScript request returns HTML content type.
 
-**Bằng chứng cần thu:** URL script do runtime sinh, redirect chain, body đầu response và filter xử lý.
+**Evidence to gather:** runtime-generated script URL, redirect chain, initial response body bytes, and active filters.
 
-**Giả thuyết:** Request tài nguyên bị chuyển tới trang đăng nhập hoặc fallback HTML, không tới resource handler.
+**Hypothesis:** The asset request routed to a login page or HTML fallback instead of the resource handler.
 
-**Cách sửa khi được xác nhận:** Sửa mapping hoặc chính sách truy cập đúng nhóm resource; giữ nguyên luồng bảo vệ trang nghiệp vụ. Không thay JavaScript bằng bản chép tay từ phiên bản khác để né resource pipeline.
+**Fix once confirmed:** Fix mapping or security access rules for the exact resource group while keeping business pages protected. Never copy-paste JS files from another version manually to bypass the resource pipeline.
 
-**Xác minh:** Tài nguyên tải với nội dung đúng, Ajax phát request, partial response hợp lệ, vùng đích thay đổi và thao tác lần hai vẫn thành công.
+**Verification:** Asset loads with valid JS content, Ajax fires, partial response is valid, target DOM updates, and a second interaction succeeds.
 
-### 11.3. Chạy local được, triển khai lỗi template hoặc include
+### 11.3. Works Locally, Deployment Fails on Template or Include
 
-**Bối cảnh:** Máy phát triển tìm thấy `Details.xhtml`, nhưng cấu hình tham chiếu `details.xhtml`; artifact triển khai giữ tên khác chữ hoa/thường hoặc thiếu include.
+**Context:** Dev machine finds `Details.xhtml`, while config references `details.xhtml`; deployed artifact holds mismatched casing or omits an include.
 
-**Bằng chứng cần thu:** Tên trong cấu hình, URL/resource location đã resolve và nội dung artifact đã triển khai.
+**Evidence to gather:** name in config, resolved URL/resource location, and deployed artifact contents.
 
-**Giả thuyết:** Sai lệch đóng gói hoặc chữ hoa/thường, không phải lỗi transition.
+**Hypothesis:** Packaging or filename case mismatch, not a transition error.
 
-**Cách sửa khi được xác nhận:** Chuẩn hóa tên và đường dẫn, sửa quy tắc đóng gói nếu cần, triển khai đúng artifact. Không thêm redirect qua controller chỉ vì flow đã tới đúng state nhưng template thiếu.
+**Fix once confirmed:** Normalize filenames and paths, fix packaging rules if needed, and deploy the corrected artifact. Never add a controller redirect workaround just because the flow reached the right state while the template was missing.
 
-**Xác minh:** Kiểm tra chính artifact triển khai, gồm template chính, include và tài nguyên, rồi đi lại hành trình nhiều bước.
+**Verification:** Inspect the deployed artifact directly—including main template, includes, and assets—then walk through the multi-step journey again.
 
-## 12. Xác minh sau sửa và ngăn tái diễn
+## 12. Post-Fix Verification and Preventing Recurrence
 
-| Phép kiểm tra | Chứng minh được | Giới hạn |
+| Check | Proves | Limitation |
 |---|---|---|
-| Context khởi tạo | Bean và cấu hình cơ bản hợp lệ | Chưa render template |
-| Gọi resolver | Tên view được resolver nhận | JSP View khác null chưa chứng minh tài nguyên tồn tại |
-| Flow test không servlet | State/event đúng | Có thể dùng view giả hoặc không chạy renderer thật |
-| HTTP integration | Routing, forward/render trong runtime web | Chưa chắc JavaScript hoạt động |
-| Trình duyệt | Tài nguyên, DOM, Ajax và thao tác tiếp theo | Chỉ bao phủ kịch bản và môi trường đã chạy |
-| Kiểm tra artifact | Tệp và dependency có được đóng gói | Chưa chứng minh mapping runtime đúng |
+| Context startup | Beans and basic wiring are valid | Does not render templates |
+| Calling resolver | Resolver recognizes view name | Non-null JSP `View` does not prove file exists |
+| Non-servlet flow test | States/events work | May use mock views or skip real renderers |
+| HTTP integration | Routing and forward/render in web runtime | Does not prove client JavaScript executes |
+| Browser test | Assets, DOM, Ajax, and follow-up actions | Covers only tested scenarios and environments |
+| Artifact inspection | Files and dependencies are packaged | Does not prove runtime handler mapping is right |
 
-Sau một bản sửa, chạy lại đúng đường gây lỗi và một chuỗi tiếp tục flow: mở bước → nhập dữ liệu → gửi event → quay lại hoặc tiếp tục. Với Faces, kiểm tra tài nguyên tải thật, validation hiển thị được và postback tiếp theo không dùng trạng thái hỏng.
+After a fix, re-run the exact failing path plus a continuation sequence: enter step → fill input → fire event → navigate back or forward. For Faces, verify real asset loading, visible validation errors, and clean follow-up postbacks without corrupted state.
 
-Nếu render lỗi sau một action đã có tác dụng phụ, không mặc định người dùng tải lại sẽ an toàn. Kiểm tra tác vụ đã commit chưa và thiết kế retry/chống trùng phù hợp; lỗi hiển thị không tự hoàn tác dữ liệu đã ghi.
+If rendering fails after an action caused side effects, never assume a user browser reload is safe. Check whether the action already committed and enforce proper retry/idempotency rules; a view error does not automatically roll back persisted data.
 
-Nếu thay đổi liên quan cache, phân biệt cache trình duyệt, proxy, resolver và flow definition. Xóa một cache có thể giúp kiểm chứng nhưng không thay cho việc triển khai đúng cấu hình. Không tắt mọi cache lâu dài như một bản sửa chung.
+If changes involve caching, separate browser cache, proxy cache, resolver cache, and flow definition cache. Clearing caches helps verify behavior without replacing proper deployment configuration. Never disable all caches permanently as a blanket fix.
 
-### Bài thực hành
+### Practice Exercise
 
-Trong dự án thử nghiệm, tạo lần lượt một lỗi có chủ đích rồi khôi phục:
+In a test project, intentionally introduce one failure at a time and restore it:
 
-1. Thêm `.jsp` vào logical view name khi resolver đã thêm suffix; ghi đường dẫn sai và sửa đúng tên.
-2. Ngắt liên kết registry với builder services dự kiến; chứng minh flow và controller không còn dùng cùng đường phân giải.
-3. Đặt resolver JSP trước resolver chuyên biệt; quan sát resolver nào chiếm view name.
-4. Nếu dùng Faces, làm sai `library` hoặc `name` của một resource; phân biệt lỗi thiếu tài nguyên với lỗi mapping.
-5. Tạo một response HTML cho URL script trong môi trường test; xác định bằng content type và body.
-6. Kiểm tra template và resource trong artifact trước khi chạy lại hành trình qua HTTP.
+1. Append `.jsp` to a logical view name when the resolver already adds the suffix; capture the resolved path and fix the name.
+2. Disconnect the registry from the intended `FlowBuilderServices`; prove the flow and controller no longer share the same resolution path.
+3. Place a broad JSP resolver ahead of a specialized resolver; observe which resolver claims the view name.
+4. If using Faces, break a resource's `library` or `name`; distinguish missing-resource errors from mapping errors.
+5. Return an HTML response for a script URL in a test environment; identify it via content type and body.
+6. Verify templates and resources inside the packaged artifact before re-running the journey over HTTP.
 
-Tiêu chí hoàn thành là giải thích được request đã đi qua handler nào, state đã chọn view nào, cơ chế nào phân giải template, tài nguyên nào thất bại và bằng chứng nào cho thấy bản sửa có hiệu lực. Khi những ranh giới này rõ ràng, lỗi giao diện không còn bị sửa bằng những thay đổi điều hướng hoặc cấu hình không liên quan.
+Completion criteria: you can explain which handler received the request, which view the state selected, which mechanism resolved the template, which asset failed, and what evidence proves the fix holds. When those boundaries are clear, UI failures stop getting patched with unrelated navigation or configuration hacks.

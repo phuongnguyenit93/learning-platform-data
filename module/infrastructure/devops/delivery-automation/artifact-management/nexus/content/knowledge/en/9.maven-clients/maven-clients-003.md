@@ -1,60 +1,60 @@
-# Đặt thông tin xác thực trong server theo đúng id
+# Setting Credentials in server by Matching ID
 
-## 1. Mục tiêu: Maven phải chọn đúng credentials cho đúng Nexus repository
+## 1. Goal: Ensuring Maven Selects the Right Credentials for the Right Nexus Repository
 
-Một hệ thống Sonatype Nexus Repository thường có ba điểm truy cập Maven khác nhau:
+A Sonatype Nexus Repository setup typically has three distinct Maven access points:
 
-- `maven-public`: **group** phục vụ tải dependency từ hosted/proxy.
-- `maven-releases`: **hosted** nhận các phiên bản release đã phát hành.
-- `maven-snapshots`: **hosted** nhận các phiên bản `-SNAPSHOT`.
+- `maven-public`: a **group** serving dependency downloads from hosted/proxy repositories.
+- `maven-releases`: a **hosted** repository receiving released versions.
+- `maven-snapshots`: a **hosted** repository receiving `-SNAPSHOT` versions.
 
-Để Maven tự động tải, build và publish artifact, mỗi request cần dùng **đúng địa chỉ** và **đúng thông tin xác thực**. Maven không chọn username/password vì URL “trông giống” tên kho. Nó tra trong `settings.xml` theo **`<server><id>...</id></server>`** khớp với ID của repository hoặc mirror đang thực sự được truy cập.
+For Maven to automatically download, build, and publish artifacts, every request must use the **right address** and **right credentials**. Maven does not pick a username/password because a URL "looks like" a repository name. It looks up **`<server><id>...</id></server>`** in `settings.xml`, matching the ID of the repository or mirror actually being accessed.
 
-Sau bài học thuộc chương **Maven client**, bạn có thể:
+After this lesson in the **Maven client** chapter, you will be able to:
 
-1. Xác định ID nào được dùng khi tải dependency qua `<mirrors>`, repository và plugin repository.
-2. Xác định ID nào được dùng khi `mvn deploy` tới hosted release hoặc snapshot.
-3. Viết `settings.xml` bảo mật, tách tài khoản đọc với tài khoản phát hành.
-4. Kiểm tra đúng settings file được Maven nạp ở máy local và runner CI/CD.
-5. Điều tra lỗi HTTP 401/403, sai server ID, sai mirror và thay đổi bảo mật của Maven 3.10+.
-6. Hiểu lý do không lưu token trong `pom.xml` hoặc repository Git.
+1. Identify which ID is used when downloading dependencies via `<mirrors>`, repositories, and plugin repositories.
+2. Identify which ID is used when running `mvn deploy` to a hosted release or snapshot repository.
+3. Write a secure `settings.xml` separating read accounts from publishing accounts.
+4. Verify the exact settings file loaded by Maven on local machines and CI/CD runners.
+5. Troubleshoot HTTP 401/403 errors, mismatched server IDs, wrong mirrors, and security changes in Maven 3.10+.
+6. Understand why tokens should never be stored in `pom.xml` or Git repositories.
 
-> **Ý chính:** `server.id` là **khóa tra cứu credential** của Maven; nó phải khớp với **ID endpoint được Maven dùng**, không nhất thiết khớp tên tài khoản, hostname hay tên repository trong Nexus UI.
+> **Key idea:** `server.id` is Maven's **credential lookup key**; it must match the **ID of the endpoint Maven uses**, not necessarily the username, hostname, or repository name in the Nexus UI.
 
-## 2. Ba cấu hình: địa chỉ, cách chuyển hướng và credentials
+## 2. Three Configurations: Addresses, Redirection, and Credentials
 
-| Vị trí | Vai trò | Ví dụ ID | Có nên chứa bí mật? |
+| Location | Role | Example ID | Should It Contain Secrets? |
 |---|---|---|---|
-| `pom.xml / distributionManagement / repository` | URL đích phát hành release | `nexus-releases` | **Không** |
-| `pom.xml / distributionManagement / snapshotRepository` | URL đích phát hành snapshot | `nexus-snapshots` | **Không** |
-| `settings.xml / mirrors / mirror` | Thay thế endpoint resolve dependency bằng một mirror | `nexus-public` | **Không** ở chính `<mirror>` |
-| `settings.xml / profiles / repositories` | Khai báo remote repository cho dependency | `company-repo` | Không ở định nghĩa repository |
-| `settings.xml / profiles / pluginRepositories` | Khai báo nguồn tải Maven plugin | `company-plugins` | Không ở định nghĩa pluginRepository |
-| `settings.xml / servers / server` | Credential gắn với một ID repository/mirror | `nexus-public`, `nexus-releases`, `nexus-snapshots` | **Có**, nhưng lấy từ secret an toàn hoặc cơ chế mã hóa thích hợp |
+| `pom.xml / distributionManagement / repository` | Target URL for publishing releases | `nexus-releases` | **No** |
+| `pom.xml / distributionManagement / snapshotRepository` | Target URL for publishing snapshots | `nexus-snapshots` | **No** |
+| `settings.xml / mirrors / mirror` | Replaces dependency resolution endpoints with a mirror | `nexus-public` | **No**, not in `<mirror>` itself |
+| `settings.xml / profiles / repositories` | Declares remote repositories for dependencies | `company-repo` | Not in the repository definition |
+| `settings.xml / profiles / pluginRepositories` | Declares download sources for Maven plugins | `company-plugins` | Not in the pluginRepository definition |
+| `settings.xml / servers / server` | Credentials bound to a repository/mirror ID | `nexus-public`, `nexus-releases`, `nexus-snapshots` | **Yes**, but sourced from a secure secret or appropriate encryption mechanism |
 
-Trong Maven, `<server>` là đối tượng lưu **username/password hoặc phương thức xác thực được hỗ trợ**, chứ **không phải định nghĩa một remote repository**. Riêng `<mirror>` chỉ định một endpoint thay thế khi tải dependency hoặc plugin; mirror không trực tiếp làm thay đổi đích xuất bản trong `distributionManagement`.
+In Maven, `<server>` is an object holding **username/password or supported authentication method**, **not a remote repository definition**. Meanwhile, `<mirror>` specifies an alternate endpoint when downloading dependencies or plugins; a mirror does not directly alter the publish destination in `distributionManagement`.
 
-### 2.1. Cơ chế chọn credentials
+### 2.1. Credential Selection Mechanism
 
 ~~~mermaid
 flowchart TD
-  A["Maven cần truy cập một repository"] --> B{"Tải artifact hay publish?"}
-  B -->|Tải dependency/plugin| C{"Có mirror được chọn?"}
-  C -->|Có| D["Dùng mirror.id làm khóa tra settings.servers"]
-  C -->|Không| E["Dùng id của repository đang được truy cập"]
-  B -->|Publish release/snapshot| F["Dùng id trong distributionManagement tương ứng"]
-  D --> G{"Tìm server.id khớp và credential được phép dùng?"}
+  A["Maven needs to access a repository"] --> B{"Download artifact or publish?"}
+  B -->|Download dependency/plugin| C{"Is a mirror selected?"}
+  C -->|Yes| D["Use mirror.id as key to look up settings.servers"]
+  C -->|No| E["Use id of the repository being accessed"]
+  B -->|Publish release/snapshot| F["Use id in corresponding distributionManagement"]
+  D --> G{"Matching server.id found and credentials allowed?"}
   E --> G
   F --> G
-  G -->|Có| H["Gửi credential qua kết nối phù hợp khi server yêu cầu"]
-  G -->|Không| I["Request không có credential phù hợp; có thể trả 401"]
+  G -->|Yes| H["Send credentials over appropriate connection when requested by server"]
+  G -->|No| I["Request lacks matching credentials; may return 401"]
 ~~~
 
-**Lưu ý Maven hiện đại:** khớp ID là điều kiện nền tảng nhưng từ **Maven 3.10.0** và các bản Maven 4 hỗ trợ, trình resolver còn giới hạn nơi được cung cấp credential theo **origin (scheme, host, port)**. Phần 8 giải thích cơ chế này.
+**Modern Maven note:** ID matching is the baseline requirement, but starting in **Maven 3.10.0** and supported Maven 4 releases, the resolver also restricts where credentials may be sent by **origin (scheme, host, port)**. Section 8 explains this mechanism.
 
-### 2.2. ID là chuỗi định danh, không phải URL hay username
+### 2.2. An ID Is an Identifier String, Not a URL or Username
 
-Ví dụ:
+Example:
 
 ~~~text
 Nexus username:       ci-publisher
@@ -64,22 +64,22 @@ Maven repository.id:  nexus-release-deploy
 Maven server.id:      nexus-release-deploy
 ~~~
 
-Tên server ID **có thể khác** tên repository trên Nexus vì nó là tên định danh do Maven project/quản trị viên đặt. Điều bắt buộc là hai ID được Maven đối chiếu phải **khớp chính xác**.
+The server ID **can differ** from the repository name in Nexus because it is an identifier chosen by the Maven project or administrator. What is mandatory is that the two IDs matched by Maven must **match exactly**.
 
-Một sai lầm thường gặp:
+A common mistake:
 
 ~~~xml
-<!-- POM sử dụng id này -->
+<!-- POM uses this id -->
 <repository>
   <id>nexus-releases</id>
   <url>https://nexus.example.org/repository/maven-releases/</url>
 </repository>
 ~~~
 
-Nhưng trong `settings.xml`:
+Yet in `settings.xml`:
 
 ~~~xml
-<!-- SAI: id này không khớp repository id phía trên -->
+<!-- WRONG: this id does not match the repository id above -->
 <server>
   <id>maven-release</id>
   <username>ci-publisher</username>
@@ -87,41 +87,41 @@ Nhưng trong `settings.xml`:
 </server>
 ~~~
 
-Maven **không tự sửa tên gần giống**; khi server ID không khớp, request có thể không mang credential và Nexus trả `401 Unauthorized`. Dấu hiệu tương tự cũng xuất hiện khi credential sai, hết hạn hoặc bị giới hạn origin, nên cần kiểm tra cả ba.
+Maven **does not auto-correct similar names**; when the server ID does not match, the request may carry no credentials and Nexus returns `401 Unauthorized`. Similar symptoms also appear when credentials are wrong, expired, or blocked by origin restrictions, so all three must be checked.
 
-## 3. Hai vị trí settings.xml và cách Maven nạp cấu hình
+## 3. Two settings.xml Locations and How Maven Loads Configuration
 
-Maven thường đọc:
+Maven typically reads:
 
-- **Global settings:** `${maven.home}/conf/settings.xml` trong bản cài Maven.
-- **User settings:** `${user.home}/.m2/settings.xml` của user chạy lệnh Maven.
+- **Global settings:** `${maven.home}/conf/settings.xml` in the Maven installation.
+- **User settings:** `${user.home}/.m2/settings.xml` of the user running the Maven command.
 
-User settings có độ ưu tiên cao hơn khi các cấu hình được hợp nhất. Trong CI, `${user.home}` là HOME của **runner/container service account**, không nhất thiết là home của developer đang xem log.
+User settings take higher precedence when configurations are merged. In CI, `${user.home}` is the HOME of the **runner/container service account**, not necessarily the home directory of the developer reading the logs.
 
-Có thể chọn một user settings file cụ thể:
+You can select a specific user settings file:
 
 ~~~bash
 mvn -s /run/secrets/maven-settings.xml -B -ntp verify
 ~~~
 
-Ở ví dụ này `-s` yêu cầu Maven dùng file nêu rõ làm user settings. `-gs` cho phép chỉ định global settings khác khi cần. Hãy kiểm tra runner thật chạy Maven dưới account nào; cùng một workspace nhưng khác `HOME` có thể nạp khác `settings.xml`.
+In this example, `-s` instructs Maven to use the specified file as user settings. `-gs` lets you specify a different global settings file when needed. Check which OS account the CI runner actually executes Maven under; the same workspace with a different `HOME` can load a different `settings.xml`.
 
-**Maven 4** còn hỗ trợ project settings ở `.mvn/settings.xml` nhưng bỏ qua các mục thuộc quyền riêng tư như **server credentials** trong tệp project. Vì vậy **đừng đặt token** ở tệp cấu hình version control với suy nghĩ Maven 4 sẽ dùng chúng.
+**Maven 4** also supports project settings in `.mvn/settings.xml` but ignores sensitive entries such as **server credentials** in the project file. Therefore, **do not put tokens** in a version-controlled config file expecting Maven 4 to use them.
 
-### 3.1. Tại sao không ghi mật khẩu vào pom.xml?
+### 3.1. Why Not Put Passwords in pom.xml?
 
-`pom.xml` thường được commit, lưu tại registry, phân phối cùng source hoặc xuất hiện trong log build. Credential trong POM có thể bị lộ qua:
+`pom.xml` is routinely committed, stored in registries, distributed alongside source code, or printed in build logs. Credentials in a POM can leak via:
 
-- Pull request, fork, repository history và build artifact.
-- Báo cáo build hoặc file cấu hình được đính kèm khi điều tra.
-- Developer có quyền đọc source nhưng không nên có quyền publish.
-- Việc sao chép POM cho dự án khác.
+- Pull requests, forks, repository history, and build artifacts.
+- Build reports or configuration files attached during investigations.
+- Developers who have read access to source code but should not have publish permissions.
+- Copying a POM to another project.
 
-Giữ POM tập trung vào **coordinate, URL, quy tắc build**. Giữ credentials ở **settings hoặc CI secret manager**, hạn chế quyền đọc file và bảo vệ logs.
+Keep the POM focused on **coordinates, URLs, and build rules**. Keep credentials in **settings or a CI secret manager**, restrict file permissions, and protect logs.
 
-## 4. Luồng tải dependency qua Nexus group: dùng mirror.id
+## 4. Dependency Download Flow via a Nexus Group: Using mirror.id
 
-Giả sử developer và CI cần tải thư viện từ Maven Central, plugin và thư viện nội bộ. Nexus có group:
+Suppose developers and CI need to download libraries from Maven Central, plugins, and internal libraries. Nexus has a group:
 
 ~~~text
 https://nexus.example.org/repository/maven-public/
@@ -129,10 +129,10 @@ https://nexus.example.org/repository/maven-public/
 maven-public (group)
   ├── maven-releases  (hosted)
   ├── maven-snapshots (hosted)
-  └── maven-central-proxy (proxy tới Maven Central)
+  └── maven-central-proxy (proxy to Maven Central)
 ~~~
 
-Cấu hình `settings.xml` dùng mirror:
+`settings.xml` configuration using a mirror:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -154,34 +154,34 @@ Cấu hình `settings.xml` dùng mirror:
 </settings>
 ~~~
 
-Ví dụ này giả định runner đã được **cấp hai biến môi trường từ kho secret**, không hardcode credential. Nếu tổ chức cho phép anonymous read thì có thể **không cần** `<server>` cho đường tải; tài khoản vẫn cần nếu group/endpoint bị bảo vệ.
+This example assumes the runner is **supplied with two environment variables from a secret store**, without hardcoding credentials. If the organization permits anonymous reads, `<server>` may **not be needed** for the download path; an account is still required if the group/endpoint is protected.
 
-Giải nghĩa các ID:
+ID breakdown:
 
 ~~~text
-Original repository id: central          (từ Maven super POM)
-Mirror selector:        external:*       (các remote phù hợp)
+Original repository id: central          (from Maven super POM)
+Mirror selector:        external:*       (matching remotes)
 Mirror id:              nexus-public
-Credentials key:        nexus-public     <-- PHẢI KHỚP mirror.id
+Credentials key:        nexus-public     <-- MUST MATCH mirror.id
 HTTP destination:       /repository/maven-public/
 ~~~
 
-Khi Maven chọn mirror, credential được tìm theo **ID của mirror**, **không phải** `central` hoặc ID gốc của repository bị thay thế. Vì vậy một `<server><id>central</id>` có thể **không được sử dụng** cho request đã đi qua mirror `nexus-public`.
+When Maven selects a mirror, credentials are looked up by the **mirror's ID**, **not** `central` or the original ID of the replaced repository. Therefore, a `<server><id>central</id>` entry will **not be used** for requests routed through the `nexus-public` mirror.
 
-### 4.1. Phân biệt mirrorOf và mirror.id
+### 4.1. Distinguishing mirrorOf and mirror.id
 
-| Trường | Nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `mirror.id` | Danh tính endpoint thay thế, là khóa tra `servers` | `nexus-public` |
-| `mirror.mirrorOf` | Chọn các repository gốc được mirror áp dụng | `central`, `*`, `external:*` |
-| `mirror.url` | URL thật của Nexus group | `https://nexus.example.org/repository/maven-public/` |
-| `server.id` | Khóa để lấy credential | **`nexus-public`** |
+| `mirror.id` | Identity of the alternate endpoint; lookup key in `servers` | `nexus-public` |
+| `mirror.mirrorOf` | Selects which original repositories the mirror applies to | `central`, `*`, `external:*` |
+| `mirror.url` | Actual URL of the Nexus group | `https://nexus.example.org/repository/maven-public/` |
+| `server.id` | Key to retrieve credentials | **`nexus-public`** |
 
-`mirrorOf=*` có thể thay thế hầu như mọi repository mà Maven resolve; `external:*` loại trừ các repository local/file hoặc localhost theo quy tắc Maven. Với dự án có repository nội bộ đặc biệt, có thể cần danh sách loại trừ trong `mirrorOf`. Việc đặt mirror toàn cục phải được thử trên plugin repositories và các quy trình tích hợp, tránh vô tình chuyển hướng nguồn riêng.
+`mirrorOf=*` replaces almost every repository Maven resolves; `external:*` excludes local/`file:` or localhost repositories according to Maven rules. For projects with special internal repositories, an exclusion list in `mirrorOf` may be required. Setting a global mirror must be tested against plugin repositories and integration workflows to avoid accidentally redirecting private sources.
 
-### 4.2. Khi không dùng mirror
+### 4.2. When Not Using a Mirror
 
-Nếu settings/POM khai báo trực tiếp một repository:
+If settings/POM directly declares a repository:
 
 ~~~xml
 <repositories>
@@ -192,7 +192,7 @@ Nếu settings/POM khai báo trực tiếp một repository:
 </repositories>
 ~~~
 
-Và **không có mirror nào khớp**, credential cần dùng ID `company-libs`:
+And **no mirror matches**, credentials need the ID `company-libs`:
 
 ~~~xml
 <servers>
@@ -204,24 +204,24 @@ Và **không có mirror nào khớp**, credential cần dùng ID `company-libs`:
 </servers>
 ~~~
 
-Nếu mirror được chọn cho repository này, Maven sử dụng `mirror.id` thay vì ID `company-libs`. Đây là lý do phải kiểm tra **effective settings và log Maven** trước khi sửa nhầm thông tin trên Nexus.
+If a mirror is selected for this repository, Maven uses `mirror.id` instead of `company-libs`. That is why you must inspect **effective settings and Maven logs** before wrongly changing credentials in Nexus.
 
-### 4.3. Plugin repositories cũng cần xác thực
+### 4.3. Plugin Repositories Also Need Authentication
 
-Build Maven có thể thất bại lúc tải **plugin** dù các dependency đã resolve thành công. Plugin có thể được tải theo `pluginRepositories`; một mirror được chọn tương ứng cũng dùng credential theo `mirror.id`.
+A Maven build can fail while downloading **plugins** even when dependencies have resolved cleanly. Plugins may be downloaded via `pluginRepositories`; a matching mirror selected for them also looks up credentials by `mirror.id`.
 
-Nếu dependency từ Nexus group thành công nhưng plugin không tải được, kiểm tra:
+If dependencies from the Nexus group succeed but plugins fail to download, check:
 
-1. Plugin repository thực tế và mirror có áp dụng không.
-2. ID endpoint đã được chọn.
-3. Permission read/browse và định dạng repo trên Nexus.
-4. Proxy cache, đường tới upstream và metadata của plugin.
+1. Effective plugin repositories and whether a mirror applies.
+2. Which endpoint ID was selected.
+3. Read/browse permissions and repository format in Nexus.
+4. Proxy cache, path to upstream, and plugin metadata.
 
-## 5. Luồng publish release/snapshot: dùng distributionManagement id
+## 5. Release/Snapshot Publish Flow: Using distributionManagement ID
 
-Luồng đọc và luồng publish khác nhau. `mvn deploy` theo Maven lifecycle sử dụng URL đích trong `distributionManagement`. Mirror dùng cho download **không đổi** đích publish thành group.
+The read flow and publish flow are separate. `mvn deploy` in the Maven lifecycle uses the target URL in `distributionManagement`. A mirror used for downloading **does not change** the publish target into a group.
 
-Ví dụ `pom.xml` của một thư viện:
+Example `pom.xml` for a library:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -244,7 +244,7 @@ Ví dụ `pom.xml` của một thư viện:
 </project>
 ~~~
 
-Credentials trong user `settings.xml`:
+Credentials in user `settings.xml`:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -263,48 +263,48 @@ Credentials trong user `settings.xml`:
 </settings>
 ~~~
 
-Ở ví dụ này một publisher được cấp quyền tới cả hai hosted; nếu cần tách đặc quyền, dùng **hai tài khoản hoặc token riêng** cho release và snapshot. Định danh `server.id` là tên khớp ID phát hành, không phải URL hoặc username.
+In this example, one publisher is granted permissions on both hosted repositories; to separate privileges, use **two distinct accounts or tokens** for releases and snapshots. The `server.id` identifier matches the publish ID, not the URL or username.
 
 ~~~text
 POM version = 1.4.0
   -> distributionManagement.repository.id = nexus-releases
   -> settings.servers.server.id = nexus-releases
-  -> POST/PUT tới /repository/maven-releases/ theo Deploy Plugin
+  -> POST/PUT to /repository/maven-releases/ via Deploy Plugin
 
 POM version = 1.5.0-SNAPSHOT
   -> distributionManagement.snapshotRepository.id = nexus-snapshots
   -> settings.servers.server.id = nexus-snapshots
-  -> publish vào /repository/maven-snapshots/
+  -> publish to /repository/maven-snapshots/
 ~~~
 
-Các lệnh thường gặp:
+Common commands:
 
 ~~~bash
-# Chạy Maven lifecycle, trong đó deploy upload artifact lên remote hosted:
+# Run Maven lifecycle, where deploy uploads artifacts to remote hosted repo:
 mvn -B -ntp -s /run/secrets/maven-settings.xml clean deploy
 
-# Chỉ install vào local repository; không publish lên Nexus:
+# Install only into local repository; does not publish to Nexus:
 mvn -B -ntp install
 ~~~
 
-**Hosted** là đích publish phù hợp. Một Maven **group** thường phục vụ tải/read; **proxy** là bộ nhớ đệm cho upstream. Đừng trỏ `distributionManagement` tới `maven-public` hoặc `maven-central-proxy` chỉ vì URL đó dùng được khi tải dependency.
+**Hosted** is the proper publish destination. A Maven **group** typically serves reads/downloads; a **proxy** caches an upstream. Do not point `distributionManagement` to `maven-public` or `maven-central-proxy` just because those URLs work for downloading dependencies.
 
-### 5.1. Bảng ánh xạ dùng để review
+### 5.1. Mapping Table for Review
 
-| Hành động | Cấu hình chứa URL | ID mà Maven tra credentials | Repo Nexus đích |
+| Action | Configuration Containing URL | ID Maven Looks Up for Credentials | Target Nexus Repo |
 |---|---|---|---|
-| Tải dependency với mirror | `settings.mirrors.mirror` | **`mirror.id = nexus-public`** | Group `maven-public` |
-| Tải dependency trực tiếp, không mirror | `repositories.repository` | **`repository.id`** | Hosted/proxy phù hợp |
-| Tải Maven plugin, có mirror | `pluginRepositories` và `mirror` | **`mirror.id`** | Group hoặc proxy theo mirror |
-| `mvn deploy` bản release | `distributionManagement.repository` | **`repository.id = nexus-releases`** | Hosted `maven-releases` |
+| Download dependency with mirror | `settings.mirrors.mirror` | **`mirror.id = nexus-public`** | Group `maven-public` |
+| Download dependency directly, no mirror | `repositories.repository` | **`repository.id`** | Appropriate hosted/proxy |
+| Download Maven plugin, with mirror | `pluginRepositories` and `mirror` | **`mirror.id`** | Group or proxy per mirror |
+| `mvn deploy` release build | `distributionManagement.repository` | **`repository.id = nexus-releases`** | Hosted `maven-releases` |
 | `mvn deploy` snapshot | `distributionManagement.snapshotRepository` | **`snapshotRepository.id = nexus-snapshots`** | Hosted `maven-snapshots` |
-| `deploy:deploy-file` | Tham số plugin `-Durl` | **`-DrepositoryId`** | URL hosted được chỉ định |
+| `deploy:deploy-file` | Plugin parameter `-Durl` | **`-DrepositoryId`** | Specified hosted URL |
 
-Lưu ý: Có thể đặt cùng ID cho cả release và snapshot **nếu** cùng credential và có chủ đích, nhưng tách ID như ví dụ giúp ranh giới trách nhiệm, logging và phân quyền rõ hơn.
+Note: You may assign the same ID for both release and snapshot **if** they share the same credentials intentionally, though separating IDs as shown clarifies responsibility boundaries, logging, and permissions.
 
-### 5.2. Trường hợp deploy-file và override
+### 5.2. deploy-file and Override Cases
 
-Khi publish một JAR có sẵn mà không chạy toàn bộ lifecycle, Maven Deploy Plugin có goal `deploy-file`. Ví dụ cú pháp mang tính hướng dẫn:
+When publishing a pre-built JAR without running the full lifecycle, Maven Deploy Plugin offers the `deploy-file` goal. Illustrative syntax example:
 
 ~~~bash
 mvn -B -ntp deploy:deploy-file \
@@ -314,15 +314,15 @@ mvn -B -ntp deploy:deploy-file \
   -DpomFile=pom.xml
 ~~~
 
-Ở lệnh trên, `repositoryId=nexus-releases` là khóa tra `settings.servers`. Nếu bỏ `repositoryId`, plugin có thể sử dụng một ID mặc định khác, khiến credential mong muốn không được chọn. Goal `deploy-file`, dạng tham số và các ràng buộc upload cần đối chiếu với phiên bản Maven Deploy Plugin đang sử dụng.
+In the command above, `repositoryId=nexus-releases` is the lookup key in `settings.servers`. Omitting `repositoryId` causes the plugin to use a different default ID, so the intended credentials will not be selected. The `deploy-file` goal, parameter format, and upload constraints must be checked against the Maven Deploy Plugin version in use.
 
-Một số pipeline sử dụng `-DaltDeploymentRepository=id::url` của Maven Deploy Plugin. Khi đó **ID bên trái `::`** là khóa tra `server.id`. Với Maven Deploy Plugin 3.x, định dạng override là `id::url`; cú pháp `id::layout::url` thuộc các bản plugin cũ và không nên sao chép tùy tiện.
+Some pipelines use `-DaltDeploymentRepository=id::url` from Maven Deploy Plugin. There, the **ID to the left of `::`** is the `server.id` lookup key. In Maven Deploy Plugin 3.x, the override format is `id::url`; the `id::layout::url` syntax belongs to older plugin versions and should not be copied blindly.
 
-## 6. Bộ cấu hình đầy đủ cho Maven client dùng Nexus
+## 6. Complete Configuration Set for a Maven Client Using Nexus
 
-Một cấu hình minh họa kết hợp **download** và **publish**, phù hợp khi Nexus có ba repo ở trên:
+An illustrative configuration combining **download** and **publish**, suitable when Nexus has the three repositories above:
 
-**`pom.xml`** (chỉ chứa metadata và URL, có thể commit):
+**`pom.xml`** (contains only metadata and URLs; safe to commit):
 
 ~~~xml
 <distributionManagement>
@@ -337,7 +337,7 @@ Một cấu hình minh họa kết hợp **download** và **publish**, phù hợ
 </distributionManagement>
 ~~~
 
-**`settings.xml`** (tạo riêng cho người dùng/runner; credential lấy từ secret đã được cấp):
+**`settings.xml`** (generated specifically for a user/runner; credentials sourced from provisioned secrets):
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -368,30 +368,30 @@ Một cấu hình minh họa kết hợp **download** và **publish**, phù hợ
 </settings>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `nexus-public` là ID **mirror tải dependency**; credential cho group có thể là tài khoản **chỉ đọc**.
-- `nexus-releases` là ID publish **release**; credential chỉ có quyền thêm artifact tới hosted release theo chính sách.
-- `nexus-snapshots` là ID publish **snapshot**; account có thể khác release và có retention/permission riêng.
-- URL trong POM có thể được chia sẻ; **tên biến môi trường và giá trị thật** do CI secret manager cung cấp.
-- Khi nhóm chọn dùng token theo định dạng Sonatype (chẳng hạn cặp user token name/pass), cần cấu hình các trường username/password **theo cơ chế phiên bản Nexus thực tế**; không suy rằng mọi token một chuỗi đều dùng chung cách nhập.
+- `nexus-public` is the ID of the **dependency download mirror**; credentials for the group can be a **read-only** account.
+- `nexus-releases` is the **release** publish ID; credentials only have permission to add artifacts to the release hosted repo per policy.
+- `nexus-snapshots` is the **snapshot** publish ID; the account can be distinct from release and have separate retention/permissions.
+- URLs in the POM can be shared; **environment variable names and real values** are supplied by the CI secret manager.
+- When a team uses Sonatype-format tokens (such as a user token name/pass pair), configure username/password fields **according to the actual Nexus version's mechanism**; do not assume all single-string tokens are entered the same way.
 
-### 6.1. Điều kiện để ví dụ hoạt động
+### 6.1. Conditions for the Example to Work
 
-- Nexus đã có các Maven hosted/proxy/group và tài khoản/privilege phù hợp.
-- Maven client có thể kết nối HTTPS, tin cậy chứng chỉ TLS của Nexus.
-- Các biến môi trường được inject **trước khi Maven bắt đầu** và không rỗng.
-- File settings được Maven thực sự đọc; đường dẫn `-s` hoặc user HOME đúng.
-- `distributionManagement` ở effective POM vẫn chứa các ID dự kiến, không bị parent/profile/CI plugin override.
-- Repo đích cho phép publish artifact mới; quy tắc cấm redeploy release không bị vi phạm.
+- Nexus already has the Maven hosted/proxy/group repositories and matching accounts/privileges.
+- The Maven client can connect over HTTPS and trusts Nexus's TLS certificate.
+- Environment variables are injected **before Maven starts** and are non-empty.
+- The settings file is actually read by Maven; the `-s` path or user HOME is correct.
+- `distributionManagement` in the effective POM retains the expected IDs, not overridden by a parent/profile/CI plugin.
+- The target repository allows publishing the new artifact; rules forbidding release redeploy are not violated.
 
-Nếu Maven cũ hơn 3.10 và bản Maven 4 RC không hỗ trợ một số tính năng mới, dùng mô hình cơ bản trong `settings.xml` trước; phần nâng cao `repositoryOrigins` được giải thích riêng ở phần 8.
+If using Maven older than 3.10 or early Maven 4 RCs without support for certain newer features, use the baseline `settings.xml` model first; the advanced `repositoryOrigins` feature is explained separately in section 8.
 
-## 7. Cấp credentials an toàn trên local và CI/CD
+## 7. Supplying Credentials Securely Locally and in CI/CD
 
-### 7.1. Local developer
+### 7.1. Local Developer
 
-Trong môi trường developer, `~/.m2/settings.xml` có thể tham chiếu environment variables đã được cấp từ công cụ quản lý secrets của công ty:
+In a developer environment, `~/.m2/settings.xml` can reference environment variables provisioned from the company's secrets management tool:
 
 ~~~xml
 <server>
@@ -401,26 +401,26 @@ Trong môi trường developer, `~/.m2/settings.xml` có thể tham chiếu envi
 </server>
 ~~~
 
-File user settings chỉ nên đọc được bởi chủ tài khoản:
+The user settings file should only be readable by the account owner:
 
 ~~~bash
-# Trên Linux/macOS, điều chỉnh quyền file nếu đang dùng file này.
+# On Linux/macOS, restrict file permissions if using this file.
 chmod 600 "$HOME/.m2/settings.xml"
 ~~~
 
-Environment variables giúp không lưu literal secret trong XML và Git, **nhưng không tự biến giá trị thành bí mật tuyệt đối**: process, môi trường debug, crash dump hoặc plugin có quyền truy cập vẫn có thể thấy. Tránh đưa token vào câu lệnh command-line, bật shell tracing `set -x` hoặc ghi trực tiếp vào log.
+Environment variables avoid storing literal secrets in XML and Git, **but do not automatically make values completely secret**: processes, debug environments, crash dumps, or plugins with sufficient access can still read them. Avoid passing tokens in command-line arguments, enabling shell tracing `set -x`, or printing them directly to logs.
 
-### 7.2. CI runner: tách quyền read và publish
+### 7.2. CI Runner: Separating Read and Publish Permissions
 
-Một chiến lược có thể áp dụng:
+An applicable strategy:
 
-1. Job **build/test** chỉ nhận token đọc từ `maven-public`.
-2. Job **release** chỉ được chạy sau khi qua test/policy gate; job đó được cấp token publish đúng hosted.
-3. Runner giữ user settings trong secret volume hoặc tạo file tạm từ secret store; không commit file chứa giá trị thật.
-4. Khóa quyền truy cập secret theo pipeline, branch/tag, môi trường; rút lại token khi runner hoặc job kết thúc nếu nền tảng hỗ trợ.
-5. Trước khi hiển thị log hoặc upload artifact, loại bỏ/redact credential và không in effective settings có chứa bí mật.
+1. The **build/test** job receives only a read token for `maven-public`.
+2. The **release** job runs only after passing tests/policy gates; that job receives a publish token scoped to the target hosted repo.
+3. The runner stores user settings on a secret volume or generates a temporary file from the secret store; never commit files with real values.
+4. Scope secret access by pipeline, branch/tag, and environment; revoke tokens when the runner or job ends if supported by the platform.
+5. Before displaying logs or uploading artifacts, scrub/redact credentials and do not print effective settings containing secrets.
 
-Pseudo pipeline thể hiện luồng cấu hình, **không phải YAML đầy đủ cho một nhà cung cấp CI cụ thể**:
+Pseudo-pipeline illustrating the configuration flow, **not complete YAML for a specific CI provider**:
 
 ~~~yaml
 jobs:
@@ -440,48 +440,48 @@ jobs:
       - "mvn -B -ntp -s /run/secrets/maven-publish-settings.xml deploy"
 ~~~
 
-Đối với job publish, file settings có thể chứa cả mirror ID `nexus-public` và hosted ID `nexus-releases`, nhưng secret release chỉ nên tồn tại trong runner/job được cấp phép.
+For the publish job, the settings file can contain both the mirror ID `nexus-public` and hosted ID `nexus-releases`, while the release secret should exist only in authorized runners/jobs.
 
-### 7.3. Mã hóa password: phân biệt Maven 3 và Maven 4
+### 7.3. Password Encryption: Distinguishing Maven 3 and Maven 4
 
-**Maven 3** hỗ trợ mã hóa password lưu trong `settings.xml` với file `${user.home}/.m2/settings-security.xml` và lệnh `mvn --encrypt-master-password`, `mvn --encrypt-password`. Cơ chế này **chỉ đạt mức che giấu (obfuscation-grade)**; tài liệu Maven cảnh báo không đủ chống kẻ tấn công có quyền đọc dữ liệu đã mã hóa và khóa. Không coi nó thay thế secrets vault, phân quyền file và xoay token.
+**Maven 3** supports encrypting passwords stored in `settings.xml` using `${user.home}/.m2/settings-security.xml` and the commands `mvn --encrypt-master-password` and `mvn --encrypt-password`. This mechanism provides **obfuscation-grade protection only**; Maven documentation warns it is insufficient against an attacker who can read both the encrypted data and the key. Do not treat it as a replacement for a secrets vault, file permissions, and token rotation.
 
-**Maven 4** có hệ mã hóa nâng cấp với công cụ `mvnenc`, ví dụ `mvnenc init`, `mvnenc encrypt` và `mvnenc diag`; file an ninh mặc định là `~/.m2/settings-security4.xml`. Cần tham khảo đúng tài liệu Maven 4, không dùng quy trình mã hóa Maven 3 nguyên xi cho Maven 4.
+**Maven 4** features an upgraded encryption system with the `mvnenc` tool, such as `mvnenc init`, `mvnenc encrypt`, and `mvnenc diag`; the default security file is `~/.m2/settings-security4.xml`. Consult the appropriate Maven 4 documentation rather than applying the Maven 3 encryption workflow verbatim to Maven 4.
 
-Một số nguyên tắc áp dụng cho cả hai:
+Principles that apply to both:
 
-- Đừng đưa mật khẩu thật vào tùy chọn CLI; shell history/process list có thể ghi lại.
-- Nếu người dùng không cần publish, đừng cấp token publish.
-- Với artifact quan trọng, ưu tiên credential có thời hạn, scope tối thiểu và cơ chế rotation.
-- Khi token bị thu hồi hoặc đổi, kiểm tra lại Maven runner; lỗi 401 có thể chỉ do token đã hết hạn.
+- Never pass real passwords in CLI options; shell history or process listings can record them.
+- If a user does not need to publish, do not grant a publish token.
+- For critical artifacts, prefer time-limited, least-privilege credentials with a rotation mechanism.
+- When a token is revoked or rotated, re-check Maven runners; a 401 error may simply mean the token has expired.
 
-## 8. Maven 3.10+ và Maven 4: ID đúng nhưng credentials vẫn bị từ chối
+## 8. Maven 3.10+ and Maven 4: Right ID, Credentials Still Rejected
 
-Từ **Maven 3.10.0** và các bản Maven 4 hiện đại, Maven Resolver bổ sung bảo vệ credential theo **repository origin**. Origin gồm **scheme, hostname và port**, ví dụ `https://nexus.example.org` hoặc `https://nexus.example.org:8443`.
+Starting in **Maven 3.10.0** and modern Maven 4 releases, Maven Resolver adds credential protection by **repository origin**. An origin consists of **scheme, hostname, and port**, for example `https://nexus.example.org` or `https://nexus.example.org:8443`.
 
-Lý do: trước đây Maven gắn credential đơn thuần theo `server.id`. Một POM bên ngoài có thể chỉ định cùng ID nhưng URL khác host và khiến Maven dùng sai credential. Bảo vệ mới giúp giới hạn credential vào những origin đã được người dùng khai báo/ủy quyền.
+Rationale: previously, Maven bound credentials purely by `server.id`. An external POM could specify the same ID with a different host URL and trick Maven into sending the wrong credentials. The new protection restricts credentials to origins explicitly declared or authorized by the user.
 
-### 8.1. Tại sao điều này ảnh hưởng Nexus?
+### 8.1. Why Does This Affect Nexus?
 
-Giả sử:
+Suppose:
 
 ~~~text
 settings.xml:
   <server><id>nexus-releases</id> ... </server>
-  mirror id "nexus-releases" trỏ https://mirror.example.org
+  mirror id "nexus-releases" points to https://mirror.example.org
 
 pom.xml:
   distributionManagement.repository.id = nexus-releases
   distributionManagement.repository.url = https://nexus.example.org/repository/maven-releases/
 ~~~
 
-Ở Maven mới, cùng ID nhưng **origin khác nhau** có thể khiến Maven **không gửi credentials** khi deploy; log cảnh báo về origin được phép và Nexus trả `401`.
+In newer Maven versions, having the same ID with a **different origin** can cause Maven **not to send credentials** during deploy; logs warn about allowed origins and Nexus returns `401`.
 
-Không phải mọi project đều gặp lỗi: nếu ID không có origin nào được khai báo trong settings, chế độ mặc định `origin` có thể duy trì hành vi cũ kèm warning; nhưng ở chế độ `strict` credential sẽ bị từ chối. Ngoài ra một ID liên kết nhiều endpoint có thể cần khai báo origin bổ sung.
+Not every project hits an error: if an ID has no origins declared in settings, the default `origin` mode may preserve legacy behavior with a warning; in `strict` mode, however, the credentials are rejected. Additionally, an ID associated with multiple endpoints may need extra origins declared.
 
-### 8.2. Cấu hình repositoryOrigins đúng cách
+### 8.2. Configuring repositoryOrigins Properly
 
-Với **Maven 3.10.0+** hoặc bản Maven 4 hỗ trợ, có thể khai báo origin tại `<server>` trong **user settings** dùng model 1.3.0:
+With **Maven 3.10.0+** or a supported Maven 4 release, you can declare origins under `<server>` in **user settings** using model 1.3.0:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.3.0">
@@ -498,188 +498,188 @@ Với **Maven 3.10.0+** hoặc bản Maven 4 hỗ trợ, có thể khai báo ori
 </settings>
 ~~~
 
-`repositoryOrigin` chứa **origin**, không phải URL path đầy đủ như `/repository/maven-releases/`. Nếu dùng HTTPS khác cổng 443, phải ghi cổng tương ứng. Chỉ khai báo các host thực sự được phép dùng credential; **không mở rộng origin để “làm hết lỗi 401” khi chưa rõ endpoint**.
+`repositoryOrigin` holds the **origin**, not a full URL path like `/repository/maven-releases/`. If HTTPS uses a port other than 443, include the port. Declare only hosts genuinely authorized to receive the credentials; **do not broaden origins just to "make 401 go away" without verifying endpoints**.
 
-**Tương thích:** Maven 3.9.16 và các bản cũ hơn không hiểu `repositoryOrigins` và `aliases`; một số Maven 4 RC đời đầu cũng chưa hỗ trợ. Vì vậy cần xác định `mvn -version` và version schema trước khi áp dụng. Khi làm việc với môi trường nhiều phiên bản Maven, có thể giữ file settings tương thích cho runner cũ và một file khác cho Maven mới.
+**Compatibility:** Maven 3.9.16 and older do not understand `repositoryOrigins` and `aliases`; some early Maven 4 RCs also lack support. Check `mvn -version` and the schema version before applying. When supporting mixed Maven versions in an environment, keep a compatible settings file for older runners and another for newer Maven versions.
 
-### 8.3. Credential scope: chọn hướng sửa an toàn
+### 8.3. Credential Scope: Choosing a Safe Fix
 
-Maven 3.10+ có các chế độ `maven.repository.credentialScope`:
+Maven 3.10+ provides `maven.repository.credentialScope` modes:
 
-| Chế độ | Hành vi | Khuyến nghị |
+| Mode | Behavior | Recommendation |
 |---|---|---|
-| `origin` (mặc định) | Giới hạn về các origin đã biết; server chưa có origin có thể hoạt động với warning | Cấu hình origin rõ ràng |
-| `strict` | Nếu không có origin hợp lệ, không dùng credential | Phù hợp khi có đầy đủ khai báo |
-| `id` | Quay về tra credential chỉ theo ID như hành vi cũ | Chỉ dùng khi có lý do tương thích rõ ràng và quản lý rủi ro |
+| `origin` (default) | Restricts to known origins; servers without declared origins may work with a warning | Configure origins explicitly |
+| `strict` | Without a valid origin, credentials are not used | Suitable when declarations are complete |
+| `id` | Falls back to ID-only credential lookup as in legacy behavior | Use only with clear compatibility justification and risk management |
 
-Không nên lấy `-Dmaven.repository.credentialScope=id` làm cách sửa thường trực. Cách sửa tốt hơn là **đặt ID hợp lý, khai báo URL đúng và chỉ định repositoryOrigins hợp lệ**.
+Do not adopt `-Dmaven.repository.credentialScope=id` as a permanent fix. The better fix is to **choose sensible IDs, declare accurate URLs, and specify valid repositoryOrigins**.
 
-### 8.4. Aliases cho nhiều ID dùng cùng credential
+### 8.4. Aliases for Multiple IDs Sharing Credentials
 
-Maven hiện đại có `<aliases>` để dùng một server credential cho nhiều ID, nhưng **không nên mặc định coi release và snapshot có cùng phạm vi quyền**. Nếu muốn tách người dùng và audit, tạo các server riêng với token riêng là cách rõ ràng hơn.
+Modern Maven supports `<aliases>` to reuse one server credential across multiple IDs, yet **you should not assume release and snapshot share the same permission scope**. If you want separate users and auditing, creating distinct servers with separate tokens is clearer.
 
-Những bản Maven trước 3.10.0 không nhận `aliases`; nếu dùng vào runner cũ có thể dẫn đến 401 vì ID alias không được tạo. Đây là tính năng nâng cao, không cần để giải quyết bài học cơ bản.
+Maven versions prior to 3.10.0 do not recognize `aliases`; using them on older runners can cause 401 errors because alias IDs are not registered. This is an advanced feature and unnecessary for the core workflow.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnosis
 
-### 9.1. Bảng tra cứu nhanh
+### 9.1. Quick Lookup Table
 
-| Triệu chứng | Điểm cần kiểm tra | Cách xác minh |
+| Symptom | What to Check | How to Verify |
 |---|---|---|
-| `401 Unauthorized` khi download qua group | `mirror.id` khác `server.id`, thiếu env secret, token hết hạn | Đọc effective settings (mật khẩu bị che), log Maven/Nexus |
-| `401` khi `mvn deploy` | `distributionManagement.repository.id` hoặc `snapshotRepository.id` không khớp `server.id` | Đọc effective POM và user settings |
-| `401` sau nâng cấp Maven 3.10 | Credential bị giới hạn origin, dù ID đúng | Tìm warning “Not using credentials ... origins” và khai báo `repositoryOrigins` |
-| `403 Forbidden` khi deploy | Tài khoản xác thực nhưng thiếu privilege `add/edit` hoặc policy khác chặn | Kiểm tra role, privilege trên hosted và request log |
-| `405` hoặc lỗi unsupported method khi deploy | URL trỏ group/proxy/read-only endpoint | So `distributionManagement.url` với repo hosted |
-| `400`/conflict khi deploy release cũ | Version đã tồn tại, deployment policy cấm redeploy | Kiểm tra version và quy tắc hosted |
-| `404` khi tải dependency | Sai group/repository URL, GAV, classifier, negative cache | Kiểm tra URL thực tế, Browse/Search, cache/upstream |
-| Build chạy local nhưng CI 401 | CI dùng HOME/settings khác; secret hoặc scope chưa được cấp | `mvn -version`, đường `-s`, môi trường runner |
-| Dependency tải được, Maven plugin tải không được | Mirror/pluginRepositories/privilege hoặc plugin metadata | Xem mirror selection và repository mà plugin dùng |
-| `PKIX path building failed` | JVM không tin chứng chỉ TLS | Sửa trust chain/TLS; **không** tắt kiểm tra TLS để chữa 401 |
-| Timeout/502/503 | Network, reverse proxy, Nexus, upstream hoặc storage | Quan sát trạng thái Nexus và log hạ tầng |
+| `401 Unauthorized` when downloading via group | `mirror.id` differs from `server.id`, missing env secret, expired token | Inspect effective settings (passwords masked), Maven/Nexus logs |
+| `401` on `mvn deploy` | `distributionManagement.repository.id` or `snapshotRepository.id` does not match `server.id` | Inspect effective POM and user settings |
+| `401` after upgrading to Maven 3.10 | Credentials restricted by origin despite matching ID | Search for "Not using credentials ... origins" warning and declare `repositoryOrigins` |
+| `403 Forbidden` on deploy | Account authenticated but lacks `add/edit` privilege or blocked by another policy | Check role, privileges on the hosted repo, and request logs |
+| `405` or unsupported method error on deploy | URL points to group/proxy/read-only endpoint | Compare `distributionManagement.url` against hosted repo |
+| `400`/conflict when deploying an existing release | Version already exists, deployment policy forbids redeploy | Check version and hosted repository rules |
+| `404` when downloading dependencies | Wrong group/repository URL, GAV, classifier, negative cache | Check actual URL, Browse/Search, cache/upstream |
+| Build passes locally but CI gets 401 | CI uses different HOME/settings; secret or scope not provisioned | `mvn -version`, `-s` path, runner environment |
+| Dependencies download, Maven plugin fails | Mirror/`pluginRepositories`/privileges or plugin metadata | Inspect mirror selection and repository used by the plugin |
+| `PKIX path building failed` | JVM does not trust TLS certificate | Fix trust chain/TLS; **do not** disable TLS verification to fix 401 |
+| Timeout/502/503 | Network, reverse proxy, Nexus, upstream, or storage | Observe Nexus health and infrastructure logs |
 
-Mã HTTP không tự xác nhận nguyên nhân duy nhất. Ví dụ `403` có thể do permission hoặc một lớp policy, `401` có thể do thiếu credential hoặc proxy đứng trước Nexus yêu cầu auth riêng. Luôn đối chiếu request thực tế và log.
+An HTTP status code alone does not confirm a single root cause. For example, `403` may come from permissions or a policy layer, while `401` may come from missing credentials or a reverse proxy in front of Nexus requiring its own auth. Always cross-check actual requests and logs.
 
-### 9.2. Quy trình điều tra theo thứ tự
+### 9.2. Step-by-Step Investigation Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Maven thất bại với Nexus"] --> B{"Download hay deploy?"}
-  B -->|Download| C["Xác định mirror thực sự được chọn"]
-  B -->|Deploy| D["Đọc id và url trong effective distributionManagement"]
-  C --> E["So ID với settings.servers"]
+  A["Maven fails with Nexus"] --> B{"Download or deploy?"}
+  B -->|Download| C["Identify the mirror actually selected"]
+  B -->|Deploy| D["Read id and url in effective distributionManagement"]
+  C --> E["Compare ID with settings.servers"]
   D --> E
-  E --> F{"ID khớp?"}
-  F -->|Không| G["Sửa ID trong cấu hình do mình quản lý"]
-  F -->|Có| H["Kiểm tra Maven version, origin, env và token"]
-  H --> I{"Có credential và được phép dùng?"}
-  I -->|Không| J["Sửa secret/origin/scope"]
-  I -->|Có| K["Kiểm tra HTTPS, quyền Nexus, repository type/policy"]
-  K --> L["Chạy thử lại và đối chiếu log"]
+  E --> F{"Do IDs match?"}
+  F -->|No| G["Fix ID in the configuration you manage"]
+  F -->|Yes| H["Check Maven version, origin, env, and token"]
+  H --> I{"Credentials present and allowed?"}
+  I -->|No| J["Fix secret/origin/scope"]
+  I -->|Yes| K["Check HTTPS, Nexus permissions, repository type/policy"]
+  K --> L["Re-run and cross-check logs"]
 ~~~
 
-**Bước 1 — Xác định Maven thực sự chạy bản nào và dùng settings nào:**
+**Step 1 — Identify which Maven version and settings are actually running:**
 
 ~~~bash
 mvn -version
 mvn -s /run/secrets/maven-settings.xml -B -ntp help:effective-settings
 ~~~
 
-Goal `help:effective-settings` mặc định **che mật khẩu**; không bật `-DshowPasswords=true` và không tự ý đăng toàn bộ kết quả lên issue công khai. Trong CI, các thuộc tính và plugin tùy biến cũng có thể chứa thông tin nhạy cảm, nên review log trước khi chia sẻ.
+The `help:effective-settings` goal **masks passwords** by default; do not enable `-DshowPasswords=true` and do not post full outputs to public issues. In CI, custom properties and plugins may also expose sensitive data, so review logs before sharing.
 
-**Bước 2 — Kiểm tra ID và URL publish trong effective POM:**
+**Step 2 — Check publish ID and URL in the effective POM:**
 
 ~~~bash
 mvn -s /run/secrets/maven-settings.xml -B -ntp help:effective-pom
 ~~~
 
-Cần xem `distributionManagement` sau khi tính inheritance/profiles, thay vì chỉ đọc một file `pom.xml`. Với build nhiều module hoặc profile, module/parent có thể thay đổi cấu hình kỳ vọng.
+Inspect `distributionManagement` after inheritance/profiles are resolved, rather than reading only a single `pom.xml`. In multi-module or profile-based builds, a module or parent may alter the expected configuration.
 
-**Bước 3 — Kiểm tra mirror selection:** log Maven thường hiển thị thông tin về mirror đã chọn hoặc repository dùng để tải. Nếu mirror `nexus-public` đã thay `central`, hãy so `server.id` với `nexus-public`.
+**Step 3 — Check mirror selection:** Maven logs usually display which mirror was chosen or which repository was used for downloads. If mirror `nexus-public` replaced `central`, match `server.id` against `nexus-public`.
 
-**Bước 4 — Kiểm tra credential availability và security scope:** token có được inject không? Maven 3.10+ có cảnh báo origin không? Có sự khác biệt hostname, scheme, port hoặc reverse proxy?
+**Step 4 — Check credential availability and security scope:** is the token injected? Does Maven 3.10+ emit an origin warning? Is there a mismatch in hostname, scheme, port, or reverse proxy?
 
-**Bước 5 — Kiểm tra Nexus:** account có quyền đọc group hay ghi hosted không? Version release đã tồn tại? Có proxy/Firewall/quarantine hoặc lỗi TLS/ngăn truy cập không?
+**Step 5 — Check Nexus:** does the account have permission to read the group or write to the hosted repo? Does the release version already exist? Is there a proxy/firewall/quarantine or TLS/access block?
 
-**Bước 6 — Thử lại trong môi trường kiểm soát:** dùng test coordinate hoặc version mới, bảo đảm không ghi đè artifact release có sẵn; ghi lại log đã redact và kết quả trước/sau.
+**Step 6 — Retry in a controlled environment:** use test coordinates or a new version to avoid overwriting existing release artifacts; save redacted logs and before/after results.
 
-## 10. Bài thực hành: cấu hình đúng ID và đọc lỗi có chủ đích
+## 10. Lab Exercise: Configuring Matching IDs and Intentionally Observing Errors
 
-**Môi trường lab giả định:** Nexus Repository 3 với ba repo `maven-public` (group), `maven-releases`, `maven-snapshots` (hosted). Có user read, user publish và một Maven project thử. Dữ liệu, URL và account trong các ví dụ đều là giả định.
+**Assumed lab environment:** Nexus Repository 3 with three repositories: `maven-public` (group), `maven-releases`, and `maven-snapshots` (hosted). Includes a read user, a publish user, and a test Maven project. Data, URLs, and accounts in examples are illustrative.
 
-### Bài A — Lập bảng ID trước khi viết settings
+### Exercise A — Map Out IDs Before Writing Settings
 
-Điền bảng:
+Fill in the table:
 
-| Mục | ID mong đợi | URL | Credential |
+| Item | Expected ID | URL | Credential |
 |---|---|---|---|
-| Mirror tải dependency | `nexus-public` | `/repository/maven-public/` | Read-only |
-| Deploy release | `nexus-releases` | `/repository/maven-releases/` | Publisher release |
-| Deploy snapshot | `nexus-snapshots` | `/repository/maven-snapshots/` | Publisher snapshot |
+| Dependency download mirror | `nexus-public` | `/repository/maven-public/` | Read-only |
+| Release deploy | `nexus-releases` | `/repository/maven-releases/` | Release publisher |
+| Snapshot deploy | `nexus-snapshots` | `/repository/maven-snapshots/` | Snapshot publisher |
 
-Viết `settings.xml` bằng cấu trúc trong phần 6, nhưng dùng secret của lab. Dùng `mvn -s ... help:effective-settings` để xác minh ba server ID; không gửi giá trị bí mật vào tài liệu.
+Write `settings.xml` using the structure from section 6, substituting lab secrets. Run `mvn -s ... help:effective-settings` to verify all three server IDs; do not record secret values in documentation.
 
-### Bài B — Kiểm tra tải dependency
+### Exercise B — Test Dependency Download
 
-Với settings đúng:
+With valid settings:
 
 ~~~bash
 mvn -B -ntp -s /run/secrets/maven-settings.xml \
   dependency:get -Dartifact=org.slf4j:slf4j-api:2.0.13
 ~~~
 
-Nếu Maven đã cache artifact trong `~/.m2/repository`, không thể kết luận Nexus đã được gọi chỉ từ kết quả thành công. Dùng **local repository tách riêng trong lab**, hoặc quan sát request log của Nexus, để chứng minh client tải từ endpoint mong đợi. Không xóa cache dùng chung trong CI production chỉ để thử.
+If Maven already cached the artifact in `~/.m2/repository`, success alone does not prove Nexus was contacted. Use a **separate local repository in the lab**, or inspect Nexus request logs, to prove the client downloaded from the expected endpoint. Never delete a shared cache in production CI just to test.
 
-Sau đó, trong một bản settings **dùng riêng cho lab**, cố ý đổi server ID `nexus-public` thành `nexus-pubic` nhưng giữ nguyên mirror ID; với Nexus group bắt buộc auth, request sẽ không tìm thấy credential tương ứng và thường trả 401. Đổi lại đúng ID và thử lại.
+Next, in a **lab-only settings file**, intentionally change server ID `nexus-public` to `nexus-pubic` while keeping the mirror ID unchanged; if the Nexus group requires auth, the request will not find matching credentials and will typically return 401. Restore the right ID and re-test.
 
-### Bài C — Kiểm tra publish release và snapshot
+### Exercise C — Test Release and Snapshot Publishing
 
-Với project thử dùng `distributionManagement` trong phần 5:
+Using the test project with `distributionManagement` from section 5:
 
-1. Đặt version `0.1.0-SNAPSHOT`, chạy `mvn -s ... -B -ntp deploy` vào hosted snapshots.
-2. Xác minh các asset POM/JAR xuất hiện trong `maven-snapshots` và tài khoản chỉ đọc tải được.
-3. Đặt version release mới `0.1.0` (chưa tồn tại), chạy publish vào `maven-releases`.
-4. Xóa hoặc đổi **chỉ cấu hình server ID trong settings của lab** từ `nexus-releases` sang `nexus-release`, giữ URL trong POM. Chạy với **version lab mới chưa tồn tại**, quan sát lỗi xác thực nếu hosted yêu cầu auth.
-5. Khôi phục ID đúng, xác minh publish thành công và kiểm tra người dùng đọc lại artifact.
+1. Set version to `0.1.0-SNAPSHOT` and run `mvn -s ... -B -ntp deploy` to the hosted snapshots repository.
+2. Verify POM/JAR assets appear in `maven-snapshots` and can be downloaded by the read-only account.
+3. Set a new release version `0.1.0` (not yet existing) and publish to `maven-releases`.
+4. Remove or rename **only the server ID in the lab settings** from `nexus-releases` to `nexus-release`, keeping the POM URL intact. Run with a **new, unpublished lab version** and observe the authentication error if the hosted repo requires auth.
+5. Restore the correct ID, verify publishing succeeds, and confirm a reader can retrieve the artifact.
 
-Không cố deploy lại một release production đã tồn tại để tạo lỗi 401: deploy policy có thể trả 400/403 do bất biến version và che mất nguyên nhân thực nghiệm.
+Do not attempt to redeploy an existing production release just to trigger a 401 error: the deploy policy may return 400/403 due to version immutability and obscure the experimental cause.
 
-### Bài D — Maven 3.10+ (nếu đang dùng)
+### Exercise D — Maven 3.10+ (If Applicable)
 
-Trên một runner Maven 3.10+:
+On a Maven 3.10+ runner:
 
-1. Quan sát origin của mirror hoặc server ID trong settings; ghi rõ scheme/host/port.
-2. Nếu log cảnh báo không dùng credential vì origin khác, bổ sung `repositoryOrigins` vào **user settings** phiên bản hỗ trợ.
-3. Thử lại với chính origin được phê duyệt; không chuyển chế độ `credentialScope=id` chỉ để qua test.
-4. So sánh lỗi thiếu ID, thiếu token, không đúng origin và thiếu privilege trên Nexus.
+1. Inspect the origin of the mirror or server ID in settings; record the exact scheme/host/port.
+2. If logs warn that credentials are skipped due to a differing origin, add `repositoryOrigins` to **user settings** using a supported schema version.
+3. Retry with the exact approved origin; do not switch to `credentialScope=id` merely to pass the test.
+4. Compare errors from missing ID, missing token, mismatched origin, and missing Nexus privilege.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-Bài thực hành đạt khi người học:
+The lab passes when the learner can:
 
-- Giải thích chính xác vì sao **server ID cho download qua mirror là `mirror.id`**.
-- Chỉ đúng hai khóa **`distributionManagement.repository.id`** và **`snapshotRepository.id`** dùng khi publish.
-- Phân biệt được lỗi thiếu credentials, sai origin, quyền Nexus và URL repo không phù hợp.
-- Chứng minh read/publish bằng Maven client và log đã che bí mật.
-- Có cấu hình giữ credential ngoài source và giới hạn quyền cho từng pipeline.
+- Explain accurately why the **server ID for downloading through a mirror is `mirror.id`**.
+- Identify the two keys **`distributionManagement.repository.id`** and **`snapshotRepository.id`** used during publishing.
+- Distinguish errors caused by missing credentials, wrong origin, Nexus permissions, and inappropriate repo URLs.
+- Demonstrate read/publish using the Maven client and redacted logs.
+- Maintain a configuration that keeps credentials outside source code and scopes permissions per pipeline.
 
-## 11. Checklist trước khi đưa vào CI/CD
+## 11. Checklist Before Rolling Out to CI/CD
 
-| Điều cần xác nhận | Cách kiểm tra |
+| Item to Confirm | How to Verify |
 |---|---|
-| POM không chứa password/token | Review `pom.xml`, Git diff và template CI |
-| Đúng ID cho mirror download | `mirror.id == server.id` dành cho group đọc |
-| Đúng ID cho release deploy | `distributionManagement.repository.id == server.id` |
-| Đúng ID cho snapshot deploy | `distributionManagement.snapshotRepository.id == server.id` |
-| URL publish là hosted | Không dùng URL group/proxy để upload |
-| Runner nạp đúng settings | Đường `-s`, user HOME, effective settings |
-| Secret an toàn | Secret manager, access scope, masking, rotation |
-| Maven version được ghi rõ | `mvn -version`; đối chiếu `repositoryOrigins` khi ≥ 3.10 |
-| Nexus có đúng privileges | User read cho group; user publish cho hosted |
-| End-to-end test có bằng chứng | Resolve trong môi trường sạch, publish bản lab mới, tải lại |
-| Log được kiểm soát | Không lộ token, password, effective settings có secrets |
+| POM contains no passwords/tokens | Review `pom.xml`, Git diff, and CI templates |
+| Correct ID for download mirror | `mirror.id == server.id` for the read group |
+| Correct ID for release deploy | `distributionManagement.repository.id == server.id` |
+| Correct ID for snapshot deploy | `distributionManagement.snapshotRepository.id == server.id` |
+| Publish URL is hosted | Never use group/proxy URLs for uploads |
+| Runner loads the intended settings | `-s` path, user HOME, effective settings |
+| Secrets are secured | Secret manager, access scope, masking, rotation |
+| Maven version documented | `mvn -version`; check `repositoryOrigins` if ≥ 3.10 |
+| Nexus has proper privileges | Read user for group; publish user for hosted |
+| End-to-end test evidenced | Resolve in clean environment, publish new lab version, re-download |
+| Logs controlled | No leaked tokens, passwords, or effective settings with secrets |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Maven dùng mirror `nexus-public` cho repository gốc `central`. `server.id` nào được dùng? **`nexus-public`**, vì đó là ID của mirror đã được chọn.
-2. POM khai báo publish release với `<id>releases-prod</id>`, Nexus repository thật tên `maven-releases`. ID trong settings là gì? **`releases-prod`**; ID Maven không cần trùng tên kho Nexus.
-3. Vì sao `mvn install` không cần server publish? Nó ghi vào **local Maven repository**; `mvn deploy` mới dùng `distributionManagement` để ghi remote.
-4. Vì sao `mvn deploy` vẫn 401 dù server ID đúng sau nâng cấp Maven 3.10? Có thể **origin của URL deploy không nằm trong phạm vi được phép**; kiểm tra warning và `repositoryOrigins`.
-5. Có nên cấp tài khoản Nexus admin cho job CI publish? **Không**; cấp quyền tối thiểu cho hosted đích.
-6. Tại sao không lưu token trong POM? POM có thể bị commit/phân phối; secret nên nằm trong cấu hình người dùng hoặc CI secret store.
-7. Maven tải dependency được nhưng publish release 403. Có cần sửa mirror không? Không nhất thiết; kiểm tra quyền publisher, hosted đích, URL và deployment policy.
-8. Maven 3 sử dụng mã hóa password trong settings có thay thế secret vault không? **Không**; tài liệu Maven 3 mô tả mức che giấu, vẫn phải bảo vệ file và secret.
+1. Maven uses mirror `nexus-public` for original repository `central`. Which `server.id` is used? **`nexus-public`**, because that is the ID of the selected mirror.
+2. The POM declares release publishing with `<id>releases-prod</id>`, while the actual Nexus repository is named `maven-releases`. What is the ID in settings? **`releases-prod`**; the Maven ID does not need to match the Nexus repository name.
+3. Why doesn't `mvn install` need a publish server? It writes to the **local Maven repository**; `mvn deploy` is what uses `distributionManagement` to write remotely.
+4. Why might `mvn deploy` still return 401 even with a matching server ID after upgrading to Maven 3.10? The **origin of the deploy URL may not be within the allowed scope**; check warnings and `repositoryOrigins`.
+5. Should a CI publish job be granted a Nexus admin account? **No**; grant least-privilege access to the target hosted repository.
+6. Why shouldn't tokens be stored in the POM? POMs can be committed and distributed; secrets belong in user configuration or a CI secret store.
+7. Maven downloads dependencies fine, but publishing a release returns 403. Do you need to fix the mirror? Not necessarily; check publisher permissions, the target hosted repo, its URL, and deployment policy.
+8. Does Maven 3 password encryption in settings replace a secret vault? **No**; Maven 3 docs describe it as obfuscation-level, so files and secrets must still be protected.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): `servers`, ID, `mirrors`, interpolation và credential origin.
-- [Apache Maven – Guide to Mirror Settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf`, `external:*`, ID của mirror.
-- [Apache Maven – Deployment and Security Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html): khai báo bảo mật khi deploy.
-- [Apache Maven – Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html): giới hạn cơ chế mã hóa và `settings-security.xml`.
-- [Apache Maven – Password Encryption (Maven 4)](https://maven.apache.org/guides/mini/guide-encryption-4.html): `mvnenc` và `settings-security4.xml`.
-- [Apache Maven Help Plugin – effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): nạp cấu hình và chế độ che password mặc định.
-- [Apache Maven Deploy Plugin – Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): `deploy-file` và `repositoryId`.
-- [Sonatype Nexus Repository – Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): cấu hình mirror, `distributionManagement` và `settings.xml` với Nexus.
-- [Sonatype Support – Maven 3.10 credentials not used on deploy (2026)](https://support.sonatype.com/hc/en-us/articles/56412784401043-Apache-Maven-3-10-Not-using-credentials-of-server-during-deploys-leading-to-401-server-response): lỗi `401` do credential origin và cách khai báo `repositoryOrigins`.
+- [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): `servers`, IDs, `mirrors`, interpolation, and credential origins.
+- [Apache Maven – Guide to Mirror Settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf`, `external:*`, mirror ID.
+- [Apache Maven – Deployment and Security Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html): declaring security settings for deployment.
+- [Apache Maven – Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html): limitations of the encryption mechanism and `settings-security.xml`.
+- [Apache Maven – Password Encryption (Maven 4)](https://maven.apache.org/guides/mini/guide-encryption-4.html): `mvnenc` and `settings-security4.xml`.
+- [Apache Maven Help Plugin – effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): loading configuration and default password masking.
+- [Apache Maven Deploy Plugin – Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): `deploy-file` and `repositoryId`.
+- [Sonatype Nexus Repository – Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): configuring mirrors, `distributionManagement`, and `settings.xml` with Nexus.
+- [Sonatype Support – Maven 3.10 credentials not used on deploy (2026)](https://support.sonatype.com/hc/en-us/articles/56412784401043-Apache-Maven-3-10-Not-using-credentials-of-server-during-deploys-leading-to-401-server-response): `401` errors due to credential origins and how to configure `repositoryOrigins`.
 
-*Toàn bộ hostname, đường dẫn, GAV, người dùng và biến môi trường trong ví dụ đều mang tính minh họa. Khi triển khai thật, hãy dùng đúng phiên bản Maven/Nexus, chính sách RBAC của tổ chức và secret manager của môi trường CI/CD.*
+*All hostnames, paths, GAVs, users, and environment variables in the examples are illustrative. For real deployments, use the exact Maven/Nexus versions, organizational RBAC policies, and CI/CD secret manager for your environment.*

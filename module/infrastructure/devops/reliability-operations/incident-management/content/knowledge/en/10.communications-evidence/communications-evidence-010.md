@@ -1,385 +1,384 @@
-# Kiểm soát quyền truy cập và thời hạn lưu hồ sơ sự cố
+# Controlling Access Permissions and Retention for Incident Records
 
-Một sự cố thanh toán nghiêm trọng có thể kéo theo hàng loạt hiện vật: war room chat, tài liệu incident đang cập nhật, timeline, decision log, dashboard, trích xuất log/trace, ảnh chụp, danh sách ticket của khách hàng, thông báo trạng thái và postmortem. Trong lúc xử lý, càng nhiều người cùng xem thông tin thì đội càng phối hợp nhanh. Nhưng nếu cấp quyền quá rộng hoặc để link tồn tại quá lâu, những hiện vật ban đầu phục vụ khôi phục dịch vụ có thể trở thành nguồn rò rỉ dữ liệu, lộ cấu trúc hạ tầng hoặc bí mật kinh doanh. Ngược lại, nếu quyền quá hẹp, người nhận ca không thể mở bằng chứng; nếu xóa hồ sơ quá sớm, đội hậu kiểm không còn dữ liệu để đánh giá quyết định và cải tiến vận hành.
+A major payment incident can generate a flood of artifacts: war-room chat, live incident docs, timelines, decision logs, dashboards, log/trace extracts, screenshots, customer ticket lists, status updates, and postmortems. During active response, wider visibility helps teams coordinate faster. Yet granting overly broad access or leaving share links alive too long turns recovery artifacts into leaks of customer data, infrastructure topology, or business secrets. Conversely, overly tight permissions block incoming shifts from opening evidence, and purging records too early leaves postmortem teams unable to evaluate decisions and improve operations.
 
-Bài thuộc chương **Thông tin và bằng chứng** trong mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; kết hợp truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Với mục tiêu ấy, quản trị quyền truy cập và thời hạn lưu hồ sơ không chỉ là việc của Security/Compliance ở cuối sự cố: đây là một **năng lực điều phối trong suốt vòng đời incident**.
+This lesson belongs to the **Communications and Evidence** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization to investigation, mitigation, and recovery verification—paired with emergency communications, blameless postmortems, runbook upgrades, and response drills. Accordingly, access control and retention governance are not just Security/Compliance chores at the end of an outage: they are a **coordination capability across the entire incident lifecycle**.
 
-> **Nguyên tắc:** Mỗi hồ sơ phải có **mục đích, chủ sở hữu, phân loại, người được phép truy cập, nơi lưu chuẩn, mốc bắt đầu tính retention và quy tắc xử lý khi hết hạn**. Cấp quyền vừa đủ và nhanh cho người đang ứng phó; giảm/thu hồi quyền khi nhiệm vụ kết thúc; bảo toàn chứng cứ khi có yêu cầu hợp lệ; không tự đặt một thời hạn cố định cho mọi loại dữ liệu.
+> **Principle:** Every record must have **a purpose, owner, classification, authorized viewers, canonical storage location, retention start trigger, and end-of-life rule**. Grant responders just enough access quickly; trim/revoke privileges when duties end; preserve evidence under valid holds; never assign one arbitrary retention period to every data type.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+Upon finishing this lesson, you will be able to:
 
-1. Nhận diện từng loại hồ sơ sự cố và mức nhạy cảm của nó, từ status update cho khách hàng đến raw log, trace, credential và dữ liệu cá nhân.
-2. Thiết kế ma trận truy cập theo vai trò, mục đích, môi trường và giai đoạn, áp dụng **least privilege** cùng nguyên tắc *need-to-know*.
-3. Tổ chức quyền truy cập nhanh cho Incident Commander, On-call SRE, Technical Lead, Scribe, Communications Lead và nhóm hỗ trợ mà không mở rộng vô hạn.
-4. Dùng **RBAC/ABAC**, SSO/MFA, nhóm quyền, cấp quyền có thời hạn (*just-in-time*) và cơ chế truy cập khẩn cấp (*break-glass*) theo chính sách.
-5. Chọn vị trí lưu, bảo vệ đường dẫn/chia sẻ tệp, quản lý bot, tài khoản dịch vụ, khách/đối tác và kiểm tra audit trail.
-6. Tách thời hạn lưu của **incident document**, log/trace, ảnh chụp, chat, ticket, postmortem, bản export và bản sao dự phòng.
-7. Xác định **retention trigger**, điểm hết hạn, yêu cầu bảo toàn đặc biệt (*hold*), quy trình archive/xóa, trách nhiệm phê duyệt và xác minh.
-8. Bàn giao một gói hồ sơ vẫn tra cứu được sau khôi phục, đủ phục vụ hậu kiểm không đổ lỗi nhưng không giữ dữ liệu nhạy cảm lâu hơn cần thiết.
-9. Diễn tập tình huống cấp quyền, thu hồi, bảo toàn và xử lý chia sẻ sai trong thời gian incident.
+1. Identify each type of incident record and its sensitivity, from customer status updates to raw logs, traces, credentials, and personal data.
+2. Design access matrices by role, purpose, environment, and phase, applying **least privilege** and *need-to-know*.
+3. Provision fast access for the Incident Commander, On-call SRE, Technical Lead, Scribe, Communications Lead, and support teams without unbounded sprawl.
+4. Use **RBAC/ABAC**, SSO/MFA, permission groups, time-bound **just-in-time** grants, and **break-glass** emergency access per policy.
+5. Select storage locations, protect file/link sharing, govern bots, service accounts, guests/partners, and inspect audit trails.
+6. Separate retention periods for **incident documents**, logs/traces, snapshots, chats, tickets, postmortems, exports, and backups.
+7. Define **retention triggers**, expiration points, special preservation holds (*holds*), archive/deletion workflows, approval duties, and verification.
+8. Hand off a post-recovery record package that stays queryable for blameless postmortems without retaining sensitive data longer than justified.
+9. Drill granting, revoking, preserving, and handling mis-shared access during incidents.
 
-## 2. Hồ sơ sự cố gồm những loại dữ liệu nào?
+## 2. What Data Types Make Up an Incident Record?
 
-**Hồ sơ sự cố** không phải một file Markdown duy nhất. Nó là tập các hiện vật có liên kết với một Incident ID, được tạo bởi nhiều hệ thống và con người. Mỗi hiện vật có **định dạng, chủ thể dữ liệu, quyền đọc, retention, khả năng export và mức độ bảo mật** khác nhau.
+**An incident record** is not a single Markdown file. It is a collection of artifacts linked to an Incident ID, produced across multiple systems and people. Each artifact differs in **format, data subjects, read privileges, retention, exportability, and security level**.
 
-| Hiện vật | Mục đích | Độ nhạy cảm có thể có | Quy tắc lưu trữ/nhận quyền cần xem |
+| Artifact | Purpose | Potential sensitivity | Storage / access rules to watch |
 | --- | --- | --- | --- |
-| **Incident document sống** | Một nơi theo dõi tác động, vai trò, timeline, quyết định, trạng thái | Dữ liệu nội bộ, endpoint, owner, liên kết điều tra | ACL theo đội ứng phó; bản tóm tắt an toàn cho nhóm rộng |
-| **War room chat/call** | Phối hợp thời gian thực và chuyển giao nhiệm vụ | Chat có link, tên người, thông báo bot, bản ghi/âm thanh | Membership, recording, transcript, bot và retention riêng |
-| **Decision/action log** | Lý do lựa chọn, ai chốt, ai thực hiện, kết quả | Chi tiết kỹ thuật và rủi ro vận hành | Giữ tính toàn vẹn và bối cảnh tại thời điểm quyết định |
-| **Dashboard/metric query** | Đo SLI, scope, before/after | Labels có thể chứa customer ID, link có token | Kiểm soát datasource và sharing ACL; query/absolute time range |
-| **Raw application/edge logs** | Truy tìm lỗi, request, dependency | PII, cookie, auth header, IP, account ID | Hạn chế quyền mạnh, retention nóng/tầng lưu phù hợp |
-| **Distributed traces** | Liên kết span và cơ chế request lỗi | Baggage, request headers/body, user attributes | Link truy vấn và export phân quyền; sampling, TTL |
-| **Snapshot/diagnostic** | Bảo toàn trạng thái có thể biến mất khi restart | Heap/core dump, stack, environment, payload | Quyền chuyên trách, lưu có kiểm soát, không đính kèm đại trà |
-| **Deployment/config/IaC evidence** | Truy vết commit, artifact, flag và thay đổi hạ tầng | Secrets, topology, cấu hình security | Link version/audit; không lưu secret raw trong incident doc |
-| **Ticket/support data** | Xác minh triệu chứng từ người dùng và nghiệp vụ | Danh tính, nội dung yêu cầu, chi tiết giao dịch | Quyền theo hồ sơ khách hàng, không copy PII sang war room |
-| **Customer/public update** | Cung cấp thông tin ảnh hưởng và tiến độ | Thường ít nhạy cảm hơn nếu đã duyệt | Kênh phát hành, lịch sử đính chính, công khai theo phê duyệt |
-| **Postmortem và action items** | Học hỏi, cải tiến SLO/runbook/guardrail | Đánh giá kiểm soát, chi tiết lỗi có thể bị khai thác | Bản internal đã làm sạch, raw evidence ở kho hạn chế |
-| **Security/privacy investigation** | Điều tra hành vi truy cập, rò rỉ hoặc yêu cầu đặc biệt | Dữ liệu cực nhạy cảm, audit/custody | Kênh và chủ sở hữu chuyên trách, hold nếu hợp lệ |
-| **Bản sao dự phòng/index/export** | Khôi phục hoặc tìm kiếm | Có thể giữ nguyên dữ liệu gốc và quyền khác | Retention, access, deletion semantics riêng, cần kiểm tra |
+| **Live incident document** | Single place tracking impact, roles, timeline, decisions, status | Internal data, endpoints, owners, investigation links | Responder-scoped ACL; safe summary for broader groups |
+| **War-room chat/call** | Real-time coordination and task handoffs | Chat links, names, bot alerts, recordings/transcripts | Membership, recording, transcript, bot, and separate retention |
+| **Decision/action log** | Choice rationale, approver, executor, outcomes | Technical details and operational risks | Preserve integrity and point-in-time decision context |
+| **Dashboard/metric queries** | Measure SLIs, scope, before/after | Labels may hold customer IDs; links may hold tokens | Control datasource and sharing ACL; query/absolute time range |
+| **Raw app/edge logs** | Trace errors, requests, dependencies | PII, cookies, auth headers, IPs, account IDs | Strict access controls, appropriate hot/tiered retention |
+| **Distributed traces** | Link spans and failing request mechanisms | Baggage, request headers/bodies, user attributes | Restricted query links and exports; sampling, TTL |
+| **Snapshots/diagnostics** | Preserve volatile state prior to restarts | Heap/core dumps, stacks, environments, payloads | Specialist permissions, controlled storage, never broadcast widely |
+| **Deployment/config/IaC evidence** | Trace commits, artifacts, flags, and infra edits | Secrets, topology, security configurations | Version/audit links; never store raw secrets in incident docs |
+| **Ticket/support data** | Confirm user and business symptoms | Identities, request text, transaction details | Customer-record ACLs; never copy PII into war rooms |
+| **Customer/public updates** | Communicate impact and progress | Usually lower sensitivity once approved | Publication channel, correction history, authorized disclosure |
+| **Postmortem and action items** | Learn and upgrade SLOs/runbooks/guardrails | Control reviews, exploitable bug details | Sanitized internal copy; raw evidence remains restricted |
+| **Security/privacy investigations** | Investigate access, leaks, or special mandates | Highly sensitive data, audits/custody | Dedicated channels and owners; valid holds |
+| **Backups/indexes/exports** | Recovery or search | Can retain raw data under different ACLs | Separate retention, access, and deletion semantics requiring review |
 
-**Mức độ nhạy cảm phụ thuộc nội dung và cách chia sẻ**, không chỉ tên hiện vật. Một screenshot tưởng như chỉ có biểu đồ nhưng chứa customer ID trong tooltip có thể cần quyền như bản raw. Một postmortem công khai an toàn hơn khi tách đường dẫn tới kho hạn chế, nhưng tên service hoặc topology vẫn có thể nhạy cảm tùy tổ chức.
+**Sensitivity depends on content and audience**, not artifact names alone. A screenshot appearing to show only a chart might expose customer IDs in tooltips and require raw-level protection. A public postmortem is safer when separated from restricted storage links, yet service names or topology may still be sensitive depending on the organization.
 
-### 2.1. Khái niệm “source of record” và “bản dẫn chiếu”
+### 2.1. "Source of Record" vs. "Reference Index"
 
-Một Incident ID nên có **tài liệu chuẩn** ghi chủ sở hữu, tình trạng, timeline, decision/action và evidence IDs. Nhưng tài liệu này không nhất thiết giữ raw dữ liệu.
+Every Incident ID should have a **canonical document** capturing owners, status, timeline, decisions/actions, and Evidence IDs. Yet that document need not hold raw data.
 
-- **Source of record:** log tại log backend, trace ở tracing system, deployment history tại CD, ticket tại helpdesk, phiên bản postmortem tại kho được quản lý.
-- **Bản dẫn chiếu:** E01/E02 với link, query, time range UTC, owner, giới hạn và mức phân loại. Người có quyền thích hợp sẽ mở nguồn gốc.
-- **Snapshot/export có kiểm soát:** dùng khi nguồn ngắn retention hoặc có yêu cầu hậu kiểm; phải có quyết định về nhu cầu, nội dung, ACL và thời hạn lưu riêng.
-- **Bản tóm tắt đã làm sạch:** đủ để IC, support hoặc lãnh đạo nắm tình trạng, không bắt họ phải xem raw payload.
+- **Source of record:** logs in the log backend, traces in tracing, deploy history in CD, tickets in helpdesk, approved postmortems in managed knowledge bases.
+- **Reference entry:** E01/E02 with link, query, UTC time range, owner, limitations, and classification. Authorized users open the primary source directly.
+- **Controlled snapshot/export:** used when sources have short retention or postmortem needs; requires explicit decisions on necessity, contents, ACLs, and its own retention limit.
+- **Sanitized summary:** enough for IC, support, or leadership to track status without reading raw payloads.
 
-**Đường dẫn không phải là quyền truy cập.** Người không có ACL vẫn không nên mở raw evidence chỉ vì được gửi URL; người có quyền vẫn có thể nhìn thấy PII qua link đó. Dùng mã tham chiếu cùng chính sách quyền thực tế.
+**A link is not access control.** Unauthorized people should never be able to open raw evidence just by receiving a URL; authorized people can still view PII through that link. Pair reference IDs with real enforcement policies.
 
-## 3. Phân loại hồ sơ trước khi thiết kế quyền
+## 3. Classifying Records Before Designing Permissions
 
-Một mô hình phân loại cần phản ánh chính sách tổ chức; dưới đây là **ví dụ minh họa**, không phải tên cấp độ bảo mật bắt buộc.
+Classification must reflect organizational policy; below are **illustrative examples**, not mandatory security tier names.
 
-| Nhóm minh họa | Dữ liệu điển hình | Cách xử lý |
+| Illustrative tier | Typical data | Handling |
 | --- | --- | --- |
-| **PUBLIC_APPROVED** | Trạng thái sự cố đã được duyệt công khai, hướng dẫn người dùng | Xuất bản bởi vai trò có thẩm quyền; giữ lịch sử cập nhật đã phát |
-| **INTERNAL_OPERATIONAL** | Incident timeline đã giảm nhạy cảm, phạm vi ảnh hưởng, status kỹ thuật tổng hợp | Truy cập cho nhóm vận hành/các bên nội bộ có nhu cầu |
-| **RESTRICTED_EVIDENCE** | Raw logs/traces, chi tiết kiến trúc, thông tin khách hàng, request IDs có thể tra PII | Chỉ nhóm điều tra được phép, kiểm tra ACL và export |
-| **HIGHLY_RESTRICTED** | Secrets, core/heap dump, hồ sơ bảo mật/pháp lý/riêng tư đặc biệt | Hệ lưu và quy trình chuyên trách; không phát tán trong war room |
+| **PUBLIC_APPROVED** | Publicly approved incident status, user guidance | Published by authorized role; retain published update history |
+| **INTERNAL_OPERATIONAL** | Sanitized incident timeline, impact scope, aggregate technical status | Accessible to operations / internal stakeholders with business need |
+| **RESTRICTED_EVIDENCE** | Raw logs/traces, architecture details, customer info, PII-linkable request IDs | Authorized investigators only; verify ACLs and exports |
+| **HIGHLY_RESTRICTED** | Secrets, core/heap dumps, specialized security/legal/privacy records | Dedicated storage and workflows; never distribute in war rooms |
 
-Một file có thể **đổi mức phân loại** khi nội dung đổi. Tài liệu sống ban đầu có thể chỉ chứa status nhưng sau đó ai đó đính raw log có PII: quyền của cả tài liệu đã trở nên không phù hợp. Ngược lại, sau khi làm sạch và chuyển raw evidence ra kho hạn chế, một bản tóm tắt có thể được chia sẻ rộng hơn, **nếu đã rà soát toàn bộ các phần liên kết và lịch sử**.
+A document can **change classification** as content evolves. A living doc may start with status notes only, then someone pastes raw PII logs—making the entire doc's permissions immediately inadequate. Conversely, after sanitizing and moving raw evidence to restricted storage, a summary can be shared more broadly **once all linked sections and version histories are reviewed**.
 
-### 3.1. Kiểm kê những loại dữ liệu thường bị quên
+### 3.1. Commonly Overlooked Data Inventory
 
-- Credential trong URL có chữ ký, connection string, log deploy, container environment hoặc attachment.
-- Email, số điện thoại, IP, account ID, device ID, địa chỉ hoặc dữ liệu thanh toán trong log/trace.
-- Customer names trong dashboard legend, screenshots, notification preview hoặc war room transcript.
-- Secrets trong file đính kèm nhưng không hiện ở bản xem trước.
-- Tên người báo sự cố và những nhận xét nội bộ nhạy cảm.
-- Danh sách đối tác, cấu hình firewall, topology, cloud account, security policy.
-- Bản sao dữ liệu của incident trong ticket bot, wiki export, email forward, search index và clipboard của công cụ tự động.
+- Credentials inside signed URLs, connection strings, deploy logs, container environments, or attachments.
+- Emails, phone numbers, IPs, account IDs, device IDs, addresses, or payment data inside logs/traces.
+- Customer names inside dashboard legends, screenshots, notification previews, or war-room transcripts.
+- Secrets hidden inside attachments that do not render in previews.
+- Reporter identities and sensitive internal commentary.
+- Partner lists, firewall rules, topology, cloud accounts, security policies.
+- Copies of incident data inside ticket bots, wiki exports, forwarded emails, search indexes, and automation clipboards.
 
-Không chỉ dựa vào quét regex để phân loại. Dữ liệu có thể nhạy cảm qua **khả năng liên kết** (mã khách hàng + thời điểm + khu vực) dù không chứa tên trực tiếp. Tổ chức cần có người chịu trách nhiệm kiểm tra phân loại cho những bộ dữ liệu không rõ.
+Do not rely solely on regex scanning for classification. Data can become sensitive via **linkability** (customer ID + timestamp + region) even without explicit names. Organizations need clear owners to review classification for ambiguous datasets.
 
-## 4. Ba mục tiêu cùng lúc: bảo mật, tính toàn vẹn và tính sẵn sàng
+## 4. Balancing Three Goals Together: Confidentiality, Integrity, Availability
 
-Không nên biến quản trị hồ sơ thành “khóa hết mọi thứ”. Khi dịch vụ đang lỗi, người có nhiệm vụ phải xem được bằng chứng cần thiết; đồng thời dữ liệu nhạy cảm không thể phát tán ngoài phạm vi; và nội dung quyết định phải còn đủ dấu vết để hậu kiểm.
+Records governance must not turn into `"lock everything down."` During an outage, responders must access needed evidence; simultaneously, sensitive data cannot leak out of bounds, and decision trails must survive intact for post-incident review.
 
-| Mục tiêu | Nếu thiếu | Cơ chế ví dụ |
+| Goal | Risk if missing | Example controls |
 | --- | --- | --- |
-| **Confidentiality — bí mật** | Raw log/PII/secret tới người không có nhu cầu | RBAC/ABAC, least privilege, hạn chế link, redaction, encryption |
-| **Integrity — toàn vẹn** | Timeline/decision log bị sửa âm thầm, không truy lại nguồn | Version history, audit trail, source refs, quyền chỉnh sửa hạn chế |
-| **Availability — khả dụng** | Người trực và ca tiếp theo không mở được runbook/chứng cứ khi cần | Nhóm quyền on-call chuẩn bị sẵn, break-glass có kiểm soát, phương án dự phòng |
-| **Accountability — truy vết trách nhiệm** | Không biết ai cấp quyền, ai export, ai xóa, quyết định vì sao | Owner, approval, audit events, reason, timestamps, review |
+| **Confidentiality** | Raw logs/PII/secrets reach unauthorized viewers | RBAC/ABAC, least privilege, link limits, redaction, encryption |
+| **Integrity** | Timelines/decision logs silently altered, losing provenance | Version history, audit trails, source refs, restricted edit permissions |
+| **Availability** | Responders and incoming shifts cannot open runbooks/evidence | Pre-provisioned on-call groups, controlled break-glass, fallbacks |
+| **Accountability** | Unknown who granted access, exported, deleted, or decided | Owners, approvals, audit events, reasons, timestamps, reviews |
 
-Ví dụ, raw logs chỉ lưu trong một tài khoản cá nhân “an toàn” có thể bí mật với người khác, nhưng **không bảo đảm khả dụng khi người đó rời ca hoặc mất quyền**. Ngược lại, một folder “anyone with link” mở nhanh nhưng tạo rủi ro tiếp xúc không thể định lượng. Thiết kế cần thỏa cả bốn mục tiêu theo mức độ rủi ro.
+For example, raw logs saved inside one person's `"secure"` local folder stay confidential, yet **fail availability when that person rotates off shift or loses access**. Conversely, an `"anyone with link"` folder opens fast yet creates unquantifiable exposure. Designs must satisfy all four goals proportionally to risk.
 
-## 5. Mô hình quyền truy cập: least privilege, RBAC và ABAC
+## 5. Access Models: Least Privilege, RBAC, and ABAC
 
-### 5.1. Least privilege và need-to-know
+### 5.1. Least Privilege and Need-to-Know
 
-**Least privilege** nghĩa cấp đúng mức quyền cần cho nhiệm vụ (đọc, chú thích, chỉnh sửa, phê duyệt, xuất, chia sẻ, xóa), trong thời gian và phạm vi cần thiết. **Need-to-know** nghĩa không phải ai tham gia incident cũng cần xem raw evidence.
+**Least privilege** means granting the exact permission needed for the task (read, comment, edit, approve, export, share, delete), only for the duration and scope required. **Need-to-know** means not every participant in an incident needs raw evidence.
 
-Một tài liệu incident có thể cho Scribe quyền sửa timeline, IC quyền chốt quyết định, On-call SRE quyền đọc/chèn bằng chứng, Communications Lead đọc bản đã làm sạch; Support chỉ cần thống kê ảnh hưởng và lịch cập nhật. Người hỗ trợ không nên tự động có quyền export toàn bộ raw logs hoặc thay retention.
+An incident document might grant Scribe edit rights on timeline, IC decision sign-off, On-call SRE read/append for evidence, Communications Lead read on sanitized copies; Support needs only impact stats and update schedules. Support staff should not automatically hold permissions to export all raw logs or alter retention.
 
-### 5.2. RBAC và ABAC khác nhau thế nào?
+### 5.2. How RBAC and ABAC Differ
 
-- **RBAC (Role-Based Access Control):** quyền được gắn theo vai trò như `INCIDENT_COMMANDER`, `SCRIBE`, `SRE_ONCALL`, `SECURITY_REVIEWER`. Dễ hiểu và dùng với nhóm danh tính.
-- **ABAC (Attribute-Based Access Control):** quyết định dựa vào thuộc tính người dùng, tài nguyên và ngữ cảnh: team, environment, Incident ID, classification, region, trạng thái incident, giờ cấp quyền hoặc phiên xác thực.
-- Có thể kết hợp: RBAC xác định năng lực mặc định; ABAC giới hạn vào incident và hiện vật cụ thể; JIT thêm quyền có thời hạn khi cần.
+- **RBAC (Role-Based Access Control):** permissions attach to roles such as `INCIDENT_COMMANDER`, `SCRIBE`, `SRE_ONCALL`, `SECURITY_REVIEWER`. Straightforward and aligns with identity groups.
+- **ABAC (Attribute-Based Access Control):** decisions evaluate user, resource, and context attributes: team, environment, Incident ID, classification, region, incident state, grant window, or auth session assurance.
+- They combine well: RBAC grants baseline capabilities; ABAC scopes to specific incidents and artifacts; JIT adds time-bound elevations when needed.
 
-**Ví dụ chính sách logic (minh họa, không phải ngôn ngữ cấu hình của một IAM sản phẩm):**
+**Illustrative policy logic (conceptual, not a specific IAM vendor language):**
 
 ~~~text
-Cho phép READ incident summary nếu:
-  principal có vai trò INCIDENT_RESPONDER
-  VÀ thuộc nhóm đã được assign cho Incident ID
-  VÀ phiên đăng nhập đáp ứng chính sách xác thực.
+Allow READ incident summary IF:
+  principal has role INCIDENT_RESPONDER
+  AND belongs to group assigned to Incident ID
+  AND login session meets authentication policy.
 
-Cho phép READ restricted raw evidence nếu:
-  principal có vai trò APPROVED_INVESTIGATOR
-  VÀ evidence thuộc Incident ID được assign
-  VÀ access grant còn hiệu lực
-  VÀ thuộc tính dữ liệu/địa bàn/hợp đồng cho phép.
+Allow READ restricted raw evidence IF:
+  principal has role APPROVED_INVESTIGATOR
+  AND evidence belongs to assigned Incident ID
+  AND access grant is currently active
+  AND data/jurisdiction/contract attributes permit.
 
-Cho phép MODIFY retention policy:
-  chỉ data owner/records owner trong quy trình phê duyệt chuyên trách.
+Allow MODIFY retention policy:
+  only data owner / records owner via dedicated approval workflow.
 ~~~
 
-Một vai trò không nên dùng **quyền hệ thống toàn cục** chỉ vì sự cố có severity cao. Nếu cần đặc quyền trong tình huống khẩn cấp, dùng cơ chế có kiểm soát thay vì mở mặc định mọi log/cluster cho toàn bộ war room.
+No role should receive **global system-wide privileges** simply because an incident is high severity. When elevated access is needed in emergencies, use controlled mechanisms instead of opening all logs/clusters to the entire war room.
 
-### 5.3. Ma trận quyền theo vai trò
+### 5.3. Role-Based Access Matrix
 
-Ma trận sau là **mẫu thiết kế**, cần điều chỉnh theo tổ chức. Các trạng thái: `R` = đọc, `E` = cập nhật phần được giao, `A` = phê duyệt/phát hành theo quyền, `—` = không cấp mặc định.
+This matrix is a **design template** to adapt per organization. States: `R` = read, `E` = edit assigned sections, `A` = approve/publish per authority, `—` = not granted by default.
 
-| Vai trò | Incident doc nội bộ | Raw log/trace hạn chế | Decision/action log | Customer update | Quản trị retention/hold |
+| Role | Internal incident doc | Restricted raw logs/traces | Decision/action log | Customer updates | Retention/hold governance |
 | --- | --- | --- | --- | --- | --- |
-| **Incident Commander** | R/E trạng thái, phân công | R khi có mục đích và quyền phù hợp | A quyết định, R toàn bộ | A theo quy trình | Đề xuất/ủy quyền theo quy trình, không tự quyết mọi chính sách |
-| **Scribe** | E timeline/evidence refs | R có điều kiện, không mặc định raw | E ghi nhận, không tự phê duyệt quyết định | R bản duyệt | Không cấp |
-| **On-call SRE** | R/E quan sát kỹ thuật | R điều tra đúng scope | E bằng chứng/action được giao | R trạng thái | Không cấp |
-| **Technical Lead/SME** | R/E nhận định có nguồn | R theo phạm vi cần điều tra | E đề xuất, R quyết định | R bản tổng hợp | Không cấp |
-| **Communications Lead** | R bản phù hợp | — | R phần đã duyệt | E/A theo quy trình | Không cấp |
-| **Support/Business** | R bản tóm tắt thích hợp | — | R tóm tắt hành động | R/đóng góp theo trách nhiệm | Không cấp |
-| **Security/Privacy Investigator** | R theo mục đích | R trong phạm vi được phê duyệt | R bằng chứng liên quan | Tham vấn khi có rò rỉ | Quản lý các hold/retention thuộc quyền được giao |
-| **Records/Data Owner** | R khi cần | Có điều kiện | R nguồn liên quan | — | A chính sách/lưu giữ theo quy trình |
-| **Đối tác/khách mời** | Bản trích riêng đúng đối tượng | — trừ khi có thỏa thuận/phê duyệt riêng | — hoặc phần được chia sẻ có kiểm soát | Thông tin đã duyệt | Không cấp |
+| **Incident Commander** | R/E status, assignments | R when justified and authorized | A decisions, R all | A per workflow | Propose/delegate per process, cannot bypass all policies |
+| **Scribe** | E timeline/evidence refs | Conditional R, not raw by default | E entries, cannot self-approve decisions | R approved copy | None |
+| **On-call SRE** | R/E technical observations | R for scoped investigation | E assigned evidence/actions | R status | None |
+| **Technical Lead / SME** | R/E sourced findings | R within needed investigation scope | E proposals, R decisions | R summary | None |
+| **Communications Lead** | R suitable copy | — | R approved portions | E/A per workflow | None |
+| **Support / Business** | R appropriate summary | — | R action summary | R/contribute per duty | None |
+| **Security/Privacy Investigator** | R per purpose | R within approved scope | R relevant evidence | Consulted on leaks | Manage holds/retention within delegated authority |
+| **Records / Data Owner** | R when needed | Conditional | R linked sources | — | A policies/retention per workflow |
+| **Partners / guests** | Targeted excerpt only | — unless covered by separate agreement/approval | — or controlled shared parts | Approved info | None |
 
-Cột “được đọc” **không đồng nghĩa luôn cấp tự động**. Với raw evidence có PII hoặc dữ liệu khách hàng, cần xem hợp đồng, phạm vi dịch vụ, phân loại và quyền thực tế của từng người. Những giá trị `A` trong bảng là năng lực theo workflow, không thay thế quy trình phê duyệt trong hệ thống.
+A `"read"` cell **does not mean automatic provisioning**. For raw evidence carrying PII or customer data, check contracts, service scope, classification, and individual clearances. Values marked `A` represent workflow roles, not bypassing system approval gates.
 
-### 5.4. Các thao tác có rủi ro khác đọc nội dung
+### 5.4. Riskier Actions Beyond Reading
 
-Nhiều ứng dụng tách quyền thành: xem, bình luận, chỉnh sửa, tạo phiên bản, export/download, tạo link chia sẻ, chia sẻ tiếp, thêm bot, quản trị ACL và xóa. Không nên coi `Editor` là quyền an toàn cho mọi người vì editor có thể:
+Many platforms separate permissions into view, comment, edit, version, export/download, create share link, reshare, add bots, manage ACLs, and delete. Never treat `Editor` as harmless for everyone, because editors can often:
 
-- Dán raw log/PII vào trang chung.
-- Mời người ngoài, tạo public link hoặc xuất toàn bộ tài liệu.
-- Xóa/đổi decision log và dấu vết phê duyệt.
-- Thay cấu hình retention hoặc quyền khác nếu ứng dụng gộp quyền.
+- Paste raw logs/PII onto a shared page.
+- Invite outsiders, generate public links, or export the entire doc.
+- Edit/erase decision logs and approval trails.
+- Alter retention or other controls if the app bundles permissions.
 
-Khi nền tảng không tách được quyền thật sự, cần bù bằng quy trình owner, review, audit, folder riêng hoặc công cụ khác; **không tuyên bố hệ thống có kiểm soát mà nó không hỗ trợ**.
+Where platforms lack granular separation, compensate with explicit owners, reviews, audits, separate folders, or alternative tools—**never claim your system enforces controls it lacks**.
 
-## 6. Quản lý danh tính, nhóm và quyền khẩn cấp
+## 6. Identity, Group, and Emergency Access Management
 
-### 6.1. SSO/MFA, nhóm quyền và tài khoản cá nhân
+### 6.1. SSO/MFA, Groups, and Individual Accounts
 
-Một mô hình vận hành thực dụng:
+A practical operating model:
 
-1. Dùng danh tính cá nhân/SSO với MFA theo chính sách thay vì chia sẻ một tài khoản “incident-admin”.
-2. Tạo nhóm chuẩn cho đội on-call, IC và Scribe; cấp quyền theo **assignment hiện tại** vào incident.
-3. Phân biệt quyền đối với folder/tài liệu chuẩn với raw evidence ở backend khác.
-4. Ghi owner và người dự phòng để tránh tài liệu bị khóa trong tài khoản cá nhân.
-5. Thực hiện offboarding/kết thúc ca làm việc: thu hồi quyền tạm, không để người đã rời nhóm tiếp tục có truy cập nhạy cảm.
-6. Kiểm soát tài khoản automation/bot theo nguyên tắc quyền nhỏ và credential riêng.
+1. Use individual identities/SSO with policy-compliant MFA rather than sharing an `"incident-admin"` account.
+2. Maintain standard groups for on-call, IC, and Scribe; bind access to **current assignment** on the incident.
+3. Separate access to canonical folders/docs from raw evidence in backend stores.
+4. Record owners and backups so documents never get locked inside one personal account.
+5. Perform offboarding / end-of-shift cleanup: revoke temporary grants so departing members retain no sensitive access.
+6. Govern automation/bot accounts with least privilege and dedicated credentials.
 
-Không thể dựa vào việc “ai tham gia kênh chat thì người đó cũng có quyền vào mọi raw log”; membership của chat và của log backend là **hai hệ thống quyền khác nhau**.
+Never assume `"anyone in the chat channel should access all raw logs"`; chat membership and log-backend access are **two separate authorization systems**.
 
-### 6.2. Just-in-time access
+### 6.2. Just-in-Time (JIT) Access
 
-**JIT access** có thể cho phép một SME nhận quyền đọc log cần thiết trong một khoảng thời gian, ghi ticket/Incident ID và lý do, rồi tự hết hạn. Cơ chế nên có:
+**JIT access** lets an SME obtain time-limited read access to needed logs, tied to a ticket/Incident ID and justification, expiring automatically. It should record:
 
-- Requester, justification, tài nguyên/scope, mức quyền và thời gian hết hạn.
-- Phê duyệt theo policy hoặc hình thức pre-approved cho một số tình huống.
-- Kiểm tra MFA/session assurance theo mức dữ liệu.
-- Logging ai cấp, ai sử dụng, đã export gì nếu công cụ cung cấp.
-- Thu hồi thủ công trước hạn khi không còn nhu cầu.
-- Kênh escalation nếu tự cấp quyền lỗi, để không cản trở phục hồi dịch vụ.
+- Requester, justification, resource/scope, privilege level, and expiration time.
+- Policy-driven approval or pre-approved rules for specific scenarios.
+- MFA/session assurance checks matching data tier.
+- Logging of who approved, who accessed, and what was exported where supported.
+- Manual early revocation when the task finishes.
+- Escalation path if self-service fails, so recovery is never blocked.
 
-**Thời hạn JIT không phải retention của hồ sơ.** Hết quyền đọc sau một giờ không đồng nghĩa log phải được xóa sau một giờ. Ngược lại, một tệp có retention dài không có nghĩa người tạo luôn được xem nó mãi.
+**JIT duration is not record retention.** Read access expiring after one hour does not mean logs delete after one hour. Equally, a long-retention file does not entitle its creator to read it forever.
 
-### 6.3. Break-glass: quyền khẩn cấp không phải cửa sau cố định
+### 6.3. Break-Glass: Emergency Access Is Not a Permanent Backdoor
 
-Khi IAM/SSO bị lỗi hoặc một hệ thống cần can thiệp khẩn, tổ chức có thể duy trì **break-glass access** đã được thiết kế từ trước. Cơ chế cần thỏa:
+When IAM/SSO fails or urgent intervention is needed, organizations can maintain pre-engineered **break-glass access**. Controls must enforce:
 
-- Chỉ dùng khi điều kiện kích hoạt cụ thể được đáp ứng.
-- Xác thực/giữ an toàn credential và giới hạn quyền ở mức khả thi.
-- Ghi incident ID, lý do, ai kích hoạt, thời điểm, tài nguyên đã truy cập.
-- Có cảnh báo/giám sát độc lập và review sau sử dụng.
-- Thu hồi hoặc xoay credential/quyền phù hợp sau khi khôi phục luồng thông thường.
-- Không dùng break-glass để né phân quyền cho một nhu cầu không khẩn cấp.
+- Activation only when explicit trigger conditions are met.
+- Secure credential custody and narrowest feasible privilege scope.
+- Logging Incident ID, justification, activator, timestamp, and accessed resources.
+- Independent alerting/monitoring and post-use review.
+- Revoking or rotating break-glass credentials/privileges once normal auth recovers.
+- Prohibiting break-glass usage to bypass routine authorization for non-emergencies.
 
-Nếu không có cơ chế được phê duyệt, **không tự tạo account dùng chung** trong lúc incident. IC phải cân nhắc phương án thu thập khác hoặc escalation đúng vai trò.
+Without an approved mechanism, **never spin up ad-hoc shared accounts** mid-incident. The IC must weigh alternate collection paths or escalate to authorized roles.
 
-### 6.4. Khi thêm người ngoài hoặc nhóm mới vào war room
+### 6.4. Bringing External Partners or New Teams Into the War Room
 
-Đối tác thanh toán có thể cần xem trace về dependency của họ, nhưng không cần danh sách khách hàng hoặc topology nội bộ. Thay vì thêm đối tác vào toàn bộ incident document, có thể:
+A payment partner may need traces concerning their dependency without seeing customer lists or internal topology. Instead of adding the partner to the entire incident doc:
 
-- Tạo **bản tóm tắt/đoạn trace đã làm sạch** phù hợp thỏa thuận bảo mật.
-- Chia sẻ qua kênh có quyền, kiểm tra danh tính và thời hạn.
-- Ghi rõ người gửi, đối tượng nhận, purpose và link phát hành.
-- Đặt owner theo dõi, thu hồi quyền sau khi giải quyết.
-- Xem xét hợp đồng, nơi lưu và điều kiện chuyển dữ liệu khi có nội dung khách hàng.
+- Create a **sanitized summary/trace excerpt** matching confidentiality agreements.
+- Share over authorized channels after verifying identities and validity windows.
+- Log sender, recipients, purpose, and published link.
+- Assign an owner to revoke access once resolved.
+- Check contracts, data residency, and transfer rules when customer content is involved.
 
-Thời điểm đối tác rời nhiệm vụ cần thu hồi quyền riêng; đóng kênh chat không tự hủy link đã được cấp.
+When a partner's task ends, revoke their access explicitly; closing a chat channel does not invalidate previously issued links.
 
-## 7. Kiểm soát kênh, liên kết và bản sao hồ sơ
+## 7. Controlling Channels, Links, and Record Copies
 
-### 7.1. Những bề mặt chia sẻ thường bị bỏ sót
+### 7.1. Commonly Overlooked Sharing Surfaces
 
-Một incident có thể đi qua ticket, chat, video call, Git issue, dashboard permalink, object store, email, wiki và hệ thống postmortem. Mỗi nơi có cách thừa kế quyền và retention khác nhau.
+An incident touches tickets, chat, video calls, Git issues, dashboard permalinks, object storage, email, wikis, and postmortem tools. Each inherits permissions and retention differently.
 
-| Bề mặt | Rủi ro | Kiểm tra cần có |
+| Surface | Risk | Required check |
 | --- | --- | --- |
-| **Chat channel** | Người được thêm tự thấy toàn lịch sử, bot copy message, thread/preview được forward | Danh sách thành viên, khách/đối tác, bot, export, recording và retention |
-| **Incident document** | Link “anyone with link”, quyền kế thừa từ folder, comment/changelog lộ raw data | ACL, người sửa/chia sẻ, version history, bản đính kèm |
-| **Dashboard/log link** | URL chứa token, truy cập được vượt scope hoặc có khoảng thời gian động | Quyền datasource, query variables, absolute time range, signed-link expiry |
-| **Object storage** | File export để public, ACL mặc định rộng, không có owner | Bucket/object permissions, encryption, audit, lifecycle |
-| **Ticket/helpdesk** | Sync tới nhà cung cấp hoặc khách hàng, field riêng bị đưa ra portal | Visibility per field, external participants, attachment ACL |
-| **Video call/recording** | Screen-share hiển thị secrets, transcript lưu lâu và được AI/bot xử lý | Recording consent/policy, quyền và retention của transcript |
-| **Email/notification** | Auto-forward và lưu bản sao khó thu hồi | Recipient list, nội dung/attachment đã làm sạch |
-| **Search/index/backup** | Dữ liệu cũ vẫn hiện sau khi xóa bản chính | Policy indexing, backup retention và quá trình expiration |
+| **Chat channel** | Newly added members see full history; bots copy messages; threads/previews forward | Member list, guests/partners, bots, exports, recordings, and retention |
+| **Incident document** | `"Anyone with link"` sharing, inherited folder ACLs, comments/changelogs leaking raw data | ACLs, editors/sharers, version history, attachments |
+| **Dashboard/log link** | URL carries tokens, grants broader scope, or uses rolling time windows | Datasource ACLs, query variables, absolute time range, signed-link expiry |
+| **Object storage** | Exports left public, broad default ACLs, missing owners | Bucket/object permissions, encryption, audits, lifecycle rules |
+| **Ticket/helpdesk** | Syncs to vendor or customer portals; private fields exposed | Field-level visibility, external participants, attachment ACLs |
+| **Video call / recording** | Screen share exposes secrets; transcripts kept long-term and processed by AI/bots | Recording policy/consent, transcript permissions and retention |
+| **Email / notifications** | Auto-forwarding and unrevocable distributed copies | Recipient list, sanitized body/attachments |
+| **Search / index / backups** | Old data persists after deleting primary copy | Indexing policies, backup retention, and expiration pipelines |
 
-Một URL chỉ chứa chuỗi chữ khó đoán **không phải cơ chế phân quyền**. Nếu đường dẫn tự mang credential, xử lý nó như secret; nếu chỉ là locator, người xem vẫn phải có ACL đúng.
+An unguessable random string in a URL **is not authorization**. If a URL itself grants credentials, treat it as a secret; if it is merely a locator, viewers must still pass real ACL checks.
 
-### 7.2. Phân biệt quyền ở nguồn với quyền trên snapshot
+### 7.2. Source Permissions vs. Snapshot Permissions
 
-Một kỹ sư có quyền xem log backend có thể export CSV. Tệp CSV **không tự kế thừa** quyền của log backend. Sau export, nó có thể nằm ở thư mục chia sẻ rộng, máy cá nhân hoặc tệp đính kèm ticket có người nhận khác. Vì vậy, mỗi **bản sao** cần chủ sở hữu, phân loại, ACL và thời hạn xử lý riêng.
+An engineer authorized in the log backend can export a CSV. That CSV **does not automatically inherit** the backend's ACLs. Post-export, it might sit in a shared folder, a laptop, or a ticket attachment visible to other audiences. Hence every **copy** needs its own owner, classification, ACL, and disposal deadline.
 
-Mẫu kiểm tra trước export:
+Pre-export check:
 
-- Mục đích và người nhận có thực sự cần bản sao hay có thể dùng link nguồn?
-- Nội dung có credential/PII? Có thể lọc trường hoặc aggregate không?
-- Nơi lưu được phê duyệt và có quyền hạn tương đương mức dữ liệu không?
-- Có metadata/query/time window giúp tái kiểm chứng không?
-- Ai quản lý quyền, retention và xóa bản export?
-- Bản sao có được đưa vào postmortem/ticket hoặc sao lưu tiếp không?
+- Do the purpose and audience genuinely require a copy, or does a source link suffice?
+- Does it contain credentials/PII? Can fields be filtered or aggregated?
+- Is the destination store approved and permissioned equivalently to the data tier?
+- Are metadata/queries/time windows preserved for re-verification?
+- Who governs permissions, retention, and deletion of the export?
+- Will the copy propagate into postmortems, tickets, or backups?
 
-Không xuất raw evidence chỉ vì “log backend sắp hết TTL” nếu không có căn cứ giữ và nơi lưu hợp lệ. Nếu cần bảo toàn để hậu kiểm, sử dụng quy trình records/security/data owner.
+Never export raw evidence merely because `"log backend TTL is about to expire"` without documented justification and approved storage. For postmortem preservation, go through records/security/data-owner workflows.
 
-### 7.3. Bảo vệ tính toàn vẹn của decision log
+### 7.3. Protecting Decision Log Integrity
 
-Decision log cần cho hậu kiểm biết **IC đã biết gì và quyết định gì tại thời điểm đó**. Một số biện pháp:
+Decision logs must tell postmortems **what the IC knew and decided at that time**. Safeguards include:
 
-1. Hạn chế ai được ghi quyết định hoặc thay trạng thái đã phê duyệt.
-2. Gắn ID ổn định, decided_at UTC, quyết định, căn cứ, người chốt, action owner.
-3. Dùng revision history/audit nếu công cụ hỗ trợ; không sửa âm thầm bản ghi cũ.
-4. Khi có đính chính, thêm correction với thời gian và liên kết tới bản trước.
-5. Không phát tán nguyên văn thông tin nhạy cảm trong rationale; dùng evidence ref hạn chế.
-6. Backup/khả năng khôi phục phù hợp với mức độ quan trọng.
+1. Restricting who can record decisions or change approved statuses.
+2. Assigning immutable IDs, `decided_at` UTC, decision text, rationale, approver, and action owner.
+3. Using revision history/audits where supported; never silently rewriting old entries.
+4. Adding timestamped corrections linked to prior versions when fixing mistakes.
+5. Avoiding verbatim sensitive data inside rationales; cite restricted evidence refs instead.
+6. Maintaining backup/recovery matching criticality.
 
-**Integrity không có nghĩa bất cứ ai cũng được giữ bản raw mãi mãi.** Một hồ sơ có thể có audit history mà vẫn tuân thủ retention và quyền truy cập cần thiết.
+**Integrity does not mean anyone can keep raw payloads forever.** A record can preserve full audit history while still honoring retention and access controls.
 
-## 8. Retention: lưu bao lâu, tính từ mốc nào và vì sao?
+## 8. Retention: How Long, Starting When, and Why?
 
-**Retention** là chính sách quy định hồ sơ cần được giữ bao lâu, trong điều kiện nào, từ sự kiện bắt đầu tính nào, ở tầng lưu nào và phải làm gì khi hết hạn. Không thể chọn một con số cho toàn bộ “incident data”, vì mỗi loại có mục đích và ràng buộc riêng.
+**Retention** defines how long a record must be kept, under what conditions, from which start trigger, in which storage tier, and what happens upon expiry. One single number cannot govern all `"incident data,"` since each artifact has distinct purposes and obligations.
 
-### 8.1. Những câu hỏi bắt buộc khi đặt retention
+### 8.1. Essential Questions When Setting Retention
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| **What** — hồ sơ nào? | Incident summary, raw log, trace, support ticket, dump, recording, postmortem, backup |
-| **Why** — mục đích giữ? | Điều tra đang mở, xác nhận khôi phục, postmortem, audit, bảo mật, hợp đồng |
-| **Who** — ai quyết định? | Records/Data Owner, Security/Privacy, Legal hoặc người có thẩm quyền |
-| **Start/trigger** — tính từ khi nào? | Creation, event time, ingestion, incident closure, approval hay ticket resolution |
-| **Duration** — bao lâu? | Theo lịch retention được phê duyệt cho từng loại/địa bàn/hệ thống |
-| **Where** — tầng lưu nào? | Hot log backend, archive hạn chế, object store, backup và search index |
-| **Exceptions** — có hold không? | Security investigation, legal preservation, open case hoặc yêu cầu khác theo quy trình |
-| **End action** — hết hạn làm gì? | Xóa, rút quyền, archive, destroy key, chuyển tầng lưu; cần bảo đảm theo khả năng hệ thống |
-| **Proof** — xác minh thế nào? | Audit/lifecycle event, báo cáo exception, kiểm tra bản sao và link |
-| **Dependency** — có hệ khác dùng? | Postmortem refs, client tickets, dashboard snapshots, backup/replica |
+| **What** — which record? | Incident summary, raw logs, traces, support tickets, dumps, recordings, postmortems, backups |
+| **Why** — purpose for keeping? | Active investigation, recovery verification, postmortem, audit, security, contracts |
+| **Who** — who decides? | Records/Data Owner, Security/Privacy, Legal, or authorized role |
+| **Start/trigger** — counting from when? | Creation, event time, ingestion, incident closure, approval, or ticket resolution |
+| **Duration** — how long? | Per approved retention schedule for that category/jurisdiction/system |
+| **Where** — which storage tier? | Hot log backend, restricted archive, object store, backups, and search indexes |
+| **Exceptions** — any holds? | Security investigation, legal preservation, open cases, or approved exceptions |
+| **End action** — what happens at expiry? | Delete, strip access, archive, destroy keys, tier shift; verified within system capabilities |
+| **Proof** — how is it verified? | Lifecycle job audit, exception reports, copy and link checks |
+| **Dependencies** — used elsewhere? | Postmortem refs, client tickets, dashboard snapshots, backups/replicas |
 
-Không tự đặt số ngày dựa trên cảm giác. Những thời hạn về bảo vệ dữ liệu, kiểm toán, an ninh, hợp đồng hoặc pháp lý phụ thuộc địa bàn và tổ chức; nếu có xung đột, phải để chủ sở hữu chính sách giải quyết theo cơ chế được duyệt. Nội dung bài này đưa **phương pháp**, không khẳng định bất kỳ thời hạn nào là yêu cầu pháp luật áp dụng phổ quát.
+Never guess day counts from gut feel. Retention periods for privacy, auditing, security, contracts, or law vary by jurisdiction and company; conflicts must be resolved by policy owners through approved channels. This lesson teaches **methodology**, never claiming any specific retention duration as a universal legal rule.
 
-### 8.2. Retention khác thời gian quyền truy cập
+### 8.2. Retention Differs from Access Duration
 
-Ba biến số độc lập thường bị gộp:
+Three independent dimensions often get conflated:
 
-- **Retention:** dữ liệu tồn tại tới khi nào.
-- **Access entitlement:** ai được xem/sửa/export, đến khi nào.
-- **Availability tier:** dữ liệu đang online/hot, archived, cold hay backup; có thể cần khôi phục mới xem.
+- **Retention:** how long the data exists.
+- **Access entitlement:** who may view/edit/export it, and until when.
+- **Availability tier:** online/hot, archived, cold, or backup; may require restoration to read.
 
-Ví dụ, raw trace có thể tồn tại trong kho archive có kiểm soát nhưng quyền đọc của một SME bên ngoài đã hết sau sự cố. Hoặc một runbook nội bộ vẫn được xem lâu dài dù bản raw log hỗ trợ đã hết retention theo chính sách. “Archive” không tự có nghĩa “không ai xem được”, và “thu hồi quyền” không tự có nghĩa “đã xóa dữ liệu”.
+For example, raw traces might remain in a restricted archive while an external SME's read grant expired right after the incident. Or an internal runbook remains readable long after supporting raw logs expired per policy. `"Archived"` does not mean `"inaccessible,"` and `"access revoked"` does not mean `"data deleted."`
 
-### 8.3. Vòng đời hồ sơ theo giai đoạn incident
+### 8.3. Record Lifecycle Across Incident Phases
 
 ~~~mermaid
 flowchart TD
-    A["Incident mở: tạo record, phân loại, owner/ACL"] --> B["Đang ứng phó: cập nhật, truy cập có mục đích"]
-    B --> C["Giảm thiểu và xác nhận khôi phục"]
-    C --> D["Đóng incident: review quyền và inventory evidence"]
-    D --> E["Postmortem và follow-up: giữ đúng nguồn cần thiết"]
-    E --> F{"Có hold/ngoại lệ hợp lệ?"}
-    F -- "Có" --> G["Kho bảo toàn hạn chế, chủ sở hữu hold kiểm tra định kỳ"]
+    A["Incident opened: create record, classify, assign owner/ACL"] --> B["Active response: update, purpose-bound access"]
+    B --> C["Mitigate and verify recovery"]
+    C --> D["Close incident: review permissions and inventory evidence"]
+    D --> E["Postmortem & follow-up: retain required sources"]
+    E --> F{"Valid hold/exception active?"}
+    F -- "Yes" --> G["Restricted preservation store; hold owner reviews periodically"]
     G --> F
-    F -- "Không" --> H{"Đã đến thời điểm hết retention?"}
-    H -- "Chưa" --> I["Archive hoặc giữ theo tier/ACL được duyệt"]
+    F -- "No" --> H{"Retention period expired?"}
+    H -- "No" --> I["Archive or hold per approved tier/ACL"]
     I --> H
-    H -- "Rồi" --> J["Xóa/tiêu hủy hoặc xử lý theo policy"]
-    J --> K["Ghi log kết quả, kiểm tra bản sao và exception"]
+    H -- "Yes" --> J["Delete/dispose or process per policy"]
+    J --> K["Log outcome, inspect copies and exceptions"]
 ~~~
 
-Sơ đồ là **logic vòng đời**, không phải thuật toán tự động xóa mọi thứ. Một số hồ sơ có mốc tính từ event time, số khác từ closure hoặc tạo bản export; legal/security hold có thể tạm dừng xử lý xóa. Một hold cũng không tự cho phép người giữ hồ sơ phát tán nó rộng hơn.
+This diagram illustrates **lifecycle logic**, not an auto-purge script for everything. Some records count from event time, others from closure or export creation; legal/security holds pause deletion. Nor does a hold authorize holders to distribute records more broadly.
 
-### 8.4. Lịch giữ theo loại hiện vật (không đưa số chung)
+### 8.4. Retention Schedule by Artifact Type (Without Universal Numbers)
 
-| Loại hồ sơ | Thường có trigger cần xác định rõ | Câu hỏi khi đặt retention |
+| Record type | Common trigger to define clearly | Questions when setting retention |
 | --- | --- | --- |
-| Raw logs | Event/ingest time hoặc object creation | Hot TTL? Có archive? Có chứa PII? Truy vấn nào cần cho hậu kiểm? |
-| Trace | Event time, sampling/backend ingestion | Trace detail ngắn hạn; export cần gì, vào kho nào? |
-| Metric chi tiết | Sample/bucket creation | Có downsampling? Snapshot cho spike quan trọng được giữ ra sao? |
-| Incident document | Creation/closure theo policy | Giữ summary và decisions bao lâu; bản raw được tách chưa? |
-| War room chat/recording | Message/call created at | Recording/transcript có nhạy cảm hơn chat? Có bot sao chép không? |
-| Evidence export | Export creation hoặc incident-related trigger | Tự hết hạn theo cái gì? Phải có owner riêng? |
-| Support ticket | Ticket resolution hoặc rule hệ thống | Có nghĩa vụ lưu riêng cho dịch vụ khách hàng không? |
-| Postmortem | Approval/publication theo policy | Có thể giữ bản đã làm sạch dài hơn raw? Có link tới raw hết TTL không? |
-| Security/privacy evidence | Sự kiện/case milestone, hold riêng | Chủ sở hữu hold, phạm vi, review và release |
-| Backup/snapshot | Backup creation/backup schedule | Bản đã xóa trên live còn trong backup bao lâu; restore xử lý ra sao? |
+| Raw logs | Event/ingest time or object creation | Hot TTL? Archived? Contains PII? Which queries needed for postmortem? |
+| Traces | Event time, sampling/backend ingestion | Detail TTL is short; what exports are needed, and to which store? |
+| Granular metrics | Sample/bucket creation | Downsampling applied? How are key spike snapshots kept? |
+| Incident document | Creation/closure per policy | How long to keep summary and decisions; is raw separated? |
+| War-room chat/recordings | Message/call creation time | Are recordings/transcripts more sensitive than chat? Do bots copy? |
+| Evidence exports | Export creation or incident trigger | What drives expiry? Does it have a dedicated owner? |
+| Support tickets | Ticket resolution or system rule | Separate customer-service retention obligations? |
+| Postmortems | Approval/publication per policy | Can sanitized copies outlive raw? Do links point to expired TTL sources? |
+| Security/privacy evidence | Event/case milestone, dedicated hold | Hold owner, scope, reviews, and release |
+| Backups/snapshots | Backup creation/schedule | How long do deleted live records linger in backups; how are restores handled? |
 
-Nếu giữ bản sanitized dài hơn raw evidence, tài liệu phải trung thực: **“nguồn raw đã hết retention, kết luận dựa trên snapshot E04 được tạo lúc X”**, không tuyên bố người đọc có thể chạy lại mọi query gốc.
+When sanitized records outlive raw evidence, state honestly: **`"raw source expired per retention; conclusions rely on snapshot E04 captured at X"`**—never claim readers can still re-run every original query.
 
+## 9. From Retention Policy to Verifiable Execution
 
-## 9. Từ chính sách retention đến thực thi có thể kiểm chứng
+A policy saying `"keep records N days"` is unenforceable without specifying **which objects**, **start date**, **timezone**, **exceptions**, and **copy status**. Otherwise, an object vanishes mid-postmortem while a chat export survives indefinitely.
 
-Chính sách ghi “giữ hồ sơ N ngày” chưa đủ để hệ thống thực thi đúng. Cần làm rõ **đối tượng nào**, **ngày bắt đầu**, **timezone**, **ngoại lệ** và **tình trạng bản sao**. Nếu không, một object có thể bị xóa giữa postmortem trong khi bản export ở chat lại tồn tại vô thời hạn.
+### 9.1. Minimum Retention Manifest
 
-### 9.1. Retention manifest tối thiểu
+An inventory table by Incident ID should include:
 
-Một bảng inventory theo Incident ID nên có:
-
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `incident_id`, `record_id` | Định danh hồ sơ, version và nguồn gốc |
+| `incident_id`, `record_id` | Record identifier, version, and origin |
 | `record_type` | INCIDENT_DOC, RAW_LOG, TRACE, EXPORT, TICKET, POSTMORTEM… |
-| `classification` | Mức phân loại đã rà soát, không chỉ dựa vào đuôi file |
-| `purpose` | Lý do hợp lệ cần lưu để hậu kiểm, giám sát hay xử lý nghĩa vụ |
-| `owner` / `policy_owner` | Ai chịu trách nhiệm hồ sơ, ai có quyền thay chính sách |
-| `source_of_record` | Hệ lưu gốc và các tham chiếu/tệp export có liên kết |
-| `created_at_utc` / `event_at_utc` | Mốc thực tế dùng làm căn cứ theo loại |
-| `retention_trigger` | Sự kiện bắt đầu tính theo chính sách |
-| `trigger_at_utc` / `expire_at_utc` | Thời gian bắt đầu tính và hết hạn khi xác định được |
-| `access_policy_ref` | Nhóm được truy cập, mức quyền và cách rà soát |
-| `hold_status` | Có hold không, ai quản lý, phạm vi và trạng thái release |
-| `tier_and_location` | Hot, archive, object store, backup, vị trí được phê duyệt |
-| `disposal_action` | Xóa/anonymize/archive/cryptographic erase nếu policy quy định |
-| `disposal_evidence` | Kết quả job, audit event, vấn đề còn tồn tại |
-| `linked_ids` | Evidence/decision/ticket/postmortem liên quan |
+| `classification` | Reviewed classification tier, not inferred from file extension alone |
+| `purpose` | Valid reason for keeping (postmortem, monitoring, compliance) |
+| `owner` / `policy_owner` | Record custodian vs. who holds authority to change policy |
+| `source_of_record` | Primary storage and linked references/exports |
+| `created_at_utc` / `event_at_utc` | Actual timestamp basis for that type |
+| `retention_trigger` | Event starting the clock per policy |
+| `trigger_at_utc` / `expire_at_utc` | Start timestamp and expiry timestamp where determinable |
+| `access_policy_ref` | Authorized groups, privilege level, and review method |
+| `hold_status` | Whether held, owner, scope, and release status |
+| `tier_and_location` | Hot, archive, object store, backup, approved path |
+| `disposal_action` | Delete/anonymize/archive/cryptographic erase per policy |
+| `disposal_evidence` | Job outcome, audit event, remaining caveats |
+| `linked_ids` | Related evidence/decisions/tickets/postmortems |
 
-**Lưu ý:** đừng copy thông tin khách hàng, token hoặc bí mật vào manifest chỉ để “mô tả” hồ sơ. Mã record và các thuộc tính chính sách thường đủ cho workflow; các chi tiết raw nằm ở kho hạn chế.
+**Note:** never copy customer details, tokens, or secrets into the manifest just to `"describe"` a record. Record IDs and policy attributes suffice for workflow; raw details remain in restricted storage.
 
-### 9.2. Ví dụ chính sách giả định có thời hạn cụ thể
+### 9.2. Hypothetical Example Policy with Concrete Durations
 
-Để học cách tính, giả sử **một tổ chức hư cấu** đã phê duyệt chính sách nội bộ như sau. Những con số **không phải khuyến nghị hoặc yêu cầu pháp luật**:
+For learning how calculations work, assume **a fictional organization** approved the internal policy below. These numbers are **not recommendations or legal mandates**:
 
-| Lớp hồ sơ trong bài tập | Quy tắc giả định | Mục đích |
+| Record class in exercise | Hypothetical rule | Purpose |
 | --- | --- | --- |
-| Raw application logs | 14 ngày tính từ thời điểm log được ingest | Điều tra gần thời gian sự cố |
-| Raw distributed traces | 7 ngày tính từ lúc trace được ingest | Phân tích đường request ngắn hạn |
-| Evidence export hạn chế | 30 ngày tính từ ngày tạo export nếu không có exception | Hỗ trợ hậu kiểm cụ thể |
-| Incident document đã làm sạch | 180 ngày tính từ lúc IC đóng incident | Phân tích quyết định và cải tiến runbook |
-| Postmortem đã phê duyệt | Theo lịch hồ sơ tri thức riêng của tổ chức | Học hỏi và theo dõi action items |
-| Security/Legal hold | Tạm dừng xử lý xóa **đúng phạm vi** đến khi chủ sở hữu hold release | Giữ chứng cứ theo quy trình chuyên trách |
+| Raw application logs | 14 days from log ingestion | Near-incident investigation |
+| Raw distributed traces | 7 days from trace ingestion | Short-term request path analysis |
+| Restricted evidence exports | 30 days from export creation unless excepted | Targeted postmortem support |
+| Sanitized incident documents | 180 days from IC incident closure | Decision analysis and runbook improvement |
+| Approved postmortems | Per organization's knowledge retention schedule | Learning and action-item tracking |
+| Security/Legal holds | Pauses deletion **within exact scope** until hold owner releases | Evidence preservation per dedicated workflow |
 
-Giả sử log được ingest lúc `2026-10-14T10:00:00Z`; với đúng quy tắc giả định trên, hạn là `2026-10-28T10:00:00Z`. Nếu incident đóng lúc `2026-10-15T16:00:00Z` thì hạn của **incident document** theo quy tắc 180 ngày là một mốc khác; không được cộng 180 ngày từ lúc log đầu tiên xuất hiện. Nếu có hold đối với một số log, phải ghi rõ **đối tượng log** nào đang được giữ, lý do và người có quyền release.
+Suppose logs were ingested at `2026-10-14T10:00:00Z`; under that exact hypothetical rule, expiry is `2026-10-28T10:00:00Z`. If the incident closed at `2026-10-15T16:00:00Z`, the **incident document's** 180-day expiry calculates from closure—never add 180 days to the first log timestamp. If a hold covers specific logs, explicitly record **which log objects** are held, why, and who can release.
 
-Một hệ thống thực có thể áp dụng policy khác, kể cả ngắn hơn hoặc dài hơn. Việc chọn policy phải qua quy trình của tổ chức dựa trên nhu cầu, độ nhạy cảm, luật/hợp đồng áp dụng và hạn chế kỹ thuật.
+Real systems apply different policies, shorter or longer. Policy selection requires organizational governance balancing business need, sensitivity, applicable law/contracts, and technical limits.
 
-### 9.3. Mẫu YAML của retention inventory
+### 9.3. YAML Example of a Retention Inventory Entry
 
 ~~~yaml
 incident_id: INC-20261014-082
 record_id: E12-EXPORT-1
 record_type: RESTRICTED_LOG_EXPORT
 classification: RESTRICTED_EVIDENCE
-purpose: "Doi chieu request checkout loi trong postmortem"
+purpose: "Cross-check failed checkout requests in postmortem"
 source:
   evidence_id: E12
   system: "Central log backend"
-  query_ref: "Q12, absolute UTC range; noi dung query o kho han che"
+  query_ref: "Q12, absolute UTC range; query text in restricted store"
   storage_ref: "INTERNAL_RESTRICTED_OBJECT_REFERENCE"
 created_at_utc: "2026-10-14T11:40:00Z"
 retention:
@@ -406,126 +405,126 @@ related:
 status: ACTIVE
 ~~~
 
-Đây là **manifest minh họa**: `P30D` là cách biểu diễn 30 ngày theo kiểu ISO 8601 duration, không phải cú pháp áp dụng trực tiếp được cho mọi hệ lưu. `expiration_at_utc` phải được tính theo quy tắc thực tế của tổ chức, tính đến timestamp/retention trigger và semantics lưu trữ. Các trường `owner_role` hoặc `policy_ref` là placeholder về vai trò, không thay thế người/chính sách được xác nhận.
+This is an **illustrative manifest**: `P30D` is ISO 8601 duration syntax for 30 days, not directly executable syntax on every storage engine. `expiration_at_utc` must follow organizational rules accounting for triggers and storage semantics. Role titles like `owner_role` or `policy_ref` are placeholders, not substitutes for confirmed people or policies.
 
-### 9.4. Ngày hết hạn không có nghĩa xóa ngay lập tức
+### 9.4. Expiration Date Does Not Equal Immediate Deletion
 
-Một số nền tảng thực hiện lifecycle theo lịch, nên object có thể còn tồn tại một khoảng sau khi tới mốc hết hạn. Các hệ có:
+Platforms run lifecycle jobs on schedules, so objects can persist past their nominal expiry timestamp. Systems involve:
 
-- TTL theo index, theo bucket, theo log group hoặc chính sách log retention;
-- Object storage lifecycle và versioned object delete markers;
-- Archive với thời gian phục hồi;
-- Backups có lịch và vòng đời riêng;
-- Quy trình bảo toàn chứng cứ, nơi một hold hợp lệ tạm dừng disposal.
+- Index, bucket, log-group TTLs, or retention policies;
+- Object storage lifecycle rules and versioned delete markers;
+- Archives with restore latencies;
+- Backups on separate schedules and lifecycles;
+- Preservation workflows where valid holds pause disposal.
 
-Vì vậy, phải phân biệt **policy expiration** với **disposal completed**. Đừng trả lời audit “đã xóa” chỉ vì trên manifest có ngày hết hạn. Cần căn cứ vào kết quả job/audit của hệ thống và kiểm tra những bản sao nằm trong phạm vi quản lý.
+Therefore, separate **policy expiration** from **disposal completed**. Never report `"deleted"` to an audit simply because the manifest date passed. Verify against storage job/audit results and check managed copies.
 
-### 9.5. Không sao chép dữ liệu gốc để né TTL
+### 9.5. Never Copy Raw Data to Evade TTL
 
-Khi một trace sắp hết retention, một kỹ sư có thể đề xuất tải toàn bộ trace database sang ổ cá nhân “để phòng”. Điều đó thường làm tăng rủi ro và vượt phạm vi đã phê duyệt. Cách phù hợp hơn là:
+When traces near retention expiry, an engineer might suggest downloading the entire trace database onto a personal drive `"just in case."` That increases risk and exceeds approved scope. Instead:
 
-1. Nêu câu hỏi hậu kiểm cần kiểm chứng và những mẫu/thuộc tính thực sự cần.
-2. Xác định bản gốc thuộc chính sách nào, có yêu cầu bảo toàn nào không.
-3. Nhờ owner có quyền chấp thuận việc export/snapshot, phân loại và kho lưu mới.
-4. Loại bỏ trường không cần thiết, tránh secrets/PII, giữ provenance và sampling limitations.
-5. Đặt retention **riêng cho bản xuất** và theo dõi ngày hết hạn.
-6. Ghi rõ bản snapshot không thay thế source gốc đã hết hạn.
+1. State the postmortem question to verify and the exact samples/attributes truly needed.
+2. Check which policy covers the original and whether preservation rules apply.
+3. Ask the authorized owner to approve the export/snapshot, classification, and target repository.
+4. Strip unneeded fields, eliminate secrets/PII, retain provenance and sampling caveats.
+5. Set a **dedicated retention** on the exported copy and track its expiry.
+6. Note clearly that the snapshot does not replace the expired primary source.
 
-Một bản screenshot/dashboard cũng là **bản sao cần quản trị**, dù không phải CSV hay log file.
+A dashboard screenshot is also a **managed copy**, not just CSVs or log files.
 
-## 10. Ngoại lệ lưu giữ: security hold, legal hold và hồ sơ đang điều tra
+## 10. Retention Exceptions: Security Holds, Legal Holds, and Open Investigations
 
-Có những tình huống việc xóa theo lịch có thể làm mất bằng chứng cần thiết cho một cuộc điều tra có thẩm quyền. Nhưng **không phải cứ gắn nhãn “incident quan trọng” là được giữ mọi dữ liệu vô hạn**.
+Sometimes scheduled deletion would destroy evidence needed by an authorized investigation. Yet **tagging `"major incident"` does not grant permission to keep all data indefinitely**.
 
-### 10.1. Hold hoạt động thế nào?
+### 10.1. How Holds Work
 
-Một cơ chế hold được phê duyệt nên ghi:
+An approved hold mechanism should record:
 
-| Trường | Điều cần có |
+| Field | Required detail |
 | --- | --- |
-| Hold ID | Định danh riêng, liên kết Incident ID/case |
-| Owner/authority | Vai trò hoặc đơn vị có thẩm quyền theo chính sách |
-| Justification | Lý do nghiệp vụ/bảo mật/pháp lý phù hợp và phạm vi |
-| Affected records | ID cụ thể, object prefix, log stream hoặc tập dữ liệu được xác nhận |
-| Effective at | Thời điểm bắt đầu áp dụng; đánh giá việc dữ liệu đã hết hạn trước đó |
-| Access restrictions | Ai được xem bằng chứng đang hold; thường hẹp hơn hồ sơ điều phối |
-| Review cadence | Mốc rà soát định kỳ; không mặc định vĩnh viễn |
-| Release authority | Ai được gỡ hold, quy trình và bằng chứng quyết định |
-| Disposal after release | Cách tính lại hoặc đánh giá expiration theo policy hiện hành |
+| Hold ID | Unique ID linked to Incident ID/case |
+| Owner / authority | Authorized role or unit per policy |
+| Justification | Valid business/security/legal basis and scope |
+| Affected records | Specific IDs, object prefixes, log streams, or confirmed datasets |
+| Effective at | Start timestamp; assessment of whether any data already expired |
+| Access restrictions | Who may view held evidence; often narrower than coordination docs |
+| Review cadence | Periodic review milestone; never infinite by default |
+| Release authority | Who can lift the hold, workflow, and decision evidence |
+| Disposal after release | How expiry is recalculated or evaluated under current policy |
 
-Hold nhằm **ngăn xóa/biến đổi những hồ sơ cần giữ**, không cho phép mọi người tải hoặc chia sẻ hồ sơ đó. Có thể phải hạn chế mạnh hơn quyền so với lúc điều tra sự cố availability.
+Holds aim to **prevent deletion/mutation of required records**, not allow broader downloading or sharing. Access during a hold may be tighter than during availability troubleshooting.
 
-### 10.2. Quy trình xét một yêu cầu giữ lâu hơn
+### 10.2. Workflow for Reviewing Extended Retention Requests
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất giữ evidence quá TTL thông thường"] --> B["Xác định record ID, purpose, classification, owner"]
-    B --> C{"Có thẩm quyền và căn cứ giữ?"}
-    C -- "Không" --> D["Áp dụng policy bình thường; lưu sanitized summary nếu hợp lệ"]
-    C -- "Có" --> E["Approver/owner định phạm vi, thời hạn review và kho"]
-    E --> F["Áp hold/retention exception đúng record"]
-    F --> G["Audit, phân quyền, theo dõi version/backup"]
-    G --> H["Rà soát định kỳ còn cần thiết không?"]
-    H -- "Có" --> G
-    H -- "Không" --> I["Release hold có ghi nhận"]
-    I --> J["Đối chiếu policy và xử lý disposal khi đủ điều kiện"]
+    A["Request to retain evidence past normal TTL"] --> B["Identify record ID, purpose, classification, owner"]
+    B --> C{"Valid authority and justification?"}
+    C -- "No" --> D["Apply normal policy; save sanitized summary if valid"]
+    C -- "Yes" --> E["Approver/owner defines scope, review date, and store"]
+    E --> F["Apply hold/retention exception to exact records"]
+    F --> G["Audit, enforce ACL, check versions/backups"]
+    G --> H["Periodic review: still needed?"]
+    H -- "Yes" --> G
+    H -- "No" --> I["Logged hold release"]
+    I --> J["Check policy and execute disposal when eligible"]
 ~~~
 
-Nếu một hồ sơ nằm trong **nhiều** retention rules/holds, thứ tự ưu tiên phải do chính sách và người có thẩm quyền xác định. Công thức “lấy ngày dài nhất” có thể không đủ trong các tình huống quy định pháp lý đặc biệt hoặc dữ liệu không được phép giữ; cần đánh giá theo quy trình, không xử lý ngẫu hứng bằng một script tự chế.
+If a record falls under **multiple** retention rules/holds, precedence must be decided by policy and authorized roles. `"Take the longest date"` can fail under specialized regulatory mandates or prohibited-storage rules; follow approved processes rather than ad-hoc scripts.
 
-### 10.3. Khi hồ sơ đã bị xóa trước khi hold được áp dụng
+### 10.3. When Records Were Already Purged Before a Hold Applied
 
-Không tự tuyên bố có thể phục hồi. Ghi:
+Never claim recoverability without proof. Record:
 
-> “SEC-HOLD-04 được phê duyệt sau khi log backend báo TTL của một số stream đã kết thúc. Đã kiểm tra nguồn tập trung và các bản lưu hợp lệ còn lại, nhưng phạm vi dữ liệu từ khoảng X–Y chưa xác nhận có thể khôi phục. Evidence gap E31; owner tiếp tục đánh giá theo quy trình.”
+> "SEC-HOLD-04 approved after log backend reported TTL elapsed for certain streams. Checked central sources and remaining valid copies, yet data covering X–Y could not be confirmed recoverable. Evidence gap E31; owner continues evaluating per procedure."
 
-Không cố “khôi phục” bằng cách truy cập bản sao cá nhân trái phép hoặc tự ý mở backup. Một khoảng trống dữ liệu **được ghi trung thực** là thông tin quan trọng trong postmortem không đổ lỗi.
+Never attempt `"recovery"` by accessing unauthorized personal copies or unapproved backups. An **honestly documented data gap** is valuable input for a blameless postmortem.
 
-### 10.4. Không suy diễn yêu cầu pháp lý
+### 10.4. Do Not Guess Legal Requirements
 
-Một hồ sơ có PII, thông tin khách hàng hoặc nghi vấn vi phạm bảo mật có thể chịu yêu cầu bảo quản/thông báo rất khác nhau theo hợp đồng, ngành nghề và địa bàn. Runbook nên nêu **đường escalation** tới Legal/Privacy/Security và mã policy; không tự viết thời hạn pháp luật nếu chưa có căn cứ áp dụng. Bài học này không thay thế tư vấn pháp lý hoặc chính sách lưu giữ chính thức.
+Records with PII, customer info, or suspected security breaches face vastly different preservation and notification rules by contract, industry, and jurisdiction. Runbooks should cite **escalation paths** to Legal/Privacy/Security and policy IDs—never invent statutory deadlines without verified applicability. This lesson does not substitute for legal advice or official retention schedules.
 
-## 11. Lưu trữ, archive, xóa và kiểm tra bản sao
+## 11. Storage Tiers, Archiving, Deletion, and Copy Checks
 
-### 11.1. Chuyển tầng lưu không đồng nghĩa xóa
+### 11.1. Tier Transitions Do Not Mean Deletion
 
-- **Hot/active:** dữ liệu được tra cứu nhanh để xử lý sự cố.
-- **Warm/cold/archive:** thường có chi phí/tốc độ phục hồi khác; access có thể bị hạn chế và phải xin phép để restore.
-- **Backup/replica:** phục vụ khôi phục hệ thống; không nhất thiết được index/truy vấn như nguồn live.
-- **Deleted/disposed:** đã hoàn tất thao tác theo chính sách và trong phạm vi kỹ thuật xác minh được.
+- **Hot/active:** fast lookup during active response.
+- **Warm/cold/archive:** differing cost/restore speed; access often restricted and requires restore approval.
+- **Backup/replica:** supports system recovery; not necessarily indexed/queryable like live sources.
+- **Deleted/disposed:** completed per policy within technically verifiable scope.
 
-Khi chuyển archive, manifest phải ghi **vị trí, owner, quyền, định dạng, điều kiện restore và thời hạn**. Nếu người nhận ca cần một trace đang ở cold tier, quy trình phải nói rõ cách yêu cầu truy cập, không để cả nhóm nghĩ “file mất”.
+When archiving, manifests must record **location, owner, permissions, format, restore procedure, and retention**. If an incoming responder needs a cold-tier trace, procedures must explain how to request it so the team doesn't assume `"the file vanished."`
 
-### 11.2. Xóa một record có nhiều nghĩa
+### 11.2. "Deleting" a Record Has Multiple Meanings
 
-| Hành động | Ý nghĩa | Giới hạn |
+| Action | Meaning | Limitation |
 | --- | --- | --- |
-| Thu hồi ACL | Chặn một hoặc nhiều người đọc | Dữ liệu và bản sao vẫn tồn tại |
-| Xóa link khỏi incident doc | Không còn hiển thị một tham chiếu | Object gốc vẫn có thể truy cập bằng link cũ |
-| Delete marker/versioned delete | Đánh dấu xóa phiên bản hiển thị | Phiên bản cũ có thể vẫn còn |
-| Lifecycle deletion | Nền tảng xử lý theo lịch | Có độ trễ và phạm vi riêng |
-| Backup expiration | Bản sao trong backup hết vòng đời | Restore trước đó có thể tạo bản mới |
-| Redaction/anonymization | Biến đổi nội dung | Có thể vẫn tái nhận diện nếu thuật toán/kết hợp dữ liệu không đủ |
-| Cryptographic erasure | Khi được thiết kế đúng, làm dữ liệu không giải mã được bằng cách hủy khóa | Phụ thuộc quản trị khóa, bản sao khóa và thiết kế mã hóa |
-| Secure disposal | Xử lý theo cơ chế storage và chính sách được duyệt | Cần bằng chứng thực thi; không tự khẳng định tuyệt đối trên mọi hệ |
+| Revoke ACL | Blocks one or more viewers | Data and copies still exist |
+| Remove link from incident doc | Removes one visible pointer | Underlying object may remain reachable via old URL |
+| Delete marker / versioned delete | Hides current visible version | Older versions may persist |
+| Lifecycle deletion | Platform purges on schedule | Has latency and platform-specific scope |
+| Backup expiration | Backup copies reach end of life | Earlier restores can recreate copies |
+| Redaction / anonymization | Transforms content | May still allow re-identification if algorithm/linkage weak |
+| Cryptographic erasure | When properly engineered, renders data unreadable by destroying keys | Depends on key management, key backups, and crypto design |
+| Secure disposal | Executed via approved storage mechanism and policy | Needs execution proof; never assert absolute erasure across all systems blindly |
 
-**Không đồng nhất “đã xóa khỏi UI” với “đã bị xóa khỏi mọi hệ”.** Search index, attachment, audit, backup hoặc exports có thể vẫn lưu bản sao. Phạm vi xác minh cần minh bạch; những bản sao ngoài quyền kiểm soát có thể phải được nêu là rủi ro chưa thể xác nhận.
+**Never equate `"removed from UI"` with `"erased from every system."`** Search indexes, attachments, audits, backups, or exports can retain copies. Keep verification scope transparent; out-of-control copies may need flagging as unconfirmed residual risk.
 
-### 11.3. Vấn đề backup và khôi phục
+### 11.3. Backups and Restores
 
-Giả sử raw log đã hết retention trong hệ live nhưng backup cũ còn bản chứa nó. Một ngày sau, nhóm restore một bản backup để phục hồi hệ thống. Nếu không có quy trình phù hợp, dữ liệu đã đến hạn xử lý có thể **xuất hiện trở lại**. Thiết kế lưu giữ nên làm rõ:
+Suppose raw logs expire in live storage while older backups still contain them. Days later, the team restores a backup to recover a system. Without controls, expired data can **reappear**. Retention designs should clarify:
 
-- Backup giữ bao lâu và liệu policy áp dụng khác live không.
-- Khi restore, ACL mặc định và dữ liệu đã hết hạn được xử lý thế nào.
-- Những hồ sơ đang có hold được bảo toàn đúng phạm vi không.
-- Audit logs của việc restore có đủ xác định ai truy cập dữ liệu hay không.
-- Những hạn chế kỹ thuật nào khiến không thể xóa chọn lọc trong backup; ai đã phê duyệt và đánh giá rủi ro.
+- How long backups live and whether different rules govern them vs. live data.
+- How default ACLs and expired data are handled upon restore.
+- Whether records under active holds are properly preserved in scope.
+- Whether restore audit logs adequately track who accessed restored data.
+- Technical limits preventing selective backup deletion; who approved and accepted the risk.
 
-Một số hệ thống có bất biến WORM/object lock để ngăn chỉnh/xóa trước hạn; đây là công cụ tốt khi có yêu cầu phù hợp, nhưng **cấu hình retention sai có thể khiến dữ liệu nhạy cảm tồn tại lâu hơn cần thiết**. Không bật lock dài hạn trên mọi raw log mà không có phê duyệt và đánh giá tác động.
+Some systems provide WORM/object-lock immutability to block premature edits/deletes; useful where mandated, yet **misconfigured locks can force sensitive data to outlive policy limits**. Never turn on long locks across all raw logs without approval and impact review.
 
-### 11.4. Kiểm chứng disposal bằng bằng chứng đúng mức
+### 11.4. Verifying Disposal with Proportional Evidence
 
-Có thể lưu một mục kết quả:
+An audit check entry can look like:
 
 ~~~yaml
 incident_id: INC-20261014-082
@@ -545,94 +544,94 @@ next_action: "Evaluate backup lifecycle per approved policy"
 status: PARTIALLY_VERIFIED
 ~~~
 
-Mục trên cố tình ghi **PARTIALLY_VERIFIED**: một lệnh không tìm được object ở bucket chính không chứng minh mọi bản copy đã mất. Chỉ gắn `DISPOSAL_COMPLETE` nếu quy trình xác minh được tất cả phạm vi bắt buộc.
+This intentionally marks **PARTIALLY_VERIFIED**: failing to fetch an object from the primary bucket does not prove every copy vanished. Use `DISPOSAL_COMPLETE` only when workflows verify all required scopes.
 
-## 12. Vai trò quản trị và bàn giao trong Incident Command
+## 12. Governance Roles and Handoffs in Incident Command
 
-### 12.1. Phân định ai quyết định điều gì
+### 12.1. Clarifying Who Decides What
 
-| Vai trò | Trách nhiệm liên quan quyền và retention |
+| Role | Responsibilities regarding permissions and retention |
 | --- | --- |
-| **Incident Commander** | Đảm bảo người ứng phó có quyền cần thiết, escalation đúng lúc; phê duyệt chia sẻ/hành động trong thẩm quyền; không tự vượt chính sách lưu trữ |
-| **Scribe** | Ghi ACL/record refs ở mức cần thiết, owner, audit timeline, ai nhận bản tóm tắt và khoảng trống bằng chứng |
-| **On-call SRE/Observability Owner** | Hỗ trợ truy cập log/trace đúng scope, giải thích hot TTL, phân loại exports và tránh copy raw bừa bãi |
-| **Technical Lead/SME** | Xác định nguồn cần giữ để kiểm chứng giả thuyết, mức tối thiểu đủ dùng và rủi ro mất dữ kiện |
-| **Communications Lead** | Chỉ phát hành bản duyệt phù hợp người nhận, lưu lịch sử đã gửi, tránh lộ link hoặc chi tiết raw |
-| **Records/Data Owner** | Sở hữu retention schedule, record inventory, archive/disposal approvals và quy tắc ngoại lệ |
-| **Security/Privacy/Legal** | Đánh giá dữ liệu nhạy cảm, quyền đặc biệt, rò rỉ, hold và nghĩa vụ áp dụng trong phạm vi trách nhiệm |
-| **IAM/Platform Administrator** | Thực thi nhóm quyền/JIT/break-glass, audit grant/revoke và hỗ trợ khắc phục sai quyền |
-| **Incident Reviewer/Postmortem Owner** | Sử dụng nguồn đã làm sạch, yêu cầu bảo toàn có căn cứ trước TTL, theo dõi action items |
+| **Incident Commander** | Ensures responders have needed access, escalates promptly; approves sharing/actions within authority; does not unilaterally override retention policies |
+| **Scribe** | Records needed ACL/record refs, owners, audit timeline, summary recipients, and evidence gaps |
+| **On-call SRE / Observability Owner** | Supports scoped log/trace access, explains hot TTLs, classifies exports, prevents ad-hoc raw copying |
+| **Technical Lead / SME** | Identifies sources needed to test hypotheses, minimum sufficient detail, and data-loss risks |
+| **Communications Lead** | Releases only audience-appropriate approved updates, logs sent history, avoids leaking links or raw details |
+| **Records / Data Owner** | Owns retention schedules, record inventory, archive/disposal approvals, and exception rules |
+| **Security / Privacy / Legal** | Assesses sensitive data, special privileges, leaks, holds, and applicable obligations within mandate |
+| **IAM / Platform Administrator** | Implements permission groups/JIT/break-glass, audits grants/revokes, assists fixing mis-scoped access |
+| **Incident Reviewer / Postmortem Owner** | Uses sanitized sources, requests justified preservation prior to TTL, tracks action items |
 
-Người giữ quyền kỹ thuật có thể **không** có thẩm quyền quyết định retention. Ví dụ, một SRE có quyền cấu hình TTL của log group để phục vụ vận hành nhưng việc thay chính sách có thể cần Records/Security approval. Cần tách quyền có thể thao tác với quyền được phép quyết định.
+Technical capability does **not equal** retention authority. For instance, an SRE might have console permissions to change a log group's TTL, while changing policy requires Records/Security approval. Separate technical execution privileges from policy decision authority.
 
-### 12.2. Một quy trình quyền theo giai đoạn
+### 12.2. Phased Permission Workflow
 
-| Giai đoạn | Cấp/giữ quyền | Kiểm tra bắt buộc |
+| Phase | Grant / keep permissions | Mandatory checks |
 | --- | --- | --- |
-| **Phát hiện & phân cấp** | Nhóm on-call và IC theo policy; Scribe ghi bản điều phối | Không có public links; incident đúng scope |
-| **Điều tra/giảm thiểu** | JIT cho SME đúng nhu cầu; raw evidence chỉ nhóm điều tra | Membership, MFA nếu cần, audit export và ACL |
-| **Bàn giao ca** | Đảm bảo owner mới mở được nguồn; không dùng tài khoản cá nhân chung | Test đọc các nguồn E chính; chuyển entitlement hợp lệ |
-| **Khôi phục/đóng incident** | Thu hồi quyền tạm/guest, giữ nhóm hậu kiểm có nhiệm vụ | Kiểm tra bot, token, shared links, quyền folder và exports |
-| **Postmortem** | Bản sanitized cho người review; raw hạn chế hoặc bảo toàn có căn cứ | Provenance, retention và nguồn hết TTL |
-| **Archive** | Quyền đọc tối thiểu theo chức năng hồ sơ; review định kỳ | Loại bản export thừa, kiểm tra ownership |
-| **Hết retention** | Xóa theo policy khi không có hold; log kết quả | Đối chiếu đối tượng/bản sao và exceptions |
+| **Detection & classification** | On-call and IC per policy; Scribe opens coordination doc | No public links; incident properly scoped |
+| **Investigation / mitigation** | JIT for SMEs by business need; raw evidence to investigators only | Membership, MFA if required, export audits, and ACLs |
+| **Shift handoff** | Ensure incoming owner can open sources; no shared personal accounts | Test opening main E sources; transfer valid entitlements |
+| **Recovery / closure** | Revoke temporary/guest grants; keep assigned postmortem reviewers | Check bots, tokens, shared links, folder ACLs, and exports |
+| **Postmortem** | Sanitized copies for reviewers; raw restricted or validly preserved | Provenance, retention, and TTL-expired sources noted |
+| **Archive** | Minimum read access per record function; periodic reviews | Purge redundant exports; verify ownership |
+| **Retention expiry** | Delete per policy if no hold; log outcome | Verify objects/copies and exceptions |
 
-Đóng incident không có nghĩa xóa ngay mọi dữ liệu hoặc thu hồi cả quyền xem bản tóm tắt đã được phê duyệt. Ngược lại, kết thúc ứng phó nên kích hoạt **kiểm tra quyền tạm và bản sao**, vì đó là lúc nhiều khách mời và bot không còn nhiệm vụ.
+Closing an incident does not mean wiping all data immediately or revoking approved summary reads. Instead, closure should trigger **a review of temporary grants and copies**, since guests and bots no longer have active duties.
 
-### 12.3. Bàn giao quyền mà không giảm khả năng điều tra
+### 12.3. Handing Off Access Without Losing Investigative Capability
 
-Một báo cáo handoff hữu ích:
+A helpful handoff note:
 
-> “INC-20261014-082, 14:30 UTC — On-call mới đã được assign vào nhóm incident. Tài liệu chuẩn và E01/E03 metrics truy cập được; E12-RAW là raw log hạn chế, cần JIT grant trong scope checkout/sg, không dùng link public. Bản E12-SANITIZED dành cho war room đã được rà soát. Trace backend có TTL ngắn, export E13 cần Records Owner quyết định có giữ thêm hay không. Quyền đối tác Payment-P tạm cấp cho bản summary sẽ hết hạn sau phiên phối hợp; IAM Owner theo dõi revoke.”
+> "INC-20261014-082, 14:30 UTC — Incoming on-call assigned to incident group. Canonical doc and E01/E03 metrics accessible; E12-RAW is restricted raw log requiring JIT grant in checkout/sg scope—no public links. Sanitized E12-SANITIZED for war room reviewed. Tracing backend has short TTL; export E13 awaits Records Owner decision on retention extension. Partner Payment-P temporary summary access expires post-session; IAM Owner tracking revocation."
 
-Cách viết này cho người đến sau biết **cách tiếp tục công việc**, đồng thời không paste raw thông tin nhạy cảm vào bàn giao.
+This tells incoming responders **how to keep working**, without pasting raw sensitive info into the handoff.
 
-### 12.4. Audit không phải giám sát cá nhân để tìm lỗi
+### 12.4. Audits Are Not Individual Blame Hunts
 
-Audit trail có mục đích xác minh quyền, integrity và thao tác hồ sơ: ai cấp quyền, ai export, khi nào, với phạm vi nào. Trong postmortem không đổ lỗi, dùng nó để nhìn các **điều kiện hệ thống**: vì sao phải cấp quyền thủ công giữa incident, vì sao nhóm nhận ca không có quyền đọc runbook, vì sao export không bị giới hạn.
+Audit trails verify permissions, integrity, and record handling: who granted access, who exported, when, and in what scope. In blameless postmortems, use audits to inspect **system conditions**: why manual grants were needed mid-incident, why incoming shifts lacked runbook access, or why exports went unrestricted.
 
-Audit log không nên bị diễn giải mặc định như bằng chứng “người mở file gần nhất gây ra sự cố”. Cần đối chiếu context, mục đích, change logs và những giới hạn quan sát trước khi đưa ra kết luận.
+Never treat audit logs by default as proof `"the last person to open the file caused the incident."` Cross-check context, purpose, change logs, and observation limits before drawing conclusions.
 
-## 13. Tình huống xuyên suốt: sự cố checkout và gói hồ sơ nhiều mức quyền
+## 13. End-to-End Scenario: Checkout Incident with Multi-Tier Record Package
 
-Đây là **tình huống giả định phục vụ học**, không phải hệ thống hoặc chính sách thật. Checkout API tại vùng Singapore gặp tỷ lệ HTTP 503 tăng. Incident ID `INC-20261014-082`. Nhóm mở war room có IC, Scribe, SRE, Payments SME, Support và sau đó có đại diện đối tác thanh toán.
+This is a **hypothetical scenario for learning**, not a real system or policy. Checkout API in Singapore sees elevated HTTP 503. Incident ID `INC-20261014-082`. War room includes IC, Scribe, SRE, Payments SME, Support, and later a payment partner representative.
 
-### 13.1. Sự cố và các hiện vật được tạo ra
+### 13.1. Incident Timeline and Generated Artifacts
 
-| UTC ngày 14/10/2026 | Sự kiện | Hồ sơ | Chú ý quyền |
+| UTC 2026-10-14 | Event | Record | Permission note |
 | --- | --- | --- | --- |
-| 10:04 | Metric 5xx tăng ở checkout | E01 metric query + dashboard | Bản tổng hợp an toàn, query không có customer ID |
-| 10:07 | Alert fired, on-call nhận | E02 alert rule/timestamps | Nhóm ứng phó |
-| 10:09 | IC khai báo SEV-2 tạm | Incident doc + D01 | Editor giới hạn theo vai trò |
-| 10:12 | Technical Lead mở raw trace có request headers và customer attributes | E03-RAW | RESTRICTED_EVIDENCE |
-| 10:14 | Scribe ghi bản tóm tắt trace sau rà soát | E03-SANITIZED | War room theo need-to-know |
-| 10:18 | Payments SME đề nghị đối tác giúp kiểm tra timeout | E04 external handoff summary | Chỉ dữ liệu đã duyệt, không cấp toàn doc |
-| 10:23 | JIT grant cho chuyên gia dependency của tổ chức | IAM-A01 | Phạm vi logs liên quan, có expiry/reason |
-| 10:31 | IC phê duyệt phương án giảm thiểu theo runbook | D02 + A01 | Ghi bằng chứng, owner và kiểm chứng |
-| 10:42 | Metric và synthetic đạt tiêu chí giả định trong cửa sổ theo dõi | E05 recovery verification | Gắn nguồn với query/UTC |
-| 11:10 | IC chuyển monitoring | Status update | Bản tóm tắt đã duyệt |
-| 11:45 | SRE export một tập log cần cho hậu kiểm | E12-EXPORT-1 | Records Owner duyệt, kho hạn chế, retention riêng |
+| 10:04 | Checkout 5xx metric rises | E01 metric query + dashboard | Safe aggregate; query contains no customer IDs |
+| 10:07 | Alert fires, on-call acks | E02 alert rule/timestamps | Response team |
+| 10:09 | IC declares provisional SEV-2 | Incident doc + D01 | Editor access scoped by role |
+| 10:12 | Technical Lead opens raw trace with headers and customer attributes | E03-RAW | RESTRICTED_EVIDENCE |
+| 10:14 | Scribe records reviewed trace summary | E03-SANITIZED | War room per need-to-know |
+| 10:18 | Payments SME asks partner to help check timeouts | E04 external handoff summary | Approved data only; no full doc access |
+| 10:23 | JIT grant for internal dependency specialist | IAM-A01 | Scoped to relevant logs, with expiry/reason |
+| 10:31 | IC approves runbook mitigation | D02 + A01 | Log evidence, owner, verification |
+| 10:42 | Metrics and synthetics meet hypothetical criteria in window | E05 recovery verification | Link source with query/UTC |
+| 11:10 | IC transitions to monitoring | Status update | Approved summary |
+| 11:45 | SRE exports log subset needed for postmortem | E12-EXPORT-1 | Records Owner approved, restricted store, separate retention |
 
-Nếu E03-RAW vẫn ở tracing backend, **đội không cần đính nó vào incident document**. E03-SANITIZED có thể ghi span timeout, latency, vùng và source ref hạn chế, đủ cho IC và Payments SME thảo luận. Đối tác nhận bản tóm tắt đã duyệt, không cần quyền xem ticket khách hàng hoặc log chứa Authorization.
+Because E03-RAW remains in the tracing backend, **the team need not attach it to the incident document**. E03-SANITIZED records the timeout span, latency, region, and restricted source ref—enough for IC and Payments SME to align. The partner receives an approved summary, needing zero access to customer tickets or Authorization-bearing logs.
 
-### 13.2. Ma trận quyền được quyết định thế nào?
+### 13.2. How the Permission Matrix Is Decided
 
-| Đối tượng | Tài liệu/tập dữ liệu | Quyền được xem xét | Lý do và điều kiện |
+| Group | Document / dataset | Permissions considered | Rationale and conditions |
 | --- | --- | --- | --- |
-| IC/Scribe | Incident doc + timeline | R/E theo vai trò | Điều phối và ghi lại dữ kiện |
-| SRE/Technical Lead | E01, E03-RAW | R trong scope checkout/sg | Điều tra timeout; yêu cầu xác thực/phân quyền |
-| Payments SME | E03-RAW hoặc E03-SANITIZED | Theo quyền và nhu cầu cụ thể | Nếu raw có customer attributes, cần hạn chế rõ |
-| Support | Bản tóm tắt ảnh hưởng | R | Hỗ trợ khách hàng, không cần raw trace |
-| Communications Lead | Status đã rà soát | R/E/A theo quy trình | Tạo thông báo, không cần raw logs |
-| Đối tác bên ngoài | E04 external summary | R có thời hạn | Chỉ dữ liệu phù hợp thỏa thuận, không truy cập full doc |
-| Records Owner | Retention manifest | R/E/A theo chính sách | Quản lý các bản export và disposal |
-| Security/Privacy | E03-RAW nếu cần, audit | Có điều kiện | Đánh giá nhạy cảm và ngoại lệ |
+| IC / Scribe | Incident doc + timeline | Role-based R/E | Coordinate and record facts |
+| SRE / Technical Lead | E01, E03-RAW | R scoped to checkout/sg | Investigate timeouts; requires auth/authorization |
+| Payments SME | E03-RAW or E03-SANITIZED | By clearance and specific need | If raw contains customer attributes, enforce explicit restriction |
+| Support | Impact summary | R | Assist customers; no raw traces needed |
+| Communications Lead | Reviewed status | R/E/A per workflow | Draft notices; no raw logs needed |
+| External partner | E04 external summary | Time-bound R | Contractually appropriate subset only; no full doc |
+| Records Owner | Retention manifest | R/E/A per policy | Govern exports and disposal |
+| Security / Privacy | E03-RAW if needed, audits | Conditional | Assess sensitivity and exceptions |
 
-**Không mặc định đối tác được quyền export bản summary**. Nếu nền tảng không hỗ trợ giới hạn download, phải đánh giá rủi ro chấp nhận hoặc chọn kênh khác. Link hết hạn không tự thu hồi các bản sao đã tải trước đó.
+**Never assume external partners may export summaries.** If the platform cannot block downloads, weigh acceptance risk or pick another channel. Expiring a link never recalls copies already downloaded.
 
-### 13.3. Khi trao quyền khẩn cấp
+### 13.3. Provisioning Emergency Privileges
 
-Giả sử 10:23 cần một chuyên gia dependency không thuộc nhóm on-call chính. IAM Owner tạo JIT entitlement:
+Suppose at 10:23 an external-to-on-call dependency specialist is needed. IAM Owner creates a JIT entitlement:
 
 ~~~yaml
 incident_id: INC-20261014-082
@@ -655,302 +654,302 @@ owner_role: IAM_OWNER
 status: ACTIVE_AT_GRANT_TIME
 ~~~
 
-**Một giờ là giá trị minh họa trong bài tập**, không phải chuẩn tối ưu cho JIT. Trong hệ thống thật, xác định thời gian và mức quyền theo policy và hoạt động cần thực hiện. Bản YAML ghi lúc cấp quyền, không chứng minh quyền thực sự được thu hồi lúc 11:23; cần audit/recheck sau đó.
+**One hour is an illustrative value in the exercise**, not an optimal standard for JIT. Real systems set durations and privileges per policy and task. This YAML records grant creation—it does not prove access was actually revoked at 11:23; check/audit afterwards.
 
-### 13.4. Sau giảm thiểu: một record có nhiều vòng đời
+### 13.4. Post-Mitigation: One Incident, Multiple Lifecycles
 
-Giả sử incident được IC đóng ngày `2026-10-15T16:00:00Z`. Các hiện vật không vì thế có cùng ngày hết hạn:
+Suppose IC closes the incident at `2026-10-15T16:00:00Z`. Artifacts do not therefore share one expiration date:
 
-| Hồ sơ | Chính sách giả định từ mục 9.2 | Cách quản trị |
+| Record | Hypothetical policy from 9.2 | Governance |
 | --- | --- | --- |
-| Raw log đã ingest 14/10 10:00 UTC | 14 ngày từ ingest | Cần đối chiếu khi hậu kiểm bắt đầu, không tự thay TTL |
-| Raw trace đã ingest 14/10 10:10 UTC | 7 ngày từ ingest | Có thể hết trước postmortem; yêu cầu giữ phần cần thiết theo quy trình |
-| E12 export tạo 14/10 11:40 UTC | 30 ngày từ export creation | ACL hạn chế, owner theo dõi expiration; không bị kéo dài vì doc còn |
-| Incident doc đóng 15/10 16:00 UTC | 180 ngày từ closure | Có summary, timeline, decision, nguồn đã làm sạch |
-| Postmortem approved | Chính sách riêng | Dùng sanitized evidence và action item, không copy raw |
-| Ticket khách hàng | Quy tắc service/customer hồ sơ riêng | Không kéo dài theo incident doc nếu không có căn cứ |
+| Raw logs ingested Oct 14 10:00 UTC | 14 days from ingest | Cross-check when postmortem starts; do not arbitrarily alter TTL |
+| Raw traces ingested Oct 14 10:10 UTC | 7 days from ingest | May expire before postmortem; request preserving needed subset via workflow |
+| E12 export created Oct 14 11:40 UTC | 30 days from export creation | Restricted ACL, owner tracks expiry; not extended just because doc lives longer |
+| Incident doc closed Oct 15 16:00 UTC | 180 days from closure | Holds summary, timeline, decisions, sanitized refs |
+| Approved postmortem | Dedicated policy | Uses sanitized evidence and action items; no copied raw |
+| Customer tickets | Separate service/customer record rules | Do not extend to match incident doc without basis |
 
-**Xung đột thường gặp:** postmortem dự kiến họp sau 10 ngày nhưng raw traces chỉ giữ 7 ngày. Cách giải quyết không phải tự chỉnh trace TTL thành 180 ngày. SRE/Technical Lead cần sớm xác định những trace cụ thể cần, đánh giá dữ liệu nhạy cảm, xin phê duyệt export vào kho phù hợp và đặt retention riêng, hoặc chấp nhận giới hạn nếu không có căn cứ giữ.
+**Common conflict:** postmortem is scheduled in 10 days while raw traces keep only 7 days. The solution is not extending global trace TTL to 180 days. SRE/Technical Lead should promptly identify specific needed traces, strip sensitive fields, request authorized approval for a scoped export with its own retention **before raw traces expire**, or document the gap if retention isn't justified.
 
-### 13.5. Có một yêu cầu bảo toàn chứng cứ mới
+### 13.5. A New Preservation Request Arrives
 
-Giả sử sau khôi phục có nghi vấn một thao tác cấp quyền không phù hợp, Security mở case và đề nghị hold đối với **audit log cùng những export liên quan**, không phải toàn bộ hệ thống checkout:
+Suppose post-recovery a questionable privilege grant surfaces, so Security opens a case and requests a hold on **audit logs and related exports**—not the whole checkout system:
 
-1. Security/Records Owner xác định Hold ID, đối tượng chính xác và mục đích.
-2. IAM/Storage Owner xác nhận hệ lưu có hỗ trợ bảo toàn và audit hay không.
-3. Quyền đối với bản đang hold được rà soát, có thể thu hẹp hơn quyền lúc incident.
-4. Ngày hết hạn bình thường vẫn được **ghi để tham chiếu**, nhưng disposition bị tạm dừng trong phạm vi hold hợp lệ.
-5. Hold được review theo policy; khi release, hồ sơ được đánh giá lại thời hạn/việc xóa.
-6. Postmortem availability dùng bản tóm tắt không chứa chi tiết case chưa được phép chia sẻ.
+1. Security/Records Owner defines Hold ID, exact target objects, and purpose.
+2. IAM/Storage Owner confirms whether storage supports preservation and auditing.
+3. Access to held records is reviewed, potentially narrowed beyond incident-time access.
+4. Normal expiration dates remain **recorded for reference**, while disposal pauses strictly within valid hold scope.
+5. Holds are reviewed per policy; once released, records are re-evaluated for expiry/deletion.
+6. The availability postmortem uses summaries excluding unapproved security-case details.
 
-Như vậy, cùng Incident ID có thể chứa **hai luồng xử lý độc lập**: availability recovery và security evidence preservation. Không để hồ sơ nhạy cảm trong case security bị lan ra toàn bộ nhóm chỉ vì chung số incident.
+Thus, one Incident ID can span **two independent tracks**: availability recovery and security evidence preservation. Never let sensitive security-case records leak to the entire group merely because they share an Incident ID.
 
-### 13.6. Bàn giao sau sự cố
+### 13.6. Post-Incident Handoff
 
-Một bàn giao hoàn chỉnh gồm:
+A complete handoff reads:
 
-> “Incident INC-20261014-082 đã đóng 15/10 16:00 UTC. Incident doc đã làm sạch do Scribe Owner chuyển giao cho Postmortem Owner; quyền guest/đối tác được yêu cầu thu hồi, IAM Owner xác minh audit. E03-RAW ở tracing backend có TTL ngắn; E03-SANITIZED và E12 export được quản lý riêng. Records Owner giữ manifest về expiration và exception; Security Hold (nếu có) chỉ áp dụng đúng audit/export thuộc case, không mở rộng sang mọi log. Action items cải tiến access review, link expiry và evidence retention có owner, deadline.”
+> "Incident INC-20261014-082 closed Oct 15 16:00 UTC. Sanitized incident doc handed from Scribe Owner to Postmortem Owner; guest/partner grants queued for revocation, IAM Owner verifying audit. E03-RAW in tracing has short TTL; E03-SANITIZED and E12 export managed separately. Records Owner holds manifest of expirations and exceptions; Security Hold (if active) covers only case-specific audits/exports, not all logs. Action items for access review, link expiry, and evidence retention have owners and deadlines."
 
-Cách bàn giao này vừa bảo đảm người tiếp nhận **tìm được bằng chứng**, vừa không giả định một quyền từng cần trong 30 phút ứng phó phải được giữ nhiều tháng.
+This ensures incoming teams **can locate evidence**, without assuming 30-minute emergency privileges should persist for months.
 
-## 14. Khi quyền truy cập hoặc thời hạn lưu bị cấu hình sai
+## 14. When Access or Retention Is Misconfigured
 
-Quản trị record cũng có thể trở thành một sự cố riêng. Cần phân biệt ba nhóm rủi ro:
+Record governance itself can spark an incident. Distinguish these failure modes:
 
-| Tình huống | Tác động | Hướng phản ứng |
+| Situation | Impact | Response |
 | --- | --- | --- |
-| **Cấp quyền quá rộng/nhầm người** | Dữ liệu có thể bị xem hoặc tải ngoài nhu cầu | Hạn chế quyền, xác định phạm vi tiếp xúc, audit, escalation Security/Privacy, đánh giá các bản sao |
-| **Quyền quá hẹp trong incident** | Người ứng phó không thấy evidence, kéo dài MTTR | Dùng quyền chuẩn/JIT/break-glass đã duyệt, ghi grant, kiểm tra quyền và thu hồi |
-| **Xóa hoặc hết TTL trước khi hậu kiểm** | Mất bằng chứng, khả năng giải thích nguyên nhân giảm | Ghi gap, kiểm tra bản lưu hợp lệ, không khôi phục trái quyền, bổ sung cải tiến |
-| **Giữ quá lâu không có căn cứ** | Chi phí, rủi ro PII/secret, mâu thuẫn policy | Review inventory, thu hẹp scope, xử lý theo retention schedule và exception |
-| **Hold không được release** | Hồ sơ tồn tại vô thời hạn dù mục đích đã hết | Đặt owner và lịch review, escalation người có thẩm quyền release |
-| **Public link chứa raw log** | Lộ PII/token hoặc topology | Thu hồi link nếu có thể, đánh giá credential, notify Security, kiểm tra downstream copies |
+| **Over-broad or mis-assigned access** | Data viewed or downloaded beyond need | Restrict access, determine exposure scope, audit, escalate Security/Privacy, assess copies |
+| **Too-narrow access mid-incident** | Responders miss evidence, raising MTTR | Use approved standard/JIT/break-glass access, log grant, review and revoke |
+| **Deleted or TTL expired before postmortem** | Evidence lost, weaker causal explanation | Log gap, inspect valid surviving copies, never restore illicitly, log improvement |
+| **Kept too long without basis** | Cost, PII/secret risk, policy violation | Review inventory, narrow scope, process per retention schedule and exceptions |
+| **Hold never released** | Records survive forever after purpose ends | Assign owner and review schedule, escalate to release authority |
+| **Public link holding raw logs** | Exposes PII/tokens or topology | Revoke link if possible, assess credentials, notify Security, check downstream copies |
 
-### 14.1. Kịch bản link raw evidence bị mở quá rộng
+### 14.1. Scenario: Raw Evidence Link Opened Too Broadly
 
-Nếu một raw trace chứa session token được chia sẻ qua link có quyền rộng:
+If a raw trace carrying session tokens was shared via a broad link:
 
-1. Dừng phát tán link và hạn chế quyền theo cơ chế được phê duyệt.
-2. Ghi **loại dữ liệu**, link/reference và thời điểm/range bị lộ trong hồ sơ hạn chế; không dán lại token vào kênh chung.
-3. Thông báo Security/Privacy và Incident Commander; xác định những người/bot/download có thể tiếp xúc.
-4. Nếu credential còn hiệu lực, owner đánh giá revoke/rotate/invalidate session cùng rủi ro availability của thao tác.
-5. Giữ audit của hoạt động share/read/export theo chính sách điều tra; không tự xóa mọi dấu vết khi còn yêu cầu bảo toàn.
-6. Tạo sanitized evidence mới cho war room; thay liên kết cũ trong tài liệu chia sẻ rộng.
-7. Rà soát lịch sử/tệp đính kèm, search index và bản sao có thể tồn tại; ghi rõ điều chưa xác minh.
-8. Sửa guardrails (không cho public link ở folder restricted, review export, TTL và access audit) và đưa vào diễn tập.
+1. Halt link spread and restrict permissions via approved controls.
+2. Log **data category**, link/reference, and exposed window in a restricted record; never re-paste tokens into general channels.
+3. Notify Security/Privacy and Incident Commander; identify users/bots/downloads potentially exposed.
+4. If credentials remain live, owner evaluates revoke/rotate/session invalidation alongside availability impact.
+5. Retain audits of share/read/export activity per investigation policy; never wipe all logs while preservation applies.
+6. Produce a new sanitized copy for the war room; replace the old link in shared docs.
+7. Check version history/attachments, search indexes, and possible copies; note anything unverified.
+8. Fix guardrails (disable public links in restricted folders, review exports, TTLs, and access audits) and drill them.
 
-Việc “gỡ link” **không chứng minh chưa ai tải dữ liệu**; việc “xoay credential” cũng không tự xử lý việc đã lộ dữ liệu cá nhân. Hai loại tác động cần đánh giá riêng, có thể cùng lúc với quá trình khôi phục dịch vụ.
+`"Removing the link"` **does not prove nobody downloaded it**; `"rotating credentials"` does not resolve personal data exposure either. Assess both impacts separately alongside service recovery.
 
-### 14.2. Khi xóa nhầm bằng chứng còn cần thiết
+### 14.2. When Needed Evidence Was Prematurely Purged
 
-Một đội có thể thấy log bị xóa sớm do policy mới được cấu hình sai. Cách xử lý không phải âm thầm truy cập backup bất kỳ:
+A team discovers logs were purged early due to a misconfigured new policy. Do not silently grab random backups:
 
-- Kiểm tra nguyên nhân và phạm vi xóa theo audit/lifecycle job.
-- Xác định bản được phép phục hồi và yêu cầu quyền/phê duyệt thích hợp.
-- Nếu phục hồi, giữ provenance, phân loại và retention của bản mới.
-- Đánh dấu timeline/postmortem những kết luận còn thiếu dữ kiện.
-- Xem xét quy trình policy change review, alert về TTL và owner trước các incident quan trọng.
+- Inspect deletion cause and scope via audit/lifecycle job logs.
+- Identify permissible restoration sources and request proper approvals.
+- If restored, preserve provenance, classification, and retention on the restored copy.
+- Flag timeline/postmortem conclusions missing evidence.
+- Review policy-change approvals, TTL alerts, and ownership prior to major incidents.
 
-Không cam kết có thể phục hồi từ backup khi chưa biết backup tồn tại, khả dụng, hợp lệ và còn quyền truy cập.
+Never promise backup restoration before verifying backups exist, are usable, valid, and accessible.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Biểu hiện | Hệ quả | Cách khắc phục |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| “Mọi người trong war room đều có quyền đọc raw logs” | Mở rộng PII/secret không cần thiết | Cấp theo need-to-know; shared sanitized summary |
-| Gửi link “anyone with link” cho nhóm gấp | Khó kiểm soát người đọc/chuyển tiếp | SSO/ACL theo nhóm, JIT/bản xuất có kiểm soát |
-| Dùng shared admin account để xem evidence | Không truy được ai đã truy cập | Danh tính cá nhân, MFA, audit và break-glass được quản lý |
-| Guest rời incident nhưng vẫn ở folder | Tiếp tục đọc dữ liệu mới về sau | Offboarding theo sự kiện, review membership/ACL |
-| Cho bot permission toàn workspace | Bot có thể sao chép dữ liệu nhạy cảm sang kênh khác | Service account quyền nhỏ, audit và scope theo chức năng |
-| Chỉ chặn quyền xem mà quên export/download | Dữ liệu được sao chép ra nơi khác | Kiểm tra tính năng và policy; owner kiểm tra exports |
-| Giả định screenshot/CSV kế thừa ACL log backend | Bản sao có quyền rộng | Phân loại và cấp ACL riêng cho export |
-| Lưu raw log trong incident doc nhiều tháng | PII/credential tồn tại ngoài nhu cầu | Source restricted, sanitized evidence trong doc |
-| Đặt TTL chung cho log, incident doc, postmortem | Xóa sớm hồ sơ cần hoặc giữ quá lâu dữ liệu nhạy cảm | Retention theo record type và trigger |
-| Không xác định retention trigger | Tính hạn sai từ event/ingest/closure | Manifest có trigger và timestamp UTC |
-| Cho rằng link hết hạn nghĩa dữ liệu bị xóa | Object raw vẫn tồn tại | Phân biệt entitlement, link expiry, retention và disposal |
-| Cho rằng xóa file trong UI xong mọi bản sao mất | Backup/version/index/export còn | Theo dõi lifecycle từng hệ, ghi giới hạn xác minh |
-| Thay TTL để tiện postmortem mà không có owner | Phá chính sách, tăng rủi ro | Xin phê duyệt export/hold đúng phạm vi |
-| Hold hết mục đích nhưng không release | Giữ dữ liệu vô hạn | Hold ID, owner, review date và release workflow |
-| Archive không ghi người quản lý/restore process | Hậu kiểm không mở được | Inventory/tier/ACL/owner và hướng dẫn truy xuất |
-| Sau đóng incident không review quyền | Quyền khẩn cấp tồn tại lâu | Event-driven revoke, audit xác nhận |
-| Chỉ lưu “deleted at” không có chứng cứ | Không biết disposal thật sự hoàn tất ở đâu | Log job, scope, version, backup limitations |
-| Dùng raw audit để đổ lỗi cá nhân | Postmortem thiên lệch, giảm báo cáo trung thực | Đối chiếu bối cảnh/quy trình và điều kiện hệ thống |
+| `"Everyone in the war room gets raw log read"` | Unnecessary PII/secret sprawl | Grant by need-to-know; share sanitized summaries |
+| Sending `"anyone with link"` in a rush | Uncontrolled viewers/forwards | Group SSO/ACL, JIT, or controlled exports |
+| Shared admin account for viewing evidence | Unauditable who accessed what | Individual identities, MFA, audits, managed break-glass |
+| Guest leaves incident yet stays in folder | Continues reading future updates | Event-driven offboarding, membership/ACL reviews |
+| Bot holds workspace-wide privileges | Bot copies sensitive data to other channels | Least-privilege service accounts, audits, functional scoping |
+| Blocking view yet forgetting export/download | Data copied elsewhere | Check platform controls and policy; owners review exports |
+| Assuming screenshots/CSVs inherit log ACLs | Broadly readable copies | Classify and ACL exports separately |
+| Keeping raw logs in incident doc for months | PII/credentials outlive need | Restricted sources, sanitized evidence in docs |
+| Same TTL for logs, incident docs, postmortems | Purges needed records early or over-retains sensitive data | Retention by record type and trigger |
+| Undefined retention trigger | Wrong expiry from event vs. ingest vs. closure | Manifest states explicit trigger and UTC timestamp |
+| Thinking link expiry deletes underlying data | Raw object persists | Separate entitlement, link expiry, retention, and disposal |
+| Thinking UI delete wipes all copies | Backups/versions/indexes/exports remain | Track per-system lifecycles; log verification limits |
+| Changing TTL for postmortem without owner | Breaks policy, raises risk | Request scoped export/hold approval |
+| Hold outlives purpose without release | Infinite data hoarding | Hold ID, owner, review date, and release workflow |
+| Archive omits custodian/restore instructions | Postmortem cannot reopen | Inventory tier/ACL/owner and retrieval steps |
+| Skipping permission reviews at incident closure | Emergency grants linger | Event-driven revocation, audit verification |
+| Recording `"deleted at"` with no proof | Unknown whether disposal actually completed | Log job, scope, versions, backup limits |
+| Using raw audits to blame individuals | Biased postmortem, chilled reporting | Cross-check context/process and system conditions |
 
-## 16. Bài tập thực hành: thiết kế quyền và retention cho một incident
+## 16. Hands-On Exercise: Designing Permissions and Retention for an Incident
 
-### 16.1. Đề bài
+### 16.1. Prompt
 
-Bạn là Scribe trong một sự cố `auth-service` ngày 14/10/2026. Incident `INC-EXERCISE-AUTH-12` bắt đầu lúc 09:05 UTC, IC tạm phân loại SEV-2. Có các nguồn sau, tất cả **giả định**:
+You are the Scribe during an `auth-service` outage on 2026-10-14. Incident `INC-EXERCISE-AUTH-12` begins at 09:05 UTC; IC declares provisional SEV-2. Sources below are all **hypothetical**:
 
 ~~~text
-09:05 UTC | Metric /login 5xx tăng; E01 dashboard không chứa user ID.
-09:08 UTC | SRE mở raw log E02: có IP, user_id, session cookie.
-09:11 UTC | IC yêu cầu Payments SME (không thuộc nhóm auth) hỗ trợ.
-09:14 UTC | Support muốn biết khách hàng nào bị lỗi để hồi đáp ticket.
-09:17 UTC | Kỹ sư chia sẻ link E02 raw vào war room có đại diện đối tác.
-09:19 UTC | Security xác nhận link đang có quyền rộng hơn dự kiến.
-09:30 UTC | IC phê duyệt rollback có điều kiện, SRE theo dõi khôi phục.
-11:10 UTC | Synthetic /login và 5xx đạt tiêu chí theo runbook.
-2026-10-15 15:00 UTC | IC đóng incident.
+09:05 UTC | Metric /login 5xx increased; E01 dashboard holds no user IDs.
+09:08 UTC | SRE opens raw log E02: contains IP, user_id, session cookie.
+09:11 UTC | IC requests Payments SME (outside auth team) to assist.
+09:14 UTC | Support asks which customers failed so they can reply to tickets.
+09:17 UTC | Engineer shares raw E02 link in war room containing partner reps.
+09:19 UTC | Security confirms link carries broader permissions than intended.
+09:30 UTC | IC approves conditional rollback; SRE monitors recovery.
+11:10 UTC | Synthetic /login and 5xx meet runbook criteria.
+2026-10-15 15:00 UTC | IC closes incident.
 ~~~
 
-Giả sử chính sách nội bộ **hư cấu** của bài tập quy định:
+Assume the exercise's **fictional** internal policy sets:
 
-- Raw log: 14 ngày từ ingestion.
-- Raw trace: 7 ngày từ ingestion.
-- Evidence export: 30 ngày từ creation.
-- Incident document đã làm sạch: 180 ngày từ closure.
-- Security hold hợp lệ được áp dụng theo record ID cụ thể và có owner/review, tạm dừng disposal trong phạm vi.
-- Người ngoài chỉ được nhận sanitized summary theo phê duyệt; không mặc định được xem raw logs.
-- Khả năng xóa trong backup không được đề bài xác nhận.
+- Raw logs: 14 days from ingestion.
+- Raw traces: 7 days from ingestion.
+- Evidence exports: 30 days from creation.
+- Sanitized incident documents: 180 days from closure.
+- Valid security holds apply by specific record ID with owner/review, pausing disposal within scope.
+- External guests receive approved sanitized summaries only; no default raw log access.
+- Deletion capability inside backups is unconfirmed by the prompt.
 
-### 16.2. Nhiệm vụ A — phân quyền
+### 16.2. Task A — Access Permissions
 
-Tạo ma trận cấp quyền cho IC, Scribe, Auth On-call SRE, SME từ đội khác, Support, đại diện đối tác, Security/Privacy và Records Owner. Với từng nhóm hãy ghi:
+Create an access matrix for IC, Scribe, Auth On-call SRE, cross-team SME, Support, partner rep, Security/Privacy, and Records Owner. For each group record:
 
-1. Cần đọc/sửa loại hiện vật nào?
-2. Tài liệu nào chỉ nên có bản sanitized?
-3. Ai có thể yêu cầu JIT và được duyệt bởi vai trò nào?
-4. Khi nào cần thu hồi quyền tạm/guest?
-5. Những công cụ nào có bản sao khác (chat, link, CSV, ticket, notification)?
+1. Which artifacts do they need to read/edit?
+2. Which documents should provide sanitized copies only?
+3. Who may request JIT and which role approves?
+4. When must temporary/guest access be revoked?
+5. Which other tools may hold copies (chat, links, CSVs, tickets, notifications)?
 
-Không mặc định IC có thể tự vượt chính sách data access hoặc records hold.
+Do not assume the IC can override data access or records hold policies unilaterally.
 
-### 16.3. Nhiệm vụ B — tính thời hạn và phát hiện xung đột
+### 16.3. Task B — Calculating Expiry and Spotting Conflicts
 
-Giả sử:
+Suppose:
 
-- Log E02 được ingest tại `2026-10-14T09:10:00Z`.
-- Một trace lỗi được ingest tại `2026-10-14T09:12:00Z`.
-- Một export được tạo tại `2026-10-14T10:00:00Z`.
-- Incident đóng `2026-10-15T15:00:00Z`.
+- Log E02 ingested at `2026-10-14T09:10:00Z`.
+- A failing trace ingested at `2026-10-14T09:12:00Z`.
+- An export created at `2026-10-14T10:00:00Z`.
+- Incident closed `2026-10-15T15:00:00Z`.
 
-Hãy tính mốc hết hạn theo chính sách hư cấu, không gộp các trigger. Nếu postmortem dự kiến ngày 25/10/2026 nhưng trace hết hạn trước đó, đề xuất giải pháp **đúng thẩm quyền và có giới hạn**, không tự đổi TTL.
+Compute expiration dates per the fictional policy without mixing triggers. If the postmortem is planned for 2026-10-25 while traces expire earlier, propose a **properly authorized, scoped solution** rather than modifying TTL unilaterally.
 
-### 16.4. Nhiệm vụ C — xử lý chia sẻ sai
+### 16.4. Task C — Handling Mis-Shared Access
 
-Link E02-RAW đã được gửi vào channel có khách ngoài. Viết các bước cần làm để giảm tiếp xúc, giữ audit, đánh giá session cookie còn hiệu lực, tạo bản sanitized và chuyển giao cho Support. Vì sao việc xóa message **không đủ**? Nếu có hold liên quan vụ lộ dữ liệu, ai cần quản lý phạm vi và release?
+Link E02-RAW was sent into a channel containing external guests. List steps to curb exposure, retain audits, assess live session cookies, produce a sanitized copy, and hand off to Support. Why is deleting the message **insufficient**? If a hold applies to the exposure case, who manages scope and release?
 
-### 16.5. Đáp án gợi ý: quyền
+### 16.5. Suggested Answer Key: Permissions
 
-| Nhóm | Quyền phù hợp |
+| Group | Appropriate permissions |
 | --- | --- |
-| IC | Điều phối/tổng hợp; quyền quyết định trong thẩm quyền; không mặc định export raw PII |
-| Scribe | Editor của incident doc và evidence manifest, raw refs hạn chế |
-| Auth On-call SRE | Raw log/trace theo scope, SSO/MFA và lý do; dashboard/incident doc |
-| SME từ đội khác | JIT read-only cho phần log/trace thực sự cần, thời hạn cụ thể, audit grant/revoke |
-| Support | Impact summary, số liệu tổng hợp và ticket thuộc quyền; không raw session cookie |
-| Đối tác | Bản tóm tắt được duyệt, link có quyền/thời hạn riêng, không full incident doc |
-| Security/Privacy | Điều tra phạm vi lộ, audit và credential/data handling theo quyền |
-| Records Owner | Quản lý lịch giữ, export inventory, exceptions và disposal theo policy |
+| IC | Coordinate/synthesize; decision authority within mandate; no default raw PII export |
+| Scribe | Editor of incident doc and evidence manifest; restricted raw refs only |
+| Auth On-call SRE | Scoped raw logs/traces with SSO/MFA and justification; dashboards/incident doc |
+| Cross-team SME | Time-bound JIT read-only for genuinely needed log/trace subset; audit grant/revoke |
+| Support | Impact summary, aggregate numbers, and authorized tickets; no raw session cookies |
+| Partner | Approved summary, dedicated permissioned/expiring link; no full incident doc |
+| Security/Privacy | Investigate exposure scope, audits, and credential/data handling per authority |
+| Records Owner | Govern retention schedules, export inventory, exceptions, and disposal per policy |
 
-### 16.6. Đáp án gợi ý: phép tính retention
+### 16.6. Suggested Answer Key: Retention Calculations
 
-| Hồ sơ | Trigger | Mốc hết hạn theo chính sách **giả định** |
+| Record | Trigger | Expiry per **hypothetical** policy |
 | --- | --- | --- |
 | Raw log E02 | Ingest `2026-10-14T09:10:00Z` | **2026-10-28T09:10:00Z** |
 | Raw trace | Ingest `2026-10-14T09:12:00Z` | **2026-10-21T09:12:00Z** |
 | Evidence export | Create `2026-10-14T10:00:00Z` | **2026-11-13T10:00:00Z** |
 | Incident document | Close `2026-10-15T15:00:00Z` | **2027-04-13T15:00:00Z** |
 
-Các mốc là phép cộng số ngày được **đề bài xác định rõ**, không suy là thời hạn luật định hoặc ngày job xóa chắc chắn hoàn tất. Lưu ý postmortem ngày **25/10** nằm sau hạn trace **21/10**: nếu cần trace cụ thể, Technical Lead phải xác định mục đích, loại bỏ trường nhạy cảm không cần, nhờ owner có thẩm quyền duyệt export/exception có phạm vi và retention riêng **trước khi raw trace hết hạn**, hoặc ghi gap nếu không thể giữ hợp lệ.
+Timestamps follow day counts **explicitly stated in the prompt**—never treat them as statutory mandates or guaranteed deletion completion times. Notice the **Oct 25** postmortem sits after the **Oct 21** trace expiry: if specific traces are needed, Technical Lead must define purpose, strip unneeded sensitive fields, and obtain authorized approval for a scoped export/exception with its own retention **before raw traces expire**, or document the gap if unretained.
 
-### 16.7. Đáp án gợi ý: xử lý link lộ
+### 16.7. Suggested Answer Key: Handling Exposed Link
 
-1. Hạn chế/chặn link theo khả năng và quyền, không phát lại raw URL trên kênh chung.
-2. Thông báo Security/Privacy, IC và Auth Owner về **loại dữ liệu** và thời điểm phát hiện.
-3. Xác định audience thực tế, bot, downloads, preview/notification và các bản copy có thể có.
-4. Session cookie còn khả dụng phải được Auth/Security đánh giá revoke/invalidate và rủi ro ảnh hưởng người dùng.
-5. Giữ log của share/access/permission change theo quy trình; nếu có hold, record cụ thể thuộc trách nhiệm Security/Records/Legal có thẩm quyền.
-6. Tạo bản E02-SANITIZED giữ error type, UTC, route, region, sample count và nguồn hạn chế.
-7. Cấp Support một tóm tắt/đầu mối xử lý ticket đúng quyền; không đưa cookie hoặc toàn bộ raw users.
-8. Ghi sự cố thứ cấp và action item cải tiến default ACL, khả năng public link, bot và quy trình đào tạo.
-9. Thu hồi JIT/guest quyền khi hết nhiệm vụ, xác minh audit; đừng nhầm quyền thu hồi với bản sao đã tải.
+1. Restrict/disable the link per capability and authority; never re-post the raw URL in general channels.
+2. Notify Security/Privacy, IC, and Auth Owner of the **data category** and discovery timestamp.
+3. Determine actual audience, bots, downloads, previews/notifications, and potential copies.
+4. Potentially live session cookies must be assessed by Auth/Security for revocation/invalidation and user-impact risk.
+5. Keep share/access/permission-change logs per workflow; if a hold applies, the exact record falls under authorized Security/Records/Legal custody.
+6. Build E02-SANITIZED retaining error type, UTC, route, region, sample count, and restricted source ref.
+7. Provide Support an authorized summary/point of contact for tickets; omit cookies or full raw user lists.
+8. Log the secondary incident and action items to improve default ACLs, public-link controls, bots, and training.
+9. Revoke JIT/guest grants when tasks finish, verify audits; never confuse access revocation with recalling downloaded copies.
 
-Không khẳng định “đã xóa hoàn toàn” nếu backup và bản tải xuống chưa xác minh.
+Never claim `"completely deleted"` while backups and downloads remain unverified.
 
-### 16.8. Tiêu chí hoàn thành
+### 16.8. Completion Criteria
 
-Một bài làm đạt yêu cầu khi:
+A response meets requirements when it:
 
-- Có **định danh hiện vật, phân loại, owner và access scope** theo mục đích.
-- Phân biệt raw/sanitized/public và không gửi session cookie vào war room/Support.
-- Có phương án JIT/guest thu hồi kịp thời, audit và nguồn hỗ trợ người nhận ca.
-- Tính **đúng retention trigger**, không cho mọi hồ sơ cùng hạn từ closure.
-- Phân biệt expiration với disposal completed, có lưu ý backup/exports.
-- Xử lý hold đúng thẩm quyền, đối tượng và lịch review, không tự giữ vô hạn.
-- Nhận diện rủi ro chia sẻ sai và phản ứng đúng, không chỉ xóa tin nhắn.
-- Giữ khả năng phân tích postmortem mà không phá quy tắc dữ liệu cá nhân.
-- Nêu được những điều **chưa biết**, thay vì khẳng định xóa hoặc quyền kiểm soát không có bằng chứng.
+- Includes **artifact identity, classification, owner, and purpose-scoped access**.
+- Separates raw/sanitized/public tiers and keeps session cookies out of war rooms and Support.
+- Plans timely JIT/guest revocation, audits, and shift-handoff access.
+- Computes **exact retention triggers**, avoiding giving every artifact the same expiry from closure.
+- Distinguishes expiration from disposal completed, noting backups/exports.
+- Handles holds with proper authority, exact targets, and review schedules—never infinite retention.
+- Recognizes mis-sharing risks and responds properly, not just deleting a message.
+- Preserves postmortem capability without breaking personal-data rules.
+- Explicitly states **unknowns** rather than claiming unverified deletion or controls.
 
-## 17. Runbook mẫu và checklist kiểm soát hồ sơ sự cố
+## 17. Sample Runbook and Incident Record Governance Checklist
 
-### 17.1. Mẫu runbook “Incident records governance”
+### 17.1. "Incident Records Governance" Runbook Template
 
 ~~~markdown
 ## Incident record governance — <INCIDENT_ID>
 
-### A. Inventory và phân loại
+### A. Inventory and classification
 - Incident state / severity / owner:
-- Tài liệu chuẩn và owner:
-- Raw evidence: <E IDs, nguồn, mức nhạy cảm>
+- Canonical document and owner:
+- Raw evidence: <E IDs, sources, sensitivity>
 - Sanitized evidence / public updates:
 - Chat/recording/ticket/export/backup references:
-- Record inventory và location có quyền:
+- Record inventory and permissioned location:
 
-### B. Access trong khi ứng phó
-- Các vai trò cần quyền: IC, Scribe, SRE, SME, Communications, ...
-- Ai được R/E/A/export/delete cho từng lớp:
+### B. Access during response
+- Roles needing access: IC, Scribe, SRE, SME, Communications, ...
+- Who gets R/E/A/export/delete per tier:
 - SSO/MFA/group/ABAC policy refs:
 - JIT grants: <subject, scope, owner, reason, expiration, audit>
-- Break-glass nếu được áp dụng: <approval, reason, review>
-- External guests và bot/service accounts:
-- Nơi lưu source raw vs sanitized:
-- Quy trình access khi người nhận ca cần đọc:
+- Break-glass if used: <approval, reason, review>
+- External guests and bot/service accounts:
+- Storage locations for raw vs. sanitized:
+- Access procedure for incoming shift responders:
 
-### C. Retention từng record
+### C. Per-record retention
 | Record ID | Class | Owner | Trigger | Expiry | Hold? | End action |
 | --- | --- | --- | --- | --- | --- | --- |
 | E01 | ... | ... | ... | ... | ... | ... |
 
-- Policy refs của Data/Records/Security:
-- Kho raw/exports/archive/backup và mốc tính riêng:
-- Dữ liệu sắp hết TTL trước postmortem:
-- Exception/hold request cần approval:
-- Review date cho các hold có hiệu lực:
+- Data/Records/Security policy refs:
+- Raw/exports/archive/backup stores and separate countdowns:
+- Data nearing TTL before postmortem:
+- Exceptions/hold requests needing approval:
+- Review dates for active holds:
 
-### D. Đóng và bàn giao
-- Tài liệu final / decision log / postmortem owner:
-- Review membership, guest, JIT, links, bot permissions:
-- Cấp quyền cho on-call/postmortem reviewers đúng scope:
-- Archive location, restore procedure và người phụ trách:
-- Evidence gaps và source hết retention:
+### D. Closure and handoff
+- Final doc / decision log / postmortem owner:
+- Membership, guest, JIT, links, bot permissions review:
+- Scoped access granted to on-call/postmortem reviewers:
+- Archive location, restore procedure, and custodian:
+- Evidence gaps and expired-retention sources:
 
-### E. Disposal và kiểm chứng
-- Record đã đến hạn nhưng không có hold:
-- Kết quả lifecycle job và audit ref:
-- Các bản sao (attachment, version, index, backup) cần đánh giá:
-- Mức xác minh: COMPLETE / PARTIAL / NOT_VERIFIED
-- Exceptions và người xử lý:
-- Follow-up action items và owner:
+### E. Disposal and verification
+- Records past expiry without hold:
+- Lifecycle job results and audit refs:
+- Copies (attachments, versions, indexes, backups) to assess:
+- Verification level: COMPLETE / PARTIAL / NOT_VERIFIED
+- Exceptions and handler:
+- Follow-up action items and owners:
 ~~~
 
-Mẫu trên **không tự cấp quyền, áp hold hay xóa dữ liệu**. Đó là checklist ra quyết định cần điền bằng policy và bằng chứng thật. Không đưa secrets hoặc dữ liệu cá nhân vào runbook để chứng minh quyền truy cập.
+This template **does not itself grant access, place holds, or purge data**. It is a decision checklist filled with live policies and evidence. Never put secrets or personal data into a runbook to prove access.
 
-### 17.2. Checklist nhanh theo từng thời điểm
+### 17.2. Quick Checklist by Lifecycle Stage
 
-**Khi mở incident**
+**Upon opening incident**
 
-- Có Incident ID, owner, tài liệu chuẩn và phân loại ban đầu?
-- Nhóm IC/Scribe/on-call có quyền sẵn theo vai trò mà không cần dùng chung tài khoản?
-- Link raw evidence và folder có ACL phù hợp; đã loại chế độ public/anyone-with-link?
-- Khả năng JIT/break-glass theo quy trình đã được kiểm tra nếu hệ chính gặp trục trặc?
-- Đã xác định war room có guests, bots hoặc recording/transcript nào?
+- Incident ID, owner, canonical doc, and initial classification present?
+- IC/Scribe/on-call groups pre-provisioned by role without shared accounts?
+- Raw evidence links and folders have proper ACLs; public/`anyone-with-link` disabled?
+- JIT/break-glass workflows tested if primary auth systems fail?
+- Checked war room for guests, bots, or recordings/transcripts?
 
-**Trong khi ứng phó**
+**During response**
 
-- Mỗi evidence ID có source, owner, time range, classification và access cần thiết?
-- Có dùng bản đã làm sạch cho nhóm rộng và raw nằm tại kho hạn chế?
-- Mỗi quyền tạm ghi incident, lý do, thời điểm cấp/hết hạn và người chịu trách nhiệm?
-- Nếu cần export vì TTL, có mục đích, approval, nơi lưu và retention riêng?
-- Decision log có version history và giới hạn người sửa/phê duyệt?
-- Đối tác chỉ nhận dữ liệu phù hợp hợp đồng và phạm vi, không toàn bộ incident workspace?
+- Every Evidence ID has source, owner, time range, classification, and required ACL?
+- Sanitized copies used for broad groups while raw stays in restricted storage?
+- Every temporary grant logs incident, reason, grant/expiry timestamps, and accountable owner?
+- TTL-driven exports have documented purpose, approval, storage, and separate retention?
+- Decision log has version history and restricted edit/approve rights?
+- Partners receive contract-appropriate subsets only, never the entire incident workspace?
 
-**Khi khôi phục và đóng**
+**At recovery and closure**
 
-- Người tiếp ca/hậu kiểm có quyền xem bằng chứng cần thiết?
-- Quyền guest, bot, JIT, public links được review và thu hồi khi không còn nhiệm vụ?
-- Retention inventory có trigger riêng cho log, trace, export, document, ticket và recording?
-- Hồ sơ nhạy cảm có hold hay exception hợp lệ không, owner và review date là ai?
-- Tài liệu postmortem có bản sanitized, source refs và giới hạn dữ kiện đã mất?
-- Cơ chế archive/restore được ghi mà không hứa quyền truy cập vô hạn?
+- Incoming shift / postmortem reviewers have access to needed evidence?
+- Guest, bot, JIT, and public-link privileges reviewed and revoked once duties end?
+- Retention inventory tracks separate triggers for logs, traces, exports, docs, tickets, and recordings?
+- Sensitive records have valid holds/exceptions if needed, with named owners and review dates?
+- Postmortem doc holds sanitized copies, source refs, and expired-data caveats?
+- Archive/restore procedures documented without promising indefinite access?
 
-**Khi hết retention**
+**At retention expiry**
 
-- Đã kiểm tra không có hold còn hiệu lực và đúng owner phê duyệt disposal?
-- Expiration đã tới hay lifecycle job đã thực sự hoàn tất? Có audit chứng minh không?
-- Phiên bản cũ, exports, attachments, search index và backups được xử lý theo policy?
-- Nếu chỉ xác minh được một phần, có ghi rõ `PARTIALLY_VERIFIED` và owner follow-up?
-- Có action items cải tiến access/retention/runbook từ sự cố này?
+- Verified no active holds and proper owner approved disposal?
+- Reached policy expiration only, or did lifecycle job actually complete with audit proof?
+- Old versions, exports, attachments, search indexes, and backups handled per policy?
+- If only partially verified, marked `PARTIALLY_VERIFIED` with follow-up owner?
+- Action items logged to improve access/retention/runbooks from this incident?
 
-**Ghi nhớ:** kiểm soát quyền truy cập và thời hạn lưu hồ sơ sự cố là một phần của **năng lực quản lý sự cố**, không phải công việc thủ tục tách rời sau khi hệ thống đã xanh. Hồ sơ tốt phải **đủ sẵn sàng cho đúng người lúc cần, đủ toàn vẹn để tái kiểm chứng, đủ hạn chế để không làm lộ dữ liệu, và chỉ tồn tại trong thời gian có căn cứ**. Làm rõ owner, phân loại, ACL, retention trigger, hold và lifecycle của từng hiện vật sẽ giúp Incident Command quyết định nhanh hơn, người nhận ca không mất thông tin, postmortem không đổ lỗi có cơ sở và runbook/diễn tập ngày càng an toàn hơn.
+**Remember:** controlling access and retention for incident records is part of **incident management capability**, not an isolated paperwork chore after the system turns green. Good records are **accessible enough for the right people when needed, intact enough to re-verify, restricted enough to prevent leaks, and retained only as long as justified**. Clarifying owners, classification, ACLs, retention triggers, holds, and per-artifact lifecycles helps Incident Command move faster, keeps handoffs intact, grounds blameless postmortems, and makes runbooks and drills steadily safer.

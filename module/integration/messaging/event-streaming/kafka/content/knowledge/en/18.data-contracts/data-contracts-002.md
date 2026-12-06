@@ -1,25 +1,25 @@
-# Serializer, deserializer và sự tương thích giữa các ngôn ngữ
+# Serializers, Deserializers, and Cross-Language Compatibility
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka truyền và lưu record dưới dạng byte. Producer phải chuyển key/value từ kiểu dữ liệu của ứng dụng sang byte bằng serializer; consumer phải giải mã byte về kiểu dữ liệu mà ứng dụng hiểu bằng deserializer. Khi nhiều dịch vụ viết bằng Java, Python, Go hoặc .NET cùng trao đổi event, các bên phải thống nhất wire format và data contract. Việc hai ứng dụng cùng đọc được byte chưa đủ để bảo đảm chúng hiểu cùng ý nghĩa nghiệp vụ.
+Kafka transmits and stores records as bytes. A producer must convert keys/values from application data types into bytes using a serializer; a consumer must decode bytes back into data types the application understands using a deserializer. When multiple services written in Java, Python, Go, or .NET exchange events, all parties must agree on the wire format and data contract. Being able to read the same bytes is not enough to guarantee that two applications interpret the same business meaning.
 
-Bài học trình bày vai trò của serializer/deserializer, cách chọn JSON, Avro, Protobuf hoặc JSON Schema, cách dùng Schema Registry để quản lý schema và kiểm tra compatibility, cùng các quy tắc versioning để producer và consumer triển khai độc lập mà không phá vỡ luồng dữ liệu.
+This lesson covers the role of serializers/deserializers, how to choose JSON, Avro, Protobuf, or JSON Schema, how to use Schema Registry to manage schemas and check compatibility, and versioning rules so producers and consumers can deploy independently without breaking data flows.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Mô tả luồng serialize và deserialize của Kafka producer/consumer.
-- Phân biệt wire format, schema và data contract.
-- Chọn format phù hợp cho hệ thống nhiều ngôn ngữ.
-- Cấu hình serializer/deserializer trong Kafka Java client và Spring Kafka.
-- Giải thích Schema Registry, subject, schema version và schema ID.
-- Phân biệt backward, forward, full và các chế độ transitive compatibility.
-- Thay đổi schema an toàn cho Avro, Protobuf và JSON Schema.
-- Kiểm thử contract giữa producer và consumer thuộc nhiều ngôn ngữ.
+- Describe the serialize and deserialize flow of a Kafka producer/consumer.
+- Distinguish between wire format, schema, and data contract.
+- Choose a suitable format for multi-language systems.
+- Configure serializers/deserializers in the Kafka Java client and Spring Kafka.
+- Explain Schema Registry, subjects, schema versions, and schema IDs.
+- Distinguish backward, forward, full, and transitive compatibility modes.
+- Safely evolve schemas for Avro, Protobuf, and JSON Schema.
+- Test contracts between producers and consumers across multiple languages.
 
-## 1. Serializer và deserializer nằm ở đâu trong Kafka?
+## 1. Where Do Serializers and Deserializers Fit in Kafka?
 
-Ứng dụng làm việc với object hoặc kiểu dữ liệu riêng của ngôn ngữ lập trình. Kafka broker không hiểu object Java, class Python hay struct Go. Producer serialize key và value thành byte trước khi gửi; consumer deserialize byte sau khi fetch.
+Applications work with objects or language-specific data types. Kafka brokers do not understand Java objects, Python classes, or Go structs. Producers serialize keys and values into bytes before sending; consumers deserialize bytes after fetching.
 
 ~~~mermaid
 flowchart LR
@@ -31,92 +31,92 @@ flowchart LR
     F --> G[Consumer object]
 ~~~
 
-Ví dụ producer có một object OrderCreated. Serializer chuyển object thành byte theo một format đã thống nhất. Kafka lưu và replicate các byte đó. Consumer dùng deserializer tương ứng để đọc lại thành object hoặc cấu trúc dữ liệu.
+For example, a producer has an `OrderCreated` object. The serializer converts the object into bytes according to an agreed format. Kafka stores and replicates those bytes. The consumer uses a matching deserializer to read them back into an object or data structure.
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Serializer | Chuyển key/value thành byte trước khi gửi |
-| Deserializer | Chuyển byte thành kiểu dữ liệu ứng dụng |
-| Schema | Mô tả cấu trúc và kiểu của dữ liệu |
-| Schema Registry | Lưu schema, quản lý version/subject và kiểm tra compatibility |
-| Kafka broker | Lưu, replicate và phân phối byte record |
-| Data contract | Quy định cấu trúc, ý nghĩa, quy tắc tương thích và cách sử dụng event |
+| Serializer | Converts key/value into bytes before sending |
+| Deserializer | Converts bytes into application data types |
+| Schema | Describes the structure and types of data |
+| Schema Registry | Stores schemas, manages versions/subjects, and checks compatibility |
+| Kafka broker | Stores, replicates, and distributes byte records |
+| Data contract | Defines structure, semantics, compatibility rules, and event usage |
 
-Kafka broker thường không deserialize payload để kiểm tra nghiệp vụ. Nếu tổ chức bật broker-side schema ID validation hoặc một cơ chế validation bổ sung, đó là tính năng được cấu hình riêng; không nên mặc định rằng mọi broker đều kiểm tra schema.
+Kafka brokers normally do not deserialize payloads to validate business logic. If an organization enables broker-side schema ID validation or an additional validation mechanism, that is a separately configured feature; do not assume every broker validates schemas.
 
-## 2. Wire format, schema và data contract
+## 2. Wire Format, Schema, and Data Contract
 
-Ba khái niệm này có liên quan nhưng không thay thế cho nhau:
+These three concepts are related but not interchangeable:
 
-- Wire format xác định byte được mã hóa và truyền trên Kafka như thế nào.
-- Schema mô tả field, kiểu dữ liệu, cấu trúc lồng nhau và quy tắc đọc/ghi.
-- Data contract bao gồm schema cùng ý nghĩa nghiệp vụ, đơn vị đo, timezone, nullability, quy tắc versioning, ownership và kỳ vọng xử lý.
+- Wire format determines how bytes are encoded and transmitted over Kafka.
+- Schema describes fields, data types, nested structures, and read/write rules.
+- Data contract encompasses the schema along with business meaning, units of measure, timezones, nullability, versioning rules, ownership, and processing expectations.
 
-Ví dụ hai dịch vụ đều đọc được field amount kiểu số nhưng có thể hiểu khác nhau: một bên hiểu là đồng Việt Nam, bên kia hiểu là đơn vị xu. Schema đúng kiểu nhưng data contract vẫn sai.
+For example, two services may both read a numeric `amount` field yet interpret it differently: one treats it as Vietnamese Dong, while the other treats it as cents/subunits. The schema types match, yet the data contract is still broken.
 
-Một event contract nên xác định ít nhất:
+An event contract should specify at least:
 
-| Thành phần | Ví dụ |
+| Element | Example |
 |---|---|
 | Event type | OrderCreated |
-| Event identity | eventId duy nhất, ổn định |
+| Event identity | Unique, stable eventId |
 | Aggregate key | orderId |
-| Event time | occurredAt theo UTC |
-| Amount | decimal với currency rõ ràng |
-| Optional fields | source có thể không có |
-| Versioning | schema subject và compatibility mode |
-| Semantics | event biểu thị đơn hàng vừa được tạo, không phải trạng thái hiện tại |
+| Event time | occurredAt in UTC |
+| Amount | Decimal with explicit currency |
+| Optional fields | source may be absent |
+| Versioning | Schema subject and compatibility mode |
+| Semantics | Event indicates an order was just created, not its current state |
 
-Không dùng tên class Java làm hợp đồng duy nhất. Tên class, package và cách biểu diễn decimal/date của một ngôn ngữ không nhất thiết tương ứng trực tiếp với kiểu dữ liệu của ngôn ngữ khác.
+Do not use a Java class name as the sole contract. Class names, packages, and decimal/date representations in one language do not necessarily map directly to types in another language.
 
-## 3. Chọn format dữ liệu
+## 3. Choosing a Data Format
 
-Các format phổ biến:
+Common formats:
 
-| Format | Biểu diễn | Điểm mạnh | Cần lưu ý |
+| Format | Representation | Strengths | Considerations |
 |---|---|---|---|
-| JSON | Text có cấu trúc | Dễ đọc, phổ biến, hỗ trợ nhiều ngôn ngữ | Payload thường lớn hơn binary; kiểu và schema cần được quản lý rõ |
-| Avro | Binary encoding theo schema | Gọn, hỗ trợ schema evolution và reader/writer schema | Cần schema để giải mã; thường dùng Schema Registry |
-| Protobuf | Binary message theo field number | Hiệu quả, contract rõ, hỗ trợ nhiều ngôn ngữ | Phải quản lý field number và reserved tag cẩn thận |
-| JSON Schema | JSON được mô tả bằng schema | Giữ khả năng đọc của JSON và có validation schema | Quy tắc compatibility phụ thuộc schema và cấu hình validator |
+| JSON | Structured text | Human-readable, ubiquitous, broad multi-language support | Payloads are usually larger than binary; types and schemas must be managed explicitly |
+| Avro | Schema-driven binary encoding | Compact, supports schema evolution and reader/writer schemas | Requires schemas to decode; typically used with Schema Registry |
+| Protobuf | Binary messages by field number | Efficient, clear contracts, multi-language support | Must carefully manage field numbers and reserved tags |
+| JSON Schema | JSON described by a schema | Keeps JSON readability with schema validation | Compatibility rules depend on the schema and validator configuration |
 
-Không nên dùng Java native serialization (ObjectOutputStream) làm wire contract cho topic được chia sẻ giữa nhiều ngôn ngữ. Format này phụ thuộc class Java, package và chi tiết runtime, khó tương thích với Python/Go/.NET và có rủi ro khi deserialize dữ liệu không tin cậy. Hãy chọn một format độc lập ngôn ngữ như JSON, Avro hoặc Protobuf.
+Do not use Java native serialization (`ObjectOutputStream`) as a wire contract for topics shared across multiple languages. This format depends on Java classes, packages, and runtime details, is hard to interoperate with Python/Go/.NET, and carries risks when deserializing untrusted data. Choose a language-independent format such as JSON, Avro, or Protobuf.
 
-### 3.1. Khi nào dùng JSON?
+### 3.1. When to Use JSON?
 
-JSON phù hợp khi:
+JSON is suitable when:
 
-- Payload cần dễ đọc khi debug.
-- Nhiều hệ thống tích hợp đã hỗ trợ JSON.
-- Lưu lượng và kích thước payload không phải giới hạn chính.
-- Nhóm phát triển có quy trình kiểm tra schema riêng.
+- Payloads need to be easily readable during debugging.
+- Integrating systems already support JSON.
+- Traffic volume and payload size are not primary constraints.
+- The development team has its own schema verification workflow.
 
-Chỉ dùng StringSerializer/StringDeserializer không tự tạo ra data contract. Producer và consumer vẫn phải thống nhất field, kiểu, timezone, encoding UTF-8, null/missing semantics và cách xử lý field lạ.
+Simply using `StringSerializer`/`StringDeserializer` does not create a data contract. Producers and consumers must still agree on fields, types, timezones, UTF-8 encoding, null/missing semantics, and how unknown fields are handled.
 
-### 3.2. Khi nào dùng Avro?
+### 3.2. When to Use Avro?
 
-Avro phù hợp khi:
+Avro is suitable when:
 
-- Nhiều producer/consumer cùng chia sẻ event schema.
-- Muốn payload binary gọn.
-- Cần schema evolution được kiểm tra tập trung.
-- Có nhiều ngôn ngữ cần dùng cùng schema.
+- Multiple producers/consumers share event schemas.
+- Compact binary payloads are desired.
+- Centralized schema evolution checks are needed.
+- Multiple languages need to use the same schemas.
 
-Avro có writer schema và reader schema. Consumer dùng reader schema để diễn giải dữ liệu được ghi bằng writer schema; Avro resolution áp dụng quy tắc tương thích giữa hai schema.
+Avro has a writer schema and a reader schema. The consumer uses its reader schema to interpret data written with the writer schema; Avro resolution applies compatibility rules between the two schemas.
 
-### 3.3. Khi nào dùng Protobuf?
+### 3.3. When to Use Protobuf?
 
-Protobuf phù hợp với hệ thống cần message binary gọn và code generation cho nhiều ngôn ngữ. Field number là một phần của wire contract. Khi xóa field, cần reserve tag/name để tránh tái sử dụng số field cũ cho ý nghĩa khác.
+Protobuf suits systems needing compact binary messages and code generation across multiple languages. Field numbers are part of the wire contract. When deleting a field, reserve its tag/name to avoid reusing old field numbers for different meanings.
 
-### 3.4. Khi nào dùng JSON Schema?
+### 3.4. When to Use JSON Schema?
 
-JSON Schema phù hợp khi muốn payload vẫn là JSON nhưng cấu trúc được định nghĩa và quản lý phiên bản. Cần chú ý các keyword như required, type, enum và additionalProperties. Một schema đặt additionalProperties=false có thể từ chối field mới mà consumer cũ chưa biết.
+JSON Schema is suitable when you want payloads to remain JSON while defining and versioning their structure. Pay attention to keywords like `required`, `type`, `enum`, and `additionalProperties`. A schema setting `additionalProperties=false` may reject new fields that old consumers do not yet know about.
 
-## 4. Ví dụ data contract cho OrderCreated
+## 4. Example Data Contract for OrderCreated
 
-Một event có thể được định nghĩa như sau:
+An event can be defined as follows:
 
 ~~~json
 {
@@ -132,20 +132,20 @@ Một event có thể được định nghĩa như sau:
 }
 ~~~
 
-Contract cần quy định:
+The contract should specify:
 
-- eventId là định danh duy nhất và không đổi khi retry.
-- orderId là key phù hợp để giữ thứ tự event theo đơn hàng.
-- occurredAt dùng ISO-8601 UTC; không gửi local time không có timezone.
-- amount.value là decimal, không dùng floating point cho tiền.
-- amount.currency dùng mã tiền tệ đã thống nhất.
-- source là field tùy chọn nếu producer không có thông tin nguồn.
+- `eventId` is a unique identifier that does not change on retries.
+- `orderId` is the appropriate key to preserve event ordering per order.
+- `occurredAt` uses ISO-8601 UTC; do not send local time without a timezone.
+- `amount.value` is a decimal; do not use floating point for money.
+- `amount.currency` uses an agreed currency code.
+- `source` is an optional field if the producer lacks source information.
 
-Nếu producer Java dùng BigDecimal, Python dùng Decimal và Go dùng một decimal library hoặc chuỗi decimal, contract vẫn thống nhất vì wire representation được quy định độc lập với kiểu nội bộ của từng ngôn ngữ.
+If a Java producer uses `BigDecimal`, Python uses `Decimal`, and Go uses a decimal library or decimal string, the contract remains consistent because the wire representation is defined independently of each language's internal type.
 
-## 5. Avro schema và schema evolution
+## 5. Avro Schemas and Schema Evolution
 
-Ví dụ Avro schema cho OrderCreated:
+Example Avro schema for `OrderCreated`:
 
 ~~~json
 {
@@ -174,48 +174,48 @@ Ví dụ Avro schema cho OrderCreated:
 }
 ~~~
 
-Trong schema này:
+In this schema:
 
-- timestamp-millis biểu diễn thời điểm dưới dạng số mili giây theo epoch.
-- decimal xác định precision và scale; mỗi ngôn ngữ cần serializer/deserializer hỗ trợ logical type hoặc chuyển đổi rõ ràng.
-- source là union nullable, nhánh null đứng đầu và default là null.
+- `timestamp-millis` represents an instant in time as milliseconds since the epoch.
+- `decimal` specifies precision and scale; each language needs serializers/deserializers that support logical types or perform explicit conversion.
+- `source` is a nullable union with the `null` branch first and default `null`.
 
-Không suy ra ý nghĩa chỉ từ kiểu Avro. Ví dụ long có thể là số đếm, epoch milliseconds hoặc một đại lượng khác; logical type và data contract giúp xác định cách diễn giải.
+Do not infer meaning from Avro types alone. For example, `long` could be a counter, epoch milliseconds, or another quantity; logical types and the data contract clarify how to interpret it.
 
-### 5.1. Writer schema và reader schema
+### 5.1. Writer Schema and Reader Schema
 
-Producer ghi record theo writer schema. Consumer giải mã với reader schema của nó. Nếu hai schema tương thích, Avro có thể resolve khác biệt như field mới có default hoặc field cũ không còn được reader sử dụng.
+The producer writes records using the writer schema. The consumer decodes using its reader schema. If the two schemas are compatible, Avro can resolve differences such as a new field with a default or an old field no longer used by the reader.
 
-Ví dụ schema v1 có eventId và orderId. Schema v2 thêm source nullable với default null. Consumer dùng v2 có thể đọc record cũ v1 vì reader schema có default cho field mới.
+For example, schema v1 has `eventId` and `orderId`. Schema v2 adds nullable `source` with default `null`. A consumer using v2 can read old v1 records because the reader schema supplies a default for the new field.
 
 ~~~mermaid
 flowchart TD
-    A[Producer dùng writer schema v1] --> B[Avro serializer]
+    A[Producer using writer schema v1] --> B[Avro serializer]
     B --> C[Kafka record bytes + schema ID]
-    C --> D[Consumer lấy writer schema v1]
+    C --> D[Consumer fetches writer schema v1]
     D --> E[Reader schema v2]
     E --> F[Avro schema resolution]
-    F --> G[Object theo schema v2]
+    F --> G[Object per schema v2]
 ~~~
 
-### 5.2. Thay đổi schema cần đánh giá
+### 5.2. Schema Changes Requiring Evaluation
 
-| Thay đổi | Rủi ro | Hướng thiết kế |
+| Change | Risk | Design Guidance |
 |---|---|---|
-| Thêm field nullable có default | Thấp hơn với reader mới | Dùng default hợp lệ và kiểm tra compatibility |
-| Thêm field bắt buộc không có default | Reader mới có thể không đọc được record cũ | Tránh hoặc triển khai theo giai đoạn |
-| Xóa field | Reader cũ có thể vẫn cần field đó | Đánh giá cả backward và forward compatibility |
-| Đổi kiểu field | Có thể không tương thích | Kiểm tra type promotion được format hỗ trợ |
-| Đổi tên field | Có thể làm reader không tìm thấy field | Dùng alias nếu format hỗ trợ và kiểm thử thực tế |
-| Đổi ý nghĩa nghiệp vụ nhưng giữ nguyên kiểu | Schema checker có thể không phát hiện | Tạo event/field mới hoặc version contract rõ ràng |
+| Add nullable field with default | Lower risk for new readers | Use valid defaults and check compatibility |
+| Add required field without default | New readers may fail to read old records | Avoid or roll out in phases |
+| Remove field | Old readers may still need the field | Evaluate both backward and forward compatibility |
+| Change field type | May be incompatible | Check type promotions supported by the format |
+| Rename field | May cause readers not to find the field | Use aliases if supported by the format and test thoroughly |
+| Change business meaning while keeping same type | Schema checker may miss it | Create a new event/field or version the contract explicitly |
 
-Với Avro, thêm field mới có default thường hỗ trợ backward compatibility vì reader mới có thể đọc record cũ. Xóa field có thể hỗ trợ backward compatibility vì reader mới bỏ qua field cũ, nhưng forward compatibility phụ thuộc reader cũ có thể xử lý field bị thiếu hay không. Luôn kiểm tra chiều tương thích đang chọn.
+In Avro, adding a new field with a default usually supports backward compatibility because new readers can read old records. Removing a field can support backward compatibility because new readers ignore the old field, but forward compatibility depends on whether old readers can handle the missing field. Always verify the chosen compatibility direction.
 
-## 6. Schema Registry, subject và schema ID
+## 6. Schema Registry, Subjects, and Schema IDs
 
-Schema Registry lưu schema và version, kiểm tra compatibility trước khi đăng ký schema mới, đồng thời cung cấp schema để serializer/deserializer mã hóa và giải mã record.
+Schema Registry stores schemas and versions, checks compatibility before registering new schemas, and provides schemas for serializers/deserializers to encode and decode records.
 
-Với Confluent wire format phổ biến cho Avro và JSON Schema, payload bắt đầu bằng:
+With the common Confluent wire format for Avro and JSON Schema, payloads begin with:
 
 ~~~text
 byte 0: magic byte (0)
@@ -223,86 +223,86 @@ byte 1-4: schema ID (big-endian)
 remaining bytes: encoded payload
 ~~~
 
-Với Protobuf, phần sau schema ID còn có message indexes để xác định message type trong file schema trước phần payload Protobuf. Chi tiết wire format cần theo đúng serializer/registry implementation và version đang sử dụng.
+With Protobuf, the section after the schema ID also includes message indexes to identify the message type within the schema file before the Protobuf payload. Exact wire format details must match the serializer/registry implementation and version in use.
 
-Schema ID giúp deserializer tra schema tương ứng. Nó không phải schema version và cũng không phải ID nghiệp vụ của event.
+The schema ID helps the deserializer look up the corresponding schema. It is neither the schema version nor the business event ID.
 
-### 6.1. Subject naming
+### 6.1. Subject Naming
 
-Subject là phạm vi mà Schema Registry dùng để quản lý version và compatibility. Naming strategy cần được producer/consumer và các ngôn ngữ thống nhất.
+A subject is the scope Schema Registry uses to manage versions and compatibility. The naming strategy must be standardized across producers, consumers, and languages.
 
-Các strategy thường gặp:
+Common strategies:
 
-| Strategy | Subject thường được tạo |
+| Strategy | Typical Subject Created |
 |---|---|
-| TopicNameStrategy | orders-value hoặc orders-key |
-| RecordNameStrategy | Tên đầy đủ của record/type |
-| TopicRecordNameStrategy | Kết hợp topic và record/type |
+| TopicNameStrategy | orders-value or orders-key |
+| RecordNameStrategy | Fully qualified record/type name |
+| TopicRecordNameStrategy | Combination of topic and record/type |
 
-TopicNameStrategy thường là lựa chọn mặc định trong nhiều tích hợp Confluent. Nếu nhiều loại record cùng nằm trong một topic, cần đánh giá strategy khác và cách consumer phân biệt record. Không thay naming strategy giữa các producer một cách tùy tiện vì có thể tạo subject khác nhau và bỏ qua compatibility history đã có.
+`TopicNameStrategy` is usually the default in many Confluent integrations. If multiple record types share a single topic, evaluate other strategies and how consumers distinguish records. Do not change naming strategies arbitrarily between producers, as this can create different subjects and bypass existing compatibility history.
 
-### 6.2. Đăng ký và đọc schema
+### 6.2. Registering and Reading Schemas
 
-Luồng producer:
+Producer flow:
 
-1. Serializer xác định schema của object.
-2. Serializer tra schema trong cache hoặc hỏi Schema Registry.
-3. Nếu cần, schema được đăng ký vào subject theo compatibility policy.
-4. Serializer lấy schema ID và mã hóa payload.
-5. Producer gửi byte record đến Kafka.
+1. The serializer determines the object's schema.
+2. The serializer looks up the schema in cache or queries Schema Registry.
+3. If needed, the schema is registered under the subject per the compatibility policy.
+4. The serializer obtains the schema ID and encodes the payload.
+5. The producer sends the byte record to Kafka.
 
-Luồng consumer:
+Consumer flow:
 
-1. Consumer fetch byte record.
-2. Deserializer đọc schema ID từ wire format.
-3. Deserializer tra schema trong cache hoặc Schema Registry.
-4. Deserializer giải mã payload theo writer schema và reader schema.
-5. Ứng dụng nhận object/record tương ứng.
+1. The consumer fetches the byte record.
+2. The deserializer reads the schema ID from the wire format.
+3. The deserializer looks up the schema in cache or Schema Registry.
+4. The deserializer decodes the payload using the writer schema and reader schema.
+5. The application receives the corresponding object/record.
 
-Schema Registry availability có thể ảnh hưởng producer/consumer khi cần đăng ký hoặc tra schema chưa có trong cache. Cần cấu hình endpoint, TLS/authentication, timeout và giám sát riêng cho Registry.
+Schema Registry availability can affect producers/consumers when registering or looking up uncached schemas. Configure dedicated endpoints, TLS/authentication, timeouts, and monitoring for the Registry.
 
-## 7. Compatibility modes
+## 7. Compatibility Modes
 
-Compatibility xác định schema mới có thể làm việc với dữ liệu được ghi theo schema cũ theo chiều nào.
+Compatibility determines in which direction a new schema can work with data written using older schemas.
 
-| Mode | Ý nghĩa tổng quát |
+| Mode | General Meaning |
 |---|---|
-| BACKWARD | Consumer dùng schema mới có thể đọc dữ liệu được ghi bằng schema trước đó |
-| BACKWARD_TRANSITIVE | Schema mới phải tương thích ngược với tất cả version trước trong subject |
-| FORWARD | Consumer dùng schema cũ có thể đọc dữ liệu được ghi bằng schema mới |
-| FORWARD_TRANSITIVE | Schema mới phải tương thích xuôi với tất cả version trước |
-| FULL | Tương thích cả backward và forward với version trước |
-| FULL_TRANSITIVE | Tương thích cả hai chiều với tất cả version trước |
-| NONE | Không kiểm tra compatibility khi đăng ký schema |
+| BACKWARD | Consumers using the new schema can read data written with the previous schema |
+| BACKWARD_TRANSITIVE | New schema must be backward compatible with all prior versions in the subject |
+| FORWARD | Consumers using the previous schema can read data written with the new schema |
+| FORWARD_TRANSITIVE | New schema must be forward compatible with all prior versions |
+| FULL | Both backward and forward compatible with the previous version |
+| FULL_TRANSITIVE | Compatible in both directions with all prior versions |
+| NONE | No compatibility check performed when registering a schema |
 
-Ý nghĩa chính xác của phép kiểm tra phụ thuộc format và implementation. Không nên suy luận rằng một thay đổi JSON Schema sẽ có cùng kết quả như Avro hoặc Protobuf.
+The exact semantics of the checks depend on the format and implementation. Do not assume a JSON Schema change yields the same result as Avro or Protobuf.
 
-### 7.1. Chọn mode theo chiến lược triển khai
+### 7.1. Choosing a Mode by Deployment Strategy
 
-- BACKWARD phù hợp khi consumer mới được triển khai để đọc dữ liệu cũ; đây là lựa chọn phổ biến khi muốn nâng consumer trước producer.
-- FORWARD phù hợp khi producer mới được triển khai nhưng consumer cũ vẫn phải đọc dữ liệu mới.
-- FULL phù hợp khi cần hỗ trợ cả consumer mới đọc dữ liệu cũ và consumer cũ đọc dữ liệu mới trong giai đoạn rolling deployment.
-- Các mode TRANSITIVE kiểm tra với toàn bộ lịch sử subject, hữu ích khi dữ liệu cũ còn tồn tại lâu hoặc replay từ nhiều version.
-- NONE bỏ qua kiểm tra và chỉ nên dùng khi có quy trình kiểm soát khác rõ ràng.
+- `BACKWARD` fits when new consumers are deployed to read old data; this is a common choice when upgrading consumers before producers.
+- `FORWARD` fits when new producers are deployed while old consumers must still read new data.
+- `FULL` fits when supporting both new consumers reading old data and old consumers reading new data during rolling deployments.
+- `TRANSITIVE` modes check against the entire subject history, useful when old data persists for a long time or replays span multiple versions.
+- `NONE` skips checks and should only be used when other strict controls are in place.
 
-### 7.2. Ví dụ rollout an toàn
+### 7.2. Safe Rollout Example
 
-Giả sử v1 có eventId và orderId. v2 thêm source là field optional:
+Suppose v1 has `eventId` and `orderId`, and v2 adds `source` as an optional field:
 
-1. Đăng ký schema v2 và xác nhận compatibility.
-2. Triển khai consumer có thể đọc cả v1 và v2.
-3. Theo dõi consumer mới hoạt động ổn định.
-4. Triển khai producer bắt đầu ghi source.
-5. Giữ khả năng đọc v1 trong thời gian dữ liệu cũ còn tồn tại.
-6. Chỉ bỏ hỗ trợ v1 khi retention/replay window và toàn bộ consumer đã được đánh giá.
+1. Register schema v2 and verify compatibility.
+2. Deploy consumers capable of reading both v1 and v2.
+3. Observe that new consumers operate stably.
+4. Deploy producers to start writing `source`.
+5. Maintain v1 reading capability while old data still exists.
+6. Only drop v1 support once the retention/replay window and all consumers have been evaluated.
 
-Quy trình này giúp tránh producer phát field mà consumer cũ không chấp nhận.
+This workflow prevents producers from emitting fields that old consumers cannot accept.
 
-## 8. Protobuf: field number là wire contract
+## 8. Protobuf: Field Numbers Are the Wire Contract
 
-Trong Protobuf, tên field có thể thay đổi trong một số tình huống source-level, nhưng field number là định danh trên wire. Không tái sử dụng field number đã xóa vì consumer cũ có thể diễn giải dữ liệu mới thành field cũ.
+In Protobuf, field names can change in certain source-level scenarios, but field numbers are the identifiers on the wire. Never reuse deleted field numbers because old consumers may interpret new data as the old field.
 
-Ví dụ:
+Example:
 
 ~~~protobuf
 syntax = "proto3";
@@ -318,7 +318,7 @@ message OrderCreated {
 }
 ~~~
 
-Nếu xóa field 4, hãy reserve số 4 và tên cũ:
+If field 4 is removed, reserve number 4 and the old name:
 
 ~~~protobuf
 message OrderCreated {
@@ -332,18 +332,18 @@ message OrderCreated {
 }
 ~~~
 
-Quy tắc thực hành:
+Practical rules:
 
-- Không đổi field number đã phát hành.
-- Không tái sử dụng tag đã xóa; reserve tag/name.
-- Thêm field với số mới.
-- Cân nhắc enum unknown value và default semantics.
-- Hiểu rõ khác biệt giữa field không xuất hiện, field có giá trị mặc định và field optional có presence.
-- Kiểm tra compatibility bằng công cụ/schema Registry phù hợp với Protobuf.
+- Do not change published field numbers.
+- Do not reuse deleted tags; reserve tags/names.
+- Add fields with new numbers.
+- Consider unknown enum values and default semantics.
+- Understand the difference between an absent field, a field with a default value, and an `optional` field with presence tracking.
+- Check compatibility using tools/Schema Registry suitable for Protobuf.
 
-## 9. JSON và JSON Schema: optional, null và missing
+## 9. JSON and JSON Schema: Optional, Null, and Missing
 
-Trong JSON, ba trạng thái sau có thể mang ý nghĩa khác nhau:
+In JSON, the following three states can carry different meanings:
 
 ~~~json
 {}
@@ -357,17 +357,17 @@ Trong JSON, ba trạng thái sau có thể mang ý nghĩa khác nhau:
 {"source": ""}
 ~~~
 
-- Missing: producer không gửi field.
-- Null: producer gửi field với giá trị null.
-- Empty string: producer gửi chuỗi rỗng.
+- Missing: the producer did not send the field.
+- Null: the producer sent the field with a `null` value.
+- Empty string: the producer sent an empty string.
 
-Data contract phải quy định consumer hiểu từng trường hợp như thế nào. Không phải ngôn ngữ hoặc JSON binding nào cũng ánh xạ missing và null giống nhau.
+The data contract must specify how consumers interpret each case. Not every language or JSON binding maps missing and null identically.
 
-JSON Schema dùng required để chỉ định field bắt buộc. additionalProperties quyết định có cho phép field chưa khai báo hay không. Nếu đặt false, consumer validator có thể từ chối event khi producer thêm field mới.
+JSON Schema uses `required` to specify mandatory fields. `additionalProperties` decides whether undeclared fields are allowed. If set to `false`, a consumer validator may reject events when a producer adds a new field.
 
-Lưu ý: keyword default trong JSON Schema chủ yếu là annotation cho ứng dụng/tooling; validator không tự động chèn giá trị mặc định vào JSON instance chỉ vì schema khai báo default. Nếu muốn áp dụng default, ứng dụng phải thực hiện rõ ràng.
+Note: the `default` keyword in JSON Schema is primarily an annotation for applications/tooling; validators do not automatically insert default values into JSON instances just because the schema declares `default`. If defaults should be applied, the application must do so explicitly.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -385,13 +385,13 @@ Ví dụ:
 }
 ~~~
 
-Trong ví dụ này source có thể là string hoặc null và không bắt buộc. additionalProperties=true cho phép field khác xuất hiện; nếu contract muốn strict, cần cân nhắc tác động của thay đổi schema đến consumer đang chạy.
+In this example, `source` can be a string or null and is not required. `additionalProperties=true` permits other fields to appear; if the contract wants strictness, evaluate the impact of schema changes on running consumers.
 
-## 10. Cấu hình serializer/deserializer trong Kafka Java client
+## 10. Configuring Serializers/Deserializers in Kafka Java Client
 
-### 10.1. String và JSON
+### 10.1. String and JSON
 
-Với JSON text, ứng dụng có thể dùng StringSerializer/StringDeserializer rồi serialize object bằng Jackson hoặc thư viện JSON khác:
+For JSON text, applications can use `StringSerializer`/`StringDeserializer` and serialize objects with Jackson or another JSON library:
 
 ~~~java
 import java.util.Properties;
@@ -424,11 +424,11 @@ consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
     StringDeserializer.class.getName());
 ~~~
 
-Sau khi nhận String, consumer dùng ObjectMapper để parse JSON và validate theo contract. Cần xử lý rõ lỗi JSON malformed, field không hợp lệ, unknown field và version không được hỗ trợ.
+After receiving the String, the consumer uses `ObjectMapper` to parse JSON and validate against the contract. Explicitly handle malformed JSON, invalid fields, unknown fields, and unsupported versions.
 
-### 10.2. Avro với Schema Registry
+### 10.2. Avro with Schema Registry
 
-Ví dụ cấu hình producer:
+Producer configuration example:
 
 ~~~java
 import java.util.Properties;
@@ -451,7 +451,7 @@ props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
 props.put("schema.registry.url", "http://localhost:8081");
 ~~~
 
-Ví dụ tạo GenericRecord và gửi bằng producer đã cấu hình serializer:
+Example creating a `GenericRecord` and sending it with the configured producer:
 
 ~~~java
 Schema schema = new Schema.Parser().parse(
@@ -469,9 +469,9 @@ try (KafkaProducer<String, GenericRecord> producer = new KafkaProducer<>(props))
 }
 ~~~
 
-Trong ví dụ, schema được khai báo trong code để minh họa. Dự án thực tế nên lưu schema thành file/resource có version và đưa bước kiểm tra compatibility vào CI. Producer gửi GenericRecord; serializer đăng ký hoặc tra schema theo subject, thêm schema ID vào wire format rồi mã hóa Avro payload.
+In this example, the schema is declared inline for illustration. Real projects should store schemas as versioned files/resources and include compatibility checks in CI. The producer sends a `GenericRecord`; the serializer registers or fetches the schema under the subject, prepends the schema ID to the wire format, and encodes the Avro payload.
 
-Ví dụ consumer:
+Consumer example:
 
 ~~~java
 import java.util.Properties;
@@ -492,13 +492,13 @@ props.put("schema.registry.url", "http://localhost:8081");
 props.put("specific.avro.reader", true);
 ~~~
 
-specific.avro.reader=true yêu cầu deserializer trả về generated SpecificRecord khi ứng dụng có generated Avro class tương ứng. Nếu dùng GenericRecord, bỏ cấu hình này và xử lý record theo schema động.
+`specific.avro.reader=true` instructs the deserializer to return a generated `SpecificRecord` when the application has the corresponding generated Avro class. If using `GenericRecord`, omit this setting and handle records by dynamic schema.
 
-Các class serializer/deserializer trên thuộc Confluent serializer library. Dependency version phải tương thích với Kafka client, Schema Registry và Spring Kafka của dự án.
+The serializer/deserializer classes above belong to the Confluent serializer library. Dependency versions must be compatible with the project's Kafka client, Schema Registry, and Spring Kafka versions.
 
-## 11. Spring Kafka và cấu hình nhiều ngôn ngữ
+## 11. Spring Kafka and Multi-Language Configuration
 
-Ví dụ application.yml cho Avro:
+Example `application.yml` for Avro:
 
 ~~~yaml
 spring:
@@ -518,173 +518,173 @@ spring:
         specific.avro.reader: true
 ~~~
 
-Với các ngôn ngữ khác, mỗi client dùng serializer/deserializer tương ứng của hệ sinh thái đó nhưng phải thống nhất:
+For other languages, each client uses the corresponding serializer/deserializer from its ecosystem, but all must agree on:
 
-- Cùng Kafka topic và key strategy.
-- Cùng schema format và wire format.
-- Cùng Schema Registry endpoint/context và subject naming strategy.
-- Cùng authentication/TLS policy.
-- Cùng schema compatibility policy.
-- Cùng ý nghĩa timestamp, decimal, enum, null và missing field.
+- The same Kafka topic and key strategy.
+- The same schema format and wire format.
+- The same Schema Registry endpoint/context and subject naming strategy.
+- The same authentication/TLS policy.
+- The same schema compatibility policy.
+- The same semantics for timestamps, decimals, enums, nulls, and missing fields.
 
-Ví dụ Java producer ghi Avro theo subject orders-value. Python consumer cần dùng thư viện tương thích wire format và Schema Registry để đọc schema ID rồi giải mã Avro. Nếu Python chỉ gọi JSON parser trên byte Avro, nó sẽ không thể đọc payload.
+For example, a Java producer writes Avro under subject `orders-value`. A Python consumer must use a library compatible with the wire format and Schema Registry to read the schema ID and decode Avro. If Python merely runs a JSON parser on Avro bytes, it cannot read the payload.
 
-Tương tự, một Go producer dùng Protobuf không thể gửi arbitrary Protobuf bytes rồi kỳ vọng Java Avro deserializer đọc được. Các bên phải chọn cùng format và contract.
+Similarly, a Go producer using Protobuf cannot send arbitrary Protobuf bytes and expect a Java Avro deserializer to read them. All parties must choose the same format and contract.
 
-## 12. Subject naming, schema registration và cấu hình kiểm soát
+## 12. Subject Naming, Schema Registration, and Control Settings
 
-Schema Registry thường cho phép serializer tự đăng ký schema mới khi gửi. Cách này tiện trong môi trường phát triển, nhưng production nên cân nhắc pipeline quản lý schema rõ ràng.
+Schema Registry often allows serializers to auto-register new schemas when sending. This is convenient in development, but production should consider an explicit schema management pipeline.
 
-Một số cấu hình thường gặp của Confluent serializers:
+Common settings for Confluent serializers:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| schema.registry.url | Endpoint của Schema Registry |
-| auto.register.schemas | Cho phép serializer tự đăng ký schema mới |
-| use.latest.version | Dùng schema version mới nhất theo subject trong các luồng được hỗ trợ |
-| value.subject.name.strategy | Cách tạo subject cho value |
-| key.subject.name.strategy | Cách tạo subject cho key |
-| specific.avro.reader | Trả về generated Avro class thay vì GenericRecord |
+| schema.registry.url | Schema Registry endpoint |
+| auto.register.schemas | Allows serializer to auto-register new schemas |
+| use.latest.version | Uses the latest schema version of the subject in supported flows |
+| value.subject.name.strategy | How the subject for values is constructed |
+| key.subject.name.strategy | How the subject for keys is constructed |
+| specific.avro.reader | Returns generated Avro classes instead of GenericRecord |
 
-Nếu đặt auto.register.schemas=false, schema cần được đăng ký trước hoặc được chọn theo cách cấu hình của serializer. Điều này giúp kiểm soát release schema nhưng đòi hỏi CI/CD có bước publish/validate schema.
+If `auto.register.schemas=false`, schemas must be pre-registered or selected per the serializer's configuration. This helps control schema releases but requires CI/CD to include a schema publish/validate step.
 
-Không dùng use.latest.version một cách mù quáng. Producer object cần khớp schema được chọn; schema mới nhất của subject có thể không phải schema mong muốn cho producer version hiện tại.
+Do not use `use.latest.version` blindly. The producer object must match the selected schema; the latest schema in the subject may not be the intended schema for the current producer version.
 
-## 13. Kiểm thử compatibility và contract
+## 13. Testing Compatibility and Contracts
 
-Không chỉ kiểm tra code compile. Cần kiểm tra byte thực tế do một ngôn ngữ phát ra có thể được client ngôn ngữ khác giải mã.
+Do not test only whether code compiles. Verify that actual bytes emitted by one language can be decoded by clients in other languages.
 
-Một quy trình kiểm thử nên có:
+A testing workflow should include:
 
-1. Lưu schema version trong source control.
-2. Validate schema syntax và compatibility trong CI.
-3. Sinh code cho các ngôn ngữ cần dùng.
-4. Tạo golden test fixture được serialize bằng producer chuẩn.
-5. Dùng Java, Python, Go hoặc client khác đọc fixture và so sánh giá trị.
-6. Kiểm thử ngược: serialize từ client khác rồi consumer chuẩn đọc.
-7. Kiểm thử field optional, null, missing, enum unknown, timestamp và decimal.
-8. Kiểm thử producer cũ với consumer mới và producer mới với consumer cũ theo compatibility mode đã chọn.
-9. Kiểm thử dữ liệu cũ trong thời gian retention/replay window.
-10. Chặn release nếu schema incompatible hoặc fixture bị thay đổi ngoài ý muốn.
+1. Store versioned schemas in source control.
+2. Validate schema syntax and compatibility in CI.
+3. Generate code for the required languages.
+4. Create golden test fixtures serialized by a reference producer.
+5. Have Java, Python, Go, or other clients read the fixtures and compare values.
+6. Test the reverse direction: serialize from other clients and read with the reference consumer.
+7. Test optional fields, nulls, missing fields, unknown enums, timestamps, and decimals.
+8. Test old producers with new consumers and new producers with old consumers per the chosen compatibility mode.
+9. Test old data spanning the retention/replay window.
+10. Block releases if schemas are incompatible or fixtures change unexpectedly.
 
-### 13.1. Golden fixture
+### 13.1. Golden Fixtures
 
-Golden fixture là một mẫu byte/message có schema ID hoặc schema đi kèm, được tạo và lưu có chủ đích để các ngôn ngữ cùng kiểm tra. Khi thay serializer version, fixture giúp phát hiện wire format thay đổi.
+A golden fixture is a deliberately created and saved sample byte message with its schema ID or accompanying schema for cross-language verification. When serializer versions change, fixtures help catch wire format changes.
 
-Không nên chỉ so sánh JSON string theo thứ tự field vì JSON object không yêu cầu thứ tự key. Hãy parse và so sánh cấu trúc/giá trị theo contract. Với binary Avro/Protobuf, kiểm tra semantic result sau deserialize thay vì kỳ vọng byte giống nhau khi encoder có thể biểu diễn hợp lệ theo cách khác.
+Do not compare JSON strings strictly by field order because JSON objects do not require key ordering. Parse and compare structure/values per the contract. For binary Avro/Protobuf, verify the semantic result after deserialization rather than expecting identical bytes when encoders may validly represent values differently.
 
-### 13.2. Kiểm thử contract nghiệp vụ
+### 13.2. Business Contract Testing
 
-Ngoài schema validation, hãy kiểm tra:
+Beyond schema validation, verify:
 
-- eventId có duy nhất và ổn định khi retry không?
-- key có đúng aggregate để bảo đảm ordering không?
-- timestamp có UTC và đúng đơn vị không?
-- amount có chính xác decimal và currency không?
-- Enum mới có làm consumer cũ lỗi không?
-- Field missing và null có được xử lý như contract quy định không?
-- Consumer có bỏ qua field chưa biết hay từ chối message?
-- Error có được đưa vào retry/DLQ theo chính sách không?
+- Is `eventId` unique and stable across retries?
+- Is the key the right aggregate to ensure ordering?
+- Are timestamps UTC and in the right unit?
+- Do amounts have accurate decimals and currencies?
+- Do new enum values break old consumers?
+- Are missing and null fields handled as specified by the contract?
+- Do consumers ignore unknown fields or reject messages?
+- Are errors routed to retry/DLQ according to policy?
 
-## 14. Xử lý lỗi serialize và deserialize
+## 14. Handling Serialization and Deserialization Errors
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| SerializationException | Object không khớp schema hoặc serializer không hỗ trợ kiểu | Kiểm tra schema, object và logical type |
-| Schema Registry unavailable | Registry không truy cập được hoặc TLS/auth lỗi | Kiểm tra endpoint, network, credential và cache |
-| Schema not found | Schema ID không tồn tại trong Registry/context đang dùng | Kiểm tra cluster/context và dữ liệu được publish |
-| Incompatible schema | Schema mới không đạt compatibility policy | Sửa schema hoặc thiết kế migration |
-| Unknown enum value | Producer gửi enum mới consumer chưa biết | Thiết kế fallback/unknown handling và rollout |
-| Malformed JSON | Payload không phải JSON hợp lệ | Validate producer, quarantine/DLQ theo chính sách |
-| Protobuf tag bị tái sử dụng | Thay đổi schema phá wire contract | Reserve tag/name, phát hành field mới |
-| Decimal/timestamp sai giá trị | Khác scale, precision hoặc time unit giữa ngôn ngữ | Chuẩn hóa contract và thêm cross-language fixture |
+| SerializationException | Object does not match schema or serializer does not support type | Check schema, object, and logical types |
+| Schema Registry unavailable | Registry unreachable or TLS/auth failure | Check URL, network, credentials, and cache |
+| Schema not found | Schema ID does not exist in active Registry/context | Check cluster/context and published data |
+| Incompatible schema | New schema violates subject compatibility policy | Fix schema or design migration |
+| Unknown enum value | Producer sends a new enum unknown to consumer | Design fallback/unknown handling and rollout |
+| Malformed JSON | Payload is not valid JSON | Validate producer, quarantine/DLQ per policy |
+| Reused Protobuf tag | Schema change broke wire contract | Reserve tag/name, publish a new field |
+| Wrong decimal/timestamp value | Scale, precision, or time unit mismatch across languages | Standardize contract and add cross-language fixtures |
 
-Deserializer exception có thể xảy ra trước khi listener nhận được object. Với Spring Kafka, cấu hình ErrorHandlingDeserializer và container error handler phù hợp giúp chuyển lỗi deserialize vào luồng xử lý lỗi có kiểm soát. Không bỏ qua message lỗi một cách im lặng vì có thể làm sai tiến độ consumer.
+Deserializer exceptions can occur before the listener receives the object. With Spring Kafka, configuring `ErrorHandlingDeserializer` and a suitable container error handler routes deserialization failures into a controlled error-handling flow. Do not silently drop failing messages, as this can corrupt consumer progress.
 
-## 15. Bảo mật và vận hành Schema Registry
+## 15. Security and Operations for Schema Registry
 
-Schema Registry là dịch vụ riêng với Kafka broker. Producer/consumer có thể cần credential và TLS riêng để truy cập Registry, kể cả khi Kafka cluster đã xác thực thành công.
+Schema Registry is a separate service from Kafka brokers. Producers/consumers may need separate credentials and TLS to access the Registry, even when already authenticated with the Kafka cluster.
 
-Các điểm cần quản lý:
+Aspects to manage:
 
-- Endpoint Registry theo môi trường.
-- TLS certificate và hostname verification.
-- Basic auth, bearer token hoặc cơ chế xác thực mà nền tảng hỗ trợ.
-- Quyền đăng ký schema và quyền đọc schema.
-- Compatibility mode ở global hoặc subject level.
-- Backup/restore và quy trình khôi phục schema metadata.
-- Cache và timeout của serializer/deserializer.
-- Theo dõi lỗi đăng ký, lookup latency và Registry availability.
+- Registry endpoints per environment.
+- TLS certificates and hostname verification.
+- Basic auth, bearer tokens, or platform-supported authentication mechanisms.
+- Permissions to register schemas vs. read schemas.
+- Compatibility modes at global or subject level.
+- Backup/restore and schema metadata recovery procedures.
+- Serializer/deserializer caching and timeouts.
+- Monitoring registration errors, lookup latency, and Registry availability.
 
-Không nhúng password hoặc token vào source control. Dùng secret manager hoặc cơ chế cấp credential của nền tảng triển khai.
+Never embed passwords or tokens in source control. Use a secret manager or the deployment platform's credential provisioning mechanism.
 
-## 16. Quy trình phát hành data contract
+## 16. Data Contract Release Workflow
 
-Một quy trình release có thể gồm:
+A release workflow can include:
 
-1. Xác định owner của event và consumer phụ thuộc.
-2. Sửa schema cùng mô tả semantics, nullability và ví dụ payload.
-3. Chạy syntax validation và compatibility check.
-4. Chạy cross-language contract tests.
-5. Đăng ký schema version vào đúng subject.
-6. Triển khai consumer tương thích trước nếu thay đổi yêu cầu consumer mới đọc dữ liệu cũ.
-7. Triển khai producer bắt đầu phát schema mới.
-8. Theo dõi deserialization errors, consumer lag và DLQ.
-9. Giữ khả năng đọc schema cũ trong toàn bộ retention/replay window.
-10. Chỉ loại bỏ field/schema cũ sau khi mọi producer/consumer đã chuyển đổi và replay requirement được xác nhận.
+1. Identify event owners and dependent consumers.
+2. Update the schema along with semantics descriptions, nullability, and payload examples.
+3. Run syntax validation and compatibility checks.
+4. Run cross-language contract tests.
+5. Register the schema version under the proper subject.
+6. Deploy compatible consumers first if the change requires new consumers to read old data.
+7. Deploy producers to start emitting the new schema.
+8. Monitor deserialization errors, consumer lag, and DLQ.
+9. Retain ability to read old schemas throughout the entire retention/replay window.
+10. Remove old fields/schemas only after all producers/consumers have migrated and replay requirements are verified.
 
-Schema Registry giúp kiểm soát cấu trúc và compatibility; nó không thay thế ownership, tài liệu semantics, testing hoặc rollout coordination.
+Schema Registry helps control structure and compatibility; it does not replace ownership, semantics documentation, testing, or rollout coordination.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài tập 1: JSON giữa Java và Python
+### Exercise 1: JSON Between Java and Python
 
-1. Tạo contract OrderCreated với eventId, orderId, occurredAt, amount và source.
-2. Viết Java producer dùng JSON serializer.
-3. Viết Python consumer parse cùng payload.
-4. Kiểm tra timezone, decimal, missing và null.
-5. Thêm field optional và xác nhận consumer cũ xử lý được.
+1. Create an `OrderCreated` contract with `eventId`, `orderId`, `occurredAt`, `amount`, and `source`.
+2. Write a Java producer using a JSON serializer.
+3. Write a Python consumer parsing the same payload.
+4. Check timezone, decimal, missing, and null handling.
+5. Add an optional field and verify old consumers handle it.
 
-### Bài tập 2: Avro và Schema Registry
+### Exercise 2: Avro and Schema Registry
 
-1. Đăng ký schema v1 cho OrderCreated.
-2. Gửi record bằng KafkaAvroSerializer.
-3. Đọc record bằng KafkaAvroDeserializer.
-4. Thêm source nullable có default null để tạo v2.
-5. Chạy compatibility check.
-6. Đọc record v1 bằng reader schema v2.
+1. Register schema v1 for `OrderCreated`.
+2. Send records using `KafkaAvroSerializer`.
+3. Read records using `KafkaAvroDeserializer`.
+4. Add nullable `source` with default `null` to create v2.
+5. Run a compatibility check.
+6. Read v1 records using reader schema v2.
 
-### Bài tập 3: Protobuf field evolution
+### Exercise 3: Protobuf Field Evolution
 
-1. Tạo message OrderCreated với các field number cố định.
-2. Gửi record từ Java producer.
-3. Đọc bằng client Go hoặc Python có generated code.
-4. Thêm field mới với tag chưa dùng.
-5. Xóa field cũ và reserve tag/name.
-6. Kiểm tra consumer cũ và mới.
+1. Create an `OrderCreated` message with fixed field numbers.
+2. Send records from a Java producer.
+3. Read with a Go or Python client using generated code.
+4. Add a new field with an unused tag.
+5. Remove an old field and reserve its tag/name.
+6. Verify old and new consumers.
 
-### Bài tập 4: Compatibility mode
+### Exercise 4: Compatibility Modes
 
-1. Tạo schema v1 và đăng ký vào subject.
-2. Thử thêm field bắt buộc không có default.
-3. Kiểm tra BACKWARD.
-4. Thử thêm field optional có default.
-5. So sánh BACKWARD, FORWARD và FULL.
-6. Ghi lại thứ tự deploy producer/consumer phù hợp.
+1. Create schema v1 and register it under a subject.
+2. Try adding a required field without a default.
+3. Test `BACKWARD`.
+4. Try adding an optional field with a default.
+5. Compare `BACKWARD`, `FORWARD`, and `FULL`.
+6. Document the appropriate producer/consumer deployment order.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao Kafka broker không hiểu object Java hoặc Python?
-2. Serializer khác schema và data contract như thế nào?
-3. Wire format của Avro/Confluent giúp consumer tìm writer schema ra sao?
-4. Schema ID có phải schema version hoặc event ID không?
-5. BACKWARD khác FORWARD compatibility như thế nào?
-6. Vì sao thêm field có default thường dễ tương thích hơn thêm field bắt buộc?
-7. Vì sao Protobuf không được tái sử dụng field number đã xóa?
-8. JSON missing, null và empty string có thể mang ý nghĩa khác nhau ra sao?
-9. Vì sao Java và Python phải thống nhất decimal và timestamp representation?
-10. Golden fixture giúp phát hiện lỗi cross-language nào?
-11. Schema Registry unavailable có thể ảnh hưởng serializer/deserializer ra sao?
-12. Vì sao cần giữ schema cũ trong thời gian retention/replay window?
+1. Why don't Kafka brokers understand Java or Python objects?
+2. How does a serializer differ from a schema and a data contract?
+3. How does the Avro/Confluent wire format help consumers locate the writer schema?
+4. Is a schema ID the same as a schema version or an event ID?
+5. How does `BACKWARD` differ from `FORWARD` compatibility?
+6. Why is adding a field with a default usually more compatible than adding a required field?
+7. Why must Protobuf never reuse deleted field numbers?
+8. How can JSON missing, null, and empty string carry different meanings?
+9. Why must Java and Python agree on decimal and timestamp representations?
+10. Which cross-language bugs do golden fixtures help detect?
+11. How can an unavailable Schema Registry affect serializers/deserializers?
+12. Why must old schemas be kept throughout the retention/replay window?
 
-Khi serializer, deserializer, schema và data contract được thống nhất, các dịch vụ Java, Python, Go hoặc .NET có thể trao đổi cùng một event một cách ổn định. Compatibility check và contract test giúp phát hiện thay đổi phá vỡ wire format hoặc semantics trước khi đưa producer/consumer mới vào vận hành.
+When serializers, deserializers, schemas, and data contracts are aligned, Java, Python, Go, or .NET services can exchange the same events reliably. Compatibility checks and contract tests help detect changes that break wire formats or semantics before new producers/consumers are deployed to production.

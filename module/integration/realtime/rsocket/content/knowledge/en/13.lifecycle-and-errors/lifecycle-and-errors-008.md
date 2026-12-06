@@ -1,95 +1,95 @@
-# Dọn dẹp tài nguyên khi hoàn thành, lỗi hoặc hủy
+# Cleaning Up Resources on Completion, Error, or Cancellation
 
-## Bối cảnh: mỗi stream có thể giữ tài nguyên lâu hơn một request thông thường
+## Context: Each Stream Can Hold Resources Longer Than a Regular Request
 
-RSocket hỗ trợ các tương tác bất đồng bộ qua TCP hoặc WebSocket, trong đó request-stream và request-channel có thể tồn tại trong thời gian dài. Một stream theo dõi telemetry có thể giữ một subscription tới message broker; một route truy vấn dữ liệu có thể giữ cursor hoặc connection tới database; một phiên điều khiển thiết bị có thể giữ listener, timer hoặc trạng thái phiên.
+RSocket supports asynchronous interactions over TCP or WebSocket, where request-stream and request-channel can remain open for long periods. A stream watching telemetry may hold a subscription to a message broker; a data-query route may hold a database cursor or connection; a device-control session may hold listeners, timers, or session state.
 
-Khi tương tác kết thúc, các tài nguyên này cần được giải phóng đúng lúc. Việc dọn dẹp phải diễn ra trong cả ba trường hợp:
+When the interaction ends, these resources must be released promptly. Cleanup must happen in all three cases:
 
-- **Hoàn thành bình thường:** publisher phát hết dữ liệu và gửi tín hiệu complete.
-- **Kết thúc do lỗi:** publisher phát error và kết thúc.
-- **Bị hủy:** subscriber không còn cần dữ liệu và gửi tín hiệu cancel ngược lên upstream.
+- **Normal completion:** the publisher finishes emitting data and sends a complete signal.
+- **Error termination:** the publisher emits an error and terminates.
+- **Cancellation:** the subscriber no longer needs data and sends a cancel signal upstream.
 
-Nếu chỉ dọn dẹp khi complete, ứng dụng có thể rò rỉ tài nguyên khi stream lỗi hoặc client rời màn hình. Nếu chỉ dọn dẹp khi error, các stream bị hủy vẫn có thể giữ subscription và kết nối. Trong ứng dụng RSocket, cancellation là tình huống bình thường của vòng đời realtime, vì vậy cần được xem là một nhánh kết thúc chính thức.
+If you only clean up on complete, the application can leak resources when a stream errors or a client leaves the screen. If you only clean up on error, cancelled streams can still retain subscriptions and connections. In RSocket applications, cancellation is a normal part of the realtime lifecycle, so it must be treated as a first-class termination branch.
 
-Bài học này tập trung vào cách xác định quyền sở hữu tài nguyên, hiểu tín hiệu vòng đời Reactive Streams, dùng các toán tử Reactor để giải phóng tài nguyên đồng bộ và bất đồng bộ, và kiểm thử để bảo đảm cleanup xảy ra trong mọi nhánh.
+This lesson focuses on identifying resource ownership, understanding Reactive Streams lifecycle signals, using Reactor operators to release resources synchronously and asynchronously, and testing to ensure cleanup occurs in every branch.
 
-## 1. Phân biệt vòng đời connection, stream và publisher
+## 1. Distinguishing Connection, Stream, and Publisher Lifecycles
 
-Một kết nối RSocket có thể mang nhiều interaction đồng thời. Mỗi interaction lại có publisher và tài nguyên riêng. Cần xác định tài nguyên thuộc phạm vi nào trước khi quyết định nơi đóng nó.
+One RSocket connection can carry multiple concurrent interactions. Each interaction has its own publishers and resources. Identify which scope a resource belongs to before deciding where to close it.
 
-| Phạm vi | Ví dụ tài nguyên | Thời điểm giải phóng |
+| Scope | Resource examples | Release timing |
 |---|---|---|
-| Ứng dụng/process | Connection pool, scheduler, client dùng chung, thread pool | Khi ứng dụng shutdown |
-| RSocket connection/session | Trạng thái xác thực phiên, bộ theo dõi connection, tài nguyên riêng của peer | Khi connection/session đóng hoặc hết hạn |
-| Stream/interaction | DB cursor, subscription broker, listener, timer, file stream | Khi stream complete, error hoặc cancel |
-| Một lần xử lý payload | Buffer tạm, đối tượng giải mã, tài nguyên ngắn hạn | Khi xử lý payload kết thúc |
+| Application/process | Connection pool, scheduler, shared client, thread pool | When the application shuts down |
+| RSocket connection/session | Session auth state, connection tracker, peer-specific resources | When connection/session closes or expires |
+| Stream/interaction | DB cursor, broker subscription, listener, timer, file stream | When stream completes, errors, or cancels |
+| Single payload processing | Temporary buffer, decoder object, short-lived resources | When payload processing finishes |
 
-Ví dụ, một server có thể dùng chung ConnectionFactory hoặc database connection pool cho hàng nghìn stream. Pool thuộc phạm vi ứng dụng; mỗi stream chỉ mượn một connection từ pool và trả connection về pool khi xong. Nếu mỗi stream gọi thao tác đóng toàn bộ pool, những stream khác sẽ bị ảnh hưởng.
+For example, a server may share a ConnectionFactory or database connection pool across thousands of streams. The pool is application-scoped; each stream only borrows a connection from the pool and returns it when done. If each stream closed the entire pool, other streams would break.
 
-Ngược lại, một subscription tới topic chỉ phục vụ một client nên thường thuộc phạm vi stream. Khi client hủy stream, server cần hủy subscription đó. Nếu không, broker vẫn tiếp tục gửi sự kiện dù không còn consumer nhận dữ liệu.
+Conversely, a topic subscription serving only one client usually belongs to stream scope. When the client cancels the stream, the server must cancel that subscription. Otherwise, the broker keeps pushing events even with no consumer receiving data.
 
-### Quy tắc quyền sở hữu
+### Ownership Rules
 
-Mỗi tài nguyên nên có một chủ sở hữu rõ ràng:
+Every resource should have a clear owner:
 
-- Thành phần tạo hoặc mượn tài nguyên chịu trách nhiệm kết thúc vòng đời của nó.
-- Tài nguyên dùng chung chỉ được đóng bởi thành phần quản lý vòng đời dùng chung.
-- Tài nguyên riêng của stream được giải phóng khi stream kết thúc.
-- Việc cleanup phải an toàn khi được kích hoạt ở nhánh complete, error hoặc cancel.
-- Không giải phóng một tài nguyên dùng chung chỉ vì một subscriber riêng lẻ rời đi.
+- The component that creates or borrows a resource is responsible for ending its lifecycle.
+- Shared resources are closed only by the shared lifecycle manager.
+- Stream-specific resources are released when the stream ends.
+- Cleanup must be safe when triggered on complete, error, or cancel.
+- Never release a shared resource just because one individual subscriber leaves.
 
-Cần phân biệt **đóng tài nguyên** với **trả tài nguyên về pool**. Ví dụ, Connection.close() trong R2DBC thường trả connection về pool nếu connection được lấy từ pool; nó không nhất thiết đóng socket vật lý của pool.
+Distinguish **closing a resource** from **returning a resource to a pool**. For instance, Connection.close() in R2DBC typically returns the connection to the pool if obtained from a pool; it does not necessarily close the underlying physical socket of the pool.
 
-## 2. Ba tín hiệu kết thúc trong Reactive Streams
+## 2. Three Termination Signals in Reactive Streams
 
-Reactive Streams truyền dữ liệu từ Publisher tới Subscriber bằng các tín hiệu:
+Reactive Streams passes data from Publisher to Subscriber using these signals:
 
-- onNext(value): publisher phát một phần tử.
-- onComplete(): publisher kết thúc bình thường.
-- onError(error): publisher kết thúc do lỗi.
+- onNext(value): publisher emits an item.
+- onComplete(): publisher finishes normally.
+- onError(error): publisher terminates due to an error.
 
-Subscriber cũng có thể gọi Subscription.cancel() để báo rằng nó không còn muốn nhận dữ liệu. Cancel đi theo chiều ngược lại, từ downstream lên upstream; nó không phải một tín hiệu terminal được phát xuống như onComplete hoặc onError.
+A Subscriber can also call Subscription.cancel() to indicate it no longer wants data. Cancel travels in the opposite direction, from downstream to upstream; it is not a terminal signal pushed downstream like onComplete or onError.
 
 ~~~mermaid
 flowchart TD
-    A["Publisher đang hoạt động"] --> B{"Điều gì kết thúc stream?"}
-    B -->|Hết dữ liệu| C["onComplete"]
-    B -->|Có lỗi| D["onError"]
-    B -->|Subscriber không cần nữa| E["cancel"]
-    C --> F["Giải phóng tài nguyên"]
+    A["Active Publisher"] --> B{"What ends the stream?"}
+    B -->|No more data| C["onComplete"]
+    B -->|Error occurred| D["onError"]
+    B -->|Subscriber no longer needs it| E["cancel"]
+    C --> F["Release resources"]
     D --> F
     E --> F
 ~~~
 
-Ba nhánh đều cần dẫn tới cleanup. Khác biệt là nguyên nhân kết thúc và tín hiệu mà downstream quan sát được.
+All three branches must lead to cleanup. The difference is the cause of termination and the signal observed downstream.
 
-### Complete: dữ liệu đã phát xong
+### Complete: Data Has Finished Emitting
 
-Ví dụ server phát danh sách kết quả hữu hạn. Khi phần tử cuối cùng được phát và publisher hoàn tất, tài nguyên stream cần được giải phóng.
+For example, the server emits a finite list of results. Once the last item is emitted and the publisher completes, stream resources must be released.
 
-### Error: xử lý không thể tiếp tục
+### Error: Processing Cannot Continue
 
-Lỗi có thể xảy ra khi đọc database, giải mã payload, gọi dịch vụ phụ thuộc hoặc truy cập broker. Khi publisher phát error, cleanup cần chạy trước khi tài nguyên bị bỏ lại.
+Errors can happen when reading a database, decoding a payload, calling a dependent service, or accessing a broker. When the publisher emits an error, cleanup must run before resources are abandoned.
 
-### Cancel: consumer chủ động dừng
+### Cancel: Consumer Proactively Stops
 
-Ví dụ client đóng dashboard hoặc người dùng chuyển sang thiết bị khác. Client dispose subscription hoặc toán tử downstream hủy upstream. Server nhận cancellation và cần dừng nguồn phát nếu nguồn hỗ trợ.
+For example, the client closes a dashboard or the user switches to another device. The client disposes the subscription or a downstream operator cancels upstream. The server receives cancellation and must stop the source if the source supports it.
 
-Cancel không phải rollback. Nếu một tác vụ đã ghi dữ liệu hoặc gửi lệnh ra thiết bị, hủy stream không tự hoàn tác tác dụng phụ đã xảy ra. Nếu nghiệp vụ cần bù trừ, phải có quy trình riêng.
+Cancel is not rollback. If a task has already written data or sent a device command, cancelling the stream does not automatically undo side effects that already occurred. If business logic needs compensation, a separate workflow is required.
 
-## 3. doFinally, doOnCancel và các hook quan sát vòng đời
+## 3. doFinally, doOnCancel, and Lifecycle Observation Hooks
 
-Reactor cung cấp các hook để quan sát tín hiệu kết thúc. Chúng hữu ích cho metrics, log và theo dõi tài nguyên.
+Reactor provides hooks to observe termination signals. They are useful for metrics, logging, and resource tracking.
 
-| Toán tử | Được gọi khi | Mục đích thường dùng |
+| Operator | Invoked when | Common purpose |
 |---|---|---|
-| doOnComplete | Complete | Ghi nhận stream kết thúc bình thường |
-| doOnError | Error | Ghi log và metrics lỗi |
-| doOnCancel | Cancel | Ghi nhận client hủy hoặc upstream bị hủy |
-| doFinally | Complete, error hoặc cancel | Quan sát mọi nhánh kết thúc |
+| doOnComplete | Complete | Record normal stream completion |
+| doOnError | Error | Log and record error metrics |
+| doOnCancel | Cancel | Record client cancellation or upstream cancellation |
+| doFinally | Complete, error, or cancel | Observe all termination branches |
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Reading> readings =
@@ -104,31 +104,31 @@ Flux<Reading> readings =
             metrics.streamTerminated(sensorId, signal));
 ~~~
 
-doFinally nhận SignalType, thường là ON_COMPLETE, ON_ERROR hoặc CANCEL. Nó phù hợp để ghi nhận một lần kết thúc chung mà không phải lặp logic ở từng nhánh.
+doFinally receives SignalType, typically ON_COMPLETE, ON_ERROR, or CANCEL. It is suited for recording a single shared termination event without duplicating logic across branches.
 
-### doFinally không phải cơ chế cleanup bất đồng bộ
+### doFinally Is Not an Asynchronous Cleanup Mechanism
 
-Callback của doFinally là một hàm đồng bộ trả về void. Nó không nhận một Mono cleanup để Reactor chờ hoàn tất. Vì vậy, không nên dùng doFinally để khởi chạy một thao tác đóng tài nguyên bất đồng bộ rồi giả định thao tác đó đã xong trước khi stream kết thúc.
+The callback of doFinally is a synchronous function returning void. It does not accept a cleanup Mono for Reactor to await completion. Therefore, do not use doFinally to launch an asynchronous resource-closing operation and assume it finished before the stream ends.
 
-Ví dụ sau chỉ minh họa quan sát; closeAsync() bị gọi mà publisher cleanup không được nối vào vòng đời:
+The following example illustrates observation only; closeAsync() is invoked without wiring the cleanup publisher into the lifecycle:
 
 ~~~java
 source.doFinally(signal -> resource.closeAsync());
 ~~~
 
-Nếu việc đóng tài nguyên trả về Mono hoặc Publisher, hãy dùng usingWhen để Reactor quản lý thứ tự cleanup.
+If closing a resource returns a Mono or Publisher, use usingWhen so Reactor manages the cleanup ordering.
 
-### Hook quan sát không thay thế quyền sở hữu tài nguyên
+### Observation Hooks Do Not Replace Resource Ownership
 
-doOnCancel chỉ được gọi khi có cancel. Nếu stream hoàn thành hoặc lỗi, callback này không chạy. doOnComplete và doOnError cũng không bao phủ cancel. Nếu dùng ba hook riêng để giải phóng tài nguyên, rất dễ bỏ sót nhánh hoặc thực hiện cleanup nhiều lần.
+doOnCancel is only called on cancel. If the stream completes or errors, this callback does not run. doOnComplete and doOnError likewise do not cover cancel. Using three separate hooks to release resources easily misses a branch or runs cleanup multiple times.
 
-Dùng doFinally cho metrics và quan sát. Dùng using hoặc usingWhen cho tài nguyên mà publisher sở hữu.
+Use doFinally for metrics and observation. Use using or usingWhen for resources owned by the publisher.
 
-## 4. using: quản lý tài nguyên có cleanup đồng bộ
+## 4. using: Managing Resources with Synchronous Cleanup
 
-Flux.using và Mono.using phù hợp với tài nguyên có thao tác giải phóng đồng bộ, ví dụ một InputStream, reader hoặc đối tượng có phương thức close() không trả publisher.
+Flux.using and Mono.using fit resources with synchronous release operations, such as an InputStream, reader, or an object with a close() method that does not return a publisher.
 
-Reactor tạo tài nguyên khi có subscription, dùng tài nguyên để tạo publisher nguồn, rồi gọi cleanup khi nguồn complete, error hoặc bị cancel.
+Reactor creates the resource upon subscription, uses it to create the source publisher, and calls cleanup when the source completes, errors, or is cancelled.
 
 ~~~java
 Flux<String> lines = Flux.using(
@@ -138,18 +138,18 @@ Flux<String> lines = Flux.using(
 );
 ~~~
 
-Ví dụ trên mở một Java Stream đọc file, chuyển nó thành Flux<String> và đóng stream khi subscription kết thúc. Mỗi subscriber có resource riêng do supplier được gọi trong vòng đời subscription.
+The example above opens a Java Stream reading a file, converts it to Flux<String>, and closes the stream when the subscription ends. Each subscriber gets its own resource because the supplier runs within the subscription lifecycle.
 
-Điểm quan trọng:
+Key points:
 
-- Không mở file ngay lúc lắp ráp pipeline nếu resource chỉ cần tồn tại khi có subscriber.
-- Resource supplier được gọi theo từng subscription.
-- Cleanup được thực hiện khi publisher kết thúc hoặc bị hủy.
-- Không dùng using cho thao tác đóng bất đồng bộ cần Reactor chờ.
+- Do not open the file at pipeline assembly time if the resource only needs to exist when subscribed.
+- The resource supplier is called per subscription.
+- Cleanup executes when the publisher terminates or is cancelled.
+- Do not use using for asynchronous close operations that Reactor needs to await.
 
-### Ví dụ với listener đồng bộ
+### Example with a Synchronous Listener
 
-Một API callback có thể đăng ký listener và cần gỡ listener khi subscriber rời đi. Có thể bọc tài nguyên đăng ký trong using:
+A callback API may register a listener and require removing it when the subscriber leaves. You can wrap the registration resource in using:
 
 ~~~java
 Flux<DeviceEvent> events = Flux.using(
@@ -159,21 +159,21 @@ Flux<DeviceEvent> events = Flux.using(
 );
 ~~~
 
-Đây là phác thảo API: registerListener() tạo handle đăng ký; listener.events() trả publisher các sự kiện; removeListener() gỡ đăng ký. Nếu thao tác gỡ listener trả về publisher hoặc cần chờ I/O, hãy chuyển sang usingWhen.
+This is an API sketch: registerListener() creates a registration handle; listener.events() returns the event publisher; removeListener() unregisters it. If removing the listener returns a publisher or needs to await I/O, switch to usingWhen.
 
-## 5. usingWhen: cleanup bất đồng bộ theo từng kết quả
+## 5. usingWhen: Asynchronous Cleanup by Outcome
 
-Nhiều tài nguyên hiện đại có thao tác giải phóng bất đồng bộ. Ví dụ, connection R2DBC có close() trả về Publisher<Void>, một lease từ service từ xa cần gọi API release, hoặc một subscription broker cần gửi lệnh unsubscribe.
+Many modern resources have asynchronous release operations. For example, an R2DBC connection has close() returning Publisher<Void>, a lease from a remote service requires calling a release API, or a broker subscription requires sending an unsubscribe command.
 
-usingWhen cho phép cung cấp cleanup riêng cho ba nhánh:
+usingWhen lets you supply dedicated cleanup for three branches:
 
-1. Cleanup khi publisher hoàn thành bình thường.
-2. Cleanup khi publisher kết thúc bằng lỗi.
-3. Cleanup khi subscriber hủy.
+1. Cleanup when the publisher completes normally.
+2. Cleanup when the publisher terminates with an error.
+3. Cleanup when the subscriber cancels.
 
-Với complete hoặc error, tín hiệu kết thúc downstream được trì hoãn cho đến khi publisher cleanup tương ứng hoàn tất. Với cancel, Reactor kích hoạt publisher cleanup dành riêng cho nhánh hủy sau khi nhận tín hiệu cancel. Đây là lựa chọn phù hợp khi thao tác giải phóng cũng là một phần của pipeline bất đồng bộ.
+On complete or error, the downstream terminal signal is delayed until the corresponding cleanup publisher completes. On cancel, Reactor triggers the cancel-specific cleanup publisher after receiving the cancel signal. This is the right choice when the release operation is itself part of an asynchronous pipeline.
 
-### Ví dụ mượn connection R2DBC
+### Example Borrowing an R2DBC Connection
 
 ~~~java
 Flux<Row> rows = Flux.usingWhen(
@@ -185,19 +185,19 @@ Flux<Row> rows = Flux.usingWhen(
 );
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- connectionFactory.create() cấp một connection khi có subscription.
-- Hàm thứ hai dùng connection để tạo luồng đọc.
-- Cleanup thứ ba chạy khi đọc hoàn tất.
-- Cleanup thứ tư chạy khi đọc lỗi.
-- Cleanup thứ năm chạy khi subscriber hủy.
+- connectionFactory.create() provides a connection upon subscription.
+- The second function uses the connection to create the read stream.
+- The third cleanup runs when reading completes.
+- The fourth cleanup runs when reading errors.
+- The fifth cleanup runs when the subscriber cancels.
 
-Ví dụ giả định queryRows(connection) trả về Flux<Row> và connection.close() trả về publisher theo API R2DBC. Khi dùng transaction, cần tích hợp commit/rollback với transaction manager hoặc cung cấp cleanup phù hợp: complete có thể commit; error/cancel thường cần rollback trước khi trả connection về pool.
+The example assumes queryRows(connection) returns Flux<Row> and connection.close() returns a publisher per the R2DBC API. When using transactions, integrate commit/rollback with a transaction manager or provide matching cleanup: complete may commit; error/cancel usually must roll back before returning the connection to the pool.
 
-### Cleanup khi lỗi có thể cần nhiều bước
+### Error Cleanup May Require Multiple Steps
 
-Với transaction, rollback và close là hai bước riêng. Cần bảo đảm connection vẫn được đóng nếu rollback thất bại. Có thể viết hàm cleanup riêng để quy định rõ thứ tự và cách ghi nhận lỗi:
+With transactions, rollback and close are two separate steps. Ensure the connection still closes even if rollback fails. You can write a dedicated cleanup helper to define exact order and error logging:
 
 ~~~java
 Mono<Void> rollbackAndClose(Connection connection) {
@@ -210,25 +210,25 @@ Mono<Void> rollbackAndClose(Connection connection) {
 }
 ~~~
 
-Đây là ví dụ minh họa chính sách cleanup best-effort: lỗi rollback được ghi nhận, sau đó vẫn cố gắng đóng/trả connection. Với hệ thống cần bảo toàn lỗi gốc, hãy lưu cả lỗi xử lý ban đầu lẫn lỗi cleanup vào log hoặc telemetry. Không âm thầm bỏ qua cleanup error trong production.
+This example illustrates a best-effort cleanup policy: rollback failure is logged, then closing/returning the connection is still attempted. For systems needing to preserve the original error, record both the initial processing error and the cleanup error in logs or telemetry. Never silently ignore cleanup errors in production.
 
-### Cleanup có thể thất bại
+### Cleanup Can Fail
 
-Cleanup cũng là một thao tác có thể lỗi: socket đóng không thành công, broker từ chối unsubscribe hoặc connection pool báo lỗi. Ứng dụng cần xác định:
+Cleanup itself is an operation that can fail: socket close fails, broker rejects unsubscribe, or connection pool throws an error. The application needs to decide:
 
-- Có retry cleanup được không?
-- Có thể đóng cưỡng bức tài nguyên không?
-- Lỗi cleanup có được trả về caller hay chỉ ghi nhận?
-- Có cần cảnh báo khi tài nguyên không được giải phóng?
-- Có timeout riêng cho cleanup hay không?
+- Can cleanup be retried?
+- Can the resource be forcibly closed?
+- Should cleanup errors be returned to the caller or only logged?
+- Should an alert fire when a resource fails to release?
+- Is there a dedicated timeout for cleanup?
 
-Nếu cleanup thất bại, không nên đánh dấu tài nguyên là đã giải phóng một cách giả tạo. Hãy ghi nhận trạng thái, metrics và áp dụng biện pháp phục hồi phù hợp với loại tài nguyên.
+If cleanup fails, do not artificially mark the resource as released. Record the state, metrics, and apply recovery appropriate to the resource type.
 
-Với usingWhen, nếu publisher cleanup phát lỗi, lỗi cleanup có thể trở thành lỗi kết thúc downstream và che lấp lỗi ban đầu của nguồn. Nếu cần giữ cả hai nguyên nhân, hãy ghi nhận lỗi nguồn trước khi cleanup và ghi riêng lỗi cleanup; đừng chỉ dựa vào exception cuối cùng mà caller nhận được.
+With usingWhen, if the cleanup publisher emits an error, the cleanup error can become the downstream terminal error and mask the original source error. If you need both causes preserved, log the source error before cleanup and log the cleanup error separately; do not rely solely on the final exception received by the caller.
 
-## 6. Hủy stream từ client và giải phóng tài nguyên ở server
+## 6. Client Stream Cancellation and Server Resource Release
 
-Với request-stream, client có thể ngừng nhận dữ liệu bất cứ lúc nào. Ví dụ client đăng ký route rồi hủy subscription khi người dùng rời màn hình.
+With request-stream, the client can stop receiving data at any time. For example, the client subscribes to a route and cancels the subscription when the user leaves the screen.
 
 ~~~java
 Flux<Reading> readings = requester
@@ -241,13 +241,13 @@ Disposable subscription = readings.subscribe(
     this::showStreamError
 );
 
-// Khi component hoặc màn hình bị đóng:
+// When the component or screen closes:
 subscription.dispose();
 ~~~
 
-dispose() hủy subscription local. Với một RSocket stream còn hoạt động, runtime chuyển cancellation thành tín hiệu hủy ở cấp giao thức để peer dừng interaction tương ứng. Server không cần đóng toàn bộ RSocket connection chỉ vì một client hủy một stream.
+dispose() cancels the local subscription. For an active RSocket stream, the runtime translates cancellation into a protocol-level cancel signal so the peer stops the corresponding interaction. The server does not need to close the entire RSocket connection just because a client cancelled one stream.
 
-Server có thể quan sát cancel:
+The server can observe cancellation:
 
 ~~~java
 @MessageMapping("sensor.readings")
@@ -260,29 +260,29 @@ Flux<Reading> readings(SensorQuery query) {
 }
 ~~~
 
-doOnCancel hữu ích để quan sát. Nếu openReadings sở hữu tài nguyên như broker subscription hoặc cursor, service nên trả về publisher được bọc bằng using hoặc usingWhen để cleanup được gắn vào đúng vòng đời.
+doOnCancel is useful for observation. If openReadings owns resources such as a broker subscription or cursor, the service should return a publisher wrapped with using or usingWhen so cleanup is tied to the right lifecycle.
 
-### Không gọi subscribe() tùy tiện trong controller
+### Do Not Arbitrarily Call subscribe() Inside Controllers
 
-Với Spring RSocket, một phương thức @MessageMapping thường trả Mono hoặc Flux cho framework. Framework quản lý subscription và liên kết vòng đời publisher với interaction.
+In Spring RSocket, an @MessageMapping method usually returns a Mono or Flux to the framework. The framework manages the subscription and binds the publisher lifecycle to the interaction.
 
-Không nên tự gọi subscribe() bên trong controller rồi trả về một publisher khác. Subscription tự tạo có vòng đời riêng; khi client hủy request, công việc đã subscribe thủ công có thể vẫn chạy và giữ tài nguyên.
+Do not manually call subscribe() inside a controller and return a different publisher. A manually created subscription has its own lifecycle; when the client cancels the request, manually subscribed work may keep running and holding resources.
 
 ~~~java
-// Nên: trả publisher để framework quản lý.
+// Recommended: return the publisher for the framework to manage.
 @MessageMapping("sensor.readings")
 Flux<Reading> readings(SensorQuery query) {
     return sensorService.readings(query.sensorId());
 }
 ~~~
 
-Nếu ứng dụng thực sự cần một tác vụ nền độc lập với request, hãy chuyển nó sang một thành phần sở hữu vòng đời riêng, lưu trạng thái công việc và cung cấp API hủy/tra cứu rõ ràng. Đừng để một request-stream vô tình trở thành tác vụ nền không thể quản lý.
+If the application genuinely needs a background task independent of the request, move it to a component with its own lifecycle ownership, store job status, and provide explicit cancel/lookup APIs. Do not let a request-stream accidentally turn into an unmanageable background task.
 
-## 7. Cleanup trong request-channel và các tương tác hai chiều
+## 7. Cleanup in Request-Channel and Bidirectional Interactions
 
-Request-channel cho phép client gửi nhiều payload và server cũng phát nhiều payload. Hai hướng có thể kết thúc ở những thời điểm khác nhau. Cần phân biệt việc một phía hoàn tất gửi dữ liệu với việc toàn bộ interaction bị hủy.
+Request-channel allows the client to send multiple payloads and the server to also emit multiple payloads. Both directions can end at different times. Distinguish one side finishing sending data from the entire interaction being cancelled.
 
-Ví dụ server nhận command stream:
+Example of a server receiving a command stream:
 
 ~~~java
 @MessageMapping("device.control")
@@ -294,73 +294,73 @@ Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
 }
 ~~~
 
-concatMap xử lý command theo thứ tự. Khi luồng command hoàn tất, server có thể hoàn thành phần xử lý đầu vào và tiếp tục phát các event còn lại nếu publisher còn dữ liệu. Nếu client hủy toàn bộ subscription channel, cancellation cần được truyền tới cả pipeline xử lý command và nguồn event tương ứng.
+concatMap processes commands sequentially. When the command stream completes, the server can finish processing inputs and continue emitting remaining events if the publisher still has data. If the client cancels the entire channel subscription, cancellation must propagate to both the command-processing pipeline and the corresponding event source.
 
-Một channel có thể sở hữu nhiều tài nguyên:
+A channel can own multiple resources:
 
-- Subscription nhận command từ client.
-- Subscription lắng nghe trạng thái thiết bị.
-- Timer theo dõi timeout phiên.
-- Buffer giữ các event đang chờ xử lý.
+- Subscription receiving commands from the client.
+- Subscription listening for device state.
+- Timer monitoring session timeout.
+- Buffer holding pending events.
 
-Khi interaction bị hủy, mỗi tài nguyên riêng của channel cần được dừng. Nếu một nguồn được chia sẻ giữa nhiều channel, chỉ gỡ subscriber hiện tại; không đóng nguồn dùng chung.
+When the interaction is cancelled, each channel-specific resource must be stopped. If a source is shared across multiple channels, only remove the current subscriber; do not close the shared source.
 
-### Hoàn tất một chiều và hủy toàn bộ interaction
+### One-Way Completion vs. Cancelling the Entire Interaction
 
-Trong request-channel, một phía có thể gửi tín hiệu complete để báo rằng nó không gửi thêm payload. Phía kia vẫn có thể tiếp tục gửi dữ liệu theo giao thức. CANCEL thể hiện requester không muốn duy trì interaction và yêu cầu hủy stream.
+In request-channel, one side can send a complete signal to indicate it will send no more payloads. The other side can still continue sending data per the protocol. CANCEL indicates the requester does not want to keep the interaction and requests cancelling the stream.
 
-Vì vậy, cleanup phải gắn với đúng phạm vi:
+Therefore, cleanup must attach to the right scope:
 
-- Kết thúc publisher đầu vào chỉ giải phóng tài nguyên riêng cho hướng đầu vào nếu tài nguyên đó không còn cần.
-- Kết thúc publisher đầu ra giải phóng tài nguyên riêng cho hướng đầu ra.
-- Hủy toàn bộ channel giải phóng mọi tài nguyên được sở hữu bởi interaction.
-- Đóng connection giải phóng tất cả interaction thuộc connection đó.
+- Completing the input publisher releases only resources dedicated to the input direction if no longer needed.
+- Completing the output publisher releases resources dedicated to the output direction.
+- Cancelling the entire channel releases all resources owned by the interaction.
+- Closing the connection releases all interactions belonging to that connection.
 
-Không dùng một callback hoàn tất của một hướng để đóng tài nguyên vẫn đang được hướng còn lại sử dụng.
+Do not use a completion callback of one direction to close resources still being used by the other direction.
 
-## 8. Kết nối RSocket đóng và vòng đời ứng dụng
+## 8. RSocket Connection Closure and Application Lifecycle
 
-Hủy một stream và đóng connection là hai sự kiện khác nhau. Một connection RSocket có thể mang nhiều stream; một stream bị cancel không được làm các stream còn lại dừng theo.
+Cancelling one stream and closing a connection are two different events. An RSocket connection can carry many streams; cancelling one stream must not stop the remaining streams.
 
-Khi connection đóng do peer disconnect, lỗi transport hoặc ứng dụng shutdown, các stream phụ thuộc connection đó không thể tiếp tục truyền dữ liệu trên connection cũ. Publisher liên quan thường kết thúc hoặc bị hủy theo implementation. Ứng dụng cần để các tín hiệu này đi tới nguồn upstream và giải phóng tài nguyên riêng của từng stream.
+When a connection closes due to peer disconnect, transport failure, or application shutdown, streams depending on that connection cannot continue transmitting data on the old connection. Associated publishers usually terminate or are cancelled depending on the implementation. The application must let these signals reach upstream sources and release each stream's own resources.
 
-Ở cấp ứng dụng, connection pool, scheduler, client dùng chung và server listener có vòng đời dài hơn từng stream. Khi shutdown, một trình tự thường dùng là:
+At the application level, connection pools, schedulers, shared clients, and server listeners outlive individual streams. On shutdown, a common sequence is:
 
-1. Ngừng nhận tương tác mới hoặc ngừng quảng bá instance sắp shutdown.
-2. Cho các request đang chạy một khoảng thời gian drain có giới hạn.
-3. Hoàn tất hoặc hủy các stream còn hoạt động theo chính sách.
-4. Đóng các connection, listener và pool thuộc quyền sở hữu của ứng dụng.
-5. Kết thúc scheduler và executor do ứng dụng tạo.
+1. Stop accepting new interactions or stop advertising the shutting-down instance.
+2. Give in-flight requests a bounded drain window.
+3. Complete or cancel remaining active streams according to policy.
+4. Close connections, listeners, and pools owned by the application.
+5. Shut down application-created schedulers and executors.
 
-Không đóng connection pool ngay khi một stream kết thúc. Ngược lại, cũng không giữ pool vô thời hạn sau khi ứng dụng shutdown.
+Do not close a connection pool simply when one stream finishes. Conversely, do not keep pools open indefinitely after application shutdown.
 
-Cleanup reactive chỉ chạy khi runtime còn cơ hội thực thi pipeline. Nếu process bị kill cưỡng bức, máy chủ mất điện hoặc container bị dừng ngay lập tức, callback cleanup trong ứng dụng có thể không chạy. Với tài nguyên có lease hoặc subscription tồn tại bên ngoài process, nên kết hợp graceful shutdown với lease timeout, heartbeat hoặc cơ chế hết hạn ở phía hệ thống cấp tài nguyên.
+Reactive cleanup only runs while the runtime still has a chance to execute pipelines. If a process is forcibly killed, the server loses power, or a container terminates immediately, application cleanup callbacks may not run. For leased resources or subscriptions existing outside the process, combine graceful shutdown with lease timeouts, heartbeats, or expiration mechanisms on the resource-issuing system.
 
-### Network disconnect không luôn giống cancellation có chủ đích
+### Network Disconnect Does Not Always Resemble Intentional Cancellation
 
-Khi client chủ động dispose subscription, tín hiệu cancel có thể được truyền qua connection còn sống. Khi transport bị ngắt đột ngột, peer có thể chỉ phát hiện sau khi lỗi mạng hoặc keepalive timeout xảy ra. Tài nguyên phía server có thể tồn tại cho đến khi runtime phát hiện connection đã đóng và kết thúc các stream.
+When a client intentionally disposes a subscription, the cancel signal can be sent over a live connection. When the transport drops abruptly, the peer may only detect it after a network error or keepalive timeout occurs. Server-side resources may persist until the runtime detects connection closure and terminates streams.
 
-Vì vậy, cần có timeout và cơ chế phát hiện connection chết. Không dựa hoàn toàn vào việc client luôn gửi CANCEL một cách sạch sẽ trước khi rời mạng.
+Therefore, timeouts and dead-connection detection are necessary. Do not rely solely on clients always sending CANCEL cleanly before leaving the network.
 
-### Không dùng connection close để thay thế stream cleanup
+### Do Not Use Connection Close to Replace Stream Cleanup
 
-Connection close có thể kết thúc nhiều stream cùng lúc, nhưng mỗi stream vẫn cần sở hữu và giải phóng tài nguyên của nó. usingWhen hoặc resource scope tương đương giúp cleanup được gắn với publisher, bất kể stream kết thúc vì complete, error hay cancellation do connection đóng.
+Connection close can terminate multiple streams at once, but each stream must still own and release its resources. usingWhen or an equivalent resource scope ensures cleanup is bound to the publisher, regardless of whether the stream ends due to complete, error, or cancellation from connection closure.
 
-## 9. Tránh blocking trong quá trình cleanup
+## 9. Avoiding Blocking During Cleanup
 
-Cleanup thường chạy trên đường xử lý reactive. Nếu callback cleanup thực hiện thao tác blocking lâu trên event loop, các stream khác có thể bị chậm.
+Cleanup typically runs on the reactive execution path. If a cleanup callback performs long blocking operations on an event-loop thread, other streams can be delayed.
 
-Ví dụ, gọi Thread.sleep, chờ Future.get() hoặc đóng một API blocking trực tiếp trong doFinally có thể chặn thread xử lý nhiều kết nối.
+For example, calling Thread.sleep, waiting on Future.get(), or closing a blocking API directly in doFinally can stall a thread handling many connections.
 
-Nếu tài nguyên có API blocking:
+If a resource has a blocking API:
 
-- Ưu tiên dùng driver/client có cleanup non-blocking.
-- Nếu chưa thể thay thế, chuyển thao tác blocking sang scheduler phù hợp như boundedElastic.
-- Không gọi block() trên event loop.
-- Đặt timeout và theo dõi thời gian cleanup.
-- Giới hạn số tác vụ cleanup chạy đồng thời để shutdown không tạo tải đột biến.
+- Prefer drivers/clients with non-blocking cleanup.
+- If not yet replaceable, offload blocking operations to an appropriate scheduler such as boundedElastic.
+- Never call block() on the event loop.
+- Set timeouts and monitor cleanup duration.
+- Bound concurrent cleanup tasks so shutdown does not cause load spikes.
 
-Ví dụ chuyển thao tác đóng blocking thành publisher:
+Example wrapping a blocking close operation as a publisher:
 
 ~~~java
 Mono<Void> closeBlockingResource(Resource resource) {
@@ -374,22 +374,22 @@ Mono<Void> closeBlockingResource(Resource resource) {
 }
 ~~~
 
-Khi dùng hàm này trong usingWhen, Reactor có thể chờ publisher cleanup hoàn tất. Đây là cách biểu diễn cleanup blocking trong pipeline; về lâu dài nên ưu tiên API giải phóng bất đồng bộ nếu thư viện cung cấp.
+When using this helper in usingWhen, Reactor can await completion of the cleanup publisher. This is how to express blocking cleanup in a pipeline; long-term, prefer asynchronous release APIs if provided by the library.
 
-## 10. Cleanup phải an toàn khi cạnh tranh và gọi lặp
+## 10. Cleanup Must Be Safe Under Races and Repeated Calls
 
-Trong hệ thống realtime, complete, error, cancel và connection close có thể xảy ra gần nhau. Framework và publisher cần tuân thủ quy tắc terminal của Reactive Streams, nhưng tài nguyên do ứng dụng tự quản lý vẫn cần được bảo vệ.
+In realtime systems, complete, error, cancel, and connection close can occur close together. Frameworks and publishers must obey Reactive Streams terminal rules, yet application-managed resources still need protection.
 
-Một số nguyên tắc:
+Some principles:
 
-- Cleanup nên idempotent: gọi nhiều lần không làm hỏng trạng thái.
-- Đánh dấu trạng thái đã đóng một cách thread-safe nếu nhiều callback cùng có thể chạm tới resource.
-- Không phát dữ liệu mới sau terminal signal.
-- Không giữ tham chiếu tới subscriber hoặc resource sau khi stream đã kết thúc.
-- Cleanup lỗi phải được ghi nhận, không làm mất lỗi nghiệp vụ gốc.
-- Không để cleanup của stream này giải phóng resource dùng chung của stream khác.
+- Cleanup should be idempotent: calling it multiple times must not corrupt state.
+- Mark closed state in a thread-safe way if multiple callbacks can touch the resource.
+- Do not emit new data after a terminal signal.
+- Do not retain references to subscribers or resources after the stream has ended.
+- Cleanup failures must be logged without losing the original business error.
+- Never let one stream's cleanup release a resource shared with another stream.
 
-Ví dụ một handle có thể dùng AtomicBoolean để bảo đảm thao tác đóng vật lý chỉ thực hiện một lần:
+Example of a handle using AtomicBoolean to ensure the physical close operation runs only once:
 
 ~~~java
 final class ListenerHandle implements AutoCloseable {
@@ -412,13 +412,13 @@ final class ListenerHandle implements AutoCloseable {
 }
 ~~~
 
-AtomicBoolean chỉ bảo vệ thao tác close của handle này. Nó không thay thế quản lý thread-safety của EventSource hoặc listener. Nếu removeListener là bất đồng bộ, hãy dùng một handle có phương thức trả Mono<Void> và quản lý bằng usingWhen.
+AtomicBoolean only guards this handle's close operation. It does not replace thread-safety management of EventSource or listener. If removeListener is asynchronous, use a handle with a method returning Mono<Void> and manage it with usingWhen.
 
-## 11. Kiểm thử cleanup khi complete, error và cancel
+## 11. Testing Cleanup on Complete, Error, and Cancel
 
-Một bài kiểm thử chỉ xác nhận dữ liệu được phát đúng là chưa đủ. Cần kiểm tra resource disposer được gọi trong mọi nhánh kết thúc.
+A test that only verifies the emitted data is not enough. Verify that the resource disposer is invoked in every termination branch.
 
-### Kiểm thử với using
+### Testing with using
 
 ~~~java
 @Test
@@ -439,7 +439,7 @@ void closesResourceWhenFluxCompletes() {
 }
 ~~~
 
-Bài test xác nhận cleanup chạy khi publisher hoàn tất bình thường. Có thể tạo nguồn lỗi để kiểm tra nhánh error.
+The test verifies cleanup runs when the publisher completes normally. You can create an erroring source to test the error branch.
 
 ~~~java
 @Test
@@ -460,7 +460,7 @@ void closesResourceWhenFluxErrors() {
 }
 ~~~
 
-### Kiểm thử cancel với usingWhen
+### Testing Cancel with usingWhen
 
 ~~~java
 @Test
@@ -488,44 +488,44 @@ void runsAsyncCleanupWhenSubscriberCancels() {
 }
 ~~~
 
-take(1) nhận một phần tử rồi hủy upstream. usingWhen thực hiện cleanup dành cho cancellation. Trong test thực tế, TestResource.close() nên đếm số lần đóng để xác nhận resource chỉ được giải phóng một lần.
+take(1) receives one item and then cancels upstream. usingWhen executes the cancellation cleanup. In real tests, TestResource.close() should count close calls to confirm the resource is released only once.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Kịch bản | Tín hiệu | Điều cần xác nhận |
+| Scenario | Signal | What to verify |
 |---|---|---|
-| Nguồn phát hết dữ liệu | Complete | Cleanup hoàn tất một lần |
-| Nguồn phát lỗi | Error | Cleanup lỗi được gọi và lỗi gốc được quan sát |
-| Client dispose subscription | Cancel | Subscription upstream và resource riêng được dừng |
-| take(n) đạt giới hạn | Cancel upstream, complete downstream | Resource được giải phóng dù consumer nhận đủ dữ liệu |
-| Connection bị đóng | Error hoặc cancel tùy implementation | Các stream phụ thuộc giải phóng tài nguyên |
-| Cleanup tự phát sinh lỗi | Cleanup error | Có metrics/log và chính sách báo lỗi rõ ràng |
-| Hai callback cạnh tranh | Terminal/cancel race | Resource không bị đóng vật lý nhiều lần |
-| Nhiều stream dùng chung pool | Nhiều interaction | Hủy một stream không đóng pool của stream khác |
+| Source emits all data | Complete | Cleanup completes once |
+| Source emits error | Error | Error cleanup is invoked and original error is observed |
+| Client disposes subscription | Cancel | Upstream subscription and dedicated resources are stopped |
+| take(n) reaches limit | Cancel upstream, complete downstream | Resource is released even though consumer got enough data |
+| Connection closes | Error or cancel depending on implementation | Dependent streams release resources |
+| Cleanup itself throws an error | Cleanup error | Metrics/logs and clear error-reporting policy exist |
+| Two callbacks race | Terminal/cancel race | Resource is not physically closed multiple times |
+| Multiple streams share a pool | Multiple interactions | Cancelling one stream does not close the pool for other streams |
 
-Với RSocket integration test, hãy mở request-stream, nhận một vài payload rồi cancel client. Kiểm tra server đã gỡ broker listener, trả connection về pool hoặc dừng timer. Sau đó xác nhận một stream khác trên cùng connection vẫn hoạt động.
+For RSocket integration tests, open a request-stream, receive a few payloads, then cancel from the client. Verify the server removed the broker listener, returned the connection to the pool, or stopped the timer. Then verify another stream on the same connection still works.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Chỉ cleanup trong doOnComplete | Resource bị giữ khi error hoặc cancel | Dùng using hoặc usingWhen |
-| Chỉ cleanup trong doOnError | Stream hoàn tất bình thường hoặc bị hủy sẽ rò rỉ | Bao phủ cả ba nhánh |
-| Dùng doFinally để chạy async cleanup | Publisher không chờ cleanup hoàn tất | Dùng usingWhen |
-| Gọi subscribe() trong controller | Công việc tách khỏi vòng đời request | Trả Mono/Flux cho framework |
-| Gọi block() trong cleanup trên event loop | Làm nghẽn các stream khác | Dùng cleanup reactive hoặc boundedElastic |
-| Đóng connection pool khi một stream kết thúc | Các stream khác mất kết nối | Trả connection mượn về pool; đóng pool khi shutdown |
-| Không xử lý cancellation | Broker listener, cursor hoặc timer vẫn chạy | Propagate cancel và kiểm tra disposer |
-| Coi cancel là rollback | Tác dụng phụ đã commit vẫn tồn tại | Dùng transaction/compensation theo nghiệp vụ |
-| Đóng resource dùng chung từ mỗi subscriber | Một client làm hỏng các client khác | Xác định rõ ownership và scope |
-| Bỏ qua lỗi cleanup | Rò rỉ tài nguyên khó phát hiện | Ghi log, metrics, timeout và cơ chế phục hồi |
-| Giả định network luôn gửi CANCEL | Resource có thể tồn tại đến khi timeout phát hiện disconnect | Dùng keepalive, timeout và xử lý connection close |
-| Không kiểm thử nhánh cancel | Lỗi chỉ xuất hiện khi người dùng rời stream | Kiểm thử complete, error và cancel riêng |
+| Cleaning up only in doOnComplete | Resources leak on error or cancel | Use using or usingWhen |
+| Cleaning up only in doOnError | Normally completed or cancelled streams leak | Cover all three branches |
+| Using doFinally to run async cleanup | Publisher does not wait for cleanup to finish | Use usingWhen |
+| Calling subscribe() in controller | Work detaches from request lifecycle | Return Mono/Flux to the framework |
+| Calling block() in cleanup on event loop | Stalls other streams | Use reactive cleanup or boundedElastic |
+| Closing connection pool when one stream ends | Other streams lose connectivity | Return borrowed connections to pool; close pool at shutdown |
+| Ignoring cancellation | Broker listeners, cursors, or timers keep running | Propagate cancel and test disposers |
+| Treating cancel as rollback | Committed side effects still exist | Use transactions/compensation per business logic |
+| Closing shared resource from each subscriber | One client breaks other clients | Define clear ownership and scope |
+| Ignoring cleanup errors | Hard-to-detect resource leaks | Add logs, metrics, timeouts, and recovery mechanisms |
+| Assuming network always sends CANCEL | Resources persist until timeout detects disconnect | Use keepalive, timeouts, and handle connection close |
+| Not testing the cancel branch | Bugs appear only when users leave streams | Test complete, error, and cancel separately |
 
-## Kết luận
+## Conclusion
 
-Trong ứng dụng RSocket, tài nguyên có thể thuộc phạm vi ứng dụng, connection hoặc từng stream. Hãy xác định rõ ai sở hữu tài nguyên và thời điểm vòng đời của nó kết thúc. Với một publisher, cleanup phải chạy khi complete, error và cancel; ba nhánh này đều là kết quả hợp lệ của một tương tác realtime.
+In RSocket applications, resources can belong to application, connection, or individual stream scope. Clearly identify who owns each resource and when its lifecycle ends. For a publisher, cleanup must run on complete, error, and cancel; all three branches are valid outcomes of a realtime interaction.
 
-Dùng using cho tài nguyên có thao tác đóng đồng bộ và usingWhen khi cleanup trả về publisher bất đồng bộ. Dùng doFinally để quan sát mọi nhánh kết thúc, doOnCancel để theo dõi cancellation và các hook lỗi/hoàn tất cho metrics. Tránh subscribe hoặc block tùy tiện trong controller, không đóng tài nguyên dùng chung từ một stream riêng, và kiểm thử việc giải phóng trong cả ba trường hợp.
+Use using for resources with synchronous closing and usingWhen when cleanup returns an asynchronous publisher. Use doFinally to observe all termination branches, doOnCancel to track cancellations, and error/completion hooks for metrics. Avoid arbitrary subscribe or block calls in controllers, never close shared resources from an individual stream, and test resource release across all three cases.
 
-Một stream được dọn dẹp đúng cách sẽ giải phóng connection, listener, cursor, timer và buffer khi không còn cần thiết. Điều này giúp hệ thống realtime duy trì ổn định khi client thường xuyên đăng ký, hủy, reconnect hoặc gặp lỗi mạng.
+A properly cleaned-up stream releases connections, listeners, cursors, timers, and buffers when no longer needed. This keeps realtime systems stable as clients frequently subscribe, cancel, reconnect, or encounter network failures.

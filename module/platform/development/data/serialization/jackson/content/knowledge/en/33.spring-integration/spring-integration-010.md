@@ -1,24 +1,24 @@
-# Thiết kế nhiều chính sách đọc ghi khi các tích hợp có hợp đồng khác nhau
+# Designing Multiple Read/Write Policies When Integrations Have Different Contracts
 
-Một ứng dụng Spring thường giao tiếp với nhiều hệ thống: API của đối tác A, webhook của đối tác B, service nội bộ, message broker và client mobile. Tất cả đều có thể trao đổi JSON, nhưng hợp đồng dữ liệu không giống nhau. Một đối tác dùng `snake_case`, đối tác khác dùng `camelCase`; một bên gửi ngày theo ISO-8601, bên khác dùng pattern riêng; một API từ chối field lạ trong khi API khác cần bỏ qua field mới để tương thích; một hệ thống cần serialize null, hệ thống khác yêu cầu bỏ null khỏi output.
+A Spring application often communicates with multiple systems: Partner A's API, Partner B's webhooks, internal services, message brokers, and mobile clients. All of them may exchange JSON, yet their data contracts differ. One partner uses `snake_case`, another uses `camelCase`; one sends dates in ISO-8601, another uses a custom pattern; one API rejects unknown fields while another must ignore new fields for compatibility; one system requires serializing nulls while another expects nulls to be omitted from output.
 
-Nếu dùng một `ObjectMapper` toàn cục rồi liên tục thay đổi naming strategy, date format, mix-in hoặc feature theo từng request, các tích hợp có thể ảnh hưởng lẫn nhau. `ObjectMapper` được thiết kế để cấu hình xong rồi tái sử dụng; thay đổi cấu hình sau khi mapper đã được dùng còn có thể gây lỗi khó dự đoán do serializer/deserializer cache và nhiều request chạy đồng thời.
+If you share one global `ObjectMapper` and keep changing naming strategies, date formats, mix-ins, or features per request, integrations can interfere with each other. `ObjectMapper` is designed to be configured once and reused; mutating configuration after a mapper is already in use can also cause unpredictable bugs due to serializer/deserializer caches and concurrent requests.
 
-Thiết kế tốt là xác định chính sách đọc/ghi theo **ranh giới hợp đồng tích hợp**. Có thể dùng một mapper riêng cho mỗi hợp đồng khi khác biệt nằm ở module, mix-in, naming, subtype hoặc nhiều cấu hình cùng lúc; dùng `ObjectReader` và `ObjectWriter` khi chỉ cần biến thể đọc/ghi cục bộ; cấu hình HTTP/message converter riêng khi Spring cần chọn đúng mapper ở ranh giới transport. Sau khi deserialize, chuyển DTO của đối tác sang model nội bộ ổn định để phần domain không phụ thuộc format của từng bên.
+Good design defines read/write policies along **integration contract boundaries**. Use a separate mapper per contract when differences involve modules, mix-ins, naming, subtypes, or multiple settings combined; use `ObjectReader` and `ObjectWriter` when you only need local read/write variations; configure dedicated HTTP/message converters when Spring needs to pick the right mapper at transport boundaries. After deserialization, translate partner DTOs into a stable internal model so the domain never depends on external formats.
 
-Bài học sử dụng Spring Framework 6 / Spring Boot 3 và Jackson 2.x trong ví dụ. Một số API HTTP client, Kafka và Jackson có thể khác giữa version; hãy đối chiếu Javadoc của dependency đang chạy.
+This lesson uses Spring Framework 6 / Spring Boot 3 and Jackson 2.x in its examples. Some HTTP client, Kafka, and Jackson APIs may vary across versions; verify against the Javadoc of your active dependencies.
 
-## 1. Vì sao nhiều tích hợp cần nhiều chính sách?
+## 1. Why Do Multiple Integrations Require Multiple Policies?
 
-Giả sử ứng dụng đặt hàng kết nối ba hệ thống:
+Suppose an ordering application connects to three systems:
 
-| Tích hợp | Đặc điểm hợp đồng |
+| Integration | Contract Characteristics |
 |---|---|
-| Partner A | Field `order_id`, `customer_name`; ngày `dd/MM/uuuu`; bỏ qua field mới chưa biết |
-| Partner B | Field `orderId`, `customerName`; ngày ISO; từ chối field không được khai báo |
-| Internal API | Dùng DTO nội bộ, ISO date, strict typing và không chấp nhận coercion |
+| Partner A | Fields `order_id`, `customer_name`; date `dd/MM/uuuu`; ignore new unknown fields |
+| Partner B | Fields `orderId`, `customerName`; ISO date; reject undeclared fields |
+| Internal API | Internal DTOs, ISO dates, strict typing, and no coercion allowed |
 
-Cùng một khái niệm đơn hàng nhưng tên field và quy tắc binding khác nhau. Một JSON từ Partner A:
+The same order concept has different field names and binding rules. JSON from Partner A:
 
 ```json
 {
@@ -29,7 +29,7 @@ Cùng một khái niệm đơn hàng nhưng tên field và quy tắc binding kh�
 }
 ```
 
-JSON từ Partner B:
+JSON from Partner B:
 
 ```json
 {
@@ -39,34 +39,34 @@ JSON từ Partner B:
 }
 ```
 
-Nếu dùng một mapper có `SNAKE_CASE`, Partner B có thể không được ánh xạ đúng. Nếu bật tolerant unknown property toàn cục để Partner A gửi thêm field, typo ở Internal API có thể bị bỏ qua. Nếu đặt date format toàn cục theo Partner A, các endpoint ISO có thể bị ảnh hưởng.
+If you use a single mapper configured with `SNAKE_CASE`, Partner B may fail to map properly. If you enable tolerant unknown properties globally so Partner A can send extra fields, typos in the Internal API go unnoticed. If you set a global date format for Partner A, ISO endpoints get disrupted.
 
-Đây không phải vấn đề riêng của Jackson. Nó là vấn đề ranh giới hợp đồng: mỗi tích hợp cần một chính sách rõ ràng về dữ liệu được nhận và dữ liệu được phát ra.
+This is not merely a Jackson issue. It is a contract-boundary issue: each integration needs an explicit policy for incoming and outgoing data.
 
-## 2. Những phần của Jackson có thể khác nhau theo tích hợp
+## 2. Parts of Jackson That Can Vary by Integration
 
-Một chính sách đọc/ghi có thể bao gồm:
+A read/write policy can span:
 
-| Nhóm chính sách | Ví dụ |
+| Policy Area | Examples |
 |---|---|
-| Property naming | `SNAKE_CASE`, `LOWER_CAMEL_CASE`, tên field tường minh bằng `@JsonProperty` |
-| Date/time | ISO-8601, pattern riêng, timezone, precision |
-| Unknown properties | Fail, ignore hoặc thu vào vùng extension được giới hạn |
-| Coercion | Có nhận string number thành integer không; có nhận ordinal enum không |
-| Null/inclusion | Ghi null, bỏ null, bỏ empty hay giữ nguyên |
-| Access direction | `READ_ONLY`, `WRITE_ONLY`, field chỉ xuất hoặc chỉ nhận |
-| Custom types | Money, partner code, enum wire value, date wrapper |
-| Polymorphism | Type ID logic và subtype allowlist |
-| Mix-in/annotations | Áp dụng metadata cho model không sửa được |
-| Views/filters | Field được phép xuất cho từng representation |
-| Security/resource limits | Trailing token, duplicate key, nesting/string/number limits |
-| Data format | JSON, CBOR, Smile, XML, YAML hoặc format khác |
+| Property naming | `SNAKE_CASE`, `LOWER_CAMEL_CASE`, explicit names via `@JsonProperty` |
+| Date/time | ISO-8601, custom patterns, timezone, precision |
+| Unknown properties | Fail, ignore, or capture into a bounded extension map |
+| Coercion | Whether numeric strings coerce to integers; whether enum ordinals are accepted |
+| Null/inclusion | Write nulls, omit nulls, omit empty, or keep as-is |
+| Access direction | `READ_ONLY`, `WRITE_ONLY`, output-only or input-only fields |
+| Custom types | Money, partner codes, enum wire values, date wrappers |
+| Polymorphism | Logical type IDs and subtype allowlists |
+| Mix-ins/annotations | Applying metadata to classes you cannot edit |
+| Views/filters | Permitted fields per representation |
+| Security/resource limits | Trailing tokens, duplicate keys, nesting/string/number bounds |
+| Data format | JSON, CBOR, Smile, XML, YAML, or other formats |
 
-Không phải mọi khác biệt đều cần một `ObjectMapper` mới. Chọn phạm vi cấu hình nhỏ nhất đáp ứng hợp đồng, nhưng không cố nhét các chính sách không tương thích vào một mapper dùng chung.
+Not every difference requires a new `ObjectMapper`. Pick the narrowest configuration scope that satisfies the contract, without cramming incompatible policies into one shared mapper.
 
-## 3. Kiến trúc: mapper theo hợp đồng, DTO theo đối tác
+## 3. Architecture: Mapper per Contract, DTO per Partner
 
-Một mô hình dễ bảo trì:
+A maintainable structure:
 
 ```text
 Partner A HTTP / webhook
@@ -102,37 +102,37 @@ Partner B adapter
         +----> Canonical Order command
 ```
 
-Mỗi adapter chịu trách nhiệm chuyển contract bên ngoài thành model nội bộ. Domain không cần biết Partner A dùng `order_id` hay Partner B dùng `orderId`.
+Each adapter is responsible for translating the external contract into the internal model. The domain never needs to know whether Partner A calls a field `order_id` or Partner B calls it `orderId`.
 
-### 3.1. Vì sao không dùng entity/domain model làm DTO của mọi đối tác?
+### 3.1. Why not use entities/domain models as every partner's DTO?
 
-Nếu tất cả đối tác deserialize trực tiếp vào một entity chung, model sẽ dần chứa nhiều annotation, alias, custom serializer, ignore rule và ngoại lệ theo từng hệ thống. Một thay đổi phục vụ đối tác này có thể làm thay đổi JSON của đối tác khác.
+If all partners deserialize directly into one shared entity, that model accumulates annotations, aliases, custom serializers, ignore rules, and partner-specific exceptions. One change made for one partner can silently alter JSON for another partner.
 
-DTO riêng tạo ranh giới rõ:
+Separate DTOs establish clear boundaries:
 
-- Chỉ chứa field mà tích hợp đó được phép gửi.
-- Có kiểu và date format phù hợp hợp đồng.
-- Không cho đối tác cập nhật field quản trị nội bộ qua mass assignment.
-- Có thể version DTO mà không buộc domain model thay đổi.
-- Dễ kiểm thử bằng fixture của từng đối tác.
+- Contain only fields that integration is permitted to send.
+- Use types and date formats matching the contract.
+- Prevent partners from updating internal administrative fields via mass assignment.
+- Allow versioning DTOs without forcing domain model changes.
+- Are easy to test with each partner's fixtures.
 
-DTO không nhất thiết phải có một class cho từng endpoint nếu các endpoint thật sự dùng cùng contract. Hãy tách khi schema, semantics, version hoặc policy khác nhau đáng kể.
+You do not necessarily need a distinct class per endpoint if endpoints genuinely share the exact same contract. Separate them when schemas, semantics, versions, or policies diverge meaningfully.
 
-## 4. Chọn giữa `ObjectMapper`, `ObjectReader` và `ObjectWriter`
+## 4. Choosing Between ObjectMapper, ObjectReader, and ObjectWriter
 
-Ba lựa chọn phục vụ ba phạm vi khác nhau:
+These three tools serve different scopes:
 
-| Công cụ | Dùng khi | Ví dụ |
+| Tool | Use When | Example |
 |---|---|---|
-| `ObjectMapper` riêng | Hợp đồng cần module, mix-in, naming, subtype, date format hoặc nhiều policy khác nhau | Mapper cho Partner A và Partner B |
-| `ObjectReader` | Cần cấu hình deserialize theo target type/lần đọc | Strict reader và tolerant reader cho cùng DTO |
-| `ObjectWriter` | Cần cấu hình serialize theo representation/lần ghi | Writer có view, pretty print hoặc inclusion khác |
+| Separate `ObjectMapper` | Contracts differ in modules, mix-ins, naming, subtypes, date formats, or multiple settings | Separate mappers for Partner A and Partner B |
+| `ObjectReader` | Per-target-type / per-read deserialization settings are needed | Strict reader vs. tolerant reader for the same DTO |
+| `ObjectWriter` | Per-representation / per-write serialization settings are needed | Writer with view, pretty printing, or inclusion differences |
 
-`ObjectReader` và `ObjectWriter` là đối tượng cấu hình bất biến, có thể tạo từ mapper đã cấu hình và tái sử dụng. Chúng phù hợp cho những feature Jackson hỗ trợ ở phạm vi reader/writer.
+`ObjectReader` and `ObjectWriter` are immutable configuration objects that can be created from a configured mapper and reused. They fit features Jackson scopes at the reader/writer level.
 
-Những khác biệt như module đăng ký, naming strategy, mix-in, subtype registry hoặc custom serializer thường thuộc cấu hình mapper. Không nên cố thay chúng bằng một reader/writer nếu API không cung cấp phạm vi cấu hình tương ứng.
+Differences such as registered modules, naming strategies, mix-ins, subtype registries, or custom serializers normally belong to mapper configuration. Do not try to force them into readers/writers if the API does not expose that scope.
 
-### 4.1. Ví dụ reader/writer theo use case
+### 4.1. Reader/writer examples by use case
 
 ```java
 ObjectReader strictPartnerReader = mapper.readerFor(PartnerEvent.class)
@@ -148,34 +148,34 @@ ObjectWriter prettyWriter = mapper.writerFor(PartnerEvent.class)
         .withDefaultPrettyPrinter();
 ```
 
-Hai reader có thể chia sẻ cùng module và naming strategy nhưng áp dụng unknown-property policy khác nhau. Nếu hai đối tác còn dùng date format và property naming khác nhau, tạo mapper riêng thường rõ ràng hơn.
+Both readers share the same modules and naming strategy while enforcing different unknown-property policies. When two partners also differ in date formats and property naming, separate mappers are usually clearer.
 
-### 4.2. Không mutate mapper theo request
+### 4.2. Do not mutate mappers per request
 
-Không làm:
+Do not do this:
 
 ```java
-// Không thay đổi mapper dùng chung theo từng request.
+// Never mutate a shared mapper per request.
 mapper.setPropertyNamingStrategy(strategyFor(request.getPartner()));
 mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 ```
 
-Hai request đồng thời có thể chạy trong lúc cấu hình bị thay đổi. Serializer/deserializer cache cũng có thể được xây dựng từ cấu hình trước đó. Kết quả có thể phụ thuộc thứ tự request và thời điểm mapper được sử dụng.
+Two concurrent requests can execute while configuration is changing. Serializer/deserializer caches may also have been built under earlier settings. Results will depend on request ordering and timing.
 
-Hãy tạo mapper theo hợp đồng ở startup hoặc chọn reader/writer đã cấu hình sẵn từ registry.
+Create per-contract mappers at startup or select pre-configured readers/writers from a registry.
 
-## 5. Xây dựng nhiều mapper trong Spring
+## 5. Building Multiple Mappers in Spring
 
-Spring cho phép khai báo nhiều bean `ObjectMapper` và inject theo tên bằng `@Qualifier`. Nên đặt tên thể hiện ranh giới hợp đồng:
+Spring lets you declare multiple `ObjectMapper` beans and inject them by name using `@Qualifier`. Name beans to reflect contract boundaries:
 
 - `internalApiObjectMapper`
 - `partnerAObjectMapper`
 - `partnerBObjectMapper`
 - `legacyImportObjectMapper`
 
-Không đặt tên chung như `mapper1`, `specialMapper` vì người đọc không biết mapper dành cho hệ thống nào.
+Avoid generic names like `mapper1` or `specialMapper`, which give readers no clue which system the mapper serves.
 
-### 5.1. Cấu hình mapper dùng chung cho Internal API và hai đối tác
+### 5.1. Configuring a shared Internal API mapper and two partner mappers
 
 ```java
 @Configuration
@@ -214,25 +214,25 @@ public class JacksonIntegrationConfiguration {
 }
 ```
 
-`Jackson2ObjectMapperBuilder` là builder của Spring cho Jackson 2.x. Trong Spring Boot, builder thường được auto-configure với một số module, feature và customizer của ứng dụng. Gọi `build()` tạo mapper mới; sau đó áp dụng policy riêng trước khi bean được chia sẻ.
+`Jackson2ObjectMapperBuilder` is Spring's builder for Jackson 2.x. In Spring Boot, the builder is usually auto-configured with application modules, features, and customizers. Calling `build()` produces a fresh mapper; integration-specific policies are then applied before publishing the bean.
 
-`@Primary` ở đây chọn mapper nội bộ làm ứng viên mặc định khi có injection chỉ theo type. Các integration phải dùng `@Qualifier` rõ ràng. Nếu không có một mapper mặc định hợp lý, có thể bỏ `@Primary` và yêu cầu mọi injection chọn qualifier.
+Here `@Primary` selects the internal mapper as the default candidate for unqualified type injection. Integrations must use explicit `@Qualifier`s. If there is no sensible default mapper, omit `@Primary` and require every injection site to specify a qualifier.
 
-### 5.2. Vì sao dùng `builder.build()` thay vì tự `new ObjectMapper()`?
+### 5.2. Why use `builder.build()` instead of `new ObjectMapper()`?
 
-Trong ứng dụng Spring Boot, builder có thể mang cấu hình chung như Java Time module, Kotlin module, naming/customizer, date/time settings hoặc module do ứng dụng đăng ký. Tạo `new ObjectMapper()` độc lập có thể bỏ qua những cấu hình đó.
+In a Spring Boot app, the builder may carry shared settings such as the Java Time module, Kotlin module, naming/customizers, date/time settings, or application-registered modules. Instantiating `new ObjectMapper()` directly can miss those settings.
 
-`builder.build()` giúp mỗi mapper nhận baseline Spring đã cấu hình, sau đó thêm chính sách riêng. Tuy nhiên, không nên sửa builder dùng chung theo từng integration bằng cách liên tục gọi `featuresToEnable`, `modules` hoặc `mixIn` trên cùng builder trước mỗi lần `build()` nếu không kiểm soát việc các cấu hình đó tích lũy. Cách dễ hiểu là build mapper từ baseline rồi áp dụng các thay đổi riêng trực tiếp lên mapper mới trước khi publish bean.
+`builder.build()` gives each mapper Spring's configured baseline before layering contract-specific policies. However, avoid mutating a shared builder repeatedly with `featuresToEnable`, `modules`, or `mixIn` before each `build()` call unless you control how settings accumulate. A clearer pattern is building from the baseline and applying custom changes directly on the newly built mapper before publishing the bean.
 
-### 5.3. Lưu ý khi khai báo nhiều `ObjectMapper` bean
+### 5.3. Notes on declaring multiple `ObjectMapper` beans
 
-Spring Boot auto-configuration thường tạo mapper mặc định khi chưa có bean `ObjectMapper` do ứng dụng cung cấp. Khi ứng dụng tự khai báo mapper, điều kiện auto-configuration có thể thay đổi; không giả định một mapper mặc định khác vẫn được tạo như trước.
+Spring Boot auto-configuration typically creates a default mapper only when no `ObjectMapper` bean is provided by the application. Once you declare your own mapper beans, auto-configuration conditions can change; do not assume a separate default mapper is still created automatically.
 
-Nếu ứng dụng cần mapper mặc định cho HTTP MVC, hãy khai báo bean `@Primary` rõ ràng hoặc cấu hình HTTP message converter cụ thể. Đồng thời kiểm tra `Jackson2ObjectMapperBuilder` và customizer còn được tạo theo cấu hình Spring Boot đang dùng.
+If the application needs a default mapper for HTTP MVC, declare a `@Primary` bean explicitly or configure the HTTP message converter directly. Also verify that `Jackson2ObjectMapperBuilder` and customizers are still created under your Spring Boot version.
 
-## 6. Inject đúng mapper bằng `@Qualifier`
+## 6. Injecting the Right Mapper with `@Qualifier`
 
-Ví dụ adapter Partner A:
+Partner A adapter example:
 
 ```java
 @Component
@@ -250,7 +250,7 @@ public class PartnerAClient {
 }
 ```
 
-Adapter Partner B:
+Partner B adapter:
 
 ```java
 @Component
@@ -268,13 +268,13 @@ public class PartnerBClient {
 }
 ```
 
-`@Qualifier` làm rõ mapper nào thuộc hợp đồng nào và tránh phụ thuộc thứ tự bean được tạo. Nếu chỉ inject `ObjectMapper` trong khi có nhiều bean cùng type, Spring có thể báo `NoUniqueBeanDefinitionException` trừ khi có `@Primary` hoặc qualifier phù hợp.
+`@Qualifier` clarifies which mapper belongs to which contract and avoids depending on bean creation order. Injecting plain `ObjectMapper` when multiple beans exist causes `NoUniqueBeanDefinitionException` unless `@Primary` or a qualifier resolves it.
 
-Không truyền mapper tùy ý từ controller vào domain service. Giữ việc deserialize ở adapter/transport boundary; service nội bộ nên nhận DTO canonical hoặc command đã được chuyển đổi.
+Do not pass arbitrary mappers from controllers down into domain services. Keep deserialization at the adapter/transport boundary; internal services should receive translated canonical DTOs or commands.
 
-## 7. Tách DTO và chuyển về model nội bộ
+## 7. Separating DTOs and Translating to Internal Models
 
-Ví dụ DTO Partner A:
+Partner A DTO example:
 
 ```java
 public record PartnerAOrderRequest(
@@ -285,7 +285,7 @@ public record PartnerAOrderRequest(
 }
 ```
 
-Mix-in hoặc annotation trên DTO có thể mô tả format cụ thể. Adapter chuyển DTO thành command nội bộ:
+Mix-ins or annotations on the DTO can describe its specific format. The adapter translates the DTO into an internal command:
 
 ```java
 public record CreateOrderCommand(
@@ -307,17 +307,17 @@ public class PartnerAOrderAdapter {
 }
 ```
 
-`partnerNote` có thể được giữ ở adapter/audit model nếu use case cần, hoặc bị loại có chủ đích. Domain không cần biết JSON field đó tên `order_id` hay `orderId`.
+`partnerNote` can be preserved in an adapter/audit model if needed, or intentionally dropped. The domain never needs to know whether that JSON key was `order_id` or `orderId`.
 
-### 7.1. Không chia sẻ DTO chỉ vì hai JSON trông giống nhau
+### 7.1. Do not share a DTO just because two JSON payloads look alike
 
-Hai đối tác có thể cùng gửi `id` và `name`, nhưng semantics khác nhau: một bên `id` là order ID, bên kia là customer ID. Nếu chia sẻ DTO, người bảo trì dễ giả định field có cùng ý nghĩa.
+Two partners might both send `id` and `name`, yet with different semantics: for one partner `id` is an order ID, while for the other it is a customer ID. Sharing a DTO invites maintainers to assume fields mean the same thing.
 
-Chỉ dùng chung DTO khi schema và semantics thật sự giống nhau, có cùng lifecycle/versioning và cùng chính sách validation. Tên field giống nhau chưa đủ để chứng minh hợp đồng giống nhau.
+Share a DTO only when schemas and semantics are truly identical, share the same lifecycle/versioning, and enforce the same validation policy. Matching field names alone are not enough to prove identical contracts.
 
-## 8. Date/time policy theo từng đối tác
+## 8. Date/Time Policies per Partner
 
-Partner A gửi ngày `dd/MM/uuuu`, Partner B gửi ISO. Có thể khai báo format trên DTO riêng:
+Partner A sends dates as `dd/MM/uuuu`, while Partner B sends ISO dates. Declare the format on the dedicated DTO:
 
 ```java
 public record PartnerAOrderRequest(
@@ -334,20 +334,20 @@ public record PartnerBOrderRequest(
 }
 ```
 
-Mapper cần Java Time module nếu builder/Boot chưa đăng ký module này:
+The mapper needs the Java Time module if the builder/Boot did not already register it:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
         .registerModule(new JavaTimeModule());
 ```
 
-Annotation trên property phù hợp khi format thuộc DTO/property. Nếu toàn bộ date/time của một hợp đồng dùng cùng một quy tắc, có thể cấu hình mapper hoặc custom module. Không đặt global date format theo Partner A trên mapper `@Primary` rồi mong Partner B không bị ảnh hưởng.
+Property annotations work well when the format belongs to specific DTOs/properties. If all dates/times across an entire contract share one rule, configure the mapper or a custom module. Never set Partner A's custom date format globally on the `@Primary` mapper and hope Partner B stays unaffected.
 
-Với `Instant`, `OffsetDateTime` và `LocalDateTime`, cần xác định timezone/offset semantics rõ ràng. `LocalDateTime` không mang timezone; không tự diễn giải nó thành UTC nếu hợp đồng không nói vậy.
+For `Instant`, `OffsetDateTime`, and `LocalDateTime`, define timezone/offset semantics explicitly. `LocalDateTime` carries no timezone; never interpret it as UTC unless the contract states so.
 
-## 9. Unknown property và coercion policy
+## 9. Unknown Property and Coercion Policies
 
-Một đối tác có thể thêm field mới trước khi consumer được nâng cấp. Tùy contract, consumer có thể bỏ qua field lạ hoặc từ chối.
+A partner may add new fields before consumers upgrade. Depending on the contract, consumers can ignore unknown fields or reject them.
 
 Strict mapper:
 
@@ -361,44 +361,44 @@ Tolerant mapper:
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Tolerant mode giúp forward compatibility nhưng có thể che typo. Ví dụ `quanity` có thể bị bỏ qua thay vì báo lỗi. Với contract strict, hãy từ chối unknown field; với partner contract có extension field, cân nhắc vùng `metadata` riêng có giới hạn thay vì bỏ qua mọi typo.
+Tolerant mode aids forward compatibility, yet it can hide typos—for instance, `quanity` might be silently ignored instead of raising an error. For strict contracts, reject unknown fields; for partner contracts with extension fields, consider a dedicated bounded `metadata` block rather than ignoring every typo.
 
-Coercion cũng là policy theo tích hợp. Ví dụ, một partner gửi `"3"` cho field integer; hệ thống có thể chấp nhận hoặc yêu cầu JSON number `3`. Với Jackson version hỗ trợ, dùng coercion config theo logical type; test rõ token type được phép.
+Coercion is also an integration-level policy. For example, one partner might send `"3"` for an integer field; your system may accept it or require JSON number `3`. On supporting Jackson versions, configure coercion per logical type and test allowed token shapes explicitly.
 
-Không tắt coercion hoặc unknown-property feature toàn cục chỉ để làm một partner payload đọc được. Tạo reader/mapper riêng cho partner đó.
+Never relax coercion or unknown-property features globally just to make one partner payload parseable. Create a dedicated reader/mapper for that partner.
 
-## 10. Chính sách null và field bị thiếu
+## 10. Null and Missing Field Policies
 
-Các hợp đồng có thể diễn giải khác nhau:
+Different contracts may interpret states differently:
 
-- Field không xuất hiện: giữ giá trị hiện tại.
-- Field xuất hiện với `null`: xóa giá trị hoặc không cập nhật.
-- Field xuất hiện với empty string: đặt thành chuỗi rỗng.
-- Field có giá trị: thay thế.
+- Field absent: preserve current value.
+- Field present with `null`: clear value or leave unchanged.
+- Field present with empty string: set to empty string.
+- Field present with value: replace.
 
-Đối với create request, `null` có thể có nghĩa là thiếu dữ liệu. Với PATCH, `absent` và `null` thường có ý nghĩa khác nhau. DTO dùng `String` hoặc `Optional<String>` đơn giản có thể không giữ đủ ba trạng thái nếu Jackson cấu hình/default gộp chúng.
+For create requests, `null` may mean missing data. For PATCH, `absent` and `null` often differ in meaning. Plain DTOs using `String` or `Optional<String>` may collapse all three states depending on Jackson settings.
 
-Nếu semantics khác nhau theo partner, hãy biểu diễn rõ bằng DTO/patch wrapper hoặc custom deserializer có test. Không cố dùng `@JsonInclude(NON_NULL)` để kiểm soát cách deserialize; `JsonInclude` chủ yếu điều khiển output.
+If semantics differ by partner, represent them explicitly using DTOs, patch wrappers, or tested custom deserializers. Do not attempt to use `@JsonInclude(NON_NULL)` to govern deserialization; `@JsonInclude` primarily controls output.
 
-## 11. Serialization policy cũng cần tách riêng
+## 11. Serialization Policies Must Also Be Separated
 
-Nhiều ứng dụng chỉ nghĩ đến mapper khi đọc request. Nhưng output cũng là hợp đồng: field nào được xuất, tên gì, null có được ghi, enum/date được biểu diễn ra sao.
+Many applications think about mappers only when reading requests. Yet output is also a contract: which fields are emitted, how they are named, whether nulls are written, and how enums/dates are formatted.
 
-Ví dụ Partner A cần bỏ null:
+For example, Partner A requires omitting nulls:
 
 ```java
 ObjectMapper partnerAMapper = builder.build();
 partnerAMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ```
 
-Partner B cần giữ null:
+Partner B requires keeping nulls:
 
 ```java
 ObjectMapper partnerBMapper = builder.build();
 partnerBMapper.setSerializationInclusion(JsonInclude.Include.ALWAYS);
 ```
 
-Không đổi inclusion trên mapper dùng chung theo từng response. Tạo writer riêng nếu khác biệt chỉ là một lần ghi và Jackson hỗ trợ feature ở writer scope:
+Never toggle inclusion on a shared mapper per response. Create dedicated writers when the difference is scoped to a single write path and Jackson supports it at writer scope:
 
 ```java
 ObjectMapper partnerAOutputMapper = builder.build();
@@ -406,17 +406,17 @@ partnerAOutputMapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ObjectWriter omitNulls = partnerAOutputMapper.writerFor(PartnerAOrderResponse.class);
 ```
 
-Ví dụ này dùng mapper riêng vì inclusion là một phần của policy output ổn định cho Partner A. Nếu chỉ một property cần quy tắc khác, có thể dùng `@JsonInclude` trên DTO/property. Luôn test JSON output cuối cùng.
+This example uses a dedicated mapper because inclusion is part of Partner A's stable output policy. If only one property needs a different rule, use `@JsonInclude` on that DTO/property. Always verify the final JSON output.
 
-## 12. HTTP MVC: message converter là nơi chọn mapper
+## 12. HTTP MVC: Message Converters Select the Mapper
 
-Trong Spring MVC, `@RequestBody` và `@ResponseBody` thường đi qua `HttpMessageConverter`. Jackson converter đọc request dựa trên target Java type và request `Content-Type`; ghi response dựa trên return type và negotiated media type.
+In Spring MVC, `@RequestBody` and `@ResponseBody` normally pass through `HttpMessageConverter`. The Jackson converter reads requests based on target Java type and request `Content-Type`; it writes responses based on return type and negotiated media type.
 
-Một điểm quan trọng: chỉ khai báo nhiều `ObjectMapper` bean không làm Spring tự biết mapper nào dành cho Partner A. Converter cần được cấu hình để sử dụng mapper tương ứng và chỉ nhận media type phù hợp.
+An important point: simply declaring multiple `ObjectMapper` beans does not tell Spring which mapper belongs to Partner A. Converters must be configured to use the matching mapper and accept only the matching media types.
 
-### 12.1. Dùng vendor media type để tách contract
+### 12.1. Using vendor media types to separate contracts
 
-Nếu hai tích hợp có thể dùng media type riêng, đây là cách rõ ràng:
+If two integrations can use distinct media types, this is the cleanest approach:
 
 ```text
 Partner A: application/vnd.example.partner-a+json
@@ -424,7 +424,7 @@ Partner B: application/vnd.example.partner-b+json
 Internal:  application/json
 ```
 
-Đăng ký converter:
+Register the converters:
 
 ```java
 @Configuration
@@ -457,7 +457,7 @@ public class PartnerMessageConverterConfiguration implements WebMvcConfigurer {
 }
 ```
 
-`setSupportedMediaTypes()` giới hạn converter vào media type của hợp đồng tương ứng. Converter JSON mặc định vẫn có thể xử lý `application/json` cho internal API.
+`setSupportedMediaTypes()` scopes each converter to its contract's media type. The default JSON converter still handles `application/json` for the internal API.
 
 Endpoint:
 
@@ -472,24 +472,24 @@ public PartnerAOrderResponse receivePartnerA(
 }
 ```
 
-Request có media type khác sẽ không được endpoint/converter chấp nhận theo contract. `consumes` và `produces` mô tả điều kiện mapping/content negotiation; converter mới là thành phần thực hiện Jackson binding.
+Requests with other media types are rejected by the endpoint/converter per contract. `consumes` and `produces` govern mapping/content negotiation; the converter executes the Jackson binding.
 
-### 12.2. Không đăng ký hai converter cùng hỗ trợ một media type chung mà khác policy
+### 12.2. Never register two converters supporting the same generic media type with conflicting policies
 
-Nếu cả Partner A và Partner B đều gửi `application/json`, hai converter cùng hỗ trợ `application/json` có thể trở nên mơ hồ. Spring duyệt danh sách converter theo thứ tự và chọn converter phù hợp đầu tiên; kết quả có thể phụ thuộc thứ tự đăng ký thay vì partner identity.
+If both Partner A and Partner B send `application/json`, two converters both claiming `application/json` become ambiguous. Spring scans the converter list in order and picks the first match; behavior then depends on registration order rather than partner identity.
 
-Nếu có thể thay đổi contract, dùng vendor media type hoặc versioned media type. Nếu không thể thay đổi media type, hãy chọn một trong các cách:
+If you can adjust the contract, use vendor or versioned media types. If you cannot change the media type, pick one of these alternatives:
 
-- Tách endpoint và dùng argument resolver/handler có chọn mapper rõ ràng.
-- Nhận `JsonNode` rồi bind bằng reader/mapper của endpoint.
-- Viết converter tùy chỉnh có điều kiện theo target type và context rõ ràng.
-- Dùng adapter/client riêng ở phía outbound thay vì phụ thuộc converter MVC chung.
+- Separate endpoints and use argument resolvers/handlers that choose the mapper explicitly.
+- Accept `JsonNode` and bind using the endpoint's reader/mapper.
+- Write a custom converter conditioned on target type and explicit context.
+- Use dedicated adapters/clients on outbound paths rather than relying on shared MVC converters.
 
-Không thêm hai converter cùng `application/json` rồi hy vọng Spring tự nhận diện tên partner từ payload. Converter selection không tự hiểu business identity nếu contract không cung cấp tín hiệu.
+Never add two converters both handling `application/json` and hope Spring guesses the partner from the payload. Converter selection has no business-identity awareness unless the contract provides a signal.
 
-### 12.3. Bind thủ công từ `JsonNode` khi media type không phân biệt được
+### 12.3. Binding manually from `JsonNode` when media types cannot distinguish contracts
 
-Nếu hai endpoint cùng nhận `application/json` nhưng cần mapper khác nhau, có thể để MVC parse body thành `JsonNode`, sau đó bind tree bằng mapper đúng:
+If two endpoints both accept `application/json` yet require different mappers, MVC can parse the body into a `JsonNode` and the endpoint can bind the tree with the right mapper:
 
 ```java
 @RestController
@@ -514,27 +514,27 @@ public class PartnerWebhookController {
 }
 ```
 
-Đây là cách minh họa; controller cần inject service và xử lý lỗi theo ứng dụng. `JsonNode` được tạo bởi converter mặc định, sau đó mapper Partner A thực hiện tree-to-DTO binding. Cách này tránh đọc raw body hai lần, nhưng một số khác biệt ở tầng parser ban đầu như duplicate key hoặc coercion có thể đã được xử lý theo mapper tạo tree. Nếu các chính sách đó quan trọng, dùng custom argument resolver/converter đọc raw stream bằng mapper Partner A ngay từ đầu.
+This is an illustrative approach; the controller must inject the service and handle errors per application rules. `JsonNode` is parsed by the default converter, and then Partner A's mapper performs tree-to-DTO binding. This avoids reading the raw body twice, though certain parser-level behaviors—such as duplicate keys or initial token coercion—have already been handled by the tree-building mapper. If those parser-level policies matter, use a custom argument resolver/converter reading the raw stream directly with Partner A's mapper.
 
-### 12.4. Khi nào cần custom `HttpMessageConverter`?
+### 12.4. When do you need a custom `HttpMessageConverter`?
 
-Custom converter phù hợp khi cần:
+A custom converter fits when you need to:
 
-- Chọn mapper theo annotation trên controller parameter.
-- Áp dụng một reader cụ thể cho target DTO.
-- Kiểm tra schema/version header trước khi binding.
-- Xử lý envelope hoặc framing riêng.
-- Kiểm soát exception mapping/streaming đặc thù.
+- Pick a mapper via an annotation on a controller parameter.
+- Apply a specific reader for target DTOs.
+- Inspect schema/version headers prior to binding.
+- Handle custom envelopes or framing.
+- Control specialized exception mapping or streaming.
 
-Converter nên có `canRead`/`canWrite` hẹp và có thể dự đoán. Tránh một converter bắt mọi `Object.class` và mọi media type vì nó có thể chiếm quyền của converter JSON/XML/binary khác.
+Keep `canRead`/`canWrite` narrow and predictable. Avoid a converter matching `Object.class` and every media type, as it can intercept traffic meant for JSON/XML/binary converters.
 
-## 13. Outbound HTTP: một client cho mỗi đối tác
+## 13. Outbound HTTP: One Client per Partner
 
-Ở phía gọi đối tác, không nhất thiết phải dùng một converter MVC toàn cục. Có thể cấu hình HTTP client riêng theo hợp đồng.
+On outbound calls to partners, you do not need to rely on a global MVC converter. Configure a dedicated HTTP client per contract.
 
-### 13.1. `RestClient` với converter riêng
+### 13.1. `RestClient` with a dedicated converter
 
-Spring Framework 6.1 có `RestClient`. Ví dụ tạo client dùng mapper Partner A:
+Spring Framework 6.1 introduces `RestClient`. Example creating a client with Partner A's mapper:
 
 ```java
 MappingJackson2HttpMessageConverter partnerAJsonConverter =
@@ -552,11 +552,11 @@ RestClient partnerAClient = RestClient.builder()
         .build();
 ```
 
-Đoạn ví dụ thay Jackson converter mặc định trong danh sách của client và thêm converter có mapper Partner A. Giữ các converter khác như String, byte array, resource và form nếu client cần chúng.
+This replaces the client's default Jackson converter with one backed by Partner A's mapper, while keeping other converters (String, byte array, resource, form) intact if needed.
 
-Trong Spring Boot, có thể inject `RestClient.Builder` đã được customize thay vì gọi `RestClient.builder()` trực tiếp. Nếu builder được dùng cho nhiều client, tạo builder clone hoặc builder riêng theo API version và kiểm tra các customization không bị tích lũy giữa partner clients.
+In Spring Boot, inject a pre-customized `RestClient.Builder` instead of calling `RestClient.builder()` directly. If one builder is shared across clients, clone or instantiate separate builders so customizations do not leak between partner clients.
 
-Gọi API:
+Calling the API:
 
 ```java
 PartnerAOrderResponse response = partnerAClient.post()
@@ -568,11 +568,11 @@ PartnerAOrderResponse response = partnerAClient.post()
         .body(PartnerAOrderResponse.class);
 ```
 
-Client có mapper riêng nên serialization request và deserialization response tuân theo cùng partner contract. Nếu request và response có policy khác nhau, converter hoặc client có thể cần cấu hình reader/writer riêng.
+Because the client holds its own mapper, request serialization and response deserialization obey the same partner contract. If request and response follow different policies, configure separate readers/writers at the converter or client level.
 
-### 13.2. `RestTemplate` với message converter riêng
+### 13.2. `RestTemplate` with a dedicated message converter
 
-Với ứng dụng còn dùng `RestTemplate`, có thể tạo instance riêng và thay Jackson converter:
+For applications still using `RestTemplate`, create a separate instance and replace its Jackson converter:
 
 ```java
 MappingJackson2HttpMessageConverter partnerBConverter =
@@ -590,11 +590,11 @@ converters.add(0, partnerBConverter);
 partnerBRestTemplate.setMessageConverters(converters);
 ```
 
-Đây là cấu hình theo client instance. Không sửa `RestTemplate` dùng chung của ứng dụng sau khi đã bắt đầu phục vụ request. Nếu dùng `RestTemplateBuilder` của Spring Boot, có thể tạo instance theo builder để giữ timeout, request factory và interceptor chuẩn của ứng dụng rồi thay converter trong bước cấu hình cuối.
+This configuration is scoped to the client instance. Never mutate a shared `RestTemplate` after serving begins. With Spring Boot's `RestTemplateBuilder`, construct the instance from the builder to keep standard timeouts, request factories, and interceptors, then swap the converter as the final configuration step.
 
-## 14. Reactive HTTP: cấu hình `WebClient` codec riêng
+## 14. Reactive HTTP: Configuring Dedicated `WebClient` Codecs
 
-`WebClient` dùng codec thay cho `HttpMessageConverter`. Để dùng mapper Partner A, cấu hình Jackson encoder/decoder:
+`WebClient` uses codecs instead of `HttpMessageConverter`s. To use Partner A's mapper, configure Jackson encoders/decoders:
 
 ```java
 ExchangeStrategies partnerAStrategies = ExchangeStrategies.builder()
@@ -615,9 +615,9 @@ WebClient partnerAWebClient = WebClient.builder()
         .build();
 ```
 
-Constructor và codec configuration có thể khác giữa Spring Framework versions; hãy xác nhận signature của `Jackson2JsonEncoder`/`Jackson2JsonDecoder` trong version đang dùng. Trong Spring Boot, có thể sử dụng `WebClient.Builder` đã được customize rồi áp dụng `ExchangeStrategies` cho client cụ thể.
+Constructors and codec setup can differ across Spring Framework versions; verify `Jackson2JsonEncoder`/`Jackson2JsonDecoder` signatures for your version. In Spring Boot, start from an injected `WebClient.Builder` and apply `ExchangeStrategies` for the specific client.
 
-Gọi:
+Invocation:
 
 ```java
 Mono<PartnerAOrderResponse> result = partnerAWebClient.post()
@@ -629,15 +629,15 @@ Mono<PartnerAOrderResponse> result = partnerAWebClient.post()
         .bodyToMono(PartnerAOrderResponse.class);
 ```
 
-Không sửa codec của một `WebClient` đang được chia sẻ cho các integration khác. Tạo builder/client có cấu hình riêng ở startup và tái sử dụng.
+Never mutate codecs on a `WebClient` shared across integrations. Create separately configured builders/clients at startup and reuse them.
 
-## 15. Message broker cũng cần mapper theo contract
+## 15. Message Brokers Also Need Per-Contract Mappers
 
-HTTP không phải ranh giới duy nhất. Một ứng dụng có thể đọc event từ Kafka hoặc RabbitMQ với naming, schema và type policy riêng.
+HTTP is not the only boundary. An application may consume events from Kafka or RabbitMQ with distinct naming, schema, and type policies.
 
 ### 15.1. Spring Kafka
 
-Spring Kafka cung cấp JSON serializer/deserializer có thể nhận `ObjectMapper`:
+Spring Kafka provides JSON serializers/deserializers that accept an `ObjectMapper`:
 
 ```java
 JsonSerializer<PartnerAEvent> serializer =
@@ -647,35 +647,35 @@ JsonDeserializer<PartnerAEvent> deserializer =
         new JsonDeserializer<>(PartnerAEvent.class, partnerAMapper);
 ```
 
-Producer factory và consumer factory nên được cấu hình theo event contract. Nếu topic A và topic B dùng mapper khác nhau, tạo serializer/deserializer và factory tương ứng; không dùng một mapper global rồi thay feature trước mỗi record.
+Producer factories and consumer factories should be configured per event contract. If Topic A and Topic B use different mappers, construct separate serializers/deserializers and factories rather than flipping features on a global mapper before each record.
 
-Tùy Spring Kafka version, các constructor, type header policy và trusted package configuration có thể khác. Nếu dùng type headers, kiểm tra rõ consumer có tin header do producer gửi hay không; không cho metadata tùy ý chọn class ngoài allowlist. Ưu tiên target type cố định hoặc subtype mapping có kiểm soát.
+Depending on Spring Kafka version, constructors, type-header policies, and trusted-package settings differ. When using type headers, check whether consumers trust producer-sent headers; never let arbitrary metadata instantiate classes outside an allowlist. Prefer fixed target types or controlled subtype mappings.
 
 ### 15.2. RabbitMQ
 
-Với Spring AMQP, `Jackson2JsonMessageConverter` có thể được tạo từ mapper riêng:
+With Spring AMQP, `Jackson2JsonMessageConverter` can be constructed with a dedicated mapper:
 
 ```java
 Jackson2JsonMessageConverter partnerAMessageConverter =
         new Jackson2JsonMessageConverter(partnerAMapper);
 ```
 
-Gắn converter đó vào `RabbitTemplate` hoặc listener container factory của integration tương ứng. Nếu nhiều listener cần contract khác nhau, tạo các container factory/converter riêng.
+Attach that converter to the `RabbitTemplate` or listener container factory for that integration. When multiple listeners require different contracts, create separate container factories/converters.
 
-Kiểm tra message properties như content type, type header và trusted packages theo version Spring AMQP. Converter riêng không thay thế kiểm tra quyền producer, schema version và validation nghiệp vụ.
+Verify message properties such as content type, type headers, and trusted packages for your Spring AMQP version. Dedicated converters do not replace producer authentication, schema-version checks, or business validation.
 
-## 16. Chính sách đọc và ghi có thể khác nhau ngay trong cùng một tích hợp
+## 16. Read and Write Policies Can Differ Within the Same Integration
 
-Một partner có thể gửi dữ liệu theo format cũ nhưng muốn nhận output theo format mới. Khi đó, không nhất thiết phải dùng cùng một policy cho hai chiều.
+A partner may send inputs in an older format while expecting responses in a newer format. In that case, input and output do not need to share the exact same policy.
 
-Ví dụ:
+Example:
 
-- Input: chấp nhận `created_date` và alias cũ `createdAt`.
-- Output: chỉ ghi `created_date`.
-- Input: tolerant với field mới không biết.
-- Output: chỉ phát field nằm trong allowlist.
+- Input: accept `created_date` and legacy alias `createdAt`.
+- Output: emit only `created_date`.
+- Input: tolerant of unknown new fields.
+- Output: emit only allowlisted fields.
 
-Có thể dùng `ObjectReader` và `ObjectWriter` riêng:
+You can use separate `ObjectReader` and `ObjectWriter` instances:
 
 ```java
 ObjectReader partnerAInputReader = partnerAMapper
@@ -687,22 +687,22 @@ ObjectWriter partnerAOutputWriter = partnerAMapper
         .with(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Ví dụ feature date chỉ mang tính minh họa; hãy dùng đúng format được partner quy định. Nếu output cần serializer/module hoặc mix-in khác hẳn input, dùng mapper riêng cho write path hoặc DTO output riêng.
+The date feature example is purely illustrative; match the exact format specified by the partner. If output requires substantially different serializers/modules or mix-ins than input, use a separate mapper for the write path or separate output DTOs.
 
-Không mặc định rằng một mapper phải có cùng chính sách serialize và deserialize. Hãy ghi rõ input contract và output contract trong tài liệu tích hợp.
+Never assume a mapper must apply identical serialization and deserialization policies. Document input and output contracts explicitly in integration specifications.
 
-## 17. Mapper theo partner hay mapper theo format?
+## 17. Mapper per Partner or Mapper per Format?
 
-Một ứng dụng có thể có nhiều chiều phân chia:
+An application may slice mappers across multiple axes:
 
-- Theo đối tác: Partner A, Partner B.
-- Theo version: Partner A v1, Partner A v2.
-- Theo data format: JSON, CBOR, XML.
-- Theo mục đích: public API, internal event, file import.
+- By partner: Partner A, Partner B.
+- By version: Partner A v1, Partner A v2.
+- By data format: JSON, CBOR, XML.
+- By purpose: public API, internal event, file import.
 
-Không nhất thiết tạo mapper cho mọi tổ hợp nếu chúng có chung policy. Nhưng cũng không ép mọi thứ vào một mapper chỉ để giảm số bean.
+You do not need a mapper for every combination if several share the exact same policy. Neither should you force everything into one mapper just to minimize bean count.
 
-Một registry có thể biểu diễn rõ ranh giới:
+A registry can model boundaries cleanly:
 
 ```java
 public enum IntegrationContract {
@@ -739,21 +739,21 @@ public final class IntegrationMapperRegistry {
 }
 ```
 
-Trong ứng dụng Spring, thường dùng bean qualifier cho injection trực tiếp; registry hữu ích khi contract được chọn từ một mã logic đã xác thực ở runtime. Không dùng chuỗi class name do payload cung cấp để tra mapper hoặc khởi tạo mapper.
+In Spring applications, qualifiers handle direct injection; a registry is useful when the contract is selected from a verified logical code at runtime. Never use a payload-supplied class name string to look up or instantiate a mapper.
 
-## 18. Chọn contract từ request một cách an toàn
+## 18. Selecting Contracts Safely from Requests
 
-Nếu một endpoint nhận nhiều contract, tín hiệu chọn contract phải rõ và được kiểm tra:
+When an endpoint supports multiple contracts, the selection signal must be explicit and validated:
 
-- Route/path version đã công bố.
+- Published route/path version.
 - Vendor media type.
-- Header version do server quy định.
-- Message topic/subject đã cấu hình.
-- Partner identity được xác thực và ánh xạ sang contract trong server-side registry.
+- Server-defined version header.
+- Configured message topic/subject.
+- Authenticated partner identity mapped via a server-side registry.
 
-Không chọn mapper dựa vào field `mapperClass`, `javaType` hoặc tên package do payload gửi. Không cho request điều khiển module registration.
+Never select a mapper from a `mapperClass`, `javaType`, or package name field sent inside the payload. Never let requests control module registration.
 
-Ví dụ chọn adapter sau authentication:
+Example selecting an adapter after authentication:
 
 ```java
 IntegrationContract contract = contractRegistry.contractFor(authenticatedPartnerId);
@@ -761,11 +761,11 @@ ObjectReader reader = readers.get(contract);
 PartnerCommand command = reader.readValue(bodyBytes);
 ```
 
-`authenticatedPartnerId` phải đến từ credential/security context đã xác thực, không phải từ một field JSON không được kiểm chứng. Nếu route/media type đã chỉ rõ contract, vẫn kiểm tra caller có quyền dùng contract đó.
+`authenticatedPartnerId` must come from verified credentials/security context, never from an unverified JSON field. Even when route or media type determines the contract, still verify the caller is authorized to use that contract.
 
-## 19. Xử lý schema version và migration
+## 19. Handling Schema Versions and Migrations
 
-Partner có thể thay đổi contract theo thời gian. Có thể duy trì mapper/DTO theo version:
+Partner contracts evolve over time. You can maintain versioned mappers/DTOs:
 
 ```text
 Partner A v1 JSON -> PartnerAOrderV1 DTO --+
@@ -773,42 +773,42 @@ Partner A v1 JSON -> PartnerAOrderV1 DTO --+
 Partner A v2 JSON -> PartnerAOrderV2 DTO --+
 ```
 
-Version cũ có thể dùng `order_id`, version mới dùng `id`; adapter chịu trách nhiệm chuyển đổi. Domain chỉ nhận một command canonical.
+The older version might use `order_id` while the newer uses `id`; the adapter handles conversion. The domain sees only one canonical command.
 
-Quy trình:
+Workflow:
 
-1. Xác định version qua route, media type parameter hoặc metadata đã công bố.
-2. Chọn reader/mapper cố định cho version đó.
-3. Deserialize vào DTO versioned.
-4. Validate theo schema/constraint của version.
-5. Migrate DTO sang command canonical.
-6. Ghi metric version và thời điểm ngừng hỗ trợ version cũ.
+1. Determine version via route, media type parameter, or published metadata.
+2. Select a fixed reader/mapper for that version.
+3. Deserialize into the versioned DTO.
+4. Validate against that version's schema/constraints.
+5. Translate the DTO into the canonical command.
+6. Record version metrics and deprecation dates for older versions.
 
-Không thay đổi mapper đang dùng để “tạm hỗ trợ” một version mới trong request. Tạo cấu hình version riêng và test fixture cho từng version.
+Never mutate an active mapper to "temporarily support" a new version mid-request. Maintain separate version configurations and test fixtures per version.
 
-## 20. Không để custom serializer/deserializer chứa logic partner tùy tiện
+## 20. Do Not Embed Arbitrary Partner Logic in Custom Serializers/Deserializers
 
-Một custom handler nên biểu diễn một kiểu dữ liệu hoặc một quy tắc wire format rõ ràng. Nếu một `MoneyDeserializer` kiểm tra partner name từ global state để quyết định format, handler trở nên phụ thuộc request và không an toàn khi dùng đồng thời.
+A custom handler should represent a specific data type or wire-format rule. If a `MoneyDeserializer` checks a partner name from global state to choose a format, that handler becomes request-dependent and unsafe for concurrent execution.
 
-Các cách tốt hơn:
+Better approaches:
 
-- Tạo `PartnerAMoneyDeserializer` và `PartnerBMoneyDeserializer` trong module riêng.
-- Dùng DTO/property annotation khác nhau nếu format chỉ khác ở property cụ thể.
-- Dùng contextual deserializer với metadata bất biến trên property.
-- Chuyển đổi trong adapter sau khi deserialize raw DTO nếu khác biệt là nghiệp vụ chứ không phải token format.
+- Create `PartnerAMoneyDeserializer` and `PartnerBMoneyDeserializer` in separate modules.
+- Use different DTO/property annotations when formatting differs only on specific properties.
+- Use contextual deserializers driven by immutable property metadata.
+- Convert in the adapter after deserializing raw DTOs when differences are business semantics rather than token formats.
 
-Không gọi database, HTTP hoặc service khác từ custom deserializer. Nếu format phụ thuộc dữ liệu động từ hệ thống, deserialize thành raw value trước rồi xử lý ở application service.
+Never call databases, HTTP endpoints, or external services from custom deserializers. If format resolution depends on dynamic system data, deserialize to raw values first and resolve them in the application service.
 
-## 21. Cấu hình module chung và module riêng
+## 21. Shared Modules vs. Dedicated Modules
 
-Một số module cần cho mọi mapper, ví dụ Java Time hoặc Kotlin; một số module chỉ dành cho một integration.
+Some modules belong to every mapper (e.g., Java Time or Kotlin), while others belong to a single integration.
 
-Có thể chia:
+You can partition them as:
 
 ```text
 Common Jackson modules
   - JavaTimeModule
-  - ParameterNamesModule (nếu cần)
+  - ParameterNamesModule (if needed)
   - application-wide scalar modules
 
 Partner A modules
@@ -821,13 +821,13 @@ Partner B modules
   - PartnerB subtype mapping
 ```
 
-Khi dùng Spring Boot builder, các module common có thể được đăng ký ở baseline. Module partner-specific được thêm sau khi `builder.build()` trên mapper riêng.
+With the Spring Boot builder, common modules can be registered in the baseline. Partner-specific modules are added after `builder.build()` on the dedicated mapper.
 
-Không đăng ký module partner-specific vào mapper `@Primary` nếu internal API không dùng contract đó. Nếu một kiểu domain có wire format khác nhau theo đối tác, DTO/adapter riêng thường rõ ràng hơn một serializer global cho domain entity.
+Do not register partner-specific modules on the `@Primary` mapper if the internal API does not follow that contract. If a domain type has different wire representations across partners, separate DTOs/adapters are usually clearer than global serializers on domain entities.
 
-## 22. Kiểm soát mix-in theo mapper
+## 22. Controlling Mix-Ins per Mapper
 
-Mix-in hữu ích khi cần áp dụng annotation cho class không sửa được. Nhưng mix-in được gắn vào mapper cụ thể:
+Mix-ins are handy when applying annotations to uneditable classes. However, mix-ins bind to a specific mapper:
 
 ```java
 partnerAMapper.addMixIn(
@@ -835,13 +835,13 @@ partnerAMapper.addMixIn(
         PartnerAOrderMixin.class);
 ```
 
-Không thêm mix-in Partner A vào mapper dùng cho Partner B nếu nó đổi tên field, visibility hoặc creator. Một mix-in có thể thay đổi serialize và deserialize, do đó cần test cả hai chiều.
+Do not register Partner A's mix-in on Partner B's mapper if it alters field names, visibility, or creators. Mix-ins can affect both serialization and deserialization, so test both directions.
 
-Nếu cùng class legacy được dùng bởi hai tích hợp với contract khác nhau, có thể dùng hai mapper riêng, mỗi mapper có mix-in riêng. Tuy nhiên, DTO adapter riêng vẫn thường dễ hiểu hơn nếu hai contract khác nhau nhiều.
+If the same legacy class is used by two integrations with different contracts, use two separate mappers, each with its own mix-in. Still, separate adapter DTOs are usually easier to understand when the two contracts diverge heavily.
 
-## 23. Kiểm soát subtype và polymorphic policy theo tích hợp
+## 23. Controlling Subtypes and Polymorphic Policies per Integration
 
-Một partner có thể gửi nhiều loại event qua field `kind`. Subtype allowlist của partner đó nên nằm trong mapper/DTO của integration:
+A partner may send multiple event variants distinguished by a `kind` field. That partner's subtype allowlist belongs in that integration's mapper/DTO:
 
 ```java
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME,
@@ -855,11 +855,11 @@ public interface PartnerAEvent {
 }
 ```
 
-Không dùng default typing rộng cho payload bên ngoài. Không để type ID hoặc class name do partner gửi khởi tạo bất kỳ class nào trên classpath. Nếu Partner B có event vocabulary khác, dùng base type/DTO và allowlist riêng.
+Never enable broad default typing on external payloads. Never let partner-supplied type IDs or class names instantiate arbitrary classes on the classpath. If Partner B has a different event vocabulary, use a separate base type/DTO and allowlist.
 
-## 24. Kiểm thử mapper theo từng hợp đồng
+## 24. Testing Each Mapper by Its Contract
 
-Mỗi mapper cần một bộ contract test riêng. Ví dụ Partner A:
+Each mapper needs its own contract test suite. Partner A example:
 
 ```java
 class PartnerAObjectMapperTest {
@@ -885,11 +885,11 @@ class PartnerAObjectMapperTest {
 }
 ```
 
-Partner B test riêng với JSON camelCase và ISO date. Không dùng cùng fixture rồi chỉ đổi mapper; fixture nên đại diện đúng payload thực tế của từng đối tác.
+Test Partner B separately using camelCase JSON and ISO dates. Never reuse the same fixture and simply swap mappers; fixtures should represent each partner's real payloads.
 
-## 25. Kiểm thử rằng các mapper không ảnh hưởng lẫn nhau
+## 25. Testing That Mappers Do Not Interfere With Each Other
 
-Một test quan trọng là deserialize payload Partner A bằng mapper A thành công, còn mapper B giữ policy riêng:
+An important test checks that Partner A's payload deserializes cleanly with Mapper A while Mapper B enforces its own policy:
 
 ```java
 @Test
@@ -908,19 +908,19 @@ void partnerPoliciesRemainIndependent() throws Exception {
 }
 ```
 
-Điều kiện cụ thể phụ thuộc DTO và strictness của mapper. Mục tiêu là chứng minh cấu hình A không bị áp dụng ngầm cho B.
+Exact conditions depend on DTO definitions and mapper strictness. The goal is proving Partner A's settings do not leak implicitly into Partner B.
 
-Test thêm:
+Also test:
 
-- Partner A unknown property được bỏ qua theo policy; Partner B từ chối.
-- Date format A không được chấp nhận ở B.
-- Custom enum A không thay đổi output enum B.
-- Mix-in A không đổi property của internal mapper.
-- Serialization output của mỗi partner có tên field và null policy riêng.
+- Partner A unknown properties are ignored per policy; Partner B rejects them.
+- Date format A is rejected by B.
+- Partner A's custom enum rules do not change Partner B's enum output.
+- Mix-in A does not alter internal mapper properties.
+- Each partner's serialization output has its own field names and null policies.
 
-## 26. Kiểm thử Spring HTTP converter và content negotiation
+## 26. Testing Spring HTTP Converters and Content Negotiation
 
-Unit test mapper không chứng minh MVC dùng đúng converter. Dùng `MockMvc` hoặc `WebTestClient` để kiểm tra ranh giới HTTP:
+Mapper unit tests do not prove MVC selects the right converter. Use `MockMvc` or `WebTestClient` to test the HTTP boundary:
 
 ```java
 mockMvc.perform(post("/partner-a/orders")
@@ -930,136 +930,136 @@ mockMvc.perform(post("/partner-a/orders")
     .andExpect(status().isAccepted());
 ```
 
-Kiểm tra thêm:
+Also verify:
 
-- Request đúng vendor media type được bind bằng mapper A.
-- Request media type không hỗ trợ bị từ chối (thường 415).
-- Body sai format trả lỗi 400 theo error contract.
-- Response `Content-Type` đúng representation.
-- `Accept` không được hỗ trợ có thể dẫn đến 406.
-- Internal endpoint vẫn dùng mapper mặc định, không bị partner converter chiếm.
+- Requests with the vendor media type bind using Mapper A.
+- Unsupported media types are rejected (typically `415`).
+- Malformed bodies return `400` per the error contract.
+- Response `Content-Type` matches the negotiated representation.
+- Unsupported `Accept` headers yield `406`.
+- Internal endpoints still use the default mapper without being hijacked by partner converters.
 
-Nếu hai converter cùng hỗ trợ `application/json`, test thứ tự converter và target type rõ ràng. Tốt hơn là dùng media type riêng hoặc argument resolver khi policy cần phân biệt theo endpoint.
+If two converters both support `application/json`, explicitly test converter ordering and target types. Prefer distinct media types or argument resolvers whenever policies differ per endpoint.
 
-## 27. Kiểm thử outbound client
+## 27. Testing Outbound Clients
 
-Với `RestClient`/`WebClient`, test cần xác nhận cả body và header:
+For `RestClient`/`WebClient`, tests should verify both bodies and headers:
 
-- Request `Content-Type` đúng.
-- Request `Accept` đúng.
-- JSON body được serialize bằng mapper partner.
-- Response body được deserialize bằng mapper partner.
-- Response media type không đúng bị từ chối hoặc xử lý theo policy.
-- Lỗi mapping không bị biến thành response thành công.
+- Request `Content-Type` is accurate.
+- Request `Accept` is accurate.
+- Request JSON bodies serialize with the partner mapper.
+- Response JSON bodies deserialize with the partner mapper.
+- Wrong response media types are rejected or handled per policy.
+- Mapping failures never turn into successful responses.
 
-Có thể dùng MockWebServer, WireMock hoặc mock HTTP server để ghi lại bytes/header. Đừng chỉ mock `PartnerAClient` vì test đó bỏ qua serializer và message converter thật.
+Use `MockWebServer`, WireMock, or a mock HTTP server to capture raw bytes and headers. Do not mock `PartnerAClient` exclusively, because doing so skips the real serializer and message converter.
 
-## 28. Kiểm thử message converter và consumer factory
+## 28. Testing Message Converters and Consumer Factories
 
-Với Kafka/RabbitMQ, kiểm tra:
+For Kafka/RabbitMQ, verify:
 
-- Producer serializer dùng đúng mapper.
-- Consumer deserializer dùng đúng mapper và target type.
-- Type headers/schema metadata được kiểm soát.
-- Unknown type ID hoặc untrusted class bị từ chối.
-- Payload version cũ được xử lý theo compatibility policy.
-- Mapper của topic/queue khác không bị ảnh hưởng.
-- Error handler, retry và dead-letter phân biệt lỗi tạm thời với payload không hợp lệ.
+- Producer serializers use the right mapper.
+- Consumer deserializers use the right mapper and target type.
+- Type headers and schema metadata are constrained.
+- Unknown type IDs or untrusted classes are rejected.
+- Older payload versions are handled per compatibility policy.
+- Mappers for other topics/queues remain unaffected.
+- Error handlers, retries, and dead-letter queues distinguish transient errors from invalid payloads.
 
-Không chỉ test gọi `mapper.readValue()` trực tiếp nếu production dùng Spring Kafka/Rabbit converter. Integration test nên đi qua serializer/deserializer hoặc converter được cấu hình trong container factory.
+Do not test only `mapper.readValue()` directly if production uses Spring Kafka/Rabbit converters. Integration tests should exercise the serializer/deserializer or converter configured on the container factory.
 
-## 29. Quản lý lỗi theo hợp đồng
+## 29. Managing Errors per Contract
 
-Mỗi tích hợp có thể cần error mapping khác nhau, nhưng lỗi nội bộ nên được phân loại nhất quán:
+Each integration may need distinct error mappings, yet internal errors should be classified uniformly:
 
-| Lỗi | Ý nghĩa | Xử lý |
+| Error | Meaning | Handling |
 |---|---|---|
-| Unsupported media type | Không có mapper/converter cho format | Từ chối sớm, không đoán format |
-| Parse error | Bytes/text không đúng cú pháp format | Báo malformed payload |
-| Mapping error | Token/field không phù hợp DTO | Báo field/type invalid |
-| Validation error | DTO được tạo nhưng vi phạm constraint | Trả lỗi validation theo contract |
-| Business error | Dữ liệu hợp lệ về cấu trúc nhưng thao tác không được phép | Trả mã nghiệp vụ |
-| Schema/version error | Version không được hỗ trợ hoặc schema ID không tìm thấy | Quarantine hoặc từ chối theo policy |
-| Transport error | Timeout, kết nối hoặc body bị cắt | Retry có giới hạn nếu phù hợp |
+| Unsupported media type | No mapper/converter matches format | Reject early without guessing format |
+| Parse error | Bytes/text violate format syntax | Report malformed payload |
+| Mapping error | Token/field incompatible with DTO | Report invalid field/type |
+| Validation error | DTO instantiated yet violates constraints | Return validation error per contract |
+| Business error | Structurally valid yet operation disallowed | Return business error code |
+| Schema/version error | Unsupported version or unknown schema ID | Quarantine or reject per policy |
+| Transport error | Timeout, connection failure, or truncated body | Bounded retry if appropriate |
 
-Không trả stack trace hoặc raw payload nhạy cảm. Có thể log integration name, contract version, correlation ID, exception type và field path sau khi redaction.
+Never return stack traces or sensitive raw payloads. Log integration name, contract version, correlation ID, exception type, and redacted field paths.
 
-## 30. Hiệu năng và số lượng mapper
+## 30. Performance and Mapper Count
 
-Nhiều mapper không đồng nghĩa phải tạo một mapper mới cho mỗi request. Tạo mapper có chi phí khởi tạo và cache serializer/deserializer. Nên tạo một lần cho mỗi contract/configuration ổn định rồi tái sử dụng.
+Having multiple mappers does not mean instantiating a new mapper per request. Mappers carry initialization cost and serializer/deserializer caches. Build one instance per stable contract/configuration and reuse it.
 
-Một ứng dụng có thể có vài mapper theo partner/version/format; số lượng đó thường nhỏ và có chủ đích. Nếu số lượng tenant hoặc schema động lên đến hàng nghìn, không nên tạo mapper không giới hạn cho từng tenant. Hãy dùng một cấu hình chung với reader/writer theo policy có thể biểu diễn cục bộ, cache bounded hoặc thiết kế adapter/version strategy khác.
+An application might maintain a handful of mappers by partner, version, or format; that count is small and intentional. If the system supports thousands of dynamic tenants or schemas, do not allocate unbounded mappers per tenant. Use a shared base configuration with locally scoped readers/writers, bounded caches, or a different adapter/version strategy.
 
-Không lưu mapper trong map không giới hạn theo header do client gửi. Chỉ chọn từ registry allowlist do server quản lý.
+Never store mappers in an unbounded map keyed by client-sent headers. Select only from a server-managed allowlist registry.
 
-## 31. Vòng đời và thread safety
+## 31. Lifecycle and Thread Safety
 
-Sau khi cấu hình xong, `ObjectMapper`, `ObjectReader` và `ObjectWriter` có thể được tái sử dụng theo thiết kế của Jackson. Để giữ an toàn:
+Once configured, `ObjectMapper`, `ObjectReader`, and `ObjectWriter` are reusable per Jackson's design. To keep them safe:
 
-- Đăng ký module, mix-in và feature trước khi mapper được dùng.
-- Không thay đổi mapper sau startup.
-- Dùng reader/writer bất biến cho biến thể theo use case.
-- Custom serializer/deserializer nên stateless hoặc giữ cấu hình bất biến.
-- Không lưu request-specific value trong field của serializer/deserializer.
-- Không giữ `JsonParser`/`JsonGenerator` qua nhiều lần gọi.
-- Không tạo mapper mới cho từng request.
+- Register modules, mix-ins, and features before the mapper is used.
+- Never mutate mappers after startup.
+- Use immutable readers/writers for per-use-case variations.
+- Keep custom serializers/deserializers stateless or backed by immutable configuration.
+- Never store request-specific values in serializer/deserializer fields.
+- Never retain `JsonParser`/`JsonGenerator` across calls.
+- Never instantiate new mappers per request.
 
-Nếu cần đổi contract, tạo bean/configuration version mới và rollout có kiểm soát. Không mutate mapper đang được nhiều thread sử dụng.
+When contracts change, build a new bean/configuration version and roll it out cleanly. Never mutate a mapper actively shared across threads.
 
-## 32. Những lỗi thiết kế thường gặp
+## 32. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Một mapper global cho mọi partner | Naming/date/null/unknown policy xung đột | Mapper theo hợp đồng hoặc reader/writer theo phạm vi |
-| Thay feature mapper theo request | Race condition và cache không nhất quán | Cấu hình mapper ở startup |
-| Chỉ khai báo nhiều bean mapper | Spring converter vẫn dùng mapper khác | Cấu hình converter/client/codec rõ ràng |
-| Hai MVC converter cùng hỗ trợ `application/json` | Chọn converter phụ thuộc thứ tự | Vendor media type hoặc argument resolver |
-| Dùng domain entity cho mọi partner | Annotation và field nhạy cảm bị trộn | DTO riêng và adapter |
-| Dùng `@Primary` thay cho qualifier ở integration | Bean mặc định bị inject nhầm | `@Qualifier` theo partner/client |
-| Tạo mapper mới mỗi request | Tốn startup và mất cache | Tạo mapper singleton theo contract |
-| Dùng `JsonNode` mà không nghĩ tới parser policy | Duplicate/coercion đã bị xử lý theo mapper ban đầu | Custom converter nếu parser-level policy quan trọng |
-| Để payload chọn mapper/class | Có thể khởi tạo type hoặc policy không được phép | Registry allowlist và authenticated identity |
-| Không test HTTP/message converter thật | Unit mapper pass nhưng transport dùng mapper khác | Integration test qua ranh giới thật |
+| One global mapper for all partners | Conflicting naming/date/null/unknown policies | Mapper per contract or scoped readers/writers |
+| Mutating mapper features per request | Race conditions and inconsistent caches | Configure mappers at startup |
+| Declaring multiple mapper beans only | Spring converters still use a different mapper | Wire converters/clients/codecs explicitly |
+| Two MVC converters both supporting `application/json` | Converter selection depends on ordering | Vendor media types or argument resolvers |
+| Sharing domain entities across all partners | Annotations and sensitive fields get tangled | Separate DTOs and adapters |
+| Using `@Primary` instead of qualifiers at integrations | Default bean injected by mistake | `@Qualifier` per partner/client |
+| Creating a new mapper per request | Startup overhead and lost caches | Singleton mapper per contract |
+| Using `JsonNode` without considering parser policies | Duplicates/coercion already handled by initial mapper | Custom converter if parser-level policy matters |
+| Letting payloads pick mappers/classes | Can instantiate unauthorized types or policies | Allowlist registry and verified identity |
+| Skipping real HTTP/message converter tests | Unit mapper passes while transport uses another mapper | Integration tests across real boundaries |
 
-## 33. Quy trình thiết kế nhiều chính sách đọc ghi
+## 33. Workflow for Designing Multiple Read/Write Policies
 
-Khi tích hợp thêm một hệ thống, thực hiện theo trình tự:
+When adding a new system integration, follow these steps:
 
-1. Thu thập payload input/output mẫu và schema/version của hệ thống đó.
-2. Ghi rõ property naming, date/time, null, unknown field, coercion, subtype và format.
-3. Xác định khác biệt nào là mapper-wide, khác biệt nào có thể dùng `ObjectReader`/`ObjectWriter`.
-4. Tạo DTO riêng nếu semantics hoặc field allowlist khác model nội bộ.
-5. Khai báo mapper bean có tên rõ và inject bằng `@Qualifier`.
-6. Nếu là HTTP inbound, cấu hình message converter/argument resolver phù hợp; không chỉ khai báo mapper bean.
-7. Nếu là HTTP outbound, tạo `RestClient`, `RestTemplate` hoặc `WebClient` riêng với converter/codec phù hợp.
-8. Nếu là broker, cấu hình serializer/deserializer và container factory theo contract.
-9. Chuyển DTO sang command/domain model ở adapter.
-10. Viết contract test, mismatch test và integration test qua transport.
-11. Ghi nhận schema version, error mapping và compatibility window.
-12. Tạo mapper một lần, tái sử dụng và theo dõi lỗi theo integration.
+1. Gather sample input/output payloads and the system's schema/version specs.
+2. Document property naming, date/time, null, unknown-field, coercion, subtype, and format rules.
+3. Determine which differences are mapper-wide vs. handled by `ObjectReader`/`ObjectWriter`.
+4. Create separate DTOs if semantics or field allowlists differ from internal models.
+5. Declare named mapper beans and inject them with `@Qualifier`.
+6. For inbound HTTP, configure matching message converters or argument resolvers—never just the mapper bean alone.
+7. For outbound HTTP, create dedicated `RestClient`, `RestTemplate`, or `WebClient` instances with matching converters/codecs.
+8. For brokers, configure serializers/deserializers and container factories per contract.
+9. Translate DTOs into canonical commands/domain models inside adapters.
+10. Write contract tests, mismatch tests, and transport integration tests.
+11. Document schema versions, error mappings, and compatibility windows.
+12. Instantiate each mapper once, reuse it, and monitor errors per integration.
 
-## 34. Checklist trước khi đưa integration vào production
+## 34. Pre-Production Checklist for Integrations
 
-- [ ] Có input/output contract và payload fixture của đối tác.
-- [ ] DTO chỉ chứa field mà đối tác được phép gửi.
-- [ ] Mapper/reader/writer có tên và phạm vi rõ ràng.
-- [ ] Module, mix-in, date format và naming policy được cấu hình trước khi dùng.
-- [ ] Mapper được inject bằng `@Qualifier` ở adapter/client.
-- [ ] Không mutate mapper theo request.
-- [ ] `@Primary` chỉ dùng cho default mapper có chủ đích.
-- [ ] MVC converter hỗ trợ đúng media type và mapper.
-- [ ] Không có converter mơ hồ cùng hỗ trợ một media type chung với policy khác nhau.
-- [ ] Outbound HTTP client dùng đúng converter/codec.
-- [ ] Message broker dùng serializer/deserializer và type policy riêng.
-- [ ] Input/output policy được kiểm tra độc lập.
-- [ ] Unknown field, coercion, null và date format có test rõ.
-- [ ] DTO được chuyển sang canonical command/domain model.
-- [ ] Error response không lộ raw payload/stack trace.
-- [ ] Integration test xác nhận bytes, header và mapper thật.
-- [ ] Có schema version và kế hoạch tương thích khi contract thay đổi.
+- [ ] Partner input/output contracts and payload fixtures are documented.
+- [ ] DTOs contain only fields the partner is allowed to send.
+- [ ] Mappers/readers/writers have clear names and scopes.
+- [ ] Modules, mix-ins, date formats, and naming policies are finalized before use.
+- [ ] Mappers are injected via `@Qualifier` in adapters/clients.
+- [ ] Mappers are never mutated per request.
+- [ ] `@Primary` is reserved intentionally for the default mapper.
+- [ ] MVC converters match the right media types and mappers.
+- [ ] No ambiguous converters compete over a shared media type with conflicting policies.
+- [ ] Outbound HTTP clients use matching converters/codecs.
+- [ ] Message brokers use dedicated serializers/deserializers and type policies.
+- [ ] Input and output policies are tested independently.
+- [ ] Unknown fields, coercion, nulls, and date formats have explicit tests.
+- [ ] DTOs translate to canonical commands/domain models.
+- [ ] Error responses omit raw payloads and stack traces.
+- [ ] Integration tests verify real bytes, headers, and mappers.
+- [ ] Schema versioning and compatibility transition plans are defined.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-Khi nhiều hệ thống có hợp đồng khác nhau, hãy đặt chính sách Jackson ở ranh giới tích hợp tương ứng. Dùng `ObjectMapper` riêng khi khác biệt liên quan module, naming, mix-in, subtype hoặc nhiều cấu hình; dùng `ObjectReader`/`ObjectWriter` khi chỉ cần biến thể đọc/ghi cục bộ. Trong Spring MVC, mapper bean không tự quyết định converter nào được dùng: cần cấu hình message converter và media type rõ ràng. Với outbound HTTP hoặc message broker, tạo client/converter/codec riêng cho từng hợp đồng.
+When multiple systems follow different contracts, place Jackson policies at each corresponding integration boundary. Use dedicated `ObjectMapper`s when differences involve modules, naming, mix-ins, subtypes, or broad settings; use `ObjectReader`/`ObjectWriter` when only local read/write variations are needed. In Spring MVC, declaring mapper beans alone does not control which converter runs: configure message converters and media types explicitly. For outbound HTTP or message brokers, create separate clients, converters, or codecs per contract.
 
-Giữ DTO theo đối tác và chuyển chúng về model nội bộ qua adapter. Không mutate mapper theo request, không để payload chọn class/mapper tùy ý và không dùng một converter mơ hồ cho nhiều contract cùng media type. Kiểm thử mapper, transport converter, header, bytes và schema version riêng cho từng integration. Khi mỗi ranh giới có một chính sách đọc/ghi được đặt tên và kiểm thử rõ, thay đổi của một đối tác sẽ ít có nguy cơ làm hỏng các tích hợp còn lại.
+Keep DTOs per partner and translate them to internal models via adapters. Never mutate mappers per request, never let payloads pick arbitrary classes or mappers, and never register ambiguous converters sharing the same media type. Test mappers, transport converters, headers, raw bytes, and schema versions independently per integration. When each boundary owns a clearly named and thoroughly tested read/write policy, changes from one partner are far less likely to break other integrations.

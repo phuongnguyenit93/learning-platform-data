@@ -1,127 +1,127 @@
-# Xử lý lỗi render mà không làm mất dấu nguyên nhân
+# Handling Rendering Errors Without Losing the Root Cause
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Bài học thuộc chương **Ngoại lệ và phục hồi** của module `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Khi flow chuyển tới một view state, ứng dụng phải chuẩn bị model, chọn view, phân giải template và ghi nội dung vào HTTP response. Một lỗi ở bất kỳ giai đoạn nào cũng có thể khiến người dùng chỉ nhìn thấy trang lỗi chung, trong khi nguyên nhân thật nằm ở một property null, template thiếu, message không được phân giải, formatter sai hoặc kết nối bị ngắt.
+This lesson belongs to the **Exceptions and Recovery** chapter of the `SPRING_WEB_FLOW` module. Spring Web Flow models multi-step web journeys using states, events, transitions, and subflows. When a flow transitions to a view state, the application must prepare the model, select a view, resolve a template, and write content to the HTTP response. An error at any stage can cause users to see only a generic error page, whereas the real cause lies in a null property, missing template, unresolved message, broken formatter, or dropped connection.
 
-Một lỗi render thường xuất hiện sau khi flow đã xử lý event hoặc thậm chí đã thực hiện một tác dụng phụ nghiệp vụ. Nếu ứng dụng bắt ngoại lệ rồi chỉ ghi một dòng “render failed”, thay thế nguyên nhân bằng một thông báo chung hoặc thử chạy lại toàn bộ transition, việc điều tra sẽ khó hơn và có thể gây cập nhật lặp. Mục tiêu của bài học là giữ lại đầy đủ dấu vết kỹ thuật, phân loại đúng nơi lỗi phát sinh và phục hồi giao diện an toàn.
+A rendering error often surfaces after the flow has processed an event or even performed a business side effect. If the application catches the exception and merely logs "render failed," replaces the cause with a generic message, or tries re-running the entire transition, investigation becomes harder and duplicate updates may occur. This lesson aims to preserve full technical traces, classify where errors originate accurately, and recover the interface safely.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi trong quá trình thực thi flow với lỗi chuẩn bị model, phân giải view và render template.
-- Giữ nguyên exception cause chain khi ghi log hoặc chuyển ngoại lệ qua các tầng.
-- Ghi nhận flow ID, state, event, view và correlation ID để truy vết.
-- Chọn đúng tầng xử lý lỗi: flow handler, Spring MVC hoặc servlet error handling.
-- Trả thông báo an toàn cho người dùng mà không lộ stack trace hay dữ liệu nội bộ.
-- Thiết kế phục hồi và kiểm thử mà không vô tình chạy lại tác dụng phụ nghiệp vụ.
+- Distinguish errors during flow execution from errors in model preparation, view resolution, and template rendering.
+- Preserve the exception cause chain when logging or passing exceptions across layers.
+- Record flow ID, state, event, view, and correlation ID for tracing.
+- Choose the right error-handling layer: flow handler, Spring MVC, or servlet error handling.
+- Return safe messages to users without exposing stack traces or internal data.
+- Design recovery and tests without accidentally re-running business side effects.
 
-## 1. Render là một chuỗi bước, không phải một thao tác đơn lẻ
+## 1. Rendering Is a Sequence of Steps, Not a Single Operation
 
-Trong một flow nhiều bước, việc hiển thị màn hình thường đi qua các giai đoạn:
+In a multi-step flow, displaying a screen typically passes through these stages:
 
-1. **Tiếp nhận request:** Spring MVC và flow handler nhận request, xác định flow execution và event cần xử lý.
-2. **Thực thi flow:** Spring Web Flow khôi phục execution, xử lý event, chạy transition/action và xác định state hiện tại.
-3. **Chuẩn bị model:** ứng dụng tải dữ liệu cần thiết, chuẩn bị form object, message và các thuộc tính view.
-4. **Chọn và phân giải view:** flow xác định view ID; view resolver hoặc cơ chế tích hợp tìm template/đích render.
-5. **Render template:** JSP, Thymeleaf hoặc view technology khác truy cập model, message source, formatter và tạo nội dung.
-6. **Ghi response:** nội dung được ghi vào response stream và gửi về trình duyệt.
+1. **Request intake:** Spring MVC and the flow handler receive the request, identify the flow execution, and determine the event to process.
+2. **Flow execution:** Spring Web Flow restores the execution, processes the event, runs transitions/actions, and determines the current state.
+3. **Model preparation:** the application loads required data, prepares form objects, messages, and view attributes.
+4. **View selection and resolution:** the flow picks a view ID; the view resolver or integration layer locates the template/rendering target.
+5. **Template rendering:** JSP, Thymeleaf, or another view technology accesses the model, message source, formatters, and produces output.
+6. **Writing the response:** content is written to the response stream and sent to the browser.
 
-Một lỗi hiển thị có thể phát sinh ở nhiều điểm. Ví dụ, action tải dữ liệu ném exception trước khi view được chọn; template truy cập một property không tồn tại; formatter không chuyển đổi được giá trị; hoặc client ngắt kết nối trong lúc response đang được ghi.
+A display error can arise at many points. For example, a data-loading action throws an exception before a view is chosen; a template accesses a nonexistent property; a formatter fails to convert a value; or the client disconnects while the response is being written.
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["Khôi phục flow execution"]
-    B --> C["Xử lý event và transition"]
-    C --> D["Chuẩn bị model và message"]
-    D --> E["Chọn view và view resolver"]
+    A["HTTP request"] --> B["Restore flow execution"]
+    B --> C["Process event and transition"]
+    C --> D["Prepare model and messages"]
+    D --> E["Select view and view resolver"]
     E --> F["Render template"]
-    F --> G["Ghi HTTP response"]
-    C -. "Exception" .-> H["Phân loại và ghi nhận nguyên nhân"]
+    F --> G["Write HTTP response"]
+    C -. "Exception" .-> H["Classify and record root cause"]
     D -. "Exception" .-> H
     E -. "Exception" .-> H
     F -. "Exception" .-> H
     G -. "Exception" .-> H
-    H --> I["Phục hồi phù hợp hoặc error response"]
+    H --> I["Appropriate recovery or error response"]
 ```
 
-Điểm quan trọng là phải xác định **giai đoạn nào thất bại**. Nếu lỗi xảy ra trong action chuẩn bị dữ liệu, thay template có thể không giải quyết được. Nếu template thiếu, sửa service nghiệp vụ có thể chỉ làm che khuất nguyên nhân.
+The key is pinpointing **which stage failed**. If the error happens in a data-preparation action, swapping templates may not solve it. If the template is missing, editing business services only obscures the cause.
 
-## 2. Phân biệt lỗi flow và lỗi render
+## 2. Distinguish Flow Errors from Rendering Errors
 
-Lỗi trong quá trình thực thi flow và lỗi trong quá trình render có thể được bọc trong các ngoại lệ ở tầng cao hơn, nhưng chúng có nguyên nhân và cách phục hồi khác nhau.
+Errors during flow execution and errors during rendering can be wrapped in higher-layer exceptions, yet they have different causes and recovery paths.
 
-| Nhóm lỗi | Ví dụ | Dấu hiệu cần kiểm tra |
+| Error Group | Examples | Signals to Inspect |
 | --- | --- | --- |
-| Flow execution | Event không hợp lệ, transition không tồn tại, lỗi trong action | Flow ID, state ID, event, action và execution key |
-| Chuẩn bị model | Service ném exception, dữ liệu null, truy cập database thất bại | Model attribute, service call, transaction và root cause |
-| Binding/formatting | Kiểu dữ liệu không tương thích, formatter lỗi | Field, kiểu đích, locale và giá trị đầu vào đã được che |
-| View resolution | Không tìm thấy view hoặc template | View ID, logical view name, resolver và đường dẫn tài nguyên |
-| Template rendering | Expression truy cập property sai, fragment thiếu, lỗi cú pháp template | Template, dòng/fragment, model và exception gốc |
-| Message/i18n | Message key hoặc bundle không được cấu hình như mong đợi | Message code, locale, MessageSource và fallback |
-| Ghi response | Client đóng kết nối, response đã commit, lỗi encoding | Response status, output stream, thời điểm commit và client disconnect |
+| Flow execution | Invalid event, nonexistent transition, error inside action | Flow ID, state ID, event, action, and execution key |
+| Model preparation | Service throws exception, null data, database access failure | Model attributes, service calls, transactions, and root cause |
+| Binding/formatting | Incompatible type, formatter failure | Field, target type, locale, and masked input value |
+| View resolution | View or template not found | View ID, logical view name, resolver, and resource path |
+| Template rendering | Expression accesses wrong property, missing fragment, template syntax error | Template, line/fragment, model, and original exception |
+| Message/i18n | Message key or bundle not configured as expected | Message code, locale, `MessageSource`, and fallback |
+| Response writing | Client closed connection, response already committed, encoding error | Response status, output stream, commit point, and client disconnect |
 
-Một số lỗi có thể được framework bọc trong `FlowExecutionException`, `ServletException` hoặc ngoại lệ riêng của view technology. Không nên chỉ nhìn lớp exception ngoài cùng rồi kết luận. Cần lần theo chuỗi `cause` tới nguyên nhân sâu nhất và xem stack trace để biết vị trí phát sinh đầu tiên có ý nghĩa.
+Some errors may be wrapped by the framework in `FlowExecutionException`, `ServletException`, or view-technology-specific exceptions. Never stop at the outermost exception class. Walk the `cause` chain down to the deepest root cause and read the stack trace to locate the first meaningful origin frame.
 
-Cũng cần phân biệt lỗi render với lỗi nghiệp vụ. Ví dụ, service xác nhận đặt chỗ có thể đã commit thành công, nhưng template trang hoàn tất bị lỗi. Người dùng thấy lỗi không có nghĩa đặt chỗ thất bại. Nếu họ submit lại, ứng dụng có thể tạo giao dịch trùng. Trước khi retry, phải xác định tác dụng phụ đã xảy ra hay chưa.
+You must also distinguish rendering errors from business errors. For instance, a reservation confirmation service may have committed successfully, yet the completion page template fails. Seeing an error does not mean the reservation failed. If the user resubmits, the application could create a duplicate transaction. Before retrying, determine whether side effects already occurred.
 
-## 3. Những nguyên nhân render thường gặp
+## 3. Common Rendering Failure Causes
 
-### Model thiếu hoặc sai cấu trúc
+### Missing or Misstructured Model
 
-Template mong đợi `booking.customer.name`, nhưng model không có `booking`, `customer` là null hoặc thuộc tính đã đổi tên. Một số template engine sẽ ném exception khi expression không thể đánh giá; một số cấu hình có thể hiển thị rỗng. Không nên sửa bằng cách bắt mọi exception rồi thay giá trị mặc định mà không xác định dữ liệu nào thực sự bắt buộc.
+A template expects `booking.customer.name`, but the model lacks `booking`, `customer` is null, or the property was renamed. Some template engines throw an exception when an expression fails to evaluate; other configurations render empty output. Do not fix this by catching every exception and substituting default values without verifying which data is genuinely required.
 
-Cách kiểm tra:
+How to check:
 
-- Model attribute có được thêm ở đúng state không?
-- Tên attribute trong flow và template có khớp không?
-- Service có trả về dữ liệu rỗng hợp lệ hay đã thất bại?
-- Template có giả định một quan hệ luôn tồn tại không?
-- Dữ liệu có bị xóa hoặc thay đổi giữa lúc load và lúc render không?
+- Was the model attribute added at the right state?
+- Do attribute names match between the flow and the template?
+- Did the service legitimately return empty data or did it fail?
+- Does the template assume a relationship always exists?
+- Was the data deleted or modified between loading and rendering?
 
-### Template hoặc view không tồn tại
+### Missing Template or View
 
-View ID được flow chọn có thể không khớp cấu hình view resolver, tên template hoặc vị trí tài nguyên. Một lỗi đổi tên file hoặc sai chữ hoa/thường có thể chỉ xuất hiện trên hệ điều hành triển khai có phân biệt hoa thường.
+The view ID selected by the flow may not match the view resolver config, template filename, or resource location. A file rename or letter-casing mismatch might appear only on case-sensitive deployment operating systems.
 
-Hãy ghi nhận logical view name và resolver đã chọn. Kiểm tra tài nguyên được đóng gói trong artifact triển khai, không chỉ kiểm tra file trong workspace phát triển.
+Record the logical view name and chosen resolver. Inspect resources packaged inside the deployment artifact, not just files in the development workspace.
 
-### Formatter, conversion và locale
+### Formatters, Conversion, and Locale
 
-Một giá trị có thể hợp lệ trong model nhưng không được formatter hỗ trợ theo locale hiện tại. Ví dụ, template yêu cầu hiển thị ngày hoặc số theo locale, nhưng formatter tùy chỉnh nhận kiểu dữ liệu khác hoặc cấu hình locale không đúng.
+A value may be valid in the model yet unsupported by a formatter under the current locale. For example, a template formats a date or number by locale, while a custom formatter receives a different type or misconfigured locale.
 
-Cần phân biệt lỗi parse đầu vào ở giai đoạn binding với lỗi định dạng đầu ra khi render. Ghi nhận field, kiểu Java, formatter và locale; không ghi giá trị nhạy cảm của người dùng.
+Distinguish input parsing errors during binding from output formatting errors during rendering. Record field, Java type, formatter, and locale; do not log sensitive user values.
 
-### Message và i18n
+### Messages and i18n
 
-View hoặc validator có thể yêu cầu message code không tồn tại trong bundle của locale đang dùng. Tùy MessageSource và cách gọi, framework có thể dùng default text, hiển thị key hoặc ném exception. Hãy xác minh message resolver, basename, encoding, locale và fallback thay vì mặc định rằng mọi key thiếu đều tạo cùng một loại lỗi.
+A view or validator may request a message code missing from the active locale's bundle. Depending on the `MessageSource` and call site, the framework may use default text, print the key, or throw an exception. Verify message resolver, basename, encoding, locale, and fallback rather than assuming every missing key produces the same error.
 
-### Lazy loading và vòng đời persistence
+### Lazy Loading and Persistence Lifecycle
 
-Template truy cập một quan hệ lazy sau khi persistence context đã đóng có thể gặp lỗi như `LazyInitializationException`. Việc render template không nên trở thành nơi tùy tiện truy vấn toàn bộ graph entity. Hãy chuẩn bị view model/DTO ở service hoặc query layer với đúng dữ liệu cần hiển thị.
+A template accessing a lazy relationship after the persistence context closed can hit errors like `LazyInitializationException`. Template rendering should not become a place that arbitrarily queries entire entity graphs. Prepare a view model/DTO in the service or query layer with the exact data needed for display.
 
-### Response đã commit hoặc client ngắt kết nối
+### Already Committed Response or Client Disconnect
 
-Nếu lỗi xảy ra sau khi một phần response đã được gửi, ứng dụng không thể luôn thay response đó bằng một trang lỗi hoàn chỉnh. Client disconnect cũng có thể xuất hiện như IOException trong lúc ghi output. Tránh cố render lại cùng response hoặc ghi stack trace vào nội dung đã gửi dở.
+If an error occurs after part of the response has already been sent, the application cannot always replace that response with a complete error page. A client disconnect can also surface as an `IOException` while writing output. Avoid trying to re-render onto the same response or writing stack traces into partially sent output.
 
-## 4. Giữ nguyên exception cause chain
+## 4. Preserve the Exception Cause Chain
 
-Nguyên tắc quan trọng nhất khi xử lý lỗi là không làm mất ngoại lệ gốc. Khi bắt lỗi để thêm ngữ cảnh, hãy ghi lại exception đầy đủ hoặc bọc nó trong một exception mới có giữ cause.
+The single most important rule in error handling is never losing the original exception. When catching an error to add context, log the full exception or wrap it in a new exception that retains the cause.
 
-Ví dụ Java:
+Java example:
 
 ```java
 try {
     return bookingViewService.prepare(bookingId);
 } catch (DataAccessException ex) {
     throw new BookingViewPreparationException(
-            "Không thể chuẩn bị dữ liệu cho màn hình đặt chỗ",
+            "Unable to prepare data for booking screen",
             ex
     );
 }
 ```
 
-Constructor của `BookingViewPreparationException` cần chuyển cause vào lớp cha, ví dụ `super(message, cause)`. Khi đó log có thể hiển thị cả exception ở tầng ứng dụng lẫn nguyên nhân database ban đầu.
+The constructor of `BookingViewPreparationException` should pass the cause to the superclass, e.g., `super(message, cause)`. Logs can then show both the application-layer exception and the original database failure.
 
-Cách làm làm mất dấu nguyên nhân:
+An approach that loses the cause:
 
 ```java
 catch (Exception ex) {
@@ -129,42 +129,42 @@ catch (Exception ex) {
 }
 ```
 
-Đoạn này bỏ qua `ex`, khiến stack trace không còn nguyên nhân ban đầu. Một cách khác cũng có hại là chỉ ghi `ex.getMessage()` rồi trả về một view rỗng; message thường không đủ để biết vị trí và chuỗi gọi gây lỗi.
+This snippet drops `ex`, stripping the original cause from the stack trace. Another harmful habit is logging only `ex.getMessage()` and returning an empty view; a message alone rarely tells you the exact call site and chain causing the error.
 
-Nếu cần chuyển tiếp nguyên ngoại lệ, có thể ném lại chính đối tượng exception:
+If you just need to propagate the original exception, rethrow the exact exception object:
 
 ```java
 catch (RuntimeException ex) {
-    logger.error("Không thể chuẩn bị view", ex);
+    logger.error("Unable to prepare view", ex);
     throw ex;
 }
 ```
 
-Chỉ bắt loại exception mà tầng hiện tại có thể xử lý hoặc bổ sung ngữ cảnh hữu ích. Tránh bắt `Throwable` để che cả lỗi hệ thống nghiêm trọng như `OutOfMemoryError`. Nếu bắt một checked exception rồi bọc, phải giữ cause.
+Catch only exception types that the current layer can handle or enrich with useful context. Avoid catching `Throwable` and masking severe system failures such as `OutOfMemoryError`. If you catch and wrap a checked exception, preserve its cause.
 
-## 5. Ghi log đủ ngữ cảnh để truy vết
+## 5. Log Enough Context for Tracing
 
-Một stack trace chỉ hữu ích khi có thể gắn nó với flow execution, state và request đã tạo ra lỗi. Log nên có các trường ngữ cảnh có cấu trúc:
+A stack trace is useful only when tied to the flow execution, state, and request that produced the error. Logs should carry structured context fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `timestamp` | Thời điểm xảy ra lỗi |
-| `traceId` / `correlationId` | Liên kết log giữa request, flow và service downstream |
-| `flowId` | Định nghĩa flow đang chạy |
-| `stateId` | State tại thời điểm lỗi |
-| `eventId` | Event vừa được xử lý, nếu có |
-| `viewId` / `viewName` | View đang được chọn hoặc render |
-| `executionRef` | Tham chiếu execution đã được che/mã hóa để điều tra |
-| `principalRef` | Định danh người dùng đã được giảm thiểu theo chính sách log |
-| `locale` | Locale dùng để render |
-| `exceptionType` | Lớp exception ở tầng ngoài và root cause |
-| `deploymentVersion` | Phiên bản ứng dụng đang chạy |
+| `timestamp` | Time the error occurred |
+| `traceId` / `correlationId` | Links logs across request, flow, and downstream services |
+| `flowId` | Active flow definition |
+| `stateId` | State at the time of error |
+| `eventId` | Event just processed, if any |
+| `viewId` / `viewName` | View being selected or rendered |
+| `executionRef` | Masked/hashed execution reference for investigation |
+| `principalRef` | User identifier minimized per logging policy |
+| `locale` | Locale used for rendering |
+| `exceptionType` | Outer exception class and root cause |
+| `deploymentVersion` | Running application version |
 
-Không ghi nguyên session cookie, CSRF token, mật khẩu, access token, nội dung form nhạy cảm hoặc toàn bộ execution key nếu nó có thể được dùng để tiếp tục flow. Có thể dùng mã tương quan riêng hoặc giá trị băm đã được quản lý để liên kết log mà không tiết lộ bí mật.
+Do not log raw session cookies, CSRF tokens, passwords, access tokens, sensitive form contents, or full execution keys if they could be used to resume the flow. Use a dedicated correlation ID or managed hash to correlate logs without leaking secrets.
 
-### Ghi log exception đúng cách
+### Logging Exceptions Properly
 
-Ví dụ với SLF4J:
+Example with SLF4J:
 
 ```java
 logger.error(
@@ -177,112 +177,112 @@ logger.error(
 );
 ```
 
-Đối số cuối là exception để logger ghi stack trace và cause chain. Không chuyển exception thành chuỗi bằng `exception.getMessage()` rồi bỏ đối tượng gốc.
+The final argument is the exception object so the logger captures the stack trace and cause chain. Do not convert the exception to a string with `exception.getMessage()` and drop the object.
 
-Nên thống nhất một nơi ghi log đầy đủ cho mỗi lỗi để tránh cùng một exception bị ghi stack trace nhiều lần ở mọi tầng. Tầng dưới có thể bổ sung ngữ cảnh bằng exception có cause; tầng chịu trách nhiệm xử lý request ghi log cuối cùng cùng correlation ID. Nếu một lỗi được xử lý có chủ đích và không cần log ở mức error, hãy ghi ở mức phù hợp nhưng vẫn giữ đủ thông tin để chẩn đoán.
+Standardize a single place to log each error in full so the same exception's stack trace is not logged repeatedly at every layer. Lower layers can enrich context via cause-preserving exceptions; the layer owning request handling writes the final log with the correlation ID. If an error is handled intentionally and does not merit error level, log at an appropriate level while keeping enough info for diagnostics.
 
-### Correlation ID qua các tầng
+### Correlation IDs Across Layers
 
-Một request render có thể gọi nhiều service hoặc dịch vụ ngoài. Hãy tạo hoặc nhận correlation ID ở biên request, đưa nó vào MDC/log context và truyền qua các lời gọi downstream nếu giao thức hỗ trợ. Khi request kết thúc, context dạng ThreadLocal cần được dọn đúng cách để không rò sang request khác trên thread pool.
+A rendering request may invoke multiple services or external dependencies. Generate or accept a correlation ID at the request edge, put it in MDC/log context, and propagate it across downstream calls when the protocol supports it. When the request ends, clean up `ThreadLocal`-style context properly so it never leaks to another request on the thread pool.
 
-Với xử lý bất đồng bộ, cần truyền context một cách tường minh; không giả định MDC tự đi theo mọi executor hoặc message queue.
+For asynchronous work, pass context explicitly; do not assume MDC automatically follows every executor or message queue.
 
-## 6. Chọn đúng tầng xử lý exception
+## 6. Choose the Right Exception-Handling Layer
 
-Không phải mọi lỗi hiển thị đều nên được xử lý trong flow definition. Cần đặt handler ở tầng biết đủ ngữ cảnh và có khả năng phục hồi phù hợp.
+Not every display error should be handled inside the flow definition. Place handlers in the layer that has enough context and appropriate recovery capabilities.
 
-| Tầng | Phù hợp với | Trách nhiệm |
+| Layer | Suited For | Responsibility |
 | --- | --- | --- |
-| Action/service nghiệp vụ | Lỗi nghiệp vụ có thể dự đoán hoặc lỗi tích hợp mà service có thể chuyển thành kết quả miền | Trả kết quả rõ ràng hoặc ném exception miền có giữ cause |
-| Flow exception handler | Exception phát sinh và được truyền qua quá trình thực thi flow | Chọn nhánh phục hồi của flow, ghi ngữ cảnh flow và điều hướng tới state lỗi phù hợp |
-| Spring MVC exception resolver / controller advice | Exception ở tầng request/controller/view integration mà MVC quản lý | Ánh xạ exception thành response hoặc trang lỗi |
-| Servlet container error handling | Lỗi thoát khỏi các tầng ứng dụng hoặc lỗi request ở cấp servlet | Trả error page cuối cùng theo cấu hình container |
-| Logging/monitoring | Tất cả lỗi cần theo dõi | Lưu dấu vết, metric và cảnh báo mà không thay đổi kết quả nghiệp vụ |
+| Business action/service | Predictable business errors or integration errors convertible to domain outcomes | Return explicit results or throw domain exceptions preserving cause |
+| Flow exception handler | Exceptions arising and propagating through flow execution | Pick flow recovery branch, record flow context, route to appropriate error state |
+| Spring MVC exception resolver / controller advice | Request/controller/view-integration exceptions managed by MVC | Map exceptions to HTTP responses or error pages |
+| Servlet container error handling | Errors escaping application layers or servlet-level request errors | Return final error page per container configuration |
+| Logging/monitoring | All errors requiring tracking | Record traces, metrics, and alerts without altering business outcomes |
 
-Spring Web Flow có cơ chế `FlowExecutionExceptionHandler` để xử lý các exception được framework đưa qua ngữ cảnh flow. Có thể cấu hình handler ở phạm vi flow theo schema và phiên bản đang dùng, ví dụ khai báo bean handler trong flow definition:
+Spring Web Flow has the `FlowExecutionExceptionHandler` mechanism to handle exceptions routed through flow context. A handler can be configured at flow scope depending on your schema and version, for example declaring a handler bean in the flow definition:
 
 ```xml
 <flow>
     <exception-handler bean="bookingFlowExceptionHandler"/>
 
-    <!-- Các state và transition của flow -->
+    <!-- Flow states and transitions -->
 </flow>
 ```
 
-Đây là ví dụ cấu hình khái quát; cần xác nhận namespace/schema và phạm vi handler trong phiên bản Spring Web Flow của ứng dụng. Không giả định flow handler sẽ bắt mọi lỗi của view technology hoặc lỗi xảy ra sau khi response đã commit. Một số lỗi có thể được xử lý ở tầng Spring MVC hoặc servlet container tùy thời điểm và đường đi của request.
+This is a conceptual configuration example; verify exact namespace/schema and handler scope in your application's Spring Web Flow version. Do not assume a flow handler catches every view-technology error or errors occurring after the response committed. Some errors are handled by Spring MVC or the servlet container depending on timing and request path.
 
-### Flow handler nên làm gì?
+### What Should a Flow Handler Do?
 
-Một flow exception handler phù hợp có thể:
+An appropriate flow exception handler can:
 
-- Xác định flow ID, state ID và execution liên quan.
-- Phân loại exception có thể phục hồi và exception không thể phục hồi.
-- Chuyển tới state lỗi an toàn nếu execution còn ở trạng thái có thể tiếp tục.
-- Gắn một mã tham chiếu để người dùng liên hệ hỗ trợ.
-- Ghi lại exception gốc hoặc chuyển tiếp để tầng logging chịu trách nhiệm ghi đầy đủ.
-- Giữ nguyên trạng thái nghiệp vụ đã commit; không giả định exception đồng nghĩa transaction đã rollback.
+- Identify the flow ID, state ID, and associated execution.
+- Distinguish recoverable exceptions from unrecoverable ones.
+- Route to a safe error state if the execution can still continue.
+- Attach a reference code for the user to contact support.
+- Record the original exception or let the logging layer capture it completely.
+- Leave committed business state intact; never assume an exception means the transaction rolled back.
 
-Handler không nên tự động chạy lại action vừa thất bại nếu action có thể tạo tác dụng phụ. Cũng không nên thay mọi lỗi bằng một transition thành công hoặc bỏ qua exception mà không để lại log.
+A handler should not automatically re-run the failing action if it can cause side effects. Nor should it replace every error with a success transition or swallow exceptions without logging.
 
-## 7. Phân loại lỗi và chọn cách phục hồi
+## 7. Classify Errors and Choose Recovery Paths
 
-Một chính sách tốt không cố gắng phục hồi mọi lỗi theo cùng cách. Hãy phân loại theo khả năng thử lại, trạng thái response và tác dụng phụ đã xảy ra.
+A sound policy does not try to recover every error the same way. Classify by retryability, response state, and whether side effects occurred.
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Group | Example | Handling Approach |
 | --- | --- | --- |
-| Lỗi dữ liệu/đầu vào | Field không chuyển đổi được, model thiếu dữ liệu bắt buộc | Render lại form với lỗi gắn đúng field nếu response còn khả năng trả |
-| Lỗi cấu hình/template | Template không tồn tại, expression sai, view resolver không tìm thấy view | Ghi log đầy đủ, trả error page an toàn; sửa lỗi triển khai |
-| Lỗi phụ thuộc tạm thời | Service đọc dữ liệu timeout trước khi có tác dụng phụ | Có thể cho thử lại có giới hạn nếu thao tác an toàn |
-| Lỗi nghiệp vụ | Đơn đã bị hủy, quyền không còn, tài nguyên hết chỗ | Hiển thị nhánh nghiệp vụ phù hợp; không retry mù |
-| Lỗi sau khi đã commit | Giao dịch đã lưu nhưng trang kết quả lỗi | Tra cứu trạng thái theo mã giao dịch/idempotency key; không tạo lại |
-| Lỗi ghi response | Client đóng kết nối hoặc response đã commit một phần | Ghi nhận ở mức phù hợp; không cố ghi một error page thứ hai vào response đã commit |
+| Data/input errors | Unconvertible field, model missing required data | Re-render form with field errors if response can still be sent |
+| Config/template errors | Missing template, broken expression, view resolver cannot find view | Log fully, return safe error page; fix deployment defect |
+| Transient dependency errors | Read-only data service timed out prior to side effects | Allow bounded retries if operation is safe |
+| Business errors | Order already cancelled, permission revoked, resource sold out | Display appropriate business branch; no blind retries |
+| Post-commit errors | Transaction saved yet result page failed | Query status by transaction ID/idempotency key; do not recreate |
+| Response-writing errors | Client closed connection or response partially committed | Log at suitable level; do not attempt writing a second error page into committed response |
 
-### Retry cần có điều kiện
+### Retries Must Be Conditional
 
-Chỉ retry khi biết thao tác có thể lặp an toàn hoặc có idempotency. Một lỗi timeout không chứng minh dịch vụ downstream chưa xử lý request. Nếu request tạo đơn đã đến server nhưng response bị mất, retry không có idempotency có thể tạo đơn thứ hai.
+Retry only when the operation is known to be safely repeatable or idempotent. A timeout does not prove the downstream service did not process the request. If an order-creation request reached the server yet the response dropped, a non-idempotent retry could create a second order.
 
-Với lỗi render thuần túy, thường chỉ cần render lại sau khi đã sửa/refresh dữ liệu phù hợp; không cần chạy lại transition nghiệp vụ trước đó. Nếu phải tải lại model, hãy tách thao tác đọc khỏi action có tác dụng phụ.
+For pure rendering errors, usually re-rendering after fixing/refreshing appropriate data suffices; there is no need to re-run the prior business transition. If the model must be reloaded, separate read operations from actions with side effects.
 
-### Response đã commit
+### Already Committed Responses
 
-Khi response đã bắt đầu gửi, status code và header có thể không còn thay đổi được. Trong trường hợp này, cố chuyển sang trang lỗi khác có thể tạo thêm exception hoặc nội dung lỗi chồng lên response cũ. Ghi log nguyên nhân, kết thúc xử lý request và để request tiếp theo có cơ chế phục hồi phù hợp. Không giả định rằng mọi exception đều cho phép trả một trang lỗi HTML mới.
+Once a response has started flushing, status codes and headers may no longer be changeable. In that case, attempting to forward to another error page can cause secondary exceptions or append broken markup onto the partial response. Log the cause, end request processing, and let the next request provide a clean recovery mechanism. Never assume every exception permits returning a brand-new HTML error page.
 
-## 8. Trả thông báo an toàn cho người dùng
+## 8. Return Safe Messages to Users
 
-Người dùng cần biết điều gì đã xảy ra và bước tiếp theo nên làm gì, nhưng không cần stack trace hoặc chi tiết nội bộ.
+Users need to know what happened and what step to take next, without stack traces or internal details.
 
-Một trang lỗi render có thể hiển thị:
+A rendering error page can show:
 
-- Một câu mô tả ngắn: “Không thể hiển thị bước này vào lúc này.”
-- Hướng dẫn an toàn: “Vui lòng tải lại trang hoặc quay về danh sách.”
-- Mã tham chiếu hỗ trợ: ví dụ `ERR-7F2A`.
-- Nút quay lại một state hợp lệ nếu flow execution còn khả dụng.
-- Thông tin về việc thao tác trước đó đã hoàn tất hay cần kiểm tra lại, nếu ứng dụng có thể xác định chắc chắn.
+- A short description: "Unable to display this step right now."
+- Safe guidance: "Please reload the page or return to the list."
+- Support reference code: e.g., `ERR-7F2A`.
+- A button to return to a valid state if the flow execution remains usable.
+- Whether the prior operation completed or needs rechecking, if the application can verify it reliably.
 
-Không hiển thị:
+Do not display:
 
-- Stack trace, tên class nội bộ hoặc đường dẫn filesystem.
-- SQL, cấu trúc database hoặc câu lệnh truy vấn.
-- Session ID, CSRF token, execution key nguyên vẹn hoặc access token.
-- Dữ liệu cá nhân của người khác.
-- Thông báo exception thô từ dịch vụ ngoài.
+- Stack traces, internal class names, or filesystem paths.
+- SQL, database schemas, or query strings.
+- Session IDs, CSRF tokens, raw execution keys, or access tokens.
+- Other people's personal data.
+- Raw exception messages from external services.
 
-Nếu không xác định được thao tác nghiệp vụ đã hoàn tất hay chưa, hãy nói rõ trạng thái cần được kiểm tra thay vì khẳng định thất bại. Ví dụ: “Không thể tải trang kết quả. Hãy kiểm tra trạng thái đơn hàng trước khi thử lại.” Điều này tránh khiến người dùng thực hiện lại một thao tác đã thành công.
+If it is unknown whether the business operation completed, explicitly state that status needs verification rather than claiming failure. For example: "Unable to load the confirmation page. Please check your order status before trying again." This prevents users from repeating an operation that already succeeded.
 
-## 9. Ví dụ: giao dịch thành công nhưng view hoàn tất bị lỗi
+## 9. Example: Transaction Succeeded but Completion View Failed
 
-Giả sử flow đặt hàng có state xác nhận. Người dùng bấm `confirm`; action gọi service lưu đơn và service trả về mã đơn. Sau đó flow chuyển tới view hoàn tất, nhưng template truy cập nhầm `order.customer.displayName` trong khi `customer` là null.
+Suppose an order flow has a confirmation state. The user clicks `confirm`; the action calls the order service, which saves the order and returns an order ID. The flow then transitions to the completion view, where the template mistakenly accesses `order.customer.displayName` while `customer` is null.
 
-Nếu ứng dụng chỉ trả trang lỗi và người dùng bấm lại `confirm`, có thể tạo đơn thứ hai. Cách thiết kế an toàn:
+If the application simply returns an error page and the user clicks `confirm` again, a second order might be created. A safe design:
 
-1. Service tạo đơn trong transaction và sử dụng idempotency key gắn với thao tác xác nhận.
-2. Kết quả thành công được lưu hoặc có thể tra cứu bằng idempotency key.
-3. Flow lưu mã đơn hoặc ID kết quả để hiển thị.
-4. Nếu render thất bại, log giữ nguyên template exception và cause chain.
-5. Trang lỗi hiển thị mã tham chiếu, không nói rằng đơn chắc chắn thất bại.
-6. Khi người dùng thử lại hoặc mở trang trạng thái, ứng dụng tra cứu kết quả đã có thay vì tạo đơn mới.
+1. The service creates the order in a transaction using an idempotency key tied to the confirm action.
+2. The success result is persisted or queryable by the idempotency key.
+3. The flow stores the order ID or result ID for display.
+4. If rendering fails, logs preserve the template exception and cause chain.
+5. The error page shows a reference code without claiming the order definitely failed.
+6. When the user retries or opens the status page, the application looks up the existing result rather than creating a new order.
 
-Mã minh họa cho ý tưởng idempotency ở tầng service:
+Illustrative code for service-layer idempotency intent:
 
 ```java
 public OrderResult confirmOrder(
@@ -295,24 +295,24 @@ public OrderResult confirmOrder(
 }
 ```
 
-Đoạn mã chỉ minh họa hợp đồng. Trong triển khai đồng thời, việc tra cứu và tạo kết quả cần được bảo vệ bằng unique constraint, transaction hoặc cơ chế atomic phù hợp; cấu trúc `findResult` rồi `createOnce` không tự đảm bảo không có race condition nếu service không thực hiện đồng bộ hóa.
+This snippet illustrates the contract only. In concurrent deployments, lookup and creation must be protected by unique constraints, transactions, or appropriate atomic mechanisms; `findResult` followed by `createOnce` does not prevent race conditions on its own without service synchronization.
 
-## 10. Quy trình điều tra một lỗi render
+## 10. Investigation Procedure for a Rendering Error
 
-Khi một state chỉ hiển thị error page hoặc màn hình trắng, hãy đi theo trình tự:
+When a state shows only an error page or a blank screen, follow this sequence:
 
-1. **Ghi nhận request:** lấy trace/correlation ID, thời điểm, flow ID và URL đã được che thông tin nhạy cảm.
-2. **Xác định flow context:** state ID, event ID, execution reference và subflow đang hoạt động.
-3. **Xác định giai đoạn:** lỗi xuất hiện khi chạy action, chuẩn bị model, resolve view, render template hay ghi response.
-4. **Đọc exception chain:** tìm exception gốc, class, message và frame đầu tiên thuộc code ứng dụng hoặc template.
-5. **Kiểm tra dữ liệu model:** xác minh attribute cần thiết có tồn tại, đúng kiểu và đúng vòng đời không.
-6. **Kiểm tra view:** xác minh view ID, template resource, resolver, fragment và message bundle.
-7. **Kiểm tra locale/formatter:** tái hiện với đúng locale và dữ liệu đầu vào đã được làm sạch.
-8. **Kiểm tra tác dụng phụ:** xác định action trước lỗi đã commit hoặc gọi dịch vụ ngoài chưa.
-9. **Kiểm tra response:** xem response đã commit hay client đã ngắt kết nối.
-10. **Tạo test hồi quy:** tái hiện lỗi với cùng state, event, model và locale; xác minh lỗi được xử lý mà không làm mất cause hoặc chạy lặp nghiệp vụ.
+1. **Capture request info:** obtain trace/correlation ID, timestamp, flow ID, and sanitized URL.
+2. **Identify flow context:** active state ID, event ID, execution reference, and active subflow.
+3. **Identify the stage:** did it fail while running an action, preparing the model, resolving the view, rendering the template, or writing the response?
+4. **Read the exception chain:** locate the root exception, class, message, and first frame in app code or templates.
+5. **Inspect model data:** verify required attributes exist, have the expected type, and match lifecycle expectations.
+6. **Inspect the view:** verify view ID, template resource, resolver, fragments, and message bundles.
+7. **Check locale/formatters:** reproduce with the exact locale and sanitized input data.
+8. **Check side effects:** determine whether actions before the failure committed or called external services.
+9. **Check the response:** verify whether the response already committed or the client disconnected.
+10. **Add a regression test:** reproduce with the same state, event, model, and locale; verify handling preserves the cause without repeating business side effects.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ```text
 level=ERROR
@@ -321,69 +321,68 @@ flowId=booking
 stateId=confirmation
 eventId=confirm
 viewId=booking/complete
-locale=vi
+locale=en
 exceptionType=TemplateRenderingException
 rootCause=NullPointerException
 deploymentVersion=2026.11.25
 message="Flow view rendering failed"
 ```
 
-Các giá trị trên chỉ là ví dụ minh họa. Trong log thực tế, execution reference và principal cần được che hoặc thay bằng định danh an toàn; không ghi token hay nội dung form nhạy cảm.
+Values above are illustrative examples. In real logs, execution references and principals should be masked or replaced with safe identifiers; never log tokens or sensitive form payloads.
 
-## 11. Kiểm thử để bảo đảm không mất dấu nguyên nhân
+## 11. Testing to Ensure Root Causes Are Never Lost
 
-Một bộ kiểm thử phù hợp nên xác minh cả hành vi người dùng lẫn khả năng chẩn đoán:
+A solid test suite verifies both user behavior and diagnostic fidelity:
 
-| Ca kiểm thử | Cách tạo lỗi | Điều cần xác minh |
+| Test Case | How to Induce Error | What to Verify |
 | --- | --- | --- |
-| Model thiếu thuộc tính | Không cung cấp một model attribute mà view yêu cầu | Log có state/view và root cause; response không lộ chi tiết nội bộ |
-| Property null | Cho quan hệ tùy chọn null trong template | Template xử lý đúng hoặc lỗi được ghi đủ ngữ cảnh |
-| Template không tồn tại | Cấu hình view ID trỏ tới tài nguyên thiếu | View resolution error được nhận diện và có error response an toàn |
-| Message key thiếu | Bỏ key trong bundle thử nghiệm | Fallback hoặc lỗi được ghi theo chính sách đã chọn |
-| Formatter lỗi | Gửi kiểu/locale không được formatter hỗ trợ | Xác định đúng field, formatter và locale |
-| Service lỗi trước commit | Service đọc dữ liệu ném exception | Có thể thử lại nếu thao tác an toàn; cause chain còn nguyên |
-| Service lỗi sau commit | Giao dịch lưu thành công nhưng render thất bại | Người dùng không tạo bản ghi trùng khi kiểm tra/thử lại |
-| Response đã commit | Mô phỏng lỗi khi ghi response | Không cố ghi error page thứ hai; lỗi được ghi nhận |
-| Client disconnect | Ngắt kết nối trong lúc response được gửi | Log phân biệt lỗi kết nối với lỗi template |
-| Subflow render lỗi | Gây lỗi ở view của flow con | Log nhận diện flow/state con và execution liên quan |
-| Locale khác nhau | Tái hiện cùng view với nhiều locale | Message/formatter được chẩn đoán theo locale |
-| Cause chain | Bọc một exception service bằng exception flow/view | Root cause vẫn xuất hiện trong log hoặc telemetry |
+| Model missing attribute | Omit a model attribute required by the view | Log contains state/view and root cause; response hides internal details |
+| Null property | Supply null for an optional relationship in template | Template handles cleanly or error logs full context |
+| Template missing | Point view ID at missing resource | View resolution error recognized with safe error response |
+| Message key missing | Remove key in test bundle | Fallback or error logged per chosen policy |
+| Formatter failure | Pass type/locale unsupported by formatter | Pinpoints exact field, formatter, and locale |
+| Service fails before commit | Read service throws exception | Retry allowed if safe; cause chain intact |
+| Service fails after commit | Write transaction succeeds yet rendering fails | User cannot create duplicate records on check/retry |
+| Response committed | Simulate error while writing response | Does not attempt writing a second error page; failure logged |
+| Client disconnect | Drop connection while response writes | Logs distinguish connection failure from template errors |
+| Subflow rendering error | Trigger error in child flow view | Logs identify child flow/state and execution |
+| Different locales | Render same view under multiple locales | Messages/formatters diagnosed per locale |
+| Cause chain | Wrap service exception in flow/view exception | Root cause remains visible in logs or telemetry |
 
-Kiểm thử flow handler riêng không thay thế kiểm thử Spring MVC/view rendering. Tương tự, test template độc lập không chứng minh flow execution giữ đúng state khi render thất bại. Nên có kiểm thử tích hợp qua request thực tế để bao phủ flow handler, security filter, view resolver và template engine.
+Testing the flow handler alone does not replace Spring MVC/view rendering tests. Likewise, testing templates in isolation does not prove the flow execution maintains valid state when rendering fails. Run integration tests over real requests covering flow handler, security filters, view resolver, and template engine.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Biết rõ các giai đoạn từ flow execution tới ghi HTTP response.
-- [ ] Log được flow ID, state ID, event ID, view ID và correlation ID.
-- [ ] Ghi exception object để giữ stack trace và cause chain.
-- [ ] Khi bọc exception, luôn giữ cause.
-- [ ] Không bắt mọi exception rồi trả view rỗng hoặc kết quả thành công.
-- [ ] Phân biệt FlowExecutionException với lỗi view/MVC/servlet theo nơi phát sinh.
-- [ ] Cấu hình flow exception handler cho lỗi phù hợp và xác minh phạm vi trong phiên bản đang dùng.
-- [ ] Có error resolver hoặc error page ở tầng MVC/servlet cho lỗi ngoài flow handler.
-- [ ] Không chạy lại action có tác dụng phụ chỉ vì render thất bại.
-- [ ] Dùng idempotency cho thao tác có thể bị submit lại.
-- [ ] Không thử ghi error page mới nếu response đã commit.
-- [ ] Không ghi token, session cookie, execution key nguyên vẹn hoặc dữ liệu nhạy cảm vào log.
-- [ ] Thông báo người dùng có mã tham chiếu và hướng dẫn phù hợp.
-- [ ] Có test cho model, template, formatter, message, subflow và lỗi sau commit.
+- [ ] Clearly understand every stage from flow execution to writing the HTTP response.
+- [ ] Log flow ID, state ID, event ID, view ID, and correlation ID.
+- [ ] Pass exception objects to loggers to preserve stack traces and cause chains.
+- [ ] Always preserve `cause` when wrapping exceptions.
+- [ ] Never catch every exception and return an empty view or fake success outcome.
+- [ ] Distinguish `FlowExecutionException` from view/MVC/servlet errors by origin.
+- [ ] Configure flow exception handlers for appropriate errors and verify scope in your version.
+- [ ] Have error resolvers or error pages at the MVC/servlet layer for errors outside flow handlers.
+- [ ] Never re-run actions with side effects just because rendering failed.
+- [ ] Enforce idempotency on resubmittable write operations.
+- [ ] Never attempt writing a new error page after the response has committed.
+- [ ] Never log tokens, session cookies, raw execution keys, or sensitive data.
+- [ ] Include reference codes and clear guidance in user-facing messages.
+- [ ] Test models, templates, formatters, messages, subflows, and post-commit failures.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Xây dựng flow đặt lịch gồm các bước chọn lịch, xác nhận và hoàn tất. Khi xác nhận, service lưu lịch thành công; view hoàn tất có thể phát sinh lỗi nếu thiếu dữ liệu người đặt.
+Build a booking flow with steps to select a slot, confirm, and finish. On confirmation, the service saves the booking successfully; the completion view can fail if customer info is missing.
 
-1. Tạo một lỗi trong model preparation và một lỗi riêng trong template rendering. Ghi rõ chúng xảy ra ở giai đoạn nào.
-2. Bọc một exception service bằng exception miền có giữ cause; xác minh log còn root cause ban đầu.
-3. Thêm flow exception handler cho exception thuộc phạm vi flow và cấu hình error handling ở tầng MVC cho lỗi view phù hợp.
-4. Tạo correlation ID và log flow ID, state ID, event ID, view ID cùng exception đầy đủ.
-5. Mô phỏng service đã commit nhưng template hoàn tất bị lỗi. Xác minh người dùng không thể tạo lịch thứ hai khi thử lại.
-6. Mô phỏng response đã commit hoặc client disconnect; xác minh ứng dụng không cố ghi một error page thứ hai.
-7. Kiểm tra thông báo người dùng không chứa stack trace, session ID, token hoặc dữ liệu nội bộ.
-8. Viết test hồi quy cho lỗi ở flow cha và subflow, với ít nhất hai locale.
+1. Induce one error in model preparation and a separate error in template rendering. Document which stage each occurs in.
+2. Wrap a service exception in a domain exception while preserving its cause; verify logs retain the original root cause.
+3. Add a flow exception handler for flow-scoped exceptions and configure MVC-layer error handling for appropriate view errors.
+4. Generate a correlation ID and log flow ID, state ID, event ID, view ID, and the full exception.
+5. Simulate the service committing while the completion template fails. Verify the user cannot create a second booking upon retrying.
+6. Simulate an already committed response or client disconnect; verify the application does not try writing a second error page.
+7. Verify user messages contain no stack traces, session IDs, tokens, or internal details.
+8. Write regression tests for errors in both the parent flow and a subflow across at least two locales.
 
-**Tiêu chí hoàn thành:** người học phân biệt được lỗi flow với lỗi render; lần theo được cause chain tới vị trí phát sinh; ghi được ngữ cảnh đủ để tìm đúng execution/state/view; chọn đúng tầng xử lý; và chứng minh phục hồi không làm mất lỗi gốc hoặc lặp tác dụng phụ.
+**Acceptance criteria:** learners distinguish flow errors from rendering errors, trace cause chains to their origin, log enough context to pinpoint the exact execution/state/view, pick the right handling layer, and prove recovery neither drops the root cause nor repeats side effects.
 
-## Kết luận
+## Conclusion
 
-Lỗi render cần được điều tra theo đúng giai đoạn phát sinh: thực thi flow, chuẩn bị model, phân giải view, render template hay ghi response. Hãy giữ exception cause chain, ghi log có flow/state/event/view và correlation ID, rồi xử lý ở tầng phù hợp. Flow exception handler, Spring MVC và servlet error handling có phạm vi khác nhau; không nên giả định một handler bắt được mọi lỗi. Đặc biệt, render thất bại không chứng minh tác dụng phụ nghiệp vụ đã thất bại. Khi xác định trạng thái giao dịch, dùng idempotency cho thao tác ghi và trả thông báo an toàn, ứng dụng có thể phục hồi trải nghiệm người dùng mà vẫn giữ được dấu vết cần thiết để tìm nguyên nhân.
-
+Rendering errors must be investigated by the exact stage where they arise: flow execution, model preparation, view resolution, template rendering, or writing the response. Preserve the exception cause chain, log flow/state/event/view alongside a correlation ID, and handle failures at the appropriate layer. Flow exception handlers, Spring MVC, and servlet error handling have distinct scopes; never assume one handler catches everything. Most importantly, a rendering failure does not prove business side effects failed. By checking transaction status, enforcing idempotency on writes, and returning safe messages, the application recovers user experience while keeping the trace evidence needed to fix the root cause.

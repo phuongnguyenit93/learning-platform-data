@@ -1,54 +1,54 @@
-# AuthenticationStepsOperator cho đăng nhập reactive trong Spring Vault
+# AuthenticationStepsOperator for Reactive Login in Spring Vault
 
-## 1. Vì sao cần đăng nhập reactive?
+## 1. Why Do We Need Reactive Login?
 
-Khi một ứng dụng Java dùng **Spring Vault** để truy cập HashiCorp Vault, nó cần nhận **Vault token** sau khi chứng minh danh tính. Ứng dụng dùng `VaultTemplate` theo mô hình đồng bộ có thể gọi `ClientAuthentication.login()`. Tuy nhiên, với ứng dụng Spring WebFlux hoặc pipeline Reactor, chờ HTTP đăng nhập trên một thread xử lý sự kiện có thể gây nghẽn, đặc biệt khi nhiều yêu cầu đến đồng thời hoặc khi Vault và hệ thống cung cấp danh tính phản hồi chậm.
+When a Java application uses **Spring Vault** to access HashiCorp Vault, it must obtain a **Vault token** after proving its identity. An application using synchronous `VaultTemplate` can call `ClientAuthentication.login()`. However, in a Spring WebFlux application or Reactor pipeline, blocking on an HTTP login call on an event-loop thread can cause stalls, especially under high concurrency or when Vault or the identity provider responds slowly.
 
-**`AuthenticationStepsOperator`** trong package `org.springframework.vault.authentication` giải quyết phần thực thi luồng đăng nhập theo mô hình reactive. Nó nhận bản mô tả luồng `AuthenticationSteps`, sử dụng client reactive để thực hiện các yêu cầu HTTP và cung cấp **`Mono<VaultToken>`** qua giao diện `VaultTokenSupplier`.
+**`AuthenticationStepsOperator`** in package `org.springframework.vault.authentication` handles reactive execution of the login flow. It accepts an `AuthenticationSteps` flow description, uses reactive clients to make HTTP requests, and provides **`Mono<VaultToken>`** via the `VaultTokenSupplier` interface.
 
-Bài này thuộc chương **Authentication Steps**. Mục tiêu là hiểu cách khai báo các bước, cách `AuthenticationStepsOperator` chạy chúng khi có subscription, cách quản lý Vault token và sử dụng token đó trong `ReactiveVaultTemplate`. Chủ đề gắn với các nội dung rộng hơn của module **SPRING_VAULT**: xác thực theo workload, Vault ACL policy, KV v2, vòng đời token/lease, Transit, PKI, xử lý lỗi và kiểm thử tích hợp.
+This lesson belongs to the **Authentication Steps** chapter. The goal is to understand how to declare steps, how `AuthenticationStepsOperator` runs them upon subscription, how to manage the Vault token, and how to use that token in `ReactiveVaultTemplate`. The topic connects to broader **SPRING_VAULT** concepts: workload authentication, Vault ACL policies, KV v2, token/lease lifecycle, Transit, PKI, error handling, and integration testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `AuthenticationSteps`, `AuthenticationStepsOperator`, `AuthenticationStepsExecutor`, `VaultTokenSupplier` và `ReactiveSessionManager`.
-- Xây dựng một luồng đăng nhập AppRole có đầu vào được cấp an toàn và được thực thi khi subscribe.
-- Tích hợp với `ReactiveVaultTemplate` để đọc KV v2 mà không gọi `.block()` trong luồng xử lý HTTP.
-- Hiểu lý do cần tái sử dụng, gia hạn hoặc thay Vault token, thay vì login mới ở mỗi request.
-- Kiểm tra luồng reactive, lỗi đăng nhập, lỗi ACL, token hết hạn và khả năng cô lập secret.
+- Distinguish between `AuthenticationSteps`, `AuthenticationStepsOperator`, `AuthenticationStepsExecutor`, `VaultTokenSupplier`, and `ReactiveSessionManager`.
+- Build an AppRole login flow with securely supplied inputs that executes upon subscription.
+- Integrate with `ReactiveVaultTemplate` to read KV v2 without calling `.block()` on HTTP handler threads.
+- Understand why Vault tokens must be reused, renewed, or replaced rather than logging in again on every request.
+- Test reactive flows, login failures, ACL errors, token expiration, and secret isolation.
 
-## 2. Những thành phần phối hợp trong quá trình xác thực
+## 2. Components Collaborating During Authentication
 
-| Thành phần | Vai trò | Kết quả/kiểu dữ liệu |
+| Component | Role | Result / Data Type |
 | --- | --- | --- |
-| `AuthenticationSteps` | **Khai báo** nguồn dữ liệu, bước biến đổi, truy vấn HTTP và bước login cuối cùng. | Một flow description; chưa login ngay khi khai báo. |
-| `AuthenticationStepsFactory` | Tạo các `AuthenticationSteps` cho phương thức xác thực cụ thể. | `getAuthenticationSteps()`. |
-| `AuthenticationStepsOperator` | **Thực thi reactive** flow, truy cập Vault hoặc dịch vụ bên ngoài, chuyển response login thành token. | `getVaultToken(): Mono<VaultToken>`. |
-| `AuthenticationStepsExecutor` | Thực thi flow theo mô hình **đồng bộ**. | `login(): VaultToken`. |
-| `VaultTokenSupplier` | Hợp đồng cấp token cho lớp truy cập Vault reactive. | `Mono<VaultToken>`. |
-| `ReactiveSessionManager` | Quản lý token dùng chung theo phiên. | Cung cấp token phiên, thường qua `getSessionToken()`. |
-| `ReactiveLifecycleAwareSessionManager` | Theo dõi TTL, làm mới hoặc xác thực lại theo vòng đời, thu hồi token phù hợp khi kết thúc. | Token đã được quản lý lifecycle. |
-| `ReactiveVaultTemplate` | Gọi KV, Transit, PKI hoặc API Vault bằng token của phiên. | `Mono`/`Flux` của nghiệp vụ. |
+| `AuthenticationSteps` | **Declares** data sources, transformation steps, HTTP queries, and the final login step. | A flow description; does not log in immediately upon declaration. |
+| `AuthenticationStepsFactory` | Builds `AuthenticationSteps` for a specific authentication method. | `getAuthenticationSteps()`. |
+| `AuthenticationStepsOperator` | **Executes the flow reactively**, calls Vault or external services, and converts login responses into a token. | `getVaultToken(): Mono<VaultToken>`. |
+| `AuthenticationStepsExecutor` | Executes the flow **synchronously**. | `login(): VaultToken`. |
+| `VaultTokenSupplier` | Contract supplying tokens to the reactive Vault access layer. | `Mono<VaultToken>`. |
+| `ReactiveSessionManager` | Manages a shared session token. | Supplies session tokens, typically via `getSessionToken()`. |
+| `ReactiveLifecycleAwareSessionManager` | Tracks TTL, renews or re-authenticates across the lifecycle, and revokes tokens appropriately on shutdown. | Lifecycle-managed token. |
+| `ReactiveVaultTemplate` | Calls KV, Transit, PKI, or Vault APIs using the session token. | Business `Mono`/`Flux`. |
 
-Một hình dung hữu ích:
+A helpful mental model:
 
 ~~~mermaid
 flowchart TD
-    A["Credentials của workload"] --> B["AuthenticationSteps: khai báo flow"]
+    A["Workload credentials"] --> B["AuthenticationSteps: declare flow"]
     B --> C["AuthenticationStepsOperator"]
-    C -->|"subscribe"| D["HTTP login đến Vault"]
-    D --> E{"Vault chấp nhận?"}
-    E -->|"Có"| F["Mono<VaultToken>"]
-    E -->|"Không"| X["Mono.error(...)"]
+    C -->|"subscribe"| D["HTTP login to Vault"]
+    D --> E{"Vault accepts?"}
+    E -->|"Yes"| F["Mono<VaultToken>"]
+    E -->|"No"| X["Mono.error(...)"]
     F --> G["ReactiveSessionManager"]
     G --> H["ReactiveVaultTemplate"]
     H --> I{"Vault ACL"}
-    I -->|"Cho phép"| J["KV v2 / Transit / PKI"]
-    I -->|"Từ chối"| K["403 permission denied"]
+    I -->|"Allow"| J["KV v2 / Transit / PKI"]
+    I -->|"Deny"| K["403 permission denied"]
 ~~~
 
-`AuthenticationStepsOperator` chỉ là bộ **thực thi đăng nhập**. Nó không quyết định policy hay quyền truy cập secret: các quyết định đó thuộc về Vault auth role và ACL policy. Nó cũng không thay thế toàn bộ session manager.
+`AuthenticationStepsOperator` is only the **login executor**. It does not determine policies or secret access permissions: those decisions belong to the Vault auth role and ACL policies. Nor does it replace a full session manager.
 
-### Reactive khác synchronous ở đâu?
+### How Does Reactive Differ from Synchronous?
 
 ~~~text
 Synchronous:
@@ -58,33 +58,33 @@ Synchronous:
 Reactive:
   AuthenticationSteps -> AuthenticationStepsOperator.getVaultToken()
                                         -> Mono<VaultToken>
-                                        -> thực thi khi subscribe
+                                        -> executes on subscribe
 ~~~
 
-`Mono` mô tả một phép tính bất đồng bộ có thể phát ra **một giá trị**, kết thúc rỗng hoặc phát tín hiệu lỗi. Gọi `getVaultToken()` để tạo publisher chưa đồng nghĩa đã thực hiện HTTP request. Khi có subscription từ Reactor/WebFlux, các bước mới được chạy. Mỗi lần subscription lên một publisher không được cache **có thể kích hoạt đăng nhập mới**; vì vậy cần tách khái niệm “reactive” với “đăng nhập chỉ một lần”.
+`Mono` describes an asynchronous computation that can emit **at most one value**, complete empty, or emit an error signal. Calling `getVaultToken()` to obtain the publisher does not mean an HTTP request has been executed. Only when Reactor/WebFlux subscribes do the steps run. Each subscription to an uncached publisher **can trigger a new login**; therefore, you must separate the concept of "reactive" from "log in only once."
 
-## 3. Cấu trúc DSL `AuthenticationSteps`
+## 3. Structure of the `AuthenticationSteps` DSL
 
-`AuthenticationSteps` là một DSL để ghép **nguồn dữ liệu → biến đổi → bước cuối**. Các bước trung gian xử lý một **authentication state object**, chẳng hạn chuỗi JWT, một map chứa `role_id`/`secret_id`, hoặc kết quả lấy từ metadata service.
+`AuthenticationSteps` is a DSL for chaining **data source → transformation → terminal step**. Intermediate steps process an **authentication state object**, such as a JWT string, a map containing `role_id`/`secret_id`, or data fetched from a metadata service.
 
-Các API thường gặp:
+Common APIs:
 
-| API | Ý nghĩa | Lưu ý |
+| API | Meaning | Notes |
 | --- | --- | --- |
-| `AuthenticationSteps.just(VaultToken.of(...))` | Flow dùng token đã cung cấp sẵn. | Thích hợp minh họa hoặc token được quản lý bên ngoài; không phải login tạo token mới. |
-| `AuthenticationSteps.fromSupplier(...)` | Lấy dữ liệu đầu vào từ `Supplier<T>` lúc thực thi. | Supplier tự viết có thể thực hiện tác vụ blocking; cần hiểu ảnh hưởng tới scheduler. |
-| `AuthenticationSteps.fromHttpRequest(...)` | Lấy đầu vào từ một HTTP endpoint ngoài Vault. | Phải xác định host đáng tin và bảo vệ credential. |
-| `AuthenticationSteps.fromVaultRequest(...)` | Lấy đầu vào từ một endpoint Vault trước khi login. | Dùng khi cần unwrap/pull credential từ Vault. |
-| `.map(...)` | Chuyển đổi state object, ví dụ JWT → map login payload. | Không log nội dung state nếu chứa bí mật. |
-| `.request(...)` | Thực hiện HTTP request như một bước trung gian. | Kết quả có thể được biến đổi thêm. |
-| `.login("auth/{mount}/login", "approle")` | POST payload hiện tại đến Vault để login. | `{mount}` được expand; mount không nhất thiết là đường dẫn mặc định. |
-| `.loginAt("approle")` | Cách viết ngắn cho endpoint login chuẩn. | Chỉ dùng nếu phiên bản Spring Vault có API này (có trong 4.1). |
+| `AuthenticationSteps.just(VaultToken.of(...))` | Flow using a pre-supplied token. | Suitable for demos or externally managed tokens; does not perform a login to mint a new token. |
+| `AuthenticationSteps.fromSupplier(...)` | Fetches input data from a `Supplier<T>` at execution time. | Custom suppliers might perform blocking work; understand scheduler implications. |
+| `AuthenticationSteps.fromHttpRequest(...)` | Fetches input from an HTTP endpoint outside Vault. | Must verify trusted hosts and protect credentials. |
+| `AuthenticationSteps.fromVaultRequest(...)` | Fetches input from a Vault endpoint before login. | Used when needing to unwrap/pull credentials from Vault. |
+| `.map(...)` | Transforms the state object, e.g., JWT → login payload map. | Never log state contents if they contain secrets. |
+| `.request(...)` | Performs an HTTP request as an intermediate step. | The result can be transformed further. |
+| `.login("auth/{mount}/login", "approle")` | POSTs the current payload to Vault to log in. | `{mount}` is expanded; the mount is not necessarily the default path. |
+| `.loginAt("approle")` | Shorthand for standard login endpoints. | Use only if your Spring Vault version has this API (available in 4.1). |
 
-Bước **cuối** phải tạo `VaultToken`, ví dụ `.login(...)`. Không kết thúc flow ở một `.map(...)` rồi kỳ vọng `AuthenticationStepsOperator` tự suy diễn cách đăng nhập.
+The **final** step must produce a `VaultToken`, such as `.login(...)`. Do not end a flow at a `.map(...)` and expect `AuthenticationStepsOperator` to infer how to log in.
 
-### Ví dụ một flow AppRole
+### Example AppRole Flow
 
-Vault AppRole dùng `role_id` và (khi role yêu cầu) `secret_id` để đăng nhập qua `auth/approle/login`. Đoạn sau mô tả flow, chưa thực hiện login:
+Vault AppRole uses `role_id` and (when required by the role) `secret_id` to log in via `auth/approle/login`. The snippet below describes the flow without performing the login yet:
 
 ~~~java
 import java.util.Map;
@@ -106,18 +106,18 @@ public final class AppRoleSteps {
 }
 ~~~
 
-Giả định `roleId.get()` và `secretId.get()` trả về chuỗi hợp lệ, không `null`. `Map.of` từ Java 9 trở lên không nhận giá trị `null`. Credentials được cấp từ nguồn đã bảo vệ trong môi trường thực, không viết cứng vào source.
+This assumes `roleId.get()` and `secretId.get()` return valid, non-`null` strings. `Map.of` from Java 9 onward rejects `null` values. In real environments, credentials are supplied from a protected source rather than hardcoded in source code.
 
-Nếu AppRole mount ở đường dẫn khác, ví dụ `auth/production-approle/`, thay `"approle"` bằng `"production-approle"`. Với Spring Vault 4.1+, có thể viết `.loginAt("approle")` cho dạng endpoint login chuẩn; để hỗ trợ các phiên bản 3.x, ví dụ trên dùng `.login(String, String...)`.
+If AppRole is mounted at a different path, such as `auth/production-approle/`, replace `"approle"` with `"production-approle"`. With Spring Vault 4.1+, you can write `.loginAt("approle")` for standard login endpoint paths; to support 3.x versions as well, the example above uses `.login(String, String...)`.
 
-Thay vì tự xây dựng state, nhiều auth method của Spring Vault đã có `AuthenticationStepsFactory` hoặc phương thức tĩnh tạo steps. Ví dụ `AppRoleAuthentication.createAuthenticationSteps(options)` dùng `AppRoleAuthenticationOptions`. Cách này đặc biệt hữu ích khi AppRole phải lấy `role_id`/`secret_id` từ Vault, xử lý wrapping, hoặc khi đăng nhập Kubernetes/JWT cần các bước đặc thù.
+Instead of constructing state manually, many Spring Vault auth methods already provide `AuthenticationStepsFactory` or static step factory methods. For instance, `AppRoleAuthentication.createAuthenticationSteps(options)` uses `AppRoleAuthenticationOptions`. This is especially useful when AppRole must pull `role_id`/`secret_id` from Vault, handle response wrapping, or when Kubernetes/JWT logins require specialized steps.
 
-## 4. Chuẩn bị Vault lab và quyền tối thiểu
+## 4. Preparing a Vault Lab and Least-Privilege Permissions
 
-Giả sử Vault test chạy tại `https://vault.example.org:8200`, KV v2 được mount ở `secret/` và ứng dụng cần đọc một key `orders/config`. Các lệnh dưới đây do **Vault admin trong lab** thực hiện, không chạy bằng token AppRole runtime:
+Suppose a test Vault runs at `https://vault.example.org:8200`, KV v2 is mounted at `secret/`, and the application needs to read a key `orders/config`. The commands below are run by a **Vault admin in the lab**, not with the runtime AppRole token:
 
 ~~~bash
-# Chỉ enable các mount chưa tồn tại.
+# Only enable mounts that do not already exist.
 vault secrets enable -path=secret -version=2 kv
 vault auth enable -path=approle approle
 
@@ -126,7 +126,7 @@ vault kv put -mount=secret orders/config \
   mode=test
 ~~~
 
-Tạo file policy `orders-read.hcl`:
+Create policy file `orders-read.hcl`:
 
 ~~~hcl
 path "secret/data/orders/config" {
@@ -134,7 +134,7 @@ path "secret/data/orders/config" {
 }
 ~~~
 
-Áp dụng policy và tạo AppRole:
+Apply the policy and create the AppRole:
 
 ~~~bash
 vault policy write orders-read orders-read.hcl
@@ -147,7 +147,7 @@ vault write auth/approle/role/orders-reactive \
   secret_id_num_uses=10
 ~~~
 
-Tra cứu RoleID, phát hành SecretID cho bài test bằng danh tính admin:
+Look up the RoleID and issue a SecretID for testing using an admin identity:
 
 ~~~bash
 vault read -field=role_id \
@@ -157,17 +157,17 @@ vault write -f -field=secret_id \
   auth/approle/role/orders-reactive/secret-id
 ~~~
 
-**Không chia sẻ output của hai lệnh này.** SecretID là thông tin đăng nhập nhạy cảm; tránh đưa nó vào log CI, ảnh chụp màn hình, shell history hoặc source code. Có thể dùng response wrapping và cơ chế phân phối credential riêng cho production. Ví dụ này có `secret_id_num_uses=10`, nên nếu mỗi subscription lại login, quota số lần sử dụng SecretID sẽ bị tiêu thụ rất nhanh.
+**Do not share the output of these two commands.** SecretID is a sensitive login credential; keep it out of CI logs, screenshots, shell history, and source code. In production, use response wrapping and a dedicated credential distribution mechanism. This example sets `secret_id_num_uses=10`, so if every subscription triggers a new login, the SecretID use quota will be exhausted quickly.
 
-### Auth role và Vault policy bảo vệ hai lớp khác nhau
+### Auth Roles and Vault Policies Protect Two Different Layers
 
-AppRole `orders-reactive` quyết định **ai có thể nhận Vault token** và gắn `orders-read` cho token. Policy chỉ cho phép đọc `secret/data/orders/config`; việc login thành công không cho phép liệt kê toàn bộ `secret/`, đọc secret ứng dụng khác, gọi Transit encrypt/decrypt hay PKI issue.
+The `orders-reactive` AppRole governs **who can obtain a Vault token** and attaches `orders-read` to that token. The policy only allows reading `secret/data/orders/config`; a successful login does not grant permission to list all of `secret/`, read another application's secrets, call Transit encrypt/decrypt, or issue PKI certificates.
 
-Trước khi kiểm thử bằng Java, có thể đăng nhập thủ công với credential test để xác nhận Vault thực sự đã cấu hình đúng. Không dùng root token cho bài kiểm tra quyền; root token bỏ qua cơ chế ACL thông thường.
+Before testing with Java, you can manually test logging in with the test credentials to verify Vault is configured properly. Never use a root token for permission tests; root tokens bypass standard ACL checks.
 
-## 5. Thực thi reactive với `AuthenticationStepsOperator`
+## 5. Reactive Execution with `AuthenticationStepsOperator`
 
-Constructor được hỗ trợ lâu dài là:
+A long-supported constructor is:
 
 ~~~java
 AuthenticationStepsOperator(
@@ -176,7 +176,7 @@ AuthenticationStepsOperator(
 )
 ~~~
 
-Trong Spring Vault 4.1 còn có overload nhận `ReactiveVaultClient` để xử lý request vào Vault và `WebClient` dùng cho những truy vấn HTTP bên ngoài:
+In Spring Vault 4.1, there is also an overload accepting `ReactiveVaultClient` for requests to Vault and `WebClient` for external HTTP queries:
 
 ~~~java
 AuthenticationStepsOperator(
@@ -186,7 +186,7 @@ AuthenticationStepsOperator(
 )
 ~~~
 
-Ở các phiên bản cũ, `WebClient` đảm nhiệm HTTP cho luồng xác thực. Hãy chọn overload khớp phiên bản dependency, cấu hình HTTPS/TLS tin cậy, timeout và Vault API base path đúng. Trong ví dụ bên dưới, `vaultApiWebClient` là WebClient **đã cấu hình** trỏ tới Vault API `/v1/`; nếu có request tới hệ thống bên ngoài, phải xác định rõ endpoint và giới hạn truy cập của client đó.
+In older versions, `WebClient` handles HTTP for the authentication flow. Choose the overload matching your dependency version, and configure trusted HTTPS/TLS, timeouts, and the proper Vault API base path. In the example below, `vaultApiWebClient` is an **already configured** WebClient pointing to Vault API `/v1/`; if requests go to external systems, explicitly configure that client's target endpoints and access boundaries.
 
 ~~~java
 import java.util.function.Supplier;
@@ -211,13 +211,13 @@ public final class ReactiveAppRoleLogin {
     }
 
     public Mono<VaultToken> getVaultToken() {
-        // Mô tả đăng nhập; HTTP thực thi khi subscribe.
+        // Describes login; HTTP executes on subscribe.
         return supplier.getVaultToken();
     }
 }
 ~~~
 
-Ví dụ sử dụng trong một ngữ cảnh test với client đã thiết lập:
+Example usage in a test context with a configured client:
 
 ~~~java
 WebClient vaultApiWebClient = WebClient.builder()
@@ -231,28 +231,28 @@ Mono<Boolean> authenticated = login.getVaultToken()
     .map(token -> token != null);
 ~~~
 
-`roleIdSupplier` và `secretIdSupplier` là các `Supplier<String>` đã được khai báo và bảo vệ ở tầng cấu hình. `authenticated` chưa chạy cho đến khi được subscribe. Ví dụ chỉ kiểm tra token có được phát hành; không được in `token.getToken()` vào log.
+`roleIdSupplier` and `secretIdSupplier` are `Supplier<String>` instances declared and protected in the configuration layer. `authenticated` does not run until subscribed to. The example only checks whether a token was issued; never print `token.getToken()` to logs.
 
-**Không gọi `.block()` hoặc `.subscribe()` thủ công trong WebFlux controller** để “kích hoạt đăng nhập”. Hãy trả `Mono` cho Spring WebFlux hoặc ghép nó vào pipeline khác. `.subscribe()` thủ công có thể tách lỗi khỏi request gốc và khiến điều phối vòng đời khó kiểm soát.
+**Do not call `.block()` or manual `.subscribe()` inside a WebFlux controller** to "trigger login." Return the `Mono` to Spring WebFlux or compose it into another pipeline. Manual `.subscribe()` can detach errors from the originating request and make lifecycle coordination difficult to control.
 
-### Supplier blocking có làm mất tính reactive?
+### Do Blocking Suppliers Break Reactivity?
 
-`AuthenticationStepsOperator` phát hiện một số loại supplier chuyên biệt, chẳng hạn `ResourceCredentialSupplier`, để đọc file bằng I/O không blocking; supplier tổng quát có thể được chuyển sang scheduler thích hợp, tránh chạy trực tiếp công việc blocking trên event loop. Tuy vậy, đó không phải lý do để đặt truy vấn database blocking dài hoặc thao tác đọc secret nặng vào lambda `Supplier`. Khi nguồn credential có tính bất đồng bộ, hãy chọn cách lấy credential phù hợp với phiên bản API, cấu hình timeout và kiểm tra bằng công cụ đo thread/latency.
+`AuthenticationStepsOperator` detects certain specialized suppliers, such as `ResourceCredentialSupplier`, to read files with non-blocking I/O; general suppliers can be offloaded to an appropriate scheduler to avoid running blocking work directly on the event loop. Even so, that is no reason to put long blocking database queries or heavy secret-reading operations inside a `Supplier` lambda. When credential sources are asynchronous, choose a retrieval mechanism suited to your API version, configure timeouts, and verify with thread/latency profiling tools.
 
-## 6. Quản lý token với `ReactiveSessionManager`
+## 6. Managing Tokens with `ReactiveSessionManager`
 
-### Vấn đề: operator tự nó không phải kho token cho toàn ứng dụng
+### The Problem: The Operator Alone Is Not an Application-Wide Token Store
 
-Một thao tác đăng nhập có thể tạo token sống 15 phút. Nếu mọi request HTTP đều subscribe một luồng login mới, ứng dụng sẽ:
+A single login may produce a token that lives for 15 minutes. If every HTTP request subscribes to a fresh login flow, the application will:
 
-- Gọi Vault auth endpoint quá thường xuyên, tăng độ trễ và áp lực lên Vault.
-- Tiêu thụ `secret_id_num_uses` của AppRole, nhanh chóng khiến login tiếp theo bị từ chối.
-- Phát hành nhiều Vault token hơn cần thiết và khiến revoke/audit khó quản lý.
-- Có thể thất bại khi auth backend tạm gián đoạn dù token cũ vẫn còn hiệu lực.
+- Hit Vault's auth endpoint too frequently, increasing latency and load on Vault.
+- Exhaust AppRole's `secret_id_num_uses`, quickly causing subsequent logins to be rejected.
+- Issue far more Vault tokens than necessary, complicating revocation and auditing.
+- Potentially fail during a brief auth backend outage even while an existing token is still valid.
 
-Vì vậy, sau khi tạo `AuthenticationStepsOperator`, nên chuyển việc lấy và tái sử dụng token cho thành phần quản lý phiên. `ReactiveLifecycleAwareSessionManager` có thể lấy token từ một `VaultTokenSupplier`, theo dõi TTL, làm mới token renewable, xác thực lại khi cần và thu hồi `LoginToken` phù hợp khi shutdown.
+Therefore, after constructing `AuthenticationStepsOperator`, delegate token acquisition and reuse to a session manager. `ReactiveLifecycleAwareSessionManager` can obtain tokens from a `VaultTokenSupplier`, monitor TTL, renew renewable tokens, re-authenticate when needed, and revoke `LoginToken` instances appropriately on shutdown.
 
-Ví dụ nối các thành phần với nhau (mã rút gọn, `scheduler` và `vaultApiWebClient` là bean được cấu hình, quản lý vòng đời):
+Example wiring the components together (abbreviated code; `scheduler` and `vaultApiWebClient` are configured, lifecycle-managed beans):
 
 ~~~java
 import org.springframework.scheduling.TaskScheduler;
@@ -271,19 +271,19 @@ public ReactiveSessionManager createSessionManager(
 }
 ~~~
 
-Đây là **một ví dụ wiring method**, không phải cấu hình Spring hoàn chỉnh: bạn cần quản lý `TaskScheduler`, `WebClient`, SSL, sự kiện lifecycle và đóng session manager ở shutdown. Các phiên bản 4.1+ còn hỗ trợ constructor dựa trên `ReactiveVaultClient`. Khi sử dụng `AbstractReactiveVaultConfiguration` với một `ClientAuthentication` triển khai `AuthenticationStepsFactory`, Spring Vault có sẵn cơ chế xây dựng các thành phần reactive tương ứng.
+This is a **wiring method example**, not a complete Spring configuration: you must manage `TaskScheduler`, `WebClient`, SSL, lifecycle events, and closing the session manager on shutdown. Versions 4.1+ also support a constructor based on `ReactiveVaultClient`. When using `AbstractReactiveVaultConfiguration` with a `ClientAuthentication` that implements `AuthenticationStepsFactory`, Spring Vault already provides built-in wiring for the corresponding reactive components.
 
-`CachingVaultTokenSupplier.of(operator)` cũng tồn tại, nhưng lưu cache token **không đồng nghĩa** tự quản lý đầy đủ TTL, renew và revoke như lifecycle-aware session manager. Chọn một chiến lược session nhất quán; tránh tạo nhiều lớp cache không cần thiết.
+`CachingVaultTokenSupplier.of(operator)` also exists, but caching a token **is not equivalent** to full TTL tracking, renewal, and revocation provided by a lifecycle-aware session manager. Pick one consistent session strategy; avoid layering redundant caches.
 
-### Token TTL khác với lease của secret
+### Token TTL Differs from Secret Leases
 
-Vault token có TTL, có thể renewable hoặc không renewable, và có thể bị thu hồi. Dynamic database credential hoặc PKI certificate có lease/thời hạn **riêng**; quản lý Vault token không tự gia hạn mọi credential mà ứng dụng lấy được. KV v2 chứa static secrets theo phiên bản, cũng không tự tạo lease chỉ vì ứng dụng đăng nhập reactive.
+Vault tokens have a TTL, may be renewable or non-renewable, and can be revoked. Dynamic database credentials or PKI certificates have **their own** leases/lifetimes; managing the Vault token does not automatically renew every credential the application fetched. KV v2 holds versioned static secrets, which do not gain leases simply because the application uses reactive login.
 
-AppRole có `secret_id_ttl`, `secret_id_num_uses` bên cạnh `token_ttl`. Khi SecretID hết hạn hoặc hết lượt dùng, **đăng nhập lại có thể thất bại** dù mã nguồn không đổi; cần cơ chế cấp và xoay credential nguồn trước khi credential hết hạn.
+AppRole has `secret_id_ttl` and `secret_id_num_uses` in addition to `token_ttl`. When a SecretID expires or runs out of uses, **re-login can fail** even with unchanged code; you need a mechanism to provision and rotate source credentials before expiration.
 
-## 7. Dùng token trong `ReactiveVaultTemplate`
+## 7. Using Tokens in `ReactiveVaultTemplate`
 
-`ReactiveVaultTemplate` là lớp reactive thực hiện request tới Vault; `VaultTemplate` là lớp đồng bộ. Với `ReactiveVaultTemplate`, token được cấp bởi supplier/session manager sẽ được gắn vào request cần xác thực. Một ví dụ khởi tạo tương ứng:
+`ReactiveVaultTemplate` is the reactive class that executes requests against Vault; `VaultTemplate` is the synchronous counterpart. With `ReactiveVaultTemplate`, the token supplied by the supplier/session manager is attached to authenticated requests. An example initialization looks like:
 
 ~~~java
 import java.net.URI;
@@ -304,9 +304,9 @@ public ReactiveVaultOperations reactiveVaultOperations(
 }
 ~~~
 
-Ví dụ này chỉ nhằm minh họa mối nối giữa `ReactiveSessionManager` và template. Trong production, dùng cùng cấu hình TLS, timeout, proxy, tên Vault namespace (nếu có), endpoint và connector được quản lý tập trung. Một `ReactiveVaultTemplate` có thể được tái sử dụng an toàn cho nhiều request trong cùng phạm vi danh tính.
+This example only illustrates the connection between `ReactiveSessionManager` and the template. In production, use centrally managed TLS, timeouts, proxy, Vault namespace (if any), endpoint, and connector configuration. A single `ReactiveVaultTemplate` can be safely reused across many requests within the same identity scope.
 
-### Đọc một secret KV v2
+### Reading a KV v2 Secret
 
 ~~~java
 import java.util.Map;
@@ -339,15 +339,15 @@ public final class OrdersConfigReader {
 }
 ~~~
 
-Đường dẫn `"secret"` chỉ **mount KV v2**; `"orders/config"` là key tương đối. API của KV v2 thực tế có đoạn `data/` nhưng `opsForVersionedKeyValue` xử lý cấu trúc API này. Nếu token chỉ có quyền `read` trên `secret/data/orders/config`, request đọc `secret/data/finance/config` phải bị từ chối.
+The path `"secret"` specifies only the **KV v2 mount**; `"orders/config"` is the relative key. The underlying KV v2 API includes a `data/` segment, which `opsForVersionedKeyValue` handles automatically. If the token only has `read` permission on `secret/data/orders/config`, a request reading `secret/data/finance/config` must be denied.
 
-Ví dụ `Mono<String>` có thể được trả từ WebFlux handler. Khi Vault phản hồi lỗi quyền, pipeline phải phát ra lỗi tương ứng để caller nhận biết; không nên tự động đổi mọi lỗi `403` thành giá trị trống hoặc dùng một token có nhiều quyền hơn để retry.
+The `Mono<String>` can be returned directly from a WebFlux handler. When Vault responds with a permission error, the pipeline should emit the corresponding error to inform the caller; do not silently turn `403` errors into empty values or retry with a more privileged token.
 
-## 8. Xác thực theo workload, không đặt bí mật trong ứng dụng
+## 8. Workload Authentication Without Embedding Secrets in the Application
 
-Để nhận token từ AppRole, workload phải có khả năng cung cấp `role_id` và `secret_id` đúng lúc. Trong production, nguồn đầu vào có thể là file chỉ đọc được mount an toàn, token được bọc (response wrapping) hoặc một cơ chế cấp credential được quản lý. Khi dùng Kubernetes, `KubernetesAuthentication` có thể tạo `AuthenticationSteps` dựa trên ServiceAccount JWT; nếu sử dụng JWT auth thì cần cấu hình audience/claims của auth role đúng. Một số phương thức cloud identity cũng cung cấp `AuthenticationStepsFactory`.
+To obtain a token from AppRole, the workload must be able to supply `role_id` and `secret_id` at the right time. In production, the input source may be a securely mounted read-only file, a wrapped token (response wrapping), or a managed credential delivery mechanism. When using Kubernetes, `KubernetesAuthentication` can build `AuthenticationSteps` based on the ServiceAccount JWT; with JWT auth, the auth role's audience/claims must be configured accurately. Several cloud identity methods also provide `AuthenticationStepsFactory`.
 
-Điều đó giúp ứng dụng giữ mô hình chung:
+This allows the application to preserve a uniform model:
 
 ~~~text
 Workload identity / Auth options
@@ -368,34 +368,34 @@ Workload identity / Auth options
   Vault ACL -> KV / Transit / PKI
 ~~~
 
-Không dùng JWT của người dùng bất kỳ để đăng nhập một role Vault rộng quyền. Vault phải xác minh chữ ký token, namespace hoặc audience theo phương thức auth đã chọn và cấp policy tối thiểu. `AuthenticationStepsOperator` chỉ thực thi flow đó, không tự xác minh các quy tắc an toàn của role.
+Never use an arbitrary end-user JWT to log into a broadly privileged Vault role. Vault must verify the token signature, namespace, or audience according to the chosen auth method and grant least-privilege policies. `AuthenticationStepsOperator` merely executes that flow; it does not enforce role security rules itself.
 
-Trong ứng dụng WebFlux phục vụ nhiều người dùng, một `ReactiveVaultTemplate` dùng chung một session manager thường đại diện cho **một danh tính Vault của service**. Nếu cần chính sách Vault theo **từng người dùng**, phải thiết kế session/token riêng cho từng identity, không đưa token của người này sang request người khác.
+In a multi-user WebFlux application, a single `ReactiveVaultTemplate` sharing one session manager normally represents **one service-level Vault identity**. If you need **per-user** Vault policies, you must design separate sessions/tokens per identity and never leak one user's token into another user's request.
 
-## 9. Những lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hành động đúng |
+| Symptom | Causes to Check | Correct Action |
 | --- | --- | --- |
-| `Mono` chưa gọi login | Không có subscription; pipeline chưa được sử dụng. | Trả `Mono` cho WebFlux hoặc ghép vào pipeline đã được subscribe. |
-| Vault nhận nhiều login liên tiếp | Gọi `getVaultToken()` trên mỗi request hoặc subscribe lặp. | Dùng `ReactiveSessionManager`, kiểm tra cache/lifecycle. |
-| `403` tại `auth/approle/login` | RoleID/SecretID sai, SecretID hết hạn/hết lượt, auth mount nhầm. | Kiểm tra AppRole, quota, TTL, audit, nguồn cấp credential. |
-| Login PASS nhưng đọc KV bị `403` | ACL thiếu `read` trên `secret/data/...`. | Đọc role policies và capability thực tế của token. |
-| `404` khi đọc KV | Key không có, phiên bản đã bị xóa, hoặc sai path/mount. | Xác minh key và mount với identity có quyền kiểm tra. |
-| Lỗi TLS/CA hoặc DNS | Client không tin cậy Vault certificate hoặc host không phân giải được. | Cấu hình truststore/SSL, kiểm tra hostname và mạng. |
-| `ReadTimeout`/độ trễ lớn | Vault hoặc nguồn credential phản hồi chậm; supplier blocking. | Đo timeout, latency, scheduler và kết nối upstream. |
-| Lỗi xuất hiện khi token hết hạn | Token không được renew, login lại không lấy được credential mới. | Kiểm tra lifecycle-aware manager, token TTL và rotation. |
-| WebFlux bị nghẽn | Có `.block()`, file I/O blocking hoặc thao tác đồng bộ trong pipeline. | Loại bỏ blocking khỏi event loop; dùng API reactive/đường I/O phù hợp. |
-| Vô tình lộ token trên log | Log payload/state, `VaultToken`, header hoặc response raw. | Xóa log nhạy cảm, hạn chế quyền đọc audit và xoay credential bị lộ. |
+| `Mono` never triggers login | No subscription; pipeline was never consumed. | Return the `Mono` to WebFlux or compose it into a subscribed pipeline. |
+| Vault receives repeated logins back-to-back | Calling `getVaultToken()` per request or subscribing repeatedly. | Use `ReactiveSessionManager`; inspect caching/lifecycle. |
+| `403` at `auth/approle/login` | Wrong RoleID/SecretID, expired/exhausted SecretID, wrong auth mount. | Check AppRole, quota, TTL, audit logs, and credential source. |
+| Login passes, but KV read returns `403` | ACL lacks `read` on `secret/data/...`. | Inspect role policies and actual token capabilities. |
+| `404` when reading KV | Key missing, version deleted, or wrong path/mount. | Verify key and mount with an authorized identity. |
+| TLS/CA or DNS error | Client does not trust Vault certificate or host cannot be resolved. | Configure truststore/SSL; check hostname and network. |
+| `ReadTimeout`/high latency | Slow Vault or credential source; blocking supplier. | Measure timeouts, latency, schedulers, and upstream connectivity. |
+| Errors start when token expires | Token not renewed; re-login cannot fetch fresh credentials. | Check lifecycle-aware manager, token TTL, and rotation. |
+| WebFlux stalls | `.block()`, blocking file I/O, or synchronous work in pipeline. | Remove blocking from the event loop; use reactive APIs/non-blocking I/O. |
+| Accidental token leak in logs | Logging payload/state, `VaultToken`, headers, or raw responses. | Scrub sensitive logs, restrict audit access, and rotate exposed credentials. |
 
-**Phân biệt rõ giai đoạn lỗi:** nếu login thất bại, request KV chưa được gửi; nếu login thành công nhưng KV bị từ chối, cần xem Vault ACL. Dùng audit log của Vault và correlation/request ID (không kèm token hoặc giá trị secret) để đối chiếu hai giai đoạn.
+**Clearly distinguish failure stages:** if login fails, the KV request was never sent; if login succeeds but KV is denied, inspect Vault ACLs. Use Vault audit logs and correlation/request IDs (without tokens or secret values) to correlate the two stages.
 
-Đối với lỗi tạm thời như kết nối Vault gián đoạn, có thể áp dụng retry có giới hạn và backoff phù hợp. Không retry vô hạn với `403` hoặc credential sai; retry liên tục có thể làm cạn số lần dùng SecretID, tăng tải auth backend và che giấu sai cấu hình.
+For transient errors such as interrupted connectivity to Vault, bounded retries with appropriate backoff may be applied. Never retry `403` or invalid credentials indefinitely; continuous retries can exhaust SecretID use counts, overload the auth backend, and mask misconfigurations.
 
-## 10. Kiểm thử `AuthenticationStepsOperator` và reactive session
+## 10. Testing `AuthenticationStepsOperator` and Reactive Sessions
 
-### 10.1. Đánh giá tính lazy và phản hồi lỗi
+### 10.1. Verifying Lazy Evaluation and Error Signals
 
-Với Reactor, `StepVerifier` xác nhận kết quả của một `Mono`. Ví dụ sau là hàm hỗ trợ integration test đã được truyền một operator có AppRole hợp lệ:
+With Reactor, `StepVerifier` asserts the output of a `Mono`. The snippet below is a test helper for an integration test passed an operator configured with a valid AppRole:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -414,69 +414,69 @@ public final class LoginAssertions {
 }
 ~~~
 
-Test fixture cần tạo operator qua cấu hình Vault test, sau đó gọi `LoginAssertions.assertCanLogin(operator)`. Khi tạo publisher nhưng chưa `verify()` hoặc `subscribe()`, login chưa chạy; kiểm thử tính lazy nên dùng HTTP stub có bộ đếm request:
+Test fixtures should build the operator through a test Vault configuration, then call `LoginAssertions.assertCanLogin(operator)`. Creating the publisher without `verify()` or `subscribe()` does not run login; to test laziness, use an HTTP stub with a request counter:
 
-1. Tạo `Mono` bằng `operator.getVaultToken()`, xác nhận số request login đang bằng 0.
-2. Subscribe lần đầu, xác nhận một request login và nhận token.
-3. Subscribe một lần nữa khi **không qua session manager**, kiểm tra có tạo login mới hay không theo thực thi cụ thể.
-4. Đưa operator vào session manager, gửi nhiều truy cập KV đồng thời và xác nhận không có cơn bão login.
+1. Create `Mono` via `operator.getVaultToken()` and assert the login request count is 0.
+2. Subscribe the first time, assert one login request, and receive the token.
+3. Subscribe again **without a session manager** to verify whether a new login is triggered per the specific implementation.
+4. Wire the operator into a session manager, send multiple concurrent KV accesses, and verify there is no login storm.
 
-Không cần test bằng cách `Thread.sleep()` cố định trên thread sự kiện; có thể dùng HTTP stub và Reactor `StepVerifier` cho những trạng thái quan sát được.
+Avoid fixed `Thread.sleep()` calls on event threads in tests; use HTTP stubs and Reactor `StepVerifier` for observable states.
 
-### 10.2. Ma trận test tích hợp
+### 10.2. Integration Test Matrix
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| AUTH-01 | AppRole hợp lệ, Vault sẵn sàng | `Mono<VaultToken>` phát token và hoàn tất. |
-| AUTH-02 | RoleID hoặc SecretID sai | `Mono` phát lỗi; không có token hợp lệ. |
-| AUTH-03 | SecretID quá TTL hoặc hết `num_uses` | Login mới bị từ chối theo cấu hình AppRole. |
-| REACTIVE-01 | Chưa subscribe `getVaultToken()` | Chưa có HTTP login. |
-| SESSION-01 | Nhiều request dùng cùng session manager | Tái sử dụng token hoặc renew/re-login đúng lifecycle, không login cho mọi request. |
-| ACL-01 | Token chỉ có `orders-read`, đọc key `orders/config` | PASS. |
-| ACL-02 | Cùng token đọc `finance/config` | DENY do thiếu ACL; xác minh là lỗi quyền. |
-| TTL-01 | Vault token đã hết hạn | Session manager xử lý theo renewal/re-login khi còn credential hợp lệ. |
-| UPSTREAM-01 | Vault unavailable/timeout | Pipeline báo lỗi có kiểm soát; không che lỗi thành dữ liệu rỗng. |
-| ROTATE-01 | AppRole SecretID được xoay | Sau khi cần re-login, workload sử dụng credential mới từ nguồn cấp. |
+| AUTH-01 | Valid AppRole, Vault ready | `Mono<VaultToken>` emits token and completes. |
+| AUTH-02 | Invalid RoleID or SecretID | `Mono` emits an error; no valid token issued. |
+| AUTH-03 | SecretID past TTL or out of `num_uses` | New login rejected per AppRole configuration. |
+| REACTIVE-01 | `getVaultToken()` not subscribed | No HTTP login sent. |
+| SESSION-01 | Multiple requests sharing session manager | Reuses token or renews/re-logins per lifecycle; does not log in on every request. |
+| ACL-01 | Token has only `orders-read`, reads `orders/config` | PASS. |
+| ACL-02 | Same token reads `finance/config` | DENY due to missing ACL; verified as permission error. |
+| TTL-01 | Vault token expired | Session manager handles via renewal/re-login when valid credentials remain. |
+| UPSTREAM-01 | Vault unavailable/timeout | Pipeline reports controlled error; never masks errors as empty data. |
+| ROTATE-01 | AppRole SecretID rotated | When re-login is required, workload picks up the new credential from the provider. |
 
-Mỗi phép kiểm tra phải phân biệt **lỗi xác thực**, **lỗi phân quyền** và **lỗi kết nối**. Nếu `finance/config` không tồn tại hoặc Vault không phản hồi, đó chưa phải bằng chứng policy đã giới hạn quyền; phải xác nhận `403 permission denied` từ endpoint tương ứng hoặc capability `deny` của token.
+Every test must distinguish **authentication errors**, **authorization errors**, and **connection errors**. If `finance/config` does not exist or Vault fails to respond, that is not proof that policies restricted access; confirm `403 permission denied` from the target endpoint or `deny` capability on the token.
 
-### 10.3. Đo hoạt động thật mà không lộ bí mật
+### 10.3. Observing Real Behavior Without Leaking Secrets
 
-Các chỉ số có ích trong môi trường staging: số request login theo auth mount; tỷ lệ login thành công/thất bại; số lần renew/re-login; thời gian từ subscribe tới token; `403` ở endpoint login và KV; số lỗi TLS/timeout; số credential đã hết TTL hoặc quota.
+Useful metrics in staging include: login requests per auth mount; login success/failure rates; renew/re-login counts; latency from subscribe to token; `403` responses on login and KV endpoints; TLS/timeout error counts; and credentials hitting TTL or quota expiration.
 
-Chỉ ghi định danh role đã được duyệt, request ID và loại lỗi. **Không** log `role_id`/`secret_id`, JWT, `VaultToken`, header `X-Vault-Token`, nội dung secret hay response body có credential. Bảo vệ audit log và cấu hình retention theo chính sách tổ chức.
+Log only approved role identifiers, request IDs, and error categories. **Never** log `role_id`/`secret_id`, JWTs, `VaultToken`, `X-Vault-Token` headers, secret contents, or response bodies containing credentials. Protect audit logs and configure retention according to organizational policy.
 
-## 11. Checklist triển khai và câu hỏi tự đánh giá
+## 11. Deployment Checklist and Self-Assessment Questions
 
-Trước khi dùng reactive login trong production:
+Before using reactive login in production:
 
-- [ ] Đã chọn đúng Vault auth method cho workload và đặt ràng buộc role/ACL tối thiểu.
-- [ ] `AuthenticationSteps` thể hiện đúng nguồn credential, bước chuyển đổi và endpoint login của mount.
-- [ ] `AuthenticationStepsOperator` dùng client có TLS/CA, timeout và endpoint Vault `/v1/` được kiểm tra.
-- [ ] Ứng dụng không gọi `.block()` trên WebFlux event loop; `Mono` được ghép và subscribe theo vòng đời request.
-- [ ] Có `ReactiveSessionManager` chịu trách nhiệm tái sử dụng, làm mới/thay token và đóng phiên phù hợp.
-- [ ] Có kế hoạch luân chuyển RoleID/SecretID hoặc JWT workload; không đặt credential trong code/log.
-- [ ] Đã kiểm thử login thành công, login thất bại, truy cập KV bị ACL từ chối và trường hợp token hết hạn.
-- [ ] Nếu dùng Transit hoặc PKI, đã kiểm tra ACL riêng trên những endpoint tương ứng; token login không tự cấp toàn quyền.
+- [ ] Selected the right Vault auth method for the workload and set least-privilege role/ACL constraints.
+- [ ] `AuthenticationSteps` accurately expresses the credential source, transformation steps, and mount's login endpoint.
+- [ ] `AuthenticationStepsOperator` uses a client with verified TLS/CA, timeouts, and `/v1/` Vault endpoint.
+- [ ] Application never calls `.block()` on the WebFlux event loop; `Mono` is composed and subscribed per request lifecycle.
+- [ ] A `ReactiveSessionManager` is responsible for token reuse, renewal/replacement, and proper session shutdown.
+- [ ] Rotation plan exists for RoleID/SecretID or workload JWTs; no credentials appear in code or logs.
+- [ ] Tested successful login, failed login, ACL-denied KV access, and expired-token recovery.
+- [ ] If using Transit or PKI, verified separate ACLs on those endpoints; login tokens do not grant blanket permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `AuthenticationStepsOperator` khác `AuthenticationStepsExecutor` ở kết quả trả về và cách thực thi như thế nào?
-2. Vì sao gọi `getVaultToken()` chưa chắc đã tạo một request HTTP? Thành phần nào kích hoạt luồng?
-3. Khi dùng `AuthenticationSteps.fromSupplier(...).map(...).login(...)`, state object được sử dụng ở những thời điểm nào?
-4. Vì sao không nên subscribe một `Mono` login mới trên mọi request của WebFlux?
-5. Vai trò của `ReactiveLifecycleAwareSessionManager` khác với việc cache `Mono<VaultToken>` thủ công ra sao?
-6. Login AppRole thành công nhưng `ReactiveVaultTemplate` nhận `403` khi đọc KV: nên điều tra auth role hay Vault ACL trước?
-7. Nếu JWT/SecretID để re-login đã hết hạn, việc token hiện tại có thể gia hạn có đảm bảo dịch vụ luôn hoạt động không? Vì sao?
-8. Khi dùng `opsForVersionedKeyValue("secret").get("orders/config")`, Vault API path nào cần được cấp quyền trong policy?
+1. How does `AuthenticationStepsOperator` differ from `AuthenticationStepsExecutor` in return type and execution model?
+2. Why does calling `getVaultToken()` not immediately send an HTTP request? What triggers execution?
+3. When using `AuthenticationSteps.fromSupplier(...).map(...).login(...)`, at what points is the state object used?
+4. Why should you not subscribe to a fresh login `Mono` on every WebFlux request?
+5. How does the role of `ReactiveLifecycleAwareSessionManager` differ from manually caching `Mono<VaultToken>`?
+6. AppRole login succeeds, but `ReactiveVaultTemplate` receives `403` when reading KV: should you investigate the auth role or Vault ACLs first?
+7. If the JWT/SecretID used for re-login has expired, does the fact that the current token can be renewed guarantee uninterrupted service? Why or why not?
+8. When using `opsForVersionedKeyValue("secret").get("orders/config")`, which Vault API path needs permission in the policy?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Vault — Authentication Methods và Authentication Steps](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault — Authentication Methods and Authentication Steps](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault API — AuthenticationStepsOperator](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationStepsOperator.html)
 - [Spring Vault API — AuthenticationSteps](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.html)
 - [Spring Vault — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault API — ReactiveLifecycleAwareSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ReactiveLifecycleAwareSessionManager.html)
 - [Spring Vault API — ReactiveVaultTemplate](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultTemplate.html)
 
-Điểm cần ghi nhớ: **`AuthenticationSteps` mô tả cách đăng nhập, `AuthenticationStepsOperator` thực thi flow theo reactive và phát `Mono<VaultToken>`, còn session manager quản lý vòng đời token để `ReactiveVaultTemplate` gọi các API Vault đúng chính sách.**
+Key takeaway: **`AuthenticationSteps` describes how to log in, `AuthenticationStepsOperator` executes the flow reactively and emits `Mono<VaultToken>`, and the session manager handles token lifecycle so `ReactiveVaultTemplate` can call Vault APIs in accordance with policy.**

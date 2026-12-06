@@ -1,23 +1,23 @@
-# Chạy lại dữ liệu lỗi sau khi đã sửa nguyên nhân
+# Re-driving Failed Data After Fixing the Root Cause
 
-Trong **DATA_PROCESSING**, lỗi không phải lúc nào cũng xảy ra vì một bản ghi “xấu”. Một pipeline có thể dừng do parser chưa hỗ trợ schema mới, bảng tham chiếu chưa sẵn sàng, sink tạm mất kết nối, thuật toán xử lý sai dữ liệu `null` hoặc một bản sửa hồi tố làm thay đổi kết quả trước đó. Khi nguyên nhân đã được khắc phục, câu hỏi quan trọng không chỉ là **“chạy lại bằng cách nào?”** mà còn là **“chạy lại chính xác những dữ liệu nào, theo quy tắc nào, từ trạng thái nào, để không bỏ sót hoặc nhân đôi kết quả?”**.
+In **DATA_PROCESSING**, failures do not always come from a "bad" record. A pipeline can stall because a parser lacks support for a new schema, a reference table was not ready, a sink temporarily disconnected, an algorithm mishandled `null`, or a retroactive correction altered earlier outputs. Once the root cause is fixed, the critical question is not merely **"how to rerun?"** but **"which exact records to reprocess, under which rules, from which state, without dropping or duplicating results?"**.
 
-Bài thuộc chương **Lỗi và khôi phục** hướng dẫn cách thiết kế quy trình **re-drive/replay dữ liệu lỗi sau khi đã sửa nguyên nhân**, từ nhận diện phạm vi ảnh hưởng, bảo quản bản ghi lỗi và chọn phương án tái xử lý tới idempotency, checkpoint, correction, đối soát và công bố an toàn. Các ví dụ dùng **Java 17, Java Collections, Stream API** và đặt trong bối cảnh **batch, micro-batch, streaming, join, grouping/aggregation và xử lý phân tán**.
+This lesson in the **Errors and Recovery** chapter teaches how to design a **re-drive/replay workflow after root-cause remediation**, spanning blast-radius identification, preserving failed records, selecting reprocessing strategies, idempotency, checkpoints, corrections, reconciliation, and safe publication. Examples use **Java 17, Java Collections, and Stream API** framed across **batch, micro-batch, streaming, joins, grouping/aggregation, and distributed processing**.
 
-**Nguyên tắc trung tâm:** *sửa nguyên nhân chỉ làm cho bản ghi có khả năng xử lý thành công; nó không tự khôi phục những bản ghi đã mất, không tự loại bỏ những hiệu ứng đã ghi trước đó và không làm kết quả cũ trở nên nhất quán*. Quy trình chạy lại phải có **đầu vào xác định, hợp đồng phiên bản, trạng thái xử lý, ranh giới commit và chứng cứ đối soát**.
+**Core principle:** *fixing the root cause only enables records to succeed; it does not automatically recover lost records, undo earlier wrong effects, or make old outputs consistent*. Reprocessing requires **pinned inputs, versioned contracts, explicit processing states, commit boundaries, and reconciliation evidence**.
 
-## 1. Tình huống xuyên suốt: cập nhật parser, xử lý lại bản ghi bị lỗi
+## 1. End-to-End Scenario: Updating the Parser and Reprocessing Failed Records
 
-Một stream đơn hàng chứa giá trị bằng tiền:
+An order stream carries monetary values:
 
-| Record | Schema | Nội dung tiền | Ý nghĩa |
+| Record | Schema | Amount Content | Meaning |
 |---|---|---|---|
-| E1 | v1 | `"200.00"` | 200.00 đơn vị tiền |
-| E2 | v1 | `"50.00"` | 50.00 đơn vị tiền |
-| E3 | v2 | `"12500"` | 12.500 *minor units* = 125.00 đơn vị tiền |
-| E4 | v1 | `"not-a-number"` | Dữ liệu lỗi, không thể xác định số tiền |
+| E1 | v1 | `"200.00"` | 200.00 currency units |
+| E2 | v1 | `"50.00"` | 50.00 currency units |
+| E3 | v2 | `"12500"` | 12,500 *minor units* = 125.00 currency units |
+| E4 | v1 | `"not-a-number"` | Corrupted data, amount indeterminable |
 
-Phiên bản parser cũ chỉ hiểu schema v1:
+The old parser understood only schema v1:
 
 ~~~text
 Source E1(v1)  -> parse OK     -> sink APPLIED 200.00
@@ -25,105 +25,105 @@ Source E2(v1)  -> parse OK     -> sink APPLIED  50.00
 Source E3(v2)  -> SCHEMA_UNSUPPORTED -> failed-record store
 Source E4(v1)  -> MALFORMED_AMOUNT   -> failed-record store
 
-Tổng đã ghi an toàn: 250.00
-Bản ghi chờ xử lý lại: E3, E4
+Safely persisted total: 250.00
+Records awaiting reprocessing: E3, E4
 ~~~
 
-Nhóm phát triển bổ sung parser hỗ trợ schema v2 với quy tắc **minor units / 100**. Khi phát hành bản sửa:
+The team ships a parser upgrade supporting schema v2 via **minor units / 100**. Upon deploying the fix:
 
-- **E3** cần được chạy lại bằng parser mới và ghi thêm đóng góp **125.00**, đưa tổng thành **375.00**.
-- **E4** vẫn có payload `not-a-number`: cập nhật parser v2 không sửa được dữ liệu sai này. E4 phải tiếp tục ở trạng thái unresolved hoặc có bản correction nguồn hợp lệ.
-- Nếu E1 bị phát lại do consumer restart, sink phải **không cộng thêm 200.00**.
-- Nếu kết quả của E3 thực tế **đã ghi sink** nhưng ACK về consumer bị mất, chạy lại vẫn phải tránh cộng đôi.
-- Nếu báo cáo 250.00 trước đó đã được công bố là `FINAL`, phải dùng cơ chế **correction, upsert hoặc phiên bản báo cáo mới** thay vì lặng lẽ ghi thêm và không giải thích.
+- **E3** must reprocess through the new parser and contribute **125.00**, bringing the total to **375.00**.
+- **E4** still carries payload `not-a-number`: upgrading to parser v2 does not repair bad input. E4 must stay unresolved or receive an authoritative source correction.
+- If E1 redelivers on a consumer restart, the sink must **not re-add 200.00**.
+- If E3's output actually **wrote to the sink** yet the consumer lost the ACK, re-driving must still prevent double-counting.
+- If the earlier 250.00 report already published as `FINAL`, apply **corrections, upserts, or a new report version** rather than silently appending without explanation.
 
-Một bản vá parser **chưa phải** bằng chứng recovery thành công. Recovery được chứng minh khi **đủ bản ghi chịu ảnh hưởng đã được giải quyết**, kết quả đúng, không lặp và trạng thái nguồn/sink/checkpoint an toàn.
+Deploying a parser patch **is not** proof of successful recovery. Recovery is proven only when **all affected records settle**, totals are accurate without duplicates, and source/sink/checkpoint states are safe.
 
-## 2. Phân biệt retry, re-drive, replay và recompute
+## 2. Distinguishing Retry, Re-drive, Replay, and Recompute
 
-| Hoạt động | Ý nghĩa | Khi phù hợp | Giới hạn |
+| Activity | Meaning | When Appropriate | Limitations |
 |---|---|---|---|
-| **Retry** | Thử lại một operation thất bại, thường cùng logic và input | HTTP 503, DB tạm timeout | Không sửa lỗi parser/code không tương thích |
-| **Re-drive từ failure store/DLQ** | Chạy lại các bản ghi đã phân loại thất bại | Đã cập nhật parser hoặc reference | Failure store phải giữ đủ raw payload và provenance |
-| **Replay từ source log** | Đọc lại một khoảng vị trí nguồn đã xác định | Thiếu DLQ, lỗi phạm vi partition/range | Source còn retention, nguy cơ đọc lại record đã thành công |
-| **Recompute batch/partition** | Tính lại toàn bộ snapshot/chunk và thay kết quả | Aggregate cũ không có inverse, kết quả phụ thuộc toàn lô | Cần staging/atomic publish và snapshot bất biến |
-| **Correction/retraction** | Thu hồi đóng góp cũ rồi thêm đóng góp đúng | Fact đã ảnh hưởng tổng/group trước đó | Sink và downstream phải hiểu revision |
-| **Backfill** | Bổ sung dữ liệu của khoảng lịch sử đã thiếu | Dữ liệu đến muộn hoặc khôi phục từ archive | Có thể chạm trạng thái/báo cáo đã chốt |
-| **Compensation** | Tạo hành động nghiệp vụ đảo/điều chỉnh side effect đã có | Giao dịch hay tác động ngoài không thể rollback vật lý | Không đồng nghĩa xóa log cũ hoặc thực hiện lại tác động |
+| **Retry** | Re-execute a failed operation, usually with identical logic and input | HTTP 503, brief DB timeout | Cannot fix incompatible parsers or code bugs |
+| **Re-drive from failure store/DLQ** | Reprocess records classified as failed | Parser or reference updated | Failure store must retain full raw payload and provenance |
+| **Replay from source log** | Re-read a defined range of source positions | Missing DLQ, partition/range-wide failure | Source must still retain logs; risks re-reading succeeded records |
+| **Recompute batch/partition** | Re-calculate an entire snapshot/chunk and swap outputs | Non-invertible aggregates, batch-wide dependencies | Requires staging/atomic publish and immutable snapshots |
+| **Correction/retraction** | Retract old contributions then add corrected ones | Facts already impacted prior groups/totals | Sink and downstream must understand revisions |
+| **Backfill** | Fill missing historical ranges | Late-arriving data or archive recovery | May touch closed states/finalized reports |
+| **Compensation** | Execute a new business action offsetting prior side effects | External effects incapable of physical rollback | Does not delete old logs or blindly repeat effects |
 
-**Không nên gọi mọi hành động là retry.** Một bản ghi lỗi vì quy tắc `schemaVersion=2` không hỗ trợ có thể thất bại mãi nếu chỉ retry với parser cũ. Mặt khác, nếu lỗi do DB gián đoạn 10 giây thì sửa code/recompute toàn bộ tháng là không cần thiết.
+**Do not call every action a retry.** A record failing due to unsupported `schemaVersion=2` will fail forever if merely retried against the old parser. Conversely, a 10-second DB glitch does not justify patching code or recomputing an entire month.
 
-### Hai kiểu câu hỏi khôi phục
+### Two Recovery Question Types
 
-1. **Lỗi trước khi có output hợp lệ:** cần áp dụng đóng góp của record **một lần**, có thể re-drive chỉ record lỗi.
-2. **Output đã ghi nhưng sai:** cần biết đóng góp cũ, cách thay thế/thu hồi và phụ thuộc downstream; chỉ “chạy thêm record đúng” sẽ không loại bỏ giá trị sai.
+1. **Failure before valid output:** apply the record's contribution **once**; selectively re-driving only failed records may suffice.
+2. **Wrong output already written:** identify old contributions, how to replace/retract them, and downstream dependencies; merely "running the fixed record again" will not remove stale wrong values.
 
-## 3. Phân loại lỗi trước khi quyết định chạy lại
+## 3. Classify Failures Before Choosing Reprocessing
 
-| Loại lỗi | Ví dụ | Cách khắc phục gốc | Chính sách re-drive |
+| Failure Type | Example | Root Remediation | Re-drive Policy |
 |---|---|---|---|
-| **Transient infrastructure** | HTTP 503, kết nối DB đứt | Khôi phục nguồn/sink, giới hạn tải | Retry có backoff/deadline và idempotency |
-| **Schema compatibility** | Payload v2, parser chỉ hiểu v1 | Bổ sung decoder/migration đúng version | Re-drive đúng nhóm `SCHEMA_UNSUPPORTED` |
-| **Malformed source data** | Giá là chuỗi vô nghĩa | Sửa nguồn, phát correction/version mới | Không cố parse bừa; cần bản sửa hợp lệ |
-| **Reference unavailable** | Thiếu giá trong snapshot chưa bootstrap | Chờ ref READY hoặc sửa nguồn tham chiếu | Re-drive khi có snapshot/reference version được xác minh |
-| **Business validation** | Số lượng âm trái hợp đồng | Sửa upstream hoặc điều chỉnh quy tắc có phê duyệt | Quarantine/reprocess theo rule version phù hợp |
-| **Logic bug** | Nhân tiền với 100 sai | Sửa code, regression test, xác định phạm vi ảnh hưởng | Recompute/retraction cả record đã “thành công nhưng sai” |
-| **State/order corruption** | Áp version 12 trước 11 | Khôi phục state, xử lý gap và thứ tự | Replay từ checkpoint/snapshot phù hợp |
-| **Unknown sink outcome** | Ghi đã thành công nhưng timeout trả về | Kiểm tra commit/result ID và tính idempotent | Retry an toàn, không cộng trùng |
-| **Poison message** | Một event luôn làm parser crash | Chặn/quarantine có reason, xử lý code hoặc data | Không retry vô hạn gây nghẽn partition |
-| **Non-deterministic external input** | Lookup latest đổi giữa lần chạy | Pin snapshot/ghi provenance | Không cam kết tái hiện nếu không có lịch sử |
+| **Transient infrastructure** | HTTP 503, dropped DB connection | Restore source/sink, throttle load | Retry with backoff/deadline and idempotency |
+| **Schema compatibility** | Payload v2, parser only handles v1 | Add decoder/migration for that version | Re-drive exact `SCHEMA_UNSUPPORTED` subset |
+| **Malformed source data** | Price is nonsensical string | Fix upstream, issue correction/new version | Never guess-parse; require valid correction |
+| **Reference unavailable** | Missing price in unbootstrapped snapshot | Wait for ref READY or fix reference source | Re-drive once verified snapshot/reference version exists |
+| **Business validation** | Negative quantity violating contract | Fix upstream or approve rule adjustment | Quarantine/reprocess under appropriate rule version |
+| **Logic bug** | Wrongly multiplied amount by 100 | Fix code, add regression tests, scope impact | Recompute/retract even "succeeded yet wrong" records |
+| **State/order corruption** | Applied version 12 before 11 | Restore state, resolve gaps and ordering | Replay from proper checkpoint/snapshot |
+| **Unknown sink outcome** | Write succeeded yet response timed out | Verify commit/result ID and idempotency | Safe retry, never double-add |
+| **Poison message** | One event always crashes parser | Isolate/quarantine with reason, fix code or data | Never infinitely retry blocking the partition |
+| **Non-deterministic external input** | `latest` lookup shifted between runs | Pin snapshots / record provenance | Cannot promise exact reproduction without history |
 
-**Quan trọng:** chỉ nhìn exception type không đủ. `IllegalArgumentException` có thể do dữ liệu đầu vào, bug logic hoặc schema drift. Phải dựa vào **failure stage, input version, error code, sự lặp lại và hợp đồng nghiệp vụ**.
+**Crucially:** exception class alone is insufficient. `IllegalArgumentException` can stem from input data, logic bugs, or schema drift. Rely on **failure stage, input version, error code, repeatability, and business contracts**.
 
-### Không đồng nhất “permanent” với “không bao giờ sửa được”
+### Never Equate "Permanent" with "Unfixable Forever"
 
-Một record có thể **permanent đối với parser hiện tại** nhưng trở thành có thể xử lý sau khi triển khai decoder mới. Trạng thái lỗi nên tách:
+A record may be **permanent for the current parser** yet become processable once a new decoder deploys. Separate failure states into:
 
-- `failureCategory`: nguyên nhân đã biết;
-- `retryDisposition`: retry ngay, chờ dependency, chờ code fix, chờ data correction hoặc không được xử lý;
-- `resolutionStatus`: chưa giải quyết, đang re-drive, đã commit, lỗi lại;
-- `rootCauseTicket/ruleVersion`: bằng chứng thay đổi khiến lần xử lý lại có ý nghĩa.
+- `failureCategory`: known root reason;
+- `retryDisposition`: retry immediately, wait on dependency, wait for code fix, wait for data correction, or unprocessable;
+- `resolutionStatus`: unresolved, re-driving, committed, re-failed;
+- `rootCauseTicket/ruleVersion`: evidence of what changed to justify reprocessing.
 
-## 4. Vòng đời bản ghi lỗi và trạng thái có thể kiểm toán
+## 4. Auditable Lifecycle of a Failed Record
 
 ~~~mermaid
 flowchart TD
     A[Source record] --> B[Validate / process]
-    B -->|Thành công| S[Commit sink/result]
+    B -->|Success| S[Commit sink/result]
     S --> C[Advance safe source checkpoint]
-    B -->|Lỗi| F[Classify failure]
+    B -->|Failure| F[Classify failure]
     F --> D[Durable failure envelope + reason]
-    D --> X{Đã sửa nguyên nhân và đủ điều kiện?}
-    X -->|Chưa| W[WAITING_FOR_FIX]
-    X -->|Đã| P[Re-drive planned with version + attempt]
+    D --> X{Root cause fixed and eligible?}
+    X -->|Not yet| W[WAITING_FOR_FIX]
+    X -->|Yes| P[Re-drive planned with version + attempt]
     P --> R[Reprocess isolated/bounded]
-    R -->|Sai tiếp| D2[Re-fail with new reason / attempt]
-    R -->|Hợp lệ| U[Idempotent upsert / correction]
+    R -->|Still failing| D2[Re-fail with new reason / attempt]
+    R -->|Valid| U[Idempotent upsert / correction]
     U --> V[Reconcile + commit resolution]
     V --> Z[RESOLVED with audit trail]
 ~~~
 
-Một số hệ thống ghi failure envelope vào DLQ rồi **commit offset nguồn** để không chặn partition. Cách này chỉ an toàn theo hợp đồng nếu **DLQ đã ghi bền vững** và record có thể được truy hồi. Hệ khác giữ source offset chưa commit để retry trực tiếp. Hai cách có trade-off khác nhau, phải chọn rõ một giao thức ACK.
+Some systems write failure envelopes to a DLQ and **commit the source offset** so partitions stay unblocked. This is contract-safe only when **the DLQ write is durable** and records remain retrievable. Other systems hold the source offset uncommitted to retry directly. Both carry distinct trade-offs; choose one explicit ACK protocol.
 
-### Trạng thái gợi ý
+### Suggested States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `FAILED_RECORDED` | Raw input và lỗi đã lưu bền vững, có thể tra lại |
-| `WAITING_FOR_FIX` | Chưa đáp ứng điều kiện re-drive |
-| `READY_FOR_REDRIVE` | Có rule/code/reference version và phạm vi được duyệt |
-| `CLAIMED/IN_PROGRESS` | Worker nắm quyền xử lý attempt với lease/epoch |
-| `REFAILED` | Đã thử, vẫn lỗi; lưu nguyên nhân mới |
-| `RESULT_COMMITTED` | Hiệu ứng đầu ra cần thiết đã ghi an toàn |
-| `RESOLVED` | Đã ghi bền vững trạng thái giải quyết và provenance |
-| `MANUAL_REVIEW` | Conflict, side effect nguy hiểm hoặc không thể tự quyết |
-| `EXPIRED/UNAVAILABLE` | Payload không còn/hợp đồng retention ngăn chạy lại |
+| `FAILED_RECORDED` | Raw input and failure durably persisted and locatable |
+| `WAITING_FOR_FIX` | Preconditions for re-drive not yet met |
+| `READY_FOR_REDRIVE` | Approved rule/code/reference versions and scope ready |
+| `CLAIMED/IN_PROGRESS` | Worker holds lease/epoch authority for attempt |
+| `REFAILED` | Attempted and failed again; records new cause |
+| `RESULT_COMMITTED` | Required output effects safely written |
+| `RESOLVED` | Durable resolution status and provenance recorded |
+| `MANUAL_REVIEW` | Conflict, risky side effect, or non-automatable case |
+| `EXPIRED/UNAVAILABLE` | Payload gone / retention prevents reprocessing |
 
-Không được chuyển `RESOLVED` chỉ vì worker **đã gửi** request. Nếu ACK/commit của sink chưa chắc chắn, phải xác minh bằng transaction/result identity trước khi kết luận.
+Never transition to `RESOLVED` merely because a worker **sent** a request. When sink ACKs/commits are uncertain, verify via transaction/result identity before closing.
 
-## 5. Failure envelope phải giữ đủ dữ liệu để replay
+## 5. Failure Envelopes Must Retain Enough Data to Replay
 
-Một bản ghi lỗi tối thiểu cần:
+Minimum error record structure:
 
 ~~~json
 {
@@ -152,70 +152,70 @@ Một bản ghi lỗi tối thiểu cần:
 }
 ~~~
 
-Các đường dẫn/digest/ID là **minh họa**, không phải số liệu đã xác minh. Một hệ thật cần giữ payload hoặc immutable pointer **được phép truy xuất**, codec/schema version, timestamp cần thiết, khóa nghiệp vụ, source position và trạng thái commit.
+Paths/digests/IDs here are **illustrative**, not verified runtime values. Real systems must retain the payload or a **retrievable immutable pointer**, codec/schema version, required timestamps, business keys, source position, and commit state.
 
-### Vì sao phải giữ raw payload?
+### Why Retain the Raw Payload?
 
-Nếu code parser cũ đọc sai `"12500"` thành 12.500 đơn vị chính thay vì 125.00, một bản normalized DTO sai có thể đã mất thông tin schema/đơn vị gốc. Chỉ lưu “total=12500” không đủ phân biệt giá trị nguyên thủy và bug parser.
+If old parser code misread `"12500"` as 12,500 main units instead of 125.00, the wrong normalized DTO already lost original schema/unit semantics. Storing only `"total=12500"` cannot distinguish raw input truth from parser bugs.
 
-Với re-drive nhằm sửa parser, nên giữ **raw bytes/encoding** hoặc nguồn snapshot có thể đọc lại. Đồng thời có thể giữ normalized record để điều tra, nhưng phải biết đó là **output của parser version nào**.
+For parser-fix re-drives, keep **raw bytes/encoding** or readable source snapshots. You can retain normalized outputs for debugging too, provided you record **which parser version produced them**.
 
-### Trường provenance hữu ích
+### Useful Provenance Fields
 
-- `tenantId` và stable business/event ID; không trộn tenant.
-- Source ID, partition/offset hoặc file + object version + row locator.
+- `tenantId` and stable business/event ID; never mix tenants.
+- Source ID, partition/offset, or file + object version + row locator.
 - Schema ID, raw content digest, codec/charset.
-- Failure stage và structured error code; stack trace đã làm sạch dữ liệu nhạy cảm.
-- Code/rule/config/reference version của lần lỗi.
-- Số attempt, first/last failure time và retry budget.
-- Chính sách ACK/DLQ commit, trạng thái hiện tại và remediation version.
-- Parent/source event linkage cho bản correction/replacement.
-- Output result key/revision và commit receipt khi đã giải quyết.
+- Failure stage and structured error code; sanitized stack trace.
+- Code/rule/config/reference versions from the failing run.
+- Attempt count, first/last failure timestamps, and retry budget.
+- ACK/DLQ commit policy, current state, and remediation version.
+- Parent/source event linkage for corrections/replacements.
+- Output result key/revision and commit receipt upon resolution.
 
-**Không đưa mật khẩu, token, payload nhạy cảm hoặc thông tin khách hàng đầy đủ vào exception log, metrics labels hay DLQ không có kiểm soát truy cập.** DLQ thường chứa những payload lạ chưa qua validation nên cần giới hạn quyền, dung lượng, schema, retention và mã hóa phù hợp.
+**Never dump passwords, tokens, sensitive payloads, or full customer PII into exception logs, metric labels, or uncontrolled DLQs.** DLQs often hold unvalidated strange inputs, requiring strict ACLs, size caps, schemas, retention, and encryption.
 
-## 6. Failure store và DLQ cũng phải có hợp đồng bền vững
+## 6. Failure Stores and DLQs Need Durable Contracts Too
 
-Một cách xử lý là:
+One architecture:
 
 ~~~text
 Source partition -> Parse / transform
                       |
           +-----------+--------------+
           |                          |
-      Thành công                    Lỗi
+       Success                    Failure
           |                          |
        Main sink                 Durable DLQ
           |                          |
-          +------ source ACK/checkpoint (theo giao thức)
+          +------ source ACK/checkpoint (per protocol)
 ~~~
 
-Có hai kiểu chiến lược phổ biến:
+Two common strategies:
 
-**Giữ record tại source:** khi lỗi chưa giải quyết, không commit tiến độ vượt record. Ưu điểm: source vốn giữ payload; nhược: một poison record có thể chặn partition, gây lag và vượt source retention.
+**Hold record at source:** while unresolved, never commit progress past the failing record. Pro: source already holds the payload; con: a poison record blocks the partition, builds lag, and risks source retention expiry.
 
-**Đưa record sang DLQ:** ghi payload lỗi cùng provenance vào nơi bền vững, **sau khi DLQ commit an toàn** mới có thể tiến checkpoint nguồn theo giao thức. Ưu điểm: luồng chính không bị giữ mãi; nhược: cần quản trị một nhánh dữ liệu mới và reconciliation để bảo đảm mọi record đều có kết cục.
+**Route record to DLQ:** durably persist the bad payload and provenance, and **only after durable DLQ commit** advance the source checkpoint per protocol. Pro: main path stays unblocked; con: requires managing a second data path and reconciling every record's fate.
 
-### Nếu DLQ ghi lỗi
+### When Writing to the DLQ Fails
 
-Không được coi record đã xử lý rồi commit source offset khi ghi DLQ thất bại, trừ khi có **một nơi bền vững khác** đã nhận trách nhiệm. Chính sách cần nêu: block/retry có backoff, fail partition hoặc staging an toàn.
+Never treat the record as handled and commit the source offset when DLQ writes fail, unless **another durable store** took ownership. Policies must specify: block/retry with backoff, fail partition, or safe staging.
 
-### DLQ không đồng nghĩa bỏ dữ liệu
+### DLQ Does Not Mean Dropping Data
 
-Số record `main_processed` có thể thấp hơn `source_read` do record đi DLQ hợp lệ. Phải báo:
+`main_processed` can be lower than `source_read` due to legitimate DLQ routing. Report:
 
 ~~~text
 sourceUniqueRecords
   = mainCommitted
   + durableUnresolvedFailures
-  + otherResolvedRoutes (theo hợp đồng, không chồng lấn)
+  + otherResolvedRoutes (per contract, non-overlapping)
 ~~~
 
-Khi một record từ DLQ được re-drive và ghi main sink, phải **chuyển phân loại của nó** từ unresolved sang resolved; không cộng hai trạng thái như hai record độc lập.
+When a DLQ record re-drives and commits to the main sink, **move its classification** from unresolved to resolved rather than counting both as independent records.
 
-## 7. Chọn chính xác tập bản ghi cần chạy lại
+## 7. Selecting the Exact Subset to Reprocess
 
-Một đợt re-drive cần một **manifest đầu vào** với tập failures được chốt, ví dụ:
+A re-drive needs an **input manifest** pinning the failure set, e.g.:
 
 ~~~yaml
 redriveRunId: redrive-parser-v2-2026-11-29-01
@@ -243,79 +243,79 @@ destination:
   simulationFirst: true
 ~~~
 
-Đây là một **mẫu minh họa**, không phải một manifest đã tồn tại. `expectedFailureIds` phải thật sự được chốt từ snapshot; nếu chọn theo query động “mọi lỗi mới nhất” trong lúc chạy, phạm vi có thể thay đổi giữa các worker và không đối soát được.
+This is an **illustrative example**, not an existing manifest. `expectedFailureIds` must be pinned from a snapshot; querying "all latest errors" dynamically mid-run shifts scope across workers and breaks reconciliation.
 
-### Trường hợp phạm vi ảnh hưởng lớn hơn DLQ
+### When the Blast Radius Exceeds the DLQ
 
-Nếu bug làm hệ thống **ghi kết quả sai nhưng không phát exception**, các record đó **không nằm trong DLQ**. Chỉ re-drive DLQ sẽ bỏ sót lỗi.
+If a bug caused the system to **write wrong outputs without throwing exceptions**, those records **never entered the DLQ**. Re-driving only the DLQ misses them.
 
-Ví dụ code cũ áp `amount * 100` cho mọi payload v2 và vẫn ghi thành công. Phải tìm **toàn bộ fact bị ảnh hưởng trong source range/snapshot**, truy vết output keys và tính lại/thu hồi kết quả. Không thể dựa vào failure count bằng 0 để khẳng định không có số liệu sai.
+For instance, old code applied `amount * 100` to every v2 payload and succeeded. Locate **all affected facts in the source range/snapshot**, trace their output keys, and recompute/retract. Zero DLQ entries never proves zero corrupted numbers.
 
-## 8. Chọn chiến lược khôi phục phù hợp phạm vi lỗi
+## 8. Match Recovery Strategy to Blast Radius
 
-| Tình huống | Phương án có thể phù hợp | Điều kiện |
+| Situation | Appropriate Strategy | Preconditions |
 |---|---|---|
-| Một số record parse lỗi; output khác đúng | Re-drive **chỉ failures** | Sink có idempotent key, không có dependency state thiếu |
-| File batch lỗi trước khi ghi output | Retry chunk từ immutable source | Chunk/attempt ID ổn định, staging không trộn |
-| Global aggregate đã publish sai | Recompute toàn partition/report | Versioned output/atomic swap hoặc retraction |
-| Stateful stream version gap | Replay từ checkpoint/state hợp lệ | Không áp delta sai thứ tự |
-| Missing reference đã sẵn sàng | Re-drive pending facts theo event-time policy | Pin history/ref version và correction horizon |
-| CDC bootstrap mất một đoạn update | Rebuild reference snapshot + log handoff; replay impacted facts | Source còn snapshot/log hoặc archive |
-| API timeout không rõ có side effect | Verify idempotency/result status trước retry | Không tự gửi lại giao dịch nguy hiểm |
-| Event đã có output sai | Update/retract theo result revision | Downstream có thể tiêu thụ correction |
-| Không còn raw input/hết retention | Báo `REPLAY_UNAVAILABLE`; backfill nguồn được duyệt nếu có | Không đoán lại payload từ số tổng |
+| Few records failed parsing; other outputs right | Re-drive **only failures** | Idempotent sink keys, no missing state dependencies |
+| Batch file failed before writing output | Retry chunk from immutable source | Stable chunk/attempt IDs, isolated staging |
+| Global aggregate published wrong numbers | Recompute entire partition/report | Versioned outputs / atomic swaps or retractions |
+| Stateful stream version gap | Replay from valid checkpoint/state | Never apply deltas out of order |
+| Missing reference became available | Re-drive pending facts per event-time policy | Pin history/ref versions and correction horizons |
+| CDC bootstrap missed update range | Rebuild reference snapshot + log handoff; replay affected facts | Source snapshots/logs or archives intact |
+| API timeout with uncertain side effect | Verify idempotency/result status before retrying | Never blindly resend risky mutations |
+| Event already emitted wrong output | Update/retract by result revision | Downstream handles corrections |
+| Raw input lost / retention expired | Report `REPLAY_UNAVAILABLE`; approved source backfill if any | Never fabricate payloads from totals |
 
-### Khi nào không nên re-drive từng record?
+### When Should You Not Re-drive Record by Record?
 
-Nếu output phụ thuộc vào **thứ tự của nhiều event** (state delta, sessionization), **toàn bộ cửa sổ/tập bản ghi** (median, exact distinct, global sort) hoặc một phiên bản tham chiếu đã bị lỗi cho **cả batch**, chạy riêng record lỗi có thể không đủ. Cần tái dựng trạng thái hoặc tính lại toàn bộ **đơn vị kết quả bị ảnh hưởng**.
+When outputs depend on **multi-event order** (state deltas, sessionization), **entire windows/datasets** (medians, exact distincts, global sorts), or a broken reference affecting **whole batches**, re-driving isolated failed records fails. Rebuild state or recompute the entire **affected output unit**.
 
-## 9. Sửa nguyên nhân phải được kiểm chứng trước khi mở re-drive
+## 9. Verify the Root-Cause Fix Before Launching Re-drive
 
-Không nên bật job chạy lại ngay khi PR vừa được merge. Một remediation “đủ điều kiện” cần chứng cứ:
+Do not trigger reprocessing the instant a PR merges. A qualified remediation needs proof:
 
-1. **Root cause rõ:** parser/schema, nguồn, reference, sink, race, rule hay policy?
-2. **Phạm vi được lượng hóa:** bao nhiêu failures, bản ghi đã ghi sai, partition/time range và tenant nào?
-3. **Bản sửa có version bất biến:** code artifact digest, rule/config version, decoder version và source correction version.
-4. **Regression tests:** dữ liệu lỗi cũ thành công; dữ liệu hợp lệ cũ không bị đổi sai; input bất hợp lệ khác vẫn bị loại đúng.
-5. **Idempotency:** re-drive hai lần cùng logical event không làm tăng kết quả.
-6. **Chính sách thiếu dữ liệu:** record không còn nguyên nhân cũ nhưng gặp lỗi mới được đưa lại về failure store.
-7. **Dry run/canary:** chạy một tập nhỏ trong staging, so kết quả và số lượng trước khi scale.
-8. **Runbook và rollback:** nếu tỷ lệ re-failure hoặc sai khác tăng, có thể dừng admission và phục hồi trạng thái nào?
+1. **Clear root cause:** parser/schema, source, reference, sink, race, rule, or policy?
+2. **Quantified scope:** how many failures, wrongly written records, partitions/time ranges, and tenants?
+3. **Immutably versioned fix:** code artifact digest, rule/config version, decoder version, and source correction version.
+4. **Regression tests:** old broken inputs pass; old valid inputs stay unchanged; other invalid inputs still reject properly.
+5. **Idempotency:** re-driving the same logical event twice leaves totals unchanged.
+6. **Re-failure policy:** records cleared of the old error that hit a new error return cleanly to the failure store.
+7. **Dry run / canary:** run a small slice in staging and diff counts/outputs before scaling up.
+8. **Runbook and rollback:** if re-failures or diffs spike, how to pause intake and restore safe state?
 
-**Không chuyển schema-v2 parser sang chế độ “chấp nhận mọi chuỗi thành 0” chỉ để DLQ trống.** Tỷ lệ thành công cao không có giá trị nếu số tiền sai.
+**Never flip the schema-v2 parser into "turn unparseable strings into 0" just to empty the DLQ.** High success percentages are worthless when monetary figures are fake.
 
-## 10. Phiên bản nào được dùng khi chạy lại?
+## 10. Which Versions Run During Reprocessing?
 
-Khi khôi phục, ít nhất có hai lựa chọn ngữ nghĩa:
+During recovery, at least two semantic choices exist:
 
-| Mục tiêu | Nguồn/rule/reference nên dùng |
+| Goal | Source/Rule/Reference Versions to Use |
 |---|---|
-| **Lặp lại kết quả đã chốt** | Input snapshot + rule/ref/code **theo phiên bản đã chốt**, nếu còn và hợp lệ |
-| **Sửa lỗi parser/code** | Raw input gốc + parser/code đã sửa; giữ những rule khác có thể so sánh |
-| **Áp chính sách nghiệp vụ mới** | Input + rule version mới có chủ đích, output/restatement mới |
-| **Bổ sung bản tham chiếu đến muộn** | Fact cũ + reference valid-time/history đúng policy |
-| **Sửa dữ liệu nguồn** | Fact correction có identity/version, không tự sửa raw bytes gốc |
-| **Khôi phục sau sự cố sink** | Cùng output/result identity và commit protocol; không cần tính lại logic khác nếu không đổi |
+| **Reproduce finalized results** | Input snapshot + rule/ref/code **as originally pinned**, if available and valid |
+| **Fix parser/code bug** | Original raw input + fixed parser/code; keep comparable rules intact |
+| **Apply new business policy** | Input + intentionally updated rule version, yielding new output/restatement |
+| **Backfill late-arriving reference** | Old facts + valid-time/historical reference per policy |
+| **Repair source data** | Identified/versioned correction facts without mutating original raw bytes |
+| **Recover from sink outage** | Same output/result identity and commit protocol; no need to alter unchanged logic |
 
-Tăng code version để sửa parser **không có nghĩa tự động áp mọi business rule hiện tại** lên record lịch sử. Nếu rule mới loại các đơn từng hợp lệ, có thể làm báo cáo lệch ngoài phạm vi remediation. Manifest re-drive cần **pin version của mọi dependency quan trọng**.
+Bumping code versions to fix a parser **does not automatically permit applying today's business rules** to historical records. If newer rules drop previously eligible orders, reports shift outside remediation scope. Re-drive manifests must **pin versions of every critical dependency**.
 
-### Một ví dụ đổi rule không chủ đích
+### Example of Unintended Rule Drift
 
-Ban đầu lọc `amount >= 100`. Parser v1 không hiểu schema v2. Sau khi sửa parser, quy tắc production hiện tại đã đổi thành `amount >= 150`. Nếu chạy E3=125 bằng “cấu hình mới nhất” thì E3 bị lọc, trong khi mục tiêu ban đầu là **khôi phục thiếu hụt do parser** với rule cũ. Cần xác định chạy lại dùng **rule cũ** hay chấp nhận một **restatement theo rule mới**; không được ngẫu nhiên phụ thuộc giờ triển khai.
+Originally, filtering required `amount >= 100`. Parser v1 failed on schema v2. By the time the parser fix ships, production rules changed to `amount >= 150`. Running `E3=125` under "latest config" filters E3 out even though the goal was **recovering parser gaps** under the old rule. Explicitly choose between running **the old rule** or issuing an approved **restatement under the new rule**—never depend accidentally on deployment timing.
 
-## 11. Java 17: minh họa re-drive sau khi sửa parser mà không cộng trùng
+## 11. Java 17: Demonstrating Post-Fix Re-drive Without Double-Counting
 
-Chương trình sau tạo một pipeline nhỏ dùng **Java Collections và Stream API**. Nó ghi record thất bại thành một envelope giữ nguyên dữ liệu mô phỏng, chạy lại sau khi bật decoder v2 và chỉ áp dụng **một đóng góp theo `(tenantId,eventId)`** vào sink logic. Nó còn phát lại E1 để minh họa idempotency.
+The program below builds a small pipeline using **Java Collections and Stream API**. It captures failing records in a raw-preserving envelope, re-drives after enabling decoder v2, and applies **at most one contribution per `(tenantId,eventId)`** to the logical sink. It also replays E1 to demonstrate idempotency.
 
-Các giả định được tuyên bố:
+Declared assumptions:
 
-- Schema v1 dùng chuỗi số thập phân **đơn vị tiền chính**, schema v2 dùng **minor units số nguyên**.
-- Số tiền không âm, tối đa hai chữ số thập phân theo hợp đồng mẫu.
-- Một logical event `(tenantId,eventId)` là **bất biến**; cùng ID với amount khác là conflict, không phải correction hợp lệ.
-- Các sự kiện đều là đóng góp độc lập; không có thứ tự cập nhật state, refund/retraction.
-- Tất cả Map/List chỉ nằm **trong RAM của một JVM**; demo **không** triển khai broker, durable DLQ, checkpoint, transaction hay concurrency an toàn đa worker.
+- Schema v1 encodes decimal strings in **major currency units**; schema v2 encodes integer **minor units**.
+- Amounts are non-negative with at most two decimal places per sample contract.
+- A logical event `(tenantId,eventId)` is **immutable**; matching ID with differing amount is a conflict, not a valid correction.
+- Events represent independent contributions; no ordered state updates or refunds/retractions.
+- All Maps/Lists live **strictly in one JVM's RAM**; the demo **does not** implement brokers, durable DLQs, checkpoints, transactions, or multi-worker concurrency safety.
 
-Lưu nguyên file `RedriveAfterFixDemo.java`:
+Save as `RedriveAfterFixDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -398,7 +398,7 @@ public final class RedriveAfterFixDemo {
                     throw new ProcessingFailure("NEGATIVE_AMOUNT");
                 }
 
-                // Không làm tròn tùy tiện khi dữ liệu quá độ chính xác.
+                // Never round arbitrarily when precision exceeds scale.
                 amount = amount.setScale(
                         2, RoundingMode.UNNECESSARY);
 
@@ -415,7 +415,7 @@ public final class RedriveAfterFixDemo {
         private final Map<EventKey, BigDecimal> applied =
                 new HashMap<>();
 
-        // Chỉ mô phỏng hiệu ứng đúng một lần trong RAM.
+        // Models single-application effect strictly in RAM.
         String apply(ParsedEvent event) {
             BigDecimal previous = applied.putIfAbsent(
                     event.key(), event.amount());
@@ -490,7 +490,7 @@ public final class RedriveAfterFixDemo {
 
         Parser fixedParser = new Parser(true);
 
-        // Mô phỏng replay một event đã thành công.
+        // Simulate replay of an already-succeeded event.
         handle(source.get(0), fixedParser, sink);
 
         List<FailedEnvelope> unresolved = new ArrayList<>();
@@ -510,7 +510,7 @@ public final class RedriveAfterFixDemo {
 }
 ~~~
 
-Những dòng output dự kiến:
+Expected output lines:
 
 ~~~text
 E1 APPLIED amount=200.00
@@ -527,86 +527,86 @@ COMMITTED_EVENTS=3
 UNRESOLVED_COUNT=1
 ~~~
 
-**Điểm cần hiểu đúng:**
+**Key points to understand properly:**
 
-1. E3 thành công sau khi parser v2 hỗ trợ schema mới; E4 vẫn lỗi vì **dữ liệu gốc bất hợp lệ**.
-2. E1 được phát lại nhưng `putIfAbsent` chặn duplicate logic trong Map hiện hành; không tăng tổng 200.00 lần nữa.
-3. `Stream.reduce` tính tổng từ **giá trị hiện hành** của mỗi event key, không cộng mọi attempt.
-4. Cùng ID nhưng amount khác ném conflict; trong production phải có correction event/version thay vì âm thầm chọn cái đến sau.
-5. `HashMap` không an toàn cho ghi đồng thời đa thread; database có unique constraint/transaction/conditional upsert hoặc state owner là cơ chế production phù hợp.
-6. `FailedEnvelope` minh họa lưu raw event + reason; `ArrayList` không bền vững. Tên biến `durableInRealSystem` nhắc rằng hệ thật phải dùng failure store, **không tuyên bố List bền vững**.
-7. Không có giao thức atomic giữa sink, DLQ và broker offset. Không thể gọi đây là implementation exactly-once end-to-end.
-8. Nếu lần re-drive bị crash sau `sink.apply` nhưng trước khi ghi `RESOLVED`, lần tiếp theo phải kiểm tra result key và coi `ALREADY_APPLIED` là một nhánh giải quyết hợp lệ **sau khi xác minh output đúng**.
-9. Demo không có kiểm thử tự động chạy trên project; đây là mẫu để học và có thể biên dịch độc lập theo Java 17.
+1. E3 succeeds once parser v2 supports the new schema; E4 stays failed because **the raw input itself is invalid**.
+2. E1 replays yet `putIfAbsent` suppresses the logical duplicate inside the Map, avoiding adding 200.00 again.
+3. `Stream.reduce` sums **current values** per event key rather than summing every attempt.
+4. Same ID with differing amount throws conflict; production needs correction events/versions rather than silently picking the later one.
+5. `HashMap` is unsafe for concurrent multi-threaded writes; databases with unique constraints/transactions/conditional upserts or single state owners are proper production mechanisms.
+6. `FailedEnvelope` models saving raw event + reason; `ArrayList` is not durable. The variable name `durableInRealSystem` reminds us real systems require a failure store—**never claiming List is durable**.
+7. No atomic protocol links sink, DLQ, and broker offsets. Do not call this an end-to-end exactly-once implementation.
+8. If re-drive crashes after `sink.apply` yet before marking `RESOLVED`, the next run must inspect result keys and accept `ALREADY_APPLIED` as a valid resolution path **after verifying the output matches**.
+9. The demo has no automated project test suite; it is an educational standalone Java 17 sample.
 
-## 12. Một bản vá có thể sửa parser nhưng làm thay đổi quy tắc lọc
+## 12. A Patch Can Fix the Parser Yet Alter Filtering Rules
 
-Trở lại E3=125.00:
-
-~~~text
-Rule ban đầu: chỉ nhận amount >= 100.00
-Parser v1: không hỗ trợ schema v2 -> E3 FAILED
-
-Parser v2: đọc E3 thành 125.00
-Rule production hiện nay: chỉ nhận amount >= 150.00
-~~~
-
-Nếu chỉ dùng toàn bộ code/config “mới nhất”, E3 từ lỗi schema chuyển sang **FILTERED**, không đóng góp 125.00. Đây có thể là ý đồ nghiệp vụ của một bản restatement, nhưng **không tự tương đương** việc sửa parser để hoàn tất run theo rule cũ.
-
-Một kế hoạch chạy lại phải ghim:
-
-- **Raw input snapshot/source position** và schema/decoder version.
-- **RuleSet** và effective params, kể cả filter, dedup, null handling, window, join semantics.
-- **Reference snapshot/history** và thời gian chọn as-of.
-- **Code artifact/config/feature flags** ảnh hưởng kết quả.
-- **Output policy**: cập nhật kết quả hiện tại, tạo report revision hay giữ historical output.
-- **Idempotency scope**: event key, result key, revision và tenant namespace.
-
-Chỉ ghi `redriveWithVersion=latest` khiến cùng một failure được chạy ngày hôm nay và ngày mai có thể cho ra hai kết quả khác nhau.
-
-## 13. Chuyển trạng thái FAILED → RESOLVED phải có bằng chứng commit
-
-Sau khi sửa nguyên nhân, worker đọc một failure, xử lý thành công rồi ghi vào sink. Nhưng nếu worker crash **sau sink commit, trước khi đánh dấu RESOLVED**, hệ thống sẽ còn thấy failure chờ xử lý:
+Returning to `E3=125.00`:
 
 ~~~text
-Failure F-315 ở WAITING_FOR_FIX
-    -> Worker A claim
-    -> Sink ghi event E3 thành công
-    -> CRASH trước khi ghi RESOLVED
-    -> Worker B lấy lại F-315
-    -> Sink trả ALREADY_APPLIED cho cùng result key/revision
-    -> Xác minh output -> đánh dấu RESOLVED
+Original rule: accept only amount >= 100.00
+Parser v1: unsupported schema v2 -> E3 FAILED
+
+Parser v2: decodes E3 as 125.00
+Current prod rule: accept only amount >= 150.00
 ~~~
 
-Nếu lần hai cứ cộng thêm amount, tổng bị đếm đôi. Nếu đánh dấu RESOLVED **trước khi sink commit** rồi crash, failure biến mất khỏi danh sách chờ nhưng output chưa có.
+Running blindly with "latest" code/config turns E3 from a schema failure into **FILTERED**, contributing 0 instead of 125.00. That may be intentional for a full restatement, yet **is not equivalent** to fixing the parser to finish the run under the original rules.
 
-### Quy trình trạng thái có thể phục hồi
+A re-drive plan must pin:
 
-1. Chọn failure từ **immutable redrive manifest**.
-2. Claim có lease/epoch/attempt ID để quản lý nhiều worker.
-3. Parse và xử lý theo schema, rule, reference version đã chốt.
-4. Tính stable result key/revision và kiểm tra conflict.
-5. Ghi hoặc xác minh output bằng idempotent upsert/transaction.
-6. Ghi side outputs bắt buộc.
-7. Đối soát failure với output key và commit receipt.
-8. Đánh dấu RESOLVED kèm output commit ID/result revision.
-9. Nếu crash giữa chừng, resume theo trạng thái sink **thực tế**, không dựa vào biến RAM.
+- **Raw input snapshot/source position** and schema/decoder version.
+- **RuleSet** and effective parameters, including filters, dedup, null handling, windows, and join semantics.
+- **Reference snapshot/history** and as-of timestamps.
+- **Code artifacts/configs/feature flags** affecting outputs.
+- **Output policy**: update current results, mint a new report revision, or retain historical outputs.
+- **Idempotency scope**: event key, result key, revision, and tenant namespace.
 
-Khi failure store và sink nằm ở **hai hệ thống khác nhau**, hai câu lệnh ghi nối tiếp không tự thành một transaction atomic. Cần dùng giao thức commit chung khi có, hoặc chấp nhận at-least-once attempts nhưng bảo đảm **idempotent effect trong phạm vi sink** rồi xử lý status một cách lặp lại an toàn.
+Logging only `redriveWithVersion=latest` causes the exact same failure run today and tomorrow to yield two different outcomes.
 
-| Thời điểm crash | Nguy cơ | Hướng khôi phục |
+## 13. Transitioning FAILED → RESOLVED Requires Commit Proof
+
+After fixing the root cause, a worker reads a failure, processes it, and writes to the sink. Yet if the worker crashes **after sink commit, before marking RESOLVED**, the failure remains pending:
+
+~~~text
+Failure F-315 in WAITING_FOR_FIX
+    -> Worker A claims
+    -> Sink writes E3 successfully
+    -> CRASH before writing RESOLVED
+    -> Worker B picks up F-315
+    -> Sink returns ALREADY_APPLIED for same result key/revision
+    -> Verify output -> mark RESOLVED
+~~~
+
+If the second attempt blindly adds the amount again, totals double. Conversely, marking RESOLVED **before sink commit** and crashing makes the failure vanish from the queue while output is missing.
+
+### Recoverable State Workflow
+
+1. Select failures from an **immutable redrive manifest**.
+2. Claim using leases/epochs/attempt IDs across multiple workers.
+3. Parse and process with pinned schema, rule, and reference versions.
+4. Compute stable result key/revision and check conflicts.
+5. Write or verify output via idempotent upsert/transaction.
+6. Write mandatory side outputs.
+7. Reconcile failure against output key and commit receipt.
+8. Mark RESOLVED with output commit ID/result revision.
+9. On mid-way crashes, resume from **actual sink state**, never RAM variables.
+
+When the failure store and sink live on **two separate systems**, consecutive writes are not atomic. Use shared commit protocols where possible, or embrace at-least-once attempts backed by **sink-scoped idempotency** and safe idempotent status updates.
+
+| Crash Point | Risk | Recovery Approach |
 |---|---|---|
-| Trước claim bền vững | Nhiều worker nhận cùng việc | Atomic claim/lease |
-| Sau claim, trước xử lý | Failure kẹt IN_PROGRESS | Lease timeout, fencing, retry budget |
-| Sau parse, trước sink | Tính lại từ raw input | Không đánh dấu resolved sớm |
-| Sau sink commit, trước status | Ghi duplicate khi retry | Result key/revision, verify receipt |
-| Sau status, trước sink | Thiếu output vĩnh viễn | Không cho phép trạng thái này hoặc transaction |
-| Sink timeout không rõ commit | Có thể đã ghi hoặc chưa | Truy vấn theo idempotency key |
-| Worker cũ commit sau mất lease | Ghi đè kết quả của owner mới | Fencing/conditional write |
+| Before durable claim | Multiple workers grab same item | Atomic claim/lease |
+| After claim, before processing | Failure stuck `IN_PROGRESS` | Lease timeout, fencing, retry budget |
+| After parse, before sink | Recomputes from raw input | Never mark resolved early |
+| After sink commit, before status | Duplicate write on retry | Result key/revision, verify receipt |
+| After status, before sink | Permanent missing output | Forbid this order or use transactions |
+| Sink timeout with unknown commit | May or may not have written | Query by idempotency key |
+| Stale worker commits post-lease | Overwrites new owner's output | Fencing/conditional writes |
 
-## 14. Source ACK, DLQ và checkpoint là hai mức tiến độ
+## 14. Source ACK, DLQ, and Checkpoints Are Two Progress Levels
 
-Giả sử P0 có ba record:
+Suppose P0 has three records:
 
 ~~~text
 P0 offset 10: main sink COMMITTED
@@ -614,40 +614,40 @@ P0 offset 11: parser FAILED -> durable DLQ COMMITTED
 P0 offset 12: main sink COMMITTED
 ~~~
 
-Theo một hợp đồng **source record đã được xử lý hoặc chuyển tuyến bền vững**, checkpoint `nextOffset=13` có thể an toàn: offset 11 chưa giải quyết nghiệp vụ, nhưng **đã được một failure store bền vững nhận trách nhiệm**. Hệ thống vẫn phải báo có một unresolved failure.
+Under a contract where **source records are processed or durably rerouted**, checkpoint `nextOffset=13` can be safe: offset 11 is business-unresolved, yet **a durable failure store took custody**. The system must still report one unresolved failure.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 P0 offset 10: main committed
 P0 offset 11: DLQ write FAILED
 P0 offset 12: main committed
 
-nextOffset an toàn (giả sử trước 10 đều an toàn): 11
+Safe nextOffset (assuming prior to 10 is safe): 11
 ~~~
 
-Không commit 13 vì offset 12 xong nếu offset 11 chưa có **durable main result hoặc durable failure record**. Tùy connector, frontier có thể dùng position/record ID thay vì giả định mọi offset liên tiếp (log compaction, control records, isolation).
+Never commit 13 just because offset 12 finished while offset 11 lacks **either a durable main result or a durable failure record**. Depending on connectors, frontiers may track positions/record IDs rather than assuming contiguous offsets (compaction, control records, read isolation).
 
-### Hai frontier không được nhập nhằng
+### Two Frontiers Never to Conflate
 
-- **Source-processing frontier:** record đã được xử lý main sink hoặc chuyển sang DLQ bền vững theo policy; có thể tiến khi DLQ còn unresolved.
-- **Business-resolution frontier:** mọi failure trong phạm vi mong muốn đã được giải quyết theo đúng hợp đồng; có thể tụt xa frontier nguồn.
+- **Source-processing frontier:** records processed by main sink or durably handed to DLQ per policy; advances even while DLQ holds unresolved records.
+- **Business-resolution frontier:** all failures in scope resolved per business contract; may trail far behind the source frontier.
 
-Một consumer group có source lag=0 vẫn có thể có **50.000 failures chưa xử lý lại**. Vì vậy không báo “pipeline không còn dữ liệu lỗi” chỉ vì broker offset đã bắt kịp.
+A consumer group with `source lag=0` can still sit on **50,000 unresolved failures**. Never claim "pipeline has zero bad data" just because broker offsets caught up.
 
-**Nếu không dùng DLQ:** consumer giữ offset chưa commit và retry/pause ở source. Đơn giản hơn về provenance nhưng có thể chặn partition, gây lag và vượt log retention. Không có một kiểu ACK chung cho mọi nguồn.
+**Without a DLQ:** consumers keep the offset uncommitted and retry/pause at the source. Provenance is simpler, yet a poison record blocks the partition, grows lag, and risks log retention expiry. No single ACK model fits every source.
 
-## 15. Idempotent sink và correction khi re-drive dữ liệu đã ghi
+## 15. Idempotent Sinks and Corrections When Re-driving Written Data
 
-Một bản ghi re-drive có ba trạng thái ở sink:
+A re-driven record encounters three sink states:
 
-| Trạng thái cũ | Kết quả mong muốn | Cách xử lý |
+| Prior State | Desired Result | Handling |
 |---|---|---|
-| Chưa có result key | Áp đóng góp lần đầu | Insert/commit |
-| Đã có cùng logical event, cùng payload/rule revision | Không thay tổng | No-op và xác minh |
-| Đã có cùng event ID nhưng nội dung khác | Không được tự cộng thêm | Conflict hoặc correction có version |
+| Result key absent | Apply contribution first time | Insert/commit |
+| Same logical event, same payload/rule revision | Leave totals unchanged | No-op and verify |
+| Same event ID with differing content | Never blindly add atop | Conflict or versioned correction |
 
-### Ví dụ sửa cả nhóm tổng hợp
+### Example: Fixing Entire Aggregate Groups
 
 ~~~text
 Old current-contribution:
@@ -658,13 +658,13 @@ New corrected-contribution:
   E7 -> group=SG, amount=120
 
 Correct:
-  retract 100 khỏi VN
-  add 120 vào SG
+  retract 100 from VN
+  add 120 to SG
 
 total(VN)=0; total(SG)=120
 ~~~
 
-Một phép chuyển trạng thái logic:
+Logical state transition:
 
 ~~~text
 old = currentContribution(eventId)
@@ -677,13 +677,13 @@ consistent/atomic transition:
   resultRevision[eventId] += 1
 ~~~
 
-Cần transaction/state checkpoint hoặc staged publish phù hợp để tránh crash giữa các bước. Với `min/max`, `distinct`, sessionization hoặc global rank, không phải phép nào cũng có inverse đơn giản; có thể phải rebuild nhóm/window hoặc snapshot bị ảnh hưởng.
+Require transactions, state checkpoints, or staged publishes to prevent mid-transition crashes. Operations like `min/max`, `distinct`, sessionization, or global rank lack simple inverses; affected groups/windows or snapshots may need full rebuilds.
 
-Result key phải theo **grain**: event, line-item, entity, window hoặc report. `resultRevision` ngăn correction cũ đến muộn ghi đè correction mới. Dedupe trong consumer không thay thế idempotency sink khi consumer có thể crash sau khi sink đã commit nhưng trước checkpoint.
+Result keys must match **the true grain**: event, line-item, entity, window, or report. `resultRevision` prevents stale corrections from overwriting newer ones. Consumer dedup cannot replace sink idempotency when consumers crash after sink commit yet before checkpointing.
 
-## 16. Batch: re-drive riêng chunk hay recompute toàn bộ?
+## 16. Batch: Re-drive One Chunk or Recompute Everything?
 
-Một batch snapshot có manifest:
+A batch snapshot manifest:
 
 ~~~text
 Expected chunks: C0, C1, C2, C3
@@ -694,25 +694,25 @@ C2: committed partial
 C3: committed partial
 ~~~
 
-**Retry riêng C1** phù hợp nếu các chunk độc lập, partial aggregates có thể merge đúng, nguồn C1 bất biến và các output đã commit của C0/C2/C3 không bị ảnh hưởng.
+**Retrying only C1** fits when chunks are independent, partial aggregates merge properly, C1's source is immutable, and committed C0/C2/C3 outputs remain unaffected.
 
-**Recompute toàn bộ report/partition** phù hợp khi bug đã tạo output sai ở nhiều chunk, global sort/session/median không thể vá một partial, rule/reference thay đổi trên diện rộng hoặc output không hỗ trợ correction.
+**Recomputing the whole report/partition** is needed when a bug corrupted outputs across many chunks, global sorts/sessions/medians cannot patch one partial, rules/references changed broadly, or outputs lack correction support.
 
-### Các nguyên tắc publish batch
+### Batch Publication Rules
 
-1. Chốt snapshot ID và **tập chunk ID** từ manifest.
-2. Dùng stable chunk ID và attempt ID riêng; retry C1 không biến thành chunk mới.
-3. Ghi kết quả vào staging phân tách theo `(runId,chunkId,attemptId)`.
-4. Chọn **đúng một committed attempt logic** cho mỗi chunk.
-5. Đối soát input count, accepted/filtered/quarantine, partial aggregates.
-6. Global merge chỉ khi đủ mọi chunk bắt buộc; không dùng `DISTINCT` để che các partial trùng.
-7. Publish output snapshot/report revision **atomically theo storage contract**, giữ lineage kết quả cũ.
+1. Pin snapshot ID and **chunk ID set** from the manifest.
+2. Keep stable chunk IDs and separate attempt IDs; retrying C1 does not mint a new chunk.
+3. Write outputs to staging partitioned by `(runId,chunkId,attemptId)`.
+4. Select **exactly one logical committed attempt** per chunk.
+5. Reconcile input counts, accepted/filtered/quarantined counts, and partial aggregates.
+6. Global merge runs only once all mandatory chunks finish; never use `DISTINCT` to mask duplicate partials.
+7. Publish output snapshots/report revisions **atomically per storage contract**, preserving prior lineage.
 
-Nếu run chỉ xử lý ba trong bốn chunk, có thể báo PARTIAL với danh sách thiếu theo hợp đồng; không gọi nó FULL/COMPLETED.
+If a run finishes only three of four chunks, report `PARTIAL` listing missing items per contract; never mark it `FULL/COMPLETED`.
 
-## 17. Streaming: re-drive record khi watermark đã đi qua
+## 17. Streaming: Re-driving Records After Watermarks Passed
 
-Một sự kiện:
+An event:
 
 ~~~text
 Event E3:
@@ -723,17 +723,17 @@ Event E3:
 Tumbling window: [10:00,10:05)
 ~~~
 
-**Event time vẫn là 10:03.** Không đẩy E3 sang window 11:00 chỉ vì được chạy lại lúc 11:00.
+**Event time remains 10:03.** Never push E3 into the 11:00 window just because it re-drove at 11:00.
 
-| Tình trạng window | Hướng xử lý |
+| Window State | Handling |
 |---|---|
-| Window còn mở, nhận late events | Thêm E3 vào đúng window và emit theo trigger |
-| Window đã provisional, còn correction horizon | Phát upsert/retraction theo result revision |
-| Window đã final, state hết TTL hoặc vượt correction horizon | Backfill/recompute version mới hoặc side output/audit |
+| Window still open, accepting late events | Insert E3 into exact window and emit per trigger |
+| Window provisional, within correction horizon | Emit upsert/retraction keyed by result revision |
+| Window finalized, state past TTL or correction horizon | Backfill/recompute new version or side output/audit |
 
-**Watermark không chứng minh rằng DLQ sẽ không được re-drive trong tương lai.** Nếu nghiệp vụ cho phép sửa lỗi sau một tuần, giữ window state trong năm phút không đủ để cập nhật online; cần archive/raw snapshot để rebuild hoặc retention phù hợp.
+**Watermarks do not prove DLQ records will never re-drive later.** If business permits repairing errors a week later, retaining online window state for five minutes is insufficient; retain archives/raw snapshots for rebuilds or extend retention accordingly.
 
-Nếu một stream đã xuất:
+If a stream already emitted:
 
 ~~~text
 W1 provisional rev1 = 100
@@ -741,11 +741,11 @@ W1 provisional rev2 = 120
 W1 final       rev3 = 120
 ~~~
 
-Re-drive thêm 30 sau khi final theo chính sách điều chỉnh nên phát `W1 adjusted rev4=150` (hoặc rebuild versioned report), không phát lại rev1–rev3 như những doanh thu mới.
+Re-driving +30 post-final under an adjustment policy should emit `W1 adjusted rev4=150` (or rebuild a versioned report), never re-emitting rev1–rev3 as fresh revenue.
 
-## 18. State phụ thuộc thứ tự: không chạy riêng từng delta tùy ý
+## 18. Order-Dependent State: Never Re-drive Individual Deltas Arbitrarily
 
-Xét một tài khoản:
+Consider an account:
 
 ~~~text
 E10: accountVersion=10, balance += 100 -> APPLIED
@@ -753,53 +753,53 @@ E11: accountVersion=11, balance -= 20  -> FAILED
 E12: accountVersion=12, balance += 50  -> ARRIVED
 ~~~
 
-Nếu hệ yêu cầu áp dụng **delta theo version liên tục**, E12 không được commit trên một state bỏ qua E11. Cần:
+If the system requires **contiguous versioned deltas**, E12 must never commit onto state that skipped E11. You must:
 
-- Buffer E12 chờ E11; hoặc
-- Restore state từ snapshot hợp lệ rồi replay E11 và E12 đúng thứ tự; hoặc
-- Chỉ thay bằng cách gộp khác thứ tự nếu đã **chứng minh phép toán/state invariant cho phép**.
+- Buffer E12 awaiting E11; or
+- Restore state from a valid snapshot and replay E11 and E12 in order; or
+- Reorder merges only when **proven valid by algebraic/state invariants**.
 
-| Phép xử lý | Phạm vi re-drive có thể cần |
+| Operation | Re-drive Scope Often Required |
 |---|---|
-| Stateless map/filter từng fact | Riêng failed record |
-| Per-event enrichment độc lập | Failed record + reference snapshot |
-| Per-key delta state | Chuỗi từ version/checkpoint đã biết |
-| Session window | Các event ảnh hưởng ranh giới session |
-| Global sort/rank | Tập ứng viên ảnh hưởng thứ hạng |
-| Exact distinct/min/max sau correction | Group/window với state đủ hoặc recompute |
-| Join bị sửa historical reference | Fact cùng key/valid-time interval ảnh hưởng |
-| Aggregate đã publish sai | Retraction hoặc rebuild đơn vị kết quả |
+| Stateless per-fact map/filter | Individual failed record |
+| Independent per-event enrichment | Failed record + reference snapshot |
+| Per-key delta state | Sequence from known version/checkpoint |
+| Session windows | Events affecting session boundaries |
+| Global sort/rank | Candidate set affecting rankings |
+| Exact distinct/min/max after correction | Affected group/window with full state or recompute |
+| Join hit by historical reference fix | Facts matching affected keys/valid-time intervals |
+| Wrongly published aggregates | Retraction or rebuild of output unit |
 
-**Số record đã ném exception không phải luôn là phạm vi lỗi cần khôi phục.** Nếu một event lỗi làm state hụt và nhiều event sau áp sai, phải xem xét cả tác động dây chuyền.
+**The count of records throwing exceptions is not always the full recovery blast radius.** If one broken event corrupts state and subsequent events apply onto broken state, address the cascading impact.
 
-Thứ tự `entityVersion`/source commit khác với `eventTime`. Dùng sequence đáng tin khi cần state delta; dùng event time khi gán cửa sổ; không coi timestamp là một giải pháp chung cho mọi ordering.
+`entityVersion`/source commit order differs from `eventTime`. Use reliable sequences for state deltas and event time for windowing; never treat timestamps as a universal ordering solution.
 
-## 19. Join và enrichment sau khi reference đã được sửa
+## 19. Joins and Enrichment After References Are Fixed
 
-Một order có thể lỗi do không tìm thấy phiên bản giá hợp lệ:
+An order fails because no valid price version existed:
 
 ~~~text
 Order O5 eventTime=10:03
-Price reference chưa có bản hiệu lực ở 10:03
+Price reference has no active version at 10:03
 O5 -> PENDING_REFERENCE
 ~~~
 
-Đến 10:08, nguồn reference gửi một bản giá có `validFrom=10:02`. Khi re-drive O5, phải xác định:
+At 10:08, the reference stream publishes a price with `validFrom=10:02`. When re-driving O5, determine:
 
-- Dùng reference **latest tại processing time** hay **as-of event time**?
-- Dùng lịch sử **hiện đã biết** hay **as-known-at snapshot report cũ**?
-- O5 đã từng ghi fallback price/`null`/0 chưa và có phải retract không?
-- Có những order đã được xử lý “thành công” nhưng dùng giá sai không?
-- Có đủ lịch sử để tra giá tại event time của một fact đến trễ không?
+- Join against **latest at processing time** or **as-of event time**?
+- Use **currently known** history or **as-known-at old report snapshot**?
+- Did O5 already write a fallback price/`null`/0 that must retract?
+- Did other orders "succeed" using the wrong price?
+- Is sufficient history retained to look up prices at late facts' event times?
 
-Trước cập nhật:
+Before update:
 
 ~~~text
 P1 [10:00,10:05) -> 100
 P1 [10:05,+inf)  -> 120
 ~~~
 
-Sau sửa hồi tố tại 10:08:
+After retroactive fix at 10:08:
 
 ~~~text
 P1 [10:00,10:02) -> 100
@@ -807,78 +807,78 @@ P1 [10:02,10:05) -> 110
 P1 [10:05,+inf)  -> 120
 ~~~
 
-Với valid-time as-of theo lịch sử đã điều chỉnh, O5 lúc 10:03 dùng giá 110. Nhưng báo cáo đã chốt ở cutoff trước 10:08 có thể giữ giá 100 theo lịch sử **as-known-at**. Hai kết quả có thể đều hợp lệ **nếu** các hợp đồng snapshot khác nhau đã được ghi rõ.
+Under valid-time as-of using corrected history, O5 at 10:03 gets price 110. Yet a report closed prior to 10:08 may retain price 100 under **as-known-at** history. Both can be valid **when** snapshot contracts are explicitly documented.
 
-### Tác động với re-drive
+### Implications for Re-driving
 
-- **Pending fact chưa có output:** insert một đóng góp hợp lệ khi reference đủ.
-- **Fact đã ghi sai/stale:** retraction/upsert đóng góp cũ.
-- **Reference sửa hồi tố:** cần tìm tất cả impacted facts, kể cả những fact không nằm trong DLQ.
-- **Ref đổi group key:** chuyển contribution từ group cũ sang mới.
-- **Ref bị DELETE:** áp dụng tombstone và lịch sử theo policy, không dùng latest missing để sửa mọi kết quả quá khứ.
+- **Pending facts with no output:** insert one valid contribution once references arrive.
+- **Facts written with wrong/stale data:** retract/upsert old contributions.
+- **Retroactive reference fixes:** locate all impacted facts, including ones never placed in the DLQ.
+- **Reference changes group key:** move contributions from old group to new group.
+- **Reference DELETEs:** apply tombstones and history per policy rather than letting "latest missing" erase historical facts.
 
-Nếu cache chỉ giữ latest reference, chạy lại vào ngày hôm sau có thể tạo kết quả khác dù raw fact không đổi. Đây không phải kiểu recovery có thể tái hiện được nếu thiếu version và lịch sử.
+If caches keep only the latest reference, rerunning tomorrow produces different results from identical raw facts. Reproducible recovery requires versioned history.
 
-## 20. Lỗi CDC/bootstrap không được chữa bằng re-drive facts đơn thuần
+## 20. CDC/Bootstrap Bugs Cannot Be Cured Merely by Re-driving Facts
 
-Một lỗi có thể xảy ra khi nạp snapshot bảng reference rồi theo dõi CDC:
+A failure can happen when loading a reference snapshot and tailing CDC:
 
 ~~~text
-Reference DB snapshot ở source position S
-     -> UPDATE xảy ra trong lúc bootstrap
-     -> CDC reader bắt đầu từ vị trí quá muộn
-     -> state bỏ lỡ UPDATE
-     -> fact join sai hoặc missing reference
+Reference DB snapshot at source position S
+     -> UPDATE occurs during bootstrap
+     -> CDC reader starts at a too-late position
+     -> state misses UPDATE
+     -> facts join wrong or miss references
 ~~~
 
-Trước khi cho chạy lại fact, cần bảo đảm:
+Before re-driving facts, ensure:
 
-1. Snapshot và CDC handoff có transaction/log position nhất quán.
-2. Không mất update giữa snapshot và log, không áp nhầm duplicate delta.
-3. Insert/update/delete/tombstone được hiểu đúng, kể cả correction hồi tố.
-4. Reference state READY ở mốc position/version cần thiết.
-5. Nếu có temporal join, còn giữ valid-time history và knowledge cutoff.
-6. Đã tìm những fact **đã ghi kết quả sai**, không chỉ nhóm `REFERENCE_MISSING`.
-7. Có source snapshot/log archive đủ cho replay và sink correction idempotent.
+1. Snapshot and CDC handoff share a consistent transaction/log position.
+2. No updates drop between snapshot and log, and no duplicate deltas misapply.
+3. Inserts/updates/deletes/tombstones handle properly, including retroactive corrections.
+4. Reference state is READY at the required position/version.
+5. For temporal joins, valid-time history and knowledge cutoffs remain intact.
+6. All facts **that wrote wrong outputs** are identified, not just `REFERENCE_MISSING`.
+7. Source snapshots/log archives exist for replay alongside idempotent sink corrections.
 
-**Sửa parser của fact không thể khắc phục một bảng reference đã sai.** Để tránh recovery thất bại lặp lại, phải sửa tầng thực sự sinh nguyên nhân.
+**Fixing the fact parser cannot heal a corrupted reference table.** Fix the layer generating the root cause to prevent repeat failures.
 
-## 21. Re-drive phân tán: lease, fencing và chủ sở hữu của state
+## 21. Distributed Re-drive: Leases, Fencing, and State Ownership
 
-Với hàng nghìn failures, nhiều worker có thể tranh cùng một failure:
+With thousands of failures, multiple workers can contend for the same failure:
 
 ~~~text
 Failure F-315 READY
-Worker A claim F-315, epoch=7
-   -> xử lý chậm
-Lease hết hạn
-Worker B claim F-315, epoch=8
-   -> ghi sink
-Worker A thức dậy
-   -> cũng cố ghi sink
+Worker A claims F-315, epoch=7
+   -> processes slowly
+Lease expires
+Worker B claims F-315, epoch=8
+   -> writes sink
+Worker A wakes up
+   -> tries writing sink too
 ~~~
 
-Một cờ `IN_PROGRESS` không đủ khi owner cũ vẫn có thể gửi write. Cần:
+An `IN_PROGRESS` flag fails when old owners can still send writes. Require:
 
-- Atomic claim với lease, attempt ID và monotonic epoch/generation.
-- Fencing/conditional commit ở sink hoặc state store khi cơ sở hạ tầng hỗ trợ.
-- Idempotent result key và revision, để hai attempts không làm tăng cùng contribution.
-- Status update kiểm tra epoch, owner cũ không ghi đè RESOLVED của owner mới.
-- Phân biệt stable business/event identity và worker attempt identity.
-- Re-drive theo key ordering nếu nhiều failures cùng entity cần áp theo version.
-- Khôi phục claim/position từ **durable store** sau crash hoặc rebalance, không phụ thuộc Map của worker cũ.
+- Atomic claims with leases, attempt IDs, and monotonic epochs/generations.
+- Fencing/conditional commits at sinks or state stores where supported.
+- Idempotent result keys and revisions so two attempts never double contributions.
+- Epoch-checked status updates so old owners never overwrite newer `RESOLVED` states.
+- Separation of stable business/event identity from worker attempt identity.
+- Key-ordered re-drive when multiple failures on one entity must apply by version.
+- Recovery of claims/positions from **durable stores** after crashes or rebalances, never old worker RAM maps.
 
-### Chia partition của failure store theo gì?
+### How to Partition the Failure Store?
 
-Có thể partition theo failure ID/source partition để chia tải, nhưng nếu state cần serial update của `(tenantId,accountId)`, nên route về keyed owner hoặc rebuild từ checkpoint. Băm event ID riêng lẻ có thể khiến version 12 và version 11 của cùng tài khoản chạy ở hai worker trái thứ tự.
+Partition by failure ID or source partition to spread load, yet if state needs serial updates per `(tenantId,accountId)`, route to keyed owners or rebuild from checkpoints. Hashing individual `eventId`s lets version 12 and version 11 of one account race out of order on separate workers.
 
-### Tái chạy khi worker thay đổi số lượng
+### Rescaling Workers During Re-drive
 
-Việc scale 4→8 workers có thể tăng số claims đồng thời, nhưng không tự làm các thao tác trên một hot key độc lập. Bên cạnh throughput, theo dõi **ordering gaps, per-key queue, correction revision, failed lease renewals và sink conflicts**.
+Scaling 4→8 workers increases concurrent claims without making operations on one hot key independent. Alongside throughput, monitor **ordering gaps, per-key queues, correction revisions, failed lease renewals, and sink conflicts**.
 
-## 22. Backpressure: không để re-drive gây ra đợt sự cố thứ hai
+## 22. Backpressure: Do Not Let Re-drive Trigger a Second Outage
 
-Giả sử DLQ có 1.000.000 records sau một tuần lỗi parser. Nếu vừa deploy sửa lỗi đã mở 100 worker đọc toàn bộ vào heap rồi đồng loạt gọi DB, hệ có thể làm nghẽn cả traffic đang chạy.
+Suppose the DLQ accumulated 1,000,000 records during a week of parser bugs. Launching 100 workers immediately post-deploy to load everything into heap and hammer the DB can starve live traffic.
 
 ~~~mermaid
 flowchart TD
@@ -892,35 +892,35 @@ flowchart TD
     C -->|Healthy| Q
 ~~~
 
-### Tính nhu cầu năng lực
+### Estimating Capacity Needs
 
-Nếu có 10.000 failures và sink dành tối đa 250 successful commits/giây cho re-drive:
+Given 10,000 failures and a sink budget of at most 250 successful commits/second dedicated to re-drive:
 
 \[
-T_{\mathrm{ideal}}\approx\frac{10\,000}{250}=40\ \text{giây}.
+T_{\mathrm{ideal}}\approx\frac{10\,000}{250}=40\ \text{seconds}.
 \]
 
-Đây chỉ là **mức ước lượng lý tưởng theo throughput**, không phải SLA. Retry, re-fail, lookup, checkpoint, hot key, contention và giữ năng lực cho live stream có thể khiến thực tế chậm hơn. Với backlog 1 triệu ở cùng 250/s, riêng phép chia là khoảng 4.000 giây.
+This is purely an **ideal throughput estimate**, not an SLA. Retries, re-failures, lookups, checkpoints, hot keys, contention, and live traffic headroom slow real execution. A 1M backlog at 250/s takes ~4,000 seconds by division alone.
 
-### Ranh giới cần bounded
+### Boundaries to Keep Bounded
 
-- Số records và bytes đang chờ sau khi đọc DLQ.
-- Số future/API lookup đang in-flight.
+- Queued records and bytes awaiting processing post-DLQ read.
+- In-flight futures/API lookups.
 - DB connections, write batches, transactions.
-- Per-key state và thứ tự những correction cùng key.
-- Retry queue/DLQ thứ cấp.
-- Correction fanout khi một ref update ảnh hưởng nhiều facts.
-- Số worker/partition active và quyền ưu tiên traffic live.
+- Per-key state and ordering queues for same-key corrections.
+- Secondary retry queues/DLQs.
+- Correction fan-out when one reference update touches many facts.
+- Active workers/partitions and live-traffic priority.
 
-Điều tiết bằng admission, rate limit và **feedback từ latency/error rate của sink**; pause re-drive khi SLA của traffic live bị đe dọa. Dùng retry có backoff và jitter, deadline và quota. Không tạo một retry queue không giới hạn sau một queue bounded.
+Throttle using admission control, rate limits, and **feedback from sink latency/error rates**; pause re-drive whenever live SLAs face risk. Use bounded retries with backoff/jitter, deadlines, and quotas. Never place an unbounded retry queue behind a bounded intake queue.
 
-### Không làm đứt retention nguồn
+### Preserve Source Retention
 
-Nếu kế hoạch dựa vào việc giữ record tại broker nhưng re-drive bị pause nhiều ngày, phải theo dõi **retention deadline**. Khi source log hết hạn, không thể khẳng định dữ liệu đã được bảo toàn chỉ vì job còn chứa offset. Cần archive/staging phù hợp hoặc báo rõ blocker.
+If recovery relies on retaining records in a broker yet re-drive pauses for days, monitor **retention deadlines**. Once source logs expire, holding offsets in job state does not preserve data. Archive/stage properly or raise blockers explicitly.
 
-## 23. Side effects bên ngoài: không phát lại mọi thao tác một cách mù quáng
+## 23. External Side Effects: Never Replay Blindly
 
-Một pipeline có thể vừa tính toán vừa gọi hệ thống ngoài:
+A pipeline may compute aggregates while also calling external systems:
 
 ~~~text
 Order event
@@ -929,40 +929,40 @@ Order event
   -> send email / webhook / payment instruction
 ~~~
 
-Một lần replay nhằm **sửa báo cáo doanh thu** không nhất thiết được phép gửi lại email, cộng điểm thưởng hoặc thực hiện thêm giao dịch thanh toán.
+Replaying to **fix a revenue report** does not automatically authorize re-sending customer emails, re-awarding loyalty points, or charging cards again.
 
-| Loại tác động | Ví dụ | Chính sách re-drive |
+| Effect Type | Example | Re-drive Policy |
 |---|---|---|
-| **Pure computation** | Parse/normalize/tính tổng | Có thể tính lại từ input bất biến |
+| **Pure computation** | Parse/normalize/sum | Recompute freely from immutable inputs |
 | **Idempotent state mutation** | Upsert `eventId → resultRevision` | Stable output key + conditional version |
-| **External side effect** | Chuyển tiền, email, webhook | Receipt/idempotency key, disable hoặc compensation |
-| **Không thể đảo trực tiếp** | Tác động đã xảy ra với khách | Ghi hành động điều chỉnh mới có audit, không xóa lịch sử |
+| **External side effect** | Money transfer, email, webhook | Receipts/idempotency keys, disable, or compensate |
+| **Non-reversible directly** | Customer-visible action already occurred | Record new audited adjustment without erasing history |
 
-Ngay cả khi API có idempotency key, phải biết **phạm vi và thời hạn giữ key**. Nếu provider chỉ giữ key trong một ngày còn re-drive sau một tháng, không thể mặc định gửi lại là vô hại.
+Even when APIs support idempotency keys, check **key scope and retention TTL**. If a provider retains keys for one day and re-drive runs a month later, resending is not harmless.
 
-### Replay modes nên tách bằng hợp đồng
+### Separate Replay Modes by Contract
 
 ~~~text
 VERIFY_ONLY:
-    tái tính trong staging, không ghi production hoặc gọi API ngoài
+    recompute in staging; write no production outputs or external calls
 
 APPLY_MISSING_RESULTS:
-    thêm các result keys chưa có, không gây side effect khác
+    insert missing result keys only; trigger no other side effects
 
 APPLY_CORRECTIONS:
-    upsert/retract theo result revision và chính sách phê duyệt
+    upsert/retract by result revision and approval policy
 
 REISSUE_EXTERNAL_ACTION:
-    chỉ khi có quyền và hợp đồng idempotency/compensation rõ
+    only when authorized with explicit idempotency/compensation contracts
 ~~~
 
-Các mode nên được ghi vào manifest, giới hạn quyền thực thi và kiểm tra ở sink/adapter. Không dùng một biến boolean thiếu kiểm soát để cho phép job replay phát lệnh thanh toán ngoài ý muốn.
+Record modes in the manifest, restrict execution permissions, and enforce guards at sinks/adapters. Never use an unchecked boolean that accidentally lets a report replay trigger payments.
 
-## 24. Re-drive manifest bất biến và báo cáo xác minh
+## 24. Immutable Re-drive Manifests and Verification Reports
 
-Một đợt khôi phục nên bắt đầu bằng **manifest có định danh tập failures** và kết thúc bằng báo cáo đối soát.
+Every recovery batch should start with a **manifest pinning its failure set** and conclude with a reconciliation report.
 
-### Manifest minh họa
+### Illustrative Manifest
 
 ~~~yaml
 manifestVersion: "1"
@@ -994,50 +994,50 @@ validation:
   requireCommitReceipts: true
 ~~~
 
-Các IDs/digests trong ví dụ là **placeholder**, không phải checksum đã tính. Manifest cần được bảo vệ khỏi sửa tại chỗ. Nếu đổi rule, selection, code hoặc mục đích run, nên tạo version/run mới có lineage.
+IDs/digests above are **placeholders**, not computed checksums. Protect manifests against in-place edits. If rules, selections, code, or run intent change, create a new versioned run preserving lineage.
 
-### Báo cáo kết cục cho một tập đã chốt
+### Outcome Report for a Pinned Selection
 
 ~~~text
-Selected unique failures:                   3.200
-Resolved and main-output committed:         3.050
+Selected unique failures:                   3,200
+Resolved and main-output committed:         3,050
 Resolved as valid FILTERED/no-output:         100
 Still unresolved with new error:               40
 Manual-review/conflict:                        10
-Total accounted:                            3.200
+Total accounted:                            3,200
 ~~~
 
-Đây là **ví dụ phân loại loại trừ nhau tại cùng mốc**. Failure cuối ở trạng thái FILTERED có thể được giải quyết đúng nếu rule được chốt cho phép. Không đếm attempts thành nhiều failures.
+This exemplifies **mutually exclusive outcomes at one cut**. Ending in FILTERED is a valid resolution when pinned rules dictate it. Never count attempts as multiple failures.
 
-Báo cáo nên phân biệt:
+Distinguish statuses:
 
-- `RUN_FINISHED`: mọi task của manifest đã trả về kết quả.
-- `PARTIAL_WITH_UNRESOLVED`: còn lỗi hoặc conflict đã ghi lý do.
-- `FULLY_RECONCILED`: đủ evidence, không còn blocker theo acceptance contract.
-- `REPLAY_UNAVAILABLE`: thiếu raw source, artifact, quyền hoặc vượt retention.
+- `RUN_FINISHED`: all manifest tasks returned.
+- `PARTIAL_WITH_UNRESOLVED`: remaining errors/conflicts documented with reasons.
+- `FULLY_RECONCILED`: full evidence gathered, zero blockers per acceptance contract.
+- `REPLAY_UNAVAILABLE`: missing raw sources, artifacts, permissions, or expired retention.
 
-Không dùng “run đã chạy hết” làm đồng nghĩa “mọi dữ liệu nghiệp vụ đã được sửa”.
+Never equate "run finished executing" with "all business data repaired".
 
-## 25. Bảo mật, lưu trữ và quyền chạy lại
+## 25. Security, Storage, and Reprocessing Permissions
 
-Failure store có thể chứa **raw payload chưa được validate**, thông tin nhạy cảm và các trường do đối tượng ngoài hệ thống tạo. Cần:
+Failure stores may hold **unvalidated raw payloads**, sensitive PII, and untrusted external fields. Enforce:
 
-- **Quyền truy cập** riêng cho DLQ/raw data; không mở payload cho dashboard thông thường.
-- **Encryption** khi lưu/truyền, key management và audit đọc dữ liệu.
-- **Retention** cho nguồn, DLQ, rule/code/reference artifacts phù hợp nhu cầu và nghĩa vụ pháp lý.
-- **Redaction log/trace**: không ghi token, email đầy đủ, chi tiết thanh toán vào exception/metrics.
-- **Không thực thi nội dung payload** như chỉ thị shell/SQL/AI; coi nó là dữ liệu không đáng tin.
-- **Quota và cảnh báo dung lượng DLQ**, bao gồm trường hợp ghi DLQ cũng thất bại.
-- **Content digest và version** để phát hiện raw input bị sửa, với manifest được bảo vệ.
-- **Quyền xóa hợp lệ:** khi đã phải xóa dữ liệu, báo giới hạn khả năng replay, không giữ bản sao trái phép.
+- Separate **access controls** for DLQ/raw payloads; keep raw payloads out of general dashboards.
+- **Encryption** at rest/in transit, key management, and read audits.
+- **Retention** for sources, DLQs, and rule/code/reference artifacts matching business and legal requirements.
+- **Log/trace redaction**: omit tokens, full emails, and payment details from exceptions/metrics.
+- **Never execute payload content** as shell/SQL/AI instructions; treat it as untrusted data.
+- **DLQ quotas and capacity alerts**, including when DLQ writes themselves fail.
+- **Content digests and versions** to detect raw input tampering alongside protected manifests.
+- **Authorized deletion:** once data is purged, report replay limits rather than keeping unauthorized copies.
 
-Một SHA-256 digest không tạo lại được raw bytes đã mất. Một trường hash có miền giá trị nhỏ cũng có thể bị dò; không tự coi mọi digest là dữ liệu ẩn danh.
+A SHA-256 digest cannot reconstruct lost raw bytes. Hashing low-entropy fields remains vulnerable to guessing; never assume every digest is anonymous.
 
-## 26. Đối soát tính đầy đủ và metric sau re-drive
+## 26. Reconciling Completeness and Post-Re-drive Metrics
 
-### Phân biệt event logic và các lần thử xử lý
+### Separate Logical Events from Processing Attempts
 
-Với **tập logical events duy nhất** tại cùng snapshot/cutoff:
+For **unique logical events** at a fixed snapshot/cutoff:
 
 ~~~text
 sourceUniqueValidEvents
@@ -1052,9 +1052,9 @@ selectedFailureIds
   + manualReview
 ~~~
 
-Các đẳng thức chỉ đúng nếu các trạng thái **không chồng lấn**, cùng grain và mốc quan sát. Với source parse fail trước khi lấy được event ID, dùng identity theo source position/raw digest có kiểm soát.
+Equalities hold only when states are **mutually exclusive**, aligned in grain, and measured at the same cut. When source parsing fails before extracting an event ID, identify by controlled source position/raw digest.
 
-Một failure có thể có nhiều physical attempts:
+One failure can undergo multiple physical attempts:
 
 ~~~text
 attemptsPerformed >= selectedUniqueFailures
@@ -1062,99 +1062,99 @@ newLogicalContributions =
     count(distinct stableResultKeys newly committed)
 ~~~
 
-Khi cùng source record có nhiều failed envelopes do retry, cần xác định **logical failure identity** trước khi lập manifest. Không cộng các envelopes đó như nhiều nghiệp vụ khác nhau.
+When one source record spawned multiple failed envelopes across retries, deduplicate to **logical failure identity** before building the manifest rather than treating envelopes as distinct business items.
 
-### Metric vận hành
+### Operational Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `failure_store_unresolved_records` | Số failure logic chờ |
-| `failure_store_oldest_age_seconds` | Lỗi tồn đọng lâu nhất |
-| `failure_store_records_by_category` | Parser/ref/state/sink lỗi loại nào |
-| `redrive_selected_records` | Quy mô manifest chốt |
-| `redrive_attempts_total{status}` | Attempts success/failure/timeout |
-| `redrive_resolved_logical_records_total` | Record đã giải quyết bền vững |
-| `redrive_refailed_total{reason}` | Lỗi cũ/mới tiếp diễn |
-| `redrive_manual_review_total` | Conflict cần xem xét |
-| `redrive_idempotent_noops_total` | Replay của output đã có |
-| `redrive_result_conflicts_total` | Result key/version conflict |
-| `redrive_new_contributions_total` | Số đóng góp mới |
-| `redrive_corrections_total` | Số correction/retraction |
-| `redrive_correction_backlog` | Chưa commit hết sửa đổi |
-| `redrive_queue_depth` / `redrive_in_flight` | Mức sử dụng giới hạn tải |
-| `redrive_sink_commit_latency_seconds` | Ảnh hưởng tới sink |
-| `dlq_write_failures_total` | Nguy cơ mất failure trước durable handoff |
-| `source_checkpoint_gap_records` | Lỗ tiến độ source chưa an toàn |
-| `reference_snapshot_readiness` | Reference đã đủ để replay |
-| `replay_source_retention_remaining_seconds` | Sắp mất dữ liệu nguồn |
-| `reconciliation_mismatches_total` | Sai lệch count/sum/group |
+| `failure_store_unresolved_records` | Waiting logical failures |
+| `failure_store_oldest_age_seconds` | Age of oldest lingering failure |
+| `failure_store_records_by_category` | Breakdown across parser/ref/state/sink |
+| `redrive_selected_records` | Size of pinned manifest |
+| `redrive_attempts_total{status}` | Attempt outcomes (success/failure/timeout) |
+| `redrive_resolved_logical_records_total` | Durably resolved records |
+| `redrive_refailed_total{reason}` | Persistent/new errors |
+| `redrive_manual_review_total` | Conflicts awaiting review |
+| `redrive_idempotent_noops_total` | Replays of already-present outputs |
+| `redrive_result_conflicts_total` | Result key/version conflicts |
+| `redrive_new_contributions_total` | Newly applied contributions |
+| `redrive_corrections_total` | Corrections/retractions applied |
+| `redrive_correction_backlog` | Pending un-committed adjustments |
+| `redrive_queue_depth` / `redrive_in_flight` | Load-limit utilization |
+| `redrive_sink_commit_latency_seconds` | Impact on sink |
+| `dlq_write_failures_total` | Risk of losing failures before durable handoff |
+| `source_checkpoint_gap_records` | Unsafe gaps blocking source progress |
+| `reference_snapshot_readiness` | Whether reference state is ready for replay |
+| `replay_source_retention_remaining_seconds` | Time before source logs expire |
+| `reconciliation_mismatches_total` | Count/sum/group discrepancies |
 
-Tránh đưa `eventId`, `failureId`, mã khách hàng hoặc tenant ID có cardinality lớn làm **metric labels**. Dùng log/trace/audit có phân quyền để tra từng record.
+Avoid high-cardinality `eventId`, `failureId`, customer IDs, or tenant IDs in **metric labels**. Use access-controlled logs/traces/audits for record-level inspection.
 
-### Cảnh báo nên ưu tiên
+### Priority Alerts
 
-- Unresolved failures vẫn tăng mạnh sau triển khai bản sửa.
-- Re-fail rate của một category gần 100%.
-- Sink latency tăng, live source lag tăng khi mở re-drive.
-- DLQ write thất bại nhưng source checkpoint vẫn tiến.
-- Reference chưa READY mà đã commit kết quả FINAL.
-- Nhiều output đã commit nhưng failure status kẹt IN_PROGRESS.
-- Retention sắp hết trước khi re-drive/restore hoàn tất.
-- Aggregate reconciliation sai dù worker đều báo success.
+- Unresolved failures keep surging after deploying the fix.
+- Re-failure rate for a category nears 100%.
+- Sink latency spikes and live source lag grows while re-drive runs.
+- DLQ writes fail yet source checkpoints advance.
+- FINAL outputs commit before references reach READY.
+- Outputs committed while failure statuses remain stuck `IN_PROGRESS`.
+- Source retention nears expiry before re-drive/restore completes.
+- Aggregate reconciliation mismatches despite workers reporting success.
 
-## 27. Ma trận kiểm thử trước khi chạy lại trên production
+## 27. Pre-Production Test Matrix
 
-| Ca kiểm thử | Tình huống | Kỳ vọng |
+| Test Case | Scenario | Expected Outcome |
 |---|---|---|
-| Parser bug gốc | E3 schema v2 trên parser v1 | `SCHEMA_UNSUPPORTED` |
-| Parser sau sửa | E3 schema v2 chạy parser v2 | Minor units thành 125.00 |
-| Data vẫn hỏng | E4 `not-a-number` trên parser v2 | `MALFORMED_AMOUNT`, không tạo giá 0 |
-| Event thành công bị replay | E1 chạy lại | `ALREADY_APPLIED`, tổng không đổi |
-| Re-drive lặp hai lần | E3 đã commit, chạy lần nữa | Không nhân đóng góp 125.00 |
-| Same ID khác amount | E1 amount 200 → 201 không có correction | Conflict, không overwrite im lặng |
-| Rule cũ/mới khác | Ngưỡng lọc min100 → min150 | Dùng pinned policy, ghi khác biệt có chủ đích |
-| Raw payload thiếu | Failure envelope chỉ có exception string | Không replay mù; blocker rõ |
-| Source object đổi bytes | Cùng path khác object version | Phát hiện digest/version mismatch |
-| Hết source retention | Offset cũ không còn trong log | REPLAY_UNAVAILABLE/archive/backfill theo policy |
-| Selection thay đổi giữa run | DLQ có thêm record mới | Immutable manifest không tự tăng scope |
-| Một failure nhiều attempts | Lỗi cùng source position ba lần | Một logical failure, attempts đếm riêng |
-| Sink outcome unknown | Timeout sau commit | Query receipt/idempotency rồi quyết định retry |
-| Crash sau sink commit | Chưa ghi RESOLVED | Retry no-op, đánh dấu resolved sau verify |
-| Crash trước sink commit | Status chưa RESOLVED | Retry, không mất record |
-| Status RESOLVED trước sink | Inject crash | Test phải bắt lỗi commit protocol |
-| DLQ ghi thất bại | Offset 11 không thể durable handoff | Source checkpoint không vượt 11 |
-| DLQ đã ghi thành công | Record chưa xử lý main | Source frontier có thể tiến, business unresolved vẫn đếm |
-| Retry budget hết | HTTP 503 kéo dài | Pause/fail có reason, không retry vô hạn |
-| Poison message | Payload luôn ném lỗi | Quarantine/manual review, không chặn toàn cluster |
-| Coarse range replay | Reprocess cả P0 có record đã ghi | Idempotent sink không double count |
-| Batch retry partial | C1 attempt 1/2 đều để lại staging | Merge chỉ một committed partial cho C1 |
-| Silent logic bug | Output sai nhưng không exception | Detect qua reconciliation, không chỉ dựa vào DLQ |
-| Event time cũ | E3 lúc 10:03, re-drive 11:00 | Đúng window 10:00 và policy lateness |
-| Window state hết TTL | E3 được replay sau một tuần | Backfill/recompute hoặc báo ngoài horizon |
-| Entity version gap | State v10, E11 fail, E12 nhận | Không áp E12 sai thứ tự |
-| Multi-tenant same event ID | T1/E7 và T2/E7 | Không dedup chéo tenant |
-| Temporal reference backdate | Giá O5 sửa validFrom=10:02 | As-of/correction đúng |
-| As-known-at replay | Report đã chốt trước sửa reference | Dùng historical ref snapshot cũ |
-| CDC bootstrap gap | Update ở biên snapshot/log | Detect, fix state trước khi re-drive facts |
-| Corrected group | E7 VN → SG | Retract VN, add SG |
-| No transaction | Crash giữa aggregate và contribution state | Recovery không để tổng sai |
-| Hai worker claim | Cùng F-315 hai owners | Fencing/conditional write, không nhân output |
-| Worker rebalance | Partition/claim đổi owner | Restore trạng thái/lease đúng |
-| Live SLO xấu | Sink quá tải khi replay | Throttle/pause re-drive |
-| Re-drive queue đầy | Admission vượt memory budget | Bounded; failures vẫn durable |
-| DLQ đầy | Failure mới không thể ghi | Không ACK nguồn sai |
-| Input selection rỗng | Manifest có 0 failures | Run rỗng hợp lệ, không tạo output giả |
-| Missing schema decoder | Parser artifact đã hết retention | Blocker/version mismatch |
-| Side effect ngoài | Replay payment event | Không gửi lại transaction thiếu idempotency |
-| Null/missing field | Amount null hoặc thiếu | Quarantine đúng policy, không ép thành 0 |
-| Chuyển sang FILTERED | Parser fix nhưng rule loại record | Kết cục hợp lệ có version, không coi main APPLIED |
-| Đối soát 3.200 failures | 3.050 + 100 + 40 + 10 | Tổng bằng selection, trạng thái không chồng |
-| Correction rev đến lệch | rev3 commit trước rev2 | Rev2 không ghi lùi state |
-| Security | Failure chứa thông tin nhạy cảm | DLQ/log redaction và phân quyền |
+| Original parser bug | E3 schema v2 on parser v1 | `SCHEMA_UNSUPPORTED` |
+| Fixed parser | E3 schema v2 on parser v2 | Minor units become 125.00 |
+| Still-corrupted data | E4 `not-a-number` on parser v2 | `MALFORMED_AMOUNT`, never defaults to 0 |
+| Replay succeeded event | Re-run E1 | `ALREADY_APPLIED`, total unchanged |
+| Re-drive run twice | E3 committed, re-run again | Does not double 125.00 contribution |
+| Same ID differing amount | E1 amount 200 → 201 without correction | Conflict, no silent overwrite |
+| Old vs. new rules | Filter min100 → min150 | Uses pinned policy; documents intentional diffs |
+| Missing raw payload | Envelope holds only exception string | Blocks blind replay clearly |
+| Source object bytes mutated | Same path, new object version | Catches digest/version mismatch |
+| Source retention expired | Old offset gone from log | `REPLAY_UNAVAILABLE`/archive/backfill per policy |
+| Selection mutates mid-run | New errors enter DLQ | Immutable manifest keeps scope fixed |
+| Multi-attempt failure | Same source position failed thrice | One logical failure; attempts counted separately |
+| Unknown sink outcome | Post-commit timeout | Query receipt/idempotency before retrying |
+| Crash after sink commit | Before writing RESOLVED | Retry no-ops, marks resolved after verify |
+| Crash before sink commit | Not yet RESOLVED | Retries without losing record |
+| RESOLVED before sink | Fault-injected crash | Test catches broken commit protocol |
+| DLQ write failed | Offset 11 lacks durable handoff | Source checkpoint does not pass 11 |
+| DLQ write succeeded | Main path still unprocessed | Source frontier advances; business unresolved remains |
+| Retry budget exhausted | Prolonged HTTP 503 | Pause/fail with reason, no infinite retries |
+| Poison message | Always throws error | Quarantine/manual review without halting cluster |
+| Coarse range replay | Reprocess whole P0 with existing rows | Idempotent sink prevents double-counting |
+| Batch retry partial | C1 attempts 1 & 2 both staged | Merge only one committed partial for C1 |
+| Silent logic bug | Wrong output, zero exceptions | Caught by reconciliation, not DLQ alone |
+| Old event time | E3 at 10:03, re-driven at 11:00 | Maps to 10:00 window and late policy |
+| Expired window state TTL | E3 replayed a week later | Backfill/recompute or out-of-horizon report |
+| Entity version gap | State v10, E11 fails, E12 arrives | Never applies E12 out of order |
+| Multi-tenant same event ID | T1/E7 and T2/E7 | Never deduplicate across tenants |
+| Retroactive temporal reference | O5 price fixed `validFrom=10:02` | Proper as-of/correction |
+| As-known-at replay | Report closed before ref fix | Uses old historical ref snapshot |
+| CDC bootstrap gap | Update missed at snapshot/log seam | Detect and fix ref state before re-driving facts |
+| Group changed | E7 VN → SG | Retracts VN, adds SG |
+| No shared transaction | Crash between aggregate and contribution state | Recovery prevents corrupted totals |
+| Two contending workers | Same F-315 claimed twice | Fencing/conditional write prevents duplicates |
+| Worker rebalance | Partition/claim changes owner | Proper state/lease handoff |
+| Live SLO degradation | Sink overloaded during replay | Throttles/pauses re-drive |
+| Full re-drive queue | Admission hits memory cap | Bounded; failures stay durable |
+| Full DLQ | New failures cannot write | Never falsely ACKs source |
+| Empty input selection | Manifest selects 0 failures | Valid no-op run, no fake outputs |
+| Missing schema decoder | Old parser artifact expired | Clear blocker/version mismatch |
+| External side effects | Replay payment event | Never re-issues unguarded transactions |
+| Null/missing field | Amount null or blank | Quarantines per policy, never coerces to 0 |
+| Reclassified to FILTERED | Parser fixed yet rules exclude record | Valid versioned resolution, not main APPLIED |
+| Reconcile 3,200 failures | 3,050 + 100 + 40 + 10 | Matches selection, non-overlapping states |
+| Out-of-order corrections | rev3 commits before rev2 | rev2 never overwrites backward |
+| Security | Failure holds sensitive fields | DLQ/log redaction and ACLs |
 
-### Kiểm thử bất biến
+### Invariant Checks
 
-Với một snapshot input, pinned rule set và independent reference implementation:
+Given an input snapshot, pinned rule set, and independent reference implementation:
 
 ~~~text
 selectedUniqueFailures
@@ -1171,113 +1171,109 @@ noSourceCheckpointGapWithoutDurableHandoff = true
 everyResolvedFailureHasValidReceiptOrAllowedDisposition = true
 ~~~
 
-Phải điều chỉnh phép đối soát theo **grain**: `flatMap` một order thành nhiều items, join 1–N, hoặc window correction tạo nhiều output revision. Không đòi `inputRecordCount == outputRowCount` vô điều kiện. Với tiền, ưu tiên số học decimal/minor units và quy tắc làm tròn/overflow rõ ràng.
+Adjust reconciliation to **grain**: `flatMap` splitting one order into line items, 1–N joins, or window corrections emitting multiple revisions. Never force `inputRecordCount == outputRowCount` unconditionally. For money, prefer decimal/minor-unit arithmetic with explicit rounding/overflow guards.
 
-### Kiểm thử có chủ đích thay vì may mắn gặp race
+### Intentional Fault Testing Instead of Hoping for Races
 
-Có thể dùng fake broker, fake DLQ, fake sink và barrier thử nghiệm để ép crash ở từng ranh giới, giả lập ACK thất lạc, tạo duplicate attempts, lease expiry và event đến lệch thứ tự. Dùng source snapshot cố định để so output; chỉ chạy vài record trong IDE không chứng minh recovery an toàn dưới tải hoặc nhiều worker.
+Use fake brokers, fake DLQs, fake sinks, and test barriers to force crashes at each boundary, drop ACKs, duplicate attempts, expire leases, and reorder events. Compare against pinned source snapshots; running a few rows in an IDE does not prove safety under load or multiple workers.
 
-## 28. Runbook triển khai sau khi sửa nguyên nhân
+## 28. Post-Fix Deployment Runbook
 
-### Giai đoạn A — Khoanh vùng và ngăn tái phát
+### Phase A — Contain and Prevent Recurrence
 
-1. **Xác định root cause:** parser, payload, rule, CDC/reference, state/order hay sink; ghi issue và version.
-2. **Chặn lỗi tiếp diễn:** rollback/feature flag/pause phù hợp, không để failure backlog tăng không kiểm soát.
-3. **Bảo vệ nguồn:** kiểm tra raw bytes, source snapshot, DLQ, CDC log, schema/code/rule artifacts còn truy cập được.
-4. **Khoanh vùng:** source partition/ranges, time windows, tenant, failure categories, và **đầu ra đã thành công nhưng sai**.
-5. **Chứng minh remediation:** chạy regression test trên lỗi gốc, record hợp lệ, duplicate, malformed, conflict và edge cases.
+1. **Identify root cause:** parser, payload, rules, CDC/references, state/order, or sink; record issue and versions.
+2. **Stop ongoing failures:** roll back, toggle flags, or pause intake cleanly so backlog stops growing blindly.
+3. **Preserve sources:** verify raw bytes, source snapshots, DLQs, CDC logs, and schema/code/rule artifacts remain accessible.
+4. **Scope impact:** source partitions/ranges, time windows, tenants, failure categories, and **succeeded-yet-wrong outputs**.
+5. **Prove remediation:** run regression suites covering original failures, valid rows, duplicates, malformed rows, conflicts, and edge cases.
 
-### Giai đoạn B — Chuẩn bị re-drive
+### Phase B — Prepare Re-drive
 
-6. **Chốt immutable manifest:** failure IDs/source ranges, expected count, bản sửa và version artifacts.
-7. **Chọn chiến lược:** selective re-drive, source replay, keyed-state rebuild, chunk retry, full recompute hay correction.
-8. **Pin ngữ nghĩa:** schema decoder, effective rules/config, reference as-of, event-time/lateness policy, result revision.
-9. **Chuẩn bị idempotency:** result key, unique constraint/conditional upsert, lease/fencing, side-output và checkpoint.
-10. **Dry run trong staging:** so semantic output, reason counts, aggregate diff và bảo đảm không gọi side effect ngoài ý muốn.
+6. **Pin immutable manifest:** failure IDs/source ranges, expected counts, fix artifacts, and pinned versions.
+7. **Select strategy:** selective re-drive, source replay, keyed-state rebuild, chunk retry, full recompute, or correction.
+8. **Pin semantics:** schema decoder, effective rules/configs, reference as-of, event-time/lateness policies, result revisions.
+9. **Prepare idempotency:** result keys, unique constraints/conditional upserts, leases/fencing, side outputs, checkpoints.
+10. **Dry run in staging:** verify semantic outputs, reason counts, aggregate diffs, and ensure no unintended external side effects.
 
-### Giai đoạn C — Chạy có kiểm soát
+### Phase C — Controlled Execution
 
-11. **Canary subset:** một partition hoặc tenant ít rủi ro, xác minh output receipts và no-op duplicates.
-12. **Mở tải theo năng lực:** bounded in-flight/bytes, per-key order, per-tenant quota, retry backoff.
-13. **Theo dõi:** resolved/re-failed/conflicts, correction backlog, sink latency, live traffic và nguồn retention.
-14. **Có điều kiện dừng:** nếu re-fail tăng, kết quả đối soát sai hoặc SLA live bị ảnh hưởng, pause admission và điều tra; không reset offset tùy tiện.
+11. **Canary subset:** one low-risk partition or tenant; verify output receipts and duplicate no-ops.
+12. **Ramp within capacity:** bounded in-flight/bytes, per-key ordering, per-tenant quotas, retry backoff.
+13. **Monitor:** resolved/re-failed/conflicts, correction backlogs, sink latency, live traffic, and source retention.
+14. **Halt triggers:** if re-failures spike, reconciliation mismatches, or live SLAs degrade, pause intake and investigate; never arbitrarily reset offsets.
 
-### Giai đoạn D — Xác minh, công bố và rút kinh nghiệm
+### Phase D — Verify, Publish, and Document
 
-15. **Đối soát selection:** mọi failure có kết cục hợp lệ; không thiếu/trùng logical event.
-16. **Đối soát kết quả:** group/window totals so với bản tính tham chiếu, source frontier/side outputs đúng.
-17. **Kiểm tra commit receipts:** những trạng thái RESOLVED có hiệu quả bền vững hoặc disposition được phép.
-18. **Công bố report revision:** atomic publish/upsert/retraction theo policy, giữ lineage bản cũ.
-19. **Lưu chứng cứ:** manifest, version/digest, count diff, sink receipts, exceptions/unresolved, approval.
-20. **Đóng incident có điều kiện:** FULLY_RECONCILED nếu đạt acceptance criteria; còn blocker thì báo PARTIAL.
-21. **Ngăn lặp lại:** thêm schema compatibility tests, failure alerts, DLQ retention, idempotency và runbook.
+15. **Reconcile selection:** every failure has a valid outcome; zero missing/duplicate logical events.
+16. **Reconcile results:** group/window totals match reference computations; source frontiers and side outputs align.
+17. **Verify commit receipts:** every RESOLVED record holds durable proof or authorized disposition.
+18. **Publish report revision:** atomic publish/upsert/retraction per policy, retaining old lineage.
+19. **Archive evidence:** manifest, versions/digests, count diffs, sink receipts, unresolved exceptions, approvals.
+20. **Close incident conditionally:** `FULLY_RECONCILED` if acceptance criteria met; `PARTIAL` if blockers remain.
+21. **Prevent repeat:** add schema compatibility tests, failure alerts, DLQ retention checks, idempotency tests, and runbooks.
 
-**Kết quả PARTIAL_WITH_UNRESOLVED vẫn có thể là một báo cáo hợp lệ và trung thực**, ví dụ E3 đã hồi phục còn E4 cần source correction. Không biến E4 thành “thành công” bằng cách gán amount=0 thiếu hợp đồng.
+**`PARTIAL_WITH_UNRESOLVED` can still be an honest, valid outcome**, such as E3 recovered while E4 awaits source correction. Never coerce E4 into "success" by defaulting `amount=0` outside contract.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-1. **Deploy code fix rồi nghĩ DLQ tự hết:** chưa chạy lại các failure.
-2. **Retry lỗi schema bằng parser cũ vô hạn:** không sửa nguyên nhân.
-3. **Reprocess source không có sink idempotency:** cộng đôi record đã thành công.
-4. **Chỉ chọn failures từ DLQ khi bug gây output sai không ném exception:** bỏ sót scope.
-5. **Không lưu raw payload/schema/source version:** không còn dữ liệu chính xác để sửa.
-6. **Dùng rules “latest” khi replay:** output có thể đổi ngoài ý đồ.
-7. **ACK nguồn sau khi enqueue RAM:** crash có thể mất record.
-8. **Commit qua record lỗi khi DLQ chưa durable:** mất nguồn để retry.
-9. **Coi consumer lag=0 là business backlog=0:** hai frontier khác nhau.
-10. **Đánh dấu RESOLVED trước sink commit:** thất bại bị ẩn.
-11. **Retry write sau timeout mà không kiểm tra receipt:** tạo duplicate effect.
-12. **Dedupe chỉ bằng ID không có tenant/namespace:** trộn nhiều thực thể.
-13. **Coi same ID khác payload là retry giống nhau:** bỏ conflict/correction.
-14. **Chỉ cộng amount sửa vào aggregate:** không retract contribution sai.
-15. **Vá min/max/distinct/rank bằng phép trừ đơn giản:** có thể cần recompute.
-16. **Gán event time bằng thời điểm re-drive:** sai window.
-17. **Áp version 12 trước version 11 bị lỗi:** phá state.
-18. **Partition failure theo source offset nhưng bỏ per-key ordering:** re-drive sai logic.
-19. **Sửa fact parser nhưng ref CDC state vẫn thiếu update:** join sai tiếp.
-20. **Tăng worker vô hạn khi sink nghẽn:** gây đợt outage thứ hai.
-21. **Để retry/DLQ queue không bounded:** memory/disk có thể hết.
-22. **Bỏ qua retention broker:** không còn dữ liệu để replay sau vài ngày.
-23. **Phát lại external payment/email thiếu idempotency:** tác động ngoài trùng.
-24. **Không fencing worker cũ:** hai attempts commit trái quyền.
-25. **Chỉ so tổng cuối:** lỗi thiếu/trùng có thể bù trừ nhau.
-26. **Đếm attempts như logical failures resolved:** số liệu tiến độ sai.
-27. **Merge cả partial attempt lỗi và attempt retry:** double count batch.
-28. **Publish report mới bằng overwrite giữa chừng:** người dùng thấy nửa kết quả.
-29. **Lưu payload nhạy cảm vô thời hạn vì “cần debug”:** rủi ro bảo mật và pháp lý.
-30. **Gọi COMPLETED khi còn conflict chưa xử lý:** không có bằng chứng tính đầy đủ.
+1. **Deploying a code fix and assuming the DLQ drains automatically:** failed records still must be re-driven.
+2. **Infinitely retrying schema errors with the old parser:** never fixes the cause.
+3. **Replaying sources without sink idempotency:** double-counts succeeded records.
+4. **Pulling only from the DLQ when a bug wrote wrong outputs silently:** misses affected scope.
+5. **Omitting raw payloads/schemas/source versions:** loses exact data needed for fixes.
+6. **Replaying with "latest" rules:** unintentionally changes historical decisions.
+7. **ACKing source after enqueueing in RAM:** crashes drop records.
+8. **Committing past bad records before DLQ durability:** loses retry source.
+9. **Equating consumer lag=0 with business backlog=0:** two separate frontiers.
+10. **Marking RESOLVED before sink commit:** hides sink failures.
+11. **Retrying writes post-timeout without checking receipts:** duplicates effects.
+12. **Deduplicating by ID without tenant/namespace:** collides across entities.
+13. **Treating same ID with differing payload as identical retry:** drops conflicts/corrections.
+14. **Adding repaired amounts directly to aggregates:** forgets retracting wrong prior contributions.
+15. **Patching min/max/distinct/rank via simple subtraction:** often requires recomputation.
+16. **Assigning event time to re-drive wall clock:** shifts records into wrong windows.
+17. **Applying version 12 ahead of failed version 11:** corrupts ordered state.
+18. **Partitioning failures by source offset while breaking per-key order:** re-drives out of order.
+19. **Fixing fact parsers while reference CDC state still misses updates:** joins keep failing.
+20. **Scaling workers infinitely when the sink throttles:** triggers a second outage.
+21. **Leaving retry/DLQ queues unbounded:** exhausts memory or disk.
+22. **Ignoring broker retention:** source data expires days before re-drive runs.
+23. **Replaying external payments/emails without idempotency:** duplicates external side effects.
+24. **Skipping fencing for stale workers:** two attempts commit out of authority.
+25. **Checking only grand totals:** missing and duplicated amounts cancel out.
+26. **Counting attempts as logical failures resolved:** skews progress metrics.
+27. **Merging both failed and retried chunk partials:** double-counts batch outputs.
+28. **Publishing updated reports by overwriting in place:** exposes half-updated reads.
+29. **Retaining sensitive payloads forever "for debugging":** creates security and compliance risks.
+30. **Calling a run COMPLETED while unresolved conflicts remain:** lacks completeness proof.
 
-## 30. Checklist thiết kế re-drive sau remediation
+## 30. Checklist for Designing Post-Fix Re-drive
 
-- [ ] Đã xác định nguyên nhân lỗi, version bản sửa và tập dữ liệu ảnh hưởng.
-- [ ] Phân biệt **retry, re-drive, source replay, recompute và correction**.
-- [ ] Có failure envelope bền vững: raw payload/pointer, source ID, schema, error code và provenance.
-- [ ] Có retention/quyền truy cập hợp lệ đối với nguồn, reference, code/rule artifact và DLQ.
-- [ ] Đã kiểm tra các output sai **không phát exception**, ngoài danh sách DLQ.
-- [ ] Chốt immutable manifest: failure IDs/ranges, snapshot, expected counts và remediation digest.
-- [ ] Pin schema decoder, business rules, config, code artifact và reference snapshot/history.
-- [ ] Đã xác định event-time, lateness, window state TTL và correction horizon.
-- [ ] Với stateful, dùng checkpoint/version sequence để không phá thứ tự.
-- [ ] Với join, reference CDC state đã READY và temporal policy rõ.
-- [ ] Result key có tenant namespace và stable identity; retry không đếm trùng.
-- [ ] Nếu output đã sai, có revision/retraction/compensation/recompute phù hợp.
-- [ ] DLQ và source ACK có **durable handoff**; không checkpoint qua record chưa an toàn.
-- [ ] RESOLVED chỉ sau sink commit/receipt hoặc disposition được phép.
-- [ ] Có xử lý unknown sink outcome và crash giữa sink/status commit.
-- [ ] Phân tán có atomic claim/lease/fencing và per-key ordering.
-- [ ] Batch có chunk manifest, staging, chỉ merge một committed attempt logic.
-- [ ] Streaming re-drive giữ event time và policy watermark/late event.
-- [ ] Không phát lại side effects như chuyển tiền/email khi chưa được cho phép.
-- [ ] Có bounded in-flight/bytes, retry backoff, sink throttling và ưu tiên live workload.
-- [ ] Đã dry-run/canary và thử duplicate replay, crash, invalid data, backdate reference.
-- [ ] Đã đối soát **selected failures = mọi kết cục cuối không chồng lấn**.
-- [ ] Đã kiểm chứng output theo result key/group/window và independent reference computation.
-- [ ] Có metric unresolved, oldest age, re-failed, conflicts, correction backlog và retention.
-- [ ] Publish kết quả mới bằng result revision/versioned snapshot, giữ lineage bản cũ.
-- [ ] Không gọi FULLY_RECONCILED khi vẫn còn unresolved mà hợp đồng yêu cầu xử lý hết.
+- [ ] Root cause, fix version, and affected dataset scope identified.
+- [ ] Distinguished **retry, re-drive, source replay, recompute, and correction**.
+- [ ] Durable failure envelopes hold raw payload/pointer, source ID, schema, error code, and provenance.
+- [ ] Valid retention and access controls cover sources, references, code/rule artifacts, and DLQs.
+- [ ] Checked for **silent wrong outputs** outside the DLQ.
+- [ ] Pinned immutable manifest: failure IDs/ranges, snapshot, expected counts, remediation digests.
+- [ ] Pinned schema decoders, business rules, configs, code artifacts, and reference snapshots/history.
+- [ ] Defined event-time, lateness, window state TTLs, and correction horizons.
+- [ ] For stateful operators, used checkpoints/version sequences preserving ordering.
+- [ ] For joins, verified reference CDC state is READY and temporal policies are clear.
+- [ ] Result keys include tenant namespaces and stable identities; retries never double-count.
+- [ ] When outputs were wrong, applied proper revisions/retractions/compensations/recomputes.
+- [ ] DLQ and source ACKs perform **durable handoffs**; checkpoints never skip unsafe records.
+- [ ] RESOLVED transitions only after sink commit/receipt or authorized disposition.
+- [ ] Handled unknown sink outcomes and crashes between sink and status commits.
+- [ ] Distributed runs enforce atomic claims/leases/fencing and per-key ordering.
+- [ ] Batch runs enforce chunk manifests, staging, and merging one logical committed attempt.
+- [ ] Streaming re-drives preserve event time, watermarks, and late-event policies.
+- [ ] External side effects (transfers, emails) never replay without explicit authorization.
+- [ ] Bounded in-flight items/bytes, retry backoff, sink throttling, and live-traffic priority enforced.
+- [ ] Dry-run/canary tested duplicate replays, crashes, invalid data, and backdated references.
+- [ ] Reconciled **selected failures = sum of non-overlapping terminal outcomes**.
+- [ ] Verified outputs per result key/group/window and against independent reference computations.
+- [ ] Monitored unresolved counts, oldest age, re-fails, conflicts, correction backlogs, and retention.
+- [ ] Published new results via result revisions/versioned snapshots keeping old lineage.
+- [ ] Refused `FULLY_RECONCILED` when unresolved items remain against strict completeness contracts.
 
-**Ghi nhớ:** Chạy lại dữ liệu lỗi sau khi sửa nguyên nhân là một **quy trình khôi phục có trạng thái và có thể kiểm chứng**, không phải nút “retry all”. Để đúng trong **DATA_PROCESSING**, cần bảo toàn **nguồn đầu vào và nguyên nhân lỗi**, chốt **phiên bản quy tắc/reference**, chọn **phạm vi replay đủ giữ invariant**, áp dụng **idempotent sink hoặc correction**, phối hợp **checkpoint/ACK**, rồi đối soát **từng logical event lẫn kết quả tổng hợp**. Dù triển khai bằng Java Collections, Stream API hay một engine batch/streaming phân tán, “job chạy xong” chỉ là bước kỹ thuật; **dữ liệu được khôi phục đúng, không làm sai kết quả đã có** mới là tiêu chí hoàn thành.
-
-
-
-
+**Key takeaway:** Re-driving failed data after fixing the root cause is a **stateful, verifiable recovery workflow**, not a "retry all" button. In **DATA_PROCESSING**, preserve **inputs and failure causes**, pin **rule/reference versions**, select **replay scopes preserving invariants**, enforce **idempotent sinks or corrections**, coordinate **checkpoints/ACKs**, and reconcile **both individual logical events and aggregated outputs**. Whether implemented with Java Collections, Stream API, or distributed batch/streaming engines, "the job finished" is only technical execution—**data accurately recovered without corrupting existing results** is true completion.

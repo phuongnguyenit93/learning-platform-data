@@ -1,54 +1,54 @@
-# Khôi phục dữ liệu gốc trước rồi tái tạo chỉ mục hoặc mô hình dẫn xuất
+# Restoring Origin Data First, Then Rebuilding Indexes or Derived Models
 
-## 1. Bài toán: hệ thống hoạt động trở lại nhưng dữ liệu phải đúng
+## 1. Problem: The System Is Back Up, Yet Data Must Be Accurate
 
-Trong một hệ thống Java truy cập nhiều mô hình NoSQL, dữ liệu nghiệp vụ thường được ghi ở một nơi và được biểu diễn thêm ở nhiều nơi khác để phục vụ truy vấn nhanh: collection MongoDB chứa đơn hàng, Redis giữ trạng thái đơn hàng mới nhất, Cassandra chứa timeline theo khách hàng, Neo4j lưu quan hệ giữa khách hàng với sản phẩm, còn chỉ mục tìm kiếm hỗ trợ lọc theo từ khóa. Những bản sao phục vụ đọc này có thể được cập nhật bằng sự kiện, Change Data Capture (CDC), transactional outbox hoặc một tác vụ định kỳ.
+In a Java system accessing multiple NoSQL models, business data is often written in one place and represented across several others for fast queries: a MongoDB collection holds orders, Redis keeps latest order status, Cassandra stores per-customer timelines, Neo4j models customer–product relationships, and a search index supports keyword filtering. These read copies may be updated via events, Change Data Capture (CDC), a transactional outbox, or periodic jobs.
 
-Khi sự cố xảy ra, **không thể chỉ khởi động lại mọi kho cùng lúc và coi như đã phục hồi**. Nếu kho nguồn được đưa về trạng thái lúc 10:00 nhưng Redis hay search index còn chứa cập nhật lúc 10:30, người dùng có thể nhìn thấy dữ liệu chưa tồn tại ở nguồn mới phục hồi. Nếu phục hồi cache cũ sau khi đã phát lại sự kiện mới, cache có thể ghi đè dữ liệu đúng. Nếu xóa khỏi nguồn một dữ liệu theo yêu cầu riêng tư nhưng dựng lại chỉ mục từ snapshot quá cũ, dữ liệu đã xóa có nguy cơ xuất hiện trở lại.
+When an incident occurs, **you cannot simply restart every store at once and consider recovery done**. If the origin store is restored to 10:00 while Redis or a search index still holds 10:30 updates, users can observe records that do not exist in the restored source. If an old cache is restored after replaying newer events, the cache can overwrite valid data. If data was deleted from the origin for privacy compliance yet an index is rebuilt from an overly old snapshot, deleted records risk reappearing.
 
-Nguyên tắc xuyên suốt bài học là **xác định và khôi phục nguồn có thẩm quyền trước, sau đó mới xây dựng và công bố các bản dẫn xuất từ một trạng thái nguồn đã được kiểm chứng**. Thứ tự này là một quan hệ phụ thuộc về mặt dữ liệu, không nhất thiết là mệnh lệnh khởi động từng tiến trình theo hàng dọc: có thể chuẩn bị hạ tầng hoặc rebuild độc lập song song, nhưng không cho hệ thống đọc phục vụ người dùng từ bản dẫn xuất trước khi nó khớp với trạng thái nguồn được chấp nhận.
+The overarching principle of this lesson is to **identify and restore the authoritative source first, then build and publish derived copies from a verified source state**. This ordering is a data dependency relationship, not necessarily a sequential process-startup command: infrastructure or isolated rebuilds may be prepared in parallel, but never serve user reads from a derived copy before it matches the accepted source state.
 
-Bài học thuộc chương **Sao lưu và khôi phục** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trọng tâm là cách ứng dụng Java dùng MongoDB, Redis, Cassandra, Neo4j thực hiện khôi phục có thể kiểm chứng, bao gồm snapshot, backup, nhất quán, giao dịch, chỉ mục, mở rộng và xử lý lỗi.
+This lesson belongs to the **Backup and Recovery** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. It focuses on how Java applications using MongoDB, Redis, Cassandra, and Neo4j perform verifiable recovery, covering snapshots, backups, consistency, transactions, indexes, scaling, and error handling.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện **source of truth**, bản sao phục vụ đọc, cache, chỉ mục, event log và những nguồn có thẩm quyền khác nhau theo từng miền dữ liệu.
-2. Lập sơ đồ phụ thuộc khôi phục và chọn đúng điểm phục hồi dựa trên RPO, RTO, phiên bản schema, thời điểm commit và yêu cầu giữ/xóa dữ liệu.
-3. Phục hồi dữ liệu gốc, xác thực tính toàn vẹn, rồi tái tạo MongoDB index, Redis cache, Cassandra query table, Neo4j graph projection hoặc search index theo đúng phụ thuộc.
-4. Kết hợp snapshot/backfill với CDC hoặc outbox để không bỏ sót thay đổi trong thời gian rebuild.
-5. Thiết kế checkpoint, version guard, tombstone, idempotency, kiểm tra đối soát và cutover/rollback cho Java service.
-6. Viết runbook, bài kiểm thử khôi phục và tiêu chí nghiệm thu định lượng, tránh kết luận thành công chỉ dựa vào việc container chạy lại.
+1. Identify the **source of truth**, read replicas, caches, indexes, event logs, and distinct authoritative sources per data domain.
+2. Build a recovery dependency graph and choose the right recovery point based on RPO, RTO, schema versions, commit times, and retention/deletion rules.
+3. Restore origin data, validate integrity, and then rebuild MongoDB indexes, Redis caches, Cassandra query tables, Neo4j graph projections, or search indexes in dependency order.
+4. Combine snapshots/backfills with CDC or outbox replay so no changes are missed during rebuilds.
+5. Design checkpoints, version guards, tombstones, idempotency, reconciliation checks, and cutover/rollback for Java services.
+6. Author runbooks, recovery tests, and quantitative acceptance criteria without declaring success solely because containers restarted.
 
-## 2. Phân loại nguồn và dữ liệu dẫn xuất
+## 2. Classifying Source vs. Derived Data
 
-Một record có mặt trong nhiều database không đồng nghĩa tất cả các bản sao đều là nguồn chuẩn. Cần xác định **ai có quyền quyết định giá trị cuối cùng**, **ai có quyền tạo/xóa bản ghi**, và **có thể dựng lại bản sao đó chỉ bằng nguồn đã được giữ hay không**.
+A record existing in multiple databases does not make every copy canonical. Determine **who decides the final value**, **who can create/delete records**, and **whether that copy can be reconstructed solely from retained sources**.
 
-| Thành phần | Vai trò có thể có | Nguồn phục hồi đáng tin cậy | Khi nào cần phục hồi trước |
+| Component | Possible Role | Reliable Recovery Source | When Must It Be Restored First? |
 |---|---|---|---|
-| MongoDB collection đơn hàng | Nguồn giao dịch nghiệp vụ | Snapshot/backup hợp lệ, oplog/PITR nếu có, event bù được xác minh | Khi đơn hàng là record có thẩm quyền |
-| MongoDB secondary index | Cấu trúc phục vụ truy vấn trên collection | Bản ghi nguồn và đặc tả index: fields, uniqueness, collation, partial filter, TTL | Sau khi dữ liệu gốc và schema đã đúng; riêng unique constraint có thể cần bảo vệ từ lúc import |
-| Redis cache trạng thái | Bản dẫn xuất có TTL | Đọc trạng thái hiện tại ở nguồn, hoặc snapshot cộng sự kiện | Sau khi biết nguồn và quy tắc TTL |
-| Redis Streams | Có thể là hàng đợi hoặc event log đáng tin cậy | Backup Redis, chính sách retention, đối chiếu producer/consumer checkpoint | **Trước** projection nếu Stream là nguồn sự kiện duy nhất còn lại |
-| Cassandra bảng theo truy vấn | Có thể là read model | Nguồn nghiệp vụ cùng key thiết kế, phép biến đổi và sự kiện | Sau nguồn; nếu Cassandra là nguồn ghi chính thì phải phục hồi Cassandra trước |
-| Neo4j node/relationship | Có thể là graph gốc hoặc graph projection | Backup graph gốc, hoặc dữ liệu nghiệp vụ và phép tạo graph | Theo vai trò thực tế; không mặc định Neo4j là bản dẫn xuất |
-| Search index, vector index | Bản dẫn xuất phục vụ tìm kiếm | Record nguồn, mapping/analyzer, phiên bản embedding model, quyền truy cập | Sau nguồn và định nghĩa chỉ mục |
-| Transactional outbox / CDC log | Nhật ký thay đổi, có thể bắt buộc để catch-up | Log giữ được đầy đủ từ watermark đã chốt | Phải có sẵn trước khi bắt đầu replay; không được xóa sớm |
-| Audit, payment confirmation | Bằng chứng hoặc hệ thống có thẩm quyền khác | Hệ thống ghi nhận gốc, nhật ký bất biến, chứng từ bên ngoài | Cần đối soát riêng; không được xem là cache có thể dựng lại |
+| MongoDB orders collection | Business transaction source | Valid snapshot/backup, oplog/PITR if available, verified compensating events | Whenever orders are authoritative records |
+| MongoDB secondary index | Query structure over the collection | Source records and index specs: fields, uniqueness, collation, partial filter, TTL | After origin data and schema are accurate; unique constraints may need protection during import |
+| Redis status cache | Derived copy with TTL | Reading current state from source, or snapshot plus events | After confirming source and TTL rules |
+| Redis Streams | Can act as a queue or authoritative event log | Redis backups, retention policies, producer/consumer checkpoint reconciliation | **Before** projections if Streams is the sole remaining event source |
+| Cassandra query table | Can act as a read model | Business source plus key design, transformations, and events | After source; if Cassandra is the primary write store, restore Cassandra first |
+| Neo4j nodes/relationships | Can be an origin graph or a graph projection | Origin graph backup, or business data and graph-building logic | Depends on actual role; never assume Neo4j is derived by default |
+| Search index, vector index | Derived copy for search | Source records, mappings/analyzers, embedding model version, access permissions | After source and index definitions |
+| Transactional outbox / CDC log | Change log, potentially mandatory for catch-up | Complete retained log starting from finalized watermark | Must be available before replay begins; never purge early |
+| Audit, payment confirmation | Evidence or another authoritative system | Origin recording system, immutable logs, external receipts | Requires separate reconciliation; never treat as rebuildable cache |
 
-**Quy tắc nhận diện:** nếu xóa toàn bộ một kho và có thể tái tạo đúng mọi bản ghi, quyền truy cập, xóa dữ liệu và thứ tự phiên bản từ các nguồn khác đã giữ, kho đó là **dẫn xuất** đối với phạm vi đang xét. Nếu không thể tái tạo, nó chứa thông tin có thẩm quyền cần backup/khôi phục độc lập.
+**Identification rule:** if wiping an entire store still lets you reconstruct every record, access control, deletion, and version order accurately from other retained sources, that store is **derived** within the scope considered. If not reconstructible, it holds authoritative state requiring independent backup and recovery.
 
-Ví dụ, nếu hệ thống cho phép nhân viên sửa quan hệ ở Neo4j nhưng sự sửa đổi này không bao giờ được ghi về MongoDB hoặc event log, graph không còn là bản dẫn xuất thuần túy. Khôi phục graph bằng cách dựng lại từ MongoDB sẽ **làm mất** các sửa đổi hợp lệ đó. Phải sửa kiến trúc nguồn hoặc coi Neo4j là một nguồn có thẩm quyền riêng khi lập kế hoạch.
+For example, if staff can edit relationships directly in Neo4j and those edits are never written back to MongoDB or an event log, the graph is no longer purely derived. Rebuilding the graph from MongoDB would **lose** those valid edits. Fix the source architecture or treat Neo4j as a separate authoritative source during planning.
 
-### 2.1. Sơ đồ phụ thuộc của một hệ thống Java
+### 2.1. Dependency Graph of a Java System
 
 ~~~mermaid
 flowchart TD
-    B[Backup/PITR của nguồn nghiệp vụ] --> S[Khôi phục và kiểm chứng nguồn]
-    L[Outbox / event log còn giữ từ watermark] --> C[Phát lại và bắt kịp thay đổi]
-    S --> X[Snapshot / backfill tại trạng thái đã chốt]
-    X --> RM[Redis cache và materialized view]
+    B[Backup/PITR of business source] --> S[Restore and verify source]
+    L[Outbox / event log retained from watermark] --> C[Replay and catch up changes]
+    S --> X[Snapshot / backfill at finalized state]
+    X --> RM[Redis cache and materialized view]
     X --> CA[Cassandra read model]
     X --> GR[Neo4j graph projection]
     X --> SI[Search / vector index]
@@ -56,42 +56,42 @@ flowchart TD
     C --> CA
     C --> GR
     C --> SI
-    RM --> V[Đối soát và xác nhận thế hệ mới]
+    RM --> V[Reconcile and verify new generation]
     CA --> V
     GR --> V
     SI --> V
-    V --> P[Chuyển tuyến đọc / công bố phục hồi]
+    V --> P[Switch read routing / publish recovery]
 ~~~
 
-Hình trên dùng MongoDB đơn hàng làm ví dụ nguồn; với hệ thống khác, đổi node **S** thành Cassandra, Neo4j, Redis hay một dịch vụ khác nếu đó là nơi giữ dữ liệu có thẩm quyền. Nếu có nhiều nguồn gốc, hãy vẽ một đồ thị phụ thuộc theo từng aggregate hoặc miền, xác định điểm khôi phục tương ứng và những ràng buộc liên miền cần đối soát.
+This diagram uses MongoDB orders as the example source; in other systems, swap node **S** to Cassandra, Neo4j, Redis, or another service if that holds authoritative data. With multiple origin sources, draw one dependency graph per aggregate or domain, specifying recovery points and cross-domain constraints to reconcile.
 
-### 2.2. Phân biệt bốn loại nhất quán khi phục hồi
+### 2.2. Distinguishing Four Consistency Levels During Recovery
 
-| Mức cần bảo đảm | Câu hỏi kiểm chứng | Ví dụ |
+| Guarantee Needed | Verification Question | Example |
 |---|---|---|
-| **Nguyên vẹn nguồn** | Giao dịch đã commit trước recovery point có được giữ đúng không? | Một đơn hàng và sự kiện outbox cùng tồn tại, không còn bản ghi nửa chừng |
-| **Nhất quán phép biến đổi** | Projection có dùng đúng schema và logic mapping không? | Trạng thái PAID ở MongoDB được biểu diễn PAID ở Redis, không phải CREATED |
-| **Nhất quán phiên bản/thứ tự** | Sự kiện cũ có thể ghi đè dữ liệu mới không? | Version 41 không bị event version 40 thay thế |
-| **Nhất quán khi công bố** | Client có nhìn thấy phối hợp các projection của các thời điểm lệch nhau không? | API tổng hợp không trả search result mới nhưng detail cũ |
+| **Source integrity** | Were transactions committed before the recovery point preserved intact? | An order and its outbox event coexist, with zero half-written records |
+| **Transformation consistency** | Do projections apply the right schema and mapping logic? | `PAID` status in MongoDB appears as `PAID` in Redis, not `CREATED` |
+| **Version/order consistency** | Can old events overwrite newer state? | Version 41 is not replaced by event version 40 |
+| **Publication consistency** | Do clients see projections from misaligned timestamps? | Composite APIs do not return new search results alongside stale detail views |
 
-Không một thao tác khôi phục single database nào tự động bảo đảm cả bốn mức trên một kiến trúc nhiều kho. Phải thiết kế ranh giới đồng bộ hoặc chấp nhận mức nhất quán cuối cùng có giới hạn và đo được.
+No single-database restore automatically ensures all four levels across a multi-store architecture. Design synchronization boundaries or accept bounded, measurable eventual consistency.
 
-## 3. Chọn Recovery Point và tiêu chí RPO/RTO
+## 3. Selecting the Recovery Point and RPO/RTO Criteria
 
-**RPO (Recovery Point Objective)** là lượng dữ liệu có thể mất tính theo thời gian hoặc số sự kiện tối đa được chấp nhận. **RTO (Recovery Time Objective)** là thời hạn để dịch vụ trở lại mức hoạt động đã cam kết. Hai chỉ tiêu khác nhau: khôi phục nhanh từ backup rất cũ có thể đạt RTO nhưng vi phạm RPO; khôi phục dữ liệu mới nhất quá chậm có thể đạt RPO nhưng vi phạm RTO.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss measured in time or event count. **RTO (Recovery Time Objective)** is the deadline for the service to resume at its committed operational level. The two differ: restoring rapidly from a very old backup may meet RTO while breaching RPO; restoring the newest data too slowly may meet RPO while breaching RTO.
 
-Ví dụ một hệ thống đặt hàng quy định:
+Example ordering system specification:
 
-- RPO dữ liệu nguồn không quá **5 phút** đối với sự cố được phân loại.
-- API chi tiết đơn hàng phải sẵn sàng trước **30 phút**; search và thống kê được phép phục hồi sau, trong **90 phút**, nếu giao diện công bố sự hạn chế rõ ràng.
-- Dữ liệu thanh toán phải được đối soát với payment provider vì xác nhận thanh toán ngoài hệ thống không tự đảo ngược khi restore database.
-- Xóa dữ liệu theo yêu cầu pháp lý không được tái xuất hiện chỉ vì snapshot cũ còn chứa bản ghi.
+- Origin data RPO ≤ **5 minutes** for classified failures.
+- Order details API ready within **30 minutes**; search and analytics allowed to recover later, within **90 minutes**, provided the UI clearly discloses degraded limitations.
+- Payment records reconciled against the payment provider because external confirmations do not automatically roll back upon database restore.
+- Legally mandated data deletions must not reappear simply because an old snapshot still held those records.
 
-Các số ở đây **chỉ là ví dụ về SLO**, cần thay bằng mục tiêu của sản phẩm.
+Numbers here are **purely SLO examples**; substitute your product's objectives.
 
-### 3.1. Định nghĩa một mốc khôi phục rõ ràng
+### 3.1. Defining a Clear Recovery Milestone
 
-Không chỉ ghi "khôi phục từ bản sao lưu tối qua". Hãy ghi một **recovery manifest** có các thông tin:
+Do not just log "restored from last night's backup." Record a **recovery manifest** containing:
 
 ~~~yaml
 recovery_id: order-recovery-2026-example
@@ -116,103 +116,103 @@ acceptance:
   projection_lag_seconds_max: 30
 ~~~
 
-Manifest minh họa, không phải định dạng do MongoDB hoặc Kafka bắt buộc. **Watermark phải là vị trí có nghĩa trong nguồn sự kiện**: log sequence number, outbox sequence theo đúng phạm vi bảo đảm thứ tự, CDC resume token hợp lệ hoặc offset trên từng partition. Timestamp UTC chỉ là thông tin đối chiếu; hai nguồn ghi song song có thể có clock skew hoặc transaction commit theo thứ tự khác với đồng hồ.
+This manifest is illustrative, not a format mandated by MongoDB or Kafka. **Watermarks must denote meaningful positions in the event source**: log sequence numbers, outbox sequences within guaranteed ordering scope, valid CDC resume tokens, or per-partition offsets. UTC timestamps are strictly reference info; concurrent writers can exhibit clock skew or commit out of wall-clock order.
 
-Một topic phân vùng **không có một offset toàn cục**. Nếu các sự kiện được chia cho bốn partition thì checkpoint của lần phục hồi là một **vector gồm bốn offset**, và phải thỏa điều kiện hoàn thành cho từng partition. Nếu phụ thuộc giữa các aggregate trên nhiều partition, cần cơ chế barrier, version nghiệp vụ hoặc đối soát phụ thuộc thay vì suy ra total order từ offset.
+A partitioned topic **lacks a single global offset**. If events spread across four partitions, the recovery checkpoint is a **vector of four offsets**, and completion criteria must hold for every partition. For dependencies across aggregates in multiple partitions, use barriers, business versions, or dependency reconciliation rather than inferring total order from offsets.
 
-### 3.2. Khôi phục nhiều nguồn khác nhau
+### 3.2. Restoring Multiple Independent Sources
 
-Một hệ thống có MongoDB đơn hàng, Cassandra ledger và Neo4j quyền truy cập đều là nguồn gốc thì phục hồi từng database về cùng timestamp **chưa chắc** tạo ra một transaction snapshot nhất quán xuyên các hệ. Không có cơ chế transaction liên kho chung, thời điểm quan sát và commit có thể khác nhau.
+If a system keeps MongoDB orders, a Cassandra ledger, and Neo4j permissions as separate origin stores, restoring each database to the same wall-clock timestamp **does not guarantee** a cross-system transactionally consistent snapshot. Without a shared cross-store transaction protocol, observation and commit times can diverge.
 
-Các bước hợp lý là:
+Reasonable steps:
 
-1. Xác định **nguồn có thẩm quyền theo miền** và các giao dịch bên ngoài (thanh toán, gửi hàng, email) không thể đảo ngược.
-2. Chọn điểm khôi phục **có thể chứng minh** cho từng miền, ghi nhận sai lệch và quan hệ phụ thuộc.
-3. Nếu một transaction đã thành công ở hệ A nhưng sự kiện sang hệ B bị mất, dùng outbox/audit hoặc reconciliation để bổ sung theo quy tắc nghiệp vụ.
-4. Nếu không đủ bằng chứng, đặt giao dịch vào trạng thái cần kiểm tra thủ công thay vì tự suy ra "đã thất bại" rồi tái thực hiện.
+1. Identify **per-domain authoritative sources** and irreversible external transactions (payments, shipping, emails).
+2. Choose a **provable** recovery point per domain, documenting skew and dependencies.
+3. If a transaction succeeded in system A while its event to system B was lost, use outbox/audit logs or reconciliation to backfill per business rules.
+4. Where evidence is insufficient, flag the transaction for manual review rather than assuming "failed" and re-executing blindly.
 
-## 4. Trước khi restore: đóng băng đường ghi và giữ bằng chứng
+## 4. Before Restoring: Freeze Write Paths and Preserve Evidence
 
-Trình tự trước khi sửa dữ liệu có ý nghĩa quyết định đến khả năng phục hồi và khả năng điều tra.
+Sequencing prior to modifying data determines recoverability and forensic clarity.
 
-### 4.1. Tránh lan truyền lỗi qua projection
+### 4.1. Preventing Error Propagation Through Projections
 
-Khi nghi dữ liệu nguồn bị hỏng hoặc cần phục hồi tới một mốc cũ:
+When origin corruption is suspected or rolling back to an earlier point:
 
-- Ngăn hoặc đặt hàng đợi **đường ghi nghiệp vụ** phù hợp với quyết định vận hành; xác định rõ hành vi với request đang xử lý và event đang bay.
-- Tạm ngừng **consumer CDC/outbox và job backfill** có thể đẩy dữ liệu mới hoặc dữ liệu sai vào kho đang dùng; giữ lại vị trí checkpoint và khoảng log cần phát lại.
-- Giữ nguyên **backup, log thay đổi, transaction evidence, audit và manifest** dùng cho đối chiếu. Không rút ngắn retention theo thói quen dọn dẹp ngay sau khi restore.
-- Công bố trạng thái read-only, degraded hoặc unavailable cho các API phụ thuộc, tránh trả 200 OK với dữ liệu chưa được kiểm chứng.
-- Tách tài khoản và môi trường phục hồi khỏi sản xuất nếu cần diễn tập hoặc kiểm tra snapshot, hạn chế khả năng một lệnh nguy hiểm tác động tới kho đang phục vụ người dùng.
+- Block or queue **business write paths** per operational decision; clarify handling for in-flight requests and events.
+- Pause **CDC/outbox consumers and backfill jobs** that might push new or corrupt mutations into live targets; preserve checkpoints and replayable log ranges.
+- Retain **backups, change logs, transaction evidence, audits, and manifests** used for reconciliation. Never shorten retention out of habit right after restoring.
+- Expose read-only, degraded, or unavailable states for dependent APIs instead of returning 200 OK with unverified data.
+- Separate recovery accounts and environments from production when running drills or inspecting snapshots to avoid dangerous commands hitting live stores.
 
-Với hệ thống đa tenant, hãy xác định xem lỗi chỉ thuộc một tenant, một partition hay toàn bộ cụm. Phục hồi một tenant từ bản snapshot cũ đòi hỏi đối soát cập nhật và xóa xảy ra sau mốc đó; không được overwrite các tenant khác chỉ vì dùng chung cơ sở dữ liệu.
+In multi-tenant systems, determine whether the fault affects one tenant, one partition, or the entire cluster. Restoring one tenant from an older snapshot requires reconciling updates and deletes after that point; never overwrite unrelated tenants simply because they share a database.
 
-### 4.2. Đánh giá backup thực sự dùng được
+### 4.2. Assessing Whether a Backup Is Truly Usable
 
-Kiểm tra không chỉ sự tồn tại của file mà còn khả năng sử dụng:
+Check usability beyond mere file existence:
 
-| Kiểm tra | Bằng chứng yêu cầu |
+| Check | Required Evidence |
 |---|---|
-| Backup đầy đủ | Snapshot, incremental, WAL/oplog/commitlog cần thiết còn đủ từ điểm chọn |
-| Tính nhất quán | Backup application-consistent hoặc cơ chế phục hồi được hỗ trợ; transaction boundary rõ |
-| Toàn vẹn dữ liệu | Checksum, danh sách object, số lượng, kiểm tra thử restore gần đây |
-| Phiên bản | Định dạng backup tương thích phiên bản engine, extension, driver, schema/migration |
-| Quyền và bí mật | Khóa giải mã KMS, chứng thư TLS, credential, policy, IAM/ACL và quyền restore |
-| Địa chỉ và topology | Replica/cluster/shard mapping, tên node, DC, RF, replication và dung lượng |
-| Xóa dữ liệu | Tombstone, yêu cầu erasure, danh sách suppression có nguồn đáng tin cậy |
-| CDC/catch-up | Log còn giữ từ trước snapshot watermark và không có khoảng trống chưa giải thích |
+| Backup completeness | Required snapshots, incrementals, WAL/oplog/commitlogs present from the chosen point |
+| Consistency | Application-consistent backup or supported recovery mechanism; clear transaction boundaries |
+| Data integrity | Checksums, object manifests, counts, recent test-restore passes |
+| Compatibility | Backup format compatible with engine, extensions, drivers, schemas/migrations |
+| Permissions and secrets | KMS decryption keys, TLS certs, credentials, policies, IAM/ACLs, restore rights |
+| Addressing and topology | Replica/cluster/shard mappings, node names, DCs, RF, replication, and capacity |
+| Deletions | Tombstones, erasure requests, suppression lists from trusted sources |
+| CDC/catch-up | Logs retained from at or before the snapshot watermark with zero unexplained gaps |
 
-**Backup có checksum đúng vẫn có thể sai về nghiệp vụ**: một snapshot có thể được tạo sau khi một bug xóa nhầm dữ liệu; một full backup có thể thiếu log cần cho PITR. Bước chọn điểm phục hồi phải dựa vào bằng chứng ứng dụng chứ không chỉ vào tình trạng file.
+**A backup with valid checksums can still be wrong for business recovery**: a snapshot may have been captured after a bug accidentally deleted data; a full backup may lack logs needed for PITR. Selecting the recovery point must rely on application evidence, not file health alone.
 
-## 5. Kế hoạch theo giai đoạn với cổng nghiệm thu
+## 5. Phased Plan with Acceptance Gates
 
-| Giai đoạn | Mục đích | Điều kiện được sang bước tiếp theo |
+| Phase | Purpose | Gate to Advance |
 |---|---|---|
-| 0. Điều tra và cô lập | Chặn ghi sai, giữ bản sao và log | Phạm vi sự cố, nguồn, RPO/RTO và recovery manifest đã chốt |
-| 1. Khôi phục nguồn | Restore vào môi trường cô lập/green; áp dụng PITR và schema thích hợp | Nguồn vượt qua kiểm tra toàn vẹn dữ liệu, quan hệ, ràng buộc nghiệp vụ |
-| 2. Đặt lại nền cho projection | Tạo generation mới, cấu hình mapping, index, constraints | Target mới sẵn sàng nhận backfill, chưa công bố cho production read |
-| 3. Backfill và CDC catch-up | Dựng dẫn xuất từ nguồn, xử lý thay đổi sau snapshot | Không có gap, checkpoint được xác nhận, độ trễ trong ngưỡng |
-| 4. Đối soát | So sánh nguồn với projection, kiểm tra lỗi/xóa/ACL | Ngưỡng lệch và kiểm thử canary đạt theo từng use case |
-| 5. Cutover | Chuyển dần tuyến đọc, mở ghi có kiểm soát | API, dữ liệu và monitor đạt tiêu chí; có quyết định rollback |
-| 6. Quan sát và kết thúc | Theo dõi stale/duplicate/lag, chốt chứng cứ và hậu kiểm | SLO ổn định; log, checkpoint, phiên bản được lưu theo retention |
+| 0. Investigate & isolate | Block corrupt writes, preserve copies and logs | Incident scope, sources, RPO/RTO, and recovery manifest finalized |
+| 1. Restore source | Restore into isolated/green env; apply PITR and matching schema | Source passes data integrity, relationship, and business constraint checks |
+| 2. Prepare projection baseline | Create new generation, configure mappings, indexes, constraints | New target ready for backfill, unpublished to production reads |
+| 3. Backfill & CDC catch-up | Build derived copy from source, apply post-snapshot mutations | Zero gaps, checkpoints confirmed, lag within threshold |
+| 4. Reconcile | Compare source vs. projections, verify deletes/ACLs/errors | Skew bounds and canary tests pass per use case |
+| 5. Cutover | Shift read paths incrementally, open controlled writes | APIs, data, and monitors meet criteria; rollback decision ready |
+| 6. Observe & close | Watch for stale/duplicate/lag issues, archive evidence, postmortem | SLOs stable; logs, checkpoints, and versions retained per policy |
 
-Khuyến nghị dùng **blue/green** hoặc **generation-based rebuild** cho bản dẫn xuất: xây dựng thế hệ mới cạnh thế hệ đang phục vụ, xác nhận rồi chuyển pointer/alias. Cách này tránh giai đoạn mà người dùng truy vấn một index mới chỉ chứa 30% dữ liệu. Nếu bộ nhớ/dung lượng không cho phép chạy hai bản, cần cơ chế khóa đọc hoặc chế độ degraded rõ ràng.
+Use **blue/green** or **generation-based rebuilds** for derived copies: construct the new generation alongside the serving one, verify it, then flip pointers/aliases. This avoids periods where users query a half-built index containing 30% of records. If memory/storage prevents running two generations, enforce read locks or explicit degraded mode.
 
-### 5.1. Phân biệt hai chiến lược trong thời gian rebuild
+### 5.1. Distinguishing Two Strategies During Rebuilds
 
-**Chiến lược A — Dừng ghi tạm thời:** sau khi phục hồi nguồn, chặn đường ghi nghiệp vụ và giữ trạng thái ổn định đến lúc backfill/validation/cutover. Dễ chứng minh tính nhất quán hơn, nhưng RTO và thời gian tạm ngừng ghi có thể lớn.
+**Strategy A — Temporary write freeze:** after restoring the source, block business writes and keep state steady throughout backfill/validation/cutover. Easier to prove consistency, at the cost of longer RTO and write downtime.
 
-**Chiến lược B — Nguồn tiếp tục nhận ghi:** giữ log thay đổi bền vững **từ trước mốc snapshot**, backfill lên generation mới rồi replay/catch-up tới watermark đã chốt. Cần giải quyết concurrency giữa backfill và CDC, xóa dữ liệu, version guard và thứ tự per-key. Chiến lược B mở rộng tốt hơn nhưng có nhiều tiền điều kiện; nếu log bị cắt mất đoạn cần thiết, phải resnapshot hoặc dùng biện pháp đối soát khác có thể chứng minh không mất cập nhật.
+**Strategy B — Source continues accepting writes:** retain durable change logs **starting before the snapshot watermark**, backfill onto the new generation, then replay/catch up to a finalized watermark. Requires handling concurrency between backfill and CDC, deletions, version guards, and per-key ordering. Strategy B scales better yet demands stricter preconditions; if needed logs truncate, you must resnapshot or apply provable reconciliation proving zero missed updates.
 
-## 6. Khôi phục nguồn gốc: dữ liệu trước, tính năng truy vấn sau
+## 6. Restoring Origin Data: Data First, Query Features Second
 
-### 6.1. Thứ tự logic không đồng nhất với thứ tự thao tác vật lý
+### 6.1. Logical Order Differs from Physical Operation Order
 
-Nguyên tắc "nguồn trước, chỉ mục sau" là **thứ tự phụ thuộc tính đúng đắn**. Nhiều công cụ backup engine khôi phục luôn data pages, secondary indexes hoặc metadata như một phần của một backup vật lý; không có yêu cầu chung bắt buộc bỏ index có sẵn rồi xây lại. Với logical restore, có thể cần tạo collection, schema hoặc unique constraint **trước hoặc trong quá trình import** để duy trì ràng buộc dữ liệu.
+"Source first, indexes second" is a **correctness dependency order**. Many physical database backup tools restore data pages, secondary indexes, and metadata together as part of one physical restore; there is no universal rule forcing you to drop existing indexes and rebuild them. In logical restores, collections, schemas, or unique constraints may need creation **before or during import** to uphold data constraints.
 
-Điều bắt buộc là **không công bố một chỉ mục hoặc bản dẫn xuất dựa trên nguồn chưa phục hồi/kiểm chứng**, và không dùng kết quả index để "chứng minh" nguồn đã đúng.
+What is mandatory is **never publishing an index or derived copy built from an unverified/unrestored source**, and never using index outputs to "prove" source validity.
 
-### 6.2. Nguồn là MongoDB
+### 6.2. When Origin Is MongoDB
 
-Nếu MongoDB là nơi ghi đơn hàng chính:
+If MongoDB holds primary order writes:
 
-1. Dựa vào công cụ backup/PITR **phù hợp với kiểu triển khai** (replica set, sharded cluster hoặc dịch vụ quản lý). Không tự ghép file dump từ các shard ở các thời điểm khác nhau rồi xem đó là snapshot xuyên cụm.
-2. Kiểm tra trạng thái source collection, document count, unique business key, quyền truy cập, schema validation, transaction invariant và các collection liên quan như outbox.
-3. Kiểm tra khả năng khôi phục **đã commit** theo write concern và chính sách journaling/backup đã chọn; transaction không rõ kết quả phải đối soát theo business key.
-4. Xác nhận replica set/election, replication lag và read preference nếu hệ thống đọc qua secondary. Đừng coi một secondary chưa bắt kịp là bằng chứng dữ liệu bị mất.
-5. Chỉ sau khi nguồn đúng, tái tạo các index bị thiếu/sai bằng manifest versioned hoặc migration đã kiểm duyệt; xác nhận unique, partial filter, collation, TTL, sparse, text/wildcard và các query plan quan trọng tùy ứng dụng.
+1. Rely on backup/PITR tooling **matched to your deployment model** (replica set, sharded cluster, or managed service). Never combine dumps from different shards at different times and treat them as a cross-cluster snapshot.
+2. Verify source collection states, document counts, unique business keys, permissions, schema validation, transaction invariants, and related collections like outbox.
+3. Verify recoverability of **committed** writes per chosen write concern and journaling/backup policies; reconcile ambiguous transaction outcomes by business key.
+4. Confirm replica set elections, replication lag, and read preferences if reading from secondaries. Do not mistake a lagging secondary for lost data.
+5. Only after the source is verified, recreate missing/broken indexes from versioned manifests or reviewed migrations; verify unique, partial filter, collation, TTL, sparse, text/wildcard indexes, and critical query plans.
 
-Ví dụ tạo lại các index phục vụ tìm đơn hàng (MongoDB Sync Driver):
+Example recreating order-lookup indexes (MongoDB Sync Driver):
 
 ~~~java
 MongoCollection<Document> orders = database.getCollection("orders");
 
-// Khóa nghiệp vụ phải thực sự duy nhất trong phạm vi tenant.
+// Business key must be truly unique within tenant scope.
 orders.createIndex(
     Indexes.ascending("tenantId", "orderId"),
     new IndexOptions().unique(true).name("ux_tenant_order"));
 
-// Đường truy vấn xem lịch sử của một khách hàng.
+// Query path for viewing a customer's history.
 orders.createIndex(
     Indexes.compoundIndex(
         Indexes.ascending("tenantId", "customerId"),
@@ -220,69 +220,69 @@ orders.createIndex(
     new IndexOptions().name("ix_customer_history"));
 ~~~
 
-Ví dụ giả định đã import các lớp **Document**, **MongoCollection**, **Indexes**, **IndexOptions**, và biến **database** là một MongoDatabase đã kết nối. Đây là mã dựng **secondary index từ dữ liệu đang có**, không phải mã restore backup. Trước khi tạo unique index, hãy kiểm tra và xử lý dữ liệu trùng lặp theo quyết định nghiệp vụ; nếu tồn tại duplicate, MongoDB có thể từ chối index build. Index lớn có thể làm tăng CPU, I/O và dung lượng tạm; cấu hình thời gian build/traffic theo RTO.
+This assumes imports for `Document`, `MongoCollection`, `Indexes`, and `IndexOptions`, with `database` connected to `MongoDatabase`. This builds **secondary indexes on existing data**, not backup restoration. Before building unique indexes, check for and resolve duplicate records per business policy; duplicates cause MongoDB to reject index builds. Large indexes consume CPU, I/O, and temp space; schedule build timing/traffic around RTO.
 
-**TTL cần thận trọng:** khi index TTL được khôi phục, dữ liệu có timestamp quá hạn có thể tiếp tục bị xóa bởi cơ chế TTL bất đồng bộ. Nếu đang điều tra hoặc cần giữ dữ liệu để đối soát, phải hiểu tác động của chính sách TTL trước khi bật lại; không coi "chưa biến mất ngay" là dữ liệu vẫn còn hợp lệ.
+**Caution with TTLs:** once a TTL index is restored, records with expired timestamps can continue being deleted asynchronously by the TTL monitor. During investigations or reconciliation, understand TTL impact before re-enabling; never assume "not gone yet" means still valid.
 
-### 6.3. Nguồn là Cassandra
+### 6.3. When Origin Is Cassandra
 
-Nếu Cassandra là nguồn có thẩm quyền, không xóa keyspace rồi nạp đơn giản như một bản projection. Phục hồi cần tuân theo quy trình snapshot/SSTable/commitlog/PITR **được hỗ trợ** ở đúng phiên bản và topology, đồng thời chú ý:
+If Cassandra is authoritative, do not wipe the keyspace and reload it like a projection. Follow **version- and topology-supported** snapshot/SSTable/commitlog/PITR procedures, paying attention to:
 
-- **Schema trước hoặc phù hợp với data restore:** partition/clustering key, UDT, table options, compaction, TTL, replication strategy và DC phải tương thích.
-- **Replication và repair:** xác nhận RF, token ownership, node state, schema agreement và quy trình phục hồi replica. Một node lên trạng thái UN chưa có nghĩa mọi partition đều có đủ replica nhất quán.
-- **Tombstone và GC:** nếu resurrect dữ liệu từ snapshot cũ khi delete/tombstone ở replica khác đã được compact hoặc vượt giới hạn bảo đảm, có nguy cơ **zombie data**. Không trộn các snapshot/replica lệch thời điểm tùy tiện; tuân thủ quy trình restore/repair của Cassandra.
-- **Timestamp ghi và TTL:** Cassandra dùng cơ chế last-write-wins dựa trên timestamp ghi cho nhiều mutation. Việc backfill với timestamp mới không tự bảo đảm thứ tự phiên bản nghiệp vụ; các sự kiện đến sau nhưng chứa dữ liệu cũ có thể ghi đè.
-- **Consistency level:** kiểm thử đọc/ghi theo CL mà sản phẩm dùng (LOCAL_QUORUM, QUORUM...), không thay bằng ONE trong quá trình nghiệm thu mà quên thông báo.
+- **Schema prior to or matching data restore:** partition/clustering keys, UDTs, table options, compaction, TTL, replication strategy, and DCs must align.
+- **Replication and repair:** verify RF, token ownership, node state, schema agreement, and replica recovery workflows. A node showing `UN` does not guarantee all partitions have converged replicas.
+- **Tombstones and GC:** resurrecting records from an old snapshot when deletes/tombstones on other replicas already compacted past grace periods risks **zombie data**. Never mix snapshots/replicas from misaligned times arbitrarily; follow Cassandra restore/repair rules.
+- **Write timestamps and TTL:** Cassandra uses last-write-wins by write timestamp on many mutations. Backfilling with fresh timestamps does not preserve business version order; delayed events carrying older payloads can overwrite newer state.
+- **Consistency levels:** test reads/writes at production CLs (`LOCAL_QUORUM`, `QUORUM`, ...); never weaken to `ONE` during acceptance tests without disclosure.
 
-Chỉ sau khi xác định Cassandra đã hồi phục đúng trạng thái nguồn mới dựng các bảng truy vấn khác hoặc pipeline downstream. Nếu một bảng đã được thiết kế là projection và có thể backfill đầy đủ, có thể tái tạo riêng theo cách ở phần 10.
+Only after confirming Cassandra has recovered accurate source state should you build other query tables or downstream pipelines. If a table is designed purely as a projection and fully backfillable, rebuild it separately as described in Section 12.
 
-### 6.4. Nguồn là Neo4j
+### 6.4. When Origin Is Neo4j
 
-Nếu quan hệ, quyền hoặc topology đồ thị là nghiệp vụ gốc, hãy dùng cơ chế backup/restore hỗ trợ bởi phiên bản và edition đang triển khai. Sau restore:
+If relationships, permissions, or graph topology are core business state, use backup/restore mechanisms supported by your version and edition. Post-restore:
 
-- Xác nhận node/relationship count theo label/type và các invariants: không có quan hệ quyền trỏ tới node không hợp lệ, khóa nghiệp vụ duy nhất, cardinality đúng.
-- Xác nhận schema constraints, indexes, loại bản ghi và thông tin định tuyến/cluster nếu có.
-- Dùng transaction và **bookmark** phù hợp khi kiểm tra read-after-write qua Neo4j Java Driver trong cluster; server đã mở cổng Bolt không đồng nghĩa bản đọc đã thấy transaction mới nhất.
-- Phục hồi audit hoặc event log liên quan nếu chúng là đầu vào duy nhất có thể giải thích thay đổi quyền đã xảy ra.
+- Confirm node/relationship counts by label/type and invariants: no permission edges pointing to invalid nodes, unique business keys, proper cardinality.
+- Verify schema constraints, indexes, record types, and cluster/routing info.
+- Use transactions and appropriate **bookmarks** when verifying read-after-write via Neo4j Java Driver in clusters; an open Bolt port does not mean reads observe the latest transaction.
+- Restore relevant audit or event logs if they are the only input explaining past permission changes.
 
-Ngược lại, nếu graph chỉ được dựng từ MongoDB/Cassandra thì không cần ưu tiên khôi phục một graph backup cũ; tạo graph thế hệ mới từ nguồn và đối soát có thể an toàn hơn.
+Conversely, if the graph builds solely from MongoDB/Cassandra, avoid prioritizing restoring an old graph backup; regenerating a fresh graph generation from source and reconciling is often safer.
 
-### 6.5. Nguồn là Redis
+### 6.5. When Origin Is Redis
 
-Redis không phải lúc nào cũng là cache. Một hệ thống có thể dùng Redis Streams, sorted set hoặc key-value như kho ghi chính cho một miền. Khi đó phải dùng cơ chế backup phù hợp (RDB/AOF, persistence/replication policy và bản sao dự phòng) để phục hồi **giá trị có thẩm quyền**, trước khi build các bản dẫn xuất.
+Redis is not always just a cache. A system may use Redis Streams, sorted sets, or key-value pairs as a primary write store for a domain. In that case, use proper backup mechanisms (RDB/AOF, persistence/replication policies, offsite copies) to restore **authoritative values** before building derived views.
 
-Nếu Redis chỉ là cache, lựa chọn phổ biến hơn là **làm trống hoặc cô lập namespace cache thế hệ mới** rồi tái sinh từ nguồn; phục hồi cache từ backup cũ thường không giúp xác minh tính đúng đắn và có thể tái tạo dữ liệu hết hạn hoặc đã bị xóa. Không chạy FLUSHALL/FLUSHDB lên Redis chia sẻ nhiều ứng dụng nếu chưa xác định đúng phạm vi: dùng namespace/generation/key prefix hoặc instance riêng.
+When Redis is solely a cache, **clearing or isolating a fresh cache generation namespace** and repopulating from source is usually preferable; restoring caches from old backups seldom aids correctness checks and risks resurfacing expired or deleted entries. Never run `FLUSHALL`/`FLUSHDB` on shared multi-app Redis instances without strict scoping—use namespaces/generations/prefixes or dedicated instances.
 
-## 7. Kiểm chứng nguồn trước khi dùng để rebuild
+## 7. Verifying the Source Before Rebuilding from It
 
-Đừng lấy số lượng bản ghi tổng làm oracle duy nhất. Hai trạng thái cùng 1 triệu tài liệu có thể khác hàng chục nghìn nội dung, quyền truy cập và quan hệ.
+Never rely on total record count as the sole oracle. Two datasets both holding 1 million documents can differ across tens of thousands of payloads, permissions, and links.
 
-| Nhóm kiểm chứng | Ví dụ với đơn hàng | Khi thất bại |
+| Verification Group | Order Example | Action on Failure |
 |---|---|---|
-| Đầy đủ | Tổng số order theo tenant, theo ngày, theo trạng thái so với manifest/sổ đối soát | Dừng publish; truy lại backup và recovery point |
-| Không trùng | Duy nhất (tenantId, orderId); duy nhất eventId của outbox | Xác minh restore/replay gây duplicate hay dữ liệu gốc đã lỗi |
-| Nguyên tử | Order đã tạo có outbox event bắt buộc; không có partial transaction | Cần phân loại transaction outcome và bản sửa theo nghiệp vụ |
-| Quan hệ | Customer tồn tại, foreign reference hợp lệ theo mô hình, quan hệ graph không mồ côi | Phục hồi nguồn phụ thuộc hoặc đánh dấu dữ liệu cần sửa |
-| Thời gian/phiên bản | Version, updatedAt, state transition hợp lệ; không nhảy lùi trạng thái | Đối chiếu event/audit để chọn phiên bản đúng |
-| Xóa và riêng tư | Tất cả delete/erasure đã xác nhận vẫn được áp dụng; ACL tenant được giữ | Chặn đọc; áp lại deletion/suppression từ nguồn có thẩm quyền |
-| Khả năng phục vụ | Health, replica quorum, truy vấn theo access pattern chính, latency trong ngưỡng | Không bắt đầu consumer/backfill khi nguồn chưa ổn định |
+| Completeness | Order counts by tenant, day, status vs. manifest/ledger | Halt publishing; revisit backup and recovery point |
+| Uniqueness | Unique `(tenantId, orderId)`; unique outbox `eventId` | Determine if restore/replay caused duplicates or source already had them |
+| Atomicity | Created orders have mandatory outbox events; zero partial transactions | Classify transaction outcomes and apply business fixes |
+| Relations | Customers exist, foreign references valid per model, zero orphan graph edges | Restore dependent sources or flag records for repair |
+| Time/version | Valid versions, `updatedAt`, state transitions; no state regression | Reconcile against event/audit logs to pick correct version |
+| Deletes & privacy | Confirmed deletes/erasures remain applied; tenant ACLs intact | Block reads; reapply deletions/suppressions from authoritative source |
+| Serviceability | Health, replica quorum, core access-pattern queries, latency within limits | Hold consumers/backfill until source stabilizes |
 
-Đối soát **có thể dùng hash chuẩn hóa** theo mỗi partition/tenant hoặc tập ID: băm các trường nghiệp vụ sau khi thống nhất thứ tự, định dạng thời gian/decimal, cách biểu diễn null và schema version. Hash các JSON byte thô từ hai driver khác nhau có thể khác dù giá trị tương đương; không lộ PII qua log/hash không được bảo vệ.
+Reconciliation **can use canonical hashes** per partition/tenant or ID range: hash business fields after standardizing field order, timestamp/decimal formatting, null representation, and schema version. Hashing raw JSON bytes from two different drivers can differ despite identical semantics; never leak PII in unprotected logs or hashes.
 
-Các chỉ tiêu kiểm chứng phải gắn nguồn bằng chứng: backup manifest, audit, ledger, external provider, CDC log hoặc phép tính từ nguồn. Nếu chỉ tính aggregate từ chính bản dữ liệu mới phục hồi rồi so lại với bản ấy, đó là kiểm tra tự nhất quán nội bộ chứ chưa chứng minh RPO hay dữ liệu gốc không bị mất.
+Verification metrics must link to external evidence: backup manifests, audits, ledgers, external providers, CDC logs, or source snapshots. Computing aggregates solely from the newly restored DB and comparing against itself checks only internal self-consistency, proving neither RPO nor zero data loss.
 
-## 8. Tái tạo từ snapshot và phát lại thay đổi: chặn khoảng trống dữ liệu
+## 8. Rebuilding from Snapshots and Replaying Changes: Closing the Gap
 
-Giả sử database đã được khôi phục tới một trạng thái ổn định **S0** và có thể tiếp tục nhận đơn hàng. Việc quét 20 triệu document vào Redis/Cassandra có thể mất vài giờ. Trong thời gian ấy người dùng vẫn thay đổi trạng thái đơn hàng. Một bản sao đọc chỉ được tạo từ dữ liệu quét ban đầu sẽ **lỗi thời ngay khi rebuild đang chạy**.
+Suppose a database restores to a steady state **S0** and resumes accepting orders. Scanning 20 million documents into Redis/Cassandra can take hours. Meanwhile, users keep updating order statuses. A read replica built solely from the initial scan becomes **stale before the rebuild even finishes**.
 
-Giải pháp thông dụng gồm hai đường:
+Standard solutions combine two paths:
 
-- **Backfill/snapshot:** đọc đầy đủ trạng thái có thẩm quyền tại một điểm nhất quán và dựng thế hệ projection mới.
-- **Change stream/outbox replay:** áp dụng các thay đổi xảy ra sau điểm đó, theo đúng phạm vi thứ tự, khóa nghiệp vụ và quy tắc phiên bản.
+- **Backfill/snapshot:** read complete authoritative state at a consistent point to populate a new projection generation.
+- **Change stream/outbox replay:** apply changes occurring after that point while respecting ordering scope, business keys, and version rules.
 
-Không được mở source cursor xong mới bắt đầu lưu sự kiện mà không có một **ranh giới chung**; thay đổi diễn ra giữa hai thao tác có thể mất vĩnh viễn. Với một CDC pipeline, phải bảo đảm log được giữ **từ trước hoặc tại watermark của snapshot**, và có cách xác định bản ghi nào đã có trong snapshot để replay không bỏ sót.
+Never open a source cursor first and start capturing events afterward without a **shared boundary**; mutations occurring between the two steps can vanish permanently. In a CDC pipeline, ensure logs are retained **from before or at the snapshot watermark**, with clear criteria identifying which records entered the snapshot so replay misses nothing.
 
-### 8.1. Chuỗi thời gian an toàn
+### 8.1. Safe Timeline
 
 ~~~mermaid
 sequenceDiagram
@@ -291,87 +291,87 @@ sequenceDiagram
     participant B as Java backfill worker
     participant P as Projection generation G42
     participant R as Reader
-    Note over A,L: Xác lập snapshot S0 tại watermark W0
-    A-->>L: Ghi sự kiện sau W0, giữ log
-    B->>A: Quét snapshot S0 theo page/partition
-    B->>P: Upsert snapshot theo business key/version
-    L-->>B: Replay event sau W0, có thể chồng lấp
+    Note over A,L: Establish snapshot S0 at watermark W0
+    A-->>L: Write events after W0, retain log
+    B->>A: Scan snapshot S0 by page/partition
+    B->>P: Upsert snapshot by business key/version
+    L-->>B: Replay events after W0, overlap allowed
     B->>P: Apply-if-newer, delete/tombstone, idempotent
-    Note over B,P: Chờ checkpoint trên mọi partition bắt kịp barrier W1
-    B->>P: Đối soát nguồn và projection, kiểm tra ACL/xóa
-    B->>R: Chuyển tuyến đọc sang G42 khi đạt acceptance
-    R->>P: Đọc thế hệ đã công bố
+    Note over B,P: Wait for checkpoints on all partitions to reach barrier W1
+    B->>P: Reconcile source and projection, check ACL/deletes
+    B->>R: Switch reads to G42 once acceptance passes
+    R->>P: Read published generation
 ~~~
 
-Ví dụ luồng đúng:
+Example correct flow:
 
-1. Xác định **W0** là vị trí log ứng với snapshot được khôi phục, hoặc một barrier có thể chứng minh không bỏ lỡ thay đổi. Bật retention để log không bị xóa trong thời gian rebuild.
-2. Tạo target generation **G42** rỗng và đủ schema/constraints, tách biệt G41 đang phục vụ.
-3. Backfill trạng thái S0 theo partition hoặc keyset, mỗi record có **businessId**, **version** và trạng thái xóa/hết hạn phù hợp.
-4. Replay **mọi sự kiện hợp lệ** từ ranh giới W0, cho phép overlap ở vùng bắt đầu. Mỗi sink phải áp dụng idempotent; sự kiện cũ không được ghi đè record version mới.
-5. Khi backfill hoàn thành, chốt **W1** cho từng partition, chờ sink xác nhận đã xử lý mọi event đến W1. Nếu log đang tăng liên tục, có thể dùng cửa sổ chặn ghi rất ngắn hoặc một **barrier event** để cắt tuyến đọc một cách rõ ràng.
-6. Đối soát G42 với nguồn và log, sau đó công bố G42. Các event mới tiếp tục cập nhật G42 qua consumer production.
+1. Identify **W0**, the log position matching the restored snapshot, or a provable barrier losing zero updates. Extend log retention across the rebuild window.
+2. Provision empty target generation **G42** with schemas/constraints, isolated from serving **G41**.
+3. Backfill state **S0** by partition or keyset, carrying **businessId**, **version**, and deletion/expiration flags per record.
+4. Replay **all valid events** from boundary **W0**, permitting overlap at the start. Every sink must apply idempotently; older events must never overwrite newer record versions.
+5. Upon backfill completion, fix **W1** per partition and wait for sinks to acknowledge all events through **W1**. Under continuous logs, use a brief write pause or a **barrier event** for a crisp read cut.
+6. Reconcile **G42** against source and logs, then publish **G42**. Ongoing events continue updating **G42** via production consumers.
 
-**Nếu đang khôi phục để loại bỏ dữ liệu bị ghi sai**, không tự động replay tất cả sự kiện sau W0. Một số sự kiện trong khoảng lỗi có thể mang chính thao tác đã làm hỏng nguồn. Cần quyết định **tập sự kiện được phép áp dụng** theo căn cứ nghiệp vụ/audit, rồi ghi nhận các event bị loại, được sửa hoặc cần xử lý thủ công. Sự kiện kỹ thuật có thể được giao thành công nhưng không có nghĩa nghiệp vụ của nó vẫn hợp lệ sau khôi phục.
+**When recovering to undo corrupt writes**, do not blindly replay every event after **W0**. Events inside the fault window may carry the very operations that broke the source. Determine the **allowable subset of events** using business/audit evidence, logging dropped, repaired, or manually handled events. Technical event delivery success does not mean its business effect remains valid post-recovery.
 
-### 8.2. Vì sao snapshot và CDC không dễ ghép chỉ bằng timestamp?
+### 8.2. Why Snapshots and CDC Cannot Be Stitched by Timestamp Alone
 
-Một transaction có thể bắt đầu lúc 09:59:59 nhưng commit lúc 10:00:03. Nếu snapshot tại 10:00:00 và consumer chỉ lấy event có timestamp lớn hơn 10:00:00 do producer gắn từ lúc bắt đầu, transaction ấy có thể bị bỏ sót. Bên cạnh đó các service có clock skew, sự kiện có thể được publish sau transaction, event retry có thể đến trễ.
+A transaction may start at 09:59:59 and commit at 10:00:03. If the snapshot cuts at 10:00:00 and a consumer filters events with timestamps > 10:00:00 stamped at start time, that transaction can be skipped. Furthermore, services experience clock skew, events can publish asynchronously after transactions, and retries arrive late.
 
-**Thứ tự đáng tin** thường được xác định bằng:
+**Reliable ordering** typically uses:
 
-- MongoDB change stream token/cluster time trong phạm vi stream và topology phù hợp;
-- outbox sequence hoặc version theo aggregate kèm transaction commit boundary;
-- vị trí trong một log bền vững, ví dụ offset trên mỗi Kafka partition;
-- bookmark/commit reference hoặc cơ chế changelog được nguồn đảm bảo theo tài liệu của engine.
+- MongoDB change stream tokens/cluster times within supported stream and topology scope;
+- outbox sequences or per-aggregate versions paired with transaction commit boundaries;
+- positions in a durable log, such as per-partition Kafka offsets;
+- bookmarks/commit references or engine-guaranteed changelogs per documentation.
 
-Một change stream resume token **không phải định danh vĩnh viễn và không tự bảo đảm còn sử dụng được sau khi restore lại MongoDB**. Tính hợp lệ phụ thuộc lịch sử oplog, topology, resume history và cách restore. Nếu thực hiện PITR hoặc dựng lại cụm, hãy xác minh token có còn tương ứng với log nguồn hay không; nếu không, cần log thay đổi được lưu bền vững bên ngoài, một cơ chế reconciliation đủ mạnh hoặc resnapshot có rào chắn. Không lấy token của cụm đã bị thay thế rồi mặc định resume trên cụm mới.
+A MongoDB change stream resume token **is not a permanent identifier and is not guaranteed to remain usable after restoring MongoDB**. Validity depends on oplog history, topology, resume history, and restore method. After PITR or cluster rebuilds, verify whether tokens still align with source logs; otherwise use externally persisted change logs, robust reconciliation, or a guarded resnapshot. Never reuse a token from a replaced cluster and assume it resumes cleanly on a new one.
 
-### 8.3. Thứ tự theo aggregate khác với thứ tự toàn hệ thống
+### 8.3. Per-Aggregate Order vs. Global System Order
 
-Một orderId thuộc một aggregate. Nếu luồng thay đổi cho cùng orderId được định tuyến nhất quán về một partition, có thể xử lý tuần tự theo partition và kiểm tra version tăng dần. Tuy nhiên **version 14 của order A không phải mới hơn version 13 của order B** theo nghĩa toàn hệ thống. Không dùng một biến globalVersion cho tất cả order trừ khi nguồn thật sự cung cấp tổng thứ tự toàn cục.
+An `orderId` belongs to one aggregate. When change streams for the same `orderId` route consistently to one partition, processing sequentially per partition enforces monotonically increasing versions. However, **version 14 of order A is not globally newer than version 13 of order B**. Never use one `globalVersion` across all orders unless the source truly provides a global total order.
 
-Nếu có event version 17 rồi mới nhận event 16 do retry/rebalance:
+If version 17 arrives before version 16 due to retries/rebalances:
 
 ~~~text
-Nguồn: Order O-1, version 17, status PAID
-Event đến G42: 15 (CREATED), 17 (PAID), 16 (CONFIRMED)
-Kết quả mong muốn: version 17, PAID
-Kết quả sai: version 16, CONFIRMED
+Source: Order O-1, version 17, status PAID
+Arriving at G42: 15 (CREATED), 17 (PAID), 16 (CONFIRMED)
+Expected result: version 17, PAID
+Wrong result: version 16, CONFIRMED
 ~~~
 
-**Full-state event** có thể bị bỏ qua khi version thấp hơn trạng thái đích. **Delta event** (ví dụ tăng balance thêm 10) không thể đơn giản bỏ qua một version bị thiếu rồi áp version sau; phải đợi, phát lại hoặc đối soát trạng thái đầy đủ. Lựa chọn xử lý gap tùy tính chất event. Với tiền và tồn kho, cần thêm sổ cái hoặc nguồn có thẩm quyền thay vì chỉ dựa vào số phiên bản của cache.
+**Full-state events** can be ignored when version < target state. **Delta events** (e.g., increment balance by 10) cannot simply skip a missing version and apply the next; they must wait, replay, or reconcile full state. Gap handling depends on event semantics. For money and inventory, maintain a ledger or authoritative source rather than relying solely on cache versions.
 
-### 8.4. Xử lý xóa trong thời gian dựng lại
+### 8.4. Handling Deletions During Rebuilds
 
-Giả sử snapshot S0 có customer C1 nhưng sau đó xảy ra event DELETE version 25. Worker backfill chậm có thể ghi bản customer từ snapshot sau khi consumer đã xử lý DELETE. Nếu sink thực hiện upsert vô điều kiện, **bản ghi đã xóa sẽ xuất hiện trở lại**.
+Suppose snapshot **S0** contains customer C1, followed later by a DELETE event at version 25. A slow backfill worker may write the customer from snapshot **S0** after the consumer already processed the DELETE. If the sink performs unconditional upserts, **the deleted record resurrects**.
 
-Áp dụng cả hai:
+Apply both defenses:
 
-1. **Version guard:** thao tác có version thấp hơn version đã xử lý không thay đổi projection; DELETE cũng mang version.
-2. **Tombstone hoặc deletion ledger đủ bền:** lưu vết C1 đã bị xóa ở version 25 trong khoảng lâu hơn mọi nguồn sự kiện cũ có thể replay. Không làm mất tombstone trước khi chắc chắn các worker/snapshot cũ không còn cơ hội ghi lại.
+1. **Version guard:** operations with versions lower than already-processed versions do not alter projections; DELETEs carry versions too.
+2. **Durable tombstones or deletion ledgers:** record that C1 was deleted at version 25 for longer than any old snapshot/source could replay. Never purge tombstones while old workers or snapshots could still write.
 
-Với yêu cầu xóa cá nhân, **ưu tiên tuân thủ chính sách xóa**: bản backup có thể chứa dữ liệu cũ, nhưng trước khi công bố bản restore cần áp dụng deletion suppression và kiểm chứng không còn dữ liệu bị yêu cầu xóa trong bất kỳ bản projection phục vụ đọc nào. Việc giữ bằng chứng tối thiểu về deletion phải tuân theo chính sách bảo vệ dữ liệu của sản phẩm; không biến tombstone thành một bản sao PII đầy đủ mới.
+For personal-data erasure requests, **prioritize deletion compliance**: backups may still retain older records, so apply deletion suppression before publishing any restored environment and verify zero erased records appear in any readable projection. Retaining minimal deletion proof must comply with product privacy policies; never turn tombstones into new full PII copies.
 
-## 9. Hợp đồng dữ liệu cho một projection có thể xây lại
+## 9. Data Contracts for Rebuildable Projections
 
-Để bài toán khôi phục giải được về mặt kỹ thuật, mỗi record và event nên có định danh ổn định cùng version có ý nghĩa.
+To make recovery technically solvable, every record and event needs stable identifiers and meaningful versions.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| tenantId | Ngăn trộn dữ liệu nhiều tenant | shop-01 |
-| businessId | Định danh ổn định, là khóa upsert/delete | order-42 |
-| aggregateVersion | Thứ tự tăng theo từng aggregate | 17 |
-| eventId | Khóa dedup cho lần phát event | evt-8c12 |
-| schemaVersion | Quy tắc diễn giải payload | 3 |
-| occurredAt / committedAt | Thời gian cho điều tra; không thay thế thứ tự commit | 2026-11-28T10:02:00Z |
-| operation | UPSERT, DELETE hoặc kiểu nghiệp vụ rõ ràng | OrderPaid |
-| sourcePointer | Tham chiếu nguồn/log phục vụ kiểm tra | partition 2 / offset 1902 |
-| generation | Thế hệ materialized view đang dựng | G42 |
+| tenantId | Prevents cross-tenant data mixing | shop-01 |
+| businessId | Stable identifier serving as upsert/delete key | order-42 |
+| aggregateVersion | Monotonic sequence per aggregate | 17 |
+| eventId | Deduplication key for event delivery | evt-8c12 |
+| schemaVersion | Rules for parsing payload | 3 |
+| occurredAt / committedAt | Investigation timestamps; never replaces commit order | 2026-11-28T10:02:00Z |
+| operation | UPSERT, DELETE, or explicit business type | OrderPaid |
+| sourcePointer | Source/log reference for auditing | partition 2 / offset 1902 |
+| generation | Materialized view generation being built | G42 |
 
-Hãy coi **aggregateVersion** là điều kiện trên một khóa nghiệp vụ. Nếu mã nguồn tạo version bằng đồng hồ của nhiều JVM mà không có cơ chế xác nhận thứ tự, đó chưa phải version đáng tin. Với MongoDB, có thể cập nhật record và ghi outbox trong cùng một transaction; với nguồn khác dùng cơ chế ghi có điều kiện/atomic trong phạm vi hỗ trợ.
+Treat **aggregateVersion** as authoritative per business key. Generating versions from unsynchronized clocks across multiple JVMs is not reliable ordering. In MongoDB, update the record and insert into the outbox within the same transaction; on other stores, use conditional/atomic writes within supported scope.
 
-### 9.1. Ví dụ nguồn đơn hàng và các bản dẫn xuất
+### 9.1. Example Order Source and Derived Views
 
 ~~~json
 {
@@ -387,33 +387,33 @@ Hãy coi **aggregateVersion** là điều kiện trên một khóa nghiệp vụ
 }
 ~~~
 
-Các bản dẫn xuất có thể là:
+Derived representations may include:
 
-- Redis hash **cache:G42:shop-01:order-42** chứa status, totalCents, version và dấu xóa.
-- Cassandra bảng **orders_by_customer_v42**, partition theo tenant/customer để truy vấn lịch sử nhanh.
-- Neo4j node **OrderProjection** và cạnh **PLACED_BY** nối tới customer tương ứng.
-- Search index **orders_v42** với mapping theo phiên bản, document ID hợp nhất từ tenantId/orderId.
-- MongoDB secondary indexes trên collection gốc: theo tenantId/orderId, customerId/createdAt để phục vụ truy vấn nguồn.
+- Redis hash **cache:G42:shop-01:order-42** storing status, `totalCents`, version, and delete flag.
+- Cassandra table **orders_by_customer_v42**, partitioned by tenant/customer for fast history reads.
+- Neo4j **OrderProjection** node and **PLACED_BY** edge linking to the customer.
+- Search index **orders_v42** with versioned mappings and composite document ID from `tenantId`/`orderId`.
+- MongoDB secondary indexes on the origin collection: `tenantId`/`orderId`, `customerId`/`createdAt` for source queries.
 
-Cần thiết kế nguồn đúng trước khi bàn đến cache: nếu trạng thái PAID trong MongoDB chỉ là một phần của giao dịch thanh toán còn ledger bên ngoài chưa khớp, phép rebuild chính xác theo MongoDB vẫn có thể tái hiện **một trạng thái nghiệp vụ chưa được đối soát**.
+Ensure source correctness before worrying about caches: if `PAID` in MongoDB reflects only part of a payment flow whose external ledger mismatches, accurately rebuilding from MongoDB still reproduces an **unreconciled business state**.
 
-### 9.2. Snapshot field đầy đủ hay sparse event?
+### 9.2. Full-State Snapshots vs. Sparse Events
 
-Đối với việc tạo lại từ đầu, snapshot cần đủ các field để dựng tất cả projection bắt buộc, hoặc phải cho phép truy vấn về nguồn trong lúc dựng. Event kiểu "status changed" không chứa customerId/totalCents có thể đủ để cập nhật cache hiện tại nhưng **không đủ tái tạo toàn bộ projection** nếu snapshot thiếu dữ liệu gốc.
+For rebuilding from scratch, snapshots must hold enough fields for all required projections, or allow querying the source during construction. A "status changed" event lacking `customerId`/`totalCents` suffices to update an existing cache yet **cannot rebuild a projection** if the snapshot omits origin fields.
 
-Có ba lựa chọn rõ ràng:
+Three clear options exist:
 
-1. Từ nguồn chứa **full state**, chạy full backfill rồi dùng delta event cho catch-up.
-2. Dùng **event sourcing log** có lịch sử đầy đủ và event schema evolution để dựng trạng thái từ đầu; log phải còn đầy đủ từ inception hoặc từ một snapshot hợp lệ.
-3. Dùng snapshot có watermark cùng một đoạn log **đủ liên tục** từ watermark đó trở đi.
+1. From a **full-state** source, run full backfill followed by delta events for catch-up.
+2. Use a complete **event sourcing log** with schema evolution to replay from inception; logs must be intact from inception or a valid snapshot.
+3. Combine a watermarked snapshot with a **gap-free** log stream starting at that watermark.
 
-Không trộn các lựa chọn tùy hứng. Nếu thiếu log từ W0 đến W1 và source vẫn liên tục thay đổi, không thể tuyên bố projection chính xác chỉ vì một lần quét + vài event gần nhất.
+Never mix approaches casually. If logs between W0 and W1 are missing while the source keeps mutating, you cannot claim an accurate projection from one scan plus recent events.
 
-## 10. Java backfill: đọc giới hạn bộ nhớ, checkpoint sau ACK
+## 10. Java Backfill: Bounded Memory, Checkpoint After ACK
 
-Ví dụ sau minh họa cách đọc từng page từ **MongoDB nguồn đã được khôi phục và ổn định**, rồi cập nhật projection bằng một sink có khả năng **applyIfNewer**. Mã tập trung vào vòng quét và điểm checkpoint, không gắn chặt vào SDK của một sink; các interface ProjectionSink và CheckpointStore là adapter ứng dụng phải triển khai.
+This example reads pages from a **restored, steady MongoDB source** and updates projections via a sink implementing **applyIfNewer**. Code focuses on scan loops and checkpointing without coupling to one sink SDK; `ProjectionSink` and `CheckpointStore` are application-implemented adapters.
 
-### 10.1. Bản backfill cho nguồn ổn định
+### 10.1. Backfill Against a Steady Source
 
 ~~~java
 import com.mongodb.client.FindIterable;
@@ -435,13 +435,13 @@ record OrderView(
         boolean deleted) {}
 
 interface ProjectionSink {
-    // Chỉ return khi target đã xác nhận upsert/delete idempotent.
+    // Returns only after target confirms idempotent upsert/delete.
     void applyIfNewer(String generation, OrderView view);
 }
 
 interface CheckpointStore {
     ObjectId lastCompletedId(String generation);
-    // Phải là lưu bền vững, chỉ gọi sau ACK của tất cả sink bắt buộc.
+    // Must persist durably; call only after all mandatory sinks ACK.
     void saveCompletedId(String generation, ObjectId id);
 }
 
@@ -500,43 +500,43 @@ final class MongoOrderBackfill {
 }
 ~~~
 
-**Tiền điều kiện bắt buộc của ví dụ:**
+**Mandatory preconditions for this example:**
 
-- Collection sử dụng **ObjectId** cho _id, các field version tồn tại dưới kiểu long và dữ liệu không đổi trong lúc quét; nếu _id là UUID/String, sửa mã tương ứng. Nguồn cần là trạng thái vừa restore đã được cô lập hoặc một snapshot nhất quán thích hợp.
-- Checkpoint lưu **sau khi** sink ACK. Nếu tiến trình chết giữa apply và save checkpoint, record được gửi lại và sink **phải idempotent**. Nếu checkpoint lưu trước ACK, crash có thể làm mất record vĩnh viễn.
-- Nếu sink ghi vào Redis, Cassandra và Neo4j, chỉ checkpoint tiến độ **của từng target** khi target đó thực sự ACK, hoặc giữ một manifest điều phối phản ánh chính xác các target. Một checkpoint chung trước khi mọi target hoàn tất sẽ gây mất cập nhật ở target chậm.
-- Không quét collection đang thay đổi vô hạn bằng điều kiện _id > lastId rồi mặc định đó là snapshot toàn cục. Những update/delete của document có _id thấp hơn cursor có thể không được nhìn thấy; phải dựa vào **CDC từ trước W0** và version guard để xử lý.
-- Nếu muốn tối ưu throughput, có thể checkpoint theo page thay vì từng record, với điều kiện ACK toàn page và replay idempotent. Có thể phân vùng quét theo tenant hoặc dải _id nhưng không để các worker chia nhau dải bị overlap/khuyết.
+- Collection uses `ObjectId` for `_id`, `version` is stored as `long`, and data does not mutate during scanning; adapt accordingly if `_id` is UUID/String. The source must be an isolated restored state or an appropriate consistent snapshot.
+- Checkpoints save **after** sink ACKs. If the process crashes between apply and checkpoint save, the record replays and the sink **must be idempotent**. Saving checkpoints before ACKs risks permanently dropping records on crashes.
+- When writing to Redis, Cassandra, and Neo4j, advance **per-target** checkpoints only when each target ACKs, or maintain a coordinated manifest reflecting each target accurately. One shared checkpoint saved before every target completes loses updates on slower targets.
+- Never scan an actively mutating collection with `_id > lastId` and assume it yields a global snapshot. Updates/deletes on documents with `_id` below the cursor are missed; rely on **CDC starting before W0** and version guards instead.
+- To optimize throughput, checkpoint per page rather than per record, provided all items in the page ACKed and replay is idempotent. You can shard scans across tenants or `_id` ranges without overlapping or leaving gaps between workers.
 
-Code trên minh họa **đường backfill**, không tự thực hiện PITR, tạo snapshot, khởi chạy CDC, điều phối cutover hay xác minh chính sách xóa. Những bước này thuộc quy trình ở các phần tiếp theo.
+The code illustrates the **backfill path** only; it does not perform PITR, take snapshots, run CDC, orchestrate cutover, or enforce erasure rules. Those steps belong to subsequent sections.
 
-### 10.2. Lập ngân sách bộ nhớ và tốc độ
+### 10.2. Budgeting Memory and Rate
 
-Giả sử mỗi document sau deserialize trung bình 3 KiB, một page 500 record chiếm tối thiểu xấp xỉ 1,5 MiB cho payload. Bộ nhớ thực tế lớn hơn do Document, String, buffer mạng, cấu trúc phía sink và collector; phải **đo heap/RSS thực tế** thay vì lấy phép nhân này làm giới hạn cứng.
+Suppose each deserialized document averages 3 KiB; a 500-record page takes at least ~1.5 MiB for payloads. Actual memory usage is higher due to `Document`, `String`, network buffers, sink structures, and GC overhead; **measure actual heap/RSS** rather than treating back-of-the-envelope math as a hard cap.
 
-Trong vòng đọc/ghi, kiểm soát:
+Inside read/write loops, control:
 
-- Page size, batch write size, số transaction/session mở đồng thời.
-- Tổng byte của payload chưa ACK, queue của listener/consumer và thời gian retry.
-- Throughput giới hạn theo nguồn, để không làm tăng p99 của API phục vụ người dùng.
-- Backpressure: khi sink chậm, giảm nhịp đọc; không giữ toàn bộ kết quả hoặc gom mọi Future vào một danh sách vô hạn.
-- Checkpoint của một partition tiến khi **tất cả write đã được xác nhận**, không chỉ khi message vừa được đưa vào queue cục bộ.
+- Page size, batch write size, and concurrent open transactions/sessions.
+- Total unacknowledged payload bytes, listener/consumer queues, and retry durations.
+- Source throughput throttling so backfill does not spike p99 on user-facing APIs.
+- Backpressure: slow down reading when sinks lag; never buffer unbounded results or accumulate all `Future`s in an unbounded list.
+- Advance partition checkpoints only once **all writes are acknowledged**, not merely enqueued locally.
 
-Một worker đủ nhỏ, có thể restart và ghi tiến độ có ý nghĩa thường đáng tin hơn một job chạy rất nhanh nhưng mỗi lần lỗi phải làm lại từ đầu.
+A modest, restartable worker with meaningful progress checkpoints is far more reliable than a blazing-fast job that restarts from zero on every failure.
 
-## 11. Redis: cache generation, phiên bản và tombstone
+## 11. Redis: Cache Generations, Versions, and Tombstones
 
-Đối với Redis là cache, lựa chọn an toàn là tạo namespace thế hệ mới **G42**, để client vẫn đọc generation đang có (nếu chưa bị thu hồi do sai dữ liệu), rồi chuyển pointer sau khi G42 được đối soát. Nếu cache cũ chứa thông tin sai hoặc nhạy cảm, có thể tạm chuyển đọc về source/disable cache trong thời gian xử lý.
+When Redis serves as a cache, creating a fresh generation namespace **G42** lets clients keep reading the existing generation (unless revoked due to bad data) and switch pointers after reconciling **G42**. If the old cache holds corrupt or sensitive data, fall back temporarily to source or disable caching during rebuilds.
 
-### 11.1. Không để sự kiện cũ ghi đè trạng thái mới
+### 11.1. Preventing Stale Events from Overwriting Newer State
 
-Một Redis Lua script cho một hash có thể kiểm tra version và cập nhật trạng thái atomically trên **một key**:
+A Redis Lua script on one hash can check versions and update state atomically on **a single key**:
 
 ~~~lua
--- KEYS[1]: key đã namespace theo generation và tenant
+-- KEYS[1]: key namespaced by generation and tenant
 -- ARGV[1]: aggregateVersion >= 0
--- ARGV[2]: status mới (không dùng khi isDelete = 1)
--- ARGV[3]: "1" nếu DELETE, ngược lại "0"
+-- ARGV[2]: new status (unused when isDelete = 1)
+-- ARGV[3]: "1" if DELETE, otherwise "0"
 local key = KEYS[1]
 local incoming = tonumber(ARGV[1])
 if not incoming then
@@ -558,7 +558,7 @@ end
 return 1
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 cache:G42:shop-01:order-42
@@ -566,53 +566,53 @@ cache:G42:shop-01:order-42
   status  = PAID
   deleted = 0
 
-event version 16 -> trả 0, giữ PAID
-event version 18 DELETE -> version=18, deleted=1, xóa status
-event version 17 UPSERT -> trả 0, giữ tombstone version=18
+event version 16 -> returns 0, keeps PAID
+event version 18 DELETE -> version=18, deleted=1, removes status
+event version 17 UPSERT -> returns 0, keeps tombstone version=18
 ~~~
 
-Trong Redis Cluster, script trên truy cập một key và không cần transaction nhiều slot; nếu bổ sung khóa version/ledger riêng, phải bảo đảm các key được dùng cùng script nằm **cùng hash slot** hoặc chuyển sang thiết kế khác. Lua bảo đảm tính nguyên tử của thao tác trên Redis trong phạm vi được hỗ trợ, **không** tự cung cấp durability xuyên lần restart hoặc bảo đảm không mất acknowledged writes trong failover bất đồng bộ.
+In Redis Cluster, this script touches a single key and avoids multi-slot transactions; if adding separate version/ledger keys, ensure co-accessed keys share the **same hash slot** or adjust the design. Lua guarantees atomic execution within Redis's interleaving model; it **does not** automatically provide durability across restarts or prevent losing acknowledged writes on asynchronous failover.
 
-**Cảnh báo quan trọng:** nếu đặt TTL làm hết hạn cả hash chứa version, event cũ sau khi key hết hạn có thể xuất hiện và tạo lại dữ liệu sai. Vì vậy:
+**Critical warning:** if a TTL expires the entire hash holding the version, stale events arriving after expiry could recreate corrupt state. Therefore:
 
-1. Khi build generation chưa công bố, có thể giữ version/tombstone đến hết khoảng replay và validation.
-2. Nếu phải dùng TTL trên cache value, giữ **version guard/deletion ledger** đủ dài trong một kho bền vững khác hoặc phát hành epoch/generation mới để cô lập toàn bộ event cũ.
-3. TTL của bản dẫn xuất phải xuất phát từ **business expiresAt** hoặc chính sách cache có căn cứ, không vô tình reset toàn bộ thời gian sống của dữ liệu khi chạy lại backfill.
-4. Khi đọc cache, bản ghi deleted=1 phải được xử lý như **không tồn tại**, dù hash vẫn lưu metadata để chặn resurrection.
+1. While building an unpublished generation, retain versions/tombstones throughout the replay and validation window.
+2. If cache values require TTLs, maintain a **version guard/deletion ledger** sufficiently long in a durable store, or bump epochs/generations to isolate all older events.
+3. Derive derived TTLs from **business `expiresAt`** or justified cache policies—never accidentally reset full lifespans on every backfill.
+4. On cache reads, treat `deleted=1` records as **non-existent**, even while metadata stays to block resurrection.
 
-### 11.2. Khôi phục TTL theo thời điểm thực
+### 11.2. Restoring TTLs Relative to Real Time
 
-Giả sử session có expiresAt=10:30 UTC, nguồn snapshot ở 10:00 UTC và hệ thống đang rebuild lúc 11:00 UTC. Nếu nạp cache với TTL cố định 30 phút, session đã hết hạn sẽ sống lại thêm nửa giờ.
+Suppose a session has `expiresAt=10:30 UTC`, the snapshot was at 10:00 UTC, and the system rebuilds at 11:00 UTC. Loading it with a fixed 30-minute TTL would resurrect an expired session for another half hour.
 
-Tính:
+Compute:
 
 ~~~text
 remainingTtl = max(0, expiresAt - currentTime)
 if remainingTtl == 0:
-    không đưa session còn hiệu lực vào cache
+    do not load active session into cache
 else:
-    nạp với TTL dựa trên remainingTtl
+    load with TTL based on remainingTtl
 ~~~
 
-Tuy nhiên **không đồng nhất cache TTL với vòng đời nghiệp vụ**: có thể cache trạng thái đơn hàng 5 phút dù đơn hàng tồn tại nhiều năm. Cần tách rõ **business expiry** (được khẳng định ở nguồn) với **cache eviction TTL** (quyết định hiệu năng). Một TTL index MongoDB hoặc TTL của Cassandra cũng có chi tiết xử lý riêng, không phải lúc nào record sẽ biến mất chính xác vào mili giây expiresAt.
+However, **do not equate cache TTL with business lifespan**: you might cache order status for 5 minutes even though the order lives for years. Separate **business expiry** (enforced at the source) from **cache eviction TTL** (performance tuning). MongoDB TTL indexes and Cassandra TTLs also have engine-specific behaviors—records do not always vanish at the exact millisecond of `expiresAt`.
 
-### 11.3. Không warm toàn bộ Redis bằng mọi giá
+### 11.3. Do Not Blindly Prewarm All of Redis
 
-Cache được thiết kế để chấp nhận miss. Nạp trước toàn bộ kho có thể làm lãng phí hàng trăm GiB RAM, đánh sập nguồn hoặc tạo eviction storm sau khi cutover. Thường nên:
+Caches are built to tolerate misses. Preloading the entire dataset can waste hundreds of GiB of RAM, overload the source, or trigger an eviction storm after cutover. Prefer:
 
-- Bật cache-aside an toàn: miss đọc trực tiếp từ nguồn đã được kiểm chứng, rồi nạp lại có version.
-- Prewarm các key có độ nóng cao với rate limit, priority và ngưỡng RAM.
-- Không đặt tất cả key cùng TTL, gây **cache stampede** theo một thời điểm.
-- Theo dõi hit ratio, miss p99, eviction, memory, replication lag; cho phép giảm tốc warm khi nguồn quá tải.
-- Giữ cache namespace cũ trong thời gian rollback có kiểm soát nếu nó đủ sạch và chính sách xóa cho phép.
+- Safe cache-aside: misses read from verified source and repopulate with version guards.
+- Rate-limited, prioritized prewarming of hot keys within RAM budgets.
+- Jittering TTLs rather than giving all keys identical expirations that trigger a **cache stampede**.
+- Monitoring hit ratio, miss p99, evictions, memory, and replication lag, throttling warm-up if the source saturates.
+- Keeping the old cache namespace temporarily for controlled rollback if clean and deletion-compliant.
 
-Nếu sử dụng Redis Streams làm log nguồn, không được thay thế thao tác phục hồi event stream bằng cache-aside. Chính sách retention, consumer group, pending entries, acknowledgment và idempotency phải được khôi phục/đối soát như đối với một thành phần có thẩm quyền.
+If using Redis Streams as a source log, never substitute cache-aside for stream restoration. Retention, consumer groups, pending entries, acknowledgments, and idempotency must be restored and reconciled as an authoritative component.
 
-## 12. Cassandra: dựng bảng theo truy vấn từ nguồn, xử lý thứ tự ghi
+## 12. Cassandra: Rebuilding Query Tables from Source and Handling Write Order
 
-Mô hình NoSQL thường phi chuẩn hóa dữ liệu để phục vụ một kiểu truy vấn. Ví dụ bảng Cassandra **orders_by_customer** được duy trì từ nguồn đơn hàng nhằm truy vấn lịch sử của mỗi khách hàng theo ngày.
+NoSQL modeling often denormalizes data to serve specific queries. For instance, Cassandra table **orders_by_customer** is maintained from the order source to query per-customer daily histories.
 
-### 12.1. Thiết kế bảng phục hồi
+### 12.1. Designing the Recovery Table
 
 ~~~sql
 CREATE TABLE orders_by_customer_v42 (
@@ -627,9 +627,9 @@ CREATE TABLE orders_by_customer_v42 (
 );
 ~~~
 
-Thiết kế minh họa: mỗi customer/day_bucket là một partition; sản phẩm thật phải tính số đơn/partition, kích thước dữ liệu, cách truy vấn theo ngày, phân trang và phân bố tải. Không chọn partition key ngẫu nhiên chỉ để dữ liệu phân tán đều nếu ứng dụng cần truy vấn theo tenant/customer.
+Illustrative design: each customer/day_bucket forms a partition; production models must size orders per partition, data growth, date queries, pagination, and load balance. Never pick an arbitrary partition key solely for even distribution if queries require tenant/customer lookups.
 
-Một write dựng lại từ nguồn:
+A write reconstructing from source:
 
 ~~~sql
 INSERT INTO orders_by_customer_v42 (
@@ -638,38 +638,38 @@ INSERT INTO orders_by_customer_v42 (
 ) VALUES (?, ?, ?, ?, ?, ?, ?);
 ~~~
 
-Lệnh này **không tự chặn** event version thấp hơn ghi đè version cao hơn. Cassandra áp dụng timestamp ở mức cell và không tự hiểu rằng aggregate_version là một ràng buộc causal. Vì vậy cần phân công consumer tuần tự theo aggregate hoặc dùng kiểm tra điều kiện phù hợp, cùng một chiến lược nhất quán cho backfill và replay.
+This statement **does not block** lower-version events from overwriting higher versions. Cassandra resolves conflicts via cell-level write timestamps and does not treat `aggregate_version` as a causal guard. Therefore, serialize consumers per aggregate or apply appropriate conditional checks alongside a unified backfill/replay strategy.
 
-### 12.2. Tránh xung đột do write timestamp
+### 12.2. Avoiding Write Timestamp Conflicts
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
-1. Backfill đọc source version 10 vào Cassandra hôm nay, mutation nhận timestamp lớn do đồng hồ ghi.
-2. CDC version 11 được phát lại từ log cũ với write timestamp ghi theo **thời điểm sự kiện**, nhỏ hơn mutation backfill.
-3. Cassandra có thể giữ giá trị version 10 do timestamp cao hơn, dù version nghiệp vụ 11 mới hơn.
+1. Today's backfill writes source version 10 into Cassandra, receiving a large current write timestamp.
+2. CDC version 11 replays from an older log using the **event's original timestamp**, which is smaller than the backfill mutation's timestamp.
+3. Cassandra keeps version 10 due to its higher write timestamp, even though business version 11 is newer.
 
-Không được xem **aggregateVersion** được lưu như một cột là cơ chế bảo vệ tự động. Cần chọn một phương án cụ thể:
+Never assume a stored `aggregateVersion` column protects versions automatically. Choose an explicit mechanism:
 
-- Điều phối mọi update của cùng khóa qua một writer/partition có thứ tự và dùng quy tắc timestamp nhất quán;
-- Áp version có tính đơn điệu vào timestamp ghi **khi giới hạn biểu diễn và mapping bảo đảm an toàn**, đồng thời xử lý cùng version, delete và TTL đúng cách;
-- Dùng LWT/CAS có điều kiện phù hợp đối với thao tác tranh chấp, chấp nhận chi phí; hoặc
-- Dựng bảng mới khi nguồn đã tạm dừng ghi, sau đó chỉ mở consumer khi backfill hoàn tất với cơ chế giữ log và replay không chồng lấp.
+- Route all updates for a key through a single ordered writer/partition using consistent timestamp rules;
+- Encode monotonic versions into write timestamps **only when representation bounds and mappings are provably safe**, handling equal versions, deletes, and TTLs properly;
+- Use conditional LWT/CAS where contention demands it, accepting the cost; or
+- Build the new table while source writes are paused, opening consumers only after backfill finishes with gapless log retention and non-overlapping replay.
 
-**LWT không cung cấp transaction ACID nhiều partition tổng quát**, và một logged batch không thay thế cơ chế đồng bộ phiên bản giữa nhiều writer. Các thao tác xóa trong Cassandra tạo tombstone; trộn dữ liệu backup hoặc write timestamp cũ với replica đã compact có thể dẫn đến phục sinh dữ liệu nếu không tuân thủ chiến lược restore/repair.
+**LWT does not provide general multi-partition ACID transactions**, and logged batches do not replace version synchronization across concurrent writers. Deletions in Cassandra create tombstones; mixing old backup data or stale write timestamps with already-compacted replicas can resurrect data unless proper restore/repair procedures are followed.
 
-### 12.3. Bảo đảm throughput và độ nhất quán
+### 12.3. Ensuring Throughput and Consistency
 
-Với Java Cassandra Driver, dùng prepared statements, paging/AsyncResultSet hợp lý, local datacenter chính xác, giới hạn số request outstanding và các consistency level được định nghĩa rõ. Không đọc toàn bộ một bảng lớn từ Cassandra chỉ bằng **SELECT * không có giới hạn**; với nguồn lớn cần thiết kế scan theo token range/partition, giới hạn tốc độ, checkpoint và các tác động compaction.
+With the Java Cassandra Driver, use prepared statements, proper paging/`AsyncResultSet`, accurate local datacenter, bounded outstanding requests, and explicit consistency levels. Never read a huge Cassandra table using an **unbounded `SELECT *`**; design token-range/partition scans, rate limits, checkpoints, and compaction awareness.
 
-Nếu bảng Cassandra chỉ là projection, hãy dựng bảng **_v42** riêng thay vì sửa trực tiếp bảng v41 đang phục vụ đọc. Sau nghiệm thu, chuyển các truy vấn Java sang thế hệ mới bằng cấu hình có kiểm soát hoặc một lớp repository routing. Cassandra không có thao tác alias swap tương đương search engine; việc thay tên bảng/đổi route cần được thiết kế ở tầng ứng dụng.
+When Cassandra tables are projections, build a separate **_v42** table rather than mutating the live `v41` table serving reads. After acceptance, switch Java queries via controlled config or repository routing. Cassandra lacks search-engine-style alias swaps; table switching/routing must be engineered at the application layer.
 
-## 13. Neo4j: dựng lại node và relationship theo khóa nghiệp vụ
+## 13. Neo4j: Rebuilding Nodes and Relationships by Business Keys
 
-Khi graph là một projection, quá trình rebuild cần quan tâm không chỉ số node, mà cả tính đúng của quan hệ: đúng tenant, đúng loại cạnh, không có cạnh mồ côi về mặt nghiệp vụ, không có quyền truy cập đã bị thu hồi và không tạo nhiều cạnh do replay.
+When the graph is a projection, rebuilds must preserve not just node counts but relationship correctness: right tenants, right edge types, zero business-orphan edges, zero revoked access paths, and zero duplicate edges from replay.
 
-### 13.1. Chuẩn bị constraints trước khi nạp
+### 13.1. Preparing Constraints Before Loading
 
-Với Neo4j 5.x, một ví dụ schema cho graph projection mới:
+In Neo4j 5.x, example schema for a new graph projection:
 
 ~~~cypher
 CREATE CONSTRAINT order_projection_unique_v42 IF NOT EXISTS
@@ -681,9 +681,9 @@ FOR (c:CustomerProjectionV42)
 REQUIRE (c.tenantId, c.customerId) IS UNIQUE;
 ~~~
 
-Tên label có thể gắn version hoặc đặt trong database tách biệt tùy chính sách. **Không bắt buộc** dùng label theo version cho mọi hệ; mục tiêu là các bản rebuild không xâm lấn graph đang phục vụ.
+Labels can embed versions or reside in a separate database per policy. Versioned labels are **not mandatory** for every system; the goal is isolating rebuilds from live serving graphs.
 
-Ví dụ upsert một order và nối tới customer:
+Example upserting an order and linking to its customer:
 
 ~~~cypher
 MERGE (o:OrderProjectionV42 {
@@ -704,11 +704,11 @@ MERGE (c:CustomerProjectionV42 {
 MERGE (o)-[:PLACED_BY]->(c);
 ~~~
 
-Điều kiện **o.version < $version** ngăn ghi chồng phiên bản trong tình huống **một writer theo aggregate** hoặc đã có cơ chế tuần tự hóa thích hợp. **Không suy ra rằng câu Cypher này tự cung cấp compare-and-set tuyệt đối khi nhiều writer cạnh tranh**: cần xác định transaction isolation, tranh chấp lock, retry và cách điều phối writers. Nếu các event có thể đến đồng thời từ nhiều nguồn, cần phép đồng bộ chắc chắn hơn (ví dụ single ordered worker per key hoặc ràng buộc cập nhật có kiểm soát).
+The `o.version < $version` predicate prevents version overwrites under **single-writer-per-aggregate** or serialized execution. **Do not assume this Cypher statement alone gives strict compare-and-set across concurrent writers**: examine transaction isolation, lock contention, retries, and writer coordination. If concurrent events can arrive from multiple workers, enforce stronger synchronization (e.g., single ordered worker per key or controlled update locking).
 
-Xử lý DELETE có thể giữ node mỏng **(tenantId, orderId, version, deleted=true)** để chặn sự kiện cũ, đồng thời gỡ các cạnh projection theo cùng transaction. Chỉ thực hiện hard delete và loại bỏ tombstone khi toàn bộ lịch sử có thể replay đã được xử lý hoặc có deletion ledger độc lập đủ bền.
+To handle DELETEs, keep a lightweight tombstone node `(tenantId, orderId, version, deleted=true)` to block stale events while detaching projection edges in the same transaction. Hard-delete tombstones only after all replayable history is processed or a durable external deletion ledger covers them.
 
-### 13.2. Gọi từ Neo4j Java Driver
+### 13.2. Calling from the Neo4j Java Driver
 
 ~~~java
 try (Session session = driver.session(
@@ -737,67 +737,67 @@ try (Session session = driver.session(
 }
 ~~~
 
-Mã minh họa giả định **driver** là org.neo4j.driver.Driver, **view** là OrderView; cần các import cho Session, SessionConfig, Values. Transaction function **executeWrite** có thể được driver retry theo chính sách khi gặp transient failure; vì vậy callback chỉ chứa các thao tác idempotent trong Neo4j. Các tác dụng phụ như publish event hoặc gọi payment API không được đặt trực tiếp vào callback có thể được thực thi nhiều lần.
+This assumes `driver` is `org.neo4j.driver.Driver` and `view` is `OrderView`, with imports for `Session`, `SessionConfig`, and `Values`. `executeWrite` transaction functions can be retried by the driver on transient failures, so callbacks must contain only idempotent Neo4j work. Side effects like publishing events or calling payment APIs must never live directly inside retryable callbacks.
 
-Khi phục hồi một Neo4j cluster có routing, các Java session đọc/ghi cần đúng URI và metadata routing; dùng bookmark khi ứng dụng yêu cầu causal read-after-write. Khi graph là projection, backfill lớn nên điều tiết số transaction và batch thay vì một transaction duy nhất khóa quá nhiều node.
+In routed Neo4j clusters, Java read/write sessions need proper URIs and routing metadata; use bookmarks when causal read-after-write is required. For large projection backfills, throttle transaction counts and batch sizes instead of locking huge numbers of nodes in a single transaction.
 
-### 13.3. Đối soát graph đúng quan hệ
+### 13.3. Reconciling Graph Relationships Accurately
 
-Một phép kiểm tra chỉ đếm node không phát hiện trường hợp customer của tenant A bị nối nhầm với order của tenant B. Cần kiểm tra:
+Counting nodes alone will not catch a customer from tenant A mistakenly linked to an order from tenant B. Verify:
 
-- Tổng số order node theo tenant và theo trạng thái, đối chiếu nguồn.
-- Số quan hệ PLACED_BY trên mỗi order; có nằm trong cardinality dự kiến hay không.
-- Các cạnh có trỏ tới customer cùng tenant và đúng business key không.
-- Các quan hệ ACL/quyền đã bị thu hồi trước recovery point có vô tình tái hiện không.
-- Hệ thống có thỏa các bất biến graph theo domain (không có cycle bị cấm, không có quan hệ sản phẩm không tồn tại, v.v.) không.
+- Total order nodes by tenant and status against the source.
+- `PLACED_BY` edge count per order matching expected cardinality.
+- Edges connecting to customers in the same tenant with matching business keys.
+- Revoked ACL/permission edges from before the recovery point not reappearing.
+- Domain graph invariants (no forbidden cycles, no dangling product links, etc.).
 
-Trong một số mô hình, Neo4j không thể dựng đầy đủ quan hệ chỉ từ order document. Nếu source thiếu dữ liệu relationship, cần xác định event log/nguồn bổ sung trước khi chọn graph làm bản dẫn xuất có thể tái tạo.
+In some models, Neo4j cannot derive all relationships from order documents alone. If origin records lack relationship data, identify supplemental event logs/sources before treating the graph as rebuildable.
 
-## 14. Search index, vector index và chỉ mục nội bộ
+## 14. Search Indexes, Vector Indexes, and Internal Indexes
 
-Nội dung trong search index thường có thể tái tạo, nhưng để cho kết quả tương đương phải giữ **không chỉ document** mà cả định nghĩa phép biến đổi.
+Search index contents are usually rebuildable, yet producing equivalent results requires preserving **not only documents** but transformation definitions.
 
-### 14.1. Manifest của index phải có version
+### 14.1. Index Manifests Must Be Versioned
 
-Một search index phục hồi đúng cần biết:
+A proper search index recovery tracks:
 
-| Cấu phần | Vì sao phải giữ |
+| Component | Why Preserve It |
 |---|---|
-| Mapping/schema | Kiểu dữ liệu, nested object, keyword/text, range và bộ lọc |
-| Analyzer/tokenizer | Quy tắc tách từ, normalizer, stop words, stemming |
-| Index template và pipeline | Transform, ingest processor, canonical field |
-| Document ID | Định danh ổn định để upsert/delete không tạo trùng |
-| Access-filter fields | Tenant, ACL, visibility; thiếu có thể gây lộ dữ liệu |
-| Source version / external version | Chặn overwrite bởi event cũ |
-| Embedding model version | Vectors từ hai model khác nhau có thể không so sánh tương thích |
-| Alias/routing và shard settings | Cách client Java đến đúng index; tài nguyên rebuild |
+| Mapping/schema | Field types, nested objects, keyword/text, ranges, and filters |
+| Analyzer/tokenizer | Tokenization, normalizers, stop words, stemming rules |
+| Index templates and pipelines | Transforms, ingest processors, canonical fields |
+| Document ID | Stable identity so upserts/deletes avoid duplicates |
+| Access-filter fields | Tenant, ACL, visibility; omission risks data leaks |
+| Source version / external version | Blocks overwrites by older events |
+| Embedding model version | Vectors from different models are not comparably compatible |
+| Alias/routing and shard settings | How Java clients reach the active index; rebuild resources |
 
-Nếu dùng Elasticsearch/OpenSearch, một quy trình phổ biến là tạo index **orders_v42**, backfill có bulk rate limit, replay event đến checkpoint chốt, kiểm chứng, rồi **đổi alias** được ứng dụng dùng để đọc. Tính nguyên tử của một thao tác đổi alias trong **cùng search cluster** không đồng nghĩa cutover nguyên tử xuyên Redis, Cassandra, Neo4j và MongoDB. Với nhiều kho, cần một coordinator/feature flag theo generation và thứ tự công bố rõ ràng.
+With Elasticsearch/OpenSearch, a common pattern creates `orders_v42`, backfills with bulk rate limits, replays events to the finalized checkpoint, verifies, and then **swaps the alias** read by the application. Atomic alias swaps within **one search cluster** do not create atomic cutover across Redis, Cassandra, Neo4j, and MongoDB. Across stores, use a generation-aware coordinator/feature flag and clear publication order.
 
-Một phép so sánh cần xác minh cả kết quả **tìm kiếm**:
+Comparison checks must also verify **search results**:
 
-- Các tài liệu đã xóa hoặc bị thu hồi quyền **không còn xuất hiện**, kể cả trong autocomplete/vectored retrieval.
-- Các truy vấn keyword, phrase, filter theo tenant, sort, pagination và facet trả kết quả đúng theo test fixture.
-- Analyzer và index mapping phù hợp với ngôn ngữ/sơ đồ dữ liệu sản phẩm.
-- Dữ liệu mới sau W0 đã được áp dụng với cùng quy tắc version; không có truy vấn tới index đang build dở.
+- Deleted or access-revoked documents **no longer appear**, including in autocomplete/vector retrieval.
+- Keyword, phrase, tenant-filtered, sort, pagination, and facet queries match test fixtures.
+- Analyzers and mappings suit product language and schemas.
+- Post-W0 updates apply under the same version rules; no queries hit half-built indexes.
 
-Với vector index, phải cố định model/tokenization/normalization, chiều vector, tham số ANN và metadata lọc. Khi đổi model embedding, kết quả search có thể khác dù nguồn document như nhau; xem đó là một **migration có đánh giá chất lượng tìm kiếm**, không phải lỗi restore đơn thuần.
+For vector indexes, pin model/tokenization/normalization, vector dimensions, ANN parameters, and filter metadata. Switching embedding models changes search results even for identical documents; treat that as a **migration with search-quality evaluation**, not a simple restore bug.
 
-### 14.2. MongoDB, Cassandra và Neo4j internal index khác với read model ngoài hệ
+### 14.2. MongoDB, Cassandra, and Neo4j Internal Indexes Differ from External Read Models
 
-MongoDB, Cassandra và Neo4j có cơ chế index riêng được engine duy trì trên dữ liệu cơ sở. Cách khôi phục đúng tùy loại backup và phiên bản. Ví dụ:
+MongoDB, Cassandra, and Neo4j maintain internal indexes over their own base data. Exact restoration depends on backup type and version:
 
-- Một physical backup có thể chứa index metadata/data files và khôi phục index cùng cơ sở dữ liệu.
-- Một logical export/import có thể yêu cầu chạy lại **createIndex/CREATE INDEX/constraint migration** theo quy định.
-- Một tính năng search/vector chuyên biệt có thể dùng dịch vụ index ngoài hoặc metadata index riêng, cần thêm pipeline/tài nguyên rebuild.
+- Physical backups may include index metadata/data files and restore indexes alongside the database.
+- Logical exports/imports may require re-running `createIndex`/`CREATE INDEX`/constraint migrations per plan.
+- Specialized external search/vector features may use external services or separate metadata, needing additional rebuild pipelines/resources.
 
-**Đừng xóa index gốc hàng loạt chỉ để "làm đúng thứ tự".** Xác minh index nào còn hợp lệ, index nào thiếu hoặc sai mapping rồi lập kế hoạch rebuild với ảnh hưởng CPU/I/O, query latency và dung lượng. Một unique constraint hoặc index phục vụ validation có thể là tiền điều kiện cho import an toàn.
+**Do not mass-drop native indexes merely to "follow an order."** Verify which indexes remain valid, which are missing or mis-mapped, and schedule rebuilds accounting for CPU/I/O, query latency, and disk space. Unique constraints or validation indexes may be prerequisites for safe importing.
 
-## 15. Checkpoint, retry và hiệu ứng ngoài database
+## 15. Checkpoints, Retries, and External Side Effects
 
-Thành phần thường khó khôi phục nhất là **bộ xử lý đồng bộ hóa**, bởi nó kết nối nhiều hệ thống với semantics khác nhau. Một producer có thể ghi source thành công nhưng publish event thất bại; một consumer có thể ghi projection thành công rồi crash trước khi ACK; một batch write có thể báo timeout dù vài item đã được áp dụng.
+The hardest component to recover is often the **synchronization pipeline**, bridging stores with differing semantics. A producer may commit the source yet fail to publish the event; a consumer may update a projection yet crash before ACKing; a bulk write may time out even though several items succeeded.
 
-### 15.1. Ghi checkpoint ở vị trí nào?
+### 15.1. Where to Persist Checkpoints
 
 ~~~text
 Read event e@offset 901
@@ -808,7 +808,7 @@ Validate schema, version, tenant, deletion
     v
 Apply to projection G42
     |
-    +--> ACK thành công và kiểm chứng toàn bộ item
+    +--> ACK succeeded and all items verified
     |        |
     |        v
     |    Persist checkpoint offset 901
@@ -816,58 +816,58 @@ Apply to projection G42
     +--> Timeout / unknown outcome
              |
              v
-        Read/verify target or retry idempotent
+        Read/verify target or retry idempotently
              |
              v
         Only then persist checkpoint
 ~~~
 
-Nếu **save checkpoint trước projection ACK**, hệ thống có thể mất event khi crash. Nếu **save checkpoint sau ACK**, event có thể lặp lại khi crash trước checkpoint. Vì vậy **at-least-once + idempotency** thường là thiết kế chủ động có thể triển khai trong nhiều kho. "Exactly once" phải nêu rõ phạm vi: một transaction có thể bảo đảm atomic write+offset trong cùng hệ, nhưng không tự có exactly-once xuyên MongoDB, Redis, Cassandra, Neo4j và bên thứ ba.
+Saving **checkpoints before projection ACKs** risks losing events on crash. Saving **checkpoints after ACKs** can replay events on crash before checkpointing. Hence **at-least-once + idempotency** is usually the practical design across multiple stores. Any "exactly-once" claim must state its exact boundary: one transaction may guarantee atomic write+offset inside a single system, not across MongoDB, Redis, Cassandra, Neo4j, and external parties.
 
-### 15.2. Retry theo loại lỗi
+### 15.2. Retrying by Error Category
 
-| Tình huống | Cách xử lý phù hợp |
+| Scenario | Appropriate Handling |
 |---|---|
-| Lỗi mạng tạm thời, request idempotent | Backoff có jitter, retry có giới hạn theo deadline |
-| Timeout khi ghi projection, outcome không rõ | Đọc đối chiếu bằng business key/version hoặc retry có version guard |
-| MongoDB transaction result không rõ | Theo cơ chế retry commit/đối soát của driver và idempotency key |
-| Conflict LWT/version | Đọc version hiện tại, bỏ stale update hoặc điều tra gap |
-| Event schema không hiểu | Đưa vào hàng lỗi/DLQ có kiểm soát, dừng checkpoint của partition nếu event cần thiết |
-| Không đủ quorum/routing unavailable | Báo degraded, chờ cơ chế hồi phục với deadline; không bỏ qua write bắt buộc |
-| Sự kiện không tồn tại nguồn sau policy rollback | Cô lập/quarantine, điều tra có được replay hay không |
-| Xóa bị từ chối bởi ACL hoặc lỗi quyền | Chặn publish, sửa quyền/đối soát; tránh để dữ liệu đã xóa tiếp tục lộ |
+| Transient network error, idempotent request | Exponential backoff with jitter, bounded retries within deadline |
+| Projection write timeout, outcome unknown | Read-verify by business key/version or retry with version guard |
+| MongoDB transaction outcome unknown | Follow driver commit-retry / reconciliation mechanisms and idempotency keys |
+| LWT/version conflict | Read current version, drop stale update or investigate gap |
+| Unrecognized event schema | Route to controlled DLQ, halt partition checkpoint if event is mandatory |
+| Insufficient quorum / routing unavailable | Report degraded, wait within deadline; never skip mandatory writes |
+| Event missing at source after policy rollback | Quarantine, investigate whether replay is permitted |
+| Delete rejected by ACL or permission error | Halt publishing, fix permissions/reconcile; prevent deleted data exposure |
 
-Retry không được phép tự làm tăng hiệu ứng bên ngoài. Nếu callback ghi MongoDB/Neo4j có thể retry, việc gửi email, thu tiền hoặc phát thông báo trong callback có thể chạy nhiều lần. Nên giữ nghiệp vụ có thẩm quyền trong transaction phù hợp và phát hành qua outbox/consumer idempotent, kèm cơ chế đối soát với hệ ngoài.
+Retries must never amplify external side effects. If a MongoDB/Neo4j write callback can retry, sending emails, charging cards, or firing notifications inside that callback can execute multiple times. Keep authoritative state inside proper transactions and emit externally via idempotent outbox/consumers with external reconciliation.
 
-### 15.3. Poison event và dead-letter queue
+### 15.3. Poison Events and Dead-Letter Queues
 
-Một event bị lỗi schema hoặc thiếu field quan trọng không nên được bỏ qua âm thầm để tăng tiến độ. Cần phân loại:
+Events with bad schemas or missing mandatory fields must not be silently skipped just to move faster. Classify them:
 
-- **Có thể sửa tự động:** mapper schema version cũ sang mới, field optional có default được kiểm duyệt.
-- **Có thể retry:** sự cố mạng/rate limit, khóa tạm thời, chưa tạo dependency node.
-- **Không thể xác định an toàn:** payload mâu thuẫn, thiếu nguồn, event sai tenant, delete không có version.
+- **Auto-fixable:** legacy-to-new schema mappers, reviewed defaults for optional fields.
+- **Retryable:** network/rate-limit glitches, temporary locks, missing dependency nodes not yet created.
+- **Unsafe to resolve automatically:** contradictory payloads, missing source records, cross-tenant errors, versionless deletes.
 
-Event loại cuối có thể được đưa vào DLQ cùng metadata kỹ thuật tối thiểu; **checkpoint tiến qua event đó chỉ khi quy trình đã có chính sách chấp nhận mất/quarantine có điều kiện và trạng thái projection không bị công bố sai**. Nếu event cần thiết cho tính đúng đắn, phải dừng partition/generation liên quan và báo lỗi nghiệm thu. Không được biến "DLQ tăng" thành một lỗi chỉ số nhỏ bỏ qua trong báo cáo cutover.
+The third class can route to a DLQ with minimal technical metadata; **advance the checkpoint past it only if policy explicitly allows conditional quarantine/loss without corrupting published projection state**. If the event is critical for correctness, stop the affected partition/generation and fail acceptance. Never dismiss a rising DLQ metric as minor during cutover reports.
 
-### 15.4. Thay đổi schema trong thời gian khôi phục
+### 15.4. Schema Changes Across Recovery Windows
 
-Một snapshot từ phiên bản schema 9 có thể được replay bằng service phiên bản 12. Nếu payload version 1 có field total là decimal string, trong khi version 3 dùng totalCents là integer, chỉ parse JSON thành Document rồi ghi sang Redis có thể làm sai số tiền.
+A snapshot from schema version 9 might be replayed by service version 12. If v1 payloads held `total` as a decimal string while v3 uses integer `totalCents`, naively parsing JSON into Documents and writing to Redis can corrupt monetary amounts.
 
-Quy trình an toàn:
+Safe process:
 
-1. Giữ **mã/schema của các phiên bản đã phát** hoặc migration đã được kiểm thử.
-2. Chuyển về một **canonical domain representation** theo chính sách rounding, timezone, null/default và Unicode rõ ràng.
-3. Đảm bảo code projection phiên bản G42 có thể đọc tất cả sự kiện từ W0 và dữ liệu source snapshot đã chọn.
-4. Kiểm thử chuyển schema bằng tập golden records, đặc biệt đối với money, permission, identity, enum và delete.
-5. Ghi **schemaVersion của generation** trong manifest; khi mapping thay đổi đáng kể, tạo generation mới và đối soát lại.
+1. Retain **code/schemas for released versions** or tested migrations.
+2. Normalize into a **canonical domain representation** with explicit rounding, timezone, null/default, and Unicode rules.
+3. Ensure G42 projection code can read all events from W0 onward plus the chosen source snapshot.
+4. Test schema transitions against golden records—especially money, permissions, identities, enums, and deletes.
+5. Record generation `schemaVersion` in manifests; when mappings change materially, create a new generation and re-reconcile.
 
-## 16. Cắt tuyến đọc (cutover) mà không công bố dữ liệu nửa vời
+## 16. Read Cutover Without Exposing Half-Built Data
 
-Mục tiêu của cutover là chuyển client từ projection cũ **G41** sang bản mới **G42** sau khi chứng minh G42 đủ dữ liệu và đủ mới. Trong giai đoạn này có thể tồn tại những request đang chạy với G41 và những request mới với G42; thiết kế phải xác định hành vi chấp nhận được.
+Cutover switches clients from old projection **G41** to new **G42** after proving **G42** is complete and fresh enough. During transition, in-flight requests may hit G41 while new ones hit G42; design for acceptable behavior.
 
-### 16.1. Cổng chuyển đổi bắt buộc
+### 16.1. Mandatory Cutover Gates
 
-Một gate gợi ý:
+Suggested gate sequence:
 
 ~~~text
 SOURCE_RESTORED
@@ -883,45 +883,45 @@ SOURCE_RESTORED
     -> OBSERVABILITY_STABLE
 ~~~
 
-Không chuyển từ BACKFILL_COMPLETE thẳng sang GENERATION_ACTIVE. **Backfill đủ dữ liệu tại W0** khác với **bản đã theo kịp nguồn tại W1**. Nếu nguồn đang nhận ghi, phải có watermark/checkpoint và tiêu chí lag.
+Never jump directly from `BACKFILL_COMPLETE` to `GENERATION_ACTIVE`. **Backfill completeness at W0** differs from **catching up with the source at W1**. Under live source writes, enforce watermarks/checkpoints and lag thresholds.
 
-### 16.2. Cắt tuyến đọc theo use case
+### 16.2. Read Cutover by Use Case
 
-| Luồng | Phụ thuộc | Cách công bố gợi ý |
+| Flow | Dependency | Suggested Rollout |
 |---|---|---|
-| Get order by ID | MongoDB nguồn | Có thể mở sớm sau source validation, kèm guard về quyền và trạng thái |
-| Get recent orders | Cassandra read model | Chỉ mở sau khi bảng mới đầy đủ và catch-up; có fallback nguồn nếu thiết kế cho phép |
-| Search orders | Search index | Giữ alias/route tạm ngừng hoặc old-index chỉ khi an toàn; đổi alias sau nghiệm thu |
-| Recent order status | Redis cache | Cache miss đọc nguồn; bật G42 sau kiểm tra TTL/version và tenant |
-| Customer relationship view | Neo4j graph | Chỉ bật sau kiểm chứng node, cạnh và ACL |
-| Dashboard tổng hợp từ nhiều kho | Redis + Cassandra + search + graph | Cần chính sách generation phối hợp hoặc ghi rõ phần dữ liệu đang degraded |
+| Get order by ID | Origin MongoDB | Can open early after source validation, with permission/state guards |
+| Get recent orders | Cassandra read model | Open only after new table is complete and caught up; optional source fallback |
+| Search orders | Search index | Pause alias/route or keep old index only if safe; swap alias after acceptance |
+| Recent order status | Redis cache | Read source on miss; enable G42 after TTL/version and tenant checks |
+| Customer relationship view | Neo4j graph | Enable only after verifying nodes, edges, and ACLs |
+| Cross-store aggregate dashboard | Redis + Cassandra + search + graph | Requires coordinated generation policy or explicit degraded labeling |
 
-Một **read gateway/repository router** có thể đọc generation trong config versioned. Để tránh request tổng hợp lẫn G41/G42, lấy **một generation snapshot ở đầu request** và truyền xuống các repository, hoặc bật chế độ đọc nguồn/hạn chế endpoint trong lúc các kho chưa sẵn sàng. Điều này là trách nhiệm tầng ứng dụng: không có thao tác đổi alias chung, nguyên tử, trên cả Redis, Cassandra, Neo4j và search engine.
+A **read gateway/repository router** can read active generation from versioned config. To prevent composite requests from mixing G41/G42, capture **one generation snapshot at request start** and pass it down to repositories, or fall back to source/restrict endpoints while stores finish preparing. This is application-tier responsibility: no atomic cross-store alias swap spans Redis, Cassandra, Neo4j, and search engines together.
 
-### 16.3. Cơ chế chuyển an toàn
+### 16.3. Safe Cutover Mechanics
 
-1. Cố định các checkpoint/barrier W1 cần đạt của từng log partition và xác nhận event đã ACK tới đó.
-2. Kiểm tra số lượng, ID, hash canonical, delete/ACL và kết quả truy vấn mẫu trên generation G42.
-3. Chạy **canary read** hoặc shadow compare với một tập request/tenant đã xác định, không ghi kết quả thử vào dữ liệu nghiệp vụ.
-4. Ghi cấu hình generation/alias mới bằng một thay đổi có kiểm soát; client Java refresh route theo chiến lược và không cache pointer vô hạn.
-5. Giám sát 4xx/5xx, stale read, số lỗi projection, p95/p99, dữ liệu lộ sai tenant và độ trễ event.
-6. Khi ổn định, mới cho phép dọn thế hệ cũ theo chính sách retention và xóa dữ liệu.
+1. Pin target barriers **W1** per log partition and confirm events ACKed through them.
+2. Verify counts, IDs, canonical hashes, deletes/ACLs, and sample query outputs on generation G42.
+3. Run **canary reads** or shadow comparisons on selected requests/tenants without writing test artifacts into business data.
+4. Publish new generation/alias config in one controlled change; Java clients refresh routes per strategy without caching pointers forever.
+5. Monitor 4xx/5xx, stale reads, projection errors, p95/p99, cross-tenant leakage, and event lag.
+6. Only once stable, permit retiring the old generation per retention and erasure policies.
 
-Nếu nguồn được restore về trước thời điểm của G41, **G41 có thể chứa dữ liệu chưa được chấp thuận hoặc sai nguồn**. Không mặc định tiếp tục sử dụng G41 trong khi rebuild. Đối với sự cố khôi phục dữ liệu gốc, khả năng tắt một số truy vấn hoặc đọc trực tiếp nguồn thường an toàn hơn công bố projection cũ.
+If the source restored to a point earlier than **G41**, **G41 may hold unapproved or divergent data**. Never keep serving G41 by default during rebuilds. In origin-recovery incidents, disabling secondary queries or reading the source directly is generally safer than exposing stale projections.
 
-### 16.4. Rollback sau cutover
+### 16.4. Post-Cutover Rollback
 
-Rollback một pointer G42 → G41 chỉ an toàn nếu G41 vẫn đúng và đã bắt kịp các sự kiện mới. Nếu từ lúc bật G42, G41 không còn được cập nhật, G41 có thể quá cũ và vi phạm dữ liệu xóa/ACL mới. Cần có một trong các phương án:
+Rolling a pointer back from G42 → G41 is safe only if G41 remains valid and caught up on new events. If G41 stopped receiving updates once G42 activated, G41 becomes stale and can violate recent deletions/ACLs. Choose one option:
 
-- Giữ G41 tiếp tục đồng bộ trong thời gian rollback, đồng thời xác minh G41 không chứa dữ liệu đã bị thu hồi; hoặc
-- Chuyển API sang đọc trực tiếp từ nguồn/đặt chế độ degraded, rồi rebuild bản khác; hoặc
-- Tạm dừng ghi và áp một quy trình catch-up có kiểm chứng trước khi đổi lại.
+- Keep G41 synced during the rollback window while ensuring it contains zero revoked data; or
+- Route API reads directly to source / enter degraded mode while building another generation; or
+- Pause writes and run a verified catch-up before switching back.
 
-Rollback projection **không đồng nghĩa rollback nguồn nghiệp vụ**. Nếu nguồn đã nhận giao dịch mới sau recovery point, không được đưa nguồn trở lại snapshot cũ chỉ để sửa một bug của index. Cần phân loại hành động theo ranh giới dữ liệu gốc.
+Rolling back a projection **does not mean rolling back the business source**. If the origin already accepted new transactions post-recovery, never revert the source to an old snapshot just to fix an index bug. Keep actions scoped to origin boundaries.
 
-### 16.5. Độ mới tại cutover
+### 16.5. Freshness at Cutover
 
-Giả sử log partition A đã xử lý đến 10:04 và B chỉ đến 10:01. Việc nói "rebuild xong lúc 10:04" là sai nếu có order thuộc partition B bị thiếu. Ghi các vị trí cụ thể trong manifest:
+Suppose log partition A reached 10:04 while B only reached 10:01. Claiming "rebuild finished as of 10:04" is false if orders in partition B are missing. Record exact per-partition positions in the manifest:
 
 ~~~yaml
 generation: G42
@@ -940,13 +940,13 @@ validation:
 cutover_state: READY
 ~~~
 
-Nếu log nguồn không có cơ chế đảm bảo offset đến đủ tất cả partition, phải xác định một signal hoàn tất khác, ví dụ barrier event có acknowledgement từng partition. Không tự lấy offset lớn nhất của một partition để đại diện cho toàn log.
+If the source log cannot guarantee offsets across all partitions, define another completion signal—such as a barrier event acknowledged per partition. Never pick the highest offset from one partition to represent the whole log.
 
-## 17. Lập ngân sách RTO và công suất rebuild
+## 17. Budgeting RTO and Rebuild Capacity
 
-Việc khôi phục có thể thất bại mục tiêu thời gian dù mọi câu lệnh đều đúng. Nếu phục hồi 12 triệu document và pipeline xử lý hiệu dụng 4.000 document/giây, riêng đường quét lý tưởng đã cần khoảng **3.000 giây, tức 50 phút**, chưa tính truy vấn nguồn, chuyển mạng, retry, ghi nhiều sink, xây index, catch-up, validation và cutover. Khi source/sink dùng chung I/O hoặc cluster vừa phục hồi đang replication, throughput có thể giảm mạnh.
+Recovery can miss time targets even when every command is correct. Restoring 12 million documents at an effective pipeline rate of 4,000 docs/sec requires **3,000 seconds (50 minutes)** just for the ideal scan, excluding source queries, network transfers, retries, multi-sink writes, indexing, catch-up, validation, and cutover. When source and sinks contend for I/O or a newly restored cluster is actively replicating, throughput drops sharply.
 
-Lập ngân sách thời gian theo từng giai đoạn:
+Budget time by phase:
 
 ~~~text
 T_ready_critical =
@@ -965,111 +965,111 @@ T_ready_all =
   + T_cutover
 ~~~
 
-Nếu các projection không phụ thuộc lẫn nhau và có đủ tài nguyên, thời gian backfill tổng thể có thể gần **max(thời gian từng sink)** hơn là tổng thời gian. Tuy vậy, chạy chúng song song có thể tranh nguồn đọc, mạng và CPU, khiến từng sink chậm hơn. Cần benchmark cùng topology, dữ liệu và giới hạn tải gần thực tế.
+If projections are mutually independent with ample resources, total backfill time nears **max(per-sink duration)** rather than their sum. Yet parallel backfills contend for source reads, network, and CPU, slowing each sink down. Benchmark under realistic topology, volume, and load limits.
 
-### 17.1. Ưu tiên đường phục vụ thiết yếu
+### 17.1. Prioritizing Critical Serving Paths
 
-Không phải lúc nào search, recommendation và dashboard đều cần trở lại cùng lúc. Chẳng hạn:
+Search, recommendations, and dashboards do not always need to return simultaneously. For example:
 
-| Dịch vụ | Nguồn phục vụ sau restore | Ưu tiên | Điều kiện tối thiểu |
+| Service | Post-Restore Serving Source | Priority | Minimum Condition |
 |---|---|---|---|
-| Xem đơn hàng theo ID | MongoDB nguồn đã kiểm chứng | Cao | Giao dịch và ACL đúng, latency chấp nhận được |
-| Trạng thái đơn hàng | MongoDB nguồn hoặc Redis cache mới | Cao | Không trả stale status đã bị hủy/sửa |
-| Danh sách đơn theo khách hàng | Cassandra read model mới hoặc truy vấn nguồn có giới hạn | Trung bình | Phân trang đúng, catch-up và đối soát hoàn tất |
-| Search toàn văn | Search index thế hệ mới | Trung bình | Đủ mapping, ACL và delete, index hoàn chỉnh |
-| Đồ thị gợi ý | Neo4j projection mới | Thấp hoặc tùy nghiệp vụ | Quan hệ đúng, không lộ liên kết đã bị thu hồi |
-| Dashboard thống kê | Projection tổng hợp hoặc tính lại từ nguồn | Tùy SLO | Có nhãn độ mới và mức dữ liệu bao phủ |
+| Get order by ID | Verified origin MongoDB | High | Valid transactions and ACLs, acceptable latency |
+| Order status | Origin MongoDB or fresh Redis cache | High | Never return stale status for canceled/edited orders |
+| Orders by customer | New Cassandra read model or bounded source query | Medium | Accurate pagination, catch-up, and reconciliation complete |
+| Full-text search | New-generation search index | Medium | Complete mappings, ACLs, deletes, finished indexing |
+| Recommendation graph | New Neo4j projection | Low or domain-dependent | Accurate edges, zero revoked links exposed |
+| Analytics dashboard | Aggregate projection or source recompute | Per SLO | Explicit freshness labels and data coverage indicators |
 
-Các mức ưu tiên chỉ là ví dụ; hệ thống phát hiện gian lận có thể cần graph trở lại trước khi chấp nhận thanh toán. Điều quan trọng là **tách mốc khôi phục khả năng phục vụ tối thiểu khỏi mốc khôi phục đầy đủ mọi bản dẫn xuất**.
+Priorities are examples; fraud detection might require the graph back up before accepting payments. The key is **separating the milestone for minimum critical serviceability from full restoration of every derived view**.
 
-### 17.2. Tối ưu có điều kiện
+### 17.2. Conditional Optimizations
 
-- **Phân vùng công việc** theo tenant, ngày, khoảng khóa hoặc token range; phân công worker có checkpoint riêng và giới hạn độ song song.
-- **Batching** nhiều upsert vào Redis/Cassandra/search/Neo4j khi SDK và semantics phù hợp, nhưng phải đọc kết quả từng item của bulk nếu API có partial failure.
-- **Projection chuyên biệt:** chỉ đọc những field cần cho phép dựng, tránh kéo blob lớn hoặc field nhạy cảm không dùng.
-- **Thứ tự dựng index:** nếu cho phép, cân nhắc bulk load rồi build index lớn; ngược lại phải giữ constraint quan trọng trong suốt quá trình load. Quyết định theo engine, phiên bản và thử nghiệm I/O.
-- **Đặt rate limit theo SLO nguồn:** source vừa restore có thể đang phục hồi replica, warm filesystem cache hoặc làm repair; backfill không được phá vỡ dịch vụ thiết yếu.
-- **Dùng incremental rebuild** nếu có đủ baseline và log liên tục; không dùng incremental khi chưa thể chứng minh không có gap.
-- **Lưu manifest và checkpoint bền vững** để chạy tiếp từ điểm đã ACK khi job bị restart; tránh phải quét lại toàn bộ.
+- **Work sharding** by tenant, date, key range, or token range; give workers isolated checkpoints and bounded concurrency.
+- **Batching** upserts into Redis/Cassandra/search/Neo4j where SDK semantics fit, checking per-item results if APIs allow partial failures.
+- **Projected reads:** fetch only fields needed for materialization, skipping large blobs or unused sensitive fields.
+- **Index build ordering:** if permissible, consider bulk loading before building large indexes; otherwise maintain critical constraints during loading. Decide by engine, version, and I/O testing.
+- **Throttle by source SLO:** a freshly restored source may still be healing replicas, warming page caches, or running repairs; backfills must not starve critical APIs.
+- **Incremental rebuilds** when baseline and gapless logs exist; never run incrementally without proving zero gaps.
+- **Durable manifests and checkpoints** to resume from the last ACKed position after worker restarts without full re-scans.
 
-Không rút ngắn công đoạn kiểm chứng nguồn hoặc kiểm tra deletion chỉ để đạt chỉ tiêu thời gian. Nếu không thể đáp ứng cả tính đúng đắn và RTO bằng kiến trúc hiện tại, báo rõ hạn chế và thay đổi chiến lược backup/projection trước sự cố tiếp theo.
+Never cut source validation or deletion checks just to hit a time target. If the current architecture cannot satisfy both correctness and RTO, report the gap and redesign backup/projection strategies before the next incident.
 
-## 18. Runbook vận hành: từ phát hiện tới công bố phục hồi
+## 18. Operational Runbook: From Detection to Declaring Recovery
 
-Runbook là trình tự hành động có thể thực thi lại với thông tin cụ thể: phiên bản, target, người chịu trách nhiệm, deadline và bằng chứng. Không nên dựa vào việc một kỹ sư nhớ các lệnh trong lúc sự cố.
+A runbook is a repeatable execution sequence with concrete specifics: versions, targets, owners, deadlines, and evidence. Never depend on engineers memorizing commands mid-incident.
 
-| Bước | Người/nhóm phụ trách | Việc làm | Bằng chứng và cổng quyết định |
+| Step | Owner/Team | Action | Evidence and Decision Gate |
 |---|---|---|---|
-| 01. Xác nhận phạm vi | Incident commander + domain owner | Nhận diện hệ nguồn, miền dữ liệu, thời gian lỗi, tenant bị ảnh hưởng | Incident ID, phạm vi ảnh hưởng, dữ liệu nào có thẩm quyền |
-| 02. Cô lập | Application/SRE | Gating writes/consumer và công bố degraded mode | Không còn đường ghi không kiểm soát vào kho cần restore |
-| 03. Giữ bằng chứng | SRE/DBA/Security | Giữ backup, change log, audit, keys, schema và trạng thái lỗi | Manifest, retention bảo đảm qua hết rebuild |
-| 04. Chọn recovery point | Domain owner + DBA | So sánh RPO, giao dịch thật, external side effects, thời điểm lỗi | Recovery point được phê duyệt theo nghiệp vụ |
-| 05. Chuẩn bị target | DBA/Platform | Dựng storage, topology, network, KMS, volume, permissions | Restore target cô lập, đủ dung lượng và quyền |
-| 06. Restore nguồn | DBA | Restore backup, áp PITR theo công cụ hỗ trợ | Restore task hoàn tất, lỗi engine bằng 0 |
-| 07. Kiểm chứng nguồn | Domain + SRE | Kiểm tra transaction, unique keys, count/hash, xóa, ACL, replica | Biên bản source validation đạt; nếu lỗi phải dừng |
-| 08. Tạo generation | Data/Java team | Tạo schema, index, constraints ở target dẫn xuất mới | Schema/mapping version và generation ID được ghi |
-| 09. Backfill | Data/Java team | Quét nguồn ổn định theo page/partition; ghi idempotent | Tiến độ, checkpoint sau sink ACK, lỗi từng sink |
-| 10. CDC catch-up | Data/Java team | Replay các event hợp lệ từ W0 đến barrier W1 | Không còn gap, DLQ bắt buộc được giải quyết |
-| 11. Reconciliation | Domain + QA | Đối chiếu ID, nội dung, quan hệ, TTL, delete, ACL, query | Biên bản mismatch và tiêu chí nghiệm thu đạt |
-| 12. Cutover | SRE + service owner | Bật generation đã duyệt cho từng API | Routing thực tế, canary pass, monitoring ổn định |
-| 13. Mở ghi/khôi phục đầy đủ | Service owner | Gỡ write gate có kiểm soát; giám sát event mới | Source/projections tiếp tục hội tụ; SLO đạt |
-| 14. Kết thúc incident | Incident commander | Bảo lưu bằng chứng và kết quả diễn tập, đánh giá RTO/RPO | Postmortem, bản nâng cấp backup/rebuild backlog |
+| 01. Confirm scope | Incident commander + domain owner | Identify origin systems, data domains, fault window, affected tenants | Incident ID, impact scope, authoritative data owners |
+| 02. Isolate | Application/SRE | Gate writes/consumers and declare degraded mode | Zero uncontrolled write paths to stores needing restore |
+| 03. Preserve evidence | SRE/DBA/Security | Retain backups, change logs, audits, keys, schemas, fault state | Manifests, retention protected across full rebuild |
+| 04. Select recovery point | Domain owner + DBA | Weigh RPO, real transactions, external side effects, fault timestamp | Business-approved recovery point |
+| 05. Prepare target | DBA/Platform | Provision storage, topology, network, KMS, volumes, permissions | Isolated restore target with sufficient space and access |
+| 06. Restore source | DBA | Restore backup, apply supported PITR | Restore job finished, zero engine errors |
+| 07. Validate source | Domain + SRE | Verify transactions, unique keys, counts/hashes, deletes, ACLs, replicas | Source validation passes; halt if any failure |
+| 08. Provision generation | Data/Java team | Create schemas, indexes, constraints on new derived targets | Schema/mapping versions and generation ID logged |
+| 09. Backfill | Data/Java team | Scan steady source by page/partition; idempotent writes | Progress, checkpoints after sink ACKs, per-sink errors |
+| 10. CDC catch-up | Data/Java team | Replay valid events from W0 to barrier W1 | Zero gaps, blocking DLQ items resolved |
+| 11. Reconciliation | Domain + QA | Compare IDs, payloads, relationships, TTLs, deletes, ACLs, queries | Mismatch report and acceptance criteria passed |
+| 12. Cutover | SRE + service owner | Enable approved generation per API | Live routing, canary pass, monitoring stable |
+| 13. Open writes / full recovery | Service owner | Lift write gate cleanly; monitor incoming events | Source/projections continue converging; SLOs met |
+| 14. Close incident | Incident commander | Archive evidence and drill results, evaluate RTO/RPO | Postmortem, backup/rebuild backlog improvements |
 
-Trong incident thật, một số bước có thể gộp hoặc chạy song song, nhưng **cổng nguồn đúng, log đầy đủ, dữ liệu dẫn xuất đúng** không được bỏ qua. Bất kỳ trường hợp không đủ bằng chứng đều phải có trạng thái riêng như **BLOCKED**, **NEEDS_RECONCILIATION** hoặc **DEGRADED**, thay vì ghi PASS giả.
+During real incidents some steps merge or run concurrently, yet **valid source gate, gapless logs, and verified derived data** must never be skipped. Any gap in evidence must enter explicit statuses like **BLOCKED**, **NEEDS_RECONCILIATION**, or **DEGRADED**, never a fake PASS.
 
-### 18.1. Bảng quyết định khi không thể hoàn thành
+### 18.1. Decision Matrix When Completion Fails
 
-| Triệu chứng | Hành động an toàn | Không nên làm |
+| Symptom | Safe Action | What Not to Do |
 |---|---|---|
-| Backup nguồn lỗi checksum | Thử backup khác/đường PITR được xác minh, điều tra | Cố phục hồi rồi công bố dữ liệu không kiểm chứng |
-| Thiếu log W0 → W1 | Ngừng cutover, resnapshot hoặc đối soát đủ bằng chứng | Bỏ qua đoạn gap để dashboard hiển thị "xanh" |
-| Source còn lệch ledger thanh toán | Giữ giao dịch cần reconciliation, phối hợp payment owner | Gửi lại yêu cầu thu tiền chỉ vì DB thiếu bản ghi |
-| Index build sai mapping | Bỏ generation lỗi, rebuild đúng schema | Đổi alias rồi chờ người dùng báo sai |
-| Redis cache xuất hiện stale delete | Tắt/cache bypass, kiểm tra tombstone/version và retention | FLUSHALL trên instance chia sẻ |
-| Cassandra read model sai thứ tự | Dừng consumer, xác minh timestamp/version và rebuild target | Retry write cũ vô hạn |
-| Graph sai tenant/ACL | Chặn route ngay, sửa từ nguồn đúng, audit dữ liệu lộ | Giữ hoạt động vì node count vẫn khớp |
-| Validation kéo dài vượt RTO | Mở API đọc nguồn thiết yếu nếu an toàn, công bố degraded | Bỏ kiểm tra xóa/ACL để đạt SLA trên giấy |
+| Source backup checksum fails | Try an earlier verified backup/PITR path, investigate | Force restore and publish unverified data |
+| Missing logs W0 → W1 | Halt cutover, resnapshot or reconcile with full evidence | Skip the gap to make dashboards look "green" |
+| Source diverges from payment ledger | Hold affected transactions for reconciliation, involve payment owner | Re-charge payments merely because DB lacks records |
+| Index built with wrong mapping | Discard bad generation, rebuild with right schema | Swap alias and wait for user bug reports |
+| Redis cache shows stale deletes | Disable/bypass cache, verify tombstones/versions and retention | Run `FLUSHALL` on a shared instance |
+| Cassandra read model out of order | Stop consumers, check timestamps/versions, rebuild target | Retry old writes indefinitely |
+| Graph has wrong tenant/ACL | Block route immediately, fix from right source, audit exposed data | Leave running because node counts match |
+| Validation drags past RTO | Open critical source reads if safe, declare degraded mode | Skip deletion/ACL checks to look compliant on paper |
 
-## 19. Đo lường, giám sát và kiểm toán quá trình khôi phục
+## 19. Measuring, Monitoring, and Auditing Recovery
 
-Để biết rebuild đang đạt tiến độ hay đang âm thầm mất dữ liệu, cần đo ít nhất bốn nhóm: **nguồn**, **tiến độ dẫn xuất**, **tính đúng đắn**, **tác động tới dịch vụ**.
+To know whether a rebuild is progressing or silently dropping data, measure at least four areas: **source**, **derived progress**, **correctness**, and **service impact**.
 
-### 19.1. Các chỉ số nên có
+### 19.1. Recommended Metrics
 
-| Nhóm | Chỉ số/thuộc tính | Ý nghĩa |
+| Group | Metric / Attribute | Meaning |
 |---|---|---|
-| Nguồn | source_restore_duration_seconds | Thời gian restore nguồn gốc |
-| Nguồn | source_validation_failed_total | Bất biến nguồn chưa đạt |
-| Tiến độ | projection_processed_total theo target/generation | Số event/record đã xử lý |
-| Tiến độ | projection_successful_writes_total | Số write đã ACK thành công |
-| Tiến độ | checkpoint_offset / checkpoint_age | Vị trí và độ mới của tiến độ thực |
-| Tiến độ | event_lag_seconds hoặc event_lag_records | Khoảng cách với nguồn |
-| Dữ liệu | projection_mismatch_total | Số record không khớp nguồn theo tiêu chí đối soát |
-| Dữ liệu | stale_event_dropped_total | Số event cũ được guard bỏ qua |
-| Dữ liệu | deleted_record_resurrection_total | Mọi trường hợp delete bị tái hiện; phải điều tra nghiêm trọng |
-| Dữ liệu | cross_tenant_violation_total | Phát hiện sai tenant/ACL; phải chặn công bố |
-| Lỗi | projection_retry_total, dlq_event_total | Khả năng mất tiến độ, loại lỗi |
-| Tác động | db_cpu/io, heap, gc_pause, pool_wait, p99 | Backfill có gây quá tải nguồn/sink không |
-| Dịch vụ | read_fallback_total, stale_response_total | Khách hàng có bị đọc sai hoặc giảm chất lượng |
-| Điều phối | active_generation / generation_cutover_epoch | Client đang truy cập thế hệ nào |
+| Source | `source_restore_duration_seconds` | Origin restore duration |
+| Source | `source_validation_failed_total` | Unmet source invariants |
+| Progress | `projection_processed_total` per target/generation | Events/records processed |
+| Progress | `projection_successful_writes_total` | Successfully ACKed writes |
+| Progress | `checkpoint_offset` / `checkpoint_age` | Position and freshness of real progress |
+| Progress | `event_lag_seconds` or `event_lag_records` | Distance behind source |
+| Data | `projection_mismatch_total` | Records disagreeing with source per reconciliation rules |
+| Data | `stale_event_dropped_total` | Stale events dropped by guards |
+| Data | `deleted_record_resurrection_total` | Any deleted record reappearing; triggers critical investigation |
+| Data | `cross_tenant_violation_total` | Tenant/ACL leak detected; must block publication |
+| Errors | `projection_retry_total`, `dlq_event_total` | Risk of stalled progress, failure modes |
+| Impact | `db_cpu/io`, `heap`, `gc_pause`, `pool_wait`, `p99` | Whether backfill overloads source/sinks |
+| Service | `read_fallback_total`, `stale_response_total` | Whether users experience wrong reads or degraded service |
+| Coordination | `active_generation` / `generation_cutover_epoch` | Which generation clients actively query |
 
-Chỉ dùng label có cardinality kiểm soát như **service, environment, target, generation, partition nhóm**. Không đưa orderId, customerId, email, token hoặc full payload vào metric label/log. Log kỹ thuật cần có **recoveryId**, **sourceWatermark**, **generation**, **tenant scope an toàn**, **eventId đã pseudonymize nếu cần**, trạng thái ACK và nguyên nhân lỗi.
+Use bounded-cardinality labels such as **service, environment, target, generation, partition group**. Never place `orderId`, `customerId`, email, token, or full payloads into metric labels or logs. Technical logs should capture **recoveryId**, **sourceWatermark**, **generation**, **safe tenant scope**, **pseudonymized eventId if needed**, ACK status, and error reasons.
 
-### 19.2. Quan sát phải gắn với quyết định
+### 19.2. Tying Observability to Decisions
 
-Ví dụ:
+Examples:
 
-- **ALERT:** event log retention còn 1 giờ nhưng ước tính catch-up mất 3 giờ → cần giữ log dài hơn/ngừng công bố trước khi log biến mất.
-- **BLOCKER:** found 1 record vi phạm deletion suppression → không chuyển route của miền bị ảnh hưởng.
-- **WARNING:** Redis cache hit ratio thấp trong 30 phút đầu → có thể chấp nhận nếu source fallback vẫn đáp ứng SLO.
-- **BLOCKER:** consumer checkpoint của partition 4 chưa vượt barrier trong khi các partition khác đã vượt → chưa cutover dữ liệu toàn miền.
-- **WARNING:** số lượng bản ghi projection bằng nguồn nhưng p99 search gấp đôi → đánh giá index/mapping/capacity trước khi tăng tỷ lệ canary.
+- **ALERT:** event log retention has 1 hour left while estimated catch-up takes 3 hours → extend retention / halt publishing before logs expire.
+- **BLOCKER:** found 1 record violating deletion suppression → block routing for the affected domain.
+- **WARNING:** low Redis cache hit ratio in first 30 minutes → acceptable if source fallback satisfies SLOs.
+- **BLOCKER:** partition 4 consumer checkpoint has not passed barrier while others have → hold domain-wide data cutover.
+- **WARNING:** projection counts match source yet search p99 doubled → inspect index/mapping/capacity before increasing canary traffic.
 
-Việc xác định severity và threshold cần được chốt trước diễn tập; những số liệu trên chỉ minh họa cách dùng chỉ số thành cổng quyết định.
+Define severities and thresholds before drills; the figures above illustrate turning metrics into decision gates.
 
-### 19.3. Lưu bằng chứng sau khôi phục
+### 19.3. Preserving Post-Recovery Evidence
 
-Biên bản nên giữ:
+The record should preserve:
 
 ~~~yaml
 recovery_id: order-recovery-2026-example
@@ -1104,40 +1104,40 @@ open_followups:
   - Reconcile external side effects for ambiguous commits
 ~~~
 
-Các trường **measured-not-estimated** cần được thay bằng dữ liệu đo thật trong incident; để nguyên placeholder là **chưa nghiệm thu**. Tùy hệ thống, phải ghi phiên bản snapshot/log/schema/driver và kết quả chi tiết trên object storage hoặc hệ thống incident audit được phân quyền.
+Replace `measured-not-estimated` with actual incident measurements; leaving placeholders means **unaccepted**. Depending on system needs, record snapshot/log/schema/driver versions and detailed outputs in restricted object storage or an incident audit repository.
 
-## 20. Kiểm thử khôi phục trước khi cần khôi phục thật
+## 20. Testing Recovery Before a Real Incident Hits
 
-Một backup chưa được restore thử chỉ là **ứng viên để khôi phục**. Diễn tập theo lịch là cách biết liệu bản sao lưu, khóa giải mã, công cụ restore, thời gian, event log retention và code rebuild có còn hoạt động cùng nhau hay không.
+An untested backup is merely a **candidate for recovery**. Scheduled drills reveal whether backups, decryption keys, restore tools, timings, event log retention, and rebuild code still work together.
 
-### 20.1. Ma trận kiểm thử end-to-end
+### 20.1. End-to-End Test Matrix
 
-| Mã | Điều kiện đầu vào | Kịch bản gây lỗi hoặc thay đổi | Oracle bắt buộc |
+| ID | Precondition | Fault or Change Scenario | Mandatory Oracle |
 |---|---|---|---|
-| B01 | Source snapshot có order version 10 | Khôi phục MongoDB, dựng index | Không mất order, unique constraint đúng, truy vấn theo customer dùng index dự kiến |
-| B02 | Source order + outbox cùng transaction | Cắt kết nối gần commit rồi restore từ điểm hợp lệ | Không có order/outbox nửa chừng; ambiguous commit được đối soát theo key |
-| B03 | Snapshot ở W0, event v11, v12 sau W0 | Backfill trong khi CDC tiếp tục | Projection có v12; không bỏ sót sự kiện |
-| B04 | Backfill đã ghi record rồi worker crash trước checkpoint | Restart worker từ checkpoint cũ | Replay tạo tối đa một record nghiệp vụ, không tăng version sai |
-| B05 | Event v13 đến trước v12 | Phát lại lệch thứ tự | Kết quả v13, không bị ghi đè v12 |
-| B06 | Snapshot v20 còn record, event DELETE v22 | Delete đến trước worker backfill chậm | Không tái hiện record sau cutover; version guard/tombstone giữ v22 |
-| B07 | Session hết hạn trước thời điểm rebuild | Rebuild Redis và test TTL | Không hồi sinh session hết hạn |
-| B08 | Event log thiếu một đoạn từ W0 | Giả lập retention ngắn hoặc mất partition checkpoint | Cổng CDC catch-up báo lỗi, cutover bị chặn |
-| B09 | Cassandra target có bản v11, log phát v10 | Replay với write timestamp có thể sai | Không để v10 ghi đè; kiểm tra version và kết quả truy vấn |
-| B10 | Source có 100 order, graph chỉ tạo 99 quan hệ | Gây lỗi partial batch Neo4j | Graph validation fail, không công bố generation |
-| B11 | Search index mới thiếu ACL filter | Chạy canary search nhiều tenant | Không lộ tenant; thiếu ACL phải chặn cutover |
-| B12 | Consumer gặp unknown outcome khi ghi sink | Timeout sau khi sink đã nhận write | Retry/reconciliation idempotent, checkpoint sau ACK |
-| B13 | Source restore về thời điểm trước payment callback | Đối soát với external ledger | Không tự thu tiền lại; business state được hòa giải theo chứng cứ |
-| B14 | Nhiều source miền phục hồi điểm khác nhau | Restore hai kho rồi dựng dashboard | Ghi rõ quan hệ chưa nhất quán; không tuyên bố transaction đa kho được giữ |
-| B15 | Rebuild G42 mất điện giữa chừng | Restart với manifest/checkpoint còn nguyên | Tiếp tục an toàn, không reset tiến độ hoặc tạo bản trùng |
-| B16 | Redis/Neo4j/Cassandra target chậm | Giới hạn băng thông hoặc tăng latency | Worker giữ giới hạn bộ nhớ, backpressure và timeout có kiểm soát |
-| B17 | Đang cutover có request kéo dài | Chuyển generation trong lúc request xử lý | Một request không trộn nguồn/generation theo quy tắc API đã định |
-| B18 | Xóa dữ liệu cá nhân đã có hiệu lực sau snapshot | Restore từ backup cũ | Suppression/deletion tiếp tục có hiệu lực trước khi public |
+| B01 | Source snapshot with order version 10 | Restore MongoDB, build indexes | Zero lost orders, valid unique constraints, customer query uses expected index |
+| B02 | Source order + outbox in same transaction | Cut connection near commit, restore from valid cut | Zero half-applied order/outbox; ambiguous commits reconciled by key |
+| B03 | Snapshot at W0, events v11, v12 after W0 | Backfill while CDC continues | Projection holds v12; zero skipped events |
+| B04 | Backfill writes record, worker crashes before checkpoint | Restart worker from prior checkpoint | Replay yields at most one business record, no spurious version bumps |
+| B05 | Event v13 arrives before v12 | Out-of-order delivery | Result stays v13, never overwritten by v12 |
+| B06 | Snapshot v20 holds record, event DELETE v22 | Delete arrives before slow backfill worker | Record never reappears post-cutover; version guard/tombstone keeps v22 |
+| B07 | Session expires prior to rebuild | Rebuild Redis and verify TTL | Expired sessions do not resurrect |
+| B08 | Event log misses segment from W0 | Simulate short retention or lost partition checkpoint | CDC catch-up gate fails; cutover blocked |
+| B09 | Cassandra target holds v11, log emits v10 | Replay with potentially conflicting write timestamp | v10 never overwrites; check version and query output |
+| B10 | Source has 100 orders, graph builds 99 links | Inject partial Neo4j batch failure | Graph validation fails; generation unpublished |
+| B11 | New search index lacks ACL filter | Run multi-tenant canary searches | Zero tenant leaks; missing ACL blocks cutover |
+| B12 | Consumer hits unknown outcome writing sink | Timeout after sink applied write | Idempotent retry/reconciliation, checkpoint after ACK |
+| B13 | Source restores to before payment callback | Reconcile with external ledger | No duplicate charge; business state reconciled from evidence |
+| B14 | Multiple domain sources restored to different points | Restore two stores and build dashboard | Inconsistency explicitly disclosed; no false multi-store transaction claim |
+| B15 | G42 rebuild loses power midway | Restart with manifest/checkpoints intact | Resumes safely without resetting progress or duplicating |
+| B16 | Redis/Neo4j/Cassandra target slows down | Throttle bandwidth or inject latency | Worker stays memory-bounded with controlled backpressure and timeouts |
+| B17 | Long-running request during cutover | Switch generation mid-request | Single request never mixes sources/generations per defined API rules |
+| B18 | Personal data deletion effective post-snapshot | Restore from older backup | Deletion suppression reapplies before publication |
 
-**Lưu ý về oracle:** B01 chỉ kiểm tra secondary index nếu engine/restore workflow yêu cầu dựng lại. B09 phải có kiểm tra qua Cassandra driver thật, vì chỉ quan sát cột aggregate_version mà không kiểm tra status/value có thể bỏ sót overwrite sai.
+**Oracle notes:** B01 tests secondary indexes only when engine/restore workflows require rebuilding them. B09 must query via a real Cassandra driver, since checking only `aggregate_version` without `status`/`value` can miss silent overwrites.
 
-### 20.2. Ví dụ bài kiểm thử có cấu trúc (JUnit 5)
+### 20.2. Structured Test Example (JUnit 5)
 
-Đoạn dưới mô tả contract test cho một **recovery harness** do dự án cung cấp. RecoveryHarness và ProjectionSnapshot là interface/fixture minh họa, không phải lớp thư viện Java có sẵn. Mục tiêu của test là kiểm tra tình huống xảy ra trong thực tế: delete đến trước backfill cũ.
+Below is a contract test for a project-provided **recovery harness**. `RecoveryHarness` and `ProjectionSnapshot` are illustrative interfaces/fixtures, not standard Java library classes. It tests a real-world race: a delete arriving before stale backfill.
 
 ~~~java
 @Test
@@ -1145,7 +1145,7 @@ void deletedOrderMustNotReappearWhenOldSnapshotIsBackfilledLate() {
     String businessKey = "shop-01/order-42";
     RecoveryHarness harness = testFixture.newIsolatedRecovery("G42");
 
-    // Consumer xử lý DELETE mới hơn trước khi backfill chậm đến.
+    // Consumer processes newer DELETE before slow backfill arrives.
     harness.replayDelete(businessKey, 22L);
     harness.backfillUpsert(businessKey, 20L, "PAID");
 
@@ -1156,148 +1156,148 @@ void deletedOrderMustNotReappearWhenOldSnapshotIsBackfilledLate() {
 }
 ~~~
 
-Kiểm thử ở mức model này chỉ chứng minh contract của adapter. Cần chạy một bài **integration test với Redis Lua/version ledger thực**, một bài với Cassandra thật và một bài với Neo4j thật để phát hiện khác biệt do write timestamp, TTL, transaction và locking. Chạy với Testcontainers, Docker Compose hoặc cluster staging tùy công nghệ và tài nguyên. Không dùng mock để kết luận đã thử được durability, CDC retention, topology/replica election hay cutover.
+Model-level tests prove only adapter contracts. Run **integration tests against real Redis Lua/version ledgers**, real Cassandra, and real Neo4j to expose write-timestamp, TTL, transaction, and locking nuances. Use Testcontainers, Docker Compose, or staging clusters depending on technology and resources. Never use mocks to claim durability, CDC retention, topology/replica elections, or cutover are tested.
 
-### 20.3. Thử lại sự cố ở những mốc thời gian khác nhau
+### 20.3. Injecting Failures at Different Points in Time
 
-Không chỉ kill worker một lần. Với mỗi pipeline:
+Do not kill a worker just once. For every pipeline:
 
-1. Dừng trước khi đọc snapshot: có tạo generation hỏng không?
-2. Dừng sau khi đọc nhưng trước khi ghi sink: replay có an toàn không?
-3. Dừng sau khi sink ACK nhưng trước checkpoint: có tạo duplicate hay resurrect dữ liệu không?
-4. Dừng khi checkpoint đang được lưu: restart có đọc được trạng thái hợp lệ cuối cùng không?
-5. Dừng sau khi báo backfill complete nhưng trước khi CDC bắt kịp: cutover có bị chặn không?
-6. Dừng lúc đổi alias/config và mở lại: route có xác định, retry có an toàn không?
-7. Dừng một target khi các target khác vẫn chạy: checkpoint độc lập và trạng thái nghiệm thu có chính xác không?
+1. Stop before reading snapshot: does it leave a broken generation?
+2. Stop after reading yet before sink write: is replay safe?
+3. Stop after sink ACK yet before checkpoint: does it duplicate or resurrect data?
+4. Stop while persisting checkpoint: does restart read the last valid state?
+5. Stop after backfill completes yet before CDC catches up: is cutover blocked?
+6. Stop during alias/config switch and reopen: is routing deterministic and retry safe?
+7. Stop one target while others continue: do independent checkpoints and acceptance status stay accurate?
 
-Với network fault, mô phỏng thêm **timeout có unknown outcome** thay vì chỉ kill container; khác biệt này rất quan trọng vì timeout không chứng minh write đã thất bại.
+For network faults, also simulate **timeouts with unknown outcomes** rather than merely killing containers; timeouts do not prove a write failed.
 
-### 20.4. Thế nào là PASS?
+### 20.4. What Counts as PASS?
 
-Một bài diễn tập chỉ PASS nếu có:
+A drill passes only if:
 
-- Recovery point, source version, log watermark và generation ID có thể truy vết.
-- Source validation đạt các bất biến quan trọng và deletion/ACL check.
-- Target projection chạy qua full backfill, catch-up và so sánh với nguồn với sai lệch được giải thích.
-- Mọi event bị DLQ hoặc thiếu log đã được xử lý theo quy định, không có pending blocking event.
-- Client Java đọc đúng generation, query đúng, chịu được retry/timeout cần thiết.
-- RPO/RTO **đo được** và nằm trong mục tiêu đã công bố (hoặc có báo cáo vi phạm rõ ràng).
-- Có bằng chứng chạy lại từ giữa quá trình mà không ghi trùng hoặc làm sống lại dữ liệu cũ.
+- Recovery point, source version, log watermarks, and generation ID are traceable.
+- Source validation passes critical invariants and deletion/ACL checks.
+- Target projections complete full backfill, catch-up, and source comparison with all discrepancies explained.
+- All DLQ or log-gap cases follow policy, with zero blocking pending events.
+- Java clients read the right generation, query accurately, and handle retries/timeouts cleanly.
+- RPO/RTO are **measured** and within published goals (or breaches clearly reported).
+- Evidence proves mid-run restarts cause zero duplicate writes or data resurrection.
 
-Một kết quả "Docker Compose đã up và tất cả container healthy" không đủ để đánh dấu PASS.
+"Docker Compose is up and all containers are healthy" is never enough for PASS.
 
-## 21. Các lỗi kiến trúc và vận hành dễ mắc
+## 21. Common Architectural and Operational Mistakes
 
-| Dấu hiệu sai | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Restore search index từ backup mới hơn MongoDB nguồn | Search hiển thị order không tồn tại hoặc trạng thái không khớp | Phục hồi/cố định nguồn, rebuild search từ source có thẩm quyền |
-| Dùng cache để phục hồi nguồn đã mất | Biến dữ liệu có thể thiếu/TTL thành dữ liệu nghiệp vụ | Đánh giá cache chỉ là bằng chứng hỗ trợ; khôi phục từ backup/log nguồn |
-| Dừng toàn bộ CDC khi bắt đầu backfill nhưng không giữ log | Mất các cập nhật xảy ra trong thời gian rebuild | Giữ log liên tục từ W0 hoặc chặn ghi và tái snapshot hợp lệ |
-| Replay mọi event sau snapshot để "bù dữ liệu" | Phát lại chính thao tác hỏng dữ liệu hoặc giao dịch bị đảo | Phân loại sự kiện hợp lệ theo thời gian lỗi và nguồn nghiệp vụ |
-| Ghi event cũ vô điều kiện | Trạng thái mới bị ghi đè, delete bị hồi sinh | Version guard và tombstone/deletion ledger |
-| Đặt TTL trên version guard quá ngắn | Sau khi version key biến mất, event cũ được chấp nhận | Giữ guard theo replay horizon hoặc generation cô lập |
-| Lấy một offset đại diện nhiều partition | Bỏ sót event ở partition chậm | Barrier/checkpoint theo từng partition |
-| Save checkpoint trước ACK target | Crash làm mất event chưa thực ghi | Save sau ACK; replay phải idempotent |
-| Xem MongoDB change-stream token luôn hợp lệ sau restore | Resume thất bại hoặc tạo gap | Kiểm chứng token/log retention, dùng durable CDC log hoặc resnapshot |
-| Dùng Cassandra write timestamp tùy ý trong backfill | Event version mới có thể bị mutation cũ hơn đè | Thống nhất timestamp/ordering, LWT hoặc rebuild có rào chắn |
-| Bỏ qua Neo4j relationship/ACL khi so node count | Quan hệ nghiệp vụ sai và rò rỉ quyền | Đối soát cạnh, cardinality, tenant, quyền |
-| Đổi search alias ngay khi bulk job chạy xong | Partial errors hoặc CDC lag chưa được phát hiện | Kiểm tra lỗi từng item, catch-up, shadow compare, canary |
-| Xóa G41 ngay sau đổi pointer | Không còn cách fallback an toàn nếu G42 lỗi | Giữ generation có kiểm soát tới hết thời hạn rollback/retention |
-| Rollback về G41 không còn bắt kịp | Dữ liệu mới mất khỏi bản đọc | Re-catch-up G41 hoặc fallback nguồn |
-| Dùng một checkpoint chung cho nhiều target bất đồng bộ | Target chậm có thể bỏ lỡ event | Checkpoint độc lập hoặc ACK barrier trên mọi target |
-| Khôi phục từ snapshot cũ mà bỏ qua chính sách xóa | Dữ liệu cá nhân đã xóa tái xuất hiện | Deletion suppression, audit và validation bắt buộc trước công bố |
-| Mở traffic khi source chưa được kiểm chứng | Cả hệ dẫn xuất được dựng từ dữ liệu sai | Source gate trước, sau đó mới materialization |
-| Đẩy backfill full-speed vào cluster vừa phục hồi | Gây overload, tăng latency và kéo dài RTO | Đặt rate limit theo SLO, ưu tiên API thiết yếu |
+| Restoring search index from backup newer than MongoDB source | Search shows non-existent orders or mismatched states | Restore/pin source first, rebuild search from authoritative source |
+| Using cache to recover a lost source | Turns incomplete/TTL-bound data into business state | Treat cache strictly as supporting evidence; restore from source backups/logs |
+| Stopping CDC at backfill start without retaining logs | Loses updates arriving during rebuild | Retain continuous logs from W0 or freeze writes and take a valid snapshot |
+| Replaying all post-snapshot events to "catch up" | Replays the exact corrupting actions or reversed transactions | Filter valid events by fault timeline and business provenance |
+| Writing older events unconditionally | Overwrites newer state, resurrects deletes | Version guards and tombstones/deletion ledgers |
+| Setting overly short TTLs on version guards | Once version keys expire, stale events get accepted | Retain guards across replay horizon or isolate generations |
+| Using one offset to represent multiple partitions | Misses events on slower partitions | Per-partition barriers/checkpoints |
+| Saving checkpoints before target ACKs | Crashes silently drop unpersisted events | Save after ACKs; ensure idempotent replay |
+| Assuming MongoDB change-stream tokens always survive restores | Resume fails or creates gaps | Verify token/log retention; use durable CDC logs or resnapshot |
+| Using arbitrary Cassandra write timestamps in backfills | Newer event versions overwritten by older mutations | Standardize timestamp/ordering, LWT, or fenced rebuilds |
+| Ignoring Neo4j relationships/ACLs when checking node counts | Broken business relationships and permission leaks | Reconcile edges, cardinality, tenants, and permissions |
+| Swapping search aliases immediately after bulk job exits | Undetected partial errors or CDC lag | Check per-item errors, catch-up, shadow comparisons, canaries |
+| Deleting G41 immediately after flipping pointers | Loses safe fallback if G42 fails | Retain prior generation through rollback/retention window |
+| Rolling back to an unsynced G41 | New updates vanish from read paths | Keep G41 synced or fall back to source |
+| Sharing one checkpoint across asynchronous targets | Slower targets silently drop events | Per-target checkpoints or multi-target ACK barriers |
+| Restoring old snapshots while ignoring erasure policies | Deleted personal data reappears | Mandatory deletion suppression, audit, and validation pre-publish |
+| Opening traffic before validating source | Entire derived layer built on corrupt data | Source gate first, then materialization |
+| Running full-speed backfills into a freshly restored cluster | Overloads cluster, spikes latency, lengthens RTO | Rate-limit per SLO, prioritize critical APIs |
 
-## 22. Bài thực hành ứng dụng và câu hỏi tự đánh giá
+## 22. Applied Exercises and Self-Assessment Questions
 
-### Thực hành A: MongoDB nguồn → Redis cache
+### Exercise A: MongoDB Source → Redis Cache
 
-**Đầu bài:** MongoDB giữ đơn hàng, Redis chỉ giữ status theo orderId. Backup MongoDB tại W0 chứa order-42 version 10. Trong event log còn sự kiện PAID version 11 và DELETE version 12.
+**Prompt:** MongoDB holds orders; Redis holds only status by `orderId`. Backup at W0 holds `order-42` at version 10. Event logs contain `PAID` version 11 and `DELETE` version 12.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Khôi phục MongoDB từ backup/PITR được phép, kiểm chứng order-42 ở version 10.
-2. Khởi tạo namespace Redis G42 và lưu snapshot version 10.
-3. Phát lại version 11 và DELETE version 12 rồi thử replay lại version 11.
-4. Chứng minh API không trả lại order đã bị xóa; version guard còn lưu đủ để chặn event cũ.
-5. Đo thời gian và số lần replay, so kết quả với Redis cache-aside chỉ prewarm key nóng.
+1. Restore MongoDB from allowed backup/PITR and verify `order-42` at version 10.
+2. Initialize Redis namespace G42 and load snapshot version 10.
+3. Replay version 11 and `DELETE` version 12, then attempt replaying version 11.
+4. Prove the API never returns the deleted order; version guards remain intact to reject stale events.
+5. Measure duration and replay counts, comparing against Redis cache-aside warming only hot keys.
 
-**Tiêu chí đạt:** không resurrect sau DELETE, record version đúng, checkpoint phát lại được sau restart, G42 chỉ được công bố khi tất cả test pass.
+**Pass criteria:** zero resurrection post-`DELETE`, accurate versions, restartable checkpoints, G42 published only after all tests pass.
 
-### Thực hành B: MongoDB nguồn → Cassandra timeline
+### Exercise B: MongoDB Source → Cassandra Timeline
 
-**Đầu bài:** service Java lưu bản đơn gốc trong MongoDB và dựng bảng Cassandra theo tenant/customer/day. Recovery point nằm giữa lúc 100.000 đơn được cập nhật đồng thời.
+**Prompt:** a Java service stores origin orders in MongoDB and builds a Cassandra table by `tenant/customer/day`. The recovery point falls amid 100,000 concurrently updated orders.
 
-**Yêu cầu:** lập recovery manifest, chọn ranh giới W0, thiết kế partition key và page/batch read phù hợp; chạy thử hai chiến lược (freeze writes hoặc CDC catch-up); gây trễ event của cùng order và kiểm chứng version; đối chiếu count/hash từng tenant/day.
+**Requirements:** create a recovery manifest, choose W0, design appropriate partition keys and paged/batched reads; test both strategies (freeze writes vs. CDC catch-up); delay events for the same order to verify version handling; reconcile per-tenant/day counts and hashes.
 
-**Tiêu chí đạt:** không mất order khi worker crash, không overwrite do timestamp, xác nhận bằng truy vấn Cassandra ở consistency level mà ứng dụng sử dụng.
+**Pass criteria:** zero lost orders on worker crash, zero timestamp overwrites, verified via Cassandra queries at the application's consistency level.
 
-### Thực hành C: nguồn đơn hàng → Neo4j graph và search index
+### Exercise C: Order Source → Neo4j Graph and Search Index
 
-**Đầu bài:** MongoDB là nguồn đơn hàng; Neo4j dựng quan hệ khách hàng-đơn hàng; search index tìm kiếm theo từ khóa và tenant.
+**Prompt:** MongoDB is the order source; Neo4j builds customer–order relationships; a search index handles keyword and tenant search.
 
-**Yêu cầu:** tạo Neo4j constraint và generation G42, dựng node/cạnh idempotent; tạo search index mapping G42; phát lại delete/ACL revocation; thực hiện shadow compare và canary trước cutover.
+**Requirements:** create Neo4j constraints and generation G42 with idempotent nodes/edges; create search index mapping G42; replay deletes/ACL revocations; run shadow comparisons and canaries before cutover.
 
-**Tiêu chí đạt:** graph không có quan hệ sai tenant, search không lộ bản ghi bị thu hồi, request tổng hợp không trộn generation chưa sẵn sàng, có khả năng fallback nguồn.
+**Pass criteria:** zero cross-tenant graph links, zero revoked records leaked in search, composite requests never mix unready generations, source fallback works.
 
-### Thực hành D: diễn tập khôi phục có giới hạn thời gian
+### Exercise D: Time-Boxed Recovery Drill
 
-**Đầu bài:** RPO mục tiêu 5 phút, API chính cần hoạt động trong 30 phút, dashboard có thể trở lại trong 90 phút.
+**Prompt:** target RPO 5 minutes, primary API up within 30 minutes, dashboard back within 90 minutes.
 
-**Yêu cầu:** chạy một bài restore trên staging với dataset gần kích thước thật, đo thời gian theo giai đoạn, chèn fault giữa sink ACK và checkpoint, ghi lại mọi DLQ/retry, lập biên bản RPO/RTO thực tế và kế hoạch cải thiện.
+**Requirements:** run a staging restore at near-production volume, time every phase, inject a crash between sink ACK and checkpoint, log all DLQ/retries, write an actual RPO/RTO report and improvement plan.
 
-**Tiêu chí đạt:** người đánh giá đọc log/manifest và tái hiện được quyết định recovery point, thứ tự khôi phục, lý do cutover và dữ liệu chứng minh PASS/FAIL.
+**Pass criteria:** reviewers can read logs/manifests and reproduce recovery-point decisions, recovery order, cutover justification, and PASS/FAIL evidence.
 
-### Câu hỏi nhanh
+### Quick Questions
 
-1. **Tại sao không nên phục hồi Redis cache cũ rồi dùng nó để cập nhật MongoDB nguồn?** Vì cache có thể thiếu key, hết hạn, bị eviction hoặc lạc hậu; nếu cache là dẫn xuất, nó không có thẩm quyền quyết định nguồn.
-2. **Nếu MongoDB vật lý restore kèm index thì có phải xóa index rồi rebuild không?** Không. Xác nhận index theo manifest, chỉ tái tạo index thiếu/sai hoặc khi workflow/engine yêu cầu.
-3. **Có thể cutover khi backfill 100% nhưng CDC lag còn 3 giờ?** Chỉ nếu một phạm vi use case được công bố rõ ràng là stale và được sản phẩm cho phép; với cam kết dữ liệu mới, phải chặn tới khi bắt kịp barrier.
-4. **Vì sao save checkpoint sau ACK lại có khả năng nhận event lặp?** Worker có thể crash giữa target ACK và checkpoint, vì thế cần idempotent apply.
-5. **Tại sao hash count giống nhau chưa đủ?** Count không phát hiện sai giá trị, quan hệ, quyền truy cập hoặc bản ghi khác ID; cần đối soát nội dung và invariant.
-6. **Lệnh xóa một record có cần version không?** Cần guard hoặc tombstone/ledger để các event/snapshot cũ không tạo lại record.
-7. **Có thể hồi phục dữ liệu đã bị xóa theo chính sách riêng tư từ snapshot cũ rồi cho người dùng đọc ngay?** Không. Phải áp deletion/suppression và kiểm tra trước khi công bố.
-8. **Tại sao Cassandra bảng projection không tự bảo đảm phiên bản mới nhất chỉ vì có cột version?** Cột version là dữ liệu thường; engine không tự kiểm soát thứ tự nghiệp vụ khi upsert, và write timestamp có thể gây overwrite.
-9. **Neo4j graph có luôn là dẫn xuất từ MongoDB không?** Không; nếu graph giữ những chỉnh sửa duy nhất thì nó có thẩm quyền riêng.
-10. **Khi thiếu một đoạn log CDC trong lúc source tiếp tục ghi phải làm gì?** Dừng công bố; tìm log backup, tạo snapshot mới với ranh giới hợp lệ hoặc đối soát đủ bằng chứng để không mất update.
+1. **Why not restore an old Redis cache and use it to update origin MongoDB?** Caches can lack keys, expire, evict, or lag; if derived, caches lack authority over the source.
+2. **If physical MongoDB restore includes indexes, must you drop and rebuild them?** No. Verify indexes against the manifest; rebuild only missing/broken ones or where engine/workflow requires it.
+3. **Can you cut over at 100% backfill when CDC lags by 3 hours?** Only for use cases explicitly disclosed as stale and approved by product; for freshness guarantees, block until caught up to the barrier.
+4. **Why does saving checkpoints after ACKs risk duplicate events?** Workers can crash between target ACK and checkpoint save, requiring idempotent applies.
+5. **Why are matching counts insufficient?** Counts miss corrupted payloads, broken relationships, wrong permissions, or swapped IDs; verify contents and invariants.
+6. **Do delete commands require versions?** Yes—version guards or durable tombstones/ledgers prevent old events/snapshots from recreating deleted records.
+7. **Can privacy-erased data restored from an old snapshot be exposed to readers right away?** No. Apply deletion/suppression and verify before publishing.
+8. **Why doesn't a Cassandra projection table guarantee latest version merely by having a `version` column?** The `version` column is ordinary data; Cassandra does not enforce business version ordering on upserts, and write timestamps can overwrite newer state.
+9. **Is a Neo4j graph always derived from MongoDB?** No; if the graph holds unique edits, it carries its own authority.
+10. **What if a CDC log segment is missing while the source kept accepting writes?** Halt publication; locate log backups, take a fresh boundary-aligned snapshot, or reconcile with sufficient evidence to avoid losing updates.
 
-## 23. Checklist trước khi công bố hệ thống đã phục hồi
+## 23. Checklist Before Declaring the System Recovered
 
-- [ ] Xác nhận nguồn có thẩm quyền cho từng aggregate/miền; không coi mọi bản sao NoSQL là nguồn ngang nhau.
-- [ ] Recovery point và phạm vi RPO được chọn từ backup/log và chứng cứ nghiệp vụ.
-- [ ] Có kế hoạch với giao dịch ngoài nguồn như payment, vận chuyển, notification.
-- [ ] Backup/PITR, khóa giải mã, topology, schema và log CDC đã qua kiểm tra.
-- [ ] Không còn đường ghi hoặc consumer nào có thể ghi dữ liệu ngoài kế hoạch.
-- [ ] Source sau restore vượt qua kiểm tra transaction, count, unique key, quan hệ và tính đúng đắn.
-- [ ] Chính sách deletion/ACL được áp lại, kiểm chứng không làm sống lại PII.
-- [ ] Index nội bộ hiện có được xác nhận hoặc rebuild theo manifest đúng engine.
-- [ ] Mỗi projection có target generation rõ ràng, không ghi lên thế hệ production chưa được bảo vệ.
-- [ ] Snapshot/backfill có watermark liên hệ được với event log liên tục.
-- [ ] Worker đọc/ghi giới hạn bộ nhớ, có backpressure và checkpoint bền vững sau ACK.
-- [ ] Sự kiện trùng, lệch thứ tự, unknown outcome, delete/tombstone được xử lý an toàn.
-- [ ] Cassandra timestamp/LWT, Neo4j relationship/ACL, Redis TTL/version, search mapping đều được kiểm thử theo đặc tính riêng.
-- [ ] Checkpoint của mọi partition và mọi target đạt barrier cần thiết.
-- [ ] Không còn DLQ/gap ảnh hưởng tới kết quả được công bố.
-- [ ] Đối soát có cả nội dung/ID/version/quan hệ/quyền, không chỉ total count.
-- [ ] Canary và shadow read so với nguồn cho các truy vấn thiết yếu đã pass.
-- [ ] Cutover có một generation policy rõ ràng, có phương án fallback/rollback thực sự an toàn.
-- [ ] Metrics và log có recovery ID/epoch nhưng không chứa PII hoặc secret.
-- [ ] RTO/RPO được đo bằng số thực tế, các vi phạm có ghi nhận và người phụ trách.
-- [ ] Đã diễn tập mất kết nối, crash sau ACK và restart từ checkpoint.
-- [ ] Thế hệ cũ, log và backup chỉ được dọn khi hết nhu cầu rollback/đối soát và đáp ứng chính sách lưu giữ.
+- [ ] Authoritative source confirmed per aggregate/domain; never treat all NoSQL copies as equal origins.
+- [ ] Recovery point and RPO scope chosen from backups/logs and business evidence.
+- [ ] Plan covers external side effects like payments, shipping, and notifications.
+- [ ] Backups/PITR, decryption keys, topology, schemas, and CDC logs verified.
+- [ ] No unplanned write paths or consumers remain able to mutate data.
+- [ ] Restored source passes transaction, count, unique-key, relationship, and correctness checks.
+- [ ] Deletion/ACL policies reapplied and verified against PII resurrection.
+- [ ] Existing internal indexes verified or rebuilt per manifest for the exact engine.
+- [ ] Each projection targets a clear generation, never mutating unprotected live generations.
+- [ ] Snapshots/backfills carry watermarks tied to continuous event logs.
+- [ ] Read/write workers are memory-bounded, apply backpressure, and checkpoint durably after ACKs.
+- [ ] Duplicate events, out-of-order events, unknown outcomes, and deletes/tombstones handled safely.
+- [ ] Cassandra timestamps/LWT, Neo4j relationships/ACLs, Redis TTL/versions, and search mappings tested per engine traits.
+- [ ] Checkpoints across all partitions and targets reach required barriers.
+- [ ] Zero unresolved DLQ/gap items impacting published outputs.
+- [ ] Reconciliation covers payloads/IDs/versions/relationships/permissions, not just total counts.
+- [ ] Canary and shadow reads against source pass for critical queries.
+- [ ] Cutover uses a crisp generation policy with a truly safe fallback/rollback path.
+- [ ] Metrics and logs record recovery IDs/epochs without leaking PII or secrets.
+- [ ] RTO/RPO measured with real numbers, with breaches and owners documented.
+- [ ] Disconnection, post-ACK crashes, and checkpoint restarts rehearsed.
+- [ ] Old generations, logs, and backups cleaned up only after rollback/reconciliation needs end and retention allows.
 
-## 24. Ghi nhớ và tài liệu tham khảo
+## 24. Takeaways and References
 
-Thứ tự đúng trong khôi phục đa kho NoSQL là **xác định nguồn có thẩm quyền → restore/validate nguồn → dựng projection tách biệt → replay thay đổi còn thiếu → đối soát → công bố**. Nó bảo vệ ba điều cốt lõi: nguồn được khôi phục có căn cứ; các bản dẫn xuất được dựng từ cùng một trạng thái logic đã được chấp nhận; client Java chỉ đọc dữ liệu đã vượt qua cổng nghiệm thu.
+The right sequence in multi-store NoSQL recovery is **identify authoritative sources → restore/validate sources → build isolated projections → replay missing changes → reconcile → publish**. This protects three pillars: sources recover on solid evidence; derived views build from one accepted logical state; and Java clients read only data passing acceptance gates.
 
-Không có một công thức duy nhất áp cho MongoDB, Redis, Cassandra và Neo4j. Mỗi hệ có cách backup, transaction, replication, consistency, TTL và index riêng. Vì vậy người thiết kế hệ thống cần liên kết **đặc tính storage engine**, **hợp đồng dữ liệu của ứng dụng** và **khả năng replay/audit**. Những ràng buộc ấy mới quyết định liệu dữ liệu dẫn xuất có thực sự tái tạo được sau sự cố.
+There is no one-size-fits-all recipe across MongoDB, Redis, Cassandra, and Neo4j. Each engine has its own backup, transaction, replication, consistency, TTL, and indexing mechanics. System designers must align **storage-engine traits**, **application data contracts**, and **replay/audit capabilities**—those constraints determine whether derived data is truly rebuildable after an incident.
 
-Tài liệu chính thức để xem yêu cầu theo phiên bản đang triển khai:
+Official documentation for version-specific requirements in your deployment:
 
-- MongoDB Manual — Backup Methods, Restore, Transactions, Change Streams và Indexes: https://www.mongodb.com/docs/manual/
-- Redis Documentation — Persistence, Replication, Sentinel, Cluster và Key Expiration: https://redis.io/docs/latest/
-- Apache Cassandra Documentation — Backup/Restore, Replication, Consistency, Tombstones và CQL: https://cassandra.apache.org/doc/
-- Neo4j Operations Manual và Java Driver Manual — Backup/Restore, Cluster, Constraints, Routing và Bookmarks: https://neo4j.com/docs/
-- Elasticsearch Reference — Index aliases, mappings, bulk indexing và external versioning: https://www.elastic.co/guide/en/elasticsearch/reference/current/
-- Testcontainers for Java — Dựng môi trường kiểm thử tích hợp cô lập: https://java.testcontainers.org/
+- MongoDB Manual — Backup Methods, Restore, Transactions, Change Streams, and Indexes: https://www.mongodb.com/docs/manual/
+- Redis Documentation — Persistence, Replication, Sentinel, Cluster, and Key Expiration: https://redis.io/docs/latest/
+- Apache Cassandra Documentation — Backup/Restore, Replication, Consistency, Tombstones, and CQL: https://cassandra.apache.org/doc/
+- Neo4j Operations Manual and Java Driver Manual — Backup/Restore, Cluster, Constraints, Routing, and Bookmarks: https://neo4j.com/docs/
+- Elasticsearch Reference — Index aliases, mappings, bulk indexing, and external versioning: https://www.elastic.co/guide/en/elasticsearch/reference/current/
+- Testcontainers for Java — Building isolated integration test environments: https://java.testcontainers.org/

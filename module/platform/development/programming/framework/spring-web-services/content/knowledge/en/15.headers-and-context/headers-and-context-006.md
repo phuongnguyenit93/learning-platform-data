@@ -1,80 +1,80 @@
-# MessageContext và dữ liệu cần chia sẻ trong một lần xử lý
+# MessageContext and Per-Invocation Shared Data
 
-Trong **Spring Web Services (Spring-WS)**, một SOAP request thường đi qua nhiều lớp: transport, `MessageDispatcher`, `EndpointMapping`, interceptor, adapter, `@Endpoint` và dịch vụ nghiệp vụ. Có những dữ liệu chỉ có ý nghĩa **trong đúng một lần xử lý** nhưng lại cần được nhiều thành phần cùng đọc, chẳng hạn mã tương quan (correlation ID), mốc bắt đầu xử lý, tên thao tác đã nhận diện, cờ quyết định ghi log hoặc metadata đã được kiểm tra. Spring-WS cung cấp `org.springframework.ws.context.MessageContext` cho mục đích này.
+In **Spring Web Services (Spring-WS)**, a SOAP request typically passes through multiple layers: transport, `MessageDispatcher`, `EndpointMapping`, interceptors, adapters, `@Endpoint`, and business services. Some data is meaningful **only during a single invocation** yet needs to be read by multiple components, such as a correlation ID, processing start timestamp, identified operation name, logging flags, or validated metadata. Spring-WS provides `org.springframework.ws.context.MessageContext` for this purpose.
 
-Bài thuộc chương **Header và ngữ cảnh** của module `SPRING_WEB_SERVICES`. Trên nền tảng **contract-first**, XSD/WSDL xác định payload và những SOAP Header thuộc hợp đồng; JAXB ánh xạ nội dung XML; `MessageContext` giữ request/response và các thuộc tính nội bộ của một lượt dispatch. Hai loại dữ liệu — **SOAP Header đi qua mạng** và **property nằm trong bộ nhớ server** — có chức năng rất khác nhau. Hiểu rõ ranh giới đó giúp tránh nhầm lẫn giữa correlation ID, principal xác thực, WS-Security header, transaction, log tracing và dữ liệu nghiệp vụ.
+This lesson belongs to the **Headers and Context** chapter of the `SPRING_WEB_SERVICES` module. On a **contract-first** foundation, XSD/WSDL defines the payload and contract SOAP Headers; JAXB maps XML content; and `MessageContext` holds the request/response and internal properties for one dispatch cycle. The two types of data — **SOAP Headers sent over the network** and **properties residing in server memory** — serve very different roles. Understanding that boundary prevents confusion among correlation IDs, authenticated principals, WS-Security headers, transactions, log tracing, and business data.
 
-Các ví dụ minh họa Spring-WS 4.x, Java 17+ và Jakarta JAXB. Một số đoạn tập trung vào kiến trúc hoặc dùng kiểu ứng dụng giả định; khi triển khai, cần ghép với XSD/WSDL, JAXB classes, interceptor và bảo mật thật của dự án.
+Examples illustrate Spring-WS 4.x, Java 17+, and Jakarta JAXB. Some snippets focus on architecture or use hypothetical application types; in real projects, wire them with your actual XSD/WSDL, JAXB classes, interceptors, and security configuration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vòng đời của `MessageContext` và vai trò của `WebServiceMessage` đối với request/response.
-2. Sử dụng `getProperty`, `setProperty`, `containsProperty` và `removeProperty` để chia sẻ dữ liệu có phạm vi **một lần xử lý**.
-3. Phân biệt property nội bộ, SOAP Header, SOAP Body, HTTP Header, MDC và application DTO.
-4. Truy cập `MessageContext` từ `EndpointInterceptor` và tham số phương thức `@Endpoint` đúng cách.
-5. Gắn correlation ID vào **SOAP response Header** một cách tường minh, kể cả khi endpoint tạo SOAP Fault.
-6. Tránh tạo response ngoài ý muốn do `getResponse()`; hiểu `hasResponse()`, lifecycle interceptor và cleanup.
-7. Thiết kế ranh giới an toàn cho header do client cung cấp, WS-Security, TLS/chứng chỉ, transaction và xử lý bất đồng bộ.
-8. Kiểm thử dữ liệu ngữ cảnh, header XML, fault path, tính độc lập giữa hai requests và tương thích client.
+1. Explain the lifecycle of `MessageContext` and the role of `WebServiceMessage` for requests and responses.
+2. Use `getProperty`, `setProperty`, `containsProperty`, and `removeProperty` to share **per-invocation** scoped data.
+3. Distinguish internal properties, SOAP Headers, SOAP Bodies, HTTP Headers, MDC, and application DTOs.
+4. Access `MessageContext` properly from `EndpointInterceptor` and `@Endpoint` method parameters.
+5. Attach correlation IDs to **SOAP response Headers** explicitly, including when an endpoint emits a SOAP Fault.
+6. Avoid accidentally creating a response via `getResponse()`; understand `hasResponse()`, interceptor lifecycles, and cleanup.
+7. Design safe boundaries for client-supplied headers, WS-Security, TLS/certificates, transactions, and asynchronous processing.
+8. Test context data, XML headers, fault paths, isolation between two requests, and client interoperability.
 
-## 1. Vì sao cần ngữ cảnh cho một SOAP request?
+## 1. Why Does a SOAP Request Need a Context?
 
-Giả sử client gửi thao tác `GetOrder`. Một lượt xử lý có thể cần:
+Suppose a client sends a `GetOrder` operation. A single processing cycle may need:
 
-- **Correlation ID** để liên kết log giữa gateway, server, database và downstream.
-- **Thời điểm bắt đầu** để đo latency.
-- **Tên operation/QName** để gắn nhãn metric.
-- **Thông tin xác thực đã được xác minh** hoặc một dạng identity reference đáng tin để application layer kiểm quyền.
-- **Cờ xử lý nội bộ** như “đã phát audit record”, tránh làm lại trong cùng lượt xử lý.
-- **Metadata cho SOAP response** như correlation ID phản hồi cho client.
+- **Correlation ID** to link logs across gateway, server, database, and downstream systems.
+- **Start timestamp** to measure latency.
+- **Operation name/QName** to label metrics.
+- **Verified authentication details** or a trusted identity reference so the application layer can check permissions.
+- **Internal processing flags** such as "audit record emitted" to avoid repeating it within the same invocation.
+- **Metadata for the SOAP response** such as a correlation ID returned to the client.
 
-Không phải dữ liệu nào ở đây cũng nên đi vào XML Body. Ví dụ `GetOrderRequest` chỉ chứa `orderId`; tracing là thông tin kỹ thuật, không phải thuộc tính nghiệp vụ của đơn hàng. Hơn nữa, nếu nhiều requests chạy đồng thời trên cùng một bean singleton, các thông tin trên **không được lưu trong field dùng chung của bean**.
+Not all of this data belongs in the XML Body. For example, `GetOrderRequest` only contains `orderId`; tracing is technical metadata, not a business attribute of an order. Furthermore, when multiple requests execute concurrently on the same singleton bean, such data **must never be stored in shared bean fields**.
 
-### 1.1. Bốn loại dữ liệu nên phân biệt ngay
+### 1.1. Four Types of Data to Distinguish Immediately
 
-| Loại dữ liệu | Ví dụ | Người có thể thấy | Phạm vi |
+| Data Type | Example | Who Can See It | Scope |
 | --- | --- | --- | --- |
-| **SOAP Body** | `GetOrderRequest/orderId` | Client và server | Theo hợp đồng XML trong mỗi message |
-| **SOAP Header** | `CorrelationId`, `wsse:Security`, `wsa:Action` | Bên gửi/nhận SOAP, các intermediary có quyền xử lý | Được truyền trong một SOAP message |
-| **`MessageContext` property** | `orders.traceId`, `orders.startedAtNanos` | Các thành phần có reference đến context trong server | **Một lần xử lý message** |
-| **Application/domain context** | Principal đã xác thực, tenant ID tin cậy, transaction status | Use case và policy được cấp quyền | Theo kiến trúc ứng dụng; không đồng nhất với SOAP context |
+| **SOAP Body** | `GetOrderRequest/orderId` | Client and server | Defined by XML contract in each message |
+| **SOAP Header** | `CorrelationId`, `wsse:Security`, `wsa:Action` | SOAP sender/receiver and authorized intermediaries | Transmitted within a single SOAP message |
+| **`MessageContext` property** | `orders.traceId`, `orders.startedAtNanos` | Server components holding a reference to the context | **A single message-processing cycle** |
+| **Application/domain context** | Authenticated principal, trusted tenant ID, transaction status | Authorized use cases and policies | Follows application architecture; not identical to SOAP context |
 
-**Điểm chốt:** gọi `context.setProperty("traceId", id)` không tự tạo `<TraceId>` trong SOAP Header, không thêm HTTP header và không ghi dữ liệu vào database. Muốn client nhìn thấy trace ID, bạn cần **thêm SOAP Header hoặc field response theo hợp đồng** một cách tường minh.
+**Key takeaway:** calling `context.setProperty("traceId", id)` does not create `<TraceId>` in the SOAP Header, add an HTTP header, or write to a database. For the client to see the trace ID, you must **explicitly add a SOAP Header or contract-defined response field**.
 
-## 2. `MessageContext` chứa những gì?
+## 2. What Does `MessageContext` Contain?
 
-`MessageContext` là interface của Spring-WS để giữ **request message**, **response message** (thường được tạo khi cần) và **các properties**. Implementation thường gặp là `DefaultMessageContext`; lập trình endpoint/interceptor nên phụ thuộc interface thay vì chi tiết implementation.
+`MessageContext` is Spring-WS's interface holding the **request message**, **response message** (often lazily created as needed), and **properties**. The common implementation is `DefaultMessageContext`; endpoint and interceptor code should depend on the interface rather than implementation details.
 
-Các API chính:
+Key APIs:
 
-| API | Mục đích | Điểm cần chú ý |
+| API | Purpose | Important Notes |
 | --- | --- | --- |
-| `getRequest()` | Lấy `WebServiceMessage` request | Không mặc định request là một class JAXB |
-| `hasResponse()` | Kiểm tra đã có response message chưa | Không tạo response chỉ để kiểm tra |
-| `getResponse()` | Lấy response, **có thể tạo mới nếu chưa có** | Có side effect khi lazy initialization |
-| `setResponse(message)` | Đặt response message | Thường không được đặt đè nếu response đã được tạo |
-| `clearResponse()` | Xóa response hiện tại khỏi context | Chỉ dùng trong logic điều phối có chủ đích |
-| `getProperty(name)` | Đọc property theo khóa | Trả `Object` hoặc `null` |
-| `setProperty(name, value)` | Lưu/ghi đè property | Không serialize ra SOAP/XML |
-| `containsProperty(name)` | Kiểm tra khóa có tồn tại | Khác với suy đoán từ giá trị |
-| `removeProperty(name)` | Bỏ property | Hữu ích khi cleanup |
-| `getPropertyNames()` | Liệt kê khóa đang có | Không dùng để dump toàn bộ dữ liệu nhạy cảm |
-| `readResponse(stream)` | Đọc response từ stream theo API | Không phải API mà endpoint thông thường cần tự gọi |
+| `getRequest()` | Retrieves the request `WebServiceMessage` | Never assume the request is a JAXB class |
+| `hasResponse()` | Checks whether a response message already exists | Does not create a response just to check |
+| `getResponse()` | Retrieves the response, **creating one if absent** | Has a lazy-initialization side effect |
+| `setResponse(message)` | Sets the response message | Normally should not overwrite an existing response |
+| `clearResponse()` | Removes the current response from context | Use only in intentional orchestration logic |
+| `getProperty(name)` | Reads a property by key | Returns `Object` or `null` |
+| `setProperty(name, value)` | Stores/overwrites a property | Not serialized to SOAP/XML |
+| `containsProperty(name)` | Checks whether a key exists | Distinct from guessing from its value |
+| `removeProperty(name)` | Removes a property | Useful during cleanup |
+| `getPropertyNames()` | Lists existing keys | Do not use to dump all sensitive data |
+| `readResponse(stream)` | Reads a response from a stream per API | Not an API ordinary endpoints need to invoke manually |
 
-### 2.1. Request, response và property có bản chất khác nhau
+### 2.1. Request, Response, and Properties Have Different Natures
 
 ~~~text
-MessageContext (một lần dispatch)
+MessageContext (single dispatch)
 │
 ├── request: WebServiceMessage
-│   ├── SOAP Envelope / Body / Header, nếu là SoapMessage
-│   └── XML payload của request
+│   ├── SOAP Envelope / Body / Header, if SoapMessage
+│   └── Request XML payload
 │
-├── response: WebServiceMessage (có thể chưa tồn tại)
-│   ├── SOAP Envelope / Body / Header, nếu là SoapMessage
-│   └── XML payload của response hoặc SOAP Fault
+├── response: WebServiceMessage (may not exist yet)
+│   ├── SOAP Envelope / Body / Header, if SoapMessage
+│   └── Response XML payload or SOAP Fault
 │
 └── properties: name → Object
     ├── orders.traceId → String
@@ -82,33 +82,33 @@ MessageContext (một lần dispatch)
     └── orders.auditDecision → Boolean
 ~~~
 
-`WebServiceMessage` là lớp abstraction message, không phải kho tùy ý để chứa các object Java. Khi message là SOAP, có thể kiểm tra `instanceof SoapMessage` để truy cập `SoapHeader`, `SoapBody`, SOAPAction và metadata SOAP. Ngược lại, property có thể là Java object thuần, không phụ thuộc namespace XML.
+`WebServiceMessage` is a message abstraction, not an arbitrary container for Java objects. When the message is SOAP, check `instanceof SoapMessage` to access `SoapHeader`, `SoapBody`, `SOAPAction`, and SOAP metadata. By contrast, properties can be plain Java objects independent of XML namespaces.
 
-### 2.2. `getResponse()` là thao tác cần thận trọng
+### 2.2. `getResponse()` Requires Caution
 
-Theo hợp đồng API Spring-WS, `MessageContext.getResponse()` có thể **tạo response mới** nếu context chưa có response. Do đó đoạn này không chỉ “nhìn trạng thái”:
+Per the Spring-WS API contract, `MessageContext.getResponse()` may **create a new response** if the context does not yet have one. Therefore, the following is not a harmless read-only check:
 
 ~~~java
-// Không nên dùng như phép kiểm tra vô hại:
+// Do not use as a harmless existence check:
 WebServiceMessage response = messageContext.getResponse();
 ~~~
 
-Nếu đang ở `handleRequest` và chỉ muốn biết có response chưa:
+If you are in `handleRequest` and only want to check whether a response already exists:
 
 ~~~java
 if (messageContext.hasResponse()) {
     WebServiceMessage existing = messageContext.getResponse();
-    // Có response đã tồn tại để xử lý theo chính sách.
+    // An existing response is present to handle per policy.
 }
 ~~~
 
-Một request-response endpoint bình thường để adapter dựng response; interceptor **không nên tạo response rỗng trước khi endpoint được gọi** chỉ để ghi một trace ID. Với thao tác one-way hoặc khi xử lý lỗi, việc tạo response quá sớm có thể làm thay đổi hành vi mong đợi. Chỉ gọi `getResponse()` khi bạn thật sự cần lấy/tạo response và hiểu nhánh điều phối.
+A normal request-response endpoint lets the adapter construct the response; an interceptor **should not create an empty response before the endpoint runs** just to attach a trace ID. For one-way operations or error paths, creating a response prematurely can alter expected behavior. Only call `getResponse()` when you genuinely need to obtain/create the response and understand the dispatch branch.
 
-`setResponse(...)` / `clearResponse()` phục vụ các tình huống điều phối đặc biệt; tránh dùng để thay thế response của endpoint nếu chưa có yêu cầu kiến trúc rõ ràng.
+`setResponse(...)` / `clearResponse()` are for specialized orchestration scenarios; avoid replacing an endpoint's response without a clear architectural reason.
 
-## 3. Vòng đời của `MessageContext` trong Spring-WS
+## 3. Lifecycle of `MessageContext` in Spring-WS
 
-Một lượt xử lý điển hình:
+A typical invocation:
 
 ~~~mermaid
 sequenceDiagram
@@ -122,52 +122,52 @@ sequenceDiagram
     participant S as Application Service
 
     C->>T: HTTP POST + SOAP Envelope
-    T->>D: Tạo/chuyển MessageContext(request)
-    D->>M: Tìm endpoint
+    T->>D: Create/pass MessageContext(request)
+    D->>M: Resolve endpoint
     M-->>D: EndpointInvocationChain
     D->>I: handleRequest(context, endpoint)
     I->>I: setProperty(traceId, startedAt)
     I-->>D: true
     D->>E: @RequestPayload + MessageContext
     E->>E: getProperty(traceId)
-    E->>S: Gọi use case với application DTO
+    E->>S: Call use case with application DTO
     S-->>E: Business result
     E-->>D: @ResponsePayload
     D->>I: handleResponse(context, endpoint)
-    I->>I: Thêm SOAP Header phản hồi nếu có response
+    I->>I: Add response SOAP Header if response exists
     D->>I: afterCompletion(context,...)
     D-->>T: Response message
     T-->>C: HTTP SOAP response
 ~~~
 
-Đây là luồng thành công mang tính khái niệm. Một SOAP Fault, interceptor từ chối xử lý, mapping thất bại hoặc lỗi transport có thể dẫn tới callback và trạng thái response khác nhau.
+This illustrates a conceptual success flow. A SOAP Fault, interceptor rejection, mapping failure, or transport error can result in different callbacks and response states.
 
-**Một `MessageContext` không phải một session của người dùng.** Nó không được thiết kế để chứa trạng thái dài hạn qua nhiều SOAP calls. Khi client retry cùng `requestId`, đó là **lượt xử lý mới** với context mới; nếu cần trạng thái liên tục, phải lưu trong repository/idempotency store hoặc một hệ thống state rõ ràng.
+**A `MessageContext` is not a user session.** It is not designed to persist long-lived state across multiple SOAP calls. When a client retries with the same `requestId`, that is a **new processing cycle** with a new context; durable cross-call state belongs in a repository/idempotency store or explicit state system.
 
-### 3.1. Interceptor chạy ở những pha nào?
+### 3.1. In Which Phases Do Interceptors Run?
 
-`EndpointInterceptor` có các callback:
+`EndpointInterceptor` exposes these callbacks:
 
-| Pha | Callback | Công việc nên thực hiện |
+| Phase | Callback | Recommended Work |
 | --- | --- | --- |
-| Trước endpoint | `handleRequest(context, endpoint)` | Tạo/đọc metadata, kiểm tra input, đặt property |
-| Response bình thường | `handleResponse(context, endpoint)` | Đọc property, gắn response Header, metric |
-| SOAP Fault | `handleFault(context, endpoint)` | Gắn correlation ID, ghi metadata fault, không log secret |
-| Kết thúc | `afterCompletion(context, endpoint, ex)` | Cleanup MDC/tài nguyên ngắn hạn, metric cuối |
+| Before endpoint | `handleRequest(context, endpoint)` | Generate/read metadata, validate inputs, set properties |
+| Normal response | `handleResponse(context, endpoint)` | Read properties, add response Headers, record metrics |
+| SOAP Fault | `handleFault(context, endpoint)` | Attach correlation ID, record fault metadata, log no secrets |
+| Completion | `afterCompletion(context, endpoint, ex)` | Clean up MDC/short-lived resources, finalize metrics |
 
-Các interceptor xử lý request theo thứ tự trong chain, còn nhánh response/fault và cleanup được gọi theo **thứ tự ngược** đối với những interceptor đã tham gia thành công. `handleRequest` trả `false` nghĩa là dừng việc đi tiếp đến các interceptor/endpoint còn lại theo cơ chế xử lý. Đừng suy rằng endpoint vẫn được gọi sau khi một interceptor từ chối.
+Interceptors process requests in chain order, while response/fault and completion callbacks execute in **reverse order** for interceptors that participated successfully. Returning `false` from `handleRequest` stops forwarding to remaining interceptors/endpoints per the processing model. Never assume the endpoint still runs after an interceptor rejects.
 
-**Giới hạn quan trọng:** interceptor endpoint được gắn với chain **sau khi mapping đã tìm thấy endpoint**. Nếu request không map được hoặc bị từ chối sớm ở transport/parse, một interceptor gắn với endpoint có thể không chạy. Do đó muốn bảo vệ **toàn bộ** URL SOAP/WSDL/XSD phải dùng thêm policy ở gateway, servlet filter hoặc transport.
+**Important limitation:** endpoint interceptors attach to the chain **after mapping resolves an endpoint**. If a request cannot be mapped or fails early in transport/parsing, endpoint interceptors may never run. Therefore, protecting **all** SOAP/WSDL/XSD URLs requires policies at the gateway, servlet filter, or transport layer as well.
 
-### 3.2. Property không tự biến mất giữa các callback
+### 3.2. Properties Persist Across Callbacks Within the Cycle
 
-Khi một interceptor đặt `context.setProperty(...)` trong `handleRequest`, những thành phần nhận cùng `MessageContext` có thể đọc property đó trong quá trình xử lý. Giá trị được lưu trong context, không nằm trong annotation `@PayloadRoot` hay trong object JAXB.
+When an interceptor calls `context.setProperty(...)` in `handleRequest`, downstream components receiving the same `MessageContext` can read that property during processing. The value lives in the context, not in `@PayloadRoot` annotations or JAXB objects.
 
-Điều này đặc biệt hữu ích khi thông tin chưa hoặc không cần xuất hiện trong XML Body: trace ID, thời điểm bắt đầu, phân loại audit. Tuy nhiên, chỉ nên giữ dữ liệu thật sự cần cho các thành phần sau; đừng biến context thành “túi chứa mọi thứ”.
+This is particularly helpful when data does not or should not appear in the XML Body: trace IDs, start timestamps, and audit classifications. Still, retain only what downstream components genuinely need; do not turn the context into a "dumping ground for everything".
 
-## 4. Case study: correlation ID từ request đến response
+## 4. Case Study: Correlation ID from Request to Response
 
-Một dịch vụ `GetOrder` nhận:
+A `GetOrder` service receives:
 
 ~~~xml
 <soap:Envelope
@@ -185,14 +185,14 @@ Một dịch vụ `GetOrder` nhận:
 </soap:Envelope>
 ~~~
 
-Dịch vụ có hai lựa chọn hợp đồng:
+The service has two contract options:
 
-- **Client-provided correlation ID:** nhận một SOAP Header tùy chọn từ client, **kiểm tra format, độ dài, namespace, số lần xuất hiện**, rồi dùng làm correlation ID nếu policy cho phép.
-- **Server-generated correlation ID:** luôn tạo UUID riêng trên server, có thể lưu thêm ID do client gửi như một thuộc tính quan sát riêng sau khi validate.
+- **Client-provided correlation ID:** accept an optional SOAP Header from the client, **validate format, length, namespace, and cardinality**, then use it as the correlation ID if policy permits.
+- **Server-generated correlation ID:** always generate a server-side UUID, optionally storing the client-supplied ID as a separate observability attribute after validation.
 
-Phương án thứ hai đặc biệt phù hợp nếu hệ thống cần trace ID do phía server kiểm soát. Phần code kế tiếp minh họa cách **server tự sinh ID** để tập trung vào vòng đời context; mục 7 sẽ trình bày cách đọc Header từ client.
+The second option is especially suitable when the system needs server-controlled trace IDs. The code below demonstrates a **server-generated ID** to focus on context lifecycle; section 7 shows how to read client Headers.
 
-### 4.1. Mục tiêu trao đổi
+### 4.1. Exchange Goal
 
 ~~~mermaid
 flowchart LR
@@ -200,15 +200,15 @@ flowchart LR
     B --> C["@Endpoint<br/>getProperty(traceId)"]
     C --> D["OrderQueryService"]
     D --> E["JAXB response"]
-    E --> F["CorrelationInterceptor<br/>thêm SOAP Header"]
+    E --> F["CorrelationInterceptor<br/>add SOAP Header"]
     F --> G["SOAP response<br/>Header CorrelationId + Body GetOrderResponse"]
 ~~~
 
-Không có bước nào yêu cầu domain model của đơn hàng chứa correlation ID như một field nghiệp vụ.
+No step requires the order domain model to hold the correlation ID as a business field.
 
-## 5. Mã mẫu: một interceptor lưu và dùng property
+## 5. Sample Code: An Interceptor Storing and Using Properties
 
-Giả sử ta định nghĩa một SOAP response header `{urn:example:orders:meta:v1}CorrelationId` có giá trị text. Ví dụ dưới đây dùng API thật của Spring-WS.
+Suppose we define a text-valued SOAP response header `{urn:example:orders:meta:v1}CorrelationId`. The example below uses real Spring-WS APIs.
 
 ~~~java
 import java.util.UUID;
@@ -235,7 +235,7 @@ public final class CorrelationInterceptor
         String traceId = UUID.randomUUID().toString();
         context.setProperty(TRACE_ID_PROPERTY, traceId);
 
-        // Không gọi context.getResponse() chỉ để kiểm tra.
+        // Do not call context.getResponse() just to inspect.
         return true;
     }
 
@@ -259,13 +259,13 @@ public final class CorrelationInterceptor
     public void afterCompletion(
             MessageContext context, Object endpoint, Exception ex) {
 
-        // Property chỉ có giá trị trong lượt xử lý hiện tại.
+        // Property is meaningful only during the current invocation.
         context.removeProperty(TRACE_ID_PROPERTY);
     }
 
     private void addCorrelationHeaderIfPossible(MessageContext context) {
         if (!context.hasResponse()) {
-            return; // Không tự tạo response cho request one-way.
+            return; // Do not fabricate a response for one-way requests.
         }
 
         Object value = context.getProperty(TRACE_ID_PROPERTY);
@@ -281,18 +281,18 @@ public final class CorrelationInterceptor
 }
 ~~~
 
-Đoạn này diễn giải cơ chế chia sẻ và phản hồi, không phải middleware hoàn chỉnh cho production:
+This snippet illustrates sharing and response-header mechanics, not complete production middleware:
 
-- `TRACE_ID_PROPERTY` là **khóa Java nội bộ**; dùng tên có tiền tố package/class để giảm xung đột.
-- `context.setProperty(...)` không làm thay đổi SOAP request/response.
-- `header.addHeaderElement(QName).setText(...)` **thực sự tạo một SOAP Header element** trên response.
-- `hasResponse()` ngăn không vô tình tạo response khi nhánh hiện tại chưa có.
-- `handleFault` dùng cùng ID cho nhánh SOAP Fault **khi fault response đã được tạo và callback được gọi**.
-- `afterCompletion` xóa property, nhưng context còn có vòng đời riêng và được thu hồi sau request; việc cleanup quan trọng hơn đối với MDC, connection/tài nguyên và dữ liệu nhạy cảm.
-- Ví dụ chưa chặn **trùng response header** nếu một thành phần khác cũng thêm `CorrelationId`. Trong ứng dụng thật, chọn một chủ sở hữu duy nhất hoặc kiểm tra header hiện hữu theo QName.
-- Một lỗi phát sinh trước khi mapping/interceptor chạy sẽ **không nhất thiết** có correlation header. Muốn trace cả những lỗi HTTP/parse sớm, cần instrumentation ở tầng transport/gateway.
+- `TRACE_ID_PROPERTY` is an **internal Java key**; prefix with package/class names to avoid collisions.
+- `context.setProperty(...)` does not modify SOAP requests or responses.
+- `header.addHeaderElement(QName).setText(...)` **actually creates a SOAP Header element** on the response.
+- `hasResponse()` prevents accidentally creating a response when none exists yet on that branch.
+- `handleFault` attaches the same ID on the SOAP Fault branch **when a fault response already exists and the callback runs**.
+- `afterCompletion` removes the property, though the context itself is scoped to the request and garbage-collected afterward; cleanup matters much more for MDC, connections/resources, and sensitive data.
+- This example does not yet prevent **duplicate response headers** if another component also adds `CorrelationId`. In real applications, designate a single owner or check existing headers by QName.
+- An error occurring before mapping/interceptors run will **not necessarily** carry a correlation header. To trace early HTTP/parsing errors, instrument the transport/gateway layer.
 
-### 5.1. Đăng ký interceptor bằng `WsConfigurer`
+### 5.1. Registering the Interceptor with `WsConfigurer`
 
 ~~~java
 import java.util.List;
@@ -313,11 +313,11 @@ public class SoapInterceptorConfiguration implements WsConfigurer {
 }
 ~~~
 
-Trong ứng dụng thật, có thể đăng ký interceptor như bean Spring để inject clock, metrics hay tracer. Khi dùng Spring Boot auto-configuration, cần kiểm tra cách cấu hình `@EnableWs`/servlet và tránh tạo đường dispatch trùng lặp.
+In real applications, you can declare the interceptor as a Spring bean to inject a clock, metrics, or tracer. With Spring Boot auto-configuration, verify how `@EnableWs`/servlets are configured and avoid duplicate dispatch chains.
 
-Với nhiều interceptors, **thứ tự là quyết định kiến trúc**. Nếu interceptor A tạo trace ID và interceptor B cần đọc nó trong `handleRequest`, hãy đặt A trước B trong chain.
+With multiple interceptors, **ordering is an architectural decision**. If interceptor A generates a trace ID and interceptor B needs to read it in `handleRequest`, register A before B in the chain.
 
-### 5.2. SOAP response có header như thế nào?
+### 5.2. What Does the SOAP Response with Header Look Like?
 
 ~~~xml
 <soap:Envelope
@@ -336,11 +336,11 @@ Với nhiều interceptors, **thứ tự là quyết định kiến trúc**. N�
 </soap:Envelope>
 ~~~
 
-Trường hợp này, **response Body** vẫn tuân theo XSD nghiệp vụ cho `GetOrderResponse`. Header dùng namespace metadata riêng và cần được đặc tả trong hợp đồng tích hợp nếu đối tác phụ thuộc nó. Prefix `meta` chỉ là bí danh; client nên kiểm tra QName theo URI + local name.
+Here, the **response Body** still conforms to the business XSD for `GetOrderResponse`. The Header uses a separate metadata namespace and should be specified in the integration contract if partners depend on it. The `meta` prefix is just an alias; clients should match QNames by URI + local name.
 
-## 6. Endpoint có thể nhận trực tiếp `MessageContext`
+## 6. Endpoints Can Receive `MessageContext` Directly
 
-Spring-WS cung cấp `MessageContextMethodArgumentResolver`, hỗ trợ truyền context vào phương thức endpoint khi adapter/resolver phù hợp được đăng ký. Có thể khai báo `MessageContext` như **tham số không cần `@RequestPayload`**, bên cạnh tham số JAXB được đánh dấu `@RequestPayload`.
+Spring-WS provides `MessageContextMethodArgumentResolver`, which injects the context into endpoint methods when a compatible adapter/resolver is registered. You can declare `MessageContext` as a **parameter without `@RequestPayload`**, alongside the `@RequestPayload` JAXB parameter.
 
 ~~~java
 import org.springframework.ws.context.MessageContext;
@@ -368,7 +368,7 @@ public class OrdersEndpoint {
         String traceId = (String) context.getProperty(
             CorrelationInterceptor.TRACE_ID_PROPERTY);
 
-        // Truyền metadata cần thiết vào ứng dụng bằng giá trị đơn giản.
+        // Pass needed metadata into the application as simple values.
         OrderView order = orderQueryService.getVisibleOrder(
             request.getOrderId(), traceId);
 
@@ -380,31 +380,31 @@ public class OrdersEndpoint {
 }
 ~~~
 
-`OrderQueryService` và `OrderView` là abstraction của ứng dụng; giả định class JAXB root và setter được sinh phù hợp XSD. Nếu XSD dùng named complex type, JAXB có thể yêu cầu `JAXBElement<T>` và `ObjectFactory` cho response.
+`OrderQueryService` and `OrderView` are application abstractions; the snippet assumes JAXB root classes and setters were generated from XSD. If the XSD uses named complex types, JAXB may require `JAXBElement<T>` and `ObjectFactory` for the response.
 
-Điểm kiến trúc quan trọng:
+Important architectural points:
 
-1. `@RequestPayload` áp dụng cho dữ liệu XML Body, còn tham số `MessageContext` được resolver riêng hỗ trợ.
-2. Phương thức lấy trace ID bằng khóa **đã thống nhất** với interceptor.
-3. Service nhận một chuỗi/immutable metadata DTO, **không phải toàn bộ `MessageContext`** nếu không có lý do đặc biệt.
-4. Nếu không đăng ký interceptor hoặc interceptor chạy theo nhánh khác, `getProperty(...)` có thể trả `null`; phải có quy tắc rõ.
-5. Không dùng trace ID này để quyết định danh tính hoặc quyền xem đơn. Authorization cần thông tin **đã xác thực**.
+1. `@RequestPayload` applies to XML Body data, whereas `MessageContext` parameters are resolved separately.
+2. The method reads the trace ID using the key **agreed upon** with the interceptor.
+3. The service receives a string/immutable metadata DTO, **not the entire `MessageContext`**, unless there is a special reason.
+4. If the interceptor is unregistered or skipped on a different path, `getProperty(...)` may return `null`; establish clear fallback/error rules.
+5. Never use this trace ID to determine identity or order access rights. Authorization requires **authenticated** information.
 
-### 6.1. Khi nào nên tránh nhận cả context trong endpoint?
+### 6.1. When Should You Avoid Accepting the Full Context in an Endpoint?
 
-Nếu endpoint chỉ cần business request, tốt hơn để method nhận JAXB request và gọi use case. Không thêm `MessageContext` vào mọi chữ ký “để dành”, vì điều này tăng coupling với Spring-WS.
+If an endpoint only needs the business request, keep the method taking only the JAXB request and invoking the use case. Avoid adding `MessageContext` to every signature "just in case", as that increases coupling to Spring-WS.
 
-Khi cần correlation, audit hoặc metadata từ interceptor, có thể:
+When correlation, auditing, or interceptor metadata is needed, you can:
 
-- Nhận context trực tiếp và tạo một `RequestMetadata` immutable DTO.
-- Dùng một abstraction request-scoped do hạ tầng quản lý, nếu dự án đã có.
-- Dùng tracer/MDC đúng vòng đời cho mục tiêu logging, nhưng không lạm dụng nó làm nguồn sự thật nghiệp vụ.
+- Accept the context directly and build an immutable `RequestMetadata` DTO.
+- Use an infrastructure-managed request-scoped abstraction if the project already provides one.
+- Use a properly scoped tracer/MDC for logging, without abusing it as a business source of truth.
 
-Không truyền `MessageContext` vào repository hoặc lưu nó trong domain entity; nó có liên kết đến request/response và chỉ hợp lệ trong một lượt message.
+Never pass `MessageContext` into repositories or store it inside domain entities; it is bound to request/response objects and valid only for a single message cycle.
 
-## 7. Đọc một SOAP Header từ client: dữ liệu chưa đáng tin
+## 7. Reading a SOAP Header from the Client: Untrusted Data
 
-Nếu client gửi:
+If the client sends:
 
 ~~~xml
 <soap:Header
@@ -414,7 +414,7 @@ Nếu client gửi:
 </soap:Header>
 ~~~
 
-server có thể đọc nó bằng `SoapMessage` và `SoapHeader`:
+the server can read it via `SoapMessage` and `SoapHeader`:
 
 ~~~java
 import java.util.Iterator;
@@ -445,7 +445,7 @@ public final class IncomingCorrelationHeaders {
 
         String candidate = matches.next().getText();
 
-        // Header trùng là lỗi hợp đồng trong chính sách ví dụ.
+        // Duplicate headers are a contract violation in this example policy.
         if (matches.hasNext()) {
             throw new IllegalArgumentException(
                 "Duplicate CorrelationId header");
@@ -462,9 +462,9 @@ public final class IncomingCorrelationHeaders {
 }
 ~~~
 
-Ở đây method **chỉ minh họa kiểm tra header dữ liệu đơn giản**; một hệ thống thật cần fault mapping chuẩn, giới hạn kích thước XML, parser an toàn, kiểm soát header trùng, charset/format theo contract và kiểm thử từng SOAP version. `getText()` phù hợp với header chứa **text đơn giản**, không phải cách giải mã tổng quát header XML phức tạp.
+Here the method **only illustrates validating a simple-data header**; a production system needs standard fault mapping, XML size limits, hardened parsers, duplicate-header enforcement, contract charsets/formats, and tests across SOAP versions. `getText()` fits headers holding **simple text**, not general decoding of complex XML headers.
 
-Sau khi kiểm tra, bạn có thể đặt metadata đã chuẩn hóa vào `MessageContext`:
+After validation, you can store normalized metadata in `MessageContext`:
 
 ~~~java
 String supplied = IncomingCorrelationHeaders
@@ -475,24 +475,24 @@ context.setProperty("orders.internalTraceId", internalTraceId);
 context.setProperty("orders.partnerCorrelationId", supplied);
 ~~~
 
-Nếu muốn dùng ID do partner cung cấp làm ID trả về, hợp đồng và chính sách bảo mật phải nêu rõ. Một cách bảo thủ là **giữ riêng ID partner và ID nội bộ**, tránh kẻ gọi điều khiển tên trace/span của hệ thống quan sát.
+If you wish to return the partner-supplied ID in the response, document it explicitly in the contract and security policy. A conservative approach **separates partner IDs from internal IDs**, preventing callers from controlling observability trace/span names.
 
-### 7.1. SOAP Header và HTTP Header không giống nhau
+### 7.1. SOAP Headers and HTTP Headers Are Not the Same
 
-| Thuộc tính | SOAP Header | HTTP Header |
+| Attribute | SOAP Header | HTTP Header |
 | --- | --- | --- |
-| Vị trí | Bên trong `soap:Envelope/soap:Header` | Phần header của HTTP request/response |
-| Ví dụ | `meta:CorrelationId`, `wsse:Security`, `wsa:Action` | `Content-Type`, `SOAPAction`, tracing headers của gateway |
-| Định danh chính | QName XML và SOAP semantics | Tên/value theo HTTP |
-| Được JAXB đọc như Body? | Không tự động; cần binding/handler phù hợp | Không thuộc JAXB payload |
-| Ai có thể sửa/quan sát? | SOAP intermediary/endpoint theo vai trò | HTTP proxies/gateways |
-| Đường truy cập | `SoapMessage.getSoapHeader()` | Transport/servlet API ở tầng HTTP |
+| Location | Inside `soap:Envelope/soap:Header` | Header section of HTTP request/response |
+| Examples | `meta:CorrelationId`, `wsse:Security`, `wsa:Action` | `Content-Type`, `SOAPAction`, gateway tracing headers |
+| Primary identifier | XML QName and SOAP semantics | HTTP header name/value |
+| Read by JAXB like Body? | Not automatically; needs matching binding/handler | Not part of JAXB payload |
+| Who can inspect/modify? | SOAP intermediaries/endpoints per role | HTTP proxies/gateways |
+| Access path | `SoapMessage.getSoapHeader()` | Transport/servlet API at HTTP layer |
 
-`MessageContext` không tự cung cấp một HTTP request object chuẩn cho mọi transport. Nếu cần HTTP header, có thể sử dụng abstraction transport/request của môi trường đã cấu hình; tránh hardcode servlet API khi ứng dụng còn hỗ trợ JMS hoặc một transport khác.
+`MessageContext` does not expose a standard HTTP request object across every transport. If you need HTTP headers, use your configured environment's transport/request abstraction; avoid hardcoding servlet APIs when the app also supports JMS or another transport.
 
-### 7.2. Annotation `@SoapHeader` là cách khác, không phải property
+### 7.2. `@SoapHeader` Annotation Is Another Mechanism, Not a Property
 
-Spring-WS có annotation `org.springframework.ws.soap.server.endpoint.annotation.SoapHeader` dùng để bind một SOAP Header element vào tham số endpoint theo **QName**:
+Spring-WS provides `org.springframework.ws.soap.server.endpoint.annotation.SoapHeader` to bind a SOAP Header element to an endpoint parameter by **QName**:
 
 ~~~java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
@@ -503,76 +503,76 @@ public GetOrderResponse getOrder(
             "{urn:example:orders:meta:v1}CorrelationId")
         SoapHeaderElement correlationHeader) {
 
-    // correlationHeader.getText(): dữ liệu bên ngoài, phải validate.
+    // correlationHeader.getText(): external data, must validate.
     // ...
 }
 ~~~
 
-Đây là minh họa chữ ký, lược implementation. Với header tùy chọn, thiếu header hoặc xuất hiện nhiều lần có thể có semantics riêng của resolver/cấu hình; đọc qua `MessageContext` như mục trên giúp diễn tả quy tắc tùy chọn/trùng rõ hơn. **Đừng coi việc bind được header là nó đã được xác thực hoặc nằm trong một transaction.**
+This illustrates the signature, omitting the implementation. With optional headers, missing or multiple occurrences may follow resolver/configuration-specific semantics; reading via `MessageContext` as above expresses optional/duplicate rules more explicitly. **Never assume binding a header means it is authenticated or inside a transaction.**
 
-### 7.3. `mustUnderstand`, role/actor và khả năng tương thích
+### 7.3. `mustUnderstand`, role/actor, and Interoperability
 
-SOAP Header còn có metadata giao thức:
+SOAP Headers also carry protocol metadata:
 
-- `mustUnderstand` cho biết bên nhận ở vai trò tương ứng phải hiểu/xử lý header hoặc phản hồi fault theo SOAP rules.
-- SOAP 1.1 dùng thuật ngữ `actor`; SOAP 1.2 dùng `role`.
-- Một header do ứng dụng tự định nghĩa không nên mặc định bật `mustUnderstand` nếu đối tác không có cam kết xử lý.
-- Header có tác dụng nghiệp vụ hoặc bảo mật phải có schema, namespace/version và semantics rõ.
+- `mustUnderstand` indicates the receiver in the matching role must understand/process the header or emit a fault per SOAP rules.
+- SOAP 1.1 uses `actor`; SOAP 1.2 uses `role`.
+- Application-defined headers should not enable `mustUnderstand` by default unless partners commit to handling them.
+- Headers with business or security effects must have clear schemas, namespaces/versions, and semantics.
 
-Một `@Endpoint` đọc được Header không chứng minh toàn bộ các điều kiện `mustUnderstand` và WS-Security đã được thực hiện. Hãy sử dụng infrastructure và test đúng SOAP version.
+An `@Endpoint` successfully reading a Header does not prove all `mustUnderstand` and WS-Security rules were enforced. Use proper infrastructure and test against each target SOAP version.
 
-## 8. Ngữ cảnh không phải cơ chế bảo mật
+## 8. Context Is Not a Security Mechanism
 
-### 8.1. Property không tự trở thành trusted principal
+### 8.1. Properties Do Not Automatically Become Trusted Principals
 
-Giả sử một interceptor đọc SOAP Header:
+Suppose an interceptor reads a SOAP Header:
 
 ~~~xml
 <meta:UserRole xmlns:meta="urn:example:orders:meta:v1">ADMIN</meta:UserRole>
 ~~~
 
-và đặt:
+and sets:
 
 ~~~java
 context.setProperty("userRole", "ADMIN");
 ~~~
 
-Điều này **không làm caller trở thành admin**. Dữ liệu do client gửi là không đáng tin cho đến khi được xác thực và ủy quyền theo policy.
+This **does not make the caller an admin**. Client-sent data is untrusted until authenticated and authorized per policy.
 
-Đối với WS-Security, sử dụng thành phần chuyên trách, ví dụ `Wss4jSecurityInterceptor`, để xác minh signature, timestamp, token/encryption theo cấu hình. Với HTTPS/mTLS, xác minh certificate chain, hostname và client identity tại transport. Sau đó application service phải kiểm tra quyền đối với order cụ thể.
+For WS-Security, use dedicated components such as `Wss4jSecurityInterceptor` to verify signatures, timestamps, and tokens/encryption per config. For HTTPS/mTLS, verify certificate chains, hostnames, and client identities at the transport layer. Afterward, the application service must check permissions for the specific order.
 
-Nếu muốn đưa identity đã xác thực vào một request metadata DTO, phải rõ **thành phần nào đã xác minh**, giá trị đến từ nguồn nào và nó được truyền qua những boundary nào. Một property không có cơ chế chống giả mạo chỉ vì nó nằm trong `MessageContext`.
+If placing an authenticated identity inside a request metadata DTO, make explicit **which component verified it**, where the value originated, and which boundaries it crossed. A property has no anti-spoofing guarantees merely by residing in `MessageContext`.
 
-### 8.2. Thứ tự interceptor ảnh hưởng tính đáng tin
+### 8.2. Interceptor Order Affects Trustworthiness
 
-Nếu interceptor A đọc Header rồi gắn `orders.userId`, trong khi interceptor B mới kiểm chữ ký ở bước sau, endpoint không được mặc nhiên coi mọi property do A gắn là đáng tin. Một thiết kế an toàn là các thành phần xác thực phải hoàn thành trước khi tạo/tiêu thụ **trusted identity metadata**, và mọi nhánh từ chối phải dừng endpoint invocation.
+If interceptor A reads a Header and sets `orders.userId` while interceptor B verifies signatures at a later step, the endpoint must not assume every property set by A is trustworthy. A safe design ensures authentication completes before producing/consuming **trusted identity metadata**, and any rejection halts endpoint invocation.
 
-Vì thứ tự interceptor và ranh giới transport có thể phức tạp, nên chọn một **security context/identity adapter** đáng tin đã được test, thay vì tự phát minh chuỗi property cho authorization.
+Because interceptor ordering and transport boundaries can be subtle, rely on a **tested security context/identity adapter** rather than inventing ad-hoc property chains for authorization.
 
-### 8.3. XML Signature wrapping và QName
+### 8.3. XML Signature Wrapping and QNames
 
-SOAP XML có thể chứa nhiều Header, Body, namespace và phần tử trùng local name. Nếu thành phần bảo mật xác minh một XML node nhưng mapper/endpoint dùng node khác, hệ thống có thể bị đánh lừa. Tránh XPath quá rộng như `//*[local-name()='GetOrderRequest']` và không tự tuyên bố chữ ký hợp lệ chỉ vì tìm thấy `<Signature>`.
+SOAP XML can contain multiple Headers, Bodies, namespaces, and elements sharing local names. If a security component verifies one XML node while a mapper/endpoint reads another node, the system can be tricked. Avoid overly broad XPaths like `//*[local-name()='GetOrderRequest']` and never declare a signature valid merely because `<Signature>` exists.
 
-`@PayloadRoot` định tuyến theo QName của phần tử gốc trong Body; WS-Security phải đảm bảo phần tử **thực sự được xử lý** chính là phần tử đã được xác thực theo chính sách.
+`@PayloadRoot` routes by the Body root element's QName; WS-Security must ensure the element **actually processed** is the one verified per policy.
 
-### 8.4. Những thứ không nên lưu trong property
+### 8.4. What Not to Store in Properties
 
-- Password, private key, raw token hoặc SOAP XML nhạy cảm không có nhu cầu.
-- JPA entity hoặc persistence context sống dài hơn một lượt xử lý.
-- Input stream hoặc XML parser cursor đã bị tiêu thụ rồi trông chờ thành phần sau đọc lại.
-- Mutable collection dùng chung với worker thread mà không có đồng bộ.
-- Dữ liệu có kích thước không giới hạn lấy từ Header chưa validate.
+- Passwords, private keys, raw tokens, or sensitive SOAP XML when unnecessary.
+- JPA entities or persistence contexts outliving a single invocation.
+- Consumed input streams or XML parser cursors that downstream components expect to re-read.
+- Mutable collections shared with worker threads without synchronization.
+- Unbounded data extracted from unvalidated Headers.
 
-Nguyên tắc **minimize retention**: lưu metadata nhỏ, đã chuẩn hóa, dùng đúng mục đích và dọn dẹp sau khi hoàn thành.
+Follow **minimize retention**: store small, normalized metadata for its exact purpose and clean it up upon completion.
 
-## 9. `MessageContext`, MDC và threading là ba khái niệm khác nhau
+## 9. `MessageContext`, MDC, and Threading Are Three Distinct Concepts
 
-### 9.1. Bean singleton xử lý nhiều SOAP requests đồng thời
+### 9.1. Singleton Beans Serving Concurrent SOAP Requests
 
-Một `@Endpoint` hoặc interceptor Spring thường được tạo một lần và phục vụ nhiều request đồng thời. Không lưu dữ liệu riêng của request vào field:
+A Spring `@Endpoint` or interceptor is normally instantiated once and serves many concurrent requests. Never store per-request data in instance fields:
 
 ~~~java
-// SAI: dễ bị request khác ghi đè khi chạy đồng thời.
+// WRONG: easily overwritten by other concurrent requests.
 @Component
 public class BrokenTraceInterceptor extends EndpointInterceptorAdapter {
     private String currentTraceId;
@@ -585,11 +585,11 @@ public class BrokenTraceInterceptor extends EndpointInterceptorAdapter {
 }
 ~~~
 
-Nếu request A và B xen kẽ nhau, `currentTraceId` có thể chứa ID của B khi A tạo response. Dùng `MessageContext.setProperty(...)` sẽ giữ ID theo mỗi lượt xử lý.
+If requests A and B interleave, `currentTraceId` may hold B's ID when A generates its response. Using `MessageContext.setProperty(...)` isolates the ID to each invocation.
 
-### 9.2. Mapped Diagnostic Context (MDC) có vòng đời thread
+### 9.2. Mapped Diagnostic Context (MDC) Has Thread Scope
 
-Nếu hệ thống dùng SLF4J MDC:
+If the system uses SLF4J MDC:
 
 ~~~java
 @Override
@@ -608,26 +608,26 @@ public void afterCompletion(
 }
 ~~~
 
-Đây là **mẫu ý tưởng**, các phương thức đặt vào một interceptor có import `org.slf4j.MDC`. Trong một request đồng bộ bình thường, MDC hỗ trợ đưa trace ID vào log trong cùng thread.
+This is a **conceptual pattern**; these methods live in an interceptor importing `org.slf4j.MDC`. During a normal synchronous request, MDC attaches the trace ID to logs on that thread.
 
-Nhưng:
+However:
 
-- MDC thường dùng `ThreadLocal`; nó **không tự lan** tới các worker threads hoặc các callback bất đồng bộ.
-- Thread của servlet container có thể được **tái sử dụng**, nên MDC phải được dọn đúng cách.
-- `afterCompletion` chỉ được gọi đối với interceptor đã hoàn tất `handleRequest` theo lifecycle; nếu đặt MDC rồi ném exception trước khi trả `true`, chính interceptor đó phải cleanup trong nhánh lỗi.
-- Nếu application chuyển thread trước khi callback kết thúc, cần propagation và cleanup theo cơ chế async/tracing chính thức; không mặc định cùng thread.
-- Một SOAP Header do client cung cấp không được dùng trực tiếp làm MDC value nếu chưa kiểm tra/normalize, tránh log injection hoặc cardinality bùng nổ.
+- MDC typically uses `ThreadLocal`; it **does not automatically propagate** to worker threads or async callbacks.
+- Servlet container threads are **reused**, so MDC must be cleaned up reliably.
+- `afterCompletion` only runs for interceptors whose `handleRequest` completed per lifecycle; if you set MDC and throw an exception before returning `true`, that interceptor must clean up in the error path itself.
+- If the application switches threads before callbacks finish, propagate and clean up using an official async/tracing mechanism; do not assume same-thread execution.
+- A client-supplied SOAP Header must never be placed directly into MDC without validation/normalization, preventing log injection or cardinality explosions.
 
-### 9.3. Đừng giữ `MessageContext` sau khi request kết thúc
+### 9.3. Never Retain `MessageContext` After the Request Ends
 
-Nếu endpoint tạo job bất đồng bộ:
+If an endpoint spawns an asynchronous job:
 
 ~~~java
-// NÊN TRÁNH:
+// AVOID:
 executor.submit(() -> processLater(messageContext));
 ~~~
 
-Thread khác có thể nhìn request/response đã thay đổi, resource đã đóng hoặc context không còn hợp lệ. Thay bằng **immutable snapshot** dữ liệu tối thiểu:
+Another thread may observe a mutated request/response, closed resources, or an invalidated context. Instead, pass a minimal **immutable snapshot**:
 
 ~~~java
 record ProcessingMetadata(String traceId, String orderId) {}
@@ -639,28 +639,28 @@ ProcessingMetadata metadata = new ProcessingMetadata(
 jobService.enqueueDurably(metadata);
 ~~~
 
-Đoạn này minh họa về mặt mô hình; `enqueueDurably` phải thật sự lưu bền vững nếu SOAP response cam kết job đã được tiếp nhận. Với sự kiện nghiệp vụ cần bảo đảm qua crash, có thể dùng transactional outbox. **Property trong MessageContext không phải cơ chế lưu trạng thái giữa các SOAP retries.**
+This snippet illustrates the model; `enqueueDurably` must genuinely persist durably if the SOAP response promises the job was accepted. For business events that must survive crashes, consider a transactional outbox. **`MessageContext` properties are not a state mechanism across SOAP retries.**
 
-## 10. Fault path: ngữ cảnh giúp gì và không giúp gì?
+## 10. Fault Path: What Context Helps With and What It Doesn't
 
-Những lỗi khác nhau có thể xảy ra ở các thời điểm khác nhau:
+Failures can happen at different points:
 
-| Điểm lỗi | Endpoint đã chạy? | Có thể còn `MessageContext` property? | Điều cần kiểm tra |
+| Failure Point | Endpoint Ran? | May `MessageContext` Properties Still Exist? | What to Check |
 | --- | --- | --- | --- |
-| HTTP route sai / TLS thất bại | Chưa | Không có context endpoint | Gateway/transport logs |
-| SOAP XML parse lỗi trước mapping | Chưa | Không bảo đảm interceptor đã chạy | Parser/message factory |
-| Không tìm được endpoint mapping | Chưa | Endpoint interceptor không bảo đảm chạy | Dispatcher/mapping |
-| XSD validation từ chối trong interceptor | Chưa | Phụ thuộc thứ tự interceptor đã chạy | Validation + fault |
-| WS-Security verification thất bại | Chưa cho chạy nghiệp vụ | Phụ thuộc thứ tự security interceptor | Chữ ký/token/timestamp |
-| Business service ném exception | Có thể đã vào | Thường còn trong cùng lượt xử lý | Resolver/fault detail |
-| Response serialization lỗi | Endpoint đã chạy hoặc service đã hoàn tất | Có thể còn context, nhưng không luôn tạo fault trọn vẹn | Marshalling/transport |
-| Client disconnect | Có thể đã hoàn tất | Không chứng minh client đã nhận response | Retry/idempotency |
+| Wrong HTTP route / TLS failure | No | No endpoint context | Gateway/transport logs |
+| SOAP XML parse error before mapping | No | Interceptors not guaranteed to have run | Parser/message factory |
+| No matching endpoint mapping | No | Endpoint interceptors not guaranteed to run | Dispatcher/mapping |
+| XSD validation rejects in interceptor | No | Depends on interceptor order already executed | Validation + fault |
+| WS-Security verification fails | Business logic skipped | Depends on security interceptor order | Signature/token/timestamp |
+| Business service throws exception | Possibly entered | Typically present for the same invocation | Resolver/fault detail |
+| Response serialization error | Endpoint or service completed | Context may exist, yet complete fault not guaranteed | Marshaling/transport |
+| Client disconnects | Possibly completed | Does not prove client received response | Retry/idempotency |
 
-Ví dụ khi application service ném `OrderNotFoundException`, `EndpointExceptionResolver` có thể tạo SOAP Fault. Nếu interceptor correlation đã chạy thành công và fault response có sẵn trong context, `handleFault` có thể gắn correlation ID để client đối chiếu log.
+For instance, when the application service throws `OrderNotFoundException`, `EndpointExceptionResolver` may build a SOAP Fault. If the correlation interceptor ran successfully and a fault response exists in context, `handleFault` can attach the correlation ID so the client can cross-reference logs.
 
-Tuy nhiên, **một SOAP Fault có trace ID không chứng minh transaction đã rollback**. Nếu lỗi phát sinh sau khi DB commit, client có thể vẫn cần retry/query status an toàn; đây là vấn đề hợp đồng nghiệp vụ, không được giải quyết chỉ bằng `MessageContext`.
+However, **a SOAP Fault with a trace ID does not prove a transaction rolled back**. If an error happens after a DB commit, the client may still need safe retry/status-query semantics; that is a business contract concern, not solved by `MessageContext` alone.
 
-### 10.1. Header trên SOAP Fault
+### 10.1. Headers on a SOAP Fault
 
 ~~~xml
 <soapenv:Envelope
@@ -678,28 +678,28 @@ Tuy nhiên, **một SOAP Fault có trace ID không chứng minh transaction đã
 </soapenv:Envelope>
 ~~~
 
-Ví dụ SOAP 1.1 chỉ minh họa khả năng có Header cùng với Fault. SOAP 1.2 dùng cấu trúc Fault khác. Với lỗi diễn ra rất sớm, hoặc khi response đã bị gửi một phần, không bảo đảm tạo được Header/Fault hoàn chỉnh.
+This SOAP 1.1 example only shows that a Header can accompany a Fault. SOAP 1.2 uses a different Fault structure. For very early failures, or when a response has already been partially flushed, emitting a complete Header/Fault cannot be guaranteed.
 
-## 11. SOAP Header thuộc hợp đồng, property nội bộ thì không
+## 11. SOAP Headers Belong to the Contract; Internal Properties Do Not
 
-Nếu đối tác yêu cầu `CorrelationId` ở response, định nghĩa chính sách:
+If partners require `CorrelationId` on responses, define the policy:
 
-| Câu hỏi | Cần thống nhất |
+| Question | What to Agree Upon |
 | --- | --- |
-| Header QName là gì? | `{urn:example:orders:meta:v1}CorrelationId` |
-| Có bắt buộc không? | Có trên success/fault được phát từ endpoint, hay best-effort? |
-| Định dạng? | UUID do server cấp hoặc ID của partner, max length rõ |
-| Có echo nguyên bản client ID không? | Chỉ sau validation và chính sách bảo mật |
-| Có `mustUnderstand` không? | Chỉ bật khi hai bên hiểu và xử lý theo SOAP semantics |
-| Có được WS-Security ký số không? | Phụ thuộc threat model và WSDL/policy |
-| Header absent/trùng phải xử lý thế nào? | Xác định fault/fallback rõ |
-| Một operation có dùng cùng header với operation khác? | Version hóa và test tương thích |
+| What is the Header QName? | `{urn:example:orders:meta:v1}CorrelationId` |
+| Is it mandatory? | Present on endpoint-emitted successes/faults, or best-effort? |
+| Format? | Server-issued UUID or partner ID, explicit max length |
+| Echo client ID verbatim? | Only after validation and security policy checks |
+| Include `mustUnderstand`? | Enable only when both sides understand and handle per SOAP semantics |
+| Signed by WS-Security? | Depends on threat model and WSDL/policy |
+| How are absent/duplicate Headers handled? | Define explicit fault/fallback behavior |
+| Do multiple operations share the same header? | Version and test compatibility |
 
-Nếu client generator cần biết Header là một phần interface, có thể khai báo trong WSDL 1.1 binding bằng `soap:header` tham chiếu `wsdl:message/part` cùng global element schema tương ứng. Đối với một Header chỉ là tùy chọn kỹ thuật, có thể công bố bằng tài liệu bổ sung nhưng phải đánh giá nhu cầu interoperability của đối tác.
+If client generators need to know about the Header as part of the interface, declare it in the WSDL 1.1 binding using `soap:header` referencing `wsdl:message/part` and the corresponding global schema element. For a purely optional technical Header, document it in companion specs while evaluating partner interoperability needs.
 
-**Đừng nhầm:** việc thêm `header.addHeaderElement(...)` vào response **không tự thêm phần định nghĩa Header vào WSDL**; chỉ định nghĩa `wsdl:part` cũng **không tự khiến interceptor truyền dữ liệu**. Contract và implementation phải được kết nối và kiểm thử riêng.
+**Do not confuse:** calling `header.addHeaderElement(...)` on the response **does not automatically add the Header definition to the WSDL**; similarly, defining `wsdl:part` **does not make an interceptor transmit data automatically**. Contract and implementation must be wired and tested separately.
 
-### 11.1. Ví dụ XSD cho một Header text
+### 11.1. Example XSD for a Text Header
 
 ~~~xml
 <xs:schema
@@ -720,30 +720,30 @@ Nếu client generator cần biết Header là một phần interface, có thể
 </xs:schema>
 ~~~
 
-Đây là XSD **riêng** cho metadata header, không phải một phần tử bên trong `GetOrderRequest`. Nếu sử dụng WSDL static, cần import/include schema đúng namespace và tham chiếu QName ở phần binding theo hợp đồng.
+This is a **separate** XSD for metadata headers, not an element inside `GetOrderRequest`. When using a static WSDL, import/include the schema under its exact namespace and reference the QName in the binding per contract.
 
-## 12. Cần chia sẻ thông tin nào trong một lần xử lý?
+## 12. Which Information Should Be Shared Per Invocation?
 
-### 12.1. Phân loại theo sự cần thiết
+### 12.1. Categorizing by Necessity
 
-| Loại thông tin | Có phù hợp để là property? | Giải thích |
+| Information | Suitable as a Property? | Explanation |
 | --- | --- | --- |
-| Correlation ID nội bộ | Có | Nhỏ, immutable, dùng giữa interceptor và endpoint |
-| Thời điểm bắt đầu đo latency | Có | Một `long`/`Instant` dùng cho metric |
-| Cờ audit đã ghi | Có, nếu scope ngắn | Tránh lặp trong cùng một request; không thay persistence |
-| Operation QName đã chuẩn hóa | Có, khi thật sự cần | Để log/metric, không thay mapping |
-| Kết quả kiểm tra header đã chuẩn hóa | Có, với ranh giới tin cậy rõ | Không dùng thay authorization |
-| Principal/tài khoản đã xác thực | Chỉ khi policy cho phép và nguồn tin cậy | Ưu tiên security context adapter chuyên trách |
-| Mã `requestId` nghiệp vụ | Thường ở JAXB request/application command | Nếu cần truy cập ngang, đừng tạo hai nguồn sự thật |
-| Object JPA lớn/lazy | Không nên | Dễ vượt ranh giới transaction |
-| Full SOAP Envelope thô | Không nên | Nặng và có thể chứa dữ liệu nhạy cảm |
-| Password, token, private key | Không | Bí mật không nên nhân bản vào property |
-| Trạng thái job cần tồn tại sau response | Không | Cần database/queue/outbox |
-| Dữ liệu của session giữa nhiều lần gọi | Không | MessageContext không phải session store |
+| Internal correlation ID | Yes | Small, immutable, shared between interceptor and endpoint |
+| Start timestamp for latency | Yes | A `long`/`Instant` used for metrics |
+| Audit-recorded flag | Yes, if short-lived | Avoids duplicates within one request; does not replace persistence |
+| Normalized operation QName | Yes, when genuinely needed | For logging/metrics |
+| Validated header check result | Yes, with clear trust boundary | Never substitute for authorization |
+| Authenticated principal/account | Only when policy permits and source is trusted | Prefer a dedicated security context adapter |
+| Business `requestId` | Usually in JAXB request/application command | If accessed cross-cuttingly, avoid two sources of truth |
+| Large/lazy JPA objects | No | Easily crosses transaction boundaries |
+| Raw full SOAP Envelope | No | Heavy and may contain sensitive data |
+| Passwords, tokens, private keys | No | Secrets should not be duplicated into properties |
+| Job state outliving response | No | Requires database/queue/outbox |
+| Multi-call session data | No | `MessageContext` is not a session store |
 
-### 12.2. Đặt tên khóa và hợp đồng nội bộ
+### 12.2. Key Naming and Internal Contracts
 
-Tránh các khóa dễ xung đột như `"user"`, `"id"`, `"status"`. Có thể đặt:
+Avoid collision-prone keys like `"user"`, `"id"`, `"status"`. Define constants such as:
 
 ~~~java
 public final class SoapContextKeys {
@@ -757,37 +757,37 @@ public final class SoapContextKeys {
 }
 ~~~
 
-Dù API nhận `String` và `Object`, hãy quy định **kiểu dữ liệu** của từng khóa; ví dụ `TRACE_ID` luôn là `String`, `STARTED_AT_NANOS` luôn là `Long`. Gắn tên có prefix không phải namespace XML và không mang tính bảo mật; đây chỉ là quy ước tránh va chạm.
+Although the API accepts `String` and `Object`, establish the **value type** for every key; for example, `TRACE_ID` is always `String` and `STARTED_AT_NANOS` is always `Long`. Prefixed names are not XML namespaces and confer no security; they are purely a collision-avoidance convention.
 
-Với ứng dụng phức tạp, một DTO bất biến như `RequestMetadata(traceId, receivedAt, authenticatedTenant)` có thể tốt hơn nhiều property rời rạc, miễn thông tin xác thực đến từ thành phần tin cậy và không làm lộ secret.
+In complex applications, an immutable DTO such as `RequestMetadata(traceId, receivedAt, authenticatedTenant)` can be cleaner than scattered properties, provided authenticated data comes from a trusted component and leaks no secrets.
 
-## 13. Kiểm thử ngữ cảnh, header và khả năng tương thích
+## 13. Testing Context, Headers, and Interoperability
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test Matrix
 
-| Ca kiểm thử | Kỳ vọng | Lớp cần xác minh |
+| Test Case | Expectation | Layer to Verify |
 | --- | --- | --- |
-| Hai SOAP requests khác nhau | Hai `traceId` độc lập | Không dùng field singleton |
-| Interceptor `setProperty` rồi endpoint đọc | Cùng ID trong một lượt dispatch | `MessageContextMethodArgumentResolver` |
-| Chỉ kiểm `hasResponse()` | Không tạo response rỗng | Lazy response semantics |
-| Response thành công | Có `meta:CorrelationId` khi policy yêu cầu | `handleResponse` + SOAP Header |
-| SOAP Fault sau khi interceptor chạy | Có cùng correlation ID nếu fault response đã tạo | `handleFault` |
-| Fault trước mapping/parse | Không giả định interceptor chạy | Transport/dispatcher instrumentation |
-| Request thiếu correlation Header tùy chọn | Tạo server ID hoặc xử lý theo policy | Header parser/fallback |
-| Hai correlation headers trùng QName | Từ chối hoặc xử lý theo chính sách công bố | Header validation |
-| Header có CR/LF/ký tự lạ hoặc quá dài | Không đưa trực tiếp vào log | Input validation |
-| Client đổi prefix, giữ namespace URI | Header vẫn được nhận diện | QName semantics |
-| Client đổi namespace header | Không coi là cùng header v1 | Contract versioning |
-| Dữ liệu `buyerId` trong Header không có chữ ký | Không tự trở thành danh tính đáng tin | WS-Security/authorization |
-| Response chỉ có Body nhưng contract đòi Header | Test thất bại | WSDL + wire assertions |
-| SOAP 1.2 client với header `mustUnderstand` | Xử lý theo SOAP 1.2 role/semantics | SOAP version interoperability |
-| Tác vụ async giữ `MessageContext` | Bị tránh; metadata truyền bằng immutable snapshot | Thread/lifecycle |
-| Interceptor dọn MDC sau request | Không rò trace sang request tiếp theo trên reused thread | MDC lifecycle |
-| Client retry do timeout | Context mới, idempotency state nằm ở store bền vững | Domain retry contract |
+| Two distinct SOAP requests | Two independent `traceId` values | No singleton fields |
+| Interceptor `setProperty` then endpoint reads | Same ID within one dispatch | `MessageContextMethodArgumentResolver` |
+| Checking `hasResponse()` alone | No empty response created | Lazy response semantics |
+| Successful response | Has `meta:CorrelationId` when policy requires | `handleResponse` + SOAP Header |
+| SOAP Fault after interceptor runs | Carries same correlation ID if fault response created | `handleFault` |
+| Fault before mapping/parsing | Do not assume interceptor ran | Transport/dispatcher instrumentation |
+| Request missing optional correlation Header | Server ID generated or handled per policy | Header parser/fallback |
+| Duplicate correlation headers sharing QName | Rejected or handled per published policy | Header validation |
+| Header with CR/LF/control chars or oversized | Not logged verbatim | Input validation |
+| Client changes prefix, keeps namespace URI | Header still recognized | QName semantics |
+| Client changes header namespace | Not treated as the same v1 header | Contract versioning |
+| Unsigned `buyerId` in Header | Does not become trusted identity | WS-Security/authorization |
+| Response has only Body when contract demands Header | Test fails | WSDL + wire assertions |
+| SOAP 1.2 client with `mustUnderstand` header | Handled per SOAP 1.2 role/semantics | SOAP version interoperability |
+| Async task retaining `MessageContext` | Avoided; metadata passed via immutable snapshot | Thread/lifecycle |
+| Interceptor cleans MDC after request | No trace leak to next request on reused thread | MDC lifecycle |
+| Client retries after timeout | New context; idempotency state lives in durable store | Domain retry contract |
 
-### 13.2. Unit test tối thiểu cho interceptor
+### 13.2. Minimal Unit Test for an Interceptor
 
-Với Mockito, có thể chứng minh interceptor **đặt property nhưng không chủ động tạo response trong `handleRequest`**:
+With Mockito, you can prove an interceptor **sets the property without creating a response in `handleRequest`**:
 
 ~~~java
 @Test
@@ -806,113 +806,113 @@ void requestInterceptorStoresTraceWithoutCreatingResponse() {
 }
 ~~~
 
-Test giả định JUnit/Mockito đã có; `MessageContext` là mock nên không tự giữ property. Các test khác cần dùng implementation/context thực hoặc mock có state để kiểm tra round-trip.
+This test assumes JUnit/Mockito are available; `MessageContext` is a mock so it does not retain properties itself. Other tests should use a real context implementation or stateful mock to verify round-trip behavior.
 
-### 13.3. Spring-WS test trên đường XML
+### 13.3. Spring-WS XML-Level Testing
 
-`MockWebServiceClient` cho phép gửi payload qua dispatcher/test context rồi kiểm tra response. Nếu muốn test SOAP Header ngoài Body:
+`MockWebServiceClient` sends payloads through the dispatcher/test context and verifies responses. To test SOAP Headers beyond the Body:
 
-1. Tạo request SOAP có Header `meta:CorrelationId`, thông qua callback của `RequestCreator` hoặc công cụ tạo SOAP message của Spring-WS Test phù hợp.
-2. Đăng ký interceptor và endpoint trong test context.
-3. Gửi request đúng payload `{urn:example:orders:v1}GetOrderRequest`.
-4. Kiểm tra SOAP response Header theo QName `{urn:example:orders:meta:v1}CorrelationId` và giá trị text; đừng yêu cầu prefix cố định.
-5. Gửi request thứ hai, đảm bảo ID không rò từ request thứ nhất.
-6. Tạo business exception → SOAP Fault, xác minh header/tracing theo phạm vi policy.
-7. Dùng cấu hình SOAP 1.1 và SOAP 1.2 khi cần interoperability.
+1. Build a SOAP request containing the `meta:CorrelationId` Header via a `RequestCreator` callback or appropriate Spring-WS Test SOAP message helper.
+2. Register the interceptor and endpoint in the test context.
+3. Send a request with the valid `{urn:example:orders:v1}GetOrderRequest` payload.
+4. Assert the SOAP response Header by QName `{urn:example:orders:meta:v1}CorrelationId` and text value; do not require a hardcoded prefix.
+5. Send a second request, verifying the ID does not leak from the first request.
+6. Trigger a business exception → SOAP Fault, verifying header/tracing per policy scope.
+7. Run with both SOAP 1.1 and SOAP 1.2 configurations when interoperability is required.
 
-`MockWebServiceServer` ở phía `WebServiceTemplate` phù hợp để kiểm tra client phát Header đúng hợp đồng và xử lý response/fault. Với client Java/.NET thực tế, tải WSDL/XSD và kiểm tra giao tiếp trên wire, không chỉ kiểm tra object Java.
+`MockWebServiceServer` on the `WebServiceTemplate` side verifies that the client emits contract-compliant Headers and handles responses/faults. With real Java/.NET clients, load the WSDL/XSD and test wire-level communication rather than checking Java objects alone.
 
-### 13.4. Test thứ tự interceptor
+### 13.4. Testing Interceptor Order
 
-Một test thứ tự hữu ích:
+A helpful ordering test:
 
 ~~~text
 Request phase:
-  A.handleRequest: tạo traceId
-  B.handleRequest: đọc traceId, ghi log
-  Endpoint: đọc traceId và gọi service
+  A.handleRequest: generate traceId
+  B.handleRequest: read traceId, log
+  Endpoint: read traceId and invoke service
 
 Response phase:
   B.handleResponse
-  A.handleResponse: thêm CorrelationId Header
+  A.handleResponse: add CorrelationId Header
 
 Completion:
   B.afterCompletion
   A.afterCompletion: cleanup
 ~~~
 
-Đây là thứ tự điển hình khi A, B đều `handleRequest=true` và không có lỗi cắt ngắn chain. Nếu B trả `false` hoặc ném exception, callbacks có thể khác. Cần test các nhánh có thể xảy ra trong ứng dụng thay vì giả định mọi callback đều luôn chạy.
+This is the typical sequence when A and B both return `handleRequest=true` without short-circuiting. If B returns `false` or throws an exception, callbacks change. Test every branch possible in your application instead of assuming all callbacks always execute.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu trace ID trong field interceptor singleton | Requests đồng thời ghi đè nhau | `MessageContext` property |
-| Gọi `getResponse()` ở `handleRequest` chỉ để xem có chưa | Tạo response sớm ngoài ý muốn | Dùng `hasResponse()` |
-| Tưởng `setProperty` tự ghi SOAP Header | Client không bao giờ thấy metadata | Thêm Header tường minh ở response |
-| Tưởng có SOAP Header là đã được xác thực | Có thể tin dữ liệu giả mạo | WS-Security/TLS + authorization |
-| Lấy `UserRole` từ Header làm quyền | Privilege escalation | Trusted principal/policy |
-| Dùng local name bỏ qua namespace | Nhầm header giữa version | QName đầy đủ |
-| Log toàn bộ SOAP Envelope/WSSE token | Lộ dữ liệu nhạy cảm | Log metadata đã che/giới hạn |
-| Không dọn MDC trên thread tái sử dụng | Trace ID rò sang request khác | Cleanup đúng lifecycle |
-| Giữ context trong `@Async` job sau response | Resource hết hạn, trạng thái race | Immutable snapshot + durable store |
-| Đặt object JPA lazy vào context | Rò transaction/serialization lỗi | DTO nhỏ, bất biến |
-| Không định nghĩa Header trong WSDL khi đối tác cần | Sinh client không biết header | WSDL binding/schema + tests |
-| Chỉ test Body, bỏ Header/Fault | Không phát hiện hợp đồng metadata sai | SOAP-aware integration tests |
-| Dùng context như session store | Mất state ở request kế tiếp | DB/cache/queue có chính sách |
-| Interceptor gắn endpoint được coi là bảo vệ mọi URL | Request không map có thể không chạy interceptor | Gateway/filter/transport policy |
-| Bật `mustUnderstand` tùy tiện | Đối tác không hiểu header sẽ Fault | Thiết kế theo SOAP semantics |
+| Storing trace ID in singleton interceptor field | Concurrent requests overwrite each other | `MessageContext` property |
+| Calling `getResponse()` in `handleRequest` just to check existence | Prematurely creates empty response | Use `hasResponse()` |
+| Assuming `setProperty` automatically writes a SOAP Header | Client never sees metadata | Explicitly add Header on response |
+| Assuming a SOAP Header implies authentication | Spoofed data may be trusted | WS-Security/TLS + authorization |
+| Using `UserRole` from Header for permissions | Privilege escalation | Trusted principal/policy |
+| Matching local name while ignoring namespace | Confuses headers across versions | Full QName |
+| Logging full SOAP Envelope / WSSE tokens | Sensitive data leak | Log masked/bounded metadata |
+| Not cleaning MDC on reused threads | Trace ID leaks to subsequent requests | Lifecycle-bound cleanup |
+| Holding context in `@Async` job past response | Closed resources, race conditions | Immutable snapshot + durable store |
+| Placing lazy JPA objects in context | Transaction leaks / serialization failures | Small immutable DTOs |
+| Omitting Header from WSDL when partners need it | Generated clients miss header | WSDL binding/schema + tests |
+| Testing Body only, skipping Header/Fault | Misses broken metadata contract | SOAP-aware integration tests |
+| Using context as a session store | State lost on next request | DB/cache/queue with clear policy |
+| Assuming endpoint interceptor protects all URLs | Unmapped requests bypass interceptor | Gateway/filter/transport policies |
+| Enabling `mustUnderstand` arbitrarily | Partners unfamiliar with header Fault | Design per SOAP semantics |
 
-## 15. Quy trình triển khai một chính sách request context
+## 15. Workflow for Implementing a Request Context Policy
 
 ~~~mermaid
 flowchart TD
-    A["Xác định metadata cần chia sẻ"] --> B{"Có cần client thấy?"}
-    B -- "Không" --> C["MessageContext property"]
-    B -- "Có" --> D["Thiết kế SOAP Header QName + contract"]
-    C --> E["Xác định nguồn tin cậy và lifecycle"]
+    A["Identify metadata to share"] --> B{"Must client see it?"}
+    B -- "No" --> C["MessageContext property"]
+    B -- "Yes" --> D["Design SOAP Header QName + contract"]
+    C --> E["Define trust source and lifecycle"]
     D --> E
-    E --> F["Interceptor: đọc/validate/tạo metadata"]
-    F --> G["Endpoint: dùng property/metadata DTO"]
-    G --> H["Application service: quyền và nghiệp vụ"]
-    H --> I["Response/Fault: gắn Header nếu có"]
-    I --> J["Cleanup MDC; kiểm thử concurrency/fault"]
+    E --> F["Interceptor: read/validate/create metadata"]
+    F --> G["Endpoint: use property/metadata DTO"]
+    G --> H["Application service: permissions and logic"]
+    H --> I["Response/Fault: attach Header if applicable"]
+    I --> J["Clean up MDC; test concurrency/faults"]
 ~~~
 
-Trước khi triển khai, hãy trả lời:
+Before implementing, answer:
 
-1. Dữ liệu là **metadata kỹ thuật** hay **payload nghiệp vụ**?
-2. Nó phải được client nhìn thấy hay chỉ lưu nội bộ server?
-3. Nó đến từ nguồn đáng tin, client, gateway hay thành phần WS-Security?
-4. Khóa property, kiểu dữ liệu và chủ sở hữu được quy định ở đâu?
-5. Thời điểm nào value được tạo, đọc và dọn?
-6. Response có thể chưa tồn tại khi interceptor chạy hay không?
-7. Fault path có bảo đảm header không, và nhánh lỗi sớm phải quan sát thế nào?
-8. Có luồng async/thread khác hay retry mới cần truyền metadata bằng cách khác?
-9. WSDL/XSD/WS-Policy có mô tả header khi đối tác phụ thuộc nó không?
-10. Test nào chứng minh không có state rò giữa requests, không lộ secret và không nhầm namespace?
+1. Is the data **technical metadata** or **business payload**?
+2. Must it be visible to clients or strictly server-internal?
+3. Does it come from a trusted source, client, gateway, or WS-Security?
+4. Where are property keys, types, and ownership defined?
+5. When is the value created, read, and cleaned up?
+6. Might the response not exist yet when the interceptor runs?
+7. Does the Fault path guarantee headers, and how are early failures observed?
+8. Are there async flows/threads or retries requiring different metadata propagation?
+9. Do WSDL/XSD/WS-Policy describe the header when partners depend on it?
+10. Which tests prove zero state leakage across requests, no secret leaks, and no namespace confusion?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `MessageContext.setProperty(...)` khác `SoapHeader.addHeaderElement(...)` thế nào?
-2. Vì sao `getResponse()` không nên dùng để “kiểm tra response đã tồn tại”?
-3. `handleRequest` và `handleResponse` có thể chia sẻ trace ID bằng cách nào?
-4. `MessageContext` có được tự động tái sử dụng giữa hai lần gọi SOAP không?
-5. Tại sao không nên đặt `currentTraceId` thành field của interceptor singleton?
-6. Có thể inject `MessageContext` trực tiếp vào method `@Endpoint` không? Có phải gắn `@RequestPayload` không?
-7. Vì sao Header `UserRole=ADMIN` do client gửi không đủ để cho phép truy cập?
-8. Khi client đổi prefix XML nhưng giữ namespace URI, việc đọc Header theo QName có thay đổi không?
-9. Khi SOAP Fault xuất hiện trước khi endpoint mapping, có thể kỳ vọng `handleFault` của endpoint interceptor đã chạy không?
-10. MDC qua `ThreadLocal` có tự xuất hiện trong một `@Async` worker không?
-11. Muốn client nhận `CorrelationId` trên response, cần thêm bước runtime và bước mô tả hợp đồng nào?
-12. Khi một downstream job cần trace ID sau response, nên giữ `MessageContext` hay truyền snapshot nhỏ và lưu job bền vững?
+1. How does `MessageContext.setProperty(...)` differ from `SoapHeader.addHeaderElement(...)`?
+2. Why should `getResponse()` not be used to "check if a response exists"?
+3. How can `handleRequest` and `handleResponse` share a trace ID?
+4. Is `MessageContext` automatically reused across two SOAP calls?
+5. Why should `currentTraceId` never be a field on a singleton interceptor?
+6. Can `MessageContext` be injected directly into an `@Endpoint` method? Does it need `@RequestPayload`?
+7. Why is a client-sent `UserRole=ADMIN` Header insufficient to grant access?
+8. When a client changes the XML prefix while keeping the namespace URI, does QName-based Header lookup change?
+9. When a SOAP Fault occurs before endpoint mapping, can you expect an endpoint interceptor's `handleFault` to have run?
+10. Does MDC via `ThreadLocal` appear automatically inside an `@Async` worker?
+11. To return `CorrelationId` in responses to clients, which runtime step and contract-documentation step are needed?
+12. When a downstream job needs a trace ID after the response returns, should you retain `MessageContext` or pass a small snapshot and persist the job durably?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring-WS API — MessageContext](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/context/MessageContext.html): request/response, lazy `getResponse()` và property API.
-- [Spring-WS API — EndpointInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion`.
-- [Spring-WS API — MessageContextMethodArgumentResolver](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/adapter/method/MessageContextMethodArgumentResolver.html): truyền context vào endpoint method.
-- [Spring-WS API — SoapHeader và SoapHeaderElement](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapHeader.html): truy xuất, thêm SOAP Header theo QName và set text.
-- [Spring Web Services Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): endpoint, interceptor và các nguyên tắc trao đổi SOAP.
+- [Spring-WS API — MessageContext](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/context/MessageContext.html): request/response, lazy `getResponse()`, and property APIs.
+- [Spring-WS API — EndpointInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion`.
+- [Spring-WS API — MessageContextMethodArgumentResolver](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/adapter/method/MessageContextMethodArgumentResolver.html): passing context into endpoint methods.
+- [Spring-WS API — SoapHeader and SoapHeaderElement](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapHeader.html): inspecting, adding SOAP Headers by QName, and setting text.
+- [Spring Web Services Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): endpoints, interceptors, and SOAP exchange principles.
 
-**Ghi nhớ:** `MessageContext` là **ngữ cảnh của một lượt xử lý Spring-WS**, giữ request, response và những property nội bộ. Nó giúp interceptor và endpoint chia sẻ metadata mà **không biến metadata thành XML hoặc trạng thái lâu dài**. Muốn gửi thông tin cho đối tác, phải thêm **SOAP Header** theo QName và mô tả hợp đồng; muốn xác thực phải dùng **security policy**; muốn xử lý retry/async phải lưu trạng thái ngoài request. Đặc biệt, kiểm tra response bằng `hasResponse()` để tránh vô tình tạo response rỗng bằng `getResponse()`.
+**Remember:** `MessageContext` is the **context of a single Spring-WS processing cycle**, holding the request, response, and internal properties. It lets interceptors and endpoints share metadata **without turning that metadata into XML or long-lived state**. To send information to partners, explicitly add a **SOAP Header** by QName and document the contract; to authenticate, enforce a **security policy**; to handle retries/async work, persist state outside the request. Above all, check for an existing response with `hasResponse()` to avoid accidentally creating an empty response with `getResponse()`.

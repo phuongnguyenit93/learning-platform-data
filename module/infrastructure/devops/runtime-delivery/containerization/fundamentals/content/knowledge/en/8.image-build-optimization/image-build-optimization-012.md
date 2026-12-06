@@ -1,116 +1,116 @@
-# Tối ưu số lượng tệp, phụ thuộc và kích thước image đầu ra
+# Optimizing File Count, Dependencies, and Output Image Size
 
-> **Chương:** Build image, tối ưu cache và tổ chức multi-stage build
+> **Chapter:** Image Build, Cache Optimization, and Multi-Stage Build Organization
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Một image được tổ chức tốt chỉ chứa những gì ứng dụng cần để chạy, có số lượng tệp hợp lý, bộ phụ thuộc phù hợp và kích thước dễ phân phối.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images while managing networking, storage, resources, security, and the deployment lifecycle. A well-organized image contains only what the application needs to run, with a reasonable file count, an appropriate dependency set, and a size suited for distribution.
 
-Tối ưu image không chỉ là chọn một base image nhỏ. Người xây dựng cần hiểu những tệp nào đi vào build context, những thành phần nào được lưu trong các layer, thư viện nào cần ở runtime và thành phần nào chỉ phục vụ biên dịch hoặc kiểm thử. Khi giảm dữ liệu không cần thiết, image thường build nhanh hơn, tải và giải nén nhanh hơn, giảm dung lượng lưu trữ, giảm bề mặt tấn công và dễ kiểm kê hơn.
+Image optimization is not just picking a small base image. Builders must understand which files enter the build context, which components get stored in layers, which libraries are needed at runtime, and which components serve only compilation or testing. Reducing unnecessary data generally makes images build faster, pull and unpack faster, consume less storage, shrink the attack surface, and become easier to inventory.
 
-## 1. Kích thước image và số lượng tệp ảnh hưởng thế nào?
+## 1. How Do Image Size and File Count Matter?
 
-Docker image được tổ chức thành các layer. Mỗi layer chứa thay đổi filesystem được tạo ra trong quá trình build. Khi container được tạo, các layer được ghép thành filesystem dùng cho tiến trình; container có thêm lớp ghi riêng khi chạy.
+Docker images are structured as layers. Each layer holds filesystem changes produced during the build. When a container is created, layers are combined into the filesystem used by the process; the container gets a dedicated writable layer when running.
 
-Một image có thể lớn do nhiều nguyên nhân:
+An image can grow large for many reasons:
 
-- Base image chứa hệ điều hành và thư viện rộng hơn nhu cầu của ứng dụng.
-- Image runtime chứa compiler, build tool, package manager hoặc header chỉ cần trong lúc biên dịch.
-- Build context đưa vào mã nguồn, test, tài liệu, cache, log và thư mục phụ không cần thiết.
-- Dependency được cài đầy đủ cả gói development, test và runtime.
-- Package manager lưu index, archive tải về hoặc cache sau khi cài.
-- Tệp tạm được tạo rồi xóa ở một layer khác, khiến dữ liệu cũ vẫn nằm trong layer trước.
-- Artifact build, binary trung gian và nhiều phiên bản thư viện cùng tồn tại trong image cuối.
+- The base image includes a broader OS and library set than the application requires.
+- The runtime image retains compilers, build tools, package managers, or headers needed only during compilation.
+- The build context brings in source code, tests, docs, caches, logs, and unneeded directories.
+- Dependencies install full development, test, and runtime packages together.
+- Package managers keep indexes, downloaded archives, or caches after installing.
+- Temporary files are created and deleted in a separate layer, leaving old bytes in the earlier layer.
+- Build artifacts, intermediate binaries, and multiple library versions coexist in the final image.
 
-Số lượng tệp cũng quan trọng. Hàng nghìn hoặc hàng chục nghìn tệp nhỏ có thể làm tăng chi phí tạo layer, giải nén, quản lý metadata filesystem, kiểm kê và quét lỗ hổng. Tuy nhiên, không có một ngưỡng số tệp chung cho mọi workload. Cần đánh giá cùng kích thước dữ liệu, cấu trúc thư mục, loại filesystem, runtime và cách triển khai.
+File count matters too. Thousands or tens of thousands of small files can increase layer creation, unpacking, filesystem metadata management, inventorying, and vulnerability scanning overhead. However, there is no single universal file-count threshold for every workload. Evaluate file count alongside data size, directory layout, filesystem type, runtime, and deployment model.
 
-Cần phân biệt các đại lượng:
+Distinguish these metrics:
 
-| Đại lượng | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Build context size | Dữ liệu được gửi cho builder để thực hiện build |
-| Image size | Dung lượng các layer của image theo cách công cụ hiển thị |
-| Compressed transfer size | Dữ liệu nén cần truyền lên hoặc xuống registry |
-| Container writable layer | Dữ liệu phát sinh khi container chạy và ghi vào lớp ghi |
-| Build cache | Các kết quả trung gian builder giữ để tái sử dụng |
+| Build context size | Data sent to the builder to execute the build |
+| Image size | Size of the image layers as reported by the tooling |
+| Compressed transfer size | Compressed data transferred to or from a registry |
+| Container writable layer | Data generated while the container runs and writes to its writable layer |
+| Build cache | Intermediate results retained by the builder for reuse |
 
-Các đại lượng này không bằng nhau. Build context lớn không nhất thiết tạo image lớn nếu Dockerfile chỉ sao chép một phần nhỏ. Image size hiển thị trong CLI thường phản ánh kích thước layer theo cách engine tính, trong khi dữ liệu truyền qua registry được nén và có thể tái sử dụng layer đã có. Container writable layer cũng không phải kích thước của image.
+These metrics are not equal. A large build context does not necessarily produce a large image if the Dockerfile copies only a small subset. Image size shown in the CLI usually reflects layer sizes as calculated by the engine, while registry transfers are compressed and can reuse existing layers. Container writable layer size is also distinct from image size.
 
-## 2. Đo lường trước khi tối ưu
+## 2. Measure Before Optimizing
 
-Tối ưu nên bắt đầu bằng số liệu. Nếu chỉ đổi base image mà không đo, có thể giảm một ít dung lượng nhưng bỏ qua nguyên nhân chính.
+Optimization should start with measurements. Changing a base image without measuring may shave off some space while missing the primary cause.
 
-### 2.1. Xem kích thước image
+### 2.1. Inspecting Image Size
 
-Liệt kê image:
+List images:
 
 ```bash
 docker image ls
 ```
 
-Xem kích thước và các layer trong lịch sử build:
+Inspect layer sizes in build history:
 
 ```bash
 docker image history my-service:1.0
 docker image history --no-trunc my-service:1.0
 ```
 
-`docker image history` giúp nhận diện bước build nào tạo ra layer lớn. Cột SIZE có thể chỉ ra các bước cài package, sao chép artifact hoặc thêm dữ liệu lớn. Thông tin history không phải lúc nào cũng cho biết toàn bộ tệp nằm trong layer; cần kết hợp kiểm tra filesystem và Dockerfile.
+`docker image history` helps identify which build step produced large layers. The `SIZE` column points to package install steps, artifact copies, or large data additions. History output does not always reveal every file inside a layer; combine it with filesystem inspection and the Dockerfile.
 
-Xem metadata image:
+View image metadata:
 
 ```bash
 docker image inspect --format 'Size={{.Size}} bytes' my-service:1.0
 docker image inspect --format '{{json .RootFS.Layers}}' my-service:1.0
 ```
 
-Các layer có thể được chia sẻ giữa nhiều image. Vì vậy, không nên cộng đơn giản kích thước hiển thị của mọi image để suy ra dung lượng đĩa thực tế. Registry cũng truyền các layer ở dạng nén, nên dung lượng tải về khác với kích thước filesystem sau khi giải nén.
+Layers can be shared across multiple images. Therefore, do not simply sum the displayed sizes of every image to infer actual disk usage. Registries also transfer layers compressed, so download size differs from unpacked filesystem size.
 
-### 2.2. Đo build context và đếm tệp
+### 2.2. Measuring Build Context and Counting Files
 
-Trước khi build, có thể xem tổng dung lượng và số tệp trong thư mục dự án trên Linux:
+Before building, check total size and file count in the project directory on Linux:
 
 ```bash
 du -sh .
 find . -type f | wc -l
 ```
 
-Liệt kê các thư mục chiếm nhiều dung lượng:
+List the largest directories:
 
 ```bash
 du -h -d 2 . | sort -h
 ```
 
-Những lệnh này đo thư mục đang đứng, chưa phản ánh chính xác nội dung builder nhận sau khi áp dụng `.dockerignore`. Hãy xem quy tắc ignore và đối chiếu log build để hiểu context thực tế.
+These commands measure the working directory and do not reflect the exact content the builder receives after `.dockerignore` is applied. Check ignore rules and build logs to understand the effective context.
 
-Nếu có công cụ phân tích image như `dive`, có thể dùng để xem tệp thuộc từng layer, phát hiện dữ liệu bị xóa ở layer sau nhưng vẫn tồn tại trong layer trước, và tìm những tệp không cần thiết trong image cuối. Công cụ này hỗ trợ phân tích; quyết định loại bỏ vẫn phải dựa trên yêu cầu runtime.
+If an image analysis tool like `dive` is available, use it to inspect files per layer, spot data deleted in a later layer that remains in an earlier layer, and locate unneeded files in the final image. Such tools support analysis; removal decisions still depend on runtime needs.
 
-### 2.3. Ghi nhận baseline
+### 2.3. Recording a Baseline
 
-Trước khi thay đổi Dockerfile, ghi lại:
+Before editing the Dockerfile, record:
 
-- Kích thước image theo `docker image inspect` hoặc `docker image ls`.
-- Số layer và các layer lớn theo `docker image history`.
-- Số lượng tệp và thư mục lớn trong filesystem image.
-- Build context size và thời gian build.
-- Thời gian tải, giải nén image trên môi trường triển khai nếu có số liệu.
-- Kết quả kiểm thử chức năng và dependency cần thiết ở runtime.
+- Image size via `docker image inspect` or `docker image ls`.
+- Layer count and large layers via `docker image history`.
+- File count and large directories inside the image filesystem.
+- Build context size and build duration.
+- Image pull and unpack time on the deployment environment if available.
+- Functional test results and runtime dependency checks.
 
-Sau khi tối ưu, đo lại cùng cách và trên cùng môi trường. Như vậy có thể đánh giá thay đổi có hiệu quả mà không làm mất khả năng chạy ứng dụng.
+After optimizing, measure again using the same method and environment. This lets you confirm the change helps without breaking the application.
 
-## 3. Giảm dữ liệu ngay từ build context
+## 3. Reducing Data Right at the Build Context
 
-Build context là đầu vào của builder. Khi dùng lệnh:
+The build context is the builder's input. When running:
 
 ```bash
 docker build -t my-service:1.0 .
 ```
 
-dấu chấm chọn thư mục hiện tại làm context. Builder cần đọc và gửi dữ liệu trong phạm vi này, có thể làm build chậm nếu thư mục chứa nhiều tệp không liên quan. Những tệp không cần thiết còn có nguy cơ bị sao chép nhầm vào image bởi lệnh `COPY . .`.
+the dot selects the current directory as context. The builder must read and transfer data within that scope, slowing builds if the directory holds many unrelated files. Unneeded files also risk being copied accidentally into the image by `COPY . .`.
 
-### 3.1. Thiết kế .dockerignore
+### 3.1. Designing .dockerignore
 
-Tệp `.dockerignore` ở gốc build context loại trừ những đường dẫn không cần gửi cho builder.
+A `.dockerignore` file at the build context root excludes paths that need not be sent to the builder.
 
-Ví dụ cho dự án Node.js:
+Node.js example:
 
 ```text
 .git
@@ -126,7 +126,7 @@ npm-debug.log*
 .DS_Store
 ```
 
-Ví dụ cho dự án Java:
+Java example:
 
 ```text
 .git
@@ -141,21 +141,21 @@ build
 .DS_Store
 ```
 
-Các mẫu trên là gợi ý, cần điều chỉnh theo quy trình build. Nếu Dockerfile cần lấy artifact đã build từ `target/` hoặc `dist/`, không được loại trừ thư mục đó trước khi builder nhận được artifact. Có thể chọn build context khác hoặc thực hiện compile trong một build stage thay vì phụ thuộc vào thư mục output cục bộ.
+These templates are starting points and must match your build process. If the Dockerfile needs built artifacts from `target/` or `dist/`, do not exclude that directory before the builder reads them. Either adjust the build context or compile inside a build stage instead of relying on local output directories.
 
-Không đưa những dữ liệu sau vào context nếu không cần:
+Keep the following out of the context if unnecessary:
 
-- `.git` và lịch sử repository khi build không cần chúng.
-- Thư mục dependency đã cài ở máy phát triển như `node_modules` hoặc `.venv`.
-- Kết quả test, coverage, log và cache.
-- IDE metadata, file tạm, bản backup và file hệ điều hành.
-- Secret như `.env`, private key, token hoặc credential.
+- `.git` and repository history when the build does not need them.
+- Locally installed dependency directories such as `node_modules` or `.venv`.
+- Test results, coverage, logs, and caches.
+- IDE metadata, temporary files, backups, and OS files.
+- Secrets such as `.env`, private keys, tokens, or credentials.
 
-`.dockerignore` giảm dữ liệu gửi vào builder và hạn chế nguồn bị `COPY` lấy nhầm. Nó không phải cơ chế quản lý secret hoàn chỉnh. Nếu một secret đã được đưa vào context, cần bảo đảm không có lệnh khác hoặc build step nào ghi secret vào layer.
+`.dockerignore` shrinks data sent to the builder and prevents `COPY` from grabbing wrong sources. It is not a complete secret management mechanism. If a secret ever enters the context, ensure no command or build step writes it into a layer.
 
-### 3.2. Chỉ COPY những gì cần
+### 3.2. Copy Only What Is Needed
 
-Lệnh `COPY . .` tiện lợi nhưng có thể đưa vào image nhiều tệp không cần thiết. Thay bằng các đường dẫn có chủ đích:
+`COPY . .` is convenient but can pull many unnecessary files into the image. Replace it with intentional paths:
 
 ```dockerfile
 FROM node:22-alpine
@@ -169,20 +169,20 @@ COPY public/ ./public/
 COPY config/ ./config/
 ```
 
-Cách này làm rõ các thành phần được đưa vào image và giúp thay đổi một tệp không liên quan ít ảnh hưởng đến cache hơn. Tuy nhiên, nếu ứng dụng cần thêm file như migration, template hoặc chứng thư công khai, hãy đưa chúng vào một cách tường minh và kiểm thử image sau build.
+This clarifies what enters the image and keeps unrelated file edits from invalidating caches. However, if the application needs extra files such as migrations, templates, or public certificates, include them explicitly and test the image after building.
 
-Có thể gom nhiều nguồn vào một lệnh `COPY` khi chúng có cùng đích và cùng vòng đời. Không nên gom tất cả thành một lệnh duy nhất chỉ để giảm số dòng Dockerfile: tách nhóm dependency và source code thường giúp cache hiệu quả hơn. Mục tiêu là giảm tệp không cần thiết trong image và tổ chức layer hợp lý.
+You can combine multiple sources into one `COPY` when they share a destination and lifecycle. Do not merge everything into a single `COPY` just to shorten the Dockerfile: separating dependency groups from source code generally yields better caching. The goal is reducing unneeded files in the image and structuring layers sensibly.
 
-## 4. Tách build dependency khỏi runtime dependency
+## 4. Separating Build Dependencies from Runtime Dependencies
 
-Dependency của ứng dụng thường chia thành hai nhóm:
+Application dependencies generally fall into two groups:
 
-- **Build dependency:** compiler, SDK, package manager, header, công cụ sinh mã, test runner và các công cụ chỉ cần để tạo artifact.
-- **Runtime dependency:** thư viện động, runtime, chứng thư CA, timezone data hoặc tệp cần thiết để ứng dụng thực thi.
+- **Build dependencies:** compilers, SDKs, package managers, headers, code generators, test runners, and tools needed only to build artifacts.
+- **Runtime dependencies:** dynamic libraries, language runtimes, CA certificates, timezone data, or files required to execute the application.
 
-Image production thường không cần giữ toàn bộ build dependency. Multi-stage build cho phép cài công cụ build ở stage đầu rồi chỉ sao chép artifact và runtime dependency cần thiết sang stage cuối.
+Production images generally do not need to keep build dependencies. Multi-stage builds let you install build tools in early stages and copy only required artifacts and runtime dependencies into the final stage.
 
-Ví dụ tổng quát:
+General example:
 
 ```dockerfile
 FROM build-image AS build
@@ -196,17 +196,17 @@ COPY --from=build /src/output/app /app/app
 ENTRYPOINT ["/app/app"]
 ```
 
-Stage cuối không kế thừa filesystem của stage build. Chỉ dữ liệu được sao chép qua `COPY --from` mới xuất hiện trong image cuối, cùng với nội dung base image runtime. Đây là cách hiệu quả để loại compiler, source tree và cache khỏi image phát hành.
+The final stage does not inherit the build stage's filesystem. Only data copied via `COPY --from` appears in the final image alongside the runtime base image contents. This is an effective way to exclude compilers, source trees, and caches from published images.
 
-Không được loại bỏ thư viện chỉ vì nó không phải dependency trực tiếp trong manifest. Binary có thể phụ thuộc thư viện native, font, CA certificate hoặc dữ liệu runtime mà ứng dụng không tự đóng gói. Hãy kiểm thử trong image cuối và kiểm tra dependency động trước khi phát hành.
+Do not remove a library merely because it is not a direct manifest dependency. Binaries may rely on native libraries, fonts, CA certificates, or runtime data that the app does not bundle itself. Test the final image and check dynamic dependencies before releasing.
 
-## 5. Tối ưu dependency theo hệ sinh thái
+## 5. Optimizing Dependencies by Ecosystem
 
 ### 5.1. Node.js
 
-Dự án Node.js thường có dependency cho cả build, test và runtime. Có thể cài production dependency trong stage runtime hoặc dùng multi-stage để giữ node_modules cần thiết.
+Node.js projects typically have build, test, and runtime dependencies. You can install production dependencies in the runtime stage or use multi-stage builds to retain only needed `node_modules`.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -225,15 +225,15 @@ COPY --from=build /app/dist ./dist
 CMD ["node", "dist/server.js"]
 ```
 
-`npm ci` cài theo lockfile và phù hợp cho build có thể lặp lại. `--omit=dev` loại development dependency khỏi cây dependency được cài. Cần xác nhận các package được đặt đúng nhóm trong `package.json`: một package cần ở runtime mà bị khai báo trong `devDependencies` sẽ không có trong image cuối.
+`npm ci` installs from the lockfile for repeatable builds. `--omit=dev` omits development dependencies from the installed tree. Verify packages are placed in the right groups in `package.json`: a package needed at runtime that was listed under `devDependencies` will be missing from the final image.
 
-Nếu build output tự chứa toàn bộ dependency, stage runtime có thể chỉ cần sao chép output. Nếu ứng dụng cần `node_modules` ở runtime, chỉ sao chép cây dependency production đã cài và các tệp runtime cần thiết. Không sao chép toàn bộ thư mục từ stage build nếu nó chứa compiler, test fixtures, cache hoặc development package.
+If the build output bundles all dependencies, the runtime stage may need only the built output. If the app requires `node_modules` at runtime, copy or install only the production dependency tree and needed runtime files. Do not copy the whole folder from the build stage if it carries compilers, test fixtures, caches, or dev packages.
 
 ### 5.2. Python
 
-Python image có thể phình to vì compiler, header, cache wheel và package native. Dùng virtual environment trong stage build rồi sao chép môi trường đã cài sang runtime nếu tương thích về đường dẫn, Python version và thư viện hệ thống.
+Python images can bloat from compilers, headers, wheel caches, and native packages. Use a virtual environment in the build stage and copy the installed environment to runtime if paths, Python version, and system libraries match.
 
-Ví dụ khái quát:
+General example:
 
 ```dockerfile
 FROM python:3.12-slim AS build
@@ -253,15 +253,15 @@ ENV PYTHONDONTWRITEBYTECODE=1
 CMD ["python", "-m", "src"]
 ```
 
-Cách sao chép virtual environment này phù hợp khi build và runtime dùng base image tương thích, cùng phiên bản Python và đường dẫn interpreter cần thiết. Nếu package có extension native, runtime phải có các thư viện shared cần thiết. Một số package cần compiler khi build nhưng chỉ cần thư viện runtime khi chạy; cần xác định và cài đúng thư viện đó ở stage cuối.
+Copying a virtual environment works when build and runtime share compatible base images, Python versions, and interpreter paths. If packages include native extensions, runtime must have the required shared libraries. Some packages need a compiler at build time but only a runtime shared library when running; install the right runtime library in the final stage.
 
-`pip install --no-cache-dir` tránh lưu cache tải package trong image. Dùng lockfile hoặc phiên bản dependency được cố định để build có thể tái tạo.
+`pip install --no-cache-dir` avoids storing package download caches in the image. Use lockfiles or pinned dependency versions for reproducible builds.
 
 ### 5.3. Java
 
-Với Java, Maven hoặc Gradle và JDK thường chỉ cần ở stage build. Image runtime thường chỉ cần JRE phù hợp và artifact đã đóng gói.
+For Java, Maven or Gradle and the JDK are usually needed only in the build stage. The runtime image typically needs only a matching JRE and the packaged artifact.
 
-Ví dụ Maven:
+Maven example:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -278,13 +278,13 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ```
 
-Stage cuối không chứa Maven, JDK compiler và mã nguồn. Nếu ứng dụng cần file cấu hình, migration, truststore hoặc tài nguyên khác, hãy sao chép đúng các tệp đó.
+The final stage contains no Maven, JDK compiler, or source code. If the application needs config files, migrations, truststores, or other assets, copy those exact files.
 
-Với ứng dụng Java, có thể cân nhắc `jlink` để tạo runtime Java tùy biến chỉ gồm các module cần thiết. Cần kiểm tra module mà ứng dụng và thư viện sử dụng qua reflection hoặc service loading; runtime quá tối giản có thể gây lỗi chỉ xuất hiện khi chạy một chức năng ít được kiểm thử.
+For Java applications, consider `jlink` to create a custom Java runtime containing only needed modules. Verify which modules the app and libraries access via reflection or service loading; an overly trimmed runtime can trigger failures only on rarely exercised code paths.
 
-### 5.4. Go và binary biên dịch tĩnh
+### 5.4. Go and Statically Compiled Binaries
 
-Go thường cho phép build binary có thể chạy trên image nhỏ. Ví dụ:
+Go often lets you compile a binary that runs on a small image. Example:
 
 ```dockerfile
 FROM golang:1.24-alpine AS build
@@ -301,17 +301,17 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ```
 
-`-trimpath` loại đường dẫn build khỏi binary; `-s -w` loại một số symbol/debug information để giảm kích thước. `CGO_ENABLED=0` có thể tạo binary không phụ thuộc libc trong một số dự án, nhưng không phù hợp nếu ứng dụng cần CGO hoặc thư viện native. Hãy xác minh binary chạy trên nền runtime dự kiến.
+`-trimpath` strips build paths from the binary; `-s -w` strips certain symbol/debug information to shrink size. `CGO_ENABLED=0` can produce a libc-independent binary in some projects, though it does not suit apps needing CGO or native libraries. Verify the binary runs on the intended runtime base.
 
-Image `scratch` rỗng, nên không có shell, package manager, CA certificate hay timezone database. Ví dụ trên sao chép CA certificate vì ứng dụng có thể cần kết nối TLS. Nếu ứng dụng cần timezone, DNS behavior hoặc dữ liệu hệ thống khác, hãy bổ sung đúng thành phần hoặc dùng base image tối giản có sẵn các thành phần đó.
+A `scratch` image is empty, so it has no shell, package manager, CA certificates, or timezone database. The example copies CA certificates because the app may need TLS connections. If the app needs timezone data, DNS behavior, or other system files, add those exact components or use a minimal base image that provides them.
 
-## 6. Giảm package hệ điều hành và cache cài đặt
+## 6. Reducing OS Packages and Install Caches
 
-Package manager thường tải index và archive trước khi cài package. Nếu cache hoặc index không cần trong runtime, hãy tránh giữ chúng trong image.
+Package managers typically download indexes and archives before installing packages. If caches or indexes are unneeded at runtime, avoid keeping them in the image.
 
-### 6.1. Debian và Ubuntu
+### 6.1. Debian and Ubuntu
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM debian:bookworm-slim
@@ -324,13 +324,13 @@ COPY app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Đặt `apt-get update`, `apt-get install` và xóa danh sách package trong cùng một `RUN` để các tệp index không được giữ lại trong layer riêng. `--no-install-recommends` tránh cài các gói khuyến nghị không cần thiết. Chỉ cài `curl` nếu ứng dụng thực sự cần nó ở runtime; công cụ kiểm tra có thể được dùng ở stage riêng.
+Place `apt-get update`, `apt-get install`, and package list cleanup in the same `RUN` so index files are not persisted in a separate layer. `--no-install-recommends` skips unnecessary recommended packages. Install `curl` only if the app truly needs it at runtime; inspection tools can live in a separate stage.
 
-Không cài compiler hoặc header vào runtime image nếu chỉ cần để build. Cài các gói đó ở stage build, sau đó chuyển artifact sang stage cuối.
+Do not install compilers or headers in the runtime image if needed only for building. Install them in the build stage and transfer artifacts to the final stage.
 
 ### 6.2. Alpine
 
-Với Alpine, có thể dùng:
+With Alpine, you can use:
 
 ```dockerfile
 FROM alpine:3.21
@@ -339,11 +339,11 @@ COPY app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Tùy chọn `--no-cache` giúp không lưu package index như cache cài đặt thông thường. Cài đúng package runtime cần thiết. Không nên chọn Alpine chỉ vì image có kích thước nhỏ hơn: Alpine sử dụng musl libc, trong khi nhiều binary hoặc package native được build cho glibc. Kiểm tra tương thích trước khi đổi base image.
+`--no-cache` avoids storing the package index as a normal install cache. Install only needed runtime packages. Do not pick Alpine solely for smaller image size: Alpine uses musl libc, while many binaries or native packages are built for glibc. Check compatibility before switching base images.
 
-### 6.3. Không xóa dữ liệu ở layer sau để mong giảm image
+### 6.3. Do Not Delete Data in a Later Layer Expecting Image Shrinkage
 
-Ví dụ không hiệu quả:
+Ineffective example:
 
 ```dockerfile
 FROM debian:bookworm
@@ -353,63 +353,63 @@ RUN apt-get clean
 RUN rm -rf /var/lib/apt/lists/*
 ```
 
-Các lệnh tạo layer riêng. Việc xóa ở layer sau tạo thay đổi filesystem che khuất tệp cũ, nhưng dữ liệu đã được ghi trong layer trước vẫn tồn tại trong image. Cách tốt hơn là cài và dọn trong cùng một `RUN`, hoặc dùng multi-stage build để không đưa build dependency vào stage runtime.
+Each command creates a separate layer. Deleting in a later layer adds a filesystem change that hides old files, yet data written in earlier layers remains inside the image. Instead, install and clean up in the same `RUN`, or use multi-stage builds to keep build dependencies out of the runtime stage.
 
-## 7. Chọn base image theo yêu cầu runtime
+## 7. Choosing a Base Image Based on Runtime Needs
 
-Base image ảnh hưởng trực tiếp đến kích thước, khả năng tương thích và mức độ bảo trì. Có thể cân nhắc:
+The base image directly affects size, compatibility, and maintainability. Options include:
 
-| Loại base image | Ưu điểm | Điều cần cân nhắc |
+| Base Image Type | Pros | Considerations |
 |---|---|---|
-| Image đầy đủ của distro | Công cụ và thư viện phong phú, thuận tiện debug | Thường có nhiều package không cần cho runtime |
-| Biến thể slim | Giảm package nền nhưng vẫn giữ môi trường quen thuộc | Có thể thiếu tiện ích hoặc thư viện mà ứng dụng giả định |
-| Alpine | Kích thước nhỏ, package manager gọn | Dùng musl; cần kiểm tra binary và native dependency |
-| Distroless | Chỉ giữ runtime và thành phần cần thiết, ít công cụ quản trị | Không có shell/package manager; debug cần cách khác |
-| scratch | Không có filesystem nền, rất nhỏ | Chỉ phù hợp với artifact tự chứa hoặc binary và dữ liệu được bổ sung đầy đủ |
+| Full distro image | Rich tools and libraries, convenient debugging | Often includes many packages unneeded at runtime |
+| Slim variant | Fewer base packages while keeping a familiar environment | May omit utilities or libraries the app expects |
+| Alpine | Small footprint, lightweight package manager | Uses musl; verify binaries and native dependencies |
+| Distroless | Keeps only runtime and needed parts, minimal admin tools | No shell/package manager; requires alternative debugging workflows |
+| `scratch` | No base OS filesystem, very small | Suits only self-contained artifacts or binaries with explicitly supplied data |
 
-Không chọn base image chỉ dựa trên con số kích thước. Cần cân nhắc kiến trúc CPU, libc, thư viện native, CA certificate, timezone, user, cập nhật bảo mật và hỗ trợ của nhà cung cấp. Một image nhỏ nhưng thiếu thư viện cần thiết hoặc không được cập nhật có thể làm tăng rủi ro vận hành.
+Do not choose a base image purely by size numbers. Consider CPU architecture, libc, native libraries, CA certificates, timezone, user setup, security updates, and vendor support. A tiny image missing a required library or unmaintained upstream can increase operational risk.
 
-Dùng tag có version rõ ràng hoặc digest khi cần tính tái lập. Cập nhật base image định kỳ theo quy trình quản lý lỗ hổng; không nên giữ một digest cũ vô thời hạn chỉ để build luôn cho kết quả giống nhau.
+Use explicit version tags or digests when reproducibility is needed. Update base images periodically under vulnerability management policies; do not freeze an old digest indefinitely just to keep builds identical.
 
-## 8. Tối ưu số lượng tệp trong image cuối
+## 8. Optimizing File Count in the Final Image
 
-Mục tiêu là để image cuối chứa đúng runtime, artifact và dữ liệu mà ứng dụng cần.
+The goal is for the final image to contain exactly the runtime, artifacts, and data the application needs.
 
-Các nguồn tệp thường có thể loại bỏ:
+Files that can usually be removed:
 
-- Source code nếu artifact đã được biên dịch và runtime không cần source.
-- Test, fixture, mock data, benchmark và coverage report.
-- Compiler, SDK, header, build tool và package manager chỉ cần trong build stage.
-- Cache của npm, pip, Maven, Gradle hoặc package manager hệ điều hành.
-- Log, file tạm, crash dump và backup được tạo trong lúc build.
-- IDE metadata, `.git`, tài liệu phát triển và script phục vụ CI.
-- Nhiều bản artifact hoặc dependency không được sử dụng.
+- Source code if the artifact is compiled and runtime does not need source.
+- Tests, fixtures, mock data, benchmarks, and coverage reports.
+- Compilers, SDKs, headers, build tools, and package managers needed only in the build stage.
+- Caches from npm, pip, Maven, Gradle, or OS package managers.
+- Logs, temporary files, crash dumps, and backups created during the build.
+- IDE metadata, `.git`, developer docs, and CI scripts.
+- Duplicate artifacts or unused dependencies.
 
-Không loại bỏ mù quáng:
+Do not remove blindly:
 
-- CA certificates nếu ứng dụng kết nối TLS.
-- Thư viện native mà binary cần khi chạy.
-- Timezone data nếu ứng dụng xử lý timezone và image không cung cấp dữ liệu thay thế.
-- Font, locale hoặc dữ liệu hệ thống mà workload thực sự sử dụng.
-- Migration, template, schema, static assets hoặc file cấu hình cần ở runtime.
-- User/group hoặc thư mục runtime mà ứng dụng cần quyền truy cập.
+- CA certificates if the application uses TLS.
+- Native libraries required by the binary at runtime.
+- Timezone data if the application handles timezones and the image lacks an alternative.
+- Fonts, locales, or system data the workload actually uses.
+- Migrations, templates, schemas, static assets, or config files needed at runtime.
+- Users/groups or runtime directories requiring app permissions.
 
-Với các thư mục chứa nhiều tệp nhỏ, hãy xác định liệu ứng dụng có thực sự cần tất cả không. Có thể loại test fixture khỏi image, đóng gói tài nguyên bất biến vào artifact nếu framework hỗ trợ, hoặc chỉ sao chép các module được sử dụng. Đóng gói thành một archive không tự động giảm số tệp sau khi giải nén; nếu runtime cần truy cập từng tệp, filesystem cuối vẫn chứa chúng.
+For directories with many small files, determine whether the application genuinely needs all of them. You can exclude test fixtures from the image, bundle static assets into artifacts if the framework supports it, or copy only used modules. Packing into an archive does not automatically reduce unpacked file count; if runtime reads individual files, the final filesystem still holds them.
 
-## 9. Tổ chức layer và COPY để tận dụng cache
+## 9. Organizing Layers and COPY for Cache Efficiency
 
-Kích thước image và thời gian build có liên quan nhưng không đồng nhất. Một Dockerfile có thể tạo image nhỏ nhưng build chậm do dependency luôn bị tải lại; ngược lại, cache tốt không đảm bảo image đầu ra nhỏ.
+Image size and build speed are related but not identical. A Dockerfile can yield a small image yet build slowly because dependencies keep re-downloading; conversely, good caching does not guarantee a small output image.
 
-Tổ chức thứ tự lệnh theo mức độ thay đổi:
+Order instructions by rate of change:
 
-1. Base image và công cụ build.
-2. Manifest hoặc lockfile dependency.
-3. Cài dependency.
-4. Source code thay đổi thường xuyên.
-5. Build artifact.
-6. Chuyển artifact và runtime dependency sang stage cuối.
+1. Base image and build tools.
+2. Dependency manifests or lockfiles.
+3. Dependency installation.
+4. Frequently changing source code.
+5. Artifact compilation/build.
+6. Transferring artifacts and runtime dependencies to the final stage.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -423,9 +423,9 @@ COPY public/ ./public/
 RUN npm run build
 ```
 
-Nếu chỉ sửa source code, builder có thể tái sử dụng layer cài dependency khi manifest và lockfile không đổi. Đừng đưa `.git`, log, test output và cache cục bộ vào lệnh `COPY . .` nếu chúng không cần thiết.
+When only source code is edited, the builder can reuse the dependency installation layer if manifests and lockfiles stay unchanged. Keep `.git`, logs, test outputs, and local caches out of `COPY . .` when unneeded.
 
-Với BuildKit, có thể dùng cache mount để giữ cache package manager ngoài filesystem image:
+With BuildKit, use cache mounts to keep package manager caches outside the image filesystem:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -437,33 +437,33 @@ COPY src/ ./src/
 RUN npm run build
 ```
 
-Cache mount giúp tái sử dụng dữ liệu tải về giữa các lần build mà không đưa cache đó vào layer image. Cache có thể bị xóa hoặc không được chia sẻ giữa các builder; build vẫn phải hoạt động đúng khi cache trống.
+Cache mounts reuse downloaded data across builds without baking that cache into image layers. Caches may be cleared or unshared across builders; builds must still work when the cache is empty.
 
-## 10. Không nhầm kích thước image với build cache
+## 10. Do Not Confuse Image Size with Build Cache
 
-Builder lưu cache của các bước build để tăng tốc lần build sau. Cache có thể chứa intermediate layer, package download hoặc artifact từ stage build không có trong image cuối.
+Builders store caches of build steps to accelerate future builds. Caches can hold intermediate layers, package downloads, or artifacts from build stages absent from the final image.
 
-Các dữ liệu đó có thể chiếm dung lượng đĩa trên máy build, nhưng không nhất thiết được push cùng image cuối lên registry. Khi đánh giá dung lượng, phân biệt:
+That data consumes disk space on the build host, yet is not necessarily pushed with the final image to a registry. When assessing size, distinguish:
 
-- Dung lượng image cuối cần phát hành.
-- Dung lượng cache và intermediate stage trên builder.
-- Dung lượng container writable layer khi ứng dụng chạy.
-- Dung lượng volume hoặc bind mount chứa dữ liệu ứng dụng.
+- Final published image size.
+- Builder cache and intermediate stage storage.
+- Container writable layer size at runtime.
+- Volume or bind mount storage holding application data.
 
-Có thể xem mức sử dụng builder:
+Inspect builder resource usage:
 
 ```bash
 docker system df
 docker buildx du
 ```
 
-Lệnh `docker system df` hiển thị mức sử dụng tài nguyên Docker như image, container, volume và build cache. `docker buildx du` hiển thị thông tin dung lượng cache của builder được chọn. Cần kiểm tra đúng builder/context trước khi dọn cache.
+`docker system df` shows Docker resource usage across images, containers, volumes, and build cache. `docker buildx du` shows cache disk usage for the selected builder. Verify the active builder/context before cleaning cache.
 
-Không chạy prune chỉ để làm image nhỏ hơn. Dọn build cache có thể giải phóng dung lượng máy build nhưng không thay đổi nội dung image đã phát hành. Trước khi dùng lệnh prune, hãy xác định phạm vi và tác động đến cache cần cho các build khác.
+Do not run `prune` expecting it to shrink an image. Pruning build cache frees disk space on the build machine, but does not alter the contents of already-published images. Before running `prune`, confirm scope and impact on caches needed by other builds.
 
-## 11. Đo lại và xác minh image sau tối ưu
+## 11. Re-Measuring and Verifying the Image After Optimization
 
-Sau mỗi thay đổi, build với tag mới để dễ so sánh:
+After each change, build under a new tag for easy comparison:
 
 ```bash
 docker build -t my-service:optimized .
@@ -472,30 +472,30 @@ docker image history my-service:optimized
 docker image inspect --format '{{.Size}}' my-service:optimized
 ```
 
-Kiểm tra nội dung filesystem và dependency trong image cuối. Có thể chạy container với entrypoint tạm thời để liệt kê thư mục hoặc kiểm tra binary:
+Inspect filesystem contents and dependencies in the final image. You can launch a container with a temporary entrypoint to list directories or inspect binaries:
 
 ```bash
 docker run --rm --entrypoint sh my-service:optimized -c 'find /app -type f | wc -l'
 ```
 
-Lệnh trên chỉ dùng được nếu image có shell và `find`. Với distroless hoặc scratch, dùng công cụ phân tích image từ host hoặc tạo debug stage riêng để kiểm tra.
+This works only if the image includes a shell and `find`. For distroless or `scratch`, use an image analysis tool on the host or build a separate debug stage to inspect.
 
-Không dừng ở việc thấy image nhỏ hơn. Hãy kiểm thử:
+Do not stop at seeing a smaller image. Verify:
 
-- Lệnh entrypoint và command chạy đúng.
-- Ứng dụng đọc được config, template và static asset.
-- Kết nối TLS hoạt động nếu workload cần.
-- Dependency native được nạp thành công.
-- Health check hoạt động trong image cuối.
-- User không đặc quyền có thể đọc và ghi đúng thư mục cần thiết.
-- Ứng dụng shutdown và xử lý signal đúng cách.
-- Các chức năng quan trọng hoạt động trên kiến trúc CPU mục tiêu.
+- Entrypoint and command run properly.
+- The app reads config, templates, and static assets.
+- TLS connections succeed if required by the workload.
+- Native dependencies load properly.
+- Health checks pass in the final image.
+- The non-privileged user can read and write required directories.
+- The app shuts down cleanly and handles signals properly.
+- Critical features work on the target CPU architecture.
 
-Khi có pipeline CI, lưu kích thước image và kết quả quét dependency theo từng phiên bản để theo dõi xu hướng. Có thể đặt ngưỡng kích thước như một tín hiệu cảnh báo, nhưng cần tính đến thay đổi tính năng, base image và yêu cầu runtime.
+In CI pipelines, track image size and dependency scan results per version to monitor trends. Size thresholds can act as warning signals, taking into account feature additions, base image changes, and runtime needs.
 
-## 12. Ví dụ tổng hợp: giảm image cho một dịch vụ web
+## 12. Consolidated Example: Shrinking a Web Service Image
 
-Giả sử Dockerfile ban đầu:
+Suppose the initial Dockerfile is:
 
 ```dockerfile
 FROM node:22
@@ -507,9 +507,9 @@ EXPOSE 3000
 CMD ["npm", "start"]
 ```
 
-Cấu hình này có thể đưa toàn bộ build context vào image, cài cả development dependency và giữ build tool trong image cuối. Image cuối còn phụ thuộc vào `npm start` và toàn bộ source tree.
+This setup can pull the entire build context into the image, install dev dependencies, and keep build tools in the final image. The final image also relies on `npm start` and the full source tree.
 
-Có thể tổ chức thành hai stage:
+Reorganize into two stages:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -538,7 +538,7 @@ EXPOSE 3000
 CMD ["node", "dist/server.js"]
 ```
 
-Cùng với `.dockerignore`:
+Paired with `.dockerignore`:
 
 ```text
 .git
@@ -553,9 +553,9 @@ docs
 .DS_Store
 ```
 
-Cần điều chỉnh ví dụ theo cấu trúc ứng dụng thật. Nếu `dist` đã chứa config hoặc static assets, không cần sao chép lặp lại. Nếu runtime cần package native, bảo đảm base image cuối có thư viện hệ thống tương ứng. Nếu ứng dụng không cần `config/` riêng, bỏ lệnh COPY đó. Kiểm tra `package.json` để bảo đảm lệnh chạy không cần dev dependency.
+Tailor the example to the real application layout. If `dist` already contains config or static assets, avoid copying them twice. If runtime needs native packages, ensure the final base image includes matching system libraries. If the app does not need a separate `config/`, remove that `COPY`. Verify `package.json` to ensure runtime commands do not require dev dependencies.
 
-Build và so sánh:
+Build and compare:
 
 ```bash
 docker build -t web-service:before .
@@ -565,46 +565,45 @@ docker image history web-service:optimized
 docker image ls web-service
 ```
 
-Trong thực tế, cần lưu tag hoặc digest của baseline trước khi build lại để tránh ghi đè kết quả so sánh. Đo lại cả thời gian build, số tệp và các chức năng runtime. Mục tiêu là giảm phần không cần thiết mà vẫn giữ đầy đủ hành vi của ứng dụng.
+In practice, keep the baseline's tag or digest before rebuilding so comparison outputs are not overwritten. Re-measure build time, file count, and runtime behavior as well. The goal is removing unnecessary parts while preserving full application behavior.
 
-## 13. Những lỗi thường gặp khi tối ưu
+## 13. Common Mistakes During Optimization
 
-**Image nhỏ nhưng ứng dụng không khởi động.** Có thể đã bỏ thư viện native, CA certificate, timezone data, config hoặc asset cần thiết. Kiểm tra log và dependency thực tế trong image cuối.
+**Smaller image, yet the app fails to start.** Native libraries, CA certificates, timezone data, configs, or required assets may have been dropped. Check logs and actual dependencies in the final image.
 
-**COPY không tìm thấy artifact sau khi thêm .dockerignore.** Quy tắc ignore đã loại trừ thư mục mà Dockerfile cần. Điều chỉnh context hoặc thực hiện build trong stage riêng.
+**`COPY` misses artifacts after adding `.dockerignore`.** Ignore rules excluded a directory the Dockerfile needed. Adjust the context or compile in a dedicated stage.
 
-**Xóa cache nhưng image vẫn lớn.** Cache được xóa ở layer sau không loại bỏ dữ liệu đã ghi trong layer trước. Gộp cài đặt và dọn dẹp vào cùng RUN hoặc dùng multi-stage.
+**Cleaned caches, yet the image stays large.** Caches deleted in a later layer do not erase data written in an earlier layer. Combine installation and cleanup in one `RUN` or use multi-stage builds.
 
-**Dùng Alpine làm binary không chạy.** Binary hoặc package native có thể phụ thuộc glibc trong khi Alpine sử dụng musl. Chọn base image tương thích hoặc build lại artifact theo môi trường mục tiêu.
+**Switching to Alpine breaks the binary.** Binaries or native packages may depend on glibc while Alpine uses musl. Pick a compatible base image or rebuild the artifact for the target environment.
 
-**Image cuối vẫn có compiler và test tool.** Có thể Dockerfile đang dùng một stage build làm stage cuối, hoặc đã sao chép cả thư mục build. Tạo runtime stage riêng và chỉ COPY artifact cần thiết.
+**Final image still contains compilers and test tools.** The Dockerfile may end on a build stage or copy the entire build directory. Create a dedicated runtime stage and copy only needed artifacts.
 
-**Build nhanh nhưng image đầu ra không nhỏ.** Cache chỉ giảm công việc lặp lại. Hãy phân tích layer, dependency và filesystem cuối để tìm dữ liệu không cần thiết.
+**Fast build, yet output image is not small.** Caching only reduces repeated work. Inspect layers, dependencies, and the final filesystem to locate unnecessary data.
 
-**Image nhỏ hơn nhưng thời gian tải không giảm tương ứng.** Registry truyền layer nén và có thể tái sử dụng layer đã có trên node. So sánh compressed transfer size, layer cache và kích thước filesystem thay vì chỉ nhìn một con số.
+**Smaller image, yet download time barely shrinks.** Registries transfer compressed layers and can reuse layers already present on nodes. Compare compressed transfer size, layer caching, and filesystem size instead of a single metric.
 
-**Xóa dependency làm mất chức năng ít dùng.** Chạy kiểm thử chức năng quan trọng, kiểm tra native library và các đường đi runtime như TLS, locale, migration, plugin hoặc dynamic loading.
+**Removing dependencies breaks rarely used features.** Run critical functional tests, check native libraries, and test runtime paths such as TLS, locale, migrations, plugins, or dynamic loading.
 
-## 14. Quy trình tối ưu có thể lặp lại
+## 14. Repeatable Optimization Workflow
 
-Có thể áp dụng quy trình sau cho mỗi image:
+Apply this workflow to each image:
 
-1. **Đo baseline:** ghi image size, layer lớn, build context, số tệp, thời gian build và kết quả chức năng.
-2. **Giảm context:** thêm hoặc sửa `.dockerignore`, loại secret và dữ liệu phát triển không cần thiết.
-3. **Giảm đầu vào COPY:** chỉ sao chép manifest, source và asset cần thiết theo từng nhóm.
-4. **Phân loại dependency:** xác định build, test và runtime dependency.
-5. **Tách stage:** dùng multi-stage để loại compiler, SDK, source tree và công cụ build khỏi image cuối.
-6. **Giảm package hệ điều hành:** chỉ cài thư viện runtime cần thiết, tránh giữ cache và package index.
-7. **Chọn base image phù hợp:** cân nhắc tương thích, bảo mật, khả năng debug và hỗ trợ cập nhật.
-8. **Kiểm tra số tệp và layer:** xác định dữ liệu còn thừa, layer lớn và tệp bị xóa ở layer sau.
-9. **Kiểm thử image cuối:** chạy ứng dụng, health check, TLS, quyền, dependency và shutdown.
-10. **Đo lại:** so sánh với baseline và lưu kết quả theo tag hoặc digest.
+1. **Measure baseline:** record image size, large layers, build context, file count, build duration, and functional test results.
+2. **Shrink context:** add or refine `.dockerignore`, excluding secrets and unneeded development files.
+3. **Narrow `COPY` inputs:** copy only required manifests, source, and assets in logical groups.
+4. **Classify dependencies:** separate build, test, and runtime dependencies.
+5. **Split stages:** use multi-stage builds to keep compilers, SDKs, source trees, and build tools out of the final image.
+6. **Trim OS packages:** install only required runtime libraries and avoid keeping caches and package indexes.
+7. **Pick an appropriate base image:** weigh compatibility, security, debuggability, and update support.
+8. **Inspect file count and layers:** find leftover data, large layers, and files deleted in later layers.
+9. **Test the final image:** verify app startup, health checks, TLS, permissions, dependencies, and shutdown.
+10. **Re-measure:** compare against the baseline and record results by tag or digest.
 
-Tối ưu là quá trình có đo lường. Một thay đổi chỉ được xem là có ích khi image đáp ứng yêu cầu runtime, kết quả build có thể tái tạo và mức giảm dung lượng hoặc thời gian được xác nhận bằng số liệu.
+Optimization is a measurement-driven process. A change is beneficial only when the image meets runtime requirements, builds remain reproducible, and size or time reductions are backed by metrics.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Tối ưu số lượng tệp, dependency và kích thước image đầu ra bắt đầu từ việc kiểm soát build context, sao chép đúng dữ liệu, phân biệt build dependency với runtime dependency và chỉ giữ những thành phần cần thiết trong stage cuối. `.dockerignore`, thứ tự `COPY`, package manager không lưu cache, multi-stage build và base image phù hợp là những công cụ quan trọng.
+Optimizing file count, dependencies, and output image size starts with controlling the build context, copying only needed data, separating build dependencies from runtime dependencies, and keeping only essential components in the final stage. `.dockerignore`, `COPY` ordering, cache-free package installation, multi-stage builds, and an appropriate base image are key tools.
 
-Hãy đo image và layer trước khi thay đổi, kiểm tra filesystem cuối sau khi build, rồi chạy thử đầy đủ trên môi trường mục tiêu. Image nhỏ hơn chỉ có giá trị khi ứng dụng vẫn hoạt động, được cập nhật an toàn và có thể triển khai ổn định.
-
+Measure the image and layers before making changes, inspect the final filesystem after building, and test thoroughly on the target environment. A smaller image is valuable only when the application still works reliably, can be updated safely, and deploys consistently.

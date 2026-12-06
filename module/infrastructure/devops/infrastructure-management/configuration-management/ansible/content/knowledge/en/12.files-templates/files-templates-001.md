@@ -1,15 +1,15 @@
-# Quản lý thư mục, tệp, liên kết và quyền bằng ansible.builtin.file
+# Managing Directories, Files, Links, and Permissions with ansible.builtin.file
 
-## 1. Bài toán: đưa cấu trúc filesystem về trạng thái mong muốn
+## 1. The Problem: Bringing a Filesystem Structure to a Desired State
 
-Trong vận hành hạ tầng bằng Ansible, trước khi triển khai ứng dụng thường phải tạo thư mục cấu hình, chuẩn hóa chủ sở hữu, đặt quyền truy cập, tạo liên kết đến bản phát hành hiện tại và xóa những đường dẫn không còn cần thiết. Nếu thực hiện bằng một chuỗi lệnh shell thủ công, kết quả dễ khác nhau giữa các máy, việc chạy lại có thể gây lỗi và khó biết chính xác những gì đã đổi.
+In infrastructure operations with Ansible, before deploying an application you often need to create configuration directories, standardize ownership, set access permissions, create a link to the current release, and remove paths that are no longer needed. If performed using a manual sequence of shell commands, results easily differ across machines, rerunning can cause errors, and it is hard to know exactly what changed.
 
-Module **`ansible.builtin.file`** dùng để quản lý **trạng thái và thuộc tính của đường dẫn trên managed host**: thư mục, tệp đã tồn tại, tệp rỗng, symbolic link, hard link và việc xóa đường dẫn. Nó hỗ trợ các thuộc tính như `owner`, `group` và `mode`.
+The **`ansible.builtin.file`** module is used to manage the **state and attributes of paths on a managed host**: directories, existing files, empty files, symbolic links, hard links, and path removal. It supports attributes such as `owner`, `group`, and `mode`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
-- name: Bảo đảm thư mục cấu hình tồn tại với quyền phù hợp
+- name: Ensure configuration directory exists with appropriate permissions
   ansible.builtin.file:
     path: /etc/example-app
     state: directory
@@ -19,63 +19,63 @@ Ví dụ:
   become: true
 ~~~
 
-Task này diễn đạt **trạng thái mong muốn**. Khi chạy trên một máy Linux có quyền phù hợp, Ansible tạo thư mục nếu chưa có; nếu đã có, module so sánh và điều chỉnh những thuộc tính được khai báo. Nếu mọi thứ đã đúng, lần chạy sau thường báo `ok` thay vì `changed`.
+This task expresses a **desired state**. When run on a Linux machine with appropriate permissions, Ansible creates the directory if it does not exist; if it already exists, the module compares and adjusts the declared attributes. If everything is already right, subsequent runs typically report `ok` rather than `changed`.
 
-Tuy nhiên, `file` **không phải module để viết nội dung tùy ý vào một tệp**. Khi cần sao chép tệp từ control node, dùng `ansible.builtin.copy`; khi cần dựng nội dung từ biến Jinja2, dùng `ansible.builtin.template`. Đây là khác biệt nền tảng của chương “Tệp và mẫu”.
+However, `file` **is not a module for writing arbitrary content to a file**. When you need to copy a file from the control node, use `ansible.builtin.copy`; when you need to render content from Jinja2 variables, use `ansible.builtin.template`. This is the foundational distinction of the "Files and Templates" chapter.
 
-| Nhu cầu | Module thường phù hợp |
+| Need | Typically Suitable Module |
 |---|---|
-| Tạo thư mục, điều chỉnh quyền, tạo/xóa link, xóa đường dẫn | `ansible.builtin.file` |
-| Đưa tệp tĩnh hoặc nội dung trực tiếp tới máy đích | `ansible.builtin.copy` |
-| Render tệp cấu hình từ mẫu Jinja2 | `ansible.builtin.template` |
-| Kiểm tra một đường dẫn, metadata và kiểu tệp | `ansible.builtin.stat` |
-| Tạo nội dung theo từng dòng có kiểm soát | `ansible.builtin.lineinfile` hoặc `ansible.builtin.blockinfile` |
-| Thu thập tệp từ máy đích về control node | `ansible.builtin.fetch` |
+| Create directories, adjust permissions, create/remove links, delete paths | `ansible.builtin.file` |
+| Deliver static files or inline content to target hosts | `ansible.builtin.copy` |
+| Render configuration files from Jinja2 templates | `ansible.builtin.template` |
+| Inspect a path, metadata, and file type | `ansible.builtin.stat` |
+| Manage content line by line in a controlled way | `ansible.builtin.lineinfile` or `ansible.builtin.blockinfile` |
+| Collect files from target hosts back to the control node | `ansible.builtin.fetch` |
 
-`ansible.builtin.file` thao tác trên **filesystem của host đang thực thi task**. Theo mặc định đó là managed host được chọn bởi `hosts`; nếu play dùng `connection: local` hoặc task có `delegate_to`, vị trí thực thi có thể khác. Đường dẫn `path` không được hiểu là đường dẫn trong repository trên control node chỉ vì playbook được khởi chạy từ đó.
+`ansible.builtin.file` operates on the **filesystem of the host executing the task**. By default, that is the managed host selected by `hosts`; if a play uses `connection: local` or a task has `delegate_to`, the execution location may differ. A `path` value is not interpreted as a path inside the repository on the control node simply because the playbook was launched from there.
 
-## 2. Hiểu các trạng thái của `file`
+## 2. Understanding `file` States
 
-Tham số `state` là trọng tâm của module. Các trạng thái thường dùng:
+The `state` parameter is central to the module. Commonly used states:
 
-| `state` | Hành vi chính | Điều cần nhớ |
+| `state` | Primary Behavior | Key Thing to Remember |
 |---|---|---|
-| `directory` | Bảo đảm đường dẫn là thư mục | Có thể tạo các thư mục trung gian cần thiết |
-| `file` | Quản lý thuộc tính của **tệp đã tồn tại** | **Không tạo tệp mới** nếu đường dẫn chưa tồn tại |
-| `touch` | Tạo tệp rỗng nếu chưa có; cập nhật timestamp khi có | Mặc định thường làm thay đổi access/modify time ở các lần chạy |
-| `link` | Bảo đảm đường dẫn đích là **symbolic link** tới `src` | Link chứa đường dẫn tham chiếu, không sao chép nội dung |
-| `hard` | Bảo đảm đường dẫn đích là **hard link** tới `src` | Chia sẻ inode, thường phải cùng filesystem |
-| `absent` | Bảo đảm đường dẫn không tồn tại | Nếu là thư mục, có thể xóa **toàn bộ nội dung bên trong** |
+| `directory` | Ensures the path is a directory | Can create necessary intermediate directories |
+| `file` | Manages attributes of an **existing file** | **Does not create a new file** if the path does not yet exist |
+| `touch` | Creates an empty file if missing; updates timestamps when present | By default, typically modifies access/modify times on subsequent runs |
+| `link` | Ensures the destination path is a **symbolic link** to `src` | The link stores a reference path, not a copy of the content |
+| `hard` | Ensures the destination path is a **hard link** to `src` | Shares an inode; usually must be on the same filesystem |
+| `absent` | Ensures the path does not exist | If it is a directory, can delete **all contents inside** |
 
-Sơ đồ chọn trạng thái:
+State selection diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu đối với một đường dẫn"] --> B{"Loại thay đổi?"}
-    B -->|"Cần thư mục"| D["state: directory"]
-    B -->|"Tệp đã có, chỉnh owner/mode"| F["state: file"]
-    B -->|"Cần tệp rỗng"| T["state: touch"]
-    B -->|"Tạo liên kết mềm"| L["state: link"]
-    B -->|"Tạo liên kết cứng"| H["state: hard"]
-    B -->|"Xóa đường dẫn"| X["state: absent"]
-    D --> C["Kiểm tra owner/group/mode"]
+    A["Goal for a path"] --> B{"Type of change?"}
+    B -->|"Need a directory"| D["state: directory"]
+    B -->|"File exists, adjust owner/mode"| F["state: file"]
+    B -->|"Need an empty file"| T["state: touch"]
+    B -->|"Create a symbolic link"| L["state: link"]
+    B -->|"Create a hard link"| H["state: hard"]
+    B -->|"Remove a path"| X["state: absent"]
+    D --> C["Check owner/group/mode"]
     F --> C
     T --> C
-    L --> V["Kiểm tra src và dest"]
+    L --> V["Check src and dest"]
     H --> V
-    X --> R["Xác minh phạm vi trước khi chạy"]
+    X --> R["Verify scope before running"]
 ~~~
 
-**Lưu ý về idempotence:** “Ansible chạy lại an toàn” là mục tiêu nhưng phải xét từng trạng thái. `state: touch` mặc định cập nhật thời gian truy cập/chỉnh sửa nên có thể báo `changed` mỗi lần chạy. `state: absent` có thể idempotent về trạng thái cuối cùng nhưng vẫn nguy hiểm nếu chọn nhầm đường dẫn.
+**Note on idempotence:** "Ansible reruns safely" is the goal, but each state must be examined individually. By default, `state: touch` updates access/modification times and may report `changed` on every run. `state: absent` may be idempotent with respect to the final state, yet still dangerous if the wrong path is chosen.
 
-## 3. Tham số chung: `path`, `owner`, `group` và `mode`
+## 3. Common Parameters: `path`, `owner`, `group`, and `mode`
 
-### 3.1. `path` và `dest`
+### 3.1. `path` and `dest`
 
-`path` là đường dẫn trên host nơi module được thực thi. `dest` hoặc `name` là các tên đồng nghĩa được module hỗ trợ trong những ngữ cảnh tương ứng; để đọc playbook dễ dàng, nên thống nhất dùng `path` cho các task quản lý đường dẫn.
+`path` is the path on the host where the module is executed. `dest` or `name` are aliases supported by the module in corresponding contexts; for playbook readability, consistently use `path` for path-management tasks.
 
 ~~~yaml
-- name: Đặt quyền cho tệp cấu hình đã tồn tại
+- name: Set permissions on an existing configuration file
   ansible.builtin.file:
     path: /etc/example-app/app.conf
     state: file
@@ -85,57 +85,57 @@ flowchart TD
   become: true
 ~~~
 
-Task này **không ghi nội dung** vào `app.conf` và **không tạo** tệp nếu nó chưa tồn tại. Nếu cần nội dung cấu hình, phải tạo bằng `copy` hoặc `template` trước.
+This task **does not write content** into `app.conf` and **does not create** the file if it does not already exist. If configuration content is needed, it must be created first using `copy` or `template`.
 
-### 3.2. `owner` và `group`
+### 3.2. `owner` and `group`
 
-Hai tham số xác định chủ sở hữu và nhóm của đường dẫn theo hệ điều hành máy đích:
+These two parameters specify the owner and group of the path according to the target host's operating system:
 
 ~~~yaml
 owner: appuser
 group: appgroup
 ~~~
 
-User và group phải tồn tại hoặc được quản lý trước đó bằng module phù hợp, chẳng hạn `ansible.builtin.user` và `ansible.builtin.group`. Đặt `owner: appuser` không tự tạo user `appuser`.
+The user and group must already exist or have been managed earlier with an appropriate module, such as `ansible.builtin.user` and `ansible.builtin.group`. Setting `owner: appuser` does not automatically create the `appuser` user.
 
-Cần đặc biệt chú ý đến giá trị chỉ gồm chữ số: Ansible có thể hiểu đó là ID số thay vì tên tài khoản. Trong cấu hình dài hạn, nên dùng tên người dùng và nhóm rõ ràng; tránh tên tài khoản chỉ gồm các chữ số.
+Pay special attention to values consisting solely of digits: Ansible may interpret them as numeric IDs rather than account names. In long-term configurations, use explicit user and group names; avoid account names composed only of digits.
 
-Thay đổi ownership trên Linux thường cần quyền phù hợp. Trong playbook thực tế, những đường dẫn hệ thống như `/etc` hoặc `/opt` thường cần `become: true` cùng chính sách `sudo` được cấp trước.
+Changing ownership on Linux typically requires appropriate privileges. In real playbooks, system paths such as `/etc` or `/opt` usually require `become: true` along with a pre-authorized `sudo` policy.
 
-### 3.3. `mode` và quyền Unix
+### 3.3. `mode` and Unix Permissions
 
-`mode` đặt permission bits của tệp hoặc thư mục. Quy tắc phổ biến là đọc theo **owner / group / others**:
+`mode` sets the permission bits of a file or directory. The standard convention is read in order of **owner / group / others**:
 
-| Mode | Owner | Group | Others | Tình huống minh họa |
+| Mode | Owner | Group | Others | Illustrative Scenario |
 |---|---|---|---|---|
-| `'0644'` | đọc, ghi | đọc | đọc | Tệp cấu hình công khai |
-| `'0640'` | đọc, ghi | đọc | không quyền | Tệp cấu hình hạn chế |
-| `'0600'` | đọc, ghi | không quyền | không quyền | Tệp nhạy cảm chỉ owner truy cập |
-| `'0755'` | đọc, ghi, thực thi | đọc, thực thi | đọc, thực thi | Thư mục hoặc script công khai phù hợp |
-| `'0750'` | đọc, ghi, thực thi | đọc, thực thi | không quyền | Thư mục dành cho nhóm vận hành |
-| `'0700'` | đọc, ghi, thực thi | không quyền | không quyền | Thư mục riêng tư |
+| `'0644'` | read, write | read | read | Public configuration file |
+| `'0640'` | read, write | read | no permissions | Restricted configuration file |
+| `'0600'` | read, write | no permissions | no permissions | Sensitive file accessible only to owner |
+| `'0755'` | read, write, execute | read, execute | read, execute | Public directory or appropriate script |
+| `'0750'` | read, write, execute | read, execute | no permissions | Directory for operations group |
+| `'0700'` | read, write, execute | no permissions | no permissions | Private directory |
 
-Giá trị mode theo kiểu **octal** cần được viết đúng trong YAML. Cách ít gây nhầm nhất là đặt **chuỗi có dấu nháy**, ví dụ:
+Octal mode values must be written properly in YAML. The least error-prone approach is a **quoted string**, for example:
 
 ~~~yaml
 mode: '0644'
 ~~~
 
-Không nên viết số không có dấu nháy như `mode: 644`: giá trị số có thể bị diễn giải khác với quyền octal mong muốn. Tùy trình phân tích YAML và ngữ cảnh, việc đặt số nguyên có số 0 đầu còn dễ gây nhầm.
+Avoid writing unquoted numbers like `mode: 644`: numeric values can be interpreted differently from the intended octal permissions. Depending on the YAML parser and context, an unquoted integer with a leading zero can also easily cause confusion.
 
-Ansible cũng hỗ trợ dạng ký hiệu:
+Ansible also supports symbolic notation:
 
 ~~~yaml
 mode: 'u=rw,g=r,o='
 ~~~
 
-Dạng này diễn đạt quyền tương đương `0640`. Với nhiều tệp cần cùng quy tắc, sử dụng chuỗi octal nhất quán thường dễ so sánh và kiểm tra hơn.
+This form expresses permissions equivalent to `0640`. When many files share the same rules, using consistent octal strings is usually easier to compare and audit.
 
-**Quyền của thư mục khác quyền của tệp:** trên thư mục, bit `x` cho phép đi qua/truy cập mục bên trong khi có các quyền cần thiết. Một thư mục `0644` thường không dùng được theo cách mong muốn vì thiếu quyền traverse. Không lấy mode của tệp cấu hình áp nguyên cho thư mục.
+**Directory permissions differ from file permissions:** on a directory, the `x` bit allows traversing/accessing entries inside when other required permissions are present. A `0644` directory generally cannot be used as intended because it lacks traverse permission. Do not blindly apply a configuration file's mode to a directory.
 
-## 4. Tạo và quản lý thư mục với `state: directory`
+## 4. Creating and Managing Directories with `state: directory`
 
-Một role triển khai ứng dụng có thể cần cấu trúc:
+An application deployment role might require a structure like:
 
 ~~~text
 /opt/example-app/
@@ -145,10 +145,10 @@ Một role triển khai ứng dụng có thể cần cấu trúc:
 └── current -> releases/release-v1
 ~~~
 
-Để tạo thư mục:
+To create a directory:
 
 ~~~yaml
-- name: Tạo thư mục dùng chung cho ứng dụng
+- name: Create shared directory for the application
   ansible.builtin.file:
     path: /opt/example-app/shared/config
     state: directory
@@ -158,12 +158,12 @@ Một role triển khai ứng dụng có thể cần cấu trúc:
   become: true
 ~~~
 
-Nếu các thư mục trung gian chưa tồn tại, module có thể tạo những phần cần thiết của đường dẫn. Tuy nhiên, **không nên mặc định mọi thư mục cấp cha đều phải cùng owner và quyền với cấp con**: trong môi trường thật, hãy định nghĩa các đường dẫn quan trọng bằng task riêng để quản lý chính xác.
+If intermediate directories do not yet exist, the module can create the necessary parts of the path. However, **do not assume every parent directory should share the same owner and permissions as the child**: in real environments, define critical paths in separate tasks for precise management.
 
-Ví dụ nhiều thư mục với `loop`:
+Example of multiple directories with `loop`:
 
 ~~~yaml
-- name: Chuẩn bị các thư mục chính
+- name: Prepare main directories
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -177,14 +177,14 @@ Ví dụ nhiều thư mục với `loop`:
   become: true
 ~~~
 
-Task dùng vòng lặp sẽ kiểm tra từng đường dẫn. Các biến `item.path` và `item.mode` chỉ là dữ liệu Jinja2 cho lần lặp; việc kết hợp `loop` không thay đổi ý nghĩa của module `file`.
+A looped task checks each path. The variables `item.path` and `item.mode` are simply Jinja2 data for each iteration; combining with `loop` does not change the semantics of the `file` module.
 
-### `recurse: true` và rủi ro đổi quyền hàng loạt
+### `recurse: true` and the Risk of Mass Permission Changes
 
-Với trạng thái `directory`, có thể yêu cầu áp dụng thuộc tính xuống những tệp và thư mục đã có bên trong:
+With `state: directory`, you can request that attributes be applied down to existing files and subdirectories inside:
 
 ~~~yaml
-- name: Đồng bộ owner/group cho cây dữ liệu ứng dụng
+- name: Synchronize owner/group for the application data tree
   ansible.builtin.file:
     path: /opt/example-app/shared
     state: directory
@@ -194,18 +194,18 @@ Với trạng thái `directory`, có thể yêu cầu áp dụng thuộc tính x
   become: true
 ~~~
 
-Đây là thao tác mạnh: nó có thể đổi ownership của nhiều mục con, tốn thời gian và tác động lớn đến quyền truy cập. Chỉ dùng khi role thực sự sở hữu toàn bộ cây thư mục.
+This is a powerful operation: it can change ownership of many child items, take significant time, and have a broad impact on access permissions. Only use it when the role genuinely owns the entire directory tree.
 
-**Không nên kết hợp `recurse: true` với cùng một `mode` cho cả cây một cách tùy tiện.** Mode hợp lý của thư mục thường có bit `x`, trong khi nhiều tệp dữ liệu không nên thực thi. Nếu áp `'0755'` cho tất cả, các tệp vốn không thực thi có thể bị cấp quyền không cần thiết. Một chiến lược tốt hơn là tạo thư mục với mode phù hợp, quản lý từng tệp quan trọng với mode riêng và chỉ đệ quy khi cần.
+**Avoid arbitrarily combining `recurse: true` with a single `mode` across an entire tree.** A sensible directory mode typically includes the `x` bit, whereas many data files should not be executable. Applying `'0755'` to everything can grant unnecessary execute permissions to non-executable files. A better strategy is to create directories with the right mode, manage critical files with their own modes, and only recurse when necessary.
 
-## 5. Quản lý tệp đã có và tạo tệp rỗng
+## 5. Managing Existing Files and Creating Empty Files
 
-### 5.1. `state: file` chỉ chuẩn hóa thuộc tính
+### 5.1. `state: file` Only Standardizes Attributes
 
-Ví dụ một task `template` đã tạo `/etc/example-app/app.conf`, sau đó muốn bảo đảm ownership và permission:
+For example, if a `template` task already created `/etc/example-app/app.conf` and you want to ensure ownership and permissions:
 
 ~~~yaml
-- name: Bảo đảm metadata của tệp cấu hình đã có
+- name: Ensure metadata of existing configuration file
   ansible.builtin.file:
     path: /etc/example-app/app.conf
     state: file
@@ -215,12 +215,12 @@ Ví dụ một task `template` đã tạo `/etc/example-app/app.conf`, sau đó 
   become: true
 ~~~
 
-Nếu tệp **chưa tồn tại**, `state: file` không tự tạo nội dung rỗng. Tùy trạng thái và các tham số, Ansible sẽ báo không tìm thấy hoặc không thực hiện thay đổi mong muốn. Vì vậy, hãy tạo tệp trước bằng module thích hợp.
+If the file **does not yet exist**, `state: file` does not create empty content automatically. Depending on the state and parameters, Ansible will report it not found or fail to make the desired change. Therefore, create the file first using an appropriate module.
 
-### 5.2. `state: touch` để tạo tệp rỗng
+### 5.2. `state: touch` to Create an Empty File
 
 ~~~yaml
-- name: Khởi tạo tệp đánh dấu nếu chưa có
+- name: Initialize marker file if not present
   ansible.builtin.file:
     path: /var/lib/example-app/initialized.flag
     state: touch
@@ -230,17 +230,17 @@ Nếu tệp **chưa tồn tại**, `state: file` không tự tạo nội dung r�
   become: true
 ~~~
 
-`touch` có thể tạo tệp rỗng khi đường dẫn chưa tồn tại. Tuy nhiên, theo hành vi mặc định, nó cũng cập nhật **access time** và **modification time** nếu tệp đã tồn tại. Do đó, chạy lại task này có thể báo `changed`, dù nội dung tệp không đổi.
+`touch` can create an empty file when the path does not exist. However, by default it also updates the **access time** and **modification time** if the file already exists. Consequently, rerunning this task may report `changed` even though the file content has not changed.
 
-Khi mục tiêu chỉ là tạo tệp một lần, có thể kiểm tra trước bằng `stat`:
+When the goal is simply to create a file once, you can check first with `stat`:
 
 ~~~yaml
-- name: Kiểm tra tệp đánh dấu
+- name: Check marker file
   ansible.builtin.stat:
     path: /var/lib/example-app/initialized.flag
   register: flag_info
 
-- name: Chỉ tạo tệp đánh dấu nếu chưa tồn tại
+- name: Create marker file only if it does not exist
   ansible.builtin.file:
     path: /var/lib/example-app/initialized.flag
     state: touch
@@ -248,16 +248,16 @@ Khi mục tiêu chỉ là tạo tệp một lần, có thể kiểm tra trước
   when: not flag_info.stat.exists
 ~~~
 
-Nếu tệp có thể đã tồn tại với quyền sai, cần một task `state: file` riêng để chuẩn hóa quyền cho các lần chạy sau. Tình huống này cũng cần bảo đảm thư mục cha tồn tại trước.
+If the file might already exist with the wrong permissions, a separate `state: file` task is needed to standardize permissions on subsequent runs. This scenario also requires ensuring the parent directory exists beforehand.
 
-Module `file` còn hỗ trợ những tùy chọn liên quan tới timestamp như `access_time` và `modification_time` khi cần kiểm soát thời gian thay đổi. Không nên lạm dụng thời gian “now” trong một task mong muốn kết quả ổn định sau nhiều lần chạy.
+The `file` module also supports timestamp-related options such as `access_time` and `modification_time` when modification times need control. Avoid overusing `"now"` in a task expected to produce stable results across multiple runs.
 
-### 5.3. Nếu cần nội dung, dùng `copy` hoặc `template`
+### 5.3. When Content Is Needed, Use `copy` or `template`
 
-Ví dụ tệp cấu hình cố định:
+Example of a static configuration file:
 
 ~~~yaml
-- name: Tạo tệp cấu hình cố định
+- name: Create static configuration file
   ansible.builtin.copy:
     dest: /etc/example-app/app.conf
     content: |
@@ -269,10 +269,10 @@ Ví dụ tệp cấu hình cố định:
   become: true
 ~~~
 
-Ví dụ tệp biến đổi theo host:
+Example of a per-host variable file:
 
 ~~~yaml
-- name: Render cấu hình từ Jinja2
+- name: Render configuration from Jinja2
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/example-app/app.conf
@@ -282,11 +282,11 @@ Ví dụ tệp biến đổi theo host:
   become: true
 ~~~
 
-Hai module này có thể tự đặt owner/group/mode, nên không bắt buộc phải thêm task `file` ngay sau nếu cùng mục tiêu đã được quản lý đầy đủ. `src` của `template` và `copy` thông thường trỏ tới nguồn trên **control node**, khác với `src` của `file` khi tạo link: đó là đường dẫn **trên managed host**.
+Both modules can set owner/group/mode themselves, so adding a `file` task immediately afterward is unnecessary if the same target is already fully managed. The `src` of `template` and `copy` normally points to a source on the **control node**, unlike `src` of `file` when creating a link, which is a path **on the managed host**.
 
-## 6. Symbolic link với `state: link`
+## 6. Symbolic Links with `state: link`
 
-Symbolic link (symlink, liên kết mềm) là một mục trong filesystem chứa **đường dẫn tham chiếu** tới tệp hoặc thư mục khác. Một kiểu triển khai thường gặp là giữ các bản phát hành bên dưới `releases/` và cho `current` trỏ đến bản đang phục vụ.
+A symbolic link (symlink) is a filesystem entry containing a **reference path** to another file or directory. A common deployment pattern keeps releases under `releases/` and points `current` to the active release.
 
 ~~~text
 /opt/example-app/
@@ -296,10 +296,10 @@ Symbolic link (symlink, liên kết mềm) là một mục trong filesystem ch�
 └── current -> /opt/example-app/releases/release-v2
 ~~~
 
-Task tạo symlink:
+Task to create a symlink:
 
 ~~~yaml
-- name: Chọn bản phát hành hiện tại bằng symbolic link
+- name: Select current release using a symbolic link
   ansible.builtin.file:
     src: /opt/example-app/releases/release-v2
     dest: /opt/example-app/current
@@ -307,19 +307,19 @@ Task tạo symlink:
   become: true
 ~~~
 
-Đối với `state: link`:
+For `state: link`:
 
-- `src` là **đường dẫn mà liên kết sẽ trỏ đến** trên máy đang thực thi task.
-- `dest`/`path` là **vị trí đặt liên kết**.
-- Module không sao chép nội dung của thư mục `release-v2` sang `current`.
-- Thay `src` từ `release-v1` sang `release-v2` thay đổi đích tham chiếu của liên kết, không tự triển khai nội dung release.
+- `src` is the **path the link will point to** on the host executing the task.
+- `dest`/`path` is **where the link is placed**.
+- The module does not copy the contents of the `release-v2` directory to `current`.
+- Changing `src` from `release-v1` to `release-v2` changes the link's target reference without deploying release contents itself.
 
-### Liên kết tương đối
+### Relative Links
 
-Symlink có thể dùng `src` tương đối. Đường dẫn tương đối được hiểu theo **thư mục chứa symlink**, không phải thư mục làm việc hiện tại của control node:
+A symlink can use a relative `src`. Relative paths are resolved from the **directory containing the symlink**, not the control node's current working directory:
 
 ~~~yaml
-- name: Tạo liên kết tương đối tới release-v2
+- name: Create a relative link to release-v2
   ansible.builtin.file:
     src: releases/release-v2
     dest: /opt/example-app/current
@@ -327,14 +327,14 @@ Symlink có thể dùng `src` tương đối. Đường dẫn tương đối đ�
   become: true
 ~~~
 
-Với `dest: /opt/example-app/current`, liên kết `releases/release-v2` được hiểu tương đối từ `/opt/example-app/`. Nếu sau đó di chuyển nguyên cả cây thư mục tới vị trí khác, cách dùng link tương đối có thể hữu ích, miễn cấu trúc cây không đổi.
+With `dest: /opt/example-app/current`, the link `releases/release-v2` is resolved relative to `/opt/example-app/`. If the entire directory tree is later moved to another location, relative links can remain valid as long as the internal tree structure stays unchanged.
 
-### Link đứt và `force`
+### Broken Links and `force`
 
-Nếu `src` chưa tồn tại, tạo symlink thường cần chủ ý rõ ràng. Tham số `force: true` có thể cho phép tạo symlink trỏ tới nguồn chưa xuất hiện, hoặc thay thế một tệp đích đang cản việc tạo link trong những trường hợp module hỗ trợ.
+If `src` does not yet exist, creating a symlink typically requires explicit intent. The `force: true` parameter can allow creating a symlink pointing to a not-yet-present source, or replacing an existing destination file blocking link creation where supported by the module.
 
 ~~~yaml
-- name: Ví dụ chủ đích tạo liên kết tới đích sẽ có sau
+- name: Intentional example creating a link to a future target
   ansible.builtin.file:
     src: /opt/example-app/releases/future-release
     dest: /opt/example-app/current
@@ -343,16 +343,16 @@ Nếu `src` chưa tồn tại, tạo symlink thường cần chủ ý rõ ràng.
   become: true
 ~~~
 
-Đoạn trên **chỉ là minh họa tình huống có chủ đích**. Trong triển khai production, hãy xác minh release đã có, đúng quyền và đúng nội dung trước khi chuyển `current`; tránh dùng `force: true` như “cách sửa mọi lỗi link”.
+The snippet above **only illustrates an intentional scenario**. In production deployments, verify that the release exists with the right permissions and content before switching `current`; avoid using `force: true` as a "fix for every link error".
 
-Khi thao tác owner, group và mode đối với symlink, cần phân biệt **bản thân link** với **đường dẫn được link trỏ tới**. Tham số `follow` và khả năng hệ điều hành ảnh hưởng đối tượng được áp dụng metadata; không suy rằng đặt `mode` cho symlink sẽ thay đổi quyền của link theo cách giống tệp thường. Thực hành an toàn là quản lý quyền của **tệp/thư mục đích thực** bằng các task rõ ràng.
+When manipulating owner, group, and mode on a symlink, distinguish between **the link itself** and **the path the link points to**. The `follow` parameter and OS capabilities affect which object metadata is applied to; do not assume setting `mode` on a symlink changes the link's permissions in the same way as a regular file. The safe practice is to manage permissions of the **actual target file/directory** with explicit tasks.
 
-## 7. Hard link với `state: hard`
+## 7. Hard Links with `state: hard`
 
-Hard link là một tên đường dẫn bổ sung tham chiếu tới **cùng inode/nội dung dữ liệu** trong filesystem. Khác symlink, hard link không chỉ lưu một chuỗi đường dẫn để trỏ tới tệp khác.
+A hard link is an additional path name referencing the **same inode/data content** in the filesystem. Unlike a symlink, a hard link does not merely store a path string pointing to another file.
 
 ~~~yaml
-- name: Tạo hard link tới tệp đã tồn tại
+- name: Create hard link to an existing file
   ansible.builtin.file:
     src: /srv/example-app/config/app.conf
     dest: /srv/example-app/config/app-backup-link.conf
@@ -360,63 +360,63 @@ Hard link là một tên đường dẫn bổ sung tham chiếu tới **cùng in
   become: true
 ~~~
 
-| Đặc điểm | Symbolic link | Hard link |
+| Characteristic | Symbolic Link | Hard Link |
 |---|---|---|
-| Trỏ theo | Đường dẫn tới đích | Cùng inode của tệp |
-| Có thể khác filesystem | Thông thường có | Thông thường **không** |
-| Đích bị xóa/đổi tên | Link có thể bị đứt | Tên hard link còn lại vẫn tham chiếu nội dung |
-| Liên kết tới thư mục | Thường được hỗ trợ | Thường không được phép với thư mục thông thường |
-| Mức độ phù hợp | Con trỏ release, lối tắt tệp/thư mục | Hai tên cho cùng dữ liệu trên filesystem |
+| Points by | Path to target | Same file inode |
+| Can cross filesystems | Typically yes | Typically **no** |
+| Target deleted/renamed | Link may break | Remaining hard link name still references the content |
+| Linking to directories | Typically supported | Typically disallowed for ordinary directories |
+| Best suited for | Release pointers, file/directory shortcuts | Two names for the same data on a filesystem |
 
-**Hard link không phải một bản sao lưu độc lập.** Ghi thay đổi nội dung qua một trong các tên có thể làm thay đổi dữ liệu được quan sát qua tên còn lại vì chúng cùng tham chiếu inode. Các thao tác thay thế tệp bằng cách tạo inode mới có thể làm mối quan hệ về nội dung khác đi; không thiết kế quy trình backup chỉ dựa vào hard link mà không hiểu cơ chế ghi của ứng dụng.
+**A hard link is not an independent backup.** Writing content changes through one of the names can alter the data observed through the other because they reference the same inode. Operations that replace a file by creating a new inode can also cause content relationships to diverge; do not design backup workflows around hard links without understanding the application's write mechanics.
 
-Trước khi chọn hard link, cần xác nhận nguồn đã tồn tại, loại tệp phù hợp và hai đường dẫn nằm trên cùng filesystem. Với việc chọn bản phát hành hiện tại, symlink thường dễ hiểu hơn hard link.
+Before choosing a hard link, confirm the source exists, the file type is appropriate, and both paths reside on the same filesystem. For selecting the current release, a symlink is usually much clearer than a hard link.
 
-## 8. Xóa tệp, thư mục hoặc liên kết bằng `state: absent`
+## 8. Removing Files, Directories, or Links with `state: absent`
 
-`state: absent` yêu cầu đường dẫn **không còn tồn tại**:
+`state: absent` ensures the path **no longer exists**:
 
 ~~~yaml
-- name: Xóa symbolic link cũ
+- name: Remove old symbolic link
   ansible.builtin.file:
     path: /opt/example-app/old-current
     state: absent
   become: true
 ~~~
 
-Nếu đường dẫn là symlink, thao tác xóa link, không nên hiểu là yêu cầu xóa cả cây thư mục được link trỏ tới. Tuy nhiên, với một **thư mục thật**, `state: absent` có thể xóa luôn **tất cả nội dung bên dưới**:
+If the path is a symlink, the operation removes the link and should not be interpreted as deleting the target directory tree it points to. However, for a **real directory**, `state: absent` can delete **all contents underneath**:
 
 ~~~yaml
-- name: Xóa thư mục thử nghiệm không còn sử dụng
+- name: Remove unused test directory
   ansible.builtin.file:
     path: /var/tmp/example-app-obsolete
     state: absent
   become: true
 ~~~
 
-**Đây là thao tác có rủi ro mất dữ liệu.** Chỉ sử dụng với đường dẫn đã được kiểm soát, không chứa dữ liệu người dùng quan trọng và đã xác nhận phạm vi. Trước khi đưa vào role production, cần xem xét chính sách lưu trữ và backup.
+**This operation carries a risk of data loss.** Use it only on controlled paths that do not contain critical user data and whose scope has been verified. Before adding it to a production role, review retention and backup policies.
 
-Một số biện pháp phòng ngừa:
+Precautions:
 
-1. Đặt đường dẫn xóa bằng biến tên rõ ràng, nhưng không tin tưởng mù quáng dữ liệu được truyền từ bên ngoài.
-2. Kiểm tra biến đầu vào bằng `ansible.builtin.assert`; không cho phép đường dẫn rỗng, `/`, thư mục cha quan trọng hoặc đường dẫn nằm ngoài vùng đã phê duyệt.
-3. Kiểm tra host đang được play chọn bằng `--list-hosts` và thử trên một host bằng `--limit`.
-4. Dùng `--check --diff` để quan sát kế hoạch trong giới hạn hỗ trợ của module; **không coi check mode là bảo đảm tuyệt đối về an toàn**.
-5. Xóa tệp hoặc thư mục chỉ khi vòng đời tài nguyên và quyền sở hữu của role đã được xác định rõ.
+1. Specify the deletion path via a clearly named variable, without blindly trusting externally passed data.
+2. Validate input variables with `ansible.builtin.assert`; disallow empty paths, `/`, critical parent directories, or paths outside approved areas.
+3. Verify which hosts the play selects using `--list-hosts` and test on a single host with `--limit`.
+4. Use `--check --diff` to preview the plan within module support limits; **do not treat check mode as an absolute safety guarantee**.
+5. Delete files or directories only when resource lifecycle and role ownership are clearly defined.
 
-Không nên dùng `force: true` hoặc `recurse: true` theo thói quen để “làm cho xóa chắc chắn”: `state: absent` đã có semantics riêng; điều quan trọng là **đúng đường dẫn và đúng host**.
+Do not habitually add `force: true` or `recurse: true` to "make deletion certain": `state: absent` already has its own semantics; what matters is **the right path on the right host**.
 
-## 9. Ví dụ thực hành hoàn chỉnh trên localhost
+## 9. Complete Hands-On Example on Localhost
 
-Bài thực hành dưới đây tạo **chỉ các mục nằm trong một thư mục học tập** trên control node, không yêu cầu SSH hay quyền root. Nó cho thấy sự khác nhau giữa tạo directory, touch, file, symlink và hard link; đồng thời minh họa cách kiểm tra trước khi tạo link.
+The exercise below creates **only items inside a learning directory** on the control node, requiring neither SSH nor root privileges. It demonstrates the differences between creating a directory, touching, managing a file, symlinks, and hard links, while illustrating how to check before linking.
 
-### 9.1. Thư mục bài tập và playbook
+### 9.1. Exercise Directory and Playbook
 
-Tạo tệp `file-lab.yml`:
+Create `file-lab.yml`:
 
 ~~~yaml
 ---
-- name: Thực hành file module tại localhost
+- name: Practice file module on localhost
   hosts: localhost
   connection: local
   gather_facts: false
@@ -426,90 +426,90 @@ Tạo tệp `file-lab.yml`:
     config_path: "{{ lab_root }}/config/app.conf"
 
   tasks:
-    - name: Tạo thư mục gốc bài tập
+    - name: Create lab root directory
       ansible.builtin.file:
         path: "{{ lab_root }}"
         state: directory
         mode: '0750'
 
-    - name: Tạo thư mục chứa cấu hình
+    - name: Create config directory
       ansible.builtin.file:
         path: "{{ lab_root }}/config"
         state: directory
         mode: '0750'
 
-    - name: Kiểm tra tệp cấu hình đã có hay chưa
+    - name: Check whether config file already exists
       ansible.builtin.stat:
         path: "{{ config_path }}"
       register: config_before
 
-    - name: Chỉ tạo tệp cấu hình rỗng ở lần đầu
+    - name: Create empty config file only on first run
       ansible.builtin.file:
         path: "{{ config_path }}"
         state: touch
         mode: '0640'
       when: not config_before.stat.exists
 
-    - name: Chuẩn hóa quyền tệp cấu hình
+    - name: Standardize config file permissions
       ansible.builtin.file:
         path: "{{ config_path }}"
         state: file
         mode: '0640'
 
-    - name: Tạo symbolic link tới tệp cấu hình
+    - name: Create symbolic link to config file
       ansible.builtin.file:
         src: "{{ config_path }}"
         dest: "{{ lab_root }}/current.conf"
         state: link
 
-    - name: Tạo hard link trong cùng thư mục bài tập
+    - name: Create hard link inside the same lab directory
       ansible.builtin.file:
         src: "{{ config_path }}"
         dest: "{{ lab_root }}/alias.conf"
         state: hard
 
-    - name: Xem loại đường dẫn của current.conf
+    - name: Inspect path type of current.conf
       ansible.builtin.stat:
         path: "{{ lab_root }}/current.conf"
         follow: false
       register: current_info
 
-    - name: Thông báo kết quả kiểm tra symlink
+    - name: Report symlink check result
       ansible.builtin.debug:
-        msg: "current.conf là symlink: {{ current_info.stat.islnk | default(false) }}"
+        msg: "current.conf is symlink: {{ current_info.stat.islnk | default(false) }}"
 ~~~
 
-Ở đây `playbook_dir` trỏ tới thư mục chứa playbook trên control node. Vì play dùng `connection: local` và `hosts: localhost`, tất cả các đường dẫn được tạo **ở máy chạy Ansible**, bên dưới thư mục `file-lab/` của bài tập.
+Here `playbook_dir` points to the directory containing the playbook on the control node. Because the play uses `connection: local` and `hosts: localhost`, all paths are created **on the machine running Ansible**, under the exercise's `file-lab/` directory.
 
-Các task được viết theo thứ tự phụ thuộc:
+The tasks are ordered by dependency:
 
-1. Tạo thư mục gốc và thư mục `config`.
-2. Dùng `stat` xác định tệp cấu hình đã có hay chưa.
-3. Dùng `touch` **chỉ khi cần tạo mới**, tránh cập nhật timestamp ở mỗi lần chạy.
-4. Dùng `state: file` chuẩn hóa quyền cho cả tệp mới và tệp đã có.
-5. Tạo symbolic link và hard link tới một tệp đã tồn tại.
-6. Kiểm tra symlink bằng `stat follow: false`; không tự đi theo liên kết khi xác định kiểu đường dẫn.
+1. Create the root directory and `config` directory.
+2. Use `stat` to determine whether the configuration file already exists.
+3. Use `touch` **only when creation is needed**, avoiding timestamp updates on every run.
+4. Use `state: file` to standardize permissions for both new and existing files.
+5. Create a symbolic link and hard link to an existing file.
+6. Check the symlink using `stat` with `follow: false`; do not follow the link automatically when determining path type.
 
-### 9.2. Lệnh chạy và quan sát
+### 9.2. Commands to Run and Observe
 
-Từ thư mục chứa `file-lab.yml`:
+From the directory containing `file-lab.yml`:
 
 ~~~bash
-# Chạy thử cú pháp trước
+# Check syntax first
 ansible-playbook -i 'localhost,' file-lab.yml --syntax-check
 
-# Thực thi bài tập an toàn trong thư mục file-lab/
+# Execute the exercise safely inside file-lab/
 ansible-playbook -i 'localhost,' -c local file-lab.yml
 
-# Quan sát kết quả trên filesystem local
+# Inspect results on the local filesystem
 ls -la file-lab
 ls -la file-lab/config
 
-# Chạy lại để so sánh changed/ok
+# Run again to compare changed/ok
 ansible-playbook -i 'localhost,' -c local file-lab.yml
 ~~~
 
-Thư mục kết quả về mặt ý nghĩa:
+Resulting directory conceptually:
 
 ~~~text
 file-lab/
@@ -519,42 +519,42 @@ file-lab/
 └── alias.conf
 ~~~
 
-`current.conf` là symlink; `alias.conf` là hard link tới cùng dữ liệu với `config/app.conf`. Đường dẫn đầy đủ mà lệnh `ls` hiển thị tùy vị trí thực tế của `playbook_dir`.
+`current.conf` is a symlink; `alias.conf` is a hard link to the same data as `config/app.conf`. The full path displayed by `ls` depends on the actual location of `playbook_dir`.
 
-Nếu cấu trúc đã đúng, lần chạy tiếp theo thường báo `ok` cho các task quản lý trạng thái, còn task tạo mới bằng `touch` sẽ được bỏ qua do `stat.exists` là true. Kết quả của `stat` và `debug` là dữ liệu quan sát, không phải thay đổi tệp.
+If the structure is already correct, the next run typically reports `ok` for the state-management tasks, while the creation `touch` task is skipped because `stat.exists` is true. The outputs of `stat` and `debug` are observational data, not file modifications.
 
-### 9.3. `--check --diff` và lưu ý khi task có phụ thuộc
+### 9.3. `--check --diff` and Caveats for Dependent Tasks
 
-Sau khi đã tạo cấu trúc bài tập:
+After the exercise structure has been created:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local file-lab.yml --check --diff
 ~~~
 
-Module `file` hỗ trợ kiểm tra dự đoán ở mức phù hợp; `--diff` có thể hiển thị thay đổi thuộc tính. Tuy nhiên, nếu chạy **check mode trên một thư mục chưa tồn tại**, task tạo thư mục chỉ mô phỏng thay đổi, không tạo thật; task tiếp theo cần thư mục hoặc tệp thật có thể gặp lỗi hoặc cho kết quả khác. Do đó, không nên hiểu “`--check` thành công trên playbook có nhiều task phụ thuộc” là bằng chứng chắc chắn tất cả task sẽ chạy thật thành công.
+The `file` module supports predictive checking appropriately; `--diff` can display attribute changes. However, if you run **check mode on a directory that does not yet exist**, the directory-creation task only simulates the change without creating it for real; subsequent tasks requiring an actual directory or file may fail or produce different results. Therefore, do not treat "`--check` succeeded on a playbook with dependent tasks" as proof that all tasks will succeed in a real run.
 
-### 9.4. Dọn bài tập có kiểm soát
+### 9.4. Controlled Lab Cleanup
 
-Khi không còn cần thư mục thử nghiệm, có thể dùng một playbook dọn riêng chỉ nhắm tới thư mục bài tập:
+When the test directory is no longer needed, you can use a dedicated cleanup playbook targeting only the lab directory:
 
 ~~~yaml
 ---
-- name: Dọn dữ liệu bài tập local
+- name: Clean up local lab data
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Xóa đúng thư mục file-lab trong dự án
+    - name: Remove only the project file-lab directory
       ansible.builtin.file:
         path: "{{ playbook_dir }}/file-lab"
         state: absent
 ~~~
 
-Chỉ chạy phần dọn sau khi xác nhận đường dẫn `file-lab` thực sự thuộc khu vực thực hành và không chứa dữ liệu cần giữ lại. Không thay `path` thành một thư mục hệ thống hoặc thư mục dữ liệu chung.
+Run cleanup only after confirming that the `file-lab` path genuinely belongs to the practice area and contains no data to keep. Never change `path` to a system directory or shared data directory.
 
-## 10. Quản lý quyền theo môi trường, role và biến Jinja2
+## 10. Managing Permissions by Environment, Role, and Jinja2 Variables
 
-Khi chuyển bài tập sang hệ thống có nhiều máy, nên đặt các thông số cần tùy chỉnh vào role defaults hoặc inventory vars thay vì ghi cứng mọi đường dẫn:
+When moving the exercise to a multi-machine environment, place customizable parameters in role defaults or inventory vars instead of hardcoding every path:
 
 ~~~yaml
 # roles/example_app/defaults/main.yml
@@ -565,10 +565,10 @@ example_app_dir_mode: '0750'
 example_app_config_mode: '0640'
 ~~~
 
-Task trong role:
+Task inside the role:
 
 ~~~yaml
-- name: Tạo thư mục cấu hình ứng dụng
+- name: Create application configuration directory
   ansible.builtin.file:
     path: "{{ example_app_root }}/config"
     state: directory
@@ -578,98 +578,98 @@ Task trong role:
   become: true
 ~~~
 
-Có thể đặt giá trị khác cho môi trường staging hoặc production qua `group_vars` hoặc tham số role. Ví dụ staging dùng thư mục `/srv/staging/example-app`; production dùng `/opt/example-app`. Khi đó **cùng một role** có thể chạy trên nhiều host và giữ ý định nhất quán, miễn biến được kiểm soát và quyền đã được chuẩn bị.
+Different values can be set for staging or production via `group_vars` or role parameters. For example, staging might use `/srv/staging/example-app`, while production uses `/opt/example-app`. That way, **the same role** can run across multiple hosts and preserve consistent intent, provided variables are controlled and permissions are properly prepared.
 
-**Không áp dụng biến đường dẫn thiếu xác minh cho một task `state: absent`.** Biến linh hoạt làm role tái sử dụng tốt hơn nhưng cũng làm tăng rủi ro khi một giá trị sai bị dùng làm đường dẫn xóa hoặc thay thế symlink.
+**Do not pass unvalidated path variables to a `state: absent` task.** Flexible variables make roles more reusable, yet also increase risk if an incorrect value is used as a deletion path or symlink replacement.
 
-Với mật khẩu, khóa hoặc tệp chứa bí mật, cần kết hợp Ansible Vault hoặc kho bí mật phù hợp; đặt `mode: '0600'` chỉ là một lớp bảo vệ quyền truy cập tệp trên hệ điều hành, không thay thế mã hóa dữ liệu khi lưu trữ.
+For passwords, keys, or files containing secrets, combine with Ansible Vault or an appropriate secrets store; setting `mode: '0600'` is only an OS-level file access layer, not a substitute for encryption at rest.
 
-## 11. Các tùy chọn nâng cao cần hiểu đúng
+## 11. Advanced Options to Understand Properly
 
-### 11.1. `follow` khi đường dẫn đi qua symlink
+### 11.1. `follow` When Paths Traverse Symlinks
 
-`follow` ảnh hưởng cách module xử lý tham chiếu symlink trong những trường hợp liên quan tới đường dẫn và metadata. Khi mục tiêu là đổi quyền của **tệp thật**, hãy quản lý rõ đường dẫn tới tệp đó. Khi mục tiêu là thay đổi **bản thân symlink**, hãy kiểm tra chính xác trạng thái và khả năng hỗ trợ của filesystem/OS; không giả định permission của link và đích tương đương.
+`follow` affects how the module handles symlink references in cases involving paths and metadata. When the goal is to change permissions on the **real file**, manage the path to that file explicitly. When the goal is to modify the **symlink itself**, verify the exact state and filesystem/OS support; do not assume link and target permissions are equivalent.
 
-### 11.2. `attributes` và cờ filesystem
+### 11.2. `attributes` and Filesystem Flags
 
-Trên những hệ thống có hỗ trợ, `attributes` có thể quản lý một số thuộc tính bổ sung của tệp (ví dụ immutable). Những cờ này khác với `mode`; có cờ khiến tệp khó thay đổi hoặc xóa trong các bước triển khai sau. Chỉ dùng khi hiểu cơ chế filesystem, quyền cần thiết và thứ tự task khôi phục thuộc tính.
+On supported systems, `attributes` can manage certain additional file attributes (such as immutable). These flags differ from `mode`; some flags can make a file difficult to modify or delete in later deployment steps. Use them only when you understand filesystem mechanics, required privileges, and the task order for restoring attributes.
 
-### 11.3. Thuộc tính SELinux
+### 11.3. SELinux Attributes
 
-Một số môi trường Linux bật SELinux và yêu cầu thêm ngữ cảnh như `seuser`, `serole`, `setype`, `selevel`. Mode Unix đúng **chưa chắc** đủ để tiến trình truy cập tệp nếu policy SELinux chặn. Đừng đặt cùng một `setype` cho mọi thư mục chỉ để “hết lỗi permission”; cần chọn context phù hợp policy và cách triển khai của ứng dụng.
+Some Linux environments enable SELinux and require additional context such as `seuser`, `serole`, `setype`, and `selevel`. Having the right Unix mode is **not necessarily** enough for a process to access a file if SELinux policy blocks it. Do not set the same `setype` across all directories just to "stop permission errors"; choose contexts matching the policy and how the application is deployed.
 
-### 11.4. Kiểm tra quyền sau khi thay đổi
+### 11.4. Checking Permissions After Changes
 
-`ansible.builtin.stat` giúp quan sát các thuộc tính tệp hoặc symlink:
+`ansible.builtin.stat` helps inspect file or symlink attributes:
 
 ~~~yaml
-- name: Đọc trạng thái một tệp cấu hình
+- name: Read state of a configuration file
   ansible.builtin.stat:
     path: /etc/example-app/app.conf
   register: app_config_stat
 
-- name: Hiển thị thông tin khi tệp tồn tại
+- name: Display information when the file exists
   ansible.builtin.debug:
     msg:
-      owner: "{{ app_config_stat.stat.pw_name | default('không xác định') }}"
-      group: "{{ app_config_stat.stat.gr_name | default('không xác định') }}"
-      mode: "{{ app_config_stat.stat.mode | default('không xác định') }}"
+      owner: "{{ app_config_stat.stat.pw_name | default('unknown') }}"
+      group: "{{ app_config_stat.stat.gr_name | default('unknown') }}"
+      mode: "{{ app_config_stat.stat.mode | default('unknown') }}"
   when: app_config_stat.stat.exists
 ~~~
 
-Các thuộc tính khả dụng có thể phụ thuộc hệ điều hành, quyền truy cập và kiểu đường dẫn. Module `stat` chỉ **quan sát**; không thay đổi permission của tệp.
+Available attributes may depend on the operating system, access permissions, and path type. The `stat` module only **observes**; it does not change file permissions.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| `state: file` không tạo tệp mới | `file` chỉ điều chỉnh thuộc tính tệp đã tồn tại | Dùng `touch` khi cần tệp rỗng; dùng `copy`/`template` khi cần nội dung |
-| Task tạo thư mục báo `Permission denied` | Tài khoản kết nối không có quyền ghi vào thư mục cha | Xem `become`, quyền và chính sách filesystem |
-| `owner` hoặc `group` không hợp lệ | User/group không tồn tại trên máy đích | Tạo trước và kiểm tra tên trên đúng host |
-| Tệp vô tình có quyền thực thi | Áp `0755` cho cả tệp thay vì thư mục | Dùng `0644`/`0640` cho tệp theo nhu cầu, rà soát `recurse` |
-| Mỗi lần chạy `touch` đều báo `changed` | Timestamp được cập nhật | Chỉ touch khi chưa tồn tại hoặc thiết kế lại cách tạo tệp |
-| Symlink trỏ sai chỗ | Nhầm `src` tương đối với đường dẫn tính từ control node | Tính đường dẫn tương đối từ thư mục chứa link |
-| Symlink đứt | Đích chưa tồn tại hoặc đã bị di chuyển | Kiểm tra release trước khi chuyển link, không lạm dụng `force` |
-| Hard link thất bại | Khác filesystem, source không tồn tại hoặc loại đối tượng không hỗ trợ | Kiểm tra `src` và vị trí hai đường dẫn |
-| Tệp cấu hình rỗng sau task | Chỉ dùng `file`/`touch`, chưa có module ghi nội dung | Dùng `copy` hoặc `template` |
-| Xóa nhầm cả thư mục | `state: absent` trỏ vào thư mục thật quá rộng | Rà soát đường dẫn, giới hạn host, kiểm soát biến và backup |
-| Quyền Unix đúng nhưng ứng dụng vẫn bị từ chối | SELinux, ACL hoặc chính sách ứng dụng | Kiểm tra cả context và cơ chế phân quyền liên quan |
-| Check mode báo lỗi vì thiếu thư mục | Task trước chỉ mô phỏng tạo đường dẫn | Hiểu phụ thuộc giữa task, thử trong sandbox phù hợp |
+| `state: file` does not create a new file | `file` only adjusts attributes of an existing file | Use `touch` for an empty file; use `copy`/`template` when content is needed |
+| Directory creation task reports `Permission denied` | Connection account lacks write permission to parent directory | Review `become`, permissions, and filesystem policies |
+| Invalid `owner` or `group` | User/group does not exist on target host | Create beforehand and verify names on the right host |
+| Files accidentally get execute permissions | Applied `0755` to files instead of directories | Use `0644`/`0640` for files as needed, review `recurse` |
+| Every `touch` run reports `changed` | Timestamps are updated | Touch only when absent or redesign file creation |
+| Symlink points to the wrong place | Confused relative `src` with a path from the control node | Compute relative paths from the directory containing the link |
+| Broken symlink | Target does not exist yet or was moved | Verify release before switching link; avoid overusing `force` |
+| Hard link fails | Cross-filesystem, missing source, or unsupported object type | Check `src` and locations of both paths |
+| Configuration file is empty after task | Used only `file`/`touch`, without a content-writing module | Use `copy` or `template` |
+| Accidentally deleted an entire directory | `state: absent` pointed at too broad a real directory | Review paths, limit hosts, validate variables, and maintain backups |
+| Unix permissions look right, yet app is still denied | SELinux, ACLs, or application policy | Check contexts and related authorization mechanisms |
+| Check mode errors due to missing directory | Prior task only simulated creating the path | Understand task dependencies; test in an appropriate sandbox |
 
-### Quy trình kiểm tra trước khi chạy trên nhiều host
+### Pre-Flight Verification Workflow Before Multi-Host Runs
 
 ~~~bash
-# Xác định nhóm/host mà inventory cung cấp
+# Inspect groups/hosts provided by inventory
 ansible-inventory -i inventory.yml --graph
 
-# Kiểm tra cú pháp playbook
+# Check playbook syntax
 ansible-playbook -i inventory.yml site.yml --syntax-check
 
-# Xác nhận host thực sự được play chọn
+# Confirm hosts actually targeted by the play
 ansible-playbook -i inventory.yml site.yml --list-hosts
 
-# Kiểm tra dự đoán trên một host có sẵn dữ liệu/điều kiện thích hợp
+# Preview changes on a host that already meets data/precondition requirements
 ansible-playbook -i inventory.yml site.yml \
   --limit web01 --check --diff
 
-# Chạy thật sau khi xác minh phạm vi và quyền
+# Execute for real after verifying scope and permissions
 ansible-playbook -i inventory.yml site.yml --limit web01
 ~~~
 
-`--check` và `--diff` hữu ích nhưng có giới hạn; kiểm tra tên host, đường dẫn tuyệt đối, biến `owner`/`group`/`mode` và tác động của `absent` vẫn là trách nhiệm của người vận hành. Với tệp nhạy cảm, phải cân nhắc bảo mật đầu ra diff và log.
+`--check` and `--diff` are helpful but have limits; verifying hostnames, absolute paths, `owner`/`group`/`mode` variables, and `absent` impact remains the operator's responsibility. For sensitive files, consider securing diff output and logs.
 
-## 13. Bài tập tự luyện và tự giải thích
+## 13. Self-Practice Exercises and Self-Explanation
 
-Dùng playbook `file-lab.yml` ở mục 9 để kiểm tra từng hành vi:
+Use the `file-lab.yml` playbook in Section 9 to verify each behavior:
 
-1. Chạy lần đầu, xác nhận thư mục `file-lab/config` có mode `0750` và tệp `app.conf` có mode `0640`.
-2. Chạy lần hai, quan sát task `touch` được skip nếu tệp vẫn tồn tại; giải thích vì sao cách này ít báo `changed` hơn touch vô điều kiện.
-3. Xem `current.conf` bằng `ls -l`; xác nhận nó là symbolic link tới tệp cấu hình.
-4. So sánh inode của `config/app.conf` và `alias.conf` bằng `ls -li` trên filesystem hỗ trợ; giải thích vì sao hard link không phải bản sao nội dung độc lập.
-5. Đổi mode của `app.conf` bằng một thao tác có kiểm soát, chạy lại playbook và xác nhận Ansible đưa quyền về `0640`.
-6. Tạm đổi `src` của symlink thành một đường dẫn không tồn tại và quan sát hành vi; khôi phục link trước khi tiếp tục. Không dùng `force` chỉ để bỏ qua lỗi.
-7. Chạy `--check --diff` trên cây thư mục đã được tạo rồi so với lần chạy thật.
-8. Thử xóa riêng `current.conf` bằng `state: absent`, kiểm tra tệp `config/app.conf` vẫn còn; sau đó chạy lại playbook để khôi phục symlink.
-9. Khi hoàn tất, dùng playbook dọn riêng ở mục 9.4 và xác nhận đường dẫn xóa chỉ nằm trong thư mục thực hành.
+1. On the first run, confirm `file-lab/config` has mode `0750` and `app.conf` has mode `0640`.
+2. On the second run, observe that the `touch` task is skipped while the file still exists; explain why this reports `changed` less often than unconditional touch.
+3. Inspect `current.conf` with `ls -l`; confirm it is a symbolic link to the configuration file.
+4. Compare the inodes of `config/app.conf` and `alias.conf` using `ls -li` on a supported filesystem; explain why a hard link is not an independent content copy.
+5. Change the mode of `app.conf` in a controlled way, rerun the playbook, and confirm Ansible restores permissions to `0640`.
+6. Temporarily change the symlink `src` to a nonexistent path and observe the behavior; restore the link before continuing. Do not use `force` just to ignore errors.
+7. Run `--check --diff` against the already-created directory tree and compare with a real run.
+8. Try deleting only `current.conf` with `state: absent`, verify `config/app.conf` still exists; then rerun the playbook to restore the symlink.
+9. When finished, run the dedicated cleanup playbook in Section 9.4 and confirm the deleted path is strictly inside the practice directory.
 
-Ghi nhớ bản chất của `ansible.builtin.file`: **nó quản lý trạng thái và metadata của đường dẫn trên host thực thi task**, không phải trình soạn nội dung cấu hình. Chọn đúng `state`, thiết lập quyền tối thiểu cần thiết, phân biệt symlink với hard link và kiểm tra kỹ tác động xóa/đệ quy sẽ giúp playbook và role duy trì filesystem nhất quán, có thể chạy lại và an toàn hơn khi triển khai trên nhiều máy.
+Remember the essence of `ansible.builtin.file`: **it manages the state and metadata of paths on the host executing the task**, not configuration content authoring. Choosing the right `state`, setting least-privilege permissions, distinguishing symlinks from hard links, and carefully checking recursive/deletion impacts help keep playbooks and roles consistent, repeatable, and safer when deploying across multiple hosts.

@@ -1,24 +1,24 @@
-# Thiết kế kết nối liên vùng với độ trễ, mất mạng và giới hạn băng thông
+# Designing Cross-Region Connections with Latency, Network Loss, and Bandwidth Limits
 
-> **Chương:** Kết nối nhiều broker  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue/topic, routing, JMS, producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Thiết kế đường truyền **giữa hai vùng mạng/địa lý** khi có RTT lớn, mất kết nối từng phần và giới hạn băng thông. Ví dụ chính dùng **Artemis Core bridge** giữa hai broker độc lập, Java 17 và Jakarta JMS; phân biệt rõ với **ActiveMQ Classic Network of Brokers**. Các giá trị thời gian và dung lượng bên dưới dùng cho **lab**, không phải mặc định sản xuất.
+> **Chapter:** Multi-Broker Connections  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis for asynchronous queue/topic messaging, routing, JMS, Java producers/consumers, acknowledgment, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Focus:** Designing links **across two network/geographic regions** with high RTT, partial disconnects, and bandwidth caps. Primary examples use **Artemis Core bridge** between two independent brokers, Java 17, and Jakarta JMS; clearly distinguished from **ActiveMQ Classic Network of Brokers**. Timing and capacity figures below are for **labs**, not production defaults.
 
-## 1. Bài toán: gửi liên vùng không giống gửi trong một LAN
+## 1. Problem: Cross-Region Sending Differs from Single-LAN Sending
 
-Hệ thống vận hành tại hai vùng A và B. Ứng dụng ở A phát sự kiện `OrderConfirmed`; dịch vụ xử lý hậu cần đặt ở B cần nhận các sự kiện ấy. Vùng A phải tiếp tục phục vụ khi đường WAN mất trong 20 phút. Đường A→B có độ trễ khứ hồi (RTT) khoảng 180 ms, giới hạn 40 Mbit/s, đôi lúc bị packet loss.
+A system operates in two regions A and B. Applications in A emit `OrderConfirmed` events; fulfillment services in B must receive them. Region A must stay operational if the WAN drops for 20 minutes. Path A→B has roughly 180 ms round-trip latency (RTT), a 40 Mbit/s cap, and occasional packet loss.
 
-Đội phát triển cần làm rõ bốn cam kết **khác nhau**:
+The engineering team must settle four **distinct** guarantees:
 
-1. **Producer A được ACK khi nào?** Khi message đã được broker A ghi bền vững, hay phải chờ B?
-2. **Trong 20 phút không có WAN, message nằm ở đâu?** Queue nguồn có đủ đĩa/giới hạn backlog và kế hoạch xử lý khi đầy không?
-3. **WAN phục hồi, message có thể gửi lại không?** Nếu A chưa nhận xác nhận từ B, nó có thể truyền lại một message mà B thực tế đã nhận.
-4. **Có thể hứa thứ tự và exactly-once không?** Bridge bảo vệ đường truyền ở cấp broker, nhưng không thay thế kiểm soát version/idempotency của ứng dụng.
+1. **When is producer A ACKed?** Once broker A durably records the message, or only after waiting for B?
+2. **During 20 minutes without WAN, where do messages sit?** Does the source queue have enough disk/backlog headroom and a plan when full?
+3. **When WAN recovers, can messages be resent?** If A missed confirmation from B, it may retransmit a message B already accepted.
+4. **Can ordering and exactly-once be promised?** The bridge protects transit at the broker layer, but does not replace application version checks/idempotency.
 
-### 1.1. Topology đề xuất cho luồng một chiều
+### 1.1. Recommended Topology for a Unidirectional Flow
 
 ~~~text
-       REGION A (nhận đơn)                      WAN                       REGION B (hậu cần)
+       REGION A (order intake)                  WAN                       REGION B (fulfillment)
 
   Java producer --JMS--> Artemis A                                       Artemis B --> Java consumer
                               |                                              ^
@@ -32,92 +32,92 @@ Hệ thống vận hành tại hai vùng A và B. Ứng dụng ở A phát sự 
                                                                          |
                                                                 orders.remote.process
 
-  A ACK producer khi A commit local.
-  Bridge giữ trách nhiệm chuyển bản copy trong wan.region-b.out.
-  B ACK consumer khi business effect và JMS transaction hoàn tất.
+  A ACKs producer once A commits locally.
+  Bridge owns forwarding the copy in wan.region-b.out.
+  B ACKs consumer once business effect and JMS transaction complete.
 ~~~
 
-**Đây là luồng chuyển sự kiện một chiều**, không phải một cụm broker thống nhất xuyên WAN và không phải cơ chế synchronous database replication. Mỗi vùng tự quản lý broker, storage, security và failure domain.
+**This is a unidirectional event transfer**, not a unified WAN-spanning broker cluster or synchronous database replication. Each region manages its own broker, storage, security, and failure domain.
 
-### 1.2. Bốn yêu cầu cần quyết định trước khi chọn cơ chế
+### 1.2. Four Requirements to Decide Before Picking a Mechanism
 
-| Yêu cầu | Câu hỏi thiết kế | Hệ quả |
+| Requirement | Design Question | Consequence |
 |---|---|---|
-| Availability của A | Khi WAN đứt, có tiếp tục nhận sự kiện không? | Cần durable queue tại A và chính sách disk/backpressure |
-| RPO liên vùng | Chấp nhận mất tối đa bao nhiêu event chưa đến B nếu **toàn vùng A mất vĩnh viễn**? | Async bridge không tự hứa RPO=0 |
-| RTO sau partition | WAN phục hồi thì backlog phải hết trong bao lâu? | Phải có năng lực **dư** so với lưu lượng mới |
-| Ordering | Cần thứ tự theo order, tenant hay toàn hệ thống? | Quyết định partition/group key, khả năng xử lý song song và version guard |
+| Availability of A | When WAN breaks, keep accepting events? | Requires durable queue on A and disk/backpressure policy |
+| Cross-region RPO | Maximum acceptable loss of events not yet at B if **all of region A is permanently lost**? | Async bridge does not promise `RPO=0` |
+| Post-partition RTO | Once WAN returns, how fast must backlog drain? | Must have **headroom** above new arrival rate |
+| Ordering | Order needed per order, tenant, or system-wide? | Determines partition/group key, parallelism, and version guards |
 
-Không bắt đầu bằng câu hỏi “tăng bao nhiêu connection?” trước khi biết hợp đồng nghiệp vụ. Nhiều connection không sửa được link thiếu băng thông hay hot key phải xử lý tuần tự.
+Never start by asking "how many connections should we open?" before clarifying the business contract. More connections cannot fix an under-provisioned link or a hot key requiring sequential handling.
 
-## 2. Chọn đúng mô hình kết nối giữa các broker
+## 2. Choosing the Right Inter-Broker Connection Model
 
-| Phương án | Thích hợp khi | Đổi lại/điểm cần kiểm tra |
+| Option | Appropriate When | Trade-Offs / Checks Needed |
 |---|---|---|
-| **Artemis Core bridge A→B** | Chuyển một luồng message đã được route vào **queue nguồn cụ thể** đến address của broker khác; muốn A giữ backlog khi WAN đứt | Một chiều nếu chỉ cấu hình A→B; kết nối CORE, định tuyến, retry, duplicate detection và backpressure |
-| **Artemis federation** | Cần liên kết queue/address giữa broker theo chính sách federation; chỉ chuyển dữ liệu theo demand/policy được cấu hình | Phải hiểu queue/address federation, policy match, demand, topology và version; không thay thế thiết kế RPO |
-| **Artemis cluster** | Nhiều broker có cơ chế cluster routing/topology được hỗ trợ, thường gần nhau với độ trễ phù hợp | RTT cao/partition có thể gây vận hành và routing phức tạp; không mặc định dùng một cluster kéo dài xuyên địa lý |
-| **Classic Network of Brokers** | Hệ dùng ActiveMQ Classic với demand forwarding/subscription network | Khác Core bridge; cần networkTTL, duplex, conduitSubscriptions, advisory/demand và loop policy |
-| **Ứng dụng chuyển tiếp / outbox relay** | Cần filter, transform, policy theo tenant, reconciliation hoặc giao thức khác | Thêm code/trạng thái vận hành; phải tự thiết kế ACK, retry, dedup và observability |
-| **Synchronous cross-region transaction** | Nghiệp vụ thật sự cần xác nhận từ vùng xa trước khi commit | RTT và availability chi phối latency; phức tạp hơn rất nhiều, không phải tính năng mặc định của JMS bridge |
+| **Artemis Core bridge A→B** | Forwarding a message stream routed to a **specific source queue** to another broker's address; want A to hold backlog during WAN outage | Unidirectional unless configured both ways; Core connection, routing, retries, duplicate detection, and backpressure |
+| **Artemis federation** | Linking queues/addresses across brokers via federation policies; transfers only per configured demand/policy | Must understand queue/address federation, policy matching, demand, topology, and version; does not replace RPO design |
+| **Artemis cluster** | Multiple brokers with supported cluster routing/topology, usually nearby with suitable latency | High RTT/partitions complicate operations and routing; do not stretch one cluster blindly across geographies |
+| **Classic Network of Brokers** | Systems using ActiveMQ Classic with demand forwarding/subscription networks | Differs from Core bridge; needs `networkTTL`, `duplex`, `conduitSubscriptions`, advisory/demand, and loop policies |
+| **Forwarder app / outbox relay** | Need custom filtering, transformation, per-tenant policy, reconciliation, or different protocols | Adds operational code/state; must build ACK, retry, dedup, and observability yourself |
+| **Synchronous cross-region transaction** | Business genuinely requires remote-region confirmation before commit | RTT and availability dominate latency; far more complex, not a default JMS bridge feature |
 
-**Khuyến nghị kiến trúc cho bài lab:** hai broker Artemis độc lập + một Core bridge rõ ràng từ queue dành riêng cho WAN tại A. Mô hình này dễ chứng minh: producer không phụ thuộc WAN trong đường gửi trực tiếp, trong khi bridge chịu trách nhiệm forward bền vững.
+**Recommended lab architecture:** two independent Artemis brokers + one explicit Core bridge from a dedicated WAN queue on A. This cleanly demonstrates that producers stay decoupled from WAN on the direct send path while the bridge handles durable forwarding.
 
-**Không cấu hình cầu A→B và B→A trên cùng địa chỉ một cách đối xứng rồi hy vọng broker tự chống vòng lặp.** Có thể phát sinh message loop, duplicate storm và amplification. Với luồng hai chiều, dùng **địa chỉ/queue tách biệt theo hướng** (`orders.a-to-b`, `orders.b-to-a`), định nghĩa origin/hop policy và test chống echo trước.
+**Do not symmetrically configure bridges A→B and B→A on the same address hoping brokers prevent loops automatically.** Message loops, duplicate storms, and amplification can result. For bidirectional flows, use **direction-separated addresses/queues** (`orders.a-to-b`, `orders.b-to-a`), define origin/hop policies, and test anti-echo behavior first.
 
-## 3. Phân biệt các mốc ACK trên đường A→B
+## 3. Distinguishing ACK Milestones on the A→B Path
 
-Một message không có “một ACK duy nhất” cho toàn hệ thống.
+A message has no "single system-wide ACK."
 
 ~~~mermaid
 sequenceDiagram
     participant P as Producer A
     participant A as Artemis A
-    participant L as Queue WAN A
+    participant L as WAN Queue A
     participant B as Artemis B
     participant C as Consumer B
 
     P->>A: JMS send + commit persistent
-    A->>L: Lưu reference trong durable queue
+    A->>L: Store reference in durable queue
     A-->>P: Local JMS commit OK
-    Note over P,B: Chưa thể kết luận B đã nhận
-    L->>B: Core bridge forward message
+    Note over P,B: Cannot yet conclude B received it
+    L->>B: Core bridge forwards message
     B-->>L: Broker-level confirmation
-    Note over L,B: Timeout tại đây có thể khiến bridge gửi lại
-    B->>C: Dispatch từ queue đích
+    Note over L,B: Timeout here can cause bridge resend
+    B->>C: Dispatch from target queue
     C->>C: Business transaction + idempotency
     C-->>B: JMS ACK / commit
 ~~~
 
-**Mốc cần ghi trong telemetry:**
+**Milestones to record in telemetry:**
 
-- `A_LOCAL_COMMITTED`: producer đã nhận kết quả commit của broker A.
-- `B_BROKER_RECEIVED`: broker B chấp nhận bản forward, phụ thuộc chế độ persistence/ack của cầu nối.
-- `B_BUSINESS_COMMITTED`: consumer B đã thực hiện side effect nghiệp vụ an toàn.
-- `B_JMS_ACKED`: consumer B xác nhận delivery.
+- `A_LOCAL_COMMITTED`: producer received broker A's commit result.
+- `B_BROKER_RECEIVED`: broker B accepted the forwarded message, depending on bridge persistence/ack settings.
+- `B_BUSINESS_COMMITTED`: consumer B safely executed business side effects.
+- `B_JMS_ACKED`: consumer B confirmed delivery.
 
-A trả lời producer **trước** khi B xử lý xong. Nếu vùng A mất hoàn toàn cùng các message **chưa forward**, vùng B có thể không bao giờ nhận chúng; đây là **RPO khác 0** cho một đường truyền bất đồng bộ, trừ khi có lớp replication/backup khác bảo vệ nguồn.
+A responds to the producer **before** B finishes processing. If region A is completely destroyed with **unforwarded** messages, region B may never receive them; that is **non-zero RPO** for an async link unless another replication/backup tier protects the source.
 
-Nếu WAN lỗi đúng lúc broker B đã nhận message nhưng xác nhận không tới A, bridge có thể forward lại. Artemis bridge có **duplicate detection hỗ trợ**, nhưng consumer vẫn phải idempotent vì cache có giới hạn, còn retry nghiệp vụ/replay từ DLQ hoặc đường khác có thể gây lặp.
+If WAN drops right when broker B accepted the message but confirmation failed to reach A, the bridge may forward again. Artemis bridges offer **duplicate detection**, yet consumers still need idempotency because caches are bounded and business retries/DLQ replays can introduce duplicates.
 
-### 3.1. Phân biệt ACK JMS của producer với bridge acknowledgement
+### 3.1. Producer JMS ACK vs. Bridge Acknowledgment
 
-Một producer JMS không trực tiếp nhận “B đã xử lý xong” chỉ vì `send()` hoặc `commit()` trên A thành công. Bridge dùng cơ chế confirm riêng giữa broker A và B.
+A JMS producer does not automatically learn "B finished processing" just because `send()` or `commit()` on A succeeded. The bridge uses its own confirmation protocol between brokers A and B.
 
-Cũng không nên suy rằng message đã biến mất khỏi queue WAN A thì nghiệp vụ ở B đã hoàn thành: đó là **ranh giới forward**, còn business handler/ACK ở B là ranh giới tiếp theo.
+Nor should you assume a message leaving WAN queue A means B completed business work: that is the **forwarding boundary**, whereas B's business handler/ACK is the next boundary.
 
-### 3.2. Không có distributed transaction mặc định
+### 3.2. No Default Distributed Transaction
 
-Một JMS transaction trên A không mở rộng thành transaction duy nhất gồm A, WAN, B và database của consumer. Tính bền vững local, duplicate detection ở bridge và consumer idempotency phải được thiết kế **phối hợp**, không gọi chúng là exactly-once end-to-end.
+A JMS transaction on A does not span A, WAN, B, and the consumer's database as a single atomic transaction. Local durability, bridge duplicate detection, and consumer idempotency must be designed **together**, never mislabeled end-to-end exactly-once.
 
-## 4. Cấu hình Artemis: nguồn A có hai queue từ một multicast address
+## 4. Artemis Config: Source A Splits One Multicast Address into Two Queues
 
-Trên **broker A**, ứng dụng publish tới address `orders.events`. Nó được route đến:
+On **broker A**, applications publish to address `orders.events`. It routes to:
 
-- Queue `orders.local` cho xử lý trong vùng A (nếu có).
-- Queue `wan.region-b.out` **chỉ dành cho Core bridge**. Không gắn consumer nghiệp vụ thông thường vào queue này, vì consumer cạnh tranh có thể lấy message trước khi bridge forward.
+- Queue `orders.local` for region-A local processing (if any).
+- Queue `wan.region-b.out` **reserved solely for the Core bridge**. Never attach normal business consumers to this queue, as competing consumers could steal messages before the bridge forwards them.
 
-Mảnh `broker.xml` **bên trong phần `<addresses>` hiện hữu**:
+`broker.xml` snippet **inside the existing `<addresses>` section**:
 
 ~~~xml
 <address name="orders.events">
@@ -128,13 +128,13 @@ Mảnh `broker.xml` **bên trong phần `<addresses>` hiện hữu**:
 </address>
 ~~~
 
-**Tại sao MULTICAST?** Mỗi queue có **reference riêng** của cùng event, nên xử lý local không làm message trong queue dành cho WAN bị mất. Nếu cấu hình hai queue ANYCAST trên cùng address, broker có thể chọn **một** queue cho message, làm mất bản copy ở đường còn lại.
+**Why MULTICAST?** Each queue receives its **own reference** to the same event, so local processing never deletes the WAN copy. Configuring two ANYCAST queues on the same address lets the broker pick **one** queue per message, dropping the other branch.
 
-Nếu hệ thống không cần xử lý local, có thể chỉ tạo một queue nguồn cho bridge và dùng routing phù hợp, nhưng **không được vô tình tạo competing consumer** cho queue forward.
+If local processing is unnecessary, you can create just one source queue for the bridge with appropriate routing, while ensuring **no competing consumer** touches the forwarding queue.
 
-### 4.1. Destination của vùng B
+### 4.1. Region B's Destination
 
-Trên **broker B**, tạo address ANYCAST `orders.remote.in` và queue xử lý:
+On **broker B**, create ANYCAST address `orders.remote.in` and processing queue:
 
 ~~~xml
 <address name="orders.remote.in">
@@ -144,27 +144,27 @@ Trên **broker B**, tạo address ANYCAST `orders.remote.in` và queue xử lý:
 </address>
 ~~~
 
-Bridge ở A sẽ forward tới **address** `orders.remote.in` của B. B route message vào queue `orders.remote.process`. Phải **provision destination trước** hoặc xác nhận đúng auto-create policy; nếu B không route được, không xem kết nối TCP thành công là delivery hoàn tất.
+A's bridge forwards to **address** `orders.remote.in` on B. B routes messages into queue `orders.remote.process`. **Pre-provision the destination** or verify auto-create policies; if B cannot route, never equate a live TCP connection with completed delivery.
 
-### 4.2. Đừng để lại rule chồng lấn vô tình
+### 4.2. Avoid Accidental Overlapping Rules
 
-Các mảnh trên phải được hợp nhất vào `broker.xml` đang có; **không tạo thêm phần tử `<addresses>` lặp lại** hoặc xóa address hiện hữu. Nếu dùng wildcard security/address-settings, kiểm tra rule thực sự match cả `orders.events` lẫn `orders.remote.in`.
+Merge these snippets into existing `broker.xml` files; **do not add duplicate `<addresses>` blocks** or delete existing addresses. With wildcard security/`address-settings`, confirm rules match both `orders.events` and `orders.remote.in`.
 
-Những tên queue/address khác nhau có chủ đích:
+Distinct queue/address names are intentional:
 
-| Thành phần | Tên | Ý nghĩa |
+| Component | Name | Meaning |
 |---|---|---|
-| A: input address | `orders.events` | Publisher gửi bằng JMS Topic / multicast |
-| A: local queue | `orders.local` | Xử lý nội vùng |
-| A: bridge source queue | `wan.region-b.out` | Backlog chờ forward; không cho app khác consume |
-| B: forwarding address | `orders.remote.in` | Đích Core bridge gửi tới |
-| B: business queue | `orders.remote.process` | Consumer B xử lý dữ liệu |
+| A: input address | `orders.events` | Publisher sends via JMS Topic / multicast |
+| A: local queue | `orders.local` | Intra-region processing |
+| A: bridge source queue | `wan.region-b.out` | Backlog awaiting forwarding; no other app consumers allowed |
+| B: forwarding address | `orders.remote.in` | Target for Core bridge delivery |
+| B: business queue | `orders.remote.process` | Consumer B processes messages |
 
-## 5. Artemis Core bridge có reconnect, duplicate detection và TLS
+## 5. Artemis Core Bridge with Reconnect, Duplicate Detection, and TLS
 
-### 5.1. Connector ở broker A trỏ đến broker B
+### 5.1. Connector on Broker A Pointing to Broker B
 
-Ví dụ khai báo trong `<connectors>` của **broker A**:
+Example inside `<connectors>` of **broker A**:
 
 ~~~xml
 <connector name="region-b-core-tls">
@@ -172,18 +172,18 @@ Ví dụ khai báo trong `<connectors>` của **broker A**:
 </connector>
 ~~~
 
-Các yêu cầu bắt buộc:
+Mandatory requirements:
 
-- `mq-b.internal.example` phải resolve từ broker A và **khớp DNS SAN** của chứng chỉ B.
-- Port **61617** là ví dụ của acceptor TLS tại B, không phải mặc định cố định cho mọi broker.
-- `sslEnabled=true` bật TLS trên Core connector; `verifyHost=true` bảo vệ danh tính endpoint.
-- Truststore phải chứa CA đáng tin phù hợp; không dùng `trustAll=true` hoặc tắt hostname validation.
-- `REPLACE_WITH_SECRET` chỉ là placeholder. **Không commit mật khẩu truststore thật vào Git/XML**; dùng cơ chế secret/password masking và quản lý file theo deployment/version. URI đã nội suy có thể bị lộ qua debug/diagnostics nên cần redaction.
-- Với yêu cầu mTLS, bổ sung client keystore/cert và cấu hình acceptor yêu cầu client authentication. Server-auth TLS + username/password **khác** mTLS.
+- `mq-b.internal.example` must resolve from broker A and **match the DNS SAN** of B's certificate.
+- Port **61617** is an example TLS acceptor port on B, not a fixed universal default.
+- `sslEnabled=true` enables TLS on the Core connector; `verifyHost=true` protects endpoint identity.
+- The truststore must hold the appropriate trusted CA; never use `trustAll=true` or disable hostname verification.
+- `REPLACE_WITH_SECRET` is a placeholder only. **Never commit real truststore passwords to Git/XML**; use secret management/password masking and proper file protection per deployment/version. Interpolated URIs can leak in debug/diagnostics, so ensure redaction.
+- For mTLS, add a client keystore/cert and configure the acceptor to require client authentication. Server-auth TLS + username/password **differs from** mTLS.
 
-### 5.2. Acceptor ở broker B
+### 5.2. Acceptor on Broker B
 
-Mảnh `<acceptors>` của **broker B**:
+`<acceptors>` snippet on **broker B**:
 
 ~~~xml
 <acceptor name="wan-core-tls">
@@ -191,13 +191,13 @@ Mảnh `<acceptors>` của **broker B**:
 </acceptor>
 ~~~
 
-Acceptor phải cho phép **CORE protocol** vì đây là **Artemis Core bridge**, không phải ActiveMQ Classic Network Connector. `0.0.0.0` bind các interface; firewall/network policy phải chỉ cho nguồn A được phép kết nối, không public port trực tiếp.
+The acceptor must allow the **CORE protocol** because this is an **Artemis Core bridge**, not an ActiveMQ Classic Network Connector. `0.0.0.0` binds interfaces; firewalls/network policies must restrict connections solely to region A's source, never exposing the port publicly.
 
-`needClientAuth=false` nghĩa là broker không yêu cầu client TLS certificate. Bridge vẫn cần **broker-level authentication** (user/password) và **permission send** trên B. Nếu sử dụng mTLS, thay đổi cấu hình hai đầu một cách nhất quán và ánh xạ certificate principal theo security backend thực tế.
+`needClientAuth=false` means the broker does not require a client TLS certificate. The bridge still requires **broker-level authentication** (user/password) and **`send` permission** on B. If using mTLS, update both sides consistently and map certificate principals per your security backend.
 
-### 5.3. Cấu hình bridge trên A
+### 5.3. Bridge Configuration on A
 
-Mảnh trong phần `<bridges>` của **broker A**, **không áp dụng cho Classic**:
+Snippet inside `<bridges>` of **broker A** (**does not apply to Classic**):
 
 ~~~xml
 <bridge name="orders-a-to-b">
@@ -224,30 +224,30 @@ Mảnh trong phần `<bridges>` của **broker A**, **không áp dụng cho Clas
 </bridge>
 ~~~
 
-Giải thích **từng lựa chọn liên quan WAN**:
+Explanation of **every WAN-relevant option**:
 
-| Thiết lập | Tác dụng | Điểm cần nhớ |
+| Setting | Effect | Key Point to Remember |
 |---|---|---|
-| `queue-name` | Bridge tiêu thụ từ **queue trên A** | Queue nên durable, không có consumer nghiệp vụ cạnh tranh |
-| `forwarding-address` | Địa chỉ đích **ở B** | Phải route tới queue nghiệp vụ thật |
-| `user/password` | Danh tính bridge xác thực tại broker B | Tách khỏi admin credential; không để secret plaintext trong repo |
-| `retry-interval` | Khoảng retry ban đầu khi không kết nối được | Không dùng 0 ms gây reconnect storm |
-| `retry-interval-multiplier` | Tăng khoảng retry sau các lần lỗi | Kết hợp `max-retry-interval` để giới hạn mức lùi |
-| `max-retry-interval` | Chặn retry interval tăng vô hạn | Không thay thế alert khi WAN chết lâu |
-| `initial-connect-attempts=-1` | Tiếp tục thử nếu B chưa sẵn sàng lúc bridge khởi động | Đặt policy theo yêu cầu vận hành; app A vẫn cần disk headroom |
-| `reconnect-attempts=-1` | Thử lại lâu dài sau khi mất kết nối | Không tạo HA cho broker B và không bảo đảm có băng thông |
-| `use-duplicate-detection=true` | Bridge gửi thông tin phát hiện duplicate theo khả năng broker | Cần remote duplicate cache; vẫn phải idempotent ở app |
-| `confirmation-window-size` | Giới hạn/điều phối dữ liệu chưa được confirm ở cấp Core protocol | Không phải chính sách giới hạn bps của đường truyền |
-| `producer-window-size` | Điều tiết producer flow-control khi bridge đẩy dữ liệu | Không biến băng thông WAN thành một giá trị QoS cố định |
-| `static-connectors` | Tập endpoint broker B mà bridge thử kết nối | Tránh endpoint không được bảo vệ hoặc sai topology |
+| `queue-name` | Bridge consumes from **queue on A** | Queue should be durable with no competing business consumers |
+| `forwarding-address` | Target address **on B** | Must route to a real business queue |
+| `user/password` | Identity authenticating bridge to broker B | Separate from admin credentials; never commit plaintext secrets |
+| `retry-interval` | Initial retry wait when unreachable | Avoid `0` ms which causes reconnect storms |
+| `retry-interval-multiplier` | Backs off retry interval on repeated failures | Pair with `max-retry-interval` to cap backoff |
+| `max-retry-interval` | Caps retry interval growth | Does not replace alerts when WAN stays down |
+| `initial-connect-attempts=-1` | Keeps retrying if B is not ready at bridge boot | Align policy with operations; A still needs disk headroom |
+| `reconnect-attempts=-1` | Retries indefinitely after link loss | Does not make B HA or guarantee bandwidth |
+| `use-duplicate-detection=true` | Bridge sends duplicate-detection metadata per broker support | Needs remote duplicate cache; app must still be idempotent |
+| `confirmation-window-size` | Bounds/coordinates unconfirmed Core protocol bytes | Not a link bps rate limiter |
+| `producer-window-size` | Regulates producer flow control while bridge pushes data | Does not turn WAN bandwidth into a fixed QoS cap |
+| `static-connectors` | Broker B endpoints the bridge tries connecting to | Avoid unprotected endpoints or wrong topology |
 
-**Số 1 MiB là điểm khởi đầu của lab, không phải cấu hình tối ưu cho WAN 40 Mbit/s.** Tùy RTT, message size, broker credit/flow control và memory, giá trị cần được benchmark. Không tăng window vô hạn chỉ vì RTT cao: in-flight bytes tăng có thể làm căng RAM, áp lực retransmission và độ trễ failover.
+**1 MiB is a lab starting point, not an optimal tuning for a 40 Mbit/s WAN.** Tune via benchmarks based on RTT, message size, broker credits/flow control, and memory. Do not increase windows blindly just for high RTT: larger in-flight byte budgets increase RAM usage, retransmission pressure, and failover lag.
 
-Cấu hình bridge có thể có các tham số khác theo version. Khi triển khai, validate XML/schema và effective settings của **Artemis release đang chạy**, không ghép nguyên các tag này vào cấu hình Classic.
+Bridge configs can vary in extra parameters by version. Validate XML/schema and effective settings against your **running Artemis release**, and never paste these tags into Classic configs.
 
-### 5.4. Quyền cho bridge tại B
+### 5.4. Bridge Permissions on B
 
-Trên **broker B**, ánh xạ user `wan-bridge` vào role `wan-forwarder` qua security backend đang dùng (JAAS/properties/LDAP...). Mảnh `<security-settings>`:
+On **broker B**, map user `wan-bridge` to role `wan-forwarder` via the active security backend (JAAS/properties/LDAP...). `<security-settings>` snippet:
 
 ~~~xml
 <security-setting match="orders.remote.in">
@@ -256,67 +256,67 @@ Trên **broker B**, ánh xạ user `wan-bridge` vào role `wan-forwarder` qua se
 </security-setting>
 ~~~
 
-Bridge chỉ cần quyền forward vào address đích, không cần tài khoản admin toàn broker. Nếu consumer B dùng `orders-processor` thì nó cần permission consume tương ứng.
+The bridge only needs permission to forward to the target address, not broker-wide admin rights. Consumer B using `orders-processor` needs corresponding `consume` permission.
 
-Khi destination được provision tĩnh, nên hạn chế quyền tạo/xóa queue/address của service. Nếu có wildcard ACL hoặc management rule khác, phải đối chiếu **effective matching security-settings**.
+When destinations are statically provisioned, restrict service permissions to create/delete queues/addresses. If wildcard ACLs or management rules exist, verify **effective matching `security-settings`**.
 
-### 5.5. Điều gì xảy ra nếu B không xác thực được bridge?
+### 5.5. What Happens If B Rejects Bridge Authentication?
 
-Trong tình huống B chặn user/permission, bridge có thể retry nhưng **không tiến độ**, queue WAN A tích backlog và eventual disk pressure tăng. Retry liên tục **không sửa được sai mật khẩu, chứng chỉ, RBAC hoặc protocol**.
+If B denies user/permissions, the bridge retries **making zero progress**, A's WAN queue accumulates backlog, and disk pressure climbs. Continuous retries **cannot fix wrong passwords, certificates, RBAC, or protocols**.
 
-Runbook phải phân biệt:
+Runbooks must check in order:
 
 1. DNS/TCP/firewall.
 2. TLS certificate/SAN/truststore.
-3. Core protocol trên acceptor.
+3. Core protocol on acceptor.
 4. User/password authentication.
-5. `send` permission và destination routing.
-6. Quota/page/disk pressure tại B.
+5. `send` permission and destination routing.
+6. Quota/paging/disk pressure on B.
 
-## 6. Giới hạn băng thông và hàng đợi: tính trước khi triển khai
+## 6. Bandwidth and Queue Limits: Calculate Before Deploying
 
-Cho luồng A→B:
+For flow A→B:
 
-- \(\lambda\): tốc độ đến trong vùng A, message/giây.
-- \(s\): kích thước message trung bình **trên đường truyền**, byte/message (không nhất thiết bằng body JSON).
-- \(B\): băng thông hữu dụng trên WAN, byte/giây, sau overhead và các luồng tranh chấp.
-- \(\mu\): tốc độ bridge thực sự chuyển thành công, message/giây.
+- \(\lambda\): arrival rate in region A, messages/second.
+- \(s\): average message size **on the wire**, bytes/message (not necessarily raw JSON body length).
+- \(B\): usable WAN bandwidth, bytes/second, after overhead and competing flows.
+- \(\mu\): actual sustained bridge forwarding rate, messages/second.
 
-Trong mô hình đơn giản, để queue WAN không tăng vô hạn khi liên kết ổn định:
+In a simple model, to keep the WAN queue from growing unboundedly when the link is stable:
 
 \[
 \lambda < \mu.
 \]
 
-Băng thông cần cho payload xấp xỉ:
+Payload bandwidth needed is approximately:
 
 \[
 R_{\text{payload}} = \lambda \times s \times 8 \quad (\text{bit/s}).
 \]
 
-**Đừng nhầm Mbit/s với MiB/s** và đừng chỉ đo body size: TLS, Core frames, durable storage, replication, duplicate-detection metadata, packet overhead và các flow khác đều chiếm ngân sách thực.
+**Do not confuse Mbit/s with MiB/s**, and do not measure body size alone: TLS, Core frames, durable storage, replication, duplicate-detection metadata, packet overhead, and concurrent traffic all consume real budget.
 
-### 6.1. Ví dụ: 300 message/s, 8 KiB/message, link 40 Mbit/s
+### 6.1. Example: 300 messages/s, 8 KiB/message, 40 Mbit/s Link
 
-Giả thiết:
+Assumptions:
 
-- Tốc độ vào: \(\lambda = 300\) msg/s.
-- Kích thước trung bình: \(s = 8\,192\) byte/message.
-- Tổng lưu lượng payload: \(300 \times 8\,192 = 2\,457\,600\) B/s, tương đương **19,66 Mbit/s**.
-- Link cap: **40 Mbit/s** tổng. Nếu chỉ chia số thô, giới hạn vật lý lý tưởng là khoảng **610 msg/s**, **trước mọi overhead**.
-- Trong benchmark, giả sử forward rate bền vững đo được là \(\mu = 450\) msg/s khi link ổn định. Đây là **giả thiết đo minh họa**, không suy trực tiếp từ cấu hình bridge.
+- Arrival rate: \(\lambda = 300\) msg/s.
+- Average size: \(s = 8\,192\) bytes/message.
+- Total payload rate: \(300 \times 8\,192 = 2\,457\,600\) B/s, equal to **19.66 Mbit/s**.
+- Link cap: **40 Mbit/s** total. Raw arithmetic gives an ideal physical ceiling of roughly **610 msg/s**, **before any overhead**.
+- In benchmarks, assume sustained forwarding measures \(\mu = 450\) msg/s on a healthy link. This is an **illustrative measured assumption**, not derived directly from bridge XML.
 
-Vậy đầu vào 300 msg/s dùng khoảng 2/3 capacity chuyển của bridge (450 msg/s), tạo headroom để xử lý burst hoặc backlog. Nhưng link có thể được chia sẻ với các dịch vụ khác; \(\mu\) biến động theo tải, packet loss và I/O của hai broker.
+Thus 300 msg/s ingress consumes roughly 2/3 of bridge forwarding capacity (450 msg/s), leaving headroom for bursts or draining backlog. Still, links may be shared with other services; \(\mu\) fluctuates with load, packet loss, and I/O on both brokers.
 
-### 6.2. Mất WAN 20 phút: backlog tối thiểu cần chứa
+### 6.2. 20-Minute WAN Outage: Minimum Backlog Storage Needed
 
-Nếu bridge không chuyển được message nào trong **1.200 giây**, trong khi producer vẫn phát 300 msg/s:
+If the bridge forwards zero messages for **1,200 seconds** while producers continue sending 300 msg/s:
 
 \[
-N_{\text{backlog}} = 300 \times 1200 = 360\,000 \text{ message}.
+N_{\text{backlog}} = 300 \times 1200 = 360\,000 \text{ messages}.
 \]
 
-Payload tối thiểu tăng:
+Minimum raw payload growth:
 
 \[
 D_{\text{payload}} = 360\,000 \times 8192
@@ -324,45 +324,45 @@ D_{\text{payload}} = 360\,000 \times 8192
 \approx 2.75 \text{ GiB}.
 \]
 
-**Đây chưa phải disk reservation đủ dùng.** Cần thêm journal record/queue-reference metadata, page files, large messages nếu có, broker/OS reserved space, watermark, snapshot/backup, HA replica và biên an toàn. Quy trình capacity nên chọn tình huống **peak input rate và outage dài hơn dự kiến**, không chỉ dùng trung bình.
+**This is not yet sufficient disk reservation.** Add journal record/queue-reference metadata, page files, large messages if any, broker/OS reserved space, watermarks, snapshots/backups, HA replicas, and safety margins. Capacity planning should size for **peak input rate and longer-than-expected outages**, not averages alone.
 
-Nếu A hết disk trong lúc B mất mạng, việc “bridge retry vô hạn” không giữ được availability. Phải có chính sách **backpressure/quota/fail-fast/traffic shedding** có chủ đích theo mức ưu tiên nghiệp vụ.
+If A runs out of disk while B is unreachable, "infinite bridge retries" will not preserve availability. Implement deliberate **backpressure/quotas/fail-fast/traffic shedding** aligned with business priorities.
 
-### 6.3. WAN trở lại, bao lâu mới hết backlog?
+### 6.3. Once WAN Returns, How Long to Drain Backlog?
 
-Với \(\lambda = 300\) msg/s tiếp tục vào và bridge chuyển \(\mu = 450\) msg/s, tốc độ rút backlog là:
+With \(\lambda = 300\) msg/s continuing to arrive and the bridge forwarding \(\mu = 450\) msg/s, net drain rate is:
 
 \[
 \mu - \lambda = 150 \text{ msg/s}.
 \]
 
-Thời gian lý tưởng để rút **360.000 message**:
+Ideal time to drain **360,000 messages**:
 
 \[
 T_{\text{drain}} = \frac{360\,000}{150}
-= 2400 \text{ giây} = 40 \text{ phút}.
+= 2400 \text{ seconds} = 40 \text{ minutes}.
 \]
 
-Đây là **RTO xử lý backlog riêng**, không phải broker restart RTO. Nếu bridge chỉ phục hồi bằng đúng 300 msg/s, backlog **không bao giờ hết** khi tải mới liên tục 300 msg/s. Nếu một hot group ở B xử lý chậm, queue B có thể tiếp tục tăng **dù bridge A đã drain xong**.
+This is the **backlog drain RTO**, distinct from broker restart RTO. If the bridge recovers only to 300 msg/s, the backlog **never drains** under continuous 300 msg/s load. And if a hot group on B processes slowly, queue B can grow **even after bridge A finishes draining**.
 
-### 6.4. RTT và Bandwidth-Delay Product (BDP)
+### 6.4. RTT and Bandwidth-Delay Product (BDP)
 
-Với RTT 180 ms và link 40 Mbit/s:
+With 180 ms RTT and a 40 Mbit/s link:
 
 \[
 BDP = \frac{40\,000\,000 \times 0.18}{8}
-= 900\,000 \text{ byte} \approx 879 \text{ KiB}.
+= 900\,000 \text{ bytes} \approx 879 \text{ KiB}.
 \]
 
-Đây là lượng dữ liệu có thể “nằm trên đường” khi cố sử dụng hết đường truyền ở điều kiện lý tưởng. BDP giúp hiểu vì sao một cửa sổ xác nhận/flow-control quá nhỏ **có thể** khiến throughput kém trên WAN RTT lớn.
+This is the amount of data "in flight on the wire" when saturating the pipe under ideal conditions. BDP explains why an overly small confirmation/flow-control window **can** throttle throughput on high-RTT WANs.
 
-**Không đồng nhất BDP với `confirmation-window-size` hoặc `producer-window-size` rồi cấu hình bằng một phép gán máy móc.** Những window của Artemis có nghĩa riêng, còn TCP window, broker paging, duplicate detection và I/O đều tác động throughput. Điều chỉnh lần lượt và **đo dữ liệu đã confirm**, in-flight bytes, RAM, CPU, p95/p99 và backlog dưới tình huống WAN có loss.
+**Do not blindly equate BDP with `confirmation-window-size` or `producer-window-size` by mechanical assignment.** Artemis windows carry specific semantics, while TCP windows, broker paging, duplicate detection, and I/O also govern throughput. Tune one variable at a time and **measure confirmed throughput**, in-flight bytes, RAM, CPU, p95/p99, and backlog under WAN packet loss.
 
-## 7. Backpressure: source queue phải có chính sách khi link chậm
+## 7. Backpressure: Source Queue Needs Policies When Links Slow Down
 
-Ở broker A, `wan.region-b.out` là vùng đệm durable cho kết nối liên vùng. Khi B chậm, bridge chậm, backlog tăng. Artemis có thể PAGE message theo address setting để không giữ toàn bộ backlog trong RAM.
+On broker A, `wan.region-b.out` acts as a durable buffer for cross-region transit. When B or the bridge slows down, backlog grows. Artemis can PAGE messages per address setting so backlog does not stay entirely in RAM.
 
-Ví dụ mảnh `<address-settings>` **của A**, áp dụng cho address nguồn `orders.events`:
+Example `<address-settings>` fragment **on A**, matching source address `orders.events`:
 
 ~~~xml
 <address-setting match="orders.events">
@@ -372,109 +372,109 @@ Ví dụ mảnh `<address-settings>` **của A**, áp dụng cho address nguồn
 </address-setting>
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `max-size-bytes=67108864` (64 MiB) là ngưỡng address memory theo broker policy, **không phải quota ổ đĩa giới hạn trong 64 MiB**.
-- `page-size-bytes=10485760` (~10 MiB) là cỡ page file mục tiêu, không có nghĩa một page bao phủ đúng số message nhất định.
-- PAGE giữ backlog có thể tiêu thụ về sau, nhưng **disk vẫn có thể đầy** khi WAN hỏng lâu.
-- Những giá trị trong ví dụ là để quan sát paging ở lab; cần sizing theo workload thực, journal/large-message footprint và HA topology.
+- `max-size-bytes=67108864` (64 MiB) is the address memory threshold per broker policy, **not a 64 MiB total disk quota**.
+- `page-size-bytes=10485760` (~10 MiB) is the target page file size, not a fixed number of messages per page.
+- `PAGE` preserves backlog for later consumption, yet **disk can still fill up** during prolonged WAN outages.
+- Values in this example are for observing paging in a lab; size for real workloads, journal/large-message footprints, and HA topology.
 
-Vì `orders.local` và `wan.region-b.out` cùng address multicast, cả hai queue có thể ảnh hưởng size/queue references. Không dùng message count của chỉ `orders.local` để tính dung lượng WAN.
+Because `orders.local` and `wan.region-b.out` share the multicast address, both queues affect address size/references. Never size WAN capacity solely from `orders.local` message counts.
 
-### 7.1. Mức cảnh báo và policy đề xuất
+### 7.1. Alert Thresholds and Recommended Policies
 
-| Chỉ số | Cần theo dõi | Hành động khi vượt ngưỡng |
+| Metric | What to Watch | Action When Exceeded |
 |---|---|---|
-| Source WAN queue depth/oldest age | Số event chưa forward, độ trễ cũ nhất | Alert WAN/bridge stall và ước tính thời gian drain |
-| Paging bytes/page count | Backlog chuyển ra disk | Theo dõi đĩa, giữ margin và kiểm tra cleanup |
-| Broker disk free + growth rate | Khoảng thời gian còn trước full disk | Tăng capacity/chặn đầu vào có kiểm soát, không xóa journal |
-| Bridge connected / confirmations | Bridge thật sự forward hay chỉ connected | Kiểm tra ACL, routing và B pressure |
-| Effective bytes/sec | Thông lượng thực qua WAN | So với \(\lambda \times s\) và link cap |
-| Retry/failure rate | Loss, TLS, auth, broker restart | Phân loại lỗi transient/permanent |
-| B queue depth + consumer lag | Consumer B có xử lý kịp không | Scale consumer theo invariant, không chỉ scale bridge |
-| DLQ/redelivery/duplicate | Business delivery có được kiểm soát không | Điều tra idempotency, poison và transaction |
+| Source WAN queue depth/oldest age | Unforwarded event count, oldest delay | Alert on WAN/bridge stall and estimate drain time |
+| Paging bytes/page count | Backlog spilling to disk | Monitor disk, preserve margin, check cleanup |
+| Broker disk free + growth rate | Time remaining before disk full | Add capacity or throttle ingress cleanly; never delete journals |
+| Bridge connected / confirmations | Actually forwarding vs. merely connected | Check ACLs, routing, and backpressure on B |
+| Effective bytes/sec | Real WAN throughput | Compare against \(\lambda \times s\) and link cap |
+| Retry/failure rate | Loss, TLS, auth, broker restarts | Classify transient vs. permanent errors |
+| B queue depth + consumer lag | Is consumer B keeping up? | Scale consumers within invariants, not just the bridge |
+| DLQ/redelivery/duplicates | Is business delivery under control? | Investigate idempotency, poison pills, transactions |
 
-Cần có **alert dự báo cạn disk**: ví dụ lấy tốc độ tăng bytes/giây trên volume và headroom, kết hợp nguồn message vào hiện tại để biết “còn bao nhiêu phút”. Không coi `reconnectAttempts=-1` là một chiến lược ứng phó disk đầy.
+Set up **predictive disk-exhaustion alerts**: compute bytes/sec growth on the volume and headroom alongside current ingress rate to know "minutes remaining." Never treat `reconnectAttempts=-1` as a disk-full mitigation strategy.
 
-### 7.2. Rate limit phải được đặt ở đúng chỗ
+### 7.2. Place Rate Limits in the Right Layer
 
-`confirmation-window-size` và `producer-window-size` không phải bộ điều khiển **chính xác 40 Mbit/s**. Khi cần giới hạn lưu lượng:
+`confirmation-window-size` and `producer-window-size` are not **exact 40 Mbit/s** traffic shapers. When rate limiting is needed:
 
-- Thực thi **token bucket/rate limiter** ở producer/relay tại A theo message/s hoặc bytes/s, nhất là khi WAN dùng chung.
-- Dùng network QoS/shaping ở egress hoặc VPN gateway do đội mạng quản lý, tính cả TLS/TCP overhead.
-- Nếu dùng bridge có sẵn, đo/giám sát tốc độ và phối hợp policy ingress thay vì giả định bridge có property rate-limit toàn WAN.
-- Ưu tiên traffic cấp thiết yếu khi backlog lớn, nhưng không để thứ tự nghiệp vụ bị phá do phân luồng sai.
+- Enforce a **token bucket/rate limiter** at the producer/relay in A by msg/s or bytes/s, especially on shared WANs.
+- Use network QoS/traffic shaping at egress or VPN gateways managed by networking teams, accounting for TLS/TCP overhead.
+- With an existing bridge, measure/monitor throughput and coordinate ingress policies rather than assuming the bridge exposes a global WAN rate limit property.
+- Prioritize critical traffic during large backlogs only when business ordering allows splitting queues.
 
-**Giới hạn rate cứng thấp hơn tốc độ producer liên tục** sẽ làm backlog tăng vô hạn. Muốn vừa rate limit vừa ổn định, phải kiểm soát cả đầu vào hoặc có cơ chế discard/TTL được phê duyệt theo nghiệp vụ.
+**A hard rate cap below sustained producer speed** causes unbounded backlog growth. Combining rate limiting with stability requires either ingress throttling or business-approved discard/TTL policies.
 
-## 8. Lỗi mạng: partition, asymmetric failure và retry
+## 8. Network Faults: Partitions, Asymmetric Failures, and Retries
 
-Các kiểu lỗi cần test **khác nhau**:
+Test **distinct** failure modes:
 
-| Lỗi | Bridge có thể quan sát | Rủi ro nghiệp vụ |
+| Fault | Observable by Bridge | Business Risk |
 |---|---|---|
-| WAN bị cắt hoàn toàn | Reconnect attempts, queue A tăng | RPO/RTO và disk headroom |
-| Chỉ A→B không đi được | TCP/TLS timeout, reconnect | Cần đo cả hai hướng ACK/heartbeat |
-| B nhận dữ liệu nhưng ACK từ B→A mất | A có thể retry message | Duplicate trên B |
-| RTT 100 ms → 600 ms | Confirmation chậm, throughput giảm | SLO drain tụt; cần kiểm tra window/BDP |
-| Packet loss 1–5% | TCP retransmission, connection churn | Tail latency, backpressure |
-| B broker quá tải/đầy disk | ACK chậm, send reject/flow control | Đừng hiểu nhầm là WAN failure |
-| Auth/TLS certificate hết hạn | Reconnect lặp lại nhưng không thành công | Retry vô hạn không tự sửa chứng chỉ |
-| A broker restart | Bridge queue recovery, reconnect | Local durable messages phải còn, dedup phía B |
-| B broker restart | Message đang chuyển có trạng thái chưa rõ | Source retransmit; consumer idempotent |
-| DNS/failover sang B khác | Connection tới endpoint mới | Rủi ro split destination, duplicate/ordering |
+| Complete WAN cut | Reconnect attempts, queue A grows | RPO/RTO and disk headroom |
+| Only A→B blocked | TCP/TLS timeouts, reconnects | Must measure heartbeats/ACKs in both directions |
+| B receives data, ACK B→A lost | A may retry message | Duplicates on B |
+| RTT rises 100 ms → 600 ms | Slower confirmations, throughput drops | Drain SLO degrades; inspect windows/BDP |
+| Packet loss 1–5% | TCP retransmissions, connection churn | Tail latency, backpressure |
+| B overloaded / disk full | Slow ACKs, send rejections/flow control | Do not misdiagnose as a WAN outage |
+| Auth/TLS certificate expired | Repeated unsuccessful reconnects | Infinite retries never renew an expired cert |
+| Broker A restarts | Bridge queue recovery, reconnects | Durable local messages must survive; dedup on B |
+| Broker B restarts | In-transit messages in uncertain state | Source retransmits; idempotent consumer |
+| DNS/failover to another B | Connects to new endpoint | Split-destination, duplicate/ordering risks |
 
-**Ranh giới then chốt:** Không có một timeout/reconnect policy nào có thể phân biệt chắc chắn “remote chưa nhận” với “remote đã nhận nhưng mất phản hồi”. Do đó thiết kế phải an toàn với replay.
+**Key boundary:** No timeout or reconnect policy can reliably distinguish "remote never received it" from "remote received it but the reply was lost." Designs must therefore be replay-safe.
 
-### 8.1. Không retry như nhau cho mọi lỗi
+### 8.1. Do Not Retry Every Error Identically
 
-- Network timeout / broker restart: retry có backoff, giám sát backlog.
-- Authentication denied, thiếu `send`, certificate SAN mismatch: **khắc phục cấu hình**; retry không giải quyết.
-- Destination không tồn tại/route sai: provision và kiểm tra address/queue.
-- B disk full hoặc paging quá tải: capacity/backpressure, không tăng concurrency mù quáng.
-- Poison business message ở B: redelivery/DLQ riêng; **không** dùng bridge reconnect để xử lý lỗi nghiệp vụ.
+- Network timeout / broker restart: retry with backoff, monitor backlog.
+- Authentication denied, missing `send`, certificate SAN mismatch: **fix configuration**; retrying changes nothing.
+- Missing destination / misrouting: provision and verify addresses/queues.
+- B disk full or paging overloaded: address capacity/backpressure; never blindly increase concurrency.
+- Poison business message on B: isolate via redelivery/DLQ; **never** bounce bridge reconnects to handle app bugs.
 
-### 8.2. Tạo lỗi WAN trên môi trường cách ly
+### 8.2. Injecting WAN Faults in an Isolated Environment
 
-Nếu lab có một **network namespace/container dành riêng cho bridge path** và quyền quản trị mạng, có thể dùng Linux traffic control để tạo delay/loss. Ví dụ **chỉ để tham khảo, không chạy trên host/production interface**:
+If your lab provides a **dedicated network namespace/container for the bridge path** with network admin rights, Linux traffic control can inject delay/loss. **Reference only—never run on shared hosts or production interfaces**:
 
 ~~~bash
-# Chỉ trong container hoặc network namespace lab sở hữu riêng.
-# Interface eth0 phải là NIC thử nghiệm, không phải mạng dùng chung.
+# Only inside a dedicated lab container or owned network namespace.
+# eth0 must be an isolated test NIC, never a shared network.
 tc qdisc replace dev eth0 root netem delay 90ms 15ms loss 1%
 
-# Khi hoàn tất thí nghiệm, khôi phục:
+# Restore when experiment completes:
 tc qdisc del dev eth0 root
 ~~~
 
-Lệnh tạo delay **một chiều** ở interface áp dụng; nếu muốn mô phỏng RTT ~180 ms, phải hiểu topology/hướng egress và đo RTT thực. `netem loss 1%` có thể tạo retransmissions lớn; không suy thẳng 1% message loss vì TCP có retry. Đừng chạy trên máy broker production, NIC dùng chung, hoặc node Kubernetes không cách ly.
+This adds **one-way** delay on the target egress interface; to simulate ~180 ms RTT, account for topology/egress directions and measure real RTT. `netem loss 1%` can trigger heavy TCP retransmissions; do not equate it linearly to 1% message loss. Never run on production brokers, shared NICs, or unisolated Kubernetes nodes.
 
-Để mô phỏng **mất kết nối hoàn toàn**, dùng firewall/network isolation trên container/namespace lab theo runbook có khả năng khôi phục; không tự áp dụng rule nguy hiểm lên host thật.
+To simulate **total disconnect**, use reversible lab firewall/network isolation rules per a verified runbook; never apply risky rules to live hosts.
 
-## 9. Duplicate detection: giảm lặp ở cầu nối, không phải exactly-once nghiệp vụ
+## 9. Duplicate Detection: Reduces Bridge Duplicates, Not Business Exactly-Once
 
-Artemis bridge có thể bật `use-duplicate-detection=true`. Cơ chế này bổ sung metadata giúp broker đích nhận diện những lần forward trùng theo duplicate-ID cache tương ứng.
+Artemis bridges support `use-duplicate-detection=true`. It adds metadata so the target broker identifies duplicate forwards via its duplicate-ID cache.
 
-Điều cần biết:
+Key facts:
 
-- Duplicate detection phụ thuộc cấu hình, hành vi của **broker đích** và phạm vi/cache life-cycle.
-- Cache duplicate ID là **hữu hạn**; nếu ID cũ bị đẩy ra khỏi cache hoặc dữ liệu bị replay từ đường khác, duplicate vẫn có thể xuất hiện.
-- Broker-level dedup **không** thay consumer idempotency sau khi database đã commit nhưng JMS ACK chưa commit.
-- Duplicate detection của bridge không biến **hai ứng dụng dùng cùng eventId tự tạo** thành global exactly-once across every queue/broker.
+- Duplicate detection depends on config, **target broker** behavior, and cache scope/lifecycle.
+- The duplicate-ID cache is **bounded**; if old IDs are evicted or messages replay from another path, duplicates can still pass through.
+- Broker-level dedup **does not** replace consumer idempotency when a DB commits before JMS ACK.
+- Bridge duplicate detection does not turn **two separate application sends sharing an `eventId`** into global exactly-once across queues/brokers.
 
-Một cấu hình Artemis global liên quan duplicate-ID cache (phải kiểm tra với broker version) có thể là:
+A global Artemis setting related to the duplicate-ID cache (verify against your broker version) can look like:
 
 ~~~xml
-<!-- Trong broker.xml của B, tại vị trí hợp lệ trong core config. -->
+<!-- Inside B's broker.xml, at the valid location in core config. -->
 <duplicate-id-cache-size>50000</duplicate-id-cache-size>
 <persist-id-cache>true</persist-id-cache>
 ~~~
 
-Tăng cache có thể giảm duplicate do retry trong một cửa sổ lớn hơn, nhưng tốn memory/store và **không thay thế unique constraint nghiệp vụ**. Kích thước cache nên dựa vào throughput và khoảng thời gian có thể replay, không chọn “50000 là đủ” cho mọi vùng.
+Increasing cache size reduces resend duplicates over a wider window, at the cost of memory/store, and **never replaces business unique constraints**. Size the cache from throughput and replay windows rather than assuming "50000 suffices" for every region.
 
-### 9.1. Ranh giới idempotency ở consumer B
+### 9.1. Idempotency Boundary at Consumer B
 
-Ví dụ nghiệp vụ có bảng:
+Business table example:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -482,27 +482,27 @@ CREATE TABLE processed_events (
     processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Trong CÙNG transaction với tác vụ nghiệp vụ của consumer:
+-- Inside the SAME transaction as consumer business work:
 INSERT INTO processed_events(event_id)
 VALUES (?)
 ON CONFLICT (event_id) DO NOTHING;
--- Chỉ áp dụng side effect khi INSERT thực sự tạo một hàng.
--- Commit DB trước khi commit JMS ACK.
+-- Execute side effects ONLY if INSERT actually created a row.
+-- Commit DB before committing JMS ACK.
 ~~~
 
-Mẫu SQL ở đây dùng **PostgreSQL**. Nếu insert conflict, consumer biết event đã xử lý (trong phạm vi DB đã thiết kế), không chạy lại side effect, nhưng có thể ACK delivery để giải phóng queue.
+This SQL sample uses **PostgreSQL**. On insert conflict, the consumer knows the event was already handled (within the designed DB scope), skips repeating side effects, and ACKs the delivery to clear the queue.
 
-**Chú ý:** Dùng cùng database transaction để ghi inbox/processed-events **và** thay đổi nghiệp vụ. Đừng ghi processed marker trước ở transaction riêng rồi crash khiến side effect chưa chạy nhưng lần sau bị bỏ qua.
+**Note:** Use the exact same database transaction for the inbox/`processed_events` row **and** business mutations. Never commit the processed marker in a separate prior transaction, or a crash leaves side effects unexecuted while skipping future retries.
 
-Nếu ứng dụng cần đúng thứ tự cập nhật trên một order, bổ sung `aggregate_version`/optimistic lock. `JMSXGroupID` có thể giúp điều phối trong **queue B**, nhưng không tự bảo đảm global order giữa hai chiều hoặc nhiều bridges.
+If updates on one order must remain ordered, add `aggregate_version`/optimistic locking. `JMSXGroupID` helps coordinate within **queue B**, but cannot enforce global ordering across bidirectional links or multiple bridges.
 
-## 10. Java/Jakarta JMS: phát ở A, đọc ở B với eventId ổn định
+## 10. Java/Jakarta JMS: Publish on A, Consume on B with Stable `eventId`
 
-Lab Java này chứng minh producer local commit và consumer B commit là **hai mốc riêng**. Nó không tự tạo Core bridge; broker.xml ở mục 4–5 là phần forwarding.
+This Java lab demonstrates that producer local commit and consumer B commit are **two separate milestones**. It does not create the Core bridge itself; `broker.xml` from sections 4–5 handles forwarding.
 
 ### 10.1. Maven
 
-Dự án:
+Project layout:
 
 ~~~text
 cross-region-bridge-lab/
@@ -557,9 +557,9 @@ cross-region-bridge-lab/
 </project>
 ~~~
 
-### 10.2. Java producer/consumer
+### 10.2. Java Producer/Consumer
 
-Tạo `src/main/java/lab/CrossRegionJms.java`:
+Create `src/main/java/lab/CrossRegionJms.java`:
 
 ~~~java
 package lab;
@@ -643,7 +643,7 @@ public final class CrossRegionJms {
         try (JMSContext context = factory.createContext(
                 user, pass, JMSContext.SESSION_TRANSACTED)) {
 
-            // Artemis FQQN: consume đúng queue B dưới address B.
+            // Artemis FQQN: consume exact queue B under address B.
             JMSConsumer consumer = context.createConsumer(
                     context.createQueue(DESTINATION_FQQN));
 
@@ -670,13 +670,13 @@ public final class CrossRegionJms {
                             + " orderId=" + orderId
                             + " deliveryCount=" + deliveryCount);
 
-                    // Lab: mô phỏng side effect; KHÔNG có DB thật.
+                    // Lab: simulate side effect; NO real DB here.
                     // Production:
                     // 1) Begin DB transaction.
-                    // 2) INSERT eventId vào processed_events (unique).
-                    // 3) Chỉ chạy business update nếu INSERT thành công.
+                    // 2) INSERT eventId into processed_events (unique).
+                    // 3) Run business update ONLY if INSERT succeeded.
                     // 4) Commit DB transaction.
-                    // 5) Sau đó mới commit JMS ACK.
+                    // 5) Only then commit JMS ACK.
                     context.commit();
                     System.out.println("B_JMS_ACKED"
                             + " eventId=" + eventId);
@@ -699,96 +699,96 @@ public final class CrossRegionJms {
 }
 ~~~
 
-**Giới hạn chính xác của chương trình:**
+**Exact program limitations:**
 
-- `A_LOCAL_COMMITTED` chỉ là kết quả transaction **trên A**. Không kết luận message đã tới B.
-- Producer dùng **JMS Topic** tại address MULTICAST `orders.events` để tạo reference vào cả hai queue ở A.
-- Consumer dùng FQQN Artemis `orders.remote.in::orders.remote.process` để đọc đúng queue B. FQQN là cú pháp Artemis; đừng mặc nhiên dùng nó với Classic JMS client.
-- `eventId` do caller cung cấp: **phải ổn định qua retry**. Không sinh UUID mới cho cùng một nghiệp vụ nếu send timeout và cần retry; UUID chỉ nên tạo **một lần khi event được tạo bền vững**.
-- `JMSXGroupID` giúp điều phối các message cùng order tại queue B nếu provider/grouping config cho phép, nhưng bridge và nhiều producer không bảo đảm reorder toàn cục.
-- Ví dụ **không có database**: `B_JMS_ACKED` chưa chứng minh side effect kinh doanh. Muốn idempotent thật, hiện thực giao dịch DB + unique eventId như mục 9.
-- Khi consumer rollback hoặc connection fail, message có thể redeliver. Không dùng `JMSXDeliveryCount` như bằng chứng duy nhất message đã xử lý trước đó.
+- `A_LOCAL_COMMITTED` reflects the transaction **on A** only. Do not conclude the message reached B.
+- The producer uses a **JMS Topic** on MULTICAST address `orders.events` to enqueue references into both queues on A.
+- The consumer uses Artemis FQQN `orders.remote.in::orders.remote.process` to read B's specific queue. FQQN is Artemis syntax; never assume it works with Classic JMS clients.
+- `eventId` is supplied by the caller: **it must remain stable across retries**. Never generate a new UUID for the same business action on send-timeout retry; generate UUID **once when creating the durable event**.
+- `JMSXGroupID` helps coordinate messages for the same order in queue B when supported by provider/grouping config, yet bridges and multiple producers do not guarantee global ordering.
+- The example has **no database**: `B_JMS_ACKED` does not prove a business side effect. For real idempotency, implement DB transaction + unique `eventId` per section 9.
+- When a consumer rolls back or drops connections, messages can redeliver. Do not rely on `JMSXDeliveryCount` as sole proof of prior processing.
 
-### 10.3. Lệnh chạy theo pha
+### 10.3. Phased Execution Commands
 
-Giả định broker A/B đã chạy, Core bridge kết nối được và các user có quyền đúng. Trong PowerShell:
+Assume brokers A/B are running, the Core bridge connects, and users hold proper permissions. In PowerShell:
 
 ~~~powershell
 mvn -q -DskipTests package
 
-# Terminal A: nối broker A local.
+# Terminal A: connect to local broker A.
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 $env:BROKER_USER = "orders-publisher"
 $env:BROKER_PASSWORD = "LAB_ONLY_PUBLISHER_PASSWORD"
 mvn -q exec:java "-Dexec.mainClass=lab.CrossRegionJms" "-Dexec.args=send evt-1001 order-42"
 
-# Terminal B: broker B local qua cổng map/host riêng của môi trường lab.
+# Terminal B: local broker B via lab's dedicated mapped port/host.
 $env:BROKER_URL = "tcp://127.0.0.1:61626"
 $env:BROKER_USER = "orders-processor"
 $env:BROKER_PASSWORD = "LAB_ONLY_PROCESSOR_PASSWORD"
 mvn -q exec:java "-Dexec.mainClass=lab.CrossRegionJms" "-Dexec.args=consume"
 ~~~
 
-Cổng **61626** chỉ là ví dụ port mapping broker B trong lab; phải có mapping tương ứng. Không dùng credential thật trong tài liệu/Git. Trường hợp TLS production, URL user app phải dùng TLS/truststore phù hợp như chính sách triển khai; đừng lấy plain TCP mẫu local làm cấu hình production.
+Port **61626** is just an example port mapping for broker B in the lab; map accordingly. Never put real credentials in docs/Git. In production with TLS, application URLs must use TLS/truststores per deployment policy; never copy local plain TCP into production.
 
-**Dấu hiệu quan sát:**
+**Expected observations:**
 
 ~~~text
 Terminal A:
   A_LOCAL_COMMITTED eventId=evt-1001 orderId=order-42
 
-Terminal B, nếu WAN/bridge/B có khả năng nhận:
+Terminal B, if WAN/bridge/B can receive:
   B_RECEIVED eventId=evt-1001 orderId=order-42 deliveryCount=1
   B_JMS_ACKED eventId=evt-1001
 ~~~
 
-Đừng yêu cầu hai log xuất hiện sát nhau khi WAN có độ trễ hoặc partition. **Độ trễ end-to-end** cần đo từ event createdAt của producer đến business commit ở B, với clock được đồng bộ và trace correlation thích hợp.
+Do not require both logs to appear close together under WAN latency or partitions. Measure **end-to-end latency** from producer event `createdAt` to B's business commit using synchronized clocks and proper trace correlation.
 
-## 11. Ordering, nhiều đường forward và thiết kế failover
+## 11. Ordering, Multiple Forwarding Paths, and Failover Design
 
-### 11.1. Một thứ tự toàn hệ thống không thể tự có từ hai broker
+### 11.1. Two Brokers Do Not Automatically Yield System-Wide Order
 
-Một bridge A→B trên một queue có thể giữ trình tự forward trong các điều kiện bình thường, nhưng **không nên hứa total order** khi:
+A single A→B bridge on one queue can preserve forward order under normal conditions, yet **total order must never be promised** when:
 
-- Nhiều producer độc lập cùng gửi message cho một aggregate.
-- Có bridge thứ hai/đường DR cùng forward tới B.
-- Có replay DLQ/backfill ngoài đường live.
-- B xử lý song song các queue/group khác nhau.
-- WAN reconnect và message bị redeliver.
+- Multiple independent producers send messages for one aggregate.
+- A second bridge/DR path also forwards to B.
+- DLQ replay/backfill injects messages outside the live path.
+- B processes multiple queues/groups concurrently.
+- WAN reconnects and messages redeliver.
 
-Với nghiệp vụ cần thứ tự theo order, dùng một `aggregateVersion` từ nguồn dữ liệu đáng tin cậy và kiểm tra phiên bản ở consumer. `JMSXGroupID` giúp **affinity** trên queue, nhưng không phải công cụ reorder message có seq sai.
+For per-order sequencing, carry an `aggregateVersion` from an authoritative source and validate versions at the consumer. `JMSXGroupID` provides queue **affinity**, not a tool to reorder out-of-sequence messages.
 
-### 11.2. Hai vùng active-active là bài toán khác
+### 11.2. Active-Active Across Two Regions Is a Different Problem
 
-Nếu A và B đều nhận write cho **cùng** account/order, một bridge hai chiều không giải quyết conflict:
+If both A and B accept writes for the **same** account/order, a bidirectional bridge does not resolve conflicts:
 
 ~~~text
 A accepts order-42 version=7
 B accepts order-42 version=7 concurrently
 A -> B and B -> A
-=> Conflict, duplicate hoặc loop nếu thiếu cơ chế điều phối
+=> Conflict, duplicates, or loops without coordination
 ~~~
 
-Cần chọn một trong các chính sách có chứng minh:
+Choose one verified policy:
 
-- **Single-writer theo aggregate/region ownership**, có fencing khi chuyển quyền.
-- **Conflict resolution rõ** với version/vector clock/commutative operation nếu domain cho phép.
-- **Eventual consistency** với reconcile và audit nghiệp vụ.
-- Cơ chế cơ sở dữ liệu/consensus thích hợp khi yêu cầu linearizable write; không tuyên bố JMS bridge cung cấp consensus.
+- **Single-writer per aggregate/region ownership**, with fencing on handoff.
+- **Explicit conflict resolution** via versions/vector clocks/commutative operations if domain allows.
+- **Eventual consistency** with business reconciliation and auditing.
+- Appropriate database/consensus mechanisms when linearizable writes are required; never claim a JMS bridge provides consensus.
 
-Không tự gọi hai broker độc lập có bridge hai chiều là HA cluster. Việc một vùng mất không tự chuyển nguồn write sang vùng kia với zero RPO.
+Never call two independent brokers joined by bidirectional bridges an HA cluster. Losing one region does not automatically shift write authority to the other with zero RPO.
 
-### 11.3. Kết nối HA của B không đồng nghĩa failover cả vùng
+### 11.3. HA on B Does Not Mean Region-Wide Failover
 
-`static-connectors` có thể trỏ tới một hay nhiều endpoint của cụm B theo topology đúng, nhưng bridge chỉ có thể forward vào **destination có state/identity và HA phù hợp**. Không liệt kê tùy tiện hai broker **độc lập** có queue cùng tên như thể chúng là một queue logic; dữ liệu có thể bị tách, reorder hoặc không được tiêu thụ từ cả hai.
+`static-connectors` can point to multiple endpoints of cluster B per valid topology, yet a bridge can only forward into a **destination with matching state/identity and HA**. Never arbitrarily list two **independent** brokers sharing a queue name as though they were one logical queue; data can split, reorder, or go unconsumed from one side.
 
-Phải hiểu B là active/backup replication, cluster routing, shared store hay độc lập. Kiểm thử restart và failover với persistent message trước khi khẳng định recovery.
+Verify whether B uses active/backup replication, cluster routing, shared store, or standalone storage. Test restarts and failovers with persistent messages before asserting recovery.
 
-## 12. Classic Network of Brokers: cùng mục tiêu, semantics khác
+## 12. Classic Network of Brokers: Similar Goal, Different Semantics
 
-ActiveMQ Classic dùng **Network of Brokers** với các network connectors để forward message theo **remote demand/subscription** và policy. Nó **không tương đương 1:1** với Artemis Core bridge tiêu thụ một queue cố định.
+ActiveMQ Classic uses **Network of Brokers** with network connectors to forward messages per **remote demand/subscriptions** and policies. It is **not 1:1 equivalent** to an Artemis Core bridge consuming a fixed queue.
 
-Một mảnh XML cho **Classic lab**, dưới `<networkConnectors>` của `activemq.xml`:
+Sample XML for a **Classic lab**, inside `<networkConnectors>` of `activemq.xml`:
 
 ~~~xml
 <networkConnector
@@ -799,161 +799,161 @@ Một mảnh XML cho **Classic lab**, dưới `<networkConnectors>` của `activ
     conduitSubscriptions="true"/>
 ~~~
 
-**Chỉ là ví dụ plaintext trong mạng lab cách ly**; production phải dùng SSL transport/cert/credential theo **Classic client/connector**, không copy các Netty parameter `sslEnabled` của Artemis sang Classic.
+**Plaintext example for an isolated lab only**; production requires SSL transport/certs/credentials per **Classic client/connector** rules—never copy Artemis Netty `sslEnabled` parameters into Classic.
 
-| Khía cạnh | Artemis Core bridge | Classic Network of Brokers |
+| Aspect | Artemis Core Bridge | Classic Network of Brokers |
 |---|---|---|
-| Nguồn gửi | Queue cụ thể do bridge consume | Network connector thường dựa trên **demand** từ broker khác |
-| Đích | `forwarding-address` của broker từ xa | Destination theo network demand/subscriptions/policies |
-| Giao thức nội bộ | Artemis Core | Classic OpenWire trong topology điển hình |
-| Duplicate/loop | Bridge duplicate detection, kiến trúc hướng một chiều | Cần networkTTL, conduit subscriptions, duplex/loop policy |
-| Backlog | Queue nguồn của bridge giữ message chờ forward | Phụ thuộc demand forwarding, persistence và broker policies |
-| Cấu hình | `broker.xml` + `<bridges>` | `activemq.xml` + `<networkConnectors>` |
+| Sending source | Specific queue consumed by the bridge | Network connector typically driven by remote **demand** |
+| Target | `forwarding-address` on remote broker | Destinations per network demand/subscriptions/policies |
+| Internal protocol | Artemis Core | Classic OpenWire in typical topologies |
+| Duplicates/loops | Bridge duplicate detection, unidirectional design | Requires `networkTTL`, `conduitSubscriptions`, duplex/loop policies |
+| Backlog | Bridge's source queue holds messages awaiting forward | Depends on demand forwarding, persistence, and broker policies |
+| Configuration | `broker.xml` + `<bridges>` | `activemq.xml` + `<networkConnectors>` |
 
-**Bẫy quan trọng:** Classic network connector **không tự tạo bản sao của mọi message vào mọi broker**. Nó quan sát demand và forward theo policy; nếu cần replication/audit feed bắt buộc, phải xác định demand, durable subscriptions, static includes và chiều link cụ thể theo phiên bản Classic.
+**Critical trap:** A Classic network connector **does not automatically copy every message to every broker**. It watches demand and forwards per policy; if mandatory replication/audit feeds are needed, verify demand, durable subscriptions, static includes, and link directions for your exact Classic version.
 
-Với Classic, các tùy chọn `networkTTL`, `duplex` và `conduitSubscriptions` ảnh hưởng hành vi network; không dùng bridge XML Artemis để sửa lỗi route Classic.
+In Classic, `networkTTL`, `duplex`, and `conduitSubscriptions` govern network behavior; never use Artemis bridge XML to fix Classic routing bugs.
 
-## 13. SLO và kịch bản kiểm thử lỗi bắt buộc
+## 13. Mandatory SLOs and Fault-Testing Matrix
 
-### 13.1. Các SLO nên chốt
+### 13.1. SLOs to Lock Down
 
-| SLO | Công thức/ý nghĩa | Ví dụ quyết định |
+| SLO | Formula / Meaning | Example Decision |
 |---|---|---|
-| Publish latency A | Thời gian producer gửi/commit với broker A | Không lệ thuộc RTT WAN trong đường async |
-| Forwarding lag | Thời gian event A được B nhận | p95/p99 dưới điều kiện WAN bình thường |
-| Consumer business lag B | Event createdAt → B business commit | Bao gồm backlog B và downstream |
-| WAN queue oldest age | Message chờ forward lâu nhất ở A | Alert sớm trước khi vượt SLA |
-| Backlog drain RTO | Backlog / (effective forward rate − new arrival rate) | Phải có headroom chuyển tải |
-| Cross-region RPO | Event đã commit ở A nhưng chưa tới B khi A mất vĩnh viễn | Async RPO > 0 nếu không có lớp bảo vệ khác |
-| Duplicate tolerance | Side effect không xảy ra hai lần khi resend/redelivery | Unique eventId + transaction guard |
-| Disk headroom | Bytes còn trống / tốc độ tăng dưới partition | Chịu được outage target + biên an toàn |
+| A publish latency | Producer send/commit time on broker A | Independent of WAN RTT on the async path |
+| Forwarding lag | Time until A's event is accepted by B | p95/p99 under normal WAN conditions |
+| Consumer business lag B | Event `createdAt` → B business commit | Includes B backlog and downstream |
+| WAN queue oldest age | Longest waiting unforwarded message on A | Early alert before SLA breach |
+| Backlog drain RTO | Backlog / (effective forward rate − new arrival rate) | Requires excess forwarding headroom |
+| Cross-region RPO | Events committed on A not yet at B if A is lost permanently | Async RPO > 0 without another protection layer |
+| Duplicate tolerance | Side effect never runs twice on resend/redelivery | Unique `eventId` + transaction guard |
+| Disk headroom | Free bytes / growth rate during partition | Survives target outage + safety margin |
 
-### 13.2. Fault-injection matrix
+### 13.2. Fault-Injection Matrix
 
-| Test | Cách làm trong lab | PASS khi |
+| Test | How to Execute in Lab | PASS When |
 |---|---|---|
-| WAN RTT cao | Thêm delay trong namespace thử | Tốc độ/lag đo được, không sai tính đúng |
-| Bandwidth thấp | Shaping trên bridge link lab | Backlog tăng theo mô hình; không làm đầy disk bất ngờ |
-| WAN đứt 20 phút | Isolate đường A→B | Producer A local vẫn commit trong giới hạn capacity; queue WAN A giữ message |
-| WAN trở lại | Restore route, quan sát drain | Queue WAN giảm; remote nhận đủ ID và không side effect trùng |
-| Mất ACK bridge | Inject loss/asymmetric disruption | Bridge retry; duplicate detection/app idempotency bảo vệ |
-| B restart | Stop/restart B trong lab | Persisted data B recover; A reconnect và forward tiếp |
-| A restart | Stop/restart A khi queue WAN còn backlog | Queue durable và bridge tiếp tục forward sau recovery |
-| B sai certificate | Cert SAN/CA không hợp lệ trong lab | TLS từ chối; **không** fallback plaintext/trustAll |
-| Bridge user thiếu send | Rút role trên B ở lab | Authz denied, queue A tăng có alert |
-| B queue/process chậm | Tạm dừng consumer B | Queue B tăng; bridge destination pressure được theo dõi |
-| B disk gần đầy | Mô phỏng quota/disk cap trong lab | Chế độ flow-control được báo, không xóa message để “sửa” |
-| Active-active duplicate | Replay cùng eventId có chủ đích | DB unique constraint không cho double side effect |
+| High WAN RTT | Inject delay in test namespace | Throughput/lag measured, correctness preserved |
+| Low bandwidth | Shape lab bridge link | Backlog grows per model; no surprise disk exhaustion |
+| 20-min WAN cut | Isolate A→B path | Producer A still commits locally within capacity; WAN queue A retains messages |
+| WAN recovers | Restore route, observe drain | WAN queue drains; remote receives all IDs with zero duplicate side effects |
+| Lost bridge ACK | Inject loss/asymmetric fault | Bridge retries; duplicate detection/app idempotency protect |
+| B restart | Stop/restart B in lab | B recovers persisted data; A reconnects and resumes |
+| A restart | Stop/restart A with WAN backlog | Durable queue and bridge resume forwarding after recovery |
+| Bad B certificate | Invalid cert SAN/CA in lab | TLS rejects; **never** falls back to plaintext/`trustAll` |
+| Bridge user lacks `send` | Revoke role on B in lab | Authz denied; A queue grows with alert |
+| B queue/process slow | Pause consumer B | Queue B grows; bridge destination pressure observed |
+| B disk near full | Simulate quota/disk cap in lab | Flow-control triggers and alerts; messages never deleted to "fix" |
+| Active-active duplicate | Deliberately replay same `eventId` | DB unique constraint blocks double side effect |
 
-**Trong mọi test**, lưu eventId, region, timestamps UTC, message count, bytes, bridge connection status, queue depth/delivering, paging, disk free, DLQ và application commit. Không chỉ nhìn “TCP connected”.
+**Across every test**, record `eventId`, region, UTC timestamps, message counts, bytes, bridge connection status, queue depth/delivering, paging, free disk, DLQ, and application commits. Never check only "TCP connected."
 
-### 13.3. Vận hành khi backlog lớn
+### 13.3. Operating During Large Backlogs
 
-Khi WAN phục hồi sau partition, tránh đẩy toàn bộ backlog sang B không giới hạn làm quá tải database hoặc API downstream. Có thể:
+When WAN recovers after a partition, avoid dumping the entire backlog onto B unrestrictedly and overwhelming downstream databases or APIs. Options:
 
-- Điều tiết producer đầu A nếu SLA cho phép.
-- Điều chỉnh concurrency của consumer B theo **capacity downstream**, không tăng vô hạn.
-- Thêm bandwidth/headroom tạm thời để drain, nếu được phép và không làm nghẽn dịch vụ khác.
-- Định nghĩa ưu tiên theo **queue/topic riêng** chỉ khi thứ tự nghiệp vụ cho phép.
-- Theo dõi message age và retry/DLQ; phân biệt poison message với network delivery failures.
+- Throttle producers at A if SLA allows.
+- Tune consumer B concurrency to match **downstream capacity**, not unboundedly.
+- Temporarily expand bandwidth/headroom to drain if permitted without starving other services.
+- Separate priorities into **distinct queues/topics** only when business ordering permits.
+- Monitor message age and retries/DLQ; distinguish poison pills from network delivery failures.
 
-Nếu backlog chứa message đã hết hạn nghiệp vụ, cần policy expiry/reconcile có phê duyệt. **Không purge queue WAN hoặc page/journal** để chạy nhanh khi chưa chấp nhận mất sự kiện.
+If backlog contains business-expired messages, apply an approved expiry/reconciliation policy. **Never purge the WAN queue or delete page/journal files** to catch up faster unless event loss has been explicitly approved.
 
-## 14. Runbook chẩn đoán: producer A thành công nhưng B không thấy message
+## 14. Diagnostic Runbook: Producer A Succeeds, Yet B Sees No Messages
 
-Đi theo từng bước, tránh đổi nhầm tầng:
+Walk step by step without changing the wrong layer:
 
-1. **A local commit:** kiểm tra producer A dùng `orders.events`, routing MULTICAST và message persistent; có entry ở `wan.region-b.out` không?
-2. **Queue WAN A:** queue depth/oldest age/delivering count; có consumer cạnh tranh nào vô tình lấy message khỏi queue nguồn không?
-3. **Core bridge:** bridge đã deploy và connected? Queue-name, forwarding-address, retry/reconnect, broker logs, confirmations có tăng không?
-4. **Transport WAN:** DNS, firewall, port, TLS handshake, SAN/truststore, packet loss, RTT và bandwidth shaping.
-5. **Remote authentication:** bridge user được B chấp nhận không, role `send` trên `orders.remote.in` có hiệu lực không?
-6. **B routing:** address ANYCAST `orders.remote.in` và queue `orders.remote.process` đã tồn tại chưa; có message vào không?
-7. **B consumer:** đang consume đúng FQQN không? Queue count, delivering, DLQ, scheduled messages, idempotency/version guard.
-8. **Storage pressure:** A/B page, journal, disk free và flow-control; bridge không thể khắc phục B disk full bằng retry ngắn hơn.
-9. **Correlate eventId:** tìm event ở source, WAN queue, destination, app log và DB processed_events; đừng suy chỉ từ queue count hiện tại.
-10. **Phân loại RPO/RTO:** Nếu A mất hẳn, event chưa replicate nằm ở đâu? Nếu WAN trở lại, drain có đủ headroom không?
+1. **A local commit:** verify producer A uses `orders.events`, MULTICAST routing, and persistent delivery; is there an entry in `wan.region-b.out`?
+2. **WAN queue A:** check queue depth/oldest age/delivering count; did a competing consumer accidentally drain the source queue?
+3. **Core bridge:** is the bridge deployed and connected? Check `queue-name`, `forwarding-address`, retry/reconnect, broker logs, and whether confirmations increase.
+4. **WAN transport:** check DNS, firewalls, ports, TLS handshake, SAN/truststore, packet loss, RTT, and bandwidth shaping.
+5. **Remote auth:** does B accept the bridge user, and is `send` role active on `orders.remote.in`?
+6. **B routing:** do ANYCAST address `orders.remote.in` and queue `orders.remote.process` exist; are messages entering?
+7. **B consumer:** is it consuming the exact FQQN? Check queue count, delivering, DLQ, scheduled messages, and idempotency/version guards.
+8. **Storage pressure:** check A/B paging, journal, free disk, and flow control; shorter bridge retries cannot fix B disk full.
+9. **Correlate `eventId`:** trace the event across source, WAN queue, destination, app logs, and DB `processed_events`; never guess from current queue depth alone.
+10. **Classify RPO/RTO:** if A died permanently, where are unreplicated events? When WAN returns, is drain headroom adequate?
 
-**Tách lỗi theo dấu hiệu:** Nếu `wan.region-b.out` không có message thì xem producer/routing A; nếu queue WAN có backlog nhưng B không nhận thì xem bridge/WAN/B auth; nếu queue B có message nhưng app chưa xử lý thì xem consumer/downstream/DLQ. Những lỗi ấy đòi biện pháp hoàn toàn khác nhau.
+**Isolate by symptom:** If `wan.region-b.out` has no messages, inspect producer/routing on A; if WAN queue has backlog while B gets nothing, inspect bridge/WAN/B auth; if queue B has messages yet app hasn't processed them, inspect consumer/downstream/DLQ. Each failure calls for completely different actions.
 
-## 15. Sai lầm thiết kế phải tránh
+## 15. Design Mistakes to Avoid
 
-### 15.1. “Dùng hai broker là có RPO 0”
+### 15.1. "Two Brokers Means RPO 0"
 
-Hai broker độc lập với bridge **bất đồng bộ** không bảo đảm mọi event đã commit tại A đều được B nhận khi A mất hoàn toàn. Muốn RPO 0 cần một cơ chế đồng bộ/đồng thuận và đánh đổi latency/availability được thiết kế riêng; không tự gắn nhãn exactly-once cho bridge.
+Two independent brokers joined by an **asynchronous** bridge do not guarantee every event committed on A reached B if A is permanently lost. Achieving `RPO 0` requires a synchronous/consensus mechanism with explicit latency/availability trade-offs; never label a bridge exactly-once.
 
-### 15.2. “Reconnect vô hạn nghĩa là hệ thống chịu được WAN chết vô hạn”
+### 15.2. "Infinite Reconnect Means Infinite WAN Outage Tolerance"
 
-Không. Backlog và disk ở A có giới hạn. `reconnect-attempts=-1` chỉ nói client tiếp tục thử; cần capacity alert, backpressure và quyết định khi volume gần đầy.
+False. Backlog and disk on A are finite. `reconnect-attempts=-1` only keeps the client retrying; you still need capacity alerts, backpressure, and actions when storage approaches full.
 
-### 15.3. “Bridge window 1 MiB tức link bị giới hạn ở 1 MiB/s”
+### 15.3. "1 MiB Bridge Window Caps the Link at 1 MiB/s"
 
-Sai. Window là flow-control/in-flight confirmation budget, không phải bandwidth limiter. Dùng đo bytes/sec và QoS/rate limiting ở tầng thích hợp.
+False. The window is a flow-control/in-flight confirmation budget, not a bandwidth limiter. Measure bytes/sec and enforce QoS/rate limiting at the proper layer.
 
-### 15.4. “Duplicate detection = exactly-once nghiệp vụ”
+### 15.4. "Duplicate Detection = Business Exactly-Once"
 
-Sai. Cache có phạm vi và giới hạn, còn crash giữa DB commit và JMS ACK gây redelivery. Dùng unique eventId và transaction ở consumer.
+False. Caches are scoped and bounded, and crashes between DB commit and JMS ACK still trigger redelivery. Use unique `eventId` and consumer transactions.
 
-### 15.5. “Có JMSXGroupID thì toàn vùng A/B xử lý đúng một thứ tự”
+### 15.5. "With `JMSXGroupID`, Both Regions A/B Process in One Global Order"
 
-Không. Grouping có scope theo queue/consumer ownership; nhiều producer, bridges và replay có thể làm thứ tự nghiệp vụ khác nhau. Dùng aggregateVersion và source sequencing thực.
+No. Grouping scopes to queue/consumer ownership; multiple producers, bridges, and replays can change business order. Use `aggregateVersion` and authoritative source sequencing.
 
-### 15.6. “Bridge hai chiều cho cùng address sẽ tự đồng bộ mọi thứ”
+### 15.6. "Bidirectional Bridges on One Address Sync Everything Automatically"
 
-Có thể tạo echo loop, duplicate và active-active conflict. Cần hướng dữ liệu rõ, origin/hop guards hoặc ownership, không dùng topology đối xứng ngẫu nhiên.
+Can cause echo loops, duplicates, and active-active conflicts. Require clear data direction, origin/hop guards, or ownership—never arbitrary symmetric configs.
 
-### 15.7. “Chỉ test bằng cách kill broker”
+### 15.7. "Testing Only by Killing a Broker"
 
-Không đủ. Cần RTT cao, packet loss, asymmetric ACK loss, B backpressure, TLS/ACL failure, recovery queue và **disk near-full** trong môi trường cách ly.
+Insufficient. Test high RTT, packet loss, asymmetric ACK loss, B backpressure, TLS/ACL failures, queue recovery, and **near-full disks** in isolated environments.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Producer A commit thành công rồi WAN đứt, B không nhận được event. A có sai không?**  
-Không nhất thiết. Với async bridge, A đã commit **local**; event còn phải được forward qua queue WAN. Cần xem RPO contract và backlog/source durability.
+**1. Producer A commits successfully, then WAN breaks so B never gets the event. Did A fail?**  
+Not necessarily. With an async bridge, A committed **locally**; the event still awaits forwarding from the WAN queue. Review the RPO contract and source backlog/durability.
 
-**2. B đã ghi message nhưng A không nhận confirm, sự cố nào xảy ra?**  
-Bridge có thể forward lại. Duplicate detection broker B giảm duplicate trong phạm vi cache, consumer vẫn phải idempotent.
+**2. B persisted a message, yet A missed confirmation. What fault occurred?**  
+The bridge may re-forward. Broker B's duplicate detection suppresses duplicates within its cache window; consumers must still be idempotent.
 
-**3. Vì sao link 40 Mbit/s có thể vẫn không chuyển được 610 message 8 KiB mỗi giây?**  
-610 là **giới hạn lý tưởng theo payload**; Core/TLS/TCP overhead, loss, persistence, flow control và luồng tranh chấp làm effective rate thấp hơn.
+**3. Why might a 40 Mbit/s link still fail to transfer 610 8-KiB messages per second?**  
+610 is the **ideal payload ceiling**; Core/TLS/TCP overhead, packet loss, persistence, flow control, and competing traffic lower effective throughput.
 
-**4. WAN mất 20 phút với 300 msg/s, 8 KiB/message. A cần tối thiểu bao nhiêu payload storage?**  
-360.000 message, khoảng **2,75 GiB payload**; thực tế phải dự phòng journal/page metadata, HA, disk watermark và tăng trưởng giờ cao điểm.
+**4. WAN drops for 20 minutes at 300 msg/s, 8 KiB/message. What minimum payload storage does A need?**  
+360,000 messages, roughly **2.75 GiB payload**; in practice reserve extra for journal/page metadata, HA, disk watermarks, and peak bursts.
 
-**5. WAN phục hồi, bridge chuyển 450 msg/s nhưng producer tiếp tục 300 msg/s. Bao lâu rút hết 360.000 message?**  
-Khoảng **40 phút** trong mô hình tốc độ ổn định, chưa tính biến động và queue downstream.
+**5. WAN recovers; bridge forwards 450 msg/s while producer continues at 300 msg/s. How long to drain 360,000 messages?**  
+Roughly **40 minutes** under steady rates, excluding variance and downstream queue effects.
 
-**6. Khi nào nên dùng Artemis federation thay vì Core bridge?**  
-Khi cần mô hình queue/address federation theo policy/demand và hỗ trợ phiên bản/topology; Core bridge phù hợp luồng forward **một queue nguồn cố định**. Cả hai cần test failure/duplicates.
+**6. When choose Artemis federation over a Core bridge?**  
+When you need policy/demand-based queue/address federation supported by your version/topology; Core bridges suit forwarding from **a fixed source queue**. Both require failure/duplicate testing.
 
-**7. Có thể dùng cùng bridge config với ActiveMQ Classic không?**  
-Không. Classic dùng Network of Brokers/Network Connector (thường OpenWire), policy demand/networkTTL/conduit; Artemis Core bridge dùng queue-name/forwarding-address và Core connector.
+**7. Can the exact same bridge config be used with ActiveMQ Classic?**  
+No. Classic uses Network of Brokers/`networkConnector` (typically OpenWire) with demand/`networkTTL`/conduit policies; Artemis Core bridge uses `queue-name`/`forwarding-address` and Core connectors.
 
-**8. B thấy message trong queue nhưng business handler chưa commit thì bridge đã hoàn thành chưa?**  
-Bridge có thể đã hoàn thành **forward**. Business commit/ACK là mốc độc lập, phải có consumer monitoring và idempotency.
+**8. B sees the message in its queue while the business handler has not committed yet. Is the bridge done?**  
+The bridge may have completed **forwarding**. Business commit/ACK is an independent milestone requiring consumer monitoring and idempotency.
 
-## 17. Checklist triển khai liên vùng
+## 17. Cross-Region Deployment Checklist
 
-- [ ] Đã định nghĩa SLA/SLO: source availability, cross-region RPO, RTO drain, processing lag và duplicate tolerance.
-- [ ] Có topology tách vùng, **một chiều A→B** với queue nguồn riêng hoặc thiết kế hai chiều không vòng lặp.
-- [ ] Publisher route đúng MULTICAST để tạo bản local và WAN; không có competing consumer cho WAN queue.
-- [ ] Bridge dùng đúng `queue-name`, `forwarding-address`, CORE connector/acceptor và user có quyền `send` ở B.
-- [ ] TLS hai đầu đúng CA/SAN/hostname; secret không commit Git, network policy giới hạn port WAN.
-- [ ] Reconnect/backoff không gây storm; error auth/TLS được phân loại khỏi network outage.
-- [ ] Có duplicate detection ở broker và **unique eventId + idempotent DB** ở consumer.
-- [ ] Có aggregateVersion nếu nghiệp vụ cần ordering; không coi group ID là global lock.
-- [ ] Đã tính \(\lambda \times s\), bandwidth budget, RTT/BDP, backlog outage và thời gian drain có headroom.
-- [ ] Có disk margin và alert page/journal/backlog age khi WAN đứt; không dựa vào retry vô hạn.
-- [ ] Có giới hạn ingress/egress QoS thích hợp; không hiểu sai confirmation window là bandwidth limit.
-- [ ] Đã test full partition, asymmetric loss, delay, throttling, B disk pressure và broker restarts.
-- [ ] Có kiểm thử destination routing và security deny cases.
-- [ ] Có metrics trên **cả A và B**, correlation bằng eventId, log UTC, DLQ/redelivery và business commit.
-- [ ] Đã phân biệt Artemis Core bridge, Artemis federation, cluster và Classic Network of Brokers.
-- [ ] Không purge/delete queue hoặc xóa journal/page để xử lý sự cố WAN.
+- [ ] Defined SLA/SLO: source availability, cross-region RPO, drain RTO, processing lag, duplicate tolerance.
+- [ ] Region-isolated topology, **unidirectional A→B** with dedicated source queue or loop-free bidirectional design.
+- [ ] Publisher routes via MULTICAST to create local and WAN copies; no competing consumers on the WAN queue.
+- [ ] Bridge uses right `queue-name`, `forwarding-address`, CORE connector/acceptor, and a user with `send` on B.
+- [ ] TLS at both ends uses valid CA/SAN/hostname; no secrets committed to Git; network policy restricts WAN ports.
+- [ ] Reconnect/backoff avoids storms; auth/TLS errors separated from network outages.
+- [ ] Broker duplicate detection enabled alongside **unique `eventId` + idempotent DB** at consumers.
+- [ ] `aggregateVersion` enforced if ordering is required; group IDs not treated as global locks.
+- [ ] Calculated \(\lambda \times s\), bandwidth budget, RTT/BDP, outage backlog, and drain time with headroom.
+- [ ] Disk margins and alerts for paging/journal/backlog age during WAN outages; not relying on infinite retries.
+- [ ] Proper ingress/egress QoS limits; confirmation windows not mistaken for bandwidth caps.
+- [ ] Tested full partitions, asymmetric loss, delay, throttling, B disk pressure, and broker restarts.
+- [ ] Tested destination routing and security deny cases.
+- [ ] Metrics on **both A and B**, correlated by `eventId`, UTC logs, DLQ/redelivery, and business commits.
+- [ ] Distinguished Artemis Core bridge, Artemis federation, clusters, and Classic Network of Brokers.
+- [ ] Never purge/delete queues or remove journal/page files to resolve WAN incidents.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Kết nối liên vùng đáng tin cậy bắt đầu bằng ranh giới trách nhiệm rõ ràng:** broker A commit local, queue WAN giữ sự kiện trong lúc mất mạng, bridge chuyển bất đồng bộ tới broker B, rồi consumer B hoàn tất nghiệp vụ độc lập. RTT cao làm các vòng xác nhận/flow-control ảnh hưởng throughput; packet loss và mất ACK tạo trạng thái gửi chưa chắc chắn; giới hạn băng thông khiến backlog cần disk và thời gian drain được tính trước.
+**Reliable cross-region connections start with clear responsibility boundaries:** broker A commits locally, the WAN queue retains events during outages, the bridge forwards asynchronously to broker B, and consumer B completes business work independently. High RTT lets confirmation/flow-control round-trips cap throughput; packet loss and lost ACKs produce uncertain send outcomes; bandwidth limits require pre-sizing backlog disk and drain times.
 
-**Artemis Core bridge** thích hợp cho luồng forward một queue nguồn cố định, có retry/duplicate detection và TLS; **Classic Network of Brokers** có cơ chế demand forwarding khác. Không giải pháp nào tự cấp exactly-once end-to-end, global ordering hay RPO 0 xuyên vùng. Thiết kế phải kết hợp **queue durable, bandwidth/headroom, backpressure, TLS/ACL, idempotent consumer, versioning, quan sát hai vùng và fault injection** để đường truyền vẫn vận hành an toàn khi liên kết không hoàn hảo.
+**Artemis Core bridges** fit fixed-source-queue forwarding with retries, duplicate detection, and TLS; **Classic Network of Brokers** uses different demand-forwarding mechanics. Neither provides automatic end-to-end exactly-once, global ordering, or cross-region RPO 0. Sound designs combine **durable queues, bandwidth headroom, backpressure, TLS/ACLs, idempotent consumers, versioning, dual-region observability, and fault injection** so links remain safe even across imperfect networks.

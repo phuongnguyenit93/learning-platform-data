@@ -1,320 +1,320 @@
-# TLS termination và giao thức trên từng chặng phía sau
+# TLS termination and protocols at downstream hops
 
-Bạn mở `https://api.example/v1/orders/42`. Trình duyệt cho biết kết nối sử dụng HTTPS. Liệu như vậy đã chứng minh **toàn bộ đường đi từ trình duyệt tới service xử lý đơn hàng đều được mã hóa TLS**? Chưa chắc. Có thể CDN hoặc reverse proxy đã kết thúc kết nối TLS từ trình duyệt, giải mã HTTP, rồi gọi backend trên một kết nối khác. Kết nối phía sau có thể dùng HTTP/1.1 cleartext, HTTP/2 qua TLS, hoặc một giao thức khác theo kiến trúc được thiết kế.
+You open `https://api.example/v1/orders/42`. The browser indicates the connection uses HTTPS. Does that prove **the entire path from browser to order-processing service is TLS-encrypted**? Not necessarily. A CDN or reverse proxy may have terminated the browser's TLS connection, decrypted the HTTP message, and called the backend over a separate connection. That downstream connection might use cleartext HTTP/1.1, HTTP/2 over TLS, or another protocol per the system's architecture.
 
-Hiểu **TLS termination** (điểm kết thúc TLS) là chìa khóa để không nhầm “HTTPS ở URL công khai” với “mọi hop đều an toàn”, không nhầm chứng thư của edge với danh tính upstream, và không nhầm phiên bản HTTP client sử dụng với phiên bản mà backend thực sự nhận. Một hệ thống có thể nhận HTTP/3 từ client nhưng gọi HTTP/1.1 ở phía sau, hoặc có mTLS giữa các service dù request đầu vào chỉ dùng HTTPS một chiều.
+Understanding **TLS termination** is the key to not confusing "HTTPS in the public URL" with "every hop is secure," not confusing the edge's certificate with upstream identity, and not assuming the HTTP version used by the client is the version the backend actually receives. A system may receive HTTP/3 from clients while calling HTTP/1.1 behind the edge, or enforce mTLS between services even when inbound requests only use one-way HTTPS.
 
-Bài thuộc chương **Trung gian HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Nó gắn kiến thức URL, method, status code, header, body, phiên bản giao thức và kết nối với hành trình thực tế của request–response, các quyết định cache/redirect/content negotiation và chẩn đoán lỗi truyền tải.
+This lesson belongs to the **HTTP Intermediaries** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. It connects knowledge of URLs, methods, status codes, headers, bodies, protocol versions, and connections to the real request–response path, cache/redirect/content-negotiation decisions, and transport error diagnostics.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ ranh giới TLS và HTTP ở **từng hop**, phân biệt TLS passthrough, TLS termination và TLS re-encryption/bridging.
-- Giải thích HTTPS, xác thực chứng thư, **SNI**, **ALPN**, HTTP `Host`/`:authority` và upstream identity — những thứ liên quan nhưng không đồng nghĩa.
-- Đọc mô hình client HTTP/3 → edge HTTP/2 → backend HTTP/1.1 mà không giả định một phiên bản duy nhất cho toàn hành trình.
-- Phân biệt **TLS một chiều**, **mutual TLS (mTLS)**, xác thực người dùng ở tầng ứng dụng và proxy-trusted identity.
-- Hiểu vì sao gateway phải xử lý message framing, `Connection`, `Transfer-Encoding` và trailers khi đổi phiên bản HTTP.
-- Giải thích các lỗi redirect vòng, cookie `Secure`, `Forwarded`/`X-Forwarded-Proto` giả mạo, certificate mismatch, `421`, `502`, `503` và `504`.
-- Phân tích streaming, WebSocket, gRPC, HTTP/3 QUIC, drain/retry và nguy cơ replay của early data.
-- Sử dụng Java 11 để mô phỏng cấu hình client và lựa chọn upstream **không phát sinh network I/O**.
+- Draw TLS and HTTP boundaries at **each hop**, distinguishing TLS passthrough, TLS termination, and TLS re-encryption/bridging.
+- Explain HTTPS, certificate verification, **SNI**, **ALPN**, HTTP `Host`/`:authority`, and upstream identity — related concepts that are not synonymous.
+- Read a model such as HTTP/3 client → HTTP/2 edge → HTTP/1.1 backend without assuming a single protocol version across the journey.
+- Distinguish **one-way TLS**, **mutual TLS (mTLS)**, application-layer user authentication, and proxy-trusted identity.
+- Understand why a gateway must handle message framing, `Connection`, `Transfer-Encoding`, and trailers when translating HTTP versions.
+- Explain redirect loops, `Secure` cookies, spoofed `Forwarded`/`X-Forwarded-Proto`, certificate mismatches, `421`, `502`, `503`, and `504`.
+- Analyze streaming, WebSocket, gRPC, HTTP/3 QUIC, draining/retries, and early-data replay risks.
+- Use Java 11 to model client configuration and upstream selection **without generating network I/O**.
 
-## 1. Phân biệt HTTPS, TLS, HTTP và các chặng kết nối
+## 1. Distinguishing HTTPS, TLS, HTTP, and connection hops
 
-Một URL HTTPS cung cấp **scheme** và **authority** để client biết tài nguyên cần truy cập:
+An HTTPS URL provides the **scheme** and **authority** telling the client which resource to access:
 
 ~~~text
 https://api.example/v1/orders/42
-│       │           └── path tài nguyên
+│       │           └── resource path
 │       └── public authority
-└── scheme HTTPS
+└── HTTPS scheme
 ~~~
 
-Khi giao tiếp trực tiếp, client thường thiết lập một kết nối transport, thực hiện TLS với server, xác thực server theo tên đích rồi trao đổi HTTP bên trong kênh đã bảo vệ. Nhưng khi có intermediary, mỗi liên kết có thể là **một kết nối mới** với vai trò và chính sách bảo mật khác.
+In direct communication, the client normally establishes one transport connection, performs TLS with the server, verifies the server against the target name, and exchanges HTTP inside the protected channel. When intermediaries are present, however, each link can be a **new connection** with different roles and security policies.
 
 ~~~mermaid
 flowchart LR
     C["Browser"] -->|"TLS A: public HTTPS"| E["Edge / reverse proxy"]
-    E -->|"Kết nối B: HTTP hoặc HTTPS"| G["Gateway"]
-    G -->|"Kết nối C: HTTP hoặc HTTPS"| O["Origin service"]
+    E -->|"Connection B: HTTP or HTTPS"| G["Gateway"]
+    G -->|"Connection C: HTTP or HTTPS"| O["Origin service"]
 ~~~
 
-Ba câu hỏi phải được trả lời **riêng**:
+Three questions must be answered **separately**:
 
-1. **Ai đang kết nối với ai?** Client ↔ edge, edge ↔ gateway, gateway ↔ service.
-2. **TLS chấm dứt ở đâu?** Mỗi hop có TLS hay không; ai có quyền đọc HTTP content.
-3. **Phiên bản HTTP trên từng hop là gì?** HTTP/1.1, HTTP/2, HTTP/3 hay một protocol khác.
+1. **Who connects to whom?** Client ↔ edge, edge ↔ gateway, gateway ↔ service.
+2. **Where does TLS terminate?** Does each hop have TLS, and who is permitted to read HTTP content?
+3. **What is the HTTP version on each hop?** HTTP/1.1, HTTP/2, HTTP/3, or another protocol?
 
-Không thể suy câu trả lời cho câu 2 hoặc 3 chỉ bằng cách nhìn thấy chuỗi `https://` trong thanh địa chỉ.
+You cannot deduce answers to questions 2 or 3 merely from seeing `https://` in the address bar.
 
-### 1.1. End-to-end HTTP semantics không tự đồng nghĩa end-to-end TLS
+### 1.1. End-to-end HTTP semantics do not imply end-to-end TLS
 
-HTTP giữ những khái niệm như `GET`, `POST`, `200 OK`, `Content-Type` hay `Cache-Control` qua nhiều phiên bản và nhiều intermediary. Nhưng TLS bảo vệ **một kết nối theo ranh giới phiên TLS**; nếu edge kết thúc TLS rồi tạo phiên mới, các byte HTTP đã được **giải mã tại edge**.
+HTTP preserves concepts like `GET`, `POST`, `200 OK`, `Content-Type`, or `Cache-Control` across versions and intermediaries. TLS, however, protects **a single connection within the boundary of a TLS session**; if the edge terminates TLS and opens a new session, the HTTP bytes have been **decrypted at the edge**.
 
-Ví dụ:
+Example:
 
 ~~~text
-HTTP request logic: GET /v1/orders/42
+Logical HTTP request: GET /v1/orders/42
 
 Client == TLS A ==> Gateway -- HTTP/1.1 --> Origin
-                    (đọc được HTTP)
+                    (can read HTTP)
 ~~~
 
-HTTP message vẫn có thể mang cùng method/target ngữ nghĩa, nhưng TLS A **không đi xuyên** gateway. Vì vậy câu “request có ngữ nghĩa end-to-end” không cấp cho nó tính bảo mật end-to-end về mặt mã hóa.
+The HTTP message retains its end-to-end method/target semantics, yet TLS A **does not pass through** the gateway. Therefore, saying "requests have end-to-end semantics" does not give them end-to-end cryptographic confidentiality.
 
-### 1.2. Phân biệt encryption in transit và bảo vệ dữ liệu tại điểm kết thúc
+### 1.2. Distinguishing encryption in transit from data protection at endpoints
 
-TLS giúp bảo vệ bí mật, tính toàn vẹn và xác thực của **kênh kết nối theo cấu hình đúng**. TLS không tự:
+TLS protects confidentiality, integrity, and authentication of a **properly configured connection channel**. TLS alone does not:
 
-- Ngăn một proxy được tin cậy nhưng bị xâm nhập đọc request.
-- Ngăn credentials xuất hiện trong access log.
-- Ngăn backend cấp quyền sai cho user.
-- Ngăn cache trả dữ liệu của tenant A cho tenant B.
-- Bảo đảm body đã được mã hóa ở mức ứng dụng khi nằm trong RAM hay trên disk.
+- Prevent a trusted-but-compromised proxy from reading requests.
+- Keep credentials out of access logs.
+- Prevent a backend from granting wrong permissions to a user.
+- Prevent a cache from serving tenant A's data to tenant B.
+- Guarantee the body is application-layer encrypted while in RAM or on disk.
 
-Đừng đánh giá bảo mật chỉ bằng biểu tượng ổ khóa trình duyệt; hãy đánh giá **toàn chuỗi hop và bên được phép giải mã**.
+Do not judge security solely by the browser padlock icon; evaluate the **entire hop chain and which parties are allowed to decrypt**.
 
-## 2. Ba mô hình phổ biến: passthrough, termination và re-encryption
+## 2. Three common models: passthrough, termination, and re-encryption
 
 ### 2.1. TLS passthrough
 
 ~~~mermaid
 flowchart LR
-    C["Client"] -->|"TLS được duy trì qua edge"| L["L4 / TLS passthrough"]
-    L -->|"Chuyển tiếp byte TLS"| O["TLS endpoint backend"]
+    C["Client"] -->|"TLS maintained across edge"| L["L4 / TLS passthrough"]
+    L -->|"Forward TLS bytes"| O["Backend TLS endpoint"]
 ~~~
 
-Trong **TLS passthrough**, thành phần trung gian chuyển tiếp lưu lượng TLS mà **không kết thúc phiên TLS của client**. Backend (hoặc một điểm kết thúc TLS ở phía sau) nhận handshake TLS và giải mã application data.
+In **TLS passthrough**, the intermediary forwards TLS traffic **without terminating the client's TLS session**. The backend (or a downstream TLS endpoint) receives the TLS handshake and decrypts application data.
 
-Hệ quả:
+Consequences:
 
-- Trung gian passthrough **không tự đọc được method, path, cookies hoặc HTTP body** đang được TLS mã hóa.
-- Nó có thể cân bằng tải theo thông tin mạng/kết nối; trong một số kiến trúc có thể quan sát một phần metadata handshake như SNI khi không được bảo vệ, nhưng **không có HTTP path** để route ở L7.
-- Chứng thư server mà client xác thực thường thuộc endpoint TLS **phía sau**, không phải một chứng thư được edge kết thúc.
-- Nếu cần WAF xem HTTP content hoặc route theo `/v1/orders`, phải có điểm **giải mã HTTP được ủy quyền** ở đâu đó.
+- A passthrough intermediary **cannot inherently read TLS-encrypted methods, paths, cookies, or HTTP bodies**.
+- It can load-balance using network/connection info; in some architectures it may inspect unencrypted handshake metadata such as SNI, yet **has no HTTP path** for L7 routing.
+- The server certificate the client verifies typically belongs to the **downstream** TLS endpoint, not an edge-terminated certificate.
+- If a WAF needs to inspect HTTP content or route by `/v1/orders`, an **authorized HTTP decryption point** must exist somewhere.
 
-**Cẩn trọng với thuật ngữ:** “L4 load balancer” không tự bảo đảm passthrough trong mọi sản phẩm; một sản phẩm có thể có cả chế độ passthrough và TLS termination.
+**Caution with terminology:** "L4 load balancer" does not automatically guarantee passthrough in every product; one product can offer both passthrough and TLS termination modes.
 
-### 2.2. TLS termination tại edge
+### 2.2. TLS termination at the edge
 
 ~~~mermaid
 flowchart LR
-    C["Client"] -->|"HTTPS / TLS A"| E["Reverse proxy: kết thúc TLS A"]
-    E -->|"HTTP cleartext B"| O["Origin"]
+    C["Client"] -->|"HTTPS / TLS A"| E["Reverse proxy: terminates TLS A"]
+    E -->|"Cleartext HTTP B"| O["Origin"]
 ~~~
 
-Ở mô hình này:
+In this model:
 
-1. Client xác thực chứng thư public của edge cho origin mà mình truy cập.
-2. Edge hoàn thành TLS handshake và **giải mã request HTTP**.
-3. Edge thực hiện route/auth/WAF/cache hoặc chuyển tiếp.
-4. Edge gửi request upstream qua **kết nối B riêng**, ví dụ HTTP/1.1 không có TLS.
+1. The client verifies the edge's public certificate for the origin it accesses.
+2. The edge completes the TLS handshake and **decrypts the HTTP request**.
+3. The edge performs routing/auth/WAF/caching or forwarding.
+4. The edge sends the upstream request over a **separate connection B**, e.g., HTTP/1.1 without TLS.
 
-Ưu điểm: edge có thể triển khai route theo host/path, xử lý CORS, cache và các policy HTTP. Rủi ro: đoạn **edge → origin** không được mã hóa ở ví dụ, nên phải đánh giá network trust, dữ liệu nhạy cảm, quyền nghe lén và chính sách môi trường triển khai.
+Pros: the edge can implement host/path routing, CORS handling, caching, and HTTP policies. Risk: the **edge → origin** leg is unencrypted in this example, so network trust, data sensitivity, eavesdropping risks, and deployment policy must be evaluated.
 
-HTTP cleartext trong mạng nội bộ **không mặc định luôn sai trong mọi hạ tầng**, nhưng không thể nói “đã mã hóa toàn hành trình”. Hệ thống yêu cầu bảo vệ dữ liệu cao thường dùng TLS cho cả chặng upstream.
+Cleartext HTTP on an internal network **is not automatically wrong in every infrastructure**, yet cannot be described as "encrypted end-to-end." Systems handling sensitive data commonly use TLS on the upstream leg as well.
 
-### 2.3. TLS termination rồi re-encryption (TLS bridging)
+### 2.3. TLS termination followed by re-encryption (TLS bridging)
 
 ~~~mermaid
 flowchart LR
-    C["Client"] -->|"TLS A: client ↔ edge"| E["Edge: giải mã và xử lý HTTP"]
+    C["Client"] -->|"TLS A: client ↔ edge"| E["Edge: decrypt and process HTTP"]
     E -->|"TLS B: edge ↔ origin"| O["Origin"]
 ~~~
 
-Ở đây có **hai phiên TLS độc lập**:
+Here there are **two independent TLS sessions**:
 
-- **TLS A:** client xác thực điểm kết thúc public (edge) theo URL.
-- **TLS B:** edge đóng vai TLS client, xác thực origin/upstream theo danh tính được cấu hình.
+- **TLS A:** the client authenticates the public termination point (edge) per URL.
+- **TLS B:** the edge acts as a TLS client, authenticating the origin/upstream per configured identity.
 
-Edge vẫn **đọc được HTTP** tại điểm giữa. Re-encryption giúp bảo vệ dữ liệu trên hop B nhưng **không tạo một phiên TLS xuyên suốt client → origin**.
+The edge still **reads HTTP** in the middle. Re-encryption protects data on hop B, **without creating a single continuous TLS session from client → origin**.
 
-| Mô hình | Ai đọc HTTP request ở edge? | Có TLS trên edge → backend? | Có route theo path tại edge? |
+| Model | Who reads HTTP request at edge? | Is there TLS on edge → backend? | Can edge route by path? |
 |---|---|---|---|
-| Passthrough thuần | Không | TLS đi xuyên tới endpoint phía sau | Không, nếu không giải mã HTTP |
-| Termination + HTTP upstream | Có | Không | Có |
-| Termination + HTTPS upstream | Có | Có, phiên TLS mới | Có |
-| Termination + mTLS upstream | Có | Có, hai phía upstream xác thực bằng chứng thư nếu cấu hình đúng | Có |
+| Pure passthrough | No | TLS passes through to downstream endpoint | No, without decrypting HTTP |
+| Termination + HTTP upstream | Yes | No | Yes |
+| Termination + HTTPS upstream | Yes | Yes, new TLS session | Yes |
+| Termination + mTLS upstream | Yes | Yes, both upstream sides verify certificates if configured properly | Yes |
 
-**Không đồng nhất “TLS bridging” với “TLS passthrough”.** Cả hai có thể có TLS ở phía sau, nhưng chỉ passthrough mới giữ nguyên kênh TLS client tới endpoint xa mà không giải mã tại trung gian.
+**Do not equate "TLS bridging" with "TLS passthrough."** Both may have TLS behind the edge, yet only passthrough preserves the client's TLS channel all the way to the distant endpoint without intermediate decryption.
 
-## 3. TLS một chiều và mTLS: xác thực ai?
+## 3. One-way TLS and mTLS: authenticating whom?
 
-### 3.1. HTTPS/TLS một chiều thông thường
+### 3.1. Standard one-way HTTPS/TLS
 
-Trong kết nối HTTPS thông dụng, TLS client kiểm tra danh tính server:
+In an everyday HTTPS connection, the TLS client verifies the server's identity:
 
 ~~~text
 Browser -- TLS --> api.example
-   kiểm tra server certificate và tên đích theo policy tin cậy
+   verifies server certificate and target name per trust policy
 ~~~
 
-Server trình chứng thư phù hợp và hoàn thành handshake; client xác thực chuỗi chứng thư, thời hạn, danh tính hostname và các điều kiện của trust policy. **Điều này không chứng minh người dùng đã đăng nhập**: login/cookie/Bearer token thuộc tầng ứng dụng.
+The server presents an appropriate certificate and completes the handshake; the client validates certificate chain, expiration, hostname identity, and trust policy conditions. **This does not prove the user is logged in**: login/cookies/Bearer tokens belong to the application layer.
 
-### 3.2. Mutual TLS giữa gateway và backend
+### 3.2. Mutual TLS between gateway and backend
 
 ~~~text
 Gateway (TLS client) == mTLS ==> Backend (TLS server)
-          kiểm tra server cert   kiểm tra client cert
+          verifies server cert   verifies client cert
 ~~~
 
-Với **mTLS**, cả hai bên được cấu hình để xác thực danh tính TLS peer. Điều đó phù hợp để bảo vệ service-to-service connections và áp dụng chính sách ai được mở kết nối tới upstream.
+With **mTLS**, both sides are configured to authenticate the TLS peer identity. That suits protecting service-to-service connections and enforcing policies on who may open connections upstream.
 
-Nhưng mTLS **không tự thay thế authorization của từng API call**. Một gateway có chứng thư hợp lệ vẫn phải kiểm tra xem request cho user A có được đọc đơn hàng của user B hay không.
+Yet mTLS **does not replace per-API-call authorization**. A gateway holding a valid certificate must still verify whether a request for user A is authorized to read user B's orders.
 
-### 3.3. mTLS của client tới edge không “tự đi tiếp” sau termination
+### 3.3. Client-to-edge mTLS does not "carry forward automatically" after termination
 
-Client có thể xác thực bằng chứng thư trước edge:
+A client may authenticate with a certificate to the edge:
 
 ~~~text
 Client == client certificate + TLS A ==> Edge
 Edge   == mTLS B ==> Backend
 ~~~
 
-Backend ở TLS B **chỉ trực tiếp nhìn thấy danh tính TLS của edge**, không nhận được handshake/chứng thư TLS A như một phần tự nhiên của phiên TLS B.
+On TLS B, the backend **directly sees only the edge's TLS identity**, not TLS A's handshake or client certificate as a natural part of TLS B.
 
-Nếu backend cần biết client đã được xác thực bằng chứng thư, phải có cơ chế **truyền assertion danh tính an toàn** qua trust boundary, chẳng hạn metadata được edge xác minh, có chữ ký hoặc được bảo vệ bởi kênh nội bộ theo hợp đồng. Không bao giờ tin một header như:
+If the backend needs to know the client authenticated via certificate, there must be a **secure identity-assertion mechanism** across the trust boundary, such as edge-verified metadata, signatures, or an internal channel protected per contract. Never trust a header like:
 
 ~~~http
 X-Client-Cert-Verified: true
 ~~~
 
-chỉ vì client bên ngoài tự gửi nó. Edge phải loại các field giả mạo và backend chỉ tin những assertion từ các upstream được ủy quyền.
+just because an external client sent it. The edge must strip forged fields, and the backend must trust assertions only from authorized upstreams.
 
-### 3.4. TLS identity và API identity là hai tầng khác nhau
+### 3.4. TLS identity and API identity are two distinct layers
 
-| Câu hỏi | Thành phần thường chịu trách nhiệm |
+| Question | Component normally responsible |
 |---|---|
-| “Tôi đang kết nối đúng `api.example` không?” | TLS certificate/hostname validation |
-| “Gateway đang kết nối tới đúng `orders.internal` không?” | Upstream TLS validation / service identity |
-| “Caller nào được phép dùng kết nối backend?” | mTLS/service policy, network authorization |
-| “User này được xem order 42 không?” | Application authentication và authorization |
-| “Có được lưu response này cho user khác không?” | HTTP caching policy và dữ liệu nhạy cảm |
+| "Am I connected to the real `api.example`?" | TLS certificate/hostname validation |
+| "Is the gateway connected to the real `orders.internal`?" | Upstream TLS validation / service identity |
+| "Which caller is allowed to use the backend connection?" | mTLS/service policy, network authorization |
+| "Is this user allowed to view order 42?" | Application authentication and authorization |
+| "Can this response be stored for other users?" | HTTP caching policy and sensitivity rules |
 
-Không bỏ tầng authorization vì đã dùng mTLS; cũng không tắt xác thực TLS chỉ vì có Bearer token.
+Never drop authorization because mTLS is enabled; likewise, never disable TLS verification just because a Bearer token is present.
 
-## 4. Chứng thư, hostname và trust khi gọi upstream HTTPS
+## 4. Certificates, hostnames, and trust when calling HTTPS upstreams
 
-### 4.1. Xác thực đúng tên đích
+### 4.1. Verifying the right target name
 
-Gateway kết nối:
+Gateway connects to:
 
 ~~~text
 https://orders.internal:8443
 ~~~
 
-Nó nên xác thực server certificate theo **danh tính upstream được cấp phép**, chẳng hạn DNS name hoặc service identity trong certificate/trust domain phù hợp. Kiểm tra chứng thư không chỉ là “chain ký bởi CA bất kỳ”: còn cần hostname/identity matching, thời hạn và những điều kiện của chính sách xác thực.
+It should verify the server certificate against the **authorized upstream identity**, such as a DNS name or service identity in the appropriate certificate/trust domain. Certificate verification is not just "chain signed by any CA": it also requires hostname/identity matching, validity period checks, and verification policy conditions.
 
-Nếu backend chỉ có certificate cho `orders.internal` nhưng gateway dùng tên khác, đừng “sửa lỗi” bằng cách **tắt hostname verification toàn cục**. Cần sửa upstream name, certificate SAN hoặc cấu hình trust/identity phù hợp.
+If a backend only holds a certificate for `orders.internal` while the gateway uses a different name, do not "fix" it by **disabling hostname verification globally**. Fix the upstream name, certificate SAN, or trust/identity configuration properly.
 
-### 4.2. Public certificate và upstream certificate không cần giống nhau
+### 4.2. Public and upstream certificates do not have to match
 
-Ở hai phiên TLS độc lập:
+Across two independent TLS sessions:
 
 ~~~text
-Client == TLS A: cert cho api.example ==> Gateway
-Gateway == TLS B: cert cho orders.internal ==> Backend
+Client == TLS A: cert for api.example ==> Gateway
+Gateway == TLS B: cert for orders.internal ==> Backend
 ~~~
 
-Đây có thể là kiến trúc hoàn toàn hợp lý: client chỉ xác thực public origin `api.example`, còn gateway xác thực upstream `orders.internal`. **Không dùng hostname nội bộ để tạo public redirect `Location`**, và cũng không bắt backend luôn trình chứng thư public giống edge nếu upstream identity đã được thiết kế riêng.
+This can be an entirely sound architecture: the client only verifies the public origin `api.example`, while the gateway verifies upstream `orders.internal`. **Never use the internal hostname to build public `Location` redirects**, and do not force backends to always present the edge's public certificate when upstream identity is designed separately.
 
-### 4.3. Chứng thư hết hạn, CA không tin cậy và sai tên
+### 4.3. Expired certificates, untrusted CAs, and name mismatches
 
-| Lỗi | Hop thường xảy ra | Cách phân tích |
+| Failure | Likely hop | How to analyze |
 |---|---|---|
-| Client thấy certificate name mismatch | Client ↔ public edge | URL, certificate SAN, SNI, virtual host |
-| Client không tin CA public edge | Client ↔ edge | Trust store, chain, certificate deployment |
-| Gateway báo không xác thực được upstream | Edge/gateway ↔ backend | Upstream certificate, CA trust, identity matching |
-| Backend từ chối TLS client certificate | mTLS gateway ↔ backend | Client cert, policy, chain, thời hạn, quyền |
-| Chứng thư vừa rotate nhưng một phần client lỗi | Tùy hop | Deployment rollout, session reuse, cấu hình trust |
+| Client sees certificate name mismatch | Client ↔ public edge | URL, certificate SAN, SNI, virtual host |
+| Client does not trust public edge CA | Client ↔ edge | Trust store, chain, certificate deployment |
+| Gateway fails to verify upstream | Edge/gateway ↔ backend | Upstream certificate, CA trust, identity matching |
+| Backend rejects TLS client certificate | mTLS gateway ↔ backend | Client cert, policy, chain, expiration, permissions |
+| Certificate rotated yet some clients fail | Hop-dependent | Deployment rollout, session reuse, trust config |
 
-**Đừng mô tả mọi trường hợp trên là “HTTP 502” một cách tuyệt đối.** Một gateway có thể chuyển lỗi upstream TLS thành `502`, `503` hoặc response theo cấu hình. Nếu TLS client–edge không thiết lập được, client có thể **không nhận được bất kỳ HTTP response/status code nào**.
+**Do not describe all cases above categorically as "HTTP 502."** A gateway might translate an upstream TLS failure into `502`, `503`, or another configured response. If client–edge TLS fails to establish, the client may **receive no HTTP response/status code at all**.
 
-### 4.4. Rotation và tránh single point of failure
+### 4.4. Rotation and avoiding single points of failure
 
-Khi rotate certificate:
+When rotating certificates:
 
-1. Đảm bảo các certificate/CA trust hợp lệ được phân phối tới đúng TLS peers.
-2. Tránh triển khai certificate hết hạn hoặc không có SAN cho tên yêu cầu.
-3. Kiểm thử handshake từ **hop thực sử dụng** certificate, không chỉ xem file ở một máy.
-4. Quan sát lỗi xác thực theo hostname, service và connection pool.
-5. Giới hạn quyền đọc private key và có cơ chế audit.
+1. Ensure valid certificates/CA trusts are distributed to the right TLS peers.
+2. Avoid deploying expired certificates or ones lacking SANs for required names.
+3. Test handshakes from the **actual hop using** the certificate, not just inspect files on one machine.
+4. Monitor verification errors by hostname, service, and connection pool.
+5. Restrict private-key read permissions and enforce auditing.
 
-Certificate rotation thuộc **quản trị danh tính và khóa**, không phải bước thay `Content-Type` hay sửa route HTTP thông thường.
+Certificate rotation belongs to **identity and key governance**, not routine changes like changing `Content-Type` or editing an HTTP route.
 
-## 5. SNI, ALPN và HTTP authority: ba tín hiệu khác nhau
+## 5. SNI, ALPN, and HTTP authority: three different signals
 
-Ba loại thông tin này dễ được gộp thành một khái niệm “hostname/HTTP protocol” nhưng thuộc những tầng riêng:
+These three pieces of information are easily lumped together as "hostname/HTTP protocol," yet belong to separate layers:
 
-| Tín hiệu | Tầng xuất hiện | Vai trò chính |
+| Signal | Layer where it appears | Primary role |
 |---|---|---|
-| **SNI** (Server Name Indication, khi dùng) | TLS handshake | Giúp endpoint TLS chọn identity/cấu hình phù hợp với tên được gợi ý |
-| **ALPN** (Application-Layer Protocol Negotiation) | TLS handshake / TLS tích hợp trong QUIC | Thương lượng protocol ứng dụng như `h2` hoặc `http/1.1` theo khả năng hai bên |
-| `Host` (HTTP/1.1) | HTTP request | Authority của tài nguyên/request target |
-| `:authority` (HTTP/2/3) | HTTP field block | Authority trong request HTTP phiên bản mới |
-| **Upstream address/service identity** | Cấu hình routing + kết nối gateway | Đích thực tế mà gateway kết nối và xác thực |
+| **SNI** (Server Name Indication, when used) | TLS handshake | Helps the TLS endpoint select an identity/config matching the hinted name |
+| **ALPN** (Application-Layer Protocol Negotiation) | TLS handshake / TLS integrated in QUIC | Negotiates application protocol such as `h2` or `http/1.1` per mutual capability |
+| `Host` (HTTP/1.1) | HTTP request | Authority of the resource/request target |
+| `:authority` (HTTP/2/3) | HTTP field block | Request authority in newer HTTP versions |
+| **Upstream address/service identity** | Gateway routing + connection config | Actual destination the gateway connects to and verifies |
 
-### 5.1. SNI không phải Host
+### 5.1. SNI is not Host
 
-Giả sử client tạo TLS handshake với SNI `api.example`. Sau TLS, HTTP request có authority phải được server kiểm tra theo quy tắc origin/virtual host. **Không suy mọi request trên cùng connection đều có authority giống SNI ban đầu.**
+Suppose a client initiates a TLS handshake with SNI `api.example`. Over TLS, each HTTP request's authority must still be validated by the server per origin/virtual-host rules. **Do not assume every request on the same connection shares the initial SNI authority.**
 
-Đặc biệt với HTTP/2, một TLS connection có thể được sử dụng cho request tới những origin khác **khi các điều kiện coalescing và quyền phục vụ origin được đáp ứng**. Nếu server không chấp nhận một authority trên connection đó, response `421 Misdirected Request` có thể liên quan.
+Specifically with HTTP/2, one TLS connection may be used for requests to other origins **when coalescing conditions and origin-serving authority are satisfied**. If the server rejects an authority on that connection, `421 Misdirected Request` may apply.
 
-### 5.2. SNI không phải chứng cứ xác thực về user
+### 5.2. SNI is not user authentication proof
 
-SNI là thông tin hỗ trợ lựa chọn TLS context, **không phải credentials** và không có HTTP path. Nó có thể được nhìn thấy hoặc được bảo vệ khác nhau theo cơ chế TLS đang triển khai; không thiết kế authorization dựa trên một SNI string tùy ý.
+SNI is a hint for selecting a TLS context, **not credentials**, and contains no HTTP path. It may be visible or protected differently depending on deployed TLS mechanisms; never base authorization on an arbitrary SNI string.
 
-### 5.3. ALPN quyết định protocol của một kết nối, không phải toàn hệ thống
+### 5.3. ALPN decides one connection's protocol, not the whole system's
 
-Client và edge có thể thương lượng:
+Client and edge can negotiate:
 
 ~~~text
 TLS A: ALPN = h2
 ~~~
 
-Trong khi gateway tạo upstream connection:
+While the gateway opens an upstream connection:
 
 ~~~text
 TLS B: ALPN = http/1.1
 ~~~
 
-Không có mâu thuẫn: **hai kết nối TLS độc lập**, mỗi kết nối có lựa chọn protocol riêng. Việc backend chỉ hỗ trợ HTTP/1.1 không bắt buộc browser hạ xuống HTTP/1.1 nếu gateway nhận được HTTP/2 và chuyển đổi đúng.
+There is no contradiction: **two independent TLS connections**, each making its own protocol choice. A backend supporting only HTTP/1.1 does not force the browser down to HTTP/1.1 if the gateway receives HTTP/2 and translates properly.
 
-## 6. HTTP/1.1, HTTP/2 và HTTP/3 trên các hop
+## 6. HTTP/1.1, HTTP/2, and HTTP/3 across hops
 
-### 6.1. Những dạng đường đi hợp lệ
+### 6.1. Valid path combinations
 
 ~~~text
-Mô hình A
+Model A
 Client -- H1 over TLS --> Edge -- H1 cleartext --> Service
 
-Mô hình B
+Model B
 Client -- H2 over TLS --> Edge -- H1 over TLS --> Service
 
-Mô hình C
+Model C
 Client -- H3 over QUIC/TLS 1.3 --> Edge -- H2 over TLS --> Service
 
-Mô hình D
+Model D
 Client -- H2 over TLS --> Gateway -- H2 over mTLS --> Service
 ~~~
 
-Đây là các **ví dụ kiến trúc**, không phải tổ hợp bắt buộc. Một gateway có thể làm protocol conversion theo cấu hình và khả năng của từng hop.
+These are **architectural examples**, not mandatory combinations. A gateway can perform protocol conversion according to each hop's configuration and capabilities.
 
-### 6.2. So sánh lớp truyền tải
+### 6.2. Comparing transport layers
 
-| Đặc điểm | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Feature | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Cách biểu diễn HTTP message | Start-line và header lines dạng văn bản | Binary frames/streams, pseudo-headers | Field sections/frames qua QUIC streams |
-| Protocol transport điển hình | TCP, thường có TLS khi dùng HTTPS | TCP + TLS khi dùng HTTPS (cũng có một số chế độ cleartext được đặc tả) | QUIC, tích hợp TLS 1.3 |
-| Multiplex HTTP streams độc lập | Không như H2/H3 | Có | Có |
-| Connection-specific `Connection` kiểu H1 | Được dùng theo quy tắc H1 | **Bị cấm** | **Bị cấm** |
-| `Transfer-Encoding: chunked` | Có thể dùng để đóng khung H1 | **Không dùng / bị cấm** | **Không dùng / bị cấm** |
-| `Content-Encoding: gzip` | Representation metadata hợp lệ | Vẫn hợp lệ | Vẫn hợp lệ |
-| Đóng kết nối có kiểm soát | H1 connection management | Stream/`GOAWAY` và transport | QUIC stream/connection management, `GOAWAY` |
+| HTTP message representation | Text start-line and header lines | Binary frames/streams, pseudo-headers | Field sections/frames over QUIC streams |
+| Typical transport | TCP, usually TLS for HTTPS | TCP + TLS for HTTPS (cleartext modes also specified) | QUIC, integrated TLS 1.3 |
+| Independent HTTP stream multiplexing | Not like H2/H3 | Yes | Yes |
+| H1-style `Connection` field | Used per H1 rules | **Forbidden** | **Forbidden** |
+| `Transfer-Encoding: chunked` | Usable for H1 framing | **Not used / forbidden** | **Not used / forbidden** |
+| `Content-Encoding: gzip` | Valid representation metadata | Still valid | Still valid |
+| Graceful connection close | H1 connection management | Stream/`GOAWAY` and transport | QUIC stream/connection management, `GOAWAY` |
 
-**HTTP/3 không phải “HTTP/2 qua TCP có thêm TLS 1.3”.** HTTP/3 sử dụng QUIC; TLS 1.3 được tích hợp vào handshake/security của QUIC. Khi công bố hỗ trợ H3, cần đường UDP/QUIC, chính sách firewall, routing và observability tương ứng.
+**HTTP/3 is not "HTTP/2 over TCP plus TLS 1.3."** HTTP/3 uses QUIC; TLS 1.3 is integrated into QUIC's handshake and security. Advertising H3 support requires matching UDP/QUIC paths, firewall rules, routing, and observability.
 
-### 6.3. HTTP/3 ở public edge không bắt buộc backend dùng HTTP/3
+### 6.3. HTTP/3 at the public edge does not require HTTP/3 at the backend
 
-Một kiến trúc thực tế:
+A practical architecture:
 
 ~~~mermaid
 flowchart LR
@@ -323,21 +323,21 @@ flowchart LR
     G -->|"TCP/TLS + HTTP/1.1"| O["Origin"]
 ~~~
 
-Vẫn chỉ là **một request logic** tới public URL, nhưng giữa các hop có thể có ba protocol versions. Gateway sẽ:
+It remains **one logical request** to the public URL, yet three protocol versions can span the hops. The gateway will:
 
-1. Đọc HTTP semantics từ field block/stream đầu vào.
-2. Chọn target/upstream.
-3. Tạo HTTP message hợp lệ ở phiên bản đầu ra.
-4. Chuyển request content và trailer đúng định dạng.
-5. Nhận status, headers, content và tạo response hợp lệ cho hop trở lại.
+1. Extract HTTP semantics from the inbound field block/stream.
+2. Select target/upstream.
+3. Construct a valid HTTP message in the outbound version.
+4. Forward request content and trailers in the proper format.
+5. Receive status, headers, content, and build a valid response for the return hop.
 
-Không có lý do để client quan sát trực tiếp được byte framing của upstream nếu gateway chuyển đổi hợp lệ; ngược lại một lỗi conversion có thể gây `502` hoặc stream error.
+There is no reason the client should observe upstream framing bytes if the gateway translates properly; conversely, a conversion error can trigger `502` or a stream error.
 
-### 6.4. H3 được quảng bá thế nào?
+### 6.4. How is H3 advertised?
 
-Client có thể biết dịch vụ hỗ trợ HTTP/3 thông qua các cơ chế discovery/advertisement phù hợp, ví dụ `Alt-Svc` hoặc DNS HTTPS records khi được triển khai. Điều đó **không bảo đảm** mọi request sẽ dùng H3: khả năng client, mạng UDP, policy và trạng thái dịch vụ có thể khiến nó dùng H2/H1.
+Clients can learn that a service supports HTTP/3 through discovery/advertisement mechanisms such as `Alt-Svc` or DNS HTTPS records when deployed. That **does not guarantee** every request will use H3: client capabilities, UDP network conditions, policies, and service health may keep it on H2/H1.
 
-Ví dụ một response minh họa:
+An illustrative response:
 
 ~~~http
 HTTP/2 200
@@ -345,13 +345,13 @@ alt-svc: h3=":443"; ma=86400
 content-type: application/json
 ~~~
 
-Đây là **cách trình bày dễ đọc của HTTP/2 response**, không phải wire format H2. `Alt-Svc` là cơ chế công bố dịch vụ thay thế với quy tắc xác thực và sử dụng riêng; nó không tự đổi URL hiển thị hay cấp quyền bỏ qua kiểm tra TLS.
+This is a **human-readable presentation of an HTTP/2 response**, not H2 wire format. `Alt-Svc` is an alternative-service advertisement mechanism with its own validation and usage rules; it does not alter the displayed URL or grant permission to bypass TLS checks.
 
-## 7. Message framing khi đổi giao thức: phải tái tạo, không chỉ copy header
+## 7. Message framing when changing protocols: reconstruct, do not just copy headers
 
 ### 7.1. HTTP/1.1 chunked
 
-Một response H1 minh họa:
+An illustrative H1 response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -364,11 +364,11 @@ hello
 
 ~~~
 
-Các dòng trong transcript trên đại diện cho wire syntax với CRLF đúng quy tắc H1. Sau khi dechunk, content thực là **5 byte ASCII `hello`**, không có hai dòng chunk-size `5` và `0`.
+Lines in this transcript represent wire syntax with proper H1 CRLFs. After dechunking, actual content is **5 ASCII bytes `hello`**, without the chunk-size lines `5` and `0`.
 
-Nếu gateway chuyển response sang H2/H3, nó **không được** bỏ `Transfer-Encoding` nhưng để nguyên các marker chunk ở DATA frames. Gateway phải parse framing H1 và tạo content/frames cho protocol mới.
+If a gateway translates this response to H2/H3, it **must not** remove `Transfer-Encoding` while leaving chunk markers inside DATA frames. The gateway must parse H1 framing and generate content/frames for the target protocol.
 
-### 7.2. Content-Encoding không phải Transfer-Encoding
+### 7.2. Content-Encoding is not Transfer-Encoding
 
 ~~~http
 HTTP/1.1 200 OK
@@ -377,15 +377,15 @@ Content-Encoding: gzip
 Transfer-Encoding: chunked
 ~~~
 
-Ở đây:
+Here:
 
-- `Content-Type` nói media type của representation.
-- `Content-Encoding: gzip` nói content bytes cần được giải nén để đọc JSON.
-- `Transfer-Encoding: chunked` nói cách **đóng khung H1 trên hop này**.
+- `Content-Type` states the representation's media type.
+- `Content-Encoding: gzip` states the content bytes must be decompressed to read JSON.
+- `Transfer-Encoding: chunked` states the **H1 framing on this hop**.
 
-Một gateway **dechunk** content H1 có thể vẫn giữ byte gzip; khi ấy `Content-Encoding` còn đúng. Nếu gateway thực sự giải nén/biến đổi representation, nó phải cập nhật field metadata, content length, validators và cache policy khi phù hợp.
+A gateway **dechunking** H1 content can keep the gzip bytes intact; `Content-Encoding` remains valid. If the gateway actually decompresses/transforms the representation, it must update field metadata, content length, validators, and cache policy where applicable.
 
-### 7.3. `Content-Length`, stream length và mâu thuẫn nguy hiểm
+### 7.3. `Content-Length`, stream length, and dangerous conflicts
 
 ~~~http
 POST /orders HTTP/1.1
@@ -394,19 +394,19 @@ Transfer-Encoding: chunked
 Content-Length: 100
 ~~~
 
-Một sender HTTP/1.1 **không được gửi đồng thời** `Transfer-Encoding` và `Content-Length` trong cùng message. Sự bất đồng parser giữa gateway và backend về ranh giới request có thể gây **HTTP request smuggling**.
+An HTTP/1.1 sender **must not send both** `Transfer-Encoding` and `Content-Length` in the same message. Parser disagreement between gateway and backend over request boundaries can cause **HTTP request smuggling**.
 
-Một gateway cần:
+A gateway must:
 
-1. Parse đầu vào theo RFC và từ chối framing malformed/mâu thuẫn khi cần.
-2. Không forward cả hai cách diễn giải tới upstream.
-3. Khi chuyển phiên bản, tạo framing/content hợp lệ, kiểm tra content-length nếu có.
-4. Xử lý request/response có content bị giới hạn bởi method/status như `HEAD`, `204` hoặc `304` theo quy tắc riêng.
-5. Giữ trailer metadata hợp lệ theo khả năng recipient; không biến trailer thành field điều khiển framing hay authentication trái chuẩn.
+1. Parse input per RFC and reject malformed/conflicting framing as needed.
+2. Never forward both interpretations upstream.
+3. When changing versions, build valid framing/content and verify content-length if present.
+4. Handle methods/statuses with constrained content—like `HEAD`, `204`, or `304`—per their rules.
+5. Preserve valid trailer metadata per recipient capability; never let trailers control framing or subvert authentication.
 
-### 7.4. Connection-specific fields của HTTP/1.1
+### 7.4. HTTP/1.1 connection-specific fields
 
-Request H1:
+H1 request:
 
 ~~~http
 GET /items HTTP/1.1
@@ -417,23 +417,23 @@ Accept: application/json
 
 ~~~
 
-Khi forward, proxy phải loại `Connection` nhận được và các field được nó nêu, ví dụ `X-Hop-ID`. `close` chỉ nói về kết nối hiện tại, **không yêu cầu hop mới đóng giống hệt**.
+When forwarding, a proxy must remove the received `Connection` header and fields nominated by it, such as `X-Hop-ID`. `close` applies only to the current connection, **not requiring the next hop to close identically**.
 
-Trong HTTP/2 và HTTP/3, các field connection-specific kiểu H1 như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` và `Upgrade` **bị cấm**. `TE` có ngoại lệ giới hạn ở request với giá trị `trailers`. Không chuyển các field bị cấm sang H2/H3 để “giữ keep-alive”.
+In HTTP/2 and HTTP/3, H1-style connection-specific fields such as `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding`, and `Upgrade` are **forbidden**. `TE` has a limited exception in requests for value `trailers`. Never forward forbidden fields into H2/H3 to "keep keep-alive."
 
-## 8. Public scheme HTTPS và thông tin forwarded tới backend
+## 8. Public HTTPS scheme and forwarded info to the backend
 
-Với TLS termination ở edge:
+With TLS termination at the edge:
 
 ~~~text
 Browser --HTTPS--> Edge --HTTP--> Backend
 ~~~
 
-Backend có thể thấy kết nối trực tiếp từ edge là **HTTP cleartext**, nhưng URL public mà browser gọi là HTTPS. Sự khác nhau này ảnh hưởng việc tạo redirect, absolute URL, cookie và chính sách HTTPS.
+The backend sees its direct connection from the edge as **cleartext HTTP**, yet the public URL the browser called is HTTPS. This mismatch affects generating redirects, absolute URLs, cookies, and HTTPS policies.
 
-### 8.1. Một ví dụ request upstream có metadata
+### 8.1. Example upstream request with metadata
 
-Client gửi:
+Client sends:
 
 ~~~http
 GET /account HTTP/1.1
@@ -442,7 +442,7 @@ Cookie: sid=REDACTED
 
 ~~~
 
-Edge có thể tạo request upstream:
+Edge may create upstream request:
 
 ~~~http
 GET /account HTTP/1.1
@@ -452,97 +452,97 @@ Cookie: sid=REDACTED
 
 ~~~
 
-Đây là **mẫu hợp đồng proxy cụ thể**, không phải bộ header phải có trong mọi hệ thống. Trong ví dụ này, gateway chỉ chuyển cookie tới backend **được phép nhận session cookie ấy**; proxy có thể áp dụng chính sách khác cho từng dịch vụ. Thông tin `for=192.0.2.10` dùng địa chỉ dành cho tài liệu; giá trị `proto=https` nói về **scheme phía client do proxy khai báo**, không làm biến chặng upstream thành HTTPS.
+This is an **example of a specific proxy contract**, not a mandatory header set across all systems. Here, the gateway forwards the cookie only to a backend **permitted to receive that session cookie**; proxies may apply different policies per service. `for=192.0.2.10` uses a documentation address; `proto=https` describes the **proxy-reported client-side scheme**, and does not turn the upstream hop into HTTPS.
 
-### 8.2. `X-Forwarded-Proto` và `Forwarded` có thể bị giả mạo
+### 8.2. `X-Forwarded-Proto` and `Forwarded` can be spoofed
 
-Client ngoài Internet cũng có thể gửi:
+A client on the Internet can also send:
 
 ~~~http
 X-Forwarded-Proto: https
 Forwarded: proto=https;host=admin.example
 ~~~
 
-**Không được mặc nhiên tin** các dòng đó. Một thiết kế phù hợp:
+**Never trust those lines by default.** A sound design:
 
-1. Edge xác định public scheme/host từ kết nối và routing đã kiểm chứng.
-2. Edge xóa/chuẩn hóa forwarded fields do nguồn không tin cậy gửi.
-3. Edge tạo metadata mới theo hợp đồng cho upstream.
-4. Backend chỉ tin metadata từ kết nối/gateway nằm trong trust boundary được cấu hình.
-5. Với ứng dụng nhạy cảm, dùng **public base URL đã cấu hình** thay vì dựng URL từ giá trị client tự khai.
+1. The edge determines public scheme/host from the verified connection and routing.
+2. The edge strips/normalizes forwarded fields arriving from untrusted sources.
+3. The edge emits fresh metadata upstream per contract.
+4. The backend trusts metadata only from connections/gateways inside the configured trust boundary.
+5. For sensitive apps, use a **configured public base URL** rather than constructing URLs from client-supplied values.
 
-### 8.3. Tại sao có redirect loop HTTPS?
+### 8.3. Why do HTTPS redirect loops happen?
 
-Một lỗi phổ biến:
+A common failure:
 
 ~~~text
 Browser GET https://api.example/login
-  → Edge giải TLS, forward http://backend/login
-  → Backend thấy scheme=http, trả 301 Location: https://api.example/login
-  → Browser GET https://api.example/login lần nữa
-  → Lặp lại
+  → Edge terminates TLS, forwards http://backend/login
+  → Backend sees scheme=http, returns 301 Location: https://api.example/login
+  → Browser GET https://api.example/login again
+  → Repeats
 ~~~
 
-Ở đây backend **không hiểu public scheme**, nên liên tục redirect dù client đã dùng HTTPS. Cách khắc phục:
+Here the backend **does not know the public scheme**, so it redirects endlessly despite the client already using HTTPS. Fixes:
 
-- Cấu hình public origin/proxy-awareness cho backend.
-- Chỉ tin `Forwarded: proto=https` hoặc `X-Forwarded-Proto` từ edge đáng tin.
-- Chọn **một nơi có trách nhiệm canonical HTTPS redirect** để tránh hai tầng cùng áp dụng sai.
-- Kiểm tra toàn bộ `Location` chain và hop nào tạo status.
+- Configure public origin/proxy-awareness on the backend.
+- Trust `Forwarded: proto=https` or `X-Forwarded-Proto` only from trusted edges.
+- Designate **one layer responsible for canonical HTTPS redirects** to avoid two layers misfiring.
+- Inspect the full `Location` chain and which hop produced the status.
 
-Không giải quyết bằng cách “tắt mọi HTTPS redirect” nếu yêu cầu sản phẩm là bắt buộc HTTPS.
+Do not "fix" it by disabling all HTTPS redirects if product requirements mandate HTTPS.
 
-## 9. Cookie Secure, HSTS, Origin và URL sinh ra sau TLS termination
+## 9. Secure cookies, HSTS, Origin, and URLs generated after TLS termination
 
-### 9.1. Secure cookie
+### 9.1. Secure cookies
 
-Một session cookie browser có thể được thiết lập:
+A browser session cookie may be set as:
 
 ~~~http
 Set-Cookie: sid=REDACTED; Secure; HttpOnly; SameSite=Lax; Path=/
 ~~~
 
-`Secure` hướng dẫn user agent chỉ gửi cookie qua kênh phù hợp với yêu cầu bảo mật cookie, điển hình là HTTPS, theo quy tắc browser hiện hành. Việc backend nhận request qua HTTP sau edge **không có nghĩa browser đã dùng HTTP**.
+`Secure` instructs user agents to send the cookie only over channels meeting cookie security requirements—typically HTTPS—per current browser rules. The backend receiving HTTP behind an edge **does not mean the browser used HTTP**.
 
-Backend cần hiểu **scheme công khai đáng tin** để thiết lập cookie đúng. `HttpOnly` giảm khả năng JavaScript truy cập cookie, `SameSite` điều chỉnh một số tình huống cross-site; các thuộc tính ấy **không thay TLS** và không tự miễn CSRF.
+The backend needs to know the **trusted public scheme** to set cookies properly. `HttpOnly` reduces JavaScript cookie access, and `SameSite` governs certain cross-site behaviors; those attributes **do not replace TLS** and do not automatically prevent CSRF.
 
-### 9.2. Domain và Path cookie là của URL công khai
+### 9.2. Cookie Domain and Path belong to the public URL
 
-Nếu backend hostname là `orders.internal` nhưng browser đang ở `api.example`, response:
+If the backend hostname is `orders.internal` while the browser is on `api.example`, the response:
 
 ~~~http
 Set-Cookie: sid=REDACTED; Domain=orders.internal; Secure
 ~~~
 
-có thể bị user agent từ chối vì domain không phù hợp với origin công khai. Hãy thiết kế cookie scope theo public URL; đừng để tên host nội bộ rò qua `Set-Cookie` hoặc `Location`.
+may be rejected by the user agent because the domain does not match the public origin. Scope cookies to the public URL; never leak internal hostnames via `Set-Cookie` or `Location`.
 
-### 9.3. HSTS là tín hiệu cho browser, không mã hóa upstream
+### 9.3. HSTS signals the browser; it does not encrypt upstreams
 
-Một response HTTPS công khai có thể chứa:
+A public HTTPS response may include:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-HSTS theo RFC 6797 cho user agent biết nên sử dụng HTTPS cho host và phạm vi được chỉ định trong thời hạn tương ứng khi chính sách được ghi nhận hợp lệ. Nó **không bảo đảm** gateway ↔ backend cũng dùng TLS; và không phải chính sách mà mọi HTTP client tự thực thi giống browser.
+HSTS per RFC 6797 instructs user agents to use HTTPS for the specified host and scope for the stated duration once validly recorded. It **does not guarantee** gateway ↔ backend uses TLS, nor is it a policy every non-browser HTTP client enforces automatically.
 
-Khi bật `includeSubDomains`, cần bảo đảm các subdomain liên quan hỗ trợ HTTPS phù hợp; không bật tùy tiện nếu còn service legacy. HSTS là chính sách ở **ranh giới user agent và public origin**, không phải một cấu hình upstream TLS thay thế mTLS.
+When enabling `includeSubDomains`, ensure related subdomains properly support HTTPS; do not enable it blindly if legacy services remain. HSTS operates at the **user agent and public origin boundary**, not as an upstream TLS config replacing mTLS.
 
-### 9.4. `Origin`, CORS và mixed content
+### 9.4. `Origin`, CORS, and mixed content
 
-Một browser gọi cross-origin:
+A browser making a cross-origin call sends:
 
 ~~~http
 Origin: https://app.example
 ~~~
 
-`Origin` mô tả origin của tác nhân khởi tạo request theo quy tắc browser, **không phải bằng chứng xác thực người dùng**. CORS kiểm soát quyền cho phép browser truy cập response cross-origin; server vẫn phải thực hiện authentication/authorization.
+`Origin` identifies the origin of the initiating context per browser rules, **not proof of user authentication**. CORS controls whether browsers allow cross-origin access to responses; the server must still enforce authentication and authorization.
 
-Ứng dụng web HTTPS gọi resource HTTP không được bảo vệ có thể gặp chính sách **mixed content** của browser. TLS termination ở edge không thay đổi yêu cầu rằng **public API URL** phải đáp ứng giao thức/scheme đúng cho trình duyệt.
+An HTTPS web app calling an unprotected HTTP resource can hit browser **mixed content** restrictions. Edge TLS termination does not relax the requirement that the **public API URL** satisfy browser protocol/scheme rules.
 
-## 10. HTTP authentication, proxy authentication và danh tính xuyên các hop
+## 10. HTTP authentication, proxy authentication, and identity across hops
 
-### 10.1. Authorization ở request API
+### 10.1. Authorization on API requests
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -551,38 +551,38 @@ Authorization: Bearer REDACTED_TOKEN
 
 ~~~
 
-Bearer token có thể được edge chuyển tiếp tới backend hoặc edge xác thực và thay bằng assertion danh tính bảo vệ theo hợp đồng. **Không có quy tắc chung bắt buộc gateway phải forward nguyên token**, nhưng không được tự làm thay đổi authorization semantics mà không có mô hình được ủy quyền.
+The Bearer token may be forwarded by the edge to the backend, or verified by the edge and replaced with a protected identity assertion per contract. **There is no universal rule requiring gateways to forward raw tokens verbatim**, yet a gateway must not alter authorization semantics without an authorized model.
 
-Đặc biệt:
+Specifically:
 
-- Không đưa token vào access log.
-- Không gửi token sang upstream chưa được cấp phép.
-- Không tin `X-Authenticated-User` do client tự tạo.
-- Kiểm tra **audience, scope và quyền tài nguyên**, không chỉ chữ ký token.
-- Không coi mTLS giữa edge/backend là quyền đại diện cho bất kỳ user nào.
+- Never put tokens in access logs.
+- Never send tokens to unauthorized upstreams.
+- Never trust a client-crafted `X-Authenticated-User`.
+- Validate **audience, scope, and resource permissions**, not just token signature.
+- Never treat mTLS between edge and backend as authority to act for arbitrary users.
 
-### 10.2. Forward proxy có 407, origin có 401
+### 10.2. Forward proxies have 407, origins have 401
 
-Một hệ thống có thể đi:
+A request may traverse:
 
 ~~~text
-Client → Forward proxy doanh nghiệp → Public edge → Backend
+Client → Corporate forward proxy → Public edge → Backend
 ~~~
 
-Forward proxy có thể trả `407 Proxy Authentication Required` và dùng `Proxy-Authenticate`/`Proxy-Authorization`. API đích có thể trả `401 Unauthorized` với `WWW-Authenticate`.
+The forward proxy can return `407 Proxy Authentication Required` using `Proxy-Authenticate`/`Proxy-Authorization`. The target API can return `401 Unauthorized` with `WWW-Authenticate`.
 
-Hai nhóm credentials không được nhầm:
+Do not confuse the two credential sets:
 
-| Ngữ cảnh | Status khi yêu cầu xác thực | Field liên quan |
+| Context | Auth-required status | Related fields |
 |---|---|---|
-| Proxy nhận hop hiện tại | `407` | `Proxy-Authenticate`, `Proxy-Authorization` |
+| Proxy receiving current hop | `407` | `Proxy-Authenticate`, `Proxy-Authorization` |
 | Origin/resource | `401` | `WWW-Authenticate`, `Authorization` |
 
-Nếu forward proxy dùng `CONNECT` để tunnel HTTPS, `407` có thể xuất hiện **trước khi TLS tới public origin được thiết lập**. Khi đó client chưa nhận response của endpoint API.
+If the forward proxy uses `CONNECT` to tunnel HTTPS, `407` can occur **before TLS to the public origin is established**. In that case, the client has not received any response from the API endpoint.
 
-### 10.3. CONNECT tunnel và TLS termination
+### 10.3. CONNECT tunnels and TLS termination
 
-Với forward proxy HTTP thông thường:
+With a normal HTTP forward proxy:
 
 ~~~http
 CONNECT api.example:443 HTTP/1.1
@@ -590,15 +590,15 @@ Host: api.example:443
 
 ~~~
 
-Sau một response thành công cho CONNECT và khi tunnel được thiết lập, client có thể tạo TLS trực tiếp tới endpoint TLS của `api.example` qua tunnel. **Forward proxy tunnel không tự kết thúc TLS đó**; nó chuyển byte. Nếu tổ chức dùng TLS inspection được ủy quyền, điểm kết thúc TLS và trust model khác, cần được xem xét riêng.
+After a successful CONNECT response establishes the tunnel, the client can negotiate TLS directly with `api.example`'s TLS endpoint through the tunnel. **A forward proxy tunnel does not terminate that TLS**; it forwards bytes. If an organization employs authorized TLS inspection, the termination point and trust model differ and must be evaluated separately.
 
-HTTP `CONNECT` chỉ là cơ chế thiết lập tunnel; đừng coi `200 Connection Established` của proxy là `200 OK` của `GET /orders/42` chạy sau đó.
+HTTP `CONNECT` merely sets up the tunnel; never mistake the proxy's `200 Connection Established` for the `200 OK` of `GET /orders/42` run afterward.
 
-## 11. Streaming, SSE, WebSocket và gRPC: tác động của TLS termination
+## 11. Streaming, SSE, WebSocket, and gRPC: impact of TLS termination
 
-### 11.1. HTTP streaming và Server-Sent Events (SSE)
+### 11.1. HTTP streaming and Server-Sent Events (SSE)
 
-Một server có thể trả response streaming:
+A server may return a streaming response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -607,19 +607,19 @@ Cache-Control: no-cache
 Transfer-Encoding: chunked
 ~~~
 
-Đây là **phần header minh họa của H1 response**, không phải toàn bộ wire transcript. Server có thể gửi các event theo thời gian. Nếu gateway **buffer toàn bộ response trước khi trả**, client sẽ không thấy event kịp thời, dù TLS và HTTP status đều thành công.
+This is an **illustrative H1 response header block**, not a full wire transcript. The server may emit events over time. If the gateway **buffers the entire response before sending**, clients will not see events on time even though TLS and HTTP status succeeded.
 
-Khi phục vụ streaming cần đánh giá:
+For streaming, evaluate:
 
-- Buffering và flush policy ở gateway.
-- Idle timeout và total request deadline.
+- Gateway buffering and flush policies.
+- Idle timeouts and total request deadlines.
 - Backpressure/flow control.
-- Kiểu framing ở hop đầu ra (H1 chunked khác H2/H3 DATA frames).
-- Cơ chế hủy stream khi client ngắt kết nối.
+- Outbound framing style (H1 chunked differs from H2/H3 DATA frames).
+- Stream cancellation when clients disconnect.
 
-### 11.2. WebSocket trên HTTP/1.1
+### 11.2. WebSocket over HTTP/1.1
 
-Một handshake WebSocket H1 có thể gồm:
+An H1 WebSocket handshake can look like:
 
 ~~~http
 GET /chat HTTP/1.1
@@ -631,7 +631,7 @@ Sec-WebSocket-Version: 13
 
 ~~~
 
-Nếu được chấp nhận theo chuẩn:
+If accepted per standard:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -641,37 +641,37 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
 ~~~
 
-Gateway kết thúc TLS có thể hỗ trợ **`wss://`** và tiếp tục WebSocket phía sau, nhưng phải xử lý handshake/tunnel hợp lệ. Không sao chép `Connection: Upgrade` vào HTTP/2/3 vì các field connection-specific H1 bị cấm ở những phiên bản đó.
+A TLS-terminating gateway can support **`wss://`** and continue WebSocket downstream/upstream, provided it handles the handshake/tunnel properly. Never copy `Connection: Upgrade` into HTTP/2/3 because H1 connection-specific fields are prohibited in those versions.
 
-### 11.3. WebSocket với HTTP/2/3
+### 11.3. WebSocket with HTTP/2/3
 
-HTTP/2 có cơ chế **extended CONNECT** theo RFC 8441 khi được hỗ trợ; HTTP/3 có cơ chế tương ứng theo RFC 9220. Cách thiết lập **khác với handshake HTTP/1.1 `101 + Upgrade`**. Nếu gateway chuyển đổi giữa các phiên bản, nó phải hỗ trợ rõ extension và mapping tương ứng, không giả định mọi WebSocket upgrade đi qua mọi proxy.
+HTTP/2 defines **extended CONNECT** per RFC 8441 when supported; HTTP/3 has a corresponding mechanism per RFC 9220. Setup **differs from the HTTP/1.1 `101 + Upgrade` handshake**. If a gateway translates between versions, it must explicitly support the extension and corresponding mapping rather than assuming every WebSocket upgrade works through any proxy.
 
-### 11.4. gRPC và HTTP/2
+### 11.4. gRPC and HTTP/2
 
-gRPC thông thường sử dụng HTTP/2 cho nhiều mô hình streaming, binary framing của gRPC và trailers. Gateway nhận HTTP/3 công khai hoặc H1 từ một client khác không tự đảm bảo gọi gRPC upstream đúng nếu thiếu protocol support phù hợp.
+Standard gRPC uses HTTP/2 for its streaming patterns, binary gRPC framing, and trailers. A gateway accepting public HTTP/3 or H1 from another client does not automatically call gRPC upstreams properly without the needed protocol support.
 
-Các lỗi thường gặp:
+Common failures:
 
-- Gateway không hỗ trợ h2 upstream nhưng service chỉ chấp nhận gRPC HTTP/2.
-- Timeout/buffering cắt stream.
-- Trailers bị bỏ, khiến client không nhận được gRPC status chính xác.
-- HTTP status `200` ở tầng transport không chứng minh gRPC application call thành công nếu protocol còn có status/trailers riêng.
+- Gateway lacks h2 upstream support while the service only accepts HTTP/2 gRPC.
+- Timeouts/buffering cut streams short.
+- Trailers are dropped, preventing clients from receiving accurate gRPC status.
+- Transport HTTP status `200` does not prove the gRPC application call succeeded when separate status/trailers exist.
 
-**Thông điệp:** TLS termination giúp edge đọc request, nhưng **không tự bảo đảm mọi protocol chạy trên HTTP sẽ được proxy đúng**.
+**Takeaway:** TLS termination lets the edge read requests, yet **does not automatically ensure every protocol layered on HTTP will be proxied properly**.
 
-## 12. Kết nối, pool, keep-alive và draining là theo từng hop
+## 12. Connections, pools, keep-alive, and draining are per-hop
 
 ~~~text
 Browser -- H2 connection A --> Gateway
 Gateway -- H1 pooled connection B --> Service
 ~~~
 
-Gateway có thể tái sử dụng B cho nhiều request, trong khi browser tái sử dụng A cho nhiều H2 streams. Hai pool và lifecycle không phụ thuộc một–một.
+The gateway can reuse B across many requests while the browser reuses A across many H2 streams. The two pools and lifecycles have no one-to-one dependency.
 
-### 12.1. `Connection: close` không đi xuyên tới HTTP/2
+### 12.1. `Connection: close` does not propagate to HTTP/2
 
-Backend H1 trả:
+H1 backend returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -681,75 +681,75 @@ Content-Length: 2
 OK
 ~~~
 
-Gateway phải xử lý việc **đóng kết nối B** sau response theo quy tắc H1. Nó **không bắt buộc** đóng kết nối H2 A với browser, và không được tạo field `connection: close` trong H2 response.
+The gateway must **close connection B** after the response per H1 rules. It **is not required** to close browser H2 connection A, and must not emit a `connection: close` field in the H2 response.
 
-### 12.2. GOAWAY và graceful draining
+### 12.2. GOAWAY and graceful draining
 
-Khi edge/gateway hoặc backend chuẩn bị ngừng:
+When an edge/gateway or backend prepares to stop:
 
-1. Dừng nhận request/stream mới theo cơ chế protocol.
-2. Để in-flight work hoàn tất trong giới hạn thời gian.
-3. Sử dụng tín hiệu phù hợp như `GOAWAY` cho H2/H3 khi cần.
-4. Đóng các kết nối khi đã hoàn thành hoặc hết deadline.
+1. Stop accepting new requests/streams using protocol mechanisms.
+2. Let in-flight work finish within a time limit.
+3. Use appropriate signals like `GOAWAY` for H2/H3 as needed.
+4. Close connections once finished or when the deadline expires.
 
-Nếu gateway đóng upstream connection giữa chừng, client có thể nhận stream reset hoặc `502`/`504` tùy thời điểm và cách sản phẩm xử lý. Với `POST` gây tác dụng phụ, **không tự động gửi lại** nếu không có bảo đảm idempotency.
+If a gateway closes an upstream connection mid-flight, clients may see stream resets or `502`/`504` depending on timing and product behavior. For side-effectful `POST` requests, **never auto-retry** without idempotency guarantees.
 
-### 12.3. Early data (0-RTT) và khả năng replay
+### 12.3. Early data (0-RTT) and replayability
 
-TLS 1.3 có cơ chế **early data (0-RTT)** trong những điều kiện nhất định. Với QUIC/HTTP/3, việc dùng 0-RTT cũng phải xét rủi ro **replay**: request có thể bị phát lại trong mô hình đe dọa phù hợp.
+TLS 1.3 provides **early data (0-RTT)** under certain conditions. With QUIC/HTTP/3, using 0-RTT also carries **replay** risk: a request may be replayed under an applicable threat model.
 
-Một API thanh toán hoặc ghi dữ liệu không nên chỉ dựa trên TLS để bảo đảm request chỉ được thực thi một lần. Cần:
+A payment or state-mutating API must not rely solely on TLS to ensure once-only execution. You must:
 
-- Không cho phép xử lý early data cho thao tác không replay-safe theo chính sách phù hợp.
-- Dùng idempotency contract và transaction deduplication khi cần.
-- Hiểu `425 Too Early` (RFC 8470) là tín hiệu liên quan nguy cơ xử lý early data, **không** phải lời đảm bảo mọi POST có thể tự retry vô điều kiện.
-- Kiểm soát retries ở client, proxy và backend, vì retry amplification cũng có thể đến từ các tầng khác 0-RTT.
+- Disallow early-data processing for non-replay-safe operations per appropriate policy.
+- Use idempotency contracts and transaction deduplication where needed.
+- Understand `425 Too Early` (RFC 8470) as a signal tied to early-data processing risk, **not** an assurance that every POST can safely be retried unconditionally.
+- Control retries at client, proxy, and backend, since retry amplification can also come from layers outside 0-RTT.
 
-**0-RTT không mặc định bật cho mọi request**, và không phải khái niệm chỉ xuất hiện ở HTTP/3; phải xét phiên TLS và cấu hình thực tế.
+**0-RTT is not enabled by default for every request**, nor is it unique to HTTP/3; inspect the actual TLS session and configuration.
 
-## 13. Những lỗi chỉ xuất hiện khi có nhiều TLS/protocol hops
+## 13. Failures that only appear across multiple TLS/protocol hops
 
-### 13.1. TLS failure trước HTTP khác HTTP error response
+### 13.1. Pre-HTTP TLS failures differ from HTTP error responses
 
-| Tình huống | Client/gateway có thể thấy gì? | Chặng cần xem |
+| Situation | What might client/gateway see? | Hop to inspect |
 |---|---|---|
-| Chứng thư public edge không khớp `api.example` | TLS validation failure, có thể **không có HTTP status** | Client ↔ edge |
-| Gateway không tin chứng thư backend | Upstream handshake failure; client có thể thấy `502` tùy gateway | Gateway ↔ backend |
-| Backend từ chối mTLS client cert | TLS handshake/authorization failure; có thể tạo upstream error ở gateway | Gateway ↔ backend |
-| Edge nhận HTTP/3 nhưng UDP/QUIC bị chặn | Có thể fallback theo khả năng client hoặc timeout/kết nối thất bại | Client ↔ edge |
-| Không hỗ trợ ALPN protocol mong đợi | Không thương lượng được protocol hoặc fallback hợp lệ | TLS/HTTP protocol negotiation |
-| Sai `Host`/`:authority` hoặc connection coalescing | Có thể `421 Misdirected Request` | HTTP routing/origin validation |
-| Gateway không có backend khả dụng | Có thể `503 Service Unavailable` | Route/upstream pool |
-| Gateway nhận response upstream không hợp lệ | Có thể `502 Bad Gateway` | Upstream protocol/framing |
-| Gateway chờ upstream quá deadline | Có thể `504 Gateway Timeout` | Upstream/timeout policy |
+| Public edge certificate does not match `api.example` | TLS validation failure, possibly **no HTTP status** | Client ↔ edge |
+| Gateway does not trust backend certificate | Upstream handshake failure; client may see `502` depending on gateway | Gateway ↔ backend |
+| Backend rejects mTLS client cert | TLS handshake/auth failure; may produce upstream error at gateway | Gateway ↔ backend |
+| Edge supports HTTP/3 but UDP/QUIC is blocked | Client may fall back per capability, or timeout/fail to connect | Client ↔ edge |
+| Expected ALPN protocol unsupported | Failed negotiation or valid fallback | TLS/HTTP protocol negotiation |
+| Wrong `Host`/`:authority` or connection coalescing | Possibly `421 Misdirected Request` | HTTP routing/origin validation |
+| Gateway has no available backend | Possibly `503 Service Unavailable` | Route/upstream pool |
+| Gateway receives invalid upstream response | Possibly `502 Bad Gateway` | Upstream protocol/framing |
+| Gateway waits past upstream deadline | Possibly `504 Gateway Timeout` | Upstream/timeout policy |
 
-**Không cố gán một status code HTTP cho mọi lỗi TLS**. Một handshake TLS thất bại trước khi HTTP message bắt đầu không có HTTP response để mang status.
+**Do not try to force an HTTP status code onto every TLS error.** A TLS handshake failing before any HTTP message begins has no HTTP response to carry a status.
 
 ### 13.2. `421 Misdirected Request`
 
-Nếu server nhận request trên một connection nhưng không thể/không muốn phục vụ authority ấy theo ngữ nghĩa HTTP, `421` là một status có thể gặp. Chẩn đoán cần xét:
+If a server receives a request on a connection but cannot/will not serve that authority per HTTP semantics, `421` is a possible status. Diagnosis should examine:
 
-- SNI/TLS certificate và quyền phục vụ origin.
-- `Host`/`:authority` của request thật.
+- SNI/TLS certificate and authority to serve the origin.
+- The actual request `Host`/`:authority`.
 - HTTP/2 connection reuse/coalescing.
-- Route và virtual host của gateway.
+- Gateway routes and virtual hosts.
 
-Đừng mặc định `421` nghĩa “DNS hỏng” hoặc tự sửa bằng cách vô hiệu hóa certificate validation.
+Never assume `421` always means "broken DNS" or try to fix it by disabling certificate validation.
 
-### 13.3. 502, 503 và 504
+### 13.3. 502, 503, and 504
 
 ~~~text
 Gateway → upstream
-  ├─ nhận response không hợp lệ                → thường 502
-  ├─ không có instance sẵn sàng / quá tải      → thường 503
-  └─ upstream không trả lời trong hạn          → thường 504
+  ├─ invalid response received                → commonly 502
+  ├─ no ready instances / overloaded          → commonly 503
+  └─ upstream did not reply within deadline   → commonly 504
 ~~~
 
-Đây là **mẫu phân loại thông dụng**, không phải ánh xạ tuyệt đối của mọi sản phẩm. Timeout có thể xảy ra ở connect, TLS handshake, request write hoặc response read; log cần ghi **phase của hop** và deadline để không nhầm nguyên nhân.
+This is a **common classification pattern**, not an absolute mapping across all products. Timeouts can happen during connect, TLS handshake, request write, or response read; logs should record **hop phase** and deadline so causes are not confused.
 
-### 13.4. Redirect loop sau TLS offload
+### 13.4. Redirect loops after TLS offload
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
 GET https://api.example/
@@ -758,34 +758,34 @@ GET https://api.example/
   ...
 ~~~
 
-Kiểm tra:
+Checks:
 
-1. Backend nhìn public scheme là HTTPS hay HTTP?
-2. `Forwarded`/`X-Forwarded-Proto` có được chuẩn hóa bởi edge?
-3. Có hai tầng cùng redirect sang HTTPS hoặc canonical host không?
-4. `Location` có được tạo từ public base URL hợp lệ?
-5. Có cache giữ redirect cũ không, ví dụ `301`/`308`?
+1. Does the backend view the public scheme as HTTPS or HTTP?
+2. Are `Forwarded`/`X-Forwarded-Proto` normalized by the edge?
+3. Are two layers both redirecting to HTTPS or canonical hosts?
+4. Is `Location` constructed from a valid public base URL?
+5. Is a cache holding an old redirect, e.g. `301`/`308`?
 
-### 13.5. Streaming bị treo dù status `200`
+### 13.5. Streaming stalls despite `200` status
 
-Nếu edge buffer response lâu hoặc timeout stream, client có thể nhìn thấy header `200` nhưng không thấy event/body kịp thời. Đừng kết luận "upstream khỏe" chỉ từ status; đo time-to-first-byte, streaming flush, số byte theo thời gian và end-of-stream.
+If the edge buffers a response long-term or times out the stream, the client may observe `200` headers without timely events/body. Do not conclude "upstream is healthy" solely from the status; measure time-to-first-byte, streaming flushes, bytes over time, and end-of-stream.
 
-## 14. Cache, redirect và content negotiation khi edge kết thúc TLS
+## 14. Caching, redirects, and content negotiation when the edge terminates TLS
 
-### 14.1. CDN nhận HTTPS có thể trả response từ cache
+### 14.1. A CDN receiving HTTPS can serve from cache
 
 ~~~mermaid
 flowchart TD
     C["Client HTTPS GET"] --> E["TLS edge / CDN"]
-    E --> K{"Có response cache hợp lệ?"}
-    K -->|"Hit"| R["Trả trực tiếp qua TLS A"]
-    K -->|"Miss / revalidate"| O["Kết nối upstream B"]
+    E --> K{"Valid cached response?"}
+    K -->|"Hit"| R["Return directly over TLS A"]
+    K -->|"Miss / revalidate"| O["Connect to upstream B"]
     O --> R
 ~~~
 
-Ở cache hit, **không có upstream request B cho lần gọi ấy**. Điều đó hợp lệ khi cache tuân thủ HTTP Caching và các điều kiện freshness, `Vary`, authentication, status và validator.
+On a cache hit, **there is no upstream request B for that call**. That is valid when the cache complies with HTTP Caching and freshness, `Vary`, authentication, status, and validator conditions.
 
-### 14.2. `Vary` và lựa chọn biểu diễn
+### 14.2. `Vary` and representation selection
 
 Client:
 
@@ -808,9 +808,9 @@ Vary: Accept-Language, Accept-Encoding
 Cache-Control: public, max-age=120
 ~~~
 
-Nếu CDN giữ một bản gzip cho tiếng Việt, nó không được tùy tiện dùng cho mọi request không chấp nhận gzip hoặc muốn một ngôn ngữ khác. TLS termination giúp CDN nhìn được request fields và áp dụng caching policy, nhưng không làm cho policy tự động đúng.
+If a CDN caches a gzip copy for Vietnamese, it must not serve it indiscriminately to clients not accepting gzip or requesting a different language. TLS termination allows the CDN to inspect request fields and apply caching policies, yet does not make the policy automatically correct.
 
-### 14.3. Response cá nhân
+### 14.3. Personalized responses
 
 Request:
 
@@ -822,17 +822,17 @@ Cookie: sid=REDACTED
 
 ~~~
 
-Một shared cache phải tuân thủ các hạn chế đặc biệt với request chứa `Authorization` và các chỉ thị response. Với dữ liệu cá nhân nhạy cảm, API thường dùng:
+A shared cache must obey special restrictions for requests carrying `Authorization` and response directives. For sensitive personal data, APIs typically set:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-`Vary: Cookie` **không thay authentication** và không bảo đảm mọi cơ chế cache an toàn cho dữ liệu riêng. Edge TLS có quyền đọc token không có nghĩa được phép lưu trữ hoặc ghi log token ấy.
+`Vary: Cookie` **does not replace authentication** and does not ensure caches are safe for private data. Edge TLS permission to read tokens does not permit storing or logging those tokens.
 
-### 14.4. HTTPS redirect và cache
+### 14.4. HTTPS redirects and caching
 
-Một edge có thể trả:
+An edge may return:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -842,76 +842,76 @@ Content-Length: 0
 
 ~~~
 
-`308` là redirect vĩnh viễn theo ngữ nghĩa status; `Cache-Control` hướng dẫn freshness của response, **không** nói “đợi 600 giây rồi mới follow redirect”. Khi origin trả URL sai scheme/host do không hiểu TLS offload, redirect có thể bị cache và tồn tại ngay cả sau khi cấu hình đã sửa.
+`308` is a permanent redirect by status semantics; `Cache-Control` governs response freshness, **not** "wait 600 seconds before following the redirect." When an origin returns a wrong scheme/host due to misunderstanding TLS offload, the redirect can be cached and persist even after the configuration is fixed.
 
-## 15. Debug thực tế: xác định TLS và HTTP trên từng hop
+## 15. Practical debugging: identifying TLS and HTTP per hop
 
-### 15.1. Vẽ một bảng hop trước khi đoán
+### 15.1. Build a hop table before guessing
 
-| Hop | Nguồn → đích | Transport/TLS | HTTP version | Ai xác thực ai? |
+| Hop | Source → destination | Transport/TLS | HTTP version | Who authenticates whom? |
 |---|---|---|---|---|
-| A | Browser → public edge | QUIC/TLS 1.3 | H3 | Browser xác thực public origin |
-| B | Edge → gateway | TCP/TLS | H2 | Edge xác thực gateway, có thể mTLS |
-| C | Gateway → service | TCP/TLS | H1 | Gateway xác thực service, có thể mTLS |
+| A | Browser → public edge | QUIC/TLS 1.3 | H3 | Browser verifies public origin |
+| B | Edge → gateway | TCP/TLS | H2 | Edge verifies gateway, possibly mTLS |
+| C | Gateway → service | TCP/TLS | H1 | Gateway verifies service, possibly mTLS |
 
-Đây là **kiến trúc ví dụ**, không phải thực trạng của bất kỳ website nào. Hãy thay các giá trị bằng dữ liệu cấu hình và log **của từng hop thực tế**.
+This is an **illustrative architecture**, not the actual layout of any real website. Replace entries with actual configuration and logs **from each real hop**.
 
-### 15.2. Các câu hỏi quan sát
+### 15.2. Observation questions
 
-1. URL công khai có scheme, authority, method và path nào?
-2. TLS kết thúc ở đâu? Có passthrough, termination, hay bridge?
-3. Chứng thư nào được trình trên hop A/B/C? Tên được xác thực là gì?
-4. Có mTLS trên hop nào? Peer identity nào được dùng để cấp quyền kết nối?
-5. SNI/ALPN trên từng kết nối là gì, HTTP protocol thực tế là gì?
-6. H2/H3 có bị hạ xuống H1 upstream không? Có buffering, framing conversion không?
-7. Backend có được truyền public scheme/host **từ proxy được tin cậy** không?
-8. `Location`, `Set-Cookie`, CORS, HSTS có phù hợp URL public không?
-9. Status là từ origin, edge, gateway, cache hay WAF?
-10. Có timeout/retry ở tầng nào, có request làm thay đổi trạng thái không?
-11. Logs đã che `Authorization`, `Cookie`, proxy credentials và payload nhạy cảm chưa?
-12. Có kiểm tra lại `Vary`/cache và chuyển đổi `Content-Encoding` đúng không?
+1. What are the public URL's scheme, authority, method, and path?
+2. Where does TLS terminate? Passthrough, termination, or bridging?
+3. Which certificate is presented on hop A/B/C? What name is verified?
+4. Is mTLS used on any hop? Which peer identity authorizes connections?
+5. What are SNI/ALPN on each connection, and what is the actual HTTP protocol?
+6. Is H2/H3 downgraded to H1 upstream? Are buffering or framing conversions taking place?
+7. Does the backend receive the public scheme/host **from a trusted proxy**?
+8. Do `Location`, `Set-Cookie`, CORS, and HSTS align with the public URL?
+9. Did the status originate at origin, edge, gateway, cache, or WAF?
+10. At which layer do timeouts/retries occur, and are requests state-changing?
+11. Do logs redact `Authorization`, `Cookie`, proxy credentials, and sensitive payloads?
+12. Are `Vary`/caching and `Content-Encoding` conversions verified properly?
 
-### 15.3. Các lệnh tham khảo để quan sát giao thức
+### 15.3. Reference commands for observing protocols
 
 ~~~bash
-# Quan sát handshake, HTTP version/status/response headers theo khả năng curl.
+# Observe handshake, HTTP version/status/response headers per curl capabilities.
 curl -v https://api.example/
 
-# Thử yêu cầu HTTP/2 khi curl có hỗ trợ; không bảo đảm mọi server chọn H2.
+# Request HTTP/2 if curl supports it; does not force servers to choose H2.
 curl --http2 -v https://api.example/
 
-# Chỉ dùng nếu bản curl được build với HTTP/3 support.
+# Use only if curl is built with HTTP/3 support.
 curl --http3 -v https://api.example/
 
-# Quan sát certificate/TLS ALPN trên kết nối TCP/TLS kiểu H1/H2.
+# Inspect certificate/TLS ALPN over an H1/H2-style TCP/TLS connection.
 openssl s_client -connect api.example:443 \
   -servername api.example -alpn h2,http/1.1
 ~~~
 
-Các domain trên là **minh họa**, lệnh không được thực thi trong bài. Công cụ trên chỉ quan sát **hop client → endpoint được kết nối**; nó không cho biết gateway → backend dùng phiên bản nào nếu không có log/telemetry/config ở phía hạ tầng. `openssl s_client` trong ví dụ dùng **TCP/TLS**, không kiểm tra handshake HTTP/3 chạy trên QUIC.
+These domains are **illustrative**; commands are not executed in this lesson. These tools observe only the **client → connected endpoint hop**; they do not reveal what version gateway → backend uses without infrastructure logs, telemetry, or configuration. `openssl s_client` here uses **TCP/TLS**, not inspecting HTTP/3 handshakes running over QUIC.
 
-**Cẩn trọng:** Cờ `-k`/`--insecure` của curl bỏ kiểm tra xác thực TLS, chỉ nên dùng trong kiểm thử được kiểm soát khi thật cần thiết; không biến nó thành cách khắc phục certificate error ở production.
+**Caution:** curl's `-k`/`--insecure` flag skips TLS validation and should only be used in controlled testing when truly needed; never turn it into a production workaround for certificate errors.
 
-### 15.4. Triệu chứng và nguyên nhân thường gặp
+### 15.4. Common symptoms and causes
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra cụ thể |
+| Symptom | Potential cause | Specific check |
 |---|---|---|
-| Browser báo certificate error trước khi tải trang | Public TLS certificate/hostname/trust | SAN, chain, SNI, hạn, TLS config |
-| Client dùng HTTPS nhưng backend thấy HTTP | Edge TLS termination | Thiết kế đúng hay thiếu TLS upstream; trusted public scheme |
-| API redirect vòng sang chính HTTPS URL | Backend hiểu sai scheme hoặc nhiều redirect policies | `Forwarded`/`X-Forwarded-Proto`, public base URL |
-| Cookie không lưu được | Domain/Path/Secure/SameSite không phù hợp | Public host/scheme, `Set-Cookie` |
-| Gateway trả `502` chỉ với một backend | Upstream certificate/ALPN/protocol mismatch | TLS B, certificate identity, port, H1/H2 |
-| Client thấy `421` | HTTP authority và connection không phù hợp | `:authority`/`Host`, origin policy, H2 coalescing |
-| HTTP/3 không kết nối nhưng H2 được | QUIC/UDP/network/client support | UDP path, H3 advertisement, edge support |
-| SSE chậm dù backend gửi ngay | Gateway buffering/flush/timeout | TTFB và per-chunk timing từng hop |
-| gRPC báo lỗi dù HTTP `200` | Trailers/gRPC status không tới client | H2 stream/trailers/protocol support |
-| HTTP/2 malformed message | Field connection-specific H1 lọt vào H2 | `Connection`, `Transfer-Encoding`, gateway conversion |
-| `504` sau POST, backend ghi đã xử lý | Timeout giữa các hop | Deadline và idempotency/reconciliation |
-| Cache trả sai ngôn ngữ | `Vary` hoặc representation metadata sai | `Accept-Language`/`Accept-Encoding`/cache key |
+| Browser shows certificate error before loading page | Public TLS certificate/hostname/trust | SAN, chain, SNI, expiration, TLS config |
+| Client uses HTTPS yet backend sees HTTP | Edge TLS termination | Intended design vs missing upstream TLS; trusted public scheme |
+| API loops redirecting to the same HTTPS URL | Backend misreads scheme or multiple redirect policies | `Forwarded`/`X-Forwarded-Proto`, public base URL |
+| Cookie fails to store | Incompatible Domain/Path/Secure/SameSite | Public host/scheme, `Set-Cookie` |
+| Gateway returns `502` for one backend only | Upstream certificate/ALPN/protocol mismatch | TLS B, certificate identity, port, H1/H2 |
+| Client sees `421` | HTTP authority and connection mismatch | `:authority`/`Host`, origin policy, H2 coalescing |
+| HTTP/3 fails to connect while H2 works | QUIC/UDP/network/client support | UDP path, H3 advertisement, edge support |
+| SSE lags despite immediate backend sends | Gateway buffering/flush/timeouts | TTFB and per-chunk timing per hop |
+| gRPC errors despite HTTP `200` | Trailers/gRPC status never reached client | H2 stream/trailers/protocol support |
+| HTTP/2 malformed message | H1 connection-specific fields leaked into H2 | `Connection`, `Transfer-Encoding`, gateway conversion |
+| `504` after POST, backend logged processing | Timeout across hops | Deadlines and idempotency/reconciliation |
+| Cache serves wrong language | Wrong `Vary` or representation metadata | `Accept-Language`/`Accept-Encoding`/cache key |
 
-## 16. Java 11+: mô phỏng cấu hình client và kế hoạch upstream, không gọi mạng
+## 16. Java 11+: simulating client configuration and upstream plan without network calls
 
-Ví dụ sau minh họa **hai thứ tách biệt**: client có thể *ưu tiên* HTTP/2 khi gọi URL công khai; và gateway có thể có **kế hoạch upstream HTTPS/H1** độc lập. Mọi đối tượng được tạo trong bộ nhớ; chương trình **không gọi `send()`**, không mở kết nối hay thực hiện TLS handshake.
+The following example illustrates **two separate concerns**: a client may *prefer* HTTP/2 when calling a public URL, while a gateway may have an independent **HTTPS/H1 upstream plan**. All objects live in memory; the program **does not call `send()`**, open connections, or perform TLS handshakes.
 
 ~~~java
 import java.net.URI;
@@ -949,7 +949,7 @@ public class TlsHopPolicyDemo {
     }
 
     static UpstreamPlan selectPlan(URI publicUri) {
-        // Giả định URL đã được parse và validate bởi HTTP gateway.
+        // Assumes URL was already parsed and validated by the HTTP gateway.
         if (!"https".equalsIgnoreCase(publicUri.getScheme())
                 || publicUri.getHost() == null
                 || !ALLOWED_PUBLIC_HOSTS.contains(
@@ -960,7 +960,7 @@ public class TlsHopPolicyDemo {
 
         String path = publicUri.getRawPath();
         if (path == null || path.contains("%")) {
-            // Demo từ chối encoded paths để tránh ambiguity ở mô hình nhỏ.
+            // Demo rejects encoded paths to avoid ambiguity in a minimal model.
             throw new IllegalArgumentException("Unsupported raw path");
         }
         for (Map.Entry<String, UpstreamPlan> route : ROUTES.entrySet()) {
@@ -975,8 +975,8 @@ public class TlsHopPolicyDemo {
         URI publicUri = URI.create(
             "https://api.example/v1/orders/42");
 
-        // Chỉ tạo client; HTTP_2 là lựa chọn phiên bản mong muốn,
-        // không chứng minh protocol thực được thương lượng.
+        // Only constructs client; HTTP_2 is a preferred version setting,
+        // not proof of the actual negotiated protocol.
         HttpClient client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_2)
             .connectTimeout(Duration.ofSeconds(4))
@@ -992,219 +992,219 @@ public class TlsHopPolicyDemo {
         System.out.println(request.uri());
         // https://api.example/v1/orders/42
         System.out.println(client.version());
-        // HTTP_2 (mức cấu hình client, chưa có network)
+        // HTTP_2 (client configuration level, no network)
         System.out.println(plan.target);
         // https://orders.internal:8443
         System.out.println(plan.protocol);
-        // HTTP/1.1 (chính sách upstream minh họa)
+        // HTTP/1.1 (illustrative upstream policy)
         System.out.println(plan.requireMutualTls);
-        // true (policy mong muốn, chưa có mTLS thật)
+        // true (intended policy, no real mTLS)
     }
 }
 ~~~
 
-### 16.1. Điều ví dụ cho thấy
+### 16.1. What the example shows
 
-- Public URL và upstream URI **khác nhau**; gateway là ranh giới định tuyến.
-- HTTP version của client kết nối tới edge **không buộc** backend dùng cùng phiên bản.
-- `https://orders.internal:8443` chỉ thể hiện mong muốn kết nối TLS upstream; nó **không chứng minh** server certificate hợp lệ.
-- `requireMutualTls = true` là một **cờ policy của ví dụ**, không tự cài đặt SSLContext, client certificate hay trust store.
-- `followRedirects(NEVER)` giúp ứng dụng giữ quyền xem xét `Location` trước khi thực hiện request tiếp.
+- Public URL and upstream URI **differ**; the gateway is a routing boundary.
+- The client's HTTP version connecting to the edge **does not force** the backend to use the same version.
+- `https://orders.internal:8443` only expresses an intent to connect over upstream TLS; it **does not prove** the server certificate is valid.
+- `requireMutualTls = true` is an **example policy flag**, not actual `SSLContext`, client certificate, or trust store setup.
+- `followRedirects(NEVER)` lets the application inspect `Location` before issuing any follow-up request.
 
-### 16.2. Không sao chép thành gateway sản xuất
+### 16.2. Do not copy into a production gateway
 
-Code không:
+The code does not:
 
-1. Nhận raw HTTP connections, parse `Host`/`:authority` hay xử lý SNI/ALPN.
-2. Kiểm tra certificate SAN, chain, mTLS peer identity, revocation policy hoặc TLS ciphers.
-3. Đọc `Forwarded` từ trusted edge, thực hiện authentication/authorization.
-4. Chọn healthy instance, rewrite path, tạo HTTP upstream request hoặc stream content.
-5. Hỗ trợ HTTP/3 trong Java 11 standard `HttpClient`; Java 11 API ở ví dụ chỉ có cấu hình `HTTP_1_1`/`HTTP_2`.
-6. Thực hiện cache, retries, timeouts theo hop, protocol bridging hoặc trailer conversion.
+1. Accept raw HTTP connections, parse `Host`/`:authority`, or handle SNI/ALPN.
+2. Validate certificate SANs, chains, mTLS peer identity, revocation policies, or TLS ciphers.
+3. Read `Forwarded` from a trusted edge or enforce authentication/authorization.
+4. Pick healthy instances, rewrite paths, build upstream HTTP requests, or stream content.
+5. Support HTTP/3 in Java 11's standard `HttpClient`; the example Java 11 API only configures `HTTP_1_1`/`HTTP_2`.
+6. Implement caching, retries, per-hop timeouts, protocol bridging, or trailer conversion.
 
-Việc từ chối mọi path có ký tự `%` trong code là **giới hạn cố ý của demo**; một gateway thật cần xử lý URI encoding theo chuẩn và một chính sách canonicalization đã kiểm thử. Việc kiểm tra raw path ở đây **không phải** mô hình security đầy đủ.
+Rejecting all paths containing `%` in the code is an **intentional limitation of the demo**; a real gateway must handle standard URI encoding under a tested canonicalization policy. Checking raw path here **is not** a full security model.
 
-### 16.3. Một số tình huống test kiến trúc
+### 16.3. Architectural test scenarios
 
-| Public client hop | Gateway upstream hop | Điều cần kiểm chứng |
+| Public client hop | Gateway upstream hop | What to verify |
 |---|---|---|
-| H2 over TLS | H1 over cleartext | Có chấp nhận ranh giới bảo mật cleartext không? Framing conversion đúng không? |
-| H2 over TLS | H1 over TLS | Upstream certificate/hostname được xác thực đúng? |
-| H3 over QUIC | H2 over mTLS | UDP/QUIC public, upstream trust và HTTP conversion |
-| H1 WebSocket Upgrade | H2 extended CONNECT | Gateway hỗ trợ cả hai cơ chế WebSocket không? |
-| H2 gRPC stream | H2 gRPC backend | Trailers và streaming timeout được giữ đúng không? |
-| Browser HTTPS → edge | Backend HTTP | Cookie Secure, public scheme, Location và HSTS có đúng không? |
+| H2 over TLS | H1 over cleartext | Is the cleartext security boundary acceptable? Is framing conversion correct? |
+| H2 over TLS | H1 over TLS | Are upstream certificate/hostname verified properly? |
+| H3 over QUIC | H2 over mTLS | Public UDP/QUIC, upstream trust, and HTTP conversion |
+| H1 WebSocket Upgrade | H2 extended CONNECT | Does the gateway support both WebSocket mechanisms? |
+| H2 gRPC stream | H2 gRPC backend | Are trailers and streaming timeouts preserved properly? |
+| Browser HTTPS → edge | HTTP backend | Are Secure cookies, public scheme, Location, and HSTS correct? |
 
-## 17. Bài tập thực hành có lời giải
+## 17. Practice exercises with solutions
 
-### Bài A — HTTPS ở browser có chứng minh HTTPS upstream?
+### Exercise A — Does browser HTTPS prove upstream HTTPS?
 
-Browser gọi `https://api.example/orders`, reverse proxy kết thúc TLS rồi forward HTTP/1.1 cleartext tới backend.
+Browser calls `https://api.example/orders`; the reverse proxy terminates TLS and forwards cleartext HTTP/1.1 to the backend.
 
-**Lời giải:** Không. Browser–proxy có TLS, proxy–backend **không có TLS** trong kiến trúc mô tả. Cần đánh giá ranh giới mạng và bảo vệ dữ liệu của hop sau.
+**Solution:** No. Browser–proxy has TLS; proxy–backend **has no TLS** in the described architecture. Assess network boundaries and data protection on the downstream leg.
 
-### Bài B — Passthrough có route theo path không?
+### Exercise B — Does passthrough route by path?
 
-Một L4 device chỉ chuyển tiếp TLS encrypted bytes tới backend.
+An L4 device only forwards TLS-encrypted bytes to the backend.
 
-**Lời giải:** Không thể trực tiếp route theo `/v1/orders` khi chưa giải mã HTTP. Nó có thể sử dụng dữ liệu transport và một số metadata handshake khi sẵn có, nhưng path được bảo vệ bên trong TLS.
+**Solution:** It cannot directly route by `/v1/orders` without decrypting HTTP. It can use transport data and available handshake metadata, yet the path is protected inside TLS.
 
-### Bài C — Hai phiên TLS có phải một kênh end-to-end?
+### Exercise C — Are two TLS sessions one end-to-end channel?
 
 ~~~text
 Client == TLS A ==> Edge == TLS B ==> Backend
 ~~~
 
-**Lời giải:** Đây là **hai TLS sessions độc lập**. Edge giải mã HTTP ở giữa, dù cả hai hop đều được mã hóa trên đường truyền. Không gọi đó là một phiên TLS trực tiếp client–backend.
+**Solution:** These are **two independent TLS sessions**. The edge decrypts HTTP in the middle, even though both hops are encrypted in transit. Do not call this a direct client–backend TLS session.
 
-### Bài D — Client mTLS và backend identity
+### Exercise D — Client mTLS and backend identity
 
-Client trình chứng thư cho edge, edge lại dùng mTLS của chính gateway tới backend.
+The client presents a certificate to the edge, and the edge uses the gateway's own mTLS toward the backend.
 
-**Hỏi:** Backend có tự nhìn thấy chứng thư TLS của client ban đầu không?
+**Question:** Does the backend automatically see the original client's TLS certificate?
 
-**Lời giải:** Không, backend nhìn thấy TLS peer của **hop sau**. Muốn chuyển identity của client ban đầu phải có assertion/metadata an toàn theo hợp đồng và trust boundary, không tin header client tự tạo.
+**Solution:** No, the backend sees the TLS peer of the **second hop**. Passing the original client's identity requires secure assertions/metadata per contract and trust boundary, never trusting client-crafted headers.
 
-### Bài E — SNI và Host
+### Exercise E — SNI and Host
 
-TLS connection có SNI `api.example`, một HTTP/2 request trên connection lại có `:authority: other.example`.
+A TLS connection has SNI `api.example`, while an HTTP/2 request on that connection carries `:authority: other.example`.
 
-**Lời giải:** Không mặc định coi authority đó hợp lệ chỉ vì TLS thành công. Server cần xem quyền phục vụ origin, certificate và routing/coalescing policy; `421` có thể phù hợp nếu request bị misdirected.
+**Solution:** Do not assume that authority is valid merely because TLS succeeded. The server must check permission to serve the origin, certificates, and routing/coalescing policy; `421` may apply if the request is misdirected.
 
-### Bài F — ALPN trên hai hop
+### Exercise F — ALPN on two hops
 
-Client ↔ edge thương lượng `h2`, edge ↔ backend thương lượng `http/1.1`.
+Client ↔ edge negotiates `h2`; edge ↔ backend negotiates `http/1.1`.
 
-**Lời giải:** Hợp lệ trong kiến trúc gateway chuyển giao thức. Mỗi hop có **kết nối và ALPN riêng**; phải bảo toàn HTTP semantics và chuyển framing đúng.
+**Solution:** Valid in a protocol-translating gateway architecture. Each hop has its own **connection and ALPN**; HTTP semantics must be preserved and framing translated accurately.
 
-### Bài G — HTTP/3 chạy trên TCP?
+### Exercise G — Does HTTP/3 run over TCP?
 
-Một người nói “HTTP/3 là HTTP/2 đổi port TCP”.
+Someone claims "HTTP/3 is HTTP/2 on a different TCP port."
 
-**Lời giải:** Sai. HTTP/3 chạy qua **QUIC**, sử dụng TLS 1.3 tích hợp; không phải HTTP/2 framing qua TCP. Hạ tầng còn phải có hỗ trợ UDP/QUIC thích hợp.
+**Solution:** False. HTTP/3 runs over **QUIC**, with integrated TLS 1.3; it is not HTTP/2 framing over TCP. Infrastructure must also support UDP/QUIC appropriately.
 
-### Bài H — H3 public nhưng backend H1
+### Exercise H — Public H3 yet H1 backend
 
-Client dùng HTTP/3 tới CDN, CDN dùng HTTP/1.1 qua TLS tới origin.
+Client uses HTTP/3 to CDN; CDN uses HTTP/1.1 over TLS to origin.
 
-**Lời giải:** Có thể hợp lệ. CDN đọc HTTP semantics rồi tạo H1 request/response mới; origin không bắt buộc hỗ trợ H3. Phải kiểm tra forwarding, framing và TLS identity trên hop origin.
+**Solution:** Valid. The CDN extracts HTTP semantics and builds new H1 requests/responses; the origin need not support H3. Verify forwarding, framing, and TLS identity on the origin hop.
 
-### Bài I — Certificate mismatch ở backend
+### Exercise I — Certificate mismatch at backend
 
-Gateway kết nối `https://orders.internal:8443` nhưng upstream certificate chỉ hợp lệ cho `api.example`.
+Gateway connects to `https://orders.internal:8443` while the upstream certificate is valid only for `api.example`.
 
-**Lời giải:** Không tắt hostname verification. Sửa danh tính upstream được dùng, certificate SAN hoặc cấu hình service identity/trust để xác thực đúng peer.
+**Solution:** Never disable hostname verification. Fix the upstream identity used, the certificate SAN, or service identity/trust settings to authenticate the right peer.
 
-### Bài J — Backend redirect HTTPS vòng
+### Exercise J — Backend HTTPS redirect loop
 
-Browser đã dùng HTTPS, nhưng backend sau TLS termination trả `301` sang chính URL HTTPS liên tục.
+The browser already uses HTTPS, yet the backend behind TLS termination repeatedly returns `301` to the same HTTPS URL.
 
-**Lời giải:** Backend có thể nhìn hop upstream HTTP và tưởng public request là HTTP. Kiểm tra public base URL, forwarded scheme do edge tin cậy tạo, và các rule redirect giữa tầng edge/backend.
+**Solution:** The backend may see the upstream HTTP hop and think the public request was HTTP. Check public base URL, trusted edge-generated forwarded scheme, and redirect rules between edge and backend.
 
-### Bài K — Fake X-Forwarded-Proto
+### Exercise K — Fake X-Forwarded-Proto
 
-Client tự gửi `X-Forwarded-Proto: https` tới backend/gateway.
+A client sends `X-Forwarded-Proto: https` directly to the backend/gateway.
 
-**Lời giải:** Đây không phải chứng cứ TLS public. Chỉ tin giá trị từ proxy đã xác thực và đã xóa/chuẩn hóa dữ liệu client gửi trước đó.
+**Solution:** This is not proof of public TLS. Only trust values from authenticated proxies that previously stripped/normalized client-supplied data.
 
-### Bài L — Secure cookie trên backend HTTP
+### Exercise L — Secure cookie on an HTTP backend
 
-Edge nhận HTTPS, backend qua HTTP tạo `Set-Cookie`.
+Edge receives HTTPS; backend over HTTP generates `Set-Cookie`.
 
-**Hỏi:** Có thể đặt `Secure` cho cookie browser không?
+**Question:** Can `Secure` be set for the browser cookie?
 
-**Lời giải:** Có, nếu cookie được gửi tới browser qua HTTPS và policy phù hợp. Backend cần biết **public scheme** đúng; hop nội bộ HTTP không tự quyết định có nên bỏ `Secure`.
+**Solution:** Yes, if the cookie is delivered to the browser over HTTPS and policy permits. The backend must know the accurate **public scheme**; an internal HTTP hop does not dictate dropping `Secure`.
 
-### Bài M — HSTS có bảo vệ upstream không?
+### Exercise M — Does HSTS protect upstreams?
 
-Response có `Strict-Transport-Security: max-age=31536000` nhưng gateway gọi origin bằng HTTP.
+The response carries `Strict-Transport-Security: max-age=31536000`, yet the gateway calls the origin over HTTP.
 
-**Lời giải:** HSTS ảnh hưởng user agent đối với public host theo chuẩn; nó **không bật TLS** cho gateway ↔ origin. Cần cấu hình upstream TLS riêng.
+**Solution:** HSTS affects user agents toward the public host per standard; it **does not enable TLS** for gateway ↔ origin. Configure upstream TLS separately.
 
-### Bài N — Chunked sang H2
+### Exercise N — Chunked to H2
 
-Gateway nhận H1 chunked chứa `hello`, bỏ `Transfer-Encoding` nhưng giữ các byte `5`, `0` vào H2 DATA frames.
+Gateway receives H1 chunked carrying `hello`, removes `Transfer-Encoding`, yet keeps bytes `5`, `0` inside H2 DATA frames.
 
-**Lời giải:** Sai. Phải **dechunk** H1, gửi content thực qua H2 frames. Chunk markers không phải application content.
+**Solution:** Wrong. Must **dechunk** H1 and send real content in H2 frames. Chunk markers are not application content.
 
-### Bài O — Connection: close ở upstream
+### Exercise O — Upstream Connection: close
 
-Backend H1 trả `Connection: close`, client đang dùng H2 tới gateway.
+H1 backend returns `Connection: close` while the client uses H2 to the gateway.
 
-**Lời giải:** Gateway đóng/không reuse **upstream H1 connection** theo quy tắc; không có nghĩa phải gắn `Connection: close` hoặc buộc đóng H2 client connection.
+**Solution:** The gateway closes/stops reusing the **upstream H1 connection** per rules; that does not mean adding `Connection: close` or forcing the client's H2 connection closed.
 
-### Bài P — 502 vì TLS upstream
+### Exercise P — 502 due to upstream TLS
 
-Gateway trả `502`, log chỉ ra lỗi xác thực chứng thư của backend.
+Gateway returns `502`; logs indicate backend certificate validation failure.
 
-**Lời giải:** Đây là lỗi **hop gateway ↔ backend**, không chứng minh public TLS client ↔ gateway sai. Kiểm tra upstream SAN/CA/identity, không tắt TLS verification.
+**Solution:** The failure is on the **gateway ↔ backend hop**, not proving public client ↔ gateway TLS is wrong. Inspect upstream SAN/CA/identity without disabling TLS verification.
 
-### Bài Q — Browser báo lỗi TLS không thấy status
+### Exercise Q — Browser TLS error without status
 
-Client không tin certificate của public edge và không nhận status `4xx`/`5xx`.
+The client does not trust the public edge certificate and receives no `4xx`/`5xx` status.
 
-**Lời giải:** Hợp lý: TLS handshake/validation thất bại **trước HTTP response**. HTTP status chỉ có nghĩa khi đã có HTTP message.
+**Solution:** Expected: TLS handshake/validation failed **before any HTTP response**. HTTP status codes only exist once an HTTP message is sent.
 
-### Bài R — 504 sau POST
+### Exercise R — 504 after POST
 
-Gateway chờ upstream quá hạn và trả `504` sau khi đã forward `POST /payments`.
+Gateway timed out waiting on upstream and returned `504` after forwarding `POST /payments`.
 
-**Lời giải:** Không mặc định gửi lại POST. Backend có thể đã commit; cần idempotency key/transaction query, retry budget và kiểm soát tác dụng phụ.
+**Solution:** Do not re-POST automatically. The backend may have committed; use idempotency keys/transaction lookup, retry budgets, and side-effect controls.
 
-### Bài S — gRPC qua gateway trả HTTP 200
+### Exercise S — gRPC through gateway returns HTTP 200
 
-Gateway thấy HTTP `200` nhưng gRPC client báo lỗi.
+Gateway sees HTTP `200`, yet the gRPC client reports an error.
 
-**Lời giải:** Phải kiểm tra gRPC status/trailers, stream reset, proxy support và timeout; HTTP status riêng không mô tả hết kết quả RPC.
+**Solution:** Inspect gRPC status/trailers, stream resets, proxy support, and timeouts; HTTP status alone does not convey the full RPC outcome.
 
-### Bài T — SSE bị buffer
+### Exercise T — Buffered SSE
 
-Backend gửi event mỗi giây, gateway chỉ trả sau 30 giây dù response đầu là `200`.
+Backend emits an event every second; gateway delivers after 30 seconds despite an initial `200`.
 
-**Lời giải:** Có thể do response buffering/flush policy hoặc timeout; đo stream theo từng hop và dùng cấu hình phù hợp với SSE, không chỉ kiểm tra TLS hoặc status.
+**Solution:** Likely caused by response buffering/flush policy or timeouts; measure stream timing hop by hop and configure settings suitable for SSE, not just TLS or status checks.
 
-### Bài U — 0-RTT và thanh toán
+### Exercise U — 0-RTT and payments
 
-Client/gateway muốn bật early data cho `POST /payments` để giảm độ trễ.
+Client/gateway want to enable early data for `POST /payments` to cut latency.
 
-**Lời giải:** Phải xét nguy cơ replay và không xử lý thao tác không replay-safe theo chính sách early data. Dùng idempotency contract, hạn chế early data và hiểu `425 Too Early` khi phù hợp.
+**Solution:** Evaluate replay risk and avoid processing non-replay-safe operations under early-data policy. Use idempotency contracts, restrict early data, and understand `425 Too Early` where applicable.
 
-### Bài V — Cache response theo người dùng
+### Exercise V — Per-user response caching
 
-TLS edge phục vụ `GET /account` với `Authorization`, nhưng shared cache dùng cùng bản cho mọi token.
+TLS edge serves `GET /account` with `Authorization`, yet a shared cache reuses one copy for all tokens.
 
-**Lời giải:** Nguy hiểm. TLS không thay cache policy; cần áp dụng RFC 9111, xác thực principal và dùng `Cache-Control: private`/`no-store` phù hợp, không trộn dữ liệu cá nhân.
+**Solution:** Dangerous. TLS does not replace cache policy; enforce RFC 9111, verify principals, and use `Cache-Control: private`/`no-store` properly rather than mixing personal data.
 
-### Bài W — Alt-Svc bảo đảm H3?
+### Exercise W — Does Alt-Svc guarantee H3?
 
-Response H2 chứa `Alt-Svc: h3=":443"; ma=86400`.
+An H2 response includes `Alt-Svc: h3=":443"; ma=86400`.
 
-**Lời giải:** Không bảo đảm client luôn dùng H3. Nó chỉ công bố khả năng dịch vụ thay thế theo quy tắc; client/network/policy/UDP availability có thể làm request sau vẫn dùng H2.
+**Solution:** It does not guarantee clients always use H3. It only advertises alternative service availability per rules; client/network/policy/UDP availability may keep subsequent requests on H2.
 
-### Bài X — Proxy tunnel và TLS interception
+### Exercise X — Proxy tunnel and TLS interception
 
-Client dùng `CONNECT api.example:443` qua corporate forward proxy.
+Client uses `CONNECT api.example:443` through a corporate forward proxy.
 
-**Lời giải:** Với tunnel thông thường, proxy chuyển byte TLS và không tự đọc HTTP nội dung. Nếu có TLS inspection được ủy quyền, proxy kết thúc TLS và tạo phiên khác; trust boundary và chính sách riêng tư khác hẳn.
+**Solution:** With a standard tunnel, the proxy forwards TLS bytes and cannot read inner HTTP content. With authorized TLS inspection, the proxy terminates TLS and initiates another session; the trust boundary and privacy policy differ completely.
 
-## 18. Checklist triển khai và tài liệu tham khảo
+## 18. Design checklist and references
 
-### 18.1. Checklist thiết kế
+### 18.1. Design checklist
 
-1. **Vẽ toàn bộ hop:** client, CDN, edge, gateway, mesh, origin.
-2. **Đánh dấu TLS boundaries:** passthrough, termination, re-encryption; hop nào cleartext?
-3. **Xác định peer identities:** public certificate/hostname, upstream server identity, mTLS client identity.
-4. **Kiểm tra trust:** không disable certificate verification, không chấp nhận forwarded identity tự khai.
-5. **Ghi phiên bản HTTP mỗi hop:** ALPN, H1/H2/H3, QUIC/UDP và protocol conversion.
-6. **Kiểm tra message framing:** Content-Length, Transfer-Encoding, trailers và connection-specific fields.
-7. **Thiết kế public scheme:** redirect, `Location`, `Set-Cookie`, HSTS, CORS và canonical URL.
-8. **Bảo vệ credentials:** token/cookie/cert private keys không rơi vào logs hay upstream không được phép.
-9. **Xử lý cache:** shared cache restrictions, `Vary`, content negotiation và validators.
-10. **Hỗ trợ streaming:** buffering, idle timeout, WebSocket/gRPC và graceful draining.
-11. **Kiểm soát retry:** idempotency, deadline, backoff, early-data/replay policy.
-12. **Kiểm thử lỗi từng hop:** certificate mismatch, upstream TLS handshake, ALPN mismatch, 421/502/503/504 và timeout.
+1. **Draw every hop:** client, CDN, edge, gateway, mesh, origin.
+2. **Mark TLS boundaries:** passthrough, termination, re-encryption; which hops are cleartext?
+3. **Identify peer identities:** public certificate/hostname, upstream server identity, mTLS client identity.
+4. **Verify trust:** never disable certificate verification; never accept self-declared forwarded identities.
+5. **Record HTTP version per hop:** ALPN, H1/H2/H3, QUIC/UDP, and protocol conversions.
+6. **Check message framing:** Content-Length, Transfer-Encoding, trailers, and connection-specific fields.
+7. **Design public scheme:** redirects, `Location`, `Set-Cookie`, HSTS, CORS, and canonical URLs.
+8. **Protect credentials:** tokens/cookies/cert private keys must not leak to logs or unauthorized upstreams.
+9. **Handle caching:** shared-cache restrictions, `Vary`, content negotiation, and validators.
+10. **Support streaming:** buffering, idle timeouts, WebSocket/gRPC, and graceful draining.
+11. **Control retries:** idempotency, deadlines, backoff, early-data/replay policies.
+12. **Test per-hop failures:** certificate mismatches, upstream TLS handshakes, ALPN mismatches, 421/502/503/504, and timeouts.
 
-### 18.2. Khi debug, bắt đầu từ hop có lỗi chứ không từ tên công nghệ
+### 18.2. When debugging, start from the failing hop rather than technology labels
 
 ~~~text
 Public URL / resource identity
@@ -1222,24 +1222,24 @@ HTTP protocol B + service processing
 Response framing + content + TLS return path
 ~~~
 
-**Điểm cốt lõi:** HTTPS công khai xác thực và bảo vệ **kết nối tới điểm kết thúc TLS công khai**. Mọi kết nối phía sau là **một hop có cấu hình TLS, HTTP version, authority và trust boundary riêng**. Muốn bảo đảm request–response an toàn, cần kiểm tra từng hop, đồng thời giữ đúng ngữ nghĩa method, status, headers, body, cache, redirect và streaming khi chuyển giao thức.
+**Core takeaway:** Public HTTPS authenticates and protects **the connection up to the public TLS termination point**. Every connection behind it is **a separate hop with its own TLS config, HTTP version, authority, and trust boundary**. To ensure safe request–response flows, inspect each hop while preserving method, status, headers, body, cache, redirect, and streaming semantics across protocol conversions.
 
-### 18.3. Nguồn quy phạm và tài liệu nền
+### 18.3. Normative sources and foundational reading
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): ngữ nghĩa HTTP, scheme, intermediaries, authentication, authority, status, message forwarding.
-- [RFC 9110 — mục 3: Terminology and Core Concepts](https://www.rfc-editor.org/rfc/rfc9110.html#section-3): resource, representation, origin, intermediary và kết nối.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): framing, chunked, persistent connections, Content-Length và Transfer-Encoding.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): pseudo-headers, ALPN, stream, origin validation, GOAWAY và giới hạn connection-specific fields.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP qua QUIC, field sections, streams, cơ chế H3.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC connections, streams, transport và quản lý kết nối.
-- [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001.html): cách TLS 1.3 được tích hợp vào QUIC.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshake, session resumption và early data.
-- [RFC 7301 — TLS ALPN Extension](https://www.rfc-editor.org/rfc/rfc7301.html): negotiation giao thức ứng dụng.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP semantics, schemes, intermediaries, authentication, authority, statuses, message forwarding.
+- [RFC 9110 — Section 3: Terminology and Core Concepts](https://www.rfc-editor.org/rfc/rfc9110.html#section-3): resource, representation, origin, intermediary, and connections.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): framing, chunked, persistent connections, Content-Length, and Transfer-Encoding.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): pseudo-headers, ALPN, streams, origin validation, GOAWAY, and connection-specific field restrictions.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP over QUIC, field sections, streams, H3 mechanisms.
+- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC connections, streams, transport, and connection management.
+- [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001.html): how TLS 1.3 integrates into QUIC.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshake, session resumption, and early data.
+- [RFC 7301 — TLS ALPN Extension](https://www.rfc-editor.org/rfc/rfc7301.html): application protocol negotiation.
 - [RFC 6066 — TLS Extensions](https://www.rfc-editor.org/rfc/rfc6066.html): Server Name Indication (SNI).
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): mô tả proxy client/proto/host và chuỗi forward.
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html): chính sách HSTS của user agent.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): shared caches, Vary, Cache-Control và validator.
-- [RFC 7838 — HTTP Alternative Services](https://www.rfc-editor.org/rfc/rfc7838.html): Alt-Svc và quảng bá dịch vụ thay thế.
-- [RFC 8441 — WebSocket over HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html) và [RFC 9220 — WebSocket over HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): extended CONNECT.
-- [RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470.html): replay risk và `425 Too Early`.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): bảo vệ Bearer credentials khi đi qua các trung gian.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): describing proxy client/proto/host and forwarding chains.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html): user-agent HSTS policy.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): shared caches, Vary, Cache-Control, and validators.
+- [RFC 7838 — HTTP Alternative Services](https://www.rfc-editor.org/rfc/rfc7838.html): Alt-Svc and advertising alternative services.
+- [RFC 8441 — WebSocket over HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html) and [RFC 9220 — WebSocket over HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): extended CONNECT.
+- [RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470.html): replay risk and `425 Too Early`.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): protecting Bearer credentials across intermediaries.

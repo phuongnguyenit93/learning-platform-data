@@ -1,43 +1,43 @@
-# Xác minh API phân quyền khi nâng cấp Spring Security
+# Verifying Authorization APIs When Upgrading Spring Security
 
-Khi nâng cấp một ứng dụng Spring MVC và Spring Web Flow cũ, cấu hình phân quyền thường là phần dễ bị bỏ sót. Ứng dụng có thể vẫn khởi động sau khi đổi dependency, nhưng URL trước đây chỉ dành cho quản trị viên lại cho phép người dùng thường truy cập, một số request bị từ chối sai hoặc annotation bảo vệ service không còn được kích hoạt như mong đợi.
+When upgrading a legacy Spring MVC and Spring Web Flow application, authorization configuration is frequently overlooked. The application may still start up after bumping dependencies, yet URLs previously restricted to administrators become accessible to regular users, certain requests are wrongly rejected, or service-protecting annotations stop firing as expected.
 
-Spring Security đã chuyển dần từ cấu hình kế thừa dựa trên `WebSecurityConfigurerAdapter`, `authorizeRequests`, các matcher riêng như `antMatchers` sang cấu hình bean `SecurityFilterChain`, DSL `authorizeHttpRequests` và mô hình `AuthorizationManager`. Phân quyền ở tầng method cũng có cấu hình mới qua `@EnableMethodSecurity`.
+Spring Security has gradually moved away from inheritance-based configuration using `WebSecurityConfigurerAdapter`, `authorizeRequests`, and matchers like `antMatchers` toward `SecurityFilterChain` beans, the `authorizeHttpRequests` DSL, and the `AuthorizationManager` model. Method-level authorization also has a new configuration via `@EnableMethodSecurity`.
 
-Bài này thuộc chương **Nâng cấp ứng dụng cũ** của module **SPRING_WEB_FLOW**. Mục tiêu là xác minh API phân quyền sau khi nâng cấp, đặc biệt ở ranh giới giữa request HTTP, FlowExecutor, state/event của Web Flow và service nghiệp vụ. Một request đi vào flow có thể dùng chung URL cho nhiều event; vì vậy cần kiểm tra cả quy tắc URL lẫn quyền truy cập tài nguyên tại service.
+This lesson belongs to the **Legacy Application Upgrade** chapter of the **SPRING_WEB_FLOW** module. Its goal is to verify authorization APIs after upgrading—especially at the boundary between HTTP requests, `FlowExecutor`, Web Flow states/events, and business services. A request entering a flow may share a single URL across many events; therefore, you must verify both URL rules and resource-level access checks inside services.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện API cấu hình phân quyền cũ và API thay thế.
-2. Chuyển cấu hình từ `WebSecurityConfigurerAdapter` sang bean `SecurityFilterChain`.
-3. Chuyển `authorizeRequests` và matcher cũ sang `authorizeHttpRequests`, `requestMatchers` và `securityMatcher` đúng vai trò.
-4. Hiểu thứ tự matcher, khác biệt giữa role và authority, và tác động của dispatcher type.
-5. Chuyển method security sang `@EnableMethodSecurity` và xác minh các annotation vẫn hoạt động.
-6. Dùng `AuthorizationManager` cho chính sách phân quyền tùy chỉnh.
-7. Bảo vệ endpoint Spring Web Flow và kiểm tra quyền nghiệp vụ tại service.
-8. Viết integration test để chứng minh người dùng đúng quyền được phép và người dùng thiếu quyền bị từ chối.
+1. Identify legacy authorization APIs and their replacements.
+2. Migrate configuration from `WebSecurityConfigurerAdapter` to `SecurityFilterChain` beans.
+3. Migrate `authorizeRequests` and old matchers to `authorizeHttpRequests`, `requestMatchers`, and `securityMatcher` in their proper roles.
+4. Understand matcher ordering, the difference between roles and authorities, and the impact of dispatcher types.
+5. Migrate method security to `@EnableMethodSecurity` and verify annotations still execute.
+6. Use `AuthorizationManager` for custom authorization policies.
+7. Protect Spring Web Flow endpoints and verify business permissions at the service layer.
+8. Write integration tests proving authorized users succeed and unauthorized users are denied.
 
-## 1. Phân biệt authentication và authorization
+## 1. Distinguish Authentication From Authorization
 
-Hai khái niệm này có liên quan nhưng giải quyết hai câu hỏi khác nhau:
+These two concepts are related, yet answer two different questions:
 
-- **Authentication (xác thực):** request thuộc về ai? Ví dụ người dùng đã đăng nhập với principal `alice`.
-- **Authorization (phân quyền):** người đó được phép làm gì trên tài nguyên nào? Ví dụ `alice` có quyền xem đơn hàng `ORD-100` hay không.
+- **Authentication:** who does the request belong to? For example, the user is signed in as principal `alice`.
+- **Authorization:** what is that user permitted to do on which resource? For example, whether `alice` is allowed to view order `ORD-100`.
 
-Một request có thể xác thực thành công nhưng vẫn không được phép thực hiện hành động. Ví dụ người dùng có authority `ROLE_USER` đã đăng nhập, nhưng không có quyền truy cập màn quản trị hoặc đơn hàng thuộc tài khoản khác.
+A request can authenticate successfully and still lack permission to perform an action. For instance, a user holding `ROLE_USER` is signed in, yet lacks permission to access an admin screen or an order belonging to another account.
 
-| Tình huống | Kết quả thường gặp |
+| Scenario | Typical Result |
 | --- | --- |
-| Chưa đăng nhập, endpoint yêu cầu authentication | Chuyển tới trang đăng nhập hoặc trả 401 tùy entry point |
-| Đã đăng nhập nhưng thiếu authority | 403 Forbidden |
-| Đã đăng nhập và đủ authority | Request được phép đi tiếp |
-| Có role chung nhưng không sở hữu tài nguyên cụ thể | Vẫn phải bị từ chối ở kiểm tra quyền tài nguyên |
+| Unauthenticated, endpoint requires authentication | Redirected to login page or returns 401 depending on entry point |
+| Authenticated but missing required authority | 403 Forbidden |
+| Authenticated with sufficient authority | Request is allowed to proceed |
+| Has general role but does not own the specific resource | Must still be rejected by resource-level access checks |
 
-Đừng coi việc thay đổi API cấu hình là bằng chứng chính sách phân quyền vẫn đúng. Sau nâng cấp, cần kiểm tra lại **ai được phép gọi URL**, **ai được phép gọi service**, và **quyền có được kiểm tra trên đúng tài nguyên hay không**.
+Do not treat updating configuration APIs as proof that authorization policies remain intact. After upgrading, re-verify **who may call the URL**, **who may call the service**, and **whether permissions are checked against the right resource**.
 
-## 2. Những API phân quyền thường gặp trong ứng dụng cũ
+## 2. Common Authorization APIs in Legacy Applications
 
-Một cấu hình cũ có thể trông như sau:
+A legacy configuration may look like this:
 
 ```java
 @EnableWebSecurity
@@ -57,33 +57,33 @@ public class LegacySecurityConfig extends WebSecurityConfigurerAdapter {
 }
 ```
 
-Cấu hình này kết hợp ba phần:
+This configuration combines three parts:
 
-- `WebSecurityConfigurerAdapter` là base class để override cấu hình.
-- `authorizeRequests` mở DSL phân quyền request theo mô hình cũ.
-- `antMatchers` khai báo các đường dẫn cần áp dụng quy tắc.
+- `WebSecurityConfigurerAdapter` as a base class for overriding configuration.
+- `authorizeRequests` opening the legacy request authorization DSL.
+- `antMatchers` declaring the paths to which rules apply.
 
-Khi nâng cấp, không nên thay tên API một cách máy móc. Cần xác định từng matcher đang bảo vệ URL nào, thứ tự rule ra sao và ứng dụng có phụ thuộc vào cách match của Spring MVC hay không.
+When upgrading, do not swap API names mechanically. Identify which URLs each matcher protects, what the rule order is, and whether the app depends on Spring MVC path matching behavior.
 
-### Bảng chuyển đổi API
+### API Migration Table
 
-| API cũ | Hướng chuyển đổi | Điều cần xác minh |
+| Legacy API | Migration Direction | What to Verify |
 | --- | --- | --- |
-| `WebSecurityConfigurerAdapter` | Bean `SecurityFilterChain` | Mọi filter và chính sách cũ đã được đưa vào đúng chain |
-| `configure(HttpSecurity)` | Cấu hình trực tiếp trong method tạo bean | Không bỏ sót login, logout, CSRF, session hoặc exception handling |
-| `authorizeRequests()` | `authorizeHttpRequests(...)` | Các rule được áp dụng theo thứ tự mong muốn |
-| `antMatchers(...)` | `requestMatchers(...)` | Semantics path có giống cấu hình cũ không |
-| `mvcMatchers(...)` | `requestMatchers(...)` hoặc RequestMatcher tường minh | Servlet path, context path và MVC mapping |
-| `regexMatchers(...)` | RequestMatcher phù hợp với regex hoặc matcher tường minh | Regex cũ có đang match quá rộng không |
-| `@EnableGlobalMethodSecurity` | `@EnableMethodSecurity` | Pre/post, secured và JSR-250 được bật đúng |
-| `AccessDecisionManager` / voter tùy chỉnh | Xem xét `AuthorizationManager` | Logic grant/deny và thứ tự quyết định được giữ nguyên |
-| `WebSecurity.ignoring()` | Ưu tiên `permitAll()` khi phù hợp | Request có còn đi qua security filter chain không |
+| `WebSecurityConfigurerAdapter` | `SecurityFilterChain` bean | All legacy filters and policies are wired into the right chain |
+| `configure(HttpSecurity)` | Configure directly inside the bean factory method | Login, logout, CSRF, sessions, or exception handling are not omitted |
+| `authorizeRequests()` | `authorizeHttpRequests(...)` | Rules apply in the intended order |
+| `antMatchers(...)` | `requestMatchers(...)` | Path semantics match the old configuration |
+| `mvcMatchers(...)` | `requestMatchers(...)` or explicit `RequestMatcher` | Servlet path, context path, and MVC mapping |
+| `regexMatchers(...)` | Regex-appropriate `RequestMatcher` or explicit matcher | Whether legacy regexes match too broadly |
+| `@EnableGlobalMethodSecurity` | `@EnableMethodSecurity` | Pre/post, secured, and JSR-250 options are enabled properly |
+| Custom `AccessDecisionManager` / voter | Evaluate `AuthorizationManager` | Grant/deny logic and evaluation order are preserved |
+| `WebSecurity.ignoring()` | Prefer `permitAll()` when appropriate | Whether requests still pass through the security filter chain |
 
-`WebSecurityConfigurerAdapter` đã bị deprecated từ Spring Security 5.7 và bị loại khỏi Spring Security 6. Các matcher `antMatchers` và `mvcMatchers` cũng không còn trong DSL mới của Spring Security 6. Hãy kiểm tra phiên bản đích của dự án vì một số giai đoạn chuyển tiếp ở 5.8 vẫn hỗ trợ API cũ để giúp di trú từng bước.
+`WebSecurityConfigurerAdapter` was deprecated in Spring Security 5.7 and removed in Spring Security 6. The `antMatchers` and `mvcMatchers` methods are also absent from Spring Security 6's new DSL. Check your project's target version, as transitional releases in 5.8 still retain legacy APIs to support incremental migration.
 
-## 3. Chuyển từ WebSecurityConfigurerAdapter sang SecurityFilterChain
+## 3. Migrating From WebSecurityConfigurerAdapter to SecurityFilterChain
 
-Thay vì kế thừa adapter, khai báo bean `SecurityFilterChain`:
+Instead of extending the adapter, declare a `SecurityFilterChain` bean:
 
 ```java
 @Configuration
@@ -109,25 +109,25 @@ public class SecurityConfig {
 }
 ```
 
-Cách mới làm rõ mỗi bean xây dựng một filter chain. Nếu ứng dụng chỉ có một chain, rule có thể đặt trong một bean như ví dụ. Nếu ứng dụng có nhiều nhóm endpoint với cấu hình khác nhau, cần khai báo nhiều bean và thứ tự phù hợp.
+The new style makes explicit that each bean builds one filter chain. If the application has only one chain, rules can live in a single bean as shown. If the application has multiple endpoint groups with distinct configs, declare multiple beans with appropriate ordering.
 
-### Những cấu hình khác phải được chuyển cùng
+### Other Configurations That Must Be Migrated Together
 
-Khi bỏ adapter, đừng chỉ mang phần authorization sang bean mới rồi quên những cấu hình khác. Kiểm tra các phần ứng dụng cũ đã override:
+When removing the adapter, do not carry over only the authorization block and forget everything else. Check what else the legacy app overrode:
 
-- Authentication provider, user details service hoặc authentication manager.
-- Form login, logout và success/failure handler.
-- CSRF, CORS và session management.
-- Exception handling và access denied handler.
-- Remember-me, HTTP Basic hoặc resource server.
-- Security headers và request cache.
-- Method security được bật ở cấu hình khác hay chưa.
+- Authentication provider, user details service, or authentication manager.
+- Form login, logout, and success/failure handlers.
+- CSRF, CORS, and session management.
+- Exception handling and access-denied handlers.
+- Remember-me, HTTP Basic, or resource server settings.
+- Security headers and request cache.
+- Whether method security is enabled in another configuration class.
 
-Các API cấu hình authentication có thể thay đổi theo phiên bản. Hãy chuyển từng phần theo API của phiên bản Spring Security đích, rồi kiểm tra filter chain thực tế trong integration test.
+Authentication configuration APIs may vary across versions. Migrate each piece using your target Spring Security version's API, then verify the actual filter chain with integration tests.
 
-## 4. Chuyển authorizeRequests sang authorizeHttpRequests
+## 4. Migrating authorizeRequests to authorizeHttpRequests
 
-Ví dụ DSL mới:
+New DSL example:
 
 ```java
 @Bean
@@ -149,11 +149,11 @@ SecurityFilterChain applicationSecurity(HttpSecurity http)
 }
 ```
 
-`authorizeHttpRequests` dùng mô hình authorization manager cho các request. Các phương thức quen thuộc như `permitAll`, `authenticated`, `hasRole` và `hasAuthority` vẫn có thể diễn đạt phần lớn chính sách thông thường.
+`authorizeHttpRequests` uses the authorization manager model for requests. Familiar helpers such as `permitAll`, `authenticated`, `hasRole`, and `hasAuthority` still express most common policies.
 
-### Quy tắc đầu tiên khớp sẽ được áp dụng
+### The First Matching Rule Applies
 
-Thứ tự khai báo matcher rất quan trọng. Ví dụ:
+Matcher declaration order matters greatly. For example:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -163,7 +163,7 @@ Thứ tự khai báo matcher rất quan trọng. Ví dụ:
 )
 ```
 
-Với cách sắp xếp này, `/admin/help` đã khớp rule `/admin/**` trước nên rule `permitAll` phía sau không được dùng. Nếu muốn trang help công khai, đặt rule cụ thể trước:
+With this ordering, `/admin/help` matches `/admin/**` first, so the later `permitAll` rule is never reached. If the help page should be public, place the specific rule first:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -173,16 +173,16 @@ Với cách sắp xếp này, `/admin/help` đã khớp rule `/admin/**` trướ
 )
 ```
 
-Sau khi di trú, hãy rà soát từ rule cụ thể nhất tới rule tổng quát nhất. Một rule cuối như `anyRequest().authenticated()` thường giúp tránh endpoint mới vô tình trở thành public, nhưng phải phù hợp với ứng dụng và các filter chain khác.
+After migrating, review rules from most specific to most general. A catch-all rule like `anyRequest().authenticated()` helps prevent new endpoints from accidentally becoming public, provided it fits the application and other filter chains.
 
-## 5. Phân biệt requestMatchers và securityMatcher
+## 5. Distinguishing requestMatchers From securityMatcher
 
-Hai API có tên gần nhau nhưng dùng ở hai cấp khác nhau.
+These two APIs look similar in name but operate at two different levels.
 
-- `securityMatcher` chọn **toàn bộ filter chain** nào sẽ xử lý request.
-- `requestMatchers` bên trong `authorizeHttpRequests` chọn **quy tắc phân quyền** cho request đã đi vào chain đó.
+- `securityMatcher` selects **which entire filter chain** handles the request.
+- `requestMatchers` inside `authorizeHttpRequests` selects **authorization rules** for requests that have already entered that chain.
 
-Ví dụ ứng dụng có endpoint FlowExecutor dưới `/flow/**` và các endpoint web thông thường:
+Example where an app exposes FlowExecutor endpoints under `/flow/**` alongside regular web endpoints:
 
 ```java
 @Bean
@@ -212,60 +212,60 @@ SecurityFilterChain applicationSecurity(HttpSecurity http)
 }
 ```
 
-Trong ví dụ, chain đầu tiên chỉ nhận request khớp `/flow/**`; chain thứ hai xử lý phần còn lại. Chain thứ hai không có `securityMatcher` nên là chain dự phòng. Thứ tự `@Order` quyết định chain nào được xét trước.
+In this example, the first chain matches only `/flow/**`; the second handles everything else. Because the second chain has no `securityMatcher`, it acts as the fallback chain. `@Order` determines which chain is evaluated first.
 
-Nếu không có chain nào khớp request, request có thể không được Spring Security bảo vệ. Vì vậy, kiểm tra cả matcher của từng chain và bảo đảm có chain dự phòng cho các endpoint cần bảo vệ.
+If no chain matches a request, that request may bypass Spring Security protection. Always verify each chain's matcher and ensure a fallback chain covers protected endpoints.
 
-### Không nhầm URL trang với URL FlowExecutor
+### Do Not Confuse Page URLs With FlowExecutor URLs
 
-Spring Web Flow có URL mở flow, URL tiếp tục execution và các request phát event. Tùy cấu hình, nhiều event có thể gửi tới cùng một endpoint FlowExecutor. Hãy match URL thực tế browser gửi, không suy ra từ tên flow definition hoặc tên view.
+Spring Web Flow has URLs to start flows, URLs to resume executions, and requests emitting events. Depending on configuration, multiple events may post to the same FlowExecutor endpoint. Match the actual URLs sent by browsers—do not guess them from flow definition names or view names.
 
-Một flow ID như `checkout` không nhất thiết là URL `/checkout/**`. Hãy kiểm tra mapping của FlowHandlerMapping, FlowExecutor và DispatcherServlet trong cấu hình ứng dụng.
+A flow ID such as `checkout` does not automatically correspond to `/checkout/**`. Check the mappings of `FlowHandlerMapping`, `FlowExecutor`, and `DispatcherServlet` in the application configuration.
 
-## 6. Xác minh semantics của request matcher
+## 6. Verify Request Matcher Semantics
 
-Khi thay `antMatchers` hoặc `mvcMatchers` bằng `requestMatchers`, không được mặc định rằng mọi đường dẫn vẫn được diễn giải y hệt.
+When replacing `antMatchers` or `mvcMatchers` with `requestMatchers`, never assume every path is interpreted identically.
 
-`requestMatchers(String...)` chọn matcher phù hợp theo môi trường Spring Security/Spring MVC và phiên bản đang dùng. Khi ứng dụng có servlet path, nhiều DispatcherServlet, context path hoặc đường dẫn có biến, cần xác minh matcher thực tế.
+`requestMatchers(String...)` selects an appropriate matcher based on the Spring Security/Spring MVC environment and active version. When an app uses a servlet path, multiple `DispatcherServlet`s, a context path, or path variables, verify the actual matcher behavior.
 
-Các câu hỏi cần kiểm tra:
+Questions to check:
 
-- Pattern có tính từ context path hay servlet path?
-- Ứng dụng có DispatcherServlet đặt dưới prefix riêng không?
-- Có endpoint cùng path nhưng khác HTTP method không?
-- Path variable hoặc trailing slash có làm thay đổi kết quả không?
-- Có rule regex cũ đang match cả URL ngoài dự kiến không?
-- Request forward/error dispatch có được xử lý theo chính sách mong muốn không?
+- Is the pattern evaluated relative to the context path or servlet path?
+- Does the app mount a `DispatcherServlet` under a custom prefix?
+- Are there endpoints sharing a path with different HTTP methods?
+- Do path variables or trailing slashes change matching results?
+- Were old regex rules matching unintended URLs?
+- Are forward/error dispatches handled according to your desired policy?
 
-Nếu semantics mặc định không đủ rõ, cung cấp một `RequestMatcher` tường minh theo API phiên bản đích. Tránh viết matcher mới chỉ dựa vào `startsWith` hoặc chuỗi URL tự cắt nếu có thể gây nhầm path, context hoặc encoded path.
+If default semantics are unclear, supply an explicit `RequestMatcher` per your target version's API. Avoid writing custom matchers using simple `startsWith` or manual string slicing that can mishandle context paths or encoded paths.
 
-### Kiểm thử matcher thay vì chỉ đọc cấu hình
+### Test Matchers Instead of Only Reading Config
 
-Tạo test cho từng nhóm đường dẫn: URL hợp lệ, URL gần giống nhưng không hợp lệ, HTTP method khác nhau, context/servlet path và dispatcher type. Kiểm tra cả kết quả allow/deny để phát hiện rule vô tình mở rộng.
+Write tests for each path group: valid URLs, near-miss invalid URLs, distinct HTTP methods, context/servlet paths, and dispatcher types. Assert both allow and deny outcomes to catch rules that accidentally widen access.
 
-## 7. Role và authority không giống nhau
+## 7. Roles and Authorities Are Not Identical
 
-`hasRole("ADMIN")` thường tự thêm prefix mặc định `ROLE_`, tương đương kiểm tra authority `ROLE_ADMIN`. Trong khi đó `hasAuthority("ORDER_READ")` kiểm tra chính xác chuỗi authority được truyền vào.
+`hasRole("ADMIN")` normally prepends the default `ROLE_` prefix, equivalent to checking the authority `ROLE_ADMIN`. By contrast, `hasAuthority("ORDER_READ")` matches the exact authority string passed in.
 
-| Cấu hình | Authority được kiểm tra |
+| Configuration | Authority Checked |
 | --- | --- |
-| `hasRole("ADMIN")` | `ROLE_ADMIN` theo prefix mặc định |
+| `hasRole("ADMIN")` | `ROLE_ADMIN` via default prefix |
 | `hasAuthority("ROLE_ADMIN")` | `ROLE_ADMIN` |
 | `hasAuthority("ORDER_READ")` | `ORDER_READ` |
-| `hasAnyRole("USER", "ADMIN")` | `ROLE_USER` hoặc `ROLE_ADMIN` |
-| `hasAnyAuthority("ORDER_READ", "ORDER_WRITE")` | Một trong hai authority chính xác |
+| `hasAnyRole("USER", "ADMIN")` | `ROLE_USER` or `ROLE_ADMIN` |
+| `hasAnyAuthority("ORDER_READ", "ORDER_WRITE")` | Exact match on either authority |
 
-Một lỗi nâng cấp phổ biến là đổi `hasRole("ADMIN")` thành `hasAuthority("ADMIN")`. Hai biểu thức này không tương đương nếu authority thực tế có prefix `ROLE_`.
+A common upgrade mistake is changing `hasRole("ADMIN")` to `hasAuthority("ADMIN")`. These expressions are not equivalent if actual granted authorities carry the `ROLE_` prefix.
 
-Ứng dụng có thể tùy chỉnh role prefix bằng `GrantedAuthorityDefaults`. Nếu có cấu hình đó, hãy xác minh lại tất cả rule `hasRole` và expression method security. Không đoán prefix chỉ từ tên role trong database.
+Applications can customize the role prefix via `GrantedAuthorityDefaults`. If configured, re-verify every `hasRole` rule and method-security expression. Never guess prefixes purely from role names in a database.
 
-### Quyền nghiệp vụ nên dùng authority có ý nghĩa
+### Business Permissions Should Use Meaningful Authorities
 
-Role thường đại diện nhóm người dùng như ADMIN hoặc USER. Authority có thể mô tả hành động cụ thể như `ORDER_READ`, `ORDER_WRITE`, `PAYMENT_APPROVE`. Một ứng dụng lớn có thể kết hợp role để nhóm quyền và authority để diễn đạt chính sách chi tiết.
+Roles usually represent user groups such as `ADMIN` or `USER`. Authorities can describe specific actions like `ORDER_READ`, `ORDER_WRITE`, and `PAYMENT_APPROVE`. Large applications often combine roles for coarse grouping with authorities for fine-grained policy checks.
 
-## 8. Chuyển method security sang EnableMethodSecurity
+## 8. Migrating Method Security to EnableMethodSecurity
 
-Cấu hình cũ thường dùng:
+Legacy configurations often used:
 
 ```java
 @Configuration
@@ -274,7 +274,7 @@ public class LegacyMethodSecurityConfig {
 }
 ```
 
-Cấu hình mới:
+New configuration:
 
 ```java
 @Configuration
@@ -283,7 +283,7 @@ public class MethodSecurityConfig {
 }
 ```
 
-`@EnableMethodSecurity` bật pre/post annotations theo mặc định. Nếu ứng dụng dùng `@Secured` hoặc JSR-250 như `@RolesAllowed`, hãy bật rõ các tùy chọn tương ứng:
+`@EnableMethodSecurity` enables pre/post annotations by default. If the app uses `@Secured` or JSR-250 annotations like `@RolesAllowed`, enable those options explicitly:
 
 ```java
 @Configuration
@@ -295,7 +295,7 @@ public class MethodSecurityConfig {
 }
 ```
 
-Trước khi đổi annotation, lập danh sách những method đang dùng:
+Before updating annotations, inventory methods using:
 
 - `@PreAuthorize`
 - `@PostAuthorize`
@@ -304,13 +304,13 @@ Trước khi đổi annotation, lập danh sách những method đang dùng:
 - `@Secured`
 - `@RolesAllowed`
 
-Sau khi nâng cấp, xác nhận cấu hình method security được nạp trong application context và bean được gọi qua Spring proxy. Nếu annotation không được kích hoạt, URL authorization có thể vẫn cho request vào controller trong khi service không còn lớp kiểm tra quyền dự kiến.
+After upgrading, verify that the method security config is loaded into the application context and beans are invoked through Spring proxies. If annotations are inactive, URL authorization might let requests reach controllers while services quietly lose their expected authorization guard.
 
-## 9. Đặt authorization ở service boundary
+## 9. Enforcing Authorization at the Service Boundary
 
-Trong Spring Web Flow, flow action thường gọi service để tải hoặc cập nhật dữ liệu. Không nên chỉ dựa vào việc người dùng không nhìn thấy nút hoặc transition trên giao diện.
+In Spring Web Flow, flow actions regularly call services to load or update data. Never rely solely on hiding buttons or transitions in the UI.
 
-Ví dụ service:
+Example service:
 
 ```java
 @Service
@@ -333,70 +333,70 @@ public class OrderService {
 }
 ```
 
-Bean `orderAuthorization` là chính sách do ứng dụng cung cấp. Nó cần kiểm tra principal hiện tại, quyền sở hữu hoặc tenant, trạng thái nghiệp vụ và quyền hành động. `orderId` lấy từ flow input hoặc request vẫn phải được coi là dữ liệu đầu vào cần xác minh.
+The `orderAuthorization` bean encapsulates application policy. It should verify the current principal, ownership or tenant, business state, and action permission. An `orderId` taken from flow input or a request must still be treated as untrusted input requiring verification.
 
-### Vì sao không chỉ bảo vệ flow URL?
+### Why Not Protect Only the Flow URL?
 
-FlowExecutor có thể nhận nhiều event khác nhau trên cùng một URL. URL authorization có thể xác minh người dùng đã đăng nhập hoặc có quyền truy cập nhóm endpoint, nhưng không nhất thiết biết event đang gọi là `viewOrder`, `editAddress` hay `confirmPayment`.
+`FlowExecutor` can receive many different events on the same URL. URL authorization can confirm a user is signed in or allowed to hit the endpoint group, but it does not necessarily know whether the invoked event is `viewOrder`, `editAddress`, or `confirmPayment`.
 
-Vì vậy:
+Therefore:
 
-- Dùng HTTP authorization để bảo vệ endpoint và nhóm URL.
-- Dùng method/domain authorization để kiểm tra quyền trên tài nguyên cụ thể.
-- Không coi transition bị ẩn trong view là biện pháp bảo mật.
-- Không tin ID hoặc trạng thái được giữ trong flow scope nếu chưa xác minh lại ở service.
+- Use HTTP authorization to protect endpoints and URL groups.
+- Use method/domain authorization to check permissions on specific resources.
+- Never treat hidden UI transitions as a security control.
+- Never trust IDs or state kept in flow scope without re-verifying them at the service layer.
 
-### Cẩn thận với PostAuthorize
+### Be Careful With PostAuthorize
 
-`@PostAuthorize` kiểm tra sau khi method đã thực thi. Nó có thể hữu ích khi cần kiểm tra object trả về, nhưng không nên dùng thay `@PreAuthorize` cho method có side effect như ghi đơn, capture payment hoặc xóa dữ liệu. Với thao tác thay đổi trạng thái, hãy kiểm tra quyền trước khi thực hiện.
+`@PostAuthorize` checks after the method has already executed. It can be helpful when inspecting a returned object, but should not replace `@PreAuthorize` on methods with side effects such as placing orders, capturing payments, or deleting records. For state-changing operations, enforce authorization before execution.
 
-## 10. Xác minh method security thực sự được áp dụng
+## 10. Verify Method Security Actually Applies
 
-Method security dựa trên Spring AOP proxy. Vì vậy, một số cách gọi có thể bỏ qua proxy:
+Method security relies on Spring AOP proxies. As a result, certain call patterns bypass the proxy:
 
 ```java
 @Service
 public class OrderService {
 
     public void update(String orderId) {
-        updateInternal(orderId); // self-invocation có thể không đi qua proxy
+        updateInternal(orderId); // self-invocation may bypass the proxy
     }
 
     @PreAuthorize("@orderAuthorization.canEdit(authentication, #orderId)")
     public void updateInternal(String orderId) {
-        // Cập nhật dữ liệu
+        // Update data
     }
 }
 ```
 
-Lời gọi nội bộ `this.updateInternal(...)` không nhất thiết đi qua proxy Spring, nên interceptor method security có thể không chạy. Cách tổ chức tốt hơn là đặt method được bảo vệ ở một bean service riêng và gọi bean đó qua dependency injection.
+An internal call like `this.updateInternal(...)` does not go through the Spring proxy, so the method security interceptor will not run. A cleaner design is placing the protected method on a separate service bean and invoking it via dependency injection.
 
-Ngoài ra, xác minh:
+Also verify:
 
-- Bean thực sự được Spring quản lý.
-- Method được gọi qua proxy.
-- Cấu hình `@EnableMethodSecurity` có trong context đang chạy.
-- Annotation nằm ở vị trí mà proxy/method security nhận diện.
-- Test không gọi trực tiếp object được tạo bằng `new`.
-- Parameter name dùng trong SpEL có thể được phân giải đúng; nếu cần, cấu hình biên dịch có metadata tên tham số hoặc dùng annotation hỗ trợ tên tham số theo phiên bản.
+- The bean is genuinely Spring-managed.
+- The method is invoked through its proxy.
+- `@EnableMethodSecurity` is active in the running context.
+- The annotation sits where the proxy/method security infrastructure recognizes it.
+- Tests do not directly instantiate the target via `new`.
+- Parameter names referenced in SpEL resolve properly; if necessary, compile with parameter-name metadata or use version-supported parameter annotations.
 
-Nếu unit test gọi trực tiếp một object không qua Spring context, test đó không chứng minh method security hoạt động.
+If a unit test calls a plain object outside a Spring context, that test does not prove method security works.
 
-## 11. Chuyển AccessDecisionManager và voter tùy chỉnh
+## 11. Migrating AccessDecisionManager and Custom Voters
 
-Một số ứng dụng cũ có chính sách phân quyền riêng thông qua `AccessDecisionManager`, `AccessDecisionVoter` hoặc voter tự viết. Mô hình authorization mới khuyến khích dùng `AuthorizationManager`.
+Some legacy apps enforce custom policies through `AccessDecisionManager`, `AccessDecisionVoter`, or custom voters. The new authorization model encourages using `AuthorizationManager`.
 
-Voter cũ thường nhận authentication, object bảo vệ và config attributes rồi trả về grant, deny hoặc abstain. Khi di trú, cần hiểu rõ:
+Legacy voters typically inspect the authentication, secured object, and config attributes, returning grant, deny, or abstain. During migration, make sure you understand:
 
-- Voter nào được gọi cho URL/method nào?
-- Thứ tự voter có ảnh hưởng kết quả không?
-- Cách tổng hợp grant/deny/abstain là affirmative, unanimous hay consensus?
-- Có voter nào dựa vào request attribute hoặc domain object không?
-- Có quy tắc deny ưu tiên hơn grant không?
+- Which voters are invoked for which URLs or methods?
+- Does voter ordering affect the outcome?
+- Is vote aggregation affirmative, unanimous, or consensus?
+- Do any voters rely on request attributes or domain objects?
+- Does deny take precedence over grant?
 
-Không chuyển một voter phức tạp thành lambda đơn giản nếu làm mất semantics tổng hợp.
+Do not collapse a complex voter into a simplistic lambda if doing so alters aggregation semantics.
 
-Ví dụ một authorization manager cho request:
+Example request authorization manager:
 
 ```java
 @Bean
@@ -413,7 +413,7 @@ AuthorizationManager<RequestAuthorizationContext> reportAccessManager(
 }
 ```
 
-Dùng manager trong DSL:
+Using the manager in the DSL:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -421,7 +421,8 @@ Dùng manager trong DSL:
     .anyRequest().authenticated()
 )
 ```
-Dùng manager trong bean tạo filter chain:
+
+Using the manager inside the filter chain bean:
 
 ```java
 @Bean
@@ -439,21 +440,21 @@ SecurityFilterChain reportSecurity(
 }
 ```
 
-`ReportAuthorizationPolicy` là bean ứng dụng chịu trách nhiệm quyết định. Trong production, policy nên lấy thông tin tài nguyên theo cách có kiểm soát, xử lý trường hợp không tìm thấy và không rò rỉ dữ liệu giữa tenant.
+`ReportAuthorizationPolicy` is an application bean responsible for the decision. In production, the policy should look up resources safely, handle not-found cases, and avoid cross-tenant data leaks.
 
-### Không dùng AuthorizationManager chỉ để đổi tên voter
+### Do Not Use AuthorizationManager Just to Rename a Voter
 
-Hãy tách phần xác định quyền thành policy/service có thể kiểm thử độc lập. AuthorizationManager nên điều phối quyết định cho request; domain service vẫn chịu trách nhiệm kiểm tra quyền nghiệp vụ khi thao tác tài nguyên.
+Extract decision logic into an independently testable policy or service. `AuthorizationManager` should coordinate the request-level decision; domain services remain responsible for enforcing business permissions when operating on resources.
 
-## 12. permitAll và WebSecurity ignoring
+## 12. permitAll vs. WebSecurity.ignoring
 
-Hai cách cấu hình này không tương đương.
+These two settings are not equivalent.
 
-`permitAll` cho phép request qua bước authorization, nhưng request vẫn đi qua Spring Security filter chain và các filter khác có thể tiếp tục hoạt động.
+`permitAll` allows requests past authorization, but the request still traverses the Spring Security filter chain so other filters continue operating.
 
-`WebSecurity.ignoring()` bỏ qua security filter chain cho request khớp matcher. Khi đó các filter như security headers hoặc các chức năng bảo vệ khác trong chain cũng không chạy.
+`WebSecurity.ignoring()` bypasses the security filter chain for matching requests. Consequently, filters like security headers or other chain protections do not execute either.
 
-Với tài nguyên tĩnh, cấu hình `permitAll` thường là lựa chọn dễ hiểu và giữ request trong chain:
+For static assets, `permitAll` is usually clearer and keeps requests inside the chain:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -462,15 +463,15 @@ Với tài nguyên tĩnh, cấu hình `permitAll` thường là lựa chọn d�
 )
 ```
 
-Chỉ dùng `WebSecurityCustomizer`/ignoring khi có lý do rõ ràng và đã đánh giá tác động. Không thêm ignore matcher cho FlowExecutor để sửa lỗi phân quyền hoặc 403; việc đó có thể bỏ qua nhiều lớp bảo vệ.
+Use `WebSecurityCustomizer`/ignoring only when there is a clear reason and its impact has been evaluated. Never add an ignore matcher for `FlowExecutor` to work around authorization or 403 errors; doing so strips away multiple protective layers.
 
-## 13. Dispatcher type và request được forward
+## 13. Dispatcher Types and Forwarded Requests
 
-Ứng dụng Spring MVC có thể dùng servlet dispatch như `REQUEST`, `FORWARD`, `ERROR` hoặc `ASYNC`. Với authorization filter mới, cần kiểm tra cách các dispatcher type được phân quyền trong ứng dụng.
+Spring MVC applications can use servlet dispatch types such as `REQUEST`, `FORWARD`, `ERROR`, or `ASYNC`. With the new authorization filter, check how dispatcher types are authorized in your app.
 
-Ví dụ, một controller hoặc view có thể forward tới resource nội bộ. Nếu forward bị đánh giá như một request mới và không có rule phù hợp, ứng dụng có thể trả 403 dù request ban đầu đã được phép.
+For instance, a controller or view may forward to an internal resource. If the forward is evaluated as a fresh request without a matching rule, the app may return 403 even though the initial request was authorized.
 
-Nếu kiến trúc yêu cầu forward/error dispatch được phép, có thể khai báo rõ:
+If the architecture requires permitting forward/error dispatches, declare them explicitly:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -481,17 +482,17 @@ Nếu kiến trúc yêu cầu forward/error dispatch được phép, có thể k
 )
 ```
 
-Đây chỉ là ví dụ cho ứng dụng thực sự cần cho phép các dispatch đó. Không mở rộng mọi dispatcher type một cách máy móc; cần xác minh controller, view resolver, error page và đường dẫn đích không tạo ra đường truy cập ngoài dự kiến.
+This is only an example for applications that genuinely need those dispatches permitted. Do not open all dispatcher types mechanically; verify that controllers, view resolvers, error pages, and target paths do not create unintended access paths.
 
-## 14. Kiểm tra Spring Web Flow sau khi nâng cấp
+## 14. Verifying Spring Web Flow After Upgrading
 
-Với Spring Web Flow, có ít nhất hai lớp phân quyền cần được xác minh.
+With Spring Web Flow, at least two authorization layers must be verified.
 
-**Lớp request:** URL mà browser dùng để mở flow và gửi event phải đi qua SecurityFilterChain phù hợp. Kiểm tra matcher có bao phủ đúng servlet path và endpoint FlowExecutor không.
+**Request layer:** the URLs browsers use to launch flows and submit events must pass through the right `SecurityFilterChain`. Verify matchers cover the actual servlet path and `FlowExecutor` endpoints.
 
-**Lớp nghiệp vụ:** action/service được gọi bởi event phải xác minh người dùng có quyền với order, payment, account hoặc resource tương ứng. Một user đã đăng nhập không mặc nhiên được phép thao tác trên mọi ID.
+**Business layer:** actions/services invoked by events must confirm the user is authorized for the relevant order, payment, account, or resource. An authenticated user is not automatically authorized for every ID.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="reviewOrder" view="checkout/review">
@@ -504,53 +505,53 @@ Ví dụ:
 </action-state>
 ```
 
-Method service:
+Service method:
 
 ```java
 @PreAuthorize("@orderAuthorization.canPlace(authentication, #orderId)")
 public Order placeOrder(String orderId) {
-    // Đọc lại order và kiểm tra trạng thái trước khi commit.
+    // Reload the order and verify state before committing.
 }
 ```
 
-Ngay cả khi flow đã tải order ở bước trước, service cần kiểm tra lại quyền và trạng thái ngay tại thời điểm ghi. Quyền có thể thay đổi giữa các request; flow execution có thể sống lâu hơn một lần request HTTP.
+Even if the flow loaded the order in a previous step, the service must re-verify permissions and state at write time. Permissions can change between requests, and a flow execution can outlive a single HTTP request.
 
-### Event không phải permission
+### An Event Is Not a Permission
 
-Tên event như `confirm`, `cancel`, `edit` chỉ mô tả ý định điều hướng. Nó không phải authority. Không tạo quy tắc kiểu “người dùng thấy nút confirm thì có quyền xác nhận”. Quyết định cuối cùng phải nằm ở server-side policy/service.
+Event names such as `confirm`, `cancel`, and `edit` only describe navigation intent. They are not authorities. Never assume "if the user sees the confirm button, they are allowed to confirm." Final enforcement must live in server-side policies and services.
 
-## 15. 401, 403 và AccessDeniedHandler
+## 15. 401, 403, and AccessDeniedHandler
 
-Khi kiểm thử authorization, cần phân biệt response theo cấu hình authentication entry point và access denied handler.
+When testing authorization, distinguish responses based on your configured authentication entry point and access-denied handler.
 
-- Người chưa xác thực truy cập endpoint cần đăng nhập có thể bị redirect tới login hoặc nhận 401.
-- Người đã xác thực nhưng thiếu authority thường nhận 403.
-- Một số ứng dụng có custom entry point hoặc exception translation nên status/redirect khác nhau.
+- Unauthenticated users hitting a protected endpoint may be redirected to login or receive 401.
+- Authenticated users lacking an authority typically receive 403.
+- Some apps have custom entry points or exception translation that alter status codes or redirects.
 
-Hãy xác định behavior contract của ứng dụng thay vì viết test mặc định mọi trường hợp không được phép đều là 403.
+Confirm your application's behavior contract rather than writing tests assuming every unauthorized case yields 403.
 
-Nếu ứng dụng có AJAX, response 401/403 không nên bị client hiểu nhầm là fragment thành công. Client cần xử lý riêng trường hợp hết session, thiếu quyền và lỗi nghiệp vụ.
+If the app uses AJAX, 401/403 responses must not be misinterpreted by the client as successful fragments. The client should explicitly handle expired sessions, missing permissions, and business errors.
 
-## 16. Quy trình nâng cấp và xác minh theo từng bước
+## 16. Step-by-Step Upgrade and Verification Process
 
-Một quy trình an toàn có thể chia thành các lượt nhỏ:
+A safe workflow can be broken into small steps:
 
-1. **Chốt phiên bản đích.** Xác định Spring Framework, Spring Boot, Spring Security và Spring Web Flow đang dùng. Kiểm tra yêu cầu JDK và namespace javax/jakarta nếu nâng cấp qua Boot 3.
-2. **Liệt kê API cũ.** Tìm `WebSecurityConfigurerAdapter`, `authorizeRequests`, `antMatchers`, `mvcMatchers`, `regexMatchers`, `@EnableGlobalMethodSecurity`, `AccessDecisionManager` và voter tùy chỉnh.
-3. **Ghi lại chính sách hiện tại.** Với mỗi URL và method, ghi ai được phép, ai bị từ chối, matcher nào khớp và filter chain nào xử lý.
-4. **Chuyển cấu hình HTTP.** Tạo `SecurityFilterChain`, chuyển rule sang `authorizeHttpRequests` và `requestMatchers`.
-5. **Kiểm tra chain selection.** Nếu có nhiều chain, xác nhận `securityMatcher`, `@Order` và chain dự phòng.
-6. **Chuyển method security.** Dùng `@EnableMethodSecurity`, giữ đúng annotation và tùy chọn `securedEnabled`/`jsr250Enabled`.
-7. **Di trú custom authorization.** Đánh giá voter và AccessDecisionManager; chuyển logic cần thiết sang AuthorizationManager hoặc policy/service phù hợp.
-8. **Xác minh matcher.** Test URL, HTTP method, servlet path, context path và dispatcher type.
-9. **Xác minh Web Flow.** Test URL FlowExecutor, các event trong parent/child và service được gọi bởi flow action.
-10. **Chạy integration tests.** Bao gồm anonymous, user thường, admin, resource owner và người dùng thuộc tenant khác.
-11. **Kiểm tra log và hành vi runtime.** Tìm lỗi bean wiring, matcher không khớp, method security không kích hoạt hoặc access denied sai.
-12. **So sánh behavior trước/sau.** Mỗi trường hợp allow/deny của cấu hình cũ phải có kết quả mong muốn tương ứng ở cấu hình mới.
+1. **Lock target versions.** Identify the Spring Framework, Spring Boot, Spring Security, and Spring Web Flow versions in use. Check JDK and `javax`/`jakarta` namespace requirements if upgrading across Boot 3.
+2. **List legacy APIs.** Find `WebSecurityConfigurerAdapter`, `authorizeRequests`, `antMatchers`, `mvcMatchers`, `regexMatchers`, `@EnableGlobalMethodSecurity`, `AccessDecisionManager`, and custom voters.
+3. **Document current policies.** For each URL and method, record who is allowed, who is denied, which matcher hits, and which filter chain runs.
+4. **Migrate HTTP config.** Create `SecurityFilterChain` beans and move rules to `authorizeHttpRequests` and `requestMatchers`.
+5. **Verify chain selection.** With multiple chains, confirm `securityMatcher`, `@Order`, and the fallback chain.
+6. **Migrate method security.** Switch to `@EnableMethodSecurity`, preserving active annotations and `securedEnabled`/`jsr250Enabled` flags.
+7. **Migrate custom authorization.** Review voters and `AccessDecisionManager`; move necessary logic to `AuthorizationManager` or appropriate policies/services.
+8. **Verify matchers.** Test URLs, HTTP methods, servlet paths, context paths, and dispatcher types.
+9. **Verify Web Flow.** Test `FlowExecutor` URLs, events across parent/child flows, and services called by flow actions.
+10. **Run integration tests.** Include anonymous users, standard users, admins, resource owners, and cross-tenant users.
+11. **Inspect runtime logs and behavior.** Watch for bean wiring errors, unmatched rules, inactive method security, or wrong access denials.
+12. **Compare before/after behavior.** Every allow/deny case from the old config must produce the expected outcome in the new config.
 
-## 17. Integration test cho URL authorization
+## 17. Integration Tests for URL Authorization
 
-Dùng MockMvc cùng Spring Security Test để request đi qua filter chain thực tế. Ví dụ:
+Use `MockMvc` with Spring Security Test so requests traverse the real filter chain. Example:
 
 ```java
 @SpringBootTest
@@ -589,11 +590,11 @@ class OrderAuthorizationHttpTest {
 }
 ```
 
-Các status trong ví dụ giả định ứng dụng dùng form login và controller/view trả 200 cho endpoint hợp lệ. Với REST API hoặc custom entry point, hãy điều chỉnh assertion theo behavior đã cấu hình.
+The statuses above assume form login and a controller/view returning 200 for valid endpoints. For REST APIs or custom entry points, adjust assertions to match configured behavior.
 
-### Kiểm tra cả HTTP method
+### Also Verify HTTP Methods
 
-Nếu rule chỉ cho phép đọc bằng GET nhưng cập nhật bằng POST, viết test cho cả hai:
+If a rule allows reading via GET but restricts updates via POST, test both:
 
 ```java
 @Test
@@ -604,7 +605,7 @@ void userCannotPostToAdminEndpoint() throws Exception {
 }
 ```
 
-Nếu POST được bảo vệ CSRF, thêm token hợp lệ trong test để phân biệt lỗi CSRF với lỗi authorization:
+If POST endpoints are CSRF-protected, include a valid token in tests to distinguish CSRF failures from authorization failures:
 
 ```java
 mockMvc.perform(post("/admin/users")
@@ -612,11 +613,11 @@ mockMvc.perform(post("/admin/users")
     .andExpect(status().isForbidden());
 ```
 
-Không có token có thể khiến request bị từ chối ở CSRF filter trước khi authorization rule được kiểm tra.
+Without a token, the CSRF filter may reject the request before authorization rules are ever checked.
 
-## 18. Integration test cho method security và flow service
+## 18. Integration Tests for Method Security and Flow Services
 
-Test method security qua Spring-managed bean:
+Test method security through Spring-managed beans:
 
 ```java
 @SpringBootTest
@@ -636,120 +637,120 @@ class OrderServiceSecurityTest {
     @WithMockUser(username = "alice", authorities = "ORDER_READ")
     void readOnlyUserCannotEdit() {
         assertThatThrownBy(() ->
-            orderService.updateDeliveryNote("ORD-100", "Giao buổi sáng")
+            orderService.updateDeliveryNote("ORD-100", "Deliver in the morning")
         ).isInstanceOf(AccessDeniedException.class);
     }
 }
 ```
 
-Ví dụ giả định policy cho phép `alice` đọc đơn `ORD-100` và từ chối chỉnh sửa. Trong test thật, tạo dữ liệu và policy rõ ràng; không chỉ mock policy thành luôn `true`.
+This example assumes policy allows `alice` to read `ORD-100` and denies edits. In real tests, set up explicit test data and policies rather than mocking the policy to always return `true`.
 
-Với Web Flow, integration test cần khởi chạy flow, gửi event tới đúng execution URL và xác nhận service authorization được áp dụng. Các trường hợp quan trọng:
+For Web Flow, integration tests should launch a flow, submit events to the right execution URL, and confirm service authorization triggers. Important cases:
 
-- User có quyền xem nhưng không có quyền sửa.
-- User thuộc tenant A thử truy cập order của tenant B.
-- User có quyền đọc nhưng không có quyền xác nhận payment.
-- Flow đã mở trước đó nhưng quyền bị thu hồi trước event tiếp theo.
-- Event được gửi trực tiếp mà không đi qua nút giao diện.
-- Child subflow gọi service với resource ID không thuộc user hiện tại.
+- User has read permission but not edit permission.
+- User in tenant A tries to access an order in tenant B.
+- User has read permission but not payment confirmation permission.
+- Flow was opened earlier, then the user's permission is revoked before the next event.
+- Event is submitted directly without clicking a UI button.
+- Child subflow invokes a service with a resource ID not owned by the current user.
 
-Khi bị từ chối, xác nhận flow không đi tới end-state thành công và service không thực hiện side effect.
+When denied, confirm the flow does not reach a successful end-state and the service performs no side effects.
 
-## 19. Ma trận xác minh sau nâng cấp
+## 19. Post-Upgrade Verification Matrix
 
-| ID | Kịch bản | Kết quả cần xác nhận |
+| ID | Scenario | Outcome to Confirm |
 | --- | --- | --- |
-| T1 | Anonymous truy cập URL cần authentication | Login redirect hoặc 401 theo cấu hình |
-| T2 | User thường truy cập admin URL | 403 |
-| T3 | Admin truy cập admin URL | Được phép |
-| T4 | URL public được khai báo `permitAll` | Được phép nhưng vẫn qua filter chain |
-| T5 | Matcher cụ thể đứng trước matcher tổng quát | Rule cụ thể được áp dụng |
-| T6 | Matcher tổng quát đứng trước matcher cụ thể | Test phát hiện rule sau bị che khuất |
-| T7 | GET và POST cùng path | Chính sách theo method đúng |
-| T8 | Request đi qua servlet path/context path | Matcher khớp đúng |
-| T9 | Request forward/error | Behavior đúng theo dispatcher policy |
-| T10 | FlowExecutor URL | Nằm trong filter chain dự kiến |
-| T11 | Flow event `confirm` gửi trực tiếp | Service vẫn kiểm tra quyền |
-| T12 | User đọc được order nhưng không sửa được | Method security từ chối update |
-| T13 | User truy cập order tenant khác | Policy/service từ chối |
-| T14 | `@PreAuthorize` trên Spring bean | Interceptor được kích hoạt |
-| T15 | Self-invocation gọi method có annotation | Test phát hiện proxy bị bypass nếu có |
-| T16 | `@Secured` hoặc `@RolesAllowed` | Chỉ hoạt động khi bật option tương ứng |
-| T17 | Authority `ROLE_ADMIN` với `hasRole` | Prefix được xử lý đúng |
-| T18 | Authority `ORDER_READ` với `hasAuthority` | So khớp chính xác |
-| T19 | Custom AuthorizationManager | Grant/deny đúng policy |
-| T20 | User bị thu hồi quyền giữa hai request flow | Event sau bị từ chối |
-| T21 | POST thiếu CSRF token | Bị CSRF filter từ chối riêng |
-| T22 | POST có CSRF token nhưng thiếu authority | Bị authorization từ chối |
-| T23 | Nhiều SecurityFilterChain | Request vào đúng chain theo matcher và order |
-| T24 | Endpoint không khớp chain nào | Test phát hiện khoảng trống bảo vệ |
+| T1 | Anonymous accesses auth-required URL | Login redirect or 401 per config |
+| T2 | Normal user accesses admin URL | 403 |
+| T3 | Admin accesses admin URL | Allowed |
+| T4 | Public URL configured with `permitAll` | Allowed while still passing through filter chain |
+| T5 | Specific matcher precedes general matcher | Specific rule applies |
+| T6 | General matcher precedes specific matcher | Test catches shadowed later rule |
+| T7 | GET and POST on the same path | Method-specific policy enforced |
+| T8 | Request through servlet path/context path | Matcher matches accurately |
+| T9 | Forward/error dispatched requests | Behavior matches dispatcher policy |
+| T10 | `FlowExecutor` URL | Covered by the expected filter chain |
+| T11 | Directly submitted `confirm` flow event | Service still enforces permission checks |
+| T12 | User can read order but cannot edit | Method security denies update |
+| T13 | User accesses another tenant's order | Policy/service denies access |
+| T14 | `@PreAuthorize` on a Spring bean | Interceptor fires |
+| T15 | Self-invocation calls annotated method | Test detects proxy bypass if present |
+| T16 | `@Secured` or `@RolesAllowed` | Works only when the matching option is enabled |
+| T17 | `ROLE_ADMIN` authority with `hasRole` | Prefix handled properly |
+| T18 | `ORDER_READ` authority with `hasAuthority` | Exact match enforced |
+| T19 | Custom `AuthorizationManager` | Grants/denies per policy |
+| T20 | User loses permission mid-flow | Subsequent event is rejected |
+| T21 | POST missing CSRF token | Rejected specifically by CSRF filter |
+| T22 | POST with CSRF token but missing authority | Rejected by authorization |
+| T23 | Multiple `SecurityFilterChain` beans | Requests enter the right chain by matcher and order |
+| T24 | Endpoint matches no chain | Test detects protection gap |
 
-## 20. Các lỗi nâng cấp thường gặp
+## 20. Common Upgrade Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không biên dịch sau nâng cấp Security 6 | Còn `WebSecurityConfigurerAdapter`, `antMatchers` hoặc `mvcMatchers` | Chuyển sang bean và DSL mới |
-| Endpoint public bất ngờ | Rule tổng quát đặt trước rule cụ thể hoặc chain không khớp | Kiểm tra thứ tự matcher và `securityMatcher` |
-| User đúng role vẫn bị 403 | Nhầm `hasRole` với `hasAuthority`, prefix sai | Kiểm tra `GrantedAuthority` thực tế |
-| Service không còn từ chối truy cập | Method security chưa bật hoặc bean không qua proxy | Kiểm tra `@EnableMethodSecurity`, Spring bean và call path |
-| `@Secured` không có tác dụng | `securedEnabled` chưa bật | Cấu hình option tương ứng |
-| Flow page vào được nhưng event ghi vẫn chạy trái phép | Chỉ bảo vệ URL hoặc UI, thiếu authorization tại service | Bảo vệ method/domain operation |
-| Flow event bị từ chối dù user có quyền | Matcher không đúng servlet path hoặc chain order | Kiểm tra request thực tế và chain được chọn |
-| Forward nội bộ bị 403 | Dispatcher type chưa có rule phù hợp | Kiểm tra dispatch và cấu hình rõ ràng nếu cần |
-| Static resource thiếu security header | Dùng `ignoring` rộng | Cân nhắc `permitAll` |
-| Custom voter cho kết quả khác trước | Mất semantics grant/deny/abstain khi di trú | Viết test contract và chuyển logic có chủ đích |
-| Test nhận 403 thay vì kết quả mong đợi | Thiếu CSRF token hoặc thiếu authority | Tách test CSRF và authorization |
-| Annotation không hoạt động trong unit test | Gọi object không qua Spring proxy | Dùng Spring context và inject bean |
+| Fails to compile after upgrading to Security 6 | Remaining `WebSecurityConfigurerAdapter`, `antMatchers`, or `mvcMatchers` | Migrate to beans and new DSL |
+| Endpoint unexpectedly public | Broad rule placed before specific rule, or no chain matches | Check matcher order and `securityMatcher` |
+| User with right role still gets 403 | Confused `hasRole` and `hasAuthority`, or wrong prefix | Inspect actual `GrantedAuthority` values |
+| Service stops denying access | Method security not enabled or bean bypasses proxy | Check `@EnableMethodSecurity`, Spring bean, and call path |
+| `@Secured` has no effect | `securedEnabled` not enabled | Enable the corresponding option |
+| Flow page opens, yet write events run unauthorized | Protected only URL or UI; missing service authorization | Protect methods/domain operations |
+| Flow event denied even for authorized user | Matcher misses servlet path or chain order is wrong | Inspect actual request and selected chain |
+| Internal forward gets 403 | Dispatcher type lacks a matching rule | Inspect dispatch and configure explicitly if needed |
+| Static assets missing security headers | Overly broad `ignoring` used | Consider `permitAll` |
+| Custom voter gives different outcomes | Lost grant/deny/abstain semantics during migration | Write contract tests and migrate logic deliberately |
+| Test gets 403 instead of expected result | Missing CSRF token or missing authority | Separate CSRF tests from authorization tests |
+| Annotation inactive in unit tests | Calling object directly without Spring proxy | Use Spring context and inject the bean |
 
-## 21. Bài thực hành: nâng cấp authorization cho checkout
+## 21. Hands-On Exercise: Upgrading Checkout Authorization
 
-Hãy nâng cấp một ứng dụng checkout dùng Spring Web Flow từ cấu hình Spring Security cũ sang API mới.
+Upgrade a checkout application using Spring Web Flow from legacy Spring Security configuration to the new APIs.
 
-Ứng dụng có các nhóm endpoint:
+The application has these endpoint groups:
 
-- `/assets/**`: tài nguyên tĩnh công khai.
-- `/admin/**`: chỉ quản trị viên.
-- `/orders/**`: người dùng đã đăng nhập; quyền cụ thể phụ thuộc chủ sở hữu đơn.
-- `/flow/**`: FlowExecutor nhận event của các flow checkout và payment.
+- `/assets/**`: public static resources.
+- `/admin/**`: administrators only.
+- `/orders/**`: authenticated users; specific access depends on order ownership.
+- `/flow/**`: `FlowExecutor` receiving events for checkout and payment flows.
 
-Yêu cầu thực hành:
+Exercise requirements:
 
-1. Thay `WebSecurityConfigurerAdapter` bằng các bean `SecurityFilterChain`.
-2. Dùng `authorizeHttpRequests` và `requestMatchers` cho URL.
-3. Nếu tách chain cho `/flow/**`, khai báo `securityMatcher`, `@Order` và chain dự phòng.
-4. Bật method security bằng `@EnableMethodSecurity`.
-5. Bảo vệ `OrderService` bằng `@PreAuthorize` gọi policy kiểm tra quyền sở hữu/tenant.
-6. Bảo vệ thao tác xác nhận thanh toán tại service; không dựa vào event `confirm` hoặc nút giao diện.
-7. Xác minh role prefix và authority thực tế của người dùng.
-8. Viết MockMvc test cho anonymous, user, admin và user thuộc tenant khác.
-9. Viết method-security test cho quyền đọc, sửa và xác nhận.
-10. Gửi event flow trực tiếp trong test để chứng minh service vẫn từ chối user thiếu quyền.
-11. Test CSRF riêng để không nhầm 403 CSRF với 403 authorization.
-12. Ghi lại mọi API cũ đã thay, matcher semantics và kết quả allow/deny sau nâng cấp.
+1. Replace `WebSecurityConfigurerAdapter` with `SecurityFilterChain` beans.
+2. Use `authorizeHttpRequests` and `requestMatchers` for URLs.
+3. If splitting a chain for `/flow/**`, declare `securityMatcher`, `@Order`, and a fallback chain.
+4. Enable method security with `@EnableMethodSecurity`.
+5. Protect `OrderService` with `@PreAuthorize` invoking an ownership/tenant check policy.
+6. Protect payment confirmation in the service; do not rely on the `confirm` event or UI buttons.
+7. Verify role prefixes and actual user authorities.
+8. Write `MockMvc` tests for anonymous, user, admin, and cross-tenant users.
+9. Write method-security tests for read, update, and confirm permissions.
+10. Send a flow event directly in a test to prove the service still denies unauthorized users.
+11. Test CSRF separately so CSRF 403s are not confused with authorization 403s.
+12. Document every replaced legacy API, matcher semantics, and post-upgrade allow/deny results.
 
-Đầu ra mong đợi gồm cấu hình security mới, policy/service có kiểm tra quyền, bảng mapping API cũ/mới, test matrix và giải thích cách bảo vệ FlowExecutor cùng domain service.
+Expected deliverables include the new security configuration, permission-checking policy/services, a legacy-to-new API mapping table, a test matrix, and an explanation of how `FlowExecutor` and domain services are protected.
 
-## 22. Checklist trước khi hoàn tất nâng cấp
+## 22. Pre-Completion Upgrade Checklist
 
-- [ ] Xác định đúng phiên bản Spring Security đích và API có sẵn ở phiên bản đó.
-- [ ] Không còn phụ thuộc vào `WebSecurityConfigurerAdapter` khi dùng Spring Security 6.
-- [ ] Chuyển rule request sang `authorizeHttpRequests`.
-- [ ] Chuyển matcher cũ sang `requestMatchers` hoặc matcher tường minh đã kiểm thử.
-- [ ] Phân biệt `securityMatcher` chọn filter chain với `requestMatchers` chọn authorization rule.
-- [ ] Kiểm tra `@Order` và bảo đảm request cần bảo vệ khớp một chain.
-- [ ] Đặt rule cụ thể trước rule tổng quát.
-- [ ] Xác minh semantics path, HTTP method, servlet path và dispatcher type.
-- [ ] Kiểm tra `hasRole` và `hasAuthority` theo authority thực tế.
-- [ ] Chuyển method security sang `@EnableMethodSecurity`.
-- [ ] Bật `securedEnabled`/`jsr250Enabled` nếu ứng dụng cần.
-- [ ] Xác minh bean và method được gọi qua Spring proxy.
-- [ ] Đánh giá custom voter/AccessDecisionManager trước khi chuyển sang AuthorizationManager.
-- [ ] Không dùng `ignoring` rộng để né lỗi authorization.
-- [ ] Bảo vệ URL FlowExecutor và service nghiệp vụ.
-- [ ] Không coi flow event hoặc UI visibility là quyền truy cập.
-- [ ] Kiểm tra lại quyền trên resource ID và tenant ở service.
-- [ ] Tách test CSRF khỏi test authorization.
-- [ ] Có integration test cho allow, deny, anonymous, method security và nhiều filter chain.
-- [ ] So sánh hành vi trước/sau để bảo đảm không mở rộng quyền ngoài ý muốn.
+- [ ] Identified the exact target Spring Security version and APIs available in that version.
+- [ ] Removed remaining dependencies on `WebSecurityConfigurerAdapter` when targeting Spring Security 6.
+- [ ] Migrated request rules to `authorizeHttpRequests`.
+- [ ] Migrated legacy matchers to `requestMatchers` or tested explicit matchers.
+- [ ] Distinguished `securityMatcher` (filter chain selection) from `requestMatchers` (authorization rules).
+- [ ] Checked `@Order` and ensured protected requests match a chain.
+- [ ] Placed specific rules before general rules.
+- [ ] Verified path semantics, HTTP methods, servlet paths, and dispatcher types.
+- [ ] Checked `hasRole` and `hasAuthority` against actual granted authorities.
+- [ ] Migrated method security to `@EnableMethodSecurity`.
+- [ ] Enabled `securedEnabled`/`jsr250Enabled` if required by the app.
+- [ ] Verified beans and methods are invoked through Spring proxies.
+- [ ] Reviewed custom voters/`AccessDecisionManager` before moving to `AuthorizationManager`.
+- [ ] Avoided broad `ignoring` rules to work around authorization errors.
+- [ ] Protected both `FlowExecutor` URLs and business services.
+- [ ] Treated flow events and UI visibility as non-authoritative.
+- [ ] Re-verified permissions on resource IDs and tenants in services.
+- [ ] Separated CSRF tests from authorization tests.
+- [ ] Added integration tests for allow, deny, anonymous, method security, and multiple filter chains.
+- [ ] Compared before/after behavior to guarantee no unintended privilege expansion.
 
-**Kết luận:** nâng cấp API phân quyền Spring Security cần bảo toàn chính sách, không chỉ làm mã nguồn biên dịch được. Hãy chuyển cấu hình request sang `SecurityFilterChain` và `authorizeHttpRequests`, kiểm tra matcher/chain order, bật method security bằng `@EnableMethodSecurity` và xác minh các service vẫn thực thi quyền trên tài nguyên thật. Với Spring Web Flow, URL FlowExecutor chỉ là lớp bảo vệ request; quyền xem, sửa, xác nhận đơn hàng hoặc thanh toán phải được kiểm tra lại tại service. Integration test cho cả đường cho phép và đường từ chối là bằng chứng quan trọng nhất rằng nâng cấp không làm thay đổi quyền truy cập ngoài dự kiến.
+**Conclusion:** upgrading Spring Security authorization APIs must preserve security policies, not merely make code compile. Migrate request configuration to `SecurityFilterChain` and `authorizeHttpRequests`, verify matchers and chain ordering, enable method security with `@EnableMethodSecurity`, and confirm services enforce permissions on real resources. For Spring Web Flow, `FlowExecutor` URLs are only the request-level guard; permission to view, edit, confirm orders, or process payments must be re-verified in services. Integration tests covering both allow and deny paths provide the strongest proof that the upgrade caused no unintended access changes.

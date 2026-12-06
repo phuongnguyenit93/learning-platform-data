@@ -1,27 +1,27 @@
-# ProblemDetail, ErrorResponse và trường mở rộng
+# ProblemDetail, ErrorResponse, and Extension Members
 
-## 1. Vì sao cần một hợp đồng lỗi thống nhất?
+## 1. Why Does an API Need a Unified Error Contract?
 
-Trong REST API, cùng một yêu cầu tạo đơn có thể thất bại vì **JSON không hợp lệ**, **thiếu field bắt buộc**, **sản phẩm không tồn tại**, **mã đơn bị trùng**, **không có quyền** hoặc **database gián đoạn**. Nếu các controller trả JSON tùy hứng như **{"error":"bad"}**, **{"message":"conflict"}** hay một trang HTML lỗi, client khó phân biệt hành vi và khó đối soát.
+In a REST API, the same order creation request can fail because of **invalid JSON**, **a missing required field**, **a non-existent product**, **a duplicate order reference**, **insufficient permissions**, or **a database outage**. If controllers return ad-hoc JSON like **{"error":"bad"}**, **{"message":"conflict"}**, or an HTML error page, clients struggle to branch on behavior or correlate issues.
 
-**Problem Details (RFC 9457)** cung cấp cấu trúc chung cho response lỗi HTTP. Trong **Spring Framework 6**, **ProblemDetail** biểu diễn body, **ErrorResponse** mô tả cả status/headers/body và **ResponseEntityExceptionHandler** hỗ trợ xử lý nhiều lỗi MVC. Các trường mở rộng cho phép API công bố **mã lỗi ổn định, danh sách field validation và request ID** mà không tự tạo một envelope trái chuẩn.
+**Problem Details (RFC 9457)** provides a standard structure for HTTP error responses. In **Spring Framework 6**, **ProblemDetail** represents the body, **ErrorResponse** encapsulates status/headers/body, and **ResponseEntityExceptionHandler** handles many MVC errors. Extension members allow an API to publish **stable error codes, field validation lists, and request IDs** without inventing a non-standard wrapper envelope.
 
-Bài thuộc chương **Dữ liệu và lỗi Spring** của module **INTEGRATION_API_REST**. Nội dung gắn với thiết kế resource/URI, HTTP method và status, hợp đồng JSON/OpenAPI, xác thực/phân quyền và kiểm thử API với Java 17+, Spring Boot 3.x hoặc công nghệ tương đương.
+This lesson belongs to the **Spring Data and Errors** chapter of **INTEGRATION_API_REST**. Content connects resource/URI design, HTTP methods and statuses, JSON/OpenAPI contracts, authentication/authorization, and API testing with Java 17+, Spring Boot 3.x, or equivalent stacks.
 
-Mục tiêu sau bài:
+After this lesson, you will be able to:
 
-1. Phân biệt **type/title/status/detail/instance** với các **extension members**.
-2. Sử dụng **ProblemDetail, ErrorResponse và ErrorResponseException** đúng trách nhiệm.
-3. Chuẩn hóa lỗi Spring MVC bằng **@RestControllerAdvice**.
-4. Ánh xạ lỗi validation, nghiệp vụ, optimistic locking và database sang status chính xác.
-5. Giữ HTTP 401/403 theo Spring Security, không làm lộ SQL, stack trace hoặc thông tin ngoài quyền.
-6. Thiết kế OpenAPI 3.1 và kiểm thử **MockMvc, security, concurrency**.
+1. Distinguish **type/title/status/detail/instance** from **extension members**.
+2. Use **ProblemDetail, ErrorResponse, and ErrorResponseException** for their intended responsibilities.
+3. Standardize Spring MVC errors using **@RestControllerAdvice**.
+4. Map validation, business, optimistic locking, and database errors to accurate statuses.
+5. Preserve HTTP 401/403 per Spring Security without leaking SQL, stack traces, or unauthorized data.
+6. Author OpenAPI 3.1 specs and test **MockMvc, security, and concurrency**.
 
-**Mã lỗi như ORDER_REFERENCE_CONFLICT, VALIDATION_FAILED và URI ví dụ là quy ước của API trong bài**, không phải tên do Spring hoặc RFC bắt buộc.
+**Error codes such as ORDER_REFERENCE_CONFLICT and VALIDATION_FAILED, along with example URIs, are API conventions used in this lesson**, not names mandated by Spring or the RFC.
 
-## 2. Cấu trúc Problem Details theo RFC 9457
+## 2. Problem Details Structure Under RFC 9457
 
-Ví dụ client gửi POST tạo đơn có mã tham chiếu đã được dùng:
+Suppose a client sends a POST to create an order with an already-used reference:
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -36,7 +36,7 @@ Accept: application/json
 }
 ~~~
 
-Server trả:
+Server returns:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -47,45 +47,45 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/order-reference-conflict",
   "title": "Order reference conflict",
   "status": 409,
-  "detail": "Mã tham chiếu đơn hàng đã được sử dụng.",
+  "detail": "Order reference has already been used.",
   "instance": "/api/v1/orders",
   "code": "ORDER_REFERENCE_CONFLICT",
   "requestId": "req-9fb2"
 }
 ~~~
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **type** | URI định danh **loại vấn đề**, nên ổn định và có thể trỏ tới tài liệu xử lý. |
-| **title** | Tên ngắn của loại lỗi; có thể bản địa hóa. |
-| **status** | Status HTTP tương ứng; phải nhất quán với dòng trạng thái thật. |
-| **detail** | Giải thích lỗi cụ thể theo cách an toàn cho client. |
-| **instance** | URI-reference xác định trường hợp lỗi/đường dẫn request theo contract. |
-| **code, requestId** | **Extension members**, không phải trường chuẩn của RFC. |
+| **type** | URI identifying the **problem type**; should be stable and may point to remediation docs. |
+| **title** | Short summary of the error type; may be localized. |
+| **status** | Corresponding HTTP status; must match the actual status line. |
+| **detail** | Specific error explanation safe for clients. |
+| **instance** | URI-reference identifying the specific occurrence/request path per contract. |
+| **code, requestId** | **Extension members**, not standard RFC fields. |
 
-Năm trường chuẩn không phải lúc nào cũng bắt buộc xuất hiện. Khi thiếu **type**, ý nghĩa mặc định là **about:blank**; client vẫn dùng **HTTP status thực tế**, không chỉ tin body.status. Với body lỗi status 409 mà HTTP line là 200, đó là **hợp đồng sai**.
+The five standard fields are not always mandatory. When **type** is omitted, its default meaning is **about:blank**; clients still inspect the **actual HTTP status** rather than trusting `body.status` blindly. Returning status 409 in the body on an HTTP 200 line is a **broken contract**.
 
-**Đừng dùng detail hoặc title làm khóa nhánh code của client.** Câu chữ, ngôn ngữ có thể thay đổi. Dùng **type URI**, **code** được tài liệu hóa và HTTP status. Lỗi của GET thành công hoặc response **204/304** không nên bị trộn với Problem Details vì các response không có body.
+**Do not use detail or title as branching keys in client code.** Wording and language can change. Rely on the **type URI**, documented **`code`**, and HTTP status. Successful GET responses or **204/304** responses must not be mixed with Problem Details since those responses have no body.
 
-## 3. ProblemDetail, ErrorResponse và các lớp của Spring
+## 3. ProblemDetail, ErrorResponse, and Spring Classes
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **ProblemDetail** | Value object chứa status, type, title, detail, instance và properties mở rộng. |
-| **ErrorResponse** | Interface của Spring gồm **HttpStatusCode, HttpHeaders, ProblemDetail body** và hỗ trợ message resolution. |
-| **ErrorResponseException** | Exception triển khai ErrorResponse, mang status/ProblemDetail khi cần throw trực tiếp. |
-| **ResponseStatusException** | Exception gắn với HTTP status/reason; phù hợp lỗi đơn giản. |
-| **ResponseEntityExceptionHandler** | Base advice xử lý lỗi chuẩn Spring MVC, cung cấp điểm override để nhất quán body. |
-| **@RestControllerAdvice** | Áp dụng handler cho controller; không tự bắt mọi lỗi từ Spring Security filter. |
+| **ProblemDetail** | Value object holding status, type, title, detail, instance, and extension properties. |
+| **ErrorResponse** | Spring interface combining **HttpStatusCode, HttpHeaders, ProblemDetail body**, and message resolution support. |
+| **ErrorResponseException** | Exception implementing ErrorResponse, carrying status/ProblemDetail when thrown directly. |
+| **ResponseStatusException** | Exception carrying an HTTP status/reason; suitable for simple errors. |
+| **ResponseEntityExceptionHandler** | Base advice for standard Spring MVC errors, providing override hooks for body consistency. |
+| **@RestControllerAdvice** | Applies handlers to controllers; does not automatically catch all Spring Security filter errors. |
 
-**ProblemDetail là nội dung lỗi; ErrorResponse bao trùm nội dung cùng status và headers.** Ví dụ 401 cần **WWW-Authenticate**, 429/503 có thể cần **Retry-After**. Những header này không được thay thế bằng các property JSON tùy ý.
+**ProblemDetail is the error body; ErrorResponse wraps the body together with status and headers.** For instance, 401 requires **WWW-Authenticate**, and 429/503 may need **Retry-After**. Those headers must not be replaced by arbitrary JSON properties.
 
-Tạo body bằng Spring:
+Creating a body in Spring:
 
 ~~~java
 ProblemDetail body = ProblemDetail.forStatusAndDetail(
     HttpStatus.CONFLICT,
-    "Mã tham chiếu đơn hàng đã được sử dụng.");
+    "Order reference has already been used.");
 
 body.setType(URI.create(
     "https://api.example.com/problems/order-reference-conflict"));
@@ -93,13 +93,13 @@ body.setTitle("Order reference conflict");
 body.setProperty("code", "ORDER_REFERENCE_CONFLICT");
 ~~~
 
-Khi Spring/Jackson serialize ProblemDetail, các entries trong **properties** được đưa thành **top-level extension members**: **"code"** xuất hiện ngang **"type"**, không phải bắt buộc nằm trong **"properties"**. Tránh đặt extension trùng tên năm trường chuẩn và viết contract test để bắt sai lệch serializer.
+When Spring/Jackson serializes `ProblemDetail`, entries in **properties** are promoted to **top-level extension members**: **`"code"` appears alongside `"type"`**, not nested inside `"properties"`. Avoid naming extensions after the five standard fields, and write contract tests to catch serializer mismatches.
 
-Spring Boot có thể bật hỗ trợ Problem Details cho các exception của framework qua cấu hình **spring.mvc.problemdetails.enabled=true** theo phiên bản Boot. Đây không có nghĩa mọi domain exception, filter security hoặc lỗi từ mọi thành phần tự mang đúng **code** riêng; vẫn cần exception mapping phù hợp.
+Spring Boot can enable Problem Details for framework exceptions via **spring.mvc.problemdetails.enabled=true** depending on the Boot version. This does not automatically give every domain exception, security filter, or component your custom **`code`**; proper exception mapping is still required.
 
-## 4. Trường mở rộng: thiết kế để máy xử lý được
+## 4. Extension Members: Designing for Machine Processing
 
-Ví dụ validation với nhiều lỗi:
+Validation example with multiple errors:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -110,50 +110,50 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/validation-failed",
   "title": "Validation failed",
   "status": 400,
-  "detail": "Dữ liệu yêu cầu không hợp lệ.",
+  "detail": "Request data is invalid.",
   "instance": "/api/v1/orders",
   "code": "VALIDATION_FAILED",
   "requestId": "req-bc12",
   "violations": [
-    {"field":"externalReference","reason":"không được để trống"},
-    {"field":"quantity","reason":"phải lớn hơn hoặc bằng 1"}
+    {"field":"externalReference","reason":"must not be blank"},
+    {"field":"quantity","reason":"must be greater than or equal to 1"}
   ]
 }
 ~~~
 
-Quy tắc thiết kế:
+Design rules:
 
-- **code** là chuỗi machine-readable ổn định, ví dụ **VALIDATION_FAILED** hoặc **ORDER_REFERENCE_CONFLICT**. Không đổi chỉ vì sửa câu chữ.
-- **violations** là danh sách có schema rõ (field/reason); có thể bổ sung path hoặc violationCode nếu cần, nhưng không trả mọi giá trị bị từ chối.
-- **requestId/traceId** lấy từ hạ tầng tin cậy, dùng để liên hệ log. Không tin raw ID do client gửi mà không xác thực/chuẩn hóa.
-- **retryable** chỉ có giá trị nếu có quy tắc retry được công bố; 409 không mặc nhiên retryable và timeout không chứng minh chưa commit.
-- **type URI** là định danh ổn định, độc lập tên class Java, version build và tenant. Nếu có tài liệu tại URI, nội dung nên giải thích cách khắc phục.
+- **code** is a stable machine-readable string such as **VALIDATION_FAILED** or **ORDER_REFERENCE_CONFLICT**. Never change it just because prose changed.
+- **violations** is a clearly typed list (field/reason); path or violationCode can be added if needed, but never return arbitrary rejected values.
+- **requestId/traceId** comes from trusted infrastructure for log correlation. Never trust raw client-sent IDs without validation/normalization.
+- **retryable** is only meaningful when backed by a published retry rule; 409 is not retryable by default, and a timeout does not prove a transaction failed to commit.
+- **type URI** is a stable identifier independent of Java class names, build versions, and tenants. If documentation exists at the URI, it should explain how to resolve the error.
 
-**Không phản chiếu token, password, email, SQL, rejectedValue hoặc stack trace trong detail/violations**. Mọi extension phải có kiểu nhất quán giữa response và OpenAPI; đừng đổi violations từ array thành object mà không version/migration.
+**Never reflect tokens, passwords, emails, SQL, rejectedValue, or stack traces in detail/violations**. Every extension must keep a consistent type between runtime responses and OpenAPI; never change `violations` from an array to an object without versioning/migration.
 
-## 5. Ánh xạ HTTP status theo nguyên nhân thực
+## 5. Mapping HTTP Statuses by Actual Cause
 
-| Tình huống | Status thường phù hợp | Lưu ý |
+| Situation | Typically Suitable Status | Notes |
 | --- | --- | --- |
-| JSON sai cú pháp/type deserialize lỗi | **400 Bad Request** | Lỗi request thực sự. |
-| Bean Validation thất bại | **400 Bad Request** | Tạo danh sách violations có kiểm soát. |
-| Resource không tồn tại trong scope được phép biết | **404 Not Found** | Không rò sự tồn tại của tenant khác. |
-| Unique business key trùng, trạng thái không cho phép thao tác | **409 Conflict** | Chỉ khi đã xác định đúng conflict. |
-| **If-Match** không khớp validator hiện tại | **412 Precondition Failed** | Do HTTP precondition thất bại. |
-| Dữ liệu đúng cú pháp nhưng không xử lý được về ngữ nghĩa | **422 Unprocessable Content** hoặc mã khác theo contract | Không tự dùng thay 400/409. |
-| Chưa xác thực hợp lệ | **401 Unauthorized** | Giữ challenge theo scheme. |
-| Có xác thực nhưng thiếu quyền | **403 Forbidden** | Có thể dùng 404 để che resource theo chính sách. |
-| Rate limit | **429 Too Many Requests** | Retry-After nếu có thời gian chờ phù hợp. |
-| Database mất kết nối/tạm ngừng | **503** hoặc **500** tùy trường hợp | Không trả SQL lỗi cho client. |
-| Bug hoặc lỗi không dự kiến | **500 Internal Server Error** | Thông điệp chung, log chi tiết nội bộ. |
+| JSON syntax/type deserialization error | **400 Bad Request** | Genuine request error. |
+| Bean Validation failure | **400 Bad Request** | Produce controlled violations list. |
+| Resource absent within authorized scope | **404 Not Found** | Do not leak existence across tenants. |
+| Duplicate unique business key, state forbids operation | **409 Conflict** | Only when exact conflict is confirmed. |
+| **If-Match** fails to match current validator | **412 Precondition Failed** | HTTP precondition failure. |
+| Syntactically valid data unprocessable semantically | **422 Unprocessable Content** or contract code | Do not substitute arbitrarily for 400/409. |
+| Lacks valid authentication | **401 Unauthorized** | Keep scheme challenge. |
+| Authenticated but lacks permission | **403 Forbidden** | May use 404 to hide resources per policy. |
+| Rate limit | **429 Too Many Requests** | Retry-After if an appropriate wait time applies. |
+| Database disconnected/unavailable | **503** or **500** depending on case | Never return SQL errors to clients. |
+| Bug or unexpected failure | **500 Internal Server Error** | Generic message, detailed internal logs. |
 
-**409 không đồng nghĩa 412.** Nếu client gửi If-Match với ETag cũ, 412 diễn đạt điều kiện HTTP không còn đúng; nếu một lệnh chuyển trạng thái vi phạm luật nghiệp vụ và không có HTTP precondition, 409 có thể phù hợp. Một optimistic-lock exception nội bộ **không tự chứng minh** client đã gửi If-Match.
+**409 is not synonymous with 412.** If a client sends If-Match with a stale ETag, 412 communicates the failed HTTP condition; if a state-transition command violates business rules without an HTTP precondition, 409 can fit. An internal optimistic-lock exception **does not prove by itself** that the client sent If-Match.
 
-**400 và 422** có thể được chọn khác nhau tùy API; cần ghi rõ logic trong tài liệu. Không trả mọi exception thành 400, không biến lỗi database thành response 200 với body có **status: 500**.
+**400 and 422** may be chosen differently across APIs; document the rule clearly. Never turn all exceptions into 400 or return a database error inside HTTP 200 with **`status: 500`** in the body.
 
-## 6. API tạo đơn hàng với validation
+## 6. Order Creation API with Validation
 
-Record DTO mô tả input client được phép gửi:
+Record DTO describing client-submittable input:
 
 ~~~java
 public record CreateOrderRequest(
@@ -193,13 +193,13 @@ public class OrderController {
 }
 ~~~
 
-**OrderService** là thành phần ứng dụng cần tự cài: kiểm tra quyền dựa trên principal, không tin tenantId từ body, ghi database trong transaction và trả DTO sau khi tạo thành công. **@Valid** chạy Bean Validation; nó không thay thế authorization, ràng buộc unique hoặc transaction.
+**OrderService** is an application component you implement: check permissions via the principal, never trust tenantId from the body, persist inside a transaction, and return the DTO upon success. **@Valid** triggers Bean Validation; it does not replace authorization, unique constraints, or transactions.
 
-Với nhiều POST đồng thời dùng một externalReference, code **exists → insert** có race. Database nên có **UNIQUE (tenant_id, external_reference)**, và service phải phân biệt đúng conflict constraint này với các lỗi dữ liệu khác.
+Under concurrent POSTs using the same externalReference, **exists → insert** code has a race. The database should enforce **UNIQUE (tenant_id, external_reference)**, and the service must distinguish that constraint conflict from other data failures.
 
-## 7. ResponseEntityExceptionHandler: chuẩn hóa validation và JSON lỗi
+## 7. ResponseEntityExceptionHandler: Standardizing Validation and JSON Errors
 
-Một advice kế thừa **ResponseEntityExceptionHandler** để tùy chỉnh lỗi Spring MVC:
+An advice extending **ResponseEntityExceptionHandler** to customize Spring MVC errors:
 
 ~~~java
 @RestControllerAdvice
@@ -216,7 +216,7 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
             WebRequest request) {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-            status, "Dữ liệu yêu cầu không hợp lệ.");
+            status, "Request data is invalid.");
         problem.setType(URI.create(
             "https://api.example.com/problems/validation-failed"));
         problem.setTitle("Validation failed");
@@ -227,7 +227,7 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
                 .map(error -> Map.of(
                     "field", error.getField(),
                     "reason", error.getDefaultMessage() == null
-                        ? "không hợp lệ" : error.getDefaultMessage()))
+                        ? "invalid" : error.getDefaultMessage()))
                 .toList();
 
         problem.setProperty("violations", violations);
@@ -247,7 +247,7 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
             WebRequest request) {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-            status, "JSON không hợp lệ hoặc sai kiểu dữ liệu.");
+            status, "JSON is invalid or has wrong data types.");
         problem.setType(URI.create(
             "https://api.example.com/problems/invalid-json"));
         problem.setTitle("Invalid JSON");
@@ -262,13 +262,13 @@ public class ApiErrors extends ResponseEntityExceptionHandler {
 }
 ~~~
 
-Chữ ký override phù hợp Spring Framework 6.x, cần imports tương ứng. **Map.of không cho giá trị null**, nên example có default message thay thế. Chỉ trả **field/reason**, không đưa raw rejected value, nhất là password/PII. Nên giới hạn số violations nếu request có collection lớn và đảm bảo validator messages an toàn.
+Override signatures match Spring Framework 6.x; add matching imports. **`Map.of` disallows null values**, so the example supplies a fallback default message. Return only **field/reason**, omitting raw rejected values, especially passwords/PII. Cap violation counts when payloads contain large collections, and ensure validator messages are safe.
 
-Khi thay headers của exception framework, **giữ các header có ý nghĩa HTTP** (ví dụ Allow ở 405 hoặc thông tin negotiation) thay vì làm mất chúng. Code trên sao chép headers. Spring Boot có cơ chế xử lý ProblemDetail mặc định, nhưng advice là nơi chuẩn hóa **type/code/violations** theo hợp đồng API.
+When modifying framework exception headers, **preserve HTTP-meaningful headers** (e.g., Allow on 405 or negotiation metadata) instead of dropping them. The code copies headers. Spring Boot provides default ProblemDetail handling, yet advice is where **`type/code/violations`** are standardized to the API contract.
 
-### Ánh xạ domain exception trong cùng advice
+### Mapping Domain Exceptions in the Same Advice
 
-Có thể bổ sung một handler cho exception nghiệp vụ **thuần Java**:
+You can add a handler for a **pure-Java** business exception:
 
 ~~~java
 public final class DuplicateOrderReference
@@ -280,7 +280,7 @@ public ResponseEntity<ProblemDetail> onDuplicate(
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
         HttpStatus.CONFLICT,
-        "Mã tham chiếu đơn hàng đã được sử dụng.");
+        "Order reference has already been used.");
     problem.setType(URI.create(
         "https://api.example.com/problems/order-reference-conflict"));
     problem.setTitle("Order reference conflict");
@@ -293,11 +293,11 @@ public ResponseEntity<ProblemDetail> onDuplicate(
 }
 ~~~
 
-Đoạn code handler **nằm trong class ApiErrors**, sau hai override, không phải một phương thức top-level ngoài class. Thực tế có thể tách formatter chung để tránh lặp các field chuẩn nhưng không làm mất status/header.
+This handler method **belongs inside `ApiErrors`**, after the two overrides, not as a top-level method outside a class. In practice, extract a shared formatter to avoid repeating standard fields while preserving status/headers.
 
-## 8. ErrorResponseException là một lựa chọn khác
+## 8. ErrorResponseException Is Another Option
 
-Nếu muốn exception mang thẳng HTTP error body, **ErrorResponseException** triển khai ErrorResponse:
+If you want an exception to carry the HTTP error body directly, **ErrorResponseException** implements `ErrorResponse`:
 
 ~~~java
 public final class OrderConflictException
@@ -310,7 +310,7 @@ public final class OrderConflictException
     private static ProblemDetail problem() {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Mã tham chiếu đã được sử dụng.");
+            "Reference has already been used.");
         p.setType(URI.create(
             "https://api.example.com/problems/order-reference-conflict"));
         p.setProperty("code", "ORDER_REFERENCE_CONFLICT");
@@ -319,22 +319,22 @@ public final class OrderConflictException
 }
 ~~~
 
-Constructor này nhận **HttpStatusCode, ProblemDetail, Throwable cause**. Spring MVC có hỗ trợ ErrorResponseException thông qua cơ chế xử lý lỗi, đặc biệt khi ứng dụng dùng ResponseEntityExceptionHandler.
+This constructor takes **HttpStatusCode, ProblemDetail, Throwable cause**. Spring MVC supports `ErrorResponseException` through its error-handling infrastructure, especially when using `ResponseEntityExceptionHandler`.
 
-**Chọn một trong hai cách cho cùng lỗi:** hoặc ném domain exception rồi advice chuyển đổi, hoặc ném ErrorResponseException đã chứa contract. Với tầng nghiệp vụ có thể tái sử dụng từ batch/message consumer, **domain exception thuần Java** thường giúp tránh phụ thuộc Spring Web. Không nên rải logic HTTP serialization khắp repository và service.
+**Pick one approach per error category:** either throw domain exceptions and translate in advice, or throw `ErrorResponseException` already carrying the contract. For business layers reused by batch jobs or message consumers, **pure-Java domain exceptions** avoid Spring Web coupling. Do not scatter HTTP serialization logic across repositories and services.
 
-## 9. Lỗi dữ liệu: không map theo tên exception một cách máy móc
+## 9. Data Errors: Do Not Map Mechanically by Exception Name
 
-Spring Data/JDBC sử dụng họ **DataAccessException**, nhưng cùng một exception có thể có nhiều nguyên nhân:
+Spring Data/JDBC uses the **DataAccessException** hierarchy, yet a single exception can have multiple causes:
 
-| Nhóm | Nguyên nhân thường gặp | Cách xử lý |
+| Category | Common Causes | Handling |
 | --- | --- | --- |
-| **DataIntegrityViolationException** | Vi phạm unique, foreign key, NOT NULL, check | Chỉ trả **409** nếu đúng constraint xung đột nghiệp vụ; không coi mọi lỗi DB là “đơn trùng”. |
-| **ObjectOptimisticLockingFailureException** | Version entity đã thay đổi | **412** nếu If-Match không khớp; 409 có thể phù hợp cho conflict khác. |
-| **DataAccessResourceFailureException** | Database/kết nối không dùng được | 503 hoặc 500 tùy bản chất; không trả 400. |
-| **QueryTimeoutException** | Query vượt thời hạn | Kết quả giao dịch có thể chưa rõ; không khẳng định rollback chỉ vì timeout. |
+| **DataIntegrityViolationException** | Unique, foreign key, NOT NULL, check violation | Return **409** only if it matches the exact business conflict constraint; never assume every DB error is “duplicate order.” |
+| **ObjectOptimisticLockingFailureException** | Entity version changed | **412** if If-Match mismatched; 409 may fit other conflicts. |
+| **DataAccessResourceFailureException** | Database/connection unavailable | 503 or 500 depending on nature; never return 400. |
+| **QueryTimeoutException** | Query exceeded deadline | Transaction outcome may be unknown; do not assume rollback solely from timeout. |
 
-Ví dụ schema PostgreSQL:
+PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE orders (
@@ -347,28 +347,28 @@ CREATE TABLE orders (
 );
 ~~~
 
-Hai request đồng thời cùng tenant và externalReference có thể cùng qua kiểm tra **exists** trước khi INSERT. **Unique constraint** mới quyết định nguyên tử chỉ một giao dịch thắng.
+Two concurrent requests with the same tenant and externalReference can both pass an **exists** check before INSERT. The **unique constraint** atomically decides that only one transaction wins.
 
 ~~~text
 POST /orders
   -> Authentication/authorization + validate
-  -> INSERT trong transaction
-     -> Commit thành công: 201 + Location
-     -> Đúng unique(tenant, external_reference) xung đột:
+  -> INSERT inside transaction
+     -> Commit succeeds: 201 + Location
+     -> Exact unique(tenant, external_reference) conflict:
           DuplicateOrderReference -> 409
-     -> Ràng buộc khác/database hỏng:
-          phân loại lỗi, không giả 409
+     -> Other constraint/broken DB:
+          classify error, do not pretend 409
 ~~~
 
-Trong JPA, lỗi unique có thể xuất hiện ở **flush/commit**, không nhất thiết tại **repository.save**. Chỗ dịch exception và transaction boundary phải được test bằng database thực. Không đưa raw SQL/constraint message vào ProblemDetail; chỉ log nội bộ có kiểm soát.
+In JPA, unique violations may appear at **flush/commit**, not necessarily at **repository.save**. Exception translation sites and transaction boundaries must be tested against a real database. Never expose raw SQL/constraint messages in ProblemDetail; log internally under access control.
 
-Nếu client dùng **If-Match** và precondition thất bại, trả **412 Precondition Failed**. Một optimistic-lock exception xảy ra mà không có If-Match **không tự chứng minh** HTTP precondition đã sai.
+If the client sent **If-Match** and the precondition failed, return **412 Precondition Failed**. An optimistic-lock exception occurring without If-Match **does not prove by itself** that an HTTP precondition failed.
 
-## 10. 401/403 và ranh giới Spring Security
+## 10. 401/403 and the Spring Security Boundary
 
-Nhiều lỗi xác thực đến từ **Spring Security filter chain** trước controller. **AuthenticationEntryPoint** xử lý trường hợp chưa xác thực, **AccessDeniedHandler** xử lý truy cập bị từ chối theo cấu hình. **@RestControllerAdvice không tự bắt mọi AuthenticationException/AccessDeniedException** phát sinh ở filter.
+Many auth errors originate in the **Spring Security filter chain** before controllers. **AuthenticationEntryPoint** handles unauthenticated requests, while **AccessDeniedHandler** handles denied access per configuration. **`@RestControllerAdvice` does not automatically catch every `AuthenticationException`/`AccessDeniedException`** thrown in filters.
 
-Với Bearer token, 401 cần giữ **WWW-Authenticate**:
+With Bearer tokens, 401 must preserve **WWW-Authenticate**:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -384,17 +384,17 @@ Cache-Control: no-store
 }
 ~~~
 
-Nếu tùy biến body bằng ProblemDetail, vẫn phải bảo toàn challenge theo scheme; có thể tận dụng AuthenticationEntryPoint hỗ trợ Bearer của Spring Security và test output thực. **403** phù hợp caller đã xác thực nhưng không có quyền; đôi khi **404** được dùng để che sự tồn tại resource khác tenant. Không để detail/extension tiết lộ owner, dữ liệu hoặc ID ngoài quyền.
+When customizing the body with ProblemDetail, keep the scheme challenge; you can leverage Spring Security's Bearer-aware AuthenticationEntryPoint and verify real output. **403** fits an authenticated caller lacking permission; sometimes **404** is used to hide resource existence across tenants. Never let detail/extensions leak owner, data, or unauthorized IDs.
 
-Response lỗi có thông tin riêng tư nên có chính sách **Cache-Control: no-store** phù hợp. **requestId** lấy từ hạ tầng tin cậy; không biến raw header do client gửi thành bằng chứng điều tra. Giới hạn body size, số violations và log; không xuất token/PII/stack trace.
+Error responses containing private context should use an appropriate **`Cache-Control: no-store`** policy. Obtain **`requestId`** from trusted infrastructure; never turn raw client headers into investigation evidence. Limit body size, violation counts, and logs; never print tokens/PII/stack traces.
 
-### Bản địa hóa có cấu trúc
+### Structured Localization
 
-Spring **ErrorResponse** và **ResponseEntityExceptionHandler** hỗ trợ MessageSource cho thông điệp theo locale khi được cấu hình. Có thể đổi **title/detail** sang tiếng Việt theo Accept-Language nhưng giữ **type, code, status** ổn định. Nếu cache response theo ngôn ngữ, dùng **Vary: Accept-Language** phù hợp; không để client dựa vào câu chữ làm logic.
+Spring **ErrorResponse** and **ResponseEntityExceptionHandler** support MessageSource for locale-specific messages when configured. You can translate **title/detail** into Vietnamese per Accept-Language while keeping **type, code, and status** fixed. When caching localized responses, use **`Vary: Accept-Language`** appropriately; never make clients branch on prose.
 
-Metric nên tổng hợp theo **HTTP status, code, endpoint template**. Không dùng detail, user ID, raw URL có PII hoặc requestId làm label có cardinality cao.
+Metrics should aggregate by **HTTP status, code, and endpoint template**. Never use detail, user ID, raw URLs with PII, or requestId as high-cardinality labels.
 
-## 11. OpenAPI 3.1 cho ErrorResponse và extension
+## 11. OpenAPI 3.1 for ErrorResponse and Extensions
 
 ~~~yaml
 openapi: 3.1.0
@@ -402,7 +402,7 @@ info: { title: Orders API, version: 1.0.0 }
 paths:
   /api/v1/orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       security:
         - bearerAuth: []
       requestBody:
@@ -419,7 +419,7 @@ paths:
                 quantity: { type: integer, minimum: 1 }
       responses:
         '201':
-          description: Đơn đã tạo
+          description: Order created
           headers:
             Location:
               required: true
@@ -433,25 +433,25 @@ paths:
                   externalReference: { type: string }
                   status: { type: string }
         '400':
-          description: JSON hoặc validation không hợp lệ
+          description: Invalid JSON or validation
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ApiProblem' }
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
           headers:
             WWW-Authenticate:
               schema: { type: string }
-        '403': { description: Không có quyền }
-        '404': { description: Resource liên quan không tìm thấy }
+        '403': { description: Forbidden }
+        '404': { description: Related resource not found }
         '409':
-          description: Business key hoặc trạng thái xung đột
+          description: Business key or state conflict
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ApiProblem' }
-        '415': { description: Media type của request không hỗ trợ }
+        '415': { description: Request media type not supported }
         '500':
-          description: Lỗi server ngoài dự kiến
+          description: Unexpected server error
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ApiProblem' }
@@ -461,7 +461,7 @@ components:
   schemas:
     ApiProblem:
       type: object
-      description: RFC 9457 với extension riêng của API
+      description: RFC 9457 with API-specific extensions
       properties:
         type: { type: string, format: uri-reference }
         title: { type: string }
@@ -480,11 +480,11 @@ components:
               reason: { type: string }
 ~~~
 
-Nếu API **cam kết mọi lỗi có code**, thêm **required: [code]** rồi bảo đảm **cả MVC advice, Security filter và gateway** đáp ứng. Nếu **violations** chỉ xuất hiện với 400 validation, không đánh dấu bắt buộc cho toàn bộ 500; có thể dùng schema riêng **ValidationProblem**.
+If the API **guarantees every error includes `code`**, add **`required: [code]`** and ensure **MVC advice, Security filters, and gateways** all honor it. If **`violations`** appears only on 400 validation, do not mark it required for 500 responses; consider a dedicated **`ValidationProblem`** schema.
 
-**HTTP status và body.status phải khớp.** OpenAPI mô tả chứ không tự tạo extension, không tự bật Problem Details hay xác thực/phân quyền. Nên đặt JSON success và error dưới đúng response code/media type; không dùng một schema lỗi chung dưới status 200.
+**HTTP status and body.status must match.** OpenAPI documents behavior; it does not create extensions, enable Problem Details, or enforce authN/authZ. Place success and error schemas under their exact response codes and media types; never put a generic error schema under status 200.
 
-## 12. MockMvc: kiểm tra body, status và media type
+## 12. MockMvc: Checking Body, Status, and Media Type
 
 ~~~java
 @Test
@@ -516,48 +516,48 @@ void invalidJsonIsSafeProblem() throws Exception {
 }
 ~~~
 
-Test cần controller/advice, fixture và Spring Security test. Với cookie session/CSRF protection, POST cần CSRF token hợp lệ; với Bearer API, mô phỏng đúng authentication. **Không tắt security để test pass**.
+Tests require the controller/advice, fixtures, and Spring Security Test. With cookie sessions/CSRF protection, POST needs a valid CSRF token; for Bearer APIs, simulate authentication appropriately. **Never disable security just to make tests pass.**
 
-## 13. Ma trận kiểm thử thực tế
+## 13. Practical Test Matrix
 
-MockMvc với service mock chỉ chứng minh handler định dạng đúng, chưa chứng minh unique constraint hay transaction. Kết hợp **@WebMvcTest hoặc MockMvc context**, **integration test database** và test đi qua **Security filter chain**.
+MockMvc with a mocked service only proves handler formatting, not unique constraints or transactions. Combine **`@WebMvcTest` or MockMvc context**, **database integration tests**, and tests traversing the **Security filter chain**.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Missing field/quantity=0 | 400 VALIDATION_FAILED; violations không chứa input nhạy cảm |
-| JSON sai cú pháp hoặc type | 400 INVALID_JSON, không lộ Jackson stack trace |
-| Content-Type text/plain | 415 theo contract, không thành lỗi validation |
-| Product không tồn tại hoặc ngoài quyền | 404 theo chính sách, không lộ owner |
-| externalReference đã tồn tại | 409 ORDER_REFERENCE_CONFLICT, không tạo row mới |
-| Hai POST đồng thời cùng business key | Đúng một commit, một request nhận conflict |
-| If-Match cũ khi sửa tài nguyên | 412, không ghi đè |
-| Thiếu/hết hạn Bearer token | 401 + WWW-Authenticate hợp lệ |
-| Có token nhưng thiếu quyền | 403 hoặc 404 theo chính sách, không lộ dữ liệu |
-| Database outage hoặc bug | 503/500, body generic, log nội bộ có correlation |
-| JSON extensions của ProblemDetail | code/violations ở cấp top-level, status khớp HTTP |
-| Thay đổi Accept-Language | title/detail có thể đổi; type/code không đổi |
+| Missing field/quantity=0 | 400 VALIDATION_FAILED; violations exclude sensitive inputs |
+| Malformed JSON or wrong type | 400 INVALID_JSON, no Jackson stack trace leaked |
+| Content-Type text/plain | 415 per contract, not treated as validation error |
+| Product missing or unauthorized | 404 per policy, owner not leaked |
+| externalReference already exists | 409 ORDER_REFERENCE_CONFLICT, no extra row created |
+| Two concurrent POSTs with same business key | Exactly one commits, one receives conflict |
+| Stale If-Match on resource update | 412, no overwrite |
+| Missing/expired Bearer token | 401 + valid WWW-Authenticate |
+| Valid token lacking permission | 403 or 404 per policy, no data leaked |
+| Database outage or bug | 503/500, generic body, internal logs with correlation |
+| ProblemDetail JSON extensions | code/violations at top level, status matches HTTP |
+| Changing Accept-Language | title/detail may change; type/code unchanged |
 
-Nếu test **409** bằng mock service ném DuplicateOrderReference thì chỉ kiểm tra mapping; phải thêm test trên database thật hoặc môi trường tương đương để xác minh unique và thời điểm lỗi khi **flush/commit**. Test 401 cần đi qua Spring Security, vì controller advice không đảm bảo bắt lỗi filter.
+Testing **409** by having a mocked service throw `DuplicateOrderReference` only tests mapping; add tests against a real or equivalent DB to verify the unique index and exception timing at **flush/commit**. Test 401 through Spring Security, since controller advice does not guarantee catching filter errors.
 
-Đưa OpenAPI schema validator vào CI; so status, media type, headers và extensions với response runtime. Khi thêm mã lỗi mới, cập nhật **code/type**, tài liệu và tests trong cùng thay đổi.
+Include an OpenAPI schema validator in CI; compare runtime statuses, media types, headers, and extensions against it. When adding a new error code, update **`code/type`**, documentation, and tests in the same change.
 
-## 14. Sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-| Sai lầm | Rủi ro | Sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| HTTP 200 nhưng body.status=400 | Client/cache hiểu sai | Dùng HTTP status thật |
-| Client phân nhánh bằng detail/title | Hỏng khi đổi ngôn ngữ | Dùng code/type ổn định |
-| Trả SQL hoặc rejectedValue trong lỗi | Rò PII/secret | Detail an toàn, log nội bộ |
-| Mọi DataIntegrityViolationException thành 409 | Che lỗi FK/NOT NULL/hạ tầng | Phân loại constraint |
-| Mọi optimistic locking thành 412 | Sai nếu không có precondition | Xét If-Match và contract |
-| Extension trùng tên field chuẩn | JSON nhập nhằng | Dùng tên riêng như code, violations |
-| Chỉ có MVC advice cho authentication | Không xử lý hết filter errors | EntryPoint/AccessDeniedHandler |
-| Tùy biến 401 làm mất WWW-Authenticate | Sai HTTP auth semantics | Giữ challenge |
-| Response lỗi chứa tenant/owner | Information disclosure | Authz và 403/404 nhất quán |
+| HTTP 200 with body.status=400 | Clients/caches misinterpret | Use true HTTP status |
+| Client branching on detail/title | Breaks when language changes | Use stable code/type |
+| Returning SQL or rejectedValue in errors | Leaks PII/secrets | Safe detail, internal logs |
+| Mapping all DataIntegrityViolationException to 409 | Masks FK/NOT NULL/infra bugs | Classify constraint |
+| Mapping all optimistic locking to 412 | Wrong when no precondition exists | Check If-Match and contract |
+| Naming extensions after standard fields | Ambiguous JSON | Use distinct names like code, violations |
+| Relying only on MVC advice for authentication | Misses filter-chain errors | EntryPoint/AccessDeniedHandler |
+| Customizing 401 and dropping WWW-Authenticate | Violates HTTP auth semantics | Preserve challenge |
+| Error response exposing tenant/owner | Information disclosure | Consistent authZ and 403/404 |
 
-## 15. Bài thực hành: đặt ghế có xung đột dữ liệu
+## 15. Hands-On Exercise: Seat Reservation with Data Contention
 
-Thiết kế **POST /api/v1/reservations**:
+Design **POST /api/v1/reservations**:
 
 ~~~json
 {
@@ -567,35 +567,31 @@ Thiết kế **POST /api/v1/reservations**:
 }
 ~~~
 
-Yêu cầu: eventId/seatCode/attendeeName bắt buộc; một ghế thuộc một event chỉ được đặt một lần nhờ **UNIQUE(event_id, seat_code)**. Caller chỉ được đặt trong phạm vi quyền; không cho người khác biết ai đã giữ ghế. Hai request đồng thời cùng ghế chỉ tạo **một** reservation.
+Requirements: eventId/seatCode/attendeeName are required; a seat in an event can be reserved only once enforced by **UNIQUE(event_id, seat_code)**. Callers may only book within their authorized scope; never reveal to others who holds a seat. Two concurrent requests for the same seat must create **only one** reservation.
 
-Nhiệm vụ:
+Tasks:
 
-1. Viết DTO, controller/service và constraint/transaction nguyên tử; nêu cách xử lý ràng buộc phát sinh ở commit.
-2. Lập bảng **nguyên nhân → status → ProblemDetail.type → code → extensions**: 400 validation, 404 event vắng mặt, 409 SEAT_ALREADY_RESERVED, 401/403 bảo mật và 500/503 hạ tầng.
-3. Dùng **ResponseEntityExceptionHandler** cho lỗi JSON/Bean Validation và **@ExceptionHandler** cho xung đột ghế; giải thích phương án thay thế bằng ErrorResponseException.
-4. Viết OpenAPI 3.1 cho success 201 + Location và các lỗi; định nghĩa code/violations/requestId, không đưa attendeeName vào lỗi.
-5. Viết tối thiểu **8 MockMvc/integration tests** gồm 400, 401, 403, 404, 409, 415, 500/503, unique race, extension ở top-level, không lộ PII.
-6. Thử concurrency với database thực: chỉ một row, không biến lỗi foreign key thành SEAT_ALREADY_RESERVED.
-7. Viết ADR ngắn về status, mã lỗi ổn định, bản địa hóa, logging và giới hạn retry.
+1. Write DTOs, controller/service, and atomic constraints/transactions; explain how commit-time constraint failures are handled.
+2. Build a table mapping **cause → status → ProblemDetail.type → code → extensions**: 400 validation, 404 missing event, 409 SEAT_ALREADY_RESERVED, 401/403 security, and 500/503 infrastructure.
+3. Use **ResponseEntityExceptionHandler** for JSON/Bean Validation errors and **@ExceptionHandler** for seat conflicts; explain the alternative using `ErrorResponseException`.
+4. Write OpenAPI 3.1 for 201 + Location success and all errors; define code/violations/requestId without exposing attendeeName in errors.
+5. Write at least **8 MockMvc/integration tests** covering 400, 401, 403, 404, 409, 415, 500/503, unique races, top-level extensions, and zero PII leaks.
+6. Test concurrency against a real database: only one row inserted, and never turn foreign key errors into `SEAT_ALREADY_RESERVED`.
+7. Write a short ADR covering statuses, stable error codes, localization, logging, and retry limits.
 
-**Đầu ra:** hợp đồng HTTP, Java/Spring, OpenAPI, schema database, test matrix và các tình huống lỗi đã kiểm chứng.
+**Deliverables:** HTTP contract, Java/Spring code, OpenAPI spec, database schema, test matrix, and verified error scenarios.
 
-## 16. Checklist và kết luận
+## 16. Checklist and Conclusion
 
-Trước khi đưa API vào production:
+Before shipping an API to production:
 
-- HTTP status **đúng** và body.status (nếu có) khớp.
-- **ProblemDetail** có type/title/detail an toàn, instance không lộ dữ liệu.
-- **ErrorResponse** được hiểu là **status + headers + body**, không chỉ JSON.
-- **code/violations/requestId** là extension có schema và hành vi ổn định.
-- Lỗi parsing, validation, nghiệp vụ và database được phân loại đúng.
-- 401/403 qua Spring Security giữ challenge và quyền.
-- Unique constraint, optimistic locking và concurrency được test thực tế.
-- OpenAPI, MVC advice, HTTP test và monitoring thống nhất.
+- HTTP status is **accurate** and `body.status` (if present) matches.
+- **ProblemDetail** has safe type/title/detail, and `instance` leaks no sensitive data.
+- **ErrorResponse** is treated as **status + headers + body**, not just JSON.
+- **code/violations/requestId** are extensions with stable schemas and behavior.
+- Parsing, validation, business, and database errors are properly classified.
+- 401/403 via Spring Security preserve challenges and permissions.
+- Unique constraints, optimistic locking, and concurrency are tested in practice.
+- OpenAPI, MVC advice, HTTP tests, and monitoring are aligned.
 
-**Kết luận:** **ProblemDetail** chuẩn hóa cách trình bày lỗi; **ErrorResponse** kết hợp body với status/headers; **trường mở rộng** cung cấp mã lỗi và thông tin validation để client xử lý có cấu trúc. Thiết kế đúng nguyên nhân, bảo mật và kiểm thử giúp API ổn định mà không phụ thuộc chuỗi thông báo hoặc chi tiết exception nội bộ.
-
-
-
-
+**Conclusion:** **ProblemDetail** standardizes error representation; **ErrorResponse** pairs the body with status/headers; **extension members** give clients structured error codes and validation details. Designing for root causes, security, and thorough testing keeps APIs stable without coupling clients to message prose or internal exception details.

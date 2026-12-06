@@ -1,120 +1,120 @@
-# Kịch bản chẩn đoán khi kết nối được nhưng truy vấn sai hoặc quá chậm
+# Diagnostic Playbook When Connections Succeed but Queries Are Wrong or Too Slow
 
-> **Bối cảnh:** Ứng dụng Java đã kết nối thành công tới MongoDB, Redis, Cassandra hoặc Neo4j, health check báo xanh, nhưng người dùng nhận dữ liệu sai, thiếu, cũ, trùng lặp hoặc phải chờ quá lâu. Bài này hướng dẫn điều tra theo bằng chứng, khoanh vùng từ yêu cầu nghiệp vụ đến driver, truy vấn và đặc tính của từng kho NoSQL.
+> **Context:** A Java application connects cleanly to MongoDB, Redis, Cassandra, or Neo4j and health checks report green, yet users receive wrong, missing, stale, or duplicate data, or wait far too long. This lesson walks through evidence-based investigation, narrowing down from the business contract to the driver, query, and specific characteristics of each NoSQL store.
 
-## 1. Kết nối thành công chưa chứng minh truy vấn đúng
+## 1. A Successful Connection Does Not Prove Query Correctness
 
-Kết nối thành công thường chỉ chứng minh client có thể mở kết nối, xác thực và trao đổi một số lệnh cơ bản. Một truy vấn thực tế còn phụ thuộc vào dữ liệu đầu vào, quyền theo tenant, kiểu dữ liệu, bộ lọc, định tuyến, consistency level, index, số lượng bản ghi, trạng thái cluster, giải mã kết quả và logic phía Java. Vì thế, kiểm tra `ping` thành công không loại trừ lỗi dữ liệu hoặc hiệu năng.
+A successful connection usually proves only that the client can open a socket, authenticate, and exchange basic commands. A real query also depends on input data, tenant authorization, data types, filters, routing, consistency level, indexes, record counts, cluster state, result decoding, and Java-side logic. Hence, a passing `ping` does not rule out data or performance bugs.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ta quan sát luồng truy cập NoSQL của ứng dụng Java qua các mô hình document (MongoDB), key-value (Redis), wide-column (Cassandra) và graph (Neo4j). Cùng một triệu chứng có thể bắt nguồn từ các cơ chế rất khác: MongoDB chọn kế hoạch quét lớn, Redis trả giá trị cache cũ, Cassandra đọc từ replica chưa hội tụ hoặc Neo4j mở rộng quá nhiều quan hệ.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we observe Java application NoSQL access paths across document (MongoDB), key-value (Redis), wide-column (Cassandra), and graph (Neo4j) models. The same symptom can stem from very different mechanisms: MongoDB picking a large scan plan, Redis serving a stale cache entry, Cassandra reading from an unconverged replica, or Neo4j expanding too many relationships.
 
-Hai câu hỏi đầu tiên phải được tách riêng:
+Separate the first two questions clearly:
 
-1. **Đúng hay sai?** Kết quả có thỏa hợp đồng nghiệp vụ về tập bản ghi, thứ tự, kiểu dữ liệu, tính mới, quyền truy cập và giới hạn trang hay không?
-2. **Nhanh hay chậm?** Độ trễ nằm ở ứng dụng, hàng đợi kết nối, mạng, server, thực thi truy vấn, trả dữ liệu hay xử lý kết quả? Chậm với mọi yêu cầu hay chỉ một số khóa hoặc tenant?
+1. **Right or wrong?** Does the result satisfy the business contract regarding record set, ordering, data types, freshness, access permissions, and page limits?
+2. **Fast or slow?** Is latency in the application, connection queue, network, server, query execution, result transfer, or result processing? Is it slow for all requests or only specific keys or tenants?
 
-Một truy vấn chạy nhanh nhưng trả sai dữ liệu vẫn là lỗi nghiêm trọng. Truy vấn chạy chậm có thể vẫn đúng về nghiệp vụ; nếu tối ưu bằng cách bỏ bộ lọc, nới consistency hoặc cache tùy tiện thì dễ biến lỗi hiệu năng thành lỗi tính đúng đắn.
+A fast query returning wrong data is still a critical bug. A slow query may still be functionally correct; optimizing by dropping filters, weakening consistency, or caching carelessly easily turns a performance bug into a correctness bug.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-API Java `GET /v1/customers/{customerId}/orders?limit=20` lấy 20 đơn hàng gần nhất của một khách hàng trong một tenant. MongoDB lưu đơn hàng; Redis cache trang đầu; Cassandra lưu lịch sử sự kiện, Neo4j lưu quan hệ hỗ trợ phân tích. Sau lần triển khai mới:
+A Java API `GET /v1/customers/{customerId}/orders?limit=20` fetches the 20 most recent orders for a customer within a tenant. MongoDB stores orders; Redis caches the first page; Cassandra stores event history; Neo4j stores relationships for analytics. After a new deployment:
 
-- Một số người dùng thấy đơn hàng không thuộc tenant của họ hoặc thiếu đơn vừa tạo.
-- P95 độ trễ từ khoảng 150 ms tăng lên 2,5 s, chỉ với vài khách hàng có rất nhiều đơn.
-- `/health` và thao tác `ping` tới bốn kho dữ liệu đều thành công.
+- Some users see orders belonging to another tenant or miss recently created orders.
+- P95 latency rose from ~150 ms to 2.5 s, affecting only a few customers with very large order counts.
+- `/health` and `ping` checks against all four datastores succeed.
 
-Nếu có dấu hiệu trả dữ liệu **sai tenant**, phải ưu tiên giới hạn đường truy cập có lỗi, áp dụng quy trình xử lý sự cố bảo mật và cân nhắc rollback bản phát hành trước khi tiếp tục tối ưu hiệu năng. Bằng chứng điều tra phải được ẩn danh và kiểm soát truy cập.
+If there is any sign of returning **cross-tenant data**, immediately prioritize restricting the faulty access path, following security incident procedures, and considering a release rollback before continuing performance tuning. Investigation evidence must be anonymized and access-controlled.
 
-Ta sẽ dùng tình huống này để minh họa cách lập giả thuyết, thu thập bằng chứng và xác nhận sửa lỗi.
+We will use this scenario to illustrate forming hypotheses, gathering evidence, and verifying fixes.
 
-## 2. Xác định hợp đồng truy vấn trước khi điều tra
+## 2. Define the Query Contract Before Investigating
 
-Không thể kết luận dữ liệu sai nếu chưa định nghĩa kết quả đúng. Hãy viết một hợp đồng ngắn, đủ cụ thể để đối chiếu kết quả ứng dụng với dữ liệu gốc.
+You cannot declare data wrong without first defining what right looks like. Write a short, concrete contract to compare application output against authoritative data.
 
-| Thành phần | Câu hỏi cần chốt | Ví dụ cho API đơn hàng |
+| Component | Question to Lock Down | Example for the Orders API |
 |---|---|---|
-| Phạm vi | Yêu cầu truy cập tenant, khách hàng hoặc shard nào? | Chỉ `tenantId=T7`, `customerId=C42` |
-| Điều kiện | Đơn bị hủy, xóa mềm, chưa hoàn tất có xuất hiện không? | `deleted=false`, trạng thái thuộc tập được công bố |
-| Kiểu dữ liệu | ID và mốc thời gian được lưu ở kiểu gì? | `customerId` là string, `createdAt` là BSON Date UTC |
-| Thứ tự | Sắp theo trường nào, xử lý trường hợp bằng nhau ra sao? | `createdAt DESC, _id DESC` |
-| Trang | Trang đầu có tối đa bao nhiêu bản ghi và cursor hoạt động thế nào? | Tối đa 20; dùng cursor ổn định |
-| Tính mới | Bản ghi vừa ghi cần xuất hiện sau bao lâu? | Đọc từ nguồn chính ngay sau ghi; cache có chính sách làm mới |
-| Độ trễ | Đo ở ranh giới nào, theo phân vị nào? | P95 end-to-end dưới SLO đã thỏa thuận |
-| Lỗi | Khi dữ liệu hoặc kho lưu trữ không khả dụng thì trả gì? | Lỗi rõ ràng; không giả vờ trả danh sách trống |
+| Scope | Which tenant, customer, or shard may be accessed? | Strictly `tenantId=T7`, `customerId=C42` |
+| Predicates | Should cancelled, soft-deleted, or incomplete orders appear? | `deleted=false`, status within published allowlist |
+| Data types | What types store IDs and timestamps? | `customerId` is string, `createdAt` is UTC BSON Date |
+| Ordering | Which fields define sort order and tie-breaking? | `createdAt DESC, _id DESC` |
+| Pagination | Max items on page 1 and cursor behavior? | Max 20; stable cursor |
+| Freshness | How soon must newly written records appear? | Read primary source right after write; explicit cache refresh policy |
+| Latency | Measured at which boundary and percentile? | End-to-end P95 under agreed SLO |
+| Errors | What to return when data or store is unavailable? | Explicit error; never fake an empty list |
 
-**Một mẫu kiểm chứng** gồm: request đã lược bỏ dữ liệu nhạy cảm; tenant và ID đã mã hóa hoặc ẩn danh; thời điểm phát sinh; phiên bản ứng dụng; phiên bản schema; request/trace ID; giá trị kỳ vọng; giá trị quan sát; điều kiện nhất quán cho phép. Đối với lỗi không ổn định, cần ít nhất một mẫu có thể tái hiện và một mẫu hoạt động bình thường để so sánh.
+**A verification sample** includes: scrubbed request, encrypted or anonymized tenant and IDs, timestamp, application version, schema version, request/trace ID, expected value, observed value, and allowed consistency window. For intermittent bugs, gather at least one reproducible failing sample and one healthy control sample for comparison.
 
-Nếu nghiệp vụ chấp nhận eventual consistency, phải ghi rõ **cửa sổ trễ được chấp nhận**. Không nên tự cho rằng mọi lần đọc đều phải thấy ngay lần ghi gần nhất, cũng không được dùng eventual consistency để giải thích mọi dữ liệu sai.
+If business requirements accept eventual consistency, document the **acceptable staleness window**. Neither assume every read must instantly see the latest write, nor misuse eventual consistency to excuse every incorrect result.
 
-## 3. Quy trình chẩn đoán theo luồng quyết định
+## 3. Diagnostic Workflow by Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Có request lỗi, trace ID và thời điểm"] --> B{"Kết quả sai/thiếu/cũ/trùng?"}
-    B -- "Có" --> C["Kiểm tra tenant, bộ lọc, kiểu, mapping, sort, paging"]
-    C --> D{"Đọc trực tiếp nguồn chính có đúng?"}
-    D -- "Có" --> E["So cache, replica, consistency, biến đổi tại Java"]
-    D -- "Không" --> F["So dữ liệu ghi, schema, truy vấn và điều kiện nghiệp vụ"]
-    B -- "Không; chỉ chậm" --> G["Tách thời gian: chờ pool, network, server, decode"]
-    G --> H{"Server xử lý truy vấn chậm?"}
-    H -- "Có" --> I["Xem plan, index, cardinality, partition, lock, tải"]
-    H -- "Không" --> J["Xem pool, retry, N+1, GC, payload, serialization"]
-    E --> K["Sửa giả thuyết nhỏ nhất; đo lại"]
+    A["Have failing request, trace ID, and timestamp"] --> B{"Result wrong/missing/stale/duplicate?"}
+    B -- "Yes" --> C["Check tenant, filters, types, mapping, sort, paging"]
+    C --> D{"Is direct primary-source read correct?"}
+    D -- "Yes" --> E["Compare cache, replicas, consistency, Java transformations"]
+    D -- "No" --> F["Check written data, schema, query, and business conditions"]
+    B -- "No; slow only" --> G["Split time: pool wait, network, server, decode"]
+    G --> H{"Is server query execution slow?"}
+    H -- "Yes" --> I["Inspect plan, indexes, cardinality, partitions, locks, load"]
+    H -- "No" --> J["Inspect pool, retries, N+1, GC, payload, serialization"]
+    E --> K["Apply smallest hypothesis fix; re-measure"]
     F --> K
     I --> K
     J --> K
-    K --> L{"Đúng hợp đồng và đạt SLO?"}
-    L -- "Không" --> A
-    L -- "Có" --> M["Ghi bằng chứng, bổ sung cảnh báo/hồi quy"]
+    K --> L{"Meets contract and SLO?"}
+    L -- "No" --> A
+    L -- "Yes" --> M["Record evidence, add alerts/regression tests"]
 ```
 
-Thứ tự thao tác thực tế:
+Practical execution order:
 
-1. **Giữ bằng chứng:** chọn 1–3 request lỗi, ghi dấu thời gian, trace ID, fingerprint của truy vấn, phiên bản dịch vụ, cấu hình đọc, số bản ghi trả về và trạng thái pool/cluster cùng thời điểm.
-2. **So sánh đường đi:** nếu có cache, đọc lại trực tiếp từ nguồn chính bằng một truy vấn tương đương và quyền truy cập phù hợp. Dùng cả mẫu lỗi và mẫu đối chứng.
-3. **Tách lớp:** đo thời gian từ API đến repository, thời gian chờ pool, thời gian thực thi tại server, thời gian nhận/giải mã kết quả; phân biệt retry và truy vấn chạy lặp.
-4. **Khoanh một giả thuyết có thể bác bỏ:** chẳng hạn “thiếu index trên `tenantId, customerId, createdAt` khiến số bản ghi được xét tăng theo tổng đơn của tenant”.
-5. **Thử thay đổi có kiểm soát:** so plan trước/sau, đo trên dữ liệu đại diện, có rollback. Chỉ áp dụng cho production sau khi đã hiểu độ an toàn của thao tác.
-6. **Xác nhận đồng thời hai phía:** kết quả đúng theo hợp đồng và độ trễ/chi phí đạt mục tiêu; ghi bằng chứng và thêm kiểm thử để lỗi khó tái xuất hiện.
+1. **Preserve evidence:** pick 1–3 failing requests; record timestamp, trace ID, query fingerprint, service version, read config, returned record count, and concurrent pool/cluster state.
+2. **Compare paths:** if caching is used, read directly from the authoritative source using an equivalent query and proper permissions. Compare failing samples against healthy control samples.
+3. **Separate layers:** measure API-to-repository time, pool wait, server execution, and result receipt/decoding; distinguish retries from repeated N+1 queries.
+4. **Isolate a falsifiable hypothesis:** e.g., "missing an index on `tenantId, customerId, createdAt` forces scanned documents to scale with total tenant orders."
+5. **Test a controlled change:** compare plans before/after, measure on representative data, prepare rollback. Apply to production only after verifying operational safety.
+6. **Verify both sides simultaneously:** output satisfies correctness contract and latency/cost meet targets; record evidence and add regression tests so the bug stays fixed.
 
-### Ranh giới đo thời gian
+### Timing Measurement Boundaries
 
 ```text
 HTTP request
-  ├─ Xác thực / chuẩn hóa đầu vào
-  ├─ Cache lookup (nếu có)
-  ├─ Chờ lấy kết nối từ pool
-  ├─ Driver chọn node / retry / chuẩn bị lệnh
-  ├─ Gửi yêu cầu qua mạng
-  ├─ Server xếp hàng + lập kế hoạch + thực thi
-  ├─ Truyền batch / page về client
-  ├─ Deserialize / mapping / ghép dữ liệu
-  └─ Trả HTTP response
+  ├─ Authentication / input normalization
+  ├─ Cache lookup (if present)
+  ├─ Wait for connection from pool
+  ├─ Driver node selection / retries / command prep
+  ├─ Network transmission
+  ├─ Server queueing + planning + execution
+  ├─ Transfer batches / pages to client
+  ├─ Deserialize / map / merge data
+  └─ Return HTTP response
 ```
 
-P95 end-to-end không đồng nhất với P95 thực thi tại database. Khi server báo xử lý 8 ms nhưng API chờ 1,4 s, ưu tiên xét pool, các lần gọi nối tiếp, retry, độ lớn payload, network và GC. Ngược lại, khi `executionStats` cho thấy quét hàng trăm nghìn bản ghi cho 20 kết quả, cần xem kế hoạch truy vấn và index.
+End-to-end P95 does not equal database execution P95. When the server reports 8 ms while the API takes 1.4 s, examine pools, sequential calls, retries, payload size, network, and GC first. Conversely, when `executionStats` shows scanning hundreds of thousands of documents for 20 results, inspect the query plan and indexes.
 
-## 4. Thu thập tín hiệu vận hành mà không làm sai lệch kết luận
+## 4. Collecting Operational Signals Without Misleading Conclusions
 
-| Tín hiệu | Nên gắn nhãn/ghi nhận | Dấu hiệu điều tra |
+| Signal | What to Label/Record | Diagnostic Clue |
 |---|---|---|
-| Request trace | operation name, trace ID, route, phiên bản ứng dụng | Sự cố xuất hiện sau deploy hay sau thay đổi lưu lượng? |
-| Query fingerprint | Tên kho, collection/table/label, mẫu truy vấn đã bỏ giá trị, limit | Có cùng cấu trúc nhưng khác cardinality? |
-| Latency histogram | P50/P95/P99 theo operation và loại kho | Đuôi phân phối tăng hay mọi request cùng chậm? |
-| Pool | active, idle, pending acquisition, timeout | Có chờ pool dù server nhanh? |
-| Retry/timeout | số lần retry, deadline, loại exception | Một request có bị thực thi nhiều lần? |
-| Result shape | số bản ghi, kích thước payload, số page/batch | Trả quá nhiều hoặc phải phân trang nhiều lần? |
-| Server/cluster | CPU, memory, disk I/O, cache hit, queue, throttle | Độ trễ tăng đồng thời với tình trạng bão hòa? |
-| Truy vấn | plan, số bản ghi đọc/khớp, index, rows/db hits | Có full scan, fan-out hoặc đọc lệch lớn? |
-| Dữ liệu | schema version, TTL, write timestamp, replica lag | Có giá trị cũ, sai kiểu hoặc chưa hội tụ? |
+| Request trace | operation name, trace ID, route, app version | Did the issue start after a deploy or traffic shift? |
+| Query fingerprint | Store name, collection/table/label, scrubbed query template, limit | Same structure but different cardinality? |
+| Latency histogram | P50/P95/P99 by operation and store | Did only the tail jump or all requests slow down? |
+| Pool | active, idle, pending acquisition, timeouts | Waiting on pool despite a fast server? |
+| Retries/timeouts | retry counts, deadlines, exception types | Was a single request executed multiple times? |
+| Result shape | record count, payload size, page/batch count | Returning too much data or paginating excessively? |
+| Server/cluster | CPU, memory, disk I/O, cache hit, queues, throttling | Did latency spike alongside resource saturation? |
+| Query execution | plan, rows/docs read vs. matched, indexes, rows/db hits | Full scan, fan-out, or heavily skewed reads? |
+| Data | schema version, TTL, write timestamp, replica lag | Stale values, type mismatch, or unconverged state? |
 
-Giữ nhãn metric có cardinality thấp: `store=mongodb`, `operation=orders_page`, `outcome=success|error`. **Không** dùng `customerId`, `tenantId`, toàn bộ câu truy vấn, token, khóa cache thực hoặc nội dung tài liệu làm nhãn metric. Trace và log nên chứa correlation ID cùng tham số đã ẩn danh, có giới hạn lưu trữ và quyền đọc phù hợp.
+Keep metric labels low-cardinality: `store=mongodb`, `operation=orders_page`, `outcome=success|error`. **Never** put `customerId`, `tenantId`, full query strings, tokens, real cache keys, or document contents in metric labels. Traces and logs should hold correlation IDs and anonymized parameters under proper retention and read permissions.
 
-Các phép đo phải cùng ranh giới và đơn vị. Nếu API ghi milliseconds, driver ghi microseconds, server ghi microseconds hoặc nanoseconds thì quy đổi trước khi so. Lấy dữ liệu trong cùng cửa sổ thời gian; chỉ so P95 nếu số mẫu và tập truy vấn tương đương. Khi chẩn đoán, luôn ghi lại lưu lượng, phiên bản index/schema và tỷ lệ cache hit để tránh “cải thiện” do thay đổi tải.
+Measurements must share boundaries and units. If the API logs milliseconds while the driver logs microseconds and the server logs microseconds or nanoseconds, convert before comparing. Sample within the same time window; compare P95s only when sample sizes and query distributions are comparable. Always record traffic volume, index/schema version, and cache hit ratio during diagnosis so you do not mistake a load drop for a fix.
 
-### Đo tại Java bằng Micrometer
+### Measuring in Java with Micrometer
 
-Đo toàn bộ lời gọi repository để có tín hiệu đáng tin cậy, kể cả khi truy vấn ném exception:
+Wrap the full repository call for a reliable signal, including when queries throw exceptions:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -134,7 +134,7 @@ public final class OrderQueryService {
         Timer.Sample sample = Timer.start(registry);
         String outcome = "success";
         try {
-            // Repository phải thực thi filter tenant và giới hạn trang.
+            // Repository must enforce tenant filter and page limit.
             return repository.findLatest(tenantId, customerId, 20);
         } catch (RuntimeException e) {
             outcome = "error";
@@ -151,94 +151,94 @@ public final class OrderQueryService {
 }
 ```
 
-`OrderRepository` và `OrderView` ở đây là abstraction của ứng dụng, không phải API của Micrometer. Timer trên đo thời gian nhìn từ caller, **bao gồm** chờ pool, network, thời gian mapping hoặc retry nếu repository thực hiện các việc đó. Muốn biết server thực thi bao lâu, phải đối chiếu thêm driver metrics và công cụ của database. Với API có cache, bổ sung span riêng cho `cache_lookup`, `database_read` và `response_mapping`.
+`OrderRepository` and `OrderView` here are application abstractions, not Micrometer APIs. This timer measures duration from the caller's perspective, **including** pool wait, network, mapping time, or retries if the repository performs them. To isolate server execution time, correlate with driver metrics and database tools. For cached APIs, add separate spans for `cache_lookup`, `database_read`, and `response_mapping`.
 
-## 5. Khi dữ liệu sai: kiểm tra theo thứ tự từ hợp đồng đến consistency
+## 5. When Data Is Wrong: Inspecting From Contract Down to Consistency
 
-### 5.1. Bộ lọc và kiểu dữ liệu
+### 5.1. Filters and Data Types
 
-Một thay đổi nhỏ có thể tạo kết quả khác hẳn:
+Small mismatches can produce completely different outputs:
 
-- Bỏ điều kiện `tenantId` khi refactor gây trộn dữ liệu giữa các tenant.
-- `customerId` được lưu là chuỗi `"42"` nhưng truy vấn bằng số `42`; MongoDB thường phân biệt kiểu BSON và Redis phân biệt nguyên chuỗi khóa.
-- Trường `deleted` bị thiếu trong tài liệu cũ nhưng code mới hiểu `null`, `false` và “không tồn tại” như một giá trị.
-- Bộ lọc ngày giờ dùng local time thay vì UTC hoặc giới hạn khoảng là `<` thay vì `<=`.
-- So sánh chuỗi chịu ảnh hưởng collation/case sensitivity; việc biến đổi giá trị ở Java khác với dữ liệu đã lưu.
-- Câu truy vấn được xây từ chuỗi nối trực tiếp, biến đổi thứ tự điều kiện, hoặc chỉ áp dụng filter trên một nhánh của `OR`.
+- Dropping the `tenantId` predicate during refactoring leaks records across tenants.
+- `customerId` stored as string `"42"` queried with numeric `42`; MongoDB distinguishes BSON types and Redis matches exact key strings.
+- A `deleted` field is missing in legacy documents, yet new code conflates `null`, `false`, and "missing".
+- Date filters using local time instead of UTC, or `<` instead of `<=` bounds.
+- String comparisons affected by collation/case sensitivity; Java-side normalization differing from stored data.
+- Queries built via string concatenation, altered predicate order, or a filter applied to only one branch of an `OR`.
 
-**Cách xác minh:** lấy bản ghi gốc của một ID đã biết bằng công cụ chỉ đọc; so kiểu dữ liệu thật, trường nào vắng mặt, các giá trị query Java truyền xuống driver và số lượng bản ghi trước/sau từng điều kiện. Không in thông tin cá nhân thô ra log.
+**How to verify:** retrieve the raw record of a known ID via a read-only tool; compare actual field types, missing fields, parameter values passed from Java to the driver, and record counts before/after each predicate. Never print raw PII to logs.
 
-### 5.2. Mapping và xử lý sau truy vấn
+### 5.2. Mapping and Post-Query Processing
 
-Kho lưu trữ có thể trả đúng nhưng Java tạo kết quả sai khi:
+The datastore may return accurate records while Java produces wrong output when:
 
-- Converter đổi `Decimal128` sang `double` làm mất độ chính xác tiền tệ.
-- Trường thời gian được giải mã theo timezone khác với thời điểm lưu.
-- Projection loại trường dùng để phân quyền hoặc sort sau khi đã lấy dữ liệu.
-- Cấu trúc document mới không khớp DTO cũ; fallback âm thầm đặt giá trị mặc định.
-- Một bước join/merge trong Java nhân bản hoặc làm rơi bản ghi; gọi thêm dịch vụ khác với timeout rồi trả kết quả không đầy đủ.
+- Converters cast `Decimal128` to `double`, losing monetary precision.
+- Timestamps are decoded in a different time zone than when written.
+- Projections strip fields needed for authorization checks or downstream sorting.
+- New document structures mismatch older DTOs; fallbacks silently substitute default values.
+- Java-side join/merge logic duplicates or drops rows, or an auxiliary service call times out and yields partial results.
 
-Đối chiếu **raw record → DTO → domain model → JSON response** cho cùng một request. Nếu bản ghi gốc đúng mà API sai, chưa có cơ sở để sửa index.
+Compare **raw record → DTO → domain model → JSON response** for the same request. If the raw record is right and the API output is wrong, tuning indexes is pointless.
 
-### 5.3. Sắp xếp và phân trang không ổn định
+### 5.3. Unstable Sorting and Pagination
 
-`sort(createdAt DESC)` không xác định thứ tự giữa các bản ghi trùng `createdAt`. Khi kết hợp `skip/limit` hoặc nhiều trang, dữ liệu mới chèn vào làm dịch chuyển vị trí; một bản ghi có thể xuất hiện hai lần hoặc bị bỏ sót. Dùng thứ tự tổng quát có tie-breaker duy nhất, ví dụ `createdAt DESC, _id DESC`, rồi keyset pagination dựa trên cặp giá trị của bản ghi cuối. Cursor phải mang đủ các khóa sắp xếp, tenant và filter, được xác thực khi nhận lại.
+`sort(createdAt DESC)` leaves ordering undefined among records sharing the same `createdAt`. Under `skip/limit` or multi-page reads, newly inserted records shift positions, causing duplicates or skipped items. Use a total ordering with a unique tie-breaker such as `createdAt DESC, _id DESC`, then keyset pagination anchored on the last record's sort tuple. Cursors must carry all sort keys, tenant, and filters, and be validated upon return.
 
-Keyset pagination giải quyết sự bất ổn do offset, nhưng **không tự tạo snapshot**: bản ghi bị chỉnh sửa hoặc xóa giữa các trang vẫn làm tập kết quả thay đổi theo chính sách đọc. Nếu nghiệp vụ đòi snapshot nhất quán qua nhiều trang, phải thiết kế cơ chế snapshot/version phù hợp với kho lưu trữ.
+Keyset pagination fixes offset instability, yet it **does not automatically create a snapshot**: records modified or deleted between pages still alter subsequent results depending on read semantics. If the contract requires multi-page snapshot consistency, design an appropriate snapshot/version mechanism for the datastore.
 
-### 5.4. Cache và trạng thái cũ
+### 5.4. Cache and Stale State
 
-Redis có thể trả dữ liệu cũ dù MongoDB/Cassandra đã cập nhật. Chẩn đoán bằng cặp phép đọc có cùng tenant, query và thời điểm:
+Redis may serve stale entries even after MongoDB/Cassandra has been updated. Diagnose using paired reads sharing the same tenant, query, and timestamp:
 
-1. Đọc theo đường API bình thường, ghi `cache_hit`, phiên bản entry, TTL và kết quả.
-2. Bypass cache bằng đường debug được kiểm soát hoặc truy vấn nguồn chính chỉ đọc.
-3. So thời điểm ghi, thời điểm entry được tạo, thời gian hết hạn và thứ tự invalidate/update.
-4. Kiểm tra key có bao gồm **tenant, tham số filter, sort, page, schema version** hay không.
-5. Kiểm tra âm tính được cache (`not found`), race condition giữa `GET`/refresh/invalidate và TTL không được gia hạn ngoài ý muốn.
+1. Read via the normal API path; record `cache_hit`, entry version, TTL, and result.
+2. Bypass the cache via a controlled debug route or read-only primary query.
+3. Compare write timestamp, entry creation time, expiration, and invalidation/update sequence.
+4. Verify whether the cache key includes **tenant, filter parameters, sort, page, and schema version**.
+5. Check negative caching (`not found`), race conditions between `GET`/refresh/invalidate, and unintended TTL extensions.
 
-TTL chỉ giới hạn thời gian lưu cache theo chính sách, **không bảo đảm** read-after-write. Nếu nghiệp vụ cần thấy ngay đơn hàng vừa tạo, có thể invalidation sau commit, cập nhật cache có phiên bản, đọc trực tiếp nguồn cho luồng nhạy tính mới, hoặc đổi thiết kế consistency; mỗi cách đều cần xét race và failure.
+TTL only bounds cache lifetime per policy; it **does not guarantee** read-after-write. When users must immediately see newly created orders, use post-commit invalidation, versioned cache updates, direct source reads for freshness-sensitive flows, or revised consistency designs—evaluating races and failure modes for each.
 
-### 5.5. Replica, consistency và phân tán
+### 5.5. Replicas, Consistency, and Distribution
 
-| Hệ | Nguồn sai lệch thường gặp | Cần ghi nhận |
+| System | Common Sources of Divergence | What to Record |
 |---|---|---|
-| MongoDB | Read preference tới secondary đang trễ; read concern/session semantics không phù hợp; đọc nhiều bước tại các thời điểm khác nhau | Node nhận đọc, read preference, read concern, session/transaction, replication lag |
-| Redis | Đọc từ replica; cache chưa invalidation; key/TTL sai; cluster chuyển slot | Endpoint/role, nguồn đọc, key version, replication lag |
-| Cassandra | Consistency level của đọc/ghi và replication factor; replica tạm thời chưa đồng nhất; timestamp hoặc TTL khác nhau | RF, CL read/write, write timestamp, tombstone, node đích, tracing |
-| Neo4j cluster | Đọc tới replica theo cơ chế routing mà chưa bắt kịp giao dịch; thiếu bookmark khi cần quan hệ nhân quả | Database, access mode, bookmark, query parameters, route |
-| DynamoDB (khi dùng) | Đọc eventual từ GSI; nhầm `Query` với `Scan`; partition/throttle | Index đích, ConsistentRead hợp lệ hay không, consumed capacity |
+| MongoDB | Read preference targeting lagging secondaries; mismatched read concern/session semantics; multi-step reads at different points in time | Serving node, read preference, read concern, session/transaction, replication lag |
+| Redis | Reading from replicas; missed cache invalidation; wrong key/TTL; cluster slot migration | Endpoint/role, read source, key version, replication lag |
+| Cassandra | Read/write consistency levels vs. replication factor; temporarily unconverged replicas; differing timestamps or TTLs | RF, read/write CL, write timestamps, tombstones, target node, tracing |
+| Neo4j cluster | Routing reads to replicas that have not caught up to transactions; missing bookmarks when causal ordering is needed | Database, access mode, bookmark, query parameters, route |
+| DynamoDB (when used) | Eventual reads from GSIs; confusing `Query` with `Scan`; partitions/throttling | Target index, whether `ConsistentRead` applies, consumed capacity |
 
-Chọn consistency phải dựa trên cam kết nghiệp vụ và tính sẵn sàng/độ trễ thực tế. Ví dụ, với Cassandra, điều kiện thường dùng `R + W > RF` **chưa đủ** để chứng minh mọi đọc đều tuyến tính vì còn topology, thất bại từng node, xung đột timestamp và lựa chọn CL; cần thử trong cấu hình thực tế. Với DynamoDB, strong consistent read chỉ áp dụng cho bảng và LSI ở các điều kiện hỗ trợ, **không áp dụng GSI**.
+Consistency choices must reflect business guarantees alongside real availability/latency. For instance, in Cassandra, the common rule `R + W > RF` is **not sufficient** by itself to prove linearizable reads in all situations because topology, per-node failures, timestamp conflicts, and CL configuration all matter; test under actual configuration. In DynamoDB, strongly consistent reads apply only to base tables and LSIs under supported conditions, **never to GSIs**.
 
-## 6. Khi truy vấn quá chậm: tìm nút thắt thực sự
+## 6. When Queries Are Too Slow: Finding the Real Bottleneck
 
-Một request chậm có thể bao gồm nhiều thao tác chậm vừa phải. Dùng **trace waterfall** để nhìn từng lần truy cập và thời gian chờ thay vì chỉ tìm “truy vấn chậm nhất”.
+A slow request may consist of several moderately slow operations. Use a **trace waterfall** to inspect each access and wait phase instead of hunting only for "the single slowest query".
 
-| Nhóm nguyên nhân | Dấu hiệu đặc trưng | Phép kiểm tra |
+| Cause Category | Characteristic Sign | Verification Check |
 |---|---|---|
-| Thiếu/sai index hoặc điều kiện không chọn lọc | Server scan lớn, nhiều bản ghi xét nhưng ít trả | Explain/plan, rows/docs examined, số bản ghi thực tế |
-| Sort/aggregation đắt | Sort spill, CPU hoặc I/O tăng; limit không giảm công việc như dự đoán | Plan, sort key, memory/disk usage, index phù hợp |
-| Hot key/partition, skew dữ liệu | Chỉ một số customer/tenant chậm | Cardinality theo partition, node metrics, request distribution |
-| Payload và pagination | Server nhanh nhưng tải về nhiều batch, JVM nhiều object | Bytes returned, page size, batch count, heap/GC |
-| N+1 hoặc truy vấn nối tiếp | Một request HTTP phát hàng trăm lệnh đơn lẻ | Span count, call graph, request-level counters |
-| Pool cạn hoặc thread bị chặn | Acquisition wait tăng, active đạt ngưỡng, timeout | Pool metrics, thread dump, reactive blocking |
-| Retry/timeout dây chuyền | Một thao tác được thử nhiều lần, P99 vọt | Retry counts, timeout budget, error class |
-| Throttle/giới hạn tài nguyên | CPU/I/O bão hòa, quota bị chặn, queue tăng | Server metrics, throttling, rate-limit, concurrent queries |
-| Chờ đồng bộ/lock/transaction | Latency tăng khi ghi/đọc cạnh tranh | Transaction traces, lock/contention metrics |
-| Index/schema vừa thay đổi | Chậm đúng lúc deploy, migration hoặc build index | Dấu thời gian deploy, schema/index state, plan diff |
+| Missing/wrong index or non-selective filter | Large server scan, many records examined vs. few returned | Explain/plan, rows/docs examined, actual result count |
+| Expensive sort/aggregation | Sort spill, high CPU/I/O; `limit` does not reduce work as expected | Plan, sort keys, memory/disk usage, supporting index |
+| Hot key/partition, data skew | Only certain customers/tenants are slow | Per-partition cardinality, node metrics, request distribution |
+| Payload and pagination | Fast server execution but many batches fetched, heavy JVM object allocation | Bytes returned, page size, batch count, heap/GC |
+| N+1 or sequential queries | One HTTP request triggers hundreds of individual DB commands | Span count, call graph, per-request counters |
+| Exhausted pool or blocked threads | Acquisition wait climbs, active hits cap, timeouts | Pool metrics, thread dumps, reactive blocking |
+| Cascading retries/timeouts | One operation retried multiple times, P99 spikes | Retry counts, timeout budgets, error classes |
+| Throttling/resource limits | Saturated CPU/I/O, quota throttles, growing queues | Server metrics, throttling, rate limits, concurrent queries |
+| Sync/lock/transaction waits | Latency rises under read/write contention | Transaction traces, lock/contention metrics |
+| Recent index/schema change | Slowness starts right after deploy, migration, or index build | Deploy timestamps, schema/index state, plan diffs |
 
-**Điểm quan trọng:** tối ưu “truy vấn” chỉ có ích nếu nút thắt thực sự nằm ở server execution. Thay đổi index khi thời gian chờ pool chiếm 90% thường không giải quyết tình trạng người dùng gặp. Tăng timeout có thể giảm lỗi timeout nhưng kéo dài hàng đợi và che giấu nguyên nhân.
+**Key takeaway:** optimizing "the query" helps only when the bottleneck is actually server execution. Changing indexes when pool waiting accounts for 90% of latency will not fix what users experience. Increasing timeouts may reduce timeout errors while lengthening queues and hiding the real cause.
 
-## 7. Công cụ chẩn đoán theo từng kho NoSQL
+## 7. Diagnostic Tools Per NoSQL Store
 
-Các ví dụ dưới đây dùng cấu trúc dữ liệu giả định; tên field, index và lệnh cần điều chỉnh cho hệ thống thật. Ưu tiên quyền **chỉ đọc**, dữ liệu ẩn danh, giới hạn số bản ghi và môi trường staging với dữ liệu đại diện. `EXPLAIN`/`PROFILE`, tracing hay `SLOWLOG` cũng tiêu tốn tài nguyên; kiểm tra phạm vi trước khi chạy trong production.
+The examples below use hypothetical schemas; adjust field names, indexes, and commands for your real system. Prefer **read-only** privileges, anonymized data, limited row counts, and staging environments with representative datasets. `EXPLAIN`/`PROFILE`, tracing, and `SLOWLOG` also consume resources; verify scope before running in production.
 
-### 7.1. MongoDB: kiểm tra filter, kế hoạch và lượng quét
+### 7.1. MongoDB: Inspecting Filters, Plans, and Scan Volume
 
-Giả sử collection `orders` có `tenantId`, `customerId`, `createdAt`, `deleted`. Truy vấn nghiệp vụ yêu cầu 20 đơn chưa xóa gần nhất:
+Suppose the `orders` collection has `tenantId`, `customerId`, `createdAt`, `deleted`. The business query requests the 20 latest non-deleted orders:
 
 ```javascript
-// mongosh - chỉ truy vấn đọc trên dữ liệu kiểm thử/đã được cấp quyền
+// mongosh - read-only query on authorized/test data
 const filter = {
   tenantId: "T7",
   customerId: "C42",
@@ -251,18 +251,18 @@ db.orders.find(filter)
   .explain("executionStats");
 ```
 
-Đọc các trường chính trong `executionStats` và `winningPlan`:
+Read key fields in `executionStats` and `winningPlan`:
 
-- `nReturned`: số bản ghi thực sự trả ra; `totalDocsExamined`/`totalKeysExamined`: lượng dữ liệu/index phải xét. Tỷ lệ examined/returned quá lớn là **dấu hiệu** cần điều tra, không phải một ngưỡng chung cho mọi truy vấn.
-- `COLLSCAN` hoặc index scan không phù hợp có thể là nguyên nhân, đặc biệt khi dataset tăng. `IXSCAN` không tự bảo đảm nhanh nếu vẫn phải đọc rất nhiều khóa/tài liệu.
-- Stage `SORT` hoặc thao tác aggregation lớn có thể cần thêm bộ nhớ hoặc I/O; kiểm tra có sort theo index được không.
-- Với sharding, cần kiểm tra truy vấn có định tuyến đúng shard key hay phải fan-out nhiều shard.
-- Plan có thể thay đổi theo phân phối dữ liệu, tập tham số và phiên bản server. So cùng query shape với input có kích thước tương đương.
+- `nReturned`: actual returned documents; `totalDocsExamined`/`totalKeysExamined`: volume of documents/index keys scanned. A large examined/returned ratio is a **signal** to investigate, not a universal fixed threshold across all queries.
+- `COLLSCAN` or an unsuitable index scan can be the culprit, especially as datasets grow. `IXSCAN` alone does not guarantee speed if it still scans vast numbers of keys/documents.
+- A `SORT` stage or large aggregation may require extra memory or I/O; check whether the index can satisfy the sort order.
+- In sharded clusters, verify whether the query routes to a specific shard key or fans out across shards.
+- Plans can shift with data distribution, parameter sets, and server versions. Compare the same query shape against equivalently sized inputs.
 
-Một **index ứng viên** cho kiểu truy vấn này (chỉ tạo sau khi đánh giá workload ghi, kích thước index và các query khác) là:
+A **candidate index** for this query pattern (created only after evaluating write workload, index size, and other queries) is:
 
 ```javascript
-// DDL minh họa: chỉ đề xuất, không chạy tự động trên production
+// Illustrative DDL: proposal only, do not run blindly in production
 db.orders.createIndex({
   tenantId: 1,
   customerId: 1,
@@ -272,9 +272,9 @@ db.orders.createIndex({
 });
 ```
 
-Đặt các trường equality trước trường sort là một điểm khởi đầu hợp lý; thứ tự và khả năng dùng index thực tế phải xác minh bằng `explain`. Nếu `deleted` có thể vắng trong bản ghi lịch sử, điều kiện `deleted:false` sẽ loại chúng; đó là vấn đề hợp đồng dữ liệu, không phải vấn đề index. Nếu `createdAt` đang lưu dưới dạng chuỗi ở một phần tài liệu, cần xử lý schema và kiểu dữ liệu trước khi kết luận sort.
+Placing equality fields ahead of sort fields is a sensible starting point; verify actual ordering and index usage with `explain`. If `deleted` is absent on historical documents, `deleted: false` excludes them—that is a data contract issue, not an index issue. If `createdAt` is stored as strings in some documents, fix schema and types before concluding about sorting.
 
-Ví dụ Java MongoDB Sync Driver để đảm bảo filter, sort và limit được chuyển xuống server:
+Java MongoDB Sync Driver example ensuring filter, sort, and limit are pushed down to the server:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -304,11 +304,11 @@ List<Document> latestOrders(MongoCollection<Document> orders,
 }
 ```
 
-`maxTime` là giới hạn thời gian xử lý phía server cho thao tác tương ứng; nó **không thay thế** timeout cho network, chọn server hoặc chờ connection pool ở driver. Khi điều tra, ghi rõ cấu hình timeout và cơ chế retry của driver.
+`maxTime` caps server-side processing time for that operation; it **does not replace** driver timeouts for networking, server selection, or pool checkout. When investigating, document all driver timeout and retry settings.
 
-### 7.2. Redis: phân biệt giá trị cache cũ với độ trễ truy cập
+### 7.2. Redis: Distinguishing Stale Cache Values from Access Latency
 
-Dùng một key đã biết từ trường hợp lỗi (trong phạm vi quyền truy cập được cấp):
+Inspect a known key from a failing case (within granted permissions):
 
 ```text
 TYPE tenant:T7:orders:v2:C42
@@ -316,9 +316,9 @@ TTL tenant:T7:orders:v2:C42
 GET tenant:T7:orders:v2:C42
 ```
 
-Cách đọc `TTL`: `-2` nghĩa là key không tồn tại, `-1` nghĩa là key tồn tại nhưng không có thời hạn hết hạn, giá trị không âm là số giây còn lại (có thể xê dịch do thời gian). Một key không có TTL chưa chắc là lỗi; đối chiếu chính sách cache của operation.
+Reading `TTL`: `-2` means the key does not exist, `-1` means the key exists without expiration, and non-negative values indicate remaining seconds (subject to timing jitter). A key with no TTL is not automatically a bug; check the operation's cache policy.
 
-Các lệnh quan sát hữu ích:
+Useful inspection commands:
 
 ```text
 INFO stats
@@ -327,16 +327,16 @@ SLOWLOG GET 20
 LATENCY DOCTOR
 ```
 
-`SLOWLOG` ghi thời gian thực thi lệnh phía Redis theo ngưỡng cấu hình, **không bao gồm toàn bộ thời gian truyền mạng và xử lý tại client**. `LATENCY DOCTOR` cần dữ liệu latency monitor phù hợp, nếu chưa cấu hình có thể không đủ tín hiệu. Không bật `MONITOR` kéo dài trong production vì tạo tải và có thể lộ tham số lệnh. Không dùng `KEYS *` để dò toàn bộ keyspace khi đang tải lớn; nếu cần duyệt, cân nhắc `SCAN` theo batch, lưu ý nó có thể trả trùng và không là snapshot nhất quán.
+`SLOWLOG` records Redis-side command execution times exceeding the configured threshold, **excluding most network transit and client-side processing**. `LATENCY DOCTOR` requires appropriate latency monitor data and may lack signals if unconfigured. Never leave `MONITOR` running in production, as it adds heavy load and exposes command arguments. Avoid `KEYS *` across full keyspaces under heavy load; if iteration is necessary, consider batched `SCAN`, noting it can return duplicates and is not a consistent snapshot.
 
-Với cache miss tăng đột ngột, kiểm tra `expired_keys`, `evicted_keys`, memory pressure, key version và TTL phân phối. Với lỗi dữ liệu cũ, xem tiến trình invalidate khi commit và thứ tự giữa writer với cache writer; **tăng TTL** có thể làm tình hình tệ hơn.
+When cache misses spike, inspect `expired_keys`, `evicted_keys`, memory pressure, key versions, and TTL distribution. For stale-data bugs, inspect post-commit invalidation timing and ordering between writers and cache writers; **increasing TTL** can worsen staleness.
 
-### 7.3. Cassandra: phân vùng, consistency, tombstone và paging
+### 7.3. Cassandra: Partitioning, Consistency, Tombstones, and Paging
 
-Ví dụ thiết kế bảng truy vấn theo partition key rõ ràng:
+Example table designed around an explicit partition key:
 
 ```sql
--- CQL: một partition là một khách hàng trong một ngày
+-- CQL: one partition holds one customer for one day
 CREATE TABLE orders_by_customer_day (
     tenant_id text,
     customer_id text,
@@ -348,7 +348,7 @@ CREATE TABLE orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Để đọc theo ngày, truy vấn phải cung cấp **đầy đủ partition key**, kể cả `day_bucket`:
+To read by day, queries must supply **the full partition key**, including `day_bucket`:
 
 ```sql
 SELECT created_at, order_id, status
@@ -359,24 +359,24 @@ WHERE tenant_id = 'T7'
 LIMIT 20;
 ```
 
-Bảng minh họa này **không** tự đáp ứng yêu cầu “20 đơn mới nhất qua nhiều ngày”: Java phải truy vấn các bucket cần thiết với giới hạn và ghép kết quả theo thứ tự, hoặc thiết kế mô hình truy vấn khác. Bỏ `day_bucket` rồi thêm `ALLOW FILTERING` có thể khiến query thành quét cực lớn hoặc không phù hợp với thiết kế partition.
+This illustrative table does **not** automatically satisfy "20 latest orders across multiple days": Java must query needed buckets with limits and merge in order, or use a different query model. Dropping `day_bucket` and adding `ALLOW FILTERING` can turn the query into a massive scan or violate partition design.
 
-Trong `cqlsh`, có thể bật tracing cho **truy vấn chọn lọc, số lượng nhỏ** tại môi trường cho phép:
+In `cqlsh`, tracing can be enabled selectively for a **small, targeted query** in an authorized environment:
 
 ```text
 CONSISTENCY LOCAL_QUORUM;
 TRACING ON;
--- Chạy một SELECT cụ thể với partition key đã biết.
+-- Run one specific SELECT with a known partition key.
 TRACING OFF;
 ```
 
-Đối chiếu CL đọc/ghi, replication factor và node nhận truy vấn với mục tiêu tính mới. Quan sát số SSTable được đọc, tombstone, độ lớn partition, read latency, timeout, GC, compaction và sự phân bổ tải giữa các node. Partition rất rộng hoặc nhiều tombstone có thể khiến `LIMIT 20` vẫn phải quét nhiều cell. `LOCAL_QUORUM` không phải lựa chọn mặc định đúng trong mọi tình huống; nó ảnh hưởng latency và availability, phải căn cứ vào topology, yêu cầu nghiệp vụ và chế độ lỗi.
+Compare read/write CL, replication factor, and serving nodes against freshness goals. Observe SSTables read, tombstones, partition size, read latency, timeouts, GC, compaction, and load balance across nodes. Wide partitions or heavy tombstones can force `LIMIT 20` to scan large numbers of cells. `LOCAL_QUORUM` is not a universal default; it trades off latency and availability and must match topology, business requirements, and failure modes.
 
-Ở Java driver, xem `page size`, request timeout, số round trip do paging, idempotency/retry policy và token-aware routing. Không tải toàn bộ `ResultSet` vô hạn vào bộ nhớ để lấy 20 bản ghi; đặt giới hạn tại query và kiểm tra số page/batch đã tiêu thụ.
+In the Java driver, check `page size`, request timeout, paging round-trips, idempotency/retry policy, and token-aware routing. Never load an unbounded `ResultSet` into memory just to keep 20 rows; push limits to the query and monitor pages/batches consumed.
 
-### 7.4. Neo4j: index lookup và độ mở rộng quan hệ
+### 7.4. Neo4j: Index Lookups and Relationship Fan-Out
 
-Giả sử `Customer` có `tenantId`, `id`, quan hệ `PLACED` tới `Order`. Đọc plan bằng `EXPLAIN`:
+Suppose `Customer` has `tenantId`, `id`, and a `PLACED` relationship to `Order`. Inspect the plan with `EXPLAIN`:
 
 ```cypher
 EXPLAIN
@@ -387,137 +387,137 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT 20;
 ```
 
-Khi dùng `PROFILE` trên truy vấn **chỉ đọc** trong môi trường an toàn, theo dõi số dòng qua từng operator, `DB Hits`, mở rộng quan hệ, sort, memory và operator làm nở số kết quả. `EXPLAIN` cho kế hoạch ước lượng; `PROFILE` thực thi truy vấn và báo số liệu thực. Không `PROFILE` câu Cypher có hiệu ứng ghi nếu không chủ ý cho phép thực thi.
+When using `PROFILE` on **read-only** queries in a safe environment, watch rows passing through each operator, `DB Hits`, relationship expansions, sorts, memory, and cardinality-expanding operators. `EXPLAIN` shows the estimated plan; `PROFILE` executes the query and reports actual statistics. Never `PROFILE` write-mutating Cypher unless execution is explicitly intended.
 
-Index ứng viên để tìm customer nhanh:
+Candidate index for fast customer lookup:
 
 ```cypher
 CREATE INDEX customer_tenant_id IF NOT EXISTS
 FOR (c:Customer) ON (c.tenantId, c.id);
 ```
 
-Index trên `Customer` giúp tìm điểm bắt đầu; nó **không** giải quyết fan-out nếu một customer có hàng triệu quan hệ `PLACED`. Khi đó cân nhắc mô hình theo thời gian, hướng cạnh, cách truy vấn trang và tập con đã được materialize. Cẩn thận với `OPTIONAL MATCH` hoặc nhiều đường `MATCH` nhân số hàng; dùng `DISTINCT` để che lặp thường tăng chi phí và có thể che nguyên nhân mô hình sai.
+An index on `Customer` speeds up the starting lookup; it **does not** fix fan-out if one customer has millions of `PLACED` relationships. In that case consider time-bucketed modeling, relationship direction, pagination strategy, and materialized subsets. Watch out for `OPTIONAL MATCH` or multiple `MATCH` clauses multiplying rows; hiding duplicates with `DISTINCT` adds cost and masks flawed modeling.
 
-Đối với lỗi tính mới trong cluster, xem access mode/session, database được chọn, bookmark được truyền giữa thao tác ghi và đọc, cùng lag theo routing. Nếu Java mở session mới mà bỏ bookmark khi cần causal chaining, truy vấn đọc có thể gặp trạng thái chưa được replica áp dụng. Tránh ghép giá trị đầu vào trực tiếp vào chuỗi Cypher; dùng parameter vừa an toàn vừa giúp tái sử dụng kế hoạch.
+For cluster freshness bugs, check session access mode, target database, bookmarks passed between writes and reads, and routing lag. If Java opens a new session without passing the bookmark when causal chaining is required, reads may hit a replica that has not yet applied the transaction. Avoid concatenating input values into Cypher strings; parameterized queries are safer and enable plan reuse.
 
-### 7.5. DynamoDB: nhánh mở rộng khi module dùng managed key-value/document
+### 7.5. DynamoDB: Extension Branch When Using Managed Key-Value/Document Storage
 
-Khi `Query` trả thiếu hoặc chậm, đối chiếu đúng partition key, sort-key condition, `FilterExpression` và index đích. `FilterExpression` được áp dụng sau khi đọc dữ liệu theo khóa và không làm giảm số item đã đọc để tính read capacity theo cách tưởng tượng. So `ScannedCount`, `Count`, `ConsumedCapacity`, `LastEvaluatedKey` và throttling; nếu có `LastEvaluatedKey`, client cần tiếp tục phân trang để có đủ tập kết quả theo hợp đồng. `Scan` toàn bảng là dấu hiệu đáng xem lại nếu access pattern vốn phải truy vấn theo khóa. Với GSI, không yêu cầu strong consistent reads vì GSI chỉ hỗ trợ eventual consistency.
+When `Query` returns incomplete results or runs slowly, verify the partition key, sort-key condition, `FilterExpression`, and target index. `FilterExpression` runs after reading items by key and does not reduce consumed read capacity for scanned items. Inspect `ScannedCount`, `Count`, `ConsumedCapacity`, `LastEvaluatedKey`, and throttling; when `LastEvaluatedKey` is non-empty, the client must paginate until the contracted result set is gathered. Full-table `Scan` is a red flag whenever the access pattern should be keyed. For GSIs, never request strongly consistent reads because GSIs support eventual consistency only.
 
-## 8. Bốn kịch bản điều tra có đầu vào, phép thử và kết luận
+## 8. Four Investigation Scenarios with Inputs, Tests, and Conclusions
 
-### Kịch bản A — Sau deploy, API trả sai danh sách khách hàng
+### Scenario A — After Deploy, API Returns Wrong Customer Lists
 
-**Quan sát:** chỉ một nhóm customer có kết quả trống, trong khi công cụ quản trị nhìn thấy đơn hàng. MongoDB kết nối bình thường; API thường trả HTTP 200 với `[]`.
+**Observation:** only one group of customers gets empty results, even though admin tools see their orders. MongoDB connects normally; the API frequently returns HTTP 200 with `[]`.
 
-**Giả thuyết:** client Java bắt đầu truyền `customerId` dưới kiểu số, trong khi tài liệu lưu chuỗi; hoặc nhánh truy vấn mới quên `tenantId`.
+**Hypothesis:** the Java client began sending `customerId` as a number while stored documents hold strings; or a new query branch omitted `tenantId`.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. So request đã ẩn danh và filter do driver gửi với hợp đồng của API.
-2. Chọn một ID lỗi; lấy metadata kiểu dữ liệu trực tiếp từ bản ghi gốc bằng quyền chỉ đọc.
-3. So kết quả với filter đầy đủ và từng biến thể kiểu dữ liệu trên tập dữ liệu kiểm thử.
-4. So mã mapping giữa hai bản phát hành; rà soát kiểm thử phân quyền nhiều tenant.
+1. Compare anonymized requests and driver-sent filters against the API contract.
+2. Pick one failing ID; inspect raw field types from the authoritative record using read-only access.
+3. Compare query results across full filters and type variants on test data.
+4. Diff mapping code between the two releases; audit multi-tenant authorization tests.
 
-**Xử lý:** chuẩn hóa kiểu ID tại biên API/repository theo schema, bắt buộc điều kiện `tenantId` tại lớp truy cập, tách lỗi truy vấn với “không tìm thấy”. Nếu đã có dữ liệu lẫn kiểu, cần chiến lược migration có kiểm soát và tương thích đọc trong giai đoạn chuyển đổi.
+**Remediation:** normalize ID types at API/repository boundaries to match schema, enforce `tenantId` predicates in the data access layer, and separate query errors from "not found". If mixed types already exist in storage, plan a controlled migration with backward-compatible reads during transition.
 
-**Chấp nhận:** cùng bộ fixture tenant/case sensitive/ID kiểu khác nhau phải trả đúng; request của tenant khác không nhìn thấy dữ liệu; không phát sinh silent empty result khi truy vấn thực sự lỗi.
+**Acceptance:** fixtures covering tenants, case sensitivity, and ID type variants all pass; cross-tenant requests never leak data; actual query failures never silently return empty lists.
 
-### Kịch bản B — Đơn hàng vừa tạo không xuất hiện ngay
+### Scenario B — Newly Created Orders Do Not Appear Immediately
 
-**Quan sát:** thao tác ghi đã xác nhận, truy vấn trực tiếp MongoDB thấy đơn; API đọc lần đầu đôi khi trả dữ liệu cũ, sau một khoảng mới thấy.
+**Observation:** the write succeeded and querying MongoDB directly shows the order; initial API reads sometimes return stale data before catching up later.
 
-**Giả thuyết:** Redis cache giữ page cũ; hoặc đường đọc dùng secondary chưa bắt kịp.
+**Hypothesis:** Redis cache still holds an old page, or reads route to a lagging secondary.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. Lập timeline `write_ack → commit → cache_invalidate → next_read`.
-2. So kết quả cache hit, cache miss và đọc trực tiếp nguồn chính.
-3. Kiểm tra version, TTL, cache key theo tenant/filter/sort và nhật ký invalidation.
-4. Nếu cache không gây lỗi, thu read preference/concern, node và replication lag.
+1. Build a timeline of `write_ack → commit → cache_invalidate → next_read`.
+2. Compare cache hit, cache miss, and direct primary-source read results.
+3. Inspect cache version, TTL, tenant/filter/sort key components, and invalidation logs.
+4. If cache is not at fault, collect read preference/concern, serving node, and replication lag.
 
-**Xử lý:** thiết kế invalidate hoặc version hóa cache theo transaction boundary; với luồng cần read-your-writes, dùng phương thức đọc và session/consistency phù hợp. Sự đồng bộ với cache phải xét các race khi hai writer ghi chồng nhau.
+**Remediation:** design cache invalidation or versioning around transaction boundaries; for flows requiring read-your-writes, use appropriate read modes and sessions/consistency. Cache synchronization must account for concurrent writer races.
 
-**Chấp nhận:** trong ngưỡng freshness đã định, API nhìn thấy đơn mới; các trường hợp write fail/retry/cache miss vẫn trả dữ liệu đúng; theo dõi tỷ lệ stale read nếu có phép đo tin cậy.
+**Acceptance:** within the defined freshness window, the API observes new orders; write failures/retries/cache misses still return accurate data; monitor stale-read rates if reliably measurable.
 
-### Kịch bản C — P95 cao với khách hàng có nhiều đơn
+### Scenario C — High P95 for Customers with Many Orders
 
-**Quan sát:** P95 tăng từ 150 ms lên 2,5 s sau khi thêm sort; một vài customer có hàng trăm nghìn đơn gây đa số request chậm.
+**Observation:** P95 jumped from 150 ms to 2.5 s after adding sorting; a handful of customers with hundreds of thousands of orders drive most slow requests.
 
-**Giả thuyết:** truy vấn MongoDB lọc đúng nhưng thiếu compound index phục vụ filter và sort, hoặc ứng dụng đang lấy tất cả đơn rồi sort trong Java.
+**Hypothesis:** the MongoDB query filters correctly but lacks a compound index covering both filter and sort, or the application fetches all orders and sorts in Java.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. Dùng trace để phân biệt server time, connection wait và mapping time.
-2. Đối chiếu `limit` tại server với số document driver tải và số lần round trip.
-3. Dùng `explain("executionStats")` với hai cỡ cardinality; so `nReturned`, docs/keys examined và sort stage.
-4. Thử index ứng viên và cùng query trên dataset đại diện; đo cả ảnh hưởng tới ghi và storage.
+1. Use traces to separate server execution time, pool wait, and mapping time.
+2. Compare server-side `limit` against document counts fetched by the driver and round-trips.
+3. Run `explain("executionStats")` at two cardinality sizes; compare `nReturned`, docs/keys examined, and sort stages.
+4. Benchmark a candidate index and query on representative data, measuring write and storage impact as well.
 
-**Xử lý:** đẩy filter/sort/limit xuống MongoDB, sửa compound index theo truy vấn thật, giảm projection, chuyển sang keyset pagination khi cần. Không tăng page size vô hạn để che sort tốn kém.
+**Remediation:** push filter/sort/limit down to MongoDB, create a compound index matching the real query, trim projections, and adopt keyset pagination where needed. Never inflate page sizes blindly to mask expensive sorting.
 
-**Chấp nhận:** vẫn trả đúng 20 đơn mới nhất, không trùng giữa các trang theo hợp đồng, P95/P99 đạt ngưỡng mục tiêu trên cả customer nhỏ và lớn; theo dõi chi phí write sau khi thêm index.
+**Acceptance:** still returns the exact 20 latest orders without cross-page duplicates per contract; P95/P99 meet targets for both small and large customers; monitor write cost after index creation.
 
-### Kịch bản D — Cassandra chậm chỉ ở một số ngày/partition
+### Scenario D — Cassandra Slow Only on Certain Days/Partitions
 
-**Quan sát:** truy vấn lịch sử sự kiện thường rất nhanh; riêng một số partition có timeout dù kết nối và phần lớn truy vấn bình thường.
+**Observation:** event-history queries are normally very fast; specific partitions time out even though connectivity and most queries remain healthy.
 
-**Giả thuyết:** partition quá rộng, tombstone tích lũy từ TTL/xóa hoặc node nhận tải mất cân bằng; `LIMIT` thấp không đồng nghĩa ít dữ liệu phải đọc.
+**Hypothesis:** overly wide partitions, tombstone accumulation from TTLs/deletes, or skewed node load; a low `LIMIT` does not mean little data is scanned.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. So partition key và số event/ngày ở partition nhanh/chậm.
-2. Bật tracing chọn lọc, xem latency, số SSTable/tombstone, trạng thái compaction/GC và timeout.
-3. Xem truy vấn có dùng đúng bucket và clustering order không; xác nhận paging/retry.
-4. Kiểm tra CL và topology trong lúc lỗi, tránh kết luận chỉ từ một trace.
+1. Compare partition keys and events/day across fast and slow partitions.
+2. Enable selective tracing; inspect latency, SSTable/tombstone counts, compaction/GC status, and timeouts.
+3. Verify queries hit the intended bucket and clustering order; inspect paging/retries.
+4. Check CL and cluster topology during the incident; avoid generalizing from one trace.
 
-**Xử lý:** điều chỉnh bucket theo tải thực tế, chính sách TTL và lifecycle, hạn chế truy vấn quét partition rộng; lên kế hoạch migration an toàn nếu cần đổi bảng theo query. Với hot partition, có thể cần phân mảnh khóa hoặc điều chỉnh access pattern, đổi lại logic đọc hợp nhất và độ phức tạp.
+**Remediation:** tune bucket granularity to real load, review TTL/lifecycle policies, avoid queries scanning wide partitions, and plan safe table migrations when query-driven schemas must change. For hot partitions, shard/salt keys or adjust access patterns, trading off merge complexity on reads.
 
-**Chấp nhận:** cùng bộ request và tỷ lệ phân vùng lớn đạt SLO, timeout giảm, kết quả đúng thứ tự và đủ trang; đo thêm ảnh hưởng compaction và storage sau thay đổi.
+**Acceptance:** the same request mix including large partitions meets SLOs, timeouts drop, results stay properly ordered and complete across pages; monitor compaction and storage post-change.
 
-## 9. Checklist ngắn khi trực chiến
+## 9. Quick On-Call Checklist
 
-- [ ] Có request/trace ID, mốc thời gian, phiên bản và mẫu kết quả lỗi đã ẩn danh.
-- [ ] Đã xác nhận hợp đồng tenant, filter, sort, page, freshness và trường hợp trả rỗng.
-- [ ] Đã so cache/replica với dữ liệu gốc theo cùng điều kiện.
-- [ ] Đã đối chiếu raw record, dữ liệu driver nhận, object Java và JSON response.
-- [ ] Đã xác định phần thời gian thuộc pool, retry, network, server, paging và mapping.
-- [ ] Nếu server chậm: đã xem plan/index/partition/cardinality trên dữ liệu đại diện.
-- [ ] Nếu chỉ vài khóa chậm: đã kiểm tra skew, hot partition, tombstone và payload.
-- [ ] Đã đánh giá tác động tới write, consistency và phân quyền trước khi tối ưu.
-- [ ] Đã đo sau sửa trên cả input bình thường, input lệch lớn và tình huống lỗi.
-- [ ] Đã ghi nguyên nhân, bằng chứng, thay đổi, cách rollback và kiểm thử hồi quy.
+- [ ] Captured anonymized failing request/trace ID, timestamp, version, and output sample.
+- [ ] Confirmed contract for tenant scope, filters, sorting, paging, freshness, and empty handling.
+- [ ] Compared cache/replica output against the authoritative source under matching predicates.
+- [ ] Traced raw record → driver payload → Java object → JSON response.
+- [ ] Partitioned elapsed time into pool wait, retries, network, server, paging, and mapping.
+- [ ] If server is slow: inspected plans/indexes/partitions/cardinality on representative data.
+- [ ] If only certain keys are slow: checked skew, hot partitions, tombstones, and payload sizes.
+- [ ] Assessed impact on writes, consistency, and authorization before optimizing.
+- [ ] Verified post-fix performance across normal inputs, skewed large inputs, and error paths.
+- [ ] Documented root cause, evidence, changes, rollback steps, and regression tests.
 
-Mẫu ghi nhận sự cố có thể dùng trực tiếp:
+Ready-to-use incident note template:
 
 ```text
 Incident / trace:
-Thời điểm + phiên bản ứng dụng:
+Timestamp + app version:
 Operation + store + query fingerprint:
-Hợp đồng đúng (scope/filter/sort/page/freshness):
-Kết quả thực tế / kết quả kỳ vọng:
-Latency end-to-end / chờ pool / server / decode:
+Correctness contract (scope/filter/sort/page/freshness):
+Observed vs. expected result:
+Latency end-to-end / pool wait / server / decode:
 Cache hit, TTL, source node, CL/read preference:
 Plan / docs examined / partitions / DB Hits:
-Giả thuyết và phép thử bác bỏ:
-Thay đổi đề xuất + rollback:
-Bằng chứng sau sửa (correctness + P95/P99):
+Hypothesis and falsification test:
+Proposed change + rollback:
+Post-fix evidence (correctness + P95/P99):
 ```
 
-## 10. Các sai lầm thường làm chẩn đoán kéo dài
+## 10. Mistakes That Prolong Diagnosis
 
-1. **Dựa vào health check:** `ping` xanh chỉ khẳng định một đường giao tiếp, không chứng minh đúng dữ liệu, kế hoạch truy vấn hoặc SLO.
-2. **Kết luận từ một mẫu nhanh:** dữ liệu NoSQL có độ lệch partition và workload; cần kiểm tra cả key/tenant lớn, nhiều lần đọc và các phân vị.
-3. **Chỉ xem server:** phần lớn thời gian có thể nằm tại pool, client retry, tuần tự hóa, N+1 hoặc network.
-4. **Bỏ qua tính đúng đắn khi tối ưu:** nới consistency hoặc bỏ filter có thể cải thiện tốc độ nhưng vi phạm yêu cầu nghiệp vụ.
-5. **Đánh đồng `LIMIT` với ít việc:** server vẫn phải đọc, lọc, sort hoặc quét tombstone trước khi lấy được số hàng yêu cầu.
-6. **Thấy `IXSCAN` rồi dừng:** index có mặt vẫn có thể rất kém chọn lọc; cần xem lượng examined, plan, cardinality và tài nguyên.
-7. **Cho rằng cache có TTL là không cũ:** TTL không bảo đảm dữ liệu mới ngay sau ghi và không khắc phục sai cache key.
-8. **Thử truy vấn nguy hiểm trực tiếp trên production:** `SCAN` diện rộng, `PROFILE` có ghi, `MONITOR` kéo dài, tạo index lớn hoặc truy vấn không giới hạn có thể làm sự cố nặng hơn.
-9. **Tăng timeout trước khi tìm nguyên nhân:** timeout dài hơn có thể chiếm pool lâu hơn và làm P99 xấu hơn.
-10. **Không lưu plan và kết quả trước sửa:** thiếu bằng chứng khiến khó xác nhận nguyên nhân gốc, khó rollback và khó phòng tái diễn.
+1. **Relying on health checks:** a green `ping` confirms only basic connectivity, not data correctness, query plans, or SLOs.
+2. **Concluding from one fast sample:** NoSQL workloads exhibit partition and tenant skew; test large keys/tenants, repeated reads, and tail percentiles.
+3. **Looking only at the server:** most elapsed time may be in pools, client retries, serialization, N+1 calls, or networking.
+4. **Sacrificing correctness while tuning:** loosening consistency or dropping predicates can speed up queries while breaking business rules.
+5. **Equating `LIMIT` with minimal work:** the server may still scan, filter, sort, or skip tombstones before collecting the requested rows.
+6. **Stopping upon seeing `IXSCAN`:** an index scan can still be poorly selective; check examined counts, plans, cardinality, and resource usage.
+7. **Assuming a TTL prevents stale cache:** TTL neither guarantees read-after-write nor fixes broken cache keys.
+8. **Running risky diagnostics straight in production:** broad `SCAN`, write-mutating `PROFILE`, prolonged `MONITOR`, massive index builds, or unbounded queries can aggravate incidents.
+9. **Raising timeouts before finding the root cause:** longer timeouts hold pool connections longer and worsen P99.
+10. **Failing to save before-fix plans and metrics:** without baseline evidence, proving root cause, rolling back safely, and preventing regressions become much harder.
 
-## 11. Kết quả học tập mong đợi
+## 11. Expected Learning Outcomes
 
-Sau bài này, người học có thể nhận một tình huống “**kết nối được nhưng truy vấn sai hoặc chậm**” trong ứng dụng Java, dựng được hợp đồng dữ liệu và hiệu năng; phân biệt lỗi filter/mapping/cache/consistency với lỗi index/partition/pool/retry; dùng tín hiệu quan sát thích hợp cho MongoDB, Redis, Cassandra và Neo4j; lựa chọn một thay đổi có thể kiểm chứng; và chứng minh bằng dữ liệu rằng kết quả **vừa đúng nghiệp vụ, vừa đạt mức hiệu năng cần thiết**.
+After this lesson, learners can take a **"connected yet wrong or slow query"** incident in a Java application and construct a data and performance contract; separate filter/mapping/cache/consistency bugs from index/partition/pool/retry bottlenecks; leverage appropriate observability signals for MongoDB, Redis, Cassandra, and Neo4j; choose a verifiable remediation; and prove with data that results are **both functionally correct and performant**.
 
-Để tự luyện, hãy tạo hai bộ fixture cho API đơn hàng: một customer nhỏ và một customer rất lớn; thêm bản ghi có `createdAt` trùng nhau, bản ghi xóa mềm và một cache entry cũ. Ghi trace của API, so kết quả từ nguồn chính, thử `explain` theo hai mức cardinality, rồi viết một báo cáo nguyên nhân kèm kết quả trước/sau và phép kiểm thử hồi quy.
+To practice independently, build two fixtures for the orders API: one small customer and one very large customer; add records with identical `createdAt` timestamps, soft-deleted records, and a stale cache entry. Capture API traces, compare against primary-source queries, run `explain` across both cardinality sizes, and write a root-cause report with before/after measurements and regression tests.

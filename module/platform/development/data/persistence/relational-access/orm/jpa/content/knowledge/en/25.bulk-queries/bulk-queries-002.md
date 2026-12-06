@@ -1,8 +1,8 @@
-# Xóa hàng loạt bằng JPQL DELETE
+# Bulk Deletion with JPQL DELETE
 
-Khi một ứng dụng JPA cần xóa vài entity riêng lẻ, cách tự nhiên là tải entity vào persistence context rồi gọi `EntityManager.remove(entity)`. Nhưng nếu phải xóa hàng nghìn hoặc hàng triệu bản ghi theo cùng một điều kiện, việc tải từng entity chỉ để xóa có thể tiêu tốn nhiều bộ nhớ, tạo nhiều câu SQL và kéo dài transaction.
+When a JPA application needs to delete a few individual entities, the natural approach is to load the entity into the persistence context and call `EntityManager.remove(entity)`. However, when thousands or millions of records must be deleted under a single condition, loading each entity just to delete it can consume significant memory, generate many SQL statements, and prolong transactions.
 
-**JPQL bulk DELETE** cho phép mô tả thao tác xóa bằng một câu lệnh trên **entity model**, ví dụ:
+**JPQL bulk DELETE** allows describing a delete operation with a single statement over the **entity model**, for example:
 
 ```java
 int deleted = em.createQuery(
@@ -14,37 +14,37 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Lệnh này có thể xóa nhiều entity khớp điều kiện mà ứng dụng không phải gọi `find()` rồi `remove()` cho từng Book. Tuy nhiên, đổi lại, bulk DELETE **không đi qua đầy đủ vòng đời xóa từng managed entity**: không tự áp dụng cascade REMOVE, orphan removal, lifecycle callbacks hay optimistic locking theo cách của `em.remove()`. Các entity đã được load vào persistence context cũng **không tự biến mất khỏi bộ nhớ** khi bulk DELETE tác động trực tiếp đến database.
+This command can delete many matching entities without the application calling `find()` and then `remove()` for each `Book`. In return, however, bulk DELETE **does not go through the full deletion lifecycle of each managed entity**: it does not automatically apply cascade REMOVE, orphan removal, lifecycle callbacks, or optimistic locking the way `em.remove()` does. Entities already loaded into the persistence context also **do not automatically disappear from memory** when a bulk DELETE modifies the database directly.
 
-Vì thế, điều cần học không chỉ là cú pháp `DELETE FROM`, mà là **khi nào nên dùng**, **khi nào không**, **xóa quan hệ phụ thuộc ra sao**, **tránh dữ liệu stale thế nào**, và **kiểm thử kết quả sau commit**.
+Therefore, what needs to be learned is not just the `DELETE FROM` syntax, but **when to use it**, **when not to**, **how to delete dependent relationships**, **how to avoid stale data**, and **how to test the post-commit outcome**.
 
-Bài **“Xóa hàng loạt bằng JPQL DELETE”** thuộc chương **Truy vấn thay đổi**, chủ đề **Data Persistence Relational Access ORM JPA**. Các ví dụ dùng Jakarta Persistence (`jakarta.persistence`), Java 17+ và JUnit 5; với JPA trước khi chuyển namespace Jakarta, các kiểu tương đương nằm trong `javax.persistence`.
+The lesson **"Bulk Deletion with JPQL DELETE"** belongs to the chapter **Bulk Queries**, under the topic **Data Persistence Relational Access ORM JPA**. The examples use Jakarta Persistence (`jakarta.persistence`), Java 17+, and JUnit 5; for JPA prior to the Jakarta namespace transition, the equivalent types reside in `javax.persistence`.
 
-## 1. Ba phương thức xóa cần phân biệt
+## 1. Three Deletion Approaches to Distinguish
 
-Trong một dự án JPA, ba kỹ thuật có thể cùng mang tên “delete”, nhưng semantics khác nhau.
+In a JPA project, three techniques can share the name "delete" while having different semantics.
 
-| Kỹ thuật | Ví dụ | Đặc trưng |
+| Technique | Example | Characteristics |
 | --- | --- | --- |
-| Xóa entity qua persistence context | `em.remove(book)` | Làm việc với managed entity, lifecycle/cascade của JPA được áp dụng theo mapping |
-| JPQL bulk DELETE | `DELETE FROM Book b WHERE ...` | Xóa theo điều kiện ở mức query, không cần tải từng entity |
-| Native SQL DELETE | `DELETE FROM books WHERE ...` | Xóa theo schema/cú pháp của database, có thể dùng tính năng riêng của RDBMS |
+| Delete entity via persistence context | `em.remove(book)` | Works with managed entities; JPA lifecycle/cascade applies per mapping |
+| JPQL bulk DELETE | `DELETE FROM Book b WHERE ...` | Conditional deletion at query level, no need to load individual entities |
+| Native SQL DELETE | `DELETE FROM books WHERE ...` | Deletes using database schema/syntax, can use RDBMS-specific features |
 
-Điểm phân biệt:
+Distinctions:
 
-- **`em.remove()`** biểu diễn thao tác xóa một entity instance được quản lý, có thể lan truyền xóa theo `CascadeType.REMOVE` hoặc `CascadeType.ALL` và các quy tắc orphan removal liên quan.
-- **JPQL DELETE** tác động hàng loạt lên dữ liệu của một entity type theo WHERE. Nó **bỏ qua việc đồng bộ từng instance managed** và không tự gọi các callbacks tương ứng từng entity.
-- **Native DELETE** chạy SQL trực tiếp và chịu các ràng buộc/dialect DB. Nó cũng không có nghĩa tự kích hoạt JPA entity lifecycle.
+- **`em.remove()`** represents deleting a managed entity instance, potentially propagating deletion via `CascadeType.REMOVE` or `CascadeType.ALL` and related orphan removal rules.
+- **JPQL DELETE** acts in bulk on the data of an entity type based on `WHERE`. It **skips synchronizing individual managed instances** and does not automatically invoke per-entity callbacks.
+- **Native DELETE** runs SQL directly and is subject to DB constraints and dialect rules. It likewise does not imply automatically triggering the JPA entity lifecycle.
 
-Nếu hệ thống cần `@PreRemove`, domain events từ entity, xử lý orphanRemoval/cascade phức tạp hoặc per-entity optimistic locking, không thể thay `em.remove()` bằng bulk DELETE chỉ vì muốn nhanh hơn.
+If the system requires `@PreRemove`, entity-sourced domain events, complex `orphanRemoval`/cascade handling, or per-entity optimistic locking, you cannot replace `em.remove()` with bulk DELETE merely for speed.
 
-## 2. Mô hình ví dụ: Book, Author và Review
+## 2. Example Model: Book, Author, and Review
 
-Giả sử ứng dụng có ba entity:
+Suppose the application has three entities:
 
 ```text
 Author 1 ─────────── * Book 1 ─────────── * Review
-  (độc lập)              (cần xóa)          (phụ thuộc Book)
+  (independent)         (to delete)          (depends on Book)
 
 Author A ── Book B1 ── Review R1
          └─ Book B2 ── Review R2
@@ -52,15 +52,15 @@ Author A ── Book B1 ── Review R1
 Author X ── Book B3
 ```
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-- Một `Book` có tác giả `Author`; xóa Book **không được xóa Author**.
-- Mỗi `Review` thuộc một Book; nếu Book bị xóa theo entity lifecycle, hệ thống có thể xóa các Review phụ thuộc theo cascade thích hợp.
-- Book có trạng thái `DRAFT`, `ACTIVE` hoặc `ARCHIVED`.
-- Job dọn dữ liệu có thể xóa những Book đã lưu trữ quá lâu.
-- Một số Book vẫn được quản lý trong persistence context khi job chạy; đây là nguồn rủi ro stale state.
+- A `Book` has an `Author`; deleting a Book **must not delete the Author**.
+- Each `Review` belongs to a Book; if a Book is deleted via the entity lifecycle, the system may delete dependent Reviews via appropriate cascading.
+- A Book has status `DRAFT`, `ACTIVE`, or `ARCHIVED`.
+- A cleanup job may delete Books that have been archived for too long.
+- Some Books remain managed in the persistence context when the job runs; this is a source of stale-state risk.
 
-### Enum trạng thái
+### Status Enum
 
 ```java
 public enum BookStatus {
@@ -70,7 +70,7 @@ public enum BookStatus {
 }
 ```
 
-### Entity Author
+### Author Entity
 
 ```java
 import jakarta.persistence.*;
@@ -98,7 +98,7 @@ public class Author {
 }
 ```
 
-### Entity Book
+### Book Entity
 
 ```java
 import jakarta.persistence.*;
@@ -182,7 +182,7 @@ public class Book {
 }
 ```
 
-### Entity Review
+### Review Entity
 
 ```java
 import jakarta.persistence.*;
@@ -215,9 +215,9 @@ public class Review {
 }
 ```
 
-Trong mô hình này, `Book.reviews` được cấu hình cascade REMOVE và orphanRemoval cho **xóa theo entity lifecycle**. Tuy nhiên, **JPQL bulk DELETE Book không tự lan truyền những cơ chế JPA này đến Review**.
+In this model, `Book.reviews` is configured with cascade REMOVE and orphanRemoval for **entity lifecycle deletion**. However, **JPQL bulk DELETE on Book does not automatically propagate these JPA mechanisms to Review**.
 
-### Schema khái niệm
+### Conceptual Schema
 
 ```sql
 CREATE TABLE authors (
@@ -245,28 +245,28 @@ CREATE TABLE reviews (
 );
 ```
 
-DDL chỉ mang tính giải thích; cơ chế generated identity và cú pháp của từng RDBMS có thể khác nhau. Các khóa ngoại ở đây **không có `ON DELETE CASCADE`**, để dễ quan sát khác biệt giữa JPA cascade và ràng buộc DB.
+The DDL is illustrative only; generated identity mechanisms and syntax vary across RDBMSs. The foreign keys here **do not have `ON DELETE CASCADE`**, making it easier to observe the difference between JPA cascade and DB constraints.
 
 ---
 
-## 3. Cú pháp chuẩn của JPQL bulk DELETE
+## 3. Standard Syntax of JPQL Bulk DELETE
 
-Dạng tổng quát:
+General form:
 
 ```sql
 DELETE FROM EntityName alias
 WHERE condition
 ```
 
-Trong đó:
+Where:
 
-- `EntityName` là **tên entity JPA**, không phải tên bảng vật lý.
-- `alias` là biến định danh của entity trong câu JPQL.
-- `WHERE` là tùy chọn; nếu không có WHERE, câu lệnh nhắm đến toàn bộ entity type tương ứng.
-- Các field trong WHERE là **thuộc tính của entity model**.
-- JPQL bulk DELETE không có một cú pháp chuẩn tương đương `DELETE ... JOIN ... LIMIT ... ORDER BY` của một số dialect SQL.
+- `EntityName` is the **JPA entity name**, not the physical table name.
+- `alias` is the identification variable of the entity in the JPQL query.
+- `WHERE` is optional; without `WHERE`, the statement targets the entire corresponding entity type.
+- Fields in `WHERE` are **attributes of the entity model**.
+- JPQL bulk DELETE has no standard equivalent to `DELETE ... JOIN ... LIMIT ... ORDER BY` found in certain SQL dialects.
 
-Ví dụ:
+Example:
 
 ```java
 Query query = em.createQuery(
@@ -278,9 +278,9 @@ query.setParameter("status", BookStatus.ARCHIVED);
 int affected = query.executeUpdate();
 ```
 
-JPQL tham chiếu `Book` và `b.status`, không cần biết bảng vật lý tên `books` hay cột tên `status`.
+JPQL references `Book` and `b.status`, without needing to know the physical table name `books` or column name `status`.
 
-### Phân biệt với SQL
+### Distinguishing from SQL
 
 JPQL:
 
@@ -288,19 +288,19 @@ JPQL:
 DELETE FROM Book b WHERE b.status = :status
 ```
 
-SQL database có thể là:
+Database SQL might be:
 
 ```sql
 DELETE FROM books WHERE status = ?
 ```
 
-Provider chịu trách nhiệm ánh xạ entity và thuộc tính sang bảng/cột, bind tham số và lựa chọn SQL phù hợp với inheritance mapping/dialect.
+The provider is responsible for mapping entities and attributes to tables/columns, binding parameters, and choosing SQL suitable for the inheritance mapping and dialect.
 
-**Không viết `DELETE FROM books` trong JPQL** nếu `books` chỉ là tên bảng, trừ khi tình cờ có entity được đặt đúng tên đó. Nếu muốn SQL bảng, dùng `createNativeQuery(...)` và hiểu khác biệt portability.
+**Do not write `DELETE FROM books` in JPQL** if `books` is only a table name, unless an entity happens to have that exact name. If you want table-level SQL, use `createNativeQuery(...)` and understand portability differences.
 
-## 4. `executeUpdate()` là thao tác thực thi
+## 4. `executeUpdate()` Is the Execution Operation
 
-Truy vấn thay đổi được chạy bằng:
+Modifying queries are executed using:
 
 ```java
 int count = em.createQuery(
@@ -310,18 +310,18 @@ int count = em.createQuery(
 .executeUpdate();
 ```
 
-Không sử dụng:
+Do not use:
 
 ```java
-query.getResultList();   // Không phải cách thực thi JPQL DELETE.
-query.getSingleResult(); // Không trả entity bị xóa.
+query.getResultList();   // Not how JPQL DELETE is executed.
+query.getSingleResult(); // Does not return deleted entities.
 ```
 
-`executeUpdate()` trả về một `int` biểu thị **số entity bị tác động** theo contract của JPA query DML. Nó không phải một `List<Book>` và không cung cấp các ID đã bị xóa.
+`executeUpdate()` returns an `int` representing the **number of affected entities** per the JPA DML query contract. It is not a `List<Book>` and does not provide the deleted IDs.
 
-### Cách đọc số lượng
+### Interpreting the Count
 
-Giả sử có 100 Book lưu trữ quá hạn nhưng 20 Book không phù hợp điều kiện:
+Suppose there are 100 overdue archived Books, but 20 Books do not satisfy the condition:
 
 ```java
 int deleted = em.createQuery(
@@ -335,21 +335,21 @@ int deleted = em.createQuery(
 System.out.println("Deleted entities: " + deleted);
 ```
 
-Nếu giá trị trả là 80, đây là số entity Book mà thao tác DELETE báo đã tác động. **Không nên dùng số này để suy ra số Review, số hàng join, số SQL statements hoặc tổng số hàng vật lý đã bị DB xóa do trigger/ON DELETE CASCADE.**
+If the returned value is 80, this is the number of `Book` entities the DELETE operation reports as affected. **Do not use this number to infer the number of Reviews, joined rows, SQL statements, or total physical rows deleted by DB triggers/`ON DELETE CASCADE`.**
 
-Đặc biệt với inheritance mapping, provider có thể cần nhiều câu SQL để xóa một tập entity. Cách triển khai và số hàng vật lý bị ảnh hưởng có thể khác số entity logical được báo.
+Specifically with inheritance mapping, the provider may need multiple SQL statements to delete a set of entities. The implementation and physical rows affected may differ from the logical entity count reported.
 
-### Trường hợp trả 0
+### When 0 Is Returned
 
-`executeUpdate()` trả 0 khi không entity nào khớp và không có lỗi. Đây không tự động là exception. Ứng dụng phải quyết định:
+`executeUpdate()` returns `0` when no entity matches and no error occurs. This is not automatically an exception. The application must decide:
 
-- Job cleanup: 0 có thể là thành công bình thường.
-- API xóa theo ID có yêu cầu tồn tại: 0 có thể ánh xạ sang not found hoặc conflict.
-- Optimistic deletion: 0 có thể biểu thị version không còn khớp.
+- Cleanup job: `0` may represent normal success.
+- Delete-by-ID API requiring existence: `0` may map to not found or conflict.
+- Optimistic deletion: `0` may indicate the version no longer matches.
 
-## 5. Bulk DELETE phải nằm trong transaction
+## 5. Bulk DELETE Must Run Inside a Transaction
 
-Một bulk JPQL DELETE làm thay đổi database nên cần transaction phù hợp. Với application-managed resource-local `EntityManager`:
+A bulk JPQL DELETE modifies the database and thus requires an appropriate transaction. With an application-managed resource-local `EntityManager`:
 
 ```java
 public int deleteArchivedBooks(
@@ -388,51 +388,51 @@ public int deleteArchivedBooks(
 }
 ```
 
-Ở đây:
+Here:
 
-1. Tạo EntityManager riêng cho một đơn vị công việc.
-2. Bắt đầu transaction.
-3. Thực thi JPQL DELETE.
-4. Commit nếu thành công.
-5. Rollback nếu thao tác/commit thất bại và transaction còn active.
-6. Đóng EntityManager.
+1. Create a dedicated `EntityManager` for a unit of work.
+2. Begin the transaction.
+3. Execute the JPQL DELETE.
+4. Commit on success.
+5. Roll back if the operation or commit fails and the transaction is still active.
+6. Close the `EntityManager`.
 
-Nếu dùng JTA hoặc Spring-managed transaction, không sao chép `em.getTransaction()` bừa bãi: framework/container quyết định begin/commit/rollback.
+If using JTA or Spring-managed transactions, do not blindly copy `em.getTransaction()`: the framework/container controls begin/commit/rollback.
 
 ### `TransactionRequiredException`
 
-Thực thi bulk UPDATE/DELETE ngoài một transaction hợp lệ thường dẫn tới `TransactionRequiredException` theo JPA contract. Đừng dựa vào một database/driver đang autocommit để giả định `executeUpdate()` được phép chạy không cần transaction.
+Executing bulk UPDATE/DELETE outside a valid transaction usually leads to `TransactionRequiredException` under the JPA contract. Do not rely on a database/driver in autocommit mode to assume `executeUpdate()` is allowed without a transaction.
 
-### Flush, executeUpdate và commit
+### Flush, executeUpdate, and Commit
 
-Ba mốc khác nhau:
+Three distinct milestones:
 
 ```text
 begin transaction
     │
-    ├── Managed changes có thể đang pending
+    ├── Managed changes may be pending
     │
-    ├── flush() nếu cần đồng bộ trước bulk DELETE
+    ├── flush() if synchronization is needed before bulk DELETE
     │
-    ├── executeUpdate()  ← SQL DELETE được thực hiện
+    ├── executeUpdate()  ← SQL DELETE is executed
     │
-    ├── clear() nếu cần bỏ managed state stale
+    ├── clear() if stale managed state must be discarded
     │
-    └── commit()         ← xác nhận transaction
+    └── commit()         ← confirms the transaction
 ```
 
-`executeUpdate()` không thay thế `commit()`. SQL DELETE có thể đã chạy nhưng vẫn được hoàn tác nếu transaction rollback.
+`executeUpdate()` does not replace `commit()`. The SQL DELETE may have executed yet still be reverted if the transaction rolls back.
 
-## 6. Bind tham số thay vì nối chuỗi JPQL
+## 6. Bind Parameters Instead of Concatenating JPQL Strings
 
-Đừng tạo query bằng cách nối input trực tiếp:
+Do not construct queries by directly concatenating input:
 
 ```java
 String jpql =
     "DELETE FROM Book b WHERE b.title = '" + userTitle + "'";
 ```
 
-Cách đúng:
+Correct approach:
 
 ```java
 int deleted = em.createQuery(
@@ -442,42 +442,42 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Lợi ích:
+Benefits:
 
-- Giảm nguy cơ query injection từ giá trị.
-- Tránh xử lý thủ công dấu nháy và escaping.
-- Giữ JPQL dễ đọc.
-- Cho phép provider bind giá trị đúng kiểu.
+- Reduces query injection risk from input values.
+- Avoids manual quote handling and escaping.
+- Keeps JPQL readable.
+- Allows the provider to bind values with the right type.
 
-Với enum:
+For enums:
 
 ```java
 .setParameter("status", BookStatus.ARCHIVED)
 ```
 
-Với `LocalDateTime`:
+For `LocalDateTime`:
 
 ```java
 .setParameter("cutoff", LocalDateTime.of(2024, 1, 1, 0, 0))
 ```
 
-Không nên truyền chuỗi `"ARCHIVED"` thay enum nếu thuộc tính entity có kiểu `BookStatus` và query so sánh trực tiếp với enum. Hãy để JPA binding diễn đạt kiểu nghiệp vụ.
+Do not pass the string `"ARCHIVED"` instead of the enum when the entity attribute has type `BookStatus` and the query compares directly against the enum. Let JPA binding express the domain type.
 
-### Đừng truyền kiểu thời gian mơ hồ
+### Avoid Ambiguous Time Types
 
-Đối với job dọn dữ liệu, cần xác định rõ `cutoff` dùng múi giờ và chính sách lưu trữ nào. `LocalDateTime` không mang timezone; nếu dữ liệu lưu theo UTC, hãy dùng cùng một quy tắc chuyển thời gian trước khi bind để không xóa nhầm bản ghi sát ranh giới.
+For cleanup jobs, clarify which timezone and retention policy `cutoff` uses. `LocalDateTime` carries no timezone; if data is stored in UTC, apply a consistent time conversion rule before binding so boundary records are not deleted by mistake.
 
-## 7. Vì sao `WHERE` quan trọng hơn cả cú pháp DELETE?
+## 7. Why Is `WHERE` Even More Important Than the DELETE Syntax?
 
-Câu lệnh:
+The statement:
 
 ```java
 em.createQuery("DELETE FROM Book").executeUpdate();
 ```
 
-có thể nhắm xóa **toàn bộ Book** trong phạm vi entity type và các loại con phù hợp. Đây là thao tác phá hủy dữ liệu lớn, không phải “xóa những record đã load”.
+can target **every Book** across the entity type and matching subtypes. This is a massive data-destroying operation, not "delete the records already loaded".
 
-Trong cleanup jobs, nên thể hiện **ít nhất các điều kiện nghiệp vụ thiết yếu**:
+In cleanup jobs, express **at least the essential business predicates**:
 
 ```java
 "DELETE FROM Book b " +
@@ -485,20 +485,20 @@ Trong cleanup jobs, nên thể hiện **ít nhất các điều kiện nghiệp 
 "AND b.createdAt < :cutoff"
 ```
 
-Một số hệ thống còn yêu cầu:
+Some systems also require:
 
 - Tenant/account ID.
 - Legal retention policy.
-- Trạng thái đã archive/soft delete.
-- Không còn giao dịch hoặc tài liệu liên quan.
-- Không thuộc nhóm giữ lại theo quy định.
-- Ngưỡng số bản ghi tối đa mỗi lần chạy.
+- Archived/soft-deleted state.
+- No remaining active transactions or related documents.
+- Not belonging to a regulatory retention group.
+- Maximum record cap per execution.
 
-**Nếu ứng dụng đa tenant, quên điều kiện tenant là lỗi phân quyền và nguy cơ mất dữ liệu**, dù câu JPQL hoàn toàn hợp lệ.
+**In a multi-tenant application, forgetting the tenant predicate is an authorization flaw and data-loss hazard**, even though the JPQL statement is completely valid.
 
-### Ví dụ kiểm soát tenant
+### Tenant Control Example
 
-Giả sử Book có thuộc tính `tenantId`:
+Suppose `Book` has a `tenantId` attribute:
 
 ```java
 int deleted = em.createQuery(
@@ -513,13 +513,13 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-`authenticatedTenantId` phải đến từ context phân quyền đáng tin, **không lấy tùy ý từ request body rồi coi là đã kiểm soát quyền**.
+`authenticatedTenantId` must come from a trusted authorization context, **not arbitrarily taken from the request body and treated as authorized**.
 
-Điều kiện phân quyền cần được integration test: khi chạy xóa cho tenant A, mọi Book thuộc tenant B phải còn, kể cả cùng trạng thái và ngày tạo.
+Authorization conditions must be integration-tested: when running deletion for tenant A, all Books belonging to tenant B must remain intact, even with the same status and creation date.
 
-## 8. Xóa một entity bằng query khác gì `em.remove()`?
+## 8. How Does Deleting One Entity by Query Differ from `em.remove()`?
 
-Xét cách xóa entity:
+Consider entity deletion:
 
 ```java
 Book book = em.find(Book.class, id);
@@ -529,7 +529,7 @@ if (book != null) {
 }
 ```
 
-Và bulk delete theo ID:
+And bulk delete by ID:
 
 ```java
 int deleted = em.createQuery(
@@ -538,26 +538,26 @@ int deleted = em.createQuery(
  .executeUpdate();
 ```
 
-Nếu không có quan hệ, callback hay entity đang managed, cả hai có thể làm hàng Book không còn trong DB sau commit. Nhưng **cơ chế và các tác động phụ khác nhau**.
+If there are no relationships, callbacks, or managed entities, both may result in the `Book` row no longer existing in the DB after commit. However, **the mechanisms and side effects differ**.
 
-| Vấn đề | `em.remove(book)` | JPQL `DELETE FROM Book` |
+| Aspect | `em.remove(book)` | JPQL `DELETE FROM Book` |
 | --- | --- | --- |
-| Cần managed entity instance | Có | Không |
-| Tải từng Book vào context | Thường có/được managed trước | Không yêu cầu |
-| Cascade REMOVE của JPA | Được xét theo mapping | Không tự áp dụng per-entity |
-| Orphan removal/lifecycle quan hệ | Theo ngữ nghĩa JPA khi phù hợp | Không tự thực hiện |
-| `@PreRemove`/`@PostRemove` | Thuộc lifecycle xóa entity | Không chạy cho từng entity theo bulk semantics |
-| `@Version` optimistic check | Theo provider/JPA lifecycle | Không tự check version từng entity |
-| Managed entities đang load | Có lifecycle removed | Có thể vẫn stale trong context |
-| Số lượng SQL | Có thể nhiều, tùy batching/graph | Thường hướng tới bulk DML hiệu quả, provider/dialect quyết định SQL |
-| Khả năng xóa rất nhiều bản ghi | Có thể tốn nhiều memory | Thường phù hợp hơn nếu điều kiện/quan hệ cho phép |
-| Dữ liệu dependent có FK | Có thể cascade JPA | Cần xử lý FK bằng kế hoạch riêng hoặc DB cascade |
+| Requires managed entity instance | Yes | No |
+| Loads each Book into context | Usually loaded/managed beforehand | Not required |
+| JPA Cascade REMOVE | Evaluated per mapping | Not automatically applied per entity |
+| Orphan removal/relationship lifecycle | Per JPA semantics when applicable | Not automatically executed |
+| `@PreRemove`/`@PostRemove` | Part of entity deletion lifecycle | Does not run per entity under bulk semantics |
+| `@Version` optimistic check | Per provider/JPA lifecycle | Does not automatically check per-entity version |
+| Loaded managed entities | Enter removed lifecycle | May remain stale in context |
+| SQL count | Potentially many, depending on batching/graph | Usually aims at efficient bulk DML; provider/dialect determines SQL |
+| Deleting very large record sets | Can consume high memory | Often better suited if conditions/relationships allow |
+| Dependent data with FK | May cascade via JPA | Requires separate FK handling plan or DB cascade |
 
-**Không có nghĩa bulk DELETE luôn tốt hơn**. Nó tối ưu hóa một dạng thao tác, nhưng không thay thế ngữ nghĩa aggregate lifecycle.
+**This does not mean bulk DELETE is always better.** It optimizes one style of operation, but it does not replace aggregate lifecycle semantics.
 
-## 9. Bỏ qua cascade REMOVE và orphanRemoval
+## 9. Bypassing Cascade REMOVE and orphanRemoval
 
-Trong entity Book mẫu:
+In the sample `Book` entity:
 
 ```java
 @OneToMany(
@@ -568,15 +568,15 @@ Trong entity Book mẫu:
 private List<Review> reviews;
 ```
 
-Nếu gọi:
+Calling:
 
 ```java
 em.remove(book);
 ```
 
-JPA có thể thực hiện xóa Review theo cascade REMOVE khi Book bị remove, tuân thủ ràng buộc và lifecycle mapping.
+allows JPA to delete Reviews via cascade REMOVE when the Book is removed, respecting constraints and mapping lifecycle.
 
-Nhưng:
+However:
 
 ```java
 em.createQuery(
@@ -585,9 +585,9 @@ em.createQuery(
  .executeUpdate();
 ```
 
-**không tự duyệt `book.reviews` để gọi remove cho mỗi Review**, dù `cascade = REMOVE` hay `orphanRemoval = true`.
+**does not automatically traverse `book.reviews` to invoke remove for each Review**, even with `cascade = REMOVE` or `orphanRemoval = true`.
 
-### Kịch bản gây lỗi foreign key
+### Foreign Key Failure Scenario
 
 Database:
 
@@ -606,19 +606,19 @@ Foreign key:
 FOREIGN KEY (book_id) REFERENCES books(id)
 ```
 
-Nếu xóa Book #42 bằng bulk JPQL mà các Review vẫn tồn tại, DB thường từ chối xóa Book với lỗi referential integrity. Đây không phải bug của JPQL: DB đang bảo vệ bảng con còn tham chiếu parent.
+If Book #42 is deleted with bulk JPQL while Reviews still exist, the DB typically rejects deleting the Book with a referential integrity error. This is not a JPQL bug: the DB is protecting child rows that still reference the parent.
 
-### Tại sao orphanRemoval không giúp?
+### Why Doesn't `orphanRemoval` Help?
 
-`orphanRemoval` biểu diễn lifecycle của entity con khi association sở hữu bị gỡ theo những thao tác JPA phù hợp; nó **không phải trigger database** chạy mỗi khi một hàng Book bị bất kỳ DELETE nào xóa.
+`orphanRemoval` expresses the lifecycle of child entities when the owning association is disconnected via appropriate JPA operations; it **is not a database trigger** firing whenever a `Book` row is deleted by any DELETE statement.
 
-Tương tự, `CascadeType.ALL` trên `Book.reviews` cũng không biến bulk DELETE thành `em.remove(book)` trên mọi Book.
+Similarly, `CascadeType.ALL` on `Book.reviews` does not turn a bulk DELETE into `em.remove(book)` for every Book.
 
-## 10. Cách 1: Xóa entity con trước, parent sau
+## 10. Approach 1: Delete Child Entities First, Parent Second
 
-Nếu muốn dùng bulk DELETE và database có FK từ Review đến Book, một chiến lược là **xóa dependent rows trước trong cùng transaction**, rồi xóa Book.
+If you want to use bulk DELETE and the database has an FK from `Review` to `Book`, one strategy is to **delete dependent rows first in the same transaction**, then delete `Book`.
 
-Ví dụ xóa một Book:
+Example deleting one Book:
 
 ```java
 em.getTransaction().begin();
@@ -638,36 +638,36 @@ int removedBooks = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Thứ tự:
+Sequence:
 
 ```text
 DELETE Review WHERE book_id = 42
              │
              ▼
-Không còn Review trỏ Book #42
+No Reviews point to Book #42
              │
              ▼
 DELETE Book WHERE id = 42
              │
              ▼
-COMMIT (cùng transaction)
+COMMIT (same transaction)
 ```
 
-Nếu có các bảng phụ thuộc khác (`BookTag`, `Loan`, `Attachment`...), phải xét **tất cả đường phụ thuộc** và quy tắc giữ dữ liệu. Không được xóa mọi phụ thuộc một cách máy móc nếu một số hàng có vòng đời độc lập hoặc phải giữ lịch sử.
+If there are other dependent tables (`BookTag`, `Loan`, `Attachment`, etc.), you must inspect **every dependency path** and data retention rule. Never delete all dependents mechanically if some rows have an independent lifecycle or must preserve history.
 
-### Dùng transaction duy nhất
+### Use a Single Transaction
 
-Xóa Review rồi commit, sau đó xóa Book ở transaction khác có thể khiến hệ thống rơi vào trạng thái trung gian nếu bước thứ hai thất bại. Nếu nghiệp vụ yêu cầu tính nguyên tử, hai bước phải thuộc cùng transaction.
+Deleting Reviews and committing, then deleting Books in another transaction, can leave the system in an intermediate state if the second step fails. If business logic requires atomicity, both steps must belong to the same transaction.
 
-### Đếm số Review và Book riêng
+### Count Reviews and Books Separately
 
-`removedReviews` và `removedBooks` không cùng đơn vị nghiệp vụ. Nếu xóa 200 Reviews của 50 Books, `executeUpdate()` sẽ trả hai số lượng khác nhau. Không gộp tổng thành “số Book đã xóa”.
+`removedReviews` and `removedBooks` are not in the same business unit. If 200 Reviews across 50 Books are deleted, `executeUpdate()` returns two different counts. Do not sum them into "number of Books deleted".
 
-## 11. Xóa dependent theo điều kiện của parent
+## 11. Deleting Dependents by Parent Condition
 
-Muốn xóa mọi Review của các Book quá hạn, không phải lúc nào cũng có danh sách ID sẵn.
+To delete all Reviews of overdue Books, you do not always have an existing list of IDs.
 
-Ví dụ:
+Example:
 
 ```java
 int deletedReviews = em.createQuery(
@@ -683,7 +683,7 @@ int deletedReviews = em.createQuery(
 .executeUpdate();
 ```
 
-Sau đó:
+Then:
 
 ```java
 int deletedBooks = em.createQuery(
@@ -696,26 +696,26 @@ int deletedBooks = em.createQuery(
 .executeUpdate();
 ```
 
-Cả hai câu DELETE nằm trong **cùng transaction**. Subquery ở WHERE cho phép lọc Review theo Book phù hợp; bulk DELETE không cần join trực tiếp ở phần DELETE.
+Both DELETE statements execute within the **same transaction**. The subquery in `WHERE` filters Reviews by matching Books; bulk DELETE does not need a direct join in the DELETE clause.
 
-### Lưu ý race condition
+### Race Condition Note
 
-Nếu transaction khác thay đổi trạng thái Book giữa hai câu lệnh, tập parent khớp có thể thay đổi theo isolation/locking. Ví dụ một Book bị chuyển từ ARCHIVED sang ACTIVE sau khi Review đã bị xóa nhưng trước khi Book được xóa. Nếu database/isolation cho phép, ứng dụng có thể đã xóa Review của Book không còn đủ điều kiện xóa.
+If another transaction changes a Book's status between the two statements, the matching parent set may change depending on isolation/locking. For example, a Book could be transitioned from `ARCHIVED` to `ACTIVE` after its Reviews were deleted but before the Book itself is deleted. If the database/isolation allows this, the application may have deleted Reviews of a Book no longer eligible for deletion.
 
-Vì vậy, với dữ liệu nhạy cảm:
+Therefore, for sensitive data:
 
-- Cân nhắc transaction isolation và locking phù hợp.
-- Xác định ID tập target, kiểm tra lại điều kiện trước mỗi pha.
-- Cân nhắc khóa các Book target trong transaction khi nghiệp vụ yêu cầu.
-- Thiết kế cleanup ngoài giờ hoặc theo batch có giới hạn.
-- Dùng trạng thái trung gian như `PURGE_PENDING` được chuyển dưới kiểm soát nghiệp vụ khi phù hợp.
-- Viết integration test về cạnh tranh đồng thời nếu có nguy cơ.
+- Consider appropriate transaction isolation and locking.
+- Identify target IDs and re-verify conditions before each phase.
+- Consider locking target Books within the transaction when business rules require it.
+- Schedule cleanup off-peak or in bounded batches.
+- Use an intermediate status such as `PURGE_PENDING` transitioned under business control when appropriate.
+- Write concurrency integration tests if risk exists.
 
-Hai câu SQL trong cùng transaction đảm bảo atomicity của kết quả **nếu commit**, nhưng không tự bảo đảm tập điều kiện luôn bất biến giữa các statement ở mọi isolation level.
+Two SQL statements in the same transaction guarantee atomicity of the outcome **if committed**, but do not automatically guarantee the predicate set stays invariant between statements at every isolation level.
 
-## 12. Cách 2: Database `ON DELETE CASCADE`
+## 12. Approach 2: Database `ON DELETE CASCADE`
 
-Nếu database schema cho phép:
+If the database schema permits:
 
 ```sql
 FOREIGN KEY (book_id)
@@ -723,9 +723,9 @@ REFERENCES books(id)
 ON DELETE CASCADE
 ```
 
-khi hàng Book bị xóa, database có thể tự xóa các Review tham chiếu theo ràng buộc FK.
+when a `Book` row is deleted, the database can automatically delete referencing `Review` rows per the FK constraint.
 
-Khi đó JPQL:
+In that case, JPQL:
 
 ```java
 em.createQuery(
@@ -735,26 +735,26 @@ em.createQuery(
 .executeUpdate();
 ```
 
-có thể xóa được Book và dependent rows mà không cần JPQL DELETE Review trước.
+can delete the Book and dependent rows without a prior JPQL DELETE on `Review`.
 
-**Đây là cascade của database, không phải JPA CascadeType.REMOVE.**
+**This is a database cascade, not JPA `CascadeType.REMOVE`.**
 
-| Đặc điểm | JPA cascade REMOVE | DB ON DELETE CASCADE |
+| Characteristic | JPA Cascade REMOVE | DB ON DELETE CASCADE |
 | --- | --- | --- |
-| Nguồn định nghĩa | Entity mapping | Schema/foreign key |
-| Kích hoạt khi `em.remove` | Theo JPA lifecycle | Khi SQL DELETE parent chạy |
-| Kích hoạt bởi bulk DELETE | Không tự gọi cascade JPA | Có thể, nếu SQL xóa parent và FK có ON DELETE CASCADE |
-| Entity callbacks trên child | Có thể được gọi qua lifecycle JPA | Không chạy callbacks Java cho hàng bị DB xóa |
-| Persistence context được làm mới | Theo managed lifecycle | Không tự đồng bộ mọi managed child |
-| Portable qua DB | JPA mapping có ngữ nghĩa chuẩn | Cần DDL/dialect và migration phù hợp |
+| Definition source | Entity mapping | Schema/foreign key |
+| Triggered on `em.remove` | Per JPA lifecycle | When SQL DELETE on parent runs |
+| Triggered by bulk DELETE | Does not invoke JPA cascade | Possible, if SQL deletes parent and FK has ON DELETE CASCADE |
+| Child entity callbacks | Can be invoked via JPA lifecycle | Does not run Java callbacks for DB-deleted rows |
+| Persistence context refreshed | Per managed lifecycle | Does not automatically sync all managed children |
+| Portable across DBs | JPA mapping has standard semantics | Requires matching DDL/dialect and migrations |
 
-Nếu Review cần audit callback hoặc sự kiện nghiệp vụ tại từng lần xóa, DB cascade không thể thay thế các cơ chế Java đó.
+If `Review` requires audit callbacks or business events on each deletion, DB cascade cannot replace those Java mechanisms.
 
-Ngoài ra, không dùng `ON DELETE CASCADE` chỉ để tránh một FK violation nếu luật nghiệp vụ yêu cầu giữ Review, giữ lịch sử hoặc có luật bảo vệ dữ liệu.
+Furthermore, never add `ON DELETE CASCADE` solely to avoid an FK violation if business rules demand retaining Reviews, preserving history, or enforcing data protection rules.
 
-## 13. Cách 3: Xóa từng entity để giữ semantics vòng đời
+## 13. Approach 3: Deleting Entity by Entity to Preserve Lifecycle Semantics
 
-Khi số lượng target vừa phải hoặc có domain invariants quan trọng:
+When the target volume is moderate or important domain invariants apply:
 
 ```java
 List<Book> books = em.createQuery(
@@ -771,29 +771,29 @@ for (Book book : books) {
 }
 ```
 
-Cách này cho phép JPA xử lý lifecycle/cascade/optimistic locking theo mapping. Đổi lại, nó có thể:
+This approach lets JPA handle lifecycle, cascades, and optimistic locking per the mapping. In exchange, it can:
 
-- Load nhiều entity vào context.
-- Khởi tạo các association cần thiết để cascade.
-- Phát nhiều câu SQL.
-- Tạo lock/transaction dài.
-- Tăng memory với hàng trăm nghìn entity.
+- Load many entities into the context.
+- Initialize associations needed for cascading.
+- Issue many SQL statements.
+- Create long-held locks/transactions.
+- Increase memory usage with hundreds of thousands of entities.
 
-Nếu cần giữ semantics per-entity nhưng dữ liệu lớn, cân nhắc **chia batch**, mỗi batch với transaction/context phù hợp, thay vì load tất cả Book trong một lần.
+If per-entity semantics are needed on large datasets, consider **batching**, with each batch in an appropriate transaction/context, instead of loading all Books at once.
 
-### Quy tắc chọn
+### Selection Rule of Thumb
 
-- **Bulk DELETE:** entity tương đối độc lập hoặc đã có kế hoạch xóa phụ thuộc và cache/context rõ ràng.
-- **`em.remove()`:** nghiệp vụ cần lifecycle/cascade/callback/versioning theo entity.
-- **DB cascade:** ownership ở schema rõ ràng, có chủ đích bỏ qua callbacks JPA và kiểm soát database behavior.
+- **Bulk DELETE:** entities are relatively independent or have a clear dependent-deletion and cache/context plan.
+- **`em.remove()`:** business logic requires per-entity lifecycle, cascades, callbacks, or versioning.
+- **DB cascade:** clear schema ownership, intentionally bypassing JPA callbacks, with controlled database behavior.
 
-Không chọn chỉ theo tốc độ trước khi xác định vòng đời dữ liệu.
+Do not choose based on speed alone before determining the data lifecycle.
 
 ---
 
-## 14. Bulk DELETE không đồng bộ persistence context
+## 14. Bulk DELETE Does Not Synchronize the Persistence Context
 
-Giả sử Book #42 đã được load:
+Suppose Book #42 has already been loaded:
 
 ```java
 em.getTransaction().begin();
@@ -811,37 +811,37 @@ String title = book.getTitle();
 em.getTransaction().commit();
 ```
 
-Có thể DB đã xóa hàng Book #42 nhưng object Java `book` vẫn tồn tại trong heap, vẫn chứa title, status, version và các association đã load.
+The DB may have deleted row Book #42, yet the Java object `book` still exists on the heap, still holding its title, status, version, and loaded associations.
 
-**Bulk DELETE không tự gọi `em.remove(book)` trên các instance đang managed.**
+**Bulk DELETE does not automatically call `em.remove(book)` on managed instances.**
 
-Những biểu hiện có thể gặp:
+Observable symptoms:
 
-- `book.getTitle()` vẫn trả giá trị cũ.
-- `em.find(Book.class, 42L)` trong cùng context có thể trả lại instance đã managed.
-- `em.contains(book)` có thể vẫn cho biết object thuộc context, dù hàng DB đã bị xóa.
-- Nếu thay đổi field của object sau bulk DELETE, flush sau có thể cố UPDATE một hàng không còn tồn tại và báo lỗi stale/optimistic locking.
-- Collection quan hệ đã load có thể giữ các child Java objects mà DB đã xóa.
+- `book.getTitle()` still returns the old value.
+- `em.find(Book.class, 42L)` in the same context may still return the already-managed instance.
+- `em.contains(book)` may still report the object belongs to the context, even though the DB row is gone.
+- If fields on the object are modified after bulk DELETE, a subsequent flush may attempt to UPDATE a nonexistent row and raise a stale/optimistic locking error.
+- Loaded relationship collections may retain child Java objects whose DB rows were deleted.
 
-Đây là **stale persistence context**, không phải bằng chứng bulk DELETE thất bại.
+This is a **stale persistence context**, not proof that the bulk DELETE failed.
 
-### Vì sao `find()` không nhất thiết query DB lại?
+### Why Doesn't `find()` Necessarily Re-Query the DB?
 
-Persistence context dùng identity map/first-level cache: cùng một persistent identity trong một context có một representative managed. Nếu entity đã có, provider có thể trả instance đó mà không truy vấn lại.
+The persistence context uses an identity map/first-level cache: one persistent identity in a context corresponds to one managed representative. If the entity is already present, the provider may return that instance without querying again.
 
-Điều quan trọng là **không sử dụng `find()` trong cùng context như một phép kiểm chứng database sau bulk DELETE**.
+Crucially, **do not use `find()` in the same context as a database verification check after a bulk DELETE**.
 
-## 15. Giải pháp thường dùng: flush trước, clear sau
+## 15. Common Solution: Flush Before, Clear After
 
-Một trình tự có chủ đích:
+A deliberate sequence:
 
 ```java
 em.getTransaction().begin();
 
-// Một số thay đổi managed khác cần được giữ.
+// Other managed changes that must be preserved.
 updateManagedEntities(em);
 
-// Đồng bộ pending changes trước bulk operation.
+// Synchronize pending changes before the bulk operation.
 em.flush();
 
 int removed = em.createQuery(
@@ -852,29 +852,29 @@ int removed = em.createQuery(
 .setParameter("cutoff", cutoff)
 .executeUpdate();
 
-// Bỏ managed state có thể đã stale sau bulk DELETE.
+// Discard managed state that may be stale after bulk DELETE.
 em.clear();
 
 em.getTransaction().commit();
 ```
 
-**`flush()` và `clear()` giải quyết hai vấn đề khác nhau.**
+**`flush()` and `clear()` solve two different problems.**
 
-- `flush()`: đẩy pending changes của managed entities xuống database trước bulk DML, để không vô tình bỏ chúng hoặc thực hiện DML trên state chưa đồng bộ.
-- `clear()`: detach tất cả managed entities sau bulk DML, giúp code tiếp theo không tiếp tục xem chúng là managed state còn đồng nhất với DB.
+- `flush()`: pushes pending changes on managed entities to the database before bulk DML, so they are neither lost nor bypassed by DML running on unsynchronized state.
+- `clear()`: detaches all managed entities after bulk DML, preventing subsequent code from treating them as managed state still consistent with the DB.
 
-### Những giới hạn
+### Limitations
 
-- `clear()` **không phải rollback** và không làm các Java objects cũ tự mất field.
-- `clear()` có thể làm **mất pending changes chưa flush** nếu gọi sai thời điểm.
-- `flush()` có thể đẩy xuống DB những thay đổi nằm ngoài phạm vi bulk DELETE, thậm chí gây constraint error sớm.
-- Nếu còn giữ references tới entities đã detach, đừng tự `merge()` chúng trở lại sau DELETE.
-- Không gọi `clear()` bừa bãi trong một service đang giữ graph managed cho các bước nghiệp vụ tiếp theo.
-- Nếu query đang dùng JPQL bulk DELETE độc lập và context mới không có entity stale, có thể không cần clear phức tạp.
+- `clear()` **is not a rollback** and does not erase fields on old Java object references.
+- `clear()` can **discard unflushed pending changes** if called at the wrong time.
+- `flush()` can push changes to the DB outside the bulk DELETE scope, potentially triggering constraint errors earlier.
+- If references to detached entities are still held, do not blindly `merge()` them back after DELETE.
+- Do not call `clear()` indiscriminately inside a service holding a managed graph needed for subsequent business steps.
+- If the query runs in an isolated bulk DELETE context without stale entities, complex flush/clear may not be needed.
 
-**Không có quy tắc “mọi bulk DELETE phải luôn flush/clear”** bất kể hoàn cảnh; cần xác định rõ pending state, phạm vi thao tác và owner của persistence context.
+**There is no rule that "every bulk DELETE must always flush/clear"** regardless of situation; you must identify pending state, operation scope, and persistence context ownership.
 
-## 16. `flush()` trước DELETE không có nghĩa DELETE được commit
+## 16. `flush()` Before DELETE Does Not Mean DELETE Is Committed
 
 Timeline:
 
@@ -882,7 +882,7 @@ Timeline:
 BEGIN TRANSACTION
       │
       ▼
-Book #42 đã managed, thay đổi title
+Book #42 managed, title modified
       │
       ▼
 em.flush()  → UPDATE books SET title = ...
@@ -891,28 +891,28 @@ em.flush()  → UPDATE books SET title = ...
 JPQL DELETE → DELETE FROM books WHERE ...
       │
       ▼
-Cả UPDATE và DELETE chưa commit
+Both UPDATE and DELETE are uncommitted
       │
-      ├── COMMIT   → xác nhận kết quả transaction
+      ├── COMMIT   → confirms transaction outcome
       │
-      └── ROLLBACK → hoàn tác cả các SQL thuộc transaction
+      └── ROLLBACK → reverts SQL statements in transaction
 ```
 
-Nếu transaction rollback thành công, database hoàn tác thay đổi SQL, nhưng Java objects có thể vẫn giữ những field đã bị setter thay đổi. Không dựa vào getter của entity cũ sau rollback để biết trạng thái database.
+If the transaction rolls back successfully, the database reverts the SQL changes, though Java objects may retain fields mutated by setters. Do not rely on getters of old entities after a rollback to determine database state.
 
-### AUTO và COMMIT
+### AUTO and COMMIT
 
-`FlushModeType.AUTO` đặt yêu cầu rằng trong persistence context đã tham gia transaction, pending changes có thể ảnh hưởng query cần được phản ánh trong quá trình xử lý query. Bulk JPQL DML có thể làm provider flush trước khi thực thi theo contract/implementation.
+`FlushModeType.AUTO` specifies that in a persistence context joined to a transaction, pending changes that might affect a query must be reflected during query processing. Bulk JPQL DML may cause the provider to flush before execution according to the contract/implementation.
 
-`FlushModeType.COMMIT` không bảo đảm query trước commit phản ánh pending changes theo cách AUTO; nhưng không phải lệnh cấm tuyệt đối SQL trước commit.
+`FlushModeType.COMMIT` does not guarantee queries prior to commit reflect pending changes the way AUTO does; however, it is not an absolute ban on SQL before commit.
 
-Nếu logic bulk DELETE phụ thuộc vào thay đổi vừa được thực hiện trên managed entity, **explicit flush ở ranh giới có chủ đích** thường dễ suy luận hơn là dựa vào thời điểm provider tự flush.
+If bulk DELETE logic depends on changes just applied to managed entities, an **explicit flush at an intentional boundary** is usually easier to reason about than relying on when the provider auto-flushes.
 
-## 17. `refresh()` có thay thế clear sau DELETE không?
+## 17. Does `refresh()` Replace `clear` After DELETE?
 
-`EntityManager.refresh(entity)` được dùng để nạp lại state database cho **entity đang managed**. Nếu entity đã bị bulk DELETE khỏi DB, refresh có thể thất bại vì hàng không còn tồn tại; nó không phải cách “đánh dấu removed” cho tất cả stale entities.
+`EntityManager.refresh(entity)` reloads database state for a **managed entity**. If the entity was removed from the DB by bulk DELETE, `refresh` may fail because the row no longer exists; it is not a way to "mark removed" for all stale entities.
 
-Ví dụ không nên viết:
+Example not to write:
 
 ```java
 Book book = em.find(Book.class, id);
@@ -922,23 +922,23 @@ em.createQuery(
 ).setParameter("id", id)
  .executeUpdate();
 
-em.refresh(book); // Hàng đã bị xóa, có thể lỗi.
+em.refresh(book); // Row was deleted, may fail.
 ```
 
-Một cách rõ hơn sau bulk DELETE là:
+A clearer sequence after bulk DELETE is:
 
 ```java
 em.clear();
 
 Book stillThere = em.find(Book.class, id);
-// null nếu hàng không còn và các cache/transaction được xử lý đúng.
+// null if row is gone and caches/transactions are handled properly.
 ```
 
-Cách tốt hơn để khẳng định **đã commit** là mở EntityManager mới sau commit rồi kiểm tra từ đó. Nếu second-level cache được bật, cần biết cache invalidation policy của provider; trong bài test cần kiểm chứng DB độc lập có thể dùng JDBC/SQL trực tiếp.
+An even better way to confirm **commit** is to open a new `EntityManager` after commit and check from there. If second-level cache is enabled, know the provider's cache invalidation policy; in tests requiring independent DB verification, direct JDBC/SQL can be used.
 
-## 18. Không merge graph stale sau bulk DELETE
+## 18. Do Not Merge a Stale Graph After Bulk DELETE
 
-Giả sử:
+Suppose:
 
 ```java
 Book old = em.find(Book.class, 42L);
@@ -951,48 +951,48 @@ em.createQuery(
 em.clear();
 ```
 
-`old` trở thành detached Java object với ID, title, status và reviews cũ. Nếu một service khác gọi:
+`old` becomes a detached Java object with its old ID, title, status, and reviews. If another service calls:
 
 ```java
 Book managed = anotherEm.merge(old);
 ```
 
-thì provider có thể cố hợp nhất state một entity mà DB không còn hàng, gây exception, xung đột version hoặc hành vi persistence không mong muốn tùy mapping/ID/version/provider. Đây không phải cách “khôi phục dữ liệu” hợp lệ.
+the provider may attempt to merge state for an entity whose row no longer exists in the DB, causing exceptions, version conflicts, or unintended persistence behavior depending on mapping/ID/version/provider. This is not a valid way to "restore data".
 
-Sau bulk DELETE:
+After bulk DELETE:
 
-- Không dùng object cũ như một entity đang managed.
-- Không trả graph cũ ra API như dữ liệu chắc chắn còn tồn tại.
-- Không merge object cũ để retry vô điều kiện.
-- Nếu caller cần biết kết quả, trả số entity bị xóa hoặc một report/DTO đã xác minh.
-- Nếu cần tiếp tục nghiệp vụ, mở context mới và đọc dữ liệu hiện tại theo ID.
+- Do not use old objects as managed entities.
+- Do not return old graphs from an API as data guaranteed to still exist.
+- Do not merge old objects unconditionally to retry.
+- If the caller needs the outcome, return the deleted entity count or a verified report/DTO.
+- If business logic must continue, open a new context and read current data by ID.
 
-Đặc biệt, các association collections của graph cũ có thể không được đồng bộ với database sau bulk DELETE hoặc DB cascade.
+In particular, association collections on the old graph may be out of sync with the database after bulk DELETE or DB cascade.
 
-## 19. `@Version` không tự bảo vệ bulk DELETE
+## 19. `@Version` Does Not Automatically Protect Bulk DELETE
 
-Với Book:
+With `Book`:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi dùng `em.remove(book)`, provider có thể tham gia cơ chế optimistic locking và kiểm tra version theo lifecycle JPA. Nhưng JPQL bulk DELETE:
+When using `em.remove(book)`, the provider can participate in optimistic locking and verify the version per JPA lifecycle. However, JPQL bulk DELETE:
 
 ```java
 DELETE FROM Book b WHERE b.id = :id
 ```
 
-không tự động biến thành:
+does not automatically turn into:
 
 ```sql
 DELETE FROM books WHERE id = ? AND version = ?;
 ```
 
-theo version của mọi Book từng được đọc. Vì bulk DML không xử lý từng managed instance, optimistic locking tự động của per-entity operations bị bỏ qua.
+for every previously read `Book`'s version. Because bulk DML does not process individual managed instances, automatic optimistic locking of per-entity operations is bypassed.
 
-### Tự đưa version vào điều kiện khi cần
+### Include Version Manually in Conditions When Needed
 
 ```java
 int deleted = em.createQuery(
@@ -1010,22 +1010,22 @@ if (deleted == 0) {
 }
 ```
 
-Khi Book đang có version khác, query không xóa hàng. Đây là một cách thực hiện optimistic condition ở bulk DELETE cho **một ID**.
+When the Book has a different version, the query deletes no row. This is one way to enforce an optimistic condition in a bulk DELETE for **one ID**.
 
-Tuy nhiên:
+However:
 
-- Nếu còn Review tham chiếu Book, FK vẫn có thể ngăn xóa.
-- Điều kiện version chỉ bảo vệ những cột/trạng thái được thể hiện trong WHERE.
-- Nếu không có hàng, 0 có thể là not found hoặc conflict; muốn phân biệt cần đọc dữ liệu theo chính sách.
-- Với deletion nhiều Book, mỗi entity có expected version khác nhau khó thể hiện bằng một predicate đơn giản.
-- Các race conditions giữa xóa dependent và xóa parent vẫn cần transaction/isolation phù hợp.
-- Bulk DELETE vẫn không gọi entity callbacks hoặc cascade JPA.
+- If Reviews still reference the Book, FK constraints may still block deletion.
+- The version condition only protects columns/states expressed in `WHERE`.
+- If no row matches, `0` can mean not found or conflict; distinguishing them requires reading data according to policy.
+- For deleting many Books, each entity having a different expected version is hard to express in a single simple predicate.
+- Race conditions between deleting dependents and deleting the parent still require proper transactions and isolation.
+- Bulk DELETE still does not invoke entity callbacks or JPA cascades.
 
-**Đưa version vào WHERE không biến bulk DELETE thành `em.remove()`.**
+**Putting version in `WHERE` does not turn bulk DELETE into `em.remove()`.**
 
-## 20. Xóa theo quan hệ: không JOIN trực tiếp ở outer DELETE
+## 20. Deleting by Relationship: No Direct JOIN in Outer DELETE
 
-Một câu SQL của vendor có thể hỗ trợ:
+A vendor SQL statement might support:
 
 ```sql
 DELETE b
@@ -1034,20 +1034,20 @@ JOIN authors a ON a.id = b.author_id
 WHERE a.name = 'An';
 ```
 
-Nhưng cú pháp **JPQL bulk DELETE chuẩn không có JOIN trực tiếp trong DELETE clause**.
+However, **standard JPQL bulk DELETE syntax has no direct JOIN in the DELETE clause**.
 
-Không viết:
+Do not write:
 
 ```sql
 DELETE FROM Book b JOIN b.author a
 WHERE a.name = :name
 ```
 
-như một JPQL DELETE portable.
+as a portable JPQL DELETE.
 
-### Giải pháp: lọc qua association hoặc subquery
+### Solution: Filter via Association or Subquery
 
-Nếu đã có Author entity:
+If you already have the `Author` entity:
 
 ```java
 Author author = em.find(Author.class, authorId);
@@ -1059,7 +1059,7 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Nếu cần lọc theo tên Author:
+If filtering by `Author` name is needed:
 
 ```java
 int deleted = em.createQuery(
@@ -1073,17 +1073,17 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Subquery ở WHERE cho phép mô tả điều kiện liên quan entity khác mà không thêm JOIN trực tiếp trong outer DELETE clause.
+A subquery in `WHERE` expresses conditions involving other entities without adding a direct `JOIN` in the outer DELETE clause.
 
-Nếu Book có Reviews và không có DB cascade, vẫn phải xử lý dependent rows trước khi xóa Book; những câu ví dụ chỉ minh họa **cú pháp lọc**, không phải một workflow xóa aggregate hoàn chỉnh.
+If Books have Reviews and there is no DB cascade, dependent rows must still be handled before deleting Books; these queries only illustrate **filtering syntax**, not a complete aggregate deletion workflow.
 
-### Giới hạn thực tế
+### Practical Limits
 
-Các subquery phức tạp có thể gặp giới hạn dialect, đặc biệt khi truy vấn phụ đọc chính bảng target mà DB đang xóa hoặc khi provider phải phát SQL multi-table inheritance. Cần integration test đúng RDBMS. Nếu SQL trở nên quá phức tạp, cân nhắc chọn IDs trước rồi xóa theo batch hoặc dùng native SQL có kiểm soát.
+Complex subqueries can hit dialect limitations, especially when a subquery reads the same target table the DB is deleting from or when the provider generates SQL for multi-table inheritance. Integration-test on the actual RDBMS. If SQL becomes overly complex, consider selecting IDs first and deleting in batches or using controlled native SQL.
 
-## 21. Xóa bằng danh sách ID
+## 21. Deleting with a List of IDs
 
-Một cách hữu ích:
+A useful approach:
 
 ```java
 List<Long> ids = List.of(42L, 43L, 44L);
@@ -1095,11 +1095,11 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là pattern dễ hiểu nếu ứng dụng đã có tập Book IDs hợp lệ và không có dependent rows cản.
+This pattern is straightforward when the application already has a valid set of Book IDs and no blocking dependent rows exist.
 
-### Danh sách rỗng
+### Empty Lists
 
-Không nên mặc định mọi provider/database đều chấp nhận `IN ()` khi `ids` rỗng. Hãy xử lý ở Java:
+Do not assume every provider/database accepts `IN ()` when `ids` is empty. Handle it in Java:
 
 ```java
 if (ids.isEmpty()) {
@@ -1107,13 +1107,13 @@ if (ids.isEmpty()) {
 }
 ```
 
-### Giới hạn tham số
+### Parameter Limits
 
-Một số RDBMS/JDBC driver có giới hạn số bind parameters hoặc kích thước SQL. Với hàng trăm nghìn IDs, đừng đưa tất cả vào một `IN` khổng lồ. Cân nhắc chia batch, temporary table/native SQL hoặc chiến lược khác phù hợp.
+Some RDBMSs/JDBC drivers limit the number of bind parameters or SQL statement length. With hundreds of thousands of IDs, do not cram all of them into one giant `IN` clause. Consider batching, temporary tables/native SQL, or another suitable strategy.
 
-### Xác thực quyền xóa
+### Authorizing the Deletion
 
-Không đủ để kiểm tra IDs do caller đưa ra. Query nên bảo vệ điều kiện nghiệp vụ:
+Checking only the IDs supplied by a caller is not enough. The query should enforce business predicates:
 
 ```java
 int deleted = em.createQuery(
@@ -1126,11 +1126,11 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Nếu ứng dụng đa tenant, bổ sung điều kiện tenant đáng tin. Việc biết ID của một Book không tự tạo quyền xóa Book đó.
+If the application is multi-tenant, add a trusted tenant condition. Knowing a Book's ID does not automatically grant permission to delete that Book.
 
-## 22. Vì sao `setMaxResults` không phải LIMIT của bulk DELETE?
+## 22. Why `setMaxResults` Is Not a Bulk DELETE LIMIT
 
-Với SELECT:
+For SELECT:
 
 ```java
 em.createQuery(
@@ -1141,7 +1141,7 @@ em.createQuery(
 .getResultList();
 ```
 
-Nhưng JPQL bulk DELETE **không có cú pháp chuẩn**:
+However, JPQL bulk DELETE **has no standard syntax for**:
 
 ```sql
 DELETE FROM Book b
@@ -1150,9 +1150,9 @@ ORDER BY b.id
 LIMIT 100
 ```
 
-Không nên kỳ vọng `query.setMaxResults(100)` sẽ giới hạn số hàng DELETE một cách portable. Pagination và `setMaxResults` là cơ chế xử lý query results, không phải một bulk DELETE LIMIT chuẩn giữa mọi provider.
+Do not expect `query.setMaxResults(100)` to portably limit the number of rows deleted. Pagination and `setMaxResults` are query result mechanisms, not a standard bulk DELETE `LIMIT` across providers.
 
-### Mẫu xóa theo batch: SELECT IDs rồi DELETE
+### Batch Deletion Pattern: SELECT IDs Then DELETE
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1176,13 +1176,13 @@ if (!ids.isEmpty()) {
 }
 ```
 
-Đoạn này **chỉ minh họa trường hợp Book có thể xóa độc lập** (không có dependent FK chặn hoặc đã có DB cascade phù hợp). Nếu còn Review mà không có ON DELETE CASCADE, cần xóa Review trước theo tập IDs trong cùng transaction.
+This snippet **only illustrates the case where Book can be deleted independently** (no blocking dependent FKs or appropriate DB cascade exists). If Reviews remain without `ON DELETE CASCADE`, delete Reviews first for the ID set within the same transaction.
 
-### Rủi ro concurrency
+### Concurrency Risks
 
-Giữa SELECT IDs và DELETE, transaction khác có thể cập nhật Book. Nếu đây là retention job mà trạng thái có thể chuyển từ ARCHIVED sang ACTIVE, query DELETE theo ID thuần có thể xóa Book đã thay đổi trạng thái.
+Between selecting IDs and deleting, another transaction may update a Book. If this is a retention job where status can change from `ARCHIVED` to `ACTIVE`, a pure ID-based DELETE could delete a Book whose status changed.
 
-Một cách giảm rủi ro là áp dụng lại điều kiện trong DELETE:
+One way to reduce risk is reapplying the predicates in DELETE:
 
 ```java
 int deleted = em.createQuery(
@@ -1197,45 +1197,45 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Tuy nhiên, nếu đã xóa dependent Reviews **trước đó** cho tất cả IDs, việc kiểm tra lại điều kiện chỉ ở parent DELETE chưa đủ: Reviews của Book không còn đủ điều kiện có thể đã bị xóa. Với graph có dependents, cần isolation/locking hoặc một workflow đánh dấu target ổn định, không chỉ thêm WHERE ở bước cuối.
+However, if dependent Reviews were already deleted **beforehand** for all IDs, re-checking the condition only in the parent DELETE is not enough: Reviews of a no-longer-eligible Book may already have been deleted. For graphs with dependents, you need isolation/locking or a stable target-marking workflow, not just adding `WHERE` at the final step.
 
-## 23. Chọn transaction boundary cho cleanup theo batch
+## 23. Choosing Transaction Boundaries for Batch Cleanup
 
-Có hai lựa chọn thường gặp:
+Two common options exist:
 
-1. **Một transaction lớn:** xóa tất cả target và dependents trong một lần, bảo đảm atomicity lớn nhưng có thể giữ locks/tốn log và khó retry.
-2. **Nhiều transaction nhỏ:** mỗi batch xóa một tập ID, commit, tiếp tục batch khác; dễ kiểm soát memory/locks nhưng không atomic trên toàn bộ job.
+1. **One large transaction:** deletes all targets and dependents at once, preserving broad atomicity but potentially holding locks/consuming logs and making retries difficult.
+2. **Multiple small transactions:** each batch deletes a subset of IDs, commits, and proceeds to the next; easier to control memory/locks, but not atomic across the entire job.
 
-Ví dụ chiến lược:
+Strategy example:
 
 ```text
-Tìm tối đa 500 Book đủ điều kiện
+Find up to 500 eligible Books
              │
              ▼
 BEGIN TRANSACTION
              │
-             ├─ Xóa dependent rows nếu cần
-             ├─ Xóa Book target
+             ├─ Delete dependent rows if needed
+             ├─ Delete target Books
              └─ COMMIT
              │
              ▼
-Tìm batch tiếp theo bằng điều kiện vẫn còn hợp lệ
+Find next batch using still-valid conditions
              │
              ▼
-Lặp tới khi không còn target
+Repeat until no targets remain
 ```
 
-Nếu dùng `OFFSET` trên tập liên tục bị xóa, rất dễ bỏ sót hàng:
+If you use `OFFSET` on a continuously shrinking set, it is easy to skip rows:
 
 ```text
-Batch 1: xóa 500 hàng đầu
-Batch 2: OFFSET 500 trên tập đã bị rút ngắn
-         → có thể bỏ qua 500 hàng tiếp theo
+Batch 1: delete first 500 rows
+Batch 2: OFFSET 500 on the shortened set
+         → may skip the next 500 rows
 ```
 
-Vì thế với cleanup, thường đơn giản hơn khi **mỗi lần lấy trang đầu tiên** của tập còn đủ điều kiện, hoặc dùng keyset cursor theo ID ổn định. Cần xử lý vấn đề nhiều worker đồng thời và dữ liệu mới liên tục được thêm.
+Thus for cleanup, it is usually simpler to **always take the first page** of the remaining eligible set, or use a stable ID keyset cursor. Concurrent workers and newly arriving eligible data must also be accounted for.
 
-### Một vòng lặp có giới hạn
+### A Bounded Loop
 
 ```java
 public int purgeInBatches(int batchSize) {
@@ -1255,13 +1255,13 @@ public int purgeInBatches(int batchSize) {
 }
 ```
 
-`purgeOneBatch` phải dùng **transaction riêng**, chọn tập IDs, xử lý dependent data/locking, xóa Book và commit. Vòng lặp cần thêm giới hạn số batch/thời gian chạy ở production để tránh không bao giờ dừng nếu dữ liệu đủ điều kiện liên tục xuất hiện.
+`purgeOneBatch` must use its **own transaction**, select the ID set, handle dependent data/locking, delete Books, and commit. The loop needs a maximum batch count or runtime limit in production so it cannot run forever if eligible data keeps appearing.
 
-Không dùng tổng `int` nếu job có thể xóa quá `Integer.MAX_VALUE` entity qua nhiều batch; có thể dùng `long` cho tổng và kiểm tra overflow tại các ranh giới.
+Do not use an `int` total if the job may delete more than `Integer.MAX_VALUE` entities across batches; use `long` for the total and check for overflow at boundaries.
 
-## 24. Bulk DELETE và inheritance
+## 24. Bulk DELETE and Inheritance
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -1277,62 +1277,62 @@ public class Book extends Publication {
 }
 ```
 
-Khi bulk DELETE một entity type có inheritance, provider cần tuân thủ mapping nhiều bảng, có thể phải phát nhiều SQL DELETE để tránh orphan rows trong các bảng con/cha.
+When bulk-deleting an entity type with inheritance, the provider must honor the multi-table mapping and may have to issue multiple SQL DELETE statements to avoid orphan rows in parent/child tables.
 
-Điểm quan trọng:
+Key points:
 
-- `DELETE FROM Publication p WHERE ...` có thể tác động cả các entity loại con phù hợp theo entity inheritance.
-- Cách provider xóa trên `SINGLE_TABLE`, `JOINED` hay `TABLE_PER_CLASS` có thể khác nhau.
-- Một lệnh JPQL bulk DELETE không bắt buộc tương đương đúng một SQL statement trong mọi mapping.
-- Số `executeUpdate()` báo về biểu thị số entity bị tác động theo contract, không nên đoán từ tổng row counts của SQL log.
-- Foreign key/constraint và optimistic locking vẫn phải được đánh giá.
+- `DELETE FROM Publication p WHERE ...` can affect matching subtype entities according to entity inheritance.
+- How the provider deletes across `SINGLE_TABLE`, `JOINED`, or `TABLE_PER_CLASS` may differ.
+- One JPQL bulk DELETE does not necessarily correspond to exactly one SQL statement across every mapping.
+- The `executeUpdate()` count indicates affected entities per contract and should not be guessed by summing row counts from SQL logs.
+- Foreign keys/constraints and optimistic locking must still be evaluated.
 
-Không tự tối ưu bằng cách xóa thẳng bảng base hoặc subclass qua native SQL nếu chưa hiểu đầy đủ inheritance discriminator và quan hệ dữ liệu.
+Do not optimize by directly deleting from base or subclass tables via native SQL without fully understanding inheritance discriminators and data relationships.
 
 ---
 
-## 25. Bulk DELETE và lifecycle callbacks/audit
+## 25. Bulk DELETE and Lifecycle Callbacks/Auditing
 
-Entity có thể khai báo:
+An entity may declare:
 
 ```java
 @PreRemove
 public void beforeRemove() {
-    // Ghi nhận hoặc validate logic thuộc lifecycle entity.
+    // Record or validate entity-lifecycle logic.
 }
 ```
 
-Khi JPA thực hiện `em.remove(book)` theo lifecycle phù hợp, callback có thể được gọi. Nhưng JPQL bulk DELETE **không tải từng Book để gọi callback**. Vì thế, đừng dùng bulk DELETE rồi kỳ vọng:
+When JPA runs `em.remove(book)` within the appropriate lifecycle, the callback may be invoked. However, JPQL bulk DELETE **does not load individual Books to invoke callbacks**. Therefore, do not use bulk DELETE and expect:
 
-- `@PreRemove`/`@PostRemove` tự chạy cho mọi Book.
-- Các `EntityListeners` nhận đúng sự kiện per-entity.
-- Một audit mechanism phụ thuộc lifecycle callbacks tự có lịch sử xóa đầy đủ.
-- Logic Java trong domain method được gọi trước xóa.
-- Các event trong aggregate tự được phát.
+- `@PreRemove`/`@PostRemove` to run automatically for every Book.
+- `EntityListeners` to receive per-entity events.
+- An audit mechanism relying on lifecycle callbacks to automatically capture complete deletion history.
+- Java logic in domain methods to run before deletion.
+- Aggregate events to be emitted automatically.
 
-### Khi cần audit từng bản ghi
+### When Per-Record Auditing Is Required
 
-Có một vài lựa chọn:
+Several options exist:
 
-- Xóa qua `em.remove()` theo batch để giữ callbacks và domain logic.
-- Ghi audit entries có kiểm soát trong transaction trước bulk DELETE, dựa trên tập IDs/snapshots đã xác định.
-- Dùng database trigger/audit theo một chính sách DB rõ ràng, không giả định giống JPA callback.
-- Thực hiện soft delete trước, đưa vào retention queue, sau đó purge vật lý khi đủ điều kiện.
+- Delete via `em.remove()` in batches to preserve callbacks and domain logic.
+- Write controlled audit entries inside the transaction before bulk DELETE, based on the identified IDs/snapshots.
+- Use database triggers/auditing under an explicit DB policy, without assuming they behave identically to JPA callbacks.
+- Perform a soft delete first, place into a retention queue, and physically purge later when eligible.
 
-Nếu hệ thống cần bằng chứng ai xóa bản ghi, thời điểm nào và lý do gì, hãy thiết kế audit như một yêu cầu độc lập, **không phụ thuộc vào side effect ngầm mà bulk DELETE không cung cấp**.
+If the system requires proof of who deleted a record, when, and why, design auditing as an independent requirement **rather than relying on implicit side effects that bulk DELETE does not provide**.
 
-## 26. Soft delete khác bulk DELETE vật lý
+## 26. Soft Delete vs. Physical Bulk DELETE
 
-Nhiều hệ thống không xóa hàng ngay. Chúng dùng một cờ:
+Many systems do not delete rows immediately. They use a flag:
 
 ```java
 @Column(nullable = false)
 private boolean deleted;
 ```
 
-hoặc trạng thái `ARCHIVED`/`DELETED`.
+or an `ARCHIVED`/`DELETED` status.
 
-Khi đó:
+Then:
 
 ```java
 em.createQuery(
@@ -1340,42 +1340,42 @@ em.createQuery(
 ).executeUpdate();
 ```
 
-là **bulk UPDATE**, không phải DELETE. Hàng vật lý vẫn ở DB. Sau giai đoạn retention, job mới dùng bulk DELETE để purge.
+is a **bulk UPDATE**, not a DELETE. The physical row remains in the DB. After the retention period, a job uses bulk DELETE to purge it.
 
-### Lưu ý với provider-specific soft delete
+### Note on Provider-Specific Soft Delete
 
-Nếu dùng các extension như SQL override cho `em.remove()` hoặc bộ lọc soft-delete của provider, JPQL bulk DELETE **không nhất thiết đi qua cơ chế đó**. Một query DELETE có thể thực sự xóa vật lý, hoặc provider có quy tắc riêng trong từng version.
+If you use extensions such as SQL overrides for `em.remove()` or provider soft-delete filters, JPQL bulk DELETE **does not necessarily pass through that mechanism**. A DELETE query may perform an actual physical deletion, or the provider may have version-specific rules.
 
-Không dùng “entity được cấu hình soft delete” làm lý do suy rằng mọi JPQL DELETE sẽ tự chuyển thành UPDATE cờ xóa. Hãy kiểm tra contract provider và SQL thực tế.
+Do not use "the entity is configured for soft delete" to assume every JPQL DELETE will automatically become a flag-update. Verify the provider contract and actual SQL.
 
-### Trình tự có chủ đích
+### An Intentional Sequence
 
 ```text
 Business delete request
         │
         ▼
-Đánh dấu DELETED / ARCHIVED (logic nghiệp vụ)
+Mark DELETED / ARCHIVED (business logic)
         │
         ▼
-Dữ liệu vẫn tồn tại, có thể khôi phục theo policy
+Data still exists, recoverable per policy
         │
         ▼
-Hết retention period, không còn legal hold
+Retention period expired, no legal hold
         │
         ▼
 Purge job: JPQL bulk DELETE / DB cascade / audit
         │
         ▼
-Dữ liệu vật lý được xóa
+Physical data deleted
 ```
 
-Với một hệ thống có retention/legal requirements, đây thường là một thiết kế rõ ràng hơn xóa vật lý ngay bằng một câu JPQL quá rộng.
+For systems with retention/legal requirements, this is usually a cleaner design than immediate physical deletion via a broad JPQL statement.
 
-## 27. Bulk DELETE và các ràng buộc database
+## 27. Bulk DELETE and Database Constraints
 
-JPQL không bỏ qua `FOREIGN KEY`, `UNIQUE`, `CHECK` hoặc trigger DB chỉ vì query là bulk.
+JPQL does not bypass `FOREIGN KEY`, `UNIQUE`, `CHECK`, or DB triggers simply because the query is bulk.
 
-Ví dụ Book còn Review:
+For example, Book still having Reviews:
 
 ```java
 em.createQuery(
@@ -1384,32 +1384,32 @@ em.createQuery(
  .executeUpdate();
 ```
 
-Nếu các Reviews tham chiếu Book qua FK không có ON DELETE CASCADE, DB có thể ném referential integrity exception. Transaction có thể bị đánh dấu rollback-only; tùy provider, exception xuất hiện tại `executeUpdate()` hoặc thời điểm flush/commit tương ứng.
+If Reviews reference Book through an FK without `ON DELETE CASCADE`, the DB may throw a referential integrity exception. The transaction may be marked rollback-only; depending on the provider, the exception surfaces at `executeUpdate()` or at the corresponding flush/commit.
 
-Không sửa lỗi bằng cách tắt FK để “bulk DELETE chạy được”. FK là tuyến bảo vệ dữ liệu. Cần sửa **thứ tự xóa, ownership, DB cascade hoặc yêu cầu nghiệp vụ**.
+Do not "fix" this by disabling FKs so bulk DELETE runs. FKs are a data protection line. Fix the **deletion order, ownership, DB cascade, or business requirements**.
 
-### Xóa shared target còn được tham chiếu
+### Deleting Shared Targets Still Referenced
 
-Nếu Book có liên kết tới Author dùng chung, xóa Book không được xóa Author. Với JPQL DELETE Book, DB FK từ Book đến Author thường không yêu cầu xóa Author; đây là hành vi mong muốn.
+If `Book` links to a shared `Author`, deleting a Book must not delete the Author. With JPQL DELETE on `Book`, the DB FK from `Book` to `Author` normally does not require deleting `Author`; this is the desired behavior.
 
-Ngược lại, nếu xóa Author đang được nhiều Book tham chiếu, FK có thể chặn — và đó có thể là đúng theo nghiệp vụ.
+Conversely, attempting to delete an Author still referenced by multiple Books may be blocked by the FK—and that may be right per business rules.
 
-**Một bản ghi không còn được tham chiếu không đồng nghĩa nó được phép xóa.** Mọi cascade và cleanup phải theo lifecycle ownership, không chỉ dựa vào số lượng foreign key.
+**An unreferenced record is not automatically eligible for deletion.** All cascades and cleanup must follow lifecycle ownership, not merely foreign key counts.
 
-## 28. Tác động đến second-level cache và query cache
+## 28. Impact on Second-Level Cache and Query Cache
 
-First-level cache gắn với persistence context nên rất dễ stale sau bulk DML. Nhưng hệ thống còn có thể bật **second-level cache/shared cache** hoặc **query cache**.
+The first-level cache is tied to the persistence context and easily becomes stale after bulk DML. However, a system may also have a **second-level cache/shared cache** or **query cache** enabled.
 
-Native/bulk DML không đi qua mọi update per-entity; provider có thể thực hiện invalidation theo query spaces hoặc cơ chế riêng. Không mặc định tất cả cache application/custom cache sẽ tự đồng bộ.
+Native/bulk DML does not go through every per-entity update; providers may invalidate by query spaces or custom mechanisms. Do not assume all application/custom caches synchronize automatically.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Persistence context:** xử lý bằng `clear()`, `detach()` hoặc context mới.
-- **Second-level cache:** có API `EntityManagerFactory.getCache()` và cơ chế của provider.
-- **Query cache:** thường do provider extension điều khiển; kết quả có thể cần invalidation.
-- **Cache ngoài ORM** như Redis: phải có chiến lược invalidation/update riêng.
+- **Persistence context:** handled with `clear()`, `detach()`, or a fresh context.
+- **Second-level cache:** managed via `EntityManagerFactory.getCache()` and provider mechanisms.
+- **Query cache:** usually controlled by provider extensions; results may require invalidation.
+- **External caches outside ORM** such as Redis: require dedicated invalidation/update strategies.
 
-### Một ví dụ invalidation tường minh
+### Explicit Invalidation Example
 
 ```java
 EntityManagerFactory emf = ...;
@@ -1417,56 +1417,56 @@ EntityManagerFactory emf = ...;
 emf.getCache().evict(Book.class, bookId);
 ```
 
-Hoặc:
+Or:
 
 ```java
 emf.getCache().evict(Book.class);
 ```
 
-Đây là các API thao tác shared cache của JPA, nhưng không có nghĩa chúng luôn cần dùng sau mọi JPQL DELETE; có provider đã xử lý tự động, có các cache tùy biến nằm ngoài phạm vi. Việc evict quá rộng có thể giảm hiệu năng.
+These are JPA shared-cache APIs, though they are not always needed after every JPQL DELETE; some providers handle invalidation automatically, while custom caches sit outside their scope. Overly broad eviction can hurt performance.
 
-**`em.clear()` không đồng nghĩa evict toàn bộ second-level cache**. Đừng dùng một lệnh để suy ra tầng cache khác đã được làm sạch.
+**`em.clear()` does not mean evicting the entire second-level cache.** Do not use one call to infer that another cache layer has been cleared.
 
-## 29. Bulk DELETE và concurrency
+## 29. Bulk DELETE and Concurrency
 
-Bulk DELETE theo điều kiện có thể chạy cùng các transaction khác:
-
-```text
-Transaction A                         Transaction B
-đọc Book #42 (ACTIVE)                 chọn Book ARCHIVED
-archive Book #42                      xóa Book khớp điều kiện
-commit                               commit
-```
-
-Tùy thứ tự thực thi, isolation và khóa, Book có thể bị xóa sau khi A archive. Đây có thể đúng hoặc sai tùy policy.
-
-Tình huống nguy hiểm hơn:
+Conditional bulk DELETE can run concurrently with other transactions:
 
 ```text
 Transaction A                         Transaction B
-đọc Book #42 ARCHIVED                 Book #42 ARCHIVED
-chuyển Book sang ACTIVE               bulk DELETE ARCHIVED
-commit                               commit / conflict
+read Book #42 (ACTIVE)                select ARCHIVED Books
+archive Book #42                      delete matching Books
+commit                                commit
 ```
 
-Nếu B chạy trên dữ liệu/tập điều kiện không còn phù hợp, có nguy cơ xóa Book vừa được phục hồi. Điều kiện trực tiếp trong DELETE sẽ được DB đánh giá theo isolation/locking của transaction, nhưng không thể suy rằng mọi race đều được giải quyết chỉ từ một câu JPQL.
+Depending on execution order, isolation, and locks, the Book may be deleted after A archives it. That may be right or wrong depending on policy.
 
-### Các biện pháp
+A more dangerous scenario:
 
-- Dùng status transition rõ ràng: `ARCHIVED → PURGE_PENDING → PURGED`.
-- Giới hạn job chỉ xử lý dữ liệu đã cố định hoặc không thể phục hồi trong thời gian purge.
-- Dùng optimistic condition/version nếu phù hợp.
-- Dùng pessimistic locks cho tập target khi cần, với lưu ý lock/query behavior tùy DB.
-- Thiết kế retry khi gặp deadlock/serialization failure, nhưng không retry vô điều kiện mọi exception.
-- Tách batches để giảm thời gian giữ lock.
-- Có idempotency và audit để tránh chạy trùng job gây tác dụng phụ.
-- Kiểm thử concurrent transactions trên RDBMS tương đương production.
+```text
+Transaction A                         Transaction B
+read Book #42 ARCHIVED                Book #42 ARCHIVED
+reactivate Book to ACTIVE             bulk DELETE ARCHIVED
+commit                                commit / conflict
+```
 
-**`@Version` trên Book không tự cung cấp optimistic locking cho bulk JPQL DELETE**; nếu cần bảo vệ, phải đưa điều kiện version/concurrency vào thiết kế.
+If B runs on stale data/conditions, it risks deleting a Book that was just restored. A condition directly inside DELETE is evaluated by the DB under transaction isolation/locking, yet you cannot infer that all races are resolved by a single JPQL statement alone.
 
-## 30. Bulk DELETE có thể ảnh hưởng số lượng lớn hơn dự kiến
+### Mitigations
 
-Một query:
+- Use explicit status transitions: `ARCHIVED → PURGE_PENDING → PURGED`.
+- Restrict jobs to data that is finalized or cannot be restored during purge.
+- Use optimistic conditions/versions when appropriate.
+- Use pessimistic locks on the target set when needed, noting DB-specific lock/query behavior.
+- Design retries for deadlocks/serialization failures, without retrying every exception blindly.
+- Split into batches to reduce lock duration.
+- Add idempotency and auditing to prevent duplicate job runs from causing side effects.
+- Test concurrent transactions on an RDBMS equivalent to production.
+
+**`@Version` on `Book` does not automatically provide optimistic locking for bulk JPQL DELETE**; if protection is needed, include version/concurrency conditions in the design.
+
+## 30. Bulk DELETE Can Affect More Rows Than Expected
+
+A query:
 
 ```java
 int deleted = em.createQuery(
@@ -1476,32 +1476,32 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-có thể xóa hàng triệu Book nếu trạng thái ARCHIVED phổ biến. Điều này có thể dẫn đến:
+can delete millions of Books if `ARCHIVED` is common. This can lead to:
 
-- Transaction log/WAL rất lớn.
-- Lock contention và blocking.
+- Very large transaction logs/WAL.
+- Lock contention and blocking.
 - Replication lag.
-- DB CPU/IO cao.
-- Nhiều rows/tables bị xóa do DB cascade/trigger.
-- Chậm vacuum/garbage collection của DB.
-- Mất khả năng khôi phục nghiệp vụ nếu không có backup/retention plan.
+- High DB CPU/IO.
+- Many rows/tables deleted via DB cascades/triggers.
+- Delayed DB vacuum/garbage collection.
+- Inability to recover business data without a backup/retention plan.
 
-### Guard rail trong job
+### Job Guardrails
 
-Có thể áp dụng:
+Consider applying:
 
-1. Dry-run bằng `SELECT COUNT(b)` với **cùng điều kiện**.
-2. Ghi nhận số lượng ước tính và ngưỡng cho phép.
-3. Bắt buộc tenant/status/cutoff.
-4. Chỉ xóa mỗi batch số lượng giới hạn.
-5. Thực thi trong cửa sổ phù hợp và có monitoring.
-6. Giới hạn số batch/thời gian chạy.
-7. Có kill switch/feature flag cho job.
-8. Ghi metrics về số entity bị xóa, thời gian và lỗi.
-9. Đảm bảo restore/backup policy nếu dữ liệu quan trọng.
-10. Kiểm tra sau commit từ context độc lập.
+1. Dry-run with `SELECT COUNT(b)` using the **same predicates**.
+2. Record estimated count and enforce allowed thresholds.
+3. Require tenant/status/cutoff conditions.
+4. Delete only a bounded number of rows per batch.
+5. Run in an appropriate maintenance window with monitoring.
+6. Cap batch count/runtime.
+7. Include a kill switch/feature flag for the job.
+8. Record metrics on deleted entities, duration, and errors.
+9. Ensure restore/backup policies for critical data.
+10. Verify post-commit from an independent context.
 
-### Count trước DELETE không khóa dữ liệu
+### Counting Before DELETE Does Not Lock Data
 
 ```java
 Long count = em.createQuery(
@@ -1510,15 +1510,15 @@ Long count = em.createQuery(
 ).getSingleResult();
 ```
 
-Count trong một transaction có thể khác số DELETE thực tế do concurrency, isolation hoặc state thay đổi. Đây chỉ là **ước lượng/kiểm tra an toàn**, không phải một bảo đảm atomic rằng đúng số hàng đó sẽ bị xóa sau này.
+A count inside a transaction may differ from the actual DELETE count due to concurrency, isolation, or changing state. It is only an **estimate/safety check**, not an atomic guarantee that the exact same number of rows will be deleted afterward.
 
-Nếu cần giới hạn cứng số record bị xóa trong một batch, hãy chọn tập IDs ổn định và áp dụng locking/transaction strategy phù hợp, không chỉ đếm rồi chạy DELETE không giới hạn.
+If a hard cap on deleted records per batch is required, select a stable set of IDs and apply an appropriate locking/transaction strategy rather than counting and then running an unbounded DELETE.
 
 ---
 
-## 31. Spring Data JPA: `@Modifying` và `@Query`
+## 31. Spring Data JPA: `@Modifying` and `@Query`
 
-Trong Spring Data JPA, có thể định nghĩa repository bulk delete:
+In Spring Data JPA, a repository bulk delete can be defined as:
 
 ```java
 public interface BookRepository
@@ -1536,7 +1536,7 @@ public interface BookRepository
 }
 ```
 
-Một service điều phối transaction:
+A service coordinating the transaction:
 
 ```java
 @Service
@@ -1558,18 +1558,18 @@ public class BookCleanupService {
 }
 ```
 
-Trong code trên:
+In the code above:
 
-- `@Query` định nghĩa JPQL DELETE.
-- `@Modifying` báo cho Spring Data biết đây là modifying query.
-- `@Transactional` tạo ranh giới transaction theo cấu hình Spring.
-- Kiểu trả `int` là số entity bị xóa theo kết quả query.
+- `@Query` defines the JPQL DELETE.
+- `@Modifying` informs Spring Data that this is a modifying query.
+- `@Transactional` establishes the transaction boundary per Spring configuration.
+- Return type `int` is the number of deleted entities from the query result.
 
-**`@Modifying` là annotation của Spring Data JPA, không phải annotation trong chuẩn Jakarta Persistence.**
+**`@Modifying` is a Spring Data JPA annotation, not a standard Jakarta Persistence annotation.**
 
-### `flushAutomatically` và `clearAutomatically`
+### `flushAutomatically` and `clearAutomatically`
 
-Spring Data JPA hỗ trợ cấu hình:
+Spring Data JPA supports configuring:
 
 ```java
 @Modifying(
@@ -1580,60 +1580,60 @@ Spring Data JPA hỗ trợ cấu hình:
 int deleteByStatus(@Param("status") BookStatus status);
 ```
 
-Ý tưởng:
+Idea:
 
-- `flushAutomatically` yêu cầu flush trước modifying query.
-- `clearAutomatically` yêu cầu clear sau modifying query.
+- `flushAutomatically` requests a flush before the modifying query.
+- `clearAutomatically` requests a clear after the modifying query.
 
-Cần thận trọng: clear có thể detach nhiều entity đang được service dùng, và nếu có pending changes chưa flush, chúng có thể bị mất. Không bật tự động chỉ để “sửa” mọi vấn đề mà không hiểu transaction/persistence context hiện tại.
+Be cautious: clearing can detach many entities actively used by the service, and if unflushed pending changes exist, they may be lost. Do not enable these automatically just to "fix" every issue without understanding the active transaction/persistence context.
 
-### Derived delete methods không mặc nhiên là bulk DELETE
+### Derived Delete Methods Are Not Automatically Bulk DELETE
 
-Trong Spring Data JPA, một số derived delete methods có thể tìm các entities rồi xóa từng entity để giữ callbacks/lifecycle. Đừng mặc định mọi method tên `deleteBy...` đều phát một JPQL bulk DELETE. Hãy xác định contract của phương thức và xem SQL nếu quan trọng.
+In Spring Data JPA, some derived delete methods find entities and then delete each entity individually to preserve callbacks/lifecycle. Do not assume every `deleteBy...` method issues a single JPQL bulk DELETE. Verify the method contract and inspect the SQL if it matters.
 
-Nếu cần bulk deletion rõ ràng, một `@Modifying @Query("DELETE ...")` thường diễn đạt ý định trực tiếp hơn.
+When explicit bulk deletion is needed, `@Modifying @Query("DELETE ...")` expresses intent more directly.
 
-## 32. Khi nào không nên dùng bulk DELETE?
+## 32. When Should You Avoid Bulk DELETE?
 
-Tránh dùng bulk JPQL DELETE làm lựa chọn mặc định nếu:
+Avoid using bulk JPQL DELETE as the default choice if:
 
-- Cần `@PreRemove`/`@PostRemove` cho từng entity.
-- Cần audit per-entity hoặc domain events lấy từ state của từng Book.
-- Cascade/orphanRemoval là một phần bắt buộc của nghiệp vụ.
-- Entity graph có nhiều shared/dependent associations chưa được phân tích.
-- Cần kiểm tra `@Version` của từng entity theo trạng thái đã load.
-- Cần kiểm tra quyền xóa/phê duyệt riêng cho từng bản ghi.
-- Cần soft delete thay vì xóa vật lý.
-- Cần callback để xóa file/object storage bên ngoài DB.
-- Dữ liệu có legal hold, retention policy hoặc lịch sử giao dịch.
-- Transaction đang giữ một graph managed lớn vẫn cần tiếp tục sử dụng sau query.
-- Database constraints không cho phép xóa trực tiếp đúng thứ tự.
+- `@PreRemove`/`@PostRemove` is needed per entity.
+- Per-entity auditing or domain events derived from each `Book`'s state are required.
+- Cascade/`orphanRemoval` is a mandatory part of business logic.
+- The entity graph has unanalyzed shared/dependent associations.
+- Per-entity `@Version` checks against loaded state are needed.
+- Per-record deletion permissions/approvals are required.
+- Soft delete is needed instead of physical deletion.
+- Callbacks are required to delete files/object storage outside the DB.
+- Data is under legal hold, retention policy, or transactional history rules.
+- The transaction holds a large managed graph that must still be used after the query.
+- Database constraints prevent direct deletion in the required order.
 
-Có thể chọn `em.remove()` theo batch hoặc chuyển workflow sang state machine/archive/purge hai giai đoạn.
+Consider batched `em.remove()` or moving the workflow to a two-phase state machine/archive/purge process.
 
-### Callback ngoài DB không rollback cùng transaction
+### Callbacks Outside the DB Do Not Roll Back with the Transaction
 
-Nếu xóa Book đồng thời xóa ảnh từ object storage hoặc gửi event, các side effects đó **không tự rollback** khi database transaction thất bại. Đừng thực thi irreversible side effects giữa bulk DELETE và commit mà chưa có thiết kế phù hợp.
+If deleting a Book also deletes images from object storage or sends events, those side effects **do not automatically roll back** if the database transaction fails. Do not execute irreversible side effects between bulk DELETE and commit without a suitable design.
 
-Có thể dùng after-commit hooks hoặc transactional outbox nếu hệ thống cần phát event đáng tin cậy sau khi xóa đã commit. Với yêu cầu phục hồi dữ liệu, phải thiết kế cleanup ngoài DB độc lập và idempotent.
+After-commit hooks or a transactional outbox can be used if reliable events must be published after deletion commits. For data recovery needs, external DB cleanup must be independent and idempotent.
 
-## 33. Kiểm thử bulk DELETE đúng cách
+## 33. Properly Testing Bulk DELETE
 
-Một integration test tốt phải xác nhận:
+A good integration test should verify:
 
-- Entity khớp điều kiện bị xóa sau commit.
-- Entity **không** khớp điều kiện vẫn tồn tại.
-- Shared Author vẫn tồn tại.
-- Review dependent được xử lý đúng chiến lược, không mất/hỏng ngoài ý muốn.
-- Query trả số lượng phù hợp với fixture.
-- Persistence context stale không làm test kết luận sai.
-- Rollback hoàn tác database changes.
-- Trường hợp 0 result hoạt động.
-- Tenant boundary được giữ nếu hệ thống đa tenant.
+- Matching entities are deleted after commit.
+- Non-matching entities still exist.
+- Shared `Author` entities still exist.
+- Dependent `Review` entities are handled per strategy without unintended loss/corruption.
+- Query returns a count matching the fixture.
+- Stale persistence context does not mislead test assertions.
+- Rollback reverts database changes.
+- Zero-result cases behave properly.
+- Tenant boundaries are preserved in multi-tenant systems.
 
-Các phép kiểm tra nên đọc kết quả **bằng EntityManager mới sau commit**, không chỉ dựa vào getter của Book đã tải trước khi xóa.
+Assertions should read results **using a fresh `EntityManager` after commit**, not solely via getters on a `Book` loaded before deletion.
 
-### Một helper giao dịch cho test
+### A Transactional Test Helper
 
 ```java
 import jakarta.persistence.*;
@@ -1682,17 +1682,17 @@ final class JpaTestHelper {
 }
 ```
 
-Đây là helper resource-local; với Spring/JTA nên dùng transaction manager phù hợp môi trường. Fixture/test database cần có schema và persistence unit trước khi sử dụng.
+This is a resource-local helper; with Spring/JTA, use the environment's transaction manager. The fixture/test database must have the schema and persistence unit set up prior to use.
 
-## 34. Test 1: chỉ xóa Book đủ điều kiện
+## 34. Test 1: Delete Only Eligible Books
 
-Tạo fixture:
+Create fixture:
 
 ```java
 record Fixture(Long archivedOldId, Long activeId, Long authorId) {}
 
 Fixture fixture = tx.inTransaction(em -> {
-    Author author = new Author("Tác giả test");
+    Author author = new Author("Test Author");
     em.persist(author);
 
     Book archivedOld = new Book(
@@ -1722,9 +1722,9 @@ Fixture fixture = tx.inTransaction(em -> {
 });
 ```
 
-Ở fixture này **chưa thêm Review**, để tránh FK làm nhiễu test căn bản về điều kiện DELETE.
+In this fixture **Reviews are not added yet**, avoiding FK interference with basic DELETE predicate testing.
 
-Thực thi:
+Execute:
 
 ```java
 int deleted = tx.inTransaction(em ->
@@ -1740,7 +1740,7 @@ int deleted = tx.inTransaction(em ->
 assertEquals(1, deleted);
 ```
 
-Kiểm tra sau commit:
+Verify after commit:
 
 ```java
 tx.freshRead(em -> {
@@ -1760,17 +1760,17 @@ tx.freshRead(em -> {
 });
 ```
 
-Test có cả **phải xóa** và **phải giữ**, rất quan trọng để phát hiện sai WHERE.
+Testing both **must be deleted** and **must be preserved** is crucial for catching faulty `WHERE` clauses.
 
-### Vì sao không chỉ kiểm tra deleted == 1?
+### Why Not Assert Only `deleted == 1`?
 
-Nếu query xóa nhầm một Book khác nhưng vẫn đúng số lượng 1, assertion `deleted == 1` sẽ xanh. Phải kiểm tra ID dự kiến đã mất và ID cần bảo vệ vẫn còn.
+If a query accidentally deletes a different Book while still returning count `1`, `assertEquals(1, deleted)` passes. You must verify the expected ID is gone and protected IDs remain.
 
-## 35. Test 2: dependent Review ngăn bulk Book DELETE
+## 35. Test 2: Dependent Reviews Block Bulk Book DELETE
 
-Fixture có Book #X và Review thuộc Book đó, FK `review.book_id` không có ON DELETE CASCADE.
+Fixture has Book #X and Reviews belonging to that Book, with FK `review.book_id` lacking `ON DELETE CASCADE`.
 
-Thử:
+Attempt:
 
 ```java
 int deleted = em.createQuery(
@@ -1780,9 +1780,9 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Tùy database, statement có thể ném exception do FK. Test cần chuẩn bị transaction, bắt exception thích hợp và rollback; **không nên chỉ assert tên class exception cụ thể của provider** nếu yêu cầu portable.
+Depending on the database, the statement may throw an exception due to the FK. The test must prepare the transaction, catch the appropriate exception, and roll back; **avoid asserting only on a specific provider exception class name** if portability is required.
 
-Một test hữu ích hơn nữa xác nhận **chiến lược xóa hợp lệ**:
+An even more useful test confirms the **valid deletion strategy**:
 
 ```java
 record RemovalCounts(int reviews, int books) {}
@@ -1809,15 +1809,15 @@ assertEquals(2, counts.reviews());
 assertEquals(1, counts.books());
 ```
 
-Sau đó dùng context mới kiểm tra Book và Review đã bị xóa, Author vẫn còn.
+Then use a fresh context to verify both Book and Reviews are gone while Author remains.
 
-### Vì sao không đưa FK violation thành điều kiện thành công duy nhất?
+### Why Not Make FK Violation the Sole Success Criterion?
 
-Vì DB có thể có ON DELETE CASCADE trong môi trường khác, hoặc migration khác với test. Nếu test chủ động kiểm chứng FK bảo vệ phụ thuộc, phải dùng schema test tương ứng. Nếu use case cho phép DB cascade, test phải xác nhận Review biến mất đúng và không ảnh hưởng dữ liệu độc lập.
+Because the DB might have `ON DELETE CASCADE` in another environment, or migrations might differ from tests. If a test explicitly verifies FK protection of dependents, use the matching test schema. If the use case allows DB cascade, test that Reviews vanish properly without impacting independent data.
 
-## 36. Test 3: managed entity trở nên stale
+## 36. Test 3: Managed Entity Becomes Stale
 
-Một test minh họa tình huống:
+A test illustrating the scenario:
 
 ```java
 @Test
@@ -1842,10 +1842,10 @@ void bulkDeleteDoesNotUpdateOldJavaReference() {
 
         assertEquals(1, count);
 
-        // Đối tượng Java cũ không tự biến mất khỏi heap.
+        // The old Java object does not disappear from the heap automatically.
         assertEquals(oldTitle, book.getTitle());
 
-        // Kết thúc việc dùng managed graph trước khi đọc lại DB.
+        // Stop using the managed graph before re-reading the DB.
         em.clear();
 
         assertNull(em.find(Book.class, bookId));
@@ -1857,11 +1857,11 @@ void bulkDeleteDoesNotUpdateOldJavaReference() {
 }
 ```
 
-Test chứng minh sự khác nhau giữa Java reference đã được lưu trong biến và dữ liệu trong DB. Đừng viết code kỳ vọng `bulk DELETE` biến `book` thành null hoặc tự gọi `remove(book)` trong context.
+The test proves the difference between a Java reference held in a variable and data in the DB. Never write code expecting `bulk DELETE` to turn `book` into `null` or automatically invoke `remove(book)` in the context.
 
-Nếu test cần portable hơn giữa các provider, nên tập trung assertion vào **số lượng xóa và kết quả từ context mới sau commit**, thay vì các chi tiết internal context state ngay sau bulk DML. Java reference vẫn tồn tại vì không có thao tác Java nào xóa biến/object.
+If the test needs to be more portable across providers, focus assertions on the **deleted count and results from a fresh context after commit**, rather than internal context state immediately following bulk DML. The Java reference remains alive because no Java operation clears local variables/objects.
 
-## 37. Test 4: rollback bulk DELETE
+## 37. Test 4: Bulk DELETE Rollback
 
 ```java
 @Test
@@ -1895,33 +1895,33 @@ void rollbackPreservesDatabaseRow() {
 }
 ```
 
-Trong transaction, SQL DELETE có thể đã thực thi. Nhưng rollback thành công hoàn tác thay đổi thuộc transaction. Chỉ kiểm tra sau rollback bằng **context mới** mới thể hiện chính xác mục đích test.
+Inside the transaction, SQL DELETE may have executed. However, a successful rollback reverts transactional changes. Checking after rollback with a **fresh context** accurately reflects the test's intent.
 
-Nếu database có transaction khác đồng thời sửa/xóa Book đó, test cần fixture isolation để không nhầm nguyên nhân.
+If another database transaction concurrently modifies/deletes that Book, the test needs fixture isolation so causes are not confused.
 
-## 38. Test 5: bulk DELETE không chạy entity callback
+## 38. Test 5: Bulk DELETE Does Not Run Entity Callbacks
 
-Giả sử trong Book:
+Suppose `Book` has:
 
 ```java
 @PreRemove
 void beforeRemove() {
-    // Gọi audit hook hoặc tăng counter thử nghiệm.
+    // Call audit hook or increment test counter.
 }
 ```
 
-Khi test cần chứng minh khác biệt, có thể cấu hình một `EntityListener` theo đúng cơ chế test để đếm số lần callback chạy trong hai trường hợp:
+When a test needs to prove the difference, an `EntityListener` can be configured per the test mechanism to count callback invocations in two cases:
 
-1. `em.remove(book)` rồi flush/commit.
-2. `DELETE FROM Book b WHERE b.id = :id` rồi executeUpdate/commit.
+1. `em.remove(book)` then flush/commit.
+2. `DELETE FROM Book b WHERE b.id = :id` then `executeUpdate`/commit.
 
-Kỳ vọng theo ngữ nghĩa JPA: bulk DELETE **không tạo callback `@PreRemove` cho từng Book bị xóa**. Tuy nhiên, việc kiểm tra listener side effects phải được cô lập theo test và transaction; static counters toàn cục có thể gây race khi chạy test song song.
+Expectation under JPA semantics: bulk DELETE **does not trigger `@PreRemove` callbacks for each deleted Book**. However, verifying listener side effects must be isolated per test and transaction; global static counters can cause races when tests run in parallel.
 
-Nếu ứng dụng đang sử dụng audit framework riêng hoặc provider extension, kiểm tra cả audit rows/DB triggers để xác định cơ chế nào thực sự chịu trách nhiệm.
+If the application uses a dedicated audit framework or provider extension, inspect audit rows/DB triggers as well to verify which mechanism is actually responsible.
 
-## 39. Test 6: tenant boundary và điều kiện lọc
+## 39. Test 6: Tenant Boundary and Filter Conditions
 
-Nếu Book có `tenantId`, tạo fixture:
+If `Book` has `tenantId`, create fixture:
 
 ```text
 Tenant A: Book #1 ARCHIVED, createdAt=2020
@@ -1940,17 +1940,17 @@ JPQL:
 
 Assert:
 
-- Book #1 bị xóa.
-- Book #2 còn.
-- Book #3 còn.
+- Book #1 is deleted.
+- Book #2 remains.
+- Book #3 remains.
 - `deleted == 1`.
-- Không có dependent/shared data nào bị ảnh hưởng sai.
+- No dependent/shared data is improperly affected.
 
-**Đây là kiểm thử ranh giới phân quyền**, không chỉ test SQL. Trường `tenantId` phải được khai báo trong entity/migration của dự án khi áp dụng ví dụ.
+**This is an authorization boundary test**, not merely a SQL test. The `tenantId` field must be declared in the project's entity/migration when applying this example.
 
-## 40. Kiểm tra SQL thực tế và hiệu năng
+## 40. Inspecting Actual SQL and Performance
 
-JPA provider có thể phát:
+A JPA provider may emit:
 
 ```sql
 DELETE FROM books
@@ -1958,20 +1958,20 @@ WHERE status = ?
   AND created_at < ?;
 ```
 
-Đây chỉ là minh họa. Với inheritance, dialect, filter và mapping cụ thể, SQL có thể khác hoặc có nhiều statements.
+This is only illustrative. With inheritance, dialects, filters, and specific mappings, the SQL may differ or comprise multiple statements.
 
-Khi cần phân tích:
+When analyzing:
 
-- Bật SQL logging/statistics phù hợp.
-- Quan sát số statements.
-- Xác nhận bind parameters đúng trạng thái/cutoff/tenant.
-- Kiểm tra indexes trên các cột lọc.
-- Quan sát execution plan.
-- Theo dõi transaction duration, locks, WAL/log volume và replication lag.
-- Kiểm chứng FK/dependent handling.
-- Đo sau vài batch chứ không chỉ một lần xóa ít dữ liệu.
+- Enable appropriate SQL logging/statistics.
+- Observe statement counts.
+- Confirm bind parameters match status/cutoff/tenant.
+- Check indexes on filter columns.
+- Inspect the execution plan.
+- Monitor transaction duration, locks, WAL/log volume, and replication lag.
+- Verify FK/dependent handling.
+- Measure across multiple batches rather than a single small deletion.
 
-### Index có ý nghĩa gì?
+### What Do Indexes Mean Here?
 
 Query:
 
@@ -1981,122 +1981,122 @@ WHERE status = ?
   AND created_at < ?;
 ```
 
-có thể hưởng lợi từ index hỗ trợ lọc theo status/created_at, nhưng chi phí DELETE còn gồm cập nhật indexes, foreign key checks, triggers và DB maintenance. Không phải mọi index đều giúp DELETE nhanh hơn: quá nhiều index còn làm mỗi lần xóa tốn công duy trì hơn.
+may benefit from an index supporting filtering by `status`/`created_at`, yet DELETE cost also includes updating indexes, foreign key checks, triggers, and DB maintenance. Not every index speeds up DELETE: too many indexes make each deletion more expensive to maintain.
 
-Vì vậy, hãy đo trên dữ liệu gần production và xem execution plan phù hợp DB.
+Therefore, measure on production-like data and review the DB execution plan.
 
-## 41. Ma trận lựa chọn cách xóa
+## 41. Deletion Strategy Decision Matrix
 
-| Tình huống | Cách tiếp cận thường phù hợp |
+| Scenario | Typically Suitable Approach |
 | --- | --- |
-| Xóa một Book đã managed, cần callbacks | `em.remove(book)` |
-| Xóa hàng loạt Book độc lập theo điều kiện | JPQL bulk DELETE |
-| Xóa Book có Review và cần callbacks của Review | Xóa qua lifecycle JPA theo batch |
-| Xóa Book có Review nhưng không cần callback, DB có FK | Xóa Review trước trong transaction hoặc DB cascade có chủ đích |
-| Xóa theo ID và expected version | JPQL DELETE có predicate version + kiểm tra affected count |
-| Xóa hàng triệu bản ghi, cần giới hạn lock | Chia batch theo IDs/transaction |
-| Cần cú pháp DELETE JOIN/LIMIT riêng DB | Native SQL có kiểm soát và test dialect |
-| Cần soft delete/restore | Bulk UPDATE cờ hoặc domain workflow |
-| Cần audit và legal retention | Workflow archive/purge + audit/outbox |
-| Context đang giữ nhiều managed Book | Tách context, flush/clear có chủ đích |
-| Dữ liệu shared target còn được dùng | Chỉ xóa entity/association thuộc ownership, giữ shared target |
-| Hệ thống đa tenant | Có điều kiện tenant đáng tin và test giữ dữ liệu tenant khác |
+| Delete one managed Book needing callbacks | `em.remove(book)` |
+| Bulk delete independent Books by condition | JPQL bulk DELETE |
+| Delete Books with Reviews requiring Review callbacks | Delete via JPA lifecycle in batches |
+| Delete Books with Reviews, no callbacks needed, DB has FK | Delete Reviews first in transaction or intentional DB cascade |
+| Delete by ID and expected version | JPQL DELETE with version predicate + check affected count |
+| Delete millions of records, must limit locks | Batch by IDs/transactions |
+| Need DB-specific DELETE JOIN/LIMIT syntax | Controlled native SQL with dialect tests |
+| Need soft delete/restore | Bulk flag UPDATE or domain workflow |
+| Need audit and legal retention | Archive/purge workflow + audit/outbox |
+| Context holds many managed Books | Separate context, deliberate flush/clear |
+| Shared target still in use | Delete only owned entities/associations, keep shared target |
+| Multi-tenant system | Trusted tenant predicate and tests preserving other tenants' data |
 
 ---
 
-## 42. Những lỗi thường gặp
+## 42. Common Mistakes
 
-### Lỗi 1: Viết tên bảng SQL trong JPQL
+### Mistake 1: Writing SQL Table Names in JPQL
 
 ```java
 em.createQuery("DELETE FROM books WHERE status = 'ARCHIVED'");
 ```
 
-Nếu `books` là tên bảng, JPQL không tìm thấy entity tương ứng. Dùng `Book` và thuộc tính Java hoặc chuyển sang `createNativeQuery` khi muốn SQL.
+If `books` is a table name, JPQL finds no matching entity. Use `Book` and Java properties, or switch to `createNativeQuery` when SQL is desired.
 
-### Lỗi 2: Dùng `getResultList()` để xóa
+### Mistake 2: Using `getResultList()` to Delete
 
-JPQL DELETE phải thực thi qua `executeUpdate()`, không phải getResultList/getSingleResult.
+JPQL DELETE must be executed via `executeUpdate()`, not `getResultList`/`getSingleResult`.
 
-### Lỗi 3: Quên transaction
+### Mistake 3: Forgetting the Transaction
 
-Bulk DELETE cần transaction phù hợp. Với resource-local gọi begin/commit/rollback; với Spring/JTA dùng transaction manager.
+Bulk DELETE requires an appropriate transaction. For resource-local, call begin/commit/rollback; for Spring/JTA, use the transaction manager.
 
-### Lỗi 4: Quên WHERE
+### Mistake 4: Forgetting WHERE
 
-`DELETE FROM Book` có thể xóa mọi Book thuộc entity type. Guard tenant/status/cutoff và batch boundaries.
+`DELETE FROM Book` can delete all Books of the entity type. Guard tenant/status/cutoff and batch boundaries.
 
-### Lỗi 5: Nghĩ cascade REMOVE vẫn chạy
+### Mistake 5: Thinking Cascade REMOVE Still Runs
 
-JPQL bulk DELETE không gọi `em.remove()` cho từng Book nên không tự cascade tới Review theo JPA.
+JPQL bulk DELETE does not invoke `em.remove()` per Book, so it does not automatically cascade to Reviews via JPA.
 
-### Lỗi 6: Nghĩ orphanRemoval là DB trigger
+### Mistake 6: Thinking `orphanRemoval` Is a DB Trigger
 
-`orphanRemoval = true` không tự dọn child rows khi parent bị xóa bằng bulk DML; cần xử lý FK riêng.
+`orphanRemoval = true` does not automatically clean up child rows when a parent is deleted by bulk DML; FKs must be handled separately.
 
-### Lỗi 7: Dùng bulk DELETE và đòi `@PreRemove` được gọi
+### Mistake 7: Using Bulk DELETE and Expecting `@PreRemove` to Run
 
-Bulk DML không kích hoạt callbacks per-entity như thao tác remove bình thường.
+Bulk DML does not trigger per-entity callbacks like regular `remove` operations.
 
-### Lỗi 8: Quên first-level cache stale
+### Mistake 8: Forgetting Stale First-Level Cache
 
-Đã load Book trước khi bulk DELETE; sau đó getter/find trong cùng context có thể dùng state cũ. Dùng clear hoặc context mới.
+Loading a Book before bulk DELETE means getters/`find` in the same context afterward may use stale state. Use `clear` or a new context.
 
-### Lỗi 9: `clear()` khi còn pending changes
+### Mistake 9: Calling `clear()` While Pending Changes Exist
 
-Clear có thể làm mất các thay đổi chưa flush. Phải xác định cái gì cần lưu trước khi detach.
+`clear` can discard unflushed changes. Decide what needs saving before detaching.
 
-### Lỗi 10: Nghĩ `@Version` tự kiểm tra
+### Mistake 10: Thinking `@Version` Checks Automatically
 
-Bulk DELETE không tự dùng version của từng managed Book. Khi cần optimistic condition, bổ sung WHERE version có chủ đích.
+Bulk DELETE does not automatically check each managed Book's version. Add a `WHERE` version condition intentionally when optimistic checking is needed.
 
-### Lỗi 11: Dùng `setMaxResults(100)` như DELETE LIMIT
+### Mistake 11: Using `setMaxResults(100)` as a DELETE LIMIT
 
-Không portable. Chọn IDs bằng SELECT có limit rồi DELETE theo batch trong transaction phù hợp.
+Not portable. Select IDs with an ordered limited `SELECT`, then `DELETE` in batches inside an appropriate transaction.
 
-### Lỗi 12: Xóa dependent ở transaction khác
+### Mistake 12: Deleting Dependents in a Separate Transaction
 
-Nếu child DELETE commit nhưng parent DELETE thất bại, graph bị phá. Dùng cùng transaction khi cần atomicity.
+If the child DELETE commits and the parent DELETE fails, the graph is broken. Use the same transaction when atomicity is needed.
 
-### Lỗi 13: Chọn IDs rồi xóa mà bỏ qua concurrent changes
+### Mistake 13: Selecting IDs and Deleting Without Considering Concurrent Changes
 
-Trạng thái có thể đổi giữa chọn target và xóa. Dùng condition/locking/isolation phù hợp.
+Status can change between selecting targets and deleting. Use appropriate conditions/locking/isolation.
 
-### Lỗi 14: Query sai tenant
+### Mistake 14: Querying the Wrong Tenant
 
-Một DELETE đúng cú pháp có thể xóa dữ liệu của tenant khác. Điều kiện tenant phải đến từ context phân quyền đáng tin.
+A syntactically valid DELETE can wipe another tenant's data. Tenant conditions must come from a trusted authorization context.
 
-### Lỗi 15: Chỉ assert số hàng bị xóa
+### Mistake 15: Asserting Only the Deleted Row Count
 
-`deleted == 1` không chứng minh đã xóa đúng entity. Kiểm tra ID cần xóa và ID bắt buộc còn.
+`deleted == 1` does not prove the right entity was deleted. Check that the target ID is gone and protected IDs remain.
 
-### Lỗi 16: Kiểm tra bằng cùng persistence context
+### Mistake 16: Verifying in the Same Persistence Context
 
-Managed Book cũ có thể stale; test sau commit phải dùng EntityManager mới.
+An old managed `Book` may be stale; post-commit checks must use a new `EntityManager`.
 
-### Lỗi 17: Nghĩ rollback sẽ hoàn tác setters
+### Mistake 17: Thinking Rollback Reverts Setters
 
-Database rollback thay đổi thuộc transaction; Java object không tự trở lại trạng thái ban đầu.
+Database rollback reverts transactional DB changes; Java objects do not automatically revert to their initial state.
 
-### Lỗi 18: Tự động gọi `merge()` trên Book đã bị bulk DELETE
+### Mistake 18: Automatically Calling `merge()` on a Bulk-Deleted Book
 
-Graph stale có thể gây exception hoặc persistence behavior không mong muốn. Không tái sử dụng entity đã xóa như dữ liệu hiện hành.
+A stale graph can cause exceptions or unexpected persistence behavior. Do not reuse deleted entities as active data.
 
-### Lỗi 19: Dùng DB cascade mà kỳ vọng callback Java
+### Mistake 19: Using DB Cascade While Expecting Java Callbacks
 
-ON DELETE CASCADE hoạt động ở database; không tự chạy JPA `@PreRemove` cho dependent rows.
+`ON DELETE CASCADE` operates in the database; it does not automatically run JPA `@PreRemove` for dependent rows.
 
-### Lỗi 20: Dùng JPQL DELETE khi nghiệp vụ chỉ muốn archive
+### Mistake 20: Using JPQL DELETE When Business Only Wants Archiving
 
-DELETE xóa vật lý; nếu cần khôi phục/giữ dữ liệu, dùng workflow soft-delete/retention.
+`DELETE` removes rows physically; if recovery/retention is needed, use a soft-delete/retention workflow.
 
-## 43. Bài tập thực hành
+## 43. Practice Exercises
 
-### Bài tập 1: Cú pháp cơ bản
+### Exercise 1: Basic Syntax
 
-**Yêu cầu:** Xóa mọi Book có `status = ARCHIVED` và `createdAt` trước ngày 01/01/2023.
+**Requirement:** Delete all Books with `status = ARCHIVED` and `createdAt` before `2023-01-01`.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ```java
 int deleted = em.createQuery(
@@ -2109,51 +2109,51 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Thực hiện trong transaction và commit/rollback phù hợp.
+Execute within a transaction with proper commit/rollback.
 
-### Bài tập 2: Đọc kiểu kết quả
+### Exercise 2: Return Type
 
-**Câu hỏi:** `executeUpdate()` trả `List<Book>` hay `int`?
+**Question:** Does `executeUpdate()` return `List<Book>` or `int`?
 
-**Đáp án:** Trả `int` biểu thị số entity được xóa theo query contract. Không trả Book instances đã xóa.
+**Answer:** It returns `int`, indicating the number of deleted entities per the query contract. It does not return deleted `Book` instances.
 
-### Bài tập 3: Callback
+### Exercise 3: Callbacks
 
-Có `@PreRemove` trên Book; job dùng JPQL DELETE.
+`@PreRemove` is on `Book`; a job uses JPQL DELETE.
 
-**Câu hỏi:** Callback có tự chạy cho mỗi Book không?
+**Question:** Does the callback run automatically for every Book?
 
-**Đáp án:** Không. Bulk DML bỏ qua per-entity lifecycle callbacks. Nếu bắt buộc phải chạy, dùng `em.remove()` theo batch hoặc thiết kế audit độc lập.
+**Answer:** No. Bulk DML bypasses per-entity lifecycle callbacks. If execution is mandatory, use `em.remove()` in batches or design independent auditing.
 
-### Bài tập 4: OrphanRemoval
+### Exercise 4: OrphanRemoval
 
-Book có danh sách Review với `orphanRemoval = true`. Bulk DELETE Book thất bại do foreign key.
+`Book` has a list of `Review` with `orphanRemoval = true`. Bulk DELETE on `Book` fails due to foreign key.
 
-**Câu hỏi:** Vì sao?
+**Question:** Why?
 
-**Đáp án:** Bulk DELETE không tự kích hoạt orphan removal/cascade JPA. Review vẫn tham chiếu Book ở DB. Xóa Review trước trong cùng transaction hoặc dùng DB cascade nếu chính sách cho phép.
+**Answer:** Bulk DELETE does not automatically trigger JPA orphan removal/cascading. Reviews still reference Book in the DB. Delete Reviews first in the same transaction or use DB cascade if policy allows.
 
-### Bài tập 5: Managed entity stale
+### Exercise 5: Stale Managed Entity
 
-Book #42 đã load, sau đó JPQL bulk DELETE Book #42.
+Book #42 is loaded, then JPQL bulk DELETE removes Book #42.
 
-**Câu hỏi:** `book.getTitle()` còn trả dữ liệu cũ có chứng minh DELETE thất bại không?
+**Question:** Does `book.getTitle()` still returning old data prove DELETE failed?
 
-**Đáp án:** Không. Java object vẫn tồn tại. Kiểm chứng từ context mới sau commit.
+**Answer:** No. The Java object still exists. Verify from a fresh context after commit.
 
-### Bài tập 6: Flush và clear
+### Exercise 6: Flush and Clear
 
-Một service sửa giá của Book #43, sau đó bulk DELETE Book cũ và gọi `em.clear()`.
+A service updates the price of Book #43, then bulk-deletes old Books and calls `em.clear()`.
 
-**Câu hỏi:** Nguy cơ nào nếu chưa flush thay đổi giá?
+**Question:** What is the risk if the price change was not flushed?
 
-**Đáp án:** `clear()` có thể detach Book #43 và làm mất pending change. Cần xác định có nên flush trước bulk/clear hoặc tách đơn vị công việc.
+**Answer:** `clear()` can detach Book #43 and discard the pending change. Decide whether to flush before bulk/clear or split units of work.
 
-### Bài tập 7: Delete theo Author
+### Exercise 7: Delete by Author
 
-**Yêu cầu:** Xóa Book của Author có tên “An” bằng JPQL mà không JOIN trực tiếp trong outer DELETE.
+**Requirement:** Delete Books by Author named "An" using JPQL without a direct `JOIN` in the outer DELETE.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 "DELETE FROM Book b " +
@@ -2162,117 +2162,117 @@ Một service sửa giá của Book #43, sau đó bulk DELETE Book cũ và gọi
 ")"
 ```
 
-Nếu Book có Reviews và FK không cascade, vẫn phải xử lý dependents.
+If Books have Reviews and the FK does not cascade, dependents must still be handled.
 
-### Bài tập 8: Version
+### Exercise 8: Version
 
-Book #42 version 5, client gửi expectedVersion 4.
+Book #42 has version 5; the client sends `expectedVersion` 4.
 
-**Câu hỏi:** Dùng query nào để từ chối xóa khi version không khớp?
+**Question:** Which query rejects deletion when the version mismatches?
 
-**Đáp án:**
+**Answer:**
 
 ```java
 "DELETE FROM Book b " +
 "WHERE b.id = :id AND b.version = :expectedVersion"
 ```
 
-Bind expectedVersion=4 và kiểm tra count bằng 0. Cần xử lý không tồn tại/không đủ quyền theo chính sách.
+Bind `expectedVersion=4` and check for count `0`. Handle not-found vs. unauthorized per policy.
 
-### Bài tập 9: Giới hạn 100 hàng
+### Exercise 9: Limiting to 100 Rows
 
-**Câu hỏi:** Có thể dựa vào `setMaxResults(100)` trên JPQL DELETE không?
+**Question:** Can you rely on `setMaxResults(100)` on JPQL DELETE?
 
-**Đáp án:** Không nên. Chọn tối đa 100 IDs bằng SELECT có order, sau đó DELETE theo `IN :ids` trong transaction phù hợp; phải xét concurrency/child rows.
+**Answer:** No. Select up to 100 IDs with an ordered `SELECT`, then `DELETE` via `IN :ids` in an appropriate transaction; account for concurrency and child rows.
 
-### Bài tập 10: Rollback
+### Exercise 10: Rollback
 
-Bulk DELETE trả 12 và sau đó transaction rollback.
+Bulk DELETE returns 12 and the transaction then rolls back.
 
-**Câu hỏi:** Có thể khẳng định 12 Book đã bị xóa bền vững không?
+**Question:** Can we claim 12 Books were durably deleted?
 
-**Đáp án:** Không. Khi rollback thành công, thay đổi DB thuộc transaction bị hoàn tác. `executeUpdate()` không phải commit.
+**Answer:** No. On a successful rollback, DB changes within the transaction are reverted. `executeUpdate()` is not a commit.
 
-### Bài tập 11: Tenant
+### Exercise 11: Tenant
 
-Hai tenant có Book ARCHIVED cùng thời điểm. Job cleanup chạy cho tenant A.
+Two tenants have `ARCHIVED` Books at the same timestamp. The cleanup job runs for tenant A.
 
-**Câu hỏi:** Cần test gì?
+**Question:** What must be tested?
 
-**Đáp án:** Book đủ điều kiện của tenant A bị xóa; mọi Book của tenant B vẫn còn. Không chỉ assert số lượng xóa.
+**Answer:** Eligible Books of tenant A are deleted; all Books of tenant B remain. Do not assert only the deleted count.
 
-### Bài tập 12: SQL statement và entity count
+### Exercise 12: SQL Statements and Entity Count
 
-Có inheritance JOINED; provider phát hai SQL DELETE statements để xóa một loại entity.
+`JOINED` inheritance is used; the provider issues two SQL DELETE statements to delete one entity type.
 
-**Câu hỏi:** `executeUpdate()` có bắt buộc bằng tổng số SQL rows từ hai câu DELETE không?
+**Question:** Must `executeUpdate()` equal the sum of SQL row counts from the two DELETE statements?
 
-**Đáp án:** Không. Contract nói về số entity bị tác động; các SQL physical rows/statements tùy mapping/provider.
+**Answer:** No. The contract specifies the number of affected entities; physical SQL rows/statements depend on mapping/provider.
 
-### Bài tập 13: Soft delete
+### Exercise 13: Soft Delete
 
-Business yêu cầu Book vẫn có thể restore trong 30 ngày.
+Business requires Books to remain restorable for 30 days.
 
-**Câu hỏi:** Bulk DELETE vật lý có phù hợp khi người dùng vừa nhấn Delete không?
+**Question:** Is physical bulk DELETE suitable immediately when a user clicks Delete?
 
-**Đáp án:** Thường không. Nên đánh dấu deleted/archived và purge vật lý sau retention theo policy.
+**Answer:** Usually not. Mark as deleted/archived and physically purge after retention per policy.
 
-### Bài tập 14: Xóa theo batch không dùng OFFSET tăng dần
+### Exercise 14: Batch Deletion Without Increasing OFFSET
 
-Một job mỗi batch DELETE 500 Book đủ điều kiện. Sau batch đầu, query tiếp dùng OFFSET 500.
+A job deletes 500 eligible Books per batch. After the first batch, the next query uses `OFFSET 500`.
 
-**Câu hỏi:** Vì sao có thể bỏ sót?
+**Question:** Why can records be skipped?
 
-**Đáp án:** Tập kết quả đã rút ngắn do delete; OFFSET 500 bỏ qua những record lẽ ra nằm ở đầu tập còn lại. Chọn trang đầu mỗi lần hoặc keyset strategy phù hợp.
+**Answer:** The result set shrinks due to deletion; `OFFSET 500` skips records that shifted to the front of the remaining set. Take the first page each iteration or use an appropriate keyset strategy.
 
-### Bài tập 15: Audit
+### Exercise 15: Auditing
 
-Hệ thống muốn biết chính xác những Book IDs vừa bị xóa. Bulk DELETE chỉ trả count.
+The system needs to know the exact Book IDs just deleted. Bulk DELETE returns only a count.
 
-**Câu hỏi:** Cần thiết kế thế nào?
+**Question:** How should this be designed?
 
-**Đáp án:** Chọn/ghi nhận IDs hoặc audit rows một cách nhất quán với transaction trước khi delete; không suy ID từ `executeUpdate()`. Nếu có concurrency, phải kiểm soát tập target để audit tương ứng dữ liệu thực sự bị xóa.
+**Answer:** Select/record IDs or audit rows consistently with the transaction prior to deletion; do not infer IDs from `executeUpdate()`. Under concurrency, control the target set so audits match the actually deleted data.
 
 ---
 
-## 44. Checklist trước khi chạy JPQL bulk DELETE
+## 44. Pre-Execution Checklist for JPQL Bulk DELETE
 
-1. **Đây là entity name hay table name?** JPQL dùng entity.
-2. **Có WHERE đủ chặt không?** Tenant, trạng thái, cutoff, điều kiện giữ lại?
-3. **Nếu không có WHERE, có thực sự muốn xóa mọi entity type không?**
-4. **Query được thực thi bằng `executeUpdate()` chứ?**
-5. **Transaction đang hoạt động và persistence context đã tham gia phù hợp chưa?**
-6. **Các parameters được bind đúng type, tránh nối input chưa kiểm soát không?**
-7. **Có dependent child rows với foreign key không?**
-8. **Có định dùng JPA cascade/orphanRemoval mà bulk DELETE không chạy không?**
-9. **Nếu cần xóa child trước, các bước có cùng transaction không?**
-10. **Có shared entities không được xóa (Author, Product, Category...) không?**
-11. **Có DB ON DELETE CASCADE/trigger cần tính đến không?**
-12. **Có lifecycle callbacks, audit hoặc domain events bắt buộc không?**
-13. **Có `@Version`/optimistic locking cần kiểm tra tường minh không?**
-14. **Có managed entities đang load sẽ stale sau DELETE không?**
-15. **Có pending managed changes cần flush trước khi clear không?**
-16. **Ai sở hữu EntityManager và ai được phép clear nó?**
-17. **Có second-level/query/application cache cần invalidation không?**
-18. **Có dùng `setMaxResults` sai như DELETE LIMIT không?**
-19. **Tập IDs có vượt giới hạn bind parameters không?**
-20. **DELETE có đủ nhỏ để không giữ lock/transaction quá lâu không?**
-21. **Có dry-run count/ngưỡng bảo vệ và kill switch cho cleanup job không?**
-22. **Có kiểm soát concurrency giữa chọn IDs và DELETE không?**
-23. **Có chính sách rollback/retry rõ ràng khi constraint/deadlock lỗi không?**
-24. **Có soft delete/retention/legal hold trước purge vật lý không?**
-25. **Có test kết quả sau commit bằng context mới không?**
-26. **Có test rollback và not-found/zero-result không?**
-27. **Có test giữ dữ liệu không khớp điều kiện không?**
-28. **Có test không xóa nhầm tenant/shared target không?**
-29. **Có đo SQL, DB locking, WAL và replication lag trên dữ liệu thực tế không?**
-30. **Có đường khôi phục hoặc audit phù hợp cho dữ liệu quan trọng không?**
+1. **Is it an entity name or a table name?** JPQL uses entity names.
+2. **Is the WHERE clause tight enough?** Tenant, status, cutoff, retention predicates?
+3. **If there is no WHERE clause, do you really intend to delete every entity of this type?**
+4. **Is the query executed via `executeUpdate()`?**
+5. **Is a transaction active and has the persistence context joined properly?**
+6. **Are parameters bound with the right types, avoiding unvalidated string concatenation?**
+7. **Are there dependent child rows with foreign keys?**
+8. **Are you expecting JPA cascade/`orphanRemoval` that bulk DELETE will not run?**
+9. **If children must be deleted first, are all steps in the same transaction?**
+10. **Are there shared entities that must not be deleted (Author, Product, Category, etc.)?**
+11. **Are there DB `ON DELETE CASCADE` rules or triggers to account for?**
+12. **Are lifecycle callbacks, auditing, or domain events required?**
+13. **Does `@Version`/optimistic locking need explicit checking?**
+14. **Will loaded managed entities become stale after DELETE?**
+15. **Are there pending managed changes to flush before `clear`?**
+16. **Who owns the `EntityManager` and who is allowed to clear it?**
+17. **Are there second-level/query/application caches needing invalidation?**
+18. **Is `setMaxResults` being misused as a DELETE LIMIT?**
+19. **Does the ID list exceed bind parameter limits?**
+20. **Is the DELETE small enough not to hold locks/transactions too long?**
+21. **Are there dry-run counts/guardrail thresholds and a kill switch for cleanup jobs?**
+22. **Is concurrency controlled between selecting IDs and executing DELETE?**
+23. **Is there a clear rollback/retry policy for constraint/deadlock errors?**
+24. **Are soft delete/retention/legal holds honored before physical purge?**
+25. **Are post-commit results tested in a fresh context?**
+26. **Are rollback and not-found/zero-result cases tested?**
+27. **Are non-matching records tested to confirm preservation?**
+28. **Are tests verifying no accidental deletion of other tenants or shared targets?**
+29. **Have SQL, DB locking, WAL, and replication lag been measured on realistic data?**
+30. **Is there an appropriate recovery path or audit trail for critical data?**
 
-Checklist này không yêu cầu mọi job phải phức tạp. Nó giúp nhận diện ranh giới nơi một câu `DELETE` tưởng như ngắn gọn có thể phá vỡ các bảo đảm của entity lifecycle và toàn vẹn dữ liệu.
+This checklist does not require every job to be complex. It helps identify boundaries where a deceptively brief `DELETE` statement can break entity lifecycle guarantees and data integrity.
 
-## Kết luận
+## Conclusion
 
-**JPQL bulk DELETE** là công cụ hiệu quả để xóa nhiều entity theo điều kiện:
+**JPQL bulk DELETE** is an efficient tool for deleting many entities by condition:
 
 ```java
 int affected = em.createQuery(
@@ -2282,10 +2282,10 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Nó dùng **entity name và thuộc tính JPA**, thực thi qua **`executeUpdate()`** trong transaction, và trả số entity bị tác động. Vì không phải tải từng entity, bulk DELETE thường phù hợp với cleanup jobs và các thao tác xóa có số lượng lớn.
+It uses **JPA entity names and properties**, executes via **`executeUpdate()`** inside a transaction, and returns the number of affected entities. Because it avoids loading individual entities, bulk DELETE is well-suited for cleanup jobs and high-volume deletions.
 
-Tuy nhiên, điều quyết định tính đúng là những gì bulk DELETE **không làm**: nó không tự cascade REMOVE/orphanRemoval theo từng entity, không tự gọi `@PreRemove`/`@PostRemove`, không tự áp dụng optimistic locking `@Version` như `em.remove()`, và không đồng bộ những managed objects đang nằm trong persistence context. Database foreign keys, DB cascades và triggers vẫn có hiệu lực theo schema.
+However, what determines correctness is what bulk DELETE **does not do**: it does not automatically apply per-entity cascade REMOVE/`orphanRemoval`, does not automatically invoke `@PreRemove`/`@PostRemove`, does not automatically enforce `@Version` optimistic locking like `em.remove()`, and does not synchronize managed objects already in the persistence context. Database foreign keys, DB cascades, and triggers still remain active per the schema.
 
-Với graph có dependent entities, cần **xóa child trước trong cùng transaction**, dùng DB cascade có chủ đích, hoặc chọn `em.remove()` khi lifecycle semantics quan trọng. Với context đang có state, cần xác định **flush trước và clear sau** khi phù hợp, hoặc dùng transaction/EntityManager mới để tránh stale state. Với job xóa khối lượng lớn, cần batch, kiểm soát concurrency, tenant boundary, retention, audit và khả năng rollback.
+For graphs with dependent entities, **delete children first in the same transaction**, use DB cascades intentionally, or choose `em.remove()` when lifecycle semantics matter. For contexts holding existing state, decide whether to **flush before and clear after** when appropriate, or use a fresh transaction/`EntityManager` to avoid stale state. For high-volume deletion jobs, ensure batching, concurrency control, tenant boundaries, retention, auditing, and rollback safety.
 
-Hãy nhớ bốn câu hỏi trước mọi bulk DELETE: **“Tôi thực sự muốn xóa entity nào? Những entity/quan hệ nào phải được giữ? Persistence context còn phản ánh DB sau thao tác không? Tôi đã xác minh kết quả sau commit trong context mới chưa?”**. Trả lời rõ chúng giúp tận dụng hiệu năng của JPQL DELETE mà không đánh đổi tính toàn vẹn và an toàn dữ liệu.
+Keep four questions in mind before every bulk DELETE: **"Which entities do I actually intend to delete? Which entities/relationships must be preserved? Will the persistence context still reflect the DB afterward? Have I verified the post-commit outcome in a fresh context?"** Answering them clearly lets you leverage the performance of JPQL DELETE without sacrificing data integrity and safety.

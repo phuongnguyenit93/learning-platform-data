@@ -1,57 +1,57 @@
-# on-end và dữ liệu kết quả của flow
+# `on-end` and Flow Output Data
 
-Trong chương **Vòng đời thực thi**, `on-end` là hook ở cấp flow, được thực thi khi một lần thực thi flow đi đến điểm kết thúc. Hook này phù hợp với công việc chung cần thực hiện khi hành trình hoàn tất, chẳng hạn ghi nhận kết quả kết thúc, phát tín hiệu audit hoặc dọn dữ liệu tạm thuộc flow. Dữ liệu kết quả mà flow trả cho nơi gọi được khai báo riêng tại `end-state` bằng các phần tử `output`. Hai cơ chế liên quan đến cùng thời điểm kết thúc nhưng có trách nhiệm khác nhau: `on-end` thực hiện hành động cuối vòng đời, còn `output` xác định dữ liệu được trả ra.
+In the **Execution Lifecycle** chapter, `on-end` is a flow-level hook executed when a flow execution reaches an end point. This hook fits shared tasks needed when the journey completes, such as recording completion outcomes, emitting audit signals, or cleaning up flow-owned temporary data. Output data returned by the flow to its caller is declared separately on an `end-state` using `output` elements. Both mechanisms relate to completion time, yet have distinct responsibilities: `on-end` runs end-of-lifecycle actions, whereas `output` defines returned data.
 
-Module `SPRING_WEB_FLOW` hướng tới việc mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên; tích hợp Spring MVC; kiểm thử và phục hồi luồng khi gặp lỗi. Hiểu `on-end` cùng flow output giúp kết thúc một hành trình có chủ đích, đồng thời truyền một kết quả nhỏ, rõ ràng sang flow cha hoặc thành phần khởi chạy flow.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys with states, events, transitions, and subflows; practicing form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery. Understanding `on-end` alongside flow outputs helps conclude a journey intentionally while passing a small, explicit result back to the parent flow or flow launcher.
 
-## 1. `on-end` thuộc vòng đời của flow
+## 1. `on-end` Belongs to the Flow Lifecycle
 
-Một flow có thể đi qua nhiều state trước khi kết thúc. Các state có thể rời đi để chuyển sang state khác; việc đó không làm flow kết thúc. Chỉ khi execution đi tới một `end-state` thì lần thực thi flow mới hoàn tất theo đường kết thúc được định nghĩa.
+A flow can pass through many states before ending. Leaving a state to transition to another state does not end the flow. Only when the execution reaches an `end-state` does that flow execution finish along a defined terminal path.
 
-`on-end` được khai báo ở cấp flow và gắn với việc flow kết thúc, không gắn với một state cụ thể hay một event duy nhất. Vì thế, nếu flow có nhiều end state như `bookingConfirmed`, `bookingCancelled` và `bookingExpired`, hook `on-end` là nơi đặt hành động chung cho các trường hợp kết thúc đó. Nếu hành động chỉ đúng với một kết quả, hãy đặt nó ở transition hoặc action gắn với end state tương ứng.
+`on-end` is declared at flow level and tied to flow completion—not to a single state or single event. Thus, if a flow has multiple end states such as `bookingConfirmed`, `bookingCancelled`, and `bookingExpired`, `on-end` is the place for actions common across those endings. If an action applies to only one outcome, place it on the corresponding transition or an action tied to that specific end state.
 
-Ví dụ, một flow đặt chỗ có thể kết thúc theo hai cách:
+For example, a booking flow might end in two ways:
 
-- `bookingConfirmed`: đặt chỗ đã được xác nhận.
-- `bookingCancelled`: người dùng hủy trước khi xác nhận.
+- `bookingConfirmed`: the booking was confirmed.
+- `bookingCancelled`: the user canceled before confirming.
 
-Cả hai đều kết thúc flow, nhưng kết quả nghiệp vụ khác nhau. Hook `on-end` có thể ghi nhận rằng lần thực thi đã kết thúc; còn việc xác nhận đặt chỗ chỉ được thực hiện ở nhánh xác nhận. Không nên đặt logic tạo đặt chỗ vào `on-end` nếu nhánh hủy cũng đi qua hook đó.
+Both terminate the flow, yet their business outcomes differ. `on-end` can log that the execution ended, while booking confirmation itself runs only on the confirmation branch. Never put booking creation logic inside `on-end` if the cancel branch also triggers that hook.
 
-`on-end` cũng không phải một khối `finally` được bảo đảm chạy trong mọi sự cố của tiến trình. Nó tham gia vào lifecycle khi flow kết thúc theo cơ chế thực thi bình thường. JVM dừng đột ngột, máy chủ mất điện, session bị xóa, execution hết hạn hoặc trạng thái không thể khôi phục có thể khiến hook không được thực thi. Các công việc cần bảo đảm bền vững phải có cơ chế ở tầng nghiệp vụ và lưu trữ.
+`on-end` is also not a `finally` block guaranteed to run in every process failure. It participates in the lifecycle when the flow ends via normal execution. Abrupt JVM termination, server power loss, cleared sessions, expired executions, or unrecoverable state can prevent the hook from running. Work requiring durable guarantees needs mechanisms at the business and persistence layers.
 
-## 2. Phân biệt `on-end`, `on-exit` và `end-state`
+## 2. Distinguishing `on-end`, `on-exit`, and `end-state`
 
-Ba khái niệm này dễ bị nhầm vì đều xuất hiện gần thời điểm một hành trình rời khỏi phần xử lý hiện tại.
+These three concepts are easily confused because all appear near the moment a journey leaves its current processing step.
 
-| Thành phần | Phạm vi | Mục đích |
+| Element | Scope | Purpose |
 |---|---|---|
-| `on-exit` | Một state | Thực hiện hành động khi rời state đó, bất kể transition hợp lệ nào được chọn |
-| `end-state` | Điểm kết thúc cụ thể của flow | Xác định flow kết thúc theo kết quả/event nào; có thể khai báo view và dữ liệu output |
-| `on-end` | Toàn bộ flow | Thực hiện hành động chung khi flow kết thúc |
+| `on-exit` | One state | Executes actions when leaving that state, regardless of which valid transition is taken |
+| `end-state` | Specific flow termination point | Defines which outcome/event ends the flow; can declare a view and output data |
+| `on-end` | Entire flow | Executes shared actions when the flow ends |
 
-Ví dụ, khi flow rời state nhập thông tin để sang state xem lại, `on-exit` của state nhập liệu có thể ghi nhận thời điểm rời bước. Flow vẫn tiếp tục chạy. Sau đó, khi người dùng xác nhận và flow đi tới `bookingConfirmed`, `on-end` của flow được thực thi vì lần thực thi đã kết thúc.
+For example, when a flow leaves an input state for a review state, the input state's `on-exit` can record the step exit timestamp. The flow keeps running. Later, when the user confirms and the flow enters `bookingConfirmed`, the flow's `on-end` executes because the execution has ended.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-    A[Flow đang chạy] --> B[State nhập liệu]
-    B --> C[Transition sang state xem lại]
-    C --> D[on-exit của state nhập liệu]
-    D --> E[State xem lại]
-    E --> F{Kết quả cuối cùng}
-    F -->|Xác nhận| G[End-state bookingConfirmed]
-    F -->|Hủy| H[End-state bookingCancelled]
-    G --> I[on-end của flow]
+    A[Flow running] --> B[Input state]
+    B --> C[Transition to review state]
+    C --> D[Input state on-exit]
+    D --> E[Review state]
+    E --> F{Final outcome}
+    F -->|Confirm| G[End-state bookingConfirmed]
+    F -->|Cancel| H[End-state bookingCancelled]
+    G --> I[Flow on-end]
     H --> I
-    I --> J[Flow kết thúc và trả outcome]
+    I --> J[Flow ends and returns outcome]
 ```
 
-Sơ đồ nhấn mạnh rằng `on-exit` có thể chạy nhiều lần trong một flow nếu nhiều state được rời, trong khi `on-end` gắn với việc kết thúc lần thực thi flow. Một state chuyển sang state tiếp theo không làm `on-end` chạy.
+The diagram highlights that `on-exit` can run multiple times within a flow as multiple states are exited, whereas `on-end` is tied to terminating the flow execution. Transitioning from one state to the next does not trigger `on-end`.
 
-## 3. Khai báo `on-end` trong flow definition
+## 3. Declaring `on-end` in a Flow Definition
 
-`on-end` được khai báo ở cấp cao nhất bên trong flow definition. Các action con có thể dùng `evaluate` để gọi bean hoặc expression trong flow context. Ví dụ sau minh họa hook ghi nhận kết quả kết thúc:
+`on-end` is declared at the top level inside the flow definition. Child actions can use `evaluate` to invoke beans or expressions in the flow context. The example below illustrates a hook recording completion outcomes:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -76,9 +76,9 @@ Sơ đồ nhấn mạnh rằng `on-exit` có thể chạy nhiều lần trong m�
 </flow>
 ```
 
-`bookingActions` là bean do ứng dụng cung cấp. `recordFlowEnd` được gọi khi flow kết thúc qua một trong các end state. Cú pháp XML, namespace, cách đăng ký bean và expression phải khớp phiên bản Spring Web Flow của ứng dụng; ví dụ tập trung vào vị trí cấp flow của hook.
+`bookingActions` is an application-provided bean. `recordFlowEnd` is invoked when the flow finishes through any of its end states. XML syntax, namespaces, bean registration, and expressions must match your application's Spring Web Flow version; the example focuses on the hook's flow-level placement.
 
-Một action Java có thể đọc thông tin cần thiết từ flow context:
+A Java action can read needed details from the flow context:
 
 ```java
 public class BookingActions {
@@ -98,15 +98,15 @@ public class BookingActions {
 }
 ```
 
-Đây là phác thảo để minh họa cách action truy cập flow context. Constructor injection, kiểu trả về và API truy cập flow phụ thuộc cấu hình, phiên bản dự án. Nên giữ method ngắn, có tên mô tả rõ và chuyển quy tắc nghiệp vụ sang service/domain layer. Tránh đặt truy vấn, tính toán hoặc chuỗi thao tác dài trực tiếp trong expression XML.
+This is a sketch showing how an action accesses the flow context. Constructor injection, return types, and flow-access APIs depend on project configuration and version. Keep methods short with descriptive names and delegate business rules to the service/domain layer. Avoid placing queries, computations, or long operation chains directly in XML expressions.
 
-`on-end` là hook chung, do đó action cần xem xét liệu nó có thể được gọi cho mọi end state hay không. Nếu cần biết flow kết thúc theo kết quả nào, hãy thiết kế cách lấy kết quả từ context phù hợp với phiên bản hoặc ghi nhận kết quả tại từng nhánh kết thúc. Không suy đoán trạng thái chỉ từ việc hook đã được gọi.
+Because `on-end` is a shared hook, consider whether the action applies to every end state. If you need to know which outcome ended the flow, retrieve the outcome from the context per your version's API or record the outcome on each terminal branch. Never guess state merely from the hook being called.
 
-## 4. Khai báo dữ liệu kết quả bằng `output`
+## 4. Declaring Result Data With `output`
 
-Flow output là tập hợp các giá trị mà end state công bố khi flow kết thúc. Trong định nghĩa flow, mỗi `<output>` có tên và expression xác định giá trị. Output được khai báo tại end state cụ thể vì mỗi kết quả kết thúc có thể trả dữ liệu khác nhau.
+Flow output is the set of values published by an end state when the flow ends. In the flow definition, each `<output>` has a name and an expression defining its value. Outputs are declared on specific end states because different outcomes can return different data.
 
-Ví dụ, sau khi xác nhận đặt chỗ, flow chỉ cần trả mã đặt chỗ và trạng thái:
+For example, after confirming a booking, the flow only needs to return the booking ID and status:
 
 ```xml
 <end-state id="bookingConfirmed" view="booking/confirmation">
@@ -121,17 +121,17 @@ Ví dụ, sau khi xác nhận đặt chỗ, flow chỉ cần trả mã đặt ch
 </end-state>
 ```
 
-Ở đây, `bookingConfirmed` trả ba thuộc tính; `bookingCancelled` chỉ trả trạng thái. Đây là hợp đồng kết quả của từng end state. Biểu thức `value` được đánh giá trong ngữ cảnh flow theo cấu hình expression của ứng dụng. Hãy kiểm tra tên biến và cú pháp với phiên bản đang dùng.
+Here, `bookingConfirmed` returns three attributes; `bookingCancelled` returns only the status. This is the result contract of each end state. `value` expressions evaluate in the flow context per the application's expression configuration. Verify variable names and syntax against your active version.
 
-Output có thể là dữ liệu nguyên thủy, chuỗi, mã định danh hoặc DTO nhỏ có cấu trúc rõ. Nên ưu tiên các giá trị ổn định, dễ kiểm tra và đủ cho nơi gọi thực hiện bước tiếp theo. Không nên trả toàn bộ entity đang được quản lý bởi persistence context, đối tượng chứa tài nguyên mở hoặc một object graph lớn.
+Outputs can be primitives, strings, identifiers, or small well-structured DTOs. Prefer stable, testable values sufficient for the caller's next step. Avoid returning persistence-managed entities, objects holding open resources, or large object graphs.
 
-Output không đồng nghĩa với việc dữ liệu đã được lưu bền vững. Ví dụ, trả `bookingId` chỉ cho biết flow công bố mã định danh; việc bản ghi đặt chỗ có thực sự được commit hay không phải được bảo đảm bởi service và transaction thực hiện nghiệp vụ. Khi cần tiếp tục sau khi flow kết thúc, nơi gọi nên tải lại dữ liệu đáng tin cậy từ kho lưu trữ bằng ID và kiểm tra quyền truy cập.
+Returning an output does not guarantee data was durably saved. For example, returning `bookingId` only says the flow published that identifier; whether the booking record actually committed must be guaranteed by the service and transaction executing the business logic. When continuing after the flow ends, the caller should reload trustworthy data from storage by ID and check access permissions.
 
-## 5. Nhận output từ subflow trong flow cha
+## 5. Receiving Subflow Outputs in a Parent Flow
 
-Một trường hợp sử dụng quan trọng của output là truyền kết quả từ subflow về flow cha. Subflow có thể xử lý một hành trình con độc lập, ví dụ đặt chỗ hoặc xác minh địa chỉ. Khi subflow kết thúc, end-state ID trở thành event mà flow cha nhận được; các thuộc tính output được đính kèm event để transition của flow cha có thể sử dụng.
+An important use case for outputs is passing results from a subflow back to a parent flow. A subflow can handle a standalone sub-journey, such as booking or address verification. When the subflow finishes, its end-state ID becomes the event received by the parent flow; output attributes are attached to that event so the parent flow's transitions can use them.
 
-Flow con `booking`:
+Child flow `booking`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -154,7 +154,7 @@ Flow con `booking`:
 </flow>
 ```
 
-Flow cha gọi subflow và ánh xạ kết quả:
+Parent flow invoking the subflow and mapping results:
 
 ```xml
 <subflow-state id="booking" subflow="booking">
@@ -174,124 +174,124 @@ Flow cha gọi subflow và ánh xạ kết quả:
 </subflow-state>
 ```
 
-Khi flow con kết thúc tại `bookingConfirmed`, flow cha nhận event cùng các thuộc tính đã khai báo trong output. Transition tương ứng có thể đọc `currentEvent.attributes.bookingId` và lưu giá trị vào scope của flow cha. Nhánh hủy có event và output riêng. Tên event phải khớp `id` của end state trong flow con; tên output phải khớp key được đọc ở flow cha.
+When the child flow ends at `bookingConfirmed`, the parent receives an event with the attributes declared in `output`. The matching transition can read `currentEvent.attributes.bookingId` and store the value in the parent flow's scope. The cancel branch has its own event and output. Event names must match the child flow's end-state `id`; output names must match keys read by the parent flow.
 
-Đây là hợp đồng giữa hai flow. Flow con nên công bố đúng dữ liệu mà flow cha cần, không để flow cha phụ thuộc trực tiếp vào toàn bộ cấu trúc nội bộ của flow con. Khi thay đổi tên output hoặc end-state ID, cần cập nhật nơi gọi và các kiểm thử tích hợp liên quan.
+This is a contract between two flows. The child flow should expose strictly what the parent needs, rather than coupling the parent directly to the child's internal structure. Whenever changing an output name or end-state ID, update callers and related integration tests.
 
-## 6. Output của flow gốc và view kết thúc
+## 6. Root Flow Outputs and Terminal Views
 
-Subflow có một flow cha nhận event và output trực tiếp. Với flow được khởi chạy như một hành trình web gốc, end state có thể gắn view để hiển thị trang kết quả cho người dùng. Kết quả thực thi flow cũng có thể được biểu diễn bởi outcome trong cơ chế tích hợp khởi chạy flow. Cách thành phần gọi truy cập outcome phụ thuộc cách ứng dụng tích hợp Spring Web Flow.
+A subflow has a parent flow that receives events and outputs directly. For a flow launched as a root web journey, an end state can attach a view to display a result page to the user. A flow execution's result can also be represented as an outcome in the flow-launching integration. How the caller accesses that outcome depends on how the application integrates Spring Web Flow.
 
-Không nên nhầm ba thứ sau:
+Do not confuse these three things:
 
-- **End-state ID:** tên kết quả kết thúc, chẳng hạn `bookingConfirmed`.
-- **Flow output:** các thuộc tính được công bố bởi end state, chẳng hạn `bookingId`.
-- **End-state view:** view được hiển thị cho người dùng ở kết thúc, chẳng hạn `booking/confirmation`.
+- **End-state ID:** name of the terminal outcome, such as `bookingConfirmed`.
+- **Flow output:** attributes published by the end state, such as `bookingId`.
+- **End-state view:** view displayed to the user at the end, such as `booking/confirmation`.
 
-Khai báo `view="booking/confirmation"` không tự động biến output thành JSON response hoặc lưu nó vào session của người dùng. Nếu ứng dụng cần trả dữ liệu qua REST API, hãy thiết kế controller/API adapter rõ ràng, chuyển outcome thành response theo hợp đồng API và áp dụng kiểm tra quyền, validation phù hợp. Spring Web Flow chủ yếu mô hình hóa hành trình tương tác web; không nên dùng flow output như một cơ chế serialization tùy ý.
+Declaring `view="booking/confirmation"` does not automatically turn outputs into a JSON response or save them in the user's session. If the application needs to return data over a REST API, design an explicit controller/API adapter, translate outcomes to responses per the API contract, and enforce proper authorization and validation. Spring Web Flow primarily models interactive web journeys; do not treat flow outputs as an arbitrary serialization mechanism.
 
-## 7. Chọn dữ liệu nào để trả về?
+## 7. Choosing Which Data to Return
 
-Output là ranh giới công khai giữa flow và nơi gọi. Một hợp đồng nhỏ, ổn định giúp flow con có thể được tái sử dụng và thay đổi nội bộ mà không ảnh hưởng các caller.
+Outputs form a public boundary between a flow and its caller. A small, stable contract allows a subflow to be reused and refactored internally without breaking callers.
 
-| Loại dữ liệu | Khuyến nghị | Lý do |
+| Data type | Recommendation | Reason |
 |---|---|---|
-| ID của bản ghi đã lưu | Phù hợp | Caller có thể tải lại dữ liệu mới nhất và kiểm tra quyền |
-| Mã kết quả hoặc trạng thái | Phù hợp | Nhẹ, dễ kiểm thử và ít phụ thuộc cấu trúc nội bộ |
-| DTO nhỏ chỉ chứa trường cần thiết | Có thể phù hợp | Hữu ích khi caller cần một snapshot có cấu trúc |
-| Toàn bộ entity hoặc object graph lớn | Tránh | Tăng coupling, có thể chứa proxy hoặc dữ liệu không cần thiết |
-| Password, token, bí mật hoặc dữ liệu thanh toán | Không trả qua output thông thường | Dễ lộ qua log, caller hoặc vùng lưu trữ ngoài dự kiến |
-| Đối tượng gắn với request, stream hoặc tài nguyên mở | Tránh | Vòng đời không phù hợp sau khi flow kết thúc |
+| ID of a persisted record | Appropriate | Caller can reload fresh data and verify permissions |
+| Result code or status | Appropriate | Lightweight, testable, low internal coupling |
+| Small DTO with only needed fields | May be appropriate | Useful when the caller needs a structured snapshot |
+| Full entity or large object graph | Avoid | Increases coupling; may include proxies or unneeded data |
+| Passwords, tokens, secrets, or payment data | Never return via normal output | Easy to leak in logs, callers, or unintended storage |
+| Request-bound objects, streams, or open resources | Avoid | Lifetime mismatch once the flow ends |
 
-Hãy xem output như một API nội bộ: đặt tên có nghĩa, xác định kiểu và ý nghĩa của từng giá trị, quy định khi nào có thể vắng mặt và giữ tương thích khi caller được triển khai độc lập. Nếu output có thể null, caller phải xử lý rõ thay vì giả định luôn tồn tại.
+Treat outputs like an internal API: use meaningful names, define types and semantics of every value, document when a value may be absent, and keep compatibility if callers are deployed separately. If an output can be null, the caller must handle it explicitly rather than assuming it is always present.
 
-Đừng dùng output để thay thế lưu trữ nghiệp vụ. Nếu kết quả cần được truy cập sau khi phiên web kết thúc, hãy lưu trạng thái cần thiết vào database hoặc kho bền vững trước khi flow hoàn tất, rồi trả ID hoặc mã tham chiếu.
+Never use outputs to replace business storage. If results must remain accessible after the web session ends, persist needed state to a database or durable store before the flow finishes, then return an ID or reference code.
 
-## 8. `on-end` không thay thế xử lý nghiệp vụ và transaction
+## 8. `on-end` Does Not Replace Business Processing or Transactions
 
-Hook kết thúc flow là một phần của lifecycle điều hướng. Nó không tự tạo transaction phân tán, không bảo đảm một thao tác chỉ chạy một lần và không thay thế service layer.
+The flow-end hook is part of the navigation lifecycle. It does not create distributed transactions, does not guarantee once-only execution, and does not replace the service layer.
 
-Ví dụ, khi người dùng xác nhận đặt chỗ, transition `confirm` nên gọi service thực hiện nghiệp vụ xác nhận với transaction và quy tắc chống trùng phù hợp. Sau khi kết quả được lưu, end state `bookingConfirmed` có thể công bố ID và mã xác nhận. `on-end` có thể ghi nhận audit tổng quát hoặc dọn dữ liệu tạm. Nếu người dùng hủy, end state `bookingCancelled` trả kết quả hủy và hook vẫn có thể ghi nhận flow đã kết thúc.
+For example, when a user confirms a booking, the `confirm` transition should call a service that performs the confirmation inside a transaction with duplicate-prevention rules. Once the result is saved, `bookingConfirmed` can publish the ID and confirmation code. `on-end` can record a general audit entry or clean up temporary data. If the user cancels, `bookingCancelled` returns the cancellation outcome and the hook can still record that the flow ended.
 
-Một số nguyên tắc:
+Guiding principles:
 
-- Đặt quy tắc xác nhận, tính giá, kiểm tra tồn chỗ và ghi database trong service/domain layer.
-- Dùng transaction ở ranh giới nghiệp vụ cần tính nguyên tử; đừng dựa vào việc flow đi đến end state để suy ra dữ liệu đã commit.
-- Với thao tác có thể được gửi lại, dùng idempotency key, ràng buộc duy nhất hoặc cơ chế đối soát.
-- Giữ `on-end` ngắn; tránh gọi hệ thống ngoài đồng bộ trong hook nếu việc đó làm kéo dài request kết thúc.
-- Chỉ dọn dữ liệu thuộc flow và không còn cần cho output hoặc bước tiếp theo của caller.
-- Không ghi dữ liệu nhạy cảm vào audit log; chỉ ghi ID, loại sự kiện, thời điểm và mã tương quan cần thiết.
+- Put confirmation rules, pricing, availability checks, and database writes in the service/domain layer.
+- Use transactions around business boundaries needing atomicity; never infer data committed merely because the flow reached an end state.
+- For replayable operations, use idempotency keys, unique constraints, or reconciliation.
+- Keep `on-end` short; avoid synchronous external calls in the hook if they prolong the terminal request.
+- Clean up only flow-owned data no longer needed for outputs or the caller's next step.
+- Never write sensitive data to audit logs; log only necessary IDs, event types, timestamps, and correlation IDs.
 
-Nếu cần gửi thông báo hoặc chạy công việc dài hạn, hãy cân nhắc phát sự kiện nghiệp vụ sau khi transaction được commit và giao cho worker hoặc hệ thống xử lý nền. Flow không nên giữ request của người dùng mở chỉ để chờ một tác vụ kéo dài.
+If you need to send notifications or run long-lived jobs, consider publishing a domain event after transaction commit and delegating to a worker or background system. A flow should not hold a user's request open waiting on slow tasks.
 
-## 9. Xử lý lỗi trong giai đoạn kết thúc
+## 9. Handling Errors During the End Phase
 
-Action trong `on-end` có thể gặp lỗi giống các action khác: database không sẵn sàng, dịch vụ audit timeout hoặc dữ liệu trong flow scope không như mong đợi. Lỗi đó có thể ảnh hưởng tới quá trình kết thúc execution. Cần xác định hành động nào là bắt buộc và hành động nào chỉ mang tính bổ trợ.
+Actions inside `on-end` can fail just like any other action: unavailable databases, audit service timeouts, or unexpected state in flow scope. Such failures can affect finishing the execution. Distinguish mandatory actions from auxiliary ones.
 
-| Loại hành động | Cách xử lý nên cân nhắc |
+| Action category | Handling to consider |
 |---|---|
-| Lưu kết quả nghiệp vụ bắt buộc | Thực hiện trong service/transaction trước khi flow đi tới end state; báo lỗi nếu không thể hoàn tất |
-| Audit bắt buộc theo quy định nghiệp vụ | Thiết kế lưu bền vững và chính sách lỗi rõ ràng; không âm thầm bỏ qua |
-| Metric hoặc telemetry phụ | Có thể cho phép thất bại có kiểm soát nếu chính sách hệ thống cho phép |
-| Dọn dữ liệu tạm | Có thể bổ sung cơ chế hết hạn hoặc dọn định kỳ để xử lý trường hợp hook không chạy |
-| Gửi thông báo hoặc tác vụ nền | Dùng outbox/event hoặc hàng đợi sau commit nếu cần retry và theo dõi |
+| Saving mandatory business results | Perform in service/transaction before entering end state; report error if unable to complete |
+| Compliance-mandated auditing | Design durable persistence and explicit failure policy; never silently ignore |
+| Auxiliary metrics or telemetry | May tolerate controlled failure if system policy permits |
+| Temporary data cleanup | Pair with TTL expiration or periodic cleanup in case the hook never runs |
+| Notifications or background tasks | Use outbox/events or post-commit queues when retries and tracking are required |
 
-Không bắt mọi exception rồi bỏ qua. Nếu một hành động bắt buộc thất bại mà flow vẫn báo thành công, người dùng và hệ thống sẽ nhìn thấy hai kết quả khác nhau. Ngược lại, một metric phụ không nên làm thất bại nghiệp vụ nếu yêu cầu không đòi hỏi nó phải đồng bộ. Chính sách phải được xác định theo tác động của hành động.
+Never catch and ignore all exceptions. If a mandatory action fails while the flow still reports success, the user and system see conflicting outcomes. Conversely, a secondary metric should not fail the business operation if requirements do not mandate synchronous delivery. Policies must match action criticality.
 
-Đặc biệt, đừng giả định `on-end` sẽ chạy khi flow bị hủy do session hết hạn hoặc khi tiến trình dừng đột ngột. Dữ liệu tạm cần dọn phải có thời hạn hoặc cơ chế thu hồi; nghiệp vụ cần phục hồi phải dựa vào trạng thái bền vững và quy trình đối soát.
+Specifically, never assume `on-end` will run when a flow aborts due to session expiration or abrupt process shutdown. Temporary data needing cleanup must have expiration or reclamation mechanisms; recoverable business work must rely on durable state and reconciliation processes.
 
-## 10. Kiểm thử `on-end` và flow output
+## 10. Testing `on-end` and Flow Outputs
 
-Kiểm thử cần xác nhận hook chạy ở đúng thời điểm, output đúng theo từng end state và caller xử lý đúng hợp đồng. Một bài kiểm thử chỉ xác nhận flow đến được end state là chưa đủ.
+Tests must confirm that the hook runs at the right moment, outputs match each end state, and callers honor the contract. A test checking only that the flow reached an end state is insufficient.
 
-Với flow đặt chỗ có hai kết quả `bookingConfirmed` và `bookingCancelled`, nên kiểm tra:
+For a booking flow with outcomes `bookingConfirmed` and `bookingCancelled`, verify:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Flow đi qua state trung gian | `on-end` chưa chạy khi flow vẫn còn hoạt động |
-| Kết thúc bằng `bookingConfirmed` | `on-end` chạy; output có `bookingId`, `confirmationCode` và trạng thái đúng |
-| Kết thúc bằng `bookingCancelled` | `on-end` chạy; output phản ánh kết quả hủy, không chứa dữ liệu xác nhận không phù hợp |
-| Gọi subflow từ flow cha | Event ID và tên thuộc tính output khớp hợp đồng; transition cha ánh xạ dữ liệu đúng |
-| Output thiếu hoặc null | Caller xử lý rõ ràng, không phát sinh lỗi ngoài dự kiến |
-| Action `on-end` ném exception | Lỗi được xử lý theo chính sách; không báo kết quả thành công sai lệch |
-| Request kết thúc bị gửi lại | Side effect không tạo bản ghi hoặc thông báo trùng ngoài ý muốn |
-| Session hoặc execution mất trước khi kết thúc | Không giả định hook đã chạy; dữ liệu bền vững có thể đối soát |
+| Flow passes through intermediate states | `on-end` has not run while the flow remains active |
+| Ends via `bookingConfirmed` | `on-end` runs; outputs include expected `bookingId`, `confirmationCode`, and status |
+| Ends via `bookingCancelled` | `on-end` runs; outputs reflect cancellation without inappropriate confirmation data |
+| Calling subflow from parent flow | Event ID and output attribute names match contract; parent transition maps data properly |
+| Missing or null output | Caller handles explicitly without unexpected crashes |
+| `on-end` action throws exception | Error handled per policy; does not report a misleading success outcome |
+| Terminal request re-sent | Side effects do not create duplicate records or notifications |
+| Session or execution lost before ending | Do not assume hook ran; durable data can still reconcile |
 
-Spring Web Flow cung cấp cơ chế kiểm thử flow execution để khởi chạy flow, gửi event và kiểm tra trạng thái/outcome. API cụ thể phụ thuộc phiên bản. Có thể kết hợp kiểm thử tích hợp cho flow definition với unit test cho bean action và service. Khi kiểm tra subflow, hãy xác minh cả event kết thúc lẫn các output attributes được chuyển về flow cha.
+Spring Web Flow provides flow execution test utilities to start flows, signal events, and inspect states/outcomes. Exact APIs depend on version. Combine flow-definition integration tests with unit tests for action beans and services. When testing subflows, verify both the terminal event and the output attributes transferred back to the parent flow.
 
-Ví dụ các khẳng định cần có trong test (mã giả, không phụ thuộc API test cụ thể):
+Example assertions to include in tests (pseudocode, independent of a specific test API):
 
 ```java
-// Kết thúc bằng bookingConfirmed.
+// Ends with bookingConfirmed.
 assertThat(outcome.getId()).isEqualTo("bookingConfirmed");
 assertThat(outcome.getOutput().get("bookingId")).isEqualTo(expectedBookingId);
 verify(bookingActions).recordFlowEnd(any());
 
-// Kết thúc bằng bookingCancelled.
+// Ends with bookingCancelled.
 assertThat(outcome.getId()).isEqualTo("bookingCancelled");
 assertThat(outcome.getOutput().get("resultStatus")).isEqualTo("CANCELLED");
 verify(bookingActions).recordFlowEnd(any());
 ```
 
-Đây là minh họa về nội dung cần xác minh; kiểu outcome và API truy cập output phải được điều chỉnh theo phiên bản và cách tích hợp trong dự án. Ngoài kiểm thử flow, hãy kiểm thử service để bảo đảm transaction, phân quyền và idempotency đúng độc lập với engine điều hướng.
+This illustrates what to assert; outcome types and output-access APIs must match your project's version and integration. Beyond flow tests, test services independently to guarantee transactions, authorization, and idempotency independent of the navigation engine.
 
-## 11. Checklist thiết kế kết quả flow
+## 11. Checklist for Designing Flow Outputs
 
-Trước khi hoàn thiện một flow có `on-end` và output, hãy trả lời:
+Before finalizing a flow with `on-end` and outputs, answer:
 
-1. Flow có những end state nào? Mỗi end state đại diện cho kết quả nghiệp vụ gì?
-2. Hành động trong `on-end` có đúng cho mọi đường kết thúc không? Nếu chỉ đúng cho một nhánh, nó có nên nằm ở transition hoặc action riêng không?
-3. Kết quả nào cần trả cho caller? Tên, kiểu và khả năng vắng mặt của từng output đã rõ chưa?
-4. Caller là flow cha, controller hay thành phần khác? Nó nhận event và output qua cơ chế nào?
-5. Dữ liệu đã được lưu bền vững trước khi kết thúc chưa? Output có chỉ chứa dữ liệu cần thiết không?
-6. Nếu hook lỗi, flow và caller phải phản ứng thế nào? Hành động nào có thể retry hoặc đối soát?
-7. Nếu session hết hạn hoặc server dừng, hệ thống có thể khôi phục nghiệp vụ mà không phụ thuộc `on-end` không?
-8. Có kiểm thử cho mọi end state, output, subflow mapping và lỗi kết thúc không?
+1. Which end states does the flow have? What business outcome does each represent?
+2. Does the action in `on-end` hold true for every terminal path? If it applies to only one branch, should it sit on a transition or separate action?
+3. Which outputs must return to the caller? Are names, types, and nullability of each output clear?
+4. Is the caller a parent flow, a controller, or another component? Through which mechanism does it receive events and outputs?
+5. Is data durably persisted before ending? Do outputs contain only necessary data?
+6. If the hook fails, how should the flow and caller respond? Which actions can retry or reconcile?
+7. If the session expires or the server stops, can the system recover business state without relying on `on-end`?
+8. Are there tests for every end state, output, subflow mapping, and completion failure?
 
-Nếu câu trả lời chưa rõ, hãy làm rõ hợp đồng kết quả và trách nhiệm của service trước khi thêm action kết thúc. Một flow nên công bố kết quả tối thiểu cần thiết để caller tiếp tục công việc của nó.
+If any answer is unclear, clarify the output contract and service responsibilities before adding completion actions. A flow should publish the minimal output needed for callers to continue their work.
 
-## Kết luận
+## Conclusion
 
-`on-end` là hook cấp flow để thực hiện hành động chung khi một lần thực thi kết thúc. `end-state` xác định kết quả kết thúc cụ thể và có thể công bố dữ liệu qua các phần tử `output`. Khi dùng subflow, flow cha nhận event theo end-state ID và có thể đọc output attributes để tiếp tục hành trình.
+`on-end` is a flow-level hook for executing shared actions when a flow execution ends. `end-state` defines specific terminal outcomes and can publish data through `output` elements. When using subflows, the parent flow receives an event named after the end-state ID and can read output attributes to continue the journey.
 
-Giữ hai trách nhiệm này tách bạch giúp flow dễ bảo trì: dùng `on-end` cho công việc cuối vòng đời thực sự chung, dùng output để định nghĩa hợp đồng kết quả, và đặt nghiệp vụ cần transaction, phân quyền hoặc chống lặp trong service/domain layer. Kiểm thử từng end state cùng dữ liệu trả về sẽ giúp xác nhận flow kết thúc đúng và caller nhận được kết quả đáng tin cậy.
+Keeping these two responsibilities separate makes flows easier to maintain: use `on-end` for genuinely shared end-of-lifecycle work, use outputs to define the result contract, and keep operations requiring transactions, authorization, or duplicate prevention in the service/domain layer. Testing each end state along with returned data confirms the flow finishes properly and callers receive trustworthy results.

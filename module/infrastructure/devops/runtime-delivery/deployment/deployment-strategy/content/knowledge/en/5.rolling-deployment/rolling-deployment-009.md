@@ -1,118 +1,118 @@
-# Phối hợp Rolling Update với tự động mở rộng quy mô
+# Coordinating Rolling Update with Autoscaling
 
-> **Chương:** Triển khai cuốn chiếu  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Rolling Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practicing traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud platforms.
 
-Rolling Update thay thế Pod của phiên bản cũ theo từng đợt. Horizontal Pod Autoscaler (HPA) có thể đồng thời thay đổi số replica của Deployment khi tải tăng hoặc giảm. Hai bộ điều khiển này phối hợp thông qua số replica mong muốn: HPA quyết định quy mô cần có, còn Deployment controller phân bổ Pod giữa ReplicaSet cũ và mới theo tiến độ rollout.
+Rolling Update replaces old-version Pods in batches. A Horizontal Pod Autoscaler (HPA) can simultaneously adjust a Deployment's replica count as load rises or falls. These two controllers coordinate through the desired replica count: HPA determines how much scale is needed, while the Deployment controller distributes Pods between old and new ReplicaSets as the rollout progresses.
 
-Sự phối hợp đó giúp dịch vụ vừa phát hành phiên bản mới vừa phản ứng với tải thực tế. Tuy nhiên, nếu chỉ tính tài nguyên theo số replica ban đầu, rollout có thể tạo thêm Pod vượt capacity; nếu HPA scale down quá nhanh, số Pod phục vụ có thể giảm trong lúc phiên bản mới chưa ổn định. Một release an toàn cần lập ngân sách cho cả **replica do autoscaling yêu cầu** và **Pod surge do Rolling Update tạo ra**.
+This coordination lets a service ship a new version while responding to real traffic. However, budgeting resources only for the initial replica count can cause rollouts to exceed capacity; if HPA scales down too aggressively, serving Pod counts can drop before the new version stabilizes. A safe release must budget for both **autoscaling-requested replicas** and **surge Pods created by Rolling Update**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của Deployment controller, ReplicaSet, HPA và Cluster Autoscaler.
-- Cấu hình `maxSurge`, `maxUnavailable`, HPA và resource requests phù hợp với tải.
-- Ước lượng số Pod và tài nguyên đỉnh khi HPA scale trong lúc rollout.
-- Kiểm soát scale-up, scale-down, metric và thời gian ổn định của Pod mới.
-- Phát hiện rollout bị nghẽn do thiếu capacity, readiness, quota hoặc metric.
-- Quan sát tiến độ, dừng rollout và rollback trong khi autoscaling đang hoạt động.
+- Explain the roles of the Deployment controller, ReplicaSet, HPA, and Cluster Autoscaler.
+- Configure `maxSurge`, `maxUnavailable`, HPA, and resource requests to match load.
+- Estimate peak Pod counts and resource demand when HPA scales during a rollout.
+- Control scale-up, scale-down, metrics, and stabilization windows for new Pods.
+- Detect rollouts blocked by capacity, readiness, quotas, or metrics.
+- Observe progress, pause rollouts, and roll back while autoscaling remains active.
 
-## 1. Các bộ điều khiển phối hợp như thế nào?
+## 1. How Do the Controllers Coordinate?
 
-### 1.1. Deployment và ReplicaSet
+### 1.1. Deployment and ReplicaSet
 
-Deployment quản lý lịch sử phiên bản và trạng thái mong muốn của ứng dụng. Khi image hoặc Pod template thay đổi, Deployment tạo ReplicaSet mới. Trong Rolling Update, controller tăng dần số Pod của ReplicaSet mới và giảm dần ReplicaSet cũ theo `maxSurge` và `maxUnavailable`.
+A Deployment manages revision history and the application's desired state. When the image or Pod template changes, the Deployment creates a new ReplicaSet. During Rolling Update, the controller scales up the new ReplicaSet and scales down the old ReplicaSet according to `maxSurge` and `maxUnavailable`.
 
-`spec.replicas` là tổng số replica mong muốn tại thời điểm hiện tại. Khi không có autoscaler, người vận hành hoặc hệ thống quản lý cấu hình đặt giá trị này. Trong quá trình rollout, Deployment controller duy trì tổng số Pod theo mục tiêu và phân phối chúng giữa ReplicaSet cũ/mới.
+`spec.replicas` is the current total desired replica count. Without an autoscaler, an operator or configuration tool sets this value. During a rollout, the Deployment controller maintains total Pods toward the target while shifting them from the old ReplicaSet to the new one.
 
 ### 1.2. Horizontal Pod Autoscaler
 
-HPA theo dõi metric của workload rồi cập nhật số replica mong muốn thông qua scale subresource của Deployment. Ví dụ, nếu CPU trung bình vượt mục tiêu, HPA có thể tăng `spec.replicas`; khi tải giảm ổn định, HPA có thể giảm số replica đến `minReplicas`.
+HPA watches workload metrics and updates desired replicas via the Deployment's scale subresource. For example, if average CPU exceeds the target, HPA increases `spec.replicas`; when load drops steadily, HPA scales down toward `minReplicas`.
 
-Với metric CPU theo phần trăm utilization, Kubernetes so sánh mức sử dụng CPU trung bình với **CPU request** của Pod. Vì vậy, container cần khai báo `resources.requests.cpu`; nếu thiếu request cần thiết, utilization không thể được tính đúng cho metric đó và HPA có thể không đưa ra quyết định scale như mong muốn.
+For percentage-based CPU utilization metrics, Kubernetes compares average CPU usage against Pod **CPU requests**. Therefore, containers must declare `resources.requests.cpu`; without required requests, utilization cannot be calculated properly for that metric and HPA cannot scale as intended.
 
-HPA không thay thế Rolling Update. HPA điều chỉnh quy mô của Deployment; Deployment controller tiếp tục điều phối các ReplicaSet cũ và mới. Trong thời gian rollout, HPA có thể tăng hoặc giảm số replica, nên số Pod thực tế có thể thay đổi ngay cả khi người vận hành không chỉnh manifest.
+HPA does not replace Rolling Update. HPA adjusts Deployment scale; the Deployment controller continues orchestrating old and new ReplicaSets. During a rollout, HPA can scale replicas up or down, so actual Pod counts can change even when operators make no manifest edits.
 
-### 1.3. Cluster Autoscaler và capacity của node
+### 1.3. Cluster Autoscaler and Node Capacity
 
-HPA tạo nhu cầu về Pod. Nếu các Pod mới không thể schedule vì node hết CPU, memory, IP hoặc quota, chúng ở trạng thái `Pending`. Cluster Autoscaler có thể bổ sung node khi phát hiện Pod không schedule được và có node group phù hợp, nhưng việc cấp node cần thời gian và có thể bị giới hạn bởi quota hoặc cấu hình cloud.
+HPA creates Pod demand. If new Pods cannot schedule because nodes lack CPU, memory, IPs, or quotas, they remain `Pending`. Cluster Autoscaler can provision nodes upon detecting unschedulable Pods in matching node groups, yet node provisioning takes time and can hit cloud quotas or limits.
 
-Do đó cần phân biệt:
+Distinguish three concepts:
 
-- **Pod autoscaling:** thay đổi số replica của workload, thường do HPA hoặc KEDA thực hiện.
-- **Node autoscaling:** tăng/giảm số node để cung cấp capacity cho Pod, do Cluster Autoscaler hoặc cơ chế tương đương thực hiện.
-- **Surge của rollout:** số Pod tạm thời vượt số replica mong muốn để thay phiên bản mà vẫn duy trì availability theo cấu hình.
+- **Pod autoscaling:** adjusts workload replica counts, usually via HPA or KEDA.
+- **Node autoscaling:** adds/removes nodes to supply Pod capacity, via Cluster Autoscaler or equivalents.
+- **Rollout surge:** temporary Pods above desired replicas created to replace versions while preserving configured availability.
 
-HPA có thể yêu cầu thêm Pod nhanh hơn tốc độ node mới sẵn sàng. Nếu không có headroom, rollout có thể chậm hoặc dừng tiến độ dù metric đã yêu cầu scale-up.
+HPA can request Pods faster than new nodes become ready. Without headroom, rollouts can slow down or stall even when metrics trigger scale-up.
 
-## 2. Hiểu `maxSurge` và `maxUnavailable` trước khi bật autoscaling
+## 2. Understanding `maxSurge` and `maxUnavailable` Before Enabling Autoscaling
 
-Hai tham số này điều khiển mức thay thế Pod trong Rolling Update:
+These two parameters govern Pod replacement during Rolling Update:
 
-| Tham số | Ý nghĩa | Đánh đổi |
+| Parameter | Meaning | Trade-off |
 |---|---|---|
-| `maxSurge` | Số Pod được phép tạo thêm vượt số replica mong muốn trong rollout | Surge lớn giúp có thêm Pod mới sẵn sàng trước khi xóa Pod cũ, nhưng cần thêm capacity |
-| `maxUnavailable` | Số Pod tối đa được phép unavailable so với số replica mong muốn trong rollout | Giá trị lớn giảm nhu cầu surge nhưng có thể giảm số endpoint phục vụ |
+| `maxSurge` | Extra Pods allowed above desired replicas during rollout | Higher surge gets new Pods ready before removing old ones, but demands more capacity |
+| `maxUnavailable` | Max Pods allowed unavailable relative to desired replicas during rollout | Higher values cut surge demand, yet reduce active serving endpoints |
 
-Giá trị có thể là số nguyên hoặc phần trăm. Với phần trăm:
+Values can be integers or percentages. For percentages:
 
-- `maxSurge` được làm tròn lên.
-- `maxUnavailable` được làm tròn xuống.
-- Không thể đặt cả hai bằng 0; ít nhất một trong hai phải cho phép tiến trình thay thế diễn ra.
+- `maxSurge` rounds up.
+- `maxUnavailable` rounds down.
+- Both cannot be set to 0; at least one must allow replacement to advance.
 
-Ví dụ Deployment có 6 replica:
+Example Deployment with 6 replicas:
 
-| Cấu hình | `maxSurge` thực tế | `maxUnavailable` thực tế | Tổng Pod có thể có trong rollout |
+| Configuration | Effective `maxSurge` | Effective `maxUnavailable` | Possible total Pods during rollout |
 |---|---:|---:|---:|
-| `maxSurge: 25%`, `maxUnavailable: 0` | 2 | 0 | Khoảng tối đa 8 theo ngân sách surge |
-| `maxSurge: 1`, `maxUnavailable: 25%` | 1 | 1 | Khoảng tối đa 7; có thể giảm xuống 5 Pod available theo ngân sách unavailable |
-| `maxSurge: 0`, `maxUnavailable: 1` | 0 | 1 | Thay theo kiểu xóa một Pod cũ rồi tạo Pod mới; cần chấp nhận giảm capacity |
+| `maxSurge: 25%`, `maxUnavailable: 0` | 2 | 0 | Up to ~8 under surge budget |
+| `maxSurge: 1`, `maxUnavailable: 25%` | 1 | 1 | Up to ~7; can drop to 5 available Pods under unavailable budget |
+| `maxSurge: 0`, `maxUnavailable: 1` | 0 | 1 | Delete-one-old then create-one-new style; accepts capacity dip |
 
-Đây là giới hạn điều phối của rollout, không phải cam kết rằng ứng dụng luôn có đúng số endpoint khỏe. Node failure, readiness lỗi, phụ thuộc quá tải hoặc tiến trình ứng dụng trả kết quả sai vẫn có thể gây gián đoạn.
+These are rollout orchestration limits, not guarantees that the application always maintains an exact number of healthy endpoints. Node failures, failing readiness, overloaded dependencies, or application errors can still cause disruptions.
 
-`maxUnavailable: 0` thường phù hợp khi yêu cầu duy trì số Pod available trong lúc rollout và cluster có đủ capacity cho surge. Nếu không có chỗ schedule Pod mới, controller không thể tiến hành xóa Pod cũ theo nhịp mong muốn và rollout có thể bị kẹt.
+`maxUnavailable: 0` is often appropriate when available Pods must be preserved during rollout and the cluster has surge capacity. If new Pods lack scheduling space, the controller cannot remove old Pods at the desired pace and the rollout can stall.
 
-## 3. Autoscaling thay đổi quy mô trong lúc rollout
+## 3. Autoscaling Changes Scale Mid-Rollout
 
-### 3.1. Khi tải tăng
+### 3.1. When Load Increases
 
-Giả sử Deployment đang có 8 replica và bắt đầu Rolling Update. Traffic tăng làm CPU vượt mục tiêu, HPA nâng số replica mong muốn lên 12. Deployment controller phải điều chỉnh tổng số Pod theo quy mô mới, đồng thời tiếp tục tiến trình thay thế phiên bản. Với `maxSurge: 25%`, surge ở quy mô 12 tương đương tối đa 3 Pod bổ sung theo cách tính phần trăm.
+Suppose a Deployment has 8 replicas and starts a Rolling Update. Traffic spikes push CPU over target, so HPA raises desired replicas to 12. The Deployment controller must adjust total Pods to the new scale while continuing version replacement. With `maxSurge: 25%`, surge at 12 replicas allows up to 3 extra Pods under percentage math.
 
-Vì vậy, ngân sách capacity phải được tính lại theo số replica HPA có thể yêu cầu, không chỉ theo `replicas` ban đầu. Nếu HPA có `maxReplicas: 30` và rollout dùng `maxSurge: 25%`, cần xem xét khả năng có khoảng 38 Pod trong giai đoạn surge ở quy mô tối đa (30 replica mong muốn cộng tối đa 8 Pod surge), ngoài các tài nguyên hệ thống và sidecar.
+Capacity budgets must therefore reflect the replicas HPA can request, not just the initial `replicas`. If HPA has `maxReplicas: 30` and rollout uses `maxSurge: 25%`, account for roughly 38 Pods during surge at peak scale (30 desired replicas plus up to 8 surge Pods), excluding system resources and sidecars.
 
-### 3.2. Khi tải giảm
+### 3.2. When Load Decreases
 
-Sau một đợt tăng tải, CPU có thể giảm trong lúc rollout vẫn đang diễn ra. HPA có thể giảm số replica mong muốn. Nếu scale down quá sớm, hệ thống giảm bớt Pod trong lúc phiên bản mới chưa có đủ thời gian phục vụ ổn định hoặc metric của bản mới chưa đủ mẫu.
+After a load spike, CPU may drop while the rollout is still underway, prompting HPA to reduce desired replicas. Scaling down too early shrinks Pod counts before the new version has had enough time to serve stably or collect sufficient metric samples.
 
-Có thể giảm dao động bằng `behavior.scaleDown.stabilizationWindowSeconds` và giới hạn tốc độ scale-down. Cửa sổ ổn định giữ lại các khuyến nghị replica cao hơn trong khoảng thời gian cấu hình trước khi giảm quy mô. Đây là cơ chế làm chậm scale-down, không phải khóa autoscaling trong suốt release.
+Dampen oscillations using `behavior.scaleDown.stabilizationWindowSeconds` and scale-down rate limits. The stabilization window retains higher replica recommendations for the configured period before scaling down. This slows scale-down rather than locking autoscaling throughout a release.
 
-Với release quan trọng, nhóm có thể tạm thời nâng `minReplicas` hoặc điều chỉnh chính sách scale-down theo quy trình vận hành đã duyệt. Sau khi rollout hoàn tất và metric ổn định, trả chính sách về mức bình thường. Cần ghi lại thay đổi để tránh quên cấu hình tạm thời.
+For critical releases, teams may temporarily raise `minReplicas` or tune scale-down policies per approved operational procedures. Once rollout completes and metrics stabilize, restore normal policies. Document temporary overrides so they are not forgotten.
 
-### 3.3. Khi metric bị ảnh hưởng bởi hai phiên bản
+### 3.3. When Metrics Reflect Two Versions
 
-Trong rollout, HPA gắn với Deployment thường quan sát các Pod thuộc workload đó, bao gồm Pod của ReplicaSet cũ và mới. Nếu hai phiên bản có mức CPU, memory hoặc request xử lý khác nhau, metric trung bình có thể che khuất khác biệt giữa chúng.
+During a rollout, a Deployment's HPA typically observes all Pods of that workload, spanning both old and new ReplicaSets. If the two versions differ in CPU, memory, or request cost, average metrics can mask differences between them.
 
-Ví dụ v2 tiêu thụ CPU cao hơn v1 do thêm bước mã hóa. CPU trung bình toàn Deployment tăng và HPA scale out. Đây có thể là phản ứng đúng để bảo vệ latency, nhưng cũng có thể làm tăng tải database hoặc chi phí. Ngược lại, nếu v2 bị treo và không tạo đủ CPU usage, CPU trung bình có thể không phản ánh đúng lỗi nghiệp vụ.
+For example, `v2` consumes more CPU than `v1` due to added encryption. Deployment-wide average CPU rises and HPA scales out—a valid response to protect latency, though it may raise database load or cost. Conversely, if `v2` deadlocks and consumes little CPU, average CPU can hide functional failure.
 
-Trong lúc phát hành, hãy tách dashboard theo `version` hoặc ReplicaSet để quan sát lỗi, latency và metric nghiệp vụ của từng phiên bản. HPA dựa trên metric scale của workload; release gate cần thêm metric phát hành để quyết định tiếp tục hay rollback.
+During releases, split dashboards by `version` or ReplicaSet to track errors, latency, and business metrics per version. HPA acts on workload scaling metrics; release gates need release-level metrics to decide whether to proceed or roll back.
 
-## 4. Tính capacity cho autoscaling kết hợp surge
+## 4. Calculating Capacity for Autoscaling Plus Surge
 
-### 4.1. Công thức ước lượng
+### 4.1. Estimation Formulas
 
-Gọi:
+Let:
 
-- (N): số replica mong muốn hiện tại do HPA hoặc cấu hình đặt ra.
-- (S): `maxSurge` thực tế, sau khi làm tròn theo quy tắc Kubernetes.
-- (R_c): CPU request của một Pod.
-- (R_m): memory request của một Pod.
+- (N): current desired replicas set by HPA or configuration.
+- (S): effective `maxSurge` after Kubernetes rounding rules.
+- (R_c): CPU request per Pod.
+- (R_m): memory request per Pod.
 
-Ước lượng số Pod cần có thể schedule trong giai đoạn surge:
+Estimated schedulable Pods during surge:
 
 \[
 N_{peak} \approx N + S
 \]
 
-Nhu cầu tài nguyên request ở mức đỉnh:
+Peak requested resources:
 
 \[
 CPU_{peak} \approx N_{peak} \times R_c
@@ -122,53 +122,53 @@ CPU_{peak} \approx N_{peak} \times R_c
 Memory_{peak} \approx N_{peak} \times R_m
 \]
 
-Đây là phép tính lập ngân sách cho một workload đơn giản. Khi lập capacity thực tế, cộng thêm sidecar, init container, DaemonSet, Pod overhead, topology constraint, system reserve và workload khác trên node. Nếu có nhiều container, tính tổng request của các container theo quy tắc scheduling của Kubernetes.
+This calculates the budget for a simple workload. For real capacity planning, add sidecars, init containers, DaemonSets, Pod overhead, topology constraints, system reservations, and co-located workloads. With multi-container Pods, sum container requests per Kubernetes scheduling rules.
 
-`N + S` là ước lượng cho số Pod mong muốn và surge đang được rollout controller quản lý. Pod cũ đã bắt đầu Terminating vẫn có thể tiếp tục chạy trong `terminationGracePeriodSeconds` và tiêu thụ tài nguyên sau khi Pod thay thế được tạo. Khi shutdown kéo dài, hãy cộng thêm phần tài nguyên chồng lấn này vào ngân sách thực tế; `maxSurge` không phải giới hạn tuyệt đối cho số tiến trình còn đang tiêu thụ CPU/memory tại một thời điểm.
+`N + S` estimates active desired and surge Pods managed by the rollout controller. Terminating old Pods can keep running during `terminationGracePeriodSeconds` and consume resources after replacement Pods are created. When shutdowns take long, add this overlapping resource demand to the real budget; `maxSurge` is not an absolute cap on concurrently executing processes consuming CPU/memory.
 
-### 4.2. Ví dụ tính toán
+### 4.2. Calculation Example
 
-Một API có HPA `minReplicas: 6`, `maxReplicas: 30`; `maxSurge: 25%`, `maxUnavailable: 0`. Mỗi Pod request 250m CPU và 512 MiB memory.
+An API uses HPA `minReplicas: 6`, `maxReplicas: 30`; `maxSurge: 25%`, `maxUnavailable: 0`. Each Pod requests 250m CPU and 512 MiB memory.
 
-Khi HPA cần 12 replica:
+When HPA requests 12 replicas:
 
-| Thành phần | Cách tính | Kết quả |
+| Component | Calculation | Result |
 |---|---|---:|
-| Replica mong muốn | (N=12) | 12 Pod |
-| Surge | (ceil(12 \times 25\%)) | 3 Pod |
-| Pod đỉnh ước lượng | (12+3) | 15 Pod |
-| CPU request | (15 \times 250m) | 3.75 vCPU |
-| Memory request | (15 \times 512\ MiB) | 7,680 MiB (7.5 GiB) |
+| Desired replicas | (N=12) | 12 Pods |
+| Surge | (ceil(12 \times 25\%)) | 3 Pods |
+| Estimated peak Pods | (12+3) | 15 Pods |
+| CPU requests | (15 \times 250m) | 3.75 vCPU |
+| Memory requests | (15 \times 512\ MiB) | 7,680 MiB (7.5 GiB) |
 
-Ở mức HPA tối đa 30 replica:
+At HPA's maximum of 30 replicas:
 
-| Thành phần | Cách tính | Kết quả |
+| Component | Calculation | Result |
 |---|---|---:|
-| Replica mong muốn | (N=30) | 30 Pod |
-| Surge | (ceil(30 \times 25\%)) | 8 Pod |
-| Pod đỉnh ước lượng | (30+8) | 38 Pod |
-| CPU request | (38 \times 250m) | 9.5 vCPU |
-| Memory request | (38 \times 512\ MiB) | 19,456 MiB (19 GiB) |
+| Desired replicas | (N=30) | 30 Pods |
+| Surge | (ceil(30 \times 25\%)) | 8 Pods |
+| Estimated peak Pods | (30+8) | 38 Pods |
+| CPU requests | (38 \times 250m) | 9.5 vCPU |
+| Memory requests | (38 \times 512\ MiB) | 19,456 MiB (19 GiB) |
 
-Cluster cần đủ allocatable capacity để schedule các Pod theo requests, cộng headroom cho hệ thống và các workload khác. Nếu chỉ chuẩn bị capacity cho 30 Pod, 8 Pod surge có thể Pending và rollout bị chậm.
+The cluster needs enough allocatable capacity to schedule Pods by requests plus headroom for system and other workloads. Provisioning capacity only for 30 Pods can leave 8 surge Pods Pending and stall the rollout.
 
-### 4.3. Capacity của dependency cũng phải scale được
+### 4.3. Dependency Capacity Must Also Scale
 
-Thêm Pod không chỉ tăng CPU và memory của ứng dụng. Nó có thể làm tăng:
+Adding Pods increases more than app CPU and memory. It also increases:
 
-- Số kết nối database và connection pool.
-- Số request đồng thời đến cache, search service hoặc upstream API.
-- Số consumer và mức concurrency của queue worker.
-- Số IP Pod, load balancer target và giới hạn network.
-- Chi phí log, trace, metric và license theo instance.
+- Database connections and connection pools.
+- Concurrent requests to caches, search services, or upstream APIs.
+- Consumer counts and concurrency for queue workers.
+- Pod IPs, load balancer targets, and network limits.
+- Per-instance logging, tracing, metric, and licensing costs.
 
-Ví dụ mỗi Pod mở tối đa 20 kết nối database. 38 Pod có thể yêu cầu đến 760 kết nối, chưa tính worker và dịch vụ khác. Nếu database chỉ chịu được 400 kết nối, scale-out làm tăng tải có thể khiến dependency quá tải. Cần đặt giới hạn pool theo ngân sách toàn hệ thống, dùng connection proxy/pooling khi phù hợp và theo dõi saturation trước khi tăng replica.
+For instance, if each Pod opens up to 20 DB connections, 38 Pods can demand up to 760 connections—before counting workers and other services. If the database only supports 400 connections, scaling out under load can overwhelm the dependency. Cap pool sizes within system-wide budgets, use connection proxies/pooling where appropriate, and watch saturation before raising replica limits.
 
-## 5. Cấu hình mẫu Deployment và HPA
+## 5. Sample Deployment and HPA Configuration
 
-Ví dụ dưới đây minh họa một API stateless. Cần thay image, namespace, resource request, probe và ngưỡng CPU theo số đo thực tế.
+The example below illustrates a stateless API. Replace image, namespace, resource requests, probes, and CPU targets using real measurements.
 
-### 5.1. Deployment Rolling Update
+### 5.1. Rolling Update Deployment
 
 ```yaml
 apiVersion: apps/v1
@@ -177,8 +177,8 @@ metadata:
   name: catalog-api
   namespace: prod
 spec:
-  # HPA sẽ quản lý số replica thông qua scale subresource.
-  # Trong hệ thống dùng HPA, tránh đồng bộ một giá trị replicas cố định.
+  # HPA will manage replicas via the scale subresource.
+  # In HPA-managed systems, avoid syncing a hardcoded replicas field.
   minReadySeconds: 10
   progressDeadlineSeconds: 600
   strategy:
@@ -228,7 +228,7 @@ spec:
             failureThreshold: 3
 ```
 
-Khi dùng HPA, nên để HPA quản lý số replica và tránh khai báo một giá trị `spec.replicas` cố định bị công cụ triển khai đồng bộ ghi đè ở mỗi lần apply. Với GitOps hoặc Helm, cấu hình bỏ qua khác biệt ở trường replicas hoặc dùng cách tích hợp HPA được công cụ hỗ trợ.
+When using HPA, let HPA manage replica counts and avoid declaring a static `spec.replicas` value that deployment tools overwrite on every apply. With GitOps or Helm, configure diff-ignoring on `replicas` or use the tool's supported HPA integration.
 
 ### 5.2. HPA autoscaling/v2
 
@@ -275,42 +275,42 @@ spec:
           periodSeconds: 60
 ```
 
-HPA trên giữ tối thiểu 6 Pod, có thể tăng đến 30, nhắm CPU utilization trung bình 65% của CPU request. Scale-up được phép tăng nhanh hơn scale-down; scale-down chờ 5 phút và bị giới hạn tốc độ để tránh giảm replica ngay sau một đợt tải ngắn.
+This HPA keeps at least 6 Pods, scales up to 30, and targets 65% average CPU utilization against CPU requests. Scale-up is allowed to react faster than scale-down; scale-down waits 5 minutes and is rate-limited to avoid shrinking replicas immediately after a brief spike.
 
-Các giá trị này chỉ là ví dụ. Nếu CPU không phản ánh tốt tải, có thể dùng custom/external metric như request rate, queue depth hoặc số job đang chờ thông qua adapter phù hợp. Với queue-based workload, KEDA là một lựa chọn thường gặp để tích hợp sự kiện và metric queue với HPA.
+These values are examples only. If CPU does not reflect load well, use custom/external metrics such as request rate, queue depth, or pending jobs via an appropriate adapter. For queue-based workloads, KEDA is commonly used to feed queue events and metrics to HPA.
 
-## 6. Quy trình release khi HPA đang hoạt động
+## 6. Release Workflow with Active HPA
 
-### 6.1. Trước rollout
+### 6.1. Before Rollout
 
-1. Kiểm tra HPA có metric hợp lệ, không ở trạng thái `<unknown>` và số replica hiện tại nằm trong dự kiến.
-2. Xác nhận `minReplicas`, `maxReplicas`, scale behavior và giới hạn quota.
-3. Tính capacity cho `maxReplicas + maxSurge` hoặc một giới hạn release đã thống nhất.
-4. Kiểm tra Cluster Autoscaler có node group phù hợp, quota cloud và thời gian tạo node.
-5. Kiểm tra CPU/memory requests, startup/readiness probe, thời gian khởi động và graceful shutdown.
-6. Xác nhận phiên bản cũ và mới tương thích với schema, API, event và dữ liệu dùng chung.
-7. Ghi baseline metric theo version và metric phụ thuộc như database connection, queue lag, latency.
+1. Confirm HPA has valid metrics (not `<unknown>`) and current replicas are within expectations.
+2. Verify `minReplicas`, `maxReplicas`, scale behavior, and quota limits.
+3. Calculate capacity for `maxReplicas + maxSurge` or an agreed release cap.
+4. Confirm Cluster Autoscaler has matching node groups, cloud quota, and acceptable node provisioning times.
+5. Verify CPU/memory requests, startup/readiness probes, startup duration, and graceful shutdown.
+6. Confirm old and new versions are compatible across shared schemas, APIs, events, and data.
+7. Record baseline per-version metrics and dependency metrics (DB connections, queue lag, latency).
 
-### 6.2. Trong rollout
+### 6.2. During Rollout
 
-1. Theo dõi số replica HPA mong muốn, số Pod tổng, số Pod Ready/Available và số Pod Pending.
-2. Theo dõi tiến độ ReplicaSet mới tăng lên và ReplicaSet cũ giảm xuống.
-3. Nếu tải tăng, xác minh HPA scale-up có capacity tương ứng; nếu Pod Pending, kiểm tra scheduling event và Cluster Autoscaler.
-4. Nếu tải giảm, quan sát chính sách scale-down và cửa sổ ổn định; tránh giảm capacity quá nhanh khi release gate chưa hoàn tất.
-5. So sánh metric kỹ thuật và nghiệp vụ giữa version cũ/mới; không dùng CPU trung bình toàn Deployment làm tiêu chí duy nhất.
-6. Chỉ tiếp tục khi Pod mới Ready/Available, lỗi và latency nằm trong ngưỡng, dependency còn headroom và số mẫu đủ.
+1. Monitor HPA desired replicas, total Pods, Ready/Available Pods, and Pending Pods.
+2. Watch the new ReplicaSet scaling up and old ReplicaSet scaling down.
+3. If load rises, verify HPA scale-up has matching capacity; if Pods stay Pending, inspect scheduling events and Cluster Autoscaler.
+4. If load drops, watch scale-down policy and stabilization window; prevent shrinking capacity too fast before release gates pass.
+5. Compare technical and business metrics across old and new versions; do not rely solely on Deployment-wide average CPU.
+6. Advance only when new Pods are Ready/Available, errors and latency stay within bounds, dependencies have headroom, and sample counts suffice.
 
-### 6.3. Sau rollout
+### 6.3. After Rollout
 
-- Xác nhận Deployment hoàn tất và ReplicaSet cũ đã về 0 theo kế hoạch.
-- Tiếp tục quan sát metric sau khi 100% traffic vào phiên bản mới.
-- Xác nhận HPA trở về hoạt động bình thường và số replica phù hợp với tải.
-- Kiểm tra queue backlog, database connections, error rate, latency và kết quả nghiệp vụ.
-- Gỡ capacity tạm thời hoặc trả `minReplicas`/behavior về chính sách chuẩn sau khi qua cửa sổ theo dõi.
+- Confirm the Deployment finishes and the old ReplicaSet scales to 0 as planned.
+- Continue monitoring metrics once 100% of traffic hits the new version.
+- Confirm HPA operates normally and replica count matches load.
+- Inspect queue backlogs, DB connections, error rates, latency, and business outcomes.
+- Remove temporary capacity or restore `minReplicas`/policies after the observation window closes.
 
-## 7. Quan sát và xử lý tình huống bất thường
+## 7. Observing and Handling Anomalies
 
-Các lệnh sau giúp xem trạng thái HPA, Deployment, ReplicaSet, Pod và sự kiện scheduling:
+These commands inspect HPA, Deployment, ReplicaSet, Pod status, and scheduling events:
 
 ```bash
 kubectl -n prod get hpa catalog-api -w
@@ -323,95 +323,95 @@ kubectl -n prod rollout status deployment/catalog-api --timeout=10m
 kubectl -n prod rollout history deployment/catalog-api
 ```
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common cause | Inspection and remediation |
 |---|---|---|
-| HPA hiện `<unknown>` | Metrics Server/adapter lỗi, thiếu request hoặc metric không truy cập được | `describe hpa`, kiểm tra metrics API, resource requests và adapter |
-| HPA tăng replica nhưng Pod Pending | Node thiếu CPU/memory, quota, IP hoặc constraint không phù hợp | `describe pod`, events, Cluster Autoscaler và quota cloud; bổ sung capacity hoặc điều chỉnh giới hạn |
-| Rollout đứng ở phiên bản mới | Readiness fail, image pull lỗi, thiếu surge capacity hoặc Pod không schedule được | Kiểm tra Pod events, logs, probe và ReplicaSet; không xóa Pod cũ khi chưa có capacity phục vụ |
-| CPU tăng đột ngột khi rollout | v2 tốn CPU hơn, cold start, cache warm-up hoặc tải thật tăng | Phân tích metric theo version, kiểm tra throttling và dependency; điều chỉnh scale target nếu có bằng chứng |
-| HPA scale up/down liên tục | Metric dao động, thiếu stabilization hoặc threshold không phù hợp | Điều chỉnh `behavior`, cửa sổ quan sát và metric; kiểm tra baseline |
-| Pod mới Ready nhưng lỗi nghiệp vụ tăng | Readiness chỉ xác nhận khả năng nhận traffic, không xác nhận kết quả nghiệp vụ | Dừng rollout, kiểm tra metric nghiệp vụ, đưa traffic về bản ổn định và rollback khi cần |
-| Database quá tải sau scale-out | Connection pool/concurrency tăng theo số Pod | Giới hạn pool, concurrency, dùng proxy phù hợp và đặt ngưỡng scale theo năng lực DB |
-| Rollout báo `ProgressDeadlineExceeded` | Deployment không tiến triển trong `progressDeadlineSeconds` | Kiểm tra nguyên nhân; dừng/rollback theo runbook. Trạng thái này tự nó không tự rollback Deployment |
+| HPA shows `<unknown>` | Metrics Server/adapter error, missing requests, or unreachable metric | `describe hpa`, inspect metrics API, resource requests, and adapter |
+| HPA scales up but Pods Pending | Nodes lack CPU/memory, quotas, IPs, or constraints fail | `describe pod`, events, Cluster Autoscaler, and cloud quotas; add capacity or adjust limits |
+| Rollout stalls on new version | Readiness failing, image pull error, missing surge capacity, or unschedulable Pods | Inspect Pod events, logs, probes, and ReplicaSets; never delete old Pods without serving capacity |
+| CPU spikes during rollout | `v2` uses more CPU, cold start, cache warm-up, or real traffic jump | Analyze per-version metrics, check throttling and dependencies; tune scale target with evidence |
+| HPA oscillates up/down | Noisy metrics, missing stabilization, or bad threshold | Tune `behavior`, observation window, and metrics; verify baseline |
+| New Pods Ready but business errors rise | Readiness only confirms traffic readiness, not business accuracy | Pause rollout, inspect business metrics, route traffic to stable, and roll back if needed |
+| Database overloaded after scale-out | Connection pools/concurrency grow with Pod count | Cap pools, limit concurrency, use proper proxies, and set max replicas to match DB capacity |
+| Rollout reports `ProgressDeadlineExceeded` | Deployment made no progress within `progressDeadlineSeconds` | Investigate root cause; pause/roll back per runbook. This condition does not auto-rollback |
 
-### 7.1. Những điều không nên nhầm lẫn
+### 7.1. Avoid These Misconceptions
 
-- **HPA không tự bảo đảm capacity của node.** HPA có thể tăng desired replicas trong khi Pod vẫn Pending.
-- **`maxSurge` không phải giới hạn tổng số Pod của cả cluster.** Nó giới hạn phần tăng thêm của rollout so với số replica mong muốn hiện tại; HPA và workload khác vẫn có thể làm nhu cầu tài nguyên tăng.
-- **PDB không thay thế `maxUnavailable`.** PodDisruptionBudget chủ yếu bảo vệ trước các thao tác eviction tự nguyện qua Eviction API, chẳng hạn drain node. Nó không phải cơ chế điều khiển tiến độ rollout của Deployment; dùng `maxSurge`/`maxUnavailable` để kiểm soát Rolling Update.
-- **Readiness không phải kiểm tra nghiệp vụ toàn diện.** Pod Ready có thể vẫn trả kết quả sai hoặc làm quá tải dependency.
-- **Scale-out không tự giảm rủi ro.** Nhiều Pod hơn có thể làm tăng concurrency và tải lên database hoặc queue.
+- **HPA does not guarantee node capacity.** HPA can raise desired replicas while Pods sit Pending.
+- **`maxSurge` is not a cluster-wide Pod cap.** It bounds rollout surge relative to current desired replicas; HPA and other workloads can still raise total resource demand.
+- **PDB does not replace `maxUnavailable`.** PodDisruptionBudget primarily protects against voluntary evictions via the Eviction API, such as node drains. It does not control Deployment rollout progression; use `maxSurge`/`maxUnavailable` to govern Rolling Update.
+- **Readiness is not an end-to-end business check.** Ready Pods can still return wrong results or overload dependencies.
+- **Scaling out does not automatically cut risk.** More Pods increase concurrency and pressure on databases or queues.
 
-## 8. Rollback khi HPA đang điều chỉnh replica
+## 8. Rolling Back While HPA Adjusts Replicas
 
-Nếu phát hiện bản mới gây lỗi, trước tiên ngăn rollout tiếp tục tăng mức phơi nhiễm. Theo runbook, có thể rollback Deployment:
+If the new version introduces errors, first stop the rollout from increasing exposure. Per runbook, roll back the Deployment:
 
 ```bash
 kubectl -n prod rollout undo deployment/catalog-api
 kubectl -n prod rollout status deployment/catalog-api --timeout=10m
 ```
 
-HPA có thể tiếp tục thay đổi số replica trong lúc rollback. Đây thường là hành vi mong muốn để duy trì capacity theo tải, nhưng cần kiểm soát nếu metric đang bị lỗi phiên bản mới làm sai lệch. Nhóm vận hành cần:
+HPA may continue adjusting replicas during rollback. That is usually desirable to maintain load-matched capacity, yet needs supervision if metrics are skewed by the faulty version. Operations must:
 
-1. Xác nhận revision trước có thể chạy với dữ liệu và cấu hình hiện tại.
-2. Đưa workload về phiên bản ổn định; theo dõi ReplicaSet cũ/mới và Pod Ready.
-3. Giữ `minReplicas` đủ để phục vụ tải trong thời gian rollback và warm-up.
-4. Kiểm tra HPA metric, tránh để metric lỗi hoặc mất dữ liệu gây quyết định scale sai.
-5. Đối soát request, transaction và message đã được xử lý bởi phiên bản mới.
-6. Chỉ trả autoscaling policy về mức chuẩn sau khi service và dependency ổn định.
+1. Confirm the prior revision runs safely against current data and config.
+2. Revert the workload to the stable version; watch old/new ReplicaSets and Ready Pods.
+3. Keep `minReplicas` high enough to serve load during rollback and warm-up.
+4. Watch HPA metrics so faulty or missing metrics do not trigger bad scaling decisions.
+5. Reconcile requests, transactions, and messages processed by the new version.
+6. Restore standard autoscaling policies only after the service and dependencies stabilize.
 
-Nếu HPA metric không đáng tin cậy hoặc scale-down có nguy cơ làm thiếu capacity trong rollback, người có trách nhiệm có thể tạm thời điều chỉnh chính sách hoặc replica theo runbook đã duyệt. Ghi nhận thay đổi và khôi phục cấu hình sau sự cố. Không xóa HPA một cách tùy tiện vì việc đó có thể để workload ở quy mô cố định ngoài dự kiến.
+If HPA metrics are unreliable or scale-down risks capacity loss during rollback, authorized staff may temporarily adjust policies or replicas per approved runbook. Document changes and restore configuration post-incident. Never delete HPA casually, as doing so can freeze the workload at an unintended scale.
 
-Rollback ứng dụng không tự hoàn tác schema migration, message đã phát hoặc side effect. Nếu dữ liệu mới không tương thích bản cũ, cần sửa dữ liệu, bù trừ hoặc roll-forward theo kế hoạch đã chuẩn bị.
+Application rollback does not automatically undo schema migrations, emitted messages, or side effects. If new data is incompatible with the old version, execute data repair, compensation, or forward-fix per prepared plans.
 
-## 9. Bài thực hành: phối hợp HPA và Rolling Update
+## 9. Practice Exercise: Coordinating HPA and Rolling Update
 
-Thực hiện trên staging với tải giả lập, không dùng production. Dùng hai image có thể phân biệt version và một endpoint thử nghiệm trả metric theo version.
+Run this in staging with simulated load, never in production. Use two distinguishable image versions and a test endpoint exposing per-version metrics.
 
-1. **Chuẩn bị baseline.** Tạo Deployment v1 với resource requests, readiness/startup probe và Service. Đo CPU, memory, latency, request rate và kết nối database.
-2. **Bật HPA.** Cấu hình min/max replicas và CPU target; tạo tải để xác nhận HPA scale-up, giảm tải để quan sát scale-down.
-3. **Tính surge.** Chọn `maxSurge`/`maxUnavailable`; tính Pod đỉnh tại min, tải bình thường và maxReplicas. Đối chiếu với allocatable capacity và quota.
-4. **Kiểm tra node autoscaling.** Tạo tình huống thiếu capacity trong staging; quan sát Pod Pending, event và thời gian Cluster Autoscaler bổ sung node.
-5. **Bắt đầu rollout v2.** Giữ tải ổn định, theo dõi ReplicaSet, Pod Ready, HPA desired replicas và số Pod thực tế.
-6. **Tăng tải giữa rollout.** Tạo spike có kiểm soát; xác minh HPA tăng replicas và rollout vẫn duy trì số Pod available theo chính sách.
-7. **Giảm tải giữa rollout.** Giảm tải và quan sát scale-down stabilization; kiểm tra rollout có đủ Pod mới Ready trước khi thu hẹp quy mô.
-8. **Tạo lỗi có kiểm soát.** Cho v2 tăng latency hoặc trả lỗi trên endpoint lab; quan sát metric theo version, dừng rollout và thực hiện rollback.
-9. **Kiểm tra dependency.** Theo dõi connection pool, DB saturation, queue lag và giới hạn concurrency khi số Pod tăng.
-10. **Báo cáo.** So sánh downtime, Pod đỉnh, CPU/memory request, thời gian scale, thời gian rollout, lỗi và thời gian rollback.
+1. **Establish baseline.** Create Deployment `v1` with resource requests, readiness/startup probes, and Service. Measure CPU, memory, latency, request rate, and DB connections.
+2. **Enable HPA.** Configure min/max replicas and CPU target; generate load to confirm HPA scales up and drop load to observe scale-down.
+3. **Calculate surge.** Pick `maxSurge`/`maxUnavailable`; compute peak Pods at min, normal load, and `maxReplicas`. Compare against allocatable capacity and quotas.
+4. **Test node autoscaling.** Create a capacity-constrained staging scenario; observe Pending Pods, events, and time for Cluster Autoscaler to add nodes.
+5. **Start `v2` rollout.** Hold steady load; monitor ReplicaSets, Ready Pods, HPA desired replicas, and actual Pod counts.
+6. **Spike load mid-rollout.** Inject a controlled spike; verify HPA increases replicas while rollout preserves policy availability.
+7. **Drop load mid-rollout.** Lower traffic and observe scale-down stabilization; verify rollout reaches enough Ready new Pods before shrinking.
+8. **Inject controlled fault.** Have `v2` increase latency or return errors on a lab endpoint; monitor per-version metrics, pause rollout, and roll back.
+9. **Check dependencies.** Monitor connection pools, DB saturation, queue lag, and concurrency limits as Pods grow.
+10. **Report.** Compare downtime, peak Pods, CPU/memory requests, scale time, rollout duration, errors, and rollback time.
 
-Bảng ghi nhận:
+Recording table:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---|
 | HPA min / max replicas | … |
-| CPU target và CPU request mỗi Pod | … |
+| CPU target and per-Pod CPU request | … |
 | `maxSurge` / `maxUnavailable` | … |
-| Desired replicas lớn nhất trong rollout | … |
-| Pod đỉnh thực tế và Pod Pending | … |
-| CPU/memory request đỉnh | … |
-| Thời gian từ HPA scale-up đến Pod Ready | … |
-| Thời gian rollout hoàn tất | … |
-| Latency p95 và error rate theo version | … |
-| Database connections / queue lag đỉnh | … |
-| Thời gian phát hiện và rollback | … |
-| Số lần scale up/down trong release | … |
+| Highest desired replicas during rollout | … |
+| Actual peak Pods and Pending Pods | … |
+| Peak CPU/memory requests | … |
+| Time from HPA scale-up to Pod Ready | … |
+| Total rollout duration | … |
+| p95 latency and error rate per version | … |
+| Peak DB connections / queue lag | … |
+| Detection and rollback duration | … |
+| Number of scale-up/down events during release | … |
 
-**Tiêu chí hoàn thành:** người học tính được capacity theo HPA maxReplicas cộng surge; giải thích được vai trò từng controller; chứng minh HPA và Deployment không làm mất điều kiện availability đã đặt trong tình huống lab; nhận diện được metric theo version và dependency; và thực hiện rollback trong khi HPA vẫn quản lý quy mô.
+**Completion criteria:** learners calculate capacity using HPA `maxReplicas` plus surge; explain each controller's role; demonstrate HPA and Deployment preserve configured availability in lab scenarios; distinguish per-version and dependency metrics; and execute rollback while HPA continues managing scale.
 
-## 10. Checklist trước production
+## 10. Pre-Production Checklist
 
-- [ ] HPA metric hoạt động và có resource requests phù hợp.
-- [ ] `minReplicas` đáp ứng mức capacity tối thiểu của dịch vụ.
-- [ ] `maxReplicas` được giới hạn theo năng lực ứng dụng và dependency.
-- [ ] `maxSurge` và `maxUnavailable` phù hợp với SLO và capacity.
-- [ ] Đã tính Pod đỉnh tại HPA maxReplicas cộng surge.
-- [ ] Node Autoscaler, quota, IP và thời gian cấp node đủ cho nhu cầu dự kiến.
-- [ ] Có startup/readiness/liveness probe và graceful shutdown phù hợp.
-- [ ] Scale-down stabilization không làm giảm capacity quá sớm trong release.
-- [ ] Dashboard phân tách version và có metric nghiệp vụ.
-- [ ] Database, cache, queue và upstream chịu được concurrency tăng thêm.
-- [ ] Hệ thống quản lý cấu hình không ghi đè replica do HPA điều khiển.
-- [ ] Có ngưỡng dừng, người trực, runbook rollback và cách xử lý dữ liệu.
-- [ ] Đã diễn tập tình huống HPA scale trong rollout và rollback.
+- [ ] HPA metrics work and resource requests are properly configured.
+- [ ] `minReplicas` satisfies minimum service capacity.
+- [ ] `maxReplicas` is bounded by application and dependency limits.
+- [ ] `maxSurge` and `maxUnavailable` align with SLOs and capacity.
+- [ ] Peak Pods calculated at HPA `maxReplicas` plus surge.
+- [ ] Node Autoscaler, quotas, IPs, and node provisioning times cover expected demand.
+- [ ] Startup/readiness/liveness probes and graceful shutdown configured properly.
+- [ ] Scale-down stabilization prevents premature capacity shrinkage during releases.
+- [ ] Dashboards separate versions and include business metrics.
+- [ ] Databases, caches, queues, and upstreams withstand added concurrency.
+- [ ] Configuration management tools do not overwrite HPA-managed replicas.
+- [ ] Stop thresholds, on-call owners, rollback runbooks, and data handling defined.
+- [ ] HPA scaling during rollout and rollback has been rehearsed.
 
-**Nguyên tắc phối hợp:** HPA quyết định cần bao nhiêu replica theo tải; Deployment controller quyết định thay thế các replica đó giữa phiên bản cũ và mới; Cluster Autoscaler cung cấp node khi cần. Muốn Rolling Update ổn định, phải dự trù capacity cho cả quy mô HPA có thể yêu cầu lẫn surge, đồng thời kiểm soát scale-down và quan sát riêng từng phiên bản trong suốt release.
+**Coordination principle:** HPA decides how many replicas load requires; the Deployment controller decides how to shift those replicas between old and new versions; Cluster Autoscaler supplies nodes when needed. For stable Rolling Updates, budget capacity for both HPA-requested scale and rollout surge, control scale-down, and monitor each version independently throughout the release.

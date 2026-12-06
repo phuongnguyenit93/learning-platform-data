@@ -1,12 +1,12 @@
-# Execution key và việc nhận diện trạng thái đã lưu trong Spring Web Flow
+# Execution Keys and Identifying Saved State in Spring Web Flow
 
-## 1. Tại sao Spring Web Flow cần execution key?
+## 1. Why Does Spring Web Flow Need an Execution Key?
 
-Spring Web Flow (SWF) được thiết kế để mô tả **hành trình web nhiều bước** bằng state, event và transition. Ví dụ, khi đặt lịch khám, người dùng chọn dịch vụ, chọn thời gian, điền thông tin rồi xác nhận. Server cần biết người dùng đang ở bước nào, dữ liệu đã nhập là gì và event `next` hoặc `confirm` phải áp dụng vào đúng hành trình nào.
+Spring Web Flow (SWF) is designed to model a **multi-step web journey** using states, events, and transitions. For example, when booking an appointment, a user selects a service, picks a time, enters contact details, and confirms. The server needs to know which step the user is on, what data they have entered, and which journey a `next` or `confirm` event applies to.
 
-HTTP là giao thức request/response. Sau khi server trả trang nhập liệu, một request khác có thể đến sau vài giây hoặc vài phút. Spring Web Flow vì vậy cần cơ chế **lưu execution** và **nhận diện đúng execution khi có request tiếp theo**. Thành phần trung tâm của cơ chế đó là **execution key**.
+HTTP is a request/response protocol. After the server returns an input page, another request may arrive seconds or minutes later. Spring Web Flow therefore needs a mechanism to **save the execution** and **identify the exact execution when the next request arrives**. The centerpiece of that mechanism is the **execution key**.
 
-Hãy xét hai request:
+Consider two requests:
 
 ```http
 GET /app/booking HTTP/1.1
@@ -21,151 +21,151 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&serviceId=42
 ```
 
-Request đầu thường yêu cầu **khởi chạy một flow mới**. Request thứ hai mang một tham số `execution` để Spring Web Flow **xác định execution cần tiếp tục**, cùng event `next` và dữ liệu form. Giá trị `e1s1` là **ví dụ minh họa một dạng key có thể gặp**; định dạng và cách sinh key phụ thuộc phiên bản, URL handler và execution repository.
+The first request typically asks to **launch a new flow**. The second request carries an `execution` parameter so Spring Web Flow can **identify which execution to resume**, along with the `next` event and form data. The value `e1s1` is an **illustrative example of a key format you might see**; the actual format and generation strategy depend on the version, URL handler, and execution repository.
 
-> **Execution key là giá trị tham chiếu đến một flow execution được repository quản lý, và trong một số chiến lược lưu trữ nó còn nhận diện snapshot của execution.** Không nên coi key là ID đơn hàng, session ID, mã trạng thái hay địa chỉ URL bền vững.
+> **An execution key references a flow execution managed by the repository, and in some storage strategies it also identifies a snapshot of that execution.** Do not treat the key as an order ID, session ID, status code, or durable URL.
 
-## 2. Phân biệt các loại định danh
+## 2. Distinguishing Types of Identifiers
 
-Nhiều sự cố vận hành bắt đầu từ việc nhầm `flow id` với `execution key` hoặc nhầm `snapshot id` với `session id`. Bảng dưới đây tách các khái niệm:
+Many operational incidents start from confusing `flow id` with `execution key`, or `snapshot id` with `session id`. The table below separates these concepts:
 
-| Khái niệm | Nó nhận diện điều gì? | Ví dụ | Vòng đời |
+| Concept | What Does It Identify? | Example | Lifecycle |
 | --- | --- | --- | --- |
-| **Flow definition ID** | Bản thiết kế flow đã đăng ký | `booking` | Tồn tại khi ứng dụng có definition |
-| **Flow execution** | Một lần chạy cụ thể của definition | Lần đặt lịch đang ở `selectTime` | Từ launch đến end/eviction |
-| **Execution key** | Execution đã lưu, có thể kèm snapshot tùy repository | `e1s1` (minh họa) | Chỉ có ý nghĩa khi repository còn nhận ra |
-| **Snapshot identifier** | Một mốc trạng thái được lưu trong cơ chế có snapshot | Phần biểu diễn snapshot trong key (nếu có) | Theo retention/cleanup của repository |
-| **HTTP session ID** | Phiên HTTP của trình duyệt/khách | Cookie phiên do container cấp | Theo session timeout hoặc invalidation |
-| **Event ID** | Yêu cầu thao tác trên state hiện tại | `next`, `back`, `confirm` | Gắn với request/transition |
-| **Business ID** | Đối tượng nghiệp vụ đã tồn tại | `bookingId=BK-1042` | Theo vòng đời dữ liệu nghiệp vụ |
+| **Flow definition ID** | Registered flow blueprint | `booking` | Exists while the application has the definition |
+| **Flow execution** | A specific running instance of a definition | A booking run currently at `selectTime` | From launch until end/eviction |
+| **Execution key** | Saved execution, possibly including a snapshot depending on repository | `e1s1` (illustrative) | Meaningful only while the repository recognizes it |
+| **Snapshot identifier** | A saved state checkpoint in a snapshot-enabled strategy | Snapshot portion inside the key (if any) | Follows repository retention/cleanup |
+| **HTTP session ID** | Browser/client HTTP session | Session cookie issued by container | Follows session timeout or invalidation |
+| **Event ID** | Requested action on the current state | `next`, `back`, `confirm` | Tied to a request/transition |
+| **Business ID** | Existing business entity | `bookingId=BK-1042` | Follows business data lifecycle |
 
-Hai người có thể cùng mở flow definition `booking` nhưng tạo **hai flow execution khác nhau**. Một người cũng có thể có hai execution trong hai tab. Vì vậy chỉ biết flow ID không đủ để nhận diện hành trình cụ thể.
+Two users can open the same `booking` flow definition and create **two different flow executions**. One user can also have two executions across two tabs. Knowing only the flow ID is therefore not enough to identify a specific journey.
 
-Một execution đi qua các state khác nhau vẫn thuộc **cùng hành trình**, nhưng repository có thể sinh **key mới** khi lưu snapshot mới. Ngược lại, business ID như `BK-1042` có thể được truy vấn lại ngày hôm sau mà không cần một Web Flow execution còn sống.
+An execution moving through different states still belongs to the **same journey**, though the repository may issue a **new key** when saving a new snapshot. Conversely, a business ID such as `BK-1042` can be queried the next day without needing an active Web Flow execution.
 
-### 2.1. Execution key có đồng nghĩa với conversation ID không?
+### 2.1. Is Execution Key Synonymous with Conversation ID?
 
-Không nên đồng nhất hai khái niệm. Trong một số implementation lưu execution, key có thể biểu diễn **conversation** và **snapshot**. Ví dụ định dạng thường được tài liệu hoặc ví dụ minh họa dưới dạng `e1s1`, `e1s2`. Các phần chữ và số có thể khiến người đọc liên tưởng đến execution/conversation và snapshot.
+Do not equate the two concepts. In some execution-storage implementations, a key can encode both **conversation** and **snapshot** information. For example, documentation or examples often illustrate formats like `e1s1`, `e1s2`, where the letters and numbers suggest execution/conversation and snapshot.
 
-Tuy nhiên, đó **không phải hợp đồng định dạng ổn định để ứng dụng tự phân tích**. Một custom repository hoặc phiên bản khác có thể biểu diễn key theo cách khác. Ứng dụng nên coi execution key là **opaque token**: lấy nguyên giá trị từ framework, truyền nguyên giá trị về framework và để framework quyết định cách đọc nó.
+However, that is **not a stable format contract for the application to parse on its own**. A custom repository or a different version may format keys differently. Applications should treat the execution key as an **opaque token**: take the exact value from the framework, pass the exact value back to the framework, and let the framework decide how to interpret it.
 
-### 2.2. Execution key không phải thông tin xác thực
+### 2.2. An Execution Key Is Not Authentication
 
-Ngay cả khi key có hình thức khó đoán, nó vẫn không thay thế được kiểm tra đăng nhập, quyền truy cập hay bảo vệ CSRF. Với repository dựa trên HTTP session, key còn phải được diễn giải trong session thích hợp. Nếu ai đó gửi key từ trình duyệt khác, không có gì bảo đảm repository sẽ tìm được execution.
+Even if a key looks hard to guess, it does not replace login checks, access control, or CSRF protection. With an HTTP-session-backed repository, the key must also be resolved within the right session. If someone sends the key from another browser, there is no guarantee the repository will find the execution.
 
-Quyền được xác nhận đơn hàng hoặc xem dữ liệu khách hàng vẫn phải được kiểm tra ở tầng nghiệp vụ. **Có key không có nghĩa người gửi có quyền đối với mọi dữ liệu mà execution tham chiếu.**
+Permission to confirm an order or view customer data must still be checked in the business layer. **Possessing a key does not mean the sender is authorized for all data the execution references.**
 
-## 3. Những thành phần tham gia nhận diện trạng thái đã lưu
+## 3. Components Involved in Identifying Saved State
 
-Để hiểu key, cần nhìn vào quan hệ giữa những thành phần sau:
+To understand the key, look at the relationships among the following components:
 
-1. **Flow registry:** biết definition nào tương ứng với flow ID.
-2. **Flow executor:** khởi chạy, tiếp tục, kết thúc và điều phối execution.
-3. **Flow execution repository:** cấp/diễn giải key, lưu và khôi phục execution hoặc snapshot theo chiến lược đã chọn.
-4. **Execution state:** gồm active state, scope, dữ liệu model, thông tin chuyển trạng thái và những thành phần cần thiết để resume.
-5. **External context/HTTP request:** mang thông tin route, tham số `execution`, event và session phù hợp.
+1. **Flow registry:** knows which definition corresponds to a flow ID.
+2. **Flow executor:** launches, resumes, ends, and coordinates executions.
+3. **Flow execution repository:** issues/interprets keys, saves and restores executions or snapshots according to the chosen strategy.
+4. **Execution state:** includes active state, scopes, model data, transition context, and what is needed to resume.
+5. **External context/HTTP request:** carries route info, the `execution` parameter, event, and the matching session.
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt"] -->|"request + execution key + event"| H["Spring MVC / Web Flow handler"]
+    B["Browser"] -->|"request + execution key + event"| H["Spring MVC / Web Flow handler"]
     H --> X["Flow executor"]
     X --> R{"Execution repository"}
-    R -->|"tra key"| S["Execution/snapshot đã lưu"]
+    R -->|"look up key"| S["Saved execution/snapshot"]
     S --> X
-    X -->|"áp dụng event/transition"| N["Trạng thái tiếp theo"]
-    N -->|"lưu lại, cấp key phù hợp"| R
+    X -->|"apply event/transition"| N["Next state"]
+    N -->|"save again, issue appropriate key"| R
     X -->|"view / redirect + continuation URL"| B
 ```
 
-Trong thực tế, URL handler, repository và flow executor có thể phối hợp theo những lời gọi nội bộ khác nhau tùy version. Sơ đồ nêu **dòng xử lý khái niệm**, không phải một sequence API cố định.
+In practice, the URL handler, repository, and flow executor coordinate through different internal calls depending on the version. The diagram shows the **conceptual processing flow**, not a fixed API sequence.
 
-### 3.1. State nào được khôi phục?
+### 3.1. What State Gets Restored?
 
-Khi repository khôi phục một execution, Spring Web Flow cần biết ít nhất:
+When the repository restores an execution, Spring Web Flow needs at least:
 
-- Flow definition nào đang được chạy, và **active state** hiện tại là state nào.
-- Những dữ liệu mà execution còn giữ trong `flowScope`, `viewScope` và những scope liên quan.
-- Các thông tin điều khiển cần thiết để tiếp tục transition hoặc subflow.
-- Những đối tượng được repository lưu/khôi phục theo chiến lược snapshot cụ thể.
+- Which flow definition is running, and which state is the current **active state**.
+- Data held by the execution in `flowScope`, `viewScope`, and related scopes.
+- Control metadata needed to continue transitions or subflows.
+- Objects saved/restored by the repository under the specific snapshot strategy.
 
-Không phải mọi dữ liệu có thể thấy ở một HTTP request đều nằm trong execution. Ví dụ, tham số request mới chỉ tồn tại ở request mới, database record phải được service truy vấn nếu chưa được lưu trong scope, còn các bean singleton của Spring thuộc application context.
+Not everything visible in an HTTP request lives inside the execution. For instance, new request parameters exist only in the new request, database records must be queried by a service if not stored in scope, and Spring singleton beans belong to the application context.
 
-### 3.2. Key dùng để tìm trạng thái, event dùng để thay đổi trạng thái
+### 3.2. Key Finds State; Event Changes State
 
-Hai ý nghĩa này độc lập:
+These two roles are independent:
 
 ```text
-execution=e1s1   -> Tôi đang nói đến execution/snapshot nào?
-_eventId=next     -> Tôi muốn thực hiện hành động gì tại state đó?
-serviceId=42      -> Tôi gửi dữ liệu gì để bind/validate?
+execution=e1s1   -> Which execution/snapshot am I referring to?
+_eventId=next     -> What action do I want to perform in that state?
+serviceId=42      -> What data am I sending to bind/validate?
 ```
 
-Nếu event `next` không có transition hợp lệ ở active state, server không tự chọn state tên `next`. Ngược lại, nếu có event hợp lệ nhưng key sai hoặc đã hết hạn, framework không thể tự biết request này nên áp dụng vào hành trình nào.
+If the `next` event has no valid transition in the active state, the server does not jump to a state named `next` on its own. Conversely, if the event is valid but the key is wrong or expired, the framework cannot know which journey the request applies to.
 
-## 4. Vòng đời: launch → save → resume → save → end
+## 4. Lifecycle: launch → save → resume → save → end
 
-Hãy hình dung flow đăng ký có ba state: `enterDetails`, `review` và `completed`.
+Imagine a registration flow with three states: `enterDetails`, `review`, and `completed`.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant F as Flow executor
     participant R as Execution repository
 
     U->>F: GET /registration (launch)
-    F->>F: Khởi tạo execution tại enterDetails
-    F->>R: Lưu execution/snapshot
+    F->>F: Initialize execution at enterDetails
+    F->>R: Save execution/snapshot
     R-->>F: Key A
-    F-->>U: Form + continuation URL chứa Key A
+    F-->>U: Form + continuation URL with Key A
     U->>F: POST Key A, event next
-    F->>R: Khôi phục từ Key A
-    R-->>F: Execution tại enterDetails
-    F->>F: Binding, validation, transition đến review
-    F->>R: Lưu trạng thái mới
-    R-->>F: Key B (có thể khác A)
-    F-->>U: View review + continuation URL chứa Key B
+    F->>R: Restore from Key A
+    R-->>F: Execution at enterDetails
+    F->>F: Binding, validation, transition to review
+    F->>R: Save new state
+    R-->>F: Key B (may differ from A)
+    F-->>U: Review view + continuation URL with Key B
     U->>F: POST Key B, event confirm
-    F->>R: Khôi phục execution
-    F->>F: Thực hiện nghiệp vụ và tới completed
-    F->>R: Hoàn tất/giải phóng execution
-    F-->>U: Redirect hoặc end view
+    F->>R: Restore execution
+    F->>F: Execute business logic and reach completed
+    F->>R: Finalize/release execution
+    F-->>U: Redirect or end view
 ```
 
-Tên **Key A** và **Key B** là ký hiệu minh họa. Đừng mặc định mọi request đều tạo key mới, mọi state đều giữ snapshot mới, hoặc một snapshot cũ còn sử dụng được sau khi đi tới state tiếp theo; tất cả phụ thuộc repository, chính sách redirect và retention.
+The names **Key A** and **Key B** are illustrative labels. Do not assume every request creates a new key, every state retains a new snapshot, or an old snapshot remains usable after moving to the next state; it all depends on the repository, redirect policy, and retention settings.
 
 ### 4.1. Launch
 
-Người dùng mở route như:
+The user opens a route such as:
 
 ```http
 GET /app/registration
 ```
 
-Spring MVC/FlowHandlerMapping xác định definition `registration`; flow executor tạo execution mới và chạy logic khởi tạo như `<on-start>` nếu được khai báo. Khi flow tới một view-state có thể tạm dừng, repository lưu trạng thái mà nó cần để resume.
+Spring MVC/`FlowHandlerMapping` resolves the `registration` definition; the flow executor creates a new execution and runs startup logic such as `<on-start>` if declared. When the flow reaches a view-state where it can pause, the repository saves the state it needs to resume.
 
-Start URL thường **không cần execution key** vì mục tiêu là tạo hành trình mới. Một start URL có thể có `campaign` hoặc `productId`, nhưng các giá trị ấy là dữ liệu đầu vào, không thay thế key.
+A start URL usually **does not need an execution key** because its goal is to start a new journey. A start URL can carry `campaign` or `productId`, but those values are input data, not substitutes for a key.
 
-### 4.2. Save và tạo continuation URL
+### 4.2. Save and Building the Continuation URL
 
-Sau khi execution dừng tại view-state, Web Flow chuẩn bị URL để lần gửi tiếp theo đưa request về đúng execution. Với tích hợp Spring MVC/JSP phổ biến, view có thể truy cập `flowExecutionUrl`:
+After the execution pauses at a view-state, Web Flow prepares a URL so the next submission routes back to the same execution. In typical Spring MVC/JSP integration, the view can access `flowExecutionUrl`:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <label for="email">Email</label>
     <input type="email" id="email" name="email" required>
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-Biến `flowExecutionUrl` là URL framework cung cấp cho context view phù hợp, thường có tham số `execution`. Nếu ứng dụng dùng JSF hay một view integration khác, cách phát event và tạo action URL có thể khác; không mặc định mẫu JSP áp dụng nguyên vẹn.
+The `flowExecutionUrl` variable is provided by the framework for compatible view contexts and typically includes the `execution` parameter. If your application uses JSF or another view integration, event submission and action URL generation may differ; do not assume the JSP pattern applies unchanged.
 
 ### 4.3. Resume
 
-Ở request POST kế tiếp, tầng điều phối sử dụng key từ URL để repository tìm đúng execution/snapshot. Framework sau đó bind dữ liệu form, validate và xử lý event `next` tại active state.
+On the subsequent POST request, the dispatch layer uses the key from the URL so the repository can locate the right execution/snapshot. The framework then binds form data, validates, and processes the `next` event in the active state.
 
-Ví dụ state nhập liệu:
+Example input state:
 
 ```xml
 <view-state id="enterDetails"
@@ -179,52 +179,52 @@ Ví dụ state nhập liệu:
 </view-state>
 ```
 
-Nếu validation không đạt, flow có thể ở lại view hiện tại và hiển thị lỗi; một event đã được gửi **không bảo đảm** transition đã xảy ra. Nếu hợp lệ, execution chuyển tới `review` và được repository lưu lại theo chính sách tương ứng.
+If validation fails, the flow can stay on the current view and show errors; sending an event **does not guarantee** a transition occurred. If valid, the execution transitions to `review` and is saved again by the repository according to its policy.
 
 ### 4.4. End
 
-Khi execution đi tới `end-state` và kết thúc, repository có thể giải phóng dữ liệu trạng thái gắn với hành trình đó. Execution key cũ **không được xem là một liên kết có thể tiếp tục mãi mãi**.
+When the execution reaches an `end-state` and finishes, the repository can release the state data tied to that journey. An old execution key **must not be treated as a link that can be resumed forever**.
 
-Nếu người dùng cần quay lại xem kết quả đã tạo, nên dẫn họ tới **URL nghiệp vụ** như `/registrations/1042` rồi tải dữ liệu từ service đã kiểm tra quyền, thay vì dựa vào URL `?execution=...`.
+If users need to revisit the created result, direct them to a **business URL** such as `/registrations/1042` and load the data from an authorization-checked service rather than relying on `?execution=...`.
 
-## 5. Execution repository quyết định ý nghĩa của key
+## 5. The Execution Repository Determines What a Key Means
 
-Spring Web Flow có những chiến lược repository khác nhau. Hai nhóm hành vi cần hiểu về mặt khái niệm:
+Spring Web Flow supports different repository strategies. Two behavioral groups are important conceptually:
 
-| Chiến lược lưu | Ý nghĩa khi resume | Khả năng dùng key cũ |
+| Storage Strategy | Meaning on Resume | Using Old Keys |
 | --- | --- | --- |
-| Chỉ giữ trạng thái execution đang hoạt động/hiện hành | Key hướng tới execution đang được quản lý | Không mặc định có lịch sử để quay về snapshot cũ |
-| Giữ nhiều snapshot/continuation | Key có thể tham chiếu một phiên bản trạng thái đã lưu | Có thể khôi phục snapshot cũ **nếu còn lưu và còn hợp lệ** |
+| Keep only the active/current execution state | Key targets the managed execution | Does not retain history by default to revert to old snapshots |
+| Keep multiple snapshots/continuations | Key may reference a saved state version | Can restore an old snapshot **if still retained and valid** |
 
-Tên lớp, mặc định và cách lưu cụ thể phụ thuộc phiên bản SWF. Trong tài liệu hoặc mã nguồn các phiên bản, bạn có thể gặp những khái niệm như **simple repository**, **continuation repository**, **flow execution key**, **execution snapshot** và **conversation manager**. Không thể dựa vào tên gọi chung để khẳng định tất cả dự án đang giữ nhiều snapshot.
+Exact class names, defaults, and storage mechanisms depend on the SWF version. In documentation or source across versions, you may see terms such as **simple repository**, **continuation repository**, **flow execution key**, **execution snapshot**, and **conversation manager**. You cannot infer from generic names alone that every project retains multiple snapshots.
 
-### 5.1. Tại sao key có thể thay đổi qua các bước?
+### 5.1. Why Can a Key Change Between Steps?
 
-Nếu repository chụp một snapshot mới sau khi chuyển state, nó có thể cấp một key trỏ tới mốc đó. Vì vậy một trang `review` mới hiển thị URL continuation khác trang `enterDetails` trước đó.
+If the repository captures a new snapshot after a state transition, it may issue a key pointing to that checkpoint. Thus, a newly rendered `review` page displays a different continuation URL than the earlier `enterDetails` page.
 
-Điều này hữu ích khi xử lý lịch sử điều hướng nhưng cũng có mặt trái: giữ nhiều snapshot tốn bộ nhớ hoặc dung lượng kho lưu. Khi giới hạn số snapshot, những key cũ có thể không còn được khôi phục.
+This helps with navigation history handling, but has a trade-off: keeping many snapshots consumes memory or storage space. When snapshot counts are capped, older keys can no longer be restored.
 
-### 5.2. Một key có thể dùng được bao lâu?
+### 5.2. How Long Can a Key Be Used?
 
-Không có thời gian sống cố định áp dụng cho mọi execution key. Khả năng resume phụ thuộc đồng thời vào:
+There is no fixed lifetime that applies to every execution key. Resumability depends simultaneously on:
 
-1. HTTP session còn hợp lệ hay không, nếu repository gắn với session.
-2. Execution đã kết thúc, bị hủy hoặc bị repository loại bỏ chưa.
-3. Snapshot tương ứng còn được giữ theo chính sách retention không.
-4. Request có đến đúng repository/cluster/session chứa trạng thái không.
-5. Cấu hình serialization, version ứng dụng và các đối tượng trong execution có còn khôi phục được không.
+1. Whether the HTTP session is still valid, if the repository is session-backed.
+2. Whether the execution has ended, been cancelled, or been evicted by the repository.
+3. Whether the corresponding snapshot is still retained under the retention policy.
+4. Whether the request reaches the right repository/cluster/session holding the state.
+5. Whether serialization format, application version, and objects inside the execution can still be restored.
 
-Một session sống 30 phút **không có nghĩa** mọi key trong session đó chắc chắn tồn tại 30 phút. Một execution có thể kết thúc sớm, hoặc snapshot của nó bị loại trước đó.
+A 30-minute session **does not mean** every key in that session is guaranteed to live 30 minutes. An execution can finish earlier, or its snapshots can be evicted sooner.
 
-### 5.3. Lưu trong session và lưu ngoài JVM
+### 5.3. Storing in Session vs. Outside the JVM
 
-Ở kiểu lưu dựa trên HTTP session, repository thường lưu hoặc quản lý dữ liệu execution theo session của người dùng. Tuy nhiên, **nơi chứa HTTP session** có thể là heap node, cơ chế replication, hoặc kho ngoài như Redis tùy kiến trúc hạ tầng.
+In HTTP-session-based storage, the repository typically stores or manages execution data under the user's session. However, **where the HTTP session lives** may be node heap, session replication, or an external store like Redis depending on infrastructure architecture.
 
-Nếu dùng kho ngoài, việc truyền một key vẫn cần đi cùng cách cấu hình để khôi phục trạng thái từ hệ thống đó. Không nên kết luận key tự chứa đủ dữ liệu execution. Nó thường chỉ là **đầu mối tra cứu**, trong khi object graph/snapshot được giữ bởi repository/session store.
+With an external store, passing a key still requires proper configuration to restore state from that store. Do not assume the key itself contains all execution data. It is usually only a **lookup handle**, while the object graph/snapshot is held by the repository/session store.
 
-## 6. Ví dụ flow đặt lịch và execution key
+## 6. Booking Flow Example and Execution Keys
 
-Giả sử ứng dụng có class `BookingForm` và bean `bookingService`. Flow cho phép chọn giờ, nhập liên hệ và xác nhận:
+Suppose the application has a `BookingForm` class and a `bookingService` bean. The flow allows picking a time, entering contact info, and confirming:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -266,85 +266,85 @@ Giả sử ứng dụng có class `BookingForm` và bean `bookingService`. Flow 
 </flow>
 ```
 
-Ví dụ giả định `bookingService` đã đăng ký, class `BookingForm` có các thuộc tính phù hợp, và ứng dụng đã cấu hình flow registry/executor, handler, view resolver và route kết quả. Kiểm tra binding/validation và xử lý lỗi service cần được bổ sung cho ứng dụng thật.
+The example assumes `bookingService` is registered, `BookingForm` has appropriate properties, and the application has configured the flow registry/executor, handler, view resolver, and result route. Binding/validation checks and service error handling must be added in a real application.
 
-### 6.1. Các request có thể trông như thế nào?
+### 6.1. What Might the Requests Look Like?
 
-| Thời điểm | Request / URL minh họa | Điều được xác định |
+| Moment | Illustrative Request / URL | What Is Identified |
 | --- | --- | --- |
-| Bắt đầu | `GET /app/booking` | Chọn definition `booking`, tạo execution |
-| Chọn thời gian | `POST /app/booking?execution=KEY_A`, event `next` | Tìm execution đang ở `selectTime`, bind dữ liệu |
-| Nhập liên hệ | `POST /app/booking?execution=KEY_B`, event `next` | Tìm execution đã lưu ở `enterContact` |
-| Xem lại | `POST /app/booking?execution=KEY_C`, event `confirm` | Khôi phục đúng state rồi gọi service |
-| Kết thúc | Redirect tới `/app/booking/success` | Điều hướng tới kết quả nghiệp vụ |
+| Start | `GET /app/booking` | Selects `booking` definition, creates execution |
+| Select time | `POST /app/booking?execution=KEY_A`, event `next` | Finds execution at `selectTime`, binds data |
+| Enter contact | `POST /app/booking?execution=KEY_B`, event `next` | Finds execution saved at `enterContact` |
+| Review | `POST /app/booking?execution=KEY_C`, event `confirm` | Restores exact state then invokes service |
+| Complete | Redirect to `/app/booking/success` | Navigates to business result |
 
-Các giá trị `KEY_A`, `KEY_B`, `KEY_C` thể hiện **key do framework cấp ở từng thời điểm**. Không có yêu cầu rằng chúng phải khác nhau; hãy lấy key từ view/response thực tế thay vì suy ra theo số bước.
+The values `KEY_A`, `KEY_B`, `KEY_C` represent **keys issued by the framework at each moment**. There is no requirement that they must be distinct; obtain the key from the actual view/response instead of guessing it from step counts.
 
-Nếu người dùng nhấn `back` từ `review`, framework xử lý một **event back được flow khai báo**. Việc đó khác với nút Back của trình duyệt, vốn có thể gửi request sử dụng một key cũ và chịu ảnh hưởng chính sách snapshot.
+If the user clicks `back` from `review`, the framework handles a **flow-declared `back` event**. That differs from the browser's Back button, which may send a request using an older key and is governed by the snapshot policy.
 
-### 6.2. Tại sao không tự đưa state ID vào URL?
+### 6.2. Why Not Put the State ID Directly in the URL?
 
-Giả sử ứng dụng dùng:
+Suppose an application uses:
 
 ```text
 /booking?state=review&serviceId=42
 ```
 
-Trạng thái `review` chỉ là **tên state trong definition**, không chỉ ra những giá trị `BookingForm` đã được nhập, instance nào đang chạy hoặc snapshot nào cần khôi phục. Việc tin tưởng một tham số `state` do client gửi còn có thể cho phép người dùng bỏ qua các bước validation.
+The state `review` is only a **state name in the definition**; it does not indicate which `BookingForm` values were entered, which instance is running, or which snapshot to restore. Trusting a client-supplied `state` parameter could also let users skip validation steps.
 
-Spring Web Flow nhận diện state thông qua **execution được lưu**, rồi áp dụng event theo các transition đã khai báo. URL hoặc input từ client không nên được quyền tùy ý ép active state sang bước tiếp theo.
+Spring Web Flow identifies state through the **saved execution**, then applies events according to declared transitions. Client URLs or inputs must never arbitrarily force the active state forward.
 
-## 7. Stale key, Back/Refresh và nhiều tab
+## 7. Stale Keys, Back/Refresh, and Multiple Tabs
 
-### 7.1. Stale key là gì?
+### 7.1. What Is a Stale Key?
 
-Một **stale key** là key không còn tham chiếu được tới execution/snapshot hợp lệ trong hoàn cảnh request hiện tại. Các tình huống thường gặp:
+A **stale key** is a key that can no longer resolve to a valid execution/snapshot in the current request context. Common situations include:
 
-- Session đã hết hạn hoặc bị invalidated khi logout.
-- Execution đã kết thúc hay bị xóa theo giới hạn lưu trữ.
-- Snapshot cũ đã bị evict vì số snapshot vượt cấu hình.
-- Request mang key của session khác.
-- Repository/session store bị lỗi, hoặc phiên bản mới không khôi phục được dữ liệu cũ.
+- The session expired or was invalidated on logout.
+- The execution finished or was evicted due to storage limits.
+- An older snapshot was evicted because the snapshot count exceeded the configured limit.
+- The request carries a key belonging to a different session.
+- The repository/session store failed, or a new deployment cannot deserialize old data.
 
-Không nên gộp mọi lỗi này thành một thông báo “URL sai”. Nguyên nhân khác nhau dẫn tới cách phục hồi khác nhau, và đôi khi liên quan vấn đề hạ tầng.
+Do not lump all of these errors into a single "Invalid URL" message. Different causes require different recovery paths and sometimes point to infrastructure issues.
 
-### 7.2. Nút Back của trình duyệt
+### 7.2. Browser Back Button
 
-Trình duyệt có thể giữ một continuation URL cũ trong history. Nếu người dùng Back rồi gửi form tại trang cũ:
+The browser may retain an old continuation URL in history. If the user presses Back and submits the form on the old page:
 
-- Repository hỗ trợ snapshot và vẫn giữ mốc đó: có thể khôi phục trạng thái cũ.
-- Repository chỉ giữ state hiện hành hoặc đã loại snapshot: có thể báo lỗi không khôi phục được.
-- Flow có side effect trước đó: khôi phục trạng thái cũ **không hoàn tác** thao tác đã commit vào database.
+- Repository supports snapshots and still holds that checkpoint: it may restore the old state.
+- Repository only holds the current state or evicted the snapshot: it may report a restoration failure.
+- Flow had earlier side effects: restoring an old state **does not undo** operations already committed to the database.
 
-Để người dùng quay lại sửa form, nên thiết kế transition `back` rõ ràng trong flow và kiểm thử nó. Không dùng history của trình duyệt để thay cho logic undo nghiệp vụ.
+To let users go back and edit a form, design an explicit `back` transition in the flow and test it. Do not rely on browser history as a substitute for business undo logic.
 
-### 7.3. Refresh sau POST
+### 7.3. Refresh After POST
 
-Việc refresh một POST có thể khiến trình duyệt hỏi gửi lại request. Cơ chế redirect/PRG của Web Flow có thể giảm nguy cơ gửi lặp, tùy cấu hình.
+Refreshing a POST can cause the browser to prompt to resend the request. Web Flow's redirect/PRG mechanism can reduce duplicate-submit risk, depending on configuration.
 
-Tuy nhiên, dù key còn hợp lệ, **request trùng vẫn có thể xảy ra** vì double click, retry, mạng chập chờn hoặc nhiều tab. Do đó, các service như `createBooking` cần cơ chế chống thực thi lặp phù hợp với nghiệp vụ, chẳng hạn kiểm tra ràng buộc duy nhất, idempotency key hoặc trạng thái đã xác nhận.
+However, even while a key remains valid, **duplicate requests can still happen** due to double-clicks, retries, flaky networks, or multiple tabs. Services like `createBooking` therefore need business-appropriate duplicate-execution protection, such as uniqueness constraints, idempotency keys, or confirmed-state checks.
 
-### 7.4. Hai tab cùng HTTP session
+### 7.4. Two Tabs Sharing an HTTP Session
 
-Khi mở hai start URL riêng biệt:
+When opening two separate start URLs:
 
 ```text
 Tab A: GET /booking -> execution A
 Tab B: GET /booking -> execution B
 ```
 
-Với repository cho phép nhiều execution, hai tab có thể hoạt động độc lập dù cùng session. Nhưng nếu **nhân bản một tab đã có continuation URL**, cả hai tab có thể dùng cùng key hoặc cùng snapshot:
+With a repository allowing multiple executions, the two tabs can operate independently despite sharing a session. However, if you **duplicate a tab that already has a continuation URL**, both tabs may use the same key or snapshot:
 
 ```text
 Tab A: /booking?execution=KEY_A
 Tab B: /booking?execution=KEY_A
 ```
 
-Khi gửi event gần đồng thời, hai request có thể cạnh tranh trên cùng execution. Hành vi khóa/concurrency, khôi phục snapshot và xử lý lặp phụ thuộc implementation. Cần kiểm thử vì không có bảo đảm rằng hai tab nhân bản tự tạo hai execution mới.
+When events are submitted nearly simultaneously, the two requests can contend on the same execution. Locking/concurrency behavior, snapshot restoration, and duplicate handling depend on the implementation. Test this explicitly because there is no guarantee that duplicating a tab automatically spawns two separate executions.
 
-## 8. Execution key, session và hạ tầng phân tán
+## 8. Execution Keys, Sessions, and Distributed Infrastructure
 
-Trong môi trường một node, nhiều ứng dụng lưu execution cùng HTTP session của node đó. Với hệ thống có nhiều node, cần hiểu **key được tra ở đâu**:
+In a single-node setup, many applications store executions alongside that node's HTTP session. In multi-node systems, you need to understand **where the key is looked up**:
 
 ```mermaid
 flowchart TD
@@ -353,169 +353,169 @@ flowchart TD
     L --> B["Node B"]
     A --> SA["Session / repository A"]
     B --> SB["Session / repository B"]
-    SA --> K{"Có state cho KEY?"}
+    SA --> K{"Has state for KEY?"}
     SB --> K
-    K -->|Có| OK["Resume execution"]
-    K -->|Không| ERR["Lỗi khôi phục / phiên hết hạn"]
+    K -->|Yes| OK["Resume execution"]
+    K -->|No| ERR["Restoration error / session expired"]
 ```
 
-Các phương án kiến trúc thường gặp:
+Common architectural options:
 
-| Phương án | Điều cần lưu ý |
+| Option | What to Watch Out For |
 | --- | --- |
-| Session cục bộ + sticky session | Request cần quay về node đang giữ session; node mất có thể khiến execution mất |
-| Session replication | Trạng thái phải được sao chép đúng, object graph cần hỗ trợ serialization và đồng bộ phù hợp |
-| Session store bên ngoài | Node cần lấy state từ kho ngoài; theo dõi serialization, TTL, latency và cạnh tranh khi cập nhật |
-| Repository tùy biến | Phải hiểu chính xác hợp đồng cấp key, khôi phục, lock, giới hạn snapshot và failure handling |
+| Local session + sticky session | Requests must return to the node holding the session; losing a node loses active executions |
+| Session replication | State must replicate properly; object graphs need serialization support and proper synchronization |
+| External session store | Nodes fetch state from the external store; monitor serialization, TTL, latency, and concurrent update contention |
+| Custom repository | Must thoroughly verify the contract for key issuance, restoration, locking, snapshot limits, and failure handling |
 
-Đối với mọi phương án, key không tự bảo đảm state sẽ tồn tại. Nếu HTTP session hoặc kho snapshot bị mất, ứng dụng cần lối phục hồi phù hợp. Với flow dài, một **draft ID trong database** có thể giúp khôi phục dữ liệu quan trọng bằng flow mới sau khi session cũ hết hạn.
+Across all options, a key does not guarantee state exists. If the HTTP session or snapshot store is lost, the application needs a sensible recovery path. For long flows, a **draft ID in the database** can let a new flow recover important data after the old session expires.
 
-### 8.1. Triển khai lại ứng dụng có thể tác động ra sao?
+### 8.1. How Can Re-Deploying the Application Impact Executions?
 
-Khi deployment đổi version class, cấu trúc flow hoặc serializer, các execution cũ có thể không còn tương thích dù key vẫn tồn tại trong session store. Các chiến lược giảm rủi ro gồm:
+When a deployment changes class versions, flow structure, or serializers, old executions may become incompatible even if the key still exists in the session store. Risk-mitigation strategies include:
 
-- Kiểm thử khôi phục state sau rollout với bản ghi session thử nghiệm.
-- Xác định chính sách cho execution đang mở trong lúc deploy, ví dụ thông báo người dùng hoàn tất trước khi chuyển phiên bản.
-- Lưu dữ liệu nghiệp vụ cần bảo toàn vào database/bản nháp, thay vì chỉ dựa vào flow scope.
-- Giám sát tỷ lệ lỗi resume theo version, node và thời gian deploy.
+- Testing state restoration after rollout with test session records.
+- Defining a policy for in-flight executions during deploy, such as prompting users to finish before switching versions.
+- Persisting critical business data in a database/draft store rather than relying solely on flow scope.
+- Monitoring resume error rates by version, node, and deploy window.
 
-## 9. Các nguyên tắc bảo mật khi xử lý execution key
+## 9. Security Principles When Handling Execution Keys
 
-Execution key thường xuất hiện ở URL, nên có thể bị ghi vào history, log, analytics hoặc referer trong một số trường hợp. Xem key như thông tin điều hướng có liên quan đến phiên, và áp dụng biện pháp bảo vệ thích hợp:
+Execution keys often appear in URLs, so they can end up in browser history, logs, analytics, or referer headers in some cases. Treat the key as session-related navigation info and apply proper safeguards:
 
-1. **Dùng HTTPS** và cấu hình session cookie an toàn; tránh lộ thông tin phiên qua kết nối không bảo vệ.
-2. **Không cho phép user tự chọn state/snapshot** bằng cách tin tưởng tham số URL tùy ý. Framework phải kiểm tra key theo repository và flow.
-3. **Không parse/sửa key** rồi dùng làm thông tin nghiệp vụ hoặc khóa truy cập dữ liệu; key phải được chuyển nguyên vẹn về cơ chế Web Flow.
-4. **Không xem key là authorization token.** Service kiểm tra quyền trên booking/order/customer theo tài khoản hiện hành.
-5. **Giữ CSRF protection** cho form POST làm thay đổi trạng thái; event `confirm` không tự cung cấp bảo vệ CSRF.
-6. **Giảm mức ghi log** query parameter chứa execution key và dữ liệu form nếu log có thể được chia sẻ; khi cần correlation, dùng trace ID riêng.
-7. **Không tạo link chia sẻ dài hạn** bằng continuation URL; hãy dùng URL nghiệp vụ an toàn và có xác thực.
+1. **Use HTTPS** and secure session cookie settings; avoid exposing session-tied info over unencrypted connections.
+2. **Never allow users to pick state/snapshot directly** by trusting arbitrary URL parameters. The framework must validate the key against the repository and flow.
+3. **Never parse/modify the key** to use as business data or a data-access key; pass the key intact back to Web Flow.
+4. **Do not treat the key as an authorization token.** Services must enforce ownership/permissions on bookings/orders/customers for the current account.
+5. **Keep CSRF protection enabled** on state-changing POST forms; a `confirm` event does not provide CSRF protection on its own.
+6. **Minimize logging** of query parameters containing execution keys and form data if logs may be shared; use a separate trace ID for correlation.
+7. **Do not build long-lived shareable links** out of continuation URLs; use secure, authenticated business URLs instead.
 
-Việc đổi tên hoặc che một phần key trong log không thay thế việc quản lý session, quyền truy cập và CSRF.
+Renaming or partially masking keys in logs is no substitute for proper session management, access control, and CSRF protection.
 
-## 10. Chẩn đoán sự cố khi không khôi phục được execution
+## 10. Troubleshooting When an Execution Cannot Be Restored
 
-| Triệu chứng | Khả năng nguyên nhân | Bước kiểm tra |
+| Symptom | Likely Cause | Check Step |
 | --- | --- | --- |
-| Bấm Next quay về state đầu | Form submit tới **start URL** không chứa key | Kiểm tra `action` của form và `flowExecutionUrl` trong view |
-| Server báo không tìm được execution | Key hết hiệu lực, session mất hoặc repository không thấy snapshot | Xem session, lifecycle execution, retention và log repository |
-| Key đúng nhưng event không chuyển state | Sai event ID, thiếu transition hoặc validation fail | Kiểm tra `_eventId`, active state, binder/validator |
-| Back rồi gửi form xảy ra lỗi | Snapshot cũ đã evict hoặc repo không hỗ trợ lịch sử cần thiết | Kiểm tra loại repository và giới hạn snapshot |
-| Chỉ lỗi sau khi deploy | Cấu trúc flow/object serialized không tương thích hoặc mất session | Kiểm tra bản deploy, compatibility, session migration |
-| Chỉ lỗi ở một node | Sticky session, replication hoặc session store không nhất quán | So sánh node nhận request, session ID và trạng thái kho |
-| Hai tab cho kết quả không ổn định | Hai tab cùng key/snapshot hoặc vượt giới hạn execution | Kiểm thử tab mới so với tab nhân bản và concurrent resume |
-| Xác nhận tạo hai đơn | Retry hoặc hai event cùng kích hoạt side effect | Thêm bảo vệ idempotency/unique constraint ở service |
+| Clicking Next returns to the first state | Form submits to the **start URL** without a key | Check form `action` and `flowExecutionUrl` in the view |
+| Server reports execution not found | Key invalidated, session lost, or repository lacks the snapshot | Check session, execution lifecycle, retention, and repository logs |
+| Key is valid but event does not advance state | Wrong event ID, missing transition, or validation failure | Check `_eventId`, active state, binder/validator |
+| Error after pressing Back and submitting | Old snapshot was evicted or repo lacks required history | Check repository type and snapshot limits |
+| Errors occur only after deploy | Flow/serialized object mismatch or lost sessions | Check deploy version, compatibility, session migration |
+| Errors occur only on one node | Sticky session, replication, or session store inconsistency | Compare receiving node, session ID, and store state |
+| Two tabs behave inconsistently | Both tabs share key/snapshot or exceed execution limit | Test new tab vs. duplicated tab and concurrent resume |
+| Confirm creates two orders | Retry or two events triggered side effects concurrently | Add idempotency/unique constraint protection in service |
 
-Để truy vết một lỗi, nên ghi nhận **flow ID, trace/correlation ID, state, event và trạng thái tra cứu repository** ở mức đủ chẩn đoán, đồng thời hạn chế ghi raw execution key và dữ liệu cá nhân trong log chung.
+To trace a failure, record **flow ID, trace/correlation ID, state, event, and repository lookup status** at a diagnostic level, while limiting raw execution keys and personal data in general logs.
 
-### 10.1. Phân biệt lỗi “không tìm được execution” và lỗi “không đi tiếp”
+### 10.1. Separating "Execution Not Found" from "Did Not Advance"
 
-Hai tình huống này thường bị nhầm:
+These two situations are frequently confused:
 
-**Không tìm được execution:** request không thể khôi phục đối tượng để xử lý. Điều tra ở tầng key, session, repository, snapshot hoặc compatibility.
+**Execution not found:** the request could not restore an execution object to process. Investigate key handling, session, repository, snapshots, or compatibility.
 
-**Đã khôi phục nhưng không đi tiếp:** framework có execution và active state, song event không hợp lệ, binding/validation thất bại hoặc action ném lỗi. Điều tra ở tầng event, transition, form model, service và exception handling.
+**Restored, but did not advance:** the framework found the execution and active state, yet the event was invalid, binding/validation failed, or an action threw an exception. Investigate events, transitions, form model, services, and exception handling.
 
-Phân biệt đúng nhóm lỗi sẽ tránh sửa cấu hình snapshot khi nguyên nhân thật là validation, hoặc sửa transition khi session đã hết hạn.
+Separating these categories keeps you from tweaking snapshot settings when the real issue is validation, or editing transitions when the session expired.
 
-## 11. Kiểm thử execution key một cách có hệ thống
+## 11. Testing Execution Keys Systematically
 
-Nên kiểm thử cả **vòng đời hợp lệ** và **điều kiện mất trạng thái**:
+Test both the **valid lifecycle** and **state-loss conditions**:
 
-| Ca thử | Thao tác | Kỳ vọng |
+| Test Case | Action | Expected Behavior |
 | --- | --- | --- |
-| Launch mới | Gọi start URL không có key | Tạo execution mới ở initial state |
-| Resume hợp lệ | Dùng URL/key từ view, gửi event `next` | Khôi phục đúng execution, bind/validate và chuyển state |
-| Hai execution | Mở hai start URL trong cùng session | Mỗi flow giữ dữ liệu riêng theo khả năng repository |
-| Key không tồn tại | Dùng key giả hoặc key không do repository cấp | Báo lỗi có kiểm soát, không tự chọn execution khác |
-| Hết session | Khởi chạy, xóa/hết session, gửi key cũ | Không rò dữ liệu; có lối bắt đầu lại hoặc phục hồi draft |
-| Snapshot cũ | Giữ URL từ view cũ, tiến nhiều bước rồi gửi lại | Kết quả đúng theo chính sách retention đã cấu hình |
-| Kết thúc flow | Confirm tới end-state rồi thử dùng key cũ | Không được phụ thuộc vào việc resume sau khi execution kết thúc |
-| Race condition | Gửi hai event gần đồng thời cùng key | Không gây lỗi nghiệp vụ hoặc tạo dữ liệu trùng ngoài ý muốn |
-| Rolling deploy | Tạo execution rồi chuyển phiên bản trong staging | Hành vi mất/khôi phục state phù hợp chính sách đã chọn |
+| Fresh launch | Hit start URL with no key | Creates a new execution at initial state |
+| Valid resume | Use URL/key from view, send `next` event | Restores right execution, binds/validates, and transitions |
+| Two executions | Open two start URLs in one session | Each flow keeps separate data per repository capabilities |
+| Non-existent key | Send a fake or unissued key | Fails cleanly in a controlled way, never picks another execution |
+| Expired session | Launch, clear/expire session, submit old key | No data leak; offers restart or draft recovery path |
+| Old snapshot | Keep URL from earlier view, advance multiple steps, re-submit | Matches configured retention policy |
+| Flow completion | Confirm to end-state then try old key | Cannot depend on resuming after execution ends |
+| Race condition | Send two near-simultaneous events with same key | No business corruption or unintended duplicate data |
+| Rolling deploy | Create execution then switch version in staging | Loss/recovery matches chosen compatibility policy |
 
-### 11.1. Ví dụ thủ công với trình duyệt
+### 11.1. Manual Browser Walkthrough
 
-1. Mở cửa sổ ẩn danh A, vào `/booking`; ghi nhận continuation URL mà framework cung cấp trong form.
-2. Nhập dữ liệu và gửi `next`; kiểm tra trang mới có đúng dữ liệu trước đó.
-3. Mở một tab mới bằng **start URL** trong cùng cửa sổ; xác nhận hành trình mới không vô tình sử dụng dữ liệu của execution cũ.
-4. Sao chép continuation URL của A sang cửa sổ ẩn danh B có **session khác**; quan sát cách ứng dụng báo không thể tiếp tục khi repository không nhận ra key/session.
-5. Quay về A, kết thúc flow; thử gửi lại event từ form cũ để xác nhận ứng dụng xử lý key đã hết hiệu lực một cách an toàn.
+1. Open incognito window A and visit `/booking`; note the continuation URL provided in the form.
+2. Enter data and submit `next`; verify the next page retains the prior data.
+3. Open a new tab using the **start URL** in the same window; confirm the new journey does not accidentally reuse data from the old execution.
+4. Copy window A's continuation URL into incognito window B with a **different session**; observe how the application refuses to continue when the repository does not recognize the key/session.
+5. Return to A and finish the flow; try submitting an event from the old form to verify the app handles invalidated keys safely.
 
-Không dùng key `e1s1` cố định trong bài test; lấy key vừa được hệ thống tạo. Với automated tests, tách phần test flow execution khỏi phần kiểm tra HTTP session/cookie và URL để dễ xác định nguyên nhân.
+Never hardcode `e1s1` in tests; capture the key just generated by the system. In automated tests, separate flow-execution testing from HTTP session/cookie and URL testing so failures are easy to isolate.
 
-### 11.2. Kiểm thử khôi phục dữ liệu sau lỗi
+### 11.2. Testing Post-Error Data Recovery
 
-Ví dụ flow đăng ký có 6 bước, người dùng mất session ở bước 5. Nếu mọi dữ liệu chỉ nằm trong `flowScope` thì khi key không còn hợp lệ, không thể giả định dữ liệu tự xuất hiện lại. Một thiết kế phục hồi có thể:
+Suppose a registration flow has 6 steps and the user loses their session at step 5. If all data lived only in `flowScope`, once the key becomes invalid you cannot assume the data reappears on its own. A recovery design might:
 
-- Lưu bản nháp hợp lệ qua service vào database theo mốc nghiệp vụ, kèm ID và chủ sở hữu.
-- Sau khi phiên hết hạn, cho người dùng xác thực lại và mở **flow mới** với input là draft ID.
-- Tải lại dữ liệu đã lưu, kiểm tra quyền và version trước khi tiếp tục.
-- Xử lý việc xác nhận lặp bằng ràng buộc dữ liệu/idempotency.
+- Save valid drafts through a service into a database at business milestones, with an ID and owner.
+- After session expiration, let the user re-authenticate and open a **new flow** taking the draft ID as input.
+- Reload the saved data and verify ownership and version before resuming.
+- Guard final confirmation against duplicates using data constraints/idempotency.
 
-Điều này giữ trạng thái nghiệp vụ bền vững mà không buộc execution key tồn tại vĩnh viễn.
+This preserves durable business state without requiring execution keys to live forever.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài 1 — Phân loại định danh
+### Exercise 1 — Classify Identifiers
 
-Ứng dụng có `flowId=checkout`, session cookie `JSESSIONID=ABC`, continuation URL `/checkout?execution=e3s4`, event `confirm` và đơn hàng `ORD-501`.
+An application has `flowId=checkout`, session cookie `JSESSIONID=ABC`, continuation URL `/checkout?execution=e3s4`, event `confirm`, and order `ORD-501`.
 
-Hãy chỉ ra:
+Identify:
 
-- Giá trị chọn **bản thiết kế**: `checkout`.
-- Giá trị nhận diện **phiên HTTP**: cookie `JSESSIONID=ABC`.
-- Giá trị để framework tìm **execution/snapshot đã lưu**: `e3s4`.
-- Giá trị để chọn **transition**: `confirm`.
-- Giá trị để truy vấn **đơn hàng bền vững**: `ORD-501`.
+- Value selecting the **blueprint**: `checkout`.
+- Value identifying the **HTTP session**: cookie `JSESSIONID=ABC`.
+- Value used by the framework to locate the **saved execution/snapshot**: `e3s4`.
+- Value selecting the **transition**: `confirm`.
+- Value used to query the **durable order**: `ORD-501`.
 
-Không suy ra trạng thái `review` hay quyền sở hữu đơn hàng từ chuỗi `e3s4`.
+Do not infer a `review` state or order ownership from the string `e3s4`.
 
-### Bài 2 — Tìm lỗi trong form
+### Exercise 2 — Spot the Bug in the Form
 
-Flow đang ở state `review` nhưng view JSP dùng:
+The flow is at state `review`, but the JSP view uses:
 
 ```jsp
 <form method="post" action="/app/checkout">
     <button type="submit" name="_eventId_confirm">
-        Xác nhận
+        Confirm
     </button>
 </form>
 ```
 
-**Câu hỏi:** vì sao có nguy cơ khởi chạy flow mới, và nên sửa như thế nào?
+**Question:** Why does this risk launching a new flow, and how should it be fixed?
 
-**Đáp án:** `/app/checkout` có thể là start URL, không mang key để tiếp tục execution đang ở `review`. Ở tích hợp JSP có biến phù hợp, dùng:
+**Answer:** `/app/checkout` may be the start URL and carries no key to resume the execution currently at `review`. In a JSP integration where the framework variable is available, use:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <button type="submit" name="_eventId_confirm">
-        Xác nhận
+        Confirm
     </button>
 </form>
 ```
 
-Đồng thời tích hợp CSRF token, validation và kiểm tra quyền theo cấu hình ứng dụng. Không tự hardcode `execution=e3s4`.
+Also include CSRF tokens, validation, and authorization checks per application configuration. Never hardcode `execution=e3s4`.
 
-### Bài 3 — Snapshot cũ
+### Exercise 3 — Old Snapshot
 
-Một người đang ở bước 4, bấm Back trên trình duyệt về trang của bước 2 rồi gửi `next`. Trường hợp nào có thể xảy ra?
+A user is at step 4, clicks the browser Back button to step 2's page, and submits `next`. What can happen?
 
-**Đáp án:** nếu repository còn snapshot của bước 2 và cho phép khôi phục mốc đó, request có thể được xử lý từ trạng thái cũ. Nếu snapshot đã bị loại hoặc repository không hỗ trợ, request có thể báo lỗi. Không dựa vào browser Back để hoàn tác giao dịch đã commit.
+**Answer:** If the repository still holds a snapshot for step 2 and allows restoring it, the request may be processed from that older state. If the snapshot was evicted or the repository does not support it, the request may error. Never rely on browser Back to undo already-committed transactions.
 
-### Bài 4 — Triển khai nhiều node
+### Exercise 4 — Multi-Node Deployment
 
-Một flow khởi chạy ở node A và lưu execution trong HTTP session cục bộ. Request chứa cùng execution key sau đó đến node B, nơi không có session tương ứng.
+A flow launches on node A and saves its execution in node A's local HTTP session. A subsequent request carrying the same execution key hits node B, which does not have that session.
 
-**Câu hỏi:** execution key có đủ để B tự khôi phục dữ liệu không?
+**Question:** Is the execution key enough for node B to reconstruct the data on its own?
 
-**Đáp án:** không. B phải truy cập được repository/session chứa trạng thái, qua session affinity, replication hoặc kho lưu chung phù hợp. Chuỗi key tự nó thường không mang toàn bộ object graph của execution.
+**Answer:** No. Node B must have access to the repository/session holding the state, via session affinity, replication, or a suitable shared store. The key string by itself does not typically carry the full execution object graph.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Flow definition ID** chọn bản thiết kế; **execution key** giúp framework tìm lần chạy đã lưu; **event ID** chọn thao tác ở active state.
-- Key thường xuất hiện trong continuation URL ở tham số `execution`, nhưng **định dạng và cách diễn giải phụ thuộc implementation**. Coi key là opaque token, không parse hoặc tự tạo.
-- Một repository có thể giữ execution hiện hành hoặc nhiều snapshot. **Key cũ chỉ sử dụng được nếu execution/snapshot còn hợp lệ** trong session và repository tương ứng.
-- State được khôi phục từ execution gồm active state, scopes và thông tin cần để resume; **business ID** nên được lưu độc lập nếu muốn truy cập kết quả lâu dài.
-- Khi xử lý sự cố, tách lỗi **không tìm được execution** khỏi lỗi **đã resume nhưng event/binding/validation thất bại**.
-- Thiết kế flow nhiều bước cần xét session timeout, Back/Refresh, nhiều tab, cluster, retry, authorization, CSRF và cách khôi phục nghiệp vụ sau khi execution không còn.
+- **Flow definition ID** selects the blueprint; **execution key** lets the framework find the saved run; **event ID** selects an action in the active state.
+- Keys typically appear in continuation URLs as the `execution` parameter, but **format and interpretation depend on implementation**. Treat keys as opaque tokens—do not parse or forge them.
+- A repository may keep only the current execution or multiple snapshots. **Old keys work only while the execution/snapshot remains valid** in the corresponding session and repository.
+- State restored from an execution includes active state, scopes, and resume metadata; a **business ID** should be stored independently if results must be accessed long-term.
+- When troubleshooting, separate **execution not found** errors from **resumed but event/binding/validation failed** errors.
+- Designing multi-step flows requires considering session timeouts, Back/Refresh, multiple tabs, clustering, retries, authorization, CSRF, and business recovery after an execution is gone.

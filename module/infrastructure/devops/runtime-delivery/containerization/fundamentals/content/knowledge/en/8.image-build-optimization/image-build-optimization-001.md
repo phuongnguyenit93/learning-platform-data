@@ -1,51 +1,51 @@
-# Thực hiện build và đặt tag cho image đầu ra
+# Building and Tagging the Output Image
 
-Trong chương **Build image, tối ưu cache và tổ chức multi-stage build**, bài học này hướng dẫn cách chuyển Dockerfile và build context thành container image, đặt tag cho image đầu ra, kiểm tra image sau khi build và chuẩn bị image để phân phối. Đây là bước nối giữa mã nguồn của ứng dụng và artifact có thể chạy trên container runtime.
+In the **Image Build, Cache Optimization, and Multi-Stage Build Organization** chapter, this lesson guides you through turning a Dockerfile and build context into a container image, tagging the output image, inspecting the image after building, and preparing the image for distribution. This is the step that bridges application source code and a runnable artifact on a container runtime.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Một quy trình build rõ ràng giúp tạo image có thể tái lập, dễ truy vết và được triển khai đúng phiên bản.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. A clear build process helps produce reproducible, traceable images deployed at the right version.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Dockerfile, build context, builder và image đầu ra.
-- Chạy lệnh docker build hoặc docker buildx build với các tùy chọn phù hợp.
-- Đặt một hoặc nhiều tag cho image và hiểu ý nghĩa của tag.
-- Tổ chức tên repository, version tag và commit tag nhất quán.
-- Chọn target trong Dockerfile multi-stage và xác định platform đầu ra.
-- Kiểm tra image ID, tag, labels, architecture và digest.
-- Đẩy image lên registry và xác minh artifact đã được phát hành.
-- Phân biệt build cache với image tag và biết khi nào cần làm mới base image.
+- Distinguish between a Dockerfile, build context, builder, and output image.
+- Run `docker build` or `docker buildx build` with appropriate options.
+- Assign one or more tags to an image and understand what a tag means.
+- Organize repository names, version tags, and commit tags consistently.
+- Select a target in a multi-stage Dockerfile and specify the output platform.
+- Inspect image ID, tags, labels, architecture, and digest.
+- Push an image to a registry and verify the published artifact.
+- Distinguish build cache from image tags and know when to refresh the base image.
 
-## 1. Từ Dockerfile đến image đầu ra
+## 1. From Dockerfile to Output Image
 
-Quá trình build nhận một tập đầu vào và tạo ra image. Những thành phần quan trọng:
+The build process takes a set of inputs and produces an image. The key components are:
 
-- **Dockerfile hoặc Containerfile:** mô tả các bước build, filesystem, metadata, user mặc định, entrypoint và command.
-- **Build context:** tập file được gửi cho builder để thực hiện build. Context thường là thư mục được chỉ định ở cuối lệnh build.
-- **Builder:** thành phần thực thi các bước build, xử lý cache và tạo các layer image. Docker hiện đại sử dụng BuildKit trong phần lớn cài đặt.
-- **Build target:** giai đoạn được chọn trong Dockerfile multi-stage. Target cuối cùng thường là image runtime được phát hành.
-- **Image output:** artifact chứa manifest, cấu hình và các filesystem layer; có thể lưu vào image store cục bộ hoặc đẩy lên registry.
+- **Dockerfile or Containerfile:** describes the build steps, filesystem, metadata, default user, entrypoint, and command.
+- **Build context:** the set of files sent to the builder to perform the build. The context is usually the directory specified at the end of the build command.
+- **Builder:** the component that executes build steps, handles caching, and creates image layers. Modern Docker uses BuildKit in most installations.
+- **Build target:** the selected stage in a multi-stage Dockerfile. The final target is usually the published runtime image.
+- **Image output:** the artifact containing the manifest, configuration, and filesystem layers; it can be stored in the local image store or pushed to a registry.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A[Source code va Dockerfile] --> B[Build context]
+    A[Source code and Dockerfile] --> B[Build context]
     B --> C[Builder / BuildKit]
     C --> D[Resolve base images]
-    D --> E[Execute build stages va cache]
+    D --> E[Execute build stages and cache]
     E --> F[Image output]
-    F --> G[Dat tag va kiem tra]
+    F --> G[Tag and inspect]
     G --> H[Local image store]
-    G --> I[Push len registry]
+    G --> I[Push to registry]
 ~~~
 
-Build không chỉ là chạy một lệnh để tạo file. Builder cần đọc context, giải quyết image nền, thực thi các instruction, tái sử dụng hoặc tạo layer, rồi xuất image theo output được chọn.
+Building is not just running a command to generate a file. The builder must read the context, resolve base images, execute instructions, reuse or create layers, and export the image according to the selected output.
 
-## 2. Chuẩn bị Dockerfile và build context
+## 2. Preparing the Dockerfile and Build Context
 
-Trước khi build, cần xác định Dockerfile và context. Ví dụ cấu trúc dự án:
+Before building, you need to identify the Dockerfile and context. Example project structure:
 
 ~~~text
 orders-api/
@@ -57,23 +57,23 @@ orders-api/
 └── README.md
 ~~~
 
-Nếu đang ở thư mục orders-api, có thể build bằng:
+If you are inside the `orders-api` directory, you can build with:
 
 ~~~bash
 docker build -t orders-api:1.0.0 .
 ~~~
 
-Dấu chấm cuối lệnh là build context hiện tại. Builder chỉ có thể truy cập các file thuộc context theo cơ chế của builder và các nguồn được khai báo riêng. Dockerfile nằm ở context có thể được chỉ định bằng tùy chọn -f:
+The dot at the end of the command specifies the current directory as the build context. The builder can only access files belonging to the context according to the builder's mechanism and separately declared sources. A Dockerfile located in the context can be specified with the `-f` option:
 
 ~~~bash
 docker build -f docker/Dockerfile -t orders-api:1.0.0 .
 ~~~
 
-Trong ví dụ này, Dockerfile ở docker/Dockerfile nhưng context vẫn là thư mục hiện tại. Đường dẫn COPY và ADD được tính từ build context, không phải từ thư mục chứa Dockerfile. Đây là điểm dễ nhầm khi Dockerfile đặt trong thư mục con.
+In this example, the Dockerfile is at `docker/Dockerfile`, but the context is still the current directory. `COPY` and `ADD` paths are resolved relative to the build context, not relative to the directory containing the Dockerfile. This is a common point of confusion when the Dockerfile is placed in a subdirectory.
 
-### Dùng .dockerignore
+### Using .dockerignore
 
-File .dockerignore loại bỏ những file không cần gửi vào build context, ví dụ:
+The `.dockerignore` file excludes files that do not need to be sent into the build context, for example:
 
 ~~~text
 .git
@@ -87,54 +87,54 @@ node_modules
 secrets/
 ~~~
 
-Không đưa credential, file môi trường chứa secret, thư mục build cũ hoặc dữ liệu không cần thiết vào context. Context nhỏ giúp giảm thời gian truyền dữ liệu, tránh cache bị vô hiệu hóa bởi file không liên quan và hạn chế nguy cơ vô tình đưa dữ liệu nhạy cảm vào image.
+Do not include credentials, environment files containing secrets, old build directories, or unnecessary data in the context. A small context reduces data transfer time, prevents cache invalidation caused by unrelated files, and limits the risk of accidentally including sensitive data in the image.
 
-Quy tắc .dockerignore cần được kiểm tra cùng Dockerfile. Nếu bỏ qua thư mục cần COPY, bước build sẽ thất bại hoặc tạo image thiếu nội dung. Không nên dùng quy tắc loại trừ quá rộng mà không xác minh các file thực sự cần thiết.
+`.dockerignore` rules must be reviewed together with the Dockerfile. If a directory needed by `COPY` is excluded, the build step will fail or produce an image missing content. Avoid overly broad exclusion rules without verifying the files that are actually required.
 
-## 3. Build image với docker build
+## 3. Building Images with docker build
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 docker build [OPTIONS] PATH | URL | -
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker build -t orders-api:1.0.0 .
 ~~~
 
-Tùy chọn -t hoặc --tag gán tên và tag cho image đầu ra. Cú pháp tham chiếu thường có dạng:
+The `-t` or `--tag` option assigns a name and tag to the output image. The reference syntax usually has the form:
 
 ~~~text
 [REGISTRY_HOST[:PORT]/]NAMESPACE/REPOSITORY[:TAG]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker build -t registry.example.com/platform/orders-api:1.0.0 .
 ~~~
 
-Nếu không chỉ định tag, Docker thường dùng tag mặc định latest cho tham chiếu image. Không nên dựa vào latest để xác định chính xác phiên bản được triển khai vì tag này có thể được cập nhật để trỏ đến image khác.
+If no tag is specified, Docker typically uses the default `latest` tag for the image reference. Do not rely on `latest` to identify the exact deployed version because this tag can be updated to point to a different image.
 
-Một số tùy chọn build thường gặp:
+Common build options:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| -t, --tag | Đặt tên và tag cho image đầu ra |
-| -f, --file | Chọn Dockerfile hoặc Containerfile |
-| --target | Chọn stage cụ thể trong Dockerfile multi-stage |
-| --platform | Chọn hệ điều hành và kiến trúc đích |
-| --build-arg | Truyền giá trị cho ARG trong Dockerfile |
-| --pull | Yêu cầu kiểm tra/tải lại image nền theo chính sách pull |
-| --no-cache | Không dùng cache cho các bước build |
-| --progress | Chọn cách hiển thị tiến độ build |
-| --secret | Cấp secret cho bước build theo cơ chế BuildKit |
-| --label | Gắn metadata label vào image, tùy builder và cách sử dụng |
+| -t, --tag | Set the name and tag for the output image |
+| -f, --file | Select the Dockerfile or Containerfile |
+| --target | Select a specific stage in a multi-stage Dockerfile |
+| --platform | Select the target operating system and architecture |
+| --build-arg | Pass a value to an `ARG` in the Dockerfile |
+| --pull | Request checking/pulling a newer base image according to pull policy |
+| --no-cache | Do not use cache for build steps |
+| --progress | Choose how build progress is displayed |
+| --secret | Provide a secret to a build step via BuildKit's mechanism |
+| --label | Attach metadata labels to the image, depending on builder and usage |
 
-Ví dụ build với Dockerfile riêng, tag và build argument:
+Example build with a custom Dockerfile, tag, and build argument:
 
 ~~~bash
 docker build \
@@ -144,13 +144,13 @@ docker build \
   .
 ~~~
 
-Build argument được khai báo trong Dockerfile bằng ARG. Không dùng ARG hoặc ENV để đưa password, token hay private key vào image. Giá trị build argument có thể xuất hiện trong metadata hoặc build history tùy cách dùng; secret nên được truyền qua cơ chế BuildKit secret.
+Build arguments are declared in the Dockerfile using `ARG`. Do not use `ARG` or `ENV` to embed passwords, tokens, or private keys into the image. Build argument values can appear in metadata or build history depending on how they are used; secrets should be passed via the BuildKit secret mechanism.
 
-## 4. Docker build và Docker Buildx
+## 4. Docker build and Docker Buildx
 
-Trong Docker hiện đại, docker build thường sử dụng BuildKit thông qua Buildx. Buildx cung cấp thêm các khả năng như chọn builder, build đa nền tảng, quản lý cache nâng cao và xuất image theo nhiều loại output.
+In modern Docker, `docker build` typically uses BuildKit through Buildx. Buildx provides additional capabilities such as selecting builders, multi-platform builds, advanced cache management, and exporting images in multiple output types.
 
-Kiểm tra Buildx và builder:
+Check Buildx and builders:
 
 ~~~bash
 docker buildx version
@@ -158,7 +158,7 @@ docker buildx ls
 docker buildx inspect
 ~~~
 
-Build một image bằng Buildx:
+Build an image using Buildx:
 
 ~~~bash
 docker buildx build \
@@ -166,13 +166,13 @@ docker buildx build \
   .
 ~~~
 
-Cách image được lưu hoặc xuất phụ thuộc builder driver và cấu hình output. Để chủ động chỉ định kết quả, có thể dùng:
+How the image is stored or exported depends on the builder driver and output configuration. To explicitly specify the output, you can use:
 
-- **--load:** nạp image vào image store cục bộ của Docker. Thường phù hợp với build một platform để chạy hoặc kiểm tra ngay trên máy.
-- **--push:** đẩy image trực tiếp lên registry.
-- **--output:** chỉ định loại output và đích xuất cụ thể, ví dụ image archive hoặc registry.
+- **--load:** loads the image into Docker's local image store. Usually suitable for single-platform builds to run or test immediately on the machine.
+- **--push:** pushes the image directly to a registry.
+- **--output:** specifies the exact output type and destination, such as an image archive or registry.
 
-Ví dụ build một platform và nạp vào local image store:
+Example building a single platform and loading into the local image store:
 
 ~~~bash
 docker buildx build \
@@ -182,7 +182,7 @@ docker buildx build \
   .
 ~~~
 
-Ví dụ build rồi đẩy trực tiếp lên registry:
+Example building and pushing directly to a registry:
 
 ~~~bash
 docker buildx build \
@@ -192,13 +192,13 @@ docker buildx build \
   .
 ~~~
 
-Với builder sử dụng driver không tự nạp image vào local store, nếu không chỉ định output phù hợp thì image có thể chỉ được giữ trong cache của builder. Vì vậy, hãy chọn rõ --load hoặc --push khi cần một image có thể sử dụng ở bước tiếp theo.
+With builders using drivers that do not automatically load images into the local store, if an appropriate output is not specified, the image may only remain in the builder's cache. Therefore, explicitly choose `--load` or `--push` when you need a usable image for the next step.
 
-## 5. Build từ Dockerfile multi-stage và chọn target
+## 5. Building from a Multi-Stage Dockerfile and Selecting a Target
 
-Dockerfile multi-stage chia quy trình thành nhiều stage. Một stage có thể chứa compiler, package manager và công cụ build; stage runtime cuối cùng chỉ giữ executable cùng dependency cần thiết.
+A multi-stage Dockerfile splits the process into multiple stages. One stage may contain the compiler, package manager, and build tools; the final runtime stage keeps only the executable and required dependencies.
 
-Ví dụ Dockerfile cho ứng dụng Java tạo JAR:
+Example Dockerfile for a Java application producing a JAR:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -218,7 +218,7 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Build target runtime:
+Build the `runtime` target:
 
 ~~~bash
 docker build \
@@ -227,7 +227,7 @@ docker build \
   .
 ~~~
 
-Nếu cần kiểm tra riêng stage build, có thể chọn target build:
+If you need to inspect the `build` stage separately, you can select the `build` target:
 
 ~~~bash
 docker build \
@@ -236,13 +236,13 @@ docker build \
   .
 ~~~
 
-Tag build-debug chỉ nên dùng cho mục đích kiểm tra nếu stage chứa compiler, source hoặc công cụ không cần thiết khi chạy ứng dụng. Image phát hành thường nên trỏ đến stage runtime để giảm kích thước và bề mặt tấn công.
+The `build-debug` tag should only be used for inspection purposes if the stage contains compilers, source code, or tools not needed at runtime. Released images should normally target the `runtime` stage to reduce size and attack surface.
 
-Khi chọn target, hãy bảo đảm stage được chọn có đủ nội dung và metadata để chạy độc lập. Stage build và runtime có thể có entrypoint, user hoặc file system khác nhau.
+When selecting a target, ensure the chosen stage has sufficient content and metadata to run independently. The `build` and `runtime` stages may have different entrypoints, users, or filesystems.
 
-## 6. Đặt nhiều tag cho cùng một lần build
+## 6. Assigning Multiple Tags in a Single Build
 
-Một image đầu ra có thể được gắn nhiều tag. Ví dụ muốn phát hành tag phiên bản và tag commit:
+One output image can be assigned multiple tags. For example, to publish both a version tag and a commit tag:
 
 ~~~bash
 docker build \
@@ -251,16 +251,16 @@ docker build \
   .
 ~~~
 
-Hai tag được gán cho image đầu ra của cùng lần build. Điều này giúp vừa có tên phiên bản dễ đọc, vừa có nhãn truy vết đến commit nguồn.
+Both tags are assigned to the output image of the same build. This provides both a human-readable version name and a label traceable to the source commit.
 
-Có thể đặt tag cho image đã tồn tại cục bộ mà không build lại:
+You can tag an image that already exists locally without rebuilding:
 
 ~~~bash
 docker image tag orders-api:build \
   registry.example.com/platform/orders-api:1.4.2
 ~~~
 
-Lệnh docker image tag tạo một tham chiếu tag khác tới image hiện có trong local image store; nó không build lại image và không tạo bản sao độc lập của các layer. Có thể kiểm tra image ID để xác nhận:
+The `docker image tag` command creates another tag reference to an existing image in the local image store; it does not rebuild the image and does not create an independent copy of the layers. You can inspect the image ID to confirm:
 
 ~~~bash
 docker image inspect \
@@ -268,22 +268,22 @@ docker image inspect \
   registry.example.com/platform/orders-api:1.4.2
 ~~~
 
-Đặt thêm tag không thay đổi nội dung filesystem hoặc cấu hình image. Nếu cần thay đổi nội dung, phải build image mới.
+Adding another tag does not change the filesystem content or image configuration. If you need to change the content, you must build a new image.
 
-## 7. Quy ước đặt tên và tag cho image đầu ra
+## 7. Naming and Tagging Conventions for Output Images
 
-Một quy ước tag tốt cần dễ đọc, dễ truy vết và phù hợp với quy trình phát hành. Một số dạng thường gặp:
+A good tagging convention should be readable, traceable, and aligned with the release process. Common formats include:
 
-| Tag | Mục đích |
+| Tag | Purpose |
 |---|---|
-| 1.4.2 | Phiên bản phát hành theo semantic versioning |
-| 1.4 | Nhãn theo nhánh phiên bản tương thích nếu quy trình cho phép cập nhật tag |
-| git-a1b2c3d | Liên kết image với commit cụ thể |
-| build-20261201.3 | Nhận diện một lần build trong pipeline |
-| staging | Tag triển khai cho môi trường staging, thường có thể thay đổi |
-| latest | Tag mặc định hoặc nhãn tiện dụng, không nên dùng làm định danh bất biến |
+| 1.4.2 | Release version following semantic versioning |
+| 1.4 | Compatible version-branch label if the workflow allows updating tags |
+| git-a1b2c3d | Links the image to a specific commit |
+| build-20261201.3 | Identifies a single build run in the pipeline |
+| staging | Deployment tag for the staging environment, usually mutable |
+| latest | Default tag or convenience label; should not be used as an immutable identifier |
 
-Ví dụ một quy ước:
+Example convention:
 
 ~~~text
 registry.example.com/platform/orders-api:1.4.2
@@ -291,50 +291,50 @@ registry.example.com/platform/orders-api:git-a1b2c3d
 registry.example.com/platform/orders-api:build-20261201.3
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-1. Dùng repository path nhất quán theo tổ chức, nhóm và ứng dụng.
-2. Dùng version tag cho bản phát hành đã được xác định.
-3. Dùng commit tag để truy vết mã nguồn tạo ra image.
-4. Tránh tái sử dụng tag phát hành đã công bố nếu quy trình yêu cầu tính bất biến.
-5. Không xem tag môi trường như staging hoặc production là định danh nội dung vĩnh viễn; chúng thường được cập nhật khi triển khai bản mới.
-6. Ghi nhận digest sau khi push để xác định chính xác nội dung image đã phát hành.
+1. Use a consistent repository path structured by organization, team, and application.
+2. Use a version tag for an identified release.
+3. Use a commit tag to trace the source code that produced the image.
+4. Avoid reusing already published release tags if the workflow requires immutability.
+5. Do not treat environment tags such as `staging` or `production` as permanent content identifiers; they are normally updated when deploying new versions.
+6. Record the digest after pushing to pinpoint the exact image content that was released.
 
-Tag là nhãn tham chiếu có thể thay đổi. Một tag như 1.4.2 không tự bảo đảm rằng registry sẽ không cho phép cập nhật tag đó. Chính sách bất biến tag phải được thiết lập ở registry hoặc quy trình phát hành.
+A tag is a mutable reference label. A tag such as `1.4.2` does not by itself guarantee that the registry will prevent updating that tag. Tag immutability policies must be configured in the registry or release process.
 
-## 8. Tag và digest khác nhau như thế nào?
+## 8. How Do Tags and Digests Differ?
 
-Tag là tên dễ đọc trỏ đến image hoặc manifest. Digest là định danh dựa trên nội dung, thường có dạng sha256 và được tính từ manifest hoặc image content tương ứng.
+A tag is a human-readable name pointing to an image or manifest. A digest is a content-based identifier, typically in `sha256` format, calculated from the corresponding manifest or image content.
 
-Ví dụ:
+Example:
 
 ~~~text
 registry.example.com/platform/orders-api:1.4.2
 registry.example.com/platform/orders-api@sha256:abcdef...
 ~~~
 
-Tag có thể được cập nhật để trỏ sang nội dung mới. Digest xác định chính xác nội dung mà nó đại diện; nếu nội dung thay đổi thì digest cũng thay đổi.
+A tag can be updated to point to new content. A digest identifies the exact content it represents; if the content changes, the digest changes as well.
 
-Trong triển khai cần tính tái lập, nên lưu digest sau khi push và dùng tham chiếu digest khi deploy. Điều này tránh trường hợp cùng một tag được kéo ở hai thời điểm nhưng nhận hai image khác nhau.
+In deployments requiring reproducibility, you should save the digest after pushing and deploy using the digest reference. This prevents pulling the same tag at two different times and receiving two different images.
 
-Có thể xem thông tin image local:
+You can inspect local image details:
 
 ~~~bash
 docker image inspect orders-api:1.4.2
 ~~~
 
-Sau khi push, có thể kiểm tra manifest và digest trên registry bằng Buildx:
+After pushing, you can inspect the manifest and digest on the registry using Buildx:
 
 ~~~bash
 docker buildx imagetools inspect \
   registry.example.com/platform/orders-api:1.4.2
 ~~~
 
-Digest của manifest list hoặc image index đa nền tảng có thể khác digest của manifest cho từng platform. Khi ghi nhận digest để triển khai, cần xác định đang dùng digest của index hay manifest platform cụ thể.
+The digest of a multi-platform manifest list or image index may differ from the digest of the manifest for each individual platform. When recording a digest for deployment, verify whether you are using the index digest or the digest of a specific platform manifest.
 
-## 9. Gắn labels để truy vết image
+## 9. Attaching Labels for Image Traceability
 
-Ngoài tag, image có thể mang labels để lưu metadata như source repository, version, revision hoặc thời điểm build. Dockerfile có thể khai báo:
+In addition to tags, images can carry labels to store metadata such as source repository, version, revision, or build timestamp. A Dockerfile can declare:
 
 ~~~dockerfile
 LABEL org.opencontainers.image.title="orders-api"
@@ -343,9 +343,9 @@ LABEL org.opencontainers.image.source="https://example.com/platform/orders-api"
 LABEL org.opencontainers.image.revision="a1b2c3d"
 ~~~
 
-Các tên org.opencontainers.image.* là nhóm metadata phổ biến trong hệ sinh thái OCI. Chúng giúp công cụ registry, scanner và hệ thống quản lý artifact hiển thị thông tin nguồn gốc.
+The `org.opencontainers.image.*` keys are a common metadata group in the OCI ecosystem. They help registry tools, scanners, and artifact management systems display provenance information.
 
-Có thể truyền label trong lệnh build:
+You can pass labels in the build command:
 
 ~~~bash
 docker build \
@@ -355,9 +355,9 @@ docker build \
   .
 ~~~
 
-Nếu label đã được khai báo trong Dockerfile, giá trị truyền từ CLI có thể ghi đè label tương ứng trong cấu hình image. Nên chọn một nguồn metadata nhất quán để tránh version hoặc revision trong tag và label không khớp nhau.
+If a label is already declared in the Dockerfile, the value passed from the CLI can override the corresponding label in the image configuration. Choose a consistent source of metadata so that the version or revision in tags and labels do not mismatch.
 
-Kiểm tra labels:
+Inspect labels:
 
 ~~~bash
 docker image inspect \
@@ -365,35 +365,35 @@ docker image inspect \
   orders-api:1.4.2
 ~~~
 
-## 10. Quản lý cache và làm mới image nền
+## 10. Managing Cache and Refreshing the Base Image
 
-BuildKit tái sử dụng kết quả của các instruction khi đầu vào liên quan chưa thay đổi. Cache giúp giảm thời gian build, nhưng cần hiểu khi nào cache có thể khiến image không nhận thay đổi mong muốn.
+BuildKit reuses the results of instructions when the relevant inputs have not changed. Caching reduces build time, but you must understand when cache can prevent an image from picking up desired changes.
 
-Một số tùy chọn:
+Common options:
 
 ~~~bash
-# Build bình thường, sử dụng cache phù hợp
+# Normal build, using appropriate cache
 docker build -t orders-api:1.4.2 .
 
-# Không sử dụng cache cho các bước build
+# Do not use cache for build steps
 docker build --no-cache -t orders-api:1.4.2 .
 
-# Yêu cầu kiểm tra/tải image nền mới hơn
+# Request checking/pulling a newer base image
 docker build --pull -t orders-api:1.4.2 .
 
-# Kết hợp pull image nền và không dùng cache
+# Combine pulling base image and disabling cache
 docker build --pull --no-cache -t orders-api:1.4.2 .
 ~~~
 
---no-cache không đồng nghĩa với --pull. Tùy chọn thứ nhất yêu cầu thực thi lại các bước thay vì dùng build cache; tùy chọn thứ hai yêu cầu kiểm tra hoặc tải lại image nền theo chính sách pull. Nếu muốn build lại từ đầu với base image mới, có thể cần dùng cả hai.
+`--no-cache` is not synonymous with `--pull`. The first tells the builder to re-execute steps instead of using the build cache; the second tells it to check or re-pull the base image according to pull policy. If you want to rebuild from scratch with a fresh base image, you may need both.
 
-Cache không phải image tag. Một lần build dùng cache vẫn có thể tạo tag mới; đặt tag khác không tự buộc builder chạy lại tất cả instruction. Ngược lại, --no-cache không tự đặt tag phiên bản mới nếu lệnh không có tag phù hợp.
+Cache is not an image tag. A cached build can still create a new tag; assigning a different tag does not automatically force the builder to rerun all instructions. Conversely, `--no-cache` does not automatically assign a new version tag if the command does not specify an appropriate tag.
 
-Để tận dụng cache, thường nên sắp xếp Dockerfile sao cho các dependency ít thay đổi được xử lý trước, còn source code thường xuyên thay đổi được COPY ở các bước sau. Khi build thay đổi một layer, các bước phụ thuộc sau đó có thể cần chạy lại.
+To take advantage of caching, you should usually order the Dockerfile so that infrequently changing dependencies are handled first, while frequently changing source code is copied in later steps. When a build changes a layer, subsequent dependent steps may need to run again.
 
-## 11. Build đa nền tảng và đặt tag cho image index
+## 11. Multi-Platform Builds and Tagging an Image Index
 
-Một ứng dụng có thể cần image chạy trên nhiều kiến trúc, chẳng hạn linux/amd64 và linux/arm64. Buildx có thể tạo image cho nhiều platform trong một lần build:
+An application may need images that run on multiple architectures, such as `linux/amd64` and `linux/arm64`. Buildx can build images for multiple platforms in a single build:
 
 ~~~bash
 docker buildx build \
@@ -403,30 +403,30 @@ docker buildx build \
   .
 ~~~
 
-Khi push thành công, registry có thể lưu một manifest list hoặc OCI image index trỏ đến manifest phù hợp cho từng platform. Client kéo image bằng cùng một tag sẽ chọn manifest tương ứng với kiến trúc của môi trường chạy.
+When pushed successfully, the registry can store a manifest list or OCI image index pointing to the appropriate manifest for each platform. A client pulling the image with the same tag selects the manifest matching its runtime architecture.
 
-Với build đa nền tảng, output registry thường là cách thuận tiện để phát hành image index. --load thường dùng cho một platform vào local image store; khả năng nạp image đa nền tảng phụ thuộc builder và image store. Nếu chỉ cần chạy thử trên máy hiện tại, có thể build riêng platform tương ứng với host và dùng --load.
+With multi-platform builds, registry output is usually the convenient way to publish an image index. `--load` is commonly used for a single platform into the local image store; the ability to load multi-platform images depends on the builder and image store. If you only need to test on the current machine, you can build specifically for the host platform and use `--load`.
 
-Kiểm tra image index:
+Inspect the image index:
 
 ~~~bash
 docker buildx imagetools inspect \
   registry.example.com/platform/orders-api:1.4.2
 ~~~
 
-Kết quả giúp xác định những platform được công bố. Đừng chỉ dựa vào tag để kết luận image có hỗ trợ mọi kiến trúc; cần kiểm tra manifest và chạy thử trên môi trường đích.
+The output helps identify which platforms have been published. Do not rely solely on the tag to conclude an image supports every architecture; inspect the manifest and test on the target environment.
 
-## 12. Đẩy image lên registry
+## 12. Pushing Images to a Registry
 
-Trước khi push, repository đích cần tồn tại hoặc registry phải cho phép tạo repository tự động theo policy. Đăng nhập:
+Before pushing, the target repository must exist or the registry must allow automatic repository creation by policy. Log in:
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-Không truyền mật khẩu trực tiếp trong command line hoặc lưu credential vào Dockerfile. Trong CI, dùng secret store của pipeline và phương thức đăng nhập phù hợp; có thể dùng --password-stdin để tránh đưa password vào đối số lệnh.
+Do not pass passwords directly on the command line or store credentials in the Dockerfile. In CI, use the pipeline's secret store and an appropriate login method; `--password-stdin` can be used to avoid passing passwords in command arguments.
 
-Build với tag registry:
+Build with a registry tag:
 
 ~~~bash
 docker build \
@@ -434,13 +434,13 @@ docker build \
   .
 ~~~
 
-Push tag:
+Push the tag:
 
 ~~~bash
 docker push registry.example.com/platform/orders-api:1.4.2
 ~~~
 
-Nếu có nhiều tag, push từng tag hoặc dùng Buildx push một lần với các tag được khai báo khi build:
+If there are multiple tags, push each tag individually or use Buildx to push once with the tags declared during the build:
 
 ~~~bash
 docker buildx build \
@@ -450,23 +450,23 @@ docker buildx build \
   .
 ~~~
 
-Sau khi push, kiểm tra registry đã nhận image và digest. Lưu digest trong metadata phát hành hoặc deployment record để có thể truy vết image thực sự được chạy.
+After pushing, verify that the registry received the image and its digest. Store the digest in release metadata or the deployment record so the exact running image can be traced.
 
-## 13. Quy trình build và đặt tag trong CI/CD
+## 13. Build and Tagging Workflow in CI/CD
 
-Một pipeline build image có thể thực hiện theo thứ tự:
+An image build pipeline can follow this sequence:
 
-1. Checkout đúng commit của source code.
-2. Xác định version và commit SHA.
-3. Đăng nhập registry bằng credential được quản lý như secret.
-4. Build từ đúng Dockerfile và build context.
-5. Gắn version tag và commit tag.
-6. Chạy kiểm tra image hoặc smoke test theo quy trình.
-7. Push image lên registry.
-8. Lấy digest và lưu metadata build.
-9. Dùng digest hoặc version tag theo policy để triển khai.
+1. Check out the exact source code commit.
+2. Determine the version and commit SHA.
+3. Log in to the registry using credentials managed as secrets.
+4. Build from the right Dockerfile and build context.
+5. Attach both a version tag and a commit tag.
+6. Run image checks or smoke tests per process.
+7. Push the image to the registry.
+8. Retrieve the digest and store build metadata.
+9. Use the digest or version tag per policy for deployment.
 
-Ví dụ Bash minh họa:
+Illustrative Bash example:
 
 ~~~bash
 IMAGE_REPO="registry.example.com/platform/orders-api"
@@ -480,20 +480,20 @@ docker buildx build \
   .
 ~~~
 
-Ví dụ này giả định pipeline đã checkout source, xác thực registry và cấu hình builder phù hợp. Trong pipeline thật, version và commit SHA nên được lấy từ metadata của lần build thay vì nhập thủ công. Nếu build thất bại, pipeline phải dừng trước bước deploy; không nên để tag phát hành trỏ đến một artifact chưa được xác minh.
+This example assumes the pipeline has checked out the source, authenticated to the registry, and configured an appropriate builder. In a real pipeline, the version and commit SHA should be derived from the build's metadata rather than entered manually. If the build fails, the pipeline must stop before the deploy step; never let a release tag point to an unverified artifact.
 
-Có thể lưu thêm thông tin build như repository, commit, builder version, platform, digest và thời điểm build. Những dữ liệu này hỗ trợ điều tra khi cần biết image được tạo từ source nào và bằng cấu hình nào.
+Additional build information can be stored, such as repository, commit, builder version, platform, digest, and build timestamp. This data assists investigations when you need to know which source and configuration produced an image.
 
-## 14. Xác minh image đầu ra trước khi phát hành
+## 14. Verifying the Output Image Before Release
 
-Sau build, kiểm tra image tồn tại và có đúng thông tin:
+After building, verify that the image exists and has the right information:
 
 ~~~bash
 docker image ls orders-api
 docker image inspect orders-api:1.4.2
 ~~~
 
-Kiểm tra các trường quan trọng:
+Check important fields:
 
 ~~~bash
 docker image inspect \
@@ -501,134 +501,133 @@ docker image inspect \
   orders-api:1.4.2
 ~~~
 
-Các câu hỏi cần xác minh:
+Questions to verify:
 
-- Image được tạo từ đúng Dockerfile và context chưa?
-- Tag có đúng repository và version dự kiến không?
-- OS và architecture có phù hợp môi trường chạy không?
-- ENTRYPOINT, CMD, user, exposed ports và labels có đúng không?
-- Image có chứa file build, secret hoặc công cụ không cần thiết không?
-- Image có thể khởi chạy và thực hiện smoke test không?
-- Digest sau push có được ghi nhận không?
+- Was the image built from the correct Dockerfile and context?
+- Does the tag match the expected repository and version?
+- Do the OS and architecture match the runtime environment?
+- Are `ENTRYPOINT`, `CMD`, user, exposed ports, and labels correct?
+- Does the image contain build files, secrets, or unnecessary tools?
+- Can the image start and pass a smoke test?
+- Was the digest recorded after pushing?
 
-Có thể chạy thử container từ image mới:
+You can test-run a container from the new image:
 
 ~~~bash
 docker run --rm orders-api:1.4.2 --version
 ~~~
 
-Lệnh kiểm tra cần phù hợp với ứng dụng. Một số image không hỗ trợ tham số --version; khi đó có thể dùng health endpoint, lệnh kiểm tra riêng hoặc một bài smoke test phù hợp.
+The verification command must fit the application. Some images do not support a `--version` argument; in that case, use a health endpoint, a dedicated check command, or an appropriate smoke test.
 
-## 15. Các lỗi thường gặp khi build và đặt tag
+## 15. Common Errors When Building and Tagging
 
-### Build context không chứa file cần COPY
+### Build context does not contain the file needed by COPY
 
-Nguyên nhân có thể là chỉ định sai đường dẫn context hoặc .dockerignore loại bỏ file. Kiểm tra vị trí dấu chấm cuối lệnh build, Dockerfile và quy tắc ignore.
+The cause may be specifying the wrong context path or `.dockerignore` excluding the file. Check the position of the dot at the end of the build command, the Dockerfile, and the ignore rules.
 
-### Tag gắn sai image hoặc sai repository
+### Tag attached to the wrong image or wrong repository
 
-Kiểm tra thứ tự tùy chọn, tên image, registry host và tag. Dùng docker image inspect để xác nhận image ID và RepoTags trước khi push.
+Check option order, image name, registry host, and tag. Use `docker image inspect` to verify the image ID and `RepoTags` before pushing.
 
-### Buildx hoàn thành nhưng không thấy image trong docker image ls
+### Buildx finishes but the image does not appear in docker image ls
 
-Builder có thể chỉ giữ output trong cache hoặc xuất sang một nơi khác. Dùng --load để nạp image một platform vào local store hoặc --push để đẩy thẳng lên registry.
+The builder may have kept the output only in cache or exported it elsewhere. Use `--load` to load a single-platform image into the local store, or `--push` to push directly to a registry.
 
-### Tag mới nhưng nội dung image không thay đổi
+### New tag but image content did not change
 
-Đặt tag chỉ tạo hoặc cập nhật tham chiếu. Nó không build lại image. Nếu source hoặc Dockerfile đã thay đổi, cần chạy build mới rồi gắn tag cho output mới.
+Tagging only creates or updates a reference. It does not rebuild the image. If the source or Dockerfile changed, you must run a new build and then tag the new output.
 
-### Build dùng base image cũ
+### Build uses an outdated base image
 
-Cache và image nền local có thể khiến kết quả khác kỳ vọng. Xem xét --pull để kiểm tra base image mới; dùng --no-cache nếu cần chạy lại các bước build không dùng cache.
+Caching and local base images can cause unexpected results. Consider `--pull` to check for a newer base image; use `--no-cache` if you need to re-run build steps without cache.
 
-### Push bị từ chối
+### Push is rejected
 
-Kiểm tra registry host, repository path, quyền push, trạng thái đăng nhập, TLS và policy của registry. Tag local cần có tên repository đúng với registry đích.
+Check the registry host, repository path, push permissions, login status, TLS, and registry policies. The local tag must have a repository name matching the target registry.
 
-### Image chạy trên máy build nhưng lỗi ở môi trường đích
+### Image runs on the build machine but fails in the target environment
 
-Kiểm tra architecture, platform, thư viện native, biến môi trường, quyền filesystem, network và dependency. Với nhiều kiến trúc, xác minh manifest list và thử trên platform đích.
+Check architecture, platform, native libraries, environment variables, filesystem permissions, networking, and dependencies. For multiple architectures, verify the manifest list and test on the target platform.
 
-### Tag latest trỏ đến phiên bản không mong muốn
+### The latest tag points to an unintended version
 
-Tag có thể được cập nhật bởi lần build hoặc pipeline khác. Dùng version tag và digest trong release record; cấu hình policy registry để hạn chế ghi đè tag phát hành nếu cần.
+The tag may have been updated by another build or pipeline. Use version tags and digests in release records; configure registry policies to restrict overwriting release tags if needed.
 
-## 16. Quy trình mẫu từ source đến image đã gắn tag
+## 16. Sample Workflow from Source to Tagged Image
 
-Giả sử dự án có Dockerfile ở root và cần phát hành image cho ứng dụng orders-api. Có thể thực hiện:
+Suppose a project has a Dockerfile at the root and needs to release an image for the `orders-api` application. You can execute:
 
 ~~~bash
-# 1. Xác định thông tin build
+# 1. Define build information
 IMAGE_REPO="registry.example.com/platform/orders-api"
 APP_VERSION="1.4.2"
 GIT_SHA="a1b2c3d"
 
-# 2. Build image và gắn hai tag
+# 2. Build image and attach two tags
 docker build \
   --pull \
   --tag "$IMAGE_REPO:$APP_VERSION" \
   --tag "$IMAGE_REPO:git-$GIT_SHA" \
   .
 
-# 3. Xác minh image local
+# 3. Verify local image
 docker image inspect "$IMAGE_REPO:$APP_VERSION"
 
-# 4. Chạy smoke test phù hợp với ứng dụng
+# 4. Run an appropriate smoke test for the application
 docker run --rm "$IMAGE_REPO:$APP_VERSION" --version
 
-# 5. Đăng nhập và push
+# 5. Log in and push
 docker login registry.example.com
 docker push "$IMAGE_REPO:$APP_VERSION"
 docker push "$IMAGE_REPO:git-$GIT_SHA"
 
-# 6. Kiểm tra manifest và digest trên registry
+# 6. Inspect manifest and digest on the registry
 docker buildx imagetools inspect "$IMAGE_REPO:$APP_VERSION"
 ~~~
 
-Trong pipeline sản xuất, nên thực hiện đăng nhập bằng secret đã được cấp, không yêu cầu nhập thủ công. Nếu dùng Buildx để build và push trực tiếp, có thể thay các bước build/push bằng một lệnh buildx build với hai tag và --push. Sau đó ghi nhận digest và dùng nó cho deployment.
+In a production pipeline, login should be performed using a provisioned secret rather than manual input. If using Buildx to build and push directly, you can replace the build/push steps with a single `buildx build` command with two tags and `--push`. Then record the digest and use it for deployment.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-### Dockerfile và image là một
+### Dockerfile and image are the same thing
 
-Dockerfile là mô tả quy trình build; image là artifact được tạo ra từ Dockerfile, build context và các đầu vào liên quan.
+The Dockerfile is a description of the build process; the image is the artifact produced from the Dockerfile, build context, and related inputs.
 
-### Build context là thư mục chứa Dockerfile
+### Build context is the directory containing the Dockerfile
 
-Context là đường dẫn được truyền ở cuối lệnh build. Dockerfile có thể nằm ở nơi khác thông qua -f. COPY và ADD thông thường lấy dữ liệu từ context.
+The context is the path passed at the end of the build command. The Dockerfile can reside elsewhere via `-f`. `COPY` and `ADD` normally read data from the context.
 
-### Đặt tag mới nghĩa là đã build image mới
+### Assigning a new tag means building a new image
 
-Tag chỉ là tên tham chiếu đến image. Muốn nội dung thay đổi, cần build lại từ đầu vào mới.
+A tag is only a reference name to an image. To change content, you must rebuild from new inputs.
 
-### Tag là định danh bất biến
+### A tag is an immutable identifier
 
-Tag có thể được cập nhật. Digest mới là định danh nội dung phù hợp để ghi nhận chính xác artifact đã phát hành.
+Tags can be updated. The digest is the content identifier suited for recording the exact published artifact.
 
-### --no-cache tự động tải base image mới
+### --no-cache automatically pulls a new base image
 
---no-cache vô hiệu hóa việc tái sử dụng build cache. --pull mới yêu cầu kiểm tra hoặc tải lại image nền theo policy. Hai tùy chọn giải quyết hai vấn đề khác nhau.
+`--no-cache` disables reusing the build cache. `--pull` requests checking or re-pulling the base image per policy. The two options solve two different problems.
 
-### Buildx luôn đưa image vào local image store
+### Buildx always puts the image into the local image store
 
-Output phụ thuộc builder driver và tùy chọn output. Dùng --load khi muốn nạp image một platform vào local store hoặc --push khi muốn xuất lên registry.
+The output depends on the builder driver and output options. Use `--load` when you want to load a single-platform image into the local store, or `--push` when you want to export to a registry.
 
-### Push thành công nghĩa là image đã được kiểm thử
+### A successful push means the image has been tested
 
-Push chỉ xác nhận registry nhận artifact. Cần kiểm tra metadata, digest và smoke test trước khi phát hành hoặc deploy.
+Pushing only confirms that the registry accepted the artifact. Metadata, digest, and smoke tests must be verified before release or deployment.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Build context được xác định bởi phần nào trong lệnh docker build? Dockerfile có bắt buộc nằm ở root của context không?
-2. Viết lệnh build image orders-api với tag 1.4.2 từ thư mục hiện tại.
-3. Làm thế nào để gắn cả version tag và commit tag trong cùng một lần build?
-4. docker image tag khác docker build như thế nào?
-5. Vì sao tag latest không phù hợp làm định danh duy nhất trong quy trình triển khai?
-6. Khi nào dùng --load và khi nào dùng --push trong docker buildx build?
-7. --pull và --no-cache giải quyết hai vấn đề gì?
-8. Vì sao nên lưu digest sau khi push image lên registry?
-9. Cần kiểm tra những trường nào trong docker image inspect trước khi phát hành image?
-10. Hãy mô tả quy trình build, tag, smoke test, push và ghi nhận digest cho một ứng dụng.
+1. Which part of the `docker build` command determines the build context? Must the Dockerfile be at the root of the context?
+2. Write a command to build the `orders-api` image with tag `1.4.2` from the current directory.
+3. How do you attach both a version tag and a commit tag in the same build?
+4. How does `docker image tag` differ from `docker build`?
+5. Why is the `latest` tag unsuitable as a unique identifier in a deployment workflow?
+6. When should you use `--load` and when should you use `--push` in `docker buildx build`?
+7. What two problems do `--pull` and `--no-cache` solve?
+8. Why should you store the digest after pushing an image to a registry?
+9. Which fields in `docker image inspect` should be checked before releasing an image?
+10. Describe the workflow to build, tag, smoke-test, push, and record the digest for an application.
 
-Khi có thể tạo image từ đúng context, gắn tag theo quy ước, xác minh metadata và phân phối artifact lên registry, người học đã hoàn thành bước build và định danh image để chuyển sang các công đoạn triển khai container.
-
+Once you can create an image from the right context, apply tags consistently, verify metadata, and distribute the artifact to a registry, you have completed the image building and identification step to move on to container deployment stages.

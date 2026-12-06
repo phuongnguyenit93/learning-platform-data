@@ -1,141 +1,141 @@
-# Gửi và đọc bản ghi đầu tiên bằng console producer, console consumer
+# Producing and Consuming Your First Records with Console Producer and Console Consumer
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, từ topic, partition, offset, producer và consumer group đến replication, KRaft, Java/Spring Kafka, retry, ordering, giao dịch, Kafka Connect/Streams và vận hành cụm. Bài thực hành này giúp bạn gửi và đọc bản ghi đầu tiên bằng các công cụ dòng lệnh có sẵn trong Apache Kafka. Đây là cách nhanh để kiểm tra kết nối đến broker và quan sát luồng dữ liệu trước khi viết ứng dụng Java.
+In the **KAFKA** module, learners build event-streaming systems with Apache Kafka—covering topics, partitions, offsets, producers, and consumer groups through replication, KRaft, Java/Spring Kafka, retries, ordering, transactions, Kafka Connect/Streams, and cluster operations. This lab helps you send and read your first records using the command-line tools included in Apache Kafka. It is a fast way to verify broker connectivity and observe data flow before writing a Java application.
 
-Bạn sẽ tạo một topic, mở consumer, gửi một số record bằng producer, đọc lại dữ liệu bằng một consumer group khác và quan sát key, partition cùng offset.
+You will create a topic, start a consumer, send several records with a producer, replay the data with another consumer group, and inspect keys, partitions, and offsets.
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra Kafka broker có thể truy cập từ máy đang chạy lệnh hay không.
-- Tạo và xem thông tin một topic bằng Kafka CLI.
-- Dùng console producer gửi record vào topic.
-- Dùng console consumer đọc record từ topic.
-- Giải thích vì sao nên khởi động consumer trước khi gửi record trong lần thử đầu tiên.
-- Dùng consumer group mới để đọc lại các record còn được lưu.
-- Quan sát key, partition và offset của record.
-- Nhận biết một số lỗi thường gặp khi kết nối và chạy thử Kafka CLI.
+- Verify whether a Kafka broker is reachable from the machine running the commands.
+- Create and inspect a topic using the Kafka CLI.
+- Use the console producer to send records to a topic.
+- Use the console consumer to read records from a topic.
+- Explain why starting the consumer before sending records is helpful on a first test.
+- Use a new consumer group to re-read retained records.
+- Inspect record keys, partitions, and offsets.
+- Recognize common errors when connecting and testing with the Kafka CLI.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Preparation
 
-Bài thực hành giả định bạn đã có một Kafka cluster đang chạy và máy hiện tại có bộ công cụ dòng lệnh của Apache Kafka. Nếu bạn vừa hoàn thành phần cài đặt môi trường, hãy sử dụng địa chỉ bootstrap server đã cấu hình ở bước đó.
+This lab assumes you already have a running Kafka cluster and the Apache Kafka command-line toolset on the current machine. If you just completed environment setup, use the bootstrap server address configured in that step.
 
-Ví dụ trong bài dùng:
+Examples in this lesson use:
 
 - Bootstrap server: **localhost:9092**
 - Topic: **first-events**
 - Consumer group: **first-events-reader**
-- Một partition để dễ quan sát thứ tự record.
-- Replication factor bằng 1, phù hợp với cluster Kafka chỉ có một broker trong môi trường thực hành.
+- One partition so record ordering is easy to observe.
+- Replication factor of 1, suitable for a single-broker Kafka cluster in a practice environment.
 
-Nếu broker của bạn dùng địa chỉ hoặc cổng khác, hãy thay **localhost:9092** trong các lệnh bằng địa chỉ bootstrap server thực tế. Khi chạy Kafka trong Docker, địa chỉ từ máy host có thể khác địa chỉ mà container sử dụng; hãy chọn listener được công bố cho đúng nơi bạn chạy CLI.
+If your broker uses another address or port, replace **localhost:9092** in the commands with the actual bootstrap server address. When running Kafka in Docker, the address used from the host machine may differ from the address used by containers; choose the listener advertised for the exact place where you run the CLI.
 
-### 2.1. Xác định thư mục Kafka CLI
+### 2.1. Locating the Kafka CLI Directory
 
-Các lệnh trong bài nằm trong thư mục **bin** của bản phân phối Kafka.
+The commands in this lesson live in the **bin** directory of the Kafka distribution.
 
-Trên Linux hoặc macOS, dùng các script có đuôi **.sh**:
+On Linux or macOS, use the **.sh** scripts:
 
 - **bin/kafka-topics.sh**
 - **bin/kafka-console-producer.sh**
 - **bin/kafka-console-consumer.sh**
 - **bin/kafka-broker-api-versions.sh**
 
-Trên Windows PowerShell, dùng các file **.bat** trong **bin\windows**:
+On Windows PowerShell, use the **.bat** files in **bin\windows**:
 
 - **.\bin\windows\kafka-topics.bat**
 - **.\bin\windows\kafka-console-producer.bat**
 - **.\bin\windows\kafka-console-consumer.bat**
 - **.\bin\windows\kafka-broker-api-versions.bat**
 
-Mở terminal tại thư mục gốc của bản Kafka đã giải nén để có thể chạy các đường dẫn trên. Nếu bạn đã thêm thư mục script vào PATH, có thể gọi trực tiếp tên lệnh.
+Open a terminal in the root directory of the extracted Kafka distribution to run these paths. If you added the scripts directory to PATH, you can invoke the command names directly.
 
-### 2.2. Kiểm tra broker
+### 2.2. Checking the Broker
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\bin\windows\kafka-broker-api-versions.bat --bootstrap-server localhost:9092
 ~~~
 
-Nếu kết nối thành công, CLI sẽ hiển thị thông tin API mà broker hỗ trợ. Nội dung cụ thể phụ thuộc phiên bản Kafka và cấu hình cluster.
+If the connection succeeds, the CLI displays the API versions supported by the broker. Exact output depends on the Kafka version and cluster configuration.
 
-Lệnh này là phép kiểm tra nhanh kết nối từ CLI đến broker. Nếu không kết nối được, hãy kiểm tra broker đã khởi động, bootstrap server có đúng không và listener có thể truy cập từ terminal hiện tại hay không. Với cluster có bật TLS hoặc SASL, client còn cần cấu hình bảo mật phù hợp.
+This command is a quick connectivity check from the CLI to the broker. If it cannot connect, verify that the broker is running, the bootstrap server is correct, and the listener is reachable from the current terminal. On clusters with TLS or SASL enabled, the client also requires appropriate security configuration.
 
-## 3. Luồng dữ liệu trong bài thực hành
+## 3. Data Flow in This Lab
 
-Các công cụ console đóng vai trò producer và consumer độc lập. Producer ghi record vào topic; broker lưu record trong partition; consumer đọc record theo tiến độ của consumer group.
+The console tools act as an independent producer and consumer. The producer writes records to the topic; the broker stores records in the partition; the consumer reads records according to the consumer group's progress.
 
 ~~~mermaid
 flowchart LR
-    P[Console Producer] -->|Gửi record| T[(Topic: first-events)]
+    P[Console Producer] -->|Send record| T[(Topic: first-events)]
     T --> B[Partition 0]
     B --> C[Console Consumer]
     C --> G[Consumer group: first-events-reader]
 ~~~
 
-Trong bài này, topic có một partition nên tất cả record được ghi vào cùng một log. Điều đó giúp ta dễ quan sát thứ tự ghi và đọc. Trong hệ thống thực tế có nhiều partition, thứ tự được bảo đảm trong từng partition; không có một thứ tự tổng thể mặc định giữa tất cả partition.
+In this lesson, the topic has one partition so all records are written to the same log. That makes it easy to observe write and read order. In real systems with multiple partitions, ordering is guaranteed within each partition; there is no default total order across all partitions.
 
-## 4. Tạo topic đầu tiên
+## 4. Creating Your First Topic
 
-Topic là tên logic đại diện cho một luồng record. Trước khi gửi dữ liệu, ta tạo topic **first-events**.
+A topic is a logical name representing a stream of records. Before sending data, create the **first-events** topic.
 
-### 4.1. Tạo topic trên Linux hoặc macOS
+### 4.1. Creating the Topic on Linux or macOS
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic first-events --partitions 1 --replication-factor 1
 ~~~
 
-### 4.2. Tạo topic trên Windows PowerShell
+### 4.2. Creating the Topic on Windows PowerShell
 
 ~~~powershell
 .\bin\windows\kafka-topics.bat --bootstrap-server localhost:9092 --create --topic first-events --partitions 1 --replication-factor 1
 ~~~
 
-Trong lệnh trên:
+In the command above:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| **--bootstrap-server** | Địa chỉ để CLI tìm và kết nối Kafka cluster. |
-| **--create** | Yêu cầu tạo topic. |
-| **--topic** | Tên topic cần tạo. |
-| **--partitions 1** | Tạo một partition. |
-| **--replication-factor 1** | Lưu một bản sao của partition. |
+| **--bootstrap-server** | Address the CLI uses to discover and connect to the Kafka cluster. |
+| **--create** | Requests topic creation. |
+| **--topic** | Name of the topic to create. |
+| **--partitions 1** | Creates one partition. |
+| **--replication-factor 1** | Stores one copy of the partition. |
 
-Replication factor bằng 1 phù hợp với cluster chỉ có một broker. Nếu cluster có nhiều broker, bạn có thể chọn replication factor lớn hơn, nhưng giá trị đó không được vượt quá số broker có thể lưu replica. Môi trường production thường cần replication factor và cấu hình ISR phù hợp với yêu cầu sẵn sàng; bài lab này chỉ tập trung vào việc gửi và đọc record.
+A replication factor of 1 fits a cluster with only one broker. If your cluster has multiple brokers, you can choose a higher replication factor, though it must not exceed the number of brokers capable of storing replicas. Production environments usually require replication factors and ISR settings aligned with availability requirements; this lab focuses purely on sending and reading records.
 
-Nếu lệnh báo topic đã tồn tại, không cần tạo lại. Hãy dùng lệnh mô tả topic ở phần tiếp theo để kiểm tra cấu hình hiện tại.
+If the command reports that the topic already exists, there is no need to recreate it. Use the describe command in the next section to inspect the current configuration.
 
-### 4.3. Liệt kê và mô tả topic
+### 4.3. Listing and Describing the Topic
 
-Liệt kê các topic:
+List topics:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
 ~~~
 
-Mô tả topic vừa tạo:
+Describe the newly created topic:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic first-events
 ~~~
 
-Trên Windows, thay **bin/kafka-topics.sh** bằng **.\bin\windows\kafka-topics.bat**.
+On Windows, replace **bin/kafka-topics.sh** with **.\bin\windows\kafka-topics.bat**.
 
-Kết quả mô tả cho biết topic có bao nhiêu partition và replication factor. Với cấu hình của bài lab, bạn sẽ thấy một partition có ID là **0**. Các trường **Leader**, **Replicas** và **Isr** cho biết broker giữ replica và trạng thái replica đồng bộ. ID broker và một số trường có thể khác nhau giữa các môi trường.
+The describe output shows how many partitions the topic has and its replication factor. With this lab's configuration, you will see one partition with ID **0**. The **Leader**, **Replicas**, and **Isr** fields show which broker holds the replica and the in-sync replica state. Broker IDs and certain fields may vary across environments.
 
-## 5. Mở console consumer để đọc record
+## 5. Starting the Console Consumer to Read Records
 
-Consumer là ứng dụng đọc record từ topic. Mở **terminal thứ nhất** và chạy consumer trước khi gửi dữ liệu.
+A consumer is an application that reads records from a topic. Open the **first terminal** and start the consumer before sending data.
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic first-events --group first-events-reader
@@ -147,17 +147,17 @@ Windows PowerShell:
 .\bin\windows\kafka-console-consumer.bat --bootstrap-server localhost:9092 --topic first-events --group first-events-reader
 ~~~
 
-Terminal sẽ chờ record mới. Khi chưa có dữ liệu, việc không thấy dòng output là bình thường.
+The terminal waits for new records. When no data has been sent yet, seeing no output lines is normal.
 
-Ta truyền **--group first-events-reader** để consumer tham gia một consumer group có tên rõ ràng. Kafka quản lý tiến độ đọc theo group và partition. Nếu bạn dừng rồi chạy lại consumer với cùng group, nó sẽ tiếp tục theo offset đã commit của group theo cấu hình consumer.
+We pass **--group first-events-reader** so the consumer joins a clearly named consumer group. Kafka tracks read progress per group and partition. If you stop and restart the consumer with the same group, it resumes from the group's committed offset according to the consumer configuration.
 
-Hãy giữ terminal này mở. Ta sẽ gửi record từ terminal thứ hai.
+Keep this terminal open. We will send records from a second terminal.
 
-## 6. Gửi record bằng console producer
+## 6. Sending Records with the Console Producer
 
-Mở **terminal thứ hai**, tại thư mục Kafka, chạy producer.
+Open a **second terminal**, inside the Kafka directory, and start the producer.
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic first-events
@@ -169,7 +169,7 @@ Windows PowerShell:
 .\bin\windows\kafka-console-producer.bat --bootstrap-server localhost:9092 --topic first-events
 ~~~
 
-Sau khi producer sẵn sàng, nhập từng dòng sau và nhấn Enter sau mỗi dòng:
+Once the producer is ready, enter each of the following lines and press Enter after each line:
 
 ~~~text
 OrderCreated orderId=ORD-1001
@@ -177,9 +177,9 @@ PaymentAuthorized orderId=ORD-1001
 OrderCreated orderId=ORD-1002
 ~~~
 
-Mỗi dòng được gửi là một record. Console producer mặc định dùng nội dung dòng nhập làm value dạng chuỗi; ở bước này record chưa có key do ta chưa bật chế độ phân tích key.
+Each line sent is one record. By default, the console producer uses the entered line text as a string value; at this step, the record has no key because key parsing has not been enabled.
 
-Quay lại terminal consumer. Bạn sẽ thấy các value vừa gửi lần lượt xuất hiện:
+Return to the consumer terminal. You will see the sent values appear in sequence:
 
 ~~~text
 OrderCreated orderId=ORD-1001
@@ -187,17 +187,17 @@ PaymentAuthorized orderId=ORD-1001
 OrderCreated orderId=ORD-1002
 ~~~
 
-Nếu consumer đang chạy và topic có một partition, bạn có thể quan sát các record theo thứ tự chúng được ghi vào partition đó. Khi đã gửi xong, nhấn **Ctrl+C** ở terminal producer để kết thúc producer. Consumer vẫn tiếp tục chờ record mới; nhấn **Ctrl+C** ở terminal consumer khi muốn dừng.
+When the consumer is running and the topic has one partition, you can observe the records in the order they were written to that partition. Once finished sending, press **Ctrl+C** in the producer terminal to exit the producer. The consumer continues waiting for new records; press **Ctrl+C** in the consumer terminal when you want to stop it.
 
-**Điểm cần nhớ:** nhấn Enter trong console producer sẽ gửi một record. Một lần chạy producer có thể gửi nhiều record liên tiếp. Đừng nhập dòng trống nếu bạn không có ý định gửi một record có value rỗng.
+**Key point to remember:** pressing Enter in the console producer sends one record. A single producer session can send many records consecutively. Do not enter blank lines unless you intend to send a record with an empty value.
 
-## 7. Đọc lại các record đã gửi
+## 7. Re-reading Sent Records
 
-Kafka lưu record theo chính sách retention của topic. Consumer group có thể đọc record còn được lưu ngay cả khi producer đã kết thúc.
+Kafka retains records according to the topic's retention policy. A consumer group can read retained records even after the producer has exited.
 
-Để xem lại từ đầu một cách dễ dự đoán, hãy dùng **consumer group mới** và thêm **--from-beginning**.
+To replay from the beginning predictably, use a **new consumer group** and add **--from-beginning**.
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic first-events --group first-events-replay --from-beginning
@@ -209,24 +209,24 @@ Windows PowerShell:
 .\bin\windows\kafka-console-consumer.bat --bootstrap-server localhost:9092 --topic first-events --group first-events-replay --from-beginning
 ~~~
 
-Consumer group **first-events-replay** chưa có offset đã commit, vì vậy nó có thể bắt đầu đọc từ record sớm nhất còn được lưu trong topic. Bạn sẽ thấy lại ba record đã gửi.
+The consumer group **first-events-replay** has no committed offset yet, so it can start reading from the earliest record still retained in the topic. You will see the three sent records again.
 
-Lưu ý quan trọng: **--from-beginning** thiết lập hành vi khi group chưa có offset hợp lệ. Nếu group đã có offset được commit, consumer sẽ tiếp tục từ tiến độ đã lưu; thêm tùy chọn này không tự động tua một group đang hoạt động về đầu topic. Dùng một group ID mới cho lần đọc lại trong bài lab này giúp tránh nhầm lẫn với tiến độ của group cũ.
+Important note: **--from-beginning** sets the behavior when a group has no valid committed offset. If the group already has a committed offset, the consumer resumes from the saved progress; adding this option does not automatically rewind an active group to the beginning of the topic. Using a fresh group ID for replay in this lab avoids confusion with the previous group's progress.
 
-Đây là điểm khác biệt quan trọng giữa Kafka và mô hình hàng đợi thường xóa message sau khi consumer xác nhận. Trong Kafka, consumer group quản lý offset riêng, còn record tiếp tục được lưu theo retention hoặc log compaction.
+This is a key difference between Kafka and traditional queue models that typically delete a message once a consumer acknowledges it. In Kafka, consumer groups manage their own offsets while records remain stored according to retention or log compaction.
 
-## 8. Quan sát key, partition và offset
+## 8. Observing Keys, Partitions, and Offsets
 
-Ở các bước trước, producer chỉ gửi value. Trong thực tế, record thường có cả key và value. Key có thể được dùng để định tuyến record đến partition, ví dụ các sự kiện của cùng một đơn hàng dùng **orderId** làm key.
+In the earlier steps, the producer sent only values. In practice, records usually have both a key and a value. Keys can be used to route records to partitions—for example, events for the same order use **orderId** as the key.
 
-### 8.1. Gửi record có key
+### 8.1. Sending Records with Keys
 
-Khởi động producer với hai thuộc tính:
+Start the producer with two properties:
 
-- **parse.key=true**: yêu cầu producer phân tích key từ nội dung dòng.
-- **key.separator=:**: dùng dấu hai chấm để phân tách key và value.
+- **parse.key=true**: tells the producer to parse a key from the input line.
+- **key.separator=:**: uses a colon to separate the key and value.
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic first-events --property parse.key=true --property key.separator=:
@@ -238,7 +238,7 @@ Windows PowerShell:
 .\bin\windows\kafka-console-producer.bat --bootstrap-server localhost:9092 --topic first-events --property parse.key=true --property key.separator=:
 ~~~
 
-Nhập các dòng:
+Enter these lines:
 
 ~~~text
 ORD-1001:OrderShipped
@@ -246,13 +246,13 @@ ORD-1002:OrderCreated
 ORD-1001:DeliveryUpdated
 ~~~
 
-Với định dạng trên, phần trước dấu **:** là key và phần sau dấu **:** là value. Ví dụ, record đầu tiên có key **ORD-1001** và value **OrderShipped**.
+With this format, the part before **:** is the key and the part after **:** is the value. For example, the first record has key **ORD-1001** and value **OrderShipped**.
 
-### 8.2. In key và metadata khi đọc
+### 8.2. Printing Keys and Metadata When Consuming
 
-Dùng một consumer group mới để đọc từ đầu và hiển thị key, partition, offset cùng timestamp:
+Use a new consumer group to read from the beginning and display the key, partition, offset, and timestamp:
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ~~~bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic first-events --group first-events-inspector --from-beginning --property print.key=true --property print.partition=true --property print.offset=true --property print.timestamp=true
@@ -264,21 +264,21 @@ Windows PowerShell:
 .\bin\windows\kafka-console-consumer.bat --bootstrap-server localhost:9092 --topic first-events --group first-events-inspector --from-beginning --property print.key=true --property print.partition=true --property print.offset=true --property print.timestamp=true
 ~~~
 
-Kết quả hiển thị sẽ có thêm metadata. Cách định dạng chính xác phụ thuộc phiên bản Kafka, nhưng bạn có thể nhận diện:
+The output will include metadata. Exact formatting depends on the Kafka version, though you can identify:
 
-- **Key:** giá trị producer dùng để định danh hoặc định tuyến record.
-- **Value:** nội dung sự kiện được gửi.
-- **Partition:** partition chứa record.
-- **Offset:** vị trí record trong partition đó.
-- **Timestamp:** timestamp được gắn cho record theo cấu hình producer/topic.
+- **Key:** value the producer uses to identify or route the record.
+- **Value:** event payload sent.
+- **Partition:** partition holding the record.
+- **Offset:** position of the record within that partition.
+- **Timestamp:** timestamp attached to the record per producer/topic configuration.
 
-Trong bài này topic chỉ có một partition, nên các record đều thuộc partition **0** và offset tăng theo thứ tự ghi. Offset bắt đầu từ vị trí hiện tại của log; nếu topic đã từng có dữ liệu hoặc đã được sử dụng trước đó, giá trị bạn quan sát có thể khác ví dụ.
+In this lesson, the topic has only one partition, so all records belong to partition **0** and offsets increase in write order. Offsets start from the log's current position; if the topic already had data or was used previously, the values you observe may differ from the examples.
 
-Key không phải là ID duy nhất của record và Kafka không tự kiểm tra tính duy nhất của key. Nhiều record có thể dùng cùng key. Khi dùng partitioner mặc định với key khác null, các record có cùng key thường được định tuyến đến cùng partition. Vì thế, chọn **orderId** làm key giúp các sự kiện của một đơn hàng có cơ hội giữ thứ tự trong cùng partition.
+A key is not a unique record ID and Kafka does not enforce key uniqueness. Multiple records can share the same key. When using the default partitioner with a non-null key, records with the same key are typically routed to the same partition. Therefore, choosing **orderId** as the key helps keep events for a single order ordered within the same partition.
 
-## 9. Thử nghiệm consumer group độc lập
+## 9. Testing Independent Consumer Groups
 
-Một topic có thể được nhiều consumer group đọc độc lập. Để quan sát, mở hai terminal và chạy hai consumer với hai group ID khác nhau, mỗi group đều dùng **--from-beginning**:
+A topic can be read independently by multiple consumer groups. To observe this, open two terminals and run two consumers with different group IDs, each using **--from-beginning**:
 
 ~~~bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic first-events --group inventory-lab --from-beginning
@@ -288,66 +288,65 @@ bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic first-ev
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic first-events --group analytics-lab --from-beginning
 ~~~
 
-Cả hai consumer group đều có thể nhận các record còn được lưu trong topic. Khi bạn gửi thêm một record từ producer, cả hai group có thể đọc record đó theo tiến độ riêng của mình.
+Both consumer groups can receive the records still retained in the topic. When you send another record from the producer, both groups can read that record at their own pace.
 
-Điều này khác với việc chạy hai consumer cùng một group. Consumer trong cùng group chia nhau các partition để xử lý tải; các group khác nhau có offset độc lập và mỗi group có thể đọc cùng luồng dữ liệu cho một mục đích riêng.
+This differs from running two consumers in the same group. Consumers in the same group divide partitions among themselves to share load; different groups maintain independent offsets and each group can read the same stream for its own purpose.
 
-## 10. Các lỗi thường gặp và cách kiểm tra
+## 10. Common Errors and How to Check
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| **Connection to node -1 could not be established** | Broker chưa chạy, sai địa chỉ bootstrap server hoặc listener không truy cập được từ máy hiện tại. | Kiểm tra tiến trình broker, cổng và địa chỉ listener; chạy lại lệnh **kafka-broker-api-versions**. |
-| **TopicExistsException** | Topic đã tồn tại. | Dùng **kafka-topics --describe** để xem topic hiện tại thay vì tạo lại. |
-| **InvalidReplicationFactorException** | Replication factor lớn hơn số broker có thể lưu replica. | Với cluster một broker, dùng **--replication-factor 1**. |
-| Consumer không in record nào | Consumer đang chờ record mới, sai topic/broker, hoặc group đã có offset ở cuối log. | Kiểm tra topic, gửi record mới khi consumer đang chạy hoặc dùng group mới với **--from-beginning**. |
-| Không thể xác thực hoặc bị từ chối quyền | Cluster bật SASL/TLS/ACL nhưng CLI chưa có cấu hình phù hợp hoặc principal thiếu quyền. | Dùng cấu hình client đúng với cluster và kiểm tra quyền đọc/ghi topic. |
-| Producer gửi được nhưng consumer không đọc được | Consumer đang dùng group khác tiến độ, sai topic, hoặc quyền đọc không đủ. | Xác minh bootstrap server, topic, group ID và quyền ACL của consumer. |
+| **Connection to node -1 could not be established** | Broker not running, wrong bootstrap server address, or listener unreachable from the current machine. | Check the broker process, ports, and listener address; rerun **kafka-broker-api-versions**. |
+| **TopicExistsException** | Topic already exists. | Use **kafka-topics --describe** to inspect the existing topic rather than recreating it. |
+| **InvalidReplicationFactorException** | Replication factor is greater than the number of brokers that can store replicas. | On a single-broker cluster, use **--replication-factor 1**. |
+| Consumer prints no records | Consumer is waiting for new records, wrong topic/broker, or the group already has an offset at the end of the log. | Verify the topic, send a new record while the consumer is running, or use a new group with **--from-beginning**. |
+| Cannot authenticate or permission denied | Cluster enables SASL/TLS/ACL, but the CLI lacks proper config or the principal lacks permissions. | Use a client config matching the cluster and verify read/write permissions on the topic. |
+| Producer succeeds but consumer cannot read | Consumer is using a group at a different offset, wrong topic, or lacks read permission. | Verify bootstrap server, topic, group ID, and consumer ACL permissions. |
 
-Một số điểm cần kiểm tra theo thứ tự khi CLI không hoạt động:
+Checklist in order when the CLI does not work:
 
-1. Broker đã khởi động và trạng thái cluster bình thường.
-2. Địa chỉ bootstrap server đúng với môi trường đang chạy CLI.
-3. Topic tồn tại và có partition leader.
-4. Producer có quyền ghi topic.
-5. Consumer có quyền đọc topic và sử dụng consumer group.
-6. Consumer có đang đọc từ offset hiện tại hay cần group mới để phát lại dữ liệu.
+1. Broker is started and cluster state is healthy.
+2. Bootstrap server address matches the environment running the CLI.
+3. Topic exists and has partition leaders.
+4. Producer has write permission on the topic.
+5. Consumer has read permission on the topic and access to the consumer group.
+6. Consumer is reading from the expected offset or needs a new group to replay data.
 
-Nếu Kafka chạy trong Docker, cần phân biệt địa chỉ bên trong network Docker với địa chỉ publish ra máy host. Một broker có thể nhận kết nối ban đầu nhưng sau đó trả về địa chỉ advertised listener mà client không truy cập được. Khi đó, hãy kiểm tra cấu hình listener/advertised listener trong phần thiết lập cluster.
+If Kafka runs in Docker, distinguish the address inside the Docker network from the address published to the host machine. A broker may accept the initial connection and then return an advertised listener address that the client cannot reach. In that case, check the listener/advertised listener configuration in cluster setup.
 
-## 11. Bài tập củng cố
+## 11. Reinforcement Exercise
 
-Thực hiện lại quy trình với topic **orders-lab**:
+Repeat the workflow with the topic **orders-lab**:
 
-1. Tạo topic có một partition và replication factor phù hợp với số broker của môi trường.
-2. Mở consumer group **orders-reader** trước khi gửi dữ liệu.
-3. Gửi ít nhất ba record, trong đó có hai record cùng key **ORD-2001**.
-4. Dùng consumer group mới **orders-replay** để đọc lại từ đầu.
-5. Bật **print.key**, **print.partition** và **print.offset** để quan sát metadata.
-6. Mở thêm consumer group **orders-analytics** và xác nhận group này cũng đọc được các record.
-7. Ghi lại kết quả: topic có bao nhiêu partition, mỗi record có key/value nào và offset của chúng là bao nhiêu.
+1. Create a topic with one partition and a replication factor suitable for the number of brokers in your environment.
+2. Start consumer group **orders-reader** before sending data.
+3. Send at least three records, including two records with the same key **ORD-2001**.
+4. Use a new consumer group **orders-replay** to read again from the beginning.
+5. Enable **print.key**, **print.partition**, and **print.offset** to inspect metadata.
+6. Start another consumer group **orders-analytics** and confirm it also reads the records.
+7. Record the results: how many partitions the topic has, each record's key/value, and their offsets.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao nên mở consumer trước khi gửi record trong lần thử đầu tiên?
-2. Một dòng nhập trong console producer tương ứng với bao nhiêu record?
-3. **--from-beginning** có luôn tua một consumer group đã chạy về đầu topic không?
-4. Vì sao hai consumer group khác nhau có thể đọc cùng một record?
-5. Nếu hai record có cùng key, key có bảo đảm chúng được đưa vào cùng partition không?
-6. Offset có ý nghĩa trong phạm vi topic hay partition?
-7. Nếu topic chỉ có một partition, giới hạn song song của một consumer group là gì?
-8. Vì sao replication factor bằng 1 chỉ phù hợp với bài lab một broker, không cung cấp khả năng chịu lỗi broker?
+1. Why should you start the consumer before sending records on a first test?
+2. How many records correspond to one line entered in the console producer?
+3. Does **--from-beginning** always rewind an already-active consumer group to the start of the topic?
+4. Why can two different consumer groups read the same record?
+5. If two records share the same key, does the key ensure they are placed in the same partition?
+6. Are offsets scoped to a topic or to a partition?
+7. If a topic has only one partition, what is the parallelism limit of a single consumer group?
+8. Why is a replication factor of 1 suitable only for a single-broker lab and not for broker fault tolerance?
 
-## 12. Kết quả mong đợi
+## 12. Expected Outcomes
 
-Bạn hoàn thành bài thực hành khi có thể xác nhận các điểm sau:
+You have completed the lab when you can confirm the following:
 
-- Kafka CLI kết nối được đến bootstrap server.
-- Topic **first-events** đã tồn tại và có partition như cấu hình.
-- Console producer gửi được nhiều record.
-- Console consumer nhận được value của record.
-- Một consumer group mới có thể đọc lại các record còn được lưu bằng **--from-beginning**.
-- Bạn quan sát được key, partition và offset bằng các thuộc tính in metadata.
-- Bạn giải thích được sự độc lập về offset giữa các consumer group.
+- The Kafka CLI connects to the bootstrap server.
+- Topic **first-events** exists with the configured partitions.
+- The console producer sends multiple records.
+- The console consumer receives record values.
+- A new consumer group can re-read retained records using **--from-beginning**.
+- You observed keys, partitions, and offsets using metadata printing properties.
+- You can explain offset independence between consumer groups.
 
-Console producer và console consumer là công cụ kiểm tra nhanh luồng dữ liệu, rất hữu ích khi học Kafka hoặc chẩn đoán kết nối. Trong ứng dụng thực tế, producer và consumer sẽ được triển khai bằng thư viện client như Java Kafka Client hoặc Spring Kafka. Các vấn đề về serializer, schema, retry, commit offset, idempotency, ordering và giao dịch sẽ được xử lý trong những bài tiếp theo của module KAFKA.
-
+Console producer and console consumer are quick tools for verifying data flows, very helpful when learning Kafka or diagnosing connections. In real applications, producers and consumers are implemented with client libraries such as the Java Kafka Client or Spring Kafka. Serializers, schemas, retries, offset commits, idempotency, ordering, and transactions are covered in subsequent lessons of the KAFKA module.

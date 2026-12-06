@@ -1,689 +1,689 @@
-# Soạn thông báo nội bộ và thông báo người dùng theo từng trạng thái
+# Draft Internal and User Communications Across Incident States
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Bài thực hành
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Hands-on Exercises
 
-Trong một incident, thông tin thay đổi liên tục. Ban đầu đội có thể chỉ biết một cảnh báo đang firing; vài phút sau đã xác minh được một phần dịch vụ bị ảnh hưởng; tiếp đó có thể phát hiện thêm region hoặc nhóm người dùng khác; khi mitigation bắt đầu, tác động có thể giảm nhưng chưa đủ bằng chứng để tuyên bố phục hồi. Nếu thông báo không phản ánh đúng trạng thái hiện tại, các nhóm nội bộ có thể phối hợp sai và người dùng có thể đưa ra quyết định dựa trên thông tin lỗi thời.
+During an incident, information changes continuously. Initially, the team may only know an alert is firing; minutes later, partial service degradation is confirmed; next, another region or user cohort may show impact; once mitigation begins, impact may decline without enough evidence to declare recovery. If communications do not accurately reflect the current state, internal teams can miscoordinate and users may act on outdated information.
 
-Bài thực hành này rèn khả năng soạn hai luồng thông báo từ cùng một bộ dữ kiện:
+This exercise builds the skill of drafting two communication streams from the same set of facts:
 
-- **Thông báo nội bộ:** giúp người tham gia incident hiểu tình hình, phân công, rủi ro, quyết định, việc cần làm và thời điểm cập nhật.
-- **Thông báo người dùng:** giúp khách hàng hiểu dịch vụ hoặc hành trình nào bị ảnh hưởng, họ có thể gặp hiện tượng gì, tổ chức đang làm gì và khi nào có thông tin tiếp theo.
+- **Internal updates:** help incident participants understand the situation, assignments, risks, decisions, open tasks, and next update time.
+- **User communications:** help customers understand which service or journey is affected, what symptoms they may encounter, what the organization is doing, and when the next update will arrive.
 
-Hai luồng cần nhất quán về sự kiện đã xác nhận nhưng khác nhau về mục đích, mức độ chi tiết và ngôn ngữ. Thông báo nội bộ có thể nêu giả thuyết điều tra, owner và dependency; thông báo người dùng thường tập trung vào ảnh hưởng đã xác nhận, hướng dẫn an toàn và cam kết cập nhật. Cả hai đều phải phân biệt facts với điều chưa biết, tránh suy đoán nguyên nhân và không hứa thời điểm khôi phục khi chưa có cơ sở.
+Both streams must stay consistent on confirmed facts while differing in purpose, detail level, and language. Internal updates may mention investigation hypotheses, owners, and dependencies; user notices focus on confirmed impact, safe guidance, and update commitments. Both must separate facts from unknowns, avoid speculating on causes, and never promise a recovery time without solid backing.
 
-Bài học thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson supports service incident management capabilities: detection, impact triage, Incident Command, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and response drills.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài thực hành, người học có thể:
+After this exercise, learners will be able to:
 
-1. Xác định audience, mục đích, kênh và người phê duyệt cho từng loại thông báo.
-2. Chuyển cùng một bộ facts thành bản cập nhật nội bộ và bản thông báo người dùng phù hợp.
-3. Soạn thông báo theo các trạng thái: phát hiện/đang xác minh, incident được xác nhận, điều tra, mitigation, monitoring, phục hồi và đóng incident.
-4. Nêu rõ ảnh hưởng đã biết, phần chưa biết và hành động đang thực hiện.
-5. Duy trì cadence cập nhật và ghi thời điểm cập nhật tiếp theo.
-6. Sửa thông báo khi phạm vi hoặc mức độ ảnh hưởng thay đổi mà không che giấu thông tin trước đó.
-7. Tránh công bố giả thuyết, dữ liệu nhạy cảm, thông tin nội bộ hoặc cam kết không được phê duyệt.
-8. Thực hiện review, approval, phát hành mô phỏng và lưu lịch sử thông báo.
-9. Đánh giá chất lượng thông báo bằng tính chính xác, rõ ràng, kịp thời, nhất quán và khả năng giúp người nhận hành động.
+1. Identify the audience, purpose, channel, and approver for each type of communication.
+2. Translate a shared set of facts into appropriate internal updates and user notices.
+3. Draft updates across incident states: detecting/validating, confirmed incident, investigating, mitigating, monitoring, recovery verified, and post-incident closure.
+4. Clearly state known impact, unknowns, and active actions.
+5. Maintain an update cadence and record the next update timestamp.
+6. Revise communications when scope or impact shifts without erasing prior history.
+7. Avoid publishing unverified hypotheses, sensitive data, internal details, or unapproved commitments.
+8. Perform review, approval, simulated publishing, and communication history logging.
+9. Evaluate message quality on accuracy, clarity, timeliness, consistency, and actionability.
 
-## 2. Nguyên tắc chung trước khi soạn
+## 2. General Principles Before Drafting
 
-### 2.1. Bắt đầu từ facts đã xác nhận
+### 2.1. Start from Confirmed Facts
 
-Trước khi viết, tập hợp một bản tình hình ngắn gồm:
+Before writing, assemble a concise situation brief containing:
 
-- Incident ID và trạng thái hiện tại.
-- Thời điểm phát hiện, múi giờ và thời điểm dữ liệu được xác nhận.
-- Service, hành trình, region hoặc nhóm người dùng bị ảnh hưởng.
-- Triệu chứng mà người dùng có thể nhận thấy.
-- Số liệu hoặc bằng chứng hỗ trợ, cùng giới hạn của dữ liệu.
-- Mitigation đã thực hiện và kết quả quan sát.
-- Điều chưa biết và cách đang xác minh.
-- Người chịu trách nhiệm cập nhật tiếp.
-- Thời điểm và kênh cập nhật tiếp theo.
+- Incident ID and current status.
+- Detection time, time zone, and when data was verified.
+- Affected service, journey, region, or user cohort.
+- Symptoms observable by users.
+- Supporting metrics or evidence, along with data limitations.
+- Mitigations applied and observed results.
+- Unknowns and how they are being verified.
+- Who owns the next update.
+- Next update timestamp and channel.
 
-Không lấy nguyên văn mọi nội dung trong incident channel đưa vào thông báo. Trước tiên phải xác định nội dung nào là fact, hypothesis, decision, action hoặc unknown.
+Do not copy raw incident channel chatter verbatim into updates. First classify each piece of content as a fact, hypothesis, decision, action, or unknown.
 
-### 2.2. Phân biệt trạng thái kỹ thuật với trạng thái truyền thông
+### 2.2. Distinguish Technical State from Communication State
 
-Incident có thể đang ở trạng thái Investigating, trong khi status page chỉ cần nói rằng một phần checkout đang gặp lỗi và đội đang điều tra. Status truyền thông cần phản ánh đúng diễn biến, nhưng không nhất thiết dùng toàn bộ thuật ngữ hoặc trạng thái nội bộ.
+An incident may internally be in `Investigating`, while the status page simply states that partial checkout errors are occurring and the team is investigating. Communication statuses must accurately reflect reality without exposing every internal label or nuance.
 
-Một số nền tảng status page có các nhãn như Investigating, Identified, Monitoring và Resolved. Tổ chức cần định nghĩa cách ánh xạ các nhãn đó với quy trình incident của mình. Không tự chọn nhãn Resolved chỉ vì mitigation đã được áp dụng.
+Status page platforms often use labels like `Investigating`, `Identified`, `Monitoring`, and `Resolved`. Organizations must define how those labels map to their incident process. Never pick `Resolved` simply because a mitigation was applied.
 
-### 2.3. Nói rõ điều chưa biết
+### 2.3. State Unknowns Explicitly
 
-Cách viết tốt:
+Good phrasing:
 
-- “Hiện chúng tôi đã xác nhận một số yêu cầu thanh toán bị timeout tại khu vực A.”
-- “Phạm vi ảnh hưởng tại các khu vực khác đang được kiểm tra.”
-- “Chúng tôi chưa xác nhận được nguyên nhân.”
-- “Thông tin tiếp theo sẽ được cập nhật lúc 10:30 UTC.”
+- "We have confirmed that some payment requests in region A are timing out."
+- "Potential impact in other regions is currently being checked."
+- "We have not yet confirmed the root cause."
+- "The next update will be provided at 10:30 UTC."
 
-Cách viết cần tránh:
+Phrasing to avoid:
 
-- “Toàn bộ hệ thống đã lỗi” khi chỉ có dữ liệu một region.
-- “Nhà cung cấp thanh toán gây ra sự cố” khi mới có trace timeout.
-- “Sẽ khôi phục trong 15 phút” khi chưa có estimate được phê duyệt.
-- “Không có giao dịch nào bị mất” khi chưa đối soát dữ liệu.
+- "The entire system is down" when only one region has data.
+- "The payment provider caused the outage" when only a timeout trace exists.
+- "Service will be restored in 15 minutes" without an approved estimate.
+- "No transactions were lost" before data reconciliation completes.
 
-### 2.4. Mỗi thông báo cần có hành động hoặc kỳ vọng rõ
+### 2.4. Every Message Needs a Clear Action or Expectation
 
-Người nhận cần biết họ nên làm gì hoặc chờ điều gì. Nội bộ cần owner, action và escalation. Người dùng cần biết hành trình nào có thể lỗi, có nên thử lại hay không, có cần tránh thao tác lặp và khi nào có cập nhật tiếp.
+Recipients need to know what to do or expect next. Internal teams need owners, actions, and escalations. Users need to know which journeys may fail, whether to retry, whether to avoid duplicate submissions, and when the next update arrives.
 
-## 3. Xác định audience và trách nhiệm truyền thông
+## 3. Identify Audiences and Communication Responsibilities
 
-Không dùng một thông báo cho tất cả đối tượng. Cùng một incident có thể cần các phiên bản sau:
+Never send the exact same message to every audience. One incident may require distinct versions:
 
-| Audience | Mục tiêu | Nội dung cần có | Nội dung thường không cần |
+| Audience | Goal | Must Include | Usually Omit |
 |---|---|---|---|
-| Incident team | Điều phối phản ứng | Facts, hypotheses, unknowns, owner, quyết định, risk, next checkpoint | Lời giải thích tiếp thị |
-| Engineering / service owners | Điều tra và giảm thiểu | Metrics, trace references, dependency, change, runbook, action | Dữ liệu khách hàng không cần thiết |
-| Support / customer success | Trả lời người dùng | Triệu chứng, phạm vi, hướng dẫn đã duyệt, mẫu trả lời, cadence | Giả thuyết kỹ thuật chưa xác minh |
-| Leadership / business owner | Nắm tác động và quyết định | Impact, severity, risk, mitigation, business consequence, resource request | Log/trace chi tiết |
-| Người dùng / khách hàng | Hiểu ảnh hưởng và cách ứng phó | Service/hành trình bị ảnh hưởng, thời điểm, trạng thái, hướng dẫn, next update | Tên host nội bộ, stack trace, thông tin vendor chưa xác minh |
-| Public / external stakeholders | Thông tin được phép công bố | Facts đã duyệt, phạm vi công bố, kênh hỗ trợ | Thông tin bảo mật hoặc nội bộ |
+| Incident team | Coordinate response | Facts, hypotheses, unknowns, owners, decisions, risks, next checkpoint | Marketing phrasing |
+| Engineering / service owners | Investigate and mitigate | Metrics, trace references, dependencies, changes, runbooks, actions | Unnecessary customer data |
+| Support / customer success | Answer users | Symptoms, scope, approved guidance, reply templates, cadence | Unverified technical hypotheses |
+| Leadership / business owner | Understand impact and decisions | Impact, severity, risks, mitigations, business consequences, resource requests | Detailed logs/traces |
+| Users / customers | Understand impact and what to do | Affected service/journey, start time, status, guidance, next update | Internal hostnames, stack traces, unverified vendor details |
+| Public / external stakeholders | Approved public facts | Approved facts, public scope, support channels | Security or internal operational details |
 
-### Vai trò trong quy trình
+### Roles in the Workflow
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Xác nhận ưu tiên, trạng thái incident, phạm vi và quyết định điều phối |
-| **Communications Lead** | Soạn, quản lý cadence, audience và tính nhất quán giữa các kênh |
-| **Technical Lead / Service Owner** | Xác minh facts kỹ thuật, phạm vi và kết quả mitigation |
-| **Support Lead** | Chuẩn bị thông tin cho tuyến hỗ trợ và tổng hợp phản hồi người dùng |
-| **Approver** | Phê duyệt thông điệp theo policy và mức độ nhạy cảm |
-| **Scribe** | Lưu timestamp, nội dung, version, người duyệt và kênh phát hành |
+| **Incident Commander (IC)** | Confirm priorities, incident status, scope, and coordination decisions |
+| **Communications Lead** | Draft, manage cadence, tailor to audiences, maintain cross-channel consistency |
+| **Technical Lead / Service Owner** | Verify technical facts, scope, and mitigation results |
+| **Support Lead** | Prepare frontline support materials and aggregate user feedback |
+| **Approver** | Approve messages per policy and sensitivity level |
+| **Scribe** | Log timestamps, content, versions, approvers, and publishing channels |
 
-Trong incident nhỏ, một người có thể kiêm nhiều vai trò. Dù vậy, phải nói rõ ai chịu trách nhiệm về nội dung và ai có quyền phê duyệt. Người viết không được tự suy ra quyền công bố chỉ vì họ có quyền truy cập incident channel.
+In small incidents, one person may hold multiple roles. Even then, make clear who drafts and who holds approval authority. Authors must never assume publishing rights merely because they have access to the incident channel.
 
-## 4. Phân biệt thông báo nội bộ và thông báo người dùng
+## 4. Comparing Internal Updates and User Communications
 
-### 4.1. Thông báo nội bộ
+### 4.1. Internal Updates
 
-Một cập nhật nội bộ nên trả lời:
+An internal update should answer:
 
-1. Điều gì đã xảy ra và trạng thái hiện tại?
-2. Service, region và nhóm người dùng nào bị ảnh hưởng?
-3. Facts nào đã được xác nhận và bằng chứng ở đâu?
-4. Hypotheses hoặc unknown nào đang được kiểm tra?
-5. Mitigation và quyết định nào đã được thực hiện?
-6. Rủi ro, dependency hoặc điều kiện dừng nào cần chú ý?
-7. Ai đang sở hữu từng action?
-8. Khi nào có checkpoint và cập nhật tiếp theo?
+1. What happened and what is the current status?
+2. Which services, regions, and user cohorts are affected?
+3. Which facts are confirmed and where is the evidence?
+4. Which hypotheses or unknowns are being checked?
+5. Which mitigations and decisions have been made?
+6. Which risks, dependencies, or stop conditions require attention?
+7. Who owns each action?
+8. When is the next checkpoint and update?
 
-Thông báo nội bộ có thể dùng tên service, metric, dashboard và incident role. Chỉ chia sẻ dữ liệu cần thiết trong kênh có quyền phù hợp.
+Internal updates may reference service names, metrics, dashboards, and incident roles. Share only necessary data within appropriately restricted channels.
 
-### 4.2. Thông báo người dùng
+### 4.2. User Communications
 
-Một thông báo người dùng nên trả lời:
+A user communication should answer:
 
-1. Dịch vụ hoặc chức năng nào đang gặp vấn đề?
-2. Người dùng có thể gặp hiện tượng gì?
-3. Phạm vi nào đã được xác nhận?
-4. Tổ chức đang làm gì để xử lý?
-5. Người dùng nên làm gì hoặc tránh làm gì?
-6. Khi nào có cập nhật tiếp theo?
-7. Người dùng cần liên hệ kênh hỗ trợ nào nếu có vấn đề cụ thể?
+1. Which service or feature is experiencing issues?
+2. What symptoms might users see?
+3. What scope has been confirmed?
+4. What is the organization doing to address it?
+5. What should users do or avoid doing?
+6. When will the next update arrive?
+7. Which support channel should users contact for specific issues?
 
-Không yêu cầu người dùng thực hiện workaround chưa được kiểm thử hoặc có nguy cơ tạo giao dịch trùng. Nếu chưa có hướng dẫn an toàn, nói rõ tổ chức đang xác minh và cung cấp kênh hỗ trợ.
+Never instruct users to follow untested workarounds or actions that risk duplicate transactions. If no safe guidance exists yet, state that the team is verifying and provide a support channel.
 
-### 4.3. Bảng chuyển đổi nội dung
+### 4.3. Content Translation Table
 
-| Nội dung gốc | Bản nội bộ | Bản người dùng |
+| Source Fact | Internal Version | User Version |
 |---|---|---|
-| Error rate checkout tăng ở region A | Metric, query, time window, baseline và owner xác minh | Một số khách hàng ở khu vực A có thể gặp lỗi khi thanh toán |
-| Trace timeout tại payment adapter | Trace reference, dependency, giả thuyết cần kiểm tra | Không nêu tên adapter hoặc suy đoán nhà cung cấp |
-| Đang kiểm tra retry behavior | Giao payment owner kiểm tra retry và transaction state | Chúng tôi đang điều tra nguyên nhân và kiểm tra trạng thái giao dịch |
-| Giới hạn concurrency đã áp dụng | Change ID, phạm vi, kết quả trước/sau, stop condition | Chúng tôi đã áp dụng biện pháp để giảm lỗi và đang theo dõi |
-| Chưa xác nhận hết backlog | Ghi số liệu backlog, owner và checkpoint | Một số giao dịch có thể cần thêm thời gian xử lý; chỉ nói khi đã xác nhận điều này |
+| Checkout error rate up in region A | Metric, query, window, baseline, and verifying owner | Some customers in region A may experience errors during payment |
+| Trace timeout at payment adapter | Trace reference, dependency, hypothesis to verify | Omit adapter name and vendor speculation |
+| Checking retry behavior | Assign payment owner to check retries and transaction states | We are investigating the cause and checking transaction statuses |
+| Concurrency limit applied | Change ID, scope, before/after results, stop conditions | We have applied a measure to reduce errors and are monitoring |
+| Backlog not fully verified | Record backlog numbers, owner, and checkpoint | Some transactions may take longer to process (only if verified) |
 
-## 5. Kịch bản thực hành xuyên suốt
+## 5. End-to-End Exercise Scenario
 
-Dùng một tình huống giả lập để soạn thông báo ở nhiều trạng thái.
+Use one simulated scenario to draft updates across multiple incident states.
 
-**Bối cảnh:** Dịch vụ checkout của một nền tảng thương mại điện tử xử lý thanh toán qua payment adapter. Lúc 10:02 UTC, alert 5xx chuyển firing tại region A. Synthetic checkout ở region A thất bại ba lần. Một số trace lỗi có span downstream timeout. Chưa có bằng chứng xác nhận provider là nguyên nhân.
+**Context:** An e-commerce checkout service processes payments via a payment adapter. At 10:02 UTC, a 5xx alert fires in region A. Synthetic checkout in region A fails three times. Several failed traces show a downstream timeout span. There is no independent evidence confirming the provider is the root cause.
 
-Thông tin ban đầu:
+Initial details:
 
-| Mục | Dữ kiện giả lập |
+| Item | Simulated Fact |
 |---|---|
 | Incident ID | INC-DRILL-008 |
 | Service | checkout |
-| Phát hiện | 10:02 UTC |
-| Phạm vi đã xác nhận ban đầu | Region A |
-| Triệu chứng | Một số yêu cầu checkout/thanh toán thất bại hoặc timeout |
-| Evidence | Alert, synthetic result và trace mẫu |
-| Nguyên nhân | Chưa xác định |
-| Người điều phối | IC được chỉ định trong exercise |
-| Communications Lead | Người được phân công trong exercise |
-| Kênh người dùng | Status page giả lập và mẫu support response |
-| Cadence ban đầu | Cập nhật tiếp lúc 10:30 UTC, trừ khi có thay đổi trọng yếu sớm hơn |
+| Detected | 10:02 UTC |
+| Initial confirmed scope | Region A |
+| Symptoms | Some checkout/payment requests failing or timing out |
+| Evidence | Alert, synthetic results, and sample traces |
+| Root cause | Unknown |
+| Coordinator | IC assigned in exercise |
+| Communications Lead | Assigned in exercise |
+| User channel | Simulated status page and support response template |
+| Initial cadence | Next update at 10:30 UTC unless material change occurs earlier |
 
-Tất cả dữ liệu trong bài là dữ liệu mô phỏng. Khi dùng bài tập trong tổ chức, thay bằng tên dịch vụ, phạm vi, kênh và cadence đã được phê duyệt.
+All data in this lesson is simulated. When applying this exercise internally, substitute approved service names, scopes, channels, and cadences.
 
-## 6. Trạng thái 1 — Phát hiện và đang xác minh
+## 6. State 1 — Detecting and Validating
 
-Ở giai đoạn đầu, một alert có thể chưa đủ để kết luận incident đã ảnh hưởng người dùng. Thông báo nội bộ nên nói rõ tín hiệu nào đã xuất hiện và ai đang xác minh. Nếu policy yêu cầu thông báo người dùng ngay khi có nguy cơ đáng kể, dùng ngôn ngữ thận trọng, nêu rõ phạm vi chưa xác nhận.
+Early on, a single alert may not prove user-facing impact. Internal updates should state which signals appeared and who is checking. If policy requires early user warning for high-risk signals, use cautious wording noting unconfirmed scope.
 
-### Mẫu thông báo nội bộ
+### Internal Update Template
 
 ~~~text
-[INC-DRILL-008] Tín hiệu bất thường checkout — đang xác minh
+[INC-DRILL-008] Checkout anomaly — validating
 
-Thời điểm phát hiện: 10:02 UTC
-Trạng thái: Đang xác minh
+Detected at: 10:02 UTC
+Status: Validating
 
-Tín hiệu đã ghi nhận:
-- Alert checkout 5xx chuyển firing tại region A.
-- Synthetic checkout ở region A thất bại 3 lần.
-- Một số trace mẫu có downstream timeout.
+Observed signals:
+- Checkout 5xx alert firing in region A.
+- Synthetic checkout in region A failed 3 times.
+- Several sample traces show a downstream timeout.
 
-Phạm vi:
-- Đã xác nhận tín hiệu tại region A.
-- Chưa xác định phạm vi tenant và các region khác.
+Scope:
+- Signal confirmed in region A.
+- Tenant scope and other regions not yet established.
 
-Đang thực hiện:
-- On-call xác minh error rate và request volume.
-- Checkout owner kiểm tra trace/log theo time window.
-- IC xác nhận mức độ ảnh hưởng và quyết định bước điều phối tiếp theo.
+In progress:
+- On-call verifying error rate and request volume.
+- Checkout owner inspecting traces/logs for the time window.
+- IC confirming impact level and next coordination steps.
 
-Chưa biết:
-- Nguyên nhân timeout.
-- Số lượng giao dịch/người dùng bị ảnh hưởng.
+Unknowns:
+- Cause of timeouts.
+- Number of affected transactions/users.
 
-Communications Lead: chuẩn bị bản cập nhật nếu impact được xác nhận.
-Cập nhật nội bộ tiếp theo: 10:15 UTC hoặc sớm hơn nếu có thay đổi trọng yếu.
+Communications Lead: preparing draft update if impact is confirmed.
+Next internal update: 10:15 UTC or earlier if material change occurs.
 ~~~
 
-### Mẫu thông báo người dùng khi cần cảnh báo sớm
+### Early User Notice Template (When Required)
 
 ~~~text
-Chúng tôi đang kiểm tra dấu hiệu gián đoạn đối với chức năng thanh toán ở một khu vực.
+We are checking signs of a disruption affecting payment functionality in one region.
 
-Hiện tại, chúng tôi chưa xác nhận đầy đủ phạm vi ảnh hưởng. Nếu bạn gặp lỗi khi hoàn tất thanh toán, vui lòng kiểm tra trạng thái đơn hàng trước khi thử lại để tránh tạo yêu cầu trùng lặp.
+At this time, we have not confirmed the full scope of impact. If you encounter an error while completing payment, please check your order status before retrying to avoid creating duplicate requests.
 
-Chúng tôi sẽ cập nhật thêm khi có thông tin đã xác minh.
+We will share another update once verified information is available.
 ~~~
 
-Không phát thông báo người dùng chỉ vì có một alert nội bộ nếu policy không yêu cầu và chưa có bằng chứng về ảnh hưởng. Nếu cần phát cảnh báo sớm, phải nói rõ đây là dấu hiệu đang được kiểm tra.
+Do not send a user notice solely over an internal alert unless policy requires it and impact evidence exists. When issuing an early warning, state clearly that the signs are still under verification.
 
-## 7. Trạng thái 2 — Incident được xác nhận và phạm vi ảnh hưởng rõ hơn
+## 7. State 2 — Incident Confirmed and Scope Clarified
 
-Khi đã có đủ evidence xác nhận ảnh hưởng, cập nhật trạng thái và mô tả rõ phạm vi. Không tiếp tục dùng câu “đang kiểm tra dấu hiệu” nếu incident đã được tuyên bố.
+Once evidence confirms impact, update the status and describe scope clearly. Stop saying "checking signs" once an incident has been declared.
 
-### Mẫu thông báo nội bộ
+### Internal Update Template
 
 ~~~text
-[INC-DRILL-008] Checkout incident được xác nhận — Region A
+[INC-DRILL-008] Checkout incident confirmed — Region A
 
-Thời điểm xác nhận: 10:12 UTC
-Trạng thái: Investigating
-Severity: Theo phân loại exercise hiện hành
+Confirmed at: 10:12 UTC
+Status: Investigating
+Severity: Per current exercise classification
 
 Facts:
-- Checkout 5xx tăng so với baseline trong cửa sổ đã ghi.
-- Synthetic checkout tại region A tiếp tục thất bại.
-- Trace mẫu ghi nhận timeout ở lời gọi downstream payment adapter.
+- Checkout 5xx elevated vs. baseline in the recorded window.
+- Synthetic checkout in region A continues to fail.
+- Sample traces show timeouts on downstream payment adapter calls.
 
-Phạm vi:
-- Region A đã được xác nhận có ảnh hưởng.
-- Chưa có kết luận về region B và các tenant ngoài mẫu kiểm tra.
+Scope:
+- Region A confirmed impacted.
+- No conclusion yet on region B or tenants outside test samples.
 
 Hypotheses:
-- Timeout có thể liên quan đến adapter hoặc dependency phía sau.
-- Chưa có bằng chứng đủ để xác nhận nguyên nhân.
+- Timeouts may involve the adapter or downstream dependency.
+- Insufficient evidence to confirm root cause.
 
-Điều phối:
-- IC: điều phối incident và quyết định escalation.
-- Technical Lead: khoanh vùng dependency và kiểm tra telemetry.
-- Payment owner: xác minh outbound timing và transaction state.
-- Communications Lead: quản lý cập nhật support/status page.
+Coordination:
+- IC: coordinating incident and escalation decisions.
+- Technical Lead: isolating dependency and inspecting telemetry.
+- Payment owner: verifying outbound timing and transaction states.
+- Communications Lead: managing support/status page updates.
 
-Rủi ro cần chú ý:
-- Không hướng dẫn người dùng thử thanh toán lặp lại khi chưa xác minh trạng thái giao dịch.
-- Không tuyên bố provider là nguyên nhân ở thời điểm này.
+Key risks:
+- Do not instruct users to retry payments before verifying transaction state.
+- Do not declare the provider as root cause at this stage.
 
-Checkpoint tiếp theo: 10:30 UTC.
+Next checkpoint: 10:30 UTC.
 ~~~
 
-### Mẫu thông báo người dùng
+### User Notice Template
 
 ~~~text
-Chúng tôi đang gặp sự cố ảnh hưởng đến một số yêu cầu thanh toán tại khu vực A.
+We are experiencing an issue affecting some payment requests in region A.
 
-Bạn có thể gặp lỗi hoặc thời gian chờ lâu khi hoàn tất checkout. Đội ngũ kỹ thuật đang điều tra và làm việc để khôi phục dịch vụ.
+You may encounter errors or delays when completing checkout. Our engineering team is investigating and working to restore service.
 
-Nếu giao dịch hiển thị trạng thái chưa rõ, vui lòng kiểm tra trạng thái đơn hàng hoặc liên hệ bộ phận hỗ trợ trước khi thử thanh toán lại.
+If a transaction shows an unclear status, please check your order status or contact Support before attempting payment again.
 
-Chúng tôi sẽ cập nhật tình hình tiếp theo lúc 10:30 UTC.
+Our next update will be posted at 10:30 UTC.
 ~~~
 
-Thông báo chỉ nói region A vì đó là phạm vi đã xác nhận. Không dùng “toàn bộ khách hàng” hoặc “mọi giao dịch” khi dữ liệu không hỗ trợ.
+Mention only region A because that is the confirmed scope. Never say "all customers" or "all transactions" when data does not support it.
 
-## 8. Trạng thái 3 — Đang điều tra, có thêm bằng chứng
+## 8. State 3 — Investigating with New Evidence
 
-Khi có bằng chứng mới, cập nhật facts và hypotheses. Không viết lại lịch sử theo cách khiến người đọc nghĩ đội đã biết nguyên nhân từ đầu.
+As new evidence arrives, update facts and hypotheses. Never rewrite history in a way that suggests the team knew the cause from the beginning.
 
-Giả sử exercise cung cấp thêm dữ kiện: region B có error rate bình thường; request outbound từ adapter đã được gửi nhưng response chậm; provider status chưa có xác nhận độc lập.
+Suppose the exercise adds these facts: region B has a normal error rate; outbound requests from the adapter were sent but responses arrived slowly; provider status has no independent confirmation yet.
 
-### Mẫu thông báo nội bộ
+### Internal Update Template
 
 ~~~text
-[INC-DRILL-008] Cập nhật điều tra — 10:30 UTC
+[INC-DRILL-008] Investigation update — 10:30 UTC
 
-Trạng thái: Investigating
+Status: Investigating
 
-Thông tin mới:
-- Region B hiện chưa ghi nhận dấu hiệu bất thường trong các phép kiểm tra đã chạy.
-- Một số request từ payment adapter đã được gửi đi và nhận response sau timeout.
-- Provider status chưa có xác nhận độc lập về sự cố.
+New information:
+- Region B shows no anomalies in checks run so far.
+- Some requests from payment adapter were sent and received responses after timeout.
+- Provider status has no independent confirmation of an outage.
 
-Đánh giá hiện tại:
-- Phạm vi đã xác nhận vẫn là region A.
-- Hypothesis về latency ở dependency phía sau đang được kiểm tra.
-- Chưa đủ bằng chứng kết luận provider là nguyên nhân.
+Current assessment:
+- Confirmed scope remains region A.
+- Hypothesis regarding downstream dependency latency is under test.
+- Insufficient evidence to conclude the provider is the root cause.
 
-Việc đang làm:
-- Payment owner đối chiếu request ID và outbound timing.
-- Data owner kiểm tra trạng thái transaction để phát hiện giao dịch pending hoặc đã authorize.
-- Technical Lead tiếp tục phân tích adapter metrics.
+Active work:
+- Payment owner matching request IDs and outbound timings.
+- Data owner checking transaction states for pending or authorized entries.
+- Technical Lead continuing analysis of adapter metrics.
 
-Rủi ro:
-- Có thể có giao dịch cần đối soát trước khi hướng dẫn người dùng thử lại.
-- Nếu phát hiện trạng thái giao dịch không nhất quán, escalates theo quy trình payment/data.
+Risks:
+- Some transactions may need reconciliation before advising users to retry.
+- If inconsistent transaction states emerge, escalate per payment/data process.
 
-Cập nhật tiếp: 11:00 UTC hoặc khi có thay đổi ảnh hưởng quyết định.
+Next update: 11:00 UTC or upon any decision-changing shift.
 ~~~
 
-### Mẫu thông báo người dùng
+### User Notice Template
 
 ~~~text
-Cập nhật 10:30 UTC — Sự cố thanh toán tại khu vực A
+Update 10:30 UTC — Payment issue in region A
 
-Chúng tôi tiếp tục điều tra lỗi có thể xảy ra khi hoàn tất thanh toán tại khu vực A. Các kiểm tra hiện tại chưa cho thấy cùng dấu hiệu ở khu vực B.
+We are continuing to investigate errors affecting some checkout completions in region A. Current checks have not shown the same signs in region B.
 
-Nguyên nhân vẫn đang được xác minh. Chúng tôi đang kiểm tra cả quá trình xử lý giao dịch để hạn chế nguy cơ khách hàng gửi yêu cầu thanh toán lặp lại.
+The cause remains under investigation. We are also reviewing transaction processing to help prevent duplicate payment submissions.
 
-Nếu giao dịch của bạn có trạng thái chưa rõ, vui lòng liên hệ bộ phận hỗ trợ trước khi thử lại.
+If your transaction shows an unclear status, please contact Support before trying again.
 
-Thông tin tiếp theo sẽ được cập nhật lúc 11:00 UTC.
+The next update will be posted at 11:00 UTC.
 ~~~
 
-Chỉ đưa thông tin region B vào thông báo người dùng nếu nó giúp người nhận hiểu phạm vi và dữ liệu đủ tin cậy. Không biến một phép kiểm tra giới hạn thành tuyên bố tuyệt đối rằng region B không bị ảnh hưởng.
+Include region B in user notices only if it helps users understand scope and the data is reliable. Never turn a limited check into an absolute guarantee that region B is unaffected.
 
-## 9. Trạng thái 4 — Đang mitigation
+## 9. State 4 — Mitigating
 
-Khi mitigation bắt đầu, thông báo phải phân biệt action đã thực hiện với kết quả đã quan sát. “Đã áp dụng mitigation” không có nghĩa “đã khôi phục”.
+Once mitigation begins, updates must distinguish actions taken from observed results. "Mitigation applied" does not mean "recovered".
 
-Giả sử exercise cung cấp dữ kiện: đội đã giới hạn concurrency của một nhóm worker theo runbook được duyệt; error rate giảm nhưng chưa về baseline; backlog vẫn đang được theo dõi.
+Suppose the exercise adds these facts: the team capped concurrency on a worker group per an approved runbook; error rate is dropping but not back to baseline; backlog is still under observation.
 
-### Mẫu thông báo nội bộ
+### Internal Update Template
 
 ~~~text
-[INC-DRILL-008] Mitigation đã áp dụng — 10:45 UTC
+[INC-DRILL-008] Mitigation applied — 10:45 UTC
 
-Trạng thái: Mitigating
+Status: Mitigating
 
 Action:
-- Đã áp dụng concurrency limit cho nhóm worker liên quan theo change record được duyệt.
-- Phạm vi thay đổi và người thực hiện đã được ghi trong incident log.
+- Applied concurrency limit to the relevant worker group per approved change record.
+- Change scope and executor recorded in the incident log.
 
-Kết quả quan sát:
-- Error rate tại region A đang giảm so với thời điểm đỉnh.
-- Chỉ số chưa trở về baseline.
-- Backlog và transaction state vẫn đang được kiểm tra.
+Observed results:
+- Error rate in region A is declining from peak levels.
+- Metrics have not yet returned to baseline.
+- Backlog and transaction states remain under inspection.
 
 Guardrails:
-- Theo dõi error rate, latency, queue age và transaction outcome.
-- Dừng/rollback theo stop condition trong runbook nếu dependency hoặc backlog xấu đi.
-- Không mở rộng phạm vi thay đổi khi chưa có xác nhận của IC/owner theo policy.
+- Monitor error rate, latency, queue age, and transaction outcomes.
+- Stop/roll back per runbook stop conditions if dependency or backlog worsens.
+- Do not expand change scope without IC/owner confirmation per policy.
 
-Owner:
-- Technical Lead: theo dõi SLI và tác động phụ.
-- Payment/data owner: đối soát trạng thái giao dịch.
-- Communications Lead: phát hành status update.
+Owners:
+- Technical Lead: monitor SLIs and side effects.
+- Payment/data owner: reconcile transaction states.
+- Communications Lead: publish status update.
 
 Checkpoint: 11:00 UTC.
 ~~~
 
-### Mẫu thông báo người dùng
+### User Notice Template
 
 ~~~text
-Cập nhật 10:45 UTC — Chúng tôi đã áp dụng biện pháp giảm ảnh hưởng
+Update 10:45 UTC — Mitigation applied
 
-Đội ngũ kỹ thuật đã áp dụng một biện pháp để giảm lỗi thanh toán tại khu vực A. Chúng tôi đang ghi nhận dấu hiệu cải thiện, nhưng dịch vụ chưa được xác nhận khôi phục hoàn toàn.
+Our engineering team has applied a measure to reduce payment errors in region A. We are observing signs of improvement, though full service recovery is not yet confirmed.
 
-Nếu giao dịch của bạn có trạng thái chưa rõ, vui lòng kiểm tra với bộ phận hỗ trợ trước khi gửi lại yêu cầu thanh toán.
+If your transaction has an unclear status, please check with Support before resubmitting payment.
 
-Chúng tôi tiếp tục theo dõi và sẽ cập nhật lúc 11:00 UTC.
+We continue monitoring and will update at 11:00 UTC.
 ~~~
 
-Không nói “mọi giao dịch đã an toàn” nếu chưa đối soát. Không công bố tên worker, topology hoặc cấu hình nội bộ nếu người dùng không cần thông tin đó.
+Never state "all transactions are safe" prior to reconciliation. Omit internal worker names, topology, or configuration details users do not need.
 
-## 10. Trạng thái 5 — Monitoring sau mitigation
+## 10. State 5 — Monitoring After Mitigation
 
-Monitoring là giai đoạn kiểm tra xem cải thiện có ổn định và có tác dụng phụ hay không. Thông báo cần nói rõ dịch vụ đang được theo dõi, tiêu chí nào chưa hoàn tất và khi nào quyết định tiếp theo được đưa ra.
+Monitoring verifies whether improvements hold steadily without side effects. Updates should clarify that the service is under observation, which criteria remain open, and when the next decision occurs.
 
-Giả sử exercise cung cấp dữ kiện: error rate đã về gần baseline trong 10 phút; synthetic checkout thành công tại region A hai lần liên tiếp; data owner vẫn đang xác minh một nhóm giao dịch pending.
+Suppose the exercise adds these facts: error rate held near baseline for 10 minutes; synthetic checkout in region A succeeded twice consecutively; the data owner is still verifying a batch of pending transactions.
 
-### Mẫu thông báo nội bộ
+### Internal Update Template
 
 ~~~text
-[INC-DRILL-008] Monitoring sau mitigation — 11:00 UTC
+[INC-DRILL-008] Post-mitigation monitoring — 11:00 UTC
 
-Trạng thái: Monitoring
+Status: Monitoring
 
-Bằng chứng cải thiện:
-- Error rate region A đã về gần baseline trong cửa sổ quan sát 10 phút.
-- Synthetic checkout region A thành công 2 lần liên tiếp.
-- Region B tiếp tục không có dấu hiệu bất thường trong các kiểm tra hiện có.
+Evidence of improvement:
+- Region A error rate near baseline across the 10-minute observation window.
+- Region A synthetic checkout succeeded twice consecutively.
+- Region B remains free of anomalies in current checks.
 
-Chưa hoàn tất:
-- Data owner đang đối chiếu nhóm transaction pending.
-- Cần tiếp tục theo dõi backlog và dependency latency.
-- Chưa đóng incident.
+Still open:
+- Data owner reconciling the pending transaction cohort.
+- Ongoing monitoring of backlog and dependency latency.
+- Incident remains open.
 
-Quyết định:
-- Giữ mitigation hiện tại trong thời gian monitoring theo runbook.
-- Không failback hoặc gỡ giới hạn trước khi các điều kiện an toàn đạt.
-- IC sẽ đánh giá lại tại checkpoint tiếp theo.
+Decisions:
+- Keep current mitigation in place during the runbook monitoring window.
+- Do not fail back or lift limits before safety criteria pass.
+- IC will reassess at the next checkpoint.
 
-Cập nhật tiếp: 11:20 UTC.
+Next update: 11:20 UTC.
 ~~~
 
-### Mẫu thông báo người dùng
+### User Notice Template
 
 ~~~text
-Cập nhật 11:00 UTC — Dịch vụ đang có dấu hiệu phục hồi
+Update 11:00 UTC — Signs of service recovery
 
-Các kiểm tra gần đây cho thấy chức năng checkout tại khu vực A đang hoạt động ổn định hơn. Chúng tôi vẫn tiếp tục theo dõi và xác minh một số giao dịch có trạng thái chưa rõ.
+Recent checks indicate checkout functionality in region A is operating more stably. We continue monitoring and verifying a subset of transactions with unclear status.
 
-Nếu bạn đã gặp lỗi thanh toán, vui lòng kiểm tra trạng thái đơn hàng hoặc liên hệ hỗ trợ trước khi thử lại.
+If you experienced a payment error, please check your order status or contact Support before retrying.
 
-Chúng tôi sẽ cung cấp cập nhật tiếp theo lúc 11:20 UTC.
+We will provide our next update at 11:20 UTC.
 ~~~
 
-Không đổi trạng thái sang Resolved chỉ vì một vài phép kiểm tra thành công. Cần đạt tiêu chí recovery đã định, bao gồm phạm vi, dữ liệu nghiệp vụ và thời gian ổn định phù hợp.
+Never switch to `Resolved` based on a couple of passing checks. Agreed recovery criteria—covering scope, business data, and stability duration—must be satisfied.
 
-## 11. Trạng thái 6 — Phục hồi đã được xác nhận
+## 11. State 6 — Verified Recovery
 
-Khi đủ tiêu chí, thông báo có thể chuyển từ Monitoring sang Resolved hoặc trạng thái tương đương của tổ chức. Nêu thời điểm, phạm vi đã xác nhận và điều gì người dùng cần làm nếu vẫn gặp vấn đề.
+Once criteria pass, communications may transition from `Monitoring` to `Resolved` or the organizational equivalent. State the timestamp, verified scope, and what users should do if issues persist.
 
-Giả sử exercise xác nhận: SLI ổn định trong cửa sổ quy định; synthetic checkout thành công ở các region thuộc phạm vi; nhóm giao dịch pending đã được đối soát theo quy trình; IC chấp thuận đóng incident.
+Suppose the exercise confirms: SLIs stayed stable over the required window; synthetic checkout passed across scoped regions; pending transactions were reconciled per procedure; IC approved closing the incident.
 
-### Mẫu thông báo nội bộ
+### Internal Update Template
 
 ~~~text
 [INC-DRILL-008] Recovery verified — 11:20 UTC
 
-Trạng thái: Resolved theo tiêu chí exercise
+Status: Resolved per exercise criteria
 
-Bằng chứng:
-- Error rate và latency đã ổn định trong cửa sổ xác nhận.
-- Synthetic checkout thành công tại các region thuộc phạm vi kiểm tra.
-- Backlog trở về ngưỡng vận hành đã định.
-- Data owner xác nhận nhóm giao dịch pending đã được xử lý/đối soát theo quy trình.
+Evidence:
+- Error rate and latency remained stable through the verification window.
+- Synthetic checkout succeeded across scoped regions.
+- Backlog returned within defined operational thresholds.
+- Data owner confirmed pending transactions were processed/reconciled per procedure.
 
-Quyết định:
-- IC xác nhận điều kiện đóng incident đã đạt.
-- Mitigation được giữ hoặc gỡ theo change/runbook đã duyệt.
-- Các action follow-up được chuyển sang post-incident tracking.
+Decisions:
+- IC confirmed incident closure criteria are met.
+- Mitigation retained or reverted per approved change/runbook.
+- Follow-up actions moved to post-incident tracking.
 
-Còn theo dõi:
-- Recurrence của failure mode.
-- Hiệu quả của action và cập nhật runbook.
-- Phản hồi support nếu còn trường hợp người dùng bị ảnh hưởng.
+Ongoing tracking:
+- Recurrence of the failure mode.
+- Effectiveness of actions and runbook updates.
+- Support feedback for any remaining user cases.
 
-Communications Lead phát hành thông báo resolved và lưu toàn bộ version.
+Communications Lead to publish resolved notice and archive all versions.
 ~~~
 
-### Mẫu thông báo người dùng
+### User Notice Template
 
 ~~~text
-Đã khôi phục — Sự cố thanh toán tại khu vực A
+Resolved — Payment issue in region A
 
-Sự cố ảnh hưởng đến một số yêu cầu thanh toán tại khu vực A đã được khắc phục. Các kiểm tra hiện tại xác nhận chức năng checkout đã hoạt động ổn định trở lại trong phạm vi được theo dõi.
+The issue affecting some payment requests in region A has been resolved. Current checks confirm checkout functionality is operating steadily within monitored scope.
 
-Nếu bạn vẫn gặp vấn đề hoặc giao dịch có trạng thái chưa rõ, vui lòng liên hệ bộ phận hỗ trợ để được kiểm tra.
+If you still experience issues or have a transaction with an unclear status, please contact Support for assistance.
 
-Chúng tôi xin lỗi vì sự gián đoạn và cảm ơn bạn đã kiên nhẫn trong thời gian xử lý.
+We apologize for the disruption and thank you for your patience.
 ~~~
 
-Chỉ dùng câu “đã khắc phục” khi IC và service owner đã xác nhận tiêu chí phục hồi. Nếu một số nhóm người dùng hoặc transaction chưa được kiểm tra, phải nêu giới hạn hoặc tiếp tục monitoring.
+Use "resolved" only after the IC and service owner confirm recovery criteria. If any cohorts or transactions remain unverified, state limitations or remain in monitoring.
 
-## 12. Trạng thái 7 — Sau incident và cập nhật tiếp theo
+## 12. State 7 — Post-Incident Follow-Up
 
-Đóng incident không đồng nghĩa mọi tác động đã được xử lý. Có thể cần thông báo sau incident nếu khách hàng cần kiểm tra giao dịch, support cần hướng dẫn hoặc tổ chức cam kết cung cấp báo cáo.
+Closing an incident does not mean all impacts are settled. Follow-up updates may be needed if customers need transaction checks, Support needs guidance, or the organization committed to a report.
 
-### Mẫu nội bộ sau incident
+### Post-Incident Internal Template
 
 ~~~text
-[INC-DRILL-008] Chuyển sang post-incident follow-up
+[INC-DRILL-008] Transition to post-incident follow-up
 
-Incident đã được đóng theo tiêu chí recovery.
+Incident closed per recovery criteria.
 
-Việc tiếp theo:
-- Hoàn thiện timeline và evidence index.
-- Đối chiếu action về alert, dependency timeout và transaction reconciliation.
-- Chỉ định owner và deadline cho từng action.
-- Xác minh hiệu quả mitigation và điều kiện gỡ guardrail.
-- Chuẩn bị post-incident review theo quy trình.
+Next steps:
+- Finalize timeline and evidence index.
+- Review actions covering alerting, dependency timeouts, and transaction reconciliation.
+- Assign owners and deadlines to each action.
+- Verify mitigation effectiveness and conditions for lifting guardrails.
+- Prepare post-incident review per procedure.
 
 Communications:
-- Support sử dụng câu trả lời đã duyệt cho các trường hợp còn tồn đọng.
-- Nếu có thay đổi về phạm vi hoặc phát hiện ảnh hưởng mới, Communications Lead cập nhật theo escalation path.
+- Support uses approved responses for remaining cases.
+- If scope shifts or new impact surfaces, Communications Lead updates per escalation path.
 ~~~
 
-### Mẫu thông báo người dùng sau incident
+### Post-Incident User Template
 
 ~~~text
-Thông báo sau sự cố thanh toán
+Post-incident notice regarding payment disruption
 
-Sự cố ảnh hưởng đến một số yêu cầu thanh toán tại khu vực A đã được khắc phục. Chúng tôi đang tiếp tục rà soát các trường hợp giao dịch có trạng thái chưa rõ và sẽ liên hệ qua kênh hỗ trợ phù hợp nếu cần thêm thông tin.
+The issue affecting some payment requests in region A has been resolved. We continue reviewing cases with unclear transaction status and will reach out through appropriate support channels if further information is needed.
 
-Nếu bạn vẫn thấy giao dịch chưa được cập nhật hoặc có dấu hiệu bị ghi nhận nhiều lần, vui lòng liên hệ bộ phận hỗ trợ và cung cấp mã tham chiếu giao dịch. Không gửi thông tin thẻ hoặc mật khẩu qua kênh hỗ trợ.
+If your transaction still appears un-updated or shows signs of multiple entries, please contact Support with your transaction reference number. Never send card details or passwords over support channels.
 
-Chúng tôi xin lỗi vì sự bất tiện đã gây ra.
+We apologize for the inconvenience caused.
 ~~~
 
-Không hứa sẽ liên hệ từng khách hàng nếu chưa có quy trình và dữ liệu cho phép. Không yêu cầu người dùng gửi thông tin thanh toán nhạy cảm qua email/chat không được phê duyệt.
+Do not promise to contact every customer individually unless processes and data support doing so. Never ask users to send sensitive payment details over unapproved email or chat.
 
-## 13. Cadence cập nhật và cách xử lý khi chưa có tin mới
+## 13. Update Cadence and Handling No-News Checkpoints
 
-Một thông báo tốt vẫn cần được gửi đúng cadence ngay cả khi chưa có kết luận mới. Người nhận cần biết đội vẫn đang làm việc và thời điểm cập nhật tiếp theo.
+Good communication still goes out on cadence even when no new conclusions exist. Recipients need confirmation that the team is actively working and when the next update arrives.
 
-### Nguyên tắc cadence
+### Cadence Principles
 
-- Đặt thời điểm cập nhật tiếp theo trong mỗi thông báo.
-- Dùng timezone rõ ràng, ưu tiên UTC hoặc timezone được tổ chức quy định.
-- Nếu có thay đổi trọng yếu, cập nhật sớm hơn cadence.
-- Nếu chưa có tiến triển, nói rõ đang xác minh điều gì và khi nào cập nhật tiếp.
-- Nếu phải lùi thời điểm, thông báo trước thời hạn đã cam kết khi có thể.
-- Không gửi nhiều thông báo nhỏ không có thông tin mới; dùng cadence thống nhất.
-- Không để nội bộ và người dùng nhận các trạng thái mâu thuẫn.
+- Include a next update timestamp in every message.
+- Use an explicit time zone, preferably UTC or organizational standard.
+- Update ahead of cadence if a material shift occurs.
+- If no progress occurred, state what is being checked and when the next update arrives.
+- If an update must slip, notify before the promised deadline when possible.
+- Avoid spamming frequent micro-updates with no new information; stick to one cadence.
+- Never let internal and user streams publish conflicting statuses.
 
-### Mẫu khi chưa có thay đổi
+### Template When Nothing Changed
 
 ~~~text
-Cập nhật 11:20 UTC — Điều tra vẫn đang tiếp tục
+Update 11:20 UTC — Investigation continues
 
-Hiện chưa có thay đổi đáng kể về phạm vi ảnh hưởng đã xác nhận. Đội ngũ đang tiếp tục kiểm tra trạng thái giao dịch và theo dõi các chỉ số ổn định sau biện pháp giảm thiểu.
+There is no significant change to the confirmed impact scope at this time. The team continues checking transaction statuses and monitoring stability metrics following mitigation.
 
-Chúng tôi chưa có thời điểm khôi phục cuối cùng để chia sẻ. Cập nhật tiếp theo sẽ được đăng lúc 11:40 UTC hoặc sớm hơn nếu có thay đổi quan trọng.
+We do not have a final recovery time to share yet. The next update will be posted at 11:40 UTC, or sooner if an important change occurs.
 ~~~
 
-### Mẫu khi phải lùi cập nhật
+### Template When Delaying an Update
 
 ~~~text
-Cập nhật 11:40 UTC — Cần thêm thời gian xác minh
+Update 11:40 UTC — Additional verification time needed
 
-Chúng tôi cần thêm thời gian để kiểm tra một số giao dịch có trạng thái chưa rõ. Hiện chưa có thay đổi đối với phạm vi ảnh hưởng đã thông báo.
+We need additional time to inspect a subset of transactions with unclear status. There is currently no change to the previously communicated impact scope.
 
-Chúng tôi sẽ cập nhật tiếp lúc 12:00 UTC. Cảm ơn bạn đã kiên nhẫn.
+We will share our next update at 12:00 UTC. Thank you for your patience.
 ~~~
 
-Không im lặng quá thời điểm đã cam kết. Nếu chưa thể đưa ra thông tin mới, hãy cập nhật đúng hạn với trạng thái xác minh và mốc tiếp theo.
+Never go silent past a promised deadline. When new facts are unavailable, still publish on time stating what is being verified and the next checkpoint.
 
-## 14. Điều chỉnh thông báo khi phạm vi thay đổi
+## 14. Adjusting Messages When Scope Shifts
 
-Incident có thể mở rộng hoặc thu hẹp. Khi đó, cần sửa nội dung dựa trên evidence mới và giữ lịch sử.
+Incidents can expand or contract. Update wording based on new evidence while keeping history intact.
 
-### Khi phạm vi mở rộng
+### When Scope Expands
 
-- Nêu điều gì mới được xác nhận.
-- Ghi rõ thời điểm phát hiện phần ảnh hưởng mới.
-- Không sửa thông báo cũ mà không có lịch sử.
-- Đánh giá lại severity và audience.
-- Thông báo cho nhóm người dùng mới bị ảnh hưởng.
-- Cập nhật support script và internal ownership.
+- State what was newly confirmed.
+- Record when the newly affected scope was detected.
+- Never edit old notices silently to erase history.
+- Reassess severity and audiences.
+- Notify newly affected user groups.
+- Update support scripts and internal ownership.
 
-### Khi phạm vi thu hẹp
+### When Scope Contracts
 
-- Nêu phép kiểm tra nào hỗ trợ kết luận.
-- Dùng cụm “các kiểm tra hiện tại chưa ghi nhận...” nếu coverage còn giới hạn.
-- Không tuyên bố nhóm còn lại hoàn toàn không bị ảnh hưởng nếu chưa đủ dữ liệu.
-- Giữ thông tin đã phát trước đó để tránh người đọc hiểu rằng thông báo cũ chưa từng tồn tại.
+- Cite which checks support the narrower conclusion.
+- Use phrasing like "current checks have not detected..." if coverage is still limited.
+- Never declare remaining groups completely unaffected without sufficient data.
+- Keep prior notices visible so readers do not assume earlier alerts never existed.
 
-### Khi phát hiện tác động nghiệp vụ mới
+### When New Business Impact Surfaces
 
-Nếu phát hiện giao dịch pending, duplicate hoặc data inconsistency, đánh giá lại hướng dẫn người dùng và escalation. Thông báo mới cần nói rõ điều người dùng cần làm, nhưng chỉ khi hướng dẫn đã được data/payment owner và approver xác nhận.
+If pending, duplicate, or inconsistent transactions emerge, reassess user guidance and escalations. New notices must tell users what to do—but only after guidance is verified by the data/payment owner and approver.
 
-## 15. Approval, phát hành và lưu lịch sử
+## 15. Approval, Publishing, and History Logging
 
-Trước khi phát hành, kiểm tra:
+Before publishing, verify:
 
-1. Facts và phạm vi được Technical Lead/Service Owner xác minh.
-2. Trạng thái incident và quyết định điều phối được IC xác nhận.
-3. Hướng dẫn người dùng được Support/Business owner xác nhận.
-4. Nội dung nhạy cảm được review theo policy.
-5. Thời điểm cập nhật tiếp theo có người chịu trách nhiệm.
-6. Kênh và audience đúng.
-7. Version và timestamp được lưu.
+1. Facts and scope verified by Technical Lead / Service Owner.
+2. Incident status and coordination decisions confirmed by IC.
+3. User guidance confirmed by Support / Business Owner.
+4. Sensitive content reviewed per policy.
+5. Next update timestamp has an owner.
+6. Channel and audience are correct.
+7. Version and timestamp recorded.
 
-### Ma trận phê duyệt gợi ý
+### Suggested Approval Matrix
 
-| Loại thông báo | Người soạn | Reviewer | Approver |
+| Message Type | Drafter | Reviewer | Approver |
 |---|---|---|---|
-| Cập nhật incident channel | Scribe/Comms Lead | Technical Lead hoặc IC | IC theo policy |
-| Cập nhật leadership | Comms Lead | IC và business owner | Người có thẩm quyền theo policy |
-| Support macro | Support Lead | Service owner/Comms Lead | Support manager hoặc approver |
-| Status page | Communications Lead | Technical owner | Incident approver theo policy |
-| Thông báo bảo mật/riêng tư | Người được phân công | Security/Privacy/Legal | Người có thẩm quyền chuyên trách |
+| Incident channel update | Scribe / Comms Lead | Technical Lead or IC | IC per policy |
+| Leadership update | Comms Lead | IC and business owner | Policy-authorized approver |
+| Support macro | Support Lead | Service owner / Comms Lead | Support manager or approver |
+| Status page | Communications Lead | Technical owner | Policy-designated incident approver |
+| Security/privacy notice | Assigned drafter | Security / Privacy / Legal | Dedicated specialist approver |
 
-Không phải mọi tổ chức cần tất cả tầng phê duyệt cho mọi thông báo. Cần có quy trình nhanh cho incident nghiêm trọng nhưng vẫn phải giữ người chịu trách nhiệm và audit trail.
+Not every organization requires multi-layer approvals for every update. Keep a fast path for critical incidents while preserving accountability and an audit trail.
 
-### Communication log
+### Communication Log
 
-Ghi ít nhất:
+Record at minimum:
 
 - Incident ID.
-- Message ID/version.
-- Trạng thái incident tại thời điểm phát.
-- Audience và channel.
-- Nội dung hoặc liên kết bản lưu.
-- Người soạn, reviewer và approver.
-- Thời điểm phê duyệt và phát hành.
+- Message ID / version.
+- Incident state at publishing time.
+- Audience and channel.
+- Content or link to archived copy.
+- Drafter, reviewer, and approver.
+- Approval and publication timestamps.
 - Next update time.
-- Lý do chỉnh sửa hoặc rút thông báo.
+- Reason for any revision or retraction.
 
-Không sửa trực tiếp bản đã phát để xóa nội dung cũ. Nếu cần correction, phát bản cập nhật mới và nêu điều gì được điều chỉnh.
+Never edit a published message in place to wipe out prior text. If a correction is needed, publish a new update explaining what changed.
 
-## 16. Những điều không nên đưa vào thông báo người dùng
+## 16. What Must Stay Out of User Communications
 
-Tránh công bố:
+Avoid publishing:
 
-- Giả thuyết nguyên nhân chưa xác minh.
-- Tên host, IP, internal endpoint, stack trace hoặc cấu hình có thể tạo rủi ro bảo mật.
-- Credential, token, session ID hoặc dữ liệu cá nhân.
-- Chi tiết vendor hoặc đối tác chưa được phép công bố.
-- Thông tin về khách hàng khác.
-- Cam kết thời gian khôi phục chưa được xác nhận.
-- Hướng dẫn retry có thể gây giao dịch trùng.
-- Khẳng định không có mất dữ liệu khi chưa đối soát.
-- Nội dung đổ lỗi cho cá nhân hoặc nhóm.
+- Unverified root-cause hypotheses.
+- Hostnames, IPs, internal endpoints, stack traces, or configs that pose security risks.
+- Credentials, tokens, session IDs, or personal data.
+- Undisclosed vendor or partner details.
+- Information about other customers.
+- Unconfirmed recovery time promises.
+- Retry instructions that could cause duplicate transactions.
+- Claims of "no data loss" prior to reconciliation.
+- Language blaming individuals or teams.
 
-Nếu người dùng hỏi nguyên nhân, có thể nói tổ chức đang điều tra và sẽ chia sẻ thêm khi có kết luận đã xác minh và được phép công bố. Trung thực về điều chưa biết tốt hơn đưa ra một lời giải thích hấp dẫn nhưng sai.
+If users ask for the cause, state that the organization is investigating and will share verified details when appropriate. Honesty about unknowns beats an appealing but wrong explanation.
 
-## 17. Bài tập thực hành có hướng dẫn
+## 17. Guided Practice Exercises
 
-### Bài tập A — Soạn bản cập nhật nội bộ đầu tiên
+### Exercise A — Draft the First Internal Update
 
-**Dữ kiện:**
+**Facts:**
 
-- 10:02 UTC alert checkout 5xx firing tại region A.
-- Synthetic checkout thất bại ba lần.
-- Chưa có xác nhận về region khác.
-- Chưa có nguyên nhân.
+- 10:02 UTC: checkout 5xx alert firing in region A.
+- Synthetic checkout failed three times.
+- No confirmation yet regarding other regions.
+- No confirmed cause yet.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết tiêu đề có incident ID và trạng thái.
-2. Tách facts, unknowns và action.
-3. Giao owner cho xác minh impact và điều tra.
-4. Nêu checkpoint tiếp theo.
-5. Không khẳng định root cause hoặc severity nếu chưa có căn cứ/policy.
+1. Write a header with incident ID and status.
+2. Separate facts, unknowns, and actions.
+3. Assign owners for impact verification and investigation.
+4. State the next checkpoint.
+5. Do not assert root cause or severity without policy grounds.
 
-**Tiêu chí tự đánh giá:** Người đọc biết điều gì đã xảy ra, phạm vi nào đã xác nhận, ai đang làm gì và khi nào cập nhật tiếp.
+**Self-check criteria:** Readers know what happened, which scope is confirmed, who is doing what, and when the next update arrives.
 
-### Bài tập B — Chuyển thành thông báo người dùng
+### Exercise B — Translate into a User Notice
 
-Dùng cùng facts của Bài tập A.
+Use the same facts from Exercise A.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Mô tả chức năng và triệu chứng bằng ngôn ngữ người dùng.
-2. Nêu phạm vi đã xác nhận, tránh nói rộng hơn evidence.
-3. Đưa hướng dẫn an toàn hoặc nói rõ chưa có workaround được xác nhận.
-4. Nêu thời điểm cập nhật tiếp.
-5. Không đưa tên metric, trace, giả thuyết provider hoặc thông tin nội bộ.
+1. Describe the feature and symptom in user-friendly language.
+2. State only confirmed scope without overclaiming.
+3. Provide safe guidance or state clearly that no workaround is confirmed yet.
+4. Include the next update timestamp.
+5. Omit metric names, traces, provider hypotheses, and internal details.
 
-**Tiêu chí tự đánh giá:** Người dùng hiểu họ có thể gặp gì, nên làm gì và khi nào có thông tin tiếp.
+**Self-check criteria:** Users understand what they might experience, what to do, and when new info arrives.
 
-### Bài tập C — Cập nhật khi mitigation có tác dụng một phần
+### Exercise C — Update During Partial Mitigation
 
-**Dữ kiện mới:**
+**New facts:**
 
-- Concurrency limit đã được áp dụng.
-- Error rate giảm nhưng chưa về baseline.
-- Backlog đang được kiểm tra.
-- Transaction reconciliation chưa hoàn tất.
+- Concurrency limit applied.
+- Error rate decreased but remains above baseline.
+- Backlog is under inspection.
+- Transaction reconciliation is incomplete.
 
-**Yêu cầu:** Viết một bản nội bộ và một bản người dùng. Cả hai phải nói rõ mitigation đã áp dụng, kết quả quan sát và điều chưa hoàn tất. Không tuyên bố resolved.
+**Requirement:** Write one internal update and one user notice. Both must clarify the mitigation applied, observed results, and remaining open items. Do not declare `resolved`.
 
-### Bài tập D — Soạn thông báo resolved
+### Exercise D — Draft a Resolved Notice
 
-**Dữ kiện mới:**
+**New facts:**
 
-- SLI ổn định trong cửa sổ theo policy.
-- Synthetic thành công ở các region thuộc phạm vi.
-- Backlog về ngưỡng vận hành.
-- Data owner xác nhận giao dịch cần đối soát đã được xử lý theo quy trình.
-- IC chấp thuận đóng incident.
+- SLIs stable over the policy window.
+- Synthetics pass across scoped regions.
+- Backlog back within operating thresholds.
+- Data owner confirms transactions needing reconciliation were handled per procedure.
+- IC approves closing the incident.
 
-**Yêu cầu:** Soạn bản nội bộ và bản người dùng; nêu thời điểm/phạm vi phục hồi và kênh xử lý trường hợp còn vấn đề.
+**Requirement:** Draft both internal and user versions stating recovery time/scope and the support channel for lingering issues.
 
-## 18. Rubric đánh giá thông báo
+## 18. Communication Evaluation Rubric
 
-Dùng rubric bốn mức để review từng bản:
+Use this four-level rubric to review each draft:
 
-| Tiêu chí | 0 — Thiếu | 1 — Một phần | 2 — Đạt | 3 — Tốt |
+| Criterion | 0 — Missing | 1 — Partial | 2 — Proficient | 3 — Exemplary |
 |---|---|---|---|---|
-| **Accuracy** | Có fact sai hoặc khẳng định không có bằng chứng | Có fact đúng nhưng thiếu scope/time | Facts và scope chính xác | Có nguồn/giới hạn rõ, không suy diễn |
-| **Audience fit** | Sai đối tượng hoặc khó hiểu | Có nội dung phù hợp nhưng lẫn chi tiết | Ngôn ngữ và chi tiết phù hợp | Thông tin được ưu tiên theo nhu cầu người nhận |
-| **State clarity** | Không rõ trạng thái | Có nhãn nhưng không giải thích | Trạng thái và tiến triển rõ | Phân biệt action, improvement, monitoring và recovery |
-| **Unknowns** | Biến giả thuyết thành fact | Có nói chưa rõ nhưng mơ hồ | Nêu điều chưa biết | Nêu cả cách xác minh hoặc giới hạn |
-| **Actionability** | Không có hướng dẫn/owner | Hướng dẫn chưa rõ | Người nhận biết việc cần làm | Có owner, dependency hoặc hướng dẫn an toàn phù hợp |
-| **Cadence** | Không có next update | Có thời gian nhưng thiếu timezone/owner | Có mốc tiếp theo rõ | Cadence nhất quán và có cách xử lý khi trễ |
-| **Safety/privacy** | Lộ dữ liệu hoặc hướng dẫn nguy hiểm | Có chi tiết thừa cần sửa | Không có thông tin nhạy cảm không cần thiết | Có kiểm tra audience, quyền và rủi ro retry/data |
-| **Consistency** | Nội bộ và người dùng mâu thuẫn | Có khác biệt chưa giải thích | Cùng facts và trạng thái | Các bản được đồng bộ version và communication log |
+| **Accuracy** | False fact or unsupported claim | True facts, lacks scope/time | Accurate facts and scope | Clear sources/limits; zero speculation |
+| **Audience fit** | Wrong audience or confusing | Mostly fitting, mixed detail level | Appropriate language and detail | Prioritized specifically for recipient needs |
+| **State clarity** | State unclear | Label without explanation | Clear status and progression | Clearly distinguishes action, improvement, monitoring, and recovery |
+| **Unknowns** | Presents hypothesis as fact | Vague mention of uncertainty | Clearly states unknowns | States verification method or limits |
+| **Actionability** | No guidance/owner | Unclear guidance | Recipients know what to do | Clear owners, dependencies, or safe user guidance |
+| **Cadence** | No next update | Time without time zone/owner | Clear next checkpoint | Consistent cadence with delay-handling plan |
+| **Safety/privacy** | Leaks data or unsafe advice | Extra detail needing trim | No unnecessary sensitive data | Verified audience, access, and retry/data safety |
+| **Consistency** | Internal and user contradict | Unexplained discrepancy | Shared facts and status | Versioned and synced in communication log |
 
-Không lấy điểm trung bình để bỏ qua lỗi nghiêm trọng về bảo mật, hướng dẫn gây giao dịch trùng hoặc thông tin sai về phạm vi ảnh hưởng. Các lỗi đó là critical gap cần sửa trước khi phát hành.
+Never average scores to overlook severe flaws involving security leaks, retry advice causing duplicate charges, or false scope claims. Those are critical gaps that must be fixed before publishing.
 
-## 19. Mẫu communication record
+## 19. Sample Communication Record
 
-Mẫu YAML dưới đây minh họa cách lưu một message. Thay giá trị bằng dữ liệu exercise hoặc hệ thống thực tế.
+The YAML below illustrates how to store a message. Replace values with exercise or live system data.
 
 ~~~yaml
 incident_id: INC-DRILL-008
@@ -692,15 +692,15 @@ version: 1
 incident_state: mitigating
 audience: users
 channel: simulated_status_page
-language: vi
+language: en
 facts:
-  - "Một số yêu cầu checkout tại region A bị timeout"
-  - "Mitigation đã được áp dụng và error rate đang giảm"
+  - "Some checkout requests in region A timed out"
+  - "Mitigation applied and error rate is decreasing"
 unknowns:
-  - "Transaction reconciliation chưa hoàn tất"
+  - "Transaction reconciliation is not yet complete"
 message:
-  subject: "Cập nhật sự cố thanh toán tại khu vực A"
-  body: "Chúng tôi đã áp dụng biện pháp giảm ảnh hưởng và đang tiếp tục theo dõi..."
+  subject: "Update on payment issue in region A"
+  body: "We have applied a measure to reduce impact and are continuing to monitor..."
 next_update_at: "2026-12-01T11:00:00Z"
 owner: "Communications Lead"
 reviewed_by:
@@ -711,7 +711,7 @@ status: draft
 correction_of: null
 ~~~
 
-### Mẫu communication log
+### Sample Communication Log
 
 ~~~yaml
 incident_id: INC-DRILL-008
@@ -739,75 +739,75 @@ messages:
     owner: "Communications Lead"
 ~~~
 
-Các timestamp và ID là dữ liệu giả lập. Trong môi trường thực, communication log cần dùng nguồn thời gian chuẩn và nơi lưu được tổ chức phê duyệt.
+Timestamps and IDs are simulated data. In production, the communication log must use a standard time source and an organization-approved store.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng cùng một bản cho mọi audience | Nội bộ thiếu chi tiết điều phối, người dùng bị quá tải thông tin | Tách bản theo audience từ cùng facts |
-| Nêu nguyên nhân khi mới có hypothesis | Gây hiểu nhầm và mất tin cậy | Ghi rõ đang điều tra |
-| Không nói phạm vi | Người dùng tưởng toàn bộ hoặc không ai bị ảnh hưởng | Nêu service, region và giới hạn |
-| Gọi mitigation là recovery | Người dùng quay lại quá sớm, đội dừng theo dõi | Phân biệt Mitigating, Monitoring và Resolved |
-| Không có next update | Người nhận không biết khi nào có tin mới | Ghi thời điểm và owner |
-| Hứa ETA không có căn cứ | Tạo cam kết sai và phải đính chính | Nói rõ chưa có ETA được xác nhận |
-| Hướng dẫn retry quá sớm | Có thể tạo giao dịch trùng | Xác minh transaction state và hướng dẫn an toàn |
-| Chia sẻ trace/log nội bộ | Rò rỉ dữ liệu hoặc chi tiết hệ thống | Chỉ dùng thông tin đã duyệt cho audience |
-| Sửa/xóa thông báo cũ | Mất lịch sử và khó hiểu diễn biến | Phát correction/update mới |
-| Không đồng bộ support và status page | Người dùng nhận câu trả lời mâu thuẫn | Dùng nguồn thông tin chuẩn và communication log |
+| Sending identical text to all audiences | Internal lacks coordination detail; users overwhelmed | Split by audience from shared facts |
+| Stating a cause from a mere hypothesis | Causes confusion and erodes trust | State clearly that investigation is ongoing |
+| Omitting scope | Users assume all or none are affected | Name service, region, and limits |
+| Calling mitigation recovery | Users return too early; team stops watching | Separate `Mitigating`, `Monitoring`, and `Resolved` |
+| Missing next update | Recipients do not know when to expect news | Include timestamp and owner |
+| Promising ungrounded ETAs | Creates broken commitments requiring retractions | State no confirmed ETA exists |
+| Advising retries too early | Risks duplicate transactions | Verify transaction state and safe guidance |
+| Sharing internal traces/logs | Leaks system details or data | Share only audience-approved info |
+| Editing/deleting old notices | Breaks history and masks progression | Publish a new correction/update |
+| Support and status page out of sync | Users receive conflicting answers | Use one source of truth and comms log |
 
-## 21. Checklist trước khi phát hành
+## 21. Pre-Publish Checklist
 
-- [ ] Incident ID, trạng thái và timestamp đúng.
-- [ ] Audience, channel và mục đích được xác định.
-- [ ] Facts được xác minh bởi owner phù hợp.
-- [ ] Phạm vi ảnh hưởng không rộng hơn bằng chứng.
-- [ ] Hypotheses và unknowns không bị trình bày như kết luận.
-- [ ] Mitigation được phân biệt với recovery.
-- [ ] Hướng dẫn người dùng đã được kiểm tra an toàn.
-- [ ] Không có credential, dữ liệu cá nhân hoặc chi tiết nhạy cảm không cần thiết.
-- [ ] Không có ETA hoặc cam kết chưa được phê duyệt.
-- [ ] Next update time có timezone và owner.
-- [ ] Nội bộ, support và status page nhất quán.
-- [ ] Reviewer/approver đúng theo policy.
-- [ ] Version, message ID và communication log được lưu.
-- [ ] Có quy trình correction nếu facts thay đổi.
+- [ ] Incident ID, state, and timestamp are accurate.
+- [ ] Audience, channel, and purpose are defined.
+- [ ] Facts verified by appropriate owners.
+- [ ] Scope does not exceed supporting evidence.
+- [ ] Hypotheses and unknowns are not stated as conclusions.
+- [ ] Mitigation is distinguished from recovery.
+- [ ] User instructions checked for safety.
+- [ ] No credentials, personal data, or unnecessary sensitive details.
+- [ ] No unapproved ETAs or commitments.
+- [ ] Next update time includes time zone and owner.
+- [ ] Internal, Support, and status page align.
+- [ ] Reviewers/approvers match policy.
+- [ ] Version, message ID, and communication log saved.
+- [ ] Correction workflow exists if facts change.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Một trace có timeout ở payment adapter. Có thể thông báo người dùng rằng nhà cung cấp thanh toán đang gặp sự cố không?
+**Q1.** A trace shows a timeout at the payment adapter. Can we tell users the payment provider is having an outage?
 
-**Gợi ý:** Không. Trace là bằng chứng về một request/span, chưa xác nhận trạng thái provider. Có thể nói đội đang điều tra lỗi xử lý thanh toán nếu impact đã xác nhận.
+**Hint:** No. One trace is evidence about a single request/span, not proof of provider status. You can say the team is investigating payment processing errors once impact is confirmed.
 
-**Câu 2.** Mitigation làm error rate giảm nhưng chưa về baseline. Có nên phát thông báo Resolved?
+**Q2.** Mitigation lowered the error rate, though it is not back to baseline. Should we publish `Resolved`?
 
-**Gợi ý:** Không. Dùng trạng thái đang mitigation hoặc monitoring, nêu kết quả quan sát và điều kiện còn chờ.
+**Hint:** No. Use `mitigating` or `monitoring`, report observed results, and state remaining open conditions.
 
-**Câu 3.** Đã đến giờ cập nhật nhưng chưa có tiến triển. Có nên đợi đến khi có nguyên nhân?
+**Q3.** The scheduled update time arrived with no new progress. Should we wait until we find the root cause?
 
-**Gợi ý:** Không. Gửi cập nhật ngắn đúng cadence, nói chưa có thay đổi đáng kể, việc đang xác minh và thời điểm cập nhật tiếp.
+**Hint:** No. Publish a brief update on cadence noting no significant change, what is being verified, and the next update time.
 
-**Câu 4.** Một số giao dịch có trạng thái pending. Có nên khuyên khách hàng thanh toán lại?
+**Q4.** Some transactions are `pending`. Should we advise customers to pay again?
 
-**Gợi ý:** Không trước khi payment/data owner xác minh trạng thái và phê duyệt hướng dẫn. Khuyên kiểm tra đơn hàng hoặc liên hệ support theo kênh chính thức.
+**Hint:** Not until the payment/data owner verifies transaction states and approves guidance. Advise checking order status or contacting Support through official channels.
 
-**Câu 5.** Region B không có lỗi trong một synthetic check. Có thể viết “Region B hoàn toàn không bị ảnh hưởng” không?
+**Q5.** Region B had zero errors in one synthetic check. Can we write "Region B is completely unaffected"?
 
-**Gợi ý:** Không. Nêu đúng phạm vi kiểm tra, ví dụ “các kiểm tra hiện tại tại region B chưa ghi nhận dấu hiệu tương tự”, nếu thông tin đó có ích cho người nhận.
+**Hint:** No. State the exact check scope—for example, "current checks in region B have not detected similar signs"—if helpful to recipients.
 
-## 23. Checklist hoàn thành bài thực hành
+## 23. Exercise Completion Checklist
 
-- [ ] Đã xác định audience và người chịu trách nhiệm truyền thông.
-- [ ] Đã viết thông báo nội bộ cho các trạng thái chính.
-- [ ] Đã viết thông báo người dùng tương ứng.
-- [ ] Hai luồng nhất quán về facts, thời điểm và phạm vi.
-- [ ] Đã nêu điều chưa biết và không suy đoán nguyên nhân.
-- [ ] Đã phân biệt investigating, mitigating, monitoring và resolved.
-- [ ] Có cadence và next update cho từng message.
-- [ ] Đã kiểm tra hướng dẫn an toàn cho người dùng.
-- [ ] Đã kiểm tra privacy/security và approval.
-- [ ] Đã lưu version, owner, approver và communication log.
-- [ ] Đã dùng rubric đánh giá và ghi critical gaps.
-- [ ] Đã cập nhật bản nháp khi inject mới thay đổi phạm vi hoặc trạng thái.
+- [ ] Identified audiences and communication owners.
+- [ ] Drafted internal updates for key incident states.
+- [ ] Drafted corresponding user notices.
+- [ ] Kept both streams consistent on facts, timestamps, and scope.
+- [ ] Stated unknowns and avoided speculating on causes.
+- [ ] Distinguished `investigating`, `mitigating`, `monitoring`, and `resolved`.
+- [ ] Included cadence and next update in every message.
+- [ ] Verified user instructions for safety.
+- [ ] Checked privacy/security and approvals.
+- [ ] Recorded versions, owners, approvers, and communication log entries.
+- [ ] Graded drafts with the rubric and fixed critical gaps.
+- [ ] Updated drafts when new injects changed scope or status.
 
-**Đầu ra của bài thực hành** là một bộ thông báo có thể theo dõi xuyên suốt vòng đời incident: nội bộ nhận đủ thông tin để điều phối và ra quyết định; người dùng hiểu ảnh hưởng, cách ứng phó và thời điểm cập nhật tiếp; mọi thay đổi đều dựa trên facts, có người chịu trách nhiệm và giữ được lịch sử truyền thông.
+**The exercise deliverable** is an end-to-end set of traceable communications across the incident lifecycle: internal teams get enough context to coordinate and decide; users understand impact, safe actions, and next update times; and every shift remains grounded in facts, clearly owned, and archived in communication history.

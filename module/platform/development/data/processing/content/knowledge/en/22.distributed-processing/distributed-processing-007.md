@@ -1,22 +1,22 @@
-# Ghép dữ liệu bằng phân vùng hoặc phát bảng nhỏ tới các nút
+# Joining Data by Partitioning or Broadcasting Small Tables to Nodes
 
-Trong một pipeline DATA_PROCESSING, dữ liệu thường được đọc từ nhiều nguồn, chuẩn hóa, lọc, biến đổi rồi **ghép (join)** để làm giàu trước khi nhóm hoặc tổng hợp. Ví dụ, luồng giao dịch hàng trăm triệu dòng cần ghép với bảng danh mục sản phẩm để lấy ngành hàng. Khi xử lý trên một máy, ta có thể dựng `Map<ProductKey, Product>` rồi tra cứu; nhưng trên nhiều nút, dữ liệu giao dịch và bảng tham chiếu **không nhất thiết đang ở cùng nút**. Một phép join đúng về SQL có thể trở thành thao tác **shuffle qua mạng** rất đắt, hoặc có thể làm tại từng nút nếu bảng tham chiếu đủ nhỏ để **broadcast**.
+In a **DATA_PROCESSING** pipeline, data is typically read from multiple sources, normalized, filtered, transformed, and then **joined** for enrichment before grouping or aggregating. For example, a transaction stream of hundreds of millions of rows must join with a product catalog table to look up categories. On one machine, you can build a `Map<ProductKey, Product>` and query it; across multiple nodes, transaction data and reference tables **do not necessarily reside on the same node**. A join that looks simple in SQL can turn into an expensive **network shuffle**, or it can run locally on each node if the reference table is small enough to **broadcast**.
 
-Trong chương **Xử lý phân tán**, bài này tập trung vào hai chiến lược nền tảng:
+In the **Distributed Processing** chapter, this lesson focuses on two foundational strategies:
 
-1. **Partitioned / repartition / shuffle hash join:** đưa các bản ghi có cùng khóa join ở hai phía về **cùng partition/owner**, sau đó join cục bộ.
-2. **Broadcast hash join:** phát một bản sao **bảng nhỏ** tới các worker đang giữ bảng lớn, để worker join với dữ liệu lớn **tại chỗ**.
+1. **Partitioned / repartition / shuffle hash join:** move records sharing the same join key from both sides to the **same partition/owner**, then join locally.
+2. **Broadcast hash join:** replicate a copy of the **small table** to every worker holding the large table, allowing workers to join against large data **in place**.
 
-Người học sẽ phân biệt tính đúng đắn với tối ưu hiệu năng, ước lượng chi phí mạng và bộ nhớ, xử lý composite key, null, join 1:N/N:M, skew, bảng tham chiếu thay đổi, event-time, checkpoint và lỗi phân tán. Ví dụ Java 17 sử dụng **Java Collections và Stream API** để mô phỏng hai chiến lược trên một JVM; mô phỏng giúp kiểm logic nhưng **không được gọi là distributed engine** khi chưa có shuffle network, scheduler, state backend và recovery thật.
+Learners will distinguish correctness from performance optimization, estimate network and memory costs, handle composite keys, nulls, 1:N/N:M joins, skew, changing reference tables, event time, checkpoints, and distributed failures. The Java 17 example uses **Java Collections and the Stream API** to simulate both strategies inside one JVM; simulation verifies logic yet **must never be called a distributed engine** lacking real network shuffles, schedulers, state backends, and recovery.
 
-> **Nguyên tắc:** lựa chọn broadcast hay shuffle không được làm thay đổi **tập kết quả theo cùng một snapshot và join contract**. Mọi tối ưu phải bảo toàn điều kiện ghép, số lượng match, phạm vi tenant, ngữ nghĩa null/outer join và quy tắc replay.
+> **Principle:** choosing broadcast or shuffle must never alter **the result set for the same snapshot and join contract**. Every optimization must preserve join conditions, match counts, tenant boundaries, null/outer-join semantics, and replay rules.
 
-## 1. Vì sao join trên nhiều nút khó hơn join trên một máy?
+## 1. Why Multi-Node Joins Are Harder Than Single-Machine Joins
 
-Giả sử có bảng `Purchases` chứa giao dịch và bảng `Catalog` chứa danh mục:
+Suppose we have a `Purchases` transaction table and a `Catalog` category table:
 
 ```text
-Purchases (lớn)
+Purchases (large)
 purchaseId | tenantId | sku   | amountCents
 P1         | T1       | SKU-A | 1000
 P2         | T1       | SKU-B | 2000
@@ -24,26 +24,26 @@ P3         | T1       | SKU-A | 2500
 P4         | T2       | SKU-A | 1500
 P5         | T1       | SKU-C |  700
 
-Catalog (nhỏ, snapshot v1)
+Catalog (small, snapshot v1)
 tenantId | sku   | category
 T1       | SKU-A | BOOK
 T1       | SKU-B | OFFICE
 T2       | SKU-A | DEVICE
 ```
 
-Nhu cầu: làm giàu từng giao dịch bằng `category` của **đúng tenant và SKU**. Với `LEFT JOIN`, P5 không tìm được sản phẩm nhưng vẫn phải xuất hiện với `category = null`; với `INNER JOIN`, P5 không xuất hiện.
+Requirement: enrich each purchase with `category` for the **exact tenant and SKU**. Under `LEFT JOIN`, P5 finds no product yet must still appear with `category = null`; under `INNER JOIN`, P5 is excluded.
 
-Đầu vào có thể nằm trên ba worker:
+Inputs may live across three workers:
 
 ```text
 Worker A: P1, P4
 Worker B: P2, P3
-Worker C: P5, bảng Catalog v1
+Worker C: P5, Catalog v1 table
 ```
 
-Nếu worker A chỉ tra bảng tham chiếu cục bộ, nó không có `T1/SKU-A`, dù khóa này có thật ở worker C. **Không có bản ghi ở local state không đồng nghĩa không có bản ghi ở toàn hệ thống.** Join phân tán phải giải quyết **data locality** trước khi xác định có match.
+If Worker A looks up only its local reference state, it lacks `T1/SKU-A`, even though that key exists on Worker C. **Absence from local state does not mean absence across the system.** Distributed joins must resolve **data locality** before deciding whether a match exists.
 
-### Hợp đồng kết quả mẫu
+### Sample Result Contract
 
 ```sql
 SELECT p.purchase_id, p.tenant_id, p.sku,
@@ -54,50 +54,50 @@ LEFT JOIN catalog AS c
  AND p.sku = c.sku;
 ```
 
-| Purchase | Khóa | Category | Lý do |
+| Purchase | Key | Category | Reason |
 |---|---|---|---|
-| P1 | T1/SKU-A | BOOK | Match tham chiếu của T1 |
-| P2 | T1/SKU-B | OFFICE | Match của T1 |
-| P3 | T1/SKU-A | BOOK | Cùng SKU với P1 nhưng **giao dịch độc lập** |
-| P4 | T2/SKU-A | DEVICE | Không lấy BOOK của T1 |
-| P5 | T1/SKU-C | `null` | LEFT JOIN giữ bản ghi không có reference |
+| P1 | T1/SKU-A | BOOK | Matched reference for T1 |
+| P2 | T1/SKU-B | OFFICE | Matched for T1 |
+| P3 | T1/SKU-A | BOOK | Same SKU as P1, yet **independent transaction** |
+| P4 | T2/SKU-A | DEVICE | Does not pick T1's BOOK |
+| P5 | T1/SKU-C | `null` | `LEFT JOIN` retains unmatched left record |
 
-Kết quả có **5 dòng LEFT JOIN**, **4 dòng INNER JOIN**. Tổng `amountCents` của tất cả dòng LEFT JOIN là `7.700`, còn tổng của 4 dòng có match là `7.000`. Hai chiến lược join phải cho kết quả tương đương về nội dung và cardinality; **thứ tự trả dòng không được giả định giống nhau**.
+The result has **5 LEFT JOIN rows** and **4 INNER JOIN rows**. Total `amountCents` across all LEFT JOIN rows is `7,700`, while the 4 matched rows total `7,000`. Both join strategies must return equivalent contents and cardinality; **output row ordering must not be assumed identical**.
 
-## 2. Chốt ngữ nghĩa trước khi chọn execution plan
+## 2. Lock Semantics Before Choosing an Execution Plan
 
-Trước khi tối ưu mạng, xác nhận:
+Before optimizing network traffic, confirm:
 
-| Câu hỏi | Điều phải khai báo |
+| Question | What Must Be Declared |
 |---|---|
-| **Join key là gì?** | `(tenantId, sku)`, có chuẩn hóa case, khoảng trắng và phiên bản khóa không? |
-| **Loại join?** | INNER, LEFT, RIGHT, FULL, SEMI, ANTI hay temporal/as-of? |
-| **Cardinality?** | Reference có đúng một dòng/key hay cho phép nhiều match? |
-| **Null có match không?** | SQL equality thông thường: `NULL = NULL` không được coi true |
-| **Snapshot?** | Cùng phiên bản Catalog nào trên mọi worker; bản đang đổi có được join trực tiếp không? |
-| **Thời gian?** | Category tại hiện tại hay có hiệu lực **tại event-time** của giao dịch? |
-| **Grain đầu ra?** | Một dòng/purchase, một dòng/match, hay một kết quả aggregate? |
-| **Replay và update?** | `purchaseId`/`eventId` ổn định không; CDC update/delete có revision không? |
-| **Lỗi dữ liệu?** | Duplicate dimension key, missing reference, malformed key và conflict xử lý thế nào? |
+| **What is the join key?** | `(tenantId, sku)`; specify case normalization, trimming, and key version? |
+| **Join type?** | INNER, LEFT, RIGHT, FULL, SEMI, ANTI, or temporal/as-of? |
+| **Cardinality?** | Does reference have strictly one row per key or allow multiple matches? |
+| **Do nulls match?** | Standard SQL equality: `NULL = NULL` must not evaluate to true |
+| **Snapshot?** | Which exact Catalog version do all workers use; can live-mutating tables be joined directly? |
+| **Time?** | Current category or category effective **at the transaction's event time**? |
+| **Output grain?** | One row per purchase, one row per match, or an aggregated result? |
+| **Replay and updates?** | Are `purchaseId`/`eventId` stable; do CDC updates/deletes carry revisions? |
+| **Data errors?** | How are duplicate dimension keys, missing references, malformed keys, and conflicts handled? |
 
-**Không chọn plan dựa riêng vào tên bảng “small”.** Một dimension nhìn có 10.000 hàng nhưng mỗi hàng chứa JSON vài MB vẫn có thể quá lớn để broadcast. Ngược lại, một bảng nhiều triệu hàng đã được lọc thành vài nghìn khóa tham chiếu hợp lệ có thể broadcast được, nếu ước lượng vật lý chính xác và nằm trong ngân sách.
+**Never pick a plan based solely on a table's "small" name.** A dimension with 10,000 rows where each row holds megabytes of JSON can still be too large to broadcast. Conversely, a multi-million-row table filtered down to a few thousand valid keys may fit a broadcast if physical size estimates are accurate and within budget.
 
-### Khóa tổng hợp phải có namespace
+### Composite Keys Must Be Namespaced
 
-Trong ví dụ, `T1/SKU-A` và `T2/SKU-A` là **hai khóa khác nhau**. Nếu chỉ hash/join theo `sku`, P4 có thể lấy nhầm `BOOK` từ T1 hoặc sinh **hai match** từ T1 và T2. Nên định nghĩa một kiểu khóa chuẩn như `JoinKey(tenantId, sku)`. Các worker phải dùng **cùng logic chuẩn hóa và cùng trường khóa**, không để một phía chuyển thành chữ hoa còn phía kia giữ chữ thường.
+Here `T1/SKU-A` and `T2/SKU-A` are **two distinct keys**. Hashing/joining by `sku` alone could assign P4 to T1's `BOOK` or produce **two matches** from T1 and T2. Define a canonical key type like `JoinKey(tenantId, sku)`. All workers must apply **identical normalization logic and key fields**, never letting one side uppercase while the other preserves lowercase.
 
-## 3. Partitioned join: đưa hai phía về cùng owner
+## 3. Partitioned Join: Bringing Both Sides to the Same Owner
 
-**Co-partitioning** nghĩa là mọi bản ghi của hai phía có cùng khóa join đều được đặt trên **cùng một partition logic**, dùng một hàm phân vùng nhất quán.
+**Co-partitioning** means records from both sides sharing the same join key land on the **same logical partition** via a consistent partitioning function.
 
 \[
 p(k)=\operatorname{floorMod}(h(k),N)
 \]
 
-với `k` là khóa join chuẩn hóa, `h` là hàm hash đã được chọn và `N` là số partition. Mỗi worker xử lý một hoặc nhiều partition; ánh xạ partition logic → worker có thể thay đổi khi rescale.
+where `k` is the normalized join key, `h` is the chosen hash function, and `N` is partition count. Each worker handles one or more partitions; logical partition → worker mappings may shift on rescale.
 
 ```text
-Purchases (nhiều nút)                 Catalog (nhiều nút)
+Purchases (multiple nodes)             Catalog (multiple nodes)
        |                                     |
        v                                     v
  hash(tenantId,sku)                     hash(tenantId,sku)
@@ -115,34 +115,34 @@ Purchases (nhiều nút)                 Catalog (nhiều nút)
                     output
 ```
 
-### Các bước thực thi cơ bản
+### Core Execution Steps
 
-1. **Chuẩn hóa và validate khóa** ở hai phía theo cùng schema, tenant và collation.
-2. **Xác định partition bằng cùng hàm** `p(k)`. Nếu nguồn đã co-partition đúng contract, có thể bỏ qua hoặc giảm shuffle.
-3. **Trao đổi qua mạng** các record không nằm đúng partition.
-4. Tại mỗi partition, chọn một phía để **build hash index**, phía còn lại làm **probe**.
-5. Phát đúng số match theo loại join; với LEFT JOIN, record trái không match vẫn phát một hàng với trường phải thiếu.
-6. Nếu downstream cần tổng theo một **khóa khác**, có thể phải repartition thêm để aggregate đúng.
+1. **Normalize and validate keys** on both sides using matching schema, tenant, and collation rules.
+2. **Assign partitions with the same function** `p(k)`. If sources are already co-partitioned per contract, skip or reduce shuffling.
+3. **Exchange over the network** records not sitting in their target partition.
+4. Inside each partition, pick one side to **build a hash index** and use the other side to **probe**.
+5. Emit matches per join type; for `LEFT JOIN`, an unmatched left record emits one row with missing right fields.
+6. If downstream aggregates by a **different key**, an additional repartition may be required to aggregate accurately.
 
-### Vì sao phân vùng hai phía cùng key là đủ?
+### Why Partitioning Both Sides by the Same Key Suffices
 
-Với mọi cặp `(l,r)` thỏa `key(l)=key(r)=k`, hai phía được gửi tới cùng `p(k)`. Như vậy **mọi cặp có thể match đều gặp nhau** trong một owner, miễn là không bỏ rơi bản ghi khi trao đổi, không đổi version hàm hash giữa chừng và key normalization giống nhau.
+For any pair `(l,r)` satisfying `key(l)=key(r)=k`, both sides route to the same `p(k)`. Thus **every potential matching pair meets** under one owner, provided no records drop during exchange, hash versions stay fixed mid-run, and key normalization matches.
 
-Điều này không làm biến mất phép kiểm **uniqueness/cardinality** của bảng tham chiếu. Nếu có ba bản catalog cùng key hợp lệ trong join N:M, một giao dịch có thể sinh ba dòng kết quả tại partition tương ứng.
+This does not eliminate **uniqueness/cardinality checks** on the reference table. If three valid catalog records share a key in an N:M join, one purchase can still emit three rows inside that partition.
 
-### Khi nào partitioned join thuận lợi?
+### When Is Partitioned Join Advantageous?
 
-- Hai phía đều lớn, không đủ RAM để nhân bản một phía tới mọi worker.
-- Cần join N:M hoặc outer join mà cả hai phía đều phải xác định matched/unmatched trên toàn dữ liệu.
-- Đầu vào đã chia theo cùng key, cùng số partition và contract hashing: tận dụng **co-location**, tiết kiệm shuffle.
-- Xử lý streaming keyed state, nhiều sự kiện trên cả hai phía cần chờ nhau theo event-time.
-- Có thể spill hash index hoặc dùng sort-merge/external join khi một partition không vừa RAM.
+- Both sides are large, lacking RAM to replicate either side to every worker.
+- N:M or outer joins where both sides must track matched/unmatched globally.
+- Inputs already share key, partition count, and hashing contract: leverage **co-location** and avoid shuffling.
+- Stateful streaming where events on both sides wait for each other by event time.
+- Hash indexes can spill or fall back to sort-merge/external joins when one partition exceeds RAM.
 
-**Giới hạn:** một khóa rất nóng **không thể được chia tùy tiện giữa nhiều partition** nếu một worker phải thấy mọi cặp match của khóa ấy. Cần xử lý skew riêng, không chỉ tăng số worker.
+**Limitation:** a very hot key **cannot simply be split across partitions** if one worker must see all matching pairs for that key. Handle skew explicitly rather than just adding workers.
 
-## 4. Broadcast join: phát bảng nhỏ tới các nút giữ dữ liệu lớn
+## 4. Broadcast Join: Replicating the Small Table to Large-Data Nodes
 
-Khi bảng `Catalog` đủ nhỏ, có thể phát **cùng một snapshot đã xác nhận** cho mọi worker xử lý `Purchases`:
+When `Catalog` is small enough, **the same confirmed snapshot** can be broadcast to all workers processing `Purchases`:
 
 ```text
                          Catalog snapshot v1
@@ -160,39 +160,39 @@ Khi bảng `Catalog` đủ nhỏ, có thể phát **cùng một snapshot đã x�
                               output
 ```
 
-Mỗi worker dựng `Map<JoinKey, CatalogRow>` cục bộ và tra các fact đang có. Các bản ghi lớn **không cần bị repartition theo join key** chỉ để ghép với catalog v1.
+Each worker builds a local `Map<JoinKey, CatalogRow>` and probes its local facts. Large fact records **need not repartition by join key** just to look up catalog v1.
 
-### Điều kiện quan trọng
+### Crucial Conditions
 
-1. **Bảng broadcast phải vừa bộ nhớ của từng worker** sau khi deserialize, tạo hash index và giữ cùng các state khác. Kích thước file nén không phải kích thước Java heap thực tế.
-2. Worker phải nhận **cùng snapshot/version có ý nghĩa nghiệp vụ**. Nếu A dùng v1 còn B dùng v2, cùng một purchase có thể được phân loại khác nhau tùy nút.
-3. Khóa lookup phải có **ngữ nghĩa đúng**. Nếu nghiệp vụ cho phép N:M, không được ép bảng nhỏ vào `Map<Key,SingleValue>` và làm mất các match khác.
-4. Với LEFT JOIN mà **bảng lớn ở phía trái**, mỗi fact có thể kiểm local reference để phát matched hoặc unmatched. Nhưng RIGHT/FULL JOIN có những yêu cầu bổ sung sẽ giải thích ở mục 11.
-5. Mọi worker phải có xử lý khi snapshot không tải được, checksum/version sai, thiếu key, hoặc bảng dimension lớn hơn hạn mức.
+1. **The broadcast table must fit in each worker's memory** after deserialization, hash-index overhead, and co-existing state. Compressed file size does not equal actual Java heap footprint.
+2. All workers must receive **the same business-meaningful snapshot/version**. If A uses v1 and B uses v2, identical purchases classify differently depending on the node.
+3. Lookup keys must match **intended semantics**. If business allows N:M, never cram the small table into `Map<Key,SingleValue>` and drop valid extra matches.
+4. For `LEFT JOIN` with the **large table on the left**, each worker can check its local reference to emit matched or unmatched rows. `RIGHT/FULL JOIN`, however, imposes extra requirements covered in Section 11.
+5. Every worker needs error handling when snapshots fail to load, checksums/versions mismatch, keys are missing, or dimensions exceed memory quotas.
 
-### Broadcast không đồng nghĩa lưu bản tham chiếu mãi mãi
+### Broadcast Does Not Mean Keeping One Static Reference Forever
 
-Nếu Catalog thay đổi liên tục, mỗi bản broadcast cần lifecycle: build, kiểm schema và checksum, công bố version mới, chuyển giao atomically ở mốc hợp đồng, dọn version cũ khi không còn sự kiện cần dùng. Đừng để mỗi task âm thầm đọc “latest reference” tại thời điểm khác nhau trong cùng một batch snapshot.
+If Catalog updates continuously, each broadcast needs a lifecycle: build, validate schema/keys/checksum, publish new version, switch atomically at a contract boundary, and retire old versions once no events require them. Never let tasks silently read "latest reference" at arbitrary times within a single batch snapshot.
 
-### Khi nào broadcast thường hữu ích?
+### When Is Broadcast Usually Effective?
 
-- Fact rất lớn, reference sau lọc thật sự nhỏ.
-- Fact đang ở các partition khác nhau và shuffle fact sẽ tốn nhiều băng thông.
-- Join thiên về **N:1 enrichment**, mỗi fact tra một reference duy nhất.
-- Bảng tham chiếu đã chốt hoặc có snapshot/version có thể phát nhất quán.
-- RAM đủ cho **mỗi** bản sao, kể cả khi worker xử lý nhiều job đồng thời.
+- Fact is very large; filtered reference is genuinely small.
+- Fact spans existing partitions and shuffling it would consume heavy bandwidth.
+- Join is primarily **N:1 enrichment**, each fact looking up one unique reference.
+- Reference table is static or offers consistently publishable snapshots/versions.
+- RAM suffices for **every** replica, even when workers run multiple concurrent jobs.
 
-## 5. So sánh chi phí dữ liệu di chuyển và RAM
+## 5. Comparing Data-Movement Cost and RAM
 
-Đặt:
+Let:
 
-- `F` = số byte fact cần xử lý.
-- `D` = số byte dimension sau lọc và chuẩn hóa.
-- `W` = số worker nhận bản broadcast.
-- `S` = số byte phải trao đổi khi shuffle hai phía theo key.
-- `H(D)` = dung lượng thực của hash index sau khi giải mã và tạo object trong RAM; có thể lớn hơn `D`.
+- `F` = fact bytes to process.
+- `D` = dimension bytes after filtering and normalization.
+- `W` = workers receiving broadcast copies.
+- `S` = bytes exchanged if shuffling both sides by key.
+- `H(D)` = actual RAM size of deserialized hash index and objects in heap; can exceed `D`.
 
-Một cách hình dung **chi phí mạng**:
+A rough view of **network cost**:
 
 \[
 \text{Partitioned join: } C_{\text{network}}\approx S
@@ -202,52 +202,52 @@ Một cách hình dung **chi phí mạng**:
 \text{Broadcast join: } C_{\text{network}}\approx (W-1)D
 \]
 
-Công thức broadcast là **mô hình đơn giản** giả định có một bản dimension sẵn và cần gửi thêm `W-1` bản; chi phí thực phụ thuộc topology, multicast/tree broadcast, caching, placement, compression và việc snapshot dimension đã có ở đâu. Với partitioned join, `S` có thể **gần bằng 0** nếu cả hai phía đã co-partition; cũng có thể gần `F+D` nếu phải di chuyển hầu hết record. Vì vậy không lấy công thức đơn giản làm cam kết băng thông thực tế.
+The broadcast formula is a **simple model** assuming one copy already exists and `W-1` copies are shipped; actual cost depends on topology, multicast/tree broadcast, caching, placement, compression, and where the snapshot starts. For partitioned join, `S` can approach **0** if already co-partitioned, or approach `F+D` if most records move. Never treat simplified formulas as exact bandwidth guarantees.
 
-### Ví dụ định lượng
+### Quantitative Example
 
-Giả sử:
+Suppose:
 
-| Đại lượng | Giá trị giả định |
-|---|---:|
+| Quantity | Assumed Value |
+|---|---|
 | Fact `F` | 1 TiB |
-| Dimension `D` sau lọc | 50 MiB |
-| Số worker `W` | 16 |
-| Dimension broadcast cần tạo thêm | 15 bản |
+| Filtered dimension `D` | 50 MiB |
+| Worker count `W` | 16 |
+| Extra broadcast copies needed | 15 copies |
 
-Với giả định đơn giản trên, lượng dữ liệu dimension phải truyền thêm khoảng `15 × 50 MiB = 750 MiB`. Nếu fact đã nằm rải trên 16 worker, broadcast có thể tránh việc di chuyển phần lớn **1 TiB fact**. Tuy nhiên, **mỗi worker** cần đủ RAM cho hash index dimension và các dữ liệu khác. Nếu hash index sau deserialize tiêu tốn 180 MiB/worker, tổng RAM của 16 bản sao là khoảng 2.880 MiB; đây là **ước tính ví dụ**, không phải tỉ lệ overhead cố định cho Java.
+Under these simple assumptions, extra dimension bytes sent are roughly `15 × 50 MiB = 750 MiB`. If facts are already distributed across 16 workers, broadcasting avoids shuffling most of the **1 TiB fact**. Yet **each worker** needs RAM for the dimension hash index plus other state. If the deserialized hash index takes 180 MiB/worker, total RAM across 16 replicas is roughly 2,880 MiB; that is an **illustrative estimate**, not a fixed Java overhead ratio.
 
-Ngược lại, nếu cả Fact và Catalog đã **co-partition** theo `(tenantId,sku)`, shuffle có thể rất ít; broadcast lại gửi thêm các bản dimension không cần thiết. Nếu dimension sau lọc phình lên 4 GiB, phát tới 16 worker có thể gây áp lực băng thông, GC và bộ nhớ lớn hơn nhiều.
+Conversely, if Fact and Catalog are already **co-partitioned** by `(tenantId,sku)`, shuffle may be tiny while broadcast ships redundant dimension copies. If the filtered dimension swells to 4 GiB, shipping it to 16 workers strains bandwidth, GC, and memory severely.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tiêu chí | Partitioned/shuffle join | Broadcast join |
+| Criterion | Partitioned/Shuffle Join | Broadcast Join |
 |---|---|---|
-| Dữ liệu di chuyển | Shuffle những record chưa đúng owner | Nhân bản bảng nhỏ tới các worker |
-| RAM cho bảng build | Chia theo partition, có thể spill | Mỗi worker giữ một bản hash index |
-| Hai phía đều lớn | Thường hợp lý hơn | Rủi ro cao |
-| Fact cực lớn, dimension nhỏ | Có thể tốn shuffle không cần thiết | Thường hiệu quả |
-| Hai phía đã co-partition | Tận dụng sẵn | Có thể broadcast dư |
-| Key bị skew | Một partition/hot key có thể nghẽn | Fact ở nhiều worker, nhưng lookup/hot key vẫn cần giám sát |
-| LEFT JOIN fact→dimension N:1 | Được | Thường đơn giản |
-| RIGHT/FULL OUTER JOIN | Có thể xử lý unmatched tại owner | Cần phối hợp trạng thái match toàn cục |
-| Dimension thay đổi liên tục | Có thể quản lý keyed state/changelog | Cần protocol snapshot/version và refresh |
-| Chi phí lỗi/restart | Shuffle/state có thể cần phục hồi | Mọi worker có thể phải nạp lại dimension |
+| Data movement | Shuffles records not on target owner | Replicates small table to workers |
+| Build-side RAM | Split per partition; can spill | Every worker holds a full hash index |
+| Both sides large | Usually preferable | High risk |
+| Huge fact, tiny dimension | May waste shuffle bandwidth | Usually effective |
+| Both sides co-partitioned | Exploits existing layout | May broadcast unnecessarily |
+| Skewed keys | Hot partition/key can stall | Facts stay spread, though lookup/hot keys still need monitoring |
+| `LEFT JOIN` fact→dimension N:1 | Supported | Usually straightforward |
+| `RIGHT/FULL OUTER JOIN` | Handled directly at key owner | Needs global match-tracking coordination |
+| Rapidly changing dimension | Managed via keyed state/changelog | Needs snapshot/version protocol and refresh |
+| Failure/restart cost | Shuffle/state may require recovery | Workers may need to reload dimension |
 
-**Optimizer** có thể dựa trên thống kê, kích thước sau lọc, phân phối key, memory budget, thứ tự join và state hiện tại để chọn chiến lược. Thống kê thiếu hoặc lỗi thời có thể khiến chọn broadcast cho bảng quá lớn; production nên có guard/fallback khi build vượt ngân sách, không OOM rồi mất quyền retry.
+**Optimizers** weigh statistics, post-filter sizes, key distributions, memory budgets, join order, and current state to pick plans. Missing or stale stats can wrongly choose broadcast for huge tables; production needs guards/fallbacks when builds exceed budgets rather than OOMing and losing retry capability.
 
-## 6. Java 17: mô phỏng hai chiến lược với cùng một hợp đồng
+## 6. Java 17: Simulating Both Strategies Under One Contract
 
-Phần này viết **một lớp Java 17 hoàn chỉnh có thể biên dịch** bằng standard library. Dữ liệu đầu vào chứa các `Purchase` và `Catalog` dạng immutable record; join dùng `JoinKey(tenantId, sku)` để tránh trộn tenant. Snapshot Catalog được định danh bằng `snapshotId="catalog-v1"`.
+This section presents **a complete, compilable Java 17 class** using the standard library. Inputs are immutable `Purchase` and `Catalog` records; joining uses `JoinKey(tenantId, sku)` to avoid tenant mixing. The Catalog snapshot is identified by `snapshotId="catalog-v1"`.
 
-Hai hàm:
+Two methods:
 
-- `partitionedLeftJoin`: hash-partition **cả fact và catalog** theo cùng khóa; mỗi shard build chỉ mục catalog cục bộ rồi probe fact.
-- `broadcastLeftJoin`: partition **chỉ fact** để phân công việc; với mỗi shard, dựng **một bản chỉ mục của toàn bộ catalog snapshot**.
+- `partitionedLeftJoin`: hash-partitions **both fact and catalog** by the same key; each shard builds a local catalog index and probes facts.
+- `broadcastLeftJoin`: partitions **only the fact** to split work; for each shard, builds **a full-snapshot catalog index copy**.
 
-Vì chỉ mô phỏng trong một JVM, các shard ở đây là **`List` trong RAM**, không có network, distributed owner, checkpoint hoặc durability. Bài tập chứng minh **tính tương đương về kết quả** theo cùng snapshot, không benchmark chi phí mạng thật.
+Because this runs inside one JVM, shards are **in-RAM `List`s** with no network, distributed ownership, checkpoints, or durability. It demonstrates **result equivalence** on the same snapshot rather than benchmarking real network costs.
 
-### 6.1. Mô hình và thuật toán
+### 6.1. Model and Algorithms
 
 ```java
 import java.util.ArrayList;
@@ -293,7 +293,7 @@ public final class JoinStrategiesDemo {
         }
     }
 
-    // category == null biểu diễn không match trong LEFT JOIN.
+    // category == null represents an unmatched row in LEFT JOIN.
     record Joined(Purchase purchase, String category) {}
 
     private static <T> List<List<T>> partition(
@@ -331,7 +331,7 @@ public final class JoinStrategiesDemo {
             }
             Catalog previous = index.putIfAbsent(row.key(), row);
             if (previous != null) {
-                // Không âm thầm chọn một trong hai bản catalog.
+                // Never silently pick one of two catalog entries.
                 throw new IllegalStateException(
                     "Duplicate catalog key: " + row.key()
                 );
@@ -369,11 +369,11 @@ public final class JoinStrategiesDemo {
     static List<Joined> broadcastLeftJoin(
             List<Purchase> facts, List<Catalog> dimension,
             int shards, String snapshot) {
-        // Shard fact chỉ để chia công việc, không shuffle dimension.
+        // Shard facts only to split work; do not shuffle dimension.
         var factShards = partition(facts, shards, Purchase::key);
         List<Joined> results = new ArrayList<>();
         for (int shard = 0; shard < shards; shard++) {
-            // Mỗi worker giữ một bản index riêng của cùng snapshot.
+            // Each worker builds its own index copy of the same snapshot.
             var replicatedIndex =
                 buildCatalogIndex(dimension, snapshot);
             results.addAll(probeLeft(
@@ -385,7 +385,7 @@ public final class JoinStrategiesDemo {
 
     private static Map<String, Joined> byPurchaseId(
             List<Joined> rows) {
-        // Throw nếu có output trùng purchaseId trong hợp đồng N:1.
+        // Throws if output duplicates purchaseId under N:1 contract.
         return rows.stream().collect(Collectors.toMap(
             j -> j.purchase().purchaseId(), Function.identity()
         ));
@@ -439,105 +439,105 @@ public final class JoinStrategiesDemo {
 }
 ```
 
-### 6.2. Tại sao ví dụ được thiết kế như vậy?
+### 6.2. Why Is the Example Designed This Way?
 
-1. `JoinKey` gộp **tenant và SKU**. Hai tenant dùng cùng SKU được route theo hai khóa khác nhau; khi broadcast, lookup cũng theo khóa đầy đủ.
-2. `partition(...)` dùng **một** phép hash cho fact và dimension. Với các record cùng `JoinKey`, chúng rơi vào cùng shard. `Math.floorMod` tránh giá trị âm từ `hashCode()`.
-3. `buildCatalogIndex` **phát hiện** khóa dimension trùng và trộn snapshot; nó **không** âm thầm ghi đè bằng `Map.put`. Bài đang mô tả join **N:1**.
-4. `probeLeft` phát một dòng cho mỗi purchase, kể cả khi không có catalog; với INNER JOIN, có thể lọc các dòng `category == null` **nếu category của bản match được bảo đảm không null**, như contract ví dụ.
-5. `broadcastLeftJoin` dựng index riêng trên mỗi shard, cho thấy **chi phí lặp lại dữ liệu nhỏ**. Một engine thật có thể cache/broadcast qua network, nhưng vẫn phải có giới hạn memory và version.
-6. `byPurchaseId` dùng `Collectors.toMap` để phát hiện output trùng `purchaseId` theo hợp đồng grain một dòng/purchase. Không so trực tiếp thứ tự các `List`, vì hai plan có thể thay đổi partition và thứ tự kết quả.
-7. `Math.addExact` làm overflow tổng cent thành lỗi rõ ràng thay vì tạo số liệu tài chính sai.
+1. `JoinKey` combines **tenant and SKU**. Two tenants sharing a SKU route under distinct keys; when broadcasting, lookup also uses the full key.
+2. `partition(...)` applies **one** hash function to facts and dimension. Records with the same `JoinKey` land in the same shard. `Math.floorMod` prevents negative indices from negative `hashCode()` values.
+3. `buildCatalogIndex` **catches** duplicate dimension keys and mixed snapshots; it **never** silently overwrites via `Map.put`. The example models an **N:1** join.
+4. `probeLeft` emits one row per purchase, even without a catalog match; for `INNER JOIN`, rows with `category == null` can be filtered **when matched categories are guaranteed non-null**, as in this contract.
+5. `broadcastLeftJoin` builds an index per shard, demonstrating **the cost of replicating small data**. Real engines can cache/broadcast over the network, yet still face memory and version constraints.
+6. `byPurchaseId` uses `Collectors.toMap` to detect duplicate `purchaseId` outputs under the one-row-per-purchase grain contract. It avoids direct `List` equality because the two plans can change partition and output ordering.
+7. `Math.addExact` turns cent-sum overflow into an explicit error instead of silent financial corruption.
 
-### 6.3. Giới hạn của Java demo
+### 6.3. Limitations of the Java Demo
 
-- **Một JVM:** `List<List<T>>` chỉ giả lập phân vùng; không có truyền qua mạng, serialization, checkpoint, retry, worker failure hoặc nguồn thật.
-- **Snapshot tĩnh:** một `catalog-v1` bất biến. Không có việc cập nhật dimension, CDC, temporal join hay lựa chọn phiên bản theo event-time.
-- **N:1 reference:** nếu key catalog trùng, demo fail; không dùng cho N:M mà không đổi dữ liệu chỉ mục thành `Map<Key,List<Catalog>>`.
-- **Không có null join key:** constructor từ chối khóa null/blank; production phải định nghĩa rõ xử lý `null` theo SQL hoặc API nguồn, không tự đổi null thành chuỗi `"null"`.
-- **Không có dedup source:** giả định `purchaseId` xác định một giao dịch hợp lệ và input đã được kiểm replay. Mã `byPurchaseId` phát hiện output trùng nhưng không thay thế giao thức idempotency.
-- **Không đo chi phí vật lý:** việc copy index vào RAM một JVM không mô phỏng băng thông shuffle/broadcast, cache, GC hay RAM mỗi worker.
-- **Không có update sink:** kết quả là danh sách trong bộ nhớ; muốn ghi ra ngoài an toàn cần output key, idempotency, progress/checkpoint và xử lý lỗi.
+- **Single JVM:** `List<List<T>>` merely mimics partitioning; there is no network transfer, serialization, checkpointing, retry, worker failure, or real source.
+- **Static snapshot:** one immutable `catalog-v1`. No dimension updates, CDC, temporal joins, or event-time version lookup.
+- **N:1 reference:** duplicate catalog keys cause the demo to fail; N:M requires changing the index type to `Map<Key,List<Catalog>>`.
+- **No null join keys:** constructors reject null/blank keys; production must specify `null` handling per SQL or source API instead of coercing null to `"null"`.
+- **No source dedup:** assumes `purchaseId` uniquely identifies a valid transaction and input replay is controlled. `byPurchaseId` catches output duplicates yet does not replace an idempotency protocol.
+- **No physical cost measurement:** copying an in-JVM RAM index does not model shuffle/broadcast bandwidth, caches, GC, or per-worker memory.
+- **No sink updates:** outputs sit in memory; writing externally safely requires output keys, idempotency, progress/checkpoints, and error handling.
 
-Khi dùng framework phân tán, có thể biểu diễn ý tưởng này bằng repartition/join hoặc broadcast state/broadcast hash join tương ứng; cú pháp và bảo đảm thực tế tùy engine. Không phải một lời gọi `parallelStream()` là đã có routing, shuffle, state ownership và recovery giữa các máy.
+In distributed frameworks, this maps to repartition/join or broadcast-state/broadcast-hash-join primitives; exact syntax and guarantees vary by engine. Calling `parallelStream()` alone does not give routing, shuffle, state ownership, or cross-machine recovery.
 
-## 7. Join 1:1, N:1 và N:M quyết định số dòng kết quả
+## 7. 1:1, N:1, and N:M Joins Determine Output Row Counts
 
-Tối ưu join chỉ đúng nếu giữ nguyên **multiplicity** (số bản ghi match trên mỗi khóa).
+Join optimizations are valid only if **multiplicity** (matching rows per key) stays unchanged.
 
-| Hợp đồng | Ví dụ | Số output có thể có |
+| Contract | Example | Possible Output Count |
 |---|---|---|
-| **1:1** | Một purchase ID ghép với đúng một dòng hoàn tiền cùng ID | Tối đa một match mỗi phía |
-| **N:1** | Nhiều purchase ghép một catalog theo `(tenantId,sku)` | Mỗi purchase tối đa một match |
-| **1:N** | Một đơn ghép nhiều dòng chi tiết đơn hàng | Một đơn có nhiều output |
-| **N:M** | Nhiều order-line ghép nhiều dòng chương trình khuyến mãi trên khóa chưa đầy đủ | Một khóa có thể tạo số cặp rất lớn |
+| **1:1** | One purchase ID joins at most one refund row with that ID | At most one match per side |
+| **N:1** | Many purchases join one catalog entry by `(tenantId,sku)` | At most one match per purchase |
+| **1:N** | One order joins multiple order-line rows | One order yields multiple rows |
+| **N:M** | Many order lines join multiple promo rows on a coarse key | One key can emit huge pair counts |
 
-Với equality join không có điều kiện khác, số cặp match của một khóa `k` là:
+For an equality join without extra filters, match count for key `k` is:
 
 \[
 J(k)=L(k)\times R(k)
 \]
 
-trong đó `L(k)` và `R(k)` là số record có khóa `k` ở mỗi phía. Nếu có 1.000 fact và 300 reference cùng key, phép join có thể tạo **300.000 output**, dù chỉ có **một** join key.
+where `L(k)` and `R(k)` are record counts for key `k` on each side. With 1,000 facts and 300 references sharing a key, joining emits **300,000 outputs**, even from **one** join key.
 
-### Khóa trùng trong bảng reference có thể làm sai tổng
+### Duplicate Keys in the Reference Table Can Corrupt Totals
 
-Giả sử `Catalog` của ví dụ vô tình có **hai** dòng `T1/SKU-A` đều match. P1 và P3 mỗi dòng ghép **hai lần**. LEFT JOIN có thể tăng từ 5 dòng lên **7 dòng**, và khi cộng `amountCents` sau join, tổng tăng thêm `1.000 + 2.500 = 3.500` cent, từ `7.700` thành `11.200` cent. Đây không phải lỗi do network hay framework; là lỗi **ràng buộc cardinality**.
+Suppose `Catalog` accidentally contains **two** matching `T1/SKU-A` rows. P1 and P3 each match **twice**. `LEFT JOIN` expands from 5 rows to **7 rows**, and summing `amountCents` post-join inflates by `1,000 + 2,500 = 3,500` cents, jumping from `7,700` to `11,200` cents. That is not a network or framework bug—it is a **cardinality violation**.
 
-Các lựa chọn đúng phụ thuộc hợp đồng:
+Right choices depend on the contract:
 
-1. Nếu Catalog phải unique, **phát hiện duplicate key**, báo lỗi và xử lý dữ liệu nguồn; không mặc nhiên “lấy dòng đầu” theo thứ tự không xác định.
-2. Nếu N:M là chủ đích, lưu **`Map<Key,List<Reference>>`** hoặc cấu trúc tương đương, phát **đủ** các match; phải thiết kế output grain và fan-out limit.
-3. Nếu reference có lịch sử hiệu lực, dùng điều kiện **temporal/as-of** để chọn đúng revision tại `eventTime` thay vì ghép tất cả phiên bản.
-4. Nếu chỉ cần biết có reference, dùng **SEMI JOIN / EXISTS** và tránh sinh mọi cặp. Nếu cần chọn một reference, phải có tie-break theo thứ tự nguồn/hiệu lực được chứng minh.
+1. If Catalog must be unique, **detect duplicate keys**, fail/quarantine, and fix upstream data; never arbitrarily "take the first row" in non-deterministic order.
+2. If N:M is intended, store **`Map<Key,List<Reference>>`** or equivalent, emit **all** matches, and design output grain and fan-out caps.
+3. If references carry validity history, apply **temporal/as-of** predicates to pick the exact revision at `eventTime` instead of joining all versions.
+4. If you only need existence, use **SEMI JOIN / EXISTS** and avoid emitting pairs. If picking one reference is valid, use a proven tie-breaker based on source/validity ordering.
 
-**Không dùng `SUM(DISTINCT amountCents)` để chữa nhân đôi**: hai purchase độc lập có thể cùng số tiền. Khử trùng phải dựa trên **event identity/operation ID** hoặc sửa lại hợp đồng join, không dựa trên một scalar có thể trùng hợp hợp lệ.
+**Never use `SUM(DISTINCT amountCents)` to patch over duplication**: two distinct purchases can share the same dollar amount. Deduplicate via **event identity/operation ID** or fix the join contract, never via an amount scalar that can legitimately coincide.
 
-### Khi nào aggregate nên làm trước join?
+### When Should Aggregation Happen Before Joining?
 
-Nếu chỉ cần tổng tiền theo `tenantId,sku` và category là thuộc tính N:1 bất biến tại snapshot, có thể **group fact cục bộ trước**, merge partial theo khóa rồi join số nhóm nhỏ hơn với dimension:
+If you only need totals by `tenantId,sku` and category is an immutable N:1 attribute at the snapshot, you can **group facts locally first**, merge partials by key, and then join the smaller set of groups against the dimension:
 
 ```text
-Fact rất lớn
+Huge fact
    -> partial SUM/COUNT by (tenantId,sku)
-   -> merge theo cùng khóa
-   -> join với Catalog unique
+   -> merge by same key
+   -> join unique Catalog
    -> category aggregates
 ```
 
-Cách này có thể giảm lượng bản ghi cần shuffle/join, nhưng chỉ bảo toàn ngữ nghĩa nếu **join cardinality, filter và grain** cho phép. Ví dụ, nếu filter phụ thuộc từng event-time hay reference có nhiều version, không được gộp theo SKU rồi làm mất thông tin cần chọn đúng bản tham chiếu. Với AVG, cần merge `(sum,count)`, không cộng hoặc lấy trung bình tùy ý của các trung bình.
+This cuts shuffle/join rows dramatically, yet preserves semantics only when **join cardinality, filters, and grain** allow it. For instance, if filters depend on per-record event time or references vary by version, grouping by SKU early discards the details needed to select the right reference. For AVG, merge `(sum,count)` rather than adding or averaging averages arbitrarily.
 
-## 8. Join key, null, normalization và phân vùng ổn định
+## 8. Join Keys, Nulls, Normalization, and Stable Partitioning
 
-**Các bước chuẩn hóa khóa phải giống nhau ở hai phía**. Giả sử fact có `" sku-a "` còn catalog có `"SKU-A"`; nếu quy tắc nghiệp vụ coi chúng là một SKU, hãy chuẩn hóa trước khi `hash` và trước khi `equals`. Nếu phân vùng theo giá trị gốc nhưng join theo giá trị đã chuẩn hóa, cùng key logic có thể rơi vào **hai owner khác nhau**.
+**Key normalization must match on both sides.** Suppose facts contain `" sku-a "` while catalog has `"SKU-A"`; if business rules treat them as one SKU, normalize before `hash` and before `equals`. Partitioning on raw values while joining on normalized values can route matching logical keys to **different owners**.
 
-Những rủi ro chính:
+Primary risks:
 
-| Rủi ro | Hậu quả | Cách xử lý |
+| Risk | Consequence | Mitigation |
 |---|---|---|
-| Tenant thiếu trong key | Cross-tenant match, tăng fan-out, rò thông tin | Dùng composite key đúng namespace |
-| Khoảng trắng/case khác nhau | Không match dù cùng SKU nghiệp vụ | Chuẩn hóa có version ở cả hai phía |
-| Unicode normalization khác | Khóa nhìn giống nhưng byte khác | Contract encoding/normalization rõ |
-| `null` ở SQL equality | Không match theo `=`, dù hai phía cùng null | Dùng semantics SQL hoặc null-safe equality khi được yêu cầu |
-| Hash khác phiên bản/node | Hai phía có thể tới owner khác | Dùng partitioner/schema version thống nhất, có migration |
-| Decimal/UUID/timestamp ép kiểu khác | Sai định danh key | Định nghĩa kiểu dữ liệu, units và canonical representation |
-| Hot key có nhiều record | Một partition bị quá tải | Skew handling theo đúng semantics |
+| Tenant omitted from key | Cross-tenant matches, extra fan-out, data leaks | Use properly namespaced composite keys |
+| Whitespace/casing differences | Missed matches despite matching business SKU | Versioned normalization on both sides |
+| Differing Unicode normalization | Visually identical keys with different bytes | Explicit encoding/normalization contract |
+| `null` in SQL equality | Does not match via `=`, even when both are null | Follow SQL semantics or explicit null-safe equality |
+| Differing hash versions/nodes | Sides route to different owners | Unified partitioner/schema version with migrations |
+| Differing decimal/UUID/timestamp casts | Mismatched key identities | Standardize types, units, and canonical formats |
+| Hot key with heavy volume | One partition overloads | Semantics-preserving skew handling |
 
-### Null là một lựa chọn ngữ nghĩa, không phải khóa giả
+### Null Is a Semantic State, Not a Dummy Key
 
-Theo điều kiện SQL `a = b`, nếu hai phía có `NULL` thì biểu thức so sánh thường cho `UNKNOWN`, không được tính là match. Nếu tự chuyển mọi null thành chuỗi `"NULL"` rồi hash, ta có thể ghép **tất cả record thiếu key** với nhau, gây fan-out khổng lồ và kết quả sai.
+Under SQL `a = b`, if either side is `NULL`, the comparison yields `UNKNOWN`, not a match. Converting every null to `"NULL"` and hashing it matches **all keyless records together**, causing massive fan-out and bogus outputs.
 
-Với **INNER JOIN**, record thiếu khóa có thể được lọc theo chính sách validation. Với **LEFT JOIN**, nếu điều kiện join không match do key null, fact trái có thể vẫn phải xuất hiện với trường phải null. Nếu yêu cầu null-safe equality hoặc một giá trị “unknown” nghiệp vụ thực sự dùng chung, đó phải là một **hợp đồng khác**, được kiểm thử cụ thể.
+Under **INNER JOIN**, keyless records can be filtered per validation policy. Under **LEFT JOIN**, when a null key fails to match, left facts may still emit with null right fields. Requiring null-safe equality or a shared "unknown" business key is a **distinct contract** that must be tested explicitly.
 
-### Không dùng hash Java làm contract phân tán mặc định
+### Do Not Use Java `hashCode` as a Default Distributed Contract
 
-`JoinStrategiesDemo` dùng `JoinKey.hashCode()` để minh họa. Một hệ thống thật cần **partitioner ổn định được version hóa**, tránh phụ thuộc vào cách serialization, số partition vật lý hay thay đổi routing giữa các lần chạy. Có thể dùng số **logical key groups** cố định rồi ánh xạ chúng sang worker để rescale, nhưng việc đổi hash/key normalization vẫn cần quy trình migrate state và dữ liệu.
+`JoinStrategiesDemo` uses `JoinKey.hashCode()` for illustration. Real systems need a **versioned, stable partitioner** independent of serialization quirks, physical partition count, or run-to-run changes. You can use a fixed number of **logical key groups** mapped to workers for rescaling, while changes to hashes or key normalization still require state and data migration.
 
-**Co-partitioning** không chỉ nghĩa “hai bảng cùng có 16 partition”. Hai phía phải dùng **cùng partition key, hash/partitioner version và mapping** tương thích. Nếu một phía partition theo `sku`, phía kia theo `(tenantId,sku)`, cùng số partition không đảm bảo cùng key gặp nhau.
+**Co-partitioning** does not mean "both tables have 16 partitions." Both sides must share **identical partition keys, hash/partitioner versions, and compatible mappings**. If one side partitions by `sku` and the other by `(tenantId,sku)`, equal partition counts still fail to align keys.
 
-## 9. Skew: một khóa nóng phá cân bằng dù có nhiều worker
+## 9. Skew: One Hot Key Breaks Balance Despite Many Workers
 
-Phép `hash(key) % N` có thể phân phối đều **số khóa** nhưng không đều **số bản ghi hoặc số byte**, nhất là khi một SKU rất phổ biến:
+`hash(key) % N` can distribute **distinct key counts** evenly while failing to balance **records or bytes**, especially when one SKU is wildly popular:
 
 ```text
 Worker 0:  5% records
@@ -546,108 +546,108 @@ Worker 2: 83% records (SKU-HOT)
 Worker 3:  5% records
 ```
 
-Worker 2 trở thành *straggler*: các worker khác rảnh nhưng job vẫn chờ nó. Với shuffle hash join, hot key có thể làm:
+Worker 2 becomes a *straggler*: other workers finish and wait on it. In shuffle hash joins, hot keys can cause:
 
-- Mỗi worker của một phía phải chờ partition hot.
-- Hash index/pending buffer của một owner vượt RAM.
-- Phép N:M tạo rất nhiều cặp output, không thể giải chỉ bằng tăng số partition.
-- Kết quả cuối chịu **tail latency** của worker chậm nhất.
+- Every upstream worker to stall on the hot partition.
+- One owner's hash index or pending buffer to blow past RAM.
+- N:M matches to emit massive outputs that adding partitions will not cure.
+- Final completion governed by the slowest worker's **tail latency**.
 
-### Cách xử lý skew mà vẫn đúng ngữ nghĩa
+### Handling Skew While Preserving Semantics
 
-**Với enrichment N:1** (một catalog row/key), có thể rải các fact của hot key theo nhiều subpartition/salt và **nhân bản đúng dòng reference** tương ứng tới các subpartition đó:
+**For N:1 enrichment** (one catalog row per key), spread hot-key facts across subpartitions/salts and **replicate only the matching reference row** to those subpartitions:
 
 ```text
 P(key=HOT, salt=0) -> worker 0 + Catalog(HOT, salt=0)
 P(key=HOT, salt=1) -> worker 1 + Catalog(HOT, salt=1)
 P(key=HOT, salt=2) -> worker 2 + Catalog(HOT, salt=2)
 
-Mỗi fact chỉ tới một salt.
-Reference được phát bản sao tới mọi salt cần dùng.
+Each fact goes to one salt.
+Reference copies go to every needed salt.
 ```
 
-Cách này có thể tăng song song probe mà không tạo thêm match cho mỗi fact, **nếu** routing và replication reference đúng hợp đồng. Không được tự nhân cả hai phía rồi join mọi bản sao: sẽ nhân số kết quả.
+This increases probe parallelism without multiplying matches per fact, **provided** routing and reference replication obey the contract. Never replicate both sides arbitrarily and join all copies—that multiplies output counts.
 
-**Với N:M**, việc chia một khóa thành nhiều subpartition phức tạp hơn: mỗi cặp hợp lệ phải gặp nhau **đúng một lần**. Có thể cần kỹ thuật block/cell partitioning, replication có kiểm soát hoặc bộ ghép chuyên dụng. Dù tăng song song, **số output `L(k)×R(k)` vẫn tồn tại về mặt nghiệp vụ**; không một thuật toán partition nào làm biến mất yêu cầu phát đủ cặp nếu đặc tả muốn mọi match.
+**For N:M joins**, splitting one key across subpartitions is harder: every valid pair must meet **exactly once**. Block/cell partitioning, controlled replication, or specialized joiners may be needed. Even with higher parallelism, **`L(k)×R(k)` outputs still exist by business definition**; no partitioning trick removes required output volume when all pairs are wanted.
 
-### Các lựa chọn khác
+### Other Mitigations
 
-- Phát hiện heavy hitters trước bằng thống kê/tập mẫu đủ tin cậy.
-- Broadcast bảng tham chiếu nhỏ để **fact giữ nguyên phân phối hiện tại**, tránh ép toàn bộ hot SKU về một nút.
-- Local pre-aggregate trước shuffle nếu phép tổng và join semantics cho phép.
-- Cấp tài nguyên riêng/giới hạn output-in-flight cho key nóng.
-- Hash repartition thêm theo khóa thứ cấp **chỉ nếu** điều kiện join vẫn đúng.
-- Spill/external sort để tránh OOM khi một partition lớn hơn RAM.
+- Detect heavy hitters early via reliable stats/sampling.
+- Broadcast small reference tables so **facts keep their existing spread**, avoiding funneling a hot SKU to one node.
+- Local pre-aggregation before shuffle when totals and join semantics allow.
+- Dedicate resources or bound in-flight outputs for hot keys.
+- Hash repartition further by a secondary key **only if** join conditions remain valid.
+- Use spill/external sort to avoid OOM when a partition exceeds RAM.
 
-Đừng chọn broadcast chỉ vì gặp skew nếu bảng tham chiếu không vừa bộ nhớ mỗi worker. Và đừng tự bỏ bớt match vì output nhiều nếu người dùng cần báo cáo chính xác.
+Never choose broadcast merely because of skew if the reference table exceeds each worker's RAM. And never silently drop matches due to big outputs when accurate reports are required.
 
-## 10. Network shuffle, memory budget và chiến lược spill
+## 10. Network Shuffle, Memory Budgets, and Spill Strategies
 
-Một join phân tán thường tiêu tốn **nhiều loại tài nguyên cùng lúc**:
+Distributed joins consume **multiple resources simultaneously**:
 
-| Tài nguyên | Partitioned join | Broadcast join |
+| Resource | Partitioned Join | Broadcast Join |
 |---|---|---|
-| Network | Shuffle hai phía nếu chưa co-partition | Replicate dimension và refresh khi cần |
-| Heap/state | Hash index cục bộ, buffer input, output | Bản copy dimension + index **trên mỗi worker** |
-| CPU | Hash, serialize, deserialize, build/probe | Build index lặp lại, probe local |
-| Disk | Shuffle spill, external join hoặc backend state | Cache/broadcast spill nếu engine hỗ trợ |
-| Checkpoint | State/keyed buffers, source positions | Reference snapshot/version và state local |
-| Latency | Bị ảnh hưởng bởi exchange và straggler | Có thể giảm network fact, nhưng chờ broadcast barrier |
+| Network | Shuffles both sides if not co-partitioned | Replicates dimension and refreshes as needed |
+| Heap/state | Local hash index, input/output buffers | Full dimension copy + index **on every worker** |
+| CPU | Hashing, serialization, deserialization, build/probe | Repeated index builds, local probing |
+| Disk | Shuffle spill, external join, or state backend | Cache/broadcast spill if engine supports it |
+| Checkpoints | Keyed state/buffers, source positions | Reference snapshot/version and local state |
+| Latency | Sensitive to network exchange and stragglers | Avoids fact network move, yet waits on broadcast barrier |
 
-Giả sử worker có **2 GiB RAM khả dụng cho operator**, hash index broadcast sau deserialize tốn **1,7 GiB**, còn fact buffers, join output và runtime cần khoảng **0,6 GiB**. Tổng dự kiến **2,3 GiB** vượt ngân sách, dù file dimension tải xuống chỉ 500 MiB. Lựa chọn broadcast là không an toàn nếu không có cơ chế spill/thay plan đáng tin.
+Suppose a worker has **2 GiB RAM available for operators**, a deserialized broadcast hash index takes **1.7 GiB**, and fact buffers, join outputs, and runtime need **0.6 GiB**. Expected total **2.3 GiB** exceeds budget even though the downloaded dimension file was only 500 MiB. Broadcast is unsafe without reliable spill or plan fallback.
 
-### Đặt quota theo nhiều chiều
+### Multi-Dimensional Quotas
 
-- `maxDimensionBytes` trước và sau deserialize.
-- `maxHashIndexEntries`, `maxJoinStateBytes` và `maxPendingPerKey`.
-- `maxShuffleBytesInFlight`, `maxNetworkRequests` và buffer receive.
-- `maxOutputRowsInFlight` và `maxOutputBytesInFlight` do fan-out.
-- `maxConcurrentBuilds` khi worker chạy nhiều join/query cùng lúc.
-- `maxRetryAttempts` và giới hạn tuổi của chunk thất bại.
+- `maxDimensionBytes` before and after deserialization.
+- `maxHashIndexEntries`, `maxJoinStateBytes`, and `maxPendingPerKey`.
+- `maxShuffleBytesInFlight`, `maxNetworkRequests`, and receive buffers.
+- `maxOutputRowsInFlight` and `maxOutputBytesInFlight` from fan-out.
+- `maxConcurrentBuilds` when workers run multiple joins/queries simultaneously.
+- `maxRetryAttempts` and age limits for failed chunks.
 
-**Bytes trên đĩa và bytes trong heap không bằng nhau.** Java object, buckets của `HashMap`, metadata và garbage collection tạo overhead; hãy benchmark trên dữ liệu thật và có headroom. Việc spill còn cần kiểm dung lượng đĩa, băng thông I/O, file tạm được dọn sau failure và khả năng retry không mất record.
+**Disk bytes do not equal heap bytes.** Java objects, `HashMap` buckets, metadata, and GC add overhead; benchmark on real data with headroom. Spilling also requires checking disk capacity, I/O bandwidth, temp-file cleanup on failure, and lossless retries.
 
-### Nếu broadcast vượt hạn mức giữa chừng
+### If Broadcast Exceeds Limits Mid-Run
 
-Một runtime có thể chuyển sang shuffle plan khi dimension lớn hơn dự kiến **nếu nó hỗ trợ adaptive join an toàn và có ranh giới rollback/commit rõ**. Không được chạy nửa output bằng broadcast rồi chuyển shuffle và append lại toàn bộ mà không có idempotency; có thể sinh output trùng. Khi không có adaptive fallback an toàn, hãy fail sớm, phát metric và thực hiện retry với plan khác trên cùng snapshot.
+A runtime can switch to a shuffle plan when a dimension proves larger than estimated **only if it supports safe adaptive joins with clean rollback/commit boundaries**. Never emit half the output via broadcast, switch to shuffle, and re-append everything without idempotency—that duplicates output. Without safe adaptive fallback, fail early, emit metrics, and retry with a different plan on the same snapshot.
 
-## 11. INNER/LEFT đơn giản hơn RIGHT/FULL với broadcast
+## 11. INNER/LEFT Are Simpler Than RIGHT/FULL Under Broadcast
 
-Với **LEFT JOIN** từ Purchases (bảng lớn) sang Catalog (bảng nhỏ), từng worker giữ purchase và có **toàn bộ** catalog snapshot. Nó có thể quyết định một purchase không match ngay tại node đó, vì kiểm trên đầy đủ bảng phải.
+For a **LEFT JOIN** from Purchases (large) to Catalog (small), each worker holds purchases and the **entire** catalog snapshot. It can immediately determine an unmatched purchase locally because it sees the full right table.
 
-Với **RIGHT OUTER JOIN** hoặc **FULL OUTER JOIN**, phải biết một dòng Catalog có **match ở bất kỳ worker nào** hay không. Nếu mỗi worker tự nhìn các purchase **cục bộ** rồi phát những catalog key “chưa match”, cùng một catalog có thể:
+For **RIGHT OUTER JOIN** or **FULL OUTER JOIN**, you must know whether a Catalog row **matched on any worker at all**. If each worker checks only its **local** purchases and emits "unmatched" catalog keys, the same catalog row can:
 
-- Được match trên worker A.
-- Được worker B và C phát nhầm là **unmatched reference**.
-- Tạo **nhiều dòng sai** cho cùng dòng bảng nhỏ.
+- Match on Worker A.
+- Be emitted falsely as an **unmatched reference** by Workers B and C.
+- Create **spurious duplicate rows** for the same small-table row.
 
-Ví dụ:
+Example:
 
 ```text
-Catalog key T1/SKU-A broadcast tới A, B, C
-P1 với T1/SKU-A chỉ ở worker A
+Catalog key T1/SKU-A broadcast to A, B, C
+P1 with T1/SKU-A exists only on Worker A
 
 Worker A: T1/SKU-A matched.
-Worker B: không thấy P1 -> tưởng unmatched (SAI nếu phát ngay).
-Worker C: không thấy P1 -> tưởng unmatched (SAI nếu phát ngay).
+Worker B: sees no P1 -> thinks unmatched (WRONG if emitted directly).
+Worker C: sees no P1 -> thinks unmatched (WRONG if emitted directly).
 ```
 
-**Giải pháp:** đối với RIGHT/FULL JOIN, cần một cơ chế **hợp nhất dấu matched toàn cục** theo catalog key/row identity rồi chỉ phát unmatched sau barrier/commit, hoặc chọn **partitioned outer join** để mỗi khóa có một owner xác định. Với N:M, cần dấu matched theo **row identity** nếu có nhiều dòng reference cùng khóa, không chỉ theo key.
+**Solution:** for `RIGHT/FULL JOIN`, **merge matched flags globally** by catalog key/row identity and emit unmatched rows only after a barrier/commit, or use a **partitioned outer join** so each key has one owner. For N:M, track matched flags by **row identity** when multiple reference rows share a key, not by key alone.
 
-| Join type | Broadcast fact lớn + dimension nhỏ | Điều kiện lưu ý |
+| Join Type | Broadcast Large Fact + Small Dimension | Key Caveat |
 |---|---|---|
-| INNER | Thuận lợi | Chỉ phát những match đúng |
-| LEFT, fact là bên trái | Thuận lợi | Catalog copy phải đầy đủ và đúng version |
-| SEMI/EXISTS | Thuận lợi | Chỉ cần biết tồn tại match, không phát mọi cặp |
-| LEFT ANTI | Thuận lợi | Không có match trong snapshot đầy đủ |
-| RIGHT / FULL | Cần phối hợp toàn cục | Không để từng worker tự phát unmatched dimension |
-| Temporal/as-of | Có thể, nếu dimension nhỏ | Index nhiều version và event-time rules rõ |
+| INNER | Favorable | Emit valid matches only |
+| LEFT, fact on left | Favorable | Catalog copy must be complete and version-aligned |
+| SEMI/EXISTS | Favorable | Only existence needed; avoid emitting all pairs |
+| LEFT ANTI | Favorable | Unmatched within complete snapshot |
+| RIGHT / FULL | Requires global coordination | Never let workers emit unmatched dimensions independently |
+| Temporal/as-of | Possible if dimension is small | Index multiple versions and enforce event-time rules |
 
-Không phải mọi engine đều hỗ trợ mọi join type trong broadcast mode; một optimizer có thể từ chối hoặc đổi plan vì lý do ngữ nghĩa. **Plan hint không được dùng để cưỡng ép một execution plan sai.**
+Not all engines support every join type in broadcast mode; optimizers may reject or rewrite plans for semantic reasons. **Never force an invalid execution plan with plan hints.**
 
-### Filter sau LEFT JOIN có thể đổi ngữ nghĩa
+### Post-LEFT-JOIN Filters Can Alter Semantics
 
-Đoạn SQL:
+This SQL:
 
 ```sql
 SELECT p.purchase_id, c.category
@@ -657,7 +657,7 @@ LEFT JOIN catalog c ON p.tenant_id = c.tenant_id
 WHERE c.category = 'BOOK';
 ```
 
-đã loại các dòng `category IS NULL` nên không còn giữ đầy đủ unmatched facts. Nếu muốn giữ unmatched nhưng chỉ cho catalog `BOOK` match, điều kiện có thể thuộc `ON`, tùy mục tiêu nghiệp vụ:
+eliminates `category IS NULL` rows, so unmatched facts are no longer preserved. To keep unmatched facts while matching only `BOOK` catalog rows, the condition may belong in `ON`, depending on business intent:
 
 ```sql
 SELECT p.purchase_id, c.category
@@ -667,19 +667,19 @@ LEFT JOIN catalog c ON p.tenant_id = c.tenant_id
                    AND c.category = 'BOOK';
 ```
 
-Đừng quy lỗi “LEFT JOIN làm mất P5” cho cơ chế broadcast nếu thực tế SQL filter sau join đã loại nó. Các phép push-down/filter và join reorder cũng phải bảo toàn ngữ nghĩa outer join.
+Never blame broadcast mechanics for "dropping P5" when a post-join SQL filter removed it. Filter pushdown and join reordering must also preserve outer-join semantics.
 
-## 12. Bảng tham chiếu thay đổi: snapshot, phiên bản và temporal join
+## 12. Changing Reference Tables: Snapshots, Versioning, and Temporal Joins
 
-Một Catalog ở ví dụ là **snapshot bất biến `catalog-v1`**. Trong vận hành, bảng tham chiếu có thể được cập nhật do đổi tên sản phẩm, ngành hàng, trạng thái bán, giá hay tenant rule. Cần phân biệt ba nhu cầu:
+The example's Catalog is an **immutable snapshot `catalog-v1`**. In production, reference tables update when product names, categories, active flags, prices, or tenant rules change. Distinguish three needs:
 
-| Nhu cầu | Hợp đồng đúng |
+| Need | Proper Contract |
 |---|---|
-| **Batch chốt tại mốc T** | Mọi worker join với **cùng snapshot/catalog version** tương ứng mốc T |
-| **Luồng làm giàu bằng trạng thái mới nhất** | Định nghĩa mốc chuyển version/commit của update và quyền replay |
-| **Temporal/as-of join** | Chọn reference có hiệu lực tại `eventTime`/effective time của từng fact |
+| **Batch pinned at time T** | Every worker joins against **the exact snapshot/catalog version** for time T |
+| **Stream enriched with latest state** | Define version/commit cutover boundaries and replay rules |
+| **Temporal / as-of join** | Pick the reference effective at each fact's `eventTime`/effective time |
 
-Ví dụ Catalog có lịch sử:
+Catalog history example:
 
 ```text
 T1/SKU-A:
@@ -690,36 +690,36 @@ Purchase P1: eventTime=2026-06-01 -> BOOK
 Purchase P2: eventTime=2026-09-01 -> MEDIA
 ```
 
-Nếu chỉ broadcast hàng mới nhất `MEDIA` và join mọi purchase lịch sử, P1 sẽ bị phân loại sai. Cần **chỉ mục versioned reference** và chọn một khoảng hiệu lực thỏa `validFrom <= eventTime < validTo`, hoặc tái dựng snapshot as-of theo hợp đồng. Các khoảng hiệu lực không được chồng lấn nếu contract yêu cầu N:1 tại mỗi thời điểm; nếu chồng lấn, phải báo conflict hay cho phép N:M một cách tường minh.
+Broadcasting only the latest `MEDIA` row and joining historical purchases misclassifies P1. Build a **versioned reference index** selecting the interval where `validFrom <= eventTime < validTo`, or reconstruct an as-of snapshot per contract. Validity intervals must not overlap if N:1 per timestamp is required; overlaps must either raise conflicts or explicitly enable N:M.
 
-### Chuyển snapshot broadcast an toàn
+### Safe Broadcast Snapshot Switchover
 
-Một giao thức khái niệm:
+Conceptual protocol:
 
 ```text
-Coordinator chuẩn bị Catalog v2
+Coordinator prepares Catalog v2
   |
-  +-> kiểm schema, keys, duplicates, checksum
-  +-> tải v2 tới tất cả worker cần dùng
-  +-> worker xác nhận v2 đã sẵn sàng
+  +-> validate schema, keys, duplicates, checksum
+  +-> ship v2 to all participating workers
+  +-> workers confirm v2 is ready
   |
-  +-> công bố activation boundary / epoch v2
+  +-> publish activation boundary / epoch v2
   |
-  +-> facts sau boundary dùng v2 theo contract
-  +-> facts trước boundary/replay dùng version thích hợp
+  +-> post-boundary facts use v2 per contract
+  +-> pre-boundary/replayed facts use appropriate version
   |
-  +-> dọn v1 khi không còn event cần join bằng v1
+  +-> retire v1 once no events still need v1
 ```
 
-**Không mặc định** rằng A chuyển sang v2 trong khi B còn v1 là chấp nhận được. Nếu output cần tái lập, phải lưu `catalogSnapshotId` hoặc version ở kết quả/metadata checkpoint và có thể phục hồi bản tham chiếu đã dùng. Activation boundary có thể là transaction offset, epoch hoặc snapshot cutoff, **không nhất thiết là đồng hồ máy**.
+**Never assume** Worker A switching to v2 while Worker B stays on v1 is acceptable. If outputs must be reproducible, persist `catalogSnapshotId` or version in output/checkpoint metadata and keep referenced versions recoverable. Activation boundaries may be transaction offsets, epochs, or snapshot cutoffs—**not necessarily wall clocks**.
 
-### CDC và update/delete
+### CDC and Updates/Deletes
 
-Khi dimension được cập nhật qua CDC, bản revision 3 có thể tới trước revision 2; DELETE cũng có thể được giao lại. Nếu materialize latest reference, cần `(entityKey,revision)`, version guard và tombstone tương ứng. Với delta/patch cần giữ thứ tự cần thiết hoặc replay phần thiếu. Broadcast một map reference không thể tự giải quyết replay, out-of-order changelog hay temporal correction.
+When dimensions update via CDC, revision 3 may arrive before revision 2; DELETEs may also redeliver. To materialize latest references, keep `(entityKey,revision)`, version guards, and tombstones. For deltas/patches, enforce ordering, gap buffering, and missing-range replay. Broadcasting a plain map alone cannot handle replays, out-of-order changelogs, or temporal corrections.
 
-### Khi lịch sử thay đổi làm output cũ cần sửa
+### When Historical Changes Require Amending Past Outputs
 
-Một cập nhật hồi tố có thể làm những purchase đã join tuần trước cần đổi category và các aggregate theo category cũ/mới phải được **bù trừ**:
+A retroactive update can force purchases joined last week to switch categories, requiring **compensating adjustments** to old/new category aggregates:
 
 ```text
 old contribution: category=BOOK, amount=1000
@@ -729,41 +729,41 @@ sum[BOOK]  -= 1000
 sum[MEDIA] += 1000
 ```
 
-Cần giữ before-image/provenance hoặc có đường backfill để tái tính; không chỉ ghi đè bản category hiện tại rồi để tổng lịch sử tự sửa. Việc chọn broadcast hay partitioned **không thay thế** chính sách historical correction.
+Maintain before-images/provenance or backfill recomputation paths; never just overwrite current categories expecting historical totals to fix themselves. Choosing broadcast vs. partitioned does not replace a historical correction policy.
 
-## 13. Batch, stream–table join và stream–stream join không giống nhau
+## 13. Batch, Stream–Table Join, and Stream–Stream Join Differ
 
-Một từ “join” nhưng ba bối cảnh có cách giữ dữ liệu khác nhau.
+One word "join," yet three contexts manage state very differently.
 
-### 13.1. Batch hữu hạn trên snapshot đã chốt
+### 13.1. Bounded Batch on Fixed Snapshots
 
-Với batch, cả Fact và Catalog có ranh giới hữu hạn. Có thể:
+In batch, both Fact and Catalog have finite bounds:
 
-1. Chốt `factSnapshotId` và `catalogSnapshotId`.
-2. Ước lượng fact/dimension sau filter và phân phối key.
-3. Chọn broadcast hoặc repartition/sort-merge.
-4. Join toàn bộ snapshot, đối soát output/missing/duplicate.
-5. Publish kết quả của run khi mọi partition đã hoàn thành và được xác nhận.
+1. Pin `factSnapshotId` and `catalogSnapshotId`.
+2. Estimate filtered fact/dimension sizes and key distributions.
+3. Choose broadcast or repartition/sort-merge.
+4. Join the full snapshot and reconcile outputs/missing/duplicates.
+5. Publish the run's results once all partitions complete and verify.
 
-Nếu một partition thất bại, task có thể chạy lại trên **cùng snapshot/version**; output cần khóa ổn định để không append hai lần cùng partition. Với kết quả lớn, có thể ghi staging per-partition rồi publish manifest sau khi tất cả hoàn tất.
+If a partition fails, tasks retry against the **same snapshot/version**; outputs need stable keys so retried partitions never append twice. For huge outputs, write per-partition staging and publish a manifest once all parts finish.
 
-### 13.2. Stream–table enrichment
+### 13.2. Stream–Table Enrichment
 
-Một luồng `Purchases` liên tục ghép vào Catalog ít thay đổi:
+A continuous `Purchases` stream joins a slowly changing Catalog:
 
 ```text
-Purchase stream -> [worker giữ Catalog snapshot] -> enriched events
+Purchase stream -> [worker holding Catalog snapshot] -> enriched events
                             ^
                        broadcast vN
 ```
 
-Broadcast table phù hợp khi reference nhỏ. Nhưng cần khai báo **event được ghép với phiên bản nào** khi vN đổi sang vN+1. Có thể chọn processing-time lookup “đọc reference hiện tại” hoặc event-time/as-of lookup; hai cách **không cùng ngữ nghĩa**.
+Broadcast fits when the reference is small. Explicitly define **which version each event joins** during vN → vN+1 transitions: processing-time lookup ("read current reference") vs. event-time/as-of lookup have **different semantics**.
 
-Nếu một event được replay sau khi Catalog đổi, nhưng lần chạy lại dùng reference mới, output có thể khác. Cần version pinning, materialized temporal state hoặc policy tái tính/correction đã xác nhận.
+If an event replays after Catalog changes and the rerun uses the newer reference, outputs drift. Use version pinning, materialized temporal state, or approved recompute/correction policies.
 
-### 13.3. Stream–stream join
+### 13.3. Stream–Stream Join
 
-Hai luồng event đều phát liên tục và có thể đến sai thứ tự:
+Both event streams arrive continuously and out of order:
 
 ```text
 Orders stream --\
@@ -771,31 +771,31 @@ Orders stream --\
 Payments stream-/
 ```
 
-Ở đây không có “bảng phải nhỏ và tĩnh” mặc định để broadcast. Join thường giữ **pending state cả hai phía** theo join key và điều kiện thời gian. Nếu Order lúc 10:02 tới sau Payment lúc 10:03, operator vẫn phải ghép nếu chúng còn trong interval cho phép.
+Neither side is inherently "small and static" for broadcasting. Joins typically retain **pending state on both sides** by join key and time bounds. If an Order at 10:02 arrives after a Payment at 10:03, the operator must still match them while within the allowed interval.
 
-Ví dụ hợp đồng:
+Contract example:
 
 \[
 t_{\mathrm{order}}\le t_{\mathrm{payment}}
-<t_{\mathrm{order}}+10\text{ phút}.
+<t_{\mathrm{order}}+10\text{ minutes}.
 \]
 
-Để dọn một Order chưa match, cần xét watermark/progress của **Payment** và allowed lateness; để dọn một Payment đang chờ, cần xét watermark/progress của **Order** theo khoảng đối xứng phù hợp. **Watermark của worker nhận nhanh không chứng minh phía còn lại đã xong.** Với LEFT/OUTER JOIN, phát unmatched quá sớm có thể đòi retraction khi match đến muộn.
+To expire an unmatched Order, track **Payment's** watermark/progress and allowed lateness; to expire a waiting Payment, track **Order's** watermark/progress symmetrically. **A fast receiver's watermark does not prove the other side has finished.** Under LEFT/OUTER JOIN, emitting unmatched rows too early may require retractions when late matches arrive.
 
-### Broadcast state trong streaming
+### Broadcast State in Streaming
 
-Một số engine có **broadcast state** để gửi các thay đổi reference đến mọi worker. Đây không hoàn toàn giống **broadcast hash join trên snapshot batch**:
+Some engines offer **broadcast state** to send reference updates to every worker. This is not identical to a **batch snapshot broadcast hash join**:
 
-- Reference state được cập nhật qua event/CDC, không chỉ dựng một lần.
-- Các worker có thể nhận update và fact **xen kẽ**; phải xác định thứ tự xử lý, version và activation boundary.
-- Broadcast events cũng có thể replay, bị thiếu hoặc arrive out-of-order; state cần checkpoint và dedup/version guard.
-- Khi phát lại output, phải biết reference version đã tham gia join để tái lập hoặc bù trừ.
+- Reference state updates incrementally via events/CDC rather than building once.
+- Workers can observe updates and facts **interleaved**; specify ordering, versioning, and activation boundaries.
+- Broadcast events themselves can replay, drop, or arrive out of order; state needs checkpoints and dedup/version guards.
+- Replaying outputs requires tracking which reference version participated to reproduce or compensate accurately.
 
-**Không suy luận** rằng broadcast một change stream tự tạo bản snapshot nhất quán toàn cluster. Cần semantics cụ thể của runtime về checkpoint, state update và thứ tự.
+**Never assume** broadcasting a change stream automatically yields a cluster-wide consistent snapshot. Understand your runtime's exact checkpoint, state-update, and ordering semantics.
 
-## 14. Shuffle, owner và rescale: đúng dữ liệu còn phải đúng trạng thái
+## 14. Shuffle, Ownership, and Rescaling: Correct Data Needs Correct State
 
-Một distributed keyed join có thể có các **logical partitions/key groups** độc lập với số worker vật lý:
+Distributed keyed joins often use **logical partitions / key groups** decoupled from physical worker counts:
 
 ```text
 joinKey -> stable hash -> logical partition 17
@@ -808,95 +808,95 @@ rescale / rebalance:
 logical partition 17 -> owner assignment epoch 11 -> Worker B
 ```
 
-Khi chuyển owner:
+When transferring owners:
 
-- Chuyển hoặc restore **hash index, pending join state, dedup markers, version và timers** liên quan.
-- Bàn giao tiến độ nguồn/offset và các output đã commit hoặc đang pending.
-- Ngăn worker cũ ghi kết quả từ epoch cũ sau khi owner mới hoạt động (**fencing**).
-- Bảo đảm tất cả record của cùng key vẫn được xử lý trong cùng miền state sau mapping mới.
+- Move or restore related **hash indexes, pending join state, dedup markers, versions, and timers**.
+- Hand off source progress/offsets and committed or pending outputs.
+- Prevent the old worker from writing stale-epoch results after the new owner takes over (**fencing**).
+- Ensure all records sharing a key still route to the same state domain under the new mapping.
 
-Nếu hai worker cùng tin mình là owner của một partition, chúng có thể phát hai output hoặc sử dụng hai bản reference khác nhau. `HashMap` cục bộ không bảo vệ chống split-brain. Có thể cần coordinator có epoch, lease, state store/sink hỗ trợ conditional write và checkpoint barrier theo runtime.
+If two workers simultaneously believe they own a partition, they can emit duplicate outputs or read different reference copies. A local `HashMap` cannot prevent split-brain. Coordinate via epochs, leases, conditional-write state stores/sinks, and runtime checkpoint barriers.
 
-### Bản ghi đến sai thứ tự khi repartition
+### Out-of-Order Records After Repartitioning
 
-Shuffle không tự xếp event theo **event-time** hay **revision**. Nếu một entity phát v3 rồi v2, chúng gặp cùng owner nhưng owner vẫn phải dùng revision/commit position để chọn trạng thái đúng. Với patch/delta không giao hoán, cần xác định sequence/gap, buffering và replay. Với after-image đầy đủ, version guard ngăn update cũ ghi đè state mới.
+Shuffling does not sort events by **event time** or **revision**. If an entity emits v3 before v2, both reach the same owner, yet the owner must still pick the right state via revision/commit sequence. Non-commutative patches/deltas need sequence tracking, gap buffering, and replay. Full after-images need version guards blocking old updates from overwriting newer state.
 
-### Đồng thời giữa nhiều join owner
+### Concurrency Across Join Owners
 
-Các key khác nhau có thể xử lý song song, nhưng:
+Distinct keys run in parallel, yet:
 
-- Khi downstream group theo **category** (khác join key), nhiều worker sẽ tạo partial results cho cùng category; cần bước merge/repartition đúng.
-- Nếu một transaction cập nhật hai key có invariant chung, partition theo key riêng không tạo transaction giữa hai key.
-- Khi dimension broadcast, mỗi worker có bản sao chỉ **đọc** theo snapshot; update version nên đi qua cơ chế chuyển quyền công bố/activation, không để mỗi thread sửa object mutable chia sẻ tùy ý.
+- When downstream groups by **category** (not the join key), multiple workers emit partials for the same category; add a proper merge/repartition stage.
+- If a transaction updates two keys sharing an invariant, per-key partitioning does not make cross-key updates atomic.
+- With broadcast dimensions, each worker gets a **read-only** snapshot copy; version switches must go through atomic publication/activation rather than threads mutating shared objects.
 
-Một chương trình dùng `parallelStream()` trên một `List` có thể tăng parallelism **trong một JVM** nhưng không tạo shuffle network, partition ownership, checkpoint hay fencing giữa các máy.
+Running `parallelStream()` on a `List` boosts **intra-JVM** parallelism without providing network shuffles, partition ownership, checkpoints, or cross-machine fencing.
 
-## 15. Checkpoint, sink và phép join chạy lại sau lỗi
+## 15. Checkpoints, Sinks, and Retrying Failed Joins
 
-Giả sử task của partition 4 đã join 100.000 purchases và ghi kết quả; task gặp lỗi **sau khi sink commit nhưng trước khi checkpoint nguồn**:
+Suppose partition 4's task joins 100,000 purchases and writes results, failing **after sink commit yet before source checkpoint**:
 
 ```text
 Read partition 4, batch B
-  -> join với Catalog v1
-  -> sink commit enriched rows của B
-  -> CRASH trước commit offset/checkpoint
+  -> join Catalog v1
+  -> sink commits enriched rows for B
+  -> CRASH before committing offset/checkpoint
 
 Restart:
-  -> đọc lại B
-  -> join lại với Catalog v1
-  -> thử ghi lại output B
+  -> re-read B
+  -> re-join Catalog v1
+  -> retry writing output B
 ```
 
-Nếu sink append vô điều kiện, mỗi purchase có thể có hai hàng. Nếu batch được replay với Catalog v2 thay vì v1, cùng một khóa output còn có thể có **nội dung khác**, dẫn đến update lặng lẽ sai. Cần thiết kế **cả hai**: output idempotency và version pinning/correction policy.
+If the sink appends unconditionally, purchases duplicate. If the rerun joins Catalog v2 instead of v1, identical output keys can receive **changed contents**, causing silent bad updates. Design **both**: output idempotency and version pinning/correction policies.
 
-### Khóa idempotency và xác nhận đầu ra
+### Idempotency Keys and Output Confirmation
 
-Một hợp đồng cho enriched output N:1 có thể dùng:
+An N:1 enriched output contract might define:
 
 ```text
 businessKey = (sourceId, purchaseId)
-sourceVersion = purchaseRevision hoặc stable eventId
-referenceVersion = catalogSnapshotId (khi cần reproducibility)
+sourceVersion = purchaseRevision or stable eventId
+referenceVersion = catalogSnapshotId (when reproducibility needed)
 outputSchemaVersion = transformVersion
 output = (businessKey, sourceVersion, referenceVersion,
           category, amountCents, ...)
 ```
 
-Cần quyết định:
+Specify policies for:
 
-- **Replay cùng run/version:** ghi cùng output một lần có hiệu lực, conflict nếu payload khác mà không có giải thích hợp lệ.
-- **Recompute run mới:** thay thế output cũ theo version hoặc publish một snapshot/run mới; không append như giao dịch độc lập.
-- **CDC update/delete:** retract/UPSERT theo entity version, không tự cộng lại sau-image.
-- **Join N:M:** output key phải phân biệt **cặp match** hoặc grain được chọn; chỉ `purchaseId` là không đủ nếu một purchase có nhiều match hợp lệ.
+- **Same-run/version replay:** write the same output effectively once; raise conflict if payload differs without valid reason.
+- **New recompute run:** replace old outputs by version or publish a fresh snapshot/run; never append like an independent transaction.
+- **CDC updates/deletes:** retract/UPSERT by entity version rather than re-adding after-images.
+- **N:M joins:** output keys must distinguish **matching pairs** or the chosen grain; `purchaseId` alone fails when one purchase validly matches multiple rows.
 
-### Bất biến checkpoint
+### Checkpoint Invariants
 
-Checkpoint không được vượt những input mà output tương ứng hoặc nhánh lỗi bắt buộc chưa được xử lý an toàn. Với nhiều partition, có thể cần **vector offsets** và thông tin checkpoint của keyed/broadcast state, thay vì một số duy nhất. Với batch song song, chỉ nâng **contiguous confirmed frontier** khi toàn bộ chunk trước ranh giới đều có kết quả được xác nhận.
+Checkpoints must never advance past inputs whose outputs or required error paths are not safely handled. Across partitions, track **offset vectors** plus keyed/broadcast state checkpoint info rather than one scalar number. In parallel batches, advance the **contiguous confirmed frontier** only when every prior chunk is confirmed.
 
-Một số hệ hỗ trợ transaction kết hợp state, offset và sink; một số chỉ hỗ trợ at-least-once rồi yêu cầu idempotent sink. **Không tự tuyên bố exactly-once end-to-end** chỉ vì đã dùng một phép join phân tán hay một state backend có checkpoint.
+Some systems coordinate transactions across state, offsets, and sinks; others offer at-least-once and require idempotent sinks. **Never claim end-to-end exactly-once** merely because a distributed join uses a checkpointed state backend.
 
-### Cửa sổ lỗi điển hình
+### Typical Failure Windows
 
-| Điểm lỗi | Rủi ro | Phục hồi an toàn |
+| Failure Point | Risk | Safe Recovery |
 |---|---|---|
-| Trước shuffle | Input chưa đến đúng owner | Replay từ source position đã lưu |
-| Trong network exchange | Một số partition nhận thiếu hoặc lặp | Exchange protocol/replay có key và barrier |
-| Sau build index trong RAM | Mất index khi worker chết | Dựng lại từ snapshot đúng version hoặc restore state |
-| Sau join, trước sink | Output mới nằm trong RAM | Replay và tính lại theo snapshot/state nhất quán |
-| Sink commit, checkpoint chưa lưu | Duplicate output khi replay | Upsert/idempotency/transaction |
-| Commit outcome không rõ | Timeout nhưng remote có thể đã ghi | Tra commit marker hoặc retry idempotent |
-| Rescale khi state pending | Event ở owner cũ và owner mới | Fencing + restore checkpoint/state/offset |
-| Chuyển Catalog v1→v2 giữa replay | Output không tái lập | Version pinning hoặc correction path rõ |
+| Before shuffle | Inputs have not reached target owners | Replay from saved source position |
+| During network exchange | Partitions receive missing or duplicate rows | Keyed exchange protocol/replay with barriers |
+| After building in-RAM index | Index lost on worker crash | Rebuild from exact snapshot version or restore state |
+| After join, before sink | New output resides only in RAM | Replay and recompute from consistent snapshot/state |
+| After sink commit, checkpoint unsaved | Duplicate outputs on replay | Upserts/idempotency/transactions |
+| Uncertain commit outcome | Timeout when remote may have committed | Check commit markers or idempotent retry |
+| Rescale with pending state | Events split across old and new owners | Fencing + restore checkpoint/state/offsets |
+| Catalog switches v1→v2 mid-replay | Non-reproducible outputs | Pin versions or define explicit correction paths |
 
-## 16. Backpressure và xử lý lỗi khi join không theo kịp
+## 16. Backpressure and Error Handling When Joins Fall Behind
 
-Một join có thể nghẽn ở bước network shuffle, build dimension index, probe, phát output hoặc ghi sink. Chỉ tăng worker không nhất thiết giải quyết: có thể bị hot key, thiếu băng thông hoặc dimension build quá lớn.
+A join can bottleneck on network shuffle, dimension index building, probing, output emission, or sink writes. Adding workers alone may not help due to hot keys, bandwidth caps, or oversized dimension builds.
 
 ```text
 Source ----> [bounded repartition queue] ----> join owner
                   ^                            |
                   |                            v
-           backpressure upstream      [bounded output buffer]
+           upstream backpressure      [bounded output buffer]
                                                |
                                                v
                                          sink commit
@@ -905,88 +905,88 @@ Source ----> [bounded repartition queue] ----> join owner
                                            checkpoint
 ```
 
-### Chính sách khi đạt giới hạn
+### Policies at Resource Limits
 
-| Điều kiện | Hành động phù hợp | Hành động nguy hiểm |
+| Condition | Proper Action | Dangerous Action |
 |---|---|---|
-| Shuffle queue đầy | Pause nguồn, giới hạn in-flight, retry/batch bền | Drop record rồi commit offset |
-| Broadcast dimension vượt RAM | Fail sớm, chuyển plan nếu có rollback, spill có giới hạn | OOM rồi ghi một phần output như hoàn chỉnh |
-| Một key tạo quá nhiều match | Stream output từng lô, backpressure và quota bytes | Cắt bừa số match mà vẫn báo chính xác |
-| Missing reference | LEFT JOIN null/side output hoặc retry theo policy | Dùng catalog khác tenant |
-| Hai reference cùng key khi N:1 | Quarantine/fail, điều tra nguồn | Lấy ngẫu nhiên bản đầu/cuối |
-| Snapshot khác version giữa workers | Barrier/retry trên cùng snapshot | Trộn output giữa v1 và v2 không metadata |
-| Sink timeout không rõ commit | Tra marker/retry theo stable key | Append lại không có idempotency |
-| Worker/partition mất tiến độ | Restore state và offset theo protocol | Khởi động map rỗng và nhận replay như mới |
+| Shuffle queue full | Pause source, cap in-flight, durable retry/batch | Drop records and commit offsets |
+| Broadcast dimension exceeds RAM | Fail early, switch plan if rollback-safe, bounded spill | OOM and expose partial output as complete |
+| One key generates huge matches | Stream outputs in batches, backpressure, byte quotas | Arbitrarily truncate matches while claiming accuracy |
+| Missing reference | `LEFT JOIN` null/side-output or retry per policy | Substitute another tenant's catalog |
+| Two references for N:1 key | Quarantine/fail, investigate source | Randomly pick first or last |
+| Workers hold mixed snapshot versions | Barrier/retry on unified snapshot | Mix v1 and v2 outputs without metadata |
+| Sink timeout with uncertain commit | Inspect marker/retry by stable key | Append blindly without idempotency |
+| Worker/partition loses progress | Restore state and offsets per protocol | Boot empty map and process replays as fresh |
 
-**Backpressure không tự biến queue RAM thành bền vững.** Nếu source đã ack trước khi dữ liệu được tiếp nhận bền, crash vẫn có thể làm mất input. Quyền sở hữu retry chỉ được chuyển từ nguồn sang stage khác khi giao thức handoff bảo đảm điều ấy.
+**Backpressure does not make RAM queues durable.** If a source acks before downstream takes durable ownership, crashes lose data. Retry responsibility transfers only when the handoff protocol guarantees durability.
 
-### Khi join phải đợi reference
+### When Joins Must Wait for References
 
-Với stream–table enrichment, có thể chọn bỏ unmatched qua LEFT JOIN hoặc **chờ Catalog xuất hiện** nếu nghiệp vụ yêu cầu reference bắt buộc. Nếu chờ, cần:
+In stream–table enrichment, you can emit unmatched via `LEFT JOIN` or **wait for Catalog arrival** if references are mandatory. When waiting:
 
-- Giới hạn số pending theo key, bytes và thời gian.
-- Deadline theo processing-time hoặc watermark/event-time tùy ngữ nghĩa.
-- Xác định cách phát unmatched/quarantine khi hết hạn.
-- Checkpoint pending state để crash không làm mất record.
-- Xử lý reference đến muộn bằng update/retraction nếu output trước đó đã công bố.
+- Cap pending entries by key, bytes, and age.
+- Set deadlines by processing time or event-time watermark depending on semantics.
+- Define unmatched/quarantine emission on expiry.
+- Checkpoint pending state so crashes never drop records.
+- Handle late-arriving references via updates/retractions if provisional outputs already published.
 
-Không tự biến mọi missing reference thành “lỗi tạm thời” rồi giữ dữ liệu vô hạn; cũng không tự drop khi deadline hết nếu hợp đồng yêu cầu đối soát.
+Never convert every missing reference into a "transient error" held indefinitely, nor silently drop rows on expiry if the contract mandates reconciliation.
 
-## 17. Bảo mật và quyền truy cập trong broadcast
+## 17. Security and Access Control in Broadcasts
 
-Phát một bảng nhỏ tới **mọi worker** là một quyết định **phân phối dữ liệu**, không chỉ tối ưu tốc độ. Bảng tham chiếu có thể chứa giá nội bộ, thuộc tính khách hàng hoặc dữ liệu riêng của tenant.
+Replicating a small table to **every worker** is a **data-distribution** decision, not purely a speed tweak. Reference tables may hold internal pricing, customer attributes, or tenant-private data.
 
-Các biện pháp cần cân nhắc:
+Safeguards to evaluate:
 
-- **Giới hạn phạm vi broadcast:** chỉ những worker/job/tenant cần thiết, theo đúng quyền truy cập.
-- **Projection và filter trước broadcast:** chỉ gửi cột/khóa cần cho join; không phát toàn bộ row chứa thông tin nhạy cảm không liên quan.
-- **Tenant-aware key và authorization:** `tenantId` trong join key bảo vệ khỏi ghép nhầm nhưng **không thay thế access control** khi worker có khả năng đọc mọi tenant.
-- **Mã hóa và bảo vệ dữ liệu trung gian:** kênh shuffle/broadcast, storage/cache/checkpoint phù hợp môi trường.
-- **Thu hồi phiên bản và cleanup:** dọn broadcast cache/snapshot cũ theo chính sách retention; không để dữ liệu nhạy cảm còn ở worker không còn quyền sử dụng.
-- **Log/metrics tối thiểu:** tránh in cả payload nhạy cảm hoặc từng ID khách hàng làm metric label có cardinality rất lớn.
+- **Scope broadcasts tightly:** send only to authorized workers/jobs/tenants.
+- **Project and filter before broadcast:** send only join keys and needed columns; strip unrelated sensitive fields.
+- **Tenant-aware keys and authorization:** `tenantId` in join keys prevents mis-joins, yet **never replaces access control** if workers can read across tenants.
+- **Encrypt and protect intermediate data:** secure shuffle/broadcast channels, storage, caches, and checkpoints per environment.
+- **Revoke versions and clean up:** purge old broadcast caches/snapshots per retention; never leave sensitive data on workers no longer authorized.
+- **Minimize logs/metrics:** never log raw sensitive payloads or turn customer IDs into high-cardinality metric labels.
 
-Một broadcast join nhanh nhưng mở rộng quyền truy cập trái phép **không** phải một tối ưu chấp nhận được.
+A fast broadcast join that widens unauthorized data exposure **is not** an acceptable optimization.
 
-## 18. Đo đạc và chọn chiến lược dựa trên dữ liệu thật
+## 18. Measuring and Selecting Strategies From Real Data
 
-Không benchmark chỉ bằng tổng thời gian chạy của hai `List` trong một JVM rồi kết luận broadcast luôn nhanh. Muốn so trên cluster cần đo theo từng stage:
+Never benchmark two in-JVM `List`s and conclude broadcast is always faster. Measure per stage on a cluster:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `fact_rows` / `fact_bytes` sau filter | Kích thước fact thật sự đi vào join |
-| `dimension_rows` / `dimension_bytes` sau filter | Ngưỡng có thể broadcast |
-| `dimension_hash_index_bytes` | RAM thực mỗi bản reference sau build |
-| `shuffle_bytes_sent/received` | Chi phí exchange, tránh đo mỗi tổng file |
-| `broadcast_bytes_per_worker` / `broadcast_wait_time` | Chi phí replicate và barrier |
-| `partition_rows_max/avg` | Skew theo số record |
-| `partition_bytes_max/avg` | Skew theo bytes, phát hiện payload lớn |
-| `hot_key_rows` / `hot_key_latency` | Phát hiện straggler do khóa nóng |
-| `join_matches` / `unmatched_left` / `unmatched_right` | Đối soát kết quả theo loại join |
-| `join_fanout_ratio` | Phát hiện nhân số dòng so với grain mong đợi |
-| `spill_bytes` / `spill_io_latency` | Join vượt RAM, external processing |
-| `join_output_bytes_inflight` | Rủi ro fan-out làm nghẽn sink |
-| `sink_commit_rate` / `sink_ack_latency` | Đo throughput đã ghi bền |
-| `checkpoint_duration` / `restore_duration` | Chi phí phục hồi/đồng bộ |
-| `reference_snapshot_version` | Phát hiện worker dùng version khác |
+| Post-filter `fact_rows` / `fact_bytes` | Actual fact volume entering the join |
+| Post-filter `dimension_rows` / `dimension_bytes` | Broadcast eligibility threshold |
+| `dimension_hash_index_bytes` | Real RAM per built reference copy |
+| `shuffle_bytes_sent/received` | Exchange cost; avoid checking raw file totals alone |
+| `broadcast_bytes_per_worker` / `broadcast_wait_time` | Replication and barrier overhead |
+| `partition_rows_max/avg` | Record-count skew |
+| `partition_bytes_max/avg` | Byte skew, spotting oversized payloads |
+| `hot_key_rows` / `hot_key_latency` | Hot-key straggler detection |
+| `join_matches` / `unmatched_left` / `unmatched_right` | Reconciling results per join type |
+| `join_fanout_ratio` | Spotting row multiplication vs. expected grain |
+| `spill_bytes` / `spill_io_latency` | RAM exhaustion and external processing |
+| `join_output_bytes_inflight` | Risk of fan-out saturating the sink |
+| `sink_commit_rate` / `sink_ack_latency` | Sustained durable write throughput |
+| `checkpoint_duration` / `restore_duration` | Recovery/sync overhead |
+| `reference_snapshot_version` | Catching workers on mismatched versions |
 
-### Quy trình benchmark hợp lý
+### Sound Benchmarking Process
 
-1. Chốt **cùng một snapshot fact và catalog**, cùng chuẩn hóa khóa, filter, loại join và version của transform.
-2. Chạy partitioned và broadcast ở các cấu hình worker khác nhau; đo **network, peak memory, skew, CPU, p95/p99 stage time và sink throughput**.
-3. Bổ sung dữ liệu có **hot key**, reference key trùng, payload lớn, null, nhiều tenant và giá trị thời gian biên.
-4. Đối soát **cùng output grain** trước khi so tốc độ; một plan bỏ unmatched sẽ có vẻ nhanh nhưng sai.
-5. Thử failure: kill worker, restart từ checkpoint, rebalance trong lúc Catalog đổi version.
-6. Khi thay thống kê hoặc number of workers, chạy lại capacity planning; mức “bảng nhỏ” có thể không còn nhỏ.
+1. Pin **identical fact and catalog snapshots**, key normalizations, filters, join types, and transform versions.
+2. Run partitioned and broadcast across worker configs; measure **network, peak RAM, skew, CPU, p95/p99 stage times, and sink throughput**.
+3. Include **hot keys**, duplicate reference keys, large payloads, nulls, multiple tenants, and boundary timestamps.
+4. Reconcile **identical output grain** before comparing speed; a plan dropping unmatched rows looks fast only because it is wrong.
+5. Inject faults: kill workers, restart from checkpoints, and rebalance during Catalog version transitions.
+6. Re-run capacity planning whenever stats or worker counts shift; yesterday's "small table" may no longer be small.
 
-### Không tối ưu sai mục tiêu
+### Avoid Optimizing the Wrong Target
 
-Nếu downstream chỉ cần `EXISTS` hay tổng theo nhóm, đôi khi dùng **semi-join hoặc pre-aggregation** giảm dữ liệu hơn nhiều so với đổi shuffle thành broadcast. Nếu reference luôn được dùng lại ở nhiều job, **cache snapshot** có thể tiết kiệm network; nhưng cần version/retention. Nếu SQL lọc bỏ 99% dimension trước join, cần đánh giá bảng **sau filter**, không phải kích thước nguyên gốc.
+If downstream needs only `EXISTS` or group totals, **semi-joins or pre-aggregation** often shrink data far more than flipping shuffle to broadcast. If a reference is reused across many jobs, **snapshot caching** saves network—with proper versioning/retention. If SQL filters out 99% of a dimension pre-join, size the **post-filter** table rather than raw table size.
 
-## 19. Kiểm thử đúng về mặt dữ liệu và khả năng phục hồi
+## 19. Testing Data Correctness and Recoverability
 
-### Kiểm thử Java trên cùng tập dữ liệu với nhiều số shard
+### Java Tests Across Shard Counts on the Same Dataset
 
-Có thể thêm các kiểm tra sau **bên trong `main` của `JoinStrategiesDemo`**, nơi có sẵn `facts` và `catalog`:
+You can add these checks **inside `JoinStrategiesDemo.main`**, where `facts` and `catalog` are defined:
 
 ```java
 for (int shardCount : List.of(1, 2, 3, 5, 16)) {
@@ -1030,67 +1030,67 @@ if (!versionRejected) {
 }
 ```
 
-**Giới hạn test:** nó chỉ kiểm hai thuật toán trong RAM và một snapshot. Không chứng minh công suất/băng thông, đúng đắn của network exchange, giao dịch sink hay khả năng khôi phục cluster.
+**Test limitation:** this exercises only two in-RAM algorithms over one snapshot. It does not prove capacity/bandwidth, network exchange integrity, sink transactions, or cluster recovery.
 
-### Ma trận kiểm thử tích hợp
+### Integration Test Matrix
 
-| Kịch bản | Dữ liệu hoặc sự cố | Kết quả mong đợi |
+| Scenario | Data or Incident | Expected Outcome |
 |---|---|---|
-| N:1 bình thường | Fact 5 dòng, dimension 3 dòng | LEFT 5 dòng, INNER 4 dòng |
-| Hai tenant dùng cùng SKU | T1/SKU-A và T2/SKU-A | Không trộn BOOK và DEVICE |
-| Reference không tồn tại | P5/SKU-C | LEFT giữ null, INNER loại P5 |
-| Cùng key reference trùng | Hai catalog row T1/SKU-A | Fail N:1 hoặc xử lý N:M đúng hợp đồng |
-| Join N:M | 1.000 trái × 300 phải cùng key | 300.000 cặp nếu mọi cặp hợp lệ; kiểm output quota |
-| Nhiều shard | 1, 2, 3, 5, 16 shard | Cùng kết quả sau chuẩn hóa thứ tự |
-| Null key | Khóa thiếu ở một/both sides | SQL null semantics hoặc reject path đúng |
-| Hash skew | 80% fact cùng key | Phát hiện hot owner, không bỏ cặp |
-| Salting hot key | Fact chia nhiều salt, ref nhân đúng | Mỗi fact match đúng một reference cho N:1 |
-| Broadcast thiếu một worker | Một nút chưa tải Catalog v1 | Không publish output sai/mixed version |
-| Version thay đổi giữa job | v1→v2 trong lúc chạy | Pin/activate theo boundary; output tái lập |
-| Temporal as-of | Purchase trước/sau thay category | Chọn đúng khoảng hiệu lực |
-| RIGHT/FULL với broadcast | Ref có match chỉ trên một worker | Không phát unmatched ref từ worker khác |
-| CDC out of order | Revision 3 trước revision 2 | Không ghi đè ref mới bằng ref cũ |
-| Streaming order/payment lệch | Event time match, arrival lệch | Match khi còn trong allowed lateness |
-| Late event sau cleanup | Đến quá muộn so watermark | Side output/correction, không phát kết quả sai |
-| Worker crash sau shuffle | Một partition chưa hoàn tất | Replay không mất input |
-| Crash sau sink commit | Offset/checkpoint chưa bền | Retry idempotent, không nhân output |
-| Rescale 4→8 worker | Reassign keyed state | Khóa, timers, versions và offsets đúng owner |
-| Fail khi RAM không đủ | Broadcast hash index vượt budget | Fail/spill/fallback an toàn, không OOM không kiểm soát |
-| Network partition | Hai owner cùng nghĩ mình có quyền ghi | Fencing/epoch ngăn stale output |
-| Source replay | Cùng purchaseId/eventId gửi lại | Một tác động trong phạm vi idempotency |
-| Security | Dữ liệu T2 không được chia sẻ cho job T1 | Worker và cache tuân thủ quyền truy cập |
+| Normal N:1 | 5 fact rows, 3 dimension rows | LEFT 5 rows, INNER 4 rows |
+| Two tenants sharing SKU | `T1/SKU-A` and `T2/SKU-A` | BOOK and DEVICE never cross-contaminated |
+| Missing reference | `P5/SKU-C` | LEFT retains null; INNER drops P5 |
+| Duplicate reference key | Two `T1/SKU-A` catalog rows | Fails N:1 or handles N:M per contract |
+| N:M join | 1,000 left × 300 right on same key | 300,000 pairs if valid; output quota enforced |
+| Varying shard counts | 1, 2, 3, 5, 16 shards | Identical results after normalizing order |
+| Null keys | Missing key on one/both sides | SQL null semantics or proper reject path |
+| Hash skew | 80% of facts on one key | Hot owner flagged; no dropped pairs |
+| Hot-key salting | Facts split across salts, ref replicated | Each fact matches exactly one ref in N:1 |
+| Missing broadcast on one worker | One node lacks Catalog v1 | Never publishes mixed/broken version output |
+| Mid-job version change | v1→v2 during execution | Pinned/activated at boundary; reproducible outputs |
+| Temporal as-of | Purchases before/after category change | Exact validity interval selected |
+| RIGHT/FULL with broadcast | Ref matches on only one worker | Never emitted as unmatched from other workers |
+| Out-of-order CDC | Revision 3 before revision 2 | Old revision never overwrites newer ref |
+| Skewed order/payment streams | Event times match, arrivals diverge | Matches within allowed lateness |
+| Late event post-cleanup | Arrives past watermark | Side-output/correction; never corrupts finalized result |
+| Worker crash after shuffle | One partition incomplete | Replay without input loss |
+| Crash after sink commit | Unpersisted offset/checkpoint | Idempotent retry without duplicate output |
+| Rescale 4→8 workers | Reassign keyed state | Keys, timers, versions, and offsets move to right owners |
+| Insufficient RAM failure | Broadcast index exceeds budget | Safe fail/spill/fallback without uncontrolled OOM |
+| Network partition | Two owners claim write authority | Fencing/epoch blocks stale writes |
+| Source replay | Same `purchaseId`/`eventId` redelivered | Single effect within idempotency scope |
+| Security | T2 data restricted from T1 jobs | Workers and caches obey access controls |
 
-### So sánh với bản tham chiếu
+### Comparing Against a Reference
 
-Nên xây **kết quả chuẩn trên một snapshot cố định** bằng một implementation có kiểm cardinality/identity; sau đó so cả hai distributed plans theo:
+Build a **golden result on a fixed snapshot** using an implementation checking cardinality and identity, then compare both distributed plans by:
 
-- Tập `(purchaseId,referenceRowId)` match, hoặc `purchaseId` khi N:1.
-- Số dòng matched/unmatched/invalid theo loại join.
-- Tổng và count **theo đúng grain**, cùng đơn vị, tránh overflow.
-- Các phiên bản reference và nguồn đã sử dụng.
-- Kết quả sau crash/replay bằng kết quả chưa có lỗi.
+- Set of matched `(purchaseId,referenceRowId)` pairs, or `purchaseId` for N:1.
+- Matched/unmatched/invalid counts per join type.
+- Sums and counts **at the exact grain**, in matching units, guarded against overflow.
+- Reference and source versions used.
+- Post-crash/replay result matching the failure-free run.
 
-Đối với join N:M, một `Map<purchaseId,Joined>` là sai cấu trúc vì một purchase có thể xuất hiện nhiều lần hợp lệ; dùng **multiset/row-pair identity có multiplicity** hoặc dữ liệu đã sort theo khóa kết quả để đối soát. Không ép một kế hoạch thành N:1 để làm số dòng hai phía “bằng nhau”.
+For N:M joins, `Map<purchaseId,Joined>` is structurally wrong since one purchase validly appears multiple times; reconcile using **multisets / row-pair identities with multiplicity** or sort by full result key. Never force an N:M plan into N:1 just to make row counts "match."
 
-## 20. Checklist chọn partitioned hay broadcast join
+## 20. Checklist for Choosing Partitioned vs. Broadcast Join
 
-1. **Join semantics** đã rõ: INNER/LEFT/RIGHT/FULL/SEMI/ANTI hay temporal? Outer join có cần thông tin unmatched toàn cục không?
-2. **Join key** có đúng tenant/namespace, null semantics, normalization và partitioner version ở cả hai phía không?
-3. **Cardinality** đã xác minh: dimension unique N:1, hay N:M hợp lệ cần mọi cặp?
-4. **Snapshot/version** của bảng tham chiếu có được pin trên mọi worker, kể cả khi restart/backfill không?
-5. **Fact và dimension đã co-partition** theo cùng key chưa? Shuffle thật sự cần di chuyển bao nhiêu byte?
-6. **Bảng nhỏ sau filter** có vừa RAM từng worker sau deserialize/hash build, khi cùng worker chạy nhiều job không?
-7. **Broadcast network cost** và số bản sao có tính theo số worker/slot thực tế và phiên bản refresh không?
-8. **Skew/hot key** có làm một partition giữ phần lớn data hoặc sinh N:M fan-out khổng lồ không?
-9. **Salting/replication** nếu dùng có đảm bảo mọi match hợp lệ xuất hiện đúng một lần không?
-10. **Streaming** cần stream–table lookup hay stream–stream join có pending state hai phía? Watermark/allowed lateness ra sao?
-11. **CDC/temporal dimension** có version guard, before/after, tombstone, as-of index và historical correction nếu cần?
-12. **Output grain** và phép tổng hợp sau join có được bảo vệ khỏi nhân số dòng và replay không?
-13. **Checkpoint/state/offset** có phục hồi cùng partition owner, reference snapshot, event-time timers và sink state không?
-14. **Retry và sink** có stable output key, idempotency/transaction, kiểm commit outcome không rõ và fencing stale worker không?
-15. **Tài nguyên** có quota memory, hash index, pending join, shuffle, output in-flight, retry và disk spill không?
-16. **Bảo mật** có giới hạn bảng/cột/tenant được broadcast tới worker và cleanup bản copy cũ không?
-17. **Kiểm thử** đã có skew, null, duplicate reference, N:M, RIGHT/FULL, nhiều shard, mixed snapshot, crash/rebalance và output đối soát chưa?
-18. **Benchmark** có so confirmed sink throughput, network bytes, peak worker RAM, tail latency và độ chính xác trên cùng dữ liệu không?
+1. **Join semantics** clear: INNER/LEFT/RIGHT/FULL/SEMI/ANTI or temporal? Do outer joins need global unmatched tracking?
+2. **Join keys** include tenant/namespace, null semantics, normalization, and matching partitioner versions on both sides?
+3. **Cardinality** verified: unique N:1 dimension, or valid N:M needing all pairs?
+4. **Snapshots/versions** of reference tables pinned across every worker, including restarts/backfills?
+5. Are **fact and dimension already co-partitioned** on the same key? How many bytes must actually shuffle?
+6. Does the **post-filter small table** fit each worker's RAM after deserialization/hash build alongside concurrent jobs?
+7. Are **broadcast network costs** and copy counts sized for real worker/slot counts and refresh cadence?
+8. Does **skew/hot keys** overload one partition or trigger massive N:M fan-out?
+9. If using **salting/replication**, does every valid match still appear once?
+10. Does **streaming** need stream–table lookups or two-sided stateful stream–stream joins? How are watermarks/allowed lateness set?
+11. Do **CDC/temporal dimensions** have version guards, before/after images, tombstones, as-of indexes, and historical corrections?
+12. Are **output grain** and downstream aggregates protected against row multiplication and replays?
+13. Do **checkpoints/state/offsets** recover alongside partition owners, reference snapshots, event-time timers, and sink state?
+14. Do **retries and sinks** enforce stable output keys, idempotency/transactions, uncertain-commit checks, and stale-worker fencing?
+15. Are **resources** bounded with quotas for memory, hash indexes, pending joins, shuffle, in-flight outputs, retries, and disk spill?
+16. Does **security** restrict which tables/columns/tenants broadcast to workers and clean up stale copies?
+17. Do **tests** cover skew, nulls, duplicate references, N:M, RIGHT/FULL, varied shards, mixed snapshots, crashes/rebalances, and output reconciliation?
+18. Do **benchmarks** compare confirmed sink throughput, network bytes, peak worker RAM, tail latency, and accuracy on identical data?
 
-**Kết luận:** hai chiến lược join phân tán giải quyết cùng một yêu cầu **đưa dữ liệu cần ghép về cùng nơi**, nhưng thực hiện khác nhau: **partitioned/shuffle join** đưa các bản ghi có cùng khóa ở hai phía tới một owner; **broadcast join** nhân bản bảng tham chiếu nhỏ đến các nút giữ fact lớn. Lựa chọn đúng phụ thuộc chi phí network, RAM từng worker, phân phối khóa, loại join, số match và vòng đời snapshot. Dù chọn cách nào, pipeline DATA_PROCESSING chỉ đáng tin khi giữ nguyên **ngữ nghĩa join và grain**, bảo vệ tenant, xử lý update theo version/event-time, giới hạn state và fan-out, đồng thời phối hợp checkpoint, idempotent sink và đối soát để không mất hoặc nhân dữ liệu khi chạy phân tán.
+**Conclusion:** Both distributed join strategies solve the same requirement—**bringing joinable data together**—yet execute differently: **partitioned/shuffle join** routes matching keys from both sides to one owner; **broadcast join** replicates a small reference table to nodes holding large facts. The right choice depends on network cost, per-worker RAM, key distribution, join type, match cardinality, and snapshot lifecycle. Either way, a DATA_PROCESSING pipeline stays trustworthy only when preserving **join semantics and grain**, isolating tenants, handling versioned/event-time updates, bounding state and fan-out, and coordinating checkpoints, idempotent sinks, and reconciliation so distributed execution neither drops nor duplicates data.

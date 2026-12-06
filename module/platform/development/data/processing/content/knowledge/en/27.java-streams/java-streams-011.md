@@ -1,40 +1,40 @@
-# Phân biệt thứ tự nguồn, forEach và forEachOrdered
+# Distinguishing Source Order, forEach, and forEachOrdered
 
-Trong **DATA_PROCESSING**, một pipeline có thể đọc log sự kiện, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections và Stream API. Khi chuyển `stream()` thành `parallelStream()` để tận dụng CPU, người học thường gặp hiện tượng: cùng một danh sách đầu vào nhưng `forEach` in các phần tử theo thứ tự khác, trong khi `forEachOrdered` lại in đúng thứ tự ban đầu. Vấn đề không chỉ là chuyện hiển thị. Nếu action của `forEach` ghi vào file, cập nhật trạng thái theo phiên bản, gửi API hoặc đánh dấu checkpoint, nhầm lẫn về thứ tự có thể làm dữ liệu sai.
+In **DATA_PROCESSING**, a pipeline may read event logs, normalize, filter, transform, join, group, and aggregate data using Java Collections and the Stream API. When switching `stream()` to `parallelStream()` to utilize more CPUs, learners often observe a surprise: on the same input list, `forEach` prints elements in a different order, whereas `forEachOrdered` prints them in the original order. The issue goes far beyond display formatting. If the `forEach` action appends to a file, applies versioned state updates, calls an API, or records checkpoints, confusion about ordering can corrupt data.
 
-Bài thuộc chương **Java Stream**, tập trung vào **thứ tự gặp phần tử của nguồn** (*encounter order*), hợp đồng của `forEach` và `forEachOrdered`, ảnh hưởng của intermediate operations và parallelism, cùng giới hạn của các bảo đảm thứ tự khi triển khai batch, micro-batch, streaming và xử lý phân tán. Các ví dụ dùng **Java 17**, không mặc định Stream API tự cung cấp broker offset, event-time watermark, transaction hay exactly-once processing.
+This lesson in the **Java Stream** chapter examines **encounter order** of a source, the contracts of `forEach` and `forEachOrdered`, the effects of intermediate operations and parallelism, and the limits of ordering guarantees across batch, micro-batch, streaming, and distributed processing. Examples use **Java 17**, without assuming the Stream API automatically provides broker offsets, event-time watermarks, transactions, or exactly-once processing.
 
-**Nguyên tắc:** `forEachOrdered` tôn trọng **encounter order của pipeline nếu pipeline có thứ tự xác định**. Nó **không tự sắp xếp dữ liệu nguồn không có thứ tự**, **không bảo đảm mọi stage chạy tuần tự**, và **không biến side effect ngoài hệ thống thành một transaction**. Khi nghiệp vụ cần thứ tự khác (như `entityVersion` hay `eventTime`), phải định nghĩa và bảo vệ thứ tự đó ngay trong mô hình dữ liệu/processing contract.
+**Rule:** `forEachOrdered` honors the **pipeline's encounter order if the pipeline has a well-defined order**. It **does not automatically sort unordered source data**, **does not ensure every upstream stage runs sequentially**, and **does not turn external side effects into a transaction**. When business logic needs another ordering (such as `entityVersion` or `eventTime`), define and enforce that order explicitly in your data model and processing contract.
 
-## 1. Ba loại “thứ tự” dễ bị trộn lẫn
+## 1. Three Kinds of "Order" Often Confused
 
-| Khái niệm | Ý nghĩa | Ví dụ | Có phải một loại thứ tự khác không? |
+| Concept | Meaning | Example | Is it a distinct kind of order? |
 |---|---|---|---|
-| **Encounter order** | Thứ tự phần tử được nguồn/pipeline xác định về mặt logic | List `[A,B,C]` | Có, là thuộc tính của stream |
-| **Execution/completion order** | Thứ tự thực tế các lambda/task chạy hoặc hoàn tất | Thread 3 xử lý C trước thread 1 xử lý A | Không nhất thiết bằng encounter order |
-| **Business/event order** | Thứ tự nghiệp vụ yêu cầu để kết quả đúng | Account version 10 → 11 → 12 | Do hợp đồng ứng dụng quyết định |
-| **Source-log order** | Thứ tự bản ghi trong phạm vi partition/log | Topic P2 offset 15 → 16 | Không suy thứ tự toàn cục giữa partitions |
-| **Event-time order** | Thứ tự theo timestamp sự kiện | 10:03 trước 10:04 | Timestamp có thể đến trễ, bị trùng, lệch đồng hồ |
-| **Publication/commit order** | Thứ tự kết quả đã ghi bền vững hoặc công bố | Result rev2 sau rev1 | Không tự suy từ thứ tự gọi callback |
+| **Encounter order** | Logical element order defined by source/pipeline | List `[A, B, C]` | Yes, a property of the stream |
+| **Execution/completion order** | Actual order in which lambdas/tasks execute or finish | Thread 3 handles C before Thread 1 handles A | Not necessarily equal to encounter order |
+| **Business/event order** | Ordering required by business rules for correctness | Account version 10 -> 11 -> 12 | Determined by application contract |
+| **Source-log order** | Record order within a partition/log | Topic P2 offset 15 -> 16 | Does not imply global order across partitions |
+| **Event-time order** | Ordering by event timestamp | 10:03 before 10:04 | Timestamps can arrive late, tie, or suffer clock skew |
+| **Publication/commit order** | Order in which outputs are durably written or published | Result rev2 after rev1 | Cannot be inferred solely from callback invocation order |
 
-Ví dụ một List chứa `[E12,E10,E11]` theo thứ tự đã nhận, trong khi ba event thuộc cùng tài khoản có `entityVersion=12,10,11`. Với List này, encounter order là **E12 → E10 → E11**, nhưng thứ tự nghiệp vụ cần khôi phục là **E10 → E11 → E12**. Gọi `forEachOrdered` trực tiếp trên List vẫn xử lý **sai thứ tự nghiệp vụ**.
+For instance, a `List` contains `[E12, E10, E11]` in receipt order, where all three events belong to the same account with `entityVersion = 12, 10, 11`. For this `List`, encounter order is **E12 -> E10 -> E11**, while business order to reconstruct is **E10 -> E11 -> E12**. Calling `forEachOrdered` directly on the `List` still processes in the **wrong business order**.
 
-**Câu hỏi đầu tiên:** hệ thống có cần giữ thứ tự **nguồn**, thứ tự **theo key/phiên bản**, hay chỉ cần đầu ra tổng hợp **không phụ thuộc thứ tự**?
+**First question:** Does the system need **source order**, **per-key/version order**, or an **order-independent aggregate output**?
 
-## 2. Encounter order là thuộc tính của source và pipeline
+## 2. Encounter Order Is a Property of the Source and Pipeline
 
-Java Stream có thể có hoặc không có *encounter order*. Với một ordered stream, thứ tự này do nguồn và các stage xác định. Nó không phải thuộc tính “ngẫu nhiên” của một phép `forEach`.
+A Java Stream may or may not have an *encounter order*. On an ordered stream, that order is determined by the source and intermediate stages. It is not a random artifact of `forEach`.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> ids = List.of("E1", "E2", "E3");
 Stream<String> ordered = ids.stream();
 ~~~
 
-`List` có thứ tự phần tử nên stream trên được xem là **ordered** theo `E1,E2,E3`.
+`List` has positional element order, so this stream is **ordered** as `E1, E2, E3`.
 
-Ngược lại:
+By contrast:
 
 ~~~java
 Set<String> ids = new HashSet<>(
@@ -42,27 +42,27 @@ Set<String> ids = new HashSet<>(
 Stream<String> source = ids.stream();
 ~~~
 
-`HashSet` **không cam kết thứ tự duyệt cố định theo ngữ nghĩa API**. Việc một JVM tình cờ in `E2,E3,E1` qua nhiều lần không biến thứ tự đó thành hợp đồng. `forEachOrdered` không thể phát minh ra “thứ tự chèn ban đầu” vốn không được nguồn định nghĩa.
+`HashSet` **makes no API guarantee of fixed iteration order**. The fact that one JVM happens to print `E2, E3, E1` across several runs does not turn that into a contract. `forEachOrdered` cannot invent an "original insertion order" that the source never defined.
 
-### Bảng nguồn và đặc tính thường gặp
+### Common Sources and Their Characteristics
 
-| Nguồn | Encounter order dự kiến | Lưu ý |
+| Source | Expected encounter order | Notes |
 |---|---|---|
-| `List.stream()` | Theo index/list order | Có, nếu không chủ động bỏ order |
-| `ArrayList.parallelStream()` | Theo list order | Việc thực thi song song không nhất thiết làm mất encounter order |
-| `Arrays.stream(array)` | Theo index array | Có |
-| `Stream.of(a,b,c)` | Theo thứ tự đối số | Có |
-| `IntStream.range(a,b)` | Theo thứ tự giá trị tăng dần | Có |
-| `LinkedHashSet.stream()` | Theo thứ tự duyệt được hợp đồng collection bảo đảm | Thường theo insertion order |
-| `TreeSet.stream()` | Theo thứ tự comparator | Comparator phải hợp lệ |
-| `HashSet.stream()` | Không có encounter order được bảo đảm | Không dùng để xuất bảng theo thứ tự nghiệp vụ |
-| `HashMap.keySet().stream()` | Không có thứ tự được bảo đảm | `LinkedHashMap` hoặc sort nếu cần |
-| `Stream.generate(supplier)` | Unordered theo hợp đồng API | Đặc biệt lưu ý khi nguồn stateful |
-| Nguồn custom `Spliterator` | Theo đặc tính và contract nguồn | Phải kiểm tra `ORDERED` và cách split/traverse |
+| `List.stream()` | By index/list order | Preserved unless order is explicitly dropped |
+| `ArrayList.parallelStream()` | By list order | Parallel execution does not automatically drop encounter order |
+| `Arrays.stream(array)` | By array index | Yes |
+| `Stream.of(a, b, c)` | By argument order | Yes |
+| `IntStream.range(a, b)` | Ascending value order | Yes |
+| `LinkedHashSet.stream()` | Collection-guaranteed iteration order | Typically insertion order |
+| `TreeSet.stream()` | Comparator order | Comparator must be valid |
+| `HashSet.stream()` | No guaranteed encounter order | Never use to emit business-ordered tables |
+| `HashMap.keySet().stream()` | No guaranteed order | Use `LinkedHashMap` or explicit sorting if needed |
+| `Stream.generate(supplier)` | Unordered per API contract | Especially watch stateful suppliers |
+| Custom `Spliterator` source | Per characteristics and source contract | Verify `ORDERED` flag and split/advance logic |
 
-Không được suy mọi tập hợp kiểu `Set` đều unordered: `LinkedHashSet` và `TreeSet` có thứ tự được định nghĩa. Tương tự, chuyển sang parallel **không tự xóa** thứ tự logic của một List, nhưng có thể khiến **thứ tự gọi action** không còn giống thứ tự logic.
+Do not assume every `Set` is unordered: `LinkedHashSet` and `TreeSet` have defined orders. Similarly, switching to parallel does **not automatically erase** a `List`'s logical order, though it can cause **action execution order** to diverge from logical order.
 
-## 3. `forEach` là terminal operation, không cam kết thứ tự của parallel pipeline
+## 3. `forEach` Is a Terminal Operation with No Order Guarantee on Parallel Pipelines
 
 ~~~java
 List<Integer> data = List.of(1, 2, 3, 4, 5, 6);
@@ -70,7 +70,7 @@ List<Integer> data = List.of(1, 2, 3, 4, 5, 6);
 data.parallelStream().forEach(System.out::println);
 ~~~
 
-Một lần chạy có thể thấy:
+One run might print:
 
 ~~~text
 4
@@ -81,20 +81,20 @@ Một lần chạy có thể thấy:
 3
 ~~~
 
-**Đây chỉ là một cách sắp xếp có thể quan sát**, không phải output bắt buộc. Kết quả có thể khác qua lần chạy, số core, scheduler và kích thước dữ liệu; đôi khi có thể tình cờ đúng `1,2,3,4,5,6`.
+**This is only one observable execution**, not a required output. Output can vary across runs, core counts, schedulers, and input sizes; occasionally it may even happen to print `1, 2, 3, 4, 5, 6`.
 
-Theo hợp đồng Stream API, `forEach` trên parallel pipeline **không bảo đảm** tôn trọng encounter order. Library có thể thực hiện action cho phần tử khác nhau ở các thread hoặc thời điểm khác nhau. Nếu action dùng một state chung, lập trình viên phải tự đảm bảo đồng bộ khi cần.
+Under the Stream API contract, `forEach` on a parallel pipeline gives **no guarantee** of respecting encounter order. The runtime may invoke the action for different elements on different threads or at different times. If the action accesses shared state, the developer is responsible for proper synchronization.
 
-### Với sequential stream thì sao?
+### What About Sequential Streams?
 
 ~~~java
 List<Integer> data = List.of(1, 2, 3);
 data.stream().forEach(System.out::println);
 ~~~
 
-Với nguồn `List` ordered và pipeline tuần tự đơn giản này, cách duyệt thường quan sát là `1,2,3`. Nhưng nếu **thứ tự side effect là hợp đồng thiết kế quan trọng**, hãy thể hiện rõ bằng `forEachOrdered` hoặc, tốt hơn, thiết kế **materialize output theo thứ tự xác định rồi commit có kiểm soát**. Đừng dựa vào hành vi tình cờ khi về sau ai đó thay `stream()` thành `parallelStream()` hay gọi `unordered()`.
+With an ordered `List` source and this simple sequential pipeline, traversal is typically observed as `1, 2, 3`. Still, if **side-effect order is an important design contract**, express it explicitly with `forEachOrdered` or, better yet, **materialize output in a deterministic order and commit under control**. Never rely on incidental sequential behavior that breaks if someone later switches `stream()` to `parallelStream()` or adds `unordered()`.
 
-### Thread-safe không đồng nghĩa đúng thứ tự
+### Thread-Safe Does Not Mean Ordered
 
 ~~~java
 List<Integer> visited =
@@ -103,9 +103,9 @@ List<Integer> visited =
 data.parallelStream().forEach(visited::add);
 ~~~
 
-`synchronizedList` bảo vệ cấu trúc dữ liệu trước truy cập đồng thời nhưng **không bảo đảm các phần tử được thêm theo encounter order**. Thread 2 có thể append phần tử 4 trước thread 1 append phần tử 1; danh sách không bị hỏng nhưng thứ tự có thể khác.
+`synchronizedList` protects the list structure from concurrent access races, yet **does not ensure elements are added in encounter order**. Thread 2 may append `4` before Thread 1 appends `1`; the list stays uncorrupted, while its order can vary.
 
-## 4. `forEachOrdered` bảo đảm gì?
+## 4. What Does `forEachOrdered` Guarantee?
 
 ~~~java
 List<Integer> data = List.of(1, 2, 3, 4, 5, 6);
@@ -113,7 +113,7 @@ List<Integer> data = List.of(1, 2, 3, 4, 5, 6);
 data.parallelStream().forEachOrdered(System.out::println);
 ~~~
 
-Với nguồn List có encounter order và pipeline không phá bỏ thứ tự, output các action theo thứ tự:
+Given an ordered `List` source and a pipeline that preserves order, terminal actions run in order:
 
 ~~~text
 1
@@ -124,15 +124,15 @@ Với nguồn List có encounter order và pipeline không phá bỏ thứ tự,
 6
 ~~~
 
-Đây là **thứ tự thực hiện action cho các phần tử** theo encounter order. Java API còn quy định: *thực hiện action cho một phần tử happens-before việc thực hiện action cho phần tử tiếp theo* trong `forEachOrdered`. Từ đó:
+This is the **order in which the action runs on elements** according to encounter order. The Java API further specifies that *processing one element happens-before processing the subsequent element* in `forEachOrdered`. Consequently:
 
-- Các action terminal có quan hệ **happens-before** giữa những phần tử liên tiếp, giúp duy trì hiệu ứng quan sát theo thứ tự ở ranh giới đó.
-- Library **có thể chọn thread bất kỳ** để thực thi action; `forEachOrdered` không có nghĩa “mọi callback phải chạy trên main thread”.
-- Các thao tác upstream như `map`/`filter` vẫn có thể thực thi song song, hoàn thành không theo thứ tự encounter; chỉ **terminal action** có cam kết thứ tự tương ứng.
-- Nếu nguồn/pipeline **không có encounter order**, không có một thứ tự logic ban đầu để `forEachOrdered` phải giữ. Nó không tự sort hay ổn định HashSet.
-- Cam kết Java về action không thay thế **transaction, durability hoặc thứ tự commit ở một dịch vụ bên ngoài**.
+- Terminal actions form a **happens-before** chain across consecutive elements, preserving ordered visibility at that boundary.
+- The runtime **may execute the action on any thread**; `forEachOrdered` does not mean "all callbacks run on the main thread".
+- Upstream stages like `map`/`filter` can still run in parallel and complete out of encounter order; only the **terminal action** carries this ordering guarantee.
+- If the source/pipeline **lacks an encounter order**, there is no original logical order for `forEachOrdered` to preserve. It does not sort data or stabilize a `HashSet`.
+- Java's action ordering guarantee does not replace **transactions, durability, or commit order in external services**.
 
-### Ví dụ giới hạn thường bị hiểu sai
+### A Commonly Misunderstood Boundary Example
 
 ~~~java
 data.parallelStream()
@@ -144,25 +144,25 @@ data.parallelStream()
                 System.out.println("output " + n));
 ~~~
 
-Các dòng `map 40`, `map 10` v.v. **có thể xen kẽ theo scheduling**; riêng chuỗi `output` của terminal sẽ theo encounter order của các giá trị sau `map`: `10,20,30,40,50,60`. Không dùng log trong `map` để kết luận `forEachOrdered` không giữ thứ tự.
+Lines such as `map 40`, `map 10`, etc. **may interleave by scheduler timing**; meanwhile, the terminal `output` sequence will follow the encounter order of the mapped values: `10, 20, 30, 40, 50, 60`. Never cite log lines inside `map` as proof that `forEachOrdered` failed to keep order.
 
-## 5. So sánh trực tiếp ba trường hợp cơ bản
+## 5. Direct Comparison of Fundamental Cases
 
-| Pipeline | Thứ tự action được bảo đảm? | Ghi chú |
+| Pipeline | Action order guaranteed? | Notes |
 |---|---|---|
-| `list.stream().forEach(action)` | Thông thường quan sát theo List trong pipeline tuần tự; không chọn làm hợp đồng parallel | `forEach` không diễn đạt rõ một ràng buộc ordering khi pipeline thay đổi |
-| `list.parallelStream().forEach(action)` | **Không** bảo đảm theo List | Phụ thuộc lịch thực thi |
-| `list.parallelStream().forEachOrdered(action)` | **Có** theo encounter order của List | Có chi phí phối hợp/sắp thứ tự |
-| `list.stream().forEachOrdered(action)` | **Có** theo encounter order của List | Rõ ý định giữ thứ tự |
-| `hashSet.parallelStream().forEachOrdered(action)` | **Không có thứ tự business/list nào được bảo đảm** | `HashSet` không có encounter order định nghĩa |
-| `list.parallelStream().unordered().forEachOrdered(action)` | **Không còn cam kết thứ tự List** | `unordered()` bỏ ràng buộc encounter order |
-| `list.parallelStream().sorted().forEachOrdered(action)` | **Có** theo thứ tự do `sorted()` thiết lập | Cần kiểm tra comparator, tie-breaker |
+| `list.stream().forEach(action)` | Typically follows `List` in sequential runs; not a parallel contract | `forEach` does not express an ordering constraint if the pipeline changes |
+| `list.parallelStream().forEach(action)` | **No** `List`-order guarantee | Depends on execution schedule |
+| `list.parallelStream().forEachOrdered(action)` | **Yes**, in `List` encounter order | Incurs coordination/ordering overhead |
+| `list.stream().forEachOrdered(action)` | **Yes**, in `List` encounter order | Explicitly signals ordering intent |
+| `hashSet.parallelStream().forEachOrdered(action)` | **No business/list order guaranteed** | `HashSet` has no defined encounter order |
+| `list.parallelStream().unordered().forEachOrdered(action)` | **No longer bound to `List` order** | `unordered()` drops encounter order constraint |
+| `list.parallelStream().sorted().forEachOrdered(action)` | **Yes**, in the order set by `sorted()` | Verify comparator and tie-breakers |
 
-Một lần chạy `unordered().forEachOrdered` vẫn **có thể** vô tình cho ra thứ tự giống List; đó là quan sát chứ không phải bảo đảm. Không viết test đòi kết quả “bắt buộc phải đảo ngược” khi dùng `forEach`: Java không hứa đảo thứ tự, chỉ **không hứa giữ** nó.
+A run of `unordered().forEachOrdered` **can** still happen to print in `List` order; that is an observation, not a guarantee. Never write a test asserting that `forEach` output "must differ from source order": Java does not promise to scramble order, only **not to preserve** it.
 
-## 6. `forEachOrdered` không phải `sorted`
+## 6. `forEachOrdered` Is Not `sorted`
 
-Ví dụ List chứa event theo thứ tự nhận:
+Suppose a `List` holds events in receipt order:
 
 ~~~java
 List<Integer> versions = List.of(12, 10, 11);
@@ -179,9 +179,9 @@ Output:
 11
 ~~~
 
-`forEachOrdered` làm **đúng hợp đồng encounter order** nhưng sai nếu nghiệp vụ yêu cầu cập nhật entity version 10 → 11 → 12.
+`forEachOrdered` obeys the **encounter order contract**, yet fails if the business requires applying entity versions `10 -> 11 -> 12`.
 
-Nếu dữ liệu độc lập và được phép sắp xếp lại:
+If elements are independent and reordering is valid:
 
 ~~~java
 versions.parallelStream()
@@ -197,20 +197,20 @@ Output:
 12
 ~~~
 
-**Chú ý:** `sorted()` thay đổi thứ tự logic bằng comparator, còn `forEachOrdered()` chọn **cách thực hiện terminal action theo thứ tự logic hiện có**. Hai operation giải quyết hai vấn đề khác nhau.
+**Note:** `sorted()` establishes a logical order using a comparator, whereas `forEachOrdered()` chooses **to invoke the terminal action in the current logical order**. The two operations solve different problems.
 
-### Comparator cần giải quyết phần tử đồng hạng
+### Comparators Must Handle Ties
 
-Một ví dụ sắp theo timestamp nhưng có hai event cùng timestamp:
+Suppose we sort by timestamp when two events share the same timestamp:
 
 ~~~text
 E2: 10:03:00
 E1: 10:03:00
 ~~~
 
-Chỉ `sorted(comparing(Event::eventTime))` không xác định thứ tự business của E1 và E2 khi timestamp trùng. Với unordered source, `sorted` không cam kết stability của các phần tử có key bằng nhau. Ngay với ordered source, stable sort giữ encounter order của những phần tử bằng comparator, nhưng **thứ tự nguồn có thể không phải thứ tự nghiệp vụ**.
+`sorted(comparing(Event::eventTime))` alone does not define the business order between `E1` and `E2` when timestamps match. On an unordered source, `sorted` does not guarantee stability for equal keys. Even on an ordered source, a stable sort keeps the encounter order of tied items—yet **source order may not be business order**.
 
-Nếu mục tiêu là deterministic display, dùng tie-breaker có hợp đồng rõ:
+When deterministic display order is required, add an explicit contractual tie-breaker:
 
 ~~~java
 Comparator<Event> displayOrder =
@@ -218,9 +218,9 @@ Comparator<Event> displayOrder =
                   .thenComparing(Event::eventId);
 ~~~
 
-Nếu eventId không duy nhất trong phạm vi đang sort, còn cần một tie-breaker ổn định hơn như tenant/source position hoặc quy tắc conflict. **Không dùng một timestamp để tự suy ra causal order** của state update.
+If `eventId` is not unique within the sort scope, add a stronger tie-breaker such as tenant/source position or a conflict policy. **Never use timestamp alone to infer causal order** of state updates.
 
-## 7. `unordered()` thay đổi cam kết, không bảo đảm hoán vị vật lý
+## 7. `unordered()` Relaxes Guarantees, Not Physical Permutations
 
 ~~~java
 List<Integer> data = List.of(1, 2, 3, 4, 5);
@@ -230,37 +230,37 @@ data.parallelStream()
         .forEachOrdered(System.out::println);
 ~~~
 
-`unordered()` thông báo pipeline **không cần bảo toàn encounter order**. Điều đó có thể cho phép engine tối ưu một số thao tác song song. Nó **không** đồng nghĩa xáo trộn danh sách ngẫu nhiên hoặc bắt buộc đảo thứ tự.
+`unordered()` tells the pipeline it **no longer needs to preserve encounter order**, allowing the engine to optimize certain parallel operations. It does **not** mean randomly shuffling the list or forcing reversal.
 
-Phân biệt:
+Distinguish:
 
-- `unordered()` là **nới lỏng ràng buộc thứ tự** của stream.
-- `sorted()` là thao tác **sắp xếp dữ liệu** theo natural order/comparator.
-- `forEachOrdered()` là **terminal operation giữ encounter order nếu tồn tại**.
-- `forEach()` là **terminal operation không cung cấp bảo đảm thứ tự tương ứng cho parallel stream**.
+- `unordered()` **relaxes ordering constraints** on the stream.
+- `sorted()` **sorts data** by natural order or comparator.
+- `forEachOrdered()` is a **terminal operation preserving encounter order if present**.
+- `forEach()` is a **terminal operation offering no ordering guarantee in parallel streams**.
 
-### Khi nào có thể bỏ order?
+### When Can Order Be Dropped?
 
-Một phép `sum` trên các đơn hàng độc lập có thể không cần thứ tự phần tử về mặt **toán học**, nếu dùng số học và phép kết hợp đúng. Nhưng cùng pipeline có thể có side effects hoặc toán học không kết hợp chính xác (ví dụ cộng `double` sai số theo thứ tự). Vì vậy phải xác định **kết quả mục tiêu** trước khi gọi `unordered()`.
+Summing independent orders may be **mathematically** order-independent when using exact arithmetic and a valid associative combiner. However, the same pipeline might contain side effects or non-associative floating-point math (such as `double` summation rounding). Confirm **the target output contract** before calling `unordered()`.
 
-Không bỏ order đối với delta state, sequence numbers hoặc rule “first event wins” khi thứ tự nguồn thực sự quyết định kết quả.
+Never drop order for delta states, sequence numbers, or "first event wins" rules where source position genuinely decides the outcome.
 
-## 8. Intermediate operations có thể giữ, tạo hoặc thay đổi thứ tự
+## 8. Intermediate Operations Can Preserve, Create, or Alter Order
 
-| Operation | Tác động tới encounter order | Điểm cần nhớ |
+| Operation | Effect on encounter order | Key reminder |
 |---|---|---|
-| `map` | Thường giữ thứ tự logic của từng phần tử đầu ra | Lambda có thể chạy không theo thứ tự khi parallel |
-| `filter` | Giữ thứ tự tương đối của các phần tử còn lại nếu stream ordered | Không tạo thứ tự mới |
-| `flatMap` | Duy trì ngữ nghĩa encounter order khi có order thích hợp | Fanout và stream con phải quản lý tài nguyên |
-| `sorted` | Tạo thứ tự sắp xếp theo comparator | Stable cho ordered stream, unordered không hứa tie stability |
-| `distinct` | Với ordered stream, chọn first occurrence ổn định | Với unordered, có thể chọn đại diện bất kỳ nếu bằng nhau |
-| `limit/skip` | Với ordered stream, tác động theo prefix/position | Parallel ordered có thể phải phối hợp tốn kém |
-| `takeWhile/dropWhile` | Với ordered stream, dựa trên tiền tố thỏa điều kiện | Không phải filter mọi phần tử |
-| `unordered` | Bỏ yêu cầu encounter order | Không có ý nghĩa shuffle |
-| `peek` | Không thay logic order nhưng side effects không được bảo đảm để làm nghiệp vụ | Có thể bị bỏ khi pipeline tối ưu |
-| `parallel/sequential` | Thay đổi chế độ thực thi, không tự định nghĩa ordering mới | Không dùng làm phép sort |
+| `map` | Usually preserves logical element order | Lambdas may execute out of order in parallel |
+| `filter` | Preserves relative order of remaining items if ordered | Creates no new order |
+| `flatMap` | Preserves encounter order semantics when ordered | Manage fan-out and child stream resources |
+| `sorted` | Establishes comparator order | Stable on ordered streams; unordered does not promise tie stability |
+| `distinct` | On ordered streams, stably picks first occurrence | On unordered streams, may pick any equal representative |
+| `limit/skip` | On ordered streams, slices by prefix/position | Parallel ordered can require costly coordination |
+| `takeWhile/dropWhile` | On ordered streams, slices contiguous matching prefix | Not a whole-stream filter |
+| `unordered` | Drops encounter order requirement | Does not mean shuffle |
+| `peek` | Leaves logical order unchanged; side effects unguaranteed for business logic | May be elided under optimization |
+| `parallel/sequential` | Switches execution mode without defining a new ordering | Not a sort operation |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> source = List.of(5, 2, 6, 4, 1, 3);
@@ -275,11 +275,11 @@ List<Integer> b = source.stream()
         .toList(); // [2, 4, 6]
 ~~~
 
-`filter` giữ encounter order của các phần tử còn lại; `sorted` **chủ động thay thứ tự**. Một `toList` trên stream có thứ tự tạo danh sách theo thứ tự logic phù hợp, không giống với `forEach` song song ghi vào shared list.
+`filter` retains the encounter order of surviving items; `sorted` **actively changes order**. Calling `toList` on an ordered stream produces a list in its logical order, unlike parallel `forEach` appending into a shared list.
 
-## 9. Không nhầm thứ tự phần tử trong kết quả với thứ tự thread đã chạy
+## 9. Do Not Confuse Element Order in the Result with Thread Execution Order
 
-Một pipeline song song:
+A parallel pipeline:
 
 ~~~java
 List<Integer> result = List.of(1, 2, 3, 4).parallelStream()
@@ -287,15 +287,15 @@ List<Integer> result = List.of(1, 2, 3, 4).parallelStream()
         .toList();
 ~~~
 
-Với ordered source và intermediate `map` không bỏ order, kết quả List giữ encounter order:
+With an ordered source and an order-preserving `map`, the resulting `List` preserves encounter order:
 
 ~~~text
 [10, 20, 30, 40]
 ~~~
 
-Điều này **không** đòi `map(1)` phải thực thi xong trước `map(2)`. Runtime có thể dùng nhiều task xử lý phần tử khác nhau, rồi ghép output theo order.
+This does **not** require `map(1)` to finish before `map(2)`. The runtime can evaluate elements across multiple worker tasks and assemble the output in order.
 
-Cùng nguồn nhưng:
+Same source, yet:
 
 ~~~java
 List<Integer> output =
@@ -306,35 +306,34 @@ List.of(1, 2, 3, 4).parallelStream()
         .forEach(output::add);
 ~~~
 
-`output` có thể có cùng bốn giá trị nhưng **thứ tự không được bảo đảm**. Nếu muốn List theo order, ưu tiên `toList()` hoặc `collect(...)` có contract tương ứng, thay vì chia sẻ mutable list trong `forEach`.
+`output` holds the same four values, yet **their order is unguaranteed**. If you want an ordered `List`, prefer `toList()` or a contract-appropriate `collect(...)` instead of sharing a mutable list inside `forEach`.
 
-**Điểm quan trọng:** tính đúng của phép xử lý phụ thuộc vào **đầu ra và invariant nghiệp vụ**, không phụ thuộc việc một log `Thread.currentThread()` trông tuần tự hay song song.
+**Key point:** Processing correctness depends on **outputs and business invariants**, not whether `Thread.currentThread()` log lines look sequential or parallel.
 
+## 10. Choosing a Terminal Operation Based on the Output Contract
 
-## 10. Chọn terminal operation dựa trên hợp đồng đầu ra
+Not every task needs `forEachOrdered`. Start by asking **what the output requires**, rather than defaulting to `forEach` to populate a collection:
 
-Không phải bài toán nào cũng cần `forEachOrdered`. Hãy bắt đầu bằng câu hỏi **đầu ra cần gì**, thay vì mặc định dùng `forEach` để xây dựng một collection:
-
-| Mục tiêu | Cách phù hợp | Vì sao? |
+| Goal | Suitable approach | Why? |
 |---|---|---|
-| Tạo List theo thứ tự nguồn | `stream.map(...).toList()` | Terminal tạo List theo encounter order nếu stream có thứ tự |
-| Sắp xếp kết quả theo khóa rõ ràng | `sorted(comparator).toList()` | Thứ tự do business comparator quyết định |
-| In log theo encounter order | `forEachOrdered(logger)` nếu cần | Cam kết action theo order nhưng log không phải audit nghiệp vụ |
-| Ghi tác vụ độc lập không cần order | `forEach` nếu side effect được thiết kế an toàn | Không cần trả phí ordering nhưng vẫn cần idempotency/transaction |
-| Tổng hợp sum/count không cần ghi mỗi phần tử | `collect`/`reduce` thích hợp | Không dùng side effect mutable bên ngoài |
-| Group theo vùng | `Collectors.groupingBy` | Map kết quả **không tự có order key** |
-| Xuất CSV theo vùng | Group, sắp khóa, serialize và commit | Bảo đảm deterministic file order |
-| Áp state delta theo version | Partition/group by key, sort/validate sequence | `forEachOrdered` chỉ giữ thứ tự pipeline đang có |
-| Replay khi lỗi sink | Tạo source stream mới từ snapshot/offset hợp lệ | Stream cũ đã tiêu thụ, không có rollback tự động |
-| Quản lý event-time windows | Engine/state/window + checkpoint | Stream API không sinh watermark/transaction |
+| Build a `List` in source order | `stream.map(...).toList()` | Terminal builds a `List` in encounter order for ordered streams |
+| Sort output by explicit key | `sorted(comparator).toList()` | Order is governed by business comparator |
+| Log in encounter order | `forEachOrdered(logger)` when needed | Sequences actions, though logs are not business audits |
+| Run independent tasks where order doesn't matter | `forEach` if side effects are safely designed | Avoids ordering cost, still needs idempotency/transactions |
+| Aggregate sum/count without per-item writes | Appropriate `collect`/`reduce` | Avoids external mutable side effects |
+| Group by region | `Collectors.groupingBy` | Resulting `Map` does **not automatically order keys** |
+| Export CSV by region | Group, sort keys, serialize, and commit | Guarantees deterministic file order |
+| Apply versioned state deltas | Partition/group by key, sort/validate sequence | `forEachOrdered` only preserves existing pipeline order |
+| Replay on sink failure | Open a new stream from valid snapshot/offset | Old stream is consumed with no auto-rollback |
+| Manage event-time windows | Engine/state/windows + checkpoints | Stream API has no watermarks or transactions |
 
-**Thứ tự kết quả** và **thứ tự hiệu ứng ngoài** không phải một khái niệm. Một phép `collect` có thể tạo List theo encounter order trong khi việc map từng phần tử được thực hiện song song, không tạo được bất kỳ cam kết thứ tự nào cho HTTP requests do lambda tự gửi.
+**Result order** and **external side-effect order** are distinct concepts. `collect` can build an ordered `List` while element mapping runs concurrently, offering zero ordering guarantees for HTTP requests fired inside `map`.
 
-## 11. Java 17: ví dụ độc lập đối chiếu `forEach`, `forEachOrdered` và `toList`
+## 11. Java 17: Self-Contained Demo Contrasting `forEach`, `forEachOrdered`, and `toList`
 
-Ví dụ hoàn chỉnh sau minh họa điều gì **được bảo đảm** và điều gì **chỉ là quan sát không ổn định**. Tải trọng dữ liệu vừa đủ để chạy trong một JVM; không dựa vào việc parallel runtime chắc chắn sử dụng nhiều threads.
+The complete example below illustrates what **is guaranteed** versus what is merely **an unstable observation**. Data size is modest for single-JVM execution; never assume the parallel runtime always uses multiple threads.
 
-Lưu thành `EncounterOrderDemo.java`:
+Save as `EncounterOrderDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -369,8 +368,8 @@ public final class EncounterOrderDemo {
                 .toList();
         System.out.println("SORTED=" + sorted);
 
-        // Thread-safe collector nhận các forEach actions có thể
-        // hoàn tất không theo encounter order.
+        // Thread-safe collector receiving forEach actions that may
+        // complete out of encounter order.
         List<Integer> visited =
                 Collections.synchronizedList(new ArrayList<>());
         source.parallelStream().forEach(visited::add);
@@ -381,16 +380,16 @@ public final class EncounterOrderDemo {
                            .equals(new TreeSet<>(source));
         System.out.println("FOREACH_SAME_MEMBERS=" + sameMembers);
 
-        // HashSet không hứa encounter order:
-        // kiểm tra thành viên, KHÔNG assert thứ tự List.
+        // HashSet does not guarantee encounter order:
+        // verify membership, NEVER assert List order.
         Set<Integer> hashSet = new HashSet<>(source);
         List<Integer> setActions = new ArrayList<>();
         hashSet.stream().forEachOrdered(setActions::add);
         System.out.println("UNORDERED_SOURCE_MEMBERS_MATCH="
                 + new HashSet<>(setActions).equals(hashSet));
 
-        // Grouping trả Map; muốn serialize theo key,
-        // cần sort entry keys riêng.
+        // Grouping yields a Map; to serialize by key,
+        // sort entry keys explicitly.
         String counts = source.stream()
                 .collect(Collectors.groupingBy(
                         n -> n % 2 == 0 ? "EVEN" : "ODD",
@@ -404,7 +403,7 @@ public final class EncounterOrderDemo {
 }
 ~~~
 
-Output mang tính hợp đồng, không in thứ tự không được bảo đảm:
+Contract-backed output omitting non-guaranteed orderings:
 
 ~~~text
 SEQUENTIAL_ORDERED=[5, 2, 6, 4, 1, 3]
@@ -416,18 +415,18 @@ UNORDERED_SOURCE_MEMBERS_MATCH=true
 GROUP_COUNTS=EVEN:3,ODD:3
 ~~~
 
-**Đọc kết quả đúng cách:**
+**Interpreting the output properly:**
 
-1. `SEQUENTIAL_ORDERED` và `PARALLEL_ORDERED` dùng `forEachOrdered`; cả hai giữ encounter order của nguồn `List`.
-2. `PARALLEL_TO_LIST` giữ thứ tự phần tử logic của stream, dù những lambda có thể chạy trên các worker khác nhau.
-3. `SORTED` khác thứ tự List ban đầu vì comparator chủ động sắp xếp.
-4. `FOREACH_SAME_MEMBERS=true` chỉ xác minh **đủ phần tử, không khẳng định thứ tự**. `visited` có thể xuất hiện theo nhiều thứ tự, đôi khi trùng nguồn.
-5. `synchronizedList` làm thao tác ghi thread-safe trong ví dụ, **không** tự tạo thứ tự cho `forEach`.
-6. `UNORDERED_SOURCE_MEMBERS_MATCH` xác minh membership từ HashSet; không đưa thứ tự không có hợp đồng vào output kỳ vọng.
-7. `GROUP_COUNTS` sắp entry theo key trước khi nối chuỗi; không giả định `groupingBy` trả `TreeMap`.
-8. Mọi terminal tiêu thụ **một stream mới** lấy từ `source`; không dùng lại cùng đối tượng `Stream`.
+1. `SEQUENTIAL_ORDERED` and `PARALLEL_ORDERED` use `forEachOrdered`; both preserve the `List` source's encounter order.
+2. `PARALLEL_TO_LIST` preserves logical element order in the stream even though lambdas may run on different workers.
+3. `SORTED` differs from the original `List` because the comparator actively reorders elements.
+4. `FOREACH_SAME_MEMBERS=true` verifies **completeness of members, not order**. `visited` may appear in various orders, occasionally matching the source.
+5. `synchronizedList` makes writes thread-safe here, **without** enforcing `forEach` order.
+6. `UNORDERED_SOURCE_MEMBERS_MATCH` checks membership from the `HashSet` without baking an unguaranteed order into expected output.
+7. `GROUP_COUNTS` sorts entries by key before joining rather than assuming `groupingBy` returns a `TreeMap`.
+8. Every terminal consumes **a fresh stream** from `source`; never reuse the same `Stream` object.
 
-### Một phép thử không nên viết
+### A Test You Should Never Write
 
 ~~~java
 List<Integer> output =
@@ -435,101 +434,101 @@ List<Integer> output =
 
 source.parallelStream().forEach(output::add);
 
-// SAI: không có bảo đảm output phải KHÁC source.
+// WRONG: there is no guarantee that output MUST differ from source.
 assert !output.equals(source);
 ~~~
 
-Phần mềm song song có thể hoàn thành đúng thứ tự chỉ do lịch chạy; test trên **thiếu bảo đảm** phải kiểm tra invariant được hứa như membership/count, không đòi một kết quả vô trật tự cụ thể.
+Parallel code may finish in source order purely by scheduling luck; tests on **lack of an ordering guarantee** must assert promised invariants like membership and count, never demand a specific scrambled order.
 
-## 12. `forEachOrdered` chỉ sắp thứ tự terminal action, không phải toàn bộ xử lý upstream
+## 12. `forEachOrdered` Orders Only the Terminal Action, Not Upstream Stages
 
-Một pipeline có thể chuẩn hóa dữ liệu ở nhiều worker rồi chỉ tuần tự hóa phần in/ghi cuối:
+A pipeline can normalize data across multiple workers and serialize only the final print/write step:
 
 ~~~java
 List<Integer> xs = List.of(1, 2, 3, 4);
 
 xs.parallelStream()
         .map(n -> {
-            // Có thể chạy song song, không theo encounter order.
+            // May execute in parallel, out of encounter order.
             return n * n;
         })
         .forEachOrdered(System.out::println);
 ~~~
 
-Output terminal theo thứ tự `[1,4,9,16]`. Nhưng nếu `map` có side effect:
+Terminal output is `[1, 4, 9, 16]`. Yet if `map` performs side effects:
 
 ~~~java
 xs.parallelStream()
         .map(n -> {
-            auditService.recordExternalEffect(n); // không an toàn
+            auditService.recordExternalEffect(n); // unsafe
             return n * n;
         })
         .forEachOrdered(sink::print);
 ~~~
 
-`forEachOrdered` **không** xếp thứ tự hay transaction hóa những lời gọi `auditService` ở upstream. Các side effects của `map` có thể thực hiện sớm, xen kẽ hoặc trên các threads khác nhau. Java Stream API không hứa một transaction xuyên external DB/API.
+`forEachOrdered` does **not** serialize or wrap upstream `auditService` calls in a transaction. Upstream `map` side effects can run early, interleave, or execute across threads. The Java Stream API promises no transaction across external DBs or APIs.
 
-### `happens-before` không phải `durable-before`
+### `happens-before` Is Not `durable-before`
 
-Quan hệ happens-before là một quy tắc Java Memory Model cho **thứ tự và khả năng nhìn thấy hiệu ứng trong bộ nhớ**, không phải xác nhận:
+A happens-before edge is a Java Memory Model rule governing **in-memory ordering and visibility**, not confirmation that:
 
-- ghi đã fsync ra ổ đĩa;
-- transaction DB đã commit;
-- API remote đã nhận;
-- consumer broker offset đã checkpoint;
-- tất cả reader bên ngoài đã thấy version mới.
+- disk writes were fsynced;
+- a DB transaction committed;
+- a remote API persisted the payload;
+- consumer broker offsets were checkpointed;
+- external readers observe the new version.
 
-Nếu `forEachOrdered` gọi API theo encounter order nhưng network request được gửi async, **thứ tự request hoàn tất ở phía server có thể khác**. Nếu cần commit theo phiên bản, phải có protocol phía sink (conditional version/idempotency/transaction hoặc chờ receipt) thay vì chỉ tin thứ tự bắt đầu action.
+If `forEachOrdered` invokes an API in encounter order using asynchronous requests, **completion order on the server can still differ**. Versioned commits require sink-side protocols (conditional versions, idempotency, transactions, or awaiting receipts) rather than relying on action initiation order.
 
-## 13. `forEachOrdered` có thể làm giảm mức song song hữu ích
+## 13. `forEachOrdered` Can Reduce Effective Parallelism
 
-Giả sử pipeline gồm:
+Consider a pipeline:
 
 ~~~text
 List ordered input
      |
-     +--> map/parse/normalize (CPU-bound, chia nhiều tasks)
+     +--> map/parse/normalize (CPU-bound, split across tasks)
      |
      +--> forEachOrdered(write output)
                           |
-                          +--> action phải tôn trọng order
+                          +--> action must respect order
 ~~~
 
-Các stage upstream có thể được chạy song song, nhưng boundary `forEachOrdered` phải giữ encounter order. Runtime có thể phải **đợi/buffer những kết quả phía sau** nếu phần tử đầu xử lý chậm.
+Upstream stages can run concurrently, yet the `forEachOrdered` boundary must enforce encounter order. The runtime may need to **wait and buffer later results** if an earlier element finishes slowly.
 
-Ví dụ:
+Example:
 
 ~~~text
-E1 xử lý mất 2 giây
-E2 xử lý mất 10 ms
-E3 xử lý mất 10 ms
+E1 takes 2 seconds
+E2 takes 10 ms
+E3 takes 10 ms
 
 forEachOrdered:
-   E2/E3 có thể xử lý xong trước
-   nhưng action E2/E3 không được vượt action E1.
+   E2/E3 may finish computing first
+   but actions for E2/E3 cannot overtake E1's action.
 ~~~
 
-Đây là hiện tượng **head-of-line blocking**: một phần tử phía trước chậm có thể giữ thứ tự terminal, làm tăng latency và nhu cầu buffer. Không mặc định `forEachOrdered` sẽ tăng tốc chỉ vì gọi trên `parallelStream`.
+This is **head-of-line blocking**: a slow leading element stalls the ordered terminal, raising latency and buffer demand. Never assume `forEachOrdered` scales faster just because it is attached to `parallelStream()`.
 
-### Khi nào chi phí là cần thiết?
+### When Is That Cost Justified?
 
-- Xuất báo cáo theo một thứ tự đã cam kết với consumer.
-- Cập nhật trạng thái theo các phiên bản tuần tự **sau khi đã phân loại key và sort chính xác**.
-- Tạo output deterministic phục vụ kiểm thử/đối soát, nếu cần action per record.
-- Những tác vụ mà thứ tự thực sự thuộc hợp đồng.
+- Exporting outputs in an order committed to consumers.
+- Applying sequential state versions **after grouping by key and sorting accurately**.
+- Producing deterministic output for tests/reconciliation when per-record actions are required.
+- Tasks where action order is genuinely part of the contract.
 
-### Khi nào không cần?
+### When Is It Unnecessary?
 
-- Đếm tổng theo vùng, sum/count, xây tập distinct theo phép toán thích hợp.
-- Tạo `List` từ ordered source bằng terminal `toList`, vốn có hợp đồng encounter order.
-- Một batch có thể gom kết quả rồi **sort chỉ lúc publish**.
-- Những side effects đã có idempotent ordering/revision protocol độc lập với source order.
+- Per-region counts, sums/counts, and distinct sets under valid merge operations.
+- Collecting a `List` from an ordered source with terminal `toList()`, which already preserves encounter order.
+- Batches that aggregate freely and **sort only at publication time**.
+- Side effects governed by an idempotent ordering/revision protocol independent of source arrival order.
 
-Đo throughput/latency bằng dữ liệu đại diện; không suy performance chỉ từ chữ `parallel` hay `ordered`.
+Measure throughput/latency on representative data rather than guessing performance from keywords like `parallel` or `ordered`.
 
-## 14. Thứ tự của `collect`, `groupingBy` và các cấu trúc kết quả
+## 14. Ordering of `collect`, `groupingBy`, and Result Structures
 
-Một lỗi thực tế: pipeline xử lý dữ liệu theo thứ tự đúng, nhưng xuất Map theo thứ tự không được bảo đảm.
+A common real-world bug: processing runs cleanly, then a `Map` is printed or serialized in an unguaranteed order.
 
 ~~~java
 Map<String, Long> counts = events.stream()
@@ -540,9 +539,9 @@ counts.forEach((region, count) ->
         System.out.println(region + "=" + count));
 ~~~
 
-`Map.forEach` **không phải** `Stream.forEachOrdered`. Nó duyệt theo thứ tự do Map implementation cung cấp, vốn có thể không xác định nếu dùng `HashMap`. `Collectors.groupingBy` thông thường không cam kết trả loại Map có thứ tự hoặc thread safety.
+`Map.forEach` is **not** `Stream.forEachOrdered`. It iterates in whatever order the `Map` implementation provides—nondeterministic for `HashMap`. Standard `Collectors.groupingBy` does not guarantee an ordered or thread-safe `Map`.
 
-Nếu cần output theo mã vùng:
+To emit sorted by region code:
 
 ~~~java
 Map<String, Long> counts = events.stream()
@@ -555,15 +554,15 @@ counts.forEach((region, count) ->
         System.out.println(region + "=" + count));
 ~~~
 
-`TreeMap` duyệt theo thứ tự comparator của key. Có thể dùng `entrySet().stream().sorted(...)` để đặt thứ tự riêng mà không phụ thuộc container gốc.
+`TreeMap` iterates by its key comparator. Alternatively, sort `entrySet().stream().sorted(...)` explicitly without depending on the source map container.
 
-### `groupingByConcurrent` và thứ tự
+### `groupingByConcurrent` and Ordering
 
-`Collectors.groupingByConcurrent` là collector concurrent và unordered theo đặc tính được cung cấp; các value lists hoặc order trong nhóm không nên bị coi là giữ encounter order khi thu thập song song. Nếu nghiệp vụ cần thứ tự event bên trong mỗi group, phải **sắp xếp hoặc bảo toàn phiên bản theo group** bằng một bước có hợp đồng riêng.
+`Collectors.groupingByConcurrent` is marked concurrent and unordered; value lists or per-group order must not be assumed to preserve encounter order when collected concurrently. If business rules require event order inside each group, **sort or enforce per-group versions** in an explicit contractual step.
 
-### `toList` khác `forEach` xây List thủ công
+### `toList` vs. Building a List via `forEach`
 
-Với ordered source:
+On an ordered source:
 
 ~~~java
 List<String> orderedIds = events.parallelStream()
@@ -571,7 +570,7 @@ List<String> orderedIds = events.parallelStream()
         .toList();
 ~~~
 
-List này theo encounter order. Không thay thế bằng:
+This `List` preserves encounter order. Never replace it with:
 
 ~~~java
 List<String> out =
@@ -581,11 +580,11 @@ events.parallelStream().map(Event::eventId)
         .forEach(out::add);
 ~~~
 
-Dữ liệu có thể đầy đủ mà thứ tự `out` không như mong muốn. Với output muốn sửa được, tạo `new ArrayList<>(orderedIds)` hoặc collector appropriate; không dùng shared mutable list để “tối ưu” một cách nguy hiểm.
+All elements may arrive, yet `out`'s order is uncontrolled. When a mutable result list is needed, construct `new ArrayList<>(orderedIds)` or use an appropriate collector rather than "optimizing" via a shared mutable list.
 
-## 15. Thứ tự theo entity key quan trọng hơn thứ tự global list
+## 15. Per-Entity-Key Order Matters More Than Global List Order
 
-Trong pipeline xử lý state:
+In stateful pipelines:
 
 ~~~text
 T1/A version=2, delta=+50
@@ -594,26 +593,26 @@ T1/A version=1, delta=+100
 T1/A version=3, delta=-20
 ~~~
 
-Encounter order List là `A2,B1,A1,A3`. Gọi `forEachOrdered` giữ nguyên encounter order nhưng **A2 đi trước A1**, gây lỗi nếu state A cần phiên bản liên tục 1→2→3.
+List encounter order is `A2, B1, A1, A3`. Calling `forEachOrdered` preserves encounter order, meaning **A2 runs before A1**, breaking state `A` if it requires sequential versions `1 -> 2 -> 3`.
 
-Một workflow đúng hơn:
+A better workflow:
 
-1. Xác định key đầy đủ `(tenantId,accountId)`; không trộn nhiều tenant có cùng accountId.
-2. Phân loại/partition record theo key, giữ nguồn snapshot và event identity.
-3. Với mỗi key, dùng `entityVersion`/source commit order đáng tin làm chuẩn.
-4. Kiểm tra duplicate/conflict/gaps, không tự bỏ `version=2` khi thiếu `version=1`.
-5. Apply delta theo thứ tự **trong từng key** rồi commit state có revision.
-6. Có thể xử lý **các key độc lập song song** mà không cần giữ một global order giả tạo.
+1. Define the complete key `(tenantId, accountId)`; never mix tenants sharing an `accountId`.
+2. Partition/group records by key while retaining snapshot identity and event identity.
+3. Within each key, treat authoritative `entityVersion`/source commit order as the reference.
+4. Detect duplicates, conflicts, and gaps—never silently drop `version=2` when `version=1` is missing.
+5. Apply deltas in order **per key**, then commit versioned state.
+6. Process **independent keys concurrently** without imposing an artificial global order.
 
-### Không cần global ordering của các key không phụ thuộc nhau
+### Unrelated Keys Need No Global Ordering
 
-A và B có thể xử lý đồng thời nếu business rule không có invariant nối chéo hai tài khoản. Dùng một global `forEachOrdered` có thể tạo head-of-line blocking không cần thiết. Ngược lại, nếu business rule có chuyển tiền từ A sang B cần transaction hai account, chỉ serial hóa một List riêng lẻ không đủ — phải có protocol consistency xuyên key.
+`A` and `B` can process concurrently when business rules have no cross-account invariant linking them. A global `forEachOrdered` introduces needless head-of-line blocking. Conversely, if a transfer between `A` and `B` requires a multi-account transaction, serializing a single `List` is insufficient—enforce cross-key consistency protocols instead.
 
-## 16. Java 17: xử lý delta theo key và version thay vì dựa vào `forEachOrdered` toàn cục
+## 16. Java 17: Processing Deltas by Key and Version Rather Than Global `forEachOrdered`
 
-Chương trình dưới đây lấy dữ liệu đầu vào **cố tình không đúng version order**, nhóm theo key và sort/validate version **trong mỗi group**, sau đó tính số dư. Nó dùng Java Stream/Collections để minh họa: encounter order của List **khác** business order.
+The program below starts with input intentionally **out of version order**, groups by key, sorts/validates versions **within each group**, and computes balances. It demonstrates via Java Streams/Collections that List encounter order **differs** from business order.
 
-Lưu thành `KeyedVersionOrderDemo.java`:
+Save as `KeyedVersionOrderDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -677,29 +676,29 @@ public final class KeyedVersionOrderDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 ACCOUNT_BALANCES={T1/A=130.00, T1/B=10.00}
 INPUT_ORDER=[T1/A/v2, T1/B/v1, T1/A/v1, T1/A/v3]
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Input List có encounter order rõ nhưng **không phải** thứ tự state A cần.
-- `groupingBy` tạo nhóm theo `tenantId/accountId`; không coi Map hoặc từng value List là “đã sắp version”.
-- `sorted(comparingLong(version))` chủ động áp thứ tự **theo từng account**.
-- Kiểm tra `expectedVersion` phát hiện trùng version/gap; không âm thầm dùng `last wins`.
-- `TreeMap` dùng để in key theo thứ tự deterministic, không phải để quyết định causal order của delta.
-- Demo dùng một JVM, tính toán sau khi gom đủ input hữu hạn. Streaming thực cần state owner, nguồn version/gap, late events, retention và checkpoint.
-- `accountKey()` nối bằng ký tự `/` chỉ là cách minh họa key đơn giản; nếu tenant/account có thể chứa dấu `/`, production cần encoding composite key không nhập nhằng.
-- Không lấy kết quả `forEachOrdered` làm bằng chứng đã áp dụng state/sink đúng ở hệ phân tán; còn cần transaction, idempotent event ID và conditional state revision.
+- The input `List` has a clear encounter order, yet it is **not** the order account `A` requires.
+- `groupingBy` groups by `tenantId/accountId`; never treat the `Map` or value `List`s as already version-sorted.
+- `sorted(comparingLong(version))` explicitly enforces ordering **per account**.
+- Checking `expectedVersion` catches duplicate versions and gaps rather than silently falling back to `last wins`.
+- `TreeMap` prints keys deterministically, not to decide causal delta order.
+- This single-JVM demo runs after gathering all finite input. Real streaming requires state owners, version/gap sources, late-event policies, retention, and checkpoints.
+- `accountKey()` joining with `/` is merely an illustrative simple key; if tenant/account strings can contain `/`, production needs an unambiguous composite key encoding.
+- Do not cite `forEachOrdered` output as proof of distributed state/sink application; you still need transactions, idempotent event IDs, and conditional state revisions.
 
-## 17. Ordered/unordered affects `distinct`, `limit`, `skip` và `findFirst`
+## 17. Ordered vs. Unordered Affects `distinct`, `limit`, `skip`, and `findFirst`
 
-Một vài thao tác tưởng độc lập với thứ tự nhưng thực ra có nghĩa khác:
+Several operations that appear order-independent actually behave differently:
 
-### `distinct` và bản ghi trùng
+### `distinct` and Duplicate Records
 
 ~~~java
 List<String> xs = List.of("A", "B", "A", "C");
@@ -708,25 +707,25 @@ System.out.println(xs.stream()
         .distinct().toList());  // [A, B, C]
 ~~~
 
-Với ordered stream, `distinct` giữ **đại diện gặp đầu** theo `equals`. Với unordered stream, một đại diện khác có thể được chọn trong những object được xem là bằng nhau nhưng payload khác các field không tham gia equality; đừng dùng điều đó làm cách chọn “sự kiện mới nhất”.
+On an ordered stream, `distinct` retains the **first-encountered representative** per `equals`. On an unordered stream, any equal object may be picked—even if payloads differ on fields excluded from equality; never rely on that to pick "the latest event".
 
-### `limit/skip` trong parallel
+### `limit`/`skip` in Parallel
 
 ~~~java
 List<Integer> first3 = xsIndex.stream()
         .limit(3).toList();
 ~~~
 
-Nếu `xsIndex` là List ordered, `limit(3)` lấy **ba phần tử đầu theo encounter order**. Với unordered stream, không có ý nghĩa “ba bản ghi đầu của nguồn” giống List. Trên parallel ordered streams, `limit`/`skip` có thể chịu chi phí phối hợp.
+If `xsIndex` is an ordered `List`, `limit(3)` takes the **first three elements by encounter order**. On an unordered stream, there is no notion of "the source's first three records" like a `List`. On parallel ordered streams, `limit`/`skip` can incur coordination costs.
 
-### `findFirst` và `findAny`
+### `findFirst` and `findAny`
 
-- `findFirst` trả phần tử đầu theo encounter order **nếu có**; trên unordered source không có “đầu” được định nghĩa để dựa vào.
-- `findAny` cho phép chọn một phần tử phù hợp bất kỳ, hữu ích khi không cần first và muốn giảm ràng buộc song song.
-- `findFirst` không tự lấy record có `eventTime` nhỏ nhất nếu source chưa sort theo event time.
-- Cả hai là terminal operations: stream đã tiêu thụ, không chạy terminal thứ hai trên cùng object.
+- `findFirst` returns the first element in encounter order **when defined**; on unordered sources there is no defined "first" to rely on.
+- `findAny` may pick any matching element, helpful when "first" is unnecessary and you want looser parallel constraints.
+- `findFirst` does not automatically pick the record with minimum `eventTime` unless the source is sorted by event time.
+- Both are terminal operations: the stream is consumed and cannot run a second terminal.
 
-### `takeWhile` khi nguồn đã sắp mốc thời gian
+### `takeWhile` When a Source Is Time-Ordered
 
 ~~~java
 List<Integer> times = List.of(1, 2, 5, 3, 4);
@@ -738,11 +737,11 @@ System.out.println(times.stream()
         .filter(t -> t < 4).toList());    // [1, 2, 3]
 ~~~
 
-`takeWhile` lấy một **tiền tố** theo encounter order; không phải filter toàn bộ. Trong event stream có dữ liệu đến muộn, không được cắt theo `takeWhile` nếu nguồn chưa có order phù hợp.
+`takeWhile` slices a **prefix** in encounter order rather than filtering the whole stream. In event streams with late arrivals, never slice with `takeWhile` unless the source guarantees appropriate ordering.
 
-## 18. Thứ tự và phép tổng hợp: không phải lúc nào cũng cần action tuần tự
+## 18. Order and Aggregations: Sequential Actions Are Not Always Required
 
-Nhiều aggregate được định nghĩa theo **multiset** dữ liệu, không phụ thuộc encounter order nếu phép gộp đúng:
+Many aggregates are defined over a **multiset** of records, independent of encounter order if the combine rule is sound:
 
 ~~~java
 BigDecimal total = facts.parallelStream()
@@ -750,42 +749,41 @@ BigDecimal total = facts.parallelStream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Với các giá trị `BigDecimal` cùng đơn vị và scale policy phù hợp, phép cộng có tính kết hợp như mong đợi (với dữ liệu/precision thích hợp), giúp xử lý partial reductions.
+For `BigDecimal` values sharing units and scale rules, addition behaves associatively (under appropriate data/precision rules), enabling partial reductions.
 
-Ngược lại:
+By contrast:
 
 ~~~java
 double result = doubles.parallelStream()
         .reduce(0.0, Double::sum);
 ~~~
 
-Floating-point addition **không kết hợp chính xác** do làm tròn: thay thứ tự cộng có thể làm kết quả khác ở bit cuối. `forEachOrdered` không sửa được tính không kết hợp của reduction: nó chỉ là **một terminal khác**, không áp đặt thứ tự tính bên trong `reduce`.
+Floating-point addition is **not strictly associative** due to rounding: changing addition order can alter trailing bits. `forEachOrdered` cannot fix non-associativity in `reduce`: it is merely **a different terminal**, not a way to impose summation order inside `reduce`.
 
-### `Collector` song song cần combiner có nghĩa đúng
+### Parallel `Collector` Requires a Sound Combiner
 
-Nếu dùng `Collector.of` cho count/sum/grouping, supplier tạo accumulator riêng, combiner gộp partials. Không dùng một mutable global accumulator trong `forEach` và giả kết quả được bảo đảm chỉ vì collection ban đầu có thứ tự.
+When using `Collector.of` for count/sum/grouping, the supplier creates isolated accumulators and the combiner merges partials. Never mutate a global accumulator inside `forEach` assuming the ordered source guarantees correctness.
 
-Ví dụ tính average:
+Average example:
 
 ~~~text
 Partition A: sum=100, count=1
 Partition B: sum=300, count=3
 
 Global average = (100+300)/(1+3) = 100
-Không phải average(100/1,300/3)=100 trong mọi ví dụ:
-  nếu B sum=150, count=3:
-    global=(100+150)/4=62.5
-    unweighted average(100,50)=75 -> SAI
+Do not expect average(100/1, 300/3)=100 to hold in general:
+  if B has sum=150, count=3:
+    global = (100+150)/4 = 62.5
+    unweighted average(100, 50) = 75 -> WRONG
 ~~~
 
-Cần giữ `sum + count`, không trung bình của các average khi partition có kích thước khác nhau. Thứ tự output không thay thế quy tắc toán học của phép merge.
+Keep `(sum, count)` rather than averaging averages across unequal partitions. Output ordering never replaces algebraic merge laws.
 
+## 19. `Spliterator.ORDERED` and What Custom Sources Must Uphold
 
-## 19. `Spliterator.ORDERED` và những điều một source custom phải bảo đảm
+Many streams read from a `Spliterator`. The `ORDERED` characteristic indicates the spliterator defines an **encounter order**, not that elements are sorted by value or processed sequentially.
 
-Nhiều stream lấy dữ liệu từ `Spliterator`. Đặc tính `ORDERED` cho biết spliterator có **encounter order được định nghĩa**, không có nghĩa dữ liệu đã sort theo giá trị hay record được processing tuần tự.
-
-Ví dụ kiểm tra đặc tính trực tiếp của nguồn Collection:
+Inspecting a collection's characteristics directly:
 
 ~~~java
 import java.util.List;
@@ -800,30 +798,30 @@ boolean ordered = source.hasCharacteristics(
 System.out.println(ordered); // true
 ~~~
 
-Chú ý:
+Notes:
 
-- `ORDERED` khác `SORTED`: một List có thứ tự vị trí nhưng không nhất thiết sắp theo comparator.
-- `SIZED`/`SUBSIZED` liên quan khả năng xác định/split kích thước, không tạo thứ tự business.
-- `DISTINCT` về tính duy nhất theo equality, không tự tạo dedup scope nghiệp vụ theo `tenantId/eventId`.
-- `IMMUTABLE`/`CONCURRENT` phản ánh đặc tính phù hợp với nguồn/spliterator, không thay thế checkpoint hay database transaction.
-- Custom spliterator báo `ORDERED` nhưng implement `trySplit/tryAdvance` không bảo toàn encounter order có thể làm kết quả sai. **Đặc tính khai báo phải đúng với hành vi nguồn**.
+- `ORDERED` differs from `SORTED`: a `List` has positional order without necessarily being sorted by a comparator.
+- `SIZED`/`SUBSIZED` govern known size and splitting, not business order.
+- `DISTINCT` reflects element uniqueness per equality, not business deduplication scoped by `tenantId`/`eventId`.
+- `IMMUTABLE`/`CONCURRENT` describe source/spliterator concurrency traits, not checkpoints or database transactions.
+- A custom spliterator advertising `ORDERED` whose `trySplit`/`tryAdvance` fails to preserve encounter order breaks correctness. **Declared characteristics must match actual source behavior.**
 
-### Lưu ý khi lấy spliterator từ một Stream
+### Note on Extracting a Spliterator from a Stream
 
 ~~~java
 Stream<String> stream = List.of("A", "B").stream();
 Spliterator<String> spliterator = stream.spliterator();
 ~~~
 
-`Stream.spliterator()` là một **terminal operation** trong ngữ nghĩa one-shot của Stream; sau đó không được sử dụng cùng `stream` với `count()` hoặc `toList()` nữa. Nếu chỉ cần xem đặc tính của một List, dùng trực tiếp `list.spliterator()` như ví dụ đầu.
+`Stream.spliterator()` is a **terminal operation** under single-use stream rules; afterward you cannot call `count()` or `toList()` on the same `stream`. If you only want to inspect a `List`'s characteristics, call `list.spliterator()` directly as above.
 
-### “Được đánh dấu ordered” chưa đủ cho nghiệp vụ
+### "Marked Ordered" Is Insufficient for Business Logic
 
-Một file log có thể có thứ tự dòng xác định nhưng các event bên trong **không** được sắp theo `eventTime`. Một DB query không có `ORDER BY` không cung cấp thứ tự row được đảm bảo chỉ vì driver trả rows theo một chuỗi dễ quan sát. Muốn business order, dùng nguồn hoặc truy vấn có hợp đồng cụ thể, rồi verify key/sequence sau khi đọc.
+A log file has deterministic line order, yet events inside **are not** necessarily sorted by `eventTime`. A DB query lacking `ORDER BY` makes no row-ordering promise merely because the driver returns rows in a repeatable-looking sequence. When business order matters, use a source or query with an explicit ordering contract and verify key/sequence post-read.
 
-## 20. Thứ tự nguồn file, đọc lười và vòng đời tài nguyên
+## 20. File Source Order, Lazy Reading, and Resource Lifecycle
 
-Một stream từ `Files.lines` cho phép xử lý các dòng file theo thứ tự logic dòng đọc được. Với file-backed stream, yêu cầu **đóng tài nguyên** là riêng biệt với chuyện `forEachOrdered`.
+A `Stream<String>` from `Files.lines` reads lines in file order. With file-backed streams, **closing resources** is separate from `forEachOrdered`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -843,16 +841,16 @@ try (Stream<String> lines =
 }
 ~~~
 
-Snippet giả định `data/orders.jsonl` tồn tại và đọc được. Nó in những dòng còn lại theo encounter order của file, nhưng:
+This snippet assumes `data/orders.jsonl` exists and is readable. It prints remaining lines in file encounter order, yet:
 
-- Không bảo đảm mọi `map` chạy cùng thread hoặc theo thời gian tuyến tính.
-- `Files.lines` có thể có overhead riêng khi chia/split file để chạy parallel.
-- In ra stdout có thể là bottleneck khiến parallel không hiệu quả.
-- `try-with-resources` đóng stream và file handle, kể cả khi terminal ném exception.
-- Phần tử/file dòng lỗi có thể làm terminal thất bại; không dùng lại stream sau đó.
-- Nếu file thay đổi trong lúc đọc hoặc giữa hai lần chạy, không thể suy kết quả tái hiện giống nhau; cần immutable file version/snapshot khi nghiệp vụ yêu cầu.
+- It does not guarantee `map` runs on one thread or sequentially in time.
+- `Files.lines` may incur splitting overhead when run in parallel.
+- Printing to `stdout` can bottleneck parallel execution.
+- `try-with-resources` closes the stream and file handle even if the terminal throws.
+- A bad line/element can fail the terminal operation; the stream cannot be reused afterward.
+- If the file changes mid-read or between runs, reproducible results are unguaranteed; use immutable file versions/snapshots when required.
 
-### Không lấy “thứ tự đọc dòng” làm causal order của event
+### Never Mistake "Line Read Order" for Causal Event Order
 
 ~~~text
 File line 1: entity A version=3
@@ -860,11 +858,11 @@ File line 2: entity A version=1
 File line 3: entity A version=2
 ~~~
 
-`forEachOrdered` theo đúng thứ tự dòng sẽ thực hiện 3 → 1 → 2. Nếu state đòi 1 → 2 → 3, cần xác định snapshot/range rồi **sort/validate version**, hoặc dựng pipeline keyed-state phù hợp. Nếu dữ liệu quá lớn không thể sort toàn bộ trong RAM, dùng external sort hoặc engine xử lý state/sorted partitions có kiểm chứng.
+`forEachOrdered` in line order executes `3 -> 1 -> 2`. If state requires `1 -> 2 -> 3`, capture a consistent snapshot/range and **sort/validate versions**, or build an appropriate keyed-state pipeline. When data exceeds memory for sorting, use external sorting or a verified partitioned state engine.
 
-## 21. Batch processing: sắp xếp ở ranh giới công bố thay vì phụ thuộc action order
+## 21. Batch Processing: Sort at the Publication Boundary Instead of Relying on Action Order
 
-Một pipeline batch có thể tận dụng parallelism để chuẩn hóa nhiều fact độc lập, tổng hợp và **chỉ định nghĩa thứ tự xuất cuối cùng**:
+A batch pipeline can normalize independent facts in parallel, aggregate them, and **define output ordering only at the end**:
 
 ~~~text
 Immutable input snapshot
@@ -877,7 +875,7 @@ Immutable input snapshot
     -> atomic publish
 ~~~
 
-Ví dụ về thứ tự xuất ổn định:
+Deterministic output ordering example:
 
 ~~~java
 Map<String, BigDecimal> byRegion = facts.parallelStream()
@@ -896,24 +894,24 @@ List<String> csvRows = byRegion.entrySet().stream()
         .toList();
 ~~~
 
-Ở đây **không cần `forEachOrdered` cho từng record đầu vào**. Kết quả group theo multiset, còn thứ tự CSV theo `region` được xác định tại bước cuối. Nếu cần byte-identical output, còn phải ghim decimal/currency formatting, charset, newline, field escaping, schema, source/rule/reference versions và cả metadata.
+Here **no `forEachOrdered` is needed per input record**. Groups aggregate as multisets, and CSV ordering by `region` is established in the final step. For byte-identical output, also pin decimal/currency formatting, charset, line endings, field escaping, schema, source/rule/reference versions, and metadata.
 
-### Không coi `forEachOrdered` là atomic publish
+### Never Treat `forEachOrdered` as Atomic Publishing
 
 ~~~java
 csvRows.parallelStream()
         .forEachOrdered(sink::appendLine);
 ~~~
 
-Thứ tự gọi `appendLine` có thể theo List, nhưng **không có transaction tổng thể**: một lỗi tại dòng cuối có thể để lại file chưa hoàn chỉnh. Hệ batch nên ghi vào staging file/prefix, kiểm tra checksum/count và chỉ **công bố manifest/snapshot** khi mọi phần bắt buộc hoàn tất.
+`appendLine` may be called in `List` order, yet **there is no whole-file transaction**: a failure on the final line leaves a partial file behind. Batch jobs should write to a staging file/prefix, verify checksums/counts, and **publish the manifest/snapshot atomically** only once all required pieces succeed.
 
-### Lỗi một chunk trong hệ phân tán
+### One Chunk Failure in Distributed Systems
 
-Nếu chunk C3 hoàn thành trước C1, coordinator có thể merge các partials theo một toán tử kết hợp mà không cần chờ thứ tự hoàn tất. Nhưng khi công bố version cuối, phải kiểm tra **đủ chunk IDs, không merge hai retry attempts cùng chunk** và output sort theo contract. `forEachOrdered` trong mỗi JVM worker không tạo một order toàn cục xuyên cluster.
+If chunk `C3` finishes before `C1`, a coordinator can merge partials with an associative operator without waiting for completion order. Still, before publishing the final version, verify **all chunk IDs are present, never merge two retry attempts of the same chunk**, and sort output per contract. Per-JVM `forEachOrdered` on workers creates no cluster-wide order.
 
-## 22. Streaming: thứ tự log theo partition không phải thứ tự toàn cục
+## 22. Streaming: Per-Partition Log Order Is Not Global Order
 
-Giả sử topic `orders` có hai partitions:
+Suppose topic `orders` has two partitions:
 
 ~~~text
 P0: offset 10 -> E_A1
@@ -923,31 +921,31 @@ P1: offset 20 -> E_B1
     offset 21 -> E_B2
 ~~~
 
-Có thứ tự **trong mỗi partition log** theo offset. Không có bảo đảm rằng P0/offset 11 diễn ra trước P1/offset 20 chỉ vì 11 nhỏ hơn 20 hoặc một worker đọc P0 trước.
+Order exists **within each partition log** by offset. There is no guarantee `P0/offset 11` occurred before `P1/offset 20` simply because `11 < 20` or one worker polled `P0` earlier.
 
-### Khi đưa hai partitions vào một List
+### Combining Two Partitions into One List
 
 ~~~text
-Collector/micro-batch thấy:
+Collector/micro-batch observes:
 [E_B1(P1/20), E_A1(P0/10), E_A2(P0/11), E_B2(P1/21)]
 ~~~
 
-Nếu tạo `list.stream().forEachOrdered(...)`, ta sẽ giữ **encounter order của List đã thu thập**: B1 → A1 → A2 → B2. Nó **không tạo được thứ tự toàn cục được broker bảo đảm**, cũng không tự chứng minh thứ tự event time.
+Calling `list.stream().forEachOrdered(...)` preserves the **collected `List`'s encounter order**: `B1 -> A1 -> A2 -> B2`. It **does not establish a broker-guaranteed global order**, nor does it prove event-time order.
 
-### Thiết kế theo key nếu cần causal order
+### Design by Key When Causal Order Is Needed
 
-- Partition/key routing theo `tenantId/entityId` hoặc hợp đồng state ownership tương đương.
-- Per-key sequence/version rõ, kiểm tra gaps và duplicates.
-- Không để cùng key xử lý đồng thời các delta không có commutative semantics.
-- Nếu rescale thay đổi mapping, phải tính migration, fencing/epoch, offset và keyed-state checkpoint.
-- Nếu join hai nguồn, co-partition đòi cùng key/serializer/partitioning semantics hoặc cần repartition/broadcast/lookup phù hợp.
-- Thứ tự key logic có thể không trùng hoàn toàn với event-time ordering, nhất là khi có sự kiện muộn/backfill.
+- Route/partition by `tenantId/entityId` or an equivalent state-ownership contract.
+- Enforce explicit per-key sequence/version numbers, checking gaps and duplicates.
+- Never process non-commutative deltas for the same key concurrently.
+- When rescaling changes partition mapping, handle migration, fencing/epochs, offsets, and keyed-state checkpoints.
+- When joining two sources, co-partitioning requires matching keys, serializers, and partitioners, or explicit repartition/broadcast/lookup logic.
+- Logical key order may still diverge from event-time order under late events or backfills.
 
-**Java `parallelStream` chỉ chạy trong JVM**, không tự cấp consumer-group ownership, shuffle hay một total order trên distributed topic.
+**Java `parallelStream` runs inside one JVM** and does not provide consumer-group ownership, shuffles, or a distributed topic total order.
 
-## 23. Event time, watermark và “first” không thể suy từ `forEachOrdered`
+## 23. Event Time, Watermarks, and "First" Cannot Be Inferred from `forEachOrdered`
 
-Một event có thể:
+Events may look like:
 
 ~~~text
 E1: eventTime=10:03, arrivalOrder=1
@@ -955,27 +953,27 @@ E2: eventTime=10:01, arrivalOrder=2
 E3: eventTime=10:02, arrivalOrder=3
 ~~~
 
-`forEachOrdered` trên List theo arrival order phát E1 → E2 → E3. Nếu yêu cầu lập báo cáo theo event time, cần quy tắc **sắp theo eventTime có tie-breaker** và **chính sách completeness/late events**.
+`forEachOrdered` on the arrival-ordered `List` emits `E1 -> E2 -> E3`. To report by event time, you need **sorting by `eventTime` with a tie-breaker** and a **completeness/late-event policy**.
 
-Với stream không kết thúc, thường không thể đợi toàn bộ tương lai để sort mọi sự kiện. Engine xử lý event-time cần window, watermark/allowed lateness, state và correction/retraction policy. `sorted()` toàn bộ stream vô hạn có thể không kết thúc; `forEachOrdered()` không tự giải quyết tình trạng thiếu event tương lai.
+On an unbounded stream, you generally cannot wait for the entire future to sort all events. Event-time engines require windows, watermarks/allowed lateness, state, and correction/retraction policies. Calling `sorted()` on an infinite stream may never finish; `forEachOrdered()` does not resolve missing future events.
 
-### Ví dụ ranh giới cửa sổ
+### Window Boundary Example
 
 ~~~text
 Tumbling window [10:00,10:05):
-  E1 at 10:04:59 -> window cũ
-  E2 at 10:05:00 -> window kế tiếp
+  E1 at 10:04:59 -> older window
+  E2 at 10:05:00 -> next window
 ~~~
 
-Một event đến muộn lúc 11:00 nhưng có `eventTime=10:03` vẫn thuộc window cũ theo hợp đồng, không thuộc window 11:00 chỉ vì lúc đó nó mới được `forEachOrdered` xử lý.
+An event arriving at `11:00` with `eventTime=10:03` still belongs to the earlier window by contract—never to the `11:00` window merely because `forEachOrdered` processed it then.
 
-### `findFirst` không phải “sự kiện đến sớm nhất”
+### `findFirst` Is Not "Earliest Event"
 
-`findFirst` trên List lấy phần tử đầu của **encounter order**; không phải event có timestamp nhỏ nhất. Muốn “earliest by event time” trong snapshot hữu hạn, dùng comparator với tie-breaker phù hợp, kết hợp validation nguồn; với streaming vô hạn cần policy xử lý lateness thay vì một terminal tùy ý.
+`findFirst` on a `List` returns the first element in **encounter order**, not the minimum timestamp. For "earliest by event time" on a finite snapshot, use an explicit comparator with tie-breakers and source validation; on unbounded streams, use lateness policies rather than an arbitrary terminal call.
 
-## 24. Side effects, thứ tự commit và idempotency
+## 24. Side Effects, Commit Order, and Idempotency
 
-Một điểm dễ sai khi thấy `forEachOrdered` in đúng thứ tự:
+A subtle trap after seeing `forEachOrdered` print in order:
 
 ~~~java
 events.parallelStream()
@@ -983,17 +981,17 @@ events.parallelStream()
                 paymentApi.charge(event.paymentId(), event.amount()));
 ~~~
 
-Lời gọi `charge` được kích hoạt theo encounter order của pipeline, nhưng:
+`charge` calls are initiated in pipeline encounter order, yet:
 
-- Không có transaction chung qua nhiều API calls.
-- Một call có thể timeout **sau khi server đã commit**; retry có nguy cơ trừ tiền hai lần.
-- API có thể xử lý bất đồng bộ và trả receipt/commit theo thứ tự khác.
-- Logic upstream có thể đã tạo ra bản ghi trùng hoặc sai version.
-- Không có broker ACK hay durable checkpoint đi kèm Stream terminal.
+- There is no multi-call distributed transaction.
+- A call can time out **after the server already committed**; retrying risks double charging.
+- The API may execute asynchronously and return/commit receipts out of order.
+- Upstream logic might already have produced duplicates or out-of-order versions.
+- No broker ACK or durable checkpoint accompanies the Stream terminal.
 
-**Không dùng stream terminal làm cơ chế thực hiện thanh toán/side effects quan trọng mà thiếu idempotency và giao thức nghiệp vụ.** Với xử lý dữ liệu, nên tạo một `Result` có stable key/version, rồi dùng outbox/transaction/conditional write và kiểm chứng receipts.
+**Never execute critical payment/side-effect work inside a Stream terminal without idempotency and business protocols.** Instead, produce `Result` values with stable keys/versions, use an outbox/transaction/conditional write, and verify commit receipts.
 
-### Một ví dụ nguy hiểm khác: update counter
+### Another Risky Pattern: Counter Updates
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -1002,11 +1000,11 @@ events.parallelStream()
         .forEachOrdered(e -> counter.incrementAndGet());
 ~~~
 
-Đếm theo action có thể cho số lượng sau terminal trong một ví dụ nhỏ, nhưng business correctness không được đo bằng số callback nếu pipeline có short-circuit, duplicate events hoặc stream nguồn không đúng. Dùng `count` hoặc một collector để tính count trên tập logic đúng, và **đối soát ở sink theo event identity**.
+Incrementing in an action counts invocations in a toy snippet, yet business correctness must not rely on callback counts if a pipeline short-circuits, sees duplicate events, or misreads sources. Use `count` or a collector over the logical set, and **reconcile at the sink by event identity**.
 
-### Checkpoint frontier
+### Checkpoint Frontier
 
-Nếu source P0 offset 10,11,12 được xử lý async:
+If partition `P0` offsets `10, 11, 12` execute asynchronously:
 
 ~~~text
 10 -> committed
@@ -1014,171 +1012,171 @@ Nếu source P0 offset 10,11,12 được xử lý async:
 12 -> committed
 ~~~
 
-Checkpoint theo kiểu `nextOffset` **không được vượt 11** cho đến khi record 11 có kết quả durable đúng chính sách. Kể cả khi một `forEachOrdered` đã **gọi** sink theo thứ tự 10→11→12, một sink async vẫn có thể chưa commit 11. Cần theo dõi **committed frontier** theo partition, không nhầm action invocation order với commit.
+A `nextOffset` checkpoint **must not pass `11`** until record `11` reaches a durable contractual outcome. Even if `forEachOrdered` **invoked** the sink in `10 -> 11 -> 12` order, an async sink may not have committed `11` yet. Track the **committed frontier** per partition; never confuse action invocation order with commit order.
 
-## 25. Hiệu năng: khi nào giữ order thực sự đáng giá?
+## 25. Performance: When Is Preserving Order Worth It?
 
-Một số nguồn khác nhau:
+Workload tradeoffs vary:
 
-- In `List` nhỏ 10 phần tử: `forEachOrdered` có thể tiện và overhead không đáng kể.
-- CPU parse độc lập trên hàng triệu rows: cho upstream chạy song song, nhưng dùng `toList`/collector/output sort nếu business yêu cầu deterministic artifact.
-- File/DB sink theo từng record: thường bottleneck nằm ở I/O, transaction và backpressure; `forEachOrdered` có thể vô tình serial hóa writes.
-- Global reduce không cần order: `reduce/collect` có thể hợp lý hơn action theo từng record.
-- Update state theo key: giữ order **trong key**, cho phép xử lý các key khác nhau đồng thời.
-- Ordered parallel `limit/distinct/skip` có thể cần phối hợp phức tạp hơn unordered pipeline, nhưng bỏ order chỉ khi semantics cho phép.
+- Printing a small 10-element `List`: `forEachOrdered` is convenient with negligible overhead.
+- CPU-heavy independent parsing across millions of rows: let upstream run in parallel, then use `toList`/collectors/output sorting if deterministic artifacts are required.
+- Per-record file/DB sinks: bottlenecks typically sit in I/O, transactions, and backpressure; `forEachOrdered` can inadvertently serialize writes.
+- Order-independent global reductions: `reduce`/`collect` make more sense than per-item actions.
+- Keyed state updates: preserve order **within each key**, letting different keys run concurrently.
+- Parallel ordered `limit`/`distinct`/`skip`: coordination costs exceed unordered pipelines, yet drop order only when semantics allow.
 
-### Đo đúng end-to-end
+### Measuring End-to-End Properly
 
-| Metric | Giúp trả lời |
+| Metric | Helps answer |
 |---|---|
-| `input_records_per_second` | Source cung cấp bao nhiêu phần tử |
-| `terminal_actions_per_second` | Terminal thực sự gọi bao nhiêu action |
-| `sink_committed_records_per_second` | Có bao nhiêu record bền vững đã được ghi |
-| `p95/p99_processing_latency` | Có phần tử đầu nào gây head-of-line blocking |
-| `ordered_stage_queue_bytes` | Order boundary cần buffer bao nhiêu dữ liệu |
-| `worker_cpu_utilization` | Upstream có dùng CPU hiệu quả |
-| `sink_write_latency_seconds` | Ghi output có nghẽn không |
-| `backpressure_seconds_total` | Nguồn có bị giảm tốc bởi downstream |
-| `reordered_or_version_conflicts_total` | Source/business order có bị vi phạm |
-| `missing_offset_frontier_gaps` | Có record đã gọi xử lý nhưng chưa commit |
+| `input_records_per_second` | How fast the source supplies elements |
+| `terminal_actions_per_second` | How many actions the terminal invokes |
+| `sink_committed_records_per_second` | How many records durably persist |
+| `p95/p99_processing_latency` | Whether slow leading items cause head-of-line blocking |
+| `ordered_stage_queue_bytes` | How much memory the order boundary buffers |
+| `worker_cpu_utilization` | Whether upstream uses CPUs effectively |
+| `sink_write_latency_seconds` | Whether output writes are bottlenecked |
+| `backpressure_seconds_total` | Whether downstream slows the source |
+| `reordered_or_version_conflicts_total` | Whether source/business ordering is violated |
+| `missing_offset_frontier_gaps` | Whether invoked records remain uncommitted |
 
-Không tối ưu chỉ theo số threads hoặc thời gian in `println`. Thử một cấu hình ordered/unordered trên **cùng snapshot và cùng hợp đồng đúng dữ liệu**, so throughput **đã commit**, RAM, latency và tính đầy đủ của kết quả.
+Never tune based solely on thread counts or `println` speed. Compare ordered vs. unordered designs over **the same snapshot and correctness contract**, tracking committed throughput, memory, latency, and completeness.
 
-## 26. Ma trận kiểm thử thứ tự nguồn và terminal operations
+## 26. Testing Matrix for Source Order and Terminal Operations
 
-| Ca thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 |---|---|---|
-| List tuần tự | `List[3,1,2].stream().forEachOrdered` | Action theo `3,1,2` |
-| List parallel ordered | `parallelStream().forEachOrdered` | Vẫn `3,1,2` |
-| List parallel forEach | `parallelStream().forEach` | Đủ phần tử, **không assert order** |
-| Parallel forEach tình cờ đúng | Output bằng List một lần | Test vẫn hợp lệ; không suy bảo đảm |
-| HashSet ordered terminal | `HashSet.stream().forEachOrdered` | Không tự có insertion/business order |
-| LinkedHashSet | `LinkedHashSet.stream().forEachOrdered` | Theo thứ tự duyệt do collection bảo đảm |
-| TreeSet | `TreeSet.stream().forEachOrdered` | Theo comparator của TreeSet |
-| Bỏ order | `list.stream().unordered().forEachOrdered` | Không yêu cầu giữ order List |
-| Sắp số | `sorted().forEachOrdered` | Theo comparator, không theo List cũ |
-| Sort bằng timestamp trùng | Hai event có timestamp bằng nhau | Cần tie-breaker, không suy causal order |
-| Filter ordered | `[5,2,6,4]` giữ even | `[2,6,4]` |
-| Map parallel rồi toList | `List[1,2,3]` map×10 | `[10,20,30]` |
-| Shared synchronized list | `parallelStream().forEach(list::add)` | Không corrupt, nhưng order không bảo đảm |
-| GroupingBy map | Nhóm keys VN/SG | Không giả Map key order, sort trước CSV |
-| GroupingByConcurrent | Parallel nhóm list | Không dựa vào order elements trong groups |
-| `distinct` ordered | `[A,B,A,C]` | Đại diện theo first encounter order |
-| `distinct` unordered | Các object equals nhưng khác metadata | Không phụ thuộc bản đại diện cụ thể |
-| `limit` ordered | `[1..10].limit(3)` | `[1,2,3]` |
-| `limit` unordered | Source không order | Không kỳ vọng prefix cụ thể |
-| `findFirst` ordered | `[3,1,2]` | `3` |
-| `findAny` parallel | `[3,1,2]` | Một phần tử hợp lệ, không luôn `3` |
-| `takeWhile` | `[1,2,5,3,4]` và `n<4` | `[1,2]` |
-| `sorted` trên infinite source | `sorted().limit(10)` | Không có bảo đảm sẽ kết thúc |
-| Upstream side effects | `parallel.map(log).forEachOrdered(print)` | Print theo encounter order, map log không bảo đảm |
-| `forEachOrdered` thread | Mỗi callback ghi thread ID | Không assert là main thread |
-| Hành vi happens-before | Action terminal liên tiếp | Không suy external DB transaction |
-| Version sequence từ List lệch | Input `v2,v1,v3` | forEachOrdered vẫn v2,v1,v3 |
-| Sort per account | A v2,v1,v3 và B v1 | A phải theo v1,v2,v3; B độc lập |
-| Duplicate entity version | Hai A/v2 với payload khác | Conflict thay vì last wins |
-| Missing entity version | A/v1 và A/v3 | Chặn/apply theo gap policy |
-| Cross-partition offsets | P0/11 vs P1/20 | Không so như global order |
-| Event-time late | Arrive 11:00, eventTime 10:03 | Cửa sổ 10:00 theo policy |
-| CDC temporal join | Ref valid-time sửa hồi tố | Không dựa vào forEachOrdered để quyết định ref |
-| File lines | `Files.lines` + try-with-resources | Đọc theo order nguồn nếu có, đóng tài nguyên |
-| File source bị thay | Hai lần đọc same path, bytes khác | Tính reproducibility không được hứa |
-| Sink crash giữa batch | Một số append đã commit | Không gọi stream action là atomic |
-| Async sink completion | 11 pending, 12 done | Checkpoint không vượt frontier 11 |
-| Stream reused | Cùng stream gọi hai terminals | Vi phạm one-shot |
-| Java EncounterOrderDemo | Rerun nhiều lần | Fixed lines đúng; không assert order of forEach |
-| Java KeyedVersionOrderDemo | T1/A v2,v1,v3 | A=130.00, B=10.00 và input order giữ nguyên |
-| Source snapshot rỗng | Empty List | Không tạo output giả, terminal hợp lệ |
-| Data processing independent sums | Parallel reductions | Đối soát semantic aggregate với reference |
-| Financial double reduction | Float summation | Có thể lệch rounding, dùng precision policy |
-| Publisher cùng lúc rollback | Output version race | CAS/versioned publish, không phụ thuộc forEachOrdered |
+| Sequential List | `List[3,1,2].stream().forEachOrdered` | Actions in `3, 1, 2` |
+| Parallel ordered List | `parallelStream().forEachOrdered` | Still `3, 1, 2` |
+| Parallel `forEach` | `parallelStream().forEach` | All members present; **never assert order** |
+| Parallel `forEach` matches once | Matches List order on one run | Valid test; infer no guarantee |
+| `HashSet` ordered terminal | `HashSet.stream().forEachOrdered` | No insertion/business order assumed |
+| `LinkedHashSet` | `LinkedHashSet.stream().forEachOrdered` | Collection-guaranteed iteration order |
+| `TreeSet` | `TreeSet.stream().forEachOrdered` | `TreeSet` comparator order |
+| Drop order | `list.stream().unordered().forEachOrdered` | No `List` order requirement |
+| Numeric sort | `sorted().forEachOrdered` | Comparator order, not original `List` |
+| Timestamp sort with ties | Equal timestamps | Needs tie-breaker; never infer causal order |
+| Ordered filter | `[5,2,6,4]` keep evens | `[2, 6, 4]` |
+| Parallel map then `toList` | `List[1,2,3]` × 10 | `[10, 20, 30]` |
+| Shared synchronized list | `parallelStream().forEach(list::add)` | No corruption, yet unguaranteed order |
+| `groupingBy` map | Group VN/SG keys | Do not assume key order; sort before CSV |
+| `groupingByConcurrent` | Parallel list grouping | Do not rely on intra-group order |
+| Ordered `distinct` | `[A, B, A, C]` | First-encountered representative |
+| Unordered `distinct` | Equal objects differing in metadata | Never depend on specific representative |
+| Ordered `limit` | `[1..10].limit(3)` | `[1, 2, 3]` |
+| Unordered `limit` | Unordered source | Do not expect a fixed prefix |
+| Ordered `findFirst` | `[3, 1, 2]` | `3` |
+| Parallel `findAny` | `[3, 1, 2]` | Any valid member, not always `3` |
+| `takeWhile` | `[1, 2, 5, 3, 4]` with `n < 4` | `[1, 2]` |
+| `sorted` on infinite source | `sorted().limit(10)` | Not guaranteed to terminate |
+| Upstream side effects | `parallel.map(log).forEachOrdered(print)` | Print ordered; `map` logs unordered |
+| `forEachOrdered` thread | Log thread ID per callback | Never assert main thread |
+| `happens-before` behavior | Consecutive terminal actions | Do not infer external DB transactions |
+| Out-of-order version list | Input `v2, v1, v3` | `forEachOrdered` stays `v2, v1, v3` |
+| Per-account sort | `A` `v2, v1, v3` and `B` `v1` | `A` runs `v1, v2, v3`; `B` independent |
+| Duplicate entity version | Two `A/v2` with different payloads | Conflict error rather than last-wins |
+| Missing entity version | `A/v1` and `A/v3` | Block/apply per gap policy |
+| Cross-partition offsets | `P0/11` vs `P1/20` | Never compare as global order |
+| Late event time | Arrives `11:00`, `eventTime 10:03` | `10:00` window per policy |
+| CDC temporal join | Valid-time ref edited retroactively | Never use `forEachOrdered` to pick ref |
+| File lines | `Files.lines` + `try-with-resources` | Reads source order if defined; closes resource |
+| Mutating source file | Two reads same path, altered bytes | Reproducibility unguaranteed |
+| Mid-batch sink crash | Partial appends persisted | Stream actions are not atomic |
+| Async sink completion | 11 pending, 12 committed | Checkpoint stays at frontier `11` |
+| Reused stream | Two terminals on one stream | Violates one-shot contract |
+| `EncounterOrderDemo` | Repeated runs | Fixed assertions pass; never assert `forEach` order |
+| `KeyedVersionOrderDemo` | `T1/A` `v2, v1, v3` | `A=130.00, B=10.00`, input order preserved |
+| Empty snapshot | Empty `List` | No fabricated output; valid terminal |
+| Order-independent sums | Parallel reductions | Reconcile aggregate against reference |
+| Financial `double` reduction | Float summation | Rounding drift possible; apply precision policy |
+| Concurrent publisher rollback | Output version race | CAS/versioned publish, not `forEachOrdered` |
 
-### Property-based test
+### Property-Based Testing
 
-Với một **immutable ordered List** chứa các phần tử có ID duy nhất và một hàm map thuần:
+Given an **immutable ordered `List`** with unique IDs and a pure mapping function `f`:
 
 ~~~text
 parallelStream.map(f).toList()
     = sequentialStream.map(f).toList()
-    (theo encounter order và semantic equality)
+    (equal in encounter order and semantics)
 
 parallelStream.forEachOrdered(action):
     observed IDs = source IDs in encounter order
-    nếu action ghi nhận tuần tự, không ném lỗi
+    when action records sequentially and throws nothing
 
 parallelStream.forEach(action):
     multiset(observed IDs) = multiset(source IDs)
-    nếu action ghi nhận thread-safe, không ném lỗi
-    KHÔNG assert observed IDs có thứ tự cụ thể
+    when action records thread-safely and throws nothing
+    NEVER assert a specific order on observed IDs
 ~~~
 
-Khi có filter, distinct, flatMap, limit, short-circuit hoặc side effects có thể throw, phải điều chỉnh thuộc tính cho đúng pipeline. Không lấy “mỗi action chạy chính xác một lần dưới mọi failure” làm bảo đảm durable sink.
+When filters, `distinct`, `flatMap`, `limit`, short-circuiting, or throwing side effects appear, adapt invariants to the pipeline. Never assume "every action runs once under all failures" as a durable sink guarantee.
 
-## 27. Những nhầm lẫn và lỗi phổ biến
+## 27. Common Misconceptions and Pitfalls
 
-1. **“Nguồn List ordered thì mọi forEach parallel cũng ordered.”** Sai: `forEach` không bảo đảm.
-2. **“forEachOrdered sẽ tự sort HashSet.”** Sai: HashSet không có encounter order theo hợp đồng.
-3. **“forEachOrdered tương đương sorted.”** Sai: một cái giữ order, một cái tạo order.
-4. **“Parallel stream mặc định xóa encounter order.”** Sai: List parallel stream vẫn có order logic.
-5. **“forEachOrdered bắt mọi map/filter chạy tuần tự.”** Sai: upstream có thể chạy song song.
-6. **“forEachOrdered callback luôn ở main thread.”** Không được bảo đảm.
-7. **“Action theo thứ tự nghĩa là remote DB commit theo thứ tự.”** Không có transaction remote.
-8. **“Dùng synchronizedList thì kết quả forEach đúng order.”** Nó bảo đảm an toàn cấu trúc, không sắp thứ tự.
-9. **“unordered() luôn shuffle.”** Nó bỏ ràng buộc, không bắt buộc hoán vị.
-10. **“sorted chỉ cần timestamp.”** Tie-breaker/causal version có thể cần thiết.
-11. **“Thứ tự arrival = thứ tự event time.”** Late events và clock skew phá giả định này.
-12. **“Source offset nhỏ hơn trên P0 thì trước P1.”** Offset chỉ có ý nghĩa trong partition.
-13. **“Một global forEachOrdered bảo vệ per-key state.”** Nếu input sai version order thì vẫn sai.
-14. **“Mọi key phải serial toàn cục.”** Có thể chia theo key độc lập nếu invariants cho phép.
-15. **“groupingBy tạo Map có thứ tự chèn.”** Không có cam kết Map order mặc định.
-16. **“groupingByConcurrent giữ thứ tự list trong group.”** Không nên dựa vào.
-17. **“toList song song cũng vô thứ tự.”** Với ordered stream, terminal giữ encounter order.
-18. **“findFirst là record có eventTime nhỏ nhất.”** Nó lấy phần tử đầu theo encounter order nếu có.
-19. **“findAny luôn trả phần tử đầu vì test thường vậy.”** Không được bảo đảm.
-20. **“distinct trên unordered source chọn bản ghi xuất hiện đầu.”** Không có first ổn định được bảo đảm.
-21. **“limit sau unordered là first N nguồn.”** Không có nghĩa prefix List khi đã bỏ order.
-22. **“takeWhile giống filter.”** Nó theo tiền tố khi có encounter order.
-23. **“Lười nghĩa là không cần RAM.”** `sorted/distinct/groupingBy` có thể giữ nhiều state.
-24. **“forEachOrdered luôn nhanh vì vẫn parallel.”** Order boundary có thể thành bottleneck.
-25. **“Output order đúng thì checkpoint cũng đúng.”** Checkpoint cần durable commit frontier.
-26. **“println trong map cho biết thứ tự terminal.”** Upstream prints có thể xen kẽ.
-27. **“forEachOrdered là cách ghi CSV atomically.”** Không có rollback/file transaction.
-28. **“Stream API chính là broker streaming.”** Không có offset/watermark/rebalance built-in.
-29. **“Source file cùng path chắc chắn cùng dữ liệu.”** Cần immutable version/digest nếu replay.
-30. **“Đếm số callbacks là số logical events.”** Duplicate/retry/filter có thể làm sai đối soát.
-31. **“Sort global rồi mọi state multi-key đều đúng.”** Cần per-key version, transaction invariants.
-32. **“Bỏ order luôn an toàn cho sum tiền.”** Cần kiểm tra numeric precision, associativity và side effects.
+1. **"An ordered List makes parallel `forEach` ordered too."** False: `forEach` makes no ordering guarantee.
+2. **"`forEachOrdered` automatically sorts a `HashSet`."** False: `HashSet` has no encounter order contract.
+3. **"`forEachOrdered` equals `sorted`."** False: one preserves order, the other creates order.
+4. **"Parallel streams erase encounter order by default."** False: parallel `List` streams retain logical order.
+5. **"`forEachOrdered` forces `map`/`filter` to run sequentially."** False: upstream may run concurrently.
+6. **"`forEachOrdered` callbacks always run on the main thread."** Unguaranteed.
+7. **"Ordered actions mean ordered remote DB commits."** There is no automatic remote transaction.
+8. **"Using `synchronizedList` keeps `forEach` output ordered."** It ensures structural safety, not order.
+9. **"`unordered()` always shuffles elements."** It drops the constraint without requiring permutation.
+10. **"`sorted` only needs timestamp."** Tie-breakers/causal versions may be necessary.
+11. **"Arrival order equals event-time order."** Late events and clock skew break that assumption.
+12. **"Lower offset on `P0` comes before `P1`."** Offsets are only meaningful per partition.
+13. **"One global `forEachOrdered` protects per-key state."** Out-of-order version input still breaks it.
+14. **"All keys must be serialized globally."** Independent keys can run concurrently if invariants allow.
+15. **"`groupingBy` preserves insertion order in the Map."** Standard `Map` order is unguaranteed.
+16. **"`groupingByConcurrent` keeps list order inside groups."** Do not rely on it.
+17. **"Parallel `toList()` is also unordered."** On ordered streams, `toList()` preserves encounter order.
+18. **"`findFirst` returns the minimum-`eventTime` record."** It picks the first element in encounter order when defined.
+19. **"`findAny` always returns the first element because tests did."** Unguaranteed.
+20. **"`distinct` on an unordered source keeps the first-seen record."** No stable "first" is guaranteed.
+21. **"`limit` after `unordered` gives the source's first N."** Dropping order removes `List` prefix meaning.
+22. **"`takeWhile` behaves like `filter`."** It slices a contiguous prefix when ordered.
+23. **"Lazy means zero RAM."** `sorted`/`distinct`/`groupingBy` can buffer large state.
+24. **"`forEachOrdered` is always fast because the stream is parallel."** The ordering boundary can become a bottleneck.
+25. **"Right output order means checkpoints are safe."** Checkpoints require a durable commit frontier.
+26. **"`println` inside `map` shows terminal order."** Upstream logs can interleave.
+27. **"`forEachOrdered` writes CSV atomically."** No rollback or file transaction exists.
+28. **"The Stream API is broker streaming."** It has no built-in offsets, watermarks, or rebalancing.
+29. **"Same file path means identical source data."** Pin immutable versions/digests for replay.
+30. **"Callback count equals logical event count."** Duplicates, retries, and filters break reconciliation.
+31. **"Global sorting fixes multi-key state."** You still need per-key versions and transaction invariants.
+32. **"Dropping order is always safe for summing money."** Verify precision, associativity, and side effects.
 
-## 28. Checklist chọn và kiểm tra thứ tự xử lý
+## 28. Checklist for Selecting and Verifying Processing Order
 
-- [ ] Đã xác định **encounter order**, execution/completion order và business/event order khác nhau.
-- [ ] Biết nguồn là `List/array` ordered hay `HashSet/HashMap` không có order được bảo đảm.
-- [ ] Nếu dùng source custom, đặc tính `Spliterator.ORDERED` phản ánh hành vi thực.
-- [ ] Không nhầm `ORDERED` với `SORTED` hoặc với thời gian nghiệp vụ.
-- [ ] Khi chạy parallel, không trông chờ `forEach` giữ encounter order.
-- [ ] Dùng `forEachOrdered` khi **thứ tự terminal action** theo encounter order là yêu cầu thực.
-- [ ] Không suy `forEachOrdered` biến dữ liệu không ordered thành sorted.
-- [ ] Với comparator, có tie-breaker và xử lý duplicate/conflict đúng contract.
-- [ ] Nếu upstream lambda có side effects, không coi chúng được serialize bởi `forEachOrdered`.
-- [ ] Không suy happens-before Java là durable/transactional commit tại sink ngoài.
-- [ ] Khi cần List theo nguồn, ưu tiên `toList`/collector thích hợp thay vì shared mutable list.
-- [ ] Khi cần Map output theo key, dùng comparator, `TreeMap` hoặc sort entries rõ.
-- [ ] Với `groupingByConcurrent`, không phụ thuộc encounter order trong value groups.
-- [ ] Đã xem thứ tự stage `filter/map/sorted/distinct/limit/takeWhile` theo business semantics.
-- [ ] Chỉ gọi `unordered()` khi output và state logic cho phép bỏ order.
-- [ ] Với `findFirst/findAny`, hiểu điều kiện nguồn ordered và hành vi short-circuit.
-- [ ] Không dùng `peek/forEach` tạo audit hoặc ACK không có giao thức commit.
-- [ ] Thử performance của order boundary với head-of-line blocking và buffer memory.
-- [ ] Với delta state, dùng `(tenantId,entityId)` và `entityVersion`/sequence đáng tin.
-- [ ] Kiểm tra per-key duplicate, gap, late event và conflict trước khi áp state.
-- [ ] Không tạo global order giả giữa các broker partitions độc lập.
-- [ ] Với event-time window, có watermark, allowed lateness và correction policy.
-- [ ] File-backed Stream được đóng bằng try-with-resources và nguồn replay đủ điều kiện.
-- [ ] Batch output theo version có manifest, sort/canonical serialization và atomic publish.
-- [ ] Streaming checkpoint tiến theo **sink committed frontier** chứ không theo action invocation.
-- [ ] Có idempotent result keys, retries/recovery và transaction phù hợp với side effects.
-- [ ] Test ordered guarantees bằng kết quả cố định, test unordered bằng invariant membership thay vì thứ tự cụ thể.
-- [ ] Test Java examples cả sequential lẫn parallel, crash/duplicate và dữ liệu rỗng.
-- [ ] Không dựa vào việc một lần chạy in đúng thứ tự làm bằng chứng thread scheduling ổn định.
+- [ ] Distinguished **encounter order**, execution/completion order, and business/event order.
+- [ ] Verified whether the source is ordered (`List`/array) or unordered (`HashSet`/`HashMap`).
+- [ ] Confirmed custom `Spliterator.ORDERED` declarations match real implementation behavior.
+- [ ] Avoided confusing `ORDERED` with `SORTED` or business time.
+- [ ] Never relied on parallel `forEach` preserving encounter order.
+- [ ] Used `forEachOrdered` only when **terminal action order** along encounter order is truly required.
+- [ ] Did not expect `forEachOrdered` to sort unordered sources.
+- [ ] Included tie-breakers and duplicate/conflict policies in comparators.
+- [ ] Never assumed upstream lambda side effects are serialized by `forEachOrdered`.
+- [ ] Never equated Java `happens-before` with durable/transactional commits in external sinks.
+- [ ] Preferred `toList`/collectors over shared mutable lists when building ordered `List`s.
+- [ ] Used comparators, `TreeMap`, or explicit entry sorting when emitting `Map` outputs.
+- [ ] Avoided depending on intra-group order in `groupingByConcurrent`.
+- [ ] Checked stage order (`filter`/`map`/`sorted`/`distinct`/`limit`/`takeWhile`) against business semantics.
+- [ ] Called `unordered()` only when output and state semantics permit relaxing order.
+- [ ] Understood ordered source and short-circuit behavior for `findFirst`/`findAny`.
+- [ ] Avoided `peek`/`forEach` for audits or ACKs lacking commit protocols.
+- [ ] Tested ordering boundaries for head-of-line blocking and buffer memory pressure.
+- [ ] Used `(tenantId, entityId)` and authoritative `entityVersion`/sequences for delta state.
+- [ ] Validated per-key duplicates, gaps, late events, and conflicts before updating state.
+- [ ] Avoided inventing a global order across independent broker partitions.
+- [ ] Configured watermarks, allowed lateness, and correction policies for event-time windows.
+- [ ] Closed file-backed streams with `try-with-resources` and enforced immutable replay sources.
+- [ ] Published versioned batch outputs using manifests, canonical sorting, and atomic swaps.
+- [ ] Advanced streaming checkpoints strictly by **sink committed frontier**, not action invocation.
+- [ ] Applied idempotent result keys, retry handling, and transactions to side effects.
+- [ ] Asserted exact sequences for ordered guarantees and membership invariants for unordered cases.
+- [ ] Tested Java demos sequentially and in parallel, across crashes, duplicates, and empty inputs.
+- [ ] Never treated one lucky ordered print run as proof of stable thread scheduling.
 
-**Ghi nhớ:** Trong Java Stream, **encounter order** do **nguồn và pipeline** quyết định. `forEach` trên parallel stream **không bảo đảm** thứ tự action theo nguồn; `forEachOrdered` **bảo đảm thứ tự terminal action theo encounter order nếu thứ tự đó tồn tại**, nhưng không tự sort dữ liệu, không tuần tự hóa mọi stage phía trước và không thay thế transaction của sink. Trong **DATA_PROCESSING**, cần đặt **thứ tự nghiệp vụ theo key/version/event time**, chọn phép tổng hợp thích hợp, materialize hoặc sort đầu ra theo contract rồi công bố có kiểm chứng; chỉ như vậy thứ tự có ích cho **tính đúng**, không chỉ cho những dòng log đẹp mắt.
+**Remember:** In Java Streams, **encounter order** is determined by **the source and pipeline**. `forEach` on a parallel stream makes **no guarantee** of following source order; `forEachOrdered` **guarantees terminal action order in encounter order when one exists**, yet never sorts data on its own, never serializes all upstream stages, and never replaces sink transactions. In **DATA_PROCESSING**, define **business order by key, version, and event time**, select appropriate aggregations, materialize or sort outputs per contract, and publish with verification—only then does order serve **correctness**, rather than merely neat log lines.

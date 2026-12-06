@@ -1,111 +1,111 @@
-# Thiết kế nhóm đối tượng và tính nhất quán khi bật tính năng
+# Designing Target Audiences and Consistency When Enabling Features
 
-> **Chương:** Cờ tính năng  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** thiết kế targeting theo người dùng, tài khoản và tenant; phân nhóm ổn định khi bật tính năng theo tỷ lệ; giữ nhất quán giữa request, session và nhiều service; kiểm soát cache, phiên bản cấu hình, độ trễ lan truyền và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Feature Flags  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** designing targeting by user, account, and tenant; stable grouping during percentage rollouts; maintaining consistency across requests, sessions, and multiple services; controlling caching, config versions, propagation delay, and rollbacks on Kubernetes or the cloud.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt feature flag, rollout percentage, cohort, segment và quyền truy cập.
-2. Chọn đơn vị phân nhóm phù hợp: user, account, tenant, organization, session hoặc request.
-3. Thiết kế cách phân nhóm xác định (deterministic assignment) để cùng một đối tượng nhận cùng biến thể trong suốt đợt phát hành.
-4. Giải thích cách xử lý khi nhiều service, worker và client cùng đánh giá một flag.
-5. Quản lý cache, phiên bản cấu hình, độ trễ lan truyền và quyết định fallback khi flag provider tạm thời không truy cập được.
-6. Triển khai targeting theo từng giai đoạn, quan sát metric theo cohort và tắt tính năng an toàn khi có sự cố.
+1. Distinguish feature flags, rollout percentages, cohorts, segments, and access permissions.
+2. Choose the right assignment unit: user, account, tenant, organization, session, or request.
+3. Design deterministic assignment so the same subject receives the same variant throughout a release.
+4. Explain how to handle flag evaluation across multiple services, workers, and clients.
+5. Manage caching, configuration versions, propagation latency, and fallback decisions when the flag provider is temporarily unreachable.
+6. Execute staged targeting rollouts, monitor per-cohort metrics, and safely disable features during incidents.
 
-## 2. Feature flag và bài toán “ai được bật tính năng?”
+## 2. Feature Flags and the Question "Who Gets the Feature Enabled?"
 
-**Feature flag** là điều kiện điều khiển hành vi trong ứng dụng. Cùng một binary có thể chứa cả logic cũ và logic mới; flag quyết định nhánh nào được thực thi trong một ngữ cảnh cụ thể.
+A **feature flag** is a condition that controls behavior inside an application. A single binary can contain both old and new logic; the flag decides which branch executes in a given context.
 
-Ví dụ, flag **new-checkout-flow** có thể được bật cho nhân viên nội bộ, sau đó cho 5% tài khoản, rồi 25%, 50% và cuối cùng cho toàn bộ đối tượng đủ điều kiện. Trong suốt quá trình, các request còn lại tiếp tục dùng luồng checkout cũ.
+For example, the **new-checkout-flow** flag can be enabled for internal staff, then 5% of accounts, then 25%, 50%, and finally all eligible targets. Throughout the rollout, remaining requests continue using the old checkout flow.
 
-Để làm điều đó chính xác, hệ thống cần trả lời:
+To do this accurately, the system must answer:
 
-- Đối tượng nào đang được đánh giá: user, account, tenant hay session?
-- Những thuộc tính nào được dùng để đưa đối tượng vào segment?
-- Tỷ lệ phần trăm được tính trên tập đối tượng nào?
-- Một đối tượng có giữ nguyên nhóm khi đăng nhập lại hoặc gọi service khác không?
-- Các service có cùng nhận một kết quả flag không?
-- Khi cấu hình thay đổi hoặc flag provider tạm gián đoạn, ứng dụng xử lý thế nào?
+- Which entity is being evaluated: user, account, tenant, or session?
+- Which attributes determine segment membership?
+- Over what eligible population is the percentage calculated?
+- Does an entity stay in the same group when logging back in or calling another service?
+- Do all services receive the same flag decision?
+- When configuration changes or the flag provider is briefly disrupted, how does the application behave?
 
-Nếu chỉ viết điều kiện bật/tắt ở từng nơi mà không xác định ngữ cảnh và quy tắc phân nhóm, các service có thể cho cùng một người dùng trải nghiệm khác nhau. Một request tạo đơn có thể dùng logic mới, trong khi request tiếp theo đọc trạng thái đơn lại dùng logic cũ.
+If toggle checks are scattered without defining context and grouping rules, services can give the same user conflicting experiences. One request creating an order might use new logic, while the next request reading order status uses old logic.
 
-**Mục tiêu của targeting tốt** là lựa chọn đúng đối tượng, giữ phân nhóm ổn định, lan truyền quyết định nhất quán và giải thích được vì sao một đối tượng được bật hoặc chưa được bật.
+**The goal of good targeting** is selecting the right audience, keeping cohorts stable, propagating decisions consistently, and explaining why any subject has a feature enabled or disabled.
 
-## 3. Các khái niệm cần phân biệt
+## 3. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Feature flag | Điều kiện bật/tắt một nhánh hành vi | new-checkout-flow |
-| Targeting rule | Quy tắc xác định đối tượng được bật | Tenant thuộc nhóm pilot và ở khu vực hỗ trợ |
-| Segment | Tập đối tượng có chung thuộc tính | Nhân viên nội bộ, khách hàng enterprise |
-| Cohort | Nhóm được phân vào cùng biến thể trong một thử nghiệm/rollout | 5% account thuộc variant B |
-| Percentage rollout | Cách chọn một tỷ lệ đối tượng từ tập đủ điều kiện | 10% user đã xác thực |
-| Variant | Giá trị hoặc nhánh được gán cho đối tượng | control, new_flow |
-| Evaluation context | Các thuộc tính dùng khi đánh giá flag | user ID, tenant ID, plan, region |
-| Assignment | Kết quả phân nhóm cụ thể của một đối tượng | User 123 luôn vào new_flow |
-| Authorization | Quyết định đối tượng có được phép thực hiện hành động không | User có quyền hoàn tiền đơn hàng |
+| Concept | Meaning | Example |
+| --- | --- | --- |
+| Feature flag | Condition toggling a behavior branch on/off | `new-checkout-flow` |
+| Targeting rule | Rule identifying eligible subjects | Tenant in pilot group and in supported region |
+| Segment | Group of subjects sharing attributes | Internal employees, enterprise customers |
+| Cohort | Group assigned to the same variant in an experiment/rollout | 5% of accounts assigned to variant B |
+| Percentage rollout | Method for selecting a percentage from eligible targets | 10% of authenticated users |
+| Variant | Value or branch assigned to a subject | `control`, `new_flow` |
+| Evaluation context | Attributes passed when evaluating a flag | user ID, tenant ID, plan, region |
+| Assignment | Specific grouping outcome for a subject | User 123 always gets `new_flow` |
+| Authorization | Decision on whether a subject may perform an action | User has permission to refund orders |
 
-Feature flag không phải hệ thống phân quyền. Không dùng flag làm hàng rào bảo mật cho API hoặc dữ liệu. Server vẫn phải kiểm tra authorization độc lập, kể cả khi flag đang bật cho user đó.
+Feature flags are not an authorization system. Do not use flags as security boundaries for APIs or data. The server must still enforce authorization independently, even when the flag is enabled for that user.
 
-## 4. Chọn đơn vị phân nhóm phù hợp
+## 4. Choosing the Right Grouping Unit
 
-Đơn vị phân nhóm quyết định tính nhất quán của trải nghiệm và phạm vi ảnh hưởng nếu có lỗi.
+The grouping unit dictates experience consistency and blast radius if something breaks.
 
-### 4.1. User-based targeting
+### 4.1. User-Based Targeting
 
-Phân nhóm theo user phù hợp khi tính năng mang tính cá nhân:
+User-level grouping fits personal features:
 
-- Giao diện hoặc trải nghiệm cá nhân.
-- Tùy chọn hiển thị và thao tác riêng.
-- Thử nghiệm hành vi người dùng.
-- Tính năng chỉ dành cho một nhóm tài khoản người dùng.
+- Personal UI or experience changes.
+- Individual display preferences and actions.
+- User behavior experiments.
+- Features limited to specific user accounts.
 
-Ưu điểm là dễ phân phối cohort và đo adoption theo user. Rủi ro xuất hiện khi một user dùng nhiều thiết bị, nhiều session hoặc thuộc nhiều tenant; cần xác định user ID chuẩn và cách xử lý context khi chuyển tổ chức.
+Benefits include straightforward cohort distribution and user-level adoption tracking. Risks arise when a user spans multiple devices, sessions, or belongs to multiple tenants; define canonical user IDs and how context behaves when switching organizations.
 
-### 4.2. Account/tenant-based targeting
+### 4.2. Account/Tenant-Based Targeting
 
-Với SaaS đa tenant, tính năng thường nên được bật ở cấp tenant hoặc account nếu các thành viên cần cùng hành vi:
+For multi-tenant SaaS, features usually belong at the tenant or account level if members need shared behavior:
 
-- Một tổ chức cùng dùng quy trình phê duyệt mới.
-- Một tenant được bật schema hoặc integration mới.
-- Một khách hàng pilot cần được hỗ trợ và rollback đồng bộ.
-- Tính năng ảnh hưởng dữ liệu hoặc workflow dùng chung trong tenant.
+- An organization adopts a new approval workflow together.
+- A tenant enables a new schema or integration.
+- A pilot customer requires synchronized support and rollback.
+- A feature affects shared data or workflows inside the tenant.
 
-Nếu bật theo user trong cùng tenant, hai thành viên có thể nhìn thấy trạng thái khác nhau của một hồ sơ hoặc cùng chỉnh sửa một quy trình bằng hai phiên bản logic. Điều này chỉ an toàn khi ứng dụng được thiết kế hỗ trợ mixed cohort.
+If enabled per user inside a shared tenant, two teammates could see different states of the same record or edit one workflow with two logic versions. User-level splitting inside a tenant is only safe when the application is explicitly built for mixed cohorts.
 
-### 4.3. Session-based targeting
+### 4.3. Session-Based Targeting
 
-Phân nhóm theo session có thể hữu ích cho trải nghiệm tạm thời hoặc thử nghiệm giao diện. Tuy nhiên, cùng user có thể nhận hai variant ở hai thiết bị hoặc sau khi session hết hạn. Nếu thao tác nghiệp vụ kéo dài qua nhiều session, session assignment không đủ để giữ nhất quán.
+Session-based grouping can work for temporary experiences or UI trials. However, the same user may see two variants on two devices or after a session expires. If a business operation spans multiple sessions, session assignment is insufficient for consistency.
 
-### 4.4. Request-based targeting
+### 4.4. Request-Based Targeting
 
-Phân nhóm theo request thường không phù hợp với tính năng cần trải nghiệm ổn định. Mỗi request có thể rơi vào variant khác nhau, khiến một workflow đổi hành vi giữa chừng. Request-based decision chỉ nên dùng khi logic stateless, kết quả không cần giữ lâu và sự thay đổi giữa request không gây ảnh hưởng.
+Per-request grouping is generally unsuitable for features requiring a consistent experience. Every request could land in a different variant, changing workflow behavior mid-stream. Request-based decisions should only be used when logic is stateless, results do not persist, and switching between calls causes no impact.
 
-### Bảng chọn đơn vị phân nhóm
+### Grouping Unit Selection Table
 
-| Loại tính năng | Đơn vị nên cân nhắc | Lý do |
-|---|---|---|
-| Thử nghiệm bố cục trang cá nhân | User | Người dùng cần thấy cùng giao diện qua các lần truy cập |
-| Quy trình phê duyệt của doanh nghiệp | Tenant/account | Thành viên trong tổ chức cần cùng quy tắc |
-| Tính năng tính phí hợp đồng | Account/tenant | Tránh cùng hợp đồng bị xử lý theo hai chính sách |
-| Thử nghiệm landing page ngắn hạn | Session hoặc user | Có thể giới hạn trong một phiên/trải nghiệm |
-| API stateless, không có workflow kéo dài | Request hoặc user | Chỉ dùng nếu không tạo inconsistency giữa các lần gọi |
-| Migration dữ liệu theo khách hàng | Tenant/account | Có thể bật, theo dõi và rollback theo từng khách hàng |
+| Feature Type | Unit to Consider | Rationale |
+| --- | --- | --- |
+| Personal page layout experiment | User | Users expect consistent UI across visits |
+| Enterprise approval workflow | Tenant/account | Organization members need uniform rules |
+| Contract pricing calculation | Account/tenant | Avoid processing one contract under two policies |
+| Short-lived landing page test | Session or user | Can be scoped to a single visit/experience |
+| Stateless API without multi-step workflows | Request or user | Only if cross-call inconsistency has no impact |
+| Per-customer data migration | Tenant/account | Can be enabled, monitored, and rolled back per customer |
 
-Không có đơn vị đúng cho mọi flag. Hãy chọn đơn vị nhỏ nhất vẫn giữ được invariant nghiệp vụ và tính nhất quán mà tính năng yêu cầu.
+No single unit fits every flag. Pick the smallest unit that still preserves the business invariants and consistency required by the feature.
 
-## 5. Thiết kế cohort ổn định bằng deterministic assignment
+## 5. Designing Stable Cohorts with Deterministic Assignment
 
-Nếu mỗi lần request lại chọn ngẫu nhiên 10% đối tượng, một user có thể lúc được bật, lúc bị tắt. Điều này gây khó hiểu và làm sai lệch kết quả thử nghiệm.
+Randomly picking 10% on every request causes a user to flicker between enabled and disabled. This confuses users and invalidates experiment metrics.
 
-**Deterministic assignment** dùng một khóa ổn định và thuật toán xác định để cùng một đối tượng luôn nhận cùng bucket trong một đợt rollout.
+**Deterministic assignment** combines a stable key and deterministic algorithm so the same subject always lands in the same bucket throughout a rollout.
 
-### 5.1. Nguyên tắc phân nhóm
+### 5.1. Grouping Principle
 
-Một mô hình đơn giản:
+A simple model:
 
 ```text
 assignment_key = flag_key + ":" + stable_subject_id + ":" + rollout_salt
@@ -114,16 +114,16 @@ bucket = hash(assignment_key) mapped to [0, 9999]
 enabled = bucket < rollout_percentage × 100
 ```
 
-Ví dụ rollout 10%:
+Example for a 10% rollout:
 
-- Bucket có 10.000 giá trị từ 0 đến 9.999.
-- Các đối tượng có bucket 0–999 được gán vào nhóm bật.
-- Cùng flag key, stable subject ID và rollout salt sẽ cho cùng kết quả.
-- Khi tăng tỷ lệ từ 10% lên 20%, nhóm cũ vẫn nằm trong tập được bật nếu cách mapping và salt không đổi.
+- Buckets span 10,000 values from 0 to 9,999.
+- Subjects with buckets 0–999 are assigned to the enabled group.
+- Identical `flag_key`, `stable_subject_id`, and `rollout_salt` yield identical results.
+- Raising the rollout from 10% to 20% keeps the original group enabled as long as the mapping and salt remain unchanged.
 
-Không dùng hàm hash không ổn định giữa runtime hoặc ngôn ngữ nếu các service tự tính assignment độc lập. Chọn thuật toán và chuẩn hóa input giống nhau, hoặc dùng một flag SDK/provider chung.
+Do not use hash functions that vary across runtimes or languages if services compute assignments independently. Standardize the algorithm and input normalization, or share a single flag SDK/provider.
 
-### 5.2. Ví dụ pseudocode
+### 5.2. Pseudocode Example
 
 ```javascript
 function assignBucket(flagKey, subjectId, salt) {
@@ -139,88 +139,88 @@ function isInRollout(flagKey, subjectId, salt, percentage) {
 }
 ```
 
-stableHash ở đây là hàm hash xác định được chọn và chuẩn hóa cho mọi service; pseudocode không chỉ định thuật toán mật mã cụ thể. Với hệ thống phân tán, không tự viết nhiều phiên bản hash khác nhau rồi giả định kết quả giống nhau. Nếu cần chống người dùng cố tình chọn ID để vào cohort, dùng hash có secret salt/HMAC do server quản lý.
+`stableHash` here represents a chosen deterministic hash standardized across services; pseudocode does not prescribe a specific cryptographic algorithm. In distributed systems, never implement separate custom hash variants and assume identical outputs. To prevent users from gaming IDs to enter a cohort, use a server-managed secret salt or HMAC.
 
-### 5.3. Salt và tính ổn định qua các lần release
+### 5.3. Salts and Stability Across Releases
 
-Salt xác định ranh giới cohort. Nếu thay salt trong lúc rollout, nhiều đối tượng có thể đổi bucket dù tỷ lệ phần trăm không đổi. Vì vậy:
+The salt defines cohort boundaries. Changing the salt mid-rollout shifts subjects across buckets even if percentages stay constant. Therefore:
 
-- Giữ salt ổn định trong vòng đời rollout/experiment.
-- Version hóa assignment khi chủ động muốn phân nhóm lại.
-- Lưu assignment hoặc cấu hình phiên bản nếu cần tái hiện chính xác quyết định lịch sử.
-- Không dùng salt chứa dữ liệu cá nhân hoặc secret được ghi vào log.
-- Không thay đổi thứ tự chuẩn hóa ID giữa các service.
+- Keep the salt stable for the rollout/experiment lifespan.
+- Version assignments explicitly when intentionally re-bucketing.
+- Store assignments or config versions if historical decisions must be reproduced exactly.
+- Avoid putting personal data in salts or logging secret salts.
+- Keep ID normalization order consistent across services.
 
-Nếu mục tiêu là tăng từ 5% lên 10% mà giữ nguyên nhóm 5% ban đầu, dùng cùng thuật toán, khóa và salt; chỉ thay threshold. Nếu muốn tạo experiment cohort mới, tạo experiment ID/salt mới và ghi rõ đó là lần phân nhóm mới.
+If the goal is scaling from 5% to 10% while keeping the initial 5% cohort, keep the algorithm, key, and salt unchanged and adjust only the threshold. If creating a fresh experiment cohort, create a new experiment ID/salt and document it as a new assignment.
 
-### 5.4. Lưu assignment hay tính lại mỗi lần?
+### 5.4. Persisting Assignments vs. Recomputing Every Time
 
-**Tính lại xác định (stateless assignment):**
+**Stateless deterministic assignment:**
 
-- Không cần lưu bản ghi cho từng user.
-- Dễ mở rộng và nhất quán nếu mọi nơi dùng cùng thuật toán.
-- Thay đổi salt, key hoặc context có thể làm assignment đổi.
-- Cần identity ổn định và quy tắc chuẩn hóa giống nhau.
+- Requires no per-user storage records.
+- Scales easily and stays consistent wherever the same algorithm runs.
+- Changing salt, key, or context can shift assignments.
+- Requires stable identities and uniform normalization rules.
 
-**Lưu assignment (persisted assignment):**
+**Persisted assignment:**
 
-- Ghi user/account vào variant khi lần đầu được phân nhóm.
-- Có thể giữ nguyên cohort dù thuật toán hoặc tỷ lệ thay đổi.
-- Cần lưu trữ, xử lý race condition và chính sách khi user đổi tenant.
-- Cần bảo vệ dữ liệu assignment và khả năng truy vấn/audit.
+- Records the user/account variant on first assignment.
+- Preserves cohort even if algorithm or percentages change.
+- Requires storage, race-condition handling, and policies when users switch tenants.
+- Requires protecting assignment data and supporting audit queries.
 
-Một số hệ thống kết hợp: dùng deterministic bucketing để chọn nhóm ban đầu, sau đó lưu assignment để bảo đảm experiment không đổi giữa các lần đánh giá.
+Some systems combine both: deterministic bucketing chooses the initial group, and persistence guarantees the experiment never shifts across evaluations.
 
-## 6. Xác định identity và bảo vệ targeting context
+## 6. Verifying Identity and Protecting Targeting Context
 
-Targeting chỉ đúng khi identity đáng tin cậy.
+Targeting is only accurate when identity is trustworthy.
 
-### 6.1. Không tin ID do client tự khai báo
+### 6.1. Do Not Trust Client-Declared IDs
 
-Client có thể gửi header hoặc body chứa user ID, tenant ID, plan hoặc thuộc tính nội bộ. Server phải lấy identity từ phiên đăng nhập/token đã xác thực và dữ liệu quyền hạn đáng tin cậy.
+Clients can forge headers or bodies containing `userId`, `tenantId`, `plan`, or internal flags. The server must extract identity from authenticated sessions/tokens and authoritative permission data.
 
-Không cho client tự gửi thuộc tính isInternal=true để được bật tính năng nội bộ. Không dùng email domain làm bằng chứng duy nhất cho quyền nội bộ nếu chưa xác thực domain và membership.
+Never let clients pass `isInternal=true` to unlock internal features. Do not rely on an unverified email domain alone as proof of internal membership without verifying domain and membership.
 
-### 6.2. Chuẩn hóa evaluation context
+### 6.2. Standardizing Evaluation Context
 
-Một evaluation context thường gồm:
+An evaluation context typically includes:
 
-- userId: ID ổn định từ identity provider.
-- tenantId/accountId: tổ chức hoặc tài khoản đang thao tác.
-- environment: development, staging hoặc production.
-- region: khu vực được xác định từ dữ liệu đáng tin cậy.
-- plan/entitlement: gói dịch vụ hoặc quyền sử dụng từ nguồn chính thức.
-- appVersion/platform: phiên bản client nếu rule phụ thuộc khả năng hỗ trợ.
+- `userId`: stable ID from the identity provider.
+- `tenantId`/`accountId`: active organization or account.
+- `environment`: development, staging, or production.
+- `region`: region derived from trusted data.
+- `plan`/`entitlement`: service tier or usage rights from authoritative sources.
+- `appVersion`/`platform`: client version when rules depend on client capabilities.
 
-Không đưa access token, email, số điện thoại, địa chỉ hoặc dữ liệu nhạy cảm vào context nếu chỉ cần một ID giả danh. Chỉ gửi thuộc tính cần thiết cho rule và giới hạn retention/log theo chính sách dữ liệu.
+Do not include access tokens, emails, phone numbers, physical addresses, or sensitive PII in context when a pseudonymous ID suffices. Send only rule-required attributes and apply log/retention limits per data policy.
 
-### 6.3. Khi một user thuộc nhiều tenant
+### 6.3. When One User Belongs to Multiple Tenants
 
-Cần xác định flag được đánh giá theo tenant hiện đang được chọn, account sở hữu resource, user toàn cục hay kết hợp nhiều context.
+Define whether flags evaluate against the currently active tenant, the resource-owning account, the global user, or a combination of contexts.
 
-Ví dụ, user là thành viên tenant A đã bật tính năng nhưng tenant B chưa bật. Khi user chuyển tenant, kết quả phải thay đổi theo tenant đang hoạt động. Không cache flag chỉ theo user ID nếu rule còn phụ thuộc tenant ID.
+For example, a user belongs to Tenant A (enabled) and Tenant B (disabled). When switching tenants, evaluation results must reflect the active tenant. Do not cache flag decisions keyed solely by `userId` when rules depend on `tenantId`.
 
-Với thao tác trên resource, server nên lấy tenant từ quyền sở hữu resource đã kiểm tra, không chỉ dùng tenant ID trong query string.
+For resource operations, extract the tenant from verified resource ownership rather than trusting a `tenantId` query string.
 
-## 7. Giữ nhất quán giữa nhiều request và service
+## 7. Keeping Consistency Across Requests and Services
 
-Một hệ thống thường có Gateway, API, worker, notification service, reporting và mobile/web client. Nếu mỗi thành phần tự đánh giá flag với context khác nhau hoặc nhận config ở thời điểm khác nhau, cùng một workflow có thể bị chia thành nhiều hành vi.
+A typical architecture includes Gateway, APIs, workers, notification services, reporting, and web/mobile clients. If each component evaluates flags with differing contexts or config snapshots from different times, one workflow can fracture into mismatched behaviors.
 
-### 7.1. Đánh giá một lần ở ranh giới workflow khi cần
+### 7.1. Evaluate Once at Workflow Boundaries When Needed
 
-Với workflow nghiệp vụ kéo dài, hãy đánh giá flag tại thời điểm bắt đầu và giữ kết quả trong context của workflow:
+For long-running business workflows, evaluate flags at the start and store the result in the workflow context:
 
 ```text
-Request bắt đầu
+Request starts
    |
    v
-Xác thực user + tenant
+Authenticate user + tenant
    |
    v
-Evaluate flags với context chuẩn
+Evaluate flags with standard context
    |
    v
-Tạo workflow context:
+Create workflow context:
   flag_key -> variant
   config_version
   evaluated_at
@@ -231,28 +231,28 @@ Tạo workflow context:
    +--> event/worker
    |
    v
-Các bước dùng cùng decision đã ghi nhận
+All steps use the recorded decision
 ```
 
-Ví dụ, lúc tạo đơn hàng, hệ thống quyết định new-pricing-flow = variant_b. Kết quả này nên được gắn với order/workflow để các bước tính tiền, ghi order, xử lý retry và worker bất đồng bộ dùng cùng variant. Không nên để worker đánh giá lại flag sau 30 phút rồi áp dụng logic mới cho một workflow đã bắt đầu theo logic cũ.
+For example, when creating an order, the system decides `new-pricing-flow = variant_b`. Attach this decision to the order/workflow so billing, order persistence, retries, and async workers use the same variant. Do not let a worker re-evaluate the flag 30 minutes later and apply new logic to a workflow started under old logic.
 
-### 7.2. Truyền context giữa service
+### 7.2. Propagating Context Between Services
 
-Có thể truyền context nội bộ chứa:
+Internal propagation context can include:
 
-- Flag key và variant cần thiết cho workflow.
-- Version/revision của cấu hình.
-- Workflow ID hoặc correlation ID.
-- Thời điểm đánh giá.
-- Nguồn quyết định hoặc experiment ID nếu cần audit.
+- Required flag keys and variants for the workflow.
+- Config version/revision.
+- Workflow ID or correlation ID.
+- Evaluation timestamp.
+- Decision source or experiment ID for auditability.
 
-Context này phải được tạo hoặc xác thực ở ranh giới tin cậy. Không tin header do client tự gửi; Gateway phải loại bỏ header giả mạo và chỉ chấp nhận metadata được ký hoặc truyền qua kênh service-to-service đã xác thực.
+This context must be generated or validated at a trust boundary. Never trust client-supplied headers; the Gateway must strip forged headers and only accept signed metadata or authenticated service-to-service channels.
 
-Không cần truyền toàn bộ flag của user tới mọi service. Chỉ truyền decision mà service đích cần, theo nguyên tắc tối thiểu.
+Do not broadcast all of a user's flags to every service. Pass only the decisions needed by downstream services, following least privilege.
 
-### 7.3. Snapshot decision cho workflow quan trọng
+### 7.3. Snapshotting Decisions for Critical Workflows
 
-Với giao dịch, đơn hàng hoặc quy trình phê duyệt, nên lưu snapshot:
+For transactions, orders, or approval flows, persist a snapshot:
 
 ```json
 {
@@ -266,115 +266,115 @@ Với giao dịch, đơn hàng hoặc quy trình phê duyệt, nên lưu snapsho
 }
 ```
 
-Đây là cấu trúc minh họa. Không ghi thông tin nhạy cảm không cần thiết. Snapshot giúp retry và audit tái hiện quyết định đã dùng, kể cả khi cấu hình flag thay đổi sau đó.
+This structure is illustrative. Omit unnecessary sensitive details. Snapshots enable retries and audits to reproduce exact historical decisions even after flag configs change.
 
-### 7.4. Tránh đổi flag giữa transaction
+### 7.4. Avoiding Mid-Transaction Flag Changes
 
-Nếu flag được cập nhật trong khi một request đang thực hiện nhiều bước, các lần đọc flag có thể nhận kết quả khác nhau. Đối với workflow cần nhất quán:
+If a flag updates while a multi-step request is executing, repeated reads can return conflicting values. For workflows requiring consistency:
 
-- Evaluate một lần ở đầu request/workflow.
-- Lưu kết quả trong request context.
-- Dùng cùng variant cho toàn bộ transaction.
-- Khi retry, dùng decision đã lưu nếu retry thuộc cùng workflow.
-- Chỉ workflow mới mới áp dụng cấu hình mới, trừ khi có kill switch khẩn cấp được thiết kế riêng.
+- Evaluate once at request/workflow entry.
+- Store results in request context.
+- Reuse the same variant across the entire transaction.
+- On retry, reuse the persisted decision if the retry belongs to the same workflow.
+- Apply new configs only to new workflows, unless a specifically designed emergency kill switch overrides it.
 
-## 8. Cache, streaming và độ trễ lan truyền cấu hình
+## 8. Caching, Streaming, and Configuration Propagation Latency
 
-Flag provider thường dùng SDK có local cache, polling hoặc streaming để tránh gọi network mỗi lần evaluate. Điều đó cải thiện latency và khả năng hoạt động khi provider tạm gián đoạn, nhưng tạo ra khả năng các instance nhìn thấy cấu hình khác nhau trong một khoảng thời gian.
+Flag providers commonly use SDKs with local caches, polling, or streaming to avoid network calls on every evaluation. This cuts latency and improves resilience during provider blips, but creates windows where instances hold different config versions.
 
-### 8.1. Các nguồn inconsistency
+### 8.1. Sources of Inconsistency
 
-- Pod A đã nhận config mới, Pod B vẫn dùng cache cũ.
-- Worker giữ process lâu và chưa refresh flag.
-- Mobile app dùng config snapshot cũ nhiều giờ.
-- Một service cache kết quả theo user nhưng bỏ sót tenant ID.
-- Config update đến giữa workflow đang xử lý.
-- Flag provider unavailable và SDK dùng fallback khác nhau giữa các service.
+- Pod A receives the new config while Pod B still holds stale cache.
+- Long-lived worker processes fail to refresh flags.
+- Mobile apps hold old config snapshots for hours.
+- A service caches by `userId` but omits `tenantId`.
+- Config updates arrive mid-workflow.
+- The flag provider is unreachable and services fall back differently.
 
-### 8.2. Chiến lược cache
+### 8.2. Caching Strategies
 
-| Cách cache | Ưu điểm | Rủi ro cần quản lý |
-|---|---|---|
-| Local in-memory cache | Nhanh, không phụ thuộc network cho mỗi request | Các Pod có thể cập nhật lệch thời điểm |
-| Polling theo chu kỳ | Đơn giản, dễ kiểm soát tần suất | Có độ trễ tối đa theo chu kỳ polling |
-| Streaming/push update | Cấu hình lan truyền nhanh | Cần xử lý reconnect, event mất và snapshot khởi tạo |
-| Persisted assignment | Giữ cohort ổn định | Cần storage, migration và concurrency control |
-| Workflow snapshot | Nhất quán cho một workflow | Workflow mới có thể dùng config khác |
+| Caching Approach | Advantages | Risks to Manage |
+| --- | --- | --- |
+| Local in-memory cache | Fast, zero per-request network dependency | Pods may update at slightly different times |
+| Periodic polling | Simple, predictable polling load | Bounded max lag equal to polling interval |
+| Streaming/push updates | Fast config propagation | Must handle reconnects, dropped events, and initial snapshots |
+| Persisted assignment | Keeps cohorts stable | Requires storage, migrations, and concurrency control |
+| Workflow snapshot | Consistent per workflow | New workflows may run under newer config |
 
-Không có một TTL đúng cho mọi flag. Kill switch cần lan truyền nhanh và có đường điều khiển khẩn cấp. Flag giao diện ít rủi ro có thể chấp nhận cache lâu hơn. Cần đo độ trễ cập nhật thực tế, không chỉ dựa vào tài liệu SDK.
+No single TTL suits every flag. Kill switches need fast propagation and an emergency control path. Low-risk UI flags tolerate longer caches. Measure real update latency rather than trusting SDK docs blindly.
 
-### 8.3. Cache key phải chứa đầy đủ context
+### 8.3. Cache Keys Must Include Full Context
 
-Nếu flag phụ thuộc user và tenant, cache key cần phân biệt cả hai:
+If a flag depends on user and tenant, the cache key must include both:
 
 ```text
 cache_key = flag_key + environment + user_id + tenant_id + context_version
 ```
 
-Nếu chỉ dùng flag key và user ID, user ở tenant A có thể nhận kết quả của tenant B. Nếu rule phụ thuộc plan/region, các thuộc tính đó cũng phải được phản ánh trong cache key hoặc cache phải được invalidation đúng cách.
+Keying only by flag and user lets a user in Tenant A bleed results into Tenant B. If rules depend on plan/region, include those attributes in the cache key or invalidate caches properly.
 
-Không cache kết quả nhạy cảm lâu hơn thời gian hiệu lực của entitlement hoặc quyền. Feature flag không thay thế authorization, nên cache permission phải tuân thủ chính sách bảo mật riêng.
+Never cache sensitive entitlements longer than their validity period. Feature flags do not replace authorization, so permission caching must obey separate security policies.
 
-### 8.4. Đo config propagation
+### 8.4. Measuring Config Propagation
 
-Theo dõi:
+Track:
 
-- Config version đang dùng theo Pod/service.
-- Thời điểm nhận update gần nhất.
-- Số instance chưa đồng bộ.
-- Evaluation error và fallback count.
-- Thời gian từ lúc publish flag change tới lúc các service áp dụng.
-- Số workflow còn dùng snapshot version cũ.
+- Active config version per Pod/service.
+- Timestamp of last update received.
+- Count of out-of-sync instances.
+- Evaluation errors and fallback counts.
+- Time from publishing a flag change to service adoption.
+- Workflows still executing under older snapshot versions.
 
-Khi bật tính năng theo tenant, dashboard nên hiển thị tenant nào đã được enable, version cấu hình và các service đang xử lý request của tenant đó.
+When enabling by tenant, dashboards should display which tenants are enabled, config versions, and which services handle their traffic.
 
-## 9. Quyết định khi flag provider không truy cập được
+## 9. Decisions When the Flag Provider Is Unreachable
 
-Ứng dụng cần có hành vi rõ ràng khi SDK không lấy được config hoặc cache hết hạn.
+Applications need explicit behavior when the SDK cannot fetch config or caches expire.
 
-### 9.1. Fail-safe theo loại flag
+### 9.1. Fail-Safe by Flag Type
 
-Không dùng một chính sách fallback cho mọi flag:
+Do not apply one fallback policy to all flags:
 
-| Loại flag | Hành vi fallback thường cân nhắc | Lý do |
-|---|---|---|
-| Release flag cho logic mới | OFF hoặc variant cũ | Giữ hành vi ổn định khi không xác định được cấu hình |
-| Kill switch bảo vệ tải | Duy trì trạng thái an toàn đã cache hoặc fallback được thiết kế | Tránh vô tình bật chức năng rủi ro |
-| Experiment flag | Giữ assignment đã lưu hoặc control | Tránh đổi cohort và làm sai dữ liệu thử nghiệm |
-| Permission/entitlement | Kiểm tra authorization từ nguồn chuyên dụng | Không dùng feature flag để cấp quyền |
-| UI cosmetic flag | Có thể dùng default an toàn | Tác động nghiệp vụ thấp hơn |
+| Flag Type | Common Fallback Behavior | Rationale |
+| --- | --- | --- |
+| Release flag for new logic | OFF or legacy variant | Preserve stable behavior when config is unknown |
+| Load-shedding kill switch | Hold safe cached state or designed fallback | Avoid accidentally re-enabling risky paths |
+| Experiment flag | Hold stored assignment or control | Avoid shifting cohorts and corrupting test metrics |
+| Permission/entitlement | Query dedicated authorization source | Do not rely on feature flags to grant access |
+| Cosmetic UI flag | Safe default | Lower business impact |
 
-Fail-closed có thể làm mất tính sẵn sàng của một tính năng; fail-open có thể kích hoạt logic chưa được phép. Quyết định phụ thuộc hậu quả của từng flag và cần được ghi trong thiết kế.
+Fail-closed can reduce feature availability; fail-open can activate unauthorized logic. Choose per flag based on consequences and document the choice in design specs.
 
-### 9.2. Phân biệt flag config và kill switch
+### 9.2. Distinguishing Flag Config from Kill Switches
 
-Release flag thường dùng để kiểm soát phát hành một tính năng. Kill switch là công tắc vận hành để vô hiệu hóa nhanh một hành vi khi gây sự cố. Với chức năng có side effect quan trọng, nên có đường tắt để dừng mà không cần chờ rollout code mới.
+Release flags govern feature launches. Kill switches are operational toggles that rapidly disable faulty behavior. High-side-effect functions need an off-switch that does not wait on a new code rollout.
 
-Kill switch cần:
+Kill switches require:
 
-- Quyền thay đổi hạn chế và audit.
-- Cách lan truyền ưu tiên.
-- Trạng thái fallback rõ ràng.
-- Kiểm thử định kỳ.
-- Metric xác nhận các instance đã áp dụng trạng thái tắt.
+- Restricted change permissions and auditing.
+- Prioritized propagation path.
+- Explicit fallback states.
+- Regular drills.
+- Metrics confirming instances applied the disabled state.
 
-## 10. Thứ tự rule và xử lý trường hợp chồng lấp
+## 10. Rule Precedence and Handling Overlaps
 
-Một flag có thể có nhiều rule: nội bộ, tenant pilot, region, plan và percentage rollout. Cần định nghĩa thứ tự ưu tiên để cùng một context luôn cho kết quả dự đoán được.
+One flag can hold multiple rules: internal, pilot tenants, region, plan, and percentage rollouts. Define strict precedence so identical contexts always produce predictable outcomes.
 
-Ví dụ:
+Example precedence:
 
-1. Hard disable do incident.
-2. Exclusion/deny list đã được phê duyệt.
+1. Incident hard disable.
+2. Approved exclusion/deny list.
 3. Internal test group.
-4. Tenant/account pilot.
-5. Rule theo entitlement/region.
-6. Percentage rollout trên tập còn đủ điều kiện.
+4. Pilot tenants/accounts.
+5. Entitlement/region rules.
+6. Percentage rollout over remaining eligible subjects.
 7. Default variant.
 
-Thứ tự cụ thể phụ thuộc hệ thống flag, nhưng phải rõ và được kiểm thử. Một đối tượng nằm trong allowlist không nên vô tình bị percentage rule phía sau ghi đè. Một exclusion do sự cố phải có mức ưu tiên cao hơn rule bật thông thường.
+Exact order depends on the flag system, but it must be explicit and tested. A subject on an allowlist should not be overridden accidentally by a downstream percentage rule. Incident exclusions must outrank standard enablement rules.
 
-### Ví dụ rule minh họa
+### Illustrative Rule Example
 
 ```json
 {
@@ -392,44 +392,44 @@ Thứ tự cụ thể phụ thuộc hệ thống flag, nhưng phải rõ và đ�
 }
 ```
 
-Cấu trúc trên là ví dụ logic, không phải schema chuẩn của một vendor. Cần xác định rõ rule kill switch OFF có nghĩa tắt toàn bộ flag, và exclude tenant có ưu tiên trước allowlist hay không. Với hệ thống thực tế, không để rule chồng lấp có thứ tự mơ hồ.
+This structure is logical illustration, not a vendor-standard schema. Clarify whether a `kill_switch` set to OFF disables the entire flag, and whether `exclude_tenant` precedes allowlists. In production systems, eliminate ambiguous overlapping rule orders.
 
-## 11. Rollout theo cohort và cách tăng phạm vi
+## 11. Cohort Rollouts and Scaling Scope
 
-Một kế hoạch triển khai tính năng có thể gồm:
+A rollout plan might include:
 
-| Giai đoạn | Đối tượng | Mục tiêu |
-|---|---|---|
-| Internal | Nhân viên/nhóm QA được xác thực | Kiểm tra luồng và thu phản hồi sớm |
-| Pilot | Một vài tenant/account được chọn | Kiểm tra tích hợp và workflow thực tế |
-| Small cohort | 1–5% user hoặc tenant đủ điều kiện | Phát hiện lỗi ở phạm vi nhỏ |
-| Wider cohort | 10–25% | Xác nhận tải, adoption và metric nghiệp vụ |
-| Majority | 50–75% | Đánh giá trên phần lớn traffic |
-| General availability | 100% đối tượng đủ điều kiện | Hoàn tất release và lên kế hoạch xóa flag |
+| Phase | Audience | Goal |
+| --- | --- | --- |
+| Internal | Authenticated staff/QA | Validate flow and gather early feedback |
+| Pilot | Selected tenants/accounts | Validate integrations and real workflows |
+| Small cohort | 1–5% eligible users/tenants | Catch bugs in a narrow blast radius |
+| Wider cohort | 10–25% | Verify load, adoption, and business metrics |
+| Majority | 50–75% | Evaluate across most traffic |
+| General availability | 100% eligible targets | Complete release and schedule flag removal |
 
-Các tỷ lệ là ví dụ. Nếu đơn vị phân nhóm là tenant, 5% tenant có thể đại diện cho tỷ lệ traffic rất khác 5% user. Chọn cohort sao cho có tính đại diện về plan, khu vực, quy mô dữ liệu và loại workflow.
+Percentages are illustrative. When grouping by tenant, 5% of tenants can carry vastly different traffic than 5% of users. Pick cohorts representative of plans, regions, data volumes, and workflow types.
 
-### 11.1. Tăng tỷ lệ mà không đổi assignment cũ
+### 11.1. Expanding Percentages Without Shifting Existing Assignments
 
-Nếu dùng deterministic bucketing với cùng salt và bucket, tăng threshold từ 5% lên 10% sẽ giữ nhóm 5% cũ và thêm nhóm mới. Điều này giúp mở rộng đơn điệu (monotonic rollout).
+With deterministic bucketing using fixed salts and buckets, raising the threshold from 5% to 10% keeps the original 5% and adds the next 5%. This provides monotonic rollout expansion.
 
-Nếu provider thay đổi cách hash hoặc salt, tập user được bật có thể đổi hoàn toàn. Cần kiểm tra hành vi tăng tỷ lệ trong staging và ghi rõ assignment version.
+Changing hash implementations or salts can shuffle the entire active user set. Test percentage expansion in staging and record assignment versions.
 
-### 11.2. Không để cohort chỉ gồm nhóm dễ dùng
+### 11.2. Avoid Cohorts Made Solely of Easy Targets
 
-Một nhóm pilot chỉ gồm nhân viên nội bộ hoặc tenant nhỏ có thể không đại diện cho:
+A pilot consisting only of internal staff or tiny tenants fails to represent:
 
-- Tenant có hàng triệu record.
-- Khách hàng dùng nhiều tích hợp.
-- Khu vực có latency/network khác.
-- Client cũ chưa cập nhật.
-- Workflow có nhiều bước và retry.
+- Tenants with millions of records.
+- Customers using heavy integrations.
+- Regions with higher latency/network variance.
+- Older un-updated clients.
+- Multi-step workflows with retries.
 
-Hãy phân tầng cohort theo thuộc tính liên quan đến rủi ro, nhưng chỉ dùng dữ liệu cần thiết và đáng tin cậy. Không đưa thuộc tính nhạy cảm vào targeting nếu không có căn cứ và phê duyệt phù hợp.
+Stratify cohorts along risk-relevant attributes while using only necessary, trusted data. Do not target on sensitive attributes without valid justification and approval.
 
-## 12. Feature flag qua nhiều service và worker
+## 12. Feature Flags Across Multiple Services and Workers
 
-Một tính năng thường chạm nhiều service:
+A feature often spans multiple services:
 
 ```text
 Web / Mobile
@@ -447,163 +447,163 @@ Background Worker
 Notification / Reporting
 ```
 
-Cần quyết định nơi đánh giá flag:
+Decide where flags are evaluated:
 
-- **Central evaluation:** một service hoặc flag provider quyết định, sau đó truyền variant/context.
-- **Local evaluation:** mỗi service dùng SDK và context chuẩn để tự đánh giá.
-- **Hybrid:** service đầu workflow đánh giá và lưu snapshot; các service downstream dùng decision đã truyền, trong khi một số flag vận hành riêng được đánh giá tại chỗ.
+- **Central evaluation:** one service or flag provider decides and passes variant/context downstream.
+- **Local evaluation:** each service uses the SDK and standardized context independently.
+- **Hybrid:** the workflow entry service evaluates and snapshots decisions; downstream services honor passed decisions while local ops flags remain evaluated locally.
 
-Với workflow quan trọng, hybrid thường dễ giữ nhất quán hơn. Tuy nhiên, snapshot cần gắn workflow ID, version và thời gian, đồng thời có chính sách khi kill switch được kích hoạt khẩn cấp.
+For critical workflows, hybrid approaches simplify consistency. However, snapshots must carry workflow ID, version, and timestamp alongside policies for emergency kill-switch overrides.
 
-### 12.1. Worker xử lý message đến muộn
+### 12.1. Workers Processing Delayed Messages
 
-Một event có thể được tạo khi flag ON nhưng tới worker sau khi flag OFF. Cần xác định semantics:
+An event may be emitted while the flag is ON and reach a worker after it turns OFF. Define exact semantics:
 
-- Worker dùng decision đã lưu cùng event để hoàn tất workflow theo variant ban đầu.
-- Hay worker đánh giá flag mới nhất để áp dụng hành vi vận hành hiện tại.
-- Kill switch có quyền ghi đè snapshot hay không.
+- Should the worker honor the event's stored decision to finish the workflow under the initial variant?
+- Or should the worker re-evaluate the latest flag to enforce current operational behavior?
+- Do kill switches override snapshots?
 
-Với xử lý tiền hoặc dữ liệu, quyết định variant ban đầu thường cần được lưu để tính nhất quán. Kill switch có thể chặn side effect tiếp theo nếu có rủi ro, nhưng phải có quy trình xử lý workflow dở dang.
+For financial or data-sensitive flows, persisting the original variant usually preserves consistency. Kill switches may halt subsequent side effects if hazardous, provided partial workflows have a clear handling procedure.
 
-### 12.2. API client và mobile app
+### 12.2. API Clients and Mobile Apps
 
-Client mobile có thể giữ config cũ do người dùng không cập nhật ứng dụng. Với logic bảo mật hoặc nghiệp vụ quan trọng, server là nơi quyết định cuối cùng. Client-side flag chỉ điều khiển hiển thị; API vẫn phải xác minh flag/entitlement theo context server.
+Mobile clients can hold stale configs when users delay app updates. For security or core business logic, the server remains the authority. Client-side flags govern UI display only; APIs must re-verify flags/entitlements using server context.
 
-Nếu API response thay đổi theo flag, cần bảo đảm client cũ xử lý được response hoặc dùng API versioning. Không bật flag cho client version không hỗ trợ contract mới.
+If API responses change shape behind a flag, ensure older clients handle the response or enforce API versioning. Never enable a flag for client versions incompatible with the new contract.
 
-## 13. Quan sát và đo hiệu quả theo cohort
+## 13. Observing and Measuring Effectiveness by Cohort
 
-Dashboard chỉ có tổng metric có thể che khuất regression trong một nhóm nhỏ. Cần phân biệt dữ liệu theo flag, variant, release và loại đối tượng:
+Aggregate dashboards hide regressions in small groups. Break telemetry down by flag, variant, release, and subject type:
 
-- Exposure count: bao nhiêu user/tenant thực sự được evaluate và bật.
-- Assignment count: bao nhiêu đối tượng được gán vào từng variant.
-- Adoption: bao nhiêu đối tượng thực sự sử dụng tính năng.
-- Error rate, latency và crash theo variant.
-- Business outcome theo cohort: conversion, payment success, task completion.
-- Flag evaluation error, fallback và config version.
-- Số service/Pod chưa nhận config mới.
-- Tỷ lệ workflow dùng snapshot cũ hoặc variant không đồng nhất.
+- Exposure count: how many users/tenants actually evaluated and triggered the branch.
+- Assignment count: how many subjects were assigned to each variant.
+- Adoption: how many subjects actively used the feature.
+- Error rate, latency, and crashes per variant.
+- Business outcomes by cohort: conversion, payment success, task completion.
+- Flag evaluation errors, fallbacks, and config versions.
+- Services/Pods still running old configs.
+- Share of workflows running stale snapshots or inconsistent variants.
 
-Không dùng user ID hoặc tenant ID làm metric label có cardinality rất cao. Có thể dùng flag/variant/environment làm label metric và lưu cohort identifier trong event analytics có kiểm soát quyền truy cập.
+Avoid high-cardinality labels like raw `userId` or `tenantId` in metrics. Use flag/variant/environment on metrics and store cohort identifiers in access-controlled analytics events.
 
-### Phân biệt assignment và exposure
+### Distinguishing Assignment from Exposure
 
-Một user được gán variant mới không có nghĩa họ đã nhìn thấy hoặc dùng tính năng. Chỉ ghi exposure khi code path thực sự được hiển thị hoặc thực thi theo định nghĩa sản phẩm. Nếu đo conversion, cần xác định denominator là toàn bộ assignment hay chỉ đối tượng exposed, tránh kết luận sai.
+Assigning a user to a new variant does not prove they saw or exercised the feature. Emit exposure events only when the code path is genuinely rendered or executed as defined. When calculating conversion rates, clarify whether the denominator is all assigned subjects or exposed subjects to avoid skewed conclusions.
 
-## 14. Rollback và tắt flag nhất quán
+## 14. Consistent Rollback and Disabling
 
-Khi phát hiện lỗi, tắt flag có thể nhanh hơn deploy lại image, nhưng hiệu quả phụ thuộc propagation và cache.
+When bugs strike, turning off a flag can be faster than redeploying images, though speed depends on propagation and caches.
 
-Một quy trình:
+Workflow:
 
-1. Xác định flag, environment, variant và cohort bị ảnh hưởng.
-2. Kích hoạt kill switch hoặc đặt flag OFF theo quy trình có audit.
-3. Theo dõi config version và xác nhận các Pod/service nhận trạng thái mới.
-4. Xác minh request mới dùng nhánh an toàn.
-5. Kiểm tra session/workflow đang chạy có snapshot cũ hay không.
-6. Xử lý retry, queue, transaction dở dang và side effect đã phát sinh.
-7. Nếu lỗi nằm ngoài nhánh flag, thực hiện application/traffic rollback.
-8. Ghi lại số đối tượng đã exposed và dữ liệu cần đối soát.
+1. Identify affected flag, environment, variant, and cohort.
+2. Trigger kill switch or set flag OFF via audited workflow.
+3. Monitor config versions and confirm Pods/services adopt the new state.
+4. Verify new requests follow the safe branch.
+5. Check in-flight sessions/workflows holding stale snapshots.
+6. Handle retries, queues, open transactions, and emitted side effects.
+7. If the bug lies outside the flagged path, perform application/traffic rollback.
+8. Log exposed counts and records needing reconciliation.
 
-Tắt flag không xóa dữ liệu đã ghi, không hoàn tiền, không thu hồi email và không hủy message đã phát. Nếu một workflow đang dùng variant mới cần được hoàn tất theo cùng logic, phải quyết định rõ tiếp tục, hủy hay chuyển đổi an toàn.
+Turning a flag off does not delete written rows, refund charges, recall emails, or cancel emitted messages. If an active workflow using the new variant must finish under the same logic, decide explicitly whether to continue, abort, or safely migrate it.
 
-### 14.1. Kiểm tra tính nhất quán sau khi tắt
+### 14.1. Post-Disable Consistency Checks
 
-- Các service có cùng config version hoặc trạng thái fallback được chấp nhận?
-- Cache cũ đã hết hạn hoặc được invalidation?
-- Client/mobile có nhận config mới ở lần fetch tiếp theo?
-- Worker đang chạy có tiếp tục dùng snapshot cũ theo thiết kế?
-- Kill switch có override workflow mới hay chỉ ngăn workflow mới bắt đầu?
-- Có metric xác nhận không còn exposure mới không?
+- Do all services share the new config version or an acceptable fallback state?
+- Have stale caches expired or been invalidated?
+- Do web/mobile clients receive the updated config on their next fetch?
+- Do active workers finish using old snapshots as designed?
+- Does the kill switch override active workflows or only block new ones?
+- Do metrics confirm zero new exposures?
 
-Không chỉ nhìn giao diện quản trị flag hiển thị OFF. Cần đo kết quả evaluation thực tế từ các runtime.
+Do not stop after seeing "OFF" in the flag admin UI. Verify actual runtime evaluation telemetry.
 
-## 15. Bài thực hành: bật tính năng checkout theo tenant mà vẫn nhất quán
+## 15. Lab: Consistent Per-Tenant Checkout Rollout
 
-**Bối cảnh:** SaaS có nhiều tenant. Tính năng new-checkout-flow thay đổi cách tính khuyến mãi và cần được bật dần. Một tenant có nhiều user, web/mobile client và worker xử lý order bất đồng bộ. Các service gồm Checkout API, Pricing Service, Order Service và Notification Worker.
+**Scenario:** A multi-tenant SaaS introduces `new-checkout-flow`, changing promotion calculation, and needs gradual rollout. Tenants have multiple users, web/mobile clients, and async order workers across Checkout API, Pricing Service, Order Service, and Notification Worker.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn đơn vị rollout là user hay tenant; giải thích ảnh hưởng nếu các thành viên trong một tenant thấy variant khác nhau.
-2. Xác định evaluation context đáng tin cậy: user ID, tenant ID, plan và client version.
-3. Thiết kế deterministic assignment để tăng từ 5% lên 10% mà cohort 5% cũ không đổi.
-4. Định nghĩa rule precedence cho kill switch, exclude list, pilot tenant và percentage rollout.
-5. Xác định service nào đánh giá flag và cách truyền decision tới Pricing/Order/Worker.
-6. Lưu snapshot flag decision trong order/workflow để retry dùng cùng variant.
-7. Thiết kế cache key chứa đủ tenant context và kiểm tra propagation khi config đổi.
-8. Định nghĩa fallback khi flag provider unavailable; phân biệt release flag với authorization.
-9. Bật cho internal, hai pilot tenant, sau đó 5% tenant đủ điều kiện.
-10. Theo dõi exposure, error rate, payment success, discount correctness và config version theo cohort.
-11. Tắt flag trong staging khi một Pod còn cache cũ; xác minh cách xử lý request/workflow đang chạy.
-12. Diễn tập kill switch, traffic rollback và đối soát đơn hàng đã xử lý bởi variant mới.
+1. Choose user vs. tenant as the rollout unit; explain what breaks if members of one tenant see different variants.
+2. Define trusted evaluation context: `userId`, `tenantId`, `plan`, and `clientVersion`.
+3. Design deterministic assignment so expanding from 5% to 10% retains the original 5% cohort.
+4. Define rule precedence for kill switch, exclusion list, pilot tenants, and percentage rollout.
+5. Determine which service evaluates the flag and how decisions propagate to Pricing/Order/Workers.
+6. Persist flag decision snapshots on orders/workflows so retries use the same variant.
+7. Design cache keys including tenant context and verify propagation on config change.
+8. Define fallback when the flag provider is unreachable; distinguish release flags from authorization.
+9. Enable for internal users, two pilot tenants, then 5% of eligible tenants.
+10. Monitor exposure, error rate, payment success, discount accuracy, and config versions by cohort.
+11. Disable the flag in staging while one Pod holds stale cache; verify handling of in-flight requests/workflows.
+12. Rehearse kill switch, traffic rollback, and reconciliation of orders processed under the new variant.
 
-### Mẫu ma trận kiểm thử nhất quán
+### Sample Consistency Test Matrix
 
-| Tình huống | Kết quả mong đợi | Bằng chứng |
-|---|---|---|
-| User cùng tenant gọi nhiều request | Cùng variant trong rollout | Assignment log/test |
-| User chuyển tenant | Evaluation theo tenant đang thao tác | Context và response |
-| Hai service đánh giá cùng workflow | Cùng variant/config snapshot | Correlation ID, decision version |
-| Worker xử lý event trễ | Dùng decision đã lưu theo chính sách | Event/workflow snapshot |
-| Tăng 5% lên 10% | Cohort 5% cũ vẫn được bật | Assignment comparison |
-| Pod chưa nhận config mới | Giữ promotion nếu cần, theo dõi version | Config propagation metric |
-| Flag provider mất kết nối | Fallback theo loại flag, không tự bật logic rủi ro | Evaluation error/fallback metric |
-| Kill switch OFF | Ngừng exposure mới trong SLA propagation | Runtime evaluation và exposure count |
+| Scenario | Expected Outcome | Evidence |
+| --- | --- | --- |
+| Same-tenant users make multiple requests | Same variant throughout rollout | Assignment log/test |
+| User switches tenants | Evaluated under active tenant | Context and response |
+| Two services process one workflow | Identical variant/config snapshot | Correlation ID, decision version |
+| Worker processes delayed event | Uses persisted decision per policy | Event/workflow snapshot |
+| Expand 5% to 10% | Initial 5% cohort remains enabled | Assignment comparison |
+| Pod misses new config | Hold promotion if needed, track version | Config propagation metric |
+| Flag provider disconnects | Fallback per flag type, never auto-enable risky paths | Evaluation error/fallback metric |
+| Kill switch OFF | Stop new exposures within propagation SLA | Runtime evaluation and exposure count |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Vì sao nên dùng tenant thay vì user cho một workflow dùng chung?**  
-   *Nếu các thành viên cần cùng quy tắc trên cùng dữ liệu, tenant-level assignment tránh hai người trong một tổ chức xử lý cùng workflow theo hai phiên bản.*
+1. **Why choose tenant over user for shared workflows?**  
+   *When members collaborate under shared rules and data, tenant-level assignment prevents two people in one organization from processing the same workflow under two versions.*
 
-2. **Vì sao random 10% ở mỗi request gây inconsistency?**  
-   *Một user có thể đổi variant liên tục giữa các request, làm trải nghiệm và workflow không nhất quán.*
+2. **Why does random 10% per request cause inconsistency?**  
+   *One user can bounce between variants across requests, breaking user experience and workflow state.*
 
-3. **Tăng rollout từ 5% lên 10% có luôn giữ nhóm 5% cũ không?**  
-   *Chỉ khi assignment key, hash, normalization và salt ổn định hoặc assignment được lưu.*
+3. **Does expanding rollout from 5% to 10% always preserve the original 5%?**  
+   *Only when assignment keys, hash functions, normalization, and salts stay constant, or assignments are persisted.*
 
-4. **Có thể dùng header X-Tenant-ID do client gửi để quyết định cohort không?**  
-   *Không nếu chưa xác thực quyền truy cập tenant. Server phải lấy context từ identity và quyền sở hữu resource đã xác minh.*
+4. **Can a client-supplied `X-Tenant-ID` header decide cohorts?**  
+   *No, unless tenant access is authenticated. The server must derive context from verified identity and resource ownership.*
 
-5. **Vì sao worker nên dùng flag snapshot của workflow?**  
-   *Worker có thể chạy sau khi config thay đổi; snapshot giữ các bước của cùng workflow dùng một quyết định nhất quán.*
+5. **Why should workers use workflow flag snapshots?**  
+   *Workers may execute after configs change; snapshots keep all steps of a workflow aligned to one decision.*
 
-6. **Tắt flag có đồng nghĩa rollback toàn bộ side effect không?**  
-   *Không. Cần xử lý riêng dữ liệu, giao dịch, event và notification đã phát sinh.*
+6. **Does disabling a flag roll back all side effects?**  
+   *No. Already-written data, transactions, events, and notifications require separate handling.*
 
-## 16. Checklist thiết kế targeting và consistency
+## 16. Targeting and Consistency Design Checklist
 
-**Targeting và identity**
+**Targeting and Identity**
 
-- [ ] Đã chọn đơn vị phân nhóm phù hợp: user, account, tenant, session hay request.
-- [ ] Identity và tenant context đến từ nguồn đã xác thực.
-- [ ] Rule precedence và default variant được định nghĩa rõ.
-- [ ] Flag không được dùng thay authorization hoặc entitlement check.
-- [ ] Chỉ dùng thuộc tính cần thiết; hạn chế dữ liệu cá nhân trong context/log.
+- [ ] Appropriate grouping unit chosen: user, account, tenant, session, or request.
+- [ ] Identity and tenant context sourced from authenticated authorities.
+- [ ] Rule precedence and default variant explicitly defined.
+- [ ] Flags not used in place of authorization or entitlement checks.
+- [ ] Only necessary attributes passed; personal data minimized in context/logs.
 
-**Assignment và cohort**
+**Assignment and Cohorts**
 
-- [ ] Assignment ổn định qua request và session theo yêu cầu.
-- [ ] Hash/normalization/salt có version và được dùng nhất quán.
-- [ ] Tăng percentage không làm cohort cũ đổi ngoài chủ đích.
-- [ ] Đã quyết định có lưu assignment hay tính lại xác định.
-- [ ] Cohort đại diện cho các loại tenant, plan, region và client liên quan.
+- [ ] Assignment stays stable across requests and sessions as required.
+- [ ] Hash/normalization/salt versioned and applied uniformly.
+- [ ] Increasing percentages does not unintentionally shuffle old cohorts.
+- [ ] Decision made between persisted assignment vs. stateless deterministic evaluation.
+- [ ] Cohorts represent relevant tenant tiers, plans, regions, and clients.
 
-**Consistency đa service**
+**Cross-Service Consistency**
 
-- [ ] Các service dùng cùng evaluation context hoặc workflow snapshot.
-- [ ] Flag decision được lưu cho workflow cần retry/audit.
-- [ ] Cache key chứa đủ thuộc tính targeting.
-- [ ] Đã đo độ trễ propagation và config version theo runtime.
-- [ ] Worker/client cũ có chính sách xử lý rõ khi flag thay đổi.
-- [ ] Kill switch có hành vi ưu tiên và được diễn tập.
+- [ ] Services share evaluation context or workflow snapshots.
+- [ ] Flag decisions persisted for workflows requiring retries/audits.
+- [ ] Cache keys include all targeting attributes.
+- [ ] Propagation latency and runtime config versions measured.
+- [ ] Clear policies exist for workers/older clients when flags change.
+- [ ] Kill switch precedence defined and rehearsed.
 
-**Quan sát và rollback**
+**Observability and Rollback**
 
-- [ ] Dashboard phân biệt assignment, exposure và adoption.
-- [ ] Metric kỹ thuật/nghiệp vụ được phân tầng theo variant.
-- [ ] Fallback khi provider lỗi được xác định cho từng loại flag.
-- [ ] Có thể xác nhận runtime đã áp dụng trạng thái OFF.
-- [ ] Có runbook cho workflow dở dang, dữ liệu và side effect sau khi tắt flag.
-- [ ] Có owner, ngày rà soát và kế hoạch xóa release flag tạm.
+- [ ] Dashboards separate assignment, exposure, and adoption.
+- [ ] Technical/business metrics segmented by variant.
+- [ ] Provider-outage fallbacks defined per flag type.
+- [ ] Able to verify runtime instances applied the OFF state.
+- [ ] Runbook covers in-flight workflows, data, and side effects after disabling.
+- [ ] Owner, review date, and removal plan documented for temporary release flags.
 
-**Kết luận:** thiết kế nhóm đối tượng không chỉ là chọn phần trăm bật tính năng. Cần chọn đúng đơn vị user/account/tenant, dùng assignment ổn định, xác thực evaluation context và giữ cùng một quyết định qua request, service và worker. Cache, config propagation, workflow snapshot và kill switch phải có semantics rõ ràng. Khi kết hợp các nguyên tắc này với metric theo cohort và rollback đã diễn tập, đội vận hành có thể mở rộng tính năng từng bước mà vẫn giữ trải nghiệm nhất quán và kiểm soát phạm vi rủi ro.
+**Conclusion:** Designing target audiences goes beyond picking rollout percentages. Select the right user/account/tenant unit, apply deterministic assignment, authenticate evaluation context, and carry consistent decisions across requests, services, and workers. Define clear semantics for caches, config propagation, workflow snapshots, and kill switches. Combining these practices with per-cohort metrics and rehearsed rollbacks allows operations teams to expand features safely while maintaining consistent experiences and bounded risk.

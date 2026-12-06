@@ -1,231 +1,231 @@
-# Phát hiện vấn đề về tính đúng đắn và độ mới dữ liệu
+# Detecting Data Correctness and Freshness Issues
 
-> **Chương:** Phát hiện sự cố  
+> **Chapter:** Incident Detection  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Trọng tâm:** Nhận biết dữ liệu **sai, thiếu, không nhất quán hoặc quá hạn** ngay cả khi API trả HTTP 200, job báo `SUCCESS` và CPU/RAM bình thường; kết nối bằng chứng này với triage, phân cấp tác động, Incident Command, khôi phục và postmortem không đổ lỗi.
+> **Focus:** Recognizing when data is **wrong, missing, inconsistent, or stale** even while APIs return HTTP 200, jobs report `SUCCESS`, and CPU/RAM look normal; connecting this evidence to triage, impact classification, Incident Command, recovery, and blameless postmortems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **correctness (tính đúng đắn)**, **freshness (độ mới)**, **completeness (tính đầy đủ)**, **consistency (tính nhất quán)** và **timeliness (đúng hạn)** trong các hệ thống dữ liệu và dịch vụ ứng dụng.
-2. Xây dựng chỉ số chất lượng dữ liệu gắn với **hành trình người dùng**, thay vì chỉ kiểm tra tiến trình còn sống, API trả 2xx hoặc job kết thúc không lỗi.
-3. Thiết kế các phép kiểm tra **bất biến nghiệp vụ**, đối soát nguồn–đích, watermark, độ trễ cập nhật, bản ghi bị thiếu/trùng và dữ liệu đến muộn.
-4. Đặt ngưỡng cảnh báo theo mục tiêu chất lượng dịch vụ (SLI/SLO), theo từng vùng, partition hoặc nhóm khách hàng quan trọng; xử lý được trường hợp ít lưu lượng và **không có dữ liệu đo**.
-5. Triage bằng metrics, logs, traces, synthetic kiểm tra nội dung và bằng chứng từ hỗ trợ/đối tác; tổ chức giảm thiểu dữ liệu lỗi an toàn, hạn chế tác động lan rộng.
-6. Xác nhận hồi phục bằng kết quả nghiệp vụ và đối soát, rồi chuyển nguyên nhân hệ thống và khoảng mù phát hiện thành cải tiến runbook, kiểm thử và diễn tập.
+1. Distinguish **correctness**, **freshness**, **completeness**, **consistency**, and **timeliness** in data pipelines and application services.
+2. Build data-quality metrics tied to **user journeys**, instead of checking only process liveness, HTTP 2xx responses, or error-free job exits.
+3. Design checks for **business invariants**, source-to-target reconciliation, watermarks, update lag, missing/duplicate records, and late-arriving data.
+4. Set alert thresholds aligned with service quality objectives (SLI/SLO) per region, partition, or key customer cohort; handle low traffic and **missing measurement data**.
+5. Triage using metrics, logs, traces, content-checking synthetics, and support/partner evidence; coordinate safe mitigation for bad data to prevent widening blast radius.
+6. Verify recovery via business outcomes and reconciliation, then translate systemic causes and detection blind spots into runbooks, tests, and drills.
 
-## 2. Dịch vụ “xanh” nhưng dữ liệu người dùng nhận được đã sai
+## 2. "Green" Services Serving Wrong Data to Users
 
-Giả sử một hệ thống báo cáo doanh thu có dashboard API trả 200 trong 120 ms, cơ sở dữ liệu trả lời bình thường và bộ lịch chạy ghi nhận job `SUCCESS`. Tuy nhiên, sau khi một consumer bỏ qua thông điệp cập nhật, doanh thu của một chi nhánh thiếu 15% giao dịch trong 40 phút. Tất cả tín hiệu kỹ thuật thông thường vẫn xanh; đối với người ra quyết định, báo cáo không đáng tin.
+Suppose a revenue reporting dashboard API returns 200 in 120 ms, the database responds normally, and the scheduler logs job `SUCCESS`. Yet after a consumer silently skips update messages, one branch's revenue report misses 15% of transactions for 40 minutes. All standard technical signals remain green; for decision makers, the report is untrustworthy.
 
-Tình huống tương tự xảy ra khi:
+Similar failures occur when:
 
-- Giá sản phẩm trên trang vẫn cập nhật nhanh nhưng **sai đơn vị tiền tệ** sau thay đổi quy tắc chuyển đổi.
-- Hệ thống quyền truy cập hiển thị dữ liệu của tenant không đúng: **sai tính đúng đắn và có thể là sự cố bảo mật**.
-- Tìm kiếm trả kết quả đúng cú pháp nhưng **thiếu tài liệu mới** do index cập nhật trễ.
-- API đơn hàng trả `202 Accepted`, song một số order **không chuyển sang trạng thái hoàn tất**.
-- Tính tổng trong báo cáo đúng với dữ liệu đang có nhưng **thiếu hẳn một partition**.
-- Cache trả HTTP 200 rất nhanh với bản dữ liệu **đã lỗi thời**.
+- Product prices update quickly on the site yet show the **wrong currency** after a conversion-rule change.
+- An access-control system exposes the wrong tenant's data: **a correctness bug and potentially a security incident**.
+- Search returns syntactically valid results while **missing newly published documents** because indexing lags.
+- An order API returns `202 Accepted`, yet some orders **never transition to completed**.
+- Report totals sum accurately over present rows while **missing an entire partition**.
+- Caches return HTTP 200 very fast with **outdated** data.
 
-Đây là các kiểu suy giảm âm thầm: người dùng nhận kết quả có vẻ hợp lệ, nhưng giá trị hoặc thời điểm của dữ liệu không đáp ứng hợp đồng dịch vụ.
+These are silent degradations: users receive responses that look valid, yet the value or timing violates the service contract.
 
-**Câu hỏi phát hiện cần chuyển từ “hệ thống có trả lời không?” sang “người dùng có nhận được dữ liệu đúng, đủ và kịp thời không?”** Metrics hạ tầng vẫn hữu ích để tìm nguyên nhân, nhưng không thay thế phép đo chất lượng ở đầu ra.
+**Detection must shift from "did the system respond?" to "did users receive accurate, complete, and timely data?"** Infrastructure metrics remain useful for root-cause hunting, but cannot replace output-quality measurement.
 
-## 3. Phân biệt các khía cạnh chất lượng dữ liệu
+## 3. Distinguishing Dimensions of Data Quality
 
-| Khía cạnh | Câu hỏi kiểm tra | Ví dụ lỗi | Phép đo khả thi |
+| Dimension | Verification Question | Failure Example | Viable Measurement |
 | --- | --- | --- | --- |
-| **Correctness / accuracy** | Giá trị có phản ánh sự thật theo quy tắc nghiệp vụ không? | Tổng tiền sai, trạng thái thanh toán không đúng | Tỷ lệ bản ghi qua kiểm tra bất biến và đối soát với nguồn có thẩm quyền |
-| **Freshness** | Dữ liệu có được cập nhật đủ gần với thay đổi mới nhất đáng lẽ phải xuất hiện không? | Báo cáo hiện dữ liệu của 50 phút trước | Tuổi snapshot, độ trễ giữa dữ liệu nguồn đủ điều kiện và dữ liệu đã xuất bản |
-| **Completeness** | Có đầy đủ tập bản ghi, trường và partition mong đợi không? | Thiếu 200 order của một vùng | Tỷ lệ bản ghi/batch đã tới và có mặt ở đích, kiểm tra khóa/sequence/watermark |
-| **Consistency** | Các bản sao hoặc góc nhìn có đồng thuận theo hợp đồng nhất quán không? | API order là `completed`, báo cáo là `pending` | Mức chênh giữa các read model sau khoảng đồng bộ cho phép |
-| **Uniqueness / idempotency** | Một nghiệp vụ được tính đúng số lần không? | Retry gây hai dòng thanh toán | Số khóa nghiệp vụ trùng, số side effect lặp, kết quả đối soát |
-| **Timeliness** | Công việc có tạo kết quả trước hạn nghiệp vụ không? | Báo cáo cuối ngày đến sau thời hạn quyết toán | Tỷ lệ batch/journey hoàn tất trước deadline |
-| **Validity** | Dữ liệu có tuân thủ schema và miền giá trị không? | Số lượng hàng âm, timestamp không hợp lệ | Tỷ lệ bản ghi qua kiểm tra schema/range/constraint |
+| **Correctness / accuracy** | Do values reflect truth per business rules? | Wrong total amount, incorrect payment state | Ratio of records passing invariant checks and reconciliation against authoritative source |
+| **Freshness** | Is data updated close enough to the latest eligible change? | Report displays data from 50 minutes ago | Snapshot age, lag between eligible source data and published data |
+| **Completeness** | Are all expected records, fields, and partitions present? | Missing 200 orders from one region | Ratio of source records/batches arrived at target; key/sequence/watermark checks |
+| **Consistency** | Do replicas or views agree under the consistency contract? | Order API shows `completed`, report shows `pending` | Divergence across read models after allowable sync window |
+| **Uniqueness / idempotency** | Is a business event counted the exact number of times? | Retries create two payment rows | Duplicate business key count, repeated side effects, reconciliation results |
+| **Timeliness** | Does the job produce results before the business deadline? | End-of-day report arrives after settlement cutoff | Ratio of batches/journeys finishing before deadline |
+| **Validity** | Does data conform to schemas and value domains? | Negative item quantities, invalid timestamps | Ratio of records passing schema/range/constraint checks |
 
-**Freshness không bảo đảm correctness:** một báo cáo vừa cập nhật vẫn có thể sai. **Correctness không bảo đảm freshness:** bản dữ liệu của hôm qua có thể đúng với hôm qua nhưng vô dụng cho quyết định hôm nay. **Completeness không tự chứng minh correctness:** đủ 1.000 dòng nhưng tổng tiền sai vẫn là sự cố.
+**Freshness does not guarantee correctness:** a newly updated report can still be wrong. **Correctness does not guarantee freshness:** yesterday's data may be accurate for yesterday yet useless today. **Completeness alone does not prove correctness:** having all 1,000 rows with wrong totals is still an incident.
 
-Các thuộc tính không thay thế nhau; mỗi dịch vụ nên ưu tiên loại lỗi mà người dùng thực sự chịu hậu quả, rồi chọn SLI và ngưỡng tương ứng.
+These properties do not substitute for each other; each service should prioritize the failure modes that genuinely harm users and define matching SLIs and thresholds.
 
-### 3.1. Eventual consistency không đồng nghĩa lỗi
+### 3.1. Eventual Consistency Does Not Equal Failure
 
-Nhiều hệ phân tán cho phép bản sao, search index hoặc data warehouse cập nhật chậm hơn nguồn. Trạng thái khác nhau **trong một khoảng trễ được chấp nhận** có thể là hành vi thiết kế bình thường. Chỉ coi đó là suy giảm nếu:
+Many distributed systems allow replicas, search indexes, or data warehouses to lag behind the source. Divergent states **within an agreed lag bound** may be expected behavior by design. Treat it as degradation only when:
 
-- Độ trễ vượt mục tiêu người dùng cần hoặc cam kết vận hành.
-- Kết quả sai đến mức vi phạm bất biến không được phép, ví dụ hai lần trừ tiền hoặc đọc chéo tenant.
-- Hệ thống tuyên bố dữ liệu đã hoàn tất nhưng thực tế không đủ.
-- Sự chậm trễ làm một hành trình thiết yếu không thể hoàn thành trước deadline.
+- Lag exceeds what users need or operational commitments promise.
+- Outcomes violate forbidden invariants, such as double charges or cross-tenant reads.
+- The system marks data complete when it is actually incomplete.
+- Delay prevents a critical journey from finishing before its deadline.
 
-Vì vậy, quy tắc kiểm tra phải biết **mô hình nhất quán và thời hạn** của hệ thống, không cảnh báo mọi thời điểm nguồn và đích chưa bằng nhau.
+Checks must therefore account for the system's **consistency model and deadlines**, rather than alerting whenever source and target momentarily differ.
 
-## 4. Xác định hợp đồng dữ liệu từ hành trình người dùng
+## 4. Defining Data Contracts from User Journeys
 
-Bước đầu không phải chọn công cụ giám sát, mà là mô tả **điều kiện kết quả chấp nhận được**.
+The first step is not picking a monitoring tool, but describing **acceptable outcome conditions**.
 
-| Hành trình | Dữ liệu nào phải đúng? | Dữ liệu phải mới đến mức nào? | Chủ thể xác nhận |
+| Journey | Which Data Must Be Correct? | How Fresh Must It Be? | Verifying Authority |
 | --- | --- | --- | --- |
-| Thanh toán | Số tiền, đơn vị tiền tệ, số lần thu, trạng thái cuối | Kết quả hiển thị trong thời hạn giao dịch | Hệ thống giao dịch và đối soát với nhà cung cấp thanh toán |
-| Quản lý tồn kho | Số lượng còn có thể bán, trạng thái giữ hàng | Đủ mới để tránh bán vượt tồn | Kho giao dịch/ledger tồn kho có thẩm quyền |
-| Báo cáo quản trị | Tập giao dịch, tổng tiền, ngày ghi nhận, đơn vị tính | Ví dụ cập nhật trong 10 phút | Hệ thống nguồn và bảng đối soát |
-| Tìm kiếm | Nội dung hợp lệ, đúng quyền xem, không thiếu các bản ghi đã được xuất bản | Ví dụ tài liệu mới tìm được trong 5 phút | Nguồn tài liệu và kiểm tra search index |
-| Danh tính và quyền | Quyền truy cập đúng theo trạng thái hiện hành | Thu hồi quyền có hiệu lực trong thời hạn yêu cầu | Hệ thống danh tính và chính sách quyền |
+| Payments | Amount, currency, charge count, final status | Result visible within transaction deadline | Transaction system and payment provider reconciliation |
+| Inventory management | Sellable stock count, reservation state | Fresh enough to avoid overselling | Authoritative stock ledger |
+| Executive reporting | Transaction set, total revenue, posting date, unit | e.g., updated within 10 minutes | Source system and reconciliation table |
+| Search | Valid content, accurate permissions, no missing published items | e.g., new docs searchable within 5 minutes | Document source and search index checks |
+| Identity and permissions | Access rights match current state | Revocations take effect within required window | Identity system and policy store |
 
-Những mốc thời gian trong bảng chỉ là **ví dụ học tập**. Hợp đồng thực tế phải thống nhất với product owner, data owner, kỹ thuật và các bên chịu rủi ro nghiệp vụ.
+Timeframes in the table are **educational examples**. Real contracts must be agreed upon with product owners, data owners, engineering, and business risk stakeholders.
 
-Một đặc tả chất lượng dữ liệu tối thiểu cần ghi:
+A minimal data-quality specification should state:
 
-1. **Đơn vị quan sát:** một order, bản ghi, sự kiện, batch hay snapshot.
-2. **Nguồn có thẩm quyền:** bảng giao dịch, ledger, đối tác, raw event log hay hệ thống ghi nhận gốc.
-3. **Điều kiện chấp nhận:** khóa và trạng thái nào phải khớp, sai số được phép, quy tắc ngoại lệ.
-4. **Giới hạn thời gian:** dữ liệu đến hạn lúc nào, khoảng đồng bộ và độ trễ event time có thể chấp nhận.
-5. **Phạm vi:** vùng, partition, tenant group, pipeline, phiên bản hoặc nguồn đầu vào.
-6. **Chủ sở hữu và phản ứng:** ai nhận cảnh báo, ai có quyền tạm dừng xuất bản hoặc phục hồi.
-7. **Bằng chứng kiểm chứng:** phép đo ở đích và phép đối chiếu độc lập để xác nhận đã khắc phục.
+1. **Observation unit:** an order, record, event, batch, or snapshot.
+2. **Authoritative source:** transaction table, ledger, partner, raw event log, or system of record.
+3. **Acceptance criteria:** which keys and states must match, allowed tolerances, exception rules.
+4. **Time bounds:** when data falls due, sync window, and acceptable event-time delay.
+5. **Scope:** region, partition, tenant group, pipeline, version, or input source.
+6. **Ownership and response:** who receives alerts, who can halt publication or remediate.
+7. **Verification evidence:** target-side measurement and independent cross-check confirming remediation.
 
-Tránh một chỉ số “data quality = 99%” chung chung vì không cho biết 1% sai nằm ở đâu, có thể dẫn đến hậu quả gì hoặc đã được kiểm tra trên tập dữ liệu nào.
+Avoid generic "data quality = 99%" metrics that hide where the 1% error lives, what harm it causes, or which dataset was actually tested.
 
-## 5. Định nghĩa SLI cho tính đúng đắn
+## 5. Defining Correctness SLIs
 
-### 5.1. SLI kiểu tỷ lệ bản ghi hợp lệ
+### 5.1. Valid-Record Ratio SLIs
 
-Giả sử với tập \(N\) bản ghi **đủ điều kiện kiểm tra và đã đến hạn**, kiểm tra được \(G\) bản ghi có giá trị, trạng thái và quan hệ nghiệp vụ đúng:
+Given a set of \(N\) records **eligible for checking and past due**, where \(G\) records have accurate values, states, and business relationships:
 
 \[
 \mathrm{Correctness\ SLI}=\frac{G}{N}
 \]
 
-Tỷ lệ lỗi tương ứng:
+Corresponding error ratio:
 
 \[
 \mathrm{Incorrect\ ratio}=\frac{N-G}{N}
 \]
 
-**Điều kiện bắt buộc:** phải có cách xác định \(N\) không bị phụ thuộc hoàn toàn vào chính hệ thống có thể đang làm mất bản ghi. Nếu chỉ kiểm tra những dòng đã tới warehouse, một partition bị thiếu toàn bộ có thể làm tỷ lệ correctness trông 100%. Vì vậy phải có **completeness SLI** hoặc đối chiếu số sự kiện nguồn.
+**Mandatory requirement:** \(N\) must be determined without depending solely on the very system that may be dropping records. Checking only rows that reached the warehouse can make a completely missing partition look 100% accurate. Always pair correctness with a **completeness SLI** or source event counts.
 
-Ví dụ:
+Example:
 
-- Nguồn xác nhận **10.000 giao dịch** thuộc một kỳ đã kết thúc.
-- Đích có **9.800 giao dịch**; trong 9.800 đó, **50** dòng sai giá trị.
-- Không thể kết luận “99,49% dữ liệu đúng” chỉ bằng \(9.750/9.800\) và bỏ qua 200 dòng thiếu.
-- Có thể báo cáo riêng: **completeness = 9.800/10.000 = 98%**, **correctness trên các dòng hiện hữu = 9.750/9.800 ≈ 99,49%**; đồng thời nêu rõ tổng **250 giao dịch nguồn chưa có bản ghi đích đúng** nếu 200 thiếu và 50 sai là các tập không giao nhau.
+- Source confirms **10,000 transactions** for a closed period.
+- Target holds **9,800 transactions**; of those 9,800, **50** rows have wrong values.
+- You cannot conclude "99.49% accurate" from \(9{,}750/9{,}800\) while ignoring 200 missing rows.
+- Report separately: **completeness = 9,800/10,000 = 98%**, **correctness on present rows = 9,750/9,800 ≈ 99.49%**; and explicitly note **250 source transactions lack an accurate target record** if the 200 missing and 50 wrong sets are disjoint.
 
-### 5.2. Bất biến nghiệp vụ (business invariants)
+### 5.2. Business Invariants
 
-**Bất biến** là quy tắc phải đúng với dữ liệu hoặc các bước chuyển trạng thái, ví dụ:
+**Invariants** are rules that must hold across data or state transitions, for example:
 
-- Một `payment_id` chỉ có **một kết quả thu tiền có hiệu lực**; retry không tạo charge thứ hai ngoài hành vi được phép.
-- Tổng tiền order phải bằng tổng dòng hàng, phụ phí và thuế sau khi áp dụng đúng quy tắc làm tròn.
-- Một order `completed` không thể có dòng hàng thuộc về tenant khác.
-- Số lượng tồn khả dụng không âm nếu nghiệp vụ không cho phép bán âm.
-- Bản ghi thanh toán `refunded` phải tham chiếu giao dịch có thật và được phân loại trạng thái đúng.
-- Mọi bản ghi đã xuất bản phải có phiên bản schema được hệ thống hỗ trợ.
-- Kết quả báo cáo ở thời điểm \(T\) phải dùng cùng một mốc chốt sổ và chính sách loại trừ.
+- One `payment_id` has only **one effective payment outcome**; retries never create an unintended second charge.
+- Order total equals line items plus fees and taxes after applying rounding rules.
+- A `completed` order never contains line items belonging to another tenant.
+- Available stock never goes negative if business rules forbid backorders.
+- `refunded` payment records must reference a real transaction and carry a valid state classification.
+- All published records must conform to a supported schema version.
+- Reports at time \(T\) must share consistent cutoffs and exclusion policies.
 
-Bất biến có thể kiểm tra ngay khi ghi, khi đọc hoặc qua job đối soát độc lập. Những quy tắc an toàn quan trọng nên được bảo vệ **gần nơi ghi dữ liệu** bằng constraint, transaction, kiểm tra quyền và idempotency; kiểm tra giám sát sau đó không thay thế biện pháp ngăn lỗi.
+Invariants can be checked at write time, read time, or via independent reconciliation jobs. Critical safety rules should be enforced **near the write path** via constraints, transactions, permission checks, and idempotency; downstream monitoring checks do not replace prevention.
 
-### 5.3. Kiểm tra schema, domain và tính nhất quán
+### 5.3. Schema, Domain, and Consistency Checks
 
-| Kiểm tra | Ví dụ | Giới hạn |
+| Check | Example | Limitation |
 | --- | --- | --- |
-| **Schema/contract** | Trường `currency` bắt buộc, kiểu `amount_minor` nguyên | Bản ghi hợp schema vẫn có thể sai giá |
-| **Range/domain** | `quantity >= 0`, trạng thái thuộc tập cho phép | Không tìm được sai giá trị nhưng vẫn nằm trong miền hợp lệ |
-| **Uniqueness** | Không trùng khóa nghiệp vụ theo quy tắc nguồn | Cần hiểu update, refund và bản ghi lịch sử |
-| **Referential integrity** | Mọi `order_item` tham chiếu `order` tồn tại | Hệ eventual consistency có thể chưa đồng bộ tức thì |
-| **Cross-system reconciliation** | Tổng tiền/khoá giao dịch trong ledger và báo cáo trùng theo kỳ chốt | Cần thống nhất cutoff, currency, timezone, xử lý giao dịch đảo |
-| **Sample audit** | Đối chiếu bộ mẫu ngẫu nhiên với nguồn thứ hai | Có thể bỏ sót lỗi hiếm; kết quả cần nêu cỡ mẫu và độ phủ |
+| **Schema/contract** | Required `currency` field, integer `amount_minor` | Schema-valid records can still carry wrong prices |
+| **Range/domain** | `quantity >= 0`, status in allowed set | Cannot catch wrong values that remain within valid bounds |
+| **Uniqueness** | No duplicate business keys per source rules | Requires handling updates, refunds, and history rows |
+| **Referential integrity** | Every `order_item` references an existing `order` | Eventual consistency may cause brief sync gaps |
+| **Cross-system reconciliation** | Totals/transaction keys in ledger and report match per cutoff | Requires aligned cutoffs, currency, timezones, reversals |
+| **Sample audit** | Compare random sample against secondary source | Can miss rare bugs; results must state sample size and coverage |
 
-Đối soát hai bản sao dùng **cùng logic xử lý lỗi** có thể cho kết quả “khớp” dù cả hai cùng sai. Nên chọn nguồn chứng cứ có mức **độc lập phù hợp**, ví dụ ledger giao dịch, dữ liệu gốc ký nhận hoặc đối soát bên thứ ba, và kiểm tra cả tính đúng đắn của phép đo.
+Reconciling two replicas sharing the **same buggy logic** can report "matched" even when both are wrong. Pick evidence sources with **adequate independence**, such as transaction ledgers, signed raw records, or third-party settlements, and validate the checks themselves.
 
-## 6. Độ mới dữ liệu: phân biệt các mốc thời gian
+## 6. Data Freshness: Distinguishing Timestamps
 
-Trong pipeline nhận sự kiện bất đồng bộ, có thể gặp nhiều timestamp:
+Asynchronous event pipelines involve multiple timestamps:
 
 ```text
-10:00:00  event_time            Thời điểm nghiệp vụ xảy ra ở nguồn
-10:00:02  ingested_at           Hệ thống nhận sự kiện
-10:00:10  processed_at          Worker tính toán xong
-10:00:12  published_at          Bản ghi/báo cáo đã sẵn sàng ở đích
-10:00:20  visible_at            Người dùng có thể thấy kết quả
-10:04:00  checked_at            Bộ giám sát chạy kiểm chứng
+10:00:00  event_time            When the business event occurred at source
+10:00:02  ingested_at           System received the event
+10:00:10  processed_at          Worker finished computation
+10:00:12  published_at          Record/report became ready at target
+10:00:20  visible_at            Users can view the result
+10:04:00  checked_at            Monitoring ran verification
 ```
 
-Các mốc có mục đích khác nhau:
+Each lag metric answers a different question:
 
-| Thước đo | Phép tính minh họa | Câu hỏi trả lời |
+| Measure | Illustrative Calculation | Question Answered |
 | --- | --- | --- |
-| **Ingestion delay** | `ingested_at - event_time` | Sự kiện đến pipeline chậm bao nhiêu? |
-| **Processing delay** | `processed_at - ingested_at` | Hàng đợi và xử lý mất bao lâu? |
-| **Publication delay** | `published_at - processed_at` | Bao lâu mới xuất bản dữ liệu? |
-| **End-to-end visibility delay** | `visible_at - event_time` | Người dùng nhìn thấy cập nhật sau bao lâu? |
-| **Snapshot age** | `checked_at - snapshot_as_of` | Snapshot đang được sử dụng được chốt tại mốc bao xa? |
-| **Source-to-target lag** | `source_watermark - target_watermark` | Đích theo sau tiến độ nguồn đã xác nhận bao nhiêu? |
+| **Ingestion delay** | `ingested_at - event_time` | How late did events enter the pipeline? |
+| **Processing delay** | `processed_at - ingested_at` | How long did queuing and processing take? |
+| **Publication delay** | `published_at - processed_at` | How long until data was published? |
+| **End-to-end visibility delay** | `visible_at - event_time` | How long until users saw the update? |
+| **Snapshot age** | `checked_at - snapshot_as_of` | How old is the cutoff reflected in the current snapshot? |
+| **Source-to-target lag** | `source_watermark - target_watermark` | How far behind confirmed source progress is the target? |
 
-**Cẩn trọng:** `event_time` do phía nguồn phát, có thể sai múi giờ, lệch đồng hồ, đến muộn hoặc bị sửa. Không lấy phép trừ timestamp thô làm bằng chứng tuyệt đối nếu hệ thống không có quy ước đồng hồ và semantics rõ. Với nguồn có event time sai, có thể cần kiểm tra bằng sequence, commit offset hoặc timestamp được xác nhận bởi phía server.
+**Caution:** `event_time` originates from sources and can suffer wrong timezones, clock skew, late arrival, or edits. Do not treat raw timestamp subtraction as absolute proof without clear clock conventions and semantics. Where source clocks are untrusted, check sequence numbers, commit offsets, or server-assigned timestamps.
 
-### 6.1. Watermark và dữ liệu đến muộn
+### 6.1. Watermarks and Late-Arriving Data
 
-Trong stream processing, **watermark** thể hiện ước lượng mốc event time mà hệ thống tin rằng dữ liệu đến trễ hơn mốc đó đã phần lớn được nhận, theo cấu hình xử lý sự kiện đến muộn. Watermark **không bảo đảm tuyệt đối không còn late event**. Nó giúp hệ thống xác định thời điểm có thể chốt window và cách xử lý phần dữ liệu bổ sung về sau.
+In stream processing, a **watermark** estimates the event-time threshold beyond which most late events are expected to have arrived under the configured lateness policy. A watermark **does not strictly guarantee zero late events**. It lets the system decide when to close windows and how to handle subsequent late arrivals.
 
-Ví dụ:
+Example:
 
-- Đơn hàng phát sinh lúc 10:00 nhưng tới stream lúc 10:03.
-- Báo cáo cửa sổ 10:00–10:01 dùng cấu hình cho phép đến muộn 5 phút.
-- Nếu chốt quá sớm ở 10:01, báo cáo có thể thiếu dữ liệu; nếu giữ cửa sổ quá lâu, người dùng nhận báo cáo trễ.
-- Hợp đồng chất lượng phải xác định **thời hạn công bố**, **cách xử lý sự kiện đến muộn**, **điều kiện sửa số liệu đã xuất bản** và **mức chấp nhận thay đổi lịch sử**.
+- An order occurs at 10:00 but arrives in the stream at 10:03.
+- The 10:00–10:01 report window allows 5 minutes of lateness.
+- Closing early at 10:01 drops data; holding windows too long delays user reports.
+- Quality contracts must define **publication deadlines**, **late-event handling**, **conditions for restating published figures**, and **historical mutability tolerance**.
 
-Khi kiểm tra completeness, chỉ so sánh những cohort đã **đến hạn đối soát** theo watermark/cutoff thống nhất. Không đánh dấu sự kiện đang hợp lệ chờ xử lý là mất dữ liệu.
+When checking completeness, compare only cohorts **due for reconciliation** per agreed watermarks/cutoffs. Never flag events legitimately still in flight as lost data.
 
-### 6.2. Khi nguồn không có sự kiện mới
+### 6.2. When the Source Has No New Events
 
-Một cảnh báo kiểu “đã 15 phút không xuất bản bản ghi mới” có thể sai nếu nguồn hợp lệ **không phát sinh sự kiện** trong 15 phút. Phải phân biệt:
+An alert saying "no new record published in 15 minutes" can false-alarm when the source legitimately **generated zero events** during those 15 minutes. Distinguish:
 
-- **Dữ liệu thật sự chậm:** nguồn đã có sự kiện hoặc kỳ batch cần công bố nhưng đích chưa phản ánh.
-- **Nguồn nhàn rỗi hợp lệ:** không có giao dịch mới; không thể bắt đích tạo dữ liệu giả.
-- **Nguồn đang hỏng:** producer mất heartbeat, không phát event dù nghiệp vụ lẽ ra đang hoạt động.
-- **Bộ đo bị hỏng:** exporter/collector ngừng gửi metric; dashboard không còn quan sát.
-- **Bản snapshot có TTL nghiệp vụ:** dù nguồn nhàn rỗi, người dùng vẫn có thể cần chứng thực bản chốt/snapshot được kiểm tra định kỳ.
+- **Genuine data lag:** source has new events or a due batch that the target has not reflected.
+- **Legitimately idle source:** no new transactions occurred; the target cannot fabricate fake records.
+- **Broken source:** producer lost its heartbeat and stopped emitting events despite active business activity.
+- **Broken measurement:** exporter/collector stopped sending metrics; dashboards went blind.
+- **Snapshot with business TTL:** even when idle, users may need confirmation that periodic snapshots are still being verified.
 
-Muốn cảnh báo đúng, cần biết **lịch cập nhật kỳ vọng**, heartbeat độc lập, số sự kiện nguồn đã ghi nhận hoặc watermark nguồn. Một phép tính “hiện tại trừ thời điểm event cuối” không đủ cho mọi pipeline.
+Accurate alerting requires **expected update schedules**, independent heartbeats, recorded source event counts, or source watermarks. Subtracting "now minus last event timestamp" is not enough for every pipeline.
 
-## 7. SLI cho độ mới, đúng hạn và đầy đủ
+## 7. SLIs for Freshness, Timeliness, and Completeness
 
-### 7.1. Freshness SLI dựa trên event
+### 7.1. Event-Based Freshness SLI
 
-Nếu mỗi sự kiện nguồn hợp lệ phải xuất hiện ở đích trước hạn \(D\), định nghĩa:
+If every valid source event must appear at the target within deadline \(D\):
 
 \[
 \mathrm{Freshness\ SLI}=
-\frac{\text{số sự kiện đủ điều kiện hiển thị ở đích trong }D}
-{\text{tổng số sự kiện nguồn đủ điều kiện đã đến hạn đánh giá}}
+\frac{\text{eligible events visible at target within }D}
+{\text{total eligible source events due for evaluation}}
 \]
 
-Đây là SLI **theo event**. Với stream có retry, update và late event, phải gắn ID nghiệp vụ hoặc version để một sự kiện logic không được đếm hai lần. Cần lưu trạng thái cuối của từng event, đánh dấu trễ khi quá hạn, và xác định cách xử lý sửa đổi kết quả sau đó.
+This is a **per-event** SLI. For streams with retries, updates, and late events, attach business IDs or versions so one logical event is never counted twice. Track each event's final state, mark overdue events as late, and define how subsequent corrections are accounted for.
 
-### 7.2. Freshness dựa trên snapshot
+### 7.2. Snapshot-Based Freshness
 
-Với báo cáo phát hành theo batch, có thể định nghĩa:
+For batch-published reports, define:
 
-- `expected_publish_at`: giờ dự kiến xuất bản.
-- `published_at`: giờ hệ thống xác nhận bản snapshot mới đã sẵn sàng.
-- `snapshot_as_of`: mốc dữ liệu nguồn đã được phản ánh và chốt.
-- `checked_at`: thời điểm giám sát kiểm tra.
+- `expected_publish_at`: scheduled publication time.
+- `published_at`: when the new snapshot was confirmed ready.
+- `snapshot_as_of`: source data cutoff reflected and finalized.
+- `checked_at`: monitoring check timestamp.
 
-Một snapshot mới xuất bản lúc 10:05 nhưng chỉ chứa dữ liệu đến 09:00 thì **vừa được publish nhưng không fresh về nội dung**. Cần kiểm tra cả **giờ xuất bản** lẫn **mốc nguồn mà snapshot thực sự bao phủ**.
+A snapshot published at 10:05 that covers data only up to 09:00 is **newly published yet stale in content**. Check both **publication time** and the **source cutoff covered by the snapshot**.
 
-Ví dụ SLO theo snapshot: *“99,5% kỳ báo cáo hợp lệ được xuất bản trước 10 phút sau cutoff, với dữ liệu đầy đủ tới cutoff đã định.”* SLO này có hai điều kiện đi cùng: **đúng hạn** và **đủ nội dung**. Nếu chỉ theo dõi thành công của lệnh chạy job, một báo cáo rỗng vẫn có thể trông đạt.
+Example snapshot SLO: *"99.5% of valid reporting periods are published within 10 minutes after cutoff, containing complete data up to the stated cutoff."* This SLO pairs **timeliness** with **content completeness**. Checking only job exit status lets an empty report appear compliant.
 
-### 7.3. Completeness và reconciliation SLI
+### 7.3. Completeness and Reconciliation SLIs
 
-Cho mỗi batch/cohort đã chốt:
+For each finalized batch/cohort:
 
 \[
 \mathrm{Completeness}=
-\frac{\text{số sự kiện nguồn hợp lệ có mặt đúng một lần ở đích}}
-{\text{số sự kiện nguồn hợp lệ đáng lẽ phải có ở đích}}
+\frac{\text{valid source events present exactly once at target}}
+{\text{valid source events expected at target}}
 \]
 
-Có thể bổ sung **tỷ lệ đối soát đạt** theo batch, cùng chênh lệch tổng tiền/số lượng:
+Supplement with **reconciliation pass rate** per batch, plus count and amount deltas:
 
 \[
 \Delta_{\mathrm{count}}=N_{\mathrm{source}}-N_{\mathrm{target}}
@@ -236,17 +236,17 @@ Có thể bổ sung **tỷ lệ đối soát đạt** theo batch, cùng chênh l
 \mathrm{SUM}_{\mathrm{source}}-\mathrm{SUM}_{\mathrm{target}}
 \]
 
-Phải dùng chung cutoff, định nghĩa trạng thái, đơn vị tiền tệ và chính sách xử lý refund/cancel; hai tổng bằng nhau **không chứng minh dữ liệu đúng ở từng giao dịch** vì sai lệch có thể bù trừ. Với giao dịch rủi ro cao, cần đối chiếu theo khóa, version hoặc danh sách sai biệt có phân quyền.
+Align cutoffs, status definitions, currencies, and refund/cancel policies; matching totals **do not prove row-level accuracy** because errors can cancel out. For high-risk transactions, reconcile by keys, versions, or permissioned discrepancy lists.
 
-## 8. Thực hành đối soát bằng SQL
+## 8. Hands-On SQL Reconciliation
 
-Ví dụ hai bảng giả định:
+Assume two hypothetical tables:
 
-- `source_orders`: dữ liệu giao dịch đã chốt từ nguồn có thẩm quyền.
-- `report_orders`: bản ghi tương ứng được công bố ở read model.
-- Cả hai lưu `region`, `batch_id`, `order_id`, `amount_minor_units`, `status`.
+- `source_orders`: finalized transactions from the authoritative source.
+- `report_orders`: corresponding records published in the read model.
+- Both store `region`, `batch_id`, `order_id`, `amount_minor_units`, `status`.
 
-Với những batch **đã đến hạn** và có cùng mốc chốt, truy vấn PostgreSQL minh họa:
+For batches **past due** sharing the same cutoff, an illustrative PostgreSQL query:
 
 ```sql
 WITH src AS (
@@ -283,16 +283,16 @@ FULL OUTER JOIN dst
    AND src.batch_id = dst.batch_id;
 ```
 
-**Giới hạn của truy vấn này:**
+**Limitations of this query:**
 
-1. Nó so sánh tổng theo batch/region, không phát hiện **mọi** lỗi từng order nếu hai sai lệch bù trừ.
-2. `COUNT(*)` có thể tăng giả khi đích có duplicate; phải có bước kiểm tra **uniqueness theo `order_id`**.
-3. Chỉ lọc `confirmed` theo hai bảng có thể che giao dịch có status khác nhau; cần truy vấn trạng thái bất đồng nhất ở mức khóa.
-4. `batch_id` ở ví dụ là danh sách minh họa; production cần chọn từ bảng batch đã **đủ hạn đối soát**, không chọn các batch đang xử lý.
-5. Nếu dữ liệu sửa sau chốt hoặc có refund, phải thống nhất phiên bản/commit boundary và quy tắc điều chỉnh.
-6. Cần kiểm soát quyền truy cập và tải query trên nguồn sản xuất; với tập lớn nên dùng bảng tổng hợp theo batch và kiểm tra chi tiết có giới hạn.
+1. It compares aggregates by batch/region and misses **individual order bugs** when errors offset each other.
+2. `COUNT(*)` can be inflated by target duplicates; add a **`order_id` uniqueness** check.
+3. Filtering both tables by `confirmed` can hide status mismatches; query key-level status divergence separately.
+4. Hardcoded `batch_id` values here are illustrative; production queries should select from a table of batches **ready for reconciliation**, excluding in-flight batches.
+5. If post-cutoff edits or refunds exist, align versions/commit boundaries and adjustment rules.
+6. Control query permissions and load on production sources; for large datasets, use batch summary tables and bounded detail checks.
 
-Một truy vấn phát hiện order trùng ở read model:
+A query detecting duplicate orders in the read model:
 
 ```sql
 SELECT region, batch_id, order_id, COUNT(*) AS copies
@@ -302,27 +302,27 @@ GROUP BY region, batch_id, order_id
 HAVING COUNT(*) > 1;
 ```
 
-Kết quả chênh lệch nên được phát thành **metric tổng hợp** theo pipeline/region/batch type và liên kết tới báo cáo kiểm tra được phân quyền. Không đưa `order_id` hoặc thông tin khách hàng thành label metric.
+Emit mismatch counts as **aggregated metrics** by pipeline/region/batch type linked to permissioned audit reports. Never put `order_id` or customer details into metric labels.
 
-## 9. Metrics và cảnh báo về độ mới dữ liệu
+## 9. Metrics and Alerts for Data Freshness
 
-### 9.1. Mô hình instrumentation đề xuất
+### 9.1. Suggested Instrumentation Model
 
-| Metric minh họa | Loại | Ý nghĩa | Nhãn hợp lý |
+| Illustrative Metric | Type | Meaning | Sensible Labels |
 | --- | --- | --- | --- |
-| `data_last_successful_publish_timestamp_seconds` | Gauge | Thời điểm công bố bản dữ liệu hợp lệ cuối cùng | `pipeline`, `region` |
-| `data_published_source_watermark_seconds` | Gauge | Mốc dữ liệu nguồn đã phản ánh đầy đủ ở đích | `pipeline`, `region` |
-| `data_source_watermark_seconds` | Gauge | Mốc nguồn đã có thể đối soát | `pipeline`, `region` |
-| `data_validation_outcomes_total` | Counter | Số kiểm tra/bản ghi đạt và không đạt | `pipeline`, `region`, `result` |
-| `data_reconciliation_mismatch_total` | Counter | Số mismatch đã xác minh | `pipeline`, `region`, `category` |
-| `data_expected_records` và `data_observed_records` | Gauge | Quy mô nguồn–đích của batch đã chốt | `pipeline`, `region`, `batch_type` |
-| `data_pipeline_heartbeat_timestamp_seconds` | Gauge | Timestamp lần heartbeat cuối của pipeline | `pipeline`, `region` |
+| `data_last_successful_publish_timestamp_seconds` | Gauge | Timestamp of last valid published dataset | `pipeline`, `region` |
+| `data_published_source_watermark_seconds` | Gauge | Source milestone fully reflected at target | `pipeline`, `region` |
+| `data_source_watermark_seconds` | Gauge | Source milestone ready for reconciliation | `pipeline`, `region` |
+| `data_validation_outcomes_total` | Counter | Passed and failed validation checks/records | `pipeline`, `region`, `result` |
+| `data_reconciliation_mismatch_total` | Counter | Verified mismatch count | `pipeline`, `region`, `category` |
+| `data_expected_records` and `data_observed_records` | Gauge | Source vs. target size of finalized batches | `pipeline`, `region`, `batch_type` |
+| `data_pipeline_heartbeat_timestamp_seconds` | Gauge | Last pipeline heartbeat timestamp | `pipeline`, `region` |
 
-**Tên metric chỉ là ví dụ**, cần quyết định điểm phát, thời điểm cập nhật và semantics trước khi áp dụng. Không nên đặt `batch_id` có giá trị vô hạn trên metric dài hạn; dùng job metadata và log có quyền để drill down.
+**Metric names are examples only**; finalize emission points, update timing, and semantics before implementation. Avoid unbounded `batch_id` labels on long-lived metrics; use job metadata and permissioned logs to drill down.
 
-### 9.2. Cảnh báo snapshot lâu chưa được cập nhật
+### 9.2. Alerting on Stale Snapshots
 
-Nếu pipeline được **thiết kế phải công bố snapshot hợp lệ ít nhất mỗi 5 phút**, có thể đo tuổi lần xuất bản cuối:
+If a pipeline is **designed to publish a valid snapshot at least every 5 minutes**, measure time since last publication:
 
 ```promql
 time() -
@@ -331,7 +331,7 @@ data_last_successful_publish_timestamp_seconds{
 }
 ```
 
-Ví dụ điều kiện cảnh báo **quá 10 phút**:
+Example alert condition **over 10 minutes**:
 
 ```promql
 (
@@ -342,11 +342,11 @@ Ví dụ điều kiện cảnh báo **quá 10 phút**:
 ) > 600
 ```
 
-Cảnh báo trên đo **thời gian từ lần publish cuối**. Nó chỉ có ý nghĩa nếu snapshot dự kiến được làm mới theo lịch như trên; không chứng minh dữ liệu bên trong snapshot đã đúng và đủ.
+This alert tracks **time since last publish**. It is meaningful only if snapshots follow that regular schedule; it does not prove the snapshot's contents are accurate or complete.
 
-### 9.3. Cảnh báo tiến độ nguồn nhanh hơn tiến độ đích
+### 9.3. Alerting When Source Progress Outpaces Target
 
-Khi có watermark tương ứng ở nguồn và đích, phân nhóm cùng pipeline/region:
+When matching source and target watermarks exist, grouped by pipeline/region:
 
 ```promql
 (
@@ -356,11 +356,11 @@ Khi có watermark tương ứng ở nguồn và đích, phân nhóm cùng pipeli
 ) > 300
 ```
 
-Biểu thức này minh họa cảnh báo **độ chênh watermark trên 5 phút**, không tự đo latency từ phía người dùng. Nó cần bảo đảm hai watermark cùng định nghĩa và cùng label; giá trị âm có thể phản ánh đồng hồ sai hoặc semantics không thống nhất. Trong hệ stream, watermark có thể đứng yên lúc không có event mà vẫn bình thường.
+This illustrates alerting on **watermark lag over 5 minutes**; it does not directly measure user-facing latency. Both watermarks must share identical definitions and labels; negative values indicate clock skew or mismatched semantics. In stream systems, a watermark pausing when zero events arrive can still be normal.
 
-### 9.4. Tỷ lệ dữ liệu không đạt kiểm tra
+### 9.4. Validation Failure Ratio
 
-Với counter kết quả kiểm tra theo `result="good|bad"`:
+Given a validation counter with `result="good|bad"`:
 
 ```promql
 sum by (pipeline, region) (
@@ -372,11 +372,11 @@ sum by (pipeline, region) (
 )
 ```
 
-Để dùng làm SLI/cảnh báo, phải đảm bảo phép kiểm tra có **mẫu số đại diện**, mỗi đơn vị được phân loại nhất quán và không vô tình đếm cùng lỗi nhiều lần. Tỷ lệ lỗi kiểm tra chỉ trên dữ liệu **đã tới** cần kết hợp completeness từ nguồn độc lập.
+To use this as an SLI/alert, ensure a **representative denominator**, consistent per-unit classification, and no accidental double-counting. Failure ratios computed solely over data that **arrived** must be paired with independent completeness checks.
 
-### 9.5. Trạng thái mất dữ liệu đo
+### 9.5. Missing Measurement Data
 
-Nếu exporter ngừng gửi, biểu thức tuổi snapshot hoặc tỷ lệ lỗi có thể **không trả chuỗi nào**. Vì vậy phải có kiểm tra riêng:
+If the exporter stops emitting, snapshot-age or error-ratio expressions may **return no series**. Add explicit checks:
 
 ```promql
 absent_over_time(
@@ -387,371 +387,371 @@ absent_over_time(
 )
 ```
 
-Biểu thức minh họa trên kiểm tra **một chuỗi được kỳ vọng tồn tại**. Nếu có nhiều vùng, cần xác định danh sách vùng dự kiến; truy vấn vắng mặt trên toàn pipeline không phát hiện khi chỉ một vùng ngừng xuất metric. Bổ sung kiểm tra `up`, scrape, collector, tuổi heartbeat và synthetic từ ngoài vào.
+This expression checks **one specific expected series**. With multiple regions, enumerate expected regions explicitly; a pipeline-wide absent check will miss a single silent region. Complement with `up`, scrape, collector, heartbeat age, and outside-in synthetic checks.
 
-**Không tự kết luận “không có mẫu = 0 lỗi”.** Khi telemetry mất, phải chỉ rõ khoảng mù và dùng nguồn xác minh độc lập.
+**Never infer "no samples = 0 errors."** When telemetry disappears, flag the blind spot and verify independently.
 
-## 10. Thiết kế cảnh báo theo mức tác động và rủi ro
+## 10. Designing Alerts by Impact and Risk
 
-Một lỗi tính đúng đắn có thể nghiêm trọng ngay cả khi số bản ghi ít; ngược lại, dữ liệu chậm vài giây có thể nằm trong SLO được thiết kế. Cần tách các loại tín hiệu:
+A correctness flaw can be severe even on a small number of records; conversely, data delayed a few seconds may stay well within the designed SLO. Separate signal tiers:
 
-| Tín hiệu | Ví dụ | Hướng xử lý |
+| Signal | Example | Handling |
 | --- | --- | --- |
-| **Correctness nghiêm trọng** | Lỗi tính tiền, ghi chéo tenant, charge trùng | Escalate khẩn theo quy trình phù hợp; cô lập rủi ro, bảo toàn bằng chứng |
-| **Freshness vượt SLO diện rộng** | Báo cáo đúng hạn thất bại nhiều lần ở nhiều vùng | Page/on-call khi ảnh hưởng hành trình thiết yếu; triển khai giảm thiểu |
-| **Staleness cục bộ** | Một partition phục vụ nhóm nhỏ quá hạn 20 phút | Kiểm tra cohort và mức quan trọng; mở incident nếu rủi ro đáng kể |
-| **Completeness giảm** | Một batch đã chốt thiếu 5% bản ghi | Khởi tạo đối soát, giới hạn công bố dữ liệu chưa đủ, xác định người dùng ảnh hưởng |
-| **Suy giảm chậm** | Tỷ lệ mismatch tăng nhẹ nhưng liên tục | Ticket/điều tra có owner; đánh giá error budget và xu hướng |
-| **Quá tải/lag dự báo** | Queue age tiến gần deadline dù chưa vượt SLI | Cảnh báo sớm và chuẩn bị giảm tải, không phải mọi trường hợp đều page |
-| **Mất telemetry** | Metric kiểm tra/heartbeat biến mất | Xử lý độ phủ giám sát, kiểm chứng từ nguồn độc lập |
+| **Severe correctness failure** | Billing bug, cross-tenant write, duplicate charge | Urgent escalation per policy; isolate risk, preserve evidence |
+| **Widespread freshness SLO breach** | On-time reporting failing repeatedly across regions | Page on-call when critical journeys suffer; apply mitigation |
+| **Local staleness** | One partition serving a small group lags 20 minutes | Check cohort and criticality; open incident if risk is significant |
+| **Completeness drop** | One closed batch misses 5% of records | Trigger reconciliation, restrict publication of incomplete data, identify affected users |
+| **Slow degradation** | Mismatch rate creeping upward steadily | Owned investigation ticket; track error budget and trend |
+| **Predictive overload/lag** | Queue age nearing deadline before breaching SLI | Early warning to shed load; does not always require paging |
+| **Missing telemetry** | Validation/heartbeat metrics vanish | Restore monitoring coverage, verify via independent sources |
 
-### 10.1. Liên hệ SLI/SLO và error budget
+### 10.1. Connecting SLIs/SLOs and Error Budgets
 
-Nếu SLO đặt mục tiêu **99,9% các bản cập nhật hợp lệ xuất bản đúng hạn** trong 30 ngày, phần không đạt cho phép là 0,1%. Với tỷ lệ cập nhật sai hạn quan sát 2%:
+If an SLO targets **99.9% of valid updates published on time** over 30 days, allowed misses equal 0.1%. At an observed 2% late rate:
 
 \[
 \mathrm{burn\ rate}=\frac{0.02}{0.001}=20\times
 \]
 
-Burn rate đo mức **tiêu hao ngân sách lỗi của SLO đã định nghĩa**, nhưng chỉ đáng tin nếu numerator và denominator mô tả đầy đủ bản cập nhật dự kiến, kể cả cập nhật chưa bao giờ tới đích. Có thể dùng alert theo cửa sổ ngắn–dài để tránh nhiễu. Không dùng burn rate để tự động phân cấp severity nếu đó là lỗi sai số tiền, chéo tenant hoặc mất dữ liệu khó đảo ngược: những lỗi này cần tuyến escalation riêng, có thể chỉ sau **một dấu hiệu đáng tin**.
+Burn rate measures **error budget consumption for the defined SLO**, but is valid only when numerator and denominator capture all expected updates, including updates that never arrived at the target. Short/long window alerts reduce noise. Never use burn rate to automatically assign severity for billing errors, cross-tenant exposure, or irreversible data loss: those require dedicated escalation paths, potentially after **a single credible signal**.
 
-### 10.2. Đặt ngưỡng theo lịch vận hành và thời gian kỳ vọng
+### 10.2. Setting Thresholds Around Schedules and Expected Times
 
-Với batch chạy 00:00 UTC mỗi ngày:
+For a daily batch running at 00:00 UTC:
 
-- “Không xuất bản trong 10 phút” có thể tạo cảnh báo suốt ngày nếu batch chỉ chạy 24 giờ một lần.
-- Cảnh báo đúng hơn là **batch được kỳ vọng hoàn thành trước 00:30 UTC** nhưng chưa có bản chốt hợp lệ.
-- Với ngày nghỉ, lịch gián đoạn có chủ đích hoặc nguồn không hoạt động, cần lịch vận hành/chính sách đặc biệt được công bố.
-- Một bản publish đúng giờ nhưng không đạt checksum/completeness **không được tính là thành công**.
+- "Nothing published in 10 minutes" pages all day if the batch runs once every 24 hours.
+- A better alert is **expected batch not finalized by 00:30 UTC**.
+- Holidays, planned maintenance, or idle sources require published operational calendars/policies.
+- An on-time publish failing checksum or completeness checks **must not count as a success**.
 
-Đừng thiết kế threshold dựa trên một timestamp mà không hiểu lịch công bố và điều kiện dữ liệu nguồn.
+Never set thresholds on a raw timestamp without understanding publication schedules and source conditions.
 
-## 11. Kết hợp metrics, logs, traces và kiểm thử từ góc nhìn người dùng
+## 11. Combining Metrics, Logs, Traces, and User-Perspective Checks
 
-### 11.1. Bốn nguồn bổ sung cho nhau
+### 11.1. Four Complementary Sources
 
-| Nguồn | Trả lời gì? | Ví dụ dùng khi phát hiện dữ liệu sai/cũ |
+| Source | Answers What? | Example Usage for Bad/Stale Data |
 | --- | --- | --- |
-| **Metrics/SLI** | Mức độ, phạm vi, xu hướng, ngưỡng tác động | Freshness theo region, số batch mismatch, tỷ lệ valid/invalid |
-| **Logs có cấu trúc** | Sự kiện và lý do xử lý | `schema_validation_failed`, `late_event_dropped`, `checkpoint_committed` |
-| **Distributed traces** | Đường đi và thời gian của thao tác | API → queue → transformer → storage → materialized view; có chỗ chậm hoặc thiếu không? |
-| **Synthetic / canary đọc kết quả** | Người dùng có thấy dữ liệu đúng và đủ mới từ ngoài vào không? | Tạo sự kiện thử an toàn, đợi tới hạn, đọc API và xác nhận giá trị/snapshot version |
-| **Domain reconciliation** | Sự thật nghiệp vụ khớp không? | Đối soát các khóa giao dịch, bản ghi bị thiếu/trùng và tổng tiền |
+| **Metrics/SLIs** | Magnitude, scope, trend, impact thresholds | Freshness by region, batch mismatch count, valid/invalid ratios |
+| **Structured logs** | Processing events and reasons | `schema_validation_failed`, `late_event_dropped`, `checkpoint_committed` |
+| **Distributed traces** | Path and latency across stages | API → queue → transformer → storage → materialized view; spot slow or broken hops |
+| **Content-verifying synthetics / canaries** | Do external users see accurate, fresh data? | Create safe test event, wait until deadline, query API, verify value/snapshot version |
+| **Domain reconciliation** | Does business truth match? | Reconcile transaction keys, missing/duplicate rows, and monetary totals |
 
-Phép thử synthetic chỉ kiểm tra `GET /health` hoặc HTTP 200 **không xác minh chất lượng nội dung**. Một kiểm thử tốt cần có fixture được kiểm soát, so sánh giá trị, phiên bản và thời hạn cập nhật; không ghi giao dịch thật gây side effect trái ý muốn.
+Synthetics checking only `GET /health` or HTTP 200 **do not verify data content**. Good checks use controlled fixtures to validate values, versions, and update deadlines without writing real transactions that cause unwanted side effects.
 
-### 11.2. Tương quan xuyên pipeline
+### 11.2. End-to-End Pipeline Correlation
 
 ```mermaid
 flowchart LR
-  A[Nguồn có thẩm quyền] --> B[Event / CDC]
+  A[Authoritative Source] --> B[Event / CDC]
   B --> C[Broker / Queue]
   C --> D[Transformer / Consumer]
-  D --> E[Materialized view / Warehouse]
-  E --> F[API / Dashboard người dùng]
-  A --> R[Đối soát độc lập]
+  D --> E[Materialized View / Warehouse]
+  E --> F[User API / Dashboard]
+  A --> R[Independent Reconciliation]
   E --> R
-  B --> M[Watermark, throughput, schema checks]
+  B --> M[Watermarks, Throughput, Schema Checks]
   C --> M
   D --> M
   E --> M
-  F --> S[Synthetic kiểm tra nội dung và độ mới]
-  R --> I[Incident signal]
+  F --> S[Content & Freshness Synthetics]
+  R --> I[Incident Signal]
   M --> I
   S --> I
-  I --> IC[On-call / Incident Command]
+  I --> IC[On-Call / Incident Command]
 ```
 
-Một log sự kiện nên có thông tin chẩn đoán đã làm sạch: `service`, `pipeline`, `region`, `partition`, `schema_version`, `batch_id`, `event_type`, `event_time`, `processed_at`, `checkpoint` và `trace_id` nếu phù hợp. Không đưa ID giao dịch, email, token hoặc payload nhạy cảm vào metric label hay kênh incident chung. Tài khoản có quyền mới được tra cứu bản ghi cá nhân trong hệ log/audit.
+Structured event logs should carry sanitized diagnostic context: `service`, `pipeline`, `region`, `partition`, `schema_version`, `batch_id`, `event_type`, `event_time`, `processed_at`, `checkpoint`, and `trace_id` where helpful. Never put transaction IDs, emails, tokens, or sensitive payloads into metric labels or shared incident channels. Only authorized accounts should look up individual records in log/audit systems.
 
-Traces ở luồng bất đồng bộ có thể bị tách; cần truyền trace context hoặc dùng span links theo cơ chế có hỗ trợ. Tuy nhiên, **một trace đúng không chứng minh pipeline đầy đủ**: phải có kiểm tra theo tập bản ghi nguồn và watermark.
+Traces across asynchronous flows can break; propagate trace context or use span links where supported. Still, **one healthy trace does not prove pipeline completeness**: pair tracing with source record counts and watermarks.
 
-## 12. Quy trình triage cho nghi vấn dữ liệu sai hoặc cũ
+## 12. Triage Workflow for Suspected Wrong or Stale Data
 
 ```mermaid
 flowchart TD
-    A[SLI chất lượng giảm / đối soát mismatch / phản ánh người dùng] --> B[Tiếp nhận triệu chứng và phạm vi]
-    B --> C{Nguồn đo còn đáng tin?}
-    C -- Không --> D[Kiểm tra exporter, collector, heartbeat, nguồn độc lập]
-    D --> E[Xác định nguồn có thẩm quyền, cutoff và bản chốt]
-    C -- Có --> E
-    E --> F[Khoanh region, pipeline, partition, batch, phiên bản]
-    F --> G[So sánh source với target theo watermark và deadline]
-    G --> H[Logs, traces, queue lag, DLQ, deploy/change]
-    H --> I{Rủi ro / tác động cần incident?}
-    I -- Có --> J[IC điều phối, bảo toàn dữ liệu, giảm thiểu an toàn]
-    I -- Theo dõi --> K[Owner và thời điểm xác minh lại]
-    J --> L[Backfill / replay / rollback có kiểm soát]
-    L --> M[Đối soát lại, synthetic, SLI theo cohort]
-    M --> N{Dữ liệu đúng, đủ và mới trở lại?}
-    N -- Chưa --> G
-    N -- Có --> O[Truyền thông, kết thúc incident, postmortem]
+    A[Quality SLI Drop / Reconciliation Mismatch / User Report] --> B[Capture Symptom and Scope]
+    B --> C{Are Measurement Sources Trustworthy?}
+    C -- No --> D[Check Exporters, Collectors, Heartbeats, Independent Sources]
+    D --> E[Identify Authoritative Source, Cutoff, and Closed State]
+    C -- Yes --> E
+    E --> F[Isolate Region, Pipeline, Partition, Batch, Version]
+    F --> G[Compare Source vs Target by Watermark and Deadline]
+    G --> H[Logs, Traces, Queue Lag, DLQ, Deploys/Changes]
+    H --> I{Risk / Impact Requires Incident?}
+    I -- Yes --> J[IC Coordinates, Preserves Data, Mitigates Safely]
+    I -- Monitor --> K[Assign Owner and Re-verification Time]
+    J --> L[Controlled Backfill / Replay / Rollback]
+    L --> M[Re-reconcile, Synthetics, Cohort SLI]
+    M --> N{Data Accurate, Complete, and Fresh Again?}
+    N -- No --> G
+    N -- Yes --> O[Communicate, Close Incident, Postmortem]
     K --> G
 ```
 
-### 12.1. Quy trình 10 bước
+### 12.1. Ten-Step Workflow
 
-1. **Mô tả triệu chứng:** người dùng nhìn thấy sai giá trị, thiếu bản ghi hay snapshot quá hạn? Cần ví dụ đã làm sạch, thời gian và sản phẩm cụ thể.
-2. **Xác định tác động:** ảnh hưởng bao nhiêu giao dịch/batch/người dùng, vùng/tenant/partition nào, dữ liệu đang dùng cho quyết định gì và rủi ro nếu tiếp tục xuất bản.
-3. **Kiểm tra độ tin cậy telemetry:** metric còn cập nhật không, probe có chạy, job bị mất heartbeat, counter có reset hoặc mẫu số bằng 0?
-4. **Chốt ranh giới so sánh:** nguồn nào có thẩm quyền, cutoff/batch/transaction version nào đã đến hạn; tránh so dữ liệu đích chưa được phép hoàn tất.
-5. **Phân biệt correctness với freshness:** dữ liệu chưa tới, tới nhưng sai, hay tới đúng nhưng người dùng đang xem cache cũ?
-6. **Khoanh vùng:** pipeline, region, partition, schema_version, consumer group, provider, app version, thời điểm deploy và điểm khác biệt giữa nhóm khỏe/lỗi.
-7. **Điều tra đường đi:** queue lag, DLQ, retry, checkpoint, log từ chối schema, trace tại bước transform/store/publish, tác động của backpressure.
-8. **Escalate khi cần:** xác định mức rủi ro, kích hoạt Incident Command và tuyến security/data integrity nếu có liên quan; giao owner điều tra và truyền thông.
-9. **Giảm thiểu an toàn:** có thể tạm gắn cảnh báo dữ liệu, hạn chế xuất bản phần sai, chuyển về snapshot đúng gần nhất kèm timestamp, rollback config hoặc replay được kiểm soát.
-10. **Xác nhận khôi phục:** đối soát độc lập đạt; completeness, correctness, freshness và synthetic theo cohort đạt mục tiêu trong khoảng phù hợp; hậu quả tồn đã xử lý hoặc có kế hoạch được điều phối.
+1. **Describe the symptom:** are users seeing wrong values, missing rows, or stale snapshots? Gather sanitized examples, timestamps, and specific products.
+2. **Determine impact:** how many transactions/batches/users, which regions/tenants/partitions, what decisions depend on the data, and the risk of continued publication.
+3. **Verify telemetry reliability:** are metrics updating, probes running, jobs heartbeating, or are counters resetting / denominators zero?
+4. **Lock comparison boundaries:** identify the authoritative source and which cutoffs/batches/versions are actually due; avoid comparing target data not yet expected to finalize.
+5. **Separate correctness from freshness:** has data not arrived yet, arrived corrupted, or arrived fine while users hit a stale cache?
+6. **Narrow scope:** pipeline, region, partition, `schema_version`, consumer group, provider, app version, deploy timestamps, and differences between healthy and failing cohorts.
+7. **Trace the pipeline:** queue lag, DLQ, retries, checkpoints, schema-rejection logs, transform/store/publish traces, backpressure.
+8. **Escalate as needed:** assess risk, activate Incident Command and security/data-integrity paths if relevant; assign investigation and communications owners.
+9. **Mitigate safely:** display data-warning banners, halt publication of bad slices, revert to the latest verified good snapshot with its timestamp, roll back configs, or run controlled replays.
+10. **Verify recovery:** independent reconciliation passes; completeness, correctness, freshness, and cohort synthetics meet targets over a representative window; backlogged consequences are resolved or covered by an active plan.
 
-Không cần chờ kết luận root cause trước khi giảm nguy cơ gây tổn thất. Song với dữ liệu giao dịch quan trọng, phải biết chính xác **sẽ phát sinh side effect gì nếu replay, rollback hoặc backfill**.
+You do not need proven root cause before reducing ongoing harm. Still, for critical transactional data, know the exact **side effects before replaying, rolling back, or backfilling**.
 
-### 12.2. Tín hiệu thường đánh lừa người điều tra
+### 12.2. Signals That Commonly Mislead Investigators
 
-- Job `SUCCESS` chỉ chứng minh chương trình kết thúc; chưa chắc đã chốt đúng kết quả.
-- Queue depth = 0 có thể do consumer **ack nhầm** hoặc drop sự kiện.
-- HTTP 200 và latency thấp có thể đến từ cache cũ.
-- Tổng số dòng đích không đổi có thể che dữ liệu bị sửa sai hoặc thiếu một nhóm mới.
-- Tỷ lệ valid = 100% trên đích có thể che mất bản ghi **chưa hề đến đích**.
-- Watermark nguồn đứng yên có thể do nguồn nhàn rỗi hợp lệ **hoặc** producer hỏng.
-- Cửa sổ 5 phút toàn cục có thể che một partition chiếm ít lưu lượng nhưng rất quan trọng.
-- Synthetic dùng chính dữ liệu/logic đang sai làm “đáp án chuẩn” có thể cho kết quả xanh giả.
+- Job `SUCCESS` proves only process exit; it does not prove finalized output accuracy.
+- Queue depth = 0 can stem from consumers **wrongly acking** or dropping events.
+- HTTP 200 and low latency can come from stale caches.
+- Constant target row counts can hide corrupted edits or missing new cohorts.
+- 100% validation pass rate at the target hides records **that never reached the target**.
+- Frozen source watermarks can reflect a legitimately idle source **or** a broken producer.
+- A 5-minute global window can hide a low-volume yet business-critical partition.
+- Synthetics using the same buggy logic/data as "ground truth" create false greens.
 
-## 13. Case study: báo cáo doanh thu thiếu và cũ sau thay đổi consumer
+## 13. Case Study: Revenue Report Missing and Stale After Consumer Change
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một hệ thống thương mại điện tử công bố báo cáo doanh thu gần thời gian thực theo region. Nguồn là **ledger giao dịch đã chốt**; các sự kiện được đưa qua broker, transformer và read model. SLO nội bộ: trong kỳ có nguồn hoạt động, cập nhật cần xuất hiện ở báo cáo trong 10 phút; các batch đã chốt phải đối soát đúng số giao dịch và tổng tiền theo đơn vị tiền tệ.
+An e-commerce system publishes near-real-time regional revenue reports. The source is the **finalized transaction ledger**; events flow through a broker, transformer, and read model. Internal SLO: during active source periods, updates must appear in reports within 10 minutes; closed batches must reconcile exactly on transaction count and monetary total per currency.
 
-Một cấu hình consumer mới khiến partition `region-c` xử lý chậm; đồng thời một số sự kiện điều chỉnh trạng thái bị loại bỏ vì schema không được hỗ trợ. API báo cáo vẫn trả 200 và p95 không tăng.
+A new consumer configuration slows down `region-c` partition processing while dropping certain status-adjustment events due to an unsupported schema. The reporting API still returns 200 and p95 latency does not budge.
 
-**Tất cả mốc thời gian và số liệu sau đây là giả định phục vụ học tập.**
+**All timestamps and figures below are hypothetical for learning.**
 
-| Mốc | Quan sát | Cách hiểu |
+| Time | Observation | Interpretation |
 | --- | --- | --- |
-| **09:00** | Báo cáo các vùng đều đối soát đúng, độ trễ dưới 3 phút | Baseline |
-| **09:05** | Consumer phiên bản mới được triển khai theo từng vùng | Change marker, chưa chứng minh nguyên nhân |
-| **09:12** | `region-c` có source watermark 09:10, target watermark 09:00 | Dữ liệu đích chậm 10 phút so với tiến độ nguồn |
-| **09:15** | Freshness alert theo region vượt ngưỡng; dashboard HTTP 200 xanh | Tín hiệu đầu tiên về sai khác trải nghiệm dữ liệu |
-| **09:18** | Support nhận ticket “báo cáo thiếu giao dịch sáng nay” | Bằng chứng người dùng; cần đối chiếu nguồn |
-| **09:21** | Đối soát batch đã chốt: nguồn 1.000 dòng, đích 980 dòng; tổng tiền lệch 4,2% | Có cả vấn đề completeness và correctness, không chỉ freshness |
-| **09:24** | Consumer log có `unsupported_schema_version` ở partition liên quan; DLQ tăng | Đặt giả thuyết thay đổi consumer gây bỏ sót sự kiện |
-| **09:30** | IC phân công điều tra, đầu mối dữ liệu, hỗ trợ và truyền thông; chặn xuất bản trạng thái “dữ liệu đã hoàn tất” | Hạn chế người dùng ra quyết định từ dữ liệu không đạt |
-| **09:38** | Rollback consumer sau khi kiểm tra tương thích; tái xử lý DLQ có idempotency và lưu checkpoint | Giảm thiểu có kiểm soát |
-| **09:50** | Target watermark bắt kịp; số bản ghi đối soát đủ 1.000; tổng tiền khớp kỳ chốt | Bằng chứng correctness và completeness hồi phục |
-| **10:05** | Synthetic kiểm tra báo cáo region-c pass liên tiếp và support xác nhận không còn báo cáo sai mới | Xác nhận chất lượng trải nghiệm, cập nhật tác động tồn |
+| **09:00** | All regional reports reconcile accurately; lag under 3 minutes | Baseline |
+| **09:05** | New consumer version rolled out regionally | Change marker; not proof of cause |
+| **09:12** | `region-c` source watermark at 09:10, target watermark at 09:00 | Target lags 10 minutes behind source progress |
+| **09:15** | Regional freshness alert breaches threshold; HTTP 200 dashboard stays green | First signal of degraded data experience |
+| **09:18** | Support receives ticket: "report missing this morning's transactions" | User evidence; cross-check against source |
+| **09:21** | Closed batch reconciliation: source 1,000 rows, target 980 rows; total amount off by 4.2% | Both completeness and correctness are broken, not just freshness |
+| **09:24** | Consumer logs show `unsupported_schema_version` on affected partition; DLQ climbs | Hypothesis: consumer change drops events |
+| **09:30** | IC assigns investigation, data lead, support, comms; blocks publishing "data complete" status | Prevents users making decisions on bad data |
+| **09:38** | Controlled consumer rollback after compatibility check; idempotent DLQ replay with checkpointing | Controlled mitigation |
+| **09:50** | Target watermark catches up; reconciled count hits 1,000; monetary totals match cutoff | Correctness and completeness evidence recovered |
+| **10:05** | Content-checking synthetics for `region-c` pass consecutively; support confirms no new bad reports | Confirms user experience, updates residual status |
 
-### 13.2. Phân tích dấu hiệu và quyết định
+### 13.2. Analyzing Signals and Decisions
 
-**Tại 09:15:** tuổi dữ liệu/lag theo region phát hiện sự cố trong khi HTTP 200 không đổi. Có thể xác định nguy cơ theo SLO freshness, đồng thời kiểm tra liệu nguồn `region-c` có sự kiện mới thật sự.
+**At 09:15:** regional data age/lag surfaced the incident while HTTP 200 remained flat. Freshness SLO risk is evident; verify whether `region-c` actually produced new source events.
 
-**Tại 09:21:** đối soát batch đã chốt cho thấy **20/1.000 dòng thiếu**, tức completeness 98% ở cohort này. Tổng tiền lệch **4,2%** là tín hiệu riêng về correctness; không suy từ 2% bản ghi thiếu rằng tổng tiền cũng chỉ lệch 2%, vì giá trị giao dịch không đồng đều.
+**At 09:21:** closed-batch reconciliation shows **20/1,000 rows missing**, i.e., 98% completeness in that cohort. A **4.2%** monetary discrepancy is a distinct correctness signal; never assume 2% missing rows means only 2% revenue discrepancy, since transaction amounts vary widely.
 
-**Tại 09:24:** log schema làm mạnh giả thuyết về thay đổi consumer; cần kiểm tra version, DLQ và data lineage trước khi chỉ định nguyên nhân gốc.
+**At 09:24:** schema logs strengthen the consumer-change hypothesis; inspect versions, DLQ, and data lineage before locking in root cause.
 
-**Tại 09:30:** nếu người dùng đang dựa vào báo cáo để ra quyết định, cần thông báo rõ dữ liệu `region-c` đang được kiểm chứng và timestamp cuối đáng tin, có thể sử dụng bản chốt cũ **nếu đã biết an toàn**. Không tuyên bố mọi vùng đều sai.
+**At 09:30:** if users rely on reports for decisions, clearly state that `region-c` data is under verification, display the latest trustworthy `as_of` timestamp, and allow fallback to an older verified snapshot **only if known safe**. Never claim all regions are broken.
 
-**Tại 09:50:** số lượng khớp và tổng tiền khớp là bằng chứng quan trọng, nhưng vẫn nên kiểm tra khóa giao dịch/duplicate hoặc các bất biến trọng yếu để tránh sai lệch bù trừ. Khi chuyển sang khôi phục, cần xem hành trình đọc thật từ API/ứng dụng, không chỉ quan sát consumer đã chạy.
+**At 09:50:** matching counts and totals provide strong evidence, yet check transaction keys/duplicates and core invariants to rule out offsetting errors. Before moving to recovery, test real read journeys via API/UI rather than watching consumer liveness alone.
 
-### 13.3. Dấu hiệu cần đưa vào postmortem
+### 13.3. Postmortem Findings to Capture
 
-- Vì sao pipeline có thể báo `SUCCESS` hoặc HTTP 200 trong lúc thiếu một partition?
-- Có cảnh báo source–target watermark và đối soát **sau cutoff** không?
-- Deploy/canary có theo dõi schema version và tỷ lệ DLQ theo region không?
-- Có cơ chế ngăn công bố nhãn “dữ liệu đầy đủ” khi chất lượng không đạt không?
-- Runbook replay có kiểm soát duplicate và giao dịch có side effect không?
-- Giữa thời điểm đầu tiên có tác động, phát hiện, phân công và khôi phục có bước nào chậm vì thiếu thông tin?
+- How could the pipeline report `SUCCESS` or HTTP 200 while missing a partition?
+- Were source-to-target watermark alerts and **post-cutoff** reconciliation in place?
+- Did canary deploys track `schema_version` and regional DLQ rates?
+- Did guardrails block marking data "complete" when quality checks failed?
+- Did replay runbooks enforce duplicate protection and side-effect safety?
+- Between initial impact, detection, assignment, and recovery, where did missing data cause delays?
 
-Postmortem phải xem xét **hệ thống và quyết định dưới điều kiện thông tin thực tế**, không đổ lỗi cá nhân vì “không thấy metric” khi hệ thống giám sát chưa được instrument đúng.
+Postmortems must examine **system design and decisions under real-time uncertainty**, never blaming individuals for "missing a metric" when monitoring lacked proper instrumentation.
 
-## 14. Giảm thiểu, sửa dữ liệu và xác nhận hồi phục an toàn
+## 14. Safe Mitigation, Data Repair, and Recovery Verification
 
-Phát hiện dữ liệu sai chỉ là nửa đầu của incident. Sửa sai không đúng cách có thể tạo lỗi thứ hai, nhất là với giao dịch tài chính, tồn kho, quyền truy cập và các hành động không thể đảo ngược.
+Detecting bad data is only half the incident. Improper repair can trigger a second outage, especially with financial transactions, inventory, access permissions, and irreversible actions.
 
-### 14.1. Chọn phương án theo cơ chế lỗi
+### 14.1. Choosing Remediation by Failure Mode
 
-| Tình huống | Biện pháp có thể cân nhắc | Điều kiện an toàn phải xác minh |
+| Scenario | Options to Consider | Safety Conditions to Verify |
 | --- | --- | --- |
-| Snapshot quá hạn nhưng bản cũ đúng | Tạm công bố rõ `as_of` hoặc chuyển về snapshot đã xác minh, dừng nhãn “real time” | Bản cũ vẫn phù hợp mục đích sử dụng; người dùng biết độ trễ |
-| Consumer không tương thích schema mới | Rollback/forward fix có kiểm soát, quarantine thông điệp không hiểu | Tương thích schema/state, checkpoint, xử lý lại không mất/trùng |
-| Partition bị bỏ xử lý | Phân lại assignment, phục hồi consumer, backfill phần thiếu | Đã xác định ranh giới partition và source offset |
-| Dữ liệu sai tính tiền/tồn kho | Ngăn side effect mới, cô lập tập giao dịch, đối soát từ nguồn có thẩm quyền | Kiểm tra idempotency, audit trail và quyền sửa theo nghiệp vụ |
-| DLQ tăng | Khắc phục nguyên nhân rồi replay có giới hạn | Thứ tự sự kiện, retry limit, deduplication và theo dõi lỗi lặp |
-| Index tìm kiếm cũ | Reindex từng phần hoặc dựng index mới và chuyển traffic | Dữ liệu mới đủ và đúng quyền; không chuyển sang index chưa kiểm chứng |
-| Read model sai nhưng ledger đúng | Rebuild read model từ log/source nhất quán | Có snapshot/cutoff, không mất update trong quá trình rebuild |
+| Stale snapshot while prior version is accurate | Temporarily display explicit `as_of` or revert to verified snapshot; remove "real time" label | Prior snapshot remains fit for purpose; users see exact lag |
+| Consumer incompatible with new schema | Controlled rollback/forward fix; quarantine unparseable messages | Schema/state compatibility, checkpoints, lossless non-duplicate replay |
+| Partition left unassigned | Rebalance assignments, restore consumers, backfill gap | Partition boundaries and source offsets verified |
+| Wrong billing/inventory data | Halt new side effects, isolate affected transactions, reconcile against authoritative source | Idempotency, audit trail, business approval for adjustments |
+| DLQ growing | Fix root cause, then rate-limited replay | Event ordering, retry limits, deduplication, watch for repeat errors |
+| Stale search index | Partial reindex or build fresh index and swap traffic | Fresh data complete and permissions accurate; never cut over to unverified index |
+| Corrupted read model while ledger is sound | Rebuild read model from consistent log/source | Snapshot/cutoff established, zero lost updates during rebuild |
 
-**Không sửa dữ liệu bằng câu lệnh xóa hàng loạt hoặc replay vô điều kiện** chỉ để dashboard xanh. Cần kế hoạch về nguồn dữ liệu chuẩn, phạm vi, bản sao/điểm khôi phục, checkpoint, idempotency, khả năng rollback, dấu vết audit, xác minh độc lập và người chịu trách nhiệm phê duyệt khi hệ thống yêu cầu.
+**Never fix data with ad-hoc bulk deletes or unconditional replays** just to turn dashboards green. Require a plan specifying authoritative source, scope, backups/restore points, checkpoints, idempotency, rollback plan, audit logs, independent verification, and required approvals.
 
-### 14.2. Tiêu chí phục hồi là đa chiều
+### 14.2. Recovery Criteria Are Multi-Dimensional
 
-Một incident dữ liệu chỉ nên kết thúc khi:
+A data incident should close only when:
 
-1. **Correctness:** các bất biến và đối soát có thẩm quyền trở lại mức chấp nhận, không có lỗi nghiêm trọng chưa được xử lý.
-2. **Freshness:** tiến độ đích bắt kịp nguồn theo ngưỡng; snapshot hiển thị có `as_of` đúng và dữ liệu không quá hạn.
-3. **Completeness:** cohort/partition/batch trong phạm vi ảnh hưởng được rà soát, không còn missing hoặc duplicate chưa có phương án.
-4. **Trải nghiệm:** synthetic đọc nội dung, API phía người dùng và báo cáo ngoài thực tế hiển thị kết quả đúng; không chỉ nhìn worker chạy.
-5. **Hậu quả tồn:** event backlog, DLQ, giao dịch pending, dữ liệu đã sai được người dùng nhìn thấy và quyết định dựa trên dữ liệu đó đã có phương án khắc phục/truyền thông.
-6. **Độ tin cậy:** giám sát còn hoạt động và chất lượng ổn định qua một khoảng quan sát thích hợp với tần suất cập nhật.
+1. **Correctness:** invariants and authoritative reconciliations return to acceptable levels, with no unaddressed severe errors.
+2. **Freshness:** target progress catches up to source within threshold; displayed snapshots carry accurate `as_of` timestamps and are no longer stale.
+3. **Completeness:** affected cohorts/partitions/batches have been audited, with no unowned missing or duplicate records.
+4. **Experience:** content-reading synthetics, user-facing APIs, and live reports display accurate results—not merely running workers.
+5. **Residual impact:** event backlogs, DLQs, pending transactions, and previously exposed wrong data/decisions have remediation or communication plans.
+6. **Observability reliability:** monitoring stays active and quality remains stable across a window suited to the update cadence.
 
-Không nên tự tuyên bố “khôi phục đầy đủ” khi chỉ mới ngừng phát sinh bản ghi sai nhưng vẫn còn lượng dữ liệu đã công bố không chính xác. Có thể chuyển incident sang giai đoạn xử lý hậu quả với owner và lịch cập nhật rõ, theo chính sách của tổ chức.
+Do not declare "full recovery" merely because new bad rows stopped generating while incorrect published data remains live. You may transition into a tracked remediation phase with clear owners and update schedules per organizational policy.
 
-## 15. Phân cấp tác động và truyền thông trong Incident Command
+## 15. Impact Classification and Communication in Incident Command
 
-### 15.1. Severity cần dựa trên hậu quả
+### 15.1. Base Severity on Consequences
 
-Không dùng một tỷ lệ mismatch đơn lẻ làm severity. Hãy cân nhắc:
+Never derive severity from a single mismatch percentage. Weigh:
 
-- **Mức độ quan trọng:** dữ liệu dùng để tính tiền, chăm sóc sức khỏe, truy cập, an toàn, đối soát hay chỉ dashboard tham khảo?
-- **Loại sai:** sai giá trị, mất record, stale, nhầm tenant, duplicate side effect.
-- **Quy mô:** số giao dịch/batch/người dùng, vùng/tenant/provider, phạm vi lịch sử và dữ liệu phụ thuộc.
-- **Thời gian:** bao lâu kể từ lúc bắt đầu tác động; lỗi còn lan rộng không?
-- **Khả năng đảo ngược:** dữ liệu sai có thể sửa tự động hay đã gây thanh toán trùng, quyết định sai và truyền thông tới bên ngoài?
-- **Nghĩa vụ và rủi ro:** chính sách bảo mật, hợp đồng, quy định chuyên ngành và các tuyến escalation riêng.
+- **Criticality:** does the data drive billing, healthcare, access control, safety, settlements, or informational dashboards?
+- **Error type:** wrong value, dropped records, staleness, cross-tenant mixup, duplicate side effects.
+- **Scale:** transaction/batch/user count, affected regions/tenants/providers, historical reach, downstream dependents.
+- **Duration:** time since impact started; is corruption still spreading?
+- **Reversibility:** can wrong data be auto-corrected, or has it already caused double charges, bad decisions, or external disclosures?
+- **Obligations and risk:** security policies, contracts, regulatory rules, and dedicated escalation paths.
 
-Một giao dịch bị ghi chéo tenant là tín hiệu phải xử lý theo quy trình bảo mật phù hợp ngay cả khi SLI toàn cục là 99,999%. Ngược lại, data freshness trễ một phút trên hệ cho phép chậm mười phút thường chưa phải incident.
+A single cross-tenant write demands appropriate security handling even with a 99.999% global SLI. Conversely, 1-minute freshness lag on a system allowing 10 minutes is typically not an incident.
 
-### 15.2. Phân vai trong ứng phó
+### 15.2. Response Role Split
 
-| Vai trò | Trách nhiệm liên quan đến dữ liệu |
+| Role | Data-Related Responsibilities |
 | --- | --- |
-| **On-call/service owner** | Kiểm tra cảnh báo, xác minh triệu chứng, liên hệ data owner, triage bước đầu |
-| **Data owner / domain expert** | Xác định nguồn có thẩm quyền, bất biến, cutoff, phương án đối soát và hậu quả nghiệp vụ |
-| **Incident Commander** | Chốt mức độ, mục tiêu giảm thiểu, owner công việc, timeline, nhịp cập nhật và điều kiện kết thúc |
-| **Kỹ sư pipeline/database** | Điều tra schema, message, watermark, DLQ, replication, triển khai rollback/replay có kiểm soát |
-| **Communications / support** | Diễn đạt chức năng và dữ liệu nào có thể sai, phạm vi chắc chắn, workaround, cập nhật người dùng/đối tác |
-| **Security / privacy (khi liên quan)** | Xử lý truy cập sai, lộ dữ liệu, phạm vi bằng chứng và yêu cầu bảo toàn dữ liệu theo quy trình |
+| **On-call / service owner** | Inspect alert, verify symptom, engage data owner, run initial triage |
+| **Data owner / domain expert** | Identify authoritative source, invariants, cutoffs, reconciliation plan, business consequences |
+| **Incident Commander** | Lock severity, mitigation goal, task owners, timeline, update cadence, closure criteria |
+| **Pipeline / database engineer** | Inspect schemas, messages, watermarks, DLQs, replication; execute controlled rollback/replay |
+| **Communications / support** | State which features/data may be wrong, verified scope, workarounds; update users/partners |
+| **Security / privacy (when relevant)** | Handle unauthorized access, data leaks, evidence preservation, compliance obligations |
 
-Trong đơn vị nhỏ, một người có thể đảm nhiệm nhiều vai trò; quyết định có nguy cơ thay đổi dữ liệu hàng loạt phải có người chịu trách nhiệm rõ ràng.
+In smaller teams, one person may wear multiple hats; decisions carrying bulk data-modification risk must still have an explicit accountable approver.
 
-### 15.3. Ví dụ thông điệp không khẳng định quá mức
+### 15.3. Sample Non-Overclaiming Communication
 
 ```text
-Chúng tôi đang xác minh độ đầy đủ và độ mới của báo cáo giao dịch
-tại region-c từ khoảng 09:10. Một số dữ liệu được hiển thị có thể
-chưa phản ánh hết các giao dịch gần đây; các vùng khác chưa ghi nhận
-cùng triệu chứng trong phạm vi kiểm tra hiện tại.
+We are verifying the completeness and freshness of transaction
+reports in region-c starting around 09:10. Some displayed figures may
+not yet reflect all recent transactions; other regions have not shown
+this symptom within our checks so far.
 
-Đội vận hành đã tạm đánh dấu báo cáo liên quan là đang được kiểm
-chứng và đối soát với dữ liệu nguồn. Nếu cần chốt số liệu trước khi
-có bản cập nhật, vui lòng tham chiếu mốc "dữ liệu tới" hiển thị trên
-báo cáo hoặc liên hệ đầu mối hỗ trợ.
+Operations has temporarily marked affected reports as under verification
+and source reconciliation. If you must finalize figures before the next
+update, please reference the "data as of" timestamp shown on the report
+or contact support.
 
-Bản cập nhật tiếp theo: [thời điểm, múi giờ].
+Next update: [timestamp, timezone].
 ```
 
-Đây là mẫu minh họa. Thông điệp thực tế phải dựa trên **bằng chứng xác nhận** và workaround an toàn đã được phê duyệt. Đừng tuyên bố đã mất dữ liệu hoặc đã xác định nguyên nhân khi chưa có kiểm chứng.
+This is an illustrative template. Real updates must rely strictly on **confirmed evidence** and approved safe workarounds. Never announce data loss or confirmed root cause prematurely.
 
-## 16. Runbook mẫu: nghi vấn dữ liệu sai, thiếu hoặc quá hạn
+## 16. Sample Runbook: Suspected Wrong, Missing, or Stale Data
 
 ```text
 TRIGGER
-- Correctness SLI giảm hoặc bất biến nghiệp vụ bị vi phạm
-- Source-target reconciliation mismatch sau cutoff hợp lệ
-- Freshness / source-to-target lag vượt SLO
-- Missing partition / DLQ / schema validation failure
-- Người dùng/đối tác báo kết quả nghiệp vụ không đúng
+- Correctness SLI drops or business invariant is violated
+- Source-to-target reconciliation mismatch past valid cutoff
+- Freshness / source-to-target lag breaches SLO
+- Missing partition / DLQ spike / schema validation failure
+- User/partner reports wrong business outcome
 
 INITIAL TRIAGE
-1. Xác định journey, dữ liệu bị sai, thời điểm và nhóm ảnh hưởng.
-2. Kiểm tra nguồn metric còn cập nhật, lịch batch, watermark.
-3. Xác định source of truth, cutoff và khoảng eventual consistency.
-4. Đối soát count, khóa nghiệp vụ, giá trị, duplicate, trạng thái.
-5. So sánh vùng/partition/phiên bản khỏe và lỗi.
-6. Mở log/trace, source offsets, queue lag, DLQ, deploy timeline.
+1. Identify journey, wrong data, timestamps, and affected cohort.
+2. Verify metrics are still updating, batch schedule, watermarks.
+3. Establish source of truth, cutoff, and eventual consistency window.
+4. Reconcile counts, business keys, values, duplicates, statuses.
+5. Compare healthy vs failing regions/partitions/versions.
+6. Inspect logs/traces, source offsets, queue lag, DLQ, deploy timeline.
 
 ESCALATE
-- Nếu correctness có nguy cơ gây tổn thất, mất dữ liệu hoặc nhầm quyền:
-  kích hoạt tuyến khẩn/specialist theo chính sách.
-- Incident Commander thống nhất severity, owner và kênh truyền thông.
+- If correctness risks financial harm, data loss, or cross-tenant access:
+  trigger urgent/specialist path per policy.
+- Incident Commander aligns severity, owners, and comms channel.
 
 MITIGATE
-- Giới hạn công bố dữ liệu bị nghi ngờ; cung cấp as_of và cảnh báo.
-- Kiểm tra phương án rollback / failover / rebuild / replay.
-- Bảo toàn audit trail, snapshot, checkpoint; kiểm soát idempotency.
-- Theo dõi tác động mới và số trường hợp tồn.
+- Restrict publication of suspect data; show as_of timestamp and warning.
+- Evaluate rollback / failover / rebuild / replay options.
+- Preserve audit trail, snapshots, checkpoints; enforce idempotency.
+- Track both new impact and backlogged cases.
 
 RECOVER
-- Reconciliation nguồn-đích đạt theo ranh giới đã chốt.
-- Freshness/completeness/correctness đạt mục tiêu từng cohort.
-- Synthetic phía người dùng đọc được kết quả đúng.
-- DLQ, backlog, bản ghi sai lịch sử có owner và trạng thái xử lý.
-- Phê duyệt điều kiện kết thúc và cập nhật các bên liên quan.
+- Source-to-target reconciliation passes within closed boundaries.
+- Freshness/completeness/correctness meet targets across cohorts.
+- User-facing synthetics read accurate results.
+- DLQ, backlog, historical bad rows have owners and resolution states.
+- Approve closure criteria and update stakeholders.
 
 FOLLOW UP
-- Timeline tác động/phát hiện/giảm thiểu/khôi phục rõ ràng.
-- Postmortem không đổ lỗi, bổ sung SLI, test contract, canary.
-- Action item có owner, thời hạn và điều kiện nghiệm thu.
-- Diễn tập lại ca schema mismatch, source idle, mất telemetry.
+- Finalize timeline for impact/detection/mitigation/recovery.
+- Blameless postmortem; add SLIs, contract tests, canaries.
+- Assign action items with owners, due dates, acceptance criteria.
+- Drill schema mismatch, idle source, and missing telemetry scenarios.
 ```
 
-## 17. Bài thực hành: dữ liệu tồn kho có vẻ mới nhưng bị thiếu
+## 17. Hands-On Exercise: Inventory Appears Fresh Yet Records Are Missing
 
-### 17.1. Đề bài
+### 17.1. Prompt
 
-Một nền tảng bán hàng có hệ thống tồn kho nguồn và search index phục vụ người dùng. SLO của luồng cập nhật: ít nhất 99,9% thay đổi tồn kho đủ điều kiện xuất hiện trong kết quả tìm kiếm **trong 5 phút**, đo trên cửa sổ 30 ngày.
+A retail platform has an authoritative inventory system and a user-facing search index. Update flow SLO: at least 99.9% of eligible inventory changes appear in search results **within 5 minutes**, measured over a 30-day window.
 
-Số liệu **giả định** tại 10:30:
+**Hypothetical** metrics at 10:30:
 
-| Kiểm tra | region-a | region-b |
+| Check | region-a | region-b |
 | --- | ---: | ---: |
-| Source update hợp lệ, đã đến hạn đối soát | 10.000 | 2.000 |
-| Update có mặt đúng một lần ở index | 9.995 | 1.920 |
-| Update tới index trong 5 phút | 9.990 | 1.900 |
-| Tuổi snapshot hiển thị trong API | 2 phút | 1 phút |
-| HTTP 5xx | 0,1% | 0,1% |
-| `indexer` báo `SUCCESS` | Có | Có |
+| Valid source updates due for reconciliation | 10,000 | 2,000 |
+| Updates present exactly once in index | 9,995 | 1,920 |
+| Updates reaching index within 5 minutes | 9,990 | 1,900 |
+| Snapshot age displayed in API | 2 minutes | 1 minute |
+| HTTP 5xx | 0.1% | 0.1% |
+| `indexer` reports `SUCCESS` | Yes | Yes |
 
-Một số khách hàng `region-b` báo hàng còn tồn kho nhưng không tìm thấy hoặc không thể đặt mua. Logs ghi một nhóm update bị từ chối do schema mới; hệ đo hiện tại không có alert theo vùng. Cache kết quả tìm kiếm vừa refresh nên `snapshot_age` ở region-b rất thấp.
+Some `region-b` customers report in-stock items cannot be found or ordered. Logs show a group of updates rejected under a new schema; current monitoring lacks per-region alerts. Search caches just refreshed, keeping `snapshot_age` in `region-b` very low.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân biệt **completeness**, **timeliness/freshness SLI** và **snapshot age**; tính tỷ lệ đạt của hai vùng.
-2. Giải thích vì sao snapshot age thấp, API 5xx thấp và job `SUCCESS` không đủ để khẳng định vùng b hoạt động bình thường.
-3. Xác định nguồn có thẩm quyền và phương pháp kiểm tra chênh lệch về khóa, phiên bản và số lượng; nêu cách tránh so sánh các update chưa đến hạn.
-4. Đề xuất metric và cảnh báo theo `region`, kèm phát hiện missing data và trường hợp nguồn không có update.
-5. Lập kế hoạch triage, quyết định khi nào mở incident và biện pháp giảm thiểu an toàn.
-6. Nêu tiêu chí xác nhận khôi phục và hai cải tiến postmortem có owner.
+1. Distinguish **completeness**, **timeliness/freshness SLI**, and **snapshot age**; compute both regions' ratios.
+2. Explain why low snapshot age, low API 5xx, and job `SUCCESS` fail to prove `region-b` is healthy.
+3. Identify the authoritative source and method to check key, version, and count discrepancies; explain how to avoid flagging updates not yet due.
+4. Propose per-region metrics and alerts, including missing-data detection and idle-source handling.
+5. Draft a triage plan, incident-declaration criteria, and safe mitigation options.
+6. Specify recovery verification criteria and two owned postmortem improvements.
 
-### 17.2. Gợi ý lời giải
+### 17.2. Suggested Answers
 
-**Câu 1.** Theo dữ liệu đã chốt:
+**Question 1.** For finalized data:
 
-- `region-a`: completeness \(9.995/10.000=99,95\%\); timeliness \(9.990/10.000=99,9\%\).
-- `region-b`: completeness \(1.920/2.000=96\%\); timeliness \(1.900/2.000=95\%\).
+- `region-a`: completeness \(9{,}995/10{,}000=99.95\%\); timeliness \(9{,}990/10{,}000=99.9\%\).
+- `region-b`: completeness \(1{,}920/2{,}000=96\%\); timeliness \(1{,}900/2{,}000=95\%\).
 
-Hai SLI có tử số khác nhau: completeness hỏi update **có mặt đúng một lần** khi đối soát; timeliness hỏi có mặt **đúng hạn 5 phút**. Số liệu giả định đã phân loại rõ trên cùng một tập đủ điều kiện để tránh đếm nhầm.
+Both SLIs differ in numerator: completeness checks whether updates are **present exactly once** at reconciliation; timeliness checks whether they arrived **within the 5-minute deadline**. The hypothetical figures classify the same eligible set consistently to prevent miscounting.
 
-**Câu 2.** Snapshot age thấp chỉ cho biết bản cache được làm mới gần đây; nó không bảo đảm index đã nhận đủ update gốc. API có thể trả 200 với nội dung thiếu; job kết thúc thành công có thể đã drop event.
+**Question 2.** Low snapshot age shows only that the cache refreshed recently; it does not prove the index ingested all source updates. The API can return 200 with missing entries, and a job finishing `SUCCESS` may have dropped events.
 
-**Câu 3.** Nguồn có thẩm quyền là ledger/transaction log tồn kho đã chốt. Đối chiếu theo SKU/site/version hay khóa update theo hợp đồng, các partition đủ cutoff và watermark; cần kiểm tra tính trùng lặp và các update bù trừ. Không đánh dấu update còn trong grace period là thiếu.
+**Question 3.** The authoritative source is the finalized inventory ledger/transaction log. Reconcile by SKU/site/version or update key per contract across partitions past the cutoff/watermark; check duplicates and offsetting updates. Never flag updates still inside their grace period as missing.
 
-**Câu 4.** Theo dõi `inventory_update_outcomes_total{region,result}` với `good/bad` và `region` có số giá trị quản lý được; bổ sung source–index watermark, số mismatch, DLQ/schema failure, exporter heartbeat. Synthetic kiểm tra sản phẩm thử đã biết tồn tại và khả năng đặt hàng bằng tài khoản kiểm thử an toàn. Source không phát update mới là trường hợp riêng, cần heartbeat và lịch kỳ vọng.
+**Question 4.** Track `inventory_update_outcomes_total{region,result}` with `good/bad` and bounded `region` labels; add source-to-index watermarks, mismatch counts, DLQ/schema failures, and exporter heartbeats. Synthetics should verify a known test SKU's searchability and orderability via a safe test account. An idle source generating zero updates is handled separately via heartbeats and expected schedules.
 
-**Câu 5.** Xác minh tác động đến luồng tìm kiếm/đặt hàng, phân nhóm region-b, đối chiếu deploy schema, consumer, DLQ và các update chưa tới index. Khi hàng có thể đặt nhưng không được tìm thấy hoặc tồn kho sai gây hại đáng kể, mở incident theo policy; cân nhắc rollback indexer/tạm dừng rollout, rebuild hoặc replay update bị thiếu **sau khi kiểm tra idempotency và version order**.
+**Question 5.** Verify search/order journey impact, slice `region-b`, inspect schema deploys, consumers, DLQ, and missing updates. Once buyable items are unsearchable or wrong stock causes significant harm, open an incident per policy; consider rolling back the indexer/halting rollout, rebuilding, or replaying missing updates **only after verifying idempotency and version ordering**.
 
-**Câu 6.** Cần đối soát update đã đến hạn theo vùng, synthetic đọc kết quả đúng, SLI trở về ngưỡng, DLQ và các update tồn được xử lý, hướng dẫn support cập nhật cho người dùng bị ảnh hưởng. Postmortem nên bổ sung canary schema và kiểm tra completeness theo region, với owner, hạn hoàn thành và một ca diễn tập.
+**Question 6.** Reconcile due updates per region, confirm content-checking synthetics pass, verify SLIs recover, drain DLQ/missing updates, and instruct support to update affected users. Postmortem actions should add schema canaries and per-region completeness checks with owners, due dates, and a drill.
 
-### 17.3. Câu hỏi mở rộng
+### 17.3. Follow-Up Question
 
-Vì sao việc đặt alert trên `time() - last_publish_timestamp` có thể gây sai trong hệ thống mà dữ liệu chỉ đổi khi có giao dịch?
+Why can alerting on `time() - last_publish_timestamp` misfire in systems where data changes only when transactions occur?
 
-**Gợi ý:** Nếu nguồn hoàn toàn không có giao dịch mới, không publish trong một giờ có thể là bình thường. Cần kiểm tra thời điểm nguồn có **update thực sự đến hạn**, lịch snapshot, heartbeat hoặc source watermark; ngoài ra phải có cách nhận biết producer/telemetry đang hỏng. Freshness phải phản ánh nhu cầu và hợp đồng dữ liệu, không đơn thuần là “có dữ liệu mới mỗi phút”.
+**Hint:** If the source has zero new transactions, publishing nothing for an hour can be completely normal. You need to know when the source actually has **updates due**, snapshot schedules, heartbeats, or source watermarks, plus a way to tell if the producer/telemetry died. Freshness must reflect business needs and data contracts, not merely "new data every minute."
 
-## 18. Checklist sẵn sàng vận hành
+## 18. Operational Readiness Checklist
 
-- [ ] Hành trình quan trọng có định nghĩa dữ liệu **đúng, đủ, mới và đúng hạn** từ góc nhìn người dùng.
-- [ ] Có nguồn có thẩm quyền, cutoff/watermark và quy tắc nhất quán, trễ cho từng pipeline.
-- [ ] Correctness SLI nêu rõ tập đủ điều kiện, cách kiểm chứng, cỡ mẫu và độ bao phủ.
-- [ ] Completeness đo được phần nguồn đã đến hạn nhưng **chưa tới đích**.
-- [ ] Freshness phân biệt event time, publish time, snapshot `as_of` và thời điểm người dùng nhìn thấy.
-- [ ] Hệ đo hỗ trợ region, partition hoặc nhóm chức năng có ý nghĩa mà không lộ dữ liệu cá nhân trong label.
-- [ ] Có kiểm tra schema, khóa trùng, bất biến nghiệp vụ, đối soát và kiểm thử hành trình từ ngoài vào.
-- [ ] Có cảnh báo nguồn nhàn rỗi hợp lệ, batch trễ, không có mẫu, exporter/collector mất và dữ liệu đến muộn.
-- [ ] Alerts có owner, dashboard, runbook, nguồn bằng chứng và tuyến escalation cho rủi ro cao.
-- [ ] Quy trình triage xác định nguồn thật, thời điểm chốt, nhóm ảnh hưởng, thay đổi gần đây, logs/traces và DLQ.
-- [ ] Mọi phương án rollback, replay hoặc backfill có kiểm tra **idempotency, thứ tự sự kiện, checkpoint, quyền truy cập và hậu quả phụ**.
-- [ ] Tiêu chí khôi phục kiểm chứng correctness, completeness, freshness, synthetic và các hậu quả tồn.
-- [ ] Thông điệp tới người dùng nói rõ dữ liệu nào bị nghi ngờ, mốc đáng tin và thời điểm cập nhật.
-- [ ] Sau incident, postmortem không đổ lỗi có action item về phát hiện, runbook, test dữ liệu và diễn tập có owner.
+- [ ] Critical journeys define **accurate, complete, fresh, and timely** data from the user's side.
+- [ ] Every pipeline specifies an authoritative source, cutoffs/watermarks, and consistency/lag rules.
+- [ ] Correctness SLIs document eligible scope, verification methods, sample sizes, and coverage.
+- [ ] Completeness detects source records that are due yet **never reached the target**.
+- [ ] Freshness separates event time, publish time, snapshot `as_of`, and user-visible time.
+- [ ] Telemetry slices by meaningful region, partition, or feature without leaking personal data in labels.
+- [ ] Checks cover schemas, duplicate keys, business invariants, reconciliation, and outside-in journeys.
+- [ ] Alerts account for legitimately idle sources, late batches, missing samples, lost exporters/collectors, and late arrivals.
+- [ ] Alerts provide owners, dashboards, runbooks, evidence links, and high-risk escalation paths.
+- [ ] Triage identifies ground truth, cutoffs, affected cohorts, recent changes, logs/traces, and DLQs.
+- [ ] Any rollback, replay, or backfill checks **idempotency, event order, checkpoints, permissions, and side effects**.
+- [ ] Recovery criteria verify correctness, completeness, freshness, synthetics, and residual consequences.
+- [ ] User communications clarify which data is suspect, trustworthy cutoffs, and next update times.
+- [ ] Blameless postmortems create owned action items for detection, runbooks, data tests, and drills.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Một hệ thống trả lời nhanh và không có HTTP 5xx vẫn có thể cung cấp dữ liệu sai hoặc cũ.** Phát hiện sự cố dữ liệu cần các phép kiểm tra dựa trên **nguồn có thẩm quyền và hợp đồng nghiệp vụ**: đúng giá trị, không thiếu/trùng, đủ mới và được xuất bản trước hạn. Hãy so sánh cùng cutoff/watermark, phân nhóm theo những nơi có thể hỏng độc lập, theo dõi cả chất lượng telemetry và xác minh từ phía người dùng. Khi có tác động, dữ liệu đúng đắn là một phần của mục tiêu phục hồi: Incident Command cần phối hợp đối soát, giảm thiểu và khôi phục an toàn, truyền thông mức độ chắc chắn, rồi biến khoảng mù phát hiện thành runbook và bài diễn tập cụ thể.
+**A fast system returning zero HTTP 5xx errors can still serve wrong or stale data.** Detecting data incidents requires checks anchored in **authoritative sources and business contracts**: right values, no gaps/duplicates, sufficient freshness, and on-time publication. Compare along shared cutoffs/watermarks, segment along independent failure boundaries, monitor telemetry health, and verify from the user's side. When impact hits, data accuracy is part of recovery: Incident Command coordinates safe reconciliation, mitigation, and restoration, communicates confidence levels transparently, and turns detection blind spots into concrete runbooks and drills.

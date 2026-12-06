@@ -1,27 +1,27 @@
-# Đọc cấu hình nhạy cảm từ KV bằng VaultTemplate
+# Reading Sensitive Configuration from KV Using VaultTemplate
 
-## 1. Tình huống thực hành và mục tiêu
+## 1. Practice Scenario and Goals
 
-Bạn đang phát triển `orders-api` bằng **Java + Spring Boot**. Dịch vụ cần một API key để gọi cổng thanh toán và một giá trị `region` để chọn khu vực xử lý. Đưa key vào `application.yml`, source code, Docker image hoặc Git là lựa chọn không phù hợp: bí mật sẽ bị sao chép sang nhiều môi trường, khó thu hồi và không có kiểm soát truy cập ở cấp workload.
+You are developing `orders-api` in **Java + Spring Boot**. The service needs an API key to call a payment gateway and a `region` value to select the processing region. Putting the key into `application.yml`, source code, a Docker image, or Git is an unsuitable choice: the secret gets copied across multiple environments, is hard to revoke, and has no workload-level access control.
 
-Trong module **Spring Vault**, ứng dụng dùng `VaultTemplate` (triển khai của `VaultOperations`) để đọc bí mật từ **HashiCorp Vault**, xác thực theo workload và tuân theo Vault policy. Bài thực hành tổng hợp này tập trung vào một kịch bản cụ thể: **đọc cấu hình nhạy cảm được lưu ở KV version 2, kiểm tra dữ liệu rồi chuyển cho consumer Java mà không làm lộ giá trị**.
+In the **Spring Vault** module, the application uses `VaultTemplate` (an implementation of `VaultOperations`) to read secrets from **HashiCorp Vault**, authenticate per workload, and follow Vault policies. This integrated practice focuses on a specific scenario: **reading sensitive configuration stored in KV version 2, validating the data, and passing it to a Java consumer without exposing the value**.
 
-Dữ liệu mẫu (chỉ dành cho lab):
+Sample data (for lab use only):
 
-| Trường | Giá trị thử nghiệm | Ý nghĩa |
+| Field | Test value | Meaning |
 | --- | --- | --- |
-| Vault KV mount | `secret/` | Secrets engine KV v2 |
-| Secret path trong mount | `orders/payment` | Cấu hình thanh toán của `orders-api` |
-| `apiKey` | `TEST_ONLY_PAYMENT_KEY_A` | API key giả, không thể dùng ngoài lab |
-| `region` | `sandbox-eu` | Thông tin cấu hình không nhạy cảm |
-| Java client | `VaultTemplate` | Đọc secret qua HTTP API có xác thực |
-| Quyền | `read` trên `secret/data/orders/payment` | Không cấp quyền đọc cả mount |
+| Vault KV mount | `secret/` | KV v2 secrets engine |
+| Secret path in mount | `orders/payment` | Payment configuration for `orders-api` |
+| `apiKey` | `TEST_ONLY_PAYMENT_KEY_A` | Dummy API key, unusable outside the lab |
+| `region` | `sandbox-eu` | Non-sensitive configuration information |
+| Java client | `VaultTemplate` | Reads secrets over an authenticated HTTP API |
+| Permission | `read` on `secret/data/orders/payment` | Does not grant read access to the entire mount |
 
-**Kết quả hoàn thành** là một reader Java có thể gọi `vaultTemplate.read("secret/data/orders/payment")`, bóc đúng `data.data`, xác minh các field bắt buộc, đọc KV version và không log API key. Test phải phát hiện được cấu hình sai, token thiếu quyền và việc rotate sang phiên bản mới.
+**The completed result** is a Java reader that can call `vaultTemplate.read("secret/data/orders/payment")`, unwrap `data.data` correctly, verify the required fields, read the KV version, and never log the API key. Tests must detect misconfiguration, insufficient token permissions, and rotation to a new version.
 
-Các thành phần Transit encryption, PKI, token/lease và giám sát vẫn liên quan trong hệ thống hoàn chỉnh, nhưng **không trộn chúng vào cùng một thao tác KV**. KV v2 lưu secret tĩnh có version; nó không tự cấp credential động có lease, không làm Transit encrypt và không tự rotate certificate.
+Transit encryption, PKI, token/lease, and monitoring components remain relevant in a complete system, but **do not mix them into the same KV operation**. KV v2 stores versioned static secrets; it does not issue leased dynamic credentials, perform Transit encryption, or automatically rotate certificates.
 
-## 2. Kiến trúc luồng đọc secret
+## 2. Secret Reading Flow Architecture
 
 ~~~mermaid
 sequenceDiagram
@@ -31,38 +31,38 @@ sequenceDiagram
     participant Vault as HashiCorp Vault KV v2
     participant Payment as Payment client
     App->>VT: read("secret/data/orders/payment")
-    VT->>Auth: Lấy token workload còn hiệu lực
+    VT->>Auth: Obtain valid workload token
     Auth-->>VT: Vault session token
     VT->>Vault: GET /v1/secret/data/orders/payment
-    Note over VT,Vault: X-Vault-Token: <token không log>
-    Vault->>Vault: Kiểm tra Vault policy trên path
+    Note over VT,Vault: X-Vault-Token: <unlogged token>
+    Vault->>Vault: Check Vault policy on path
     Vault-->>VT: JSON data.data + data.metadata
     VT-->>App: VaultResponse
     App->>App: Validate apiKey, region, version
-    App->>Payment: Cung cấp apiKey nội bộ khi cần
+    App->>Payment: Provide apiKey internally when needed
 ~~~
 
-**Hai ranh giới cần nhớ:**
+**Two boundaries to remember:**
 
-1. **Vault xác thực và phân quyền:** một token chỉ được đọc khi Vault policy của token đó cấp capability `read` trên path KV v2. Biết path không phải là có quyền đọc; health endpoint trả 200 không chứng minh quyền đọc KV.
-2. **Ứng dụng chịu trách nhiệm xử lý payload:** `VaultTemplate` trả đối tượng `VaultResponse`, còn Java phải kiểm tra dữ liệu và quyết định khi nào giữ, refresh hoặc ngừng sử dụng secret. Không được đưa `VaultResponse` hay raw `Map` chứa secret ra HTTP response/log.
+1. **Vault authenticates and authorizes:** a token can only read when its Vault policy grants the `read` capability on the KV v2 path. Knowing the path does not mean having read permission; a health endpoint returning 200 does not prove KV read permission.
+2. **The application is responsible for handling the payload:** `VaultTemplate` returns a `VaultResponse` object, and Java must validate the data and decide when to retain, refresh, or stop using the secret. Never expose `VaultResponse` or a raw `Map` containing secrets in HTTP responses or logs.
 
-## 3. Hiểu path KV v2 trước khi viết Java
+## 3. Understand the KV v2 Path Before Writing Java
 
-Vault KV secrets engine có hai phiên bản API: **KV v1** và **KV v2**. Trong bài này mount là `secret/`, **phiên bản 2**.
+The Vault KV secrets engine has two API versions: **KV v1** and **KV v2**. In this exercise, the mount is `secret/`, **version 2**.
 
-| Công việc | Lệnh Vault CLI | HTTP API / path cho `VaultTemplate` |
+| Task | Vault CLI command | HTTP API / path for `VaultTemplate` |
 | --- | --- | --- |
-| Ghi giá trị | `vault kv put -mount=secret orders/payment ...` | `POST /v1/secret/data/orders/payment` |
-| Đọc giá trị | `vault kv get -mount=secret orders/payment` | `GET /v1/secret/data/orders/payment` |
-| Đọc phiên bản cụ thể | `vault kv get -mount=secret -version=2 orders/payment` | `GET /v1/secret/data/orders/payment?version=2` |
-| Đọc metadata của key | `vault kv metadata get -mount=secret orders/payment` | `GET /v1/secret/metadata/orders/payment` |
+| Write value | `vault kv put -mount=secret orders/payment ...` | `POST /v1/secret/data/orders/payment` |
+| Read value | `vault kv get -mount=secret orders/payment` | `GET /v1/secret/data/orders/payment` |
+| Read specific version | `vault kv get -mount=secret -version=2 orders/payment` | `GET /v1/secret/data/orders/payment?version=2` |
+| Read key metadata | `vault kv metadata get -mount=secret orders/payment` | `GET /v1/secret/metadata/orders/payment` |
 
-**Không viết `vaultTemplate.read("secret/orders/payment")` cho KV v2.** Đoạn `data/` là một phần của API path KV v2. Đồng thời, quyền `read` ở `secret/data/...` **không tự cấp** quyền `list` tại `secret/metadata/...`.
+**Do not write `vaultTemplate.read("secret/orders/payment")` for KV v2.** The `data/` segment is part of the KV v2 API path. Also, `read` permission at `secret/data/...` **does not automatically grant** `list` permission at `secret/metadata/...`.
 
-### 3.1. Hai lớp `data` trong phản hồi
+### 3.1. Two `data` Layers in the Response
 
-Phản hồi HTTP minh họa của Vault:
+Illustrative HTTP response from Vault:
 
 ~~~json
 {
@@ -82,7 +82,7 @@ Phản hồi HTTP minh họa của Vault:
 }
 ~~~
 
-Khi gọi `VaultTemplate.read(...)`, `VaultResponse.getData()` đã tương ứng với **`data` ngoài cùng** của HTTP response; kết quả bên trong nó là một `Map`:
+When calling `VaultTemplate.read(...)`, `VaultResponse.getData()` already corresponds to the **outermost `data`** of the HTTP response; the result inside it is a `Map`:
 
 ~~~text
 VaultResponse.getData()
@@ -92,33 +92,33 @@ VaultResponse.getData()
    +-- "metadata"  -> { "version": 1, "created_time": "...", ... }
 ~~~
 
-Vì vậy:
+Therefore:
 
 ~~~java
 VaultResponse response =
         vaultTemplate.read("secret/data/orders/payment");
 
-// Phản hồi KV v2 cần thêm một lớp "data".
+// The KV v2 response requires unwrapping one more "data" layer.
 Map<String, Object> envelope = response.getRequiredData();
-Object values = envelope.get("data"); // Chưa phải apiKey!
+Object values = envelope.get("data"); // Not apiKey yet!
 ~~~
 
-Nếu `response.getData().get("apiKey")` trả `null`, chưa chắc secret bị thiếu: rất có thể bạn đang bóc **sai lớp JSON**. Một API khác như `opsForKeyValue("secret", KV_2).get("orders/payment")` sẽ chủ động bỏ bớt lớp bao; không nên copy parser từ API đó sang `VaultTemplate.read` mà không kiểm tra.
+If `response.getData().get("apiKey")` returns `null`, the secret is not necessarily missing: you are very likely unwrapping the **wrong JSON layer**. Another API such as `opsForKeyValue("secret", KV_2).get("orders/payment")` automatically strips the wrapper layer; do not copy a parser from that API to `VaultTemplate.read` without verifying.
 
-### 3.2. KV version không phải lease TTL
+### 3.2. KV Version Is Not a Lease TTL
 
-`metadata.version` tăng khi tạo phiên bản KV mới. Nó không cho biết credential còn hợp lệ trong bao lâu. KV v2 là **versioned static secrets engine**; nếu giá trị `apiKey` bị nhà cung cấp thanh toán thu hồi, việc lưu version cũ trong Vault không khiến key đó tiếp tục có hiệu lực. Vòng đời Vault session token, dynamic credential lease và certificate expiration là các khái niệm khác.
+`metadata.version` increments when a new KV version is created. It does not indicate how long the credential remains valid. KV v2 is a **versioned static secrets engine**; if the `apiKey` value is revoked by the payment provider, keeping an old version in Vault does not keep that key valid. Vault session token lifecycle, dynamic credential leases, and certificate expiration are separate concepts.
 
-## 4. Chuẩn bị môi trường Vault lab
+## 4. Preparing the Vault Lab Environment
 
-### 4.1. Yêu cầu
+### 4.1. Requirements
 
-- Java 17+ và dự án Spring Boot có `spring-vault-core`.
-- Docker + CLI `vault` trên máy thực hành, hoặc Vault dev/test riêng do bạn kiểm soát.
-- `curl` và `jq` để xem **cấu trúc** phản hồi khi cần; đừng dùng chúng để in secret thật vào log.
-- Kết nối chỉ tới Vault lab, **không dùng môi trường production**.
+- Java 17+ and a Spring Boot project with `spring-vault-core`.
+- Docker + `vault` CLI on the practice machine, or an isolated dev/test Vault instance under your control.
+- `curl` and `jq` to inspect response **structure** when needed; do not use them to print real secrets into logs.
+- Connect only to the lab Vault; **do not use a production environment**.
 
-Ví dụ bật một Vault dev container (chạy ở terminal riêng):
+Example of starting a Vault dev container (run in a separate terminal):
 
 ~~~bash
 docker run --rm --name spring-vault-kv-lab \
@@ -128,37 +128,37 @@ docker run --rm --name spring-vault-kv-lab \
   server -dev -dev-listen-address=0.0.0.0:8200
 ~~~
 
-Ở terminal thao tác Vault:
+In the Vault operations terminal:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 export VAULT_TOKEN="dev-only-root-token"
 
-# Chỉ xem mount và phiên bản engine; không ghi secret vào log.
+# Inspect mounts and engine versions only; do not write secrets to logs.
 vault secrets list
 ~~~
 
-**Cảnh báo bảo mật:** Vault dev mode lưu dữ liệu tạm và dùng token thử nghiệm có quyền rộng; HTTP không có TLS trong ví dụ **chỉ chấp nhận với loopback/local lab**. Không mở port dev mode lên mạng chung, không copy token này vào ứng dụng production. Production phải dùng HTTPS, CA đã kiểm chứng, workload auth và Vault ACL tối thiểu. Tag Docker cố định là ví dụ; trong CI cần khóa phiên bản Vault theo ma trận hỗ trợ của dự án.
+**Security warning:** Vault dev mode stores data in memory temporarily and uses a broad-privilege test token; HTTP without TLS in the example is **acceptable only for loopback/local lab**. Do not expose the dev mode port on a shared network, and do not copy this token into a production application. Production must use HTTPS, a verified CA, workload auth, and least-privilege Vault ACLs. The pinned Docker tag is an example; in CI, pin the Vault version according to your project's support matrix.
 
-Nếu `secret/` chưa là KV v2 ở môi trường test, quản trị viên có thể tạo mount riêng, ví dụ `secret/` với `vault secrets enable -path=secret -version=2 kv` **chỉ khi mount chưa tồn tại**. Không tắt/xóa mount đang có dữ liệu để chạy lab.
+If `secret/` is not yet KV v2 in the test environment, an administrator can create a dedicated mount, for example `secret/` with `vault secrets enable -path=secret -version=2 kv` **only if the mount does not already exist**. Do not disable or delete a mount that holds existing data just to run the lab.
 
-### 4.2. Ghi secret giả bằng CLI
+### 4.2. Writing Dummy Secrets via CLI
 
 ~~~bash
-# Chỉ dữ liệu giả, không dùng key thật.
+# Dummy data only; never use real keys.
 vault kv put -mount=secret orders/payment \
   apiKey="TEST_ONLY_PAYMENT_KEY_A" \
   region="sandbox-eu"
 
-# Đọc metadata mà không hiển thị giá trị apiKey.
+# Read metadata without displaying the apiKey value.
 vault kv metadata get -mount=secret orders/payment
 ~~~
 
-Khi chạy `vault kv get ...` trong dev lab, CLI có thể **in giá trị bí mật**. Với secret thật, không in toàn bộ response vào terminal, CI log hoặc ticket. Đọc từng field có kiểm soát chỉ trong môi trường được phê duyệt.
+When running `vault kv get ...` in a dev lab, the CLI may **print the secret value**. For real secrets, never print the full response to a terminal, CI log, or ticket. Read individual fields in a controlled manner only in approved environments.
 
-### 4.3. Ghi policy chỉ được đọc một secret
+### 4.3. Writing a Policy to Read Only One Secret
 
-Quản trị viên dùng token có quyền phù hợp để tạo policy:
+An administrator uses a token with appropriate permissions to create the policy:
 
 ~~~bash
 vault policy write orders-kv-read - <<'HCL'
@@ -168,35 +168,35 @@ path "secret/data/orders/payment" {
 HCL
 ~~~
 
-Đây là policy chính xác cho **KV v2 API path**, không phải `secret/orders/payment`.
+This is the exact policy for the **KV v2 API path**, not `secret/orders/payment`.
 
-| Quyền | Lab `orders-kv-read` | Lý do |
+| Permission | Lab `orders-kv-read` | Reason |
 | --- | --- | --- |
-| `read` tại `secret/data/orders/payment` | **Cho phép** | Ứng dụng cần lấy hai field |
-| `create`/`update`/`patch` tại path đó | Không cấp | Ứng dụng không phải bên quản trị cấu hình |
-| `delete`/`destroy` | Không cấp | Ngăn xoá dữ liệu/version |
-| `list` tại `secret/metadata/*` | Không cấp | Không cần liệt kê danh sách secrets |
-| `read` tại `secret/data/orders/*` | Không cấp | Hạn chế blast radius khi token bị lộ |
-| `sudo` hay quyền admin | Không cấp | Không cần cho bài đọc KV |
+| `read` at `secret/data/orders/payment` | **Allowed** | Application needs to fetch the two fields |
+| `create`/`update`/`patch` at that path | Not granted | Application is not the configuration administrator |
+| `delete`/`destroy` | Not granted | Prevents deleting data or versions |
+| `list` at `secret/metadata/*` | Not granted | No need to list secrets |
+| `read` at `secret/data/orders/*` | Not granted | Limits blast radius if the token is compromised |
+| `sudo` or admin privileges | Not granted | Not needed for reading KV |
 
-Tạo token thử nghiệm có đúng policy cho **local lab**, thay vì để Java dùng root token:
+Create a test token with that exact policy for the **local lab**, instead of having Java use the root token:
 
 ~~~bash
-# VAULT_TOKEN vẫn là token admin của lab trong terminal này.
-# Lệnh này tạo child token và chỉ truyền giá trị qua biến môi trường.
+# VAULT_TOKEN remains the lab admin token in this terminal.
+# This command creates a child token and passes the value only via an environment variable.
 export APP_VAULT_DEV_TOKEN="$(
   vault token create -policy=orders-kv-read -field=token
 )"
 
-# Java lab dùng địa chỉ + token read-only qua environment.
+# Java lab uses the address + read-only token via environment variables.
 export APP_VAULT_URL="$VAULT_ADDR"
 ~~~
 
-Không chạy `echo "$APP_VAULT_DEV_TOKEN"` để debug hoặc dùng shell tracing `set -x`. Quy trình production nên dùng **Kubernetes auth, AppRole có kiểm soát hoặc workload identity** để nhận token ngắn hạn; ví dụ token ở biến môi trường chỉ dùng cho lab và minh họa `TokenAuthentication`.
+Do not run `echo "$APP_VAULT_DEV_TOKEN"` to debug or enable shell tracing with `set -x`. Production workflows should use **Kubernetes auth, controlled AppRole, or workload identity** to obtain short-lived tokens; the environment-variable token example is only for the lab and to illustrate `TokenAuthentication`.
 
-### 4.4. Kiểm tra quyền của token lab
+### 4.4. Verifying Lab Token Permissions
 
-Trước khi chạy Java, thử dưới token read-only trong một subshell:
+Before running Java, test under the read-only token in a subshell:
 
 ~~~bash
 (
@@ -206,13 +206,13 @@ Trước khi chạy Java, thử dưới token read-only trong một subshell:
 )
 ~~~
 
-Kỳ vọng: path `payment` có `read`, path khác không có quyền (`deny`). Dùng token read-only để thử `vault kv put` tại cùng path phải bị Vault từ chối; **không cần thực hiện ghi thất bại nhiều lần**. Khi kiểm tra quyền phải chú ý Vault Enterprise namespace nếu tổ chức dùng namespace khác root.
+Expected result: the `payment` path has `read`, and the other path has no access (`deny`). Using the read-only token to attempt `vault kv put` at the same path must be rejected by Vault; **there is no need to perform repeated failed writes**. When checking permissions, pay attention to the Vault Enterprise namespace if the organization uses a non-root namespace.
 
-## 5. Khai báo dependency và cấu hình Java
+## 5. Declaring Dependencies and Java Configuration
 
-### 5.1. Dependency tối thiểu
+### 5.1. Minimal Dependencies
 
-Trong dự án Spring Boot, thêm module Spring Vault (phiên bản do BOM/dependency management của dự án kiểm soát):
+In your Spring Boot project, add the Spring Vault module (version managed by the project's BOM/dependency management):
 
 ~~~xml
 <dependencies>
@@ -234,11 +234,11 @@ Trong dự án Spring Boot, thêm module Spring Vault (phiên bản do BOM/depen
 </dependencies>
 ~~~
 
-Đây là **đoạn dependency**, không phải toàn bộ `pom.xml`. Bạn vẫn cần parent/BOM phù hợp và phiên bản Spring Boot/Spring Vault tương thích. Không ghép tùy ý các bản major vì API client hoặc Spring Framework có thể thay đổi.
+This is a **dependency snippet**, not a complete `pom.xml`. You still need an appropriate parent/BOM and compatible Spring Boot/Spring Vault versions. Do not mix arbitrary major versions because client APIs or Spring Framework internals may change.
 
-Spring Cloud Vault cung cấp tích hợp cấu hình (`spring.config.import=vault://`), nhưng bài này **chủ động gọi `VaultTemplate`** để điều khiển rõ thời điểm đọc, xử lý schema và vòng đời secret. Không vô tình bật hai cơ chế cấu hình Vault cùng lúc nếu chưa xác định bean nào sở hữu authentication/session.
+Spring Cloud Vault provides configuration integration (`spring.config.import=vault://`), but this exercise **deliberately calls `VaultTemplate`** to explicitly control read timing, schema handling, and secret lifecycle. Do not accidentally enable both Vault configuration mechanisms simultaneously without clarifying which bean owns authentication and the session.
 
-### 5.2. Tạo `VaultTemplate` dành riêng cho profile local
+### 5.2. Creating a `VaultTemplate` Dedicated to the Local Profile
 
 ~~~java
 import java.net.URI;
@@ -272,25 +272,25 @@ public class LocalVaultConfiguration {
 }
 ~~~
 
-Ví dụ trên dành riêng cho `local`, dùng `APP_VAULT_URL` và `APP_VAULT_DEV_TOKEN` đã export trong lab. **Không bật profile `local` hoặc `TokenAuthentication` với token hardcoded ở production**. Nếu ứng dụng có sẵn Spring Cloud Vault auto-configuration, phải thống nhất cấu hình bean để tránh trùng hai `VaultTemplate`.
+The example above is strictly for `local`, using `APP_VAULT_URL` and `APP_VAULT_DEV_TOKEN` exported in the lab. **Never enable the `local` profile or `TokenAuthentication` with a hardcoded token in production**. If the application already has Spring Cloud Vault auto-configuration, align bean configuration to avoid duplicate `VaultTemplate` beans.
 
-Trong production, thường **không cần ứng dụng tự parse token từ env**: platform cung cấp một `ClientAuthentication` đúng workload (Kubernetes/AppRole/JWT, v.v.) và cấu hình TLS của Vault client/session manager. Để nhấn mạnh phần kết hợp, constructor thông dụng của Spring Vault là:
+In production, the application usually **does not need to parse tokens from env**: the platform provides a workload-appropriate `ClientAuthentication` (Kubernetes/AppRole/JWT, etc.) and configures TLS for the Vault client/session manager. To highlight the wiring, the standard Spring Vault constructor is:
 
 ~~~java
-// Pseudocode cấu hình production: authentication và endpoint
-// phải được tạo bởi cấu hình nền tảng có xác minh TLS/identity.
+// Production configuration pseudocode: authentication and endpoint
+// must be created by platform configuration with verified TLS/identity.
 VaultTemplate vaultTemplate = new VaultTemplate(
         approvedVaultEndpoint,
         configuredClientAuthentication);
 ~~~
 
-`VaultTemplate` có thể tái sử dụng giữa nhiều thread sau khi cấu hình. Dùng dependency injection để các service chia sẻ instance thay vì khởi tạo client mới theo mỗi HTTP request.
+`VaultTemplate` can be reused across multiple threads once configured. Use dependency injection so services share the instance rather than creating a new client per HTTP request.
 
-## 6. Xây dựng reader đọc KV v2 bằng `VaultTemplate`
+## 6. Building a KV v2 Reader with `VaultTemplate`
 
-Đây là **trọng tâm của bài**. Đọc đúng path và bóc hai lớp `data`; nếu Vault không trả dữ liệu, thiếu field hoặc kiểu dữ liệu sai, fail rõ ràng và **không thay bằng API key rỗng**.
+This is the **core of the exercise**. Read the right path and unwrap two `data` layers; if Vault returns no data, misses fields, or has wrong field types, fail clearly and **do not fall back to an empty API key**.
 
-### 6.1. DTO nội bộ không tự lộ API key khi log
+### 6.1. Internal DTO That Never Exposes the API Key in Logs
 
 ~~~java
 public record PaymentSettings(
@@ -317,9 +317,9 @@ public record PaymentSettings(
 }
 ~~~
 
-Mẫu này che `apiKey` khi gọi `toString()`. Nó **không biến object thành an toàn để serialize ra JSON**: getter `apiKey()` vẫn có thể được framework xuất ra. Giữ DTO trong package nội bộ, không trả trực tiếp từ controller, không đặt vào log MDC, metrics label, APM hay exception. Secret vẫn tồn tại trong heap Java cho đến khi ứng dụng ngừng giữ tham chiếu; `String` không bảo đảm xóa dữ liệu tức thì.
+This pattern masks `apiKey` when `toString()` is called. It **does not make the object safe for JSON serialization**: the `apiKey()` accessor can still be serialized by frameworks. Keep the DTO in an internal package, never return it directly from a controller, and never place it in log MDC, metrics labels, APM, or exceptions. The secret still remains on the Java heap until the application drops all references; `String` does not guarantee immediate memory erasure.
 
-### 6.2. Service `PaymentSettingsReader`
+### 6.2. The `PaymentSettingsReader` Service
 
 ~~~java
 import java.util.Map;
@@ -332,7 +332,7 @@ import org.springframework.vault.support.VaultResponse;
 @Service
 public final class PaymentSettingsReader {
 
-    // API path thực của KV v2, không phải path kiểu CLI.
+    // Actual KV v2 API path, not the CLI-style path.
     private static final String VAULT_PATH =
             "secret/data/orders/payment";
 
@@ -345,17 +345,17 @@ public final class PaymentSettingsReader {
     public PaymentSettings loadFresh() {
         VaultResponse response = vaultTemplate.read(VAULT_PATH);
 
-        // Một số tình huống key không tồn tại có thể trả null;
-        // lỗi HTTP/auth khác có thể ném VaultException.
+        // Some missing-key scenarios may return null;
+        // other HTTP/auth errors may throw VaultException.
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
                     "Payment settings are unavailable");
         }
 
-        // VaultResponse.getData() là lớp "data" bên ngoài.
+        // VaultResponse.getData() is the outer "data" layer.
         Map<String, Object> envelope = response.getData();
 
-        // KV v2 có data.data và data.metadata.
+        // KV v2 contains data.data and data.metadata.
         Object valuesObject = envelope.get("data");
         if (!(valuesObject instanceof Map<?, ?> values)) {
             throw new IllegalStateException(
@@ -391,24 +391,24 @@ public final class PaymentSettingsReader {
 }
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `vaultTemplate.read(VAULT_PATH)` gửi request tới `GET /v1/secret/data/orders/payment` thông qua context xác thực của Spring Vault. Không tự ghép `X-Vault-Token` vào source code.
-2. Kiểm tra response/null để phân biệt key vắng mặt với dữ liệu hợp lệ; theo phiên bản HTTP client, Vault có thể ném exception cho một số mã non-2xx.
-3. `envelope.get("data")` lấy map giá trị ở **lớp KV v2 thứ hai**.
-4. Kiểm tra `apiKey` và `region` **đúng kiểu String** và không rỗng. Không chuyển bất kỳ object nào thành chuỗi để “cứ dùng được” (ví dụ map hoặc số sai schema).
-5. `metadata.version` là metadata cho KV v2; giá trị `-1` là sentinel nếu không đọc được metadata theo cấu trúc dự kiến. Với hệ thống phải kiểm soát rotation chặt, nên **fail** khi version không hợp lệ thay vì chấp nhận `-1`.
-6. Trả DTO nội bộ; không log response, map, API key hoặc HTTP request headers.
+1. `vaultTemplate.read(VAULT_PATH)` sends a request to `GET /v1/secret/data/orders/payment` through Spring Vault's authentication context. Do not manually attach `X-Vault-Token` in source code.
+2. Check for null response to distinguish a missing key from valid data; depending on the HTTP client version, Vault may throw an exception for certain non-2xx codes.
+3. `envelope.get("data")` retrieves the value map at the **second KV v2 layer**.
+4. Verify that `apiKey` and `region` are **strictly of type String** and non-blank. Do not convert arbitrary objects to strings just to "make it work" (e.g., a map or number violating the schema).
+5. `metadata.version` is the KV v2 metadata; `-1` is a sentinel if metadata cannot be read in the expected structure. In systems requiring strict rotation control, **fail** when the version is invalid rather than accepting `-1`.
+6. Return the internal DTO; never log the response, map, API key, or HTTP request headers.
 
-Trong một hệ thống thực, hãy tách lỗi `missing key`, `invalid schema`, `access denied` và `temporarily unavailable` bằng loại exception/hệ telemetry phù hợp. Các chuỗi lỗi ở ví dụ được viết cố định, không nối nội dung secret vào exception message.
+In a production system, separate `missing key`, `invalid schema`, `access denied`, and `temporarily unavailable` errors using appropriate exception types and telemetry. The error strings in this example are static and never concatenate secret contents into exception messages.
 
-### 6.3. Tại sao không hardcode `VaultOperations.write(...)` vào reader?
+### 6.3. Why Not Hardcode `VaultOperations.write(...)` in the Reader?
 
-Reader của `orders-api` chỉ cần đọc; không nên có khả năng ghi secret. Dữ liệu được cấp qua CLI/terraform/admin pipeline với quyền riêng. Dù Java có phương thức `vaultTemplate.write`, Vault policy giới hạn token đọc chỉ cấp `read` nên thao tác ghi vẫn bị từ chối. Tách bên phát hành cấu hình khỏi bên sử dụng giúp giữ nguyên tắc **least privilege**.
+The `orders-api` reader only needs to read; it should not have write capabilities. Data is provisioned via CLI/Terraform/admin pipelines with separate permissions. Even though Java exposes `vaultTemplate.write`, the Vault policy restricts the read token to `read` only, so any write operation is denied. Separating configuration issuers from consumers preserves the **least privilege** principle.
 
-## 7. Gọi reader đúng thời điểm trong ứng dụng
+## 7. Calling the Reader at the Right Time in the Application
 
-### 7.1. Đọc ngay khi khởi động nếu secret bắt buộc
+### 7.1. Reading at Startup If the Secret Is Mandatory
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -422,8 +422,8 @@ public class PaymentStartupChecks {
     ApplicationRunner verifyPaymentSettings(PaymentSettingsReader reader) {
         return args -> {
             PaymentSettings loaded = reader.loadFresh();
-            // Chỉ log kết quả và KV version (nếu đã được phê duyệt).
-            // Không log loaded hoặc loaded.apiKey().
+            // Log only the outcome and KV version (if approved).
+            // Never log loaded or loaded.apiKey().
             if (loaded.kvVersion() < 1) {
                 throw new IllegalStateException(
                         "Payment KV version unavailable");
@@ -433,9 +433,9 @@ public class PaymentStartupChecks {
 }
 ~~~
 
-Startup hook giúp **phát hiện sớm** path/ACL/schema sai. Nếu secret bắt buộc cho việc nhận traffic, readiness phải chưa đạt khi thiếu secret; không được chỉ dựa vào cổng web server đã bind để quyết định có thể nhận request. Chỉ kiểm tra rồi bỏ DTO không có nghĩa consumer đã sẵn sàng: trong ứng dụng thực, cần **cài snapshot vào payment client** và xác minh nó có thể dùng được.
+A startup hook helps **detect wrong paths, ACLs, or schemas early**. If the secret is mandatory to serve traffic, readiness must fail when the secret is missing; do not rely solely on the web server port being bound to decide whether requests can be served. Simply checking and discarding the DTO does not mean the consumer is ready: in a real application, you must **install the snapshot into the payment client** and verify that it is usable.
 
-### 7.2. Đọc theo nhu cầu nếu secret chỉ dùng ở một tính năng
+### 7.2. Reading On-Demand If the Secret Is Only Used by One Feature
 
 ~~~java
 public final class PaymentGatewayFacade {
@@ -451,15 +451,15 @@ public final class PaymentGatewayFacade {
     }
 
     public Receipt charge(ApprovedPayment payment) {
-        // Các bước authenticate/authorize nghiệp vụ diễn ra trước đây.
+        // Business authentication/authorization checks occur before this point.
         PaymentSettings settings = reader.loadFresh();
 
-        // Chuyển apiKey nội bộ, không đưa vào URL/log của request.
+        // Pass apiKey internally; never put it in request URLs or logs.
         return provider.charge(
                 settings.apiKey(), settings.region(), payment);
     }
 
-    // Interface thuộc ứng dụng, không phải API Spring Vault.
+    // Application interface, not a Spring Vault API.
     public interface PaymentProviderClient {
         Receipt charge(String apiKey, String region, ApprovedPayment data);
     }
@@ -468,48 +468,48 @@ public final class PaymentGatewayFacade {
 }
 ~~~
 
-Với on-demand, request đầu tiên chịu latency Vault và lỗi Vault xuất hiện trên đường nghiệp vụ. Nếu tần suất thanh toán cao, đọc KV mỗi request gây tải không cần thiết; có thể cache snapshot **có TTL và invalidation** theo policy. Nhưng API key bị rotate/revoke ở hệ thống ngoài có thể không còn hợp lệ, nên đừng dùng stale-if-error vô hạn.
+With on-demand reads, the first request pays Vault latency and Vault failures surface on the business path. If payment frequency is high, reading KV on every request causes unnecessary load; you can cache the snapshot **with a TTL and invalidation** according to policy. However, an API key rotated or revoked in an external system may no longer be valid, so do not use unbounded stale-if-error caching.
 
-### 7.3. Chu kỳ đọc và cơ chế refresh
+### 7.3. Read Cadence and Refresh Mechanisms
 
-| Chiến lược | Điểm mạnh | Điểm cần kiểm soát |
+| Strategy | Strengths | Controls needed |
 | --- | --- | --- |
-| Startup snapshot | Phát hiện thiếu secret sớm, request nhanh | Cần refresh nếu secret đổi |
-| On-demand mỗi lần | Luôn hỏi Vault ở mỗi lần sử dụng | Latency, quota, rủi ro khi Vault tạm down |
-| On-demand + cache TTL | Giảm số call, cân bằng latency | Dữ liệu cũ trong TTL, invalidate và single-flight |
-| Startup + scheduled refresh | Sẵn sàng ban đầu, chủ động cập nhật | Cần atomic swap và xử lý reload lỗi |
+| Startup snapshot | Detects missing secrets early, fast requests | Needs refresh if the secret changes |
+| On-demand per call | Always queries Vault on each use | Latency, quota, risk if Vault is temporarily down |
+| On-demand + TTL cache | Reduces calls, balances latency | Stale data during TTL, invalidation, and single-flight |
+| Startup + scheduled refresh | Ready at startup, proactive updates | Requires atomic swap and handling failed reloads |
 
-**Đừng nhầm KV version với expiration.** KV v2 có lịch sử phiên bản, còn tính hợp lệ của API key do hệ thống thanh toán quyết định. Đối với dynamic credentials `database/creds/...` có `lease_id`/`lease_duration`, Spring Vault `SecretLeaseContainer` phù hợp hơn một cache TTL thuần túy. Đối với Transit, ứng dụng phải gọi Vault để encrypt/decrypt thay vì tải raw encryption key từ KV về. Với PKI, cần quản lý `notAfter` và cập nhật TLS identity đúng quy trình.
+**Do not confuse KV version with expiration.** KV v2 tracks version history, while API key validity is determined by the payment provider. For dynamic credentials at `database/creds/...` with `lease_id`/`lease_duration`, Spring Vault's `SecretLeaseContainer` is more suitable than a plain TTL cache. For Transit, the application must call Vault to encrypt/decrypt instead of downloading raw encryption keys from KV. For PKI, you must track `notAfter` and reload the TLS identity properly.
 
-## 8. Xử lý lỗi không làm lộ secret
+## 8. Error Handling Without Exposing Secrets
 
-Một bài lab đọc thành công cần được mở rộng để bao phủ lỗi thật:
+A successful read lab must be extended to cover real failure modes:
 
-| Hiện tượng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| `read(...)` trả null hoặc path không tồn tại | Sai path, key chưa được tạo, version soft-deleted | Kiểm tra mount/key/version bằng kênh admin; không tạo key rỗng mặc định |
-| HTTP `403` | Workload token thiếu quyền `read` ở `secret/data/orders/payment` | Sửa policy/auth của role; không dùng root token để tránh lỗi |
-| HTTP `404` | Sai KV mount/version/path hoặc dữ liệu không tồn tại | Xem `vault secrets list` và KV version; không retry vô hạn |
-| `data` bên trong không phải Map | Code đọc nhầm KV v1/v2 hoặc response schema sai | Fail closed; kiểm tra cấu trúc JSON, không dùng ép kiểu mù |
-| Thiếu `apiKey`/`region` | Dữ liệu viết thiếu hoặc sai kiểu | Không chấp nhận cấu hình không hợp lệ |
-| Vault sealed hoặc uninitialized | Health `503`/`501` ở endpoint hệ thống | Không tự unseal/initialize; chuyển tín hiệu tới vận hành |
-| Network timeout / HA failover | DNS/TLS/LB/leader thay đổi | Retry **bounded** cho KV read; deadline, backoff/jitter |
-| Token hết hạn | Workload authentication/session lifecycle | Renew/re-login đúng cơ chế; không dùng token cũ vô hạn |
-| Secret được rotate nhưng app vẫn dùng bản cũ | Cache hoặc startup snapshot chưa refresh | Reload theo TTL/version/event, thay consumer atomically |
+| `read(...)` returns null or path not found | Wrong path, key not created, soft-deleted version | Check mount/key/version via admin channel; do not synthesize an empty default key |
+| HTTP `403` | Workload token lacks `read` permission on `secret/data/orders/payment` | Fix role policy/auth; do not switch to root token to bypass |
+| HTTP `404` | Wrong KV mount/version/path or data does not exist | Check `vault secrets list` and KV version; do not retry infinitely |
+| Inner `data` is not a Map | Code confused KV v1/v2 or malformed response schema | Fail closed; verify JSON structure, avoid blind casts |
+| Missing `apiKey`/`region` | Incomplete write or wrong field type | Reject invalid configuration |
+| Vault sealed or uninitialized | Health `503`/`501` on system endpoint | Do not auto-unseal/initialize; alert operations |
+| Network timeout / HA failover | DNS/TLS/LB/leader change | **Bounded** retry for KV reads; deadline, backoff/jitter |
+| Token expired | Workload authentication/session lifecycle | Renew/re-login via proper mechanism; do not reuse expired token indefinitely |
+| Secret rotated but app still uses old value | Cache or startup snapshot not refreshed | Reload by TTL/version/event, swap consumer atomically |
 
-**Không log nguyên `VaultResponse` hoặc exception có thể chứa HTTP body/headers.** Thay vào đó ghi event dạng `operation=kv_read_payment`, `outcome=failure`, `failure_category=permission_denied`, `duration_ms=...` và correlation ID đã được kiểm soát. Không đưa API key vào message của `IllegalStateException`, HTTP response, metrics, tracing baggage hay ticket.
+**Do not log raw `VaultResponse` objects or exceptions that may contain HTTP bodies/headers.** Instead, emit safe structured events like `operation=kv_read_payment`, `outcome=failure`, `failure_category=permission_denied`, `duration_ms=...` with a controlled correlation ID. Never include the API key in `IllegalStateException` messages, HTTP responses, metrics, tracing baggage, or tickets.
 
-### 8.1. Retry phải xét idempotency
+### 8.1. Retries Must Account for Idempotency
 
-`GET` của KV v2 chỉ đọc giá trị, nên có thể retry có giới hạn khi lỗi transport hoặc 5xx tạm thời. Tuy nhiên **không phải mọi API Vault GET đều không có side effect**: endpoint đọc dynamic database credential có thể **phát hành một user/lease mới**. Không gắn retry interceptor chung lên mọi `VaultTemplate` API. PKI issue và AppRole SecretID issue cũng có thể phát hành bí mật mới nếu gọi lại sau timeout.
+KV v2 `GET` only reads values, so bounded retries are safe on transport errors or transient 5xx responses. However, **not every Vault GET API is side-effect free**: reading a dynamic database credential endpoint can **issue a new user/lease**. Do not attach a blanket retry interceptor to every `VaultTemplate` API. PKI issue and AppRole SecretID issue can also generate new secrets if retried after a timeout.
 
-## 9. Kiểm thử tích hợp với Testcontainers Vault
+## 9. Integration Testing with Testcontainers Vault
 
-Mục tiêu integration test là chạy **Vault thật ở dev/test mode**, ghi secret giả rồi đọc lại qua `VaultTemplate`. Không mock Vault response cho phép thử này vì mục tiêu là kiểm tra cả path `secret/data`, xác thực HTTP và lớp `data.data`.
+The goal of integration testing is to run **real Vault in dev/test mode**, write a dummy secret, and read it back via `VaultTemplate`. Do not mock Vault responses for this test, because the purpose is to verify the `secret/data` path, HTTP authentication, and `data.data` unwrapping together.
 
-### 9.1. Dependency kiểm thử
+### 9.1. Test Dependencies
 
-Ngoài `spring-boot-starter-test`, thêm **Testcontainers Vault module** và JUnit Jupiter integration (phiên bản theo Testcontainers BOM phù hợp với dự án):
+In addition to `spring-boot-starter-test`, add the **Testcontainers Vault module** and JUnit Jupiter integration (versions aligned with the project's Testcontainers BOM):
 
 ~~~xml
 <dependency>
@@ -524,9 +524,9 @@ Ngoài `spring-boot-starter-test`, thêm **Testcontainers Vault module** và JUn
 </dependency>
 ~~~
 
-Đoạn snippet sử dụng tên artifact dành cho Testcontainers **2.x**; với Testcontainers 1.x, tọa độ module JUnit Jupiter có thể khác. Kiểm tra tài liệu dependency của phiên bản được chọn và khai báo BOM phù hợp để không trộn các version. Spring Boot Starter Test đã cung cấp JUnit Jupiter cho các ví dụ này.
+This snippet uses artifact names for Testcontainers **2.x**; for Testcontainers 1.x, the JUnit Jupiter module coordinates may differ. Check the dependency documentation for your chosen version and declare the appropriate BOM so versions are not mixed. Spring Boot Starter Test already provides JUnit Jupiter for these examples.
 
-### 9.2. Test đọc KV v2 thực
+### 9.2. Real KV v2 Read Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -570,149 +570,149 @@ class PaymentSettingsReaderIT {
         assertEquals(
                 "TEST_ONLY_PAYMENT_KEY_A", settings.apiKey());
 
-        // DTO khi ghi dưới dạng text phải che API key.
+        // DTO converted to text must mask the API key.
         assertFalse(settings.toString().contains(settings.apiKey()));
     }
 }
 ~~~
 
-**Điều kiện:** Testcontainers cần Docker và module `testcontainers-vault`; container test của Vault dev mode dùng **HTTP** và token root **chỉ trong phạm vi test**. Vì class test tạo `VaultTemplate` thủ công, không cần Spring Boot context để xác minh API path/response; có thể mở rộng `@SpringBootTest` và `@DynamicPropertySource` để kiểm thử dependency injection nếu muốn.
+**Requirements:** Testcontainers requires Docker and the `testcontainers-vault` module; the Vault dev-mode test container uses **HTTP** and a root token **strictly within test scope**. Because the test class constructs `VaultTemplate` manually, no Spring Boot context is required to verify the API path/response; you can extend this with `@SpringBootTest` and `@DynamicPropertySource` to test dependency injection if desired.
 
-Không đưa token root thử nghiệm vào cấu hình production, không chạy integration test với `VAULT_ADDR` production. Khi Testcontainers version hoặc Vault version đổi, hãy kiểm tra lại mount `secret/` có đúng KV v2 và init commands hoạt động; đừng vì test lỗi mà sửa Java parser bằng hardcode sai schema.
+Do not put the test root token into production configuration, and do not run integration tests against a production `VAULT_ADDR`. When Testcontainers or Vault versions change, re-verify that the `secret/` mount is KV v2 and init commands run properly; never modify the Java parser to hardcode a wrong schema just to make a broken test pass.
 
-### 9.3. Test quyền truy cập và tình huống thất bại
+### 9.3. Testing Access Control and Failure Scenarios
 
-Một integration test có chất lượng nên tách các trường hợp:
+A solid integration suite should separate these test cases:
 
-| Test | Cách dựng fixture | Assertion |
+| Test | Fixture setup | Assertion |
 | --- | --- | --- |
-| Thành công | KV v2 có `apiKey` và `region` | DTO trả đúng giá trị thử, version hợp lệ |
-| Secret không tồn tại | Đọc `secret/data/orders/missing` | Reader báo thiếu dữ liệu, không tạo giá trị thay thế |
-| Token thiếu quyền | Tạo test token policy không cho read path | Vault trả lỗi quyền phù hợp; không chuyển thành “không tìm thấy” |
-| Sai schema | Ghi KV thiếu `apiKey` hoặc đổi kiểu field | Parser fail closed, không in map |
-| Truy cập nhầm KV v1 path | Cố tình gọi `secret/orders/payment` với KV v2 | Không bóc được secret; test phơi bày lỗi path |
-| Rotate secret | Viết version B rồi `loadFresh()` | Reader nhận version mới, không lấy lại bản cũ do cache |
-| Token hết hạn/revoke | Revoke test token hoặc TTL ngắn | Lần đọc mới lỗi; auth/session xử lý theo thiết kế |
-| Không được ghi | Token chỉ có `read`, thử `put` | Vault từ chối (negative ACL test) |
-| TLS/timeout | Dùng endpoint test khác hoặc giả lập network fault | Phân loại lỗi transport riêng, không log secret |
-| Đồng thời | N request cùng reader `VaultTemplate` | Đọc đúng; không có trạng thái mutable per-request bị trộn |
-| Không lộ secret | Log appender/capture HTTP response của ứng dụng | Không thấy sentinel `TEST_ONLY_PAYMENT_KEY_A` |
+| Success | KV v2 has `apiKey` and `region` | DTO returns expected test values, valid version |
+| Missing secret | Read `secret/data/orders/missing` | Reader reports missing data, does not synthesize fallback values |
+| Insufficient token permissions | Create test token whose policy denies reading path | Vault returns proper permission error; not masked as "not found" |
+| Invalid schema | Write KV missing `apiKey` or wrong field type | Parser fails closed, does not print map |
+| Wrong KV v1 path | Intentionally call `secret/orders/payment` on KV v2 | Fails to unwrap secret; test exposes path error |
+| Secret rotation | Write version B then call `loadFresh()` | Reader receives new version, not stale cached value |
+| Token expired/revoked | Revoke test token or use short TTL | Next read fails; auth/session handles per design |
+| Write denied | Read-only token attempts `put` | Vault rejects (negative ACL test) |
+| TLS/timeout | Use alternate test endpoint or simulate network fault | Categorize transport error separately, do not log secret |
+| Concurrency | N concurrent requests sharing `VaultTemplate` reader | All read accurately; no mutable per-request state leaks |
+| No secret leakage | Capture application log appender/HTTP responses | Sentinel `TEST_ONLY_PAYMENT_KEY_A` never appears |
 
-**Lưu ý về cách xây fixture:** Test đọc có thể dùng root token **chỉ để khởi tạo container**, nhưng negative ACL test phải dùng **token bị giới hạn thực sự**. Test với root token không thể chứng minh least privilege. Nên tạo test token riêng, không trộn với token seed fixture.
+**Note on fixture setup:** Positive read tests may use the root token **only to initialize the container**, whereas negative ACL tests must use an **actually restricted token**. Testing with a root token cannot prove least privilege. Create a separate restricted test token instead of reusing the fixture seeding token.
 
-### 9.4. Bài tập rotation đơn giản
+### 9.4. Simple Rotation Exercise
 
-Trong lab CLI với token admin test:
+In the CLI lab with the admin test token:
 
 ~~~bash
 vault kv put -mount=secret orders/payment \
   apiKey="TEST_ONLY_PAYMENT_KEY_B" \
   region="sandbox-ap"
 
-# Xem version, không in API key:
+# Inspect version without printing the API key:
 vault kv metadata get -mount=secret orders/payment
 ~~~
 
-Chạy `reader.loadFresh()` lại phải thấy `region=sandbox-ap` và `kvVersion` tăng. Giá trị API key mới vẫn **không được log**; trong bài test chỉ assert đúng trên dữ liệu giả. Với ứng dụng có cache, phải đợi TTL/invalidate hoặc kích hoạt refresh có kiểm soát: `VaultTemplate` không tự “push” secret mới vào biến đã đọc lần trước.
+Running `reader.loadFresh()` again must return `region=sandbox-ap` and an incremented `kvVersion`. The new API key value must still **not be logged**; in tests, assert only against dummy test data. With a caching application, wait for TTL/invalidation or trigger a controlled refresh: `VaultTemplate` does not automatically "push" new secrets into previously read variables.
 
-## 10. Phân quyền và xử lý dữ liệu đúng vòng đời
+## 10. Least Privilege and Lifecycle-Safe Data Handling
 
-### 10.1. Phân tách vai trò
+### 10.1. Separation of Responsibilities
 
-| Thành phần | Quyền Vault | Nhiệm vụ |
+| Component | Vault permissions | Responsibility |
 | --- | --- | --- |
-| Config administrator / CI pipeline tin cậy | Có quyền tạo/cập nhật KV tại path cụ thể | Provision và rotate API key |
-| `orders-api` workload | Chỉ `read` path `secret/data/orders/payment` | Lấy cấu hình khi hoạt động |
-| Monitoring | Health/metrics ở phạm vi được phê duyệt | Quan sát lỗi, latency và version |
-| Vault administrator | Quản lý auth mounts/policies/seal/audit | Vận hành nền tảng, không phải business code |
+| Config administrator / trusted CI pipeline | Create/update KV at specific paths | Provision and rotate API keys |
+| `orders-api` workload | Only `read` on `secret/data/orders/payment` | Fetch configuration at runtime |
+| Monitoring | Approved health/metrics scope | Observe errors, latency, and versions |
+| Vault administrator | Manage auth mounts/policies/seal/audit | Platform operations, not business code |
 
-Production nên xác thực ứng dụng bằng workload identity, đặt Vault policy theo service và môi trường. Không dùng root token, không đặt AppRole SecretID hoặc Vault token vào Git, Dockerfile, log, ticket. Nếu một workload phục vụ nhiều tenant, phải thêm isolation ở **authorization của ứng dụng** và/hoặc Vault identity/policy; không cho request bên ngoài chọn raw Vault path.
+Production should authenticate applications via workload identity, scoping Vault policies by service and environment. Never use root tokens, and never commit AppRole SecretIDs or Vault tokens into Git, Dockerfiles, logs, or tickets. If a single workload serves multiple tenants, add isolation in **application authorization** and/or Vault identity/policies; never let external requests pick arbitrary raw Vault paths.
 
-### 10.2. Cache, TTL và khả năng phục hồi
+### 10.2. Caching, TTL, and Resilience
 
-- **KV version** phản ánh lịch sử cấu hình; không phải credential TTL.
-- **Cache TTL** là quyết định ứng dụng chấp nhận dữ liệu cũ bao lâu, không phải TTL do Vault áp cho KV.
-- **Vault token TTL** quyết định client còn được Vault cho phép đọc hay không; sử dụng session manager/reauth theo workload.
-- **Lease TTL** của dynamic secret cần renew/rotate, không được kéo dài chỉ bằng cache KV.
-- **PKI `notAfter`** quyết định hiệu lực chứng thư; cần cấp/nạp mới trước hạn.
-- **Transit** thực hiện phép toán trong Vault; nếu Vault sealed hoặc mất mạng thì không có phép encrypt/decrypt mới, dù KV cache đang hợp lệ.
+- **KV version** reflects configuration history; it is not a credential TTL.
+- **Cache TTL** is an application decision on how long stale data is tolerated, not a TTL enforced by Vault on KV.
+- **Vault token TTL** determines whether the client is still permitted by Vault to read; use a session manager or workload re-authentication.
+- **Lease TTL** for dynamic secrets must be renewed/rotated, not extended merely by caching KV.
+- **PKI `notAfter`** determines certificate validity; reissue and reload before expiration.
+- **Transit** executes operations inside Vault; if Vault is sealed or unreachable, no new encrypt/decrypt operations succeed even if a KV cache is warm.
 
-Chọn chiến lược **startup fail-fast** nếu API key là điều kiện bắt buộc để phục vụ mọi request. Chọn **on-demand** nếu chỉ tính năng phụ cần secret. Với KV được dùng thường xuyên, có thể dùng cache TTL ngắn và single-flight để giảm số lần đọc; chính sách **stale-if-error** phải giới hạn thời gian và cân nhắc revocation.
+Choose **startup fail-fast** if the API key is mandatory for serving any request. Choose **on-demand** if only a secondary feature needs the secret. For frequently accessed KV entries, a short cache TTL with single-flight coalescing reduces read volume; any **stale-if-error** policy must be time-bounded and account for revocation.
 
-### 10.3. Readiness, lỗi và audit
+### 10.3. Readiness, Errors, and Auditing
 
-Readiness của `orders-api` nên phản ánh liệu consumer thanh toán đã có cấu hình hợp lệ hay chưa; liveness không nên restart JVM liên tục khi Vault tạm mất kết nối. Khi `vaultTemplate.read` thất bại, ghi loại thao tác và lỗi an toàn, không ghi raw `VaultResponse`. Vault audit log của hệ thống có thể được dùng để truy nguyên request với quyền truy cập phù hợp, nhưng không thay thế kiểm tra logs ứng dụng.
+`orders-api` readiness should reflect whether the payment consumer holds valid configuration; liveness should not repeatedly restart the JVM when Vault temporarily loses connectivity. When `vaultTemplate.read` fails, log the operation type and safe error category, never the raw `VaultResponse`. Vault audit logs can be used to trace requests by authorized staff, but they do not replace application error logging checks.
 
-## 11. Các lỗi thường gặp và cách xác minh
+## 11. Common Pitfalls and How to Verify
 
-### 11.1. “Đã put nhưng Java đọc null”
+### 11.1. "Put Succeeded, but Java Reads Null"
 
-Đi lần lượt qua checklist:
+Walk through this checklist in order:
 
-1. Mount `secret/` đang dùng **KV v2**, không phải KV v1?
-2. Lệnh CLI `vault kv put -mount=secret orders/payment` đã chạy thành công?
-3. Java dùng `secret/data/orders/payment`, không thiếu `data/`?
-4. Java đang trỏ đúng Vault URL/namespace và đúng môi trường?
-5. Token của Java có `read` trên **path API** `secret/data/orders/payment`?
-6. Code đọc `response.getData().get("data")` trước khi tìm `apiKey`?
-7. Secret có bị soft delete, destroy hoặc version cụ thể không tồn tại?
+1. Is the `secret/` mount using **KV v2**, not KV v1?
+2. Did `vault kv put -mount=secret orders/payment` actually succeed?
+3. Is Java using `secret/data/orders/payment` without omitting `data/`?
+4. Is Java pointing to the right Vault URL/namespace and environment?
+5. Does Java's token have `read` on the **API path** `secret/data/orders/payment`?
+6. Does the code read `response.getData().get("data")` before looking up `apiKey`?
+7. Was the secret soft-deleted, destroyed, or requested at a nonexistent version?
 
-Không in API key để trả lời các câu hỏi trên. Metadata, HTTP status và fixture test giả thường đủ để phân biệt.
+Do not print the API key to answer these questions. Metadata, HTTP status codes, and dummy test fixtures are usually enough to diagnose.
 
-### 11.2. “CLI đọc được, Java nhận 403”
+### 11.2. "CLI Works, Java Gets 403"
 
-CLI có thể đang dùng token admin `VAULT_TOKEN`, còn Java dùng `APP_VAULT_DEV_TOKEN` policy hẹp. Phải kiểm tra token **của chính workload**, không lấy kết quả admin làm bằng chứng Java cũng có quyền. Đối chiếu `vault token capabilities` và mount path; tránh cấp thêm `secret/*` chỉ để “chạy cho được”.
+The CLI may be using the admin `VAULT_TOKEN`, while Java uses the narrowly scoped `APP_VAULT_DEV_TOKEN`. Always inspect the **workload's own token**, rather than treating admin CLI success as proof that Java has access. Compare `vault token capabilities` and mount paths; avoid granting `secret/*` just to "make it work."
 
-### 11.3. “Java báo ClassCastException”
+### 11.3. "Java Throws ClassCastException"
 
-Khả năng lớn là code ép `Map<String,String>` trực tiếp từ `VaultResponse.getData()` mà quên lớp bao của KV v2, hoặc giá trị được lưu dưới dạng khác String. Dùng `instanceof Map<?, ?>` và kiểm tra từng field như reader. Không chuyển object sang String một cách im lặng nếu schema yêu cầu String.
+Most likely the code casts `VaultResponse.getData()` directly to `Map<String, String>` while forgetting the KV v2 wrapper layer, or a value was stored as a non-String type. Use `instanceof Map<?, ?>` and validate each field as in the reader. Never silently coerce non-String objects to Strings when the schema requires a String.
 
-### 11.4. “Đã rotate nhưng ứng dụng vẫn gọi bằng key cũ”
+### 11.4. "Rotated Secret, but App Still Calls with the Old Key"
 
-`vaultTemplate.read` luôn gửi một read mới khi được gọi. Nhưng nếu bạn chỉ đọc ở startup rồi lưu vào singleton/connection pool, đối tượng đó **không tự cập nhật**. Thêm refresh có kiểm soát, cập nhật consumer atomically và ngừng dùng key cũ trước khi nhà cung cấp vô hiệu nó.
+`vaultTemplate.read` always issues a fresh read when called. However, if you only read at startup and store it in a singleton or connection pool, that object **does not auto-update**. Add controlled refresh logic, update consumers atomically, and stop using the old key before the provider invalidates it.
 
-### 11.5. “Đã thêm log debug để tìm lỗi, lại xuất hiện secret trong log”
+### 11.5. "Added Debug Logs to Troubleshoot, and Secrets Appeared in Logs"
 
-Tắt ghi HTTP body/wire log, `VaultResponse.toString()`, Map, exception raw và tracing payload. Chỉ dùng metric và enum lỗi. Khi secret thật đã bị lộ, phải điều tra phạm vi bản sao và rotate/revoke theo runbook, không chỉ xóa một dòng log.
+Disable HTTP body/wire logging, `VaultResponse.toString()`, raw maps, raw exceptions, and tracing payloads. Use only metrics and error enums. If a real secret is exposed, investigate copy scope and rotate/revoke it per runbook rather than just deleting a log line.
 
-## 12. Bài tập mở rộng tự kiểm tra
+## 12. Self-Check Extension Exercises
 
-1. **Schema:** Đổi `region` thành thiếu hoặc String rỗng. Reader phải từ chối payload.
-2. **Path:** Cố ý bỏ `data/` trong `VAULT_PATH`; xác minh test phát hiện lỗi và sửa lại.
-3. **Policy:** Thử token chỉ cho `read`; bảo đảm Java không có đường ghi KV. Thêm negative test `403` trên path khác.
-4. **Rotation:** Ghi hai version A/B; `loadFresh()` nhận B và version tăng, không log A/B.
-5. **Concurrency:** Tạo 32–50 request đọc cùng `VaultTemplate`, dùng `ExecutorService` và deadline; không tạo một client mới cho mỗi thread.
-6. **Startup vs on-demand:** Thử thiếu secret trước startup và khi gọi tính năng tùy chọn; chọn readiness policy phù hợp.
-7. **Log sentinel:** Kiểm tra `TEST_ONLY_PAYMENT_KEY_A` không xuất hiện trong stdout, trace, API error và exception message.
-8. **Lỗi Vault:** Dùng Vault test, mô phỏng timeout/sealed; ứng dụng không tự gọi initialize/unseal và không retry vô hạn.
-9. **KV v2 versioned API:** Chuyển sang `vaultTemplate.opsForVersionedKeyValue("secret")` để đọc version cụ thể rồi so cách model dữ liệu khác với `vaultTemplate.read(...)`.
-10. **Workload auth:** Thay local `TokenAuthentication` bằng AppRole/Kubernetes auth trong môi trường test, đối chiếu token TTL và phân quyền.
+1. **Schema:** Change `region` to missing or an empty String. The reader must reject the payload.
+2. **Path:** Intentionally omit `data/` from `VAULT_PATH`; confirm tests catch the failure, then fix it.
+3. **Policy:** Test a read-only token; ensure Java has no KV write path. Add a negative `403` test on another path.
+4. **Rotation:** Write two versions A/B; `loadFresh()` receives B and an incremented version without logging A or B.
+5. **Concurrency:** Fire 32–50 concurrent reads sharing one `VaultTemplate` using `ExecutorService` and a deadline; do not create a new client per thread.
+6. **Startup vs on-demand:** Test missing the secret before startup and when invoking an optional feature; pick an appropriate readiness policy.
+7. **Log sentinel:** Assert `TEST_ONLY_PAYMENT_KEY_A` never appears in stdout, traces, API errors, or exception messages.
+8. **Vault failures:** Using a test Vault, simulate timeout/sealed state; the app must not auto-initialize/unseal or retry infinitely.
+9. **KV v2 versioned API:** Switch to `vaultTemplate.opsForVersionedKeyValue("secret")` to read a specific version and compare how its data model differs from `vaultTemplate.read(...)`.
+10. **Workload auth:** Replace local `TokenAuthentication` with AppRole/Kubernetes auth in a test environment, verifying token TTL and permissions.
 
-## 13. Checklist hoàn thành lab
+## 13. Lab Completion Checklist
 
-- [ ] Có Vault dev/test cô lập; token root chỉ dùng để tạo fixture, không đi vào Java production.
-- [ ] Mount `secret/` là KV v2, key `orders/payment` có hai field `apiKey`/`region` giả.
-- [ ] Workload token chỉ có `read` tại `secret/data/orders/payment`.
-- [ ] `VaultTemplate` được cấu hình một lần với `VaultEndpoint` và `ClientAuthentication` phù hợp.
-- [ ] Reader gọi đúng `vaultTemplate.read("secret/data/orders/payment")`.
-- [ ] Parser lấy `response.getData().get("data")` và kiểm tra kiểu/giá trị từng field.
-- [ ] Đọc được `metadata.version`, không nhầm version với lease TTL.
-- [ ] DTO chứa API key không được log/serialize ra API; lỗi không mang raw Vault response.
-- [ ] 403, missing path, schema sai, token hết hạn và Vault unavailable có phản ứng rõ.
-- [ ] Đã xác định startup/on-demand/cache TTL và quy tắc refresh/rotation.
-- [ ] Integration test Testcontainers dùng token/secret giả, không phụ thuộc Vault production.
-- [ ] Negative test chứng minh least privilege; test rotation kiểm tra version mới.
-- [ ] Giám sát chỉ đo status/category/latency và giữ secret ra ngoài logs/metrics/traces.
-- [ ] Nếu triển khai thật, TLS/CA/workload auth/policy và vòng đời token đã được nhóm platform phê duyệt.
+- [ ] Isolated dev/test Vault exists; root token is used only for fixture setup, never in production Java code.
+- [ ] Mount `secret/` is KV v2, and key `orders/payment` holds dummy `apiKey`/`region` fields.
+- [ ] Workload token only has `read` on `secret/data/orders/payment`.
+- [ ] `VaultTemplate` is configured once with appropriate `VaultEndpoint` and `ClientAuthentication`.
+- [ ] Reader calls `vaultTemplate.read("secret/data/orders/payment")` accurately.
+- [ ] Parser extracts `response.getData().get("data")` and validates types/values of all fields.
+- [ ] Reads `metadata.version` without confusing version with lease TTL.
+- [ ] DTO containing API key is never logged/serialized to APIs; errors do not include raw Vault responses.
+- [ ] 403, missing path, invalid schema, expired token, and unavailable Vault have clear handling.
+- [ ] Startup/on-demand/cache TTL strategy and refresh/rotation rules are defined.
+- [ ] Testcontainers integration tests use dummy tokens/secrets and do not depend on production Vault.
+- [ ] Negative tests prove least privilege; rotation tests verify the new version.
+- [ ] Monitoring tracks only status/category/latency and keeps secrets out of logs/metrics/traces.
+- [ ] For real deployments, TLS/CA/workload auth/policies and token lifecycle are approved by the platform team.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- Spring Vault, [Vault Secrets Engines — KV v1/v2](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html) — so sánh `VaultTemplate.read`, `opsForKeyValue` và `opsForVersionedKeyValue`.
-- Spring Vault, [VaultTemplate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html), [VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html) — Java client và đối tượng `VaultResponse`.
-- Spring Vault, [Authentication methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html) — xác thực workload, token và session manager.
-- HashiCorp Vault, [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) — `GET secret/data/...`, `data.data`, `data.metadata` và version.
-- HashiCorp Vault, [KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv) — phân biệt path CLI với HTTP và KV v1/v2.
-- HashiCorp Vault, [Vault policies](https://developer.hashicorp.com/vault/docs/concepts/policies) — least-privilege capabilities theo path.
-- HashiCorp Vault, [`vault kv` CLI](https://developer.hashicorp.com/vault/docs/commands/kv) — lệnh `-mount`, phiên bản và metadata.
-- Testcontainers for Java, [HashiCorp Vault Module](https://java.testcontainers.org/modules/vault/) — `VaultContainer` và `withInitCommand`.
-- Spring Vault, [SecretLeaseContainer API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — đối chiếu dynamic secrets có lease với KV tĩnh.
+- Spring Vault, [Vault Secrets Engines — KV v1/v2](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html) — comparing `VaultTemplate.read`, `opsForKeyValue`, and `opsForVersionedKeyValue`.
+- Spring Vault, [VaultTemplate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html), [VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html) — Java client and `VaultResponse` object.
+- Spring Vault, [Authentication methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html) — workload authentication, tokens, and session manager.
+- HashiCorp Vault, [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) — `GET secret/data/...`, `data.data`, `data.metadata`, and versions.
+- HashiCorp Vault, [KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv) — distinguishing CLI paths from HTTP paths and KV v1/v2.
+- HashiCorp Vault, [Vault policies](https://developer.hashicorp.com/vault/docs/concepts/policies) — least-privilege capabilities per path.
+- HashiCorp Vault, [`vault kv` CLI](https://developer.hashicorp.com/vault/docs/commands/kv) — `-mount`, versions, and metadata commands.
+- Testcontainers for Java, [HashiCorp Vault Module](https://java.testcontainers.org/modules/vault/) — `VaultContainer` and `withInitCommand`.
+- Spring Vault, [SecretLeaseContainer API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — contrasting leased dynamic secrets with static KV.

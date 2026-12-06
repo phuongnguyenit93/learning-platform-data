@@ -1,228 +1,228 @@
-# Giới hạn truy cập và phạm vi tác động theo quy trình được phê duyệt
+# Restricting Access and Impact Scope Through Approved Procedures
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Trọng tâm:** Khi phát hiện nghi vấn lạm dụng danh tính, quyền truy cập, dữ liệu hoặc hạ tầng, đội vận hành cần **giới hạn khả năng tiếp tục gây hại** mà không tự tạo thêm outage, mất dữ liệu hay khoảng mù điều tra. Bài học xây dựng phương pháp xác định *blast radius*, chọn phạm vi hạn chế có hiệu lực, xin đúng thẩm quyền, phối hợp Security IR–SRE trong Incident Command, thực thi có kiểm soát, kiểm chứng và hoàn tác an toàn.
+> **Focus:** When suspected abuse of identities, access permissions, data, or infrastructure arises, operations teams must **curb ongoing harm capability** without creating extra outages, data loss, or investigative blind spots. This lesson builds a methodology for determining *blast radius*, selecting an effective restriction scope, securing proper authority, coordinating Security IR–SRE under Incident Command, executing safely, verifying, and safely reversing controls.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giới hạn truy cập (access restriction)**, **khoanh vùng tác động (blast-radius containment)**, **cô lập (isolation)**, **thu hồi/quay vòng credential**, **sửa chính sách lâu dài** và **khôi phục dịch vụ**.
-2. Xác định **chủ thể (principal), tài nguyên (resource), hành động (action), điều kiện (context)** và các quan hệ tin cậy trước khi đề xuất hạn chế quyền.
-3. Đánh giá phạm vi nghi vấn bằng chứng cứ, không mặc định mọi dịch vụ cùng dùng một credential đều đã bị xâm nhập hay mọi tài nguyên ngoài phạm vi đã an toàn.
-4. Chọn chính sách **ít quyền nhất**, giới hạn theo identity/resource/environment/region/time/network/action khi điều kiện kỹ thuật thực sự hỗ trợ.
-5. Phân biệt **phê duyệt thông thường** với **ủy quyền containment khẩn**; biết ai đề xuất, ai phê duyệt, ai thực thi, ai giám sát tác động và ai cho phép mở lại.
-6. Ghi quyết định kèm mức tin cậy, bằng chứng, thời hạn, rủi ro, phương án dự phòng, kiểm thử và trách nhiệm; hiểu lý do mọi thay đổi phải có audit.
-7. Phối hợp Security Incident Lead, Incident Commander, SRE/Service Owner, IAM/Platform, Data Owner, Forensics và Communications trong tình huống có tác động người dùng.
-8. Xác minh **hai mặt sau thay đổi**: truy cập trái phép bị chặn, hành trình hợp lệ còn hoạt động; đặc biệt kiểm tra phiên/token chưa hết hạn và hệ audit.
-9. Tổ chức rollback/re-expansion không vô tình mở lại quyền nguy hiểm, xử lý quyền tạm hết hạn và residual impact.
-10. Thực hành tình huống service account bị nghi lạm dụng, phân nhóm rủi ro, lập phiếu change/approval, viết kế hoạch kiểm thử và runbook.
+1. Distinguish **access restriction**, **blast-radius containment**, **isolation**, **credential revocation/rotation**, **long-term policy remediation**, and **service recovery**.
+2. Identify the **principal, resource, action, context**, and trust relationships before proposing permission restrictions.
+3. Assess suspected scope using evidence—neither assuming every service sharing a credential is compromised nor assuming everything outside initial alerts is safe.
+4. Select **least-privilege** policies scoped by identity/resource/environment/region/time/network/action when technical enforcement actually supports them.
+5. Distinguish **standard change approval** from **emergency containment delegation**; know who proposes, approves, executes, monitors impact, and authorizes reopening.
+6. Document decisions with confidence level, evidence, duration, risk, fallback options, tests, and accountability; understand why every change must be audited.
+7. Coordinate Security Incident Lead, Incident Commander, SRE/Service Owner, IAM/Platform, Data Owner, Forensics, and Communications during user-impacting events.
+8. Verify **both sides post-change**: unauthorized access is blocked and legitimate journeys still work, specifically checking unexpired sessions/tokens and audit pipelines.
+9. Organize rollback/re-expansion without accidentally reopening dangerous permissions, handling expiring temporary grants and residual impact.
+10. Practice on a suspected abused service account scenario, classify risk, draft a change/approval record, and write test plans and runbooks.
 
-## 2. Tình huống mở đầu: một quyền dùng chung gây ảnh hưởng rộng
+## 2. Opening Scenario: One Shared Privilege Causing Broad Impact
 
-Giả sử một service account có quyền đọc kho secret, thực hiện deployment và chạy batch báo cáo. Cloud audit cho thấy account này vừa tạo quyền mới ngoài change window. Security IR nghi credential bị sử dụng trái phép; một kỹ sư đề xuất **khóa toàn bộ tài khoản cloud production** để dừng mọi hoạt động.
+Suppose a service account can read a secrets vault, execute deployments, and run reporting batches. Cloud audits show this account just created new permissions outside any change window. Security IR suspects unauthorized credential use; an engineer proposes **locking the entire production cloud account** to stop all activity.
 
-Khóa rộng có thể ngăn hành vi nghi vấn, nhưng cũng có thể:
+Broad locking might stop the suspected behavior, yet could also:
 
-- Làm checkout, invoice và batch bị ngắt cùng lúc.
-- Khiến backup, log collector hoặc công cụ incident response mất quyền.
-- Tạo giao dịch pending và retry không an toàn.
-- Cắt luôn đường phục hồi và đường xác minh sự cố.
-- Làm khó xác định credential, session, tài nguyên nào thực sự liên quan.
+- Interrupt checkout, invoicing, and batch jobs simultaneously.
+- Cut permissions for backups, log collectors, or incident response tooling.
+- Create pending transactions and unsafe retries.
+- Sever recovery paths and incident verification pipelines.
+- Make it harder to determine which credentials, sessions, and resources were actually involved.
 
-Phản ứng đối nghịch — giữ mọi quyền vì sợ downtime — cũng không an toàn: một credential quyền cao có thể tiếp tục mở rộng phạm vi hoặc đọc dữ liệu nhạy cảm khi dashboard SLO vẫn xanh.
+The opposite reaction—keeping all permissions intact out of fear of downtime—is equally unsafe: a high-privilege credential can keep expanding scope or reading sensitive data while SLO dashboards stay green.
 
-**Bài toán cần giải:** hạn chế **đúng khả năng gây hại**, với **phạm vi tối thiểu đủ hiệu lực**, thời gian triển khai phù hợp rủi ro, quyền phê duyệt rõ ràng và phép xác minh độc lập. “Tối thiểu” là mục tiêu tối ưu hóa trong điều kiện an toàn; nếu không thể containment hẹp và nguy cơ tức thời rất lớn, **hạn chế rộng hơn có thể cần thiết theo playbook khẩn**.
+**The problem to solve:** restrict **the exact harmful capability**, with the **minimum effective scope**, deployment speed suited to the risk, clear approval authority, and independent verification. "Minimum" is an optimization target under safe conditions; if narrow containment is impossible and immediate risk is high, **broader restriction may be required under emergency playbooks**.
 
-## 3. Từ vựng chuẩn: đừng gộp mọi hành động thành “khóa hệ thống”
+## 3. Standard Vocabulary: Do Not Collapse Everything Into "Lock the System"
 
-| Khái niệm | Mục tiêu | Ví dụ | Giới hạn |
+| Concept | Goal | Example | Limitations |
 | --- | --- | --- | --- |
-| **Access restriction** | Giảm hành động một principal có thể thực hiện | Bỏ quyền sửa policy của một role | Session khác hoặc danh tính khác có thể vẫn còn |
-| **Credential revocation** | Làm credential cụ thể không còn dùng được theo cơ chế nhà cung cấp | Vô hiệu một API key nghi bị lộ | Token tạm hoặc credential thứ cấp có thể vẫn hiệu lực |
-| **Credential rotation** | Thay bí mật/khóa bằng giá trị mới và điều chỉnh phụ thuộc | Quay vòng secret cho một integration | Nếu key cũ chưa bị vô hiệu thì rủi ro có thể vẫn còn |
-| **Session termination** | Kết thúc hoặc hạn chế một phiên đã được cấp | Vô hiệu phiên nghi bị lạm dụng | Không đồng nghĩa đã revoke mọi token/cấp quyền |
-| **Network isolation** | Ngăn các đường kết nối có thể gây hại | Giới hạn egress của workload bị nghi | Không loại quyền IAM hoặc sự tồn tại ở control plane |
-| **Workload containment** | Hạn chế tác vụ thực thi và lan rộng | Tạm dừng nhận công việc mới ở worker liên quan | Có thể bỏ sót job/phiên đã chạy |
-| **Data access containment** | Ngăn đọc/ghi dataset ngoài mục đích được phép | Thu hẹp quyền trên bucket/bảng nhạy cảm | Phải kiểm tra truy cập gián tiếp/cached credentials |
-| **Blast-radius reduction** | Giảm tập tài nguyên và người dùng có thể bị ảnh hưởng | Tách account, tenant, region, service identity | Phạm vi công nghệ có thể rộng hơn bản đồ inventory |
-| **Eradication** | Loại bỏ nguyên nhân và cơ chế tồn tại gây hại | Xử lý trust policy/identity/config/artifact theo kết luận IR | Không tự chứng minh dữ liệu/SLI đã hồi phục |
-| **Service recovery** | Đưa hành trình người dùng về trạng thái đúng/đủ/sẵn sàng | Chuyển traffic sang pool tin cậy và đối soát tồn | Không tự chứng minh mọi rủi ro bảo mật đã hết |
+| **Access restriction** | Reduce actions a principal can perform | Remove policy-edit permission from a role | Other sessions or identities may still exist |
+| **Credential revocation** | Render a specific credential unusable per provider semantics | Disable a suspected exposed API key | Short-lived tokens or secondary credentials may remain valid |
+| **Credential rotation** | Replace a secret/key with a new value and update dependents | Rotate a secret for an integration | If the old key is not disabled, risk may persist |
+| **Session termination** | End or restrict an already issued session | Invalidate a suspected abused session | Does not automatically revoke all tokens/permission grants |
+| **Network isolation** | Block potentially harmful connection paths | Restrict egress from a suspect workload | Does not remove IAM permissions or control-plane persistence |
+| **Workload containment** | Restrict execution tasks and lateral spread | Pause intake of new jobs on affected workers | May miss already-running jobs or sessions |
+| **Data access containment** | Prevent dataset reads/writes outside allowed purpose | Narrow permissions on sensitive buckets/tables | Must check indirect access and cached credentials |
+| **Blast-radius reduction** | Shrink the set of resources and users potentially affected | Split accounts, tenants, regions, service identities | Technical scope may exceed inventory maps |
+| **Eradication** | Remove root cause and harmful persistence | Remediate trust policies/identities/configs/artifacts per IR findings | Does not automatically prove data/SLIs recovered |
+| **Service recovery** | Return user journeys to accurate/complete/available state | Shift traffic to trusted pool and reconcile residuals | Does not automatically prove all security risks are gone |
 
-**Containment là một kết quả vận hành được xác minh**, không phải tên của lệnh đã chạy. Một nút “Disable” trong giao diện chỉ cho thấy thay đổi đã được yêu cầu/áp dụng; cần chứng minh hành vi bị nghi **thật sự không còn tiếp diễn** qua các nguồn đủ tin cậy.
+**Containment is a verified operational outcome**, not the name of a command executed. Clicking "Disable" in a UI only shows the change was requested/applied; you must prove suspected activity **actually ceased** across trustworthy sources.
 
-## 4. Xác định phạm vi: ai, được làm gì, trên tài nguyên nào?
+## 4. Determining Scope: Who Can Do What on Which Resources?
 
-Trước khi chặn, hãy mô tả quan hệ truy cập:
+Before blocking, describe the access relationship:
 
 \[
-\text{Quyền hiệu lực} = f(\text{principal},\text{action},\text{resource},\text{policy},\text{context},\text{session})
+\text{Effective permissions} = f(\text{principal},\text{action},\text{resource},\text{policy},\text{context},\text{session})
 \]
 
-Đây là mô hình tư duy, không phải công thức thực thi đồng nhất của mọi cloud provider. Hệ thống thực có thể có deny/allow, identity policy, resource policy, role assumption, group membership, caching và cơ chế riêng.
+This is a mental model, not a uniform enforcement formula across all cloud providers. Real systems involve deny/allow rules, identity policies, resource policies, role assumptions, group memberships, caching, and provider-specific mechanics.
 
-### 4.1. Sáu chiều phạm vi
+### 4.1. Six Dimensions of Scope
 
-| Chiều | Câu hỏi | Bằng chứng |
+| Dimension | Question | Evidence |
 | --- | --- | --- |
-| **Principal** | Tài khoản người dùng, service account, role, workload identity nào bị nghi? | IdP/IAM audit, owner inventory, credential issuance |
-| **Action** | Đã/được phép làm gì: đọc, ghi, xóa, export, thay quyền, deploy? | Audit action/result, effective policy |
-| **Resource** | Dataset, bucket, key, VM, namespace, tenant, cluster nào liên quan? | Resource IDs có phân quyền, data classification |
-| **Environment/failure domain** | Production hay staging, vùng/account nào, provider nào? | Cloud/cluster inventory, topology |
-| **Time/session** | Hành vi diễn ra khi nào, phiên/token nào còn hiệu lực? | Issued/expires/revoked times, provider audit |
-| **Trust/dependency** | Principal/role phụ thuộc nhau ra sao, service nào dùng quyền đó? | IAM trust graph, secret references, deployment configs |
+| **Principal** | Which user account, service account, role, or workload identity is suspect? | IdP/IAM audits, owner inventory, credential issuance |
+| **Action** | What was/is permitted: read, write, delete, export, change permissions, deploy? | Audit actions/outcomes, effective policy |
+| **Resource** | Which datasets, buckets, keys, VMs, namespaces, tenants, or clusters are involved? | Access-controlled resource IDs, data classification |
+| **Environment/failure domain** | Production or staging, which region/account, which provider? | Cloud/cluster inventory, topology |
+| **Time/session** | When did activity occur; which sessions/tokens remain valid? | Issued/expires/revoked times, provider audits |
+| **Trust/dependency** | How do principals/roles trust each other; which services use that permission? | IAM trust graph, secret references, deployment configs |
 
-Không thể quyết định scope chính xác chỉ từ một địa chỉ IP lạ. Proxy, NAT, runner mới hoặc token dùng chung có thể làm suy luận sai. Kết hợp nguồn danh tính, quyền, workload, resource và thay đổi được phê duyệt.
+Exact scope cannot be determined from an unfamiliar IP address alone. Proxies, NAT, new runners, or shared tokens can mislead conclusions. Combine identity, permission, workload, resource, and approved-change sources.
 
-### 4.2. Phạm vi quan sát khác phạm vi có thể bị ảnh hưởng
+### 4.2. Observed Scope Differs from Potentially Affected Scope
 
-Một log cho thấy principal `ci-deployer` sửa role tại account A. Điều **đã quan sát** là hành động tại A. Nhưng role đó có thể được tin cậy bởi B và C; vì vậy **phạm vi cần kiểm tra** có thể lớn hơn A.
+A log shows principal `ci-deployer` modified a role in account A. What was **observed** is the action in A. Yet that role might be trusted by B and C, making the **scope needing inspection** larger than A.
 
-Bản đồ incident nên tách:
+An incident map should separate:
 
-- **Observed scope:** nơi có bằng chứng trực tiếp về hành vi.
-- **Potential exposure:** tài nguyên có thể bị truy cập theo quyền/tín nhiệm hiện có.
-- **Confirmed impact:** nơi xác minh được confidentiality, integrity hoặc availability đã bị ảnh hưởng.
-- **Unknown scope:** tài nguyên chưa có đủ audit hoặc inventory.
-- **Containment scope:** nơi biện pháp đã áp dụng và được kiểm chứng.
+- **Observed scope:** where direct evidence of behavior exists.
+- **Potential exposure:** resources reachable under current permissions/trust.
+- **Confirmed impact:** where confidentiality, integrity, or availability impact is verified.
+- **Unknown scope:** resources lacking adequate audits or inventory.
+- **Containment scope:** where measures have been applied and verified.
 
-**Không mặc định potential exposure = confirmed compromise**. Ngược lại, không loại trừ B/C chỉ vì alert ban đầu phát sinh ở A.
+**Never assume potential exposure = confirmed compromise.** Conversely, never exclude B/C solely because the initial alert fired in A.
 
-### 4.3. Sơ đồ mở rộng phạm vi
+### 4.3. Scope Expansion Diagram
 
 ```mermaid
 flowchart TD
-    A[Alert: CI principal dùng bất thường] --> B[Identity và credential inventory]
+    A[Alert: Unusual CI principal usage] --> B[Identity and credential inventory]
     B --> C[Role / trust / resource graph]
     C --> D[Observed: account A, role X]
-    C --> E[Potential: accounts B/C được trust]
-    C --> F[Dependency: checkout + report batch]
-    D --> G[Audit theo principal/action/resource]
-    E --> H[Kiểm tra khả năng sử dụng quyền ở B/C]
-    F --> I[Đánh giá hậu quả khi revoke/hạn chế]
-    G --> J[Containment scope có bằng chứng]
+    C --> E[Potential: trusted accounts B/C]
+    C --> F[Dependencies: checkout + report batch]
+    D --> G[Audit by principal/action/resource]
+    E --> H[Check permission usage capability in B/C]
+    F --> I[Assess impact of revoke/restriction]
+    G --> J[Evidence-backed containment scope]
     H --> J
-    I --> K[Recovery plan và change authority]
-    J --> L[Quyết định đã phê duyệt]
+    I --> K[Recovery plan and change authority]
+    J --> L[Approved decision]
     K --> L
 ```
 
-Quan hệ mũi tên biểu thị luồng phân tích; không có nghĩa đã xảy ra tấn công tại mọi nơi liên kết.
+Arrows represent analytical flow; they do not imply an attack occurred at every linked location.
 
-## 5. Xác định “blast radius” và mức chấp nhận rủi ro
+## 5. Defining "Blast Radius" and Risk Tolerance
 
-**Blast radius** là phạm vi hệ thống, người dùng, dữ liệu và thao tác nghiệp vụ có thể bị ảnh hưởng bởi **hành vi gây hại** hoặc **chính biện pháp containment**. Hai phạm vi này phải được tính riêng.
+**Blast radius** is the scope of systems, users, data, and business operations that can be affected by **harmful activity** or **the containment measure itself**. Both scopes must be calculated separately.
 
-### 5.1. Hai bản đồ tác động
+### 5.1. Two Impact Maps
 
-| Thành phần | Blast radius của nghi vấn bảo mật | Blast radius của biện pháp hạn chế |
+| Component | Blast Radius of Security Suspicion | Blast Radius of Restriction Measure |
 | --- | --- | --- |
-| Role IAM dùng chung | Có thể truy cập nhiều service/secret | Revoke role có thể làm tất cả service phụ thuộc mất quyền |
-| Bucket dữ liệu | Có thể bị đọc/export ngoài phép | Khóa bucket có thể làm báo cáo và backup thất bại |
-| CI runner | Có thể làm thay đổi artifact/triển khai | Tắt cả pipeline có thể chặn bản vá khẩn |
-| Egress network | Có thể gửi dữ liệu tới đích ngoài | Chặn egress quá rộng cắt provider thanh toán hợp lệ |
-| DB admin credential | Có thể đọc/sửa dữ liệu nhạy cảm | Thu hồi có thể phá maintenance và recovery |
-| Namespace Kubernetes | Có thể tạo/sửa workload trái phép | Network deny-all có thể làm hết probes hoặc callback |
+| Shared IAM role | Can access multiple services/secrets | Revoking role can break all dependent services |
+| Data bucket | Could be read/exported out of policy | Locking bucket can break reporting and backups |
+| CI runner | Could alter artifacts/deployments | Halting all pipelines can block urgent patches |
+| Network egress | Could send data to external destinations | Broad egress block cuts valid payment providers |
+| DB admin credential | Could read/edit sensitive data | Revoking can break maintenance and recovery |
+| Kubernetes namespace | Could create/modify unauthorized workloads | Network deny-all can break probes or callbacks |
 
-Cân nhắc hậu quả **khó đảo ngược** như quyền truy cập dữ liệu nhạy cảm hoặc tính phí trùng. Với rủi ro cao, chấp nhận downtime có thể là quyết định đúng; vấn đề là **ai quyết định và đã đánh giá những gì**, không phải cố duy trì SLO bằng mọi giá.
+Weigh **hard-to-reverse** consequences like unauthorized sensitive data access or duplicate billing. Under high risk, accepting downtime may be the right call; the key is **who decides and what was evaluated**, not keeping SLOs green at any cost.
 
-### 5.2. Ví dụ phạm vi người dùng
+### 5.2. User Scope Example
 
-Giả sử một quyền phục vụ cả ba luồng:
+Suppose one permission serves three flows:
 
-| Luồng | Traffic đủ điều kiện trong 10 phút | Mức ảnh hưởng nếu quyền bị chặn hoàn toàn |
+| Flow | Eligible Traffic in 10 Minutes | Impact If Permission Is Completely Blocked |
 | --- | ---: | --- |
-| Checkout | 2.000 giao dịch | Có nguy cơ timeout hoặc pending ở nhiều đơn |
-| Invoice | 350 hóa đơn | Có thể trễ deadline phát hành |
-| Analytics | 10 job | Có thể trễ báo cáo, rủi ro thấp hơn nếu không phục vụ người dùng trực tiếp |
+| Checkout | 2,000 transactions | Risk of timeouts or pending orders |
+| Invoice | 350 invoices | Risk of missing issuance deadlines |
+| Analytics | 10 jobs | Delayed reports; lower risk if non-user-facing |
 
-Nếu khóa toàn bộ credential, **2.360 thao tác/job có thể bị ảnh hưởng** theo các tập và giả định đang trình bày; đây là **quy mô workload có nguy cơ**, không phải số chắc chắn thất bại hay số người dùng độc nhất. Cần xét caching, failover, idempotency, đường identity thay thế và kết quả thật.
+If the entire credential is locked, **2,360 operations/jobs may be affected** under these sets and assumptions; this is **workload scale at risk**, not guaranteed failures or unique users. Account for caching, failover, idempotency, alternate identity paths, and actual outcomes.
 
-Nếu có thể hạn chế riêng **hành động tạo quyền và đọc secret** nhưng giữ hoạt động checkout đủ tin cậy, phạm vi tác động của containment có thể giảm. Tuy vậy, biện pháp hẹp chỉ chấp nhận khi Security IR xác minh nó **ngăn được năng lực đang bị lạm dụng**; không tiếp tục để principal có đường tương đương ở role khác.
+If you can restrict specifically **permission creation and secret reads** while keeping checkout safely running, containment blast radius drops. Even so, narrow measures are acceptable only when Security IR verifies they **block the abused capability**—never leave an equivalent path open via another role.
 
-## 6. Nguyên tắc chọn phạm vi hạn chế
+## 6. Principles for Choosing Restriction Scope
 
-Một phương pháp có thể hành động là **giảm quyền theo thứ tự phù hợp bằng chứng, không giảm theo cảm tính**:
+An actionable method is **reducing permissions in order aligned with evidence, not gut instinct**:
 
-1. Xác định **hành vi nguy hiểm**: read/export dữ liệu, tạo credential, thay policy, deploy artifact, egress, v.v.
-2. Xác định **principal/credential/session và đường thực thi** đã quan sát.
-3. Tìm **ranh giới kỹ thuật hiệu lực**: action, resource, role, policy, namespace, account, subnet, region, tenant.
-4. Đánh giá **quyền gián tiếp và quyền tương đương**: group, role assumption, cached token, trust relationship.
-5. Đánh giá **tác động nghiệp vụ** của từng phương án và phương án thay thế.
-6. Xin **phê duyệt đúng thẩm quyền** hoặc áp dụng emergency playbook được ủy quyền.
-7. Thực hiện **có kiểm soát và xác nhận thật**, theo dõi phản ứng của người dùng.
-8. Giữ hạn chế đến khi có **điều kiện mở lại và quyết định mới**, không tự nới quyền vì alert tắt.
+1. Identify the **harmful behavior**: data read/export, credential creation, policy edit, artifact deploy, egress, etc.
+2. Identify the **observed principal/credential/session and execution path**.
+3. Locate **effective technical boundaries**: action, resource, role, policy, namespace, account, subnet, region, tenant.
+4. Check **indirect and equivalent permissions**: groups, role assumption, cached tokens, trust relationships.
+5. Assess **business impact** of each option and alternatives.
+6. Obtain **proper authority approval** or invoke an authorized emergency playbook.
+7. Execute **under control with real verification**, monitoring user impact.
+8. Keep restrictions until **reopening conditions and a new decision** apply; never auto-loosen just because alerts cleared.
 
-### 6.1. Ma trận lựa chọn
+### 6.1. Selection Matrix
 
-| Tình huống | Phương án hẹp có thể cân nhắc | Khi nào cần phạm vi mạnh hơn? |
+| Scenario | Narrow Option to Consider | When Is Stronger Scope Required? |
 | --- | --- | --- |
-| Một API key bị nghi lộ | Vô hiệu key, tìm sessions/keys liên quan, chuyển luồng hợp lệ sang identity sạch | Có dấu hiệu role/account đã bị mở rộng hoặc không tin cậy toàn bộ issuer |
-| Role có quyền sai trên một dataset | Ràng buộc resource/action, loại quan hệ trust không cần | Có nhiều role tương đương không thể xác định kịp |
-| Runner CI bị nghi | Tạm dừng workflow/runner liên quan, kiểm tra artifact và credential | Registry/signing pipeline cũng nằm trong phạm vi nghi vấn |
-| Pod egress bất thường | Giới hạn đường egress liên quan, đánh giá state và service account | Có dấu hiệu ảnh hưởng node/cluster hoặc không thể bảo đảm đường truy cập khác |
-| Một tenant bị sai authorization | Ngăn hành động nhạy cảm trên cohort, kiểm tra policy và cache | Có bằng chứng bug chung vượt tenant hoặc không khoanh phạm vi chắc chắn |
-| Storage data export tăng | Giới hạn principal/action/dataset, audit source/destination | Có dấu hiệu rò rỉ liên tục và không thể phân biệt actor hợp lệ |
+| Suspected exposed API key | Disable key, trace related sessions/keys, move valid flows to clean identity | Signs that role/account expanded or entire issuer is untrusted |
+| Role holds wrong permissions on a dataset | Constrain resource/action, strip unnecessary trust links | Many equivalent roles exist that cannot be scoped in time |
+| Suspected CI runner | Pause affected workflow/runner, inspect artifacts and credentials | Signing/registry pipeline also lies in suspect scope |
+| Unusual pod egress | Restrict affected egress path, assess state and service account | Signs of node/cluster impact or other paths cannot be assured |
+| Broken tenant authorization | Block sensitive actions on cohort, inspect policy and caches | Evidence of broader cross-tenant bug or uncertain scoping |
+| Storage data export spike | Restrict principal/action/dataset, audit sources/destinations | Signs of ongoing leak where valid actors cannot be separated |
 
-**Không coi allowlist IP là biện pháp đủ trong mọi trường hợp.** Rủi ro có thể phát sinh từ danh tính hợp lệ trên đường hợp lệ, hoặc proxy/egress gateway khiến nhiều principal chia sẻ địa chỉ. Tương tự, chặn một domain không nhất thiết chặn mọi đường di chuyển dữ liệu.
+**Never treat an IP allowlist as sufficient in every situation.** Risks can originate from valid identities over legitimate paths, or proxies/egress gateways may cause multiple principals to share IPs. Similarly, blocking one domain does not necessarily block all data movement paths.
 
-## 7. Quy trình phê duyệt: bình thường và khẩn cấp
+## 7. Approval Process: Standard and Emergency
 
-### 7.1. Kịch bản thông thường
+### 7.1. Standard Scenario
 
-Một thay đổi hạn chế quyền trong production có thể cần:
+A production permission restriction typically involves:
 
-- **Security Incident Lead (SIL):** căn cứ rủi ro, mục tiêu containment, điều kiện xác minh.
-- **IAM/Cloud/Platform Owner:** cơ chế quyền có hiệu lực thực tế và quyền thao tác.
-- **SRE/Service Owner:** đánh giá dependency, SLI, giao dịch tồn, thời gian triển khai.
-- **Incident Commander (IC):** ưu tiên, mức incident, nhịp quyết định, điều phối giữa các nhóm.
-- **Data Owner/Privacy/Legal:** khi liên quan dữ liệu nhạy cảm, nghĩa vụ và bằng chứng.
-- **Evidence/Forensics Lead:** chứng cứ có thể mất trước khi revoke/isolate/terminate.
+- **Security Incident Lead (SIL):** risk basis, containment objective, verification criteria.
+- **IAM/Cloud/Platform Owner:** actual effective permission mechanics and execution rights.
+- **SRE/Service Owner:** dependencies, SLIs, pending transactions, deployment lead time.
+- **Incident Commander (IC):** priority, incident severity, decision cadence, cross-team alignment.
+- **Data Owner/Privacy/Legal:** whenever sensitive data, obligations, and evidence are involved.
+- **Evidence/Forensics Lead:** evidence at risk of loss before revoke/isolate/terminate.
 
-Mỗi tổ chức có cơ chế **phê duyệt change** và ủy quyền riêng. Không suy rằng bất cứ người có quyền kỹ thuật nào cũng có quyền tự chấp thuận hành động rủi ro cao.
+Each organization defines its **change approval** and delegation rules. Never assume anyone holding technical access is authorized to self-approve high-risk actions.
 
-### 7.2. Khi hành vi gây hại đang diễn ra
+### 7.2. When Harmful Activity Is Ongoing
 
-Nếu có bằng chứng đáng tin về hoạt động phá hoại, chiếm quyền hoặc rò rỉ đang tiếp diễn với nguy cơ lớn, **đợi hết một vòng phê duyệt thường lệ có thể không an toàn**. Playbook có thể cho phép một người trực được ủy quyền thực hiện biện pháp khẩn:
+With credible evidence of ongoing sabotage, takeover, or high-risk leakage, **waiting through a routine approval cycle may be unsafe**. Playbooks may authorize an on-call responder to take emergency action:
 
-1. Xác định trigger và giới hạn hành động khẩn đã được phê duyệt trước.
-2. Thực hiện trong phạm vi quyền hợp lệ, giữ chứng cứ khả thi mà không trì hoãn nguy hiểm.
-3. Ghi mốc, quyết định, chủ thể, mục tiêu và hậu quả.
-4. Thông báo ngay cho SIL/IC/Ops và chuyển sang kiểm chứng/giám sát.
-5. Thực hiện retrospective review và cập nhật incident/change record.
-6. Chỉ mở lại quyền qua quy trình được ủy quyền, không tự hoàn tác containment.
+1. Verify pre-approved emergency triggers and action bounds.
+2. Execute within authorized scope, capturing feasible evidence without dangerous delay.
+3. Log timestamps, decision, actor, target, and impact.
+4. Immediately notify SIL/IC/Ops and transition to verification/monitoring.
+5. Conduct retrospective review and update incident/change records.
+6. Reopen permissions only through authorized workflows; never self-revert containment.
 
-**Emergency authority không có nghĩa bỏ audit hoặc cho phép hành động vượt quyền.** Trường hợp chưa rõ thẩm quyền, escalation tới người/nhóm có trách nhiệm đã quy định; không tự tạo lối tắt bảo mật.
+**Emergency authority does not mean skipping audits or exceeding authorized bounds.** When authority is unclear, escalate to designated leads rather than inventing security shortcuts.
 
-### 7.3. Ma trận quyết định theo thẩm quyền
+### 7.3. Authority Decision Matrix
 
-| Loại quyết định | Người chịu trách nhiệm phê duyệt (minh họa) | Người thực thi | Chốt kiểm tra |
+| Decision Type | Accountable Approver (Illustrative) | Executor | Verification Gate |
 | --- | --- | --- | --- |
-| Hạn chế key của một ứng dụng | SIL/IAM theo policy | IAM owner | Security xác nhận usage giảm; SRE xác nhận service |
-| Thu hẹp IAM role dùng chung | SIL + change authority liên quan | Cloud/IAM owner | Effective permissions và dependency impact |
-| Cô lập workload production | SIL/IC + platform authority theo playbook | Platform/SRE | Không còn đường rủi ro; data/state được kiểm tra |
-| Chặn dữ liệu xuất ra ngoài | SIL + data/network owner | Network/Data Platform | Bằng chứng outbound, false blocks, source audit |
-| Tạm dừng CI/CD | SIL + release/IC theo mức rủi ro | CI owner | Không còn deploy từ nguồn nghi; đường vá khẩn còn |
-| Failover từ vùng bị nghi | IC/Ops, tham vấn SIL | SRE | Vùng đích/credential/artifact đủ tin cậy |
-| Khôi phục quyền sau sự cố | SIL + service/IAM owner | IAM owner | Đủ điều kiện re-open, test cả allow và deny |
+| Restrict single-application key | SIL/IAM per policy | IAM owner | Security confirms usage drops; SRE confirms service |
+| Narrow shared IAM role | SIL + relevant change authority | Cloud/IAM owner | Effective permissions and dependency impact |
+| Isolate production workload | SIL/IC + platform authority per playbook | Platform/SRE | Risk path gone; data/state checked |
+| Block outbound data export | SIL + data/network owner | Network/Data Platform | Outbound proof, false blocks, source audits |
+| Pause CI/CD | SIL + release/IC per risk level | CI owner | No deploys from suspect source; hotfix path intact |
+| Fail over from suspect region | IC/Ops, consulting SIL | SRE | Target region/credentials/artifacts trusted |
+| Restore permissions post-incident | SIL + service/IAM owner | IAM owner | Reopen gates met; both allow and deny tested |
 
-Bảng là **mẫu huấn luyện**, không thay quy định phân quyền thực tế. Nếu policy yêu cầu Security, Privacy/Legal hoặc change board phê duyệt thêm, phải tuân thủ.
+This table is a **training template**, not a substitute for real delegation rules. Follow additional Security, Privacy/Legal, or change board approvals if policy requires them.
 
-## 8. Mẫu phiếu yêu cầu containment có thể kiểm toán
+## 8. Auditable Containment Request Template
 
-### 8.1. Nội dung tối thiểu
+### 8.1. Minimum Content
 
 ```yaml
-# Schema minh họa để huấn luyện, không phải API của nhà cung cấp.
+# Illustrative training schema, not a vendor API.
 change_id: "SEC-CHG-0042"
 incident_id: "SEC-2026-018"
 requested_at_utc: "2026-12-01T02:10:00Z"
 requested_by_role: "security-incident-lead"
 urgency: "emergency"
 observed:
-  - "CI principal tạo quyền mới ngoài approval đã biết"
-  - "Cloud audit ghi truy cập secret từ runtime chưa thuộc inventory"
+  - "CI principal created new permissions outside known approvals"
+  - "Cloud audit logged secret reads from out-of-inventory runtime"
 suspected_risk:
   cia: ["confidentiality", "integrity"]
   still_active: "under_investigation"
@@ -254,105 +254,105 @@ rollback_or_reopen:
 review_by_utc: "2026-12-01T03:00:00Z"
 ```
 
-Các đường `restricted-evidence://...` chỉ là **tham chiếu giả định**; không được chứa secret, email, ID khách hàng hay dữ liệu cá nhân nhạy cảm trên phiếu có phạm vi chia sẻ rộng.
+Paths like `restricted-evidence://...` are **hypothetical references**; never include secrets, emails, customer IDs, or sensitive personal data on broadly visible tickets.
 
-### 8.2. Phân biệt hạn chế có thời hạn với tự hết hạn
+### 8.2. Time-Bound Restrictions vs. Auto-Expiration
 
-Một hạn chế containment có thể cần duy trì **đến khi Security xác minh xong**, không tự nới quyền chỉ vì hết thời hạn bảo trì. Vì vậy:
+Containment restrictions often must remain **until Security verification completes**, never loosening automatically just because a maintenance window ended. Therefore:
 
-- `review_by`: mốc **bắt buộc đánh giá lại** với owner.
-- `expires_at`: chỉ dùng khi control đã được đánh giá **an toàn nếu tự hết hạn**.
-- `reopen_condition`: gate cho phép nới quyền trở lại, với người phê duyệt rõ.
+- `review_by`: mandatory **re-evaluation milestone** with the owner.
+- `expires_at`: used only when the control is judged **safe to auto-expire**.
+- `reopen_condition`: explicit gate and approver required to relax permissions.
 
-Đừng đặt auto-expire cho một lệnh revoke credential đáng ngờ chỉ để tiện quản lý ticket. Ngược lại, một deny tạm của nhóm thử nghiệm có thể có expiry được phê duyệt nếu security risk đã được xử lý hoặc có bảo vệ thay thế.
+Never set auto-expiry on a suspected compromised credential revocation merely for ticket convenience. Conversely, a temporary test-group deny might carry an approved expiry if security risk is addressed or compensating controls exist.
 
-## 9. Đừng đồng nhất “quyền bị thu hồi” với “không còn năng lực truy cập”
+## 9. Never Equate "Permission Revoked" With "Access Capability Gone"
 
-Hệ thống danh tính phân tán có nhiều trạng thái:
+Distributed identity systems hold multiple states:
 
-- Credential gốc bị revoke nhưng **session đã cấp** có thể còn hiệu lực đến hạn hoặc theo cơ chế provider.
-- Tài khoản bị khóa nhưng có **service account/role khác** được tin cậy cùng tài nguyên.
-- Resource policy cho phép đường đọc trực tiếp dù identity policy đã thay.
-- Workload có **cached token** hoặc secret trong bộ nhớ.
-- Runner/ứng dụng có **đường truy cập ngoài tuyến đã hạn chế**, ví dụ thông qua một proxy hoặc account khác.
-- Thay đổi IAM/control plane cần thời gian có hiệu lực; dữ liệu audit cũng có độ trễ.
+- The root credential is revoked, yet **already issued sessions** remain valid until expiry or provider eviction.
+- An account is locked, yet another **trusted service account/role** reaches the same resource.
+- A resource policy permits direct reads despite identity policy edits.
+- A workload holds **cached tokens** or in-memory secrets.
+- A runner/app has an **alternate access path outside the restricted boundary**, e.g., via a proxy or secondary account.
+- IAM/control-plane updates take time to propagate; audit feeds also lag.
 
-### 9.1. Cách kiểm chứng đúng
+### 9.1. Proper Verification Steps
 
-1. **Control-plane state:** policy, role, trust, key và phiên được cập nhật như dự kiến chưa?
-2. **Effective authorization:** principal bị nghi có thực sự bị từ chối cho **hành động/tài nguyên đã chọn** theo phương pháp test được duyệt?
-3. **Data-plane activity:** có còn event mới hoặc dữ liệu được đọc/ghi sau containment không?
-4. **Alternative paths:** còn principal/session/role/dependency khác thực hiện năng lực tương đương?
-5. **Telemetry quality:** logs có còn mới, đủ source/account/region và đáng tin?
-6. **Legitimate function:** người dùng và workflow hợp lệ có còn hoạt động đúng?
+1. **Control-plane state:** are policies, roles, trusts, keys, and sessions updated as intended?
+2. **Effective authorization:** is the suspect principal actually denied for the **chosen actions/resources** via approved test methods?
+3. **Data-plane activity:** do new events or reads/writes still occur after containment?
+4. **Alternative paths:** can other principals/sessions/roles/dependencies perform equivalent capabilities?
+5. **Telemetry quality:** are logs fresh, covering all accounts/regions, and trustworthy?
+6. **Legitimate function:** do valid users and workflows still operate properly?
 
-Một thông báo “policy updated successfully” chỉ đạt **bước 1**. Phải có bằng chứng cho những bước còn lại trước khi tuyên bố “risk contained”.
+A "policy updated successfully" message only completes **step 1**. Gather evidence for the remaining steps before declaring "risk contained."
 
-### 9.2. Không tạo traffic phá hủy để thử deny
+### 9.2. Do Not Generate Destructive Traffic to Test Deny
 
-Khi kiểm tra authorization, dùng **test principal, fixture và phạm vi được cấp phép**, ưu tiên công cụ đánh giá effective policy chính thức hoặc hành động chỉ đọc được kiểm soát. Không cố xuất dữ liệu khách hàng, xóa resource hay tạo đặc quyền thật để chứng minh denial. Nếu không thể kiểm thử trực tiếp an toàn, ghi giới hạn và dùng audit/policy simulation cùng kiểm chứng ngoài phù hợp.
+When verifying authorization, use **approved test principals, fixtures, and permitted scope**, preferring official effective-policy evaluators or controlled read-only probes. Never attempt to export customer data, delete resources, or create real admin grants just to prove denial. If safe direct testing is impossible, document the limitation and rely on audits/policy simulators plus appropriate external checks.
 
-## 10. Containment theo lớp: identity, network, workload, data
+## 10. Layered Containment: Identity, Network, Workload, Data
 
-Không một lớp kiểm soát riêng nào bảo đảm ngăn mọi đường tiếp cận. Một chiến lược phòng thủ có thể kết hợp các lớp dựa trên bằng chứng và mức rủi ro.
+No single control layer guarantees blocking every path. A defensive strategy combines layers based on evidence and risk.
 
-| Lớp | Đối tượng có thể hạn chế | Phép kiểm tra hiệu lực | Rủi ro không mong muốn |
+| Layer | Targets to Restrict | Effectiveness Check | Unintended Risks |
 | --- | --- | --- | --- |
-| **Identity/credential** | Key, token, role, account, phiên | Usage và auth decision sau thay đổi | Cắt nhiều dịch vụ dùng chung; phiên cũ |
-| **Authorization/resource** | Action trên bucket/bảng/secret/API | Effective policy và access audit | Chặn backup/analytics hoặc write thiết yếu |
-| **Network** | Source/destination, segment, egress | Flow logs, network probe được duyệt | Chặn webhook, DNS, payment provider |
-| **Workload/runtime** | Job, pod, VM, process, task queue | Runtime activity, job state, agent health | Mất in-flight, evidence volatile, retry trùng |
-| **CI/CD** | Runner, workflow, credential phát hành | Build/deploy audit, provenance | Chặn bản vá khẩn, rollout dang dở |
-| **Data/domain** | Operation class, tenant/cohort, publish/export | Domain audit và kết quả nghiệp vụ | Giao dịch bị pending, dữ liệu không nhất quán |
-| **Observability** | Bảo vệ log pipeline khỏi quyền bị nghi | Expected source count, freshness, canary | Tăng chi phí/logging, lộ dữ liệu nếu mở quá rộng |
+| **Identity/credential** | Keys, tokens, roles, accounts, sessions | Post-change usage and auth decisions | Breaks shared services; lingering sessions |
+| **Authorization/resource** | Actions on buckets/tables/secrets/APIs | Effective policy and access audits | Blocks backups/analytics or essential writes |
+| **Network** | Sources/destinations, segments, egress | Flow logs, approved network probes | Blocks webhooks, DNS, payment providers |
+| **Workload/runtime** | Jobs, pods, VMs, processes, task queues | Runtime activity, job state, agent health | Loses in-flight work, volatile evidence, duplicate retries |
+| **CI/CD** | Runners, workflows, release credentials | Build/deploy audits, provenance | Blocks hotfixes, leaves partial rollouts |
+| **Data/domain** | Operation classes, tenants/cohorts, publish/export | Domain audits and business outcomes | Pending transactions, data inconsistency |
+| **Observability** | Shield log pipelines from suspect privileges | Expected source counts, freshness, canaries | Higher logging cost, data leaks if opened too wide |
 
-**Không áp deny-all như phản xạ đầu tiên** khi có phương án theo hành động/tài nguyên đủ hiệu lực. Nhưng nếu mất khả năng định vị rủi ro và quyền cao đang bị lạm dụng, policy có thể yêu cầu chặn rộng ngay; sự lựa chọn đó cần được ghi lại với tác động và owner.
+**Avoid deny-all as a first reflex** when an action/resource-level option is effective. Yet when risk localization fails and high privileges are actively abused, policy may require immediate broad blocking; document that choice with impact and owner.
 
-## 11. Cloud IAM: giới hạn quyền mà không làm mất đường khôi phục
+## 11. Cloud IAM: Restricting Permissions Without Losing Recovery Paths
 
-### 11.1. Bốn câu hỏi về quyền hiệu lực
+### 11.1. Four Questions on Effective Permissions
 
-1. **Quyền trực tiếp:** policy nào gắn với principal và nhóm?
-2. **Quyền qua trust:** có thể assume role hoặc liên kết sang account khác không?
-3. **Quyền cấp lại:** principal có thể tạo key/role, sửa policy hoặc cấp quyền cho mình/khác không?
-4. **Quyền với control quan trọng:** logging, backup, encryption key, registry, identity provider và account recovery có bị ảnh hưởng?
+1. **Direct permissions:** which policies attach to the principal and its groups?
+2. **Trust permissions:** can it assume roles or federate into other accounts?
+3. **Granting permissions:** can the principal create keys/roles, edit policies, or grant privileges to itself/others?
+4. **Control-plane permissions:** are logging, backups, encryption keys, registries, identity providers, and account recovery affected?
 
-Đặc biệt kiểm tra **khả năng mở rộng quyền**, không chỉ quyền đọc dữ liệu hiện tại. Một key chưa truy cập dữ liệu nào vẫn có rủi ro cao nếu có thể tạo role/admin credential.
+Specifically inspect **privilege-escalation capabilities**, not just current data-read permissions. A key that has not read any data remains high-risk if it can mint admin roles or credentials.
 
-### 11.2. Thiết kế thay đổi theo phạm vi
+### 11.2. Designing Scoped Changes
 
-Giả sử một role dùng cho báo cáo bình thường chỉ cần đọc dataset `reporting-readonly`, nhưng audit phát hiện role có thêm quyền thay IAM và đọc secret nhạy cảm.
+Suppose a reporting role normally needs only to read dataset `reporting-readonly`, yet audits reveal permissions to edit IAM and read sensitive secrets.
 
-Đề xuất có điều kiện:
+Conditional proposal:
 
-- Thu hẹp quyền về **tập hành động và resource thực sự cần**.
-- Vô hiệu hóa credential/session bị nghi theo cơ chế phù hợp và xác nhận hiệu lực.
-- Tách danh tính của luồng báo cáo khỏi danh tính deployment/admin.
-- Không phá đường audit, backup và emergency access được kiểm toán.
-- Dùng phương án clean identity cho job hợp lệ nếu không thể giữ role bị nghi.
-- Kiểm thử **allowed workflows** và **denied capabilities** có phân quyền.
+- Narrow permissions to the **exact actions and resources needed**.
+- Disable suspect credentials/sessions per provider mechanics and verify effectiveness.
+- Separate the reporting identity from deployment/admin identities.
+- Preserve audited logging, backup, and emergency access paths.
+- Stand up a clean identity for legitimate jobs if the suspect role cannot stay active.
+- Test both **allowed workflows** and **denied capabilities** with authorization.
 
-Không tự thêm trust exception hoặc admin role mới để “cứu” dịch vụ nếu chưa có thẩm quyền; điều đó có thể mở rộng blast radius ngay trong containment.
+Never add new trust exceptions or admin roles to "save" a service without authority; that can expand blast radius mid-containment.
 
-### 11.3. Kiểm tra đường quản trị khẩn
+### 11.3. Checking Emergency Admin Paths
 
-Khi hạn chế account quyền cao, đội phải xác minh **break-glass** không dùng chung secret bị nghi, có audit, người ủy quyền và quy tắc thu hồi sau sự cố. Không tạo tài khoản chung không truy vết làm đường dự phòng.
+When restricting privileged accounts, verify **break-glass** accounts do not share suspect secrets and enforce auditing, authorized approvers, and post-incident revocation. Never create shared, untraceable fallback accounts.
 
-## 12. Kubernetes: phạm vi cluster, namespace và service account
+## 12. Kubernetes: Cluster, Namespace, and Service Account Scope
 
-### 12.1. Câu hỏi trước khi siết quyền
+### 12.1. Questions Before Tightening Permissions
 
-- Dấu hiệu ở **pod**, **node**, **namespace** hay **control plane**?
-- Pod dùng service account nào; token/role binding có được chia sẻ nhiều workload?
-- Có quyền đọc `Secrets`, tạo workload đặc quyền, sửa admission/RBAC không?
-- Volume nào chứa dữ liệu bền vững và dữ liệu tạm nào sẽ mất khi thay?
-- Biện pháp network có cắt DNS, telemetry, queue broker hoặc callback hợp lệ không?
-- Controller sẽ tự tạo lại workload nghi vấn không?
-- Pool thay thế dùng image, secret, node và artifact đủ tin cậy không?
+- Are signals at the **pod**, **node**, **namespace**, or **control-plane** level?
+- Which service account does the pod use; are tokens/role bindings shared across workloads?
+- Does it hold permissions to read `Secrets`, spawn privileged workloads, or edit admission/RBAC?
+- Which volumes hold persistent data versus ephemeral state lost on replacement?
+- Will network controls cut DNS, telemetry, queue brokers, or valid callbacks?
+- Will controllers automatically recreate suspect workloads?
+- Do replacement pools use trusted images, secrets, nodes, and artifacts?
 
-### 12.2. Ví dụ nguyên tắc RBAC hẹp
+### 12.2. Narrow RBAC Principle Example
 
-YAML sau **chỉ là minh họa về permission minimization** cho một service account đọc trạng thái ConfigMap trong namespace cụ thể, không phải cấu hình containment tự động cho môi trường production:
+The YAML below **solely illustrates permission minimization** for a service account reading one ConfigMap's status in a specific namespace—not an automated production containment configuration:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -381,151 +381,151 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Thiết kế này **không** cho quyền `list`/`watch`, không cho đọc `Secret` hay thay RBAC. Tuy nhiên, nó không tự thu hồi quyền từ **các RoleBinding khác, ClusterRoleBinding hoặc danh tính khác**; phải đánh giá quyền hiệu lực toàn cục của service account. Không áp dụng manifest này như “vá sự cố” nếu chưa xác minh workload thực sự cần gì và phần quyền đang bị lạm dụng.
+This design **does not** grant `list`/`watch`, `Secret` reads, or RBAC edits. However, it does not revoke permissions from **other RoleBindings, ClusterRoleBindings, or identities**; evaluate the service account's global effective permissions. Never apply this manifest as an "incident fix" without verifying what the workload actually needs and which privilege is being abused.
 
-### 12.3. NetworkPolicy không tự giải quyết IAM
+### 12.3. NetworkPolicy Alone Does Not Solve IAM
 
-NetworkPolicy áp dụng theo CNI/cluster support và phạm vi pod traffic tương ứng. Một policy egress chặt có thể giới hạn đường mạng, nhưng:
+NetworkPolicy applies per CNI/cluster support and pod traffic scope. Tight egress policies constrain network paths, yet:
 
-- Không thu hồi cloud IAM permissions.
-- Có thể không bao phủ mọi đường control plane hay service mesh theo cách bạn giả định.
-- Có thể làm DNS, metrics, certificate check hoặc dependency hợp lệ thất bại.
-- Không loại bỏ token hoặc secret đã bị đọc trước đó.
-- Không bảo đảm node/host-level traffic bị điều khiển như pod traffic.
+- Do not revoke cloud IAM permissions.
+- May not cover all control-plane or service-mesh paths as assumed.
+- Can break DNS, metrics, certificate checks, or valid dependencies.
+- Do not eliminate already-read tokens or secrets.
+- Do not guarantee node/host-level traffic is controlled identically to pod traffic.
 
-Hãy thử trên môi trường/staging phù hợp và kiểm tra **cả traffic bị chặn lẫn traffic hợp lệ được phép**; trong trường hợp khẩn, áp dụng theo playbook đã thử và giám sát tác động.
+Test in appropriate staging environments and verify **both blocked and allowed traffic**; in emergencies, apply pre-tested playbooks and monitor impact.
 
-## 13. Dữ liệu và tenant boundary: quyền đọc/ghi phải gắn với mục đích
+## 13. Data and Tenant Boundaries: Read/Write Access Must Match Purpose
 
-Một lỗi kiểm tra authorization có thể trả HTTP 200 và dữ liệu **thuộc tenant khác**. Đây là rủi ro confidentiality dù availability SLI xanh.
+An authorization check bug can return HTTP 200 with **another tenant's data**. That is a confidentiality risk despite green availability SLIs.
 
-### 13.1. Những lựa chọn containment cần xem
+### 13.1. Containment Options to Consider
 
-| Nguy cơ | Phạm vi hạn chế khả thi | Kiểm chứng |
+| Threat | Feasible Restriction Scope | Verification |
 | --- | --- | --- |
-| Một API route cho phép đọc chéo tenant | Vô hiệu/từ chối đường hành động nhạy cảm ở route/cohort có kiểm soát | Synthetic authorization A/B với dữ liệu giả |
-| Service role đọc toàn bộ dataset không cần | Thu hẹp resource/column/operation theo policy | Audit access, domain regression |
-| Export endpoint bị lạm dụng | Hạn chế export, quota/approval và scope principal | Bản ghi export, chức năng hợp lệ, retry |
-| Một tenant bị nghi bị chiếm quyền | Kiểm soát session/credential/operation liên quan | Tác động khách hàng, xác minh danh tính qua kênh phù hợp |
-| Policy sai trên object storage | Giảm public access hoặc quyền không cần thiết theo approval | Effective access, object audit, workload backup |
-| Data pipeline ghi sai do account nghi vấn | Tạm dừng write path liên quan và đối soát | Source-of-truth, cutoff, completeness, correctness |
+| API route allows cross-tenant reads | Controlled disable/deny on sensitive operations for route/cohort | Synthetic A/B authorization checks with dummy data |
+| Service role reads entire dataset needlessly | Narrow resources/columns/operations per policy | Access audits, domain regressions |
+| Export endpoint abused | Restrict exports, require quotas/approvals, limit principal scope | Export logs, valid workflows, retries |
+| Single tenant suspected compromised | Control related sessions/credentials/operations | Customer impact, identity verification via proper channels |
+| Misconfigured object storage policy | Remove public access or unneeded permissions with approval | Effective access, object audits, backup jobs |
+| Data pipeline writing corrupted data via suspect account | Pause related write path and reconcile | Source of truth, cutoffs, completeness, correctness |
 
-Không nên **khóa toàn bộ tenant** chỉ từ một sự kiện bất thường thiếu ngữ cảnh nếu rủi ro có thể được kiểm soát hẹp hơn. Tuy vậy, khi có truy cập dữ liệu trái phép đang tiếp diễn và không thể khoanh được tài khoản, hạn chế rộng hơn có thể cần ngay.
+Do not **lock an entire tenant** solely from an uncontextualized anomaly if risk can be contained more narrowly. However, when unauthorized data access is ongoing and cannot be isolated by account, broader restriction may be needed immediately.
 
-### 13.2. Đặc biệt cẩn thận với nghiệp vụ tài chính
+### 13.2. Extra Caution for Financial Operations
 
-Biện pháp chặn ghi/tạm dừng consumer có thể tạo:
+Write blocks or consumer pauses can create:
 
-- Payment accepted nhưng order không cập nhật.
-- Retry trùng nếu không có idempotency.
-- Queue backlog quá deadline.
-- DLQ tăng nhưng bị xóa nhầm.
-- Giao dịch pending kéo dài khiến khách hàng thao tác lại.
+- Payment accepted without order update.
+- Duplicate retries lacking idempotency.
+- Queue backlogs breaching deadlines.
+- Rising DLQs accidentally purged.
+- Prolonged pending states causing customers to retry manually.
 
-Dùng operation IDs, payment intents, ledger events, source cutoff và workflow state để đối soát. **Không tự retry toàn bộ** khi chưa biết trạng thái thanh toán cuối, và không coi queue depth bằng 0 là bằng chứng dữ liệu không mất.
+Reconcile using operation IDs, payment intents, ledger events, source cutoffs, and workflow states. **Never blindly retry everything** without knowing final payment states, and never treat queue depth zero as proof of zero data loss.
 
-## 14. Network restriction: từ destination bất thường đến phương án có hiệu lực
+## 14. Network Restriction: From Anomalous Destination to Effective Control
 
-### 14.1. Phân tích trước khi chặn
+### 14.1. Pre-Block Analysis
 
-Một lượng outbound tăng từ payment worker tới địa chỉ mới có thể là:
+Increased outbound traffic from a payment worker to a new address might be:
 
-- Provider hợp lệ chuyển endpoint.
-- Proxy/CDN/VPN gây thay đổi IP quan sát.
-- Retry do dependency lỗi.
-- Backup hoặc telemetry được triển khai.
-- Hành vi rủi ro cần Security IR xác minh.
+- A valid provider switching endpoints.
+- Proxies/CDNs/VPNs changing observed IPs.
+- Retries caused by a failing dependency.
+- Newly deployed backups or telemetry.
+- Risky behavior requiring Security IR verification.
 
-Cần đối chiếu **destination class, service account, DNS/TLS metadata, time, volume, change approval, data classification và nguồn log**. Không dựa duy nhất vào IP geolocation để tuyên bố exfiltration.
+Corroborate **destination class, service account, DNS/TLS metadata, time, volume, change approvals, data classification, and log sources**. Never declare exfiltration from IP geolocation alone.
 
-### 14.2. Kế hoạch chặn có kiểm soát
+### 14.2. Controlled Blocking Plan
 
 ```text
 Observed:
-  Production worker có egress tới destination không thuộc inventory.
+  Production worker shows egress to out-of-inventory destination.
 
 Proposed scope:
-  Chặn đường egress đã được Security đánh giá rủi ro ở workload liên quan.
-  Không thay đổi toàn bộ production subnet nếu chưa cần thiết.
+  Block security-assessed risky egress paths on the affected workload.
+  Do not alter the entire production subnet unless required.
 
 Dependencies to protect:
-  DNS, payment provider, queue broker, telemetry, certificate services.
+  DNS, payment providers, queue brokers, telemetry, certificate services.
 
 Verification:
-  - Egress thuộc phạm vi nghi vấn không còn thực hiện được.
-  - Hành trình thanh toán và callback hợp lệ vẫn hoàn tất.
-  - Flow logs và security audit vẫn được thu nhận.
-  - Không có đường tương đương qua identity/workload khác.
+  - Suspect egress path is no longer reachable.
+  - Valid payment journeys and callbacks still complete.
+  - Flow logs and security audits continue flowing.
+  - No equivalent path exists via another identity/workload.
 
 Escalation:
-  Nếu có bằng chứng hoạt động gây hại còn tiếp diễn, mở rộng containment
-  theo quyền khẩn đã được phê duyệt và ghi tác động.
+  If evidence shows harmful activity continues, expand containment
+  under pre-approved emergency authority and record impact.
 ```
 
-Đây là một **mẫu lập kế hoạch**, không phải hướng dẫn triển khai firewall cụ thể; cấu hình thực tế cần dựa trên topology và playbook của tổ chức.
+This is a **planning template**, not specific firewall implementation guidance; live configs depend on organizational topology and playbooks.
 
-## 15. CI/CD và software supply chain: hạn chế đúng chỗ
+## 15. CI/CD and Software Supply Chain: Restricting in the Right Places
 
-Trong nghi vấn runner hoặc signing key bị dùng trái phép, “tắt tất cả pipeline” có thể bảo vệ khỏi rollout tiếp nhưng cũng chặn bản vá an toàn.
+When a runner or signing key is suspected abused, "shut down all pipelines" prevents further rollouts yet also blocks safe patches.
 
-### 15.1. Phân vùng phạm vi thay đổi
+### 15.1. Partitioning Change Scope
 
-- Workflow/repository/runner nào có dấu hiệu bất thường?
-- Token publishing/signing/deploy nào liên quan?
-- Artifact nào đã được tạo hoặc phát hành trong thời gian nghi vấn?
-- Registry, build system, image provenance và approval có tin cậy không?
-- Có workflow khác dùng cùng service account hoặc secret không?
-- Có cần một **đường phát hành bản vá khẩn có kiểm toán** không?
+- Which workflows/repositories/runners show anomalies?
+- Which publishing/signing/deploy tokens are involved?
+- Which artifacts were built or released during the suspect window?
+- Are the registry, build system, image provenance, and approvals trusted?
+- Do other workflows share the same service account or secrets?
+- Is an **audited emergency patch release path** needed?
 
-### 15.2. Phương án containment và recovery
+### 15.2. Containment and Recovery Options
 
-| Mức kiểm soát | Khi có thể hữu ích | Giới hạn |
+| Control Level | When Useful | Limitations |
 | --- | --- | --- |
-| Tạm dừng runner/job liên quan | Rủi ro có vẻ gắn một runtime | Credential hoặc artifact đã phát hành có thể còn hiệu lực |
-| Hạn chế quyền publish/deploy của principal | Ngăn thay đổi code đang chạy | Có thể chặn cả bản vá khẩn |
-| Tạm dừng rollout của artifact nghi vấn | Tránh phân phối artifact chưa kiểm chứng | Các service đang chạy artifact đó cần đánh giá riêng |
-| Kiểm tra/đổi signing/registry credentials | Đưa đường supply chain về trạng thái tin cậy | Cần xác minh attestations và consumers phụ thuộc |
-| Dùng trusted emergency release path | Khôi phục khả năng vá khẩn có kiểm soát | Không tự bypass approval và provenance |
+| Pause affected runner/job | Risk appears tied to one runtime | Already-issued credentials or artifacts may still be active |
+| Restrict principal's publish/deploy rights | Prevent altering running code | May block urgent patches |
+| Pause rollout of suspect artifact | Avoid distributing unverified artifacts | Services already running it need separate assessment |
+| Audit/rotate signing/registry credentials | Restore trusted supply chain | Must verify attestations and dependent consumers |
+| Use trusted emergency release path | Restore controlled hotfix capability | Never bypass approvals and provenance |
 
-Không tự rebuild trên **runner đang bị nghi** rồi coi build mới là sạch. Mọi đường build thay thế cần được Security/Release owner xác minh và phê duyệt.
+Never rebuild on the **suspect runner** and treat the output as clean. Any alternate build path requires Security/Release owner verification and approval.
 
-## 16. Sự khác biệt giữa containment và bảo toàn chứng cứ
+## 16. Distinction Between Containment and Evidence Preservation
 
-Một hạn chế truy cập có thể làm giảm khả năng xảy ra hành vi mới, nhưng đồng thời làm mất trạng thái phục vụ điều tra:
+Restricting access can curb new activity while erasing investigative state:
 
-- Revoke session có thể làm biến mất một số context volatile.
-- Restart pod/VM có thể xóa process memory hoặc ephemeral state.
-- Đổi policy có thể làm khó tái dựng quyền tại thời điểm nghi vấn.
-- Xóa artifact hoặc runner có thể mất build/runtime logs.
-- Tắt pipeline có thể ngừng phát một số event giúp so sánh behavior.
+- Revoking sessions can wipe volatile session context.
+- Restarting pods/VMs can erase process memory or ephemeral state.
+- Editing policies can hinder reconstructing permissions at the time of suspicion.
+- Deleting artifacts or runners can lose build/runtime logs.
+- Disabling pipelines can stop events useful for behavioral comparison.
 
-Vì vậy cần hỏi Evidence/Forensics Lead **cần giữ gì trước thay đổi** và **có thể thu an toàn trong bao lâu**. Trong trường hợp nguy cơ đang tiếp diễn lớn, **containment khẩn có thể ưu tiên hơn thu đầy đủ chứng cứ**; ghi rõ lựa chọn và phần chứng cứ có thể mất.
+Ask the Evidence/Forensics Lead **what must be kept before changing** and **how long safe collection takes**. In severe ongoing threats, **emergency containment may take priority over full evidence capture**; document the choice and what evidence may be lost.
 
-### 16.1. Chứng cứ có tính nguyên gốc
+### 16.1. Evidence Provenance
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Evidence ID | `EVD-0042` |
-| Source | Cloud IAM audit, account/region cụ thể |
+| Source | Cloud IAM audit, specific account/region |
 | Event time | `2026-12-01T02:07:10Z` |
 | Collected/received time | `2026-12-01T02:13:00Z` |
-| Collection authority | Forensics/Security role theo playbook |
-| Integrity | Hash/checksum của bản đã thu nếu phù hợp |
-| Storage | Kho chứng cứ phân quyền và bảo vệ sửa đổi |
-| Chain of custody | Ai thu, sao chép, xem/chuyển, thời gian và lý do |
-| Limitations | Log trễ, sampling, nguồn bị nghi, đồng hồ lệch |
+| Collection authority | Forensics/Security role per playbook |
+| Integrity | Hash/checksum of collected copy where appropriate |
+| Storage | Access-controlled, tamper-protected evidence vault |
+| Chain of custody | Who collected, copied, viewed/transferred, when, and why |
+| Limitations | Delayed logs, sampling, suspect source, clock skew |
 
-**Hash không chứng minh dữ liệu nguồn trung thực trước lúc thu.** Phải giữ provenance và đánh giá source có thể bị ảnh hưởng hay không. Không chuyển dump, token hoặc dữ liệu khách hàng qua chat/ticket chung.
+**A hash does not prove the upstream source was untampered prior to collection.** Preserve provenance and assess whether sources could have been compromised. Never send dumps, tokens, or customer data over shared chats/tickets.
 
-## 17. Hệ kiểm soát và hệ giám sát cùng phải được bảo vệ
+## 17. Controls and Monitoring Must Be Protected Together
 
-Nếu credential nghi bị lộ có quyền sửa audit logs hoặc rule/pager, việc chặn credential có thể vừa là containment vừa là phục hồi khả năng quan sát. Tuy nhiên, cần tránh tự giả định logging vẫn đúng sau khi quyền bị thay.
+If a suspected exposed credential can edit audit logs or alerting rules, blocking it serves as both containment and observability recovery. Still, never assume logging remains intact after permission edits.
 
-### 17.1. Giám sát ba lớp
+### 17.1. Three-Layer Monitoring
 
-1. **Access-control state:** chính sách, roles, sessions, trust relationships thực sự đã thay theo mong đợi.
-2. **Event/audit coverage:** mọi account/region/tenant expected còn gửi log đúng nhịp, đầy đủ và có cơ chế integrity.
-3. **Outcome monitoring:** hành vi nghi vấn dừng, chức năng người dùng hợp lệ không bị phá, dữ liệu vẫn đúng.
+1. **Access-control state:** policies, roles, sessions, and trust relationships truly changed as intended.
+2. **Event/audit coverage:** all expected accounts/regions/tenants keep shipping logs on cadence, completely and with integrity checks.
+3. **Outcome monitoring:** suspect behavior stopped, legitimate user workflows remain intact, and data stays accurate.
 
 ```mermaid
 flowchart LR
@@ -543,16 +543,16 @@ flowchart LR
     I --> J
 ```
 
-### 17.2. Nhầm lẫn “không có log” với “không có hành vi”
+### 17.2. Confusing "No Logs" With "No Activity"
 
-Một collector mất heartbeat khiến bảng security event im lặng. Nếu cùng lúc vừa revoke key, rất dễ tuyên bố đã hết activity. Nhưng đây có thể chỉ là **đường đo bị hỏng**.
+A collector losing heartbeat quiets the security events table. If a key was just revoked simultaneously, it is tempting to claim activity ceased—yet the **measurement pipeline may simply be broken**.
 
-Cần kiểm tra `up`/heartbeat/expected source inventory, độ trễ ingestion, audit ở bên thứ ba, IdP và domain outcomes. Khi không đủ quan sát, ghi `UNKNOWN/OBSERVABILITY_DEGRADED` với owner và phương án kiểm chứng khác; không ghi “contained” chắc chắn.
+Check `up`/heartbeats/expected source inventory, ingestion lag, third-party audits, IdP, and domain outcomes. When visibility is insufficient, record `UNKNOWN/OBSERVABILITY_DEGRADED` with an owner and alternate verification plan; never mark "contained" with false certainty.
 
-### 17.3. Ví dụ cảnh báo telemetry có kiểm tra riêng
+### 17.3. Telemetry Alert Example With Dedicated Checks
 
 ```promql
-# Ví dụ minh họa: nguồn audit cần heartbeat liên tục.
+# Illustrative example: audit source requires continuous heartbeat.
 time() -
 security_audit_heartbeat_timestamp_seconds{
   environment="production",
@@ -561,7 +561,7 @@ security_audit_heartbeat_timestamp_seconds{
 ```
 
 ```promql
-# Bổ sung kiểm tra hoàn toàn không có mẫu trong 10 phút.
+# Supplemental check for complete absence of samples over 10 minutes.
 absent_over_time(
   security_audit_heartbeat_timestamp_seconds{
     environment="production",
@@ -570,477 +570,477 @@ absent_over_time(
 )
 ```
 
-Một `absent_over_time` cho toàn nguồn không phát hiện thiếu một region khi các region khác còn dữ liệu. Cần inventory kỳ vọng và kiểm tra từng nhóm. Các ngưỡng chỉ minh họa; quy trình sản xuất phụ thuộc tần suất log, retention và độ trễ có thể chấp nhận.
+A single source-wide `absent_over_time` misses one dark region while others keep reporting. Maintain expected inventory and check per group. Thresholds are illustrative; production rules depend on log cadence, retention, and acceptable lag.
 
-## 18. Kế hoạch thay đổi kiểm soát: chuẩn bị, thực thi, giám sát, đánh giá lại
+## 18. Control Change Plan: Prepare, Execute, Monitor, Re-Evaluate
 
-### 18.1. Bốn giai đoạn
+### 18.1. Four Phases
 
-**A. Chuẩn bị có điều kiện**
+**A. Conditional Preparation**
 
-- Chốt dấu hiệu, rủi ro và mục tiêu containment.
-- Thu hẹp phạm vi theo principal/action/resource/session/failure domain.
-- Kiểm tra owner, approval và evidence cần giữ.
-- Xác định expected-denied và expected-allowed flows.
-- Lập ngưỡng dừng/mở rộng containment.
-- Chuẩn bị đối soát state, rollback/fallback an toàn và kênh dự phòng.
+- Lock signals, risk, and containment goals.
+- Narrow scope by principal/action/resource/session/failure domain.
+- Verify owners, approvals, and evidence to preserve.
+- Define expected-denied and expected-allowed flows.
+- Set thresholds to halt or expand containment.
+- Prepare state reconciliation, safe rollback/fallback, and backup comms.
 
-**B. Thực thi có kiểm soát**
+**B. Controlled Execution**
 
-- Người được ủy quyền thực hiện theo runbook/approved change.
-- Ghi timestamp, change ID, policy diff đã làm sạch, người thực thi.
-- Kiểm tra change thực sự có hiệu lực theo control plane.
-- Nếu tác động ngay tới thanh toán/dữ liệu, phối hợp domain owner xử lý luồng đang chạy.
+- Authorized executor follows runbook/approved change.
+- Log timestamps, change ID, sanitized policy diff, and executor.
+- Verify the change actually took effect in the control plane.
+- If payments/data are immediately affected, coordinate with domain owners on in-flight work.
 
-**C. Giám sát sau hạn chế**
+**C. Post-Restriction Monitoring**
 
-- Security xác minh không còn hành vi nghi vấn qua nguồn đủ tin cậy.
-- SRE kiểm tra SLI, synthetic và backlog theo cohort.
-- IAM/Platform kiểm tra session/role/credential tương đương.
-- Evidence Lead xác nhận log và trạng thái chứng cứ.
-- IC cập nhật trạng thái và quyết định giữ/mở rộng/điều chỉnh.
+- Security verifies suspicious activity ceased across trusted sources.
+- SRE verifies SLIs, synthetics, and backlogs by cohort.
+- IAM/Platform checks equivalent sessions/roles/credentials.
+- Evidence Lead confirms log and evidence status.
+- IC updates status and decides whether to hold, expand, or adjust.
 
-**D. Đánh giá lại**
+**D. Re-Evaluation**
 
-- Nếu rủi ro vẫn tiếp diễn, mở rộng containment hoặc thay chiến lược theo thẩm quyền.
-- Nếu service suy giảm không chấp nhận được, tìm đường hợp lệ khác **không nới quyền nguy hiểm**.
-- Nếu nghi vấn được giải thích hợp lệ, Security xác nhận điều kiện nới quyền hoặc thay bằng thiết kế quyền chặt hơn.
-- Ghi điều đã học, action items và bài diễn tập.
+- If risk persists, expand containment or shift strategy per authority.
+- If service degradation is unacceptable, find another valid path **without relaxing dangerous permissions**.
+- If suspicion is legitimately explained, Security defines reopening conditions or replaces with tighter permission design.
+- Record lessons, action items, and drills.
 
-### 18.2. Decision gate trước và sau thay đổi
+### 18.2. Pre- and Post-Change Decision Gates
 
-| Cổng | Trước change | Sau change |
+| Gate | Pre-Change | Post-Change |
 | --- | --- | --- |
-| **Authorization** | Có quyền phê duyệt đúng scope? | Audit xác nhận ai đã làm gì |
-| **Threat** | Năng lực gây hại nào cần chặn? | Năng lực đó thực sự không còn? |
-| **Service** | Workflow hợp lệ nào phụ thuộc quyền này? | Workflow vẫn hoạt động đúng? |
-| **Data** | Có pending/replication/backup? | Không thiếu/trùng/sai dữ liệu? |
-| **Evidence** | Cần giữ gì trước thay đổi? | Bằng chứng và gaps được ghi? |
-| **Telemetry** | Nguồn đo có đủ tin không? | Có log mới và alert delivery hoạt động? |
-| **Rollback** | Có phương án fallback không tái mở risk? | Việc nới quyền được kiểm soát thế nào? |
+| **Authorization** | Proper approval for exact scope? | Audit confirms who did what |
+| **Threat** | Which harmful capability needs blocking? | Is that capability truly gone? |
+| **Service** | Which valid workflows depend on this privilege? | Do workflows still operate properly? |
+| **Data** | Pending items/replication/backups affected? | No missing/duplicate/corrupted data? |
+| **Evidence** | What must be captured beforehand? | Evidence and gaps documented? |
+| **Telemetry** | Are measurement sources trustworthy? | Fresh logs and working alert delivery? |
+| **Rollback** | Fallback plan without reopening risk? | How is permission reopening governed? |
 
-## 19. SLO, RTO/RPO và giá của một biện pháp hạn chế
+## 19. SLOs, RTO/RPO, and the Price of a Restriction Measure
 
-### 19.1. Đừng lấy SLO xanh làm lý do không containment
+### 19.1. Do Not Use Green SLOs to Delay Containment
 
-Một credential có quyền đọc dữ liệu khách hàng có thể đang bị sử dụng trái phép mà API vẫn trả HTTP 200. Confidentiality có thể bị ảnh hưởng dù availability và latency đạt. Với rủi ro dữ liệu/sai quyền, severity không thể quyết định chỉ bằng tỷ lệ HTTP 5xx.
+A credential able to read customer data may be actively abused while APIs return HTTP 200. Confidentiality can suffer despite meeting availability and latency targets. For data/permission risks, severity cannot be decided from HTTP 5xx rates alone.
 
-### 19.2. Đừng bỏ qua người dùng khi containment
+### 19.2. Do Not Ignore Users During Containment
 
-Ngược lại, một restriction quá rộng có thể tạo outage, khiến hàng nghìn giao dịch pending. Cần mô tả:
+Conversely, overly broad restrictions can trigger outages leaving thousands of transactions pending. Document:
 
-- Hành trình bị tác động.
-- Số thao tác/giao dịch **có nguy cơ**, tách khỏi số đã thất bại.
-- Thời hạn xử lý của batch/webhook/payment.
-- Retry/idempotency, dữ liệu nhất quán, queue và DLQ.
-- Workaround an toàn, failover đã kiểm tra và kênh hỗ trợ.
+- Affected journeys.
+- Operations/transactions **at risk**, separated from confirmed failures.
+- Processing deadlines for batches/webhooks/payments.
+- Retry/idempotency, data consistency, queues, and DLQs.
+- Safe workarounds, tested failovers, and support channels.
 
-Nếu cần vượt **Recovery Time Objective (RTO)** vì chưa có đường sạch an toàn, IC phối hợp business owner và Security giải thích trade-off, ghi quyết định nhận rủi ro theo policy. **RTO là mục tiêu phục hồi, không phải quyền tự nới lại truy cập chưa được clearance.**
+If **Recovery Time Objective (RTO)** must be breached because no clean safe path exists yet, the IC coordinates with business owners and Security to explain trade-offs and log policy-compliant risk acceptance. **RTO is a recovery goal, not authorization to restore uncleared permissions.**
 
-### 19.3. Ví dụ định lượng
+### 19.3. Quantitative Example
 
-Giả sử hạn chế role dùng chung khiến invoice worker không thể hoàn tất job trong 20 phút. Baseline có 50 hóa đơn/phút, trong khi hệ tiếp tục nhận đầu vào với cùng tốc độ.
+Suppose restricting a shared role prevents an invoice worker from finishing jobs for 20 minutes. Baseline is 50 invoices/minute while ingress continues at the same rate:
 
 \[
-50\times20=1.000
+50\times20=1{,}000
 \]
 
-Có thể có **tối đa khoảng 1.000 hóa đơn cần theo dõi trong cửa sổ**, theo giả định đơn giản không có failover hay xử lý từ luồng khác. Không có nghĩa 1.000 hóa đơn đã mất hoặc đã phát hành trùng. Cần dùng ledger, operation IDs, state machine và source-of-truth để đo pending thực, đối soát và replay an toàn.
+Up to **roughly 1,000 invoices need tracking in the window**, under the simple assumption of no failover or alternate processing. That does not mean 1,000 invoices are lost or duplicated. Use ledgers, operation IDs, state machines, and sources of truth to measure true pending counts, reconcile, and replay safely.
 
-Nếu có 60 hóa đơn đã được xử lý qua worker dự phòng, tập chưa hoàn tất theo phép đếm lý tưởng là \(1.000-60=940\), nhưng chỉ hợp lệ khi hai tập cùng cohort/cutoff và không trùng operation ID. Dữ liệu thật có thể cần loại retry và bản ghi đến muộn.
+If 60 invoices cleared through a backup worker, the ideal-count unfinished set is \(1{,}000-60=940\), valid only when both sets share the same cohort/cutoff and have no duplicate operation IDs. Real data may require filtering retries and late-arriving records.
 
-## 20. Tình huống đặc biệt: hạn chế quyền khi tài nguyên còn chịu tác động
+## 20. Special Scenarios: Restricting Permissions While Resources Are Active
 
-### 20.1. Service đang thực hiện giao dịch
+### 20.1. Services Executing Live Transactions
 
-Nếu một worker đang giữ thao tác in-flight, hạn chế credential có thể làm gián đoạn commit. Trước action, khi **còn đủ thời gian an toàn**, xác định:
+If a worker holds in-flight operations, restricting credentials can interrupt commits. Prior to action, when **safe time allows**, check:
 
-- Giao dịch đã qua bước nào: received, authorized, settled, published, acknowledged?
-- Có checkpoint hoặc durable ledger không?
-- Retry có idempotency key và timeout phù hợp không?
-- Nếu consumer dừng, broker có redeliver và tác động gì?
-- Có thể tạm ngừng **nhận việc mới** rồi xử lý job tồn theo quyền hợp lệ khác?
-- Có chứng cứ volatile/security cần giữ không?
-- Có khả năng hành vi nguy hiểm tiếp diễn trong thời gian chờ?
+- Which stage transactions reached: received, authorized, settled, published, acknowledged?
+- Do checkpoints or durable ledgers exist?
+- Do retries use proper idempotency keys and timeouts?
+- If consumers stop, will brokers redeliver and with what effect?
+- Can we pause **new job intake** and process existing jobs under another valid permission?
+- Is there volatile/security evidence to preserve?
+- Could harmful behavior continue while waiting?
 
-Không dùng yêu cầu “drain cho xong” để trì hoãn containment nếu Security xác định nguy cơ cao đang tiếp diễn; có thể cần chấp nhận tác động và đối soát sau.
+Never use "let it finish draining" to stall containment when Security assesses high ongoing risk; accepting impact and reconciling afterward may be required.
 
-### 20.2. Backup và recovery dependencies
+### 20.2. Backup and Recovery Dependencies
 
-Nếu role bị hạn chế cấp quyền cho backup hoặc KMS, hậu quả có thể chưa thấy trong phút đầu nhưng sẽ xuất hiện khi cần restore. Phải kiểm tra **khả năng backup/restore và tính toàn vẹn dữ liệu** sau control, đồng thời không mở rộng lại quyền chỉ để “cho backup xanh” nếu vẫn có rủi ro bảo mật.
+If a restricted role also grants backup or KMS permissions, consequences may be invisible in minute one yet surface during restore. Check **backup/restore capability and data integrity** after applying controls, and never reopen permissions merely to "keep backups green" if security risk remains.
 
-### 20.3. Điểm thất bại chung
+### 20.3. Single Points of Failure
 
-Một service account, identity provider, network segment hoặc resource policy dùng cho nhiều hệ có thể biến containment thành **single-point-of-failure**. Trong postmortem, ưu tiên tách danh tính/tenant, least privilege, giảm coupling và test việc revoke một credential trong môi trường an toàn.
+A shared service account, identity provider, network segment, or resource policy across systems turns containment into a **single point of failure**. In postmortems, prioritize splitting identities/tenants, enforcing least privilege, reducing coupling, and testing credential revocation in safe environments.
 
-## 21. Case study A: credential thanh toán bị nghi lạm dụng
+## 21. Case Study A: Suspected Payment Credential Abuse
 
-### 21.1. Bối cảnh giả định
+### 21.1. Hypothetical Background
 
-Một hệ thanh toán sử dụng service account `payments-automation` để xử lý callback, đọc secret cần cho provider B và chạy reconciliation batch. Cloud audit cho thấy tài khoản này thay trust policy và đọc một nhóm secret ngoài phạm vi đã được phê duyệt. Checkout đang hoạt động; SLI ngắn hạn vẫn xanh. Tất cả mốc và con số dưới đây **là dữ liệu học tập giả định**.
+A payment system uses service account `payments-automation` to process callbacks, read secrets for provider B, and run reconciliation batches. Cloud audits show it changed trust policies and read a secret group outside approved scope. Checkout keeps running; short-term SLIs stay green. All timestamps and numbers below **are hypothetical training data**.
 
-| Mốc UTC | Quan sát | Quyết định hoặc điều chưa biết |
+| UTC Milestone | Observation | Decision or Unknown |
 | --- | --- | --- |
-| **09:00** | Baseline checkout: 2.000 giao dịch/10 phút, completion đạt mục tiêu | Hợp đồng nghiệp vụ ban đầu |
-| **09:04** | Audit ghi role trust policy thay đổi ngoài change window | Cần xác minh actor và quyền hiệu lực |
-| **09:06** | Principal đọc nhóm secret nhạy cảm không thuộc job chuẩn | Security risk cao; chưa kết luận data leak |
-| **09:08** | Alert tương quan tới Security triage, kèm audit references | `detected_at` theo policy; giữ nguồn |
-| **09:10** | Security ACK, gọi Payments SRE/IAM owner | Hai luồng phối hợp |
-| **09:12** | Ops thấy role đang dùng bởi callback và invoice batch | Không revoke rộng thiếu kiểm soát |
-| **09:14** | SIL/IC xác định hoạt động có thể còn tiếp diễn | Cân nhắc containment khẩn theo quyền |
-| **09:16** | Đối chiếu role cho thấy quyền tạo role và đọc secret ngoài mục đích | Lựa chọn scope cần chặn |
-| **09:18** | Security và IAM owner phê duyệt restriction theo principal/action/resource và rà session | Ghi change, bằng chứng và owner |
-| **09:22** | Effective restriction được kiểm chứng; audit còn mới | Không chỉ dựa vào “policy applied” |
-| **09:25** | Synthetic callback provider B pass; batch invoice giảm throughput | Tác động nghiệp vụ riêng cần xử lý |
-| **09:32** | Invoice batch được chuyển sang identity đã kiểm tra quyền tối thiểu | Không nới credential nghi vấn |
-| **09:45** | Audit không còn hoạt động bị nghi trong phạm vi đã kiểm tra | Containment được xác minh trong phạm vi |
-| **10:05** | Reconciliation hoàn tất các giao dịch pending và dữ liệu liên quan | Service recovery có chứng cứ |
-| **Sau đó** | Security tiếp tục đánh giá credentials, artifacts và dữ liệu | Không tự kết luận toàn bộ investigation đã xong |
+| **09:00** | Checkout baseline: 2,000 transactions/10 min, completion meets target | Initial business baseline |
+| **09:04** | Audit logs role trust policy edited outside change window | Must verify actor and effective permissions |
+| **09:06** | Principal reads sensitive secret group unrelated to standard job | High security risk; do not conclude data leak yet |
+| **09:08** | Correlated alert hits Security triage with audit references | `detected_at` per policy; retain sources |
+| **09:10** | Security ACKs, pages Payments SRE/IAM owner | Two coordinated workstreams |
+| **09:12** | Ops sees role shared by callbacks and invoice batch | Avoid uncontrolled broad revocation |
+| **09:14** | SIL/IC assess activity may still be ongoing | Weigh emergency restriction under authority |
+| **09:16** | Role review shows role-creation and out-of-purpose secret read rights | Select actions/resources to block |
+| **09:18** | Security and IAM owner approve restriction by principal/action/resource and review sessions | Log change, evidence, and owner |
+| **09:22** | Effective restriction verified; audits remain fresh | Do not rely solely on "policy applied" |
+| **09:25** | Provider B synthetic callbacks pass; invoice batch throughput drops | Separate business impact requiring handling |
+| **09:32** | Invoice batch moved to a verified least-privilege identity | Do not relax suspect credential |
+| **09:45** | Audits show no further suspect activity in checked scope | Containment verified within scope |
+| **10:05** | Reconciliation clears pending transactions and related data | Evidence-backed service recovery |
+| **Later** | Security continues evaluating credentials, artifacts, and data | Do not declare full investigation complete |
 
-### 21.2. Phân biệt ba phương án
+### 21.2. Comparing Three Approaches
 
-**Phương án A — Khóa cả account production:** Có thể giảm rủi ro nhanh nhưng nguy cơ outage, mất backup/telemetry hoặc ảnh hưởng unrelated services lớn. Nếu role có khả năng lan rộng khó kiểm soát và sự kiện đang nguy hiểm, đây vẫn có thể là lựa chọn khẩn đúng.
+**Option A — Lock the entire production account:** Quickly reduces risk yet brings high risk of outage, broken backups/telemetry, and collateral impact on unrelated services. If the role threatens uncontrollable lateral spread and harm is severe, this can still be the right emergency call.
 
-**Phương án B — Chỉ đổi mật khẩu nhưng giữ session/role hiện hành:** Có thể không chặn access key, role assumption hoặc phiên đã cấp theo cơ chế thực tế. Không nên coi là containment hoàn chỉnh nếu chưa xác minh effective rights.
+**Option B — Change password only while keeping active sessions/roles:** May fail to block access keys, role assumptions, or issued sessions depending on mechanics. Never treat as complete containment without checking effective rights.
 
-**Phương án C — Restriction có scope, rà soát quyền gián tiếp và phục hồi luồng hợp lệ bằng identity sạch:** Giảm blast radius của biện pháp, giữ được quyền cần cho nghiệp vụ mà vẫn chặn năng lực nguy hiểm. Cần chứng minh coverage và không có đường tương đương; nếu không đủ an toàn, phải mở rộng containment.
+**Option C — Scoped restriction, indirect permission review, and clean-identity recovery for valid flows:** Shrinks containment blast radius, preserving business-critical rights while blocking harmful capabilities. Requires proving coverage and zero equivalent paths; if insufficient, expand containment.
 
-### 21.3. Kết quả muốn thấy
+### 21.3. Desired Outcomes
 
-- Hành động IAM/secret bị nghi không còn thực thi được trong phạm vi cần ngăn.
-- Session, credential và trust relationships liên quan đã được đánh giá.
-- Synthetic payment callback và domain outcomes đủ điều kiện đạt.
-- Invoice backlog được đối soát và không có retry/charge trùng trong phạm vi kiểm tra.
-- Audit đủ mới, gồm nguồn ngoài cùng failure domain nếu khả thi.
-- Evidence và decision log được lưu, investigation/notification có owner.
+- Suspect IAM/secret actions can no longer execute within targeted scope.
+- Related sessions, credentials, and trust relationships assessed.
+- Synthetic payment callbacks and domain outcomes pass.
+- Invoice backlog reconciled with zero duplicate retries/charges in verified scope.
+- Fresh audits including sources outside the same failure domain where feasible.
+- Evidence and decision logs stored; investigation/notifications have owners.
 
-### 21.4. Những lỗi nên đưa vào postmortem
+### 21.4. Systemic Flaws to Put in the Postmortem
 
-- Account dùng chung tạo blast radius lớn.
-- Inventory dependency credential không đủ, phải tìm thủ công.
-- Không có bài thử controlled revoke trên staging.
-- Rõ ràng SLI không đo confidentiality.
-- Rule IAM alert thiếu liên kết change approval hoặc thiếu owner.
-- Không có expected audit sources, khiến “không thấy log xấu” gây hiểu nhầm.
-- Quy trình mở lại quyền chưa có security clearance và phép kiểm tra denied/allowed.
+- Shared account created oversized blast radius.
+- Inadequate credential dependency inventory forced manual discovery.
+- No controlled revocation tests in staging.
+- SLIs clearly failed to measure confidentiality.
+- IAM alert rules lacked change-approval linkage or owners.
+- Missing expected audit sources made "no bad logs" misleading.
+- Permission reopening lacked security clearance and deny/allow tests.
 
-Không quy lỗi cho on-call về quyết định được đưa ra dưới thông tin thiếu; tập trung cải tiến kiểm soát và điều kiện cho lần sau.
+Never blame on-call responders for decisions made under missing data; focus on improving controls and conditions for next time.
 
-## 22. Case study B: containment network gây lỗi một vùng
+## 22. Case Study B: Network Containment Breaking One Region
 
-### 22.1. Bối cảnh giả định
+### 22.1. Hypothetical Background
 
-Runtime detection cho thấy egress bất thường từ cluster `region-c`. Đội trực network đề xuất chặn toàn bộ egress của cluster. Hệ trong vùng còn cung cấp callback của đối tác và truy vấn DNS cho workload; chặn rộng có thể làm các giao dịch hoàn tất chậm.
+Runtime detection spots anomalous egress from cluster `region-c`. On-call networking proposes blocking all cluster egress. Yet the region relies on egress for partner callbacks and workload DNS; blanket blocking could stall transaction completion.
 
-| Mốc UTC | Tín hiệu | Hành động phối hợp |
+| UTC Milestone | Signal | Coordinated Action |
 | --- | --- | --- |
-| **14:00** | Runtime alert và network flow anomaly ở một nhóm pod | Ghi principal, destination class, evidence |
-| **14:03** | Security xem xét threat context; chưa xác định mọi pod bị ảnh hưởng | Không tự kết luận toàn vùng bị chiếm |
-| **14:05** | Ops chỉ ra DNS, payment callback, queue broker phụ thuộc egress | Đánh giá blast radius của biện pháp |
-| **14:07** | IC triệu tập SIL, Platform/Network và Payments owner | Chốt severity/rủi ro và quyền hành động |
-| **14:10** | Có bằng chứng rủi ro tiếp diễn ở một service account cụ thể | Hạn chế quyền và đường liên quan nếu đủ hiệu lực |
-| **14:13** | Phương án hạn chế theo workload được duyệt, có fallback nếu thất bại | Giữ đường kiểm chứng ngoài |
-| **14:17** | Không còn egress rủi ro ở scope; synthetic API vùng pass | Security/Service check ban đầu |
-| **14:20** | Callback provider B thất bại một phần do thay đổi network policy | Mở issue tác động ngoài mong đợi |
-| **14:23** | Ops chỉnh policy theo exception cụ thể được phê duyệt, không nới lại đường rủi ro | Ghi rationale và owner |
-| **14:32** | Synthetic provider B và domain completion phục hồi | Không quên pending transactions |
-| **15:00** | Đối soát pending và security audit đầy đủ trong phạm vi | Chuyển sang monitoring/recovery |
+| **14:00** | Runtime alert and network flow anomaly on a pod group | Record principal, destination class, evidence |
+| **14:03** | Security checks threat context; not all pods proven affected | Do not conclude whole region is compromised |
+| **14:05** | Ops flags DNS, payment callbacks, queue brokers depend on egress | Assess containment blast radius |
+| **14:07** | IC convenes SIL, Platform/Network, and Payments owner | Set severity/risk and action authority |
+| **14:10** | Evidence of ongoing risk on a specific service account | Restrict related permissions and paths if effective |
+| **14:13** | Workload-scoped restriction approved with fallback on failure | Maintain external verification paths |
+| **14:17** | Risky egress gone in scope; regional API synthetics pass | Initial Security/Service check |
+| **14:20** | Provider B callbacks partially fail due to network policy change | Open unintended-impact track |
+| **14:23** | Ops tunes policy with specific approved exception without reopening risky path | Record rationale and owner |
+| **14:32** | Provider B synthetics and domain completion recover | Do not forget pending transactions |
+| **15:00** | Pending items reconciled and full security audits checked in scope | Transition to monitoring/recovery |
 
-### 22.2. Bài học
+### 22.2. Lessons
 
-- Một network control có thể **chặn cả traffic hợp lệ** dù rule tưởng chỉ tác động đến “external”.
-- Synthetic nội bộ không thay thế synthetic end-to-end qua provider và DNS/TLS thật.
-- Exception phải **hẹp, có review và được duyệt**, không tạo allow-all để khôi phục nhanh.
-- Nếu rủi ro cao và không chặn hẹp hiệu quả, việc chặn cả cluster có thể là quyết định đúng; cần ghi tác động và thực hiện kế hoạch bảo vệ người dùng.
-- Dữ liệu đã được gửi/đọc trước khi containment không thể “thu hồi” chỉ bằng chặn egress; investigation và nghĩa vụ liên quan vẫn có thể tiếp tục.
+- A network control can **block legitimate traffic** even when rules appear to target only "external" flows.
+- Internal synthetics do not replace E2E synthetics hitting real providers and DNS/TLS.
+- Exceptions must be **narrow, reviewed, and approved**—never apply allow-all for fast recovery.
+- Under high risk when narrow blocks fail, blocking an entire cluster can be the right call; log impact and run user protection plans.
+- Data sent/read prior to containment cannot be "recalled" merely by blocking egress; investigation and obligations can still continue.
 
-## 23. Phân cấp tác động và thông tin trong Incident Command
+## 23. Impact Severity and Information in Incident Command
 
-### 23.1. Severity phải xét cả hậu quả bảo mật lẫn vận hành
+### 23.1. Severity Must Weigh Both Security and Operational Consequences
 
-Một hành vi lạm dụng quyền đọc dữ liệu có thể nghiêm trọng dù chỉ một user liên quan và không có 5xx. Một restriction làm outage một vùng có thể khiến severity vận hành tăng, dù rủi ro bảo mật đã được chặn.
+Abuse of data-read privileges can be critical even with one user and zero 5xxs. A restriction causing a regional outage raises operational severity even after security risk is blocked.
 
-IC nên giữ ít nhất các chiều:
+IC should track at least:
 
 - **CIA risk:** confidentiality, integrity, availability.
-- **Current threat:** hành vi đang xảy ra hay chỉ có dấu hiệu lịch sử?
-- **Potential/confirmed scope:** danh tính, dữ liệu, tenant, service, vùng.
-- **Service impact:** SLI, synthetic, số thao tác pending, deadline.
-- **Reversibility:** mức khó khôi phục nếu dữ liệu đã rò rỉ/sai.
+- **Current threat:** ongoing activity or purely historical signs?
+- **Potential/confirmed scope:** identities, data, tenants, services, regions.
+- **Service impact:** SLIs, synthetics, pending operations, deadlines.
+- **Reversibility:** difficulty of recovery if data leaked or was corrupted.
 - **Confidence:** observed, suspected, confirmed, unknown.
-- **Visibility:** logs/alerting đủ đáng tin hay đang thiếu?
+- **Visibility:** are logs/alerting trustworthy or missing?
 
-Từ đó áp dụng **severity policy của tổ chức**, không gán cứng từ một số notification.
+Apply the **organization's severity policy** from there, never hardcoding severity from notification counts.
 
-### 23.2. Mẫu cập nhật nội bộ
+### 23.2. Internal Update Template
 
 ```text
 Incident ID: SEC-2026-018
-Detected: [UTC, nguồn và reference]
+Detected: [UTC, source, and reference]
 Risk: [confidentiality/integrity/availability; current/unknown]
 Observed:
-- [Principal/action/resource/outcome có bằng chứng]
-- [Scope confirmed và potential exposure]
+- [Evidence-backed principal/action/resource/outcome]
+- [Confirmed scope and potential exposure]
 
 Containment:
-- [Thay đổi đã được duyệt, ai thực hiện, thời điểm]
-- [Effective deny đã kiểm chứng trên phạm vi nào]
-- [Các đường tương đương/session còn kiểm tra]
+- [Approved change, executor, timestamp]
+- [Verified effective deny scope]
+- [Equivalent paths/sessions still under check]
 
 Service impact:
-- [SLI/synthetic, pending, data correctness, monitoring coverage]
-- [Workaround hoặc recovery path an toàn]
+- [SLIs/synthetics, pending items, data correctness, monitoring coverage]
+- [Safe workaround or recovery path]
 
 Unknown:
-- [Dữ liệu đã bị truy cập, account/region khác, clock/telemetry gaps]
+- [Data accessed, other accounts/regions, clock/telemetry gaps]
 
 Decisions / next:
-- [Owner/security check, owner/service check, mốc review]
+- [Security check owner, service check owner, review milestone]
 Next update: [UTC/offset]
 ```
 
-### 23.3. Truyền thông bên ngoài
+### 23.3. External Communications
 
-Không tuyên bố đã có rò rỉ dữ liệu chỉ từ alert credential, cũng không khẳng định “không có rò rỉ” vì HTTP 200. Nội dung khách hàng/đối tác do người có thẩm quyền phối hợp Security, Privacy/Legal và Communications duyệt. Tập trung vào **tác động đã xác minh, biện pháp bảo vệ, hướng dẫn hành động an toàn và mốc cập nhật**; tránh tiết lộ secret, thông tin cá nhân hoặc chi tiết có thể gây thêm rủi ro.
+Never declare a data leak solely from a credential alert, nor claim "no leak" because of HTTP 200. Customer/partner messaging is approved by authorized personnel coordinating Security, Privacy/Legal, and Communications. Focus on **verified impact, protective measures, safe user guidance, and update cadence**; avoid leaking secrets, personal data, or details increasing risk.
 
-## 24. Xác nhận hiệu quả containment và phục hồi
+## 24. Confirming Containment and Recovery Effectiveness
 
-### 24.1. Bảng kiểm sau thay đổi
+### 24.1. Post-Change Checklist
 
-| Trục | Điều phải xác minh | Bằng chứng |
+| Axis | What Must Be Verified | Evidence |
 | --- | --- | --- |
-| **Control state** | Policy/credential/session đúng trạng thái dự định | Audit/config snapshot, effective permission view |
-| **Threat blocked** | Năng lực bị nghi không còn được thực hiện trong scope | Authorized deny test, access audit mới |
-| **Equivalent paths** | Không còn trust/credential khác mở lại năng lực đó trong phạm vi | Role/session graph, credential inventory |
-| **Audit integrity** | Logs mới, đủ source/region và pager hoạt động | Collector health, expected inventory, independent canary |
-| **Legitimate access** | Các workflow hợp lệ vẫn truy cập được theo least privilege | Synthetic/controlled access test |
-| **User outcome** | SLI/SLO, end-to-end completion và correctness đạt | Domain metrics, RUM, synthetic, reconciliation |
-| **Residual work** | Backlog, retry, dữ liệu pending, customer support có owner | Ledger, DLQ, ticket, status các job |
-| **Evidence** | Chứng cứ và action log có provenance và quyền truy cập | Evidence manifest, change/decision records |
-| **Security clearance** | Người có thẩm quyền đồng ý giữ/điều chỉnh/nới quyền | SIL decision và scope xác nhận |
-| **Recovery decision** | IC/Operations xác nhận các điều kiện cho service | Timeline, recovery gates |
+| **Control state** | Policies/credentials/sessions match intended state | Audit/config snapshot, effective permission view |
+| **Threat blocked** | Suspected capability can no longer execute in scope | Authorized deny tests, fresh access audits |
+| **Equivalent paths** | No other trusts/credentials reopen that capability in scope | Role/session graph, credential inventory |
+| **Audit integrity** | Fresh logs across all sources/regions and active paging | Collector health, expected inventory, independent canaries |
+| **Legitimate access** | Valid workflows still work under least privilege | Synthetics/controlled access tests |
+| **User outcome** | SLIs/SLOs, E2E completion, and correctness pass | Domain metrics, RUM, synthetics, reconciliation |
+| **Residual work** | Backlogs, retries, pending data, customer support owned | Ledgers, DLQs, tickets, job statuses |
+| **Evidence** | Evidence and action logs have provenance and access controls | Evidence manifests, change/decision records |
+| **Security clearance** | Authorized person concurs on holding/tuning/relaxing permissions | SIL decision and verified scope |
+| **Recovery decision** | IC/Operations confirm service criteria met | Timeline, recovery gates |
 
-### 24.2. Các mốc không nên ghi đè lẫn nhau
+### 24.2. Timestamps That Must Not Overwrite One Another
 
-- `restriction_requested_at`: khi change được đề xuất.
-- `restriction_approved_at`: khi có người ủy quyền.
-- `restriction_applied_at`: khi cấu hình được thực thi.
-- `restriction_effective_at`: khi quyền thực tế bị hạn chế theo kiểm chứng.
-- `security_activity_contained_at`: khi hành vi rủi ro đã được kiểm soát ở phạm vi đã xác minh.
-- `service_impact_ended_at`: khi người dùng không chịu lỗi mới.
-- `residual_cleared_at`: khi job/giao dịch/sai dữ liệu tồn được xử lý.
-- `restriction_reviewed_at`: khi quyết định giữ/nới/đổi containment được xét lại.
-- `incident_closed_at`: khi IC đóng theo policy.
+- `restriction_requested_at`: when the change was proposed.
+- `restriction_approved_at`: when authorized approval was granted.
+- `restriction_applied_at`: when config was executed.
+- `restriction_effective_at`: when permissions were verified actually restricted.
+- `security_activity_contained_at`: when risky behavior was controlled in verified scope.
+- `service_impact_ended_at`: when users stopped seeing new errors.
+- `residual_cleared_at`: when lingering jobs/transactions/corrupted data were cleared.
+- `restriction_reviewed_at`: when the decision to hold/relax/adjust containment was reviewed.
+- `incident_closed_at`: when IC closed per policy.
 
-Các thời điểm này có thể khác nhau, không nhất thiết theo cùng thứ tự giữa mọi loại incident. Không dùng trạng thái “alert resolved” thay cho hiệu lực containment.
+These timestamps may differ and need not follow the same order across every incident type. Never substitute "alert resolved" for containment effectiveness.
 
-## 25. Nới quyền trở lại: cũng phải có phê duyệt
+## 25. Relaxing Permissions Back: Also Requires Approval
 
-Khi một hạn chế làm service suy giảm, áp lực nới quyền trở lại có thể lớn. Nhưng rollback của containment là một **thay đổi bảo mật mới**, không phải thao tác hoàn tác kỹ thuật tự động.
+When a restriction degrades service, pressure to reopen permissions runs high. Yet rolling back containment is a **new security change**, not an automatic technical undo.
 
-### 25.1. Điều kiện mở lại
+### 25.1. Reopening Conditions
 
-1. Security đánh giá **nguyên nhân rủi ro và phạm vi** đủ để quyết định.
-2. Principal/credential/session và trust path không còn nằm trong trạng thái nghi bị lạm dụng chưa kiểm soát.
-3. Có phương án **quyền tối thiểu**, không đơn thuần khôi phục admin policy cũ.
-4. Data owner đã đánh giá tính đúng đắn và rủi ro truy cập nhạy cảm liên quan.
-5. Operations có bằng chứng workflow cần quyền gì và phép thử hợp lệ.
-6. Audit/alerting đủ bao phủ, có owner giám sát sau mở lại.
-7. Người được ủy quyền phê duyệt, ghi change và thời gian.
-8. Có kế hoạch nhanh chóng siết lại nếu phát hiện hành vi tái diễn.
+1. Security assessed **root risk and scope** sufficiently to decide.
+2. Suspect principals/credentials/sessions and trust paths are no longer in uncontrolled abuse status.
+3. A **least-privilege** design exists, rather than merely restoring old admin policies.
+4. Data owner assessed data correctness and related sensitive access risks.
+5. Operations proved which permissions workflows need and provided valid tests.
+6. Audits/alerting cover scope with assigned post-reopening monitoring owners.
+7. Authorized approver signs off, recording change and timestamp.
+8. Rapid re-tightening plan exists if anomalous behavior recurs.
 
-### 25.2. Tạm thời không có nghĩa “không cần chủ sở hữu”
+### 25.2. Temporary Does Not Mean "Ownerless"
 
-Một exception quyền tạm nên có:
+A temporary permission exception requires:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `requestor` | Ai đề xuất nới quyền |
-| `approver` | Ai được phép chấp thuận |
-| `business_justification` | Chức năng cần làm và deadline |
+| `requestor` | Who proposed relaxing permissions |
+| `approver` | Who is authorized to approve |
+| `business_justification` | Required function and deadline |
 | `scope` | Principal/action/resource/environment |
-| `start_at` / `review_by` | Thời gian có hiệu lực và đánh giá lại |
-| `expiry_policy` | Hết hạn tự động chỉ khi an toàn và được duyệt |
-| `monitoring` | Audit/SLI và trigger thu hẹp lại |
-| `owner` | Người chịu trách nhiệm thu hồi và hậu kiểm |
+| `start_at` / `review_by` | Effective window and re-evaluation time |
+| `expiry_policy` | Auto-expiry only when safe and approved |
+| `monitoring` | Audits/SLIs and re-tightening triggers |
+| `owner` | Person responsible for revocation and follow-up review |
 
-Không duy trì allowlist exception vô hạn chỉ vì “đã khắc phục outage”. Sau incident, kiểm tra các quyền khẩn đã cấp và xóa/thu hẹp theo policy.
+Never keep indefinite allowlist exceptions just because "the outage is over." Post-incident, review emergency grants and delete/narrow them per policy.
 
-## 26. Chỉ số đo hiệu quả giới hạn phạm vi
+## 26. Metrics for Measuring Scope-Restriction Effectiveness
 
-Một dự án containment tốt không thể được đánh giá chỉ bằng số role đã khóa. Nên dùng chỉ số cả hai hướng:
+Good containment cannot be measured solely by how many roles were locked. Track metrics in both directions:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| **Time to authorized containment** | Từ detection đến lúc control được phê duyệt/thực thi mất bao lâu? |
-| **Time to effective restriction** | Sau khi apply, bao lâu mới xác minh được năng lực bị nghi bị chặn? |
-| **Coverage of risky access paths** | Có bao nhiêu role/session/credential tương đương đã được đánh giá? |
-| **False block impact** | Có bao nhiêu workflow hợp lệ bị chặn ngoài dự kiến? |
-| **Containment-induced availability impact** | Thời gian và số giao dịch lỗi phát sinh do control? |
-| **Residual access exceptions** | Còn bao nhiêu quyền tạm, owner và expiry/review rõ không? |
-| **Audit/source coverage** | Có log/monitoring đủ từ mọi account/region liên quan? |
-| **Security re-escalation count** | Có phát hiện đường rủi ro mới ngoài scope ban đầu? |
-| **Decision traceability** | Có đủ người duyệt, scope, evidence, rollback và verification? |
-| **Time to safe recovery** | Hành trình người dùng và correctness đạt điều kiện sau containment khi nào? |
+| **Time to authorized containment** | How long from detection to control approval/execution? |
+| **Time to effective restriction** | Post-apply, how long to verify suspected capability is blocked? |
+| **Coverage of risky access paths** | How many equivalent roles/sessions/credentials were evaluated? |
+| **False block impact** | How many legitimate workflows were unexpectedly blocked? |
+| **Containment-induced availability impact** | Duration and failed transactions caused by controls? |
+| **Residual access exceptions** | How many temporary grants remain, with clear owners and expiry/review? |
+| **Audit/source coverage** | Are logs/monitoring complete across relevant accounts/regions? |
+| **Security re-escalation count** | Were new risky paths found outside initial scope? |
+| **Decision traceability** | Are approver, scope, evidence, rollback, and verification recorded? |
+| **Time to safe recovery** | When did user journeys and correctness pass post-containment? |
 
-### 26.1. Một ví dụ tính false-block rate có giới hạn
+### 26.1. Bounded Example of Calculating False-Block Rate
 
-Trong diễn tập staging, 200 request kiểm thử **được phê duyệt và hợp lệ**, 8 request bị policy mới từ chối ngoài dự kiến. Tỷ lệ false block trong **tập thử này**:
+In a staging drill, out of 200 **approved valid test requests**, 8 were unexpectedly denied by the new policy. The false-block rate in **this test set**:
 
 \[
 \frac{8}{200}\times100\%=4\%
 \]
 
-Con số này không tự suy thành 4% người dùng production bị chặn. Tập staging, distribution, token và cache có thể khác; cần kiểm tra cohort, traffic và quy trình test. Nếu một trong 8 request là backup restore tối quan trọng, mức rủi ro có thể lớn hơn một con số tỷ lệ.
+This figure does not automatically extrapolate to 4% of production users blocked. Staging sets, distributions, tokens, and caches differ; examine cohorts, traffic, and test procedures. If one of those 8 requests was a mission-critical backup restore, actual risk outweighs a bare percentage.
 
-Tương tự, 0 false block không chứng minh policy đã chặn được truy cập trái phép; cần phép thử/kiểm chứng **deny** độc lập.
+Likewise, 0 false blocks does not prove the policy blocked unauthorized access; independent **deny** testing is required.
 
-## 27. Bài thực hành: hạn chế quyền mà không khóa cả hệ
+## 27. Exercise: Restricting Permissions Without Locking the Whole System
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Background
 
-Một cloud production có các dịch vụ `checkout`, `inventory`, `reporting`. Service account `automation-prod` dùng chung cho ba dịch vụ. Lúc 16:00 UTC:
+A production cloud runs `checkout`, `inventory`, and `reporting`. Service account `automation-prod` is shared by all three. At 16:00 UTC:
 
-| ID | Bằng chứng | Ngữ cảnh |
+| ID | Evidence | Context |
 | --- | --- | --- |
-| **A** | Cloud audit: role của account có thêm quyền tạo credential lúc 15:48 | Không thấy change approval liên quan |
-| **B** | Identity log: một phiên dùng account từ runner chưa có trong inventory | Có thể runner mới hợp lệ hoặc key bị lộ |
-| **C** | Secret audit: tài khoản đã đọc 12 secret; 5 secret ngoài danh sách reporting cần | Cần kiểm tra đó có phải job khẩn được phép |
-| **D** | Checkout SLI 99,95%, inventory API healthy | Không chứng minh confidentiality an toàn |
-| **E** | Reporting job 300 bản ghi đang chạy, deadline 16:20 | Revoke account rộng có thể làm job pending |
-| **F** | Audit collector region-b mất heartbeat 5 phút | Có khoảng mù; cần kiểm chứng ngoài |
-| **G** | IAM owner xác nhận account được dùng bởi 3 workload, có thể tách identity theo service | Có phương án containment và recovery |
-| **H** | Security nhận alert vào 16:00, SRE ACK 16:03, IC mở incident 16:06 | Các mốc cần giữ riêng |
+| **A** | Cloud audit: account role gained credential-creation privilege at 15:48 | No matching change approval visible |
+| **B** | Identity log: session used account from out-of-inventory runner | Could be valid new runner or leaked key |
+| **C** | Secret audit: account read 12 secrets; 5 outside reporting's list | Need to check if an authorized emergency job |
+| **D** | Checkout SLI 99.95%, inventory API healthy | Does not prove confidentiality safe |
+| **E** | Reporting job with 300 records running, deadline 16:20 | Broad account revoke risks pending job |
+| **F** | Region-b audit collector lost heartbeat for 5 minutes | Blind spot; external check needed |
+| **G** | IAM owner confirms 3 workloads share account; identities can be split | Enables containment and recovery options |
+| **H** | Security alerted at 16:00, SRE ACK 16:03, IC declared 16:06 | Timestamps must stay distinct |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại `observed`, `suspected`, `confirmed` và `unknown`.
-2. Lập bảng **observed scope / potential exposure / containment scope** cho account và ba service.
-3. Đề xuất hai phương án containment khác nhau về phạm vi; nêu điều kiện chọn từng phương án.
-4. Xác định ai phê duyệt, ai thực thi, ai kiểm tra hiệu lực và ai phụ trách dữ liệu tồn.
-5. Liệt kê nguồn chứng cứ phải giữ trước action nếu còn thời gian an toàn.
-6. Thiết kế phép kiểm tra **expected deny** và **expected allow** không phá dữ liệu thật.
-7. Nếu revoke rộng làm 300 reporting records pending, nêu cách đối soát và khôi phục an toàn.
-8. Viết mẫu status update cho IC gồm mức chắc chắn và thời điểm.
-9. Đề xuất cách theo dõi audit region-b khi collector mất heartbeat.
-10. Nêu ba cải tiến và một ca diễn tập sau sự cố.
+1. Classify `observed`, `suspected`, `confirmed`, and `unknown`.
+2. Build an **observed scope / potential exposure / containment scope** table for the account and three services.
+3. Propose two containment options differing in scope; state criteria for choosing each.
+4. Identify who approves, executes, verifies effectiveness, and owns residual data.
+5. List evidence sources to preserve pre-action if safe time permits.
+6. Design **expected deny** and **expected allow** checks without corrupting live data.
+7. If broad revocation leaves 300 reporting records pending, describe safe reconciliation and recovery.
+8. Write a status update template for IC including confidence levels and timestamps.
+9. Propose how to track `region-b` audits while the collector lacks heartbeats.
+10. Suggest three post-incident improvements and one drill scenario.
 
-### 27.2. Gợi ý lời giải
+### 27.2. Suggested Solutions
 
-**Câu 1:** A–C là sự kiện audit/identity có liên quan và đáng nghi; D là dữ liệu availability không bác bỏ lạm dụng; E là dependency nghiệp vụ; F là observability degraded. Chưa xác nhận credential bị lấy hoặc secret bị xuất ra ngoài; chưa biết runner có approval, session còn hiệu lực, region-b có sự kiện nào bị mất và quyền tương đương khác.
+**Question 1:** A–C are related, suspicious audit/identity events; D is availability data that does not refute abuse; E is business dependency; F is degraded observability. Credential theft or data exfiltration is not yet confirmed; unknowns include runner approval, active sessions, missing `region-b` events, and equivalent permissions.
 
-**Câu 2:** Observed scope gồm role/secret và phiên được ghi trong A–C; potential exposure gồm mọi resource account thực sự có quyền chạm tới, đặc biệt trust và session liên quan; containment scope phải được chọn dựa trên policy và khả năng thực thi hiệu quả. Không tự kết luận checkout/inventory đã bị compromise chỉ vì account chung.
+**Question 2:** Observed scope covers roles/secrets and sessions logged in A–C; potential exposure covers all resources the account can technically reach, especially linked trusts and sessions; containment scope must align with policy and effective enforcement. Never conclude checkout/inventory are compromised solely due to the shared account.
 
-**Câu 3:**
+**Question 3:**
 
-- *Phương án hẹp:* hạn chế quyền tạo credential/đọc secret ngoài purpose, kiểm tra session/role tương đương, tách identity sạch cho reporting. Chỉ chọn nếu Security đánh giá đã cắt năng lực gây hại và audit đủ để xác minh.
-- *Phương án rộng:* revoke toàn account/session và tạm dừng job liên quan nếu rủi ro tiếp diễn lớn hoặc không thể đảm bảo containment hẹp. Phải chấp nhận tác động và có kế hoạch đối soát.
-- Phương án nào đúng tùy **mức nguy hiểm đang diễn ra, độ tin cậy chứng cứ, hiệu lực kiểm soát và quyền quyết định**, không có lựa chọn cố định.
+- *Narrow option:* block credential creation and out-of-purpose secret reads, review equivalent sessions/roles, move reporting to a clean identity. Choose only if Security assesses harmful capability is severed and audits suffice to verify.
+- *Broad option:* revoke the entire account/sessions and pause related jobs if ongoing risk is high or narrow containment cannot be assured. Accept service impact with a reconciliation plan.
+- Which fits depends on **ongoing harm level, evidence reliability, control effectiveness, and decision authority**, not a fixed rule.
 
-**Câu 4:** SIL phê duyệt rủi ro/control theo policy, IAM owner đánh giá và thực thi, SRE cung cấp dependency và khôi phục service, data owner đối soát reporting, Evidence Lead giữ chứng cứ, IC điều phối severity và trạng thái. Emergency authority chỉ theo ủy quyền có sẵn.
+**Question 4:** SIL approves risk/controls per policy, IAM owner evaluates and executes, SRE maps dependencies and restores services, data owner reconciles reporting, Evidence Lead preserves evidence, IC aligns severity and status. Emergency authority applies only within pre-delegated scope.
 
-**Câu 5:** Lưu IAM/IdP/secret audit source references, role diff, token/session issuance, runner inventory, change records, workflow/provenance, collector health và kết quả nghiệp vụ. Thu thập theo playbook, phân quyền và audit; không copy secret gốc.
+**Question 5:** Save IAM/IdP/secret audit source refs, role diffs, token/session issuance, runner inventory, change records, workflows/provenance, collector health, and business outcomes. Collect per playbook with access controls and auditing; never copy raw secrets.
 
-**Câu 6:** Dùng principal và resource kiểm thử được cấp phép, xác nhận hành động đã chặn trả deny, hành động hợp lệ trả allow; dùng audit/policy simulator nếu không thể test trực tiếp an toàn. Kiểm tra nguồn log còn mới và bao phủ region-a/b.
+**Question 6:** Use authorized test principals and resources confirming blocked actions return deny and valid actions return allow; use audit/policy simulators if safe direct testing is impossible. Confirm fresh logs covering both `region-a` and `region-b`.
 
-**Câu 7:** Không xóa hàng đợi hoặc retry mù quáng. Đối soát 300 record theo business IDs, trạng thái commit, cutoff và idempotency; dùng clean identity được duyệt để tiếp tục, đánh giá deadline và thông báo nếu chậm.
+**Question 7:** Do not clear queues or blindly retry. Reconcile 300 records by business IDs, commit status, cutoffs, and idempotency; continue via an approved clean identity, assessing deadlines and notifying if delayed.
 
-**Câu 8:** Ghi detected 16:00, SRE ACK 16:03, declared 16:06; observed IAM/secret changes, suspected credential misuse, chưa xác minh leak; scope đã kiểm tra/đang kiểm tra, action được duyệt, owner và next update.
+**Question 8:** Record detected 16:00, SRE ACK 16:03, declared 16:06; observed IAM/secret changes, suspected credential misuse, unverified leak; checked/unchecked scope, approved actions, owners, and next update.
 
-**Câu 9:** Đánh dấu UNKNOWN cho region-b, kiểm tra expected sources/ingestion delay và audit cloud/IdP độc lập, owner phục hồi collector. Không tuyên bố “activity stopped” nếu chính nguồn cần kiểm tra đang im lặng.
+**Question 9:** Mark `UNKNOWN` for `region-b`, check expected sources/ingestion lag and independent cloud/IdP audits, assign collector recovery owner. Never declare "activity stopped" while the target region's log source is silent.
 
-**Câu 10:** Tách service accounts, thử revoke/rotation cùng dependency map, tăng guard IAM change approval và audit coverage; diễn tập trong staging “role chung bị nghi lộ đúng lúc reporting deadline, monitoring một region mất”.
+**Question 10:** Split service accounts, test revoke/rotation alongside dependency maps, strengthen IAM approval guards and audit coverage; stage a drill where "shared role suspected exposed right at reporting deadline while one region's monitoring drops."
 
-### 27.3. Tiêu chí chấm bài thực hành
+### 27.3. Practice Grading Rubric
 
-| Năng lực | Chưa đạt | Đạt |
+| Competency | Needs Improvement | Meets Expectations |
 | --- | --- | --- |
-| Scope | Khóa tất cả hoặc không làm gì theo cảm tính | So sánh observed/potential/containment và các đường tương đương |
-| Authority | “Ai có quyền máy thì làm” | Người đề xuất, phê duyệt, thực thi, xác minh rõ |
-| Security | Chỉ kiểm tra policy đã update | Xác minh effective deny, session/role khác, audit đầy đủ |
-| Reliability | Chỉ nhìn HTTP 200 | Synthetic, domain outcomes, pending và backup |
-| Evidence | Không lưu mốc/nguồn | Reference, provenance, timeline, chain of custody theo policy |
-| Communications | Khẳng định breach hoặc an toàn khi chưa có chứng cứ | Tách observed/suspected/unknown, phạm vi và mốc cập nhật |
-| Reopen | Tự nới quyền khi service lỗi | Security clearance, least privilege, approval và giám sát |
+| Scope | Lock everything or do nothing by gut feel | Compares observed/potential/containment and equivalent paths |
+| Authority | "Whoever has CLI access does it" | Clear proposer, approver, executor, verifier |
+| Security | Checks only that policy updated | Verifies effective deny, other sessions/roles, complete audits |
+| Reliability | Looks only at HTTP 200 | Synthetics, domain outcomes, pending items, and backups |
+| Evidence | Omits timestamps/sources | References, provenance, timeline, chain of custody per policy |
+| Communications | Claims breach or safety without evidence | Separates observed/suspected/unknown, scope, and update cadence |
+| Reopen | Re-relaxes permissions on service error | Security clearance, least privilege, approval, and monitoring |
 
-## 28. Runbook: giới hạn truy cập theo quy trình được phê duyệt
+## 28. Runbook: Restricting Access Through Approved Procedures
 
 ```text
 TRIGGER
-- Credential, identity, IAM, secret, data access, workload hoặc CI/CD
-  có dấu hiệu trái policy và có nguy cơ tiếp diễn.
-- Security IR yêu cầu containment khi dịch vụ production có phụ thuộc.
-- Cần mở rộng hoặc nới quyền sau một biện pháp containment.
+- Credentials, identity, IAM, secrets, data access, workloads, or CI/CD
+  show out-of-policy signals with ongoing risk.
+- Security IR requires containment where production services have dependencies.
+- Need to expand or relax permissions following a containment control.
 
 INTAKE
-1. Ghi event_time, received_at, detected_at, source/evidence ID.
-2. Ghi observed/suspected/confirmed/unknown, CIA risk và urgency.
-3. Xác định principal/action/resource/session/environment/failure domain.
-4. Gọi Security IR, IAM/Platform, Ops, Data và IC theo policy.
+1. Record event_time, received_at, detected_at, source/evidence IDs.
+2. Record observed/suspected/confirmed/unknown, CIA risk, and urgency.
+3. Identify principal/action/resource/session/environment/failure domain.
+4. Page Security IR, IAM/Platform, Ops, Data, and IC per policy.
 
 SCOPE & AUTHORIZE
-5. Vẽ observed scope, potential exposure, dependency và containment scope.
-6. Kiểm tra trust graph, credential/session còn hiệu lực và quyền gián tiếp.
-7. Đề xuất lựa chọn hẹp có hiệu lực và lựa chọn rộng nếu rủi ro tăng.
-8. Đánh giá tác động SLI, queue, backup, data integrity, release path.
-9. Hỏi Forensics về evidence cần giữ trước hành động nếu an toàn.
-10. Xác định approver, executor, change ID, fallback và review time.
-11. Nếu nguy cơ khẩn: dùng đúng emergency authority/playbook.
+5. Map observed scope, potential exposure, dependencies, containment scope.
+6. Inspect trust graph, active credentials/sessions, indirect permissions.
+7. Propose effective narrow option and broader fallback if risk escalates.
+8. Assess impact on SLIs, queues, backups, data integrity, release paths.
+9. Ask Forensics what evidence to keep pre-action if safe.
+10. Identify approver, executor, change ID, fallback, and review time.
+11. If urgent risk: invoke authorized emergency authority/playbook.
 
 EXECUTE
-12. Thực hiện quyền hạn chế theo scope đã duyệt.
-13. Không xóa dữ liệu, tắt audit hoặc cấp admin mới chỉ để làm nhanh.
-14. Ghi timestamp, policy diff an toàn, người thực hiện, kết quả.
+12. Apply permission restriction per approved scope.
+13. Never delete data, disable audits, or mint new admin grants for speed.
+14. Log timestamps, sanitized policy diff, executor, and outcome.
 
 VERIFY
-15. Kiểm tra policy/role/session đã đổi theo mong muốn.
-16. Kiểm tra effective deny trên action/resource nguy hiểm.
-17. Kiểm tra đường tương đương qua role/token/trust khác.
-18. Kiểm tra audit source đủ mới, đủ region, có notification.
-19. Kiểm tra expected allow trên hành trình hợp lệ/synthetic/domain.
-20. Đối soát pending/retry/backlog, integrity và correctness.
+15. Confirm policies/roles/sessions changed as intended.
+16. Verify effective deny on risky actions/resources.
+17. Check equivalent paths via other roles/tokens/trusts.
+18. Verify audit sources are fresh, multi-region, and delivering alerts.
+19. Verify expected allow on valid journeys/synthetics/domains.
+20. Reconcile pending/retry/backlogs, integrity, and correctness.
 
 REVIEW & RECOVER
-21. SIL đánh giá contained/unknown và nguy cơ mới.
-22. Ops đánh giá service restored, data owner xác nhận residual.
-23. Nếu cần nới quyền: risk clearance + approval + least privilege.
-24. Ghi separately security_contained_at, impact_ended_at,
-    residual_cleared_at, control_reviewed_at.
-25. Thông điệp nội bộ/ngoài được duyệt theo policy.
+21. SIL assesses contained/unknown state and new risks.
+22. Ops assesses service restored; data owner confirms residuals.
+23. If reopening needed: risk clearance + approval + least privilege.
+24. Log security_contained_at, impact_ended_at,
+    residual_cleared_at, control_reviewed_at separately.
+25. Issue internal/external updates approved per policy.
 
 LEARN
-26. Postmortem không đổ lỗi: dependency, scope, authority, telemetry.
-27. Giao action items và diễn tập revoke/deny/rollback có kiểm chứng.
+26. Blameless postmortem: dependencies, scope, authority, telemetry.
+27. Assign action items and drill verifiable revoke/deny/rollback.
 ```
 
-## 29. Checklist sẵn sàng vận hành
+## 29. Operational Readiness Checklist
 
-- [ ] Có tiêu chí kích hoạt Security IR dù SLO và HTTP latency còn xanh.
-- [ ] Có danh bạ on-call của SIL, IC, IAM, SRE, data owner và evidence lead.
-- [ ] Quy trình phê duyệt bình thường và khẩn có phân quyền, audit và fallback.
-- [ ] Có inventory service accounts, credentials, sessions và resource owners.
-- [ ] Có dependency graph cho IAM/secret/CI/network/backup và tác động người dùng.
-- [ ] Incident intake phân biệt observed scope, potential exposure, confirmed impact và containment scope.
-- [ ] Biện pháp containment được chọn theo action/resource/principal/session khi có thể.
-- [ ] Hạn chế hẹp chỉ được dùng khi đã đánh giá quyền gián tiếp và hiệu lực thực tế.
-- [ ] Có phương án mạnh hơn khi rủi ro đang diễn ra không thể hạn chế hẹp.
-- [ ] Biết giới hạn của revoke key, token/session cache và trust policy.
-- [ ] Có thể kiểm tra expected deny mà không truy cập phá hủy dữ liệu thật.
-- [ ] Có thể kiểm tra expected allow và synthetic end-to-end của workflow hợp lệ.
-- [ ] Có nguồn audit đủ tin cậy và phép kiểm tra absence/freshness/completeness.
-- [ ] Có đường log độc lập khi account/collector/alert router bị nghi ảnh hưởng.
-- [ ] Mọi action có change ID, người phê duyệt, executor, timestamp, risk và verification.
-- [ ] Biết cách bảo toàn evidence trước thay đổi có tính phá hủy khi an toàn.
-- [ ] Không chia sẻ secret, PII, dump nhạy cảm trong notification hoặc chat chung.
-- [ ] Containment của worker/DB/queue có đánh giá idempotency, checkpoint và pending.
-- [ ] Có đường phát hành bản vá khẩn đáng tin khi CI/CD bị tạm dừng.
-- [ ] Recovery không tự khôi phục role/permission cũ nếu chưa có security clearance.
-- [ ] Temporary exceptions có owner, scope, review/expiry policy phù hợp.
-- [ ] Điều kiện đóng incident gồm security control effective, service SLI, data correctness và residual work.
-- [ ] Truyền thông tách observed/suspected/confirmed/unknown và người duyệt.
-- [ ] Postmortem đo được cả hiệu quả bảo mật lẫn false-block impact và detection gaps.
-- [ ] Đã diễn tập một ca credential dùng chung bị nghi lộ và một ca network restriction gây outage ngoài dự kiến.
+- [ ] Criteria trigger Security IR even while SLOs and HTTP latency remain green.
+- [ ] On-call directory covers SIL, IC, IAM, SRE, data owner, and evidence lead.
+- [ ] Standard and emergency approvals have delegation, audits, and fallbacks.
+- [ ] Inventory tracks service accounts, credentials, sessions, and resource owners.
+- [ ] Dependency graph links IAM/secrets/CI/network/backups to user impacts.
+- [ ] Incident intake separates observed scope, potential exposure, confirmed impact, and containment scope.
+- [ ] Containment measures target action/resource/principal/session where feasible.
+- [ ] Narrow restrictions used only after assessing indirect rights and real enforcement.
+- [ ] Stronger fallback ready when ongoing risk cannot be narrowly contained.
+- [ ] Team understands limits of key revocation, token/session caches, and trust policies.
+- [ ] Expected deny can be tested without destructively touching real data.
+- [ ] Expected allow and E2E synthetics verify legitimate workflows.
+- [ ] Trustworthy audit sources verify absence/freshness/completeness.
+- [ ] Independent log path exists if accounts/collectors/alert routers are suspect.
+- [ ] Every action carries change ID, approver, executor, timestamp, risk, and verification.
+- [ ] Team knows how to preserve evidence before destructive changes when safe.
+- [ ] Secrets, PII, and sensitive dumps are banned from notifications and shared chats.
+- [ ] Worker/DB/queue containment evaluates idempotency, checkpoints, and pending state.
+- [ ] Trusted emergency patch release path exists when CI/CD is paused.
+- [ ] Recovery never auto-restores old roles/permissions without security clearance.
+- [ ] Temporary exceptions carry owners, scopes, and appropriate review/expiry policies.
+- [ ] Incident closure requires effective security controls, service SLIs, data correctness, and owned residuals.
+- [ ] Communications separate observed/suspected/confirmed/unknown and identify approvers.
+- [ ] Postmortems measure both security efficacy, false-block impact, and detection gaps.
+- [ ] Drilled a shared-credential leak scenario and a containment-induced network outage.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Giới hạn truy cập đúng không phải là khóa càng nhiều càng an toàn; đó là ngăn được năng lực gây hại với phạm vi, quyền phê duyệt, bằng chứng và tác động nghiệp vụ được kiểm soát.** Một credential bị revoke chưa chắc mọi session và trust path đã hết; một policy được cập nhật chưa chứng minh người dùng hợp lệ vẫn hoạt động; một dashboard hết alert cũng có thể là hệ đo mất tín hiệu. Hãy phân biệt **phạm vi quan sát, phạm vi phơi nhiễm tiềm năng, phạm vi xác nhận ảnh hưởng và phạm vi containment**, rồi chọn biện pháp có hiệu lực được người có thẩm quyền duyệt. Incident Commander phối hợp Security IR, IAM/Platform, SRE, Data Owner và Forensics để vừa chặn rủi ro, vừa bảo toàn chứng cứ phù hợp và phục hồi dịch vụ/dữ liệu. **Mọi quyết định nới quyền trở lại cũng cần security clearance, kiểm tra least privilege và giám sát sau mở lại.** Chỉ kết thúc khi access control đã được xác minh, hành trình người dùng đạt, dữ liệu tồn có owner và những khoảng mù điều tra được quản lý minh bạch.
+**Proper access restriction is not locking as much as possible; it is blocking harmful capability with controlled scope, approval authority, evidence, and business impact.** Revoking one credential does not guarantee all sessions and trust paths are closed; updating a policy does not prove valid users still succeed; clearing dashboard alerts can simply mean lost telemetry. Separate **observed scope, potential exposure, confirmed impact, and containment scope**, then apply effective measures approved by authorized leads. Incident Command aligns Security IR, IAM/Platform, SRE, Data Owners, and Forensics to curb risk, preserve appropriate evidence, and recover services/data. **Every decision to relax permissions again likewise requires security clearance, least-privilege checks, and post-reopening monitoring.** Close only when access controls are verified, user journeys pass, residual data has owners, and investigative blind spots are transparently managed.

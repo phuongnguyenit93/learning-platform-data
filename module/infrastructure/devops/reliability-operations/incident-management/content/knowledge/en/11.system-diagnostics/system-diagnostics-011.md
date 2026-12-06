@@ -1,309 +1,309 @@
-# Thay đổi từng yếu tố có kiểm soát và ghi nhận kết quả
+# Change One Variable in a Controlled Manner and Record Results
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao **thay đổi từng yếu tố có kiểm soát** giúp tách tác dụng của một can thiệp khỏi biến động lưu lượng, lỗi phụ thuộc và các thao tác production đồng thời.
-- Chuyển một giả thuyết chẩn đoán thành **kế hoạch can thiệp** có biến thay đổi, phạm vi, đường so sánh, chỉ số kết quả, guardrails, thời điểm có hiệu lực, điều kiện dừng và phương án hoàn tác.
-- Phân biệt **quan sát không tác động**, **giảm thiểu**, **thử nghiệm có kiểm soát**, **rollback** và **kiểm định sau sự cố**; ưu tiên an toàn và tác động người dùng trong Incident Command.
-- Đọc kết quả **trước–sau** và **canary–nhóm đối chứng** theo số mẫu, độ trễ telemetry, mức độ ổn định, cơ chế kỹ thuật và những yếu tố gây nhiễu; không mặc định một cải thiện trùng thời điểm chứng minh quan hệ nhân quả.
-- Ghi nhật ký can thiệp đủ tái hiện: ai quyết định, thay đổi gì, áp dụng ở đâu, khi nào bắt đầu có hiệu lực, dự đoán, dữ liệu quan sát, tác dụng phụ và quyết định tiếp theo.
-- Áp dụng kết quả vào giảm thiểu an toàn, xác nhận khôi phục theo **business SLI**, truyền thông trạng thái, postmortem không đổ lỗi, cải tiến runbook và diễn tập.
+- Explain why **changing one variable in a controlled manner** isolates an intervention's effect from traffic fluctuations, dependency failures, and concurrent production actions.
+- Turn a diagnostic hypothesis into an **intervention plan** with a changed variable, scope, comparison baseline, outcome metrics, guardrails, effective timestamp, stop conditions, and reversion plan.
+- Distinguish **passive observation**, **mitigation**, **controlled testing**, **rollback**, and **post-incident validation**; prioritize safety and user impact within Incident Command.
+- Interpret **before–after** and **canary–control** results accounting for sample size, telemetry lag, stability, technical mechanism, and confounders; avoid equating concurrent improvement with causal proof.
+- Keep reproducible intervention logs: who decided, what changed, where applied, when effective, predictions, observations, side effects, and next decisions.
+- Apply results to safe mitigation, recovery verification via **business SLIs**, status updates, blameless postmortems, runbooks, and drills.
 
-## 1. Vì sao cần thay đổi có kiểm soát trong chẩn đoán hệ thống?
+## 1. Why Change Controlled Variables During System Diagnostics?
 
-Khi một dịch vụ đang lỗi, đội ứng cứu có thể đồng thời tăng replica, nới timeout, đổi retry, restart pods và chuyển traffic. Nếu sau đó tỷ lệ lỗi giảm, **không thể xác định biện pháp nào tạo ra cải thiện**, biện pháp nào không tác dụng hoặc biện pháp nào gây rủi ro mới. Đôi khi cải thiện chỉ do traffic giảm tự nhiên hay một phụ thuộc tự phục hồi.
+When a service is failing, responders might simultaneously scale replicas, raise timeouts, tweak retries, restart pods, and shift traffic. If error rates drop afterward, **it becomes impossible to tell which action helped**, which did nothing, or which introduced new risk. Sometimes recovery happened purely because traffic dipped naturally or a dependency healed on its own.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, mục đích không phải biến production thành phòng thí nghiệm. Mục đích là ra quyết định **nhanh, an toàn và có thể kiểm chứng** trong vòng đời sự cố: phát hiện và phân cấp tác động, điều phối Incident Command, thu thập bằng chứng, giảm thiểu, xác nhận khôi phục, truyền thông và học từ postmortem không đổ lỗi.
+Within the **DEVOPS_INCIDENT_MANAGEMENT** module, the goal is not turning production into a science lab. The goal is making **fast, safe, verifiable decisions** across the incident lifecycle: impact detection and classification, Incident Command coordination, evidence gathering, mitigation, recovery verification, communication, and blameless postmortem learning.
 
-**Thay đổi từng yếu tố có kiểm soát** có nghĩa là, khi điều kiện cho phép, chỉ thay đổi **một biến can thiệp đã xác định** trong một phạm vi và cửa sổ thời gian đã ghi, giữ các yếu tố quan trọng khác ổn định hoặc ít nhất **ghi lại** các thay đổi đồng thời. Trước khi thực hiện, đội phải biết sẽ đo gì và sẽ dừng/hoàn tác ở điều kiện nào.
+**Controlled single-variable change** means that when conditions permit, you alter **one explicitly defined intervention variable** within a recorded scope and window, holding other major factors steady—or at least **logging** concurrent shifts. Before acting, the team knows what it will measure and when it will stop or revert.
 
-Ví dụ ngắn:
+Brief example:
 
-- **Câu hỏi:** Retry ở checkout có làm tình trạng inventory quá tải nặng hơn không?
-- **Biến can thiệp:** Chính sách số lần thử lại đối với một **lời gọi đọc** availability.
-- **Giữ nguyên trong phạm vi thử:** Version, route, timeout, worker concurrency, pool size và quy tắc định tuyến.
-- **Phạm vi:** Một cohort canary có assignment ổn định, dưới sự điều phối của Incident Commander.
-- **Dự đoán:** Attempts/logical checkout giảm, pool wait giảm, tỷ lệ hoàn thành hoặc thời gian trả kết quả có cải thiện, không tăng lỗi nghiệp vụ ngoài ngưỡng.
-- **Bằng chứng đối chiếu:** Cùng cohort trước–sau và một cohort tương đương chưa thay đổi, với các giới hạn do dùng chung phụ thuộc được ghi rõ.
-- **Điều kiện dừng:** Business success suy giảm, retry trên đường có side effect không còn an toàn, hoặc downstream/nhóm khác xấu đi.
+- **Question:** Are retries in checkout worsening inventory overload?
+- **Intervention variable:** Retry count policy on a **read-only** availability call.
+- **Held constant in test scope:** Version, route, timeout, worker concurrency, pool size, and routing rules.
+- **Scope:** One canary cohort with stable assignment under Incident Commander coordination.
+- **Prediction:** Attempts per logical checkout drop, pool wait drops, completion rate or response time improves without exceeding business error thresholds.
+- **Comparison evidence:** Same cohort before–after plus an unchanged equivalent cohort, noting limits from shared dependencies.
+- **Stop conditions:** Business success degrades, retries on side-effect paths become unsafe, or downstream/other cohorts degrade.
 
-> **Nguyên tắc:** Thay đổi ít biến **giúp diễn giải kết quả**, nhưng không quan trọng hơn bảo vệ người dùng. Trong incident nghiêm trọng, IC có thể cần thực hiện nhiều biện pháp giảm thiểu đồng thời. Khi đó hãy **ghi nhận chính xác các can thiệp và không khẳng định đã cô lập tác dụng riêng của từng biện pháp**.
+> **Principle:** Changing fewer variables **clarifies interpretation**, yet never outranks protecting users. In severe incidents, the IC may need multiple simultaneous mitigations. When that happens, **log every intervention accurately and do not claim you isolated each change's individual effect**.
 
-## 2. Phân biệt quan sát, thử nghiệm và giảm thiểu
+## 2. Distinguish Observation, Experimentation, and Mitigation
 
-| Hoạt động | Mục tiêu chính | Ví dụ | Cách đánh giá |
+| Activity | Primary Goal | Example | How to Evaluate |
 | --- | --- | --- | --- |
-| **Quan sát thụ động** | Tìm bằng chứng không thay đổi luồng xử lý | Xem dashboard, log có giới hạn, traces | Chất lượng và tính đại diện của dữ liệu |
-| **Kiểm tra giả thuyết không làm thay đổi trạng thái** | Phân biệt các cơ chế lỗi | Đối chiếu config diff, version, cohort, traces | Dấu hiệu ủng hộ/bác bỏ giả thuyết |
-| **Can thiệp có kiểm soát** | Đánh giá tác dụng của một biến có rủi ro chấp nhận được | Đổi một feature flag trên cohort nhỏ có guardrails | Business outcome và cơ chế dự đoán thay đổi |
-| **Giảm thiểu khẩn cấp** | Giảm tác động hiện tại, đôi khi trước khi rõ nguyên nhân | Rollback toàn bộ release có nghi ngờ cao theo runbook | Người dùng có phục hồi và dữ liệu có an toàn không |
-| **Kiểm định sau incident** | Cô lập cơ chế còn chưa chắc chắn trong môi trường được phép | Load test staging, fault injection, game day | Kết quả tái hiện và tác dụng của cải tiến |
+| **Passive observation** | Gather evidence without altering request flows | Review dashboards, bounded logs, traces | Data quality and representativeness |
+| **Non-mutating hypothesis check** | Differentiate failure mechanisms | Inspect config diffs, versions, cohorts, traces | Signals supporting/weakening hypotheses |
+| **Controlled intervention** | Evaluate one variable's effect at acceptable risk | Toggle one feature flag on a small cohort with guardrails | Predicted shift in business outcome and mechanism |
+| **Emergency mitigation** | Cut ongoing impact, sometimes before cause is clear | Roll back entire suspected release per runbook | Did users recover and is data safe? |
+| **Post-incident validation** | Isolate remaining uncertain mechanisms in approved environments | Staging load tests, fault injection, game days | Reproducibility and effectiveness of fixes |
 
-Cần phân biệt **biện pháp giảm thiểu có ích** với **thí nghiệm chứng minh nguyên nhân**. Rollback xong tình hình tốt hơn là bằng chứng phù hợp với giả thuyết về bản phát hành, nhưng nếu cùng lúc DB tự hết lock wait và traffic giảm, chưa thể xác định phần đóng góp của rollback.
+Separate **helpful mitigation** from **causal proof experiments**. Things improving after a rollback is evidence consistent with the release hypothesis, yet if DB lock waits cleared and traffic dropped concurrently, you cannot quantify rollback's exact contribution.
 
-### 2.1. Đơn vị “một yếu tố” phải đủ rõ
+### 2.1. The "One Variable" Unit Must Be Specific
 
-“Mở rộng capacity” là một mục tiêu quá rộng để được xem là một biến can thiệp. Có thể phải nêu chính xác:
+"Add capacity" is too broad to count as one intervention variable. Specify concretely:
 
-- `maxReplicas` của một HPA từ 6 lên 8, **không** đồng thời đổi CPU requests.
-- `retry.maxAttempts` trên **một outbound GET** từ 3 xuống 1, **không** đổi timeout và backoff.
-- Giới hạn concurrency của **một consumer group** từ 4 lên 6, không đồng thời tăng DB pool.
-- Một feature flag để tắt **một đường xử lý mới**, không gộp thêm deploy khác.
-- Một thay đổi routing chỉ cho region/cohort được xác định, không đồng thời chuyển toàn bộ traffic sang vùng khác.
+- HPA `maxReplicas` from 6 to 8, **without** changing CPU requests simultaneously.
+- `retry.maxAttempts` on **one outbound GET** from 3 down to 1, **without** altering timeout and backoff.
+- Concurrency cap of **one consumer group** from 4 to 6, without raising DB pools at the same time.
+- One feature flag disabling **one new code path**, without bundling another deploy.
+- One routing shift for a defined region/cohort, without moving all traffic across regions concurrently.
 
-Thay đổi một tham số vẫn có thể kéo theo **nhiều tác động thứ cấp**: giảm retry làm outbound RPS thấp hơn, giảm queue wait, làm downstream phục hồi và ảnh hưởng tới cả nhóm chưa thay đổi. Đây là **cơ chế và hiệu ứng lan truyền** cần đo; không phải bằng chứng “đã thay nhiều biến cấu hình”.
+Changing one parameter can still trigger **multiple secondary effects**: fewer retries lower outbound RPS, shrinking queue waits, helping downstream recover, and improving even the unchanged cohort. Those are **mechanisms and propagated effects** to measure, not proof "multiple config variables were edited."
 
-### 2.2. Khi nào không nên thử nghiệm trên production?
+### 2.2. When Should You Not Experiment in Production?
 
-Không tổ chức thử nghiệm chỉ để xác nhận suy đoán nếu nó có thể gây:
+Never run an active test solely to confirm a hunch if it risks:
 
-- Thu tiền, hoàn tiền, giữ hàng hoặc tạo đơn trùng do retry thiếu idempotency.
-- Mất dữ liệu, vi phạm thứ tự event, sai trạng thái trong workflow bất đồng bộ.
-- Tải bổ sung lên DB/provider đang bão hòa, hoặc vi phạm giới hạn hợp đồng.
-- Rò rỉ thông tin cá nhân do bật full debug logs/traces.
-- Chuyển người dùng từ hệ thống đang suy giảm sang nhóm không đủ capacity.
-- Mở rộng phạm vi lỗi vượt quyền hạn hoặc độ rủi ro đã được IC chấp nhận.
+- Double charging, refunding, reserving inventory, or creating duplicate orders from non-idempotent retries.
+- Data loss, event reordering, or state corruption in async workflows.
+- Extra load on already saturated DBs/providers, or breaching contract rate limits.
+- Leaking personal information by enabling full debug logs/traces.
+- Shifting users onto an under-provisioned healthy cohort.
+- Expanding failure blast radius beyond IC-approved authority and risk limits.
 
-Đối với các trường hợp này, chọn **quan sát hiện có, kiểm định trong staging hoặc giảm thiểu đã được đánh giá an toàn**. Câu trả lời “chưa đủ bằng chứng để thực hiện test chủ động” là kết quả chẩn đoán có trách nhiệm.
+In those cases, choose **passive observation, staging validation, or vetted safe mitigation**. Saying "evidence does not justify an active test" is a responsible diagnostic outcome.
 
-## 3. Tư duy nhân quả: một thay đổi và nhiều yếu tố gây nhiễu
+## 3. Causal Reasoning: One Change and Many Confounders
 
-### 3.1. Vì sao “sau khi sửa thì tốt lên” chưa đủ?
+### 3.1. Why "It Got Better After Changing X" Is Not Enough
 
-Quan sát sau can thiệp có ít nhất các cách giải thích khác nhau:
+Post-intervention improvements have at least five explanations:
 
-1. Can thiệp thực sự làm giảm lỗi.
-2. Lỗi ban đầu tự hết vì dependency khôi phục.
-3. Lưu lượng/nhóm khách hàng thay đổi, làm tỷ lệ thành công trông tốt hơn.
-4. Autoscaler, cache warmup, TTL hoặc rollout khác cùng lúc phát huy tác dụng.
-5. Telemetry lấy mẫu/ingest khác nhau khiến biểu đồ thay đổi nhưng outcome không đổi.
+1. The intervention genuinely reduced errors.
+2. The initial fault resolved on its own as a dependency recovered.
+3. Traffic volume or user mix shifted, making success rates look better.
+4. Autoscalers, cache warmups, TTL expirations, or another rollout took effect concurrently.
+5. Telemetry sampling or ingestion changed, altering charts while outcomes stayed flat.
 
-Để suy luận, cần đặt một **dự đoán có thể bác bỏ**. Ví dụ: giảm retry làm `attempts_per_operation` giảm ngay tại cohort áp dụng, và tiếp đó `downstream_pool_wait` giảm theo sau. Nếu attempts không giảm dù policy báo đã bật, có thể thay đổi **chưa thực sự có hiệu lực** hoặc metric chưa đo đúng. Nếu attempts giảm nhưng user success xấu hơn, đó không phải giảm thiểu thành công dù metric tải đẹp hơn.
+To reason soundly, state a **falsifiable prediction**. For example: cutting retries immediately lowers `attempts_per_operation` in the target cohort, followed by lower `downstream_pool_wait`. If attempts do not drop despite the policy claiming enabled, the change **has not taken effect** or the metric is measuring the wrong thing. If attempts drop while user success worsens, mitigation failed even though load charts look prettier.
 
-### 3.2. Sơ đồ logic của một can thiệp
+### 3.2. Logical Flow of an Intervention
 
 ```mermaid
 flowchart TD
-    H[Giả thuyết: retry khuếch đại tải] --> P[Kế hoạch đổi đúng retry maxAttempts]
-    P --> G{Cổng an toàn: scope, quyền, idempotency, rollback?}
-    G -- Không --> X[Không thay đổi production; quan sát hoặc thử trong staging]
-    G -- Có --> B[Ghi baseline, cohort, guardrails, dự đoán]
-    B --> A[Áp dụng cho cohort và xác minh đã có hiệu lực]
-    A --> W[Chờ propagation và cửa sổ outcome đủ trưởng thành]
-    W --> R[So business SLI, attempts, pool wait, nhóm đối chứng]
-    R --> D{Tác động an toàn và đúng dự đoán?}
-    D -- Không --> S[Dừng/rollback, ghi phản chứng và tác dụng phụ]
-    D -- Có --> K[IC quyết định giữ, mở rộng có kiểm soát hoặc kiểm tra thêm]
-    S --> L[Nhật ký, timeline, postmortem]
+    H[Hypothesis: retries amplify load] --> P[Plan changing only retry maxAttempts]
+    P --> G{Safety gate: scope, authority, idempotency, rollback?}
+    G -- No --> X[Do not alter production; observe or test in staging]
+    G -- Yes --> B[Record baseline, cohort, guardrails, predictions]
+    B --> A[Apply to cohort and verify effective]
+    A --> W[Wait for propagation and matured outcome window]
+    W --> R[Compare business SLI, attempts, pool wait, control cohort]
+    R --> D{Effect safe and matches prediction?}
+    D -- No --> S[Stop/rollback, log counter-evidence and side effects]
+    D -- Yes --> K[IC decides to keep, expand safely, or check further]
+    S --> L[Log, timeline, postmortem]
     K --> L
 ```
 
-Không dùng sơ đồ làm điều kiện “chờ đủ mọi phép đo mới được giảm thiểu”. Nếu người dùng chịu tác động lớn, IC có thể chuyển thẳng sang rollback hoặc cô lập đã được phê duyệt rồi ghi **mức tin cậy giới hạn** của suy luận.
+Never read this diagram as "wait for every measurement before mitigating." If users suffer severe impact, the IC can go straight to an approved rollback or isolation and note **limited causal certainty**.
 
-### 3.3. Baseline và cohort: điều gì cần giữ tương đương?
+### 3.3. Baselines and Cohorts: What Should Stay Equivalent?
 
-Một phép so trước–sau tốt cần cố gắng giữ:
+A sound before–after comparison strives to hold steady:
 
-| Yếu tố | Cách kiểm tra | Bẫy |
+| Factor | Verification | Trap |
 | --- | --- | --- |
-| **Cửa sổ thời gian** | Ghi UTC hoặc timezone chung, độ phân giải và mức tải theo giờ | So peak hour với low traffic |
-| **Tập operations** | Route, logical job type, payment method, region, client version | Trộn tác vụ nhẹ với tác vụ nặng |
-| **Assignment** | Cohort cố định trước outcome, routing ổn định | Chỉ chọn request lỗi hoặc người dùng được route lại |
-| **Version/config** | Version thực tế phục vụ request và effective time của flag | Job deploy kết thúc trước khi pod nhận traffic |
-| **Nguồn telemetry** | Sampling, ingest lag, metric name/labels, số mẫu | Thiếu dữ liệu bị đọc như 0 lỗi |
-| **Tải và capacity** | Logical RPS, attempts, concurrency, node/pool/DB saturation | Cache/DB phục hồi cùng lúc bị quy cho can thiệp |
-| **Tài nguyên chung** | DB, broker, provider, shared cache | Can thiệp ở A làm B cũng thay đổi (*interference*) |
-| **Outcome nghiệp vụ** | Định nghĩa success/timeout/pending và hạn quan sát | HTTP 202 tưởng là hoàn thành đơn |
+| **Time window** | Record UTC or shared timezone, resolution, hourly load | Comparing peak hour to off-peak |
+| **Operations mix** | Route, logical job type, payment method, region, client version | Mixing light tasks with heavy tasks |
+| **Assignment** | Fixed cohort before outcome, stable routing | Picking only failed requests or rerouted users |
+| **Version/config** | Actual version serving requests and flag effective time | Deploy job finishes before pods receive traffic |
+| **Telemetry source** | Sampling, ingest lag, metric names/labels, sample counts | Missing data misread as 0 errors |
+| **Load and capacity** | Logical RPS, attempts, concurrency, node/pool/DB saturation | Concurrent cache/DB recovery credited to change |
+| **Shared resources** | DB, broker, provider, shared cache | Change in A shifts B (*interference*) |
+| **Business outcome** | Success/timeout/pending definitions and evaluation horizon | Mistaking HTTP 202 for completed order |
 
-**Không có baseline hoàn hảo** trong incident. Hãy ghi mức sai khác còn tồn tại; kết quả có thể là “ủng hộ giả thuyết” thay vì “chứng minh nhân quả”.
+**No baseline is perfect** during an incident. Document remaining differences; conclusions may be "consistent with hypothesis" rather than "proven causal effect."
 
-## 4. Đặt phép đo và guardrails trước khi thay đổi
+## 4. Define Measurements and Guardrails Before Changing Anything
 
-### 4.1. Chỉ số mục tiêu phải bám hành trình người dùng
+### 4.1. Target Metrics Must Follow the User Journey
 
-Đừng chọn “CPU giảm” làm kết quả duy nhất nếu người dùng đang không nhận được xác nhận đơn. Với một checkout bất đồng bộ, nên theo dõi:
+Never pick "CPU dropped" as the sole goal if users still lack order confirmations. For asynchronous checkout, track:
 
-- **Outcome chính:** tỷ lệ logical checkouts hoàn tất đúng hạn và số operation chưa có trạng thái cuối.
-- **Thời gian:** p50/p95 end-to-end, tính từ lúc bắt đầu hành trình đến trạng thái nghiệp vụ thành công hoặc thất bại xác định.
-- **Tác động xấu:** request bị từ chối, thanh toán/đơn trùng, DLQ, backlog quá hạn, lỗi trong nhóm không áp dụng thay đổi.
-- **Chỉ số cơ chế:** attempts/operation, dependency timeout, pool wait, in-flight, queue age, successful throughput.
-- **Chất lượng dữ liệu:** count/denominator, freshness, sampling, mất chuỗi metric, thay đổi nhãn hoặc event time/ingest time.
+- **Primary outcome:** percentage of logical checkouts completed on time and operations lacking final state.
+- **Duration:** end-to-end p50/p95 from journey start to confirmed success or definite failure.
+- **Harmful side effects:** rejected requests, duplicate charges/orders, DLQ, overdue backlog, errors in untouched cohorts.
+- **Mechanism metrics:** attempts/operation, dependency timeouts, pool wait, in-flight, queue age, successful throughput.
+- **Data quality:** counts/denominators, freshness, sampling, missing metric series, label changes, event vs. ingest time.
 
-**Chỉ số cơ chế** giúp biết thay đổi tác động đúng chỗ; **business outcome** quyết định có giảm tác động người dùng hay không. Có thể một biện pháp làm outbound RPS giảm nhưng tỷ lệ hoàn tất giảm mạnh hơn vì đã ngăn các retry thực sự hữu ích.
+**Mechanism metrics** confirm the change acted where intended; **business outcomes** decide whether users actually benefited. A change might cut outbound RPS while slashing completion rate because it blocked genuinely helpful retries.
 
-### 4.2. Dự đoán nên đi kèm phản chứng
+### 4.2. Predictions Should Pair with Counter-Evidence
 
-Mẫu ngắn:
+Short template:
 
-> **Giả thuyết:** Chính sách retry ba attempts trên lời gọi đọc `inventory-availability` làm nhân tải khi inventory bắt đầu chậm.
+> **Hypothesis:** Three-attempt retries on `inventory-availability` reads multiply load when inventory slows.
 >
-> **Nếu đúng:** Sau khi giảm `maxAttempts` ở cohort A, attempts/logical checkout giảm, pool wait giảm, throughput thành công và tỷ lệ hoàn tất trong hạn không xấu đi; một phần cohort không đổi sẽ không giảm attempts tương tự.
+> **If true:** After reducing `maxAttempts` in cohort A, attempts/logical checkout drop, pool wait drops, and on-time completion does not worsen; the unchanged cohort does not show the same attempt drop.
 >
-> **Làm yếu giả thuyết:** Attempts không thay đổi dù flag đã có hiệu lực; triệu chứng đã hết trước can thiệp; hoặc success A giảm đáng kể trong khi B ổn định.
+> **Weakens hypothesis:** Attempts stay unchanged despite verified flag activation; symptoms cleared pre-change; or A's success drops sharply while B holds steady.
 
-Nên ghi dự đoán **trước thao tác** để tránh giải thích lại bất kỳ kết quả nào thành “đúng như mong đợi”.
+Record predictions **before acting** to avoid rationalizing any outcome afterward as "expected."
 
-### 4.3. Guardrails phải có ngưỡng hoặc quy tắc rõ ràng
+### 4.3. Guardrails Need Explicit Thresholds or Rules
 
-Các ví dụ dưới đây là **mẫu minh họa**, không phải ngưỡng chung áp dụng cho mọi công ty:
+Examples below are **illustrative templates**, not universal production thresholds:
 
-| Guardrail | Mục đích | Ví dụ hành động khi vi phạm |
+| Guardrail | Purpose | Example Action on Breach |
 | --- | --- | --- |
-| Checkout success không thấp hơn mức chấp nhận đã xác định | Tránh giảm tải bằng cách từ chối thêm người dùng | Dừng rollout; rollback can thiệp nếu do can thiệp |
-| Không xuất hiện duplicate reservation/charge | Bảo vệ tính đúng đắn dữ liệu | Dừng ngay, cô lập can thiệp và kích hoạt đối soát |
-| Downstream error/queue age không tăng quá giới hạn | Không tạo lỗi dây chuyền | Hạn chế traffic, trở về cấu hình an toàn |
-| Cohort đối chứng không suy giảm bất thường | Phát hiện spillover | Tạm dừng và xem shared dependency |
-| Collector/metrics còn đủ fresh và complete | Tránh quyết định từ dữ liệu khuyết | Dùng business-state nguồn độc lập hoặc dừng test |
-| Canary exposure không vượt phạm vi được duyệt | Giới hạn blast radius | Dừng mở rộng, kiểm tra routing/flag propagation |
+| Checkout success stays above IC-defined floor | Prevent cutting load by rejecting more users | Halt expansion; revert change if caused by change |
+| Zero duplicate reservations/charges | Protect data correctness | Stop immediately, isolate change, trigger reconciliation |
+| Downstream errors/queue age stay within cap | Prevent cascading failures | Throttle traffic, return to safe config |
+| Control cohort shows no abnormal degradation | Spot spillover | Pause and inspect shared dependencies |
+| Collectors/metrics remain fresh and complete | Avoid flying blind on incomplete data | Switch to independent business-state source or halt test |
+| Canary exposure stays within approved slice | Bound blast radius | Stop rollout, check routing/flag propagation |
 
-Cần nêu **owner theo dõi**, nguồn tín hiệu, khoảng quan sát, điều kiện dừng tự động/thủ công và phương án hoàn tác. Một guardrail vô nghĩa nếu người trực không thể thực sự phát hiện nó khi telemetry suy giảm.
+Specify **monitoring owner**, signal source, observation window, manual/auto stop conditions, and reversion plan. A guardrail is useless if on-call cannot observe it when telemetry degrades.
 
-### 4.4. Chờ hiệu lực và cửa sổ đủ dài
+### 4.4. Wait for Effective Propagation and Matured Windows
 
-Giữa lệnh “đổi config” và tác động thật có thể có:
+Between issuing a "config change" and real effect lie delays:
 
-- Propagation của feature flag qua cache, client và gateway.
-- Rolling update, pod readiness, connection draining và worker warmup.
-- Autoscaler observation delay, scheduling, image pull hoặc rebalance consumer.
-- TTL/cache expiration; job cũ tiếp tục xử lý theo logic/version cũ.
-- Metrics sử dụng `rate()[5m]`, ingest lag và độ trễ indexing.
-- Thời gian thành công nghiệp vụ: webhook/queue processing có thể cần vài phút để hoàn tất.
+- Feature flag propagation across caches, clients, and gateways.
+- Rolling updates, pod readiness, connection draining, and worker warmup.
+- Autoscaler observation lag, scheduling, image pulls, or consumer rebalances.
+- TTL/cache expirations; older in-flight jobs finishing under old logic/versions.
+- Metric windows like `rate()[5m]`, ingest lag, and indexing delays.
+- Business completion horizon: webhooks/queues may take minutes to finalize.
 
-Vì vậy, ghi ít nhất **T_decide**, **T_apply**, **T_effective** và **T_evaluate**. So sánh từ lúc ra lệnh chứ không phải lúc thay đổi có hiệu lực có thể trộn hai trạng thái, tạo kết luận sai.
+Therefore, record at least **T_decide**, **T_apply**, **T_effective**, and **T_evaluate**. Measuring from command issuance rather than effective time mixes old and new states, distorting findings.
 
-Không có một thời gian “chờ 5 phút” dùng chung. Chọn thời gian theo cơ chế propagation, độ trưởng thành của business SLI và tốc độ rủi ro phát triển. Guardrails nguy hiểm phải được giám sát **liên tục**, không chờ hết cửa sổ rồi mới phản ứng.
+There is no universal "wait 5 minutes" rule. Pick intervals based on propagation speed, business SLI maturity, and risk velocity. Dangerous guardrails must be watched **continuously**, not after the window expires.
 
-## 5. Quy trình thay đổi từng yếu tố có kiểm soát
+## 5. Controlled Single-Variable Change Workflow
 
-### Bước 1. Ghi câu hỏi chẩn đoán và độ ưu tiên theo user impact
+### Step 1. State Diagnostic Question and User-Impact Priority
 
-Ví dụ: “Retry ở service A có làm tăng timeout dây chuyền không?” Ghi T0 ước lượng, phạm vi người dùng, severity, mức độ chắc chắn hiện tại và mục tiêu giảm thiểu. Đội không cần biết root cause mới được khởi động Incident Command.
+Example: "Are retries in service A driving cascading timeouts?" Record estimated T0, user scope, severity, current confidence, and mitigation goal. Root cause is unnecessary before starting Incident Command.
 
-### Bước 2. Chọn biến can thiệp nhỏ nhất có giá trị
+### Step 2. Choose the Smallest Meaningful Intervention Variable
 
-Cân nhắc một feature flag có thể quay lại trạng thái cũ nhanh, hoặc một rollback đã có runbook. **Không** đổi cùng lúc retry count, timeout, concurrency, pool và routing nếu không thực sự cần bảo vệ người dùng khẩn cấp.
+Consider a quickly reversible feature flag or a runbook-backed rollback. **Never** alter retry counts, timeouts, concurrency, pools, and routing simultaneously unless emergency user protection demands it.
 
-Đồng thời xét lựa chọn **không can thiệp**: nếu đã đủ bằng chứng từ log/trace/config diff hoặc thay đổi có nguy cơ mất dữ liệu, một phép thử production không cần thiết.
+Also evaluate **no intervention**: if logs/traces/config diffs already suffice, or changes risk data loss, an active production test is unnecessary.
 
-### Bước 3. Qua cổng an toàn
+### Step 3. Pass the Safety Gate
 
-Kiểm tra người được quyền ra quyết định, blast radius, tác dụng phụ, idempotency, compatibility, tài nguyên downstream, quyền truy cập và chuẩn bị rollback. Nếu hành động có thể ảnh hưởng thanh toán hay dữ liệu khách hàng, cần cơ chế đối soát, không thực hiện thí nghiệm dựa trên trực giác.
+Check decision authority, blast radius, side effects, idempotency, compatibility, downstream capacity, permissions, and rollback readiness. If payments or customer data could corrupt, require reconciliation paths rather than intuition-driven experiments.
 
-### Bước 4. Đăng ký dự đoán và baseline
+### Step 4. Register Predictions and Baseline
 
-Đặt mốc đo trước, chọn một chỉ số outcome, ít nhất một metric cơ chế và các guardrails. Xác định cohort so sánh và số mẫu, dùng cùng route/workload, đánh dấu tác động của time-of-day và traffic.
+Capture pre-change baselines, one outcome metric, at least one mechanism metric, and guardrails. Define comparison cohorts and sample counts with matching routes/workloads, accounting for time-of-day and traffic shifts.
 
-### Bước 5. Áp dụng một thay đổi, ghi phạm vi thực và mốc có hiệu lực
+### Step 5. Apply One Change, Verify Actual Scope and Effective Time
 
-Một lệnh trả “success” không đảm bảo workload thực sự đã nhận cấu hình mới. Kiểm tra routing labels, phiên bản, flag evaluation, số pod ready, active config hoặc log sự kiện thay đổi. Ghi **ai**, **làm gì**, **ở đâu**, **từ giá trị nào sang giá trị nào**, **khi nào** và **ticket/decision link**.
+A CLI/API returning "success" does not prove traffic runs the new config. Verify routing labels, versions, flag evaluations, ready pods, active config, or change logs. Record **who**, **what**, **where**, **from old value to new value**, **when**, and **ticket/decision link**.
 
-### Bước 6. Quan sát theo thời gian, ưu tiên guardrails
+### Step 6. Monitor Over Time, Prioritizing Guardrails
 
-Không chỉ chụp hai ảnh dashboard. Theo dõi liên tục các chỉ số chính và sự thay đổi của cohort đối chứng. Nếu tiêu chí dừng bị chạm, **dừng hoặc hoàn tác ngay** theo thẩm quyền; không tiếp tục để “đủ mẫu” nếu người dùng chịu hại.
+Do not rely on two static screenshots. Track primary metrics and the control cohort continuously. If a stop condition trips, **halt or revert immediately** per authority; never let users suffer longer just to "finish collecting samples."
 
-### Bước 7. So kết quả và lập luận có điều kiện
+### Step 7. Compare Outcomes and Reason Conditionally
 
-Phân biệt:
+Check separately:
 
-1. **Thay đổi đã có hiệu lực?** Có đúng biến đổi đã kiểm tra?
-2. **Cơ chế được dự đoán có đổi?** Ví dụ attempts/order giảm.
-3. **Tác động nghiệp vụ có tốt hơn?** Completion success và thời gian trả kết quả.
-4. **Có tác dụng phụ hoặc spillover?** Shared database, đội khác, region khác.
-5. **Có yếu tố đồng thời làm kết luận không chắc?** Rollout khác, traffic giảm, cache warmup.
-6. **Dữ liệu đủ tin cậy?** Sampling, count, time window, pending outcomes.
+1. **Did the change take effect?** Was the intended variable actually altered?
+2. **Did the predicted mechanism shift?** E.g., attempts/order fell.
+3. **Did business impact improve?** Completion success and user latency.
+4. **Were there side effects or spillover?** Shared DBs, other teams, other regions.
+5. **Did concurrent confounders obscure certainty?** Other rollouts, traffic drop, cache warmup.
+6. **Is data reliable enough?** Sampling, counts, windows, pending outcomes.
 
-Kết quả có thể là **ủng hộ**, **không ủng hộ**, **không đủ dữ liệu** hoặc **cải thiện nhưng không phân biệt được tác dụng riêng**. Những trạng thái này đều hữu ích để chọn bước tiếp theo.
+Outcomes can be **supported**, **not supported**, **insufficient data**, or **improved without isolating individual effect**. Every one of those states guides the next decision cleanly.
 
-### Bước 8. Quyết định giữ, mở rộng, rollback hoặc chuyển sang kiểm định sau incident
+### Step 8. Decide to Keep, Expand, Roll Back, or Validate Post-Incident
 
-IC quyết định theo **impact, safety và độ chắc chắn**, không theo nhu cầu chứng minh lý thuyết. Nếu một canary an toàn cho thấy cải thiện rõ, có thể mở rộng từng nấc với guardrails và đo lại; nếu outage cần xử lý nhanh, IC có thể chuyển thẳng sang rollback diện rộng. Khi mở rộng, mỗi nấc là một can thiệp có mốc hiệu lực riêng.
+The IC decides based on **impact, safety, and confidence**, not academic completeness. If a safe canary clearly helps, expand in steps with guardrails and re-measure; for severe outages, move straight to broad rollback. Each expansion step gets its own effective timestamp.
 
-## 6. Thiết kế nhóm đối chứng và diễn giải kết quả
+## 6. Control Design and Result Interpretation
 
-### 6.1. Chênh lệch trước–sau
+### 6.1. Before–After Difference
 
-Giả sử một cohort A có completion rate từ 80% lên 94% sau thay đổi. Chênh lệch là **+14 điểm phần trăm**. Đây là sự khác biệt **theo thời gian**, chưa chứng minh thay đổi gây ra toàn bộ +14 điểm vì phụ thuộc có thể cũng tự hồi phục.
+Suppose cohort A's completion rate rises from 80% to 94% post-change—a **+14 percentage point** shift. That is a difference **over time**, which does not prove the change caused all +14 points since a dependency may have recovered concurrently.
 
-Điều cần thêm:
+Add:
 
-- Một cohort **B tương đương nhưng chưa đổi cấu hình** trong cùng khoảng.
-- Các điều kiện liên quan: arrival rate, region, version, request mix, resource limits.
-- Thời điểm hiệu lực và tính trưởng thành của outcome.
-- Chất lượng phép đo: tử số, mẫu số, sampling và missingness.
+- An equivalent **unchanged cohort B** over the same window.
+- Contextual conditions: arrival rate, region, version, request mix, resource limits.
+- Effective timestamps and outcome maturity.
+- Measurement quality: numerators, denominators, sampling, and missingness.
 
-### 6.2. Chênh lệch của các chênh lệch: ví dụ tính toán
+### 6.2. Difference-in-Differences: Calculation Example
 
-**Các số liệu sau đều giả định.** A/B được gán theo quy tắc ổn định *trước* khi nhìn kết quả và cùng loại logical checkout. Mỗi hàng là 1.000 operations đã đủ thời gian đánh giá:
+**All numbers below are hypothetical.** A and B are assigned via stable rules *before* observing outcomes on identical logical checkouts. Each cell covers 1,000 matured operations:
 
-| Cohort | Trước can thiệp | Sau can thiệp | Thay đổi |
+| Cohort | Pre-Intervention | Post-Intervention | Change |
 | --- | ---: | ---: | ---: |
-| A – thay đổi retry | 800/1.000 = **80%** | 940/1.000 = **94%** | **+14 điểm %** |
-| B – giữ retry cũ | 810/1.000 = **81%** | 820/1.000 = **82%** | **+1 điểm %** |
+| A – retry changed | 800/1,000 = **80%** | 940/1,000 = **94%** | **+14 percentage pts** |
+| B – old retry kept | 810/1,000 = **81%** | 820/1,000 = **82%** | **+1 percentage pt** |
 
-Phép **difference-in-differences (DiD)** mô tả mức thay đổi của A vượt mức thay đổi của B:
+**Difference-in-differences (DiD)** measures how much A shifted beyond B:
 
 ```text
 DiD = (94 - 80) - (82 - 81)
     = 14 - 1
-    = +13 điểm phần trăm
+    = +13 percentage points
 ```
 
-Kết quả này cho thấy dữ liệu **phù hợp với một ảnh hưởng có lợi** của việc giảm retry ở A. Nó **không tự động** là hiệu ứng nhân quả +13 điểm. Diễn giải nhân quả chỉ hợp lý khi các giả định như **xu hướng song song nếu không can thiệp, không có thay đổi đặc thù khác, cohort ổn định và không có spillover đáng kể** có cơ sở. Trong hệ thống phân tán, A và B có thể dùng chung DB/pool/provider; giảm tải ở A cũng làm B cải thiện, khiến đối chứng không độc lập.
+This shows data **consistent with a beneficial effect** from cutting retries in A. It is **not automatically** a pure +13-point causal effect. Causal claims require assumptions—**parallel trends absent intervention, no other cohort-specific shocks, stable membership, and negligible spillover**—to hold reasonably. In distributed systems, A and B often share a DB/pool/provider; lightening A helps B too, breaking strict control independence.
 
-Ngoài ra, nhiều request từ cùng người dùng hoặc cùng instance không hoàn toàn độc lập; không lấy một kiểm định thống kê giản đơn trên “số request” làm bằng chứng tuyệt đối. Trong incident, bảng dữ liệu và cơ chế kỹ thuật thường quan trọng hơn cố tạo ra p-value nhanh.
+Furthermore, multiple requests from one user or hitting one instance are not fully independent; never treat naive statistical tests on raw "request counts" as absolute proof. During incidents, clean tables and technical mechanisms matter more than rushing out p-values.
 
-### 6.3. Khi không có đối chứng tốt
+### 6.3. When No Clean Control Exists
 
-Nếu toàn bộ vùng đang lỗi, mọi người dùng đều chịu chung phụ thuộc và không thể giữ cohort đối chứng, bạn vẫn có thể:
+If an entire region fails and every user hits the same dependency without isolating a control cohort, you can still:
 
-- Xem trước/sau **với giới hạn suy luận ghi rõ**.
-- So thay đổi **chỉ số cơ chế** tại đúng điểm can thiệp, ví dụ config đã đổi và attempts/operation giảm.
-- Đối chiếu sự kiện độc lập: DB lock wait, version rollout, traffic, autoscaler, provider.
-- Kiểm tra đường không sử dụng phụ thuộc nghi ngờ như một *negative control* nếu có.
-- Tập trung giảm thiểu và để việc kiểm định nhân quả nghiêm ngặt vào staging/game day sau khi ổn định.
+- Examine before–after **with explicitly noted inference limits**.
+- Check **mechanism metrics** right at the intervention point—confirming config flipped and attempts/operation fell.
+- Cross-check independent events: DB lock waits, rollouts, traffic, autoscalers, providers.
+- Inspect a path untouched by the suspected dependency as a *negative control* if available.
+- Focus on mitigation now and save rigorous causal verification for staging/game days post-recovery.
 
-**Không trì hoãn phục hồi chỉ để có nhóm đối chứng “đẹp”.** Đồng thời, không gọi một chuỗi trước–sau đơn giản là “thí nghiệm A/B” nếu chưa có cách phân nhóm và kiểm soát phù hợp.
+**Never delay user recovery just for a "clean" control group.** Equally, never call a simple before–after series an "A/B experiment" without proper grouping and controls.
 
-## 7. Nhật ký thay đổi: phần bắt buộc của phép kiểm tra
+## 7. Change Log: A Mandatory Part of Any Check
 
-### 7.1. Một bản ghi đủ tái hiện
+### 7.1. A Reproducible Record
 
-Khi sự cố có nhiều đội, **nhật ký can thiệp** là căn cứ để đối chiếu tác động với timeline và tránh thao tác mâu thuẫn. Bản ghi nên có:
+During multi-team incidents, an **intervention log** aligns actions with timelines and prevents conflicting edits. Capture:
 
-| Trường | Cần ghi gì |
+| Field | What to Record |
 | --- | --- |
-| **Incident / Change ID** | Liên kết incident và quyết định; dùng tên định danh nội bộ |
-| **Owner / approver** | Ai thực hiện, IC hoặc người có quyền duyệt |
-| **Vấn đề và giả thuyết** | Hành trình lỗi, cơ chế dự đoán và phản chứng |
-| **Phạm vi / cohort** | Region, route, version, nhóm traffic, % exposure, dịch vụ phụ thuộc |
-| **Đúng một biến can thiệp** | Config/flag từ giá trị cũ sang mới, phiên bản và phương thức áp dụng |
-| **Giá trị giữ nguyên** | Timeout, pool/concurrency, routing hoặc thông số liên quan không đổi |
-| **T_decide / T_apply / T_effective** | Ghi event time, timezone và phương pháp xác nhận hiệu lực |
-| **Baseline và nguồn** | Cửa sổ trước, metrics và business SLI có count/denominator |
-| **Dự đoán / guardrails** | Dấu hiệu mong đợi, ngưỡng dừng, data correctness |
-| **Quan sát / tác dụng phụ** | Các cửa sổ sau, traffic, missing data, spillover |
-| **Kết luận và độ tin cậy** | Cải thiện? Hỗ trợ giả thuyết? Yếu tố gây nhiễu? |
-| **Rollback / follow-up** | Quyết định cuối, bước hoàn tác và đối soát tồn đọng |
+| **Incident / Change ID** | Link incident and decision using internal identifiers |
+| **Owner / approver** | Operator and IC or authorizing approver |
+| **Problem and hypothesis** | Broken journey, predicted mechanism, and refutation criteria |
+| **Scope / cohort** | Region, route, version, traffic slice, % exposure, affected dependencies |
+| **Single intervention variable** | Config/flag from old value to new value, version, and delivery method |
+| **Variables held constant** | Timeouts, pools/concurrency, routing, or related settings left untouched |
+| **T_decide / T_apply / T_effective** | Event time, timezone, and method verifying effective rollout |
+| **Baseline and source** | Pre-change window, metrics, and business SLIs with counts/denominators |
+| **Predictions / guardrails** | Expected signals, stop thresholds, data correctness |
+| **Observations / side effects** | Post-change windows, traffic, missing data, spillover |
+| **Conclusion and confidence** | Improved? Supports hypothesis? Confounders? |
+| **Rollback / follow-up** | Final decision, reversion steps, and backlog reconciliation |
 
-### 7.2. Mẫu nhật ký trong incident
+### 7.2. Incident Log Template
 
-Mẫu **YAML minh họa để chép vào công cụ incident**, không phải cấu hình production:
+**Illustrative YAML template for incident tooling**, not a production config:
 
 ```yaml
 incident: INC-EXAMPLE-204
 change: CHG-EXAMPLE-07
 owner: "Remediation lead"
 approver: "Incident Commander"
-question: "Retry đọc inventory có khuếch đại queueing không?"
-hypothesis: "Giảm attempts -> giảm pool wait -> tăng completion"
+question: "Do inventory read retries amplify queueing?"
+hypothesis: "Fewer attempts -> lower pool wait -> higher completion"
 scope:
   service: checkout-api
   route: "POST /checkout"
   region: region-A
   cohort: "canary-assignment-A"
-  exposure: "10% theo assignment cố định"
+  exposure: "10% via stable assignment"
 variable:
   key: "inventory_read_retry.maxAttempts"
   before: 3
@@ -316,342 +316,341 @@ times_utc:
   decided: "2026-12-01T02:15:00Z"
   applied: "2026-12-01T02:17:00Z"
   effective_verified: "2026-12-01T02:18:00Z"
-  review_window: "02:20–02:30 UTC, cohort đủ hạn đánh giá"
-success_metric: "checkout completion đúng hạn + count"
+  review_window: "02:20–02:30 UTC, matured cohort"
+success_metric: "on-time checkout completion + count"
 mechanism_metric: "inventory attempts/logical checkout; pool wait"
 guardrails:
-  - "business SLI không suy giảm ngoài ngưỡng được IC duyệt"
-  - "không có double reservation/payment"
-  - "shared dependency không suy giảm"
-rollback: "Khôi phục maxAttempts=3 qua feature flag"
-result: "Điền số đo, phản chứng và kết luận sau khi quan sát"
-confidence: "Chưa kết luận"
+  - "business SLI stays above IC-approved threshold"
+  - "zero double reservations/payments"
+  - "shared dependencies do not degrade"
+rollback: "Restore maxAttempts=3 via feature flag"
+result: "Fill measurements, counter-evidence, and conclusion after window"
+confidence: "Inconclusive"
 ```
 
-Số ID, timestamp và tên flag đều là ví dụ. Nhật ký thực cần chính sách phân quyền/retention, liên kết dashboard ở mốc snapshot, và một định nghĩa rõ về người có thể dừng/hoàn tác. Không lưu PII, token hoặc payload thanh toán vào bản ghi chung.
+IDs, timestamps, and flag names are examples. Real logs need access/retention policies, snapshot dashboard links, and explicit authority for stopping/reverting. Never store PII, tokens, or payment payloads in shared logs.
 
-### 7.3. Bảng sự kiện thao tác để không mất thứ tự
+### 7.3. Action Event Log to Preserve Order
 
 ```text
-02:12 UTC  SLI checkout giảm, inventory attempts/operation tăng (quan sát)
-02:15 UTC  IC phê duyệt thay đổi retry cho cohort A (quyết định)
-02:17 UTC  Flag được cập nhật (thao tác)
-02:18 UTC  Log flag evaluation xác nhận cohort A dùng maxAttempts=1 (hiệu lực)
-02:20 UTC  Bắt đầu cửa sổ đánh giá sau khi ổn định (đo)
-02:30 UTC  Window đủ thời hạn hoàn tất, kiểm tra guardrails (kết quả)
-02:32 UTC  IC quyết định giữ/mở rộng hoặc rollback; ghi lý do (quyết định)
+02:12 UTC  Checkout SLI drops, inventory attempts/operation climb (observation)
+02:15 UTC  IC approves retry change for cohort A (decision)
+02:17 UTC  Flag updated (action)
+02:18 UTC  Flag evaluation logs confirm cohort A uses maxAttempts=1 (effective)
+02:20 UTC  Evaluation window begins post-stabilization (measurement)
+02:30 UTC  Cohort matured, guardrails checked (result)
+02:32 UTC  IC decides keep/expand or rollback; rationale logged (decision)
 ```
 
-Không dùng thời điểm “ấn nút triển khai” thay cho thời điểm traffic **thực sự** nhận cấu hình. Nếu log đến trễ, timestamp ghi trong log có thể là event time hay ingest time; cần chuẩn hóa.
+Never substitute "clicked deploy" for when live traffic **actually** received the config. If logs lag, check whether logged timestamps reflect event time or ingest time and normalize.
 
-## 8. Những yếu tố làm sai kết luận khi thay đổi từng biến
+## 8. Factors That Distort Conclusions When Changing One Variable
 
-### 8.1. Hiệu ứng chồng lấn và can thiệp đồng thời
+### 8.1. Overlapping Effects and Concurrent Changes
 
-Một tình huống thường thấy: đội A giảm retry lúc 02:17, đội B tăng database pool lúc 02:18, đội C khởi động lại worker lúc 02:19. Nếu completion tốt lên lúc 02:22, kết quả **không còn là một kiểm tra cô lập**. Thay vì xóa các sự kiện này khỏi timeline, hãy ghi đầy đủ và viết: “Có cải thiện sau chuỗi hành động; không thể phân rã đóng góp từng thay đổi bằng số liệu hiện có”.
+Common scenario: team A cuts retries at 02:17, team B enlarges DB pool at 02:18, team C restarts workers at 02:19. If completion climbs at 02:22, it **is no longer an isolated test**. Rather than hiding events from the timeline, log them all and state: "Improved after sequence of actions; current data cannot separate each change's share."
 
-IC có thể chủ động **đặt hàng đợi thay đổi**: các kiểm tra chỉ đọc làm song song, nhưng thao tác tác động cùng luồng được trình tự hóa khi rủi ro cho phép. Khi có nhu cầu cấp bách phải can thiệp nhiều nơi cùng lúc, ưu tiên khôi phục, không ép giữ cấu trúc thử nghiệm.
+The IC can actively **serialize changes**: read-only checks run in parallel, while mutations on the same flow run sequentially when risk allows. When urgency requires simultaneous fixes, prioritize recovery rather than forcing experiment purity.
 
-### 8.2. Điều kiện ẩn và đường phản hồi
+### 8.2. Hidden Conditions and Feedback Paths
 
-- **Cache warmup/TTL:** thay đổi route hay version có thể làm cold cache tăng latency trước khi ổn định.
-- **Autoscaling:** desired replicas tăng không đảm bảo pods đã ready và nhận việc.
-- **Retry/thundering herd:** sau timeout, các attempts cũ còn tồn làm kết quả vài phút đầu bị nhiễu.
-- **Queue drain:** processing time có thể phục hồi sớm hơn end-to-end completion của các job đã chờ lâu.
-- **Cohort drift:** routing stickiness, session affinity, client type và phần trăm rollout thay đổi làm mẫu mất tương đương.
-- **Shared dependencies:** can thiệp ở A giảm tải DB chung, khiến B thay đổi dù policy B không đổi.
-- **Telemetry changes:** sampling, collector lag, metric labels hoặc dashboard smoothing tạo “kết quả” không có thật.
-- **Regression to the mean:** sau một spike bất thường, số liệu có thể tự quay gần baseline dù không can thiệp.
+- **Cache warmup/TTL:** route or version changes can trigger cold-cache latency before settling.
+- **Autoscaling:** rising desired replicas do not mean pods are ready and serving.
+- **Retry/thundering herds:** old in-flight attempts post-timeout muddy the first few minutes.
+- **Queue drain:** processing time recovers before end-to-end completion of older queued jobs.
+- **Cohort drift:** sticky routing, session affinity, client mix, or rollout percentages shifting break equivalence.
+- **Shared dependencies:** easing A frees DB headroom, boosting B despite unchanged config.
+- **Telemetry shifts:** sampling, collector lag, metric labels, or dashboard smoothing create phantom results.
+- **Regression to the mean:** extreme spikes often subside naturally without intervention.
 
-Vì vậy, thời điểm kết luận phải xét cơ chế: tác động của flag tới attempts có thể xuất hiện nhanh; tác động tới số đơn pending cần lâu hơn; còn full recovery đòi hỏi xử lý trạng thái cuối.
+Evaluation timing must therefore match the mechanism: flag changes hit attempts fast; pending backlogs clear slower; full recovery requires final-state completion.
 
-### 8.3. “Đổi một biến” không phải tối ưu tham số kiểu thử ngẫu nhiên
+### 8.3. "Change One Variable" Is Not Random Parameter Guessing
 
-Đừng lặp đi lặp lại nhiều giá trị config trên production đến khi đồ thị nhìn tốt mà không có guardrails, sample size hoặc phối hợp. Trong một hệ phân tán, thay đổi concurrency, retry và timeout có **tương tác phi tuyến**: giá trị tốt ở tải thấp có thể tệ ở peak. Sau incident, nên dùng test matrix trong môi trường an toàn để kiểm tra tương tác thay vì tưởng rằng một chuỗi single-factor tests chứng minh được cấu hình tối ưu.
+Do not iterate through config values in production until charts look good without guardrails, sample sizing, or coordination. In distributed systems, concurrency, retries, and timeouts have **nonlinear interactions**: settings fine at low load fail at peak. Post-incident, use test matrices in safe environments instead of assuming sequential single-factor tweaks found the optimal config.
 
-### 8.4. Dùng bằng chứng âm tính đúng cách
+### 8.4. Using Negative Evidence Properly
 
-Nếu `attempts_per_order` không giảm sau khi đổi retry flag, có thể:
+If `attempts_per_order` fails to drop after flipping a retry flag, possibilities include:
 
-1. Cấu hình chưa được triển khai tới process đang nhận traffic.
-2. Job cũ vẫn chạy với config cũ; cửa sổ đo chưa trưởng thành.
-3. Metric đếm attempt của hoạt động khác hoặc cohort khác.
-4. Retry nằm ở tầng khác (SDK, gateway, worker) không bị điều khiển bởi flag.
-5. Phần lớn operations không retry nên mẫu thiếu tín hiệu.
+1. Config hasn't reached processes serving traffic yet.
+2. Older jobs still execute under old config; evaluation window isn't mature.
+3. Metric counts attempts for a different operation or cohort.
+4. Retries occur in another layer (SDK, gateway, worker) unaffected by the flag.
+5. Most operations didn't retry, leaving too few signals.
 
-**Không vội kết luận “retry không liên quan”** trước khi kiểm tra biến đã có hiệu lực và chỉ số đo đúng chỗ. Đồng thời, nếu outcome không cải thiện dù attempts giảm, đó là bằng chứng rằng giảm tải chưa đủ để đạt mục tiêu người dùng.
+**Never rush to "retries are unrelated"** before verifying effective rollout and metric alignment. Conversely, if outcomes stay poor even after attempts drop, reducing retry load alone is insufficient for users.
 
-## 9. Case study giả định: thay đổi retry một cohort khi inventory chậm
+## 9. Hypothetical Case Study: Changing Retries for One Cohort When Inventory Slows
 
-> **Tất cả hệ thống, số liệu, thời điểm và tỷ lệ dưới đây là giả định để luyện phương pháp.** Không dùng các ngưỡng hoặc cấu hình này như khuyến nghị sẵn áp dụng production.
+> **All systems, numbers, timestamps, and rates below are hypothetical to practice methodology.** Never apply these thresholds or configs as default production recommendations.
 
-### 9.1. Kiến trúc và triệu chứng
+### 9.1. Architecture and Symptoms
 
-Một nền tảng có hành trình checkout gồm:
+A checkout journey consists of:
 
 ```mermaid
 flowchart LR
-    U[Khách đặt hàng] --> G[Gateway]
+    U[Customer orders] --> G[Gateway]
     G --> C[Checkout API]
     C --> I[Inventory availability - read-only]
     I --> D[(Inventory DB)]
     C --> Q[[Order processing queue]]
     Q --> W[Order worker]
     W --> S[(Order state)]
-    S --> N[Thông báo hoàn tất]
+    S --> N[Completion notification]
 ```
 
-Checkout API gọi **một API đọc availability có idempotent semantics**. Nếu lời gọi đọc chậm, checkout có thể timeout trước khi tạo đơn hoặc phản hồi có kiểm soát. Khi đã tiếp nhận đơn, nghiệp vụ chỉ thành công nếu trạng thái cuối được xác nhận đúng thời hạn. Phần demo **không can thiệp vào lệnh thu tiền, reserve inventory có side effect hoặc replay message**.
+Checkout API calls **a read-only availability API with idempotent semantics**. If that read lags, checkout times out before creating an order or returns controlled errors. Once accepted, business success requires reaching final confirmed state within SLA. This example **does not modify payment capture, side-effecting inventory reservations, or message replays**.
 
-Lúc **09:02**, inventory DB có lock wait tăng do một tác vụ batch, khiến một số lời gọi đọc chậm. Từ **09:03**, tỷ lệ checkout hoàn tất đúng hạn giảm; mặc dù lượng logical checkout gần như không đổi, `inventory_read_attempts` tăng do policy retry cho phép 3 attempts. Alert được phát lúc **09:09**; Incident Commander mở bridge và phân công đo user impact, điều tra DB và kiểm tra retry policy.
+At **09:02**, inventory DB lock waits jump due to a batch job, slowing read calls. From **09:03**, on-time checkout completion drops; though logical checkouts barely change, `inventory_read_attempts` climbs because retries allow 3 attempts. Alerts fire at **09:09**; the Incident Commander opens a bridge and assigns user-impact tracking, DB investigation, and retry-policy review.
 
-Có hai giả thuyết **có thể cùng đúng**:
+Two hypotheses **may hold simultaneously**:
 
-- **H1 – Trigger:** DB lock wait làm read availability chậm.
-- **H2 – Khuếch đại:** Retry nhiều lần tạo thêm traffic vào inventory, làm pool wait và queueing tăng, khiến lỗi lan rộng.
+- **H1 – Trigger:** DB lock waits slowed availability reads.
+- **H2 – Amplification:** Multiple retries add inventory traffic, inflating pool waits and queueing and spreading failures.
 
-Mục tiêu can thiệp là **kiểm tra xem giảm retry có giảm amplification mà không làm user success xấu hơn không**. Việc xác định nguồn lock wait gốc có thể điều tra song song, nhưng không thực hiện thay đổi DB trong cửa sổ kiểm tra nếu không có nhu cầu giảm thiểu khẩn cấp.
+The intervention goal is **testing whether cutting retries reduces amplification without harming user success**. Root lock-wait investigation runs in parallel without mutating DB settings during the test window unless emergency mitigation demands it.
 
-### 9.2. Thiết kế cohort và cổng an toàn
+### 9.2. Cohort Design and Safety Gate
 
-IC chọn **A** và **B**, mỗi nhóm khoảng 10% logical checkout tại cùng region/route, phân bổ bằng assignment ổn định và kiểm tra input mix, phiên bản, phương thức xử lý tương đương. Cả hai nhóm hiện dùng retry maxAttempts=3; B sẽ giữ cấu hình, chỉ A đổi sang 1. Phần traffic còn lại được giám sát về impact; không tự coi nó là đối chứng tốt nếu routing/nguồn tải khác.
+The IC selects **A** and **B**, each roughly 10% of logical checkouts on the same region/route using stable assignment after checking equivalent input mix, versions, and methods. Both currently use `maxAttempts=3`; B keeps it, while only A drops to 1. Remaining traffic is monitored for impact without treating it as a clean control if routing/load mixes differ.
 
-Hai nhóm vẫn dùng chung inventory DB nên **không hoàn toàn độc lập**. Đội ghi rõ nguy cơ **spillover**: giảm tải từ A có thể giúp B tốt lên đôi chút. Guardrails theo dõi B và toàn vùng để tránh canary làm hại nhóm khác.
+Both cohorts share inventory DB and are **not fully independent**. The team notes **spillover** risk: lightening A may slightly help B. Guardrails watch B and the full region so the canary harms no one.
 
-Trước khi áp dụng:
+Before applying:
 
-- Xác minh API bị đổi chỉ là **đọc availability**, không chứa side effect.
-- Chính sách tiếp nhận/reject khi đọc lỗi đã có hành vi rõ, không để người dùng rơi vào trạng thái “đơn nửa chừng”.
-- Giữ nguyên timeout mỗi attempt, pool, worker concurrency, version và routing.
-- Kiểm tra flag áp dụng đúng A, có công tắc rollback nhanh và owner.
-- Chốt business SLI, attempts/logical checkout, inventory pool wait, lỗi fail-fast, pending và telemetry coverage.
-- Đảm bảo việc tắt retry không làm **lỗi thiếu hàng** hoặc thông tin inventory sai; nếu có tác động nghiệp vụ bất thường phải dừng.
+- Verified the modified API is **availability read-only** with zero side effects.
+- Verified fail-fast/rejection handling on read errors prevents "half-created orders."
+- Held constant per-attempt timeout, pools, worker concurrency, version, and routing.
+- Verified flag targets A accurately, with a quick rollback toggle and owner.
+- Locked business SLI, attempts/logical checkout, inventory pool wait, fail-fast errors, pending counts, and telemetry coverage.
+- Confirmed disabling retries causes **zero stock errors** or stale inventory info; any unexpected business impact triggers immediate halt.
 
-### 9.3. Timeline can thiệp
+### 9.3. Intervention Timeline
 
-| Mốc giờ giả định | Sự kiện | Loại |
+| Hypothetical Time | Event | Category |
 | --- | --- | --- |
-| 09:02 | DB lock wait tăng | Ứng viên trigger đã quan sát |
-| 09:03 | Checkout completion SLI giảm | T0 tác động người dùng |
-| 09:09 | Alert phát và IC tiếp nhận | T_detect |
-| 09:11 | Team kiểm tra business outcome, retry count, pool wait | Quan sát không thay đổi trạng thái |
-| 09:15 | IC chấp thuận giảm `maxAttempts` chỉ cho cohort A | Quyết định có guardrails |
-| 09:17 | Config flag được cập nhật | T_apply |
-| 09:18 | Flag evaluation xác nhận A dùng 1, B vẫn dùng 3 | T_effective |
-| 09:20–09:30 | Cửa sổ đủ trạng thái cuối để so A/B | Quan sát can thiệp |
-| 09:31 | IC quyết định mở rộng giảm retry có kiểm soát | Giảm thiểu, không kéo dài test |
-| 09:38 | DB lock wait được xử lý theo runbook | Can thiệp thứ hai, không dùng để giải thích riêng kết quả canary |
-| 09:50 | Completion SLI và giao dịch tồn đáp ứng tiêu chí khôi phục | T_recover giả định |
+| 09:02 | DB lock waits climb | Observed trigger candidate |
+| 09:03 | Checkout completion SLI drops | User-impact T0 |
+| 09:09 | Alert fires and IC engages | T_detect |
+| 09:11 | Team inspects business outcome, retry counts, pool wait | Non-mutating observation |
+| 09:15 | IC approves cutting `maxAttempts` for cohort A only | Guardrailed decision |
+| 09:17 | Config flag updated | T_apply |
+| 09:18 | Flag evaluation logs confirm A=1, B=3 | T_effective |
+| 09:20–09:30 | Matured final-state window comparing A/B | Intervention observation |
+| 09:31 | IC decides controlled broader retry reduction | Mitigation, no prolonged testing |
+| 09:38 | DB lock wait cleared per runbook | Second intervention; not used to isolate canary |
+| 09:50 | Completion SLI and stuck orders meet recovery criteria | Hypothetical T_recover |
 
-**Lưu ý:** Giai đoạn trước can thiệp được lấy **09:05–09:15**, giai đoạn sau là **09:20–09:30**. Tại 09:30, các operations trong cửa sổ cuối cần **đủ hạn quan sát** để xác nhận đúng hạn, có thể đến sau 09:30 tùy SLI. Bảng dưới giả định đội chỉ đánh giá khi cohort đã trưởng thành, không lấy số job mới nhất còn pending rồi gán thành công.
+**Note:** Pre-intervention spans **09:05–09:15**, post-intervention **09:20–09:30**. Operations starting near 09:30 still need **time to mature** to confirm on-time completion, which may extend past 09:30 depending on the SLI. The table assumes matured cohorts rather than treating freshly queued pending jobs as successes.
 
-### 9.4. Kết quả đo theo đúng một biến
+### 9.4. Measurements Changing Exactly One Variable
 
-| Chỉ số (giả định) | A trước 09:05–09:15 | B trước 09:05–09:15 | A sau 09:20–09:30 | B sau 09:20–09:30 |
+| Hypothetical Metric | A Before 09:05–09:15 | B Before 09:05–09:15 | A After 09:20–09:30 | B After 09:20–09:30 |
 | --- | ---: | ---: | ---: | ---: |
-| Logical checkouts đủ hạn | 1.000 | 1.000 | 1.000 | 1.000 |
-| Hoàn tất đúng hạn | 800 | 810 | 940 | 820 |
+| Matured logical checkouts | 1,000 | 1,000 | 1,000 | 1,000 |
+| Completed on time | 800 | 810 | 940 | 820 |
 | Completion rate | **80%** | **81%** | **94%** | **82%** |
-| Inventory attempts/logical checkout (xấp xỉ) | 2,4 | 2,4 | 1,05 | 2,3 |
+| Inventory attempts/logical checkout (approx.) | 2.4 | 2.4 | 1.05 | 2.3 |
 | Inventory pool-acquire p95 | 900 ms | 890 ms | 260 ms | 790 ms |
-| Pending quá hạn (snapshot liên quan, ví dụ) | 260 | 250 | 150 | 230 |
+| Overdue pending (related snapshot, illustrative) | 260 | 250 | 150 | 230 |
 
-Cách đọc dữ liệu:
+Reading the data:
 
-1. **Thay đổi có hiệu lực đúng chỗ:** attempts tại A giảm từ 2,4 xuống gần 1, trong khi B vẫn cao.
-2. **Tín hiệu cơ chế phù hợp:** pool wait tại A giảm mạnh; tại B cũng giảm nhẹ, có thể do dùng chung DB và can thiệp A làm giảm tải toàn vùng.
-3. **Outcome cải thiện:** A tăng **14 điểm phần trăm** completion, B tăng **1 điểm phần trăm**; DiD quan sát là **+13 điểm phần trăm**.
-4. **B chưa khỏe:** B vẫn chỉ hoàn thành 82%; không được công bố toàn hệ thống đã phục hồi vì A đã cải thiện.
-5. **Chưa chứng minh độc lập về nhân quả:** DB lock wait có thể biến động trong cả hai cửa sổ. Phải xem timeline và nguồn đối chứng để đánh giá phần cải thiện liên quan đến A.
+1. **Change took effect properly:** A's attempts dropped from 2.4 to near 1 while B stayed high.
+2. **Mechanism matches:** pool wait plunged in A; B edged down slightly too, likely via shared DB headroom relief from A.
+3. **Outcome improved:** A gained **14 percentage points**, B gained **1 percentage point**; observed DiD is **+13 percentage points**.
+4. **B is not healthy:** B still sits at 82% completion; never declare system recovery because A improved.
+5. **Independent causation unproven:** DB lock waits may fluctuate across both windows; check timelines and controls when attributing A's gain.
 
-Giả sử số phiên bản, route, logical traffic và cách đo không đổi, kết quả **ủng hộ** H2: chính sách retry đã khuếch đại tải trong điều kiện inventory chậm. Nó không bác bỏ H1: cần tiếp tục xử lý nguồn lock wait. Đối với các paths không phải availability read-only, không ngoại suy chính sách này một cách máy móc.
+Assuming versions, routes, logical traffic, and instrumentation stayed fixed, findings **support** H2: retries amplified load while inventory was slow. They do not refute H1: DB lock contention still needs remediation. Never extrapolate this setting blindly to non-read-only paths.
 
-### 9.5. Không tăng phạm vi nếu guardrails chưa đạt
+### 9.5. Do Not Expand Scope Unless Guardrails Pass
 
-Trước khi mở rộng sau 09:31, IC kiểm tra:
+Before expanding after 09:31, the IC checks:
 
-- Business completion A có cải thiện **trên đủ cohort và khoảng thời gian** không?
-- Số checkout bị từ chối sớm có tăng bất thường dù completion của những request còn lại cải thiện không?
-- Có read lỗi khiến hàng hóa không thể đặt hoặc gây trạng thái giao dịch không nhất quán không?
-- B/nhóm còn lại có xuất hiện lỗi mới, latency, queue age hoặc provider saturation xấu hơn không?
-- Nhóm A có đang nhận đúng policy mới, không lẫn với phiên bản khác?
-- Backlog và các đơn pending cũ có người phụ trách đối soát không?
+- Did A's business completion improve **across sufficient cohorts and duration**?
+- Did fail-fast rejections climb unexpectedly even while surviving requests succeeded?
+- Did read errors block valid orders or leave inconsistent transaction states?
+- Did B or remaining cohorts see new errors, latency, queue age, or provider saturation?
+- Is A accurately running the new policy without version bleed?
+- Do backlogs and older pending orders have reconciliation owners?
 
-Với lỗi ảnh hưởng lớn, có thể cần rollback policy toàn vùng sớm hơn thời điểm lý tưởng cho thí nghiệm. **Giải pháp ưu tiên là bảo vệ người dùng**; nhật ký sẽ ghi rõ vì sao không giữ đối chứng đủ lâu.
+With high-impact outages, rolling back the policy region-wide earlier than an ideal test schedule may be necessary. **User protection comes first**; the log records why controls ended early.
 
-### 9.6. Xác nhận khôi phục theo trạng thái nghiệp vụ
+### 9.6. Verify Recovery by Business State
 
-Giả định đến 09:50, sau giảm retry và sửa DB lock wait, user completion SLI trở gần baseline, inventory p95/pool wait ổn định, và các đơn pending đã hoàn tất hoặc có quy trình khắc phục được kiểm soát.
+Hypothetically by 09:50, after retry reduction and DB lock resolution, user completion SLI nears baseline, inventory p95/pool waits stabilize, and pending orders complete or enter controlled remediation.
 
-Không kết luận “thay đổi retry giải quyết root cause” vì **DB contention được xử lý sau đó**. Những thay đổi ở 09:31 và 09:38 là các can thiệp **khác thời điểm**, mỗi can thiệp cần ghi riêng. Việc xác nhận khôi phục dựa trên cùng tiêu chí end-to-end, không chỉ CPU hoặc outbound RPS.
+Never conclude "retry change solved root cause" since **DB contention was resolved afterward**. Changes at 09:31 and 09:38 are **separate timestamped interventions** logged individually. Recovery verification relies on identical end-to-end criteria, not CPU or outbound RPS alone.
 
-### 9.7. Truyền thông có điều kiện
+### 9.7. Conditional Communications
 
-**Thông báo giả định lúc 09:14:**
+**Hypothetical update at 09:14:**
 
-> Từ khoảng 09:03, tỷ lệ checkout hoàn tất đúng hạn giảm tại region A. Lượng checkout đầu vào gần như không đổi, trong khi số lần gọi đọc inventory trên một thao tác tăng và thời gian chờ kết nối cao hơn baseline. Đội đang xem xét tương tác giữa lock wait của inventory và chính sách retry. Incident Commander đã xác định phương án giảm tải có kiểm soát, chưa kết luận nguyên nhân duy nhất.
+> Since around 09:03, on-time checkout completion has dropped in region A. Inbound checkout volume is nearly steady while inventory read calls per operation and connection wait times exceed baseline. The team is examining the interaction between inventory lock waits and the retry policy. The Incident Commander has authorized controlled load reduction; no single cause is concluded yet.
 
-**Thông báo giả định lúc 09:32:**
+**Hypothetical update at 09:32:**
 
-> Sau khi giảm số lần retry trong một nhóm checkout, tỷ lệ hoàn tất đúng hạn và thời gian chờ đã cải thiện rõ tại nhóm này; các nhóm khác vẫn đang chịu tác động. Đội tiếp tục giảm thiểu theo runbook và xử lý tình trạng chờ tại inventory, đồng thời theo dõi đơn hàng pending. Chúng tôi chưa xác nhận khôi phục toàn bộ và tiếp tục đối soát giao dịch.
+> After reducing retry attempts in one checkout cohort, on-time completion and wait times improved markedly in that group; other cohorts remain impacted. The team continues runbook mitigation and resolving inventory wait conditions while monitoring pending orders. We have not confirmed full recovery and continue reconciling transactions.
 
-Truyền thông tập trung **tác động người dùng, thay đổi đã làm, kết quả đã xác minh và điều chưa chắc chắn**. Không chuyển một phép thử có kết quả tốt thành tuyên bố “đã tìm thấy root cause duy nhất”.
+Focus communications on **user impact, actions taken, verified results, and remaining uncertainties**. Never turn a successful test into a declaration of "found the sole root cause."
 
-## 10. Incident Command: thay đổi có kiểm soát là công việc phối hợp
+## 10. Incident Command: Controlled Changes Are Coordinated Work
 
-| Vai trò | Trách nhiệm trong can thiệp |
+| Role | Responsibility During Interventions |
 | --- | --- |
-| **Incident Commander (IC)** | Xác định impact/severity, chọn ưu tiên khôi phục, phê duyệt phạm vi và quyết định giữ/rollback/mở rộng |
-| **Investigator / SME** | Đặt giả thuyết, thiết kế biến và đối chứng, đo chỉ số, xác định phản chứng và yếu tố gây nhiễu |
-| **Operations / Remediation lead** | Kiểm tra an toàn, thực hiện chính xác một thay đổi, xác minh hiệu lực, theo dõi guardrails và rollback |
-| **Communications lead** | Truyền thông người dùng và stakeholder đúng với trạng thái phục hồi, tránh hứa hẹn hoặc quy kết sớm |
-| **Scribe / Timeline owner** | Ghi quyết định, config diff, cohort, timestamp, dữ liệu trước/sau, thay đổi khác và kết luận có giới hạn |
+| **Incident Commander (IC)** | Assess impact/severity, prioritize recovery, approve scope, decide keep/rollback/expand |
+| **Investigator / SME** | Formulate hypotheses, design variable and controls, measure metrics, identify refutations and confounders |
+| **Operations / Remediation lead** | Check safety, execute exact change, verify effective time, watch guardrails and rollback |
+| **Communications lead** | Update users and stakeholders accurately on recovery state without premature promises or blame |
+| **Scribe / Timeline owner** | Record decisions, config diffs, cohorts, timestamps, before/after data, concurrent shifts, bounded conclusions |
 
-Các phép kiểm tra **quan sát thụ động** có thể thực hiện song song. Các thay đổi production **cùng ảnh hưởng một đường xử lý** cần được sắp thứ tự và chia sẻ timeline, trừ khi có lý do an toàn/cấp bách để làm đồng thời. Trong cuộc ứng cứu nhỏ, một người có thể kiêm vai trò nhưng quyền ra quyết định và owner thao tác phải rõ.
+**Passive observations** run in parallel. Production mutations **touching the same flow** should be serialized on a shared timeline unless urgent safety requires concurrency. In small teams, one person may wear multiple hats while keeping decision authority and change ownership clear.
 
-### 10.1. Khi buộc phải thay nhiều yếu tố cùng lúc
+### 10.1. When Forced to Change Multiple Variables Together
 
-Ví dụ inventory đang quá tải nặng, IC cần **giảm traffic**, **rollback retry policy** và **cô lập pool** gần như đồng thời để bảo vệ user SLI. Khi đó cách thực hiện có trách nhiệm là:
+For instance, inventory is severely overloaded and the IC must **throttle traffic**, **roll back retry policy**, and **isolate pools** almost simultaneously to protect user SLIs. Responsible execution means:
 
-1. Ghi rõ **ba thay đổi** với mốc tác động của từng cái.
-2. Ưu tiên sự an toàn dữ liệu và blast radius, có guardrails tổng.
-3. Theo dõi overall business outcome và tác dụng phụ.
-4. Không suy rằng một thay đổi riêng lẻ đã tạo toàn bộ cải thiện.
-5. Sau phục hồi, xác minh từng giả thuyết trong staging hoặc thử nghiệm được phê duyệt.
+1. Record **all three changes** with each one's effective timestamp.
+2. Prioritize data safety and blast radius with overall guardrails.
+3. Track overall business outcomes and side effects.
+4. Never claim any single change produced the entire improvement.
+5. Post-recovery, validate individual hypotheses in staging or approved tests.
 
-Đây **không phải thất bại phương pháp**. Việc ghi chính xác giới hạn của suy luận quan trọng hơn trình bày một câu chuyện nguyên nhân gốc chắc chắn nhưng không có bằng chứng.
+This is **not a methodological failure**. Reporting inference limits accurately matters far more than telling an unsupported single-cause story.
 
-### 10.2. Phân biệt “giữ can thiệp” với “đã giải quyết incident”
+### 10.2. Distinguish "Keep Intervention" from "Incident Resolved"
 
-Một can thiệp có ích có thể chỉ **giảm blast radius**. Ví dụ circuit breaker làm request thất bại nhanh hơn nên p95 giảm, nhưng business success vẫn thấp. Hoặc tăng worker giúp queue rút dần mà còn hàng nghìn giao dịch trễ; đây là **đang phục hồi**, không phải đã khôi phục.
+A useful intervention may only **contain blast radius**. For instance, a circuit breaker fails fast so p95 drops while business success stays low. Or scaling workers drains queues while thousands of delayed transactions remain; that is **recovering**, not recovered.
 
-Quyết định đóng incident cần xem **toàn hệ thống**, không chỉ cohort được thay đổi: success, pending, trạng thái cuối, duplicate side effects, recovery window và tiêu chí của tổ chức.
+Closing an incident requires checking the **entire system**, not just the tested cohort: success, pending, final states, duplicate side effects, stability window, and organizational closure criteria.
 
-## 11. Các mẫu can thiệp cần đặc biệt thận trọng
+## 11. Intervention Patterns Requiring Extra Caution
 
-| Biến muốn thay | Điều có thể cải thiện | Rủi ro khi đổi | Cần đo trước/sau |
+| Variable to Change | Potential Benefit | Risk When Changed | Must Measure Before/After |
 | --- | --- | --- | --- |
-| Retry maxAttempts | Giảm amplification hoặc tăng khả năng qua lỗi ngắn | Giảm cơ hội thành công, tạo retry ở tầng khác, side effect trùng | Attempts/operation, business success, downstream saturation |
-| Per-attempt timeout | Giảm chờ vô ích hoặc tránh timeout quá sớm | Giữ pool lâu hơn, vượt parent deadline, unknown outcome | Deadline, pool wait, p95 end-to-end, trạng thái cuối |
-| Worker concurrency | Tăng throughput khi đủ tài nguyên | Bão hòa DB/API bên ngoài, out-of-order jobs | Successful throughput, queue age, downstream headroom |
-| DB pool size | Giảm pool acquire nếu DB còn capacity | Quá nhiều connections, lock contention tăng | Acquire latency, DB active/lock wait, error |
-| Autoscaler maxReplicas | Thêm capacity nếu bottleneck có thể scale | Không đủ node, partition, downstream quota; scale delay | Ready/assigned consumers, throughput, CPU/memory |
-| Circuit breaker threshold | Giảm gọi tới phụ thuộc lỗi | Tăng fail-fast, loại request có thể thành công | Rejected rate và business outcome |
-| Feature flag / rollout | Cô lập đường lỗi, rollback nhanh | Cấu hình khác nhau, tương thích state/message | Per-version SLI, compatibility, cohort assignment |
-| Log/tracing sampling | Có thêm bằng chứng khi đủ capacity | Collector/storage quá tải, PII, thiên lệch | Coverage, drops, ingest lag, CPU/network |
+| Retry `maxAttempts` | Cut amplification or survive brief blips | Lower success chance, retries in other layers, duplicate side effects | Attempts/operation, business success, downstream saturation |
+| Per-attempt timeout | Cut futile waits or avoid premature aborts | Holds pools longer, breaches parent deadline, unknown outcomes | Deadlines, pool wait, end-to-end p95, final states |
+| Worker concurrency | Boost throughput given headroom | Saturates DB/external APIs, out-of-order jobs | Useful throughput, queue age, downstream headroom |
+| DB pool size | Cut acquire wait if DB has room | Too many connections, worse lock contention | Acquire latency, DB active/lock waits, errors |
+| Autoscaler `maxReplicas` | Add capacity for scalable bottlenecks | Node/partition/downstream limits; scale lag | Ready/assigned consumers, throughput, CPU/memory |
+| Circuit breaker threshold | Curb calls to failing dependency | More fail-fast rejections of potentially viable requests | Rejected rate and business outcomes |
+| Feature flag / rollout | Isolate faulty path, fast rollback | Divergent configs, state/message compatibility | Per-version SLI, compatibility, cohort assignment |
+| Log/trace sampling | More evidence given headroom | Collector/storage overload, PII, skew | Coverage, drops, ingest lag, CPU/network |
 
-**Không** tự ý thay trên production vì một ví dụ trong bài. Các thay đổi liên quan thanh toán, thông điệp, database hoặc dữ liệu người dùng đòi hỏi quy trình và quyền hạn riêng.
+**Never** alter production blindly because of a lesson example. Changes affecting payments, messaging, databases, or user data require proper procedures and authority.
 
-## 12. Postmortem không đổ lỗi và cải tiến runbook
+## 12. Blameless Postmortems and Runbook Improvements
 
-Một postmortem tốt ghi cả **những gì được kiểm chứng** và **những gì không thể cô lập**. Tránh “người trực đổi sai ba tham số” như kết luận duy nhất; đặt câu hỏi tại sao runbook/Incident Command chưa có phương pháp tuần tự thay đổi hoặc vì sao guardrails, dashboard và config history không đủ để đo.
+A solid postmortem captures both **what was verified** and **what could not be isolated**. Avoid concluding simply "on-call changed three parameters wrongly"; ask why runbooks/Incident Command lacked change sequencing or why guardrails, dashboards, and config histories could not measure effects cleanly.
 
-Mẫu phân tích:
+Analysis template:
 
 ```text
 Incident / user journey / impact:
 T0 / T_detect / T_mitigate / T_recover:
-Giả thuyết trước can thiệp, cơ chế và phản chứng:
-Các biến, giá trị và phạm vi thay đổi theo từng mốc:
-T_effective và bằng chứng config đã có hiệu lực:
-Baseline, cohort, nguồn dữ liệu, số mẫu và sampling:
-Business outcome, mechanism metrics, safety guardrails:
-Nhóm đối chứng, shared dependencies và sự kiện đồng thời:
-Kết quả từng can thiệp: ủng hộ / làm yếu / không chắc:
-Tác dụng phụ, rollback, giao dịch pending/unknown:
-Lỗ hổng quy trình, telemetry, phân quyền và canary:
-Action items, owner, cách kiểm chứng, game day:
+Pre-intervention hypotheses, mechanisms, and counter-evidence:
+Variables, values, and scopes changed at each milestone:
+T_effective and proof config took effect:
+Baselines, cohorts, data sources, sample sizes, and sampling:
+Business outcomes, mechanism metrics, safety guardrails:
+Comparison cohorts, shared dependencies, concurrent events:
+Per-intervention outcome: supported / weakened / uncertain:
+Side effects, rollbacks, pending/unknown transactions:
+Process, telemetry, permission, and canary gaps:
+Action items, owners, verification methods, game days:
 ```
 
-### 12.1. Từ bài học sang hành động
+### 12.1. From Lessons to Action
 
-| Phát hiện | Cải tiến | Cách xác minh hiệu quả |
+| Finding | Improvement | Effectiveness Check |
 | --- | --- | --- |
-| Nhiều thay đổi production không có timeline chung | Runbook buộc ghi change ID, effective time, owner và rollback | Game day nhiều đội; kiểm tra khả năng dựng lại thứ tự |
-| Không có chỉ số business theo canary | Completion SLI theo cohort và guardrails tự động phù hợp | Canary thử nghiệm an toàn với business outcome rõ |
-| Flag đã bật nhưng metric không đổi | Telemetry flag evaluation, version/config tags | Integration test propagation và thời gian hiệu lực |
-| Retry gây tải khi dependency chậm | Retry budget, backoff, idempotency và deadline propagation | Fault injection staging đo attempts/operation và success |
-| Không có đối chứng hoặc baseline tương đương | Sticky cohort assignment, snapshot config/load, số mẫu | Bài tập so trước–sau có phản chứng |
-| Collector log/trace thiếu đúng lúc rủi ro | Alert coverage, ingest lag và bảo vệ nguồn business metrics | Diễn tập mất một phần telemetry, vẫn xác định impact |
-| Rollback có nguy cơ thay state không tương thích | Quy trình compatibility review, deployment guardrails | Test rollback với dữ liệu/schema đang tồn và queue |
-| Đội nhầm “CPU/p95 xanh” với recovery | Checklist pending/backlog/operation state | Game day khôi phục kỹ thuật nhưng nghiệp vụ còn tồn |
+| Multiple production edits lack shared timeline | Runbook mandates change ID, effective time, owner, rollback | Multi-team drill verifying sequence reconstruction |
+| No business metrics per canary | Per-cohort completion SLIs and automated guardrails | Safe canary test with clear business outcomes |
+| Flag toggled yet metrics unchanged | Flag evaluation telemetry, version/config tags | Integration tests for propagation and effective lag |
+| Retries overload slow dependencies | Retry budgets, backoff, idempotency, deadline propagation | Staging fault injection measuring attempts/operation and success |
+| No equivalent controls or baselines | Sticky cohort assignment, config/load snapshots, sample sizing | Falsifiable before–after comparison exercises |
+| Collector drops logs/traces at peak risk | Alert coverage, ingest lag monitoring, protected business metrics | Partial-telemetry loss drill still locating impact |
+| Rollback risks incompatible state | Compatibility reviews, deployment guardrails | Rollback test against live-like queued/schema states |
+| Teams confuse "green CPU/p95" with recovery | Checklist for pending/backlog/operation states | Technical-green yet business-backlogged game day |
 
-### 12.2. Gợi ý game day có kiểm soát
+### 12.2. Controlled Game-Day Suggestion
 
-Một buổi diễn tập trong môi trường được phép có thể thực hiện:
+An authorized drill in a permitted environment might run:
 
-1. Tạo phụ thuộc giả lập chậm, giữ **logical traffic** ổn định.
-2. Đo before: completion SLI, attempts/operation, queue age, p95 và downstream saturation.
-3. Đặt giả thuyết, chọn **một biến** thay đổi có thể hoàn tác.
-4. Ghi kế hoạch, owner, guardrails, T_effective và nhóm so sánh.
-5. Thực hiện can thiệp trong phạm vi test; đo outcome và kiểm tra tác dụng phụ.
-6. Đưa về trạng thái ban đầu hoặc chọn thay đổi kế tiếp **sau khi** kết thúc cửa sổ đo, có ghi mốc rõ.
-7. Diễn tập thêm tình huống telemetry đến trễ hoặc B bị spillover để luyện nhận biết bất định.
-8. Tổng kết thành action items có người chịu trách nhiệm.
+1. Inject simulated slowness in a dependency while holding **logical traffic** steady.
+2. Measure before: completion SLI, attempts/operation, queue age, p95, downstream saturation.
+3. State a hypothesis and pick **one reversible variable** to alter.
+4. Record plan, owner, guardrails, `T_effective`, and comparison cohort.
+5. Apply intervention within test scope; measure outcomes and check side effects.
+6. Revert or pick next variable **only after** window closes, logging clear timestamps.
+7. Practice delayed telemetry or spillover into B to build uncertainty awareness.
+8. Summarize into owned action items.
 
-Không thực hiện fault injection, load test hoặc replay thanh toán thật trên production khi chưa có ủy quyền, giới hạn phạm vi và kế hoạch hồi phục.
+Never run fault injection, load tests, or real payment replays in production without explicit authorization, scope bounds, and recovery plans.
 
-## 13. Checklist trực on-call trước–trong–sau thay đổi
+## 13. On-Call Checklist Before–During–After Changes
 
-- [ ] Đã mô tả **tác động người dùng** và business SLI cần khôi phục.
-- [ ] Đã phân biệt quan sát, can thiệp có kiểm soát và giảm thiểu khẩn cấp.
-- [ ] Đã viết giả thuyết với dự đoán và phản chứng **trước khi thay đổi**.
-- [ ] Chỉ có **một biến can thiệp** trong scope đang thử, trừ khi IC ghi lý do ngoại lệ.
-- [ ] Đã xác định route, version, region, cohort/assignment và tài nguyên dùng chung.
-- [ ] Đã có baseline, outcome, số mẫu, cơ chế và guardrails; ghi giới hạn telemetry.
-- [ ] Đã kiểm tra idempotency, bảo mật, capacity, rollback và quyền hạn.
-- [ ] Đã có owner, approver và timeline cho `T_decide`, `T_apply`, `T_effective`.
-- [ ] Đã xác minh thay đổi **thực sự có hiệu lực**, không chỉ API deploy trả thành công.
-- [ ] Đã theo dõi tác dụng phụ và điều kiện dừng **liên tục**.
-- [ ] Cửa sổ sau thay đổi đủ thời gian propagation và trưởng thành của business outcome.
-- [ ] Đã kiểm tra yếu tố gây nhiễu: traffic, rollout khác, autoscale, DB, sampling và spillover.
-- [ ] Đã ghi kết quả, mức tin cậy, quyết định giữ/mở rộng/rollback và các việc cần theo dõi.
-- [ ] Đã xác nhận **toàn bộ user journey**, các giao dịch pending/unknown và nhóm không thử trước khi đóng incident.
-- [ ] Đã chuyển thiếu sót về runbook, monitoring, canary và diễn tập vào postmortem không đổ lỗi.
+- [ ] Described **user impact** and business SLI needing restoration.
+- [ ] Separated passive observation, controlled intervention, and emergency mitigation.
+- [ ] Wrote hypothesis with predictions and counter-evidence **before making changes**.
+- [ ] Changed **one variable** in test scope, unless IC documented an emergency exception.
+- [ ] Identified route, version, region, cohort/assignment, and shared resources.
+- [ ] Established baseline, outcome, sample size, mechanism, and guardrails; noted telemetry limits.
+- [ ] Verified idempotency, security, capacity, rollback, and authority.
+- [ ] Assigned owner, approver, and timeline for `T_decide`, `T_apply`, `T_effective`.
+- [ ] Verified change **actually took effect**, not just deployment API returning 200.
+- [ ] Watched side effects and stop conditions **continuously**.
+- [ ] Allowed post-change windows long enough for propagation and business outcome maturity.
+- [ ] Checked confounders: traffic, other rollouts, autoscale, DB, sampling, spillover.
+- [ ] Recorded results, confidence, keep/expand/rollback decisions, and follow-ups.
+- [ ] Verified **full user journey**, pending/unknown transactions, and untouched cohorts before closing.
+- [ ] Fed runbook, monitoring, canary, and drill gaps into a blameless postmortem.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 – Một biến hay nhiều biến?** Trong 1 phút, người trực tăng `maxReplicas` từ 6 lên 12, tăng DB pool từ 20 lên 50 và đổi timeout từ 500 ms thành 2 giây. Sau đó p95 giảm. Đội có thể kết luận tham số nào có tác dụng?
+**Exercise 1 – One variable or many?** Within 1 minute, an on-call raises `maxReplicas` 6 → 12, DB pool 20 → 50, and timeout 500 ms → 2 s. Then p95 drops. Which parameter can the team credit?
 
-**Gợi ý:** Không thể cô lập từ chuỗi này. Phải ghi thời điểm/hiệu lực từng thay đổi, theo dõi outcome và guardrails. Nếu có nhu cầu an toàn cấp bách, việc làm đồng thời có thể hợp lý; sau phục hồi mới kiểm định riêng trong môi trường được phép.
+**Hint:** Cannot isolate from this sequence. Log timestamps/effective times for each edit, track outcomes and guardrails. Under urgent safety needs, simultaneous edits can be justifiable; validate individual factors post-recovery in approved environments.
 
-**Bài 2 – Flag bật nhưng không thấy tác động.** `retry.maxAttempts` được đặt từ 3 thành 1 lúc 10:00 nhưng attempts/order vẫn 2,3 đến 10:04. Có thể kết luận retry không gây tải không?
+**Exercise 2 – Flag flipped, no effect seen.** `retry.maxAttempts` changed 3 → 1 at 10:00, yet attempts/order stay 2.3 through 10:04. Can we conclude retries aren't causing load?
 
-**Gợi ý:** Chưa. Kiểm tra flag evaluation thực tế, cache TTL, pod readiness, job in-flight, cohort routing, retry ở tầng khác và cửa sổ rate/sampling. Chỉ đánh giá sau khi biết T_effective.
+**Hint:** Not yet. Check actual flag evaluation, cache TTL, pod readiness, in-flight jobs, cohort routing, retries in other layers, and rate-window/sampling lag. Evaluate only after confirming `T_effective`.
 
-**Bài 3 – Chênh lệch trước–sau.** A từ 80% lên 94%, B từ 81% lên 82%. Chênh lệch thay đổi A so với B?
+**Exercise 3 – Before–after difference.** A rises 80% → 94%, B rises 81% → 82%. Difference-in-differences for A vs. B?
 
-**Gợi ý:** A +14 điểm %, B +1 điểm %, DiD quan sát **+13 điểm phần trăm**. Đây không tự chứng minh hiệu quả nhân quả nếu A/B dùng chung dependency hoặc có thay đổi đồng thời.
+**Hint:** A +14 pts, B +1 pt, observed DiD is **+13 percentage points**. This does not automatically prove causal effect if A/B share dependencies or concurrent shifts occurred.
 
-**Bài 4 – Kết quả “tốt” nhưng người dùng lỗi thêm.** Sau giảm retry, outbound RPS giảm 40% nhưng tỷ lệ checkout thành công giảm từ 96% xuống 88%. Có nên giữ thay đổi?
+**Exercise 4 – "Better" metric yet worse users.** Cutting retries drops outbound RPS 40%, yet checkout completion falls from 96% to 88%. Keep the change?
 
-**Gợi ý:** Không dựa vào outbound RPS thấp để gọi là thành công. Đây là dấu hiệu vi phạm guardrail business outcome; IC cần dừng/rollback hoặc đánh giá phương án an toàn khác, kiểm tra số mẫu và yếu tố gây nhiễu.
+**Hint:** Never call lower outbound RPS success when business outcomes breach guardrails. IC should halt/revert or evaluate safer options while checking sample sizes and confounders.
 
-**Bài 5 – Không có nhóm đối chứng.** Toàn vùng chịu provider outage, không thể giữ nhóm chưa can thiệp. Có cần trì hoãn rollback cho đến khi có đối chứng?
+**Exercise 5 – No control group.** An entire region suffers a provider outage, leaving no unexposed cohort. Should rollback wait until a control exists?
 
-**Gợi ý:** Không. Ưu tiên bảo vệ người dùng và rollback theo runbook nếu được đánh giá an toàn. Ghi giới hạn của suy luận nhân quả và dùng metrics cơ chế/timeline; kiểm định sâu sau incident.
+**Hint:** No. Prioritize protecting users and roll back per runbook if safe. Note causal-inference limits, rely on mechanism metrics/timelines, and validate deeply post-incident.
 
-**Bài 6 – Nguy cơ side effect.** Bạn muốn gửi lại một payment request đã timeout bằng idempotency key mới để xem nó có thành công không. Đây có phải phép kiểm tra hợp lệ?
+**Exercise 6 – Side-effect risk.** You want to resend a timed-out payment request with a new idempotency key to see if it succeeds. Is this valid testing?
 
-**Gợi ý:** Không. Timeout không chứng minh payment chưa commit; key mới có thể tạo khoản thu thứ hai. Dùng đối soát trạng thái và idempotency theo hợp đồng, không dùng giao dịch thật như phép thử chủ động tùy tiện.
+**Hint:** No. Timeout does not prove payment failed to commit; a new key risks charging twice. Use status reconciliation and contract idempotency, never arbitrary live transactions as tests.
 
-**Bài 7 – Cửa sổ đánh giá chưa trưởng thành.** Config đổi lúc 13:00, SLI đo “order hoàn thành trong 10 phút”. Lúc 13:02 completion rate của các order vừa bắt đầu thấp. Có được kết luận can thiệp làm xấu không?
+**Exercise 7 – Immature evaluation window.** Config changed at 13:00; SLI measures "orders completed within 10 minutes." At 13:02, newly started orders show low completion. Can we conclude the change hurt?
 
-**Gợi ý:** Không từ một cohort chưa đủ 10 phút, nhưng vẫn phải giám sát guardrails trực tiếp để tránh hại người dùng. Đọc cohort đã đủ hạn, event time, outstanding/pending và các tín hiệu sớm; nêu bất định.
+**Hint:** Not from a cohort under 10 minutes old—yet keep watching live guardrails to avoid harming users. Inspect matured cohorts, event times, outstanding/pending counts, and early signals while noting uncertainty.
 
-**Bài 8 – Shared dependency.** A giảm retry; pool wait của A giảm, B cũng giảm nhẹ dù cấu hình không đổi. Điều này chứng minh B bị đổi sai flag?
+**Exercise 8 – Shared dependency.** A cuts retries; A's pool wait drops, and B dips slightly too despite unchanged config. Does that prove B received the wrong flag?
 
-**Gợi ý:** Chưa. A/B có thể dùng chung DB hoặc service nên giảm tải A cũng giúp B (*spillover*). Kiểm tra flag evaluation của B, shared resource metrics, request mix và ngữ nghĩa của đối chứng.
+**Hint:** Not necessarily. A and B may share a DB or service so easing A helps B (*spillover*). Check B's flag evaluation, shared resource metrics, request mix, and control semantics.
 
-**Bài 9 – Nhật ký khôi phục.** Một kỹ sư đã rollback xong, nói “xong rồi” trên incident channel nhưng không ghi mốc hiệu lực, version hoặc business outcome. Bước còn thiếu?
+**Exercise 9 – Recovery log.** An engineer rolls back, says "done" in the incident channel, and omits effective time, version, or business outcomes. What's missing?
 
-**Gợi ý:** Ghi change ID, config/version và phạm vi, T_apply/T_effective, baseline và kết quả, guardrails, pending operations, người chịu trách nhiệm và quyết định IC. Không xác nhận recovered chỉ dựa vào thao tác hoàn tất.
+**Hint:** Record change ID, config/version and scope, `T_apply`/`T_effective`, baseline and post results, guardrails, pending operations, owner, and IC decision. Never equate action completion with recovery.
 
-**Bài 10 – Phân loại tác dụng.** Giới hạn retry khiến 5xx giảm nhưng số đơn pending vẫn tăng. Đây là khôi phục hoàn toàn chưa?
+**Exercise 10 – Classify the effect.** Capping retries lowers 5xx while pending orders keep rising. Is that full recovery?
 
-**Gợi ý:** Chưa. Có thể giảm tải hay đổi cách biểu hiện lỗi nhưng workflow bất đồng bộ vẫn kẹt. Kiểm tra end-to-end completion SLI, queue age, state transitions, DLQ và đối soát trước khi đóng incident.
+**Hint:** Not yet. Load may drop or error modes shift while async workflows stay stuck. Check end-to-end completion SLI, queue age, state transitions, DLQ, and reconciliation before closing.
 
 ---
 
-**Ghi nhớ:** **Thay đổi từng yếu tố có kiểm soát** là cách tạo bằng chứng tốt hơn cho chẩn đoán: xác định đúng một biến và phạm vi, dự đoán trước kết quả, có guardrails/rollback, ghi T_effective, đo cả cơ chế lẫn business outcome và thừa nhận những yếu tố gây nhiễu. Khi incident nghiêm trọng, **an toàn người dùng và phục hồi dịch vụ vẫn là ưu tiên**; nhiều thay đổi đồng thời có thể cần thiết, nhưng phải được ghi nhận trung thực. Nhật ký can thiệp chất lượng giúp Incident Command phối hợp quyết định, truyền thông thận trọng, xác nhận khôi phục và cải tiến runbook/postmortem không đổ lỗi.
-
+**Remember:** **Changing one variable in a controlled manner** yields stronger diagnostic evidence: define one variable and scope, predict outcomes beforehand, enforce guardrails/rollback, log `T_effective`, measure both mechanisms and business outcomes, and acknowledge confounders. During severe incidents, **user safety and recovery come first**; simultaneous edits may be necessary, provided they are honestly logged. High-quality intervention logs help Incident Command coordinate decisions, communicate cautiously, verify recovery, and improve runbooks and blameless postmortems.

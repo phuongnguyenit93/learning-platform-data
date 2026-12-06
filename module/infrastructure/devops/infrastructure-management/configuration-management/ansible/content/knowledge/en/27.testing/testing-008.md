@@ -1,47 +1,47 @@
-# Kiểm tra idempotence trong Molecule và đánh giá ngoại lệ có chủ đích
+# Testing Idempotence in Molecule and Evaluating Intentional Exceptions
 
-> **Chương:** Kiểm thử  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng với inventory, kết nối, playbook, module và biến Jinja2; tổ chức roles/collections, bảo vệ bí mật bằng Ansible Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy nhất quán.
+> **Chapter:** Testing  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — mastering infrastructure configuration automation with inventories, connections, playbooks, modules, and Jinja2 variables; structuring roles/collections, protecting secrets with Ansible Vault, validating changes before execution, and operating multi-host fleets consistently.
 
-## 1. Bối cảnh: chạy lại playbook không được gây thay đổi ngoài dự kiến
+## 1. Context: Re-Running a Playbook Must Not Cause Unexpected Changes
 
-Một role Ansible thiết lập ứng dụng có thể cài gói, tạo tài khoản dịch vụ, tạo tệp cấu hình và bảo đảm service đang chạy. Lần triển khai đầu tiên thường tạo thay đổi thực tế. Khi chạy lại với **cùng đầu vào và trạng thái đã được thiết lập đúng**, phần lớn task cấu hình phải báo `ok` và không làm thay đổi hệ thống.
+An Ansible role setting up an application may install packages, create service accounts, write config files, and ensure the service is running. The first run naturally makes real changes. On re-runs with **identical inputs and an already-converged state**, most configuration tasks should report `ok` and leave the system untouched.
 
-Tính chất này gọi là **idempotence**: áp dụng lại cùng phép cấu hình không làm trạng thái mong muốn biến đổi thêm. Có thể biểu diễn:
+This property is **idempotency**: re-applying the same configuration makes no further changes to the desired state. It can be expressed as:
 
 ~~~text
-Cấu hình mong muốn: D
-Trạng thái ban đầu: S0
+Desired configuration: D
+Initial state: S0
 
 converge(S0, D) = S1
 converge(S1, D) = S1
 
-Lần đầu: có thể thay đổi.
-Lần sau: nếu không có drift hoặc đầu vào mới, không cần thay đổi.
+First run: may make changes.
+Subsequent runs: absent drift or new inputs, no changes needed.
 ~~~
 
-Tuy nhiên, trong thực tế có những hoạt động **cố ý tạo side effect ở mỗi lần gọi**: gửi sự kiện kiểm toán, chạy tác vụ chuyển đổi dữ liệu khi phát hành, xoay credential theo yêu cầu hoặc chủ động khởi động lại service vào đợt bảo trì. Những hoạt động đó phải được phân biệt với lỗi idempotence và có tiêu chí chấp nhận riêng.
+In practice, however, some operations **intentionally produce side effects on every call**: emitting audit events, running release-triggered data migrations, rotating credentials on demand, or performing deliberate maintenance restarts. Those activities must be distinguished from idempotency bugs and governed by separate acceptance criteria.
 
-**Molecule** là công cụ tổ chức vòng đời kiểm thử Ansible role/playbook/collection trên môi trường thử nghiệm. Bước `idempotence` của Molecule dựa vào cơ chế báo cáo thay đổi của Ansible: nó chạy lại `converge` và kiểm tra lần chạy sau có task nào báo `changed` không. Vì thế, kiểm tra idempotence không chỉ là “chạy hai lần”, mà còn là **đọc đúng ý nghĩa của các thay đổi được báo cáo** và chứng minh trạng thái cuối là đúng.
+**Molecule** orchestrates the test lifecycle for Ansible roles, playbooks, and collections in isolated environments. Molecule's `idempotence` step relies on Ansible's change-reporting mechanism: it re-runs `converge` and fails if any task reports `changed`. Thus testing idempotency goes beyond "running twice"—it requires **interpreting reported changes accurately** and proving the final state is right.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-- Hiểu ý nghĩa của idempotence ở mức task, role và kịch bản Molecule.
-- Cấu hình một scenario có đủ `converge`, `idempotence` và `verify`.
-- Tạo role mẫu dễ quan sát: lần đầu có thay đổi, lần thứ hai `changed=0`.
-- Phát hiện task báo thay đổi sai hoặc tạo thay đổi thật ở mỗi lần chạy.
-- Dùng đúng module khai báo, `changed_when`, `creates/removes`, handler và điều kiện.
-- Đánh giá ngoại lệ **có chủ đích, có phạm vi, có kiểm chứng** thay vì lờ lỗi.
-- Kết hợp Molecule với inventory, roles, collections, Vault và kiểm tra triển khai trên nhiều host.
+- Understand idempotency at the task, role, and Molecule scenario levels.
+- Configure a scenario combining `converge`, `idempotence`, and `verify`.
+- Build an easily observable sample role: changing on pass 1, `changed=0` on pass 2.
+- Detect tasks reporting changes inaccurately or mutating state on every run.
+- Use declarative modules, `changed_when`, `creates/removes`, handlers, and conditionals properly.
+- Evaluate **intentional, scoped, verified** exceptions rather than ignoring failures.
+- Combine Molecule with inventories, roles, collections, Vault, and multi-host rollout checks.
 
-## 2. Idempotence: ba câu hỏi không được nhầm lẫn
+## 2. Idempotency: Three Questions Never to Confuse
 
-### 2.1. Task có đổi trạng thái thực tế không?
+### 2.1. Did the Task Actually Modify System State?
 
-Ví dụ khai báo:
+Consider a declarative task:
 
 ~~~yaml
-- name: Đảm bảo thư mục ứng dụng tồn tại
+- name: Ensure application directory exists
   ansible.builtin.file:
     path: /opt/myapp
     state: directory
@@ -50,96 +50,96 @@ Ví dụ khai báo:
     mode: "0755"
 ~~~
 
-Lần đầu task có thể tạo thư mục và báo `changed`; lần sau với owner/mode không đổi sẽ báo `ok`. Nếu ai đó sửa mode thành `0777` giữa hai lượt, role báo `changed` để đưa về `0755`: đó là thay đổi **đúng**, không phải mất idempotence khi đầu vào và trạng thái trước lần sau đã khác.
+Pass 1 creates the directory and reports `changed`; pass 2 with unchanged owner/mode reports `ok`. If someone changes the mode to `0777` between passes, the role reports `changed` to restore `0755`: that change is **correct**, not an idempotency bug, because the pre-run state input differed.
 
-### 2.2. Ansible có báo `changed` chính xác không?
+### 2.2. Did Ansible Report `changed` Accurately?
 
-Một task gọi lệnh read-only như `cat` hoặc `java -version` bằng `ansible.builtin.command` vẫn có thể được Ansible đánh dấu `changed` mặc định. Điều này khiến bước idempotence của Molecule thất bại dù máy không bị thay đổi.
+A read-only command such as `cat` or `java -version` invoked via `ansible.builtin.command` still gets marked `changed` by Ansible by default. That breaks Molecule's idempotence check even though the host was untouched.
 
 ~~~yaml
-- name: Đọc phiên bản Java (read-only)
+- name: Read Java version (read-only)
   ansible.builtin.command: /usr/bin/java -version
   register: java_version
   changed_when: false
 ~~~
 
-`changed_when: false` là hợp lý **vì lệnh chỉ đọc**. Nhưng đặt `changed_when: false` vào một task **thực sự ghi file hoặc thay trạng thái** sẽ che giấu lỗi quan sát: Molecule có thể báo xanh trong khi máy vẫn bị thay đổi. Đó là **false negative**, không phải cách sửa idempotence.
+`changed_when: false` is appropriate **because the command is strictly read-only**. Putting `changed_when: false` on a task that **actually writes files or mutates state** hides observability: Molecule turns green while the host keeps changing. That creates a **false negative**, not an idempotency fix.
 
-### 2.3. Trạng thái cuối có đúng yêu cầu không?
+### 2.3. Does the Final State Meet Requirements?
 
-`changed=0` không đồng nghĩa cấu hình đúng. Một role có thể không làm gì trong cả hai lần vì `when` sai, dùng biến không hợp lệ hoặc không gọi task cần thiết. Molecule cần thêm `verify` để kiểm chứng đầu ra bằng những điều kiện độc lập, như:
+`changed=0` does not mean the configuration is right. A role might do nothing on both passes due to an inverted `when`, invalid variables, or omitted tasks. Molecule needs `verify` to validate outcomes independently, checking:
 
-- Tệp cấu hình tồn tại, đúng nội dung và permission.
-- Service ở trạng thái mong đợi.
-- Tài khoản hệ thống có group hoặc shell đúng yêu cầu.
-- Endpoint ứng dụng đáp ứng điều kiện kiểm thử đã xác định.
+- Configuration files exist with expected content and permissions.
+- Services are in the expected state.
+- System accounts have the required groups or shells.
+- Application endpoints satisfy defined test criteria.
 
-| Kết quả sau converge | `changed` lần thứ hai | `verify` | Diễn giải |
+| State after converge | Pass 2 `changed` | `verify` | Interpretation |
 |---|---:|---|---|
-| Máy đúng trạng thái | 0 | PASS | Idempotence và tính đúng đắn đã được kiểm chứng trong scenario |
-| Máy đúng trạng thái | Lớn hơn 0 | PASS | Có thay đổi dư thừa hoặc báo changed sai; cần điều tra |
-| Máy sai trạng thái | 0 | FAIL | Có thể có lỗi logic hoặc task bị skip; `changed=0` chưa đủ |
-| Máy sai trạng thái | Lớn hơn 0 | FAIL | Cấu hình không ổn định và/hoặc chưa đạt desired state |
+| System matches target state | 0 | PASS | Both idempotency and correctness verified in scenario |
+| System matches target state | Greater than 0 | PASS | Redundant mutation or inaccurate `changed` reporting; investigate |
+| System in wrong state | 0 | FAIL | Possible logic bug or skipped tasks; `changed=0` is insufficient |
+| System in wrong state | Greater than 0 | FAIL | Configuration unstable and/or desired state unmet |
 
-## 3. Molecule kiểm tra idempotence ra sao?
+## 3. How Does Molecule Test Idempotency?
 
-Một scenario Molecule tổ chức các hành động (actions) như:
+A Molecule scenario structures actions as follows:
 
 ~~~mermaid
 flowchart LR
-    A["create\nTạo môi trường lab"] --> B["prepare\nChuẩn bị điều kiện thử"]
-    B --> C["converge\nÁp dụng role"]
-    C --> D["idempotence\nÁp dụng lại, yêu cầu changed=0"]
-    D --> E["verify\nKiểm tra trạng thái cuối"]
-    E --> F["destroy\nDọn môi trường lab"]
+    A["create\nProvision lab env"] --> B["prepare\nSet up test fixtures"]
+    B --> C["converge\nApply role"]
+    C --> D["idempotence\nRe-apply, require changed=0"]
+    D --> E["verify\nCheck final state"]
+    E --> F["destroy\nClean up lab env"]
 ~~~
 
-Trong một sequence đầy đủ, có thể thêm `dependency`, `syntax`, `cleanup` và `side_effect`. **Thứ tự hành động và khả năng chạy chúng do cấu hình scenario cùng phiên bản Molecule quyết định**, vì vậy không nên học thuộc một sequence duy nhất cho mọi repository.
+Full sequences can also include `dependency`, `syntax`, `cleanup`, and `side_effect`. **Exact action order and availability depend on scenario configuration and Molecule version**, so never memorize a single fixed sequence for every repository.
 
-### 3.1. Ý nghĩa các action
+### 3.1. Meaning of Each Action
 
-| Action | Thực hiện | Có thay trạng thái môi trường? |
+| Action | Performs | Mutates environment state? |
 |---|---|---|
-| `dependency` | Cài role/collection dependency phục vụ scenario | Có thể thay môi trường controller |
-| `create` | Khởi tạo instance/container/VM thử nghiệm | Có |
-| `prepare` | Cài điều kiện tiền đề, dữ liệu fixture | Có |
-| `converge` | Áp dụng role/playbook được kiểm thử | Thường có ở lần đầu |
-| `idempotence` | Chạy lại logic converge, kiểm tra báo cáo thay đổi | Kỳ vọng không còn thay đổi |
-| `verify` | Dùng assertion/test để chứng minh kết quả | Nên chỉ đọc và không tạo drift |
-| `side_effect` | Mô phỏng sự kiện/đột biến phục vụ kiểm thử | Có chủ đích |
-| `cleanup`, `destroy` | Dọn tài nguyên kiểm thử | Có |
+| `dependency` | Installs required roles/collections for scenario | May update controller environment |
+| `create` | Creates test instances/containers/VMs | Yes |
+| `prepare` | Sets up preconditions and fixtures | Yes |
+| `converge` | Applies role/playbook under test | Usually on first pass |
+| `idempotence` | Re-runs converge logic and inspects change reports | Expected to make no changes |
+| `verify` | Runs assertions/tests to prove outcomes | Should be read-only and drift-free |
+| `side_effect` | Simulates events or mutations for testing | Intentional |
+| `cleanup`, `destroy` | Removes test resources | Yes |
 
-**Cốt lõi:** Molecule không tự đọc toàn bộ filesystem để khẳng định không thay đổi. Nó sử dụng kết quả Ansible báo từ task. Khi có false positive/false negative, cần điều tra cơ chế `changed` của task tương ứng.
+**Core principle:** Molecule does not scan the entire filesystem to prove nothing changed. It relies on Ansible's per-task `changed` reports. When false positives or false negatives occur, inspect how the underlying task reports `changed`.
 
-### 3.2. Phân biệt ba loại kiểm tra
+### 3.2. Distinguishing Check Types
 
-- `molecule syntax`: phát hiện nhiều vấn đề cú pháp và khả năng phân giải role/module; không kiểm chứng trạng thái máy.
-- `molecule converge`: áp dụng role lên môi trường thử; có thể báo thay đổi ở lần đầu.
-- `molecule idempotence`: kiểm tra chạy lại không tạo thay đổi được Ansible báo; cần scenario đã được chuẩn bị hợp lệ.
-- `molecule verify`: chạy các khẳng định đầu ra.
-- `molecule test`: chạy sequence đầy đủ mà scenario cấu hình.
+- `molecule syntax`: catches syntax issues and role/module resolution errors; does not verify host state.
+- `molecule converge`: applies the role to the test environment; may report changes on pass 1.
+- `molecule idempotence`: checks that re-running reports zero changes; requires an already-converged environment.
+- `molecule verify`: executes outcome assertions.
+- `molecule test`: runs the full sequence configured by the scenario.
 
-Có thể chạy lệnh trực tiếp từ thư mục role:
+Run commands directly from the role directory:
 
 ~~~bash
 molecule test -s default
 
-# Khi đang phát triển và môi trường thử đã được tạo:
+# While iterating with an already-created test environment:
 molecule converge -s default
 molecule idempotence -s default
 molecule verify -s default
 
-# Xem các action mà test sẽ thực thi
+# View actions scheduled for test
 molecule matrix test -s default
 ~~~
 
-Các lệnh giả định Molecule đã được cài đúng phiên bản và scenario `default` tồn tại. Chỉ dùng `molecule idempotence` trên môi trường đã có trạng thái cần thiết; để CI chạy lặp lại từ đầu, ưu tiên `molecule test` có sequence tạo/dọn môi trường.
+These commands assume the right Molecule version is installed and scenario `default` exists. Use standalone `molecule idempotence` only when the instance is already converged; for repeatable end-to-end CI runs, use `molecule test` with full creation and teardown.
 
-## 4. Thiết kế role mẫu có hành vi idempotent
+## 4. Designing a Sample Idempotent Role
 
-Giả sử role tên `app_config` chịu trách nhiệm quản lý một tệp cấu hình nhỏ của ứng dụng. Để thử nghiệm mà không đòi hỏi root, bài học dùng `/tmp/molecule_demo/app.conf` trên **container có thể hủy**. Đây không phải lựa chọn đường dẫn production.
+Suppose a role named `app_config` manages a small application config file. To test without root privileges, this lesson uses `/tmp/molecule_demo/app.conf` inside a **disposable container**. That path is not a production recommendation.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 roles/
@@ -160,7 +160,7 @@ roles/
             └── destroy.yml
 ~~~
 
-### 4.1. Biến đầu vào
+### 4.1. Input Variables
 
 ~~~yaml
 # roles/app_config/defaults/main.yml
@@ -169,45 +169,45 @@ app_config_path: /tmp/molecule_demo/app.conf
 app_config_port: 8080
 ~~~
 
-Trong một role tái sử dụng, biến public cần có tên, kiểu và mặc định rõ ràng. Khi mở rộng role, có thể thêm `meta/argument_specs.yml` để kiểm tra kiểu, khoảng cổng và ý nghĩa đầu vào.
+In reusable roles, public variables need clear names, types, and defaults. As the role grows, add `meta/argument_specs.yml` to enforce types, port ranges, and input semantics.
 
-### 4.2. Tasks với module khai báo
+### 4.2. Tasks Using Declarative Modules
 
 ~~~yaml
 # roles/app_config/tasks/main.yml
 ---
-- name: Bảo đảm thư mục cấu hình tồn tại
+- name: Ensure configuration directory exists
   ansible.builtin.file:
     path: "{{ app_config_path | dirname }}"
     state: directory
     mode: "0755"
 
-- name: Cập nhật nội dung cấu hình ứng dụng
+- name: Update application configuration content
   ansible.builtin.copy:
     content: "port={{ app_config_port }}\n"
     dest: "{{ app_config_path }}"
     mode: "0644"
 ~~~
 
-Với cùng biến `app_config_path` và `app_config_port`:
+Given constant `app_config_path` and `app_config_port`:
 
-- Lần đầu, `file` tạo thư mục và `copy` ghi nội dung; hai task có thể báo `changed`.
-- Lần thứ hai, nếu không ai sửa tệp, `file` và `copy` không cần làm gì thêm; Ansible nên báo `ok`.
-- Nếu thay `app_config_port` từ `8080` sang `9090`, `copy` **phải** báo `changed` vì desired state đã thay đổi.
+- Pass 1: `file` creates the directory and `copy` writes content; both may report `changed`.
+- Pass 2: if the file is untouched, `file` and `copy` have nothing to change and report `ok`.
+- Changing `app_config_port` from `8080` to `9090`: `copy` **must** report `changed` because the desired state changed.
 
-Module `copy` so sánh nội dung để quyết định khi nào cần cập nhật tệp. Không dùng `shell` để `echo port=... > file` ở mỗi lần chạy, bởi cách đó ghi đè file thường xuyên và khó quan sát thay đổi.
+`copy` compares file contents to decide whether updates are needed. Avoid `shell` with `echo port=... > file`, which blindly overwrites on every run and obscures change detection.
 
-### 4.3. Nhận xét về tính ổn định
+### 4.3. Stability Considerations
 
-Lựa chọn tạo tệp dưới `/tmp` phù hợp lab container nhưng không cam kết tệp tồn tại qua reboot/cleanup trên máy thật. Khi triển khai, nên dùng đường dẫn được tổ chức quy định, owner/group, ACL và quyền service tương ứng. Không đổi sang `/etc` trong lab nếu container không có quyền thích hợp.
+Writing under `/tmp` suits container labs, yet never guarantees persistence across reboots or tmp cleanup on real hosts. In production, use organization-standard directories with proper owner/group, ACLs, and service permissions. Do not target `/etc` in labs if the container lacks matching permissions.
 
-Molecule sẽ dùng cùng role trong `converge.yml`; tránh copy lại task vào converge, vì như thế bài kiểm thử không còn kiểm tra đúng mã role được sử dụng ở production.
+Molecule runs this same role inside `converge.yml`; avoid duplicating tasks into `converge.yml`, which would stop testing the real production role code.
 
-## 5. Xây dựng scenario Molecule
+## 5. Building the Molecule Scenario
 
-Ví dụ dưới đây sử dụng **Podman** để tạo container thử nghiệm, dựa trên cách cấu hình **ansible-native** của Molecule. Cần có Podman, Molecule, Ansible trên controller và collection `containers.podman`. Tùy version Molecule/provider/OS, có thể phải điều chỉnh cấu hình kết nối, image hoặc chuẩn bị Python trong container. Các tệp được trình bày để người học nắm được cách các bước phối hợp; trước khi chạy thực tế phải phù hợp môi trường của nhóm.
+The example below uses **Podman** to run test containers with Molecule's **ansible-native** layout. You need Podman, Molecule, Ansible on the controller, and the `containers.podman` collection. Depending on Molecule/provider/OS versions, connection config, images, or Python setup inside containers may need adjustment. These files show how the pieces fit together; adapt them to your environment before running.
 
-### 5.1. Cấu hình sequence
+### 5.1. Sequence Configuration
 
 ~~~yaml
 # roles/app_config/molecule/default/molecule.yml
@@ -237,11 +237,11 @@ scenario:
     - destroy
 ~~~
 
-`roles_path` hướng tới thư mục cha chứa `app_config`; biến `MOLECULE_PROJECT_DIRECTORY` là biến đặc biệt do Molecule cung cấp trong cấu hình. Sequence trên đưa `idempotence` **sau converge** và **trước verify**, giúp kiểm tra độ ổn định rồi mới xác nhận trạng thái cuối.
+`roles_path` points to the parent directory containing `app_config`; `MOLECULE_PROJECT_DIRECTORY` is provided automatically by Molecule. Putting `idempotence` **after `converge`** and **before `verify`** confirms stability first, then verifies final state.
 
-Lưu ý: đây là cấu hình minh họa cho một phiên bản Molecule có hỗ trợ cú pháp `ansible: cfg/executor`. Các dự án còn dùng cấu hình Molecule đời cũ với `driver`/`provisioner` cần tham khảo đúng tài liệu của version đó; không trộn hai định dạng thiếu kiểm chứng.
+Note: this config illustrates Molecule versions supporting `ansible: cfg/executor`. Projects using older Molecule configs with `driver`/`provisioner` must consult version-matched docs rather than mixing formats arbitrarily.
 
-### 5.2. Khai báo collection phục vụ vòng đời container
+### 5.2. Declaring the Collection for Container Lifecycle
 
 ~~~yaml
 # roles/app_config/molecule/default/requirements.yml
@@ -250,9 +250,9 @@ collections:
   - name: containers.podman
 ~~~
 
-Trong pipeline thực tế, nên khóa bản collection đã được kiểm thử cùng version Ansible/Molecule, ví dụ bổ sung thuộc tính `version`. Việc cài collection chỉ cấp plugin điều khiển Podman; Podman runtime phải được cài và hoạt động trên controller.
+In real pipelines, pin a collection version tested with your Ansible/Molecule releases (e.g., via `version`). Installing the collection provides only the Podman modules/plugins; the Podman runtime itself must be installed and working on the controller.
 
-### 5.3. Inventory của môi trường thử
+### 5.3. Test Environment Inventory
 
 ~~~yaml
 # roles/app_config/molecule/default/inventory/hosts.yml
@@ -268,18 +268,18 @@ all:
           container_privileged: false
 ~~~
 
-Container là tài nguyên thử nghiệm, không phải một host production. Chọn image có runtime Python phù hợp cho các module Ansible; nếu image thực tế thiếu Python hoặc phụ thuộc của role, bổ sung trong bước build image/prepare trước converge, không thay đổi ngầm phiên bản giữa các lần thử.
+The container is an ephemeral test resource, not a production host. Choose an image with a Python runtime compatible with Ansible modules; if an image lacks Python or role prerequisites, build a custom image or add them in `prepare` before `converge` rather than letting versions shift silently between runs.
 
-### 5.4. Tạo và hủy môi trường
+### 5.4. Provisioning and Destroying the Environment
 
 ~~~yaml
 # roles/app_config/molecule/default/create.yml
 ---
-- name: Tạo container kiểm thử
+- name: Create test container
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: Tạo Podman container
+    - name: Create Podman container
       containers.podman.podman_container:
         name: "{{ item }}"
         hostname: "{{ item }}"
@@ -289,7 +289,7 @@ Container là tài nguyên thử nghiệm, không phải một host production. 
         state: started
       loop: "{{ groups['molecule'] }}"
 
-    - name: Đợi container có thể kết nối
+    - name: Wait for container connectivity
       ansible.builtin.wait_for_connection:
         timeout: 30
       delegate_to: "{{ item }}"
@@ -299,30 +299,30 @@ Container là tài nguyên thử nghiệm, không phải một host production. 
 ~~~yaml
 # roles/app_config/molecule/default/destroy.yml
 ---
-- name: Xóa container thử nghiệm
+- name: Remove test container
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: Xóa Podman container
+    - name: Delete Podman container
       containers.podman.podman_container:
         name: "{{ item }}"
         state: absent
       loop: "{{ groups['molecule'] }}"
 ~~~
 
-`create` và `destroy` giữ môi trường kiểm thử độc lập để lần chạy lại CI có điểm xuất phát nhất quán. Không dùng container từ production làm instance Molecule. Nếu role quản lý `systemd`, network hoặc kernel settings, container đơn giản có thể không phản ánh môi trường thật; nên dùng VM hoặc container được chuẩn bị hỗ trợ systemd/privilege phù hợp, với phạm vi kiểm thử rõ ràng.
+`create` and `destroy` keep the test environment isolated so repeated CI runs start cleanly. Never use production containers as Molecule instances. If a role manages `systemd`, networking, or kernel settings, minimal containers cannot reflect real hosts; use VMs or systemd/privilege-enabled containers with explicitly scoped tests.
 
-### 5.5. Converge gọi role thật
+### 5.5. Converge Calling the Real Role
 
 ~~~yaml
 # roles/app_config/molecule/default/converge.yml
 ---
-- name: Áp dụng role app_config
+- name: Apply app_config role
   hosts: molecule
   gather_facts: false
 
   tasks:
-    - name: Gọi role cần kiểm thử
+    - name: Invoke role under test
       ansible.builtin.include_role:
         name: app_config
       vars:
@@ -330,136 +330,136 @@ Container là tài nguyên thử nghiệm, không phải một host production. 
         app_config_port: 8080
 ~~~
 
-Ở đây `include_role` trỏ tới mã role. Không viết lại thao tác tạo file ngay trong `converge.yml`, vì như thế các lỗi trong role có thể không được phát hiện.
+Here `include_role` points directly to the role code. Avoid rewriting file-creation tasks inside `converge.yml`, which would allow role defects to slip past tests.
 
-### 5.6. Verify kết quả một cách độc lập
+### 5.6. Independent Outcome Verification
 
 ~~~yaml
 # roles/app_config/molecule/default/verify.yml
 ---
-- name: Kiểm tra kết quả sau converge
+- name: Verify state after converge
   hosts: molecule
   gather_facts: false
 
   tasks:
-    - name: Xem trạng thái file cấu hình
+    - name: Inspect configuration file status
       ansible.builtin.stat:
         path: /tmp/molecule_demo/app.conf
       register: app_config_stat
 
-    - name: Đọc nội dung file cấu hình
+    - name: Read configuration file content
       ansible.builtin.slurp:
         src: /tmp/molecule_demo/app.conf
       register: app_config_raw
 
-    - name: Kiểm tra file và nội dung mong đợi
+    - name: Assert expected file and content
       ansible.builtin.assert:
         that:
           - "app_config_stat.stat.exists"
           - "app_config_stat.stat.isreg"
           - "app_config_stat.stat.mode == '0644'"
           - "(app_config_raw.content | b64decode | trim) == 'port=8080'"
-        fail_msg: "Cấu hình hoặc quyền file chưa đúng."
+        fail_msg: "Configuration or file permissions are incorrect."
 ~~~
 
-`stat` trả về thuộc tính tệp, `slurp` đọc nội dung dạng base64 và `assert` so với điều kiện cụ thể. `verify` không tự sửa file. Với bí mật, không dùng `slurp` rồi in nội dung giải mã ra log; chọn phép kiểm tra không phơi dữ liệu và sử dụng `no_log` khi phù hợp.
+`stat` retrieves attributes, `slurp` fetches base64-encoded content, and `assert` checks concrete criteria. `verify` never edits the file. For secrets, avoid `slurp` plus logging decoded text; choose non-exposing checks and set `no_log` where appropriate.
 
-Nếu role có service, `verify` nên kiểm tra thêm trạng thái service hoặc endpoint đã sẵn sàng. Nếu role là collection role, gọi FQCN thật, ví dụ `acme.platform.app_config`, đồng thời bảo đảm collection có mặt trên controller.
+If the role manages a service, `verify` should also check service state or endpoint readiness. For collection roles, use the real FQCN (e.g., `acme.platform.app_config`) and verify the collection is available on the controller.
 
-## 6. Chạy thử và đọc kết quả idempotence
+## 6. Running Tests and Reading Idempotence Results
 
-Từ thư mục `roles/app_config`:
+From `roles/app_config`:
 
 ~~~bash
-# Tạo scenario (nếu chưa tồn tại) bằng phiên bản Molecule phù hợp
+# Initialize scenario (if not yet present) using matching Molecule version
 molecule init scenario default
 
-# Sau khi cấu hình các file ở mục 5:
+# After configuring files from Section 5:
 molecule test -s default
 ~~~
 
-Lệnh khởi tạo chỉ dùng khi cần bộ khung ban đầu; **không chạy lại lên thư mục scenario đã có nội dung**. Phương án rõ hơn trong repository có quy định riêng là tạo các tệp theo cấu trúc đã thống nhất và chạy `molecule test`.
+Use `init` only to scaffold a new scenario; **never overwrite an existing scenario directory**. In repositories with established conventions, create the files directly per team structure and run `molecule test`.
 
-Khi scenario chạy đúng, logic thường như sau:
+When the scenario behaves properly, the flow looks like:
 
 ~~~text
-create:       container thử được tạo
-converge:     file và thư mục lần đầu -> changed > 0
-idempotence:  áp dụng role lần nữa -> changed = 0
-verify:       file đúng nội dung và mode -> PASS
-destroy:      container thử được xóa
+create:       test container created
+converge:     directory and file on first pass -> changed > 0
+idempotence:  role re-applied -> changed = 0
+verify:       file matches content and mode -> PASS
+destroy:      test container removed
 ~~~
 
-Với ví dụ này, một kết quả kỳ vọng của lần converge thứ hai:
+Expected recap on the second converge pass:
 
 ~~~text
 PLAY RECAP
 molecule-app : ok=... changed=0 unreachable=0 failed=0
 ~~~
 
-Các số `ok`, `skipped` khác nhau tùy version/tooling; điều cần quan tâm ở đây là `changed=0` và `failed=0` trong lần idempotence, đồng thời các assertion ở `verify` thành công.
+`ok` and `skipped` counts vary by tooling/version; focus on `changed=0` and `failed=0` during idempotence, followed by passing assertions in `verify`.
 
-### 6.1. Khi idempotence thất bại
+### 6.1. When Idempotence Fails
 
-Nếu Molecule báo task không idempotent, đừng bỏ qua hoặc xóa action `idempotence` ngay. Hãy đọc tên task báo changed, rồi dùng:
+If Molecule reports a non-idempotent task, do not skip or remove the `idempotence` action. Read the task name reporting `changed`, then run:
 
 ~~~bash
-# Giữ và áp dụng trạng thái thử trước
+# Converge and keep test state
 molecule converge -s default
 
-# Lặp lại trên cùng môi trường và đọc các task báo changed
+# Re-run on same instance and inspect tasks reporting changed
 molecule converge -s default
 
-# Chạy bước idempotence riêng để xác nhận lỗi
+# Run standalone idempotence check to confirm failure
 molecule idempotence -s default
 
-# Tăng thông tin chẩn đoán khi cần
+# Increase diagnostic detail if needed
 molecule --debug test -s default
 ~~~
 
-Một số sequence `converge` có thể thực hiện `dependency`/`create` nếu cần, nên người dùng phải xác định **instance có bị reset hay không**. So sánh hai lượt converge chỉ có ý nghĩa khi chúng sử dụng cùng môi trường và đầu vào, không bị tác nhân khác sửa trong khoảng giữa.
+Because some `converge` sequences trigger `dependency`/`create` automatically, confirm **whether the instance was reset**. Comparing two converge passes is valid only when they share the exact same instance and inputs without external edits in between.
 
-Ở CI, lưu log task name, recap và kết quả verify; không cần lưu toàn bộ output `-vvv` khi biến bí mật có thể xuất hiện.
+In CI, preserve task names, recaps, and verification results; avoid saving full `-vvv` output where secrets could surface.
 
-## 7. Những nguyên nhân thường làm idempotence fail
+## 7. Common Causes of Idempotence Failures
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common cause | Fix |
 |---|---|---|
-| Task `command` đọc trạng thái luôn báo changed | `command` mặc định xem lệnh là đã chạy/thay đổi | Dùng `changed_when: false` **nếu thực sự read-only** |
-| `shell: echo ... >> file` chạy mỗi lần | Mỗi lượt nối thêm dữ liệu | Chuyển sang `lineinfile`, `blockinfile` hoặc `template` |
-| `service: state: restarted` luôn changed | Restart là thao tác cưỡng bức | Dùng `started` cho desired state; restart qua handler khi cấu hình đổi |
-| `template` báo changed mỗi lượt | Nội dung có timestamp, random, dữ liệu thứ tự không ổn định | Tách metadata động, dùng input ổn định và diff có kiểm soát |
-| Task tạo file theo một timestamp trong tên | Đường dẫn mới mỗi lần | Dùng tên ổn định hoặc chuyển operation sang bước phát hành riêng |
-| `apt` hoặc `package` báo changed | State/phiên bản hoặc tùy chọn update đang làm thay đổi hệ thống | Kiểm tra backend, cache, version pin và đầu vào |
-| `lineinfile` tạo dòng trùng | Pattern `regexp` không khớp dòng đã tồn tại | Đặt regexp ổn định, đủ đặc hiệu và kiểm thử nhiều lần |
-| Handler chạy lại mỗi lượt | Task notify luôn báo changed hoặc config đổi do dữ liệu động | Sửa task gây changed/notify, kiểm tra handler |
-| `user` thay đổi mỗi lượt | Home/group/shell không ổn định hoặc tool khác cũng quản lý account | Thống nhất owner of state, rà soát inventory/precedence |
-| Lần chạy thứ hai vừa đổi task A vừa hoàn nguyên task B | Hai task hoặc role quản lý cùng path với desired state khác nhau | Gỡ xung đột ownership và contract |
-| Lúc nào cũng báo `changed=0` dù file sai | Dùng `changed_when: false` quá rộng hoặc task bị skip | Thêm `verify` độc lập; sửa logic thay vì ép recap xanh |
+| Read-only `command` task always `changed` | `command` assumes execution mutated state | Add `changed_when: false` **only if truly read-only** |
+| `shell: echo ... >> file` runs every pass | Appends text on every invocation | Switch to `lineinfile`, `blockinfile`, or `template` |
+| `service: state: restarted` always `changed` | Restart is an unconditional imperative action | Declare `started` as desired state; restart via handler on config change |
+| `template` reports `changed` every run | Output contains timestamps, random values, or unstable ordering | Remove volatile metadata, use stable inputs, inspect controlled diffs |
+| Task embeds timestamp in filename | Generates a new path every run | Use stable names or move operation into a release workflow |
+| `apt` or `package` reports `changed` | State/version or cache update mutates system | Check backend, caches, version pinning, and inputs |
+| `lineinfile` inserts duplicate lines | `regexp` does not match existing line | Write a stable, specific `regexp` and test across multiple runs |
+| Handler runs on every pass | Notifying task always `changed` or config varies dynamically | Fix the parent task causing `changed`/notify and check handler |
+| `user` mutates every pass | Unstable home/group/shell or external account manager conflict | Standardize state ownership and audit inventory precedence |
+| Pass 2 flips task A then task B reverts it | Two tasks or roles manage the same path with conflicting states | Resolve ownership and contract conflicts |
+| Always `changed=0` even when file is wrong | Overbroad `changed_when: false` or skipped tasks | Add independent `verify`; fix logic instead of forcing green recaps |
 
-### 7.1. Chọn module khai báo trước lệnh thủ công
+### 7.1. Choosing Declarative Modules Over Manual Commands
 
-Không nên:
+Avoid:
 
 ~~~yaml
-- name: Ghi cấu hình bằng shell mỗi lần
+- name: Overwrite config via shell every run
   ansible.builtin.shell: "echo port=8080 > /tmp/molecule_demo/app.conf"
 ~~~
 
-Nên:
+Prefer:
 
 ~~~yaml
-- name: Duy trì cấu hình
+- name: Maintain configuration
   ansible.builtin.copy:
     dest: /tmp/molecule_demo/app.conf
     content: "port=8080\n"
     mode: "0644"
 ~~~
 
-Nếu bắt buộc gọi lệnh không có module phù hợp, có thể dùng `creates` hoặc `removes` để xác định điều kiện chạy:
+When no dedicated module exists and a command is unavoidable, guard execution with `creates` or `removes`:
 
 ~~~yaml
-- name: Chỉ khởi tạo marker khi chưa tồn tại
+- name: Create marker only if absent
   ansible.builtin.command:
     argv:
       - /usr/bin/touch
@@ -467,21 +467,21 @@ Nếu bắt buộc gọi lệnh không có module phù hợp, có thể dùng `c
     creates: /tmp/molecule_demo/initialized
 ~~~
 
-Lệnh trong ví dụ giả định thư mục đã tồn tại. `creates` giúp chặn lặp lại, nhưng không chứng minh file marker chứa đúng dữ liệu hoặc ứng dụng đã khởi tạo thành công. Với tác vụ phức tạp, nên có verification riêng và chọn module có logic desired state nếu có thể.
+This assumes the parent directory exists. `creates` prevents re-execution, though it does not prove the marker holds right data or the app initialized properly. For complex tasks, add independent verification and prefer desired-state modules whenever possible.
 
-### 7.2. Handler làm rõ khi nào cần restart
+### 7.2. Handlers Clarify When Restarts Are Needed
 
-Một mô hình đúng:
+Proper pattern:
 
 ~~~yaml
-- name: Render cấu hình ứng dụng
+- name: Render application configuration
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/myapp/app.conf
     mode: "0644"
   notify: Restart myapp
 
-- name: Bảo đảm service đang chạy
+- name: Ensure service is running
   ansible.builtin.service:
     name: myapp
     state: started
@@ -494,55 +494,55 @@ Một mô hình đúng:
     state: restarted
 ~~~
 
-Handler `Restart myapp` chạy khi template thay đổi và task gửi notification; lần converge thứ hai với template giữ nguyên sẽ không tự restart vì handler không được thông báo. Điều này hữu ích cho cả tính idempotent lẫn độ ổn định dịch vụ.
+`Restart myapp` runs when the template changes and notifies the handler; a second converge pass with an unchanged template skips the restart because no notification fires. This preserves both idempotency and service stability.
 
-Nếu task có `notify` **luôn** báo changed do chạy shell, handler vẫn được gọi liên tục. Sửa nguồn changed trước, không chỉ chuyển restart vào handlers cho có hình thức.
+If the notifying task **always** reports `changed` because it runs shell commands, the handler will still fire repeatedly. Fix the source of `changed` first instead of merely hiding restarts inside handlers.
 
-### 7.3. Nguy cơ của dữ liệu biến động
+### 7.3. Risks of Volatile Data
 
-Jinja2 template có `{{ now() }}`, UUID tạo lại mỗi lượt hoặc list không bảo đảm thứ tự có thể tạo nội dung khác ở mỗi lần render. Với cấu hình hạ tầng, hãy ưu tiên input ổn định; nếu phải ghi thời gian phát hành, lấy nó một lần từ pipeline và truyền vào như biến cố định của **lần phát hành**, thay vì tính lại ở mỗi lượt converge.
+Jinja2 templates containing `{{ now() }}`, per-run UUIDs, or unordered lists generate different output every render. Keep infrastructure configuration inputs deterministic; if a release timestamp must be recorded, capture it once in the pipeline and pass it in as a fixed **per-release** variable rather than recomputing it during converge.
 
-## 8. Ngoại lệ có chủ đích: khi nào được chấp nhận?
+## 8. Intentional Exceptions: When Are They Acceptable?
 
-Không phải mọi hoạt động tự động hóa đều là phép cấu hình trạng thái tĩnh. Ví dụ:
+Not every automation step models static configuration state. Examples:
 
-- Gửi một **audit event** cho mỗi đợt phát hành để hệ thống quản trị biết hoạt động đã diễn ra.
-- Kích hoạt một **migration** hoặc bước xác minh canary khi có yêu cầu phát hành mới.
-- **Rotate token/credential** theo yêu cầu thay đổi bí mật; đầu ra mới là chủ đích của đợt vận hành.
-- Thực hiện **restart cưỡng bức** có chủ đích trong cửa sổ bảo trì, bất kể tệp cấu hình thay đổi hay không.
+- Emitting an **audit event** for each release so governance systems record the deployment.
+- Triggering a **migration** or canary check for a newly published release.
+- **Rotating tokens/credentials** on request, where producing a fresh output is the operational goal.
+- Performing an intentional **forced restart** during a maintenance window regardless of config file diffs.
 
-Điểm quan trọng là phân loại:
+The key is clear classification:
 
-| Nhóm | Ví dụ | Mong đợi ở lần converge thứ hai |
+| Category | Examples | Expected on pass 2 converge |
 |---|---|---|
-| Cấu hình trạng thái mong muốn | Đảm bảo package present, file đúng, service started | **Không changed** nếu đầu vào/trạng thái không đổi |
-| Kiểm tra read-only | Lấy phiên bản, đọc health status | **Không changed**, phản ánh chính xác việc chỉ đọc |
-| Hành động thay đổi theo trigger | Deploy bản mới, restart bảo trì, rotate secret theo yêu cầu | Chỉ chạy khi **trigger/điều kiện rõ ràng** |
-| Sự kiện có side effect ngoài hệ thống | Gửi webhook/audit event mỗi lần release | Chấp nhận thay đổi **trong quy trình release**, nên tách khỏi converge trạng thái tĩnh |
+| Desired-state configuration | Package present, file content/mode, service started | **No `changed`** when inputs/state stay constant |
+| Read-only inspection | Reading versions, probing health status | **No `changed`**, accurately reflecting read-only behavior |
+| Triggered change actions | New release deploy, maintenance restart, on-demand secret rotation | Runs only when an **explicit trigger/condition** fires |
+| External side-effect events | Sending release webhooks/audit events | Accepted **within release workflows**, separated from static-state converge |
 
-Một tác vụ “mỗi lần chạy đều ghi thêm vào log” **không tự nhiên là ngoại lệ hợp lệ** chỉ vì người viết muốn như vậy. Phải chứng minh business requirement, phạm vi, thời điểm, bản ghi kiểm toán và tác động của việc chạy lặp.
+A task that "appends to a log on every run" **is not automatically a valid exception** just because the author wants it. You must justify the business requirement, scope, timing, audit trail, and impact of repeated runs.
 
-### 8.1. Tiêu chí đánh giá ngoại lệ
+### 8.1. Exception Evaluation Criteria
 
-Đối với từng task muốn chấp nhận không idempotent, hãy ghi rõ:
+For every task proposed as an intentional non-idempotent exception, document:
 
-1. **Mục đích:** đầu ra nào không thể biểu diễn dưới dạng desired state thông thường?
-2. **Trigger:** chạy theo phiên bản phát hành, lệnh chủ động, change request hay job nào?
-3. **Phạm vi:** host nào, môi trường nào, resource nào, quyền thực thi nào?
-4. **Tác động khi lặp:** retry/CI rerun có gửi trùng webhook, rotate thêm lần nữa hoặc restart quá nhiều không?
-5. **Kiểm chứng:** điều kiện nào chứng minh hoạt động thành công, không chỉ dựa trên `changed`?
-6. **Bảo mật:** có dùng mật khẩu/token, cần Vault/secret manager và `no_log` ở đâu?
-7. **Phê duyệt và rollback:** cách vận hành nếu hành động có thể gián đoạn dịch vụ hoặc không thể hoàn tác?
+1. **Purpose:** what outcome cannot be expressed as standard desired state?
+2. **Trigger:** what release version, explicit flag, change request, or job activates it?
+3. **Scope:** which hosts, environments, resources, and execution permissions apply?
+4. **Re-run impact:** will retries/CI reruns send duplicate webhooks, double-rotate secrets, or over-restart services?
+5. **Verification:** what checks prove the action succeeded beyond `changed`?
+6. **Security:** are passwords/tokens involved, and where are Vault/secret manager and `no_log` required?
+7. **Approval and rollback:** how are operators protected if the action disrupts service or is irreversible?
 
-**Quy tắc ưu tiên:** chuyển thao tác có side effect sang action/playbook riêng cho deploy/maintenance. Giữ phần converge của role càng gần desired state càng tốt.
+**Rule of thumb:** move side-effecting actions into dedicated deploy/maintenance actions or playbooks. Keep role `converge` as close to pure desired state as possible.
 
-### 8.2. Mẫu thiết kế sử dụng cờ kích hoạt
+### 8.2. Design Pattern Using an Explicit Trigger Flag
 
-Ví dụ, việc phát sự kiện audit chỉ xảy ra khi người điều phối bật biến `app_deploy_emit_event`:
+For example, emitting an audit event only when the orchestrator enables `app_deploy_emit_event`:
 
 ~~~yaml
-# Đoạn minh họa trong playbook phát hành, không nằm trong role app_config.
-- name: Gửi audit event của đợt triển khai khi được yêu cầu
+# Illustrative snippet in a release playbook, not inside role app_config.
+- name: Emit deployment audit event when requested
   ansible.builtin.uri:
     url: "{{ app_deploy_audit_url }}"
     method: POST
@@ -561,44 +561,44 @@ Ví dụ, việc phát sự kiện audit chỉ xảy ra khi người điều ph�
   no_log: true
 ~~~
 
-Ví dụ cần endpoint audit thật, credential phù hợp và cơ chế chống gửi trùng dựa trên `deployment_id` hoặc idempotency key do hệ thống nhận hỗ trợ. Không chạy đoạn này trong bài lab mặc định. Khi xử lý POST, API ngoài có thể nhận sự kiện nhưng mạng làm client timeout; retry vô điều kiện có thể tạo duplicate. Cần thỏa thuận tính chất của API nhận trước khi tự retry.
+This example requires a real audit endpoint, valid credentials, and deduplication via `deployment_id` or a receiver-supported idempotency key. Do not run it in the default lab. When sending POSTs, the server may process an event while the network drops the response; blind retries can create duplicates. Agree on receiver semantics before adding retries.
 
-Ở đây **ngoại lệ được cách ly bằng ngữ cảnh phát hành và trigger**, nên kiểm thử idempotence của role cấu hình không phải chịu trách nhiệm cho hành vi phát sự kiện.
+Here the **exception is isolated by release context and trigger**, so static role idempotency testing is not polluted by event emission.
 
-### 8.3. Có nên dùng tag `molecule-idempotence-notest`?
+### 8.3. Should You Use the `molecule-idempotence-notest` Tag?
 
-Một số cấu hình Molecule truyền thống dùng tag `molecule-idempotence-notest` để bỏ qua task **chỉ trong action idempotence**. Ví dụ trong các phiên bản và cấu hình có hỗ trợ:
+Some traditional Molecule configurations use `molecule-idempotence-notest` to skip a task **only during the idempotence action**. Example in versions/configs that support it:
 
 ~~~yaml
-- name: Gửi tín hiệu có chủ đích tại bước phát hành
+- name: Emit intentional signal during release step
   ansible.builtin.debug:
-    msg: "Ví dụ vị trí của task side effect"
+    msg: "Example placement for side-effect task"
   tags:
     - molecule-idempotence-notest
 ~~~
 
-**Đây chỉ là ví dụ cách gắn tag**, không phải một ngoại lệ đã được kiểm thử: `debug` không gây thay đổi. Tài liệu Molecule mô tả xử lý tag này trong phần provisioner của cấu hình *pre ansible-native*. Với phiên bản ansible-native hoặc plugin/provider khác, **phải xác minh cơ chế tag thực sự được áp dụng**, tránh dựa vào suy đoán. Cách đáng tin cậy hơn là đặt side effect ra khỏi converge và cấu hình action/sequence riêng.
+**This illustrates only tag syntax**, not a tested exception: `debug` makes no changes anyway. Molecule docs describe this tag under provisioners in *pre-ansible-native* setups. Under ansible-native or other plugins/providers, **verify that tag filtering actually applies** rather than assuming. A cleaner, more reliable design is keeping side effects out of `converge` in separate actions or sequences.
 
-Không dùng `molecule-idempotence-notest` lên task quản lý package, template, user hay service chỉ để làm màu xanh cho pipeline. Điều đó che giấu drift hoặc restart không cần thiết và làm mất ý nghĩa kiểm thử.
+Never attach `molecule-idempotence-notest` to tasks managing packages, templates, users, or services just to make pipelines green. That hides drift or redundant restarts and defeats the test.
 
-## 9. Kiểm thử ngoại lệ riêng, thay vì bỏ hết kiểm tra
+## 9. Testing Exceptions Separately Instead of Dropping Checks
 
-Khi có một hành động phát hành không idempotent, nên có **kịch bản riêng** cho hành vi đó:
+When a release workflow includes a non-idempotent action, create a **dedicated scenario** for it:
 
 ~~~mermaid
 flowchart TD
-    A["Scenario cấu hình"] --> B["converge role"]
+    A["Configuration scenario"] --> B["converge role"]
     B --> C["idempotence: changed=0"]
-    C --> D["verify: trạng thái file/service"]
-    E["Scenario phát hành"] --> F["Gửi trigger có chủ đích"]
-    F --> G["Kiểm tra một sự kiện được ghi nhận"]
-    G --> H["Kiểm tra retry và quyền xử lý"]
+    C --> D["verify: file/service state"]
+    E["Release scenario"] --> F["Send explicit trigger"]
+    F --> G["Verify single event recorded"]
+    G --> H["Test retries and permissions"]
 ~~~
 
-Một sequence có thể thêm `side_effect` và `verify` cho tác vụ đặc biệt:
+A sequence can incorporate `side_effect` and `verify` for specialized actions:
 
 ~~~yaml
-# Cấu hình sequence minh họa, cần có side_effect.yml phù hợp.
+# Illustrative sequence config; requires matching side_effect.yml.
 scenario:
   test_sequence:
     - create
@@ -610,59 +610,59 @@ scenario:
     - destroy
 ~~~
 
-Việc kiểm thử side effect phải tạo môi trường mô phỏng hoặc endpoint an toàn, tránh gửi sự kiện thật đến production. Nếu bước `side_effect` làm thay đổi trạng thái cấu hình, đừng giả định `verify` sau đó có cùng assertion như trước; có thể cần verify theo giai đoạn hoặc chạy converge lại để xem role có phục hồi desired state không.
+Testing side effects must use mock environments or safe endpoints, never emitting live events to production. If `side_effect` modifies configuration state, do not assume the subsequent `verify` asserts identical conditions; you may need phased verification or a follow-up `converge` to prove the role restores desired state.
 
-Với thao tác rotate credential, kiểm thử có thể xác minh credential mới hoạt động, credential cũ không còn được chấp nhận theo yêu cầu và hệ thống dùng secret mới; cần dùng giá trị giả trong môi trường thử, không đưa secret vào log Molecule. Với migration DB, kiểm thử phải xác minh version schema, khả năng chạy lại/retry và cơ chế rollback hoặc forward fix nếu áp dụng.
+For credential rotation, tests can confirm the new credential works, the old one is rejected per policy, and the system picks up the new secret—using dummy values in isolated labs without printing secrets to Molecule logs. For DB migrations, verify schema version, safe re-run/retry behavior, and rollback or forward-fix procedures where applicable.
 
-### Bảng quyết định khi Molecule báo changed
+### Decision Table When Molecule Reports `changed` on Pass 2
 
-| Task đang báo changed lần hai | Hành động phù hợp | Điều không nên làm |
+| Task reporting `changed` on pass 2 | Appropriate action | What to avoid |
 |---|---|---|
-| `command` chỉ đọc | `changed_when: false` | Chấp nhận fail rồi tắt cả bước kiểm tra |
-| `template` có nội dung không đổi theo business nhưng output khác | Sửa đầu vào không ổn định | Giấu bằng `changed_when: false` |
-| Service restart vô điều kiện | Dùng `started` và handler theo thay đổi thật | Luôn bỏ qua restart trong test mà production vẫn chạy |
-| Tác vụ migration theo release version | Tách workflow hoặc gắn guard theo version | Chạy migration vào mọi converge |
-| Audit event được định nghĩa phải gửi theo release | Trigger riêng, test side effect và duplicate | Đánh dấu pass idempotence mà không kiểm thử event |
-| Rotation credential theo yêu cầu | Job riêng, verify và kiểm soát bí mật | Rotate vô điều kiện trong role cấu hình |
-| Drift do người hoặc công cụ khác tạo giữa hai lần chạy | Xác định nguồn drift và ổn định fixture | Coi mọi changed là lỗi role |
+| Read-only `command` | Set `changed_when: false` | Accepting failures or disabling the whole check |
+| `template` semantically unchanged yet output differs | Stabilize input data | Hiding with `changed_when: false` |
+| Unconditional service restart | Use `started` + handler on real change | Skipping restarts in tests while production still restarts |
+| Release-versioned migration | Separate workflow or guard by version | Running migrations on every converge |
+| Release-scoped audit event | Separate trigger, test side effects and duplicates | Marking idempotence passed without testing the event |
+| On-demand credential rotation | Dedicated job, verification, and secret protection | Unconditional rotation inside configuration roles |
+| Drift injected by another actor between runs | Identify drift source and stabilize fixtures | Treating every `changed` as a role bug |
 
-## 10. Thiết kế nhiều scenario để tránh kết luận sai
+## 10. Designing Multiple Scenarios to Avoid False Conclusions
 
-Một role chạy được ở container thử nghiệm chưa chắc phù hợp ở mọi máy Linux/Windows hoặc môi trường cloud. Khi role được triển khai trên nhiều host, có thể cần nhiều scenario cho các điều kiện đầu vào khác nhau:
+A role passing in one test container may not fit every Linux/Windows host or cloud target. For multi-host roles, create scenarios covering distinct input conditions:
 
-| Scenario | Điều kiện | Điều cần chứng minh |
+| Scenario | Condition | What it proves |
 |---|---|---|
-| `default` | Cấu hình mặc định | Lần hai `changed=0`, nội dung/mode đúng |
-| `custom_port` | Cổng custom qua vars | Desired state đúng, lần hai không đổi |
-| `missing_input` | Bỏ biến bắt buộc trong role khác | Role báo lỗi đầu vào sớm, không tạo side effect |
-| `service_enabled` | Có systemd và service thật | Handler chỉ restart khi cấu hình thực sự đổi |
-| `intentional_event` | Trigger audit theo release | Sự kiện gửi đúng số lần, retry an toàn |
-| `drift_repair` | Sau converge sửa tệp rồi chạy lại | Role sửa drift, lần kế tiếp ổn định |
+| `default` | Default configuration | Pass 2 `changed=0`, content/mode accurate |
+| `custom_port` | Custom port via vars | Desired state right, pass 2 unchanged |
+| `missing_input` | Omit required variable in another role | Role fails fast on input check without side effects |
+| `service_enabled` | Real systemd and service | Handler restarts only when config actually changes |
+| `intentional_event` | Release-triggered audit | Event fires expected number of times, retries safely |
+| `drift_repair` | Edit file post-converge, re-run | Role repairs drift and stabilizes afterward |
 
-**Không yêu cầu mọi scenario dùng chung tài nguyên.** Môi trường thử riêng giúp loại ảnh hưởng chéo. Nếu bật cơ chế shared state, phải xác định action tạo/hủy dùng chung và chuẩn bị dữ liệu để scenario sau không nhận drift ngoài ý muốn.
+**Do not force every scenario to share resources.** Isolated environments eliminate cross-test contamination. If `shared_state` is enabled, coordinate shared create/destroy ownership and cleanup so later scenarios do not inherit unexpected drift.
 
-### 10.1. Kiểm thử sửa drift
+### 10.1. Testing Drift Repair
 
-Một bài thử có giá trị hơn kiểm tra “chạy hai lần” đơn thuần là:
+A test stronger than merely "running twice" is:
 
-1. Converge với `app_config_port: 8080`, xác nhận file chứa `port=8080`.
-2. Converge lần hai, yêu cầu `changed=0`.
-3. Trong môi trường thử, cố tình sửa file thành `port=9999` để mô phỏng drift.
-4. Converge lại, yêu cầu task `copy` báo changed và khôi phục `port=8080`.
-5. Converge thêm lần nữa, yêu cầu `changed=0`.
-6. Verify file chính xác và quyền `0644`.
+1. Converge with `app_config_port: 8080`, verify file contains `port=8080`.
+2. Converge pass 2, require `changed=0`.
+3. In the test instance, manually modify the file to `port=9999` to simulate drift.
+4. Converge again, verify `copy` reports `changed` and restores `port=8080`.
+5. Converge one more time, require `changed=0`.
+6. Verify exact file content and mode `0644`.
 
-**Bước 4 báo changed là đúng** vì trạng thái đầu vào của lần đó đã bị sửa. Quan sát cả khôi phục drift lẫn tính ổn định sau khôi phục chứng minh vai trò của role rõ hơn một chỉ số đơn lẻ.
+**Step 4 reporting `changed` is right** because the input state was altered. Observing both drift recovery and post-recovery stability demonstrates role behavior far better than a single metric.
 
-### 10.2. Test thay đổi biến mong muốn
+### 10.2. Testing Intended Variable Changes
 
-Nếu biến `app_config_port` đổi sang `9090`, chạy lại role **phải có thay đổi** ở file cấu hình. Sau khi đạt trạng thái mới, chạy tiếp với cùng input 9090 phải trở về `changed=0`. Đây là thay đổi hợp lệ do **đầu vào mới**, không phải lỗi idempotence.
+If `app_config_port` changes to `9090`, re-running the role **must modify** the config file. Once the new state converges, running again with `9090` must return to `changed=0`. This is a legitimate update caused by **new inputs**, not an idempotency defect.
 
-Khi xây dựng scenario, hãy chốt data đầu vào cho từng lượt. Nếu biến đến từ inventory/host_vars hoặc extra vars thay đổi liên tục, kết quả idempotence không còn so sánh cùng điều kiện.
+When authoring scenarios, pin inputs per pass. If variables come from shifting inventories, `host_vars`, or extra vars, idempotence comparisons no longer share identical preconditions.
 
-## 11. Tích hợp Molecule vào CI và quy trình quản lý thay đổi
+## 11. Integrating Molecule into CI and Change Management
 
-Với role được chia sẻ trong nhiều playbook hoặc collection, có thể tổ chức pipeline như sau:
+For roles shared across playbooks or collections, structure pipelines as:
 
 ~~~text
 Commit / Pull Request
@@ -674,79 +674,78 @@ Commit / Pull Request
     |
     +--> molecule test: custom_port
     |
-    +--> Kiểm tra đóng gói collection (nếu role thuộc collection)
+    +--> Collection packaging check (if role is in a collection)
     |
-    +--> Review kết quả và cho phép rollout canary
+    +--> Review results and authorize canary rollout
             |
-            +--> --check --diff trên inventory thật (khi module hỗ trợ)
+            +--> --check --diff against real inventory (where supported)
             |
-            +--> Áp dụng với --limit một host
+            +--> Apply with --limit to one host
             |
-            +--> Giám sát rồi mở rộng có kiểm soát
+            +--> Monitor then expand in controlled batches
 ~~~
 
-### 11.1. Yêu cầu với CI
+### 11.1. CI Requirements
 
-- **Môi trường tái lập:** khóa phiên bản `ansible-core`, Molecule, collection, runtime Podman/VM và Python dependencies.
-- **Không dùng tài nguyên production làm lab:** scenario tạo tài nguyên có thể xóa và chỉ nằm trong phạm vi thử.
-- **Không để secret trong logs:** dùng Vault/secret manager, giới hạn độ chi tiết của output và `no_log` khi phù hợp.
-- **Thu gom bằng chứng:** lưu kết quả `molecule test`, tên task fail, assertion và recap; tránh lưu plaintext đã giải mã.
-- **Bảo đảm cleanup:** dọn container/VM ở bước phù hợp, kể cả khi một action thất bại; kiểm soát tài nguyên rò rỉ.
-- **Fail có ý nghĩa:** nếu idempotence fail, điều tra. Nếu ngoại lệ được chấp nhận, mô tả rõ sự kiện, scenario riêng, reviewer và nơi kiểm chứng.
+- **Reproducible environments:** pin `ansible-core`, Molecule, collections, Podman/VM runtimes, and Python dependencies.
+- **Never use production resources as labs:** scenarios provision disposable test-scoped resources only.
+- **Keep secrets out of logs:** use Vault/secret managers, limit verbosity, and apply `no_log` appropriately.
+- **Collect evidence:** archive `molecule test` results, failed task names, assertions, and recaps; never store decrypted plaintext secrets.
+- **Guarantee cleanup:** tear down containers/VMs reliably, even after step failures, preventing resource leaks.
+- **Fail meaningfully:** investigate idempotence failures. Document approved exceptions with event semantics, dedicated scenarios, reviewers, and verification points.
 
-### 11.2. Idempotence trong Molecule so với `--check --diff`
+### 11.2. Molecule Idempotence vs. `--check --diff`
 
-| Cơ chế | Mục tiêu | Giới hạn |
+| Mechanism | Goal | Limitation |
 |---|---|---|
-| `molecule idempotence` | Kiểm tra báo cáo changed khi áp dụng lại trên môi trường thử | Dựa vào Ansible changed; test environment có thể khác production |
-| `molecule verify` | Xác nhận kết quả mong muốn | Chỉ kiểm tra những assertion bạn đã viết |
-| `ansible-playbook --check` | Mô phỏng thay đổi trên inventory được chọn | Không phải module nào cũng hỗ trợ check mode đầy đủ |
-| `--diff` | Xem chênh lệch nội dung mà module hỗ trợ | Có thể lộ bí mật, không bao quát mọi thay đổi |
-| Canary rollout | Xác minh hành vi trong môi trường gần thực | Có ảnh hưởng thật, cần phạm vi và giám sát |
+| `molecule idempotence` | Check change reports on re-apply in a test environment | Relies on Ansible `changed`; test env may differ from production |
+| `molecule verify` | Confirm desired outcomes | Checks only assertions you actually wrote |
+| `ansible-playbook --check` | Simulate changes against target inventory | Not all modules support check mode completely |
+| `--diff` | View content diffs where supported | May expose secrets; does not cover all mutations |
+| Canary rollout | Verify behavior in near-production systems | Has live impact; requires strict scoping and monitoring |
 
-Molecule đặc biệt hữu ích để bắt lỗi role trước khi thay đổi host thật; `--check` hữu ích cho bước xem trước khi kết nối tới inventory. Chúng bổ sung cho nhau, không thay thế kiểm chứng ở canary và theo dõi thực tế.
+Molecule catches role defects before touching real hosts; `--check` previews planned changes against live inventories. They complement each other without replacing canary validation and live monitoring.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bối cảnh:** Role `app_config` có hai task tạo thư mục và tệp `port=8080`. Một thành viên sau đó thêm lệnh `date` vào role để kiểm tra giờ hệ thống; thành viên khác thêm task restart dịch vụ ở mọi lần chạy. Pipeline Molecule bắt đầu báo lỗi idempotence.
+**Context:** Role `app_config` has two tasks creating a directory and `port=8080`. One teammate later adds a `date` command to inspect system time; another adds an unconditional service restart task. The Molecule pipeline starts failing idempotence.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tạo role `app_config` theo mục 4 và scenario `default` có `converge`, `idempotence`, `verify`.
-2. Chạy `molecule test -s default`; quan sát task nào báo changed ở lần đầu và yêu cầu lần hai `changed=0`.
-3. Thêm task `ansible.builtin.command: date` để minh họa read-only command báo changed mặc định. Xác nhận Molecule idempotence fail; sửa `changed_when: false` và giải thích vì sao đúng.
-4. Thay `copy` bằng `shell` ghi đè file mỗi lượt và quan sát thay đổi/báo changed; chuyển về module khai báo để sửa nguyên nhân.
-5. Giả sử role thực sự quản lý một service: so sánh `state: restarted` trực tiếp với `state: started` cộng handler khi template thay đổi.
-6. Viết thêm assertion kiểm tra mode và nội dung tệp sau converge; chứng minh rằng `changed=0` không thay thế được `verify`.
-7. Đổi biến `app_config_port` sang `9090`. Giải thích vì sao lần đầu sau khi đổi biến được phép changed nhưng lần sau phải ổn định.
-8. Mô phỏng drift bằng cách sửa file thành `port=9999` trong lab; kiểm tra role phục hồi `port=8080` và ổn định sau khi sửa.
-9. Thiết kế một yêu cầu gửi audit event **mỗi đợt phát hành**, tách nó khỏi role cấu hình, xác định trigger, idempotency key và cách test retry.
-10. Viết một bản đánh giá ngoại lệ gồm mục đích, người phê duyệt, tài nguyên ảnh hưởng, điều kiện kích hoạt, quan sát, rollback và yêu cầu bảo vệ credential.
-11. Mô tả cách đưa hai scenario vào CI để kiểm thử trước khi chạy `--check --diff` và rollout canary.
+1. Build role `app_config` per Section 4 and scenario `default` with `converge`, `idempotence`, and `verify`.
+2. Run `molecule test -s default`; note which tasks report `changed` on pass 1 and require `changed=0` on pass 2.
+3. Add `ansible.builtin.command: date` to demonstrate a read-only command reporting `changed` by default. Confirm Molecule idempotence fails; fix with `changed_when: false` and explain why that is right.
+4. Replace `copy` with a `shell` task overwriting the file every run and observe change reports; revert to the declarative module to fix the root cause.
+5. Assuming the role manages a real service: compare direct `state: restarted` with `state: started` plus a handler triggered by template changes.
+6. Add assertions verifying file mode and content after converge; demonstrate why `changed=0` cannot replace `verify`.
+7. Update `app_config_port` to `9090`. Explain why pass 1 after changing the variable should report `changed` while the subsequent pass stabilizes.
+8. Simulate drift by changing the file to `port=9999` in the lab; verify the role restores `port=8080` and stabilizes afterward.
+9. Design a requirement to send a **per-release** audit event separated from the config role, defining its trigger, idempotency key, and retry testing.
+10. Write an exception review documenting purpose, approver, affected resources, trigger conditions, observability, rollback, and credential protection.
+11. Describe how to integrate both scenarios into CI prior to running `--check --diff` and canary rollouts.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao một task `command` read-only vẫn có thể làm Molecule idempotence fail?
-- Vì sao không nên gắn `changed_when: false` lên mọi task?
-- Một role có `changed=0` nhưng tệp cấu hình sai thì có được xem là đã test thành công không?
-- Tại sao `state: started` thích hợp cho desired state, còn `state: restarted` thường nên chạy qua handler hoặc trigger rõ ràng?
-- Khi nào một task changed ở lần thứ hai có thể là hành vi **đúng**?
-- Điều gì giúp phân biệt ngoại lệ có chủ đích với việc bỏ qua một lỗi?
-- Vì sao kiểm thử Molecule không thay thế một lần chạy thật trong môi trường canary?
+- Why can a read-only `command` task still fail Molecule's idempotence step?
+- Why shouldn't `changed_when: false` be added blindly to every task?
+- Can a role reporting `changed=0` with wrong config contents be considered successfully tested?
+- Why does `state: started` suit desired state whereas `state: restarted` belongs in handlers or explicit triggers?
+- When can a task reporting `changed` on pass 2 be **correct** behavior?
+- What separates an intentional exception from sweeping a bug under the rug?
+- Why does Molecule testing not replace a real canary run?
 
-**Tiêu chí đạt:** Scenario có bước idempotence và verify hoạt động; bạn phân biệt changed thật với changed báo sai; sửa được ít nhất hai nguồn thay đổi lặp; xác minh được drift repair và thay đổi input; ngoại lệ được mô tả có trigger, phạm vi và bài kiểm thử riêng.
+**Acceptance criteria:** Scenario runs functioning `idempotence` and `verify` steps; you distinguish true changes from false change reports; fix at least two causes of repeated changes; verify drift repair and variable updates; and document exceptions with explicit triggers, scope, and dedicated tests.
 
-## 13. Kết luận và nguồn tham khảo
+## 13. Conclusion and References
 
-**Idempotence là hợp đồng trạng thái của automation.** Với cùng input và trạng thái đã hội tụ, role quản lý cấu hình phải chạy lại mà không làm thay đổi hệ thống. Molecule kiểm tra điều này bằng cách chạy lại converge và yêu cầu các task không còn báo `changed`. Nhưng một kết quả `changed=0` chưa chứng minh role làm đúng việc; cần kết hợp `verify` và kiểm thử sửa drift.
+**Idempotency is the state contract of automation.** Given identical inputs and a converged state, configuration roles must re-run without mutating the system. Molecule verifies this by re-running `converge` and requiring tasks to stop reporting `changed`. Yet `changed=0` alone never proves correctness; combine it with `verify` and drift-repair tests.
 
-Với hoạt động **có chủ đích** như phát sự kiện deployment, migration, restart bảo trì hoặc rotate secret, hãy tách action khỏi converge thông thường, định nghĩa trigger và cách xác minh kết quả, đồng thời kiểm soát bảo mật, retry và tác động lên nhiều host. Không dùng ngoại lệ làm nơi che giấu task cấu hình chưa idempotent.
+For **intentional** operations like deployment events, migrations, maintenance restarts, or secret rotations, separate those actions from regular converge, define triggers and verification criteria, and enforce security, bounded retries, and multi-host controls. Never use exceptions to conceal non-idempotent configuration tasks.
 
-**Tài liệu chính thức để đối chiếu phiên bản Molecule đang dùng:**
+**Official documentation for your installed Molecule version:**
 
-- [Molecule — Test a role](https://docs.ansible.com/projects/molecule/getting-started-roles/): cấu trúc scenario, các action và mẫu Podman.
-- [Molecule — Workflow Reference](https://docs.ansible.com/projects/molecule/workflow/): ý nghĩa `converge`, `idempotence`, `verify` và sequence.
-- [Molecule — Configuration](https://docs.ansible.com/projects/molecule/configuration/): cấu hình scenario và mô tả tag trong provisioner cũ.
-- [Molecule — FAQ](https://docs.ansible.com/projects/molecule/faq/): cách phân tích lỗi idempotence theo báo cáo thay đổi của Ansible.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): ý nghĩa của `changed_when` và `failed_when`.
-
+- [Molecule — Test a role](https://docs.ansible.com/projects/molecule/getting-started-roles/): scenario layout, actions, and Podman examples.
+- [Molecule — Workflow Reference](https://docs.ansible.com/projects/molecule/workflow/): `converge`, `idempotence`, `verify`, and sequences.
+- [Molecule — Configuration](https://docs.ansible.com/projects/molecule/configuration/): scenario configs and tag behavior in legacy provisioners.
+- [Molecule — FAQ](https://docs.ansible.com/projects/molecule/faq/): analyzing idempotence failures via Ansible change reporting.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): semantics of `changed_when` and `failed_when`.

@@ -1,12 +1,12 @@
-# Khai báo truy vấn bằng @Select
+# Declaring Queries with @Select
 
-`@Select` cho phép đặt câu SQL đọc dữ liệu ngay trên một phương thức mapper Java. Khi ứng dụng gọi phương thức đó, MyBatis lấy tham số, bind vào SQL, chạy truy vấn qua JDBC rồi ánh xạ kết quả về kiểu trả về đã khai báo.
+`@Select` lets you place a data-reading SQL statement directly on a Java mapper method. When the application calls that method, MyBatis takes the parameters, binds them into the SQL, runs the query via JDBC, and maps the result to the declared return type.
 
-Cách này phù hợp với các truy vấn ngắn, có cấu trúc rõ và dễ đọc ngay trong mã Java. Developer vẫn chủ động viết SQL; MyBatis đảm nhiệm phần nối giữa lời gọi phương thức, tham số JDBC và đối tượng kết quả.
+This approach suits short queries with a clear structure that are easy to read directly in Java code. The developer remains in full control of writing the SQL; MyBatis handles the wiring between the method call, JDBC parameters, and result objects.
 
-## 1. Hình dung luồng thực thi
+## 1. Visualizing the Execution Flow
 
-Giả sử ứng dụng cần tìm tên sản phẩm theo mã định danh:
+Suppose the application needs to find a product name by its identifier:
 
 ```java
 package example.persistence;
@@ -21,59 +21,59 @@ public interface ProductMapper {
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 String name = mapper.findDisplayNameById(42L);
 ```
 
-Luồng xử lý tương ứng:
+Corresponding processing flow:
 
 ```text
-Gọi ProductMapper.findDisplayNameById(42L)
-    -> Mapper proxy tìm câu SQL của phương thức
-    -> Thay #{id} bằng placeholder JDBC ?
-    -> Bind giá trị 42L vào PreparedStatement
-    -> Chạy SELECT
-    -> Đọc cột display_name
-    -> Trả về String hoặc null nếu không có kết quả
+Call ProductMapper.findDisplayNameById(42L)
+    -> Mapper proxy looks up the method's SQL statement
+    -> Replaces #{id} with JDBC placeholder ?
+    -> Binds value 42L into PreparedStatement
+    -> Executes SELECT
+    -> Reads column display_name
+    -> Returns String or null if there is no result
 ```
 
-Mapper là một interface; ứng dụng không phải tự viết lớp `ProductMapperImpl`. MyBatis tạo proxy thực thi interface sau khi mapper đã được đăng ký vào cấu hình.
+A mapper is an interface; the application does not have to write a `ProductMapperImpl` class manually. MyBatis creates a proxy implementing the interface once the mapper has been registered in the configuration.
 
-Cần phân biệt `org.apache.ibatis.annotations.Select` với annotation từ các thư viện khác có tên gần giống. `@Select` thuộc MyBatis và phải được đặt trên phương thức mapper mà MyBatis quản lý.
+Distinguish `org.apache.ibatis.annotations.Select` from similarly named annotations in other libraries. `@Select` belongs to MyBatis and must be placed on a mapper method managed by MyBatis.
 
-## 2. Cấu trúc cơ bản của một phương thức @Select
+## 2. Basic Structure of a @Select Method
 
-Một phương thức gồm ba hợp đồng liên quan với nhau:
+A method consists of three interrelated contracts:
 
 ```java
 @Select("SELECT id FROM product WHERE sku = #{sku}")
 Long findIdBySku(@Param("sku") String sku);
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| SQL trong `@Select` | Xác định bảng, cột, điều kiện, sắp xếp và phép tính |
-| Tham số Java và `@Param` | Cung cấp dữ liệu cho các placeholder trong SQL |
-| Kiểu trả về `Long` | Cho MyBatis biết kết quả cần được chuyển thành kiểu nào |
+| SQL in `@Select` | Specifies tables, columns, conditions, sorting, and expressions |
+| Java parameters and `@Param` | Supply data for placeholders in the SQL |
+| Return type `Long` | Tells MyBatis what type the result should be converted into |
 
-Annotation không tự sinh điều kiện theo tên phương thức. Tên `findIdBySku` giúp người đọc hiểu ý định, còn SQL thực sự được chạy chính là chuỗi khai báo trong `@Select`.
+The annotation does not automatically generate conditions from the method name. The name `findIdBySku` helps readers understand the intent, while the SQL actually executed is the string declared in `@Select`.
 
-Một phương thức tên `findBySku` nhưng có SQL `WHERE id = #{sku}` vẫn chạy theo SQL đó. Vì vậy, việc review phải đối chiếu cả tên phương thức, tham số và nội dung SQL.
+A method named `findBySku` whose SQL has `WHERE id = #{sku}` still runs according to that SQL. Therefore, code reviews must check the method name, parameters, and SQL content together.
 
-## 3. Ví dụ hoàn chỉnh: đọc sản phẩm thành đối tượng
+## 3. Complete Example: Reading a Product into an Object
 
-Các ví dụ sau giả định bảng `product` có các cột:
+The following examples assume the `product` table has these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `id` | Mã định danh sản phẩm |
-| `category_id` | Nhóm sản phẩm |
-| `display_name` | Tên hiển thị |
-| `unit_price` | Đơn giá dạng số thập phân |
+| `id` | Product identifier |
+| `category_id` | Product category |
+| `display_name` | Display name |
+| `unit_price` | Unit price as a decimal number |
 
-Đối tượng nhận kết quả dùng JavaBean để việc ánh xạ thuộc tính dễ quan sát:
+The result-receiving object uses a JavaBean so property mapping is easy to observe:
 
 ```java
 package example.model;
@@ -114,7 +114,7 @@ public class ProductView {
 }
 ```
 
-Mapper khai báo SQL và ánh xạ tên cột sang tên thuộc tính:
+The mapper declares the SQL and maps column names to property names:
 
 ```java
 package example.persistence;
@@ -160,15 +160,15 @@ public interface ProductMapper {
 }
 ```
 
-Ví dụ dùng text block, một tính năng chuẩn từ Java 15. Với dự án dùng Java cũ hơn, có thể dùng chuỗi nối hoặc mảng chuỗi như phần tiếp theo.
+The example uses text blocks, a standard feature since Java 15. For projects on older Java versions, string concatenation or a string array can be used as shown in the next section.
 
-`@Results` định nghĩa cách đọc cột vào thuộc tính. `@ResultMap("productViewMap")` tái sử dụng ánh xạ đó cho phương thức khác trong cùng mapper. Định danh đầy đủ của result map được đặt trong namespace của mapper, nên khi tham chiếu từ mapper khác phải dùng tên đầy đủ phù hợp.
+`@Results` defines how columns are read into properties. `@ResultMap("productViewMap")` reuses that mapping for another method in the same mapper. The full identifier of a result map is scoped under the mapper's namespace, so when referencing it from another mapper, an appropriate fully qualified name must be used.
 
-`@Result(id = true, ...)` đánh dấu thuộc tính định danh cho ánh xạ. Nó không tạo khóa chính trong cơ sở dữ liệu và không tự làm SQL chỉ trả về một dòng. Tính duy nhất của truy vấn vẫn phụ thuộc vào điều kiện và ràng buộc dữ liệu.
+`@Result(id = true, ...)` marks an identifier property for the mapping. It does not create a primary key in the database and does not make the SQL automatically return a single row. Query uniqueness still depends on conditions and data constraints.
 
-## 4. Viết SQL nhiều dòng trong annotation
+## 4. Writing Multi-line SQL in Annotations
 
-### Dùng text block
+### Using a text block
 
 ```java
 @Select("""
@@ -179,9 +179,9 @@ Ví dụ dùng text block, một tính năng chuẩn từ Java 15. Với dự á
     """)
 ```
 
-Text block giữ SQL gần với định dạng thường dùng trong công cụ truy vấn. Đây là lựa chọn thuận tiện khi phiên bản Java của dự án hỗ trợ.
+A text block keeps the SQL close to the formatting commonly used in query tools. This is a convenient option when the project's Java version supports it.
 
-### Dùng mảng chuỗi
+### Using a string array
 
 ```java
 @Select({
@@ -192,9 +192,9 @@ Text block giữ SQL gần với định dạng thường dùng trong công cụ
 })
 ```
 
-MyBatis kết hợp các phần thành một câu SQL với khoảng trắng giữa các phần. Mỗi phần không phải một lệnh truy vấn độc lập.
+MyBatis combines the elements into a single SQL statement with spaces between them. Each element is not an independent query statement.
 
-### Dùng phép nối chuỗi hằng
+### Using constant string concatenation
 
 ```java
 @Select("SELECT id, display_name, unit_price "
@@ -203,22 +203,22 @@ MyBatis kết hợp các phần thành một câu SQL với khoảng trắng gi�
         + "ORDER BY id")
 ```
 
-Khi tự nối chuỗi, phải giữ khoảng trắng cần thiết. Thiếu khoảng trắng có thể tạo SQL như `unit_priceFROM product`, chỉ bị phát hiện khi parse hoặc thực thi SQL.
+When concatenating strings manually, preserve the required whitespace. Missing spaces can produce SQL like `unit_priceFROM product`, which is only detected during SQL parsing or execution.
 
-Giá trị annotation phải là biểu thức hằng hợp lệ theo quy tắc Java. Không thể đọc một biến môi trường, gọi phương thức tùy ý hoặc ghép một giá trị request vào annotation lúc chạy. Dữ liệu thay đổi theo từng lời gọi phải đi qua tham số mapper và placeholder phù hợp.
+An annotation value must be a valid constant expression according to Java rules. You cannot read an environment variable, call an arbitrary method, or splice a request value into the annotation at runtime. Data that varies per call must pass through mapper parameters and appropriate placeholders.
 
-## 5. Bind tham số với #{...}
+## 5. Binding Parameters with #{...}
 
-### Một tham số và tên rõ ràng
+### Single parameter with an explicit name
 
 ```java
 @Select("SELECT display_name FROM product WHERE id = #{id}")
 String findDisplayNameById(@Param("id") long id);
 ```
 
-`@Param("id")` tạo tên tham số mà SQL sử dụng. Đối với một số hình thức truyền một tham số đơn giản, MyBatis có thể bind mà không cần `@Param`; tuy vậy, khai báo tên tường minh giúp mã dễ đọc và ít phụ thuộc vào việc suy luận tên.
+`@Param("id")` creates the parameter name used by the SQL. For certain simple single-parameter forms, MyBatis can bind without `@Param`; however, declaring an explicit name makes the code easier to read and less dependent on name inference.
 
-### Nhiều tham số
+### Multiple parameters
 
 ```java
 @Select("""
@@ -234,15 +234,15 @@ List<ProductView> findByCategoryAndMinPrice(
         @Param("minPrice") java.math.BigDecimal minPrice);
 ```
 
-Ví dụ này được đặt cùng mapper đã có `productViewMap`. Hai tên trong `#{...}` khớp với hai giá trị trong `@Param`, không phụ thuộc tên biến có được lưu trong bytecode hay không.
+This example is placed in the same mapper that already defines `productViewMap`. The two names inside `#{...}` match the two values in `@Param`, regardless of whether variable names are preserved in bytecode.
 
-Nếu SQL viết `#{price}` nhưng chỉ khai báo `@Param("minPrice")`, MyBatis không thể giải quyết tham số mong muốn và thường báo lỗi bind tham số trước khi có kết quả truy vấn.
+If the SQL writes `#{price}` while only `@Param("minPrice")` is declared, MyBatis cannot resolve the expected parameter and typically throws a parameter-binding error before producing any query result.
 
-Ngoài ra, truyền `minPrice = null` vào phép so sánh `unit_price >= ?` không tự có nghĩa là bỏ điều kiện. Theo ngữ nghĩa SQL, so sánh với `NULL` không chọn được các dòng như một điều kiện thông thường. Nếu tham số là bộ lọc tùy chọn, cần SQL động hoặc một thiết kế truy vấn khác có chủ đích.
+Furthermore, passing `minPrice = null` into the comparison `unit_price >= ?` does not automatically mean omitting the condition. Under SQL semantics, comparing with `NULL` does not select rows the way a normal condition does. If a parameter is an optional filter, dynamic SQL or a deliberate alternative query design is required.
 
-### Một đối tượng chứa điều kiện
+### An object holding filter criteria
 
-Có thể dùng một JavaBean, chẳng hạn `ProductFilter`, có getter `getCategoryId()` và `getMinPrice()`:
+You can use a JavaBean, such as `ProductFilter`, with getters `getCategoryId()` and `getMinPrice()`:
 
 ```java
 @Select("""
@@ -256,48 +256,48 @@ Có thể dùng một JavaBean, chẳng hạn `ProductFilter`, có getter `getCa
 List<ProductView> findByFilter(@Param("filter") ProductFilter filter);
 ```
 
-Tiền tố `filter` xuất phát từ `@Param("filter")`. Nếu đã đặt tên này, SQL nên dùng đường dẫn `filter.categoryId`, `filter.minPrice` tương ứng thay vì trộn với cách tham chiếu không có tiền tố.
+The `filter` prefix comes from `@Param("filter")`. Once this name is set, the SQL should use the corresponding `filter.categoryId` and `filter.minPrice` paths rather than mixing in unprefixed references.
 
-## 6. Phân biệt #{...} và ${...}
+## 6. Distinguishing #{...} and ${...}
 
-Với điều kiện dữ liệu, dùng bind parameter:
+For data conditions, use bind parameters:
 
 ```java
 @Select("SELECT id FROM product WHERE display_name = #{name}")
 Long findIdByName(@Param("name") String name);
 ```
 
-MyBatis đưa giá trị vào `PreparedStatement`. Một tên chứa dấu nháy đơn vẫn được xử lý như dữ liệu, không phải được ghép trực tiếp vào cú pháp SQL.
+MyBatis passes the value into a `PreparedStatement`. A name containing a single quote is still treated as data rather than being concatenated directly into SQL syntax.
 
-Không thay bằng:
+Do not replace it with:
 
 ```java
 @Select("SELECT id FROM product WHERE display_name = '${name}'")
 ```
 
-`${name}` là thay thế văn bản. Nếu giá trị có nguồn từ bên ngoài và không được kiểm soát đúng, nó có thể thay đổi cấu trúc SQL. Thêm dấu nháy đơn quanh `${...}` không làm nó trở thành tham số bind an toàn.
+`${name}` is text substitution. If the value comes from an external source and is not properly controlled, it can alter the SQL structure. Wrapping `${...}` in single quotes does not turn it into a safe bind parameter.
 
-Ngược lại, placeholder bind không đại diện cho tên bảng, tên cột hoặc từ khóa sắp xếp. Ví dụ:
+Conversely, a bind placeholder does not represent a table name, column name, or sort keyword. For example:
 
 ```sql
 ORDER BY #{sortColumn}
 ```
 
-không có nghĩa là sắp xếp theo tên cột mà người gọi truyền vào. Nó bind một giá trị vào vị trí biểu thức, và có thể cho kết quả không đúng ý định hoặc bị hệ quản trị từ chối. Nếu cần nhiều kiểu sắp xếp, hãy chọn trong các phương án SQL cố định hoặc một danh sách cho phép được thiết kế rõ ràng.
+does not mean sorting by the column name passed in by the caller. It binds a value into an expression position, which can yield unintended results or be rejected by the database engine. If multiple sort options are needed, choose from fixed SQL branches or a clearly designed allowlist.
 
-## 7. Ánh xạ kết quả: annotation SQL chưa đủ cho mọi tên cột
+## 7. Result Mapping: SQL Annotations Alone Are Not Enough for All Column Names
 
-`@Select` xác định SQL; việc biến một dòng thành đối tượng còn phụ thuộc vào quy tắc ánh xạ.
+`@Select` specifies the SQL; turning a row into an object also depends on mapping rules.
 
-Có ba cách thường dùng cho cột dạng `snake_case` và thuộc tính Java dạng `camelCase`:
+There are three common approaches for `snake_case` columns and `camelCase` Java properties:
 
-| Cách | Ví dụ | Điểm cần cân nhắc |
+| Approach | Example | Considerations |
 | --- | --- | --- |
-| Alias trong SQL | `display_name AS displayName` | Quy tắc nằm ngay trong projection |
-| `@Results` | `column = "display_name", property = "displayName"` | Tường minh và có thể tái sử dụng qua `@ResultMap` |
-| `mapUnderscoreToCamelCase` | Cấu hình MyBatis để khớp `display_name` với `displayName` | Ảnh hưởng các ánh xạ tự động liên quan trong cấu hình |
+| SQL alias | `display_name AS displayName` | The rule lives directly in the projection |
+| `@Results` | `column = "display_name", property = "displayName"` | Explicit and reusable via `@ResultMap` |
+| `mapUnderscoreToCamelCase` | MyBatis setting to match `display_name` with `displayName` | Affects related automatic mappings in the configuration |
 
-Ví dụ dùng alias và ánh xạ tự động vào JavaBean:
+Example using aliases and automatic mapping into a JavaBean:
 
 ```java
 @Select("""
@@ -310,51 +310,51 @@ Ví dụ dùng alias và ánh xạ tự động vào JavaBean:
 ProductView findAliasedById(@Param("id") long id);
 ```
 
-Không nên mặc định mọi dự án đã bật `mapUnderscoreToCamelCase`. Trong cấu hình lõi MyBatis, tùy chọn này mặc định là `false`; ứng dụng hoặc framework tích hợp có thể cấu hình lại. Nếu chưa xác nhận cấu hình và muốn hợp đồng mapper dễ thấy, dùng alias hoặc `@Results` tường minh.
+Do not assume every project has `mapUnderscoreToCamelCase` enabled. In core MyBatis configuration, this option defaults to `false`; the application or integration framework may reconfigure it. If the configuration has not been confirmed and you want the mapper contract to be clearly visible, use aliases or explicit `@Results`.
 
-Khi join nhiều bảng có cột trùng tên như `id`, hãy chọn cột cụ thể và đặt alias riêng. `SELECT *` có thể làm kết quả khó ánh xạ và khiến thay đổi schema ảnh hưởng DTO ngoài ý muốn.
+When joining multiple tables with duplicate column names such as `id`, select specific columns and give them distinct aliases. `SELECT *` can make results hard to map and cause schema changes to affect DTOs unintentionally.
 
-Đối với đối tượng bất biến hoặc record, cần thiết kế constructor mapping tương ứng; ví dụ JavaBean trong bài không có nghĩa là mọi kiểu đối tượng đều được dựng bằng setter.
+For immutable objects or records, design appropriate constructor mapping; the JavaBean example in this lesson does not mean all object types are constructed via setters.
 
-## 8. Chọn kiểu trả về theo số dòng và ý nghĩa dữ liệu
+## 8. Choosing the Return Type Based on Row Count and Data Semantics
 
-### Một đối tượng
+### Single object
 
 ```java
 ProductView findById(@Param("id") long id);
 ```
 
-Với cơ chế mapper thông thường, phương thức trả một đối tượng dùng ngữ nghĩa lấy một kết quả:
+With standard mapper behavior, a method returning a single object uses single-result semantics:
 
-- Không có dòng: trả `null`.
-- Có một dòng: trả đối tượng đã ánh xạ.
-- Có nhiều hơn một dòng: phát sinh lỗi quá nhiều kết quả, thường là `TooManyResultsException`.
+- Zero rows: returns `null`.
+- One row: returns the mapped object.
+- More than one row: throws a too-many-results error, typically `TooManyResultsException`.
 
-Khai báo kiểu trả về là `ProductView` không tự thêm `LIMIT 1`. Nếu SQL không bảo đảm tính duy nhất, lỗi là tín hiệu cần kiểm tra lại hợp đồng truy vấn hoặc dữ liệu.
+Declaring the return type as `ProductView` does not automatically add `LIMIT 1`. If the SQL does not guarantee uniqueness, the error is a signal to re-check the query contract or the data.
 
-Thêm giới hạn một dòng chỉ để tránh lỗi có thể che đi dữ liệu trùng. Nếu nghiệp vụ thật sự yêu cầu “sản phẩm mới nhất”, truy vấn phải có thứ tự xác định và cú pháp giới hạn phù hợp với cơ sở dữ liệu đang dùng.
+Adding a one-row limit just to suppress the error can hide duplicate data. If the business requirement truly asks for the "latest product", the query must have a deterministic ordering and a limit syntax appropriate for the database in use.
 
-### Danh sách đối tượng
+### List of objects
 
 ```java
 List<ProductView> findByCategoryId(
         @Param("categoryId") long categoryId);
 ```
 
-Khi không có dòng, kết quả danh sách thông thường là danh sách rỗng. Mỗi dòng được ánh xạ thành một phần tử. Cần `ORDER BY` nếu người gọi dựa vào thứ tự; thứ tự vật lý của dữ liệu không phải một cam kết của SQL.
+When there are no rows, a list result is normally an empty list. Each row is mapped to one element. `ORDER BY` is needed if the caller relies on order; physical storage order of data is not a SQL guarantee.
 
-Danh sách không tự được phân trang. Với truy vấn có thể trả nhiều dữ liệu, hãy thiết kế điều kiện, phân trang hoặc cơ chế đọc phù hợp thay vì tải toàn bộ chỉ vì phương thức trả `List`.
+Lists are not automatically paginated. For queries that may return large datasets, design filtering conditions, pagination, or an appropriate reading mechanism instead of loading everything simply because the method returns `List`.
 
-### Giá trị đơn
+### Scalar value
 
 ```java
 @Select("SELECT COUNT(*) FROM product WHERE category_id = #{categoryId}")
 long countByCategoryId(@Param("categoryId") long categoryId);
 ```
 
-`COUNT(*)` không có `GROUP BY` vẫn trả một dòng với giá trị `0` khi không có dòng phù hợp. Vì vậy, `long` phù hợp cho ví dụ này.
+`COUNT(*)` without `GROUP BY` still returns one row with value `0` when no rows match. Therefore, `long` fits this example.
 
-Với một phép tổng có thể trả SQL `NULL`, kiểu tham chiếu thường cần thiết để bảo toàn trạng thái đó:
+For an aggregate that can return SQL `NULL`, a reference type is usually needed to preserve that state:
 
 ```java
 @Select("SELECT SUM(unit_price) FROM product WHERE category_id = #{categoryId}")
@@ -362,13 +362,13 @@ java.math.BigDecimal sumPriceByCategoryId(
         @Param("categoryId") long categoryId);
 ```
 
-Không dùng primitive nếu truy vấn có thể không có kết quả hoặc trả `NULL` mà chưa có chính sách chuyển đổi. Phương thức mapper trả primitive không thể trả giá trị Java `null`.
+Do not use primitives if a query can return no rows or return `NULL` without a conversion policy. A mapper method returning a primitive cannot return Java `null`.
 
-## 9. Đăng ký mapper trước khi gọi
+## 9. Registering the Mapper Before Calling It
 
-### Dùng MyBatis trực tiếp
+### Using MyBatis directly
 
-Ví dụ sau giả định ứng dụng đã có một `javax.sql.DataSource` được cấu hình cho cơ sở dữ liệu:
+The following example assumes the application already has a `javax.sql.DataSource` configured for the database:
 
 ```java
 import example.persistence.ProductMapper;
@@ -402,30 +402,30 @@ public final class ProductQueryExample {
 }
 ```
 
-`addMapper` đăng ký interface và các câu lệnh annotation. `getMapper` lấy proxy gắn với session hiện tại. Khối `try` có tài nguyên bảo đảm session được đóng sau khi sử dụng.
+`addMapper` registers the interface and its annotated statements. `getMapper` retrieves a proxy bound to the current session. The try-with-resources block ensures the session is closed after use.
 
-Ví dụ xây factory trong một phương thức để minh họa mối liên hệ cấu hình. Trong ứng dụng thực, thường xây và tái sử dụng một `SqlSessionFactory` theo vòng đời ứng dụng, thay vì xây mới cho mỗi truy vấn. Không chia sẻ cùng một `SqlSession` thủ công cho nhiều luồng.
+The example builds the factory inside one method to illustrate configuration relationships. In a real application, one `SqlSessionFactory` is typically built and reused for the application lifecycle, rather than rebuilt for every query. Do not manually share the same `SqlSession` across multiple threads.
 
-### Dùng tích hợp Spring Boot
+### Using Spring Boot integration
 
-Với ứng dụng đã cấu hình MyBatis Spring Boot, mapper thường được phát hiện bằng `@Mapper` trên interface hoặc bằng `@MapperScan` trên lớp cấu hình. Sau đó ứng dụng inject mapper và để thành phần tích hợp quản lý session.
+In an application with MyBatis Spring Boot configured, mappers are typically discovered via `@Mapper` on the interface or `@MapperScan` on a configuration class. The application then injects the mapper and lets the integration layer manage sessions.
 
 ```java
 import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
 public interface ProductMapper {
-    // Các phương thức @Select.
+    // @Select methods.
 }
 ```
 
-Không nhất thiết phải dùng đồng thời cả `@Mapper` và `@MapperScan`; chọn cách đăng ký nhất quán với cấu hình dự án. Annotation `@Mapper` cũng không thay thế cấu hình `DataSource` và các dependency tích hợp cần thiết.
+It is not necessary to use both `@Mapper` and `@MapperScan` simultaneously; choose a registration style consistent with the project configuration. Nor does the `@Mapper` annotation replace `DataSource` configuration and the required integration dependencies.
 
-Trong luồng Spring đã inject mapper, không tự mở thêm một session riêng chỉ để gọi cùng phương thức. Điều đó có thể tạo ranh giới kết nối và giao dịch khác với ranh giới mà ứng dụng đang quản lý.
+In a Spring flow that already injects the mapper, do not manually open another separate session just to call the same method. That can create connection and transaction boundaries different from those managed by the application.
 
-## 10. Một bộ lọc tùy chọn với <script>
+## 10. One Optional Filter with <script>
 
-`@Select` có thể chứa SQL động khi dùng thẻ `<script>` với language driver XML mặc định của MyBatis. Ví dụ sau đặt cùng mapper có `productViewMap`:
+`@Select` can contain dynamic SQL when using the `<script>` tag with MyBatis's default XML language driver. The following example is placed in the same mapper that has `productViewMap`:
 
 ```java
 @Select("""
@@ -445,55 +445,55 @@ List<ProductView> findWithOptionalMaxPrice(
         @Param("maxPrice") java.math.BigDecimal maxPrice);
 ```
 
-Khi `maxPrice` là `null`, điều kiện giới hạn giá không được đưa vào SQL. Khi có giá trị, MyBatis thêm điều kiện và bind tham số như bình thường.
+When `maxPrice` is `null`, the price ceiling condition is omitted from the SQL. When a value is present, MyBatis adds the condition and binds the parameter as usual.
 
-Trong script được parse theo XML, dấu `<` của toán tử `<=` được viết thành `&lt;`. Đây là quy tắc do lớp script XML, không phải vì Java hoặc SQL tự yêu cầu mọi toán tử `<` phải viết dạng entity. Với SQL tĩnh không bọc `<script>`, không áp dụng máy móc cách escape XML này.
+Inside a script parsed as XML, the `<` character of the `<=` operator is written as `&lt;`. This is a rule imposed by the XML script layer, not because Java or SQL inherently requires every `<` operator to be written as an entity. For static SQL not wrapped in `<script>`, do not mechanically apply this XML escaping.
 
-Nếu điều kiện động bắt đầu chiếm phần lớn phương thức, việc đọc cả annotation, biểu thức điều kiện và SQL trở nên khó hơn. Khi đó có thể chuyển câu lệnh sang XML mapper hoặc dùng SQL provider phù hợp; interface Java vẫn giữ vai trò hợp đồng gọi truy vấn.
+If dynamic conditions start dominating most of the method, reading the annotation, conditional expressions, and SQL together becomes harder. In that case, you can move the statement to an XML mapper or use an appropriate SQL provider; the Java interface still retains its role as the query invocation contract.
 
-## 11. Những lỗi thường gặp
+## 11. Common Errors
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| Không lấy được mapper | Interface chưa được đăng ký hoặc package chưa được scan | Kiểm tra cấu hình MyBatis hoặc Spring integration |
-| Không tìm được tham số trong SQL | Tên `#{...}` không khớp với `@Param` hay đường dẫn thuộc tính | Đối chiếu tên và tiền tố tham số |
-| Đối tượng có trường `null` dù SQL trả dữ liệu | Tên cột và thuộc tính không khớp, thiếu alias hoặc mapping | Kiểm tra projection, `@Results` và cấu hình ánh xạ tự động |
-| Lỗi quá nhiều kết quả | Phương thức trả một đối tượng nhưng SQL trả nhiều dòng | Sửa tính duy nhất của truy vấn hoặc đổi hợp đồng sang danh sách |
-| Lỗi cú pháp SQL | Ghép chuỗi thiếu khoảng trắng, SQL không đúng dialect | Xem câu SQL thực thi và kiểm tra cú pháp với đúng hệ quản trị |
-| Danh sách thay đổi thứ tự giữa các lần chạy | Thiếu `ORDER BY` hoặc thứ tự chưa đủ xác định | Thêm tiêu chí sắp xếp phù hợp, kể cả cột phân định khi bằng nhau |
-| Cấu hình báo câu lệnh trùng | Cùng định danh statement được khai báo nhiều nơi | Chọn một nơi định nghĩa SQL cho mỗi phương thức |
+| Cannot retrieve mapper | Interface not registered or package not scanned | Check MyBatis or Spring integration configuration |
+| Parameter not found in SQL | `#{...}` name does not match `@Param` or property path | Cross-check parameter names and prefixes |
+| Object has `null` fields even though SQL returns data | Column and property names mismatch, missing alias or mapping | Check projection, `@Results`, and auto-mapping settings |
+| Too many results error | Method returns a single object but SQL returns multiple rows | Fix query uniqueness or change contract to a list |
+| SQL syntax error | String concatenation missing whitespace, wrong SQL dialect | Inspect the executed SQL and check syntax against the target DBMS |
+| List order varies across runs | Missing `ORDER BY` or non-deterministic sort order | Add appropriate sort criteria, including a tie-breaker column |
+| Configuration reports duplicate statement | Same statement ID declared in multiple places | Choose a single place to define SQL for each method |
 
-Hai tình huống dễ gây trùng định danh là khai báo cùng câu lệnh vừa trong annotation vừa trong XML, hoặc overload các phương thức mapper cùng tên với mong muốn chúng là các câu SQL độc lập. Định danh statement dựa trên namespace và tên phương thức, không phân biệt overload theo danh sách kiểu tham số như Java. Nên dùng tên phương thức riêng cho từng câu lệnh.
+Two situations that easily cause duplicate identifiers are declaring the same statement in both an annotation and XML, or overloading mapper methods with the same name expecting them to act as independent SQL statements. Statement identifiers are based on namespace and method name, not distinguished by parameter type lists as in Java overloading. Use distinct method names for each statement.
 
-Nếu dự án đã có XML mapper, có thể kết hợp các phương thức annotation và các phương thức XML trong cùng hệ thống, nhưng không tạo hai định nghĩa cạnh tranh cho cùng một statement.
+If a project already has XML mappers, annotation methods and XML methods can be combined within the same system, but do not create two competing definitions for the same statement.
 
-## 12. @Select không tự tối ưu hay thay đổi giao dịch
+## 12. @Select Does Not Automatically Optimize or Change Transactions
 
-Đặt SQL trong annotation không làm cơ sở dữ liệu chạy nhanh hơn so với cùng SQL được khai báo bằng XML. Hiệu năng vẫn phụ thuộc vào điều kiện lọc, chỉ mục, số dòng, kế hoạch thực thi, lượng dữ liệu truyền và cách ứng dụng gọi mapper.
+Placing SQL in an annotation does not make the database execute faster than the same SQL declared in XML. Performance still depends on filter predicates, indexes, row counts, execution plans, amount of transferred data, and how the application invokes the mapper.
 
-`@Select` cũng không tự thiết lập giao dịch chỉ đọc hoặc giải quyết ranh giới giao dịch của nghiệp vụ. Khi nhiều lần đọc cần một mức nhất quán cụ thể, cần quản lý giao dịch và isolation ở lớp thích hợp.
+Nor does `@Select` automatically establish a read-only transaction or resolve business transaction boundaries. When multiple reads require a specific consistency level, transactions and isolation must be managed at the appropriate layer.
 
-Nếu phương thức được gọi từ một transaction Spring hiện có, việc tham gia giao dịch phụ thuộc vào cấu hình MyBatis–Spring và transaction manager, không chỉ vào việc phương thức có `@Select`.
+If the method is called within an existing Spring transaction, transaction participation depends on the MyBatis-Spring configuration and transaction manager, not merely on the method having `@Select`.
 
-Khi truy vấn chậm, hãy kiểm tra SQL cùng tham số thực tế và kế hoạch thực thi của cơ sở dữ liệu. Đừng đổi từ annotation sang XML với kỳ vọng bản thân vị trí lưu SQL sẽ sửa vấn đề.
+When a query is slow, inspect the SQL with its actual parameters and the database execution plan. Do not switch from annotations to XML expecting the SQL storage location itself to fix the problem.
 
-## 13. Kiểm thử một mapper @Select
+## 13. Testing a @Select Mapper
 
-Một bài kiểm thử tích hợp nhỏ nên chuẩn bị dữ liệu có chủ đích và xác nhận cả số dòng lẫn giá trị ánh xạ:
+A small integration test should prepare intentional data and assert both row counts and mapped values:
 
-1. Tạo sản phẩm có tên chứa dấu nháy đơn, chẳng hạn `Bàn phím O'Key`, để kiểm tra bind tham số dữ liệu.
-2. Kiểm tra tìm theo `id` tồn tại trả đúng `id`, `displayName` và `unitPrice`.
-3. Kiểm tra `id` không tồn tại trả kết quả vắng mặt theo hợp đồng.
-4. Kiểm tra nhóm không có sản phẩm trả danh sách rỗng và `COUNT(*) = 0`.
-5. Kiểm tra truy vấn danh sách trả đúng thứ tự đã khai báo.
-6. Nếu có bộ lọc tùy chọn, kiểm tra cả giá trị `null` và giá trị cụ thể.
+1. Create a product whose name contains a single quote, such as `Bàn phím O'Key`, to verify data parameter binding.
+2. Verify finding by an existing `id` returns the expected `id`, `displayName`, and `unitPrice`.
+3. Verify a non-existent `id` returns the absent result per contract.
+4. Verify a category with no products returns an empty list and `COUNT(*) = 0`.
+5. Verify list queries return the declared sort order.
+6. If there is an optional filter, test both `null` and concrete values.
 
-Các kiểm tra này cần đi qua mapper thật với cơ sở dữ liệu phù hợp. Mock một `ProductMapper` rồi cấu hình nó trả đối tượng có sẵn chỉ kiểm thử mã gọi mapper; nó không xác minh annotation SQL, tên tham số hay result mapping.
+These checks must go through the real mapper against an appropriate database. Mocking `ProductMapper` and configuring it to return pre-built objects only tests the caller code; it does not verify SQL annotations, parameter names, or result mappings.
 
-## 14. Chọn @Select cho một truy vấn cụ thể
+## 14. Choosing @Select for a Specific Query
 
-`@Select` thuận tiện khi người đọc có thể hiểu trọn câu truy vấn và hợp đồng phương thức trong một đoạn ngắn. Nó đặc biệt phù hợp với tìm theo khóa, lấy một danh sách có điều kiện rõ, đọc một projection nhỏ và các phép đếm đơn giản.
+`@Select` is convenient when a reader can grasp the entire query and method contract in one short block. It is especially well suited for lookups by key, retrieving a list with clear conditions, reading a small projection, and simple counts.
 
-Với SQL dài, nhiều nhánh động, join phức tạp hoặc ánh xạ lồng nhau cần tái sử dụng rộng, hãy cân nhắc XML mapper hoặc provider để giữ mã dễ đọc. Đây là quyết định tổ chức SQL; các nguyên tắc về bind tham số, tính đúng của số dòng và ánh xạ kết quả vẫn giữ nguyên.
+For long SQL, many dynamic branches, complex joins, or nested mappings needing broad reuse, consider an XML mapper or a provider to keep code readable. This is a SQL organization decision; the principles of parameter binding, row-count correctness, and result mapping remain the same.
 
-Một phương thức `@Select` tốt thể hiện rõ dữ liệu nào được đọc, tham số nào được bind, kết quả có thể có bao nhiêu dòng và từng cột đi vào đâu trong đối tượng Java. Khi bốn điểm đó thống nhất, annotation trở thành một cách khai báo truy vấn gọn và có thể kiểm chứng trong ứng dụng MyBatis.
+A good `@Select` method makes clear what data is read, which parameters are bound, how many rows the result may have, and where each column lands in the Java object. When those four points align, the annotation becomes a concise, verifiable way to declare queries in a MyBatis application.

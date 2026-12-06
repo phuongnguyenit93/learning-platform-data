@@ -1,59 +1,59 @@
-# Tái hiện mất kết nối, token hết hạn và quá trình phục hồi trong Spring Vault
+# Reproducing Disconnection, Token Expiration, and Recovery in Spring Vault
 
-> **Chương:** Thực hành tổng hợp  
-> **Bài học:** Tái hiện mất kết nối, token hết hạn và quá trình phục hồi  
-> **Công nghệ:** HashiCorp Vault, Spring Vault `VaultTemplate`, AppRole/workload authentication, token/lease lifecycle, KV v2, Toxiproxy, Testcontainers, JUnit 5 và Awaitility.
+> **Chapter:** Integrated Practice  
+> **Lesson:** Reproducing disconnection, token expiration, and recovery  
+> **Technologies:** HashiCorp Vault, Spring Vault `VaultTemplate`, AppRole/workload authentication, token/lease lifecycle, KV v2, Toxiproxy, Testcontainers, JUnit 5, and Awaitility.
 
-Bài thực hành này kết nối kiến thức của module **SPRING_VAULT**: ứng dụng Java truy cập Vault bằng danh tính workload và policy giới hạn, đọc KV secrets, đồng thời phải xử lý timeout, token hết hạn, secret lease, Transit/PKI và phục hồi sau sự cố. Trọng tâm không chỉ là làm Vault trả lời lại, mà còn là chứng minh **ứng dụng thực sự tiếp tục phục vụ đúng quyền và đúng dữ liệu** sau khi mạng hoạt động trở lại.
+This integrated practice ties together the **SPRING_VAULT** module: a Java application accesses Vault using a workload identity and constrained policies, reads KV secrets, and handles timeouts, token expiration, secret leases, Transit/PKI, and outage recovery. The focus goes beyond getting Vault to respond again—it proves **the application genuinely resumes serving with the right permissions and valid data** once connectivity returns.
 
-**Phạm vi an toàn:** Chỉ sử dụng Vault **lab/dev/test cô lập** và dữ liệu giả; không ngắt mạng, revoke token, seal Vault hoặc thay đổi password trên hệ thống production. Không commit root token, AppRole SecretID, credential DB hay plaintext vào tài liệu, repository hoặc log CI.
+**Safety scope:** use only an **isolated lab/dev/test Vault** and dummy data; never cut networks, revoke tokens, seal Vault, or rotate passwords on production systems. Never commit root tokens, AppRole SecretIDs, DB credentials, or plaintext into docs, repositories, or CI logs.
 
-## 1. Mục tiêu và tiêu chí nghiệm thu
+## 1. Goals and Acceptance Criteria
 
-Sau khi hoàn thành, bạn phải chứng minh được:
+Upon completion, you must prove:
 
-1. **Baseline:** Ứng dụng Java dùng **AppRole** lấy một service token ngắn hạn và đọc được `lab-kv/data/recovery/marker` qua `VaultTemplate`; không dùng root token cho workload.
-2. **Network outage:** Toxiproxy chặn đường **ứng dụng → Vault**, trong khi Vault vẫn chạy, vẫn đếm token TTL và tiếp tục quản lý lease.
-3. **Token expiration:** Thời gian mất kết nối vượt giới hạn sống tuyệt đối của token cũ; ứng dụng không thể renew trong outage.
-4. **Recovery:** Khi đường mạng mở lại, session manager có thể lấy **token mới qua AppRole** nếu RoleID/SecretID còn hợp lệ, sau đó đọc KV thành công.
-5. **Ứng dụng thực:** Một thao tác nghiệp vụ và trạng thái readiness trở lại bình thường; không tuyên bố thành công chỉ dựa vào HTTP `/sys/health`.
-6. **Phân loại sự cố:** Phân biệt lỗi transport, timeout, Vault sealed/503, 403 do token/policy, SecretID hết hạn và lease của dynamic secret đã hết hạn.
-7. **An toàn:** Không bypass Vault bằng root token, credential hardcode hoặc lưu plaintext; không retry vô hạn hay tạo hàng loạt token/credential ngoài dự kiến.
-8. **Đo lường:** Có mốc thời gian, assertion PASS/FAIL, bằng chứng đã che dữ liệu nhạy cảm và quy trình cleanup fault trong `finally`.
+1. **Baseline:** The Java application uses **AppRole** to obtain a short-lived service token and reads `lab-kv/data/recovery/marker` via `VaultTemplate`; zero root tokens in the workload.
+2. **Network outage:** Toxiproxy blocks **application → Vault** traffic while Vault stays running, counting down token TTLs and managing leases.
+3. **Token expiration:** Outage duration exceeds the old token's hard maximum lifetime; the app cannot renew during the outage.
+4. **Recovery:** Once connectivity returns, the session manager acquires a **new token via AppRole** if RoleID/SecretID remain valid, and then reads KV successfully.
+5. **Real application health:** A business operation and readiness state return to normal; never declare success solely from HTTP `/sys/health`.
+6. **Incident classification:** Distinguish transport errors, timeouts, sealed/503 Vault, token/policy 403s, expired SecretIDs, and expired dynamic secret leases.
+7. **Safety:** Never bypass Vault with root tokens, hardcoded credentials, or plaintext caching; avoid infinite retries or runaway token/credential creation.
+8. **Measurement:** Record timestamps, PASS/FAIL assertions, redacted evidence, and fault cleanup in `finally`.
 
-**Kết quả mong muốn:** *Cùng một Java process* tiếp tục đọc KV và thực hiện thao tác nghiệp vụ sau khi network được mở, dù token từng sử dụng đã hết hạn. Nếu thư viện/session strategy được chọn không tự phục hồi, test phải phát hiện và nhóm triển khai phải sửa cấu hình hoặc cơ chế tái xác thực trước khi kết luận PASS.
+**Target outcome:** *The exact same Java process* resumes reading KV and executing business work after the network is restored, even though its previous token expired. If the chosen library/session strategy fails to recover automatically, tests must catch it and the team must fix configuration or re-authentication before declaring PASS.
 
-## 2. Bối cảnh, kiến trúc và thứ tự sự kiện
+## 2. Context, Architecture, and Event Sequence
 
-Giả sử service `order-worker` cần đọc một marker trong KV v2 để quyết định có cho phép xử lý job. Token được cấp bằng AppRole `order-recovery-role`, có TTL ngắn; các request đến Vault đi qua Toxiproxy.
+Assume `order-worker` reads a marker in KV v2 to decide whether it may process jobs. Its token is issued via AppRole `order-recovery-role` with a short TTL, and all requests to Vault traverse Toxiproxy.
 
 ```mermaid
 flowchart LR
-    T["JUnit 5 / Operator lab"] --> P["Toxiproxy Control API"]
+    T["JUnit 5 / Lab Operator"] --> P["Toxiproxy Control API"]
     A["Spring Boot order-worker<br/>VaultTemplate + SessionManager"] --> P2["Toxiproxy data port"]
-    P2 --> V["Vault test instance<br/>AppRole + lab-kv/"]
+    P2 --> V["Test Vault instance<br/>AppRole + lab-kv/"]
     V --> KV["lab-kv/data/recovery/marker"]
     V --> TK["Service token TTL / revocation"]
     T --> M["Assertions + timing + metrics"]
     A --> M
 ```
 
-**Hai con đường cần tách rõ:**
+**Two paths to keep strictly separate:**
 
-- **Đường quản trị/provisioning:** operator test giao tiếp trực tiếp với Vault lab để tạo KV mount, policy, AppRole, RoleID/SecretID. Kênh này không đi qua proxy trong bài test mất mạng nên vẫn có thể quan sát Vault đang chạy.
-- **Đường workload:** mọi request **login AppRole, token renewal, KV read** của Java phải đi qua Toxiproxy. Nếu login đi đường trực tiếp còn KV read qua proxy, thử nghiệm token recovery không còn đại diện cho một outage thật của workload.
+- **Admin/provisioning path:** the test operator communicates directly with the lab Vault to create the KV mount, policy, AppRole, and RoleID/SecretID. This channel bypasses the proxy during the outage test so we can still observe the running Vault.
+- **Workload path:** every Java request for **AppRole login, token renewal, and KV reads** must traverse Toxiproxy. If login goes direct while KV reads go through the proxy, token recovery testing no longer models a real workload outage.
 
-Trục thời gian mục tiêu:
+Target timeline:
 
 ```text
-t0  AppRole login thành công -> token A, KV read PASS
-t1  Test chặn upstream/downstream của proxy
-t2  VaultTemplate bắt đầu timeout; readiness suy giảm
-t3  Token A hết hạn ở Vault trong lúc proxy vẫn bị chặn
-t4  Test mở lại proxy; Vault vẫn initialized và unsealed
-t5  Session manager login lại -> token B, policy đúng
-t6  VaultTemplate đọc marker và nghiệp vụ thật PASS
-t7  Readiness trở về UP; metrics/retry ổn định
+t0  AppRole login succeeds -> token A, KV read PASS
+t1  Test blocks proxy upstream/downstream
+t2  VaultTemplate begins timing out; readiness degrades
+t3  Token A expires in Vault while proxy remains blocked
+t4  Test restores proxy; Vault remains initialized and unsealed
+t5  Session manager re-logs in -> token B, exact policy
+t6  VaultTemplate reads marker and real business check PASSES
+t7  Readiness returns to UP; metrics/retries stabilize
 ```
 
 ```mermaid
@@ -61,15 +61,15 @@ sequenceDiagram
     participant Test as Test runner
     participant App as Spring Vault workload
     participant Proxy as Toxiproxy
-    participant Vault as Vault lab
+    participant Vault as Lab Vault
     App->>Proxy: POST auth/approle/login
     Proxy->>Vault: Forward
-    Vault-->>App: Token A, TTL ngắn
+    Vault-->>App: Token A, short TTL
     App->>Proxy: GET lab-kv/data/recovery/marker
     Vault-->>App: marker=ready
     Test->>Proxy: CUT network
     App-xProxy: KV read / token renew
-    Note over Vault: Token A hết hạn và bị vô hiệu
+    Note over Vault: Token A expires and becomes invalid
     Test->>Proxy: RESTORE network
     App->>Proxy: POST auth/approle/login
     Proxy->>Vault: Forward
@@ -79,71 +79,71 @@ sequenceDiagram
     App-->>Test: Business PASS, readiness UP
 ```
 
-Không dựa vào thời gian chính xác tuyệt đối của scheduling để suy ra token hết hạn: kiểm chứng bằng lookup/status hoặc audit test đã che secret. Token **renewable** vẫn có thể đến `max_ttl` và không thể renew thêm; việc một token cũ đang sống lúc bắt đầu outage không chứng minh nó còn hợp lệ sau restore.
+Do not rely purely on imprecise scheduler timing to assume token expiration: verify via redacted lookup/status or test audit logs. Even a **renewable** token hits `max_ttl` and cannot renew further; an active token at outage start does not guarantee validity after restore.
 
-## 3. Phân biệt ba đồng hồ phải kiểm thử
+## 3. Distinguishing Three Clocks to Test
 
-| Đồng hồ | Thuộc về | Hết hạn nghĩa là gì? | Khôi phục bằng cách nào? |
+| Clock | Belongs to | What expiration means | How recovery works |
 | --- | --- | --- | --- |
-| **Vault auth token TTL** | Token mà `VaultTemplate` dùng để gọi Vault | Vault từ chối request qua token đã expired/revoked | `LifecycleAwareSessionManager` renew nếu còn được phép; nếu không, **login lại bằng AppRole/workload identity** |
-| **AppRole SecretID TTL / usage** | Thông tin đăng nhập gốc cho AppRole | Không thể dùng SecretID đó để xin token mới khi đã hết hạn/hết lượt dùng | Cấp/phân phối SecretID mới theo quy trình bootstrap an toàn |
-| **Dynamic secret lease TTL** | Credential do Database/Cloud/PKI engine cấp | Credential có thể bị revoke hoặc phải thay mới; user DB có thể bị xóa/vô hiệu | Renew hoặc yêu cầu credential mới theo đúng engine; làm mới tài nguyên đang dùng |
+| **Vault auth token TTL** | Token `VaultTemplate` uses to call Vault | Vault rejects requests using expired/revoked tokens | `LifecycleAwareSessionManager` renews if eligible; otherwise **re-logs in via AppRole/workload identity** |
+| **AppRole SecretID TTL / uses** | Source credential for AppRole | Cannot use that SecretID to mint new tokens once expired/exhausted | Issue/deliver a fresh SecretID via secure bootstrap flow |
+| **Dynamic secret lease TTL** | Credentials issued by Database/Cloud/PKI engines | Credential can be revoked or rotated; DB user may be dropped/disabled | Renew or request a new credential per engine; swap active consumers |
 
-Điều này giải thích ba kết quả rất khác nhau sau khi mạng trở lại:
+This explains three very different post-restore outcomes:
 
-- Token A **còn hạn** → Java có thể tiếp tục dùng A hoặc renew, không nhất thiết login lại.
-- Token A **hết hạn**, nhưng AppRole SecretID **còn hiệu lực** → Java có thể login mới để nhận token B.
-- Token A **hết hạn** và AppRole SecretID cũng **hết hạn/hết lượt** → Java **không tự phục hồi** chỉ nhờ mở mạng; phải được cấp nguồn xác thực hợp lệ mới.
+- Token A **still valid** → Java can keep using A or renew it without necessarily logging in again.
+- Token A **expired**, but AppRole SecretID **still valid** → Java can log in again to acquire token B.
+- Token A **expired** and AppRole SecretID **also expired/exhausted** → Java **cannot self-recover** merely from network restoration; a fresh auth source must be provisioned.
 
-**Giới hạn quan trọng:** nếu chương trình cấu hình `TokenAuthentication` với token tĩnh, việc token đó hết hạn **không** được giải quyết bằng cùng `SessionManager` như AppRole. Token tĩnh không có cơ chế tự tạo token mới. Bài lab phải dùng một auth method cho phép tái xác thực và có đủ credential nguồn.
+**Crucial limitation:** configuring `TokenAuthentication` with a static token means expiration is **not** resolved by the same `SessionManager` flow as AppRole. Static tokens have no mechanism to mint new tokens. This lab requires an auth method supporting re-authentication with valid source credentials.
 
-## 4. Các tầng cần đo trong quá trình khôi phục
+## 4. Layers to Measure During Recovery
 
-| Tầng | Chỉ báo | Điều gì chưa được chứng minh? |
+| Layer | Indicator | What is still unproven? |
 | --- | --- | --- |
-| L1 — Vault process/network | TCP kết nối lại, `/v1/sys/health` có trạng thái sẵn sàng | Token workload còn hạn hay không |
-| L2 — Authentication | AppRole login/renew thành công, token mới có policy đúng | KV mount/path và ACL đã đúng |
-| L3 — Secret API | `VaultTemplate.read("lab-kv/data/recovery/marker")` nhận `marker=ready` | JDBC pool/TLS client đang dùng credential mới |
-| L4 — Business consumer | Job test xử lý thành công bằng dữ liệu hợp lệ | Tất cả instance trong cluster đã phục hồi |
-| L5 — Stability | Lỗi và retry trở về mức bình thường; không rò thread/lease/token | Recovery được coi hoàn chỉnh theo SLO |
+| L1 — Vault process/network | TCP reconnects, `/v1/sys/health` reports healthy | Whether the workload token is still valid |
+| L2 — Authentication | AppRole login/renew succeeds, new token holds right policies | Whether KV mount/path and ACLs work |
+| L3 — Secret API | `VaultTemplate.read("lab-kv/data/recovery/marker")` gets `marker=ready` | Whether JDBC pools/TLS clients use fresh credentials |
+| L4 — Business consumer | Test job executes cleanly with valid data | Whether all cluster instances recovered |
+| L5 — Stability | Error/retry rates return to baseline; no thread/lease/token leaks | Recovery considered complete per SLO |
 
-Ở HA Vault, `/sys/health` có mã mặc định `200` (active), `429` (standby), `501` (uninitialized), `503` (sealed) và các trường hợp DR/performance standby; diễn giải chính xác còn tùy API params và proxy. Ở bài lab Vault dev đơn node, kỳ vọng `initialized=true`, `sealed=false` trước và sau lỗi mạng, vì fault nằm ở Toxiproxy chứ không ở Vault.
+In HA Vault, `/sys/health` defaults to `200` (active), `429` (standby), `501` (uninitialized), `503` (sealed), plus DR/performance standby variants; exact codes depend on query params and proxies. In our single-node dev Vault lab, expect `initialized=true`, `sealed=false` before and after the outage, since the fault lives in Toxiproxy rather than Vault.
 
-Trước khi chọn retry, nhớ rằng `GET database/creds/<role>` có thể cấp credential mới **mỗi lần** gọi. Nó không phải health probe thuần đọc, và timeout sau khi server tạo user có thể khiến client không biết request đã tạo side effect. Smoke test đơn giản nên dùng một **KV test path chỉ đọc**.
+Before picking retries, remember `GET database/creds/<role>` can mint a new credential **on every call**. It is not a pure read-only health probe, and a timeout after the server creates a user leaves the client unaware of the side effect. Simple smoke probes should use a **read-only KV test path**.
 
-## 5. Điều kiện tiên quyết và giới hạn lab
+## 5. Prerequisites and Lab Boundaries
 
-**Cần có:** Java 17+; Spring Boot + Spring Vault/Spring Cloud Vault phiên bản tương thích; JUnit 5; Testcontainers Vault + Toxiproxy; Docker/Podman runtime được hỗ trợ; một Vault dev instance hoặc Vault staging được tạo riêng; và khả năng kiểm tra kết quả/timing của test.
+**Required:** Java 17+; compatible Spring Boot + Spring Vault/Spring Cloud Vault versions; JUnit 5; Testcontainers Vault + Toxiproxy; a supported Docker/Podman runtime; an isolated dev or staging Vault instance; and test timing/assertion tooling.
 
-**Phân biệt phạm vi:**
+**Scope distinctions:**
 
-| Môi trường | Dùng cho | Không dùng để kết luận |
+| Environment | Good for | Not valid for concluding |
 | --- | --- | --- |
-| Vault **dev container** (không storage bền vững) | Network outage trong khi Vault process chạy; token TTL tự hết hạn | Vault restart vẫn giữ mọi dữ liệu/token |
-| Vault lab có **Raft/storage bền vững** | Restart, seal/unseal, HA và recovery dữ liệu | Hệ thống production sẽ tự phục hồi giống lab nếu cấu hình khác |
-| Vault Enterprise staging | Namespace/replication và policy theo thực tế | Community dev container có đầy đủ Enterprise namespace |
-| Database/PKI test riêng | Lease rotation, SSL certificate, pool cutover | Chỉ kiểm thử KV là đủ cho mọi backend |
+| Vault **dev container** (non-persistent storage) | Network outages while Vault stays up; token TTL expiration | That Vault restarts preserve data and tokens |
+| Lab Vault with **Raft/persistent storage** | Restarts, seal/unseal, HA, and data recovery | That production auto-recovers identically under different config |
+| Vault Enterprise staging | Real namespaces, replication, and policies | That Community dev containers support full Enterprise namespaces |
+| Dedicated Database/PKI tests | Lease rotation, SSL certificates, pool cutovers | That testing KV alone covers every secrets engine |
 
-**Quan trọng:** không dùng `vault server -dev` để thực hành init/unseal vì dev mode được init/unseal sẵn. Bài này **không yêu cầu seal**: chỉ chặn mạng phía ứng dụng, để Vault tiếp tục chạy và quản lý TTL. Khi cần test sealed/restart, tạo kịch bản độc lập cùng quy trình vận hành riêng.
+**Important:** never use `vault server -dev` to practice init/unseal, because dev mode starts pre-initialized and unsealed. This lab **does not seal Vault**: it only blocks app-side traffic while Vault continues running and expiring TTLs. To test sealing or restarts, build a separate scenario with dedicated operator steps.
 
-## 6. Provisioning Vault lab: KV v2, policy và AppRole TTL ngắn
+## 6. Provisioning the Lab Vault: KV v2, Policy, and Short-TTL AppRole
 
-Giả sử `VAULT_ADDR` của **operator lab** trỏ trực tiếp vào Vault dev instance. Các lệnh trong phần này dùng token quản trị **chỉ trong test** và không chứa SecretID thật. Không đưa các giá trị trả về vào CI stdout hoặc shell history công khai.
+Assume the **lab operator's** `VAULT_ADDR` points directly at the dev Vault instance. Commands here use a **test-only** admin token and contain no real SecretIDs. Never print returned values to CI stdout or public shell history.
 
-### 6.1. Tạo KV fixture tách biệt
+### 6.1. Create an Isolated KV Fixture
 
 ```bash
-# Operator LAB: mount riêng, không phụ thuộc secret/ mặc định.
+# LAB Operator: dedicated mount, independent of default secret/.
 vault secrets enable -path=lab-kv -version=2 kv
 
-# Giá trị hoàn toàn giả, dùng để kiểm thử đọc.
+# Purely synthetic values for read testing.
 vault kv put -mount=lab-kv recovery/marker marker=ready stage=baseline
 
-# Đọc lại bằng CLI admin để chứng minh fixture đã tồn tại.
+# Read back via admin CLI to prove the fixture exists.
 vault kv get -mount=lab-kv recovery/marker
 ```
 
-Cách hiểu path:
+Path mapping:
 
 ```text
 CLI:            vault kv get -mount=lab-kv recovery/marker
@@ -152,11 +152,11 @@ VaultTemplate:  read("lab-kv/data/recovery/marker")
 KV v2 response: response.data.data.marker = "ready"
 ```
 
-Không đặt `lab-kv/data` làm mount và không gửi `recovery/marker` qua raw `VaultTemplate.read()` mà thiếu tiền tố `lab-kv/data/`.
+Do not use `lab-kv/data` as the mount, and never pass `recovery/marker` to raw `VaultTemplate.read()` without the `lab-kv/data/` prefix.
 
-### 6.2. Policy chỉ được đọc một path
+### 6.2. Single-Path Read-Only Policy
 
-Nội dung file lab `order-recovery-read.hcl`:
+Lab file `order-recovery-read.hcl`:
 
 ```hcl
 path "lab-kv/data/recovery/marker" {
@@ -164,22 +164,22 @@ path "lab-kv/data/recovery/marker" {
 }
 ```
 
-Cài policy bằng operator:
+Apply policy as operator:
 
 ```bash
 vault policy write order-recovery-read order-recovery-read.hcl
 ```
 
-Policy này **không** cho workload sửa secret, xem auth role, cấp token, quản trị Transit/PKI/Database, hoặc seal Vault. Khi kiểm thử, cần dùng token do AppRole cấp để chứng minh `read` được phép và `write` bị từ chối. Không dùng root token cho assert phân quyền.
+This policy grants **no** rights to modify secrets, inspect auth roles, mint tokens, operate Transit/PKI/Database, or seal Vault. When testing, use the AppRole-issued token to confirm `read` succeeds and `write` is denied. Never use a root token for permission assertions.
 
-### 6.3. AppRole phát service token có hard maximum TTL
+### 6.3. AppRole Issuing Service Tokens with a Hard Maximum TTL
 
 ```bash
-# Operator LAB: chỉ bật AppRole auth nếu mount chưa tồn tại.
+# LAB Operator: enable AppRole auth only if mount does not exist yet.
 vault auth enable approle
 
-# Service token có TTL mặc định 30s, hard cap 60s
-# để outage dài hơn 60s chắc chắn đi qua thời điểm hết hạn.
+# Service token with 30s default TTL and 60s hard cap
+# so an outage >60s reliably passes expiration.
 vault write auth/approle/role/order-recovery-role \
   token_type=service \
   token_policies=order-recovery-read \
@@ -190,21 +190,21 @@ vault write auth/approle/role/order-recovery-role \
   secret_id_num_uses=0
 ```
 
-**Hai tùy chọn cố ý cho test:** `token_explicit_max_ttl=60s` tạo giới hạn cứng về vòng đời token phát hành; `secret_id_num_uses=0` cho phép login lại nhiều lần trong bài lab. Đây **không** phải khuyến nghị mặc định cho production, nơi SecretID nên có TTL/lượt dùng ngắn, được phân phối an toàn hoặc qua response wrapping.
+**Two intentional test settings:** `token_explicit_max_ttl=60s` imposes a hard lifetime cap on issued tokens; `secret_id_num_uses=0` permits repeated logins during the lab. These are **not** production defaults, where SecretIDs should have short TTLs, limited uses, and secure delivery or response wrapping.
 
-Lấy hai credential nguồn bằng operator test:
+Fetch both source credentials as test operator:
 
 ```bash
 vault read auth/approle/role/order-recovery-role/role-id
 vault write -f auth/approle/role/order-recovery-role/secret-id
 ```
 
-Lệnh thứ hai trả **SecretID nhạy cảm**. Giữ kết quả trong secret manager/cơ chế inject an toàn của test harness, không đưa vào log, commit hoặc ảnh chụp màn hình. Nếu SecretID hết hạn/hết lượt dùng trong outage, test recovery phải **FAIL** và chuyển sang quy trình cấp SecretID mới; không nới ACL hoặc dùng root token.
+The second command outputs a **sensitive SecretID**. Keep the result inside the test harness's in-memory secret injection mechanism—never in logs, commits, or screenshots. If the SecretID expires or runs out of uses mid-outage, the recovery test must **FAIL** and trigger a SecretID re-issuance workflow rather than widening ACLs or switching to a root token.
 
-**Điều kiện để tách lỗi:** lúc bắt đầu lỗi mạng, xác nhận token A vừa được cấp và còn hạn. Thời gian chặn mạng nên lớn hơn **hard TTL 60s**, có biên an toàn cho CI scheduler; đây là một bài lab có chủ đích, không nên lấy TTL này cho môi trường production.
-## 7. Cấu hình Spring Vault: workload login qua proxy
+**Condition for isolating failures:** at outage start, confirm token A was freshly issued and valid. Keep the outage longer than the **60s hard TTL**, plus a margin for CI scheduler jitter; this is deliberate lab tuning, never a production TTL recommendation.
+## 7. Configuring Spring Vault: Workload Login Through the Proxy
 
-Tạo một ứng dụng Spring Boot test hoặc sử dụng ứng dụng Java test đã có `VaultTemplate`. Cấu hình AppRole authentication qua **một URI proxy duy nhất**:
+Create a test Spring Boot app or reuse a Java test app with `VaultTemplate`. Configure AppRole authentication through **one single proxy URI**:
 
 ```yaml
 spring:
@@ -222,15 +222,15 @@ spring:
         enabled: false
 ```
 
-Trong bài lab, `spring.cloud.vault.kv.enabled=false` chỉ **tắt nạp KV thành Spring property source tự động** để phép đo tập trung vào các lệnh `VaultTemplate.read(...)` do ứng dụng gọi. Nó **không tắt** khả năng dùng `VaultTemplate` đọc trực tiếp `lab-kv/data/recovery/marker`.
+In this lab, `spring.cloud.vault.kv.enabled=false` only **disables automatic KV loading into Spring property sources** so measurements focus on explicit `VaultTemplate.read(...)` calls. It **does not disable** using `VaultTemplate` directly to read `lab-kv/data/recovery/marker`.
 
-- `LAB_VAULT_URI`: URL của **data port Toxiproxy**, không phải URL trực tiếp của Vault container.
-- `LAB_VAULT_ROLE_ID` và `LAB_VAULT_SECRET_ID`: thông tin AppRole cấp qua cơ chế inject test; không ghi literal thật vào YAML.
-- `optional:vault://` là lựa chọn xử lý ConfigData cho lab. Production cần xem xét fail-fast và secret bắt buộc theo quy trình boot; **không** dùng `optional` để che lỗi cần bảo vệ ngay từ startup.
-- `app-role-path=approle` là mount **auth**. Đây không phải mount KV `lab-kv/`.
-- Nếu project dùng Spring Vault thuần thay vì Spring Cloud Vault, cấu hình `AppRoleAuthentication` và `LifecycleAwareSessionManager` qua `AbstractVaultConfiguration` theo đúng phiên bản thư viện; **không thay bằng `TokenAuthentication` tĩnh** khi test cần login lại.
+- `LAB_VAULT_URI`: URL of **Toxiproxy's data port**, never the direct Vault container URL.
+- `LAB_VAULT_ROLE_ID` and `LAB_VAULT_SECRET_ID`: AppRole values injected by the test harness; never write real literals into YAML.
+- `optional:vault://` is a lab ConfigData choice. Production should evaluate fail-fast requirements for mandatory secrets rather than hiding startup failures behind `optional`.
+- `app-role-path=approle` is the **auth** mount, not the `lab-kv/` KV mount.
+- If using pure Spring Vault without Spring Cloud Vault, configure `AppRoleAuthentication` and `LifecycleAwareSessionManager` via `AbstractVaultConfiguration` matching your version; **never substitute static `TokenAuthentication`** when testing re-login.
 
-### 7.1. Code nghiệp vụ để chứng minh secret thực sự được đọc
+### 7.1. Business Code Proving the Secret Is Actually Read
 
 ```java
 import java.util.Map;
@@ -269,19 +269,19 @@ public final class RecoveryMarkerService {
     }
 
     public boolean canProcessOrder() {
-        // Test nghiệp vụ đơn giản, không được dùng root token.
+        // Simple business check; never use a root token.
         return "ready".equals(currentMarker());
     }
 }
 ```
 
-`VaultOperations` là interface do `VaultTemplate` triển khai. Trong Spring Boot có bean Vault phù hợp, service nhận cùng session/token lifecycle mà cấu hình Spring Vault quản lý. Nếu project đã cấu hình một `VaultTemplate` khác và tự hardcode token, phải sửa kiến trúc test để bảo đảm **bean được inject dùng AppRole**, không phải một client phụ.
+`VaultOperations` is the interface implemented by `VaultTemplate`. With proper Spring Boot Vault wiring, the service shares the session/token lifecycle managed by Spring Vault. If a project also defines a separate `VaultTemplate` with a hardcoded token, fix the test architecture to ensure **the injected bean uses AppRole**, not a side client.
 
-**Điều kiện kiểm thử:** gọi `currentMarker()` trong baseline để xác nhận `"ready"`; gọi lại **trên cùng bean/cùng process** sau outage. Không tạo `VaultTemplate` mới bằng root token chỉ để làm assertion hồi phục.
+**Test condition:** call `currentMarker()` during baseline to confirm `"ready"`, and call it again **on the same bean in the same process** post-outage. Never spin up a fresh `VaultTemplate` with a root token just to pass recovery assertions.
 
-### 7.2. Đặt timeout cho request, không để mạng lỗi làm treo test
+### 7.2. Setting Request Timeouts so Network Faults Never Hang Tests
 
-Ví dụ cấu hình HTTP request factory của Spring trong một client test thuần:
+Example configuring Spring's HTTP request factory in a standalone test client:
 
 ```java
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -292,15 +292,15 @@ factory.setConnectTimeout(500);
 factory.setReadTimeout(1_500);
 ```
 
-Khi tự xây client, có thể dùng constructor của `VaultTemplate` nhận `ClientHttpRequestFactory` **và `SessionManager`**, để cùng chính sách timeout áp dụng cho API và authentication. Với Spring Cloud Vault, cấu hình thời gian chờ qua các properties và HTTP client factory **được hỗ trợ bởi đúng phiên bản**. Phải xác minh bằng fault injection thực tế rằng cả **login, renew và KV read** không chờ vô hạn.
+When building the client manually, pass `ClientHttpRequestFactory` **and `SessionManager`** to `VaultTemplate` so identical timeouts govern both API calls and authentication. With Spring Cloud Vault, configure timeouts via properties and HTTP client factories **supported by your exact version**. Verify via real fault injection that **login, renew, and KV reads** never block indefinitely.
 
-Không thêm một `SimpleSessionManager` chỉ để cấu hình timeout: `SimpleSessionManager` không quản lý refresh/renew token. Với mục tiêu re-login trong bài này, dùng `LifecycleAwareSessionManager` hoặc session management tự động tương thích.
+Never replace session management with `SimpleSessionManager` just to apply timeouts: `SimpleSessionManager` does not renew or re-login tokens. For re-login in this exercise, use `LifecycleAwareSessionManager` or compatible auto-configured session management.
 
-## 8. Nối Vault với Toxiproxy và điều khiển fault
+## 8. Wiring Vault to Toxiproxy and Controlling Faults
 
-Toxiproxy là **TCP proxy**, nên có thể chặn request mà không dừng Vault. Với Testcontainers Java, đặt Vault container và Toxiproxy container trên **cùng Docker network**, tạo proxy từ cổng `8666` tới `vault:8200`.
+Toxiproxy is a **TCP proxy**, letting us sever traffic without stopping Vault. In Testcontainers for Java, place the Vault container and Toxiproxy container on the **same Docker network**, proxying port `8666` to `vault:8200`.
 
-### 8.1. Khung fixture Testcontainers
+### 8.1. Testcontainers Fixture Skeleton
 
 ```java
 import java.net.URI;
@@ -311,8 +311,8 @@ import org.testcontainers.containers.Network;
 import org.testcontainers.containers.ToxiproxyContainer;
 import org.testcontainers.vault.VaultContainer;
 
-// Đoạn fixture dùng trong setup của một JUnit 5 integration test.
-// Pin image/dependency versions theo BOM đã được kiểm thử.
+// Fixture snippet for JUnit 5 integration test setup.
+// Pin image/dependency versions per your tested BOM.
 Network network = Network.newNetwork();
 
 VaultContainer<?> vault = new VaultContainer<>(
@@ -342,46 +342,46 @@ URI workloadUri = URI.create(
                 + ":" + toxiproxy.getMappedPort(8666)
 );
 
-// Truyền workloadUri vào LAB_VAULT_URI trước khi Spring Context
-// khởi tạo; mọi request của workload phải qua URI này.
+// Inject workloadUri into LAB_VAULT_URI before the Spring Context
+// initializes; every workload request must flow through this URI.
 ```
 
-Đây là **khung setup** để nhúng vào fixture JUnit, không phải một class hoàn chỉnh có thể copy chạy một mình. Trong project thực tế, cần khai báo dependencies, tạo/provision AppRole, xuất RoleID/SecretID qua memory-only test fixture, cấu hình `@DynamicPropertySource` hoặc property initializer **trước** khi Spring context tạo bean Vault, rồi đóng container/network ở teardown. API và image tag cần khớp BOM của project; không coi image tag ví dụ là phiên bản sản xuất được khuyên dùng.
+This is a **setup skeleton** to integrate into a JUnit fixture, not a standalone runnable class. In a real project, declare dependencies, provision the AppRole, capture RoleID/SecretID in memory-only test state, wire `@DynamicPropertySource` or an initializer **before** Spring constructs Vault beans, and stop containers/networks on teardown. Align APIs and image tags with your BOM—never treat example tags as recommended production versions.
 
-**Quan trọng về mạng:** code JUnit chạy trên **host** thì dùng `toxiproxy.getHost()` và `getMappedPort(8666)`. Nếu Java app cũng chạy trong một container cùng Docker network, nó phải dùng **hostname proxy trong network và port nội bộ `8666`**, không dùng địa chỉ host mapped.
+**Important networking note:** JUnit running on the **host** uses `toxiproxy.getHost()` and `getMappedPort(8666)`. If the Java app also runs inside a container on the same Docker network, it must target **the proxy's Docker network hostname and internal port `8666`**, not the host-mapped port.
 
-### 8.2. Cắt và mở kết nối bằng Toxiproxy
+### 8.2. Cutting and Restoring Connections with Toxiproxy
 
-Theo Toxiproxy Java client, có thể thêm một toxic có bandwidth `0` cho cả hai hướng:
+Using the Toxiproxy Java client, add a zero-bandwidth toxic in both directions:
 
 ```java
 import eu.rekawek.toxiproxy.model.ToxicDirection;
 
-// Đã có biến Proxy dataProxy ở fixture:
+// Assuming Proxy dataProxy from the fixture:
 dataProxy.toxics().bandwidth(
         "cut-downstream", ToxicDirection.DOWNSTREAM, 0);
 dataProxy.toxics().bandwidth(
         "cut-upstream", ToxicDirection.UPSTREAM, 0);
 
 try {
-    // Chạy bước ASSERT during outage của test.
-    // Vault vẫn chạy, nhưng app không còn gọi Vault qua proxy.
+    // Run the test's out-of-service assertions here.
+    // Vault keeps running, while the app cannot reach it through the proxy.
 } finally {
-    // Không để fault lọt sang test khác.
+    // Never leak active faults into subsequent tests.
     dataProxy.toxics().get("cut-downstream").remove();
     dataProxy.toxics().get("cut-upstream").remove();
 }
 ```
 
-**Tại sao cần hai hướng?** Trong kịch bản chặn TCP, request có thể đi tới server nhưng response không trở về, hoặc ngược lại. Chặn cả hai hướng giúp test lỗi mạng rõ ràng hơn, nhưng cũng tạo ra trạng thái **không biết server đã xử lý thao tác chưa**. Vì vậy smoke test nên dùng KV GET thuần đọc; không thử vô hạn `GET database/creds/...`, `POST pki/issue/...` hoặc `sys/wrapping/unwrap`.
+**Why both directions?** In partial TCP drops, requests may reach the server while responses are dropped, or vice versa. Blocking both directions creates a clean network outage test, though it still models **uncertainty over whether the server processed an in-flight call**. Therefore, stick to read-only KV GETs for smoke probes; never retry `GET database/creds/...`, `POST pki/issue/...`, or `sys/wrapping/unwrap` unboundedly.
 
-Nếu cần kiểm thử **connection refused** hoặc **RST**, dùng khả năng disable proxy hoặc đóng socket có kiểm soát thay vì bandwidth toxic; các lỗi này khác với timeout/blackhole. Cũng nên có bài thử latency+jitter, vì mạng chậm có thể tạo timeout dù vẫn kết nối thành công.
+To test **connection refused** or **RST**, disable the proxy or close sockets cleanly instead of zero-bandwidth toxics; those errors differ from blackhole timeouts. Also test latency+jitter, as slow networks trigger timeouts even when TCP connects.
 
-### 8.3. Cách provisioning không làm nhiễu fault test
+### 8.3. Provisioning Without Interfering with Fault Tests
 
-Tạo mount/policy/AppRole bằng **đường trực tiếp** trước khi kích hoạt Spring Boot test context. Test harness không nên tạo mới role mỗi lần poll readiness.
+Create mounts, policies, and AppRoles over the **direct operator path** before starting the Spring Boot test context. The test harness should not recreate roles on every readiness poll.
 
-Có thể dùng `VaultContainer.withInitCommand(...)` để tạo KV mount và ghi dữ liệu lab, ví dụ:
+You can use `VaultContainer.withInitCommand(...)` to enable the KV mount and seed lab data, e.g.:
 
 ```java
 VaultContainer<?> vault = new VaultContainer<>(
@@ -392,73 +392,73 @@ VaultContainer<?> vault = new VaultContainer<>(
                 "kv put -mount=lab-kv recovery/marker marker=ready");
 ```
 
-Sau khi container start, dùng operator client (không phải client của workload) để cấu hình auth/policy và lấy **RoleID + SecretID** trong bộ nhớ. Không in output chứa SecretID hoặc token ra logs của JUnit. Sau đó mới khởi tạo Spring context với env/config đã inject.
+Once the container starts, use an operator client (not the workload client) to configure auth/policies and fetch **RoleID + SecretID** in memory. Never print SecretIDs or tokens into JUnit logs. Only then initialize the Spring context with injected env/properties.
 
-**Lưu ý:** Docker/Testcontainers cần thiết lập mỗi container cùng network và alias hợp lệ. `withInitCommand` là tiện ích của `VaultContainer`, không phải cách khởi tạo Vault server production hay làm init/unseal Shamir.
+**Note:** Docker/Testcontainers must place containers on the same network with valid aliases. `withInitCommand` is a `VaultContainer` helper, not a production Vault bootstrapping or Shamir init/unseal mechanism.
 
-## 9. Tái hiện **mất mạng nhưng token còn hạn** (control case)
+## 9. Reproducing **Outage While Token Remains Valid** (Control Case)
 
-**Mục đích:** kiểm tra tầng HTTP client có thể kết nối trở lại mà chưa cần re-auth. Chạy case này **riêng** để tránh nhầm lỗi token.
+**Purpose:** verify the HTTP client layer reconnects cleanly without needing re-authentication yet. Run this case **separately** so transport bugs are not confused with token bugs.
 
-| Bước | Thực hiện | Assertion |
+| Step | Action | Assertion |
 | --- | --- | --- |
-| A1 | AppRole login, xác minh `currentMarker()=="ready"` | PASS, nhận token có TTL còn lớn |
-| A2 | Chặn proxy trong 5–10 giây (ngắn hơn token TTL) | `VaultTemplate` không thể đọc KV mới |
-| A3 | Gọi `currentMarker()` trong outage | Exception/timeout nằm trong deadline; không trả `"ready"` giả |
-| A4 | Mở proxy trong `finally` | Fault đã được gỡ |
-| A5 | Đọc lại qua **cùng Java process** | Kết quả `"ready"` trong SLO |
-| A6 | Gọi liên tiếp 10–20 lần sau recovery | Không lỗi kéo dài hoặc leak connection/thread |
+| A1 | AppRole login, verify `currentMarker()=="ready"` | PASS; issued token still has plenty of TTL |
+| A2 | Block proxy for 5–10s (shorter than token TTL) | `VaultTemplate` cannot read fresh KV values |
+| A3 | Call `currentMarker()` during outage | Exception/timeout within deadline; never returns fake `"ready"` |
+| A4 | Re-open proxy in `finally` | Fault cleanly removed |
+| A5 | Read again in the **same Java process** | Returns `"ready"` within SLO |
+| A6 | Run 10–20 consecutive reads post-recovery | Zero lingering errors or connection/thread leaks |
 
-Trong case A, **không yêu cầu token B khác A**: token A có thể vẫn hợp lệ và được tái sử dụng. Test chỉ chứng minh reconnect tầng transport và quyền đọc hiện hành. Đây là phép thử nền để khi case token hết hạn thất bại, ta biết do **authentication lifecycle** thay vì request factory không tái kết nối.
+In Case A, **token B does not need to differ from A**: token A remains valid and reusable. This proves transport reconnection and active read permissions. It serves as the baseline control so that if the token-expiry case fails, we know **authentication lifecycle**—not socket reconnection—is the culprit.
 
-**Không bật retry vô hạn trong code nghiệp vụ:** với mỗi thao tác cần timeout và tổng deadline hữu hạn. Một response KV trong cache chỉ được sử dụng nếu chính sách cho phép giữ cache trong outage; nó không thay thế assertion `VaultTemplate.read` thật đã khôi phục.
+**Never enable infinite retries in business code:** give every operation per-call timeouts and an overall deadline. Any cached KV fallback is acceptable only if policy permits stale reads during outages; it never replaces proving real `VaultTemplate.read` recovery.
 
-## 10. Tái hiện **mạng mất lâu hơn TTL token** (case chính)
+## 10. Reproducing **Outage Longer Than Token TTL** (Primary Case)
 
-### 10.1. Setup và điều kiện đầu vào
+### 10.1. Setup and Preconditions
 
-1. Dùng service token **A** được cấp bằng AppRole ở bước 6.3. Ở t0, `VaultTemplate.read` thành công.
-2. Token TTL ban đầu ~30 giây, explicit max TTL ~60 giây. Token có thể renew trong một phần vòng đời, nhưng **không vượt hard max TTL**.
-3. SecretID dành cho login phải còn hiệu lực **dài hơn bài test** và còn lượt dùng. Đây là điều kiện test chủ động; không áp dụng giá trị `secret_id_num_uses=0` vào production.
-4. Chặn **toàn bộ request auth + data** tới Vault qua proxy, để session manager không thể renew token hoặc login lại.
-5. Duy trì outage **lâu hơn 60 giây có biên an toàn** (ví dụ 75–90 giây trong lab) để token A chắc chắn không còn khả dụng, dựa trên TTL thực tế quan sát được.
-6. Gỡ fault, thử lại cho tới khi có **giao dịch nghiệp vụ thật** thành công hoặc tới deadline phục hồi.
+1. Use service token **A** minted via AppRole in step 6.3. At t0, `VaultTemplate.read` succeeds.
+2. Initial token TTL ~30s, explicit max TTL ~60s. Token may renew partway, yet **cannot exceed hard max TTL**.
+3. The login SecretID must stay valid **longer than the test** with remaining uses. This is deliberate test scaffolding; never deploy `secret_id_num_uses=0` to production.
+4. Block **all auth + data traffic** to Vault via the proxy so the session manager can neither renew nor re-login.
+5. Hold the outage **longer than 60s plus a safety margin** (e.g., 75–90s in lab) so token A is guaranteed unusable based on observed TTL.
+6. Remove the fault and retry until a **real business operation** succeeds or the recovery deadline expires.
 
-### 10.2. Chờ token hết hạn mà không làm test flaky
+### 10.2. Waiting for Token Expiration Without Flaky Tests
 
-Không chỉ dùng `Thread.sleep(61_000)` rồi khẳng định token A đã expire:
+Never simply `Thread.sleep(61_000)` and assume token A expired:
 
-- Vault có thể đã cấp TTL khác vì mount/system policy; các giới hạn TTL có thể bị tune.
-- Scheduler của Java, CI load và renew job có thể thay đổi mốc tương đối.
-- Nếu request login thành công trễ hơn t0, khoảng chặn được tính sai.
-- Trong Vault Enterprise/HA, đường đi và trạng thái của token cũng có điều kiện riêng.
+- Vault may have issued a shorter/different TTL due to mount/system policies.
+- JVM scheduling, CI load, and renewal timers shift relative timing.
+- If initial login finished later than t0, the cut window is miscalculated.
+- In Vault Enterprise/HA, token routing and state carry additional nuances.
 
-**Cách xác minh tốt:** trước fault, đọc metadata/token TTL hoặc sự kiện login qua **kênh quan sát test an toàn**, không ghi raw token. Đặt outage dài hơn explicit max TTL **tính từ lúc token A được cấp**, không phải từ lúc một request bất kỳ bắt đầu. Sau khi khôi phục, dùng audit/accessor **đã redacted** để xác nhận có login mới thay vì chỉ thấy KV read thành công.
+**Reliable verification:** before the fault, inspect token TTL metadata or login events via a **safe test observability channel** without printing raw tokens. Hold the outage past token A's explicit max TTL **measured from when token A was issued**, not from an arbitrary request timestamp. After recovery, inspect **redacted** audit/accessor records to confirm a fresh login occurred rather than trusting KV read success alone.
 
-### 10.3. Kết quả kỳ vọng và dấu hiệu lỗi
+### 10.3. Expected Outcomes and Failure Signals
 
-| Thời điểm | Chờ thấy | Khi nào test FAIL? |
+| Milestone | Expected behavior | When does the test FAIL? |
 | --- | --- | --- |
-| Trước outage | AppRole login + KV read thành công | Sai mount, token root, không qua proxy |
-| Trong outage | Timeout/connect error trong deadline; login/renew thất bại có giám sát | Thread treo, retry storm, fallback plaintext |
-| Token A qua hard TTL | A không được Vault chấp nhận | Dùng lại A và giả vờ token chưa expire |
-| Sau restore | Session manager login mới với cùng AppRole còn hợp lệ | Reuse A đã expired, 403 lặp vô tận |
-| KV read mới | Trả `marker=ready` qua token B có quyền `read` | Chỉ thấy Vault health, không thử đúng path |
-| Business check | `canProcessOrder()==true` và readiness `UP` | Token mới có quyền nhưng component khác vẫn lỗi |
-| Sau ổn định | Không còn retry/login storm, tài nguyên được giải phóng | Leaks hoặc xác thực lại mỗi HTTP request |
+| Before outage | AppRole login + KV read succeed | Wrong mount, root token, traffic bypassed proxy |
+| During outage | Transport/timeout errors within deadline; monitored login/renew failures | Hung threads, retry storms, plaintext fallbacks |
+| Token A passes hard TTL | Vault no longer accepts A | A still accepted or test pretends it expired |
+| After restore | Session manager re-logs in using valid AppRole | Keeps reusing expired A; endless 403 loop |
+| Fresh KV read | Returns `marker=ready` using `read`-authorized token B | Checks only Vault health, skips target path |
+| Business check | `canProcessOrder()==true` and readiness `UP` | New token works, yet downstream consumers remain broken |
+| Post-stabilization | Retry/login storms subside; resources freed | Resource leaks or re-authenticating on every HTTP request |
 
-**Cách ứng xử thực tế của Spring Vault phụ thuộc phiên bản và session management được cấu hình.** `LifecycleAwareSessionManager` hỗ trợ renew token và login lại khi đạt giới hạn; nhưng một outage kéo dài, lỗi bootstrap hoặc SecretID hết hạn có thể khiến session không phục hồi theo kỳ vọng. Bài lab phải **đo** chứ không khẳng định mọi phiên bản Spring Cloud Vault luôn tự phục hồi.
+**Actual Spring Vault behavior depends on your version and session configuration.** `LifecycleAwareSessionManager` supports token renewal and re-login at limits; however, long outages, bootstrap issues, or expired SecretIDs can prevent recovery. The lab must **measure**, never blindly assume every Spring Cloud Vault version auto-recovers.
 
-## 11. Kiểm thử JUnit bằng pha kiểm soát, không phụ thuộc sleep cố định
+## 11. Controlled-Phase JUnit Tests Without Fixed Sleeps
 
-Một test E2E cần fixture đã chuẩn bị:
+An E2E test requires prepared fixtures:
 
-- `RecoveryMarkerService markerService` đang dùng **VaultTemplate** qua proxy.
-- `Proxy dataProxy` điều khiển cùng đường TCP mà Spring Vault sử dụng.
-- `VaultLabAdmin admin` hoặc cơ chế fixture cho phép **quan sát riêng** token metadata/audit mà không lộ token.
-- Cấu hình TTL/timeout có deadline rõ ràng; VaultContainer vẫn chạy trong toàn bộ test.
+- `RecoveryMarkerService markerService` using **`VaultTemplate`** through the proxy.
+- `Proxy dataProxy` controlling the exact TCP path used by Spring Vault.
+- `VaultLabAdmin admin` or fixture hook to **independently inspect** token metadata/audit without leaking tokens.
+- Clear TTL/timeout deadlines; `VaultContainer` stays up throughout the test.
 
-Ví dụ **khung assertion** để nhúng vào Spring Boot integration test:
+Example **assertion skeleton** to embed in a Spring Boot integration test:
 
 ```java
 import java.time.Duration;
@@ -476,17 +476,17 @@ class TokenExpiryRecoveryIT {
     @Autowired
     RecoveryMarkerService markerService;
 
-    // Trong fixture thực, proxy phải do Testcontainers setup tạo
-    // trước khi Spring Context khởi tạo LAB_VAULT_URI.
+    // In real fixtures, dataProxy must be created by Testcontainers setup
+    // before the Spring Context resolves LAB_VAULT_URI.
     private Proxy dataProxy;
 
     @Test
     void reauthenticatesAfterLongNetworkOutage() throws Exception {
         assertEquals("ready", markerService.currentMarker());
 
-        // Điều kiện để test được định nghĩa riêng:
+        // Test preconditions configured separately:
         // AppRole service token explicit max TTL = 60s.
-        // SecretID còn hợp lệ và không giới hạn lượt login (lab).
+        // SecretID remains valid with unlimited uses (lab only).
         long tokenHardTtlMillis = 60_000L;
         long safetyMarginMillis = 20_000L;
 
@@ -499,8 +499,8 @@ class TokenExpiryRecoveryIT {
             assertThrows(RuntimeException.class,
                     () -> markerService.currentMarker());
 
-            // Test harness dùng monotonic clock và await điều kiện TTL
-            // quan sát được; phần dưới mô phỏng chờ qua hard cap.
+            // Real harness should use a monotonic clock and await observed
+            // TTL expiration; below illustrates waiting past the hard cap.
             Thread.sleep(tokenHardTtlMillis + safetyMarginMillis);
         } finally {
             dataProxy.toxics().get("cut-downstream").remove();
@@ -518,45 +518,45 @@ class TokenExpiryRecoveryIT {
 }
 ```
 
-Đây là **khung điều phối**, cố ý chưa bao gồm việc khởi tạo `dataProxy`, `@DynamicPropertySource` và các fixture quan sát token: phải nối chúng với setup từ phần 8 trước khi dùng, không copy nguyên class rồi tưởng test chạy độc lập. Để test chuẩn tránh flaky, **thay `Thread.sleep` bằng đồng hồ/điều kiện TTL được ghi nhận và Awaitility**; vẫn phải bảo đảm deadline tổng cho HTTP call nằm bên trong assertion. JUnit `assertThrows(RuntimeException.class, ...)` phải được thay bằng xác minh loại lỗi transport cụ thể trong dự án (không để một lỗi NullPointerException ngẫu nhiên khiến test xanh).
+This is an **orchestration skeleton**, intentionally omitting `dataProxy` initialization, `@DynamicPropertySource`, and token-inspection fixtures: wire those to section 8's setup before running rather than expecting this snippet to run standalone. To prevent flakiness, **replace `Thread.sleep` with recorded TTL clocks and Awaitility**, while keeping an overall deadline inside each HTTP call. Replace `assertThrows(RuntimeException.class, ...)` with project-specific transport exception assertions (never let an accidental `NullPointerException` pass the test).
 
-Không dùng `await().atMost(...)` để bao một HTTP call có timeout vô hạn. Trong môi trường CI có network slowness, thử với timeout thực tế trước rồi mới xác định recovery SLO.
-## 12. Giai đoạn phục hồi không chỉ có login: reconcile KV, lease và consumer
+Never wrap an unbounded-timeout HTTP call inside `await().atMost(...)`. In slow CI environments, validate realistic per-request timeouts first before setting the recovery SLO.
+## 12. Recovery Is Not Just Login: Reconcile KV, Leases, and Consumers
 
-Trong bài lab cơ bản, marker KV là dữ liệu **tĩnh có version**. KV v2 không tạo lease động cho mỗi `read`. Vì vậy sau khi mạng trở lại và AppRole login lại, Java có thể đọc marker ngay.
+In the basic lab, the KV marker is **versioned static data**. KV v2 does not attach dynamic leases per `read`. Thus, once the network returns and AppRole re-logs in, Java can read the marker immediately.
 
-Nhưng khi một service tích hợp cả **KV + Transit + PKI + database** thì token mới **không tự khôi phục** mọi thành phần đã dùng token A.
+Yet when a service combines **KV + Transit + PKI + databases**, a new token **does not automatically heal** every component that relied on token A.
 
-| Thành phần | Khi token A hết hạn trong outage | Sau login bằng token B |
+| Component | When token A expires mid-outage | After logging in with token B |
 | --- | --- | --- |
-| `VaultTemplate` đọc KV v2 | Request bằng A bị từ chối | Đọc lại bằng B, validate `data.data`/`metadata.version` |
-| Transit encrypt/decrypt | Thao tác cần Vault thất bại khi mạng lỗi | Gọi lại endpoint bằng B với ACL tương ứng; không dùng plaintext fallback |
-| Dynamic database credential cấp bởi A | Lease có thể hết hạn/bị thu hồi theo lifecycle token | Cấp credential mới bằng B, test JDBC **connection mới**, đổi pool, đóng pool cũ |
-| Static database credential | Vault có thể rotate password của account cố định trong outage | Đọc `database/static-creds/...`, làm mới DataSource nếu password đổi |
-| PKI certificate/key | Certificate vẫn có validity riêng; không thể reissue khi Vault unreachable | Nếu gần/hết hạn, xin certificate mới, validate chain/SAN và thay `SSLContext`/client |
-| Cubbyhole của token A | Scope data theo token A, mất khi A bị revoke/expire | Token B có cubbyhole **khác**, không dùng marker Cubbyhole A làm state bền vững |
-| Response wrapping token | TTL riêng và thường unwrap một lần | Kiểm tra còn hạn/chưa sử dụng; không retry unwrap mù hoặc tự tạo token thay thế |
+| `VaultTemplate` KV v2 reads | Requests using A are rejected | Re-read with B; validate `data.data` and `metadata.version` |
+| Transit encrypt/decrypt | Vault-dependent crypto fails during outage | Resume calling endpoints with B under matching ACLs; never fall back to plaintext |
+| Dynamic DB credentials issued under A | Leases may expire or be revoked with parent token | Issue fresh credentials under B, test **new JDBC connection**, swap pool, close old pool |
+| Static DB credentials | Vault may have rotated the fixed account's password during outage | Read `database/static-creds/...`, refresh DataSource if password changed |
+| PKI certificate/key | Certificate keeps its own validity; cannot reissue while Vault unreachable | If near/past expiry, reissue, verify chain/SANs, and swap `SSLContext`/client |
+| Token A's Cubbyhole | Data scoped to token A vanishes on A's expiry/revocation | Token B gets a **different** Cubbyhole; never store durable state in Cubbyhole |
+| Response wrapping token | Independent TTL and typically single-use | Check expiry/unused status; never blindly retry unwrap or synthesize tokens |
 
-**Thứ tự phục hồi an toàn:**
+**Safe recovery sequence:**
 
 ```mermaid
 flowchart TD
-    A["Network RESTORED"] --> B["Vault health và endpoint reachable"]
-    B --> C["AppRole login/renew -> token hợp lệ"]
-    C --> D["Re-fetch KV + policy check"]
+    A["Network RESTORED"] --> B["Vault health & endpoint reachable"]
+    B --> C["AppRole login/renew -> valid token"]
+    C --> D["Re-fetch KV + verify policies"]
     D --> E["Reconcile dynamic leases / static rotation / PKI"]
-    E --> F["Create & verify downstream resources"]
-    F --> G["Atomically switch consumer generations"]
+    E --> F["Build & verify downstream resources"]
+    F --> G["Atomically swap consumer generations"]
     G --> H["Readiness UP; accept traffic"]
-    E -- "Lỗi hoặc thiếu quyền" --> X["DEGRADED / NOT_READY"]
-    F -- "Candidate test thất bại" --> X
+    E -- "Error or missing permission" --> X["DEGRADED / NOT_READY"]
+    F -- "Candidate check failed" --> X
 ```
 
-Một test có thể **PASS tầng KV** nhưng **FAIL tầng DataSource**. Không được gộp chúng thành một cờ `vaultRecovered=true` thiếu điều kiện. Nếu một chức năng không thiết yếu phụ thuộc Vault, có thể định nghĩa `DEGRADED` theo yêu cầu sản phẩm; chức năng bắt buộc mà credential không còn hợp lệ phải **fail closed**.
+A test can **PASS at the KV layer** while **FAILING at the DataSource layer**. Never collapse both into an unconditional `vaultRecovered=true` flag. Non-critical Vault features can enter `DEGRADED` per product requirements; mandatory capabilities lacking valid credentials must **fail closed**.
 
-### 12.1. Mở rộng bài lab với Database Secrets Engine
+### 12.1. Extending the Lab with the Database Secrets Engine
 
-Nếu muốn kiểm thử tích hợp sâu hơn, thêm PostgreSQL lab và dynamic Vault role:
+To test deeper integration, add a lab PostgreSQL instance and a dynamic Vault role:
 
 ```text
 Vault:       database/creds/orders-readonly
@@ -565,208 +565,208 @@ Metadata:    lease_id, lease_duration, renewable
 Consumer:    HikariCP/DataSource
 ```
 
-Kịch bản:
+Scenario:
 
-1. Token A lấy DB credential A với lease còn hạn; tạo Hikari pool A và chạy `SELECT 1`.
-2. Chặn mạng Java → Vault, đợi quá TTL token A/lease A để credential cũ không còn đáng tin.
-3. Mở mạng; đăng nhập mới bằng AppRole để có token B.
-4. Yêu cầu **một** DB credential B theo secret lifecycle; không gọi `GET database/creds/...` liên tục như health probe.
-5. Tạo candidate pool B, thử **connection mới** và truy vấn kiểm tra quyền SQL phù hợp.
-6. Chuyển request mới qua B, để transaction cũ hoàn thành theo quy tắc drain, rồi close A; nếu phù hợp, revoke lease A bằng quyền được cấp.
-7. Quan sát không còn kết nối mới dùng credential A và không còn user DB test rò rỉ sau cleanup.
+1. Token A acquires DB credential A with an active lease, builds Hikari pool A, and runs `SELECT 1`.
+2. Block Java → Vault traffic and wait past token A / lease A TTL so the old credential is no longer reliable.
+3. Restore traffic; re-login via AppRole to receive token B.
+4. Request **one** DB credential B per secret lifecycle; never poll `GET database/creds/...` as a health probe.
+5. Build candidate pool B, test a **new connection**, and run a query verifying SQL permissions.
+6. Shift new requests to B, drain active transactions on A, close A, and revoke lease A if authorized.
+7. Confirm zero new queries hit credential A and zero leaked test DB users remain after cleanup.
 
-Spring Vault có `SecretLeaseContainer` để quản lý renewable lease, phát các event như `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent` và `SecretLeaseExpiredEvent`. Các event này là tín hiệu để ứng dụng **cập nhật resource**, không tự thay password trong mọi JDBC pool. Nếu Spring Cloud Vault đã quản lý cùng path, không tạo thêm một `SecretLeaseContainer` song song làm cấp nhiều credential.
+Spring Vault provides `SecretLeaseContainer` to manage renewable leases, emitting events like `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, and `SecretLeaseExpiredEvent`. These events signal the app to **update resources**—they do not automatically swap passwords inside arbitrary JDBC pools. If Spring Cloud Vault already manages that path, do not instantiate a second parallel `SecretLeaseContainer` that double-mints credentials.
 
-### 12.2. Mở rộng với Transit encryption và PKI
+### 12.2. Extending with Transit Encryption and PKI
 
-**Transit:** ghi trước outage một ciphertext thử nghiệm được Vault mã hóa. Khi proxy bị chặn, encrypt/decrypt mới phải thất bại có kiểm soát. Sau khi mở proxy và có token B:
+**Transit:** encrypt a test ciphertext before the outage. While the proxy is blocked, new encrypt/decrypt calls must fail cleanly. After restoring the proxy and acquiring token B:
 
-- Encrypt một payload giả mới bằng đúng Transit key/policy.
-- Decrypt ciphertext cũ và xác minh plaintext gốc (chỉ trong memory/test).
-- Nếu key được rotate trong outage, kiểm tra version/policy; không lấy AES key về Java hay lưu plaintext để chờ Vault.
-- Nếu một request encrypt timeout **sau khi server đã xử lý**, không giả định lần retry phải trả cùng ciphertext. Ở tầng nghiệp vụ cần bảo đảm chỉ commit dữ liệu hợp lệ một lần.
+- Encrypt a fresh dummy payload under the same Transit key/policy.
+- Decrypt the pre-outage ciphertext and confirm identical plaintext (in memory/tests only).
+- If the key rotated mid-outage, check key versions/policies; never export AES keys to Java or buffer plaintext waiting for Vault.
+- If an encrypt request times out **after server execution**, do not assume retries produce identical ciphertexts. Ensure business-level single-commit semantics.
 
-**PKI:** cấp certificate thử nghiệm có validity phù hợp, ghi nhận `notAfter`. Trong outage, có thể certificate tới hạn reissue. Sau restore, kiểm tra certificate mới và chuỗi CA, private key tương ứng, SAN/hostname, rồi dựng client TLS mới và kiểm tra handshake. Không chỉ cập nhật PEM file nhưng vẫn giữ SSL context cũ; không dùng `trustAll` hoặc bỏ hostname verification.
+**PKI:** issue a test certificate with a short validity window and record `notAfter`. During the outage, let the certificate enter its reissue window. After restore, validate the replacement certificate, CA chain, matching private key, and SAN/hostname, then rebuild the TLS client and verify a handshake. Never update PEM files on disk while leaving the old `SSLContext` active, and never use `trustAll` or skip hostname verification.
 
-### 12.3. Tại sao KV marker không dùng làm nguồn xác định token còn sống?
+### 12.3. Why a KV Marker Alone Cannot Prove Token Expiration
 
-Một secret KV v2 có thể tiếp tục tồn tại qua nhiều token khác nhau nếu policy cho phép. Đọc thành công `marker=ready` **chứng minh token hiện tại có quyền đọc**, nhưng không tự chứng minh token A đã hết hạn hoặc đã có token B. Phải dùng bằng chứng auth/audit riêng (được xử lý bảo mật), ví dụ số lần login hợp lệ hoặc token accessor được băm/ẩn.
+A KV v2 secret persists across multiple tokens whenever policies allow reading it. Reading `marker=ready` **proves the active token can read**, not that token A expired or token B was issued. Use independent, safely redacted auth/audit evidence—such as login counts or hashed/truncated token accessors.
 
-Ngược lại, **Cubbyhole theo token** không phải chỗ lưu fixture để kiểm tra được qua re-login: token B sẽ nhìn vùng Cubbyhole mới, có thể gây hiểu lầm rằng Vault đã mất dữ liệu. Dùng KV v2 cho phép thử khôi phục qua nhiều phiên xác thực.
+Conversely, a **token-scoped Cubbyhole** is unsuitable for cross-relogin fixture checks: token B sees a brand-new empty Cubbyhole, misleadingly suggesting Vault lost data. KV v2 allows testing recovery cleanly across authentication sessions.
 
-## 13. Phân biệt “Vault phục hồi”, “mạng phục hồi” và “secret đã hợp lệ”
+## 13. Distinguishing "Vault Recovered," "Network Recovered," and "Secret Is Valid"
 
-### 13.1. Ma trận trạng thái quan sát
+### 13.1. Observable State Matrix
 
-| Hiện tượng | `sys/health` qua đường operator | Workload qua proxy | Diễn giải |
+| Symptom | Operator `sys/health` | Workload via proxy | Interpretation |
 | --- | --- | --- | --- |
-| Mạng Java bị chặn, Vault vẫn chạy | `200` (active dev lab) | Timeout | Sự cố mạng theo đường workload |
-| Vault process down | Connection refused/timeout | Lỗi transport | Không phải chỉ lỗi proxy |
-| Vault sealed (lab non-dev) | Thường `503` | API secret không phục vụ | Cần operator unseal; Java không tự làm |
-| Vault unsealed, token A expired | `200` | 403 qua token A | Vấn đề auth/session, không phải Vault down |
-| Vault unsealed, token B có policy sai | `200` | 403 tại KV path | Vấn đề ACL/auth role |
-| Vault unsealed, AppRole SecretID hết hạn | `200` | Login AppRole thất bại | Không có nguồn tái xác thực hợp lệ |
-| KV đọc được, DB user cũ bị revoke | `200` | KV `200`, DB login lỗi | Chưa phục hồi business consumer |
-| Token mới + KV + DB/TLS đều hợp lệ | `200` | Giao dịch business PASS | Phục hồi ứng dụng đã hoàn tất |
+| Java network blocked, Vault running | `200` (active dev lab) | Timeout | Network outage on workload path |
+| Vault process down | Connection refused/timeout | Transport error | Not merely a proxy issue |
+| Vault sealed (non-dev lab) | Typically `503` | Secret APIs unavailable | Operator must unseal; Java cannot |
+| Vault unsealed, token A expired | `200` | 403 using token A | Auth/session issue, not Vault down |
+| Vault unsealed, token B has wrong policy | `200` | 403 on KV path | ACL/auth role misconfiguration |
+| Vault unsealed, AppRole SecretID expired | `200` | AppRole login fails | No valid re-authentication source |
+| KV readable, old DB user revoked | `200` | KV `200`, DB login error | Business consumer not yet recovered |
+| New token + KV + DB/TLS all valid | `200` | Business requests PASS | Full application recovery complete |
 
-`GET /sys/health` có ý nghĩa riêng ở active/standby. Với Vault HA, các status như `429` trên **health endpoint**, `472/473/474` có thể xuất hiện theo vai trò/khả năng liên lạc; không đồng nhất `429` của health với rate limit ở mọi API khác. Test phải đặt ngữ cảnh để không đưa ra kết luận sai.
+`GET /sys/health` carries special active/standby semantics. In Vault HA, codes like `429` on the **health endpoint** or `472/473/474` reflect node role/connectivity; never equate a health-check `429` with rate limiting across other APIs. Always interpret status codes in context.
 
-### 13.2. Loại lỗi quyết định retry
+### 13.2. Error Type Determines Retry Policy
 
-| Lỗi | Retry? | Tại sao/cách xử lý |
+| Error | Retry? | Rationale / handling |
 | --- | --- | --- |
-| Connection refused/reset, connect/read timeout với **KV read** | Có, giới hạn và backoff+jitter | KV GET thuần đọc không cấp credential mới |
-| HTTP 503 sealed/unavailable | Chờ operator/cluster ready, retry có giới hạn | Không cấp quyền unseal cho workload |
-| HTTP 429 ở API bị rate limit | Có giới hạn, tôn trọng tín hiệu retry nếu có | Không dồn request lúc Vault mới trở lại |
-| HTTP 403 vì token expired | Cần session re-auth hợp lệ | Lặp mãi cùng token A không có tác dụng |
-| HTTP 403 vì thiếu policy | Không retry mù | Chính sách và workload identity cần được sửa |
-| HTTP 400 schema sai | Không retry | Cần sửa request/config |
-| `GET database/creds/role` timeout | Thận trọng, đối soát side effect | Server có thể đã cấp một DB user nhưng response thất lạc |
-| `POST pki/issue/role` timeout | Thận trọng | Có thể đã phát hành cert/serial |
-| `POST sys/wrapping/unwrap` timeout | Không lặp mù | Wrapping token thường một lần dùng |
-| DB login lỗi sau Vault recovery | Không chữa bằng cách đọc KV liên tục | Kiểm tra lease/rotation và thay pool |
+| Connection refused/reset, connect/read timeout on **KV read** | Yes, bounded with backoff+jitter | Read-only KV GET creates no new credentials |
+| HTTP 503 sealed/unavailable | Wait for operator/cluster ready; bounded retries | Never grant unseal rights to workloads |
+| HTTP 429 rate-limited API | Bounded, respecting retry hints if present | Avoid thundering herd when Vault returns |
+| HTTP 403 expired token | Requires valid session re-auth | Repeating token A infinitely accomplishes nothing |
+| HTTP 403 missing policy | Never blindly retry | Fix policy or workload identity |
+| HTTP 400 invalid schema | Do not retry | Fix request or config |
+| `GET database/creds/role` timeout | Caution; reconcile side effects | Server may have created a DB user before response dropped |
+| `POST pki/issue/role` timeout | Caution | Server may have minted a cert/serial |
+| `POST sys/wrapping/unwrap` timeout | Never blindly retry | Wrapping tokens are typically single-use |
+| DB login error after Vault recovery | Do not spam KV reads to "fix" it | Reconcile leases/rotation and swap pools |
 
-**Kỷ luật timeout:** `connectTimeout`, `readTimeout`, deadline tổng và số lần retry phải thống nhất với HTTP deadline của request nghiệp vụ. Một test `await().atMost(30s)` không còn ý nghĩa nếu *mỗi* HTTP request bên trong có read timeout vô hạn.
+**Timeout discipline:** `connectTimeout`, `readTimeout`, overall deadline, and retry budget must fit within the business HTTP request deadline. An outer `await().atMost(30s)` is meaningless if *every* inner HTTP request has an infinite read timeout.
 
-## 14. SLO, readiness và log để kết luận PASS
+## 14. SLOs, Readiness, and Logs to Conclude PASS
 
-Đo theo **thời điểm phục hồi giao dịch nghiệp vụ**, không theo thời điểm bật lại proxy.
+Measure up to **business transaction recovery**, not simply when the proxy re-opens.
 
 ```text
-t1 = proxy CUT bắt đầu
-t2 = lỗi đầu tiên được workload phát hiện
+t1 = proxy CUT starts
+t2 = first failure detected by workload
 t3 = proxy RESTORED
-t4 = session có token hợp lệ
-t5 = VaultTemplate KV read thành công
-t6 = business consumer thành công
-t7 = readiness trở về UP
+t4 = session holds valid token
+t5 = VaultTemplate KV read succeeds
+t6 = business consumer succeeds
+t7 = readiness returns to UP
 
 Detection latency = t2 - t1
 Auth recovery latency = t4 - t3
 Business recovery latency = t6 - t3
 ```
 
-Ví dụ **mục tiêu lab** (chỉ để thiết kế assertion, không phải mặc định Spring Vault):
+Illustrative **lab targets** (for designing assertions, not Spring Vault defaults):
 
-| Chỉ số | Ngưỡng ví dụ | Lưu ý |
+| Metric | Example threshold | Notes |
 | --- | --- | --- |
-| Outage request deadline | Mỗi GET thất bại trong 2 giây | Cấu hình đúng HTTP request factory |
-| Token hard cap | 60 giây | Test phải vượt giới hạn thực đo |
-| Business recovery | 45 giây sau proxy restore | Tính từ t3 tới giao dịch PASS |
-| Retry budget | Tối đa 2–3 attempt cho một read request | Có jitter, giới hạn concurrency |
-| Readiness | `NOT_READY` nếu chức năng bắt buộc không phục vụ | Không reset JVM liên tục khi Vault down |
-| Stability | Ít nhất 20 read nghiệp vụ liên tiếp thành công | Sau thời điểm recovery, không có lỗi lặp |
+| Outage request deadline | Each GET fails within 2s | Configure HTTP request factory timeouts properly |
+| Token hard cap | 60s | Test outage must exceed measured expiration |
+| Business recovery | 45s after proxy restore | Measured from t3 to passing business call |
+| Retry budget | Max 2–3 attempts per read | With jitter and concurrency caps |
+| Readiness | `NOT_READY` if mandatory feature unusable | Never continuously restart JVM while Vault is down |
+| Stability | At least 20 consecutive business reads succeed | Zero recurring errors post-recovery |
 
-### 14.1. Metrics và audit an toàn
+### 14.1. Safe Metrics and Auditing
 
-- `vault_network_failure_total{kind}`: số lỗi timeout/reset trong giai đoạn fault.
-- `vault_login_attempt_total{result}` và `vault_token_renewal_error_total`: phân biệt login mới với renew.
-- `vault_recovery_latency_seconds`: thời gian phục hồi từ t3 đến t6.
-- `vault_kv_read_success_total`, `vault_kv_read_error_total`: nghiệp vụ đọc secret.
-- `secret_lease_expired_total`: lease động cần reconcile.
-- `jdbc_connection_auth_errors_total`, `tls_handshake_failure_total`: downstream chưa phục hồi.
+- `vault_network_failure_total{kind}`: timeout/reset counts during the fault window.
+- `vault_login_attempt_total{result}` and `vault_token_renewal_error_total`: separate fresh logins from renewals.
+- `vault_recovery_latency_seconds`: recovery duration from t3 to t6.
+- `vault_kv_read_success_total`, `vault_kv_read_error_total`: secret-read outcomes.
+- `secret_lease_expired_total`: dynamic leases needing reconciliation.
+- `jdbc_connection_auth_errors_total`, `tls_handshake_failure_total`: unrecovered downstream consumers.
 - `application_readiness_state`: `UP`, `DEGRADED`, `RECOVERING`, `NOT_READY`.
 
-**Không** ghi token A/B, SecretID, JWT, root token, `lease_id` đầy đủ, password, private key, payload KV hoặc plaintext Transit vào log/metric labels/traces. Khi cần so phiên token A/B, sử dụng `accessor` đã được bảo vệ hoặc fingerprint một chiều có bối cảnh test; không phát hành raw token vào evidence.
+**Never** place tokens A/B, SecretIDs, JWTs, root tokens, full `lease_id`s, passwords, private keys, KV payloads, or Transit plaintexts into logs, metric labels, or traces. To distinguish sessions A and B, compare protected `accessor`s or scoped one-way test fingerprints—never output raw tokens in evidence.
 
-**Đề xuất trạng thái readiness:**
+**Suggested readiness states:**
 
 ```text
 NORMAL:
-  Vault reachable; token và consumer đều hợp lệ.
+  Vault reachable; token and consumers are all valid.
 
 DEGRADED:
-  Một chức năng không bắt buộc phụ thuộc Vault không thể hoạt động.
+  An optional Vault-dependent feature is unavailable.
 
 NOT_READY:
-  Không phục vụ được tác vụ thiết yếu an toàn, ví dụ thiếu credential hợp lệ.
+  Mandatory operations cannot run safely, e.g., lacking valid credentials.
 
 RECOVERING:
-  Vault reachable, đang re-auth/refresh lease/cutover resource.
+  Vault reachable; re-authenticating, refreshing leases, or cutting over resources.
 ```
 
-Liveness nên phản ánh JVM/process có thể tiếp tục chạy, không tự restart-loop vì một network partition ngắn. Nếu ứng dụng không thể tiếp tục an toàn khi Vault down, từ chối traffic bằng readiness (hoặc lỗi nghiệp vụ rõ ràng), chứ không chuyển sang credential quản trị.
+Liveness should reflect JVM/process health rather than trigger crash loops during short network partitions. If an app cannot operate safely while Vault is down, reject traffic via readiness (or explicit business errors) instead of falling back to admin credentials.
 
-## 15. Ma trận test tổng hợp: một lỗi, một kết luận
+## 15. Integrated Test Matrix: One Fault, One Conclusion
 
-| ID | Fault hoặc thay đổi trong lab | Khi lỗi xảy ra | Sau restore: PASS khi |
+| ID | Fault or variation in lab | During fault | Post-restore PASS criteria |
 | --- | --- | --- | --- |
-| **T01** | Ngắt mạng 5s, token còn hạn | KV read timeout | Cùng JVM đọc lại được KV, không nhất thiết có token mới |
-| **T02** | Ngắt mạng > token hard TTL | A hết hạn; renew/login không thể gọi | AppRole cấp token B, KV + business PASS |
-| **T03** | SecretID hết hạn trong outage | Không lấy được token mới | Fail closed + alert; sau cấp SecretID mới, login mới PASS |
-| **T04** | Gỡ fault nhưng policy AppRole đã bị thu hẹp | Login có thể thành công; KV bị 403 | Báo thiếu quyền, không dùng root, chỉ PASS sau sửa policy đúng |
-| **T05** | Vault sealed (non-dev lab) | 503/tác vụ secret thất bại | Operator unseal, workload auth + business phục hồi |
-| **T06** | Vault process restart với storage bền vững | Không reachable một thời gian | Không re-init; sealed/unsealed xử lý đúng, KV content còn nguyên |
-| **T07** | Vault dev restart (ephemeral storage) | Token/fixtures có thể mất | Test xác nhận giới hạn, không nhầm với durable recovery |
-| **T08** | Latency toxic gây read timeout | Deadline và backoff hoạt động | Gỡ latency, p95 trở về baseline |
-| **T09** | Chỉ chặn chiều response | Không biết request đã được server xử lý chưa | Không retry vô điều kiện thao tác có side effect |
-| **T10** | Token A bị revoke chủ động | A bị 403 | AppRole re-auth thành công bằng identity hợp lệ, nếu thiết kế hỗ trợ |
-| **T11** | Database dynamic lease hết hạn | Connection mới có thể thất bại | Credential B được cấp và pool B kết nối được |
-| **T12** | Static DB password rotate trong outage | Pool giữ password cũ | Đọc static-creds mới, pool đổi, new connection thành công |
-| **T13** | PKI cert hết hạn trong outage | TLS handshake thất bại | Reissue, validate, new SSL context/client hoạt động |
-| **T14** | Transit key rotate trong outage | Encrypt/decrypt tạm lỗi | Encrypt mới, decrypt cũ theo policy; không fallback plaintext |
-| **T15** | 30 pod đồng thời reconnect | Nguy cơ login storm | Backoff+jitter, rate/concurrency limit, cuối cùng tất cả sẵn sàng |
-| **T16** | Vault health=200 nhưng DB backend vẫn down | KV có thể đọc, DB không hoạt động | Readiness chưa UP nếu DB là chức năng bắt buộc |
-| **T17** | Response KV v2 thiếu data/marker | Schema validation thất bại | Không publish snapshot lỗi; sửa fixture rồi PASS |
-| **T18** | Toxiproxy fault không được cleanup | Test sau tiếp tục lỗi | `finally` teardown luôn mở proxy/dọn toxic |
-| **T19** | Khác phiên bản Spring Vault/session config | Re-login/renew behavior khác | Assertion auth và business xác minh trên version thực |
-| **T20** | Concurrent reconnect + retry sau token expiry | Nhiều thread cùng xin session | Không có token/login storm, request sau phục hồi PASS |
+| **T01** | 5s outage, token still valid | KV read times out | Same JVM reads KV again; new token not required |
+| **T02** | Outage > token hard TTL | A expires; renew/login blocked | AppRole issues token B; KV + business PASS |
+| **T03** | SecretID expires mid-outage | Cannot obtain new token | Fails closed + alerts; passes once new SecretID provisioned |
+| **T04** | Restore fault with narrowed AppRole policy | Login may succeed; KV returns 403 | Reports missing permission, never uses root, passes only after policy fix |
+| **T05** | Vault sealed (non-dev lab) | 503 / secret operations fail | Operator unseals; workload auth + business recover |
+| **T06** | Vault restart with persistent storage | Temporarily unreachable | No re-init; seal/unseal handled cleanly, KV intact |
+| **T07** | Vault dev restart (ephemeral storage) | Tokens/fixtures may vanish | Test documents scope limit rather than claiming durable recovery |
+| **T08** | Latency toxic triggers read timeouts | Deadlines and backoff engage | Remove latency; p95 returns to baseline |
+| **T09** | Block response direction only | Unclear if server processed request | Side-effecting calls are never retried blindly |
+| **T10** | Token A explicitly revoked | A returns 403 | AppRole re-authenticates with valid identity if design supports |
+| **T11** | Dynamic DB lease expires | New connections may fail | Credential B issued and pool B connects cleanly |
+| **T12** | Static DB password rotated mid-outage | Pool retains old password | Reads new `static-creds`, swaps pool, new connections succeed |
+| **T13** | PKI cert expires mid-outage | TLS handshake fails | Reissues, validates, new SSL context/client succeeds |
+| **T14** | Transit key rotated mid-outage | Encrypt/decrypt temporarily fails | Encrypts with new version, decrypts old per policy; no plaintext fallback |
+| **T15** | 30 Pods reconnect simultaneously | Risk of login storm | Backoff+jitter and rate/concurrency limits; all converge ready |
+| **T16** | Vault health=200 while DB remains down | KV succeeds, DB fails | Readiness stays down if DB is mandatory |
+| **T17** | KV v2 response lacks data/marker | Schema validation fails | Never publishes invalid snapshot; passes once fixture fixed |
+| **T18** | Toxiproxy fault left active | Subsequent tests keep failing | `finally` teardown always clears toxics and reopens proxy |
+| **T19** | Different Spring Vault/session version | Renew/re-login behavior differs | Auth and business assertions verified on target library version |
+| **T20** | Concurrent reconnect + retry post-expiry | Multiple threads seek session | No token/login storm; post-recovery calls PASS |
 
-**Báo cáo test phải ghi** cả kết quả của pha outage lẫn pha recovery. Nếu T02 chỉ ghi “lần đầu timeout; sau restore đọc lại được marker” mà không có bằng chứng **token A thực sự hết hạn, đã có B**, thì đó **chưa phải** kiểm thử token-expiry recovery hoàn chỉnh.
-## 16. Runbook thực hành từ đầu đến cuối
+**Test reports must record** both outage-phase and recovery-phase outcomes. If T02 merely states "timed out first, read marker after restore" without proving **token A actually expired and token B was issued**, it is **not** a complete token-expiry recovery test.
+## 16. End-to-End Practice Runbook
 
-Thực hiện các bước theo thứ tự và **ghi bằng chứng an toàn** sau mỗi chặng. Có thể chạy bằng JUnit test harness kết hợp Testcontainers/Toxiproxy hoặc thực hiện có giám sát trong môi trường lab tương đương.
+Execute steps in order and **record safe evidence** after each stage. Run either via a JUnit harness with Testcontainers/Toxiproxy or under supervision in an equivalent lab environment.
 
-### Pha 0 — Chuẩn bị
+### Phase 0 — Preparation
 
-1. Tạo Vault dev container hoặc Vault lab riêng; kiểm tra `/v1/sys/health` và `vault status`, chắc chắn server đã initialized/unsealed.
-2. Tạo KV v2 mount `lab-kv/`, ghi `recovery/marker` với `marker=ready`.
-3. Tạo policy `order-recovery-read` chỉ có `read` trên `lab-kv/data/recovery/marker`.
-4. Bật AppRole và role `order-recovery-role` với service token TTL 30s, hard max 60s; SecretID còn hạn/lượt dùng qua cả bài.
-5. Tạo Toxiproxy trên cùng network với Vault và expose một data port; cấu hình `LAB_VAULT_URI` cho Java đi qua **proxy**.
-6. Inject RoleID/SecretID vào ứng dụng bằng test harness, không lưu vào repository hoặc xuất log.
-7. Bật logging đã redacted, metrics, request timeout và deadline tổng; xác định SLO phục hồi (ví dụ 45s sau restore).
+1. Start an isolated dev Vault container or lab Vault; inspect `/v1/sys/health` and `vault status` to confirm initialized/unsealed.
+2. Create KV v2 mount `lab-kv/` and write `recovery/marker` with `marker=ready`.
+3. Create policy `order-recovery-read` granting only `read` on `lab-kv/data/recovery/marker`.
+4. Enable AppRole and create `order-recovery-role` with 30s service token TTL and 60s hard max; SecretID stays valid throughout the run.
+5. Run Toxiproxy on the same network as Vault exposing a data port; configure Java's `LAB_VAULT_URI` to go through the **proxy**.
+6. Inject RoleID/SecretID into the app via test harness without saving to repo or logs.
+7. Enable redacted logging, metrics, request timeouts, and overall deadlines; set a recovery SLO (e.g., 45s post-restore).
 
-### Pha 1 — Xác nhận baseline
+### Phase 1 — Baseline Verification
 
-1. Khởi động Spring Boot test application **sau** khi proxy/fixture đã sẵn sàng.
-2. Gọi `RecoveryMarkerService.currentMarker()`, xác minh bằng `"ready"`.
-3. Gọi `canProcessOrder()`, xác minh `true`.
-4. Ghi t0 và bằng chứng token A được AppRole cấp, TTL/expiry được kiểm tra bằng kênh operator an toàn.
-5. Dùng chính workload token thử **ghi** vào `lab-kv/data/recovery/marker`, xác minh HTTP 403; xác nhận ACL không rộng.
-6. Ghi baseline latency và số connection/thread, không ghi secret/token vào báo cáo.
+1. Start the Spring Boot test app **after** proxy and fixtures are ready.
+2. Call `RecoveryMarkerService.currentMarker()` and assert `"ready"`.
+3. Call `canProcessOrder()` and assert `true`.
+4. Record t0 and redacted operator evidence confirming token A was issued by AppRole with its TTL/expiry.
+5. Attempt a **write** to `lab-kv/data/recovery/marker` using the workload token and confirm HTTP 403, proving narrow ACLs.
+6. Record baseline latency and connection/thread counts without logging secrets or tokens.
 
-### Pha 2 — Fault injection và token expiry
+### Phase 2 — Fault Injection and Token Expiration
 
-1. Test runner chặn hai hướng proxy, ghi `network_cut_at`.
-2. Gửi một request read mới. Assert lỗi transport/timeout **trong ngân sách**; không kiểm tra dữ liệu cache thay cho lệnh HTTP thật.
-3. Quan sát retry budget, token renewal/login attempt (có thể lỗi trong thời gian mạng bị chặn), readiness `NOT_READY` nếu workload không còn thực hiện chức năng thiết yếu.
-4. Duy trì fault qua **hard max TTL thực tế của token A** cộng biên an toàn.
-5. Dùng kênh quản trị **không qua proxy** hoặc audit test để xác nhận token A không còn hiệu lực; không in token A hoặc SecretID.
-6. Giữ Vault process chạy suốt bài để phân biệt lỗi mạng với lỗi restart/storage.
+1. Test runner blocks both directions of the proxy and records `network_cut_at`.
+2. Fire a fresh read request. Assert transport/timeout failure **within budget**; never read cached data in place of real HTTP calls.
+3. Observe retry budgets, renewal/login attempts failing during outage, and readiness `NOT_READY` when essential work stops.
+4. Hold the fault past **token A's actual hard max TTL** plus safety margin.
+5. Via the **direct operator channel** (bypassing proxy) or test audit logs, verify token A is no longer valid without printing token A or SecretID.
+6. Keep the Vault process running throughout to separate network faults from restart/storage faults.
 
-### Pha 3 — Restore và phục hồi nghiệp vụ
+### Phase 3 — Restore and Business Recovery
 
-1. Gỡ tất cả toxics trong `finally`, ghi `network_restored_at`.
-2. Kiểm tra trạng thái Vault qua kênh operator; với dev lab, kỳ vọng `initialized=true`, `sealed=false`.
-3. Cho cùng Spring process thử lại qua Toxiproxy; session manager phải renew/login theo trạng thái thực tế.
-4. Nếu token A đã hết hạn, xác nhận đã thực hiện một AppRole login hợp lệ để nhận token B; không retry vô hạn bằng A.
-5. Gọi `currentMarker()` cho đến khi `"ready"` hoặc quá deadline; nếu timeout, test FAIL và ghi loại lỗi.
-6. Gọi `canProcessOrder()` và transaction business mở rộng nếu có; chỉ lúc này mới ghi `business_recovered_at`.
-7. Cho 20 request liên tiếp chạy thành công, quan sát không còn retry storm.
-8. Nếu bài lab có dynamic DB/PKI, xác minh refresh credential/certificate và connection **mới**, không chỉ secret API.
+1. Remove all toxics in `finally` and record `network_restored_at`.
+2. Verify Vault health via operator channel; expect `initialized=true`, `sealed=false` in dev lab.
+3. Allow the same Spring process to retry through Toxiproxy; session manager must renew/login as needed.
+4. Once token A expired, confirm a valid AppRole login minted token B rather than looping infinitely with A.
+5. Poll `currentMarker()` until `"ready"` or deadline; on timeout, FAIL and log the error category.
+6. Run `canProcessOrder()` and any extended business transactions; record `business_recovered_at` only now.
+7. Execute 20 consecutive successful calls confirming no ongoing retry storms.
+8. If the lab includes dynamic DB/PKI, verify fresh credentials/certificates and **new** connections, not just secret API reads.
 
-### Pha 4 — Cleanup và báo cáo
+### Phase 4 — Cleanup and Reporting
 
-1. Dừng lịch retry và đóng ứng dụng/test context đúng lifecycle; tránh để token renewal task tiếp tục chạy sau test.
-2. Gỡ toxic/proxy, đóng container/network và thu hồi credential/secret test theo khả năng lab.
-3. Không dùng lệnh xóa mount hoặc namespace của môi trường chia sẻ; chỉ xóa fixture do test sở hữu.
-4. So số connection, thread, token/lease còn lại với baseline; không kết luận `no leak` nếu chưa quan sát.
-5. Ghi pass/fail, SLO, lỗi có thể tái hiện, cách xử lý và rủi ro còn lại. Sau khi test, không giữ RoleID/SecretID hoặc root token trong build artifacts.
+1. Stop scheduled retries and shut down the app/test context cleanly so background renewal tasks do not linger post-test.
+2. Remove toxics/proxies, tear down containers/networks, and revoke test credentials/secrets where supported.
+3. Never delete shared mounts or namespaces; clean up only test-owned fixtures.
+4. Compare remaining connections, threads, and tokens/leases against baseline; never claim `no leak` without checking.
+5. Report pass/fail, SLOs, reproducible faults, mitigations, and residual risks. Leave no RoleID/SecretID or root tokens in build artifacts.
 
-## 17. Mẫu báo cáo và checklist nghiệm thu
+## 17. Report Template and Acceptance Checklist
 
-### 17.1. Mẫu báo cáo test T02
+### 17.1. T02 Test Report Template
 
 ```text
 Test: T02 – network outage longer than Vault token hard TTL
@@ -807,51 +807,51 @@ SAFETY:
   RESULT: PASS / FAIL
 ```
 
-Trong báo cáo thực tế, dấu `<measured duration>` phải được thay bằng giá trị **đo được**. Không tự điền PASS chỉ vì kỳ vọng ứng dụng sẽ làm như vậy; các mục không quan sát được phải ghi **NOT VERIFIED** và không dùng để chứng minh kết luận.
+In real reports, replace `<measured duration>` with **actual measured values**. Never fill in PASS based on assumptions; mark unverified checks **NOT VERIFIED** and exclude them as proof.
 
-### 17.2. Checklist nghiệm thu
+### 17.2. Acceptance Checklist
 
-- [ ] Đã tách **Vault process** khỏi **đường mạng workload**; operator vẫn quan sát Vault trong khi proxy bị chặn.
-- [ ] Mọi request login/renew/KV của Java đều đi qua cùng data proxy; không có đường đi tắt đến Vault.
-- [ ] Workload xác thực bằng AppRole hoặc workload identity khác có thể login lại; không dùng root/TokenAuthentication tĩnh để test token recovery.
-- [ ] Baseline có dữ liệu KV và thao tác nghiệp vụ thành công bằng workload policy.
-- [ ] Timeout/retry có deadline, backoff và jitter; mạng bị chặn không làm treo JVM.
-- [ ] Có phép thử riêng **mạng ngắn, token còn hạn** và **mạng dài, token hết hạn**.
-- [ ] Token A được chứng minh đã hết hạn; không chỉ suy đoán theo `sleep`.
-- [ ] AppRole SecretID còn hạn/lượt dùng; test phân biệt trường hợp SecretID hết hạn là failure mode khác.
-- [ ] Sau restore, có bằng chứng token B được cấp qua workload auth nếu A expired.
-- [ ] KV v2 path/schema đúng; không trả cache cũ như bằng chứng HTTP đã phục hồi.
-- [ ] Trạng thái readiness chỉ UP khi chức năng cốt lõi thực hiện được.
-- [ ] Database lease, static rotation, Transit, PKI/TLS được reconcile khi bài test bao gồm các thành phần đó.
-- [ ] Không ghi hoặc xuất token/SecretID, password, plaintext, PEM/private key, unseal shares, lease IDs nhạy cảm.
-- [ ] Cleanup luôn chạy khi test thất bại; không để Toxiproxy toxic tồn tại làm nhiễm bài khác.
-- [ ] Tất cả kết luận có assertion/evidence đo được, không chỉ nhìn `/sys/health=200`.
-- [ ] Đã lưu test runbook cho CI, có timeouts/TTL hợp lý để giảm flaky và tránh test trùng nhau.
-- [ ] Không chạy hành động phá trạng thái trên môi trường production.
+- [ ] Separated the **Vault process** from the **workload network path**; operator can inspect Vault while proxy is blocked.
+- [ ] All Java login/renew/KV requests flow through the same data proxy with zero shortcuts to Vault.
+- [ ] Workload authenticates via AppRole or another re-authenticatable workload identity; never static `TokenAuthentication` or root.
+- [ ] Baseline reads KV and completes business checks under least-privilege workload policy.
+- [ ] Timeouts/retries enforce deadlines, backoff, and jitter; blocked network never hangs the JVM.
+- [ ] Separate tests verify **short outage (token valid)** and **long outage (token expired)**.
+- [ ] Token A expiration is proven rather than merely guessed via `sleep`.
+- [ ] AppRole SecretID remains valid/usable; separate failure test covers expired SecretIDs.
+- [ ] Post-restore evidence proves token B was minted via workload auth after A expired.
+- [ ] KV v2 path/schema verified; never passes stale cached reads as proof of HTTP recovery.
+- [ ] Readiness returns `UP` only when core operations succeed.
+- [ ] Database leases, static rotation, Transit, and PKI/TLS are reconciled whenever included in the suite.
+- [ ] Zero logged or exported tokens, SecretIDs, passwords, plaintexts, PEM/private keys, unseal shares, or sensitive lease IDs.
+- [ ] Cleanup runs even on test failure; Toxiproxy toxics never leak between tests.
+- [ ] Every conclusion rests on measurable assertions/evidence, never `/sys/health=200` alone.
+- [ ] CI runbook saved with realistic timeouts/TTLs to avoid flakiness and test collisions.
+- [ ] Zero destructive actions run against production environments.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **Chỉ ping `sys/health`:** chứng minh server reachable, không chứng minh phiên AppRole/JDBC pool/TLS consumer đã hồi phục.
-2. **Dùng root token làm token của ứng dụng:** che lỗi 403 và không thử được re-login thực.
-3. **Chặn chỉ KV GET, cho auth bypass proxy:** token vẫn renew bình thường; bài test token-expiry không còn đúng mục tiêu.
-4. **Tắt hẳn Vault dev container rồi bật lại:** có thể mất toàn bộ storage/token, khác với sự cố mạng nhưng Vault vẫn chạy.
-5. **Dùng SecretID một lần hoặc TTL quá ngắn mà không biết:** token A hết hạn, nhưng không thể cấp B; đây là lỗi bootstrap source, không phải lỗi Vault network chưa hồi phục.
-6. **Cho rằng `LifecycleAwareSessionManager` luôn tự phục hồi bất kể cấu hình:** cần kiểm chứng trên đúng phiên bản Spring Vault/Cloud Vault, auth mode và session manager.
-7. **Tin vào một exception bất kỳ:** `assertThrows(RuntimeException.class, ...)` có thể pass vì sai bean/config, nên cần xác minh loại lỗi thực.
-8. **Bỏ qua HTTP timeout:** Awaitility timeout bên ngoài không thể ngăn một call bên trong bị treo vô hạn.
-9. **Poll dynamic database credential để thăm dò:** có thể sinh nhiều DB user và lease, tạo hậu quả lớn khi retry storm.
-10. **Chỉ thấy token B là kết thúc:** nếu JDBC pool vẫn dùng user cũ, business chưa hồi phục.
-11. **Rollback bằng credential đã revoke:** Vault không tự làm credential cũ hợp lệ trở lại khi mở proxy.
-12. **Không bảo vệ cleanup trong `finally`:** những test sau bị lỗi khó phân loại vì toxic còn tồn tại.
-13. **Gộp mọi 403 thành token expired:** có thể là ACL, wrong namespace, auth mount hoặc token khác role.
-14. **Tăng quyền để test qua:** nới policy, sử dụng root token hoặc tắt TLS chỉ làm test xanh giả và tạo rủi ro bảo mật.
-15. **Đo recovery từ lúc Vault health UP thay vì request nghiệp vụ PASS:** đánh giá thấp thời gian phục hồi thực tế.
+1. **Pinging only `sys/health`:** proves the server is reachable, not that AppRole sessions, JDBC pools, or TLS consumers recovered.
+2. **Using a root token as the app token:** hides 403 errors and skips real re-login testing.
+3. **Blocking only KV GET while letting auth bypass the proxy:** tokens keep renewing normally, defeating the token-expiry test.
+4. **Stopping and restarting the Vault dev container:** wipes in-memory storage/tokens, unlike a network outage against a live Vault.
+5. **Unknowingly using a single-use or short-TTL SecretID:** token A expires and B cannot be minted—a bootstrap provisioning error, not a Vault network failure.
+6. **Assuming `LifecycleAwareSessionManager` always recovers regardless of setup:** verify on your exact Spring Vault/Cloud Vault version, auth mode, and session manager.
+7. **Catching generic exceptions:** `assertThrows(RuntimeException.class, ...)` can pass on broken beans or misconfiguration; verify concrete error types.
+8. **Ignoring inner HTTP timeouts:** an outer Awaitility timeout cannot interrupt an infinitely blocked inner socket read.
+9. **Polling dynamic database credentials as a probe:** creates piles of DB users and leases during retry storms.
+10. **Stopping once token B appears:** if the JDBC pool still holds the old user, business traffic has not recovered.
+11. **Rolling back to revoked credentials:** Vault does not restore revoked credentials just because the proxy reopened.
+12. **Forgetting cleanup inside `finally`:** leftover toxics poison subsequent tests with confusing failures.
+13. **Treating every 403 as an expired token:** it may be a bad ACL, wrong namespace, wrong auth mount, or mismatched role.
+14. **Widening privileges to force tests green:** loosening policies, using root tokens, or disabling TLS creates fake passes and security holes.
+15. **Measuring recovery from Vault health UP instead of passing business calls:** underestimates real recovery latency.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 1. [HashiCorp Vault — AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle)
-2. [HashiCorp Vault — AppRole HTTP API: role, SecretID và login](https://developer.hashicorp.com/vault/api-docs/auth/approle)
-3. [HashiCorp Vault — Token lifecycle, TTL và service token](https://developer.hashicorp.com/vault/docs/concepts/tokens)
+2. [HashiCorp Vault — AppRole HTTP API: role, SecretID, and login](https://developer.hashicorp.com/vault/api-docs/auth/approle)
+3. [HashiCorp Vault — Token lifecycle, TTL, and service tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens)
 4. [HashiCorp Vault — Lease lifecycle](https://developer.hashicorp.com/vault/docs/concepts/lease)
 5. [HashiCorp Vault — KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv)
 6. [HashiCorp Vault — System health API](https://developer.hashicorp.com/vault/api-docs/system/health)
@@ -862,7 +862,3 @@ Trong báo cáo thực tế, dấu `<measured duration>` phải được thay b�
 11. [Testcontainers Java — Vault module](https://java.testcontainers.org/modules/vault/)
 12. [Testcontainers Java — Toxiproxy module and network fault simulation](https://java.testcontainers.org/modules/toxiproxy/)
 13. [Awaitility — Assertion DSL for asynchronous systems](https://github.com/awaitility/awaitility)
-
-
-
-

@@ -1,50 +1,50 @@
-# Phân biệt dữ liệu khai báo với relations hoặc status do hệ thống tạo
+# Distinguishing Declared Data from System-Generated Relations and Status
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Software Catalog**, bạn có thể:
+After completing this lesson in the **Software Catalog** chapter, you will be able to:
 
-1. Phân biệt dữ liệu do nhóm phát triển khai báo trong `catalog-info.yaml` với dữ liệu được Backstage bổ sung trong quá trình xử lý entity.
-2. Giải thích vì sao `spec.owner`, `spec.system` và các tham chiếu khác có thể tạo ra `relations` trong entity trả về từ Catalog API.
-3. Đọc các quan hệ có hướng như `ownedBy`, `partOf`, `dependsOn` cùng quan hệ ngược tương ứng.
-4. Phân biệt `spec.lifecycle`, trạng thái xử lý Catalog, dấu hiệu orphan và sức khỏe runtime của service.
-5. Xác định đúng nơi cần sửa khi owner, relation hoặc status hiển thị không như mong đợi.
+1. Distinguish data declared by the development team in `catalog-info.yaml` from data added by Backstage during entity processing.
+2. Explain why `spec.owner`, `spec.system`, and other references generate `relations` in entities returned by the Catalog API.
+3. Read directed relations such as `ownedBy`, `partOf`, `dependsOn` alongside their corresponding inverse relations.
+4. Distinguish `spec.lifecycle`, Catalog processing status, orphan markers, and service runtime health.
+5. Identify the right place to fix when an owner, relation, or status does not display as expected.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Software Catalog cung cấp mô hình chung để khám phá service, API, resource, system, domain và nhóm sở hữu. Để dùng Catalog chính xác, cần hiểu dữ liệu nào là hợp đồng do nhóm phần mềm khai báo, dữ liệu nào là kết quả xử lý và dữ liệu nào phản ánh trạng thái do hệ thống quản lý. Nếu nhầm các lớp này, nhóm có thể cố sửa `relations` trong file YAML, hiểu `lifecycle: production` là service đang khỏe, hoặc xóa nhầm entity chỉ vì một lần xử lý gặp lỗi.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog provides a shared model for discovering services, APIs, resources, systems, domains, and owning teams. To use the Catalog accurately, you must understand which data is a contract declared by software teams, which data is processed output, and which data reflects system-managed state. Confusing these layers can lead teams to try editing `relations` directly in YAML, mistake `lifecycle: production` for a healthy service, or mistakenly delete an entity after a single failed processing cycle.
 
-## 1. Một entity có nhiều lớp dữ liệu
+## 1. An Entity Has Multiple Data Layers
 
-Một entity Backstage thường bắt đầu từ descriptor, ví dụ `catalog-info.yaml` trong repository. Descriptor khai báo danh tính, metadata và đặc tả của tài sản phần mềm. Catalog nạp descriptor, kiểm tra, chạy các processor, tạo quan hệ và kết hợp kết quả để phục vụ qua Catalog API.
+A Backstage entity usually starts from a descriptor, such as `catalog-info.yaml` in a repository. The descriptor declares the identity, metadata, and specification of a software asset. The Catalog ingests the descriptor, validates it, runs processors, generates relations, and stitches the results to serve via the Catalog API.
 
 ```mermaid
 flowchart TB
-  SRC["Descriptor do nhóm quản lý<br/>catalog-info.yaml"] --> ING["Ingestion<br/>Location / Entity Provider"]
+  SRC["Team-managed descriptor<br/>catalog-info.yaml"] --> ING["Ingestion<br/>Location / Entity Provider"]
   ING --> RAW["Raw entity"]
   RAW --> PROC["Processing<br/>validation + processors"]
-  PROC --> REL["Relations và processing errors"]
+  PROC --> REL["Relations and processing errors"]
   PROC --> PROCENT["Processed entity"]
   REL --> STITCH["Stitching"]
   PROCENT --> STITCH
   STITCH --> FINAL["Final entity"]
   FINAL --> API["Catalog API"]
-  API --> UI["Catalog UI / plugin"]
-  RUNTIME["Git / CI/CD / Kubernetes / Monitoring"] --> PLUGIN["Plugin truy vấn dữ liệu động"]
+  API --> UI["Catalog UI / plugins"]
+  RUNTIME["Git / CI/CD / Kubernetes / Monitoring"] --> PLUGIN["Plugins querying live data"]
   UI --> PLUGIN
 ```
 
-Có thể phân loại thông tin theo ba lớp:
+Information can be categorized into three layers:
 
-| Lớp | Ví dụ | Ai chịu trách nhiệm? |
+| Layer | Examples | Who Is Responsible? |
 | --- | --- | --- |
-| **Dữ liệu khai báo** | `metadata.name`, `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.dependsOn` | Nhóm sở hữu descriptor hoặc nguồn dữ liệu có thẩm quyền |
-| **Dữ liệu Catalog tạo hoặc tổng hợp** | `relations`, metadata quản lý location, dấu hiệu orphan, processing status/errors | Catalog backend, entity providers và processors |
-| **Trạng thái vận hành từ hệ thống ngoài** | Pipeline đang chạy, deployment, pod health, error rate, alert | CI/CD, Kubernetes và nền tảng observability; thường được plugin truy vấn |
+| **Declared data** | `metadata.name`, `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.dependsOn` | Team owning the descriptor or authoritative data source |
+| **Catalog-generated or aggregated data** | `relations`, location-management metadata, orphan markers, processing status/errors | Catalog backend, entity providers, and processors |
+| **Operational status from external systems** | Running pipelines, deployments, pod health, error rates, alerts | CI/CD, Kubernetes, and observability platforms; typically queried by plugins |
 
-Một entity đọc từ Catalog API có thể chứa cả trường khai báo lẫn trường được xử lý. Vì thế không nên nhìn một JSON response rồi giả định mọi trường trong đó đều được viết trong `catalog-info.yaml`.
+An entity read from the Catalog API can contain both declared fields and processed fields. Therefore, never inspect a JSON response and assume every field in it was written inside `catalog-info.yaml`.
 
-## 2. Dữ liệu khai báo trong descriptor
+## 2. Declared Data in the Descriptor
 
-Descriptor thể hiện những thông tin mà nhóm muốn công bố và duy trì. Ví dụ:
+The descriptor represents information the team intends to publish and maintain. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -53,7 +53,7 @@ metadata:
   name: invoice-api
   namespace: default
   title: Invoice API
-  description: Dịch vụ phát hành và tra cứu hóa đơn
+  description: Service for issuing and querying invoices
   tags:
     - java
     - spring-boot
@@ -73,57 +73,57 @@ spec:
     - resource:default/invoice-db
 ```
 
-Các trường có ý nghĩa khác nhau:
+Each field serves a distinct purpose:
 
-- `apiVersion` và `kind` xác định phiên bản mô hình và loại entity.
-- `metadata.name` cùng `metadata.namespace` tạo định danh entity. Namespace thường mặc định là `default` nếu không khai báo; dùng ref đầy đủ giúp dễ đọc và tránh nhầm khi có nhiều namespace.
-- `title`, `description`, `tags` hỗ trợ con người tìm kiếm và hiểu tài sản.
-- `annotations` cung cấp khóa tích hợp hoặc chỉ dẫn cho plugin, chẳng hạn vị trí tài liệu và định danh repository. Một số annotation do tác giả khai báo; một số annotation khác do Catalog quản lý.
-- `spec.type` phân loại component theo quy ước của tổ chức.
-- `spec.lifecycle` mô tả giai đoạn vòng đời đã khai báo, ví dụ `experimental`, `production` hoặc `deprecated`.
-- `spec.owner` tham chiếu User hoặc Group chịu trách nhiệm chính.
-- `spec.system`, `providesApis`, `consumesApis` và `dependsOn` khai báo các liên kết ngữ nghĩa giữa những entity.
+- `apiVersion` and `kind` specify the model version and entity type.
+- `metadata.name` together with `metadata.namespace` form the entity identifier. Namespace typically defaults to `default` if omitted; using full refs improves readability and prevents mistakes across multiple namespaces.
+- `title`, `description`, and `tags` help humans find and understand the asset.
+- `annotations` provide integration keys or hints for plugins, such as documentation location and repository identifier. Some annotations are declared by authors; others are managed by the Catalog.
+- `spec.type` classifies the component per organizational conventions.
+- `spec.lifecycle` describes the declared lifecycle stage, such as `experimental`, `production`, or `deprecated`.
+- `spec.owner` references the primary responsible User or Group.
+- `spec.system`, `providesApis`, `consumesApis`, and `dependsOn` declare semantic links between entities.
 
-Các giá trị trong `spec` là dữ liệu đầu vào để Catalog diễn giải. Chúng không phải lúc nào cũng là dữ liệu cuối cùng mà frontend hiển thị. Đặc biệt, khai báo một tham chiếu không tự tạo ra entity đích; Group, API, System hoặc Resource được tham chiếu cần tồn tại trong Catalog với entity ref phù hợp.
+Values in `spec` are input data for the Catalog to interpret. They are not always the final representation displayed by the frontend. In particular, declaring a reference does not create the target entity; the referenced Group, API, System, or Resource must exist in the Catalog with a matching entity ref.
 
-### Phân biệt field, annotation và relation
+### Distinguishing Field, Annotation, and Relation
 
-| Thành phần | Mục đích | Ví dụ |
+| Item | Purpose | Example |
 | --- | --- | --- |
-| `spec.owner` | Khai báo entity chịu trách nhiệm | `group:default/team-billing` |
-| `metadata.annotations` | Cung cấp metadata dạng key/value cho tích hợp | `backstage.io/techdocs-ref: dir:.` |
-| `relations` | Mô tả quan hệ đã được Catalog xử lý giữa hai entity | `ownedBy` trỏ tới `group:default/team-billing` |
+| `spec.owner` | Declares the responsible entity | `group:default/team-billing` |
+| `metadata.annotations` | Supplies key/value metadata for integrations | `backstage.io/techdocs-ref: dir:.` |
+| `relations` | Describes Catalog-processed relationships between two entities | `ownedBy` pointing to `group:default/team-billing` |
 
-`spec.owner` là khai báo nguồn. `relations` là biểu diễn quan hệ được xử lý từ khai báo đó. Hai trường liên quan nhưng không thay thế nhau.
+`spec.owner` is the source declaration. `relations` is the processed relationship derived from that declaration. The two fields are connected but do not replace each other.
 
-## 3. Relations được tạo như thế nào?
+## 3. How Are Relations Generated?
 
-Relations là các cạnh có hướng trong đồ thị Software Catalog. Mỗi relation có:
+Relations are directed edges in the Software Catalog graph. Each relation has:
 
-- **Source:** entity đang được đọc, tức entity giữ relation.
-- **Type:** loại quan hệ từ source đến target.
-- **Target:** entity được tham chiếu, thể hiện bằng `targetRef`.
+- **Source:** the entity currently being read, i.e. the entity holding the relation.
+- **Type:** the relationship type from source to target.
+- **Target:** the referenced entity, represented by `targetRef`.
 
-Ví dụ, khi component khai báo `spec.owner: group:default/team-billing`, processor có thể tạo relation `ownedBy` từ component tới group. Khi đọc entity Group, Catalog có thể thể hiện quan hệ ngược `ownerOf` trỏ về component.
+For example, when a component declares `spec.owner: group:default/team-billing`, a processor can generate an `ownedBy` relation from the component to the group. When reading the Group entity, the Catalog can expose the inverse relation `ownerOf` pointing back to the component.
 
-Các quan hệ chuẩn thường được tạo từ những trường khai báo sau:
+Standard relations are typically generated from the following declared fields:
 
-| Trường nguồn | Relation từ entity khai báo | Relation ngược ở entity đích |
+| Source Field | Relation on Declaring Entity | Inverse Relation on Target Entity |
 | --- | --- | --- |
 | `spec.owner` | `ownedBy` | `ownerOf` |
 | `spec.system` | `partOf` | `hasPart` |
-| `spec.domain` hoặc `spec.subdomainOf` tùy loại entity | `partOf` | `hasPart` |
+| `spec.domain` or `spec.subdomainOf` depending on entity kind | `partOf` | `hasPart` |
 | `spec.providesApis` | `providesApi` | `apiProvidedBy` |
 | `spec.consumesApis` | `consumesApi` | `apiConsumedBy` |
 | `spec.dependsOn` | `dependsOn` | `dependencyOf` |
 | `spec.memberOf` | `memberOf` | `hasMember` |
-| `spec.parent` / `spec.children` | `childOf` / `parentOf` | Quan hệ ngược tương ứng |
+| `spec.parent` / `spec.children` | `childOf` / `parentOf` | Corresponding inverse relation |
 
-Đây là những quan hệ well-known phổ biến; cách tạo cụ thể phụ thuộc `kind`, processor và schema của entity. Không nên áp dụng một trường `spec` cho mọi loại entity nếu descriptor format không hỗ trợ trường đó.
+These are common well-known relations; exact generation depends on entity `kind`, processors, and schema. Do not apply a `spec` field to any entity kind whose descriptor format does not support that field.
 
-### Ví dụ đầu ra đã xử lý
+### Example Processed Output
 
-Từ descriptor của `invoice-api`, entity cuối cùng được Catalog API trả về có thể chứa một phần dữ liệu tương tự:
+From the `invoice-api` descriptor, the final entity returned by the Catalog API may include data similar to:
 
 ```json
 {
@@ -168,11 +168,11 @@ Từ descriptor của `invoice-api`, entity cuối cùng được Catalog API tr
 }
 ```
 
-Đây là response minh họa để giải thích sự khác biệt giữa `spec` và `relations`, không phải JSON phải chép vào descriptor. `relations` là danh sách chỉ đọc trong entity được lấy từ Catalog API. Quan hệ ngược được biểu diễn trên entity đầu bên kia khi quan hệ đó được tạo.
+This is an illustrative response explaining the difference between `spec` and `relations`, not JSON to copy into a descriptor. `relations` is a read-only list on entities retrieved from the Catalog API. Inverse relations are represented on the entity at the other end once those relations are generated.
 
-### Quan hệ có hướng
+### Directed Relations
 
-Đọc relation từ đúng góc nhìn của entity:
+Read relations from the right entity's perspective:
 
 ```mermaid
 flowchart LR
@@ -186,15 +186,15 @@ flowchart LR
   A -->|"apiProvidedBy"| C
 ```
 
-`ownedBy` và `ownerOf` không phải hai cách viết tùy ý của cùng một chiều. Khi truy vấn component, `ownedBy` chỉ tới Group; khi truy vấn Group, `ownerOf` chỉ tới component. Điều tương tự áp dụng cho các cặp quan hệ ngược khác.
+`ownedBy` and `ownerOf` are not interchangeable ways to write the same direction. When querying the component, `ownedBy` points to the Group; when querying the Group, `ownerOf` points to the component. The same applies to all other inverse relation pairs.
 
-Một relation cũng không đồng nghĩa với việc hệ thống đích đã hoạt động. `dependsOn` cho biết quan hệ phụ thuộc được mô hình hóa; nó không chứng minh database đang reachable. `providesApi` cho biết component cung cấp API theo mô hình Catalog; nó không chứng minh endpoint hiện trả HTTP 200.
+A relation also does not imply that the target system is operational. `dependsOn` indicates a modeled dependency; it does not prove the database is reachable. `providesApi` indicates the component provides an API per the Catalog model; it does not prove the endpoint currently returns HTTP 200.
 
-## 4. Relations không phải field để tác giả tự duy trì
+## 4. Relations Are Not a Field for Authors to Maintain Manually
 
-Không nên thêm `relations` vào `catalog-info.yaml` như thể đây là dữ liệu nguồn thông thường. Descriptor khai báo quan hệ bằng các trường `spec` có ý nghĩa phù hợp; processor diễn giải chúng và Catalog lưu relation đã xử lý.
+Do not add `relations` to `catalog-info.yaml` as if it were normal source data. Descriptors declare relationships using semantically appropriate `spec` fields; processors interpret them and the Catalog stores the processed relations.
 
-Ví dụ đúng ở descriptor:
+Proper example in a descriptor:
 
 ```yaml
 spec:
@@ -204,69 +204,69 @@ spec:
     - resource:default/invoice-db
 ```
 
-Sau processing, Catalog tạo `ownedBy`, `partOf` và `dependsOn` trên entity tương ứng, cùng quan hệ ngược trên các entity đích.
+After processing, the Catalog creates `ownedBy`, `partOf`, and `dependsOn` on the corresponding entity, along with inverse relations on the target entities.
 
-Nếu quan hệ hiển thị sai, hãy kiểm tra:
+If a relation displays incorrectly, check:
 
-1. Field `spec` nào là nguồn tạo relation đó?
-2. Entity ref có đúng `kind`, `namespace` và `name` không?
-3. Entity đích đã được đăng ký và xử lý trong Catalog chưa?
-4. Có processor tùy chỉnh nào thay đổi hoặc phát sinh relation không?
-5. Entity cuối cùng trong Catalog API đang trả relation gì?
+1. Which `spec` field is the source generating that relation?
+2. Does the entity ref have the right `kind`, `namespace`, and `name`?
+3. Has the target entity been registered and processed in the Catalog?
+4. Is any custom processor modifying or emitting relations?
+5. What relations is the final entity currently returning in the Catalog API?
 
-Nếu tổ chức cần một quan hệ riêng không được mô hình chuẩn hỗ trợ, hãy xem xét custom entity processor hoặc cơ chế mở rộng Catalog theo phiên bản đang dùng. Cần định nghĩa rõ ngữ nghĩa, chiều quan hệ, entity kind hợp lệ và cách plugin tiêu thụ. Không chỉnh trực tiếp database Catalog để ép một relation xuất hiện.
+If an organization needs a custom relation not supported by the standard model, consider a custom entity processor or Catalog extension mechanism appropriate for your running version. Clearly define semantics, direction, valid entity kinds, and how plugins consume it. Never edit the Catalog database directly to force a relation to appear.
 
-## 5. Metadata do Catalog quản lý
+## 5. Catalog-Managed Metadata
 
-Một số metadata trong final entity được Catalog thêm vào để hỗ trợ quản trị nguồn gốc và vòng đời entity. Chúng không phải dữ liệu mà nhóm ứng dụng nên tự đặt tùy ý.
+Certain metadata in a final entity is added by the Catalog to manage provenance and entity lifecycle. These are not fields application teams should set arbitrarily.
 
-| Metadata/annotation | Vai trò | Cách xử lý |
+| Metadata/annotation | Role | How to Handle |
 | --- | --- | --- |
-| `metadata.uid` | Định danh nội bộ của entity trong Catalog | Để Catalog quản lý |
-| `metadata.etag` | Dấu phiên bản dùng trong API và đồng bộ | Để Catalog quản lý |
-| `backstage.io/managed-by-location` | Location trực tiếp quản lý/nạp entity | Kiểm tra nguồn đăng ký khi cần truy vết |
-| `backstage.io/managed-by-origin-location` | Location gốc dẫn đến entity trong luồng đăng ký | Dùng để hiểu nguồn gốc |
-| `backstage.io/orphan` | Đánh dấu entity đã mất các liên kết quản lý từ nguồn cha | Điều tra quan hệ nguồn và chính sách orphan |
+| `metadata.uid` | Internal entity identifier in the Catalog | Leave managed by Catalog |
+| `metadata.etag` | Version marker used in APIs and synchronization | Leave managed by Catalog |
+| `backstage.io/managed-by-location` | Direct location managing/ingesting the entity | Inspect registration source when tracing provenance |
+| `backstage.io/managed-by-origin-location` | Origin location leading to the entity in registration flows | Use to understand origin |
+| `backstage.io/orphan` | Marks entities that have lost management links from parent sources | Investigate source relations and orphan policy |
 
-`backstage.io/source-location` và `backstage.io/techdocs-ref` là ví dụ annotation phục vụ điều hướng/tích hợp có thể được khai báo trong descriptor. Chúng khác với annotation `managed-by-*` do Catalog quản lý.
+`backstage.io/source-location` and `backstage.io/techdocs-ref` are examples of navigation/integration annotations that can be declared in descriptors. They differ from `managed-by-*` annotations maintained by the Catalog.
 
-Không nên tự gán `metadata.uid`, `etag`, `managed-by-location` hoặc `backstage.io/orphan` trong file descriptor để làm thay đổi trạng thái Catalog. Nếu cần đổi nơi quản lý entity, hãy thực hiện qua quy trình đăng ký location/provider và kiểm tra nguồn dữ liệu.
+Never manually set `metadata.uid`, `etag`, `managed-by-location`, or `backstage.io/orphan` in a descriptor file to alter Catalog state. If you need to change where an entity is managed, do so via location/provider registration workflows and inspect the data source.
 
-## 6. Phân biệt lifecycle, processing status, orphan và runtime health
+## 6. Distinguishing Lifecycle, Processing Status, Orphan, and Runtime Health
 
-Từ “status” có thể chỉ nhiều ý nghĩa. Khi đọc trang entity, cần xác định status đang nói về lớp nào.
+The word "status" can carry several meanings. When reading an entity page, identify which layer a status refers to.
 
-| Khái niệm | Nguồn | Nó trả lời câu hỏi nào? | Có thể dùng để kết luận service đang khỏe? |
+| Concept | Source | What Question Does It Answer? | Can It Conclude a Service Is Healthy? |
 | --- | --- | --- | --- |
-| `spec.lifecycle` | Descriptor hoặc nguồn khai báo | Service đang ở giai đoạn nào trong vòng đời sản phẩm? | Không |
-| Catalog processing status/errors | Catalog backend | Entity có được nạp và xử lý thành công không? | Không |
-| `backstage.io/orphan` | Catalog stitching | Entity còn được nguồn cha giữ trong đồ thị quản lý không? | Không |
-| Runtime health / deployment status | Kubernetes, CI/CD, monitoring hoặc plugin | Ứng dụng, pipeline hoặc workload hiện hoạt động thế nào? | Có thể, trong phạm vi tín hiệu và thời điểm đo |
+| `spec.lifecycle` | Descriptor or declarative source | Which product lifecycle stage is the service in? | No |
+| Catalog processing status/errors | Catalog backend | Was the entity ingested and processed successfully? | No |
+| `backstage.io/orphan` | Catalog stitching | Is the entity still retained by a parent source in the management graph? | No |
+| Runtime health / deployment status | Kubernetes, CI/CD, monitoring, or plugins | How are the application, pipeline, or workload performing right now? | Potentially, within the signal's scope and timestamp |
 
-### 6.1 `spec.lifecycle` là phân loại do chủ sở hữu khai báo
+### 6.1 `spec.lifecycle` Is Owner-Declared Classification
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
   lifecycle: production
 ```
 
-Giá trị `production` mô tả component đã được đưa vào giai đoạn production và được duy trì theo quy ước của tổ chức. Nó không phải kết quả health check. Một service có thể có `lifecycle: production` trong khi deployment đang lỗi, database mất kết nối hoặc tỷ lệ lỗi tăng cao.
+The value `production` states that the component has reached production stage and is maintained per organizational convention. It is not a health check result. A service can have `lifecycle: production` while its deployment is failing, its database has lost connectivity, or its error rate is spiking.
 
-Ngược lại, một component có `lifecycle: experimental` vẫn có thể chạy ổn định trong môi trường thử nghiệm. Lifecycle hỗ trợ phân loại và quản trị vòng đời, không thay thế metric hay trạng thái triển khai.
+Conversely, a component with `lifecycle: experimental` may run reliably in a sandbox environment. Lifecycle supports classification and lifecycle governance, not replacing metrics or deployment status.
 
-### 6.2 Processing status phản ánh chu trình Catalog
+### 6.2 Processing Status Reflects the Catalog Cycle
 
-Catalog ingest và xử lý entity bất đồng bộ. Khi descriptor không đọc được, YAML không hợp lệ, reference hoặc processor gặp lỗi, Catalog có thể ghi nhận processing error. Với nhiều loại lỗi, final entity có thể chứa trường `status` để mô tả vấn đề; giao diện có thể hiển thị lỗi qua component như `EntityProcessingErrorsPanel`.
+The Catalog ingests and processes entities asynchronously. When a descriptor is unreadable, YAML is invalid, or references/processors fail, the Catalog can record a processing error. For many error types, the final entity may include a `status` field describing the issue; the UI can display errors via components like `EntityProcessingErrorsPanel`.
 
-Một điểm quan trọng: nếu lần processing mới thất bại, Catalog có thể giữ phiên bản final entity gần nhất đã xử lý thành công thay vì thay thế nó bằng một phiên bản lỗi. Vì vậy trang entity vẫn có thể mở được và hiển thị dữ liệu cũ trong khi trạng thái processing báo lỗi. “Entity còn xuất hiện” không đồng nghĩa “dữ liệu vừa được cập nhật thành công”.
+An important detail: if a new processing run fails, the Catalog may retain the latest successfully processed final entity rather than replacing it with a broken version. Therefore, the entity page may still open and show stale data while processing status reports an error. "Entity still appears" does not mean "data was just updated successfully".
 
-Khi điều tra, kiểm tra processing status/error, event/log của backend và thời điểm entity được cập nhật. Không tự suy ra processing thành công chỉ từ việc Catalog API trả về một entity.
+When investigating, inspect processing status/errors, backend events/logs, and the entity's update timestamp. Never assume processing succeeded merely because the Catalog API returns an entity.
 
-### 6.3 Orphan là trạng thái quan hệ quản lý
+### 6.3 Orphan Is a Management Relationship State
 
-Trong quá trình xử lý, Catalog theo dõi các liên kết nội bộ từ entity cha đến entity con mà processor phát ra. Nếu một entity con không còn được bất kỳ nguồn cha nào giữ lại, nó có thể trở thành orphan. Stitching sẽ thêm annotation:
+During processing, the Catalog tracks internal links from parent entities to child entities emitted by processors. If a child entity is no longer retained by any parent source, it can become orphaned. Stitching will add the annotation:
 
 ```yaml
 metadata:
@@ -274,138 +274,138 @@ metadata:
     backstage.io/orphan: 'true'
 ```
 
-Annotation này do Catalog thêm, không nên khai báo thủ công. Orphan không nhất thiết có nghĩa file bị xóa hoặc service đã ngừng chạy. Nó cho biết entity đã mất đường quản lý từ nguồn cha trong đồ thị Catalog và cần được xem xét.
+This annotation is added by the Catalog and should not be declared manually. Orphan does not necessarily mean the file was deleted or the service stopped running. It indicates the entity lost its management path from a parent source in the Catalog graph and needs review.
 
-Theo tài liệu Backstage, entity orphan có thể được giữ lại để xử lý hoặc tự động xóa theo cấu hình `catalog.orphanStrategy`; hành vi mặc định và cấu hình thực tế cần được kiểm tra theo phiên bản triển khai. Khi một entity bị orphan ngoài dự kiến, hãy tìm location cha, danh sách `targets`, provider hoặc processor đã từng phát ra entity đó.
+According to Backstage documentation, orphaned entities can be retained for inspection or automatically removed depending on `catalog.orphanStrategy` configuration; default behavior and actual configuration should be verified against your deployed version. When an entity becomes orphaned unexpectedly, locate the parent location, `targets` list, provider, or processor that previously emitted it.
 
-### 6.4 Runtime health thuộc hệ thống vận hành
+### 6.4 Runtime Health Belongs to Operational Systems
 
-Trạng thái pipeline, deployment, pod, error rate và latency thường thay đổi nhanh. Chúng nên đến từ CI/CD, Kubernetes hoặc hệ thống observability qua plugin/backend integration. Catalog có thể giữ các định danh ổn định để plugin biết cần truy vấn tài nguyên nào.
+Pipeline, deployment, pod, error rate, and latency states change rapidly. They should come from CI/CD, Kubernetes, or observability systems via plugins/backend integrations. The Catalog can hold stable identifiers so plugins know which resources to query.
 
-Ví dụ, annotation định danh workload có thể giúp plugin tìm namespace và deployment. Plugin sau đó gọi hệ thống runtime với quyền phù hợp và hiển thị thời điểm lấy dữ liệu. Không nên ghi một giá trị `status: healthy` thủ công vào descriptor để thay thế health check.
+For example, an annotation identifying a workload helps a plugin find the namespace and deployment. The plugin then queries the runtime system with appropriate permissions and displays when the data was fetched. Never write a manual `status: healthy` value in a descriptor to replace health checks.
 
-## 7. Ví dụ xử lý một thay đổi owner
+## 7. Example: Handling an Ownership Change
 
-Giả sử `invoice-api` được bàn giao từ `team-billing` sang `team-finance`. Descriptor là nguồn khai báo owner:
+Suppose `invoice-api` is handed over from `team-billing` to `team-finance`. The descriptor is the declarative source of the owner:
 
 ```yaml
 spec:
   owner: group:default/team-finance
 ```
 
-Luồng dự kiến:
+Expected flow:
 
-1. Nhóm quản trị tổ chức bảo đảm `group:default/team-finance` tồn tại trong Catalog, thường thông qua provider đồng bộ IdP.
-2. Chủ service tạo pull request cập nhật `spec.owner` trong repository.
-3. Reviewer xác nhận việc chuyển giao và merge thay đổi.
-4. Catalog phát hiện thay đổi, ingest và chạy processors.
-5. Processor tạo relation `ownedBy` tới `team-finance`; quan hệ ngược `ownerOf` xuất hiện trên Group tương ứng.
-6. Catalog stitching cập nhật final entity và API trả dữ liệu mới sau chu trình xử lý.
-7. Người dùng kiểm tra trang component và trang Group để xác nhận hai chiều quan hệ.
+1. The organization's administration team ensures `group:default/team-finance` exists in the Catalog, typically via an IdP sync provider.
+2. The service owner opens a pull request updating `spec.owner` in the repository.
+3. Reviewers confirm the handover and merge the change.
+4. The Catalog detects the change, ingests it, and runs processors.
+5. Processors generate an `ownedBy` relation to `team-finance`; the inverse `ownerOf` relation appears on the corresponding Group.
+6. Catalog stitching updates the final entity and the API serves the new data after the processing cycle.
+7. Users inspect both the component page and the Group page to confirm the bidirectional relations.
 
-Nếu entity Group chưa tồn tại hoặc ref sai namespace, quan hệ có thể không trỏ đến entity mà người dùng mong đợi. Cần kiểm tra cả khai báo owner và entity đích.
+If the Group entity does not exist yet or the ref has the wrong namespace, the relation may not point to the entity users expect. Inspect both the owner declaration and the target entity.
 
-**Đổi `spec.owner` không tự cấp quyền repository, quyền deploy hay quyền truy cập Kubernetes.** Quyền thực tế cần được thay đổi trong Git provider, CI/CD, cloud hoặc hệ thống identity theo quy trình riêng.
+**Changing `spec.owner` does not grant repository write access, deployment permissions, or Kubernetes access.** Actual permissions must be updated in Git providers, CI/CD, cloud, or identity systems through separate workflows.
 
-## 8. Xử lý các tình huống thường gặp
+## 8. Troubleshooting Common Scenarios
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to Inspect | Resolution Path |
 | --- | --- | --- |
-| `spec.owner` đúng nhưng trang không hiện owner như mong đợi | Entity ref và relation | Kiểm tra Group/User đích, namespace và processing error |
-| Component có `dependsOn` nhưng đồ thị không hiện dependency | Descriptor, processor và entity đích | Kiểm tra cú pháp ref, kind được hỗ trợ và final entity |
-| Group không liệt kê component dù component khai báo owner | Quan hệ ngược và processing | Đọc entity Group từ Catalog API, kiểm tra `ownerOf` |
-| Lifecycle là `production` nhưng service đang down | Runtime integration | Kiểm tra CI/CD, Kubernetes, monitoring; lifecycle không phải health |
-| Entity có `backstage.io/orphan: 'true'` | Nguồn cha/provider/processor | Tìm nơi từng phát ra entity và xác nhận có nên đăng ký lại hay xóa |
-| Entity vẫn hiển thị nhưng có processing error | Processing status | Kiểm tra lỗi ingest/processor, nguồn Git và phiên bản final gần nhất |
-| Relation vẫn trỏ tới owner cũ sau khi merge PR | Ingestion và processing delay | Kiểm tra lần đồng bộ gần nhất, event/log và entity API |
+| `spec.owner` is right, but page does not show expected owner | Entity ref and relations | Check target Group/User, namespace, and processing errors |
+| Component has `dependsOn`, but graph shows no dependency | Descriptor, processors, and target entity | Check ref syntax, supported kinds, and final entity |
+| Group does not list component even though component declares owner | Inverse relations and processing | Read the Group entity from the Catalog API; inspect `ownerOf` |
+| Lifecycle is `production`, yet service is down | Runtime integrations | Check CI/CD, Kubernetes, monitoring; lifecycle is not health |
+| Entity has `backstage.io/orphan: 'true'` | Parent source/provider/processor | Find what previously emitted the entity and decide whether to re-register or remove |
+| Entity still appears, yet shows a processing error | Processing status | Inspect ingest/processor errors, Git source, and latest final version |
+| Relation still points to old owner after PR merge | Ingestion and processing delay | Check last sync time, events/logs, and entity API |
 
-### Quy trình điều tra theo lớp
+### Layered Investigation Flow
 
 ```mermaid
 flowchart TD
-  START["Thông tin trên trang entity không đúng"] --> SOURCE["Kiểm tra descriptor / nguồn có thẩm quyền"]
-  SOURCE --> VALID{"Dữ liệu khai báo đúng?"}
-  VALID -- "Không" --> FIX["Sửa nguồn và review"]
-  VALID -- "Có" --> PROC["Kiểm tra ingestion, processors và processing errors"]
-  PROC --> ERR{"Có lỗi hoặc chưa xử lý?"}
-  ERR -- "Có" --> REPAIR["Sửa nguồn/provider/processor; chờ xử lý lại"]
-  ERR -- "Không" --> REL["Đọc final entity và relations qua Catalog API"]
-  REL --> EXPECT{"Relations đúng?"}
-  EXPECT -- "Không" --> REF["Kiểm tra entity ref, kind, namespace và custom processor"]
-  EXPECT -- "Có" --> RUNTIME["Nếu cần health, truy vấn CI/CD / runtime / monitoring"]
+  START["Information on entity page is wrong"] --> SOURCE["Check descriptor / authoritative source"]
+  SOURCE --> VALID{"Declared data correct?"}
+  VALID -- "No" --> FIX["Fix source and review"]
+  VALID -- "Yes" --> PROC["Check ingestion, processors, and processing errors"]
+  PROC --> ERR{"Errors or pending processing?"}
+  ERR -- "Yes" --> REPAIR["Fix source/provider/processor; wait for re-processing"]
+  ERR -- "No" --> REL["Read final entity and relations via Catalog API"]
+  REL --> EXPECT{"Relations accurate?"}
+  EXPECT -- "No" --> REF["Check entity ref, kind, namespace, and custom processors"]
+  EXPECT -- "Yes" --> RUNTIME["If health is needed, query CI/CD / runtime / monitoring"]
   FIX --> PROC
   REPAIR --> REL
   REF --> PROC
 ```
 
-Quy trình này giữ việc sửa chữa ở đúng nơi chịu trách nhiệm: metadata nguồn được sửa trong nguồn; lỗi đồng bộ được xử lý ở provider/processor; runtime health được lấy từ hệ thống vận hành.
+This workflow keeps fixes in the right place of responsibility: source metadata is fixed at the source; sync errors are handled in providers/processors; runtime health is fetched from operational systems.
 
-## 9. Kiểm tra entity bằng Catalog API
+## 9. Inspecting Entities via the Catalog API
 
-Khi debug, hãy đọc entity cuối cùng qua Catalog API hoặc giao diện developer portal. API thường được dùng qua endpoint dạng `/api/catalog/entities/by-name/{kind}/{namespace}/{name}`; đường dẫn và quyền truy cập có thể khác theo cấu hình triển khai.
+When debugging, read the final entity via the Catalog API or developer portal UI. The API is commonly accessed at `/api/catalog/entities/by-name/{kind}/{namespace}/{name}`; exact paths and access permissions may vary by deployment configuration.
 
-Khi đọc response, tập trung vào:
+When reading the response, focus on:
 
-- `metadata.name` và `metadata.namespace`: entity có đúng định danh không?
-- `metadata.annotations`: annotation nào do descriptor khai báo, annotation nào do Catalog quản lý?
-- `spec`: các trường nguồn như `owner`, `lifecycle`, `system`, `dependsOn` có đúng không?
-- `relations`: Catalog đã tạo quan hệ nào và `targetRef` đang trỏ tới đâu?
-- `status`: có processing error hoặc cảnh báo nào không?
+- `metadata.name` and `metadata.namespace`: does the entity have the right identity?
+- `metadata.annotations`: which annotations were declared in the descriptor versus managed by the Catalog?
+- `spec`: are source fields like `owner`, `lifecycle`, `system`, and `dependsOn` accurate?
+- `relations`: which relations did the Catalog create and where does `targetRef` point?
+- `status`: are there any processing errors or warnings?
 
-Ví dụ truy vấn kiểm tra owner và relation:
+Example query to check owner and relations:
 
 ```bash
 curl -H "Authorization: Bearer $CATALOG_TOKEN" \
   "https://portal.example.com/api/catalog/entities/by-name/component/default/invoice-api"
 ```
 
-Đây là ví dụ minh họa; API base URL, authentication và quyền đọc Catalog phụ thuộc môi trường. Không đưa token thật vào shell history hoặc tài liệu.
+This is an illustrative example; API base URL, authentication, and Catalog read permissions depend on your environment. Never put real tokens in shell history or documentation.
 
-Có thể kiểm tra entity đích bằng cách truy vấn `group/default/team-billing`, `system/default/billing` hoặc resource tương ứng. Khi quan hệ có `targetRef` nhưng entity đích không được tìm thấy, hãy kiểm tra quá trình đăng ký và đồng bộ entity đó.
+You can check target entities by querying `group/default/team-billing`, `system/default/billing`, or the corresponding resource. When a relation has a `targetRef` whose target entity cannot be found, inspect the registration and sync process for that entity.
 
-## 10. Nguyên tắc thiết kế dữ liệu Catalog
+## 10. Catalog Data Design Principles
 
-1. **Giữ descriptor là hợp đồng khai báo:** chỉ đưa dữ liệu có chủ quản và có quy trình cập nhật rõ ràng vào nguồn.
-2. **Dùng trường `spec` đúng ngữ nghĩa:** `owner` cho trách nhiệm, `lifecycle` cho vòng đời, `dependsOn` cho phụ thuộc; không dùng một trường để biểu diễn nhiều ý nghĩa.
-3. **Để Catalog tạo relations:** khai báo reference ở nguồn và để processor/stitching tạo đồ thị.
-4. **Không tự ghi metadata quản lý:** UID, ETag, managed-by và orphan marker do Catalog quản lý.
-5. **Tách processing status khỏi runtime health:** xử lý Catalog lỗi không chứng minh ứng dụng lỗi; processing thành công cũng không chứng minh ứng dụng khỏe.
-6. **Sử dụng plugin cho dữ liệu biến động nhanh:** pipeline, deployment và metric cần được truy vấn từ hệ thống có thẩm quyền.
-7. **Theo dõi độ mới:** biết lần đồng bộ và lần lấy dữ liệu gần nhất để người dùng hiểu giá trị đang xem.
-8. **Không dùng owner để cấp quyền ngầm:** authorization phải được kiểm tra ở backend và hệ thống đích.
+1. **Keep the descriptor as a declarative contract:** put only governed data with clear update workflows into the source.
+2. **Use `spec` fields with proper semantics:** `owner` for responsibility, `lifecycle` for lifecycle stage, `dependsOn` for dependencies; do not overload one field with multiple meanings.
+3. **Let the Catalog generate relations:** declare references at the source and let processors/stitching build the graph.
+4. **Do not manually set managed metadata:** UID, ETag, managed-by, and orphan markers are managed by the Catalog.
+5. **Separate processing status from runtime health:** a Catalog processing failure does not prove the app is down; successful processing does not prove the app is healthy.
+6. **Use plugins for fast-changing data:** pipelines, deployments, and metrics should be queried from authoritative operational systems.
+7. **Track data freshness:** know the last sync and fetch timestamps so users understand the currency of displayed values.
+8. **Never use owner for implicit permissions:** authorization must be enforced on the backend and target systems.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-**Bối cảnh:** nhóm Billing có `invoice-api`, API `invoice-api`, API `customer-api`, Group `team-billing`, System `billing` và Resource `invoice-db`. Bạn cần mô hình hóa quan hệ và giải thích những gì Backstage tự tạo.
+**Context:** the Billing team has `invoice-api`, API `invoice-api`, API `customer-api`, Group `team-billing`, System `billing`, and Resource `invoice-db`. You need to model their relations and explain what Backstage generates automatically.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết descriptor cho Component `invoice-api` với `owner`, `system`, `providesApis`, `consumesApis`, `dependsOn` và `lifecycle`.
-2. Viết descriptor tối thiểu cho các entity Group, System, API và Resource được tham chiếu để các `targetRef` có entity tương ứng.
-3. Liệt kê relations mà bạn kỳ vọng ở Component và quan hệ ngược trên Group, System, API, Resource.
-4. Giải thích vì sao `lifecycle: production` không thể dùng làm bằng chứng deployment khỏe.
-5. Mô tả cách điều tra nếu Catalog hiển thị processing error hoặc annotation `backstage.io/orphan`.
+1. Write a descriptor for Component `invoice-api` with `owner`, `system`, `providesApis`, `consumesApis`, `dependsOn`, and `lifecycle`.
+2. Write minimal descriptors for the referenced Group, System, API, and Resource entities so every `targetRef` has a matching entity.
+3. List the relations you expect on the Component and the inverse relations on Group, System, API, and Resource.
+4. Explain why `lifecycle: production` cannot be used as proof of a healthy deployment.
+5. Describe how to investigate if the Catalog shows a processing error or the `backstage.io/orphan` annotation.
 
-**Tiêu chí hoàn thành:** người học phân biệt được trường khai báo với relation đã xử lý; giải thích được chiều relation và `targetRef`; không ghi relations/orphan marker vào descriptor; biết nơi xem processing errors và nơi lấy runtime health.
+**Completion criteria:** learners can distinguish declared fields from processed relations; explain relation directions and `targetRef`; never write `relations`/orphan markers into descriptors; and know where to inspect processing errors versus where to retrieve runtime health.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao `spec.owner` và relation `ownedBy` liên quan nhưng không phải cùng một trường?
-2. Khi `invoice-api` khai báo `spec.dependsOn`, Catalog xử lý dữ liệu đó như thế nào?
-3. `ownerOf` xuất hiện ở entity nào khi component có `ownedBy` tới Group?
-4. `spec.lifecycle: production` có thể xác nhận deployment hiện tại thành công không? Vì sao?
-5. Annotation `backstage.io/orphan` được tạo khi nào và nên được xử lý ra sao?
-6. Vì sao entity có thể vẫn xuất hiện trên trang dù lần processing gần nhất gặp lỗi?
-7. Nếu muốn bổ sung một loại relation nội bộ, cần mở rộng ở lớp nào?
+1. Why are `spec.owner` and the `ownedBy` relation connected yet not the same field?
+2. When `invoice-api` declares `spec.dependsOn`, how does the Catalog process that data?
+3. On which entity does `ownerOf` appear when a component has `ownedBy` pointing to a Group?
+4. Can `spec.lifecycle: production` confirm that the current deployment succeeded? Why or why not?
+5. When is the `backstage.io/orphan` annotation created, and how should it be handled?
+6. Why can an entity still appear on a page even when the latest processing run failed?
+7. If you want to add an internal relation type, which layer needs to be extended?
 
-**Gợi ý:** `spec` là dữ liệu nguồn; processor phát relation; quan hệ ngược thể hiện từ entity đích; lifecycle là phân loại vòng đời; orphan được stitching đánh dấu khi entity mất các liên kết quản lý; Catalog có thể giữ final entity thành công gần nhất khi lần xử lý mới lỗi; relation tùy chỉnh cần cơ chế processor/mô hình được hỗ trợ.
+**Hints:** `spec` is source data; processors emit relations; inverse relations appear on the target entity; lifecycle is a lifecycle classification; orphan is added by stitching when an entity loses management links; the Catalog can keep the last successful final entity when new processing fails; custom relations require a supported processor/model extension mechanism.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — các trường khai báo, quan hệ và phần chỉ đọc của entity.
-- [Backstage – Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/) — ngữ nghĩa và chiều của các relation chuẩn.
-- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, errors, stitching và orphaning.
-- [Backstage – Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — annotation do Catalog quản lý và annotation tích hợp.
-- [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — đọc entity cuối cùng từ Catalog API.
+- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — declared fields, relations, and read-only entity sections.
+- [Backstage – Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/) — semantics and directions of standard relations.
+- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, errors, stitching, and orphaning.
+- [Backstage – Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — Catalog-managed annotations and integration annotations.
+- [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — reading final entities from the Catalog API.
 
-Ví dụ trong bài mô tả mô hình Catalog phổ biến. Hành vi của processor, provider, orphan cleanup, API và plugin tùy chỉnh cần được đối chiếu với phiên bản Backstage cùng cấu hình thực tế của tổ chức.
+Examples in this lesson illustrate the standard Catalog model. Behavior of processors, providers, orphan cleanup, APIs, and custom plugins should be verified against your organization's deployed Backstage version and configuration.

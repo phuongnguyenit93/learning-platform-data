@@ -1,22 +1,22 @@
-# Classic shared-file-system và JDBC master/slave với cơ chế khóa
+# Classic Shared-File-System and JDBC Master/Slave with Locking Mechanisms
 
-> **Chương:** Sẵn sàng cao  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu ActiveMQ Classic/Artemis trong giao tiếp Java/JMS bất đồng bộ.  
-> **Phạm vi trực tiếp:** Hai mô hình HA **master/slave dùng chung persistence store của ActiveMQ Classic**: **KahaDB trên shared file system** và **pure JDBC persistence trên database chung**, với các cơ chế **shared file lock, database lock, database lease**. Mọi cấu hình trong bài thuộc **Classic `activemq.xml`**, **không phải Artemis `broker.xml`**.
+> **Chapter:** High Availability  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring ActiveMQ Classic/Artemis in asynchronous Java/JMS communication.  
+> **Direct Scope:** Two **shared-persistence-store master/slave HA models of ActiveMQ Classic**: **KahaDB on a shared file system** and **pure JDBC persistence on a shared database**, with **shared file lock, database lock, and database lease** mechanisms. All configurations in this lesson belong to **Classic `activemq.xml`**, **not Artemis `broker.xml`**.
 
-## 1. Bài toán: ActiveMQ Classic A chết, B phải tiếp quản cùng backlog
+## 1. The Problem: ActiveMQ Classic A Dies, B Must Take Over the Same Backlog
 
-Dịch vụ đơn hàng gửi command `ShipOrder(orderId=ORD-100)` tới queue `ha.demo.orders`. Broker A đang active, broker B đã khởi động standby. Sau khi producer gửi message persistent và commit thành công, nhưng trước khi consumer ACK, host A chết.
+An order service sends the command `ShipOrder(orderId=ORD-100)` to the `ha.demo.orders` queue. Broker A is active; broker B is already started in standby. After the producer sends a persistent message and commits successfully, but before the consumer ACKs, host A dies.
 
-Hệ thống cần:
+The system needs:
 
-1. **Tối đa một broker active** có quyền ghi cùng message store trong mọi thời điểm.
-2. Broker B tiếp quản và đọc **chính dữ liệu queue đã được A commit** mà không cần producer phát lại toàn bộ backlog.
-3. Client Java thử kết nối các endpoint A/B, không chỉ một IP cố định.
-4. Sau failover, broker A quay lại sẽ **chờ khóa** thay vì tự động giành vai active từ B.
-5. Nếu có network partition/storage issue, cơ chế khóa và **fencing** không cho hai broker cùng sửa dữ liệu.
+1. **At most one active broker** permitted to write to the same message store at any given time.
+2. Broker B to take over and read the **exact queue data already committed by A** without requiring producers to replay the entire backlog.
+3. Java clients to try connecting to both endpoints A/B, rather than a single fixed IP.
+4. After failover, if broker A comes back, it **waits for the lock** rather than automatically seizing the active role from B.
+5. If a network partition/storage issue occurs, locking and **fencing** prevent both brokers from modifying data simultaneously.
 
-Hai mô hình giải quyết thông qua **một nguồn dữ liệu được chia sẻ**:
+Both models solve this via **a single shared data source**:
 
 ~~~mermaid
 flowchart TD
@@ -26,80 +26,80 @@ flowchart TD
     B --> L
     L -->|Shared KahaDB| FS[("Shared filesystem + file lock")]
     L -->|Pure JDBC| DB[("Shared database + lock/lease")]
-    L --> AC["Một ACTIVE: nhận connections, send, ACK"]
-    L --> ST["Các STANDBY: chờ quyền sử dụng store"]
+    L --> AC["One ACTIVE: accepts connections, send, ACK"]
+    L --> ST["STANDBYs: wait for permission to use store"]
 ~~~
 
-**Không phải active/active:** Nhiều broker có thể chạy process nhưng **chỉ một broker** nắm quyền làm master và phục vụ client; thêm standby **không tăng throughput** của một queue hay một message store.
+**Not active/active:** Multiple broker processes may be running, but **only one broker** holds the master role and serves clients; adding standby nodes **does not increase throughput** of a single queue or message store.
 
-**Không phải tự động sao chép dữ liệu giữa hai đĩa:** KahaDB shared FS và pure JDBC đều phụ thuộc vào **một backing store chung**. Nếu SAN/database đó mất hoàn toàn, cả A và B có thể không hoạt động. Độ sẵn sàng của broker không thay thế HA/backup của tầng lưu trữ.
+**Not automatic data replication between two disks:** Both KahaDB shared FS and pure JDBC rely on **a single shared backing store**. If that SAN/database goes completely down, both A and B may become unavailable. Broker availability does not replace HA/backup for the storage layer.
 
-### Mục tiêu
+### Objectives
 
-Người học có thể cấu hình hai broker, hiểu *acquire lock → active → keepalive → mất lock → takeover*, dùng Failover Transport trong Classic OpenWire client, kiểm chứng message tồn tại qua failover và đánh giá các lỗi split-brain, stale lock, lease, DB downtime.
+Learners will be able to configure two brokers, understand *acquire lock → active → keepalive → lock loss → takeover*, use Failover Transport in a Classic OpenWire client, verify message survival across failover, and evaluate split-brain, stale lock, lease, and DB downtime failures.
 
-## 2. Cơ chế chung: ai giữ storage lock thì được active
+## 2. Common Mechanism: Whoever Holds the Storage Lock Becomes Active
 
-### 2.1. Vòng đời của master/slave
+### 2.1. Master/Slave Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> STARTING
-    STARTING --> ACTIVE: Acquire lock thành công
-    STARTING --> WAITING: Lock bị giữ
-    WAITING --> ACTIVE: Acquire lock sau khi owner cũ rời đi
-    ACTIVE --> STOPPING: Shutdown hoặc phát hiện mất lock
-    WAITING --> STOPPING: Operator dừng standby
+    STARTING --> ACTIVE: Acquire lock succeeds
+    STARTING --> WAITING: Lock is held
+    WAITING --> ACTIVE: Acquire lock after old owner leaves
+    ACTIVE --> STOPPING: Shutdown or lock loss detected
+    WAITING --> STOPPING: Operator stops standby
     STOPPING --> [*]
 ~~~
 
-Một broker chỉ trở thành **active** khi cơ chế lưu trữ cho phép nó nắm quyền. Các broker khác chờ trong vòng thử lấy khóa; khi active dừng sạch và nhả khóa, một standby lấy khóa rồi khôi phục store và mở transport connector. Khi active chết bất thường, thời gian khóa được giải phóng/hết lease còn phụ thuộc OS, FS/DB, network và thời gian phát hiện lỗi.
+A broker only becomes **active** when the storage mechanism grants it ownership. Other brokers wait in a loop retrying lock acquisition; when the active shuts down cleanly and releases the lock, a standby acquires the lock, recovers the store, and opens its transport connector. When the active crashes unexpectedly, the time until the lock is released or the lease expires depends on the OS, FS/DB, network, and failure detection time.
 
-| Trạng thái | Quyền đối với shared store | OpenWire client thấy gì? |
+| State | Permission on Shared Store | What the OpenWire Client Sees |
 |---|---|---|
-| **ACTIVE/master** | Quyền đọc/ghi và commit hợp lệ | Listener/transport connector hoạt động |
-| **STANDBY/slave** | Chưa được phép làm writer | Không phục vụ kết nối JMS như một active |
-| **FAILOVER** | Owner cũ mất quyền, standby tranh khóa | Client bị gián đoạn rồi thử endpoint khác |
-| **STORAGE OUTAGE** | Không bảo đảm broker nào đọc/ghi an toàn | Có thể **không có active nào**, dù các process còn chạy |
+| **ACTIVE/master** | Valid read/write and commit permission | Listener/transport connector is active |
+| **STANDBY/slave** | Not yet allowed to act as writer | Does not serve JMS connections as an active |
+| **FAILOVER** | Old owner loses permission, standby competes for lock | Client experiences interruption and tries other endpoint |
+| **STORAGE OUTAGE** | No broker guaranteed safe read/write | There may be **no active at all**, even while processes remain running |
 
-Từ **ActiveMQ Classic 5.7**, persistence adapter có cơ chế **pluggable storage lockers**. Thông thường **KahaDB** dùng `shared-file-locker` và **pure JDBC** dùng `database-locker`; có thể chọn `lease-database-locker` khi yêu cầu phù hợp. *Locker* là phần quyết định quyền writer; *persistence adapter* là phần lưu message. Thay locker **không tự chuyển message sang backend khác**.
+Since **ActiveMQ Classic 5.7**, persistence adapters feature **pluggable storage lockers**. Typically **KahaDB** uses `shared-file-locker` and **pure JDBC** uses `database-locker`; `lease-database-locker` can be chosen when requirements warrant it. The *locker* determines writer ownership; the *persistence adapter* stores the messages. Changing the locker **does not automatically move messages to a different backend**.
 
-### 2.2. Không nhầm storage lock với JMS consumer lock
+### 2.2. Do Not Confuse a Storage Lock with a JMS Consumer Lock
 
-- **File lock/DB lease** bảo vệ **quyền của cả broker đối với message store**.
-- **Exclusive consumer** bảo vệ **quyền phân phối từ queue tới consumer**.
-- **JMS commit/ACK** đánh dấu trạng thái một message được gửi/nhận.
-- **DB transaction/idempotency của ứng dụng** bảo vệ tác động nghiệp vụ.
+- **File lock/DB lease** protects **the entire broker's ownership over the message store**.
+- **Exclusive consumer** protects **delivery ownership from a queue to a consumer**.
+- **JMS commit/ACK** marks the state of a sent/received message.
+- **Application DB transaction/idempotency** protects the business effect.
 
-Storage lock đúng **không** có nghĩa consumer không bao giờ nhận một message hai lần. Khi A ngừng giữa DB commit và JMS ACK, B có thể redeliver một message mà ứng dụng đã thực hiện side effect. Broker HA không tạo exactly-once ở tầng DB/API.
+A proper storage lock does **not** mean a consumer will never receive a message twice. If A stops between a DB commit and a JMS ACK, B may redeliver a message whose side effect the application already executed. Broker HA does not create exactly-once semantics at the DB/API layer.
 
-## 3. Classic shared-file-system master/slave với KahaDB
+## 3. Classic Shared-File-System Master/Slave with KahaDB
 
-### 3.1. Shared directory phải thực sự là một backing store
+### 3.1. The Shared Directory Must Truly Be a Single Backing Store
 
-Hai broker phải truy cập **cùng KahaDB directory** trên SAN hoặc distributed/shared filesystem:
+Both brokers must access the **same KahaDB directory** on a SAN or distributed/shared filesystem:
 
 ~~~text
 broker-a:/srv/activemq-ha/kahadb ──┐
-                                   ├── CÙNG filesystem vật lý
+                                   ├── SAME physical filesystem
 broker-b:/srv/activemq-ha/kahadb ──┘
 ~~~
 
-Hai ổ local trên hai host có cùng chuỗi đường dẫn **không phải shared storage**. Trong trường hợp đó, mỗi broker có thể chiếm khóa riêng của chính nó và trở thành hai active với dữ liệu lệch nhau.
+Two local disks on two hosts with the same path string are **not shared storage**. In that case, each broker can acquire its own private lock and become two active brokers with diverging data.
 
-Yêu cầu quan trọng:
+Critical requirements:
 
-1. Distributed file locking hỗ trợ đúng cơ chế lock Java/Classic sử dụng giữa **hai host khác nhau**.
-2. Hệ thống tệp thực hiện nhất quán metadata/data, không cache làm hai host nhận định lock sai.
-3. Lock của active được nhả hoặc có cơ chế timeout phù hợp khi process/host chết.
-4. Storage và orchestrator có thể **fence active cũ** khi nó mất lock hoặc truy cập storage không an toàn.
-5. Snapshot/backup nhất quán và HA của chính shared filesystem được kiểm thử.
+1. Distributed file locking properly supports the lock mechanism used by Java/Classic across **two different hosts**.
+2. The filesystem maintains metadata/data consistency without caching that causes two hosts to misread lock state.
+3. The active node's lock is released or has an appropriate timeout when the process/host dies.
+4. Storage and the orchestrator can **fence the old active** when it loses its lock or accesses storage unsafely.
+5. Consistent snapshots/backups and HA of the shared filesystem itself are tested.
 
-Tài liệu Apache cảnh báo: một số triển khai **OCFS2** không hỗ trợ flock/POSIX lock mà Java mong đợi; với **NFSv3**, lock có thể treo sau client crash làm standby không lên. **NFSv4** có lease mechanism, nhưng không tự động bảo đảm an toàn với mọi server/mount/version. Hãy kiểm thử thực tế trên đúng OS, JVM, FS driver và storage.
+Apache documentation warns: some **OCFS2** implementations do not support the flock/POSIX locks Java expects; with **NFSv3**, locks can hang after a client crash, preventing the standby from taking over. **NFSv4** has a lease mechanism, yet does not automatically guarantee safety across every server/mount/version. Always test on the exact OS, JVM, FS driver, and storage.
 
-### 3.2. Cấu hình KahaDB + shared-file-locker
+### 3.2. KahaDB + `shared-file-locker` Configuration
 
-Trong ActiveMQ Classic `conf/activemq.xml`, phần cấu hình persistence **bên trong `<broker xmlns="http://activemq.apache.org/schema/core">`**:
+In ActiveMQ Classic `conf/activemq.xml`, the persistence configuration **inside `<broker xmlns="http://activemq.apache.org/schema/core">`**:
 
 ~~~xml
 <persistenceAdapter>
@@ -117,7 +117,7 @@ Trong ActiveMQ Classic `conf/activemq.xml`, phần cấu hình persistence **bê
 </transportConnectors>
 ~~~
 
-Trên **broker A**, phần thẻ bao quanh có các thuộc tính:
+On **broker A**, the surrounding element has attributes:
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -125,23 +125,23 @@ Trên **broker A**, phần thẻ bao quanh có các thuộc tính:
         persistent="true"
         schedulerSupport="false"
         deleteAllMessagesOnStartup="false">
-    <!-- Đặt persistenceAdapter/transportConnectors tại đây -->
+    <!-- Place persistenceAdapter/transportConnectors here -->
 </broker>
 ~~~
 
-Đây là **các mảnh XML để chèn vào XBean/Spring cấu hình đã có**, không phải hai thẻ broker để copy nguyên văn vào cùng file. Root `<beans>`, security, namespace, management và các thành phần khác phải giữ nguyên. Classic có yêu cầu thứ tự một số child elements theo XSD; đối chiếu file mẫu đúng phiên bản.
+These are **XML fragments to insert into an existing XBean/Spring configuration**, not two broker elements to copy verbatim into the same file. The root `<beans>`, security, namespaces, management, and other components must remain intact. Classic enforces element ordering for some child elements per XSD; verify against the sample file for your exact version.
 
-Ý nghĩa:
+Meaning:
 
-- `directory` là **đường dẫn cùng backing shared FS** mà cả hai node dùng.
-- `lockAcquireSleepInterval="5000"`: standby chờ khoảng 5 giây giữa các lần thử lấy lock. Không phải cam kết RTO = 5 giây.
-- `lockKeepAlivePeriod="10000"`: active kiểm tra tính hợp lệ của shared-file lock. **Không nên đặt bằng 0**; tài liệu Classic cảnh báo sửa/xóa lock file khi keepalive tắt có thể dẫn đến **hai master, KahaDB corruption**.
-- `persistent="true"` và gửi message `DeliveryMode.PERSISTENT` giúp message bền vững khi store đáng tin.
-- `deleteAllMessagesOnStartup="false"` quan trọng: cấu hình true có thể xóa dữ liệu mà standby cần khôi phục khi takeover.
+- `directory` is the **path to the same shared backing FS** used by both nodes.
+- `lockAcquireSleepInterval="5000"`: standby waits ~5 seconds between lock acquisition attempts. Not a guarantee of RTO = 5 seconds.
+- `lockKeepAlivePeriod="10000"`: active verifies the validity of the shared-file lock. **Do not set to 0**; Classic documentation warns that modifying/deleting the lock file while keepalive is off can result in **two masters and KahaDB corruption**.
+- `persistent="true"` combined with sending `DeliveryMode.PERSISTENT` messages makes messages durable when the store is reliable.
+- `deleteAllMessagesOnStartup="false"` is critical: setting true can wipe data that the standby needs to recover on takeover.
 
-### 3.3. Broker B và giới hạn của bài thử một máy
+### 3.3. Broker B and Limitations of Single-Host Testing
 
-B có **cùng** KahaDB directory và locker, nhưng tên node riêng:
+B has the **same** KahaDB directory and locker, but its own node name:
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -149,61 +149,61 @@ B có **cùng** KahaDB directory và locker, nhưng tên node riêng:
         persistent="true"
         schedulerSupport="false"
         deleteAllMessagesOnStartup="false">
-    <!-- Cùng KahaDB /srv/activemq-ha/kahadb -->
-    <!-- OpenWire trên host broker-b -->
+    <!-- Same KahaDB /srv/activemq-ha/kahadb -->
+    <!-- OpenWire on host broker-b -->
 </broker>
 ~~~
 
-Nếu A/B trên **hai host**, cả hai có thể dùng port 61616. Nếu thử hai instance trên **một host**, phải tách các cổng (ví dụ 61616 và 61617), JMX/management port, process data phụ trợ, nhưng vẫn trỏ **một store dùng chung**. Hai process cùng host chỉ giúp quan sát locking; **không** kiểm chứng host-level HA.
+If A/B are on **two hosts**, both can use port 61616. If testing two instances on **one host**, you must separate ports (e.g., 61616 and 61617), JMX/management ports, and auxiliary process data, while still pointing to **one shared store**. Two processes on the same host only let you observe locking; they **do not** verify host-level HA.
 
-**Scheduler:** Với ActiveMQ Classic, scheduled-job state không nhất thiết nằm trong chính persistence adapter. Nếu dùng `schedulerSupport="true"`, cần cấu hình đường `dataDirectory`/scheduler store phù hợp trên shared storage, kiểm chứng scheduled messages tồn qua takeover. Ví dụ lab **tắt scheduler** để không khiến node A/B dùng hai scheduler data directory độc lập.
+**Scheduler:** With ActiveMQ Classic, scheduled-job state does not necessarily live inside the persistence adapter itself. If using `schedulerSupport="true"`, configure an appropriate `dataDirectory`/scheduler store path on shared storage and verify scheduled messages survive takeover. The lab example **disables the scheduler** to avoid nodes A/B using two independent scheduler data directories.
 
-### 3.4. Ma trận sự cố file lock
+### 3.4. File Lock Failure Matrix
 
-| Sự cố | Hành vi đúng | Nguy cơ / điều cần xác minh |
+| Incident | Correct Behavior | Risk / What to Verify |
 |---|---|---|
-| Master dừng sạch | Nhả lock, standby lấy khóa và phục hồi KahaDB | Store còn nguyên, một OpenWire connector active |
-| Master process bị kill | OS/FS phải giải phóng lock hợp lệ | Stale lock kéo dài RTO |
-| Thay/xóa file lock bằng tay | **Không được phép** trong quy trình thường | Hai broker có thể cùng active và ghi hỏng store |
-| NFS lock không được hỗ trợ đúng | Failover không an toàn | Split-brain, corruption hoặc standby chờ mãi |
-| Shared filesystem chết | Không broker nào truy xuất dữ liệu an toàn | Shared storage là failure domain chung |
-| Master mất kết nối storage nhưng còn kết nối client | Master phải dừng/fence đúng cách | Side effect cũ tiếp tục trong khi standby mới hoạt động |
+| Master stops cleanly | Releases lock, standby acquires lock and recovers KahaDB | Store intact, one OpenWire connector active |
+| Master process is killed | OS/FS must validly release lock | Stale lock increases RTO |
+| Manually modifying/deleting lock file | **Not permitted** in normal operations | Both brokers can become active simultaneously and corrupt store |
+| NFS locks not properly supported | Failover is unsafe | Split-brain, corruption, or standby waits forever |
+| Shared filesystem dies | Neither broker can safely access data | Shared storage is a common failure domain |
+| Master loses storage connectivity but retains client connections | Master must stop/fence properly | Old side effects continue while new standby operates |
 
-**Không dùng thao tác xóa KahaDB lock file để “ép failover”.** Nếu standby chờ quá lâu, điều tra owner lock, mount status, broker logs và tình trạng master cũ đã thực sự bị fence hay chưa.
+**Never delete the KahaDB lock file to "force failover".** If the standby waits too long, investigate the lock owner, mount status, broker logs, and whether the old master has truly been fenced.
 
-## 4. Classic JDBC master/slave: pure JDBC persistence và database lock
+## 4. Classic JDBC Master/Slave: Pure JDBC Persistence and Database Lock
 
-### 4.1. JDBC store là nơi chứa message, không chỉ giữ khóa
+### 4.1. The JDBC Store Holds Messages, Not Just Locks
 
-Trong mô hình **pure JDBC master/slave**, cả A/B dùng **cùng JDBC persistence adapter** trỏ tới **cùng DB schema/tables** chứa message/queue state. Broker nắm được database lock/lease mới được active. So với KahaDB shared FS, JDBC phải đi qua driver/SQL transactions, database server, WAL/redo logs và đôi khi network round trips.
+In the **pure JDBC master/slave** model, both A/B use the **same JDBC persistence adapter** pointing to the **same DB schema/tables** holding message/queue state. Only the broker holding the database lock/lease becomes active. Compared to shared-FS KahaDB, JDBC traverses driver/SQL transactions, the database server, WAL/redo logs, and sometimes network round trips.
 
-**Đừng nhầm với KahaDB + database lease locker:** có thể dùng DB *chỉ để bầu master* nhưng vẫn lưu message bằng KahaDB; đó là mô hình kết hợp khác. Phần này dùng **jdbcPersistenceAdapter** để lưu thực sự trong RDBMS.
+**Do not confuse this with KahaDB + database lease locker:** you can use a DB *only to elect the master* while still storing messages in KahaDB; that is a different hybrid model. This section uses **`jdbcPersistenceAdapter`** to actually store messages in the RDBMS.
 
-### 4.2. Chuẩn bị database riêng cho một HA group
+### 4.2. Preparing a Dedicated Database for an HA Group
 
-Ví dụ PostgreSQL lab:
+PostgreSQL lab example:
 
 ~~~sql
--- Chạy ở kết nối quản trị; không tạo DB bên trong SQL transaction.
+-- Run on an admin connection; do not create a DB inside a SQL transaction.
 CREATE ROLE amq_ha LOGIN PASSWORD 'lab-only-password';
 CREATE DATABASE amq_ha OWNER amq_ha;
 ~~~
 
-Chỉ sử dụng literal password trong lab; production cần TLS, secret injection, quyền tối thiểu, database backups và HA. Hai Classic brokers trong **cùng HA group** trỏ đúng **database/table set** đó; không đưa broker active độc lập của hệ thống khác vào cùng tables.
+Use literal passwords only in the lab; production requires TLS, secret injection, least-privilege permissions, database backups, and HA. Both Classic brokers in the **same HA group** point to that exact **database/table set**; do not point independent active brokers from another system at the same tables.
 
-Trên **cả A/B** cần:
+On **both A and B**, you need:
 
-- JDBC driver `org.postgresql.Driver` nằm trong **broker classpath**, không chỉ trong Maven classpath Java client.
-- Nếu dùng pool ví dụ `org.apache.commons.dbcp2.BasicDataSource`, phải có thư viện DBCP2 tương thích trong broker classpath.
-- Database user có quyền tạo/đọc/ghi các bảng ActiveMQ theo chính sách DDL/preprovision của tổ chức.
-- Cùng JDBC persistence schema, DB endpoint logic, version broker tương thích; có connection/transaction timeout và DB monitoring phù hợp.
+- JDBC driver `org.postgresql.Driver` on the **broker classpath**, not just in the Java client's Maven classpath.
+- If using a pool such as `org.apache.commons.dbcp2.BasicDataSource`, a compatible DBCP2 library on the broker classpath.
+- Database user privileges to create/read/write ActiveMQ tables according to your organization's DDL/pre-provisioning policy.
+- Same JDBC persistence schema, logical DB endpoint, compatible broker versions; appropriate connection/transaction timeouts and DB monitoring.
 
-### 4.3. XBean: bean DataSource đặt ngoài broker, adapter đặt trong broker
+### 4.3. XBean: DataSource Bean Outside `<broker>`, Adapter Inside `<broker>`
 
-Trong Spring `<beans>` root của `conf/activemq.xml`, định nghĩa DataSource:
+In the Spring `<beans>` root of `conf/activemq.xml`, define the DataSource:
 
 ~~~xml
-<!-- Spring namespace, ngoài phần tử <broker>. -->
+<!-- Spring namespace, outside the <broker> element. -->
 <bean id="ha-ds"
       class="org.apache.commons.dbcp2.BasicDataSource"
       destroy-method="close">
@@ -217,9 +217,9 @@ Trong Spring `<beans>` root của `conf/activemq.xml`, định nghĩa DataSource
 </bean>
 ~~~
 
-Cấu hình trên cần Spring `PropertyPlaceholderConfigurer` hoặc cơ chế cấu hình tương đương đọc `ha.db.user`/`ha.db.password` từ secrets/credentials file của broker. Không sao chép XML mảnh thành file standalone không có root Spring namespaces và placeholder resolver.
+This configuration requires a Spring `PropertyPlaceholderConfigurer` or equivalent mechanism reading `ha.db.user`/`ha.db.password` from the broker's secrets/credentials file. Do not copy an XML fragment as a standalone file without root Spring namespaces and placeholder resolvers.
 
-Trong thẻ `<broker>` ở mỗi node:
+Inside `<broker>` on each node:
 
 ~~~xml
 <persistenceAdapter>
@@ -238,7 +238,7 @@ Trong thẻ `<broker>` ở mỗi node:
 </transportConnectors>
 ~~~
 
-Node A nên có thuộc tính:
+Node A should have attributes:
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -250,20 +250,20 @@ Node A nên có thuộc tính:
 </broker>
 ~~~
 
-Node B dùng `brokerName="classic-jdbc-b"`, cùng DB/tables/locker, endpoint riêng. **Lease database locker yêu cầu định danh broker khác nhau** (hoặc cấu hình `leaseHolderId` riêng) để phân biệt owner. Không thể khởi động hai broker active độc lập cùng ghi một bộ tables rồi gọi đó là “cluster”.
+Node B uses `brokerName="classic-jdbc-b"`, the same DB/tables/locker, and its own endpoint. **The lease database locker requires distinct broker identifiers** (or separate `leaseHolderId` configuration) to distinguish owners. You cannot start two independent active brokers both writing to the same set of tables and call it a "cluster".
 
-### 4.4. Database locker mặc định và lease database locker
+### 4.4. Default Database Locker vs. Lease Database Locker
 
-| Cơ chế | `database-locker` | `lease-database-locker` |
+| Mechanism | `database-locker` | `lease-database-locker` |
 |---|---|---|
-| Cách bảo vệ store | Giữ một transaction JDBC/DB table lock dài hạn | Ghi lease có hạn dùng và gia hạn định kỳ |
-| Master crash | DB cần phát hiện TCP/session chết để release lock | Standby đợi lease hết hạn rồi chiếm |
-| DB failover | Transaction cũ có thể rollback/mất | Lease có thể tồn qua DB failover nếu backend bảo toàn state |
-| Tài nguyên | Transaction/connection giữ lock lâu | Renew/poll/clock consistency |
-| Rủi ro chính | Half-open socket giữ lock, takeover lâu | Clock skew, GC pause, lease hết hạn giả |
-| Mặc định của pure JDBC adapter | **Database locker** theo docs Classic | Chọn explicit nếu muốn lease |
+| How the store is protected | Holds a long-lived JDBC/DB table lock transaction | Writes an expiring lease and renews it periodically |
+| Master crash | DB must detect dead TCP/session to release lock | Standby waits for lease expiration before claiming |
+| DB failover | Old transaction may roll back/be lost | Lease can survive DB failover if backend preserves state |
+| Resources | Long-lived lock-holding transaction/connection | Renew/poll/clock consistency |
+| Primary risk | Half-open socket holds lock, slow takeover | Clock skew, GC pauses, false lease expiration |
+| Pure JDBC adapter default | **Database locker** per Classic docs | Must be explicitly selected if lease is desired |
 
-Ví dụ dùng **database-locker truyền thống** thay toàn bộ `<locker>`/adapter ở trên:
+Example using the **traditional database-locker** replacing the `<locker>`/adapter above:
 
 ~~~xml
 <persistenceAdapter>
@@ -277,95 +277,95 @@ Ví dụ dùng **database-locker truyền thống** thay toàn bộ `<locker>`/a
 </persistenceAdapter>
 ~~~
 
-Đây là **hai cấu hình loại trừ nhau**, không khai báo cả database-locker và lease-database-locker trong cùng một persistence adapter.
+These are **mutually exclusive configurations**; do not declare both `database-locker` and `lease-database-locker` in the same persistence adapter.
 
-Với `database-locker`, một transaction lock được giữ lâu trên bảng lock. Nếu broker crash, DB có thể chưa thấy connection chết cho tới khi TCP timeout; standby vì vậy chờ lâu.
+With `database-locker`, a lock transaction is held long-term on the lock table. If the broker crashes, the DB may not notice the dead connection until TCP timeout; the standby therefore waits a long time.
 
-Với `lease-database-locker`:
+With `lease-database-locker`:
 
-- Broker active gia hạn lease trước khi hết hạn, standby kiểm tra để chiếm khi lease cũ hết hiệu lực.
-- Theo tài liệu Classic, cần **`lockAcquireSleepInterval > lockKeepAlivePeriod`**. Ví dụ `10000 ms > 5000 ms` như cấu hình trên.
-- Broker name/lease holder phải riêng. Đồng hồ của broker và database cần được đồng bộ hoặc điều chỉnh chênh lệch bằng chức năng như `maxAllowableDiffFromDBTime` khi hỗ trợ.
-- Không đặt lease quá ngắn chỉ để giảm RTO: GC pause, DB/network stall hoặc clock skew có thể khiến owner cũ hết lease nhưng chưa dừng việc đang làm.
+- The active broker renews the lease before expiration; the standby polls to claim it once the old lease expires.
+- Per Classic documentation, **`lockAcquireSleepInterval > lockKeepAlivePeriod`** is required. For example, `10000 ms > 5000 ms` as configured above.
+- Broker name/lease holder must be unique. Clocks of brokers and the database must be synchronized, or drift compensated via features like `maxAllowableDiffFromDBTime` where supported.
+- Do not set the lease too short merely to lower RTO: GC pauses, DB/network stalls, or clock skew can cause the old owner's lease to expire before it has actually stopped working.
 
-**Không dùng SQL UPDATE/DELETE trên bảng lock để ép bầu master** nếu chưa chứng minh owner cũ đã dừng/fence. DB lock tables là cơ chế đồng bộ nội bộ broker, không phải API thao tác queue.
+**Do not use SQL UPDATE/DELETE on the lock table to force master election** unless you have proven the old owner has stopped/been fenced. DB lock tables are an internal broker synchronization mechanism, not a queue manipulation API.
 
-## 5. Tham số khóa, fencing và split-brain
+## 5. Lock Parameters, Fencing, and Split-Brain
 
-### 5.1. Các setting phải hiểu trước khi sửa
+### 5.1. Settings You Must Understand Before Tuning
 
-| Tham số | Vị trí | Ý nghĩa |
+| Parameter | Location | Meaning |
 |---|---|---|
-| `useLock` | Persistence adapter | Bật/tắt locking; **không đặt false** trong shared-store HA |
-| `failIfLocked` | Locker | True làm standby fail startup khi không có lock ngay; thông thường standby cần chờ |
-| `lockAcquireSleepInterval` | Locker | Khoảng thử acquiring lock; không phải tổng RTO |
-| `lockKeepAlivePeriod` | Persistence adapter | Nhịp active kiểm tra/gia hạn quyền |
-| `leaseHolderId` | Lease locker (tùy bản) | Định danh owner, thay cho brokerName khi cấu hình đúng |
-| `maxAllowableDiffFromDBTime` | Lease locker | Điều chỉnh chênh clock với database khi cần |
+| `useLock` | Persistence adapter | Enables/disables locking; **never set to false** in shared-store HA |
+| `failIfLocked` | Locker | True causes standby to fail startup if lock is not immediately available; normally standby must wait |
+| `lockAcquireSleepInterval` | Locker | Interval between lock acquisition attempts; not total RTO |
+| `lockKeepAlivePeriod` | Persistence adapter | Interval at which active checks/renews ownership |
+| `leaseHolderId` | Lease locker (version-dependent) | Owner identifier, overriding `brokerName` when configured properly |
+| `maxAllowableDiffFromDBTime` | Lease locker | Adjusts for clock drift against the database when needed |
 
-Riêng `shared-file-locker`, tài liệu Classic cảnh báo giữ `lockKeepAlivePeriod=0` có thể không phát hiện lock file đã bị xóa/sửa; standby lấy được lock và cùng active → **KahaDB corruption**.
+Specifically for `shared-file-locker`, Classic docs warn that keeping `lockKeepAlivePeriod=0` can prevent detecting that the lock file was deleted/modified; the standby acquires the lock and both become active → **KahaDB corruption**.
 
-### 5.2. Failure mode split-brain
+### 5.2. Split-Brain Failure Mode
 
 ~~~text
-t0  A là active và giữ lock/lease; B standby.
-t1  A mất kết nối tới storage nhưng vẫn giữ TCP client connections.
-t2  Phía storage coi lock/lease A đã hết; B chiếm quyền active.
-t3  A chưa được fence, có thể tiếp tục phục vụ hoặc gây side effect.
+t0  A is active and holds lock/lease; B is standby.
+t1  A loses connectivity to storage but keeps TCP client connections open.
+t2  Storage considers A's lock/lease expired; B takes active ownership.
+t3  A is not fenced and can continue serving or causing side effects.
 ~~~
 
-Điều kiện an toàn là **master cũ phải mất quyền ghi/được fence** khi master mới được phép tiếp quản. Cơ chế hỗ trợ có thể là host power fencing, storage fencing, volume exclusive attach, lock/lease correctness hoặc orchestration nghiêm ngặt. **Failover Transport không tự giải quyết split-brain**; nó chỉ chuyển kết nối client tới endpoint khả dụng.
+The safety condition is that **the old master must lose write permission / be fenced** when the new master is permitted to take over. Supporting mechanisms include host power fencing, storage fencing, exclusive volume attach, lock/lease correctness, or strict orchestration. **Failover Transport does not solve split-brain**; it simply switches client connections to an available endpoint.
 
-Không mô phỏng split-brain bằng cách xóa lock file hoặc phá đồng bộ DB trên production. Thử sự cố storage/network nên chỉ làm ở lab disposable, có snapshot/backup.
+Do not simulate split-brain by deleting lock files or breaking DB sync in production. Storage/network fault tests should only be run in disposable labs with snapshots/backups.
 
-### 5.3. KahaDB + lease database locker là một biến thể khác
+### 5.3. KahaDB + Lease Database Locker Is a Different Variant
 
-Classic 5.9+ có thể dùng `lease-database-locker` **với KahaDB**, nghĩa là:
+Classic 5.9+ can use `lease-database-locker` **with KahaDB**, meaning:
 
 ~~~text
 Message persistence: KahaDB files
-Quyền master: database lease
+Master ownership:    database lease
 ~~~
 
-Trường hợp này **không phải pure JDBC master/slave**, vì message vẫn ở KahaDB. Hai node vẫn phải dùng cùng KahaDB store hoặc cơ chế replication riêng được hỗ trợ. Tài liệu Classic yêu cầu một số cấu hình `dataSource`/`statements` trên locker và exception handler tương thích khi phối hợp; không nên chỉ đổi tên thẻ trong XML rồi coi message đã nằm trong DB.
+This case is **not pure JDBC master/slave**, because messages still reside in KahaDB. Both nodes must still use the same KahaDB store or a separate supported replication mechanism. Classic documentation requires certain `dataSource`/`statements` settings on the locker and a compatible exception handler when combining them; do not simply change XML tag names and assume messages are stored in the DB.
 
-## 6. Failover Transport của Classic client: kết nối lại không đồng nghĩa chắc chắn commit
+## 6. Classic Client Failover Transport: Reconnecting Does Not Guarantee Commit
 
-Trong hai mô hình master/slave, chỉ master đang giữ lock mới được phép mở transport connector cho client. Một OpenWire client Java nên biết **hai endpoint ứng viên**, ví dụ:
+In both master/slave models, only the master holding the lock is allowed to open the transport connector for clients. A Java OpenWire client should know **both candidate endpoints**, for example:
 
 ~~~text
 failover:(tcp://broker-a:61616,tcp://broker-b:61616)?randomize=false&maxReconnectDelay=2000&timeout=10000
 ~~~
 
-Các option:
+Options:
 
-- `failover:(A,B)`: ActiveMQ Classic **OpenWire client** thử kết nối các broker. Khi A mất kết nối, client thử lại B hoặc A theo chính sách.
-- `randomize=false`: thử danh sách theo thứ tự; **không buộc A phải là master**. Nếu B đang giữ lock thì A standby và client chỉ có thể kết nối B.
-- `maxReconnectDelay=2000`: giới hạn một khoảng delay giữa các lần reconnect; không bảo đảm thời gian takeover tổng cộng 2 giây.
-- `timeout=10000`: giới hạn thời gian **send operation** bị block trong lúc failover. **Không** phải timeout cứng cho toàn transaction JMS hoặc toàn application request.
-- Không có endpoint nào active vì storage không sẵn sàng: client có thể tiếp tục reconnect; chính sách retry/deadline do ứng dụng quản lý.
+- `failover:(A,B)`: ActiveMQ Classic **OpenWire client** attempts to connect to the listed brokers. When A disconnects, the client retries B or A per policy.
+- `randomize=false`: tries the list in order; **does not force A to be master**. If B holds the lock, A is standby and the client can only connect to B.
+- `maxReconnectDelay=2000`: caps the delay between reconnect attempts; does not guarantee a 2-second total takeover time.
+- `timeout=10000`: bounds how long a **send operation** blocks during failover. **Not** a hard timeout for the entire JMS transaction or application request.
+- No endpoint active because storage is unavailable: the client may keep reconnecting; retry/deadline policy is managed by the application.
 
-**URI này không portable sang Artemis Core client.** Artemis có connector/HA topology riêng; native AMQP/STOMP clients cũng không tự hiểu đầy đủ option của Classic `failover:`. Mỗi giao thức có cách reconnect khác nhau.
+**This URI is not portable to the Artemis Core client.** Artemis has its own connector/HA topology; native AMQP/STOMP clients also do not understand all Classic `failover:` options. Each protocol has its own reconnection mechanics.
 
-### 6.1. Những cửa sổ lỗi khó quan sát
+### 6.1. Hard-to-Observe Failure Windows
 
-| Thời điểm mất A | Điều client có thể biết | Hành động |
+| Moment A Fails | What the Client Can Know | Action |
 |---|---|---|
-| Trước `send()` | Chưa gửi message | Gửi sau khi connection sẵn sàng |
-| Đã `send()` nhưng chưa JMS `commit()` | Transaction chưa được xác nhận | Thử rollback/retry có kiểm soát |
-| Broker đã commit, response về client bị mất | **Không chắc commit đã thành công hay chưa** | Giữ nguyên `eventId` khi retry, consumer idempotent |
-| Consumer đã ghi DB, chưa ACK/commit JMS | Broker có thể redeliver | Dùng unique business key/dedup |
-| Consumer transacted session bị failover | Có thể được client replay in-flight transaction hoặc ném rollback exception | Xử lý `TransactionRolledBackException`/reconnect và kiểm chứng trạng thái |
+| Before `send()` | Message not sent | Send once connection is ready |
+| After `send()`, before JMS `commit()` | Transaction not confirmed | Controlled rollback/retry |
+| Broker committed, response to client lost | **Uncertain whether commit succeeded** | Keep same `eventId` on retry, idempotent consumer |
+| Consumer wrote DB, before JMS ACK/commit | Broker may redeliver | Use unique business key/dedup |
+| Consumer transacted session undergoes failover | Client may replay in-flight transaction or throw rollback exception | Handle `TransactionRolledBackException`/reconnect and verify state |
 
-Theo tài liệu Classic, Failover Transport có thể replay transaction và theo dõi redelivery; tuy nhiên khi không thể tái lập điều kiện an toàn, nó có thể ném `javax.jms.TransactionRolledBackException`. Đừng hiểu “client reconnect thành công” là “mọi transaction cũ tự động committed đúng một lần”.
+Per Classic documentation, Failover Transport can replay transactions and track redeliveries; however, when safe conditions cannot be re-established, it may throw `javax.jms.TransactionRolledBackException`. Do not assume "client reconnect succeeded" means "all old transactions automatically committed exactly once".
 
-**Ranh giới tin cậy:** queue message persistent + store durable + JMS commit được xác nhận giúp giảm mất dữ liệu khi broker restart, nhưng không đồng nghĩa message chỉ được xử lý một lần bởi business system. Producer resend do response bị mất hoặc consumer redelivery đều có thể tạo duplicate tác động nghiệp vụ.
+**Trust boundary:** persistent queue messages + durable store + confirmed JMS commit reduce data loss across broker restarts, but do not mean a message is processed only once by the business system. Either producer resends due to lost responses or consumer redeliveries can create duplicate business effects.
 
-## 7. Java/JMS lab với ActiveMQ Classic
+## 7. Java/JMS Lab with ActiveMQ Classic
 
-### 7.1. Chọn client cùng JMS namespace
+### 7.1. Choosing a Client with Matching JMS Namespace
 
-Ví dụ dùng **ActiveMQ Classic 5.19.x** (nhánh dùng `javax.jms.*`) và Java 17. POM tối thiểu cho một project Maven độc lập:
+The example uses **ActiveMQ Classic 5.19.x** (the branch using `javax.jms.*`) and Java 17. Minimal POM for a standalone Maven project:
 
 ~~~xml
 <properties>
@@ -381,17 +381,17 @@ Ví dụ dùng **ActiveMQ Classic 5.19.x** (nhánh dùng `javax.jms.*`) và Java
 </dependencies>
 ~~~
 
-`5.19.12` là ví dụ pin client trong nhánh Classic 5.19, phù hợp tài liệu trạng thái phát hành tháng 11/2026; kiểm tra broker/JDK và dependency thực tế trước khi chạy. **Classic 5.x dùng `javax.jms.*`**; với Classic 6.x, chuyển sang Jakarta Messaging với client phù hợp. **Không** trộn package `jakarta.jms.*` của Artemis client và `javax.jms.*` của Classic 5.x trong cùng mã Java.
+`5.19.12` is a pinned client example in the Classic 5.19 branch matching release status docs as of November 2026; verify actual broker/JDK compatibility and dependencies before running. **Classic 5.x uses `javax.jms.*`**; for Classic 6.x, switch to Jakarta Messaging with the appropriate client. **Do not** mix Artemis client's `jakarta.jms.*` and Classic 5.x's `javax.jms.*` in the same Java code.
 
-Dùng biến môi trường `AMQ_USER`/`AMQ_PASSWORD` và quyền `send`/`consume` queue `ha.demo.orders`. Cả hai broker phải có cùng security policy; nếu không, failover có thể chuyển sang broker mới nhưng bị `JMSSecurityException`.
+Use environment variables `AMQ_USER`/`AMQ_PASSWORD` and `send`/`consume` permissions on queue `ha.demo.orders`. Both brokers must share the same security policy; otherwise failover may switch to the new broker only to fail with `JMSSecurityException`.
 
-### 7.2. Chương trình Java 17 đầy đủ
+### 7.2. Complete Java 17 Program
 
-Mode:
+Modes:
 
-- `send E100`: publish một persistent `TextMessage` rồi commit JMS.
-- `receive`: nhận một message, in `JMSMessageID`, `JMSRedelivered` rồi commit (ACK).
-- `hold`: nhận message, **giữ chưa commit trong 90 giây**. Dùng để quan sát nếu client/broker mất kết nối; sau timeout, rollback.
+- `send E100`: publishes one persistent `TextMessage` and commits JMS.
+- `receive`: receives one message, prints `JMSMessageID`, `JMSRedelivered`, and commits (ACK).
+- `hold`: receives a message and **holds it uncommitted for 90 seconds**. Used to observe what happens if client/broker loses connectivity; after timeout, rolls back.
 
 ~~~java
 import javax.jms.Connection;
@@ -484,7 +484,7 @@ public final class ClassicHaLab {
 
         MessageConsumer consumer = session.createConsumer(queue);
         try {
-            connection.start(); // Cần cho synchronous receive.
+            connection.start(); // Required for synchronous receive.
             Message message = consumer.receive(15000);
 
             if (message == null) {
@@ -507,14 +507,14 @@ public final class ClassicHaLab {
 
                 if (hold) {
                     System.out.println(
-                        "HOLD_UNCOMMITTED; có thể thử failover lab");
+                        "HOLD_UNCOMMITTED; you can test lab failover");
                     Thread.sleep(90_000);
                     session.rollback();
                     return;
                 }
 
-                // Production: xử lý side effect idempotent theo eventId
-                // trước khi commit JMS delivery.
+                // Production: process side effect idempotently by eventId
+                // before committing JMS delivery.
                 session.commit();
                 System.out.println("RECEIVE_COMMITTED");
             } catch (Exception failure) {
@@ -547,182 +547,181 @@ public final class ClassicHaLab {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                "Thiếu environment variable " + name);
+                "Missing environment variable " + name);
         }
         return value;
     }
 }
 ~~~
 
-**Quan sát đúng:**
+**Accurate observations:**
 
-- Khi **send**, không cần `connection.start()`; `Session.commit()` mới xác nhận transaction JMS.
-- Khi **receive**, phải start connection trước khi nhận synchronous; `commit()` trên transacted session dùng để ACK.
-- `hold` chỉ dùng trong **lab cô lập** để tạo message in-flight. Nếu broker failover giữa lần nhận và rollback, hành vi sẽ phụ thuộc việc client reconnect/session recovery và policy, không phải phép thử deterministic.
-- Không dùng `JMSMessageID` làm khóa dedup nếu producer phát lại một bản message mới. Dùng `eventId` do nghiệp vụ cấp, giữ nguyên xuyên retries.
-- JMS `Session` không được sử dụng tùy tiện từ nhiều thread; hai process thử nghiệm dùng context/session riêng.
+- When **sending**, `connection.start()` is not needed; `Session.commit()` confirms the JMS transaction.
+- When **receiving**, the connection must be started before synchronous receive; `commit()` on a transacted session performs the ACK.
+- `hold` is only for **isolated labs** to create an in-flight message. If broker failover occurs between receive and rollback, behavior depends on client reconnect/session recovery and policy, not a deterministic test.
+- Do not use `JMSMessageID` as the deduplication key if the producer resends a new message copy. Use a business-assigned `eventId` preserved across retries.
+- A JMS `Session` must not be used concurrently from multiple threads; separate test processes use separate contexts/sessions.
 
-### 7.3. Chạy Java
+### 7.3. Running the Java Lab
 
-Thay `broker-a` và `broker-b` bằng tên/IP host thật trong `URL`. Nếu hai instance chạy chung máy với ports 61616/61617, sửa URL tương ứng. Run từ IDE hoặc build project Maven của **ứng dụng lab** theo setup riêng; không cần sửa source broker.
+Replace `broker-a` and `broker-b` with real hostnames/IPs in `URL`. If two instances run on the same machine with ports 61616/61617, update the URL accordingly. Run from your IDE or build your **lab application's** Maven project per your setup; no broker source modification is needed.
 
-Ví dụ thao tác:
+Example sequence:
 
 ~~~text
 1. ClassicHaLab send E100
-2. Dừng active broker A, đợi broker B takeover
+2. Stop active broker A, wait for broker B takeover
 3. ClassicHaLab receive
 4. ClassicHaLab send E101
 5. ClassicHaLab receive
 ~~~
 
-Kỳ vọng E100 và E101 được nhận/commit theo hai lần thử độc lập. Nếu queue có message cũ, kết quả có thể lệch; dọn **chỉ dữ liệu lab**, không purge queue production.
+Expect E100 and E101 to be received/committed across the two independent checks. If the queue has leftover messages, results may skew; clean **lab data only**, never purge production queues.
 
-## 8. Thực hành A — Shared KahaDB: takeover từ file lock
+## 8. Lab A — Shared KahaDB: Takeover via File Lock
 
-### 8.1. Preflight bắt buộc
+### 8.1. Mandatory Preflight
 
-1. Chuẩn bị hai broker instances Classic **cùng phiên bản tương thích**, file `activemq.xml` riêng, host/port riêng.
-2. Cả hai trỏ cùng KahaDB directory qua **shared filesystem đã kiểm chứng file locking**.
-3. Bật locking, `lockKeepAlivePeriod>0`, `deleteAllMessagesOnStartup=false`; cả hai có cấu hình persistence/security tương thích.
-4. Start A rồi B. Quan sát log: A giành file lock, mở OpenWire connector; B **chờ lock**.
-5. Kiểm tra **chỉ một endpoint phục vụ OpenWire**. Process B đang chạy không chứng minh B đã active.
+1. Prepare two Classic broker instances of **compatible versions**, separate `activemq.xml` files, and separate hosts/ports.
+2. Both point to the same KahaDB directory via a **shared filesystem with verified file locking**.
+3. Enable locking, `lockKeepAlivePeriod>0`, `deleteAllMessagesOnStartup=false`; both have compatible persistence/security configurations.
+4. Start A then B. Observe logs: A acquires the file lock and opens the OpenWire connector; B **waits for the lock**.
+5. Verify **only one endpoint serves OpenWire**. Process B running does not prove B is active.
 
-### 8.2. Bài kiểm chứng failover sạch
+### 8.2. Clean Failover Verification Test
 
-1. Xác nhận `ha.demo.orders` rỗng, chưa có consumer ngoài bài lab.
-2. Chạy `ClassicHaLab send E100`, chờ `SEND_COMMITTED E100`.
-3. Đo queue depth và ghi log ID.
-4. **Dừng sạch broker A** bằng service/script quản trị của đúng instance; không xóa/sửa file KahaDB.
-5. B lấy file lock, recovery journal và mở transport connector.
-6. Chạy `ClassicHaLab receive`, đọc E100 và `RECEIVE_COMMITTED`; queue về 0.
-7. Start A trở lại. A phải chờ làm standby nếu B vẫn active.
+1. Confirm `ha.demo.orders` is empty with no external consumers outside the lab.
+2. Run `ClassicHaLab send E100`, wait for `SEND_COMMITTED E100`.
+3. Measure queue depth and record the ID.
+4. **Cleanly stop broker A** using the management service/script for that exact instance; do not delete/edit KahaDB files.
+5. B acquires the file lock, recovers the journal, and opens its transport connector.
+6. Run `ClassicHaLab receive`, read E100 and `RECEIVE_COMMITTED`; queue returns to 0.
+7. Start A back up. A must wait as standby while B remains active.
 
-### 8.3. Crash test có kiểm soát
+### 8.3. Controlled Crash Test
 
-Lặp lại với `send E102` nhưng thay stop sạch bằng dừng cưỡng bức **process broker A** trên môi trường thử có snapshot/backup. Chỉ dùng đúng PID của process lab, **không** kill shared filesystem hoặc storage service. Đợi B takeover rồi nhận E102.
+Repeat with `send E102`, but replace the clean stop with forcefully killing **broker A's process** in a test environment with snapshots/backups. Target only the exact PID of the lab process; **do not** kill the shared filesystem or storage service. Wait for B to take over and then receive E102.
 
-Quan sát:
+Observations:
 
-- Chỉ một broker giữ file lock/active connector tại một thời điểm.
-- Persistent message đã **commit trước crash** còn đọc được từ B nếu storage giữ đúng durability.
-- Message **đang in-flight, chưa ACK** có thể được giao lại. Nếu đã có side effect DB trước khi JMS ACK, cần idempotency.
-- Thời gian takeover thực tế gồm phát hiện crash, release lock, storage recovery và client reconnect; không được đồng nhất với `lockAcquireSleepInterval`.
+- Only one broker holds the file lock/active connector at a time.
+- Persistent messages **committed before the crash** remain readable from B if storage preserves durability.
+- Messages **in-flight and un-ACKed** may be redelivered. If DB side effects already occurred before JMS ACK, idempotency is required.
+- Actual takeover time includes crash detection, lock release, storage recovery, and client reconnect; never equate it with `lockAcquireSleepInterval`.
 
-**Không thử gây split-brain thật** bằng cách xóa file lock, phá mount hay tắt fencing trên production.
+**Do not try to trigger real split-brain** by deleting lock files, breaking mounts, or disabling fencing in production.
 
-## 9. Thực hành B — Pure JDBC master/slave và database lease
+## 9. Lab B — Pure JDBC Master/Slave and Database Lease
 
 ### 9.1. Preflight
 
-1. Hai broker cùng dùng **một database và bảng message** của HA group, cùng versions/DDL tương thích.
-2. JDBC driver/pool và security properties được load đúng trên cả hai.
-3. Chọn **một** locker: `database-locker` hoặc `lease-database-locker`, không cả hai.
-4. Với lease: brokerName/leaseHolderId khác nhau; `lockAcquireSleepInterval > lockKeepAlivePeriod`; clock đồng bộ và DB endpoint có timeout/HA phù hợp.
-5. Start A rồi B; xác minh A giành DB lock/lease, B chờ, chỉ A phục vụ OpenWire.
+1. Both brokers share **one database and message tables** for the HA group, with compatible versions/DDL.
+2. JDBC driver/pool and security properties are properly loaded on both.
+3. Choose **one** locker: `database-locker` or `lease-database-locker`, never both.
+4. For lease: distinct `brokerName`/`leaseHolderId`; `lockAcquireSleepInterval > lockKeepAlivePeriod`; synchronized clocks and DB endpoints with suitable timeouts/HA.
+5. Start A then B; verify A acquires the DB lock/lease, B waits, and only A serves OpenWire.
 
-### 9.2. Kiểm chứng
+### 9.2. Verification
 
-1. Gửi `E200` bằng ClassicHaLab, chờ JMS commit thành công.
-2. Dừng A sạch; quan sát B giành lock/lease, nạp cùng database store, mở listener.
-3. Nhận E200 ở B và commit; xác nhận message không còn trong queue.
-4. Khởi động lại A: node A phải chờ, không tự xóa data hoặc chiếm lock của B.
-5. Trong lab khác, crash active A và đo thời gian DB locker giải phóng transaction hoặc lease hết hạn. Đừng suy tổng RTO chỉ từ chu kỳ poll.
+1. Send `E200` via `ClassicHaLab`, wait for JMS commit to succeed.
+2. Cleanly stop A; observe B acquiring the lock/lease, loading the same database store, and opening its listener.
+3. Receive E200 on B and commit; confirm the message is no longer in the queue.
+4. Restart A: node A must wait, without deleting data or seizing B's lock.
+5. In another lab run, crash active A and measure how long it takes the DB locker to release the transaction or the lease to expire. Do not infer total RTO solely from the polling interval.
 
-### 9.3. Database outage khác với broker outage
+### 9.3. Database Outage Differs from Broker Outage
 
-Nếu PostgreSQL/database unavailable:
+If PostgreSQL/the database becomes unavailable:
 
-- A có thể mất lock và phải dừng để bảo vệ store.
-- B cũng không thể chiếm lock **và** đọc message nếu DB chưa phục hồi.
-- Client Failover Transport tiếp tục thử endpoints nhưng có thể không có broker active hợp lệ.
-- Database replication/failover có thể giúp, nhưng phải kiểm chứng **WAL durability, nhất quán lock state, transaction replay, endpoint switching**.
+- A may lose its lock and have to stop to protect the store.
+- B also cannot acquire the lock **or** read messages until the DB recovers.
+- Client Failover Transport keeps trying endpoints, but there may be no valid active broker.
+- Database replication/failover can help, but you must verify **WAL durability, lock state consistency, transaction replay, and endpoint switching**.
 
-**HA broker không che được single point of failure ở shared database.** Nếu DB replica không đồng bộ đủ trước khi primary chết, cũng không được tuyên bố RPO=0 chỉ vì B lên active.
+**Broker HA cannot mask a single point of failure in a shared database.** If a DB replica is not sufficiently synchronized before the primary dies, you cannot claim RPO=0 just because B promotes to active.
 
-## 10. Failure matrix: tình huống nào được HA xử lý?
+## 10. Failure Matrix: Which Scenarios Does HA Handle?
 
-| Tình huống | Shared KahaDB FS | Pure JDBC | Kiểm chứng |
+| Scenario | Shared KahaDB FS | Pure JDBC | Verification |
 |---|---|---|---|
-| Master stop sạch | Nhả file lock | Release DB lock/lease | Một active mới, queue liên tục |
-| Master process crash | FS phải nhả lock hoặc thu hồi an toàn | DB session/lease phải giải phóng/hết hạn | Thời gian thật, recovery log |
-| Mạng client → A mất, A vẫn giữ lock | B **vẫn standby** | B **vẫn standby** | Không có takeover chỉ vì client timeout |
-| Shared storage chết | Cả hai không có store an toàn | DB down, cả hai không có store | HA/backup của storage |
-| Lock sai hoặc old master chưa fence | KahaDB corruption/split-brain | Lease owner cũ vẫn có side effect | Fencing, chỉ một writer |
-| NFS lock stale | Standby có thể không takeover | Không liên quan file locker | FS mount/lock semantics |
-| DB half-open connection | Không áp dụng | Transaction locker có thể chờ lâu | DB TCP timeout/lease |
-| Long GC pause / clock drift | Keepalive chậm | Lease có nguy cơ hết hạn sai | Headroom, clock sync |
-| Producer commit response bị mất | Outcome bất định | Outcome bất định | eventId ổn định/outbox |
-| Restore snapshot cũ | Message đã ACK có thể xuất hiện lại | DB PITR có thể đưa lại message | RPO + dedup |
+| Master clean stop | Releases file lock | Releases DB lock/lease | New single active, queue continuity |
+| Master process crash | FS must release or safely reclaim lock | DB session/lease must release/expire | Actual time, recovery logs |
+| Client → A network lost, A keeps lock | B **remains standby** | B **remains standby** | No takeover just because client timed out |
+| Shared storage dies | Neither has a safe store | DB down, neither has a store | Storage HA/backups |
+| Bad lock or unfenced old master | KahaDB corruption/split-brain | Old lease owner still causes side effects | Fencing, single writer only |
+| Stale NFS lock | Standby may fail to take over | Not applicable to file locker | FS mount/lock semantics |
+| DB half-open connection | Not applicable | Transaction locker may wait long | DB TCP timeout/lease |
+| Long GC pause / clock drift | Slow keepalive | Risk of false lease expiration | Headroom, clock sync |
+| Producer commit response lost | Uncertain outcome | Uncertain outcome | Stable `eventId`/outbox |
+| Old snapshot restore | ACKed messages may reappear | DB PITR may reintroduce messages | RPO + dedup |
 
-### 10.1. Metrics và runbook
+### 10.1. Metrics and Runbook
 
 **Broker:**
 
-- Broker name active, trạng thái locker, thời gian acquire/release, số standby.
-- Chỉ một OpenWire listener active ở HA group; reconnect client failures.
+- Active broker name, locker state, acquire/release duration, standby count.
+- Only one OpenWire listener active per HA group; client reconnect failures.
 - Queue ready/delivering, consumer count, enqueue/dequeue, redelivery/DLQ.
-- Startup/recovery duration, latency send/commit, outcome không chắc chắn.
+- Startup/recovery duration, send/commit latency, uncertain outcomes.
 
 **KahaDB/shared FS:**
 
 - File lock errors, mount availability, disk latency/fsync, KahaDB journal growth.
-- Số lần NFS/SAN timeout và thời gian lock release khi crash.
-- Snapshot age, restore drill, dấu hiệu split-brain/fencing failures.
+- Count of NFS/SAN timeouts and lock release time upon crash.
+- Snapshot age, restore drills, signs of split-brain/fencing failures.
 
 **JDBC:**
 
-- DB connections/lock wait, lease renew failures, pool exhaustion.
+- DB connections/lock waits, lease renewal failures, pool exhaustion.
 - DB availability, transaction latency, WAL flush/replication lag, backup/PITR status.
-- Long-lived locking transaction nếu dùng database-locker truyền thống.
+- Long-lived locking transactions if using traditional `database-locker`.
 
-**Ứng dụng:** `eventId`, `JMSMessageID`, `JMSRedelivered`, transaction outcome, duplicate-detected count, idempotent business commit result. Không log payload/credentials nhạy cảm.
+**Application:** `eventId`, `JMSMessageID`, `JMSRedelivered`, transaction outcome, duplicate-detected count, idempotent business commit result. Do not log sensitive payloads or credentials.
 
-### 10.2. “Hai process chạy” chưa phải HA khỏe
+### 10.2. "Two Processes Running" Is Not Healthy HA
 
-Một standby process đang alive nhưng chờ lock là **trạng thái đúng**. Ngược lại, hai OpenWire ports đều nhận JMS traffic và hai broker cùng sửa một shared store là dấu hiệu **nguy hiểm cần dừng và điều tra**, không phải active/active.
+A standby process that is alive and waiting for a lock is the **correct state**. Conversely, two OpenWire ports both accepting JMS traffic and two brokers both modifying one shared store is a **dangerous condition requiring immediate halt and investigation**, not active/active.
 
-## 11. Chọn shared filesystem hay pure JDBC?
+## 11. Choosing Shared Filesystem or Pure JDBC?
 
-| Tiêu chí | KahaDB shared-file-system | Pure JDBC master/slave |
+| Criterion | KahaDB Shared-File-System | Pure JDBC Master/Slave |
 |---|---|---|
-| Dữ liệu message ở đâu? | KahaDB journal trên shared volume | RDBMS message tables / WAL |
-| Khóa thường gặp | Shared file lock | Transaction database locker hoặc lease locker |
-| Phụ thuộc hạ tầng | SAN/FS phân tán có locking tin cậy | DB shared, driver/pool, DB HA |
-| Hiệu năng | KahaDB phù hợp workload broker append-heavy | SQL/DB/network overhead, cần benchmark |
-| Failure domain chung | Shared filesystem | Shared database |
-| Takeover có thể chậm vì | Stale file lock, mount recovery, journal recovery | DB transaction/lease release, DB failover |
-| Backup | Snapshot nhất quán KahaDB và dữ liệu liên quan | DB backup/PITR nhất quán |
-| Chống split-brain | FS lock + fencing | DB lock/lease correctness + clock/fencing |
-| Phù hợp khi | Có SAN/FS hỗ trợ lock và nhu cầu KahaDB performance | Đội DBA mạnh, yêu cầu quản trị DB, tải đáp ứng SLO |
+| Where is message data? | KahaDB journal on shared volume | RDBMS message tables / WAL |
+| Common lock | Shared file lock | Transaction database locker or lease locker |
+| Infrastructure dependencies | SAN/distributed FS with reliable locking | Shared DB, driver/pool, DB HA |
+| Performance | KahaDB fits append-heavy broker workloads | SQL/DB/network overhead; requires benchmarking |
+| Shared failure domain | Shared filesystem | Shared database |
+| Takeover can be slow due to | Stale file lock, mount recovery, journal recovery | DB transaction/lease release, DB failover |
+| Backup | Consistent snapshots of KahaDB and related data | Consistent DB backup/PITR |
+| Split-brain prevention | FS lock + fencing | DB lock/lease correctness + clocks/fencing |
+| Suitable when | SAN/FS supports locking and KahaDB performance is needed | Strong DBA team, DB governance needs, load fits SLO |
 
-Nếu mục tiêu là **tăng throughput**, thêm standby vào shared store không giúp. Cần thiết kế cluster/partition với **mỗi active broker có store riêng** và routing phù hợp; đó không phải mô hình HA single-writer đang học.
+If the goal is to **increase throughput**, adding standbys to a shared store will not help. You need a cluster/partition design where **each active broker has its own store** and appropriate routing; that is not the single-writer HA model covered here.
 
-**Khác ActiveMQ Artemis:** Artemis có `broker.xml`, journal/JDBC store, node manager, replication/shared-store HA khác Classic. Không được chép `<kahaDB>`, `<jdbcPersistenceAdapter>` hoặc `failover:(...)` từ Classic sang Artemis và trông chờ cùng hành vi.
+**Difference from ActiveMQ Artemis:** Artemis has `broker.xml`, journal/JDBC stores, node manager, and replication/shared-store HA that differ from Classic. Do not copy `<kahaDB>`, `<jdbcPersistenceAdapter>`, or `failover:(...)` from Classic into Artemis expecting the same behavior.
 
-## 12. Bài tập và câu hỏi tự kiểm tra
+## 12. Exercises and Self-Check Questions
 
-1. A/B có cùng đường dẫn string `/var/lib/activemq/data` nhưng là **hai đĩa local**. B có thể đọc message A đã commit không? **Không**, đây không phải shared store.
-2. B chờ mãi sau A crash trên NFSv3. Có nên xóa file lock? **Không**, điều tra stale locking, xác minh A đã fence và sửa backend FS.
-3. Lease locker có `lockKeepAlivePeriod=10000` và `lockAcquireSleepInterval=5000`. Vì sao sai? Theo Classic, lease requires **acquire sleep interval lớn hơn keepalive period**.
-4. Database primary chết, không có replica. B có tự đọc message từ local disk không? **Không**, pure JDBC cần DB shared hoạt động.
-5. A còn kết nối client nhưng mất storage lease, B lên active. Vì sao đây là rủi ro? **Old master chưa được fence**, có nguy cơ split-brain hoặc side effect ngoài broker.
-6. Consumer đã gửi email thành công, chết trước JMS ACK. Sau B takeover, có thể email bị gửi hai lần? **Có**, cần idempotency key/outbox.
-7. Thêm ba standby vào HA group có tăng throughput active lên bốn lần? **Không**, vẫn một owner lock.
-8. Vì sao `randomize=false` không ép A làm master khi B còn giữ lock? Vì nó chỉ định thứ tự **client thử endpoint**, không điều khiển lock.
-9. Scheduler support có cần kiểm tra lưu trạng thái ngoài KahaDB không? **Có**, vì scheduler store có thể độc lập với persistence adapter.
-10. Vì sao `JMSMessageID` không phù hợp làm business idempotency key khi producer resend sau failover? Mỗi publish mới có thể nhận một JMSMessageID khác; phải dùng `eventId` ổn định.
+1. A/B have the same path string `/var/lib/activemq/data` but on **two local disks**. Can B read messages A committed? **No**, that is not a shared store.
+2. B waits forever after A crashes on NFSv3. Should you delete the lock file? **No**, investigate stale locking, verify A is fenced, and fix the FS backend.
+3. A lease locker has `lockKeepAlivePeriod=10000` and `lockAcquireSleepInterval=5000`. Why is this wrong? Per Classic docs, lease requires **acquire sleep interval greater than keepalive period**.
+4. The primary database dies with no replica. Can B read messages from local disk? **No**, pure JDBC requires the shared DB to operate.
+5. A still has client connections but lost its storage lease, and B becomes active. Why is this risky? **The old master is not fenced**, creating split-brain or external side-effect risks.
+6. A consumer successfully sent an email, then died before JMS ACK. After B takes over, can the email be sent twice? **Yes**, an idempotency key/outbox is needed.
+7. Does adding three standbys to an HA group quadruple active throughput? **No**, there is still only one lock owner.
+8. Why doesn't `randomize=false` force A to be master while B still holds the lock? Because it only sets the order **the client tries endpoints**, not lock ownership.
+9. Does `schedulerSupport` require checking storage outside KahaDB? **Yes**, because the scheduler store can be separate from the persistence adapter.
+10. Why is `JMSMessageID` unsuitable as a business idempotency key when a producer resends after failover? Each new publish may get a different `JMSMessageID`; use a stable `eventId`.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [ActiveMQ Classic — MasterSlave](https://activemq.apache.org/components/classic/documentation/masterslave): các kiểu shared store HA.
-- [ActiveMQ Classic — Shared File System Master Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave): shared KahaDB, file lock, NFS/OCFS2 và scheduler.
-- [ActiveMQ Classic — JDBC Master Slave](https://activemq.apache.org/components/classic/documentation/jdbc-master-slave): lock lúc startup, takeover và JDBC persistence.
-- [ActiveMQ Classic — Pluggable Storage Lockers](https://activemq.apache.org/components/classic/documentation/pluggable-storage-lockers): `shared-file-locker`, `database-locker`, `lease-database-locker`, keepalive và clock skew.
-- [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): reconnect, timeout và in-flight JMS transactions.
-- [ActiveMQ Classic — JDBC Support](https://activemq.apache.org/components/classic/documentation/jdbc-support): adapter và cấu hình RDBMS.
-- [ActiveMQ Classic — XML Configuration](https://activemq.apache.org/components/classic/documentation/xml-configuration): XBean/Spring namespace và `activemq.xml`.
-- [ActiveMQ Classic — Release Status](https://activemq.apache.org/components/classic/download/): nhánh Classic, JMS API và yêu cầu JDK.
+- [ActiveMQ Classic — MasterSlave](https://activemq.apache.org/components/classic/documentation/masterslave): shared store HA types.
+- [ActiveMQ Classic — Shared File System Master Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave): shared KahaDB, file lock, NFS/OCFS2, and scheduler.
+- [ActiveMQ Classic — JDBC Master Slave](https://activemq.apache.org/components/classic/documentation/jdbc-master-slave): startup locking, takeover, and JDBC persistence.
+- [ActiveMQ Classic — Pluggable Storage Lockers](https://activemq.apache.org/components/classic/documentation/pluggable-storage-lockers): `shared-file-locker`, `database-locker`, `lease-database-locker`, keepalive, and clock skew.
+- [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): reconnect, timeout, and in-flight JMS transactions.
+- [ActiveMQ Classic — JDBC Support](https://activemq.apache.org/components/classic/documentation/jdbc-support): adapters and RDBMS configuration.
+- [ActiveMQ Classic — XML Configuration](https://activemq.apache.org/components/classic/documentation/xml-configuration): XBean/Spring namespaces and `activemq.xml`.
+- [ActiveMQ Classic — Release Status](https://activemq.apache.org/components/classic/download/): Classic branches, JMS APIs, and JDK requirements.
 
-**Kết luận:** Shared-file-system master/slave dùng **file lock** trên **một KahaDB store**; JDBC master/slave dùng **DB lock hoặc DB lease** trên **một relational message store**. Cả hai yêu cầu **single writer**, client reconnect qua **Classic OpenWire Failover Transport**, backend storage tin cậy và fencing chống split-brain. Bài thử tốt phải chứng minh **chỉ một active → message đã commit còn đọc được sau takeover → message chưa ACK có thể redeliver → eventId/idempotency bảo vệ side effect**; không đồng nhất broker failover với exactly-once nghiệp vụ.
-
+**Conclusion:** Shared-file-system master/slave uses a **file lock** on **one KahaDB store**; JDBC master/slave uses a **DB lock or DB lease** on **one relational message store**. Both require a **single writer**, client reconnection via **Classic OpenWire Failover Transport**, a reliable storage backend, and fencing against split-brain. A good test proves **single active → committed messages remain readable after takeover → un-ACKed messages can redeliver → `eventId`/idempotency protects side effects**; never equate broker failover with business-level exactly-once processing.

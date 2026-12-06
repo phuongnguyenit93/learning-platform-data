@@ -1,45 +1,45 @@
-# Kiểm tra luồng đăng nhập, tạo thành phần và đọc TechDocs từ đầu đến cuối
+# End-to-End Testing of Sign-In, Component Creation, and Reading TechDocs
 
-## 1. Mục tiêu của kiểm thử end-to-end
+## 1. Objectives of End-to-End Testing
 
-Một developer portal chỉ thực sự hoạt động khi người dùng có thể đăng nhập, tạo một thành phần phần mềm theo quy trình tự phục vụ, tìm thấy thành phần trong Software Catalog và đọc tài liệu kỹ thuật của chính thành phần đó. Các bước này đi qua nhiều plugin và dịch vụ: Identity Provider, Backstage frontend/backend, Scaffolder, SCM, Catalog, TechDocs generator và file storage.
+A developer portal truly works only when a user can sign in, scaffold a software component through a self-service workflow, locate that component in the Software Catalog, and read its technical documentation. These steps traverse multiple plugins and services: Identity Provider, Backstage frontend/backend, Scaffolder, SCM, Catalog, TechDocs generator, and file storage.
 
-Kiểm thử end-to-end (E2E) xác nhận luồng đó từ góc nhìn của người dùng trong trình duyệt thật. Bài test không chỉ kiểm tra một hàm hay một API riêng lẻ; nó kiểm tra các hệ thống được cấu hình cùng nhau có tạo ra kết quả mà developer cần hay không.
+End-to-end (E2E) testing verifies that flow from a user's perspective inside a real browser. Rather than testing an isolated function or single API, it confirms that configured systems work together to deliver the outcome developers need.
 
-Trong module **DEVOPS_BACKSTAGE**, luồng chính cần xác minh:
+In the **DEVOPS_BACKSTAGE** module, the core flow to verify is:
 
-1. Người dùng đăng nhập qua Identity Provider và được ánh xạ thành Backstage identity.
-2. Người dùng mở Software Templates và chọn template tạo service.
-3. Người dùng nhập thông tin, review và chạy template.
-4. Scaffolder tạo repository cùng các file cần thiết, bao gồm Catalog descriptor và TechDocs source.
-5. Catalog nhận Component mới và hiển thị entity detail.
-6. TechDocs tạo hoặc đọc site đã publish và hiển thị nội dung đúng với Component vừa tạo.
+1. The user signs in through the Identity Provider and is mapped to a Backstage identity.
+2. The user opens Software Templates and selects a service creation template.
+3. The user fills out inputs, reviews them, and executes the template.
+4. Scaffolder creates a repository with required files, including a Catalog descriptor and TechDocs source.
+5. The Catalog ingests the new Component and displays entity details.
+6. TechDocs builds or fetches the published site and renders content matching the newly created Component.
 
-Kết quả mong đợi là một Component có thể tìm thấy trong Catalog và có trang TechDocs đọc được sau khi workflow hoàn tất.
+The expected outcome is a Component searchable in the Catalog with readable TechDocs after the workflow completes.
 
-## 2. E2E khác gì unit test và integration test?
+## 2. How Do E2E Tests Differ from Unit and Integration Tests?
 
-Ba tầng test trả lời ba câu hỏi khác nhau:
+Three test layers answer three distinct questions:
 
-| Tầng | Phạm vi | Ví dụ | Tốc độ và chi phí |
+| Layer | Scope | Example | Speed & Cost |
 | --- | --- | --- | --- |
-| Unit test | Một hàm, component hoặc processor | Kiểm tra validation của form hoặc Catalog processor | Nhanh, ít phụ thuộc |
-| Integration test | Một số thành phần giao tiếp với nhau | Backend Scaffolder gọi action và trả task status | Trung bình |
-| E2E test | Luồng người dùng xuyên frontend, backend và dịch vụ tích hợp | Login → Create Component → Catalog → TechDocs | Chậm hơn, cần môi trường gần thực tế |
+| Unit test | A single function, component, or processor | Validating form fields or Catalog processors | Fast, few dependencies |
+| Integration test | Multiple components communicating together | Backend Scaffolder executing an action and returning task status | Moderate |
+| E2E test | User journeys spanning frontend, backend, and integrated services | Sign in → Create Component → Catalog → TechDocs | Slower, requires near-real environment |
 
-E2E không thay thế unit/integration tests. Chỉ nên dùng E2E cho các hành trình quan trọng mà lỗi kết hợp giữa nhiều thành phần sẽ ảnh hưởng trực tiếp đến developer. Validation từng field, mapping relation hay xử lý error riêng vẫn nên được kiểm thử ở tầng thấp hơn.
+E2E tests do not replace unit or integration tests. Reserve E2E for critical journeys where multi-component integration failures directly affect developers. Per-field validation, relation mapping, and granular error handling still belong in lower layers.
 
-## 3. Luồng cần kiểm thử và ranh giới hệ thống
+## 3. Flow to Test and System Boundaries
 
-| Bước | Thành phần | Kết quả cần xác nhận |
+| Step | Components | What to Verify |
 | --- | --- | --- |
-| Sign-in | Auth frontend, auth backend, IdP, sign-in resolver | User đăng nhập được và có đúng Backstage identity |
-| Chọn template | Scaffolder frontend, Catalog | Template đúng xuất hiện và mở được form |
-| Chạy task | Scaffolder backend, action modules | Task hoàn tất, không có step thất bại |
-| Publish source | GitHub/GitLab hoặc SCM | Repository được tạo trong test organization |
-| Register entity | Catalog backend/provider | Component xuất hiện với entity reference dự kiến |
-| Generate docs | TechDocs generator hoặc CI | Site được tạo và publish |
-| Read docs | TechDocs frontend/backend/storage | Trang tài liệu tải được và có nội dung mong đợi |
+| Sign-in | Auth frontend, auth backend, IdP, sign-in resolver | User signs in and receives the expected Backstage identity |
+| Select template | Scaffolder frontend, Catalog | Expected template appears and opens its form |
+| Run task | Scaffolder backend, action modules | Task completes with no failed steps |
+| Publish source | GitHub/GitLab or SCM | Repository is created in the test organization |
+| Register entity | Catalog backend/provider | Component appears with the expected entity reference |
+| Generate docs | TechDocs generator or CI | Site is built and published |
+| Read docs | TechDocs frontend/backend/storage | Documentation page loads with expected content |
 
 ~~~mermaid
 sequenceDiagram
@@ -66,26 +66,26 @@ sequenceDiagram
     UI-->>Dev: Render TechDocs content
 ~~~
 
-Các hệ thống có thể chạy bất đồng bộ. Task hoàn tất không nhất thiết có nghĩa Catalog đã xử lý xong entity hoặc TechDocs đã publish xong site. Test phải đợi từng trạng thái theo đúng ranh giới của nó.
+Systems may operate asynchronously. Task completion does not necessarily mean the Catalog has finished processing the entity or TechDocs has finished publishing the site. Tests must wait for each state at its respective boundary.
 
-## 4. Điều kiện tiên quyết của môi trường E2E
+## 4. Prerequisites for the E2E Environment
 
-Chuẩn bị một môi trường riêng cho E2E, có cấu hình gần với staging nhưng dữ liệu và credential được giới hạn:
+Prepare a dedicated E2E environment configured close to staging, with scoped data and credentials:
 
-- Backstage frontend và backend chạy được bằng cấu hình E2E.
-- Auth provider và sign-in resolver hoạt động với một test identity.
-- Software Catalog, Scaffolder và TechDocs đã được cài và đăng ký.
-- Có template chuyên dùng cho luồng E2E, tạo Component có TechDocs.
-- SCM integration có quyền tạo repository trong test organization/project.
-- Catalog có thể đọc repository vừa tạo.
-- TechDocs generator và publisher/storage được cấu hình.
-- Có cách dọn repository, entity và tài nguyên test sau khi chạy.
+- Backstage frontend and backend running with E2E configuration.
+- Auth provider and sign-in resolver working with a test identity.
+- Software Catalog, Scaffolder, and TechDocs installed and registered.
+- A dedicated template for the E2E flow that creates a Component with TechDocs.
+- SCM integration authorized to create repositories in a test organization/project.
+- Catalog configured to read newly created repositories.
+- TechDocs generator and publisher/storage configured.
+- A mechanism to clean up test repositories, entities, and resources after runs.
 
-Không chạy E2E tạo repository bằng credential production có quyền rộng. Dùng test organization, namespace hoặc project riêng và token tối thiểu cần thiết.
+Never run repository-creating E2E tests using broad production credentials. Use a dedicated test organization, namespace, or project with least-privilege tokens.
 
-## 5. Chuẩn hóa dữ liệu test
+## 5. Standardizing Test Data
 
-Mỗi lần chạy cần tạo Component name duy nhất để nhiều lần chạy không ghi đè nhau:
+Each run must generate a unique Component name so concurrent or repeated runs do not overwrite one another:
 
 ~~~ts
 const runId = Date.now().toString();
@@ -93,7 +93,7 @@ const componentName = 'e2e-payments-' + runId;
 const repositoryName = componentName;
 ~~~
 
-Đưa run ID vào metadata hoặc một annotation dành riêng cho test nếu template cho phép:
+Embed the run ID in metadata or a test-specific annotation if the template allows:
 
 ~~~yaml
 metadata:
@@ -102,40 +102,40 @@ metadata:
     devops-backstage.example.com/e2e-run: '1730000000000'
 ~~~
 
-Quy tắc dữ liệu:
+Data conventions:
 
-- Dùng slug chữ thường, số và dấu gạch ngang.
-- Dùng owner test có tồn tại trong Catalog.
-- Repository nằm trong organization/project dành riêng cho test.
-- Không dùng lại entity reference giữa các worker chạy song song.
-- Ghi lại entity reference, task ID và repository URL để cleanup.
-- Không đưa token hoặc thông tin đăng nhập vào test title, report hay log.
+- Use lowercase slugs, numbers, and hyphens.
+- Use a test owner existing in the Catalog.
+- Place repositories in a dedicated test organization/project.
+- Never share entity references across parallel workers.
+- Record the entity reference, task ID, and repository URL for cleanup.
+- Never include tokens or login credentials in test titles, reports, or logs.
 
-## 6. Chọn test identity và Identity Provider
+## 6. Choosing a Test Identity and Identity Provider
 
-E2E login cần kiểm tra cả UI sign-in lẫn ánh xạ identity ở backend. Dùng một account chuyên dụng trên IdP test tenant hoặc một provider test được cấu hình riêng cho môi trường E2E.
+E2E login tests must exercise both the UI sign-in flow and backend identity mapping. Use a dedicated account in a test IdP tenant or a test provider configured specifically for E2E.
 
-Account test nên có:
+The test account should have:
 
-- Backstage User entity tương ứng trong Catalog.
-- Owner hoặc Group phù hợp để chạy template.
-- Quyền chạy template và đọc Component/TechDocs.
-- Không có quyền admin hoặc quyền production không cần thiết.
-- Credential được cấp qua secret variables của CI.
+- A matching Backstage User entity in the Catalog.
+- Appropriate owner or Group membership to run templates.
+- Permissions to run templates and read Components/TechDocs.
+- No unnecessary admin or production privileges.
+- Credentials supplied via CI secret variables.
 
-Nếu dùng GitHub OAuth, test có thể đi qua trang đăng nhập và consent của GitHub. Nếu dùng OIDC, selectors và các bước MFA sẽ phụ thuộc IdP. Giữ test provider flow sát cấu hình thực tế; không giả mạo Backstage token trong browser để bỏ qua sign-in resolver.
+With GitHub OAuth, tests may navigate through GitHub's login and consent screens. With OIDC, selectors and MFA steps depend on the IdP. Keep the test provider flow close to production configuration; never forge a Backstage token in the browser to bypass the sign-in resolver.
 
-Guest provider chỉ phù hợp với local development. Không dùng guest identity làm bằng chứng rằng sign-in và user mapping production hoạt động.
+The Guest provider is suitable only for local development. Never use a guest identity as evidence that production sign-in and user mapping work.
 
-## 7. Tổ chức Playwright E2E
+## 7. Organizing Playwright E2E Tests
 
-Backstage app được tạo bằng create-app có thể có Playwright configuration và script E2E. Kiểm tra script trong package.json của workspace hiện tại; tài liệu CI của Backstage sử dụng lệnh:
+Backstage apps scaffolded with `create-app` may include Playwright config and an E2E script. Check `package.json` in your workspace; Backstage CI docs use:
 
 ~~~bash
 yarn test:e2e
 ~~~
 
-Một cấu trúc thư mục gợi ý:
+Suggested directory layout:
 
 ~~~text
 e2e/
@@ -146,7 +146,7 @@ playwright/
 playwright.config.ts
 ~~~
 
-Thư mục lưu browser state phải được thêm vào .gitignore:
+Add the browser state directory to `.gitignore`:
 
 ~~~gitignore
 playwright/.auth/
@@ -154,11 +154,11 @@ playwright-report/
 test-results/
 ~~~
 
-Browser storage state có thể chứa cookie, local storage và header đủ để impersonate test user. Không commit file đó, kể cả vào repository private.
+Browser storage state can contain cookies, local storage, and headers sufficient to impersonate the test user. Never commit those files, even to private repositories.
 
-## 8. Cấu hình Playwright
+## 8. Configuring Playwright
 
-Ví dụ cấu hình Chromium, base URL và setup project xác thực:
+Example configuration for Chromium, base URL, and an auth setup project:
 
 ~~~ts
 import { defineConfig, devices } from '@playwright/test';
@@ -206,15 +206,15 @@ export default defineConfig({
 });
 ~~~
 
-Nếu chạy với Backstage đã deploy, đặt E2E_BASE_URL và không bật E2E_START_LOCAL. Nếu chạy local, webServer giúp Playwright khởi động app và chờ URL sẵn sàng. Điều chỉnh timeout theo thời gian startup thực tế của backend và plugin.
+When running against a deployed Backstage instance, set `E2E_BASE_URL` and leave `E2E_START_LOCAL` disabled. When running locally, `webServer` starts the app and waits for the URL. Tune timeouts to match real startup times of the backend and plugins.
 
-Không bật quá nhiều worker cho test tạo repository hoặc entity dùng chung. Khi cần chạy song song, mỗi worker phải có account, repository slug và dữ liệu độc lập.
+Do not spin up excessive parallel workers for tests creating repositories or shared entities. When running in parallel, give each worker independent accounts, repository slugs, and test data.
 
-## 9. Tạo authenticated browser state
+## 9. Creating Authenticated Browser State
 
-Playwright khuyến nghị xác thực một lần trong setup project rồi tái sử dụng storage state cho các test cần đăng nhập. Với provider mở popup, đăng ký listener trước khi click để không bỏ lỡ popup.
+Playwright recommends authenticating once in a setup project and reusing storage state across authenticated tests. For popup-based providers, register the popup listener before clicking so the popup is not missed.
 
-Ví dụ minh họa cho GitHub OAuth:
+Illustrative example for GitHub OAuth:
 
 ~~~ts
 import { test as setup, expect } from '@playwright/test';
@@ -236,7 +236,7 @@ setup('sign in with the E2E identity', async ({ page }) => {
     .fill(process.env.E2E_IDP_PASSWORD!);
   await authPage.getByRole('button', { name: /sign in/i }).click();
 
-  // Có thể cần thêm bước consent/MFA theo chính sách IdP test.
+  // Additional consent/MFA steps may be required per test IdP policy.
   await authPage.waitForEvent('close');
 
   await page.goto('/settings');
@@ -247,20 +247,20 @@ setup('sign in with the E2E identity', async ({ page }) => {
 });
 ~~~
 
-Selectors của IdP phụ thuộc provider và ngôn ngữ giao diện. Với redirect flow, thực hiện các bước trên cùng page và chờ URL quay về Backstage thay vì đợi popup đóng. Nếu IdP có MFA, dùng test tenant hoặc flow tự động được IdP hỗ trợ; không tắt MFA của người dùng production để làm test dễ hơn.
+IdP selectors depend on the provider and UI locale. For redirect flows, execute steps on the same page and wait for the URL to return to Backstage instead of waiting for a popup to close. If the IdP requires MFA, use a test tenant or automated flow supported by the IdP; never disable MFA for production users to simplify tests.
 
-## 10. Xác minh login và Backstage identity
+## 10. Verifying Login and Backstage Identity
 
-Chỉ thấy trang chủ không đủ để kết luận user đã đăng nhập đúng. Cần kiểm tra:
+Seeing the home page alone does not prove the user signed in properly. Verify:
 
-- Trang sign-in đã biến mất.
-- Profile hoặc Settings hiển thị account mong đợi.
-- User entity reference được ánh xạ đúng theo sign-in resolver.
-- User có thể truy cập Catalog và Create theo quyền được cấp.
-- Refresh trang không làm mất session.
-- Mở route cần authentication trực tiếp vẫn giữ đúng trạng thái.
+- The sign-in page is gone.
+- Profile or Settings shows the expected account.
+- The user entity reference maps correctly via the sign-in resolver.
+- The user can access Catalog and Create according to granted permissions.
+- Page refreshes preserve the session.
+- Navigating directly to an authenticated route retains session state.
 
-Có thể kiểm tra profile bằng UI:
+Verify the profile via UI:
 
 ~~~ts
 test('authenticated user can open settings', async ({ page }) => {
@@ -270,24 +270,24 @@ test('authenticated user can open settings', async ({ page }) => {
 });
 ~~~
 
-Đừng assertion vào access token hoặc cookie value. Test danh tính qua UI và hành vi được phép của user; token là dữ liệu nhạy cảm và có thể thay đổi định dạng giữa các version.
+Do not assert on access tokens or cookie values. Verify identity via UI and permitted behaviors; tokens are sensitive and their formats can change across versions.
 
-## 11. Chuẩn bị Software Template dành cho E2E
+## 11. Preparing a Dedicated E2E Software Template
 
-Để test ổn định, nên có template riêng như `e2e-service-with-docs`. Template này cần:
+For stable tests, maintain a dedicated template such as `e2e-service-with-docs`. This template needs:
 
-- Parameters có label rõ ràng để Playwright định vị bằng accessible name.
-- Owner được chọn từ User/Group test đã tồn tại.
-- Tên Component và repository có thể thay đổi theo run ID.
-- Các steps tạo skeleton, publish SCM và register Catalog entity.
-- Skeleton luôn chứa Catalog descriptor và TechDocs files.
-- Output có repository URL và entity reference hoặc link mở Catalog.
+- Parameters with clear labels so Playwright can locate them by accessible name.
+- Owner selectable from an existing test User/Group.
+- Component and repository names customizable per run ID.
+- Steps to scaffold the skeleton, publish to SCM, and register the Catalog entity.
+- Skeleton always containing a Catalog descriptor and TechDocs files.
+- Outputs providing repository URL and entity reference or Catalog link.
 
-Không nên phụ thuộc vào template demo hoặc template của nhóm khác nếu nội dung và labels có thể thay đổi mà test không được cập nhật. Template E2E nên là contract được quản lý cùng portal.
+Avoid relying on demo templates or another team's template whose copy and labels may change without updating tests. Keep the E2E template as a contract maintained alongside the portal.
 
-## 12. Bộ file mà template cần tạo
+## 12. Files the Template Should Create
 
-Repository của Component cần có ít nhất:
+The Component's repository needs at least:
 
 ~~~text
 payments-api/
@@ -298,7 +298,7 @@ payments-api/
     operations.md
 ~~~
 
-Ví dụ Catalog descriptor:
+Example Catalog descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -314,7 +314,7 @@ spec:
   owner: ${{ values.owner }}
 ~~~
 
-Ví dụ MkDocs config:
+Example MkDocs config:
 
 ~~~yaml
 site_name: ${{ values.componentName }}
@@ -326,7 +326,7 @@ plugins:
   - techdocs-core
 ~~~
 
-Ví dụ nội dung tài liệu:
+Example documentation content:
 
 ~~~markdown
 # ${{ values.componentName }}
@@ -340,13 +340,13 @@ E2E_DOC_MARKER: ${{ values.componentName }}
 This page was generated by the service template.
 ~~~
 
-Unique marker giúp test xác nhận đúng tài liệu thuộc đúng Component, tránh trường hợp trang TechDocs cũ hoặc nội dung cache được hiển thị.
+The unique marker lets tests confirm the documentation belongs to the newly created Component, preventing stale TechDocs pages or cached content from passing silently.
 
-## 13. Mở Create và chọn template
+## 13. Opening Create and Choosing a Template
 
-Software Templates xuất hiện tại route /create. Playwright nên dùng role/label thay cho CSS selector phụ thuộc cấu trúc DOM.
+Software Templates live under `/create`. Playwright should use roles and labels rather than DOM-coupled CSS selectors.
 
-Ví dụ:
+Example:
 
 ~~~ts
 await page.goto('/create');
@@ -358,11 +358,11 @@ await expect(
 await page.getByRole('button', { name: /choose/i }).click();
 ~~~
 
-Nếu template card không dùng heading/button như ví dụ, dùng accessible name thực tế của template hoặc thêm data-testid ổn định trong phần UI do tổ chức quản lý. Không dùng selector kiểu .MuiCard-root:nth-child(2) vì thay đổi layout có thể làm test hỏng dù chức năng vẫn đúng.
+If the template card does not use headings/buttons as shown, use the template's real accessible name or add stable `data-testid` attributes in organization-managed UI. Avoid selectors like `.MuiCard-root:nth-child(2)`, which break on layout updates even when functionality is intact.
 
-## 14. Điền parameters và review
+## 14. Filling Parameters and Reviewing
 
-Giả sử template có các field Component name, Owner và Repository:
+Suppose the template defines Component name, Owner, and Repository fields:
 
 ~~~ts
 await page.getByLabel('Component name').fill(componentName);
@@ -379,11 +379,11 @@ await expect(page.getByText(componentName)).toBeVisible();
 await page.getByRole('button', { name: /create/i }).click();
 ~~~
 
-Owner picker có thể là autocomplete chứ không phải input text; khi đó mở danh sách và chọn option đúng. Kiểm tra dữ liệu trên Review page trước khi submit để test không vô tình tạo repository sai organization hoặc sai tên.
+The Owner picker may be an autocomplete rather than a plain text input; in that case, open the dropdown and select the matching option. Verify data on the Review page before submitting so tests do not accidentally create repositories in the wrong organization or with wrong names.
 
-## 15. Chờ Scaffolder task hoàn tất
+## 15. Waiting for the Scaffolder Task to Complete
 
-Sau khi submit, Scaffolder tạo task và frontend hiển thị tiến trình. Các bước có thể gồm fetch skeleton, render template, publish repository, register entity và tạo TechDocs metadata.
+After submission, Scaffolder creates a task and the frontend displays progress. Steps may include fetching the skeleton, rendering the template, publishing the repository, registering the entity, and generating TechDocs metadata.
 
 ~~~ts
 await expect(
@@ -399,36 +399,36 @@ await expect(
 ).toBeVisible();
 ~~~
 
-Nếu task thất bại, lưu task ID, mở step log và xác định action lỗi. Không chỉ kiểm tra nút Create đã được click. Task status cần đạt trạng thái thành công và các output quan trọng phải có giá trị.
+If the task fails, capture the task ID, open step logs, and identify the failing action. Do not check only that Create was clicked. The task status must reach completion and critical outputs must be populated.
 
-Thời gian timeout phụ thuộc SCM API, task queue và số steps. Dùng deadline hợp lý; không tăng timeout vô hạn để che lỗi integration.
+Timeouts depend on SCM APIs, task queues, and step count. Use a reasonable deadline; never raise timeouts indefinitely to hide integration failures.
 
-## 16. Xác minh repository output
+## 16. Verifying Repository Output
 
-Sau khi Scaffolder hoàn tất, kiểm tra repository URL và các file mà template đã publish:
+After Scaffolder completes, verify the repository URL and published files:
 
-- Repository thuộc test organization/project.
-- Repository name khớp run ID.
-- Có catalog-info.yaml với kind Component và metadata.name mong đợi.
-- Có backstage.io/techdocs-ref.
-- Có mkdocs.yml.
-- Có docs/index.md và unique marker.
+- Repository belongs to the test organization/project.
+- Repository name matches the run ID.
+- `catalog-info.yaml` exists with kind `Component` and expected `metadata.name`.
+- `backstage.io/techdocs-ref` is present.
+- `mkdocs.yml` is present.
+- `docs/index.md` and the unique marker are present.
 
-Có thể kiểm tra nội dung repository qua link trong trang task hoặc SCM API bằng test credential riêng. Không cần tải toàn bộ repository nếu mục tiêu E2E là xác nhận đường đi của user; chỉ kiểm tra các file quan trọng.
+You can verify repository contents via the link on the task page or via SCM APIs using dedicated test credentials. You do not need to clone the whole repository if the E2E goal is validating the user path; check the critical files.
 
-Nếu repository được tạo thành công nhưng thiếu docs files, lỗi nằm ở template skeleton/render/publish. Nếu files có trong repository nhưng TechDocs chưa hiển thị, tiếp tục kiểm tra Catalog annotation, generator và publisher.
+If the repository was created successfully yet docs files are missing, the bug is in the template skeleton/render/publish steps. If the files exist in the repository yet TechDocs does not render, inspect Catalog annotations, generator, and publisher.
 
-## 17. Đợi Component xuất hiện trong Catalog
+## 17. Waiting for the Component to Appear in the Catalog
 
-Scaffolder có thể register location trước khi Catalog hoàn tất đọc descriptor và xử lý entity. Catalog ingestion có tính bất đồng bộ; do đó không giả định entity có ngay khi task hoàn tất.
+Scaffolder may register a location before the Catalog finishes reading descriptors and processing entities. Catalog ingestion is asynchronous; do not assume the entity is available the moment the task finishes.
 
-Mở entity qua link Open in Catalog nếu task output cung cấp. Nếu test điều hướng trực tiếp, route entity detail thường có dạng:
+Open the entity via the `Open in Catalog` link if provided by task outputs. If navigating directly, entity detail routes typically look like:
 
 ~~~text
 /catalog/{namespace}/{kind}/{name}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~ts
 const entityPath =
@@ -448,67 +448,67 @@ await expect.poll(
 ).toBe(true);
 ~~~
 
-Đường dẫn có thể khác nếu app tùy chỉnh route hoặc namespace. Dùng route ref thực tế của Catalog trong app. Polling giúp chờ Catalog eventual consistency; không dùng một sleep cố định rồi giả định entity đã được stitch.
+Paths may differ if your app customizes routes or namespaces. Use your app's actual Catalog route refs. Polling waits cleanly for Catalog eventual consistency; never use a fixed sleep assuming the entity is already stitched.
 
-## 18. Xác minh entity detail
+## 18. Verifying Entity Details
 
-Khi Component xuất hiện, kiểm tra các field quan trọng:
+Once the Component appears, inspect key fields:
 
-- Tên Component đúng với run ID.
-- Kind là Component.
-- Owner là Group/User test dự kiến.
-- Lifecycle/type đúng với template.
-- Repository link trỏ tới repository mới.
-- TechDocs annotation được nhận diện và trang Docs xuất hiện.
+- Component name matches the run ID.
+- Kind is `Component`.
+- Owner matches the expected test Group/User.
+- Lifecycle and type match the template.
+- Repository link points to the newly created repository.
+- TechDocs annotation is recognized and the Docs tab appears.
 
-Không chỉ kiểm tra tiêu đề. Một Component có thể xuất hiện trong Catalog nhưng thiếu annotation TechDocs hoặc owner do template tạo descriptor sai.
+Do not verify only the heading. A Component can appear in the Catalog while missing its TechDocs annotation or owner due to a malformed template descriptor.
 
-## 19. Hiểu hai chế độ tạo TechDocs
+## 19. Understanding Two TechDocs Generation Modes
 
-E2E cần biết TechDocs của môi trường đang chạy theo chế độ nào:
+E2E tests must know which TechDocs mode the target environment runs:
 
-| Chế độ | Cách tạo site | Điều test phải chờ |
+| Mode | How Sites Are Built | What the Test Must Wait For |
 | --- | --- | --- |
-| Basic/local builder | TechDocs backend chuẩn bị source và tạo site trong Backstage runtime | Request đọc docs có thể kích hoạt generation; chờ site render |
-| Recommended/external builder | CI/CD tạo site và publish lên storage bên ngoài; Backstage đọc site đã publish | Chờ pipeline publish thành công và artifact sẵn sàng |
+| Basic/local builder | TechDocs backend prepares source and builds sites inside Backstage runtime | Opening docs may trigger generation; wait for site render |
+| Recommended/external builder | CI/CD builds sites and publishes to external storage; Backstage reads published sites | Wait for publishing pipeline to finish and artifacts to be ready |
 
-Với Recommended deployment, TechDocs backend thường ở read-only mode (techdocs.builder: external). E2E không nên kỳ vọng mở trang Docs sẽ tự chạy generator. Phải có bước CI publish artifact hoặc fixture site được chuẩn bị trước.
+In Recommended deployments, the TechDocs backend is typically read-only (`techdocs.builder: external`). E2E tests must not expect opening the Docs page to run the generator automatically. A CI publish step or pre-built fixture site must run beforehand.
 
-## 20. Kiểm tra TechDocs source contract
+## 20. Checking the TechDocs Source Contract
 
-TechDocs cần nguồn tài liệu gắn với Catalog entity. Những điểm quan trọng:
+TechDocs needs a documentation source linked to the Catalog entity. Key details:
 
-- backstage.io/techdocs-ref xác định vị trí source; dir:. thường dùng khi catalog-info.yaml, mkdocs.yml và docs/ nằm cùng root repository.
-- mkdocs.yml định nghĩa site name, navigation và plugin.
-- docs/index.md là entry point tối thiểu.
-- Navigation phải trỏ tới file thực sự tồn tại.
-- MkDocs build phải thành công trước khi site có thể đọc được.
+- `backstage.io/techdocs-ref` specifies the source location; `dir:.` is common when `catalog-info.yaml`, `mkdocs.yml`, and `docs/` sit at the repository root.
+- `mkdocs.yml` defines site name, navigation, and plugins.
+- `docs/index.md` is the minimum entry point.
+- Navigation entries must point to existing files.
+- MkDocs build must succeed before the site becomes readable.
 
-Nếu annotation dùng url: hoặc dir:./sub-folder, source phải trỏ tới đúng thư mục chứa mkdocs.yml và docs directory. Test cần xác minh cả annotation lẫn layout thực tế của repository.
+If the annotation uses `url:` or `dir:./sub-folder`, the source must point to the directory containing `mkdocs.yml` and `docs/`. Tests should verify both the annotation and the actual repository layout.
 
-## 21. Chờ TechDocs generation/publishing
+## 21. Waiting for TechDocs Generation/Publishing
 
-Với Basic mode, trang đọc có thể kích hoạt bước prepare/generate/publish. Dùng một timeout riêng cho TechDocs vì bước này có thể chậm hơn Catalog ingestion.
+In Basic mode, opening the docs page may trigger prepare/generate/publish. Set a dedicated timeout for TechDocs because builds can take longer than Catalog ingestion.
 
-Với Recommended mode, CI workflow nên:
+In Recommended mode, the CI workflow should:
 
-1. Lấy source repository vừa được tạo.
-2. Chạy TechDocs CLI/container để build site.
-3. Publish site vào storage đã cấu hình.
-4. Ghi lại build result và Component entity reference.
-5. Chỉ đánh dấu test fixture sẵn sàng sau khi publish thành công.
+1. Check out the newly created repository.
+2. Run TechDocs CLI/container to build the site.
+3. Publish the site to configured storage.
+4. Record the build result and Component entity reference.
+5. Mark the test fixture ready only after publishing succeeds.
 
-Trong E2E test, đợi tín hiệu pipeline hoàn tất hoặc kiểm tra artifact metadata/object tồn tại bằng test harness. Không chờ bằng một khoảng sleep cố định.
+In E2E tests, wait for the pipeline completion signal or check artifact metadata/objects via a test harness. Never wait with a fixed sleep.
 
-## 22. Mở trang TechDocs và xác minh nội dung
+## 22. Opening the TechDocs Page and Verifying Content
 
-TechDocs page thường có route dạng:
+TechDocs pages typically follow this route pattern:
 
 ~~~text
 /docs/{namespace}/{kind}/{name}
 ~~~
 
-Từ Component entity page, ưu tiên click tab Docs/TechDocs do Backstage render. Điều này kiểm tra người dùng có thể tìm và mở tài liệu từ ngữ cảnh Component.
+From the Component entity page, prefer clicking the Docs/TechDocs tab rendered by Backstage. This confirms users can discover and open documentation from the Component context.
 
 ~~~ts
 await page.getByRole('tab', { name: /docs|techdocs/i }).click();
@@ -526,24 +526,24 @@ await expect(
 ).toBeVisible();
 ~~~
 
-Tên tab và heading phụ thuộc TechDocs frontend version và customization của app. Dùng accessible name thực tế; unique marker là assertion quan trọng để chứng minh nội dung vừa tạo đã được phục vụ.
+Tab labels and headings depend on the TechDocs frontend version and app customizations. Match actual accessible names; the unique marker is a critical assertion proving newly generated content is served.
 
-## 23. Kiểm tra trang tài liệu tải đầy đủ
+## 23. Verifying the Documentation Page Loads Completely
 
-Không chỉ xác nhận text có mặt. Nên kiểm tra:
+Do not verify only that text is present. Also check:
 
-- Reader page không hiển thị lỗi TechDocs hoặc trang Not Found.
-- Heading và unique marker đúng Component.
-- Navigation link mở đúng tài liệu phụ.
-- Ảnh, CSS hoặc asset quan trọng không trả 404.
-- Không có JavaScript console error nghiêm trọng.
-- Không có request TechDocs backend/storage bị 401/403/5xx.
+- Reader page renders no TechDocs error or Not Found page.
+- Heading and unique marker match the Component.
+- Navigation links open sub-pages properly.
+- Images, CSS, and critical assets do not return 404.
+- No critical JavaScript console errors occur.
+- No TechDocs backend/storage requests return 401/403/5xx.
 
-Tránh dùng networkidle làm điều kiện duy nhất vì app có thể có polling hoặc request nền. Chờ các phần tử nội dung cụ thể xuất hiện và kiểm tra các response quan trọng.
+Avoid relying solely on `networkidle` since apps may run polling or background requests. Wait for concrete content elements and verify critical responses.
 
-## 24. Một E2E test xuyên suốt
+## 24. Complete End-to-End Test
 
-Ví dụ test kết hợp các bước. Tên template, labels và route phải khớp với app đã cấu hình:
+Example combining the steps. Template names, labels, and routes must match your configured app:
 
 ~~~ts
 import { test, expect } from '@playwright/test';
@@ -594,88 +594,88 @@ test('developer creates a service and reads its TechDocs', async ({ page }) => {
 });
 ~~~
 
-Đây là skeleton minh họa. Nếu template tạo repository qua SCM, cần đảm bảo test organization, token và TechDocs publishing pipeline đã sẵn sàng. Nếu route entity hoặc Docs tab được tùy chỉnh, thay bằng route/accessibility contract của app.
+This is an illustrative skeleton. If the template creates repositories via SCM, ensure the test organization, token, and TechDocs publishing pipeline are ready. If entity routes or Docs tabs are customized, align with your app's routes and accessibility contract.
 
-## 25. Xử lý parallel execution và cleanup
+## 25. Handling Parallel Execution and Cleanup
 
-Test tạo Component và repository có side effects. Nếu nhiều test chạy cùng lúc với cùng repository name hoặc cùng account, chúng có thể ghi đè hoặc đọc nhầm dữ liệu của nhau.
+Tests creating Components and repositories produce side effects. If parallel tests reuse repository names or accounts, they can overwrite or read each other's data.
 
-Các biện pháp:
+Mitigations:
 
-- Sinh slug riêng cho từng test/worker.
-- Giới hạn workers nếu SCM hoặc IdP có rate limit thấp.
-- Không dùng chung entity reference giữa các test.
-- Ghi lại repository URL, task ID và entity reference.
-- Dùng cleanup job xóa test repository và unregister test location/entity nếu policy cho phép.
-- Chỉ cleanup tài nguyên có annotation hoặc prefix thuộc E2E.
-- Nếu cleanup thất bại, ghi báo cáo để xử lý; không xóa resource không thuộc test run.
+- Generate unique slugs per test/worker.
+- Cap worker concurrency if SCM or IdP rate limits are tight.
+- Never share entity references across tests.
+- Record repository URL, task ID, and entity reference.
+- Run a cleanup job to delete test repositories and unregister test locations/entities if permitted by policy.
+- Clean up only resources carrying E2E annotations or prefixes.
+- If cleanup fails, report it for triage; never delete resources not belonging to the test run.
 
-Có thể giữ lại test data trong một thời gian ngắn để debug, sau đó cleanup theo TTL. Không dùng repository production làm fixture có thể bị xóa.
+You may retain test data briefly for debugging, then purge by TTL. Never use production repositories as deletable fixtures.
 
-## 26. Negative scenarios cần có
+## 26. Required Negative Scenarios
 
-Ngoài happy path, thêm một số luồng thất bại quan trọng:
+Alongside the happy path, add key failure flows:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| User chưa đăng nhập mở route được bảo vệ | Được chuyển tới sign-in hoặc bị từ chối theo app config |
-| User đăng nhập nhưng không có quyền chạy template | Không tạo task |
-| Template input sai | Validation hiển thị lỗi, không tạo repository |
-| SCM token hết hạn | Task thất bại ở publish step, log không lộ token |
-| Catalog không đọc được repository | Component chưa xuất hiện và có processing error có thể chẩn đoán |
-| Thiếu TechDocs annotation | Docs tab không được hiển thị hoặc trang thông báo chưa cấu hình |
-| MkDocs build lỗi | TechDocs không hiển thị nội dung cũ như thể build mới thành công |
-| Storage trả 403/404 | Reader báo lỗi phù hợp, trace chỉ rõ nguồn |
-| User không có quyền đọc docs | Request bị từ chối theo chính sách dữ liệu |
+| Unauthenticated user opens protected route | Redirected to sign-in or denied per app config |
+| Authenticated user lacks template permission | Task is not created |
+| Invalid template input | Validation displays errors, no repository created |
+| Expired SCM token | Task fails at publish step, logs do not leak token |
+| Catalog cannot read repository | Component does not appear and shows diagnosable processing error |
+| Missing TechDocs annotation | Docs tab hidden or page explains docs are unconfigured |
+| MkDocs build error | TechDocs does not serve stale docs as if the new build succeeded |
+| Storage returns 403/404 | Reader shows clear error, trace identifies source |
+| User lacks permission to read docs | Request rejected per data policy |
 
-Negative tests nên độc lập với happy path để lỗi của một case không làm bẩn trạng thái test khác.
+Negative tests should be independent of happy paths so one case's failure does not taint other test runs.
 
-## 27. Kiểm tra authorization trong E2E
+## 27. Testing Authorization in E2E
 
-E2E cần xác nhận user identity thực sự được dùng để áp dụng quyền:
+E2E tests must confirm the real user identity drives permission enforcement:
 
-- Test account có quyền tạo template có thể chạy task.
-- Test account không có quyền không thể chạy action nhạy cảm.
-- User chỉ đọc được Component/TechDocs nằm trong phạm vi policy.
-- Frontend ẩn nút không được xem là kiểm soát duy nhất; thử gọi route/API qua browser nếu test permission.
-- Service credential của Scaffolder/TechDocs không vô tình biến mọi user thành người có quyền admin.
+- Test accounts permitted to use templates can execute tasks.
+- Unauthorized test accounts cannot run sensitive actions.
+- Users can read only Components/TechDocs within policy bounds.
+- Frontend button hiding must not be treated as the sole control; attempt direct route/API calls via browser when testing permissions.
+- Scaffolder/TechDocs service credentials must not inadvertently elevate every user to admin privileges.
 
-Đừng chỉ dùng một account admin cho mọi E2E. Account admin có thể che giấu lỗi permission và ownership mà developer thông thường sẽ gặp.
+Never use a single admin account for all E2E tests. Admin accounts mask permission and ownership errors that normal developers encounter.
 
-## 28. Chẩn đoán lỗi theo từng chặng
+## 28. Diagnosing Failures by Stage
 
-| Triệu chứng | Vị trí cần kiểm tra |
+| Symptom | Where to Inspect |
 | --- | --- |
-| Sign-in popup không mở | SignInPage provider config, browser popup policy, redirect URL |
-| IdP xác thực thành công nhưng Backstage quay lại sign-in | Auth backend callback, resolver, User entity mapping, cookie/state |
-| User vào được portal nhưng không thấy Create | Scaffolder frontend route, template Catalog registration, permission |
-| Template không xuất hiện | Template entity, Catalog rules, ownership/visibility |
-| Task thất bại | Task step log, action registration, SCM integration, token scopes |
-| Task thành công nhưng Catalog không có entity | catalog-info.yaml, catalog:register, Catalog location rules và processing status |
-| Entity có nhưng thiếu Docs tab | backstage.io/techdocs-ref, TechDocs frontend/backend plugin |
-| Docs tab có nhưng trang trắng | Generator, storage publisher, source URL, MkDocs nav |
-| Docs cũ vẫn xuất hiện | Build/publish chưa hoàn tất, artifact version hoặc cache |
-| Test chập chờn | Dùng fixed sleep, selector không ổn định, shared test data hoặc upstream rate limit |
+| Sign-in popup fails to open | `SignInPage` provider config, browser popup policy, redirect URL |
+| IdP succeeds yet Backstage bounces back to sign-in | Auth backend callback, resolver, User entity mapping, cookies/state |
+| User enters portal yet Create is missing | Scaffolder frontend route, template Catalog registration, permissions |
+| Template does not appear | Template entity, Catalog rules, ownership/visibility |
+| Task fails | Task step logs, action registration, SCM integration, token scopes |
+| Task succeeds yet Catalog lacks entity | `catalog-info.yaml`, `catalog:register`, Catalog location rules, and processing status |
+| Entity exists yet Docs tab is missing | `backstage.io/techdocs-ref`, TechDocs frontend/backend plugins |
+| Docs tab present yet blank page | Generator, storage publisher, source URL, MkDocs nav |
+| Stale docs still displayed | Build/publish incomplete, artifact version, or cache |
+| Flaky tests | Fixed sleeps, brittle selectors, shared test data, or upstream rate limits |
 
-Điều tra theo request/task ID và run ID. Tách lỗi sign-in, Scaffolder, Catalog và TechDocs để không nhầm lỗi ở bước trước với lỗi ở bước sau.
+Investigate using request/task IDs and run IDs. Separate sign-in, Scaffolder, Catalog, and TechDocs errors so upstream faults are not misattributed to downstream steps.
 
-## 29. Bảo vệ credential và dữ liệu E2E
+## 29. Protecting E2E Credentials and Data
 
-E2E thường cần IdP credentials, SCM token và đôi khi storage credentials. Bảo vệ chúng như secret production:
+E2E suites often require IdP credentials, SCM tokens, and sometimes storage credentials. Protect them like production secrets:
 
-- Chỉ cấp quyền cho test tenant/organization/bucket.
-- Đưa secrets qua CI secret store hoặc environment variables.
-- Không log giá trị secret, browser storage state hoặc Authorization headers.
-- Không đưa secret vào template parameters hoặc repository output.
-- Xóa storage state sau khi job kết thúc nếu runner được tái sử dụng.
-- Rotate token và thu hồi account khi không còn sử dụng.
-- Giữ test artifacts có thời hạn và hạn chế quyền truy cập.
+- Scope permissions strictly to test tenants/organizations/buckets.
+- Supply secrets through CI secret stores or environment variables.
+- Never log secrets, browser storage state, or `Authorization` headers.
+- Never embed secrets into template parameters or repository outputs.
+- Purge storage state after jobs finish when runners are reused.
+- Rotate tokens and revoke accounts once no longer needed.
+- Apply short retention and restricted access to test artifacts.
 
-Không lưu screenshot/video chứa thông tin cá nhân hoặc dữ liệu nhạy cảm vào nơi công khai. Nếu report cần lưu lâu, áp dụng access control và retention phù hợp.
+Never publish screenshots or videos containing personal or sensitive data to public locations. If reports are retained long-term, enforce access controls and retention policies.
 
-## 30. Tích hợp E2E vào CI
+## 30. Integrating E2E into CI
 
-Backstage CI template có thể tích hợp Playwright bằng script E2E. Một pipeline tổng quát:
+Backstage CI templates can run Playwright via an E2E script. A general pipeline:
 
 ~~~yaml
 steps:
@@ -697,95 +697,95 @@ steps:
       E2E_EXPECTED_USER: ${{ vars.E2E_EXPECTED_USER }}
 ~~~
 
-Đây là ví dụ pipeline minh họa; CI runner phải khởi động Backstage và các dependency trước E2E step. Nếu dùng environment đã deploy, E2E_BASE_URL trỏ tới environment đó. Secret syntax cần điều chỉnh theo GitHub Actions, GitLab CI, Azure DevOps hoặc hệ thống CI thực tế.
+This is an illustrative pipeline; CI runners must start Backstage and dependencies before the E2E step. When targeting an already deployed environment, point `E2E_BASE_URL` to that environment. Adapt secret syntax for GitHub Actions, GitLab CI, Azure DevOps, or your actual CI system.
 
-Nên chạy:
+Recommended cadence:
 
-- Unit/integration tests ở mọi pull request.
-- E2E smoke flow khi có thay đổi Auth, Scaffolder, Catalog, TechDocs hoặc app routing.
-- E2E full suite trên staging theo lịch hoặc trước release.
-- Cross-browser tests khi có nhu cầu hỗ trợ browser cụ thể.
+- Unit/integration tests on every pull request.
+- E2E smoke flow on changes touching Auth, Scaffolder, Catalog, TechDocs, or app routing.
+- Full E2E suite on staging on a schedule or prior to release.
+- Cross-browser tests when specific browser support is required.
 
-## 31. Thu thập artifacts và báo cáo
+## 31. Collecting Artifacts and Reports
 
-Khi test fail, cần đủ dữ liệu để tái hiện:
+When tests fail, capture enough evidence to reproduce:
 
 - Playwright trace.
-- Screenshot và video khi fail.
+- Screenshots and videos on failure.
 - Browser console errors.
-- Failed network requests và HTTP status.
-- Backstage task ID và failed step.
+- Failed network requests and HTTP statuses.
+- Backstage task ID and failed step.
 - Component entity reference.
 - Repository URL.
 - TechDocs build/publish run ID.
-- E2E run ID và timestamp.
+- E2E run ID and timestamp.
 
-Trace có thể chứa DOM, request data hoặc thông tin phiên. Giới hạn quyền truy cập và retention. Trước khi đính kèm report vào ticket công khai, kiểm tra và loại bỏ dữ liệu nhạy cảm.
+Traces may capture DOM snapshots, request payloads, or session info. Restrict access and retention. Before attaching reports to public tickets, inspect and scrub sensitive data.
 
-## 32. Bài thực hành
+## 32. Hands-On Exercise
 
-Xây dựng E2E flow cho DEVOPS_BACKSTAGE:
+Build an E2E flow for DEVOPS_BACKSTAGE:
 
-1. Chuẩn bị IdP test account và Backstage User entity tương ứng.
-2. Cấu hình sign-in resolver và xác minh profile trong Settings.
-3. Tạo template e2e-service-with-docs có parameters ổn định.
-4. Template tạo Component descriptor, MkDocs config và docs/index.md.
-5. Cấu hình SCM test organization và credential giới hạn quyền.
-6. Cấu hình TechDocs Basic hoặc Recommended mode cho test environment.
-7. Tạo Playwright setup project để đăng nhập và lưu storage state.
-8. Viết test mở Create, chọn template, nhập parameters và Review.
-9. Chạy task và xác nhận Scaffolder hoàn tất.
-10. Xác minh repository có Catalog descriptor và TechDocs source.
-11. Chờ Catalog entity xuất hiện qua UI.
-12. Mở Docs tab của Component và kiểm tra unique marker.
-13. Chạy một negative test với user không có quyền tạo template.
-14. Lưu trace/report khi fail.
-15. Cleanup repository và test data theo run ID.
-16. Đưa yarn test:e2e vào CI cho staging hoặc E2E environment.
+1. Prepare an IdP test account and matching Backstage User entity.
+2. Configure the sign-in resolver and verify profile in Settings.
+3. Create template `e2e-service-with-docs` with stable parameters.
+4. Have the template generate a Component descriptor, MkDocs config, and `docs/index.md`.
+5. Configure an SCM test organization and least-privilege credentials.
+6. Configure TechDocs Basic or Recommended mode for the test environment.
+7. Build a Playwright setup project to sign in and persist storage state.
+8. Write a test opening Create, selecting the template, entering parameters, and reviewing.
+9. Run the task and confirm Scaffolder completes.
+10. Verify the repository contains the Catalog descriptor and TechDocs source.
+11. Wait for the Catalog entity to appear in the UI.
+12. Open the Component's Docs tab and check the unique marker.
+13. Run a negative test with a user unauthorized to run the template.
+14. Save traces/reports on failure.
+15. Clean up repositories and test data by run ID.
+16. Add `yarn test:e2e` to CI targeting staging or the E2E environment.
 
-Bảng ghi nhận:
+Recording table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to Verify | Recorded Result |
 | --- | --- | --- |
-| Login | IdP xác thực và resolver ánh xạ đúng user | ... |
-| Session | Refresh route không làm mất session | ... |
-| Template | Template E2E xuất hiện và mở form | ... |
-| Task | Scaffolder hoàn tất tất cả steps | ... |
-| Repository | SCM tạo đúng repository trong test org | ... |
-| Catalog | Component có đúng entity reference/owner | ... |
-| TechDocs source | Annotation, mkdocs.yml và docs/index.md tồn tại | ... |
-| TechDocs publish | Build và storage artifact sẵn sàng | ... |
-| TechDocs reader | Nội dung marker hiển thị đúng Component | ... |
-| Authorization | User không đủ quyền không tạo được task | ... |
-| Cleanup | Chỉ tài nguyên thuộc E2E run bị xóa | ... |
+| Login | IdP authenticates and resolver maps the right user | ... |
+| Session | Route refresh preserves session | ... |
+| Template | E2E template appears and opens form | ... |
+| Task | Scaffolder completes all steps | ... |
+| Repository | SCM creates repository in test org | ... |
+| Catalog | Component has expected entity reference/owner | ... |
+| TechDocs source | Annotation, `mkdocs.yml`, and `docs/index.md` exist | ... |
+| TechDocs publish | Build and storage artifacts are ready | ... |
+| TechDocs reader | Marker content displays for the right Component | ... |
+| Authorization | Unauthorized user cannot create task | ... |
+| Cleanup | Only resources belonging to the E2E run are deleted | ... |
 
-## 33. Checklist trước khi merge hoặc release
+## 33. Checklist Before Merging or Releasing
 
-- [ ] E2E environment có Backstage, IdP, SCM, Catalog, Scaffolder và TechDocs.
-- [ ] Sign-in resolver ánh xạ đúng test identity.
-- [ ] Không dùng guest provider làm bằng chứng cho production login.
-- [ ] Playwright setup project tạo storage state an toàn.
-- [ ] playwright/.auth/ và test artifacts nhạy cảm nằm trong .gitignore.
-- [ ] Template E2E có labels/accessible names ổn định.
-- [ ] Mỗi run tạo Component/repository name duy nhất.
-- [ ] Scaffolder task phải đạt trạng thái thành công.
-- [ ] Repository có catalog-info.yaml và đúng entity metadata.
-- [ ] backstage.io/techdocs-ref trỏ đúng source.
-- [ ] mkdocs.yml và docs/index.md tồn tại.
-- [ ] Catalog entity được chờ bằng polling có deadline.
-- [ ] Test xác minh entity detail, owner và repository link.
-- [ ] TechDocs Basic/Recommended mode được xử lý đúng.
-- [ ] Recommended mode chờ CI publish artifact trước khi đọc.
-- [ ] TechDocs reader hiển thị unique marker của Component.
-- [ ] Có negative test cho login, permission, task và docs failure.
-- [ ] E2E credentials có scope tối thiểu và không bị ghi vào log.
-- [ ] Parallel tests không chia sẻ entity/repository name.
-- [ ] Cleanup chỉ xóa tài nguyên có run ID/prefix thuộc test.
-- [ ] CI lưu trace/report có kiểm soát quyền truy cập.
+- [ ] E2E environment includes Backstage, IdP, SCM, Catalog, Scaffolder, and TechDocs.
+- [ ] Sign-in resolver maps the test identity accurately.
+- [ ] Guest provider is not used as proof of production login.
+- [ ] Playwright setup project persists storage state securely.
+- [ ] `playwright/.auth/` and sensitive test artifacts are in `.gitignore`.
+- [ ] E2E template uses stable labels and accessible names.
+- [ ] Each run creates a unique Component/repository name.
+- [ ] Scaffolder task reaches completed status.
+- [ ] Repository contains `catalog-info.yaml` with accurate entity metadata.
+- [ ] `backstage.io/techdocs-ref` points to the right source.
+- [ ] `mkdocs.yml` and `docs/index.md` exist.
+- [ ] Catalog entity is awaited using polling with a deadline.
+- [ ] Tests verify entity details, owner, and repository link.
+- [ ] TechDocs Basic/Recommended mode is handled properly.
+- [ ] Recommended mode waits for CI artifact publishing before reading.
+- [ ] TechDocs reader displays the Component's unique marker.
+- [ ] Negative tests cover login, permissions, task, and docs failures.
+- [ ] E2E credentials have minimal scopes and are never logged.
+- [ ] Parallel tests do not share entity or repository names.
+- [ ] Cleanup deletes only resources carrying the test run ID/prefix.
+- [ ] CI stores traces/reports with access controls.
 
-Người học hoàn thành chủ đề **Kiểm thử — Kiểm tra luồng đăng nhập, tạo thành phần và đọc TechDocs từ đầu đến cuối** khi có thể thiết lập test identity, tự động hóa sign-in, chạy Software Template, xác nhận Component được đăng ký trong Catalog và đọc đúng TechDocs content trên trình duyệt thật. Đây là bằng chứng tích hợp quan trọng cho **DEVOPS_BACKSTAGE**: developer có thể đi từ danh tính đã xác thực tới một service mới có Catalog metadata và tài liệu kỹ thuật truy cập được.
+Learners complete the **Testing — End-to-End Testing of Sign-In, Component Creation, and Reading TechDocs** topic when they can configure a test identity, automate sign-in, execute a Software Template, verify the Component registers in the Catalog, and read matching TechDocs content in a real browser. This provides critical integration evidence for **DEVOPS_BACKSTAGE**: developers can go from an authenticated identity to a newly created service with Catalog metadata and accessible technical documentation.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/)
 - [Backstage — Logging into Backstage](https://backstage.io/docs/getting-started/logging-in/)

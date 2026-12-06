@@ -1,49 +1,49 @@
-# Kiểm tra đồng bộ giữa hợp đồng được công bố và nguồn phát hành
+# Verifying Synchronization Between Published Contracts and Release Sources
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-API Catalog giúp các nhóm khám phá hợp đồng API, biết API do Component nào cung cấp, ai chịu trách nhiệm và những Component nào đang tiêu thụ nó. Tuy nhiên, một API entity xuất hiện trong Backstage chưa chứng minh hợp đồng đang được công bố khớp với file nguồn trong repository, artifact của release hoặc API thực tế đang chạy.
+The API Catalog helps teams discover API contracts, identify which Component provides an API, determine who is accountable, and see which Components consume it. However, an API entity appearing in Backstage does not prove that the published contract matches the source file in the repository, the release artifact, or the live running API.
 
-Một thay đổi có thể được merge vào `main`, nhưng pipeline release vẫn đóng gói một commit cũ. Catalog có thể tiếp tục đọc `openapi.yaml` từ branch khác. Deployment có thể đang chạy image mới trong khi endpoint tài liệu OpenAPI vẫn trả schema cũ. Nếu không có bước đối chiếu, người dùng có thể tích hợp theo một hợp đồng không khớp với phiên bản họ đang gọi.
+A change might be merged to `main` while the release pipeline still packages an older commit. The Catalog might continue reading `openapi.yaml` from a different branch. A deployment might run a new image while its OpenAPI documentation endpoint still serves an outdated schema. Without a reconciliation step, users could integrate against a contract that does not match the version they actually invoke.
 
-Bài học thuộc chương **API Catalog** của module `DEVOPS_BACKSTAGE`. Nội dung tập trung vào quy trình kiểm tra tính đồng bộ giữa:
+This lesson belongs to the **API Catalog** chapter of the `DEVOPS_BACKSTAGE` module. It focuses on the workflow for verifying synchronization among:
 
-- **Hợp đồng nguồn (source contract):** OpenAPI, AsyncAPI, GraphQL schema hoặc Protobuf được quản lý trong version control.
-- **Hợp đồng phát hành (release contract):** bản hợp đồng đã được kiểm tra, gắn với commit/tag và đóng gói cùng release artifact.
-- **Hợp đồng công bố (Catalog contract):** nội dung `spec.definition` của API entity sau khi Software Catalog xử lý descriptor.
-- **Hợp đồng runtime (deployed contract):** giao diện mà service đang triển khai thực sự cung cấp ở môi trường mục tiêu.
+- **Source contract:** OpenAPI, AsyncAPI, GraphQL schema, or Protobuf managed in version control.
+- **Release contract:** the validated contract tied to a commit/tag and packaged alongside the release artifact.
+- **Catalog contract:** the `spec.definition` content of the API entity after the Software Catalog processes the descriptor.
+- **Runtime contract:** the interface actually exposed by the deployed service in the target environment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Khai báo API entity và liên kết nó với Component cung cấp/tiêu thụ API.
-2. Dùng `$text` để nạp hợp đồng từ file nguồn có cùng location với `catalog-info.yaml`.
-3. Xác định nguồn chuẩn và version của hợp đồng theo từng release.
-4. Thiết kế CI kiểm tra schema, breaking change, implementation contract và provenance.
-5. Làm mới Catalog, đọc lại API entity và so sánh `spec.definition` với release artifact.
-6. Đối chiếu hợp đồng công bố với endpoint tài liệu của service đang chạy.
-7. Xử lý contract drift, stale Catalog, version mismatch và lỗi đồng bộ.
+1. Declare an API entity and link it with providing/consuming Components.
+2. Use `$text` to load a contract from a source file co-located with `catalog-info.yaml`.
+3. Identify the canonical source and contract version for each release.
+4. Design CI checks for schemas, breaking changes, implementation contracts, and provenance.
+5. Refresh the Catalog, read back the API entity, and compare `spec.definition` against the release artifact.
+6. Reconcile the published contract against the documentation endpoint of the running service.
+7. Handle contract drift, stale Catalog entries, version mismatches, and synchronization errors.
 
-## 2. Mô hình API trong Software Catalog
+## 2. The API Model in the Software Catalog
 
-### 2.1. API entity mô tả một hợp đồng
+### 2.1. An API Entity Describes a Contract
 
-Backstage sử dụng entity `kind: API` để mô tả một interface mà Component có thể cung cấp. API entity có các trường chính:
+Backstage uses `kind: API` entities to describe an interface a Component can expose. Key fields of an API entity:
 
-- `metadata.name`: tên định danh của API.
-- `spec.type`: định dạng hợp đồng như `openapi`, `asyncapi`, `graphql` hoặc `grpc`.
-- `spec.lifecycle`: trạng thái vòng đời, ví dụ `experimental`, `production`, `deprecated`.
-- `spec.owner`: User hoặc Group chịu trách nhiệm cuối cùng.
-- `spec.system`: System chứa API, nếu có.
-- `spec.definition`: nội dung hợp đồng tương ứng với `spec.type`.
+- `metadata.name`: identifying name of the API.
+- `spec.type`: contract format such as `openapi`, `asyncapi`, `graphql`, or `grpc`.
+- `spec.lifecycle`: lifecycle state, e.g., `experimental`, `production`, `deprecated`.
+- `spec.owner`: ultimately responsible User or Group.
+- `spec.system`: System containing the API, if any.
+- `spec.definition`: contract content corresponding to `spec.type`.
 
-Ví dụ API entity cho Payment API:
+Example API entity for Payment API:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: payment-api
-  description: Hợp đồng REST API xử lý thanh toán
+  description: REST API contract for payment processing
   annotations:
     acme.example.com/release-ref: v2.4.0
     acme.example.com/source-commit: 8a6d9f2
@@ -57,15 +57,15 @@ spec:
     $text: ./openapi/openapi.yaml
 ```
 
-Các annotation `acme.example.com/*` là quy ước metadata do tổ chức tự định nghĩa để truy vết release. Chúng không phải annotation chuẩn do Backstage tự tạo; pipeline cần cập nhật chúng theo release thực tế. Giá trị hash trong ví dụ chỉ là minh họa.
+The `acme.example.com/*` annotations are organization-defined metadata conventions for release traceability. They are not standard annotations automatically generated by Backstage; pipelines must update them to match actual releases. Hash values in examples are illustrative only.
 
-`spec.definition` là nội dung hợp đồng mà API Docs plugin đọc để hiển thị. Catalog lưu kết quả đã xử lý của descriptor; nó không tự kiểm tra rằng implementation đã triển khai đúng mọi operation trong file OpenAPI.
+`spec.definition` is the contract content read by the API Docs plugin for display. The Catalog stores the processed output of the descriptor; it does not automatically verify that the implementation supports every operation in the OpenAPI file.
 
-Owner của API entity có thể trùng hoặc khác owner của Component cung cấp. Nếu nhiều Component cùng triển khai/duy trì một hợp đồng, hãy chọn một Group chịu trách nhiệm cuối cùng cho API entity và ghi quan hệ provider riêng cho từng Component.
+The owner of an API entity may match or differ from the owner of the providing Component. If multiple Components jointly implement/maintain a contract, assign a single ultimately accountable Group on the API entity and record provider relations individually for each Component.
 
-### 2.2. Liên kết API với Component cung cấp
+### 2.2. Linking an API with Its Providing Component
 
-Component khai báo API mà nó cung cấp bằng `spec.providesApis`:
+A Component declares the APIs it exposes using `spec.providesApis`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -81,13 +81,13 @@ spec:
     - payment-api
 ```
 
-Catalog tạo quan hệ `providesApi` từ Component tới API entity và quan hệ ngược `apiProvidedBy`. Người xem có thể lần từ hợp đồng về Component chịu trách nhiệm triển khai.
+The Catalog creates a `providesApi` relation from the Component to the API entity and a reverse `apiProvidedBy` relation. Viewers can trace back from the contract to the Component responsible for implementing it.
 
-API entity cũng phải được ingest vào Catalog qua một location đã đăng ký. Khai báo `providesApis` chỉ tạo quan hệ tham chiếu; nó không tự tạo API entity còn thiếu. Có thể đặt nhiều descriptor trong cùng location hoặc đăng ký location riêng cho API descriptor, miễn là entity reference khớp.
+The API entity must also be ingested into the Catalog via a registered location. Declaring `providesApis` only establishes a reference relation; it does not create a missing API entity. Multiple descriptors can share a location or use separate locations as long as entity references match.
 
-### 2.3. Liên kết Component tiêu thụ API
+### 2.3. Linking Consuming Components
 
-Component consumer có thể khai báo API mà nó sử dụng:
+Consumer Components can declare the APIs they use:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -103,23 +103,23 @@ spec:
     - payment-api
 ```
 
-Catalog tạo quan hệ `consumesApi` và quan hệ ngược `apiConsumedBy`. Quan hệ này hỗ trợ khám phá tác động khi API thay đổi hoặc bị deprecated. Nó không tự chứng minh client thực sự gọi đúng endpoint hay tương thích với schema mới; điều đó cần kiểm thử contract/integration.
+The Catalog creates a `consumesApi` relation and a reverse `apiConsumedBy` relation. These relations support impact discovery when an API changes or is deprecated. They do not prove the client actually calls the right endpoints or is compatible with new schemas; that requires contract/integration testing.
 
-### 2.4. Entity reference và tên API
+### 2.4. Entity References and API Names
 
-API entity có entity reference theo dạng:
+An API entity has an entity reference of the form:
 
 ```text
 api:default/payment-api
 ```
 
-Khi dùng reference trong cùng namespace `default`, có thể viết ngắn là `payment-api` trong các trường hỗ trợ entity reference. Trong script CI và API Catalog REST, nên dùng full reference để tránh nhầm entity cùng tên ở namespace khác.
+When referencing within the same `default` namespace, the shorthand `payment-api` can be used in fields supporting entity references. In CI scripts and Catalog REST API calls, use the full reference to avoid colliding with same-named entities in other namespaces.
 
-## 3. Quản lý source contract và liên kết tới API entity
+## 3. Managing Source Contracts and Linking to API Entities
 
-### 3.1. Đặt hợp đồng trong repository của service
+### 3.1. Placing the Contract in the Service Repository
 
-Cấu trúc repository ví dụ:
+Example repository structure:
 
 ```text
 payment-service/
@@ -134,11 +134,11 @@ payment-service/
     └── verify-catalog-contract.sh
 ```
 
-Hợp đồng được review cùng code và có lịch sử Git. `catalog-info.yaml` khai báo API entity, còn file `openapi/openapi.yaml` giữ nội dung hợp đồng. Khi source code thay đổi, pull request có thể cập nhật hợp đồng trong cùng revision.
+The contract is reviewed alongside code and tracked in Git history. `catalog-info.yaml` declares the API entity while `openapi/openapi.yaml` holds the contract content. When source code changes, pull requests can update the contract in the same revision.
 
-### 3.2. Nạp definition bằng $text
+### 3.2. Loading the Definition with $text
 
-Descriptor format của Software Catalog hỗ trợ `$text`, `$json` và `$yaml` để nạp nội dung file tham chiếu vào entity. Với hợp đồng OpenAPI, `$text` phù hợp vì `spec.definition` cần là một chuỗi:
+The Software Catalog descriptor format supports `$text`, `$json`, and `$yaml` to load referenced file contents into entities. For OpenAPI contracts, `$text` fits because `spec.definition` expects a string:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -153,68 +153,68 @@ spec:
     $text: ./openapi/openapi.yaml
 ```
 
-Đường dẫn tương đối được phân giải từ thư mục chứa `catalog-info.yaml`, không phải từ working directory của tiến trình CI. Vì vậy, nếu descriptor nằm trong `services/payment/catalog-info.yaml`, đường dẫn phải được tính từ `services/payment/`.
+Relative paths are resolved from the directory containing `catalog-info.yaml`, not from the working directory of the CI process. Thus, if the descriptor resides in `services/payment/catalog-info.yaml`, paths must be computed from `services/payment/`.
 
-`$text` có thể trỏ tới URL tuyệt đối nếu cần lấy hợp đồng từ một artifact server. Với host không thuộc các integration/read target đã cấu hình, backend phải cho phép host và path đó trong `backend.reading.allow`. Chỉ allow host/path cần thiết; không mở rộng danh sách đọc một cách tùy tiện.
+`$text` can point to an absolute URL if the contract needs to be fetched from an artifact server. For hosts outside configured integrations/read targets, the backend must permit that host and path in `backend.reading.allow`. Only allowlist necessary hosts/paths; never broaden the reading list arbitrarily.
 
-### 3.3. Cùng repository hay nguồn hợp đồng bên ngoài?
+### 3.3. Same Repository or External Contract Source?
 
-| Cách tổ chức | Phù hợp khi | Điểm cần kiểm soát |
+| Layout | Suitable When | What Must Be Controlled |
 | --- | --- | --- |
-| `./openapi/openapi.yaml` cùng repository | Service sở hữu và phát hành API | Descriptor và file contract phải cùng revision |
-| URL tới artifact server | Hợp đồng được đóng gói trong release registry | URL nên trỏ tới artifact bất biến; backend cần allow host/path |
-| Repository hợp đồng dùng chung | Nhiều service cùng quản lý schema hoặc API gateway | Quyền review, version và pipeline đồng bộ giữa repository |
-| API definition sinh từ code | Framework tạo schema từ annotation/model | CI phải build đúng source revision và kiểm tra output không trôi |
+| `./openapi/openapi.yaml` in same repository | Service owns and releases the API | Descriptor and contract file must share the same revision |
+| URL to artifact server | Contract is packaged in a release registry | URL should point to an immutable artifact; backend must allow host/path |
+| Shared contract repository | Multiple services co-manage schemas or API gateway | Review permissions, versioning, and cross-repo sync pipelines |
+| API definition generated from code | Framework generates schema from annotations/models | CI must build the exact source revision and check output for drift |
 
-Không nên lấy hợp đồng từ URL `latest` không cố định nếu cần chứng minh một release cụ thể. URL đó có thể thay đổi nội dung sau khi task đã chạy, khiến kết quả không thể tái lập.
+Avoid fetching contracts from mutable `latest` URLs when you need to prove a specific release. Such URLs can change contents after a task runs, making results non-reproducible.
 
-### 3.4. Phân biệt các annotation nguồn
+### 3.4. Distinguishing Source Annotations
 
-- `backstage.io/managed-by-location` được Catalog tự thêm để chỉ location đã quản lý entity; thông thường không viết tay annotation này.
-- `backstage.io/managed-by-origin-location` ghi location gốc đã dẫn tới entity trong trường hợp location ủy quyền.
-- `backstage.io/source-location` chỉ nơi chứa source code của entity trong những mô hình mà Catalog descriptor không được ingest trực tiếp từ repository source.
-- Annotation tùy chỉnh như `acme.example.com/release-ref` hoặc `acme.example.com/contract-sha256` là metadata truy vết do tổ chức định nghĩa.
+- `backstage.io/managed-by-location` is automatically added by the Catalog to indicate the location managing the entity; normally it is not authored manually.
+- `backstage.io/managed-by-origin-location` records the original location that led to the entity in delegated location scenarios.
+- `backstage.io/source-location` points to the entity's source code location in models where Catalog descriptors are not ingested directly from the source repository.
+- Custom annotations like `acme.example.com/release-ref` or `acme.example.com/contract-sha256` are organization-defined traceability metadata.
 
-Các annotation này không thay thế `spec.definition`. Khi kiểm tra đồng bộ, hãy đọc nội dung `spec.definition` đã được Catalog xử lý và đối chiếu với artifact nguồn.
+These annotations do not replace `spec.definition`. When checking synchronization, read the `spec.definition` content processed by the Catalog and compare it against the source artifact.
 
-## 4. Xác định nguồn chuẩn và version của hợp đồng
+## 4. Determining the Canonical Source and Contract Version
 
-### 4.1. Phân biệt source, release và runtime
+### 4.1. Distinguishing Source, Release, and Runtime
 
-Một quy trình kiểm tra đáng tin cậy phải xác định rõ mỗi bản hợp đồng đại diện cho điều gì:
+A reliable verification workflow must clearly define what each contract copy represents:
 
-| Bản hợp đồng | Nguồn | Ý nghĩa |
+| Contract Copy | Source | Meaning |
 | --- | --- | --- |
-| Source contract | File trong Git ở commit đang review | Thay đổi được đề xuất |
-| Release contract | File đã được lint/test và đóng gói cùng release tag/artifact | Hợp đồng được phê duyệt cho release |
-| Catalog contract | `spec.definition` trong API entity sau khi Catalog xử lý descriptor | Hợp đồng Backstage đang công bố |
-| Runtime contract | Schema lấy từ service/gateway đang triển khai | Giao diện môi trường thực tế đang phục vụ |
+| Source contract | File in Git at the commit under review | Proposed change |
+| Release contract | Lint/tested file packaged with release tag/artifact | Approved contract for the release |
+| Catalog contract | `spec.definition` in the API entity after Catalog processing | Contract currently published by Backstage |
+| Runtime contract | Schema retrieved from the deployed service/gateway | Interface actively served by the environment |
 
-Luồng mong đợi:
+Expected flow:
 
 ```mermaid
 flowchart LR
-    A["Source contract trong Git"] --> B["CI: lint, diff, contract test"]
+    A["Source contract in Git"] --> B["CI: lint, diff, contract test"]
     B --> C["Release artifact + commit + hash"]
     C --> D["Catalog API entity"]
     C --> E["Deployment"]
-    D --> F["Đọc lại spec.definition"]
-    E --> G["Đọc runtime contract"]
+    D --> F["Read back spec.definition"]
+    E --> G["Read runtime contract"]
     F --> H{"Catalog = release?"}
     G --> I{"Runtime = release?"}
-    H -->|Có| J["Catalog đồng bộ"]
-    H -->|Không| K["Catalog drift"]
-    I -->|Có| L["Runtime đồng bộ"]
-    I -->|Không| M["Runtime drift"]
+    H -->|Yes| J["Catalog synchronized"]
+    H -->|No| K["Catalog drift"]
+    I -->|Yes| L["Runtime synchronized"]
+    I -->|No| M["Runtime drift"]
 ```
 
-Git là nguồn quản lý thay đổi; release artifact là snapshot được phê duyệt; Catalog là bản công bố; runtime là bằng chứng triển khai. Không nên dùng một trong ba bản sau để thay thế kiểm tra hai bản còn lại.
+Git manages changes; the release artifact is the approved snapshot; the Catalog is the published view; the runtime is deployment evidence. Never use one of the latter three copies as a substitute for verifying the other two.
 
-### 4.2. Gắn version hợp đồng với release
+### 4.2. Tying the Contract Version to Releases
 
-OpenAPI `info.version` là version của API contract theo quy ước của nhóm. Git tag là version của source/release. Hai giá trị có thể trùng nhau nếu tổ chức quy định như vậy, nhưng không tự động đồng nghĩa.
+OpenAPI `info.version` is the API contract version per team convention. A Git tag is the source/release version. The two values may match if organizational policy dictates, though they are not automatically synonymous.
 
-Ví dụ:
+Example:
 
 ```yaml
 openapi: 3.0.3
@@ -225,125 +225,125 @@ servers:
   - url: https://api.example.com/payments/v2
 ```
 
-Release có thể được gắn tag `payment-service-v2.4.0` và lưu commit SHA. Hãy quy định rõ mapping giữa:
+A release may be tagged `payment-service-v2.4.0` and record the commit SHA. Clearly specify the mapping across:
 
-- Git tag hoặc release ID.
-- `info.version` trong hợp đồng.
-- Version của image/package được triển khai.
-- Hash của file hợp đồng.
-- Entity reference trong Catalog.
+- Git tag or release ID.
+- `info.version` inside the contract.
+- Version of the deployed image/package.
+- Hash of the contract file.
+- Entity reference in the Catalog.
 
-Không suy ra version contract từ `metadata.name` của API entity; tên entity thường là định danh ổn định qua nhiều release.
+Do not infer contract version from the API entity's `metadata.name`; entity names normally remain stable across many releases.
 
-### 4.3. Công bố current contract và historical contract
+### 4.3. Publishing Current Contracts vs. Historical Contracts
 
-Một API entity thông thường phản ánh bản definition hiện được Catalog ingest/publish cho entity đó. Catalog không tự tạo một lịch sử phiên bản hợp đồng để người tiêu thụ chọn từng release.
+A typical API entity reflects the definition currently ingested/published by the Catalog for that entity. The Catalog does not automatically create a version history of contracts for consumers to pick individual releases from.
 
-Có hai chiến lược thường dùng:
+Two common strategies:
 
-1. **Một entity đại diện hợp đồng hiện tại:** cập nhật definition khi release mới được phê duyệt. Lưu tag, commit và hash để truy vết bản đang công bố.
-2. **Entity riêng cho major version:** ví dụ `payment-api-v1` và `payment-api-v2`, mỗi entity có definition, lifecycle và migration/deprecation policy riêng.
+1. **One entity representing the current contract:** update `definition` when a new release is approved. Store tags, commits, and hashes to trace what is published.
+2. **Separate entities per major version:** e.g., `payment-api-v1` and `payment-api-v2`, each with its own definition, lifecycle, and migration/deprecation policy.
 
-Nếu cần giữ hợp đồng của mọi release cũ, lưu artifact bất biến trong release registry hoặc version control. Không dựa vào lần refresh tiếp theo của một entity Catalog để giữ lại nội dung cũ.
+If historical contracts for every past release must be retained, store immutable artifacts in a release registry or version control. Do not rely on subsequent refreshes of a single Catalog entity to preserve old content.
 
-### 4.4. Định danh chính xác release artifact
+### 4.4. Accurately Identifying Release Artifacts
 
-Một release record nên lưu ít nhất:
+A release record should capture at least:
 
 - Entity ref: `api:default/payment-api`.
-- Git repository và commit SHA.
+- Git repository and commit SHA.
 - Git tag/release ID.
 - Contract file path.
-- Raw SHA-256 của file.
-- Semantic hash sau khi parse/normalize, nếu nhóm có chuẩn hóa.
-- Image/package digest được deploy.
-- Thời gian phát hành và môi trường triển khai.
+- Raw SHA-256 of the file.
+- Semantic hash after parsing/normalization, if standardized by the team.
+- Deployed image/package digest.
+- Release timestamp and target environment.
 
-Raw hash giúp chứng minh file byte-for-byte giống nhau. Semantic hash có thể bỏ qua khác biệt whitespace hoặc thứ tự key của YAML/JSON, nhưng thuật toán canonicalization phải được version hóa và giữ nguyên thứ tự các array có ý nghĩa.
+Raw hashes prove files are byte-for-byte identical. Semantic hashes ignore whitespace or YAML/JSON key ordering differences, though the canonicalization algorithm must be versioned and preserve array order where order matters.
 
-## 5. Kiểm tra hợp đồng trước khi phát hành
+## 5. Validating Contracts Before Release
 
-### 5.1. Validate cấu trúc và lint
+### 5.1. Structural Validation and Linting
 
-Trước khi merge hoặc tạo release, CI nên kiểm tra:
+Before merging or creating a release, CI should verify:
 
-1. YAML/JSON parse được.
-2. Hợp đồng đúng version OpenAPI/AsyncAPI mà toolchain hỗ trợ.
-3. Required field, schema reference và operation ID hợp lệ.
-4. `$ref` nội bộ/ngoài file resolve được.
-5. Naming, tags, security scheme, error response và server URL tuân theo quy ước.
-6. Không có secret, token hoặc thông tin môi trường nhạy cảm trong contract.
+1. YAML/JSON parses cleanly.
+2. The contract uses an OpenAPI/AsyncAPI version supported by the toolchain.
+3. Required fields, schema references, and operation IDs are valid.
+4. Internal/external `$ref` links resolve.
+5. Naming, tags, security schemes, error responses, and server URLs follow conventions.
+6. No secrets, tokens, or sensitive environment details appear in the contract.
 
-Có thể dùng Spectral hoặc Redocly CLI để lint OpenAPI. Hãy pin phiên bản rule set và tool trong repository để kết quả CI có thể tái lập.
+You can use Spectral or Redocly CLI to lint OpenAPI. Pin ruleset and tool versions in the repository so CI outcomes remain reproducible.
 
-### 5.2. Phát hiện breaking change
+### 5.2. Detecting Breaking Changes
 
-So sánh hợp đồng mới với hợp đồng của release gần nhất:
+Compare the new contract against the contract of the latest release:
 
-- Xóa path hoặc operation đang được sử dụng.
-- Xóa/đổi tên parameter hoặc thay đổi vị trí `path`, `query`, `header`.
-- Thay đổi request field từ optional thành required.
-- Thu hẹp kiểu dữ liệu hoặc tập giá trị được chấp nhận.
-- Xóa response code hoặc response field mà consumer phụ thuộc.
-- Thay đổi security requirement theo hướng yêu cầu thêm quyền.
-- Thay đổi semantics của field mà không thể phát hiện chỉ bằng diff schema.
+- Deleting a path or operation currently in use.
+- Removing/renaming parameters or changing `path`, `query`, `header` locations.
+- Changing a request field from optional to required.
+- Narrowing data types or accepted value sets.
+- Removing response codes or response fields consumers depend on.
+- Changing security requirements to demand additional privileges.
+- Altering field semantics that schema diffs alone cannot catch.
 
-Tool như `oasdiff` có thể phát hiện nhiều thay đổi cấu trúc trong OpenAPI. Kết quả tool cần được review theo policy versioning của tổ chức; không phải mọi diff đều có cùng mức ảnh hưởng.
+Tools such as `oasdiff` detect many structural OpenAPI changes. Tool output must be reviewed under organizational versioning policies; not every diff carries the same impact.
 
-Nếu có breaking change, pipeline cần yêu cầu major version mới, migration window, compatibility endpoint hoặc approval ngoại lệ có người chịu trách nhiệm. Không âm thầm publish một hợp đồng không tương thích dưới cùng version.
+If a breaking change exists, the pipeline should require a new major version, migration window, compatibility endpoint, or accountable exception approval. Never silently publish an incompatible contract under the same version.
 
-### 5.3. Kiểm tra implementation có tuân thủ contract
+### 5.3. Checking Implementation Compliance with the Contract
 
-Schema hợp lệ chưa chứng minh service thực thi đúng schema. Cần thêm một hoặc nhiều lớp kiểm tra:
+A valid schema does not prove the service implements that schema properly. Add one or more verification layers:
 
-- Unit/integration tests cho các operation quan trọng.
-- OpenAPI-driven tests hoặc property-based tests chống lại service đang chạy trong môi trường test.
-- Consumer-driven contract tests nếu provider và consumer quản lý contract riêng.
-- Kiểm tra response status, headers, content type, required fields và error payload.
-- Kiểm tra authentication/authorization và behavior khi request không hợp lệ.
+- Unit/integration tests for key operations.
+- OpenAPI-driven tests or property-based tests against a running service in a test environment.
+- Consumer-driven contract tests if providers and consumers manage contracts separately.
+- Checks on response statuses, headers, content types, required fields, and error payloads.
+- Checks on authentication/authorization and behavior on invalid requests.
 
-Các công cụ như Schemathesis có thể tạo test từ OpenAPI; Pact phù hợp với mô hình consumer-driven contract. Chọn công cụ theo giao thức và cách nhóm quản lý contract.
+Tools like Schemathesis can generate tests from OpenAPI; Pact fits consumer-driven contract workflows. Pick tooling suited to your protocol and team contract governance.
 
-### 5.4. Kiểm tra server URL và environment
+### 5.4. Checking Server URLs and Environments
 
-OpenAPI `servers` mô tả base URL của API. Hãy xác định liệu API Catalog công bố:
+OpenAPI `servers` describes API base URLs. Decide whether the API Catalog publishes:
 
-- Base URL production ổn định.
-- Server variables để người dùng chọn environment.
-- Hay một URL trung lập, kèm hướng dẫn môi trường riêng.
+- Stable production base URLs.
+- Server variables allowing users to pick environments.
+- Or a neutral URL accompanied by separate environment guidance.
 
-Không để hợp đồng production vô tình trỏ tới localhost, staging hoặc một endpoint nội bộ chỉ có thể truy cập từ CI. Nếu definition không có `servers`, một số API viewer có thể fallback sang base URL của Backstage, gây hiểu nhầm khi thử request.
+Never let a production contract accidentally point to localhost, staging, or an internal endpoint only reachable from CI. If `definition` omits `servers`, some API viewers fall back to Backstage's base URL, causing confusion when trying requests.
 
-### 5.5. Gắn hợp đồng với artifact được phát hành
+### 5.5. Attaching Contracts to Released Artifacts
 
-Khi release:
+During release:
 
-1. Checkout đúng commit/tag.
-2. Lấy contract từ đúng source revision.
-3. Chạy lint, breaking diff và implementation contract tests.
-4. Tạo package/artifact có chứa contract hoặc lưu contract bất biến cạnh release.
-5. Tính hash và lưu commit SHA, release ID, image digest.
-6. Chỉ đánh dấu release hợp lệ khi tất cả check bắt buộc đạt.
+1. Check out the exact commit/tag.
+2. Retrieve the contract from that exact source revision.
+3. Run linting, breaking-change diffs, and implementation contract tests.
+4. Build a package/artifact containing the contract or store the immutable contract alongside the release.
+5. Compute hashes and record commit SHA, release ID, and image digest.
+6. Mark the release valid only after all mandatory checks pass.
 
-Nếu code sinh OpenAPI từ annotation hoặc framework, hãy build bằng cùng commit và cấu hình release. Không lấy file generate từ một workspace cũ hoặc artifact không có provenance.
+If code generates OpenAPI from annotations or frameworks, build from the exact release commit and configuration. Never grab generated files from stale workspaces or artifacts lacking provenance.
 
-## 6. Đồng bộ và xác minh API entity trong Catalog
+## 6. Synchronizing and Verifying API Entities in the Catalog
 
-### 6.1. Catalog là bản công bố đã qua xử lý
+### 6.1. The Catalog Is a Processed Publication
 
-Software Catalog ingest descriptor từ một location, chạy processors và stitching, rồi trả entity đã được xử lý qua REST API. Vì vậy, khi kiểm tra đồng bộ, hãy đọc entity từ Catalog API thay vì chỉ đọc lại file YAML trong repository.
+The Software Catalog ingests descriptors from locations, runs processors and stitching, and serves processed entities through its REST API. Therefore, when verifying synchronization, read the entity from the Catalog API rather than just reading the YAML file in the repository.
 
-Một API entity có thể chưa cập nhật ngay sau khi commit mới được merge. Nguyên nhân thường gặp:
+An API entity may not update immediately after a new commit merges. Common causes:
 
-- Location chưa được refresh hoặc chưa tới chu kỳ refresh.
-- `catalog-info.yaml` đang được quản lý từ branch/tag khác với branch vừa phát hành.
-- `$text` trỏ sai đường dẫn tương đối hoặc sai URL.
-- Backend không đọc được file tham chiếu do SCM integration hoặc `backend.reading.allow`.
-- Entity có lỗi processing hoặc source location không còn tồn tại.
+- The location has not been refreshed or its refresh interval has not elapsed.
+- `catalog-info.yaml` is managed from a different branch/tag than the one just released.
+- `$text` points to the wrong relative path or wrong URL.
+- The backend cannot read the referenced file due to SCM integration or `backend.reading.allow`.
+- The entity has processing errors or the source location no longer exists.
 
-### 6.2. Làm mới entity
+### 6.2. Refreshing the Entity
 
-Catalog REST API có endpoint refresh entity. Ví dụ gửi yêu cầu refresh cho API entity:
+The Catalog REST API provides an entity refresh endpoint. Example request to refresh an API entity:
 
 ```bash
 curl --fail-with-body -X POST "$BACKSTAGE_BASE_URL/api/catalog/refresh" \
@@ -352,13 +352,13 @@ curl --fail-with-body -X POST "$BACKSTAGE_BASE_URL/api/catalog/refresh" \
   -d '{"entityRef":"api:default/payment-api"}'
 ```
 
-`BACKSTAGE_BASE_URL` là backend base URL của môi trường, chưa bao gồm `/api/catalog`. Endpoint có thể cần Backstage identity token và quyền phù hợp theo permission policy của tổ chức.
+`BACKSTAGE_BASE_URL` is the environment's backend base URL without `/api/catalog`. The endpoint may require a Backstage identity token and appropriate permissions under your organization's permission policy.
 
-Refresh là yêu cầu để Catalog xử lý lại entity từ source location. Không coi response của lệnh refresh là bằng chứng rằng nội dung mới đã được ingest xong; cần đọc lại entity và so sánh nội dung.
+Refreshing requests that the Catalog reprocess the entity from its source location. Do not treat the refresh command's response as proof that new content has finished ingesting; read the entity back and compare its contents.
 
-### 6.3. Đọc API entity đã được Catalog xử lý
+### 6.3. Reading the Processed API Entity
 
-Đọc entity theo kind, namespace và name:
+Fetch the entity by kind, namespace, and name:
 
 ```bash
 curl --fail-with-body \
@@ -366,9 +366,9 @@ curl --fail-with-body \
   -H "Authorization: Bearer $BACKSTAGE_TOKEN"
 ```
 
-Catalog API trả entity cuối cùng sau processing/stitching, không phải descriptor YAML nguyên bản. Vì vậy, trường `spec.definition` trong response là nội dung hợp đồng mà API Catalog đang công bố.
+The Catalog API returns the final entity after processing/stitching, not the raw YAML descriptor. Thus, the `spec.definition` field in the response is the contract content actually published by the API Catalog.
 
-Trong script CI, có thể trích xuất definition:
+In a CI script, extract the definition:
 
 ```bash
 curl --fail-with-body \
@@ -377,11 +377,11 @@ curl --fail-with-body \
   | jq -er '.spec.definition' > catalog-openapi.yaml
 ```
 
-Hãy kiểm tra HTTP status, entity reference, `spec.type`, `spec.lifecycle`, `spec.owner` và `spec.definition`. Nếu API entity trả 404, definition rỗng hoặc processing error, pipeline không được đánh dấu đồng bộ.
+Verify HTTP status, entity reference, `spec.type`, `spec.lifecycle`, `spec.owner`, and `spec.definition`. If the API entity returns 404, an empty definition, or processing errors, the pipeline must not mark synchronization as complete.
 
-### 6.4. So sánh definition và release artifact
+### 6.4. Comparing the Definition with the Release Artifact
 
-Sau khi đọc lại entity, so sánh `catalog-openapi.yaml` với hợp đồng trong release artifact:
+After reading the entity back, compare `catalog-openapi.yaml` against the contract in the release artifact:
 
 ```bash
 ./scripts/compare-contracts.sh \
@@ -389,17 +389,17 @@ Sau khi đọc lại entity, so sánh `catalog-openapi.yaml` với hợp đồng
   catalog-openapi.yaml
 ```
 
-`compare-contracts.sh` là script của repository, cần thực hiện:
+`compare-contracts.sh` is a repository script that should:
 
-1. Parse hai file bằng parser hỗ trợ đúng định dạng.
-2. Kiểm tra cả hai có cùng API type và version theo policy.
-3. Chuẩn hóa YAML/JSON theo thuật toán đã version hóa.
-4. So sánh semantic hash hoặc cấu trúc đã chuẩn hóa.
-5. Báo rõ field/path khác nhau nếu có drift.
+1. Parse both files using a format-appropriate parser.
+2. Verify both share the same API type and version per policy.
+3. Canonicalize YAML/JSON using a versioned algorithm.
+4. Compare semantic hashes or canonicalized structures.
+5. Clearly report differing fields/paths if drift is detected.
 
-Nếu policy yêu cầu byte-for-byte identity, có thể so sánh raw SHA-256. Nếu Catalog hoặc quá trình build chuẩn hóa định dạng, semantic comparison thường hữu ích hơn. Dù chọn cách nào, pipeline phải dùng cùng một quy tắc ở mọi release.
+If policy demands byte-for-byte identity, compare raw SHA-256 hashes. If the Catalog or build pipeline normalizes formatting, semantic comparison is often more practical. Whichever method is chosen, the pipeline must apply the exact same rule across all releases.
 
-Ngoài definition, hãy so sánh metadata truy vết:
+Beyond the definition, inspect traceability metadata:
 
 ```bash
 jq -r '.metadata.annotations["acme.example.com/release-ref"]' catalog-entity.json
@@ -407,11 +407,11 @@ jq -r '.metadata.annotations["acme.example.com/source-commit"]' catalog-entity.j
 jq -r '.metadata.annotations["acme.example.com/contract-sha256"]' catalog-entity.json
 ```
 
-Các annotation này chỉ có giá trị khi pipeline cập nhật chúng từ release record đáng tin cậy. Metadata trùng nhưng `spec.definition` khác vẫn là contract drift; hash trùng nhưng tag/commit sai vẫn là provenance mismatch.
+These annotations are only trustworthy if the pipeline updates them from reliable release records. Matching metadata with differing `spec.definition` is still contract drift; matching hashes with mismatched tags/commits is still a provenance mismatch.
 
-### 6.5. Chờ Catalog cập nhật có giới hạn
+### 6.5. Bounded Polling for Catalog Updates
 
-Catalog refresh và processing có thể bất đồng bộ. Pipeline nên poll với deadline thay vì đọc đúng một lần rồi kết luận:
+Catalog refreshes and processing can be asynchronous. Pipelines should poll with a bounded deadline instead of reading once and concluding:
 
 ```bash
 for attempt in $(seq 1 20); do
@@ -434,26 +434,26 @@ echo "Catalog contract did not converge to the release contract"
 exit 1
 ```
 
-Đây là ví dụ shell rút gọn. Trong production, phân biệt lỗi tạm thời (entity chưa refresh xong, 404 ngắn hạn, 5xx) với mismatch đã ổn định. Nên log entity ref, expected release, commit và hash để điều tra.
+This is a condensed shell example. In production, distinguish transient errors (entity not yet refreshed, brief 404, 5xx) from persistent mismatches. Log entity ref, expected release, commit, and hash for investigation.
 
-## 7. Đối chiếu với API đang triển khai
+## 7. Reconciling Against the Deployed API
 
-### 7.1. Vì sao phải kiểm tra runtime riêng?
+### 7.1. Why Verify the Runtime Separately?
 
-Catalog entity chỉ cho biết hợp đồng đang được công bố. Nó không truy vấn service để xác nhận deployment hiện tại có thực thi đúng hợp đồng đó hay không.
+A Catalog entity only shows what contract is published. It does not query the service to confirm the active deployment actually implements that contract.
 
-Một số tình huống thường gặp:
+Common failure modes:
 
-- Catalog đã công bố OpenAPI 2.4.0 nhưng production vẫn chạy image 2.3.1.
-- Image mới đã deploy nhưng gateway vẫn route tới backend cũ.
-- API server phục vụ `openapi.json` từ một package khác với package đang chạy.
-- Release contract đúng nhưng cấu hình environment làm thay đổi route, auth hoặc response behavior.
+- The Catalog publishes OpenAPI 2.4.0 while production still runs image 2.3.1.
+- A new image is deployed yet the gateway still routes to the old backend.
+- The API server serves `openapi.json` from a different package than the running code.
+- The release contract is right, yet environment config alters routes, auth, or response behavior.
 
-Vì vậy, kiểm tra runtime cần chạy sau deploy vào môi trường mục tiêu, tối thiểu ở staging và theo mức rủi ro của service ở production.
+Consequently, runtime verification must run after deploying to target environments—at minimum in staging, and in production proportional to service risk.
 
-### 7.2. Lấy contract từ endpoint runtime
+### 7.2. Fetching the Contract from a Runtime Endpoint
 
-Nếu service công bố schema tại endpoint như `/openapi.json` hoặc `/openapi.yaml`, CI có thể lấy về:
+If the service exposes its schema at an endpoint like `/openapi.json` or `/openapi.yaml`, CI can fetch it:
 
 ```bash
 curl --fail-with-body \
@@ -466,60 +466,60 @@ curl --fail-with-body \
   runtime-openapi.json
 ```
 
-URL và cơ chế xác thực phụ thuộc service. Dùng credential chỉ có quyền đọc schema hoặc kiểm thử; không đưa token có quyền ghi dữ liệu production vào job verification.
+URLs and authentication mechanisms depend on the service. Use credentials scoped solely to reading schemas or testing; never give verification jobs tokens capable of mutating production data.
 
-### 7.3. Chuẩn hóa trước khi so sánh
+### 7.3. Canonicalizing Before Comparing
 
-Hợp đồng runtime có thể khác source contract ở những phần được sinh theo môi trường:
+Runtime contracts may differ from source contracts in environment-generated sections:
 
-- `servers` chứa hostname production/staging.
-- Server variables để người dùng chọn environment.
-- URL callback hoặc OAuth issuer thay đổi theo environment.
-- Metadata build timestamp hoặc generator version.
-- Thứ tự key, format YAML/JSON hoặc whitespace.
+- `servers` containing production/staging hostnames.
+- Server variables for environment selection.
+- Callback URLs or OAuth issuers varying by environment.
+- Build timestamps or generator version metadata.
+- Key ordering, YAML/JSON formatting, or whitespace.
 
-Hãy xác định rõ field nào được phép khác. Có thể loại bỏ các trường environment-specific trong bước canonicalization, nhưng không được loại bỏ path, method, schema, required field, security requirement hoặc response contract cần kiểm chứng.
+Explicitly define which fields are allowed to differ. You can strip environment-specific fields during canonicalization, but never strip paths, methods, schemas, required fields, security requirements, or response contracts under verification.
 
-Nếu runtime schema không thể được lấy trực tiếp, có thể xác minh qua:
+If a runtime schema cannot be fetched directly, verify via:
 
-- Version/build endpoint do service công bố.
-- Image digest và deployment metadata.
-- Integration tests chạy vào endpoint của môi trường.
-- OpenAPI-driven contract tests và consumer tests.
+- A version/build endpoint exposed by the service.
+- Image digests and deployment metadata.
+- Integration tests run against the environment's endpoints.
+- OpenAPI-driven contract tests and consumer tests.
 
-Các bằng chứng này bổ sung cho nhau. Version endpoint trùng không tự chứng minh schema không drift; test một số operation cũng không chứng minh mọi operation đều đúng.
+These pieces of evidence complement one another. A matching version endpoint alone does not prove the schema hasn't drifted; testing a handful of operations does not prove every operation is accurate.
 
-### 7.4. Kiểm tra deployment đang chạy đúng release
+### 7.4. Verifying the Deployment Runs the Right Release
 
-Ngoài contract, nên đối chiếu release provenance:
+Beyond the contract itself, reconcile release provenance:
 
-| Thành phần | Giá trị cần đối chiếu |
+| Component | Values to Reconcile |
 | --- | --- |
 | Release artifact | Release tag, commit SHA, contract hash |
 | Container/package | Immutable digest, build ID, source commit |
-| Deployment | Image digest thực tế, rollout revision, environment |
-| Runtime contract | Version và semantic hash lấy từ endpoint |
-| Catalog entity | `spec.definition`, release annotation và owner |
+| Deployment | Actual image digest, rollout revision, environment |
+| Runtime contract | Version and semantic hash fetched from endpoint |
+| Catalog entity | `spec.definition`, release annotations, and owner |
 
-Nếu image digest không khớp release record, dừng xác nhận dù runtime contract có vẻ giống nhau. Có thể có hai build khác nhau cùng sinh ra một schema nhưng chứa logic hoặc dependency khác.
+If the image digest does not match the release record, fail verification even if the runtime contract appears identical. Two distinct builds can emit the same schema while containing different logic or dependencies.
 
-## 8. Pipeline kiểm tra đồng bộ end-to-end
+## 8. End-to-End Synchronization Verification Pipeline
 
-### 8.1. Các cổng chất lượng
+### 8.1. Quality Gates
 
-Một release pipeline có thể dùng các cổng sau:
+A release pipeline can enforce these gates:
 
-1. **Source gate:** lint và validate contract trong pull request.
-2. **Compatibility gate:** so sánh với release trước và đánh giá breaking change.
-3. **Implementation gate:** chạy contract/integration tests với service build từ commit hiện tại.
-4. **Artifact gate:** đóng gói contract, commit SHA, release tag, image digest và hash.
-5. **Catalog gate:** refresh API entity, đọc `spec.definition` và so sánh với release artifact.
-6. **Deployment gate:** triển khai đúng artifact và xác nhận runtime contract/version.
-7. **Post-release audit:** lưu kết quả kiểm tra cùng release record.
+1. **Source gate:** lint and validate the contract on pull requests.
+2. **Compatibility gate:** diff against the prior release and evaluate breaking changes.
+3. **Implementation gate:** run contract/integration tests against the service built from the current commit.
+4. **Artifact gate:** package contract, commit SHA, release tag, image digest, and hash.
+5. **Catalog gate:** refresh the API entity, read `spec.definition`, and compare against the release artifact.
+6. **Deployment gate:** deploy the exact artifact and verify runtime contract/version.
+7. **Post-release audit:** store verification results with the release record.
 
-### 8.2. GitHub Actions mẫu cho source contract
+### 8.2. Sample GitHub Actions for the Source Contract
 
-Ví dụ rút gọn cho pull request và release tag:
+Condensed example for pull requests and release tags:
 
 ```yaml
 name: Verify API contract
@@ -566,205 +566,205 @@ jobs:
           sha256sum openapi/openapi.yaml > contract-sha256.txt
 ```
 
-Script `check-breaking-changes.sh` cần lấy đúng baseline là hợp đồng của release gần nhất được phê duyệt; không so sánh tùy tiện với branch hiện tại hoặc file chưa phát hành. `test:contract` là script của service, có thể chạy Schemathesis, integration tests hoặc consumer contract tests theo kiến trúc thực tế.
+`check-breaking-changes.sh` must use the latest approved release contract as its baseline; never diff arbitrarily against the current branch or unreleased files. `test:contract` is a service script running Schemathesis, integration tests, or consumer contract tests suited to your architecture.
 
-### 8.3. Job đồng bộ và đọc lại Catalog
+### 8.3. Catalog Synchronization and Readback Job
 
-Sau khi release artifact đã được tạo và source location của API entity trỏ đúng revision dự kiến, pipeline có thể:
+Once the release artifact is built and the API entity's source location points to the intended revision, the pipeline can:
 
-1. Yêu cầu Catalog refresh entity.
-2. Poll Catalog REST API.
-3. Lấy `spec.definition` đã được xử lý.
-4. So sánh definition với contract trong release artifact.
-5. Kiểm tra release-ref, source-commit và contract hash nếu tổ chức có quy ước metadata.
-6. Đánh dấu release gate thành công chỉ khi các phép kiểm tra đều đạt.
+1. Request a Catalog entity refresh.
+2. Poll the Catalog REST API.
+3. Fetch the processed `spec.definition`.
+4. Compare `definition` with the contract in the release artifact.
+5. Check `release-ref`, `source-commit`, and contract hash if your organization uses metadata conventions.
+6. Mark the release gate successful only when all checks pass.
 
-Ví dụ lệnh refresh và readback được trình bày ở mục 6. Không dùng response của `POST /refresh` làm kết quả cuối; kết quả cuối là phép so sánh trên entity đọc lại.
+Sample refresh and readback commands are shown in Section 6. Do not treat the `POST /refresh` response as the final outcome; the final outcome is the comparison performed on the readback entity.
 
-### 8.4. Đảm bảo Catalog đang đọc đúng release
+### 8.4. Ensuring the Catalog Reads the Exact Release
 
-Nếu `catalog-info.yaml` được Catalog quản lý từ URL trỏ tới branch `main`, `$text: ./openapi/openapi.yaml` sẽ theo source location đó. Điều này phù hợp khi API entity đại diện **hợp đồng hiện tại của nhánh chính**.
+If `catalog-info.yaml` is managed by the Catalog from a URL pointing to branch `main`, `$text: ./openapi/openapi.yaml` follows that source location. This fits when the API entity represents **the current contract of the main branch**.
 
-Nếu API entity cần đại diện **hợp đồng của release bất biến**, phải đảm bảo source location hoặc URL trong `$text` trỏ tới tag/artifact tương ứng. Có thể:
+If the API entity must represent **the contract of an immutable release**, ensure the source location or `$text` URL points to the corresponding tag/artifact. You can:
 
-- Đăng ký descriptor từ một tag bất biến.
-- Dùng URL tới release artifact bất biến trong `spec.definition`.
-- Dùng một quy trình phát hành cập nhật descriptor để trỏ tới artifact đã ký/đã lưu.
+- Register the descriptor from an immutable tag.
+- Use a URL pointing to an immutable release artifact in `spec.definition`.
+- Use a release workflow that updates the descriptor to point to the signed/stored artifact.
 
-Với URL ngoài các integration được cấu hình, kiểm tra `backend.reading.allow`. Không gắn nhãn release v2.4.0 trong annotation trong khi `$text` vẫn đọc file từ branch `main` có thể đã chứa contract v2.5.0.
+For URLs outside configured integrations, check `backend.reading.allow`. Never stamp release `v2.4.0` in an annotation while `$text` still reads from branch `main`, which may already contain contract `v2.5.0`.
 
-### 8.5. Phân biệt publish contract và deploy service
+### 8.5. Distinguishing Contract Publishing from Service Deployment
 
-Một số tổ chức publish API entity trước deployment để consumer chuẩn bị migration; nơi khác chỉ publish sau khi deployment hoàn tất. Cả hai đều có thể hợp lệ nếu trạng thái được biểu diễn rõ.
+Some organizations publish the API entity ahead of deployment so consumers can prepare migrations; others publish only after deployment finishes. Both approaches work if states are clearly represented.
 
-Hãy định nghĩa:
+Define:
 
-- Khi nào API entity được cập nhật.
-- Khi nào release được đánh dấu available.
-- Khi nào consumer được phép chuyển sang version mới.
-- Cách rollback Catalog contract nếu deployment rollback.
-- Cách giữ lại API version cũ trong giai đoạn migration.
+- When the API entity is updated.
+- When a release is marked available.
+- When consumers may switch to the new version.
+- How to roll back the Catalog contract if a deployment rolls back.
+- How to retain legacy API versions during migration windows.
 
-Không cập nhật `spec.lifecycle` thành `production` chỉ vì file đã merge; lifecycle phản ánh trạng thái vòng đời API theo policy của tổ chức, còn trạng thái deploy cần được xác nhận riêng.
+Do not set `spec.lifecycle` to `production` merely because a file merged; lifecycle reflects the API's lifecycle status per organizational policy, whereas deployment status must be verified separately.
 
-## 9. Xử lý contract drift và mismatch
+## 9. Handling Contract Drift and Mismatches
 
-### 9.1. Phân loại lệch đồng bộ
+### 9.1. Classifying Desynchronization
 
-Không phải mọi mismatch đều có cùng nguyên nhân. Hãy xác định cặp nguồn đang khác nhau:
+Not every mismatch has the same root cause. Identify which pair of sources differs:
 
-| Phát hiện | Ý nghĩa có thể có | Hành động ưu tiên |
+| Finding | Likely Meaning | Priority Action |
 | --- | --- | --- |
-| Source khác release artifact | Artifact build từ commit cũ hoặc contract chưa được đóng gói | Kiểm tra commit/tag, rebuild artifact từ source đã phê duyệt |
-| Release khác Catalog | Catalog đang đọc branch/tag khác, chưa refresh hoặc `$text` sai | Kiểm tra managed-by-location, source location, `$text`, processing status và refresh lại |
-| Catalog đúng release nhưng runtime khác | Deployment cũ, gateway route sai hoặc runtime schema được sinh từ source khác | Kiểm tra image digest, rollout revision, gateway và endpoint schema |
-| Runtime đúng release nhưng Catalog cũ | Catalog publish chưa hoàn tất hoặc metadata descriptor stale | Refresh entity, kiểm tra URL/tag và readback definition |
-| Hash trùng nhưng version/commit khác | Có thể hai revision tạo cùng schema, nhưng provenance không trùng | Kiểm tra source commit, image digest và release record |
-| Version trùng nhưng definition khác | Version không được quản lý nhất quán hoặc release bị ghi đè | Chặn promotion, tạo release record mới và sửa versioning policy |
+| Source differs from release artifact | Artifact built from old commit or contract omitted from packaging | Check commit/tag, rebuild artifact from approved source |
+| Release differs from Catalog | Catalog reading wrong branch/tag, not refreshed, or wrong `$text` | Check `managed-by-location`, source location, `$text`, processing status, and refresh |
+| Catalog matches release but runtime differs | Stale deployment, misconfigured gateway route, or runtime schema generated from different source | Inspect image digest, rollout revision, gateway, and endpoint schema |
+| Runtime matches release but Catalog is stale | Catalog publish incomplete or descriptor metadata stale | Refresh entity, check URL/tag, and read back definition |
+| Hash matches but version/commit differs | Two revisions yielded identical schemas, yet provenance diverges | Inspect source commit, image digest, and release record |
+| Version matches but definition differs | Inconsistent version management or overwritten release | Block promotion, create new release record, and fix versioning policy |
 
-### 9.2. Catalog stale
+### 9.2. Stale Catalog
 
-Khi Catalog vẫn hiển thị contract cũ:
+When the Catalog still displays an old contract:
 
-1. Đọc `backstage.io/managed-by-location` để xác định location thực tế đang quản lý entity.
-2. Kiểm tra location trỏ tới repository, branch/tag và descriptor đúng chưa.
-3. Kiểm tra `$text` được phân giải từ đúng thư mục và file tồn tại.
-4. Kiểm tra SCM integration, `backend.reading.allow` và processing errors.
-5. Gửi refresh request và poll Catalog API.
-6. So sánh lại `spec.definition` với release artifact.
+1. Read `backstage.io/managed-by-location` to identify the actual location managing the entity.
+2. Verify the location points to the proper repository, branch/tag, and descriptor.
+3. Verify `$text` resolves from the right directory and the file exists.
+4. Check SCM integrations, `backend.reading.allow`, and processing errors.
+5. Send a refresh request and poll the Catalog API.
+6. Re-compare `spec.definition` against the release artifact.
 
-Không xóa API entity rồi đăng ký lại chỉ để ép refresh. Entity có thể được một location đang hoạt động quản lý và sẽ được ingest lại; trước hết hãy sửa source location hoặc reference bị sai.
+Do not delete an API entity and re-register it merely to force a refresh. The entity may be managed by an active location and re-ingested automatically; fix the faulty source location or reference first.
 
-### 9.3. Runtime contract không khớp
+### 9.3. Runtime Contract Mismatch
 
-Nếu runtime schema khác release contract:
+If the runtime schema differs from the release contract:
 
-- Kiểm tra image/package digest thực tế và rollout revision.
-- Kiểm tra gateway route, API gateway cache và service discovery.
-- Kiểm tra endpoint schema có được sinh từ đúng build hay đang phục vụ file tĩnh cũ.
-- Kiểm tra cấu hình feature flag hoặc versioned route làm thay đổi contract.
-- Nếu mismatch ảnh hưởng consumer, kích hoạt quy trình incident/change management của tổ chức.
+- Check the actual image/package digest and rollout revision.
+- Check gateway routes, API gateway caches, and service discovery.
+- Check whether the schema endpoint is generated from the right build or serving an old static file.
+- Check feature flags or versioned routes altering the contract.
+- If the mismatch impacts consumers, trigger the organization's incident/change management process.
 
-Không cập nhật Catalog để khớp với runtime drift một cách tự động. Trước tiên xác định runtime có đang chạy đúng release được phê duyệt hay không; nếu không, cần sửa deployment hoặc phát hành contract mới có review.
+Do not automatically update the Catalog to match runtime drift. First verify whether the runtime is running the approved release; if not, fix the deployment or publish a new reviewed contract.
 
-### 9.4. Breaking change được phát hiện sau khi publish
+### 9.4. Breaking Change Discovered After Publishing
 
-Nếu hợp đồng mới đã công bố nhưng phát hiện breaking change:
+If a newly published contract turns out to contain a breaking change:
 
-1. Đánh giá consumer bị ảnh hưởng qua quan hệ `apiConsumedBy`.
-2. Dừng promotion hoặc rollback release nếu policy yêu cầu.
-3. Khôi phục API entity về contract đã được phê duyệt gần nhất hoặc đánh dấu version mới là deprecated/experimental theo quyết định của owner.
-4. Công bố migration guide và thời hạn tương thích.
-5. Chạy lại contract tests với consumer đại diện.
-6. Lưu incident/change record và nguyên nhân gốc.
+1. Assess impacted consumers via the `apiConsumedBy` relation.
+2. Halt promotion or roll back the release if policy requires.
+3. Restore the API entity to the latest approved contract or mark the new version `deprecated`/`experimental` per owner decision.
+4. Publish a migration guide and compatibility window.
+5. Re-run contract tests with representative consumers.
+6. Record the incident/change entry and root cause.
 
-Catalog relation giúp tìm consumer đã khai báo, nhưng không chắc chắn bao phủ mọi client bên ngoài Backstage. Kết hợp telemetry/API gateway logs và danh sách consumer từ hệ thống khác khi đánh giá tác động.
+Catalog relations help locate declared consumers, yet they do not guarantee coverage of all clients outside Backstage. Combine telemetry/API gateway logs and consumer inventories from external systems when assessing impact.
 
-## 10. Bảo mật và provenance
+## 10. Security and Provenance
 
-Hợp đồng API có thể chứa thông tin về endpoint, auth scheme, internal path hoặc data model. Khi đưa hợp đồng vào Catalog và CI:
+API contracts can reveal details about endpoints, auth schemes, internal paths, or data models. When integrating contracts into the Catalog and CI:
 
-- Không đưa token, password, private key hoặc secret thật vào OpenAPI examples.
-- Không công bố server URL nội bộ ra Catalog nếu người dùng không có quyền truy cập.
-- Giới hạn `backend.reading.allow` vào host/path cần thiết khi dùng `$text` URL ngoài integration thông thường.
-- Dùng Backstage identity token có quyền tối thiểu để gọi Catalog refresh/read API.
-- Dùng credential read-only để lấy runtime schema và chạy contract tests.
-- Không ghi bearer token hoặc response chứa dữ liệu nhạy cảm vào CI log.
-- Giới hạn quyền publish/update API entity cho pipeline và nhóm owner được phê duyệt.
-- Lưu release artifact và provenance ở nơi có retention, access control và audit phù hợp.
+- Never put real tokens, passwords, private keys, or secrets in OpenAPI examples.
+- Do not expose internal server URLs to the Catalog if users lack access rights.
+- Restrict `backend.reading.allow` to necessary hosts/paths when using `$text` URLs outside standard integrations.
+- Use least-privilege Backstage identity tokens to call Catalog refresh/read APIs.
+- Use read-only credentials to fetch runtime schemas and run contract tests.
+- Never print bearer tokens or responses containing sensitive data into CI logs.
+- Restrict permission to publish/update API entities to approved pipelines and owner groups.
+- Store release artifacts and provenance in locations with proper retention, access control, and auditing.
 
-Custom annotations phải dùng namespace/domain do tổ chức sở hữu. Không dùng annotation tùy chỉnh để ghi secret hoặc dữ liệu cá nhân. `spec.owner` giúp tìm nhóm chịu trách nhiệm; nó không tự động trở thành access-control list cho API runtime hoặc Catalog REST API.
+Custom annotations must use organization-owned namespaces/domains. Never use custom annotations to store secrets or personal data. `spec.owner` helps identify the accountable team; it never acts as an access-control list for the API runtime or the Catalog REST API.
 
-Với môi trường yêu cầu supply-chain assurance, ký release artifact hoặc tạo provenance/attestation gắn source commit, build workflow và image digest. Pipeline xác minh nên đọc attestation từ nguồn tin cậy thay vì tin metadata do một job không được bảo vệ tự ghi.
+For environments requiring supply-chain assurance, sign release artifacts or generate provenance/attestations binding source commits, build workflows, and image digests. Verification pipelines should read attestations from trusted sources rather than trusting metadata self-written by an unprotected job.
 
-## 11. Ma trận kiểm thử
+## 11. Test Matrix
 
-### 11.1. Kiểm thử source và release
+### 11.1. Source and Release Testing
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| OpenAPI YAML không parse được | CI fail ở source gate |
-| `$ref` không resolve | CI fail trước release |
-| Có breaking change không được phê duyệt | Compatibility gate fail |
-| Hợp đồng đổi nhưng `info.version` không đổi theo policy | CI yêu cầu sửa version hoặc approval |
-| Artifact được build từ commit khác với release tag | Provenance gate fail |
-| Hash artifact không khớp release record | Release gate fail |
+| OpenAPI YAML fails to parse | CI fails at source gate |
+| `$ref` fails to resolve | CI fails prior to release |
+| Unapproved breaking change detected | Compatibility gate fails |
+| Contract changes without expected `info.version` update | CI requires version fix or approval |
+| Artifact built from different commit than release tag | Provenance gate fails |
+| Artifact hash does not match release record | Release gate fails |
 
-### 11.2. Kiểm thử Catalog
+### 11.2. Catalog Testing
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| API entity chưa được đăng ký | Readback 404; không đánh dấu sync |
-| `$text` trỏ sai file | Catalog processing error hoặc definition thiếu; gate fail |
-| Catalog chưa refresh | Poll tiếp trong deadline |
-| Catalog definition khớp artifact | Catalog gate pass |
-| Catalog hash trùng nhưng definition khác | Gate fail và báo contract drift |
-| Catalog release-ref/commit không khớp | Provenance mismatch; gate fail |
-| API entity có `spec.type` không đúng | Gate fail |
+| API entity not registered | Readback returns 404; do not mark synced |
+| `$text` points to missing file | Catalog processing error or missing definition; gate fails |
+| Catalog not yet refreshed | Continue polling within bounded deadline |
+| Catalog definition matches artifact | Catalog gate passes |
+| Catalog hash matches but definition differs | Gate fails and reports contract drift |
+| Catalog `release-ref`/commit mismatches | Provenance mismatch; gate fails |
+| API entity has wrong `spec.type` | Gate fails |
 
-### 11.3. Kiểm thử runtime
+### 11.3. Runtime Testing
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Runtime OpenAPI khớp release contract | Runtime gate pass |
-| Runtime có path/response schema khác | Runtime gate fail |
-| Runtime endpoint timeout hoặc 5xx | Verification chưa kết luận; retry có giới hạn |
-| Image digest không khớp release | Deployment gate fail dù schema có vẻ giống |
-| Runtime schema thiếu server/environment fields được phép khác | Canonicalizer loại đúng field đã quy định; không bỏ qua contract fields |
-| Không có runtime schema endpoint | Chạy integration/contract tests và xác minh deployment provenance |
+| Runtime OpenAPI matches release contract | Runtime gate passes |
+| Runtime has differing paths/response schemas | Runtime gate fails |
+| Runtime endpoint times out or returns 5xx | Verification inconclusive; bounded retry |
+| Image digest mismatches release | Deployment gate fails even if schemas appear identical |
+| Runtime schema lacks allowed environment-specific fields | Canonicalizer strips only specified fields; never ignores contract fields |
+| No runtime schema endpoint available | Run integration/contract tests and verify deployment provenance |
 
 ## 12. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| API entity không xuất hiện | Descriptor chưa được đăng ký hoặc YAML không hợp lệ | Kiểm tra location và catalog processing status |
-| API Docs hiển thị definition cũ | Catalog chưa refresh hoặc `$text` trỏ branch cũ | Kiểm tra managed-by-location, source ref và gửi refresh |
-| `spec.definition` rỗng | `$text` không đọc được file hoặc field definition thiếu | Kiểm tra relative path, SCM integration và `backend.reading.allow` |
-| Catalog đọc file khác với CI | Descriptor và CI dùng khác working directory/revision | Tính relative path từ `catalog-info.yaml` và pin commit/tag |
-| API entity owner không đúng | Metadata descriptor stale | Cập nhật `spec.owner` và xác minh owner reference tồn tại |
-| Component không hiện API cung cấp | Thiếu hoặc sai `spec.providesApis` | Kiểm tra entity reference và namespace |
-| Consumer không hiện trong API entity | Consumer chưa khai báo `spec.consumesApis` | Cập nhật descriptor consumer |
-| Breaking diff báo quá nhiều thay đổi | Baseline không phải release gần nhất hoặc tool/rules khác version | Pin tool và chọn baseline đã phát hành |
-| Runtime schema khác Catalog | Deployment/gateway đang chạy release khác | So sánh image digest, commit và gateway routing |
-| Refresh request bị 401/403 | Token sai hoặc thiếu permission | Dùng identity CI được cấp quyền refresh/read đúng phạm vi |
-| Catalog API trả 404 trong lúc poll | Entity chưa được ingest hoặc refresh đang xử lý | Poll trong deadline rồi kiểm tra location/processing errors |
-| Hash khác nhưng schema giống | Whitespace, ordering hoặc generator metadata thay đổi | Dùng semantic canonicalization đã version hóa |
+| API entity does not appear | Descriptor not registered or invalid YAML | Check location and Catalog processing status |
+| API Docs shows stale definition | Catalog not refreshed or `$text` points to old branch | Check `managed-by-location`, source ref, and trigger refresh |
+| `spec.definition` is empty | `$text` failed to read file or definition field missing | Check relative path, SCM integration, and `backend.reading.allow` |
+| Catalog reads different file than CI | Descriptor and CI use different working directories/revisions | Compute relative path from `catalog-info.yaml` and pin commit/tag |
+| Wrong API entity owner | Stale descriptor metadata | Update `spec.owner` and verify owner reference exists |
+| Component missing provided API | Missing or wrong `spec.providesApis` | Check entity reference and namespace |
+| Consumer missing on API entity | Consumer has not declared `spec.consumesApis` | Update consumer descriptor |
+| Breaking diff reports excessive changes | Baseline is not the latest release or tool/ruleset version mismatch | Pin tools and select the released baseline |
+| Runtime schema differs from Catalog | Deployment/gateway running a different release | Compare image digests, commits, and gateway routing |
+| Refresh request returns 401/403 | Invalid token or missing permission | Use a CI identity granted properly scoped refresh/read rights |
+| Catalog API returns 404 while polling | Entity not ingested yet or refresh still processing | Poll within deadline then inspect location/processing errors |
+| Hashes differ yet schemas match | Whitespace, ordering, or generator metadata changed | Use versioned semantic canonicalization |
 
-## 13. Quy trình vận hành mẫu cho DEVOPS_BACKSTAGE
+## 13. Sample Operational Workflow for DEVOPS_BACKSTAGE
 
-Giả sử `payment-service` cung cấp `payment-api`, còn `billing-web` tiêu thụ API đó:
+Suppose `payment-service` provides `payment-api` and `billing-web` consumes that API:
 
-1. Nhóm Payments cập nhật `openapi/openapi.yaml` cùng pull request thay đổi implementation.
-2. CI lint schema, kiểm tra `$ref`, so sánh breaking change với release trước và chạy contract tests.
-3. Reviewer API và owner phê duyệt thay đổi; `catalog-info.yaml` khai báo API entity bằng `$text` trỏ tới file nguồn.
-4. Khi tạo release, pipeline đóng gói contract cùng commit SHA, release tag, image digest và hash.
-5. Pipeline bảo đảm Catalog source location trỏ tới branch/tag hoặc artifact phù hợp với policy release.
-6. Pipeline yêu cầu Catalog refresh, đọc `api:default/payment-api` và so sánh `spec.definition` với release artifact.
-7. Sau deploy staging, pipeline lấy runtime OpenAPI hoặc chạy contract tests, rồi đối chiếu image digest.
-8. Chỉ đánh dấu release gate thành công khi source, release artifact, Catalog và runtime đều khớp theo policy.
-9. Nếu API thay đổi breaking, nhóm dùng quan hệ `apiConsumedBy` để thông báo consumer và duy trì migration window.
+1. The Payments team updates `openapi/openapi.yaml` in the same pull request as the implementation change.
+2. CI lints the schema, verifies `$ref` pointers, diffs for breaking changes against the prior release, and runs contract tests.
+3. API reviewers and the owner approve the change; `catalog-info.yaml` declares the API entity using `$text` pointing to the source file.
+4. During release, the pipeline packages the contract alongside the commit SHA, release tag, image digest, and hash.
+5. The pipeline ensures the Catalog source location points to the branch/tag or artifact matching the release policy.
+6. The pipeline triggers a Catalog refresh, reads `api:default/payment-api`, and compares `spec.definition` against the release artifact.
+7. After staging deployment, the pipeline fetches the runtime OpenAPI or runs contract tests, then reconciles the image digest.
+8. The pipeline marks the release gate successful only when source, release artifact, Catalog, and runtime all match per policy.
+9. If the API introduces breaking changes, the team uses the `apiConsumedBy` relation to notify consumers and maintain a migration window.
 
-Với API có nhiều major version cùng tồn tại, tạo entity riêng cho từng major version hoặc một cơ chế versioning được tổ chức kiểm soát. Không ghi đè contract cũ trong Catalog nếu consumer vẫn cần tra cứu và tích hợp với phiên bản đó.
+For APIs with multiple coexisting major versions, create separate entities per major version or adopt an organizationally controlled versioning mechanism. Do not overwrite old contracts in the Catalog while consumers still need to inspect and integrate with those versions.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một nhóm phát triển `inventory-service` cung cấp REST API cho `warehouse-web` và `stock-worker`. Hợp đồng OpenAPI nằm trong repository cùng `catalog-info.yaml`. Release `v3.2.0` đã được deploy lên staging, nhưng API Docs trong Backstage vẫn hiển thị `info.version: 3.1.0`.
+A team develops `inventory-service`, providing a REST API for `warehouse-web` and `stock-worker`. The OpenAPI contract resides in the repository alongside `catalog-info.yaml`. Release `v3.2.0` has been deployed to staging, yet API Docs in Backstage still displays `info.version: 3.1.0`.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết API entity cho `inventory-api` với owner, system, type, lifecycle và `$text`.
-2. Khai báo `providesApis` cho `inventory-service` và `consumesApis` cho hai consumer.
-3. Đề xuất metadata truy vết release gồm tag, commit SHA, image digest và contract hash.
-4. Thiết kế CI lint, breaking-change diff và contract tests.
-5. Viết lệnh refresh và readback API entity từ Catalog REST API.
-6. Mô tả cách so sánh `spec.definition` với release artifact.
-7. Đề xuất cách xác minh runtime schema và image digest trên staging.
-8. Liệt kê các nguyên nhân khiến Catalog vẫn hiển thị version 3.1.0.
-9. Xây dựng hành động xử lý khi Catalog contract đúng nhưng runtime contract sai.
+1. Write an API entity for `inventory-api` with owner, system, type, lifecycle, and `$text`.
+2. Declare `providesApis` on `inventory-service` and `consumesApis` on both consumers.
+3. Propose release traceability metadata including tag, commit SHA, image digest, and contract hash.
+4. Design CI linting, breaking-change diffing, and contract tests.
+5. Write commands to refresh and read back the API entity from the Catalog REST API.
+6. Describe how to compare `spec.definition` against the release artifact.
+7. Propose how to verify the runtime schema and image digest on staging.
+8. List potential reasons why the Catalog still displays version `3.1.0`.
+9. Formulate an action plan for when the Catalog contract is right while the runtime contract is wrong.
 
-**Tiêu chí hoàn thành:** xác định được nguồn chuẩn; API entity trỏ đúng file/version; provider/consumer relations chính xác; CI kiểm tra schema và compatibility; Catalog readback khớp release artifact; runtime được xác nhận riêng; mismatch có quy trình xử lý và provenance rõ ràng.
+**Completion Criteria:** canonical source is identified; API entity points to the right file/version; provider/consumer relations are accurate; CI checks schema and compatibility; Catalog readback matches the release artifact; runtime is verified independently; mismatches have clear remediation steps and provenance.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Catalog Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/)

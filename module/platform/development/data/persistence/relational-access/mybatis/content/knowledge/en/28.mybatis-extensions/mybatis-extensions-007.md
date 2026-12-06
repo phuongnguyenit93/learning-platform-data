@@ -1,66 +1,66 @@
-# Nguy cơ thay đổi SQL nhưng không đồng bộ tham số hoặc cache key
+# Risks of Modifying SQL Without Syncing Parameters or Cache Keys
 
-MyBatis cho phép ứng dụng Java tự kiểm soát SQL trong khi vẫn ánh xạ tham số và kết quả qua Mapper, `SqlSession`, `resultMap` và `TypeHandler`. Khi mở rộng MyBatis bằng plugin, việc sửa được chuỗi SQL chỉ là một phần của công việc. Câu lệnh thực thi còn phụ thuộc vào thứ tự tham số, cách tìm giá trị, ngữ cảnh SQL động và danh tính mà các tầng cache sử dụng.
+MyBatis gives Java applications direct control over SQL while mapping parameters and results through Mappers, `SqlSession`, `resultMap`, and `TypeHandler`. When extending MyBatis with plugins, editing the SQL string is only part of the job. The executed statement also depends on parameter order, value resolution, dynamic SQL context, and the identity used by cache layers.
 
-Một thay đổi thiếu đồng bộ có thể gây lỗi rõ ràng như thiếu tham số JDBC. Nguy hiểm hơn, truy vấn có thể chạy thành công nhưng lọc sai dữ liệu hoặc trả kết quả từ cache của một ngữ cảnh khác. Bài này phân tích các rủi ro đó và cách thiết kế thay đổi nhất quán.
+An out-of-sync change can cause obvious errors such as missing JDBC parameters. More dangerously, the query may succeed while filtering the wrong data or returning cached results from a different context. This lesson analyzes those risks and how to design consistent changes.
 
-## 1. Một truy vấn không chỉ là chuỗi SQL
+## 1. A Query Is More Than an SQL String
 
-Đối với truy vấn dùng `PreparedStatement`, cần nhìn ít nhất các thành phần sau:
+For a query using `PreparedStatement`, examine at least these components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| SQL cuối cùng | Cấu trúc câu lệnh đưa cho JDBC | `WHERE tenant_id = ? AND status = ?` |
-| `ParameterMapping` | Thứ tự, tên và quy tắc bind của tham số | Vị trí 1 là tenant, vị trí 2 là status |
-| Đối tượng tham số | Dữ liệu đầu vào của Mapper | Map, DTO hoặc giá trị đơn |
-| Additional parameters | Giá trị được bổ sung trong quá trình dựng SQL động | Biến vòng lặp `<foreach>`, biến `<bind>` |
-| `CacheKey` | Danh tính dùng để tra cứu kết quả cache | Mapped statement, SQL, tham số và các thành phần liên quan |
-| Ngữ cảnh thực thi | Các yếu tố có thể làm thay đổi kết quả | Tenant, phân trang, datasource, quyền truy cập |
+| Final SQL | Statement structure passed to JDBC | `WHERE tenant_id = ? AND status = ?` |
+| `ParameterMapping` | Parameter order, names, and binding rules | Position 1 is tenant, position 2 is status |
+| Parameter object | Input data passed to Mapper | Map, DTO, or single value |
+| Additional parameters | Values added during dynamic SQL construction | `<foreach>` loop variables, `<bind>` variables |
+| `CacheKey` | Identity used to look up cached results | Mapped statement, SQL, parameters, and related components |
+| Execution context | Factors that can alter results | Tenant, pagination, datasource, access permissions |
 
-`BoundSql` chứa SQL đã được dựng cùng danh sách `ParameterMapping`, đối tượng tham số và additional parameters. Tuy nhiên, khóa cache không nằm sẵn bên trong `BoundSql`. Executor tạo khóa từ nhiều thông tin, trong đó có nội dung của `BoundSql`.
+`BoundSql` holds the constructed SQL along with the `ParameterMapping` list, parameter object, and additional parameters. However, the cache key does not live inside `BoundSql`. The executor builds the key from multiple pieces of information, including the contents of `BoundSql`.
 
-Có thể mô tả yêu cầu nhất quán bằng hai điều kiện:
+The consistency requirement can be stated with two conditions:
 
 ```text
-SQL cuối cùng + mapping + nguồn giá trị
-    phải tạo ra đúng các giá trị JDBC theo đúng vị trí.
+Final SQL + mappings + value sources
+    must produce the right JDBC values in the right positions.
 
 CacheKey
-    phải phân biệt mọi khác biệt có thể làm kết quả truy vấn thay đổi.
+    must distinguish every difference that can alter query results.
 ```
 
-Không có một thao tác sửa field SQL nào tự bảo đảm cả hai điều kiện này.
+No single mutation of an SQL field automatically guarantees both conditions.
 
-## 2. Vòng đời thực thi giải thích vì sao thời điểm can thiệp quan trọng
+## 2. The Execution Lifecycle Explains Why Interception Timing Matters
 
-Với luồng truy vấn thông thường, một mô hình khái quát là:
+For a standard query flow, a general model is:
 
 ```mermaid
 flowchart TD
-    A[Mapper và tham số đầu vào] --> B[Dựng BoundSql từ SqlSource]
-    B --> C[Tạo CacheKey]
-    C --> D{Tra cứu cache}
-    D -- Có kết quả phù hợp --> E[Trả kết quả cache]
-    D -- Cần truy vấn --> F[Chuẩn bị JDBC statement]
-    F --> G[Bind tham số theo ParameterMapping]
-    G --> H[Thực thi SQL và ánh xạ kết quả]
-    H --> I[Cập nhật cache theo chính sách]
-    I --> J[Trả kết quả]
+    A[Mapper and input parameters] --> B[Build BoundSql from SqlSource]
+    B --> C[Create CacheKey]
+    C --> D{Cache lookup}
+    D -- Matching entry found --> E[Return cached result]
+    D -- Query needed --> F[Prepare JDBC statement]
+    F --> G[Bind parameters via ParameterMapping]
+    G --> H[Execute SQL and map results]
+    H --> I[Update cache per policy]
+    I --> J[Return result]
 ```
 
-Trong cấu hình có cache decorator, đường đi cụ thể còn liên quan đến second-level cache và local cache. Điều quan trọng ở đây là khóa cache có thể đã được tạo, và một tầng cache có thể đã trả kết quả, trước khi `StatementHandler.prepare(...)` được gọi.
+In configurations with cache decorators, the specific path also involves second-level cache and local cache. The key point here is that the cache key may already have been created, and a cache layer may already have returned a result, before `StatementHandler.prepare(...)` is called.
 
-Nếu plugin sửa SQL ở bước chuẩn bị statement:
+If a plugin modifies SQL at statement preparation:
 
-- Cache hit có thể khiến plugin không chạy.
-- Cache miss có thể thực thi SQL mới nhưng lưu kết quả dưới khóa được tạo cho SQL cũ.
-- Lần truy vấn sau có thể lấy lại kết quả đó mà không đi qua bước sửa SQL.
+- A cache hit can prevent the plugin from running.
+- A cache miss can execute the new SQL yet store the result under a key computed for the old SQL.
+- A subsequent query can retrieve that result without going through the SQL-modification step.
 
-Do vậy, một plugin thêm tenant hoặc điều kiện quyền truy cập tại `prepare(...)` không thể chỉ dựa vào việc “câu SQL gửi xuống database nhìn đúng” để chứng minh tính đúng đắn.
+Therefore, a plugin adding a tenant or access-control condition inside `prepare(...)` cannot rely solely on “the SQL sent to the database looks right” to prove correctness.
 
-## 3. Lỗi thứ nhất: thay số lượng dấu ? nhưng không sửa mapping
+## 3. First Mistake: Changing the Number of `?` Placeholders Without Updating Mappings
 
-Giả sử Mapper ban đầu sinh:
+Suppose the Mapper originally generates:
 
 ```sql
 SELECT id, total_amount
@@ -68,13 +68,13 @@ FROM orders
 WHERE status = ?
 ```
 
-Mapping tương ứng:
+Corresponding mapping:
 
 ```text
-JDBC index 1 → property status → giá trị OPEN
+JDBC index 1 → property status → value OPEN
 ```
 
-Plugin đổi SQL thành:
+The plugin alters SQL to:
 
 ```sql
 SELECT id, total_amount
@@ -82,59 +82,59 @@ FROM orders
 WHERE tenant_id = ? AND status = ?
 ```
 
-Nhưng vẫn giữ danh sách mapping cũ. MyBatis chỉ biết bind `status` vào vị trí 1, trong khi SQL mới cần tenant ở vị trí đó và status ở vị trí 2.
+Yet it leaves the old mapping list untouched. MyBatis only knows to bind `status` at position 1, whereas the new SQL expects tenant at position 1 and status at position 2.
 
-Kết quả có thể là lỗi thiếu tham số, lỗi chuyển kiểu hoặc lỗi của driver khi thực thi. Nếu driver chỉ báo ở giai đoạn execute, stack trace thường khiến người đọc tưởng câu SQL hoặc dữ liệu nghiệp vụ có vấn đề, dù nguyên nhân là plugin làm lệch cấu trúc bind.
+The outcome can be a missing parameter error, type conversion error, or driver failure at execution. If the driver only reports at execute time, the stack trace often misleads readers into blaming the SQL or business data, even though the plugin broke the binding structure.
 
-Một nguyên tắc cần giữ là số lượng và thứ tự các vị trí bind của SQL cuối cùng phải tương ứng với mapping và quy tắc parameter mode đang sử dụng. Với callable statement có IN, OUT hoặc INOUT, kiểm tra còn phải xét cách đăng ký và xử lý từng loại tham số.
+A rule to uphold is that the count and order of bind positions in the final SQL must match the mappings and parameter mode rules in use. For callable statements with IN, OUT, or INOUT, checks must also account for how each parameter type is registered and processed.
 
-Không nên tự đếm ký tự `?` trong chuỗi để kiểm tra tính đúng đắn tổng quát: dấu này có thể nằm trong literal, comment hoặc có ý nghĩa riêng trong cú pháp của dialect. Cần hiểu cấu trúc SQL hoặc giới hạn rõ các mẫu câu lệnh được hỗ trợ.
+Do not count `?` characters in strings as a general correctness check: `?` can appear inside literals, comments, or have special meaning in dialect syntax. You must understand SQL structure or strictly limit supported statement templates.
 
-## 4. Lỗi thứ hai: đủ tham số nhưng sai thứ tự
+## 4. Second Mistake: Right Parameter Count, Wrong Order
 
-Một trường hợp nguy hiểm hơn là plugin có thêm mapping nhưng đặt ở cuối danh sách:
+A more dangerous case is when a plugin adds a mapping but appends it to the end of the list:
 
 ```text
 SQL:
     WHERE tenant_id = ? AND customer_id = ?
 
-Mapping sai:
+Wrong mapping:
     index 1 → customerId = 100
     index 2 → tenantId   = 200
 ```
 
-Nếu cả hai cột đều là số nguyên, câu lệnh có thể chạy bình thường. Nó thực tế tìm tenant 100 và customer 200 thay vì tenant 200 và customer 100.
+If both columns are integers, the statement may execute normally. It actually searches for tenant 100 and customer 200 instead of tenant 200 and customer 100.
 
-Không có exception không có nghĩa mapping đã đúng. Việc kiểm chứng phải xét giá trị ở từng vị trí và kết quả nghiệp vụ. Dữ liệu kiểm thử nên cố tình chứa các giá trị có thể hoán đổi để phát hiện lỗi này.
+No exception does not mean mappings are right. Verification must check values at each position and business outcomes. Test data should deliberately include swappable values to expose this bug.
 
-Ví dụ, tạo các hàng:
+For example, create these rows:
 
 | tenant_id | customer_id | id |
 |---|---|---|
 | 200 | 100 | 1 |
 | 100 | 200 | 2 |
 
-Truy vấn cho tenant 200, customer 100 phải trả hàng 1. Nếu chỉ kiểm tra số lượng kết quả bằng 1, test vẫn có thể bỏ qua lỗi.
+Querying for tenant 200, customer 100 must return row 1. If a test only asserts result count equals 1, it can still miss the bug.
 
-Thứ tự mapping phải tuân theo thứ tự vị trí bind trong SQL cuối cùng, không phải thứ tự field trong DTO, thứ tự key của map hay thứ tự plugin thêm điều kiện.
+Mapping order must follow the order of bind positions in the final SQL, not DTO field order, map key order, or the order in which a plugin adds conditions.
 
-## 5. Lỗi thứ ba: mapping trỏ đến giá trị không tồn tại hoặc sai nguồn
+## 5. Third Mistake: Mapping Points to a Nonexistent Value or Wrong Source
 
-Thêm một mapping có property `tenantId` không tự tạo ra giá trị tenant. MyBatis vẫn cần resolve property đó từ nguồn tham số phù hợp.
+Adding a mapping with property `tenantId` does not manufacture a tenant value. MyBatis still needs to resolve that property from an appropriate parameter source.
 
-Đối tượng tham số có thể là:
+The parameter object may be:
 
-- Một scalar như `Long`.
-- Một DTO có getter.
-- Một map do `@Param` tạo ra.
-- Một map chứa collection hoặc nhiều tham số.
-- Một đối tượng có thuộc tính lồng nhau.
+- A scalar such as `Long`.
+- A DTO with getters.
+- A map created by `@Param`.
+- A map holding collections or multiple parameters.
+- An object with nested properties.
 
-Plugin giả định mọi Mapper đều nhận một `Map<String, Object>` rồi ép kiểu sẽ thất bại với DTO hoặc scalar. Plugin giả định có thể bổ sung field vào DTO cũng không giải quyết được record, đối tượng bất biến hoặc DTO được dùng chung.
+A plugin assuming every Mapper receives a `Map<String, Object>` and casting to it will fail with DTOs or scalars. A plugin assuming it can add a field to a DTO also fails for records, immutable objects, or shared DTOs.
 
-### 5.1. Additional parameters của SQL động
+### 5.1. Additional Parameters of Dynamic SQL
 
-Ví dụ SQL động:
+Dynamic SQL example:
 
 ```xml
 <select id="findByIds" resultType="com.example.OrderSummary">
@@ -147,35 +147,35 @@ Ví dụ SQL động:
 </select>
 ```
 
-Khi dựng SQL, MyBatis tạo các tham số phục vụ từng phần tử lặp. Tên cụ thể là chi tiết triển khai; không nên hardcode một mẫu tên nội bộ rồi giả định nó không bao giờ đổi.
+When building SQL, MyBatis creates parameters for each iterated element. The exact naming is an implementation detail; do not hardcode an internal naming pattern and assume it will never change.
 
-Nếu plugin tạo một `BoundSql` mới nhưng chỉ sao chép:
+If a plugin constructs a new `BoundSql` while copying only:
 
 ```text
-SQL + danh sách ParameterMapping + parameterObject
+SQL + ParameterMapping list + parameterObject
 ```
 
-mà bỏ additional parameters, các mapping có thể không còn tìm được giá trị tương ứng. `parameterObject` ban đầu có list `ids` không có nghĩa mọi property nội bộ phục vụ vòng lặp đều tồn tại trực tiếp trên đối tượng đó.
+and omits additional parameters, mappings may no longer locate their corresponding values. Having an `ids` list on the original `parameterObject` does not mean every internal loop property exists directly on that object.
 
-`<bind>` cũng tạo giá trị bổ sung, ví dụ chuỗi mẫu tìm kiếm đã xử lý. Sao chép thiếu chúng có thể làm thay đổi nghĩa truy vấn ngay cả khi không thêm một dấu `?` nào.
+`<bind>` also creates additional values, such as a pre-formatted search pattern string. Omitting them during copying can alter query semantics even without adding a single `?`.
 
-### 5.2. Trùng tên cũng là một dạng lỗi
+### 5.2. Name Collisions Are Also a Bug
 
-Nếu plugin dùng tên quá chung như `id`, `tenantId` hoặc `limit`, nó có thể vô tình che một additional parameter có sẵn hoặc khiến mapping cũ resolve sang giá trị mới.
+If a plugin picks overly generic names such as `id`, `tenantId`, or `limit`, it can accidentally shadow an existing additional parameter or cause an old mapping to resolve to the new value.
 
-Tên dành cho plugin nên có quy ước riêng và được kiểm tra xung đột. Không ghi đè âm thầm. Việc dùng tên có tiền tố giảm nguy cơ nhưng không thay thế bước kiểm tra.
+Plugin-owned names should follow a dedicated convention and be checked for collisions. Never overwrite silently. Using prefixed names reduces risk but does not replace checking.
 
-## 6. Minh họa tạo BoundSql đồng bộ cho một mẫu cố định
+## 6. Illustrating Consistent `BoundSql` Construction for a Fixed Template
 
-Đoạn mã dưới đây chỉ minh họa việc tạo một bộ SQL và mapping nhất quán cho **một mẫu SQL cố định đã biết**. Nó không phải bộ viết lại SQL tổng quát và không phải plugin hoàn chỉnh. Ví dụ dùng API MyBatis có `BoundSql.getAdditionalParameters()`.
+The code below only illustrates creating a consistent SQL and mapping set for **one known fixed SQL template**. It is neither a general-purpose SQL rewriter nor a complete plugin. The example uses the MyBatis API providing `BoundSql.getAdditionalParameters()`.
 
-Giả sử SQL gốc là:
+Suppose the original SQL is:
 
 ```sql
 SELECT id FROM orders WHERE status = ?
 ```
 
-Mục tiêu là thêm tenant vào trước status:
+The goal is to insert tenant before status:
 
 ```java
 import java.util.ArrayList;
@@ -249,32 +249,32 @@ public final class KnownOrderSqlRewrite {
 }
 ```
 
-Những điểm có chủ ý trong ví dụ:
+Intentional points in this example:
 
-1. Từ chối SQL hoặc mapping ngoài hợp đồng thay vì thử đoán cách viết lại.
-2. Tạo danh sách mapping mới, không thêm phần tử trực tiếp vào danh sách gốc.
-3. Đặt mapping tenant ở vị trí tương ứng với dấu `?` mới.
-4. Giữ additional parameters của SQL gốc.
-5. Gắn tenant dưới tên riêng và từ chối xung đột additional parameter.
-6. Giữ đối tượng tham số gốc thay vì giả định có thể sửa DTO hoặc map của người gọi.
+1. Rejects SQL or mappings outside the contract instead of guessing how to rewrite.
+2. Creates a new mapping list instead of mutating the original list in place.
+3. Places the tenant mapping at the position matching the new `?`.
+4. Preserves additional parameters from the original SQL.
+5. Attaches tenant under a dedicated name and rejects additional parameter collisions.
+6. Preserves the original parameter object instead of assuming caller DTOs or maps can be mutated.
 
-Trong mã dùng chung, việc kiểm tra xung đột còn cần xét các property và quy ước tham số mà hợp đồng plugin cho phép. Ví dụ cố định ở đây đã giới hạn mapping gốc chỉ có `status`.
+In shared code, collision checks must also account for properties and parameter conventions allowed by the plugin contract. This fixed example restricts the original mapping to only `status`.
 
-Quan trọng: việc tạo `rewritten` chưa khiến MyBatis tự dùng nó. Điểm tích hợp phải đưa đúng `BoundSql` này vào cả quá trình tạo khóa và quá trình thực thi; không được tạo nó rồi vẫn gọi luồng cũ khiến MyBatis dựng lại một `BoundSql` khác.
+Important: creating `rewritten` does not make MyBatis use it automatically. The integration point must feed this exact `BoundSql` into both key generation and execution; never create it and still invoke the old path where MyBatis builds another `BoundSql`.
 
-## 7. CacheKey biểu diễn danh tính truy vấn
+## 7. `CacheKey` Represents Query Identity
 
-Trong cách tạo khóa chuẩn của MyBatis 3, các thành phần quan trọng gồm:
+In standard MyBatis 3 key generation, critical components include:
 
-- ID của `MappedStatement`.
-- Offset và limit của `RowBounds`.
-- Chuỗi SQL từ `BoundSql`.
-- Các giá trị tham số tham gia khóa theo quy tắc parameter mapping.
-- ID môi trường khi cấu hình có thông tin này.
+- The ID of the `MappedStatement`.
+- Offset and limit from `RowBounds`.
+- The SQL string from `BoundSql`.
+- Input parameter values participating in the key per parameter mapping rules.
+- The environment ID when present in configuration.
 
-Các tham số OUT không đóng vai trò như tham số đầu vào thông thường trong việc tạo khóa. Việc resolve giá trị còn xét additional parameters và cách MyBatis xử lý đối tượng tham số.
+OUT parameters do not act as ordinary input parameters in key generation. Value resolution also considers additional parameters and how MyBatis processes the parameter object.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
 K = identity(
@@ -286,103 +286,103 @@ K = identity(
 )
 ```
 
-Đây là mô hình giải thích, không phải công thức hash để ứng dụng tự triển khai lại.
+This is an explanatory model, not a hash formula for applications to re-implement.
 
-Khóa không tự bao gồm mọi giá trị ngoài luồng như tenant trong `ThreadLocal`, HTTP header, biến session ở database hoặc datasource đang được định tuyến. Nếu yếu tố đó thay đổi kết quả nhưng không được thể hiện trong danh tính cache hoặc cách phân tách cache, nguy cơ dùng nhầm kết quả vẫn tồn tại.
+The key does not automatically include every out-of-band value such as a tenant in `ThreadLocal`, HTTP headers, database session variables, or dynamically routed datasources. If any such factor alters results without being represented in cache identity or cache partitioning, the risk of serving wrong cached results remains.
 
-Ví dụ hai database vật lý dùng cùng `SqlSessionFactory` và cơ chế định tuyến có thể có cùng ID môi trường. Không được mặc định ID môi trường tự phân biệt mọi database đích. Việc chọn datasource, ranh giới session và phạm vi cache phải được thiết kế cùng nhau.
+For instance, two physical databases sharing one `SqlSessionFactory` and a routing mechanism may share the same environment ID. Never assume environment ID automatically distinguishes every target database. Datasource selection, session boundaries, and cache scope must be designed together.
 
-### 7.1. Tại sao không tự tạo CacheKey bằng SQL mới?
+### 7.1. Why Not Build a `CacheKey` Using Only the New SQL?
 
-Chỉ làm:
+Doing only:
 
 ```java
 CacheKey key = new CacheKey();
 key.update(rewrittenSql);
 ```
 
-sẽ bỏ nhiều thành phần danh tính, chẳng hạn tham số và mapped statement. Hai lời gọi khác dữ liệu có thể dùng chung khóa.
+drops many identity components, such as parameters and the mapped statement. Calls with different data would share the same key.
 
-Nếu cần xây lại khóa trong một đường mở rộng được thiết kế rõ ràng, hãy dùng cơ chế `Executor.createCacheKey(...)` với `MappedStatement`, đối tượng tham số, `RowBounds` và `BoundSql` cuối cùng phù hợp. Tuy nhiên, gọi phương thức này không tự thay khóa mà luồng thực thi đang dùng. Khóa mới phải được truyền vào đúng nhánh truy vấn trước khi tra cache.
+If a key must be rebuilt in a cleanly designed extension path, use `Executor.createCacheKey(...)` with the `MappedStatement`, parameter object, `RowBounds`, and appropriate final `BoundSql`. Even then, calling this method does not automatically replace the key the execution flow uses. The new key must be passed into the right query branch before cache lookup.
 
-## 8. Tình huống tenant: SQL đúng trên database nhưng kết quả vẫn sai
+## 8. Tenant Scenario: SQL Right at the Database, Results Still Wrong
 
-Giả sử Mapper đầu vào chỉ nhận:
+Suppose the Mapper input receives only:
 
 ```text
 status = OPEN
 ```
 
-Tenant được plugin lấy từ ngữ cảnh luồng và thêm tại `StatementHandler.prepare(...)`.
+The tenant is pulled by a plugin from thread context and added inside `StatementHandler.prepare(...)`.
 
-### Lần 1: tenant A
-
-```text
-1. Executor dựng SQL gốc: WHERE status = ?
-2. Executor tạo khóa K từ SQL gốc và status OPEN.
-3. Cache chưa có K.
-4. Plugin sửa SQL thành WHERE tenant_id = ? AND status = ?.
-5. Database trả đơn hàng tenant A.
-6. Kết quả được ghi nhớ dưới khóa K theo chính sách cache.
-```
-
-### Lần 2: tenant B
+### Run 1: Tenant A
 
 ```text
-1. Executor vẫn dựng SQL gốc: WHERE status = ?.
-2. status vẫn là OPEN nên khóa vẫn là K trong cùng phạm vi cache.
-3. Cache trả kết quả của tenant A.
-4. Không có bước prepare, plugin không có cơ hội thêm tenant B.
+1. Executor builds original SQL: WHERE status = ?
+2. Executor builds key K from original SQL and status OPEN.
+3. Cache does not contain K.
+4. Plugin modifies SQL to WHERE tenant_id = ? AND status = ?.
+5. Database returns orders for tenant A.
+6. Result is stored under key K per cache policy.
 ```
 
-Ở lần 2 có thể không xuất hiện SQL nào trong log JDBC. Điều đó không có nghĩa lỗi biến mất; kết quả sai đã được trả trước khi tới JDBC.
-
-Hệ quả này có thể xuất hiện ở local cache nếu cùng session được sử dụng cho các ngữ cảnh khác nhau. Với second-level cache, phạm vi chia sẻ có thể rộng hơn và thời điểm kết quả trở nên nhìn thấy còn phụ thuộc giao dịch.
-
-### Hai hướng thiết kế đáng tin cậy hơn
-
-- Thể hiện tenant trong Mapper SQL và trong tham số ngay từ đầu, để cả binding lẫn khóa cache chuẩn đều thấy tenant.
-- Nếu dùng plugin, đặt việc tạo truy vấn cuối cùng tại điểm mà SQL, tham số và khóa được xác định nhất quán trước mọi tầng cache có liên quan; thiết kế rõ cả cách chọn datasource và ranh giới session.
-
-Làm đúng khóa không thay thế kiểm tra quyền truy cập. Tenant cần đến từ ngữ cảnh đã được xác thực và phân quyền; không tin một giá trị tenant tùy ý do client gửi.
-
-## 9. Vị trí tích hợp: vì sao chỉ chặn query sáu tham số vẫn có thể thiếu?
-
-`Executor` có overload `query(...)` nhận bốn tham số và overload nhận thêm `CacheKey`, `BoundSql`.
-
-Luồng thông thường từ `SqlSession` đi vào overload bốn tham số. Executor có thể tính khóa rồi gọi overload sáu tham số bằng lời gọi nội bộ. Lời gọi trên chính đối tượng không nhất thiết đi qua proxy plugin.
-
-Vì vậy:
-
-- Chỉ đăng ký interceptor cho overload sáu tham số không bảo đảm nó được gọi trong mọi truy vấn Mapper.
-- Đăng ký cả hai overload không tự giải quyết việc tạo lại `BoundSql`, tránh chạy hai lần hoặc tương tác với các plugin khác.
-- Sửa đối số của một invocation không đồng nghĩa mọi lớp executor hoặc plugin đã thấy cùng SQL và khóa.
-
-Một kiến trúc mở rộng phải xác định rõ đường đi như sau:
+### Run 2: Tenant B
 
 ```text
-Đầu vào truy vấn
-    → tạo BoundSql cuối cùng
-    → tạo CacheKey từ BoundSql cuối cùng
-    → tra cache bằng khóa đó
-    → nếu cần thì thực thi đúng BoundSql đó
+1. Executor still builds original SQL: WHERE status = ?.
+2. status is still OPEN so key is still K in the same cache scope.
+3. Cache returns tenant A's result.
+4. With no prepare step, the plugin never gets a chance to add tenant B.
 ```
 
-Đây là yêu cầu kiến trúc, không phải hướng dẫn thay một dòng trong interceptor bất kỳ.
+During Run 2, no SQL may appear in JDBC logs. That does not mean the bug vanished; wrong data was returned before reaching JDBC.
 
-Nếu thay `SqlSource` hoặc dựng một `MappedStatement` mới để thay đổi thời điểm sinh SQL, phải bảo toàn cấu hình của statement gốc: ánh xạ kết quả, cache, key generation, timeout, statement type và những thuộc tính liên quan trong phiên bản đang dùng. Một bản sao chỉ giữ ID và SQL có thể làm mất hành vi khác của Mapper.
+This consequence can appear in local cache if the same session is used across different contexts. With second-level cache, the sharing scope can be broader and result visibility also depends on transactions.
 
-Đặc biệt, không sửa một `MappedStatement` hoặc cấu hình dùng chung thành dữ liệu riêng của từng request. Nhiều luồng có thể dùng chung các đối tượng cấu hình đó.
+### Two More Reliable Design Directions
 
-## 10. Phân trang và thứ tự plugin tạo thêm ràng buộc
+- Express the tenant in Mapper SQL and parameters from the beginning, so both binding and standard cache keys see the tenant.
+- If using a plugin, place final query construction at a point where SQL, parameters, and key are determined consistently ahead of any relevant cache layers; also clearly design datasource selection and session boundaries.
 
-Giả sử plugin tenant thêm điều kiện, sau đó plugin phân trang thêm:
+Getting cache keys right does not replace access control checks. The tenant must come from an authenticated and authorized context; never trust an arbitrary tenant value sent by a client.
+
+## 9. Integration Point: Why Intercepting Only Six-Arg `query` Can Still Miss Calls
+
+`Executor` has a four-parameter `query(...)` overload and an overload taking `CacheKey` and `BoundSql`.
+
+The normal flow from `SqlSession` enters the four-parameter overload. The executor may compute the key and call the six-parameter overload via an internal call. A call on the same object does not necessarily pass through the plugin proxy.
+
+Therefore:
+
+- Registering an interceptor only for the six-parameter overload does not guarantee it is invoked on every Mapper query.
+- Registering both overloads does not automatically solve `BoundSql` reconstruction, duplicate execution, or interactions with other plugins.
+- Mutating arguments of one invocation does not mean every executor layer or plugin sees the same SQL and key.
+
+An extension architecture must establish a clear pipeline:
+
+```text
+Query input
+    → build final BoundSql
+    → build CacheKey from final BoundSql
+    → check cache using that key
+    → if needed, execute that exact BoundSql
+```
+
+This is an architectural requirement, not a recipe for changing one line inside an arbitrary interceptor.
+
+If replacing `SqlSource` or building a new `MappedStatement` to shift when SQL is generated, preserve all settings of the original statement: result mappings, cache, key generation, timeout, statement type, and related properties in the version in use. A copy retaining only ID and SQL can strip away other Mapper behaviors.
+
+Specifically, never mutate a shared `MappedStatement` or shared configuration with per-request data. Multiple threads can share those configuration objects.
+
+## 10. Pagination and Plugin Order Introduce Additional Constraints
+
+Suppose a tenant plugin adds a condition, and then a pagination plugin appends:
 
 ```sql
 LIMIT ? OFFSET ?
 ```
 
-Với một dialect hỗ trợ cú pháp đó, mapping cuối cùng phải tương ứng với thứ tự trong SQL:
+For a dialect supporting that syntax, the final mappings must match the order in the SQL:
 
 ```text
 1. tenant
@@ -391,41 +391,41 @@ Với một dialect hỗ trợ cú pháp đó, mapping cuối cùng phải tươ
 4. offset
 ```
 
-Nếu plugin phân trang chỉ thêm hai mapping vào danh sách mà SQL đã được plugin khác bọc thành subquery hoặc thay đổi vị trí điều kiện, quy tắc “cứ thêm cuối” có thể không còn đúng.
+If the pagination plugin blindly appends two mappings to the list while another plugin has already wrapped the SQL in a subquery or shifted condition placement, “always append at the end” can break.
 
-Các điểm cần đồng bộ gồm:
+Items to keep synchronized include:
 
-- SQL dữ liệu cuối cùng.
-- SQL đếm tổng nếu cơ chế phân trang có sinh truy vấn count.
-- Mapping và additional parameters của từng truy vấn.
-- Khóa cache của từng truy vấn.
-- `RowBounds` còn được áp dụng ở tầng MyBatis hay đã chuyển thành phân trang vật lý.
+- Final data SQL.
+- Total count SQL if pagination generates a count query.
+- Mappings and additional parameters of each query.
+- Cache key of each query.
+- Whether `RowBounds` is still applied at the MyBatis layer or converted into physical pagination.
 
-Nếu SQL đã có `LIMIT/OFFSET` mà `RowBounds` cũ vẫn tiếp tục giới hạn kết quả, ứng dụng có thể phân trang thêm một lần ở tầng đọc. Nếu SQL dùng phân trang nhưng cache key không phản ánh trang, các trang khác nhau có thể lấy chung kết quả.
+If SQL already has `LIMIT/OFFSET` while the original `RowBounds` still slices results, the application can double-paginate at the reading layer. If SQL uses pagination while the cache key omits page details, different pages can share cached results.
 
-Truy vấn phân trang còn cần `ORDER BY` xác định, thường gồm tiêu chí nghiệp vụ cùng cột phân biệt khi có giá trị bằng nhau. Đồng bộ cache không làm một thứ tự không ổn định trở nên ổn định.
+Paginated queries also require a deterministic `ORDER BY`, typically combining business criteria with a tie-breaker column when values match. Cache synchronization will not make an unstable ordering stable.
 
-Thứ tự plugin cần là một phần của hợp đồng được kiểm chứng. Một plugin nhận SQL đã phân trang và một plugin nhận SQL chưa phân trang đang xử lý hai đầu vào khác nhau, dù cùng một lời gọi Mapper.
+Plugin order must be part of the verified contract. A plugin receiving paginated SQL and one receiving unpaginated SQL are operating on two different inputs, even for the same Mapper call.
 
-## 11. Các cách sửa có vẻ nhanh nhưng không giải quyết đủ vấn đề
+## 11. Shortcuts That Look Fast but Do Not Fully Solve the Problem
 
-| Cách làm | Vì sao chưa đủ |
+| Approach | Why it is insufficient |
 |---|---|
-| Chỉ sửa field SQL trong `BoundSql` | Không tự sửa mapping, additional parameters hay khóa cache đã được tạo |
-| Thêm một dấu `?` rồi đưa giá trị vào map | Không tự tạo `ParameterMapping`, có thể map không phải dạng tham số thực tế |
-| Thay dấu `?` bằng cách nối giá trị vào SQL | Tạo rủi ro cú pháp, escaping, injection và làm lệch mô hình bind |
-| Tắt second-level cache | Local cache vẫn có thể tham gia |
-| Dùng `useCache=false` trên SELECT | Không tương đương loại bỏ toàn bộ local cache |
-| Đổi `localCacheScope` thành STATEMENT | Giảm phạm vi local cache nhưng không sửa sai binding hoặc mọi vấn đề second-level cache |
-| Clear cache sau khi chạy SQL | Cache hit có thể đã trả kết quả trước khi SQL được chạy |
-| Thêm tenant vào log | Log không thay đổi khóa hoặc dữ liệu được trả |
-| Dùng một `CacheKey` mới nhưng không truyền nó vào đường truy vấn | Luồng thực thi vẫn có thể tra hoặc ghi cache bằng khóa cũ |
+| Modifying only the SQL field inside `BoundSql` | Does not update mappings, additional parameters, or an already-created cache key |
+| Adding a `?` and putting the value into a map | Does not create `ParameterMapping`, and the parameter object may not even be a map |
+| Replacing `?` by concatenating values into SQL | Introduces syntax, escaping, and injection risks and breaks the binding model |
+| Disabling second-level cache | Local cache can still participate |
+| Using `useCache=false` on SELECT | Not equivalent to removing all local caching |
+| Changing `localCacheScope` to STATEMENT | Narrows local cache scope but fixes neither binding bugs nor all second-level cache issues |
+| Clearing cache after running SQL | A cache hit may already have returned a result before SQL ran |
+| Adding tenant to logs | Logging changes neither the key nor the returned data |
+| Building a new `CacheKey` without passing it into the query path | Execution may still look up or write cache with the old key |
 
-Khi chọn vô hiệu hóa cache như một phần của thiết kế, cần làm rõ tầng cache nào được tắt và ranh giới session nào còn tồn tại. Đây có thể là một chính sách hợp lệ, nhưng không phải thay thế cho tính nhất quán giữa SQL và tham số.
+When choosing to disable caching as part of a design, clarify which cache layers are disabled and which session boundaries remain. That can be a valid policy, yet it is no substitute for consistency between SQL and parameters.
 
-## 12. Phương án đơn giản: đưa điều kiện vào Mapper ngay từ đầu
+## 12. The Simpler Alternative: Put Conditions Directly in the Mapper
 
-Nếu tenant là điều kiện bắt buộc của truy vấn nghiệp vụ, có thể biểu diễn trực tiếp:
+If tenant is a mandatory condition of a business query, express it directly:
 
 ```java
 List<OrderSummary> findOpenOrders(
@@ -444,58 +444,58 @@ List<OrderSummary> findOpenOrders(
 </select>
 ```
 
-Ứng dụng lấy tenant từ ngữ cảnh đã xác thực, kiểm tra quyền ở tầng phù hợp rồi truyền vào Mapper. SQL, mapping và giá trị đầu vào đều mô tả cùng một điều kiện trước khi MyBatis tạo khóa.
+The application takes the tenant from an authenticated context, verifies permissions at the appropriate layer, and passes it into the Mapper. SQL, mappings, and input values all describe the exact same condition before MyBatis builds the key.
 
-Đối với chuyển đổi một giá trị giữa Java và JDBC, chẳng hạn enum thành mã cột hoặc JSON thành đối tượng, hãy xem xét `TypeHandler`. Không cần viết lại toàn bộ SQL để giải quyết một quy ước kiểu dữ liệu. Tuy vậy, nếu kết quả phụ thuộc thêm vào ngữ cảnh bên ngoài, việc dùng `TypeHandler` cũng không tự khiến ngữ cảnh đó trở thành một phần của cache key.
+For converting a single value between Java and JDBC, such as an enum to a column code or JSON to an object, consider `TypeHandler`. You do not need to rewrite whole SQL statements to handle a data-type convention. However, if a result additionally depends on external context, using a `TypeHandler` does not automatically make that context part of the cache key.
 
-## 13. Kiểm chứng theo các loại sai lệch
+## 13. Verifying Against Each Class of Mismatch
 
-Bộ kiểm chứng cần chứng minh kết quả đúng, không chỉ chứng minh không có exception.
+Verification suites must prove results are correct, not merely that no exceptions were thrown.
 
 ### 13.1. Binding
 
-- Thêm điều kiện ở đầu, giữa và cuối danh sách tham số.
-- Có tham số cùng kiểu nhưng giá trị khác nhau để phát hiện hoán đổi.
-- DTO, map `@Param`, scalar và thuộc tính lồng nhau nếu plugin tuyên bố hỗ trợ.
-- Giá trị null, `jdbcType`, `TypeHandler` riêng và chế độ IN/OUT theo phạm vi hỗ trợ.
-- `<foreach>` nhiều phần tử, `<bind>` và SQL động tạo số mapping khác nhau.
+- Add conditions at the beginning, middle, and end of the parameter list.
+- Include parameters of the same type with distinct values to expose swaps.
+- Test DTOs, `@Param` maps, scalars, and nested properties if the plugin claims to support them.
+- Test null values, `jdbcType`, custom `TypeHandler`s, and IN/OUT modes within supported scope.
+- Test `<foreach>` with multiple elements, `<bind>`, and dynamic SQL producing varying mapping counts.
 
-Có thể quan sát JDBC binding qua cơ chế phù hợp trong môi trường kiểm thử. Nếu ghi giá trị ra log, chỉ dùng dữ liệu kiểm thử và giữ quy tắc bảo vệ dữ liệu của dự án.
+You can observe JDBC binding via an appropriate mechanism in tests. If logging values, use only test data and uphold project data-protection rules.
 
 ### 13.2. Cache
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Cùng tenant, cùng tham số, lặp trong một session | Dữ liệu đúng dù lần sau có thể dùng local cache |
-| Khác tenant, cùng tham số còn lại, cùng session | Không trả chéo dữ liệu |
-| Khác tenant, khác session, bật second-level cache | Không trả chéo dữ liệu sau các ranh giới giao dịch phù hợp |
-| Cùng tenant, khác trang | Kết quả thuộc đúng trang |
-| Cùng SQL gốc nhưng plugin tạo SQL cuối khác nhau | Không nhầm kết quả giữa các biến thể |
-| Có cache hit trước bước chuẩn bị statement | Chính sách truy vấn vẫn được bảo đảm |
+| Same tenant, same parameters, repeated in one session | Accurate data even though subsequent call may hit local cache |
+| Different tenant, identical remaining parameters, same session | No cross-tenant data returned |
+| Different tenant, different sessions, second-level cache enabled | No cross-tenant data returned across relevant transaction boundaries |
+| Same tenant, different page | Results belong to the right page |
+| Same base SQL but plugin produces different final SQL | Variants do not collide on results |
+| Cache hit occurring before statement preparation | Query policy is still enforced |
 
-Để kiểm tra second-level cache, phải đưa giao dịch và cấu hình namespace vào kịch bản; không kết luận dựa trên hai lời gọi chưa đi qua các ranh giới cần thiết để cache chia sẻ kết quả.
+To test second-level cache, include transactions and namespace cache setup in the scenario; do not draw conclusions from two calls that never crossed the boundaries required for cache sharing.
 
-### 13.3. Đồng thời và thứ tự plugin
+### 13.3. Concurrency and Plugin Order
 
-Chạy nhiều ngữ cảnh cùng lúc để phát hiện việc plugin lưu tenant hoặc danh sách mapping vào field dùng chung. Mỗi invocation cần dữ liệu riêng; cấu hình dùng chung nên bất biến.
+Run multiple contexts concurrently to catch plugins storing tenant or mapping lists in shared fields. Each invocation needs isolated data; shared configuration should be immutable.
 
-Kiểm chứng kết hợp với plugin phân trang, tracing hoặc biến đổi SQL khác. Quan sát cả SQL cuối, các giá trị bind theo vị trí, khóa trong phạm vi kiểm thử và dữ liệu trả về. Tránh đưa toàn bộ tham số hoặc nội dung khóa vào log production vì chúng có thể chứa dữ liệu nhạy cảm.
+Test combinations with pagination, tracing, or other SQL-transforming plugins. Observe final SQL, positional bound values, keys within test scope, and returned data. Avoid dumping full parameters or key contents into production logs since they may contain sensitive data.
 
-### 13.4. Hành vi ngoài phạm vi phải rõ ràng
+### 13.4. Out-of-Scope Behavior Must Be Explicit
 
-Một plugin chỉ hỗ trợ SELECT đơn giản nên từ chối hoặc bỏ qua một cách có chủ ý các dạng ngoài hợp đồng. Nếu điều kiện tenant là bắt buộc cho an toàn dữ liệu, bỏ qua âm thầm là không phù hợp; cần ngăn thực thi khi không thể áp dụng điều kiện đúng.
+A plugin supporting only simple SELECTs should intentionally reject or skip out-of-contract forms. If a tenant condition is mandatory for data safety, silently skipping is inappropriate; execution must be blocked whenever the condition cannot be safely applied.
 
-Các cấu trúc như UNION, CTE, subquery, alias, JOIN và cú pháp riêng của database khiến thay chuỗi đơn giản dễ sai. Việc chọn bộ phân tích SQL hoặc giới hạn mẫu câu lệnh cần xuất phát từ phạm vi hỗ trợ cụ thể.
+Structures like UNIONs, CTEs, subqueries, aliases, JOINs, and database-specific syntax make simple string replacement error-prone. Choosing an SQL parser or restricting statement templates must follow the concrete support scope.
 
-## 14. Các bất biến cần giữ khi mở rộng MyBatis
+## 14. Invariants to Uphold When Extending MyBatis
 
-Một phép biến đổi truy vấn đáng tin cậy cần duy trì đồng thời:
+A reliable query transformation must maintain all of the following simultaneously:
 
-1. SQL cuối cùng đúng nghĩa nghiệp vụ và đúng dialect.
-2. Mỗi vị trí bind có mapping đúng thứ tự, đúng kiểu và resolve được giá trị.
-3. Additional parameters của SQL động được giữ hoặc chuyển đổi có chủ ý.
-4. Khóa dùng để tra và ghi cache phản ánh chính truy vấn cuối cùng được thực thi.
-5. Không có đường cache hit nào bỏ qua một điều kiện bắt buộc chưa được biểu diễn trong danh tính truy vấn.
-6. Đối tượng cấu hình và dữ liệu giữa các request không bị sửa dùng chung ngoài ý muốn.
+1. Final SQL is semantically right for the business operation and valid for the dialect.
+2. Each bind position has a mapping in the right order, with the right type, and resolves a value.
+3. Dynamic SQL additional parameters are preserved or intentionally transformed.
+4. The key used for cache lookups and writes reflects the exact final query executed.
+5. No cache-hit path bypasses a mandatory condition unrepresented in query identity.
+6. Shared configuration objects and cross-request data are not mutated unintentionally.
 
-Khi chưa chứng minh được các bất biến đó, việc câu SQL chạy đúng trong một lần cache miss chưa đủ. Thiết kế Mapper rõ ràng và tham số tường minh thường giúp giữ các thành phần nhất quán; plugin chỉ nên đảm nhận phép biến đổi có hợp đồng, phạm vi và kiểm chứng cụ thể.
+Until these invariants are proven, seeing SQL run properly on a single cache miss is not enough. Clean Mapper design and explicit parameters normally keep all parts aligned; plugins should only take on transformations with well-defined contracts, scopes, and tests.

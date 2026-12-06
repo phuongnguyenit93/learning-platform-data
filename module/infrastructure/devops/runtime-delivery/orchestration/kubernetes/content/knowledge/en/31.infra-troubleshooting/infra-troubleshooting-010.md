@@ -1,110 +1,110 @@
-# API chậm, webhook lỗi và control plane quá tải
+# Slow API Server, Failing Webhooks, and Control Plane Overload
 
-Khi Kubernetes API Server trả lời chậm, tác động không chỉ nằm ở lệnh `kubectl get`. Controller có thể cập nhật trạng thái chậm, scheduler nhận thông tin muộn, Horizontal Pod Autoscaler (HPA) khó cập nhật replica, thao tác rollout treo lâu và hệ thống triển khai qua GitOps hoặc CI/CD có thể báo lỗi. Một nguyên nhân thường gặp là **admission webhook** không phản hồi hoặc phản hồi quá chậm; những nguyên nhân khác gồm **etcd chậm**, **API Priority and Fairness (APF) phải xếp hàng/throttling**, **lưu lượng client quá lớn** hay **thiếu tài nguyên control plane**.
+When the Kubernetes API Server responds slowly, the impact goes far beyond `kubectl get`. Controllers update status sluggishly, the scheduler receives state late, Horizontal Pod Autoscalers (HPAs) struggle to adjust replicas, rollouts stall, and GitOps or CI/CD pipelines fail. A frequent culprit is an unresponsive or slow **admission webhook**; other causes include **slow etcd**, **API Priority and Fairness (APF) queuing/throttling**, **excessive client request volume**, or **control plane resource exhaustion**.
 
-Bài thuộc chương **Chẩn đoán hạ tầng** trong module Kubernetes. Mục tiêu là phân biệt nguồn gây trễ, giảm tác động lên dịch vụ và khôi phục luồng điều phối theo nguyên tắc **trạng thái mong muốn**. Việc xử lý API chậm phải dựa trên các tín hiệu đo được, hiểu ranh giới giữa API Server, webhook, etcd và controller, đồng thời hạn chế các thay đổi khẩn cấp làm suy yếu chính sách an toàn.
+This lesson belongs to the **Infrastructure Troubleshooting** chapter in the Kubernetes module. The objective is to distinguish latency sources, reduce service impact, and restore orchestration flows under **desired-state** principles. Diagnosing a slow API requires measurable signals, understanding the boundaries between API Server, webhooks, etcd, and controllers, and avoiding emergency shortcuts that weaken safety policies.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đường đi cơ bản của một yêu cầu Kubernetes API, từ client đến xác thực, phân quyền, admission, lưu trữ và các controller.
-2. Phân biệt API Server **không khả dụng**, API Server **còn phục vụ nhưng chậm**, webhook **timeout/deny**, APF **xếp hàng/từ chối** và etcd **ghi/đọc chậm**.
-3. Kiểm tra `readyz`, trạng thái webhook configuration, Service/EndpointSlice, chứng chỉ và kết nối từ control plane.
-4. Đọc các metric về độ trễ request, error rate, APF, webhook, etcd và tài nguyên control plane để khoanh vùng nút thắt.
-5. Áp dụng runbook điều tra theo mức độ ảnh hưởng, có bước xác minh và phương án rollback.
-6. Tránh các hành động rủi ro như xóa webhook, vô hiệu hóa admission hoặc nâng quyền toàn cluster khi chưa xác định nguyên nhân.
+1. Describe the basic lifecycle of a Kubernetes API request from client through authentication, authorization, admission, storage, and controllers.
+2. Distinguish an **unavailable** API Server, a **reachable but slow** API Server, webhook **timeouts/denials**, APF **queuing/rejections**, and **slow etcd reads/writes**.
+3. Check `readyz`, webhook configurations, Service/EndpointSlices, certificates, and connectivity from the control plane.
+4. Read metrics on request latency, error rates, APF, webhooks, etcd, and control plane resources to pinpoint bottlenecks.
+5. Follow an impact-driven diagnostic runbook with verification and rollback plans.
+6. Avoid high-risk actions such as deleting webhooks, disabling admission, or granting cluster-wide privileges before confirming root cause.
 
-## 2. Một yêu cầu API đi qua những gì?
+## 2. What Does an API Request Pass Through?
 
-Một lệnh `kubectl apply` gửi yêu cầu đến Kubernetes API Server. Ở mức khái quát, API Server xác thực danh tính và kiểm tra phân quyền, áp dụng các chính sách admission tương ứng, sau đó xử lý tài nguyên và ghi trạng thái vào hệ thống lưu trữ (với tài nguyên Kubernetes thông thường, là **etcd**). Những controller quan sát trạng thái mới và thực hiện vòng đối chiếu giữa **desired state** với **observed state**.
+Running `kubectl apply` sends a request to the Kubernetes API Server. At a high level, the API Server authenticates identity and checks authorization, applies relevant admission policies, processes the resource, and persists state to the backing store (for standard Kubernetes resources, **etcd**). Controllers watch the new state and reconcile **desired state** with **observed state**.
 
 ```mermaid
 flowchart TD
-    C["kubectl / GitOps / CI / controller"] --> L["Load balancer / API endpoint"]
-    L --> A["kube-apiserver<br/>xác thực + phân quyền"]
-    A --> Q["API Priority and Fairness<br/>phân luồng và xếp hàng"]
-    Q --> M{"Request có cần<br/>admission webhook?"}
-    M -->|"Có"| W["Mutating/Validating webhook<br/>qua Service hoặc URL"]
-    W --> H["Kiểm tra và xử lý đối tượng"]
-    M -->|"Không"| H
-    H --> E["etcd / cơ chế storage"]
+    C["kubectl / GitOps / CI / controllers"] --> L["Load balancer / API endpoint"]
+    L --> A["kube-apiserver<br/>authn + authz"]
+    A --> Q["API Priority and Fairness<br/>classification and queuing"]
+    Q --> M{"Does request require<br/>admission webhook?"}
+    M -->|"Yes"| W["Mutating/Validating webhook<br/>via Service or URL"]
+    W --> H["Validate and process object"]
+    M -->|"No"| H
+    H --> E["etcd / storage layer"]
     E --> R["API response"]
-    E -.-> O["Controller / scheduler qua watch"]
-    O --> N["Node và workload được đối chiếu"]
-    W -.-> P["DNS, Service endpoint, TLS,<br/>network từ control plane"]
+    E -.-> O["Controllers / scheduler via watch"]
+    O --> N["Nodes and workloads reconciled"]
+    W -.-> P["DNS, Service endpoints, TLS,<br/>network from control plane"]
 ```
 
-Đây là sơ đồ đơn giản hóa để khoanh vùng, không phải biểu diễn thứ tự chính xác của mọi handler nội bộ. Với các **aggregated APIs** (`APIService`), API Server có thể chuyển tiếp yêu cầu đến một API server mở rộng; không phải mọi GET/LIST đều gọi webhook và không phải mọi yêu cầu đều đi vào etcd theo cùng một cách. Webhook admission đặc biệt quan trọng với thao tác **CREATE, UPDATE, DELETE và CONNECT** nếu rule của webhook khớp; thông thường lệnh GET/LIST không phải nguồn kích hoạt admission webhook.
+This diagram is simplified for fault isolation and does not represent the exact ordering of every internal handler. For **aggregated APIs** (`APIService`), the API Server may proxy requests to an extension API server; not every GET/LIST invokes a webhook and not every request hits etcd identically. Admission webhooks matter most on **CREATE, UPDATE, DELETE, and CONNECT** operations matching webhook rules; standard GET/LIST calls do not typically trigger admission webhooks.
 
-### Phân biệt ba loại trễ
+### Distinguishing three latency patterns
 
-| Dấu hiệu | Khả năng nổi bật | Gợi ý đầu tiên |
+| Symptom | Likely Suspect | First Clue to Check |
 |---|---|---|
- Nhiều lệnh `kubectl get` hoặc `kubectl list` đều chậm | API Server, APF, etcd, mạng đến API endpoint hoặc quá nhiều đối tượng | So sánh health endpoint, thời gian GET/LIST nhỏ, metric API Server và client |
- Chỉ `kubectl apply`, tạo/sửa tài nguyên hoặc rollout báo `failed calling webhook` | Admission webhook, Service/EndpointSlice, TLS, timeout hoặc policy deny | Đọc chính xác `webhook name`, `service`, `operation`, `timeout`, `failurePolicy` |
- HTTP `429 Too Many Requests` hoặc APF queue tăng | Hết khả năng xử lý ở priority level/flow tương ứng | Kiểm tra APF rejected/queued, lưu lượng client, fairness và log/metric |
- Lỗi `500`, `503`, `context deadline exceeded` lan rộng | API/etcd/network/control plane quá tải hoặc gián đoạn | `readyz`, request rate/latency, etcd, tài nguyên, log và thay đổi mới |
- `kubectl get --raw /readyz` thành công nhưng request mutating chậm | API sống nhưng một số tuyến xử lý bị nghẽn | Độ trễ theo `verb`/`resource`, webhook, APF, etcd |
+| Many `kubectl get` or `kubectl list` commands are slow | API Server, APF, etcd, network to API endpoint, or huge object lists | Compare health endpoints, small GET/LIST timings, API Server and client metrics |
+| Only `kubectl apply`, resource create/edit, or rollouts report `failed calling webhook` | Admission webhook, Service/EndpointSlice, TLS, timeout, or policy deny | Read exact `webhook name`, `service`, `operation`, `timeout`, `failurePolicy` |
+| HTTP `429 Too Many Requests` or rising APF queues | Capacity exhausted in corresponding priority level/flow | Inspect APF rejected/queued metrics, client traffic, fairness, and logs/metrics |
+| Widespread `500`, `503`, `context deadline exceeded` errors | API/etcd/network/control plane overload or outage | `readyz`, request rate/latency, etcd, resources, logs, and recent changes |
+| `kubectl get --raw /readyz` succeeds yet mutating requests are slow | API is alive while specific processing paths are congested | Latency by `verb`/`resource`, webhooks, APF, etcd |
 
-**Quan trọng:** `readyz` chỉ phản ánh kiểm tra khả năng sẵn sàng của API Server, không phải cam kết mọi API đều đáp ứng đúng SLO. Một lần probe trả HTTP 200 không bác bỏ hiện tượng p99 cao hoặc webhook chậm có tính chọn lọc.
+**Important:** `readyz` reflects API Server readiness checks only—it does not guarantee every API meets its SLO. A single HTTP 200 probe response does not disprove high p99 latency or selective webhook slowdowns.
 
-## 3. Xác nhận mức độ ảnh hưởng trước khi sửa
+## 3. Confirm Blast Radius Before Making Changes
 
-Hỏi ba câu đầu tiên:
+Ask three initial questions:
 
-1. **Có bao nhiêu người dùng và thành phần bị ảnh hưởng?** Chỉ CLI của một máy trạm, hay cả controllers, HPA, rollout, operator và GitOps?
-2. **Lỗi ở thao tác nào?** GET/LIST/WATCH; POST/PATCH/UPDATE/DELETE; tài nguyên Kubernetes core hay một CRD/API mở rộng?
-3. **Lỗi bắt đầu khi nào?** Sau khi nâng cấp cluster, cài webhook, tăng số replica, tạo một operator mới, thay đổi network policy/TLS, hoặc khi tải hệ thống tăng?
+1. **How many users and components are affected?** Just one workstation CLI, or also controllers, HPA, rollouts, operators, and GitOps?
+2. **Which operations fail?** GET/LIST/WATCH; POST/PATCH/UPDATE/DELETE; core Kubernetes resources or an extension CRD/API?
+3. **When did errors start?** After a cluster upgrade, webhook installation, replica scale-up, new operator deployment, network policy/TLS change, or traffic spike?
 
-Chạy các phép đo **nhẹ, có timeout**, từ môi trường được phép:
+Run **lightweight, timeout-bounded** probes from an authorized environment:
 
 ```bash
-# Xác định context để không thao tác nhầm cluster.
+# Confirm context so you do not inspect the wrong cluster.
 kubectl config current-context
 
-# API Server readiness/liveness; endpoint có thể bị chặn bởi RBAC/ACL.
+# API Server readiness/liveness; endpoints may be restricted by RBAC/ACL.
 kubectl --request-timeout=8s get --raw='/readyz?verbose'
 kubectl --request-timeout=8s get --raw='/livez?verbose'
 
-# Một phép đọc nhỏ, tách khỏi các danh sách lớn.
+# A small read, avoiding massive list queries.
 kubectl --request-timeout=8s get namespace default
 
-# Nếu quyền cho phép, kiểm tra API aggregation.
+# If permissions allow, inspect API aggregation.
 kubectl --request-timeout=8s get apiservice
 ```
 
-Không mặc định dùng `kubectl get pods -A`, `kubectl get all -A` hoặc các vòng `watch` liên tục khi API đang quá tải. Truy vấn toàn cluster có thể làm tình hình xấu hơn. Nếu `default` không tồn tại hoặc bạn thiếu quyền GET namespace, chọn một tài nguyên nhỏ mà mình có quyền truy cập; lỗi `Forbidden` không phải bằng chứng API không hoạt động.
+Never default to `kubectl get pods -A`, `kubectl get all -A`, or tight `watch` loops while the API is already overloaded. Cluster-wide list queries can make congestion worse. If `default` does not exist or you lack GET namespace permissions, choose a small resource you are allowed to read; `Forbidden` is not proof that the API is down.
 
-### Đọc kết quả theo từng lớp
+### Reading results layer by layer
 
-- **Kết nối chưa đến API Server:** lỗi DNS, TCP timeout, TLS handshake, certificate mismatch; kiểm tra `kubeconfig`, proxy, VPN, load balancer hoặc endpoint API.
-- **HTTP 401/403:** lớp xác thực hoặc phân quyền đã trả lời; đừng kết luận API “chết”. Đọc lại danh tính và RBAC.
-- **HTTP 429:** client bị giới hạn/đẩy khỏi hàng đợi; kiểm tra APF, lưu lượng và quyền ưu tiên.
-- **HTTP 500/503/504 hoặc timeout:** kiểm tra dấu vết phía API Server, webhook, etcd và đường mạng. Lỗi 504 trong thông điệp webhook còn có thể đến từ chính request của API Server đến backend webhook.
-- **Chỉ lệnh tạo/sửa thất bại:** nghiêng về admission/policy; một lệnh GET thành công không chứng minh webhook backend khỏe.
+- **Connection never reaches API Server:** DNS error, TCP timeout, TLS handshake, certificate mismatch; check `kubeconfig`, proxy, VPN, load balancer, or API endpoint.
+- **HTTP 401/403:** authentication or authorization replied; do not declare the API "dead". Check identity and RBAC.
+- **HTTP 429:** client throttled or rejected from queue; check APF, request rate, and priority levels.
+- **HTTP 500/503/504 or timeout:** check API Server, webhook, etcd, and network traces. A 504 inside a webhook error message can also originate from the API Server's own call to the webhook backend.
+- **Only create/edit commands fail:** leans toward admission/policy; a successful GET does not prove webhook backends are healthy.
 
-Ghi nhận thời điểm, endpoint, verb/resource, response code, thông điệp lỗi, retry, độ trễ và phạm vi namespace. **Không** đưa bearer token, cookie, client certificate, `kubeconfig` nguyên vẹn hoặc nội dung secret vào ticket/log. Bật mức verbose CLI quá cao có thể làm lộ thông tin nhạy cảm; chỉ dùng khi có quy trình che dữ liệu.
+Record timestamps, endpoints, verb/resource, response codes, error messages, retries, latency, and namespace scope. **Never** paste bearer tokens, cookies, client certificates, complete `kubeconfig` files, or Secret contents into tickets/logs. High CLI verbosity flags can expose sensitive headers; use them only under redaction procedures.
 
-## 4. Admission webhook: nơi CREATE/UPDATE có thể bị chặn
+## 4. Admission Webhooks: Where CREATE/UPDATE Can Be Blocked
 
-### 4.1. Mutating và Validating webhook
+### 4.1. Mutating and Validating webhooks
 
-Admission webhook là thành phần mở rộng được kube-apiserver gọi để kiểm tra một request đang tạo, sửa hoặc xóa tài nguyên. Có hai loại:
+An admission webhook is an extension invoked by `kube-apiserver` to inspect requests creating, modifying, or deleting resources. There are two types:
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 |---|---|---|
- **MutatingAdmissionWebhook** | Có thể thay đổi đối tượng được gửi trước khi lưu | Chèn sidecar, thêm label, chuẩn hóa cấu hình |
- **ValidatingAdmissionWebhook** | Chấp nhận hoặc từ chối theo chính sách; không trực tiếp sửa đối tượng | Kiểm tra cấu hình mạng, policy image, yêu cầu bảo mật |
+| **MutatingAdmissionWebhook** | Can modify the submitted object before persistence | Inject sidecars, add labels, normalize defaults |
+| **ValidatingAdmissionWebhook** | Accepts or rejects per policy; does not directly modify the object | Validate network config, image policies, security requirements |
 
-Các rule của webhook giới hạn `operations`, `apiGroups`, `apiVersions`, `resources` và `scope`. `namespaceSelector`, `objectSelector` và `matchConditions` (nếu phiên bản/config hỗ trợ) có thể thu hẹp request mà webhook xử lý. Vì thế **một webhook có lỗi không nhất thiết làm mọi request trên cluster bị lỗi**.
+Webhook rules scope `operations`, `apiGroups`, `apiVersions`, `resources`, and `scope`. `namespaceSelector`, `objectSelector`, and `matchConditions` (if supported by cluster version/config) further narrow which requests a webhook handles. Thus, **a broken webhook does not necessarily break every request in the cluster**.
 
-Các mutating webhook và validating webhook có điểm khác nhau về thứ tự và khả năng gây trễ. Nhiều webhook mutating áp dụng nối tiếp có thể cộng dồn độ trễ; validating webhooks có thể được thực hiện theo cơ chế đồng thời tùy đường xử lý. Không tự lấy tổng các timeout của tất cả webhook để suy ra thời gian request chính xác: kết quả thực tế còn phụ thuộc thời điểm gọi, đường đi, retry và timeout ở các lớp.
+Mutating and validating webhooks differ in execution order and latency impact. Multiple mutating webhooks execute sequentially and can accumulate latency; validating webhooks may execute concurrently depending on processing paths. Do not simply sum all webhook timeouts to estimate exact request duration: actual timing also depends on invocation timing, network path, retries, and outer timeouts.
 
-### 4.2. `failurePolicy` và `timeoutSeconds`
+### 4.2. `failurePolicy` and `timeoutSeconds`
 
 ```yaml
-# Trích đoạn thuộc một phần tử trong webhooks[] của cấu hình admission.
+# Excerpt from an entry in webhooks[] of an admission configuration.
 name: policy.example.internal
 failurePolicy: Fail
 timeoutSeconds: 5
@@ -117,91 +117,91 @@ clientConfig:
   caBundle: <base64-ca-bundle>
 ```
 
-- `timeoutSeconds` giới hạn thời gian chờ của lời gọi webhook; giá trị hợp lệ thông thường từ **1 đến 30 giây**, mặc định là **10 giây** nếu không khai báo.
-- `failurePolicy: Fail` làm request matching thất bại khi không thể gọi/nhận kết quả webhook theo các điều kiện lỗi được hỗ trợ. Đây là hành vi **fail closed**; có thể bảo vệ policy nhưng cũng có thể chặn thao tác tạo/sửa workload diện rộng.
-- `failurePolicy: Ignore` cho phép request đi tiếp khi webhook gặp lỗi gọi/timeout tương ứng (**fail open**); không có nghĩa một webhook chủ động trả về quyết định **deny** sẽ bị bỏ qua.
-- `caBundle` phải phù hợp với certificate server của webhook, trong đó hostname được kiểm tra phải khớp với tên dùng trong cấu hình service.
+- `timeoutSeconds` caps how long the API Server waits for the webhook call; valid values typically range from **1 to 30 seconds**, defaulting to **10 seconds** if omitted.
+- `failurePolicy: Fail` causes matching requests to fail when the webhook cannot be reached or fails under supported error conditions. This is **fail-closed** behavior; it protects policy enforcement yet can block resource creation/updates broadly.
+- `failurePolicy: Ignore` allows requests to proceed when the webhook errors or times out (**fail-open**); it does not ignore an explicit **deny** decision returned by a reachable webhook.
+- `caBundle` must match the webhook server's certificate, and hostname verification must match the Service name used in configuration.
 
-**Đừng đổi toàn bộ webhook sang `Ignore` để giảm lỗi ngay.** Điều đó có thể bỏ qua kiểm soát admission về bảo mật, dữ liệu hoặc chính sách triển khai. Nếu thật sự phải dùng ngoại lệ khẩn cấp, cần xác định rõ webhook nào, phạm vi request, tác động, người phê duyệt, thời hạn và cách khôi phục policy.
+**Never flip all webhooks to `Ignore` just to clear errors immediately.** Doing so bypasses admission controls over security, data integrity, or deployment policies. If an emergency exception is genuinely required, document the exact webhook, request scope, impact, approver, expiration, and restoration plan.
 
-### 4.3. Đọc cấu hình webhook
+### 4.3. Inspecting webhook configurations
 
 ```bash
-# Liệt kê tên cấu hình webhook; cần quyền đọc cấp cluster.
+# List webhook configuration names; requires cluster-scoped read access.
 kubectl get mutatingwebhookconfigurations
 kubectl get validatingwebhookconfigurations
 
-# Chọn chính xác cấu hình chứa tên webhook xuất hiện trong lỗi.
+# Select the exact configuration containing the webhook name from the error.
 kubectl get validatingwebhookconfiguration <config-name> -o yaml
 kubectl describe validatingwebhookconfiguration <config-name>
 
-# Nếu lỗi đến từ mutating webhook:
+# If the error comes from a mutating webhook:
 kubectl get mutatingwebhookconfiguration <config-name> -o yaml
 ```
 
-Phân biệt **tên đối tượng configuration** (`metadata.name`) với **tên webhook** nằm bên trong `webhooks[].name`: một configuration có thể chứa nhiều webhook và mỗi phần tử có Service, timeout, failurePolicy, rules khác nhau.
+Distinguish the **configuration object name** (`metadata.name`) from the **webhook name** inside `webhooks[].name`: a single configuration can define multiple webhooks, each with its own Service, timeout, `failurePolicy`, and rules.
 
-Đối chiếu đủ bảy điểm: webhook name; operations/resources được match; namespace/object selectors; `failurePolicy`; `timeoutSeconds`; `clientConfig.service` hoặc `clientConfig.url`; và TLS trust (`caBundle`). Nếu webhook không match request bị lỗi thì không nên đổ nguyên nhân cho webhook đó.
+Check all seven items: webhook name; matched operations/resources; namespace/object selectors; `failurePolicy`; `timeoutSeconds`; `clientConfig.service` or `clientConfig.url`; and TLS trust (`caBundle`). If a webhook does not match the failing request, do not blame it.
 
-### 4.4. Kiểm tra backend Service, EndpointSlice và mạng control plane
+### 4.4. Check backend Service, EndpointSlice, and control plane network
 
-Nếu `clientConfig.service` trỏ đến `policy-webhook.policy-system.svc`, chạy:
+If `clientConfig.service` targets `policy-webhook.policy-system.svc`, run:
 
 ```bash
 kubectl -n policy-system get service policy-webhook -o yaml
 kubectl -n policy-system get endpointslice \
   -l kubernetes.io/service-name=policy-webhook
 
-# Tên Deployment là ví dụ: xác định controller thực tế trước khi chạy.
+# Deployment name is an example: identify the real controller first.
 kubectl -n policy-system get deployment
 kubectl -n policy-system get pods -o wide
 kubectl -n policy-system get events --sort-by=.lastTimestamp
 ```
 
-Nếu Service không có **endpoint ready**, kiểm tra readiness probe, crash, image pull, port của Service so với port thực của container, selector và tình trạng rollout. Nếu endpoint có sẵn nhưng API Server vẫn `timeout`, kiểm tra liệu **control plane có kết nối được đến Service/backend** hay không. Đây là đường gọi từ kube-apiserver tới webhook, khác với việc một Pod thông thường `curl` được Service.
+If the Service has no **ready endpoints**, inspect readiness probes, crashes, image pulls, Service port vs. container port, selectors, and rollout state. If endpoints are ready yet the API Server still times out, check whether the **control plane can reach the Service/backend**. This path originates from `kube-apiserver` to the webhook—which differs from a regular Pod `curl`ing the Service.
 
-Trong cluster managed, control plane có thể nằm trên mạng riêng của nhà cung cấp; firewall, routing, security group hoặc chính sách kết nối giữa control plane và Node/Service có thể gây lỗi. Test từ Pod ứng dụng tới webhook **không chứng minh** đường gọi từ control plane hoạt động. Cần log, metric, công cụ chẩn đoán và tài liệu tương ứng của nền tảng để xác minh.
+In managed clusters, the control plane may sit on a provider-managed private network; firewalls, routing, security groups, or connectivity rules between the control plane and worker Nodes/Services can break calls. A test from an application Pod to the webhook **does not prove** the control plane path works. Rely on platform logs, metrics, diagnostic tools, and documentation to verify.
 
-Với lỗi `x509: certificate signed by unknown authority`, `certificate has expired` hoặc hostname mismatch, kiểm tra luồng cấp/rotate certificate và `caBundle`. Không bỏ TLS verification hoặc cấu hình tin cậy rộng chỉ để vượt qua lỗi; hãy sửa certificate/CA đúng nguồn.
+For `x509: certificate signed by unknown authority`, `certificate has expired`, or hostname mismatch errors, check certificate issuance/rotation and `caBundle`. Never disable TLS verification or trust overly broad CAs just to get past errors; fix the certificate/CA at the source.
 
-## 5. Chẩn đoán API Server chậm khi không có webhook báo lỗi
+## 5. Diagnosing a Slow API Server When No Webhook Errors Appear
 
-### 5.1. Phân biệt request latency, hàng đợi APF và storage latency
+### 5.1. Distinguish request latency, APF queuing, and storage latency
 
-Một request có thể chậm vì:
+A request can be slow due to:
 
-1. **Mạng client ↔ endpoint/API Server:** DNS, load balancer, TLS, packet loss.
-2. **APF:** request phải chờ tại hàng đợi, bị giới hạn hoặc bị từ chối khi mức concurrency của priority level cạn.
-3. **Admission:** webhook trả lời chậm, timeout hoặc có nhiều rule áp dụng.
-4. **Xử lý trong kube-apiserver:** CPU throttling, thiếu memory, GC, lock/queue nội bộ hoặc xử lý object quá lớn.
-5. **etcd và storage:** WAL fsync, backend commit, leader election, mạng tới etcd, quota/disk gần đầy.
-6. **Aggregated API:** proxy tới extension API server bị chậm hoặc không available.
-7. **Client/controller:** một actor liên tục LIST/PATCH hoặc retry không có backoff, gây thêm tải lên API.
+1. **Client ↔ endpoint/API Server network:** DNS, load balancer, TLS, packet loss.
+2. **APF:** requests queued, throttled, or rejected when a priority level's concurrency is exhausted.
+3. **Admission:** webhooks responding slowly, timing out, or matching many rules.
+4. **Inside `kube-apiserver`:** CPU throttling, memory pressure, GC, internal locks/queues, or huge objects.
+5. **etcd and storage:** WAL `fsync`, backend commits, leader elections, network between etcd peers, or full quota/disk.
+6. **Aggregated API:** proxy to an extension API server is slow or unavailable.
+7. **Clients/controllers:** an actor continuously running LIST/PATCH or retrying without backoff, piling load onto the API.
 
-Không có phép đo duy nhất xác định được tất cả các nhánh. Đo đồng thời **tốc độ request**, **độ trễ theo verb/resource**, **tỷ lệ lỗi**, **APF queue**, **webhook duration**, **etcd latency** và **tài nguyên control plane**.
+No single measurement isolates every branch. Measure **request rate**, **latency by verb/resource**, **error rate**, **APF queuing**, **webhook duration**, **etcd latency**, and **control plane resources** together.
 
-### 5.2. Đọc metric từ hệ thống giám sát
+### 5.2. Reading metrics from monitoring
 
-Trong cluster có Prometheus/monitoring stack thu metric của control plane, một số metric thường gặp:
+In clusters where Prometheus/monitoring scrapes control plane metrics, common metrics include:
 
-| Metric | Ý nghĩa | Lưu ý khi diễn giải |
+| Metric | Meaning | Interpretation Notes |
 |---|---|---|
- `apiserver_request_total` | Counter request đến API Server, phân loại bằng label như `verb`, `resource`, `code` | Tăng đột biến do client/controller nào? Cần ghép với audit/log hoặc client metrics để biết nguồn |
- `apiserver_request_duration_seconds_bucket` | Histogram độ trễ request API | Tính p95/p99 bằng `histogram_quantile`; gồm nhiều thành phần xử lý, không tự quy nguyên nhân cho etcd |
- `apiserver_current_inflight_requests` | Số request đang xử lý tại API Server | Đọc cùng traffic, APF và saturation |
- `apiserver_flowcontrol_rejected_requests_total` | Request bị APF từ chối | Phân loại priority level/flow schema nếu label có sẵn |
- `apiserver_flowcontrol_request_wait_duration_seconds_bucket` | Histogram thời gian chờ do APF | Queue wait cao gợi ý congestion tại lớp phân luồng |
- `apiserver_admission_webhook_admission_duration_seconds_bucket` | Độ trễ lời gọi webhook | So sánh theo webhook và operation, kiểm tra khả năng xuất metric ở bản cluster |
- `apiserver_admission_webhook_rejection_count` | Số lần admission webhook từ chối, theo các nhãn có sẵn | Phân biệt policy deny hợp lệ và lỗi gọi webhook |
- `etcd_request_duration_seconds_bucket` | Độ trễ tương tác etcd từ phía API Server | So sánh theo operation, kiểm tra thêm metric của chính etcd |
- `etcd_disk_wal_fsync_duration_seconds_bucket` | Độ trễ ghi đồng bộ WAL của etcd | Cao kéo dài có thể gắn với I/O storage chậm |
- `etcd_disk_backend_commit_duration_seconds_bucket` | Độ trễ commit backend của etcd | Dấu hiệu bottleneck tại disk/backend |
+| `apiserver_request_total` | Counter of requests to API Server, labeled by `verb`, `resource`, `code` | Which client/controller drove the spike? Correlate with audit/logs or client metrics |
+| `apiserver_request_duration_seconds_bucket` | Histogram of API request latency | Compute p95/p99 via `histogram_quantile`; spans multiple stages, not solely etcd |
+| `apiserver_current_inflight_requests` | Requests currently in flight at API Server | Read alongside traffic, APF, and saturation |
+| `apiserver_flowcontrol_rejected_requests_total` | Requests rejected by APF | Breakdown by priority level/flow schema if labels exist |
+| `apiserver_flowcontrol_request_wait_duration_seconds_bucket` | Histogram of APF queue wait times | High queue wait indicates congestion at the flow-control layer |
+| `apiserver_admission_webhook_admission_duration_seconds_bucket` | Latency of webhook calls | Compare by webhook and operation; verify cluster version exposes this metric |
+| `apiserver_admission_webhook_rejection_count` | Admission webhook rejection count by available labels | Separate valid policy denials from webhook call failures |
+| `etcd_request_duration_seconds_bucket` | API Server-side etcd interaction latency | Compare by operation and check etcd's own metrics |
+| `etcd_disk_wal_fsync_duration_seconds_bucket` | Synchronous etcd WAL `fsync` latency | Sustained high values often point to slow storage I/O |
+| `etcd_disk_backend_commit_duration_seconds_bucket` | etcd backend commit latency | Indicates disk/backend bottleneck |
 
-Tên/label metric và khả năng truy cập khác nhau theo phiên bản Kubernetes, cấu hình Prometheus, managed control plane và hệ thống lưu metric. Một số metric là **alpha/ẩn mặc định** ở phiên bản nhất định. Hãy xác nhận metric thực sự có sẵn trong môi trường đang điều tra, không tạo dashboard giả định rằng mọi cluster đều xuất đủ.
+Exact metric names/labels and availability vary across Kubernetes versions, Prometheus setups, managed control planes, and monitoring stacks. Some metrics are **alpha/disabled by default** in certain versions. Verify which metrics exist in your target environment rather than building dashboards assuming every cluster emits them all.
 
-Các PromQL mẫu sau chạy **trong Prometheus hoặc Grafana có kết nối nguồn metric**, không phải câu lệnh `kubectl`.
+The PromQL samples below run **in Prometheus or Grafana connected to the metrics source**, not as `kubectl` commands.
 
-**Tỷ lệ request bị từ chối/lỗi API Server theo mã HTTP:**
+**API Server rejected/error request rate by HTTP code:**
 
 ```promql
 sum by (code, verb, resource) (
@@ -209,7 +209,7 @@ sum by (code, verb, resource) (
 )
 ```
 
-**Độ trễ p99 theo verb và resource:**
+**p99 latency by verb and resource:**
 
 ```promql
 histogram_quantile(
@@ -220,7 +220,7 @@ histogram_quantile(
 )
 ```
 
-**Thời gian chờ p99 tại lớp APF (nếu metric được expose):**
+**APF queue wait p99 duration (if exposed):**
 
 ```promql
 histogram_quantile(
@@ -231,7 +231,7 @@ histogram_quantile(
 )
 ```
 
-**Độ trễ p99 của admission webhook:**
+**Admission webhook p99 duration:**
 
 ```promql
 histogram_quantile(
@@ -242,7 +242,7 @@ histogram_quantile(
 )
 ```
 
-**Độ trễ p99 tương tác etcd:**
+**etcd interaction p99 duration:**
 
 ```promql
 histogram_quantile(
@@ -253,77 +253,77 @@ histogram_quantile(
 )
 ```
 
-Kiểm tra danh sách label thực tế trước khi dùng `priority_level`, `name` hoặc `operation`. Nếu query trống, có thể metric chưa được thu, đã đổi tên/label, bị lọc hoặc không có quyền xem — **không mặc định kết luận bằng 0**. Độ trễ histogram có đơn vị **giây**. Khi số lượng request rất ít trong cửa sổ 5 phút, p99 có thể kém ổn định; kết hợp sample count và thông tin thực tế.
+Verify available labels before using `priority_level`, `name`, or `operation`. Empty query results may mean metrics aren't scraped, were renamed/relabeled, were dropped, or lack permissions—**never assume empty equals zero**. Histogram durations are in **seconds**. When request counts inside the 5m window are very low, p99 becomes noisy; pair with sample counts and real context.
 
 ### 5.3. API Priority and Fairness (APF)
 
-APF là cơ chế phân loại và điều tiết yêu cầu API theo **FlowSchema** và **PriorityLevelConfiguration**. Những flow có priority khác nhau được phân bổ khả năng xử lý, xếp hàng hoặc bị từ chối theo cấu hình. Khi tải lớn, client có thể nhận **429** với hướng dẫn retry; một số client cũng bị rate limit ngay ở phía client.
+APF classifies and regulates API requests using **FlowSchema** and **PriorityLevelConfiguration**. Flows with different priorities receive configured concurrency shares, queuing, or rejection behavior. Under heavy load, clients may receive **429** with retry guidance; some clients also enforce client-side rate limits.
 
 ```bash
 kubectl get flowschemas
 kubectl get prioritylevelconfigurations
 
-# Chỉ đọc chi tiết khi thực sự liên quan, không chỉnh trong lúc chưa hiểu tác động.
+# Inspect details only when directly relevant; do not edit without understanding impact.
 kubectl describe flowschema <flow-schema-name>
 kubectl describe prioritylevelconfiguration <priority-level-name>
 ```
 
-Đọc cùng `apiserver_flowcontrol_rejected_requests_total`, thời gian chờ và `apiserver_current_inflight_requests`. Một controller retry dồn dập khi API chậm có thể tăng tải và kéo dài sự cố. Client nên áp dụng backoff có jitter, tôn trọng `Retry-After` khi có, tránh polling dày và sử dụng watch/informer phù hợp. **Tăng `--kube-api-qps` hoặc `--burst` ở mọi controller không tự sửa congestion**; nó có thể làm tải API nặng thêm.
+Inspect alongside `apiserver_flowcontrol_rejected_requests_total`, wait times, and `apiserver_current_inflight_requests`. Controllers aggressively retrying against a slow API amplify load and prolong outages. Clients should use jittered backoff, honor `Retry-After` when present, avoid tight polling, and use watches/informers properly. **Raising `--kube-api-qps` or `--burst` on every controller does not fix congestion**—it can overload the API further.
 
-Không tự nâng toàn bộ luồng lên priority được miễn trừ hoặc tăng concurrency của APF trong sự cố. Thay đổi thiếu đánh giá có thể khiến tác vụ quan trọng bị đói tài nguyên hoặc làm APIServer quá tải hơn. Ưu tiên xác định client gây bão request và bảo vệ các luồng thiết yếu.
+Never blindly elevate all traffic to an exempt priority or raise APF concurrency during an incident. Unassessed changes can starve critical system flows or push the API Server deeper into overload. Focus on identifying the storming client and protecting essential control loops.
 
-## 6. etcd chậm: nút thắt lưu trạng thái mong muốn
+## 6. Slow etcd: Bottleneck in Persisting Desired State
 
-**etcd** lưu trữ các đối tượng Kubernetes và trạng thái tương ứng. Khi etcd có vấn đề về leader/quorum, disk latency, WAL fsync, backend commit, snapshot/defrag, quota hoặc mạng giữa thành viên, nhiều thao tác API có thể chậm hoặc lỗi. Với ứng dụng workload đang chạy, một phần lưu lượng vẫn có thể phục vụ bình thường, nhưng thay đổi desired state qua API, scheduling và reconciliation sẽ chịu ảnh hưởng.
+**etcd** stores Kubernetes objects and their state. When etcd suffers leader/quorum issues, disk latency, slow WAL `fsync`, backend commits, snapshot/defrag stalls, quota exhaustion, or network loss between members, many API operations slow down or fail. Already-running workloads may keep serving some traffic, while API state updates, scheduling, and reconciliation degrade.
 
-Các dấu hiệu đáng chú ý:
+Key warning signs:
 
-- `etcd_request_duration_seconds` tăng kéo dài cùng thời điểm độ trễ API tăng.
-- `etcd_disk_wal_fsync_duration_seconds` hoặc `etcd_disk_backend_commit_duration_seconds` cao, đặc biệt ở p99.
-- Log etcd báo `leader changed`, `request timed out`, `failed to commit proposal`, `database space exceeded` hoặc vấn đề quorum/health.
-- Các thao tác ghi như POST/PATCH/UPDATE bị ảnh hưởng rộng, không chỉ một resource có webhook.
+- `etcd_request_duration_seconds` rises in lockstep with API latency.
+- `etcd_disk_wal_fsync_duration_seconds` or `etcd_disk_backend_commit_duration_seconds` is high, especially at p99.
+- etcd logs report `leader changed`, `request timed out`, `failed to commit proposal`, `database space exceeded`, or quorum/health issues.
+- Write operations (POST/PATCH/UPDATE) suffer broadly rather than only on one webhook-guarded resource.
 
-### Kiểm tra theo mô hình triển khai
+### Inspecting by deployment model
 
-**Cluster tự quản lý:** thành phần control plane/etcd thường nằm trên control-plane nodes; người vận hành có quyền thích hợp có thể đọc dashboard, log kube-apiserver/etcd và chỉ số ổ đĩa, CPU, RAM, network.
+**Self-managed clusters:** control plane/etcd components typically run on control-plane nodes; authorized operators can inspect dashboards, `kube-apiserver`/etcd logs, and disk, CPU, RAM, and network metrics.
 
 ```bash
-# Các lệnh dưới đây chỉ có ý nghĩa nếu control plane hiển thị
-# dưới dạng mirror Pod/static Pod trong kube-system.
+# These commands apply only if control plane components appear
+# as mirror/static Pods in kube-system.
 kubectl -n kube-system get pods -l component=kube-apiserver
 kubectl -n kube-system get pods -l component=etcd
 ```
 
-**Managed Kubernetes:** nhà cung cấp có thể không cho thấy Pod hoặc log trực tiếp của API Server/etcd. Dùng control-plane metrics, audit/log được nền tảng cung cấp, trạng thái dịch vụ và kênh hỗ trợ thay vì kết luận “không có etcd” khi `kubectl get pod` không trả kết quả.
+**Managed Kubernetes:** providers often hide API Server/etcd Pods and raw logs. Use platform-provided control plane metrics, audit/platform logs, service health dashboards, and support channels rather than concluding "there is no etcd" because `kubectl get pod` returns nothing.
 
-Không chạy `etcdctl` tùy tiện với chứng chỉ không xác minh, không xóa dữ liệu etcd, không defrag/compact/restore trong một sự cố mà chưa có quy trình an toàn. Backup, snapshot, thay đổi member/quorum hoặc phục hồi etcd là tác vụ có thể gây gián đoạn lớn và phải do nhóm có quyền quản trị thực hiện theo runbook riêng.
+Never run `etcdctl` casually with unverified certificates, delete etcd data, or run defrag/compact/restore during an incident without an approved safe procedure. Backups, snapshots, member/quorum changes, and etcd recovery carry major outage risk and must be executed by authorized administrators following dedicated runbooks.
 
-## 7. Control plane quá tải: đừng chỉ nhìn CPU
+## 7. Control Plane Overload: Look Beyond CPU
 
-Control plane thường gồm API Server, scheduler, controller manager và etcd; cách chúng được triển khai phụ thuộc cluster. Khi API Server hoặc storage chậm, scheduler và controller có thể nhận watch/event trễ, hàng đợi reconcile tích tụ, rollout/HPA phản ứng muộn. Nhưng cần phân biệt:
+The control plane generally comprises API Server, scheduler, controller manager, and etcd; exact deployment depends on the cluster. When the API Server or storage slows down, the scheduler and controllers receive watches/events late, reconciliation queues back up, and rollouts/HPAs lag. Yet you must distinguish:
 
-- **API Server bottleneck:** request latency/error, inflight/queue cao, CPU throttling, memory pressure.
-- **etcd bottleneck:** latencies tại storage, disk fsync/backend commit, leader/quorum issues.
-- **Webhook bottleneck:** mutating/validating operations chậm có chọn lọc; backend webhook không đủ replica, image crash, GC hoặc cạn kết nối.
-- **Controller/scheduler bottleneck:** queue reconcile hoặc scheduling kéo dài dù API Server có thể đang phục vụ GET ổn; xem log/metric riêng của controller và scheduler.
-- **Client-side congestion:** GitOps/operator hoặc ứng dụng tự viết liên tục LIST/PATCH, tăng request rate và áp lực APF/API.
+- **API Server bottleneck:** request latency/errors, high inflight/queue counts, CPU throttling, memory pressure.
+- **etcd bottleneck:** storage latencies, disk `fsync`/backend commit delays, leader/quorum instability.
+- **Webhook bottleneck:** selective slowdown on mutating/validating ops; webhook backend lacks replicas, crashes, hits GC, or runs out of connections.
+- **Controller/scheduler bottleneck:** reconciliation or scheduling queues grow even while API Server serves GETs cleanly; check controller and scheduler logs/metrics.
+- **Client-side congestion:** GitOps, operators, or custom apps continuously calling LIST/PATCH, spiking request rates and APF/API pressure.
 
-### Tình huống phổ biến khi tải tăng
+### Common high-load scenarios
 
-| Nguồn tải | Triệu chứng | Cách điều tra |
+| Load Source | Symptoms | How to Investigate |
 |---|---|---|
- Operator dùng `list` liên tục thay vì watch, hoặc retry quá nhanh | GET/LIST rate cao, APF queue tăng | Audit/client metrics, tần suất reconcile, backoff |
- Một Deployment/Job tạo hàng nghìn Pod trong thời gian ngắn | Tăng POST/UPDATE/DELETE, Event churn, controller backlog | Thời điểm scale, Job concurrency, autoscaler, quota |
- Webhook không scale theo số request | Admission latency tăng trong đợt rollout | HPA của webhook, endpoint readiness, CPU/memory, latency/request count |
- CRD chứa object rất lớn hoặc số lượng resource/label cực lớn | LIST lớn, serialized payload và etcd/storage tốn thời gian | Kích thước object, phân trang, thiết kế resource, watch |
- APIService tới aggregated server lỗi | Chỉ một nhóm API discovery/GET bị chậm hoặc `APIService Available=False` | `kubectl get apiservice`, Service/EndpointSlice/log extension server |
- etcd disk/network chậm | Ghi/đọc trạng thái chậm trên nhiều nhóm tài nguyên | etcd metrics, storage latency, leader/quorum |
+| Operator runs `list` repeatedly instead of watching, or retries too fast | High GET/LIST rate, growing APF queues | Audit/client metrics, reconcile frequency, backoff |
+| Deployment/Job spawns thousands of Pods rapidly | Surge in POST/UPDATE/DELETE, Event churn, controller backlog | Scale timestamps, Job concurrency, autoscalers, quotas |
+| Webhook fails to scale with request volume | Admission latency spikes during rollouts | Webhook HPA, endpoint readiness, CPU/memory, latency/request count |
+| CRDs holding huge objects or massive resource/label counts | Large LISTs, costly serialization, slow etcd/storage | Object sizes, pagination, resource design, watch usage |
+| Failing `APIService` to aggregated server | Only one discovery/API group slows down or `APIService Available=False` | `kubectl get apiservice`, extension server Service/EndpointSlice/logs |
+| Slow etcd disk/network | State reads/writes slow down across multiple resource groups | etcd metrics, storage latency, leader/quorum |
 
-Tăng số replica của API Server có thể giúp phân phối request nếu kiến trúc cho phép, nhưng **không sửa được** một etcd đang nghẽn hoặc webhook bất khả dụng. Tăng webhook replica chỉ hiệu quả khi điểm nghẽn nằm ở năng lực backend và có endpoint/network/TLS lành mạnh. Thay đổi cần đi cùng phép đo trước và sau.
+Adding API Server replicas can distribute request load where the architecture supports it, yet **it will not fix** a bottlenecked etcd or an unreachable webhook. Scaling webhook replicas helps only when backend capacity is the bottleneck and endpoints/network/TLS are healthy. Pair every change with before-and-after measurements.
 
-## 8. Quy trình chẩn đoán webhook lỗi theo lớp
+## 8. Layer-by-Layer Webhook Failure Troubleshooting Workflow
 
-Giả sử `kubectl apply -f deployment.yaml` thất bại:
+Suppose `kubectl apply -f deployment.yaml` fails:
 
 ```text
 Error from server (InternalError): error when creating "deployment.yaml":
@@ -332,13 +332,13 @@ failed to call webhook: Post "https://policy-webhook.policy-system.svc:443/valid
 context deadline exceeded
 ```
 
-Đừng bỏ qua các phần quan trọng trong thông báo. Ở đây **request tạo tài nguyên** đã đến API Server, nhưng việc gọi webhook `validate.policy.example` bị timeout. Điều này khác với webhook chủ động `deny` và khác với việc user không có quyền RBAC.
+Read every important piece of the message. Here the **resource creation request** reached the API Server, yet calling webhook `validate.policy.example` timed out. This differs from a webhook actively returning `deny` and differs from a user lacking RBAC permissions.
 
-### Bước 1 — kiểm tra phạm vi
+### Step 1 — Check scope
 
-Xác định request nào bị ảnh hưởng, namespace và operation; xem các webhook trong cluster có cùng tên `validate.policy.example` hay không. Có thể cả mutating và validating webhook cùng được match một request; nếu thông báo đã nêu tên webhook cụ thể, bắt đầu tại cấu hình đó.
+Identify which requests are affected, their namespaces, and operations; check whether other cluster webhooks share `validate.policy.example`. Both mutating and validating webhooks may match one request; when the error names a specific webhook, start at that configuration.
 
-### Bước 2 — truy ra backend
+### Step 2 — Trace to the backend
 
 ```bash
 kubectl get validatingwebhookconfigurations
@@ -349,190 +349,190 @@ kubectl -n policy-system get endpointslice \
 kubectl -n policy-system get pods -o wide
 ```
 
-Kiểm tra Service `port` và `targetPort`; pod labels, selector, readiness và số endpoint; có rollout hoặc Node failure nào làm mất toàn bộ backend không? Nếu có endpoint ready, cần thêm bằng chứng về **đường đi từ API Server đến Service**, bao gồm network policy, firewall giữa control plane và worker nodes, DNS, TLS và khả năng phục vụ request của webhook.
+Verify Service `port` and `targetPort`; Pod labels, selector, readiness, and endpoint count; did a rollout or Node failure wipe out all backends? If ready endpoints exist, gather evidence on the **path from API Server to Service**, including network policies, firewalls between control plane and worker nodes, DNS, TLS, and webhook request-handling capacity.
 
-### Bước 3 — đọc log và metric webhook
+### Step 3 — Read webhook logs and metrics
 
 ```bash
-# Chỉ là tên ví dụ; thay bằng Deployment đúng của webhook.
+# Example name only; replace with the webhook's actual Deployment.
 kubectl -n policy-system logs deployment/policy-webhook --tail=100
 kubectl -n policy-system describe deployment policy-webhook
 ```
 
-Quan sát request count, latency và HTTP errors của chính webhook (nếu có instrumentation), CPU throttling, memory/OOM, readiness/liveness probe và log TLS/serialization. Có thể backend đã healthy nhưng `timeoutSeconds` quá ngắn cho một operation nặng; khi đó cần đánh giá hiệu năng admission, tránh chỉ tăng timeout làm các request bị treo lâu hơn.
+Check the webhook's request count, latency, HTTP errors (if instrumented), CPU throttling, memory/OOM, readiness/liveness probes, and TLS/serialization logs. Sometimes the backend is healthy while `timeoutSeconds` is too short for a heavy operation; evaluate admission performance rather than simply raising timeouts and making requests hang longer.
 
-### Bước 4 — chọn sửa chữa nhỏ nhất
+### Step 4 — Choose the smallest fix
 
-- Endpoint rỗng: sửa lỗi Pod, readiness, Service selector hoặc rollout của webhook.
-- Certificate/CA sai: sửa certificate và trust theo quy trình rotate của webhook.
-- Mạng control plane → backend bị chặn: khôi phục routing/firewall phù hợp, kiểm tra giới hạn nền tảng.
-- Backend quá tải: giảm khối lượng xử lý trên mỗi admission, tối ưu cache, scale webhook có kiểm soát.
-- Rule match quá rộng: sửa các selector/rule để webhook chỉ xử lý tài nguyên cần thiết, **sau khi kiểm tra không làm hở chính sách**.
+- Empty endpoints: fix Pod failures, readiness, Service selector, or webhook rollout.
+- Wrong certificate/CA: fix certificate and trust chain via the webhook's rotation workflow.
+- Control plane → backend network blocked: restore appropriate routing/firewall rules and check platform restrictions.
+- Overloaded backend: reduce per-admission work, optimize caching, scale webhook under control.
+- Overly broad matching rules: narrow selectors/rules so the webhook handles only intended resources, **after verifying no policy gaps are introduced**.
 
-Nếu đang cần khôi phục khẩn cấp và webhook `Fail` chặn triển khai rộng, ưu tiên phục hồi backend. Bất kỳ thay đổi `failurePolicy` hoặc tạm bypass admission nào phải được phê duyệt theo runbook bảo mật, có phạm vi/hạn chót và xác minh lại. **Không xóa cả MutatingWebhookConfiguration hoặc ValidatingWebhookConfiguration chỉ để vượt lỗi**.
+If emergency recovery is needed while a `Fail` webhook blocks broad deployments, prioritize restoring the backend. Any temporary `failurePolicy` edit or admission bypass must be approved per security runbook, tightly scoped/time-bounded, and re-verified. **Never delete an entire `MutatingWebhookConfiguration` or `ValidatingWebhookConfiguration` just to bypass errors.**
 
-### Bước 5 — xác minh kết quả
+### Step 5 — Verify results
 
-Thử lại request có kiểm soát, kiểm tra webhook không còn timeout, `kubectl apply` thành công, Deployment/Job đạt trạng thái mong muốn, không có chính sách bắt buộc bị bỏ qua, và lỗi/độ trễ API giảm trong metric. Kiểm tra cả các request được phép lẫn request phải bị từ chối nếu sửa webhook liên quan policy.
+Retry the request under control, confirm the webhook stops timing out, `kubectl apply` succeeds, Deployments/Jobs reach desired state, no mandatory policies were bypassed, and API errors/latency drop in metrics. Test both allowed requests and requests that should be denied when modifying policy webhooks.
 
-## 9. Runbook điều tra API/control plane quá tải
+## 9. Runbook for API / Control Plane Overload
 
-Đây là trình tự thực hành dành cho sự cố có tác động sản xuất. Tất cả bước đọc và đo đều cần tôn trọng RBAC; các bước thay đổi phụ thuộc quy trình vận hành.
+This is a practical sequence for production-impacting incidents. All reads and measurements must respect RBAC; mutating steps follow operational change control.
 
-### Giai đoạn A — khoanh vùng và giữ hệ thống ổn định
+### Phase A — Scope and stabilize the system
 
-1. Ghi nhận thời điểm sự cố, lỗi HTTP, độ trễ request và ảnh hưởng đến workload/Service. Quan sát các replica Available, ingress/API application error rate và trải nghiệm người dùng.
-2. Đánh giá phạm vi: chỉ từ một máy trạm hay toàn cluster; chỉ mutating operations hay GET/LIST/WATCH; một namespace/CRD hay các resource core.
-3. Dùng một số phép đọc nhỏ có `--request-timeout` và so sánh `readyz` với request thực, không tạo vòng poll hàng loạt.
-4. Xem dashboard `apiserver_request_total`, latency p99, inflight/APF, webhook admission latency và etcd metrics trên cùng mốc thời gian.
+1. Record incident timestamp, HTTP errors, request latency, and workload/Service impact. Check Available replicas, ingress/API app error rates, and user impact.
+2. Assess blast radius: single workstation or entire cluster; mutating ops only or GET/LIST/WATCH; single namespace/CRD or core resources.
+3. Use a few small reads with `--request-timeout` and compare `readyz` against live requests; avoid automated polling loops.
+4. Inspect dashboards for `apiserver_request_total`, p99 latency, inflight/APF, webhook admission latency, and etcd metrics over the same timeline.
 
-### Giai đoạn B — quyết định nhánh
+### Phase B — Choose the branch
 
 ```mermaid
 flowchart TD
-    A["API request chậm hoặc lỗi"] --> B{"Chỉ CREATE/UPDATE/PATCH<br/>hoặc DELETE bị ảnh hưởng?"}
-    B -->|"Có, báo webhook"| W["Kiểm tra webhook rule, Service,<br/>EndpointSlice, TLS, network, backend"]
-    B -->|"Không, nhiều loại request"| C{"429 hoặc APF queue/rejected tăng?"}
-    C -->|"Có"| F["Khoanh nguồn request, rate limit,<br/>FlowSchema/priority level"]
-    C -->|"Không"| D{"etcd latency hoặc health bất thường?"}
-    D -->|"Có"| E["Điều tra disk, network,<br/>quorum, quota theo runbook etcd"]
-    D -->|"Không"| G["Kiểm tra API Server CPU/memory,<br/>LB/network, aggregated APIs,<br/>controllers và client retries"]
-    W --> H["Sửa nguyên nhân + verify"]
+    A["API requests slow or failing"] --> B{"Only CREATE/UPDATE/PATCH<br/>or DELETE affected?"}
+    B -->|"Yes, webhook error"| W["Check webhook rules, Service,<br/>EndpointSlice, TLS, network, backend"]
+    B -->|"No, many request types"| C{"429 or APF queued/rejected rising?"}
+    C -->|"Yes"| F["Isolate request source, rate limits,<br/>FlowSchema/priority levels"]
+    C -->|"No"| D{"etcd latency or health abnormal?"}
+    D -->|"Yes"| E["Investigate disk, network,<br/>quorum, quota per etcd runbook"]
+    D -->|"No"| G["Check API Server CPU/memory,<br/>LB/network, aggregated APIs,<br/>controllers, and client retries"]
+    W --> H["Fix root cause + verify"]
     F --> H
     E --> H
     G --> H
 ```
 
-Nếu webhook lỗi và APF congestion **cùng tồn tại**, cả hai có thể là hậu quả hoặc nguyên nhân của nhau. Đừng buộc tất cả triệu chứng vào một nhánh khi metric cho thấy có nhiều điểm nghẽn.
+If webhook failures and APF congestion **coexist**, either one can cause or trigger the other. Never force all symptoms into a single branch when metrics show multiple bottlenecks.
 
-### Giai đoạn C — giảm tải và khôi phục
+### Phase C — Shed load and recover
 
-Các hành động có kiểm soát theo nguyên nhân:
+Controlled actions by root cause:
 
-- Giảm polling/retry từ những controller/CI job bất thường, áp dụng backoff và giới hạn concurrency.
-- Tạm hoãn rollout/Job tạo lượng Pod lớn nếu đây là nguồn tải và hoạt động kinh doanh cho phép; cần kiểm tra hậu quả với hệ thống dữ liệu.
-- Khôi phục webhook backend để giải quyết admission timeout hoặc lỗi TLS; điều chỉnh năng lực và thuật toán kiểm tra khi thực sự cần.
-- Xử lý storage/etcd theo runbook quản trị chuyên biệt, bảo đảm có backup/quorum và phương án phục hồi.
-- Kiểm tra công cụ/autoscaler đang tăng workload hoặc Node làm phát sinh thêm request; thay đổi cần đánh giá không gây dao động liên tục.
+- Throttle polling/retries from misbehaving controllers/CI jobs; apply backoff and concurrency caps.
+- Pause rollouts/Jobs spawning huge numbers of Pods if they are the load source and business operations permit; assess impact on stateful data systems first.
+- Restore webhook backends to clear admission timeouts or TLS errors; optimize admission logic and capacity where genuinely needed.
+- Remediate storage/etcd per dedicated administrative runbook, ensuring backups/quorum and safe recovery paths.
+- Inspect tools/autoscalers scaling workloads or Nodes and generating extra requests; assess changes so they do not trigger oscillation.
 
-Đừng sửa đồng thời webhook, APF, requests của control plane và etcd khi chưa có bằng chứng. Mỗi thay đổi nên có mục tiêu đo được, thời điểm đánh dấu trên dashboard và tiêu chí hoàn tác.
+Never edit webhooks, APF, control plane requests, and etcd simultaneously without evidence. Each change should have a measurable goal, a marked timestamp on dashboards, and clear rollback criteria.
 
-### Giai đoạn D — xác nhận đã phục hồi
+### Phase D — Confirm full recovery
 
-Khả dụng API được khôi phục khi:
+API availability is restored when:
 
-- GET/LIST và yêu cầu tạo/sửa quan trọng hoàn tất trong SLO hoặc mức bình thường đã xác định.
-- HTTP 429/5xx giảm, APF queue/rejection và webhook timeout trở về baseline.
-- etcd latency, CPU/memory và trạng thái health không còn dấu hiệu bất thường.
-- Scheduler/controller bắt kịp trạng thái mong muốn; Pod/Deployment/Service thực sự hoạt động, không chỉ `readyz = OK`.
-- Những chính sách admission bắt buộc vẫn hoạt động và mọi ngoại lệ khẩn cấp đã được hoàn tác/ghi nhận.
+- GET/LIST and critical create/update operations complete within SLOs or established baselines.
+- HTTP 429/5xx rates drop, and APF queue/rejections and webhook timeouts return to baseline.
+- etcd latency, CPU/memory, and health checks show no abnormal signs.
+- Scheduler/controllers catch up to desired state; Pods/Deployments/Services genuinely function—not just `readyz = OK`.
+- Mandatory admission policies remain active, and any emergency exceptions have been reverted/documented.
 
-## 10. Một số tình huống thực tế
+## 10. Real-World Scenarios
 
-### Tình huống A — lệnh GET ổn nhưng apply thất bại
+### Scenario A — GET works smoothly while apply fails
 
-**Hiện tượng:** `kubectl get pods -n demo` trả lời nhanh; `kubectl apply` tạo Deployment báo `failed calling webhook`, `context deadline exceeded`.
+**Symptom:** `kubectl get pods -n demo` responds quickly; `kubectl apply` creating a Deployment reports `failed calling webhook`, `context deadline exceeded`.
 
-**Giả thuyết:** mutating hoặc validating webhook bị timeout cho resource/operation tương ứng. Kiểm tra chính xác webhook được nêu trong lỗi; đối chiếu cấu hình và Service/EndpointSlice, log backend, TLS và network control plane → Service.
+**Hypothesis:** a mutating or validating webhook is timing out for that resource/operation. Inspect the exact webhook named in the error; verify its configuration, Service/EndpointSlice, backend logs, TLS, and control plane → Service network path.
 
-**Không nên làm:** kết luận etcd quá tải chỉ vì HTTP 500 từ `kubectl apply`; xóa webhook configuration hoặc đổi `failurePolicy: Ignore` không kiểm soát.
+**What not to do:** conclude etcd is overloaded just because `kubectl apply` returned HTTP 500; delete the webhook configuration or flip `failurePolicy: Ignore` blindly.
 
-**Xác minh:** yêu cầu tạo/sửa thành công; webhook latency/timeout về mức bình thường; policy deny vẫn từ chối những manifest không hợp lệ.
+**Verification:** create/update requests succeed; webhook latency/timeouts return to baseline; deny policies still reject invalid manifests.
 
-### Tình huống B — tất cả controller báo 429
+### Scenario B — All controllers report 429
 
-**Hiện tượng:** GitOps, operator và autoscaler báo `Too Many Requests`, `apiserver_flowcontrol_rejected_requests_total` tăng, nhưng `readyz` đôi lúc vẫn OK.
+**Symptom:** GitOps, operators, and autoscalers report `Too Many Requests`, `apiserver_flowcontrol_rejected_requests_total` rises, while `readyz` sometimes still returns OK.
 
-**Giả thuyết:** APF bị nghẽn do concurrency và một số client gọi API quá nhiều. Kiểm tra `FlowSchema`/`PriorityLevelConfiguration`, xác định nguồn request rate tăng qua audit/client metrics; đối chiếu đợt scale/Job hoặc retry storm.
+**Hypothesis:** APF is congested due to concurrency limits and heavy callers. Inspect `FlowSchema`/`PriorityLevelConfiguration`, identify the spiking client via audit/client metrics, and check for scaling bursts, Jobs, or retry storms.
 
-**Khắc phục:** giảm request burst, điều chỉnh cơ chế watch/retry/backoff của client gây tải. Chỉ cân nhắc tuning APF và năng lực API Server sau khi hiểu tài nguyên vật lý và mức ưu tiên của các luồng.
+**Remediation:** reduce request bursts and fix watch/retry/backoff behavior in the offending client. Consider tuning APF and API Server capacity only after understanding physical resources and stream priorities.
 
-**Xác minh:** 429 giảm, queue wait giảm, các controller bắt kịp reconcile và rollout tiến triển bình thường.
+**Verification:** 429s drop, queue waits fall, controllers catch up on reconciliation, and rollouts proceed normally.
 
-### Tình huống C — chỉ một số API group bị lỗi discovery
+### Scenario C — Only one API group fails discovery
 
-**Hiện tượng:** Truy vấn API core vẫn ổn; những công cụ thao tác một API mở rộng báo `ServiceUnavailable` hoặc chậm tại discovery.
+**Symptom:** core API queries work cleanly; tools touching an extension API report `ServiceUnavailable` or hang during discovery.
 
-**Giả thuyết:** API aggregation extension không khỏe. Dùng `kubectl get apiservice`, xem `Available`, backend Service/EndpointSlice và log extension API server; không gộp ngay với admission webhook vì đây là cơ chế khác.
+**Hypothesis:** an aggregated extension API server is unhealthy. Run `kubectl get apiservice`, inspect `Available`, its backend Service/EndpointSlice, and extension API server logs; do not lump this with admission webhooks, as it is a different mechanism.
 
-**Xác minh:** APIService trở lại Available, truy vấn API group cụ thể thành công; không làm mất quyền hoặc chính sách khác.
+**Verification:** `APIService` returns to Available, queries against that API group succeed, and no other permissions or policies were broken.
 
-### Tình huống D — độ trễ mọi loại request tăng sau sự cố storage
+### Scenario D — Latency rises across all request types after storage trouble
 
-**Hiện tượng:** API GET/POST/PATCH chậm đồng loạt, `etcd_request_duration_seconds`, WAL fsync và backend commit cùng tăng; một số thành phần báo mất leadership hoặc timeout.
+**Symptom:** API GET/POST/PATCH all slow down together; `etcd_request_duration_seconds`, WAL `fsync`, and backend commits rise; some components report lost leadership or timeouts.
 
-**Giả thuyết:** etcd/storage/IO hoặc mạng thành viên là điểm nghẽn. Thu log/metrics của control plane qua kênh phù hợp, kiểm tra dung lượng và độ trễ ổ đĩa, trạng thái member/quorum; với managed cluster làm việc theo phạm vi công cụ nhà cung cấp.
+**Hypothesis:** etcd/storage I/O or peer networking is the bottleneck. Gather control plane logs/metrics via authorized channels, check disk capacity and latency, and member/quorum status; on managed clusters, work within provider tools/support.
 
-**Khắc phục:** thực hiện runbook etcd được phê duyệt. Không tự thao tác xóa DB, thay quorum, phục hồi snapshot hoặc giảm độ bền ghi khi chưa có phương án an toàn.
+**Remediation:** execute approved etcd runbooks. Never manually delete DB data, alter quorum, restore snapshots, or relax write durability without a safe plan.
 
-**Xác minh:** etcd health/latency phục hồi và request API trở lại baseline; controller đã bắt kịp trạng thái.
+**Verification:** etcd health/latency recovers, API requests return to baseline, and controllers catch up with state.
 
-## 11. Các bẫy chẩn đoán thường gặp
+## 11. Common Diagnostic Traps
 
-| Cách hiểu sai | Vì sao sai? | Điều nên làm |
+| Misconception | Why Is It Wrong? | What to Do Instead |
 |---|---|---|
- `readyz` trả 200 nên API hoàn toàn bình thường | Probe readiness không đảm bảo request latency hay webhook path | Đo GET và mutating request thực, p99/error theo verb/resource |
- `kubectl get` nhanh nên webhook chắc chắn khỏe | GET/LIST thường không kích hoạt admission webhook | Kiểm tra lỗi CREATE/UPDATE và cấu hình webhook match |
- HTTP 403 nghĩa là API Server down | 403 có thể là phản hồi authorization đúng | Kiểm tra RBAC/identity và response body |
- Tất cả HTTP 500 đều do etcd | Admission webhook/aggregation/network có thể gây 5xx | Đọc thông điệp lỗi và metric theo tuyến xử lý |
- 429 nghĩa là thiếu RBAC | 429 thường do rate limit/APF | Xem APF, retry/backoff và nguồn request tăng |
- Webhook có Pod Running nên hoạt động tốt | Pod có thể không Ready, Service thiếu endpoint hoặc control plane không kết nối được | Xem EndpointSlice, port, TLS, log, network path |
- Tăng timeout webhook luôn chữa được lỗi | Tăng timeout có thể kéo dài thời gian treo và che bottleneck | Tối ưu backend và kiểm soát độ trễ trước |
- `failurePolicy: Ignore` là cách sửa vô hại | Có thể làm request bỏ qua kiểm soát admission bắt buộc | Khôi phục backend, ngoại lệ chỉ theo phê duyệt và thời hạn |
- Mọi metric trống nghĩa là giá trị 0 | Có thể scrape/permission/version không cung cấp series | Xác minh target và metric thực tế |
- Thêm nhiều API Server chắc chắn hết chậm | Nút thắt có thể nằm ở etcd, webhook hoặc LB/network | Xác định điểm nghẽn từ metric rồi mới scale |
+| `readyz` returns 200 so the API is completely fine | Readiness probes do not measure request latency or webhook paths | Measure live GET and mutating requests, p99/errors by verb/resource |
+| `kubectl get` is fast so webhooks must be healthy | GET/LIST typically do not trigger admission webhooks | Inspect CREATE/UPDATE failures and webhook matching rules |
+| HTTP 403 means API Server is down | 403 can be an accurate authorization denial | Inspect RBAC/identity and response body |
+| Every HTTP 500 is caused by etcd | Admission webhooks/aggregation/network can produce 5xx | Read exact error messages and per-path metrics |
+| 429 means missing RBAC | 429 usually comes from rate limiting/APF | Inspect APF, retry/backoff, and rising request sources |
+| Webhook Pod is Running so it works fine | Pod may not be Ready, Service may lack endpoints, or control plane cannot reach it | Check EndpointSlice, ports, TLS, logs, network path |
+| Raising webhook timeout always fixes it | Larger timeouts can prolong hangs and hide bottlenecks | Optimize the backend and control latency first |
+| `failurePolicy: Ignore` is a harmless fix | It can allow requests to bypass mandatory admission controls | Restore backend; exceptions require approval and expiration |
+| Empty metric means value is 0 | Scrape/permissions/version may not emit that series | Verify targets and available metrics |
+| Adding more API Servers definitely cures slowness | Bottleneck may sit in etcd, webhooks, or LB/network | Pinpoint bottleneck from metrics before scaling |
 
-## 12. Quan sát dài hạn và cảnh báo dựa trên tác động
+## 12. Long-Term Observability and Impact-Based Alerting
 
-Một dashboard điều phối nên trả lời cả **sức khỏe control plane** và **ảnh hưởng đến dịch vụ**:
+An orchestration dashboard should answer both **control plane health** and **service impact**:
 
-| Nhóm | Chỉ số nên theo dõi | Cách dùng |
+| Group | Signals to Track | How Used |
 |---|---|---|
- Khả dụng API | `readyz`, lỗi HTTP, timeout của client/control plane | Cảnh báo mất khả năng điều phối thực sự |
- Độ trễ API | p50/p95/p99 theo verb/resource, GET/LIST và write riêng | Phát hiện regression trước khi lỗi lan rộng |
- APF | queued/rejected requests, wait duration, inflight | Phát hiện overload và request starvation |
- Admission | webhook duration, timeout/rejection, backend endpoint readiness | Phân biệt policy deny với webhook hỏng |
- etcd | request duration, WAL fsync, backend commit, leader/quorum, disk space | Xác định rủi ro lưu trạng thái |
- Workload | Deployment desired/available replicas, Job backlog, HPA/controller errors | Liên hệ sự cố control plane với khả năng phục vụ |
- Dịch vụ | HTTP 5xx, p99 latency, traffic, SLO/SLA của ứng dụng | Đặt ưu tiên xử lý theo tác động người dùng |
+| API Availability | `readyz`, HTTP errors, client/control plane timeouts | Alert on real loss of orchestration capability |
+| API Latency | p50/p95/p99 by verb/resource, separate GET/LIST and writes | Detect regressions before errors cascade |
+| APF | queued/rejected requests, wait duration, inflight | Detect overload and request starvation |
+| Admission | webhook duration, timeouts/rejections, backend endpoint readiness | Separate policy denials from broken webhooks |
+| etcd | request duration, WAL `fsync`, backend commit, leader/quorum, disk space | Spot state-persistence risks |
+| Workloads | Deployment desired/available replicas, Job backlog, HPA/controller errors | Connect control plane incidents to serving capacity |
+| Service | HTTP 5xx, p99 latency, traffic, application SLOs/SLAs | Prioritize mitigation by user impact |
 
-Thiết kế cảnh báo có thời gian duy trì phù hợp để tránh tạo bão alert vì một spike ngắn. Ví dụ, API request error rate cao trong nhiều phút cùng với rollout bị treo là tín hiệu nghiêm trọng hơn việc một CLI client timeout đơn lẻ. Cảnh báo mất scrape target cũng quan trọng: thiếu metric không được hiểu nhầm thành control plane khỏe.
+Design alerts with appropriate sustain windows so transient spikes do not cause alert storms. For instance, sustained high API error rates paired with stalled rollouts are far more serious than a single workstation CLI timeout. Alerts for missing scrape targets are equally critical: missing metrics must never be mistaken for a healthy control plane.
 
-Khi thiết lập SLO, phân biệt request của client điều phối **critical** với request đọc thống kê hoặc batch. Một webhook deny hợp lệ do policy không phải lúc nào cũng là lỗi availability của API; cách phân loại phải dựa vào mục tiêu của hệ thống và labels/log thực tế.
+When defining SLOs, separate **critical** orchestration controller requests from statistical reads or batch jobs. A legitimate policy denial from a webhook is not always an API availability failure; classify according to system goals and actual labels/logs.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1.** Vì sao `kubectl get deployment` có thể chạy nhanh nhưng `kubectl apply` cùng Deployment bị `context deadline exceeded`?  
-**Đáp án:** GET thường không gọi admission webhook. CREATE/UPDATE có thể match một webhook không phản hồi hoặc phản hồi chậm; cần truy ra webhook, Service/EndpointSlice, TLS, backend và đường mạng từ control plane.
+**1.** Why can `kubectl get deployment` run fast while `kubectl apply` on the same Deployment fails with `context deadline exceeded`?  
+**Answer:** GET normally does not invoke admission webhooks. CREATE/UPDATE can match an unresponsive or slow webhook; trace the webhook, Service/EndpointSlice, TLS, backend, and control plane network path.
 
-**2.** `kubectl --request-timeout=8s get --raw='/readyz?verbose'` trả HTTP 200. Điều đó có chứng minh API Server p99 vẫn đạt SLO không?  
-**Đáp án:** Không. Readiness là tín hiệu khả dụng của endpoint, không đo p99 của mọi đường xử lý. Cần request latency histogram và phép thử thực tế.
+**2.** `kubectl --request-timeout=8s get --raw='/readyz?verbose'` returns HTTP 200. Does that prove API Server p99 meets SLOs?  
+**Answer:** No. Readiness signals endpoint availability; it does not measure p99 across all processing paths. Inspect request latency histograms and run real tests.
 
-**3.** Một webhook cấu hình `failurePolicy: Fail`, `timeoutSeconds: 5` và backend không có endpoint ready. Với request matching, chuyện gì có thể xảy ra?  
-**Đáp án:** API Server có thể không gọi được webhook và request bị từ chối khi lời gọi lỗi/timeout. Khôi phục backend hoặc Service là ưu tiên; không tự động chuyển `Fail` sang `Ignore`.
+**3.** A webhook is configured with `failurePolicy: Fail`, `timeoutSeconds: 5`, and its backend has no ready endpoints. What happens to matching requests?  
+**Answer:** the API Server may fail to reach the webhook and reject matching requests on error/timeout. Restoring the backend or Service is the priority; never flip `Fail` to `Ignore` automatically.
 
-**4.** Request từ operator trả 429, APF rejected counter tăng mạnh sau khi operator bắt đầu polling 1 giây/lần trên hàng nghìn đối tượng. Giải pháp đầu tiên nên đánh giá?  
-**Đáp án:** Giảm tải của operator bằng watch/informer, caching, backoff và concurrency hợp lý; đo queue/rejection sau thay đổi. Không nên đơn giản tăng QPS/burst cho tất cả client.
+**4.** Requests from an operator return 429 and the APF rejected counter spikes after the operator starts polling every 1 second across thousands of objects. What first solution should you evaluate?  
+**Answer:** reduce operator load using watches/informers, caching, backoff, and sensible concurrency; re-measure queue/rejections afterward. Do not simply raise QPS/burst for all clients.
 
-**5.** Vì sao `kubectl -n kube-system get pods -l component=etcd` không thấy Pod không chứng minh cluster thiếu etcd?  
-**Đáp án:** Managed control plane có thể ẩn các Pod nội bộ; ngay cả cluster tự quản lý cũng có cách triển khai và nhãn khác nhau. Cần dựa vào quyền, kiến trúc và kênh observability thực tế.
+**5.** Why does `kubectl -n kube-system get pods -l component=etcd` returning no Pods fail to prove a cluster has no etcd?  
+**Answer:** managed control planes may hide internal Pods, and self-managed clusters also vary in deployment models and labels. Rely on permissions, architecture knowledge, and actual observability channels.
 
-**6.** Nếu webhook backend từ Pod ứng dụng truy cập được nhưng kube-apiserver vẫn timeout khi gọi webhook, nhánh nào còn phải kiểm tra?  
-**Đáp án:** Đường mạng từ **control plane** tới Service/backend, firewall/routing, TLS trust, port và khả năng xử lý của webhook. Đường mạng Pod → Service khác với API Server → Service.
+**6.** If the webhook backend is reachable from an application Pod yet `kube-apiserver` still times out calling it, what branch remains to check?  
+**Answer:** the network path from the **control plane** to the Service/backend, firewalls/routing, TLS trust, ports, and webhook processing capacity. Pod → Service paths differ from API Server → Service paths.
 
-**7.** Trong dashboard thấy `apiserver_request_duration_seconds_bucket` tăng, nhưng không có metric webhook; nên kết luận webhook không liên quan?  
-**Đáp án:** Chưa. Metric có thể không được expose/scrape. Xác minh dữ liệu, thông báo lỗi, cấu hình webhook và backend trước khi loại trừ.
+**7.** Dashboards show `apiserver_request_duration_seconds_bucket` rising, with no webhook metrics visible; should you rule out webhooks?  
+**Answer:** not yet. Metrics might not be exposed or scraped. Verify metric availability, error messages, webhook config, and backend before ruling them out.
 
-## 14. Ghi nhớ khi vận hành
+## 14. Operational Takeaways
 
-- **API chậm là triệu chứng xuyên lớp:** client/network, APF, admission webhook, kube-apiserver, etcd và aggregated APIs đều có thể tham gia.
-- **Chỉ một số thao tác bị lỗi là manh mối mạnh:** `GET/LIST` so với `CREATE/UPDATE`, một API group so với toàn cluster, một namespace so với nhiều namespace.
-- **Webhook yêu cầu kiểm tra cả cấu hình và đường đi:** rule match, `failurePolicy`, `timeoutSeconds`, Service/EndpointSlice, TLS và kết nối control plane.
-- **Metric cần đọc cùng nhau:** request rate, latency, errors, APF wait/rejections, webhook duration và etcd/storage latency.
-- **Quản lý rủi ro khi sửa sự cố:** bảo vệ admission policy, RBAC và độ bền dữ liệu etcd; thay đổi có mục tiêu, có kiểm chứng, có phương án rollback.
-- **Phục hồi phải nhìn đến workload và dịch vụ:** API `readyz` ổn chưa đủ; controller cần reconcile thành công, Deployment đạt replica Available và Service đáp ứng người dùng.
+- **Slow API is a cross-layer symptom:** clients/network, APF, admission webhooks, `kube-apiserver`, etcd, and aggregated APIs can all contribute.
+- **Selective failures are strong clues:** `GET/LIST` vs. `CREATE/UPDATE`, one API group vs. whole cluster, one namespace vs. many namespaces.
+- **Webhooks require checking both config and path:** matching rules, `failurePolicy`, `timeoutSeconds`, Service/EndpointSlice, TLS, and control plane connectivity.
+- **Read metrics together:** request rates, latency, errors, APF waits/rejections, webhook durations, and etcd/storage latency.
+- **Manage risk during remediation:** protect admission policies, RBAC, and etcd durability; make targeted, verified changes with rollback plans.
+- **Verify recovery down to workloads and services:** healthy API `readyz` is not enough; controllers must reconcile, Deployments must reach Available replicas, and Services must serve users.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Admission Webhook Good Practices](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/)
 - [Kubernetes — Dynamic Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)

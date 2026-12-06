@@ -1,14 +1,14 @@
-# Dùng `columnPrefix` để tái sử dụng ánh xạ trong truy vấn JOIN
+# Using `columnPrefix` to Reuse Mappings in JOIN Queries
 
-Một truy vấn JOIN có thể chứa nhiều nhóm cột có cùng cấu trúc. Ví dụ, đơn hàng có địa chỉ thanh toán và địa chỉ giao hàng; cả hai đều có `id`, `city`, `postal_code`. Nếu viết lại toàn bộ ánh xạ cho từng vai trò, XML dễ lặp và dễ lệch khi mô hình địa chỉ thay đổi.
+A JOIN query can contain multiple groups of columns sharing the same structure. For example, an order has a billing address and a shipping address; both have `id`, `city`, and `postal_code`. Rewriting the full mapping for each role duplicates XML and risks drift whenever the address model changes.
 
-`columnPrefix` cho phép dùng lại một resultMap con với những nhóm nhãn cột khác nhau. ResultMap con mô tả `id`, `city`, `postal_code`; nơi sử dụng chỉ định tiền tố như `bill_` hoặc `ship_` để MyBatis đọc đúng nhóm cột trong ResultSet.
+`columnPrefix` allows reusing one child resultMap across distinct groups of column labels. The child resultMap describes `id`, `city`, and `postal_code`; each usage specifies a prefix such as `bill_` or `ship_` so MyBatis reads the right group of columns from the ResultSet.
 
-Bài này thuộc chương **resultMap** của module **MYBATIS**. Trọng tâm là phối hợp SQL tự viết, alias, `association`, `collection` và resultMap tái sử dụng để ánh xạ nhất quán về đối tượng Java, đồng thời xử lý quan hệ tùy chọn và kiểm chứng kết quả qua Mapper thật.
+This lesson belongs to the **resultMap** chapter of the **MYBATIS** module. The focus is coordinating hand-written SQL, aliases, `association`, `collection`, and reusable resultMaps to map consistently to Java objects while handling optional relationships and verifying results through a real Mapper.
 
-## 1. Vấn đề: cùng kiểu đối tượng xuất hiện nhiều lần
+## 1. The problem: the same object type appears multiple times
 
-Một đơn hàng có thể có cấu trúc:
+An order can have this structure:
 
 ```text
 PurchaseOrderView
@@ -23,9 +23,9 @@ PurchaseOrderView
     └── postalCode
 ```
 
-Hai thuộc tính địa chỉ cùng dùng `AddressView` nhưng có vai trò khác nhau.
+Both address properties use `AddressView`, yet serve different roles.
 
-SQL không nên trả nhiều cột cùng nhãn mà không phân biệt:
+SQL should not return multiple columns with identical labels without distinguishing them:
 
 ```sql
 SELECT o.id, b.id, b.city, s.id, s.city
@@ -34,9 +34,9 @@ JOIN address b ON b.id = o.billing_address_id
 LEFT JOIN address s ON s.id = o.shipping_address_id;
 ```
 
-Kết quả này có nhiều cột tên `id` và `city`. MyBatis không thể hiểu vai trò nghiệp vụ chỉ từ việc các cột đến từ alias bảng `b` hay `s` nếu ResultSet không cung cấp những nhãn phân biệt phù hợp.
+This result contains multiple columns named `id` and `city`. MyBatis cannot infer business roles solely from table aliases `b` or `s` if the ResultSet fails to supply distinct labels.
 
-Hãy đặt alias rõ ràng:
+Assign clear aliases:
 
 ```text
 order_id
@@ -48,11 +48,11 @@ ship_city
 ship_postal_code
 ```
 
-Sau đó dùng một resultMap địa chỉ chung cho cả hai nhóm.
+Then reuse one shared address resultMap for both groups.
 
-## 2. Cơ chế của `columnPrefix`
+## 2. How `columnPrefix` works
 
-ResultMap con:
+Child resultMap:
 
 ```xml
 <resultMap id="addressResult"
@@ -64,7 +64,7 @@ ResultMap con:
 </resultMap>
 ```
 
-Nơi sử dụng:
+Usage site:
 
 ```xml
 <association property="billingAddress"
@@ -72,19 +72,19 @@ Nơi sử dụng:
              columnPrefix="bill_"/>
 ```
 
-Tên cột hiệu lực:
+Effective column names:
 
-| Tên trong resultMap con | Prefix | Nhãn cột cần có trong ResultSet |
+| Name in child resultMap | Prefix | Column label required in ResultSet |
 | --- | --- | --- |
 | `id` | `bill_` | `bill_id` |
 | `city` | `bill_` | `bill_city` |
 | `postal_code` | `bill_` | `bill_postal_code` |
 
-Đây là thao tác ghép tiền tố với tên cột của mapping con. Prefix không tự thêm dấu gạch dưới. Nếu viết `columnPrefix="bill"`, tên `id` sẽ được ghép thành `billid`, không phải `bill_id`.
+This prepends the prefix to the child mapping's column names. The prefix does not insert an underscore automatically. If you write `columnPrefix="bill"`, `id` becomes `billid`, not `bill_id`.
 
-Cơ chế này áp dụng vào tên cột dùng để đọc kết quả. Nó không đổi tên thuộc tính Java `id` thành `billId`, không đổi SQL và không tự tạo alias bị thiếu.
+This mechanism applies to result-column names when reading results. It does not rename Java property `id` to `billId`, does not alter SQL, and does not generate missing aliases.
 
-## 3. Schema và dữ liệu ví dụ
+## 3. Sample schema and data
 
 ```sql
 CREATE TABLE address (
@@ -126,17 +126,17 @@ INSERT INTO purchase_order (
 VALUES (103, 201, 201);
 ```
 
-Ba đơn hàng có mục đích kiểm tra khác nhau:
+The three orders serve distinct test purposes:
 
-- Đơn `101` có hai địa chỉ khác nhau, giúp phát hiện việc tráo prefix.
-- Đơn `102` không có địa chỉ giao hàng, giúp kiểm tra `LEFT JOIN` và giá trị null.
-- Đơn `103` dùng cùng một địa chỉ cho hai vai trò, giúp xác nhận nội dung đúng mà không phụ thuộc việc hai thuộc tính có cùng tham chiếu Java hay không.
+- Order `101` has two different addresses, helping expose swapped prefixes.
+- Order `102` has no shipping address, testing `LEFT JOIN` and null handling.
+- Order `103` uses the same address for both roles, verifying accurate values without depending on whether the two Java properties share the same object reference.
 
-Các giá trị mã bưu chính ở đây là dữ liệu minh họa cho ánh xạ chuỗi.
+Postal code values here are illustrative string-mapping data.
 
-## 4. Mô hình Java
+## 4. Java models
 
-### 4.1. Địa chỉ dùng chung
+### 4.1. Shared address
 
 ```java
 package com.example.order;
@@ -175,7 +175,7 @@ public class AddressView {
 }
 ```
 
-### 4.2. Đơn hàng chứa hai vai trò
+### 4.2. Order holding both roles
 
 ```java
 package com.example.order;
@@ -214,9 +214,9 @@ public class PurchaseOrderView {
 }
 ```
 
-Ví dụ dùng JavaBean để làm rõ cách gán kết quả. Nếu thay bằng mô hình bất biến hoặc record, cần kiểm tra cơ chế constructor mapping phù hợp; `columnPrefix` không tự quyết định cách tạo mọi loại đối tượng.
+The example uses JavaBeans to clarify result assignment. If switching to immutable models or records, check the appropriate constructor mapping mechanism; `columnPrefix` alone does not decide how every kind of object is instantiated.
 
-## 5. Mapper và XML hoàn chỉnh
+## 5. Complete Mapper and XML
 
 ### 5.1. Interface
 
@@ -280,15 +280,15 @@ public interface PurchaseOrderMapper {
 </mapper>
 ```
 
-Trong ví dụ, `addressResult` chỉ biết cấu trúc địa chỉ. Nó không chứa `bill_` hay `ship_`, nên có thể được dùng cho các vai trò khác khi SQL cung cấp một nhóm nhãn phù hợp.
+In this example, `addressResult` knows only the address structure. It contains neither `bill_` nor `ship_`, so it can be reused for other roles whenever SQL supplies a matching group of labels.
 
-`purchaseOrderResult` quyết định vai trò của từng nhóm cột bằng `property` và `columnPrefix`.
+`purchaseOrderResult` assigns each column group's role via `property` and `columnPrefix`.
 
-Cả hai resultMap đều tắt auto mapping để hợp đồng của ví dụ được thể hiện trực tiếp. Không cần bật chuyển snake case để ánh xạ `postal_code` vào `postalCode` vì cặp tên đã được khai báo tường minh.
+Both resultMaps disable auto-mapping so the example's contract is directly visible. There is no need to enable snake-case conversion to map `postal_code` to `postalCode` because the pair is declared explicitly.
 
-## 6. `notNullColumn` được xét cùng prefix
+## 6. `notNullColumn` is evaluated with the prefix
 
-Địa chỉ giao hàng là quan hệ tùy chọn. Với đơn `102`, các cột phía `s` đều là SQL `NULL`:
+Shipping address is an optional relationship. For order `102`, the `s` columns are all SQL `NULL`:
 
 ```text
 ship_id = NULL
@@ -296,7 +296,7 @@ ship_city = NULL
 ship_postal_code = NULL
 ```
 
-Cấu hình:
+Configuration:
 
 ```xml
 <association property="shippingAddress"
@@ -305,83 +305,83 @@ Cấu hình:
              notNullColumn="id"/>
 ```
 
-dùng tên tương đối `id` trong nhóm đã có prefix. Cột hiện diện hiệu lực là `ship_id`.
+uses the relative name `id` inside the prefixed group. The effective presence column is `ship_id`.
 
-Kết quả mong muốn:
+Expected result:
 
 ```text
 PurchaseOrderView 102
-├── billingAddress = địa chỉ 203
+├── billingAddress = address 203
 └── shippingAddress = null
 ```
 
-Một lỗi dễ gặp là viết:
+A common mistake is writing:
 
 ```xml
 columnPrefix="ship_"
 notNullColumn="ship_id"
 ```
 
-rồi vô tình làm tên được xét có tiền tố lặp lại. Hãy giữ cùng quy ước tên tương đối trong mapping con và điều kiện hiện diện khi có prefix.
+and accidentally double-prefixing the checked name. Maintain the same relative-name convention in both the child mapping and the presence condition when using a prefix.
 
-Chọn cột định danh không null khi có địa chỉ, như `id`. Không dùng một cột nghiệp vụ có thể null như `postal_code` để quyết định toàn bộ địa chỉ có tồn tại hay không.
+Choose an identifier column guaranteed non-null when an address exists, such as `id`. Do not use a nullable business column like `postal_code` to decide whether the entire address exists.
 
-Nếu chỉ đổi SQL `NULL` thành một ID giả bằng `COALESCE`, bạn có thể tạo ra một đối tượng con không tồn tại về mặt nghiệp vụ. Điều kiện hiện diện cần được thiết kế đúng thay vì che dữ liệu thiếu.
+If you replace SQL `NULL` with a fake ID using `COALESCE`, you can create a child object that does not exist in business terms. Design the presence condition properly instead of masking missing data.
 
-## 7. Prefix không phải alias bảng, alias Java hay tên tham số
+## 7. Prefix is not a table alias, Java alias, or parameter name
 
-Có bốn loại tên trong ví dụ:
+There are four kinds of names in the example:
 
-| Loại tên | Ví dụ | Vai trò |
+| Name category | Example | Role |
 | --- | --- | --- |
-| Alias bảng SQL | `b`, `s` | Tham chiếu bảng khi viết SQL |
-| Nhãn cột kết quả | `bill_id`, `ship_id` | Tên mà JDBC cung cấp để đọc kết quả |
-| Thuộc tính Java | `billingAddress`, `shippingAddress` | Vị trí chứa đối tượng con |
-| Tên tham số Mapper | `id` từ `@Param` | Đọc dữ liệu đầu vào cho điều kiện SQL |
+| SQL table alias | `b`, `s` | Referencing tables while writing SQL |
+| Result column label | `bill_id`, `ship_id` | Name provided by JDBC for reading results |
+| Java property | `billingAddress`, `shippingAddress` | Target holding the child object |
+| Mapper parameter name | `id` from `@Param` | Reading input data for SQL conditions |
 
-`columnPrefix="bill_"` không tự hiểu rằng bảng có alias `b`. Chính SQL phải tạo nhãn `bill_id` bằng `b.id AS bill_id`.
+`columnPrefix="bill_"` does not know that the table alias is `b`. SQL itself must produce the `bill_id` label via `b.id AS bill_id`.
 
-Nó cũng không làm placeholder `#{id}` trở thành `#{bill_id}`. Ánh xạ tham số đầu vào và ánh xạ kết quả là hai cơ chế khác nhau.
+Nor does it turn placeholder `#{id}` into `#{bill_id}`. Input parameter binding and result mapping are two distinct mechanisms.
 
-Nếu dự án đổi `useColumnLabel` hoặc dùng driver có quy tắc nhãn đặc biệt, hãy kiểm tra tên mà JDBC thực sự cung cấp. Theo cấu hình thông thường sử dụng nhãn cột, alias SQL là hợp đồng cần giữ nhất quán với resultMap.
+If a project changes `useColumnLabel` or uses a driver with special label rules, verify the names JDBC actually supplies. Under standard label-based configuration, SQL aliases are the contract to keep aligned with resultMap.
 
-## 8. Quy tắc tránh prefix hai lần
+## 8. Rule to avoid double-prefixing
 
-Giữ resultMap con ở dạng tương đối:
+Keep the child resultMap relative:
 
 ```xml
 <result column="postal_code" property="postalCode"/>
 ```
 
-và nơi sử dụng:
+and at the usage site:
 
 ```xml
 columnPrefix="bill_"
 ```
 
-sẽ tìm `bill_postal_code`.
+will look up `bill_postal_code`.
 
-Nếu resultMap con đã viết:
+If the child resultMap already wrote:
 
 ```xml
 <result column="bill_postal_code" property="postalCode"/>
 ```
 
-mà vẫn dùng prefix `bill_`, tên hiệu lực có thể thành `bill_bill_postal_code`, không khớp projection.
+while still applying prefix `bill_`, the effective name becomes `bill_bill_postal_code`, failing to match the projection.
 
-Một quy ước giúp dễ bảo trì:
+A maintainable convention:
 
 ```text
-ResultMap tái sử dụng: tên cột tương đối theo cấu trúc của đối tượng
-Nơi gắn resultMap: prefix theo vai trò trong truy vấn
-SQL: alias kết quả bằng prefix + tên tương đối
+Reusable resultMap: relative column names matching the object's structure
+Attachment site:    prefix matching the role in the query
+SQL:                result aliases combining prefix + relative name
 ```
 
-Tương tự, thống nhất việc prefix có chứa dấu `_`. MyBatis ghép các chuỗi theo cấu hình, không tự sửa một quy ước đặt tên không nhất quán.
+Similarly, stay consistent on whether the prefix includes `_`. MyBatis concatenates strings verbatim as configured and does not fix an inconsistent naming convention.
 
-## 9. Prefix lồng nhau được cộng dồn
+## 9. Nested prefixes stack cumulatively
 
-Giả sử địa chỉ được mở rộng có một đối tượng quốc gia:
+Suppose the address is extended with a country object:
 
 ```text
 PurchaseOrderView
@@ -391,7 +391,7 @@ PurchaseOrderView
         └── name
 ```
 
-Một cấu trúc mapping minh họa:
+An illustrative mapping structure:
 
 ```xml
 <resultMap id="countryResult"
@@ -414,7 +414,7 @@ Một cấu trúc mapping minh họa:
 </resultMap>
 ```
 
-Nếu `addressWithCountryResult` được dùng với prefix `ship_`, các nhãn cần có là:
+If `addressWithCountryResult` is used with prefix `ship_`, the required labels are:
 
 ```text
 ship_id
@@ -423,15 +423,15 @@ ship_country_id
 ship_country_name
 ```
 
-Prefix ngoài `ship_` và prefix trong `country_` được kết hợp theo đường ánh xạ. Ví dụ này giả định các kiểu Java và projection đã được mở rộng tương ứng; nó không áp nguyên vào schema địa chỉ nền chưa có quốc gia.
+The outer prefix `ship_` and inner prefix `country_` combine along the mapping path. This example assumes Java types and the projection have been expanded accordingly; it does not apply directly to the base address schema lacking countries.
 
-Đừng chỉ nhìn prefix gần thuộc tính cuối cùng. Khi chẩn đoán một mapping lồng nhiều cấp, hãy viết toàn bộ chuỗi prefix hiệu lực và đối chiếu với alias SQL.
+Do not look only at the prefix closest to the leaf property. When diagnosing a multi-level nested mapping, write out the full effective prefix chain and compare it with SQL aliases.
 
-## 10. Dùng `columnPrefix` cho `collection`
+## 10. Using `columnPrefix` for `collection`
 
-Cơ chế tái sử dụng cũng phù hợp với phần tử của một collection.
+The same reuse mechanism works for collection elements as well.
 
-Giả sử mô hình đơn hàng được mở rộng có `List<OrderLineView> lines`, mỗi phần tử gồm `id`, `sku`, `quantity`:
+Suppose the order model is extended with `List<OrderLineView> lines`, each element having `id`, `sku`, and `quantity`:
 
 ```xml
 <resultMap id="orderLineResult"
@@ -454,7 +454,7 @@ Giả sử mô hình đơn hàng được mở rộng có `List<OrderLineView> l
 </resultMap>
 ```
 
-SQL tương ứng cần cung cấp:
+The corresponding SQL must provide:
 
 ```text
 order_id
@@ -463,17 +463,17 @@ line_sku
 line_quantity
 ```
 
-Đây là ví dụ mở rộng, giả định có bảng dòng hàng và các JavaBean tương ứng.
+This is an extended example assuming an order-line table and corresponding JavaBeans.
 
-`columnPrefix` chọn nhóm cột cho phần tử. Nó không thay thế `<id>` để nhận diện cha/con, không tự giải quyết nhân bản hàng khi join nhiều collection và không tự phân trang theo đối tượng cha.
+`columnPrefix` selects the column group for the element. It does not replace `<id>` for identifying parents/children, does not resolve row multiplication when joining multiple collections, and does not paginate by parent object.
 
-Nếu nhiều hàng SQL cùng thuộc một đơn hàng, resultMap gốc và con phải khai báo định danh phù hợp để MyBatis xây đúng đồ thị. Kiểm thử cần xác nhận cả số đơn và số dòng bên trong mỗi đơn.
+When multiple SQL rows belong to the same order, root and child resultMaps must declare proper identifiers so MyBatis builds the graph accurately. Tests should verify both order count and line counts inside each order.
 
-## 11. Tái sử dụng resultMap khác tái sử dụng SQL
+## 11. Reusing resultMap vs. reusing SQL
 
-Một resultMap con dùng lại cấu trúc ánh xạ, nhưng câu SQL vẫn phải liệt kê đủ các cột cho mỗi vai trò.
+A child resultMap reuses mapping structure, yet SQL must still list all columns for each role.
 
-Nếu projection lặp nhiều, có thể tách một fragment SQL với các giá trị include do người viết Mapper xác định:
+If projections repeat often, you can extract a SQL fragment with static include properties defined by the Mapper author:
 
 ```xml
 <sql id="addressColumns">
@@ -483,7 +483,7 @@ Nếu projection lặp nhiều, có thể tách một fragment SQL với các gi
 </sql>
 ```
 
-Nơi sử dụng trong một câu SELECT:
+Usage inside a SELECT statement:
 
 ```xml
 SELECT o.id AS order_id,
@@ -500,57 +500,57 @@ JOIN address b ON b.id = o.billing_address_id
 LEFT JOIN address s ON s.id = o.shipping_address_id
 ```
 
-Trong ví dụ, `${tableAlias}` và `${prefix}` là các giá trị tĩnh được khai báo tại `<include>`, dùng để tạo định danh SQL. Không lấy chúng trực tiếp từ đầu vào tùy ý của người dùng. Các giá trị dữ liệu như ID đơn vẫn dùng placeholder `#{id}` tại statement có điều kiện tương ứng.
+In this example, `${tableAlias}` and `${prefix}` are static values declared at `<include>`, used to compose SQL identifiers. Never take them directly from arbitrary user input. Data values like order ID still use the `#{id}` placeholder in the statement's condition.
 
-Hai cơ chế có vai trò riêng:
+The two mechanisms have distinct roles:
 
-| Cơ chế | Tái sử dụng phần nào? |
+| Mechanism | What part is reused? |
 | --- | --- |
-| `<sql>` và `<include>` | Văn bản projection SQL |
-| `resultMap` và `columnPrefix` | Cách đọc projection về đối tượng Java |
+| `<sql>` and `<include>` | SQL projection text |
+| `resultMap` and `columnPrefix` | How projections are read into Java objects |
 
-Có thể dùng một cơ chế mà không cần cơ chế kia. Đừng tách fragment chỉ vì muốn tránh vài dòng dễ đọc nếu việc ghép alias khiến hợp đồng khó theo dõi hơn.
+You can use one mechanism without the other. Do not extract fragments merely to avoid a few readable lines if composing aliases makes the contract harder to follow.
 
-## 12. Những điều `columnPrefix` không tự làm
+## 12. What `columnPrefix` does NOT do automatically
 
-### Không sinh SQL JOIN
+### Does not generate SQL JOINs
 
-Prefix không thêm bảng hoặc điều kiện join. Nếu SQL không trả thông tin địa chỉ giao hàng, resultMap không tự truy vấn bổ sung nhờ prefix.
+A prefix does not add tables or join conditions. If SQL does not return shipping address data, the resultMap will not issue extra queries because of the prefix.
 
-### Không chuyển nested result thành nested select
+### Does not turn nested result into nested select
 
-`association` hoặc `collection` dùng `select="..."` là cách gọi statement khác, với `column` dùng truyền dữ liệu từ hàng cha. `columnPrefix` trong mô hình tái sử dụng mapping của kết quả JOIN không tự trở thành bộ tham số cho truy vấn con.
+`association` or `collection` using `select="..."` invokes another statement, with `column` passing data from the parent row. `columnPrefix` in the JOIN-result mapping reuse model does not become a parameter bundle for a child query.
 
-### Không thay đổi cơ chế chuyển kiểu
+### Does not alter type conversion
 
-Nhãn `bill_postal_code` có thể được đọc vào `postalCode`, nhưng kiểu JDBC và kiểu Java vẫn phải phù hợp. Với một trường có `TypeHandler`, handler cần dùng tên/vị trí cột được MyBatis truyền vào thay vì hard-code một nhãn chỉ đúng cho một prefix.
+The `bill_postal_code` label can be read into `postalCode`, yet JDBC and Java types must still match. For a field with a `TypeHandler`, the handler must use the column name/index passed by MyBatis rather than hard-coding a label valid for only one prefix.
 
-### Không quyết định quan hệ có bao nhiêu phần tử
+### Does not determine relationship cardinality
 
-Dùng `association` cho một quan hệ mà SQL thực tế trả nhiều giá trị không trở thành một thiết kế đúng chỉ nhờ prefix. Hãy mô tả đúng quan hệ và chọn `collection` khi cần tập phần tử.
+Using `association` for a relationship where SQL actually returns multiple rows does not become a valid design just via a prefix. Model the true cardinality and pick `collection` when multiple elements are needed.
 
-### Không bảo đảm hiệu năng
+### Does not guarantee performance
 
-Một truy vấn JOIN có nhiều vai trò hoặc nhiều collection vẫn có thể tạo nhiều hàng, lặp nhiều dữ liệu và cần chỉ mục phù hợp. Prefix làm rõ ánh xạ, không giảm số hàng mà cơ sở dữ liệu phải xử lý.
+A JOIN query with multiple roles or multiple collections can still produce many rows, repeat data, and require proper indexes. Prefixes clarify mapping; they do not reduce the rows the database has to process.
 
-## 13. Prefix và kế thừa resultMap là hai ý tưởng khác nhau
+## 13. Prefix and resultMap inheritance are two different ideas
 
-`extends` trên resultMap cho phép kế thừa các khai báo ánh xạ để tạo một mapping khác.
+`extends` on a resultMap inherits mapping declarations to form a different mapping.
 
-`columnPrefix` cho phép cùng một mapping được đặt vào một nhóm nhãn cột theo vai trò.
+`columnPrefix` lets the exact same mapping be placed over a role-scoped group of column labels.
 
-Ví dụ:
+For example:
 
-- Một mapping địa chỉ cơ bản và một mapping địa chỉ mở rộng thêm thông tin quốc gia: có thể xem xét quan hệ kế thừa hoặc composition phù hợp.
-- Cùng một địa chỉ xuất hiện ở vai trò thanh toán và giao hàng: prefix thường mô tả đúng khác biệt về vị trí trong projection.
+- A base address mapping and an extended address mapping adding country details: consider inheritance or appropriate composition.
+- The same address appearing in billing and shipping roles: prefixes usually capture the positional difference in the projection cleanly.
 
-Không cần tạo hai resultMap gần như giống nhau chỉ để đổi mọi cột `id` thành `bill_id` và `ship_id`, nếu prefix đã thể hiện đủ sự khác biệt.
+There is no need to create two nearly identical resultMaps just to rename every `id` column to `bill_id` and `ship_id` when prefixes express that difference.
 
-Ngược lại, nếu hai vai trò có cấu trúc hoặc chính sách chuyển đổi khác nhau, việc cố dùng một resultMap chung có thể che mất khác biệt quan trọng. Tái sử dụng nên dựa trên hợp đồng giống nhau, không chỉ dựa trên tên lớp Java.
+Conversely, if two roles have different structures or conversion policies, forcing a shared resultMap can hide important differences. Reuse should rest on shared contracts, not merely on matching Java class names.
 
-## 14. Kiểm thử để phát hiện tráo vai trò và thiếu cột
+## 14. Testing to catch swapped roles and missing columns
 
-Với fixture nền, phần xác nhận JUnit có thể là:
+With the base fixture, JUnit assertions can look like:
 
 ```java
 PurchaseOrderView order = mapper.findById(101L);
@@ -574,65 +574,65 @@ assertEquals(Long.valueOf(203L), noShipping.getBillingAddress().getId());
 assertNull(noShipping.getShippingAddress());
 ```
 
-Đoạn này cần Mapper thật, fixture, JUnit và vòng đời `SqlSession` hoặc ngữ cảnh Spring của bộ kiểm thử.
+This requires a real Mapper, fixture, JUnit, and the test suite's `SqlSession` lifecycle or Spring context.
 
-Ca `101` có các giá trị khác nhau giữa hai địa chỉ. Nếu cả hai vai trò cùng dùng một địa chỉ trong mọi fixture, việc tráo `bill_` và `ship_` có thể không bị phát hiện.
+Case `101` has different values between the two addresses. If both roles shared the same address across every fixture, swapped `bill_` and `ship_` prefixes could go undetected.
 
-Với đơn `103`, hãy xác nhận cả hai vai trò có nội dung địa chỉ `201`. Không cần dùng `assertSame` hoặc `assertNotSame` nếu hợp đồng nghiệp vụ không quy định danh tính tham chiếu Java giữa chúng.
+For order `103`, verify both roles contain address `201`'s content. Do not rely on `assertSame` or `assertNotSame` unless the business contract mandates Java reference identity between them.
 
-Các ca nên thêm khi mô hình mở rộng:
+Cases to add as the model expands:
 
-- Một cột nghiệp vụ con nullable, nhưng đối tượng con vẫn hiện diện nhờ ID.
-- Prefix lồng hai cấp, xác nhận nhãn đầy đủ được ánh xạ đúng.
-- Collection có nhiều phần tử và cha không có phần tử.
-- Một query khác dùng lại `addressResult` với một prefix khác.
-- Khi đổi tên trường trong resultMap chung, tất cả projection dùng nó còn cung cấp đúng alias.
+- A nullable child business column while the child object remains present due to its ID.
+- Two-level nested prefixes confirming full labels map properly.
+- Collections with multiple elements and a parent with zero elements.
+- Another query reusing `addressResult` with a different prefix.
+- After renaming a field in a shared resultMap, all projections using it still supply matching aliases.
 
-Mock Mapper không kiểm chứng được các phép ghép prefix. Kiểm thử tích hợp phải đi qua SQL, JDBC và resultMap thực tế.
+Mocking a Mapper cannot verify prefix concatenation. Integration tests must pass through real SQL, JDBC, and resultMaps.
 
-## 15. Chẩn đoán các lỗi thường gặp
+## 15. Diagnosing common errors
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Mọi thuộc tính địa chỉ đều null | Prefix hiệu lực có khớp nhãn SQL không, association có vượt điều kiện hiện diện không? |
-| ID đúng nhưng một trường khác null | SQL có đủ alias, tên tương đối trong mapping con và kiểu dữ liệu |
-| Tìm nhãn có tiền tố lặp | Đã ghi prefix cả trong resultMap con lẫn nơi tham chiếu |
-| Địa chỉ giao hàng nhận dữ liệu thanh toán | Association gắn sai prefix hoặc SQL đặt nhầm alias nguồn |
-| Quan hệ tùy chọn thành đối tượng giả | `notNullColumn`, giá trị thay thế trong SQL và điều kiện JOIN |
-| Mapping lồng sâu bị sai | Cần cộng toàn bộ prefix ngoài và trong |
-| Thay resultMap chung làm hỏng nhiều query | Các projection đang dùng chung chưa được cập nhật đồng bộ |
-| SQL báo lỗi tên bảng/cột | Prefix không sửa SQL; kiểm tra alias và định danh SQL thật |
+| All address properties are null | Does the effective prefix match SQL labels; does association pass the presence condition |
+| ID is correct but another field is null | Does SQL have all aliases; check relative names in child mapping and data types |
+| Looks up double-prefixed label | Prefix written both in the child resultMap and at the reference site |
+| Shipping address receives billing data | Association assigned wrong prefix or SQL aliased the wrong source table |
+| Optional relationship turns into a bogus object | Check `notNullColumn`, fallback values in SQL, and JOIN conditions |
+| Deeply nested mapping fails | Combine both outer and inner prefixes |
+| Changing shared resultMap breaks several queries | Sharing projections were not updated in sync |
+| SQL reports unknown table/column error | Prefix does not rewrite SQL; check real SQL aliases and identifiers |
 
-Một cách chẩn đoán đơn giản là viết bảng ánh xạ trước khi sửa:
+A simple diagnostic method is writing out a mapping table before making edits:
 
 ```text
-property Java       resultMap con      prefix       nhãn JDBC kỳ vọng
-billingAddress.id   id                 bill_        bill_id
-shippingAddress.id  id                 ship_        ship_id
-shippingAddress.city city              ship_        ship_city
+Java property        child resultMap    prefix       expected JDBC label
+billingAddress.id    id                 bill_        bill_id
+shippingAddress.id   id                 ship_        ship_id
+shippingAddress.city city               ship_        ship_city
 ```
 
-Sau đó so với projection hoặc metadata ResultSet thực tế. Đừng sửa ngẫu nhiên `mapUnderscoreToCamelCase`, cache hoặc tên biến `@Param` khi lỗi nằm ở một alias cột kết quả.
+Then compare against the actual projection or ResultSet metadata. Do not randomly tweak `mapUnderscoreToCamelCase`, caching, or `@Param` variable names when the error is a result column alias.
 
-## 16. Bài thực hành
+## 16. Practice exercises
 
-1. Tạo schema, dữ liệu và hai JavaBean trong bài.
-2. Viết một resultMap địa chỉ dùng tên cột tương đối.
-3. Dùng nó cho `billingAddress` và `shippingAddress` với hai prefix.
-4. Xác nhận đơn có hai địa chỉ khác nhau được ánh xạ đúng từng vai trò.
-5. Xác nhận đơn không có địa chỉ giao hàng nhận `shippingAddress = null`.
-6. Thử cố ý bỏ dấu `_` trong một prefix, quan sát tên cột kỳ vọng và giải thích lỗi.
-7. Mở rộng một query khác dùng lại resultMap địa chỉ, giữ projection theo cùng hợp đồng.
-8. Nếu cần quan hệ lồng sâu hoặc collection, viết trước bảng prefix hiệu lực rồi mới viết SQL.
+1. Create the schema, data, and both JavaBeans from this lesson.
+2. Write an address resultMap using relative column names.
+3. Use it for `billingAddress` and `shippingAddress` with two prefixes.
+4. Verify an order with two different addresses maps each role accurately.
+5. Verify an order without a shipping address receives `shippingAddress = null`.
+6. Intentionally omit `_` from one prefix, observe the expected column name, and explain the error.
+7. Extend another query reusing the address resultMap, keeping its projection aligned with the same contract.
+8. If deep nesting or collections are needed, write out the effective prefix table first before writing SQL.
 
-Bạn hoàn thành bài khi có thể xác định chính xác nhãn cột mà MyBatis sẽ đọc từ một mapping con, kể cả khi có nhiều cấp prefix.
+You have completed the lesson when you can determine the exact column label MyBatis will read from a child mapping, even across multiple prefix levels.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key takeaways
 
-- `columnPrefix` ghép tiền tố vào tên cột của mapping con để dùng lại resultMap trong kết quả JOIN.
-- ResultMap tái sử dụng nên giữ tên cột tương đối; SQL cung cấp alias theo từng vai trò.
-- Prefix không tự thêm dấu `_`, không đổi tên thuộc tính Java và không viết lại SQL.
-- `notNullColumn` được xét cùng prefix; hãy chọn cột hiện diện đáng tin cậy.
-- Prefix lồng nhau được cộng dồn theo đường ánh xạ.
-- Cùng cơ chế có thể dùng với `association` và `collection`, nhưng định danh và cấu trúc quan hệ vẫn cần đúng.
-- Kiểm thử phải dùng dữ liệu khác nhau giữa các vai trò để phát hiện việc tráo nhóm cột.
+- `columnPrefix` prepends a prefix to child mapping column names to reuse resultMaps in JOIN results.
+- Reusable resultMaps should keep relative column names; SQL supplies role-specific aliases.
+- Prefixes do not add `_` automatically, do not rename Java properties, and do not rewrite SQL.
+- `notNullColumn` is evaluated with the prefix; choose a reliable presence column.
+- Nested prefixes stack cumulatively along the mapping path.
+- The same mechanism works with both `association` and `collection`, though identifiers and relationship structure must still be right.
+- Tests must use distinct data across roles to catch swapped column groups.

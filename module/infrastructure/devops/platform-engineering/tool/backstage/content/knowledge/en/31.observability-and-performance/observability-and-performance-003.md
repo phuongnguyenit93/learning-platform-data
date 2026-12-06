@@ -1,60 +1,60 @@
-# Tích hợp metrics hoặc tracing qua cơ chế hỗ trợ của phiên bản
+# Integrating Metrics or Tracing via Version-Supported Mechanisms
 
-Trong module `DEVOPS_BACKSTAGE`, portal là một ứng dụng phân tán gồm frontend, backend, Catalog, TechDocs, identity provider và nhiều plugin tích hợp với hệ thống bên ngoài. Khi portal chậm hoặc một plugin lỗi, chỉ xem log ứng dụng thường không đủ để xác định request bị chậm ở frontend, Backstage backend, database, Kubernetes API hay dịch vụ CI/CD. Metrics cho biết xu hướng và mức độ ảnh hưởng; tracing cho thấy đường đi của một request qua các thành phần.
+In the `DEVOPS_BACKSTAGE` module, the portal is a distributed application comprising a frontend, backend, Catalog, TechDocs, identity provider, and numerous plugins integrated with external systems. When the portal is slow or a plugin fails, looking solely at application logs is often insufficient to determine whether a request is slow in the frontend, Backstage backend, database, Kubernetes API, or CI/CD service. Metrics reveal trends and blast radius; tracing shows a request's path across components.
 
-Bài học này hướng dẫn lựa chọn cách tích hợp observability phù hợp với phiên bản Backstage đang chạy. Trọng tâm là sử dụng cơ chế telemetry được phiên bản hoặc runtime hỗ trợ, ưu tiên OpenTelemetry cho metrics và distributed tracing, xuất dữ liệu qua OpenTelemetry Collector và kết nối với hệ thống quan sát hiện có. Bài cũng trình bày cách đo các luồng Catalog/TechDocs/plugin, đặt dashboard và alert, kiểm tra hiệu năng, bảo vệ dữ liệu telemetry và xác minh integration sau khi triển khai.
+This lesson guides you on selecting an observability integration approach suited to your running Backstage version. The focus is on using telemetry mechanisms supported by the version or runtime, prioritizing OpenTelemetry for metrics and distributed tracing, exporting data via OpenTelemetry Collector, and connecting to existing observability backends. It also covers measuring Catalog/TechDocs/plugin flows, building dashboards and alerts, testing performance, protecting telemetry data, and verifying the integration after deployment.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt metrics, traces và logs, hiểu mỗi loại trả lời câu hỏi nào.
-- Kiểm tra phiên bản Backstage, Node.js và package để chọn cơ chế telemetry tương thích.
-- Phân biệt API/service observability do phiên bản Backstage cung cấp với instrumentation ở runtime.
-- Tích hợp OpenTelemetry SDK vào Backstage backend theo cách khởi tạo trước khi tải ứng dụng.
-- Xuất metrics và traces qua OTLP tới OpenTelemetry Collector.
-- Tạo metric và span tùy chỉnh cho plugin mà không phụ thuộc implementation nội bộ.
-- Đo request rate, error rate, latency, Catalog processing, TechDocs và dependency calls.
-- Xây dashboard, SLI/SLO và alert có ngưỡng phù hợp.
-- Kiểm thử sampling, context propagation, shutdown flush và bảo vệ dữ liệu nhạy cảm.
+- Distinguish metrics, traces, and logs, and understand what questions each answers.
+- Inspect Backstage, Node.js, and package versions to select compatible telemetry mechanisms.
+- Distinguish observability APIs/services provided by a Backstage release from runtime-level instrumentation.
+- Integrate the OpenTelemetry SDK into the Backstage backend using pre-load initialization before loading the application.
+- Export metrics and traces via OTLP to an OpenTelemetry Collector.
+- Create custom metrics and spans for plugins without depending on internal implementations.
+- Measure request rate, error rate, latency, Catalog processing, TechDocs, and dependency calls.
+- Build dashboards, SLIs/SLOs, and alerts with appropriate thresholds.
+- Test sampling, context propagation, shutdown flush, and protection of sensitive data.
 
-## 2. Metrics, tracing và logs bổ sung cho nhau
+## 2. How Metrics, Tracing, and Logs Complement Each Other
 
-| Loại telemetry | Câu hỏi chính | Ví dụ trong Backstage |
+| Telemetry type | Primary question | Example in Backstage |
 |---|---|---|
-| Metrics | Sự cố xảy ra thường xuyên đến mức nào? Xu hướng đang tăng hay giảm? | Request rate, p95 latency, 5xx rate, event loop lag, Catalog refresh failures |
-| Traces | Một request cụ thể đã đi qua những thành phần nào và chậm ở đâu? | Browser → Backstage backend → Catalog service → database hoặc Kubernetes API |
-| Logs | Điều gì đã xảy ra tại một thời điểm cụ thể? | Plugin timeout, Catalog processing error, permission denial, TechDocs publish failure |
+| Metrics | How often does an issue happen? Is the trend rising or falling? | Request rate, p95 latency, 5xx rate, event loop lag, Catalog refresh failures |
+| Traces | Which components did a specific request traverse and where was it slow? | Browser → Backstage backend → Catalog service → database or Kubernetes API |
+| Logs | What happened at a specific moment in time? | Plugin timeout, Catalog processing error, permission denial, TechDocs publish failure |
 
-Metrics thích hợp cho dashboard và alert vì có thể tổng hợp theo thời gian. Traces giúp phân rã latency theo từng span. Logs cung cấp chi tiết sự kiện và thông báo lỗi. Khi có thể, liên kết log với `trace_id` và `span_id` để chuyển từ một spike trên dashboard sang request cụ thể.
+Metrics are suited for dashboards and alerting because they aggregate over time. Traces break latency down span by span. Logs provide event details and error messages. Whenever possible, correlate logs with `trace_id` and `span_id` to pivot from a dashboard spike to a specific request.
 
-### 2.1. Các tín hiệu quan trọng của Developer Portal
+### 2.1. Key Signals for a Developer Portal
 
-- **Availability:** tỷ lệ request thành công tới backend và các route quan trọng.
-- **Latency:** thời gian xử lý request, p50/p95/p99 và thời gian phụ thuộc bên ngoài.
-- **Traffic:** request/second, số session hoặc lượng tác vụ theo plugin.
-- **Errors:** HTTP 4xx/5xx, timeout, exception frontend và lỗi background task.
-- **Saturation:** CPU, memory, event loop delay, database pool, queue và connection limit.
-- **Freshness:** độ trễ Catalog refresh, TechDocs build/publish và đồng bộ dữ liệu từ provider.
+- **Availability:** percentage of successful requests to the backend and critical routes.
+- **Latency:** request processing duration, p50/p95/p99, and external dependency duration.
+- **Traffic:** requests/second, session counts, or task volume by plugin.
+- **Errors:** HTTP 4xx/5xx, timeouts, frontend exceptions, and background task failures.
+- **Saturation:** CPU, memory, event loop delay, database pools, queues, and connection limits.
+- **Freshness:** Catalog refresh lag, TechDocs build/publish lag, and data synchronization from providers.
 
-Không dùng một chỉ số “portal healthy” duy nhất để thay thế các tín hiệu này. Backend có thể trả 200 nhưng Catalog data đã stale; trang có thể render nhưng một plugin quan trọng liên tục timeout.
+Do not use a single "portal healthy" indicator to replace these signals. The backend may return 200 while Catalog data is stale; pages may render while a critical plugin continuously times out.
 
-## 3. Xác định cơ chế observability được phiên bản hỗ trợ
+## 3. Identifying Version-Supported Observability Mechanisms
 
-Backstage được phát hành qua nhiều package và có thay đổi theo thời gian ở backend system, plugin API, frontend system và cấu hình. Không giả định mọi phiên bản đều có cùng một metrics service hoặc tracing API tích hợp sẵn. Trước khi chọn cách làm, xác minh đúng phiên bản của ứng dụng và package.
+Backstage is distributed across many packages and evolves over time in its backend system, plugin APIs, frontend system, and configuration. Do not assume every version exposes the same built-in metrics service or tracing API. Before choosing an approach, verify the exact versions of your application and packages.
 
-### 3.1. Kiểm kê phiên bản
+### 3.1. Version Inventory
 
-Trong repository Backstage, ghi nhận:
+In your Backstage repository, record:
 
-- Version của Backstage app, backend và package `@backstage/*` liên quan.
-- Node.js version và cách khởi động backend trong container/CI.
-- Backend system đang dùng và cách đăng ký plugin.
-- Các package observability/OpenTelemetry đã có trong dependency tree.
-- Cơ chế logging, health checks, metrics endpoint hoặc tracing hiện tại của tổ chức.
-- Runtime hỗ trợ Node preload bằng `--import` hay cơ chế bootstrap tương ứng.
+- Versions of the Backstage app, backend, and relevant `@backstage/*` packages.
+- Node.js version and how the backend is started in containers/CI.
+- Which backend system is in use and how plugins are registered.
+- Any observability/OpenTelemetry packages already present in the dependency tree.
+- Your organization's current logging, health check, metrics endpoint, or tracing setup.
+- Whether the runtime supports Node preloading via `--import` or an equivalent bootstrap mechanism.
 
-Ví dụ lệnh kiểm tra dependency:
+Example dependency inspection commands:
 
 ```bash
 node --version
@@ -65,34 +65,34 @@ yarn why @opentelemetry/api
 yarn why @opentelemetry/sdk-node
 ```
 
-Nếu workspace dùng npm hoặc pnpm, dùng lệnh tương ứng. Xem `package.json`, lockfile và release notes của đúng version; không nâng một package OpenTelemetry riêng lẻ lên major khác với các package cùng bộ.
+If the workspace uses npm or pnpm, run the equivalent commands. Check `package.json`, the lockfile, and release notes for your exact version; do not upgrade a single OpenTelemetry package to a different major version from the rest of its suite.
 
-### 3.2. Chọn đường tích hợp
+### 3.2. Choosing an Integration Path
 
-| Đường tích hợp | Khi nên dùng | Việc cần xác minh |
+| Integration path | When to use | What to verify |
 |---|---|---|
-| Cơ chế telemetry được Backstage distribution/version cung cấp | Tổ chức đang dùng bản Backstage hoặc nền tảng nội bộ có hướng dẫn metrics/tracing chính thức | API/config schema, mức ổn định, exporter và compatibility của đúng release |
-| OpenTelemetry SDK tại Node runtime | Backend chạy Node.js và cần instrument HTTP, database hoặc dependency call | Node version, preload order, package compatibility và OTLP endpoint |
-| OpenTelemetry API trong plugin nội bộ | Cần metric/span nghiệp vụ cho thao tác của plugin | SDK/provider đã được khởi tạo; API import là public package export |
-| Instrumentation tại ingress/service mesh | Cần đo traffic mạng mà không sửa ứng dụng | Khả năng gắn trace context, giới hạn quan sát và thiếu business span |
+| Telemetry mechanism provided by your Backstage distribution/version | Your organization runs a Backstage version or internal platform with official metrics/tracing guidance | API/config schema, stability level, exporters, and compatibility for that exact release |
+| OpenTelemetry SDK at Node runtime | Backend runs on Node.js and needs HTTP, database, or dependency call instrumentation | Node version, preload order, package compatibility, and OTLP endpoint |
+| OpenTelemetry API in internal plugins | Business metrics/spans are needed for plugin operations | SDK/provider is initialized; API imports are public package exports |
+| Instrumentation at ingress/service mesh | Network traffic measurement is needed without modifying the app | Trace context attachment capability, visibility limits, and lack of business spans |
 
-Nếu phiên bản có cơ chế observability chính thức, ưu tiên cách đó và theo migration guide. Nếu không, có thể instrument Node backend bằng OpenTelemetry runtime. Không tự tạo một `coreServices.metrics`, `coreServices.tracing` hoặc import module private khi package/version không công bố API đó.
+If your version provides an official observability mechanism, prefer it and follow its migration guide. Otherwise, you can instrument the Node backend using the OpenTelemetry runtime. Do not invent a `coreServices.metrics` or `coreServices.tracing` or import private modules when your package/version does not publish those APIs.
 
-### 3.3. Kiểm tra API trước khi dùng
+### 3.3. Checking APIs Before Use
 
-Với mọi package hoặc service API được đề xuất:
+For any proposed package or service API:
 
-1. Kiểm tra package version trong lockfile.
-2. Đọc tài liệu/release notes của đúng version.
-3. Xác minh API nằm trong package exports công khai.
-4. Kiểm tra API stability/deprecation và peer dependencies.
-5. Viết một thử nghiệm nhỏ trên staging trước khi đưa vào plugin dùng chung.
+1. Check the package version in the lockfile.
+2. Read the documentation/release notes for that exact version.
+3. Verify the API is part of the public package exports.
+4. Check API stability/deprecation and peer dependencies.
+5. Write a small test in staging before adopting it in shared plugins.
 
-Tên config key, backend extension và package exports có thể thay đổi giữa các release. Đừng copy một cấu hình từ Backstage version khác rồi coi là contract ổn định.
+Config key names, backend extensions, and package exports can change between releases. Do not copy a configuration from another Backstage version and assume it is a stable contract.
 
-## 4. Kiến trúc OpenTelemetry tham khảo
+## 4. Reference OpenTelemetry Architecture
 
-Một kiến trúc phổ biến cho Backstage backend:
+A common architecture for the Backstage backend:
 
 ```mermaid
 flowchart LR
@@ -108,24 +108,24 @@ flowchart LR
     J --> K[Log backend]
 ```
 
-Luồng chính:
+Primary flow:
 
-1. SDK khởi tạo provider cho metrics và traces trong process Node.
-2. Instrumentation thu thập HTTP/database/dependency spans; plugin có thể thêm metric/span nghiệp vụ.
-3. SDK export telemetry bằng OTLP.
-4. OpenTelemetry Collector nhận, batch, xử lý và chuyển tiếp dữ liệu.
-5. Metrics backend lưu time series; tracing backend lưu trace; log backend lưu log có thể liên kết trace.
-6. Dashboard và alert dùng metrics; điều tra chi tiết dùng trace và logs.
+1. The SDK initializes providers for metrics and traces inside the Node process.
+2. Instrumentation captures HTTP/database/dependency spans; plugins can add business metrics/spans.
+3. The SDK exports telemetry via OTLP.
+4. The OpenTelemetry Collector receives, batches, processes, and forwards data.
+5. The metrics backend stores time series; the tracing backend stores traces; the log backend stores logs that can be linked to traces.
+6. Dashboards and alerts consume metrics; detailed investigation uses traces and logs.
 
-Collector tạo một ranh giới vận hành hữu ích: ứng dụng chỉ cần biết OTLP endpoint; cấu hình sampling, routing, batching và exporter có thể quản lý tập trung. Không để mỗi plugin tự gửi trực tiếp tới một vendor khác nhau nếu tổ chức đã có telemetry gateway.
+The Collector establishes a useful operational boundary: the application only needs to know the OTLP endpoint; sampling, routing, batching, and exporter configuration can be managed centrally. Do not have each plugin send directly to a different vendor if your organization already operates a telemetry gateway.
 
-## 5. Tích hợp OpenTelemetry vào Backstage backend
+## 5. Integrating OpenTelemetry into the Backstage Backend
 
-Ví dụ dưới đây minh họa Node.js backend dùng OpenTelemetry SDK và OTLP. Đây là cách tích hợp ở runtime, không phải một Backstage core API có sẵn trong mọi phiên bản.
+The example below illustrates a Node.js backend using the OpenTelemetry SDK and OTLP. This is a runtime integration approach, not a built-in Backstage core API present in every version.
 
-### 5.1. Cài package tương thích
+### 5.1. Installing Compatible Packages
 
-Một bộ package thường dùng:
+A commonly used package set:
 
 ```bash
 yarn --cwd packages/backend add \
@@ -137,11 +137,11 @@ yarn --cwd packages/backend add \
   @opentelemetry/sdk-metrics
 ```
 
-Các package phải dùng version tương thích với nhau và với Node.js runtime. Pin version trong manifest/lockfile, kiểm tra peer dependencies và test trên đúng Node image production. Nếu Backstage distribution đã tích hợp OpenTelemetry, không cài thêm SDK thứ hai trong cùng process; hai provider competing có thể làm metric/span không được export như mong đợi.
+Packages must use versions compatible with one another and with the Node.js runtime. Pin versions in the manifest/lockfile, check peer dependencies, and test on the exact production Node image. If your Backstage distribution already integrates OpenTelemetry, do not install a second SDK in the same process; two competing providers can prevent metrics/spans from exporting as expected.
 
-### 5.2. Tạo bootstrap file
+### 5.2. Creating a Bootstrap File
 
-Tạo file runtime `otel-bootstrap.mjs` trong backend package hoặc đường dẫn được đóng gói vào container:
+Create a runtime file `otel-bootstrap.mjs` in the backend package or at a path packaged into the container:
 
 ```javascript
 import { NodeSDK } from '@opentelemetry/sdk-node';
@@ -179,22 +179,22 @@ process.once('SIGTERM', () => void shutdownTelemetry());
 process.once('SIGINT', () => void shutdownTelemetry());
 ```
 
-Đoạn code giả định package versions hỗ trợ các exports đã import. Nếu phiên bản SDK có API khác, dùng tài liệu package và ví dụ tương ứng; không sửa bằng cách import file nội bộ. Có thể bật/tắt từng instrumentation theo nhu cầu để giảm overhead và tránh thu thập dữ liệu không cần thiết.
+This code assumes the package versions support the imported exports. If your SDK version has a different API, consult the package documentation and matching examples; do not work around it by importing internal files. You can toggle individual instrumentations as needed to reduce overhead and avoid collecting unnecessary data.
 
-### 5.3. Khởi tạo instrumentation trước ứng dụng
+### 5.3. Initializing Instrumentation Before the Application
 
-Auto-instrumentation cần được đăng ký trước khi các thư viện HTTP/database được tải để có thể patch đúng module. Cách ít xâm lấn là dùng Node preload nếu Node version/runtime hỗ trợ:
+Auto-instrumentation must be registered before HTTP/database libraries are loaded so it can patch the modules properly. A low-intrusion approach is Node preloading if your Node version/runtime supports it:
 
 ```bash
 export NODE_OPTIONS="--import=/app/otel-bootstrap.mjs"
-# Sau đó chạy lệnh start backend hiện có của image/workspace.
+# Then run the image/workspace's existing backend start command.
 ```
 
-Trong container production, cấu hình `NODE_OPTIONS` ở deployment environment hoặc entrypoint; đường dẫn phải tồn tại trong image. Xác minh `node --help` của runtime hỗ trợ `--import`. Nếu Backstage launcher của tổ chức có bootstrap hook chính thức, ưu tiên hook được tài liệu hóa. Không đặt telemetry bootstrap sau khi backend đã import plugin modules.
+In production containers, configure `NODE_OPTIONS` in the deployment environment or entrypoint; the path must exist inside the image. Verify `node --help` in the runtime supports `--import`. If your organization's Backstage launcher provides an official bootstrap hook, prefer the documented hook. Never place the telemetry bootstrap after the backend has already imported plugin modules.
 
-### 5.4. Cấu hình service identity và OTLP endpoint
+### 5.4. Configuring Service Identity and the OTLP Endpoint
 
-Ví dụ environment variables:
+Example environment variables:
 
 ```bash
 OTEL_SERVICE_NAME=backstage-backend
@@ -205,13 +205,13 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.10
 ```
 
-Giá trị version chỉ là ví dụ. `OTEL_SERVICE_NAME` nên ổn định giữa các replica của cùng service; `service.version` thay đổi theo release. Không đưa token vào resource attributes. Nếu Collector yêu cầu authentication hoặc TLS, cấu hình header/CA/credential theo môi trường và secret manager; không chuyển OTLP qua mạng không tin cậy dưới dạng plaintext.
+The version value is only an example. `OTEL_SERVICE_NAME` should remain stable across replicas of the same service; `service.version` changes with each release. Never put tokens into resource attributes. If the Collector requires authentication or TLS, configure headers/CA/credentials per environment via your secret manager; do not transmit OTLP in plaintext over untrusted networks.
 
-Sampling 10% là ví dụ cho traffic bình thường. Chọn tỷ lệ dựa trên throughput, chi phí và yêu cầu điều tra. Head sampling có thể bỏ qua trace lỗi trước khi biết kết quả; nếu cần giữ trace lỗi, cân nhắc tail sampling tại Collector và kiểm thử memory/capacity của collector.
+A 10% sampling rate is an example for normal traffic. Choose a ratio based on throughput, cost, and investigation needs. Head sampling can drop error traces before the outcome is known; if retaining error traces is required, consider tail sampling at the Collector and test Collector memory/capacity.
 
-## 6. Cấu hình OpenTelemetry Collector
+## 6. Configuring the OpenTelemetry Collector
 
-Collector nhận OTLP, batch dữ liệu và chuyển traces tới trace backend, metrics tới Prometheus exporter. Ví dụ cấu hình khái niệm:
+The Collector receives OTLP, batches data, and forwards traces to the trace backend and metrics to a Prometheus exporter. Conceptual configuration example:
 
 ```yaml
 receivers:
@@ -245,9 +245,9 @@ service:
       exporters: [otlp/tempo]
 ```
 
-Endpoint và TLS CA phải khớp trace backend thật. Collector component names và cấu hình có thể thay đổi theo bản phát hành Collector; validate config bằng binary/container đúng version trước khi deploy. Trong production, bổ sung memory limiter, retry/queue phù hợp, health check, resource limits và bảo vệ endpoint receiver khỏi truy cập ngoài phạm vi.
+Endpoints and TLS CAs must match the actual trace backend. Collector component names and configuration can change across Collector releases; validate the config with the exact binary/container version before deploying. In production, add a memory limiter, appropriate retry/queue settings, health checks, resource limits, and network protections so the receiver endpoint cannot be accessed outside its intended scope.
 
-Prometheus có thể scrape endpoint exporter của Collector:
+Prometheus can scrape the Collector's exporter endpoint:
 
 ```yaml
 scrape_configs:
@@ -256,15 +256,15 @@ scrape_configs:
       - targets: ['otel-collector.observability.svc:9464']
 ```
 
-Endpoint scrape chỉ nên được mở trong mạng observability được kiểm soát. Không expose receiver/metrics port ra Internet.
+The scrape endpoint should only be exposed inside a controlled observability network. Never expose receiver/metrics ports to the Internet.
 
-## 7. Tạo metrics tùy chỉnh cho Backstage plugin
+## 7. Creating Custom Metrics for Backstage Plugins
 
-Auto-instrumentation đo hoạt động hạ tầng và thư viện phổ biến. Plugin nghiệp vụ vẫn cần metric có ý nghĩa với người vận hành, ví dụ số lần lookup entity hoặc thời gian đồng bộ dữ liệu từ provider.
+Auto-instrumentation measures infrastructure and common library activity. Business plugins still need metrics meaningful to operators, such as entity lookup counts or provider sync durations.
 
-### 7.1. Counter và histogram
+### 7.1. Counters and Histograms
 
-Ví dụ dùng OpenTelemetry API trong backend plugin:
+Example using the OpenTelemetry API inside a backend plugin:
 
 ```typescript
 import { metrics } from '@opentelemetry/api';
@@ -300,32 +300,32 @@ export async function lookupEntity(entityRef: string) {
 }
 ```
 
-Ví dụ minh họa; `catalogClient` là dependency do plugin cung cấp. Metric API tạo no-op instrument nếu provider chưa được cấu hình, vì vậy phải xác minh SDK/provider đã khởi tạo trước khi đánh giá metric có được export hay không.
+Illustrative example; `catalogClient` is a plugin-supplied dependency. The Metric API creates no-op instruments if a provider is not configured, so verify the SDK/provider has initialized before testing whether metrics are exported.
 
-### 7.2. Chọn label có cardinality thấp
+### 7.2. Choosing Low-Cardinality Labels
 
-Nên dùng label như:
+Prefer labels such as:
 
 - `plugin`: catalog, techdocs, kubernetes.
 - `operation`: entity_lookup, docs_render, cluster_query.
 - `result`: success, error, timeout.
 - `status_class`: 2xx, 4xx, 5xx.
 
-Không dùng `user_id`, email, token, raw URL, request ID hoặc entity name tự do làm metric label. Những giá trị này có thể tạo hàng triệu time series, tăng chi phí và có nguy cơ lộ dữ liệu. Nếu cần định danh request/entity cụ thể, dùng trace/log có kiểm soát và retention phù hợp.
+Do not use `user_id`, email, token, raw URL, request ID, or arbitrary entity names as metric labels. These values can generate millions of time series, inflate costs, and risk leaking data. When specific request/entity identifiers are needed, use access-controlled traces/logs with appropriate retention.
 
-### 7.3. Đặt tên metric ổn định
+### 7.3. Stable Metric Naming
 
-- Counter thường dùng hậu tố `_total` hoặc naming convention của backend.
-- Duration nên đo bằng giây và dùng histogram để tính percentile.
-- Tên metric mô tả đơn vị và hành vi; không gắn release number vào tên.
-- Document metric, unit, label và owner.
-- Không tạo metric mới cho mọi entity hoặc mọi route nếu label có thể dùng giá trị phân loại hữu hạn.
+- Counters typically use a `_total` suffix or follow the backend's naming convention.
+- Durations should be measured in seconds using histograms so percentiles can be calculated.
+- Metric names should describe unit and behavior; do not embed release numbers in metric names.
+- Document metric names, units, labels, and owners.
+- Do not create a new metric for every entity or route when a bounded categorical label can be used.
 
-Exporter có thể chuẩn hóa tên metric/label khi chuyển OTLP sang Prometheus. Kiểm tra endpoint `/metrics` thực tế để dùng đúng tên trong dashboard/query.
+Exporters may normalize metric/label names when translating OTLP to Prometheus. Inspect the actual `/metrics` endpoint so dashboards and queries use exact names.
 
-## 8. Thêm tracing cho plugin và dependency call
+## 8. Adding Tracing for Plugins and Dependency Calls
 
-Tracing giúp phân rã một thao tác thành các span có parent-child relationship. Auto-instrumentation có thể tạo span cho HTTP client/server và thư viện được hỗ trợ; plugin nên thêm span nghiệp vụ cho các bước không được tự động instrument.
+Tracing breaks an operation down into spans with parent-child relationships. Auto-instrumentation can create spans for HTTP clients/servers and supported libraries; plugins should add business spans for steps not automatically instrumented.
 
 ```typescript
 import {
@@ -356,67 +356,67 @@ export async function refreshEntity(entityRef: string) {
 }
 ```
 
-Không ghi token, email, nội dung Secret hoặc payload khách hàng vào span attribute. Nếu entityRef có thể tiết lộ thông tin nhạy cảm hoặc tạo cardinality lớn trong trace backend, cân nhắc chỉ ghi kind/operation và dùng trace ID để liên kết điều tra. Đặt span boundary quanh operation có ý nghĩa, tránh tạo span cho từng vòng lặp nhỏ.
+Do not write tokens, emails, Secret contents, or customer payloads into span attributes. If `entityRef` could reveal sensitive information or create high cardinality in the trace backend, consider recording only kind/operation and using trace IDs to correlate investigations. Place span boundaries around meaningful operations; avoid creating spans for tiny loop iterations.
 
-### 8.1. Context propagation
+### 8.1. Context Propagation
 
-W3C Trace Context dùng header `traceparent` và `tracestate` để truyền context giữa các service hỗ trợ chuẩn. Khi Backstage gọi Git provider, Kubernetes API hoặc service nội bộ, xác minh instrumentation có inject/extract context và downstream có giữ header. Một số external provider sẽ không trả trace context; khi đó trace có thể kết thúc ở outbound request span.
+W3C Trace Context uses `traceparent` and `tracestate` headers to propagate context across compliant services. When Backstage calls a Git provider, Kubernetes API, or internal service, verify instrumentation injects/extracts context and downstream preserves headers. Some external providers do not return trace context; in those cases, the trace may terminate at the outbound request span.
 
-Không tự forward toàn bộ header từ browser vào hệ thống bên ngoài. Chỉ truyền header được cho phép qua proxy/gateway và tránh cho client bên ngoài điều khiển sampling/baggage theo cách có thể gây lạm dụng.
+Do not blindly forward all browser headers to external systems. Forward only allowed headers through proxies/gateways and prevent external clients from controlling sampling/baggage in ways that could be abused.
 
-### 8.2. Correlate logs với traces
+### 8.2. Correlating Logs with Traces
 
-Structured log nên có `trace_id`, `span_id`, `service.name`, plugin/operation và request ID nội bộ nếu policy cho phép. Nếu log framework của Backstage chưa tự inject trace context trong phiên bản đang dùng, thêm correlation qua logger wrapper hoặc instrumentation được hỗ trợ; không patch logger private. Tránh ghi cùng một stack trace vào mọi span/log nếu gây bùng nổ dữ liệu.
+Structured logs should include `trace_id`, `span_id`, `service.name`, plugin/operation, and internal request ID if policy allows. If your Backstage version's logging framework does not automatically inject trace context, add correlation via a logger wrapper or supported instrumentation; do not patch private logger internals. Avoid repeating the same stack trace across every span/log if it causes data explosion.
 
-## 9. Các metric nên theo dõi trong Backstage
+## 9. Metrics to Monitor in Backstage
 
-| Khu vực | Metric/tín hiệu | Dùng để phát hiện |
+| Area | Metrics/Signals | Used to detect |
 |---|---|---|
-| HTTP backend | Request count, duration histogram, 4xx/5xx, in-flight | API chậm hoặc lỗi tăng |
-| Node runtime | CPU, RSS/heap, GC pause, event loop delay | Saturation, memory leak hoặc blocking event loop |
-| Database | Query duration, pool active/idle/wait, connection errors | Query chậm, pool cạn hoặc DB unavailable |
-| Catalog | Entity refresh duration, processing errors, ingestion backlog, stale age | Catalog không cập nhật hoặc processor lỗi |
-| TechDocs | Generate/publish duration, failure count, serving 404/5xx | Docs build/publish/serve lỗi |
-| Kubernetes plugin | Cluster API latency, timeout, forbidden/error count | RBAC/network/provider issue |
-| Git/CI integrations | Provider request latency, rate limit, auth errors | API quota hoặc credential issue |
-| Frontend | Page load, route transition, JS exceptions, failed chunks | UX chậm hoặc bundle lỗi |
-| Identity | Login failures, session errors, permission denials | Auth/config regression |
+| HTTP backend | Request count, duration histogram, 4xx/5xx, in-flight | Slow APIs or rising errors |
+| Node runtime | CPU, RSS/heap, GC pauses, event loop delay | Saturation, memory leaks, or event loop blocking |
+| Database | Query duration, pool active/idle/wait, connection errors | Slow queries, pool exhaustion, or DB unavailability |
+| Catalog | Entity refresh duration, processing errors, ingestion backlog, stale age | Catalog not updating or processor errors |
+| TechDocs | Generate/publish duration, failure count, serving 404/5xx | Docs build/publish/serve errors |
+| Kubernetes plugin | Cluster API latency, timeouts, forbidden/error counts | RBAC/network/provider issues |
+| Git/CI integrations | Provider request latency, rate limits, auth errors | API quota or credential issues |
+| Frontend | Page load, route transitions, JS exceptions, failed chunks | Slow UX or broken bundles |
+| Identity | Login failures, session errors, permission denials | Auth/config regressions |
 
-Không phải mọi plugin phát sẵn mọi metric trên. Đây là danh mục cần kiểm kê: dùng metric built-in nếu phiên bản/plugin cung cấp, bổ sung instrumentation tùy chỉnh nếu cần và đánh dấu rõ metric nào là custom. Không giả định Catalog/TechDocs có sẵn tên metric giống nhau ở mọi release.
+Not every plugin emits all of these metrics out of the box. Use this as an inventory checklist: use built-in metrics if your version/plugin provides them, add custom instrumentation where needed, and clearly mark which metrics are custom. Do not assume Catalog/TechDocs expose identical metric names across releases.
 
-## 10. SLI, SLO và dashboard
+## 10. SLIs, SLOs, and Dashboards
 
-Một portal nên đặt SLI theo user journey quan trọng, không chỉ theo process health.
+A portal should define SLIs around critical user journeys, not just process health.
 
-Ví dụ:
+Examples:
 
-| SLI | Định nghĩa | SLO minh họa |
+| SLI | Definition | Illustrative SLO |
 |---|---|---|
-| Backend availability | Tỷ lệ request tới API cốt lõi không trả lỗi server | 99,9% theo tháng |
-| API latency | p95 latency của request Catalog query quan trọng | Dưới 500 ms trong giờ hoạt động bình thường |
-| Catalog freshness | Tỷ lệ entity refresh trong khoảng SLA đã định | 95% entity source tự động refresh trong 30 phút |
-| TechDocs availability | Tỷ lệ request đọc docs thành công | 99,9% |
-| Login success | Tỷ lệ login hợp lệ hoàn tất | Theo SLO identity của tổ chức |
+| Backend availability | Percentage of requests to core APIs not returning server errors | 99.9% monthly |
+| API latency | p95 latency of critical Catalog query requests | Under 500 ms during normal operating hours |
+| Catalog freshness | Percentage of source entities refreshed within the defined SLA | 95% of source entities automatically refreshed within 30 minutes |
+| TechDocs availability | Percentage of successful documentation read requests | 99.9% |
+| Login success | Percentage of valid logins completed | Aligned with the organization's identity SLO |
 
-Các ngưỡng là ví dụ để khởi tạo thảo luận; hãy đo baseline, phân nhóm theo user journey và thống nhất mục tiêu với service owner. Không áp cùng ngưỡng latency cho mọi route vì query Catalog lớn và trang static docs có đặc tính khác nhau.
+These thresholds are illustrative conversation starters; measure a baseline, group by user journey, and agree on targets with service owners. Do not apply the same latency threshold to every route, as large Catalog queries and static docs pages have different characteristics.
 
-### 10.1. Dashboard tối thiểu
+### 10.1. Minimum Dashboard
 
-Dashboard tổng quan có thể gồm:
+An overview dashboard should include:
 
-1. Availability và error rate của backend.
-2. Request rate và p50/p95/p99 latency.
-3. CPU, memory, event loop lag và restart count.
-4. Database pool usage, query latency và connection failures.
-5. Catalog refresh/processing backlog và age của entity stale.
-6. TechDocs build/publish failures và serving errors.
-7. Plugin dependency latency, timeout và rate limit.
-8. Frontend JS exceptions, page load và failed asset requests.
-9. Trace exemplars hoặc link từ metric tới trace tương ứng.
+1. Backend availability and error rate.
+2. Request rate and p50/p95/p99 latency.
+3. CPU, memory, event loop lag, and restart count.
+4. Database pool usage, query latency, and connection failures.
+5. Catalog refresh/processing backlog and age of stale entities.
+6. TechDocs build/publish failures and serving errors.
+7. Plugin dependency latency, timeouts, and rate limits.
+8. Frontend JS exceptions, page loads, and failed asset requests.
+9. Trace exemplars or links from metrics to corresponding traces.
 
-### 10.2. PromQL ví dụ
+### 10.2. PromQL Examples
 
-Với metric tùy chỉnh từ ví dụ ở phần trước, PromQL có thể tính error ratio:
+Using the custom metric from the earlier example, PromQL can calculate the error ratio:
 
 ```promql
 sum(rate(catalog_lookup_total{result="error"}[5m]))
@@ -424,7 +424,7 @@ sum(rate(catalog_lookup_total{result="error"}[5m]))
 clamp_min(sum(rate(catalog_lookup_total[5m])), 1)
 ```
 
-Ước lượng p95 duration từ histogram:
+Estimating p95 duration from a histogram:
 
 ```promql
 histogram_quantile(
@@ -435,63 +435,63 @@ histogram_quantile(
 )
 ```
 
-Tên metric cuối cùng phụ thuộc exporter và naming normalization. Kiểm tra endpoint Prometheus trước khi dùng query; không giả định `_bucket` hoặc label name nếu exporter đã đổi.
+Final metric names depend on the exporter and naming normalization. Inspect the Prometheus endpoint before writing queries; do not assume `_bucket` or label names if the exporter transforms them.
 
-## 11. Alerting và incident triage
+## 11. Alerting and Incident Triage
 
-Alert nên phản ánh tác động tới developer và có hướng xử lý.
+Alerts should reflect developer impact and include actionable steps.
 
-| Alert | Điều kiện ví dụ | Hành động đầu tiên |
+| Alert | Example condition | First action |
 |---|---|---|
-| Backstage backend error rate high | 5xx ratio vượt ngưỡng trong nhiều cửa sổ liên tiếp | Xem trace lỗi, release gần nhất và dependency status |
-| API latency degraded | p95 vượt SLO trong 10 phút | Phân rã span, DB pool và outbound call |
-| Catalog refresh stale | Tỷ lệ entity quá hạn vượt threshold | Kiểm tra processor, source provider và scheduler backlog |
-| TechDocs publish failures | Nhiều lần publish liên tiếp fail | Kiểm tra CI, publisher identity và storage |
-| Event loop lag high | Delay vượt ngưỡng ổn định | Kiểm tra CPU-bound task, GC và synchronous work |
-| Collector export failures | Queue/retry/drop tăng | Kiểm tra Collector capacity và downstream backend |
+| Backstage backend error rate high | 5xx ratio exceeds threshold over consecutive windows | Check error traces, recent releases, and dependency status |
+| API latency degraded | p95 exceeds SLO for 10 minutes | Inspect span breakdown, DB pool, and outbound calls |
+| Catalog refresh stale | Stale entity ratio exceeds threshold | Check processors, source providers, and scheduler backlog |
+| TechDocs publish failures | Multiple consecutive publish failures | Check CI, publisher identity, and storage |
+| Event loop lag high | Delay exceeds steady-state threshold | Check CPU-bound tasks, GC, and synchronous work |
+| Collector export failures | Rising queue/retry/drops | Check Collector capacity and downstream backends |
 
-Tránh alert theo một spike ngắn không có ảnh hưởng. Dùng multi-window hoặc thời gian duy trì, phân biệt warning với page-worthy incident và ghi runbook link vào alert.
+Avoid alerting on brief, non-impactful spikes. Use multi-window or sustained conditions, separate warnings from page-worthy incidents, and embed runbook links in alerts.
 
-### 11.1. Quy trình điều tra request chậm
+### 11.1. Investigating a Slow Request
 
-1. Dashboard cho biết route/plugin và thời điểm latency tăng.
-2. Chọn exemplar/trace có latency cao.
-3. Xác định span chiếm thời gian lớn: backend processing, DB, Git provider hay Kubernetes API.
-4. Mở structured logs theo trace ID.
-5. So sánh với release/config change và baseline.
-6. Chọn hành động: rollback, giảm concurrency, tăng capacity hoặc sửa query/dependency.
-7. Xác minh SLI phục hồi và ghi nhận root cause.
+1. Use the dashboard to identify the affected route/plugin and when latency spiked.
+2. Pick a high-latency exemplar/trace.
+3. Identify the dominant span: backend processing, DB, Git provider, or Kubernetes API.
+4. Open structured logs using the trace ID.
+5. Compare against recent releases/config changes and the baseline.
+6. Choose a remediation: roll back, reduce concurrency, scale capacity, or fix a query/dependency.
+7. Verify the SLI recovers and document the root cause.
 
-## 12. Đo hiệu năng và tìm bottleneck
+## 12. Performance Measurement and Bottleneck Isolation
 
-Metrics và traces giúp định vị bottleneck trước khi tối ưu. Một quy trình thực tế:
+Metrics and traces pinpoint bottlenecks before optimization. A practical workflow:
 
-### 12.1. Lập baseline
+### 12.1. Establishing a Baseline
 
-- Ghi version app/plugin, Node image và config.
-- Dùng cùng dataset/fixture và số lượng entity gần production.
-- Chạy warm-up trước khi đo.
-- Đo p50/p95/p99, throughput, error rate, CPU, memory và DB pool.
-- Tách thời gian cold start với steady state.
-- Lặp lại nhiều lần và ghi môi trường test.
+- Record app/plugin versions, Node image, and config.
+- Use the same dataset/fixtures with an entity count close to production.
+- Run a warm-up before measuring.
+- Measure p50/p95/p99, throughput, error rate, CPU, memory, and DB pool.
+- Separate cold start from steady state.
+- Repeat across multiple runs and document the test environment.
 
-### 12.2. Phân biệt CPU, I/O và dependency bottleneck
+### 12.2. Distinguishing CPU, I/O, and Dependency Bottlenecks
 
-| Dấu hiệu | Khả năng | Cách xác minh |
+| Symptom | Likely cause | How to verify |
 |---|---|---|
-| CPU cao, event loop delay cao, span nội bộ dài | CPU-bound hoặc synchronous blocking | CPU profile, flame graph, tìm JSON transform/serialization lớn |
-| CPU thấp nhưng request chậm, outbound span dài | I/O hoặc dependency chậm | Kiểm tra Git/Kubernetes/identity API latency và timeout |
-| DB pool wait cao, query span dài | Query chậm hoặc pool cạn | Query plan, connection pool và lock wait |
-| Heap tăng liên tục, GC pause tăng | Memory leak hoặc cache không giới hạn | Heap snapshot, allocation profile và cache cardinality |
-| Chỉ một plugin chậm | Plugin-specific dependency/logic | So sánh span/metric theo plugin và operation |
+| High CPU, high event loop delay, long internal spans | CPU-bound or synchronous blocking | CPU profile, flame graph, look for large JSON transforms/serialization |
+| Low CPU but slow requests, long outbound spans | Slow I/O or dependency | Check Git/Kubernetes/identity API latency and timeouts |
+| High DB pool wait, long query spans | Slow queries or pool exhaustion | Query plans, connection pool, and lock waits |
+| Continuously growing heap, rising GC pauses | Memory leak or unbounded cache | Heap snapshot, allocation profile, and cache cardinality |
+| Only one plugin is slow | Plugin-specific dependency/logic | Compare spans/metrics by plugin and operation |
 
-Không tăng replica ngay khi thấy latency cao. Nếu bottleneck là database hoặc external rate limit, thêm replica có thể tăng tải và làm sự cố nặng hơn.
+Do not immediately scale up replicas when latency rises. If the bottleneck is the database or an external rate limit, adding replicas can increase load and worsen the incident.
 
-### 12.3. Kiểm thử tải có kiểm soát
+### 12.3. Controlled Load Testing
 
-Có thể dùng công cụ load test như k6 hoặc công cụ nội bộ. Chọn endpoint và user flow phù hợp, dùng token test có scope tối thiểu, không chạy test phá hoại trên production. Giới hạn VU/rate, đặt duration, kiểm tra error budget và dừng tự động khi backend/DB chạm hard threshold.
+You can use a load-testing tool like k6 or an internal tool. Select appropriate endpoints and user flows, use a minimally scoped test token, and never run destructive tests against production. Cap VUs/rate, set a duration, monitor error budgets, and abort automatically if the backend/DB hits hard thresholds.
 
-Ví dụ k6 đơn giản cho một API Catalog đã được cấu hình xác thực ở môi trường staging:
+Simple k6 example for an authenticated Catalog API in staging:
 
 ```javascript
 import http from 'k6/http';
@@ -523,222 +523,222 @@ export default function () {
 }
 ```
 
-Endpoint/filter có thể khác theo Catalog API version và auth setup. Chỉ dùng token test được cấp riêng; không ghi token vào script, source control hoặc kết quả test. Bắt đầu với tải thấp và tăng dần theo capacity đã phê duyệt.
+Endpoints and filters may vary by Catalog API version and auth setup. Use only a dedicated test token; never hardcode tokens in scripts, source control, or test results. Start with low load and ramp up within approved capacity.
 
-## 13. Sampling, cardinality và chi phí telemetry
+## 13. Sampling, Cardinality, and Telemetry Cost
 
-Observability có chi phí CPU, memory, network, storage và vận hành. Tăng telemetry vô hạn có thể làm hệ thống cần quan sát chậm hơn.
+Observability carries CPU, memory, network, storage, and operational costs. Increasing telemetry without limits can slow down the very system being observed.
 
-### 13.1. Sampling traces
+### 13.1. Trace Sampling
 
-- Head sampling quyết định sớm tại SDK; đơn giản và giảm lưu lượng.
-- Parent-based sampling giữ quyết định sampling từ trace cha.
-- Tail sampling tại Collector có thể giữ trace theo status/latency nhưng cần buffer và capacity.
-- Giữ tỷ lệ cao hơn cho staging hoặc release canary nếu cần điều tra.
-- Kiểm tra trace context khi request đi qua proxy/service mesh.
+- Head sampling decides early in the SDK; simple and reduces traffic.
+- Parent-based sampling honors the sampling decision of the parent trace.
+- Tail sampling at the Collector can retain traces based on status/latency, but requires buffering and capacity.
+- Keep higher sampling rates in staging or canary releases when investigating.
+- Verify trace context across proxies and service meshes.
 
-Sampling policy phải nhất quán theo kiến trúc. Nếu service đầu không sample nhưng downstream lại tự tạo trace mới, trace có thể bị đứt. Nếu mọi service sample độc lập, trace graph có thể thiếu span.
+Sampling policies must be consistent across the architecture. If an upstream service does not sample but a downstream service starts a new trace anyway, traces can fragment. If every service samples independently, trace graphs can miss spans.
 
-### 13.2. Metric cardinality
+### 13.2. Metric Cardinality
 
-Mỗi tổ hợp label tạo một time series. Label có giá trị vô hạn như entity ID, user email, request ID hoặc URL đầy đủ sẽ làm cardinality tăng nhanh. Dùng enum/nhóm giá trị hữu hạn; thông tin chi tiết để ở trace/log theo policy.
+Every unique combination of labels creates a time series. Unbounded label values such as entity IDs, user emails, request IDs, or full URLs cause cardinality to explode. Use enums or bounded value groups; keep detailed identifiers in policy-controlled traces and logs.
 
-### 13.3. Retention và data governance
+### 13.3. Retention and Data Governance
 
-- Metrics thường giữ lâu hơn traces chi tiết; chọn retention theo mục đích.
-- Traces có thể chứa URL, headers hoặc exception; scrub dữ liệu nhạy cảm.
-- Không capture request/response body mặc định.
-- Không đưa access token, cookie, authorization header, password hoặc Secret vào telemetry.
-- Giới hạn ai được xem trace/log và audit truy cập theo policy.
-- Có retention/deletion policy phù hợp yêu cầu tổ chức và pháp lý.
+- Metrics are generally retained longer than detailed traces; choose retention by purpose.
+- Traces can contain URLs, headers, or exceptions; scrub sensitive data.
+- Do not capture request/response bodies by default.
+- Never include access tokens, cookies, authorization headers, passwords, or Secrets in telemetry.
+- Restrict who can view traces/logs and audit access per policy.
+- Maintain retention/deletion policies matching organizational and legal requirements.
 
-## 14. Bảo vệ telemetry endpoint và credential
+## 14. Protecting Telemetry Endpoints and Credentials
 
-- OTLP receiver chỉ mở trong network nội bộ hoặc qua gateway xác thực.
-- Bật TLS/mTLS giữa backend, Collector và exporter khi đi qua trust boundary.
-- Dùng workload identity/secret manager cho credential; không commit token vào YAML.
-- Giới hạn egress từ Backstage backend tới Collector và dependency cần thiết.
-- Bảo vệ Prometheus scrape endpoint khỏi truy cập công khai.
-- Phân tách telemetry theo environment/tenant nếu cần isolation.
-- Không để frontend browser gửi telemetry trực tiếp tới endpoint nội bộ không xác thực.
-- Áp dụng rate limit và payload size limit ở collector/gateway.
+- Expose the OTLP receiver only on internal networks or behind an authenticated gateway.
+- Enable TLS/mTLS between the backend, Collector, and exporters when crossing trust boundaries.
+- Use workload identity/secret managers for credentials; never commit tokens to YAML.
+- Restrict egress from the Backstage backend to the Collector and necessary dependencies.
+- Protect Prometheus scrape endpoints from public access.
+- Segregate telemetry by environment/tenant when isolation is required.
+- Do not allow frontend browsers to send telemetry directly to unauthenticated internal endpoints.
+- Apply rate limits and payload size limits at the collector/gateway.
 
-Frontend browser telemetry là một đường tích hợp riêng: cần đánh giá consent/privacy, CORS, CSP, sampling, user identifiers và khả năng gửi dữ liệu từ trình duyệt. Không bật browser instrumentation chỉ bằng cách tái sử dụng Node SDK của backend.
+Frontend browser telemetry is a separate integration path: it requires evaluating consent/privacy, CORS, CSP, sampling, user identifiers, and browser transmission behavior. Do not attempt to enable browser instrumentation by reusing the backend's Node SDK.
 
-## 15. Kiểm thử tích hợp telemetry
+## 15. Testing the Telemetry Integration
 
-### 15.1. Kiểm tra startup
+### 15.1. Startup Verification
 
-1. Xác nhận Node runtime nhận được preload/bootstrap file.
-2. Xác nhận SDK khởi tạo một lần trong mỗi process.
-3. Kiểm tra backend vẫn start và health check pass khi Collector tạm thời unavailable theo policy retry.
-4. Kiểm tra không có lỗi duplicate provider hoặc instrumentation registration.
+1. Confirm the Node runtime picks up the preload/bootstrap file.
+2. Confirm the SDK initializes once per process.
+3. Verify the backend still starts and passes health checks when the Collector is temporarily unavailable under the retry policy.
+4. Confirm there are no duplicate provider or instrumentation registration errors.
 
-### 15.2. Kiểm tra metrics
+### 15.2. Metrics Verification
 
-- Gửi request Catalog thành công và thất bại trong staging.
-- Xác nhận counter tăng đúng label.
-- Xác nhận histogram có observation và bucket.
-- Kiểm tra metric xuất hiện ở Collector/Prometheus.
-- Kiểm tra không có label chứa user ID, entity ID hoặc URL tùy ý.
+- Send both successful and failing Catalog requests in staging.
+- Confirm counters increment with the expected labels.
+- Confirm histograms record observations and buckets.
+- Verify metrics appear in the Collector/Prometheus.
+- Confirm no label contains user IDs, entity IDs, or arbitrary URLs.
 
-### 15.3. Kiểm tra tracing
+### 15.3. Tracing Verification
 
-- Gọi một route có dependency call.
-- Xác nhận server span và outbound span xuất hiện.
-- Xác nhận parent-child relationship và trace ID liên tục.
-- Tạo một lỗi thử nghiệm để xác nhận span status ERROR và exception được ghi an toàn.
-- Kiểm tra trace có thể mở từ dashboard/exemplar hoặc tìm bằng service/operation.
+- Call a route that makes a dependency call.
+- Confirm both server and outbound spans appear.
+- Confirm parent-child relationships and continuous trace IDs.
+- Trigger a controlled test error to verify span status `ERROR` and safe exception recording.
+- Confirm traces can be opened from a dashboard/exemplar or searched by service/operation.
 
-### 15.4. Kiểm tra shutdown và mất kết nối
+### 15.4. Shutdown and Disconnect Testing
 
-- Gửi SIGTERM trong staging và xác nhận SDK flush/shutdown trước khi process kết thúc theo grace period.
-- Tạm ngắt Collector và quan sát retry/queue/drop behavior.
-- Khôi phục Collector và xác nhận export tiếp tục.
-- Đảm bảo telemetry failure không làm request nghiệp vụ fail nếu kiến trúc quy định telemetry là best-effort.
-- Đặt timeout và giới hạn queue để không làm đầy memory khi downstream telemetry mất kết nối.
+- Send `SIGTERM` in staging and confirm the SDK flushes/shuts down within the grace period before the process exits.
+- Temporarily disconnect the Collector and observe retry/queue/drop behavior.
+- Restore the Collector and confirm exporting resumes.
+- Ensure telemetry failures do not fail business requests when the architecture defines telemetry as best-effort.
+- Configure timeouts and queue limits so memory does not fill up when downstream telemetry is disconnected.
 
-## 16. Runbook khi metrics hoặc tracing không xuất hiện
+## 16. Runbook When Metrics or Traces Do Not Appear
 
-### A. Không có metrics và traces
+### A. Neither Metrics Nor Traces Appear
 
-1. Xác nhận đúng process có `NODE_OPTIONS`/bootstrap.
-2. Kiểm tra bootstrap path có tồn tại trong container.
-3. Xem log startup để phát hiện import/exporter error.
-4. Xác nhận SDK chỉ khởi tạo một lần và provider được đăng ký trước khi app modules load.
-5. Kiểm tra OTLP endpoint, protocol, DNS, TLS và network policy.
-6. Kiểm tra Collector receiver/pipeline và exporter downstream.
+1. Confirm the correct process has `NODE_OPTIONS`/bootstrap set.
+2. Check that the bootstrap path exists inside the container.
+3. Review startup logs for import/exporter errors.
+4. Confirm the SDK initializes only once and providers register before app modules load.
+5. Check the OTLP endpoint, protocol, DNS, TLS, and network policy.
+6. Inspect the Collector receiver/pipeline and downstream exporters.
 
-### B. Có traces nhưng không có metrics
+### B. Traces Appear, Metrics Do Not
 
-1. Kiểm tra `PeriodicExportingMetricReader` và metric exporter.
-2. Xác nhận custom metric được record sau khi provider khởi tạo.
-3. Kiểm tra Collector metrics pipeline và Prometheus exporter.
-4. Kiểm tra scrape target, endpoint `/metrics` và metric name normalization.
-5. Xem log exporter để tìm lỗi temporality/aggregation/version mismatch.
+1. Inspect `PeriodicExportingMetricReader` and the metric exporter.
+2. Confirm custom metrics are recorded after provider initialization.
+3. Check the Collector metrics pipeline and Prometheus exporter.
+4. Check scrape targets, the `/metrics` endpoint, and metric name normalization.
+5. Check exporter logs for temporality/aggregation/version mismatch errors.
 
-### C. Có metrics nhưng trace bị đứt
+### C. Metrics Appear, Traces Are Broken
 
-1. Kiểm tra auto-instrumentation có chạy trước thư viện cần instrument không.
-2. Kiểm tra W3C `traceparent` qua proxy và outbound client.
-3. Kiểm tra sampling decision và parent-based policy.
-4. Xác minh downstream có hỗ trợ trace context không.
-5. Bổ sung span tùy chỉnh tại ranh giới plugin nếu dependency không được auto-instrument.
+1. Verify auto-instrumentation loads before the libraries being instrumented.
+2. Check W3C `traceparent` across proxies and outbound clients.
+3. Check sampling decisions and parent-based policies.
+4. Verify whether downstream supports trace context.
+5. Add custom spans at plugin boundaries if a dependency is not auto-instrumented.
 
-### D. Telemetry làm tăng tải hoặc lộ dữ liệu
+### D. Telemetry Increases Load or Leaks Data
 
-1. Giảm sampling hoặc tắt instrumentation không cần thiết.
-2. Loại bỏ label cardinality cao và scrub attribute nhạy cảm.
-3. Giới hạn batch/queue và kiểm tra Collector capacity.
-4. Tắt capture body/header nhạy cảm.
-5. Rà soát access policy, retention và audit.
-6. Nếu có credential bị lộ, thu hồi/rotate credential và xử lý theo incident procedure.
+1. Reduce sampling or disable unnecessary instrumentations.
+2. Remove high-cardinality labels and scrub sensitive attributes.
+3. Bound batch/queue sizes and check Collector capacity.
+4. Disable capturing sensitive bodies/headers.
+5. Audit access policies, retention, and logs.
+6. If any credential was exposed, revoke/rotate it and follow the incident response procedure.
 
-## 17. Bài thực hành: đo độ trễ Catalog entity lookup
+## 17. Lab: Measuring Catalog Entity Lookup Latency
 
-### Bối cảnh
+### Context
 
-Developer phản ánh trang entity đôi khi tải chậm. Team nghi ngờ plugin Catalog extension gọi backend và database mất nhiều thời gian, nhưng chưa có bằng chứng để phân biệt thời gian xử lý nội bộ với thời gian chờ dependency.
+Developers report that entity pages occasionally load slowly. The team suspects the Catalog extension plugin spends significant time calling the backend and database, but lacks evidence to separate internal processing time from dependency wait time.
 
-### Bước 1 — Thiết lập môi trường
+### Step 1 — Environment Setup
 
-1. Dùng Backstage staging với cùng plugin/version như production.
-2. Cấu hình OpenTelemetry bootstrap và Collector theo hướng dẫn tương thích.
-3. Đặt `OTEL_SERVICE_NAME=backstage-backend` và resource attributes cho staging.
-4. Xác nhận metrics/traces đến backend quan sát.
+1. Use Backstage staging running the same plugin/version as production.
+2. Configure the OpenTelemetry bootstrap and Collector per compatible guidance.
+3. Set `OTEL_SERVICE_NAME=backstage-backend` and resource attributes for staging.
+4. Confirm metrics and traces reach the observability backend.
 
-### Bước 2 — Thêm metric
+### Step 2 — Add Metrics
 
-1. Tạo counter `catalog_lookup_total` với label `result`.
-2. Tạo histogram `catalog_lookup_duration_seconds`.
-3. Chỉ dùng label hữu hạn `result` và `operation`.
-4. Xác nhận metric tăng khi lookup thành công và khi lookup lỗi.
+1. Create counter `catalog_lookup_total` with label `result`.
+2. Create histogram `catalog_lookup_duration_seconds`.
+3. Use only bounded labels `result` and `operation`.
+4. Confirm the metrics increment on both successful and failed lookups.
 
-### Bước 3 — Thêm trace span
+### Step 3 — Add Trace Spans
 
-1. Tạo span `catalog.refresh_entity` quanh thao tác nghiệp vụ.
-2. Để auto-instrumentation tạo HTTP/database span nếu thư viện được hỗ trợ.
-3. Ghi status/error và thời gian span.
-4. Xác nhận không có token hoặc payload nhạy cảm trong attributes.
+1. Create span `catalog.refresh_entity` around the business operation.
+2. Allow auto-instrumentation to create HTTP/database spans where supported.
+3. Record status/errors and span duration.
+4. Confirm no tokens or sensitive payloads appear in attributes.
 
-### Bước 4 — Tạo baseline
+### Step 4 — Establish a Baseline
 
-1. Chạy cùng một bộ request với tải thấp.
-2. Ghi p50/p95/p99, error ratio, CPU, heap và DB pool.
-3. Lưu trace đại diện cho request nhanh và chậm.
+1. Run the same request suite under low load.
+2. Record p50/p95/p99, error ratio, CPU, heap, and DB pool metrics.
+3. Save representative traces for fast and slow requests.
 
-### Bước 5 — Tạo bottleneck có kiểm soát
+### Step 5 — Introduce a Controlled Bottleneck
 
-Trong staging, thêm delay giả lập vào dependency mock hoặc dùng service test có latency cao. Không chèn delay vào dependency production. Chạy lại cùng tải và xác nhận histogram tăng, trace chỉ ra outbound span chiếm thời gian.
+In staging, add artificial delay to a mock dependency or use a high-latency test service. Do not inject delay into production dependencies. Re-run the same load and confirm the histogram increases and traces show the outbound span dominating execution time.
 
-### Bước 6 — Khôi phục và nghiệm thu
+### Step 6 — Restore and Sign Off
 
-1. Gỡ delay giả lập.
-2. Xác nhận metric/trace trở về baseline.
-3. Tạo dashboard panel và alert cho latency/error.
-4. Viết runbook link từ alert tới trace query và dependency owner.
-5. Ghi package versions, sampling policy và dashboard URL vào release notes nội bộ.
+1. Remove the artificial delay.
+2. Confirm metrics and traces return to baseline.
+3. Create dashboard panels and alerts for latency and errors.
+4. Write a runbook linking alerts to trace queries and dependency owners.
+5. Document package versions, sampling policy, and dashboard URLs in internal release notes.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 |---|---|
-| Version compatibility | Package/runtime versions và API path được ghi nhận |
-| SDK initialization | Bootstrap chạy trước Backstage backend và chỉ một provider active |
-| Metrics | Counter/histogram được export và query được |
-| Tracing | Trace có server span, plugin span và dependency span phù hợp |
-| Correlation | Trace ID có thể liên kết tới structured logs |
-| Performance | Baseline và test có delay được phân biệt bằng số liệu |
-| Security | Không có token/PII; endpoint được giới hạn và TLS được cấu hình |
-| Resilience | Collector unavailable không làm sập luồng nghiệp vụ; shutdown flush được kiểm tra |
+| Version compatibility | Package/runtime versions and API paths documented |
+| SDK initialization | Bootstrap runs before Backstage backend with a single active provider |
+| Metrics | Counters/histograms exported and queryable |
+| Tracing | Traces include server, plugin, and dependency spans appropriately |
+| Correlation | Trace IDs link to structured logs |
+| Performance | Baseline and delayed test runs are quantitatively differentiated |
+| Security | No tokens/PII; endpoints restricted and TLS configured |
+| Resilience | Collector unavailability does not crash business flows; shutdown flush verified |
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Giả định mọi Backstage version có cùng metrics/tracing service:** API/config có thể khác theo release.
-- **Khởi tạo SDK sau khi import backend/plugin:** auto-instrumentation bỏ lỡ module đã load.
-- **Cài hai OpenTelemetry SDK/provider:** telemetry trùng hoặc không được export nhất quán.
-- **Chỉ instrument HTTP:** thiếu span nghiệp vụ và dependency quan trọng.
-- **Dùng entity/user/request ID làm metric label:** cardinality và chi phí tăng đột biến.
-- **Ghi token/header/body vào span:** rò rỉ credential và dữ liệu nhạy cảm.
-- **Sampling quá thấp mà không có kế hoạch giữ trace lỗi:** khó điều tra sự cố hiếm.
-- **Expose OTLP/Prometheus endpoint công khai:** tạo bề mặt tấn công và rò rỉ metadata.
-- **Không flush khi shutdown:** mất telemetry cuối cùng lúc rollout/restart.
-- **Alert theo process health duy nhất:** bỏ sót Catalog stale hoặc plugin quan trọng bị lỗi.
-- **Tăng replica trước khi tìm bottleneck:** có thể làm DB/provider quá tải hơn.
-- **Coi dashboard có dữ liệu là đã hoàn tất:** chưa chứng minh metric đúng, trace liên tục hoặc quyền truy cập an toàn.
+- **Assuming all Backstage versions share the same metrics/tracing service:** APIs and config vary across releases.
+- **Initializing the SDK after importing backend/plugins:** auto-instrumentation misses already-loaded modules.
+- **Installing two OpenTelemetry SDKs/providers:** telemetry duplicates or fails to export consistently.
+- **Instrumenting only HTTP:** critical business spans and dependencies are missed.
+- **Using entity/user/request IDs as metric labels:** cardinality and costs spike sharply.
+- **Recording tokens/headers/bodies in spans:** leaks credentials and sensitive data.
+- **Setting sampling too low without a plan to retain error traces:** makes rare incidents hard to investigate.
+- **Exposing OTLP/Prometheus endpoints publicly:** creates an attack surface and leaks metadata.
+- **Failing to flush on shutdown:** loses final telemetry during rollouts/restarts.
+- **Alerting solely on process health:** misses stale Catalogs or failing critical plugins.
+- **Adding replicas before finding the bottleneck:** can overload the DB or upstream providers further.
+- **Treating populated dashboards as done:** does not prove metrics are accurate, traces are contiguous, or access is secure.
 
-## 19. Checklist trước khi đưa observability vào production
+## 19. Pre-Production Observability Checklist
 
-### Compatibility và bootstrap
+### Compatibility and Bootstrap
 
-- [ ] Backstage, Node.js và OpenTelemetry package versions đã được kiểm tra.
-- [ ] Đường tích hợp được hỗ trợ bởi phiên bản hoặc runtime hiện tại.
-- [ ] Không giả định service/API private là public contract.
-- [ ] SDK/bootstrap chạy trước khi backend/plugin modules được tải.
-- [ ] Chỉ có một provider/SDK owner trong process.
+- [ ] Backstage, Node.js, and OpenTelemetry package versions verified.
+- [ ] Integration path is supported by the current version or runtime.
+- [ ] No private services/APIs assumed to be public contracts.
+- [ ] SDK/bootstrap runs before backend/plugin modules load.
+- [ ] Only one provider/SDK owner exists in the process.
 
-### Metrics và tracing
+### Metrics and Tracing
 
-- [ ] Có request rate, error rate, latency và saturation.
-- [ ] Có metric nghiệp vụ cho Catalog/TechDocs/plugin quan trọng.
-- [ ] Có span cho operation và dependency quan trọng.
-- [ ] Context propagation và sampling được kiểm tra.
-- [ ] Label cardinality và metric naming được quản lý.
-- [ ] Logs có trace correlation khi cơ chế phiên bản hỗ trợ.
+- [ ] Request rate, error rate, latency, and saturation are covered.
+- [ ] Business metrics exist for Catalog/TechDocs/critical plugins.
+- [ ] Spans exist for critical operations and dependencies.
+- [ ] Context propagation and sampling have been tested.
+- [ ] Label cardinality and metric naming are governed.
+- [ ] Logs include trace correlation where supported by the version.
 
-### Collector và vận hành
+### Collector and Operations
 
-- [ ] OTLP endpoint được bảo vệ bằng network policy và TLS/auth khi cần.
-- [ ] Collector có batching, queue/retry, resource limit và health checks.
-- [ ] Prometheus/trace backend có retention và capacity phù hợp.
-- [ ] Có dashboard, SLI/SLO, alert và runbook.
-- [ ] Shutdown flush và Collector outage đã được thử nghiệm.
+- [ ] OTLP endpoints are protected by network policy and TLS/auth as needed.
+- [ ] Collector has batching, queue/retry, resource limits, and health checks.
+- [ ] Prometheus/trace backends have appropriate retention and capacity.
+- [ ] Dashboards, SLIs/SLOs, alerts, and runbooks are in place.
+- [ ] Shutdown flush and Collector outages have been tested.
 
-### Security và privacy
+### Security and Privacy
 
-- [ ] Không capture token, cookie, password, Secret hoặc body nhạy cảm.
-- [ ] Không dùng PII/high-cardinality identifiers làm metric labels.
-- [ ] Access tới dashboard/log/trace có kiểm soát và audit.
-- [ ] Browser telemetry có privacy/CORS/CSP review riêng nếu bật.
+- [ ] Tokens, cookies, passwords, Secrets, and sensitive bodies are not captured.
+- [ ] PII and high-cardinality identifiers are not used as metric labels.
+- [ ] Access to dashboards/logs/traces is controlled and audited.
+- [ ] Browser telemetry undergoes separate privacy/CORS/CSP review if enabled.
 
-Metrics và tracing giúp Backstage chuyển từ trạng thái “có vẻ chậm” sang bằng chứng về request, dependency và thành phần gây lỗi. Hãy bắt đầu bằng việc xác minh cơ chế được phiên bản hỗ trợ, khởi tạo instrumentation đúng thứ tự, gửi telemetry qua Collector và bổ sung metric/span nghiệp vụ ở ranh giới plugin. Khi dashboard, trace, logs và SLO cùng phản ánh đúng hành vi người dùng, platform team có thể phát hiện regression sớm, tối ưu đúng bottleneck và triển khai portal an toàn hơn.
+Metrics and tracing move Backstage from "seems slow" to concrete evidence about requests, dependencies, and failing components. Start by verifying version-supported mechanisms, initializing instrumentation in the right order, shipping telemetry through the Collector, and adding business metrics and spans at plugin boundaries. When dashboards, traces, logs, and SLOs align with user behavior, platform teams can catch regressions early, optimize the true bottlenecks, and operate the portal safely.

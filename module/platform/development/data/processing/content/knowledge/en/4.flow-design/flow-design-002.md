@@ -1,106 +1,106 @@
-# Luồng tuyến tính, phân nhánh, hợp nhất và đồ thị phụ thuộc
+# Linear, Branching, Merging Flows, and Dependency Graphs
 
-> **Chương:** Thiết kế luồng  
+> **Chapter:** Flow Design  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Biểu diễn đúng đường đi của dữ liệu, quan hệ phụ thuộc giữa các công đoạn và điều kiện để tạo kết quả đáng tin cậy.
+> **Focus:** Correctly representing data paths, inter-stage dependencies, and conditions required to produce reliable results.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện và thiết kế **luồng tuyến tính (linear pipeline)**, **phân nhánh (branching/fan-out)**, **hợp nhất (merging/fan-in)** và **đồ thị phụ thuộc (dependency graph)**.
-2. Phân biệt **phân tuyến theo điều kiện**, **phát dữ liệu đến nhiều nhánh**, **nối tập dữ liệu (union)**, **ghép theo khóa (join)** và **gộp kết quả tổng hợp**.
-3. Xác định quan hệ phụ thuộc, điều kiện kích hoạt, điểm đồng bộ, nhánh lỗi, đầu ra và bất biến đối soát của mỗi công đoạn.
-4. Minh họa các dạng luồng bằng **Java Collections và Stream API** trên một batch hữu hạn.
-5. Nhận biết ảnh hưởng của phân nhánh và hợp nhất đến tính đúng đắn, thứ tự, trạng thái, độ trễ, thông lượng, tài nguyên và khả năng khôi phục khi chuyển sang batch, streaming hoặc xử lý phân tán.
+1. Identify and design a **linear pipeline**, **branching/fan-out**, **merging/fan-in**, and a **dependency graph**.
+2. Distinguish **conditional routing**, **broadcasting data to multiple branches**, **dataset union**, **key-based join**, and **aggregating partial results**.
+3. Define dependency relationships, trigger conditions, synchronization points, error branches, outputs, and reconciliation invariants for each stage.
+4. Illustrate flow patterns using **Java Collections and the Stream API** over a bounded batch.
+5. Recognize how branching and merging affect correctness, ordering, state, latency, throughput, resources, and recovery when moving to batch, streaming, or distributed processing.
 
-## 1. Từ các phép toán riêng lẻ đến thiết kế luồng
+## 1. From Individual Operations to Flow Design
 
-Trong **DATA_PROCESSING**, ta thực hiện chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu. Nhưng một pipeline không chỉ là danh sách những hàm `map()`, `filter()` hay `collect()`: **cách công đoạn nhận dữ liệu, rẽ nhánh, chờ nhau và kết hợp kết quả** cũng quyết định tính đúng đắn.
+In **DATA_PROCESSING**, we normalize, filter, transform, group, join, and aggregate data. However, a pipeline is not just a list of `map()`, `filter()`, or `collect()` calls: **how stages receive data, branch, wait for one another, and combine results** also determines correctness.
 
-Giả sử hệ thống bán hàng nhận dữ liệu từ **WEB** và **STORE**, muốn lập báo cáo tổng doanh thu theo sản phẩm, phát cảnh báo giao dịch có giá trị lớn và ghi lại những bản ghi bị lỗi. Các nhu cầu xuất hiện cùng lúc:
+Suppose a sales system receives data from **WEB** and **STORE**, and needs to build a total revenue report by product, emit alerts for high-value transactions, and record invalid records. Multiple requirements appear simultaneously:
 
-- Dữ liệu từ hai nguồn cần được đưa về định dạng chung.
-- Bản ghi không hợp lệ phải đi vào nhánh cách ly, không nhập vào doanh thu.
-- Sự kiện gửi lại cần loại trùng trước khi tính các chỉ số.
-- Báo cáo doanh thu có thể tính theo từng kênh rồi cộng kết quả theo SKU.
-- Nhánh cảnh báo cần nhận được cùng những sự kiện hợp lệ, duy nhất.
-- Báo cáo cuối phải chờ các kết quả mà nó phụ thuộc.
+- Data from both sources must be brought into a common format.
+- Invalid records must go to a quarantine branch and never enter revenue.
+- Replayed events must be deduplicated before computing metrics.
+- Revenue can be computed per channel and then summed by SKU.
+- The alerting branch must receive the same valid, unique events.
+- The final report must wait for the results it depends on.
 
-Đây là một **đồ thị xử lý**, có đoạn tuyến tính, đoạn phân nhánh và đoạn hợp nhất:
+This forms a **processing graph** with linear segments, branching segments, and merging segments:
 
 ~~~mermaid
 flowchart LR
-    W["Nguồn WEB"] --> U["Union dữ liệu thô"]
-    S["Nguồn STORE"] --> U
-    U --> N["Chuẩn hóa"]
-    N --> V{"Kiểm tra hợp lệ?"}
-    V -->|Không| Q["Quarantine / đối soát lỗi"]
-    V -->|Có| D["Loại trùng theo eventId"]
-    D --> BW["Nhánh doanh thu WEB"]
-    D --> BS["Nhánh doanh thu STORE"]
-    D --> A["Nhánh cảnh báo"]
-    BW --> M["Hợp nhất số liệu theo SKU"]
+    W["WEB source"] --> U["Union raw data"]
+    S["STORE source"] --> U
+    U --> N["Normalize"]
+    N --> V{"Valid?"}
+    V -->|No| Q["Quarantine / error reconciliation"]
+    V -->|Yes| D["Deduplicate by eventId"]
+    D --> BW["WEB revenue branch"]
+    D --> BS["STORE revenue branch"]
+    D --> A["Alert branch"]
+    BW --> M["Merge metrics by SKU"]
     BS --> M
-    R["Danh mục SKU"] --> J["Join thông tin danh mục"]
+    R["SKU catalog"] --> J["Join catalog info"]
     M --> J
-    J --> F["Báo cáo cuối"]
+    J --> F["Final report"]
     A --> F
 ~~~
 
-Trong sơ đồ, `Union`, `Join`, `Hợp nhất số liệu` đều có nhiều đầu vào nhưng **không phải cùng một phép toán**. Từng loại có ngữ nghĩa riêng, sẽ được làm rõ ở các phần sau.
+In the diagram, `Union`, `Join`, and `Merge metrics` all have multiple inputs, yet they are **not the same operation**. Each type has distinct semantics, which will be clarified in the following sections.
 
-## 2. Luồng tuyến tính: từng công đoạn nối tiếp nhau
+## 2. Linear Pipeline: Sequential Stages One After Another
 
-**Luồng tuyến tính (linear pipeline)** có đường đi chính gồm một chuỗi công đoạn. Đầu ra của bước trước là đầu vào của bước sau:
+A **linear pipeline** has a main path consisting of a chain of stages. The output of one step is the input to the next:
 
 ~~~mermaid
 flowchart LR
-    A["Dữ liệu nguồn"] --> B["Chuẩn hóa"]
-    B --> C["Lọc dữ liệu"]
-    C --> D["Biến đổi"]
-    D --> E["Tổng hợp"]
-    E --> F["Ghi kết quả"]
+    A["Source data"] --> B["Normalize"]
+    B --> C["Filter data"]
+    C --> D["Transform"]
+    D --> E["Aggregate"]
+    E --> F["Write results"]
 ~~~
 
-Ví dụ: đọc dòng CSV chứa `sku`, `quantity`, `unitPriceVnd`; cắt khoảng trắng, chuẩn mã SKU, loại bản ghi có số lượng không hợp lệ, tính `amount = quantity × unitPriceVnd`, cộng doanh thu theo SKU rồi ghi bảng kết quả.
+Example: read CSV lines containing `sku`, `quantity`, `unitPriceVnd`; trim whitespace, normalize SKU codes, exclude records with invalid quantities, compute `amount = quantity × unitPriceVnd`, sum revenue by SKU, and write the result table.
 
-| Công đoạn | Hợp đồng đầu vào | Hợp đồng đầu ra | Bất biến hoặc kiểm tra |
+| Stage | Input Contract | Output Contract | Invariant or Check |
 | --- | --- | --- | --- |
-| Đọc | Tệp đúng schema/phiên bản | Các bản ghi thô | Ghi nhận tổng số dòng đã đọc |
-| Chuẩn hóa | Chuỗi đầu vào có thể khác định dạng | Mã SKU nhất quán | Không thay đổi ý nghĩa khóa |
-| Kiểm tra/lọc | Bản ghi chuẩn hóa | Bản ghi hợp lệ | Mọi bản ghi loại có lý do |
-| Biến đổi | Số lượng và đơn giá hợp lệ | Số tiền từng bản ghi | Không tràn số hoặc sai đơn vị |
-| Tổng hợp | Sự kiện hợp lệ duy nhất | Tổng tiền theo SKU | Tổng theo SKU khớp tổng theo sự kiện |
-| Sink | Bảng số liệu và metadata | Bản công bố có phiên bản | Ghi lại không nhân đôi tác động |
+| Read | File matching schema/version | Raw records | Record total lines read |
+| Normalize | Input strings with varying formats | Consistent SKU codes | Do not alter key meaning |
+| Validate/filter | Normalized records | Valid records | Every excluded record has a reason |
+| Transform | Valid quantity and unit price | Per-record amount | No arithmetic overflow or unit mismatch |
+| Aggregate | Unique valid events | Total amount per SKU | Sum across SKUs matches sum across events |
+| Sink | Metric table and metadata | Versioned published output | Rewriting does not double effects |
 
-### 2.1. Khi nào luồng tuyến tính phù hợp?
+### 2.1. When Is a Linear Pipeline Appropriate?
 
-Luồng tuyến tính dễ mô tả và kiểm tra khi dữ liệu có **một đường xử lý chính**, mỗi bước có hợp đồng rõ ràng và ít nhu cầu dùng lại kết quả trung gian. Tuy nhiên:
+A linear flow is easy to describe and verify when data follows **one main processing path**, each step has a clear contract, and there is little need to reuse intermediate results. However:
 
-- **Lọc trước khi ghi nhận lý do** có thể làm mất khả năng đối soát.
-- **Tổng hợp trước khi loại trùng** có thể cộng một sự kiện hai lần.
-- **Đổi đơn vị sau khi cộng dữ liệu khác đơn vị** có thể tạo kết quả không có nghĩa.
-- **Chọn thứ tự các phép toán** cần dựa vào ngữ nghĩa, không chỉ vào khả năng viết code ngắn.
+- **Filtering before recording reasons** can destroy reconciliation capability.
+- **Aggregating before deduplicating** can count an event twice.
+- **Converting units after summing mixed-unit values** produces meaningless numbers.
+- **Choosing operation order** must be based on semantics, not just writing shorter code.
 
-Một pipeline có nhánh lỗi vẫn có thể có **đường xử lý chính tuyến tính**. Mục tiêu thiết kế là thể hiện trung thực các đường dữ liệu quan trọng, không ép mọi trường hợp thành một chuỗi duy nhất.
+A pipeline with an error branch can still have a **linear main processing path**. The design goal is to faithfully represent important data paths, rather than forcing every case into a single straight chain.
 
-## 3. Phân nhánh: một nguồn dữ liệu, nhiều đường xử lý
+## 3. Branching: One Data Source, Multiple Processing Paths
 
-**Phân nhánh (branching/fan-out)** xuất hiện khi đầu ra của một công đoạn được đưa đến nhiều công đoạn phía sau. Có ít nhất hai kiểu cần phân biệt:
+**Branching (fan-out)** occurs when a stage's output is sent to multiple downstream stages. At least two types must be distinguished:
 
-### 3.1. Phân tuyến loại trừ theo điều kiện
+### 3.1. Mutually Exclusive Conditional Routing
 
-Một bản ghi được **phân loại vào đúng một trong các nhánh** theo một điều kiện đã định, ví dụ `valid` hoặc `invalid`:
+A record is **classified into exactly one of the branches** based on a defined condition, such as `valid` or `invalid`:
 
 ~~~mermaid
 flowchart TD
-    A["Bản ghi chuẩn hóa"] --> B{"Hợp lệ?"}
-    B -->|Có| C["Xử lý nghiệp vụ"]
-    B -->|Không| D["Quarantine + reason"]
+    A["Normalized record"] --> B{"Valid?"}
+    B -->|Yes| C["Business processing"]
+    B -->|No| D["Quarantine + reason"]
 ~~~
 
-Ví dụ dùng Java:
+Java example:
 
 ~~~java
 Map<Boolean, List<Sale>> routed = normalized.stream()
@@ -109,66 +109,66 @@ List<Sale> valid = routed.get(true);
 List<Sale> invalid = routed.get(false);
 ~~~
 
-Đây là **đoạn mã minh họa**; `Sale`, `normalized` và `isValid` sẽ được định nghĩa tùy chương trình cụ thể. Với một predicate tổng quát trả `true/false`, mỗi bản ghi được xếp vào một nhóm, nên có bất biến:
+This is an **illustrative snippet**; `Sale`, `normalized`, and `isValid` are defined by the specific program. With a general predicate returning `true/false`, every record is placed into one group, yielding the invariant:
 
 \[
 N_{\text{input}}=N_{\text{valid}}+N_{\text{invalid}}
 \]
 
-Nếu thêm trạng thái *pending* hay *unknown*, phải định nghĩa các nhóm sao cho **đầy đủ và không chồng lấn**, hoặc mô tả rõ trường hợp một bản ghi thuộc nhiều nhóm. Không nên ngầm xem *unknown* là *valid*.
+If adding states like *pending* or *unknown*, groups must be defined to be **exhaustive and mutually exclusive**, or explicitly document when a record belongs to multiple groups. Never implicitly treat *unknown* as *valid*.
 
-### 3.2. Phát cùng dữ liệu tới nhiều nhánh (broadcast/fan-out)
+### 3.2. Broadcast / Fan-Out of the Same Data to Multiple Branches
 
-Một sự kiện bán hàng **hợp lệ, duy nhất** có thể đồng thời phục vụ tổng hợp doanh thu và kiểm tra giao dịch giá trị lớn:
+A **valid, unique** sales event can simultaneously feed revenue aggregation and high-value transaction checks:
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện hợp lệ đã loại trùng"] --> B["Tổng hợp doanh thu"]
-    A --> C["Cảnh báo giá trị lớn"]
-    A --> D["Thống kê số lượng"]
+    A["Valid deduplicated event"] --> B["Revenue aggregation"]
+    A --> C["High-value alerts"]
+    A --> D["Volume statistics"]
 ~~~
 
-Trong ví dụ này, một sự kiện có thể xuất hiện ở **nhiều nhánh hợp lệ**. Không được cộng số bản ghi đầu ra của các nhánh rồi coi đó là số **sự kiện duy nhất** của nguồn.
+In this example, a single event can appear in **multiple valid branches**. You must not sum the output record counts across branches and treat that sum as the number of **unique source events**.
 
-**Lưu ý về Java Stream API:** một đối tượng `Stream` đã thực thi terminal operation không thể sử dụng lại. Muốn chạy nhiều phép tổng hợp trên cùng dữ liệu trong bộ nhớ, có thể giữ `List` hoặc một `Collection` hợp lệ, rồi tạo **stream mới cho mỗi nhánh**. Đây là cách mô phỏng phân nhánh, không phải cơ chế gửi sự kiện liên tục có bảo đảm giao nhận.
+**Java Stream API note:** a `Stream` that has executed a terminal operation cannot be reused. To run multiple aggregations over the same in-memory data, retain a `List` or suitable `Collection`, then create a **new stream for each branch**. This simulates branching in memory; it is not a continuous event delivery mechanism with delivery guarantees.
 
-### 3.3. Phân nhánh theo khóa hoặc vùng dữ liệu
+### 3.3. Branching by Key or Data Partition
 
-Ta cũng có thể phân luồng theo `channel`, `country`, `productId` hoặc `orderId` để xử lý khác nhau hoặc song song:
+We can also route flows by `channel`, `country`, `productId`, or `orderId` for distinct or parallel processing:
 
 ~~~java
 Map<String, List<Sale>> byChannel = accepted.stream()
     .collect(Collectors.groupingBy(Sale::channel));
 ~~~
 
-Nếu sau đó cần tổng hợp theo SKU trên **cả hai kênh**, phải có công đoạn hợp nhất phù hợp. Khi xử lý trạng thái theo một khóa, việc phân vùng còn phải giữ các bản ghi liên quan được xử lý nhất quán; không được tùy tiện thay đổi số worker làm đảo thứ tự nghiệp vụ.
+If downstream needs an aggregation by SKU across **both channels**, a proper merge stage is required. When maintaining per-key state, partitioning must also ensure related records are processed consistently; do not arbitrarily change worker counts in ways that scramble business ordering.
 
-### 3.4. Phân nhánh lỗi là một phần của đường dữ liệu
+### 3.4. Error Branching Is Part of the Data Path
 
-Với một pipeline có yêu cầu đối soát, nhánh lỗi cần ít nhất:
+For a pipeline requiring reconciliation, the error branch needs at least:
 
-- Bản ghi gốc hoặc tham chiếu đến bản ghi gốc.
-- Mã lý do (`INVALID_QUANTITY`, `UNKNOWN_SKU`, `EVENT_ID_CONFLICT`...).
-- Thời điểm, nguồn, phiên bản hợp đồng và định danh tương quan.
-- Trạng thái xử lý: mới phát hiện, chờ sửa, đã tái xử lý hoặc đã kết thúc theo quy tắc.
+- The original record or a reference to the original record.
+- A reason code (`INVALID_QUANTITY`, `UNKNOWN_SKU`, `EVENT_ID_CONFLICT`, etc.).
+- Timestamp, source, contract version, and correlation identifier.
+- Processing status: newly detected, awaiting fix, reprocessed, or closed per policy.
 
-Chỉ đếm số lỗi rồi bỏ nội dung có thể khiến không thể sửa hoặc kiểm chứng báo cáo. Mặt khác, dữ liệu lỗi có thể chứa thông tin nhạy cảm; vùng cách ly cần kiểm soát truy cập và thời hạn lưu phù hợp.
+Simply counting errors and discarding contents can make fixing or auditing reports impossible. On the other hand, error data may contain sensitive information; quarantine storage needs appropriate access control and retention limits.
 
-## 4. Hợp nhất: nhiều đầu vào tạo một kết quả
+## 4. Merging: Multiple Inputs Producing One Result
 
-Từ **hợp nhất (merge/fan-in)** có thể chỉ nhiều thao tác khác nhau. Hãy xác định chính xác hợp đồng trước khi triển khai.
+The term **merge / fan-in** can refer to several distinct operations. Specify the exact contract before implementing.
 
-| Kiểu hợp nhất | Ý nghĩa | Đầu ra | Ví dụ |
+| Merge Type | Meaning | Output | Example |
 | --- | --- | --- | --- |
-| **Union / concat** | Nối các bản ghi từ nhiều nguồn có schema tương thích | Tập bản ghi gồm mọi lần xuất hiện | Kết hợp sự kiện WEB và STORE |
-| **Merge theo thứ tự** | Trộn các luồng đã sắp xếp theo một khóa/thời điểm | Một luồng theo quy tắc thứ tự đã chọn | Trộn hai dãy sự kiện có sequence |
-| **Join** | Ghép bản ghi giữa hai nguồn theo khóa/điều kiện | Bản ghi được bổ sung thông tin | Gắn SKU với danh mục sản phẩm |
-| **Fan-in tổng hợp** | Kết hợp các kết quả từng nhánh bằng quy tắc gộp | Một tổng hợp chung | Cộng doanh thu WEB và STORE theo SKU |
-| **Barrier / đồng bộ phụ thuộc** | Đợi những kết quả cần thiết cùng hoàn thành | Tín hiệu hoặc đầu vào cho bước kế tiếp | Chỉ xuất báo cáo khi các nhánh bắt buộc xong |
+| **Union / concat** | Combine records from multiple sources with compatible schemas | Record set containing all occurrences | Combine WEB and STORE events |
+| **Ordered merge** | Interleave sorted streams by a key/timestamp | Single stream following the chosen ordering rule | Merge two sequenced event streams |
+| **Join** | Match records between two sources by key/condition | Enriched records | Attach SKU to product catalog |
+| **Aggregation fan-in** | Combine per-branch results via a merge rule | One combined aggregate | Sum WEB and STORE revenue by SKU |
+| **Barrier / dependency sync** | Wait for all required results to finish | Signal or input for next step | Publish report only after mandatory branches finish |
 
-### 4.1. Union không tự loại trùng
+### 4.1. Union Does Not Automatically Deduplicate
 
-Giả sử:
+Suppose:
 
 ~~~text
 WEB:   [W-01, W-02, W-02]
@@ -176,195 +176,195 @@ STORE: [S-01, S-02]
 Union: [W-01, W-02, W-02, S-01, S-02]
 ~~~
 
-**Union theo ngữ nghĩa giữ mọi lần xuất hiện** vẫn chứa `W-02` hai lần. Nếu muốn loại trùng, cần một **công đoạn riêng** với khóa và quy tắc so sánh rõ ràng. Trong Java có thể mô phỏng nối hai nguồn bằng `Stream.concat(web.stream(), store.stream())`; gọi `distinct()` chỉ thích hợp khi định nghĩa `equals/hashCode` chính là ngữ nghĩa trùng mong muốn. Đối với giao dịch, thường cần khóa nghiệp vụ như `eventId` và chính sách xử lý xung đột.
+A **union-all semantics preserving every occurrence** still contains `W-02` twice. To deduplicate, a **separate stage** with an explicit key and comparison rule is required. In Java, concatenating two sources can be simulated with `Stream.concat(web.stream(), store.stream())`; calling `distinct()` is only appropriate when `equals/hashCode` matches the intended duplicate semantics. For transactions, a business key like `eventId` and a conflict-handling policy are usually required.
 
-Khi hai nguồn có schema khác nhau, cần **chuẩn hóa về schema chung hoặc gắn nhãn nguồn** trước khi union. Mã định danh trùng giữa hai nguồn chưa chắc là cùng sự kiện; phải xác định phạm vi duy nhất của ID.
+When two sources have different schemas, **normalize to a common schema or tag the source** before unioning. Identical identifiers across two sources do not necessarily represent the same event; define the uniqueness scope of IDs.
 
-### 4.2. Join khác fan-in cộng số liệu
+### 4.2. Join Differs from Aggregation Fan-In
 
-Giả sử danh mục có:
+Suppose the catalog contains:
 
-| SKU | Nhóm hàng |
+| SKU | Category |
 | --- | --- |
 | PEN | STATIONERY |
 | BOOK | BOOKS |
 
-**Join** theo SKU thêm nhóm hàng vào bản ghi hoặc bảng tổng hợp. Join có thể làm tăng số dòng nếu khóa bên danh mục **không duy nhất**, vì một bản ghi đầu vào ghép với nhiều bản ghi tham chiếu. Với hợp đồng một SKU ↔ một nhóm hàng, nên kiểm tra tính duy nhất của bảng danh mục.
+**Joining** by SKU adds the category to each record or summary table. A join can multiply row counts if the catalog key is **not unique**, since one input record matches multiple reference records. With a one-SKU ↔ one-category contract, verify uniqueness of the catalog table.
 
-**Fan-in tổng hợp** lại nhận những tổng số đã tính riêng theo kênh rồi **cộng số lượng và doanh thu** cho cùng SKU:
+**Aggregation fan-in**, on the other hand, takes totals already computed per channel and **adds units and revenue** for the same SKU:
 
-| Nhánh | SKU | Số lượng | Doanh thu |
+| Branch | SKU | Units | Revenue |
 | --- | --- | ---: | ---: |
-| WEB | PEN | 2 | 10.000 VND |
-| WEB | BOOK | 1 | 20.000 VND |
-| STORE | PEN | 3 | 15.000 VND |
+| WEB | PEN | 2 | 10,000 VND |
+| WEB | BOOK | 1 | 20,000 VND |
+| STORE | PEN | 3 | 15,000 VND |
 
-Sau fan-in:
+After fan-in:
 
-| SKU | Số lượng | Doanh thu |
+| SKU | Units | Revenue |
 | --- | ---: | ---: |
-| PEN | 5 | 25.000 VND |
-| BOOK | 1 | 20.000 VND |
+| PEN | 5 | 25,000 VND |
+| BOOK | 1 | 20,000 VND |
 
-Để hợp nhất được, các nhánh phải dùng **cùng định nghĩa doanh thu, đơn vị tiền, kỳ thời gian và quy tắc loại trùng**. Không thể cộng số liệu `USD` và `VND`, hoặc số liệu gộp và số liệu đã trừ hoàn tiền, mà không có phép chuyển đổi và quy tắc được thống nhất.
+To merge cleanly, all branches must use **the same revenue definition, currency unit, time period, and deduplication rules**. You cannot add `USD` and `VND` metrics, or gross and net-of-refund metrics, without agreed conversions and rules.
 
-### 4.3. Khi nào có thể gộp các tổng hợp từng phần?
+### 4.3. When Can Partial Aggregations Be Combined?
 
-Phép cộng số lượng và tổng tiền có tính kết hợp về mặt toán học:
+Addition of counts and amounts is mathematically associative:
 
 \[
 (a+b)+c=a+(b+c)
 \]
 
-Vì vậy, có thể tổng hợp theo từng phân vùng rồi cộng các kết quả **nếu các đầu vào không bị tính trùng và sử dụng số học phù hợp**. Tuy nhiên, phép trừ trạng thái, lấy bản ghi mới nhất, trung bình cộng hoặc join theo thời gian cần chú ý hơn:
+Therefore, you can aggregate per partition and add the results **if inputs are not double-counted and appropriate arithmetic is used**. However, state subtractions, taking the latest record, averages, or time-based joins require greater care:
 
-- **Trung bình cộng:** không cộng hai trung bình của hai nhánh rồi chia đôi nếu số phần tử khác nhau. Cần gộp cặp `(sum, count)`, sau đó tính `sum / count`.
-- **Last-write-wins:** phải định nghĩa rõ version/timestamp đáng tin cậy và cách xử lý đồng hạng.
-- **Join:** cần quy tắc quan hệ khóa, độ nhiều và khi không tìm thấy bản ghi.
-- **Số thực dấu phẩy động:** thứ tự cộng có thể dẫn tới sai số làm tròn; tiền nên dùng kiểu số phù hợp như `long` với đơn vị nhỏ nhất và kiểm tra overflow, hoặc `BigDecimal`.
+- **Arithmetic mean:** do not average two branch averages and divide by two if sample sizes differ. Merge `(sum, count)` pairs, then compute `sum / count`.
+- **Last-write-wins:** clearly define a trustworthy version/timestamp and tie-breaking rules.
+- **Join:** specify key relationship rules, multiplicity, and missing-record handling.
+- **Floating-point numbers:** addition order can introduce rounding errors; money should use exact numeric types such as `long` in minor units with overflow checks, or `BigDecimal`.
 
-## 5. Đồ thị phụ thuộc: mô tả việc gì cần đợi việc gì
+## 5. Dependency Graph: Specifying What Must Wait for What
 
-**Đồ thị phụ thuộc (dependency graph)** biểu diễn các công đoạn hoặc tác vụ thành **đỉnh (node)**, quan hệ bắt buộc trước/sau thành **cạnh có hướng (directed edge)**. Đồ thị giúp biết:
+A **dependency graph** represents stages or tasks as **nodes** and prerequisite relationships as **directed edges**. The graph answers:
 
-1. Bước nào có thể bắt đầu ngay và bước nào cần đầu ra của bước khác?
-2. Hai nhánh nào độc lập và có thể chạy đồng thời?
-3. Điểm nào phải **đợi** nhiều kết quả?
-4. Khi một bước lỗi, những bước nào không còn đủ điều kiện chạy?
-5. Công đoạn nào nằm trên đường xử lý chậm nhất và giới hạn thời gian hoàn tất?
+1. Which steps can start immediately and which require outputs from other steps?
+2. Which two branches are independent and can execute concurrently?
+3. Where must execution **wait** for multiple results?
+4. When a step fails, which steps are no longer eligible to run?
+5. Which stage lies on the slowest path and bounds completion time?
 
-Ví dụ mô tả theo tên tác vụ:
+Example described by task names:
 
 ~~~mermaid
 flowchart LR
-    A["A: Đọc dữ liệu"] --> B["B: Chuẩn hóa"]
-    B --> C["C: Kiểm tra"]
-    C --> D["D: Tổng hợp theo WEB"]
-    C --> E["E: Tổng hợp theo STORE"]
-    C --> F["F: Phát cảnh báo"]
-    D --> G["G: Gộp theo SKU"]
+    A["A: Read data"] --> B["B: Normalize"]
+    B --> C["C: Validate"]
+    C --> D["D: Aggregate WEB"]
+    C --> E["E: Aggregate STORE"]
+    C --> F["F: Emit alerts"]
+    D --> G["G: Merge by SKU"]
     E --> G
-    G --> H["H: Báo cáo cuối"]
+    G --> H["H: Final report"]
     F --> H
 ~~~
 
-Ở đây, `G` phụ thuộc **cả D lẫn E**; `H` phụ thuộc **G và F**. D, E và F có thể được lên lịch độc lập **sau C**, tùy tài nguyên và cơ chế triển khai.
+Here, `G` depends on **both D and E**; `H` depends on **G and F**. D, E, and F can be scheduled independently **after C**, depending on resources and execution mechanisms.
 
-### 5.1. DAG và thứ tự topo
+### 5.1. DAGs and Topological Order
 
-Với pipeline một lượt không có vòng lặp điều khiển, đồ thị thường là **đồ thị có hướng không chu trình (Directed Acyclic Graph, DAG)**. Một **thứ tự topo** hợp lệ là thứ tự mà mọi công đoạn chỉ xuất hiện **sau các công đoạn nó phụ thuộc**.
+For a single-pass pipeline without control loops, the graph is typically a **Directed Acyclic Graph (DAG)**. A valid **topological order** is an ordering where every stage appears **after the stages it depends on**.
 
-Với ví dụ trên, thứ tự `A, B, C, D, E, F, G, H` hợp lệ; `A, B, C, F, E, D, G, H` cũng hợp lệ. Nhưng `G` xuất hiện trước `D` hoặc `E` là sai quan hệ phụ thuộc.
+For the example above, `A, B, C, D, E, F, G, H` is valid; `A, B, C, F, E, D, G, H` is also valid. However, `G` appearing before `D` or `E` violates dependencies.
 
-**Đồ thị không tự thực thi:** DAG mô tả điều kiện trước/sau. Việc có chạy song song thật hay không phụ thuộc vào scheduler, số worker, tài nguyên và cách đồng bộ. Dùng Java `Stream API` không tự tạo scheduler cho một DAG nhiều công đoạn.
+**A graph does not execute itself:** a DAG describes prerequisite conditions. Whether branches truly run in parallel depends on the scheduler, worker count, resources, and synchronization mechanism. Using the Java `Stream API` does not automatically create a scheduler for a multi-stage DAG.
 
-### 5.2. Phân biệt phụ thuộc dữ liệu và phụ thuộc điều khiển
+### 5.2. Distinguishing Data Dependencies from Control Dependencies
 
-| Loại phụ thuộc | Ý nghĩa | Ví dụ |
+| Dependency Type | Meaning | Example |
 | --- | --- | --- |
-| **Phụ thuộc dữ liệu** | Bước sau cần kết quả của bước trước | Tổng hợp cần bản ghi đã được loại trùng |
-| **Phụ thuộc điều khiển** | Bước sau chỉ được chạy sau điều kiện hoặc phê duyệt | Chỉ công bố khi đối soát đạt |
-| **Phụ thuộc nguồn ngoài** | Bước sau cần dữ liệu/dịch vụ tham chiếu sẵn sàng | Join cần snapshot danh mục phiên bản đúng |
-| **Phụ thuộc thời gian** | Bước sau chờ mốc kỳ/window/watermark | Chốt báo cáo sau thời gian cho phép đến muộn |
+| **Data dependency** | Downstream step needs upstream output | Aggregation needs deduplicated records |
+| **Control dependency** | Downstream step runs only after a condition or approval | Publish only after reconciliation passes |
+| **External source dependency** | Step needs reference data/service ready | Join needs the right catalog snapshot version |
+| **Time dependency** | Step waits for period/window/watermark boundary | Finalize report after allowed lateness window |
 
-Không phải mọi cạnh đều chuyển một tập bản ghi. Có cạnh biểu thị **điều kiện hoàn thành hoặc xác nhận**. Khi thiết kế, nên ghi rõ vì sao cạnh tồn tại và đầu ra gì phải được bảo đảm.
+Not every edge transfers a set of records. Some edges denote **completion or verification conditions**. During design, document why an edge exists and what output must be guaranteed.
 
-### 5.3. Đường găng (critical path) và thời gian hoàn tất
+### 5.3. Critical Path and Completion Time
 
-Giả sử thời gian xử lý theo giây trong một lần chạy batch:
+Suppose processing times in seconds during a batch run are:
 
-| Tác vụ | A | B | C | D | E | F | G | H |
+| Task | A | B | C | D | E | F | G | H |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Thời gian | 2 | 3 | 1 | 4 | 6 | 2 | 2 | 1 |
+| Duration | 2 | 3 | 1 | 4 | 6 | 2 | 2 | 1 |
 
-Giả định tài nguyên đủ để D, E, F chạy song song, không có chi phí điều phối và mọi đầu vào đã sẵn sàng. Sau `A→B→C`, ba nhánh tốn lần lượt **4, 6, 2 giây**. `G` đợi D và E, nên sau đó cần **2 giây**; `H` đợi G và F, cần thêm **1 giây**.
+Assume sufficient resources for D, E, and F to run in parallel, zero orchestration overhead, and all inputs ready. After `A→B→C`, the three branches take **4, 6, and 2 seconds** respectively. `G` waits for D and E, so it takes **2 seconds** afterward; `H` waits for G and F, taking **1 more second**.
 
-Thời gian hoàn tất lý tưởng theo đường găng `A→B→C→E→G→H` là:
+The ideal completion time along the critical path `A→B→C→E→G→H` is:
 
 \[
-2+3+1+6+2+1=15\ \text{giây}
+2+3+1+6+2+1=15\ \text{seconds}
 \]
 
-Tổng thời gian các bước nếu chạy hoàn toàn tuần tự là 21 giây. **Tách nhánh chỉ rút ngắn thời gian nếu chúng thực sự có thể chạy đồng thời và không nghẽn tài nguyên dùng chung.** Nếu tăng quá nhiều nhánh làm sink hoặc CPU quá tải, độ trễ có thể tăng.
+Total duration if executed strictly sequentially is 21 seconds. **Splitting branches reduces runtime only if they can genuinely run concurrently without saturating shared resources.** Adding too many branches that overload the sink or CPU can increase latency.
 
-### 5.4. Đồ thị có chu trình thì sao?
+### 5.4. What About Cyclic Graphs?
 
-Các quy trình có vòng phản hồi, retry hoặc xử lý lặp có thể được mô tả bằng đồ thị có chu trình. Tuy nhiên, nếu một hệ thống điều phối **yêu cầu DAG**, hãy biểu diễn một lần xử lý như DAG và đặt cơ chế lặp bên ngoài, hoặc dùng công đoạn/kiến trúc hỗ trợ iteration rõ ràng.
+Processes with feedback loops, retries, or iterative processing can be described using cyclic graphs. However, if an orchestration system **requires a DAG**, model a single processing pass as a DAG and place iteration outside, or use a stage/architecture that explicitly supports iteration.
 
-Không nên vẽ cạnh dữ liệu quay về công đoạn trước mà không quy định **điều kiện dừng, giới hạn retry, cách lưu trạng thái và ngữ nghĩa tính lại**: chu trình tùy tiện có thể tạo vòng lặp vô hạn hoặc nhân đôi tác động.
+Do not draw a data edge back to an earlier stage without specifying **stopping conditions, retry limits, state storage, and recomputation semantics**: arbitrary cycles can cause infinite loops or duplicate effects.
 
-## 6. Thiết kế một đồ thị luồng từ yêu cầu nghiệp vụ
+## 6. Designing a Flow Graph from Business Requirements
 
-Một cách thiết kế có thể kiểm chứng là đi từ **hợp đồng dữ liệu** đến **các cạnh phụ thuộc**:
+A verifiable design approach moves from **data contracts** to **dependency edges**:
 
-| Bước thiết kế | Câu hỏi cần trả lời | Kết quả mong đợi |
+| Design Step | Question to Answer | Expected Outcome |
 | --- | --- | --- |
-| **1. Xác định source và sink** | Dữ liệu ở đâu? Báo cáo/cảnh báo cần những gì? | Danh sách đầu vào và đầu ra có schema |
-| **2. Liệt kê phép biến đổi** | Cần normalize, validate, filter, dedup, join, aggregate nào? | Công đoạn có trách nhiệm rõ ràng |
-| **3. Phân loại đường dữ liệu** | Bản ghi nào đi nhánh nào? Nhánh có độc quyền hay cùng nhận dữ liệu? | Điều kiện routing và fan-out |
-| **4. Chọn kiểu hợp nhất** | Union bản ghi, join khóa hay cộng tổng từng nhánh? | Quy tắc fan-in và bất biến |
-| **5. Vẽ quan hệ phụ thuộc** | Cần dữ liệu gì trước khi chạy? Có phải đợi nhánh nào? | DAG hoặc quy trình có chu trình đã kiểm soát |
-| **6. Quy định lỗi và retry** | Nhánh lỗi, thiếu một nhánh, replay hoặc timeout xử lý ra sao? | Trạng thái thành công/tạm/thiếu và khả năng khôi phục |
-| **7. Đặt chỉ số và kiểm chứng** | Đo tính đúng, latency, throughput, resource ra sao? | Bộ dữ liệu thử, đối soát và tiêu chí chấp nhận |
+| **1. Identify sources and sinks** | Where is data? What do reports/alerts need? | List of inputs and outputs with schemas |
+| **2. List transformations** | Which normalize, validate, filter, dedup, join, aggregate steps are needed? | Stages with clear responsibilities |
+| **3. Classify data paths** | Which records go to which branch? Are branches exclusive or shared? | Routing conditions and fan-out |
+| **4. Choose merge types** | Record union, key join, or summing branch totals? | Fan-in rules and invariants |
+| **5. Draw dependencies** | What data is needed before running? Which branches must finish first? | DAG or controlled cyclic process |
+| **6. Define errors and retries** | How are branch failures, missing branches, replays, or timeouts handled? | Success/provisional/missing states and recovery |
+| **7. Set metrics and verify** | How are correctness, latency, throughput, and resources measured? | Test dataset, reconciliation, and acceptance criteria |
 
-### 6.1. Mẫu mô tả hợp đồng một công đoạn
+### 6.1. Example Stage Contract Specification
 
 ~~~yaml
 stageId: aggregate_revenue_by_sku
-input: "Các SALE hợp lệ, duy nhất, có sku và giá VND"
+input: "Valid, unique SALE records with sku and VND price"
 output: "revenueBySku: {sku, units, revenueVnd}"
 dependsOn:
   - validated_and_deduplicated_sales
 groupKey: sku
 invariants:
-  - "Mỗi eventId đóng góp tối đa một lần"
-  - "Tổng revenueBySku bằng tổng số tiền của đầu vào đã chấp nhận"
-onInvalidInput: "Không tổng hợp; chuyển tới nhánh cách ly theo mã lỗi"
-onFailure: "Báo lỗi; không công bố kết quả cuối thiếu dữ liệu"
+  - "Each eventId contributes at most once"
+  - "Total revenueBySku equals total amount of accepted inputs"
+onInvalidInput: "Do not aggregate; route to quarantine with error code"
+onFailure: "Report error; do not publish incomplete final result"
 ~~~
 
-Đây chỉ là **mẫu tài liệu minh họa**, không phải file cấu hình bắt buộc của framework. Một điều khoản tương tự có thể được viết thành bảng hoặc schema riêng, miễn là rõ ràng và có thể kiểm tra.
+This is merely an **illustrative documentation template**, not a mandatory framework configuration file. An equivalent specification can be written as a table or dedicated schema, provided it is clear and testable.
 
-### 6.2. Không có một nơi hợp nhất duy nhất cho mọi thứ
+### 6.2. There Is No Single Merge Point for Everything
 
-Một pipeline có thể cần nhiều điểm hợp nhất: `Union` để gom dữ liệu các nguồn, `Join` để bổ sung danh mục, `fan-in` để cộng từng phần và `barrier` để chờ xác nhận đối soát. Nên đặt tên rõ:
+A pipeline may need multiple merge points: `Union` to combine source data, `Join` to attach catalog attributes, `fan-in` to sum partial results, and `barrier` to wait for reconciliation checks. Name them clearly:
 
 - `union_source_events`
 - `join_product_catalog`
 - `merge_channel_revenue`
 - `wait_for_metrics_and_alerts`
 
-Tên công đoạn diễn tả **ngữ nghĩa** sẽ dễ kiểm tra hơn tên chung chung như `merge1`.
+Stage names expressing **semantics** are much easier to audit than generic names like `merge1`.
 
-## 7. Ví dụ Java 17: luồng tuyến tính, phân nhánh và fan-in
+## 7. Java 17 Example: Linear, Branching, and Fan-In Flows
 
-Ví dụ dùng **hai nguồn dữ liệu hữu hạn** WEB và STORE; mỗi bản ghi bán hàng có `eventId`, kênh, SKU, số lượng và đơn giá VND. Bảng danh mục sản phẩm dùng để kiểm tra SKU và bổ sung nhóm hàng.
+The example uses **two bounded data sources**, WEB and STORE; each sales record contains `eventId`, channel, SKU, quantity, and unit price in VND. A product catalog table validates SKUs and attaches product categories.
 
-### 7.1. Dữ liệu đầu vào và kết quả cần đạt
+### 7.1. Input Data and Expected Output
 
-| Nguồn | `eventId` | SKU | Số lượng | Đơn giá | Xử lý |
+| Source | `eventId` | SKU | Quantity | Unit Price | Handling |
 | --- | --- | --- | ---: | ---: | --- |
-| WEB | W-01 | ` pen ` | 2 | 5.000 VND | Hợp lệ; chuẩn hóa SKU |
-| WEB | W-02 | BOOK | 1 | 20.000 VND | Hợp lệ; đủ điều kiện cảnh báo |
-| WEB | W-02 | BOOK | 1 | 20.000 VND | Gửi lại cùng sự kiện |
-| STORE | S-01 | PEN | 3 | 5.000 VND | Hợp lệ |
-| STORE | S-02 | rỗng | 1 | 10.000 VND | Không hợp lệ |
-| STORE | S-03 | UNKNOWN | 1 | 4.000 VND | Không có SKU trong danh mục |
+| WEB | W-01 | ` pen ` | 2 | 5,000 VND | Valid; normalize SKU |
+| WEB | W-02 | BOOK | 1 | 20,000 VND | Valid; eligible for alert |
+| WEB | W-02 | BOOK | 1 | 20,000 VND | Replay of same event |
+| STORE | S-01 | PEN | 3 | 5,000 VND | Valid |
+| STORE | S-02 | empty | 1 | 10,000 VND | Invalid |
+| STORE | S-03 | UNKNOWN | 1 | 4,000 VND | SKU missing from catalog |
 
-Quy tắc:
+Rules:
 
-- `eventId` được giả định **duy nhất trong toàn bộ hai nguồn**. Nếu ID chỉ duy nhất trong từng nguồn, phải dùng khóa ghép `(source, eventId)` hoặc namespace khác.
-- Chỉ nhận `WEB` và `STORE`; SKU được cắt khoảng trắng, viết hoa bằng `Locale.ROOT`; số lượng > 0 và giá ≥ 0.
-- Đơn giá tính bằng **VND nguyên**; kiểm tra tràn số.
-- Bản ghi trùng ID và cùng nội dung chuẩn hóa: chỉ tính một lần; ID trùng nhưng payload khác: cách ly **xung đột**.
-- Sau loại trùng, phân nhánh tính tổng theo kênh và cảnh báo giao dịch có số tiền **ít nhất 20.000 VND**.
-- Tổng doanh thu hai kênh được **fan-in theo SKU**. Danh mục gắn nhóm hàng để hiển thị.
+- `eventId` is assumed **unique across both sources**. If IDs are only unique within each source, use a composite key `(source, eventId)` or another namespace.
+- Accept only `WEB` and `STORE`; trim SKU whitespace and uppercase using `Locale.ROOT`; quantity > 0 and unit price ≥ 0.
+- Unit price is in **integer VND**; check for arithmetic overflow.
+- Duplicate ID with identical normalized content: count once; duplicate ID with different payload: quarantine as **conflict**.
+- After deduplication, branch to compute per-channel totals and emit alerts for transactions of **at least 20,000 VND**.
+- Channel revenues are **fanned-in by SKU**. The catalog attaches categories for display.
 
-Kết quả mong đợi: **6 bản ghi đầu vào = 3 sự kiện hợp lệ duy nhất + 1 duplicate + 2 bản ghi cách ly**. Doanh thu **PEN = 25.000 VND**, **BOOK = 20.000 VND**, tổng **45.000 VND**; cảnh báo sự kiện **W-02**.
+Expected outcome: **6 input records = 3 unique valid events + 1 duplicate + 2 quarantined records**. Revenue **PEN = 25,000 VND**, **BOOK = 20,000 VND**, total **45,000 VND**; alert event **W-02**.
 
-### 7.2. Mã hoàn chỉnh
+### 7.2. Complete Code
 
-Lưu thành **FlowDesignDemo.java** và chạy với **Java 17 trở lên**:
+Save as **FlowDesignDemo.java** and run with **Java 17 or newer**:
 
 ~~~java
 import java.util.*;
@@ -435,19 +435,19 @@ public class FlowDesignDemo {
             new Sale("S-03", "STORE", "UNKNOWN", 1, 4000)
         );
 
-        // Hai source -> union -> stage chuan hoa (tuyen tinh).
+        // Two sources -> union -> normalize stage (linear).
         List<Sale> normalized = Stream.concat(
             web.stream(), store.stream()
         ).map(FlowDesignDemo::normalize).toList();
 
-        // Branch routing: moi ban ghi thuoc mot nhom true/false.
+        // Branch routing: each record belongs to one true/false group.
         Map<Boolean, List<Sale>> routed = normalized.stream()
             .collect(Collectors.partitioningBy(
                 sale -> valid(sale, categoryBySku)
             ));
         List<Sale> quarantine = new ArrayList<>(routed.get(false));
 
-        // Stage loai trung: tranh nhan ban ghi replay la su kien moi.
+        // Deduplication stage: prevent replayed records from being treated as new events.
         Map<String, Sale> uniqueById = new LinkedHashMap<>();
         int duplicates = 0;
         for (Sale sale : routed.get(true)) {
@@ -456,12 +456,12 @@ public class FlowDesignDemo {
                 if (previous.equals(sale)) {
                     duplicates++;
                 } else {
-                    quarantine.add(sale); // Trong thuc te gan reason CONFLICT.
+                    quarantine.add(sale); // In production, attach reason CONFLICT.
                 }
             }
         }
 
-        // Fan-out theo channel: moi nhom tinh metric cuc bo.
+        // Fan-out by channel: each group computes local metrics.
         Map<String, List<Sale>> byChannel = uniqueById.values().stream()
             .collect(Collectors.groupingBy(
                 Sale::channel, TreeMap::new, Collectors.toList()
@@ -482,13 +482,13 @@ public class FlowDesignDemo {
                     TreeMap::new
                 ));
 
-            // Fan-in tong hop: cong cac metric cua cung SKU.
+            // Aggregation fan-in: sum metrics for the same SKU.
             partial.forEach((sku, metric) ->
                 totalBySku.merge(sku, metric, Metric::plus)
             );
         }
 
-        // Nhanh broadcast doc lap: canh bao ban ghi gia tri lon.
+        // Independent broadcast branch: alert on high-value records.
         List<String> alerts = uniqueById.values().stream()
             .filter(sale -> Math.multiplyExact(
                 sale.quantity(), sale.unitPriceVnd()
@@ -497,7 +497,7 @@ public class FlowDesignDemo {
             .sorted()
             .toList();
 
-        // Join/lookup danh muc SKU cho dau ra cuoi.
+        // Join/lookup SKU catalog for final output.
         totalBySku.forEach((sku, metric) ->
             System.out.printf(
                 "%s (%s): units=%d revenue=%d VND%n",
@@ -512,7 +512,7 @@ public class FlowDesignDemo {
         );
         System.out.println("alerts=" + alerts);
 
-        // Kiem chung ket qua trong pham vi batch vi du.
+        // Verify results within this sample batch.
         long revenue = totalBySku.values().stream()
             .mapToLong(Metric::revenueVnd)
             .reduce(0L, Math::addExact);
@@ -528,14 +528,14 @@ public class FlowDesignDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FlowDesignDemo.java
 java FlowDesignDemo
 ~~~
 
-Kết quả ổn định theo dữ liệu minh họa:
+Deterministic output on the sample data:
 
 ~~~text
 BOOK (BOOKS): units=1 revenue=20000 VND
@@ -544,164 +544,164 @@ input=6 accepted=3 duplicate=1 quarantine=2
 alerts=[W-02]
 ~~~
 
-### 7.3. Đối chiếu mã với sơ đồ luồng
+### 7.3. Mapping Code to Flow Diagram
 
-| Thành phần thiết kế | Đoạn mã liên quan | Ý nghĩa |
+| Design Component | Related Code | Meaning |
 | --- | --- | --- |
-| **Union nguồn** | `Stream.concat(web.stream(), store.stream())` | Nối hai nguồn hữu hạn, giữ cả bản ghi gửi lại |
-| **Luồng tuyến tính** | `map(FlowDesignDemo::normalize)` | Chuẩn hóa từng bản ghi trước kiểm tra |
-| **Routing loại trừ** | `partitioningBy(valid)` | Tách hợp lệ và cách ly; mỗi bản ghi vào một nhóm |
-| **Loại trùng** | `putIfAbsent` theo `eventId` | Bảo đảm mỗi ID hợp lệ tác động một lần trong batch |
-| **Phân nhánh theo kênh** | `groupingBy(Sale::channel)` | Tách WEB/STORE để tính metric riêng |
-| **Fan-in** | `totalBySku.merge(..., Metric::plus)` | Cộng metric của cùng SKU từ các nhánh |
-| **Nhánh broadcast** | Stream mới từ `uniqueById.values()` | Cùng dữ liệu đã loại trùng phục vụ cảnh báo |
-| **Join danh mục** | `categoryBySku.get(sku)` | Bổ sung nhóm hàng để hiển thị |
-| **Barrier đối soát** | Kiểm tra các bất biến cuối chương trình | Chỉ chấp nhận kết quả khi số liệu phù hợp |
+| **Source union** | `Stream.concat(web.stream(), store.stream())` | Concatenate two bounded sources, retaining replayed records |
+| **Linear flow** | `map(FlowDesignDemo::normalize)` | Normalize each record before validation |
+| **Exclusive routing** | `partitioningBy(valid)` | Separate valid and quarantined records; each goes to one group |
+| **Deduplication** | `putIfAbsent` by `eventId` | Ensure each valid ID takes effect once in the batch |
+| **Channel branching** | `groupingBy(Sale::channel)` | Split WEB/STORE to compute separate metrics |
+| **Fan-in** | `totalBySku.merge(..., Metric::plus)` | Sum metrics of the same SKU across branches |
+| **Broadcast branch** | New stream from `uniqueById.values()` | Reuse deduplicated data for alerts |
+| **Catalog join** | `categoryBySku.get(sku)` | Attach category for display |
+| **Reconciliation barrier** | End-of-program invariant checks | Accept results only when numbers match |
 
-Ví dụ dùng **batch và cấu trúc dữ liệu trong bộ nhớ**. Việc tách nhánh thành `List` và gọi các stream liên tiếp **không có nghĩa các nhánh thực sự chạy đồng thời**. Java Stream API là công cụ biểu đạt các phép xử lý; streaming liên tục, chạy phân tán, queue và checkpoint đòi hỏi thiết kế vận hành bổ sung.
+The example uses **a batch and in-memory data structures**. Splitting into `List`s and calling sequential streams **does not mean the branches actually execute concurrently**. The Java Stream API is a tool for expressing transformations; continuous streaming, distributed execution, queues, and checkpoints require additional operational design.
 
-**Giới hạn của ví dụ:** nhánh `quarantine` chỉ giữ bản ghi chưa ghi mã lỗi và chưa lưu bền vững; join dùng snapshot danh mục đơn giản; `eventId` được giả định duy nhất trên cả hai nguồn. Khi có nhiều sự kiện hợp lệ cùng `eventId` nhưng payload khác, ứng dụng thực phải ghi rõ nguyên nhân xung đột và xử lý tiếp. Nên lưu bản ghi nguồn, phiên bản hợp đồng, dữ liệu tham chiếu và metadata để tái chạy đúng; không nên coi bộ nhớ của một lần chạy là trạng thái loại trùng bền vững.
+**Limitations of the example:** the `quarantine` branch only holds records without error codes and without durable storage; the join uses a simple catalog snapshot; `eventId` is assumed unique across both sources. When multiple valid events share an `eventId` with different payloads, a production application must record the conflict reason and handle it properly. Persist source records, contract versions, reference data, and metadata for accurate reruns; do not treat in-memory state from a single run as durable deduplication state.
 
-## 8. Batch, streaming và phân tán: cùng sơ đồ, khác cách vận hành
+## 8. Batch, Streaming, and Distributed Execution: Same Diagram, Different Operations
 
 ### 8.1. Batch
 
-Với batch hữu hạn, có thể đọc đủ dữ liệu, tạo các dataset trung gian rồi ghép kết quả từng nhánh. Một báo cáo cuối ngày thường cần:
+With bounded batches, you can read all data, produce intermediate datasets, and combine per-branch results. An end-of-day report typically requires:
 
-- Xác định **batchId**, kỳ dữ liệu, snapshot nguồn và danh mục tham chiếu.
-- Đảm bảo nhánh bắt buộc đã hoàn tất **trước khi công bố** số liệu chính thức.
-- Nếu một nhánh thất bại, ghi trạng thái thất bại hoặc tạm thời, không công bố bảng tổng thiếu một phần như kết quả đầy đủ.
-- Hỗ trợ **chạy lại (rerun)** với kết quả giống nhau và ghi sink không gây nhân đôi dữ liệu.
+- Identifying `batchId`, data period, source snapshots, and reference catalogs.
+- Ensuring mandatory branches finish **before publishing** official figures.
+- If a branch fails, recording a failed or provisional status rather than publishing a partially missing summary table as complete.
+- Supporting **reruns** with identical results and sink writes that do not duplicate data.
 
-Một pipeline batch phân tán có thể thực hiện map/partial aggregate trên nhiều nút rồi hợp nhất. Khi đó chi phí shuffle, dung lượng dữ liệu trung gian và độ lệch phân bố khóa ảnh hưởng trực tiếp đến tốc độ.
+A distributed batch pipeline can perform map/partial aggregation across multiple nodes and then merge. In that case, shuffle cost, intermediate data volume, and key skew directly affect speed.
 
-### 8.2. Streaming liên tục
+### 8.2. Continuous Streaming
 
-Ở streaming, nguồn dữ liệu có thể **không có điểm kết thúc**, nên không thể chờ “mọi sự kiện đã đến” trước khi chạy fan-in hoặc join. Hợp đồng thường cần:
+In streaming, data sources may **have no endpoint**, so you cannot wait for "all events to arrive" before running fan-in or join. Contracts typically require:
 
-| Vấn đề | Câu hỏi thiết kế |
+| Concern | Design Question |
 | --- | --- |
-| **Thời gian** | Dùng event time, ingestion time hay processing time? |
-| **Cửa sổ** | Tumbling, sliding hay session window? Biên cửa sổ theo múi giờ nào? |
-| **Watermark** | Khi nào có thể công bố cửa sổ; xử lý sự kiện quá muộn ra sao? |
-| **Join giữa luồng** | Ghép theo khóa và khoảng thời gian nào; giữ state bao lâu? |
-| **Fan-in** | Hai nhánh được đồng bộ theo cùng kỳ/window/version hay cập nhật bất đồng bộ? |
-| **Phát lại** | Một sự kiện chạy qua nhiều nhánh có làm sink nhận tác động trùng không? |
-| **Backpressure** | Khi một nhánh chậm, nguồn và nhánh còn lại sẽ chịu điều tiết thế nào? |
-| **Khôi phục** | State, checkpoint và kết quả sink được khôi phục nhất quán ra sao? |
+| **Time** | Use event time, ingestion time, or processing time? |
+| **Window** | Tumbling, sliding, or session window? Which timezone defines window boundaries? |
+| **Watermark** | When can a window be published; how are overly late events handled? |
+| **Stream-to-stream join** | Join by which key and time interval; how long is state retained? |
+| **Fan-in** | Are two branches synchronized by the same period/window/version or updated asynchronously? |
+| **Replay** | Does an event passing through multiple branches cause duplicate effects at the sink? |
+| **Backpressure** | When one branch slows down, how are the source and other branches throttled? |
+| **Recovery** | How are state, checkpoints, and sink results recovered consistently? |
 
-Ví dụ doanh thu mỗi cửa sổ **[10:00, 10:05)** theo event time. Sự kiện của WEB xảy ra lúc 10:04 nhưng tới lúc 10:08 vẫn thuộc cửa sổ 10:00–10:05; pipeline cần chính sách dữ liệu muộn. Một nhánh đã chốt ở 10:06 trong khi nhánh kia đang chờ bản ghi 10:04 có thể khiến báo cáo cuối **thiếu**, nếu không có hợp đồng về watermark, thời gian chờ hoặc cập nhật lại kết quả.
+For example, revenue per **[10:00, 10:05)** window by event time. A WEB event occurring at 10:04 but arriving at 10:08 still belongs to the 10:00–10:05 window; the pipeline needs a late-data policy. If one branch closes at 10:06 while the other is still waiting for the 10:04 record, the final report can be **incomplete** unless there is a contract for watermarks, wait times, or result updates.
 
-**Union hai stream không bảo đảm thứ tự toàn cục**: thời điểm đến của các sự kiện có thể xen kẽ. Nếu cần cập nhật trạng thái theo `orderId`, hãy thiết kế thứ tự logic và phân vùng theo khóa thay vì trông chờ thứ tự vật lý của phép merge.
+**Unioning two streams does not guarantee global ordering**: arrival times of events can interleave. If you must update state by `orderId`, design logical ordering and key-based partitioning instead of relying on the physical arrival order of a merge.
 
-### 8.3. Xử lý phân tán
+### 8.3. Distributed Processing
 
-Một đồ thị có nhiều nhánh không đồng nghĩa tự động chạy phân tán. Khi có nhiều máy/nút xử lý, cần xem:
+A multi-branch graph does not automatically run distributedly. When running across multiple machines/nodes, consider:
 
-1. **Phân vùng:** dữ liệu cùng khóa được gửi đến đâu; thay đổi số worker có ảnh hưởng thứ tự/trạng thái?
-2. **Fan-out:** một sự kiện có phải được chuyển đến mọi consumer cần nó không; cách xác nhận đã nhận?
-3. **Fan-in:** kết quả từng phân vùng được đánh dấu bằng window/version nào để tránh gộp sai kỳ?
-4. **Nút chậm và skew:** một khóa nóng có thể khiến một nhánh chậm hơn hẳn các nhánh khác.
-5. **Retry:** khi một node thất bại, phần đã hoàn thành phải được phát lại an toàn và sink xử lý idempotent.
-6. **Chi phí tài nguyên:** số nhánh tăng có thể tăng mạng, RAM, lưu trạng thái, checkpoint và chi phí điều phối.
+1. **Partitioning:** where is data with the same key routed; does changing the worker count affect ordering/state?
+2. **Fan-out:** must an event be delivered to every consumer that needs it; how is receipt acknowledged?
+3. **Fan-in:** which window/version tags each partition's result to prevent merging across wrong periods?
+4. **Slow nodes and skew:** a hot key can make one branch much slower than others.
+5. **Retries:** when a node fails, completed work must be safely replayable and sinks must handle writes idempotently.
+6. **Resource costs:** more branches can increase network, RAM, state storage, checkpointing, and orchestration overhead.
 
-### 8.4. Những lựa chọn khi một nhánh thất bại
+### 8.4. Choices When One Branch Fails
 
-| Chính sách | Ý nghĩa | Phù hợp khi |
+| Policy | Meaning | Appropriate When |
 | --- | --- | --- |
-| **Fail whole report** | Không công bố báo cáo cuối nếu nhánh bắt buộc lỗi | Báo cáo tài chính, đối soát cần đủ dữ liệu |
-| **Partial with explicit status** | Công bố tạm kèm cờ `INCOMPLETE` và danh sách nhánh thiếu | Dashboard hỗ trợ ra quyết định có chấp nhận dữ liệu tạm |
-| **Retry/backoff** | Thử lại lỗi tạm thời trong giới hạn | Phụ thuộc API/DB gián đoạn |
-| **Quarantine selected records** | Tách dữ liệu vi phạm hợp đồng, tiếp tục dữ liệu đạt | Lỗi bản ghi được phép xử lý tách biệt |
-| **Recompute/upsert** | Tính lại và thay kết quả theo version/window | Late events hoặc nhánh muộn được hợp đồng hỗ trợ |
+| **Fail whole report** | Do not publish final report if a mandatory branch fails | Financial reporting, reconciliation requiring complete data |
+| **Partial with explicit status** | Publish provisionally with an `INCOMPLETE` flag and list of missing branches | Decision-support dashboards that accept provisional data |
+| **Retry/backoff** | Retry transient errors within bounds | Intermittent API/DB dependencies |
+| **Quarantine selected records** | Separate contract-violating records, continue with valid data | Record-level errors can be handled separately |
+| **Recompute/upsert** | Recompute and replace results by version/window | Late events or delayed branches supported by the contract |
 
-Không có chính sách chung cho mọi pipeline. Quy tắc phải nêu rõ **kết quả nào là tạm**, **kết quả nào là cuối**, và **ai hoặc hệ thống nào sử dụng chúng**.
+There is no universal policy for every pipeline. Rules must specify **which results are provisional**, **which are final**, and **who or which system consumes them**.
 
-## 9. Kiểm chứng thiết kế đồ thị trước khi đưa vào vận hành
+## 9. Verifying a Flow Graph Before Production
 
-Đồ thị hợp lệ về cú pháp chưa chắc cho kết quả đúng. Một bộ kiểm chứng nên bao gồm:
+A syntactically valid graph does not guarantee correct results. A verification suite should cover:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Một sự kiện hợp lệ từ WEB | Đi đúng nhánh nghiệp vụ; được tính một lần |
-| Một sự kiện hợp lệ từ STORE | Kết quả được fan-in theo SKU phù hợp |
-| Một sự kiện trùng | Không làm doanh thu tăng; `duplicate_count` tăng |
-| SKU không có trong danh mục | Đi nhánh lỗi với mã lý do, không tham gia tổng |
-| Sự kiện giá trị lớn | Được tính doanh thu và xuất hiện ở nhánh cảnh báo |
-| Một bản ghi qua nhiều nhánh broadcast | Không bị coi thành nhiều sự kiện nguồn khác nhau |
-| Fan-in hai nhánh có cùng SKU | Tổng units/revenue bằng tổng các metric nhánh |
-| Fan-in hai nhánh khác đơn vị/kỳ | Bị phát hiện là không tương thích; không cộng âm thầm |
-| Một nhánh chậm hoặc thiếu | Báo cáo chờ hoặc đánh dấu tạm đúng chính sách |
-| Một nhánh lỗi sau khi nhánh khác ghi sink | Khôi phục/ghi lại không nhân đôi tác động |
-| Đổi partition hoặc worker count | Giữ bất biến theo khóa, không bỏ sót/trùng |
-| Event time đến muộn | Thuộc đúng window và tạo bản sửa đổi nếu hợp đồng cho phép |
+| Valid event from WEB | Follows correct business branch; counted once |
+| Valid event from STORE | Result fanned-in properly by SKU |
+| Duplicate event | Does not increase revenue; `duplicate_count` increments |
+| SKU missing from catalog | Goes to error branch with reason code, excluded from totals |
+| High-value event | Included in revenue and appears in alert branch |
+| Single record passing through multiple broadcast branches | Not counted as multiple distinct source events |
+| Fan-in of two branches with same SKU | Total units/revenue equals sum of branch metrics |
+| Fan-in of two branches with different units/periods | Detected as incompatible; never silently summed |
+| One branch slow or missing | Report waits or marks provisional per policy |
+| One branch fails after another writes to sink | Recovery/rewrite does not double effects |
+| Changing partition or worker count | Preserves per-key invariants without drops or duplicates |
+| Late-arriving event time | Assigned to right window and produces revision if contract allows |
 
-### 9.1. Chỉ số quan sát theo công đoạn và cạnh
+### 9.1. Observability Metrics by Stage and Edge
 
-| Nhóm | Chỉ số ví dụ | Mục đích |
+| Group | Example Metrics | Purpose |
 | --- | --- | --- |
-| **Đầu vào và đối soát** | `input_count`, `valid_count`, `duplicate_count`, `quarantine_count` | Biết mọi bản ghi đi đâu |
-| **Theo nhánh** | `branch_input_count`, `branch_output_count`, `branch_error_count` | Phát hiện nhánh thiếu dữ liệu hoặc lỗi |
-| **Theo hợp nhất** | `merge_pending`, `window_version`, `join_miss_count` | Phát hiện chờ nhánh hoặc join không đầy đủ |
-| **Độ trễ** | `stage_duration`, `queue_wait`, `end_to_end_p95`, `data_freshness` | Xác định đường găng và độ mới |
-| **Thông lượng** | `arrival_rate`, `completed_rate`, `consumer_lag` | Phát hiện tồn đọng |
-| **Tài nguyên** | CPU, heap/GC, disk I/O, network, state size | Tìm nút thắt, kiểm soát chi phí |
-| **Phục hồi** | `retry_count`, `checkpoint_age`, `recovery_time` | Đánh giá tính đúng khi có lỗi |
+| **Input and reconciliation** | `input_count`, `valid_count`, `duplicate_count`, `quarantine_count` | Know where every record goes |
+| **Per branch** | `branch_input_count`, `branch_output_count`, `branch_error_count` | Detect branches missing data or failing |
+| **Per merge** | `merge_pending`, `window_version`, `join_miss_count` | Detect stalled waits or incomplete joins |
+| **Latency** | `stage_duration`, `queue_wait`, `end_to_end_p95`, `data_freshness` | Identify critical path and freshness |
+| **Throughput** | `arrival_rate`, `completed_rate`, `consumer_lag` | Detect backlog |
+| **Resources** | CPU, heap/GC, disk I/O, network, state size | Find bottlenecks, control costs |
+| **Recovery** | `retry_count`, `checkpoint_age`, `recovery_time` | Assess correctness under failure |
 
-**Đối soát cần đúng ngữ nghĩa của phân nhánh:**
+**Reconciliation must match branching semantics:**
 
-- Với nhánh **loại trừ**, tổng số đầu ra các nhánh cộng lại bằng số đầu vào nếu mỗi bản ghi được phân loại đúng một lần.
-- Với nhánh **broadcast**, tổng đầu ra các nhánh có thể **lớn hơn** số sự kiện nguồn và đó là hành vi mong đợi.
-- Với **union**, số bản ghi đầu ra trước lọc bằng tổng số bản ghi từ các nguồn, kể cả bản ghi trùng (theo ngữ nghĩa giữ mọi lần xuất hiện).
-- Với **join**, số dòng đầu ra phụ thuộc vào độ nhiều của quan hệ khóa và kiểu join; không được mặc định giữ nguyên số dòng.
-- Với **aggregation**, số nhóm đầu ra thường ít hơn số bản ghi nguồn; nên đối soát **đại lượng tổng** và số sự kiện đã đóng góp, không dựa riêng vào số dòng.
+- For **exclusive** branches, the sum of branch outputs equals input count if every record is classified exactly once.
+- For **broadcast** branches, the sum of branch outputs can be **greater than** source event count, and that is expected behavior.
+- For **union**, pre-filter output count equals the sum of records from all sources, including duplicates (under union-all semantics).
+- For **join**, output row count depends on key multiplicity and join type; never assume row count remains constant.
+- For **aggregation**, output group count is usually smaller than source record count; reconcile **aggregate totals** and contributing event counts rather than relying solely on row counts.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Một pipeline phải là chuỗi thẳng.” | Có thể rẽ nhánh, hợp nhánh, nhiều source/sink và quan hệ phụ thuộc. |
-| “Mọi nhánh đều loại trừ nhau.” | Phân tuyến theo điều kiện có thể loại trừ, còn broadcast cho nhiều nhánh cùng nhận một sự kiện. |
-| “Union tự loại trùng.” | Nối nguồn có thể giữ bản ghi trùng; dedup cần khóa và hợp đồng riêng. |
-| “Join và merge đều là cộng dữ liệu.” | Join ghép bản ghi theo quan hệ; fan-in aggregation cộng kết quả; union nối bản ghi. |
-| “Một SKU join với danh mục sẽ luôn có đúng một dòng.” | Nếu danh mục có nhiều bản ghi cùng khóa, join có thể nhân dòng. |
-| “Có DAG thì các nhánh chạy song song.” | Đồ thị mô tả phụ thuộc; scheduler và tài nguyên quyết định thực thi. |
-| “Gộp trung bình của hai nhánh bằng trung bình hai con số.” | Cần gộp tổng và số lượng nếu cỡ mẫu khác nhau. |
-| “Java `stream()` là event streaming.” | Java Stream API trên List không tự có luồng sự kiện vô hạn, state hay backpressure. |
-| “Báo cáo có thể công bố khi nhánh nhanh nhất xong.” | Phải biết báo cáo phụ thuộc nhánh nào và chính sách khi nhánh khác chưa hoàn tất. |
-| “Tăng worker luôn tăng hiệu năng.” | Có thể nghẽn tại fan-in, partition nóng, mạng, checkpoint hoặc sink. |
+| "A pipeline must be a straight chain." | It can branch, merge, have multiple sources/sinks, and dependency relationships. |
+| "All branches are mutually exclusive." | Conditional routing can be exclusive, whereas broadcast delivers the same event to multiple branches. |
+| "Union deduplicates automatically." | Combining sources can preserve duplicates; dedup requires its own key and contract. |
+| "Join and merge both mean adding data." | Join matches records by relation; fan-in aggregation sums results; union concatenates records. |
+| "Joining an SKU with a catalog always yields one row." | If the catalog has multiple rows per key, a join can multiply rows. |
+| "Having a DAG means branches run in parallel." | A graph describes dependencies; the scheduler and resources determine execution. |
+| "Merging averages of two branches equals the mean of the two numbers." | You must merge sums and counts if sample sizes differ. |
+| "Java `stream()` is event streaming." | Java Stream API on a List does not provide unbounded event streams, state, or backpressure. |
+| "A report can be published once the fastest branch finishes." | You must know which branches the report depends on and the policy when others are incomplete. |
+| "Adding workers always improves performance." | Bottlenecks can occur at fan-in, hot partitions, network, checkpointing, or the sink. |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Pipeline nhận dữ liệu từ hai nguồn WEB và STORE, mỗi nguồn có 10 bản ghi. Nếu union giữ mọi lần xuất hiện, đầu ra ngay sau union có bao nhiêu bản ghi? Nếu hai bản ghi là cùng một sự kiện, có tự biến thành 19 không?
-2. Sau xác thực, một sự kiện vừa cần đi vào tính doanh thu vừa cần kiểm tra gian lận. Đây là phân tuyến loại trừ hay broadcast? Vì sao?
-3. Nhánh WEB có `PEN: 2 sản phẩm, 10.000 VND`; STORE có `PEN: 3 sản phẩm, 15.000 VND`. Fan-in tổng hợp cho PEN là gì?
-4. Hai phân vùng có trung bình nhiệt độ là **20°C từ 2 bản ghi** và **30°C từ 8 bản ghi**. Trung bình kết hợp đúng là bao nhiêu? Vì sao không lấy `(20+30)/2`?
-5. Trong DAG `A→B`, `A→C`, `B→D`, `C→D`, D có được chạy sau khi B xong nhưng C chưa xong không? Một thứ tự topo hợp lệ là gì?
-6. Báo cáo ngày chỉ nhận kết quả sau hai nhánh WEB/STORE. Khi STORE lỗi, có được công bố kết quả của WEB như báo cáo đầy đủ không?
-7. Khi streaming, một sự kiện có event time 10:04 nhưng nhận lúc 10:08; cửa sổ [10:00, 10:05) đã công bố. Thiết kế cần quy định điều gì?
-8. Vì sao tăng số worker ở nhánh đầu chưa chắc rút ngắn thời gian báo cáo nếu bước fan-in hoặc sink đang nghẽn?
+1. A pipeline receives data from WEB and STORE, each with 10 records. If union preserves all occurrences, how many records are in the output immediately after union? If two records represent the same event, does it automatically become 19?
+2. After validation, an event must go into both revenue calculation and fraud checking. Is this exclusive routing or broadcast? Why?
+3. WEB branch has `PEN: 2 items, 10,000 VND`; STORE has `PEN: 3 items, 15,000 VND`. What is the aggregation fan-in for PEN?
+4. Two partitions have average temperatures of **20°C from 2 records** and **30°C from 8 records**. What is the true combined average? Why shouldn't you take `(20+30)/2`?
+5. In DAG `A→B`, `A→C`, `B→D`, `C→D`, can D run once B finishes while C has not finished? What is one valid topological order?
+6. A daily report consumes results after both WEB and STORE branches. When STORE fails, can WEB's result be published as the complete report?
+7. In streaming, an event has event time 10:04 but arrives at 10:08; window [10:00, 10:05) was already published. What must the design specify?
+8. Why might adding workers to an upstream branch fail to shorten report time if the fan-in or sink step is bottlenecked?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **20 bản ghi** ngay sau union; việc loại trùng là một công đoạn khác có quy tắc nhận diện sự kiện, không tự xảy ra.
-2. **Broadcast/fan-out** vì cùng sự kiện hợp lệ được dùng cho cả hai mục tiêu, chứ không bị phân tuyến độc quyền.
-3. **PEN: 5 sản phẩm, 25.000 VND**, với giả định hai nhánh không tính trùng và dùng cùng quy tắc doanh thu.
-4. **28°C**, vì tổng theo trọng số là `(20×2 + 30×8)/(2+8) = 28`. Mỗi trung bình phải đi cùng số lượng mẫu.
-5. **Không**, D phải đợi cả B và C. Một thứ tự topo hợp lệ là `A, B, C, D`; cũng có thể `A, C, B, D`.
-6. **Không** nếu hợp đồng yêu cầu báo cáo đầy đủ; chỉ công bố tạm khi đã có chính sách và gắn nhãn `INCOMPLETE`.
-7. Cần quy định **event time, watermark, allowed lateness, cửa sổ, bản sửa đổi/upsert hay kênh sự kiện quá muộn**.
-8. Vì thời gian hoàn tất còn phụ thuộc vào **đường găng và năng lực của điểm gộp/sink**; xử lý nhanh thêm một nhánh không giúp nếu nhánh khác hoặc công đoạn chung đang giới hạn tốc độ.
+1. **20 records** immediately after union; deduplication is a separate stage with event-identification rules and does not happen automatically.
+2. **Broadcast/fan-out** because the same valid event is used for both objectives rather than being routed exclusively.
+3. **PEN: 5 items, 25,000 VND**, assuming the two branches do not double-count and use the same revenue rules.
+4. **28°C**, because the weighted average is `(20×2 + 30×8)/(2+8) = 28`. Each mean must be paired with its sample count.
+5. **No**, D must wait for both B and C. One valid topological order is `A, B, C, D`; `A, C, B, D` is also valid.
+6. **No** if the contract requires a complete report; publish provisionally only when policy allows and tag it `INCOMPLETE`.
+7. It must specify **event time, watermark, allowed lateness, windows, revision/upsert semantics, or a late-event channel**.
+8. Because completion time also depends on the **critical path and the capacity of the merge/sink stage**; speeding up one branch does not help if another branch or shared stage limits throughput.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Luồng tuyến tính:** mỗi công đoạn chính nhận kết quả công đoạn trước, phù hợp khi có một đường xử lý tuần tự.
-- **Phân nhánh:** có thể **phân tuyến loại trừ** hoặc **phát cùng dữ liệu đến nhiều nơi**; cần đối soát theo đúng kiểu nhánh.
-- **Hợp nhất:** phân biệt **union/concat**, **join**, **gộp các tổng hợp từng phần** và **đợi nhiều điều kiện hoàn thành**.
-- **Đồ thị phụ thuộc:** chỉ rõ bước nào phụ thuộc bước nào; với DAG, thứ tự topo phải tôn trọng các cạnh, còn thời gian hoàn tất phụ thuộc đường găng và tài nguyên.
-- **Tính đúng đắn:** phụ thuộc vào khóa, loại trùng, đơn vị, ngữ nghĩa phép gộp và sự đầy đủ các nhánh, không chỉ vào việc sơ đồ chạy hết.
-- **Batch, streaming, phân tán:** cần bổ sung hợp đồng về trạng thái, cửa sổ thời gian, dữ liệu muộn, backpressure, lỗi, retry, checkpoint và kiểm chứng kết quả.
+- **Linear pipeline:** each main stage receives the previous stage's output, suitable when there is a single sequential path.
+- **Branching:** can be **exclusive routing** or **broadcasting the same data to multiple targets**; reconcile according to branch type.
+- **Merging:** distinguish **union/concat**, **join**, **merging partial aggregations**, and **waiting for multiple completion conditions**.
+- **Dependency graph:** specifies which step depends on which; in a DAG, topological order must respect edges, while completion time depends on the critical path and resources.
+- **Correctness:** depends on keys, deduplication, units, merge semantics, and branch completeness, not just whether the diagram finishes running.
+- **Batch, streaming, distributed:** require additional contracts for state, time windows, late data, backpressure, errors, retries, checkpoints, and result verification.
 
-Trong **DATA_PROCESSING**, thiết kế một pipeline tốt là làm rõ **dữ liệu chảy theo đường nào, tại sao phải tách hay hợp nhất ở đó, kết quả nào cần đợi và điều kiện nào chứng minh đầu ra đúng**. Khi những quan hệ này được mô tả rõ, việc hiện thực bằng **Java Collections và Stream API** hoặc mở rộng sang xử lý batch, streaming, phân tán sẽ có nền tảng nhất quán.
+In **DATA_PROCESSING**, designing a good pipeline means clarifying **which paths data flows through, why it splits or merges there, which results must be waited on, and what conditions prove the output is right**. Once these relationships are clearly described, implementing them with **Java Collections and the Stream API** or scaling to batch, streaming, and distributed processing rests on a consistent foundation.

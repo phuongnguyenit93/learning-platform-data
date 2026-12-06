@@ -1,38 +1,38 @@
-# Expose-Headers và các trường phản hồi mà mã trình duyệt được đọc
+# `Access-Control-Expose-Headers` and Response Fields Browser Code Is Allowed to Read
 
-Một API trả `200 OK`, JSON và header `ETag: "product-v7"`. Trong tab **Network** của trình duyệt, developer nhìn thấy ETag rất rõ. Tuy vậy, đoạn code sau có thể in ra `null`:
+An API returns `200 OK`, JSON, and the header `ETag: "product-v7"`. In the browser's **Network** tab, the developer clearly sees the ETag. However, the following code can print `null`:
 
 ```js
 const response = await fetch('https://api.example.test/v1/products/42');
 console.log(response.status);              // 200
-console.log(await response.json());        // Đọc được JSON nếu CORS hợp lệ
-console.log(response.headers.get('ETag')); // null nếu ETag chưa được expose
+console.log(await response.json());        // Reads JSON if CORS is valid
+console.log(response.headers.get('ETag')); // null if ETag has not been exposed
 ```
 
-Điều gì đã xảy ra? **Trình duyệt có thể đã nhận header trên mạng nhưng không cho JavaScript đọc header đó theo CORS**. Để công bố thêm một số **response header names** cho mã chạy ở origin khác, máy chủ sử dụng:
+What happened? **The browser received the header over the network, yet did not let JavaScript read that header under CORS.** To advertise additional **response header names** to code running on another origin, the server uses:
 
 ```http
 Access-Control-Expose-Headers: ETag, X-Request-ID
 ```
 
-Đây là cơ chế **mở rộng danh sách những response headers mà mã JavaScript được đọc sau khi response vượt qua CORS check**. Nó **không cấp phép gửi request header**, **không sửa HTTP status**, **không bỏ qua authentication**, **không mở quyền đọc cookie `Set-Cookie`**, và **không thay `Access-Control-Allow-Origin`**.
+This is a mechanism to **expand the list of response headers JavaScript code may read after a response passes the CORS check**. It **does not grant permission to send request headers**, **does not alter the HTTP status**, **does not bypass authentication**, **does not grant read access to `Set-Cookie` cookies**, and **does not replace `Access-Control-Allow-Origin`**.
 
-Bài thuộc chương **Nguồn gốc và CORS** của mô-đun **HTTP request–response fundamentals**. Ta sẽ đi từ URL, origin, HTTP method, status, header và body đến cache, redirect, content negotiation, lỗi truyền tải, thực hành Fetch/XHR, Java Spring và công cụ dòng lệnh.
+This lesson belongs to the **Origins and CORS** chapter of the **HTTP request–response fundamentals** module. We will go from URLs, origins, HTTP methods, statuses, headers, and bodies to caching, redirects, content negotiation, transport errors, Fetch/XHR practice, Java Spring, and CLI tools.
 
-> **Câu nhớ nhanh:** ACAO cho **origin được đọc response**; **`Access-Control-Expose-Headers` (ACEH)** cho biết **được đọc thêm tên response header nào**. `Access-Control-Allow-Headers` (ACAH) lại phục vụ **tên request headers dự kiến** trong preflight; ba việc này khác nhau.
+> **Quick reminder:** ACAO specifies the **origin permitted to read the response**; **`Access-Control-Expose-Headers` (ACEH)** specifies **which additional response header names may be read**. `Access-Control-Allow-Headers` (ACAH) serves **intended request header names** in preflight; the three are distinct.
 
-## 1. Vì sao đọc được JSON nhưng không đọc được ETag?
+## 1. Why can JSON be read while ETag cannot?
 
-Xét frontend:
+Consider a frontend:
 
 ```text
-Trang: https://app.example.test/dashboard
-API:   https://api.example.test/v1/products/42
+Page: https://app.example.test/dashboard
+API:  https://api.example.test/v1/products/42
 ```
 
-Hai URL có **khác host**, nên **cross-origin**, mặc dù thường cùng schemeful site. Đối với các URL HTTP(S), origin là bộ ba **scheme, hostname, port hiệu dụng**; path và query không thuộc origin.
+The two URLs have **different hosts**, so they are **cross-origin**, even though they typically share a schemeful site. For HTTP(S) URLs, origin is the tuple **scheme, hostname, effective port**; path and query do not belong to the origin.
 
-Browser gửi:
+The browser sends:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -42,7 +42,7 @@ Accept: application/json
 
 ```
 
-Server trả:
+The server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -52,32 +52,32 @@ ETag: "product-v7"
 X-Request-ID: req-481
 Cache-Control: public, max-age=60
 
-{"id":42,"name":"Bút mực"}
+{"id":42,"name":"Fountain pen"}
 ```
 
-Khi ACAO và các điều kiện CORS khác hợp lệ, browser cho frontend đọc **status**, **body JSON** và những response headers **được CORS-safelist**. Tuy nhiên **`ETag` và `X-Request-ID` không nằm trong danh sách response headers được đọc sẵn**, nên `response.headers.get(...)` có thể trả `null`.
+When ACAO and other CORS conditions are valid, the browser lets the frontend read **status**, **JSON body**, and the **CORS-safelisted** response headers. However, **`ETag` and `X-Request-ID` are not on the default-readable response header list**, so `response.headers.get(...)` can return `null`.
 
-Server bổ sung:
+If the server adds:
 
 ```http
 Access-Control-Expose-Headers: ETag, X-Request-ID
 ```
 
-thì JavaScript có thể đọc hai tên trường đó trong response được phép theo CORS.
+then JavaScript can read those two field names on the CORS-permitted response.
 
-**Header nhìn thấy ở DevTools không đồng nghĩa header đã được phép truy cập từ `Response.headers`.** DevTools quan sát HTTP trao đổi; JavaScript nhận **filtered response** theo quy tắc Fetch.
+**Seeing a header in DevTools does not mean the header is accessible from `Response.headers`.** DevTools inspects the HTTP exchange; JavaScript receives a **filtered response** under Fetch rules.
 
-## 2. Ba tầng quyền khác nhau trên một response
+## 2. Three distinct permission layers on a response
 
-Hãy phân biệt:
+Distinguish:
 
-| Tầng | Câu hỏi | Cơ chế |
+| Layer | Question | Mechanism |
 |---|---|---|
-| **HTTP** | Server trả status, headers và body gì? | HTTP/1.1, HTTP/2, HTTP/3 semantics |
-| **CORS response access** | Script của origin khác có được nhận/đọc response không? | `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials` và CORS check |
-| **CORS header exposure** | Script được đọc những **response header names** nào? | Bảy CORS-safelisted response headers cộng `Access-Control-Expose-Headers` hợp lệ |
+| **HTTP** | What status, headers, and body did the server return? | HTTP/1.1, HTTP/2, HTTP/3 semantics |
+| **CORS response access** | May a cross-origin script receive/read the response? | `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, and CORS check |
+| **CORS header exposure** | Which **response header names** may the script read? | Seven CORS-safelisted response headers plus valid `Access-Control-Expose-Headers` |
 
-Ví dụ một CORS response hợp lệ:
+Example of a valid CORS response:
 
 ```http
 HTTP/1.1 200 OK
@@ -90,11 +90,11 @@ X-Request-ID: req-481
 {"ok":true}
 ```
 
-Frontend có thể đọc `response.status` và JSON body **không cần expose tên riêng cho status/body**. ACEH chỉ tác động đến **khả năng đọc response headers** qua các API như `Response.headers` hoặc `XMLHttpRequest.getResponseHeader()`.
+The frontend can read `response.status` and the JSON body **without needing separate expose names for status/body**. ACEH affects only the **readability of response headers** via APIs like `Response.headers` or `XMLHttpRequest.getResponseHeader()`.
 
-### ACEH không tự cho phép origin
+### ACEH does not authorize an origin by itself
 
-Nếu server chỉ trả:
+If the server returns only:
 
 ```http
 HTTP/1.1 200 OK
@@ -105,87 +105,87 @@ Content-Type: application/json
 {"ok":true}
 ```
 
-mà **không có ACAO hợp lệ**, browser có thể không cho JavaScript đọc cả response. **ACEH không thay ACAO** và không biến một CORS failure thành response có thể truy cập.
+**without a valid ACAO**, the browser can block JavaScript from reading the entire response. **ACEH does not replace ACAO** and does not turn a CORS failure into an accessible response.
 
-## 3. Bảy CORS-safelisted response headers
+## 3. The seven CORS-safelisted response headers
 
-Theo WHATWG Fetch, với **CORS-filtered response**, các tên response headers **được phép đọc sẵn** thường là:
+Per WHATWG Fetch, for a **CORS-filtered response**, the response header names **readable by default** are typically:
 
-| Tên header | Nội dung điển hình | Ví dụ |
+| Header name | Typical content | Example |
 |---|---|---|
-| **`Cache-Control`** | Quy tắc cache representation | `private, no-store` |
-| **`Content-Language`** | Ngôn ngữ nội dung | `vi` |
-| **`Content-Length`** | Độ dài content theo semantics HTTP | `248` |
-| **`Content-Type`** | Media type của representation | `application/json; charset=utf-8` |
-| **`Expires`** | Thời điểm hết freshness | `Wed, 02 Dec 2026 10:00:00 GMT` |
-| **`Last-Modified`** | Validator thời điểm chỉnh sửa | `Sun, 29 Nov 2026 09:00:00 GMT` |
-| **`Pragma`** | Trường cache cũ/compatibility | `no-cache` |
+| **`Cache-Control`** | Representation caching rules | `private, no-store` |
+| **`Content-Language`** | Content language | `vi` |
+| **`Content-Length`** | Content length per HTTP semantics | `248` |
+| **`Content-Type`** | Representation media type | `application/json; charset=utf-8` |
+| **`Expires`** | Freshness expiration timestamp | `Wed, 02 Dec 2026 10:00:00 GMT` |
+| **`Last-Modified`** | Modification time validator | `Sun, 29 Nov 2026 09:00:00 GMT` |
+| **`Pragma`** | Legacy/compatibility cache field | `no-cache` |
 
-**Đúng bảy tên trên** là danh sách cần nhớ; đừng tự thêm `ETag`, `Location` hoặc `Retry-After` vào safelist chỉ vì chúng rất phổ biến.
+**Exactly those seven names** are the list to remember; do not add `ETag`, `Location`, or `Retry-After` to the safelist simply because they are very common.
 
-### Không cần expose riêng cho `Content-Type`
+### No separate expose needed for `Content-Type`
 
 ```js
 const response = await fetch('https://api.example.test/v1/products');
-console.log(response.headers.get('Content-Type')); // Có thể đọc nếu header tồn tại và CORS đạt
+console.log(response.headers.get('Content-Type')); // Readable if header exists and CORS passes
 ```
 
-Điều này không đồng nghĩa server **bắt buộc** trả `Content-Type`. Nếu không có header trong response, kết quả vẫn có thể là `null`.
+This does not mean the server is **forced** to return `Content-Type`. If the header is absent from the response, the result will still be `null`.
 
-### Response header có trong safelist vẫn có thể không hiện
+### A safelisted response header can still appear missing
 
-Có ít nhất ba lý do dẫn đến `null`:
+There are at least three reasons `null` can occur:
 
-1. Server/proxy **không phát** header đó.
-2. Fetch trả **opaque/filtered response** không cho script nhìn header.
-3. Với header ngoài safelist, server **chưa expose** tên đó.
+1. The server/proxy **did not emit** that header.
+2. Fetch returned an **opaque/filtered response** that hides headers from scripts.
+3. For a non-safelisted header, the server **did not expose** that name.
 
-Không dùng một lần `headers.get(name) === null` để kết luận chắc chắn “server không gửi header”.
+Do not conclude with certainty "the server didn't send the header" from a single `headers.get(name) === null`.
 
-## 4. Cú pháp `Access-Control-Expose-Headers`
+## 4. Syntax of `Access-Control-Expose-Headers`
 
-Response header ACEH chứa **danh sách tên response fields**:
+The ACEH response header contains a **list of response field names**:
 
 ```http
 Access-Control-Expose-Headers: ETag, X-Request-ID, Retry-After
 ```
 
-Ví dụ cho API tải từng phần:
+Example for a partial-download API:
 
 ```http
 Access-Control-Expose-Headers: Content-Range, Accept-Ranges, ETag
 ```
 
-Ví dụ cho API phân trang:
+Example for a paginated API:
 
 ```http
 Access-Control-Expose-Headers: Link, X-Total-Count
 ```
 
-Các điểm cú pháp:
+Syntax points:
 
-- Mỗi mục là **tên response header**, không phải giá trị.
-- Tên HTTP headers **không phân biệt hoa/thường**. `etag` và `ETag` là cùng tên trường.
-- Có thể liệt kê nhiều tên phân tách bằng dấu phẩy theo cú pháp field list.
-- **Không thêm dấu hai chấm/giá trị** vào từng mục trong ACEH.
-- Một giá trị `*` có ý nghĩa wildcard **tùy credentials mode**; không phải lúc nào cũng tương đương “mọi headers”.
-- Những headers **forbidden** đối với Fetch vẫn không được JS đọc dù liệt kê trong ACEH.
+- Each item is a **response header name**, not a value.
+- HTTP header names are **case-insensitive**. `etag` and `ETag` are the same field name.
+- Multiple names can be listed separated by commas per field-list syntax.
+- **Do not include colons/values** in ACEH items.
+- A `*` value has wildcard meaning **depending on credentials mode**; it does not always mean "every header".
+- Headers **forbidden** for Fetch remain unreadable by JS even if listed in ACEH.
 
-### Ví dụ sai và đúng
+### Incorrect and correct examples
 
 ```http
-# SAI: đây là nội dung header thật, không phải danh sách tên.
+# WRONG: these are actual header contents, not a list of names.
 Access-Control-Expose-Headers: ETag: "v7", Retry-After: 30
 ```
 
 ```http
-# ĐÚNG: chỉ liệt kê header names.
+# CORRECT: list only header names.
 Access-Control-Expose-Headers: ETag, Retry-After
 ```
 
-Server vẫn gửi `ETag: "v7"`, `Retry-After: 30` **ở các header fields riêng** nếu những dữ liệu đó cần thiết.
+The server still sends `ETag: "v7"` and `Retry-After: 30` **in their own header fields** when that data is needed.
 
-## 5. Thực hành cơ bản: đọc `ETag` và `X-Request-ID`
+## 5. Basic practice: reading `ETag` and `X-Request-ID`
 
 ### Request
 
@@ -218,44 +218,44 @@ ETag: "product-v7"
 X-Request-ID: req-481
 Cache-Control: private, no-store
 
-{"id":42,"name":"Bút mực"}
+{"id":42,"name":"Fountain pen"}
 ```
 
-Khi response CORS hợp lệ, JavaScript có thể nhận:
+When the CORS response is valid, JavaScript can receive:
 
 ```js
 {
-  product: { id: 42, name: 'Bút mực' },
+  product: { id: 42, name: 'Fountain pen' },
   etag: '"product-v7"',
   requestId: 'req-481'
 }
 ```
 
-**ETag bao gồm dấu ngoặc kép** trong serialized entity tag. Không tự loại dấu ngoặc khi dùng lại trong `If-Match`; server cần nhận validator theo cú pháp HTTP.
+**The ETag includes quotation marks** in a serialized entity tag. Do not strip the quotes when reusing it in `If-Match`; the server must receive the validator per HTTP syntax.
 
-> Trong ví dụ này, `Cache-Control: private, no-store` chỉ minh họa lựa chọn không lưu dữ liệu riêng vào cache; với dữ liệu catalog công khai, server có thể chọn chính sách cache khác. **ACEH không phải công tắc cache**.
+> In this example, `Cache-Control: private, no-store` merely illustrates choosing not to store private data in caches; for public catalog data, the server might pick a different caching policy. **ACEH is not a caching toggle.**
 
-## 6. ACEH khác `Access-Control-Allow-Headers` ở chiều dữ liệu
+## 6. ACEH differs from `Access-Control-Allow-Headers` in data direction
 
-Đây là nhầm lẫn cần loại bỏ:
+This is a misconception to eliminate:
 
-| Header | Nằm ở đâu? | Mục đích |
+| Header | Where does it appear? | Purpose |
 |---|---|---|
-| **`Access-Control-Request-Headers`** | Preflight **request** | Browser nêu **tên request headers** sẽ gửi |
-| **`Access-Control-Allow-Headers`** | Preflight **response** | Server cho phép **request header names** đó |
-| **`Access-Control-Expose-Headers`** | **Actual CORS response** | Server cho phép JS đọc thêm **response header names** |
+| **`Access-Control-Request-Headers`** | Preflight **request** | Browser states **request header names** it intends to send |
+| **`Access-Control-Allow-Headers`** | Preflight **response** | Server permits those **request header names** |
+| **`Access-Control-Expose-Headers`** | **Actual CORS response** | Server permits JS to read extra **response header names** |
 
-Ví dụ frontend muốn dùng ETag để tránh ghi đè dữ liệu:
+For example, a frontend wants to use ETag to prevent overwriting data:
 
-1. `GET` trả `ETag: "product-v7"` và ACEH cho phép JS **đọc ETag từ response**.
-2. Frontend gửi `PUT` với **request header** `If-Match: "product-v7"`.
-3. Vì `PUT` và `If-Match` không CORS-safelisted, browser thường gửi preflight với `Access-Control-Request-Headers: if-match, content-type`.
-4. Server dùng **`Access-Control-Allow-Headers: If-Match, Content-Type`** để cho phép **gửi hai tên request headers**.
-5. Backend xử lý `If-Match` trên **actual PUT**, có thể trả `200` hoặc `412 Precondition Failed`.
+1. `GET` returns `ETag: "product-v7"` and ACEH lets JS **read ETag from the response**.
+2. Frontend sends `PUT` with **request header** `If-Match: "product-v7"`.
+3. Because `PUT` and `If-Match` are not CORS-safelisted, the browser usually sends a preflight with `Access-Control-Request-Headers: if-match, content-type`.
+4. The server uses **`Access-Control-Allow-Headers: If-Match, Content-Type`** to permit **sending those two request header names**.
+5. The backend processes `If-Match` on the **actual PUT**, returning `200` or `412 Precondition Failed`.
 
-**ACEH không cấp quyền gửi `If-Match`. ACAH không làm `ETag` đọc được.** Hai headers nằm ở hai hướng khác nhau của HTTP.
+**ACEH does not grant permission to send `If-Match`. ACAH does not make `ETag` readable.** The two headers sit in opposite directions of HTTP.
 
-## 7. Full flow: `GET` nhận ETag, `PUT` gửi If-Match
+## 7. Full flow: `GET` receives ETag, `PUT` sends If-Match
 
 ```mermaid
 sequenceDiagram
@@ -265,21 +265,21 @@ sequenceDiagram
     F->>B: GET /products/42
     B->>A: GET + Origin
     A-->>B: 200 + ETag + ACAO + ACEH
-    B-->>F: JSON và ETag đọc được
+    B-->>F: JSON and ETag readable
     F->>B: PUT JSON + If-Match
     B->>A: OPTIONS + Origin + ACRM/ACRH
     A-->>B: 204 + ACAO/ACAM/ACAH
     B->>A: PUT + If-Match + JSON
-    alt ETag vẫn khớp
-        A-->>B: 200 + ETag mới + ACAO/ACEH
-        B-->>F: Cập nhật thành công
-    else ETag đã cũ
+    alt ETag still matches
+        A-->>B: 200 + new ETag + ACAO/ACEH
+        B-->>F: Update succeeded
+    else ETag is stale
         A-->>B: 412 + ACAO
         B-->>F: Precondition failed
     end
 ```
 
-### Bước A — GET
+### Step A — GET
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -296,10 +296,10 @@ Access-Control-Expose-Headers: ETag
 ETag: "product-v7"
 Content-Type: application/json
 
-{"id":42,"name":"Bút mực"}
+{"id":42,"name":"Fountain pen"}
 ```
 
-### Bước B — Preflight cho PUT
+### Step B — Preflight for PUT
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -320,7 +320,7 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-### Bước C — Actual PUT
+### Step C — Actual PUT
 
 ```http
 PUT /v1/products/42 HTTP/1.1
@@ -329,7 +329,7 @@ Origin: https://app.example.test
 If-Match: "product-v7"
 Content-Type: application/json
 
-{"name":"Bút mực xanh"}
+{"name":"Blue fountain pen"}
 ```
 
 ```http
@@ -339,21 +339,21 @@ Access-Control-Expose-Headers: ETag
 ETag: "product-v8"
 Content-Type: application/json
 
-{"id":42,"name":"Bút mực xanh"}
+{"id":42,"name":"Blue fountain pen"}
 ```
 
-**Điểm học thuật:** `If-Match` dùng validator mạnh theo quy tắc HTTP; không dùng weak ETag như một validator mạnh cho phép ghi. Actual PUT cần authentication/authorization và kiểm tra tài nguyên độc lập với CORS.
+**Technical note:** `If-Match` uses a strong validator per HTTP rules; do not use a weak ETag as a strong write validator. The actual PUT still needs authentication/authorization and resource validation independently of CORS.
 
-## 8. `ETag`, `Last-Modified` và conditional requests
+## 8. `ETag`, `Last-Modified`, and conditional requests
 
-`Last-Modified` là **CORS-safelisted response header**, nên có thể được JS đọc mà không cần ACEH nếu header thực sự có mặt và CORS đạt. Ngược lại, **`ETag` không safelisted** và thường phải expose.
+`Last-Modified` is a **CORS-safelisted response header**, so JS can read it without ACEH if the header is actually present and CORS passes. Conversely, **`ETag` is not safelisted** and usually must be exposed.
 
-| Validator | Response header | Được CORS-safelist? | Request tái kiểm tra |
+| Validator | Response header | CORS-safelisted? | Revalidation request |
 |---|---|---|---|
-| Entity tag | `ETag` | **Không** | `If-None-Match`, `If-Match` |
-| Thời điểm sửa đổi | `Last-Modified` | **Có** | `If-Modified-Since`, `If-Unmodified-Since` |
+| Entity tag | `ETag` | **No** | `If-None-Match`, `If-Match` |
+| Modification timestamp | `Last-Modified` | **Yes** | `If-Modified-Since`, `If-Unmodified-Since` |
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -367,7 +367,7 @@ Content-Type: application/json
 {"items":[]}
 ```
 
-JavaScript có thể đọc cả `ETag` và `Last-Modified` sau khi ACAO hợp lệ. Với request có điều kiện:
+JavaScript can read both `ETag` and `Last-Modified` once ACAO is valid. With a conditional request:
 
 ```http
 GET /v1/products HTTP/1.1
@@ -376,13 +376,13 @@ If-None-Match: "catalog-v17"
 
 ```
 
-API có thể trả `304 Not Modified` nếu representation chưa đổi. Tuy nhiên **browser HTTP cache có thể tự thực hiện revalidation và trả một response đã ghép từ cache cho Fetch**, nên `response.status` mà ứng dụng thấy không nhất thiết luôn là `304`. Phân biệt *HTTP trao đổi trong Network* và *Response được Fetch cung cấp cho JS*.
+The API can return `304 Not Modified` if the representation has not changed. However, **the browser HTTP cache may perform revalidation automatically and supply a cached merged response to Fetch**, so the `response.status` seen by the application is not necessarily always `304`. Distinguish *HTTP exchanged on the Network* from the *Response supplied by Fetch to JS*.
 
-Nếu script **tự đặt** `If-None-Match` trên cross-origin Fetch, header đó không CORS-safelisted và có thể kích hoạt preflight; đừng hiểu “đọc ETag bằng ACEH” sẽ tự cho phép gửi mọi conditional request header.
+If a script **explicitly sets** `If-None-Match` on a cross-origin Fetch, that header is not CORS-safelisted and may trigger preflight; do not think "reading ETag via ACEH" automatically permits sending all conditional request headers.
 
-## 9. `Retry-After` khi API trả `429` hoặc `503`
+## 9. `Retry-After` when the API returns `429` or `503`
 
-Ứng dụng thường muốn đọc thời điểm retry sau rate limiting hoặc bảo trì. `Retry-After` **không** nằm trong bảy CORS-safelisted response headers.
+Applications often want to read when to retry after rate limiting or maintenance. `Retry-After` **is not** among the seven CORS-safelisted response headers.
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -403,20 +403,20 @@ const response = await fetch('https://api.example.test/v1/search');
 
 if (response.status === 429) {
   const retryAfter = response.headers.get('Retry-After');
-  console.log('Retry-After:', retryAfter); // "30" nếu được expose
+  console.log('Retry-After:', retryAfter); // "30" if exposed
 }
 ```
 
-### Giá trị `Retry-After` có hai dạng
+### `Retry-After` values come in two forms
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `Retry-After: 30` | Chờ khoảng **30 giây**, không phải 30 ms |
-| `Retry-After: Wed, 02 Dec 2026 10:00:00 GMT` | Thời điểm HTTP-date để cân nhắc gửi lại |
+| `Retry-After: 30` | Wait approximately **30 seconds**, not 30 ms |
+| `Retry-After: Wed, 02 Dec 2026 10:00:00 GMT` | HTTP-date timestamp for considering retry |
 
-Không tự retry mọi `POST` hoặc `PUT` khi thấy `429`/`503`: cần xét **idempotency, khả năng request đã gây side effect, chính sách backoff, jitter và giới hạn retry**. ACEH chỉ giúp **đọc header**, không quyết định retry có an toàn hay không.
+Do not automatically retry any `POST` or `PUT` upon seeing `429`/`503`: you must evaluate **idempotency, whether the request may have caused side effects, backoff, jitter, and retry limits**. ACEH only lets you **read the header**, not decide whether retrying is safe.
 
-### Ví dụ parser tối giản
+### Minimal parser example
 
 ```js
 function secondsUntilRetry(value, nowMillis = Date.now()) {
@@ -431,11 +431,11 @@ function secondsUntilRetry(value, nowMillis = Date.now()) {
 }
 ```
 
-Đây chỉ là parser hướng dẫn. Ứng dụng production còn cần giới hạn delay, xử lý clock skew và chiến lược retry an toàn.
+This is only an illustrative parser. Production applications also need delay caps, clock-skew handling, and safe retry strategies.
 
-## 10. `Content-Range` và `Accept-Ranges` trong tải từng phần
+## 10. `Content-Range` and `Accept-Ranges` in partial downloads
 
-Với một `GET` mang `Range: bytes=0-499`, server có thể trả **`206 Partial Content`**:
+For a `GET` carrying `Range: bytes=0-499`, the server can return **`206 Partial Content`**:
 
 ```http
 GET /files/video.bin HTTP/1.1
@@ -455,21 +455,21 @@ Content-Type: application/octet-stream
 Content-Length: 500
 ETag: "video-v4"
 
-[500 byte nhị phân — ví dụ minh họa]
+[500 binary bytes — illustrative example]
 ```
 
-Browser có thể đọc `Content-Length` sẵn (vì safelisted). Nhưng `Content-Range`, `Accept-Ranges` và `ETag` cần ACEH nếu script cần lấy các giá trị đó.
+The browser can read `Content-Length` by default (since it is safelisted). Yet `Content-Range`, `Accept-Ranges`, and `ETag` require ACEH if the script needs those values.
 
 ```js
 const response = await fetch('https://media.example.test/files/video.bin', {
   headers: { Range: 'bytes=0-499' }
 });
-console.log(response.status); // 206 nếu response được phép đọc
-console.log(response.headers.get('Content-Length')); // "500" nếu tồn tại
-console.log(response.headers.get('Content-Range'));  // "bytes 0-499/2000" nếu exposed
+console.log(response.status); // 206 if response is allowed to be read
+console.log(response.headers.get('Content-Length')); // "500" if present
+console.log(response.headers.get('Content-Range'));  // "bytes 0-499/2000" if exposed
 ```
 
-Một **single byte range** hợp lệ có thể là CORS-safelisted request header. Multi-range hoặc giá trị không safelisted có thể kích hoạt preflight. **Không suy “Range luôn miễn OPTIONS”**.
+A valid **single byte range** can be a CORS-safelisted request header. Multi-range or non-safelisted values can trigger preflight. **Do not assume "`Range` always skips OPTIONS".**
 
 ### `416 Range Not Satisfiable`
 
@@ -482,11 +482,11 @@ Content-Length: 0
 
 ```
 
-Nếu frontend cần biết kích thước representation để điều chỉnh yêu cầu tải, ACEH giúp nó đọc `Content-Range` của **response lỗi**. Điều kiện CORS của response `416` vẫn phải hợp lệ; ACEH không làm một HTTP `416` thành `206`.
+If the frontend needs the representation size to adjust its download request, ACEH helps it read `Content-Range` on the **error response**. CORS conditions on the `416` response must still be valid; ACEH does not turn HTTP `416` into `206`.
 
-## 11. Phân trang: `Link` và `X-Total-Count`
+## 11. Pagination: `Link` and `X-Total-Count`
 
-Một API có thể trả metadata phân trang:
+An API can return pagination metadata:
 
 ```http
 HTTP/1.1 200 OK
@@ -496,7 +496,7 @@ Link: </v1/products?page=3>; rel="next"
 X-Total-Count: 245
 Content-Type: application/json
 
-{"items":[{"id":17,"name":"Sổ tay"}]}
+{"items":[{"id":17,"name":"Notebook"}]}
 ```
 
 Frontend:
@@ -510,13 +510,13 @@ const total = totalText === null ? null : Number(totalText);
 console.log({ items, link, total });
 ```
 
-**`Link` và `X-Total-Count` không thuộc safelist**. Với `Link`, không nên viết parser chỉ tách chuỗi theo dấu phẩy mà không hiểu cú pháp của giá trị có thể chứa dấu phẩy hoặc tham số. Trong API thực tế, có thể chọn phân trang trong JSON body thay vì headers; việc chọn cách nào là vấn đề contract, không phải quyền CORS.
+**`Link` and `X-Total-Count` are not in the safelist.** For `Link`, do not write a naive parser splitting by commas without understanding syntax where values can contain commas or parameters. In real APIs, you can put pagination in the JSON body instead of headers; choosing which is a contract decision, not a CORS permission issue.
 
-**Giá trị `X-Total-Count` không phải bằng chứng dữ liệu chính xác/tin cậy**: server có thể tính xấp xỉ, có phân quyền hoặc phân trang động. Mã client cần xử lý `null`, NaN và giá trị bất thường.
+**The `X-Total-Count` value is not proof of exact/authoritative data**: the server may estimate, enforce permissions, or paginate dynamically. Client code must handle `null`, `NaN`, and unexpected values.
 
-## 12. `Location` trên `201 Created` khác redirect
+## 12. `Location` on `201 Created` differs from redirect
 
-Server tạo một tài nguyên mới:
+The server creates a new resource:
 
 ```http
 HTTP/1.1 201 Created
@@ -544,9 +544,9 @@ if (response.status === 201) {
 }
 ```
 
-`Location` trong `201` chỉ định tài nguyên mới tạo theo ngữ nghĩa HTTP; **không có nghĩa browser phải tự chuyển hướng**. Nếu muốn JavaScript đọc `Location` từ response CORS, cần expose tên đó.
+`Location` in `201` identifies the newly created resource per HTTP semantics; **it does not mean the browser must redirect automatically**. If JavaScript needs to read `Location` from a CORS response, expose that name.
 
-### Khác với `3xx` redirect
+### Contrast with `3xx` redirects
 
 ```http
 HTTP/1.1 302 Found
@@ -555,13 +555,13 @@ Content-Length: 0
 
 ```
 
-Browser Fetch mặc định có thể **theo redirect tự động**, áp dụng các quy tắc CORS/credentials/redirect. `Access-Control-Expose-Headers: Location` ở một response trung gian **không bảo đảm JavaScript được quan sát Location của mỗi hop**. `Response.url` thông thường phản ánh URL cuối được cung cấp cho JS khi fetch thành công, không phải một API để đọc mọi `Location` trung gian.
+Browser Fetch by default may **follow redirects automatically**, applying CORS/credentials/redirect rules. `Access-Control-Expose-Headers: Location` on an intermediate response **does not guarantee JavaScript can observe the `Location` of every hop**. `Response.url` normally reflects the final URL exposed to JS when fetch succeeds, not an API to read all intermediate `Location` headers.
 
-Nếu ứng dụng cần kiểm soát redirect từ đầu, có thể dùng `redirect: 'error'` để **từ chối redirect**, thay vì chỉ kiểm tra `response.redirected` khi request đã có thể đến đích.
+If the application needs to control redirects upfront, it can use `redirect: 'error'` to **reject redirects**, rather than inspecting `response.redirected` after the request may already have reached the destination.
 
-## 13. `Content-Disposition` và tên tệp tải xuống
+## 13. `Content-Disposition` and download filenames
 
-API tải báo cáo:
+A report download API:
 
 ```http
 HTTP/1.1 200 OK
@@ -571,10 +571,10 @@ Content-Type: application/pdf
 Content-Disposition: attachment; filename="report.pdf"
 Cache-Control: private, no-store
 
-[nội dung PDF nhị phân — ví dụ minh họa]
+[binary PDF content — illustrative example]
 ```
 
-JavaScript có thể đọc:
+JavaScript can read:
 
 ```js
 const response = await fetch('https://api.example.test/reports/latest');
@@ -584,18 +584,18 @@ const reportBlob = await response.blob();
 console.log(disposition, reportBlob.size);
 ```
 
-**`Content-Disposition` không safelisted** nên cần ACEH nếu script phải tự lấy tên tệp. Nếu chỉ muốn nhận blob với tên cố định do client đặt, không nhất thiết phải expose header này.
+**`Content-Disposition` is not safelisted**, so ACEH is needed if the script must extract the filename itself. If you only need the blob with a client-defined fixed filename, exposing this header is unnecessary.
 
-### Tránh những hiểu lầm khi xử lý filename
+### Avoid misconceptions when handling filenames
 
-- `Content-Disposition` có thể có `filename` và `filename*`, với encoding/escaping cần parse đúng theo tiêu chuẩn; không luôn chỉ là một chuỗi sau dấu `=`.
-- Tên tệp từ server là **dữ liệu không đáng tin cậy**: sanitize khi hiển thị/lưu, loại bỏ path traversal và ký tự nguy hiểm.
-- Cho đọc `Content-Disposition` không tự cho phép nội dung được tải nếu **CORS body access** hoặc authentication không đạt.
-- Response có `Content-Type: application/pdf` vẫn phải phù hợp với body thực; ACEH không làm body an toàn hay đúng định dạng.
+- `Content-Disposition` can include `filename` and `filename*`, with encoding/escaping that must be parsed per standards; it is not always just a string after `=`.
+- Filenames from servers are **untrusted data**: sanitize when displaying/saving, stripping path traversal and dangerous characters.
+- Allowing reading `Content-Disposition` does not allow downloading content if **CORS body access** or authentication fails.
+- A response with `Content-Type: application/pdf` must still match the real body; ACEH does not make the body safe or well-formed.
 
-## 14. `WWW-Authenticate` trên response `401`
+## 14. `WWW-Authenticate` on `401` responses
 
-API được bảo vệ có thể trả:
+A protected API may return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -608,7 +608,7 @@ Cache-Control: no-store
 {"title":"Authentication required","status":401}
 ```
 
-Nếu CORS response hợp lệ:
+If the CORS response is valid:
 
 ```js
 const response = await fetch('https://api.example.test/me', {
@@ -616,16 +616,16 @@ const response = await fetch('https://api.example.test/me', {
 });
 
 console.log(response.status); // 401
-console.log(response.headers.get('WWW-Authenticate')); // Đọc được nếu exposed
+console.log(response.headers.get('WWW-Authenticate')); // Readable if exposed
 ```
 
-`WWW-Authenticate` **không thuộc bảy headers safelisted**, nên expose nếu frontend thật sự cần đọc challenge. Nhưng nên tránh gửi **token, session secrets hoặc thông tin nội bộ** trong response headers hay lỗi chi tiết.
+`WWW-Authenticate` **is not among the seven safelisted headers**, so expose it if the frontend genuinely needs to read the challenge. Yet avoid sending **tokens, session secrets, or internal details** in response headers or detailed error messages.
 
-**Không nhầm HTTP `401 Unauthorized` với CORS failure.** Nếu ACAO hợp lệ, JavaScript đọc được `response.status === 401`. Nếu ACAO thiếu/sai, script có thể chỉ thấy Fetch rejection và không có `Response` để truy cập.
+**Do not confuse HTTP `401 Unauthorized` with a CORS failure.** When ACAO is valid, JavaScript reads `response.status === 401`. When ACAO is missing/wrong, the script may only see a Fetch rejection and have no `Response` to access.
 
-## 15. Rate-limit headers và request tracing
+## 15. Rate-limit headers and request tracing
 
-Một API có thể trả thêm các thông tin:
+An API may return extra metadata:
 
 ```http
 HTTP/1.1 200 OK
@@ -649,17 +649,17 @@ const requestId = response.headers.get('X-Request-ID');
 console.log({ remaining, requestId });
 ```
 
-Các tên `RateLimit-*` trong ví dụ cần được hiểu theo **hợp đồng/phiên bản chuẩn triển khai thực tế**; header do các hệ thống sử dụng có thể khác nhau (ví dụ `X-RateLimit-*`). Không suy rằng mọi server đều có các trường này.
+The `RateLimit-*` names in the example should be understood according to the **actual implementation contract/standard version**; headers used by systems can vary (e.g., `X-RateLimit-*`). Do not assume every server provides these fields.
 
-**X-Request-ID chỉ là dữ liệu chẩn đoán**, không phải chứng thực hoặc mã token. Không đưa request ID chứa thông tin nhạy cảm hoặc cho phép dự đoán định danh nội bộ khi thiết kế public API.
+**`X-Request-ID` is only diagnostic data**, not authentication or a token. Do not put sensitive info or predictable internal identifiers in request IDs when designing public APIs.
 
-### CORS expose có thể tăng khả năng quan sát
+### Exposing headers via CORS can increase observability
 
-Expose headers hữu ích cho frontend và monitoring, nhưng hãy **chỉ expose những trường thật sự cần thiết**. Expose một response header chứa thông tin bí mật sẽ làm thông tin đó có thể được JS ở origin được cấp quyền đọc. **CORS permission không thay quyền truy cập vào nội dung nhạy cảm**.
+Exposing headers helps frontends and monitoring, yet **expose only the fields truly needed**. Exposing a response header holding secret information makes that information readable by JS on permitted origins. **CORS permission does not replace access control over sensitive content.**
 
-## 16. ACEH wildcard `*`: khi nào có ý nghĩa “tất cả”?
+## 16. ACEH wildcard `*`: when does it mean "all"?
 
-Trong WHATWG Fetch, `Access-Control-Expose-Headers: *` có thể có **wildcard semantics** khi **credentials mode không phải `include`**:
+In WHATWG Fetch, `Access-Control-Expose-Headers: *` can have **wildcard semantics** when **credentials mode is not `include`**:
 
 ```http
 HTTP/1.1 200 OK
@@ -672,9 +672,9 @@ X-Request-ID: req-100
 {"items":[]}
 ```
 
-Với request non-credentialed thích hợp, wildcard có thể expose các response header names **ngoại trừ forbidden response-header names**.
+For an eligible non-credentialed request, the wildcard can expose response header names **except forbidden response-header names**.
 
-### Khi `credentials: 'include'`
+### When `credentials: 'include'`
 
 ```js
 const response = await fetch('https://api.example.test/account/me', {
@@ -682,13 +682,13 @@ const response = await fetch('https://api.example.test/account/me', {
 });
 ```
 
-Trong trường hợp này:
+In this case:
 
 ```http
 Access-Control-Expose-Headers: *
 ```
 
-**không được diễn giải là wildcard**; `*` được xử lý như **tên header literal** trong thuật toán tương ứng, chứ không mở mọi header. Muốn đọc ETag/Retry-After, liệt kê rõ:
+**is not interpreted as a wildcard**; `*` is treated as a **literal header name** in the corresponding algorithm, rather than opening every header. To read `ETag`/`Retry-After`, list them explicitly:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -696,37 +696,37 @@ Access-Control-Allow-Credentials: true
 Access-Control-Expose-Headers: ETag, Retry-After
 ```
 
-**Điều kiện xét là credentials mode**, không phải suy từ việc có nhìn thấy Cookie trên mạng hay không. Một request `credentials: 'include'` có thể bị browser chặn cookie do SameSite/privacy policy, nhưng wildcard ACEH vẫn không có nghĩa “mở tất cả”.
+**The deciding factor is the credentials mode**, not whether you observe a `Cookie` on the wire. A `credentials: 'include'` request might have cookies blocked by SameSite/privacy policies, yet wildcard ACEH still does not mean "expose all".
 
-## 17. So sánh ACAO wildcard và ACEH wildcard
+## 17. Comparing ACAO wildcard and ACEH wildcard
 
-| Cấu hình | Credentials mode không phải `include` | Credentials mode `include` |
+| Configuration | Credentials mode is not `include` | Credentials mode is `include` |
 |---|---|---|
-| `Access-Control-Allow-Origin: *` | Có thể cho đọc response nếu điều kiện khác đạt | **Không hợp lệ** cho credentialed CORS response |
-| ACAO là exact origin phù hợp | Có thể cho đọc | Cần thêm ACAC `true` và các điều kiện khác |
-| `Access-Control-Expose-Headers: *` | Wildcard cho response header names không forbidden | **Không phải wildcard**, chỉ literal `*` |
-| `Access-Control-Expose-Headers: ETag` | Expose ETag | Expose ETag nếu toàn bộ CORS check đạt |
-| `Access-Control-Expose-Headers: Set-Cookie` | Không cho đọc Set-Cookie | Không cho đọc Set-Cookie |
+| `Access-Control-Allow-Origin: *` | May allow reading response if other conditions pass | **Invalid** for credentialed CORS responses |
+| ACAO is matching exact origin | May allow reading | Also needs ACAC `true` and other conditions |
+| `Access-Control-Expose-Headers: *` | Wildcard for non-forbidden response header names | **Not a wildcard**, only literal `*` |
+| `Access-Control-Expose-Headers: ETag` | Exposes ETag | Exposes ETag if the full CORS check passes |
+| `Access-Control-Expose-Headers: Set-Cookie` | Does not let JS read Set-Cookie | Does not let JS read Set-Cookie |
 
-Không nhầm `Access-Control-Allow-Headers: *` với ACEH `*`: header đầu nói về **request names** trong preflight, header sau nói về **response names** JavaScript đọc được. `Authorization` còn có quy tắc đặc biệt trong Allow-Headers và thường cần khai báo tường minh.
+Do not confuse `Access-Control-Allow-Headers: *` with ACEH `*`: the former is about **request names** in preflight, the latter is about **response names** readable by JavaScript. `Authorization` also has special rules in Allow-Headers and generally must be declared explicitly.
 
-### Exact origin phải khớp scheme, host, port
+### Exact origin must match scheme, host, port
 
 ```http
 Origin: https://app.example.test
 ```
 
-phải được cho phép bằng ACAO phù hợp:
+must be permitted by matching ACAO:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 ```
 
-Không dùng `https://example.test` hoặc `http://app.example.test` chỉ vì cùng tổ chức/tên miền. CORS không có quy tắc so “domain cha” thay cho exact origin.
+Do not use `https://example.test` or `http://app.example.test` solely because of the same organization/domain. CORS has no rule matching "parent domain" instead of exact origin.
 
-## 18. `Set-Cookie`: vì sao expose vẫn không đọc được?
+## 18. `Set-Cookie`: why can't it be read even when exposed?
 
-Đây là ngoại lệ bảo mật quan trọng. `Set-Cookie` là **forbidden response-header name** trong browser Fetch. Header này được browser xử lý qua cơ chế cookie, không được công bố cho JavaScript qua `Response.headers`.
+This is an important security exception. `Set-Cookie` is a **forbidden response-header name** in browser Fetch. This header is handled by the browser through the cookie mechanism, and is not exposed to JavaScript via `Response.headers`.
 
 ```http
 HTTP/1.1 200 OK
@@ -747,34 +747,34 @@ const response = await fetch('https://api.example.test/account/me', {
   credentials: 'include'
 });
 console.log(response.headers.get('Set-Cookie')); // null
-console.log(response.headers.get('ETag'));       // Có thể đọc nếu CORS hợp lệ
+console.log(response.headers.get('ETag'));       // Readable if CORS is valid
 ```
 
-**Không có cách hợp lệ để “bật expose Set-Cookie” nhằm đọc cookie từ Fetch response headers**. Việc cookie có được browser chấp nhận/lưu/gửi hay không còn phụ thuộc credentials mode, `Domain`/`Path`/`Secure`/`SameSite`, expiry và third-party-cookie/partitioning policies.
+**There is no valid way to "enable exposing Set-Cookie" so as to read cookies from Fetch response headers.** Whether the browser accepts/stores/sends the cookie depends on credentials mode, `Domain`/`Path`/`Secure`/`SameSite`, expiry, and third-party-cookie/partitioning policies.
 
-### Các nhầm lẫn liên quan cookie
+### Cookie-related misconceptions
 
-- `HttpOnly` hạn chế JavaScript đọc cookie qua `document.cookie`; không thay thế authentication/authorization.
-- Cookie thuộc phạm vi host/domain/path, không phân chia theo port giống SOP.
-- `SameSite=None; Secure` có thể cần cho một số cross-site cookie contexts, nhưng không bảo đảm third-party cookies luôn được browser cho phép.
-- `credentials: 'include'` không buộc browser gửi cookie bất chấp policy.
-- **`Access-Control-Expose-Headers` không thay thế `Access-Control-Allow-Credentials`**.
+- `HttpOnly` restricts JavaScript from reading the cookie via `document.cookie`; it does not replace authentication/authorization.
+- Cookies are scoped by host/domain/path, not partitioned by port like SOP.
+- `SameSite=None; Secure` may be needed for certain cross-site cookie contexts, yet does not guarantee third-party cookies are always allowed by browsers.
+- `credentials: 'include'` does not force browsers to send cookies against policy.
+- **`Access-Control-Expose-Headers` does not replace `Access-Control-Allow-Credentials`.**
 
-Với API cần xác thực cookie, phải phối hợp CORS với bảo vệ CSRF và phân quyền tài nguyên.
+For APIs requiring cookie authentication, coordinate CORS with CSRF protection and resource authorization.
 
-## 19. `Response.type` quyết định API script đang nhìn thấy dạng nào
+## 19. `Response.type` determines which kind of response script APIs see
 
-Browser Fetch có khái niệm **filtered response**. Với JavaScript, điều này ảnh hưởng cả header access và khả năng đọc status/body.
+Browser Fetch has the concept of a **filtered response**. For JavaScript, this affects both header access and status/body readability.
 
-| `response.type` | Ngữ cảnh thường gặp | Header access |
+| `response.type` | Typical context | Header access |
 |---|---|---|
-| **`basic`** | Same-origin response thông thường | Headers thường được đọc, ngoại trừ forbidden response-header names |
-| **`cors`** | Cross-origin response đã vượt qua CORS | Chỉ safelisted và explicitly exposed headers (hoặc wildcard hợp lệ) |
-| **`opaque`** | Một số request `mode: 'no-cors'` | Headers không hiện; status `0`; body không đọc được |
-| **`opaqueredirect`** | Một số trường hợp `redirect: 'manual'` | Headers/status của redirect không được cung cấp như response thường |
-| **`error`** | Một số response objects tổng hợp biểu diễn network error | Không phải HTTP response server đọc được |
+| **`basic`** | Standard same-origin response | Headers generally readable, except forbidden response-header names |
+| **`cors`** | Cross-origin response that passed CORS | Only safelisted and explicitly exposed headers (or valid wildcard) |
+| **`opaque`** | Certain `mode: 'no-cors'` requests | Headers hidden; status `0`; body unreadable |
+| **`opaqueredirect`** | Certain `redirect: 'manual'` cases | Redirect headers/status not exposed like a normal response |
+| **`error`** | Synthetic response objects representing network errors | Not a server-readable HTTP response |
 
-### Ví dụ log đúng
+### Proper logging example
 
 ```js
 async function inspectResponse(url) {
@@ -785,33 +785,33 @@ async function inspectResponse(url) {
     console.log('content-type:', response.headers.get('Content-Type'));
     console.log('etag:', response.headers.get('ETag'));
   } catch (error) {
-    console.log('Fetch rejected; không có Response để đọc:', String(error));
+    console.log('Fetch rejected; no Response to read:', String(error));
   }
 }
 ```
 
-**CORS failure thường khiến Fetch Promise reject** thay vì cung cấp một `Response` có `status === 403`. Không suy HTTP status từ riêng `TypeError: Failed to fetch`; đó cũng có thể là DNS, TLS, CSP, mixed content, abort hoặc lỗi kết nối.
+**A CORS failure generally causes the Fetch Promise to reject** instead of returning a `Response` with `status === 403`. Never infer an HTTP status solely from `TypeError: Failed to fetch`; that can also be DNS, TLS, CSP, mixed content, abort, or connection failure.
 
-## 20. `mode: 'no-cors'` không phải cách đọc headers bị ẩn
+## 20. `mode: 'no-cors'` is not a way to read hidden headers
 
-Đôi khi developer thử:
+Sometimes a developer tries:
 
 ```js
 const response = await fetch('https://api.example.test/private', {
   mode: 'no-cors'
 });
-console.log(response.type); // Thường là 'opaque'
-console.log(response.status); // 0 ở opaque filtered response
+console.log(response.type); // Usually 'opaque'
+console.log(response.status); // 0 on an opaque filtered response
 console.log(response.headers.get('ETag')); // null
 ```
 
-**`no-cors` không cho phép JavaScript đọc thêm headers.** Nó thường trả **opaque response** không đọc được actual HTTP status, headers hoặc body theo cách CORS response hợp lệ. `status === 0` trong ví dụ **không phải HTTP status 0 của server**.
+**`no-cors` does not allow JavaScript to read additional headers.** It generally returns an **opaque response** where the actual HTTP status, headers, or body cannot be read like a valid CORS response. `status === 0` in this example **is not an HTTP 0 status from the server**.
 
-Đổi request mode còn có các giới hạn về methods và headers được phép thiết lập. Không dùng `no-cors` để “chữa” lỗi `Access-Control-Expose-Headers`; hãy sửa chính sách CORS phía server nếu origin được tin cậy và có nhu cầu đọc dữ liệu.
+Changing the request mode also imposes restrictions on allowed methods and headers. Do not use `no-cors` to "fix" `Access-Control-Expose-Headers` issues; fix the server-side CORS policy if the origin is trusted and needs to read data.
 
-## 21. `XMLHttpRequest` cũng chịu CORS header filtering
+## 21. `XMLHttpRequest` is also subject to CORS header filtering
 
-Với XHR cross-origin:
+With cross-origin XHR:
 
 ```js
 const xhr = new XMLHttpRequest();
@@ -827,30 +827,30 @@ xhr.onerror = () => console.log('CORS/network failure');
 xhr.send();
 ```
 
-Nếu actual response có ACAO hợp lệ nhưng **không expose ETag**, `xhr.getResponseHeader('ETag')` có thể trả `null` dù DevTools thấy ETag. Khi server thêm `Access-Control-Expose-Headers: ETag`, XHR có thể đọc.
+If the actual response has valid ACAO yet **does not expose ETag**, `xhr.getResponseHeader('ETag')` can return `null` even though DevTools shows ETag. Once the server adds `Access-Control-Expose-Headers: ETag`, XHR can read it.
 
-`getAllResponseHeaders()` cũng chịu các quy tắc không công bố header names bị filtered/forbidden. **Đừng kỳ vọng XHR là đường vượt qua hạn chế của Fetch**.
+`getAllResponseHeaders()` is also governed by rules withholding filtered/forbidden header names. **Do not expect XHR to be a way around Fetch restrictions.**
 
-## 22. Response status và body không cần liệt kê trong ACEH
+## 22. Response status and body do not need to be listed in ACEH
 
-Những thứ mà mã browser được đọc khi CORS response hợp lệ:
+What browser code can read when a CORS response is valid:
 
 ```js
 const response = await fetch('https://api.example.test/v1/products');
 
-console.log(response.ok);         // true nếu HTTP status 2xx
-console.log(response.status);     // Ví dụ 200, 401, 404, 500 nếu response đọc được
-console.log(response.url);        // URL cuối của response được cung cấp
-console.log(response.redirected); // Có theo redirect không?
+console.log(response.ok);         // true if HTTP status is 2xx
+console.log(response.status);     // e.g., 200, 401, 404, 500 if response is readable
+console.log(response.url);        // Final URL of the supplied response
+console.log(response.redirected); // Did it follow a redirect?
 console.log(response.headers.get('Content-Type'));
 const body = await response.text();
 ```
 
-Không cần `Access-Control-Expose-Headers: status, body` — **status/body không phải HTTP response header names**.
+There is no need for `Access-Control-Expose-Headers: status, body` — **status and body are not HTTP response header names**.
 
-### `204 No Content` và `HEAD`
+### `204 No Content` and `HEAD`
 
-`204` không có content body; `HEAD` cũng không mang response content body theo HTTP semantics. ACEH có thể expose metadata headers trên những responses này, nhưng **không làm phát sinh body**.
+`204` has no content body; `HEAD` also carries no response content body per HTTP semantics. ACEH can expose metadata headers on these responses, yet **does not cause a body to exist**.
 
 ```http
 HTTP/1.1 204 No Content
@@ -868,15 +868,15 @@ const response = await fetch('https://api.example.test/operations/481', {
 });
 if (response.status === 204) {
   console.log(response.headers.get('X-Request-ID'));
-  // Không gọi response.json() khi không có JSON body.
+  // Do not call response.json() when there is no JSON body.
 }
 ```
 
-`DELETE` cross-origin thường cần preflight nếu dùng CORS mode; đó là vấn đề **trước actual request**, khác với việc expose header trên `204` thực tế.
+Cross-origin `DELETE` usually requires preflight in CORS mode; that is a matter **prior to the actual request**, separate from exposing headers on the actual `204`.
 
-## 23. Preflight `OPTIONS` không dùng ACEH để cho request headers
+## 23. Preflight `OPTIONS` does not use ACEH to permit request headers
 
-Giả sử frontend gửi `PUT` với JSON và `If-Match`. Browser preflight:
+Suppose the frontend sends `PUT` with JSON and `If-Match`. Browser preflight:
 
 ```http
 OPTIONS /v1/products/42 HTTP/1.1
@@ -887,7 +887,7 @@ Access-Control-Request-Headers: content-type, if-match
 
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 204 No Content
@@ -899,9 +899,9 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ```
 
-**Bộ header cần ở preflight là ACAO, ACAM, ACAH và các điều kiện credentials tương ứng**. Không thêm ACEH chỉ để “cho request gửi Content-Type/If-Match”: ACEH kiểm soát **quyền đọc response headers**, không phải quyền gửi request headers.
+**The header set needed on preflight is ACAO, ACAM, ACAH, and matching credentials conditions.** Do not add ACEH to "let the request send Content-Type/If-Match": ACEH controls **reading response headers**, not permission to send request headers.
 
-Sau đó, actual `PUT` trả:
+Afterward, the actual `PUT` returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -910,33 +910,33 @@ Access-Control-Expose-Headers: ETag
 ETag: "product-v8"
 Content-Type: application/json
 
-{"id":42,"name":"Bút xanh"}
+{"id":42,"name":"Blue pen"}
 ```
 
-Lúc này ACEH cho frontend đọc **ETag mới**, ví dụ để dùng cho lần cập nhật tiếp theo.
+Here ACEH lets the frontend read the **new ETag**, for example to use on the next update.
 
-### Preflight cache không phải ACEH cache
+### Preflight cache is not ACEH cache
 
-`Access-Control-Max-Age` điều khiển việc browser cache **kết quả preflight** trong giới hạn tương ứng. `Cache-Control`/`Vary` điều khiển **HTTP representation caching**. ACEH **không làm preflight được cache**, không định tuổi thọ JSON và không thay validator ETag.
+`Access-Control-Max-Age` governs browser caching of the **preflight result** within applicable limits. `Cache-Control`/`Vary` govern **HTTP representation caching**. ACEH **does not make preflight cached**, does not define JSON lifetime, and does not replace ETag validators.
 
-## 24. CORS response lỗi cũng cần expose khi client đọc metadata lỗi
+## 24. CORS error responses also need expose when clients read error metadata
 
-Frontend có thể muốn đọc `Retry-After` ở `429`, `WWW-Authenticate` ở `401` hoặc request ID ở `500`.
+A frontend may want to read `Retry-After` on `429`, `WWW-Authenticate` on `401`, or a request ID on `500`.
 
-| HTTP status | Header cần đọc | Chính sách thường dùng |
+| HTTP status | Header to read | Common policy |
 |---|---|---|
 | `200 OK` | `ETag` | `Access-Control-Expose-Headers: ETag` |
 | `201 Created` | `Location` | `Access-Control-Expose-Headers: Location` |
 | `206 Partial Content` | `Content-Range` | `Access-Control-Expose-Headers: Content-Range` |
 | `401 Unauthorized` | `WWW-Authenticate` | `Access-Control-Expose-Headers: WWW-Authenticate` |
-| `412 Precondition Failed` | `ETag` nếu server phát validator mới | `Access-Control-Expose-Headers: ETag` |
+| `412 Precondition Failed` | `ETag` if server emits new validator | `Access-Control-Expose-Headers: ETag` |
 | `416 Range Not Satisfiable` | `Content-Range` | `Access-Control-Expose-Headers: Content-Range` |
 | `429 Too Many Requests` | `Retry-After` | `Access-Control-Expose-Headers: Retry-After` |
-| `503 Service Unavailable` | `Retry-After`, `X-Request-ID` | Expose hai tên này khi cần |
+| `503 Service Unavailable` | `Retry-After`, `X-Request-ID` | Expose both names when needed |
 
-**ACEH chỉ hoạt động khi actual error response cũng thỏa CORS**. Một `500` do API gateway tạo mà thiếu ACAO có thể khiến JS không đọc được status/body/Retry-After, dù controller Java đã cấu hình exposed headers cho các response khác.
+**ACEH only works when the actual error response also passes CORS.** A `500` generated by an API gateway without ACAO can prevent JS from reading status/body/`Retry-After`, even if the Java controller configured exposed headers on other responses.
 
-### Ví dụ lỗi gateway
+### Gateway error example
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -950,11 +950,11 @@ Content-Type: application/problem+json
 {"title":"Temporarily unavailable","status":503}
 ```
 
-Response này cho phép frontend đọc HTTP `503` và metadata retry, **không có nghĩa retry tự động là an toàn**. Gateway cần giới hạn thông tin lộ ra cho origins được cho phép.
+This response lets the frontend read HTTP `503` and retry metadata; **it does not mean automatic retry is safe**. Gateways should limit disclosed details to permitted origins.
 
-## 25. `Vary: Origin`, cache và response variants
+## 25. `Vary: Origin`, caching, and response variants
 
-Server có thể cho hai frontend:
+A server might serve two frontends:
 
 ```text
 Origin: https://app.example.test
@@ -964,15 +964,15 @@ Origin: https://admin.example.test
   -> ACAO: https://admin.example.test
 ```
 
-Nếu response được cache và ACAO thay đổi theo `Origin`, cần xem xét:
+If the response is cached and ACAO varies by `Origin`, consider:
 
 ```http
 Vary: Origin
 ```
 
-để HTTP cache không phát nhầm variant dành cho một origin sang origin khác. Với response nhạy cảm tùy user, cần **HTTP cache controls** phù hợp như `Cache-Control: private` hoặc `no-store`; **`Vary: Origin` không thay authorization hay cách phân vùng dữ liệu theo người dùng**.
+so HTTP caches do not mistakenly serve a variant intended for one origin to another. For sensitive per-user responses, appropriate **HTTP cache controls** such as `Cache-Control: private` or `no-store` are needed; **`Vary: Origin` does not replace authorization or per-user data partitioning**.
 
-### ACEH không tạo quyền cache
+### ACEH does not create caching permission
 
 ```http
 Access-Control-Expose-Headers: ETag
@@ -980,46 +980,46 @@ Cache-Control: private, max-age=60
 ETag: "user-v7"
 ```
 
-Headers này có ba việc khác nhau:
+These headers perform three distinct jobs:
 
-1. ACEH: JavaScript có thể **đọc ETag** nếu CORS hợp lệ.
-2. Cache-Control: Cache xử lý freshness/đối tượng được lưu.
-3. ETag: Validator cho revalidation/conditional requests.
+1. ACEH: JavaScript can **read ETag** if CORS is valid.
+2. Cache-Control: Caches handle freshness / stored object rules.
+3. ETag: Validator for revalidation / conditional requests.
 
-**Không suy ETag được expose thì browser bắt buộc dùng ETag để cache**, hoặc mọi response sẽ được public cache lưu.
+**Do not infer that exposing ETag forces the browser to cache using ETag**, or that every response will be stored by public caches.
 
-### CORS và `304 Not Modified`
+### CORS and `304 Not Modified`
 
-Khi HTTP cache tự tái kiểm tra representation, network có thể hiển thị `304` nhưng Fetch có thể cung cấp representation đã lưu. Hãy kiểm tra **cache policy, Vary, response headers sau kết hợp và kết quả thực tế của Fetch**. ACEH trên response mà script đọc vẫn là điều kiện để expose `ETag` nếu nó hiện diện; không mặc định coi mọi `304` đều có thể được JS quan sát trực tiếp.
+When the HTTP cache automatically revalidates a representation, Network may show `304` while Fetch supplies the stored representation. Inspect **cache policy, `Vary`, combined response headers, and the actual Fetch result**. ACEH on the response read by the script remains a condition for exposing `ETag` when present; do not assume every `304` is directly observable by JS.
 
-## 26. Security: expose đúng nhu cầu, không biến header thành kênh rò rỉ
+## 26. Security: expose only what is needed, do not turn headers into a leak channel
 
-Headers có thể chứa thông tin **kỹ thuật hoặc nhạy cảm**. Ví dụ không nên công bố cho frontend không cần:
+Headers can contain **technical or sensitive** information. For example, avoid advertising unnecessarily to the frontend:
 
-- Internal server node IDs hoặc private topology.
-- Debug stack traces/secret IDs trong custom response headers.
-- Access tokens, session secrets hoặc mã nội bộ có tác dụng chứng thực.
-- Thông tin về người dùng khác qua header metadata.
+- Internal server node IDs or private topology.
+- Debug stack traces or secret IDs in custom response headers.
+- Access tokens, session secrets, or internal tokens carrying authentication power.
+- Information about other users via header metadata.
 
-**`Access-Control-Expose-Headers` không làm một header nhạy cảm trở thành an toàn**. Nếu CORS cho phép một origin đọc response, mã chạy trong origin đó (bao gồm XSS) có thể tiếp cận những headers đã expose.
+**`Access-Control-Expose-Headers` does not make a sensitive header safe.** If CORS permits an origin to read a response, code running in that origin (including XSS) can access exposed headers.
 
-### CORS không phải authentication hoặc CSRF protection
+### CORS is not authentication or CSRF protection
 
-CORS không quyết định user có quyền đọc/sửa tài nguyên. Một website khác có thể khiến browser gửi một số request có side effects như HTML form POST trong điều kiện cookie phù hợp, ngay cả khi không được phép đọc response.
+CORS does not decide whether a user is authorized to read/modify a resource. Another website can make the browser send certain side-effecting requests such as HTML form POSTs under matching cookie conditions, even when it is not permitted to read the response.
 
-API vẫn cần:
+The API still needs:
 
-- Authentication và authorization ở server.
-- CSRF protection cho mô hình session cookie và các thao tác có tác dụng phụ.
-- Cookie attributes `Secure`, `HttpOnly` và `SameSite` thích hợp.
-- Validation content type, request body và HTTP preconditions.
-- Rate limiting, logging và error disclosure phù hợp.
+- Authentication and authorization on the server.
+- CSRF protection for session-cookie models and side-effecting operations.
+- Appropriate `Secure`, `HttpOnly`, and `SameSite` cookie attributes.
+- Validation of content type, request bodies, and HTTP preconditions.
+- Appropriate rate limiting, logging, and error disclosure.
 
-**Không dùng việc thiếu ACEH như một cơ chế bảo vệ dữ liệu bí mật** nếu dữ liệu đó đã nằm trong body hoặc server vẫn cho phép client ngoài browser truy cập. ACAO/ACEH là browser visibility controls, không thay API access control.
+**Do not use the absence of ACEH as a mechanism to protect secret data** if that data is already in the body or the server still allows non-browser clients to access it. ACAO/ACEH are browser visibility controls, not replacements for API access control.
 
-## 27. JavaScript Fetch: xử lý header bị thiếu đúng cách
+## 27. JavaScript Fetch: handling missing headers properly
 
-Một client không nên giả định mọi error đều là CORS, cũng không nên tự động parse header không tồn tại:
+A client should neither assume every error is CORS nor blindly parse nonexistent headers:
 
 ```js
 async function fetchWithMetadata(url, options = {}) {
@@ -1030,7 +1030,7 @@ async function fetchWithMetadata(url, options = {}) {
     return {
       kind: 'no_readable_response',
       message: String(error),
-      note: 'CORS/network/TLS/CSP/mixed content/abort có thể là nguyên nhân'
+      note: 'CORS/network/TLS/CSP/mixed content/abort may be the cause'
     };
   }
 
@@ -1048,7 +1048,7 @@ async function fetchWithMetadata(url, options = {}) {
   if (!response.ok) {
     let problem = null;
     if ((metadata.contentType || '').includes('application/problem+json')) {
-      try { problem = await response.json(); } catch { /* body có thể trống/sai */ }
+      try { problem = await response.json(); } catch { /* body may be empty/invalid */ }
     }
     return { kind: 'http_error', metadata, problem };
   }
@@ -1065,20 +1065,20 @@ async function fetchWithMetadata(url, options = {}) {
 }
 ```
 
-### Lưu ý
+### Notes
 
-- `response.status` là HTTP status **nếu Response đã được browser cung cấp**.
-- `headers.get(name)` trả `null` khi không hiện tên trường đó; có thể do vắng mặt hoặc bị CORS filtering.
-- Không coi một `null` ETag là “server hỏng”. Có API không dùng ETag; một API khác cần expose.
-- Không retry mù quáng khi Fetch reject: request `POST` có thể đã được server xử lý trước khi response bị CORS/network lỗi.
-- Kiểm tra `Content-Type` trước khi parse JSON; response `204` không có body.
-- Trong browser, **không đọc được `Set-Cookie` qua `response.headers`**, kể cả khi ACEH có tên đó.
+- `response.status` is the HTTP status **when a `Response` was supplied by the browser**.
+- `headers.get(name)` returns `null` when that field name is not exposed; this can be due to absence or CORS filtering.
+- Do not treat a `null` ETag as "broken server". Some APIs do not use ETag; others require exposing it.
+- Do not blindly retry when Fetch rejects: a `POST` request may have been processed by the server before the response failed CORS/network checks.
+- Check `Content-Type` before parsing JSON; `204` responses have no body.
+- In browsers, **`Set-Cookie` cannot be read via `response.headers`**, even when ACEH includes that name.
 
-## 28. Java Spring MVC: cấu hình `exposedHeaders`
+## 28. Java Spring MVC: configuring `exposedHeaders`
 
-Giả sử frontend `https://app.example.test` và backend `https://api.example.test` chạy với Spring Web MVC.
+Suppose frontend `https://app.example.test` and backend `https://api.example.test` run with Spring Web MVC.
 
-### Cấu hình CORS tập trung
+### Centralized CORS configuration
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -1100,21 +1100,21 @@ public class ApiCorsConfig implements WebMvcConfigurer {
 }
 ```
 
-Phân biệt các phương thức cấu hình:
+Distinguishing configuration methods:
 
-| Spring MVC API | Response CORS liên quan | Mục đích |
+| Spring MVC API | Related CORS response header | Purpose |
 |---|---|---|
-| `allowedOrigins(...)` | `Access-Control-Allow-Origin` | Origin được CORS permission |
-| `allowedMethods(...)` | `Access-Control-Allow-Methods` | Methods cho preflight |
-| `allowedHeaders(...)` | `Access-Control-Allow-Headers` | Request header names cho preflight |
-| **`exposedHeaders(...)`** | **`Access-Control-Expose-Headers`** | **Response header names JS được đọc** |
+| `allowedOrigins(...)` | `Access-Control-Allow-Origin` | Origin granted CORS permission |
+| `allowedMethods(...)` | `Access-Control-Allow-Methods` | Methods for preflight |
+| `allowedHeaders(...)` | `Access-Control-Allow-Headers` | Request header names for preflight |
+| **`exposedHeaders(...)`** | **`Access-Control-Expose-Headers`** | **Response header names JS may read** |
 | `maxAge(...)` | `Access-Control-Max-Age` | Preflight cache |
 
-**`exposedHeaders("ETag")` không làm Spring tự phát ETag**. Controller/filter/gateway vẫn phải tạo `ETag` thật; exposedHeaders chỉ cấu hình khả năng JS đọc nó khi hiện diện và CORS hợp lệ.
+**`exposedHeaders("ETag")` does not make Spring emit ETag automatically.** The controller/filter/gateway must still produce the actual `ETag`; `exposedHeaders` only configures JS readability when present and CORS passes.
 
-### Trên một controller
+### On a controller
 
-Nếu scope chỉ là một endpoint:
+If scope is limited to a single endpoint:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -1140,11 +1140,11 @@ public class ProductController {
 }
 ```
 
-**Chọn cấu hình tập trung hoặc theo controller dựa trên kiến trúc**, tránh để nhiều tầng phát ACAO/ACEH không nhất quán. Ví dụ trả JSON string chỉ để minh họa headers, không phải cách xây dựng serialization production.
+**Choose centralized or controller-level configuration based on architecture**, avoiding multiple layers emitting inconsistent ACAO/ACEH. Returning a JSON string in the example merely illustrates headers, not production serialization practice.
 
-## 29. Spring Security: CORS đi qua filter chain trước controller
+## 29. Spring Security: CORS goes through the filter chain before the controller
 
-Với Spring Security, preflight và actual requests có thể được xử lý **trước controller**. Một cách cấu hình chính sách khác qua `CorsConfigurationSource`:
+With Spring Security, preflight and actual requests can be processed **before the controller**. An alternative way to configure policy via `CorsConfigurationSource`:
 
 ```java
 import java.util.List;
@@ -1174,25 +1174,25 @@ public class SecurityCorsConfig {
 }
 ```
 
-Tại `SecurityFilterChain`, bật CORS integration theo phiên bản Spring Security sử dụng:
+In `SecurityFilterChain`, enable CORS integration per your Spring Security version:
 
 ```java
-// Trích đoạn minh họa trong cấu hình HttpSecurity:
+// Illustrative excerpt in HttpSecurity configuration:
 http.cors(org.springframework.security.config.Customizer.withDefaults());
 
-// Authentication, authorization và CSRF protection vẫn cấu hình riêng.
-// Không tắt security chỉ để expose được header.
+// Authentication, authorization, and CSRF protection remain configured separately.
+// Never disable security just to expose a header.
 ```
 
-**Hai cấu hình MVC và Security ở trên là các cách minh họa khác nhau**, không phải hướng dẫn copy đồng thời vô điều kiện. Cần xác định **một nguồn CORS policy** phù hợp, kiểm tra security filter, error handler và gateway có thể trả response trước controller.
+**The MVC and Security configurations above are different illustrative approaches**, not an instruction to copy both unconditionally. Establish **one clear CORS policy source**, and check security filters, error handlers, and gateways that may return responses before the controller.
 
-Nếu server dùng session cookie, **`allowCredentials(true)` cần exact allowed origins**, cookie policy và CSRF protection. Bật expose headers **không xác nhận cookie/session hợp lệ**.
+If the server uses session cookies, **`allowCredentials(true)` requires exact allowed origins**, cookie policy, and CSRF protection. Enabling exposed headers **does not verify that a cookie/session is valid**.
 
-## 30. Kiểm tra bằng `curl`: thấy header không chứng minh browser đọc được
+## 30. Testing with `curl`: seeing a header does not prove the browser can read it
 
-Các URL `example.test` chỉ mang tính minh họa; thay bằng endpoint kiểm thử được phép sử dụng.
+The `example.test` URLs are purely illustrative; substitute an authorized test endpoint.
 
-### API trả ETag nhưng thiếu ACEH
+### API returns ETag yet lacks ACEH
 
 ```bash
 curl -i \
@@ -1200,7 +1200,7 @@ curl -i \
   https://api.example.test/v1/products/42
 ```
 
-Response có thể là:
+Response might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -1211,9 +1211,9 @@ Content-Type: application/json
 {"id":42}
 ```
 
-`curl` in được ETag. Nhưng JavaScript cross-origin Fetch sẽ **không nhất thiết được đọc ETag**, vì **chưa có ACEH**.
+`curl` prints ETag. Yet cross-origin Fetch JavaScript will **not necessarily be able to read ETag**, because **ACEH is missing**.
 
-### Server bổ sung ACEH
+### Server adds ACEH
 
 ```http
 HTTP/1.1 200 OK
@@ -1225,9 +1225,9 @@ Content-Type: application/json
 {"id":42}
 ```
 
-Lúc này browser có thể cung cấp ETag cho JS khi tất cả điều kiện CORS khác hợp lệ.
+Now the browser can supply ETag to JS when all other CORS conditions are valid.
 
-### Kiểm tra request credentialed
+### Testing a credentialed request
 
 ```bash
 curl -i \
@@ -1235,11 +1235,11 @@ curl -i \
   https://api.example.test/account/me
 ```
 
-`curl` **không áp dụng browser credentials mode, CORS check, opaque response hay forbidden header filtering theo cách Fetch**. Nó có thể đọc nhiều headers mà JS không được đọc, và có thể tự đặt `Origin`. Dùng DevTools và code Fetch thật để xác nhận.
+`curl` **does not enforce browser credentials mode, CORS checks, opaque responses, or forbidden header filtering like Fetch**. It can read many headers JS cannot read, and can set `Origin` arbitrarily. Use DevTools and real Fetch code to confirm.
 
-## 31. Java `HttpClient`: server-side client không cần ACEH
+## 31. Java `HttpClient`: server-side clients do not need ACEH
 
-Java 11+ `java.net.http.HttpClient` là HTTP client **không chịu SOP/CORS như browser Fetch**:
+Java 11+ `java.net.http.HttpClient` is an HTTP client **not subject to browser Fetch SOP/CORS**:
 
 ```java
 import java.net.URI;
@@ -1268,63 +1268,63 @@ public class ResponseHeadersProbe {
 }
 ```
 
-Java HttpClient có thể đọc ETag **dù server không gửi `Access-Control-Expose-Headers`**, vì ACEH là quy tắc visibility của browser CORS, không phải lệnh bắt mọi HTTP client phải lọc header.
+Java `HttpClient` can read `ETag` **even if the server does not send `Access-Control-Expose-Headers`**, because ACEH is a browser CORS visibility rule, not an order forcing all HTTP clients to strip headers.
 
-**Điều này không phải lỗ hổng CORS:** backend phải tự bảo vệ tài nguyên bằng authentication/authorization; một server-side client hoặc curl có thể gọi API trực tiếp nếu mạng và quyền truy cập cho phép.
+**This is not a CORS vulnerability:** the backend must protect resources via authentication/authorization; a server-side client or curl can call the API directly if network and access permissions allow.
 
-## 32. DevTools: quy trình tìm nguyên nhân header bị `null`
+## 32. DevTools: workflow for finding why a header is `null`
 
-Mở **Network** và **Console** trong browser, theo dõi:
+Open **Network** and **Console** in the browser, and check:
 
-| Kiểm tra | Câu hỏi chẩn đoán |
+| Check | Diagnostic question |
 |---|---|
-| **Page origin** | Trang thực sự chạy ở scheme/host/port nào? |
-| **Request URL** | API có cross-origin không? Redirect đến origin khác không? |
-| **Request mode** | Fetch ở CORS mode, no-cors hay ngữ cảnh đặc biệt? |
-| **HTTP status** | Network cho thấy `200`/`206`/`401`/`429`/`503` hay lỗi mạng? |
-| **ACAO** | Actual response có ACAO khớp source origin không? |
-| **ACAC** | Nếu credentials include, có `true` và ACAO cụ thể không? |
-| **Raw response header** | `ETag`/`Retry-After`/`Location` có thật trên response không? |
-| **ACEH** | Header name cần đọc đã được liệt kê hoặc wildcard hợp lệ chưa? |
-| **`Set-Cookie`** | Có đang cố đọc forbidden response header không? |
-| **Preflight** | Có OPTIONS vì method/author headers không safelisted không? |
-| **Cache** | Browser/CDN có dùng variant cũ, Vary Origin hoặc HTTP cache revalidation không? |
-| **Gateway/error path** | Response lỗi có phải từ gateway/Security filter không? |
-| **Other errors** | CSP, mixed content, DNS/TLS, abort hoặc browser extensions? |
+| **Page origin** | Which scheme/host/port is the page actually running on? |
+| **Request URL** | Is the API cross-origin? Did it redirect to another origin? |
+| **Request mode** | Is Fetch in CORS mode, no-cors, or a special context? |
+| **HTTP status** | Does Network show `200`/`206`/`401`/`429`/`503` or a network error? |
+| **ACAO** | Does the actual response have an ACAO matching the source origin? |
+| **ACAC** | If credentials include, are `true` and a specific ACAO present? |
+| **Raw response header** | Are `ETag`/`Retry-After`/`Location` actually on the response? |
+| **ACEH** | Is the header name to read listed or covered by a valid wildcard? |
+| **`Set-Cookie`** | Are you trying to read a forbidden response header? |
+| **Preflight** | Was there an OPTIONS due to non-safelisted method/author headers? |
+| **Cache** | Is the browser/CDN serving an old variant, Vary Origin, or HTTP cache revalidation? |
+| **Gateway/error path** | Did the error response come from a gateway or Security filter? |
+| **Other errors** | CSP, mixed content, DNS/TLS, abort, or browser extensions? |
 
-### Ca A — Body JSON đọc được, ETag null
+### Case A — JSON body readable, ETag null
 
-Nhiều khả năng ACAO đã hợp lệ nhưng **ETag chưa được expose**, hoặc server thực sự không có ETag. Kiểm tra raw header trong Network rồi so với ACEH.
+Most likely ACAO is valid yet **ETag was not exposed**, or the server actually emitted no ETag. Check the raw header in Network and compare with ACEH.
 
-### Ca B — Content-Type đọc được, ETag null
+### Case B — Content-Type readable, ETag null
 
-Không mâu thuẫn. **Content-Type thuộc bảy response headers safelisted**, ETag thì không.
+No contradiction. **Content-Type is among the seven safelisted response headers**, whereas ETag is not.
 
-### Ca C — OPTIONS thành công, GET/PUT response thiếu ACEH
+### Case C — OPTIONS succeeds, GET/PUT response lacks ACEH
 
-Preflight không tự mở response headers trên actual response. Đặt **ACEH trên actual response** nơi cần đọc ETag/metadata.
+Preflight does not automatically expose response headers on the actual response. Place **ACEH on the actual response** where ETag/metadata needs to be read.
 
-### Ca D — ACEH `*` nhưng ETag vẫn null khi dùng cookies
+### Case D — ACEH `*` yet ETag still null when using cookies
 
-Kiểm tra **credentials mode `include`**. Wildcard ACEH không hoạt động như wildcard khi credentials mode đó; liệt kê ETag tường minh.
+Check **credentials mode `include`**. Wildcard ACEH does not behave as a wildcard under that credentials mode; list ETag explicitly.
 
-### Ca E — ACEH có Set-Cookie nhưng đọc vẫn null
+### Case E — ACEH lists Set-Cookie yet reading still returns null
 
-Đây là **hành vi đúng của Fetch**: Set-Cookie là forbidden response-header name. Không cố bypass bằng đổi tên ACEH.
+This is **correct Fetch behavior**: `Set-Cookie` is a forbidden response-header name. Do not try to bypass by renaming ACEH.
 
-### Ca F — Status 429 nhưng Retry-After null
+### Case F — Status 429 yet Retry-After null
 
-Kiểm tra raw Retry-After có thực sự được gửi không và response có `Access-Control-Expose-Headers: Retry-After` không. Nếu API gateway phát lỗi, cấu hình controller có thể không áp dụng.
+Check whether raw `Retry-After` was actually sent and whether the response includes `Access-Control-Expose-Headers: Retry-After`. If an API gateway emitted the error, controller configuration may not apply.
 
-### Ca G — Fetch reject; không có Response
+### Case G — Fetch rejects; no Response
 
-Không có `Response.headers` để gọi. Ưu tiên tìm **ACAO/ACAC/CORS failure hoặc network/TLS/CSP/mixed content/abort**, thay vì chỉ tập trung ACEH.
+There is no `Response.headers` to call. Prioritize checking **ACAO/ACAC/CORS failure or network/TLS/CSP/mixed content/abort**, rather than focusing only on ACEH.
 
-## 33. HTTP/2, HTTP/3, redirect và proxy
+## 33. HTTP/2, HTTP/3, redirects, and proxies
 
-CORS response headers là **HTTP field semantics**, không phụ thuộc cách framing.
+CORS response headers are **HTTP field semantics**, independent of framing.
 
-Trong HTTP/1.1:
+In HTTP/1.1:
 
 ```http
 HTTP/1.1 200 OK
@@ -1334,7 +1334,7 @@ ETag: "v7"
 
 ```
 
-Trong HTTP/2/3, field names thường hiển thị dạng chữ thường:
+In HTTP/2/3, field names typically display in lowercase:
 
 ```text
 :status: 200
@@ -1343,221 +1343,221 @@ access-control-expose-headers: etag
 etag: "v7"
 ```
 
-**Tên HTTP fields case-insensitive**, nên khác chữ hoa trong DevTools không làm ETag hết được expose. Đây là biểu diễn logic, không phải raw HTTP/2/3 frame dump.
+**HTTP field names are case-insensitive**, so lowercase in DevTools does not stop ETag from being exposed. This is a logical representation, not a raw HTTP/2/3 frame dump.
 
-### Redirect
+### Redirects
 
-Response `301`/`302`/`307`/`308` có thể có `Location`, nhưng Fetch mặc định có thể tự theo redirect. **Không đảm bảo ACEH trên redirect trung gian khiến JS đọc được Location của hop đó**. Quan sát redirect chain trong DevTools và áp dụng redirect/CORS policy phù hợp cho URL cuối.
+A `301`/`302`/`307`/`308` response may contain `Location`, yet Fetch follows redirects automatically by default. **ACEH on an intermediate redirect does not guarantee JS can read that hop's Location.** Inspect the redirect chain in DevTools and apply appropriate redirect/CORS policies for the final URL.
 
-### Reverse proxy
+### Reverse proxies
 
-Nếu frontend gọi `/api` ở **cùng origin** rồi server-side proxy sang API khác, browser nhìn thấy hop đến frontend proxy là **same-origin**, thường không cần CORS header exposure rules cho hop đó. Nếu browser trực tiếp gọi `https://api.example.test` thì vẫn cross-origin và chịu CORS.
+If the frontend calls `/api` on the **same origin** and a server-side proxy forwards to another API, the browser sees the hop to the frontend proxy as **same-origin**, usually requiring no CORS header exposure rules for that hop. If the browser calls `https://api.example.test` directly, it remains cross-origin and subject to CORS.
 
-### Gateway và CDN
+### Gateways and CDNs
 
-Gateway có thể trả `401`, `429`, `502` hoặc `503` trước Java controller. Các response đó cũng phải có ACAO/ACEH phù hợp **nếu ứng dụng frontend đã được phép và cần đọc metadata lỗi**. Tránh nhiều tầng tự thêm ACEH/ACAO mâu thuẫn; xác định rõ nơi cấu hình và test cả success/error paths.
+Gateways can return `401`, `429`, `502`, or `503` before the Java controller. Those responses must also carry appropriate ACAO/ACEH **if the frontend app is already authorized and needs to read error metadata**. Avoid having multiple layers emit conflicting ACEH/ACAO; designate where configuration lives and test both success and error paths.
 
-## 34. Những nhầm lẫn thường gặp
+## 34. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Incorrect claim | Accurate understanding |
 |---|---|
-| “Network thấy ETag thì Fetch đọc được ETag.” | CORS-filtered response chỉ expose safelisted và declared header names. |
-| “ACEH cấp quyền đọc toàn bộ response.” | ACEH chỉ mở **response header names**; ACAO/ACAC quyết định response access. |
-| “Không có ACEH thì không đọc được Content-Type.” | Content-Type là CORS-safelisted response header. |
-| “ETag cũng được safelist vì rất thông dụng.” | ETag không nằm trong bảy safelisted response headers. |
-| “`Access-Control-Allow-Headers` expose ETag.” | ACAH cho **request headers** trong preflight; ACEH cho **response headers**. |
-| “`Access-Control-Request-Headers` chứa các response headers.” | Nó mô tả request header names dự kiến. |
-| “ACEH chứa tên header kèm giá trị.” | ACEH liệt kê tên field, không kèm giá trị. |
-| “Header names khác chữ hoa là khác tên.” | HTTP field names không phân biệt hoa/thường. |
-| “`Access-Control-Expose-Headers: *` luôn mở tất cả.” | Wildcard chỉ khi credentials mode không phải include. |
-| “Wildcard ACEH mở cả Set-Cookie.” | Forbidden response-header names vẫn bị lọc. |
-| “Expose Set-Cookie giúp JS đọc session.” | `Set-Cookie` vẫn bị browser Fetch ẩn. |
-| “ACAO `*` hợp lệ với credentials include.” | Không; credentialed CORS response cần ACAO cụ thể/ACAC phù hợp. |
-| “ACAC true làm cookie chắc chắn được gửi.” | Cookie policy vẫn xét Domain/Path/SameSite/Secure/privacy controls. |
-| “Response status phải được liệt kê trong ACEH.” | `status` không phải response header. |
-| “`response.headers.get('ETag') === null` chứng minh server không phát ETag.” | Có thể do CORS filtering hoặc header thật sự vắng mặt. |
-| “Đọc được body nghĩa là đọc được mọi headers.” | CORS-filtered headers có danh sách exposure riêng. |
-| “Preflight thành công tự expose ETag.” | Actual response vẫn cần ACEH thích hợp. |
-| “ACEH sẽ tự phát ETag/Retry-After.” | ACEH không tạo những header values đó. |
-| “Expose Retry-After nghĩa client nên retry mọi POST.” | Retry cần xét idempotency và kết quả request trước. |
-| “Expose Location của 302 cho phép xem tất cả redirect hops.” | Redirect response có filtering/handling riêng trong Fetch. |
-| “Location 201 là redirect.” | Location trong 201 chỉ URI tài nguyên mới tạo, không tự redirect. |
-| “`Content-Length` luôn có ở mọi response.” | Có thể vắng mặt hoặc không phù hợp theo transfer semantics. |
-| “`Access-Control-Max-Age` là thời hạn ETag cache.” | Đó là preflight cache, không phải representation cache. |
-| “`Vary: Origin` bảo vệ tài khoản người dùng.” | Vary phục vụ cache variants, không thay auth/authorization. |
-| “CORS không cấp body thì server chưa xử lý request.” | Server có thể đã thực hiện side effect trước khi browser chặn đọc. |
-| “no-cors giúp xem headers đầy đủ.” | Opaque response thường ẩn headers/status/body. |
-| “XHR có thể vượt qua filtered headers.” | XHR cũng chịu CORS restrictions trong browser. |
-| “Curl/Java HttpClient đọc được headers chứng minh Fetch cũng đọc được.” | Server-side clients không áp dụng browser SOP/CORS. |
-| “HTTP/3 bỏ CORS expose.” | HTTP semantics giữ nguyên; framing không đổi quyền browser. |
-| “Thêm ACEH sửa mọi lỗi 401/403/500.” | ACEH không sửa authentication, authorization, server error hay CORS ACAO. |
+| "If Network shows ETag, Fetch can read ETag." | CORS-filtered responses expose only safelisted and declared header names. |
+| "ACEH grants permission to read the entire response." | ACEH only opens **response header names**; ACAO/ACAC govern response access. |
+| "Without ACEH, Content-Type cannot be read." | Content-Type is a CORS-safelisted response header. |
+| "ETag is also safelisted because it's very common." | ETag is not among the seven safelisted response headers. |
+| "`Access-Control-Allow-Headers` exposes ETag." | ACAH is for **request headers** in preflight; ACEH is for **response headers**. |
+| "`Access-Control-Request-Headers` contains response headers." | It describes intended request header names. |
+| "ACEH contains header names along with values." | ACEH lists field names, without values. |
+| "Header names differing in letter case are different names." | HTTP field names are case-insensitive. |
+| "`Access-Control-Expose-Headers: *` always exposes everything." | Wildcard applies only when credentials mode is not `include`. |
+| "Wildcard ACEH also exposes Set-Cookie." | Forbidden response-header names remain filtered out. |
+| "Exposing Set-Cookie lets JS read the session." | `Set-Cookie` remains hidden by browser Fetch. |
+| "ACAO `*` is valid with credentials include." | No; credentialed CORS responses need specific ACAO and matching ACAC. |
+| "ACAC true guarantees cookies are sent." | Cookie policy still checks Domain/Path/SameSite/Secure/privacy controls. |
+| "Response status must be listed in ACEH." | `status` is not a response header. |
+| "`response.headers.get('ETag') === null` proves the server omitted ETag." | Could be CORS filtering or actual absence of the header. |
+| "Being able to read the body means being able to read all headers." | CORS-filtered headers have a separate exposure list. |
+| "Preflight passing automatically exposes ETag." | The actual response still needs proper ACEH. |
+| "ACEH automatically emits ETag/Retry-After." | ACEH does not generate those header values. |
+| "Exposing Retry-After means the client should retry every POST." | Retries must consider idempotency and prior request outcome. |
+| "Exposing Location on 302 lets JS inspect all redirect hops." | Redirect responses have separate filtering/handling in Fetch. |
+| "Location on 201 is a redirect." | Location in 201 specifies the newly created resource URI, not an automatic redirect. |
+| "`Content-Length` is always present on every response." | May be absent or inapplicable under transfer semantics. |
+| "`Access-Control-Max-Age` is the ETag cache lifetime." | That is preflight caching, not representation caching. |
+| "`Vary: Origin` protects user accounts." | Vary serves cache variants, not auth/authorization. |
+| "If CORS withholds the body, the server didn't process the request." | The server may have executed side effects before the browser blocked reading. |
+| "`no-cors` lets you see full headers." | Opaque responses generally hide headers/status/body. |
+| "XHR can bypass filtered headers." | XHR is also subject to CORS restrictions in browsers. |
+| "Curl/Java HttpClient reading headers proves Fetch can read them too." | Server-side clients do not enforce browser SOP/CORS. |
+| "HTTP/3 removes CORS expose." | HTTP semantics remain unchanged; framing does not change browser permissions. |
+| "Adding ACEH fixes all 401/403/500 errors." | ACEH does not fix authentication, authorization, server errors, or CORS ACAO. |
 
-## 35. Bài tập tình huống có đáp án
+## 35. Practice exercises with answers
 
-**Tình huống 1 — JSON đọc được, ETag null.** Server có ACAO và ETag, frontend đọc body nhưng không thấy ETag. Thiếu gì?
+**Scenario 1 — JSON readable, ETag null.** Server has ACAO and ETag; frontend reads the body yet doesn't see ETag. What is missing?
 
-**Đáp án:** Có thể thiếu **`Access-Control-Expose-Headers: ETag`** trên actual response, hoặc ETag bị loại ở tầng khác. Kiểm tra Network.
+**Answer:** Likely missing **`Access-Control-Expose-Headers: ETag`** on the actual response, or ETag was stripped at another layer. Inspect Network.
 
-**Tình huống 2 — Content-Type.** CORS response hợp lệ có `Content-Type: application/json`, không ACEH. JS đọc được không?
+**Scenario 2 — Content-Type.** A valid CORS response has `Content-Type: application/json` and no ACEH. Can JS read it?
 
-**Đáp án:** **Có thể**, vì Content-Type thuộc bảy CORS-safelisted response header names, miễn header thực sự tồn tại.
+**Answer:** **Possibly**, because `Content-Type` is among the seven CORS-safelisted response header names, provided the header actually exists.
 
-**Tình huống 3 — Last-Modified.** API có Last-Modified, ETag và không ACEH. Header nào JS có thể đọc sẵn?
+**Scenario 3 — Last-Modified.** API includes `Last-Modified`, `ETag`, and no ACEH. Which header can JS read by default?
 
-**Đáp án:** **Last-Modified** được safelist. **ETag** thì không.
+**Answer:** **`Last-Modified`** is safelisted. **`ETag`** is not.
 
-**Tình huống 4 — Set-Cookie.** Server thêm `Access-Control-Expose-Headers: Set-Cookie`. Fetch có đọc được giá trị cookie không?
+**Scenario 4 — Set-Cookie.** Server adds `Access-Control-Expose-Headers: Set-Cookie`. Can Fetch read the cookie value?
 
-**Đáp án:** **Không**. Set-Cookie là forbidden response-header name.
+**Answer:** **No.** `Set-Cookie` is a forbidden response-header name.
 
-**Tình huống 5 — Body/status.** Muốn đọc `response.status` và JSON, có cần `Expose-Headers: status, body`?
+**Scenario 5 — Body/status.** To read `response.status` and JSON, do you need `Expose-Headers: status, body`?
 
-**Đáp án:** **Không**; status/body không phải response header names. Cần CORS response access hợp lệ.
+**Answer:** **No**; status/body are not response header names. Valid CORS response access is what is needed.
 
-**Tình huống 6 — ACEH thiếu ACAO.** Server gửi ACEH ETag nhưng không ACAO, frontend cross-origin ở CORS mode. Có đọc được ETag không?
+**Scenario 6 — ACEH missing ACAO.** Server sends ACEH ETag without ACAO to a cross-origin frontend in CORS mode. Can ETag be read?
 
-**Đáp án:** **Không** nếu CORS check thất bại; ACEH không thay ACAO.
+**Answer:** **No** if the CORS check fails; ACEH does not replace ACAO.
 
-**Tình huống 7 — Credential include và wildcard.** Server có ACAO cụ thể, ACAC true, ACEH `*`. Fetch dùng `credentials: 'include'` có đọc được ETag nhờ wildcard không?
+**Scenario 7 — Credential include and wildcard.** Server has specific ACAO, ACAC `true`, ACEH `*`. Can Fetch with `credentials: 'include'` read ETag via the wildcard?
 
-**Đáp án:** **Không**. ACEH `*` không có wildcard semantics với credentials mode include; liệt kê ETag tường minh.
+**Answer:** **No.** ACEH `*` has no wildcard semantics with credentials mode `include`; list ETag explicitly.
 
-**Tình huống 8 — Non-include wildcard.** Fetch `credentials: 'omit'`, ACAO `*`, ACEH `*`. Có thể đọc X-Request-ID không?
+**Scenario 8 — Non-include wildcard.** Fetch `credentials: 'omit'`, ACAO `*`, ACEH `*`. Can `X-Request-ID` be read?
 
-**Đáp án:** **Có thể** nếu header tồn tại và CORS thành công; Set-Cookie vẫn bị lọc.
+**Answer:** **Possibly**, if the header exists and CORS succeeds; `Set-Cookie` remains filtered.
 
-**Tình huống 9 — ETag → If-Match.** Để đọc ETag từ GET cần ACEH. Để gửi If-Match trên PUT cross-origin cần gì?
+**Scenario 9 — ETag → If-Match.** Reading ETag from GET requires ACEH. What is required to send `If-Match` on a cross-origin PUT?
 
-**Đáp án:** Preflight có thể yêu cầu **`Access-Control-Allow-Headers: If-Match`** và **`Access-Control-Allow-Methods: PUT`**, cùng ACAO/điều kiện khác. ACEH không cho phép gửi request header.
+**Answer:** Preflight may require **`Access-Control-Allow-Headers: If-Match`** and **`Access-Control-Allow-Methods: PUT`**, along with ACAO and other conditions. ACEH does not permit sending request headers.
 
-**Tình huống 10 — ETag đã cũ.** PUT dùng If-Match, API trả `412`. Thêm ACEH có biến response thành `200` không?
+**Scenario 10 — Stale ETag.** PUT uses `If-Match`, API returns `412`. Does adding ACEH turn the response into `200`?
 
-**Đáp án:** **Không**. `412 Precondition Failed` do validator không khớp; cần xử lý xung đột dữ liệu.
+**Answer:** **No.** `412 Precondition Failed` occurs because the validator mismatched; handle the data conflict.
 
-**Tình huống 11 — Retry-After.** API trả 429 với `Retry-After: 30`, frontend đọc ra null. Cần xem gì?
+**Scenario 11 — Retry-After.** API returns 429 with `Retry-After: 30`, frontend reads `null`. What to check?
 
-**Đáp án:** Header có tồn tại thật không và server có **`Access-Control-Expose-Headers: Retry-After`** không.
+**Answer:** Whether the header actually exists and whether the server sends **`Access-Control-Expose-Headers: Retry-After`**.
 
-**Tình huống 12 — Retry seconds.** `Retry-After: 30` có nghĩa chờ bao lâu?
+**Scenario 12 — Retry seconds.** How long does `Retry-After: 30` mean to wait?
 
-**Đáp án:** **30 giây**, không phải 30 mili-giây.
+**Answer:** **30 seconds**, not 30 milliseconds.
 
-**Tình huống 13 — Partial content.** API trả 206 với Content-Range, nhưng JS chỉ đọc được Content-Length. Vì sao?
+**Scenario 13 — Partial content.** API returns 206 with `Content-Range`, yet JS reads only `Content-Length`. Why?
 
-**Đáp án:** Content-Length được safelist; **Content-Range không**. Cần expose Content-Range.
+**Answer:** `Content-Length` is safelisted; **`Content-Range` is not**. `Content-Range` must be exposed.
 
-**Tình huống 14 — Range 416.** API trả 416 có `Content-Range: bytes */2000`. Frontend cần đọc kích thước, phải làm gì?
+**Scenario 14 — Range 416.** API returns 416 with `Content-Range: bytes */2000`. The frontend needs to read the size; what must be done?
 
-**Đáp án:** Đảm bảo error response ACAO hợp lệ và **expose Content-Range**.
+**Answer:** Ensure the error response has valid ACAO and **expose `Content-Range`**.
 
-**Tình huống 15 — Phân trang Link.** `Link` có trên response HTTP nhưng `headers.get('Link')` null. Điều chỉnh gì?
+**Scenario 15 — Link pagination.** `Link` appears on the HTTP response yet `headers.get('Link')` is null. What adjustment is needed?
 
-**Đáp án:** Expose Link nếu frontend cần đọc; hoặc thiết kế pagination metadata trong body.
+**Answer:** Expose `Link` if the frontend needs to read it; or design pagination metadata inside the body.
 
-**Tình huống 16 — X-Total-Count.** Expose X-Total-Count có làm tổng bản ghi trở nên chính xác hơn không?
+**Scenario 16 — X-Total-Count.** Does exposing `X-Total-Count` make the record total more accurate?
 
-**Đáp án:** **Không**. ACEH chỉ cho đọc; logic tính count và quyền dữ liệu thuộc API.
+**Answer:** **No.** ACEH only enables reading; count calculation and data authorization belong to the API.
 
-**Tình huống 17 — Location 201.** Backend trả `201 Created`, `Location: /orders/42`. Có phải browser redirect?
+**Scenario 17 — Location 201.** Backend returns `201 Created`, `Location: /orders/42`. Is that a browser redirect?
 
-**Đáp án:** **Không**. Location chỉ URI tài nguyên mới; expose để JS đọc nếu cần.
+**Answer:** **No.** Location indicates the new resource URI; expose it so JS can read it if needed.
 
-**Tình huống 18 — Location 302.** Server expose Location ở redirect trung gian. Fetch tự động theo redirect có luôn cho JS đọc Location cũ?
+**Scenario 18 — Location 302.** Server exposes `Location` on an intermediate redirect. Does Fetch following redirects automatically let JS always read the old Location?
 
-**Đáp án:** **Không**. Fetch redirect/filtered response có quy tắc riêng, không tự cung cấp mọi intermediate headers.
+**Answer:** **No.** Fetch redirects/filtered responses have their own rules and do not automatically expose all intermediate headers.
 
-**Tình huống 19 — Tải file.** API trả `Content-Disposition` nhưng JS không đọc được filename. Cần gì?
+**Scenario 19 — File download.** API returns `Content-Disposition`, yet JS cannot read the filename. What is needed?
 
-**Đáp án:** Expose Content-Disposition nếu cần đọc; parse/sanitize filename đúng chuẩn.
+**Answer:** Expose `Content-Disposition` if it must be read; parse/sanitize the filename properly.
 
-**Tình huống 20 — HTTP 401.** Frontend thấy status 401 nhưng không đọc được WWW-Authenticate. Có thể sửa gì?
+**Scenario 20 — HTTP 401.** Frontend sees status 401 yet cannot read `WWW-Authenticate`. What can be fixed?
 
-**Đáp án:** Expose **WWW-Authenticate** nếu API cần frontend đọc challenge; kiểm tra security policy và tránh lộ bí mật.
+**Answer:** Expose **`WWW-Authenticate`** if the API needs the frontend to read the challenge; check security policy and avoid leaking secrets.
 
-**Tình huống 21 — HTTP 500.** Controller có ACEH nhưng gateway tạo 500 không ACAO. JS đọc được metadata lỗi không?
+**Scenario 21 — HTTP 500.** Controller has ACEH, yet gateway produces 500 without ACAO. Can JS read error metadata?
 
-**Đáp án:** **Không chắc/không nếu CORS fail**. Cần xử lý CORS nhất quán cả ở gateway/error response.
+**Answer:** **Uncertain / no if CORS fails.** Handle CORS consistently at the gateway/error response too.
 
-**Tình huống 22 — Preflight.** Server thêm `Access-Control-Allow-Headers: ETag` để JS đọc response ETag. Có đúng không?
+**Scenario 22 — Preflight.** Server adds `Access-Control-Allow-Headers: ETag` so JS can read the response ETag. Is that right?
 
-**Đáp án:** **Không**. Cần ACEH cho ETag response header; ACAH chỉ cho phép request header names.
+**Answer:** **No.** ACEH is needed for the ETag response header; ACAH only permits request header names.
 
-**Tình huống 23 — Case-sensitive.** Server trả `Access-Control-Expose-Headers: etag`, actual response có `ETag`. Có khớp không?
+**Scenario 23 — Case-sensitivity.** Server returns `Access-Control-Expose-Headers: etag`, actual response has `ETag`. Do they match?
 
-**Đáp án:** **Có**; HTTP header names không phân biệt chữ hoa/thường.
+**Answer:** **Yes**; HTTP header names are case-insensitive.
 
-**Tình huống 24 — no-cors.** JS đặt `mode: 'no-cors'`, nhận `status === 0` và headers trống. Đây là status 0 do API trả?
+**Scenario 24 — no-cors.** JS sets `mode: 'no-cors'`, gets `status === 0` and empty headers. Is that status 0 returned by the API?
 
-**Đáp án:** **Không**. Có thể là opaque filtered response.
+**Answer:** **No.** It may be an opaque filtered response.
 
-**Tình huống 25 — XHR.** `xhr.getResponseHeader('ETag')` trả null dù Network thấy ETag. XHR có bỏ qua CORS không?
+**Scenario 25 — XHR.** `xhr.getResponseHeader('ETag')` returns null even though Network shows ETag. Does XHR ignore CORS?
 
-**Đáp án:** **Không**. XHR cũng chịu lọc CORS response headers.
+**Answer:** **No.** XHR is also subject to CORS response header filtering.
 
-**Tình huống 26 — Curl.** Curl đọc ETag từ API không ACEH. Có chứng minh browser Fetch cũng đọc được?
+**Scenario 26 — Curl.** Curl reads ETag from an API without ACEH. Does that prove browser Fetch can read it too?
 
-**Đáp án:** **Không**. Curl không áp dụng CORS header exposure giống browser.
+**Answer:** **No.** Curl does not enforce CORS header exposure like a browser.
 
-**Tình huống 27 — Cache.** ACAO thay đổi theo Origin nhưng CDN chỉ cache theo URL. Cần làm gì?
+**Scenario 27 — Caching.** ACAO varies by `Origin` yet the CDN caches only by URL. What needs to be done?
 
-**Đáp án:** Cấu hình **Vary: Origin** và cache policy phù hợp; không dùng Vary thay phân quyền.
+**Answer:** Configure **`Vary: Origin`** and an appropriate cache policy; do not use Vary in place of authorization.
 
-**Tình huống 28 — Same-origin.** JavaScript ở cùng origin API đọc ETag, có bắt buộc cần ACEH không?
+**Scenario 28 — Same-origin.** JavaScript on the same origin as the API reads ETag; is ACEH mandatory?
 
-**Đáp án:** **Không** với same-origin basic response thông thường; CORS exposure restrictions chủ yếu áp dụng CORS-filtered responses.
+**Answer:** **No** for normal same-origin basic responses; CORS exposure restrictions apply mainly to CORS-filtered responses.
 
-**Tình huống 29 — HTTP/2.** Header hiển thị `access-control-expose-headers: etag` chữ thường. Đây có phải lỗi?
+**Scenario 29 — HTTP/2.** Header shows lowercase `access-control-expose-headers: etag`. Is this a bug?
 
-**Đáp án:** **Không**. HTTP field names case-insensitive, HTTP/2/3 dùng lowercase field names.
+**Answer:** **No.** HTTP field names are case-insensitive, and HTTP/2/3 use lowercase field names.
 
-**Tình huống 30 — Request có tác dụng phụ.** Fetch POST không đọc được response vì CORS failure. Có chắc backend chưa tạo đơn hàng không?
+**Scenario 30 — Side-effecting request.** Fetch POST cannot read the response due to CORS failure. Is it certain the backend did not create the order?
 
-**Đáp án:** **Không**. Request có thể đã được xử lý; cần kiểm tra outcome/idempotency trước khi retry.
+**Answer:** **No.** The request may have been processed; verify outcome/idempotency before retrying.
 
-## 36. Checklist thiết kế và gỡ lỗi
+## 36. Design and debugging checklist
 
-1. **Xác định origin** của trang và API theo scheme, hostname, port; đừng so domain cha.
-2. **Kiểm tra ACAO trước ACEH**: script phải được phép đọc response.
-3. **Với credentials include**, cần exact origin/ACAC đúng, không dùng ACAO wildcard.
-4. **Phân biệt bảy CORS-safelisted response headers** với các headers ngoài safelist.
-5. **Chỉ expose những tên headers frontend thật sự cần**: ETag, Retry-After, Location, Content-Range, v.v.
-6. **Không ghi giá trị field trong ACEH**, chỉ ghi danh sách tên.
-7. **Không nhầm ACEH với ACAH**; response names khác request names.
-8. **Nếu dùng ETag cho If-Match**, expose ETag khi đọc và cho phép If-Match trong preflight khi gửi.
-9. **Với wildcard ACEH**, xét credentials mode; `include` không nhận wildcard semantics.
-10. **Không bao giờ kỳ vọng JS đọc Set-Cookie bằng ACEH**, kể cả `*`.
-11. **Không dùng no-cors** để chữa lỗi bị ẩn headers.
-12. **Phân biệt `Response.type` basic/cors/opaque/opaqueredirect**, tránh suy status từ opaque response.
-13. **Nếu `headers.get(...)` là null**, kiểm tra header có thật, CORS filtering, ACEH và gateway.
-14. **Đọc status HTTP độc lập với header access**, và không parse body JSON khi status 204/HEAD.
-15. **Với 429/503**, expose Retry-After nếu cần; vẫn kiểm tra retry safety.
-16. **Với 206/416**, expose Content-Range khi client cần xử lý range boundaries.
-17. **Với 201**, expose Location nếu frontend cần URI tài nguyên vừa tạo.
-18. **Với file download**, expose Content-Disposition và parse/sanitize filename đúng chuẩn.
-19. **Với 401/4xx**, chỉ expose WWW-Authenticate/request IDs khi có nhu cầu và không lộ bí mật.
-20. **Kiểm tra ACEH trên success và error paths** của controller, security filter và gateway.
-21. **Kiểm tra Vary: Origin và Cache-Control** khi ACAO phụ thuộc Origin hoặc dữ liệu riêng.
-22. **Phân biệt preflight cache với HTTP cache**, ACEH không thay Max-Age/ETag/Vary.
-23. **Kiểm tra redirect chain**; ACEH trên hop trung gian không bảo đảm JS nhìn được intermediate Location.
-24. **Nhớ HTTP/2/3 không đổi CORS semantics**, dù header names lowercase và framing khác.
-25. **Dùng DevTools để quan sát response thật**, curl/Java để chẩn đoán HTTP nhưng không làm bằng chứng browser CORS.
-26. **Giữ authentication, authorization, CSRF và validation độc lập**; ACEH không phải lớp cấp quyền truy cập.
-27. **Không retry POST/PUT mù quáng sau CORS/network failure**, vì side effect có thể đã xảy ra.
-28. **Xác định một nguồn CORS policy** ở Spring/gateway, tránh headers trùng hoặc sai ở error handler.
+1. **Determine the origins** of page and API by scheme, hostname, port; do not compare parent domains.
+2. **Verify ACAO before ACEH:** the script must first be allowed to read the response.
+3. **With credentials include**, exact origin/ACAC must match; do not use ACAO wildcard.
+4. **Distinguish the seven CORS-safelisted response headers** from headers outside the safelist.
+5. **Expose only header names the frontend truly needs:** `ETag`, `Retry-After`, `Location`, `Content-Range`, etc.
+6. **Do not include field values in ACEH**, only list the names.
+7. **Do not confuse ACEH with ACAH**; response names differ from request names.
+8. **If using ETag for If-Match**, expose `ETag` when reading and allow `If-Match` in preflight when sending.
+9. **With wildcard ACEH**, check credentials mode; `include` does not accept wildcard semantics.
+10. **Never expect JS to read `Set-Cookie` via ACEH**, even `*`.
+11. **Do not use `no-cors`** to fix hidden-header errors.
+12. **Distinguish `Response.type` `basic`/`cors`/`opaque`/`opaqueredirect`**, avoiding inferring status from opaque responses.
+13. **If `headers.get(...)` is null**, check whether the header exists, CORS filtering, ACEH, and gateway.
+14. **Read HTTP status independently of header access**, and do not parse a JSON body on `204`/`HEAD`.
+15. **With `429`/`503`**, expose `Retry-After` if needed; still verify retry safety.
+16. **With `206`/`416`**, expose `Content-Range` when the client needs range boundaries.
+17. **With `201`**, expose `Location` if the frontend needs the newly created resource URI.
+18. **With file downloads**, expose `Content-Disposition` and parse/sanitize the filename properly.
+19. **With `401`/`4xx`**, expose `WWW-Authenticate`/request IDs only when needed and without leaking secrets.
+20. **Verify ACEH on both success and error paths** of controllers, security filters, and gateways.
+21. **Verify `Vary: Origin` and `Cache-Control`** when ACAO depends on Origin or private data.
+22. **Distinguish preflight caching from HTTP caching**; ACEH does not replace Max-Age/ETag/Vary.
+23. **Check redirect chains**; ACEH on intermediate hops does not guarantee JS can inspect intermediate Location headers.
+24. **Remember HTTP/2/3 do not change CORS semantics**, even though header names are lowercase and framing differs.
+25. **Use DevTools to observe real responses**, and curl/Java for HTTP diagnostics without treating them as browser CORS proof.
+26. **Keep authentication, authorization, CSRF, and validation independent**; ACEH is not an access-control layer.
+27. **Do not blindly retry POST/PUT after CORS/network failures**, because side effects may have occurred.
+28. **Establish one CORS policy source** across Spring/gateway, avoiding duplicate or missing headers in error handlers.
 
-**Kết luận:** `Access-Control-Expose-Headers` mở rộng **những response header names mà JavaScript cross-origin được đọc** sau khi browser đã cho phép response theo CORS. Bảy headers cơ bản — **Cache-Control, Content-Language, Content-Length, Content-Type, Expires, Last-Modified và Pragma** — thường được đọc sẵn; những headers hữu ích như **ETag, Retry-After, Content-Range, Location, Link, Content-Disposition và WWW-Authenticate** cần được expose khi ứng dụng cần. **`Set-Cookie` vẫn forbidden**, còn wildcard `*` phụ thuộc credentials mode. Hiểu đúng ranh giới giữa **HTTP response thực tế**, **CORS filtered response**, **preflight request headers** và **quyền đọc response headers** giúp frontend xử lý cache, retry, download, redirect và lỗi API đúng ngữ nghĩa.
+**Conclusion:** `Access-Control-Expose-Headers` expands **which response header names cross-origin JavaScript may read** once the browser permits the response under CORS. Seven basic headers — **Cache-Control, Content-Language, Content-Length, Content-Type, Expires, Last-Modified, and Pragma** — are readable by default; useful headers such as **ETag, Retry-After, Content-Range, Location, Link, Content-Disposition, and WWW-Authenticate** must be exposed when applications need them. **`Set-Cookie` remains forbidden**, while wildcard `*` depends on credentials mode. Clearly understanding the boundaries between the **actual HTTP response**, **CORS filtered response**, **preflight request headers**, and **response header read permission** enables frontends to handle caching, retries, downloads, redirects, and API errors with accurate semantics.
 
-### Tài liệu tham khảo
+### References
 
-- [WHATWG Fetch Standard — CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): quy tắc ACAO, ACEH, credentials và CORS check.
-- [WHATWG Fetch Standard — CORS-safelisted response-header name](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name): chính xác bảy response header names được safelist.
-- [WHATWG Fetch Standard — CORS-exposed header-name list](https://fetch.spec.whatwg.org/#cors-exposed-header-name-list): explicit exposure và wildcard semantics.
-- [WHATWG Fetch Standard — Forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name): giới hạn `Set-Cookie` và các tên trường bị cấm.
-- [WHATWG URL Standard — Origin](https://url.spec.whatwg.org/#origin): serialized origin.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): status codes, validators, range requests, Location, Retry-After và content semantics.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validators, cache behavior và `Vary`.
-- [MDN — Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers): response-header exposure và ví dụ wildcard.
-- [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): actual/preflight response, credentials và troubleshooting.
-- [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API): `Response`, `Headers`, filtered responses và error handling.
+- [WHATWG Fetch Standard — CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): rules for ACAO, ACEH, credentials, and CORS checks.
+- [WHATWG Fetch Standard — CORS-safelisted response-header name](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name): the exact seven safelisted response header names.
+- [WHATWG Fetch Standard — CORS-exposed header-name list](https://fetch.spec.whatwg.org/#cors-exposed-header-name-list): explicit exposure and wildcard semantics.
+- [WHATWG Fetch Standard — Forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name): restrictions on `Set-Cookie` and forbidden field names.
+- [WHATWG URL Standard — Origin](https://url.spec.whatwg.org/#origin): serialized origins.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): status codes, validators, range requests, Location, Retry-After, and content semantics.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validators, cache behavior, and `Vary`.
+- [MDN — Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers): response-header exposure and wildcard examples.
+- [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): actual/preflight responses, credentials, and troubleshooting.
+- [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API): `Response`, `Headers`, filtered responses, and error handling.
 - [MDN — Response.type](https://developer.mozilla.org/en-US/docs/Web/API/Response/type): basic, cors, opaque, opaqueredirect.
-- [Spring Security — CORS Integration](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): phối hợp CORS với Java security filters.
+- [Spring Security — CORS Integration](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): coordinating CORS with Java security filters.

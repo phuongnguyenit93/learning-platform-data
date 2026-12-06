@@ -1,29 +1,29 @@
-# Thiết kế quyền tối thiểu cho provider và quyền riêng cho backend
+# Designing Least Privilege for Providers and Separate Permissions for Backends
 
-Terraform cần truy cập hai phạm vi khác nhau khi quản lý hạ tầng: provider gọi API của nền tảng cloud để đọc, tạo, cập nhật hoặc xóa resource; backend lưu và khóa Terraform state để các lần chạy cùng làm việc trên một nguồn trạng thái nhất quán. Hai phạm vi này có mục đích, dữ liệu và quyền cần thiết khác nhau.
+Terraform accesses two distinct scopes when managing infrastructure: the provider calls cloud platform APIs to read, create, update, or delete resources; the backend stores and locks Terraform state so concurrent or sequential runs operate on a consistent source of truth. These two scopes have different purposes, data, and permission requirements.
 
-Nếu dùng một credential quản trị rộng cho cả provider và backend, một lỗi trong cấu hình hoặc pipeline có thể ảnh hưởng đến nhiều tài nguyên và state không liên quan. Thiết kế an toàn tách identity, giới hạn quyền theo môi trường và phạm vi resource, dùng credential ngắn hạn, đồng thời kiểm soát riêng quyền đọc/ghi state, lock file và khóa mã hóa.
+If a single broad administrative credential is used for both the provider and backend, a configuration or pipeline error can affect unrelated resources and state. A secure design separates identities, scopes permissions by environment and resource boundary, uses short-lived credentials, and independently controls read/write access to state, lock files, and encryption keys.
 
-Sau bài học này, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt quyền provider với quyền backend trong Terraform.
-- Thiết kế identity riêng cho thao tác cloud API và thao tác state.
-- Áp dụng least privilege theo account, region, resource type, state key và môi trường.
-- Dùng OIDC/workload identity và assume role thay cho credential dài hạn.
-- Tách quyền plan và apply khi quy trình vận hành yêu cầu.
-- Cấp quyền tối thiểu cho S3 backend, state lock file và KMS key.
-- Bảo vệ state, saved plan, backend metadata và log.
-- Kiểm soát provider alias, workspace, CI concurrency và audit trail.
-- Kiểm thử quyền bằng các thao tác dự kiến và xác nhận quyền ngoài phạm vi bị từ chối.
+- Distinguish provider permissions from backend permissions in Terraform.
+- Design separate identities for cloud API operations and state operations.
+- Apply least privilege by account, region, resource type, state key, and environment.
+- Use OIDC/workload identity and role assumption instead of long-lived credentials.
+- Separate plan and apply permissions when operational workflows require it.
+- Grant least privilege for an S3 backend, state lock files, and KMS keys.
+- Protect state, saved plans, backend metadata, and logs.
+- Control provider aliases, workspaces, CI concurrency, and audit trails.
+- Test permissions via expected operations and verify out-of-scope permissions are denied.
 
-## 1. Hai mặt phẳng quyền trong Terraform
+## 1. Two Permission Planes in Terraform
 
-Một lần chạy Terraform thường tương tác với ít nhất hai hệ thống:
+A Terraform run typically interacts with at least two systems:
 
-1. **Provider:** plugin gọi API của AWS, Azure, Google Cloud hoặc nền tảng khác để đọc và quản lý resource.
-2. **Backend:** hệ thống lưu state, cung cấp state locking và đôi khi lưu metadata liên quan đến lần khởi tạo.
+1. **Provider:** a plugin that calls APIs of AWS, Azure, Google Cloud, or another platform to read and manage resources.
+2. **Backend:** a system that stores state, provides state locking, and sometimes stores initialization-related metadata.
 
-Ví dụ một root module triển khai VPC trên AWS và lưu state trong S3:
+Example of a root module deploying a VPC on AWS and storing state in S3:
 
 ```mermaid
 flowchart TD
@@ -35,84 +35,84 @@ flowchart TD
     BR -->|Encrypt/decrypt data key| KMS[KMS key]
 ```
 
-Provider role cần quyền API để quản lý các resource được khai báo. Backend role cần quyền đọc/ghi đúng state object, quản lý lock file và sử dụng khóa mã hóa nếu backend dùng SSE-KMS. Provider role không cần quyền đọc raw state chỉ vì Terraform đang dùng backend S3; backend role cũng không cần quyền tạo VPC hoặc instance.
+The provider role needs API permissions to manage declared resources. The backend role needs permissions to read/write the exact state object, manage lock files, and use the encryption key if the backend uses SSE-KMS. The provider role does not need permission to read raw state merely because Terraform uses an S3 backend; likewise, the backend role does not need permission to create VPCs or instances.
 
-### Vì sao phải tách?
+### Why Separate Them?
 
-- **Giảm blast radius:** provider role bị lộ không tự động có quyền đọc mọi state; backend role bị lộ không tự động có quyền sửa cloud resource.
-- **Phân quyền theo nhiệm vụ:** nhóm platform có thể quản lý state storage, còn nhóm workload chỉ quản lý resource thuộc phạm vi của mình.
-- **Audit rõ:** log có thể phân biệt hành động trên cloud API với hành động đọc/ghi state.
-- **Tách vòng đời:** thay đổi role provider không nhất thiết làm thay đổi quyền backend.
-- **Dễ kiểm soát production:** backend và provider có thể yêu cầu approval, identity và policy khác nhau.
+- **Reduce blast radius:** an exposed provider role does not automatically grant read access to all state; an exposed backend role does not automatically grant rights to modify cloud resources.
+- **Separation of duties:** the platform team can manage state storage while workload teams manage only resources in their own scope.
+- **Clearer auditing:** logs can distinguish cloud API actions from state read/write actions.
+- **Decoupled lifecycles:** changing a provider role does not necessarily alter backend permissions.
+- **Easier production control:** backends and providers can require different approvals, identities, and policies.
 
-Tách role không có nghĩa mọi tổ chức bắt buộc phải có hai tài khoản đăng nhập thủ công. Một CI workload identity có thể được phép assume hai role riêng biệt, nhưng mỗi role vẫn có policy và trust condition độc lập.
+Separating roles does not mean every organization must maintain two manual login accounts. A single CI workload identity can be permitted to assume two distinct roles, with each role maintaining independent policies and trust conditions.
 
-## 2. Phân biệt quyền provider và quyền backend
+## 2. Comparing Provider Permissions and Backend Permissions
 
-| Nội dung | Provider | Backend |
+| Aspect | Provider | Backend |
 | --- | --- | --- |
-| Mục đích | Đọc và quản lý resource qua API dịch vụ. | Đọc, ghi và khóa state. |
-| Ví dụ quyền AWS | `ec2:DescribeVpcs`, `ec2:CreateVpc`, `ec2:DeleteVpc`, `iam:PassRole` khi cần. | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` và quyền lock file. |
-| Dữ liệu truy cập | Thuộc tính resource, data source, metadata dịch vụ. | State snapshot, state history/version, lock metadata. |
-| Phạm vi nên giới hạn | Account, region, resource ARN/type, tag hoặc điều kiện dịch vụ. | Bucket, state key, workspace path và lock object. |
-| Khóa mã hóa | Quyền KMS nếu provider trực tiếp gọi dịch vụ mã hóa. | Quyền KMS để backend đọc/ghi state mã hóa. |
-| Rủi ro chính | Tạo, sửa hoặc xóa sai tài nguyên. | Đọc lộ state, ghi đè state, mất locking hoặc phá vỡ mapping. |
+| Purpose | Read and manage resources via service APIs. | Read, write, and lock state. |
+| AWS permission examples | `ec2:DescribeVpcs`, `ec2:CreateVpc`, `ec2:DeleteVpc`, `iam:PassRole` when needed. | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, and lock file permissions. |
+| Data accessed | Resource attributes, data sources, service metadata. | State snapshots, state history/versions, lock metadata. |
+| Scope to restrict | Account, region, resource ARN/type, tags, or service conditions. | Bucket, state key, workspace path, and lock object. |
+| Encryption key | KMS permissions if the provider directly calls encryption services. | KMS permissions for the backend to read/write encrypted state. |
+| Primary risk | Creating, modifying, or deleting the wrong resources. | Exposing state, overwriting state, losing locks, or breaking mappings. |
 
-Một số provider có thể truy cập dịch vụ lưu trữ hoặc secret như một resource được quản lý. Khi đó provider role cần quyền dịch vụ tương ứng cho resource đó. Điều này vẫn độc lập với quyền backend mà Terraform dùng để lưu state.
+Some providers may access storage or secret services as managed resources. In that case, the provider role needs the corresponding service permissions for that resource. This remains independent of the backend permissions Terraform uses to store state.
 
-### Backend được khởi tạo trước provider
+### The Backend Is Initialized Before Providers
 
-Terraform cần truy cập backend trong quá trình `terraform init` để cấu hình state location. Backend authentication được cấu hình theo cơ chế riêng của backend; nó không kế thừa một cách tự động khối `provider` trong HCL.
+Terraform needs backend access during `terraform init` to configure the state location. Backend authentication is configured through the backend's own mechanism; it does not automatically inherit the `provider` block in HCL.
 
-Vì vậy, một `assume_role` trong AWS provider không tự động cấp quyền cho S3 backend. Nếu backend cũng cần assume role, hãy cấu hình identity/role cho backend theo tài liệu backend tương ứng.
+Therefore, an `assume_role` inside the AWS provider does not automatically grant permissions for the S3 backend. If the backend also needs to assume a role, configure the backend identity/role according to the corresponding backend documentation.
 
-## 3. Thiết kế identity riêng cho mỗi môi trường
+## 3. Designing Separate Identities per Environment
 
-Không nên dùng một role có quyền quản trị toàn bộ organization cho mọi root module. Hãy xác định môi trường và ownership trước khi tạo role.
+Do not use a single role with organization-wide administrative rights for every root module. Define environments and ownership before creating roles.
 
-Ví dụ phân tách:
+Example separation:
 
-| Identity | Phạm vi | Mục đích |
+| Identity | Scope | Purpose |
 | --- | --- | --- |
-| `terraform-dev-provider` | Dev account/project và resource được phép | Plan/apply hạ tầng phát triển. |
-| `terraform-staging-provider` | Staging account/project | Kiểm thử trước production. |
-| `terraform-prod-provider-plan` | Production resource read scope | Refresh, data lookup và tạo plan theo policy. |
-| `terraform-prod-provider-apply` | Production resource mutation scope | Thực hiện thay đổi đã được phê duyệt. |
-| `terraform-prod-state` | Production state key và lock file | Đọc/ghi state và khóa đúng phạm vi. |
+| `terraform-dev-provider` | Dev account/project and permitted resources | Plan/apply development infrastructure. |
+| `terraform-staging-provider` | Staging account/project | Pre-production testing. |
+| `terraform-prod-provider-plan` | Production resource read scope | Refresh, data lookups, and policy-checked planning. |
+| `terraform-prod-provider-apply` | Production resource mutation scope | Execute approved changes. |
+| `terraform-prod-state` | Production state key and lock file | Read/write state and lock within exact scope. |
 
-Tên role chỉ là quy ước. Điều quan trọng là policy thực tế và trust policy phải giới hạn được principal, môi trường và hành động.
+Role names are just conventions. What matters is that the actual policies and trust policies restrict principals, environments, and actions.
 
-### Tách theo account/project
+### Separating by Account/Project
 
-Nếu dev, staging và production ở các cloud account/project riêng, dùng role riêng trong từng account. Cách này tạo ranh giới mạnh hơn so với việc chỉ đổi `var.environment` trong một account.
+If dev, staging, and production reside in separate cloud accounts/projects, use separate roles in each account. This creates a stronger boundary than merely changing `var.environment` inside a single account.
 
-Nếu nhiều môi trường cùng account, cần giới hạn theo resource ARN, tag, naming convention, network boundary và state key. Không phải API nào cũng hỗ trợ resource-level permission; một số thao tác `Describe`/`List` cần `Resource: "*"`. Khi buộc phải dùng wildcard, hãy giới hạn các điều kiện có thể áp dụng và tách role theo nhiệm vụ.
+If multiple environments share an account, constrain access via resource ARNs, tags, naming conventions, network boundaries, and state keys. Not every API supports resource-level permissions; some `Describe`/`List` operations require `Resource: "*"`. When wildcards are unavoidable, restrict applicable conditions and separate roles by duty.
 
-## 4. Dùng OIDC và credential ngắn hạn
+## 4. Using OIDC and Short-Lived Credentials
 
-CI runner thường không nên lưu access key dài hạn trong repository hoặc secret chung. Với nền tảng hỗ trợ OIDC federation, runner có thể nhận token ngắn hạn và assume role theo trust policy.
+CI runners should generally not store long-lived access keys in repositories or shared secrets. On platforms supporting OIDC federation, runners can obtain short-lived tokens and assume roles per trust policy.
 
-Luồng tổng quát:
+General flow:
 
-1. Workflow chạy trong repository/branch/environment được cho phép.
-2. Runner nhận OIDC token có issuer, audience và subject claims.
-3. Cloud IAM kiểm tra trust policy.
-4. Runner assume role được cấp cho môi trường và công việc đó.
-5. Credential tạm thời được sử dụng trong job và hết hạn sau thời gian quy định.
+1. A workflow runs in an authorized repository/branch/environment.
+2. The runner receives an OIDC token with issuer, audience, and subject claims.
+3. Cloud IAM checks the trust policy.
+4. The runner assumes the role granted for that environment and task.
+5. Temporary credentials are used during the job and expire after the configured duration.
 
-Trust policy nên giới hạn:
+Trust policies should restrict:
 
-- OIDC issuer và audience chính xác.
-- Repository/organization hoặc project được phép.
-- Branch, tag hoặc protected environment được phép.
-- Workflow identity nếu nền tảng cung cấp claim tương ứng.
-- Role chỉ dành cho dev, staging hoặc production theo chính sách.
+- Exact OIDC issuer and audience.
+- Authorized repository/organization or project.
+- Authorized branch, tag, or protected environment.
+- Workflow identity if the platform supplies an appropriate claim.
+- Role dedicated strictly to dev, staging, or production per policy.
 
-Không dùng wildcard subject quá rộng nếu có thể ràng buộc chính xác. Ví dụ, cho phép mọi repository trong organization assume production role sẽ làm mất phần lớn lợi ích của OIDC federation.
+Avoid broad wildcard subjects whenever precise constraints are possible. For instance, allowing every repository in an organization to assume a production role undermines most of the benefits of OIDC federation.
 
-### Ví dụ AWS provider assume role
+### AWS Provider Assume Role Example
 
-Provider có thể assume role dành riêng cho cloud resource:
+A provider can assume a role dedicated to cloud resources:
 
 ```hcl
 provider "aws" {
@@ -125,13 +125,13 @@ provider "aws" {
 }
 ```
 
-Credential nguồn được cung cấp bởi OIDC/web identity hoặc credential chain phù hợp của AWS SDK. Không ghi access key hoặc secret key vào provider block, `terraform.tfvars`, module source hoặc file được commit.
+Source credentials are provided by OIDC/web identity or the AWS SDK credential chain. Never write access keys or secret keys in the provider block, `terraform.tfvars`, module sources, or committed files.
 
-`assume_role` trong provider chỉ áp dụng cho provider configuration đó. Nếu có provider alias, mỗi alias có thể cần role và phạm vi khác nhau.
+`assume_role` in a provider applies only to that provider configuration. If provider aliases exist, each alias may require a different role and scope.
 
-## 5. Cấu hình backend với identity riêng
+## 5. Configuring a Backend with a Separate Identity
 
-Ví dụ S3 backend:
+S3 backend example:
 
 ```hcl
 terraform {
@@ -145,11 +145,11 @@ terraform {
 }
 ```
 
-Backend block không thể tham chiếu `var.*`, `local.*`, resource hoặc output. Những giá trị backend cần được cung cấp qua cấu hình backend tĩnh, partial backend config hoặc cơ chế credential được hỗ trợ. Không đưa secret vào backend config vì thông tin cấu hình có thể được lưu trong thư mục `.terraform` và xuất hiện trong artifact/log.
+Backend blocks cannot reference `var.*`, `local.*`, resources, or outputs. Backend values must be provided via static backend configuration, partial backend config, or supported credential mechanisms. Do not put secrets into backend config because configuration details can be stored in the `.terraform` directory and appear in artifacts/logs.
 
-### Backend role assume role
+### Backend Role Assumption
 
-S3 backend có cấu hình assume role riêng. Ví dụ cấu trúc:
+The S3 backend has its own assume role configuration. Structural example:
 
 ```hcl
 terraform {
@@ -167,30 +167,30 @@ terraform {
 }
 ```
 
-Role ARN ở đây là định danh cấu hình, không phải secret. Trong tổ chức nhiều môi trường, có thể dùng partial backend configuration hoặc cách tổ chức root module riêng để chọn role/key phù hợp. Xác nhận cú pháp với phiên bản Terraform đang sử dụng.
+The role ARN here is a configuration identifier, not a secret. In multi-environment setups, partial backend configuration or separate root modules can be used to select the right role/key. Verify the syntax against the Terraform version in use.
 
-Provider assume role và backend assume role là hai cấu hình độc lập. Thay đổi provider role không tự thay đổi quyền backend role.
+Provider assume role and backend assume role are independent configurations. Changing the provider role does not automatically alter backend role permissions.
 
-## 6. Quyền tối thiểu cho S3 backend
+## 6. Least Privilege for an S3 Backend
 
-Với S3 backend sử dụng native state locking bằng lock file (`use_lockfile = true`, Terraform 1.10 trở lên), quyền thường cần được giới hạn vào bucket, state object và lock object cụ thể.
+For an S3 backend using native state locking via a lock file (`use_lockfile = true`, Terraform 1.10 or later), permissions should generally be scoped to the specific bucket, state object, and lock object.
 
-Các quyền cơ bản:
+Core permissions:
 
-| Tài nguyên | Hành động | Mục đích |
+| Resource | Action | Purpose |
 | --- | --- | --- |
-| Bucket | `s3:ListBucket` | Liệt kê/xác định object trong phạm vi prefix cần thiết. |
-| State object | `s3:GetObject` | Đọc state hiện tại. |
-| State object | `s3:PutObject` | Ghi state mới sau thao tác thay đổi. |
-| Lock object (`<key>.tflock`) | `s3:GetObject` | Đọc trạng thái lock. |
-| Lock object (`<key>.tflock`) | `s3:PutObject` | Tạo lock file. |
-| Lock object (`<key>.tflock`) | `s3:DeleteObject` | Xóa lock file khi giải phóng khóa. |
+| Bucket | `s3:ListBucket` | List/identify objects within the required prefix. |
+| State object | `s3:GetObject` | Read current state. |
+| State object | `s3:PutObject` | Write new state after modifying operations. |
+| Lock object (`<key>.tflock`) | `s3:GetObject` | Read lock status. |
+| Lock object (`<key>.tflock`) | `s3:PutObject` | Create lock file. |
+| Lock object (`<key>.tflock`) | `s3:DeleteObject` | Delete lock file when releasing the lock. |
 
-Không cấp `s3:DeleteObject` trên state object chỉ vì backend cần xóa lock file. State object và lock object là hai ARN khác nhau. Cần xác minh policy thực tế theo backend options, workspace path và cách tổ chức state.
+Do not grant `s3:DeleteObject` on the state object simply because the backend needs to delete the lock file. The state object and lock object are two distinct ARNs. Verify the actual policy against backend options, workspace paths, and state organization.
 
-### Ví dụ policy theo một state key
+### Example Policy for a Single State Key
 
-Ví dụ policy khung cho state key production network:
+Skeleton policy example for the production network state key:
 
 ```json
 {
@@ -233,21 +233,21 @@ Ví dụ policy khung cho state key production network:
 }
 ```
 
-Đây là policy minh họa cho một state key, không phải policy hoàn chỉnh cho mọi backend deployment. Nếu dùng workspace khác `default`, S3 backend có thể đặt state dưới workspace key prefix; cần mở rộng resource ARN và `s3:prefix` đúng các workspace được phép. Kiểm tra thêm bucket policy, VPC endpoint policy, permission boundary và SCP vì các lớp này có thể giới hạn hoặc từ chối quyền đã cấp trong identity policy.
+This is an illustrative policy for a single state key, not a complete policy for every backend deployment. When using non-`default` workspaces, the S3 backend may store state under a workspace key prefix; expand resource ARNs and `s3:prefix` to cover only authorized workspaces. Also check bucket policies, VPC endpoint policies, permission boundaries, and SCPs, as these layers can restrict or deny rights granted in the identity policy.
 
-### Phân biệt quyền plan và apply ở backend
+### Distinguishing Plan and Apply Permissions at the Backend
 
-Plan thường cần đọc state và tạo/giải phóng lock. Apply cần các quyền đó và cần ghi state sau khi thao tác hoàn tất. Vì vậy, nếu tách backend identity cho plan/apply, không được bỏ quyền lock chỉ vì job plan không ghi state. Ngược lại, role plan có thể không cần quyền ghi state object nếu quy trình và backend thực tế không yêu cầu thao tác đó; phải kiểm chứng bằng backend/provider version và workflow đã dùng.
+Plan typically needs to read state and create/release locks. Apply needs those permissions plus writing state after operations complete. Therefore, if separating backend identities for plan/apply, do not omit lock permissions merely because the plan job does not write state. Conversely, a plan role might not need write permissions to the state object if the workflow and actual backend do not require that operation; verify with the backend/provider versions and workflow in use.
 
-Trong nhiều triển khai, một backend role theo state key được dùng cho cả plan và apply, còn provider roles được tách quyền đọc và thay đổi resource. Đây là lựa chọn đơn giản hơn nếu tách backend role gây phức tạp mà không tạo thêm ranh giới hữu ích.
+In many deployments, one backend role per state key serves both plan and apply, while provider roles separate read and resource-mutation permissions. This is a simpler option if splitting backend roles adds complexity without creating a useful boundary.
 
-## 7. Bảo vệ state bằng KMS và bucket controls
+## 7. Protecting State with KMS and Bucket Controls
 
-Terraform state có thể chứa giá trị nhạy cảm từ resource, data source và biến. Mã hóa là yêu cầu quan trọng nhưng không thay thế kiểm soát truy cập.
+Terraform state can contain sensitive values from resources, data sources, and variables. Encryption is a critical requirement but does not replace access control.
 
-Với S3 SSE-KMS, backend identity cần quyền KMS tương ứng để mã hóa/giải mã object. Các quyền thường gặp gồm `kms:Encrypt`, `kms:Decrypt` và `kms:GenerateDataKey`; quyền chính xác phụ thuộc cơ chế sử dụng khóa và policy.
+With S3 SSE-KMS, the backend identity needs corresponding KMS permissions to encrypt/decrypt objects. Common permissions include `kms:Encrypt`, `kms:Decrypt`, and `kms:GenerateDataKey`; exact permissions depend on key usage mechanics and policies.
 
-Ví dụ backend:
+Backend example:
 
 ```hcl
 terraform {
@@ -262,71 +262,71 @@ terraform {
 }
 ```
 
-KMS key ARN là định danh khóa, không phải bí mật. Key policy phải cho phép backend role dùng khóa trong đúng ngữ cảnh; đồng thời giới hạn người có thể thay đổi key policy hoặc schedule deletion.
+The KMS key ARN is a key identifier, not a secret. The key policy must permit the backend role to use the key in the proper context while restricting who can modify the key policy or schedule deletion.
 
-### Các lớp bảo vệ bổ sung
+### Additional Protection Layers
 
-- Bật bucket versioning để hỗ trợ phục hồi object version.
-- Bật block public access và tắt ACL nếu kiến trúc cho phép.
-- Dùng bucket policy buộc TLS và yêu cầu encryption phù hợp.
-- Hạn chế truy cập qua VPC endpoint nếu phù hợp với kiến trúc runner.
-- Ghi audit log truy cập object và thay đổi policy.
-- Dùng retention/backup theo yêu cầu phục hồi.
-- Hạn chế quyền xóa bucket, object version và KMS key.
-- Kiểm tra quyền khôi phục độc lập với quyền apply thông thường.
+- Enable bucket versioning to support object version recovery.
+- Enable block public access and disable ACLs if architecture allows.
+- Use a bucket policy requiring TLS and appropriate encryption.
+- Restrict access through VPC endpoints if suited to runner architecture.
+- Record audit logs for object access and policy changes.
+- Configure retention/backups per recovery requirements.
+- Restrict permissions to delete buckets, object versions, and KMS keys.
+- Test recovery permissions independently from routine apply permissions.
 
-Không cấp quyền quản trị bucket hoặc KMS key cho provider role chỉ để Terraform quản lý resource khác. Nếu Terraform cần quản lý chính bucket state, nên dùng một bootstrap stack/role riêng để tránh vòng phụ thuộc và tự khóa quyền truy cập state của chính nó.
+Never grant bucket or KMS key administration permissions to a provider role merely because Terraform manages other resources. If Terraform must manage the state bucket itself, use a separate bootstrap stack/role to avoid circular dependencies and locking yourself out of your own state.
 
-## 8. Quyền provider theo hành động và resource
+## 8. Provider Permissions by Action and Resource
 
-Provider role cần các quyền mà Terraform và provider sử dụng để refresh, đọc data source, lập plan và thực hiện thay đổi. Quyền không chỉ là create/update/delete; plan cũng cần đọc trạng thái hiện tại.
+The provider role needs the permissions Terraform and the provider use to refresh, read data sources, compute plans, and execute changes. Permissions are not limited to create/update/delete; plan also needs to read current state.
 
-Một cách thiết kế:
+A design approach:
 
-1. Liệt kê resource type mà module quản lý.
-2. Xác định API read/describe/list cần cho refresh và data source.
-3. Xác định API create/update/delete cần cho apply.
-4. Xác định quyền phụ trợ như pass role, attach policy, create tag hoặc đọc KMS key.
-5. Giới hạn resource ARN và điều kiện theo account/region/tag khi dịch vụ hỗ trợ.
-6. Loại quyền không còn cần sau khi module thay đổi.
+1. List the resource types managed by the module.
+2. Identify read/describe/list APIs needed for refresh and data sources.
+3. Identify create/update/delete APIs needed for apply.
+4. Identify auxiliary permissions such as pass role, attach policy, create tag, or read KMS key.
+5. Scope resource ARNs and conditions by account/region/tag where supported by the service.
+6. Remove permissions no longer needed after module changes.
 
-Ví dụ một module quản lý VPC có thể cần các hành động đọc VPC, subnet, route table và security group; khi apply, nó cần thêm các hành động tạo/sửa/xóa tương ứng. Một module EC2 có thể cần quyền đọc AMI, subnet, security group và instance profile; nếu gắn IAM instance profile, có thể cần `iam:PassRole` với role ARN cụ thể.
+For example, a VPC module might need actions to read VPCs, subnets, route tables, and security groups; on apply, it also needs the corresponding create/modify/delete actions. An EC2 module might need permissions to read AMIs, subnets, security groups, and instance profiles; if attaching an IAM instance profile, it may need `iam:PassRole` scoped to the specific role ARN.
 
-Không nên lấy một policy `AdministratorAccess` làm baseline rồi chỉ đổi tên thành `TerraformRole`. Hãy tạo policy theo resource types và operations thật sự cần. Tuy nhiên, một số API đọc của cloud provider không hỗ trợ resource-level ARN; khi đó wildcard có thể cần thiết cho hành động đọc, nhưng không nên mở rộng wildcard sang quyền ghi nếu không cần.
+Do not take an `AdministratorAccess` policy as a baseline and simply rename it `TerraformRole`. Build policies around the resource types and operations actually needed. Still, some cloud provider read APIs do not support resource-level ARNs; in those cases wildcards may be necessary for read actions, though wildcards should not be expanded to write permissions unnecessarily.
 
-### Quyền tag và điều kiện theo tag
+### Tag Permissions and Tag-Based Conditions
 
-Một số dịch vụ hỗ trợ giới hạn thao tác theo tag hoặc request tag. Điều này có thể giúp role chỉ quản lý resource thuộc một ứng dụng hoặc môi trường. Cần lưu ý rằng thao tác tạo resource có thể chưa có tag trước khi resource tồn tại; policy phải dùng đúng condition key cho create request và resource-level action.
+Some services support restricting operations by resource tags or request tags. This can help ensure a role only manages resources belonging to a specific application or environment. Note that a create operation may not have tags yet before the resource exists; policies must use the right condition keys for create requests and resource-level actions.
 
-Không dựa hoàn toàn vào tag nếu principal có quyền tự sửa tag để vượt policy. Kết hợp tag conditions với account separation, naming, permission boundary và quyền quản lý tag.
+Do not rely solely on tags if principals have permission to edit tags themselves to bypass policies. Combine tag conditions with account separation, naming, permission boundaries, and tag-management restrictions.
 
-## 9. Tách quyền đọc/plan và quyền apply
+## 9. Separating Read/Plan and Apply Permissions
 
-Trong pipeline có approval gate, có thể tách provider identity cho bước plan và apply:
+In pipelines with an approval gate, provider identities can be separated between the plan and apply steps:
 
-| Job | Provider permissions | Backend permissions | Mục đích |
+| Job | Provider Permissions | Backend Permissions | Purpose |
 | --- | --- | --- | --- |
-| Pull request plan | Đọc resource và data source cần refresh; không có quyền mutate nếu provider/API cho phép tách rõ. | Đọc state và quản lý lock; có thể không cần ghi state object tùy backend flow. | Review tác động của thay đổi. |
-| Approved apply | Quyền mutate đúng resource scope và các thao tác phụ trợ cần thiết. | Đọc/ghi state, quản lý lock và KMS. | Thực hiện plan đã được phê duyệt. |
-| Drift/read-only audit | Quyền đọc cần thiết cho refresh và data source. | Đọc state và lock theo quy trình kiểm tra. | Phát hiện khác biệt mà không thay đổi hạ tầng. |
+| Pull request plan | Read resources and data sources needed for refresh; no mutate rights if provider/API allows clean separation. | Read state and manage locks; may not need state object write depending on backend flow. | Review impact of changes. |
+| Approved apply | Mutate permissions scoped to target resources and required auxiliary operations. | Read/write state, manage locks, and KMS. | Execute the approved plan. |
+| Drift/read-only audit | Read permissions needed for refresh and data sources. | Read state and lock per inspection workflow. | Detect drift without modifying infrastructure. |
 
-Plan không luôn đồng nghĩa với một vai trò read-only hoàn hảo. Một số provider có hành vi API phụ trợ, data source hoặc tính năng cần quyền ngoài thao tác đọc thuần túy. Hãy xác minh permission bằng log và thử nghiệm trong môi trường test.
+Plan is not always synonymous with a purely read-only role. Some providers have auxiliary API behaviors, data sources, or features requiring permissions beyond pure reads. Verify permissions using logs and testing in a test environment.
 
-### Saved plan là artifact nhạy cảm
+### Saved Plans Are Sensitive Artifacts
 
-Saved plan có thể chứa giá trị cấu hình và dữ liệu nhạy cảm. Khi pipeline tạo plan để chờ approval:
+Saved plans can contain configuration values and sensitive data. When a pipeline produces a plan awaiting approval:
 
-- Lưu artifact trong kho riêng tư có quyền truy cập giới hạn.
-- Gắn artifact với commit, root module, workspace, backend state và môi trường.
-- Giới hạn thời gian lưu và không đăng plan thô vào log công khai.
-- Apply đúng artifact đã được review; nếu state hoặc input thay đổi, tạo plan mới.
-- Dùng provider identity apply đã được phê duyệt.
+- Store the artifact in a private store with restricted access.
+- Bind the artifact to the commit, root module, workspace, backend state, and environment.
+- Limit retention duration and do not print raw plans into public logs.
+- Apply the exact reviewed artifact; if state or inputs change, generate a new plan.
+- Use the approved provider apply identity.
 
-Saved plan không phải một cơ chế phân quyền. Người có quyền apply và credential phù hợp vẫn có thể thực hiện thao tác theo plan; cần bảo vệ cả artifact lẫn identity.
+A saved plan is not an authorization mechanism. Anyone with apply access and valid credentials could still act on a plan; protect both the artifact and the identity.
 
-## 10. Provider alias và nhiều account
+## 10. Provider Aliases and Multiple Accounts
 
-Một root module có thể dùng nhiều provider configuration để đọc network account trung tâm và tạo workload trong account ứng dụng.
+A root module can use multiple provider configurations to read a central network account and provision workloads in an application account.
 
 ```hcl
 provider "aws" {
@@ -362,17 +362,17 @@ module "application" {
 }
 ```
 
-Provider alias `network` chỉ có quyền đọc network cần thiết; provider mặc định có quyền quản lý workload trong application account. Child module chỉ nhận provider configuration mà nó cần.
+The `network` provider alias holds only the required network read permissions; the default provider holds permissions to manage workloads in the application account. The child module receives only the provider configuration it needs.
 
-### Không truyền provider thừa cho child module
+### Do Not Pass Excess Providers to Child Modules
 
-Nếu child module chỉ quản lý resource ứng dụng, không truyền provider có quyền quản trị account mạng hoặc security organization. Provider mapping là một phần của ranh giới quyền; module nên nhận đúng alias cần thiết.
+If a child module only manages application resources, do not pass it a provider with administrative permissions over the network or security organization account. Provider mapping is part of the permission boundary; modules should receive only the aliases they need.
 
-Khi dùng nhiều alias, đặt tên theo vai trò hoặc account, kiểm tra `provider = aws.<alias>` cho từng resource/data source và xác minh identity thực tế. Một alias tên `production` không chứng minh credential đang trỏ tới production account.
+When using multiple aliases, name them by role or account, check `provider = aws.<alias>` on every resource/data source, and verify the actual identity. An alias named `production` does not prove the credentials actually point to the production account.
 
-## 11. Backend quyền theo workspace và state key
+## 11. Backend Permissions by Workspace and State Key
 
-State key nên phản ánh ownership và môi trường. Ví dụ:
+State keys should reflect ownership and environment. For example:
 
 ```text
 platform/dev/network/terraform.tfstate
@@ -381,93 +381,93 @@ platform/production/network/terraform.tfstate
 platform/production/application/terraform.tfstate
 ```
 
-Backend role cho production network không cần đọc state production application nếu hai state có owner và lifecycle riêng. Hãy cấp quyền đúng object path.
+The backend role for production network does not need to read production application state if the two states have separate owners and lifecycles. Grant permissions to the exact object paths.
 
-Nếu dùng CLI workspaces với S3 backend, state object có thể được đặt dưới workspace key prefix. Policy cần bao phủ đúng path của các workspace được phép; không mở toàn bộ bucket chỉ vì có nhiều workspace.
+When using CLI workspaces with an S3 backend, state objects may be placed under a workspace key prefix. Policies must cover only the exact paths of authorized workspaces; do not open the entire bucket merely because multiple workspaces exist.
 
-Workspace không phải ranh giới bảo mật. Người có quyền đọc bucket/prefix vẫn có thể truy cập object theo quyền IAM; không dùng workspace thay cho account separation hoặc IAM policy.
+Workspaces are not security boundaries. Anyone authorized to read the bucket/prefix can access objects per IAM permissions; never substitute workspaces for account separation or IAM policies.
 
-### Tách state bootstrap
+### Separating Bootstrap State
 
-State bucket, KMS key và IAM roles thường nên được tạo bởi bootstrap stack hoặc quy trình nền tảng riêng. Nếu một root module vừa quản lý state bucket của chính nó vừa phụ thuộc vào backend nằm trong bucket đó, việc hỏng hoặc xóa nhầm bucket có thể làm mất khả năng quản lý state.
+The state bucket, KMS key, and IAM roles should usually be created by a separate bootstrap stack or platform process. If a root module both manages its own state bucket and depends on the backend inside that bucket, corrupting or accidentally deleting the bucket can destroy the ability to manage state.
 
-Bootstrap identity có quyền rộng hơn nhưng chỉ được dùng trong workflow riêng, có approval và audit. Workload Terraform roles không cần quyền xóa bucket state hoặc sửa key policy.
+The bootstrap identity carries broader permissions but should be used only in a dedicated workflow with approvals and auditing. Workload Terraform roles do not need permission to delete the state bucket or modify key policies.
 
-## 12. Các quyền thường bị cấp thừa
+## 12. Commonly Over-Provisioned Permissions
 
-| Quyền/phạm vi quá rộng | Rủi ro | Điều chỉnh |
+| Overly Broad Permission/Scope | Risk | Adjustment |
 | --- | --- | --- |
-| `AdministratorAccess` cho mọi provider job | Có thể sửa hoặc xóa toàn bộ tài nguyên trong account. | Tách role theo module/resource scope và hành động. |
-| `s3:*` trên toàn bucket state | Có thể đọc/xóa state của môi trường khác hoặc phá lock. | Giới hạn bucket actions và object ARN theo key. |
-| `s3:DeleteObject` trên state object | Có thể xóa snapshot state. | Chỉ cấp DeleteObject cho lock file nếu backend cần. |
-| `kms:*` trên mọi key | Có thể giải mã hoặc thay đổi khóa không liên quan. | Giới hạn key ARN và các action cần thiết. |
-| Provider role đọc toàn bộ state bucket | Lộ state ngoài phạm vi workload. | Tách backend identity và không cấp quyền state cho provider. |
-| Một role dùng cho dev và production | Lỗi workflow có thể tác động nhầm môi trường. | Tách trust, role và account/project. |
-| Credential dài hạn trong CI secrets | Khó xoay vòng và có thể bị tái sử dụng ngoài pipeline. | OIDC/workload identity và credential ngắn hạn. |
-| `iam:PassRole` trên `*` | Có thể gắn workload với role mạnh hơn dự kiến. | Giới hạn role ARN và điều kiện `iam:PassedToService` khi phù hợp. |
-| Quyền sửa trust policy từ provider role | Có thể mở rộng principal được assume role. | Tách IAM administration khỏi workload role. |
+| `AdministratorAccess` for every provider job | Can modify or delete every resource in the account. | Separate roles by module/resource scope and action. |
+| `s3:*` on the entire state bucket | Can read/delete other environments' state or break locks. | Scope bucket actions and object ARNs by key. |
+| `s3:DeleteObject` on the state object | Can delete state snapshots. | Grant `DeleteObject` only on the lock file if required by backend. |
+| `kms:*` on all keys | Can decrypt or alter unrelated keys. | Scope key ARN and required actions. |
+| Provider role reads the entire state bucket | Exposes state outside workload scope. | Separate backend identity and omit state permissions from provider. |
+| One role for both dev and production | Workflow errors can impact the wrong environment. | Separate trusts, roles, and accounts/projects. |
+| Long-lived credentials in CI secrets | Hard to rotate and reusable outside the pipeline. | OIDC/workload identity and short-lived credentials. |
+| `iam:PassRole` on `*` | Can attach a workload to a stronger role than intended. | Scope role ARN and `iam:PassedToService` condition where appropriate. |
+| Permission to modify trust policies from provider role | Can expand principals allowed to assume the role. | Separate IAM administration from workload roles. |
 
-## 13. Không tắt state locking để vượt qua quyền thiếu
+## 13. Never Disable State Locking to Work Around Missing Permissions
 
-Backend locking ngăn nhiều Terraform operation cùng sửa một state tại một thời điểm. Với S3 native lock file, Terraform cần quyền đọc, tạo và xóa lock object. Nếu thiếu quyền, hãy sửa policy theo đúng key/lock object hoặc xử lý lỗi backend.
+Backend locking prevents multiple Terraform operations from modifying the same state simultaneously. With S3 native lock files, Terraform needs permission to read, create, and delete the lock object. If permissions are missing, fix the policy for the exact key/lock object or address the backend error.
 
-Không dùng `-lock=false` như cách khắc phục mặc định. Tắt locking có thể cho phép hai lần apply ghi state cạnh tranh và gây mất mapping. Nếu backend locking gặp sự cố, dừng các job liên quan, xác minh lock owner và xử lý theo runbook.
+Do not use `-lock=false` as a default workaround. Disabling locking allows two concurrent applies to overwrite state and corrupt mappings. If backend locking fails, halt related jobs, verify the lock owner, and follow the runbook.
 
-`terraform force-unlock` chỉ nên dùng khi đã xác minh lock thực sự stale và người vận hành có quyền xử lý. Không xóa lock object thủ công khi còn một Terraform process đang hoạt động.
+`terraform force-unlock` should only be used after verifying the lock is genuinely stale and the operator is authorized to intervene. Never manually delete a lock object while a Terraform process is still active.
 
-## 14. Bảo vệ file và metadata cục bộ
+## 14. Protecting Local Files and Metadata
 
-Ngoài backend, Terraform tạo một số file local có thể chứa thông tin cấu hình hoặc metadata:
+Beyond the backend, Terraform generates local files that can hold configuration details or metadata:
 
-- `.terraform/` chứa plugin/module cache và metadata backend.
-- `.terraform.lock.hcl` ghi provider selections/checksums; file này thường nên được commit.
-- Saved plan như `tfplan` có thể chứa giá trị nhạy cảm.
-- JSON plan từ `terraform show -json` có thể chứa dữ liệu nhạy cảm.
-- Log `TF_LOG` và provider diagnostics có thể chứa request/response metadata.
-- File biến tạm và backend config có thể chứa credential nếu được cấu hình sai.
+- `.terraform/` contains plugin/module caches and backend metadata.
+- `.terraform.lock.hcl` records provider selections/checksums; this file should normally be committed.
+- Saved plans like `tfplan` can contain sensitive values.
+- JSON plans from `terraform show -json` can contain sensitive data.
+- `TF_LOG` logs and provider diagnostics can contain request/response metadata.
+- Temporary variable files and backend configs can contain credentials if misconfigured.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Không commit `.terraform/`, state file, saved plan hoặc credential.
-- Commit `.terraform.lock.hcl` để cố định provider dependency theo chính sách dự án.
-- Giới hạn quyền đọc workspace filesystem của runner.
-- Xóa artifact tạm theo retention policy sau khi hoàn tất.
-- Không in environment variables chứa credential ra log.
-- Không chia sẻ raw state hoặc JSON plan trong pull request công khai.
-- Dùng secret scanning và artifact access control.
+- Never commit `.terraform/`, state files, saved plans, or credentials.
+- Commit `.terraform.lock.hcl` to pin provider dependencies per project policy.
+- Restrict read access to the runner's workspace filesystem.
+- Delete temporary artifacts per retention policy after completion.
+- Do not print environment variables containing credentials to logs.
+- Do not share raw state or JSON plans in public pull requests.
+- Use secret scanning and artifact access controls.
 
-## 15. Kiểm tra quyền theo cách có kiểm soát
+## 15. Testing Permissions in a Controlled Way
 
-Least privilege cần được kiểm chứng bằng hành vi, không chỉ dựa trên tên policy. Một quy trình kiểm tra có thể gồm:
+Least privilege must be verified by behavior, not just policy names. A testing workflow can include:
 
-1. Xác nhận principal/role thực tế mà backend sử dụng.
-2. Xác nhận principal/role thực tế của từng provider alias.
-3. Chạy plan cho một root module test có resource scope nhỏ.
-4. Xác nhận provider đọc được resource cần thiết.
-5. Xác nhận backend đọc state và tạo/giải phóng lock đúng key.
-6. Xác nhận role không đọc được state key ngoài phạm vi.
-7. Xác nhận provider role không truy cập bucket state nếu không có yêu cầu.
-8. Xác nhận apply role chỉ có quyền mutate resource được giao.
-9. Ghi lại AccessDenied và policy adjustment cần thiết.
-10. Xóa quyền thử nghiệm không còn cần và lưu bằng chứng review.
+1. Verify the actual principal/role used by the backend.
+2. Verify the actual principal/role of each provider alias.
+3. Run a plan for a test root module with a small resource scope.
+4. Confirm the provider reads necessary resources.
+5. Confirm the backend reads state and creates/releases locks on the exact key.
+6. Confirm the role cannot read out-of-scope state keys.
+7. Confirm the provider role cannot access the state bucket unless required.
+8. Confirm the apply role only has permissions to mutate assigned resources.
+9. Record `AccessDenied` errors and required policy adjustments.
+10. Remove unneeded test permissions and save review evidence.
 
-Không kiểm thử quyền bằng cách cố tình xóa resource production hoặc thử ghi state thật. Dùng account/project test, state fixture và resource giả lập phù hợp.
+Never test permissions by deliberately trying to delete production resources or write real state. Use test accounts/projects, state fixtures, and appropriate mock resources.
 
-### Kiểm tra negative permission
+### Negative Permission Testing
 
-Ngoài xác nhận thao tác hợp lệ thành công, cần xác nhận các thao tác ngoài phạm vi bị từ chối:
+Besides verifying valid operations succeed, verify out-of-scope operations are denied:
 
-- Provider role dev không được sửa resource production.
-- Backend role network không được đọc state application nếu không được cấp.
-- Provider role không được xóa lock file backend.
-- Backend role không được tạo VPC hoặc gắn IAM policy.
-- Workload role không được sửa trust policy của chính nó.
+- Dev provider role cannot modify production resources.
+- Network backend role cannot read application state unless explicitly granted.
+- Provider role cannot delete backend lock files.
+- Backend role cannot create VPCs or attach IAM policies.
+- Workload role cannot modify its own trust policy.
 
-Negative tests giúp phát hiện wildcard hoặc policy kế thừa làm quyền rộng hơn thiết kế.
+Negative tests uncover wildcards or inherited policies that grant broader access than designed.
 
-## 16. CI/CD và approval theo quyền
+## 16. CI/CD and Permission-Based Approvals
 
-Một pipeline an toàn tách các giai đoạn có mục đích khác nhau:
+A secure pipeline separates stages with distinct purposes:
 
 ```mermaid
 flowchart TD
@@ -481,25 +481,25 @@ flowchart TD
     H --> I[Audit and post-deployment checks]
 ```
 
-Các bước có thể dùng cùng runner hoặc các job riêng, nhưng cần đảm bảo:
+Steps can share a runner or run as separate jobs, provided:
 
-- Pull request từ fork không nhận production credential.
-- OIDC trust chỉ cho workflow/repository/environment được phép.
-- Apply production cần protected environment hoặc approval tương đương.
-- Provider apply role chỉ được assume sau approval.
-- Backend role chỉ truy cập state key tương ứng.
-- Concurrency group gắn với state identity để tránh apply đồng thời.
-- Plan artifact được bảo vệ và gắn với commit/environment.
-- Audit log ghi principal, session, state key và thời điểm thao tác.
+- Pull requests from forks never receive production credentials.
+- OIDC trust permits only authorized workflows/repositories/environments.
+- Production apply requires a protected environment or equivalent approval.
+- The provider apply role is assumed only after approval.
+- The backend role accesses only the corresponding state key.
+- Concurrency groups bind to state identity to prevent concurrent applies.
+- Plan artifacts are protected and tied to commit/environment.
+- Audit logs record principal, session, state key, and operation timestamp.
 
-Backend locking vẫn cần thiết vì pipeline concurrency không ngăn người dùng chạy Terraform từ máy cá nhân hoặc workflow khác. Ngược lại, backend locking không thay thế concurrency policy của CI khi cần kiểm soát thứ tự release.
+Backend locking remains necessary because pipeline concurrency does not stop someone from running Terraform from a personal machine or another workflow. Conversely, backend locking does not replace CI concurrency policies when controlling release order.
 
-## 17. Ví dụ tổng hợp: tách backend role và provider role
+## 17. End-to-End Example: Separating Backend Role and Provider Role
 
-Giả sử root module quản lý network production. Backend là S3, provider là AWS. Có hai role:
+Suppose a root module manages the production network. The backend is S3, and the provider is AWS. Two roles exist:
 
-- `terraform-prod-state`: chỉ đọc/ghi state key của network và lock file tương ứng.
-- `terraform-prod-network-provider`: chỉ quản lý VPC, subnet, route table và security group được giao.
+- `terraform-prod-state`: only reads/writes the network state key and its corresponding lock file.
+- `terraform-prod-network-provider`: only manages assigned VPCs, subnets, route tables, and security groups.
 
 Backend configuration:
 
@@ -528,94 +528,94 @@ provider "aws" {
 }
 ```
 
-Backend identity được cấp qua credential chain/backend assume role riêng theo cấu hình S3 backend. Provider identity được assume từ provider block. Hai role có trust policy và IAM policy độc lập.
+Backend identity is provided via the credential chain/backend assume role per S3 backend configuration. Provider identity is assumed in the provider block. Both roles have independent trust policies and IAM policies.
 
-### Quyền backend
+### Backend Permissions
 
-- List đúng bucket prefix của network state.
-- Get/Put đúng state object.
-- Get/Put/Delete đúng lock file.
-- Dùng đúng KMS key để mã hóa/giải mã object nếu bật SSE-KMS.
+- List only the network state bucket prefix.
+- Get/Put only the state object.
+- Get/Put/Delete only the lock file.
+- Use only the designated KMS key to encrypt/decrypt the object if SSE-KMS is enabled.
 
-### Quyền provider
+### Provider Permissions
 
-- Đọc VPC, subnet, route table và security group thuộc account/region được giao.
-- Tạo/cập nhật/xóa các loại resource thuộc module theo change policy.
-- Không đọc/ghi S3 state bucket nếu không có một resource cụ thể cần quyền đó.
-- Không quản trị IAM trust policy hoặc KMS key state nếu không thuộc scope.
+- Read VPCs, subnets, route tables, and security groups in the assigned account/region.
+- Create/update/delete resource types belonging to the module per change policy.
+- Do not read/write the S3 state bucket unless a specific managed resource requires that permission.
+- Do not administer IAM trust policies or the state KMS key unless within scope.
 
-### Quy trình
+### Workflow
 
-1. CI nhận OIDC token.
-2. Backend khởi tạo và assume `terraform-prod-state` để đọc state/lock.
-3. Provider assume `terraform-prod-network-provider` để refresh và plan.
-4. Plan artifact được lưu trong kho bảo vệ.
-5. Reviewer kiểm tra plan và approval production.
-6. Apply job dùng provider apply identity đã được phê duyệt và backend identity phù hợp để lock/ghi state.
-7. Audit log và post-check xác nhận kết quả.
+1. CI receives an OIDC token.
+2. Backend initializes and assumes `terraform-prod-state` to read state/lock.
+3. Provider assumes `terraform-prod-network-provider` to refresh and plan.
+4. Plan artifact is saved in a protected store.
+5. Reviewer inspects the plan and approves production.
+6. Apply job uses the approved provider apply identity and appropriate backend identity to lock/write state.
+7. Audit logs and post-checks confirm the result.
 
-Đây là mô hình khái niệm. Policy thực tế cần dựa trên resource types, API actions, backend options, workspace path và yêu cầu của phiên bản provider/Terraform đang dùng.
+This is a conceptual model. Actual policies must be based on resource types, API actions, backend options, workspace paths, and the requirements of the Terraform/provider versions in use.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Provider assume role thành công nhưng `terraform init` lỗi | Backend dùng credential chain/role riêng chưa được cấu hình. | Kiểm tra backend authentication và trust policy độc lập. |
-| `terraform init` thành công nhưng plan bị AccessDenied | Backend role đúng nhưng provider role thiếu API đọc/data source. | Xác định provider alias và action bị từ chối; bổ sung quyền hẹp cần thiết. |
-| Plan chạy được nhưng apply bị AccessDenied | Plan identity chỉ có quyền đọc; apply role thiếu action mutate hoặc role mapping sai. | Kiểm tra provider apply identity và policy theo resource. |
-| Plan không tạo được lock file | Backend role thiếu quyền ghi lock object hoặc prefix sai. | Cấp quyền Get/Put/Delete trên đúng `.tflock` object. |
-| Apply không ghi được state | Backend role thiếu `s3:PutObject` trên state object hoặc KMS permission. | Kiểm tra state object ARN, bucket policy và KMS key policy. |
-| Provider role đọc được state bucket | Provider policy kế thừa quyền S3 không cần thiết. | Loại quyền backend khỏi provider role và dùng backend identity riêng. |
-| Backend role có thể sửa cloud resource | Role được gắn policy provider hoặc quyền assume role quá rộng. | Tách trust và permission policy; rà soát role chaining. |
-| Workspace mới bị AccessDenied | Policy chỉ cho state path của workspace default. | Cấp quyền chính xác cho workspace path được phê duyệt. |
-| KMS AccessDenied dù S3 policy đúng | Key policy hoặc KMS grant không cho backend role sử dụng key. | Kiểm tra key policy, principal và các KMS actions cần thiết. |
-| CI có thể apply production từ pull request không tin cậy | OIDC trust hoặc environment protection quá rộng. | Giới hạn subject claims, protected branch và approval. |
-| Hai job ghi cùng state | Thiếu backend locking hoặc concurrency theo state. | Bật locking, dùng concurrency group và kiểm tra job đang chạy. |
+| Provider assume role succeeds, but `terraform init` fails | Backend uses a separate credential chain/role not yet configured. | Check backend authentication and independent trust policy. |
+| `terraform init` succeeds, but plan hits `AccessDenied` | Backend role is correct, but provider role lacks read/data source APIs. | Identify provider alias and denied action; add minimal required permissions. |
+| Plan works, but apply hits `AccessDenied` | Plan identity is read-only; apply role lacks mutate actions or role mapping is wrong. | Verify provider apply identity and resource-scoped policy. |
+| Plan cannot create lock file | Backend role lacks write rights on lock object or prefix is wrong. | Grant Get/Put/Delete on the exact `.tflock` object. |
+| Apply cannot write state | Backend role lacks `s3:PutObject` on state object or KMS permissions. | Check state object ARN, bucket policy, and KMS key policy. |
+| Provider role can read the state bucket | Provider policy inherited unnecessary S3 permissions. | Remove backend rights from provider role and use a dedicated backend identity. |
+| Backend role can modify cloud resources | Role has provider policies attached or overly broad assume-role rights. | Separate trust and permission policies; audit role chaining. |
+| New workspace hits `AccessDenied` | Policy covers only the `default` workspace state path. | Grant exact permissions for approved workspace paths. |
+| KMS `AccessDenied` despite valid S3 policy | Key policy or KMS grant does not permit backend role to use the key. | Check key policy, principal, and required KMS actions. |
+| CI can apply production from an untrusted pull request | OIDC trust or environment protection is too broad. | Restrict subject claims, protected branches, and approvals. |
+| Two jobs write the same state | Missing backend locking or per-state concurrency. | Enable locking, configure concurrency groups, and inspect running jobs. |
 
-## 19. Quy trình thiết kế và review quyền
+## 19. Permission Design and Review Process
 
-1. **Xác định ranh giới:** account/project, environment, root module, state key và resource ownership.
-2. **Liệt kê identity:** runner identity, backend role, provider role, provider aliases và apply role.
-3. **Tách mục đích:** provider API và backend state/lock phải có policy độc lập.
-4. **Liệt kê API:** xác định read, create, update, delete và auxiliary actions của từng resource type.
-5. **Giới hạn scope:** account, region, resource ARN, bucket prefix, state key, lock object và KMS key.
-6. **Thiết kế trust:** OIDC issuer/audience/subject, protected branch và environment.
-7. **Tách quyền theo giai đoạn:** plan/read, apply/mutate và audit khi có lợi ích rõ ràng.
-8. **Bảo vệ dữ liệu:** state, plan, backend metadata, logs và credential.
-9. **Kiểm thử quyền:** xác nhận positive và negative permissions trong môi trường test.
-10. **Kiểm tra concurrency:** backend locking và CI concurrency group theo state.
-11. **Audit:** ghi principal, role session, resource scope, state key và change reference.
-12. **Rà soát định kỳ:** loại quyền không còn dùng, xoay trust policy và kiểm tra credential lifetime.
+1. **Define boundaries:** account/project, environment, root module, state key, and resource ownership.
+2. **List identities:** runner identity, backend role, provider role, provider aliases, and apply role.
+3. **Separate purposes:** provider APIs and backend state/locks must have independent policies.
+4. **Inventory APIs:** identify read, create, update, delete, and auxiliary actions for each resource type.
+5. **Restrict scope:** account, region, resource ARN, bucket prefix, state key, lock object, and KMS key.
+6. **Design trust:** OIDC issuer/audience/subject, protected branches, and environments.
+7. **Separate by stage:** plan/read, apply/mutate, and audit where clearly beneficial.
+8. **Protect data:** state, plans, backend metadata, logs, and credentials.
+9. **Test permissions:** verify positive and negative permissions in a test environment.
+10. **Check concurrency:** backend locking and per-state CI concurrency groups.
+11. **Audit:** record principal, role session, resource scope, state key, and change reference.
+12. **Review periodically:** remove unused permissions, rotate trust policies, and inspect credential lifetimes.
 
-## 20. Checklist review
+## 20. Review Checklist
 
 **Provider identity**
 
-- Provider role có được giới hạn theo account/project và region không?
-- Quyền đọc/refresh và quyền mutate có được phân biệt không?
-- Provider alias có dùng đúng role và được truyền đúng vào child module không?
-- Có `iam:PassRole` hoặc quyền phụ trợ nào đang quá rộng không?
-- Provider role có bị cấp quyền truy cập state bucket không cần thiết không?
+- Is the provider role scoped by account/project and region?
+- Are read/refresh permissions separated from mutate permissions?
+- Do provider aliases use the right roles and pass properly into child modules?
+- Are `iam:PassRole` or auxiliary permissions overly broad?
+- Does the provider role unnecessarily hold permissions to access the state bucket?
 
 **Backend identity**
 
-- Backend có identity riêng với provider không?
-- Role chỉ truy cập bucket/prefix/state key được giao không?
-- State object và lock object có policy riêng không?
-- Lock file có đủ Get/Put/Delete theo backend đang dùng không?
-- KMS key policy chỉ cho phép principal cần thiết không?
-- Quyền xóa state/version và sửa bucket policy có được tách không?
+- Does the backend have a separate identity from the provider?
+- Does the role access only its assigned bucket/prefix/state key?
+- Do the state object and lock object have distinct policies?
+- Does the lock file have the required Get/Put/Delete permissions for the active backend?
+- Does the KMS key policy permit only the required principals?
+- Are permissions to delete state/versions and edit bucket policies separated?
 
-**CI/CD và vận hành**
+**CI/CD and operations**
 
-- OIDC trust có giới hạn repository, branch và environment không?
-- Pull request không tin cậy có bị ngăn nhận production credential không?
-- Apply production có approval và protected identity không?
-- Saved plan/state/log có được bảo vệ không?
-- Concurrency và backend locking có cùng được bật không?
-- Có kiểm thử quyền bị từ chối ngoài phạm vi không?
-- Có audit trail và quy trình thu hồi credential không?
+- Does OIDC trust restrict repository, branch, and environment?
+- Are untrusted pull requests blocked from receiving production credentials?
+- Does production apply require approval and a protected identity?
+- Are saved plans/state/logs protected?
+- Are concurrency and backend locking both enabled?
+- Are out-of-scope permission denials tested?
+- Is there an audit trail and credential revocation procedure?
 
-## Kết luận
+## Conclusion
 
-Provider và backend là hai mặt phẳng quyền độc lập trong Terraform. Provider role cần đúng API để đọc và quản lý resource; backend role cần đúng quyền đọc/ghi state, tạo và giải phóng lock, cùng quyền KMS khi mã hóa. Hãy tách identity theo môi trường và nhiệm vụ, dùng OIDC/credential ngắn hạn, giới hạn quyền theo resource và state key, đồng thời bảo vệ plan, state và log. Khi kết hợp IAM least privilege với approval, backend locking, concurrency và audit, nhóm giảm được phạm vi ảnh hưởng của lỗi cấu hình hoặc credential bị lộ mà vẫn giữ quy trình Terraform vận hành rõ ràng.
+Providers and backends are two independent permission planes in Terraform. The provider role needs the exact APIs to read and manage resources; the backend role needs the exact permissions to read/write state, create and release locks, and use KMS when encrypted. Separate identities by environment and duty, use OIDC/short-lived credentials, scope permissions by resource and state key, and protect plans, state, and logs. Combining IAM least privilege with approvals, backend locking, concurrency controls, and auditing minimizes the impact of misconfigurations or exposed credentials while keeping Terraform workflows clear and manageable.

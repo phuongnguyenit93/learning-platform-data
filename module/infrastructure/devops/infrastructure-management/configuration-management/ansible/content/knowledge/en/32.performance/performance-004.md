@@ -1,41 +1,41 @@
-# Giảm thu thập facts hoặc sử dụng cache có kiểm soát
+# Reducing Fact Gathering or Using Controlled Caching
 
-Khi một playbook Ansible chạy trên vài máy, bước **Gathering Facts** thường không gây chú ý. Nhưng ở inventory hàng trăm host, mỗi lần kết nối, chạy lệnh dò hệ điều hành, đọc thông tin mạng, đĩa và môi trường đều có chi phí. Nếu playbook chỉ cần tạo một thư mục hoặc triển khai file từ biến inventory mà vẫn thu thập toàn bộ facts trên mọi host, tổng thời gian có thể bị tiêu tốn vào công việc không phục vụ mục tiêu triển khai.
+When an Ansible playbook runs against a few machines, the **Gathering Facts** step barely draws attention. Yet across an inventory of hundreds of hosts, connecting, probing the OS, and reading network, disk, and environment details on every host adds real cost. If a playbook only needs to create a directory or deploy a file from inventory variables, gathering full facts on every host can spend substantial time on work that never serves the deployment goal.
 
-Ngược lại, tắt hoàn toàn fact gathering mà không kiểm tra phụ thuộc cũng nguy hiểm: role có thể cần `ansible_facts['os_family']` để chọn package, cần kiến trúc CPU để chọn artifact hoặc cần thông tin mạng để cấu hình dịch vụ. **Tối ưu đúng là giảm công việc không cần thiết nhưng vẫn giữ dữ liệu đủ mới và đủ chính xác để đưa ra quyết định.**
+Conversely, disabling fact gathering completely without checking dependencies is also risky: a role may rely on `ansible_facts['os_family']` to pick package names, CPU architecture to pick an artifact, or network info to configure a service. **Proper optimization cuts unnecessary work while keeping data fresh and accurate enough for sound decisions.**
 
-Bài học thuộc chương **Hiệu năng** của module quản lý cấu hình hạ tầng bằng Ansible. Chúng ta sẽ kết hợp inventory, playbook, module `ansible.builtin.setup`, role, biến Jinja2, fact cache, kiểm tra `--check` và cách đo trên nhiều host để quyết định **không gather, gather một phần hay tái sử dụng cache có giới hạn**.
+This lesson belongs to the **Performance** chapter of the Ansible infrastructure configuration management module. We combine inventory, playbooks, `ansible.builtin.setup`, roles, Jinja2 variables, fact caching, `--check` verification, and multi-host measurement to decide between **not gathering, gathering a subset, or reusing bounded cache data**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích facts là gì và vì sao fact gathering có thể làm tăng thời gian chạy.
-- Chọn `gather_facts: false` khi playbook không thật sự phụ thuộc dữ liệu hệ thống.
-- Thu thập tập facts tối thiểu với `gather_subset` hoặc gọi `setup` tại vị trí cần dùng.
-- Cấu hình persistent fact cache như `jsonfile` cùng chính sách TTL và phân tách môi trường.
-- Nhận biết facts cũ, làm mới hoặc xóa cache đúng lúc, tránh dùng thông tin lỗi thời cho thay đổi nhạy cảm.
-- Đo thời gian và kiểm tra tính đúng đắn trước/sau tối ưu, thay vì chỉ dựa vào cảm nhận.
+- Explain what facts are and why fact gathering can increase execution time.
+- Choose `gather_facts: false` when a playbook has no genuine dependency on discovered system data.
+- Gather a minimal subset of facts with `gather_subset` or invoke `setup` selectively where needed.
+- Configure a persistent fact cache such as `jsonfile` with a TTL policy and environment isolation.
+- Detect stale facts and refresh or clear cache at the right time to avoid using outdated data for sensitive changes.
+- Measure runtime and verify correctness before and after optimization instead of guessing.
 
-## 1. Facts là gì và được lấy khi nào?
+## 1. What Are Facts and When Are They Gathered?
 
-**Facts** là dữ liệu Ansible khám phá từ host: hệ điều hành, kiến trúc, network interface, RAM, CPU, virtualization, package manager và một số thuộc tính runtime. Trên các host Linux/Unix thông dụng, quá trình này thường sử dụng module `ansible.builtin.setup`.
+**Facts** are system details Ansible discovers from a host: operating system, architecture, network interfaces, RAM, CPU, virtualization, package manager, and various runtime attributes. On typical Linux/Unix hosts, this process usually uses `ansible.builtin.setup`.
 
-Khi playbook khai báo:
+When a playbook declares:
 
 ```yaml
 ---
-- name: Playbook có thu thập facts
+- name: Playbook that gathers facts
   hosts: web
   gather_facts: true
 
   tasks:
-    - name: Hiển thị họ hệ điều hành
+    - name: Display OS family
       ansible.builtin.debug:
         msg: "{{ ansible_facts['os_family'] }}"
 ```
 
-Ansible sẽ thu thập facts ở **đầu play** trước khi các task chính chạy. Trên nhiều host, hoạt động này phải thực thi qua connection tới host đích; tổng thời gian phụ thuộc network, tốc độ host, connection plugin, số forks, các fact modules và chính những thứ được truy vấn.
+Ansible gathers facts at the **start of the play** before running the main tasks. Across many hosts, this executes over the target connections; total time depends on network latency, host speed, connection plugin, `forks`, fact modules, and what is being queried.
 
-Dạng dữ liệu thường gặp sau khi gather thành công:
+Typical data structure after successful gathering:
 
 ```yaml
 ansible_facts:
@@ -44,53 +44,53 @@ ansible_facts:
   architecture: x86_64
 ```
 
-Đây là **ví dụ logic**, không phải facts thật của một host cụ thể. Key khả dụng có thể khác theo OS, phiên bản Ansible, tập subset và module thu thập. Đừng giả định mọi host đều có `default_ipv4`, `mounts` hoặc `ansible_env` khi chưa kiểm chứng.
+This is a **logical example**, not live facts from a specific host. Available keys vary by OS, Ansible version, subset selection, and collector modules. Do not assume every host has `default_ipv4`, `mounts`, or `ansible_env` without verifying.
 
-### Dữ liệu facts khác biến inventory
+### Facts Differ from Inventory Variables
 
-| Nguồn | Ví dụ | Nguồn sự thật và độ biến động |
+| Source | Examples | Source of Truth and Volatility |
 | --- | --- | --- |
-| **Inventory/group_vars** | `app_port: 8080`, `environment_name: staging` | Dữ liệu người quản trị khai báo, không cần dò OS |
-| **Role defaults** | `service_name: demo-api` | Giá trị cấu hình có thể ghi đè |
-| **Facts từ host** | `ansible_facts['os_family']`, `ansible_facts['architecture']` | Được khám phá; có thể thay đổi khi host thay image/OS |
-| **Facts đăng ký từ task** | `register: probe_result` | Kết quả tác vụ cụ thể trong lần chạy |
-| **Facts tự đặt** | `ansible.builtin.set_fact` | Giá trị Ansible tính/đặt; không nhất thiết là quan sát hiện trạng OS |
+| **Inventory/`group_vars`** | `app_port: 8080`, `environment_name: staging` | Declared by administrators; no OS probing required |
+| **Role defaults** | `service_name: demo-api` | Overridable configuration defaults |
+| **Host facts** | `ansible_facts['os_family']`, `ansible_facts['architecture']` | Discovered; can change when a host changes image/OS |
+| **Task-registered facts** | `register: probe_result` | Output of a specific task during the run |
+| **User-defined facts** | `ansible.builtin.set_fact` | Computed/set by Ansible; not necessarily live OS observation |
 
-Điều cần phân biệt là **biến do inventory cung cấp** không đòi hỏi Ansible phải gọi `setup`; còn dữ liệu hệ thống được phát hiện thường đòi hỏi một cơ chế khám phá, hoặc nguồn cache phù hợp.
+The key distinction is that **inventory-supplied variables** do not require Ansible to invoke `setup`, whereas discovered system data generally requires a discovery step or an appropriate cache source.
 
-## 2. Tác động hiệu năng của fact gathering
+## 2. Performance Impact of Fact Gathering
 
-Giả sử một play triển khai file trên 200 VM. Nếu mỗi host đều phải thực hiện giai đoạn khám phá đầy đủ, bạn có thêm nhiều lượt thao tác remote trước cả task cấu hình. Số host lớn không có nghĩa thời gian tăng tuyến tính vì Ansible có thể chạy đồng thời theo `forks`, nhưng vẫn tồn tại chi phí kết nối và CPU/I/O của các host.
+Suppose a play deploys a file across 200 VMs. If every host must perform full discovery first, you add hundreds of remote operations before the first configuration task even runs. Higher host counts do not necessarily scale time linearly since Ansible runs concurrently according to `forks`, yet connection overhead and host CPU/I/O still apply.
 
 ```mermaid
 flowchart TD
-    A["Playbook bắt đầu"] --> B{"Có cần facts không?"}
-    B -- "Không" --> C["gather_facts: false"]
-    B -- "Có, chỉ ít trường" --> D["gather_subset hoặc setup theo nhu cầu"]
-    B -- "Có, dữ liệu ít đổi và chấp nhận cache" --> E["Fact cache có TTL + chiến lược refresh"]
-    C --> F["Tasks cấu hình"]
+    A["Playbook starts"] --> B{"Are facts needed?"}
+    B -- "No" --> C["gather_facts: false"]
+    B -- "Yes, only a few fields" --> D["gather_subset or targeted setup"]
+    B -- "Yes, low-churn data and cache acceptable" --> E["Fact cache with TTL + refresh strategy"]
+    C --> F["Configuration tasks"]
     D --> F
     E --> F
-    F --> G["Kiểm tra trạng thái và đo kết quả"]
+    F --> G["Verify state and measure results"]
 ```
 
-Những dấu hiệu cần tối ưu:
+Signs optimization may help:
 
-- Task Gathering Facts chiếm phần đáng kể trong log thời gian so với tổng playbook.
-- Nhiều play cùng nhóm host đều gather đầy đủ dù chỉ render template từ inventory vars.
-- Runner CI chạy lại liên tục cùng playbook trên nhóm máy ít biến động.
-- Role chỉ cần `os_family` hoặc `distribution` nhưng thu thập rất nhiều network/hardware facts.
-- Môi trường có host kết nối chậm, network latency cao hoặc tài nguyên hạn chế.
+- Gathering Facts accounts for a large share of task timing logs relative to total playbook time.
+- Multiple plays targeting the same host group each gather full facts just to render templates from inventory vars.
+- CI runners repeatedly run the same playbook against relatively static hosts.
+- A role only needs `os_family` or `distribution` yet gathers extensive network/hardware facts.
+- The environment has slow-connecting hosts, high network latency, or constrained host resources.
 
-**Không mặc định fact gathering là nút thắt lớn nhất.** Với một số playbook, thời gian thực sự đến từ tải package, API cloud, restart dịch vụ, DNS hoặc lệnh tùy chỉnh. Trước khi tắt gather, cần đo baseline.
+**Do not assume fact gathering is always the biggest bottleneck.** For many playbooks, real runtime is dominated by package downloads, cloud APIs, service restarts, DNS, or custom commands. Measure a baseline before turning gathering off.
 
-## 3. Cách 1 — Tắt fact gathering khi không dùng facts
+## 3. Approach 1 — Disable Fact Gathering When Facts Are Unused
 
-Nếu task chỉ cần biến cấu hình cố định, có thể tắt giai đoạn mặc định:
+If tasks only need static configuration variables, you can disable the default gathering phase:
 
 ```yaml
 ---
-- name: Tạo thư mục cấu hình từ inventory vars
+- name: Create config directory from inventory vars
   hosts: web
   become: true
   gather_facts: false
@@ -99,7 +99,7 @@ Nếu task chỉ cần biến cấu hình cố định, có thể tắt giai đo
     demo_config_dir: /etc/demo-api
 
   tasks:
-    - name: Tạo thư mục với thuộc tính cố định
+    - name: Create directory with fixed attributes
       ansible.builtin.file:
         path: "{{ demo_config_dir }}"
         state: directory
@@ -108,41 +108,41 @@ Nếu task chỉ cần biến cấu hình cố định, có thể tắt giai đo
         mode: "0755"
 ```
 
-Ở đây task không đọc thông tin OS, kiến trúc, network hay package manager từ facts. `gather_facts: false` ngăn bước thu thập facts tự động ở đầu play, nên có thể giảm thời gian không cần thiết.
+Here, tasks do not read OS, architecture, network, or package manager facts. `gather_facts: false` skips automatic fact collection at play start, cutting unnecessary time.
 
-**Cảnh báo:** ví dụ sẽ tạo/thay thư mục trong `/etc` trên máy Linux được chọn. Chỉ chạy trên VM lab/staging do bạn được phép quản lý. Nó không tự chạy được trên Windows vì module và đường dẫn khác.
+**Warning:** this example creates/modifies a directory under `/etc` on the selected Linux hosts. Run it only on authorized lab/staging VMs. It will not run as-is on Windows because modules and paths differ.
 
-### 3.1. Tắt gather không có nghĩa mọi module sẽ không khám phá gì
+### 3.1. Disabling Gathering Does Not Stop Every Module from Probing
 
-Một số module có logic dò môi trường riêng. Chẳng hạn module `ansible.builtin.package` có thể tự gọi cơ chế khám phá package manager khi thông tin cần thiết không có; một số module quản lý service cũng cần phát hiện hệ init.
+Some modules contain their own environment detection logic. For example, `ansible.builtin.package` may automatically detect the package manager if required facts are absent; some service modules also detect the init system.
 
-Vì vậy:
+Therefore:
 
-- `gather_facts: false` **chỉ bảo đảm bỏ bước gather mặc định của play**.
-- Nó không bảo đảm playbook hoàn toàn không truy vấn host để xác định nền tảng.
-- Không tắt gather rồi kỳ vọng những biến như `ansible_distribution` luôn khả dụng.
-- Nếu role cần facts mà bạn bỏ gather, hãy cung cấp dữ liệu hợp lệ bằng task `setup` có kiểm soát hoặc thiết kế lại role.
+- `gather_facts: false` **only guarantees skipping the play's default gathering phase**.
+- It does not guarantee the playbook never queries the host to identify the platform.
+- Never disable gathering and expect variables like `ansible_distribution` to remain populated.
+- If a role needs facts when gathering is off, supply valid data via a controlled `setup` task or redesign the role.
 
-### 3.2. Khi nào không nên tắt facts một cách mù quáng?
+### 3.2. When Should You Avoid Blindly Disabling Facts?
 
-| Tình huống | Facts có thể cần | Rủi ro khi tắt |
+| Situation | Facts Potentially Needed | Risk if Disabled |
 | --- | --- | --- |
-| Chọn package theo OS | `os_family`, `distribution` | Cài sai tên package hoặc branch không chạy |
-| Chọn binary theo kiến trúc | `architecture` | Chọn nhầm artifact |
-| Thiết lập mạng | Interface, route, `default_ipv4` | Dùng sai địa chỉ hoặc interface |
-| Chọn mount point/đĩa | Filesystem/hardware facts | Thao tác trên thiết bị không đúng |
-| Điều kiện theo virtualization | Virtualization facts | Chạy logic không phù hợp nền tảng |
-| Role phụ thuộc implicit facts | Nhiều key do role tham chiếu | Template/Jinja2 báo undefined hoặc dùng fallback sai |
+| Selecting packages by OS | `os_family`, `distribution` | Wrong package name or skipped branch |
+| Selecting binaries by architecture | `architecture` | Wrong artifact selected |
+| Network configuration | Interfaces, routes, `default_ipv4` | Wrong IP address or interface |
+| Selecting disks/mount points | Filesystem/hardware facts | Operating on the wrong device |
+| Virtualization-based conditionals | Virtualization facts | Running platform-inappropriate logic |
+| Roles with implicit fact dependencies | Various keys referenced by the role | Jinja2 undefined error or wrong fallback |
 
-Trước khi tối ưu, hãy rà soát các biểu thức `ansible_facts[...]`, `ansible_distribution`, `ansible_os_family` và điều kiện `when` trong playbook/role; cả dependency của role bên ngoài cũng có thể cần dữ liệu đó.
+Before optimizing, search playbooks and roles for `ansible_facts[...]`, `ansible_distribution`, `ansible_os_family`, and `when` conditions; external role dependencies may also rely on them.
 
-## 4. Cách 2 — Giảm khối lượng facts với `gather_subset`
+## 4. Approach 2 — Shrink Fact Volume with `gather_subset`
 
-Khi vẫn cần thông tin nền tảng nhưng không cần toàn bộ facts, dùng `gather_subset`. Ví dụ:
+When platform info is still needed without full discovery, use `gather_subset`:
 
 ```yaml
 ---
-- name: Chỉ gather bộ facts tối thiểu
+- name: Gather only the minimal facts subset
   hosts: web
   gather_facts: true
   gather_subset:
@@ -150,32 +150,32 @@ Khi vẫn cần thông tin nền tảng nhưng không cần toàn bộ facts, d�
     - min
 
   tasks:
-    - name: Xác nhận loại hệ điều hành được biết
+    - name: Confirm OS type is known
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] is defined
           - ansible_facts['distribution'] is defined
-        fail_msg: "Tập facts tối thiểu chưa cung cấp thông tin OS"
+        fail_msg: "Minimal facts subset did not provide OS information"
 
-    - name: Hiển thị hệ điều hành
+    - name: Display OS information
       ansible.builtin.debug:
         msg: "OS family={{ ansible_facts['os_family'] }}, distro={{ ansible_facts['distribution'] }}"
 ```
 
-Ý nghĩa của `['!all', 'min']` trong bối cảnh module setup cho Linux/Unix:
+Meaning of `['!all', 'min']` in the context of `setup` on Linux/Unix:
 
-- `!all`: không mặc định yêu cầu mọi tập facts.
-- `min`: giữ nhóm facts tối thiểu hỗ trợ phân biệt nền tảng.
-- Ansible vẫn có thể cần thực hiện một số lệnh để tạo nhóm facts này; mức giảm thực tế phải đo trên hệ thống mục tiêu.
+- `!all`: do not request all fact groups by default.
+- `min`: keep the minimal group of facts needed for basic platform identification.
+- Ansible may still need to run certain commands to populate this subset; actual savings must be measured on target systems.
 
-Dùng dấu nháy đơn cho `'!all'` trong YAML để không bị hiểu là cú pháp tag của YAML.
+Quote `'!all'` in YAML so it is not parsed as a YAML tag.
 
-### 4.1. Thu thập tập network khi thật sự cần
+### 4.1. Gathering Network Facts Only When Needed
 
-Nếu role cần thông tin mạng cụ thể, có thể yêu cầu tập network qua `setup`:
+If a role needs specific network info, request the `network` subset via `setup`:
 
 ```yaml
-- name: Thu thập tập facts mạng khi cần
+- name: Gather network facts subset when needed
   ansible.builtin.setup:
     gather_subset:
       - '!all'
@@ -183,37 +183,37 @@ Nếu role cần thông tin mạng cụ thể, có thể yêu cầu tập networ
       - network
 ```
 
-Tập network có thể chứa nhiều trường, còn key thực tế phụ thuộc host, route và phiên bản công cụ. Không giả định host luôn có IPv4 default route. Khi truy cập:
+The `network` subset can contain many fields, and exact keys depend on the host, routing table, and tool versions. Never assume every host has an IPv4 default route. When accessing it:
 
 ```yaml
-- name: Hiển thị default IPv4 nếu được khám phá
+- name: Display default IPv4 if discovered
   ansible.builtin.debug:
     msg: "{{ ansible_facts.get('default_ipv4', {}) }}"
 ```
 
-Nếu kết quả trống, đó là tín hiệu cần kiểm tra giả định mạng; đừng tự điền địa chỉ tùy tiện.
+If empty, treat that as a signal to inspect your network assumptions rather than substituting arbitrary addresses.
 
-### 4.2. `filter` của setup không thay thế `gather_subset`
+### 4.2. `setup` `filter` Does Not Replace `gather_subset`
 
-Module `ansible.builtin.setup` có tham số `filter` để **giới hạn các key facts được trả về**. Ví dụ:
+The `ansible.builtin.setup` module offers a `filter` parameter to **limit which fact keys are returned**:
 
 ```yaml
-- name: Chỉ trả về facts có tên phù hợp
+- name: Return only matching fact keys
   ansible.builtin.setup:
     filter:
       - ansible_distribution
       - ansible_os_family
 ```
 
-Nhưng lọc trường kết quả không nhất thiết tránh được chi phí **thu thập nguồn dữ liệu** tương ứng. Nếu mục tiêu là giảm số hoạt động khám phá remote, nên ưu tiên lựa chọn `gather_subset` có chủ đích rồi dùng `filter` chỉ khi cần hạn chế output.
+Filtering returned fields does not necessarily skip the **cost of collecting the underlying data sources**. If your goal is to cut remote discovery work, prefer deliberate `gather_subset` choices and use `filter` only when restricting output size.
 
-Không áp dụng nguyên xi danh sách subset của setup Linux cho Windows: các module và nguồn facts Windows (ví dụ `ansible.windows.setup`) có thể hỗ trợ danh sách khác. Hãy kiểm tra phiên bản collection/mô-đun ở môi trường chạy.
+Do not apply Linux `setup` subset lists verbatim to Windows: Windows fact modules and sources (such as `ansible.windows.setup`) may support different subset names. Check your runtime collection/module documentation.
 
-## 5. Cách 3 — Chỉ gọi `setup` ở những host hoặc task cần facts
+## 5. Approach 3 — Call `setup` Only on Hosts or Tasks That Need Facts
 
-Khi một play có nhiều nhóm host nhưng chỉ một nhóm cần biết hệ điều hành, có thể tắt gather mặc định rồi gọi `setup` có điều kiện.
+When a play covers multiple host groups but only one group needs OS details, turn off default gathering and call `setup` conditionally.
 
-Ví dụ inventory:
+Example inventory:
 
 ```ini
 [web]
@@ -224,96 +224,96 @@ web-lab-02 ansible_host=192.0.2.12
 db-lab-01 ansible_host=192.0.2.21
 ```
 
-Các IP thuộc dải dành cho tài liệu. Chỉ dùng địa chỉ thật của VM lab được phép quản lý khi chạy.
+These IPs are from the documentation range. Replace them with real authorized lab VM addresses when testing.
 
 **`playbooks/facts-on-demand.yml`**
 
 ```yaml
 ---
-- name: Chỉ thu thập OS facts cho nhóm DB
+- name: Gather OS facts only for the DB group
   hosts: all
   gather_facts: false
 
   tasks:
-    - name: Thu thập facts tối thiểu trên host DB
+    - name: Gather minimal facts on DB hosts
       ansible.builtin.setup:
         gather_subset:
           - '!all'
           - min
       when: inventory_hostname in groups['db']
 
-    - name: Xác minh hệ điều hành trên DB
+    - name: Verify OS facts on DB hosts
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] is defined
-        fail_msg: "Thiếu OS facts của host DB"
+        fail_msg: "Missing OS facts on DB host"
       when: inventory_hostname in groups['db']
 
-    - name: Thông báo host web không cần facts
+    - name: Report web hosts do not need facts
       ansible.builtin.debug:
-        msg: "Không gather facts cho {{ inventory_hostname }}"
+        msg: "Skipping fact gathering for {{ inventory_hostname }}"
       when: inventory_hostname in groups['web']
 ```
 
-Trong ví dụ, các host `web` không cần OS facts; nhóm `db` chỉ gather thông tin tối thiểu. Không dùng `ansible_facts['os_family']` trên host web vì module setup đã bị skip ở những host đó.
+In this example, `web` hosts skip OS discovery while `db` hosts gather minimal info. Never reference `ansible_facts['os_family']` on `web` hosts since `setup` was skipped there.
 
-**Cần kiểm tra group tồn tại.** Nếu inventory thực có thể thiếu `db` hoặc `web`, thay điều kiện bằng cách truy cập an toàn như `groups.get('db', [])`; ví dụ giả định cả hai nhóm đã khai báo.
+**Check group existence.** If a real inventory might omit `db` or `web`, guard access with `groups.get('db', [])`; the example assumes both groups are defined.
 
-### 5.1. Ghi rõ hợp đồng facts của role
+### 5.1. Document Role Fact Contracts
 
-Một role tốt nên cho người sử dụng biết nó cần facts nào. Chẳng hạn role `database_base` đòi `ansible_facts['os_family']`; playbook gọi role phải gather subset phù hợp hoặc role phải xử lý yêu cầu này theo cách rõ ràng.
+A well-designed role should state which facts it requires. For instance, a `database_base` role might require `ansible_facts['os_family']`; calling playbooks must gather the right subset or the role should validate requirements clearly.
 
-Một pattern kiểm tra:
+A validation pattern:
 
 ```yaml
-- name: Đảm bảo role được cấp facts nền tảng
+- name: Ensure role received required platform facts
   ansible.builtin.assert:
     that:
       - ansible_facts['os_family'] is defined
       - ansible_facts['architecture'] is defined
-    fail_msg: "Role này yêu cầu gather OS/architecture facts trước khi chạy"
+    fail_msg: "This role requires OS/architecture facts to be gathered before running"
 ```
 
-Đặt ở đầu role giúp báo lỗi dễ hiểu hơn thay vì xuất hiện lỗi undefined sâu trong template.
+Placing this at the top of a role yields clear error messages instead of cryptic undefined-variable errors deep inside templates.
 
-**Không đặt default giả như `os_family: Debian` để né lỗi thiếu facts.** Trên môi trường đa distro, điều đó có thể khiến role chọn logic sai mà không phát hiện.
+**Do not set fake defaults like `os_family: Debian` to paper over missing facts.** In multi-distro environments, that can silently send the role down the wrong execution branch.
 
-## 6. Fact cache là gì và khác với `register` ra sao?
+## 6. What Is Fact Caching and How Does It Differ from `register`?
 
-Khi gather facts, Ansible tạo các giá trị như `ansible_facts['distribution']`. Nếu cấu hình **fact cache**, Ansible có thể lưu và sử dụng lại các giá trị này thay vì khám phá toàn bộ ở mỗi lần cần.
+When gathering facts, Ansible populates keys such as `ansible_facts['distribution']`. If **fact caching** is configured, Ansible can store and reuse those values instead of running full discovery every time.
 
 ```mermaid
 flowchart TD
-    A["Play bắt đầu"] --> B{"Có cache hợp lệ và gathering=smart?"}
-    B -- "Có" --> C["Nạp facts từ cache"]
-    B -- "Không" --> D["Setup thu thập facts từ host"]
-    D --> E["Ghi vào fact cache"]
-    C --> F["Role / template sử dụng facts"]
+    A["Play starts"] --> B{"Valid cache exists and gathering=smart?"}
+    B -- "Yes" --> C["Load facts from cache"]
+    B -- "No" --> D["setup gathers facts from host"]
+    D --> E["Write to fact cache"]
+    C --> F["Roles / templates consume facts"]
     E --> F
-    F --> G["Kiểm tra độ mới trước tác vụ nhạy cảm"]
+    F --> G["Verify freshness before sensitive tasks"]
 ```
 
-Cần phân biệt:
+Key distinctions:
 
-| Cơ chế | Nội dung | Mặc định tồn tại bao lâu? |
+| Mechanism | Contents | Default Lifetime |
 | --- | --- | --- |
-| `register` | Kết quả của task khi task chạy | Trong ngữ cảnh job/playbook, không tự tạo persistent fact cache |
-| `set_fact` | Giá trị do Ansible đặt cho host | Thường chỉ dùng trong lần chạy hiện tại |
-| `set_fact cacheable: true` | Giá trị do Ansible đặt và đánh dấu có thể cache | Có thể lưu sang lần chạy sau nếu có backend fact cache |
-| Facts từ `setup` | Dữ liệu khám phá từ host | Có thể dùng cache tùy cấu hình và chiến lược gathering |
-| Inventory vars | Dữ liệu do inventory cung cấp | Sống theo nguồn inventory, không phải một bản fact snapshot |
+| `register` | Output of a specific task run | Scoped to job/playbook; does not create a persistent fact cache |
+| `set_fact` | Host variables set by Ansible | Typically active only for the current run |
+| `set_fact cacheable: true` | Ansible-set values marked cacheable | Can persist to later runs if a fact cache backend is configured |
+| Facts from `setup` | Host-discovered data | Can be cached depending on config and gathering policy |
+| Inventory vars | Inventory-provided data | Follows inventory source lifecycle, not a fact snapshot |
 
-**Fact cache không phải nguồn chân lý vĩnh viễn.** Cache có thể hết hạn, bị dọn, mất khi runner bị thay, hoặc chứa dữ liệu cũ trong thời gian TTL. Nó giúp giảm công việc nhưng đặt thêm yêu cầu quản trị về freshness, quyền truy cập và danh tính host.
+**Fact cache is not a permanent source of truth.** Cache entries can expire, be purged, vanish when ephemeral runners terminate, or hold stale data within the TTL window. Caching reduces work but introduces governance requirements around freshness, access control, and host identity.
 
-### Default memory cache so với persistent cache
+### Default Memory Cache vs. Persistent Cache
 
-Ở cấu hình thông dụng, backend facts mặc định lưu **trong bộ nhớ của quá trình Ansible**; không nên kỳ vọng nó được giữ giữa hai lệnh `ansible-playbook` độc lập. Một backend persistent như `jsonfile` hoặc backend được tổ chức hỗ trợ mới có thể giúp tái sử dụng qua những lần chạy riêng biệt.
+In standard configurations, the default fact backend stores facts **in the Ansible process memory**; do not expect them to survive between two separate `ansible-playbook` invocations. A persistent backend like `jsonfile` or an organization-supported cache store is required to reuse facts across separate runs.
 
-Đối với runner CI dạng ephemeral, cache đặt trên filesystem của runner thường biến mất cùng job. Nếu dùng shared cache, phải cân nhắc điều kiện truy cập đồng thời và phân tách môi trường trước khi quyết định lợi ích.
+On ephemeral CI runners, filesystem caches stored in the workspace vanish with the job. If using a shared cache, evaluate concurrency safety and environment isolation before assuming net benefits.
 
-## 7. Cấu hình `jsonfile` fact cache với TTL
+## 7. Configuring a `jsonfile` Fact Cache with TTL
 
-Ví dụ cấu trúc dự án thử nghiệm:
+Example test project structure:
 
 ```text
 performance-lab/
@@ -329,7 +329,7 @@ performance-lab/
         └── staging/
 ```
 
-**`ansible.cfg`** đặt trong thư mục gốc dự án:
+**`ansible.cfg`** in the project root:
 
 ```ini
 [defaults]
@@ -339,37 +339,37 @@ fact_caching_connection = ./.ansible/fact-cache/staging
 fact_caching_timeout = 1800
 ```
 
-Ý nghĩa:
+Settings explained:
 
-- `gathering = smart`: Ansible có thể không gather facts lại khi đã có bản cache phù hợp. Khi cache thiếu/hết hạn, Ansible cần thu thập lại theo chiến lược và play hiện tại.
-- `fact_caching = jsonfile`: dùng plugin cache dựa trên các file JSON.
-- `fact_caching_connection`: thư mục lưu dữ liệu cache; cần tồn tại và cho account chạy Ansible quyền đọc/ghi.
-- `fact_caching_timeout = 1800`: thời hạn cache tính bằng **giây**; ở đây minh họa 30 phút.
+- `gathering = smart`: Ansible can skip gathering facts again when a valid cache entry exists. When missing/expired, Ansible gathers facts per the active strategy and play.
+- `fact_caching = jsonfile`: uses the JSON-file-backed cache plugin.
+- `fact_caching_connection`: directory holding cache files; must exist with read/write permissions for the Ansible runner account.
+- `fact_caching_timeout = 1800`: cache lifetime in **seconds**; 30 minutes in this illustration.
 
-**TTL 1800 giây không phải con số chuẩn cho mọi môi trường.** Nếu host thay cấu hình mạng thường xuyên, 30 phút có thể quá lâu; nếu dữ liệu OS ít thay đổi và chi phí gather lớn, có thể cân nhắc dài hơn. Quyết định theo loại facts thực sự được role dùng.
+**A 1,800-second TTL is not a universal standard.** If hosts change network settings frequently, 30 minutes may be too long; if OS data rarely changes and gathering is expensive, a longer TTL might make sense. Base the TTL on the volatility of the facts your roles actually consume.
 
-Trên controller Linux thử nghiệm, chuẩn bị thư mục cache:
+On a test Linux controller, prepare the cache directory:
 
 ```bash
 mkdir -p .ansible/fact-cache/staging
 chmod 700 .ansible/fact-cache/staging
 ```
 
-Không commit thư mục cache vào Git. Trong `.gitignore` của dự án, có thể dùng:
+Never commit the cache directory to Git. In your project's `.gitignore`, add:
 
 ```gitignore
 .ansible/fact-cache/
 ```
 
-**Vấn đề bảo mật:** fact cache có thể chứa hostname, địa chỉ mạng, mount point, thông tin môi trường tiến trình và metadata nhạy cảm. `jsonfile` **không tự mã hóa nội dung cache khi lưu trên đĩa**. Thư mục phải có owner/ACL phù hợp; nơi lưu cache, backup, artifact CI và thời hạn dọn dữ liệu cần được kiểm soát.
+**Security concern:** fact caches can contain hostnames, network addresses, mount points, process environment variables, and sensitive metadata. `jsonfile` **does not encrypt cached contents on disk**. Enforce strict directory ownership/ACLs, and control storage locations, backups, CI artifacts, and cleanup retention.
 
-### 7.1. Playbook dùng facts khi cache được bật
+### 7.1. Playbook Consuming Facts with Caching Enabled
 
 **`playbooks/report-os.yml`**
 
 ```yaml
 ---
-- name: Báo cáo facts nền tảng của web servers
+- name: Report platform facts for web servers
   hosts: web
   gather_facts: true
   gather_subset:
@@ -377,13 +377,13 @@ Không commit thư mục cache vào Git. Trong `.gitignore` của dự án, có 
     - min
 
   tasks:
-    - name: Kiểm tra facts nền tảng được cung cấp
+    - name: Verify platform facts are present
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] is defined
           - ansible_facts['architecture'] is defined
 
-    - name: Hiển thị nền tảng
+    - name: Display platform details
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
@@ -391,216 +391,216 @@ Không commit thư mục cache vào Git. Trong `.gitignore` của dự án, có 
           {{ ansible_facts['architecture'] }}
 ```
 
-Với `gathering = smart` và persistent cache, lần chạy đầu thường phải gather, còn lượt tiếp theo có thể dùng dữ liệu cache nếu vẫn hợp lệ. Khi kiểm thử, hãy xem sự kiện Gathering Facts/timing để xác nhận hành vi thực tế của phiên bản Ansible và backend đang dùng.
+With `gathering = smart` and a persistent cache, the first run gathers facts, while subsequent runs can reuse cached data while valid. When testing, inspect Gathering Facts events and timings to confirm actual behavior on your Ansible version and cache backend.
 
-**Đừng giả định subset trong play buộc cache hiện có phải chứa đúng key bạn vừa muốn.** Một cache do playbook khác tạo với tập facts hẹp có thể thiếu trường mà role cần. Vì vậy luôn xác thực key cần sử dụng; nếu thiếu, gather bổ sung có chủ đích.
+**Do not assume a play's `gather_subset` guarantees an existing cache entry contains the exact keys you just added.** A cache populated earlier by another playbook with a narrower subset may lack fields a role needs. Always assert required keys and explicitly gather missing ones if needed.
 
-### 7.2. Khi nào cache nên đặt riêng cho staging và production?
+### 7.2. Separating Caches for Staging and Production
 
-Nếu một controller quản lý nhiều môi trường, nên có cache connection/namespace hoặc cơ chế backend tách biệt tương ứng. Ví dụ:
+If one controller manages multiple environments, use separate cache connections/namespaces or isolated backends. For example:
 
 ```text
 .ansible/fact-cache/staging/
 .ansible/fact-cache/production/
 ```
 
-Hai môi trường không nên vô tình dùng chung một cache key `web-01` nếu tên inventory giống nhau nhưng ánh xạ tới hai VM khác nhau.
+Two environments must never accidentally share a cache key like `web-01` if identical inventory names map to different VMs.
 
-Dữ liệu cache thường gắn với **danh tính host mà Ansible dùng**; khi inventory thay tên/alias hoặc VM bị thay thế, cách tìm cache có thể thay đổi. Dùng cache tách biệt, quy trình invalidation và thông tin nguồn đáng tin để tránh áp dụng facts của máy cũ lên máy mới.
+Cached entries are typically keyed by **the host identity Ansible uses**; if inventory aliases change or a VM is replaced, cache lookups can misalign. Use isolated caches, invalidation workflows, and reliable host identity tracking to avoid applying an old machine's facts to a replacement.
 
-## 8. Kiểm soát tính mới của cache
+## 8. Managing Cache Freshness
 
-Cache có thể giúp nhanh hơn, nhưng dữ liệu cũ có thể gây quyết định sai.
+Caching speeds up runs, yet stale data causes bad decisions.
 
-| Loại facts | Khả năng biến động | Khuyến nghị |
+| Fact Category | Volatility | Recommendation |
 | --- | --- | --- |
-| `os_family`, `distribution` | Ít thay đổi nếu không rebuild/upgrade OS | Có thể cache theo chính sách, nhưng làm mới sau thay OS |
-| `architecture` | Thường ổn định trong vòng đời VM | Có thể cache với nhận diện host đúng |
-| `default_ipv4`, địa chỉ/interface | Có thể thay sau đổi network, reboot, replace VM | TTL ngắn hoặc gather mới trước tác vụ mạng |
-| Mount/disk facts | Có thể thay khi attach/detach/resize volume | Thu thập mới trước thao tác đĩa/format |
-| Memory/CPU facts | Có thể thay khi resize VM hoặc đổi host | Refresh khi cấu hình phụ thuộc tài nguyên |
-| `date_time` | Lỗi thời gần như ngay sau thu thập | Không dùng cache làm đồng hồ hiện tại |
-| `ansible_env` | Phụ thuộc user/session và môi trường quá trình | Tránh giả định luôn mới; thận trọng với dữ liệu nhạy cảm |
+| `os_family`, `distribution` | Rarely changes without OS rebuild/upgrade | Cacheable per policy, but refresh after OS changes |
+| `architecture` | Usually stable over VM lifetime | Cacheable with proper host identification |
+| `default_ipv4`, interfaces/IPs | Can change on network edits, reboot, VM replacement | Short TTL or fresh gather before network tasks |
+| Mount/disk facts | Can change on volume attach/detach/resize | Gather fresh before disk/formatting actions |
+| Memory/CPU facts | Can change on VM resize or host change | Refresh when configs depend on resource sizing |
+| `date_time` | Stale almost immediately after capture | Never rely on cached time as current clock |
+| `ansible_env` | Depends on user/session and process env | Do not assume freshness; handle sensitive vars carefully |
 
-### 8.1. TTL giới hạn thời gian, không chứng minh độ mới tuyệt đối
+### 8.1. TTL Limits Age, Not Real-Time Accuracy
 
-Nếu `fact_caching_timeout = 1800`, Ansible có thể tái sử dụng facts trong thời hạn đó. Một máy có thể vừa bị đổi cấu hình mạng 2 phút trước nhưng cache vẫn hợp lệ theo TTL. **TTL là chính sách chấp nhận rủi ro stale data, không phải tín hiệu sự kiện đổi cấu hình.**
+With `fact_caching_timeout = 1800`, Ansible may reuse facts within that window. A host could have had its network reconfigured two minutes ago while the cache remains valid by TTL. **A TTL is a stale-data risk tolerance policy, not a configuration-change event detector.**
 
-Đối với quyết định nguy hiểm như chọn block device để format, nên thu thập/kiểm chứng trực tiếp tại thời điểm task chạy, dù cache tổng thể đang hợp lệ.
+For high-risk decisions like selecting a block device to format, discover and verify directly at task execution time regardless of cache validity.
 
-### 8.2. Chủ động gather lại tại bước nhạy cảm
+### 8.2. Proactively Re-Gathering Before Sensitive Steps
 
-Ví dụ trước khi xử lý mạng:
+Example before making network changes:
 
 ```yaml
-- name: Lấy thông tin mạng mới trước khi đổi cấu hình
+- name: Gather fresh network details before modifying configuration
   ansible.builtin.setup:
     gather_subset:
       - '!all'
       - '!min'
       - network
 
-- name: Kiểm tra thông tin default IPv4 có tồn tại
+- name: Verify default IPv4 information exists
   ansible.builtin.assert:
     that:
       - ansible_facts.get('default_ipv4') is not none
-    fail_msg: "Không xác định được default IPv4; dừng trước khi thay mạng"
+    fail_msg: "Unable to determine default IPv4; halting before network changes"
 ```
 
-Trong mạng thực tế, cần kiểm tra thêm interface, route/gateway và điều kiện tương ứng, không chỉ có một key. Module `setup` được gọi trực tiếp giúp làm mới nhóm facts được yêu cầu, thay vì hoàn toàn dựa vào cache từ đầu play.
+In real networking, verify interfaces, routes/gateways, and related conditions rather than a single key. Calling `setup` directly refreshes the requested fact subset instead of relying entirely on play-start cache.
 
-### 8.3. Dọn cache khi host hoặc OS vừa đổi
+### 8.3. Clearing Cache When Hosts or OS Change
 
-Có thể dùng meta task:
+You can use the meta task:
 
 ```yaml
-- name: Xóa các facts đã cache của host hiện tại
+- name: Clear cached facts for the current host
   ansible.builtin.meta: clear_facts
 
-- name: Thu thập lại facts tối thiểu
+- name: Re-gather minimal facts
   ansible.builtin.setup:
     gather_subset:
       - '!all'
       - min
 ```
 
-`clear_facts` giúp xóa phần facts đã cache và dạng `ansible_facts` của host theo ngữ nghĩa Ansible. Tuy nhiên, **nó không xóa mọi host variable được tạo bởi `set_fact` trong memory cùng lần chạy**; một `set_fact cacheable: true` có thể tạo cả bản host var có ưu tiên cao và bản facts có khả năng lưu cache. Vì vậy, khi có logic phức tạp dùng `set_fact`, đừng giả định `clear_facts` là nút “reset mọi biến”.
+`clear_facts` clears cached facts and `ansible_facts` for the host per Ansible semantics. However, **it does not clear all in-memory host variables created by `set_fact` in the same run**; `set_fact` with `cacheable: true` can create both a high-precedence host var and a cacheable fact entry. With complex `set_fact` logic, do not treat `clear_facts` as a "reset every variable" button.
 
-Từ CLI có tùy chọn:
+From the CLI, you can pass:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/report-os.yml --flush-cache
 ```
 
-`--flush-cache` yêu cầu xóa fact cache theo phạm vi mà Ansible xử lý cho lần chạy; nó có thể tác động lên nhiều host/tập facts, không chỉ một key. Chỉ dùng khi hiểu phạm vi và chi phí gather lại.
+`--flush-cache` clears the fact cache within the scope Ansible processes for that run; it can affect multiple hosts/fact sets, not just a single key. Use it only when you understand its blast radius and re-gathering cost.
 
-**Sau khi thay VM:** hãy bảo đảm inventory đã trỏ đúng host mới, xóa cache cũ/đổi định danh host và xác minh SSH host key trước khi tin vào dữ liệu cấu hình mới.
+**After replacing a VM:** ensure inventory points to the new host, purge old cache entries/update host identity, and verify the SSH host key before trusting configuration data.
 
-## 9. `set_fact cacheable: true` có lợi và rủi ro riêng
+## 9. `set_fact cacheable: true` Has Distinct Benefits and Risks
 
-`ansible.builtin.set_fact` có thể đánh dấu dữ liệu được tính toán là cacheable:
+`ansible.builtin.set_fact` can mark computed data as cacheable:
 
 ```yaml
-- name: Lưu tên loại ứng dụng đã xác định
+- name: Persist determined application tier
   ansible.builtin.set_fact:
     app_tier: backend
     cacheable: true
 ```
 
-Với backend lưu facts thích hợp, giá trị có thể tồn tại qua những lần chạy. Nhưng đây là **giá trị được playbook đặt**, không phải sự thật được khám phá từ host. Nếu inventory thay role của host từ `backend` sang `frontend`, bản cache cũ có thể không còn đúng.
+With an appropriate fact cache backend, the value can persist across runs. Yet this is a **playbook-assigned value**, not an observed host truth. If inventory changes a host's role from `backend` to `frontend`, the stale cached value can become wrong.
 
-Một số điểm phải hiểu:
+Key points to understand:
 
-- `set_fact cacheable: true` tạo cách dùng biến trong lượt hiện tại và phiên bản fact có khả năng lưu cache, với mức ưu tiên biến khác nhau.
-- Dữ liệu tính toán được cache có thể xung đột với inventory mới hoặc thay đổi role.
-- `meta: clear_facts` không tự xóa bản host variable ưu tiên cao của cùng lượt chạy.
-- Tránh cache password, token, private key hoặc dữ liệu nhạy cảm chỉ vì muốn dùng lại ở job sau.
-- Không dùng cached `set_fact` làm nguồn sự thật duy nhất cho trạng thái dịch vụ cần được xác minh trên host.
+- `set_fact cacheable: true` creates both a variable for the current run and a cacheable fact version with differing variable precedence.
+- Cached computed data can conflict with updated inventory or role assignments.
+- `meta: clear_facts` does not automatically erase the high-precedence host variable in the same run.
+- Avoid caching passwords, tokens, private keys, or sensitive data just to reuse them in a later job.
+- Never treat cached `set_fact` values as the sole truth for service status that should be verified live on the host.
 
-Khi một giá trị được xác định từ Git/inventory, thông thường tốt hơn là giữ nó ở **inventory vars hoặc role defaults** thay vì ghi vào fact cache. Cache phù hợp nhất cho dữ liệu tốn chi phí thu thập và có chính sách freshness rõ.
+When a value is defined in Git/inventory, it is usually better kept in **inventory vars or role defaults** rather than written to the fact cache. Caching fits expensive-to-discover data with clear freshness rules.
 
-## 10. Fact cache trong CI/CD, AWX và Automation Controller
+## 10. Fact Caching in CI/CD, AWX, and Automation Controller
 
-CI và Controller thường chạy playbook với **Execution Environment** hoặc runner tạm thời. Việc có tệp cache trong một job không bảo đảm job sau vẫn thấy nó.
+CI and Controller typically run playbooks inside **Execution Environments** or ephemeral runners. A cache file existing during one job does not mean the next job will see it.
 
-### 10.1. Runner ephemeral
+### 10.1. Ephemeral Runners
 
-Nếu mỗi job khởi tạo một VM/container mới, một cache `jsonfile` bên trong workspace sẽ biến mất sau khi job kết thúc (trừ khi có cơ chế lưu riêng). Vì vậy:
+If each job spins up a fresh VM or container, a `jsonfile` cache inside the workspace disappears when the job exits (unless explicitly persisted). Therefore:
 
-- Không kỳ vọng nhiều pipeline độc lập tự hưởng lợi từ `jsonfile` mặc định.
-- Cân nhắc việc giảm subset hoặc tắt gather trước khi xây dựng shared cache phức tạp.
-- Nếu cần cache xuyên job, chọn backend và quyền truy cập do hệ thống CI hỗ trợ, xác định TTL, isolation và cleanup.
-- Đánh giá rủi ro cache poisoning khi các job ít tin cậy cùng dùng một vùng dữ liệu.
+- Do not expect independent pipeline jobs to benefit from default `jsonfile` caching.
+- Consider narrowing `gather_subset` or disabling gathering before building complex shared cache infrastructure.
+- If cross-job caching is required, pick a CI-supported backend and access controls with clear TTL, isolation, and cleanup.
+- Assess cache-poisoning risks when less-trusted jobs share a storage area.
 
-Không upload fact cache vào Git artifact công khai để “tái sử dụng” giữa pipeline. Cache có thể chứa topology, IP, biến môi trường và metadata nội bộ.
+Never upload fact caches as public Git/CI artifacts for "reuse" across pipelines. Caches can leak topology, IPs, environment variables, and internal metadata.
 
 ### 10.2. AWX / Automation Controller
 
-Các job chạy trong EE có cách quản lý filesystem/credential khác so với terminal cá nhân. Cấu hình cache của controller cần dựa trên **tính năng và backend được phiên bản nền tảng hỗ trợ**, không giả định đường dẫn `./.ansible/fact-cache` của repo sẽ được chia sẻ giữa các job.
+Jobs running inside an EE manage filesystems and credentials differently from a personal terminal. Controller cache configuration must rely on **features and backends supported by your platform version**, never assuming a repo-local `./.ansible/fact-cache` path persists across jobs.
 
-Nếu AWX/Controller cung cấp cơ chế lưu facts riêng theo Job Template/Inventory, phải kiểm tra quyền đọc, chính sách lưu, thông tin host, thời điểm cập nhật và cách invalidation. Fact được job trước ghi lại không tự bảo đảm đúng cho VM mới của inventory động.
+If AWX/Controller provides per-Job-Template/Inventory fact persistence, verify read permissions, retention policies, host identity mapping, refresh timing, and invalidation rules. Facts recorded by an earlier job are not automatically valid for newly provisioned dynamic-inventory VMs.
 
-### 10.3. Tách dữ liệu nhạy cảm khỏi cache và log
+### 10.3. Keeping Sensitive Data Out of Cache and Logs
 
-Với task xử lý Vault, Ansible giải mã bí mật trong runtime. **Vault bảo vệ file khi lưu trữ, không mã hóa mọi dữ liệu trong fact cache**. Không tùy tiện:
+With Vault-encrypted tasks, Ansible decrypts secrets at runtime. **Vault protects files at rest; it does not encrypt everything placed into fact caches.** Never casually do:
 
 ```yaml
-# Không làm thế này với secret thật!
-- name: Sai - đưa token vào fact cache
+# Do NOT do this with real secrets!
+- name: Wrong - storing token in fact cache
   ansible.builtin.set_fact:
     app_api_token: "{{ vault_app_api_token }}"
     cacheable: true
 ```
 
-Nếu thật sự cần dùng secret ở task sau, giữ nó trong phạm vi chạy cần thiết theo mô hình đã thiết kế, dùng `no_log: true` ở các task nhạy cảm, hạn chế quyền file trên host và không cấu hình persistent cache cho giá trị đó.
+If a secret is truly needed in a later task, keep it scoped strictly to the current execution flow, apply `no_log: true` on sensitive tasks, restrict file permissions on hosts, and never configure persistent caching for it.
 
-## 11. Đo baseline và hiệu quả trước/sau thay đổi
+## 11. Measuring Baseline and Before/After Impact
 
-Một cải tiến hiệu năng chỉ có ý nghĩa khi:
+A performance improvement is only meaningful when:
 
-- Cùng inventory/host subset, cùng kết nối, cùng `forks` và chiến lược chạy.
-- Cùng bộ playbook, phiên bản collection/role và tình trạng host tương đương.
-- Có thời gian của **Gathering Facts** và tổng wall-clock để xem bước nào được tối ưu.
-- Có kiểm tra kết quả cuối (file, service, facts quan trọng) chứ không chỉ rút ngắn thời gian.
-- Có ít nhất vài lượt thử để tránh rút kết luận từ một lần mạng bất thường.
+- Inventory/host subset, connection settings, `forks`, and execution strategy are identical.
+- Playbooks, collection/role versions, and host states are equivalent.
+- Both **Gathering Facts** duration and total wall-clock time are captured to confirm which phase improved.
+- Final outcomes (files, services, key facts) are verified—not just shorter runtimes.
+- Multiple runs are measured to avoid misleading conclusions from a single network anomaly.
 
-Trên controller Linux, có thể dùng:
+On a Linux controller, you can run:
 
 ```bash
-# Baseline: full gathering, chưa bật cache có thể sử dụng
+# Baseline: full gathering, no active cache
 time ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/baseline.yml --limit staging-web-01
 
-# Tối ưu: tập facts tối thiểu hoặc cache theo chính sách
+# Optimized: minimal fact subset or policy-based cache
 time ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/report-os.yml --limit staging-web-01
 ```
 
-Ví dụ giả định đã chuẩn bị riêng `baseline.yml` có các task giống `report-os.yml` nhưng `gather_facts: true` và gather mặc định đầy đủ. **Không thể lấy kết quả benchmark từ hai playbook thực hiện task khác nhau** rồi kết luận mọi chênh lệch là do facts; cần bảo đảm phần công việc còn lại tương đương.
+This assumes `baseline.yml` was prepared with the same tasks as `report-os.yml` except with `gather_facts: true` and full default gathering. **You cannot compare two playbooks performing different tasks** and attribute the difference solely to facts; ensure remaining work is equivalent.
 
-Nếu muốn thống kê thời gian theo task, có thể sử dụng callback plugin `ansible.posix.profile_tasks` khi collection tương ứng đã được cài:
+For per-task timing statistics, you can use the `ansible.posix.profile_tasks` callback if the collection is installed:
 
 ```ini
 [defaults]
 callbacks_enabled = ansible.posix.profile_tasks
 ```
 
-Cấu hình này chỉ minh họa một lựa chọn cho việc đo task timing; phải kiểm tra phiên bản callback/collection và cách bật trong môi trường cụ thể. Dữ liệu timing của một lượt duy nhất dễ bị ảnh hưởng bởi network, host load, SSH handshake hoặc trạng thái cache.
+This config merely illustrates one task-timing option; check callback/collection compatibility in your environment. Timing from a single run is easily skewed by network jitter, host load, SSH handshakes, or cache state.
 
-### Mẫu bảng kết quả cho lab
+### Sample Lab Results Table
 
-| Phép thử | Facts được thu thập | Cache | Thời gian tổng (tự đo) | Kiểm tra đúng trạng thái |
+| Test Case | Facts Gathered | Cache | Total Time (Self-Measured) | State Verification |
 | --- | --- | --- | --- | --- |
-| A — baseline | Mặc định/toàn bộ | Tắt | Ghi từ lần chạy | PASS/FAIL |
-| B — tối thiểu | `!all, min` | Tắt | Ghi từ lần chạy | PASS/FAIL |
-| C — on demand | Chỉ host/task cần | Tắt | Ghi từ lần chạy | PASS/FAIL |
-| D — cache lần đầu | Theo policy | Bật, chưa có entry | Ghi từ lần chạy | PASS/FAIL |
-| E — cache lần sau | Theo policy | Bật, entry còn hạn | Ghi từ lần chạy | PASS/FAIL |
-| F — cache hết hạn | Theo policy | Bật, entry hết hạn | Ghi từ lần chạy | PASS/FAIL |
+| A — baseline | Default/full | Off | Record from run | PASS/FAIL |
+| B — minimal | `!all, min` | Off | Record from run | PASS/FAIL |
+| C — on demand | Only needed hosts/tasks | Off | Record from run | PASS/FAIL |
+| D — cold cache | Per policy | On, cache miss | Record from run | PASS/FAIL |
+| E — warm cache | Per policy | On, valid hit | Record from run | PASS/FAIL |
+| F — expired cache | Per policy | On, expired entry | Record from run | PASS/FAIL |
 
-Không điền số giây giả định rồi công bố là kết quả thực tế. Dùng output đã đo từ lab với bộ host đại diện. Nếu sử dụng cache, nên ghi cả mức độ cache hit/miss được quan sát bằng task events hoặc log chẩn đoán được phê duyệt.
+Do not fill in fabricated seconds and present them as real results. Use actual measurements from a lab with representative hosts. When caching is enabled, also record observed cache hits/misses via task events or approved diagnostic logs.
 
-## 12. Phân biệt tối ưu đúng với tối ưu gây lỗi
+## 12. Distinguishing Valid Optimizations from Risky Shortcuts
 
-| Tối ưu | Lợi ích có thể có | Rủi ro | Cách kiểm soát |
+| Optimization | Potential Benefit | Risk | Control |
 | --- | --- | --- | --- |
-| `gather_facts: false` | Bỏ giai đoạn gather đầu play | Thiếu OS/network facts | Rà soát role, dùng inventory vars hoặc setup theo nhu cầu |
-| `gather_subset` | Giảm phạm vi khám phá | Không có key mà task cần | Assert yêu cầu facts, test đa distro |
-| `setup` có điều kiện | Chỉ host cần mới gather | Điều kiện sai khiến role không có facts | Unit/integration test và kiểm tra groups |
-| `setup.filter` | Giảm field kết quả trả về | Không chắc giảm thời gian khám phá | Phân biệt filter và subset |
-| `gathering=smart` + persistent cache | Giảm gather lặp khi cache còn hạn | Dùng thông tin cũ | TTL, invalidation, xác minh trước task nhạy cảm |
-| Cache TTL dài | Ít lần gather | Stale network/disk/OS facts | TTL theo loại workload và sự kiện thay đổi |
-| Cache dùng chung nhiều môi trường | Tăng reuse, giảm hạ tầng cache | Collision host ID và rò thông tin | Namespace, RBAC, cô lập staging/prod |
-| Bỏ health check để chạy nhanh | Giảm thời gian job | Không biết ứng dụng đã sẵn sàng chưa | **Không nên bỏ kiểm tra cần thiết** |
+| `gather_facts: false` | Skips initial gathering phase | Missing OS/network facts | Audit roles, use inventory vars or targeted `setup` |
+| `gather_subset` | Shrinks discovery scope | Missing keys required by tasks | Assert fact requirements, test multi-distro |
+| Conditional `setup` | Only needed hosts gather | Wrong condition leaves roles without facts | Unit/integration tests and group checks |
+| `setup.filter` | Limits returned keys | May not cut discovery cost | Distinguish `filter` from `gather_subset` |
+| `gathering=smart` + persistent cache | Cuts repeat gathering on cache hit | Stale data used | TTL, invalidation, fresh checks before sensitive tasks |
+| Long cache TTL | Fewer gathering runs | Stale network/disk/OS facts | Match TTL to workload volatility and change events |
+| Cross-environment shared cache | Higher reuse, less cache infra | Host ID collisions and data leaks | Namespacing, RBAC, staging/prod isolation |
+| Skipping health checks for speed | Shorter job duration | Unverified app readiness | **Never skip necessary checks** |
 
-**Mục tiêu không phải ép bằng được thời gian ngắn nhất.** Nếu cần khám phá lại ổ đĩa trước thao tác có nguy cơ mất dữ liệu, chi phí gather nhỏ hơn rất nhiều so với chi phí phục hồi lỗi.
+**The goal is not forcing the shortest possible runtime at any cost.** Re-discovering disk layout before a destructive operation costs far less than recovering from an outage.
 
-## 13. Bài lab kiểm chứng có kiểm soát
+## 13. Controlled Verification Lab
 
-Bài thực hành này yêu cầu một hoặc vài VM Linux staging do bạn quản lý, SSH/Ansible đã kết nối thành công và không chạy vào production.
+This practice requires one or more staging Linux VMs you manage, with working SSH/Ansible connectivity, and must never target production.
 
-### 13.1. Tạo inventory lab
+### 13.1. Create the Lab Inventory
 
 **`inventories/staging/hosts.yml`**
 
@@ -618,20 +618,20 @@ all:
         ansible_user: automation
 ```
 
-Đây là địa chỉ tài liệu, không thể được dùng như VM thực. Hãy thay bằng địa chỉ host hợp lệ, cấu hình SSH key và host fingerprint theo chính sách trước khi chạy.
+These are documentation-range addresses, not live VMs. Replace them with valid host addresses and configure SSH keys and host fingerprints per policy before running.
 
-### 13.2. So sánh hai playbook chỉ đọc
+### 13.2. Compare Two Read-Only Playbooks
 
 **`playbooks/full-facts.yml`**
 
 ```yaml
 ---
-- name: Báo cáo OS với gather đầy đủ
+- name: Report OS with full fact gathering
   hosts: web
   gather_facts: true
 
   tasks:
-    - name: In OS family
+    - name: Print OS family
       ansible.builtin.debug:
         msg: "{{ ansible_facts['os_family'] }}"
 ```
@@ -640,7 +640,7 @@ all:
 
 ```yaml
 ---
-- name: Báo cáo OS với tập facts tối thiểu
+- name: Report OS with minimal facts subset
   hosts: web
   gather_facts: true
   gather_subset:
@@ -648,12 +648,12 @@ all:
     - min
 
   tasks:
-    - name: In OS family
+    - name: Print OS family
       ansible.builtin.debug:
         msg: "{{ ansible_facts['os_family'] }}"
 ```
 
-Kiểm tra phạm vi, cú pháp rồi chạy lần lượt:
+Verify scope and syntax, then run sequentially:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -672,102 +672,102 @@ time ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/minimum-facts.yml --limit staging-web-01
 ```
 
-Nếu đã bật `gathering=smart` và persistent cache từ trước, hai lần có thể **không còn là so sánh full vs subset trên cold host**. Hãy dùng môi trường benchmark riêng không cache hoặc kiểm soát/xóa cache có chủ đích trước phép đo, không làm ảnh hưởng pipeline thật.
+If `gathering=smart` and a persistent cache were already enabled beforehand, the second run may **no longer be a cold-host full-vs-subset comparison**. Use an uncached benchmark environment or deliberately clear/isolate cache before measuring without disturbing real pipelines.
 
-### 13.3. Thử cache có TTL
+### 13.3. Testing Cache with TTL
 
-1. Tạo directory `.ansible/fact-cache/staging` với quyền chỉ người chạy đọc/ghi.
-2. Bật cấu hình `jsonfile` và `gathering=smart` như mục 7.
-3. Chạy `minimum-facts.yml` trên host lab khi cache trống, ghi thời gian và event Gathering Facts.
-4. Chạy lại khi cache còn hạn, quan sát xem setup có được bỏ qua và các facts cần thiết có đủ không.
-5. Chờ cache hết hạn hoặc chủ động invalidation trong lab; chạy lại và ghi thời gian.
-6. So sánh bằng chứng ở từng lượt: kết quả `os_family`, số task thay đổi/thất bại, thời gian và trạng thái cache.
+1. Create `.ansible/fact-cache/staging` accessible only to the runner user.
+2. Enable `jsonfile` and `gathering=smart` as shown in Section 7.
+3. Run `minimum-facts.yml` against the lab host with an empty cache; record runtime and Gathering Facts events.
+4. Re-run while the cache is valid; observe whether `setup` is skipped and required facts are present.
+5. Wait for the cache to expire or deliberately invalidate it in the lab; re-run and record runtime.
+6. Compare evidence from each run: `os_family` output, changed/failed task counts, runtime, and cache status.
 
-Không nên “thử refresh” bằng cách thay OS hoặc network trên production. Bài lab có thể dùng TTL ngắn hơn nhưng phải thực sự đo, không giả định cache đã hết hạn chỉ vì vừa chờ một khoảng thời gian không được kiểm chứng.
+Do not "test refresh" by altering production OS or networks. You can use a shorter TTL in the lab, but verify expiration explicitly rather than guessing enough time elapsed.
 
-## 14. Những lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnosis
 
-| Dấu hiệu | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `ansible_facts['os_family'] is undefined` | Tắt gather nhưng task vẫn dùng facts | Bật gather tối thiểu hoặc gọi setup trước task |
-| Chạy `gather_facts: false` nhưng vẫn thấy dò OS | Module tự khám phá package manager/init | Kiểm tra behavior của module và phụ thuộc |
-| `setup.filter` không giảm thời gian đáng kể | Chỉ lọc key kết quả | Dùng gather_subset để giảm phạm vi nguồn |
-| Cache `jsonfile` không được ghi | Directory chưa tồn tại hoặc thiếu quyền | Tạo directory, kiểm tra owner/ACL, config path |
-| Cache chỉ có tác dụng trong một job CI | Runner/container mới không giữ state | Cân nhắc backend persistent hoặc giảm gather |
-| Facts trên host mới giống máy cũ | Trùng inventory_hostname/cache key sau replace VM | Xóa cache, xác minh identity và scope |
-| Network config sai sau reboot | Dùng `default_ipv4` cũ từ cache | Gọi setup network mới trước khi ra quyết định |
-| Package tasks lỗi sau khi giảm subset | Role cần key khác hoặc tự động khám phá không phù hợp | Assert requirements, bổ sung subset thích hợp |
-| `set_fact cacheable` làm role chọn nhánh cũ | Cache giá trị logic không còn phù hợp | Giữ nguồn sự thật ở inventory, invalidation rõ |
-| Cache có thông tin nội bộ trong artifact | Upload nhầm `.ansible/fact-cache` | Loại khỏi artifact, phân quyền và xem xét sự cố |
-| Benchmark lúc nhanh lúc chậm | Network/host load, forks, cache state khác | Giữ điều kiện tương đương và thử nhiều lần |
-| Lượt chạy nhanh nhưng ứng dụng lỗi | Bỏ gather làm điều kiện sai hoặc bỏ health check | Kiểm tra correctness và readiness sau tối ưu |
+| `ansible_facts['os_family'] is undefined` | Gathering disabled while tasks still read facts | Enable minimal gathering or call `setup` beforehand |
+| `gather_facts: false` still runs OS probes | Module auto-detects package manager/init | Inspect module behavior and dependencies |
+| `setup.filter` gives negligible speedup | Only filters returned keys | Use `gather_subset` to shrink discovery scope |
+| `jsonfile` cache not written | Directory missing or lacks permissions | Create directory, fix owner/ACL and config path |
+| Cache works only inside one CI job | Ephemeral runner/container drops state | Use a persistent backend or minimize gathering |
+| New host has facts from old machine | Reused `inventory_hostname`/cache key after VM rebuild | Clear cache, verify host identity and scope |
+| Wrong network config after reboot | Stale `default_ipv4` from cache | Run fresh network `setup` before deciding |
+| Package tasks fail after trimming subset | Role needs extra keys or auto-detection failed | Assert requirements and add needed subset |
+| `set_fact cacheable` sends role down old branch | Cached computed logic is stale | Keep source of truth in inventory; add clear invalidation |
+| Internal host metadata found in CI artifacts | Accidentally uploaded `.ansible/fact-cache` | Exclude from artifacts, enforce ACLs, handle incident |
+| Benchmark fluctuates wildly | Network/host load, `forks`, or cache state changed | Hold conditions constant and repeat runs |
+| Fast run yet application breaks | Skipping facts broke conditions or health checks were cut | Verify correctness and readiness after optimizing |
 
-### Cách điều tra từng bước
+### Step-by-Step Investigation
 
-1. Xác định **playbook/role đang cần facts nào** bằng cách xem điều kiện, template và module.
-2. Kiểm tra host/inventory và trạng thái fact cache có đang được dùng không.
-3. Thử gather trực tiếp với tập tối thiểu và xác nhận key cần có.
-4. Nếu nghi stale, xóa/refresh cache **trong phạm vi lab hoặc host đích** theo chính sách.
-5. Chạy lại task/role và kiểm tra trạng thái thật của host.
-6. Chỉ sau khi correctness đạt, mới so sánh timing.
+1. Identify **which facts the playbook/role actually needs** by checking conditionals, templates, and modules.
+2. Inspect host/inventory definitions and whether fact caching is active.
+3. Test gathering directly with the minimal subset and verify required keys exist.
+4. If staleness is suspected, purge/refresh cache **for the lab or target host** per policy.
+5. Re-run the task/role and inspect actual host state.
+6. Compare timings only after correctness is verified.
 
-Tránh chữa lỗi undefined bằng cách khai `default(giá_trị_giả)` cho facts ảnh hưởng quyền, network, package hoặc disk; việc đó có thể biến lỗi phát hiện sớm thành hành động sai trên host.
+Avoid silencing undefined errors with `default(fake_value)` on facts governing permissions, networking, packages, or disks; doing so turns an early failure into silent misconfiguration on the host.
 
-## 15. Checklist trước khi dùng tối ưu trên production
+## 15. Pre-Production Checklist
 
-1. Đã đo **Gathering Facts** thực sự là phần đáng kể của tổng thời gian chưa?
-2. Playbook và mọi role/collection phụ thuộc đã được rà soát các facts cần thiết chưa?
-3. Tùy chọn `gather_facts: false` có làm task package/service tự khám phá thêm không?
-4. `gather_subset` có cấp đủ `os_family`, kiến trúc, network hoặc facts khác cần dùng không?
-5. Có kiểm tra các key quan trọng bằng `assert` thay vì giả định không?
-6. Nếu bật cache, TTL và cơ chế invalidation có phản ánh vòng đời VM, reboot, network, storage không?
-7. Cache staging/production và nhiều tenant đã được cô lập chưa?
-8. Fact cache có bị lưu trong Git, CI artifact, image hoặc backup không được bảo vệ không?
-9. Runner/EE của CI/AWX có thật sự giữ cache giữa job hay không?
-10. Benchmark có cùng host, `forks`, kết nối, role/collection version và nguồn đầu vào không?
-11. Có chạy `--list-hosts`, `--syntax-check` và `--check` trong phạm vi hỗ trợ trước khi apply không?
-12. Có health/readiness check sau thay đổi và kế hoạch rollback/phục hồi không?
+1. Have you measured that **Gathering Facts** is actually a significant share of total runtime?
+2. Have the playbook and all dependent roles/collections been audited for required facts?
+3. Does `gather_facts: false` trigger extra module-level OS probing in package/service tasks?
+4. Does `gather_subset` provide sufficient `os_family`, architecture, network, or other required facts?
+5. Are critical fact keys validated via `assert` rather than assumed?
+6. If caching is enabled, do TTL and invalidation rules reflect VM lifecycles, reboots, network, and storage changes?
+7. Are staging/production and multi-tenant caches properly isolated?
+8. Is the fact cache kept out of Git, CI artifacts, images, and unprotected backups?
+9. Do CI/AWX runners/EEs actually persist caches across jobs as assumed?
+10. Do benchmarks hold hosts, `forks`, connections, role/collection versions, and inputs constant?
+11. Were `--list-hosts`, `--syntax-check`, and `--check` (where supported) executed before applying?
+12. Are post-change health/readiness checks and a rollback/recovery plan in place?
 
-**Kết luận thực hành:** nếu playbook không cần facts, tắt gather là giải pháp đơn giản nhất. Nếu cần một ít facts, chọn subset hoặc gọi `setup` có mục tiêu. Chỉ dùng persistent cache khi giá trị tiết kiệm lớn hơn chi phí quản trị freshness, bảo mật và tính đồng nhất của dữ liệu.
+**Practical takeaway:** if a playbook does not need facts, turning off gathering is the simplest win. If it needs a few facts, use `gather_subset` or targeted `setup`. Use persistent caching only when the time saved outweighs the operational overhead of managing freshness, security, and data consistency.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-**Bài 1 — Nhận diện facts.** Đọc ba playbook: một play chỉ tạo thư mục theo inventory vars, một play chọn package theo `os_family` và một play cấu hình interface theo `default_ipv4`. Với mỗi play, quyết định `gather_facts: false`, minimum subset hay gather network và giải thích.
+**Exercise 1 — Identify fact needs.** Review three playbooks: one creating a directory from inventory vars, one choosing packages by `os_family`, and one configuring an interface from `default_ipv4`. For each, choose `gather_facts: false`, minimal subset, or network gathering and justify your choice.
 
-**Bài 2 — Chạy thử gather tối thiểu.** Trên VM Linux lab được cấp quyền, chạy `full-facts.yml` và `minimum-facts.yml` ở mục 13. Giữ cùng host và điều kiện, ghi thời gian giai đoạn Gathering Facts và tổng wall-clock.
+**Exercise 2 — Test minimal gathering.** On an authorized Linux lab VM, run `full-facts.yml` and `minimum-facts.yml` from Section 13. Keep host and conditions constant and record both Gathering Facts duration and total wall-clock time.
 
-**Bài 3 — On-demand trên một nhóm.** Tạo inventory nhóm `web` và `db`. Chỉ gọi `ansible.builtin.setup` trên `db`; xác nhận web không gather mặc định, DB có `os_family` và play không báo undefined.
+**Exercise 3 — On-demand for a single group.** Create an inventory with `web` and `db` groups. Invoke `ansible.builtin.setup` only on `db`; confirm `web` skips default gathering, `db` has `os_family`, and the play throws no undefined errors.
 
-**Bài 4 — Bẫy `filter`.** Thử `setup.filter` chỉ trả về `ansible_os_family` và `ansible_distribution`. So sánh với `gather_subset: ['!all', 'min']` để giải thích sự khác biệt giữa giới hạn output và giới hạn công việc khám phá.
+**Exercise 4 — The `filter` trap.** Try `setup.filter` returning only `ansible_os_family` and `ansible_distribution`. Compare with `gather_subset: ['!all', 'min']` to explain the difference between restricting output and reducing discovery work.
 
-**Bài 5 — Cache hit/miss.** Cấu hình `jsonfile` với TTL ngắn trong thư mục lab có quyền hạn chế. Chạy playbook hai lần, quan sát cache. Xóa cache trong lab hoặc chờ TTL hết hạn để kiểm tra một lần gather mới.
+**Exercise 5 — Cache hit/miss.** Configure `jsonfile` with a short TTL in a restricted lab directory. Run a playbook twice and observe cache behavior. Clear the cache in the lab or wait for TTL expiry to observe a fresh gather.
 
-**Bài 6 — Fact cũ sau thay đổi.** Trong một tình huống giả lập đổi địa chỉ mạng, giải thích vì sao cached `default_ipv4` có thể sai. Viết task `setup` network trước khi kiểm tra/áp dụng cấu hình kết nối.
+**Exercise 6 — Stale facts after changes.** In a simulated IP address change scenario, explain why cached `default_ipv4` can be wrong. Write a network `setup` task before checking or applying connectivity configuration.
 
-**Bài 7 — `set_fact cacheable`.** Đặt một giá trị logic giả lập bằng `set_fact cacheable: true` và xem sự khác biệt với giá trị inventory khi chạy lại. Giải thích vì sao `meta: clear_facts` không xóa bản host variable ưu tiên cao trong cùng run.
+**Exercise 7 — `set_fact cacheable`.** Set a simulated logic value via `set_fact cacheable: true` and observe how it interacts with inventory values on a subsequent run. Explain why `meta: clear_facts` does not clear the high-precedence host variable in the same run.
 
-**Bài 8 — Thiết kế cho CI/AWX.** Giả sử mỗi job chạy trên container EE mới. Nêu vì sao cache `jsonfile` ở workspace không được tái sử dụng tự động; đề xuất tối ưu subset hoặc backend persistent với quyền, TTL và namespace rõ ràng.
+**Exercise 8 — Designing for CI/AWX.** Suppose every job runs inside a fresh EE container. Explain why workspace `jsonfile` caching does not carry over automatically, and propose either subset optimization or a persistent backend with clear permissions, TTL, and namespacing.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Facts và inventory vars khác nhau ở nguồn dữ liệu nào?
-2. `gather_facts: false` bỏ giai đoạn nào? Có chắc mọi module không phát hiện thêm môi trường không?
-3. Khi nào `gather_subset` thích hợp hơn tắt gather hoàn toàn?
-4. `setup.filter` có tương đương `gather_subset` về chi phí khám phá không?
-5. `gathering=smart` có lợi gì khi có fact cache persistent?
-6. Cache memory mặc định khác gì với `jsonfile` ở hai lần `ansible-playbook` độc lập?
-7. TTL giúp kiểm soát điều gì và tại sao nó không bảo đảm dữ liệu luôn mới?
-8. Vì sao không dùng cached network/disk facts mà không xác minh trước thao tác nhạy cảm?
-9. `meta: clear_facts` có xóa mọi biến từ `set_fact cacheable: true` trong cùng lượt không?
-10. Nếu hai môi trường dùng host alias `web-01`, cache dùng chung có rủi ro gì?
-11. Vì sao fact cache cần được bảo vệ dù không cố tình lưu password?
-12. Khi benchmark, những biến số nào cần giữ cố định để so sánh có ý nghĩa?
+1. How do facts and inventory variables differ in their data source?
+2. Which phase does `gather_facts: false` skip? Does it guarantee modules will not probe the environment?
+3. When is `gather_subset` better than disabling gathering completely?
+4. Is `setup.filter` equivalent to `gather_subset` in discovery cost?
+5. How does `gathering=smart` help when paired with a persistent fact cache?
+6. How does the default memory cache differ from `jsonfile` across two separate `ansible-playbook` runs?
+7. What does a TTL control, and why does it not guarantee fresh data?
+8. Why shouldn't cached network or disk facts be used without verification before sensitive operations?
+9. Does `meta: clear_facts` erase all variables from `set_fact cacheable: true` in the same run?
+10. If two environments share the host alias `web-01`, what risk does a shared cache pose?
+11. Why must a fact cache be protected even if passwords were not intentionally stored in it?
+12. When benchmarking, which variables must be held constant for valid comparisons?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Gathering Facts có chi phí**, nhất là với inventory lớn, kết nối chậm hoặc play nhiều giai đoạn; đo trước khi tối ưu.
-- **`gather_facts: false`** phù hợp khi playbook không sử dụng host facts; vẫn phải rà soát hành vi của module và role.
-- **`gather_subset` hoặc `ansible.builtin.setup` có điều kiện** giúp lấy đúng nhóm dữ liệu cần dùng; `filter` chỉ giới hạn các key trả về, không nhất thiết cắt giảm chi phí khám phá.
-- **Fact cache + `gathering=smart`** có thể tiết kiệm thời gian khi cache còn hạn, nhưng phải quản trị TTL, host identity, invalidation và đường lưu.
-- **Cache không phải nguồn sự thật vĩnh viễn**: trước thao tác mạng, đĩa hoặc hệ thống nhạy cảm, thu thập lại thông tin mới và xác minh trạng thái thực tế.
-- **An toàn và tính đúng đắn quan trọng hơn tốc độ**: cô lập cache theo môi trường, không lưu secret/facts nhạy cảm vào artifact, thử trên staging và giữ health check sau tối ưu.
+- **Fact gathering has real cost**, especially with large inventories, slow connections, or multi-stage plays; measure before optimizing.
+- **`gather_facts: false`** fits playbooks that do not use host facts; still audit module and role behavior.
+- **`gather_subset` or conditional `ansible.builtin.setup`** retrieves only needed fact groups; `filter` only trims returned keys and does not necessarily reduce discovery cost.
+- **Fact cache + `gathering=smart`** saves time on valid cache hits, but requires managing TTL, host identity, invalidation, and storage security.
+- **Cache is not permanent truth**: before sensitive network, disk, or system operations, gather fresh facts and verify live host state.
+- **Safety and correctness outrank speed**: isolate caches per environment, keep secrets/sensitive facts out of artifacts, test in staging, and preserve post-optimization health checks.
